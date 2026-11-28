@@ -1154,7 +1154,7 @@ pub(crate) async fn hub_plugin_sessions(
         let mut out = Vec::new();
         for encoded in encoded_list {
             // 第四轮评审 P2：单项目解析失败局部化——目录损坏/半删等只丢
-            // 该项目并留痕，不拖垮整个跨项目列表（§16.1 局部化纪律）。
+            // 该项目并留痕，不拖垮整个跨项目列表（失败局部化纪律）。
             let sessions = match crate::agent::jishu_self::pi_session::list_pi_sessions(&encoded) {
                 Ok(s) => s,
                 Err(e) => {
@@ -1167,7 +1167,7 @@ pub(crate) async fn hub_plugin_sessions(
                 // None（插件可区分「未记账」与「真零」），不再把缺记当零花。
                 // 第五轮评审 P2-5：get_optional 现在上抛真实读错（仅查无此行
                 // 折 None）——列表 join 场景局部化：warn 留痕后按未记账计，
-                // 不拖垮跨项目列表（与单项目跳过同款 §16.1 纪律）。
+                // 不拖垮跨项目列表（与单项目跳过同款失败局部化纪律）。
                 let usage = match crate::usage_store::get_optional(&s.id) {
                     Ok(v) => v,
                     Err(e) => {

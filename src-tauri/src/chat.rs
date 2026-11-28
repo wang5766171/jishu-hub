@@ -516,7 +516,7 @@ pub async fn send_message(
     // v0.7.0 需求一：agent_id 由前端按会话作用域传入，不再从全局 active 读取。
     // 校验 agent_id 合法性（require_agent 返回错误时提前失败）。
     // v0.9.8 评审修复轮 R1-2：丢消息保护按**能力位**生效，不按智能体名字
-    // 分支（DEVELOP_READ §7）。PERSISTED_RECEIPT = 该通道会把用户消息落盘
+    // 分支（DEVELOP_READ §4 能力位、§5.2）。PERSISTED_RECEIPT = 该通道会把用户消息落盘
     // 并回报落盘事实，hub 侧的防丢账因此可对账；ACP 通道无落盘回执，记账
     // 会永假「未送达」，故不声明、不记账。
     let tracks_delivery = {

@@ -1,6 +1,6 @@
 //! v0.8.0 需求10：会话用量记账（SQLite，`~/.jishu-hub/usage.db`）。
 //!
-//! 开发原则（DEVELOP_READ §9）：记录类数据优先 SQLite，不落 JSONL、不依赖
+//! 开发原则（DEVELOP_READ §13）：记录类数据优先 SQLite，不落 JSONL、不依赖
 //! 前端存储。Rust 在 pi turn_end **分段级**记账（工具循环的中间段以 toolUse
 //! 停止、不发 TurnComplete，按回合级记账会漏掉这些分段的生成量）。
 //!

@@ -1015,7 +1015,7 @@ mod tests {
     }
 
     /// v0.9.8 评审修复轮 R2：extensions.db 的 schema 版本落 user_version
-    /// （DEVELOP_READ §9）；重复建表幂等。
+    /// （DEVELOP_READ §13）；重复建表幂等。
     #[test]
     fn schema_version_is_stamped() {
         let guard = crate::agent::manifest::env_test_lock()

@@ -2,7 +2,7 @@
 //!
 //! 「始终允许」从「本次进程生命周期内该会话有效」升级为「该会话跨重启
 //! 有效」：每批准一行落 `~/.jishu-hub/approval.db`（记录类数据独立库，
-//! DEVELOP_READ §9）。审批是低频决策，直接查库不加内存缓存（KISS，
+//! DEVELOP_READ §13）。审批是低频决策，直接查库不加内存缓存（KISS，
 //! Mutex<Connection> 本地库微秒级）。
 //!
 //! 模式对齐 usage_store：OnceLock 单例 + Mutex<Connection> + user_version

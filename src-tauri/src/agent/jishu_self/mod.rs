@@ -1524,7 +1524,7 @@ impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {
 /// 需求17 起这就是核心工具清单的唯一去处：引擎 `settings.json` 的
 /// `defaultTools`（首次启动幂等写入全量清单，已有显式值不覆盖）。常规
 /// 模式 spawn 不再传 `--tools`；只读模式是唯一例外（见 spawn 处的
-/// readonly 分支）。条款见 DEVELOP_READ §16.10「工具可见性对齐引擎原生
+/// readonly 分支）。条款见 DEVELOP_READ §8.4「工具可见性对齐引擎原生
 /// 管理」。
 fn template_default_tools(extra: &[&'static str]) -> Vec<&'static str> {
     let mut tools: Vec<&'static str> = vec![

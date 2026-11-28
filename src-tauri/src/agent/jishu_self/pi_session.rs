@@ -861,7 +861,7 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                         // 统一剥离链（internal_prompts）剥注入块后取摘要；
                         // 剥离后为空（纯系统提示词）则跳过，display_name 继续
                         // 找下一条 user 消息——pi JSONL 记录的是 compose 后的
-                        // 完整 prompt，标题必须呈现用户真实问题（§16.3 契约）。
+                        // 完整 prompt，标题必须呈现用户真实问题（标题剥离契约）。
                         display_name = first_text(&message)
                             .map(|t| crate::agent::internal_prompts::strip_internal_prompts(&t))
                             .filter(|t| !t.trim().is_empty())

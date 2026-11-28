@@ -1129,7 +1129,7 @@ where
         .map(|ts| DateTime::from_timestamp_millis(ts).unwrap_or_default());
 
     // v0.8.1 需求10 → v0.9.0 需求3：会话列表名清洗注入块（文本标记已废弃）——
-    // 标题必须呈现用户真实问题，不得泄漏插件注入块（§16.3 剥离契约）。
+    // 标题必须呈现用户真实问题，不得泄漏插件注入块（标题剥离契约）。
     let display_name = last_ai_title
         .map(|t| crate::agent::internal_prompts::strip_internal_prompts(&t))
         .or_else(|| {

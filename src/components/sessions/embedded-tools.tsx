@@ -168,7 +168,7 @@ export function hasKnownToolToken(
 /** v0.9.8 需求9 路线甲：编辑提交时从 draft 文本反扫工具 id（@[名] 字样
  * 即载体——编辑态 pill 列表在文本含字样时不置，提交以文本为准）。
  * 两个工具显示名相同时取清单里靠前的那个——与后端 resolve_tool_refs、
- * chat-input 的 extractToolTokens 同一规则（工程指导 §16.3）。 */
+ * chat-input 的 extractToolTokens 同一规则（工具引用解析单源）。 */
 export function scanToolIdsFromText(
   text: string,
   toolNames: Record<string, string>,
@@ -186,7 +186,7 @@ export function scanToolIdsFromText(
 }
 
 /**
- * 用户消息正文展示统一组件（M5 → v0.9.0 需求3 元数据化；展示面单源纪律 §16.3）：
+ * 用户消息正文展示统一组件（M5 → v0.9.0 需求3 元数据化；展示面单源纪律）：
  * 正文里的 `@[名]` 字样在原位渲染成标签，没被字样覆盖到的工具（历史剥离消息的
  * 全部工具）跟在正文**之后**（v0.9.8 需求9-②：注入本就是后缀追加——
  * compose_tool_message 单源，原「pill 恒前置」误导用户以为工具挂在消息开头）。
