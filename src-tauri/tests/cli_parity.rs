@@ -9,18 +9,14 @@ fn cli_command_files_exist() {
         ("agent/chat.rs", "Chat command handler"),
         ("agent/run.rs", "Run command handler"),
         ("agent/model.rs", "Model command handler"),
-        ("orchestrator/agents.rs", "Agents command handler"),
-        ("orchestrator/plan.rs", "Plan command handler"),
-        ("orchestrator/task.rs", "Task command handler"),
-        ("orchestrator/event.rs", "Event command handler"),
-        ("orchestrator/evolve.rs", "Evolve command handler"),
-        ("orchestrator/daemon.rs", "Daemon command handler"),
+        ("agents.rs", "Agents command handler"),
         ("doctor.rs", "Doctor command handler"),
         ("acp.rs", "ACP command handler"),
-        // v0.8.1 需求4/8/10（M0-b 接线回归锚点——孤儿模块事故复发即挂）。
+        // v0.8.1 需求4/8（M0-b 接线回归锚点——孤儿模块事故复发即挂）。
         ("plugins.rs", "Plugins command handler"),
-        ("task_artifact.rs", "Task-artifact command handler"),
         ("memory.rs", "Memory command handler"),
+        // v0.10.0 需求1（memo：分层记忆，接线回归锚点）。
+        ("memo.rs", "Memo command handler"),
         // v0.9.0 需求1（mcp，补锁）/ 需求20（skill）。
         ("mcp.rs", "MCP command handler"),
         ("skill.rs", "Skill command handler"),
@@ -39,33 +35,47 @@ fn cli_args_define_all_public_subcommands() {
     let content = std::fs::read_to_string(&args_path).unwrap();
 
     let expected_variants = [
-        "Agents",
-        "Chat",
-        "Doctor",
-        "Plan",
-        "Task",
-        "Event",
-        "Run",
-        "Model",
-        "Daemon",
-        "Evolve",
-        "Acp",
-        "Plugins",
-        "TaskArtifact",
-        "Memory",
-        "Mcp",
+        "Agents", "Chat", "Doctor", "Run", "Model", "Acp", "Plugins", "Memory", "Memo", "Mcp",
         "Skill",
     ];
 
+    // 按枚举变体边界匹配（`\n    <变体> {`）。裸 `contains` 对 "Memo" 是空检查：
+    // 它是 "Memory" 的前缀，memo 变体删掉了也照样通过。
     for variant in &expected_variants {
+        let declaration = format!("\n    {variant} {{");
         assert!(
-            content.contains(variant),
+            content.contains(&declaration),
             "Commands enum missing variant: {variant}"
         );
     }
+    assert_eq!(
+        content.matches("\n    Memo {").count(),
+        1,
+        "Memo 变体应只在 Commands 枚举里声明一次"
+    );
 
     assert!(
         !content.contains("AgentBridge"),
         "temporary AgentBridge must not be part of the public CLI surface"
     );
+}
+
+/// 每个公开子命令在 runtime 里都有分发臂（孤儿模块守卫：args 里加了变体、
+/// runtime 忘了接线，命令解析得出来却跑不到）。
+#[test]
+fn cli_runtime_dispatches_every_public_subcommand() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let runtime =
+        std::fs::read_to_string(manifest.join("src").join("cli").join("runtime.rs")).unwrap();
+
+    for variant in [
+        "Agents", "Chat", "Doctor", "Run", "Model", "Acp", "Plugins", "Memory", "Memo", "Mcp",
+        "Skill",
+    ] {
+        let arm = format!("Commands::{variant} {{");
+        assert!(
+            runtime.contains(&arm),
+            "cli/runtime.rs has no dispatch arm for Commands::{variant}"
+        );
+    }
 }

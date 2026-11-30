@@ -1,0 +1,276 @@
+/**
+ * 记忆管理的主从布局（v0.10.0 需求1，04 §三）：左列表、右编辑区，全部页面内完成，
+ * 零弹窗。全局页（记忆与进化）与项目页（项目记忆）共用这一个组件——只差一个层
+ * 参数；机制设置 / 导入导出只有全局页有，由页面经 props 传进来。
+ *
+ * 选中态用「文件名 + 版本号」做编辑器的 key：换条目、保存成功之后都是重新挂载，
+ * 编辑区从磁盘现状（或暂存草稿）重新起步，不在前端维护「保存后的本地副本」。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Brain, Plus } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { devLog } from "@/lib/dev-log";
+import { errorText, memoryDelete } from "./api";
+import { MemoryEditor } from "./memory-editor";
+import { MemoryList } from "./memory-list";
+import { InlineNotice, type NoticeTone } from "./notice";
+import {
+  clearMemoryDraft, isDraftDirty, memoryDraftKey, NEW_ENTRY_KEY, useDraftVersion,
+} from "./drafts";
+import { isStaleEntry } from "./format";
+import { useMemoryLayer, useMemoryRows, type StatusFilter } from "./use-memory-layer";
+import type { InjectLogEntry, LayerArgs, MemoryEntry, MemoryScope } from "./types";
+
+/** 操作结果提示停留的时间。 */
+export const NOTICE_AUTO_HIDE_MS = 4000;
+
+export interface MemoryManagerProps {
+  scope: MemoryScope;
+  projectPath?: string;
+  title: string;
+  /** 页头右侧追加的动作（导入 / 导出）。 */
+  actions?: ReactNode;
+  /** 给了就在右侧编辑区的位置渲染它（导入面板），替代编辑器。 */
+  sidePanel?: ReactNode;
+  /** 右侧顶部附加的提示（导入结果等）。 */
+  banner?: ReactNode;
+  /** 页底附加区（全局页：机制设置）。 */
+  footer?: ReactNode;
+  /** 注入记录（新在前）——编辑区的「上次注入」取自这里；项目页不传。 */
+  injectLog?: InjectLogEntry[];
+  /** 外层要求重新对账并刷新（导入之后加一）。 */
+  reloadKey?: number;
+  /** 空态文案（项目层换一套）。 */
+  emptyTitleKey?: string;
+  emptyDescKey?: string;
+  /**
+   * 布局：side = 左列表右编辑区（管理页，默认）；stack = 列表在上、编辑区在下
+   * （项目详情的窄面板放不下左右两栏）。
+   */
+  layout?: MemoryLayout;
+}
+
+export type MemoryLayout = "side" | "stack";
+
+interface ActionNotice {
+  tone: NoticeTone;
+  text: string;
+}
+
+export function MemoryManager({
+  scope, projectPath, title, actions, sidePanel, banner, footer, injectLog = [], reloadKey,
+  emptyTitleKey, emptyDescKey, layout = "side",
+}: MemoryManagerProps) {
+  const { t } = useTranslation();
+  const layer = useMemo<LayerArgs>(() => (scope === "project" ? { scope, projectPath } : { scope }), [scope, projectPath]);
+  const { entries, status, error: loadError, checkNotice, clearCheckNotice, reload } = useMemoryLayer(layer, reloadKey);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [tagFilter, setTagFilter] = useState("");
+  const [switchNotice, setSwitchNotice] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const switchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedKey;
+  useDraftVersion();
+
+  useEffect(() => () => {
+    if (noticeTimer.current !== null) clearTimeout(noticeTimer.current);
+    if (switchTimer.current !== null) clearTimeout(switchTimer.current);
+  }, []);
+
+  const showActionNotice = useCallback((notice: ActionNotice) => {
+    setActionNotice(notice);
+    if (noticeTimer.current !== null) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setActionNotice(null), NOTICE_AUTO_HIDE_MS);
+  }, []);
+
+  // 换层（理论上不会发生，组件按层挂载）时清空选中与筛选。
+  useEffect(() => {
+    setSelectedKey(null);
+    setQuery("");
+    setStatusFilter("all");
+    setTagFilter("");
+  }, [scope, projectPath]);
+
+  const selectedEntry = selectedKey !== null && selectedKey !== NEW_ENTRY_KEY
+    ? entries.find((entry) => entry.file === selectedKey) ?? null
+    : null;
+
+  // 选中的条目在刷新后不见了（别处删了文件）：退回未选中。
+  useEffect(() => {
+    if (status === "ready" && selectedKey !== null && selectedKey !== NEW_ENTRY_KEY && !selectedEntry) {
+      setSelectedKey(null);
+    }
+  }, [status, selectedKey, selectedEntry]);
+
+  const creating = selectedKey === NEW_ENTRY_KEY;
+  const dirtyFiles = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of entries) {
+      if (isDraftDirty(memoryDraftKey(layer, entry.file))) set.add(entry.file);
+    }
+    return set;
+  }, [entries, layer]);
+  const newDraftDirty = isDraftDirty(memoryDraftKey(layer, NEW_ENTRY_KEY));
+  const tags = useMemo(() => {
+    const all = new Set<string>();
+    for (const entry of entries) {
+      if (isStaleEntry(entry)) continue;
+      for (const tag of entry.tags) all.add(tag);
+    }
+    return [...all].sort((a, b) => a.localeCompare(b));
+  }, [entries]);
+  const { rows, searching } = useMemoryRows(layer, entries, query, statusFilter, tagFilter);
+
+  const select = useCallback((key: string) => {
+    // 离开的那一条留着未保存的修改 → 轻提示（草稿已暂存，回来还在）。
+    const previous = selectedRef.current;
+    if (previous !== null && previous !== key && isDraftDirty(memoryDraftKey(layer, previous))) {
+      setSwitchNotice(previous === NEW_ENTRY_KEY ? t("memory.newMemoryRow") : previous);
+      if (switchTimer.current !== null) clearTimeout(switchTimer.current);
+      switchTimer.current = setTimeout(() => setSwitchNotice(null), 6000);
+    }
+    setSelectedKey(key);
+  }, [layer, t]);
+
+  const startCreate = () => select(NEW_ENTRY_KEY);
+
+  const handleSaved = useCallback(async (file: string) => {
+    await reload();
+    setSelectedKey(file);
+    setRevision((n) => n + 1);
+    showActionNotice({ tone: "success", text: t("memory.saved") });
+  }, [reload, showActionNotice, t]);
+
+  const handleDeleted = useCallback(async (file: string) => {
+    await reload();
+    setSelectedKey((previous) => (previous === file ? null : previous));
+    setRevision((n) => n + 1);
+    showActionNotice({ tone: "success", text: t("memory.deleted", { file }) });
+  }, [reload, showActionNotice, t]);
+
+  const handleCleanup = useCallback(async (entry: MemoryEntry) => {
+    if (cleanupBusy) return;
+    setCleanupBusy(true);
+    try {
+      await memoryDelete(layer, entry.file);
+      clearMemoryDraft(memoryDraftKey(layer, entry.file));
+      await reload();
+      showActionNotice({ tone: "success", text: t("memory.cleaned", { file: entry.file }) });
+    } catch (err) {
+      devLog("ipc", "memory cleanup failed", { file: entry.file, error: errorText(err).slice(0, 200) });
+      showActionNotice({ tone: "error", text: errorText(err) });
+    } finally {
+      setCleanupBusy(false);
+    }
+  }, [cleanupBusy, layer, reload, showActionNotice, t]);
+
+  const editorKey = `${selectedKey ?? "none"}:${revision}`;
+
+  let editor: ReactNode;
+  if (sidePanel !== undefined) {
+    editor = sidePanel;
+  } else if (creating) {
+    editor = (
+      <MemoryEditor key={editorKey} layer={layer} entry={null} injectLog={injectLog} onSaved={handleSaved} onDeleted={handleDeleted} />
+    );
+  } else if (selectedEntry) {
+    editor = (
+      <MemoryEditor key={editorKey} layer={layer} entry={selectedEntry} injectLog={injectLog} onSaved={handleSaved} onDeleted={handleDeleted} />
+    );
+  } else {
+    editor = (
+      <div className="flex h-full items-center justify-center rounded-md border border-dashed border-border/60 p-8 text-center">
+        <div>
+          <Brain className="mx-auto h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 text-sm text-foreground">{t("memory.selectPrompt")}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{t("memory.boundaryNote")}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const staleCount = entries.filter(isStaleEntry).length;
+
+  return (
+    <div className={cn("flex h-full min-h-0 flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
+      <header className="flex items-center justify-between gap-3">
+        {title ? <h2 className="text-xl font-semibold">{title}</h2> : <span />}
+        <div className="flex items-center gap-2">
+          <Button size="sm" onClick={startCreate}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("memory.add")}
+          </Button>
+          {actions}
+        </div>
+      </header>
+
+      {checkNotice ? (
+        <InlineNotice tone="info" onDismiss={clearCheckNotice} data-testid="memory-check-notice">
+          {t("memory.checkAdded", { count: checkNotice.added })}
+        </InlineNotice>
+      ) : null}
+      {actionNotice ? (
+        <InlineNotice tone={actionNotice.tone} onDismiss={() => setActionNotice(null)} data-testid="memory-action-notice">
+          {actionNotice.text}
+        </InlineNotice>
+      ) : null}
+      {loadError ? (
+        <InlineNotice tone="error" onDismiss={() => void reload({ check: true })}>
+          {t("memory.loadFailed", { reason: loadError })}
+        </InlineNotice>
+      ) : null}
+
+      <div className={cn("flex min-h-0 flex-1", layout === "stack" ? "flex-col gap-3" : "gap-4")}>
+        <aside className={cn("flex shrink-0 flex-col min-h-0", layout === "stack" ? "h-48" : "w-[19rem]")}>
+          <MemoryList
+            rows={rows}
+            selectedKey={selectedKey}
+            dirtyFiles={dirtyFiles}
+            creating={creating}
+            newDraftDirty={newDraftDirty}
+            query={query}
+            onQueryChange={setQuery}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            tagFilter={tagFilter}
+            onTagFilterChange={setTagFilter}
+            tags={tags}
+            searching={searching}
+            loading={status === "loading"}
+            empty={entries.length === 0}
+            emptyTitleKey={emptyTitleKey}
+            emptyDescKey={emptyDescKey}
+            onSelect={select}
+            onCleanup={(entry) => void handleCleanup(entry)}
+            onCreate={startCreate}
+          />
+          <p className="mt-2 text-[11px] text-muted-foreground" data-testid="memory-count">
+            {staleCount > 0
+              ? t("memory.countLineWithStale", { count: entries.length - staleCount, stale: staleCount })
+              : t("memory.countLine", { count: entries.length })}
+          </p>
+        </aside>
+
+        <section className="flex min-w-0 flex-1 flex-col min-h-0">
+          {banner}
+          {switchNotice ? (
+            <InlineNotice tone="info" className="mb-3" onDismiss={() => setSwitchNotice(null)} data-testid="memory-draft-notice">
+              {t("memory.draftKept", { file: switchNotice })}
+            </InlineNotice>
+          ) : null}
+          {editor}
+        </section>
+      </div>
+
+      {footer}
+    </div>
+  );
+}

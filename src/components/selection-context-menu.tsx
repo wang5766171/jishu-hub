@@ -6,11 +6,20 @@
  * 「复制」项补偿原生能力损失；无选区/非消息区不干预（原生菜单照常）。
  * 动作执行：选中文字经 payload.text 传入（desktop-notify 用作内容、
  * insert-composer 插入输入框、clipboard 复制）。
+ *
+ * v0.10.0 需求1 §3.5 形态一（右键钉入，M-n）：菜单项仍克制在两项以内——
+ * - 选中了文字：多一项「钉入对话记忆」（钉选中的部分）；
+ * - 没选中文字、在消息行上右键：改出「钉入整条消息」+「复制」两项。
+ * 钉入的结果是一枚 2 秒自动消失的轻提示（PinNoticeHost 常驻在本组件里），
+ * 没有任何弹窗。
  */
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import i18n from "@/i18n";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { findMessageRow, MessageMenuItems, PinSelectionItem, type MessageRowRef } from "@/features/memory/pin-menu";
+import { getPinContext } from "@/features/memory/pin-context";
+import { PinNoticeHost } from "@/features/memory/pin-notice";
 
 interface PluginActionEntry {
   pluginId: string;
@@ -23,6 +32,8 @@ interface MenuState {
   x: number;
   y: number;
   text: string;
+  /** 右键目标所在的消息行（有选区时也可能带——选区落在某一行里）。 */
+  row: MessageRowRef | null;
 }
 
 /** 适配选中文本语义的动作类型（通知/剪贴板/插入输入框）。
@@ -41,6 +52,9 @@ function supportsTextSelection(action: Record<string, unknown>): boolean {
 /** 消息流容器选择器（chat 滚动区——选区限定在消息内才拦截）。 */
 const MESSAGE_CONTAINER = "[data-message-stream]";
 
+/** 这些元素上的右键保留原生菜单（链接菜单、输入框菜单比「钉入整条消息」更常用）。 */
+const NATIVE_MENU_TARGETS = "a[href], input, textarea, [contenteditable='true']";
+
 export function SelectionContextMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [entries, setEntries] = useState<PluginActionEntry[]>([]);
@@ -49,13 +63,24 @@ export function SelectionContextMenu() {
     const onContextMenu = (e: MouseEvent): void => {
       const selection = window.getSelection();
       const text = selection?.toString().trim() ?? "";
-      const inStream = (e.target as HTMLElement | null)?.closest(MESSAGE_CONTAINER);
-      if (!text || !inStream) {
+      const target = e.target as HTMLElement | null;
+      // 消息行（带行首消息下标的元素）。主会话页是平铺渲染、没有
+      // [data-message-stream] 包装，所以「在消息里」同时按行判定。
+      const row = findMessageRow(target);
+      const inStream = Boolean(target?.closest(MESSAGE_CONTAINER)) || row !== null;
+      // 有选区：选区在消息里才拦；没有选区：只有在消息行上（且不在链接 / 输入框上）才拦。
+      const intercept = text ? inStream : row !== null && !target?.closest(NATIVE_MENU_TARGETS);
+      if (!intercept) {
         setMenu(null);
         return;
       }
       e.preventDefault();
-      setMenu({ x: e.clientX, y: e.clientY, text });
+      setMenu({ x: e.clientX, y: e.clientY, text, row });
+      if (!text) {
+        // 整条消息菜单只有「钉入整条消息」+「复制」，不带插件动作。
+        setEntries([]);
+        return;
+      }
       // 启用插件的动作清单（组合式清单——经后端权威数据）。
       void (async () => {
         try {
@@ -113,41 +138,60 @@ export function SelectionContextMenu() {
     [],
   );
 
-  if (!menu) return null;
-
-  const style = {
-    left: Math.min(menu.x, window.innerWidth - 220),
-    top: Math.min(menu.y, window.innerHeight - 40 - entries.length * 30),
-  };
+  const wholeMessage = menu !== null && !menu.text && menu.row !== null;
+  const style = menu
+    ? {
+        left: Math.min(menu.x, window.innerWidth - 220),
+        top: Math.min(menu.y, window.innerHeight - 40 - (wholeMessage ? 2 : entries.length) * 30),
+      }
+    : undefined;
 
   return createPortal(
-    <div
-      className="fixed z-[90] min-w-44 rounded-md border border-border bg-background py-1 shadow-lg"
-      style={style}
-    >
-      <button
-        type="button"
-        onClick={() => {
-          void navigator.clipboard.writeText(menu.text);
-          setMenu(null);
-        }}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
-      >
-        {i18n.t("contextMenu.copyWithPreview", { text: menu.text.length > 12 ? menu.text.slice(0, 12) + "…" : menu.text, defaultValue: "" })}
-      </button>
-      {entries.map((entry) => (
-        <button
-          key={`${entry.pluginId}:${entry.actionType}`}
-          type="button"
-          onClick={() => void runAction(entry, menu.text)}
-          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
+    <>
+      {/* 钉入后的轻提示宿主：常驻（菜单关着也要能显示）。 */}
+      <PinNoticeHost />
+      {menu && style ? (
+        <div
+          className="fixed z-[90] min-w-44 rounded-md border border-border bg-background py-1 shadow-lg"
+          style={style}
         >
-          <span className="text-muted-foreground">{i18n.t("contextMenu.sendToPlugin", { defaultValue: "" })}</span>
-          <span className="font-medium">{entry.pluginName}</span>
-          <span className="text-muted-foreground/70">（{entry.label}）</span>
-        </button>
-      ))}
-    </div>,
+          {wholeMessage && menu.row ? (
+            <MessageMenuItems
+              row={menu.row}
+              text={getPinContext().resolveRowText?.(menu.row.messageIndex) ?? null}
+              onDone={() => setMenu(null)}
+            />
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(menu.text);
+                  setMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
+              >
+                {i18n.t("contextMenu.copyWithPreview", { text: menu.text.length > 12 ? menu.text.slice(0, 12) + "…" : menu.text, defaultValue: "" })}
+              </button>
+              {/* 没有打开会话（如只开着起始页）时钉入无处可落，不给这一项。 */}
+              {getPinContext().sessionId ? <PinSelectionItem text={menu.text} onDone={() => setMenu(null)} /> : null}
+              {entries.map((entry) => (
+                <button
+                  key={`${entry.pluginId}:${entry.actionType}`}
+                  type="button"
+                  onClick={() => void runAction(entry, menu.text)}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
+                >
+                  <span className="text-muted-foreground">{i18n.t("contextMenu.sendToPlugin", { defaultValue: "" })}</span>
+                  <span className="font-medium">{entry.pluginName}</span>
+                  <span className="text-muted-foreground/70">（{entry.label}）</span>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      ) : null}
+    </>,
     document.body,
   );
 }

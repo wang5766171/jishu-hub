@@ -5,7 +5,7 @@
 
 **改话术的流程**：改文件 + 版本号 +1 + 此处追加一行变更记录。
 注入标记对（`<JISHU-TOOL-PLUGINS>` / `<JISHU-MCP-HINT>` / `<JISHU-IMAGE-DISPATCH>` / `<JISHU-EXEC-CONTRACT>` /
-`<JISHU-EQUIP-CATALOG>`，v0.9.5 起统一大写横线规范）不随话术版本变化——回放剥离按标记匹配，全部
+`<JISHU-EQUIP-CATALOG>` / `<JISHU-SESSION-PINNED>` / `<JISHU-MEMORY-GUIDE>`，v0.9.5 起统一大写横线规范）不随话术版本变化——回放剥离按标记匹配，全部
 历史版本一并剥净，无需为旧版本保留剥离分支。
 
 ## 台账
@@ -45,6 +45,21 @@
   没有的能力，可联网查技能市场与扩展生态，确认后写进推荐块（技能用
   `skillhub:<slug>`，扩展用 `pi:<源>`，理由里注明来源）；只做必要确认、
   不逐一试用，信不过的不推。
+- 2026-11-29 exec-contract 退役（v0.10.0）：任务节点执行契约话术随现有任务
+  实现（含执行引擎）整体清除——话术文件 `exec-contract.md` 删除、版本登记
+  移除，不再注入。注入标记对 `<JISHU-EXEC-CONTRACT>` 与回放剥离分支
+  **保留**：清除之前落盘的会话日志里仍有这种块，回放必须照常剥净。
+- 2026-11-29 记忆与指令体系话术 v1 全量建立（v0.10.0 需求1）：
+  memory-guide（记忆引导块，标记 `<JISHU-MEMORY-GUIDE>`，四种裁剪形态由
+  memory_inject 按占位符与 `{{#overview}}…{{/overview}}` 裁剪片段拼装）、
+  session-pinned（会话钉住块，标记 `<JISHU-SESSION-PINNED>`）。两条补发状态行
+  （memory-guide-resend / session-pinned-resend）与「无记忆只有指令」形态的
+  说明行（memory-guide-empty-note）原为 memory_inject.rs 里的代码常量，按
+  话术文件化纪律（DEVELOP_READ §7.5）迁入本目录并各自登记——改措辞走「改
+  文件 + 版本号 +1 + 本台账追加一行」，不再动代码。两个新标记对同步登记进
+  回放剥离链。同批修正「无记忆只有指令」形态：此前只留说明行、丢掉使用规则，
+  「可按上述规则创建」没有指代对象；现改为 小节标题 → 说明行 → 使用规则五条
+  （第 1 条去掉只对概览成立的片段、两个根都给）→ 用户指令。
 
 ## 各话术占位符
 
@@ -53,9 +68,14 @@
 | mcp-hint | 2 | （无） | tool_plugin::render_hub_mcp_resolver_hint |
 | image-dispatch | 2 | `{{mcp_clause}}`、`{{subagent_model_note}}` | chat.rs compose_image_dispatch_hint（按识图路由解析结果） |
 | tool-header | 1 | （无） | tool_plugin::render_tool_block（各工具小节动态渲染） |
-| exec-contract | 1 | `{{read_files}}`、`{{write_files}}`、`{{run_commands}}`、`{{access_network}}`、`{{deploy}}` | orchestrator execute.rs agent_prompt_with_policy（按节点 permission_scope） |
+| exec-contract（已退役 2026-11-29，话术文件已删除） | 1 | —（原 `{{read_files}}`、`{{write_files}}`、`{{run_commands}}`、`{{access_network}}`、`{{deploy}}`） | 原任务编排器引擎按节点 permission_scope 填充（已清除）；标记对与回放剥离保留 |
 | mcp-section | 1 | `{{display_name}}`、`{{plugin_id}}` | tool_plugin::render_tool_block（选中 MCP 插件小节，三轮评审 C15 迁入） |
 | equip-catalog | 3 | `{{catalog_lines}}` | equipment_db::catalog_block（逐行插件档案） |
+| memory-guide | 1 | `{{global_overview}}`、`{{project_name}}`、`{{project_overview}}`、`{{global_root}}`、`{{project_root}}`、`{{instructions}}`；另含裁剪片段标记 `{{#overview}}…{{/overview}}`（只对「有记忆」成立的文字，无记忆形态整段去掉） | memory_inject::render_memory_guide（按四种裁剪形态填充） |
+| session-pinned | 1 | `{{pinned_items}}` | memory_inject::render_session_pinned（钉住条目全文，编号拼接） |
+| memory-guide-resend | 1 | （无） | memory_inject::render_memory_guide（补发形态的块首状态行） |
+| session-pinned-resend | 1 | （无） | memory_inject::render_session_pinned（补发形态的块首状态行） |
+| memory-guide-empty-note | 1 | （无） | memory_inject::render_memory_guide（「无记忆只有指令」形态的说明行） |
 
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
 > 用户数据，不入本台账。

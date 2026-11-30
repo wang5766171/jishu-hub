@@ -1,8 +1,9 @@
 import { Card, CardContent } from "@/components/ui/card";
-import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash } from "lucide-react";
+import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash, Brain } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useEffect } from "react";
+import { requestProjectSection } from "@/features/memory/project-section-nav";
 import type { Project, ProjectMeta } from "@/types";
 
 interface ProjectCardProps {
@@ -176,6 +177,10 @@ export function ProjectCard({
             <div className="relative" ref={menuRef}>
               <button
                 className="h-6 w-6 flex items-center justify-center rounded hover:bg-accent/50 transition-fast"
+                aria-label={t("projects.moreActions")}
+                title={t("projects.moreActions")}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
                 onClick={(e) => { e.stopPropagation(); setMenuOpen(!menuOpen); }}
               >
                 <MoreVertical className="h-3.5 w-3.5" />
@@ -188,6 +193,15 @@ export function ProjectCard({
                   >
                     <PencilIcon className="h-3 w-3" />
                     {t("common.edit")}
+                  </button>
+                  {/* v0.10.0 需求1：项目记忆入口——打开项目详情并直接落到记忆页签
+                      （请求经 project-section-nav 带给详情面板）。 */}
+                  <button
+                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-accent/50 transition-fast"
+                    onClick={(e) => { e.stopPropagation(); setMenuOpen(false); requestProjectSection(project.encoded_name, "memory"); onClick(); }}
+                  >
+                    <Brain className="h-3 w-3" />
+                    {t("memory.projectTitle")}
                   </button>
                   <button
                     className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-accent/50 transition-fast"

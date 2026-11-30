@@ -1,0 +1,31 @@
+/*
+ * 记忆与指令体系的样式补充（v0.10.0 需求1）。
+ *
+ * 只放一样东西：警告色。主题里没有现成的「警告」语义变量（现有的是 destructive /
+ * icon-success 等），而记忆页的黄色警告条（钉住超预算、单条超限、记忆过大）需要
+ * 一个跨主题稳定的警告色——所以在这里定义一个随主题切换的变量，组件只引用变量，
+ * 不在组件里写死色值。浅色主题保持黑白灰为主，只给警告这一个语义色（与
+ * destructive、icon-success 同一待遇）。
+ */
+
+:root {
+  --memory-warning: hsl(35 92% 34%);
+}
+
+[data-theme="colorful"] {
+  --memory-warning: hsl(33 95% 45%);
+}
+
+[data-theme="dark"] {
+  --memory-warning: hsl(38 92% 62%);
+}
+
+/* 警告条：淡警告色底 + 警告色边线，文字仍用前景色（对比度足够）。 */
+.memory-notice-warning {
+  border-color: color-mix(in srgb, var(--memory-warning) 40%, transparent);
+  background-color: color-mix(in srgb, var(--memory-warning) 10%, transparent);
+}
+
+.memory-notice-warning-icon {
+  color: var(--memory-warning);
+}

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import type { ReactNode } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { ExternalLink, Trash2, Settings, ChevronRight } from "lucide-react";
+import { ExternalLink, Trash2, Settings, ChevronRight, Brain, ScrollText } from "lucide-react";
 import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
@@ -14,7 +15,39 @@ import { ProjectSettingsForm } from "@/components/projects/project-settings-form
 import { AgentSelect } from "@/components/projects/agent-select";
 import { ProjectMetaEditor } from "@/components/projects/project-meta-editor";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
+// v0.10.0 需求1：项目记忆（与全局记忆同一套列表 / 编辑区）与项目指令（按智能体给出的
+// 指令文件清单就地编辑）两个页签；卡片菜单「项目记忆」的落点请求经 project-section-nav。
+import { MemoryPanel } from "@/features/memory/memory-panel";
+import { ProjectInstructionsPanel } from "@/features/memory/project-instructions-panel";
+import { clearProjectSection, useProjectSectionRequest } from "@/features/memory/project-section-nav";
 import type { Project, ProjectMeta, ProjectMergeInfo } from "@/types";
+
+/** 详情面板的页签：项目信息 / 项目配置 / 项目记忆 / 项目指令。 */
+type ProjectDetailTab = "info" | "config" | "memory" | "instructions";
+
+function DetailTab({ id, active, onSelect, icon, children }: {
+  id: ProjectDetailTab;
+  active: ProjectDetailTab;
+  onSelect: (tab: ProjectDetailTab) => void;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
+  const selected = active === id;
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      className={`flex-1 px-3 py-2.5 text-sm font-medium transition-colors ${
+        selected ? "border-b-2 border-primary text-primary" : "text-muted-foreground hover:text-foreground"
+      }`}
+      onClick={() => onSelect(id)}
+    >
+      {icon}
+      {children}
+    </button>
+  );
+}
 
 interface ProjectDetailProps {
   project: Project;
@@ -37,7 +70,14 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
   };
   const { t } = useTranslation();
   const { confirm: confirmDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
-  const [activeTab, setActiveTab] = useState<"info" | "config">("info");
+  // v0.10.0 需求1：项目卡片菜单「项目记忆」带过来的一次性请求——面板已打开时再点一次也会切过去。
+  const sectionRequest = useProjectSectionRequest(project.encoded_name);
+  const [activeTab, setActiveTab] = useState<ProjectDetailTab>(() => (sectionRequest?.section === "memory" ? "memory" : "info"));
+  useEffect(() => {
+    if (!sectionRequest) return;
+    setActiveTab(sectionRequest.section === "memory" ? "memory" : "info");
+    clearProjectSection();
+  }, [sectionRequest]);
   // v0.7.0 需求一：管理作用域 agent_id（load_claude_md 必填）。
   const { agents, manageAgentId } = useAgent();
   // 项目配置按「识别本项目的智能体」切换（agent_ids 来自各 agent 的项目扫描，
@@ -83,10 +123,8 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
           ? OPENCODE_MODEL_CATALOG.map((m) => ({ value: m.value, label: t(m.labelKey) }))
           : CLAUDE_MODEL_CATALOG.map((m) => ({ value: m.value, label: t(m.labelKey) }))
         : [];
-  const { data: claudeMd } = useInvoke<string | null>(
-    effectiveSettingsAgentId ? "load_claude_md" : "",
-    { agentId: effectiveSettingsAgentId, projectPath: project.path },
-  );
+  // v0.10.0 需求1：原先这里只读展示 CLAUDE.md——现在「项目指令」页签按智能体给出的
+  // 指令文件清单就地编辑（含 CLAUDE.md），只读卡片不再需要。
 
   const handleRemove = async () => {
     const confirmed = await confirmDialog({
@@ -127,32 +165,26 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
         <div className="flex-1" />
       </div>
 
-      {/* Tab bar */}
-      <div className="flex border-b border-border">
-        <button
-          className={`flex-1 px-4 py-2.5 text-sm font-medium transition-colors ${
-            activeTab === "info"
-              ? "border-b-2 border-primary text-primary"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-          onClick={() => setActiveTab("info")}
-        >
-          {t("projectConfig.info")}
-        </button>
-        <button
-          className={`flex-1 px-4 py-2.5 text-sm font-medium transition-colors ${
-            activeTab === "config"
-              ? "border-b-2 border-primary text-primary"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-          onClick={() => setActiveTab("config")}
-        >
-          <Settings className="mr-1.5 inline h-3.5 w-3.5" />
+      {/* Tab bar（v0.10.0 需求1：补 tablist / tab 语义，并新增「项目记忆」「项目指令」两页签） */}
+      <div className="flex border-b border-border" role="tablist" aria-label={t("projects.title")}>
+        <DetailTab id="info" active={activeTab} onSelect={setActiveTab}>{t("projectConfig.info")}</DetailTab>
+        <DetailTab id="config" active={activeTab} onSelect={setActiveTab} icon={<Settings className="mr-1.5 inline h-3.5 w-3.5" />}>
           {t("projectConfig.config")}
-        </button>
+        </DetailTab>
+        <DetailTab id="memory" active={activeTab} onSelect={setActiveTab} icon={<Brain className="mr-1.5 inline h-3.5 w-3.5" />}>
+          {t("memory.projectTitle")}
+        </DetailTab>
+        <DetailTab id="instructions" active={activeTab} onSelect={setActiveTab} icon={<ScrollText className="mr-1.5 inline h-3.5 w-3.5" />}>
+          {t("memory.projectInstructionsTitle")}
+        </DetailTab>
       </div>
 
-      {/* Content */}
+      {/* Content。记忆页签要自己管滚动（列表与编辑区各自滚动），其余页签整体滚动。 */}
+      {activeTab === "memory" ? (
+        <div className="min-h-0 flex-1">
+          <MemoryPanel projectPath={project.path} title="" layout="stack" />
+        </div>
+      ) : (
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {activeTab === "info" ? (
           <>
@@ -205,17 +237,6 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
               </CardContent>
             </Card>
 
-            {project.has_claude_md && claudeMd && (
-              <Card>
-                <CardContent className="p-3">
-                  <p className="text-sm font-medium mb-2">CLAUDE.md</p>
-                  <pre className="text-xs whitespace-pre-wrap break-words max-h-48 overflow-y-auto text-muted-foreground font-mono bg-muted rounded p-2">
-                    {claudeMd}
-                  </pre>
-                </CardContent>
-              </Card>
-            )}
-
             <div className="space-y-2">
               <Button className="w-full justify-start gap-2" onClick={() => onViewSessions(project.encoded_name)}>
                 <MessageSquare className="h-4 w-4" />
@@ -258,6 +279,9 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
               )}
             </div>
           </>
+        ) : activeTab === "instructions" ? (
+          // v0.10.0 需求1：项目指令——按页头选中的智能体给出指令文件清单，就地编辑。
+          <ProjectInstructionsPanel agentId={effectiveSettingsAgentId} projectPath={project.path} />
         ) : (
           <div className="space-y-4">
             {projectAgents.length > 0 ? (
@@ -283,6 +307,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

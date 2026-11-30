@@ -10,6 +10,9 @@ import { PluginsPage } from "./plugins-page";
 import { AppearancePage } from "./appearance-page";
 // v0.9.8 需求5（合并版）：装备推荐设置页。
 import { RecommendPage } from "./recommend-page";
+// v0.10.0 需求1：管理页「记忆与指令」分组下的两个子页（个性化指令 / 记忆与进化）。
+import { MemoryInstructionPage } from "./memory-instruction-page";
+import { MemoryEvolvePage } from "./memory-evolve-page";
 import {
   FolderOpen,
   Rocket,
@@ -23,6 +26,8 @@ import {
   Settings2,
   DatabaseBackup,
   Sparkles,
+  Brain,
+  ScrollText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 // 批次5（v0.9.5 需求1 GUI 改造）：会话区 → 管理页导航事件。
@@ -36,8 +41,6 @@ interface ManagePageProps {
   navigateToProjects?: number;
   /** v0.9.2 需求10：变化时切到「模型设置」子页（会话页「前往配置」入口）。 */
   navigateToAgentModels?: number;
-  /** v0.9.3 需求13 C4-slice2c：pipeline 插件「作为任务启动」（插件详情入口）。 */
-  onLaunchPipeline?: (pluginId: string, name: string) => void;
   /** v0.9.7 需求3 C1：描述需求创建插件（跳会话页预填创作指令）。 */
   onLaunchDescribe?: (text: string) => void;
   projects: Project[] | null;
@@ -79,6 +82,16 @@ const menuGroups: { titleKey: string; titleFallback: string; items: ManageMenuIt
       { id: "agent-backups", icon: DatabaseBackup, labelKey: "manage.menuBackups", fallback: "配置备份" },
     ],
   },
+  // v0.10.0 需求1：第四组「记忆与指令」——插在「智能体设置」之后、「系统」之前
+  //（04 §一，用户裁决）。两个子页各自是独立页面，页面内直接编辑。
+  {
+    titleKey: "manage.groupMemory",
+    titleFallback: "记忆与指令",
+    items: [
+      { id: "memory-instruction", icon: ScrollText, labelKey: "manage.menuMemoryInstruction", fallback: "个性化指令" },
+      { id: "memory-evolve", icon: Brain, labelKey: "manage.menuMemoryEvolve", fallback: "记忆与进化" },
+    ],
+  },
   {
     titleKey: "manage.groupSystem",
     titleFallback: "系统",
@@ -110,7 +123,7 @@ const agentSectionTab: Partial<Record<AgentConfigSection, ManageTab>> = {
   advanced: "agent-advanced",
 };
 
-export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigateToAgentModels, onLaunchPipeline, onLaunchDescribe, projects, projectMetas, refetchProjects, refetchProjectMetas }: ManagePageProps) {
+export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigateToAgentModels, onLaunchDescribe, projects, projectMetas, refetchProjects, refetchProjectMetas }: ManagePageProps) {
   const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState<ManageTab>("projects");
   const prevNavRef = useRef(0);
@@ -247,13 +260,15 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
         )}
         {activeTab === "plugins" && (
           <PluginsPage
-            onLaunchPipeline={onLaunchPipeline}
             onLaunchDescribe={onLaunchDescribe}
             onNavigateConfig={handleNavigateMarketConfig}
           />
         )}
         {activeTab === "appearance" && <AppearancePage />}
         {activeTab === "recommend" && <RecommendPage />}
+        {/* v0.10.0 需求1：「记忆与指令」两个子页——独立页面（非 ConfigPage 子页）。 */}
+        {activeTab === "memory-instruction" && <MemoryInstructionPage />}
+        {activeTab === "memory-evolve" && <MemoryEvolvePage />}
         {activeTab === "commands" && <CommandsPage />}
         {activeTab === "env" && (
           // 需求4 反馈裁决（2026-11-12 二轮）：主动进入形态——左侧菜单保留，

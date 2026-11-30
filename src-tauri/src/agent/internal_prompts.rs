@@ -1,15 +1,19 @@
 //! 内部提示词统一管理（v0.9.5 重构）：注入标记对、话术版本登记、回放剥离
 //! 的唯一真相源（DEVELOP_READ.MD §7.5「标记单源」的宿主）。
 //!
-//! 三类会话注入块（标记对包裹，agent 可见、展示面剥离；注入形态为用户消息的
+//! 六类会话注入块（标记对包裹，agent 可见、展示面剥离；注入形态为用户消息的
 //! **后缀**追加）：
 //! - `<JISHU-TOOL-PLUGINS>`   工具插件说明（v0.8.1 需求7）
 //! - `<JISHU-MCP-HINT>`       MCP 解析服务提示（v0.9.1 需求12）
 //! - `<JISHU-IMAGE-DISPATCH>` 图片识图路由（v0.9.5 需求2/T9）
+//! - `<JISHU-EQUIP-CATALOG>`  装备目录（v0.9.8 需求5）
+//! - `<JISHU-SESSION-PINNED>` 会话钉住（对话记忆，v0.10.0 需求1）
+//! - `<JISHU-MEMORY-GUIDE>`   用户记忆与指令引导（v0.10.0 需求1，殿后最后）
 //!
-//! 另有一类节点级注入块（orchestrator 执行契约，同为用户消息后缀）：
-//! - `<JISHU-EXEC-CONTRACT>`  任务节点 permission_scope 硬契约（v0.9.5 格式
-//!   统一时自 `[JISHU-PROMT:开始/结束]` 配对块前缀换标，旧格式不剥）
+//! 另有一类**已退役**的注入块（v0.10.0 随现有任务实现清除，不再注入）：
+//! - `<JISHU-EXEC-CONTRACT>`  原任务节点 permission_scope 硬契约。话术文件与
+//!   版本登记已删，标记对与剥离分支保留——清除之前落盘的会话日志里仍有这种
+//!   块，回放时必须照常剥净（见 [`strip_exec_contract_block`]）。
 //!
 //! 标记命名规范（用户裁决 2026-09-30）：`JISHU-` 前缀 + 大写横线，尖括号
 //! 标签形态；**不做历史格式兼容**（旧小写连字符标记与 legacy 纯行/配对块
@@ -33,6 +37,7 @@ pub const MCP_HINT_OPEN: &str = "<JISHU-MCP-HINT>";
 pub const MCP_HINT_CLOSE: &str = "</JISHU-MCP-HINT>";
 pub const IMAGE_DISPATCH_OPEN: &str = "<JISHU-IMAGE-DISPATCH>";
 pub const IMAGE_DISPATCH_CLOSE: &str = "</JISHU-IMAGE-DISPATCH>";
+/// 已退役的注入块标记（v0.10.0）：不再注入，只为剥离历史会话日志而保留。
 pub const EXEC_CONTRACT_OPEN: &str = "<JISHU-EXEC-CONTRACT>";
 pub const EXEC_CONTRACT_CLOSE: &str = "</JISHU-EXEC-CONTRACT>";
 /// 需求5（v0.9.8 合并版）：装备目录注入块（用户消息后缀；agent 侧装备
@@ -40,6 +45,15 @@ pub const EXEC_CONTRACT_CLOSE: &str = "</JISHU-EXEC-CONTRACT>";
 /// 是 **UI 渲染指令**（前端解析成推荐卡），**不在剥离链**——两码事。
 pub const EQUIP_CATALOG_OPEN: &str = "<JISHU-EQUIP-CATALOG>";
 pub const EQUIP_CATALOG_CLOSE: &str = "</JISHU-EQUIP-CATALOG>";
+/// v0.10.0 需求1（记忆与指令体系）：会话钉住（对话记忆）注入块——用户从本对话
+/// 钉入的重点上下文，全文携带；生命周期跟会话走，独立于持久记忆引导块。
+pub const SESSION_PINNED_OPEN: &str = "<JISHU-SESSION-PINNED>";
+pub const SESSION_PINNED_CLOSE: &str = "</JISHU-SESSION-PINNED>";
+/// v0.10.0 需求1：用户记忆与指令引导块（两层记忆概览 + 使用规则 + 全局指令）。
+/// 后缀顺序里殿后最后（记忆是背景层），会话钉住块在它之前；回放时两个块
+/// 最先剥（见 [`strip_internal_prompts`]）。
+pub const MEMORY_GUIDE_OPEN: &str = "<JISHU-MEMORY-GUIDE>";
+pub const MEMORY_GUIDE_CLOSE: &str = "</JISHU-MEMORY-GUIDE>";
 
 // ---------------------------------------------------------------------------
 // 话术版本登记（resources/prompts/，台账见该目录 CHANGELOG.md）
@@ -91,17 +105,6 @@ pub const PROMPT_TOOL_HEADER: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/tool-header.md"),
 };
 
-/// orchestrator 节点执行契约正文（v1）。占位符由 orchestrator 引擎
-/// （execute.rs agent_prompt_with_policy）按节点 permission_scope 填充：
-/// `{{read_files}}` / `{{write_files}}` / `{{run_commands}}` /
-/// `{{access_network}}` / `{{deploy}}`。剥离时标记与契约正文一并移除
-/// （机器契约，非话术展示）。
-pub const PROMPT_EXEC_CONTRACT: VersionedPrompt = VersionedPrompt {
-    id: "exec-contract",
-    version: 1,
-    body: include_str!("../../resources/prompts/exec-contract.md"),
-};
-
 /// 工具块内 MCP 服务小节正文（v1）。占位符由 tool_plugin::render_tool_block
 /// 按选中插件填充：`{{display_name}}` / `{{plugin_id}}`。三轮评审 C15：
 /// 自 f1a960e 起内联于代码，按话术三件套纪律迁入文件（同批修正「为名干」
@@ -124,6 +127,53 @@ pub const PROMPT_EQUIP_CATALOG: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/equip-catalog.md"),
 };
 
+/// 用户记忆与指令引导块正文（v0.10.0 需求1，v1）。占位符由
+/// memory_inject::render_memory_guide 按四种裁剪形态填充：
+/// `{{global_overview}}` / `{{project_name}}` / `{{project_overview}}` /
+/// `{{global_root}}` / `{{project_root}}` / `{{instructions}}`。
+/// 文件里的 `{{#overview}}…{{/overview}}` 是**裁剪片段标记**（不是占位符）：
+/// 包住的文字只对「有记忆」成立，「无记忆只有指令」形态整段去掉，其余形态
+/// 原样保留——话术一个字不回迁代码。
+pub const PROMPT_MEMORY_GUIDE: VersionedPrompt = VersionedPrompt {
+    id: "memory-guide",
+    version: 1,
+    body: include_str!("../../resources/prompts/memory-guide.md"),
+};
+
+/// 会话钉住（对话记忆）块正文（v0.10.0 需求1，v1）。占位符
+/// `{{pinned_items}}` 由 memory_inject::render_session_pinned 填成编号的
+/// 钉住条目全文。
+pub const PROMPT_SESSION_PINNED: VersionedPrompt = VersionedPrompt {
+    id: "session-pinned",
+    version: 1,
+    body: include_str!("../../resources/prompts/session-pinned.md"),
+};
+
+/// 记忆引导块**补发形态**的块首状态行（文档 02 §三）：过线 / 压缩后补发时
+/// 置于块首，让 agent 知道这是周期性刷新而非新指令；两次注入之间用户改过的
+/// 记忆 / 指令以补发版为准。无占位符，memory_inject 经 [`prompt_body`] 整行取用。
+pub const PROMPT_MEMORY_GUIDE_RESEND: VersionedPrompt = VersionedPrompt {
+    id: "memory-guide-resend",
+    version: 1,
+    body: include_str!("../../resources/prompts/memory-guide-resend.md"),
+};
+
+/// 会话钉住块**补发形态**的块首状态行（文档 02 §七）。无占位符。
+pub const PROMPT_SESSION_PINNED_RESEND: VersionedPrompt = VersionedPrompt {
+    id: "session-pinned-resend",
+    version: 1,
+    body: include_str!("../../resources/prompts/session-pinned-resend.md"),
+};
+
+/// 记忆引导块「无记忆只有指令」形态的一行说明（文档 02 §二）：两层记忆都空
+/// （新用户）时替代概览段，告诉 agent 现在没有记忆、但可以按规则创建。
+/// 无占位符。
+pub const PROMPT_MEMORY_GUIDE_EMPTY_NOTE: VersionedPrompt = VersionedPrompt {
+    id: "memory-guide-empty-note",
+    version: 1,
+    body: include_str!("../../resources/prompts/memory-guide-empty-note.md"),
+};
+
 /// 登记在册的全部内部提示词。启动时的版本锚点日志、登记健全性测试、台账
 /// 对账都从这里取——新增话术只改这一处。
 ///
@@ -134,10 +184,25 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_MCP_HINT,
         &PROMPT_IMAGE_DISPATCH,
         &PROMPT_TOOL_HEADER,
-        &PROMPT_EXEC_CONTRACT,
         &PROMPT_MCP_SECTION,
         &PROMPT_EQUIP_CATALOG,
+        &PROMPT_MEMORY_GUIDE,
+        &PROMPT_SESSION_PINNED,
+        &PROMPT_MEMORY_GUIDE_RESEND,
+        &PROMPT_SESSION_PINNED_RESEND,
+        &PROMPT_MEMORY_GUIDE_EMPTY_NOTE,
     ]
+}
+
+/// 按登记 id 取话术正文（归一后的标记内正文）。注入方（memory_inject 等）
+/// 一律经这里读话术：每个话术文件只在登记处 `include_str!` 一份，别处不再
+/// 出现第二份。未登记 → None（守卫测试兜住登记表，运行时调用方按「这块
+/// 话术缺失」降级）。
+pub fn prompt_body(id: &str) -> Option<String> {
+    registered_prompts()
+        .iter()
+        .find(|prompt| prompt.id == id)
+        .map(|prompt| prompt.body())
 }
 
 /// 版本锚点一行（`<id> v<版本>` 逗号分隔）。启动日志打印它；历史会话剥离
@@ -157,9 +222,16 @@ pub fn version_anchor_line() -> String {
 /// 剥离全部内部提示词注入块。无标记时原样返回；幂等。
 /// 不做历史格式兼容（用户裁决 2026-09-30）：旧小写连字符标记、legacy
 /// `[图片处理]` 行前缀与 `[JISHU-PROMT]` 配对块不再剥。
+///
+/// 顺序按后缀追加的**逆序**：记忆引导块殿后最后、会话钉住块在它之前，所以
+/// 这两个块最先剥（v0.10.0 需求1）；其后依次是装备目录、图片派发、MCP 提示、
+/// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
+/// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
     strip_equip_catalog_block(&strip_image_dispatch_block(&strip_mcp_hint_block(
-        &strip_plugins_block(&strip_exec_contract_block(text)),
+        &strip_plugins_block(&strip_exec_contract_block(&strip_session_pinned_block(
+            &strip_memory_guide_block(text),
+        ))),
     )))
 }
 
@@ -194,7 +266,7 @@ pub fn extract_tool_snapshot(text: &str) -> (String, Vec<String>) {
     (strip_internal_prompts(text), ids)
 }
 
-/// 剥离一对标记之间的注入块（回放不可见的统一实现，五种标记共用）。
+/// 剥离一对标记之间的注入块（回放不可见的统一实现，七种标记共用）。
 ///
 /// - 块在末尾（后缀注入的常态）：只留标记之前的内容。
 /// - 块在中间——引擎取消善期多条缓冲消息拼成一条 prompt，前一条消息的注入块
@@ -208,7 +280,7 @@ pub fn extract_tool_snapshot(text: &str) -> (String, Vec<String>) {
 /// - 未闭合（异常半写）：丢弃其后内容，保守清理。
 ///
 /// `keep_blank_prefix`：标记之前只有空白时要不要原样保留。工具块自 v0.9.5 起
-/// 就是「前缀原样保留」的写法，其余四种一直是不保留；各自既有行为这里不改。
+/// 就是「前缀原样保留」的写法，其余六种一直是不保留；各自既有行为这里不改。
 fn strip_block(text: &str, open: &str, close: &str, keep_blank_prefix: bool) -> Option<String> {
     let mut current = text.to_string();
     let mut stripped = false;
@@ -256,8 +328,9 @@ fn strip_first_block(
     Some(result.trim_end().to_string())
 }
 
-/// 剥离 <JISHU-EXEC-CONTRACT>…</JISHU-EXEC-CONTRACT>（orchestrator 节点执行
-/// 契约）：标记与契约正文一并移除（机器契约，正文不展示）。
+/// 剥离 <JISHU-EXEC-CONTRACT>…</JISHU-EXEC-CONTRACT>（已退役的任务节点执行
+/// 契约）：标记与契约正文一并移除（机器契约，正文不展示）。只为历史会话
+/// 日志的回放保留——清除之前落盘的用户消息里仍可能带这种块。
 fn strip_exec_contract_block(text: &str) -> String {
     strip_block(text, EXEC_CONTRACT_OPEN, EXEC_CONTRACT_CLOSE, false)
         .unwrap_or_else(|| text.to_string())
@@ -283,6 +356,20 @@ fn strip_image_dispatch_block(text: &str) -> String {
 /// 需求5 合并版：agent 信息供给，展示面不可见）。
 fn strip_equip_catalog_block(text: &str) -> String {
     strip_block(text, EQUIP_CATALOG_OPEN, EQUIP_CATALOG_CLOSE, false)
+        .unwrap_or_else(|| text.to_string())
+}
+
+/// 剥离 <JISHU-MEMORY-GUIDE>…</JISHU-MEMORY-GUIDE>（用户记忆与指令引导块，
+/// v0.10.0 需求1：后缀里殿后最后，展示面不可见）。
+fn strip_memory_guide_block(text: &str) -> String {
+    strip_block(text, MEMORY_GUIDE_OPEN, MEMORY_GUIDE_CLOSE, false)
+        .unwrap_or_else(|| text.to_string())
+}
+
+/// 剥离 <JISHU-SESSION-PINNED>…</JISHU-SESSION-PINNED>（会话钉住块，
+/// v0.10.0 需求1：钉住的是用户在别处已经看过的内容，回放不再重复展示）。
+fn strip_session_pinned_block(text: &str) -> String {
+    strip_block(text, SESSION_PINNED_OPEN, SESSION_PINNED_CLOSE, false)
         .unwrap_or_else(|| text.to_string())
 }
 
@@ -321,6 +408,8 @@ mod tests {
                 IMAGE_DISPATCH_OPEN,
                 EXEC_CONTRACT_OPEN,
                 EQUIP_CATALOG_OPEN,
+                MEMORY_GUIDE_OPEN,
+                SESSION_PINNED_OPEN,
             ] {
                 assert!(
                     !body.contains(marker),
@@ -343,16 +432,6 @@ mod tests {
         assert!(PROMPT_MCP_HINT
             .body()
             .contains("## jishu-hub — MCP 解析服务"));
-        let contract = PROMPT_EXEC_CONTRACT.body();
-        for ph in [
-            "{{read_files}}",
-            "{{write_files}}",
-            "{{run_commands}}",
-            "{{access_network}}",
-            "{{deploy}}",
-        ] {
-            assert!(contract.contains(ph), "执行契约缺占位符 {ph}");
-        }
         let mcp_section = PROMPT_MCP_SECTION.body();
         assert!(
             mcp_section.contains("{{display_name}}"),
@@ -362,6 +441,119 @@ mod tests {
             mcp_section.contains("{{plugin_id}}"),
             "缺 {{plugin_id}} 占位符"
         );
+    }
+
+    // ── v0.10.0 需求1（MU-5）：记忆引导块 / 会话钉住块登记与剥离 ──
+
+    /// 两个新标记各自成对、互不为对方的前缀（剥离按标记匹配，前缀重叠会误伤）。
+    #[test]
+    fn memory_markers_are_distinct_pairs() {
+        for (open, close) in [
+            (MEMORY_GUIDE_OPEN, MEMORY_GUIDE_CLOSE),
+            (SESSION_PINNED_OPEN, SESSION_PINNED_CLOSE),
+        ] {
+            assert!(open.starts_with("<JISHU-") && open.ends_with('>'));
+            // 闭合标记 = 起始标记把首个 `<` 换成 `</`
+            assert_eq!(close, open.replacen('<', "</", 1));
+            assert!(!open.contains(close) && !close.contains(open));
+        }
+        assert!(!MEMORY_GUIDE_OPEN.contains("SESSION-PINNED"));
+        assert!(!SESSION_PINNED_OPEN.contains("MEMORY-GUIDE"));
+    }
+
+    /// 按 id 取话术正文：与登记常量同文；未登记 → None。
+    #[test]
+    fn prompt_body_lookup_matches_registry() {
+        for prompt in registered_prompts() {
+            assert_eq!(
+                prompt_body(prompt.id).as_deref(),
+                Some(prompt.body().as_str())
+            );
+        }
+        assert_eq!(
+            prompt_body("memory-guide").as_deref(),
+            Some(PROMPT_MEMORY_GUIDE.body().as_str())
+        );
+        assert!(prompt_body("no-such-prompt").is_none());
+        // 登记表里 id 不重复（按 id 查才有唯一解）
+        let mut ids: Vec<&str> = registered_prompts().iter().map(|p| p.id).collect();
+        ids.sort();
+        let count = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
+    }
+
+    /// 记忆体系五条话术的正文对账（文档 02）：两条补发状态行、一行「无记忆」
+    /// 说明都只含说明本身；两个主话术的占位符在位且不混入标记。
+    #[test]
+    fn memory_prompts_carry_expected_text() {
+        assert_eq!(
+            PROMPT_MEMORY_GUIDE_RESEND.body(),
+            "（定期同步：以下为用户记忆与指令的最新状态，为此前已注入内容的刷新）"
+        );
+        assert_eq!(
+            PROMPT_SESSION_PINNED_RESEND.body(),
+            "（定期同步：以下为用户钉入重点上下文的刷新，非新钉入内容）"
+        );
+        assert_eq!(
+            PROMPT_MEMORY_GUIDE_EMPTY_NOTE.body(),
+            "（用户尚未建立记忆；用户要求记住信息时可按上述规则创建）"
+        );
+        for id in [
+            PROMPT_MEMORY_GUIDE_RESEND.id,
+            PROMPT_SESSION_PINNED_RESEND.id,
+            PROMPT_MEMORY_GUIDE_EMPTY_NOTE.id,
+        ] {
+            assert_eq!(
+                prompt_body(id).map(|b| b.lines().count()),
+                Some(1),
+                "{id} 应是单行话术"
+            );
+        }
+        let guide = PROMPT_MEMORY_GUIDE.body();
+        for ph in [
+            "{{global_overview}}",
+            "{{project_name}}",
+            "{{project_overview}}",
+            "{{global_root}}",
+            "{{project_root}}",
+            "{{instructions}}",
+        ] {
+            assert!(guide.contains(ph), "memory-guide 缺占位符 {ph}");
+        }
+        assert!(PROMPT_SESSION_PINNED.body().contains("{{pinned_items}}"));
+    }
+
+    /// 真实后缀顺序（chat.rs compose_tool_message）：消息 → 工具块 → 装备目录 →
+    /// 会话钉住 → 记忆引导。整体剥净只留消息，工具快照照常取到。
+    #[test]
+    fn strips_suffix_memory_blocks_appended_last() {
+        let equip = format!("{EQUIP_CATALOG_OPEN}\n目录正文\n{EQUIP_CATALOG_CLOSE}");
+        let pinned = format!(
+            "{SESSION_PINNED_OPEN}\n# 重点上下文（用户从本对话钉入）\n\n1. 端口是 48080\n{SESSION_PINNED_CLOSE}"
+        );
+        let guide = format!(
+            "{MEMORY_GUIDE_OPEN}\n# 用户记忆与指令\n\n- 全局记忆：a.md | 摘要\n\n## 用户指令（每轮生效）\n\n回答用中文\n{MEMORY_GUIDE_CLOSE}"
+        );
+        let injected = format!(
+            "你好\n\n{}\n\n{equip}\n\n{pinned}\n\n{guide}",
+            tool_block(&[("gh", "GitHub CLI")])
+        );
+        assert_eq!(strip_internal_prompts(&injected), "你好");
+        let (clean, ids) = extract_tool_snapshot(&injected);
+        assert_eq!(clean, "你好");
+        assert_eq!(ids, vec!["gh".to_string()]);
+        // 只有记忆引导块（补发的常态：常常只有它一块）
+        let only_guide = format!("继续\n\n{guide}");
+        assert_eq!(strip_internal_prompts(&only_guide), "继续");
+        // 只有钉住块
+        let only_pinned = format!("继续\n\n{pinned}");
+        assert_eq!(strip_internal_prompts(&only_pinned), "继续");
+        // 两个块单独出现也幂等
+        for text in [only_guide.as_str(), only_pinned.as_str(), injected.as_str()] {
+            let once = strip_internal_prompts(text);
+            assert_eq!(strip_internal_prompts(&once), once);
+        }
     }
 
     // ── 新后缀注入形态（v0.9.5 起：用户消息在前，注入块追加在后）──
@@ -397,10 +589,11 @@ mod tests {
         assert_eq!(strip_internal_prompts(&injected), "普通消息");
     }
 
+    /// 历史会话兼容（v0.10.0）：执行契约块已随任务实现清除、不再注入，但
+    /// 清除之前落盘的用户消息里仍带它——回放剥离必须把标记与契约正文一并
+    /// 剥净（标记对与剥离分支为此保留）。
     #[test]
     fn strips_suffix_exec_contract_with_body() {
-        // orchestrator 节点消息：正文在前（execute.rs 后缀注入），契约标记与
-        // 契约正文一并剥净。
         let injected = format!(
             "实现登录页面\n\n{}Task Orchestrator execution contract:\n- read_files: true\n{}",
             EXEC_CONTRACT_OPEN, EXEC_CONTRACT_CLOSE
@@ -467,7 +660,7 @@ mod tests {
 
     /// 注入块夹在两条消息中间（取消善期多条缓冲消息拼成一条 prompt）：剥离后
     /// 两段之间保留一个空行。修前把块后面的换行全部吃掉，前一段以单个换行
-    /// 收尾时两段连成「第一条第二条」。五种标记逐个验，紧凑 / 宽松 / CRLF。
+    /// 收尾时两段连成「第一条第二条」。七种标记逐个验，紧凑 / 宽松 / CRLF。
     #[test]
     fn block_between_two_messages_keeps_paragraph_break() {
         let blocks = [
@@ -481,6 +674,14 @@ mod tests {
             (
                 EQUIP_CATALOG_OPEN,
                 format!("{EQUIP_CATALOG_OPEN}目录正文{EQUIP_CATALOG_CLOSE}"),
+            ),
+            (
+                SESSION_PINNED_OPEN,
+                format!("{SESSION_PINNED_OPEN}钉住正文{SESSION_PINNED_CLOSE}"),
+            ),
+            (
+                MEMORY_GUIDE_OPEN,
+                format!("{MEMORY_GUIDE_OPEN}引导正文{MEMORY_GUIDE_CLOSE}"),
             ),
         ];
         for (open, block) in &blocks {
@@ -528,6 +729,14 @@ mod tests {
             (
                 EQUIP_CATALOG_OPEN,
                 format!("{EQUIP_CATALOG_OPEN}目录正文{EQUIP_CATALOG_CLOSE}"),
+            ),
+            (
+                SESSION_PINNED_OPEN,
+                format!("{SESSION_PINNED_OPEN}钉住正文{SESSION_PINNED_CLOSE}"),
+            ),
+            (
+                MEMORY_GUIDE_OPEN,
+                format!("{MEMORY_GUIDE_OPEN}引导正文{MEMORY_GUIDE_CLOSE}"),
             ),
         ];
         for (open, block) in &blocks {
