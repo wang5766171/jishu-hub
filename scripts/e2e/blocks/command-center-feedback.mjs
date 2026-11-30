@@ -1040,22 +1040,26 @@ export const commandCenterFeedbackCases = [
       const view = ccPage(ctx).locator('[data-task-view="artifacts"]');
       await expect(view).toBeVisible({ timeout: 8000 });
       await expect(view.locator("[data-artifact-list]")).toContainText("个文件", { timeout: 20000 });
-      // 等读完（刚进来时任务可能被重新选中一次、列表会再读一遍）：读的提示没了，要么有文件行，要么是空态。
-      await expect(view.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
-      await expect(view.locator("[data-artifact-file], [data-artifact-empty]").first()).toBeVisible({ timeout: 20000 });
+      // 等读完（刚进来时任务可能被重新选中一次、列表会再读一遍）：先等读到的结果出现（文件行 / 空态 /
+      // 读不到会话的说明），再等「正在读」消失——「正在读」在刚开始读之前也不存在，先等它会立刻过。
+      const settled = async () => {
+        await expect(view.locator("[data-artifact-file], [data-artifact-empty], [data-artifact-unreadable]").first()).toBeVisible({ timeout: 20000 });
+        await expect(view.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
+      };
+      await settled();
       const count = ((await view.locator("[data-artifact-count]").textContent()) || "").trim();
       const files = await view.locator("[data-artifact-file]").count();
       const empty = await view.locator("[data-artifact-empty]").count();
-      if (files === 0 && empty !== 1) throw new Error("没有文件却不是空态");
+      const unreadable = await view.locator("[data-artifact-unreadable]").count();
+      if (files === 0 && empty !== 1 && unreadable === 0) throw new Error("没有文件却不是空态（也没有「读不到会话」的说明）");
       if (files > 0 && empty !== 0) throw new Error("有文件却显示了空态");
       await ctx.shot(files > 0 ? "FB15-产物视图" : "FB15-产物空态");
       await selectTask(ctx, tasks[1].id);
       await expect(view).toBeVisible({ timeout: 8000 });
-      await expect(view.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
-      await expect(view.locator("[data-artifact-file], [data-artifact-empty]").first()).toBeVisible({ timeout: 20000 });
+      await settled();
       await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
-      return { 任务条三项: names, 第一个任务的文件数: count, 空态: empty === 1, 换任务后仍是产物: true };
+      return { 任务条三项: names, 第一个任务的文件数: count, 空态: empty === 1, 读不到会话的步骤: unreadable, 换任务后仍是产物: true };
     },
   },
 ];

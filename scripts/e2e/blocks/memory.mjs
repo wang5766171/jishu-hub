@@ -1776,7 +1776,8 @@ const mgBlocks2 = [
       await expect(page.locator("[data-memory-project-list], [data-memory-project-view]")).toBeVisible({ timeout: 15000 });
       await expect(page.getByText(/项目记忆对所有智能体生效/).first()).toBeVisible({ timeout: 8000 });
       await expect(page.getByRole("button", { name: "导出", exact: true })).toHaveCount(0);
-      await page.locator("[data-memory-project-list]").waitFor({ timeout: 15000 }).catch(() => {});
+      // 等读完（各项目的条数是问后端的）：有项目行或空态出现再数。
+      await expect(page.locator("[data-memory-project-row], [data-memory-project-empty]").first()).toBeVisible({ timeout: 20000 });
       const rows = page.locator("[data-memory-project-row]");
       const listed = await rows.count();
       const sample = await rows.evaluateAll((els) => els.slice(0, 6).map((e) => e.textContent.trim()));
