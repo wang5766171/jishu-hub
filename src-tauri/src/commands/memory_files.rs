@@ -30,6 +30,19 @@ async fn off_main_thread<T: Send + 'static>(
         .map_err(|e| format!("后台任务异常退出：{e}"))?
 }
 
+fn project_counts(project_paths: Vec<String>) -> Vec<ProjectMemoryCount> {
+    project_paths
+        .into_iter()
+        .map(|path| {
+            let layer = MemoryLayer::project(Path::new(&path));
+            ProjectMemoryCount {
+                count: memory_files::topic_count(&layer).unwrap_or(0),
+                path,
+            }
+        })
+        .collect()
+}
+
 /// 层定位：全局层不看项目路径；项目层按项目根（空 → 默认空间，与其他项目命令
 /// 同一兜底，v0.9.7 需求5 E2）。
 fn layer_of(scope: MemoryScope, project_path: Option<&str>) -> Result<MemoryLayer, String> {
@@ -555,6 +568,23 @@ pub(crate) async fn memory_counts(project_path: Option<String>) -> Result<Memory
     off_main_thread(move || counts_impl(project_path)).await
 }
 
+/// 一个项目的记忆条数（只数主题文件；记忆页「项目记忆」分区的项目清单用，
+/// v0.10.0 公司实测反馈轮第 2 条）。字段名用下划线（界面 `types.ts`）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ProjectMemoryCount {
+    pub path: String,
+    pub count: usize,
+}
+
+/// 问一批项目各有几条记忆。项目清单由界面给（它手里有扫描结果；这里不再扫一遍——
+/// 扫描要探每家智能体，冷启动十几秒）。某个项目的目录读不了按 0 算，不让一个坏目录拖垮清单。
+#[tauri::command]
+pub(crate) async fn memory_project_counts(
+    project_paths: Vec<String>,
+) -> Result<Vec<ProjectMemoryCount>, String> {
+    off_main_thread(move || Ok(project_counts(project_paths))).await
+}
+
 #[tauri::command]
 pub(crate) async fn memory_heads(
     project_path: Option<String>,
@@ -566,6 +596,43 @@ pub(crate) async fn memory_heads(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_memory_counts_only_list_topic_files_and_tolerate_bad_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let with_memory = dir.path().join("has");
+        let without = dir.path().join("none");
+        let mem_dir = with_memory.join(".jishu-hub").join("memory");
+        std::fs::create_dir_all(&mem_dir).unwrap();
+        std::fs::write(mem_dir.join("deploy.md"), "---\nsummary: s\n---\nbody\n").unwrap();
+        std::fs::write(mem_dir.join("overview.md"), "# 记忆概览\n").unwrap();
+        std::fs::write(mem_dir.join("instructions.md"), "x\n").unwrap();
+        let paths = vec![
+            with_memory.to_string_lossy().into_owned(),
+            without.to_string_lossy().into_owned(),
+        ];
+        let out = project_counts(paths.clone());
+        assert_eq!(
+            out,
+            vec![
+                ProjectMemoryCount {
+                    path: paths[0].clone(),
+                    count: 1
+                },
+                ProjectMemoryCount {
+                    path: paths[1].clone(),
+                    count: 0
+                },
+            ],
+            "只有主题文件算数（概览 / 指令正文不算）；没有记忆目录的项目是 0"
+        );
+        // 回给界面的字段名用下划线。
+        let wire = serde_json::to_value(&out[0]).unwrap();
+        assert_eq!(wire["path"], serde_json::json!(paths[0]));
+        assert_eq!(wire["count"], serde_json::json!(1));
+        let bad = project_counts(vec![String::new()]);
+        assert_eq!(bad[0].count, 0, "空路径不报错");
+    }
 
     /// 测试隔离（与 session_models 同模式）：持进程级 env 锁 + 把 JISHU_HUB_HOME
     /// 指到一次性临时目录；guard 析构时恢复原值。字段顺序即析构顺序。

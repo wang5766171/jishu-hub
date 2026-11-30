@@ -63,12 +63,12 @@ export async function pinText(
     return false;
   }
   try {
-    await memoryPinAdd(sessionId, {
+    const result = await memoryPinAdd(sessionId, {
       content: text,
       origin,
       originMessageId: messageIndex !== undefined ? buildOriginMessageId(sessionId, messageIndex) : undefined,
     });
-    notifyPinsChanged(sessionId);
+    notifyPinsChanged(sessionId, "add", result.item.id);
     showPinNotice("pinned");
     return true;
   } catch (err) {

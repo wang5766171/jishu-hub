@@ -150,6 +150,15 @@ export class MemoryBackend {
     this.state.pins.set(sessionId, items.map((item) => ({ ...item })));
   }
 
+  /** 记忆页「项目记忆」分区：各项目各有几条（只数主题文件；按 seeded 的项目层条目数）。 */
+  memory_project_counts(args: Args): Array<{ path: string; count: number }> {
+    const paths = (args.projectPaths as string[] | undefined) ?? [];
+    return paths.map((path) => ({
+      path,
+      count: [...this.state.topics.keys()].filter((key) => key.startsWith(`project|${path}|`)).length,
+    }));
+  }
+
   private topicKey(scope: string, projectPath: string | undefined, file: string): string {
     return `${scope}|${projectPath ?? ""}|${file}`;
   }

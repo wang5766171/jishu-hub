@@ -216,10 +216,23 @@ async function forgetMemories(ctx, projectOf) {
 // ── 会话头 / 钉住页面 ──
 const messageRows = (ctx) => ctx.page.locator('[data-turn-scope="main"] [data-message-index]');
 const pinnedPage = (ctx) => ctx.page.locator("[data-session-pinned-page]");
-const pinBadge = (ctx) => ctx.page.locator("button[data-pin-badge]");
-const memoryBadge = (ctx) => ctx.page.locator("button[data-memory-badge]");
+/** 会话头的「对话记忆」入口（v0.10.0 公司实测反馈轮第 3 条：原来两个小图标徽标换成它）。 */
+const dialogMemoryEntry = (ctx) => ctx.page.getByRole("button", { name: "对话记忆", exact: true }).first();
+const dialogMemoryPanel = (ctx) => ctx.page.locator("[data-dialog-memory]");
+/** 点入口打开「对话记忆」悬浮窗。 */
+async function openDialogMemory(ctx) {
+  await dialogMemoryEntry(ctx).click();
+  await expect(dialogMemoryPanel(ctx)).toBeVisible({ timeout: 8000 });
+}
+/** 收起悬浮窗（面板壳上的「收起为胶囊」，和人一样；入口只负责打开）。 */
+async function closeDialogMemory(ctx) {
+  if (!(await dialogMemoryPanel(ctx).count())) return;
+  await ctx.page.locator('[data-panel-id="session.dialog-memory"]').getByRole("button", { name: /收起为胶囊/ }).click();
+  await expect(dialogMemoryPanel(ctx)).toHaveCount(0, { timeout: 6000 });
+}
 async function openPinnedPage(ctx) {
-  await pinBadge(ctx).click();
+  await openDialogMemory(ctx);
+  await ctx.page.locator("[data-memory-open-pinned]").click();
   await expect(pinnedPage(ctx)).toBeVisible({ timeout: 8000 });
   // 页面根元素带着完整会话号：这是界面上唯一能直接拿到完整会话号的地方（会话头只显示 8 位短号）
   const fullId = (await pinnedPage(ctx).getAttribute("data-session-pinned-page")) || "";
@@ -1299,36 +1312,46 @@ const mgBlocks = [
 const mgBlocks2 = [
   {
     id: "MG-10",
-    name: "会话头徽标",
-    feature: "记忆徽标 / 📌 徽标 / 「管理全部」",
-    steps: "打开一个已有会话 → 读记忆徽标的条数与 📌 的状态 → 点记忆徽标看下拉（前 5 条 + 管理全部）→ 点「管理全部」看落点",
-    expect: "记忆徽标显示的条数 = 全局 + 当前项目两层记忆文件数（也 = memory_counts 的读数）；下拉最多列 5 条并有「管理全部」；没有钉入时 📌 灰显",
+    name: "会话头「对话记忆」入口与悬浮窗",
+    feature: "对话记忆（v0.10.0 公司实测反馈轮第 3 条，裁决「甲」= 右上角悬浮窗）",
+    steps: "打开一个已有会话 → 头部有带文字的「对话记忆」、没有原来两个小图标 → 记下消息列位置 → 点入口 → 悬浮窗：记忆库条数与前几条、本会话钉住列表 → 再量消息列位置 → 点「进入记忆菜单」看落点",
+    expect: "入口带文字；悬浮窗盖在会话区上、消息列不左移；条数 = 全局 + 当前项目两层记忆文件数（= memory_counts）；最多列 5 条；「进入记忆菜单」落到记忆与进化页的「项目记忆」· 当前项目",
     needs: "none",
-    // 判别线：徽标条数与磁盘 / 读命令对不上 / 下拉超过 5 条或没有「管理全部」/ 点「管理全部」没落到记忆与进化 / 没钉入时 📌 不灰 —— 会红
+    // 判别线：入口不带文字 / 原来的小图标还在 / 条数与磁盘或读命令对不上 / 列超过 5 条 / 消息列左移了 / 落点不是当前项目的项目记忆 —— 会红
     run: async (ctx) => {
       const { page } = ctx;
       const found = await openSessionWithMessages(ctx, 1);
-      if (!found) ctx.skip("当前项目里没有会话：会话头的徽标只在打开会话后出现——先跑对话场景包或手动聊一句");
+      if (!found) ctx.skip("当前项目里没有会话：会话头的入口只在打开会话后出现——先跑对话场景包或手动聊一句");
       const info = await currentProject(ctx);
       const projectDir = info?.path ? path.join(info.path, ".jishu-hub", "memory") : null;
       const topicCount = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".md") && !RESERVED.has(f.toLowerCase())).length : 0);
       const onDisk = topicCount(MEM_DIR) + (projectDir ? topicCount(projectDir) : 0);
       const counts = await ctx.app.invoke("memory_counts", info?.path ? { projectPath: info.path } : {}).catch(() => null);
-      const shown = Number(await memoryBadge(ctx).getAttribute("data-memory-badge"));
-      const fullId = (await fullIdOf(ctx, found.head.id)) ?? (await pinnedId(ctx));
-      const pinCount = pinsOf(fullId).length;
-      const badge = await pinBadge(ctx).evaluate((b) => ({ count: b.getAttribute("data-pin-badge"), color: getComputedStyle(b).color, text: b.textContent.trim() }));
-      await memoryBadge(ctx).click();
-      const popover = page.locator('[data-slot="popover-content"]').filter({ hasText: "这个对话里 AI 能看到的记忆" });
-      await expect(popover).toBeVisible({ timeout: 6000 });
+      await expect(dialogMemoryEntry(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(page.locator("button[data-pin-badge], button[data-memory-badge]")).toHaveCount(0);
+      const columnX = async () => {
+        const row = messageRows(ctx).first();
+        return row.count() ? Math.round((await row.boundingBox())?.x ?? -1) : -1;
+      };
+      const beforeX = await columnX();
+      await openDialogMemory(ctx);
+      await expect(page.locator("[data-memory-library-counts]")).toBeVisible({ timeout: 8000 });
+      const countsText = (await page.locator("[data-memory-library-counts]").textContent()) || "";
       await expect(page.locator("li[data-memory-head]")).toHaveCount(Math.min(5, onDisk), { timeout: 8000 });
-      await ctx.shot("MG10-记忆徽标下拉");
-      await popover.getByRole("button", { name: "管理全部", exact: true }).click();
-      await expect(managerOf(ctx, "global")).toBeVisible({ timeout: 8000 });
-      const facts = { 会话: found.title.slice(0, 20), 磁盘条数: onDisk, memory_counts: counts, 徽标: shown, 下拉条数: Math.min(5, onDisk), 钉住: badge };
+      const afterX = await columnX();
+      await ctx.shot("MG10-对话记忆悬浮窗");
+      await page.locator("[data-memory-open-menu]").click();
+      await expect(page.locator("[data-memory-evolve-page]")).toBeVisible({ timeout: 8000 });
+      const selectedTab = (await page.locator('[data-memory-evolve-page] [role="tab"][aria-selected="true"]').textContent()) || "";
+      await expect(page.locator("[data-memory-project-view]")).toBeVisible({ timeout: 8000 });
+      const viewPath = await page.locator("[data-memory-project-view]").getAttribute("data-memory-project-view");
+      await ctx.shot("MG10-进入记忆菜单落点");
+      const facts = { 会话: found.title.slice(0, 20), 磁盘条数: onDisk, memory_counts: counts, 悬浮窗条数: countsText.trim(), 列出条数: Math.min(5, onDisk), 消息列x: `${beforeX} → ${afterX}`, 落点页签: selectedTab.trim(), 落点项目: viewPath };
       if (counts && counts.global + counts.project !== onDisk) throw new Error(`memory_counts（${JSON.stringify(counts)}）与磁盘文件数（${onDisk}）对不上`);
-      if (shown !== onDisk) throw new Error(`记忆徽标显示 ${shown} 条，两层记忆文件共 ${onDisk} 条`);
-      if (pinCount === 0 ? !(alphaOf(badge.color) < 0.9 && badge.count === "0" && badge.text === "") : !(alphaOf(badge.color) >= 0.9 && badge.count === String(pinCount))) throw new Error(`📌 徽标状态不对（钉住 ${pinCount} 条时）：${JSON.stringify(badge)}`);
+      if (!countsText.includes(String(onDisk === 0 ? 0 : "")) && !new RegExp(`全局\\s*${counts?.global}\\s*·\\s*项目\\s*${counts?.project}`).test(countsText)) throw new Error(`悬浮窗的条数「${countsText}」与 memory_counts（${JSON.stringify(counts)}）对不上`);
+      if (beforeX >= 0 && afterX !== beforeX) throw new Error(`悬浮窗打开后消息列左移了：${beforeX} → ${afterX}`);
+      if (!selectedTab.includes("项目记忆")) throw new Error(`「进入记忆菜单」落在了「${selectedTab}」，应是「项目记忆」`);
+      if (info?.path && viewPath !== info.path) throw new Error(`落点项目是「${viewPath}」，当前项目是「${info.path}」`);
       return facts;
     },
   },
@@ -1361,8 +1384,13 @@ const mgBlocks2 = [
       ctx.state.memPinMark = mark;
       const items = pinsOf(fullId);
       const mine = items.find((it) => it.content === picked.text && it.origin === "selection");
-      await expect.poll(async () => (await pinBadge(ctx).getAttribute("data-pin-badge")), { timeout: 8000 }).toBe(String(items.length));
-      const facts = { 会话: found.title.slice(0, 20), 选中: picked.text, 来自第几行: picked.row, 钉住条数: `${before.pins} → ${items.length}`, 徽标: await pinBadge(ctx).getAttribute("data-pin-badge") };
+      // 钉入是「记忆被写入」：悬浮窗自动弹开、这一条标「刚钉入」。
+      await expect(dialogMemoryPanel(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(page.locator("[data-memory-just-pinned]")).toHaveCount(1);
+      await expect(dialogMemoryPanel(ctx).locator("[data-memory-pin]")).toHaveCount(items.length);
+      await ctx.shot("MG11-钉入后悬浮窗自动弹开");
+      await closeDialogMemory(ctx);
+      const facts = { 会话: found.title.slice(0, 20), 选中: picked.text, 来自第几行: picked.row, 钉住条数: `${before.pins} → ${items.length}`, 悬浮窗自动弹开: true };
       await ctx.shot("MG11-已钉入");
       if (!mine) throw new Error(`session-pinned.json 里没有「内容 = 选中文字」的那一条：${JSON.stringify(items.map((i) => i.content.slice(0, 20)))}`);
       if (JSON.stringify(before.files) !== JSON.stringify(memDirList()) || JSON.stringify(before.overview) !== JSON.stringify(overviewOf(MEM_DIR))) throw new Error("钉入改动了记忆目录或概览（钉入不是持久记忆）");
@@ -1728,6 +1756,44 @@ const mgBlocks2 = [
       return facts;
     },
   },
+  {
+    id: "MG-19",
+    name: "记忆页「全局 / 项目」切换",
+    feature: "记忆与进化页（v0.10.0 公司实测反馈轮第 2 条）",
+    steps: "管理页「记忆与进化」→ 默认全局（有导入 / 导出）→ 点「项目记忆」→ 看有记忆的项目清单 → 点一个项目 → 看条目与生效范围说明 → 退回",
+    expect: "两页签；项目那半先列有记忆的项目（名字 + 条数）、没有时一句空态；点开后是那个项目的记忆列表 + 编辑区，顶部有「对所有智能体生效」的说明；导入 / 导出只在全局那半",
+    needs: "none",
+    // 判别线：没有「项目记忆」页签 / 有记忆的项目没列出来（或列了没记忆的）/ 点开没有列表 / 没有生效范围说明 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openEvolve(ctx);
+      const tabs = page.locator("[data-memory-evolve-page] [role='tab']");
+      await expect(tabs).toHaveCount(2);
+      await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "false");
+      await expect(page.getByRole("button", { name: "导出", exact: true })).toBeVisible();
+      await tabs.nth(1).click();
+      await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator("[data-memory-project-list], [data-memory-project-view]")).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText(/项目记忆对所有智能体生效/).first()).toBeVisible({ timeout: 8000 });
+      await expect(page.getByRole("button", { name: "导出", exact: true })).toHaveCount(0);
+      await page.locator("[data-memory-project-list]").waitFor({ timeout: 15000 }).catch(() => {});
+      const rows = page.locator("[data-memory-project-row]");
+      const listed = await rows.count();
+      const sample = await rows.evaluateAll((els) => els.slice(0, 6).map((e) => e.textContent.trim()));
+      await ctx.shot(listed ? "MG19-项目记忆清单" : "MG19-项目记忆空态");
+      let opened = null;
+      if (listed) {
+        await rows.first().click();
+        await expect(page.locator("[data-memory-project-view]")).toBeVisible({ timeout: 15000 });
+        await expect(managerOf(ctx, "project")).toBeVisible({ timeout: 15000 });
+        await ctx.shot("MG19-某个项目的记忆");
+        opened = (await page.locator("[data-memory-project-view]").getAttribute("data-memory-project-view")) || null;
+        await page.getByRole("button", { name: /所有项目/ }).click();
+        await expect(page.locator("[data-memory-project-list]")).toBeVisible({ timeout: 8000 });
+      } else if (!(await page.locator("[data-memory-project-empty]").count())) throw new Error("项目记忆那半既没有项目行也没有空态");
+      return { 页签: await tabs.allTextContents(), 有记忆的项目数: listed, 清单样例: sample, 点开的项目: opened };
+    },
+  },
 ];
 const readDisk = (dir, name) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), "utf8") : null);
 
@@ -2065,6 +2131,45 @@ const mmBlocks = [
     },
   },
 ];
+
+mmBlocks.push({
+  id: "MM-9",
+  name: "智能体写了记忆 → 「对话记忆」悬浮窗自动弹开、那条标「刚写入」",
+  feature: "对话记忆（v0.10.0 公司实测反馈轮第 3 条）",
+  steps: "新对话里让智能体经命令行写一条全局记忆（--global，文件名带随机串）→ 等回合结束",
+  expect: "回合结束后悬浮窗自己弹开，「刚写入」那一行写着这个文件名、摘要里有这条且标「刚写入」；记忆目录里确实多了这个文件",
+  needs: "model",
+  timeoutMs: 480000,
+  restore: async (ctx) => {
+    const file = ctx.state.mmWriteFile;
+    delete ctx.state.mmWriteFile;
+    if (!file) return { 还原: "不需要" };
+    try {
+      await openEvolve(ctx);
+      await guiDeleteMemory(ctx, "global", file);
+      return { 还原: `删了 ${file}` };
+    } catch (e) {
+      return { 还原: `没删掉 ${file}：${e?.message || e}` };
+    }
+  },
+  // 判别线：回合结束悬浮窗没弹 / 「刚写入」里没有这个文件名 / 磁盘上没有这个文件 —— 会红
+  run: async (ctx) => {
+    const { page } = ctx;
+    const n = nonce();
+    const file = `e2e写入${n}`;
+    ctx.state.mmWriteFile = file;
+    // --global：命令在会话的项目目录里跑，不加就写进了项目层（第一次跑就是这样，文件落到了默认空间的项目记忆里）。
+    await chat(ctx, `请运行这一条命令，然后只回复「好了」：jishu-cli memo add --global --file ${file} --summary "e2e 自动写入测试" --content "这是 e2e 写入测试 ${n} 的正文"`);
+    await expect(dialogMemoryPanel(ctx)).toBeVisible({ timeout: 15000 });
+    await expect(page.locator("[data-memory-just-written-list]")).toContainText(file, { timeout: 8000 });
+    await expect(dialogMemoryPanel(ctx).locator("li[data-memory-head]").filter({ hasText: file })).toHaveCount(1, { timeout: 8000 });
+    await expect(dialogMemoryPanel(ctx).locator("li[data-memory-head]").filter({ hasText: file }).locator("[data-memory-just-written]")).toHaveCount(1);
+    await ctx.shot("MM9-写入后悬浮窗自动弹开");
+    await closeDialogMemory(ctx);
+    if (!fs.existsSync(path.join(MEM_DIR, `${file}.md`))) throw new Error(`记忆目录里没有 ${file}.md（智能体说好了但没写）`);
+    return { 文件: file, 悬浮窗自动弹开: true, 标刚写入: true };
+  },
+});
 
 // ═══════════════ 四、还原核对 ═══════════════
 export const memoryCleanupCases = [

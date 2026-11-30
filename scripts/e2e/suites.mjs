@@ -16,7 +16,7 @@
  *                需要可用模型（在会话里发一条慢消息，回合结束前切走，造出一笔未读）
  *   approval     v0.9.8 评审修复轮 R2（用户裁决 9）——工具执行审批：AP-1 同意 / AP-2 不同意 / AP-3 框架
  *                默认不替用户放行 + APX-1 还原；需要可用模型；会切换访问权限档位（用例内还原）
- *   memory       v0.10.0 需求1 记忆与指令体系——MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-18 界面、
+ *   memory       v0.10.0 需求1 记忆与指令体系——MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-19 界面、
  *                MGX-1 还原核对；MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表
  *                （占少量模型用量；没有 jishu-cli 或模型时这三块跳过）
  *   memory-live  v0.10.0 需求1 对话场景——MM-1~MM-8 需要可用模型（每块新建测试会话，占模型用量；MM-6 如实跳过）
@@ -86,7 +86,7 @@ export const SUITES = {
   },
   memory: {
     name: "记忆与指令体系",
-    desc: "v0.10.0 需求1：MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-18 界面（MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表，占少量模型用量；没有 jishu-cli 或模型时这三块跳过）+ MGX-1 还原核对。测试建的记忆经界面删除；个性化指令历史会留下测试版本（产品没有清空历史的入口）",
+    desc: "v0.10.0 需求1：MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-19 界面（公司实测反馈轮：MG-10 会话头「对话记忆」入口与悬浮窗、MG-19 记忆页全局 / 项目切换；MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表，占少量模型用量；没有 jishu-cli 或模型时这三块跳过）+ MGX-1 还原核对。测试建的记忆经界面删除；个性化指令历史会留下测试版本（产品没有清空历史的入口）",
     cases: [...memoryCliCases, ...memoryGuiCases, ...memoryCleanupCases],
   },
   "memory-live": {

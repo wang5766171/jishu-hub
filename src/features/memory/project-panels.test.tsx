@@ -2,6 +2,8 @@
  * 项目侧入口（v0.10.0 需求1，MG-9 / MG-15）：项目记忆面板（与全局页同一套列表 /
  * 编辑区，只换层参数）、项目指令面板（按智能体给出的文件清单就地编辑）。
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryPanel } from "./memory-panel";
@@ -132,5 +134,19 @@ describe("ProjectInstructionsPanel", () => {
     backend.state.instructionFiles = [];
     rerender(<ProjectInstructionsPanel agentId="agent-a" projectPath="/p" />);
     expect(await screen.findByText("这个智能体在这个项目里没有指令文件")).toBeInTheDocument();
+  });
+});
+
+describe("项目记忆面板：生效范围说明（公司实测反馈轮第 1 条）", () => {
+  it("面板里有「对所有智能体生效」的说明；项目详情里那个智能体下拉在记忆页签上不显示（源码）", async () => {
+    const backend = new MemoryBackend();
+    install(backend);
+    render(<MemoryPanel projectPath="/p" />);
+    await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "/p" }));
+    expect(document.querySelector("[data-memory-scope-note]")).toHaveTextContent("项目记忆对所有智能体生效");
+    expect(document.querySelector("[data-memory-scope-note]")).toHaveTextContent("只有首轮");
+    const detail = readFileSync(join(__dirname, "..", "..", "components", "projects", "project-detail.tsx"), "utf-8");
+    expect(detail).toContain('{activeTab !== "memory" && (');
+    expect(detail.match(/<AgentSelect/g)).toHaveLength(1);
   });
 });

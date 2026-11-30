@@ -27,6 +27,7 @@ import type {
   MemorySettings,
   MemorySettingsView,
   PinnedOrigin,
+  ProjectMemoryCount,
   PinAddResult,
   PinListView,
   PinToProjectResult,
@@ -79,6 +80,12 @@ function layerArgs({ scope, projectPath }: LayerArgs): Record<string, unknown> {
 
 export async function memoryList(layer: LayerArgs): Promise<MemoryEntry[]> {
   const rows = await invokeCommand<MemoryEntry[]>("memory_list", layerArgs(layer));
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** 问一批项目各有几条记忆（只数主题文件；记忆页「项目记忆」分区用）。 */
+export async function memoryProjectCounts(paths: string[]): Promise<ProjectMemoryCount[]> {
+  const rows = await invokeCommand<ProjectMemoryCount[]>("memory_project_counts", { projectPaths: paths });
   return Array.isArray(rows) ? rows : [];
 }
 

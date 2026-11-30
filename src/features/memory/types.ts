@@ -115,6 +115,12 @@ export interface InstructionView {
 export type PinnedOrigin = "selection" | "message" | "manual";
 
 /** 一条钉住内容（会话级，生命周期跟会话走）。 */
+/** 一个项目的记忆条数（只数主题文件；记忆页「项目记忆」分区的项目清单用）。 */
+export interface ProjectMemoryCount {
+  path: string;
+  count: number;
+}
+
 export interface PinnedItem {
   id: string;
   summary: string;

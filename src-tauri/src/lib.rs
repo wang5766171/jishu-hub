@@ -651,6 +651,7 @@ pub fn run() {
             commands::memory_files::memory_pin_to_project,
             commands::memory_files::memory_counts,
             commands::memory_files::memory_heads,
+            commands::memory_files::memory_project_counts,
             commands::update::check_available_updates,
             commands::update::check_for_update,
             commands::update::download_update,

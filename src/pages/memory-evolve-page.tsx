@@ -2,7 +2,11 @@
 // 全局记忆的主页面：主从布局（列表 + 编辑区）在 MemoryManager 里（项目页共用），
 // 这一层只负责全局页独有的三样——添加之外的动作（导入 / 导出）、导入面板、页底
 // 的机制设置。全部页面内形态，零弹窗。
-import { useCallback, useState } from "react";
+//
+// v0.10.0 公司实测反馈轮第 2 条：页顶加「全局记忆 / 项目记忆」切换——项目记忆原来只能从
+// 项目卡片的菜单进，不够显性；项目那半（ProjectMemorySection）先列有记忆的项目、点开看条目。
+// 会话头悬浮窗的「进入记忆菜单」请求落到某个项目（memory-scope-request），进来时取走。
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { devLog } from "@/lib/dev-log";
 import {
@@ -11,9 +15,12 @@ import {
 import { clearInstructionDraft, clearLayerDrafts } from "@/features/memory/drafts";
 import { MechanismSettings } from "@/features/memory/mechanism-settings";
 import { MemoryManager } from "@/features/memory/memory-manager";
+import { clearMemoryScope, useMemoryScopeRequest } from "@/features/memory/memory-scope-request";
+import { ProjectMemorySection } from "@/features/memory/project-memory-section";
 import { ImportPanel, MemoryTransferButtons } from "@/features/memory/memory-transfer";
 import { InlineNotice, type NoticeTone } from "@/features/memory/notice";
 import type { ImportMode, ImportPreview, ImportResult, MemorySettingsView } from "@/features/memory/types";
+import type { Project, ProjectMeta } from "@/types";
 
 interface ImportSession {
   path: string;
@@ -25,7 +32,68 @@ interface Notice {
   text: string;
 }
 
-export function MemoryEvolvePage() {
+type MemoryTab = "global" | "project";
+
+export interface MemoryEvolvePageProps {
+  /** 管理页手里的项目清单与元信息（项目记忆分区用；不传 = 清单为空）。 */
+  projects?: Project[] | null;
+  projectMetas?: Record<string, ProjectMeta> | null;
+}
+
+export function MemoryEvolvePage({ projects = null, projectMetas = null }: MemoryEvolvePageProps = {}) {
+  const { t } = useTranslation();
+  const [tab, setTab] = useState<MemoryTab>("global");
+  const [requestedPath, setRequestedPath] = useState<string | null>(null);
+  // 「进入记忆菜单、落到某个项目」的请求：进来取走（一次性，生效即清）。
+  const request = useMemoryScopeRequest();
+  useEffect(() => {
+    if (!request) return;
+    if (request.projectPath) {
+      setRequestedPath(request.projectPath);
+      setTab("project");
+    } else {
+      setRequestedPath(null);
+      setTab("global");
+    }
+    clearMemoryScope();
+  }, [request]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-memory-evolve-page>
+      <div
+        className="mb-3 inline-flex w-fit rounded-md border border-border p-0.5"
+        role="tablist"
+        aria-label={t("memory.evolveTabs")}
+        data-memory-evolve-tabs
+      >
+        {(["global", "project"] as const).map((candidate) => (
+          <button
+            key={candidate}
+            type="button"
+            role="tab"
+            aria-selected={tab === candidate}
+            onClick={() => setTab(candidate)}
+            className={
+              "rounded px-3 py-1 text-xs transition-fast " +
+              (tab === candidate ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")
+            }
+          >
+            {t(candidate === "global" ? "memory.tabGlobal" : "memory.tabProject")}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">
+        {tab === "global" ? (
+          <GlobalMemoryPage />
+        ) : (
+          <ProjectMemorySection projects={projects} projectMetas={projectMetas} initialPath={requestedPath} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GlobalMemoryPage() {
   const { t } = useTranslation();
   const [settingsView, setSettingsView] = useState<MemorySettingsView | null>(null);
   const [importSession, setImportSession] = useState<ImportSession | null>(null);

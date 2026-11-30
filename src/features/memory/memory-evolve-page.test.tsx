@@ -3,12 +3,14 @@
  * 删除、失效行清理、机制设置、导入导出、未保存保护。后端用 __fixtures__/memory-backend 的内存
  * 替身——保存之后条目真的在列表里，删除之后真的消失。
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryEvolvePage } from "@/pages/memory-evolve-page";
 import { LARGE_MEMORY_BYTES } from "./memory-editor";
 import { clearAllDrafts } from "./drafts";
 import { MemoryBackend, makeInjectLog } from "./__fixtures__/memory-backend";
+import { peekMemoryScope, requestMemoryScope, resetMemoryScopeForTests } from "./memory-scope-request";
+import type { Project } from "@/types";
 
 const invokeMock = vi.fn();
 vi.mock("@/hooks/use-invoke", () => ({
@@ -407,5 +409,76 @@ describe("MemoryEvolvePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始导入" }));
     fireEvent.click(screen.getByRole("button", { name: "再点一次开始导入" }));
     await waitFor(() => expect(backend.lastCall("memory_import_apply")).toEqual({ path: "D:/in/pack.zip", mode: "merge", keepExisting: [] }));
+  });
+});
+
+describe("MemoryEvolvePage：全局 / 项目切换（公司实测反馈轮第 2 条）", () => {
+  let backend: MemoryBackend;
+  // 路径里有反斜杠：CSS 选择器会把它当转义，按属性值逐个比对。
+  const rowFor = (path: string) =>
+    Array.from(document.querySelectorAll("[data-memory-project-row]")).find((el) => el.getAttribute("data-memory-project-row") === path) ?? null;
+  const projects = [
+    { name: "p", path: "D:\\p", encoded_name: "p" },
+    { name: "q", path: "D:\\q", encoded_name: "q" },
+  ] as unknown as Project[];
+
+  beforeEach(() => {
+    clearAllDrafts();
+    resetMemoryScopeForTests();
+    backend = new MemoryBackend();
+    backend.seedEntry("用户画像.md", "Java 后端开发者。");
+    backend.seedEntry("部署流程.md", "先灰度再全量。", {}, { scope: "project", projectPath: "D:\\p" });
+    install(backend);
+  });
+
+  it("默认全局（导入 / 导出照旧）→ 点「项目记忆」→ 只列有记忆的项目（问后端各项目条数）→ 点开看条目、顶部有生效范围说明、没有导入 / 导出 → 退回清单重问条数", async () => {
+    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+    expect(await screen.findByRole("button", { name: "导出" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "项目记忆" })).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.click(screen.getByRole("tab", { name: "项目记忆" }));
+    await waitFor(() => expect(rowFor("D:\\p")).not.toBeNull());
+    const row = rowFor("D:\\p") as HTMLElement;
+    expect(row).toHaveTextContent("p");
+    expect(row).toHaveTextContent("1 条");
+    expect(backend.lastCall("memory_project_counts")).toEqual({ projectPaths: ["D:\\p", "D:\\q"] });
+    expect(rowFor("D:\\q")).toBeNull();
+    expect(screen.getByText(/项目记忆对所有智能体生效/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导出" })).toBeNull();
+
+    fireEvent.click(row);
+    await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\p" }));
+    expect(screen.getByRole("heading", { name: "p" })).toBeInTheDocument();
+    expect(screen.getByText(/项目记忆对所有智能体生效/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导出" })).toBeNull();
+
+    const asked = backend.callCount("memory_project_counts");
+    fireEvent.click(screen.getByRole("button", { name: /所有项目/ }));
+    await waitFor(() => expect(backend.callCount("memory_project_counts")).toBe(asked + 1));
+    await waitFor(() => expect(rowFor("D:\\p")).not.toBeNull());
+  });
+
+  it("哪个项目都没有记忆 → 空态一句；「进入记忆菜单」的请求：带项目 → 进来就停在它的项目记忆上；不带 → 停在全局", async () => {
+    backend = new MemoryBackend();
+    install(backend);
+    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+    fireEvent.click(screen.getByRole("tab", { name: "项目记忆" }));
+    expect(await screen.findByText("还没有哪个项目有项目记忆。")).toBeInTheDocument();
+    expect(peekMemoryScope()).toBeNull();
+
+    cleanup();
+    requestMemoryScope("D:\\p");
+    backend.seedEntry("部署流程.md", "先灰度再全量。", {}, { scope: "project", projectPath: "D:\\p" });
+    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+    await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\p" }));
+    expect(screen.getByRole("heading", { name: "p" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "项目记忆" })).toHaveAttribute("aria-selected", "true");
+    expect(peekMemoryScope()).toBeNull();
+
+    cleanup();
+    requestMemoryScope(null);
+    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+    expect(await screen.findByRole("button", { name: "导出" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "全局记忆" })).toHaveAttribute("aria-selected", "true");
   });
 });

@@ -35,7 +35,7 @@ import { PluginSignalBridge } from "@/features/session-kernel/plugins/mounts/plu
 import { SessionPluginActions } from "@/features/session-kernel/plugins/mounts/session-plugin-actions";
 // v0.10.0 需求1：会话头的记忆 / 钉住徽标、钉住页面（盖在消息区上的整页视图）；
 // 钉住页面的开合与右键钉入要用的会话上下文都在 useSessionPinnedEntry 里。
-import { MemoryBadge, PinBadge } from "@/features/memory/session-badges";
+import { useDialogMemoryWrites } from "@/features/memory/use-dialog-memory-writes";
 import { SessionPinnedPage } from "@/features/memory/session-pinned-page";
 import { useSessionPinnedEntry } from "@/features/memory/use-session-pinned-entry";
 // 5c（v0.9.5 需求1）已回退（2026-09-30 测试期用户裁决）：头部插件快捷区
@@ -328,6 +328,8 @@ export function ChatPage({
   sessionMessagesRef.current = sessionMessages;
   // v0.10.0 需求1：钉住页面的开合 + 右键钉入的会话上下文（成组状态在钩子里）。
   const pinnedEntry = useSessionPinnedEntry(selectedSession, selectedSession === NEW_SESSION_PLACEHOLDER, sessionMessagesRef);
+  // v0.10.0 公司实测反馈轮第 3 条：这个会话里记忆被写入 → 「对话记忆」悬浮窗自动弹开。
+  useDialogMemoryWrites(pinnedEntry.activeSessionId, sessionMessagesRef, sessionMessages.length);
   const newSessionStreamIdsRef = useRef<Set<string>>(new Set());
   // Records when a follow-up streaming state was (re)created for a session at
   // turn_complete — keyed by session id → start timestamp (ms). Covers two cases
@@ -1896,10 +1898,8 @@ export function ChatPage({
                   <Button variant="ghost" size="icon-xs" onClick={() => setRenameOpen(true)} title={t("sessions.rename")}>
                     <Pencil className="h-3 w-3" />
                   </Button>
-                  {/* v0.10.0 需求1：会话头两个徽标——记忆（当前空间的持久记忆条数，
-                      点开看前几条并可去管理页）与 📌 钉住内容（点开钉住页面）。 */}
-                  <MemoryBadge projectPath={currentProject?.path ?? null} />
-                  <PinBadge sessionId={pinnedEntry.activeSessionId} onOpenPinned={pinnedEntry.openPinnedPage} />
+                  {/* v0.10.0 公司实测反馈轮第 3 条：会话头原来两个小图标（记忆条数 / 钉住条数）换成
+                      「对话记忆」插件头部入口（带文字，点开悬浮窗）——在下面的插件头部动作宿主里。 */}
                   {/* v0.9.2 需求1 M4：插件头部动作宿主（会话导出等轻动作）。 */}
                   <SessionPluginActions ctx={sessionKernelCtx} enabled={enabledSessionPlugins} />
                 </div>

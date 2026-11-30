@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import type { Message } from "@/types";
 import { rowVisibleText, setPinContext } from "./pin-context";
+import { usePinnedPageOpenRequest } from "./pin-events";
 
 export function useSessionPinnedEntry(
   selectedSession: string | null,
@@ -38,6 +39,11 @@ export function useSessionPinnedEntry(
 
   const openPinnedPage = useCallback(() => setPinnedPageOpen(true), []);
   const closePinnedPage = useCallback(() => setPinnedPageOpen(false), []);
+  // 悬浮窗里的「管理钉住内容」（v0.10.0 公司实测反馈轮第 3 条）：经模块级请求打开钉住页面。
+  const openRequest = usePinnedPageOpenRequest();
+  useEffect(() => {
+    if (openRequest > 0) setPinnedPageOpen(true);
+  }, [openRequest]);
 
   return { pinnedPageOpen, openPinnedPage, closePinnedPage, activeSessionId };
 }

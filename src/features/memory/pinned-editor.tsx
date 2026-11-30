@@ -72,12 +72,14 @@ export function PinnedEditor({ sessionId, item, projectPath, singleOverLimit, on
       return;
     }
     setSaving(true);
+    let addedId: string | null = null;
     try {
       const summary = draft.summary.trim();
       if (isNew) {
         const result = await memoryPinAdd(sessionId, { summary: summary || undefined, content: draft.content, origin: "manual" });
         clearPinDraft(draftKey);
         setError(null);
+        addedId = result.item.id;
         await onAdded(result);
       } else {
         const changes: { summary?: string; content?: string } = {};
@@ -89,7 +91,7 @@ export function PinnedEditor({ sessionId, item, projectPath, singleOverLimit, on
         setError(null);
         await onSaved(result);
       }
-      notifyPinsChanged(sessionId);
+      notifyPinsChanged(sessionId, addedId ? "add" : "update", addedId);
     } catch (err) {
       devLog("ipc", "pin save failed", { isNew, error: errorText(err).slice(0, 200) });
       setError(describeError(err));

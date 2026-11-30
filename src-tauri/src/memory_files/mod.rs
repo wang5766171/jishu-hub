@@ -259,6 +259,16 @@ pub fn read(layer: &MemoryLayer, file: &str) -> Result<MemoryFile, String> {
 }
 
 /// 概览各行正文（一行一条 `文件 | 内容 | 标签`，标签 `·` 连接，无标签则省略
+/// 这一层有几个主题文件——只列目录、不读内容（记忆页「项目记忆」分区一次问很多个
+/// 项目用，v0.10.0 公司实测反馈轮第 2 条）。目录不存在 → 0。
+pub fn topic_count(layer: &MemoryLayer) -> Result<usize, String> {
+    let root = layer.root()?;
+    if !root.is_dir() {
+        return Ok(0);
+    }
+    Ok(topic_file_names(&root)?.len())
+}
+
 /// 第三列），供注入块当「记忆目录」携带。没有任何条目 → 空串（调用方据此判
 /// 「该层为空」）。有文件无行的也按对账同款规则取正文首行作摘要，保证目录
 /// 完整；失效行（有行无文件）不进注入。

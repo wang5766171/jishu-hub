@@ -268,7 +268,7 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
         {activeTab === "recommend" && <RecommendPage />}
         {/* v0.10.0 需求1：「记忆与指令」两个子页——独立页面（非 ConfigPage 子页）。 */}
         {activeTab === "memory-instruction" && <MemoryInstructionPage />}
-        {activeTab === "memory-evolve" && <MemoryEvolvePage />}
+        {activeTab === "memory-evolve" && <MemoryEvolvePage projects={projects} projectMetas={projectMetas} />}
         {activeTab === "commands" && <CommandsPage />}
         {activeTab === "env" && (
           // 需求4 反馈裁决（2026-11-12 二轮）：主动进入形态——左侧菜单保留，
