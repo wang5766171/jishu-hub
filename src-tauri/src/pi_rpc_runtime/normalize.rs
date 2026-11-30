@@ -576,49 +576,6 @@ pub(crate) fn normalize_pi_agent_event(
         // (role=assistant) is still ignored: the assistant content arrives
         // incrementally via `message_update` above.
         "message_start" => {
-            // Detect PhaseDivider before checking the message role. Extension
-            // sendMessage markers use role=custom, while normal steer markers
-            // use role=user.
-            let custom_type = event
-                .get("message")
-                .and_then(|m| m.get("customType"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if custom_type.starts_with("jishu-conductor:phase-enter:") {
-                let phase = custom_type
-                    .strip_prefix("jishu-conductor:phase-enter:")
-                    .unwrap_or("");
-                // C4-slice2：声明驱动流水线阶段名——消息内容首行 `=== 阶段名 ===`
-                // 标记优先（与 session.rs 回放投影同一解析），回落内置映射。
-                let content_text = event
-                    .get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let marker_title = content_text.lines().take(3).find_map(|line| {
-                    let trimmed = line.trim();
-                    trimmed
-                        .strip_prefix("=== ")
-                        .and_then(|rest| rest.strip_suffix(" ==="))
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_string)
-                });
-                let title = marker_title.unwrap_or_else(|| {
-                    match phase {
-                        "discuss" => "需求讨论",
-                        "plan" => "流程规划",
-                        "execute" => "流程执行",
-                        "done" => "已完成",
-                        other => other,
-                    }
-                    .to_string()
-                });
-                return vec![NormalizedEvent::PhaseDivider {
-                    phase: phase.to_string(),
-                    title,
-                }];
-            }
-
             let role = event
                 .get("message")
                 .and_then(|m| m.get("role"))

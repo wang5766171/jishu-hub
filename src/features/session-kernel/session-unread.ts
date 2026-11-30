@@ -83,7 +83,7 @@ export function useSessionUnread(): Record<string, UnreadKind> {
   return useSyncExternalStore(subscribe, unreadSnapshot, unreadSnapshot);
 }
 
-/** 占位选中态（空 / 新对话 / 节点会话待定）没有会话可清——判定见 session-placeholder。 */
+/** 占位选中态（空 / 新对话）没有会话可清——判定见 session-placeholder。 */
 function markViewed(sessionId: string | null | undefined): void {
   if (!isNoSessionSelected(sessionId)) clearUnread(sessionId as string);
 }
@@ -92,10 +92,7 @@ function markViewed(sessionId: string | null | undefined): void {
  * 「正在查看 = 已读」的**唯一判定点**（v0.9.8 需求24）。
  *
  * 清除不挂在任何一条「打开会话」的路径上，而是跟着选中态走：不管是谁把选中态改成了
- * 哪个会话（常规列表点击 / 任务行 / 节点会话 / 标签导航 / 通知跳转），只要这个会话
- * 正被显示，就清掉它的未读。此前清除只写在常规会话的打开函数里，任务会话的打开走
- * 另一条路（直接改选中态），点开任务行时绿点只是因为「这一行正被选中」暂时不显示，
- * 切到别的会话又出现。
+ * 哪个会话（列表点击 / 标签导航 / 通知跳转），只要这个会话正被显示，就清掉它的未读。
  *
  * 窗口重新激活时同理：回合在窗口最小化 / 失焦时结束会记未读（那是为了弹系统通知），
  * 用户回到窗口时正看着这个会话——也算看过。

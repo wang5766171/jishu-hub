@@ -48,10 +48,19 @@ import { usePluginToolInvokeBridge } from "@/features/session-kernel/capabilitie
 import { HybridErrorNotification } from "@/features/session-kernel/capabilities/composition/hybrid-errors";
 // 批次5（v0.9.5 需求1 GUI 改造）：会话区 → 管理页导航事件。
 import { onManageNav, openManagePage } from "@/lib/app-nav";
+// v0.10.0 需求2：任务指挥台——与项目、常规会话并列的顶级区域。入口在会话侧栏（带字、带角标；
+// v0.10.0 用户实测反馈轮裁决：标题栏不再设单独的入口）；会话页的侧边任务面板经同一导航事件
+// 跳回指挥台（可带要聚焦的任务）。
+import { onCommandCenterNav, onStepSessionNav } from "@/lib/command-center-nav";
+import { openCommandCenterAtAttention } from "@/features/command-center/attention-jump";
+import { useOpenStepSession } from "@/features/command-center/use-open-step-session";
+// v0.10.0 评审 R4-bis ②：「上次打开的项目」唯一的写入点——只在人自己挑项目的地方调。
+import { persistLastProjectChoice } from "@/lib/last-project";
 import type { Page, Project, ProjectMeta } from "@/types";
 
 const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.ChatPage })));
 const ManagePage = lazy(() => import("@/pages/manage-page").then(m => ({ default: m.ManagePage })));
+const CommandCenterPage = lazy(() => import("@/pages/command-center-page").then(m => ({ default: m.CommandCenterPage })));
 
 const themeConfig: Record<BuiltinTheme, { icon: typeof Sun; labelKey: string }> = {
   light: { icon: Sun, labelKey: "theme.light" },
@@ -264,6 +273,7 @@ function TitleBar({
       {/* v0.9.6 需求4 补充①：左区 240px 内含 pl-3（根去 pl）——tab 区精确始于侧栏线 240px——首个
           项目标签与侧栏分界线对齐；按钮精简为 管理/外观（字体并入外观页——
           v0.9.5 主题自定义器已含字号滑杆）。 */}
+      {/* v0.10.0 用户实测反馈轮：这里不设任务指挥台的入口——任务入口只在左栏（带字、带角标）。 */}
       {/* 补充⑧修复：左区容器回归 drag（logo 与按钮后空白可拖动窗口），按钮
           由内层 no-drag 包裹（drag 区上的点击元素必须显式 no-drag）。 */}
       <div
@@ -273,7 +283,9 @@ function TitleBar({
         <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-6 w-6 shrink-0 rounded-md shadow-sm" />
         <div className="flex items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
         <button
-          onClick={disabled ? undefined : () => onNavigate(currentPage === "chat" ? "manage" : "chat")}
+          // v0.10.0 需求2：各入口只去自己的页面（原先在会话页 / 管理页之间来回切换——
+          // 指挥台页上点「管理」必须能到管理页）。
+          onClick={disabled ? undefined : () => onNavigate("manage")}
           className={cn(
             "h-7 px-3 rounded-md flex items-center gap-1.5 text-xs transition-fast",
             disabled && "pointer-events-none opacity-50",
@@ -437,6 +449,13 @@ function AppContent() {
   // 批次5（v0.9.5 需求1 GUI 改造）：会话区入口（能力中心/挂件右键）→
   // 管理页导航事件（tab 消费在 manage-page 内）。
   useEffect(() => onManageNav(() => setCurrentPage("manage")), []);
+  // v0.10.0 需求2：任务指挥台的导航请求（标题栏入口 / 侧边任务面板「返回指挥台」），
+  // 可带要聚焦的任务；key 变化 = 一次新的请求（同一个任务连点两次也重新聚焦）。
+  const [commandFocus, setCommandFocus] = useState<{ taskId: string | null; key: number } | null>(null);
+  useEffect(() => onCommandCenterNav((detail) => {
+    setCommandFocus((prev) => ({ taskId: detail.taskId ?? null, key: (prev?.key ?? 0) + 1 }));
+    setCurrentPage("command");
+  }), []);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [projectSessionsLoading, setProjectSessionsLoading] = useState(false);
   // 需求9 补充2 续（2026-11-10 用户反馈「一闪而过的加载动画」）：ChatPage
@@ -513,9 +532,7 @@ useEffect(() => {
         if (cancelled || !defaultWorkspace) return;
         setProjectSessionsLoading(true);
         setCurrentProject(defaultWorkspace);
-        invokeCommand("save_last_project", {
-          encodedName: defaultWorkspace.encoded_name,
-        }).catch(console.error);
+        void persistLastProjectChoice(defaultWorkspace.encoded_name);
       })
       .catch(console.error);
     return () => { cancelled = true; };
@@ -537,7 +554,8 @@ useEffect(() => {
     setProjectSessionsLoading(true);
     refetchProjectMetas(true).catch(console.error);
     setCurrentProject(project);
-    invokeCommand("save_last_project", { encodedName: project.encoded_name }).catch(console.error);
+    // 人自己挑了项目（管理页进入 / 手动添加后进入）：记为「上次打开的项目」。
+    void persistLastProjectChoice(project.encoded_name);
     setCurrentPage("chat");
   }, [refetchProjectMetas]);
 
@@ -558,21 +576,10 @@ useEffect(() => {
     setCurrentPage("manage");
   }, [chatAgentId, setManageAgent]);
 
-  // v0.9.3 需求13 C4-slice2c：pipeline 插件「作为任务启动」——切会话页、
-  // 会话作用域切 jishu agent（任务引擎），ChatPage 按 key 预填启动命令。
-  const [pipelineLaunch, setPipelineLaunch] = useState<{ key: number; pluginId: string; name: string } | null>(null);
-  // 需求9 #8：两个启动 state 消费后即清——chat/manage 互斥渲染致 ChatPage
-  // 重挂、其防重 ref 归零，state 不清则重挂重预填并掀掉当前会话。
-  const handlePipelineLaunchConsumed = useCallback(() => setPipelineLaunch(null), []);
-  const handleLaunchPipeline = useCallback((pluginId: string, name: string) => {
-    setChatAgent("jishu-self");
-    setPipelineLaunch({ key: Date.now(), pluginId, name });
-    setCurrentPage("chat");
-  }, [setChatAgent]);
-
   // v0.9.7 需求3 C1：描述需求创建插件——跳会话页新会话预填创作指令
-  //（pipelineLaunch 同款 key 防重复模式）；留 sessionStorage 标记，agent
-  // 产出经确认卡启用成功后回跳插件中心聚光（闭环）。
+  //（key 防重复模式）；留 sessionStorage 标记，agent 产出经确认卡启用成功后
+  // 回跳插件中心聚光（闭环）。启动 state 消费后即清——chat/manage 互斥渲染致
+  // ChatPage 重挂、其防重 ref 归零，state 不清则重挂重预填并掀掉当前会话。
   const [pluginCreateLaunch, setPluginCreateLaunch] = useState<{ key: number; text: string } | null>(null);
   const handlePluginCreateLaunchConsumed = useCallback(() => setPluginCreateLaunch(null), []);
   const handleLaunchPluginDescribe = useCallback((text: string) => {
@@ -629,8 +636,8 @@ useEffect(() => {
       if (projectEncoded) {
         const targetProject = projects?.find(p => p.encoded_name === projectEncoded);
         if (targetProject) {
+          // 临时切换（去看那个会话）：不写「上次打开的项目」（评审 R4-bis ②）。
           setCurrentProject(targetProject);
-          invokeCommand("save_last_project", { encodedName: projectEncoded }).catch(console.error);
         }
       }
       setCurrentPage("chat");
@@ -661,8 +668,8 @@ useEffect(() => {
       if (projectEncoded === currentProject?.encoded_name) return; // 同标签：chat-page 监听直选
       const targetProject = projects?.find(p => p.encoded_name === projectEncoded);
       if (!targetProject) return;
+      // 临时切换（去看那个会话）：不写「上次打开的项目」（评审 R4-bis ②）。
       setCurrentProject(targetProject);
-      invokeCommand("save_last_project", { encodedName: projectEncoded }).catch(console.error);
       setCurrentPage("chat");
       // 需求9 补充2：同步导航（零闪空）——与项目切换同批送达。
       setNavigateToSession(sessionId);
@@ -712,7 +719,8 @@ useEffect(() => {
       setChatAgent(agentId);
     }
     setCurrentProject(project);
-    invokeCommand("save_last_project", { encodedName: project.encoded_name }).catch(console.error);
+    // 人自己挑了项目（点标签 / 关标签落到邻标签）：记为「上次打开的项目」。
+    void persistLastProjectChoice(project.encoded_name);
     setCurrentPage("chat");
     // 需求9 补充1：优先回「离开该项目时正在看的会话」（内存记录），无记录
     // 才回落最近活跃会话（调用方传入）——A-1 离开切 B 再回 A 直达 A-1。
@@ -726,6 +734,33 @@ useEffect(() => {
     }
     getCurrentWindow().setFocus().catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
   }, [chatAgentId, setChatAgent, projectTabs.leaveSession]);
+
+  // v0.10.0 需求2：任务指挥台「进入会话」——步骤的会话就是常规会话；项目按路径在清单里找，
+  // 找不到按「添加项目」的同一流程加进来，然后切到该步骤的智能体、临时切到步骤所在的
+  // 项目、换到会话页、打开指定的会话。这是临时切换：不写「上次打开的项目」（评审 R4-bis ②，
+  // 实现与说明见 use-open-step-session）。不经 handleTabSwitchToProject：那里会优先回
+  // 「离开该项目时正在看的会话」，而这里要打开的是指定的那一个。
+  const handleOpenStepSession = useOpenStepSession({
+    projects,
+    chatAgentId,
+    setCurrentProject,
+    setChatAgent,
+    setCurrentPage: () => setCurrentPage("chat"),
+    openSession: (sessionId) => {
+      setNavigateToSession(sessionId);
+      setTimeout(() => setNavigateToSession(null), 500);
+    },
+    refetchProjects,
+  });
+  // v0.10.0 需求2（装包实测反馈轮）：会话页的任务面板里点某个步骤——和指挥台的「进入会话」
+  // 同一条路（面板是会话插件的内容件，拿不到 App 的函数，走窗口事件；跨项目、跨任务都由这条路切）。
+  useEffect(
+    () =>
+      onStepSessionNav((detail) => {
+        void handleOpenStepSession(detail.projectPath, detail.sessionId, detail.agentId);
+      }),
+    [handleOpenStepSession],
+  );
 
   // v0.9.6 需求4 补充⑦（用户裁决 2026-11-03）：关闭当前标签不再回管理页——
   // 切到前一个固定标签（pins 序左邻，无左邻取右邻）；唯一标签时关闭无效果。
@@ -800,7 +835,7 @@ useEffect(() => {
               tabs={projectTabs}
               onSwitchToProject={handleTabSwitchToProject}
               onCloseCurrentProject={handleCloseCurrentTab}
-              inactive={currentPage === "manage"}
+              inactive={currentPage !== "chat"}
             />
           }
         />
@@ -809,13 +844,19 @@ useEffect(() => {
       <ViewerPushRow>
         <Suspense fallback={<LoadingOverlay />}>
           {currentPage === "chat"
-            ? <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pipelineLaunch={pipelineLaunch} onPipelineLaunchConsumed={handlePipelineLaunchConsumed} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} />
+            ? <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
+            : currentPage === "command"
+            // v0.10.0 需求2：任务指挥台（与项目、常规会话并列的顶级区域；不要求先选项目）。
+            ? <CommandCenterPage
+                onBack={() => setCurrentPage("chat")}
+                onOpenSession={handleOpenStepSession}
+                focusTask={commandFocus}
+              />
             : <ManagePage
                 onBack={() => setCurrentPage("chat")}
                 onEnterProject={handleEnterProject}
                 navigateToProjects={manageNavKey}
                 navigateToAgentModels={agentModelsNavKey}
-                onLaunchPipeline={handleLaunchPipeline}
                 onLaunchDescribe={handleLaunchPluginDescribe}
                 projects={projects}
                 projectMetas={projectMetas}

@@ -11,7 +11,6 @@ import {
   markdownVisibleText,
   searchRegExp,
   stripImagePrompt,
-  stripTaskLaunchPrefix,
   userVisibleText,
 } from "./session-search-text";
 
@@ -179,8 +178,8 @@ describe("用户消息的搜索文本带上工具标签的原始文本", () => {
     expect(blockSearchText(userBlock("普通消息"), "user", NAMES)).toBe("普通消息");
   });
 
-  it("先剥任务启动包装与图片附件标记，再接标签", () => {
-    const raw = ["/jishu-task dev 修复登录问题", "", "<!--JISHU_HUB_IMAGES_BEGIN-->", "x.png", "<!--JISHU_HUB_IMAGES_END-->"].join("\n");
+  it("先剥图片附件标记，再接标签", () => {
+    const raw = ["修复登录问题", "", "<!--JISHU_HUB_IMAGES_BEGIN-->", "x.png", "<!--JISHU_HUB_IMAGES_END-->"].join("\n");
     expect(blockSearchText(userBlock(raw, ["dev-god"]), "user", NAMES)).toBe("修复登录问题@[写后诊断]");
   });
 
@@ -199,17 +198,12 @@ describe("用户消息的搜索文本带上工具标签的原始文本", () => {
 
 /** 用户消息里用户看得见的正文——气泡显示与搜索同一份。 */
 describe("用户看得见的正文", () => {
-  it("剥掉任务启动包装（内部路由指令不属于用户原话）", () => {
-    expect(stripTaskLaunchPrefix("/jishu-task dev 修复登录问题")).toBe("修复登录问题");
-    expect(stripTaskLaunchPrefix("/jishu-task research 调研一下")).toBe("调研一下");
-    expect(stripTaskLaunchPrefix("/jishu-task 直接开始")).toBe("直接开始");
-    expect(stripTaskLaunchPrefix("普通消息 /jishu-task 不在开头")).toBe("普通消息 /jishu-task 不在开头");
-  });
-
-  it("先剥包装、再剥图片附件标记", () => {
-    expect(userVisibleText(["/jishu-task dev 看这张图", "<!--JISHU_HUB_IMAGES_BEGIN-->x<!--JISHU_HUB_IMAGES_END-->"].join("\n"))).toBe(
+  it("剥掉图片附件标记（内部注入块不属于用户原话）", () => {
+    expect(userVisibleText(["看这张图", "<!--JISHU_HUB_IMAGES_BEGIN-->x<!--JISHU_HUB_IMAGES_END-->"].join("\n"))).toBe(
       "看这张图",
     );
+    // 没有标记的原文不动
+    expect(userVisibleText("普通消息")).toBe("普通消息");
   });
 });
 

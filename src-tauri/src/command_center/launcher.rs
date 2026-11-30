@@ -1,0 +1,582 @@
+//! v0.10.0 需求2：任务指挥台——引擎与「会话运行时」之间的唯一接缝。
+//!
+//! 接缝有两个方向：
+//!
+//! - **出站**：引擎只认识这里的 [`TurnLauncher`]（拉起回合 / 引导插话 / 中止 /
+//!   答复请求），不知道会话是怎么起的、请求是怎么回的。接入层（Tauri 命令层）
+//!   负责把它实现到既有的会话入口上——分派者与执行者的每一轮都走与界面发送
+//!   相同的那条路；答复执行者请求的两个方法（`resolve_approval` /
+//!   `resolve_interaction`）走界面答复所用的同一条运行时回复路径，不另写协议帧。
+//! - **入站**：运行时的事件经事件门换算成 [`TapEvent`] 后，由这里的
+//!   [`Tracked::absorb_turn`] 记进回合追踪（[`TurnTracker`]）——引擎判定
+//!   「回合结束了没」「有没有产出」「多久没进展」全靠它；执行者的两类请求
+//!   换算成 [`NewRequest`] 交给审批路由。
+//!
+//! [`Timer`] 把「等多久」抽成可替换的一件东西：生产用 tokio 的计时器，测试用
+//! 手拨的假时钟——引擎里所有超时、退避都经它，不直接碰 tokio 的计时器。
+//!
+//! 会话键：新会话先用临时键（`pending-…`）追踪，`SessionResolved` 事件到达后
+//! 得到真实会话号（别名）；两种键指向同一份追踪。临时键由**引擎**在发起之前
+//! 定下并登记（[`SendRequest::pending_key`]），接入层原样交给会话入口——新会话
+//! 的事件可能早于「发起」返回就到达，键必须先于事件存在。
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use tokio::sync::oneshot;
+
+use super::engine::{new_pending_key, plain_error};
+use super::model::*;
+use super::service::CommandCenterService;
+
+/// 装箱的异步结果：成功值或一句说明失败原因的话。
+pub type BoxFut<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
+/// 装箱的、没有返回值的异步操作。
+pub type BoxVoid = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// 拉起一轮对话。`session_id` 为 `None` 表示新会话（分派者与每个步骤的
+/// 第一轮都是新会话）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendRequest {
+    pub agent_id: String,
+    pub project_path: String,
+    pub session_id: Option<String>,
+    /// 新会话（`session_id` 为 `None`）时由引擎**预先分配并已登记追踪**的临时键
+    /// （`pending-…`）。接入层必须原样把它当作会话键交给会话入口（而不是自己
+    /// 另生成一个），并在 [`SendResult::session_key`] 里原样返回：这一轮的事件
+    /// 可能早于发起返回就到达，靠这个键才能对上号。续聊已有会话时为 `None`。
+    pub pending_key: Option<String>,
+    pub message: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+/// 拉起结果。`session_key` 是这轮对话随后事件所用的键：新会话就是发起时给的
+/// [`SendRequest::pending_key`]，之后由 `SessionResolved` 事件换成真实会话号。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendResult {
+    pub session_key: String,
+}
+
+/// 答复「向用户提问」的值：选了哪个选项，或自由填写的内容。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionValue {
+    Option(String),
+    Text(String),
+}
+
+pub trait TurnLauncher: Send + Sync {
+    /// 发起一轮（会话空闲时作为新一轮发送）。
+    fn send(&self, req: SendRequest) -> BoxFut<SendResult>;
+    /// 往**正在进行**的一轮里补一句话（引导插话）。
+    fn steer(&self, session_key: String, message: String) -> BoxFut<()>;
+    /// 中止该会话当前这一轮。
+    fn abort(&self, session_key: String) -> BoxFut<()>;
+    /// 答复工具有无权限的请求。
+    fn resolve_approval(
+        &self,
+        session_key: String,
+        request_key: String,
+        approved: bool,
+    ) -> BoxFut<()>;
+    /// 答复「向用户提问」的请求。
+    fn resolve_interaction(
+        &self,
+        session_key: String,
+        request_key: String,
+        value: InteractionValue,
+    ) -> BoxFut<()>;
+}
+
+/// 计时器。`sleep` 睡够 `dur` 后结束。「现在几点」另由服务的时钟提供。
+pub trait Timer: Send + Sync {
+    fn sleep(self: Arc<Self>, dur: Duration) -> BoxVoid;
+}
+
+/// 生产用：tokio 计时器。
+pub struct TokioTimer;
+
+impl Timer for TokioTimer {
+    fn sleep(self: Arc<Self>, dur: Duration) -> BoxVoid {
+        Box::pin(tokio::time::sleep(dur))
+    }
+}
+
+/// 等待超时的标记（没有任何内容）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimedOut;
+
+/// 等一个结果，超过期限就放弃等待。**不取消**对方正在做的事——被等的
+/// 那一轮照常进行，只是引擎不再等它的回音。
+pub async fn with_timeout<T>(
+    timer: &Arc<dyn Timer + Send + Sync>,
+    dur: Duration,
+    fut: impl Future<Output = T> + Send,
+) -> Result<T, TimedOut> {
+    let mut sleep = Arc::clone(timer).sleep(dur);
+    let mut fut: Pin<Box<dyn Future<Output = T> + Send>> = Box::pin(fut);
+    std::future::poll_fn(|cx| {
+        // 两边同时就绪时取结果：迟到的成功也比超时有用。
+        if let std::task::Poll::Ready(v) = fut.as_mut().poll(cx) {
+            return std::task::Poll::Ready(Ok(v));
+        }
+        if sleep.as_mut().poll(cx).is_ready() {
+            return std::task::Poll::Ready(Err(TimedOut));
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
+// ── 入站：回合追踪 ──────────────────────────────────────────────────────
+
+/// 会话在指挥台里的角色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// 分派者的隐藏会话（每个任务一个）。
+    Dispatcher,
+    /// 某个步骤的执行者会话。
+    Executor,
+}
+
+/// 一轮对话的追踪。只活在内存里。
+#[derive(Debug, Clone)]
+pub(super) struct TurnTracker {
+    /// 这一轮还在进行（没收到回合结束）。
+    pub active: bool,
+    /// 最近一次有进展的时刻（文本增量 / 工具 / 思考）。
+    pub last_event_at: i64,
+    /// 本轮开始以来执行者 / 分派者说的话。
+    pub text: String,
+    pub last_tool: Option<String>,
+    /// 本轮里运行时报告的错误（最多留几条）。
+    pub error_flags: Vec<String>,
+    pub end: Option<TurnEnd>,
+    /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
+    pub abort_requested: bool,
+    /// 本轮里模型有没有说过话或调过工具。
+    pub had_output: bool,
+    /// 回合结束已被引擎取走处理。
+    pub end_handled: bool,
+    /// 本轮收到过几个事件。人可能在回合还没产出任何事件时就点了打断（S5）。
+    pub events_seen: u32,
+    /// 回合还没开始时人就要打断（S5）：记在这里，回合一有动静就把中止送过去。
+    pub abort_pending: bool,
+    /// 最近进展（R3）：最多 [`MAX_PROGRESS_SNIPPETS`] 条，旧的在前。只有执行者会话维护。
+    pub progress: Vec<ProgressSnippet>,
+}
+
+/// 「最近进展」保留几条。
+pub(super) const MAX_PROGRESS_SNIPPETS: usize = 3;
+
+impl TurnTracker {
+    pub(super) fn fresh(now: i64) -> TurnTracker {
+        TurnTracker {
+            active: true,
+            last_event_at: now,
+            text: String::new(),
+            last_tool: None,
+            error_flags: Vec::new(),
+            end: None,
+            abort_requested: false,
+            had_output: false,
+            end_handled: false,
+            events_seen: 0,
+            abort_pending: false,
+            progress: Vec::new(),
+        }
+    }
+
+    /// 记一条工具进展，只留最近几条。
+    fn push_progress(&mut self, kind: &str, text: &str, now: i64) {
+        self.progress.push(ProgressSnippet {
+            at: now,
+            kind: kind.to_string(),
+            text: text.to_string(),
+        });
+        while self.progress.len() > MAX_PROGRESS_SNIPPETS {
+            self.progress.remove(0);
+        }
+    }
+
+    /// 滚动的正文摘要：始终只有一条，文本一到就原地更新（不逐字留历史）。
+    fn touch_text(&mut self, now: i64) {
+        let text = rolling_text(&self.text);
+        match self
+            .progress
+            .iter_mut()
+            .find(|s| s.kind == ProgressSnippet::TEXT)
+        {
+            Some(snippet) => {
+                snippet.at = now;
+                snippet.text = text;
+            }
+            None => self.push_progress(ProgressSnippet::TEXT, &text, now),
+        }
+    }
+}
+
+/// 正文最后 ≤120 字，连续空白折叠成一个空格。
+fn rolling_text(text: &str) -> String {
+    let mut collapsed = String::with_capacity(text.len().min(400));
+    let mut in_space = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if !in_space {
+                collapsed.push(' ');
+            }
+            in_space = true;
+        } else {
+            collapsed.push(ch);
+            in_space = false;
+        }
+    }
+    let tail: String = collapsed
+        .trim()
+        .chars()
+        .rev()
+        .take(120)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    tail
+}
+
+/// 一个在册会话。
+#[derive(Debug, Clone)]
+pub(super) struct Tracked {
+    pub task_id: String,
+    pub step_id: Option<String>,
+    pub role: Role,
+    pub turn: TurnTracker,
+    /// 真实会话号（`SessionResolved` 之后才有）。
+    pub native_id: Option<String>,
+    /// 新会话的临时键（真实会话号到手前用它追踪）。
+    pub pending_key: Option<String>,
+}
+
+/// 一个事件被记进回合追踪后，交给运行态的信号。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TurnSignal {
+    /// 只是记了一笔。
+    None,
+    /// 分派者这一轮结束了，带上它的回复。
+    DispatcherDone(Result<String, String>),
+    /// 会话的真实会话号解析出来了。
+    Resolved(String),
+}
+
+impl Tracked {
+    pub(super) fn new(task_id: &str, step_id: Option<&str>, role: Role, now: i64) -> Tracked {
+        Tracked {
+            task_id: task_id.to_string(),
+            step_id: step_id.map(str::to_string),
+            role,
+            turn: TurnTracker::fresh(now),
+            native_id: None,
+            pending_key: None,
+        }
+    }
+
+    /// 这一轮收到过事件没有（S5：没有的话，打断要等回合一有动静再送）。
+    pub(super) fn turn_has_started(&self) -> bool {
+        self.turn.events_seen > 0
+    }
+
+    /// 记下「人在回合开始之前就要求打断」。回合一有动静，由运行态把中止送出去。
+    pub(super) fn defer_abort(&mut self) {
+        self.turn.abort_pending = true;
+    }
+
+    /// 回合还挂着「等人打断」时，来了第一个事件：把要求收下，告诉运行态现在送
+    /// 中止。只在确实挂着时返回 `true`。
+    pub(super) fn take_deferred_abort(&mut self) -> bool {
+        if !self.turn.abort_pending {
+            return false;
+        }
+        self.turn.abort_pending = false;
+        self.turn.abort_requested = true;
+        true
+    }
+
+    /// 把一个**非请求**事件记进这一轮的追踪。事件本身总是继续放行给界面。
+    pub(super) fn absorb_turn(&mut self, ev: &TapEvent, now: i64) -> TurnSignal {
+        let turn = &mut self.turn;
+        turn.events_seen += 1;
+        let show_progress = self.role == Role::Executor;
+        // 「进展」= 文本增量、工具开始 / 结束 / 中间进度、思考。错误与回合结束不算进展。
+        let progress = |turn: &mut TurnTracker| turn.last_event_at = now;
+        match ev {
+            TapEvent::Text { delta } => {
+                if !delta.is_empty() {
+                    turn.text.push_str(delta);
+                    turn.had_output = true;
+                    if show_progress {
+                        turn.touch_text(now);
+                    }
+                }
+                progress(turn);
+            }
+            TapEvent::Message { role, text } => {
+                if role == "assistant" && !text.trim().is_empty() {
+                    turn.text.push_str(text);
+                    turn.text.push('\n');
+                    turn.had_output = true;
+                    if show_progress {
+                        turn.touch_text(now);
+                    }
+                }
+                progress(turn);
+            }
+            TapEvent::ToolStart { name } => {
+                turn.last_tool = Some(name.clone());
+                turn.had_output = true;
+                if show_progress {
+                    turn.push_progress(ProgressSnippet::TOOL_START, name, now);
+                }
+                progress(turn);
+            }
+            TapEvent::ToolEnd { name } => {
+                if show_progress {
+                    turn.push_progress(ProgressSnippet::TOOL_END, name, now);
+                }
+                progress(turn)
+            }
+            TapEvent::ToolProgress { .. } | TapEvent::Thinking => progress(turn),
+            TapEvent::TurnComplete { end } => {
+                turn.end = Some(*end);
+                turn.active = false;
+                if self.role == Role::Dispatcher {
+                    let reply = if *end == TurnEnd::Complete {
+                        Ok(turn.text.trim().to_string())
+                    } else {
+                        Err(format!("分派者这一轮没有正常结束（{}）", end.label()))
+                    };
+                    return TurnSignal::DispatcherDone(reply);
+                }
+            }
+            TapEvent::Error { message, .. } => {
+                if turn.error_flags.len() < 5 {
+                    turn.error_flags.push(message.clone());
+                }
+            }
+            TapEvent::SessionResolved { native_id } => {
+                if self.native_id.as_deref() != Some(native_id.as_str()) {
+                    self.native_id = Some(native_id.clone());
+                    return TurnSignal::Resolved(native_id.clone());
+                }
+            }
+            // 两类请求事件在运行态那一层就被截走了，不会到这里。
+            TapEvent::ApprovalRequest { .. } | TapEvent::InteractionRequest { .. } => {}
+            TapEvent::Other => {}
+        }
+        TurnSignal::None
+    }
+}
+
+/// 事件门摘下的执行者请求（入库之前）。
+#[derive(Debug, Clone)]
+pub(super) struct NewRequest {
+    /// 请求到达时会话所用的键；答复时原样交回运行时。
+    pub session_key: String,
+    pub step_id: String,
+    pub request_key: String,
+    /// [`REQUEST_KIND_APPROVAL`] 或 [`REQUEST_KIND_INTERACTION`]。
+    pub kind: String,
+    pub meta: RequestMeta,
+}
+
+/// 请求里给模型看、用来答复的部分（已从运行时形状换算过）。
+#[derive(Debug, Clone, Default)]
+pub(super) struct RequestMeta {
+    /// 审批类型（命令执行 / 写文件 / 其它），运行时给的原样留着。
+    pub approval_kind: String,
+    pub tool: Option<String>,
+    pub summary: Option<String>,
+    pub prompt: Option<String>,
+    pub options: Vec<TapOption>,
+    pub allow_multiple: bool,
+    pub allow_custom_text: bool,
+    /// 运行时给的原始请求内容。只活在内存里给分派者看，不落库（落库的是给
+    /// 界面的规范形状，见 `approval::display_payload`）。
+    pub raw_payload: serde_json::Value,
+    /// 风险分级命中的类别（R5）。请求入库时算一次，之后裁决提示词里用。
+    pub risk_category: Option<&'static str>,
+}
+
+impl NewRequest {
+    /// 从「工具审批」或「向用户提问」事件换算出待入库的请求；其它事件返回 `None`。
+    pub(super) fn take(ev: TapEvent, session_key: &str, step_id: &str) -> Option<NewRequest> {
+        let (kind, request_key, meta) = match ev {
+            TapEvent::ApprovalRequest {
+                request_key,
+                approval_kind,
+                tool,
+                summary,
+                payload,
+            } => (
+                REQUEST_KIND_APPROVAL,
+                request_key,
+                RequestMeta {
+                    approval_kind,
+                    tool,
+                    summary,
+                    raw_payload: payload,
+                    ..Default::default()
+                },
+            ),
+            TapEvent::InteractionRequest {
+                request_key,
+                prompt,
+                options,
+                allow_multiple,
+                allow_custom_text,
+                payload,
+            } => (
+                REQUEST_KIND_INTERACTION,
+                request_key,
+                RequestMeta {
+                    prompt: Some(prompt),
+                    options,
+                    allow_multiple,
+                    allow_custom_text,
+                    raw_payload: payload,
+                    ..Default::default()
+                },
+            ),
+            _ => return None,
+        };
+        Some(NewRequest {
+            session_key: session_key.to_string(),
+            step_id: step_id.to_string(),
+            request_key,
+            kind: kind.to_string(),
+            meta,
+        })
+    }
+}
+
+// ── 出站：请分派者答一件事 ─────────────────────────────────────────────
+
+/// `ask_dispatcher` 的超时错误原文；出方案时见到它就不再重试。
+pub(super) const DISPATCH_TIMEOUT_ERR: &str = "等待分派者回应超时";
+
+impl CommandCenterService {
+    /// 请分派者答一件事，等它这一轮说完。同一个任务同一时刻只有一轮分派者
+    /// 调用；每次调用都记进分派者对话。超时或出错时那一轮被留在原地（不中止）。
+    pub(super) async fn ask_dispatcher(
+        &self,
+        task: &Task,
+        kind: &str,
+        step_id: Option<&str>,
+        prompt: String,
+    ) -> Result<String, String> {
+        let per_task = self.dispatcher_lock(&task.id);
+        let _guard = per_task.lock().await;
+        let started = self.now();
+        let loaded = self
+            .db({
+                let task_id = task.id.clone();
+                move |s| Ok((s.get_settings()?, s.task_status(&task_id)?))
+            })
+            .await;
+        let (settings, status) = loaded?;
+        let timeout_ms = (settings.dispatch_timeout_secs as i64) * 1000;
+        // 任务已经关上（取消 / 删除，D1）：不再为它打扰分派者。
+        match status {
+            Some(TaskStatus::Cancelled) => return Err("任务已取消，不再请分派者".to_string()),
+            None => return Err("任务已被删除，不再请分派者".to_string()),
+            _ => {}
+        }
+        let deadline = started.saturating_add(timeout_ms);
+        let remaining = || Duration::from_millis(deadline.saturating_sub(self.now()).max(0) as u64);
+        let (tx, rx) = oneshot::channel();
+        // 先挂上回传通道再发起：回音早于发起返回也不会丢。
+        self.lock_rt().pending_dispatch.insert(task.id.clone(), tx);
+        let known = self
+            .dispatcher_session(&task.id)
+            .or_else(|| task.dispatcher_session_id.clone());
+        if let Some(key) = &known {
+            self.track(key, &task.id, None, Role::Dispatcher, true);
+        }
+        // 新会话：临时键先定下并登记，再发起——这一轮的事件（哪怕是一整段回复）
+        // 可能早于「发起」返回就到达，键必须先于事件存在。
+        let fresh = known.is_none().then(new_pending_key);
+        if let Some(key) = &fresh {
+            self.track(key, &task.id, None, Role::Dispatcher, false);
+        }
+        let send = self.launcher.send(SendRequest {
+            agent_id: task.dispatcher_agent_id.clone(),
+            project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
+            session_id: known.clone(),
+            pending_key: fresh.clone(),
+            message: prompt.clone(),
+            provider: task.dispatcher_provider.clone(),
+            model: task.dispatcher_model.clone(),
+        });
+        let outcome: Result<String, String> =
+            match with_timeout(&self.timer, remaining(), send).await {
+                Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
+                Ok(Err(e)) => {
+                    // 没能发起：这一轮不存在，撤掉预登记的键（那一轮若还在跑，
+                    // 之后的事件原样放行，不归指挥台管）。
+                    if let Some(key) = &fresh {
+                        self.drop_session(key);
+                    }
+                    Err(format!("无法联系分派者：{}", plain_error(&e)))
+                }
+                Ok(Ok(sent)) => {
+                    let pre_assigned = known.as_deref() == Some(sent.session_key.as_str())
+                        || fresh.as_deref() == Some(sent.session_key.as_str());
+                    if !pre_assigned {
+                        // 运行时没有用预分配的键、另起了一个会话：改追踪它。
+                        if let Some(key) = &fresh {
+                            self.drop_session(key);
+                        }
+                        // 发起期间任务被取消 / 删除（它的追踪已撤）：不再给一个关上的任务
+                        // 登记追踪，否则留下一条没人收的追踪。
+                        if self.task_open(&task.id).await {
+                            self.track(&sent.session_key, &task.id, None, Role::Dispatcher, false);
+                        }
+                    }
+                    match with_timeout(&self.timer, remaining(), rx).await {
+                        Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
+                        Ok(Err(_)) => Err("没能等到分派者的回音".to_string()),
+                        Ok(Ok(Err(e))) => Err(e),
+                        Ok(Ok(Ok(text))) => Ok(text),
+                    }
+                }
+            };
+        self.lock_rt().pending_dispatch.remove(&task.id);
+        let turn = DispatcherTurn {
+            at: started,
+            kind: kind.to_string(),
+            step_id: step_id.map(str::to_string),
+            prompt,
+            output: outcome.as_ref().ok().cloned(),
+            ok: outcome.is_ok(),
+        };
+        let task_id = task.id.clone();
+        // 任务已经不在了就不记这一轮（档案库不留孤儿行）。
+        let _ = self
+            .db(move |s| s.add_dispatcher_turn(&task_id, &turn))
+            .await;
+        outcome
+    }
+
+    /// 任务还在、而且没被取消。
+    pub(super) async fn task_open(&self, task_id: &str) -> bool {
+        let wanted = task_id.to_string();
+        self.db(move |s| s.task_status(&wanted))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|status| status != TaskStatus::Cancelled)
+    }
+}

@@ -825,6 +825,18 @@ impl ProjectAdapter for ClaudeCodeAgent {
     fn load_claude_md(&self, path: &str) -> Result<Option<String>, String> {
         crate::project_config::load_claude_md(path).map_err(|e| e.to_string())
     }
+
+    // v0.10.0 需求1（实施细化 M-r）：项目指令文件路径表——Claude Code 读项目根的
+    // CLAUDE.md 与 .claude/CLAUDE.md。
+    fn instruction_files(
+        &self,
+        project_path: &str,
+    ) -> Result<Vec<crate::agent::InstructionFile>, String> {
+        Ok(crate::agent::instruction_files_in(
+            project_path,
+            &["CLAUDE.md", ".claude/CLAUDE.md"],
+        ))
+    }
 }
 
 impl EventNormalizer for ClaudeCodeAgent {

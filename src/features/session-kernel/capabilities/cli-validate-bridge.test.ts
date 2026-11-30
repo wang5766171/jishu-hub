@@ -48,7 +48,7 @@ describe("1c：CLI validate 跨进程校验桥", () => {
       manifest: {
         plugin: { id: "session.flow", name: "flow" },
         kind: "session-composed",
-        pipeline: { stages: [{ name: "讨论", template: "phase.discuss" }] },
+        pipeline: { stages: [{ name: "评审", template: "phase.review" }] },
       },
     });
     expect(result.valid).toBe(true);

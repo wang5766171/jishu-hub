@@ -1,0 +1,527 @@
+//! 提示词里的 JSON 提取与解析、方案校验，以及提示词本身的关键内容。
+
+use serde::Deserialize;
+
+use super::support::{request, EXECUTOR, PROJECT_A, PROJECT_B};
+use crate::command_center::model::*;
+use crate::command_center::prompts;
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Point {
+    x: u32,
+}
+
+#[test]
+fn extract_takes_the_first_balanced_object() {
+    assert_eq!(
+        prompts::extract_json_object(r#"{"a":1}"#),
+        Some(r#"{"a":1}"#)
+    );
+    assert_eq!(
+        prompts::extract_json_object("说明：\n```json\n{\"a\": {\"b\": 2}}\n```\n完"),
+        Some(r#"{"a": {"b": 2}}"#)
+    );
+    // 字符串里的花括号与转义引号不算数。
+    assert_eq!(
+        prompts::extract_json_object(r#"前 {"s": "a } { \" b", "t": "}" 后 } 尾"#),
+        Some(r#"{"s": "a } { \" b", "t": "}" 后 }"#)
+    );
+    assert_eq!(prompts::extract_json_object("没有对象"), None);
+    assert_eq!(prompts::extract_json_object("{\"没闭合\": 1"), None);
+}
+
+#[test]
+fn parse_json_skips_prose_with_braces_and_bad_objects() {
+    assert_eq!(
+        prompts::parse_json::<Point>("废话 {不是 json} 之后 {\"x\": 7}"),
+        Some(Point { x: 7 })
+    );
+    assert_eq!(
+        prompts::parse_json::<Point>("```json\n{\"x\": \"不是数字\"}\n```\n{\"x\": 1}"),
+        Some(Point { x: 1 })
+    );
+    assert_eq!(
+        prompts::parse_json::<Point>("{\"x\": 1} 后面还有 {\"x\": 2}"),
+        Some(Point { x: 1 })
+    );
+    assert_eq!(prompts::parse_json::<Point>(""), None);
+    assert_eq!(prompts::parse_json::<Point>("[1, 2]"), None);
+}
+
+fn step_doc(id: &str, project: &str, deps: &[&str]) -> String {
+    let deps: Vec<String> = deps.iter().map(|d| format!("\"{d}\"")).collect();
+    format!(
+        "{{\"id\": \"{id}\", \"title\": \"t{id}\", \"instruction\": \"做{id}\", \"project\": \"{project}\", \"depends_on\": [{}]}}",
+        deps.join(",")
+    )
+}
+
+fn ctx() -> prompts::PlanContext<'static> {
+    prompts::PlanContext {
+        projects: Box::leak(
+            vec![
+                KnownProject {
+                    path: PROJECT_A.to_string(),
+                    name: "alpha".to_string(),
+                },
+                KnownProject {
+                    path: PROJECT_B.to_string(),
+                    name: "beta".to_string(),
+                },
+            ]
+            .into_boxed_slice(),
+        ),
+        known_agents: Box::leak(
+            vec![EXECUTOR.to_string(), "other-agent".to_string()].into_boxed_slice(),
+        ),
+    }
+}
+
+#[test]
+fn parse_plan_tolerates_fences_maps_and_string_dependencies() {
+    let fenced = format!("```json\n{}\n```", plan_text(&[("s1", PROJECT_A, &[])]));
+    let parsed = prompts::parse_plan(&fenced).unwrap();
+    assert_eq!(parsed.steps.len(), 1);
+    assert_eq!(parsed.steps[0].project, PROJECT_A);
+
+    // steps 是以 id 为键的对象，depends_on 是一个字符串。
+    let odd = r#"{"title": "T", "steps": {"s1": {"title": "a", "instruction": "x", "project": "D:/work/alpha", "depends_on": "s9"}}}"#;
+    let parsed = prompts::parse_plan(odd).unwrap();
+    assert_eq!(parsed.title.as_deref(), Some("T"));
+    assert_eq!(parsed.steps[0].id, "s1");
+    assert_eq!(parsed.steps[0].depends_on, vec!["s9".to_string()]);
+
+    assert!(prompts::parse_plan("没有方案").is_none());
+}
+
+fn plan_text(steps: &[(&str, &str, &[&str])]) -> String {
+    let items: Vec<String> = steps
+        .iter()
+        .map(|(id, project, deps)| step_doc(id, project, deps))
+        .collect();
+    format!("{{\"steps\": [{}]}}", items.join(","))
+}
+
+#[test]
+fn validate_plan_accepts_a_sound_plan_and_normalizes() {
+    let text = format!(
+        "方案如下：\n{}\n以上。",
+        plan_text(&[
+            ("s1", "D:/work/alpha/", &[]),
+            ("s2", PROJECT_B, &["s1", "s1", " s1 "]),
+        ])
+    );
+    let mut parsed = prompts::parse_plan(&text).unwrap();
+    parsed.steps[1].agent = Some("ghost-agent".into());
+    let plan = prompts::validate_plan(&parsed, &ctx()).unwrap();
+    assert_eq!(plan.len(), 2);
+    assert_eq!(plan[0].project_path, PROJECT_A, "用清单里的规范路径");
+    assert_eq!(plan[1].depends_on, vec!["s1".to_string()], "重复依赖去重");
+    // 不在可用清单里的智能体回落为默认执行者。
+    assert_eq!(plan[1].agent_id, None);
+
+    parsed.steps[1].agent = Some(" other-agent ".into());
+    let plan = prompts::validate_plan(&parsed, &ctx()).unwrap();
+    assert_eq!(plan[1].agent_id.as_deref(), Some("other-agent"));
+}
+
+#[test]
+fn validate_plan_rejects_bad_plans() {
+    let good = plan_text(&[("s1", PROJECT_A, &[])]);
+    let check = |text: &str| {
+        let parsed = prompts::parse_plan(text).unwrap_or_default();
+        prompts::validate_plan(&parsed, &ctx()).unwrap_err()
+    };
+    assert!(check("{}").contains("没有任何步骤"));
+    assert!(check(&plan_text(&[("s1", "D:/elsewhere", &[])])).contains("不在可用项目清单里"));
+    assert!(check(&plan_text(&[("s1", "", &[])])).contains("不在可用项目清单里"));
+    assert!(check(&plan_text(&[
+        ("s1", PROJECT_A, &[]),
+        ("s1", PROJECT_B, &[])
+    ]))
+    .contains("重复"));
+    assert!(check(&plan_text(&[("s1", PROJECT_A, &["s9"])])).contains("不存在"));
+    assert!(check(&plan_text(&[("s1", PROJECT_A, &["s1"])])).contains("依赖了它自己"));
+    let cycle = check(&plan_text(&[
+        ("s1", PROJECT_A, &["s3"]),
+        ("s2", PROJECT_A, &["s1"]),
+        ("s3", PROJECT_A, &["s2"]),
+    ]));
+    assert!(cycle.contains("循环"), "{cycle}");
+    let _ = good;
+
+    // 缺标题 / 缺指令。
+    let no_title = r#"{"steps": [{"id": "s1", "instruction": "x", "project": "D:/work/alpha"}]}"#;
+    assert!(check(no_title).contains("缺少标题"));
+    let no_instruction = r#"{"steps": [{"id": "s1", "title": "t", "project": "D:/work/alpha"}]}"#;
+    assert!(check(no_instruction).contains("缺少给执行者的指令"));
+}
+
+#[test]
+fn validate_plan_assigns_ids_when_missing() {
+    let text = r#"{"steps": [{"title": "a", "instruction": "x", "project": "D:/work/alpha"}, {"title": "b", "instruction": "y", "project": "D:/work/alpha", "depends_on": ["s1"]}]}"#;
+    let parsed = prompts::parse_plan(text).unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx()).unwrap();
+    assert_eq!(plan[0].id, "s1");
+    assert_eq!(plan[1].id, "s2");
+    assert_eq!(plan[1].depends_on, vec!["s1".to_string()]);
+}
+
+#[test]
+fn parse_verdict() {
+    let done = prompts::parse_verdict(r#"{"verdict": "done", "note": " 接口写好了 "}"#).unwrap();
+    assert_eq!(done.kind, prompts::VerdictKind::Done);
+    assert_eq!(done.note, "接口写好了");
+    let rework = prompts::parse_verdict(
+        "```json\n{\"verdict\": \"rework\", \"rework_instruction\": \"补测试\"}\n```",
+    )
+    .unwrap();
+    assert_eq!(rework.kind, prompts::VerdictKind::Rework);
+    assert_eq!(rework.rework_instruction, "补测试");
+    let blocked =
+        prompts::parse_verdict(r#"{"verdict": "Blocked", "question": "用 JWT 还是 session？"}"#)
+            .unwrap();
+    assert_eq!(blocked.kind, prompts::VerdictKind::Blocked);
+    assert_eq!(blocked.question, "用 JWT 还是 session？");
+    assert!(prompts::parse_verdict(r#"{"verdict": "maybe"}"#).is_none());
+    assert!(prompts::parse_verdict("不是 json").is_none());
+}
+
+#[test]
+fn parse_decision() {
+    let d = prompts::parse_decision(r#"{"decision": "deny", "reply": " 风险太大 "}"#).unwrap();
+    assert_eq!(d.decision.as_str(), "deny");
+    assert_eq!(d.reply.as_deref(), Some("风险太大"));
+    let d = prompts::parse_decision(r#"{"decision": "option:b", "reply": ""}"#).unwrap();
+    assert_eq!(d.decision.option_id(), Some("b"));
+    assert_eq!(d.reply, None);
+    let d = prompts::parse_decision(r#"{"decision": "text: 先写测试再重构"}"#).unwrap();
+    assert_eq!(d.decision.free_text(), Some("先写测试再重构"));
+    assert!(prompts::parse_decision(r#"{"decision": "maybe"}"#).is_none());
+    assert!(prompts::parse_decision(r#"{"reply": "x"}"#).is_none());
+    assert!(prompts::parse_decision("").is_none());
+}
+
+#[test]
+fn parse_escalation_and_relay() {
+    let e = prompts::parse_escalation(
+        "转述如下：{\"summary\": \"执行者想知道可否删除旧表\", \"suggestion\": \"deny\", \"reason\": \"数据不可再生\"}",
+    )
+    .unwrap();
+    assert_eq!(e.summary, "执行者想知道可否删除旧表");
+    assert_eq!(e.suggestion.as_str(), "deny");
+    assert_eq!(e.reason, "数据不可再生");
+    // 建议不是四种写法也照样收下，当成自由答复。
+    let e =
+        prompts::parse_escalation(r#"{"summary": "s", "suggestion": "让它先备份再删"}"#).unwrap();
+    assert_eq!(e.suggestion.as_str(), "text:让它先备份再删");
+    assert!(prompts::parse_escalation(r#"{"summary": "  ", "suggestion": "approve"}"#).is_none());
+    assert!(prompts::parse_escalation("没有 json").is_none());
+
+    assert_eq!(
+        prompts::parse_relay(r#"{"reply": " 用户同意，先备份再删 "}"#).unwrap(),
+        "用户同意，先备份再删"
+    );
+    assert!(prompts::parse_relay(r#"{"reply": ""}"#).is_none());
+    assert!(prompts::parse_relay("好的").is_none());
+}
+
+#[test]
+fn parse_step_marker() {
+    let done = prompts::parse_step_marker("我写好了接口。\nSTEP_RESULT: done\n").unwrap();
+    assert!(done.done);
+    assert_eq!(done.body, "我写好了接口。");
+
+    let blocked =
+        prompts::parse_step_marker("卡住了\n  step_result: blocked — 不知道用哪种认证  ").unwrap();
+    assert!(!blocked.done);
+    assert_eq!(blocked.reason, "不知道用哪种认证");
+    assert_eq!(blocked.body, "卡住了");
+
+    // 标记必须在最后一行。
+    assert!(prompts::parse_step_marker("STEP_RESULT: done\n但后面又说了话").is_none());
+    assert!(prompts::parse_step_marker("没有任何标记").is_none());
+    assert!(prompts::parse_step_marker("STEP_RESULT: maybe").is_none());
+    assert!(prompts::parse_step_marker("").is_none());
+}
+
+fn sample_step() -> Step {
+    Step::new(
+        "t-s1".into(),
+        "t",
+        2,
+        "写登录接口".into(),
+        "在 alpha 里实现 POST /login".into(),
+        PROJECT_A.into(),
+        vec![],
+        None,
+        1,
+    )
+}
+
+fn sample_task(tier: Tier) -> Task {
+    Task {
+        id: "t".into(),
+        title: "登录".into(),
+        goal: "给 alpha 补登录".into(),
+        acceptance: Some("有测试".into()),
+        project_scope: vec![],
+        tier,
+        status: TaskStatus::Active,
+        dispatcher_agent_id: "d".into(),
+        dispatcher_provider: None,
+        dispatcher_model: None,
+        dispatcher_session_id: None,
+        executor_agent_id: Some(EXECUTOR.into()),
+        plan_summary: None,
+        created_at: 1,
+        updated_at: 1,
+        finished_at: None,
+    }
+}
+
+#[test]
+fn executor_prompt_states_the_step_and_the_tier_rule() {
+    let step = sample_step();
+    for (tier, needle) in [
+        (
+            Tier::FullAuto,
+            "本任务为全托管：需要确认的操作请直接按你的建议执行，不要停下来等待确认",
+        ),
+        (Tier::SmartReview, "会由任务分派者处理"),
+        (Tier::ManualReview, "会由任务分派者转交用户处理"),
+    ] {
+        let prompt = prompts::executor_prompt(&step, &sample_task(tier), "");
+        assert!(prompt.contains(needle), "{prompt}");
+        assert!(prompt.contains("在 alpha 里实现 POST /login"));
+        assert!(prompt.contains("STEP_RESULT: done"));
+        assert!(prompt.contains("STEP_RESULT: blocked — <原因>"));
+        assert!(prompt.contains("第 2 步：写登录接口"));
+        assert!(prompt.contains("有测试"), "验收标准要带给执行者");
+        assert!(!prompt.contains("【附注】"));
+    }
+    let with_note = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), " 自动重试 ");
+    assert!(with_note.contains("【附注】\n自动重试"));
+    // 全托管下不得出现「会由分派者处理」。
+    let full = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), "");
+    assert!(!full.contains("会由任务分派者处理"));
+}
+
+#[test]
+fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
+    let mut req = request(Tier::FullAuto);
+    req.project_scope = vec![PROJECT_B.to_string()];
+    let projects: Vec<KnownProject> =
+        prompts::projects_in_scope(&req.known_projects, &req.project_scope)
+            .into_iter()
+            .cloned()
+            .collect();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].name, "beta");
+    let prompt = prompts::dispatch_prompt(
+        &req.goal,
+        req.acceptance.as_deref(),
+        &projects,
+        EXECUTOR,
+        &req.known_agents,
+        Some("步骤「s2」的项目不在清单里"),
+    );
+    assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
+    assert!(!prompt.contains(PROJECT_A), "范围外的项目不带给分派者");
+    assert!(prompt.contains("other-agent"), "可选执行者清单要带");
+    assert!(prompt.contains("只输出一个 JSON 对象"));
+    assert!(prompt.contains("\"depends_on\""));
+    assert!(
+        prompt.contains("步骤「s2」的项目不在清单里"),
+        "纠正说明要带上"
+    );
+    assert!(prompt.contains("登录接口有测试"), "验收标准要带");
+
+    // 不限定范围 = 全部可用项目。
+    let all = prompts::projects_in_scope(&req.known_projects, &[]);
+    assert_eq!(all.len(), 2);
+    assert!(prompts::projects_in_scope(&req.known_projects, &["/nowhere".into()]).is_empty());
+}
+
+#[test]
+fn review_and_approval_prompts_carry_the_request() {
+    let step = sample_step();
+    let task = sample_task(Tier::ManualReview);
+    let review = prompts::review_prompt(&step, &task, "我写好了，测试通过");
+    assert!(review.contains("我写好了，测试通过"));
+    assert!(review.contains("写登录接口"));
+    assert!(review.contains("\"verdict\""));
+    let empty = prompts::review_prompt(&step, &task, "   ");
+    assert!(empty.contains("没有任何文字回复"));
+
+    let options = vec![
+        TapOption {
+            id: "a".into(),
+            label: "方案甲".into(),
+            description: Some("稳妥".into()),
+        },
+        TapOption {
+            id: "b".into(),
+            label: "方案乙".into(),
+            description: None,
+        },
+    ];
+    let view = prompts::RequestView {
+        kind: REQUEST_KIND_INTERACTION,
+        approval_kind: "",
+        tool: None,
+        summary: None,
+        prompt: Some("用哪个方案？"),
+        options: &options,
+        allow_multiple: false,
+        allow_custom_text: true,
+        payload: &serde_json::json!({"prompt": "用哪个方案？"}),
+    };
+    let decide = prompts::decide_prompt(
+        &task.goal,
+        &step.title,
+        &step.instruction,
+        &view,
+        "普通操作",
+    );
+    assert!(decide.contains("用哪个方案？"));
+    assert!(decide.contains("a — 方案甲：稳妥"));
+    assert!(decide.contains("b — 方案乙"));
+    assert!(decide.contains("\"decision\""));
+    let escalate = prompts::escalate_prompt(&task.goal, &step.title, &step.instruction, &view);
+    assert!(escalate.contains("\"summary\""));
+    assert!(escalate.contains("\"suggestion\""));
+    let relay = prompts::relay_prompt(&step.title, &step.instruction, &view, "选方案乙");
+    assert!(relay.contains("选方案乙"));
+    assert!(relay.contains("\"reply\""));
+    // 单选不提多选；多选题在选项表头提示模型（裁决只能选一个 id）。
+    assert!(!decide.contains("可多选"), "单选题的提示词不提多选");
+    let multi = prompts::RequestView {
+        allow_multiple: true,
+        ..view
+    };
+    let multi_decide = prompts::decide_prompt(
+        &task.goal,
+        &step.title,
+        &step.instruction,
+        &multi,
+        "普通操作",
+    );
+    assert!(multi_decide.contains("可选选项（可多选；id — 标签：说明）："));
+    assert!(multi_decide.contains("a — 方案甲：稳妥"));
+
+    let approval_view = prompts::RequestView {
+        kind: REQUEST_KIND_APPROVAL,
+        approval_kind: "command",
+        tool: Some("bash"),
+        summary: Some("运行测试"),
+        prompt: None,
+        options: &[],
+        allow_multiple: false,
+        allow_custom_text: false,
+        payload: &serde_json::json!({"command": "cargo test"}),
+    };
+    let decide = prompts::decide_prompt(
+        &task.goal,
+        &step.title,
+        &step.instruction,
+        &approval_view,
+        "普通操作",
+    );
+    assert!(decide.contains("工具：bash"));
+    assert!(decide.contains("审批类型：command"));
+    // R5：裁决提示词里写明规则认定的风险。
+    assert!(decide.contains("这项请求按规则属于：普通操作"));
+    let risky = prompts::decide_prompt(
+        &task.goal,
+        &step.title,
+        &step.instruction,
+        &approval_view,
+        "高风险（推送或改写版本记录）",
+    );
+    assert!(risky.contains("这项请求按规则属于：高风险（推送或改写版本记录）"));
+    assert!(decide.contains("cargo test"));
+    assert!(decide.contains("只能 approve 或 deny"));
+    // 很大的参数会被截断。
+    let big = serde_json::json!({"blob": "x".repeat(10_000)});
+    let big_view = prompts::RequestView {
+        payload: &big,
+        ..approval_view
+    };
+    let decide = prompts::decide_prompt(
+        &task.goal,
+        &step.title,
+        &step.instruction,
+        &big_view,
+        "普通操作",
+    );
+    assert!(decide.contains('…'));
+    assert!(decide.len() < 6_000);
+}
+
+#[test]
+fn rework_and_follow_up_prompts_keep_the_completion_convention() {
+    let step = sample_step();
+    let rework = prompts::rework_prompt(&step, "缺测试", "补上登录接口的测试");
+    assert!(rework.contains("补上登录接口的测试"));
+    assert!(rework.contains("缺测试"));
+    assert!(rework.contains("STEP_RESULT"));
+    let follow = prompts::follow_up_prompt(&step, " 先别动数据库 ");
+    assert!(follow.contains("先别动数据库"));
+    assert!(follow.contains("STEP_RESULT"));
+}
+
+#[test]
+fn replan_prompt_shows_the_current_plan() {
+    let task = sample_task(Tier::FullAuto);
+    let mut done = sample_step();
+    done.status = StepStatus::Completed;
+    done.result_summary = Some("接口写好了".into());
+    let mut queued = Step::new(
+        "t-s3".into(),
+        "t",
+        3,
+        "写测试".into(),
+        "补测试".into(),
+        PROJECT_B.into(),
+        vec![],
+        None,
+        1,
+    );
+    queued.status = StepStatus::Queued;
+    let projects = vec![KnownProject {
+        path: PROJECT_A.into(),
+        name: "alpha".into(),
+    }];
+    let prompt = prompts::replan_prompt(
+        &task.goal,
+        task.acceptance.as_deref(),
+        "测试不用写了",
+        &[done, queued],
+        &projects,
+        EXECUTOR,
+        &[EXECUTOR.to_string()],
+        None,
+    );
+    assert!(prompt.contains("测试不用写了"));
+    assert!(prompt.contains("已完成"));
+    assert!(prompt.contains("接口写好了"));
+    assert!(prompt.contains("排队中"));
+    assert!(prompt.contains("\"steps\""));
+}
+
+#[test]
+fn project_label_prefers_the_known_name() {
+    let known = vec![KnownProject {
+        path: PROJECT_A.into(),
+        name: "alpha".into(),
+    }];
+    assert_eq!(prompts::project_label("D:/work/alpha", &known), "alpha");
+    assert_eq!(
+        prompts::project_label("D:/Work/Alpha", &known),
+        if cfg!(windows) { "alpha" } else { "Alpha" }
+    );
+    assert_eq!(prompts::project_label("/srv/other/app/", &[]), "app");
+    assert_eq!(prompts::project_label("C:\\work\\beta", &[]), "beta");
+    assert_eq!(prompts::project_label("", &[]), "");
+}

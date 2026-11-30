@@ -6,10 +6,10 @@ import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
-import { Check, Copy, Bot, Pencil, Trash2 } from "lucide-react";
+import { Check, Copy, Pencil, Trash2 } from "lucide-react";
 import type { ContentBlock, Message } from "@/types";
 import { InlineImages, stripImagePrompt } from "./inline-image";
-import { blockSearchText, countMatches, searchRegExp, stripTaskLaunchPrefix, userVisibleText } from "@/lib/session-search-text";
+import { blockSearchText, countMatches, searchRegExp, userVisibleText } from "@/lib/session-search-text";
 import { SearchHighlightRegistry, centerInScroller, findMatchRanges, rectOfMatch, scrollTopToCenter, supportsTextHighlight } from "./search-highlight";
 import { extractCodeText } from "./code-block-text";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
@@ -234,12 +234,6 @@ interface MessageViewProps {
   /** v0.9.4 性能优化：跳转扩窗信号（nonce 递增 → 渲染窗口扩至全量）——
    * turn-rail 跳转目标在窗口外时由父组件 bump 后下一帧定位。 */
   expandSignal?: number;
-  /**
-   * 可选角色解析器（三角色场景）。对 `user` 消息调用，返回非空 `MessageRoleView`
-   * 时按解析结果渲染（如「任务助手」）。返回 `null` 走默认 `user` 渲染。
-   * 默认 undefined 时完全不触发，保护常规会话（需求七）。
-   */
-  roleResolver?: (msg: Message) => MessageRoleView | null;
   /** v0.9.7 需求13：编辑最近用户消息——非空时最后一条用户消息显示编辑
    * 入口（复制旁）；提交回调 (rawText 落盘原文, newText 编辑后文本)，截断
    * 重发链由页面承担。null/undefined = 不可编辑（新会话/流式占位等）。 */
@@ -248,21 +242,6 @@ interface MessageViewProps {
    * 挂死后并入渲染的行）。仅 unsent 消息渲染删除入口；页面承担调
    * dismiss_pending_message 与本地列表移除。 */
   onDismissUnsent?: ((msg: Message) => void) | null;
-}
-
-/**
- * 三角色渲染视图描述（`MessageView` 的 `roleResolver` 返回值）。
- * 仅用于覆盖 `user` 消息的默认渲染（真人 vs 主进程派发）。
- */
-export interface MessageRoleView {
-  /** orchestrator = 主进程派发（任务助手）；其余走默认。 */
-  role: "orchestrator" | "user" | "assistant";
-  /** 气泡顶部标签，如「任务助手」。 */
-  label: string;
-  /** 对齐方向，默认 right（与 user 一致）。 */
-  align?: "left" | "right";
-  /** 色调：primary = 任务助手高亮底色；default = 普通 user。 */
-  tone?: "primary" | "default";
 }
 
 export interface MessageSearchStatus {
@@ -309,7 +288,7 @@ function highlightText(text: string, query: string, matchOffset: number, current
 
 const ThinkingBlock = memo(function ThinkingBlock({ block }: { block: ContentBlock & { type: "thinking" } }) {
   const { t } = useTranslation();
-  // 懒渲染：折叠时不创建大段 thinking 文本节点（conductor 会话常有 8000+ token 思考块，
+  // 懒渲染：折叠时不创建大段 thinking 文本节点（长回合常有 8000+ token 思考块，
   // 常驻 DOM 会拖累挂载成本与内存）。展开后才渲染 <pre>。
   const [open, setOpen] = useState(false);
 
@@ -854,7 +833,6 @@ function UserBubbleImpl({
   searchOffsets,
   currentOcc,
   messageIndex,
-  roleView,
   toolNames,
   toolCats,
   onEditSubmit,
@@ -866,7 +844,6 @@ function UserBubbleImpl({
   searchOffsets: Map<string, number>;
   currentOcc: number;
   messageIndex: number;
-  roleView?: MessageRoleView | null;
   toolNames: Record<string, string>;
   /** 需求7 补充：id→category（pill 图标按类型）。 */
   toolCats?: Record<string, string>;
@@ -903,25 +880,17 @@ function UserBubbleImpl({
   // 后端 extract_tool_snapshot 从注入块派生）；文本标记解析已废弃。
   const firstTextBlock = msg.content.find((b) => b.type === "text");
   const rawText = firstTextBlock && firstTextBlock.type === "text" ? firstTextBlock.text : "";
-  // 需求2 收版反馈 H：剥内部命令前缀——任务首条经 prepareTaskLaunchMessage
-  // 包装为 `/jishu-task dev <goal>` 落盘，回放气泡显示/复制均应还原用户原话
-  //（内部路由指令不属于用户可见内容）。搜索文本走同一个剥离（lib/session-search-text）。
-  const displayText = stripTaskLaunchPrefix(rawText);
+  // 气泡显示用的是首文本块原文（图片附件等内部注入块在渲染时剥掉，见下方
+  // userVisibleText / InlineImages）；搜索文本与显示同一份（lib/session-search-text）。
+  const displayText = rawText;
   const toolIds = (firstTextBlock && firstTextBlock.type === "text" ? firstTextBlock.tool_ids : undefined) ?? [];
-  const copyText = stripTaskLaunchPrefix(extractMessageText(msg));
-
-  // 三角色：roleResolver 解析为 orchestrator（主进程派发）→ 「任务助手」样式。
-  const isOrchestrator = roleView?.role === "orchestrator";
-  const label = isOrchestrator ? roleView!.label : t("sessions.user");
+  const copyText = extractMessageText(msg);
 
   return (
     <div className="w-full flex justify-end">
       <div className="max-w-[88%] min-w-0 flex flex-col items-end">
         <div className="flex items-center gap-2 mb-0.5 text-[11px]">
-          {isOrchestrator && <Bot className="h-3 w-3 text-primary" />}
-          <span className={cn("font-medium", isOrchestrator ? "text-primary" : "text-muted-foreground")}>
-            {label}
-          </span>
+          <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
           {onDismissUnsent && (
             // v0.9.8 需求2：pending 未落盘并入的「未送达」标识——客观描述
             // 功能状态，不交代过程。
@@ -933,12 +902,7 @@ function UserBubbleImpl({
         <div
           ref={bubbleRef}
           style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-          className={cn(
-            "min-w-0 max-w-full space-y-1.5 rounded-xl px-3 py-2",
-            isOrchestrator
-              ? "bg-primary/10 text-foreground"
-              : "bg-[var(--message-user-bg)] text-[var(--message-user-fg)]",
-          )}
+          className="min-w-0 max-w-full space-y-1.5 rounded-xl px-3 py-2 bg-[var(--message-user-bg)] text-[var(--message-user-fg)]"
         >
           {editing ? (
             // 需求13：原位编辑（zcode 式）——textarea 预填原话，Enter 提交
@@ -1128,7 +1092,6 @@ export const MessageView = memo(function MessageView({
   onSearchJumpDone,
   flat,
   scrollContainerRef,
-  roleResolver,
   expandSignal,
   onEditLastUserMessage,
   onDismissUnsent,
@@ -1523,7 +1486,7 @@ export const MessageView = memo(function MessageView({
   }, [currentOcc, scrollTrigger, searchPlan.matchToMessage, searchPlan.total, highlightActive, highlightRegistry, rows, scrollContainerRef]);
 
   // 需求13：最后一条用户消息（尾向前）——唯一可编辑行；rawText 取首 text 块
-  // 原文（落盘原文，含 /jishu-task 包装——页面回调按需重包装）。
+  // 原文（落盘原文，页面回调按原文定位截断点）。
   const lastUserMessageIndex = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role !== "user") continue;
@@ -1592,7 +1555,6 @@ export const MessageView = memo(function MessageView({
     }
 
     const msg = messages[row.messageIndex];
-    const roleView = roleResolver ? roleResolver(msg) : null;
     return (
       <UserBubble
         msg={msg}
@@ -1601,7 +1563,6 @@ export const MessageView = memo(function MessageView({
         searchOffsets={rowOffsets}
         currentOcc={rowOcc}
         messageIndex={row.messageIndex}
-        roleView={roleView}
         toolNames={toolNames}
         toolCats={toolCats}
         onEditSubmit={row.messageIndex === lastUserMessageIndex ? editSubmit : null}
@@ -1610,7 +1571,7 @@ export const MessageView = memo(function MessageView({
         onDismissUnsent={msg.unsent && onDismissUnsent ? onDismissUnsent : null}
       />
     );
-  }, [rowEntries, messages, highlightActive, renderingQuery, searchPlan.offsets, currentOcc, roleResolver, toolNames, toolCats, lastUserMessageIndex, editSubmit, onDismissUnsent]);
+  }, [rowEntries, messages, highlightActive, renderingQuery, searchPlan.offsets, currentOcc, toolNames, toolCats, lastUserMessageIndex, editSubmit, onDismissUnsent]);
 
   const renderRowElement = (row: RenderRow) => {
     const { key } = rowEntries(row);

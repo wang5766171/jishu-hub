@@ -2,9 +2,9 @@
  * 流水线插件可视化向导（v0.9.5 需求1（原需求26）3c）。
  *
  * 列表式阶段编排器（风险表裁决：先列表后拖拽）：阶段列表 + 添加/删除/
- * 上移下移 + 每阶段模板（phase.discuss/plan/execute/review）或自定义
- * （prompt/gate）→ TOML 生成预览 → composed_plugin_save 保存（1a 后流水线
- * 清单可不写 source/render，保存后出现在插件中心「流水线」tab）。
+ * 上移下移 + 每阶段模板（phase.review 评审门禁）或自定义（名称/提示词/门禁）
+ * → TOML 生成预览 → composed_plugin_save 保存（1a 后流水线清单可不写
+ * source/render，保存后出现在插件中心「流水线」tab）。
  */
 import { UniModal, UniModalHeader } from "@/components/ui/uni-modal";
 import { useMemo, useState } from "react";
@@ -29,8 +29,9 @@ interface StageDraft {
 
 const TEMPLATE_KEYS = Object.keys(STAGE_TEMPLATES) as StageTemplateKey[];
 
+/** 新加的阶段：自定义——名称 + 提示词（内置模板只剩评审门禁，不作为新增阶段的默认）。 */
 function newStage(): StageDraft {
-  return { name: "", template: "phase.discuss", prompt: "", gate: false };
+  return { name: "", template: "custom", prompt: "", gate: false };
 }
 
 // 三轮评审 P1-3：tomlStr/slugify 统一走 plugin-wizard-utils（换行安全转义
@@ -49,10 +50,9 @@ export function PluginPipelineWizard({
   const { alert: alertDialog, dialogNode: alertDialogNode } = useConfirmDialog();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [stages, setStages] = useState<StageDraft[]>([
-    { name: "需求讨论", template: "phase.discuss", prompt: "", gate: false },
-    { name: "执行", template: "phase.execute", prompt: "", gate: false },
-  ]);
+  // 不预置阶段：原预置的「需求讨论 / 执行」是 conductor 的阶段模板，已随任务
+  // 实现移除；阶段由用户按自己的工作流添加。
+  const [stages, setStages] = useState<StageDraft[]>([]);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
 

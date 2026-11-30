@@ -22,7 +22,7 @@ function manifest(overrides: {
 }
 
 describe("validateManifest（source×mount 配对矩阵，测试期修复23 契约收口）", () => {
-  it("合法配对通过（六个内置清单形状）", () => {
+  it("合法配对通过（内置清单形状）", () => {
     // mermaid-render：code-block + block-renderer
     expect(
       validateManifest(manifest({ source: { type: "code-block", languages: ["mermaid"] } }), renderers),
@@ -44,10 +44,6 @@ describe("validateManifest（source×mount 配对矩阵，测试期修复23 契�
     // desktop-notify：signal + event-hook
     expect(
       validateManifest(manifest({ source: { type: "signal" }, mount: "event-hook" }), renderers),
-    ).toEqual([]);
-    // task-board（C5-slice1）：task + dock-panel
-    expect(
-      validateManifest(manifest({ source: { type: "task" }, mount: "dock-panel" }), renderers),
     ).toEqual([]);
   });
 
@@ -92,9 +88,12 @@ describe("validateManifest（source×mount 配对矩阵，测试期修复23 契�
     expect(validateManifest(ok, renderers)).toEqual([]);
   });
 
-  it("task 源只配停靠/边栏挂载（C5-slice1 矩阵扩展）", () => {
-    for (const mount of ["block-renderer", "rail-widget", "composer-trailing", "event-hook"]) {
-      const errors = validateManifest(manifest({ source: { type: "task" }, mount }), renderers);
+  it("task 源已随任务实现移除：数据面/事件挂载一律拒绝（防回流）", () => {
+    for (const mount of ["dock-panel", "sidebar-panel", "menu", "block-renderer", "rail-widget", "composer-trailing", "event-hook"]) {
+      const errors = validateManifest(
+        manifest({ source: { type: "task" } as never, mount }),
+        renderers,
+      );
       expect(errors.some((e) => e.includes(`mount ${mount} 不接受源类型 task`))).toBe(true);
     }
   });

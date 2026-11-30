@@ -20,11 +20,8 @@
     "dir": "@juicesharp/rpiv-todo",
     "display": "待办清单",
     "note": "待办清单（todo 工具）",
-    "gui_verdict": "adapted",
-    "verdict_note": "任务看板（session.task-board）实时展示待办进度",
-    "preset_adapters": [
-      "session.task-board"
-    ]
+    "gui_verdict": "session",
+    "verdict_note": "待办调用结果在会话工具卡中呈现；侧栏待办面板随「待办清单」插件开关联动"
   },
   {
     "source": "npm:pi-lens@4.3.0",

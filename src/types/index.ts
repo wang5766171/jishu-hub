@@ -224,7 +224,8 @@ export interface BackupEntry {
   timestamp: string | null;
 }
 
-export type Page = "chat" | "manage";
+/** 顶级页面：会话页 / 管理页 / 任务指挥台（v0.10.0 需求2：与项目、常规会话并列的顶级区域）。 */
+export type Page = "chat" | "manage" | "command";
 
 /** 智能体设置子页（v0.7.4 需求2 R4/R5：侧边栏「智能体设置」分组下的独立页面）。 */
 export type AgentConfigSection =
@@ -244,6 +245,9 @@ export type ManageTab =
   | "agent-templates"
   | "agent-backups"
   | "agent-advanced"
+  /** v0.10.0 需求1：管理页「记忆与指令」分组下的两个子页。 */
+  | "memory-instruction"
+  | "memory-evolve"
   | "commands"
   | "env";
 
@@ -358,7 +362,6 @@ export type NormalizedEvent =
   | { kind: "steer_injected"; content: string }
   | { kind: "turn_complete"; reason: string; usage: unknown | null }
   | { kind: "error"; message: string; recoverable: boolean }
-  | { kind: "task_step"; run_id: string; step_id: string; step_kind: string; title: string; detail?: unknown }
   | { kind: "sub_agent_dispatch"; run_id: string; step_id: string; target_agent: string; sub_run_id?: string; request: unknown }
   | { kind: "sub_agent_event"; run_id: string; step_id: string; sub_event: NormalizedEvent }
   | { kind: "raw"; agent: string; raw: unknown }

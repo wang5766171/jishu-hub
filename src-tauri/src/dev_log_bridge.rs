@@ -38,7 +38,10 @@ pub fn dev_log_emitter(app: &tauri::AppHandle) -> DevLogEmit {
     )
 }
 
-/// 编排器会话（无 AppHandle）的空实现——非 GUI 会话不进日志中心。 */
+/// 空实现发射器——不经 GUI 拉起连接循环的测试用它代替日志中心桥，日志
+/// 不落任何地方。生产路径自 v0.10.0 起全部经 [`dev_log_emitter`]（唯一的非
+/// GUI 会话来源——任务编排器的节点会话——已随任务实现清除），故仅测试编译。
+#[cfg(test)]
 pub fn noop_dev_log_emitter() -> DevLogEmit {
     Arc::new(|_level: &str, _message: &str, _session: &str, _data: Value| {})
 }

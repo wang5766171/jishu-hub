@@ -4,9 +4,11 @@ import {
   defaultLayout,
   FLOAT_MIN_H,
   FLOAT_MIN_W,
+  loadLayout,
   panelLayoutOf,
   railWidgetSideOf,
   sanitizeLayout,
+  saveLayout,
 } from "./dock-layout";
 
 describe("dock-layout（v0.9.2 需求1 P2 布局状态机）", () => {
@@ -48,5 +50,16 @@ describe("dock-layout（v0.9.2 需求1 P2 布局状态机）", () => {
     const pinned = clampFloatRect({ x: 5000, y: 5000, w: 400, h: 500 }, { w: 1200, h: 800 });
     expect(pinned.x).toBeLessThanOrEqual(1200 - 40);
     expect(pinned.y).toBeLessThanOrEqual(800 - 40);
+  });
+
+  it("v3 及更早的布局记录不再读取（v4：任务步骤面板改为悬浮窗，旧记录里的贴边停靠会把它拉回去挤走会话）；v4 的记录照常读", () => {
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      "jishu-hub.session-layout.v3",
+      JSON.stringify({ panels: { "session.command-center-step": { slot: "right", hidden: false } } }),
+    );
+    expect(loadLayout()).toEqual(defaultLayout());
+    saveLayout({ ...defaultLayout(), panels: { "session.command-center-step": { slot: "float", hidden: false } } });
+    expect(loadLayout().panels["session.command-center-step"]).toEqual({ slot: "float", hidden: false });
   });
 });

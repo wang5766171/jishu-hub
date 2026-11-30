@@ -284,13 +284,13 @@ describe("V-1 标签放进正文容器内（R2-8）", () => {
     }
   });
 
-  it("任务启动包装 /jishu-task：气泡显示与搜索文本同一份——V1-U12", () => {
+  it("带工具标签的消息：气泡显示与搜索文本同一份——V1-U12", () => {
     catalogStub.set(NAMES, CATS);
-    const messages = [user("/jishu-task dev 修复登录问题", ["dev-god"])];
+    const messages = [user("修复登录问题", ["dev-god"])];
     const { container } = render(<MessageView messages={messages} sessionId="s1" flat />);
     expect(bubblePageText(container, 0)).toBe("修复登录问题@[写后诊断]");
     cleanup();
-    expect(searchWithHighlight(messages, "jishu-task").status).toEqual({ current: 0, total: 0 });
+    expect(searchWithHighlight(messages, "登录页面").status).toEqual({ current: 0, total: 0 });
     cleanup();
     const hit = searchWithHighlight(messages, "修复登录");
     expect(hit.status).toEqual({ current: 1, total: 1 });

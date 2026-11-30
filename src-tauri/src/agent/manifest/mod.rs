@@ -42,10 +42,16 @@ pub fn hub_home() -> PathBuf {
     }
     #[allow(unreachable_code)]
     {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".jishu-hub")
+        default_hub_home().unwrap_or_else(|| PathBuf::from("."))
     }
+}
+
+/// hub 数据目录的**缺省位置** `~/.jishu-hub`：只看用户主目录，不看
+/// `JISHU_HUB_HOME`、不做测试重定向。给「这个目录是不是项目」的判定用——hub
+/// 自己的数据目录永远不是项目标记，否则主目录下的任何非项目目录向上找都会先
+/// 碰上它（见 memory_files::detect_project_root）。
+pub fn default_hub_home() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".jishu-hub"))
 }
 
 /// manifest 目录 `~/.jishu-hub/agents`（只读解析，零副作用）。

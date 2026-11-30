@@ -711,7 +711,7 @@ mod tests {
         let existing = serde_json::json!({
             "defaultThinkingLevel": "low",
             "compaction": { "enabled": false },
-            "extensions": ["extensions/jishu-task-conductor.ts"],
+            "extensions": ["extensions/jishu-tool-approval.ts"],
             "theme": "dark",
             "permissions": { "defaultMode": "bypassPermissions" },
             "temperature": 0.7
@@ -731,7 +731,7 @@ mod tests {
         );
         assert_eq!(
             merged["extensions"],
-            serde_json::json!(["extensions/jishu-task-conductor.ts"])
+            serde_json::json!(["extensions/jishu-tool-approval.ts"])
         );
         assert_eq!(merged["theme"], serde_json::json!("dark"));
         assert!(

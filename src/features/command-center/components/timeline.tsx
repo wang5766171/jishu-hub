@@ -1,0 +1,56 @@
+/**
+ * 动态（v0.10.0 需求2）：任务时间线，旧的在前、新的在后，自动滚到最新。
+ * 只显示后端给的 `text`（已经是给人看的一句话）。人往上翻看旧记录时不抢滚动。
+ */
+import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { formatClock } from "../labels";
+import type { TaskEvent } from "../types";
+
+/** 离底部多近算「贴着底部」（像素）。 */
+const STICK_THRESHOLD_PX = 48;
+
+export function Timeline({ events, className }: { events: TaskEvent[]; className?: string }) {
+  const { t } = useTranslation();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [events.length]);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+  };
+
+  const ordered = [...events].sort((a, b) => a.seq - b.seq);
+
+  return (
+    <section className={className}>
+      <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("commandCenter.timeline.title")}</h3>
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        role="log"
+        aria-label={t("commandCenter.timeline.title")}
+        className="max-h-64 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3"
+      >
+        {ordered.length === 0 ? (
+          <p className="text-xs text-muted-foreground">{t("commandCenter.timeline.empty")}</p>
+        ) : (
+          <ol className="space-y-1.5">
+            {ordered.map((event) => (
+              <li key={event.seq} className="flex gap-2 text-xs leading-snug">
+                <span className="shrink-0 tabular-nums text-muted-foreground">{formatClock(event.at)}</span>
+                <span className="min-w-0 break-words text-foreground/90">{event.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </section>
+  );
+}

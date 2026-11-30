@@ -59,7 +59,6 @@ function toStreamState(state: SessionStreamState | null): ChatStreamState | null
     text: state.text,
     thinking: state.thinking,
     tools: state.tools,
-    steps: state.steps,
     interactionSplits: state.interactionSplits,
     isStreaming: state.isStreaming,
     error: state.error,
@@ -346,7 +345,6 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
   }, [sessionId, onSessionResolved]);
 
   // 一轮 turn 流式结束（isStreaming true→false）→ onTurnComplete。
-  // conductor 在 turn 内推进 current_phase，turn 结束即已落库，消费方据此刷新任务实例。
   const isStreaming = stream?.isStreaming ?? false;
   useEffect(() => {
     if (wasStreamingRef.current && !isStreaming) {

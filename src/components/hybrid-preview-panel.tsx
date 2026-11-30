@@ -31,7 +31,7 @@ export interface HybridPreviewPanelProps {
   /** 清单 plugin.id（register 匹配 + 装载链 pending 键）。 */
   pluginId: string;
   /** 模拟源类型（决定 payload 形状）。 */
-  sourceType?: "messages" | "turns" | "task" | "code-block";
+  sourceType?: "messages" | "turns" | "code-block";
   /** 预览区高度。 */
   height?: string;
 }
@@ -49,8 +49,6 @@ function demoPayloadOf(sourceType: NonNullable<HybridPreviewPanelProps["sourceTy
         activeIndex: 1,
         jump: () => undefined,
       };
-    case "task":
-      return { kind: "task", task: { title: "示例任务", status: "running" } as never };
     case "code-block":
       return { kind: "code-block", language: "js", code: "console.log('demo');" };
     case "messages":

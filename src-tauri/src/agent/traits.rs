@@ -272,6 +272,41 @@ pub trait ProjectAdapter {
     fn load_claude_md(&self, _path: &str) -> Result<Option<String>, String> {
         Err("Not supported".to_string())
     }
+    /// 该智能体在项目里的指令文件清单（v0.10.0 需求1「项目指令可视化」，实施细化
+    /// M-r）。默认 `Err("Not supported")`：没有项目指令文件概念的智能体不实现，
+    /// 命令层把错误原样给页面（页面据此不出编辑区）。`exists` 按磁盘现状如实填
+    /// ——不存在时页面显示「保存即创建」。
+    fn instruction_files(&self, _project_path: &str) -> Result<Vec<InstructionFile>, String> {
+        Err("Not supported".to_string())
+    }
+}
+
+/// 项目指令文件（v0.10.0 需求1「项目指令可视化」）。项目指令（CLAUDE.md /
+/// AGENTS.md 等）各家智能体自己读，hub 只做可视化查看 / 编辑——哪些文件、在
+/// 项目里的什么相对路径，由 adapter 在 [`ProjectAdapter::instruction_files`] 里
+/// 声明（DEVELOP_READ §5.2：差异经 adapter，不写在页面里）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InstructionFile {
+    /// 给用户看的标签 = 相对项目根的路径（`/` 分隔）；读写命令回传它当键。
+    pub label: String,
+    /// 相对项目根的文件路径（`/` 分隔）。
+    pub file: String,
+    /// 文件当前存在。
+    pub exists: bool,
+}
+
+/// 按相对路径表生成 [`InstructionFile`] 清单（`exists` 按磁盘现状填）。各 adapter
+/// 的 `instruction_files` 实现都走它，路径表各自给。
+pub fn instruction_files_in(project_path: &str, files: &[&str]) -> Vec<InstructionFile> {
+    let root = std::path::Path::new(project_path);
+    files
+        .iter()
+        .map(|file| InstructionFile {
+            label: file.to_string(),
+            file: file.to_string(),
+            exists: root.join(file).is_file(),
+        })
+        .collect()
 }
 
 pub trait EventNormalizer {

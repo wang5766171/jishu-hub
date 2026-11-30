@@ -1,0 +1,151 @@
+//! 对外查询与设置（`service.rs` 的同一个 `impl CommandCenterService`）：任务列表、
+//! 任务详情（带运行中步骤的最近进展）、分派者对话、需要处理的数量、会话对应的
+//! 步骤、改审批档、读写设置。都是只读或只写一两行的同步方法，IO 由命令层放进
+//! 阻塞线程池。单独成文件只是为了让 `service.rs` 不越过千行。
+
+use super::launcher::Role;
+use super::model::*;
+use super::service::CommandCenterService;
+
+impl CommandCenterService {
+    /// 任务 + 汇总计数（不带项目路径）。界面走 [`Self::task_list_items`]；这个
+    /// 只给测试断言用。
+    #[cfg(test)]
+    pub fn list_tasks(&self) -> Result<Vec<(Task, TaskSummaryCounters)>, String> {
+        let tasks = self.store.list_tasks()?;
+        let counters = self.store.task_counters()?;
+        Ok(tasks
+            .into_iter()
+            .map(|task| {
+                let c = counters.get(&task.id).copied().unwrap_or_default();
+                (task, c)
+            })
+            .collect())
+    }
+
+    pub fn get_task(&self, id: &str) -> Result<TaskDetail, String> {
+        let task = self.store.get_task(id)?;
+        let mut steps = self.store.list_steps(id)?;
+        let events = self.store.list_events(id, None)?;
+        let open_requests = self.store.list_unsettled_requests(Some(id))?;
+        // R3：回合进行中的步骤带上最近进展（只在内存里，不落库）。
+        let progress = self.recent_progress();
+        for step in steps.iter_mut().filter(|s| s.status == StepStatus::Running) {
+            step.recent_progress = progress.get(&step.id).cloned().unwrap_or_default();
+        }
+        Ok(TaskDetail {
+            task,
+            steps,
+            events,
+            open_requests,
+        })
+    }
+
+    pub fn dispatcher_transcript(&self, id: &str) -> Result<Vec<DispatcherTurn>, String> {
+        self.store.get_task(id)?;
+        self.store.list_dispatcher_turns(id)
+    }
+
+    pub fn attention_count(&self) -> Result<usize, String> {
+        self.store.count_tasks_with_status(TaskStatus::Attention)
+    }
+
+    /// 某个会话属于哪个步骤（侧边任务面板用）。真实会话号与临时键都认；
+    /// 内存里没有（比如刚重启）就按档案里的会话号找。
+    pub fn step_for_session(&self, session_id: &str) -> Result<Option<StepInfo>, String> {
+        let from_memory = {
+            let rt = self.lock_rt();
+            rt.canonical_key(session_id)
+                .and_then(|k| rt.sessions.get(&k))
+                .filter(|t| t.role == Role::Executor)
+                .and_then(|t| t.step_id.clone())
+        };
+        let step_id = match from_memory {
+            Some(step_id) => Some(step_id),
+            None => self
+                .store
+                .find_step_by_session(session_id)?
+                .map(|step| step.id),
+        };
+        let Some(step_id) = step_id else {
+            return Ok(None);
+        };
+        let Ok(step) = self.store.get_step(&step_id) else {
+            return Ok(None);
+        };
+        let Ok(task) = self.store.get_task(&step.task_id) else {
+            return Ok(None);
+        };
+        let Ok(steps) = self.store.list_steps(&task.id) else {
+            return Ok(None);
+        };
+        Ok(Some(StepInfo {
+            task_id: task.id,
+            task_title: task.title,
+            step_id: step.id,
+            step_title: step.title,
+            step_status: step.status,
+            attention: step.attention,
+            project_path: step.project_path,
+            session_id: step.session_id,
+            steps: steps.iter().map(StepBrief::from).collect(),
+        }))
+    }
+
+    /// 改审批档。只对之后到达的执行者请求生效（已在处理的请求按到达时的档位走完）。
+    pub fn set_tier(&self, task_id: &str, tier: Tier) -> Result<Task, String> {
+        let task = self.store.get_task(task_id)?;
+        if task.status == TaskStatus::Cancelled {
+            return Err("任务已取消，不能再改审批档".to_string());
+        }
+        if task.tier == tier {
+            return Ok(task);
+        }
+        let from = task.tier;
+        // 只动审批档这一列（D1）：读任务与写回之间它可能刚被取消——碰不到状态。
+        if !self.store.set_task_tier(task_id, tier, self.now())? {
+            return Err("任务已取消，不能再改审批档".to_string());
+        }
+        let event = NewEvent::new(
+            task_id,
+            None,
+            "tier_changed",
+            format!(
+                "审批档已从「{}」改为「{}」，对之后到达的执行者请求生效",
+                from.label(),
+                tier.label()
+            ),
+            None,
+            self.now(),
+        );
+        if let Some(written) = self.store.add_event(&event)? {
+            self.emit_event(&written);
+        }
+        self.store.get_task(task_id)
+    }
+
+    pub fn settings(&self) -> Result<CcSettings, String> {
+        self.store.get_settings()
+    }
+
+    /// 写设置；越界时报错、不写。
+    pub fn set_settings(&self, settings: CcSettings) -> Result<CcSettings, String> {
+        settings.validate()?;
+        self.store.set_settings(&settings)?;
+        Ok(settings)
+    }
+}
+
+impl From<&Step> for StepBrief {
+    fn from(step: &Step) -> StepBrief {
+        StepBrief {
+            id: step.id.clone(),
+            title: step.title.clone(),
+            status: step.status,
+            attention: step.attention,
+            project_path: step.project_path.clone(),
+            session_id: step.session_id.clone(),
+            suspected_stuck: step.suspected_stuck,
+        }
+    }
+}

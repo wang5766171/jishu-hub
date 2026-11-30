@@ -130,7 +130,7 @@ pub struct PiExtensionSection {
     pub target_agent: String,
     /// 本插件治理的 pi 进程内扩展工具名（v0.9.2 需求7 热插拔闸门）：
     /// spawn 时 adapter 按"插件已启用"聚合进 --tools 白名单。工具本体由
-    /// 全局部署的扩展注册（request-user-input.ts / jishu-task-conductor.ts），
+    /// hub 随包部署的扩展或 npm 扩展包注册（如 html-preview / rpiv-todo），
     /// 此处只声明治理归属，不负责注册。
     #[serde(default)]
     pub tools: Vec<String>,

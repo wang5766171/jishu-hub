@@ -1,42 +1,43 @@
 /**
- * v0.9.8 需求22（评审修复轮 R2 / C4）：工具审批扩展的「跳过逐次确认」按
- * 会话——只对本任务是任务会话、且该任务开了「不询问」的会话生效。开关以
- * hub 的任务登记为准（每轮开始时经 hubInvoke 问一次），不再读 Pi
- * settings.json 的全局键。
+ * jishu-tool-approval 契约：逐次工具审批按 Pi settings.json 的 toolApproval
+ * 档位行事——off 不弹确认直接放行；smart / ask_always（未知值回落 smart）
+ * 每次工具调用弹一次确认，标题带 "[jishu-tool-approval]<mode>|<tool>" 标记
+ * （hub 侧据此把审批型 confirm 路由到策略链）；用户拒绝则阻塞并返回结构化
+ * 原因。档位每次评估读盘，hub 保存即时生效。
+ *
+ * v0.10.0：按会话的「不询问」（每轮经 hubInvoke 查 hub 的任务登记）随现有
+ * 任务实现清除——本扩展不再发起任何 hubInvoke 调用，这里锁定。
  *
  * 环境隔离：扩展在模块加载时按 `PI_CODING_AGENT_DIR` 定位 settings.json，
- * 所以先把它指到临时目录再动态加载。
+ * 所以先把它指到临时目录、重置模块缓存，再动态加载。
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
-interface HubCall {
-  command: string;
-  params: Record<string, unknown>;
-}
+const TITLE_PREFIX = "[jishu-tool-approval]";
+const BASH = { toolName: "bash", input: { command: "npm test" } };
 
 let agentRoot = "";
 let handlers: Map<string, unknown>;
 
-const hubAnswer = (data: unknown) => ({ success: true, data });
-const TASK_ON = { enabled: [], taskSession: true, taskId: "task-123", noAsk: true };
-const TASK_OFF = { enabled: [], taskSession: true, taskId: "task-123", noAsk: false };
-const PLAIN = { enabled: [], taskSession: false, taskId: null, noAsk: false };
+function writeSettings(content: string) {
+  writeFileSync(join(agentRoot, "agent", "settings.json"), content);
+}
 
-async function loadExtension(toolApproval: string) {
+function writeToolApproval(mode: unknown) {
+  writeSettings(JSON.stringify({ toolApproval: mode }));
+}
+
+async function loadExtension(mode: unknown) {
   agentRoot = mkdtempSync(join(tmpdir(), "jishu-approval-ext-"));
   mkdirSync(join(agentRoot, "agent"));
-  // settings.json 里故意留着旧的全局键 taskNoAsk: true——模拟公司电脑现场：
-  // 修复后它不该再有任何作用。
-  writeFileSync(
-    join(agentRoot, "agent", "settings.json"),
-    JSON.stringify({ toolApproval, taskNoAsk: true }),
-  );
+  writeToolApproval(mode);
   process.env.PI_CODING_AGENT_DIR = agentRoot;
+  vi.resetModules();
   const factory = (await import("./jishu-tool-approval")).default;
   handlers = new Map();
   factory({
@@ -44,114 +45,108 @@ async function loadExtension(toolApproval: string) {
   } as never);
 }
 
-function makeCtx(hubReply: unknown, calls: HubCall[] = []) {
-  const confirms: string[] = [];
+/** 假 ctx：记录确认请求的 (标题, 正文) 与 select 调用；confirm 固定返回 answer。 */
+function makeCtx(answer: boolean) {
+  const confirms: Array<[string, string]> = [];
+  const selects: string[] = [];
   return {
     confirms,
-    sessionManager: { getSessionId: () => "sess-approval" },
+    selects,
     ui: {
       select: async (title: string) => {
-        if (title.startsWith("\x00hub_invoke:")) {
-          calls.push(JSON.parse(title.slice("\x00hub_invoke:".length)) as HubCall);
-          return hubReply === null ? null : JSON.stringify(hubReply);
-        }
+        selects.push(title);
         return null;
       },
-      confirm: async (title: string) => {
-        confirms.push(title);
-        return true;
+      confirm: async (title: string, message: string) => {
+        confirms.push([title, message]);
+        return answer;
       },
     },
   };
 }
 
-/** 跑一轮开始 + 一次工具调用，返回：是否弹了确认、审批请求标题。 */
-async function approveOnce(hubReply: unknown, calls: HubCall[] = []) {
-  const ctx = makeCtx(hubReply, calls);
-  const decision = await (handlers.get("tool_call") as Handler)(
-    { toolName: "bash", input: { command: "npm test" } },
-    ctx,
-  );
-  return { confirms: ctx.confirms, decision };
+async function toolCall(ctx: ReturnType<typeof makeCtx>, event: unknown = BASH) {
+  return (handlers.get("tool_call") as Handler)(event, ctx);
 }
 
-describe("jishu-tool-approval 不询问按会话（需求22）", () => {
+describe("jishu-tool-approval 逐次工具审批", () => {
   afterEach(() => {
     delete process.env.PI_CODING_AGENT_DIR;
     if (agentRoot) rmSync(agentRoot, { recursive: true, force: true });
   });
 
-  beforeEach(async () => {
+  it("只注册 tool_call 一个钩子——没有按轮向 hub 查询的前置钩子", async () => {
     await loadExtension("smart");
+    expect([...handlers.keys()]).toEqual(["tool_call"]);
   });
 
-  it("本任务开了不询问：不弹确认直接放行（NA-G1 / NA-U6 的 A）", async () => {
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx(hubAnswer(TASK_ON)),
-    );
-    const { confirms, decision } = await approveOnce(hubAnswer(TASK_ON));
-    expect(confirms).toEqual([]);
-    expect(decision).toBeUndefined();
-  });
-
-  it("任务会话但没开：照常逐次确认", async () => {
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx(hubAnswer(TASK_OFF)),
-    );
-    const { confirms } = await approveOnce(hubAnswer(TASK_OFF));
-    expect(confirms).toHaveLength(1);
-    expect(confirms[0]).toContain("[jishu-tool-approval]");
-  });
-
-  it("普通会话：照常逐次确认——别处打开的开关不会串过来", async () => {
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx(hubAnswer(PLAIN)),
-    );
-    const { confirms } = await approveOnce(hubAnswer(PLAIN));
-    expect(confirms).toHaveLength(1);
-  });
-
-  it("settings.json 里的旧全局键 taskNoAsk:true 不再有任何作用（NA-U7）", async () => {
-    // 前置：临时 settings.json 里 taskNoAsk 就是 true（见 loadExtension）。
-    // hub 说本会话没开 / 不是任务会话：仍然逐次确认。
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx(hubAnswer(PLAIN)),
-    );
-    expect((await approveOnce(hubAnswer(PLAIN))).confirms).toHaveLength(1);
-  });
-
-  it("hub 没回答 / 回答出错：按「要审批」处理", async () => {
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx(null),
-    );
-    expect((await approveOnce(null)).confirms).toHaveLength(1);
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx({ success: false, error: "编排库打不开" }),
-    );
-    expect((await approveOnce({ success: false, error: "x" })).confirms).toHaveLength(1);
-  });
-
-  it("本轮还没问过 hub（回合开始事件未到）：按「要审批」处理", async () => {
-    expect((await approveOnce(hubAnswer(TASK_ON))).confirms).toHaveLength(1);
-  });
-
-  it("向 hub 的查询带会话身份", async () => {
-    const calls: HubCall[] = [];
-    await (handlers.get("before_agent_start") as Handler)(
-      { systemPrompt: "BASE" },
-      makeCtx(hubAnswer(TASK_ON), calls),
-    );
-    expect(calls).toEqual([
-      {
-        command: "runner_capability_plugins",
-        params: { session_id: "sess-approval", project_root: process.cwd() },
-      },
+  it("smart：每次工具调用弹一次确认，标题带标记与档位，正文取命令摘要；不经 hubInvoke", async () => {
+    await loadExtension("smart");
+    const ctx = makeCtx(true);
+    expect(await toolCall(ctx)).toBeUndefined();
+    expect(await toolCall(ctx)).toBeUndefined();
+    expect(ctx.confirms).toEqual([
+      [`${TITLE_PREFIX}smart|bash`, "npm test"],
+      [`${TITLE_PREFIX}smart|bash`, "npm test"],
     ]);
+    expect(ctx.selects).toEqual([]);
+  });
+
+  it("ask_always：照常逐次确认", async () => {
+    await loadExtension("ask_always");
+    const ctx = makeCtx(true);
+    await toolCall(ctx);
+    expect(ctx.confirms.map(([title]) => title)).toEqual([
+      `${TITLE_PREFIX}ask_always|bash`,
+    ]);
+  });
+
+  it("未知档位回落 smart", async () => {
+    await loadExtension("whatever");
+    const ctx = makeCtx(true);
+    await toolCall(ctx);
+    expect(ctx.confirms.map(([title]) => title)).toEqual([`${TITLE_PREFIX}smart|bash`]);
+  });
+
+  it("off：不弹确认直接放行", async () => {
+    await loadExtension("off");
+    const ctx = makeCtx(false);
+    expect(await toolCall(ctx)).toBeUndefined();
+    expect(ctx.confirms).toEqual([]);
+  });
+
+  it("用户拒绝：阻塞并返回结构化原因", async () => {
+    await loadExtension("smart");
+    expect(await toolCall(makeCtx(false))).toEqual({
+      block: true,
+      reason: "用户拒绝了此操作（工具 bash）",
+    });
+  });
+
+  it("入参没有可摘要的字段时，正文回落「执行工具 <工具名>」", async () => {
+    await loadExtension("smart");
+    const ctx = makeCtx(true);
+    await toolCall(ctx, { toolName: "write", input: { content: "x" } });
+    expect(ctx.confirms).toEqual([[`${TITLE_PREFIX}smart|write`, "执行工具 write"]]);
+  });
+
+  it("档位每次评估读盘：运行中改 settings.json 即时生效", async () => {
+    await loadExtension("smart");
+    const asked = makeCtx(true);
+    await toolCall(asked);
+    expect(asked.confirms).toHaveLength(1);
+
+    writeToolApproval("off");
+    const silent = makeCtx(true);
+    await toolCall(silent);
+    expect(silent.confirms).toHaveLength(0);
+  });
+
+  it("settings.json 损坏：回默认 smart，照常确认", async () => {
+    await loadExtension("off");
+    writeSettings("not a json");
+    const ctx = makeCtx(true);
+    await toolCall(ctx);
+    expect(ctx.confirms.map(([title]) => title)).toEqual([`${TITLE_PREFIX}smart|bash`]);
   });
 });

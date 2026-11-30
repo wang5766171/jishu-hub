@@ -70,7 +70,6 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   const steerSplits = state?.steerSplits ?? [];
   const steerTexts = state?.steerTexts ?? [];
   const interactionSplits = state?.interactionSplits ?? [];
-  const steps = state?.steps ?? [];
   const resolvedUserMessage = userMessage === undefined ? state?.pendingUserMessage ?? undefined : userMessage ?? undefined;
   const resolvedUserToolIds = userToolIds ?? state?.pendingToolIds ?? [];
   // v0.9.8 评审修复轮 R2：输出内容更新时把视图拉到底——拉不拉，挂载那一拍与之后的内容更新
@@ -341,7 +340,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
 
       {/* Assistant streaming response — one bubble per segment, with an inline
           guide bubble (steerTexts[i]) rendered between segment i and i+1 when a
-          steer was injected mid-turn at a tool-call gap. Error/steps/processing
+          steer was injected mid-turn at a tool-call gap. Error/processing
           marquee attach to the last (still-streaming) segment only. With no
           steer splits there is a single segment, identical to the previous
           single-bubble rendering. */}
@@ -381,7 +380,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
         const segHasItems = segRenderItems.length > 0;
         const showBubble =
           segHasItems ||
-          (isLast && (errorText.length > 0 || steps.length > 0 || !!autoRetry || !!retryFailed));
+          (isLast && (errorText.length > 0 || !!autoRetry || !!retryFailed));
         const showThinking = isLast && !showBubble && !isComplete;
         if (!showBubble && !showThinking) return null;
         return (
@@ -475,22 +474,6 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                             {errorText}
                           </div>
                         )}
-                        {isLast && steps.length > 0 && (
-                          <details open className="rounded-[6px] border border-border/40 bg-accent/30 px-2.5 py-1.5">
-                            <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
-                              {t("sessions.toolCalls", { count: steps.length })}
-                            </summary>
-                            <div className="mt-1.5 space-y-1">
-                              {steps.map((step, j) => (
-                                <div key={step.stepId ?? j} className="flex items-center gap-2 text-[11px]">
-                                  <StepStatusIcon kind={step.kind} />
-                                  <span className="text-muted-foreground font-mono">{step.kind}</span>
-                                  <span className="truncate">{step.title}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </details>
-                        )}
                         {isLast && !isComplete && (
                           <div className="flex min-w-0 items-center gap-2 overflow-hidden text-sm font-medium">
                             <span className="processing-marquee">{phaseLabel}</span>
@@ -546,13 +529,6 @@ function buildStreamRenderItems(content: ContentBlock[], calls: ToolCall[]): Str
 
   flushTools();
   return items;
-}
-
-function StepStatusIcon({ kind }: { kind: string }) {
-  const color = kind === "done" ? "text-[var(--icon-success)]"
-    : kind === "failed" ? "text-[var(--color-destructive)]"
-    : "text-[var(--icon-action)]";
-  return <span className={`inline-block h-1.5 w-1.5 rounded-full ${color}`} />;
 }
 
 /**

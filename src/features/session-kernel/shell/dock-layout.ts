@@ -44,7 +44,10 @@ export interface SessionLayoutState {
 // v0.9.5 需求13 六轮：v3——v2 时期旧 fallback（硬编码 right）写入的脏记录
 // 使 collapsePanel 失效（日志实证 slot=right 残留），且 showPanel 有记录时
 // 不走 declaredSlotOf 修复路径——升版清除（用户位置记忆重建，可接受）。
-const STORAGE_KEY = "jishu-hub.session-layout.v3";
+// v0.10.0 用户实测反馈轮：v4——任务步骤面板的默认槽位由贴边停靠（right）改为悬浮。
+// v3 时期面板一展开就按旧默认写入 right 记录，记录优先于声明，不改版本号它会一直
+// 贴边停靠、把会话消息挤左移。同 v3 的口径升版清除（面板位置记忆重建）。
+const STORAGE_KEY = "jishu-hub.session-layout.v4";
 
 /** 浮动窗口尺寸保护。 */
 export const FLOAT_MIN_W = 280;

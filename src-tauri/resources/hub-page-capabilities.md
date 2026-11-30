@@ -7,12 +7,12 @@
 
 | 挂载位 | mount 值 | 适用形态 | 说明 |
 |---|---|---|---|
-| 停靠面板 | `dock-panel` | 组合件（source=messages/turns/task） | 右侧停靠内容面板（如会话大纲） |
-| 侧栏面板 | `sidebar` | 组合件（source=messages/turns/task） | 会话侧栏内的面板区 |
+| 停靠面板 | `dock-panel` | 组合件（source=messages/turns/stream-state） | 右侧停靠内容面板（如会话大纲） |
+| 侧栏面板 | `sidebar` | 组合件（source=messages/turns/stream-state） | 会话侧栏内的面板区 |
 | 会话栏挂件 | `rail` | 组合件（source=stream-state/messages） | 会话流左缘挂件（如导航列） |
 | 输入框尾挂件 | `composer` | 组合件（source=stream-state） | 输入框尾部小挂件（模式开关类） |
 | 消息内块渲染器 | `block-renderer` | 纯 TOML 或组合件（source=messages） | 按代码块语言/内容类型命中替换渲染（图表/HTML/mermaid 等） |
-| 流内卡 | `stream-card` | 组合件（source=messages/turns） | 流内插入卡片（任务看板、成果卡类） |
+| 流内卡 | `stream-card` | 组合件（source=messages/turns） | 流内插入卡片（成果卡类） |
 | 标题栏动作 | `titlebar-action` | 组合件 | 标题栏按钮型动作入口 |
 | 设置页 | `settings-page` | 组合件 | 管理页独立设置面板 |
 | 独立面板 | `panel` | 组合件 | 独立页面（从标题栏/菜单进入） |

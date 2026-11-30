@@ -1,16 +1,14 @@
-// §12 处置说明（v0.9.5 立案；v0.9.7 需求2 补充执行完毕，2026-11-08）
+// §12 处置说明（v0.9.5 立案；v0.9.7 需求2 补充执行完毕，2026-11-08；
+// v0.10.0 需求2 清除现有任务实现——任务工作台、节点会话、任务侧栏与输入区
+// 工作模式随任务实现一并移除，会话页回到「只有一种会话」）
 // ─────────────────────────────────────────────────────────────────────
-// 现状：2853 行（v0.9.7 补充前 3440）。三簇预案已全部执行（零逻辑变更纯
-// 移动，tsc/vitest/cargo 全绿）：
-//   簇A 滚动系统 → use-chat-scroll.ts（218 行：scrollAction 指令消费/
-//     贴底跟随/clamp 扩窗/滚动 rAF 节流/活动轮次/横杠跳转）
-//   簇B 节点会话补读 → use-node-session-reload.ts（打开任务会话 / 节点会话与打开
-//     普通会话走 use-session-selection 同一个函数，这里只剩数据晚到时的重读）
-//   簇C 任务执行段 → use-task-execution-stage.ts（363 行：方案卡数据与
-//     确认启动/子任务卡数据/失败节点干预/执行段滚动）
+// 现状：2414 行（v0.10.0 清除前 3398）。拆分预案已执行（零逻辑变更纯移动，
+// tsc/vitest/cargo 全绿）：
+//   簇A 滚动系统 → use-chat-scroll.ts（scrollAction 指令消费/贴底跟随/
+//     clamp 扩窗/滚动 rAF 节流/活动轮次/横杠跳转）
 // 历史拆分（更早）：kernel/event-pipeline、kernel/data-hub、kernel/
-// session-cache、chat-approvals、use-task-instance-sync、use-task-
-// session-routing、use-access-mode、use-session-selection、chat-sidebar。
+// session-cache、chat-approvals、use-access-mode、use-session-selection、
+// chat-sidebar。
 // 剩余为「核心视图 JSX + 会话编排薄壳」——按架构裁决（会话内核+插件宿主+
 // 薄壳）不再强拆；后续触碰本文件的新需求仍应先评估能否在钩子层承接。
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -34,16 +32,16 @@ import { closeSessionSidebar } from "@/features/session-kernel/shell/session-sid
 import { BlockRenderersProvider } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
 import { PluginSignalBridge } from "@/features/session-kernel/plugins/mounts/plugin-signal-bridge";
 import { SessionPluginActions } from "@/features/session-kernel/plugins/mounts/session-plugin-actions";
+// v0.10.0 需求1：会话头的记忆 / 钉住徽标、钉住页面（盖在消息区上的整页视图）；
+// 钉住页面的开合与右键钉入要用的会话上下文都在 useSessionPinnedEntry 里。
+import { MemoryBadge, PinBadge } from "@/features/memory/session-badges";
+import { SessionPinnedPage } from "@/features/memory/session-pinned-page";
+import { useSessionPinnedEntry } from "@/features/memory/use-session-pinned-entry";
 // 5c（v0.9.5 需求1）已回退（2026-09-30 测试期用户裁决）：头部插件快捷区
 // 与「能力中心统一调度」冲突——面板类插件默认收在能力中心，不在头部平铺。
 // 重新设计的入口形态见需求1 GUI 统一优化（02 §GUI 重设计）。
 // 5e/5f（v0.9.5 需求1）：插件快捷执行共享（命令面板 / /plugin 命令）。
 import { runPluginQuickAction } from "@/lib/plugin-quick-run";
-import { FlowBoardOverlay } from "@/features/task-workspace/board/flow-board-overlay";
-import { sortTaskSessionsByConversation } from "@/features/task-workspace/task-session-order";
-import { useTaskInstance } from "@/features/task-instance/use-task-instance";
-import { useNodeSession } from "@/features/task-instance/use-node-session";
-import { normalizeAgentId, parseRunnerCard } from "@/features/task-instance/types";
 import { useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { emitSessionSignal, subscribeSessionSignals } from "@/features/session-kernel/signals";
 import { SessionDataHub } from "@/features/session-kernel/kernel/data-hub";
@@ -55,12 +53,10 @@ import type {
   PluginSearchMatch,
 } from "@/features/session-kernel/plugins/types";
 import { RenameSessionDialog } from "@/components/sessions/rename-session-dialog";
-import { RenameTaskSessionDialog } from "@/components/sessions/rename-task-session-dialog";
 import {
   ChatInput,
   extractToolTokens,
   type ChatInputHandle,
-  type ChatInputTaskLaunch,
   type StagedCompactionRunner,
   type StagedGuideApi,
 } from "@/components/sessions/chat-input";
@@ -73,16 +69,6 @@ import {
 } from "@/components/sessions/slash-command";
 import { StreamingMessage } from "@/components/sessions/streaming-message";
 import { clearImageCache, InlineImages, stripImagePrompt } from "@/components/sessions/inline-image";
-// 会话二级树（T3）：侧边栏任务会话区
-// 任务模式右侧栏（减法重构：仅渲染任务步骤面板 + 治理面 + 画布，主会话区复用 chat-page）。
-// 任务图数据：chat-page 顶层无条件持有（无 graph 时无副作用），主区 run 流与侧边栏共享。
-import { useTaskGraph, type NodeRunLookupSource } from "@/features/task-instance/graph/use-task-graph";
-// T8-P1 三段合流：执行段的「流程执行」分隔线 + 会话区「是否开始执行」确认卡。
-import {
-  TaskPlanCard,
-  TaskNodeCards,
-  TaskSummaryCard,
-} from "@/features/task-workspace/task-flow-cards";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -92,11 +78,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { MessageSquare, X, Pencil, RotateCw, FolderOpen, ArrowRight, ArrowLeftRight, ChevronDown, PictureInPicture2, Cpu,
+import { MessageSquare, Pencil, RotateCw, FolderOpen, ArrowRight, ArrowLeftRight, ChevronDown, PictureInPicture2, Cpu,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { Suspense } from "react";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useFileViewer } from "@/components/file-viewer";
 import { cn } from "@/lib/utils";
@@ -106,25 +91,16 @@ import {
   commitAssistantWithInteractions,
   type InteractionInsertion,
 } from "@/lib/deferred-user-message";
-import { AgentLogo, AgentSwitcher, useAgent } from "@/agents";
-import { logTaskPhaseDebug } from "@/features/task-instance/task-phase-debug";
-import { shouldRenderGlobalChatInput } from "./chat-page-layout";
-import { useTaskInstanceSync } from "./use-task-instance-sync";
+import { AgentSwitcher, useAgent } from "@/agents";
 import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
 import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
 import { useChatScroll } from "./use-chat-scroll";
-import { useNodeSessionReload } from "./use-node-session-reload";
 import { commitEnterSession, useSearchLens, type SearchLensInput } from "./use-search-lens";
 import { clearUnread, useUnreadClearedOnView } from "@/features/session-kernel/session-unread";
 // 给用户看的报错：去掉机器前缀与括号里的英文原文（原话仍进控制台与日志）
 import { userFacingError } from "@/lib/user-facing-error";
-import {
-  NEW_SESSION_PLACEHOLDER,
-  PENDING_NODE_PLACEHOLDER,
-} from "@/features/session-kernel/session-placeholder";
-import { useTaskExecutionStage } from "./use-task-execution-stage";
-import { useTaskSessionRouting } from "./use-task-session-routing";
+import { NEW_SESSION_PLACEHOLDER } from "@/features/session-kernel/session-placeholder";
 import { getSessionDraft, setSessionDraft } from "@/lib/input-history";
 import { getSessionUsage, setSessionUsage } from "@/lib/session-usage";
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
@@ -132,7 +108,6 @@ import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/em
 import { useModelPicker } from "@/features/chat-core/use-model-picker";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
-import { taskLaunchNoAsk, useTaskNoAsk } from "@/features/chat-core/use-task-no-ask";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
 import { useMessageSearch } from "@/features/chat-core/use-message-search";
@@ -143,9 +118,7 @@ import {
   filterInvisibleUserMessages,
   TerminalIcon,
   uniqueSessionsById,
-  type TaskLaunchPhase,
 } from "./chat-page-utils";
-import { type TaskLaunchInstanceSummary } from "@/features/task-instance/types";
 import type {
   Message,
   Project,
@@ -172,11 +145,10 @@ export function ChatPage({
   onProjectSessionsLoadingChange,
   navigateToSession,
   onNavigateAgentModels,
-  pipelineLaunch,
-  onPipelineLaunchConsumed,
   pluginCreateLaunch,
   onPluginCreateLaunchConsumed,
   onProjectLeaveSession,
+  onOpenCommandCenter,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -189,11 +161,6 @@ export function ChatPage({
   /** v0.9.2 需求10：未配置模型时「前往配置」——跳管理页模型设置并
    * 定位到当前会话智能体（agent 切换由 App 层注入）。 */
   onNavigateAgentModels?: () => void;
-  /** v0.9.3 需求13 C4-slice2c：pipeline 插件「作为任务启动」（App 层已切
-   * jishu agent 与会话页）；key 变化时预填 /jishu-pipeline 命令并聚焦。 */
-  pipelineLaunch?: { key: number; pluginId: string; name: string } | null;
-  /** 需求9 #8：pipelineLaunch 消费完成回调（App 层清 state，防重挂重预填）。 */
-  onPipelineLaunchConsumed?: () => void;
   /** v0.9.7 需求3 C1：描述需求创建插件（App 层已切 jishu agent 与会话页）；
    * key 变化时开新会话并预填创作指令（草稿态可改）。 */
   pluginCreateLaunch?: { key: number; text: string } | null;
@@ -202,10 +169,13 @@ export function ChatPage({
   /** 需求9 补充1：离开项目时上报「正在看的会话」（App 转发 useProjectTabs
    * noteLeaveSession——切回标签直达离开会话而非最近活跃会话）。 */
   onProjectLeaveSession?: (encoded: string, sessionId: string | null) => void;
+  /** v0.10.0 需求2（评审 S1）：侧栏「任务指挥台」入口的点击——打开指挥台
+   *  （App 层经 openCommandCenter(firstAttentionId) 换页）。缺省不显示入口。 */
+  onOpenCommandCenter?: () => void;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
-  const { agents, chatAgentId, chatAgent, chatCapabilities: capabilities, setChatAgent, healthLoading } = useAgent();
+  const { chatAgentId, chatAgent, chatCapabilities: capabilities, setChatAgent } = useAgent();
   // 兼容别名：active / activeId 在本文件大量使用，统一指向会话作用域。
   const activeId = chatAgentId;
   const active = chatAgent;
@@ -225,6 +195,7 @@ export function ChatPage({
     canSwitch: supportsAccessModeSwitch,
     options: accessModeOptions,
     value: accessModeValue,
+    status: accessModeStatus,
     label: accessModeLabel,
     approvalAlwaysHidden,
     handleChange: handleAccessModeChange,
@@ -300,33 +271,14 @@ export function ChatPage({
   // selectedSession: null or real backend UUID — never fake IDs
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
   // v0.9.8 需求24：正在查看的会话 = 已读。挂在选中态上而不是各条「打开会话」的路径上——
-  // 此前未读清除只写在常规会话的打开函数里，任务会话走另一条路不清：点开任务行时绿点
-  // 只是因为这一行正被选中而不显示，切走又出现。判定点只有这一个。
+  // 判定点只有这一个。
   useUnreadClearedOnView(selectedSession);
   // 输入历史/草稿作用域（A6）：草稿按 项目+会话 维度，历史按项目维度。
   const draftSessionKey = projectId ? `${projectId}:${selectedSession ?? "new"}` : null;
   const [sessionMessages, setSessionMessages] = useState<Message[]>([]);
   const [renameOpen, setRenameOpen] = useState(false);
-  // 正在重命名的任务会话；为 null 时弹窗关闭。用对象引用区分"重命名哪个任务会话"。
-  const [renameTaskTarget, setRenameTaskTarget] = useState<TaskLaunchInstanceSummary | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
-  // 三阶段任务容器（TaskPhaseContainer）状态。唯一任务界面。
-  const [taskModeActive, setTaskModeActive] = useState(false);
-  // 任务模式下选中的节点（步骤栏高亮 + 主区切换为该节点会话）。null = 未选节点。
-  const [taskSelectedNodeId, setTaskSelectedNodeId] = useState<string | null>(null);
-  // v0.7.0 需求二-问题3：选中节点会话绑定的 agent_id（节点子代理可能是非 jishu-self，
-  // 加载节点会话消息需用此 agent_id 而非主会话的 activeId）。
-  const [taskNodeSessionAgentId, setTaskNodeSessionAgentId] = useState<string | null>(null);
-  // 任务侧边栏显隐（执行阶段的「显示/隐藏步骤栏」切换，P4c）。需求/规划阶段不显示侧边栏（P4a）。
-  const [taskLaunchOpen, setTaskLaunchOpen] = useState(false);
-  const [taskLaunchReadOnly, setTaskLaunchReadOnly] = useState(false);
-  const [taskLaunchPhase, setTaskLaunchPhase] = useState<TaskLaunchPhase>("requirements");
-  const [activeTaskInstanceId, setActiveTaskInstanceId] = useState<string | null>(null);
-  const [activeTaskRequirementFile, setActiveTaskRequirementFile] = useState<string | null>(null);
-  const [selectedTaskSkillId, setSelectedTaskSkillId] = useState("jishu-conductor-dev");
-  // 记录上次已知 status，用于检测变化。
-  const lastKnownStatusRef = useRef<string | null>(null);
   const [regularSessionsOpen, setRegularSessionsOpen] = useState(true);
 
   // v0.8.0 需求3：模型选择域拆分至 use-model-picker——候选/档位来自聚合
@@ -354,27 +306,7 @@ export function ChatPage({
   // v0.9.1 需求5：当前阅读位置所在轮次（scroll-spy），驱动左缘横杠导航轨
   // 高亮，替代原 isUserMessageAbove 上箭头显隐。
   const activeIdRef = useRef<string | null>(activeId);
-  const taskLaunchOpenRef = useRef(taskLaunchOpen);
-  const taskLaunchPhaseRef = useRef<TaskLaunchPhase>(taskLaunchPhase);
-  // 需求9 #4 补：任务首条 goal（prepareTaskLaunchMessage 包装时捕获）——
-  // mark_session 建实例即写入标题（单步小任务 agent 不调 update_steps，
-  // 步骤上报链不触发，标题会停在默认「新任务」）。
-  const taskLaunchGoalRef = useRef<string | null>(null);
-  // 阶段标签自动跟随：跟踪上次 current_phase（数据源为 refreshTaskLaunchSessions 的 3s
-  // 轮询）。follow effect 据此前进检测；守卫 taskLaunchPhase===prev 同时防跨任务误跟随
-  // 与打断手动回看。
-  const activeTaskInstanceIdRef = useRef<string | null>(activeTaskInstanceId);
-  // v0.7.0：记录当前选中的节点 id，用于短路重复点击（同一节点再点不触发任何逻辑）。
-  const taskSelectedNodeIdRef = useRef<string | null>(taskSelectedNodeId);
-  taskSelectedNodeIdRef.current = taskSelectedNodeId;
-  // v0.7.0：记录上次轮询到的 instance active_run_id，检测 conductor 重试创建新 run。
-  const lastInstanceRunIdRef = useRef<string | null>(null);
-  // 进入任务模式需切到 Jishu Agent 时置 true：阻止 activeId 变化触发的清理 effect 重置任务模式状态
-  const enteringTaskModeRef = useRef(false);
-  const activeTaskRequirementFileRef = useRef<string | null>(activeTaskRequirementFile);
-  const selectedTaskSkillIdRef = useRef(selectedTaskSkillId);
-  // 减法重构：节点选择不再需要跨页面桥接 ref —— TaskSidebar 与任务树同处 chat-page，
-  // 统一由 taskSelectedNodeId 这一个受控状态驱动（树高亮 / 侧边栏高亮 / 主区会话）。
+  // 输入框的命令句柄（聚焦 / 回填文本 / 替换草稿）。
   const chatInputRef = useRef<ChatInputHandle>(null);
   // Fresh project path for the agent-event listener (whose useEffect deps are
   // [], so it closes over a stale `currentProject`). Updated every render.
@@ -387,12 +319,14 @@ export function ChatPage({
   const stagedApiRef = useRef<StagedGuideApi | null>(null);
   const selectedSessionRef = useRef<string | null>(null);
   // v0.9.2 需求6：最近一次流式解析出的真实 session id（新会话从 "new" 起步时，
-  // selectedSession 要等 session_resolved 才回填；任务实例事件到达时用它匹配关联）。
+  // selectedSession 要等 session_resolved 才回填）。
   const lastRealSessionIdRef = useRef<string | null>(null);
   const visitedSessions = visitedSessionsStore;
   const scrollMemory = scrollMemoryStore;
   const sessionMessagesRef = useRef(sessionMessages);
   sessionMessagesRef.current = sessionMessages;
+  // v0.10.0 需求1：钉住页面的开合 + 右键钉入的会话上下文（成组状态在钩子里）。
+  const pinnedEntry = useSessionPinnedEntry(selectedSession, selectedSession === NEW_SESSION_PLACEHOLDER, sessionMessagesRef);
   const newSessionStreamIdsRef = useRef<Set<string>>(new Set());
   // Records when a follow-up streaming state was (re)created for a session at
   // turn_complete — keyed by session id → start timestamp (ms). Covers two cases
@@ -500,8 +434,8 @@ export function ChatPage({
   const currentStream = useSessionStream(selectedSession);
 
   // ── v0.9.8 需求23：搜索态输入（见 use-search-lens）──
-  // 搜索域（useMessageSearch）声明在后面；滚动系统、节点会话补读、会话选择都要
-  // 用它，且只在事件与副作用里读——渲染期间写入本轮的值（见 useMessageSearch 之后）。
+  // 搜索域（useMessageSearch）声明在后面；滚动系统、会话选择都要用它，且只在事件与
+  // 副作用里读——渲染期间写入本轮的值（见 useMessageSearch 之后）。
   const searchLensInputRef = useRef<SearchLensInput>({
     query: "",
     selectedSession: null,
@@ -531,56 +465,18 @@ export function ChatPage({
     lastScrollPositionOf,
     forgetScrollPosition,
   } = useChatScroll({ messageAreaRef, sessionMessages, selectedSession, searchLensInputRef });
-  // ── 簇B 节点会话补读（use-node-session-reload）——打开任务主会话、节点会话与打开普通
-  // 会话走同一个函数（use-session-selection，v0.9.8 需求24 续），这里只剩节点会话
-  // 「数据晚到」时的重读 ──
-  const streamTextStarted = (currentStream?.text?.length ?? 0) > 0;
-  // 读消息的实现由 useSessionSelection 填；ref 建在这里是因为补读钩子挂在它之前。
+  // 读消息的实现由 useSessionSelection 填；ref 建在这里是因为要作为它的依赖传进去
+  //（重挂载对账也经它重读当前会话）。
   const reloadSessionMessagesRef = useRef<ReloadSessionMessages>(() => Promise.resolve([]));
-  useNodeSessionReload({
-    taskModeActive,
-    selectedSession,
-    projectId,
-    taskSelectedNodeId,
-    taskNodeSessionAgentId,
-    activeId,
-    streamTextStarted,
-    reloadSessionMessagesRef,
-  });
   // v0.8.0 需求6：正在输出的会话集合（含后台会话）。驱动会话列表行的加载动效；
   // 快照仅在集合成员变化时更新，流式内容增量不会引起列表重渲染。
   const streamingSessionIds = useStreamingSessionIds();
   // v0.8.0 需求4 补充：切换会话时自动收起右侧文件预览面板。
   const { openViewer, closeViewer } = useFileViewer();
-  // 任务图数据：无条件持有（无 graph 时无副作用）。任务模式主区（run 流）与右侧 TaskSidebar 共享。
-  const taskGraph = useTaskGraph();
-  // v0.7.0：ref 镜像，供轮询回调（非 React 闭包）读 taskGraph 而不进入依赖数组。
-  const taskGraphRef = useRef(taskGraph);
-  taskGraphRef.current = taskGraph;
 
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
-
-  useEffect(() => {
-    taskLaunchOpenRef.current = taskLaunchOpen;
-  }, [taskLaunchOpen]);
-
-  useEffect(() => {
-    taskLaunchPhaseRef.current = taskLaunchPhase;
-  }, [taskLaunchPhase]);
-
-  useEffect(() => {
-    activeTaskInstanceIdRef.current = activeTaskInstanceId;
-  }, [activeTaskInstanceId]);
-
-  useEffect(() => {
-    activeTaskRequirementFileRef.current = activeTaskRequirementFile;
-  }, [activeTaskRequirementFile]);
-
-  useEffect(() => {
-    selectedTaskSkillIdRef.current = selectedTaskSkillId;
-  }, [selectedTaskSkillId]);
 
   // Single hook for current project's sessions
   const [listRefreshKey, setListRefreshKey] = useState(0);
@@ -646,28 +542,6 @@ export function ChatPage({
     disarmScroll();
     finishSearchJump();
   }, [disarmScroll, finishSearchJump]);
-  // ── A5 簇①：任务实例同步钩子（装载/3s 轮询/事件刷新/快照应用） ──
-  // 状态（taskLaunchSessions/nodeSessionIds）由钩子拥有；discover 经 ref 回填
-  //（其定义依赖本钩子的列表 setter，位于下方）。
-  const discoverConductorTaskRef = useRef<(sessionId: string) => Promise<unknown>>(async () => {});
-  const { taskLaunchSessions, setTaskLaunchSessions, nodeSessionIds, applyTaskLaunchInstanceSnapshot } = useTaskInstanceSync({
-    projectPath: projectPathForSettings,
-    projectPathRef,
-    taskGraphRef,
-    activeTaskInstanceIdRef,
-    lastInstanceRunIdRef,
-    lastRealSessionIdRef,
-    discoverConductorTaskRef,
-    selectedSessionRef,
-    activeTaskResolved: useCallback((record: TaskLaunchInstanceSummary) => {
-      setActiveTaskInstanceId(record.task_id);
-      lastKnownStatusRef.current = record.status;
-      // v0.9.7 需求2（R2 修复）：旧阶段跟随效应退役后 taskModeActive 失去
-      // 置位触发器——任务实例绑定成功即激活任务模式（执行段/步骤卡的渲染门）。
-      setTaskModeActive(true);
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []),
-  });
 
   useEffect(() => {
     refetchSessionsRef.current = refetchSessions;
@@ -695,34 +569,17 @@ export function ChatPage({
     return () => onProjectSessionsLoadingChange?.(false);
   }, [onProjectSessionsLoadingChange]);
 
-  const taskLaunchSessionIds = useMemo(
-    () => new Set(
-      [
-        ...taskLaunchSessions.flatMap((item) => [item.task_session_id]),
-        ...nodeSessionIds,
-      ].filter((value): value is string => Boolean(value)),
-    ),
-    [taskLaunchSessions, nodeSessionIds],
-  );
-  const regularSessions = useMemo(
-    () => (sessions ?? []).filter((session) => !taskLaunchSessionIds.has(session.id)),
-    [sessions, taskLaunchSessionIds],
-  );
-
   // Build display session list with optimistic sessions prepended
   // ── 需求10 收官刀②：会话选择/加载与发送链迁 use-session-selection ──
-  //（缓存优先/流式截断/滚动记忆/乐观会话/发送缓存播种/任务首条包装/通知定位；
+  //（缓存优先/流式截断/滚动记忆/乐观会话/发送缓存播种/通知定位；
   //  refreshSessionUsage 定义序在钩子后，经 ref 运行时取用）。
   const refreshSessionUsageRef = useRef<(sessionId: string) => void>(() => {});
   const {
-    injectedLaunchSessionsRef,
     optimisticSessions,
     setOptimisticSessions,
     handleSelectSession,
     handleSelectSessionRef,
-    prepareTaskLaunchMessage,
     handleMessageSent,
-    handleSessionResolved,
   } = useSessionSelection({
     projectId,
     activeId,
@@ -740,19 +597,6 @@ export function ChatPage({
     lastScrollPositionOf,
     armScroll,
     newSessionStreamIdsRef,
-    setTaskModeActive,
-    setTaskLaunchOpen,
-    setTaskLaunchReadOnly,
-    taskLaunchOpenRef,
-    taskLaunchPhaseRef,
-    taskLaunchGoalRef,
-    activeTaskInstanceIdRef,
-    activeTaskRequirementFileRef,
-    lastKnownStatusRef,
-    setActiveTaskInstanceId,
-    setActiveTaskRequirementFile,
-    setTaskSelectedNodeId,
-    setTaskNodeSessionAgentId,
     reloadSessionMessagesRef,
     // v0.9.8 需求23：搜索态（见 use-search-lens）
     isInSearchLens,
@@ -771,45 +615,20 @@ export function ChatPage({
     );
   }, [setSearchQuery]);
 
-  let displaySessions = regularSessions;
+  // 会话列表：全部会话同列（v0.10.0 清除任务实现后不再有「任务会话」这一类，
+  // 之前的任务会话就是普通会话，照常出现在这里）。搜索态只列命中行。
+  let displaySessions = sessions ?? [];
   if (deferredSearchQuery.trim() && sessions) {
     displaySessions = uniqueSessionsById(
       searchResults
         .map((r: SessionSearchResult) => sessions.find(s => s.id === r.sessionId))
-        .filter((session): session is Session => {
-          if (!session) return false;
-          return !taskLaunchSessionIds.has(session.id);
-        }),
+        .filter((session): session is Session => Boolean(session)),
     );
   } else if (!deferredSearchQuery.trim()) {
     displaySessions = uniqueSessionsById([...optimisticSessions, ...displaySessions]);
   }
-  // 2026-11-27 用户裁决：任务行与普通会话同一口径——按任务主会话的最近对话排
-  //（sessions 与普通会话列表同源，last_active 即会话文件最后活动），没有会话
-  // 活动的任务按实例 updated_at 兜底；查看不改变顺序。
-  const displayTaskLaunchSessions = sortTaskSessionsByConversation(taskLaunchSessions, sessions ?? [])
-    .filter((taskSession) => {
-      const query = deferredSearchQuery.trim().toLocaleLowerCase();
-      if (!query) return true;
-      return `${taskSession.title}\n${taskSession.skill_id}\n${taskSession.status}`
-        .toLocaleLowerCase()
-        .includes(query);
-    });
 
   const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new");
-  const activeTaskLaunchInstance = useMemo(
-    () => activeTaskInstanceId
-      ? taskLaunchSessions.find((item) => item.task_id === activeTaskInstanceId) ?? null
-      : null,
-    [activeTaskInstanceId, taskLaunchSessions],
-  );
-  /** 按 task_id 反查完整的任务实例（侧边栏树只持有结构子集）。 */
-  const findTaskInstance = useCallback(
-    (taskId: string): TaskLaunchInstanceSummary | null =>
-      taskLaunchSessions.find((item) => item.task_id === taskId) ?? null,
-    [taskLaunchSessions],
-  );
-  // T7：taskLaunchPhaseStates（三阶段 tab 的 done/active/pending 派生）随 TaskPhaseNavBar 一并退役。
   // M3：访问/权限模式域已上移 use-access-mode（permissionModes 定义处）。
   // 需求9 #3：离开保存——下面两个重置 effect 把选中态置 null，离开位置随之记下
   //（记录挂在选中态的变化上，见 use-session-selection；二轮评审 R3 之前这里要手动补存）。
@@ -830,10 +649,6 @@ export function ChatPage({
     selectedSessionRef.current = null;
     setSessionMessages([]);
     setOptimisticSessions([]);
-    setTaskModeActive(false);
-    setTaskLaunchOpen(false);
-    setTaskLaunchReadOnly(false);
-    taskLaunchOpenRef.current = false;
     // 需求9 补充2（opencode 式直渲染）：不再 evict 消息缓存——缓存按
     // sessionId 全局键控，跨项目保留后切回标签零 IO 直出（原「切项目即清
     // 空闲缓存」是切换必重读 JSONL 的主因）；内存由 set 侧上限保护。
@@ -843,21 +658,10 @@ export function ChatPage({
 
   useEffect(() => {
     if (!projectId || !activeId) return;
-    // 若本次 agent 切换是为进入任务模式（自动切到 Jishu Agent），保留任务模式状态，仅刷新会话列表
-    if (enteringTaskModeRef.current) {
-      enteringTaskModeRef.current = false;
-      setListRefreshKey(Date.now());
-      refetchNames(true).catch(console.error);
-      return;
-    }
     setSelectedSession(null);
     selectedSessionRef.current = null;
     setSessionMessages([]);
     setOptimisticSessions([]);
-    setTaskModeActive(false);
-    setTaskLaunchOpen(false);
-    setTaskLaunchReadOnly(false);
-    taskLaunchOpenRef.current = false;
     // 需求9 补充2：同 [projectId] effect——缓存保留直出（见上）。
     newSessionStreamIdsRef.current.clear();
     setListRefreshKey(Date.now());
@@ -967,12 +771,10 @@ export function ChatPage({
       }
     }
     const kept = cut >= 0 ? msgs.slice(0, cut) : msgs;
-    // 任务前缀重包装：用户编辑的是剥前缀原话，重发保持任务会话语义。
-    const prefixMatch = rawText.match(/^(\/jishu-task (?:dev|research) )/);
-    let outgoing = prefixMatch ? prefixMatch[1] + newText : newText;
     // 评审 P1-15 修复：编辑重发与发送链同构——过单源 token 管线（复用
-    // chat-input 导出的 extractToolTokens；顺序对齐发送链：先前缀包装后
-    // 剥离）。修前编辑时补写的 @[token] 以原文进 prompt、无 pill、无注入。
+    // chat-input 导出的 extractToolTokens）。修前编辑时补写的 @[token] 以原文
+    // 进 prompt、无 pill、无注入。
+    let outgoing = newText;
     let tokenToolIds: string[] = [];
     try {
       const tools = await invokeCommand<Array<{ id: string; display_name: string }>>(
@@ -1068,8 +870,8 @@ export function ChatPage({
   // 需求7 补充（2026-11-22 用户裁决二轮）：/ 命令清单不 hub 写死——
   // 动态部分直接调 pi（TUI）get_commands 拉取（扩展/提示模板/技能三源，
   // 发送后 pi prompt 通道原生展开/执行）；builtin 子集（名字对齐 pi
-  // slash-commands.ts）+ GUI 特有件（local）由 hub 本地执行。/new 与 /task
-  // 已按裁决去除（pi 的 /new 语义=pi 内建会话切换，GUI 已有侧栏专门入口）。
+  // slash-commands.ts）+ GUI 特有件（local）由 hub 本地执行。/new 已按裁决
+  // 去除（pi 的 /new 语义=pi 内建会话切换，GUI 已有侧栏专门入口）。
   // 需求7 补充轮（2026-11-24 用户裁决「应该点了之后只是落到输入框，只有点击
   // 发送才发送」）：面板里的命令一律选中只填入输入框；hub 内建命令的执行
   // 时机从「选中」改到「发送」（见 chat-input 的 handleSend）。
@@ -1188,54 +990,7 @@ export function ChatPage({
     void alertDialog({ title: t("sessions.sendFailed"), description: userFacingError(error) });
   }, [alertDialog, t]);
 
-  const workModeOptions = useMemo(() => [
-    { value: "chat", label: t("sessions.workMode.chat") },
-    { value: "task", label: t("sessions.workMode.task") },
-  ], [t]);
-  // 任务模式引擎 = 内建 agent（builtin，adapter 声明）；当前 agent 是否
-  // 支持任务模式看 TASK_MODE 能力位。v0.7.4 需求3 M2：替换 agentId 写死判断。
-  const taskEngineAgent = useMemo(
-    () => agents.find((agent) => agent.builtin) ?? null,
-    [agents],
-  );
-  const taskModeAgentReady = Boolean(taskEngineAgent?.health.installed);
-  const taskModeCanSend =
-    taskModeAgentReady && (capabilities?.has("TASK_MODE") ?? false);
-
-  // v0.9.3 需求13 C4-slice2c：pipeline 插件「作为任务启动」——App 层已切
-  // jishu agent 并翻回会话页；此处按 key 预填 /jishu-pipeline 启动命令
-  // （替换式回填，用户补目标后发送；重复 key 不重复回填）。
-  // 需求9 #8：①追加改替换（旧草稿+新命令会累积）；②消费后回调清 App 态
-  //（chat/manage 互斥渲染致 ChatPage 重挂、防重 ref 归零，App 态不清则
-  // 重挂重预填并掀掉当前会话）。
-  const pipelineLaunchRef = useRef(0);
-  useEffect(() => {
-    if (!pipelineLaunch || pipelineLaunch.key === pipelineLaunchRef.current) return;
-    pipelineLaunchRef.current = pipelineLaunch.key;
-    if (activeId !== "jishu-self") setChatAgent("jishu-self");
-    chatInputRef.current?.setText(`/jishu-pipeline ${pipelineLaunch.pluginId} `);
-    onPipelineLaunchConsumed?.();
-  }, [pipelineLaunch, activeId, setChatAgent, onPipelineLaunchConsumed]);
-
   // M3：handleAccessModeChange 已迁 use-access-mode（上方解构）。
-
-  useEffect(() => {
-    if (!taskLaunchOpen || agents.length === 0) return;
-    if (!taskModeAgentReady) {
-      void alertDialog({
-        title: "无法进入任务模式",
-        description: "任务模式需要先安装 Jishu Agent。请到环境检测页面完成安装后再发起任务。",
-      });
-      return;
-    }
-    const engineId = taskEngineAgent?.id;
-    if (engineId && activeId !== engineId) {
-      // v0.7.0：会话作用域切换（任务模式属于会话场景）。
-      // 标记本次切换是为进入任务模式，阻止上面的清理 effect 重置任务模式状态
-      enteringTaskModeRef.current = true;
-      setChatAgent(engineId);
-    }
-  }, [activeId, agents.length, setChatAgent, taskLaunchOpen, taskModeAgentReady, taskEngineAgent]);
 
   // ── 簇A 滚动系统：已迁 use-chat-scroll ──
 
@@ -1301,7 +1056,7 @@ export function ChatPage({
           deleteCachedSessionMessages(sid);
           // 正查看的就是它：直接重读磁盘上的最新一份。不走打开函数——同一个会话会被
           // 「已是当前会话」的守卫拦掉，视图停在发送时种下的半截缓存上，少了最后一轮
-          //（二轮评审 R3 P2-10）；还会把任务态清一遍。
+          //（二轮评审 R3 P2-10）。
           if (selectedSessionRef.current === sid) {
             void reloadSessionMessagesRef.current(sid, null, true);
           }
@@ -1352,16 +1107,6 @@ export function ChatPage({
     // 壳层确定性收起，与 closeViewer 同语义）。
     closeSessionSidebar();
 
-    setTaskModeActive(false);
-    setTaskLaunchOpen(false);
-    setTaskLaunchReadOnly(false);
-    taskLaunchOpenRef.current = false;
-    activeTaskInstanceIdRef.current = null;
-    activeTaskRequirementFileRef.current = null;
-    lastKnownStatusRef.current = null;
-    setActiveTaskInstanceId(null);
-    setActiveTaskRequirementFile(null);
-    closeSessionSidebar();
     setSelectedSession("new");
     selectedSessionRef.current = "new";
     setSessionMessages([]);
@@ -1370,9 +1115,6 @@ export function ChatPage({
       chatInputRef.current?.focus();
     });
   };
-
-  // A5 簇②：handleOpenTaskConversation 已迁 use-task-session-routing（下方解构；
-  // 本处之前的闭包引用（handleSlashCommand）按运行时取值，无 TDZ）。
 
   const handleResumeSession = async (sessionId: string) => {
     setLoadingSessionId(sessionId);
@@ -1452,9 +1194,10 @@ export function ChatPage({
 
   // v0.9.7 需求3 C1：描述需求创建插件——App 层已切 jishu agent 与会话页；
   // 此处按 key 开新会话并预填创作指令（草稿态可改；延迟一拍等新会话输入
-  // 框挂载，pipelineLaunch 同款 key 防重复）。需求9 #8：①restoreTexts 追加
-  // 改 setText 替换（第二次点创建时 localStorage 旧草稿+新预填会累积两份）；
-  // ②消费后回调清 App 态（重挂重预填/掀会话，见 pipelineLaunch 注释）。
+  // 框挂载；重复 key 不重复预填）。需求9 #8：①restoreTexts 追加改 setText
+  // 替换（第二次点创建时 localStorage 旧草稿+新预填会累积两份）；②消费后
+  // 回调清 App 态（chat/manage 互斥渲染致 ChatPage 重挂、防重 ref 归零，
+  // App 态不清则重挂重预填并掀掉当前会话）。
   const pluginCreateLaunchRef = useRef(0);
   useEffect(() => {
     if (!pluginCreateLaunch || pluginCreateLaunch.key === pluginCreateLaunchRef.current) return;
@@ -1527,51 +1270,6 @@ export function ChatPage({
     openFloatingSession(sessionId, name, activeId || "", currentProject?.encoded_name || "", active?.display_name);
   }, [sessionNames, sessions, activeId, active, currentProject]);
 
-  // A5 簇①：applyTaskLaunchInstanceSnapshot 已迁 use-task-instance-sync（上方解构）。
-
-  // conductor 驱动的任务发现：首条消息激活 conductor 后，conductor 异步创建 TaskInstance（写入 requirement_session_id）。
-  // 轮询任务列表按 requirement_session_id 匹配到该任务后，打开三阶段工作台（此处不标记 launch 会话，避免重复建任务；标记由流式 chunk 处理按需触发，见 task_launch_mark_session 内联调用）。
-  // 用 projectPathRef.current（非 state）+ deps=[]，使其引用稳定，可在 mount-only 的
-  // stream listener 闭包内安全调用而不捕获陈旧的 projectPath。
-  const discoverConductorTask = useCallback(async (sessionId: string) => {
-    const projectRoot = projectPathRef.current;
-    if (!projectRoot || !sessionId) return;
-    for (let attempt = 0; attempt < 12; attempt++) {
-      try {
-        const items = await invokeCommand<TaskLaunchInstanceSummary[]>(
-          "task_launch_list_sessions",
-          { projectRoot },
-        );
-        const found = items.find((item) => item.task_session_id === sessionId);
-        if (found) {
-          logTaskPhaseDebug("conductor-task:discovered", {
-            taskId: found.task_id,
-            sessionId,
-          });
-          // 仅关联任务实例（供 follow effect 监听 current_phase），不切换 UI：需求/规划讨论
-          // 继续留在 taskLaunch 界面，由 follow effect 在阶段推进时按阶段切标签/工作台
-          // （openTaskPhaseWorkspace，execution 分支自行设置 taskContainer*）。此处若
-          // setTaskModeActive(true) 会把需求讨论强行拽入 TaskPhaseContainer，触发 useChatSession
-          // 加载 requirement session 失败（Pi session not found）+ TaskPhaseContainer 重复挂载
-          // （分隔线两次、卡"思考中"）。
-          setActiveTaskInstanceId(found.task_id);
-          activeTaskInstanceIdRef.current = found.task_id;
-          setSelectedTaskSkillId(found.skill_id || "jishu-conductor-dev");
-          selectedTaskSkillIdRef.current = found.skill_id || "jishu-conductor-dev";
-          lastKnownStatusRef.current = found.status;
-          setTaskLaunchSessions(items);
-          return;
-        }
-      } catch (error) {
-        console.warn("discoverConductorTask poll failed:", error);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    }
-    logTaskPhaseDebug("conductor-task:not-found", { sessionId });
-  }, []);
-  // A5 簇①：同步钩子的事件关联经此 ref 取发现函数（定义序在钩子之后，运行时回填）。
-  discoverConductorTaskRef.current = discoverConductorTask;
-
   // v0.9.2 测试期修复：离开会话页（切管理页等，chat-page 卸载）时收起会话
   // 侧栏。面板本体由 chat-page 承载随卸载消失，但顶开 margin 在 app 层
   //（ViewerPushRow 读 session-sidebar 壳层状态）——不收起则管理页布局被
@@ -1600,254 +1298,6 @@ export function ChatPage({
       void unlisten.then((fn) => fn());
     };
   }, []);
-
-  // A5 簇①：task-instance-changed 监听已迁 use-task-instance-sync。
-
-  // T7：openTaskChatPhase（需求/规划走旧 chat 路径）已随三阶段形态退役——
-  // 所有阶段统一由 openTaskPhaseWorkspace 进入「会话页 + 任务侧边栏」形态。
-  // A5 簇②：openTaskPhaseWorkspace / handleTaskSelectNode / handleTaskNodeSessionChange
-  // 已迁 use-task-session-routing（下方解构）。
-
-  // v0.9.2 需求2 M3-5：节点会话机制自 TaskSidebar 移植（侧栏退役）——
-  // 选中节点变化时查其 attempt 会话并回填主区；run 状态回写任务实例。
-  const taskInstanceState = useTaskInstance({
-    projectRoot: currentProject?.path ?? "",
-    initialTaskId: activeTaskLaunchInstance?.task_id ?? null,
-  });
-  useEffect(() => {
-    if (activeTaskLaunchInstance?.task_id) {
-      taskInstanceState.openTask(activeTaskLaunchInstance.task_id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTaskLaunchInstance?.task_id]);
-
-  // v0.9.2 测试期修复（M3-5 侧栏退役时漏移植）：进入执行阶段时加载任务图——
-  // 原 TaskSidebar 的职责；缺失时 snapshot 恒空，方案卡/全景/子任务卡全部
-  // 落到空态（"流程尚未生成步骤"）。经 ref 读 taskGraph 防死循环（同上注释）。
-  // v0.9.2 二次修复：依赖加 taskModeActive——切走再切回时 graph 被清理但
-  // current_phase/graph_id 未变致 effect 不重触发，nodeRuns 恒空 → 节点恒显示
-  // "尚未开始执行"。
-  useEffect(() => {
-    if (
-      taskModeActive &&
-      activeTaskLaunchInstance?.graph_id &&
-      activeTaskLaunchInstance.graph_id !== taskGraphRef.current.graph?.graph_id
-    ) {
-      taskGraphRef.current
-        .loadGraph(activeTaskLaunchInstance.graph_id)
-        .catch(console.error);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskModeActive, activeTaskLaunchInstance?.graph_id]);
-  // v0.9.3 需求1 P2-2：useNodeSession 只消费 node_run_id/node_id/status/
-  // attempt_count 四字段（NodeRunLookupSource 最小形状），内部 NodeRun 状态
-  // 结构满足，不再双重 cast 伪装完整 RunProjection（原先其余字段在 hook 内
-  // 零消费，属死重）。
-  const boardProjection = useMemo<NodeRunLookupSource | null>(() => {
-    const runId = taskGraph.displayedRunId ?? activeTaskLaunchInstance?.active_run_id ?? null;
-    if (!runId || !activeTaskLaunchInstance?.graph_id) return null;
-    return { node_runs: taskGraph.nodeRuns };
-  }, [activeTaskLaunchInstance?.graph_id, activeTaskLaunchInstance?.active_run_id, taskGraph.displayedRunId, taskGraph.nodeRuns]);
-  const boardNodeSession = useNodeSession({
-    projection: boardProjection,
-    onNodeSession: taskInstanceState.updateNodeSession,
-  });
-  const boardRunId = taskGraph.displayedRunId ?? activeTaskLaunchInstance?.active_run_id ?? null;
-  useEffect(() => {
-    taskInstanceState.selectNode(taskSelectedNodeId);
-    if (!taskSelectedNodeId || !boardRunId) return;
-    // v0.9.2 测试期二次返工（节点会话派发信息缺失）：本 effect 只在
-    // nodeId/runId/attempt_count/status 变化时触发；节点刚启动时 session_id
-    // 常常尚未由 Pi RPC SessionResolved 落库——此刻查询拿到 null 后再无
-    // 重试触发（status 长期停在 running），主区卡在节点待定占位直到
-    // 节点终态才恢复。节点仍在执行且会话未回填时按 2s 轮询，直到拿到
-    // session_id 或节点终态为止。
-    const nodeStatus = taskGraph.nodeRuns[taskSelectedNodeId]?.status ?? null;
-    const nodeActive = nodeStatus === "leased" || nodeStatus === "running";
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const poll = async () => {
-      const info = await boardNodeSession.fetchNodeSession(taskSelectedNodeId).catch((e) => {
-        console.error(e);
-        return null;
-      });
-      if (cancelled) return;
-      if (nodeActive && (!info || info.session_id == null)) {
-        timer = setTimeout(() => void poll(), 2000);
-      }
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskSelectedNodeId, boardRunId,
-    taskSelectedNodeId ? taskGraph.nodeRuns[taskSelectedNodeId]?.attempt_count ?? 0 : 0,
-    taskSelectedNodeId ? taskGraph.nodeRuns[taskSelectedNodeId]?.status ?? null : null]);
-  useEffect(() => {
-    if (!taskSelectedNodeId) {
-      handleTaskNodeSessionChange(null);
-      return;
-    }
-    const info = taskInstanceState.nodeSessionMap[taskSelectedNodeId];
-    handleTaskNodeSessionChange(info ? { session_id: info.session_id, agent_id: info.agent_id } : null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskSelectedNodeId, taskInstanceState.nodeSessionMap]);
-  useEffect(() => {
-    if (taskGraph.runStatus && boardRunId) {
-      taskInstanceState.syncRunStatus(boardRunId, taskGraph.runStatus);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskGraph.runStatus, boardRunId]);
-
-  // v0.9.2 需求2 M3：全景画布入口——信号递增唤起页面级画布 overlay（M3-5 起
-  // overlay 由页面持有；侧栏已退役）。
-  const [taskBoardSignal, setTaskBoardSignal] = useState(0);
-  const [taskBoardOpen, setTaskBoardOpen] = useState(false);
-  useEffect(() => {
-    if (taskBoardSignal > 0) setTaskBoardOpen(true);
-  }, [taskBoardSignal]);
-  // 需求2 收版反馈 F：任务激活自动唤起任务看板——会话流不再渲染步骤
-  //（呈现唯一载体=看板），任务打开时看板必须可见；按 taskId 唤起一次，
-  // 用户手动收起后不反复弹（同任务切走切回不重唤）。
-  const lastBoardTaskIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    const tid = taskModeActive ? (activeTaskLaunchInstance?.task_id ?? null) : null;
-    if (tid && tid !== lastBoardTaskIdRef.current) {
-      lastBoardTaskIdRef.current = tid;
-      requestPanelActivation("session.task-board");
-    }
-    if (!tid) lastBoardTaskIdRef.current = null;
-  }, [taskModeActive, activeTaskLaunchInstance?.task_id]);
-
-  // v0.9.2 需求2 M3-5：画布内指定节点执行者（自侧栏迁移；run 进行中禁止）。
-  const handleBoardAssignAgent = useCallback(
-    async (nodeId: string, agentId: string, roleId: string) => {
-      if (taskGraph.activeRunId) return;
-      try {
-        await taskGraph.applyCommands([
-          {
-            op: "update_node",
-            command_id: `assign-${nodeId}-${Date.now().toString(36)}`,
-            node_id: nodeId,
-            patch: {
-              agent_assignment_constraint: {
-                role_id: roleId,
-                locked_agent_id: agentId,
-                allowed_agent_ids: [],
-                denied_agent_ids: [],
-                required_capabilities: [],
-              },
-            },
-          },
-        ]);
-      } catch (err) {
-        console.error("Failed to assign agent:", err);
-      }
-    },
-    [taskGraph],
-  );
-
-  // v0.9.2 需求2 M3：取消整个流程（二次确认在内核侧承担——插件面板只发命令）。
-  const handleTaskCancelRun = useCallback(() => {
-    void (async () => {
-      const confirmed = await confirmDialog({
-        title: t("task.execution.cancelRunTitle", "取消任务执行"),
-        description: t("task.execution.cancelRunConfirm", "进行中的子任务将全部停止，已完成的节点结果保留。确定取消？"),
-        variant: "destructive",
-      });
-      if (!confirmed) return;
-      taskGraphRef.current.cancelRun().catch((e) => console.warn("cancel run failed:", e));
-    })();
-  }, [confirmDialog, t]);
-
-  // 失败节点干预（handleRetryNode/handleSkipNode）：已迁 use-task-execution-stage。
-
-
-  // ── A5 簇②③：任务会话导流钩子（新建任务对话/工作模式切换/任务工作台/
-  // 节点选择与回填 + 任务面板 ctx——流程全景插件的数据面）。任务态 state 仍在
-  // 页面（读写面横跨发送链/流式管线/JSX），此处收拢动作与派生。 ──
-  // 需求2 追加：任务不询问模式（runner ask_user 自动放行 + 工具审批跳过 +
-  // 纪律注入三处同源）。需求22 / 评审修复轮 R2（契约 C4）：开关跟着**选中的
-  // 会话**读写（task_get_no_ask / task_set_no_ask 都带会话 id）——记在任务
-  // 实例上，只对该任务的主会话与节点会话生效；此前是全局的一个布尔值，任何
-  // 地方打开，所有会话同时生效。
-  // 评审修复轮 R3（P1-1）：读写带上项目根（后端省一次会话目录扫描）；新任务页还
-  // 没有会话时点下的开关先记成意图（pendingNoAsk），随任务模式首条消息带过去。
-  const { taskNoAsk, handleTaskNoAskChange, pendingNoAsk } = useTaskNoAsk(
-    selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? selectedSession : null,
-    activeTaskInstanceId,
-    currentProject?.path ?? null,
-  );
-  const pendingNoAskRef = useRef(pendingNoAsk);
-  pendingNoAskRef.current = pendingNoAsk;
-  /** 任务模式首条消息的任务意图（随 `send_message` 的 `taskLaunch` 带给后端）。
-   * 评审修复轮 R3（P1-1）：后端在拉起进程之前把任务实例建好并挂在本次发送的
-   * 会话键上，会话解析后改绑成真实会话号——登记先于首条 prompt，引擎首轮来查
-   * 「是不是任务会话」就查得到。此前实例等 `session_resolved` 分片到达才由前端
-   * mark 创建，晚于首条 prompt。 */
-  const getTaskLaunchIntent = useCallback(
-    (goal: string): ChatInputTaskLaunch => ({
-      // 新建任务对话时这里是 null（= 新建）；已有的任务则只把会话改绑过去。
-      // 键名是后端 TaskLaunchIntent 的字段名（下划线）——嵌套参数 Tauri 不转换键名。
-      task_id: activeTaskInstanceIdRef.current,
-      skill_id: selectedTaskSkillIdRef.current || "jishu-task-runner",
-      // 需求9 #4 补：建实例即写首条 goal（截断在 Rust 侧）——单步小任务 agent
-      // 不调 update_steps，步骤上报链不触发，标题会停在默认「新任务」。
-      title: goal,
-      // 「不询问」只对新任务带：已有任务的开关在实例上、按会话读写，带过去就是
-      // 把用户的决定冲成 false。
-      no_ask: taskLaunchNoAsk(activeTaskInstanceIdRef.current, pendingNoAskRef.current),
-    }),
-    [],
-  );
-
-  const {
-    handleOpenTaskConversation,
-    handleWorkModeChange,
-    openTaskSession,
-    handleTaskSelectNode,
-    handleTaskNodeSessionChange,
-    taskPanelCtx,
-  } = useTaskSessionRouting({
-    setTaskModeActive,
-    setTaskLaunchOpen,
-    setTaskLaunchReadOnly,
-    setTaskLaunchPhase,
-    setActiveTaskInstanceId,
-    setActiveTaskRequirementFile,
-    setSelectedTaskSkillId,
-    setTaskSelectedNodeId,
-    setTaskNodeSessionAgentId,
-    taskLaunchOpenRef,
-    taskLaunchPhaseRef,
-    activeTaskInstanceIdRef,
-    activeTaskRequirementFileRef,
-    lastKnownStatusRef,
-    taskSelectedNodeIdRef,
-    enteringTaskModeRef,
-    activeId,
-    taskModeActive,
-    activeTaskLaunchInstance,
-    taskSelectedNodeId,
-    taskGraph,
-    nodeSessionMap: taskInstanceState.nodeSessionMap,
-    closeSessionSidebar,
-    closeViewer,
-    handleSelectSessionRef,
-    setSelectedSession,
-    selectedSessionRef,
-    setSessionMessages,
-    chatInputRef,
-    handleTaskCancelRun,
-    setTaskBoardSignal,
-    taskEngineAgent,
-    taskModeAgentReady,
-    setChatAgent,
-    confirmDialog,
-    alertDialog,
-  });
 
   // v0.9.2 需求1：已启用会话插件集合（plugins-changed 热刷新）。
   const enabledSessionPlugins = useEnabledSessionPlugins();
@@ -1945,7 +1395,7 @@ export function ChatPage({
       contextTotal: getSessionUsage(selectedSession ?? "")?.contextWindowTotal ?? null,
       // v0.9.2 测试期：插件解析 tool_use 相对路径用（html-preview 会话产物）。
       projectPath: currentProject?.path ?? null,
-      // 插件跨会话读取子节点会话产物（get_session_messages 的 encodedName 键）。
+      // 插件按编码名跨会话读取（get_session_messages 的 encodedName 键）。
       projectEncodedName: currentProject?.encoded_name ?? null,
     }),
     [chatAgentId, chatAgent, activeModelValue, thinkingLevelValue, selectedSession, currentProject],
@@ -2009,25 +1459,6 @@ export function ChatPage({
     chatInputRef.current?.restoreTexts([text]);
     chatInputRef.current?.focus();
   }, []);
-
-  // 子节点会话标题（resolveSessionInfo 消费——用量面板等按会话 id 取标题）：
-  // 以 node_id→title 为源，再经 nodeSessionMap 折算出 session_id→title 索引。
-  // 左侧任务树不再展示子会话（2026-09-11 用户裁决），此映射改为看板/面板侧
-  // 唯一的标题来源；此前树侧曾按 session_id 查 node_id 键控表，恒落空回退
-  // 截断 id，本次一并修正。
-  const nodeTitleBySessionId = useMemo(() => {
-    const byNodeId: Record<string, string> = {};
-    for (const n of taskGraph.snapshot?.nodes ?? []) {
-      byNodeId[n.node_id] = n.title;
-    }
-    const bySessionId: Record<string, string> = {};
-    for (const [nodeId, info] of Object.entries(taskInstanceState.nodeSessionMap)) {
-      if (info.session_id && byNodeId[nodeId]) {
-        bySessionId[info.session_id] = byNodeId[nodeId];
-      }
-    }
-    return bySessionId;
-  }, [taskGraph.snapshot, taskInstanceState.nodeSessionMap]);
 
   // v0.9.3 需求3（P1-3）：会话内核数据枢纽——ctx.subscribe 各数据面的真订阅
   // 宿主（监听器集合 + 最新快照）。hub 生命周期 = 页面实例（useRef 惰性建），
@@ -2100,7 +1531,6 @@ export function ChatPage({
       confirmDialog: (opts) => confirmDialog(opts),
       // v0.9.4 需求12：插件底座日志能力（dev 日志中心，plugin 类别）。
       devLog: (message, data) => devLog("plugin", message, data),
-      task: taskPanelCtx,
       sessionId: selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? selectedSession : null,
       sessionTitle:
         selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER
@@ -2133,13 +1563,6 @@ export function ChatPage({
         events: (cb) => subscribeSessionSignals(cb),
       },
       resolveSessionInfo: (sessionId: string) => {
-        const taskSession = taskLaunchSessions.find(
-          (item) => item.task_session_id === sessionId,
-        );
-        if (taskSession) return { title: taskSession.title, kind: "task" };
-        if (nodeSessionIds.includes(sessionId)) {
-          return { title: nodeTitleBySessionId[sessionId] ?? sessionId.slice(0, 12), kind: "node" };
-        }
         const session = sessions?.find((item) => item.id === sessionId);
         if (session) {
           return {
@@ -2151,7 +1574,7 @@ export function ChatPage({
       },
       };
     },
-    [turnSummaries, activeTurnIndex, handleJumpToTurn, taskPanelCtx, selectedSession, sessions, ctxMessages, ctxStreamState, ctxSessionMeta, searchMessages, scrollToMessage, insertToComposer, taskLaunchSessions, nodeSessionIds, nodeTitleBySessionId, sessionNames, confirmDialog, openViewer, dataHub],
+    [turnSummaries, activeTurnIndex, handleJumpToTurn, selectedSession, sessions, ctxMessages, ctxStreamState, ctxSessionMeta, searchMessages, scrollToMessage, insertToComposer, sessionNames, confirmDialog, openViewer, dataHub],
   );
 
   // v0.9.3 需求3：数据面变更 → 枢纽 publish（订阅者逐个回调）。
@@ -2168,152 +1591,10 @@ export function ChatPage({
     dataHub.publishTurns(turnSummaries);
   }, [dataHub, turnSummaries]);
 
-  // v0.9.2 需求1 M4：信号桥（内核事件 → 已启用插件 event-hook）。
-  // 任务失败信号：run 状态转 failed 时发射。
-  const prevRunStatusRef = useRef<string | null>(null);
-  useEffect(() => {
-    const status = taskPanelCtx?.runStatus ?? null;
-    const prev = prevRunStatusRef.current;
-    prevRunStatusRef.current = status;
-    if (status === "failed" && prev !== "failed" && taskPanelCtx) {
-      emitSessionSignal({ type: "task-run-failed", taskId: taskPanelCtx.taskId, title: taskPanelCtx.title });
-    }
-  }, [taskPanelCtx]);
-
-  // 退出任务模式时清理图数据，避免残留 run 状态。
-  // 注意：不依赖 taskGraph（每次渲染是新对象，会导致死循环），通过 ref 调用。
-  useEffect(() => {
-    if (!taskModeActive) {
-      taskGraphRef.current.clearGraph();
-      setTaskBoardOpen(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskModeActive]);
-
-  // 任务模式 + 执行阶段 + 未选节点 = 三段合流视图：
-  // conductor 会话（需求 + 规划）→「流程执行」分隔线 →（未启动：确认卡 / 已启动：run 事件流）。
-  // T8-P1：这里**不再**替换主区，只是在会话流末尾追加执行段，输入框保持可用。
-  // v0.9.7 需求2：执行段呈现条件放宽——有图任务走 run 卡；无图单对话流任务
-  // 走 runner 步骤卡（stages_json 数据源）。
-  const taskRunnerCard = useMemo(
-    () => parseRunnerCard(activeTaskLaunchInstance?.stages_json),
-    [activeTaskLaunchInstance?.stages_json],
-  );
-  // 需求9 #1：无图 runner 任务全步骤终态且无待答问题 = 任务收尾——
-  // 「流程执行」分隔线与空态方案卡不再渲染（去阶段化遗留的有图渲染链，
-  // 任务完成后切回会话时空态文案+分隔线残留即此）。
-  const taskRunnerFinished =
-    !activeTaskLaunchInstance?.graph_id &&
-    taskRunnerCard.steps.length > 0 &&
-    taskRunnerCard.steps.every((s) => s.status === "done" || s.status === "failed") &&
-    !taskRunnerCard.pendingQuestion;
-  const taskExecutionMode =
-    taskModeActive &&
-    !taskSelectedNodeId &&
-    !taskRunnerFinished &&
-    (Boolean(activeTaskLaunchInstance?.graph_id) ||
-      taskRunnerCard.steps.length > 0 ||
-      Boolean(taskRunnerCard.pendingQuestion));
-  // 已完成 / 已存在但终态的 run 重进时，restoreLatestRun 把 activeRunId 置 null、只保留
-  // displayedRunId（= activeRunId ?? lastRunId）。必须用 displayedRunId 兜底，否则：
-  // - 重进已完成任务 → 回退成「是否开始执行」卡，且分隔线下的执行内容被挡住不显示；
-  // - live 跑完那一刻 pollRunProjection 清 activeRunId，也会闪回开始卡。
-  const taskRunStarted = Boolean(taskGraph.displayedRunId ?? activeTaskLaunchInstance?.active_run_id);
-
-  // ── 簇C 任务执行段（v0.9.7 需求2 补充：迁自本文件 use-task-execution-stage）──
-  const {
-    execStarting,
-    execStartError,
-    taskPlanNodes,
-    taskFlowNodes,
-    nodeActionBusy,
-    showExecutionStartPrompt,
-    handleConfirmPlan,
-    handleStartExecutionFromChat,
-    handlePlanAssignAgent,
-    handleRetryNode,
-    handleSkipNode,
-    setExecPromptDismissedTaskId,
-  } = useTaskExecutionStage({
-    taskExecutionMode,
-    taskRunStarted,
-    activeTaskLaunchInstance,
-    taskGraph,
-    taskGraphRef,
-    boardRunId,
-    projectPath: currentProject?.path ?? null,
-    agents,
-    confirmDialog,
-    isAwayFromBottomRef,
-    messageAreaRef,
-    sessionMessagesLength: sessionMessages.length,
-  });
-
-
-  // 选中一个还没跑过的步骤时，主区给出明确占位——否则会继续显示上一个会话，
-  // 用户以为点击没生效（需求：「点击右侧每一行都能看到每一条的执行情况」）。
-  // v0.7.0 需求二-问题3：改按 node run 状态判定。只有完全不存在或状态为
-  // blocked/ready 才算"未开始"；一旦状态进入 leased/running（即使 session_id 暂为 null），
-  // 让出主区给节点会话渲染（显示流式占位而非"未开始"），避免节点内容延迟到完成才显示。
-  const selectedNodeRun = taskSelectedNodeId ? taskGraph.nodeRuns[taskSelectedNodeId] : undefined;
-  const taskSelectedNodeNotStarted =
-    taskModeActive &&
-    !!taskSelectedNodeId &&
-    (!selectedNodeRun ||
-     selectedNodeRun.attempt_count <= 0 ||
-     selectedNodeRun.status === "blocked" ||
-     selectedNodeRun.status === "ready");
-  // v0.7.0 需求二-问题3：节点已进入 leased/running 但 session_id 尚未由 Pi RPC
-  // SessionResolved 回填（selectedSession 为节点待定占位）。此时主区显示
-  // "正在建立会话"占位，而非主流程会话内容，避免节点会话和主流程混在一起。
-  const taskSelectedNodeStarting = selectedSession === PENDING_NODE_PLACEHOLDER;
-
-  // T8-P10：节点会话的流式输出与常规会话**同一套机制**——
-  // `agent-event` → `streamStore` → `useSessionStream` → `StreamingMessage`。
-  // 先前 orchestrator 的节点子代理只把事件推进 runtime_bridge 的 channel emitter
-  // （供执行引擎消费），从不到达 webview，所以前端无从流式；P9 曾用轮询重读 JSONL 兜底，
-  // 那是「另一套机制」，已废弃。现在由 Tauri 层向 orchestrator 注入 NodeEventSink
-  // （见 lib.rs setup / runtime_bridge），节点事件与聊天事件走同一条 `agent-event` 通道，
-  // 前端无需任何节点专用刷新逻辑。
-
-  // ── 簇C 任务执行段逻辑：已迁 use-task-execution-stage ──
-
-
-
-  // taskLaunch 切标签时的阶段锚点定位：discuss/plan 同一 conductor 会话，切标签需滚到
-  // 对应 PhaseDivider（data-phase），而非总会话顶部。仅在 taskLaunchPhase 变化时定位，
-  // 不打扰用户在当前标签内的浏览。TaskPhaseContainer 路径由 PhaseConversationShell 自身处理。
-  // ⚠️ prevLaunchPhaseRef 只在定位成功后更新——流式期间或消息未加载时不标记完成，
-  // 等 isStreaming 变 false 或 sessionMessages.length 变化后自动重试。
-  const prevLaunchPhaseRef = useRef<TaskLaunchPhase | null>(null);
-  useEffect(() => {
-    if (!taskLaunchOpen || taskModeActive) return;
-    if (!selectedSession || selectedSession === "new") return;
-    if (prevLaunchPhaseRef.current === taskLaunchPhase) return;
-    if (currentStream?.isStreaming) return; // 流式中不抢滚动，等结束后重试
-    const anchor = taskLaunchPhase === "requirements" ? "discuss" : "plan";
-    const container = messageAreaRef.current;
-    if (!container) return;
-    const el = container.querySelector(`[data-phase="${anchor}"]`);
-    if (el) {
-      el.scrollIntoView({ block: "start" });
-      prevLaunchPhaseRef.current = taskLaunchPhase;
-    } else if (anchor === "discuss") {
-      // discuss 锚点对应会话顶部；divider 尚未产生则滚顶（总是成功）。
-      container.scrollTop = 0;
-      prevLaunchPhaseRef.current = taskLaunchPhase;
-    } else if (sessionMessages.length > 0) {
-      // PhaseDivider 是流式瞬态块，不持久化——消息已加载但元素不存在 → 滚到底部（规划内容在末尾）。
-      container.scrollTop = container.scrollHeight;
-      prevLaunchPhaseRef.current = taskLaunchPhase;
-    }
-    // sessionMessages.length === 0 且元素未找到 → 消息尚在加载，等下次 dep 变化重试。
-  }, [taskLaunchOpen, taskModeActive, taskLaunchPhase, selectedSession, currentStream?.isStreaming, sessionMessages.length]);
-
   /** 5f：/plugin <id>——共享实现（plugin-quick-run，命令面板 5e 同源）。 */
-  const handleTaskLaunchBeforeSend = useCallback(async (_message: string) => {
+  const handleBeforeSend = useCallback(async (message: string) => {
     // 5f：/plugin <id> 本地命令（面板展开/默认动作）——不发给 agent。
-    const pluginMatch = /^\/plugin\s+(\S+)\s*$/.exec(_message.trim());
+    const pluginMatch = /^\/plugin\s+(\S+)\s*$/.exec(message.trim());
     if (pluginMatch) {
       const fired = await runPluginQuickAction(pluginMatch[1], selectedSession);
       if (!fired) {
@@ -2321,8 +1602,7 @@ export function ChatPage({
       }
       return true;
     }
-    // conductor 驱动的任务模式：首条消息由 prepareTaskLaunchMessage 包装为 /jishu-task 命令激活 conductor，
-    // 无需前端拦截或技能安装检查（conductor 扩展随 Hub 启动自动部署）。消息正常发送。
+    // 其余消息正常发送。
     return false;
   }, []);
 
@@ -2335,9 +1615,7 @@ export function ChatPage({
     () =>
       startAgentEventPipeline({
         activeIdRef,
-        activeTaskInstanceIdRef,
         chatInputRef,
-        injectedLaunchSessionsRef,
         isAwayFromBottomRef,
         lastRealSessionIdRef,
         messageAreaRef,
@@ -2348,16 +1626,12 @@ export function ChatPage({
         projectPathRef,
         refetchSessionsRef,
         selectedSessionRef,
-        selectedTaskSkillIdRef,
         sessionsRef,
         stagedApiRef,
         supportsSteerRef,
         syncSessionListMessagesRef,
         runStagedCompactionRef,
         takeCompactionRequest: compaction.takeCompactionRequest,
-        taskLaunchOpenRef,
-        taskLaunchPhaseRef,
-        taskLaunchGoalRef,
         visitedSessions,
         setLiveThinkingLevel,
         setOptimisticSessions,
@@ -2365,9 +1639,7 @@ export function ChatPage({
         setPendingInteractions,
         setSelectedSession,
         setSessionMessages,
-        applyTaskLaunchInstanceSnapshot,
         refreshSessionUsage,
-        discoverConductorTask,
         t,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2378,11 +1650,6 @@ export function ChatPage({
   const displayName = selectedSession
     ? (sessionNames?.[selectedSession] || sessions?.find(s => s.id === selectedSession)?.display_name || optimisticSessions.find(s => s.id === selectedSession)?.display_name || selectedSession.slice(0, 8))
     : "";
-  // 选中节点会话时，主区头部显示节点标题（任务名），而非节点会话的裸 display_name（"1"/"2"）。
-  const nodeHeaderTitle =
-    taskModeActive && taskSelectedNodeId
-      ? taskGraph.snapshot?.nodes.find((n) => n.node_id === taskSelectedNodeId)?.title ?? displayName
-      : displayName;
   const projectDisplayName = currentProjectMeta?.custom_name || currentProject?.name || t("sessions.noProject");
   const projectPath = currentProject?.path ?? "";
   const activeModelLabel = activeModelValue
@@ -2393,7 +1660,7 @@ export function ChatPage({
     supportsModelPicker ? (
         // v0.8.0 需求4 补充：min-w-0 + flex-wrap（去 shrink-0）——聊天区被
         // 预览顶窄时模型名/思考档/水位环在右侧组内折行，而不是向左溢出
-        // 盖住会话模式 chip（重叠缺陷修复）。
+        // 盖住同一行左侧的控件（重叠缺陷修复）。
         <span ref={modelMenuRef} className="relative inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           {/* v0.8.0 需求4 补充（用户定序）：水位圆环 | 模型 | 思考强度——
               模型居中，圆环在其左（未对话/无用量数据时不渲染），思考档在其右。
@@ -2493,19 +1760,12 @@ export function ChatPage({
         <SessionComposerTrailing ctx={sessionKernelCtx} />
       )}
       {/* v0.7.0 需求一：原静态智能体展示位改为可切换（AgentSwitcher 受控）。
-          新会话可切换（切换 = 新建会话）；任务态只有 jishu agent 可用，保持静态展示。 */}
-      {taskLaunchOpen ? (
-        <span className="inline-flex min-w-0 items-center gap-1.5" title={active?.display_name ?? ""}>
-          {active ? <AgentLogo agentId={active.id} size={14} /> : null}
-          <span className="truncate">{active?.display_name ?? t("sessions.currentAgent")}</span>
-        </span>
-      ) : (
-        <AgentSwitcher value={activeId} onChange={setChatAgent} dropUp>
-          {active && (
-            <span className="truncate">{active.display_name}</span>
-          )}
-        </AgentSwitcher>
-      )}
+          新会话可切换（切换 = 新建会话）。 */}
+      <AgentSwitcher value={activeId} onChange={setChatAgent} dropUp>
+        {active && (
+          <span className="truncate">{active.display_name}</span>
+        )}
+      </AgentSwitcher>
     </div>
   ) : null;
 
@@ -2517,10 +1777,8 @@ export function ChatPage({
         currentProject={currentProject}
         projectDisplayName={projectDisplayName}
         projectId={projectId}
-        projectPath={projectPathForSettings}
         sidebarCollapsed={sidebarCollapsed}
         setSidebarCollapsed={setSidebarCollapsed}
-        taskLaunchOpen={taskLaunchOpen}
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         showMessageSearchControls={showMessageSearchControls}
@@ -2538,11 +1796,6 @@ export function ChatPage({
         canForkSession={Boolean(capabilities?.has("SESSION_FORK"))}
         canDeleteSession={Boolean(capabilities?.has("SESSION_DELETE"))}
         forking={forking}
-        displayTaskLaunchSessions={displayTaskLaunchSessions}
-        activeTaskInstanceId={activeTaskInstanceId}
-        activeTaskInstanceIdRef={activeTaskInstanceIdRef}
-        findTaskInstance={findTaskInstance}
-        openTaskSession={openTaskSession}
         onLaunchMenuPlugin={(prompt) => {
           void handleNewSession();
           window.setTimeout(() => {
@@ -2550,12 +1803,9 @@ export function ChatPage({
             chatInputRef.current?.focus();
           }, 200);
         }}
-        handleTaskCancelRun={handleTaskCancelRun}
-        setTaskLaunchSessions={setTaskLaunchSessions}
-        confirmDialog={confirmDialog}
         handleNewSession={handleNewSession}
         handleRefresh={handleRefresh}
-        handleOpenTaskConversation={handleOpenTaskConversation}
+        onOpenCommandCenter={onOpenCommandCenter}
         handleSelectSession={handleSelectSession}
         onEnterSession={handleEnterSession}
         handleFloatSession={handleFloatSession}
@@ -2564,7 +1814,6 @@ export function ChatPage({
         handleDeleteSession={handleDeleteSession}
         handleRefreshSession={handleRefreshSession}
         setRenameOpen={setRenameOpen}
-        setRenameTaskTarget={setRenameTaskTarget}
       />
 
       {/* Right: Chat area */}
@@ -2579,41 +1828,6 @@ export function ChatPage({
             （无条件渲染，无选中会话也能开页——修前挂消息区导致空态点击
             无效）；absolute inset-0 覆盖整个会话区（页面自带页头）。 */}
         <MenuPageHost ctx={sessionKernelCtx} />
-        {/* 新建任务对话（TaskInstance 尚未创建）的顶栏：标题 + 关闭。
-            减法重构：TaskHeaderBar 已随 TaskWorkspace 退役，这里用内联顶栏保留关闭能力，
-            不引入独立组件；任务激活后主区沿用 chat-page 常规会话头。 */}
-        {projectId && taskLaunchOpen && !taskModeActive ? (
-          <div
-            className="flex items-center justify-between px-5 h-[44px] border-b border-border/30"
-            style={{ background: "var(--color-layer-1)" }}
-          >
-            <span className="font-medium text-sm truncate">
-              {activeTaskLaunchInstance?.title ?? t("tasks.startTask", "新任务")}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => {
-                logTaskPhaseDebug("launch-nav:close", {
-                  taskId: activeTaskInstanceIdRef.current,
-                  activePhase: taskLaunchPhaseRef.current,
-                  status: activeTaskLaunchInstance?.status ?? null,
-                });
-                setTaskLaunchOpen(false);
-                setTaskLaunchReadOnly(false);
-                taskLaunchOpenRef.current = false;
-                setActiveTaskInstanceId(null);
-                setActiveTaskRequirementFile(null);
-                activeTaskInstanceIdRef.current = null;
-                activeTaskRequirementFileRef.current = null;
-                lastKnownStatusRef.current = null;
-              }}
-              title={t("common.close", "关闭")}
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        ) : null}
         {!projectId ? (
           <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground gap-3">
             <div className="h-14 w-14 rounded-2xl bg-muted flex items-center justify-center">
@@ -2640,13 +1854,11 @@ export function ChatPage({
           <div className="hidden" />
         ) : (
           <>
-            {!taskLaunchOpen ? (
-              <>
             {/* Session header */}
             {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
               <div className="flex items-center justify-between px-5 h-[44px] border-b border-border/30" style={{ background: "var(--color-layer-1)" }}>
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-medium text-sm truncate">{nodeHeaderTitle}</span>
+                  <span className="font-medium text-sm truncate">{displayName}</span>
                   <span className="text-[11px] text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
                 </div>
                 <div className="flex items-center gap-1">
@@ -2679,6 +1891,10 @@ export function ChatPage({
                   <Button variant="ghost" size="icon-xs" onClick={() => setRenameOpen(true)} title={t("sessions.rename")}>
                     <Pencil className="h-3 w-3" />
                   </Button>
+                  {/* v0.10.0 需求1：会话头两个徽标——记忆（当前空间的持久记忆条数，
+                      点开看前几条并可去管理页）与 📌 钉住内容（点开钉住页面）。 */}
+                  <MemoryBadge projectPath={currentProject?.path ?? null} />
+                  <PinBadge sessionId={pinnedEntry.activeSessionId} onOpenPinned={pinnedEntry.openPinnedPage} />
                   {/* v0.9.2 需求1 M4：插件头部动作宿主（会话导出等轻动作）。 */}
                   <SessionPluginActions ctx={sessionKernelCtx} enabled={enabledSessionPlugins} />
                 </div>
@@ -2688,16 +1904,23 @@ export function ChatPage({
                 <span className="font-medium text-sm text-muted-foreground">{t("sessions.newChat")}</span>
               </div>
             )}
-              </>
-            ) : null}
               {/* Messages */}
               <div className="relative flex-1 min-h-0">
                 {/* v0.9.2 需求1：停靠面板宿主（五槽位/浮动/快捷图标）——通用容器，
-                    无已显示面板时零渲染；M3 任务流程全景为首个真实面板。 */}
+                    无已显示面板时零渲染。 */}
                 <SessionPanelLayer ctx={sessionKernelCtx} />
                 {/* v0.9.2 测试期：侧边栏面板宿主（sidebar-panel 挂载形态，挤压式
                     布局；与悬浮宿主平行，由能力中心统一调度）。 */}
                 <SessionSidebarLayer ctx={sessionKernelCtx} />
+                {/* v0.10.0 需求1 §3.5 形态二：钉住页面——会话主区切换为清单 / 就地
+                    编辑的整页视图（盖在消息区之上，页头保留），不是弹窗不是抽屉。 */}
+                {pinnedEntry.pinnedPageOpen && pinnedEntry.activeSessionId !== null ? (
+                  <SessionPinnedPage
+                    sessionId={pinnedEntry.activeSessionId}
+                    projectPath={currentProject?.path ?? null}
+                    onBack={pinnedEntry.closePinnedPage}
+                  />
+                ) : null}
                 {/* v0.9.7 需求6 F2（P2-15）：产物引用上下文——校验基准
                     project_root 来自 currentProject（不依赖进程表），sessionId
                     用 selectedSession；projectPath 判空（null 时仅绝对路径可点）。 */}
@@ -2711,21 +1934,9 @@ export function ChatPage({
                   ref={messageAreaRef}
                   className="h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)] pr-[var(--jishu-panel-dock-right,0px)]"
                 >
-                {taskSelectedNodeNotStarted ? (
-                  // 选中的步骤还没执行过——直接说明，而不是把上一段会话继续摆在这里。
-                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4 py-8 text-center text-[12px] text-muted-foreground">
-                    {t("task.execution.nodeNotStarted")}
-                  </div>
-                ) : taskSelectedNodeStarting ? (
-                  // v0.7.0 需求二-问题3：节点正在执行但会话尚未建立（session_id 待 Pi RPC 回填）。
-                  // 显示占位而非主流程会话，避免节点会话和主流程混在一起。
-                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4 py-8 text-center text-[12px] text-muted-foreground">
-                    {t("task.execution.nodeStarting")}
-                  </div>
-                ) : selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
+                {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
                   // v0.9.1 需求5：data-turn-scope="main" 圈定主会话列表——横杠
-                  // 导航轨的轮次定位/滚动侦测只在此作用域内查询，任务执行投影
-                  // 的第二个 MessageView 不参与计数。无样式普通块级 div，
+                  // 导航轨的轮次定位/滚动侦测只在此作用域内查询。无样式普通块级 div，
                   // 不影响内层 mx-auto 居中布局。
                   <div data-turn-scope="main">
                     <MessageView
@@ -2739,93 +1950,17 @@ export function ChatPage({
                       flat
                       scrollContainerRef={messageAreaRef}
                       expandSignal={messageExpandSignal}
-                      onEditLastUserMessage={
-                        selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER && !taskModeActive
-                          ? handleEditLastUserMessage
-                          : null
-                      }
+                      onEditLastUserMessage={handleEditLastUserMessage}
                       onDismissUnsent={handleDismissUnsent}
                     />
                   </div>
-                ) : null}
-                {/* T8-P1 三段合流（需求六）：执行阶段不是独立页面，而是在上方 conductor 会话
-                    （需求 + 规划）末尾接执行内容——未启动时是「是否开始执行」确认卡，
-                    已启动后是 run 事件流。
-                    v0.9.7 需求2 收版反馈 F：「流程执行」分隔线与 runner 步骤卡移出
-                    会话流——任务看板（session.task-board，已设必装）承载步骤呈现，
-                    会话保持纯对话流。 */}
-                {taskExecutionMode ? (
-                  <>
-                    {taskRunStarted ? (
-                      /* v0.9.2 测试期修复（终态渲染两遍流程）：run 终态时节点卡列表
-                         与汇总卡的节点行重复展示同一套流程（用户实测「显示两遍」）。
-                         终态只渲染汇总卡——其节点行自带状态图标/标题/执行 agent，
-                         且整行可点击进入会话；节点卡列表仅承担执行中的实时呈现。 */
-                      taskGraph.runStatus && ["completed", "failed", "cancelled"].includes(taskGraph.runStatus) ? (
-                        <TaskSummaryCard
-                          runStatus={taskGraph.runStatus}
-                          nodes={taskFlowNodes}
-                          onSelectNode={handleTaskSelectNode}
-                          onRetryNode={(nodeId) => void handleRetryNode(nodeId)}
-                          onSkipNode={(nodeId) => void handleSkipNode(nodeId)}
-                          nodeActionBusy={nodeActionBusy}
-                        />
-                      ) : (
-                        <TaskNodeCards
-                          nodes={taskFlowNodes}
-                          onSelectNode={handleTaskSelectNode}
-                        />
-                      )
-                    ) : activeTaskLaunchInstance?.graph_id ? (
-                      showExecutionStartPrompt ? (
-                      /* v0.9.2 需求2 M3-2：方案卡——勾选执行哪些子任务后确认。
-                         需求9 #1：仅限有图任务——无图 runner 任务的 snapshot 恒空，
-                         空态方案卡（「流程尚未生成步骤…」）与任务形态不符。 */
-                      <TaskPlanCard
-                        nodes={taskPlanNodes}
-                        canStart={Boolean(taskGraph.revision?.revision_id)}
-                        starting={execStarting}
-                        error={execStartError}
-                        onConfirm={(selectedIds) => void handleConfirmPlan(selectedIds)}
-                        onDismiss={() =>
-                          setExecPromptDismissedTaskId(activeTaskLaunchInstance?.task_id ?? null)
-                        }
-                        onOpenCanvas={() => setTaskBoardSignal((n) => n + 1)}
-                        assignableAgents={agents}
-                        agentsLoading={healthLoading}
-                        onAssignAgent={(nodeId, agentId) => void handlePlanAssignAgent(nodeId, agentId)}
-                      />
-                    ) : (
-                      /* v0.9.2 测试期修复：收起方案卡后不再死路——提供恢复入口
-                         （原侧栏「开始执行」替代路径已随 M3-5 退役）。
-                         布局与其他执行段卡片同构（独立块 + 按钮在文字下方）。 */
-                      <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4 py-2">
-                        <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
-                          <div className="text-[12px] text-muted-foreground">
-                            {t(
-                              "task.execution.awaitingStart",
-                              "流程尚未开始。可继续在下方对话中调整流程。",
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setExecPromptDismissedTaskId(null)}
-                            className="mt-2 flex h-7 items-center gap-1.5 rounded-md border border-border/60 bg-background px-2.5 text-[12px] text-foreground/80 transition-fast hover:bg-accent hover:text-foreground"
-                          >
-                            {t("task.execution.showPlanCard", "返回执行流程")}
-                          </button>
-                        </div>
-                      </div>
-                      )
-                    ) : null}
-                  </>
                 ) : null}
                 {/* Only show StreamingMessage while the stream is active.
                     Once isStreaming flips to false the turn is complete and the
                     committed messages are already rendered by MessageView above —
                     keeping the streaming preview would duplicate interaction cards
                     and other content. */}
-                {currentStream?.isStreaming && selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER && !taskSelectedNodeNotStarted && (
+                {currentStream?.isStreaming && selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER && (
                   <StreamingMessage
                     key={selectedSession}
                     sessionId={selectedSession}
@@ -2833,7 +1968,7 @@ export function ChatPage({
                     scrollContainerRef={messageAreaRef}
                     isAwayFromBottomRef={isAwayFromBottomRef}
                     agentDisplayName={active?.display_name}
-                    onEditUserMessage={taskModeActive ? null : handleEditLastUserMessage}
+                    onEditUserMessage={handleEditLastUserMessage}
                   />
                 )}
               {/* Live placeholders for guided (steer) messages that have NOT
@@ -2921,22 +2056,14 @@ export function ChatPage({
             branches unmounted/remounted on switch, losing staged guides.
             Layout adapts via conditional
             sibling elements + className — ChatInput itself never moves. */}
-        {/* T8-P1：执行阶段**不再**隐藏输入——用户需要能在会话区让主进程调整流程（需求六）。
-            仅当任务模式下确实没有可发送目标时才隐藏：没有 conductor 会话，或选中的步骤
-            还没跑过（此时发消息会落到上一段会话，属于误发）。 */}
-        {shouldRenderGlobalChatInput({
-          projectId,
-          taskModeActive: taskModeActive && (!selectedSession || taskSelectedNodeNotStarted),
-        }) && (
+        {projectId && (
           <div className={showStartComposer
             ? "flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
             : "relative shrink-0"
           }>
             {showStartComposer ? (
               <h1 className="mb-14 w-full max-w-[var(--message-content-max-width)] text-center text-[2rem] font-medium leading-tight tracking-normal text-foreground">
-                {taskLaunchOpen
-                  ? t("tasks.createPrompt", { project: projectDisplayName })
-                  : t("sessions.startPrompt", { project: projectDisplayName })}
+                {t("sessions.startPrompt", { project: projectDisplayName })}
               </h1>
             ) : isAwayFromBottom ? (
               <button
@@ -2956,16 +2083,9 @@ export function ChatPage({
               showSceneSuggest={showStartComposer}
               stagedApiRef={stagedApiRef}
               onMessageSent={handleMessageSent}
-              onSessionResolved={handleSessionResolved}
-              onBeforeSend={handleTaskLaunchBeforeSend}
-              prepareMessageForAgent={prepareTaskLaunchMessage}
-              getTaskLaunchIntent={getTaskLaunchIntent}
-              // send_message 带回登记好的任务实例：立即落地为当前任务（旧流程是
-              // session_resolved 时 mark 的返回值做这件事）。
-              onTaskInstanceBound={applyTaskLaunchInstanceSnapshot}
+              onBeforeSend={handleBeforeSend}
               allowFiles={capabilities ? (capabilities.has("FILE_INPUT") || capabilities.has("IMAGE_INPUT")) : true}
               agentDisplayName={active?.display_name}
-              disabled={taskLaunchOpen && (!taskModeCanSend || taskLaunchReadOnly)}
               initialDraft={getSessionDraft(draftSessionKey)}
               historyScope={projectId}
               onDraftChange={(v) => setSessionDraft(draftSessionKey, v)}
@@ -2977,30 +2097,12 @@ export function ChatPage({
               containerClassName={showStartComposer ? "mx-auto w-full max-w-[var(--message-content-max-width)] px-0 pb-0 pt-0" : undefined}
               panelClassName={showStartComposer ? "rounded-[22px] border-border/70 bg-card/98 shadow-[0_18px_48px_rgba(0,0,0,0.10)]" : undefined}
               contextFooter={startComposerFooter}
-              workModeLabel={t("sessions.workMode.label")}
-              workModeOptions={workModeOptions}
-              // 工作模式显示反映「当前会话处于任务上下文」的两种形态：任务
-              // 发起弹窗（taskLaunchOpen）或已打开任务工作台（taskModeActive，
-              // 含重进打开已有任务——修复重进后输入框误显示会话模式）。切换
-              // 到会话模式走 handleWorkModeChange 的全量重置（两者均覆盖）。
-              workModeValue={
-                taskLaunchOpen ||
-                taskModeActive ||
-                // 需求9 #5：「⚡不询问」chip 绑定会话身份而非易失 UI 状态——
-                // 切会话/点桌面通知会重置 taskModeActive，但任务会话本体
-                //（不询问开关记在它所属的任务实例上）应保持不询问入口可切换。
-                taskLaunchSessionIds.has(selectedSession ?? "")
-                  ? "task"
-                  : "chat"
-              }
-              onWorkModeChange={handleWorkModeChange}
-              taskNoAsk={taskNoAsk}
-              onTaskNoAskChange={handleTaskNoAskChange}
               accessModeLabel={accessModeLabel}
               accessModeTitle={supportsAccessModeSwitch ? t("sessions.accessMode") : t("sessions.accessModeReadOnly")}
               accessModeReadOnly={!supportsAccessModeSwitch}
               accessModeOptions={accessModeOptions}
               accessModeValue={accessModeValue ?? undefined}
+              accessModeStatus={accessModeStatus}
               onAccessModeChange={handleAccessModeChange}
               interactionRequest={activeInteraction?.request}
               onInteractionSubmit={handleInteractionSubmit}
@@ -3179,7 +2281,7 @@ export function ChatPage({
                       && !state.hasReceivedEvent && !state.sessionResolved
                       && state.content.length === 0
                       && state.text === "" && state.thinking === ""
-                      && state.tools.length === 0 && state.steps.length === 0
+                      && state.tools.length === 0
                       && state.steerTexts.length === 0
                       && state.interactionSplits.length === 0
                       && state.autoRetry === null && state.retryFailed === null
@@ -3270,71 +2372,12 @@ export function ChatPage({
         )}
       </div>
 
-      {/* 任务模式：右侧任务侧边栏。减法重构——唯一区别于普通会话页的组件；
-          主会话区（上方 MessageView/ChatInput）原样复用 chat-page，不做任何复制。
-          P4a：仅执行阶段显示；P4c：可被「隐藏步骤栏」收起。 */}
-      {/* v0.9.2 需求2 M3-5：TaskSidebar 退役——步骤呈现归全景面板（session.flow
-          插件）与会话内子任务卡，画布 overlay 上移到页面级（全景面板「画布」
-          入口经 taskBoardSignal 唤起）。 */}
-      {taskBoardOpen && taskModeActive && activeTaskLaunchInstance?.graph_id ? (
-        <Suspense fallback={null}>
-          <FlowBoardOverlay
-            taskTitle={activeTaskLaunchInstance.title}
-            graphId={activeTaskLaunchInstance.graph_id}
-            runStarted={Boolean(taskGraph.activeRunId ?? activeTaskLaunchInstance.active_run_id)}
-            runStatus={taskGraph.runStatus}
-            selectedNodeId={taskSelectedNodeId}
-            onSelectNode={handleTaskSelectNode}
-            onNodeDoubleClick={(nodeId) => {
-              setTaskBoardOpen(false);
-              handleTaskSelectNode(nodeId);
-            }}
-            onOpenMainSession={() => {
-              setTaskBoardOpen(false);
-              handleTaskSelectNode(null);
-            }}
-            onClose={() => setTaskBoardOpen(false)}
-            taskGraph={taskGraph}
-            onStartRun={handleStartExecutionFromChat}
-            agents={agents.map((agent) => ({ id: agent.id, display_name: agent.display_name }))}
-            agentsLoading={healthLoading && agents.length === 0}
-            defaultAgentId={normalizeAgentId(activeTaskLaunchInstance.planner_agent_id)}
-            selectedNodeSession={
-              taskSelectedNodeId
-                ? taskInstanceState.nodeSessionMap[taskSelectedNodeId] ?? null
-                : null
-            }
-            onAssignAgent={handleBoardAssignAgent}
-            taskId={activeTaskLaunchInstance.task_id}
-            projectRoot={currentProject?.path ?? ""}
-          />
-        </Suspense>
-      ) : null}
-
       <RenameSessionDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
         sessionId={selectedSession ?? ""}
         currentName={displayName}
         onRenamed={refetchNames}
-      />
-      <RenameTaskSessionDialog
-        open={renameTaskTarget !== null}
-        onOpenChange={(open) => { if (!open) setRenameTaskTarget(null); }}
-        currentName={renameTaskTarget?.title ?? ""}
-        onSubmit={async (name) => {
-          if (!renameTaskTarget || !projectPathForSettings) return;
-          try {
-            const updated = await invokeCommand<TaskLaunchInstanceSummary>("task_launch_rename_task", {
-              projectRoot: projectPathForSettings,
-              taskId: renameTaskTarget.task_id,
-              title: name,
-            });
-            setTaskLaunchSessions((current) => current.map((item) => item.task_id === updated.task_id ? updated : item));
-          } catch (error) {
-            void alertDialog({ title: "重命名失败", description: `重命名失败：${String(error)}` });
-          }
-        }}
       />
       {confirmDialogNode}
       <Dialog

@@ -188,7 +188,7 @@ export function MessageStaging({
                     title={sendLabel ?? t("sessions.interactionSubmit")}
                   >
                     <Send className="size-3" />
-                    {sendLabel ?? t("tasks.workbench.planningProgress.steer")}
+                    {sendLabel ?? t("sessions.steerSend")}
                   </button>
                 )}
               </div>

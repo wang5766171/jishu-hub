@@ -1156,10 +1156,23 @@ pub(crate) async fn install_transport_bridge(
 
 // ── 权限模式（v0.7.3 需求2 P-1/P-3/P-4）─────────────────────────────────────
 
-/// 读取 agent 工具模式（Hub 全局；jishu-self 的 full/readonly）。
+/// 给界面的错误：说清楚是哪一步没成功、为什么。底层错误的文字是空的时候换成一句
+/// 说明——空字符串的拒绝在界面上什么也看不到（D2）。
+fn plain_error(step: &str, error: impl std::fmt::Display) -> String {
+    let reason = error.to_string();
+    let reason = reason.trim();
+    if reason.is_empty() {
+        format!("{step}没有成功（底层没有给出原因）")
+    } else {
+        format!("{step}没有成功：{reason}")
+    }
+}
+
+/// 读取 agent 工具模式（Hub 全局；jishu-self 的 full/readonly）。`None` = 从未设置过
+/// （界面按「完全访问」显示）。读不出来时报错，不再悄悄当成「没设置过」（D2）。
 #[tauri::command]
-pub(crate) fn get_agent_tool_mode(agent_id: String) -> Option<String> {
-    crate::hub::load_agent_tool_mode(&agent_id)
+pub(crate) fn get_agent_tool_mode(agent_id: String) -> Result<Option<String>, String> {
+    crate::hub::load_agent_tool_mode(&agent_id).map_err(|e| plain_error("读取工具模式", e))
 }
 
 /// 设置 agent 工具模式并持久化（合法值以 adapter 声明的 permission_modes 为准）。
@@ -1211,16 +1224,33 @@ pub(crate) async fn set_agent_tool_mode(
                 .map(str::to_string)
         });
     let approval_changed = old_approval.as_deref() != Some(tool_approval);
-    let _ = crate::agent::jishu_self::config::save_jishu_config(&serde_json::json!({
-        "toolApproval": tool_approval
-    }));
 
     // hub 档位变化（驱动 GUI 选择态与策略链）同样触发重启；两判据取或，
     // hub 档位未变但 Pi 侧值变化时也要刷新（上面 approval_changed）。
     let previous =
-        crate::hub::load_agent_tool_mode(&agent_id).unwrap_or_else(|| "full".to_string());
-    let changed = previous != mode || approval_changed;
-    crate::hub::save_agent_tool_mode(&agent_id, &mode)?;
+        crate::hub::load_agent_tool_mode(&agent_id).map_err(|e| plain_error("读取工具模式", e))?;
+    let changed = previous.as_deref().unwrap_or("full") != mode || approval_changed;
+
+    // 两半都要落盘（D2）。先落 Hub 这一半：写不进去就到此为止，另一半不动。
+    crate::hub::save_agent_tool_mode(&agent_id, &mode)
+        .map_err(|e| plain_error("保存工具模式", e))?;
+    // Pi 设置是另一半（审批开关）。写不进去就把 Hub 的改回去——不留「界面说变更前
+    // 审批、引擎照旧不弹」的半截状态，也不再把失败吞掉。
+    // 错误立刻换成文字：底层错误的盒子不是 `Send`，不能带着它跨过后面的 `.await`。
+    let saved = crate::agent::jishu_self::config::save_jishu_config(&serde_json::json!({
+        "toolApproval": tool_approval
+    }))
+    .map_err(|e| e.to_string());
+    if let Err(e) = saved {
+        let rolled_back = match &previous {
+            Some(before) => crate::hub::save_agent_tool_mode(&agent_id, before),
+            None => crate::hub::remove_agent_tool_mode(&agent_id),
+        };
+        if let Err(rollback) = rolled_back {
+            log::warn!("[tool-mode] 工具模式回滚没有写回去：{rollback}");
+        }
+        return Err(plain_error("保存审批开关（Pi 设置）", e));
+    }
 
     if changed {
         // 收集并清空该 agent 全部会话条目的 AcpControl（gui id 与 resolved id
@@ -2467,5 +2497,30 @@ mod tests {
         assert!(guard_uninstall_target(Some("pi-fireworks")).is_ok());
         assert!(guard_uninstall_target(Some("npm:any-pkg@2.0")).is_ok());
         assert!(guard_uninstall_target(None).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tool_mode_error_tests {
+    use super::plain_error;
+
+    /// 给界面的错误永远非空：底层给不出原因时也要说清楚是哪一步（D2）。
+    #[test]
+    fn errors_sent_to_the_ui_are_never_empty() {
+        let blank = plain_error("保存工具模式", "");
+        assert!(
+            blank.contains("保存工具模式") && !blank.trim().is_empty(),
+            "{blank}"
+        );
+        let spaces = plain_error("读取工具模式", "   ");
+        assert!(
+            spaces.contains("读取工具模式") && !spaces.trim().is_empty(),
+            "{spaces}"
+        );
+        let real = plain_error("保存工具模式", "系统找不到指定的文件。 (os error 2)");
+        assert_eq!(
+            real,
+            "保存工具模式没有成功：系统找不到指定的文件。 (os error 2)"
+        );
     }
 }

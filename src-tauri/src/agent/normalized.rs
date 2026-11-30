@@ -1,16 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskStepKind {
-    Plan,
-    Dispatch,
-    Reflect,
-    Verify,
-    Done,
-    Failed,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InteractionOption {
     pub option_id: String,
@@ -132,8 +121,7 @@ pub enum NormalizedEvent {
     },
     /// v0.9.4 需求8：工具执行中间进度（pi `tool_execution_update`，bash 类
     /// 长时工具的流式输出快照）。partial_output 为归一化层提取后的纯文本
-    ///（pi 形状 content[].text，兑底 output 字段）；仅流式渲染面消费，
-    /// 不参与任务编排语义。
+    ///（pi 形状 content[].text，兑底 output 字段）；仅供流式渲染面消费。
     ToolUseProgress {
         call_id: String,
         partial_output: String,
@@ -199,14 +187,6 @@ pub enum NormalizedEvent {
         message: String,
         recoverable: bool,
     },
-    TaskStep {
-        run_id: String,
-        step_id: String,
-        #[serde(rename = "step_kind")]
-        kind: TaskStepKind,
-        title: String,
-        detail: Option<serde_json::Value>,
-    },
     SubAgentDispatch {
         run_id: String,
         step_id: String,
@@ -218,9 +198,8 @@ pub enum NormalizedEvent {
         agent: String,
         raw: serde_json::Value,
     },
-    /// Phase divider — emitted when a Pi extension signals a phase transition
-    /// (via ctx.ui.setStatus with key "jishu-conductor-phase"). Rendered as a
-    /// centered divider line in the chat content area.
+    /// Phase divider — a divider line in the content stream (context compaction).
+    /// Rendered as a centered divider line in the chat content area.
     PhaseDivider {
         phase: String,
         title: String,
@@ -279,7 +258,6 @@ impl NormalizedEvent {
             NormalizedEvent::SteerInjected { .. } => "steer_injected",
             NormalizedEvent::TurnComplete { .. } => "turn_complete",
             NormalizedEvent::Error { .. } => "error",
-            NormalizedEvent::TaskStep { .. } => "task_step",
             NormalizedEvent::SubAgentDispatch { .. } => "sub_agent_dispatch",
             NormalizedEvent::Raw { .. } => "raw",
             NormalizedEvent::PhaseDivider { .. } => "phase_divider",
@@ -569,20 +547,6 @@ mod tests_v6 {
         assert_eq!(ApprovalKind::for_tool("read"), ApprovalKind::Other);
         assert_eq!(ApprovalKind::for_tool("grep"), ApprovalKind::Other);
         assert_eq!(ApprovalKind::for_tool("mcp__x__y"), ApprovalKind::Other);
-    }
-
-    #[test]
-    fn task_step_roundtrip() {
-        let event = NormalizedEvent::TaskStep {
-            run_id: "r1".into(),
-            step_id: "s1".into(),
-            kind: TaskStepKind::Dispatch,
-            title: "Dispatch to codex".into(),
-            detail: Some(serde_json::json!({ "agent": "codex" })),
-        };
-        let json = serde_json::to_string(&event).unwrap();
-        let de: NormalizedEvent = serde_json::from_str(&json).unwrap();
-        assert_eq!(event, de);
     }
 
     #[test]

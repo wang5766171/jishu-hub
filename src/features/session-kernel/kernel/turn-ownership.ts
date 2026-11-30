@@ -20,11 +20,10 @@ export interface TurnContentSnapshot {
   text: string;
   thinking: string;
   tools: unknown[];
-  steps: unknown[];
   steerTexts: string[];
 }
 
-/** 当前流是否已有任何回合内容（回复/思考/工具/步骤/注入的引导）。 */
+/** 当前流是否已有任何回合内容（回复/思考/工具/注入的引导）。 */
 export function streamHasTurnContent(state: TurnContentSnapshot | null | undefined): boolean {
   if (!state) return false;
   return (
@@ -32,7 +31,6 @@ export function streamHasTurnContent(state: TurnContentSnapshot | null | undefin
     || state.text !== ""
     || state.thinking !== ""
     || state.tools.length > 0
-    || state.steps.length > 0
     || state.steerTexts.length > 0
   );
 }

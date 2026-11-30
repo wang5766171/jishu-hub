@@ -10,7 +10,7 @@
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tauri::Emitter;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -298,18 +298,64 @@ impl AcpControl {
 
 /// Where the ACP connection loop sends its normalized events. A callback (not an
 /// enum) decouples the loop from `tauri::AppHandle`: the GUI/chat path supplies a
-/// closure that emits Tauri `agent-event` chunks; the orchestrator (no
-/// `AppHandle`, design §3.1/D4) supplies a closure that pushes into a channel.
+/// closure that emits Tauri `agent-event` chunks; tests supply a closure that
+/// pushes into a channel.
 /// A callback is used instead of an enum-with-a-channel-variant because
 /// constructing that enum variant in the test binary triggered a Windows
 /// toolchain load-time entry-point failure (STATUS_ENTRYPOINT_NOT_FOUND); a
 /// plain closure capturing a channel does not.
 pub type AcpEventEmit = Arc<dyn Fn(&[NormalizedEvent], &str) + Send + Sync>;
 
+/// 事件门（v0.10.0 需求2）：会话事件发往界面**之前**经过的可选过滤钩子。
+///
+/// 输入是一批归一化事件和它们所属的会话键；返回值是继续发往界面的那批事件
+/// （原样返回 = 全部放行；返回空 = 全部摘下）。运行时层只知道「可能有门」，
+/// 不知道装门的是谁、为什么摘——装门的模块自己观察事件、决定哪些不该进界面
+/// （例：某些会话的某类请求改走别的处理路径，不进界面的审批卡）。
+///
+/// 对装门方的约束：门在连接循环的事件通路上被**同步**调用，必须立刻返回、
+/// 不做 IO、不阻塞、不 panic。放行的事件请返回原对象（不要经 JSON 往返），
+/// 界面拿到的必须是运行时产出的那一份。
+///
+/// 对运行时的保证（[`pass_event_gate`]）：没有门时零开销；门 panic 时这一批
+/// 按「没有门」放行——界面不能因为门出错而收不到事件。
+pub type EventGate = Arc<dyn Fn(&[NormalizedEvent], &str) -> Vec<NormalizedEvent> + Send + Sync>;
+
+static EVENT_GATE: RwLock<Option<EventGate>> = RwLock::new(None);
+
+/// 安装 / 替换事件门；`None` = 卸下。进程级只有一道门，后装的为准。
+pub fn set_event_gate(gate: Option<EventGate>) {
+    *EVENT_GATE.write().unwrap_or_else(|e| e.into_inner()) = gate;
+}
+
+/// 让一批事件过门，返回继续发往界面的那部分。没有门时借用原切片（不拷贝）；
+/// 门出错时原样放行并记一条日志（只丢这一次过滤，不丢事件）。
+fn pass_event_gate<'a>(
+    events: &'a [NormalizedEvent],
+    session_id: &str,
+) -> std::borrow::Cow<'a, [NormalizedEvent]> {
+    // 先把门取出来再调用：不持锁调外部代码。
+    let gate = EVENT_GATE.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some(gate) = gate else {
+        return std::borrow::Cow::Borrowed(events);
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gate(events, session_id)))
+        .map(std::borrow::Cow::Owned)
+        .unwrap_or_else(|_| {
+            log::error!(
+                "event gate panicked for session {session_id}; passing the batch through unfiltered"
+            );
+            std::borrow::Cow::Borrowed(events)
+        })
+}
+
 /// Build the GUI/chat event emitter: emits `agent-event` chunks to the webview.
+/// 事件先过事件门（[`set_event_gate`]），只有门放行的那部分进界面；事件名与
+/// 数据包形状不因门而变。
 pub fn tauri_event_emitter(app: tauri::AppHandle, agent_id: String) -> AcpEventEmit {
     Arc::new(move |events: &[NormalizedEvent], session_id: &str| {
-        let chunks: Vec<AgentStreamChunk> = events
+        let kept = pass_event_gate(events, session_id);
+        let chunks: Vec<AgentStreamChunk> = kept
             .iter()
             .filter_map(|event| {
                 let data = serde_json::to_value(event).ok()?;
@@ -425,8 +471,8 @@ pub fn spawn_acp_session(
     )
 }
 
-/// v0.8.0 需求2 Phase 2 挂载点 1：调用方按通道装配策略链——chat 用
-/// for_interactive_session / 无头用 for_headless_session。
+/// v0.8.0 需求2 Phase 2 挂载点 1：调用方装配策略链——chat 用
+/// for_interactive_session。
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_acp_session_with_policy(
     app: tauri::AppHandle,
@@ -467,7 +513,7 @@ pub fn spawn_acp_session_with_policy(
     let (finished_tx, _) = tokio::sync::watch::channel(false);
 
     // stdout reader + event sink are constructed here so the connection loop can
-    // run against a synthetic line stream / channel sink (tests, orchestrator).
+    // run against a synthetic line stream / channel sink (tests).
     let (stdout_tx, stdout_rx) = tokio::sync::mpsc::channel(64);
     tokio::spawn(stdout_reader(stdout, stdout_tx));
     let emit = tauri_event_emitter(app.clone(), agent_id.clone());
@@ -517,7 +563,10 @@ pub fn spawn_acp_session_with_policy(
                     usage: None,
                 },
             ];
-            emit_events(&app, &agent_id, &pending_session_id, &events);
+            // 退出路径的事件直接发界面（不经 `emit` 闭包），所以在这里单独过一次
+            // 事件门——与循环内的事件同一道门、同一会话键。
+            let kept = pass_event_gate(&events, &pending_session_id);
+            emit_events(&app, &agent_id, &pending_session_id, &kept);
         } else {
             log::info!(
                 "ACP connection loop exited normally for session {}",
@@ -573,7 +622,7 @@ async fn acp_connection_loop(
     let mut writer = AcpWriter::new(stdin_arc);
 
     // stdout reader is spawned by the caller (spawn_acp_session) so the loop can
-    // be driven with a synthetic line stream in tests / by the orchestrator.
+    // be driven with a synthetic line stream in tests.
 
     // 2. Handshake: initialize → session/new
     let init_id = writer
@@ -1156,13 +1205,10 @@ async fn acp_connection_loop(
                                         .to_string()
                                 });
                             let approval_ctx = crate::agent::policy::ApprovalContext {
-                                channel: crate::agent::policy::DecisionChannel::Interactive,
                                 kind: crate::agent::policy::ApprovalKindWire::Other,
                                 session_id: session_id.clone(),
                                 tool: Some(tool_hint),
                                 payload: params.clone(),
-                                payload_declares: false,
-                                high_risk: false,
                             };
                             match policy.evaluate(&approval_ctx) {
                                 crate::agent::policy::ChainOutcome::Allow(policy_id) => {
@@ -1375,3 +1421,98 @@ async fn acp_connection_loop(
 
 #[cfg(test)]
 mod tests;
+
+/// 事件门的纯函数面。`tauri_event_emitter` 需要 `AppHandle`，这里只测过门逻辑
+/// （发射器本身只是「过门 → 组块 → emit」的直通）。
+#[cfg(test)]
+mod event_gate_tests {
+    use super::*;
+
+    /// 进程级只有一道门：用例之间串行。
+    static GATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// 用例结束（无论成败）都把门卸下，不漏给别的用例。
+    struct UninstallOnDrop;
+
+    impl Drop for UninstallOnDrop {
+        fn drop(&mut self) {
+            set_event_gate(None);
+        }
+    }
+
+    fn text(delta: &str) -> NormalizedEvent {
+        NormalizedEvent::TextDelta {
+            delta: delta.to_string(),
+        }
+    }
+
+    #[test]
+    fn without_a_gate_the_original_slice_is_borrowed() {
+        let _serial = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _uninstall = UninstallOnDrop;
+        set_event_gate(None);
+        let events = vec![text("a"), text("b")];
+        let kept = pass_event_gate(&events, "s1");
+        assert!(matches!(kept, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn the_gate_decides_what_reaches_the_gui() {
+        let _serial = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _uninstall = UninstallOnDrop;
+        let seen_session = Arc::new(std::sync::Mutex::new(String::new()));
+        set_event_gate({
+            let seen_session = Arc::clone(&seen_session);
+            Some(Arc::new(move |events, session_id| {
+                *seen_session.lock().unwrap_or_else(|e| e.into_inner()) = session_id.to_string();
+                // 只放行文本事件。
+                events
+                    .iter()
+                    .filter(|event| matches!(event, NormalizedEvent::TextDelta { .. }))
+                    .cloned()
+                    .collect()
+            }))
+        });
+        let events = vec![
+            text("a"),
+            NormalizedEvent::TurnComplete {
+                reason: TurnEndReason::Complete,
+                usage: None,
+            },
+            text("b"),
+        ];
+        let kept = pass_event_gate(&events, "pending-1");
+        assert_eq!(
+            *seen_session.lock().unwrap_or_else(|e| e.into_inner()),
+            "pending-1",
+            "门拿到的会话键就是事件所属的键"
+        );
+        assert_eq!(kept.len(), 2, "回合结束被门摘下，文本放行");
+        assert_eq!(kept[0], events[0]);
+        assert_eq!(kept[1], events[2]);
+    }
+
+    #[test]
+    fn a_gate_may_take_everything() {
+        let _serial = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _uninstall = UninstallOnDrop;
+        set_event_gate(Some(Arc::new(|_events, _session_id| Vec::new())));
+        let events = vec![text("a"), text("b")];
+        assert!(pass_event_gate(&events, "s1").is_empty());
+    }
+
+    #[test]
+    fn a_panicking_gate_passes_the_batch_through() {
+        let _serial = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _uninstall = UninstallOnDrop;
+        set_event_gate(Some(Arc::new(|_events, _session_id| {
+            panic!("a misbehaving gate")
+        })));
+        let events = vec![text("a")];
+        let kept = pass_event_gate(&events, "s1");
+        // 门出错只丢这一次的过滤，不丢事件。
+        assert!(matches!(kept, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(kept.len(), 1);
+    }
+}

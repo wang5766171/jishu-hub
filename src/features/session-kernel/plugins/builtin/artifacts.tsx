@@ -8,9 +8,8 @@
  * - sidebar-panel：挤压式侧栏 UI——上方产物标签栏（最左「会话产出」hover
  *   竖向列表）+ 类型分流渲染区。
  *
- * 产物识别：主会话 ctx.messages + 子节点会话（ctx.task.nodeSessions 逐会话
- * 拉取）的 tool_use 路径参数（write/edit 类产物工具；read/grep 类浏览工具
- * 按工具名排除），相对路径以项目根解析。
+ * 产物识别：当前会话 ctx.messages 的 tool_use 路径参数（write/edit 类产物工具；
+ * read/grep 类浏览工具按工具名排除），相对路径以项目根解析。
  *
  * 渲染分流：html→iframe 沙箱；图片→read_image_as_data_url；markdown→
  * ReactMarkdown；其余文本→等宽换行视图；读失败（二进制等）→友好占位
@@ -24,7 +23,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { invoke } from "@tauri-apps/api/core";
 import { invokeCommand } from "@/hooks/use-invoke";
-import { buildPathLedger, resolveLedgerPath, type PathLedger } from "./artifacts-ledger";
+import { buildPathLedger, resolveLedgerPath } from "./artifacts-ledger";
 import { cn } from "@/lib/utils";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
@@ -72,12 +71,9 @@ function subscribePreview(cb: () => void): () => void {
 // ── 产物提取（C5-slice1 下沉 capabilities/sources/artifact-index：
 //    纯算子与聚合器 artifact-paths 注册在基座层，本插件按消费方引用）──
 
-import {
-  extractSessionArtifacts,
-  extractArtifactPathsFromRawMessages,
-} from "../../capabilities/sources/artifact-index";
+import { extractSessionArtifacts } from "../../capabilities/sources/artifact-index";
 
-export { extractSessionArtifacts, extractArtifactPathsFromRawMessages };
+export { extractSessionArtifacts, extractArtifactPathsFromRawMessages } from "../../capabilities/sources/artifact-index";
 
 // ── 类型分流 ──
 
@@ -125,106 +121,18 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   // 的预览（切回原会话时其预览自然恢复）。
   const current = previewFileOf(preview, sessionId);
 
-  // 子节点会话产物：经 ctx.task.nodeSessions 索引逐会话拉取；刷新时重扫。
-  const nodeSessions = ctx.task?.nodeSessions ?? [];
-  const nodeSessionsKey = useMemo(
-    () => nodeSessions.map((n) => `${n.nodeId}:${n.sessionId ?? ""}`).join("|"),
-    [nodeSessions],
+  // 修复20：路径台账（agent 操作推导的迁移/落位记录）。
+  const pathLedger = useMemo(
+    () => buildPathLedger(ctx.messages.map((m) => ({ blocks: m.blocks }))),
+    [ctx.messages],
   );
-  const [nodeArtifacts, setNodeArtifacts] = useState<Array<{ file: string; source: string }>>([]);
-  // 修复20：路径台账（agent 操作推导的迁移/落位记录）——主会话 + 子节点双源。
-  const [nodeLedger, setNodeLedger] = useState<PathLedger>({ moves: [], lastWrites: new Map(), writesByFile: new Map() });
-  const [rescanNonce, setRescanNonce] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    const encoded = ctx.sessionMeta?.projectEncodedName;
-    if (!encoded || nodeSessions.length === 0) {
-      setNodeArtifacts([]);
-      return () => {
-        cancelled = true;
-      };
-    }
-    void (async () => {
-      const results = await Promise.all(
-        nodeSessions.map(async (ns): Promise<{
-          artifacts: Array<{ file: string; source: string }>;
-          ledger: PathLedger;
-        }> => {
-          if (!ns.sessionId) return { artifacts: [], ledger: { moves: [], lastWrites: new Map(), writesByFile: new Map() } };
-          try {
-            const msgs = await invoke<
-              Array<{ content?: Array<{ type?: string; name?: string; input?: unknown }> }>
-            >("get_session_messages", {
-              agentId: ns.agentId ?? "",
-              sessionId: ns.sessionId,
-              encodedName: encoded,
-            });
-            const ledger = buildPathLedger(msgs as Array<{ content?: Array<{ type?: string; name?: string; input?: unknown }> }>);
-            return {
-              artifacts: extractArtifactPathsFromRawMessages(msgs, projectPath).map((file) => ({
-                file,
-                source: ns.title,
-              })),
-              ledger,
-            };
-          } catch {
-            return {
-              artifacts: [] as Array<{ file: string; source: string }>,
-              ledger: { moves: [], lastWrites: new Map(), writesByFile: new Map() } as PathLedger,
-            };
-          }
-        }),
-      );
-      if (!cancelled) {
-        setNodeArtifacts(results.flatMap((r) => r.artifacts));
-        const mergedWrites = new Map<string, Set<string>>();
-        for (const r of results) {
-          for (const [k, set] of r.ledger.writesByFile) {
-            const existing = mergedWrites.get(k) ?? new Set<string>();
-            for (const v of set) existing.add(v);
-            mergedWrites.set(k, existing);
-          }
-        }
-        setNodeLedger({
-          moves: results.flatMap((r) => r.ledger.moves),
-          lastWrites: new Map(results.flatMap((r) => [...r.ledger.lastWrites.entries()])),
-          writesByFile: mergedWrites,
-        });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeSessionsKey, rescanNonce, ctx.sessionMeta?.projectEncodedName, projectPath]);
-
-  // 修复20：台账合并（主会话 ctx.messages + 子节点 rescan 结果）。
-  const pathLedger = useMemo(() => {
-    const main = buildPathLedger(ctx.messages.map((m) => ({ blocks: m.blocks })));
-    return {
-      moves: [...main.moves, ...nodeLedger.moves],
-      lastWrites: new Map([...main.lastWrites, ...nodeLedger.lastWrites]),
-      writesByFile: (() => {
-        const merged = new Map<string, Set<string>>();
-        for (const source of [main.writesByFile, nodeLedger.writesByFile]) {
-          for (const [k, set] of source) {
-            const existing = merged.get(k) ?? new Set<string>();
-            for (const v of set) existing.add(v);
-            merged.set(k, existing);
-          }
-        }
-        return merged;
-      })(),
-    };
-  }, [ctx.messages, nodeLedger]);
   /** 旧产物记录 → 最终落位（无换算命中时回原路径，由动作层报错）。 */
   const resolvePath = useCallback(
     (file: string) => resolveLedgerPath(file, pathLedger) ?? file,
     [pathLedger],
   );
 
-  // 合并候选（主会话 + 各节点）：同文件以节点为准（实际写方），保序去重。
-  // 修复20：显示层同样走台账换算——列表/标签/路径栏直接呈现最终落位
+  // 候选：显示层同样走台账换算——列表/标签/路径栏直接呈现最终落位
   //（打开已验证可用后用户要求显示一致）；去重键用换算后的小写路径。
   const candidates = useMemo(() => {
     const byFile = new Map<string, { file: string; source: string | null }>();
@@ -232,12 +140,8 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
       const resolved = resolveLedgerPath(file, pathLedger) ?? file;
       byFile.set(resolved.toLowerCase(), { file: resolved, source: null });
     }
-    for (const item of nodeArtifacts) {
-      const resolved = resolveLedgerPath(item.file, pathLedger) ?? item.file;
-      byFile.set(resolved.toLowerCase(), { file: resolved, source: item.source });
-    }
     return Array.from(byFile.values());
-  }, [mainFiles, nodeArtifacts]);
+  }, [mainFiles, pathLedger]);
 
   // 「会话产出」竖向列表（标签栏最左按钮 hover/点击展开）。
   const [listHovered, setListHovered] = useState(false);
@@ -259,7 +163,7 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
     prevSessionRef.current = sessionId;
     if (!switched) return;
     setOpenTabs(current ? [current] : []);
-    if (!current && mainFiles.length === 0 && nodeArtifacts.length === 0) {
+    if (!current && mainFiles.length === 0) {
       ctx.closePanel();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -304,8 +208,6 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   const refresh = useCallback(() => {
     setSpinning(true);
     setRefreshNonce((n) => n + 1);
-    // 刷新同时重扫子节点会话产物（节点执行中会持续写新文件）。
-    setRescanNonce((n) => n + 1);
     window.setTimeout(() => setSpinning(false), 600);
   }, []);
 
@@ -672,7 +574,7 @@ export const artifactsPlugin: SessionPluginDescriptor = {
   displayNameFallback: "产物中心",
   descriptionKey: "sessionPlugins.artifacts.description",
   descriptionFallback:
-    "侧边栏预览会话产物（HTML/图片/Markdown/文本）：智能体调 preview_html 自动预览，或手动点选主会话与子节点产出",
+    "侧边栏预览会话产物（HTML/图片/Markdown/文本）：智能体调 preview_html 自动预览，或手动点选会话产出",
   contractVersion: SESSION_PLUGIN_CONTRACT_VERSION,
   source: "builtin",
   permissions: ["read:messages", "panel:open"],

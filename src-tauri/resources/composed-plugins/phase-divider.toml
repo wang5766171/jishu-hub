@@ -1,7 +1,7 @@
 [plugin]
 id = "session.phase-divider"
 name = "阶段分隔渲染"
-description = "任务阶段分隔条（规划/执行等阶段的视觉分界）"
+description = "阶段分隔条（上下文压缩等阶段的视觉分界）"
 kind = "session-composed"
 
 [source]

@@ -312,22 +312,6 @@ pub(crate) fn find_pi_session_location_in_agent_dir(
     Err(format!("Pi session not found: {session_id}"))
 }
 
-/// v0.9.8 需求22（评审修复轮 R2）：按会话号定位会话所在的项目（会话头里的
-/// `cwd`），给「只带会话号」的调用方用——任务「不询问」开关的命令按跨端契约
-/// 不带项目根。找不到 → None。
-pub(crate) fn locate_pi_session_project(session_id: &str) -> Option<String> {
-    let agent_dir = super::paths::agent_dir().ok()?;
-    locate_pi_session_project_in_agent_dir(&agent_dir, session_id)
-}
-
-pub(crate) fn locate_pi_session_project_in_agent_dir(
-    agent_dir: &Path,
-    session_id: &str,
-) -> Option<String> {
-    let path = find_pi_session_file_in_agent_dir(agent_dir, session_id)?;
-    read_session_header(&path).map(|(_, cwd)| cwd)
-}
-
 /// 按会话号找会话文件。pi 的会话文件名恒为 `<时间戳>_<会话号>.jsonl`（引擎
 /// 建文件就这么命名，分叉出来的新会话同理）：先按文件名后缀筛，再只读命中
 /// 文件的首行核对会话号——文件名像、会话头不是的不算。找不到 → None。
@@ -748,22 +732,6 @@ fn pi_message_positions(content: &str) -> std::collections::HashMap<String, usiz
                     positions.insert(id.to_string(), message_index);
                 }
                 message_index += 1;
-                // ⚠️ 必须与 parse_pi_session_jsonl 的分隔线插入保持同步：启动消息后会插入
-                // 一条 discuss 分隔线消息，占一个数组位置；不计入会导致后续消息索引整体前移，
-                // 使按 anchor_message_id 定位的交互卡片落到错误的（前一条 user）消息上。
-                if is_task_launch_message(&message) {
-                    message_index += 1;
-                }
-            }
-            // 与 parse_pi_session_jsonl 同步：phase-enter 标记重建为一条分隔线消息，占一个位置。
-            Some("custom_message") => {
-                let custom_type = value
-                    .get("customType")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                if custom_type.starts_with("jishu-conductor:phase-enter:") {
-                    message_index += 1;
-                }
             }
             _ => {}
         }
@@ -867,7 +835,6 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                             .filter(|t| !t.trim().is_empty())
                             .map(smart_summary);
                     }
-                    let is_launch = is_task_launch_message(&message);
                     // v0.9.1 需求14 测试期：连续 error 分隔线折叠（重试每试一条），
                     // 与 pi_message_positions 的计数折叠保持同步。
                     let is_err = is_error_divider_message(&message);
@@ -877,52 +844,6 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                         last_message_was_error = is_err;
                         messages.push(message);
                     }
-                    // 任务启动消息之后插入独立「需求讨论」分隔线——位于用户消息之下，
-                    // 与 plan 分隔线（custom_message 重建）形态一致；不塞进用户消息内部。
-                    if is_launch {
-                        messages.push(crate::session::Message {
-                            role: "assistant".to_string(),
-                            content: vec![crate::session::ContentBlock::PhaseDivider {
-                                phase: "discuss".to_string(),
-                                title: "需求讨论".to_string(),
-                            }],
-                            timestamp: entry_timestamp,
-                            unsent: None,
-                        });
-                    }
-                }
-            }
-            // conductor 阶段转场标记（jishu-conductor:phase-enter:<phase>）→ 重建阶段分隔线。
-            // 该标记 display:true 写入 JSONL，但此前落入下方 `_ => {}` 被丢弃，导致会话重载后
-            // 「流程规划/流程执行」分隔线消失（见 docs/task dev/18-阶段会话体验优化 / 19-实施计划）。
-            Some("custom_message") => {
-                let custom_type = value
-                    .get("customType")
-                    .and_then(|c| c.as_str())
-                    .unwrap_or("");
-                if let Some(phase) = custom_type.strip_prefix("jishu-conductor:phase-enter:") {
-                    let entry_timestamp = value
-                        .get("timestamp")
-                        .and_then(|v| v.as_str())
-                        .and_then(parse_rfc3339_millis);
-                    let mut content = vec![crate::session::ContentBlock::PhaseDivider {
-                        phase: phase.to_string(),
-                        title: phase_divider_title(phase).to_string(),
-                    }];
-                    if let Some(text) = value.get("content").and_then(|c| c.as_str()) {
-                        if !text.trim().is_empty() {
-                            content.push(crate::session::ContentBlock::Text {
-                                text: text.to_string(),
-                                tool_ids: Vec::new(),
-                            });
-                        }
-                    }
-                    messages.push(crate::session::Message {
-                        role: "assistant".to_string(),
-                        content,
-                        timestamp: entry_timestamp,
-                        unsent: None,
-                    });
                 }
             }
             // v0.8.0 需求10：compaction 条目 → 上下文压缩分隔线（实时链由
@@ -971,17 +892,6 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
     })
 }
 
-/// 阶段 id → 分隔线中文标题（与 session.rs::parse_message 及流式期 conductor 保持一致）。
-fn phase_divider_title(phase: &str) -> &'static str {
-    match phase {
-        "discuss" => "需求讨论",
-        "plan" => "流程规划",
-        "execute" => "流程执行",
-        "done" => "已完成",
-        _ => "阶段",
-    }
-}
-
 /// v0.9.1 需求14 测试期：errorMessage-only 助手消息投影出的 error 分隔线。
 /// pi 把每次失败尝试记为一条 errorMessage-only 消息（一次轮多次重试 =
 /// 多条连续记录），收集与索引两处同步折叠为一条（见 parse_pi_session_jsonl
@@ -991,19 +901,6 @@ fn is_error_divider_message(message: &crate::session::Message) -> bool {
         message.content.first(),
         Some(crate::session::ContentBlock::PhaseDivider { phase, .. }) if phase == "error"
     )
-}
-
-/// 判断是否为 `/jishu-task …` 任务启动用户消息。
-/// conductor 没有为 discuss 发 phase-enter 标记（discuss 由启动命令开启），故从启动文本推导，
-/// 在调用处于此消息之后插入独立「需求讨论」分隔线。
-fn is_task_launch_message(message: &crate::session::Message) -> bool {
-    message.role == "user"
-        && message.content.iter().any(|b| match b {
-            crate::session::ContentBlock::Text { text, .. } => {
-                text.trim_start().starts_with("/jishu-task ")
-            }
-            _ => false,
-        })
 }
 
 fn parse_pi_message(
@@ -1275,13 +1172,42 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
 }
 
 /// v0.9.6 需求3：判定一个 cwd 是否「非项目路径」（扫描时过滤）。
-/// 当前确定的非项目来源：系统临时目录——pi-subagents 模型探测 probe 的
-/// 一次性 pi 子进程 cwd=os.tmpdir()，产生 sessions/--…Temp---- 目录。
-/// 保守白名单式：只过滤 temp 前缀，worktree 等真实工作目录不过滤（用户
+/// 当前确定的非项目来源有两处：
+/// - 系统临时目录——pi-subagents 模型探测 probe 的一次性 pi 子进程
+///   cwd=os.tmpdir()，产生 sessions/--…Temp---- 目录；
+/// - `<hub_home>/command-center/`（v0.10.0 需求2）——任务指挥台分派者的隐藏会话
+///   工作目录。它是任务档案的一部分，不是用户项目，不进项目列表与会话列表。
+/// 保守白名单式：只过滤这两处前缀，worktree 等真实工作目录不过滤（用户
 /// 可能在其中主动工作，误伤代价高于收益）。
 fn is_non_project_cwd(cwd: &Path) -> bool {
-    let temp = std::env::temp_dir();
-    cwd.starts_with(&temp)
+    is_non_project_cwd_in(
+        cwd,
+        &std::env::temp_dir(),
+        &crate::agent::manifest::hub_home(),
+    )
+}
+
+/// [`is_non_project_cwd`] 的纯函数核心：两个根目录（临时目录、hub 数据目录）
+/// 注入，单测不必碰环境变量。
+fn is_non_project_cwd_in(cwd: &Path, temp: &Path, hub_home: &Path) -> bool {
+    cwd.starts_with(temp) || is_under_dir(cwd, &hub_home.join("command-center"))
+}
+
+/// `cwd` 是否就是 `dir` 或在它之下。按路径段比（`command-center-other` 这类同
+/// 前缀的兄弟目录不算），斜杠两种写法都认，Windows 下不分大小写。
+fn is_under_dir(cwd: &Path, dir: &Path) -> bool {
+    fn fold(path: &Path) -> String {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let text = text.trim_end_matches('/');
+        if cfg!(windows) {
+            text.to_lowercase()
+        } else {
+            text.to_string()
+        }
+    }
+    let dir = fold(dir);
+    let cwd = fold(cwd);
+    cwd == dir || cwd.starts_with(&format!("{dir}/"))
 }
 
 /// Read the `cwd` field from the first JSONL session header in a directory.
@@ -1468,76 +1394,6 @@ mod tests {
     }
 
     #[test]
-    fn reconstructs_phase_dividers_on_reload() {
-        let root = std::env::temp_dir().join(format!(
-            "jishu-pi-phase-divider-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join("sid-div.jsonl");
-        fs::write(
-            &path,
-            [
-                r#"{"type":"session","version":3,"id":"sid-div","timestamp":"2026-06-01T00:00:00.000Z","cwd":"D:\\Work\\app"}"#,
-                r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-06-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"/jishu-task dev 做个登录页"}],"timestamp":1780272001000}}"#,
-                r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-06-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"需求讨论回复"}],"timestamp":1780272002000}}"#,
-                r#"{"type":"custom_message","customType":"jishu-conductor:phase-enter:plan","content":"进入流程规划阶段。","display":true,"id":"c1","parentId":"a1","timestamp":"2026-06-01T00:00:03.000Z"}"#,
-                r#"{"type":"message","id":"a2","parentId":"c1","timestamp":"2026-06-01T00:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"规划回复"}],"timestamp":1780272004000}}"#,
-            ]
-            .join("\n"),
-        )
-        .unwrap();
-
-        let session = load_pi_session(&path).unwrap();
-
-        // 启动消息（user）保持原样，首块是启动文本，不被塞入分隔线。
-        assert_eq!(session.messages[0].role, "user");
-        assert!(
-            matches!(
-                session.messages[0].content[0],
-                ContentBlock::Text { ref text, .. } if text.contains("/jishu-task ")
-            ),
-            "用户启动消息首块应为启动文本（分隔线在其下方独立渲染），实际：{:?}",
-            session.messages[0].content[0]
-        );
-        assert!(
-            !session.messages[0]
-                .content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::PhaseDivider { .. })),
-            "用户消息内部不应含分隔线"
-        );
-
-        // 「需求讨论」分隔线作为独立块出现在用户消息之后（并入紧随的助手轮）。
-        assert!(
-            session.messages.iter().any(|m| m.content.iter().any(
-                |b| matches!(b, ContentBlock::PhaseDivider { phase, .. } if phase == "discuss")
-            )),
-            "应重建 discuss 分隔线"
-        );
-
-        // phase-enter:plan 标记重建为「流程规划」分隔线，携带展示文本。
-        let plan_divider = session
-            .messages
-            .iter()
-            .find(|m| {
-                m.content.iter().any(
-                    |b| matches!(b, ContentBlock::PhaseDivider { phase, .. } if phase == "plan"),
-                )
-            })
-            .expect("应重建 plan 分隔线消息");
-        assert!(
-            plan_divider.content.iter().any(
-                |b| matches!(b, ContentBlock::Text { text, .. } if text.contains("进入流程规划"))
-            ),
-            "plan 分隔线消息应携带标记的展示文本"
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn persists_pi_interactions_in_sidecar_with_latest_answer() {
         let root = std::env::temp_dir().join(format!(
             "jishu-pi-interaction-sidecar-test-{}",
@@ -1650,23 +1506,24 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// 消息锚点定位：sidecar 条目只带 anchor_message_id（无 tool 锚点）时，
+    /// 交互卡片必须落在该条消息上，不能整体错位到相邻消息（曾因收集与索引
+    /// 两处对「占位的分隔线消息」计数不同步而前移一格——两处现在是同一套
+    /// 计数规则：连续 error 分隔线折叠；本用例锁住不错位）。
     #[test]
-    fn message_anchor_interaction_survives_launch_divider_index_shift() {
-        // 回归：/jishu-task 启动消息会触发 parse_pi_session_jsonl 插入 discuss 分隔线，
-        // 若 pi_message_positions 不同步计入该分隔线，按 anchor_message_id 定位的交互卡片
-        // 会整体前移一格、落到前一条 user 消息上，渲染成多余的用户气泡。
+    fn message_anchor_interaction_lands_on_anchor_message() {
         let root = std::env::temp_dir().join(format!(
-            "jishu-pi-interaction-divider-shift-test-{}",
+            "jishu-pi-interaction-anchor-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let path = root.join("sid-div-anchor.jsonl");
+        let path = root.join("sid-anchor.jsonl");
         fs::write(
             &path,
             [
-                r#"{"type":"session","version":3,"id":"sid-div-anchor","timestamp":"2026-07-16T10:20:32.000Z","cwd":"E:\\test"}"#,
-                r#"{"type":"message","id":"u0","message":{"role":"user","content":[{"type":"text","text":"/jishu-task dev 做个登录页"}]}}"#,
+                r#"{"type":"session","version":3,"id":"sid-anchor","timestamp":"2026-07-16T10:20:32.000Z","cwd":"E:\\test"}"#,
+                r#"{"type":"message","id":"u0","message":{"role":"user","content":[{"type":"text","text":"帮我做个登录页"}]}}"#,
                 r#"{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"用户的回答"}]}}"#,
                 r#"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"候选需求已提交。"}]}}"#,
             ]
@@ -1809,54 +1666,6 @@ mod tests {
         assert_eq!(location.session_dir, session_dir);
         assert_eq!(location.project_path, project_path);
         assert_eq!(location.path, path);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// v0.9.8 需求22（评审修复轮 R2）：按会话号定位会话所在项目——只读会话
-    /// 文件首行；会话头里的会话号对不上的不算。
-    #[test]
-    fn locates_session_project_from_header_only() {
-        let root = std::env::temp_dir().join(format!(
-            "jishu-pi-session-project-test-{}",
-            std::process::id()
-        ));
-        let agent_dir = root.join(".jishu-agent").join("agent");
-        let project_path = r"D:\Work\app";
-        let session_dir = agent_dir
-            .join("sessions")
-            .join(pi_encode_cwd(Path::new(project_path)));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&session_dir).unwrap();
-        fs::write(
-            session_dir.join("20260601_sid-loc.jsonl"),
-            [
-                r#"{"type":"session","version":3,"id":"sid-loc","timestamp":"2026-06-01T00:00:00.000Z","cwd":"D:\\Work\\app"}"#,
-                r#"{"type":"message_start","id":"u1","parentId":null,"timestamp":"2026-06-01T00:00:01.000Z","message":{"role":"user","content":"hello","timestamp":1780272001000}}"#,
-            ]
-            .join("\n"),
-        )
-        .unwrap();
-        // 文件名后缀像，但会话头是另一个会话：不能认。
-        fs::write(
-            session_dir.join("20260602_sid-decoy.jsonl"),
-            r#"{"type":"session","version":3,"id":"sid-decoy-inner","cwd":"D:\\Other"}"#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            locate_pi_session_project_in_agent_dir(&agent_dir, "sid-loc").as_deref(),
-            Some(project_path)
-        );
-        assert_eq!(
-            locate_pi_session_project_in_agent_dir(&agent_dir, "sid-decoy"),
-            None,
-            "会话头里的会话号对不上不算命中"
-        );
-        assert_eq!(
-            locate_pi_session_project_in_agent_dir(&agent_dir, "sid-missing"),
-            None
-        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2120,5 +1929,41 @@ mod non_project_cwd_tests {
         // 真实项目路径不过滤（含恰好含 "Temp" 字样的正常路径）
         assert!(!is_non_project_cwd(&PathBuf::from("D:/MyCodes/jishu-hub")));
         assert!(!is_non_project_cwd(&PathBuf::from("D:/work/Temp-projects")));
+    }
+
+    /// v0.10.0 需求2：任务指挥台分派者的工作目录
+    /// （`<hub_home>/command-center/dispatcher`）不是项目——它的会话目录不该出现在
+    /// 项目列表里。默认工作空间（`<hub_home>/JishuProjects`）与同前缀的兄弟目录
+    /// 不受影响。两个根目录显式注入：测试里 hub 数据目录本身也在临时目录下，
+    /// 走环境变量的话临时目录那条规则会盖住这里要验的规则。
+    #[test]
+    fn command_center_cwd_is_filtered() {
+        use super::is_non_project_cwd_in;
+        use std::path::Path;
+        let temp = Path::new(r"D:\scratch-temp");
+        let hub = Path::new(r"D:\hub-home\.jishu-hub");
+        let command_center = hub.join("command-center");
+        let non_project = |cwd: &Path| is_non_project_cwd_in(cwd, temp, hub);
+        assert!(non_project(&command_center));
+        assert!(non_project(&command_center.join("dispatcher")));
+        assert!(!non_project(&hub));
+        assert!(!non_project(&hub.join("JishuProjects")));
+        assert!(!non_project(&hub.join("command-center-other")));
+        assert!(!non_project(&hub.join("command")));
+        // 正斜杠写法、大小写漂移（Windows）同样认得。
+        let forward = PathBuf::from(
+            command_center
+                .join("dispatcher")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
+        assert!(non_project(&forward));
+        #[cfg(windows)]
+        assert!(non_project(&PathBuf::from(
+            forward.to_string_lossy().to_uppercase()
+        )));
+        // 临时目录那条规则照旧。
+        assert!(non_project(&temp.join("subagent-probe")));
+        assert!(!non_project(&Path::new(r"D:\scratch-temporary")));
     }
 }

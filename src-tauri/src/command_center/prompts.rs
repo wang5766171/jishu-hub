@@ -1,0 +1,908 @@
+//! v0.10.0 需求2：任务指挥台——分派者提示词、JSON 提取、方案校验、执行者
+//! 提示词。
+//!
+//! 分派者（模型）负责语义判断：怎么拆步、一步算不算完成、执行者的请求该
+//! 怎么答。引擎（确定性代码）负责预算与状态。两边的交界就是这里：提示词
+//! 约定「只输出一个 JSON 对象」，解析函数负责把模型可能带上的代码块、前后
+//! 解释文字、多余的逗号容错掉；方案校验（项目是否在清单里、依赖是否存在、
+//! 有没有循环）不信任模型，不合格整份退回。
+//!
+//! 执行者提示词的关键约定：执行者只做**一个步骤**，看不到分派者的对话；
+//! 回复最后一行是 `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`。
+//! 这个标记是分派者复核不可用时的兜底结论（见 `parse_step_marker`）。
+
+use serde::Deserialize;
+
+use super::model::Decision;
+use super::model::*;
+
+/// 给模型的请求内容最多带这么多字符（工具参数可能很大）。
+const PAYLOAD_CHARS: usize = 3000;
+/// 复核时最多带这么多字符的执行者回复。
+const OUTPUT_CHARS: usize = 6000;
+/// 给模型的步骤指令最多带这么多字符。
+const INSTRUCTION_CHARS: usize = 1500;
+
+const JSON_ONLY: &str =
+    "只输出一个 JSON 对象：不要解释、不要使用 Markdown 代码块、不要在 JSON 前后写任何文字。";
+
+// ── 拆步 / 改写方案 ──────────────────────────────────────────────────────
+
+/// 清单里落在用户限定范围内的项目；范围为空 = 全部。
+pub fn projects_in_scope<'a>(
+    projects: &'a [KnownProject],
+    scope: &[String],
+) -> Vec<&'a KnownProject> {
+    if scope.is_empty() {
+        return projects.iter().collect();
+    }
+    let scope: Vec<String> = scope.iter().map(|p| normalize_path(p)).collect();
+    projects
+        .iter()
+        .filter(|p| scope.contains(&normalize_path(&p.path)))
+        .collect()
+}
+
+fn projects_block(projects: &[KnownProject]) -> String {
+    if projects.is_empty() {
+        return "（没有可用的项目）".to_string();
+    }
+    let mut out = String::new();
+    for p in projects {
+        out.push_str(&format!("{} — {}\n", p.name, p.path));
+    }
+    out
+}
+
+fn agents_block(default_executor: &str, known_agents: &[String]) -> String {
+    let others: Vec<&str> = known_agents
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.is_empty() && *a != default_executor)
+        .collect();
+    let mut out = format!("- 默认：{default_executor}\n");
+    if others.is_empty() {
+        out.push_str("- 没有其它可选的执行智能体：agent 一律留空。\n");
+    } else {
+        out.push_str(&format!(
+            "- 可以指定（不确定就留空，表示用默认）：{}\n",
+            others.join("、")
+        ));
+    }
+    out
+}
+
+const PLAN_FORMAT: &str = "【输出格式】\n\
+{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \"title\": \"步骤标题\", \
+\"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \"depends_on\": [], \
+\"agent\": \"\"}]}";
+
+fn goal_block(goal: &str, acceptance: Option<&str>) -> String {
+    let mut out = format!("【任务目标】\n{}\n", goal.trim());
+    let acceptance = acceptance.map(str::trim).unwrap_or_default();
+    out.push_str("【验收标准】\n");
+    out.push_str(if acceptance.is_empty() {
+        "（未填写）\n"
+    } else {
+        acceptance
+    });
+    out.push('\n');
+    out
+}
+
+fn corrective_block(corrective: Option<&str>) -> String {
+    match corrective {
+        Some(reason) => format!(
+            "\n【注意】上一次的输出有问题：{reason}。请重新只输出一个符合上述格式的 JSON 对象。\n"
+        ),
+        None => String::new(),
+    }
+}
+
+/// 拆步（新任务）的提示词。`corrective` 是上一次输出无效时的纠正说明。
+pub fn dispatch_prompt(
+    goal: &str,
+    acceptance: Option<&str>,
+    projects: &[KnownProject],
+    default_executor: &str,
+    known_agents: &[String],
+    corrective: Option<&str>,
+) -> String {
+    let mut out = String::from(
+        "你是任务分派者。请把下面的任务目标拆成几个可以分别执行的步骤。你只负责拆分和安排，不要自己动手执行任何步骤。\n\n",
+    );
+    out.push_str(JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&goal_block(goal, acceptance));
+    out.push_str("【可用项目】（每个步骤只能选其中一个，project 原样填写下面的路径）\n");
+    out.push_str(&projects_block(projects));
+    out.push_str("【执行智能体】\n");
+    out.push_str(&agents_block(default_executor, known_agents));
+    out.push_str(
+        "【拆分要求】\n\
+1. 拆成 2 到 6 个步骤。每个步骤要能由一个执行者在一次对话里独立做完。\n\
+2. 执行者看不到这段对话，也看不到其它步骤。每个步骤的 instruction 必须写全：要做什么、涉及哪些文件或范围、做到什么程度算完成。\n\
+3. 互相之间没有先后关系的步骤，depends_on 写空数组 []，它们会同时执行；有先后关系的步骤，在 depends_on 里写它必须等待的步骤 id。\n\
+4. id 用 s1、s2、s3……不能重复。depends_on 里只能写本方案里存在的 id，不能形成循环依赖。\n\
+5. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。\n\n",
+    );
+    out.push_str(PLAN_FORMAT);
+    out.push('\n');
+    out.push_str(&corrective_block(corrective));
+    out
+}
+
+/// 改写方案（用户要求重新分派）的提示词。
+pub fn replan_prompt(
+    goal: &str,
+    acceptance: Option<&str>,
+    instruction: &str,
+    current: &[Step],
+    known_projects: &[KnownProject],
+    default_executor: &str,
+    known_agents: &[String],
+    corrective: Option<&str>,
+) -> String {
+    let mut out = String::from(
+        "你是任务分派者。任务已经开始执行，用户要求你调整方案。你只负责调整安排，不要自己动手执行任何步骤。\n\n",
+    );
+    out.push_str(JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&goal_block(goal, acceptance));
+    out.push_str("【用户这次的要求】\n");
+    out.push_str(instruction.trim());
+    out.push_str("\n\n【当前方案】\n");
+    if current.is_empty() {
+        out.push_str("（还没有任何步骤）\n");
+    }
+    for step in current {
+        out.push_str(&format!(
+            "{}「{}」 状态：{}；项目：{}{}\n",
+            step.id,
+            step.title,
+            step.status.label(),
+            step.project_path,
+            step.result_summary
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!("；产出：{}", truncate_chars(s, 200)))
+                .unwrap_or_default()
+        ));
+    }
+    out.push_str(
+        "\n【调整规则】\n\
+1. 已完成的步骤保持不变，原样保留在输出里（id 不变），后续步骤可以依赖它们。\n\
+2. 还没开始的步骤（排队中 / 就绪）会被你的新方案整体替换：保留的沿用原 id 和内容，要改写的沿用原 id 改内容，新增的用新的 id。\n\
+3. 正在执行、已打断、失败、受阻的步骤：希望它留下的，原样保留在输出里（id 不变）；不再需要的，不要写进输出——它会被标记为跳过。\n\
+4. 输出的是调整后的完整方案：每一个还应该留在任务里的步骤都要写出来。\n\
+5. id 不能重复；depends_on 只能引用输出里存在的 id，不能形成循环依赖。\n\n",
+    );
+    out.push_str("【可用项目】（每个步骤只能选其中一个，project 原样填写下面的路径）\n");
+    out.push_str(&projects_block(known_projects));
+    out.push_str("【执行智能体】\n");
+    out.push_str(&agents_block(default_executor, known_agents));
+    out.push_str(PLAN_FORMAT);
+    out.push('\n');
+    out.push_str(&corrective_block(corrective));
+    out
+}
+
+// ── 复核 ────────────────────────────────────────────────────────────────
+
+/// 复核一个步骤的执行结果。
+pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String {
+    let mut out =
+        String::from("你是任务分派者。一个步骤执行完了，请你对照目标判断它是否真的完成。\n\n");
+    out.push_str(JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&goal_block(&task.goal, task.acceptance.as_deref()));
+    out.push_str(&format!("【本步骤标题】\n{}\n", step.title));
+    out.push_str(&format!(
+        "【本步骤指令】\n{}\n",
+        truncate_chars(step.instruction.trim(), INSTRUCTION_CHARS)
+    ));
+    out.push_str("【执行者最后的回复】\n");
+    let output = executor_output.trim();
+    let shown = if output.is_empty() {
+        "（执行者这一轮没有任何文字回复）".to_string()
+    } else {
+        truncate_chars(output, OUTPUT_CHARS)
+    };
+    out.push_str(&shown);
+    out.push_str(
+        "\n\n【判定规则】\n\
+- done：步骤指令要求的事情都做了，且没有明显违背验收标准。\n\
+- rework：有明确的遗漏或做错，并且能用一段话告诉执行者怎么改。\n\
+- blocked：执行者遇到了必须由用户决定的问题（例如它以 STEP_RESULT: blocked 结尾，或提出了自己无法解决的疑问）。\n\n\
+【输出格式】（只输出其中一个对象，verdict 只能是 done、rework、blocked 之一）\n\
+{\"verdict\": \"done\", \"note\": \"给用户看的一两句结论\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
+{\"verdict\": \"rework\", \"note\": \"为什么不合格\", \"rework_instruction\": \"给执行者的具体返工指令\", \"question\": \"\"}\n\
+{\"verdict\": \"blocked\", \"note\": \"执行者卡在哪里\", \"rework_instruction\": \"\", \"question\": \"需要用户回答的问题\"}\n",
+    );
+    out
+}
+
+// ── 三档审批：裁决 / 转述 / 转达 ────────────────────────────────────────
+
+/// 一个执行者请求里给模型看的部分（与运行时的具体形状无关）。
+pub struct RequestView<'a> {
+    /// [`REQUEST_KIND_APPROVAL`] 或 [`REQUEST_KIND_INTERACTION`]。
+    pub kind: &'a str,
+    /// 审批类型（运行时给的原样，可能为空）。
+    pub approval_kind: &'a str,
+    pub tool: Option<&'a str>,
+    pub summary: Option<&'a str>,
+    pub prompt: Option<&'a str>,
+    pub options: &'a [TapOption],
+    pub allow_multiple: bool,
+    pub allow_custom_text: bool,
+    pub payload: &'a serde_json::Value,
+}
+
+const DECISION_FORMS: &str = "- \"approve\"：同意\n\
+- \"deny\"：拒绝\n\
+- \"option:<选项id>\"：替用户选一个选项\n\
+- \"text:<你的回答>\"：用一两句话自由回答";
+
+fn request_block(view: &RequestView<'_>) -> String {
+    let mut out = String::new();
+    if view.kind == REQUEST_KIND_APPROVAL {
+        out.push_str("【请求类型】工具审批——执行者要执行一项需要确认的操作\n【请求内容】\n");
+        if !view.approval_kind.trim().is_empty() {
+            out.push_str(&format!("审批类型：{}\n", view.approval_kind.trim()));
+        }
+        if let Some(tool) = view.tool.filter(|t| !t.is_empty()) {
+            out.push_str(&format!("工具：{tool}\n"));
+        }
+        if let Some(summary) = view.summary.filter(|s| !s.is_empty()) {
+            out.push_str(&format!("说明：{}\n", truncate_chars(summary, 800)));
+        }
+        let payload = view.payload.to_string();
+        if !payload.is_empty() && payload != "null" {
+            out.push_str(&format!(
+                "参数：{}\n",
+                truncate_chars(&payload, PAYLOAD_CHARS)
+            ));
+        }
+    } else {
+        out.push_str("【请求类型】执行者提问\n【请求内容】\n");
+        let prompt = view.prompt.unwrap_or_default().trim();
+        out.push_str(&format!(
+            "问题：{}\n",
+            if prompt.is_empty() {
+                "（没有给出问题文字）"
+            } else {
+                prompt
+            }
+        ));
+        if !view.options.is_empty() {
+            // 多选时提示模型：裁决只能选一个 id，要选多项就用 text 写全。
+            out.push_str(if view.allow_multiple {
+                "可选选项（可多选；id — 标签：说明）：\n"
+            } else {
+                "可选选项（id — 标签：说明）：\n"
+            });
+            for opt in view.options {
+                out.push_str(&format!(
+                    "{} — {}{}\n",
+                    opt.id,
+                    opt.label,
+                    opt.description
+                        .as_deref()
+                        .filter(|d| !d.trim().is_empty())
+                        .map(|d| format!("：{}", truncate_chars(d, 300)))
+                        .unwrap_or_default()
+                ));
+            }
+        }
+        out.push_str(&format!(
+            "允许自由填写：{}\n",
+            if view.allow_custom_text { "是" } else { "否" }
+        ));
+    }
+    out
+}
+
+fn step_block(step_title: &str, step_instruction: &str) -> String {
+    format!(
+        "【正在执行的步骤】\n{}\n{}\n",
+        step_title,
+        truncate_chars(step_instruction.trim(), INSTRUCTION_CHARS)
+    )
+}
+
+/// 智能审核：请分派者裁决执行者的请求。
+pub fn decide_prompt(
+    goal: &str,
+    step_title: &str,
+    step_instruction: &str,
+    view: &RequestView<'_>,
+    risk: &str,
+) -> String {
+    let mut out = String::from("你是任务分派者。执行者发来一个请求，需要你决定怎么处理。\n\n");
+    out.push_str(JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&goal_block(goal, None));
+    out.push_str(&step_block(step_title, step_instruction));
+    out.push_str(&request_block(view));
+    // R5：把规则认定的风险告诉分派者（「高风险（类别）」或「普通操作」）。
+    out.push_str(&format!(
+        "这项请求按规则属于：{risk}。属于高风险时，除非任务目标明确要求，否则倾向拒绝。\n"
+    ));
+    out.push_str(&format!(
+        "\n【输出格式】\n{{\"decision\": \"approve\", \"reply\": \"转告执行者的一句话\"}}\ndecision 只能是下面四种之一：\n{DECISION_FORMS}\n工具审批请求只能 approve 或 deny。依据是任务目标与验收标准：有利于完成任务且风险可控就同意，否则拒绝并在 reply 里说明原因。\n"
+    ));
+    out
+}
+
+/// 人工审核第一步：请分派者把执行者的请求转述给用户，并附建议。
+pub fn escalate_prompt(
+    goal: &str,
+    step_title: &str,
+    step_instruction: &str,
+    view: &RequestView<'_>,
+) -> String {
+    let mut out = String::from(
+        "你是任务分派者。执行者发来一个请求，需要由用户决定。请把它转述成用户一眼能看懂的话，并给出你的建议。\n\n",
+    );
+    out.push_str(JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&goal_block(goal, None));
+    out.push_str(&step_block(step_title, step_instruction));
+    out.push_str(&request_block(view));
+    out.push_str(&format!(
+        "\n【输出格式】\n{{\"summary\": \"向用户转述的问题：一两句话，带必要的背景，不要照抄执行者的原话\", \"suggestion\": \"approve\", \"reason\": \"你这样建议的理由（一句话）\"}}\nsuggestion 只能是下面四种之一：\n{DECISION_FORMS}\n"
+    ));
+    out
+}
+
+/// 人工审核第二步：请分派者把用户的答复转达给执行者。
+pub fn relay_prompt(
+    step_title: &str,
+    step_instruction: &str,
+    view: &RequestView<'_>,
+    user_answer: &str,
+) -> String {
+    let mut out = String::from(
+        "你是任务分派者。用户已经对执行者的请求作出答复，请把它转达给执行者：说成执行者能直接照做的一两句话，不要添加用户没有说过的决定。\n\n",
+    );
+    out.push_str(JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&step_block(step_title, step_instruction));
+    out.push_str(&request_block(view));
+    out.push_str(&format!("【用户的答复】\n{}\n", user_answer.trim()));
+    out.push_str("\n【输出格式】\n{\"reply\": \"转达给执行者的话\"}\n");
+    out
+}
+
+// ── 执行者 ──────────────────────────────────────────────────────────────
+
+fn completion_block() -> String {
+    "结束时，回复的最后一行必须是下面两行之一（单独成行，原样照写）：\n\
+STEP_RESULT: done\n\
+表示本步骤已完成。在这行之前用几句话说明你做了什么、改了哪些文件、怎么验证的。\n\
+STEP_RESULT: blocked — <原因>\n\
+表示你无法继续、需要有人决定。原因写清楚：缺什么、要谁决定什么。\n"
+        .to_string()
+}
+
+fn tier_rule(tier: Tier) -> &'static str {
+    match tier {
+        Tier::FullAuto => {
+            "本任务为全托管：需要确认的操作请直接按你的建议执行，不要停下来等待确认。"
+        }
+        Tier::SmartReview => {
+            "需要确认时正常发起工具审批或提问，会由任务分派者处理；按答复继续即可。不要在正文里向用户喊话后停住等待。"
+        }
+        Tier::ManualReview => {
+            "需要确认时正常发起工具审批或提问，会由任务分派者转交用户处理；按答复继续即可。不要在正文里向用户喊话后停住等待。"
+        }
+    }
+}
+
+/// 给执行者的步骤指令。`note` 是附注（自动重试 / 重新执行等），可为空。
+pub fn executor_prompt(step: &Step, task: &Task, note: &str) -> String {
+    let mut out = String::from(
+        "你正在执行一个多步骤任务中的一个步骤。安排这个任务的是任务分派者；你看不到分派者的对话，也看不到其它步骤，不需要向任何人解释任务全貌。\n\n",
+    );
+    out.push_str(&goal_block(&task.goal, task.acceptance.as_deref()));
+    out.push_str(&format!(
+        "【本步骤】第 {} 步：{}\n",
+        step.position, step.title
+    ));
+    out.push_str(&format!("【本步骤指令】\n{}\n", step.instruction.trim()));
+    let note = note.trim();
+    if !note.is_empty() {
+        out.push_str(&format!("\n【附注】\n{note}\n"));
+    }
+    out.push_str("\n【执行要求】\n");
+    out.push_str("1. 只完成本步骤。不要改做其它步骤的内容，不要自行扩大范围。\n");
+    out.push_str(&format!("2. {}\n", tier_rule(task.tier)));
+    out.push_str("3. ");
+    out.push_str(&completion_block());
+    out
+}
+
+/// 复核要求返工：把返工指令发回同一个执行者会话。
+pub fn rework_prompt(step: &Step, note: &str, rework_instruction: &str) -> String {
+    let mut out = format!(
+        "任务分派者复核了你刚才对「{}」这一步的执行，结论是：需要返工。\n\n",
+        step.title
+    );
+    let note = note.trim();
+    if !note.is_empty() {
+        out.push_str(&format!("【复核意见】\n{note}\n\n"));
+    }
+    out.push_str(&format!(
+        "【返工指令】\n{}\n\n请只针对返工指令修改，完成后仍然以 STEP_RESULT 行结束回复。\n",
+        rework_instruction.trim()
+    ));
+    out
+}
+
+/// 推进：用户补一句话，作为新一轮发给执行者。
+pub fn follow_up_prompt(step: &Step, message: &str) -> String {
+    format!(
+        "用户对「{}」这一步补充了下面的话，请照做并继续完成本步骤：\n\n{}\n\n（完成后仍然以 STEP_RESULT 行结束回复。）\n",
+        step.title,
+        message.trim()
+    )
+}
+
+// ── JSON 提取与解析 ──────────────────────────────────────────────────────
+
+/// 取出文本里第一个配平的 `{...}`。字符串内部的花括号与转义不算数。
+pub fn extract_json_object(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let mut depth: usize = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, b) in text.as_bytes().iter().enumerate().skip(start) {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *b == b'\\' {
+                escaped = true;
+            } else if *b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match *b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    // 只在 ASCII 花括号处切分，不会切坏多字节字符。
+                    return Some(&text[start..=i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 从模型输出里解析出一个 JSON 对象：依次尝试每个配平的 `{...}`，取第一个
+/// 能解析成 `T` 的。于是代码块、前后解释文字、说明里带花括号都不碍事。
+pub fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
+    let mut rest = text;
+    while let Some(candidate) = extract_json_object(rest) {
+        if let Ok(value) = serde_json::from_str::<T>(candidate) {
+            return Some(value);
+        }
+        // 这个对象解析不了：跳过它的起始花括号，往后找下一个。
+        let start = rest.find('{').unwrap_or(0);
+        rest = &rest[start + 1..];
+    }
+    None
+}
+
+/// 「字符串或数组」都当作数组（模型偶尔把 `depends_on` 写成一个字符串）。
+fn string_or_vec<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    use serde::de::Error as _;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Null => Vec::new(),
+        serde_json::Value::String(s) => vec![s],
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                other => Some(other.to_string()),
+            })
+            .collect(),
+        _ => return Err(D::Error::custom("应为字符串或数组")),
+    })
+}
+
+/// 步骤列表：数组，或以 id 为键的对象（此时键就是 id）。
+fn steps_or_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PlanStep>, D::Error> {
+    use serde::de::Error as _;
+    let value = serde_json::Value::deserialize(d)?;
+    match value {
+        serde_json::Value::Null => Ok(Vec::new()),
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .map(|item| serde_json::from_value(item).map_err(D::Error::custom))
+            .collect(),
+        serde_json::Value::Object(map) => {
+            let mut out = Vec::with_capacity(map.len());
+            for (key, item) in map {
+                let mut step: PlanStep = serde_json::from_value(item).map_err(D::Error::custom)?;
+                if step.id.trim().is_empty() {
+                    step.id = key;
+                }
+                out.push(step);
+            }
+            Ok(out)
+        }
+        _ => Err(D::Error::custom("steps 应为数组或以 id 为键的对象")),
+    }
+}
+
+/// 模型给的一份方案。
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct PlanDoc {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default, deserialize_with = "steps_or_map")]
+    pub steps: Vec<PlanStep>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct PlanStep {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, alias = "instructions", alias = "description", alias = "task")]
+    pub instruction: String,
+    #[serde(default, alias = "project_path", alias = "path")]
+    pub project: String,
+    #[serde(default, deserialize_with = "string_or_vec")]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+}
+
+pub fn parse_plan(text: &str) -> Option<PlanDoc> {
+    parse_json(text)
+}
+
+/// 复核结论。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerdictKind {
+    Done,
+    Rework,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    pub kind: VerdictKind,
+    pub note: String,
+    pub rework_instruction: String,
+    pub question: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct VerdictDoc {
+    #[serde(default)]
+    verdict: String,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    rework_instruction: String,
+    #[serde(default)]
+    question: String,
+}
+
+pub fn parse_verdict(text: &str) -> Option<Verdict> {
+    let doc: VerdictDoc = parse_json(text)?;
+    let kind = match doc.verdict.trim().to_lowercase().as_str() {
+        "done" | "complete" | "completed" => VerdictKind::Done,
+        "rework" | "needs_rework" | "retry" => VerdictKind::Rework,
+        "blocked" | "needs_user" | "need_user_decision" => VerdictKind::Blocked,
+        _ => return None,
+    };
+    Some(Verdict {
+        kind,
+        note: doc.note.trim().to_string(),
+        rework_instruction: doc.rework_instruction.trim().to_string(),
+        question: doc.question.trim().to_string(),
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct DecisionDoc {
+    #[serde(default)]
+    decision: String,
+    #[serde(default)]
+    reply: String,
+}
+
+/// 分派者的裁决与其给执行者的一句话。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedDecision {
+    pub decision: Decision,
+    pub reply: Option<String>,
+}
+
+pub fn parse_decision(text: &str) -> Option<ParsedDecision> {
+    let doc: DecisionDoc = parse_json(text)?;
+    let decision = Decision::parse(&doc.decision)?;
+    let reply = doc.reply.trim();
+    Some(ParsedDecision {
+        decision,
+        reply: (!reply.is_empty()).then(|| reply.to_string()),
+    })
+}
+
+/// 分派者转述给用户的问题与建议。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalation {
+    pub summary: String,
+    pub suggestion: Decision,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EscalationDoc {
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    suggestion: String,
+    #[serde(default)]
+    reason: String,
+}
+
+pub fn parse_escalation(text: &str) -> Option<Escalation> {
+    let doc: EscalationDoc = parse_json(text)?;
+    let summary = doc.summary.trim();
+    if summary.is_empty() {
+        return None;
+    }
+    Some(Escalation {
+        summary: summary.to_string(),
+        suggestion: Decision::lenient(&doc.suggestion),
+        reason: doc.reason.trim().to_string(),
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RelayDoc {
+    #[serde(default)]
+    reply: String,
+}
+
+/// 分派者转达给执行者的话。
+pub fn parse_relay(text: &str) -> Option<String> {
+    let doc: RelayDoc = parse_json(text)?;
+    let reply = doc.reply.trim();
+    (!reply.is_empty()).then(|| reply.to_string())
+}
+
+/// 执行者回复末尾的 `STEP_RESULT` 标记。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepMarker {
+    pub done: bool,
+    /// `blocked` 时执行者写的原因。
+    pub reason: String,
+    /// 去掉标记行之后的正文。
+    pub body: String,
+}
+
+fn is_marker_line(line: &str) -> bool {
+    line.trim_start()
+        .get(..12)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("STEP_RESULT:"))
+}
+
+/// 从执行者回复里找最后一行 `STEP_RESULT:` 标记。找不到返回 `None`。
+pub fn parse_step_marker(text: &str) -> Option<StepMarker> {
+    let last = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .last()?;
+    if !is_marker_line(last) {
+        return None;
+    }
+    let rest = last
+        .trim_start()
+        .get(12..)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let lower = rest.to_lowercase();
+    let body = text
+        .lines()
+        .filter(|l| !is_marker_line(l))
+        .collect::<Vec<&str>>()
+        .join("\n")
+        .trim()
+        .to_string();
+    let (done, reason) = if lower == "done" || lower.starts_with("done ") || lower == "完成" {
+        (true, String::new())
+    } else if lower.starts_with("blocked") {
+        let reason = rest
+            .get(7..)
+            .unwrap_or_default()
+            .trim_matches(|c: char| {
+                c == '—' || c == '-' || c == ':' || c == '：' || c.is_whitespace()
+            })
+            .to_string();
+        (false, reason)
+    } else {
+        return None;
+    };
+    Some(StepMarker { done, reason, body })
+}
+
+// ── 方案校验 ────────────────────────────────────────────────────────────
+
+/// 校验方案时对照的清单。
+pub struct PlanContext<'a> {
+    pub projects: &'a [KnownProject],
+    pub known_agents: &'a [String],
+}
+
+/// 校验通过的一个步骤（`id` / `depends_on` 仍是方案里的 id）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedStep {
+    pub id: String,
+    pub title: String,
+    pub instruction: String,
+    /// 清单里的规范路径。
+    pub project_path: String,
+    pub depends_on: Vec<String>,
+    /// 不在可用清单里的智能体一律回落为 `None`（= 默认执行智能体）。
+    pub agent_id: Option<String>,
+}
+
+/// 校验一整份方案。任何一步不合格都整份退回，错误消息说明是哪一步、为什么。
+///
+/// 校验项：至少一步；id 唯一（缺 id 时按顺序补 `s<n>`）；标题与指令非空；
+/// `project` 必须是清单里的路径；`depends_on` 只能引用方案内的 id、不能依赖
+/// 自己、不能成环。`agent` 不在可用清单里不算错，回落为默认执行智能体。
+pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<PlannedStep>, String> {
+    if doc.steps.is_empty() {
+        return Err("方案里没有任何步骤".to_string());
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(doc.steps.len());
+    for (i, step) in doc.steps.iter().enumerate() {
+        let mut id = step.id.trim().to_string();
+        if id.is_empty() {
+            id = format!("s{}", i + 1);
+        }
+        if ids.contains(&id) {
+            return Err(format!("步骤 id「{id}」重复"));
+        }
+        ids.push(id);
+    }
+    let known_agents: Vec<String> = ctx
+        .known_agents
+        .iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let mut out = Vec::with_capacity(doc.steps.len());
+    for (step, id) in doc.steps.iter().zip(&ids) {
+        let title = step.title.trim();
+        if title.is_empty() {
+            return Err(format!("步骤「{id}」缺少标题"));
+        }
+        let instruction = step.instruction.trim();
+        if instruction.is_empty() {
+            return Err(format!("步骤「{id}」缺少给执行者的指令"));
+        }
+        let wanted = normalize_path(&step.project);
+        let project = ctx
+            .projects
+            .iter()
+            .find(|p| normalize_path(&p.path) == wanted)
+            .ok_or_else(|| {
+                format!(
+                    "步骤「{id}」的项目「{}」不在可用项目清单里",
+                    step.project.trim()
+                )
+            })?;
+        let mut deps = Vec::new();
+        for dep in &step.depends_on {
+            let dep = dep.trim();
+            if !ids.iter().any(|i| i == dep) {
+                return Err(format!("步骤「{id}」依赖的步骤「{dep}」不存在"));
+            }
+            if dep == id {
+                return Err(format!("步骤「{id}」依赖了它自己"));
+            }
+            if !deps.iter().any(|d| d == dep) {
+                deps.push(dep.to_string());
+            }
+        }
+        let agent_id = step
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty() && known_agents.iter().any(|k| k.as_str() == *a))
+            .map(str::to_string);
+        out.push(PlannedStep {
+            id: id.clone(),
+            title: title.to_string(),
+            instruction: instruction.to_string(),
+            project_path: project.path.clone(),
+            depends_on: deps,
+            agent_id,
+        });
+    }
+    if let Some(cycle) = find_cycle(&out) {
+        return Err(format!("步骤依赖形成了循环：{}", cycle.join(" → ")));
+    }
+    Ok(out)
+}
+
+/// 找依赖环；没有返回 `None`。返回的是环上的步骤 id。
+fn find_cycle(steps: &[PlannedStep]) -> Option<Vec<String>> {
+    let index: std::collections::HashMap<&str, usize> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.id.as_str(), i))
+        .collect();
+    // 0 = 未访问，1 = 在当前路径上，2 = 已确认无环
+    let mut state = vec![0u8; steps.len()];
+    fn visit(
+        i: usize,
+        steps: &[PlannedStep],
+        index: &std::collections::HashMap<&str, usize>,
+        state: &mut [u8],
+        path: &mut Vec<String>,
+    ) -> Option<Vec<String>> {
+        match state[i] {
+            1 => {
+                let start = path.iter().position(|p| p == &steps[i].id).unwrap_or(0);
+                let mut cycle = path[start..].to_vec();
+                cycle.push(steps[i].id.clone());
+                return Some(cycle);
+            }
+            2 => return None,
+            _ => {}
+        }
+        state[i] = 1;
+        path.push(steps[i].id.clone());
+        for dep in &steps[i].depends_on {
+            if let Some(&j) = index.get(dep.as_str()) {
+                if let Some(cycle) = visit(j, steps, index, state, path) {
+                    return Some(cycle);
+                }
+            }
+        }
+        path.pop();
+        state[i] = 2;
+        None
+    }
+    for i in 0..steps.len() {
+        let mut path = Vec::new();
+        if let Some(cycle) = visit(i, steps, &index, &mut state, &mut path) {
+            return Some(cycle);
+        }
+    }
+    None
+}
+
+/// 项目在时间线里的叫法：清单里有名字用名字，否则用路径末段。
+pub fn project_label(path: &str, known: &[KnownProject]) -> String {
+    let wanted = normalize_path(path);
+    if let Some(p) = known.iter().find(|p| normalize_path(&p.path) == wanted) {
+        if !p.name.trim().is_empty() {
+            return p.name.clone();
+        }
+    }
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(path)
+        .to_string()
+}

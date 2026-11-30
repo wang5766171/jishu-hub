@@ -1,0 +1,995 @@
+//! v0.10.0 需求2：任务指挥台——数据类型。
+//!
+//! 三个角色各司其职（DEVELOP_READ §10.1）：分派者只分派不执行，执行者在
+//! 常规会话里完成一步，看护只呈报不处置。本文件只有类型与纯函数，不做 IO，
+//! 不依赖任何界面框架类型。
+//!
+//! 标识约定（落库与跨端传输统一用这些字符串）：
+//! - 审批档 `Tier`：`full_auto` 全托管 / `smart_review` 智能审核 /
+//!   `manual_review` 人工审核。
+//! - 任务状态 / 步骤状态 / 注意类型 / 回合结束原因：见各枚举的 serde 名称
+//!   （snake_case）。
+//! - 请求记录 `RequestRecord.state`：`held` 已接管 / `auto` 全托管自动答复 /
+//!   `decided` 分派者已裁决 / `escalated` 已转述给用户 / `answered` 用户已
+//!   答复 / `resolved` 已答复执行者 / `failed` 处理失败。
+//!
+//! 时间一律是 unix 毫秒（i64）。
+
+use serde::{Deserialize, Serialize};
+
+/// 给「有固定几个取值」的枚举统一生成三样东西：落库名（`as_str`）、从落库名
+/// 解析（`parse`）、界面上显示的中文名（`label`）。每个枚举自己列一张表，
+/// 三者永远对得上。
+macro_rules! string_forms {
+    ($forms:ident) => {
+        /// 落库与跨端传输用的名字。
+        pub fn as_str(&self) -> &'static str {
+            Self::$forms
+                .iter()
+                .find(|f| f.1 == *self)
+                .map(|f| f.0)
+                .unwrap_or("")
+        }
+
+        /// 从落库名解析；不认识返回 `None`。
+        pub fn parse(s: &str) -> Option<Self> {
+            Self::$forms.iter().find(|f| f.0 == s).map(|f| f.1)
+        }
+
+        /// 界面上显示的中文名。
+        ///
+        /// 四个枚举的表都带这一列、一起生成（表完整，三者才永远对得上）；不是每个
+        /// 枚举的中文名引擎都用到——界面自己的文案走 i18n，时间线只用到其中几个。
+        #[allow(dead_code)]
+        pub fn label(&self) -> &'static str {
+            Self::$forms
+                .iter()
+                .find(|f| f.1 == *self)
+                .map(|f| f.2)
+                .unwrap_or("")
+        }
+    };
+}
+
+/// 审批档（按任务选定；任务详情可随时改，对其后到达的执行者请求生效）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    /// 全托管：执行者的请求不进人眼，系统直接放行 / 按推荐选项答复。
+    #[default]
+    FullAuto,
+    /// 智能审核：执行者可以询问，由分派者裁决。
+    SmartReview,
+    /// 人工审核：分派者先转述给用户，用户答复后由分派者转达执行者。
+    ManualReview,
+}
+
+impl Tier {
+    /// (落库名, 取值, 中文名)
+    const FORMS: [(&'static str, Tier, &'static str); 3] = [
+        ("full_auto", Tier::FullAuto, "全托管"),
+        ("smart_review", Tier::SmartReview, "智能审核"),
+        ("manual_review", Tier::ManualReview, "人工审核"),
+    ];
+
+    string_forms!(FORMS);
+}
+
+/// 任务状态。`Dispatching` 只在分派者工作期间由引擎显式写入；其余状态一律
+/// 由 [`derive_task_status`] 从步骤推得（见 [`crate::command_center::store`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    /// 还没有方案。
+    Pending,
+    /// 分派者正在拆步 / 改写方案。
+    Dispatching,
+    /// 方案已出，等人点「开始执行」（R1）：步骤停在排队中，巡检不推进它们。
+    Confirming,
+    /// 有步骤在执行或等待执行。
+    Active,
+    /// 有需要人决定的事。
+    Attention,
+    /// 所有步骤都已完成（或完成 + 跳过）。
+    Done,
+    Cancelled,
+}
+
+impl TaskStatus {
+    /// (落库名, 取值, 中文名)
+    const FORMS: [(&'static str, TaskStatus, &'static str); 7] = [
+        ("pending", TaskStatus::Pending, "待分派"),
+        ("dispatching", TaskStatus::Dispatching, "分派中"),
+        ("confirming", TaskStatus::Confirming, "方案待确认"),
+        ("active", TaskStatus::Active, "进行中"),
+        ("attention", TaskStatus::Attention, "需要处理"),
+        ("done", TaskStatus::Done, "已完成"),
+        ("cancelled", TaskStatus::Cancelled, "已取消"),
+    ];
+
+    string_forms!(FORMS);
+}
+
+/// 步骤状态。终态：Completed / Failed / Interrupted / Blocked / Skipped /
+/// Cancelled（其中 Failed / Interrupted / Blocked 可由人「重试」「推进」重新激活）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    /// 已入方案，等依赖完成。
+    Queued,
+    /// 依赖已满足，等并行名额。
+    Ready,
+    Running,
+    Completed,
+    /// 出错或返工超限，等人处理。
+    Failed,
+    /// 回合被打断（人打断 / 被中止 / 应用重启），已有产出保留。
+    Interrupted,
+    /// 执行者遇到需要人决定的问题。
+    Blocked,
+    Skipped,
+    Cancelled,
+}
+
+impl StepStatus {
+    /// (落库名, 取值, 中文名)
+    const FORMS: [(&'static str, StepStatus, &'static str); 9] = [
+        ("queued", StepStatus::Queued, "排队中"),
+        ("ready", StepStatus::Ready, "就绪"),
+        ("running", StepStatus::Running, "执行中"),
+        ("completed", StepStatus::Completed, "已完成"),
+        ("failed", StepStatus::Failed, "失败"),
+        ("interrupted", StepStatus::Interrupted, "已打断"),
+        ("blocked", StepStatus::Blocked, "受阻"),
+        ("skipped", StepStatus::Skipped, "已跳过"),
+        ("cancelled", StepStatus::Cancelled, "已取消"),
+    ];
+
+    /// 不会再自行变化的状态（除非人介入）。
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            StepStatus::Completed
+                | StepStatus::Failed
+                | StepStatus::Interrupted
+                | StepStatus::Blocked
+                | StepStatus::Skipped
+                | StepStatus::Cancelled
+        )
+    }
+
+    /// 终态且没有完成：依赖它的步骤无法再开始，除非它被重新执行。
+    pub fn is_dead_end(&self) -> bool {
+        matches!(
+            self,
+            StepStatus::Failed
+                | StepStatus::Skipped
+                | StepStatus::Cancelled
+                | StepStatus::Interrupted
+        )
+    }
+
+    string_forms!(FORMS);
+}
+
+/// 步骤上「需要人留意」的标记。`None` 表示没有。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention {
+    #[default]
+    None,
+    /// 看护：长时间没有新进展（只是疑似，不处置）。
+    Stuck,
+    /// 执行者遇到需要人决定的问题，或依赖的步骤没有完成。
+    Blocked,
+    /// 出错 / 返工超限。
+    Failed,
+    /// 需要用户亲自答复（人工审核的询问已转述，或分派者处理不了）。
+    ManualReview,
+}
+
+impl Attention {
+    /// (落库名, 取值, 中文名)
+    const FORMS: [(&'static str, Attention, &'static str); 5] = [
+        ("none", Attention::None, ""),
+        ("stuck", Attention::Stuck, "疑似卡住"),
+        ("blocked", Attention::Blocked, "受阻"),
+        ("failed", Attention::Failed, "失败"),
+        ("manual_review", Attention::ManualReview, "需你答复"),
+    ];
+
+    string_forms!(FORMS);
+}
+
+/// 一轮对话怎么结束的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEnd {
+    Complete,
+    Aborted,
+    Error,
+    /// 输出长度到顶，回合被截断。
+    MaxTokens,
+    /// 这条消息被智能体的扩展命令直接处理了，没有起回合。
+    Handled,
+}
+
+impl TurnEnd {
+    pub fn label(&self) -> &'static str {
+        match self {
+            TurnEnd::Complete => "正常结束",
+            TurnEnd::Aborted => "被中止",
+            TurnEnd::Error => "出错",
+            TurnEnd::MaxTokens => "输出被截断",
+            TurnEnd::Handled => "被扩展命令直接处理",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub goal: String,
+    pub acceptance: Option<String>,
+    /// 用户限定的项目范围（路径）；空 = 不限。
+    pub project_scope: Vec<String>,
+    pub tier: Tier,
+    pub status: TaskStatus,
+    pub dispatcher_agent_id: String,
+    pub dispatcher_provider: Option<String>,
+    pub dispatcher_model: Option<String>,
+    /// 分派者会话的真实会话号（新会话解析后才有）。
+    pub dispatcher_session_id: Option<String>,
+    /// 默认执行智能体（方案未指定时用它）。
+    pub executor_agent_id: Option<String>,
+    pub plan_summary: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+/// 步骤最近的一条进展（R3：判断「疑似卡住」时给人看的依据）。只活在内存里，
+/// 不落库。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressSnippet {
+    pub at: i64,
+    /// [`ProgressSnippet::TOOL_START`] / [`ProgressSnippet::TOOL_END`] /
+    /// [`ProgressSnippet::TEXT`]。
+    pub kind: String,
+    /// 工具名，或正文最后一段（≤120 字，空白已折叠）。
+    pub text: String,
+}
+
+impl ProgressSnippet {
+    pub const TOOL_START: &'static str = "tool_start";
+    pub const TOOL_END: &'static str = "tool_end";
+    pub const TEXT: &'static str = "text";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub id: String,
+    pub task_id: String,
+    /// 从 1 开始的显示序号。
+    pub position: u32,
+    pub title: String,
+    pub instruction: String,
+    pub project_path: String,
+    /// 依赖的步骤 id（必须全部完成本步骤才会开始）。
+    pub depends_on: Vec<String>,
+    /// 为空 = 用任务的默认执行智能体。
+    pub agent_id: Option<String>,
+    pub status: StepStatus,
+    /// 本次执行里已经发起过几轮（含自动重试）。
+    pub attempt: u32,
+    pub rework_rounds: u32,
+    /// 执行者会话的真实会话号。
+    pub session_id: Option<String>,
+    pub result_summary: Option<String>,
+    pub error: Option<String>,
+    pub attention: Attention,
+    pub suspected_stuck: bool,
+    pub stuck_since: Option<i64>,
+    /// 领取执行权时写入的随机串；写步骤状态时带着它，防止过期的后台任务
+    /// 覆盖新一轮的状态。
+    pub lease_token: Option<String>,
+    pub lease_at: Option<i64>,
+    pub last_progress_at: Option<i64>,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// 最近进展（R3）：回合进行中时最多 3 条，旧的在前。只活在内存里——回合
+    /// 不在进行、或应用重启之后，为空。
+    #[serde(default)]
+    pub recent_progress: Vec<ProgressSnippet>,
+}
+
+impl Step {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: String,
+        task_id: &str,
+        position: u32,
+        title: String,
+        instruction: String,
+        project_path: String,
+        depends_on: Vec<String>,
+        agent_id: Option<String>,
+        now: i64,
+    ) -> Step {
+        Step {
+            id,
+            task_id: task_id.to_string(),
+            position,
+            title,
+            instruction,
+            project_path,
+            depends_on,
+            agent_id,
+            status: StepStatus::Queued,
+            attempt: 0,
+            rework_rounds: 0,
+            session_id: None,
+            result_summary: None,
+            error: None,
+            attention: Attention::None,
+            suspected_stuck: false,
+            stuck_since: None,
+            lease_token: None,
+            lease_at: None,
+            last_progress_at: None,
+            started_at: None,
+            finished_at: None,
+            created_at: now,
+            updated_at: now,
+            recent_progress: Vec::new(),
+        }
+    }
+
+    /// 人看的步骤称呼：「步骤 2「写测试」」。
+    pub fn label(&self) -> String {
+        format!("步骤 {}「{}」", self.position, self.title)
+    }
+}
+
+/// 时间线上的一条记录。`text` 直接显示给用户（说人话，不出现内部代号）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskEvent {
+    pub seq: i64,
+    pub task_id: String,
+    pub step_id: Option<String>,
+    pub at: i64,
+    /// 机器可读的种类（如 `step_started` / `request_escalated`），前端可忽略。
+    pub kind: String,
+    pub text: String,
+    pub data: Option<serde_json::Value>,
+}
+
+/// 写事件前的事件描述（序号由档案库分配）。
+#[derive(Debug, Clone)]
+pub struct NewEvent {
+    pub task_id: String,
+    pub step_id: Option<String>,
+    pub at: i64,
+    pub kind: String,
+    pub text: String,
+    pub data: Option<serde_json::Value>,
+}
+
+impl NewEvent {
+    pub fn new(
+        task_id: &str,
+        step_id: Option<&str>,
+        kind: &str,
+        text: String,
+        data: Option<serde_json::Value>,
+        at: i64,
+    ) -> NewEvent {
+        NewEvent {
+            task_id: task_id.to_string(),
+            step_id: step_id.map(str::to_string),
+            at,
+            kind: kind.to_string(),
+            text,
+            data,
+        }
+    }
+}
+
+pub const REQUEST_KIND_APPROVAL: &str = "approval";
+pub const REQUEST_KIND_INTERACTION: &str = "interaction";
+
+/// 请求记录的状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestState {
+    /// 已接管，还没处理。
+    Held,
+    /// 全托管：已定下自动答复，正在送达执行者。
+    Auto,
+    /// 智能审核：分派者已裁决，正在送达执行者。
+    Decided,
+    /// 人工审核：已转述给用户，等用户答复。
+    Escalated,
+    /// 人工审核：用户已答复，正在转达执行者。
+    Answered,
+    /// 已答复执行者（终态）。
+    Resolved,
+    /// 处理失败（终态；人工审核下用户仍可直接答复）。
+    Failed,
+}
+
+impl RequestState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RequestState::Held => "held",
+            RequestState::Auto => "auto",
+            RequestState::Decided => "decided",
+            RequestState::Escalated => "escalated",
+            RequestState::Answered => "answered",
+            RequestState::Resolved => "resolved",
+            RequestState::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<RequestState> {
+        match s {
+            "held" => Some(RequestState::Held),
+            "auto" => Some(RequestState::Auto),
+            "decided" => Some(RequestState::Decided),
+            "escalated" => Some(RequestState::Escalated),
+            "answered" => Some(RequestState::Answered),
+            "resolved" => Some(RequestState::Resolved),
+            "failed" => Some(RequestState::Failed),
+            _ => None,
+        }
+    }
+
+    /// 还没到终态。
+    pub fn is_open(&self) -> bool {
+        !matches!(self, RequestState::Resolved | RequestState::Failed)
+    }
+}
+
+/// 命令层错误的前缀（v0.10.0 评审修复轮约定）：前端按前缀分支，后面跟一句人话。
+/// - 开始执行时任务不在「方案待确认」；
+pub const ERR_TASK_NOT_CONFIRMABLE: &str = "TASK_NOT_CONFIRMABLE:";
+/// - 删除时任务还没结束；
+pub const ERR_TASK_NOT_FINISHED: &str = "TASK_NOT_FINISHED:";
+/// - 对已完成的任务重新分派 / 取消。
+pub const ERR_TASK_DONE: &str = "TASK_DONE:";
+
+/// 请求的风险分级取值（见 [`RequestRecord::risk`]）。
+pub const RISK_NORMAL: &str = "normal";
+pub const RISK_HIGH: &str = "high";
+/// 请求因为高风险被转给用户时，[`RequestRecord::escalated_reason`] 的取值。
+pub const ESCALATED_HIGH_RISK: &str = "high_risk";
+
+fn default_risk() -> String {
+    RISK_NORMAL.to_string()
+}
+
+/// 被接管的执行者请求（工具审批 / 向用户提问）及其处理过程。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RequestRecord {
+    pub id: String,
+    pub task_id: String,
+    pub step_id: Option<String>,
+    /// 请求到达时会话所用的键（临时键或真实会话号）；答复时原样交回运行时。
+    pub session_key: String,
+    /// `approval` 或 `interaction`。
+    pub kind: String,
+    /// 运行时的请求号。
+    pub request_key: String,
+    /// 给界面渲染用的规范请求内容：工具审批 `{tool, summary, approval_kind}`，
+    /// 向用户提问 `{prompt, options, allow_multiple, allow_custom_text}`。
+    pub payload: serde_json::Value,
+    /// 见 [`RequestState`]。
+    pub state: String,
+    /// 请求到达时任务的审批档（之后改档不影响已到达的请求）。
+    pub tier: Tier,
+    /// 人工审核：分派者转述给用户的问题。
+    pub dispatcher_summary: Option<String>,
+    /// 将要（或已经）答复执行者的内容，统一写成
+    /// `approve` / `deny` / `option:<id>` / `text:<内容>`；人工审核下是分派者的建议。
+    pub dispatcher_suggestion: Option<String>,
+    /// 风险分级（R5）：`normal` / `high`。提问请求一律 `normal`。
+    #[serde(default = "default_risk")]
+    pub risk: String,
+    /// 因为高风险被转给用户确认时为 `Some("high_risk")`（全托管下）；否则 `None`。
+    #[serde(default)]
+    pub escalated_reason: Option<String>,
+    /// 人工审核：分派者给出这条建议的理由（R2）。
+    #[serde(default)]
+    pub dispatcher_reason: Option<String>,
+    /// 给人看的最终答复。
+    pub final_answer: Option<String>,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskDetail {
+    pub task: Task,
+    pub steps: Vec<Step>,
+    /// 时间线，旧的在前、新的在后。
+    pub events: Vec<TaskEvent>,
+    /// 界面要显示的请求：还没到终态的，加上处理失败的（失败的仍可直接答复）。
+    pub open_requests: Vec<RequestRecord>,
+}
+
+/// 步骤的简要状态（侧边任务面板用）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepBrief {
+    pub id: String,
+    pub title: String,
+    pub status: StepStatus,
+    pub attention: Attention,
+    pub project_path: String,
+    /// 这个步骤的执行者会话号（还没解析出来时为空）：侧边面板据此打开别的步骤。
+    pub session_id: Option<String>,
+    pub suspected_stuck: bool,
+}
+
+/// 某个会话所属步骤的全貌（会话页侧边任务面板用）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepInfo {
+    pub task_id: String,
+    pub task_title: String,
+    pub step_id: String,
+    pub step_title: String,
+    pub step_status: StepStatus,
+    pub attention: Attention,
+    pub project_path: String,
+    pub session_id: Option<String>,
+    pub steps: Vec<StepBrief>,
+}
+
+/// 指挥台设置。
+///
+/// 这里**没有**「单轮执行时间上限」这一项，是有意的：引擎从不自行中止正在
+/// 执行的回合——打断与推进由人决定，卡住永远只是「疑似」，由看护标记并呈报
+/// （DEVELOP_READ §10.1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CcSettings {
+    /// 多少秒没有新进展标「疑似卡住」（默认 600，60..=3600）。
+    #[serde(default = "default_stuck_threshold")]
+    pub stuck_threshold_secs: u64,
+    /// 每个任务同时执行的步骤上限（默认 3，1..=8）。
+    #[serde(default = "default_max_parallel")]
+    pub max_parallel_steps: u32,
+    /// 等分派者回应的上限秒数（默认 600，60..=1800）。
+    #[serde(default = "default_dispatch_timeout")]
+    pub dispatch_timeout_secs: u64,
+    /// 方案先确认再执行（R1 甲，默认开）：分派者出方案后任务停在「方案待确认」，
+    /// 人点「开始执行」才开始跑。关掉 = 出方案后立刻执行。
+    #[serde(default = "default_confirm_plan")]
+    pub confirm_plan: bool,
+}
+
+fn default_stuck_threshold() -> u64 {
+    600
+}
+fn default_max_parallel() -> u32 {
+    3
+}
+fn default_dispatch_timeout() -> u64 {
+    600
+}
+/// 旧的设置里没有这一项：按「先确认」理解（R1 甲）。
+fn default_confirm_plan() -> bool {
+    true
+}
+
+impl Default for CcSettings {
+    fn default() -> CcSettings {
+        CcSettings {
+            stuck_threshold_secs: default_stuck_threshold(),
+            max_parallel_steps: default_max_parallel(),
+            dispatch_timeout_secs: default_dispatch_timeout(),
+            confirm_plan: default_confirm_plan(),
+        }
+    }
+}
+
+impl CcSettings {
+    pub const STUCK_RANGE: (u64, u64) = (60, 3600);
+    pub const PARALLEL_RANGE: (u32, u32) = (1, 8);
+    pub const DISPATCH_RANGE: (u64, u64) = (60, 1800);
+
+    /// 逐项校验取值范围；越界时用人话说明是哪一项。
+    pub fn validate(&self) -> Result<(), String> {
+        let (lo, hi) = CcSettings::STUCK_RANGE;
+        if self.stuck_threshold_secs < lo || self.stuck_threshold_secs > hi {
+            return Err(format!("「疑似卡住」的判定时间需在 {lo} 到 {hi} 秒之间"));
+        }
+        let (lo, hi) = CcSettings::PARALLEL_RANGE;
+        if self.max_parallel_steps < lo || self.max_parallel_steps > hi {
+            return Err(format!("同时执行的步骤数需在 {lo} 到 {hi} 之间"));
+        }
+        let (lo, hi) = CcSettings::DISPATCH_RANGE;
+        if self.dispatch_timeout_secs < lo || self.dispatch_timeout_secs > hi {
+            return Err(format!("等待分派者的时间需在 {lo} 到 {hi} 秒之间"));
+        }
+        Ok(())
+    }
+}
+
+/// 可用项目（由命令层在调用前解析好）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownProject {
+    pub path: String,
+    pub name: String,
+}
+
+/// 新建任务的请求。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateTaskRequest {
+    pub goal: String,
+    pub acceptance: Option<String>,
+    /// 用户限定的项目范围（路径），空 = 不限。
+    pub project_scope: Vec<String>,
+    pub tier: Tier,
+    pub dispatcher_agent_id: String,
+    pub dispatcher_provider: Option<String>,
+    pub dispatcher_model: Option<String>,
+    /// 默认执行智能体。
+    pub executor_agent_id: Option<String>,
+    pub known_projects: Vec<KnownProject>,
+    /// 当前可用、可以干活的智能体 id。
+    pub known_agents: Vec<String>,
+}
+
+/// 任务创建时解析好的项目与智能体清单（随任务存档，重新分派时校验用）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskContext {
+    pub known_projects: Vec<KnownProject>,
+    pub known_agents: Vec<String>,
+}
+
+impl CreateTaskRequest {
+    /// 建任务前的校验。错误消息直接给用户看。
+    pub fn validate(&self) -> Result<(), String> {
+        if self.goal.trim().is_empty() {
+            return Err("任务目标不能为空".to_string());
+        }
+        if self.dispatcher_agent_id.trim().is_empty() {
+            return Err("请选择分派者使用的智能体".to_string());
+        }
+        if self.executor_agent_id.as_deref().is_none_or(str::is_empty) {
+            return Err("请选择执行智能体".to_string());
+        }
+        if !self.project_scope.is_empty() {
+            let scope: Vec<String> = self
+                .project_scope
+                .iter()
+                .map(|p| normalize_path(p))
+                .collect();
+            let in_scope = self
+                .known_projects
+                .iter()
+                .any(|p| scope.contains(&normalize_path(&p.path)));
+            if !in_scope {
+                return Err("所选的项目范围里没有可用的项目".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// 用户看得到的任务标题：目标的第一行，过长截断。
+    pub fn draft_title(&self) -> String {
+        let first = self.goal.lines().next().unwrap_or_default().trim();
+        truncate_chars(first, 40)
+    }
+}
+
+/// 路径比较用的归一化：统一斜杠、去掉末尾斜杠；Windows 下不分大小写。
+pub fn normalize_path(path: &str) -> String {
+    let joined = path.trim().replace('\\', "/");
+    let trimmed = joined.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 按字符截断（不会切坏多字节字符），超长时以省略号结尾。
+pub fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(text.len().min(max_chars * 4));
+    for (i, ch) in text.chars().enumerate() {
+        if i >= max_chars {
+            out.pop();
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 用户在处理面板里对「执行者询问」的答复。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerValue {
+    Approve,
+    Deny,
+    Option(String),
+    Text(String),
+}
+
+/// 一个裁决：`approve` / `deny` / `option:<id>` / `text:<内容>`。分派者的建议
+/// 与用户的答复都用这一种写法，答复执行者时按它换算。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    raw: String,
+}
+
+impl Decision {
+    /// 宽松识别：大小写不敏感，`approved` / `allowed` / `denied` / `reject` 也认。
+    pub fn parse(raw: &str) -> Option<Decision> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let (head, tail) = match raw.split_once(':') {
+            Some((head, tail)) => (head.trim().to_lowercase(), tail.trim().to_string()),
+            None => (raw.to_lowercase(), String::new()),
+        };
+        let normalized = match head.as_str() {
+            "approve" | "approved" | "allow" | "allowed" | "yes" => "approve".to_string(),
+            "deny" | "denied" | "reject" | "rejected" | "no" => "deny".to_string(),
+            "option" if !tail.is_empty() => format!("option:{tail}"),
+            "text" if !tail.is_empty() => format!("text:{tail}"),
+            _ => return None,
+        };
+        Some(Decision { raw: normalized })
+    }
+
+    /// 不识别也照样收下：当自由答复处理（分派者的建议可能是整句话）。
+    pub fn lenient(raw: &str) -> Decision {
+        Decision::parse(raw).unwrap_or_else(|| Decision {
+            raw: format!("text:{}", raw.trim()),
+        })
+    }
+
+    pub fn approve() -> Decision {
+        Decision {
+            raw: "approve".to_string(),
+        }
+    }
+
+    pub fn deny() -> Decision {
+        Decision {
+            raw: "deny".to_string(),
+        }
+    }
+
+    pub fn option(id: &str) -> Decision {
+        Decision {
+            raw: format!("option:{}", id.trim()),
+        }
+    }
+
+    pub fn text(text: &str) -> Decision {
+        Decision {
+            raw: format!("text:{}", text.trim()),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.raw
+    }
+
+    pub fn is_approve(&self) -> bool {
+        self.raw == "approve"
+    }
+
+    pub fn is_deny(&self) -> bool {
+        self.raw == "deny"
+    }
+
+    pub fn option_id(&self) -> Option<&str> {
+        self.raw.strip_prefix("option:").filter(|s| !s.is_empty())
+    }
+
+    pub fn free_text(&self) -> Option<&str> {
+        self.raw.strip_prefix("text:").filter(|s| !s.is_empty())
+    }
+
+    /// 给人看的答复。
+    pub fn label(&self) -> String {
+        if self.is_approve() {
+            return "允许".to_string();
+        }
+        if self.is_deny() {
+            return "拒绝".to_string();
+        }
+        if let Some(id) = self.option_id() {
+            return format!("选择「{id}」");
+        }
+        self.free_text()
+            .map(|t| format!("自由答复：{}", truncate_chars(t, 200)))
+            .unwrap_or_else(|| self.raw.clone())
+    }
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TaskSummaryCounters {
+    pub total_steps: u32,
+    pub completed_steps: u32,
+    pub running_steps: u32,
+    pub attention_steps: u32,
+}
+
+/// 任务列表里的一行：任务字段与汇总计数摊平在同一层（序列化后是 [`Task`] 的
+/// 全部字段加 [`TaskSummaryCounters`] 的四个计数）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskListItem {
+    #[serde(flatten)]
+    pub task: Task,
+    #[serde(flatten)]
+    pub counters: TaskSummaryCounters,
+    /// 这个任务涉及的项目路径（R4-bis）：步骤用到的项目去重，按步骤顺序；
+    /// 方案出来之前为空。
+    #[serde(default)]
+    pub project_paths: Vec<String>,
+}
+
+impl TaskListItem {
+    pub fn new(
+        task: Task,
+        counters: TaskSummaryCounters,
+        project_paths: Vec<String>,
+    ) -> TaskListItem {
+        TaskListItem {
+            task,
+            counters,
+            project_paths,
+        }
+    }
+}
+
+/// 分派者对话里的一轮（只读时间线）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DispatcherTurn {
+    pub at: i64,
+    /// 见 [`DispatcherTurn::DISPATCH`] 等常量。
+    pub kind: String,
+    pub step_id: Option<String>,
+    pub prompt: String,
+    pub output: Option<String>,
+    pub ok: bool,
+}
+
+impl DispatcherTurn {
+    /// 拆步（新任务）。
+    pub const DISPATCH: &'static str = "dispatch";
+    /// 改写方案（用户要求重新分派）。
+    pub const REPLAN: &'static str = "replan";
+    /// 复核一个步骤的执行结果。
+    pub const REVIEW: &'static str = "review";
+    /// 智能审核：裁决执行者的请求。
+    pub const DECIDE: &'static str = "decide";
+    /// 人工审核：把执行者的请求转述给用户 / 把用户的答复转达执行者。
+    pub const RELAY: &'static str = "relay";
+}
+
+/// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum TapEvent {
+    SessionResolved {
+        native_id: String,
+    },
+    Text {
+        delta: String,
+    },
+    Message {
+        role: String,
+        text: String,
+    },
+    ToolStart {
+        name: String,
+    },
+    ToolEnd {
+        name: String,
+    },
+    /// 长时工具的中间进度（如命令的流式输出）：算进展，不算回合结束。
+    ToolProgress {
+        name: String,
+    },
+    Thinking,
+    TurnComplete {
+        end: TurnEnd,
+    },
+    Error {
+        message: String,
+        recoverable: bool,
+    },
+    ApprovalRequest {
+        request_key: String,
+        approval_kind: String,
+        #[serde(default)]
+        tool: Option<String>,
+        #[serde(default)]
+        summary: Option<String>,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
+    InteractionRequest {
+        request_key: String,
+        prompt: String,
+        #[serde(default)]
+        options: Vec<TapOption>,
+        #[serde(default)]
+        allow_multiple: bool,
+        #[serde(default)]
+        allow_custom_text: bool,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TapOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// 由步骤推得任务状态。
+///
+/// `Dispatching`（分派者在工作）与 `Confirming`（方案待人确认，R1）不在这里
+/// 推：它们由引擎在状态源头显式写入，档案库写步骤时也不重算这两种任务。确认
+/// 方案（`start_task`）之后才回到这里：排队中的步骤 → `Active`。
+///
+/// 优先级从高到低：
+/// 1. 已取消 → `Cancelled`；
+/// 2. 还没有方案 → `Pending`；
+/// 3. 全部完成 → `Done`（即使某步残留着过期的注意标记）；
+/// 4. 任一步骤带着注意标记 → `Attention`——即使所有步骤都已到终态（最后一步
+///    失败也必须出现在处理面板里）；
+/// 5. 有步骤在执行 / 就绪，或有排队步骤的依赖都还有希望完成 → `Active`；
+/// 6. 剩下的只有「完成 + 跳过」→ `Done`；
+/// 7. 其余（例如最后一步被人打断、没人能再推进）→ `Attention`。
+pub fn derive_task_status(steps: &[Step], plan_present: bool, cancelled: bool) -> TaskStatus {
+    if cancelled {
+        return TaskStatus::Cancelled;
+    }
+    if !plan_present || steps.is_empty() {
+        return TaskStatus::Pending;
+    }
+    if steps.iter().all(|s| s.status == StepStatus::Completed) {
+        return TaskStatus::Done;
+    }
+    if steps.iter().any(|s| s.attention != Attention::None) {
+        return TaskStatus::Attention;
+    }
+    let by_id: std::collections::HashMap<&str, &Step> =
+        steps.iter().map(|s| (s.id.as_str(), s)).collect();
+    let live = |s: &Step| -> bool {
+        match s.status {
+            StepStatus::Running | StepStatus::Ready => true,
+            StepStatus::Queued => s.depends_on.iter().all(|dep| {
+                by_id
+                    .get(dep.as_str())
+                    .is_none_or(|d| !d.status.is_dead_end())
+            }),
+            _ => false,
+        }
+    };
+    if steps.iter().any(|s| live(s)) {
+        return TaskStatus::Active;
+    }
+    if steps
+        .iter()
+        .all(|s| matches!(s.status, StepStatus::Completed | StepStatus::Skipped))
+    {
+        return TaskStatus::Done;
+    }
+    TaskStatus::Attention
+}

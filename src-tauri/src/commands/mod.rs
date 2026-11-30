@@ -1,14 +1,17 @@
 pub(crate) mod agent_install;
 pub(crate) mod agents;
 pub(crate) mod channel_probe;
+// v0.10.0 需求2：任务指挥台（命令层；command_center_launcher 是它专用的运行时适配器）。
+pub(crate) mod command_center;
+mod command_center_launcher;
 pub(crate) mod config;
 pub(crate) mod custom_commands;
 pub(crate) mod env_check;
 pub(crate) mod memory;
+// v0.10.0 需求1：记忆与指令体系（分层记忆文件 / 机制设置 / 指令 / 导入导出 / 会话钉住）。
+pub(crate) mod memory_files;
 pub(crate) mod models;
 pub(crate) mod native_mcp;
-#[cfg(feature = "orchestrator")]
-pub(crate) mod orchestrator;
 pub(crate) mod plugin_panel;
 pub(crate) mod presets;
 pub(crate) mod projects;
@@ -16,7 +19,6 @@ pub(crate) mod runtime_update;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod skill_import;
-pub(crate) mod task;
 pub(crate) mod terminal;
 pub(crate) mod update;
 

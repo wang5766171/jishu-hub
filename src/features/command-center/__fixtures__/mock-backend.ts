@@ -1,0 +1,134 @@
+/**
+ * 测试夹具（仅测试引用）：任务指挥台的后端替身。
+ *
+ * 各测试文件自己声明 `vi.mock("@/hooks/use-invoke")`（mock 是文件作用域的），
+ * 再把 mock 函数交给 installBackend 按命令名分发数据。
+ */
+import type { Mock } from "vitest";
+import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
+import type {
+  CommandCenterAgent,
+  CommandCenterProject,
+  CommandCenterSettings,
+  CommandCenterTask,
+  CreateTaskInput,
+  DispatcherTurn,
+  StepInfo,
+  TaskDetail,
+  TaskListItem,
+  Tier,
+} from "../types";
+import { makeTask, sampleAgents, sampleModelOptions, sampleProjects, sampleSettings } from "./test-data";
+
+export interface BackendData {
+  tasks?: TaskListItem[];
+  /** 按任务 id 的详情；读不到的任务抛错（模拟后端「任务不存在」）。 */
+  details?: Record<string, TaskDetail | (() => TaskDetail)>;
+  settings?: CommandCenterSettings;
+  projects?: CommandCenterProject[];
+  agents?: CommandCenterAgent[];
+  /** 按智能体 id 的模型候选。 */
+  modelOptions?: Record<string, ModelPickerOption[]>;
+  /** 按智能体 id 的当前激活模型。 */
+  activeModels?: Record<string, { provider: string; model: string } | null>;
+  transcripts?: Record<string, DispatcherTurn[]>;
+  /** 按会话 id 的「属于哪个步骤」。 */
+  stepForSession?: Record<string, StepInfo | null>;
+  attentionCount?: number;
+  /** 「需要你处理的任务」id（入口跳转用）。 */
+  attentionTasks?: string[];
+  /** 让某些命令失败：命令名 → 报错的原话（字符串拒绝，同后端）。 */
+  fail?: Record<string, string>;
+  createTask?: (input: CreateTaskInput) => CommandCenterTask;
+  startTask?: (taskId: string) => CommandCenterTask;
+  /** 重新分派之后做什么（例如把任务改成「待确认方案」）。 */
+  replanTask?: (taskId: string, instruction: string) => void;
+  deleteTask?: (taskId: string) => void;
+}
+
+export type InvokeArgs = Record<string, unknown> | undefined;
+
+export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (cmd: string, args: InvokeArgs = {}) => {
+    const failure = data.fail?.[cmd];
+    if (failure !== undefined) return Promise.reject(failure);
+    switch (cmd) {
+      case "command_center_list_tasks":
+        return data.tasks ?? [];
+      case "command_center_get_task": {
+        const found = data.details?.[String(args.taskId)];
+        if (!found) throw new Error("任务不存在");
+        return typeof found === "function" ? found() : found;
+      }
+      case "command_center_dispatcher_transcript":
+        return data.transcripts?.[String(args.taskId)] ?? [];
+      case "command_center_settings_get":
+        return data.settings ?? sampleSettings();
+      case "command_center_settings_set":
+        data.settings = args.settings as CommandCenterSettings;
+        return args.settings;
+      case "command_center_projects":
+        return data.projects ?? sampleProjects();
+      case "command_center_agents":
+        return data.agents ?? sampleAgents();
+      case "get_model_picker_options":
+        return data.modelOptions?.[String(args.agentId)] ?? sampleModelOptions();
+      case "get_active":
+        return data.activeModels?.[String(args.agentId)] ?? { provider: "zhipu", model: "glm-5.3" };
+      case "command_center_step_for_session":
+        return data.stepForSession?.[String(args.sessionId)] ?? null;
+      case "command_center_attention_count":
+        return data.attentionCount ?? 0;
+      case "command_center_attention_tasks":
+        return data.attentionTasks ?? [];
+      case "command_center_start_task": {
+        const taskId = String(args.taskId);
+        if (data.startTask) return data.startTask(taskId);
+        // 默认：任务离开「待确认方案」，开始执行。
+        const found = data.details?.[taskId];
+        const task = found ? (typeof found === "function" ? found() : found).task : data.tasks?.find((item) => item.id === taskId);
+        if (!task) throw new Error("任务不存在");
+        task.status = "active";
+        return task;
+      }
+      case "command_center_replan_task":
+        data.replanTask?.(String(args.taskId), String(args.instruction));
+        return null;
+      case "command_center_delete_task": {
+        const taskId = String(args.taskId);
+        if (data.deleteTask) {
+          data.deleteTask(taskId);
+          return null;
+        }
+        // 默认：从列表与详情里拿掉。
+        if (data.tasks) data.tasks = data.tasks.filter((item) => item.id !== taskId);
+        if (data.details) delete data.details[taskId];
+        return null;
+      }
+      case "command_center_set_tier": {
+        // 审批档的改动记进详情（界面重查后能看到新档位）。
+        const found = data.details?.[String(args.taskId)];
+        if (found && typeof found !== "function") found.task.tier = args.tier as Tier;
+        return null;
+      }
+      case "command_center_create_task":
+        return data.createTask
+          ? data.createTask(args as unknown as CreateTaskInput)
+          : makeTask({ id: "task-new", title: String(args.goal).slice(0, 20), goal: String(args.goal) });
+      default:
+        // 动作类命令（取消 / 打断 / 推进 / …）默认成功。
+        return null;
+    }
+  });
+}
+
+/** 某个命令每次调用时的入参。 */
+export function argsOf(invokeMock: Mock, cmd: string): InvokeArgs[] {
+  return invokeMock.mock.calls.filter((call) => call[0] === cmd).map((call) => call[1]);
+}
+
+/** 调用过的全部命令名。 */
+export function commandsCalled(invokeMock: Mock): string[] {
+  return invokeMock.mock.calls.map((call) => call[0] as string);
+}

@@ -57,13 +57,12 @@ describe("v0.9.8 需求24：正在查看的会话 = 已读", () => {
     expect(getUnread("s1")).toBeUndefined();
   });
 
-  it("任务会话：选中态被直接改（任务行的打开方式），同样清除——S24-U2", () => {
-    // 修复前：任务行点开时只有「这一行正被选中」把绿点挡住，未读记录还在——切走又出现
+  it("选中态被直接改（不经打开函数），同样清除——S24-U2", () => {
     const h = mount({ withRule: true });
     setUnread("s1", "done");
 
     h.select("s1");
-    // 切到别的会话（离开任务）——未读已经清掉，不会再出现
+    // 切到别的会话——未读已经清掉，不会再出现
     h.select("s2");
     expect(getUnread("s1")).toBeUndefined();
   });
@@ -74,7 +73,6 @@ describe("v0.9.8 需求24：正在查看的会话 = 已读", () => {
     setUnread("s2", "failed");
 
     h.select("new");
-    h.select("pending-node");
     h.select(null);
 
     expect(getUnread("s1")).toBe("done");

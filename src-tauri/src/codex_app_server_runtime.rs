@@ -1161,13 +1161,10 @@ async fn try_policy_or_register(
     writer: Option<&CodexWriter>,
 ) {
     let ctx = crate::agent::policy::ApprovalContext {
-        channel: crate::agent::policy::DecisionChannel::Interactive,
         kind: crate::agent::policy::ApprovalKindWire::Other,
         session_id: session_id.to_string(),
         tool: None,
         payload: params.clone(),
-        payload_declares: false,
-        high_risk: false,
     };
     let decision = policy.evaluate(&ctx);
     let approved = match decision {

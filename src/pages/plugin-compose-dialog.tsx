@@ -72,7 +72,7 @@ export function PluginComposeDialog({
   const [sourceType, setSourceType] = useState<SourceType>("code-block");
   const [languages, setLanguages] = useState("");
   const [blockTypes, setBlockTypes] = useState("");
-  const [signals, setSignals] = useState("turn-complete, approval-request, task-run-failed");
+  const [signals, setSignals] = useState("turn-complete, approval-request");
   const [component, setComponent] = useState("render.mermaid");
   const [turnsMount, setTurnsMount] = useState<"dock-panel" | "rail-widget">("dock-panel");
   const [exportFormats, setExportFormats] = useState<string[]>([]);

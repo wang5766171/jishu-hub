@@ -24,17 +24,9 @@ export function stripImagePrompt(text: string): string {
     .trim();
 }
 
-/**
- * 剥掉任务启动包装（内部路由指令 `/jishu-task dev|research`，不属于用户原话）。
- * 回放气泡的显示、复制与搜索文本共用这一处。
- */
-export function stripTaskLaunchPrefix(text: string): string {
-  return text.replace(/^\/jishu-task(?:\s+(?:dev|research))?\s+/, "");
-}
-
-/** 用户消息里用户看得见的正文：先剥任务启动包装，再剥图片附件标记。 */
+/** 用户消息里用户看得见的正文：剥掉图片附件标记（气泡显示与搜索文本同一份）。 */
 export function userVisibleText(text: string): string {
-  return stripImagePrompt(stripTaskLaunchPrefix(text));
+  return stripImagePrompt(text);
 }
 
 const TABLE_SEPARATOR = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$/;

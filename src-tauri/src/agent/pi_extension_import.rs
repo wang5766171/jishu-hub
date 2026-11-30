@@ -208,7 +208,7 @@ pub fn scan_unregistered_extensions() -> Vec<UnregisteredExtension> {
         if path.extension().is_some_and(|e| e == "ts") {
             let rel = format!("extensions/{}", entry.file_name().to_string_lossy());
             if registered.iter().any(|r| r == &rel) {
-                continue; // 已注册（含 hub 自动部署的 conductor/html-preview 等）。
+                continue; // 已注册（含 hub 自动部署的 html-preview 等）。
             }
             let file_name = entry.file_name().to_string_lossy().into_owned();
             if ignored.iter().any(|x| x == &file_name) {

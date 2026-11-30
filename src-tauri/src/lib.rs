@@ -9,21 +9,30 @@ mod chat_tests;
 mod cli_runtime;
 mod codex_app_server_runtime;
 mod command;
+// v0.10.0 需求2：任务指挥台——引擎核心（分派 / 执行 / 复核 / 三档审批 / 看护 /
+// 档案库）。任务层不依赖任何界面框架类型；接入层在 commands/command_center*.rs，
+// 事件门在 acp_runtime。
+mod command_center;
 mod commands;
 mod config;
 // v0.9.5 需求2 测试期：后端运行时日志 → 前端日志中心桥（hub-dev-log 事件）。
 mod channel_models_store;
 mod dev_log_bridge;
 mod dialog_commands;
+mod extension_deploy;
 mod history;
 mod hub;
 mod image;
 mod llm;
+// v0.10.0 需求1：记忆与指令体系——分层记忆文件仓 / 机制设置与全局指令 / 发送前
+// 注入判定与渲染 / 会话钉住。存储层被 GUI 命令与 `jishu-cli memo` 共用。
+mod memory_files;
+mod memory_inject;
+mod memory_settings;
 mod memory_store;
 // 需求16（v0.9.8）：版本数据迁移框架（每版本 append-only 迁移注册表；
 // GUI setup 与 CLI main 双入口，数据消费者之前执行）。
 mod migrations;
-mod orchestrator;
 // v0.9.6 需求6 F3：用户消息发送受理即落盘（pending_messages.db）。
 pub mod os_adapter;
 mod pending_messages;
@@ -37,8 +46,8 @@ mod project_config;
 mod session;
 // v0.9.7 需求14：会话级模型表（模型切换只影响当前会话）。
 mod session_models;
-mod task_launch;
-mod task_plan;
+// v0.10.0 需求1：会话级钉住（对话记忆）存取。
+mod session_pinned;
 mod usage_store;
 mod util;
 
@@ -47,7 +56,7 @@ pub mod cli;
 
 use std::sync::{Arc, Mutex};
 
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 pub struct AppState {
     pub registry: Arc<agent::AgentRegistry>,
@@ -55,8 +64,6 @@ pub struct AppState {
     /// plugins.json 启停配置；plugin_reload 命令重建两者并广播
     /// plugins-changed 事件。
     pub tool_plugins: std::sync::Mutex<Vec<agent::tool_plugin::ToolPlugin>>,
-    #[cfg(feature = "orchestrator")]
-    pub task_service: std::sync::Mutex<orchestrator::TaskService>,
 }
 
 /// 安全访问 AppState：若 Mutex 中毒（某持锁线程 panic），强制恢复内部数据继续
@@ -255,8 +262,10 @@ pub fn run() {
             // 需求18：TUI jishu 命令启动自愈（幂等；缺失/死链写 shim 到 npm 全局 bin）。
             agent::jishu_self::shim::ensure_jishu_command_shim();
             let _ = hub::migrate_v0_5_0();
-            // Phase 1: 任务执行器扩展（v0.9.7 需求2 取代 conductor——去阶段化）
-            task_plan::ensure_task_runner_extension();
+            // v0.10.0：任务执行器扩展下线（现有任务实现整体清除）——回收
+            // 历史版本部署到用户机器的扩展文件 / 注册条目 / 工具名 / 技能包
+            //（幂等；取代此前每次启动重新部署该扩展的 ensure 调用）。
+            extension_deploy::retire_task_runner_extension();
             // v0.9.3 需求13 C1：内置组合式插件清单幂等部署。
             agent::plugin::ensure_builtin_composed_manifests();
             // v0.8.1 需求9/10：内置自适应插件（任务需求/流程规划）随包分发，
@@ -276,22 +285,22 @@ pub fn run() {
             agent::pi_deploy::ensure_pi_extension_deployments();
             // v0.9.5 需求5：自研 request_user_input 扩展下线（能力由 npm 包
             // rpiv-ask-user-question 的 ask_user_question 承接，确认卡链路不变）。
-            task_plan::retire_request_user_input_extension();
+            extension_deploy::retire_request_user_input_extension();
             // v0.9.3 需求22 P1/P2：审批与批次守卫扩展（自 pi 内置迁移，零 fork）。
-            task_plan::ensure_jishu_tool_approval_extension();
-            task_plan::ensure_jishu_batch_guard_extension();
+            extension_deploy::ensure_jishu_tool_approval_extension();
+            extension_deploy::ensure_jishu_batch_guard_extension();
             // 部署 session-context 扩展（session_id 注入 system prompt，取代 user message 注入）
-            task_plan::ensure_session_context_extension();
+            extension_deploy::ensure_session_context_extension();
             // v0.9.2 测试期：部署 html-preview 扩展（preview_html 工具，agent 主动渲染 HTML 预览）
-            task_plan::ensure_html_preview_extension();
+            extension_deploy::ensure_html_preview_extension();
             // v0.9.5 需求1 6b：plugin-invoke 扩展部署 + agent-tools 物化
             //（方向四：agent 按需调用插件动作）。
-            task_plan::ensure_plugin_invoke_extension();
+            extension_deploy::ensure_plugin_invoke_extension();
             // v0.9.5 需求5：自研 dispatch_subagent 扩展下线（能力由 npm 包
             // pi-subagents 的 subagent 承接，前台流式工具卡不变）+ pi-subagents
             // 运行时配置（asyncByDefault:false）+ packages 注册与插件启停对齐。
-            task_plan::retire_jishu_subagent_extension();
-            task_plan::ensure_subagents_runtime_config();
+            extension_deploy::retire_jishu_subagent_extension();
+            extension_deploy::ensure_subagents_runtime_config();
             agent::plugin::sync_pi_packages_with_plugins();
             agent::plugin::materialize_agent_tools();
             let registry = Arc::new(agent::AgentRegistry::new());
@@ -356,77 +365,6 @@ pub fn run() {
             // v0.7.0：全局 active agent 已移除（需求一：智能体切换去全局化）。
             // 各模块按自身作用域选择 agent，通过 agent_id 入参显式指定；
             // 会话与智能体在 Session 层绑定。启动时不再加载/设置全局 active。
-            // Mirror orchestrator node-agent events onto the same `agent-event`
-            // channel the chat path uses, so a task node session streams live in
-            // the UI through the identical streamStore pipeline instead of a
-            // bespoke refresh mechanism. The orchestrator core still never sees
-            // an `AppHandle` (design §3.1/D4) — it only holds this closure.
-            #[cfg(feature = "orchestrator")]
-            let task_service = {
-                let event_app = app.handle().clone();
-                let event_sink: crate::orchestrator::runtime_bridge::NodeEventSink =
-                    Arc::new(move |events, session_id: &str, agent_id: &str| {
-                        let chunks: Vec<crate::cli_runtime::AgentStreamChunk> = events
-                            .iter()
-                            .filter_map(|event| {
-                                let data = serde_json::to_value(event).ok()?;
-                                Some(crate::cli_runtime::AgentStreamChunk {
-                                    agent_id: agent_id.to_string(),
-                                    session_id: session_id.to_string(),
-                                    event_type: event.event_type().to_string(),
-                                    data,
-                                })
-                            })
-                            .collect();
-                        if !chunks.is_empty() {
-                            let _ = event_app.emit("agent-event", &chunks);
-                        }
-                    });
-                // Mirror a resolved node-session ACP control into the GUI chat
-                // state so `respond_chat_interaction` / `steer_chat` /
-                // `resolve_chat_permission` find it by session_id. Without this,
-                // answering an agent's mid-turn question during the execution
-                // phase failed with "No active ACP session found".
-                let reg_app = app.handle().clone();
-                let acp_register: crate::orchestrator::runtime_bridge::NodeAcpRegister = Arc::new(
-                    move |session_id: &str,
-                          agent_id: &str,
-                          control: crate::acp_runtime::AcpControl| {
-                        if let Ok(mut s) =
-                            reg_app.state::<std::sync::Mutex<chat::ChatState>>().lock()
-                        {
-                            match s.processes.get_mut(session_id) {
-                                Some(proc) if proc.acp.is_none() => {
-                                    proc.acp = Some(control);
-                                }
-                                None => {
-                                    s.processes.insert(
-                                        session_id.to_string(),
-                                        chat::ChatProcess {
-                                            agent_id: agent_id.to_string(),
-                                            process_id: 0,
-                                            stdin: None,
-                                            acp: Some(control),
-                                            // 节点会话由编排器自管，签名未知 → 跳过漂移检测。
-                                            spawn_signature: String::new(),
-                                            // v0.9.6 需求4：编排器节点会话无项目上下文。
-                                            project_encoded: String::new(),
-                                        },
-                                    );
-                                }
-                                _ => {}
-                            }
-                        }
-                    },
-                );
-                std::sync::Mutex::new(
-                    crate::orchestrator::TaskService::open_default_with_event_sink(
-                        registry.clone(),
-                        event_sink,
-                        acp_register,
-                    )?,
-                )
-            };
             // v0.8.1 M0：清扫上次运行残留的孤儿 pending-* 会话工具键
             // （发送中断未迁移的占位条目，防跨草稿会话串扰）。
             agent::tool_plugin::cleanup_stale_pending_sessions();
@@ -458,10 +396,12 @@ pub fn run() {
             app.manage(Mutex::new(AppState {
                 registry,
                 tool_plugins: std::sync::Mutex::new(tool_plugins),
-                #[cfg(feature = "orchestrator")]
-                task_service,
             }));
             app.manage(std::sync::Mutex::new(chat::ChatState::new()));
+            // v0.10.0 需求2：任务指挥台——打开任务档案库、装事件门、起巡检循环。
+            // 必须在上面两项登记之后（它的适配器按需现取登记簿与会话进程表）。
+            // 档案库打不开不阻断启动：服务留空，命令返回一句说明。
+            commands::command_center::setup(app.handle());
             if let Ok(pinned) = hub::load_always_on_top() {
                 if pinned {
                     if let Some(window) = app.get_webview_window("main") {
@@ -555,6 +495,10 @@ pub fn run() {
             commands::projects::save_project_settings,
             commands::projects::save_project_settings_local,
             commands::projects::load_claude_md,
+            // v0.10.0 需求1：项目指令可视化（路径表经 adapter）。
+            commands::projects::project_instruction_list,
+            commands::projects::project_instruction_read,
+            commands::projects::project_instruction_write,
             commands::projects::load_project_metas,
             commands::projects::save_project_meta,
             commands::projects::get_level1_dir_cmd,
@@ -642,7 +586,6 @@ pub fn run() {
             commands::agents::pi_package_installed_versions,
             commands::sessions::hub_plugin_sessions,
             commands::sessions::usage_session,
-            commands::sessions::task_artifacts_list,
             commands::agents::pi_package_builtin_pins,
             commands::agents::pi_package_install_online,
             commands::agents::pi_package_install_confirmed,
@@ -682,8 +625,32 @@ pub fn run() {
             commands::sessions::persist_agent_turn,
             commands::memory::memory_set,
             commands::memory::memory_get,
-            commands::memory::memory_list,
-            commands::memory::memory_delete,
+            // v0.10.0 需求1：记忆与指令体系（分层记忆文件 / 机制设置 / 全局指令 /
+            // 导入导出 / 会话钉住 / 会话头徽标数据）。命令名 `memory_list` /
+            // `memory_delete` 归这一组——旧 KV 的同名 IPC 命令已移除（Tauri 命令名
+            // 必须唯一；移除前前端无调用方）。
+            commands::memory_files::memory_list,
+            commands::memory_files::memory_read,
+            commands::memory_files::memory_add,
+            commands::memory_files::memory_update,
+            commands::memory_files::memory_delete,
+            commands::memory_files::memory_search,
+            commands::memory_files::memory_check,
+            commands::memory_files::memory_settings_get,
+            commands::memory_files::memory_settings_set,
+            commands::memory_files::memory_instruction_get,
+            commands::memory_files::memory_instruction_save,
+            commands::memory_files::memory_instruction_restore,
+            commands::memory_files::memory_export,
+            commands::memory_files::memory_import_preview,
+            commands::memory_files::memory_import_apply,
+            commands::memory_files::memory_pin_list,
+            commands::memory_files::memory_pin_add,
+            commands::memory_files::memory_pin_update,
+            commands::memory_files::memory_pin_remove,
+            commands::memory_files::memory_pin_to_project,
+            commands::memory_files::memory_counts,
+            commands::memory_files::memory_heads,
             commands::update::check_available_updates,
             commands::update::check_for_update,
             commands::update::download_update,
@@ -708,101 +675,35 @@ pub fn run() {
             image::read_image_as_data_url,
             image::read_file_as_base64,
             image::get_clipboard_file_paths,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_create_graph,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_graph,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_latest_graph_for_project,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_graphs_for_project,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_node_session_ids,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_node_sessions,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_attempt_dispatches,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_delete_graph,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_task_conversation,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_submit_task_interaction,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_submit_task_message,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_revision,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_apply_commands,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_validate_commands,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_generate_proposal,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_steer_planner,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_stop_planner_turn,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_start_run,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_propose_run_revision,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_apply_run_revision,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_runs,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_node_runs,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_attempt,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_run_projection,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_pause_run,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_resume_run,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_cancel_run,
-            commands::orchestrator::orchestrator_retry_node,
-            commands::orchestrator::orchestrator_skip_node,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_pending_approvals,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_resolve_approval,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_run_events_after,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_artifacts,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_artifact,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_get_diff,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_list_revisions,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_checkout_draft_revision,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_choose_recovery,
-            #[cfg(feature = "orchestrator")]
-            commands::orchestrator::orchestrator_attach_repair,
-            commands::task::task_launch_list_sessions,
-            commands::task::task_launch_mark_session,
-            commands::task::task_launch_start_run,
-            commands::task::task_launch_attach_graph,
-            commands::task::task_launch_sync_run_status,
-            commands::task::task_launch_get_instance,
-            commands::task::task_launch_create_from_existing_graph,
-            commands::task::task_launch_rename_task,
-            commands::task::task_launch_delete_task,
-            commands::task::runner_load_task_state,
-            commands::task::runner_update_steps,
-            commands::task::task_get_no_ask,
-            commands::task::task_set_no_ask,
             commands::native_mcp::native_mcp_list,
             commands::native_mcp::native_mcp_upsert,
             commands::native_mcp::native_mcp_remove,
             commands::native_mcp::native_mcp_toggle,
             commands::models::test_model,
             commands::models::test_llm_connection,
+            // v0.10.0 需求2：任务指挥台（命令名与入参以前端 features/command-center/api.ts 为准）。
+            commands::command_center::command_center_projects,
+            commands::command_center::command_center_agents,
+            commands::command_center::command_center_create_task,
+            commands::command_center::command_center_list_tasks,
+            commands::command_center::command_center_get_task,
+            commands::command_center::command_center_dispatcher_transcript,
+            commands::command_center::command_center_cancel_task,
+            // v0.10.0 评审修复轮：方案确认（R1）、删除已结束任务、需要处理的任务（S7）。
+            commands::command_center::command_center_start_task,
+            commands::command_center::command_center_delete_task,
+            commands::command_center::command_center_attention_tasks,
+            commands::command_center::command_center_replan_task,
+            commands::command_center::command_center_set_tier,
+            commands::command_center::command_center_interrupt_step,
+            commands::command_center::command_center_advance_step,
+            commands::command_center::command_center_retry_step,
+            commands::command_center::command_center_skip_step,
+            commands::command_center::command_center_answer_request,
+            commands::command_center::command_center_settings_get,
+            commands::command_center::command_center_settings_set,
+            commands::command_center::command_center_step_for_session,
+            commands::command_center::command_center_attention_count,
         ])
         // v0.9.7 需求12：带 RunEvent 回调运行——Exit 时杀光预连接池进程
         //（池进程无连接循环看护，不清理会残留成孤儿 jishu agent 进程）。

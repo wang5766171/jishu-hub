@@ -1,0 +1,282 @@
+/**
+ * 任务指挥台——跨端数据类型（v0.10.0 需求2）。
+ *
+ * 镜像后端任务层的模型：**跨端字段一律 snake_case**，命令入参在 api.ts 里
+ * 转成 camelCase。时间戳一律是 unix 毫秒。可选字段后端给 `null`，这里按
+ * `| null` 声明，读取处不再判 undefined。
+ *
+ * 字段集与后端结构体逐字段对齐（守卫见 src/pages/cross-boundary-contract.test.ts）：
+ * 后端结构体有的字段这里都要列出——哪怕界面暂时不读。
+ */
+
+/** 审批档（按任务选定，可随时改，只对之后到达的执行者请求生效）。 */
+export type Tier = "full_auto" | "smart_review" | "manual_review";
+
+export type TaskStatus =
+  /** 还没有方案。 */
+  | "pending"
+  /** 分派者正在拆步 / 改写方案。 */
+  | "dispatching"
+  /** 方案已出，等人确认后才开始执行（v0.10.0 评审 R1）。 */
+  | "confirming"
+  | "active"
+  | "attention"
+  | "done"
+  | "cancelled";
+
+export type StepStatus =
+  | "queued"
+  | "ready"
+  | "running"
+  | "completed"
+  | "failed"
+  | "interrupted"
+  | "blocked"
+  | "skipped"
+  | "cancelled";
+
+/** 步骤上「需要人留意」的标记。 */
+export type Attention = "none" | "stuck" | "blocked" | "failed" | "manual_review";
+
+export type RequestKind = "approval" | "interaction";
+
+/** 请求记录的状态：已接管 / 自动答复 / 分派者已裁决 / 已转述给用户 / 用户已答复 / 已答复执行者 / 处理失败。 */
+export type RequestState =
+  | "held"
+  | "auto"
+  | "decided"
+  | "escalated"
+  | "answered"
+  | "resolved"
+  | "failed";
+
+/** 请求的风险等级：普通 / 高风险（删除文件、改动项目外的内容、推送、安装依赖等）。 */
+export type RequestRisk = "normal" | "high";
+
+/** 请求为什么转给了人：`high_risk` = 全托管下因为高风险才转来（不经分派者）；其余为 null。 */
+export type EscalatedReason = "high_risk";
+
+/** 分派者对话里一轮的种类。 */
+export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay";
+
+export interface CommandCenterProject {
+  path: string;
+  name: string;
+  /** 给人看的名字；几个项目同名时带上上级目录（例如 `test（work）`）。 */
+  display_name: string;
+}
+
+/** 智能体不能在指挥台里用的原因：只支持命令行方式 / 尚未安装。 */
+export type UnusableReason = "cli_transport" | "not_installed";
+
+/** 全部智能体（可用的与不可用的都在；不可用的在界面上禁用并写明原因）。 */
+export interface CommandCenterAgent {
+  id: string;
+  label: string;
+  usable: boolean;
+  unusable_reason: UnusableReason | null;
+}
+
+export interface CommandCenterTask {
+  id: string;
+  title: string;
+  goal: string;
+  acceptance: string | null;
+  /** 用户限定的项目范围（路径）；空 = 不限。任务上没有「所属项目」。 */
+  project_scope: string[];
+  tier: Tier;
+  status: TaskStatus;
+  dispatcher_agent_id: string;
+  dispatcher_provider: string | null;
+  dispatcher_model: string | null;
+  dispatcher_session_id: string | null;
+  executor_agent_id: string | null;
+  plan_summary: string | null;
+  created_at: number;
+  updated_at: number;
+  finished_at: number | null;
+}
+
+/** 任务列表项：任务字段 + 汇总计数（扁平）+ 涉及的项目。 */
+export interface TaskListItem extends CommandCenterTask {
+  total_steps: number;
+  completed_steps: number;
+  running_steps: number;
+  attention_steps: number;
+  /** 这个任务的步骤落在了哪些项目（路径，去重）。 */
+  project_paths: string[];
+}
+
+/** 步骤最近的一条进展（只在步骤这一轮还在跑的时候给，最多 3 条，旧的在前；不落库，重启后为空）。 */
+export interface ProgressSnippet {
+  at: number;
+  kind: "tool_start" | "tool_end" | "text";
+  text: string;
+}
+
+export interface CommandCenterStep {
+  id: string;
+  task_id: string;
+  /** 从 1 开始的显示序号。 */
+  position: number;
+  title: string;
+  instruction: string;
+  project_path: string;
+  /** 依赖的步骤 id（全部完成后本步骤才会开始）。 */
+  depends_on: string[];
+  /** 为空 = 用任务的默认执行智能体。 */
+  agent_id: string | null;
+  status: StepStatus;
+  /** 本次执行里已经发起过几轮（含自动重试）。 */
+  attempt: number;
+  rework_rounds: number;
+  /** 执行者会话的真实会话号。 */
+  session_id: string | null;
+  result_summary: string | null;
+  error: string | null;
+  attention: Attention;
+  suspected_stuck: boolean;
+  /** 被标「疑似卡住」的时刻。 */
+  stuck_since: number | null;
+  recent_progress: ProgressSnippet[];
+  /** 领取执行权时写入的标记与时刻（界面不读，列出只为与后端字段集对齐）。 */
+  lease_token: string | null;
+  lease_at: number | null;
+  /** 最近一次有进展的时刻。 */
+  last_progress_at: number | null;
+  started_at: number | null;
+  finished_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** 时间线上的一条记录；`text` 是直接给用户看的一句话。 */
+export interface TaskEvent {
+  seq: number;
+  task_id: string;
+  step_id: string | null;
+  at: number;
+  kind: string;
+  text: string;
+  data?: unknown;
+}
+
+/**
+ * 被接管的执行者请求的内容。审批 → {tool?, summary?, approval_kind?}；
+ * 提问 → {prompt, options, allow_multiple, allow_custom_text}。
+ * 各字段一律按可选读取（见 labels.ts 的 readRequestView），后端少给字段时界面降级而不报错。
+ */
+export interface RequestPayload {
+  tool?: string | null;
+  summary?: string | null;
+  approval_kind?: string | null;
+  prompt?: string | null;
+  options?: RequestOption[] | null;
+  allow_multiple?: boolean | null;
+  allow_custom_text?: boolean | null;
+}
+
+export interface RequestOption {
+  id: string;
+  label: string;
+  description?: string | null;
+}
+
+export interface RequestRecord {
+  id: string;
+  task_id: string;
+  step_id: string | null;
+  /** 请求到达时会话所用的键（界面不读，列出只为与后端字段集对齐）。 */
+  session_key: string;
+  kind: RequestKind;
+  /** 运行时的请求号（界面不读，列出只为与后端字段集对齐）。 */
+  request_key: string;
+  payload: RequestPayload | null;
+  state: RequestState;
+  /** 请求到达时任务的审批档。 */
+  tier: Tier;
+  risk: RequestRisk;
+  /** 为什么转给了人；见 EscalatedReason。 */
+  escalated_reason: EscalatedReason | null;
+  /** 分派者转述给用户的问题（人工审核）。 */
+  dispatcher_summary: string | null;
+  /** 分派者的建议：approve / deny / option:<id> / text:<内容>。 */
+  dispatcher_suggestion: string | null;
+  /** 分派者为什么这么建议。 */
+  dispatcher_reason: string | null;
+  final_answer: string | null;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+export interface TaskDetail {
+  task: CommandCenterTask;
+  steps: CommandCenterStep[];
+  /** 旧的在前、新的在后。 */
+  events: TaskEvent[];
+  open_requests: RequestRecord[];
+}
+
+/** 分派者对话里的一轮（只读）。 */
+export interface DispatcherTurn {
+  at: number;
+  kind: DispatcherTurnKind;
+  step_id: string | null;
+  prompt: string;
+  output: string | null;
+  ok: boolean;
+}
+
+export interface StepBrief {
+  id: string;
+  title: string;
+  status: StepStatus;
+  attention: Attention;
+  project_path: string;
+  /** 这个步骤的执行者会话号（还没解析出来时为 null）：侧边面板据此打开别的步骤。 */
+  session_id: string | null;
+  suspected_stuck: boolean;
+}
+
+/** 某个会话所属步骤的全貌（会话页侧边任务面板用）。 */
+export interface StepInfo {
+  task_id: string;
+  task_title: string;
+  step_id: string;
+  step_title: string;
+  step_status: StepStatus;
+  attention: Attention;
+  project_path: string;
+  session_id: string | null;
+  steps: StepBrief[];
+}
+
+export interface CommandCenterSettings {
+  /** 多少秒没有新进展标「疑似卡住」（60–3600）。 */
+  stuck_threshold_secs: number;
+  /** 每个任务同时执行的步骤上限（1–8）。 */
+  max_parallel_steps: number;
+  dispatch_timeout_secs: number;
+  /** 建任务后先确认分派方案，确认了才开始执行（默认开）。 */
+  confirm_plan: boolean;
+}
+
+/** 用户在处理面板里对「执行者询问」的答复（命令入参）。 */
+export type AnswerValue =
+  | { kind: "approve" }
+  | { kind: "deny" }
+  | { kind: "option"; value: string }
+  | { kind: "text"; value: string };
+
+/** 新建任务的入参（命令入参形状）。 */
+export interface CreateTaskInput {
+  goal: string;
+  acceptance: string | null;
+  projectScope: string[];
+  tier: Tier;
+  dispatcherAgentId: string;
+  /** 为 null = 用分派智能体的默认模型。 */
+  dispatcherProvider: string | null;
+  dispatcherModel: string | null;
+  executorAgentId: string;
+}

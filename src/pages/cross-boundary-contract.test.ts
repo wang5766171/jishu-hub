@@ -16,8 +16,6 @@ const repoRoot = join(__dirname, "..", "..");
 const piindexRs = readFileSync(join(repoRoot, "src-tauri", "src", "agent", "piindex.rs"), "utf-8");
 const marketPageTs = readFileSync(join(repoRoot, "src", "pages", "plugin-market.tsx"), "utf-8");
 const updatesTs = readFileSync(join(repoRoot, "src", "pages", "plugin-market-updates.ts"), "utf-8");
-const sessionBindingRs = readFileSync(join(repoRoot, "src-tauri", "src", "task_launch", "session_binding.rs"), "utf-8");
-const chatInputTs = readFileSync(join(repoRoot, "src", "components", "sessions", "chat-input.tsx"), "utf-8");
 
 /** 提取 Rust struct 的字段名（`pub name: Type,` → name）。 */
 function rustStructFields(rs: string, struct: string): string[] {
@@ -74,12 +72,287 @@ describe("跨端契约：piindex 更新状态字段（snake_case 冻结口径）
   });
 });
 
-describe("跨端契约：任务模式首条消息的任务意图（嵌套参数，键名 Tauri 不做驼峰转换）", () => {
-  it("TaskLaunchIntent：Rust 字段 ↔ 前端放上线路的键 逐字段一致", () => {
-    // 收口轮教训：前端传了驼峰（skillId）、后端要下划线（skill_id），参数校验直接拒绝——每个新任务的第一条
-    // 消息都发不出去，界面停在「正在赶来」。两边各自的替身都自洽，单测全绿；只有把两边的字段名放在一起比才露馅。
-    expect(tsInterfaceFields(chatInputTs, "ChatInputTaskLaunch")).toEqual(
-      rustStructFields(sessionBindingRs, "TaskLaunchIntent"),
+// ── 任务指挥台（v0.10.0 需求2）─────────────────────────────────────────────
+//
+// 契约口径（features/command-center/types.ts 头部注释）：返回值字段一律
+// snake_case，命令入参在 api.ts 里是 camelCase（Tauri 自动对应到 Rust 的
+// snake_case 形参）。这里的失败 = 字段漂移 / 命令名漂移 / 入参名漂移，而不是
+// 等用户在界面上看到一片空白。
+const commandCenterModelRs = readFileSync(
+  join(repoRoot, "src-tauri", "src", "command_center", "model.rs"),
+  "utf-8",
+);
+const commandCenterCommandsRs = readFileSync(
+  join(repoRoot, "src-tauri", "src", "commands", "command_center.rs"),
+  "utf-8",
+);
+const libRs = readFileSync(join(repoRoot, "src-tauri", "src", "lib.rs"), "utf-8");
+const commandCenterTypesTs = readFileSync(
+  join(repoRoot, "src", "features", "command-center", "types.ts"),
+  "utf-8",
+);
+const commandCenterApiTs = readFileSync(
+  join(repoRoot, "src", "features", "command-center", "api.ts"),
+  "utf-8",
+);
+
+/** 从 `openIndex`（指向 `{`）起按花括号配平取出一段正文。注释里成对出现的花括号
+ *  不影响配平——比 `[^}]*` 稳（后者会被注释里的第一个 `}` 截断）。 */
+function balancedBody(source: string, openIndex: number): string {
+  let depth = 0;
+  for (let i = openIndex; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex + 1, i);
+    }
+  }
+  throw new Error("花括号不配平");
+}
+
+/** 提取任意 Rust 源文件里某个 struct 的字段名（`pub struct` 与 `pub(crate) struct` 都认）。 */
+function rustStructFieldsIn(rs: string, struct: string, file: string): string[] {
+  const m = rs.match(new RegExp(`pub(?:\\(crate\\))? struct ${struct} \\{`));
+  if (!m || m.index === undefined) throw new Error(`struct ${struct} not found in ${file}`);
+  const body = balancedBody(rs, m.index + m[0].length - 1);
+  return [...body.matchAll(/^\s*pub (\w+):/gm)].map((x) => x[1]);
+}
+
+/** Rust struct 声明的正文（连同属性与注释），给要看 `#[serde(...)]` 的用例用。 */
+function rustStructBodyIn(rs: string, struct: string, file: string): string {
+  const m = rs.match(new RegExp(`pub(?:\\(crate\\))? struct ${struct} \\{`));
+  if (!m || m.index === undefined) throw new Error(`struct ${struct} not found in ${file}`);
+  return balancedBody(rs, m.index + m[0].length - 1);
+}
+
+/** 提取 TS interface 的字段名；认 `interface X extends Y {`。 */
+function tsInterfaceFieldsExt(ts: string, iface: string): string[] {
+  const m = ts.match(new RegExp(`interface ${iface}(?: extends \\w+)? \\{`));
+  if (!m || m.index === undefined) throw new Error(`interface ${iface} not found`);
+  const body = balancedBody(ts, m.index + m[0].length - 1);
+  return [...body.matchAll(/^\s*(\w+)[?]?:/gm)].map((x) => x[1]);
+}
+
+const sortedFields = (xs: string[]) => [...xs].sort();
+
+/** `snake_case` → `camelCase`（Tauri 命令入参的默认对应规则）。 */
+const toCamel = (name: string) => name.replace(/_([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+
+describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface，snake_case 字段逐一对齐）", () => {
+  // 形状完全一致的几个：Rust 与 TS 字段集合相等。
+  const same: Array<[string, string]> = [
+    ["Task", "CommandCenterTask"],
+    ["TaskEvent", "TaskEvent"],
+    ["TaskDetail", "TaskDetail"],
+    ["DispatcherTurn", "DispatcherTurn"],
+    ["StepInfo", "StepInfo"],
+    // 侧边面板按步骤的执行者会话号打开别的步骤：简要清单的字段界面全都读到。
+    ["StepBrief", "StepBrief"],
+    ["CcSettings", "CommandCenterSettings"],
+    // v0.10.0 评审轮：步骤与请求记录改成整份对齐（含租约 / 会话键这些界面不读的内部字段），
+    // 新增 recent_progress、risk、escalated_reason、dispatcher_reason 一并守住。
+    ["Step", "CommandCenterStep"],
+    ["RequestRecord", "RequestRecord"],
+    // 疑似卡住卡上的「最近进展」（评审 R3）。
+    ["ProgressSnippet", "ProgressSnippet"],
+  ];
+  it.each(same)("Rust %s ↔ TS %s 字段集合一致", (rustStruct, tsInterface) => {
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
+      sortedFields(rustStructFieldsIn(commandCenterModelRs, rustStruct, "model.rs")),
     );
+  });
+
+  // 命令层的两个候选结构体（项目 / 智能体）定义在 commands/command_center.rs。
+  const commandLayerSame: Array<[string, string]> = [
+    ["CommandCenterProject", "CommandCenterProject"],
+    ["CommandCenterAgent", "CommandCenterAgent"],
+  ];
+  it.each(commandLayerSame)("Rust %s ↔ TS %s 字段集合一致（命令层候选数据）", (rustStruct, tsInterface) => {
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
+      sortedFields(rustStructFieldsIn(commandCenterCommandsRs, rustStruct, "commands/command_center.rs")),
+    );
+  });
+
+  // v0.10.0 评审轮冻结契约里新增 / 改动的字段：两边都必须有，缺一个就是漂移。
+  const frozen: Array<{ file: string; fileLabel: string; struct: string; ts: string; fields: string[] }> = [
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskStatus", ts: "TaskStatus", fields: ["confirming"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskListItem", ts: "TaskListItem", fields: ["project_paths"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Step", ts: "CommandCenterStep", fields: ["recent_progress"] },
+    {
+      file: commandCenterModelRs,
+      fileLabel: "model.rs",
+      struct: "RequestRecord",
+      ts: "RequestRecord",
+      fields: ["risk", "escalated_reason", "dispatcher_reason"],
+    },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "CcSettings", ts: "CommandCenterSettings", fields: ["confirm_plan"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id"] },
+    { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterProject", ts: "CommandCenterProject", fields: ["display_name"] },
+    { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterAgent", ts: "CommandCenterAgent", fields: ["usable", "unusable_reason"] },
+  ];
+  it.each(frozen)(
+    "$struct ↔ $ts 都含本轮新增字段 $fields",
+    ({ file, fileLabel, struct, ts, fields }) => {
+      const rustFields = struct === "TaskStatus"
+        ? rustEnumVariants(file, struct, fileLabel)
+        : rustStructFieldsIn(file, struct, fileLabel);
+      const tsFields = ts === "TaskStatus" ? tsUnionValues(commandCenterTypesTs, ts) : allTsFields(ts);
+      for (const field of fields) {
+        expect(rustFields, `Rust ${struct}.${field}`).toContain(field);
+        expect(tsFields, `TS ${ts}.${field}`).toContain(field);
+      }
+    },
+  );
+
+  /** TS 接口自己的字段；`TaskListItem` 继承自 `CommandCenterTask`，把父类字段并进来。 */
+  function allTsFields(ts: string): string[] {
+    const own = tsInterfaceFieldsExt(commandCenterTypesTs, ts);
+    if (ts === "TaskListItem") return [...own, ...tsInterfaceFieldsExt(commandCenterTypesTs, "CommandCenterTask")];
+    return own;
+  }
+
+  /** Rust 枚举的取值（`#[serde(rename_all = "snake_case")]` 之后的 snake_case 名）。 */
+  function rustEnumVariants(rs: string, enumName: string, file: string): string[] {
+    const m = rs.match(new RegExp(`pub enum ${enumName} \\{`));
+    if (!m || m.index === undefined) throw new Error(`enum ${enumName} not found in ${file}`);
+    const body = balancedBody(rs, m.index + m[0].length - 1).replace(/\/\/[^\n]*/g, "");
+    return [...body.matchAll(/^\s*([A-Z]\w*)\s*,/gm)].map((x) =>
+      x[1].replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase(),
+    );
+  }
+
+  /** TS 字符串字面量联合类型的取值。 */
+  function tsUnionValues(ts: string, name: string): string[] {
+    const m = ts.match(new RegExp(`export type ${name} =([\\s\\S]*?);`));
+    if (!m) throw new Error(`type ${name} not found`);
+    return [...m[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
+  }
+
+  it("任务状态取值：Rust 枚举 ↔ TS 联合类型一一对应（含「待确认方案」）", () => {
+    expect(sortedFields(tsUnionValues(commandCenterTypesTs, "TaskStatus"))).toEqual(
+      sortedFields(rustEnumVariants(commandCenterModelRs, "TaskStatus", "model.rs")),
+    );
+    expect(tsUnionValues(commandCenterTypesTs, "TaskStatus")).toContain("confirming");
+  });
+
+
+  it("设置里没有「单轮执行时间上限」（看护只呈报不处置）：两边都不再有 turn_timeout_secs", () => {
+    expect(rustStructFieldsIn(commandCenterModelRs, "CcSettings", "model.rs")).not.toContain("turn_timeout_secs");
+    expect(tsInterfaceFieldsExt(commandCenterTypesTs, "CommandCenterSettings")).not.toContain("turn_timeout_secs");
+  });
+
+  it("任务列表项是摊平的：Task 的字段 + 四个计数 + 涉及的项目在同一层", () => {
+    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths`。
+    const body = rustStructBodyIn(commandCenterModelRs, "TaskListItem", "model.rs");
+    expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub task: Task,/);
+    expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub counters: TaskSummaryCounters,/);
+    expect(rustStructFieldsIn(commandCenterModelRs, "TaskListItem", "model.rs").sort()).toEqual([
+      "counters",
+      "project_paths",
+      "task",
+    ]);
+    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数与 project_paths，与 Rust 一致。
+    const counters = rustStructFieldsIn(commandCenterModelRs, "TaskSummaryCounters", "model.rs");
+    expect(sortedFields(counters)).toEqual(["attention_steps", "completed_steps", "running_steps", "total_steps"]);
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, "TaskListItem"))).toEqual(
+      sortedFields([...counters, "project_paths"]),
+    );
+    // 摊平后没有重名（serde 的 flatten 遇到重名会相互覆盖）。
+    const taskFields = rustStructFieldsIn(commandCenterModelRs, "Task", "model.rs");
+    expect(counters.filter((c) => taskFields.includes(c))).toEqual([]);
+    expect(taskFields).not.toContain("project_paths");
+  });
+});
+
+describe("跨端契约：任务指挥台的后端错误前缀（Rust 常量 ↔ 前端剥离的前缀）", () => {
+  const labelsTs = readFileSync(join(repoRoot, "src", "features", "command-center", "labels.ts"), "utf-8");
+
+  it("Rust 的三个错误前缀常量与前端 labels.ts 里要剥离的前缀逐个一致", () => {
+    const rustPrefixes = [...commandCenterModelRs.matchAll(/pub const (ERR_TASK_\w+): &str = "([A-Z_]+:)";/g)].map(
+      (m) => m[2],
+    );
+    expect(rustPrefixes.length).toBeGreaterThan(0);
+    const m = labelsTs.match(/const ERROR_PREFIXES = \[([\s\S]*?)\] as const;/);
+    expect(m, "labels.ts 应有 ERROR_PREFIXES").toBeTruthy();
+    const tsPrefixes = [...m![1].matchAll(/"([A-Z_]+)"/g)].map((x) => `${x[1]}:`);
+    expect(sortedFields(tsPrefixes)).toEqual(sortedFields(rustPrefixes));
+    expect(tsPrefixes).toEqual(
+      expect.arrayContaining(["TASK_NOT_CONFIRMABLE:", "TASK_NOT_FINISHED:", "TASK_DONE:"]),
+    );
+  });
+});
+
+describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔ api.ts 调用 ↔ 入参名）", () => {
+  const rustCommands = [...commandCenterCommandsRs.matchAll(
+    /#\[tauri::command\]\s*pub\(crate\) async fn (command_center_\w+)/g,
+  )].map((m) => m[1]);
+  const apiCommands = [...new Set(
+    [...commandCenterApiTs.matchAll(/"(command_center_\w+)"/g)].map((m) => m[1]),
+  )];
+
+  it("Rust 命令清单（锚定，防止无意增删）", () => {
+    expect([...rustCommands].sort()).toEqual([
+      "command_center_advance_step",
+      "command_center_agents",
+      "command_center_answer_request",
+      "command_center_attention_count",
+      // v0.10.0 评审轮：入口跳转落到第一个需要你处理的任务（R4 ②）。
+      "command_center_attention_tasks",
+      "command_center_cancel_task",
+      "command_center_create_task",
+      "command_center_delete_task",
+      "command_center_dispatcher_transcript",
+      "command_center_get_task",
+      "command_center_interrupt_step",
+      "command_center_list_tasks",
+      "command_center_projects",
+      "command_center_replan_task",
+      "command_center_retry_step",
+      "command_center_set_tier",
+      "command_center_settings_get",
+      "command_center_settings_set",
+      "command_center_skip_step",
+      "command_center_start_task",
+      "command_center_step_for_session",
+    ]);
+  });
+
+  it("api.ts 调用的每个命令后端都有，且都注册进了 generate_handler!", () => {
+    expect(sortedFields(apiCommands)).toEqual(sortedFields(rustCommands));
+    for (const name of rustCommands) {
+      expect(libRs, `${name} 应注册进 generate_handler!`).toContain(`commands::command_center::${name},`);
+    }
+  });
+
+  /** api.ts 里某个命令的入参名（对象字面量的键；`{ taskId }` 简写也算）。 */
+  function apiArgs(name: string): string[] {
+    const at = commandCenterApiTs.indexOf(`"${name}"`);
+    if (at < 0) throw new Error(`api.ts 没有调用 ${name}`);
+    const rest = commandCenterApiTs.slice(at + name.length + 2);
+    const open = rest.match(/^\s*,\s*\{/);
+    if (!open) return [];
+    const body = rest.slice(open[0].length);
+    const end = body.indexOf("}");
+    return body
+      .slice(0, end)
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item !== "")
+      .map((item) => item.split(":")[0].trim());
+  }
+
+  /** Rust 命令的业务形参名（去掉框架注入的 app / cc），转成 camelCase。 */
+  function rustArgs(name: string): string[] {
+    const m = commandCenterCommandsRs.match(new RegExp(`fn ${name}\\(([\\s\\S]*?)\\)\\s*->`));
+    if (!m) throw new Error(`Rust 里找不到命令 ${name}`);
+    return [...m[1].matchAll(/^\s*(\w+):/gm)]
+      .map((x) => x[1])
+      .filter((param) => param !== "app" && param !== "cc")
+      .map(toCamel);
+  }
+
+  it.each(rustCommands)("%s：api.ts 的入参名 = Rust 形参名的 camelCase", (name) => {
+    expect(sortedFields(apiArgs(name))).toEqual(sortedFields(rustArgs(name)));
   });
 });

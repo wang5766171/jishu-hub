@@ -17,7 +17,7 @@ import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { composedIdTaken, slugify, tomlStr } from "./plugin-wizard-utils";
 
-type HybridSourceType = "messages" | "turns" | "task" | "stream-state";
+type HybridSourceType = "messages" | "turns" | "stream-state";
 type HybridMount = "dock-panel" | "rail-widget" | "sidebar-panel" | "composer-trailing" | "menu";
 
 // 三轮评审 P1-5：label/hint 全改 i18n 键（渲染点翻译，语言切换即生效——
@@ -25,7 +25,6 @@ type HybridMount = "dock-panel" | "rail-widget" | "sidebar-panel" | "composer-tr
 const SOURCE_TYPES: Array<{ value: HybridSourceType; labelKey: string; hintKey: string }> = [
   { value: "messages", labelKey: "plugins.wiz.srcMessages", hintKey: "plugins.wiz.srcHintMessages" },
   { value: "turns", labelKey: "plugins.wiz.srcTurns", hintKey: "plugins.wiz.srcHintTurns" },
-  { value: "task", labelKey: "plugins.wiz.srcTask", hintKey: "plugins.wiz.srcHintTask" },
   { value: "stream-state", labelKey: "plugins.wiz.srcStreamState", hintKey: "plugins.wiz.srcHintStreamState" },
 ];
 
@@ -47,10 +46,7 @@ function templateCode(id: string, sourceType: HybridSourceType): string {
     return api.h("div", { className: "p-2 text-sm" },
       api.h("span", { className: "text-muted-foreground" },
         "共 " + turns.length + " 轮" + (last?.cost ? " · 本轮 ¥" + last.cost : "")));`
-      : sourceType === "task"
-        ? `    const task = props.payload.task;
-    return api.h("div", { className: "p-2 text-sm" }, task ? task.title : "暂无任务");`
-        : `    const data = props.payload.data ?? [];
+      : `    const data = props.payload.data ?? [];
     return api.h("div", { className: "p-2 text-sm" },
       api.h("div", { className: "font-medium" }, "共 " + data.length + " 条"),
       data.slice(-3).map((m, i) =>

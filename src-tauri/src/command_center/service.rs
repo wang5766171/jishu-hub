@@ -1,0 +1,815 @@
+//! v0.10.0 需求2：任务指挥台——运行态、事件门入口、定时巡检、对外查询。
+//!
+//! 本模块是 [`CommandCenterService`] 的外壳：运行态（在册会话、等待回音的
+//! 分派者调用、被接管的请求）、事件门的入口 [`CommandCenterService::on_events`]、
+//! 每两秒一次的巡检 [`CommandCenterService::tick`]、启动恢复与只读查询。
+//! 推导状态的逻辑在别的文件里，都是同一个类型的 `impl` 块：`engine.rs`
+//! （调度 / 执行 / 复核）、`caretaker.rs`（看护）、`approval.rs`（三档审批）、
+//! 本目录的 `mod.rs`（出方案、任务级操作、人的介入）。回合追踪的数据结构与
+//! 事件吸收在 `launcher.rs`。
+//!
+//! ## 一个步骤的一生
+//!
+//! ```text
+//! Queued ─依赖全部完成─▶ Ready ─领到并行名额─▶ Running ─复核通过─▶ Completed
+//!   │                                      │           │
+//!   │ 依赖里有步骤失败 / 跳过 / 打断          │           ├ 复核要返工（≤2 轮）──▶ Running（同一会话再来一轮）
+//!   └─▶ 标「受阻」，等人处理                   │           ├ 复核受阻 / 执行者自己说 blocked ──▶ Blocked
+//!                                          │           ├ 没有任何产出就出错（≤2 次）──▶ 10s / 30s 后自动重试
+//!                                          │           └ 有产出后出错 / 重试用尽 ──▶ Failed
+//! ```
+//!
+//! 人随时可以介入：打断（Running ─▶ Interrupted）、推进（往执行者会话补一句
+//! 话，─▶ Running）、重试（─▶ Ready 重新排队）、跳过（─▶ Skipped）、取消任务。
+//! 看护只把「长时间没有新进展」标成疑似卡住，从不替人处置。
+//!
+//! ## 两个时间源，一处出口
+//!
+//! - **事件门**（`on_events`）在会话事件的必经之路上被调用，必须立刻返回：
+//!   只改内存、往无界通道里放东西，**不做任何 IO、不持锁调用外部代码、
+//!   不 panic**。需要落库的事（会话号解析、步骤状态推进）交给巡检。
+//! - **巡检**（`tick`）是唯一的调度点，两次巡检之间用 `tick_lock` 互斥；
+//!   每一步的执行、复核、裁决各自 `tokio::spawn` 出去，巡检本身很快返回。
+//! - 所有阻塞 IO（SQLite）经 `db()` 放进阻塞线程池，不占异步工作线程。
+//!
+//! ## 租约
+//!
+//! 步骤从 Ready 变 Running 时写入随机 `lease_token`。后台任务写步骤状态时
+//! 必须带上自己领取时的租约（`update_step_with_lease`），租约不符就放弃——
+//! 人已经重试 / 打断 / 跳过了这个步骤，过期任务的结果不该覆盖新一轮。
+//!
+//! ## 会话键
+//!
+//! 新会话先用临时键（`pending-…`）追踪，`SessionResolved` 事件到达后记下
+//! 别名（真实会话号 ─▶ 临时键）并把真实会话号落库；之后两种键都能找到同一
+//! 份追踪。**只追踪在册的执行者 / 分派者会话**；其余会话的事件原样放行。
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot, Notify};
+
+use super::engine::{self, TrackedInfo};
+use super::launcher::{
+    NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked, TurnLauncher, TurnSignal,
+    TurnTracker,
+};
+use super::model::*;
+use super::recover::recover_in_store;
+use super::store::Store;
+
+/// 事件门留下、等巡检落库的事。
+#[derive(Debug, Clone)]
+pub(super) enum Work {
+    /// 会话的真实会话号解析出来了，记到任务（分派者）或步骤（执行者）上。
+    PersistAlias {
+        key: String,
+        task_id: String,
+        step_id: Option<String>,
+    },
+    /// 回合刚有动静，而人在这之前已经要求打断（S5）：现在把中止送过去。
+    /// 中止要调运行时，不能在事件门里做，所以留给巡检。
+    AbortTurn { key: String },
+}
+
+/// 内存运行态。`on_events` 与各后台任务共用一把锁，锁内不做 IO。
+pub(super) struct Runtime {
+    /// 键（临时键或发起时给的会话号）─▶ 在册会话。
+    pub sessions: HashMap<String, Tracked>,
+    /// 别名键 ─▶ `sessions` 里的键。
+    pub aliases: HashMap<String, String>,
+    /// 正在等回音的分派者调用：任务 id ─▶ 回传通道。
+    pub pending_dispatch: HashMap<String, oneshot::Sender<Result<String, String>>>,
+    pub work: VecDeque<Work>,
+    pub request_tx: mpsc::UnboundedSender<NewRequest>,
+    pub request_rx: mpsc::UnboundedReceiver<NewRequest>,
+    /// 排定了自动重试的步骤（等待期间不重复处理）。
+    pub retrying: HashSet<String>,
+    /// 正在处理中（分派者调用或答复送达进行中）的请求 id。
+    pub in_flight_requests: HashSet<String>,
+    /// 每个请求已经请分派者处理过几次。
+    pub request_attempts: HashMap<String, u32>,
+    /// 每个请求答复送达失败了几次。
+    pub resolve_attempts: HashMap<String, u32>,
+    /// 请求 id ─▶ 请求内容（只活在内存里；重启时未完结的请求一律作废）。
+    pub request_meta: HashMap<String, RequestMeta>,
+    /// 每个任务一把锁：同一任务同一时刻只有一轮分派者调用。
+    pub dispatcher_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    /// 最近一次记下的内部错误（诊断用；写入经 `record_error`，同时落日志）。
+    pub last_tick_error: Option<String>,
+}
+
+impl Default for Runtime {
+    fn default() -> Runtime {
+        let (request_tx, request_rx) = mpsc::unbounded_channel();
+        Runtime {
+            sessions: HashMap::new(),
+            aliases: HashMap::new(),
+            pending_dispatch: HashMap::new(),
+            work: VecDeque::new(),
+            request_tx,
+            request_rx,
+            retrying: HashSet::new(),
+            in_flight_requests: HashSet::new(),
+            request_attempts: HashMap::new(),
+            resolve_attempts: HashMap::new(),
+            request_meta: HashMap::new(),
+            dispatcher_locks: HashMap::new(),
+            last_tick_error: None,
+        }
+    }
+}
+
+impl Runtime {
+    /// 键对应的在册键：本身就是，或者是它的别名。不在册返回 `None`。
+    pub(super) fn canonical_key(&self, key: &str) -> Option<String> {
+        if self.sessions.contains_key(key) {
+            return Some(key.to_string());
+        }
+        self.aliases
+            .get(key)
+            .filter(|c| self.sessions.contains_key(*c))
+            .cloned()
+    }
+
+    /// 把一个事件吸收进运行态。返回值说明这件事要不要继续放行给界面、要不要
+    /// 叫醒巡检。
+    fn absorb(&mut self, canonical: &str, arriving: &str, ev: TapEvent, now: i64) -> Absorbed {
+        if matches!(
+            ev,
+            TapEvent::ApprovalRequest { .. } | TapEvent::InteractionRequest { .. }
+        ) {
+            let Some(tracked) = self.sessions.get_mut(canonical) else {
+                return Absorbed::pass(ev);
+            };
+            if tracked.role != Role::Executor {
+                return Absorbed::pass(ev);
+            }
+            let Some(step_id) = tracked.step_id.clone() else {
+                return Absorbed::pass(ev);
+            };
+            // 请求同样是「这一轮已经在跑」的证据（S5）：记一笔，好让之后的打断
+            // 立刻送达；但它不是进展，不刷新最近进展时刻。
+            tracked.turn.events_seen += 1;
+            // S5：人在这一轮出声之前就点了打断——现在把中止送出去（由巡检发出）。
+            // 步骤早已停下，这张卡指挥台不再接管：放行给会话页，免得中止没送到时
+            // 执行者干等一张不会出现的卡。
+            if tracked.turn.abort_pending {
+                tracked.take_deferred_abort();
+                self.work.push_back(Work::AbortTurn {
+                    key: canonical.to_string(),
+                });
+                return Absorbed {
+                    ev: Some(ev),
+                    wake: true,
+                };
+            }
+            return match NewRequest::take(ev, arriving, &step_id) {
+                Some(incoming) => {
+                    // 已被指挥台接管：不再放行，并叫醒巡检来路由它。
+                    let _ = self.request_tx.send(incoming);
+                    Absorbed {
+                        ev: None,
+                        wake: true,
+                    }
+                }
+                // `take` 只对这两类事件返回 `None`，而外层已经筛过，走不到这里。
+                None => Absorbed {
+                    ev: None,
+                    wake: false,
+                },
+            };
+        }
+        // S5：人在回合开始之前就要求打断——回合现在有动静了，把中止送过去。
+        let abort_now = self
+            .sessions
+            .get_mut(canonical)
+            .is_some_and(Tracked::take_deferred_abort);
+        if abort_now {
+            self.work.push_back(Work::AbortTurn {
+                key: canonical.to_string(),
+            });
+        }
+        let (signal, task_id, step_id) = {
+            let Some(tracked) = self.sessions.get_mut(canonical) else {
+                return Absorbed::pass(ev);
+            };
+            let signal = tracked.absorb_turn(&ev, now);
+            (signal, tracked.task_id.clone(), tracked.step_id.clone())
+        };
+        let mut wake = abort_now;
+        match signal {
+            TurnSignal::None => {}
+            TurnSignal::DispatcherDone(reply) => {
+                // 有人正等着这一轮的回音就交给它；没人等（比如已经超时）就丢掉。
+                if let Some(tx) = self.pending_dispatch.remove(&task_id) {
+                    let _ = tx.send(reply);
+                }
+            }
+            TurnSignal::Resolved(native_id) => {
+                if native_id != canonical {
+                    self.aliases
+                        .insert(native_id.clone(), canonical.to_string());
+                }
+                self.work.push_back(Work::PersistAlias {
+                    key: native_id,
+                    task_id,
+                    step_id,
+                });
+                wake = true;
+            }
+        }
+        Absorbed { ev: Some(ev), wake }
+    }
+}
+
+/// [`Runtime::absorb`] 的结果。
+struct Absorbed {
+    /// 继续放行给界面的事件；`None` = 已被指挥台接管，不再放行。
+    ev: Option<TapEvent>,
+    /// 需要巡检立刻跟进。
+    wake: bool,
+}
+
+impl Absorbed {
+    fn pass(ev: TapEvent) -> Absorbed {
+        Absorbed {
+            ev: Some(ev),
+            wake: false,
+        }
+    }
+}
+
+/// 指挥台服务。构造出来就是 `Arc`：后台任务各自持有一份。
+pub struct CommandCenterService {
+    pub(super) store: Store,
+    pub(super) launcher: Arc<dyn TurnLauncher>,
+    /// 事件出口：每写一条时间线就调一次（Tauri 层在这里发 `command-center-event`）。
+    pub(super) emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+    rt: Mutex<Runtime>,
+    tick_lock: tokio::sync::Mutex<()>,
+    pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// 等待（超时、退避）用的计时器；与 `clock` 配套（测试里一起换成假的）。
+    pub(super) timer: Arc<dyn Timer + Send + Sync>,
+    pub(super) dispatcher_cwd: PathBuf,
+    /// 事件门有新东西时叫醒巡检循环。
+    wake: Notify,
+    jobs: Arc<AtomicUsize>,
+}
+
+fn system_now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+impl CommandCenterService {
+    /// 系统时钟 + tokio 计时器。
+    pub fn new(
+        store: Store,
+        launcher: Arc<dyn TurnLauncher>,
+        emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+        dispatcher_cwd: PathBuf,
+    ) -> Arc<Self> {
+        Self::build(
+            store,
+            launcher,
+            emit,
+            dispatcher_cwd,
+            Arc::new(system_now_ms),
+            Arc::new(TokioTimer),
+        )
+    }
+
+    /// 时钟与计时器一起指定（测试用手拨的假时钟）。
+    #[cfg(test)]
+    pub(crate) fn with_timer(
+        store: Store,
+        launcher: Arc<dyn TurnLauncher>,
+        emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+        dispatcher_cwd: PathBuf,
+        clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+        timer: Arc<dyn Timer + Send + Sync>,
+    ) -> Arc<Self> {
+        Self::build(store, launcher, emit, dispatcher_cwd, clock, timer)
+    }
+
+    fn build(
+        store: Store,
+        launcher: Arc<dyn TurnLauncher>,
+        emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+        dispatcher_cwd: PathBuf,
+        clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+        timer: Arc<dyn Timer + Send + Sync>,
+    ) -> Arc<Self> {
+        Arc::new(CommandCenterService {
+            store,
+            launcher,
+            emit,
+            rt: Mutex::new(Runtime::default()),
+            tick_lock: tokio::sync::Mutex::new(()),
+            clock,
+            timer,
+            dispatcher_cwd,
+            wake: Notify::new(),
+            jobs: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    // ── 内部工具 ────────────────────────────────────────────────────────
+
+    pub(super) fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// 运行态锁。中毒也照常取出里面的东西（不向用户报错）。
+    pub(super) fn lock_rt(&self) -> MutexGuard<'_, Runtime> {
+        self.rt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 阻塞 IO 放进阻塞线程池。
+    pub(super) async fn db<T, F>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&Store) -> Result<T, String> + Send + 'static,
+        T: Send + 'static,
+    {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || f(&store))
+            .await
+            .map_err(|e| format!("后台操作异常结束：{e}"))?
+    }
+
+    pub(super) fn emit_event(&self, ev: &TaskEvent) {
+        (self.emit)(ev);
+    }
+
+    /// 起一个后台任务。不在异步运行时里时什么都不做（不 panic），把原因记下来
+    /// （见 [`Self::record_error`]）。
+    pub(super) fn spawn_job(&self, job: impl Future<Output = ()> + Send + 'static) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.record_error("不在异步运行时里，没能启动后台任务");
+            return;
+        };
+        let jobs = Arc::clone(&self.jobs);
+        jobs.fetch_add(1, Ordering::SeqCst);
+        handle.spawn(async move {
+            job.await;
+            jobs.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+
+    /// 还在跑的后台任务数（测试用：确定性的「引擎跑完了没」信号）。
+    #[cfg(test)]
+    pub fn active_jobs(&self) -> usize {
+        self.jobs.load(Ordering::SeqCst)
+    }
+
+    /// 最近一次记下的内部错误（测试断言「引擎没报错」用）。生产环境里错误在
+    /// 记下的同时就写进了日志（[`Self::record_error`]）。
+    #[cfg(test)]
+    pub fn last_tick_error(&self) -> Option<String> {
+        self.lock_rt().last_tick_error.clone()
+    }
+
+    /// 记下一个内部错误：留最近一条（诊断），并写日志——生产环境里没有别处
+    /// 会读它，不落日志就等于静默吞掉。
+    pub(super) fn record_error(&self, message: impl std::fmt::Display) {
+        let message = message.to_string();
+        log::warn!("[command-center] {message}");
+        self.lock_rt().last_tick_error = Some(message);
+    }
+
+    /// 某个任务有没有在册的分派者会话；有就返回能继续对话的会话号。
+    pub(super) fn dispatcher_session(&self, task_id: &str) -> Option<String> {
+        let rt = self.lock_rt();
+        rt.sessions
+            .values()
+            .find(|t| t.role == Role::Dispatcher && t.task_id == task_id && t.step_id.is_none())
+            .and_then(|t| t.native_id.clone().or_else(|| t.pending_key.clone()))
+    }
+
+    /// 每个任务一把分派者锁。
+    pub(super) fn dispatcher_lock(&self, task_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.lock_rt()
+            .dispatcher_locks
+            .entry(task_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    /// 登记一个要追踪的会话并从新一轮开始计。执行者会话一个步骤只留一份
+    /// 追踪（旧的键一并清掉）。`native` 为真表示 `key` 就是真实会话号。
+    pub(super) fn track(
+        &self,
+        key: &str,
+        task_id: &str,
+        step_id: Option<&str>,
+        role: Role,
+        native: bool,
+    ) {
+        let now = self.now();
+        let mut rt = self.lock_rt();
+        if let Some(step_id) = step_id.filter(|_| role == Role::Executor) {
+            remove_step_sessions(&mut rt, step_id);
+        }
+        let turn = TurnTracker::fresh(now);
+        // 这个键若是某个在册会话的别名，就写回那份追踪，不另开一份。
+        let storage = if rt.sessions.contains_key(key) {
+            key.to_string()
+        } else {
+            rt.aliases
+                .get(key)
+                .filter(|c| rt.sessions.contains_key(*c))
+                .cloned()
+                .unwrap_or_else(|| key.to_string())
+        };
+        let entry = rt
+            .sessions
+            .entry(storage)
+            .or_insert_with(|| Tracked::new(task_id, step_id, role, now));
+        entry.task_id = task_id.to_string();
+        entry.step_id = step_id.map(str::to_string);
+        entry.role = role;
+        entry.turn = turn;
+        if native {
+            entry.native_id = Some(key.to_string());
+            entry.pending_key = None;
+        } else if key.starts_with("pending-") {
+            entry.pending_key = Some(key.to_string());
+        }
+    }
+
+    /// 步骤到了终态：它的会话不再归指挥台管，之后的事件原样放行。
+    pub(super) fn untrack_step(&self, step_id: &str) {
+        let mut rt = self.lock_rt();
+        remove_step_sessions(&mut rt, step_id);
+    }
+
+    /// 步骤当前追踪所在的键。
+    pub(super) fn tracked_key_for_step(&self, step_id: &str) -> Option<String> {
+        self.lock_rt()
+            .sessions
+            .iter()
+            .find(|(_, t)| t.role == Role::Executor && t.step_id.as_deref() == Some(step_id))
+            .map(|(k, _)| k.clone())
+    }
+
+    /// 标记「是引擎要中止的」，这样随后到来的中止不会被当成意外。
+    pub(super) fn mark_abort_requested(&self, key: &str) {
+        let mut rt = self.lock_rt();
+        if let Some(canonical) = rt.canonical_key(key) {
+            if let Some(tracked) = rt.sessions.get_mut(&canonical) {
+                tracked.turn.abort_requested = true;
+            }
+        }
+    }
+
+    /// 这一轮收到过事件没有（S5）。会话不在册返回 `None`。
+    pub(super) fn turn_has_started(&self, key: &str) -> Option<bool> {
+        let rt = self.lock_rt();
+        rt.canonical_key(key)
+            .and_then(|k| rt.sessions.get(&k))
+            .map(Tracked::turn_has_started)
+    }
+
+    /// 人要在回合开始之前打断（S5）：记在追踪上，回合一有动静就把中止送过去。
+    pub(super) fn defer_abort(&self, key: &str) {
+        let mut rt = self.lock_rt();
+        if let Some(canonical) = rt.canonical_key(key) {
+            if let Some(tracked) = rt.sessions.get_mut(&canonical) {
+                tracked.defer_abort();
+            }
+        }
+    }
+
+    /// 这一步的追踪要换一个键（运行时没用预分配的键、另起了会话）：同一条追踪
+    /// 搬过去，挂着的「等人打断」跟着走（S5）——那一轮还没开始，要求不能丢。
+    pub(super) fn move_step_tracker(&self, step_id: &str, task_id: &str, to_key: &str) {
+        let pending = {
+            let mut rt = self.lock_rt();
+            let pending = rt.sessions.values().any(|t| {
+                t.role == Role::Executor
+                    && t.step_id.as_deref() == Some(step_id)
+                    && t.turn.abort_pending
+            });
+            remove_step_sessions(&mut rt, step_id);
+            let alive: Vec<String> = rt.sessions.keys().cloned().collect();
+            rt.aliases.retain(|_, target| alive.contains(target));
+            pending
+        };
+        self.track(to_key, task_id, Some(step_id), Role::Executor, false);
+        if pending {
+            self.defer_abort(to_key);
+        }
+    }
+
+    /// 运行中的步骤各自的最近进展（R3）：步骤 id ──▶ 最多 3 条。回合不在进行
+    /// 的步骤不在表里（读出来就是空）。
+    pub(super) fn recent_progress(&self) -> HashMap<String, Vec<ProgressSnippet>> {
+        let rt = self.lock_rt();
+        rt.sessions
+            .values()
+            .filter(|t| t.role == Role::Executor && t.turn.active && t.turn.end.is_none())
+            .filter_map(|t| t.step_id.clone().map(|id| (id, t.turn.progress.clone())))
+            .collect()
+    }
+
+    /// 步骤已经停下、回合也已结束的追踪没有用了，撤掉。S5 的延迟打断要靠它收尾：
+    /// 那条追踪在步骤停下后还得留着（等回合一有动静就把中止送到），直到回合结束。
+    pub(super) fn sweep_finished_sessions(&self, live_step_ids: &HashSet<String>) {
+        let mut rt = self.lock_rt();
+        let keys: Vec<String> = rt
+            .sessions
+            .iter()
+            .filter(|(_, t)| {
+                t.role == Role::Executor
+                    && t.turn.end.is_some()
+                    && t.step_id
+                        .as_deref()
+                        .is_some_and(|id| !live_step_ids.contains(id))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in &keys {
+            rt.sessions.remove(key);
+        }
+        let alive: Vec<String> = rt.sessions.keys().cloned().collect();
+        rt.aliases.retain(|_, target| alive.contains(target));
+    }
+
+    /// 回合结束已被取走处理：同一次结束不再触发第二次。
+    pub(super) fn mark_end_handled(&self, step_id: &str) {
+        let mut rt = self.lock_rt();
+        for tracked in rt.sessions.values_mut() {
+            if tracked.step_id.as_deref() == Some(step_id) {
+                tracked.turn.end_handled = true;
+            }
+        }
+    }
+
+    /// 标记 / 取消「已排定自动重试」。
+    pub(super) fn set_retrying(&self, step_id: &str, retrying: bool) {
+        let mut rt = self.lock_rt();
+        if retrying {
+            rt.retrying.insert(step_id.to_string());
+        } else {
+            rt.retrying.remove(step_id);
+        }
+    }
+
+    /// 巡检用的运行态快照：步骤 id ─▶ 追踪信息。
+    pub(super) fn tracker_snapshot(&self) -> HashMap<String, TrackedInfo> {
+        let rt = self.lock_rt();
+        let mut out = HashMap::new();
+        for tracked in rt.sessions.values() {
+            if tracked.role != Role::Executor {
+                continue;
+            }
+            let Some(step_id) = &tracked.step_id else {
+                continue;
+            };
+            let turn = &tracked.turn;
+            let outcome = match turn.end {
+                Some(end) if !turn.end_handled => Some(engine::TurnOutcome {
+                    end,
+                    text: turn.text.clone(),
+                    had_output: turn.had_output,
+                    errors: turn.error_flags.clone(),
+                    abort_requested: turn.abort_requested,
+                }),
+                _ => None,
+            };
+            out.insert(
+                step_id.clone(),
+                TrackedInfo {
+                    last_event_at: turn.last_event_at,
+                    outcome,
+                    retrying: rt.retrying.contains(step_id),
+                },
+            );
+        }
+        out
+    }
+
+    /// 有没有在追踪某个会话（事件门据此对不在册的会话走零成本放行；测试也用）。
+    pub fn is_tracked(&self, session_key: &str) -> bool {
+        self.lock_rt().canonical_key(session_key).is_some()
+    }
+
+    /// 撤掉一个键的追踪（连同指向它的别名）。用于「预登记的新会话最终没能
+    /// 发起」——不留一个空壳占着「该任务/步骤的会话」的位置。
+    pub(super) fn drop_session(&self, key: &str) {
+        let mut rt = self.lock_rt();
+        rt.sessions.remove(key);
+        rt.aliases.retain(|_, target| target != key);
+    }
+
+    // ── 事件门 ──────────────────────────────────────────────────────────
+
+    /// 会话事件的必经之路。在册会话的事件被吸收进运行态；**执行者会话的
+    /// 「工具审批」「向用户提问」两类事件被摘下**（交给审批路由），其余原样
+    /// 返回给调用方继续送往界面。不在册的会话原样返回。
+    ///
+    /// 必须立刻返回：只改内存，不做 IO，不 panic。
+    pub fn on_events(&self, session_key: &str, events: Vec<TapEvent>) -> Vec<TapEvent> {
+        let mut out = Vec::with_capacity(events.len());
+        let mut wake = false;
+        {
+            let mut rt = self.lock_rt();
+            let Some(canonical) = rt.canonical_key(session_key) else {
+                out.extend(events);
+                return out;
+            };
+            let now = self.now();
+            for ev in events {
+                let absorbed = rt.absorb(&canonical, session_key, ev, now);
+                wake |= absorbed.wake;
+                out.extend(absorbed.ev);
+            }
+        }
+        if wake {
+            self.wake.notify_one();
+        }
+        out
+    }
+
+    // ── 生命周期 ────────────────────────────────────────────────────────
+
+    /// 启动恢复 + 巡检循环（每 2 秒一次，事件门有新东西时立刻加一次）。
+    /// 只能从接入层、在异步运行时里调用一次。
+    pub fn start(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            if let Err(e) = self.recover().await {
+                self.record_error(format!("启动恢复没有完成：{e}"));
+            }
+            let mut interval = tokio::time::interval(Duration::from_secs(2));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    _ = self.wake.notified() => {}
+                }
+                self.tick().await;
+            }
+        })
+    }
+
+    /// 启动恢复（D9 / D10）：
+    /// - 档案里还在「执行中」的步骤——进程已经不在了——标「已打断」并进入
+    ///   处理面板，**不自动续跑**，等人推进或重试；
+    /// - 没处理完的执行者请求作废（它们随进程一起没了），对应步骤标「需你
+    ///   答复」以便在处理面板里看到；
+    /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要
+    ///   处理」，等人重新分派；
+    /// - 停在「方案待确认」的任务照旧：它的步骤都还没开始，没有东西要恢复。
+    pub async fn recover(&self) -> Result<(), String> {
+        let now = self.now();
+        self.db(move |s| recover_in_store(s, now)).await
+    }
+
+    /// 一次巡检。生产由 [`Self::start`] 的循环每 2 秒调一次；测试直接调。
+    /// 两次巡检互斥（重叠的那一次直接跳过）。
+    pub async fn tick(self: &Arc<Self>) {
+        // 上一轮巡检还没结束：这一轮直接跳过（tokio 的锁不会中毒）。
+        let Ok(_guard) = self.tick_lock.try_lock() else {
+            return;
+        };
+        if let Err(e) = self.tick_inner().await {
+            self.record_error(format!("巡检出错：{e}"));
+        }
+    }
+
+    async fn tick_inner(self: &Arc<Self>) -> Result<(), String> {
+        // 1. 事件门留下的落盘工作（会话号解析）。
+        self.flush_work().await?;
+        // 2. 上次没能处理完的请求（分派者没答复 / 答复没送达）再试一次。放在
+        //    接管新请求之前：这一轮刚到的请求不会在同一轮里就被重试。
+        self.retry_stalled_requests().await?;
+        // 3. 刚接管的执行者请求：入库并按档位路由。
+        self.ingest_requests().await?;
+        // 4. 取全还没到终态的步骤（连同它们任务的全部步骤，依赖要看）。
+        let live = self.db(move |s| s.list_all_nonterminal_steps()).await?;
+        let live_ids: HashSet<String> = live.iter().map(|s| s.id.clone()).collect();
+        self.sweep_finished_sessions(&live_ids);
+        let mut task_ids: Vec<String> = Vec::new();
+        for step in &live {
+            if !task_ids.contains(&step.task_id) {
+                task_ids.push(step.task_id.clone());
+            }
+        }
+        let open: HashSet<String> = self
+            .db(|s| s.list_open_requests(None))
+            .await?
+            .into_iter()
+            .filter_map(|r| r.step_id)
+            .collect();
+
+        // 停在「方案待确认」的任务（R1）：巡检不推进它们的步骤。
+        let (settings, held) = self
+            .db(|s| {
+                Ok((
+                    s.get_settings()?,
+                    s.task_ids_with_status(TaskStatus::Confirming)?,
+                ))
+            })
+            .await?;
+        let held: HashSet<String> = held.into_iter().collect();
+        let all = self.db(move |s| s.list_steps_of_tasks(&task_ids)).await?;
+        if all.is_empty() {
+            return Ok(());
+        }
+        // 5. 纯计算：回合结束、看护、依赖、租约。
+        let infos = self.tracker_snapshot();
+        let plan = engine::plan_tick(&all, &settings, &infos, &open, &held, self.now());
+        // 6. 先落盘，再起副作用：落盘失败就什么都不做，下一轮重来。
+        let events = self
+            .db(move |s| s.apply_step_batch(&plan.updates, &plan.progress, &plan.events))
+            .await?;
+        for ev in &events {
+            self.emit_event(ev);
+        }
+        // 7. 副作用：领取了租约的步骤去拉起执行者；回合结束的去复核。
+        let leases = plan.leases.clone();
+        for (step_id, lease) in leases {
+            self.spawn_job(self.clone().run_step(step_id, Some(lease), false));
+        }
+        for job in plan.turn_ends {
+            self.mark_end_handled(&job.step_id);
+            let step_id = job.step_id.clone();
+            let lease = job.lease.clone();
+            let outcome = job.outcome.clone();
+            self.spawn_job(self.clone().handle_turn_end(step_id, lease, outcome));
+        }
+        Ok(())
+    }
+
+    /// 把事件门留下的落盘工作做掉。
+    async fn flush_work(self: &Arc<Self>) -> Result<(), String> {
+        let batch: Vec<Work> = {
+            let mut rt = self.lock_rt();
+            rt.work.drain(..).collect()
+        };
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let mut aliases = Vec::new();
+        let mut aborts = Vec::new();
+        for work in batch {
+            match work {
+                Work::PersistAlias {
+                    key,
+                    task_id,
+                    step_id,
+                } => aliases.push((key, task_id, step_id)),
+                Work::AbortTurn { key } => aborts.push(key),
+            }
+        }
+        if !aliases.is_empty() {
+            self.db(move |s| {
+                for (key, task_id, step_id) in aliases {
+                    match step_id {
+                        Some(step_id) => {
+                            let _ = s.set_step_session(&step_id, &key);
+                        }
+                        // 只动会话号这一列（D1）：这是从事件异步落盘的，整行覆盖会把
+                        // 这期间的状态变化（取消）写回去。
+                        None => {
+                            let _ = s.set_task_dispatcher_session(&task_id, &key);
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        }
+        for key in aborts {
+            self.mark_abort_requested(&key);
+            self.spawn_job(self.clone().abort_turn(key));
+        }
+        Ok(())
+    }
+
+    /// 把中止送给一个会话的当前回合（尽力而为，失败只记录）。引擎只在人要求
+    /// 打断时调它：S5 的「回合还没开始就点了打断」由巡检在回合一有动静时转到这里。
+    pub(super) async fn abort_turn(self: Arc<Self>, key: String) {
+        if let Err(e) = self.launcher.abort(key.clone()).await {
+            self.record_error(format!("中止会话 {key} 失败：{e}"));
+        }
+    }
+}
+
+/// 清掉某个步骤的全部追踪（含别名）。
+fn remove_step_sessions(rt: &mut Runtime, step_id: &str) {
+    let keys: Vec<String> = rt
+        .sessions
+        .iter()
+        .filter(|(_, t)| t.step_id.as_deref() == Some(step_id))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for key in &keys {
+        rt.sessions.remove(key);
+    }
+    rt.aliases.retain(|_, target| !keys.contains(target));
+}

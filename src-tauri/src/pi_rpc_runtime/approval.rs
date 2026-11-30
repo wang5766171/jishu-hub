@@ -39,9 +39,11 @@ pub(crate) async fn route_tool_approval(
     // 插件 bash 仍弹审批。统一走 for_session_tool_mode：
     // full→[AlwaysAllow]、full-approve/readonly→[LowRisk]、
     // smart-approve→[Once, LowRisk]。
-    let hub_mode = crate::hub::load_agent_tool_mode(agent_id).unwrap_or_else(|| "full".to_string());
+    let hub_mode = crate::hub::load_agent_tool_mode(agent_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "full".to_string());
     let approval_ctx = crate::agent::policy::ApprovalContext {
-        channel: crate::agent::policy::DecisionChannel::Interactive,
         kind: crate::agent::policy::ApprovalKindWire::Other,
         session_id: session_id.to_string(),
         tool: Some(tool.to_string()),
@@ -50,8 +52,6 @@ pub(crate) async fn route_tool_approval(
             "summary": message,
             "mode": hub_mode,
         }),
-        payload_declares: false,
-        high_risk: false,
     };
     let approval_chain = crate::agent::policy::for_session_tool_mode(agent_id, session_id);
     match approval_chain.evaluate(&approval_ctx) {
@@ -92,18 +92,30 @@ pub(crate) async fn route_tool_approval(
             // 取回同形状回写 Once 记忆（见 chat.rs）。
             crate::agent::policy::register_arrival_context(&request_id, &approval_ctx);
             pending_tool_approvals.insert(request_id.clone(), PiToolApproval);
-            Some(NormalizedEvent::ApprovalRequest {
-                request_id,
-                // 审批类型按工具名分类（bash→命令执行，
-                // write/edit→文件写入），弹窗显示正确类型。
-                approval_kind: crate::agent::normalized::ApprovalKind::for_tool(tool),
-                payload: serde_json::json!({
-                    "tool": tool,
-                    "summary": message,
-                    "mode": hub_mode,
-                    "origin": "jishu-tool-approval",
-                }),
-            })
+            Some(tool_approval_event(request_id, tool, &message, &hub_mode))
         }
+    }
+}
+
+/// 内置智能体的一次工具审批到达指挥台 / 界面时的样子：jishu-tool-approval 扩展的
+/// confirm 转写成标准审批事件。单独成函数：契约用例用它造请求，夹具不会和真实
+/// 形状漂移（D4——请求里没有 path 字段，摘要是扩展挑的那个值，写文件工具就是目标
+/// 路径）。
+pub(crate) fn tool_approval_event(
+    request_id: String,
+    tool: &str,
+    message: &str,
+    hub_mode: &str,
+) -> NormalizedEvent {
+    NormalizedEvent::ApprovalRequest {
+        request_id,
+        // 审批类型按工具名分类（bash→命令执行，write/edit→文件写入），弹窗显示正确类型。
+        approval_kind: crate::agent::normalized::ApprovalKind::for_tool(tool),
+        payload: serde_json::json!({
+            "tool": tool,
+            "summary": message,
+            "mode": hub_mode,
+            "origin": "jishu-tool-approval",
+        }),
     }
 }

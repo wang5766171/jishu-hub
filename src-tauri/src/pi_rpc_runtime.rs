@@ -38,9 +38,7 @@ mod watchdog;
 #[allow(unused_imports)]
 pub(crate) use approval::route_tool_approval;
 #[allow(unused_imports)]
-pub(crate) use hub_invoke::{
-    answer_hub_invoke, handle_hub_invoke, runner_capability_plugins, HUB_APP_HANDLE,
-};
+pub(crate) use hub_invoke::{answer_hub_invoke, handle_hub_invoke, HUB_APP_HANDLE};
 #[allow(unused_imports)]
 pub(crate) use normalize::{
     normalize_pi_agent_event, pi_compaction_record, pi_segment_usage, pi_turn_usage,
@@ -86,7 +84,11 @@ use crate::agent::normalized::{
 };
 use crate::agent::ResolvedSessionPromptInjection;
 // v0.9.5 需求2 测试期：连接循环关键事实 → 前端日志中心（[runtime] 类别）。
-use crate::dev_log_bridge::{dev_log_emitter, noop_dev_log_emitter, DevLogEmit};
+use crate::dev_log_bridge::{dev_log_emitter, DevLogEmit};
+// 仅测试用：不经 GUI 拉起连接循环的测试以空操作发射器替代日志中心桥
+//（tests 模块经 `super::` 引用）。
+#[cfg(test)]
+use crate::dev_log_bridge::noop_dev_log_emitter;
 
 // ---------------------------------------------------------------------------
 // Public entry point
@@ -125,37 +127,6 @@ pub fn spawn_pi_rpc_session(
         resolved_session_prompt_injection,
         thinking_pref,
         auto_compaction_pref,
-        on_finish,
-        on_session_resolved,
-    )
-}
-
-/// Spawn a Pi RPC session with a custom event emitter (for orchestrator use).
-/// The orchestrator has no `AppHandle`; it provides a callback that pushes
-/// events into the streaming `InvocationHandle`.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_pi_rpc_session_with_emitter(
-    emit: AcpEventEmit,
-    agent_id: String,
-    pending_session_id: String,
-    child: tokio::process::Child,
-    first_message: Option<PromptPayload>,
-    resolved_session_prompt_injection: Option<ResolvedSessionPromptInjection>,
-    on_finish: impl FnOnce() + Send + 'static,
-    on_session_resolved: impl Fn(&str) + Send + Sync + 'static,
-) -> AcpControl {
-    spawn_pi_rpc_session_inner(
-        emit,
-        // 编排器会话无 AppHandle——非 GUI 会话不进日志中心。
-        noop_dev_log_emitter(),
-        agent_id,
-        pending_session_id,
-        child,
-        first_message,
-        resolved_session_prompt_injection,
-        // 编排器会话无 Hub 偏好上下文，跟随 Pi 自身默认。
-        None,
-        None,
         on_finish,
         on_session_resolved,
     )
@@ -2080,7 +2051,7 @@ async fn pi_rpc_connection_loop(
 
                         // A final turn_end is only a candidate completion. Pi still
                         // awaits agent_end extension handlers, which may ask the user
-                        // a question or enqueue the next conductor phase.
+                        // a question or enqueue follow-up work.
                         if let Some(index) = events
                             .iter()
                             .position(|event| matches!(event, NormalizedEvent::TurnComplete { .. }))
@@ -2088,8 +2059,9 @@ async fn pi_rpc_connection_loop(
                             pending_turn_complete = Some(events.remove(index));
                         }
 
-                        // An explicit phase-enter marker supersedes the setStatus
-                        // fallback buffered during the preceding agent_end.
+                        // A divider arriving in this batch supersedes the one
+                        // buffered during the preceding agent_end (one divider
+                        // per run boundary).
                         if events
                             .iter()
                             .any(|event| matches!(event, NormalizedEvent::PhaseDivider { .. }))

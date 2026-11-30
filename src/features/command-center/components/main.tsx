@@ -1,0 +1,84 @@
+/**
+ * 任务指挥台的右栏（v0.10.0 用户实测反馈轮）：标题、入口、列表、新建、设置都在左栏，
+ * 这里只放「当前这一项的内容」——
+ * - 新建中（`cc.creating`，与选中任务由同一个动作决定）：新建任务表单；
+ * - 没选任务：还没有任务 → 引导 +「新建第一个任务」；有任务 → 提示从左侧选一个；
+ * - 选中任务：任务详情；有需要你处理的事时，右侧出现「需要你处理」栏。
+ */
+import { useTranslation } from "react-i18next";
+import { ClipboardList, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useCommandCenter } from "../use-command-center";
+import type { OpenSessionFn } from "./step-actions";
+import { AttentionPanel } from "./attention-panel";
+import { CreateTaskForm } from "./create-task-form";
+import { InlineNotice } from "./inline-notice";
+import { TaskDetail } from "./task-detail";
+
+export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessionFn }) {
+  const { t } = useTranslation();
+  const cc = useCommandCenter();
+  const { selectedTaskId, creating, startCreating, closeCreating } = cc;
+
+  let body;
+  if (creating) {
+    body = <CreateTaskForm onCreated={closeCreating} onCancel={closeCreating} />;
+  } else if (selectedTaskId === null) {
+    if (cc.tasks.length === 0) {
+      // 列表还没到之前不出引导（免得先闪一下「还没有任务」）。
+      body = cc.listLoading ? (
+        <div />
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground" data-command-center-empty>
+          <div className="h-14 w-14 rounded-2xl bg-muted flex items-center justify-center">
+            <ClipboardList className="h-7 w-7 text-[var(--icon-action)]" />
+          </div>
+          <p className="text-sm text-foreground">{t("commandCenter.main.emptyTitle")}</p>
+          <p className="max-w-xs text-center text-xs leading-relaxed">{t("commandCenter.main.emptyBody")}</p>
+          <Button size="sm" className="mt-1" onClick={startCreating}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("commandCenter.main.emptyAction")}
+          </Button>
+        </div>
+      );
+    } else {
+      body = (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <p className="max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
+            {t("commandCenter.detail.selectHint")}
+          </p>
+        </div>
+      );
+    }
+  } else if (cc.detail === null) {
+    body = cc.detailError !== null ? (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
+        <InlineNotice tone="error">
+          {t("commandCenter.detail.loadFailed")}：{cc.detailError}
+        </InlineNotice>
+        <Button variant="outline" size="sm" onClick={() => void cc.refresh(selectedTaskId)}>
+          {t("commandCenter.step.retry")}
+        </Button>
+      </div>
+    ) : (
+      <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
+        <Skeleton className="h-6 w-1/2" />
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-28 w-full" />
+      </div>
+    );
+  } else {
+    body = <TaskDetail onOpenSession={onOpenSession} />;
+  }
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</main>
+      {/* 右栏只在「正在看一个任务」且有需要你处理的事时出现；卡上的「查看会话」走与步骤卡片同一条打开会话的路。
+          新建表单打开时不出现——它是选中的那个任务的，不该和表单并排。 */}
+      {!creating && <AttentionPanel onOpenSession={onOpenSession} />}
+    </div>
+  );
+}

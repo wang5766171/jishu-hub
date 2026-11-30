@@ -1,0 +1,167 @@
+/**
+ * 任务列表（v0.10.0 需求2，指挥台左栏）：全部任务，不限项目——任务指挥台是
+ * 与项目并列的顶级区域，入口不挂在项目下。
+ *
+ * 按状态分三组（评审 R4 ①）：需要你处理 → 进行中 → 已结束，组内新的在前，
+ * 空组不出现。外观取共用件（v0.10.0 用户实测反馈轮）：分组标题条、行、行首灯
+ * 都与会话列表是同一副样子——
+ * - 行首灯：红点 = 需要你处理；蓝呼吸 = 正在执行（含分派中）；其余不亮。
+ * - 第一行：标题 + 右侧「已完成步骤/总步骤」（会话行那个位置放的是时间）。
+ * - 第二行：状态 + 「涉及：…」（评审 R4-bis ①）。
+ */
+import { useTranslation } from "react-i18next";
+import { useMemo, useState, type ReactNode } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import {
+  SidebarGroupHeader,
+  SidebarListRow,
+  SidebarRowLight,
+} from "@/components/sidebar/workspace-sidebar";
+import { groupTasks, involvesLabel, TASK_GROUP_LABEL_KEY, TASK_STATUS_LABEL_KEY } from "../labels";
+import type { TaskGroup } from "../labels";
+import { useCommandCenter } from "../use-command-center";
+import type { TaskListItem } from "../types";
+import { InlineNotice } from "./inline-notice";
+
+/** 搜索框里的字能不能命中这个任务：标题、要做成什么、涉及的空间名（不分大小写）。 */
+export function taskMatchesQuery(
+  task: TaskListItem,
+  needle: string,
+  labelOf: (path: string) => string | null,
+): boolean {
+  if (task.title.toLowerCase().includes(needle)) return true;
+  if (task.goal.toLowerCase().includes(needle)) return true;
+  return task.project_paths.some((path) => (labelOf(path) ?? path).toLowerCase().includes(needle));
+}
+
+/** 行首灯：需要你处理 > 正在执行 > 不亮。 */
+export function taskLight(task: Pick<TaskListItem, "status" | "running_steps" | "attention_steps">) {
+  if (task.attention_steps > 0 || task.status === "attention") return "attention" as const;
+  if (task.running_steps > 0 || task.status === "dispatching") return "running" as const;
+  return "none" as const;
+}
+
+function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: boolean; onSelect: () => void }) {
+  const { t } = useTranslation();
+  const cc = useCommandCenter();
+  const involves = involvesLabel(task.project_paths, cc.projectLabel, t);
+  const light = taskLight(task);
+  const needsAttention = light === "attention";
+  const secondLine: ReactNode = (
+    <>
+      <span data-task-status={task.status}>{t(TASK_STATUS_LABEL_KEY[task.status])}</span>
+      {involves !== null && (
+        <>
+          <span> · </span>
+          <span data-task-involves={task.id}>{involves}</span>
+        </>
+      )}
+    </>
+  );
+  return (
+    <li>
+      <SidebarListRow
+        data-task-id={task.id}
+        data-selected={selected ? "true" : undefined}
+        selected={selected}
+        onClick={onSelect}
+        leading={
+          <SidebarRowLight
+            kind={light}
+            data-attention={needsAttention ? "true" : undefined}
+            title={needsAttention ? t("commandCenter.list.attention") : undefined}
+          />
+        }
+        title={task.title}
+        titleAttr={task.goal}
+        trailing={
+          <span
+            className={cn(
+              "text-[0.65em] shrink-0 tabular-nums",
+              selected ? "text-accent-foreground/40" : "text-muted-foreground/40",
+            )}
+          >
+            {t("commandCenter.list.progress", { completed: task.completed_steps, total: task.total_steps })}
+          </span>
+        }
+        secondLine={secondLine}
+      />
+    </li>
+  );
+}
+
+export function TaskList({ query = "" }: { query?: string }) {
+  const { t } = useTranslation();
+  const cc = useCommandCenter();
+  const { tasks, listLoading, listError, selectedTaskId, selectTask, projectLabel } = cc;
+  // 分组可折叠（与会话列表的「常规会话」一样带箭头）；默认都展开。
+  const [closedGroups, setClosedGroups] = useState<ReadonlySet<TaskGroup>>(() => new Set());
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(
+    () => (needle === "" ? tasks : tasks.filter((task) => taskMatchesQuery(task, needle, projectLabel))),
+    [tasks, needle, projectLabel],
+  );
+  const groups = groupTasks(visible);
+
+  return (
+    <nav aria-label={t("commandCenter.list.title")} className="border-t border-border/20" data-task-list>
+      {listError !== null && (
+        <InlineNotice tone="error" className="mx-3 my-2">
+          {t("commandCenter.list.loadFailed")}：{listError}
+        </InlineNotice>
+      )}
+      {listLoading && tasks.length === 0 ? (
+        // 占位画成任务行的样子（标题条 + 下面一行短条），不画成几块黑疙瘩。
+        <div className="px-5 py-2" aria-label={t("commandCenter.loading")} aria-busy="true" data-task-list-loading>
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="flex flex-col gap-2 border-b border-border/10 py-3 pl-6">
+              <Skeleton className="h-3 w-2/3" />
+              <Skeleton className="h-2 w-2/5" />
+            </div>
+          ))}
+        </div>
+      ) : visible.length === 0 ? (
+        <p className="px-5 py-3 text-xs text-muted-foreground/70" data-task-list-empty>
+          {tasks.length === 0 ? t("commandCenter.list.emptyShort") : t("commandCenter.list.noMatch")}
+        </p>
+      ) : (
+        groups.map(({ group, tasks: groupTasksInGroup }) => {
+          const open = !closedGroups.has(group);
+          return (
+            <section key={group} aria-label={t(TASK_GROUP_LABEL_KEY[group])} data-task-group={group}>
+              {/* 顶线由列表容器画；上一组最后一行（或上一条标题）自带底线——相邻处不留双线。 */}
+              <SidebarGroupHeader
+                dataAttr={group}
+                topLine={false}
+                label={t(TASK_GROUP_LABEL_KEY[group])}
+                count={groupTasksInGroup.length}
+                open={open}
+                onToggle={() =>
+                  setClosedGroups((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(group)) next.delete(group);
+                    else next.add(group);
+                    return next;
+                  })
+                }
+              />
+              {open && (
+                <ul>
+                  {groupTasksInGroup.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      selected={task.id === selectedTaskId}
+                      onSelect={() => selectTask(task.id)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })
+      )}
+    </nav>
+  );
+}

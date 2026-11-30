@@ -89,8 +89,7 @@ function afterEnableShowcase(item: PendingHybridPlugin, t: (k: string, o?: Recor
       }, 600);
       break;
     case "pipeline":
-      // 流水线：确认卡文案已提示「立即试用」路径（插件中心·流水线 tab
-      // 详情页「作为任务启动」）；/jishu-pipeline 命令亦可直达。
+      // 流水线：纯声明、无会话内挂载，启用后没有可展示的效果。
       break;
     default:
       break;

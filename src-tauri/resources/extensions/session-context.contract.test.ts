@@ -1,8 +1,8 @@
 /**
  * v0.9.8 需求22（评审修复轮 R2）：session-context 给**每个**会话注入产物引用
- * 格式（项目相对路径 + 正斜杠）。此前这条规则由任务执行器扩展注入，而执行器
- * 对所有会话常驻；收口「任务纪律只注入任务会话」之后，这条通用规则改由
- * 本扩展提供——普通会话仍拿得到，成果链接照常能打开（NA-G11）。
+ * 格式（项目相对路径 + 正斜杠）——普通会话也拿得到，成果链接照常能打开
+ * （NA-G11）。v0.10.0：注入这条规则的任务执行器扩展已随现有任务实现清除，
+ * 本扩展是该规则的唯一出处。
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
@@ -62,7 +62,7 @@ describe("session-context 引用格式给每个会话", () => {
     expect(systemPrompt).not.toContain("【引用格式】");
   });
 
-  it("没有项目环境变量（编排器 / 子会话）：同样拿到引用格式", async () => {
+  it("没有项目环境变量（未带 hub 项目上下文的会话）：同样拿到引用格式", async () => {
     delete process.env.JISHU_HUB_HOME;
     delete process.env.JISHU_PROJECT_PATH;
     const systemPrompt = await systemPromptFor("sid-sub");

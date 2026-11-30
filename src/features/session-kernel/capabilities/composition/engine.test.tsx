@@ -5,11 +5,11 @@ import { validateManifest, type SessionComposedManifest } from "../types";
 import type { PipelineDeclaration } from "../pipeline/contracts";
 
 /** 1a（v0.9.5 需求1，原需求26）：pipeline 与渲染两臂合并装配——去早退。
- *  回归夹具对齐 src-tauri/resources/composed-plugins/video-maker.toml（纯
- *  流水线清单，无 source/render）。 */
+ *  回归夹具取纯流水线清单形态（video-maker 一类，无 source/render）；
+ *  模板段用与运行时无关的评审门禁模板。 */
 const pipeline: PipelineDeclaration = {
   stages: [
-    { name: "讨论", template: "phase.discuss" },
+    { name: "评审", template: "phase.review" },
     { name: "执行", prompt: "按计划执行", gate: "confirm" },
   ],
 };

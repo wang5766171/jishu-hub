@@ -1,0 +1,382 @@
+/**
+ * 任务指挥台页面（v0.10.0 需求2）：三栏、表头入口、任务列表、选中加载详情、
+ * 右栏只在有需要处理的事时出现。
+ */
+import type { ComponentProps } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CommandCenterPage } from "./command-center-page";
+import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import {
+  makeDetail,
+  makeStep,
+  makeTask,
+} from "@/features/command-center/__fixtures__/test-data";
+import type { StepStatus, TaskStatus } from "@/features/command-center/types";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock("@/hooks/use-invoke", () => ({
+  invokeCommand: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
+vi.mock("@/agents", () => ({
+  useAgent: () => ({ chatAgentId: "jishu-self", agents: [] }),
+}));
+
+const STEP_STATUS_ZH: Record<StepStatus, string> = {
+  queued: "排队中",
+  ready: "就绪",
+  running: "进行中",
+  completed: "已完成",
+  failed: "失败",
+  interrupted: "已打断",
+  blocked: "受阻",
+  skipped: "已跳过",
+  cancelled: "已取消",
+};
+
+const TASK_STATUS_ZH: Record<TaskStatus, string> = {
+  pending: "待分派",
+  dispatching: "分派中",
+  confirming: "待确认方案",
+  active: "进行中",
+  attention: "需要你处理",
+  done: "已完成",
+  cancelled: "已取消",
+};
+
+const STATUSES = Object.keys(STEP_STATUS_ZH) as StepStatus[];
+
+function renderPage(props: Partial<ComponentProps<typeof CommandCenterPage>> = {}) {
+  const onBack = vi.fn();
+  const onOpenSession = vi.fn();
+  const utils = render(<CommandCenterPage onBack={onBack} onOpenSession={onOpenSession} {...props} />);
+  return { onBack, onOpenSession, ...utils };
+}
+
+function allStatusesDetail() {
+  const steps = STATUSES.map((status, index) =>
+    makeStep({
+      id: `task-1-s${index + 1}`,
+      position: index + 1,
+      title: `第${index + 1}步`,
+      status,
+      attention: "none",
+    }),
+  );
+  return makeDetail({ steps, task: makeTask({ total_steps: steps.length, running_steps: 1 }) });
+}
+
+describe("CommandCenterPage", () => {
+  beforeEach(() => {
+    installBackend(invokeMock);
+  });
+
+  it("左栏：名称行写「任务指挥台」与「全部空间」；「会话工作区」回到会话；「新建任务」打开页面内表单；设置入口可寻", async () => {
+    installBackend(invokeMock, { tasks: [] });
+    const { onBack } = renderPage();
+
+    const sidebar = screen.getByRole("navigation", { name: "任务列表" }).closest("[data-sidebar-mode='tasks']") as HTMLElement;
+    // 名称行回答「下面这份列表属于谁」：任务不属于任何空间，所以不写空间名，用徽标说明范围。
+    expect(within(sidebar).getByText("任务指挥台")).toBeInTheDocument();
+    expect(within(sidebar).getByText("全部空间")).toBeInTheDocument();
+    const back = within(sidebar).getByRole("button", { name: "会话工作区" });
+    expect(back).toHaveAttribute("data-workspace-entry", "sessions");
+    fireEvent.click(back);
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole("button", { name: "指挥台设置" })).toBeInTheDocument();
+
+    // 空态：左栏列表「暂无任务」，右栏引导「还没有任务」，「需要你处理」栏不出现。
+    expect(await screen.findByText(/还没有任务/)).toBeInTheDocument();
+    expect(within(sidebar).getByText("暂无任务")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开始任务" })).toBeInTheDocument();
+    // 整页零弹窗。
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("右栏空态的「新建第一个任务」同样打开表单", async () => {
+    installBackend(invokeMock, { tasks: [] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "新建第一个任务" }));
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    // 左栏那个是唯一叫「新建任务」的按钮（空态里的按钮另有名字）。
+    expect(screen.getAllByRole("button", { name: "新建任务" })).toHaveLength(1);
+  });
+
+  it("有任务但没选：右栏提示从左侧选一个", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()] });
+    renderPage();
+    expect(await screen.findByText(/从左侧选择一个任务/)).toBeInTheDocument();
+    expect(screen.queryByText(/还没有任务/)).toBeNull();
+  });
+
+  it("左栏任务列表：分组标题条可折叠；搜索按标题 / 目标 / 涉及空间过滤，没有匹配时提示", async () => {
+    installBackend(invokeMock, {
+      tasks: [
+        makeTask({ id: "a", title: "给登录页加验证码", project_paths: ["D:\\work\\alpha"] }),
+        makeTask({
+          id: "b",
+          title: "重构设置页",
+          status: "done",
+          completed_steps: 3,
+          running_steps: 0,
+          attention_steps: 0,
+          total_steps: 3,
+        }),
+      ],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2" }) }) },
+    });
+    renderPage();
+    const list = await screen.findByRole("navigation", { name: "任务列表" });
+    const rowA = () => within(list).queryByRole("button", { name: /给登录页加验证码/ });
+    const rowB = () => within(list).queryByRole("button", { name: /重构设置页/ });
+    await waitFor(() => expect(rowA()).not.toBeNull());
+    expect(rowB()).not.toBeNull();
+
+    // 分组标题条：折叠后这一组的行不显示，再点开恢复。
+    const runningHeader = list.querySelector('button[data-sidebar-group="running"]') as HTMLElement;
+    expect(runningHeader).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(runningHeader);
+    expect(runningHeader).toHaveAttribute("aria-expanded", "false");
+    expect(rowA()).toBeNull();
+    expect(rowB()).not.toBeNull();
+    fireEvent.click(runningHeader);
+    expect(rowA()).not.toBeNull();
+
+    // 搜索：标题。
+    const search = within(list.closest("[data-sidebar-mode='tasks']") as HTMLElement).getByPlaceholderText("搜索任务");
+    fireEvent.change(search, { target: { value: "加验证码" } });
+    expect(rowA()).not.toBeNull();
+    expect(rowB()).toBeNull();
+    // 搜索：涉及的空间名。
+    fireEvent.change(search, { target: { value: "alpha" } });
+    expect(rowA()).not.toBeNull();
+    expect(rowB()).toBeNull();
+    // 没有匹配。
+    fireEvent.change(search, { target: { value: "不存在的任务" } });
+    expect(rowA()).toBeNull();
+    expect(rowB()).toBeNull();
+    expect(within(list).getByText("没有匹配的任务")).toBeInTheDocument();
+    // 清空后全部回来。
+    fireEvent.change(search, { target: { value: "" } });
+    expect(rowA()).not.toBeNull();
+    expect(rowB()).not.toBeNull();
+  });
+
+  it("任务列表：每行有标题、状态、进度，需要处理的有标记；没有的不带标记", async () => {
+    installBackend(invokeMock, {
+      tasks: [
+        makeTask({ attention_steps: 1 }),
+        makeTask({
+          id: "task-2",
+          title: "重构设置页",
+          status: "done",
+          completed_steps: 3,
+          running_steps: 0,
+          attention_steps: 0,
+          total_steps: 3,
+        }),
+      ],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2" }) }) },
+    });
+    const { container } = renderPage();
+    const list = await screen.findByRole("navigation", { name: "任务列表" });
+
+    const rowOne = within(list).getByRole("button", { name: /给登录页加验证码/ });
+    const rowTwo = within(list).getByRole("button", { name: /重构设置页/ });
+    expect(within(rowOne).getByText("进行中")).toBeInTheDocument();
+    expect(within(rowTwo).getByText("已完成")).toBeInTheDocument();
+    expect(within(rowOne).getByText("0/2")).toBeInTheDocument();
+    expect(within(rowTwo).getByText("3/3")).toBeInTheDocument();
+    // 需要你处理：行首亮红点（与会话行首的状态灯同一个槽位），悬停提示写明；不需要的不亮。
+    const light = rowOne.querySelector('[data-attention="true"]') as HTMLElement;
+    expect(light).toHaveAttribute("data-row-light", "attention");
+    expect(light).toHaveAttribute("title", "需要你处理");
+    expect(rowTwo.querySelector('[data-attention="true"]')).toBeNull();
+    expect(rowTwo.querySelector("[data-row-light]")).toBeNull();
+
+    // 点第二行 → 选中它并读它的详情。
+    fireEvent.click(rowTwo);
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }]));
+    expect(container.querySelector('[data-page="command-center"]')).not.toBeNull();
+  });
+
+  it("选中任务 → 加载详情并渲染目标、验收标准与每个步骤及其状态文案", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
+    const { container } = renderPage();
+    const row = await screen.findByRole("button", { name: /给登录页加验证码/ });
+    // 点之前没有读详情。
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+
+    fireEvent.click(row);
+    expect(await screen.findByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();
+    expect(screen.getByText("登录必须先过验证码")).toBeInTheDocument();
+    // 分派模型一行写的是显示名（智能体名 + 模型选择器里那一项的标签），不是内部标识。
+    expect(await screen.findByText("Jishu Agent · 智谱 · glm-5.3")).toBeInTheDocument();
+
+    for (const [index, status] of STATUSES.entries()) {
+      const card = container.querySelector(`li[data-step-id="task-1-s${index + 1}"]`);
+      expect(card, `步骤 ${index + 1}`).not.toBeNull();
+      expect(within(card as HTMLElement).getByText(`步骤 ${index + 1} · 第${index + 1}步`)).toBeInTheDocument();
+      expect(within(card as HTMLElement).getByText(STEP_STATUS_ZH[status])).toBeInTheDocument();
+    }
+    // 项目名取路径最后一段，完整路径放在 title。
+    const project = screen.getAllByText("项目：jishu-hub")[0];
+    expect(project).toHaveAttribute("title", "D:\\work\\jishu-hub");
+  });
+
+  it("点「新建任务」后再点列表里刚才那个任务，回得去；取消新建也回到它（v0.10.0 公司实测反馈第 5 条）", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
+    renderPage();
+    const row = await screen.findByRole("button", { name: /给登录页加验证码/ });
+    fireEvent.click(row);
+    expect(await screen.findByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();
+    expect(row).toHaveAttribute("data-selected", "true");
+
+    // 打开新建表单：右栏换成表单；选中没变（原任务仍高亮），原任务的详情不跟表单并排出现。
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(screen.queryByText(/给登录页加图形验证码\s+并补上测试/)).toBeNull();
+    expect(row).toHaveAttribute("data-selected", "true");
+
+    // 再点刚才那个任务（选中的值没有变）：表单收起、回到它的详情。
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    expect(screen.getByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();
+
+    // 取消新建：同样回到刚才那个任务。
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    expect(screen.getByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();
+  });
+
+  it("任务状态文案齐全（待分派 / 分派中 / 进行中 / 需要你处理 / 已完成 / 已取消）", async () => {
+    installBackend(invokeMock, {
+      tasks: (Object.keys(TASK_STATUS_ZH) as TaskStatus[]).map((status, index) =>
+        makeTask({ id: `t-${index}`, title: `任务${index}`, status }),
+      ),
+    });
+    renderPage();
+    const list = await screen.findByRole("navigation", { name: "任务列表" });
+    for (const [index, status] of (Object.keys(TASK_STATUS_ZH) as TaskStatus[]).entries()) {
+      const row = within(list).getByRole("button", { name: new RegExp(`任务${index}`) });
+      expect(within(row).getByText(TASK_STATUS_ZH[status])).toBeInTheDocument();
+    }
+  });
+
+  it("右栏「需要你处理」只在有需要处理的事时出现", async () => {
+    const plain = makeDetail();
+    const needsHandling = makeDetail({
+      task: makeTask({ status: "attention", attention_steps: 1 }),
+      steps: [makeStep({ attention: "stuck", suspected_stuck: true })],
+    });
+    installBackend(invokeMock, {
+      tasks: [makeTask(), makeTask({ id: "task-2", title: "卡住的任务", status: "attention", attention_steps: 1 })],
+      details: { "task-1": plain, "task-2": needsHandling },
+    });
+    renderPage();
+    const rowOne = await screen.findByRole("button", { name: /给登录页加验证码/ });
+    fireEvent.click(rowOne);
+    await screen.findByText(/给登录页加图形验证码\s+并补上测试/);
+    expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /卡住的任务/ }));
+    const panel = await screen.findByRole("complementary", { name: "需要你处理" });
+    expect(within(panel).getByText("步骤 1 疑似卡住")).toBeInTheDocument();
+  });
+
+  it("详情读不到：页面内提示 + 重试，不弹窗", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: {} });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /给登录页加验证码/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("任务详情读取失败：任务不存在");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(argsOf(invokeMock, "command_center_get_task")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_get_task")).toHaveLength(2));
+  });
+
+  it("focusTask：带着任务 id 打开时直接选中它；换一个请求重新聚焦", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask(), makeTask({ id: "task-2", title: "另一个任务" })],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2", title: "另一个任务" }) }) },
+    });
+    const { rerender } = renderPage({ focusTask: { taskId: "task-2", key: 1 } });
+    expect(await screen.findByRole("heading", { name: "另一个任务" })).toBeInTheDocument();
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }]);
+
+    rerender(
+      <CommandCenterPage
+        onBack={vi.fn()}
+        onOpenSession={vi.fn()}
+        focusTask={{ taskId: "task-1", key: 2 }}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "给登录页加验证码" })).toBeInTheDocument();
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }, { taskId: "task-1" }]);
+  });
+
+  it("任务详情分块：要做成什么 / 验收标准在主体；设置（项目范围 / 审批方式 / 分派模型 / 执行智能体）收在同一块，动态跟在它后面", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
+    const { container } = renderPage({ focusTask: { taskId: "task-1", key: 1 } });
+    await screen.findByText(/给登录页加图形验证码\s+并补上测试/);
+
+    const info = container.querySelector("[data-detail-info]") as HTMLElement;
+    const settings = container.querySelector("[data-task-settings]") as HTMLElement;
+    expect(info).not.toBeNull();
+    expect(settings).not.toBeNull();
+    expect(within(info).getByText("要做成什么")).toBeInTheDocument();
+    expect(within(info).getByText("验收标准")).toBeInTheDocument();
+    for (const label of ["项目范围", "审批方式", "分派模型", "执行智能体"]) {
+      expect(within(settings).getByText(label), label).toBeInTheDocument();
+    }
+    expect(within(settings).queryByText("要做成什么")).toBeNull();
+    // 审批方式在窄栏里竖排。
+    expect(within(settings).getByRole("radiogroup", { name: "审批方式" })).toHaveAttribute("data-tier-layout", "stacked");
+    // 动态排在设置块后面（两栏时在同一栏，窄屏时在最后）。
+    const log = screen.getByRole("log");
+    expect(settings.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("新建表单：按钮跟着输入框（和目标、验收标准同在左栏，排在它们后面）；窄屏一栏时排到最后", async () => {
+    installBackend(invokeMock, { tasks: [] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "新建任务" }));
+    const goal = await screen.findByRole("textbox", { name: "要做成什么" });
+    const form = goal.closest('[data-create-layout="create-task"]') as HTMLElement;
+    const start = screen.getByRole("button", { name: "开始任务" });
+    // 按钮和两个输入框同在左栏那一层里（用户：「开始和取消按钮悬浮在左下角了，离着输入区域太远了」）。
+    const leftColumn = goal.closest(".contents") as HTMLElement;
+    expect(leftColumn).not.toBeNull();
+    expect(leftColumn).toContainElement(screen.getByRole("textbox", { name: "验收标准" }));
+    expect(leftColumn).toContainElement(start);
+    expect(leftColumn).toContainElement(screen.getByRole("button", { name: "取消" }));
+    // 右栏那一层里没有按钮。
+    const rightColumn = form.querySelector('[aria-label="项目范围"]')?.closest(".contents") as HTMLElement;
+    expect(rightColumn).not.toBe(leftColumn);
+    expect(rightColumn).not.toContainElement(start);
+    // 窄屏（两栏层拆开）时的先后：目标 1、验收 2、范围 3、审批 4、模型 5、执行者 6、按钮 7。
+    const orderOf = (el: Element | null | undefined) => {
+      const cls = typeof el?.className === "string" ? el.className : "";
+      // 只认窄屏的 order-N（两栏的 @4xl:order-none 是另一个类名）。
+      const hit = cls.split(/\s+/).find((c) => /^order-\d+$/.test(c));
+      return hit ? hit.slice("order-".length) : null;
+    };
+    // 左栏：目标 1、验收 2、按钮 7；右栏：范围 3 … 执行者 6。
+    expect(orderOf(leftColumn.firstElementChild)).toBe("1");
+    expect(orderOf(leftColumn.children[1])).toBe("2");
+    expect(orderOf(leftColumn.lastElementChild)).toBe("7");
+    expect(orderOf(rightColumn?.firstElementChild)).toBe("3");
+    expect(orderOf(rightColumn?.lastElementChild)).toBe("6");
+  });
+});

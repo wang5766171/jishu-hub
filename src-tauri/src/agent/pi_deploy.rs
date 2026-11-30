@@ -7,9 +7,9 @@
 //! 目录）。adaptive 引擎（needs_pi_deploy/resolve_form）在此消费——v0.8.1
 //! 的死链标注自本模块起解除。
 //!
-//! 内置 conductor 的部署仍是 task_plan.rs 的硬编码通道（迁移留后续版本，
-//! 见需求 2 02 §一范围裁决）；本管线只管理 `<id>/` 子目录形态的条目，
-//! 与 conductor 的单文件条目互不干扰。
+//! 边界：hub 随包分发的单文件扩展（工具审批 / 批次守卫 / session-context /
+//! html-preview / plugin-invoke）走 `crate::extension_deploy` 的固定通道，不归
+//! 本管线；本管线只管理 `<id>/<entry>` 子目录形态的条目。
 
 use std::path::PathBuf;
 
@@ -55,7 +55,7 @@ fn active_deployments() -> Vec<(String, PathBuf, String)> {
 /// 部署入口（幂等）：启用插件的 entry 部署 + 注册；失联条目回收。
 /// 在 lib.rs 启动与 rebuild_registry（插件启停/卸载/重载）时调用。
 pub fn ensure_pi_extension_deployments() {
-    let Ok(agent_dir) = crate::task_plan::jishu_agent_dir() else {
+    let Ok(agent_dir) = crate::extension_deploy::jishu_agent_dir() else {
         return;
     };
     let active = active_deployments();
@@ -64,8 +64,8 @@ pub fn ensure_pi_extension_deployments() {
         let Ok(content) = std::fs::read_to_string(source) else {
             continue;
         };
-        crate::task_plan::deploy_extension_file(&agent_dir, rel, &content);
-        crate::task_plan::register_extension_in_settings(&agent_dir, rel);
+        crate::extension_deploy::deploy_extension_file(&agent_dir, rel, &content);
+        crate::extension_deploy::register_extension_in_settings(&agent_dir, rel);
     }
 
     undeploy_stale(&agent_dir, &active);
@@ -139,8 +139,8 @@ mod tests {
             format!("extensions/{}/{}", "demo-ext", "index.ts"),
             "extensions/demo-ext/index.ts"
         );
-        // conductor 单文件形态不匹配子目录回收（无 '/' 分隔）。
-        assert!("extensions/jishu-task-conductor.ts"
+        // 随包分发的单文件扩展（无 '/' 分隔）不匹配子目录回收。
+        assert!("extensions/jishu-tool-approval.ts"
             .strip_prefix("extensions/")
             .and_then(|r| r.split_once('/'))
             .is_none());

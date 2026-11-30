@@ -5,7 +5,7 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { streamStore, useIsSessionStreaming } from "@/hooks/use-stream-store";
 import { Button } from "@/components/ui/button";
 import {
-  Zap, Blocks, Check, ChevronDown, Download, KeyRound, Loader2, MessagesSquare, Package, Paperclip, Plus, Send, Server, Square, Sparkles, Wrench, X } from "lucide-react";
+  Blocks, Check, ChevronDown, Download, KeyRound, Loader2, Package, Paperclip, Plus, Send, Server, Square, Sparkles, Wrench, X } from "lucide-react";
 // v0.9.8 需求5（合并版）：装备建议条数据源（L1/L0/入门分级）。
 import { fetchEquipConfig, fetchEquipmentTags, fetchLatestProfile, fetchWorkspaceScene } from "@/features/equipment/api";
 import { buildCatalog, matchByProfile, matchByTags, matchByWorkspaceScene, officialFallback } from "@/features/equipment/match";
@@ -17,7 +17,6 @@ import { FilePreview } from "./file-preview";
 import { InteractionComposer } from "./interaction-composer";
 import { MessageStaging, type StagedMessage } from "./message-staging";
 import type { SessionSendContext } from "@/features/session-kernel/kernel/steer-coordinator";
-import type { TaskLaunchInstanceSummary } from "@/features/task-instance/types";
 import {
   findExtensionSlashCommand,
   findLocalSlashCommand,
@@ -56,13 +55,6 @@ interface SessionTool {
   /** @[名] 引用时保留消息原文（true=扩展：点名即信息，无说明块可注入）。 */
   keep_text?: boolean;
 }
-
-/** v0.9.8 需求7：+ 菜单历史残留件过滤——task-requirements/task-plan 是
- * v0.9.7 去阶段化后保留的编程场景推荐件（自适应插件），「阶段入口」语义
- * 已死，不再作为 + 菜单独立入口。能力保留：后端仍下发（task-artifact
- * 系列工具的会话内价值不受影响），已挂载 pill 与 session_set_tools 通道
- * 照常。按插件 id 过滤（显示名随 i18n 变化，不可作判定键）。 */
-const LEGACY_STAGE_PLUGIN_IDS = new Set(["task-requirements", "task-plan"]);
 
 /** 内联工具 token：`@[显示名]`（v0.8.1 需求7）。全局正则——用前 reset /
  * 用后 reset，避免 lastIndex 残留（有 /g 标志时 test 会推进状态）。 */
@@ -190,27 +182,6 @@ export type StagedCompactionRunner = (
   context: SessionSendContext,
 ) => Promise<"done" | "skipped">;
 
-/** 任务模式首条消息的任务意图（v0.9.8 评审修复轮 R3 / P1-1）：随 `send_message`
- * 的 `taskLaunch` 带给后端——后端在拉起进程**之前**把任务实例建好并挂在本次
- * 发送的会话键上（登记先于首条 prompt），会话解析后改绑成真实会话号。此前任务
- * 实例等 `session_resolved` 分片到达才建，晚于首条 prompt：引擎首轮来查「是不是
- * 任务会话」常查不到，任务锚点、任务纪律、不询问在首轮全部落空。
- *
- * 字段名就是后端 `TaskLaunchIntent` 的字段名（下划线）：这是嵌套参数，Tauri 只转换
- * 顶层参数的键名，嵌套对象原样交给 serde——写法不一致时后端按「invalid args」拒绝，
- * 每个新任务的第一条消息都发不出去（收口轮在安装包上实跑抓到）。两边的字段名由
- * `pages/cross-boundary-contract.test.ts` 逐字段对照。 */
-export interface ChatInputTaskLaunch {
-  /** 已有任务的任务号；新任务为 null。 */
-  task_id: string | null;
-  skill_id: string;
-  /** 不带命令前缀的纯目标——建实例时作为标题。 */
-  title: string;
-  /** 发第一条之前（还没有会话）点下的「不询问」——只对新任务带；已有任务的开关
-   * 在实例上、按会话读写，不带。 */
-  no_ask?: boolean;
-}
-
 interface ChatInputProps {
   sessionId: string | null;
   projectPath: string | null;
@@ -246,34 +217,22 @@ interface ChatInputProps {
   /** 渲染在发送按钮左侧同一行的控件（v0.7.3 需求2：模型选择器+水位圆环）。 */
   trailingControls?: ReactNode;
   onDraftChange?: (value: string) => void;
+  /** 发送前钩子（5f：`/plugin <id>` 本地命令）。返回 true = 这条消息已被本地处理，
+   *  不发给智能体；扩展命令不经此钩子。 */
   onBeforeSend?: (message: string) => Promise<boolean | void> | boolean | void;
-  prepareMessageForAgent?: (message: string) => Promise<string> | string;
   onMessageSent?: (chatSessionId: string, userMessage: string, toolIds?: string[]) => void;
-  onSessionResolved?: (pendingSessionId: string, realSessionId: string) => void | Promise<void>;
   onSubmitMessage?: (message: string) => Promise<{ sessionId?: string } | void>;
   containerClassName?: string;
   panelClassName?: string;
   contextFooter?: ReactNode;
-  workModeLabel?: string;
-  workModeOptions?: Array<{ value: string; label: string }>;
-  workModeValue?: string;
-  onWorkModeChange?: (value: string) => void | Promise<void>;
-  /** 需求2 追加：任务不询问模式（任务模式下显示开关——开启后 agent 不再
-   * 提问，全部按推荐执行）。 */
-  taskNoAsk?: boolean;
-  onTaskNoAskChange?: (enabled: boolean) => void;
-  /** 评审修复轮 R3（P1-1）：任务模式的首条消息会被 `prepareMessageForAgent` 包装
-   * 成启动命令——包装发生时由它产出任务意图，随 `send_message` 带给后端；其余
-   * 消息不带。 */
-  getTaskLaunchIntent?: (goal: string) => ChatInputTaskLaunch;
-  /** `send_message` 带回了登记好的任务实例（此刻挂的还是发送用的临时会话键，
-   * 会话解析后端改绑）。 */
-  onTaskInstanceBound?: (instance: TaskLaunchInstanceSummary) => void;
   accessModeLabel?: string;
   accessModeTitle?: string;
   accessModeReadOnly?: boolean;
   accessModeOptions?: Array<{ value: string; label: string; description?: string }>;
   accessModeValue?: string;
+  /** v0.10.0 D5：当前模式值的状态——"loading" 时入口禁用、不开菜单；"error" 时入口
+   *  显示中性的「未知」但照常可开菜单（仍可以去选）。缺省按已读到处理。 */
+  accessModeStatus?: "loading" | "error" | "ready";
   onAccessModeChange?: (value: string) => void | Promise<void>;
   interactionRequest?: ConversationInteractionRequest | null;
   onInteractionSubmit?: (submission: ConversationInteractionSubmission) => void | Promise<void>;
@@ -326,26 +285,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   trailingControls,
   onDraftChange,
   onBeforeSend,
-  prepareMessageForAgent,
   onMessageSent,
-  onSessionResolved,
   onSubmitMessage,
   containerClassName,
   panelClassName,
   contextFooter,
-  workModeLabel,
-  workModeOptions = [],
-  workModeValue,
-  onWorkModeChange,
-  taskNoAsk,
-  onTaskNoAskChange,
-  getTaskLaunchIntent,
-  onTaskInstanceBound,
   accessModeLabel,
   accessModeTitle,
   accessModeReadOnly = true,
   accessModeOptions = [],
   accessModeValue,
+  accessModeStatus = "ready",
   onAccessModeChange,
   interactionRequest = null,
   onInteractionSubmit,
@@ -367,7 +317,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   // 需求20 第二轮：+ 菜单两级——MCP 服务 / Skill 子菜单展开态（null = 收起）。
   // v0.9.8 需求5（归需求7 补充）：extension=已装 pi 扩展子菜单。
   const [toolSubmenu, setToolSubmenu] = useState<"mcp" | "skill" | "extension" | "agent-tool" | null>(null);
-  const [workModeMenuOpen, setWorkModeMenuOpen] = useState(false);
   const [accessMenuOpen, setAccessMenuOpen] = useState(false);
   // v0.8.1 需求7：会话工具插件（+[菜单] 列表 + token 归一依据）。
   const [sessionTools, setSessionTools] = useState<SessionTool[]>([]);
@@ -967,7 +916,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     const handler = (event: MouseEvent) => {
       if (toolbarRef.current?.contains(event.target as Node)) return;
       setToolMenuOpen(false);
-      setWorkModeMenuOpen(false);
       setAccessMenuOpen(false);
     };
     document.addEventListener("mousedown", handler);
@@ -1241,8 +1189,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       throw new Error("project path is required");
     }
 
-    // 扩展命令就是命令本身：不经发送前钩子与任务包装改写（它们面向「发给
-    // 智能体的消息」，改写后引擎拿到的就不是这条命令了）。
+    // 扩展命令就是命令本身：不经发送前钩子（它面向「发给智能体的消息」，
+    // 改写后引擎拿到的就不是这条命令了）。
     const handled = options?.extensionCommand ? false : await onBeforeSend?.(fullMessage);
     if (handled) {
       if (clearComposer) {
@@ -1257,16 +1205,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
 
     const pendingId = pendingIdOverride ?? (sessionId || `pending-${Date.now()}`);
     setActiveSessionId(pendingId);
-    const agentMessage = options?.extensionCommand
-      ? fullMessage
-      : await prepareMessageForAgent?.(fullMessage) ?? fullMessage;
-    // 评审修复轮 R3（P1-1）：任务模式的首条消息被包装成了启动命令（之后的消息原样
-    // 透传，不会被包装）——把任务意图随发送带过去，后端在拉起进程之前建好任务实例。
-    // 登记做不成时 send_message 整个失败，走下面同一条失败路径（不带任务态硬发）。
-    const taskLaunch =
-      !options?.extensionCommand && agentMessage !== fullMessage
-        ? getTaskLaunchIntent?.(fullMessage)
-        : undefined;
 
     if (onSubmitMessage) {
       if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
@@ -1287,35 +1225,25 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     streamStore.start(pendingId, fullMessage, toolIds ?? [], options);
     if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
 
-    // send_message 的返回值多一项 task_instance（任务模式下后端登记好的实例）；
-    // 类型上就地扩一个可选字段，不去动公共的 ChatSession 类型。
-    type ChatSessionWithTask = ChatSession & { task_instance?: TaskLaunchInstanceSummary };
-    let chatSession: ChatSessionWithTask;
+    let chatSession: ChatSession;
     try {
-      chatSession = await invokeCommand<ChatSessionWithTask>(
+      chatSession = await invokeCommand<ChatSession>(
         "send_message",
         {
           agentId: agentId ?? "",
           projectPath,
           sessionId: pendingId,
-          message: agentMessage,
-          ...(taskLaunch ? { taskLaunch } : {}),
+          message: fullMessage,
         },
       );
     } catch (err) {
       // 这次发送没有成立：上面刚起的那条乐观流（界面上的「正在赶来」）没有人给它收尾——
       // 没有回合，永远不会有回合事件来终结它。不收掉的话界面一直停在「正在赶来」、
-      // 停止钮常亮，原因只进了控制台（收口轮在安装包上实跑抓到：任务意图的字段对不上，
-      // 后端当场拒绝，每个新任务的第一条消息都是这样）。谁起的流谁收尾；原文还在
-      // 输入框里（清空发生在发送成立之后），原因由 handleSend 交给页面提示。
+      // 停止钮常亮，原因只进了控制台（收口轮在安装包上实跑抓到）。谁起的流谁收尾；
+      // 原文还在输入框里（清空发生在发送成立之后），原因由 handleSend 交给页面提示。
       streamStore.drop(pendingId);
       setActiveSessionId(null);
       throw err;
-    }
-    if (chatSession.task_instance) {
-      // 实例此刻挂的是发送用的临时会话键；会话解析后（session_resolved）事件
-      // 管线会按任务号读回带真实会话号的那一份。
-      onTaskInstanceBound?.(chatSession.task_instance);
     }
     // v0.9.4 需求12：send 受理确认（spawn 完成 + prompt 已发出）——阶段文案
     // 从②「正在赶来」切③「思考中」（模型首响应慢不再误导为连接中）。
@@ -1324,7 +1252,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     streamStore.markPromptAccepted(pendingId, chatSession.process_id);
 
     setActiveSessionId(chatSession.session_id);
-    await onSessionResolved?.(pendingId, chatSession.session_id);
     if (chatSession.session_id !== pendingId) {
       streamStore.alias(pendingId, chatSession.session_id);
     }
@@ -2025,7 +1952,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
                 onClick={() => {
                   setToolMenuOpen((open) => !open);
-                  setWorkModeMenuOpen(false);
                   setAccessMenuOpen(false);
                 }}
                 disabled={disabled || sending || isStreaming}
@@ -2059,14 +1985,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     // 提示小节；未选中经解析器通道仍在线可用（动态性）。
                     // v0.9.1 需求8：不可注入项（MCP/SKILL 解析器等 pi 扩展形态）
                     // 此前渲染成置灰，用户裁决直接不显示——分组时即过滤。
-                    // v0.9.8 需求7：CLI 平铺段追加过滤 LEGACY_STAGE_PLUGIN_IDS
-                    //（去阶段化历史残留件，入口收敛——能力保留，仅不展示）。
                     const injectable = (t: SessionTool) => t.injectable !== false;
                     const cliTools = sessionTools.filter(
                       (t) =>
                         (!t.category || t.category === "cli") &&
-                        injectable(t) &&
-                        !LEGACY_STAGE_PLUGIN_IDS.has(t.id),
+                        injectable(t),
                     );
                     const mcpTools = sessionTools.filter((t) => t.category === "mcp" && injectable(t));
                     const skillTools = sessionTools.filter((t) => t.category === "skill" && injectable(t));
@@ -2187,94 +2110,20 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                   })()}
                 </div>
               )}
-              {workModeOptions.length > 0 && workModeValue && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    aria-label={workModeLabel}
-                    aria-haspopup="menu"
-                    aria-expanded={workModeMenuOpen}
-                    disabled={disabled || sending || isStreaming}
-                    title={workModeLabel}
-                    onClick={() => {
-                      setWorkModeMenuOpen((open) => !open);
-                      setToolMenuOpen(false);
-                      setAccessMenuOpen(false);
-                    }}
-                    className={cn(
-                      "inline-flex h-8 min-w-[5.5rem] max-w-[9rem] items-center justify-between gap-1.5 rounded-full border border-border/50 bg-background/80 px-3 text-xs text-muted-foreground transition-fast hover:bg-accent/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 @max-[559px]:min-w-0 @max-[559px]:px-2",
-                      workModeMenuOpen && "border-primary/45 bg-primary/8 text-foreground shadow-sm",
-                    )}
-                  >
-                    <MessagesSquare className="hidden h-3.5 w-3.5 @max-[559px]:inline-flex" />
-                    <span className="min-w-0 truncate @max-[559px]:hidden">
-                      {workModeOptions.find((option) => option.value === workModeValue)?.label ?? workModeValue}
-                    </span>
-                    <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", workModeMenuOpen && "rotate-180")} />
-                  </button>
-                  {workModeMenuOpen && (
-                    <div className="absolute bottom-[calc(100%+0.45rem)] left-0 z-[80] w-32 origin-bottom-left rounded-xl border border-border bg-popover p-1 shadow-xl">
-                      {workModeOptions.map((option) => {
-                        const selected = option.value === workModeValue;
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            onClick={() => {
-                              setWorkModeMenuOpen(false);
-                              onWorkModeChange?.(option.value);
-                            }}
-                            className={cn(
-                              "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs transition-fast hover:bg-accent/60",
-                              selected ? "font-medium text-foreground" : "text-muted-foreground",
-                            )}
-                          >
-                            <span className={cn(
-                              "h-1.5 w-1.5 rounded-full",
-                              selected ? "bg-primary" : "bg-transparent",
-                            )} />
-                            <span className="flex-1 whitespace-nowrap">{option.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-              {workModeValue === "task" && onTaskNoAskChange && (
-                // 评审 P1-11 修复：直出中文改 t()；评审 #17 配合后端作用域
-                // 收窄——文案明确「仅任务会话生效，普通对话不受影响」。
-                <button
-                  type="button"
-                  disabled={disabled || sending || isStreaming}
-                  title={
-                    taskNoAsk
-                      ? t("sessions.taskNoAskOn", "不询问已开启：本任务会话内不再提问，全部按推荐执行（点击关闭）")
-                      : t("sessions.taskNoAskOff", "任务会话内开启不询问：开启后本会话不再提问，全部按推荐执行（普通对话不受影响）")
-                  }
-                  onClick={() => onTaskNoAskChange(!taskNoAsk)}
-                  className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition-fast disabled:cursor-not-allowed disabled:opacity-50",
-                    taskNoAsk
-                      ? "border-primary/50 bg-primary/10 text-primary"
-                      : "border-border/50 bg-background/80 text-muted-foreground hover:bg-accent/45 hover:text-foreground",
-                  )}
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span className="whitespace-nowrap">{t("sessions.taskNoAsk", "不询问")}</span>
-                </button>
-              )}
               {accessModeLabel && (
                 <div className="relative">
+                  {/* v0.10.0 D5：真实模式还没读到之前入口禁用、不开菜单——此时显示的是中性文字，
+                      不是任何一档模式；读失败时照常可开菜单，让人仍能去选。 */}
                   <button
                     type="button"
+                    data-access-mode-status={accessModeStatus}
+                    aria-busy={accessModeStatus === "loading" ? "true" : undefined}
                     onClick={() => {
-                      if (accessModeReadOnly || accessModeOptions.length === 0) return;
+                      if (accessModeReadOnly || accessModeOptions.length === 0 || accessModeStatus === "loading") return;
                       setAccessMenuOpen((open) => !open);
                       setToolMenuOpen(false);
-                      setWorkModeMenuOpen(false);
                     }}
-                    disabled={disabled || sending || isStreaming}
+                    disabled={disabled || sending || isStreaming || accessModeStatus === "loading"}
                     title={accessModeTitle ?? t("sessions.accessMode")}
                     className={cn(
                       "flex h-8 items-center gap-1.5 rounded-full border border-border/50 bg-background/80 px-2.5 text-xs text-muted-foreground transition-fast hover:bg-accent/45 hover:text-foreground",
@@ -2285,7 +2134,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     <span className="max-w-[8rem] truncate @max-[559px]:hidden">{accessModeLabel}</span>
                     {!accessModeReadOnly && <ChevronDown className="h-3 w-3" />}
                   </button>
-                  {accessMenuOpen && !accessModeReadOnly && (
+                  {accessMenuOpen && !accessModeReadOnly && accessModeStatus !== "loading" && (
                     <div className="absolute bottom-[calc(100%+0.45rem)] left-0 z-[80] w-60 rounded-xl border border-border bg-popover p-1.5 shadow-xl">
                       {accessModeOptions.map((option) => (
                         <button

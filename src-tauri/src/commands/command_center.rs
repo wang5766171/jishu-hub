@@ -1,0 +1,900 @@
+//! 任务指挥台的 Tauri 命令（v0.10.0 需求2）。
+//!
+//! 命令名与入参形状以前端 `src/features/command-center/api.ts` 为准：入参
+//! camelCase（Tauri 自动对应到 snake_case 形参），返回值 snake_case（任务层的
+//! model 类型直接序列化）。这里只做三件事：参数校验（说人话）、取服务、调任务层
+//! 的方法。查询类方法同步且碰 SQLite，放进阻塞线程池；动作类是异步的，直接等。
+//!
+//! 档案库打不开时应用照常启动：服务留空，命令返回一句说明（见 [`setup`]）。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::command_center::{
+    AnswerValue, CcSettings, CommandCenterService, CreateTaskRequest, DispatcherTurn, KnownProject,
+    StepInfo, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
+};
+use crate::commands::command_center_launcher::{command_center_gate, HubLauncher, Memo};
+use crate::AppState;
+
+/// 任务指挥台的托管状态：服务（档案库打开成功时才有）+ 失败原因 + 适配器的备忘。
+pub(crate) struct CommandCenterState {
+    service: Option<Arc<CommandCenterService>>,
+    /// 没能启动的原因（档案库打不开等）。
+    error: Option<String>,
+    /// 适配器与事件门共用的备忘：候选项目更新时同步给它，发送时把方案里的路径
+    /// 换回清单里的写法。
+    memo: Memo,
+}
+
+/// 取服务；没启动时返回一句说明（命令层统一从这里报「指挥台不可用」）。
+fn service(state: &CommandCenterState) -> Result<Arc<CommandCenterService>, String> {
+    state.service.clone().ok_or_else(|| {
+        format!(
+            "任务指挥台没有启动：{}",
+            state.error.as_deref().unwrap_or("原因未知")
+        )
+    })
+}
+
+/// 极短持锁取一份登记簿（阻塞 IO 一律在锁外的阻塞线程池里做）。
+fn registry_of(app: &AppHandle) -> Result<Arc<crate::agent::AgentRegistry>, String> {
+    let state = app
+        .try_state::<Mutex<AppState>>()
+        .ok_or_else(|| "应用状态还没有就绪，请稍后再试".to_string())?;
+    let s = state
+        .lock()
+        .map_err(|_| "应用内部状态异常，请重启应用".to_string())?;
+    Ok(s.registry.clone())
+}
+
+async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|e| format!("后台操作异常结束：{e}"))?
+}
+
+/// 启动任务指挥台。在 `.setup` 里调用一次，且要在 `AppState` 与会话进程表登记
+/// 之后（适配器按需现取它们）。
+///
+/// 档案库打不开（版本高于当前程序、磁盘故障…）不让应用起不来：记日志、服务
+/// 留空，命令返回一句说明。
+pub(crate) fn setup(app: &AppHandle) {
+    let hub_home = crate::agent::manifest::hub_home();
+    let dispatcher_cwd = hub_home.join("command-center").join("dispatcher");
+    if let Err(error) = std::fs::create_dir_all(&dispatcher_cwd) {
+        log::warn!(
+            "[startup] 没能创建分派者的工作目录 {}：{error}",
+            dispatcher_cwd.display()
+        );
+    }
+    let launcher = Arc::new(HubLauncher::new(app.clone()));
+    let emit_app = app.clone();
+    let emit: Arc<dyn Fn(&TaskEvent) + Send + Sync> = Arc::new(move |event: &TaskEvent| {
+        let _ = emit_app.emit(
+            "command-center-event",
+            serde_json::json!({ "task_id": event.task_id }),
+        );
+    });
+    match crate::command_center::Store::open(hub_home.join("command-center.db")) {
+        Ok(store) => {
+            let service =
+                CommandCenterService::new(store, launcher.clone(), emit, dispatcher_cwd.clone());
+            crate::acp_runtime::set_event_gate(Some(command_center_gate(
+                service.clone(),
+                launcher.memo(),
+            )));
+            app.manage(CommandCenterState {
+                service: Some(service.clone()),
+                error: None,
+                memo: launcher.memo(),
+            });
+            tauri::async_runtime::spawn(async move {
+                // `start` 用 tokio::spawn 挂巡检循环：不在异步运行时里它会 panic。
+                // 这里本就该在应用的异步运行时里；万一不在，记一笔退出，不拖垮启动。
+                if tokio::runtime::Handle::try_current().is_err() {
+                    log::error!("[command-center] 不在异步运行时里，巡检循环没有启动");
+                    return;
+                }
+                // 等它的句柄：循环意外退出（panic）时在这里记一笔。
+                if service.start().await.is_err() {
+                    log::error!("[command-center] 巡检循环异常退出了，任务不会再自动推进");
+                }
+            });
+            log::info!(
+                "[startup] 任务指挥台已启动（分派者工作目录：{}）",
+                dispatcher_cwd.display()
+            );
+        }
+        Err(error) => {
+            log::error!("[startup] 任务指挥台没有启动：{error}");
+            app.manage(CommandCenterState {
+                service: None,
+                error: Some(error),
+                memo: launcher.memo(),
+            });
+        }
+    }
+}
+
+// ── 候选数据 ────────────────────────────────────────────────────────────
+
+/// 没装（`unusable_reason` 的取值之一）。
+pub(crate) const UNUSABLE_NOT_INSTALLED: &str = "not_installed";
+/// 事件走 CLI 通道，指挥台看不到回合何时结束（`unusable_reason` 的另一个取值）。
+pub(crate) const UNUSABLE_CLI_TRANSPORT: &str = "cli_transport";
+
+/// 可用项目：路径、名单里的名字，以及下拉框里显示的名字（同名时带上级目录，
+/// 保证不重复，见 [`disambiguated_display_names`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct CommandCenterProject {
+    pub path: String,
+    pub name: String,
+    pub display_name: String,
+}
+
+/// 智能体（全部列出，S6）：`usable` 为假的不能给任务用，`unusable_reason` 说明
+/// 原因——没装（`not_installed`），或它的事件走 CLI 通道、指挥台看不到
+/// （`cli_transport`）。能用的排在前面。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct CommandCenterAgent {
+    pub id: String,
+    pub label: String,
+    pub usable: bool,
+    pub unusable_reason: Option<String>,
+}
+
+/// 项目在界面上显示的名字：用户改过名就用改名，否则目录名（与项目页同一口径）。
+fn project_display_name(dir_name: &str, custom_name: Option<&str>) -> String {
+    custom_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(dir_name)
+        .to_string()
+}
+
+/// 某一级的候选显示名：第 0 级就是名字本身；第 n 级带上 n 级上级目录
+/// （`test（work）`、`test（company/work）`）；上级不够了就带完整路径。
+fn display_name_candidate(base: &str, path: &Path, level: usize) -> String {
+    if level == 0 {
+        return base.to_string();
+    }
+    let mut ancestors: Vec<&str> = Vec::new();
+    let mut dir = path.parent();
+    while let Some(current) = dir {
+        if let Some(name) = current.file_name().and_then(|n| n.to_str()) {
+            ancestors.push(name);
+            if ancestors.len() == level {
+                break;
+            }
+        }
+        dir = current.parent();
+    }
+    let detail = if ancestors.len() == level {
+        ancestors
+            .iter()
+            .rev()
+            .copied()
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        path.to_string_lossy().into_owned()
+    };
+    format!("{base}（{detail}）")
+}
+
+/// 同名项目的显示名（S8）：不重名的照旧；重名的先带上一级目录 `test（work）`，
+/// 还重就再带一级 `test（company/work）`，直到不重复。路径都一样的（按理不该有）
+/// 最后加序号。返回的名单保证两两不同，顺序与输入一致。
+pub(crate) fn disambiguated_display_names(entries: &[(String, PathBuf)]) -> Vec<String> {
+    let mut levels = vec![0usize; entries.len()];
+    let mut names: Vec<String> = entries.iter().map(|(base, _)| base.clone()).collect();
+    loop {
+        let clashing: Vec<usize> = (0..names.len())
+            .filter(|&i| names.iter().filter(|n| *n == &names[i]).count() > 1)
+            .collect();
+        if clashing.is_empty() {
+            break;
+        }
+        let mut progressed = false;
+        for i in clashing {
+            let next_level = levels[i] + 1;
+            let next = display_name_candidate(&entries[i].0, &entries[i].1, next_level);
+            if next != names[i] {
+                names[i] = next;
+                levels[i] = next_level;
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break; // 已经带上了完整路径还重名：下面加序号
+        }
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for name in names.iter_mut() {
+        let count = seen.entry(name.clone()).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            *name = format!("{name}（{count}）");
+        }
+    }
+    names
+}
+
+/// 未隐藏的项目（隐藏与合并的从属项由登记簿的扫描过滤）。
+fn list_projects(registry: &crate::agent::AgentRegistry) -> Vec<CommandCenterProject> {
+    let custom_names = crate::hub::load_project_metas().unwrap_or_default();
+    let projects = registry.scan_projects();
+    let entries: Vec<(String, PathBuf)> = projects
+        .iter()
+        .map(|project| {
+            (
+                project_display_name(
+                    &project.name,
+                    custom_names
+                        .get(&project.encoded_name)
+                        .and_then(|meta| meta.custom_name.as_deref()),
+                ),
+                project.path.clone(),
+            )
+        })
+        .collect();
+    let display_names = disambiguated_display_names(&entries);
+    projects
+        .into_iter()
+        .zip(entries)
+        .zip(display_names)
+        .map(
+            |((project, (name, _)), display_name)| CommandCenterProject {
+                path: project.path.to_string_lossy().into_owned(),
+                name,
+                display_name,
+            },
+        )
+        .collect()
+}
+
+/// 这个智能体为什么不能给任务用（S6）：没装是 `not_installed`；装了但它的事件
+/// 不经事件门（`Cli` / `Embedded` 两类通道）是 `cli_transport`——指挥台靠事件门
+/// 知道一步做完了没，看不到就管不了它。能用的返回 `None`。
+pub(crate) fn agent_unusable_reason(
+    installed: bool,
+    transport: &crate::agent::TransportSurface,
+) -> Option<&'static str> {
+    if !installed {
+        Some(UNUSABLE_NOT_INSTALLED)
+    } else if matches!(
+        transport,
+        crate::agent::TransportSurface::Cli | crate::agent::TransportSurface::Embedded
+    ) {
+        Some(UNUSABLE_CLI_TRANSPORT)
+    } else {
+        None
+    }
+}
+
+/// 候选里的一个智能体：带着能不能用、不能用是为什么。
+pub(crate) fn agent_entry(
+    id: &str,
+    label: &str,
+    installed: bool,
+    transport: &crate::agent::TransportSurface,
+) -> CommandCenterAgent {
+    let unusable_reason = agent_unusable_reason(installed, transport);
+    CommandCenterAgent {
+        id: id.to_string(),
+        label: label.to_string(),
+        usable: unusable_reason.is_none(),
+        unusable_reason: unusable_reason.map(str::to_string),
+    }
+}
+
+/// 候选的顺序（S6）：能用的排前面；组内内置的排前面，其余按显示名——下拉列表
+/// 每次打开顺序一致。
+pub(crate) fn order_agents(mut agents: Vec<(bool, CommandCenterAgent)>) -> Vec<CommandCenterAgent> {
+    agents.sort_by(|a, b| {
+        (!a.1.usable)
+            .cmp(&(!b.1.usable))
+            .then_with(|| (!a.0).cmp(&(!b.0)))
+            .then_with(|| a.1.label.cmp(&b.1.label))
+    });
+    agents.into_iter().map(|(_, agent)| agent).collect()
+}
+
+fn agent_usable(status: &crate::agent::AgentStatus) -> bool {
+    agent_unusable_reason(status.health.installed, &status.transport).is_none()
+}
+
+/// 全部智能体（S6）：不能用的也列出来，带着原因（界面置灰并说明）。
+fn list_agents(registry: &crate::agent::AgentRegistry) -> Vec<CommandCenterAgent> {
+    let mut statuses = registry.list_agent_statuses();
+    if !statuses.iter().any(agent_usable) {
+        // 一个能用的都没有：可能只是健康缓存还没预热（没人探测过）。探测一次再看。
+        registry.refresh_health_blocking();
+        statuses = registry.list_agent_statuses();
+    }
+    let agents = statuses
+        .iter()
+        .map(|status| {
+            (
+                status.builtin,
+                agent_entry(
+                    &status.id,
+                    &status.display_name,
+                    status.health.installed,
+                    &status.transport,
+                ),
+            )
+        })
+        .collect();
+    order_agents(agents)
+}
+
+async fn candidates(
+    app: &AppHandle,
+) -> Result<(Vec<CommandCenterProject>, Vec<CommandCenterAgent>), String> {
+    let registry = registry_of(app)?;
+    blocking(move || Ok((list_projects(&registry), list_agents(&registry)))).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_projects(
+    app: AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<Vec<CommandCenterProject>, String> {
+    let (projects, _agents) = candidates(&app).await?;
+    cc.memo.set_projects(
+        projects
+            .iter()
+            .map(|project| project.path.clone())
+            .collect(),
+    );
+    Ok(projects)
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_agents(
+    app: AppHandle,
+) -> Result<Vec<CommandCenterAgent>, String> {
+    let (_projects, agents) = candidates(&app).await?;
+    Ok(agents)
+}
+
+// ── 任务 ────────────────────────────────────────────────────────────────
+
+/// 用户在处理面板里对「执行者询问」的答复（命令入参形状，见前端 `AnswerValue`）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum AnswerDto {
+    Approve,
+    Deny,
+    Option { value: String },
+    Text { value: String },
+}
+
+impl From<AnswerDto> for AnswerValue {
+    fn from(answer: AnswerDto) -> AnswerValue {
+        match answer {
+            AnswerDto::Approve => AnswerValue::Approve,
+            AnswerDto::Deny => AnswerValue::Deny,
+            AnswerDto::Option { value } => AnswerValue::Option(value),
+            AnswerDto::Text { value } => AnswerValue::Text(value),
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_create_task(
+    app: AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    goal: String,
+    acceptance: Option<String>,
+    project_scope: Vec<String>,
+    tier: String,
+    dispatcher_agent_id: String,
+    dispatcher_provider: Option<String>,
+    dispatcher_model: Option<String>,
+    executor_agent_id: Option<String>,
+) -> Result<Task, String> {
+    let service = service(&cc)?;
+    let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
+    // 候选现取：建任务那一刻可用什么，就按什么校验分派者的方案。
+    let (projects, agents) = candidates(&app).await?;
+    if projects.is_empty() {
+        return Err("没有可用的项目：请先在项目列表里添加（或取消隐藏）一个项目".to_string());
+    }
+    cc.memo.set_projects(
+        projects
+            .iter()
+            .map(|project| project.path.clone())
+            .collect(),
+    );
+    // 能给任务用的智能体（S6：不能用的也列在候选里，只是带着原因；这里只要能用的）。
+    let known_agents: Vec<String> = agents
+        .iter()
+        .filter(|agent| agent.usable)
+        .map(|agent| agent.id.clone())
+        .collect();
+    for (role, agent_id) in [
+        ("分派者", dispatcher_agent_id.trim()),
+        (
+            "执行者",
+            executor_agent_id.as_deref().unwrap_or_default().trim(),
+        ),
+    ] {
+        if agent_id.is_empty() {
+            continue;
+        }
+        match agents.iter().find(|agent| agent.id == agent_id) {
+            Some(agent) if agent.usable => {}
+            Some(agent) => {
+                let why = match agent.unusable_reason.as_deref() {
+                    Some(UNUSABLE_NOT_INSTALLED) => "还没有安装",
+                    _ => "它的事件不经过指挥台，任务没法知道它哪一步做完了",
+                };
+                return Err(format!(
+                    "{role}用的这个智能体现在不能用于任务（{why}），请换一个"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "{role}用的这个智能体现在不能用于任务（不在可用列表里），请换一个"
+                ));
+            }
+        }
+    }
+    service
+        .create_task(CreateTaskRequest {
+            goal,
+            acceptance,
+            project_scope,
+            tier,
+            dispatcher_agent_id,
+            dispatcher_provider,
+            dispatcher_model,
+            executor_agent_id,
+            known_projects: projects
+                .into_iter()
+                .map(|project| KnownProject {
+                    path: project.path,
+                    name: project.name,
+                })
+                .collect(),
+            known_agents,
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_list_tasks(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<Vec<TaskListItem>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.task_list_items()).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_get_task(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<TaskDetail, String> {
+    let service = service(&cc)?;
+    blocking(move || service.get_task(&task_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_dispatcher_transcript(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<Vec<DispatcherTurn>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.dispatcher_transcript(&task_id)).await
+}
+
+/// 注意：等到分派者把方案改完才返回（可能要几分钟）；期间的进展经
+/// `command-center-event` 推给界面。
+#[tauri::command]
+pub(crate) async fn command_center_replan_task(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    instruction: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service
+        .replan_task(&task_id, &instruction)
+        .await
+        .map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_set_tier(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    tier: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
+    blocking(move || service.set_tier(&task_id, tier).map(|_| ())).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_cancel_task(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.cancel_task(&task_id).await
+}
+
+/// 开始执行一个停在「方案待确认」的任务（R1）。任务不在等确认时报带
+/// `TASK_NOT_CONFIRMABLE:` 前缀的错误；成功返回任务的最新样子。
+#[tauri::command]
+pub(crate) async fn command_center_start_task(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<Task, String> {
+    let service = service(&cc)?;
+    service.start_task(&task_id).await
+}
+
+/// 删除一个已经结束（已完成 / 已取消）的任务，连同它的步骤、时间线、请求和
+/// 分派者对话（S7）。没结束的报带 `TASK_NOT_FINISHED:` 前缀的错误。
+#[tauri::command]
+pub(crate) async fn command_center_delete_task(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    blocking(move || service.delete_task(&task_id)).await
+}
+
+/// 「需要你处理」的任务 id，最近有动静的在前（角标点进来跳到第一个）。
+#[tauri::command]
+pub(crate) async fn command_center_attention_tasks(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<Vec<String>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.attention_tasks()).await
+}
+
+// ── 步骤 ────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub(crate) async fn command_center_interrupt_step(
+    cc: tauri::State<'_, CommandCenterState>,
+    step_id: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.interrupt_step(&step_id).await.map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_advance_step(
+    cc: tauri::State<'_, CommandCenterState>,
+    step_id: String,
+    message: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.advance_step(&step_id, &message).await.map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_retry_step(
+    cc: tauri::State<'_, CommandCenterState>,
+    step_id: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.retry_step(&step_id).await.map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_skip_step(
+    cc: tauri::State<'_, CommandCenterState>,
+    step_id: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.skip_step(&step_id).await.map(|_| ())
+}
+
+// ── 执行者请求 / 设置 / 侧边面板 ────────────────────────────────────────
+
+#[tauri::command]
+pub(crate) async fn command_center_answer_request(
+    cc: tauri::State<'_, CommandCenterState>,
+    request_id: String,
+    answer: AnswerDto,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.answer_request(&request_id, answer.into()).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_settings_get(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<CcSettings, String> {
+    let service = service(&cc)?;
+    blocking(move || service.settings()).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_settings_set(
+    cc: tauri::State<'_, CommandCenterState>,
+    settings: CcSettings,
+) -> Result<CcSettings, String> {
+    let service = service(&cc)?;
+    blocking(move || service.set_settings(settings)).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_step_for_session(
+    cc: tauri::State<'_, CommandCenterState>,
+    session_id: String,
+) -> Result<Option<StepInfo>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.step_for_session(&session_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_attention_count(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<usize, String> {
+    let service = service(&cc)?;
+    blocking(move || service.attention_count()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 入参形状锚定：前端 `AnswerValue` 的四种写法都能收下。
+    #[test]
+    fn answer_dto_matches_the_frontend_shapes() {
+        let parse = |json: &str| serde_json::from_str::<AnswerDto>(json);
+        assert_eq!(parse(r#"{"kind": "approve"}"#).unwrap(), AnswerDto::Approve);
+        assert_eq!(parse(r#"{"kind": "deny"}"#).unwrap(), AnswerDto::Deny);
+        assert_eq!(
+            parse(r#"{"kind": "option", "value": "a"}"#).unwrap(),
+            AnswerDto::Option { value: "a".into() }
+        );
+        assert_eq!(
+            parse(r#"{"kind": "text", "value": "就这样"}"#).unwrap(),
+            AnswerDto::Text {
+                value: "就这样".into()
+            }
+        );
+        // 写错的种类 / 内部代号（PascalCase）一律不收。
+        assert!(parse(r#"{"kind": "Option", "value": "a"}"#).is_err());
+        assert!(parse(r#"{"kind": "maybe"}"#).is_err());
+        assert_eq!(
+            AnswerValue::from(AnswerDto::Option { value: "a".into() }),
+            AnswerValue::Option("a".into())
+        );
+    }
+
+    /// 任务列表项是摊平的：任务字段与四个计数在同一层（前端 `TaskListItem`
+    /// 直接继承任务字段）。
+    #[test]
+    fn task_list_item_is_flat_on_the_wire() {
+        let item = TaskListItem::new(
+            Task {
+                id: "t1".into(),
+                title: "标题".into(),
+                goal: "目标".into(),
+                acceptance: None,
+                project_scope: vec![],
+                tier: Tier::FullAuto,
+                status: crate::command_center::TaskStatus::Active,
+                dispatcher_agent_id: "d".into(),
+                dispatcher_provider: None,
+                dispatcher_model: None,
+                dispatcher_session_id: None,
+                executor_agent_id: Some("e".into()),
+                plan_summary: None,
+                created_at: 1,
+                updated_at: 2,
+                finished_at: None,
+            },
+            crate::command_center::TaskSummaryCounters {
+                total_steps: 3,
+                completed_steps: 1,
+                running_steps: 1,
+                attention_steps: 0,
+            },
+            vec!["D:/work/alpha".into(), "D:/work/beta".into()],
+        );
+        let json = serde_json::to_value(&item).unwrap();
+        let flat = json.as_object().expect("对象");
+        assert_eq!(flat.get("id").and_then(|v| v.as_str()), Some("t1"));
+        assert_eq!(flat.get("status").and_then(|v| v.as_str()), Some("active"));
+        assert_eq!(flat.get("total_steps").and_then(|v| v.as_u64()), Some(3));
+        assert_eq!(
+            flat.get("completed_steps").and_then(|v| v.as_u64()),
+            Some(1)
+        );
+        assert!(flat.get("task").is_none() && flat.get("counters").is_none());
+        // 任务的 16 个字段 + 4 个计数 + 项目路径。
+        assert_eq!(flat.len(), 21);
+        assert_eq!(
+            flat.get("project_paths"),
+            Some(&serde_json::json!(["D:/work/alpha", "D:/work/beta"]))
+        );
+    }
+
+    /// 项目显示名：改过名用改名（空白的不算），否则目录名。
+    #[test]
+    fn project_display_name_prefers_a_custom_name() {
+        assert_eq!(project_display_name("alpha", None), "alpha");
+        assert_eq!(project_display_name("alpha", Some("  ")), "alpha");
+        assert_eq!(
+            project_display_name("alpha", Some(" 登录专项 ")),
+            "登录专项"
+        );
+    }
+
+    fn entry(name: &str, path: &str) -> (String, PathBuf) {
+        (name.to_string(), PathBuf::from(path))
+    }
+
+    /// S8：不重名的不动；重名的带上一级目录，上一级也重就再带一级（完整路径兜底）。
+    #[test]
+    fn duplicate_project_names_are_told_apart_by_parent_directories() {
+        let names = |entries: &[(String, PathBuf)]| disambiguated_display_names(entries);
+        assert_eq!(names(&[entry("alpha", "D:/work/alpha")]), ["alpha"]);
+        assert_eq!(
+            names(&[
+                entry("alpha", "D:/work/alpha"),
+                entry("test", "D:/work/test"),
+                entry("test", "D:/home/test"),
+            ]),
+            ["alpha", "test（work）", "test（home）"]
+        );
+        assert_eq!(
+            names(&[
+                entry("test", "D:/company/work/test"),
+                entry("test", "D:/oss/work/test"),
+            ]),
+            ["test（company/work）", "test（oss/work）"]
+        );
+        // Windows 写法的路径一样处理。
+        assert_eq!(
+            names(&[
+                entry("test", r"D:\work\test"),
+                entry("test", r"D:\home\test")
+            ]),
+            ["test（work）", "test（home）"]
+        );
+        // 第三个只在上一级就区分开了，不再往上带；上级不够（就在盘符下）的项目
+        // 用完整路径兜底。
+        assert_eq!(
+            names(&[
+                entry("test", "D:/company/work/test"),
+                entry("test", "D:/oss/work/test"),
+                entry("test", "D:/lab/test"),
+                entry("test", "E:/lab/test"),
+            ]),
+            [
+                "test（company/work）",
+                "test（oss/work）",
+                "test（D:/lab/test）",
+                "test（E:/lab/test）",
+            ]
+        );
+    }
+
+    /// S8：区分出来的名字不能撞上别的项目（比如有人恰好改名叫「test（work）」）；
+    /// 连路径都一样的加序号。返回的名单两两不同。
+    #[test]
+    fn display_names_stay_unique_against_other_names_and_identical_paths() {
+        let names = disambiguated_display_names(&[
+            entry("test（work）", "D:/x/y"),
+            entry("test", "D:/work/test"),
+            entry("test", "D:/z/test"),
+        ]);
+        assert_eq!(
+            names,
+            ["test（work）（x）", "test（D:/work/test）", "test（z）"]
+        );
+
+        let names = disambiguated_display_names(&[
+            entry("test", "D:/work/test"),
+            entry("test", "D:/work/test"),
+        ]);
+        assert_eq!(names, ["test（D:/work/test）", "test（D:/work/test）（2）"]);
+    }
+
+    /// 候选在线上的形状（前端按这几个字段取值）。
+    #[test]
+    fn candidate_shapes_on_the_wire() {
+        let project = CommandCenterProject {
+            path: "D:/work/test".into(),
+            name: "test".into(),
+            display_name: "test（work）".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&project).unwrap(),
+            serde_json::json!({ "path": "D:/work/test", "name": "test", "display_name": "test（work）" })
+        );
+    }
+
+    /// S6：不能用的智能体也列出来并说明原因；能用的排前面，组内顺序与原来一样。
+    #[test]
+    fn agents_carry_usability_and_reason_with_usable_first() {
+        use crate::agent::TransportSurface::*;
+        let usable = agent_entry("a", "Alpha", true, &AcpPreferred);
+        let missing = agent_entry("b", "Bravo", false, &AcpPreferred);
+        let cli = agent_entry("c", "Charlie", true, &Cli);
+        let embedded = agent_entry("d", "Delta", true, &Embedded);
+        let codex = agent_entry("e", "Echo", true, &CodexAppServer);
+        let pi = agent_entry("f", "Foxtrot", true, &PiRpc);
+        assert!(usable.usable && usable.unusable_reason.is_none());
+        assert!(codex.usable && pi.usable, "走事件门的通道都能用");
+        assert_eq!(
+            missing.unusable_reason.as_deref(),
+            Some(UNUSABLE_NOT_INSTALLED)
+        );
+        assert_eq!(cli.unusable_reason.as_deref(), Some(UNUSABLE_CLI_TRANSPORT));
+        assert_eq!(
+            embedded.unusable_reason.as_deref(),
+            Some(UNUSABLE_CLI_TRANSPORT)
+        );
+        // 没装又走 CLI 通道：先说没装。
+        assert_eq!(
+            agent_unusable_reason(false, &Cli),
+            Some(UNUSABLE_NOT_INSTALLED)
+        );
+
+        let ordered = order_agents(vec![
+            (false, missing),
+            (false, cli.clone()),
+            (true, usable.clone()),
+            (false, codex.clone()),
+            (false, embedded),
+            (false, pi.clone()),
+        ]);
+        let ids: Vec<&str> = ordered.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["a", "e", "f", "b", "c", "d"]);
+
+        assert_eq!(
+            serde_json::to_value(&cli).unwrap(),
+            serde_json::json!({
+                "id": "c",
+                "label": "Charlie",
+                "usable": false,
+                "unusable_reason": "cli_transport",
+            })
+        );
+    }
+
+    /// 没启动时命令返回一句人话（不是 panic、不是内部错误）。
+    #[test]
+    fn missing_service_is_a_plain_error() {
+        // 服务没有 Debug：只取错误那一支。
+        let error_of = |state: &CommandCenterState| -> String {
+            match service(state) {
+                Err(error) => error,
+                Ok(_) => panic!("服务留空时不该取到服务"),
+            }
+        };
+        let state = CommandCenterState {
+            service: None,
+            error: Some("任务档案库的版本（2）高于当前程序支持的版本（1）".into()),
+            memo: Memo::default(),
+        };
+        assert_eq!(
+            error_of(&state),
+            "任务指挥台没有启动：任务档案库的版本（2）高于当前程序支持的版本（1）"
+        );
+        let state = CommandCenterState {
+            service: None,
+            error: None,
+            memo: Memo::default(),
+        };
+        assert_eq!(error_of(&state), "任务指挥台没有启动：原因未知");
+    }
+}

@@ -1,0 +1,106 @@
+//! 方案确认门（v0.10.0 评审修复轮 R1 甲）。
+//!
+//! 开着 `confirm_plan`（默认开）时，方案落地不等于开始执行：任务停在
+//! [`TaskStatus::Confirming`]（方案待确认），步骤全是排队中，巡检不推进它们；人点
+//! 「开始执行」（[`CommandCenterService::start_task`]）任务才回到按步骤推导的状态。
+//! 关掉 = 出方案后立刻执行（原来的行为）。
+//!
+//! 状态的源头在两处：方案落地的地方（`apply_initial_plan` / `apply_replan`）把任务
+//! 写成 `Confirming`，这里把它解开。其余环节都顺着这个状态走——档案库写步骤时不
+//! 重算「方案待确认」的任务，巡检的纯计算对这种任务跳过「依赖 → 就绪 → 领租约」。
+//! 所以这不是界面上的延迟：没有确认，引擎自己不会启动任何步骤。
+
+use std::sync::Arc;
+
+use super::model::*;
+use super::service::CommandCenterService;
+
+/// 时间线事件：方案出来了，等人确认。
+pub(super) const AWAITING_CONFIRMATION: &str = "plan_awaiting_confirmation";
+/// 时间线事件：人确认了方案。
+pub(super) const PLAN_CONFIRMED: &str = "plan_confirmed";
+
+/// 「等人确认」那句话。`adjusted` 为真是重新分派之后的方案：只有还没开始的步骤
+/// 在等确认，已经在跑的照常跑。
+pub(super) fn awaiting_confirmation_text(queued: usize, adjusted: bool) -> String {
+    if adjusted {
+        format!("方案已调整，其中 {queued} 步还没开始，确认后才会开始执行")
+    } else {
+        format!("方案已出，共 {queued} 步，确认后才会开始执行")
+    }
+}
+
+/// 方案落地后任务该是什么状态：开着确认门就是「方案待确认」，否则按步骤推导。
+pub(super) fn status_after_plan(
+    settings: &CcSettings,
+    steps: &[Step],
+    adjusted: bool,
+) -> TaskStatus {
+    if settings.confirm_plan && (!adjusted || steps.iter().any(|s| s.status == StepStatus::Queued))
+    {
+        return TaskStatus::Confirming;
+    }
+    derive_task_status(steps, true, false)
+}
+
+/// 确认之后落库：任务回到按步骤推导的状态，写一条 `plan_confirmed`。返回写下的
+/// 时间线；`None` = 任务已经不在等确认（这几秒里被取消了 / 删除了），什么都没动。
+/// 「比较后再写」（D1）：只有任务此刻还在「方案待确认」才迁移。
+fn confirm_in_store(
+    store: &super::store::Store,
+    task_id: &str,
+    now: i64,
+) -> Result<Option<TaskEvent>, String> {
+    let mut task = store.get_task(task_id)?;
+    if task.status != TaskStatus::Confirming {
+        return Ok(None);
+    }
+    let steps = store.list_steps(task_id)?;
+    let queued = steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Queued)
+        .count();
+    task.status = derive_task_status(&steps, true, false);
+    task.updated_at = now;
+    let event = NewEvent::new(
+        task_id,
+        None,
+        PLAN_CONFIRMED,
+        format!("已确认方案，开始执行（{queued} 步待开始）"),
+        None,
+        now,
+    );
+    store.transition_task(&task, &[TaskStatus::Confirming], Some(&event))
+}
+
+impl CommandCenterService {
+    /// 人确认了方案：任务回到按步骤推导的状态，立刻巡检一次开始推进。
+    /// 任务不在「方案待确认」时报带前缀的错误。
+    pub async fn start_task(self: &Arc<Self>, task_id: &str) -> Result<Task, String> {
+        let wanted = task_id.to_string();
+        let now = self.now();
+        let started = self.db(move |s| confirm_in_store(s, &wanted, now)).await?;
+        match started {
+            Some(event) => {
+                self.emit_event(&event);
+                // 立刻巡检：确认之后不用等下一个两秒。
+                self.tick().await;
+                let id = task_id.to_string();
+                self.db(move |s| s.get_task(&id)).await
+            }
+            None => {
+                let current = self
+                    .db({
+                        let id = task_id.to_string();
+                        move |s| s.get_task(&id)
+                    })
+                    .await;
+                let why = match current {
+                    Ok(task) => format!("这个任务不在等确认（现在是「{}」）", task.status.label()),
+                    Err(e) => e,
+                };
+                Err(format!("{ERR_TASK_NOT_CONFIRMABLE}{why}"))
+            }
+        }
+    }
+}

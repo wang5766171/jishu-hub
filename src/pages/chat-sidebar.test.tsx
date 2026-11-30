@@ -2,7 +2,7 @@
  * 会话侧栏单测——v0.9.8 需求23 补充轮，对应 tests/06-测试清单：
  * S23-U27 「进入会话」的两个入口（搜索态才有的双击 / 右键菜单）与悬停完整标题。
  *
- * 侧栏里与这条用例无关的重模块（未读、插件注册表、任务树、页面请求）全部替身，只留列表与菜单。
+ * 侧栏里与这条用例无关的重模块（未读、插件注册表、页面请求）全部替身，只留列表与菜单。
  */
 import i18n from "@/i18n";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -21,7 +21,6 @@ vi.mock("@/features/session-kernel/capabilities/composition/loader", () => ({
   composedVersion: () => 0,
   subscribeComposed: () => () => {},
 }));
-vi.mock("@/features/task-workspace/sidebar/task-session-tree", () => ({ TaskSessionTree: () => null }));
 vi.mock("@/lib/tool-catalog", async () => await import("@/components/sessions/__stubs__/tool-catalog"));
 
 const session = (id: string, name: string): Session => ({
@@ -42,7 +41,6 @@ const hit = (sessionId: string): SessionSearchResult => ({
 });
 
 const noop = () => {};
-const ref = { current: null };
 
 function mount({ query = "", results = [] as SessionSearchResult[] } = {}) {
   const handleSelectSession = vi.fn();
@@ -53,10 +51,8 @@ function mount({ query = "", results = [] as SessionSearchResult[] } = {}) {
       currentProject={{ name: "jishu-hub", path: "D:/p", encoded_name: "D--p", session_count: 2, last_active: null, has_claude_md: false, initialized: true } as never}
       projectDisplayName="jishu-hub"
       projectId="D--p"
-      projectPath="D:/p"
       sidebarCollapsed={false}
       setSidebarCollapsed={noop}
-      taskLaunchOpen={false}
       searchQuery={query}
       setSearchQuery={setSearchQuery}
       showMessageSearchControls={Boolean(query)}
@@ -74,17 +70,8 @@ function mount({ query = "", results = [] as SessionSearchResult[] } = {}) {
       canForkSession={false}
       canDeleteSession={false}
       forking={false}
-      displayTaskLaunchSessions={[]}
-      activeTaskInstanceId={null}
-      activeTaskInstanceIdRef={ref}
-      findTaskInstance={() => null}
-      openTaskSession={noop}
-      handleTaskCancelRun={noop}
-      setTaskLaunchSessions={noop}
-      confirmDialog={async () => true}
       handleNewSession={noop}
       handleRefresh={noop}
-      handleOpenTaskConversation={noop}
       onLaunchMenuPlugin={noop}
       handleSelectSession={handleSelectSession}
       onEnterSession={onEnterSession}
@@ -94,7 +81,6 @@ function mount({ query = "", results = [] as SessionSearchResult[] } = {}) {
       handleDeleteSession={noop}
       handleRefreshSession={noop}
       setRenameOpen={noop}
-      setRenameTaskTarget={noop}
     />,
   );
   return { handleSelectSession, onEnterSession, setSearchQuery };

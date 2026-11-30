@@ -4,7 +4,7 @@ import { isDevLogForced } from "@/lib/dev-log";
 import { useTranslation } from "react-i18next";
 import { devLog } from "@/lib/dev-log";
 import { getCurrentWindow as tauriGetCurrentWindow } from "@tauri-apps/api/window";
-import { ChartPie, LayoutGrid, ListTodo, Map, Minimize2, Package, Search } from "lucide-react";
+import { ChartPie, LayoutGrid, ListTodo, Minimize2, Package, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   EDGE_PANEL_WIDTH,
@@ -39,8 +39,8 @@ import type { SessionKernelContext, SessionPluginDescriptor } from "../types";
  * - 能力中心按钮图标 = **当前展开的插件图标**（无展开时显示 LayoutGrid）
  * - 能力中心按钮点击顺序：**有面板展开 → 收起该面板（图标复位 LayoutGrid）**；
  *   无面板展开 → 弹出能力列表（再点关闭列表）。此前无论何种状态都弹列表，
- *   导致"选了任务看板后再点图标"无法收起看板（用户 2026-09-11 反馈）
- * - 面板卡片：图标在上、名称在下（任务看板/用量看板/搜索看板）
+ *   导致"选了面板后再点图标"无法收起面板（用户 2026-09-11 反馈）
+ * - 面板卡片：图标在上、名称在下（用量看板/搜索看板）
  * - 点击面板外自动折叠当前面板 + 关闭能力列表（非最大化窗口限定面板折叠）
  * - 快捷键框架（描述符 shortcut 字段，暂无默认绑定）
  */
@@ -63,7 +63,6 @@ interface PanelEntry {
 /** 插件图标映射（按插件 id → lucide 图标组件）——内置 TS 件的声明暂驻代码
  *（无清单可载；M6 批3 内置件外置时随迁为清单声明）。 */
 const PLUGIN_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  "session.task-board": Map,
   "session.todo-board": ListTodo,
   "session.usage": ChartPie,
   "session.search": Search,
@@ -94,36 +93,28 @@ function isWindowMaximized(): boolean {
 }
 
 /** 自动展开的判定（纯函数）：本次会话该展开哪个「每次自动展开」的面板（单选
- *  互斥取第一个命中的）。命中在先的面板若是「仅任务会话」而任务上下文还没到，
- *  这一刻不能下结论——返回 deferred，等任务到了再判。 */
+ *  互斥取第一个命中的）；没有命中的返回 null。 */
 export function resolveAutoOpen(input: {
   plugins: SessionPluginDescriptor[];
   enabled: Set<string>;
   behaviors: Record<string, PluginBehaviorConfig>;
-  taskPresent: boolean;
-}): { pluginId: string | null; deferred: boolean } {
-  let deferred = false;
+}): string | null {
   for (const plugin of input.plugins) {
     if (!input.enabled.has(plugin.id)) continue;
     const bhv = input.behaviors[plugin.id];
     if (bhv?.autoOpen !== "every-session") continue;
     if (!dockPanelsOf(plugin).length && !sidebarPanelsOf(plugin).length) continue;
-    if (bhv.scope === "task-only" && !input.taskPresent) {
-      deferred = true;
-      continue;
-    }
-    return { pluginId: plugin.id, deferred: false };
+    return plugin.id;
   }
-  return { pluginId: null, deferred };
+  return null;
 }
 
 export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   const { t } = useTranslation();
   const enabled = useEnabledSessionPlugins();
   // 批次4：使用行为键（管理面设置 tab 驱动，保存热生效）：默认归所/
-  // 自动展开策略/作用域。
+  // 自动展开策略。
   const behaviors = useAllPluginBehaviors();
-  const inTaskSession = ctx.task != null;
   const [layout, setLayout] = useState<SessionLayoutState>(() => loadLayout());
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [hubOpen, setHubOpen] = useState(false);
@@ -353,9 +344,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     const entries: PanelEntry[] = [];
     for (const plugin of listSessionPlugins()) {
       if (!enabled.has(plugin.id)) continue;
-      // 批次4：作用域过滤（task-only 仅任务会话呈现）。
       const bhv = behaviors[plugin.id];
-      if (bhv?.scope === "task-only" && !inTaskSession) continue;
       for (const mount of dockPanelsOf(plugin)) {
         // 批次4：行为键归所——sidebar 归所的面板交侧栏层渲染（不进悬浮列表）；
         // left/right 覆盖声明槽位（仅无布局记忆时生效——panelLayoutOf 内
@@ -377,10 +366,10 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       }
     }
     return entries;
-  }, [enabled, layout, t, behaviors, inTaskSession]);
+  }, [enabled, layout, t, behaviors]);
 
   // v0.9.8 需求15-F3：dock 面板避让——左/右缘停靠面板是覆盖式（absolute
-  // 贴边全高），长消息行会钻到面板底下（首跑 P2：任务看板盖住消息尾）。
+  // 贴边全高），长消息行会钻到面板底下。
   // 把当前 dock 占用宽度写到父容器 CSS 变量，消息滚动容器据此收缩
   // padding（chat-page 消费）；收起/卸载归零恢复。
   const dockRightOpen = panels.some((p) => !p.hidden && p.slot === "right");
@@ -407,14 +396,12 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     const entries: Array<{ id: string; title: string }> = [];
     for (const plugin of listSessionPlugins()) {
       if (!enabled.has(plugin.id)) continue;
-      const bhv = behaviors[plugin.id];
-      if (bhv?.scope === "task-only" && !inTaskSession) continue;
       for (const mount of sidebarPanelsOf(plugin)) {
         entries.push({ id: plugin.id, title: t(mount.titleKey, mount.titleFallback) });
       }
     }
     return entries;
-  }, [enabled, t, behaviors, inTaskSession]);
+  }, [enabled, t]);
   const sidebarOpenId = useSessionSidebar().openId;
   // 批次4：行为键「右侧栏」归所的面板按侧栏形态调度（能力中心/激活路由）。
   const isSidebarPlugin = useCallback(
@@ -479,47 +466,27 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // 批次4：autoOpen=every-session——进入新会话（含首次挂载）自动展开首个
   // 命中面板（单选互斥取一）；never/install-once（默认）不在此动作——
   // install-once 由 5a 确认卡链路承担。仅会话切换驱动（行为保存不重开）。
-  //
-  // v0.9.8 评审修复轮 R2 / M-5：判定要读「任务上下文在不在」，而任务上下文
-  // 可能晚于会话 id 到达（冷启动恢复任务会话）。修前的依赖只有会话 id：任务
-  // 还没到就按「没有任务」判完了，「仅任务会话 + 每次自动展开」的面板不再展开。
-  // 现在进会话时任务没到、又有仅任务会话的面板命中在先 → 记「待补判」，任务
-  // 到了再判一次。触发补判的是「有无任务」这个布尔值的变化，不是任务上下文
-  // 本身——任务会话里它每 3 秒换一次引用，拿它当依赖会把用户收起的面板反复弹开。
-  const autoOpenDeferredRef = useRef(false);
-  const runAutoOpenRef = useRef<(taskPresent: boolean) => void>(() => {});
-  runAutoOpenRef.current = (taskPresent: boolean) => {
-    const decision = resolveAutoOpen({ plugins: listSessionPlugins(), enabled, behaviors, taskPresent });
-    if (decision.pluginId) {
-      if (isSidebarPlugin(decision.pluginId)) {
+  const runAutoOpenRef = useRef<() => void>(() => {});
+  runAutoOpenRef.current = () => {
+    const pluginId = resolveAutoOpen({ plugins: listSessionPlugins(), enabled, behaviors });
+    if (pluginId) {
+      if (isSidebarPlugin(pluginId)) {
         hideAllDockPanels();
-        if (sidebarOpenId !== decision.pluginId) openSessionSidebar(decision.pluginId);
+        if (sidebarOpenId !== pluginId) openSessionSidebar(pluginId);
       } else {
         closeSessionSidebar();
-        showPanel(decision.pluginId);
+        showPanel(pluginId);
       }
     }
-    autoOpenDeferredRef.current = decision.deferred;
   };
+  // 没有会话（新对话）时不判。
   const autoOpenSession = ctx.sessionId;
   useEffect(() => {
-    if (!autoOpenSession) {
-      autoOpenDeferredRef.current = false;
-      return;
-    }
-    runAutoOpenRef.current(inTaskSession);
+    if (!autoOpenSession) return;
+    runAutoOpenRef.current();
     // 依赖仅会话 id：切换会话触发；behaviors/enabled 快照取当次值。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpenSession]);
-  useEffect(() => {
-    // 任务上下文到了（false → true）且上一轮留了「待补判」：补判一次。任务
-    // 取消关联（true → false）不触发——没有面板该因此弹开。
-    if (!inTaskSession || !autoOpenDeferredRef.current) return;
-    autoOpenDeferredRef.current = false;
-    runAutoOpenRef.current(true);
-    // 依赖仅「有无任务」：刻意不含 runAutoOpenRef（每帧刷新的稳定转发）。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inTaskSession]);
 
   const hasAnyMount = panels.length > 0 || sidebarEntries.length > 0;
   if (!hasAnyMount) return null;

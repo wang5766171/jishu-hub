@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { isSupersededAbort, streamHasTurnContent } from "./turn-ownership";
 
-const EMPTY = { content: [], text: "", thinking: "", tools: [], steps: [], steerTexts: [] };
+const EMPTY = { content: [], text: "", thinking: "", tools: [], steerTexts: [] };
 const WITH_TEXT = { ...EMPTY, text: "半截回复" };
 
 describe("streamHasTurnContent", () => {

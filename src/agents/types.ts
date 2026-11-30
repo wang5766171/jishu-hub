@@ -159,7 +159,6 @@ export const CapabilityFlags: Record<string, bigint> = {
 
   PRE_EXECUTION_INTERCEPTION: 4294967296n, // 1<<32
   CONTEXT_COMPACT: 8589934592n,            // 1<<33（v0.7.4 需求1 A3）
-  TASK_MODE: 17179869184n,                 // 1<<34（v0.7.4 需求3 M2 任务工作模式）
 
   CONFIG_GLOBAL: 1099511627776n,   // 1<<40
   CONFIG_PROJECT: 2199023255552n,  // 1<<41

@@ -5,7 +5,9 @@ description = "视频创作流水线（C4 编排定义样例——阶段运行�
 kind = "session-composed"
 
 [[pipeline.stages]]
-template = "phase.discuss"
+name = "需求讨论"
+prompt = "与用户澄清目标/范围/约束，收敛为可执行的需求文档；未澄清前不进入下一阶段。"
+gate = "confirm"
 
 [[pipeline.stages]]
 name = "分镜设计"

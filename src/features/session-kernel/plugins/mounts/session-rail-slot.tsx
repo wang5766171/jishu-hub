@@ -45,15 +45,10 @@ export function SessionRailSlot({ ctx }: { ctx: SessionKernelContext }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spotlight?.seq]);
 
-  // 批次4：作用域过滤（task-only 仅任务会话呈现）——与面板/侧栏同口径。
+  // 批次4：使用行为键（管理面设置 tab 驱动，保存热生效）——贴边侧位。
   const behaviors = useAllPluginBehaviors();
-  const inTaskSession = ctx.task != null;
   const widgets = listSessionPlugins()
     .filter((plugin) => enabled.has(plugin.id))
-    .filter((plugin) => {
-      const bhv = behaviors[plugin.id];
-      return bhv?.scope !== "task-only" || inTaskSession;
-    })
     .flatMap((plugin) =>
       railWidgetsOf(plugin).map((mount) => ({
         id: plugin.id,

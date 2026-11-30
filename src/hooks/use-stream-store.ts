@@ -28,13 +28,6 @@ export interface StreamToolUse {
   retriedByAutoRetry?: boolean;
 }
 
-export interface StepInfo {
-  runId: string;
-  stepId: string;
-  kind: string;
-  title: string;
-}
-
 export interface InteractionSplit {
   requestId: string;
   index: number;
@@ -87,8 +80,6 @@ export interface SessionStreamState {
   abortKey: string;
   /** True while the stream is open; flips to false on turn_complete. */
   isStreaming: boolean;
-  /** Step events from the orchestrator (v0.6.0). */
-  steps: StepInfo[];
   /**
    * Content-array indices at which a steer (user message) was injected
    * mid-turn. Each entry is `content.length` captured when the steer marker
@@ -166,7 +157,6 @@ function emptyState(
     resolvedId: null,
     abortKey,
     isStreaming: true,
-    steps: [],
     steerSplits: [],
     steerTexts: [],
     hasReceivedEvent: false,
@@ -225,8 +215,8 @@ class StreamStore {
   /** Any-id -> canonical key. */
   private aliases = new Map<string, string>();
   /** v0.9.5 需求2 测试期（会话 01a0d868 实证）：曾完成连接解析的会话 id
-   *  （session_resolved 到达过；跨回合记忆，drop 不清——同 conductorPhases
-   *  先例）。复用进程的后续回合连接只解析一次、不会再发 session_resolved，
+   *  （session_resolved 到达过；跨回合记忆，drop 不清）。复用进程的后续回合
+   *  连接只解析一次、不会再发 session_resolved，
    *  markPromptAccepted 凭此记忆把已建立连接的回合直接升级③「思考中」，
    *  避免模型首响应慢/滞留时误导性显示②「正在赶来」（需求12 修过一次，
    *  后被「③权威信号=session_resolved」的测试期修复回归）。 */
@@ -238,10 +228,6 @@ class StreamStore {
   /** 本回合 send 返回的进程 id（noteProcess 供给，session_resolved 到达
    *  时快照进 resolvedPid）。 */
   private currentPid = new Map<string, number>();
-  /** Per-session conductor phase (from phase_divider events). Independent of
-   *  stream state so it survives drop() — used to tell conductor-driven
-   *  followUp (execute node advance) apart from a final turn. */
-  private conductorPhases = new Map<string, string>();
   private listeners = new Set<Listener>();
   private flushScheduled = false;
 
@@ -353,7 +339,7 @@ class StreamStore {
     const key = this.canonical(sid);
     const prev = this.sessions.get(key) ?? emptyState(key, null);
 
-    let { content, text, thinking, error, tools, resolvedId, steps, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt } = prev;
+    let { content, text, thinking, error, tools, resolvedId, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt } = prev;
     let { hasReceivedEvent: hasEvent, sessionResolved } = prev;
     const pendingToolIds = prev.pendingToolIds;
     const { pendingUserMessage, abortKey, isStreaming, turnToken } = prev;
@@ -523,8 +509,6 @@ class StreamStore {
           this.aliases.set(realId, key);
         }
       }
-    } else if (data.kind === "task_step") {
-      steps = [...steps, { runId: data.run_id, stepId: data.step_id, kind: data.step_kind, title: data.title }];
     } else if (data.kind === "steer_injected") {
       // Record the index at which Pi injected the steer (the start of the
       // next assistant segment), plus the steer's text so the live view can
@@ -576,7 +560,6 @@ class StreamStore {
           const next = [...content];
           next[compactionIdx] = { type: "phase_divider" as const, phase: data.phase, title: data.title };
           content = next;
-          this.conductorPhases.set(key, data.phase);
           handled = true;
         }
       }
@@ -589,7 +572,6 @@ class StreamStore {
         ) {
           content = [...content, { type: "phase_divider" as const, phase: data.phase, title: data.title }];
         }
-        this.conductorPhases.set(key, data.phase);
       }
     } else if (data.kind === "interaction_request") {
       if (!interactionSplits.some((item) => item.requestId === data.request_id)) {
@@ -638,7 +620,6 @@ class StreamStore {
       resolvedId,
       abortKey,
       isStreaming,
-      steps,
       steerSplits,
       steerTexts,
       interactionSplits,
@@ -759,7 +740,6 @@ class StreamStore {
       this.resolvedOnce.delete(key);
       this.resolvedPid.delete(key);
       this.currentPid.delete(key);
-      this.conductorPhases.delete(key);
     }
     this.scheduleFlush();
   }
@@ -791,12 +771,6 @@ class StreamStore {
       if (streamingKeys.has(key)) ids.add(aliasId);
     }
     return [...ids];
-  }
-
-  /** 当前会话的 conductor phase（从 phase_divider 事件跟踪），drop 后仍可读。 */
-  getConductorPhase(sid: string | null | undefined): string | null {
-    if (!sid) return null;
-    return this.conductorPhases.get(this.canonical(sid)) ?? null;
   }
 
   hasState(sid: string | null | undefined): boolean {

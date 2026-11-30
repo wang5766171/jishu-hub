@@ -1,0 +1,189 @@
+/**
+ * 测试夹具（仅测试引用）：任务指挥台的跨端数据样例。字段集与后端结构体一致。
+ */
+import type {
+  CommandCenterAgent,
+  CommandCenterProject,
+  CommandCenterSettings,
+  CommandCenterStep,
+  DispatcherTurn,
+  ProgressSnippet,
+  RequestRecord,
+  StepInfo,
+  TaskDetail,
+  TaskEvent,
+  TaskListItem,
+} from "../types";
+
+const T0 = 1_764_400_000_000;
+
+export const makeTask = (overrides: Partial<TaskListItem> = {}): TaskListItem => ({
+  id: "task-1",
+  title: "给登录页加验证码",
+  goal: "给登录页加图形验证码\n并补上测试",
+  acceptance: "登录必须先过验证码",
+  project_scope: [],
+  tier: "full_auto",
+  status: "active",
+  dispatcher_agent_id: "jishu-self",
+  dispatcher_provider: "zhipu",
+  dispatcher_model: "glm-5.3",
+  dispatcher_session_id: null,
+  executor_agent_id: "jishu-self",
+  plan_summary: null,
+  created_at: T0,
+  updated_at: T0,
+  finished_at: null,
+  total_steps: 2,
+  completed_steps: 0,
+  running_steps: 1,
+  attention_steps: 0,
+  project_paths: [],
+  ...overrides,
+});
+
+export const makeStep = (overrides: Partial<CommandCenterStep> = {}): CommandCenterStep => ({
+  id: "task-1-s1",
+  task_id: "task-1",
+  position: 1,
+  title: "写验证码组件",
+  instruction: "实现验证码组件并接入登录页",
+  project_path: "D:\\work\\jishu-hub",
+  depends_on: [],
+  agent_id: null,
+  status: "running",
+  attempt: 1,
+  rework_rounds: 0,
+  session_id: "sess-1",
+  result_summary: null,
+  error: null,
+  attention: "none",
+  suspected_stuck: false,
+  stuck_since: null,
+  last_progress_at: T0,
+  started_at: T0,
+  finished_at: null,
+  created_at: T0,
+  updated_at: T0,
+  recent_progress: [],
+  lease_token: null,
+  lease_at: null,
+  ...overrides,
+});
+
+export const makeProgress = (overrides: Partial<ProgressSnippet> = {}): ProgressSnippet => ({
+  at: T0,
+  kind: "text",
+  text: "正在读登录页的代码",
+  ...overrides,
+});
+
+export const makeEvent = (overrides: Partial<TaskEvent> = {}): TaskEvent => ({
+  seq: 1,
+  task_id: "task-1",
+  step_id: null,
+  at: T0,
+  kind: "task_created",
+  text: "任务已创建",
+  ...overrides,
+});
+
+export const makeRequest = (overrides: Partial<RequestRecord> = {}): RequestRecord => ({
+  id: "req-1",
+  task_id: "task-1",
+  step_id: "task-1-s1",
+  session_key: "sess-1",
+  kind: "interaction",
+  request_key: "rk-1",
+  payload: null,
+  state: "escalated",
+  tier: "manual_review",
+  dispatcher_summary: null,
+  dispatcher_suggestion: null,
+  risk: "normal",
+  escalated_reason: null,
+  dispatcher_reason: null,
+  final_answer: null,
+  created_at: T0,
+  resolved_at: null,
+  ...overrides,
+});
+
+export const makeDetail = (overrides: Partial<TaskDetail> = {}): TaskDetail => ({
+  task: makeTask(),
+  steps: [makeStep()],
+  events: [makeEvent()],
+  open_requests: [],
+  ...overrides,
+});
+
+export const makeTurn = (overrides: Partial<DispatcherTurn> = {}): DispatcherTurn => ({
+  at: T0,
+  kind: "dispatch",
+  step_id: null,
+  prompt: "请把目标拆成步骤",
+  output: "{\"title\":\"给登录页加验证码\",\"steps\":[]}",
+  ok: true,
+  ...overrides,
+});
+
+export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
+  task_id: "task-1",
+  task_title: "给登录页加验证码",
+  step_id: "task-1-s1",
+  step_title: "写验证码组件",
+  step_status: "running",
+  attention: "none",
+  project_path: "D:\\work\\jishu-hub",
+  session_id: "sess-1",
+  steps: [
+    {
+      id: "task-1-s1",
+      title: "写验证码组件",
+      status: "running",
+      attention: "none",
+      project_path: "D:\\work\\jishu-hub",
+      // 当前这个步骤的执行者会话
+      session_id: "sess-1",
+      suspected_stuck: false,
+    },
+    {
+      id: "task-1-s2",
+      title: "接入登录页",
+      status: "queued",
+      attention: "none",
+      project_path: "D:\\work\\jishu-hub",
+      // 还没轮到它，执行者会话尚未解析出来
+      session_id: null,
+      suspected_stuck: false,
+    },
+  ],
+  ...overrides,
+});
+
+export const sampleSettings = (): CommandCenterSettings => ({
+  stuck_threshold_secs: 600,
+  max_parallel_steps: 3,
+  dispatch_timeout_secs: 600,
+  confirm_plan: true,
+});
+
+export const sampleProjects = (): CommandCenterProject[] => [
+  { path: "D:\\work\\alpha", name: "alpha", display_name: "alpha" },
+  { path: "D:\\work\\beta", name: "beta", display_name: "beta" },
+];
+
+export const sampleAgents = (): CommandCenterAgent[] => [
+  { id: "jishu-self", label: "Jishu Agent", usable: true, unusable_reason: null },
+  { id: "claude_code", label: "Claude Code", usable: true, unusable_reason: null },
+];
+
+export const sampleModelOptions = (): Array<{
+  value: string;
+  label: string;
+  thinking_levels: string[];
+  reasoning: boolean;
+}> => [
+  { value: "zhipu/glm-5.3", label: "智谱 · glm-5.3", thinking_levels: ["off"], reasoning: false },
+  { value: "zhipu/flash", label: "智谱 · flash", thinking_levels: ["off"], reasoning: false },
+];

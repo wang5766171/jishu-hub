@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { listSessionPlugins } from "../registry";
-import { getPluginBehavior, useAllPluginBehaviors } from "../config-plane";
+import { getPluginBehavior } from "../config-plane";
 // 批次5 能力中心常驻定位（动作位）+ 差异性完善（06 ui.confirm）。
 import { useInstallSpotlight } from "../../shell/install-spotlight";
 import type { HeaderActionMount, SessionKernelContext } from "../types";
@@ -24,7 +24,6 @@ export function SessionPluginActions({
 }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
-  const behaviors = useAllPluginBehaviors();
   // 能力中心「常驻挂件 · 点击定位」：动作位按钮脉冲一次。
   const spotlight = useInstallSpotlight();
   const [pulsing, setPulsing] = useState(false);
@@ -44,13 +43,11 @@ export function SessionPluginActions({
 
   const actions = listSessionPlugins()
     .filter((plugin) => enabled.has(plugin.id))
-    .flatMap((plugin) => {
-      const bhv = behaviors[plugin.id];
-      if (bhv?.scope === "task-only" && ctx.task == null) return [];
-      return plugin.mounts
+    .flatMap((plugin) =>
+      plugin.mounts
         .filter((mount): mount is HeaderActionMount => mount.kind === "header-action")
-        .map((mount) => ({ mount, pluginId: plugin.id }));
-    });
+        .map((mount) => ({ mount, pluginId: plugin.id })),
+    );
 
   const runAction = async (action: HeaderActionMount, pluginId: string, label: string) => {
     const needConfirm = getPluginBehavior(pluginId).confirm === true;

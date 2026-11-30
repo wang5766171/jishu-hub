@@ -76,7 +76,7 @@ interface PluginDescriptor {
     items: Array<{ label: string; command: string }>;
   } | null;
   /** v0.9.0 需求1 二期：系统插件（hub 随包分发、幂等重部署）——不可卸载/
-   * 编辑（mcp-resolver / task-requirements / task-plan），可禁用。 */
+   * 编辑（如 mcp-resolver），可禁用。 */
   system?: boolean;
   /** v0.9.3 需求13：组合式插件（manifest 装配；用户创建的可删除）。 */
   composed?: boolean;
@@ -303,8 +303,6 @@ type FormValue = PluginForm;
 const HUB_FORMS: Record<string, FormValue> = {
   "html-preview": "block-renderer", // 会话内 HTML 预览
   "interactive-qa": "block-renderer", // 交互问答卡
-  "task-requirements": "block-renderer", // 需求澄清卡
-  "task-plan": "block-renderer", // 流程规划卡
   "pi-todo": "block-renderer", // 待办清单（pi 会话内渲染）
   "jishu-subagent": "none",
   "pi-lens": "none",
@@ -414,13 +412,11 @@ const PLUGIN_CATEGORIES: Array<{ key: PluginCategory; labelKey: string; fallback
 ];
 
 export function PluginsPage({
-  onLaunchPipeline,
   onLaunchDescribe,
   onNavigateConfig,
 }: {
-  onLaunchPipeline?: (pluginId: string, name: string) => void;
   /** v0.9.7 需求3 C1：描述需求 → 跳会话页预填创作指令（app 层经
-   * pluginCreateLaunch state 承接，pipelineLaunch 同款模式）。 */
+   * pluginCreateLaunch state 承接）。 */
   onLaunchDescribe?: (text: string) => void;
   /** v0.9.8 需求4：市场装后引导卡「需要配置」一键到配置位（Manage 层
    * navigateToAgentModels 通道复用）。 */
@@ -1661,7 +1657,6 @@ export function PluginsPage({
           plugin={detailTarget satisfies DrawerPluginInfo as DrawerPluginInfo}
           initialTab={detailTab}
           onClose={() => setDetailTarget(null)}
-          onLaunchPipeline={onLaunchPipeline}
         />
       ) : null}
       <PluginCreateDialog

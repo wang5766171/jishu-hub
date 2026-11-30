@@ -1,12 +1,12 @@
 [plugin]
 id = "session.desktop-notify"
 name = "桌面通知"
-description = "回合完成、需审批、任务失败时发送系统通知（窗口最小化/失焦时当前会话也通知）"
+description = "回合完成、需审批时发送系统通知（窗口最小化/失焦时当前会话也通知）"
 kind = "session-composed"
 
 [source]
 type = "signal"
-signals = ["turn-complete", "approval-request", "task-run-failed"]
+signals = ["turn-complete", "approval-request"]
 
 [render]
 component = "render.none"
@@ -26,12 +26,6 @@ default = true
 key = "notifyApproval"
 type = "switch"
 label = "审批请求通知"
-default = true
-
-[[config]]
-key = "notifyTaskFailed"
-type = "switch"
-label = "任务失败通知"
 default = true
 
 [[config]]

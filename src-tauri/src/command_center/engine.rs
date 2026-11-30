@@ -1,0 +1,948 @@
+//! 调度 / 步骤执行 / 复核 / 恢复。
+//!
+//! 分工（DEVELOP_READ §10）：分派者（模型）产提案，引擎（确定性代码）做
+//! 裁决。本文件里没有任何语义判断——
+//! - 「一步算不算完成」「执行者的请求该不该答应」由分派者给结论
+//!   （`ask_dispatcher`），引擎只管次数上限（返工 ≤2 轮、自动重试 ≤2 次、
+//!   出方案 ≤3 次）与状态流转；
+//! - 校验（项目是否在清单里、依赖是否成环）不信任模型，不合格就退回重出。
+//!
+//! 租约：步骤从 Ready 变 Running 时写入随机 `lease_token`；后台任务写回状态
+//! 一律带上自己领取时的租约，租约不符就放弃（人已经重试 / 打断 / 跳过了）。
+//!
+//! **引擎从不自行中止任何回合**（DEVELOP_READ §10.1：打断与推进由人决定，卡住
+//! 永远只是「疑似」）。一轮执行多久都不设上限：长时间没有新进展只由看护标成
+//! 「疑似卡住」并呈报，中止与否由人决定。进程死掉、传输出错表现为回合以出错
+//! 收场，走出错恢复（没产出就自动重试 ≤2 次，否则转人工）——那是回合结束
+//! 之后的处置，不是打断正在执行的回合。
+//!
+//! 每次巡检（`plan_tick`）是纯计算：拿步骤快照 + 运行态快照算出「要改哪些
+//! 步骤、写哪些时间线、起哪些后台任务」，落盘成功后才执行副作用。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::caretaker::{self, CaretakerAction};
+use super::launcher::Role;
+use super::launcher::SendRequest;
+use super::model::*;
+use super::prompts::{self, Verdict, VerdictKind};
+use super::service::CommandCenterService;
+
+/// 一步最多发起 3 次（首次 + 2 次自动重试）。
+pub(crate) const MAX_ATTEMPTS: u32 = 3;
+/// 复核要求返工的轮数上限。
+pub(crate) const MAX_REWORK: u32 = 2;
+/// 自动重试的间隔（毫秒）：第一次 10 秒，第二次 30 秒。
+const RETRY_DELAYS_MS: [u64; 2] = [10_000, 30_000];
+/// 最近进展时刻落库的最小间隔（毫秒）：不必每个事件都写库。
+const PROGRESS_PERSIST_INTERVAL_MS: i64 = 30_000;
+const RETRY_NOTE: &str = "上一次发送没有成功启动，这是一次自动重试。请照常执行本步骤。";
+
+/// 一轮对话结束时引擎取走的现场。
+#[derive(Debug, Clone)]
+pub(crate) struct TurnOutcome {
+    pub end: TurnEnd,
+    /// 本轮里说过的话。
+    pub text: String,
+    /// 本轮里模型有没有说过话或调过工具。
+    pub had_output: bool,
+    pub errors: Vec<String>,
+    /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
+    pub abort_requested: bool,
+}
+
+/// 巡检用的会话追踪快照。
+#[derive(Debug, Clone)]
+pub(crate) struct TrackedInfo {
+    pub last_event_at: i64,
+    /// 回合已结束、还没被处理时为 `Some`。
+    pub outcome: Option<TurnOutcome>,
+    /// 已排定自动重试。
+    pub retrying: bool,
+}
+
+/// 一个待处理的回合结束。
+#[derive(Debug, Clone)]
+pub(crate) struct TurnEndJob {
+    pub step_id: String,
+    pub lease: Option<String>,
+    pub outcome: TurnOutcome,
+}
+
+/// 一次巡检的处置方案（纯计算结果）。
+#[derive(Default)]
+pub(crate) struct TickPlan {
+    /// 要整行覆盖的步骤。
+    pub updates: Vec<Step>,
+    /// 只刷新最近进展时刻的步骤。
+    pub progress: Vec<(String, i64)>,
+    pub events: Vec<NewEvent>,
+    /// 领取了租约、要去拉起执行者的步骤：(步骤 id, 租约)。
+    pub leases: Vec<(String, String)>,
+    pub turn_ends: Vec<TurnEndJob>,
+}
+
+pub(super) fn new_token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// 新会话的临时键（与界面新会话同一种写法：`pending-<uuid>`）。由引擎在发起
+/// 之前定下并登记，接入层原样交给会话入口——新会话的事件可能早于发起返回
+/// 就到达，键必须先于事件存在。
+pub(super) fn new_pending_key() -> String {
+    format!("pending-{}", uuid::Uuid::new_v4())
+}
+
+fn step_data(step: &Step) -> Option<serde_json::Value> {
+    Some(serde_json::json!({
+        "step_id": step.id,
+        "status": step.status.as_str(),
+        "attention": step.attention.as_str(),
+    }))
+}
+
+pub(super) fn step_event(step: &Step, kind: &str, text: String, now: i64) -> NewEvent {
+    NewEvent::new(
+        &step.task_id,
+        Some(&step.id),
+        kind,
+        text,
+        step_data(step),
+        now,
+    )
+}
+
+/// 这一步该用的执行者智能体（步骤指定的优先，其次任务的默认执行智能体）。
+pub(super) fn executor_agent(step: &Step, task: &Task) -> String {
+    step.agent_id
+        .clone()
+        .filter(|a| !a.trim().is_empty())
+        .or_else(|| task.executor_agent_id.clone())
+        .unwrap_or_default()
+}
+
+/// 错误消息说人话：去空白、限长、空则给个兜底。
+pub(super) fn plain_error(message: &str) -> String {
+    let message = truncate_chars(message.trim(), 300);
+    if message.is_empty() {
+        "未知原因".to_string()
+    } else {
+        message
+    }
+}
+
+/// 到终态 / 受阻 / 打断后的步骤行：清租约、清卡住标记、记结束时刻。
+pub(super) fn settled_step(
+    step: &Step,
+    status: StepStatus,
+    attention: Attention,
+    now: i64,
+) -> Step {
+    let mut next = step.clone();
+    next.status = status;
+    next.attention = attention;
+    next.suspected_stuck = false;
+    next.stuck_since = None;
+    next.lease_token = None;
+    next.lease_at = None;
+    next.updated_at = now;
+    next.finished_at = if matches!(
+        status,
+        StepStatus::Completed | StepStatus::Failed | StepStatus::Skipped | StepStatus::Cancelled
+    ) {
+        Some(now)
+    } else {
+        None
+    };
+    next
+}
+
+/// 步骤产出摘要：优先用分派者的一句话，否则用执行者的话（去掉结束标记）。
+fn result_summary(note: &str, executor_text: &str) -> Option<String> {
+    let note = note.trim();
+    let body = if note.is_empty() {
+        prompts::parse_step_marker(executor_text)
+            .map(|m| m.body)
+            .unwrap_or_else(|| executor_text.trim().to_string())
+    } else {
+        note.to_string()
+    };
+    (!body.is_empty()).then(|| truncate_chars(&body, 400))
+}
+
+// ── 巡检的纯计算 ────────────────────────────────────────────────────────
+
+/// 算出这一次巡检要做什么。按任务逐个处理：先看运行中的（回合结束 /
+/// 看护），再理排队中的依赖，最后在并行上限内发租约。
+///
+/// `held_tasks`：停在「方案待确认」的任务（R1）。它们的运行中步骤照常处理
+/// （回合结束要复核），但**不推进**：排队的不变就绪，就绪的不领租约。
+pub(super) fn plan_tick(
+    all: &[Step],
+    settings: &CcSettings,
+    infos: &HashMap<String, TrackedInfo>,
+    open_request_steps: &HashSet<String>,
+    held_tasks: &HashSet<String>,
+    now: i64,
+) -> TickPlan {
+    let mut plan = TickPlan::default();
+    let mut task_ids: Vec<&str> = Vec::new();
+    for step in all.iter().filter(|s| !s.status.is_terminal()) {
+        if !task_ids.contains(&step.task_id.as_str()) {
+            task_ids.push(&step.task_id);
+        }
+    }
+    for task_id in task_ids {
+        let mine: Vec<Step> = all
+            .iter()
+            .filter(|s| s.task_id == task_id && !s.status.is_terminal())
+            .cloned()
+            .collect();
+        schedule_task(
+            &mine,
+            all,
+            settings,
+            infos,
+            open_request_steps,
+            held_tasks.contains(task_id),
+            now,
+            &mut plan,
+        );
+    }
+    plan
+}
+
+/// 在最新状态里找步骤；没到终态的看 `current`，其余看快照 `all`。
+fn find_step<'a>(current: &'a [Step], all: &'a [Step], id: &str) -> Option<&'a Step> {
+    current
+        .iter()
+        .find(|s| s.id == id)
+        .or_else(|| all.iter().find(|s| s.id == id))
+}
+
+/// 记下步骤的最新状态：同一步骤在一次巡检里改了几次，只留最后一条（少写
+/// 库，读结果时也只有一个答案）。
+fn push_update(plan: &mut TickPlan, step: Step) {
+    match plan.updates.iter_mut().find(|s| s.id == step.id) {
+        Some(existing) => *existing = step,
+        None => plan.updates.push(step),
+    }
+}
+
+/// 一个任务的一次巡检。`current` 是这个任务未到终态的步骤，每一步的改动
+/// 立刻写回 `current`，后面的判断看到的都是最新状态。`held` 为真表示方案还
+/// 没被人确认（R1）：只处理运行中的步骤，不推进任何新步骤。
+fn schedule_task(
+    mine: &[Step],
+    all: &[Step],
+    settings: &CcSettings,
+    infos: &HashMap<String, TrackedInfo>,
+    open_requests: &HashSet<String>,
+    held: bool,
+    now: i64,
+    plan: &mut TickPlan,
+) {
+    let mut current: Vec<Step> = mine.to_vec();
+    let mut running: usize = 0;
+
+    // A. 运行中
+    for i in 0..current.len() {
+        if current[i].status != StepStatus::Running {
+            continue;
+        }
+        let step = current[i].clone();
+        let info = infos.get(&step.id);
+        let next = 'pass: {
+            if let Some(outcome) = info.and_then(|i| i.outcome.clone()) {
+                plan.turn_ends.push(TurnEndJob {
+                    step_id: step.id.clone(),
+                    lease: step.lease_token.clone(),
+                    outcome,
+                });
+                break 'pass None; // 回合结束了，步骤仍在等复核
+            }
+            if info.is_some_and(|i| i.retrying) || open_requests.contains(&step.id) {
+                break 'pass None; // 等自动重试 / 等答复：停下来是正常的
+            }
+            let idle_since = info
+                .map(|i| i.last_event_at)
+                .unwrap_or_else(|| step.last_progress_at.unwrap_or(step.updated_at));
+            match caretaker::inspect(&step, idle_since, now, settings.stuck_threshold_secs) {
+                CaretakerAction::Flag { idle_secs } => {
+                    plan.events.push(step_event(
+                        &step,
+                        "step_stuck",
+                        caretaker::event_text(&step, CaretakerAction::Flag { idle_secs })
+                            .unwrap_or_default(),
+                        now,
+                    ));
+                    let mut next = step.clone();
+                    next.suspected_stuck = true;
+                    next.stuck_since = Some(now);
+                    if next.attention == Attention::None {
+                        next.attention = Attention::Stuck;
+                    }
+                    next.last_progress_at = Some(idle_since);
+                    next.updated_at = now;
+                    break 'pass Some(next);
+                }
+                CaretakerAction::Clear => {
+                    plan.events.push(step_event(
+                        &step,
+                        "step_progress_resumed",
+                        caretaker::event_text(&step, CaretakerAction::Clear).unwrap_or_default(),
+                        now,
+                    ));
+                    let mut next = step.clone();
+                    next.suspected_stuck = false;
+                    next.stuck_since = None;
+                    if next.attention == Attention::Stuck {
+                        next.attention = Attention::None;
+                    }
+                    next.updated_at = now;
+                    break 'pass Some(next);
+                }
+                CaretakerAction::Leave => {
+                    // 追踪里的最近进展时刻比档案里的新了够久，才写一次库。
+                    let persisted = step.last_progress_at.unwrap_or(0);
+                    if info.is_some()
+                        && idle_since.saturating_sub(persisted) >= PROGRESS_PERSIST_INTERVAL_MS
+                    {
+                        plan.progress.push((step.id.clone(), idle_since));
+                    }
+                    break 'pass None;
+                }
+            }
+        };
+        if let Some(next) = next {
+            push_update(plan, next.clone());
+            current[i] = next;
+        }
+        if current[i].status == StepStatus::Running {
+            running += 1;
+        }
+    }
+
+    // 方案还没被人确认（R1）：运行中的照旧，但一步都不往前推。
+    if held {
+        return;
+    }
+
+    // B. 排队中：依赖
+    for i in 0..current.len() {
+        if current[i].status != StepStatus::Queued {
+            continue;
+        }
+        let step = current[i].clone();
+        // (依赖的标题, 它怎么了)
+        let mut blocked_by: Option<(String, &'static str)> = None;
+        let mut all_done = true;
+        for dep in &step.depends_on {
+            match find_step(&current, all, dep) {
+                // 依赖的步骤已不在方案里：等同永远等不到。
+                None => {
+                    blocked_by = Some((dep.clone(), "已经不在方案里"));
+                    all_done = false;
+                }
+                Some(d) if d.status == StepStatus::Completed => {}
+                Some(d) if d.status.is_dead_end() => {
+                    blocked_by = Some((
+                        d.title.clone(),
+                        match d.status {
+                            StepStatus::Failed => "失败了",
+                            StepStatus::Skipped => "被跳过了",
+                            StepStatus::Cancelled => "被取消了",
+                            _ => "被打断了",
+                        },
+                    ));
+                    all_done = false;
+                }
+                Some(_) => all_done = false,
+            }
+        }
+        let next = if all_done {
+            let mut next = step.clone();
+            next.status = StepStatus::Ready;
+            next.attention = Attention::None;
+            next.updated_at = now;
+            Some(next)
+        } else if let Some(dep) = blocked_by {
+            // 只在第一次发现时写时间线（去重靠「是否已标受阻」）。
+            if step.attention == Attention::Blocked {
+                None
+            } else {
+                plan.events.push(step_event(
+                    &step,
+                    "deps_blocked",
+                    format!(
+                        "{}无法开始：它依赖的「{}」{}。可以跳过本步骤，或重新执行「{}」",
+                        step.label(),
+                        dep.0,
+                        dep.1,
+                        dep.0
+                    ),
+                    now,
+                ));
+                let mut next = step.clone();
+                next.attention = Attention::Blocked;
+                next.updated_at = now;
+                Some(next)
+            }
+        } else if step.attention == Attention::Blocked {
+            // 依赖的步骤重新执行了：摘掉「无法开始」。
+            plan.events.push(step_event(
+                &step,
+                "deps_unblocked",
+                format!("{}依赖的步骤已重新执行，等它完成后再开始", step.label()),
+                now,
+            ));
+            let mut next = step.clone();
+            next.attention = Attention::None;
+            next.updated_at = now;
+            Some(next)
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            push_update(plan, next.clone());
+            current[i] = next;
+        }
+    }
+
+    // C. 就绪：在并行上限内发租约，按显示序号排队（先写库再拉起，见 tick）
+    let mut ready: Vec<usize> = (0..current.len())
+        .filter(|&i| current[i].status == StepStatus::Ready)
+        .collect();
+    ready.sort_by_key(|&i| (current[i].position, current[i].id.clone()));
+    for i in ready {
+        if running >= settings.max_parallel_steps as usize {
+            break;
+        }
+        let step = current[i].clone();
+        let lease = new_token();
+        let mut next = step.clone();
+        next.status = StepStatus::Running;
+        next.attempt += 1;
+        next.lease_token = Some(lease.clone());
+        next.lease_at = Some(now);
+        next.started_at = step.started_at.or(Some(now));
+        next.last_progress_at = Some(now);
+        next.suspected_stuck = false;
+        next.stuck_since = None;
+        next.error = None;
+        next.updated_at = now;
+        let project = prompts::project_label(&step.project_path, &[]);
+        plan.events.push(step_event(
+            &next,
+            "step_started",
+            format!("{}开始执行（项目：{project}）", step.label()),
+            now,
+        ));
+        push_update(plan, next.clone());
+        plan.leases.push((step.id.clone(), lease));
+        current[i] = next;
+        running += 1;
+    }
+}
+
+impl Step {
+    fn with_error(mut self, message: &str) -> Step {
+        self.error = Some(message.to_string());
+        self
+    }
+}
+
+// ── 引擎方法 ────────────────────────────────────────────────────────────
+
+impl CommandCenterService {
+    /// 带租约写回一个步骤（可选附一条时间线）。返回是否写进去了。
+    async fn commit_step(
+        &self,
+        step: &Step,
+        lease: Option<&str>,
+        event: Option<NewEvent>,
+    ) -> Result<(bool, Option<TaskEvent>), String> {
+        let lease = lease.map(str::to_string);
+        let stored = step.clone();
+        self.db(move |s| {
+            let applied = s.update_step_with_lease(&stored, lease.as_deref())?;
+            let written = match (applied, event) {
+                (true, Some(ev)) => s.add_event(&ev)?,
+                _ => None,
+            };
+            Ok((applied, written))
+        })
+        .await
+        .map(|(applied, written)| {
+            if let Some(ev) = &written {
+                self.emit_event(ev);
+            }
+            (applied, written)
+        })
+    }
+
+    /// 写一条时间线并通知界面。任务已经关上（取消 / 删除，D1）就写不进去：
+    /// 返回 `None`，也不通知。
+    pub(super) async fn push_event(&self, ev: NewEvent) -> Result<Option<TaskEvent>, String> {
+        let written = self.db(move |s| s.add_event(&ev)).await?;
+        if let Some(written) = &written {
+            self.emit_event(written);
+        }
+        Ok(written)
+    }
+
+    /// 某个会话当前是否有回合在进行。
+    pub(super) fn turn_active(&self, key: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.canonical_key(key)
+            .and_then(|k| rt.sessions.get(&k))
+            .is_some_and(|t| t.turn.active && t.turn.end.is_none())
+    }
+
+    /// 把一轮对话发给执行者（新会话第一轮、返工、重试、推进都走这里）。
+    ///
+    /// 会话键先登记再发起：已有会话登记它的真实会话号；新会话由引擎定下临时键
+    /// （[`SendRequest::pending_key`]）并登记——这一轮的事件可能早于「发起」
+    /// 返回就到达。
+    pub(super) async fn launch_turn(
+        &self,
+        step: &Step,
+        agent_id: &str,
+        message: String,
+    ) -> Result<(), String> {
+        let known = step.session_id.clone().filter(|s| !s.trim().is_empty());
+        let fresh = known.is_none().then(new_pending_key);
+        if let Some(key) = &known {
+            self.track(key, &step.task_id, Some(&step.id), Role::Executor, true);
+        }
+        if let Some(key) = &fresh {
+            self.track(key, &step.task_id, Some(&step.id), Role::Executor, false);
+        }
+        let result = self
+            .launcher
+            .send(SendRequest {
+                agent_id: agent_id.to_string(),
+                project_path: step.project_path.clone(),
+                session_id: known.clone(),
+                pending_key: fresh.clone(),
+                message,
+                provider: None,
+                model: None,
+            })
+            .await;
+        match result {
+            Ok(sent) => {
+                let pre_assigned = known.as_deref() == Some(sent.session_key.as_str())
+                    || fresh.as_deref() == Some(sent.session_key.as_str());
+                if !pre_assigned {
+                    // 运行时没有用预分配的键、另起了一个新会话：改追踪新键。
+                    self.move_step_tracker(&step.id, &step.task_id, &sent.session_key);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.untrack_step(&step.id);
+                Err(e)
+            }
+        }
+    }
+
+    /// 领到租约的步骤：把步骤指令发给执行者。`retry` 为真时附一句说明。
+    pub(super) async fn run_step(
+        self: Arc<Self>,
+        step_id: String,
+        lease: Option<String>,
+        retry: bool,
+    ) {
+        let wanted = step_id.clone();
+        let Ok((step, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+            return;
+        };
+        if step.status != StepStatus::Running || step.lease_token != lease {
+            return; // 人已经动了这个步骤
+        }
+        let note = if retry { RETRY_NOTE } else { "" };
+        let agent_id = executor_agent(&step, &task);
+        let prompt = prompts::executor_prompt(&step, &task, note);
+        if let Err(e) = self.launch_turn(&step, &agent_id, prompt).await {
+            self.on_launch_failure(&step, e).await;
+        }
+    }
+
+    /// 这一轮没发出去（没有任何产出）→ 按自动重试规则处理。
+    pub(super) async fn on_launch_failure(self: &Arc<Self>, step: &Step, err: String) {
+        let err = plain_error(&err);
+        if step.attempt < MAX_ATTEMPTS {
+            self.schedule_auto_retry(step, err).await;
+        } else {
+            self.fail_step(
+                step,
+                format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
+            )
+            .await;
+        }
+    }
+
+    /// 没有任何产出就结束的一轮：排定一次自动重试（10 秒 / 30 秒后）。
+    pub(super) async fn schedule_auto_retry(self: &Arc<Self>, step: &Step, err: String) {
+        let retry_no = step.attempt; // 已发起几次 = 这次是第几次重试（1 或 2）
+        let Some(delay_ms) = RETRY_DELAYS_MS
+            .get(retry_no.saturating_sub(1) as usize)
+            .copied()
+        else {
+            self.fail_step(
+                step,
+                format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
+            )
+            .await;
+            return;
+        };
+        let now = self.now();
+        let mut next = step.clone();
+        next.attempt += 1;
+        next.error = Some(err.clone());
+        next.last_progress_at = Some(now);
+        next.suspected_stuck = false;
+        next.stuck_since = None;
+        next.updated_at = now;
+        let event = step_event(
+            &next,
+            "step_retry",
+            format!(
+                "{}这次没有跑起来（{}），{} 秒后自动重试（第 {retry_no}/2 次）",
+                step.label(),
+                err,
+                delay_ms / 1000
+            ),
+            now,
+        );
+        let lease = step.lease_token.clone();
+        let applied = matches!(
+            self.commit_step(&next, lease.as_deref(), Some(event)).await,
+            Ok((true, _))
+        );
+        if !applied {
+            return;
+        }
+        self.set_retrying(&step.id, true);
+        let delay = Duration::from_millis(delay_ms);
+        self.spawn_retry(step.id.clone(), lease, delay);
+    }
+
+    /// 排定自动重试的后台任务。单独拆成一个同步函数：异步调用链内部不能再要求
+    /// 「重试任务自己可跨线程」（重试失败会再次排定重试，那样会成环、永远证不出
+    /// `Send`），从链外发起就没有这个问题。
+    fn spawn_retry(self: &Arc<Self>, step_id: String, lease: Option<String>, delay: Duration) {
+        self.spawn_job(Arc::clone(self).auto_retry(step_id, lease, delay));
+    }
+
+    /// 睡够之后重发。人已经重试 / 打断 / 跳过的话（重试标记被清掉）就放弃。
+    async fn auto_retry(self: Arc<Self>, step_id: String, lease: Option<String>, delay: Duration) {
+        Arc::clone(&self.timer).sleep(delay).await;
+        let still_scheduled = {
+            let mut rt = self.lock_rt();
+            rt.retrying.remove(&step_id)
+        };
+        if !still_scheduled {
+            return;
+        }
+        self.run_step(step_id, lease, true).await;
+    }
+
+    /// 标记失败（转人工：重试 / 跳过 / 推进）。
+    pub(super) async fn fail_step(&self, step: &Step, reason: String) {
+        let now = self.now();
+        let event = step_event(
+            step,
+            "step_failed",
+            format!("{}已标记为失败：{reason}。可重试、跳过或推进", step.label()),
+            now,
+        );
+        let next = settled_step(step, StepStatus::Failed, Attention::Failed, now)
+            .with_error(&truncate_chars(&reason, 500));
+        self.settle(next, step.lease_token.as_deref(), event).await;
+    }
+
+    /// 把步骤推到终态 / 受阻 / 打断，写时间线，并停止追踪它的会话。写不进去
+    /// （租约已换人）就什么都不做。
+    pub(super) async fn settle(&self, next: Step, lease: Option<&str>, event: NewEvent) {
+        let step_id = next.id.clone();
+        match self.commit_step(&next, lease, Some(event)).await {
+            Ok((true, _)) => {
+                self.untrack_step(&step_id);
+                self.set_retrying(&step_id, false);
+            }
+            Ok((false, _)) => {}
+            Err(e) => self.note_error(format!("写回步骤失败：{e}")),
+        }
+    }
+
+    fn note_error(&self, message: String) {
+        self.record_error(message);
+    }
+
+    /// 回合结束了：复核、恢复或收尾。
+    pub(super) async fn handle_turn_end(
+        self: Arc<Self>,
+        step_id: String,
+        lease: Option<String>,
+        outcome: TurnOutcome,
+    ) {
+        let wanted = step_id.clone();
+        let Ok((step, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+            return;
+        };
+        if step.status != StepStatus::Running || step.lease_token != lease {
+            return; // 人在回合结束后、处理前动了这个步骤
+        }
+        match outcome.end {
+            TurnEnd::Complete | TurnEnd::MaxTokens => {
+                self.review_step(&step, &task, &outcome).await
+            }
+            TurnEnd::Error => self.recover_from_error(&step, &outcome, false).await,
+            TurnEnd::Handled => self.recover_from_error(&step, &outcome, true).await,
+            TurnEnd::Aborted => {
+                let now = self.now();
+                // 引擎自己要的中止（人打断 / 跳过 / 取消，或新方案不再保留这一步）
+                // 由发起方写时间线，这里不重复。
+                let event = (!outcome.abort_requested).then(|| {
+                    step_event(
+                        &step,
+                        "step_interrupted",
+                        format!("{}被中止，已有产出保留，可推进或重试", step.label()),
+                        now,
+                    )
+                });
+                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), event).await {
+                    self.untrack_step(&step.id);
+                }
+            }
+        }
+    }
+
+    /// 复核：请分派者判断这一步做完没有。分派者给不出结论时退回执行者自己
+    /// 的结束标记。
+    async fn review_step(self: &Arc<Self>, step: &Step, task: &Task, outcome: &TurnOutcome) {
+        let output = truncate_chars(outcome.text.trim(), 6000);
+        let mut verdict = Err("分派者没有给出复核结论".to_string());
+        for attempt in 0..2u32 {
+            let mut prompt = prompts::review_prompt(step, task, &output);
+            if attempt > 0 {
+                prompt.push_str("\n\n（上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。）");
+            }
+            match self
+                .ask_dispatcher(task, DispatcherTurn::REVIEW, Some(&step.id), prompt)
+                .await
+            {
+                Ok(text) => match prompts::parse_verdict(&text) {
+                    Some(v) => {
+                        verdict = Ok(v);
+                        break;
+                    }
+                    None => verdict = Err("分派者的复核结论无法识别".to_string()),
+                },
+                Err(e) => {
+                    verdict = Err(e);
+                    break;
+                }
+            }
+        }
+        match verdict {
+            Ok(v) => self.apply_verdict(step, task, outcome, v).await,
+            Err(e) => {
+                let _ = self
+                    .push_event(step_event(
+                        step,
+                        "review_fallback",
+                        format!("分派者复核没有完成（{e}），改按执行者自己的结论处理"),
+                        self.now(),
+                    ))
+                    .await;
+                self.apply_executor_marker(step, outcome).await;
+            }
+        }
+    }
+
+    async fn apply_verdict(
+        self: &Arc<Self>,
+        step: &Step,
+        task: &Task,
+        outcome: &TurnOutcome,
+        verdict: Verdict,
+    ) {
+        let now = self.now();
+        let lease = step.lease_token.as_deref();
+        match verdict.kind {
+            VerdictKind::Done => {
+                let text = if verdict.note.is_empty() {
+                    format!("{}已完成", step.label())
+                } else {
+                    format!("{}已完成：{}", step.label(), verdict.note)
+                };
+                let mut next = settled_step(step, StepStatus::Completed, Attention::None, now);
+                next.result_summary = result_summary(&verdict.note, &outcome.text);
+                let event = step_event(&next, "step_completed", text, now);
+                self.settle(next, lease, event).await;
+            }
+            VerdictKind::Rework => {
+                if step.rework_rounds >= MAX_REWORK {
+                    let reason = format!(
+                        "返工 {MAX_REWORK} 轮后分派者仍认为没有完成：{}",
+                        verdict.note
+                    );
+                    self.fail_step(step, reason).await;
+                    return;
+                }
+                let round = step.rework_rounds + 1;
+                let instruction = if verdict.rework_instruction.is_empty() {
+                    if verdict.note.is_empty() {
+                        "请按步骤指令重新检查，补齐遗漏的部分。".to_string()
+                    } else {
+                        verdict.note.clone()
+                    }
+                } else {
+                    verdict.rework_instruction.clone()
+                };
+                let mut next = step.clone();
+                next.rework_rounds = round;
+                next.last_progress_at = Some(now);
+                next.suspected_stuck = false;
+                next.stuck_since = None;
+                if next.attention == Attention::Stuck {
+                    next.attention = Attention::None;
+                }
+                next.updated_at = now;
+                let event = step_event(
+                    &next,
+                    "step_rework",
+                    format!(
+                        "{}需要返工（第 {round}/{MAX_REWORK} 轮）：{}",
+                        step.label(),
+                        truncate_chars(&instruction, 300)
+                    ),
+                    now,
+                );
+                if !matches!(
+                    self.commit_step(&next, lease, Some(event)).await,
+                    Ok((true, _))
+                ) {
+                    return;
+                }
+                let agent_id = executor_agent(&next, task);
+                let prompt = prompts::rework_prompt(&next, &verdict.note, &instruction);
+                if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
+                    self.on_launch_failure(&next, e).await;
+                }
+            }
+            VerdictKind::Blocked => {
+                let question = if verdict.question.is_empty() {
+                    verdict.note.clone()
+                } else {
+                    verdict.question.clone()
+                };
+                let question = if question.is_empty() {
+                    "执行者遇到了需要你决定的问题（没有说明具体原因）".to_string()
+                } else {
+                    truncate_chars(&question, 400)
+                };
+                let event = step_event(
+                    step,
+                    "step_blocked",
+                    format!("{}受阻，需要你决定：{question}", step.label()),
+                    now,
+                );
+                let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
+                self.settle(next, lease, event).await;
+            }
+        }
+    }
+
+    /// 分派者复核不了：看执行者自己留的结束标记。没有标记就交给人。
+    async fn apply_executor_marker(&self, step: &Step, outcome: &TurnOutcome) {
+        let now = self.now();
+        let lease = step.lease_token.as_deref();
+        let note = "（分派者复核没有结论，按执行者自己的说明判定）";
+        match prompts::parse_step_marker(&outcome.text) {
+            Some(marker) if marker.done => {
+                let mut next = settled_step(step, StepStatus::Completed, Attention::None, now);
+                next.result_summary = result_summary("", &marker.body);
+                let event = step_event(
+                    &next,
+                    "step_completed",
+                    format!("{}已完成{note}", step.label()),
+                    now,
+                );
+                self.settle(next, lease, event).await;
+            }
+            Some(marker) => {
+                let reason = if marker.reason.is_empty() {
+                    "执行者没有说明原因".to_string()
+                } else {
+                    truncate_chars(&marker.reason, 400)
+                };
+                let event = step_event(
+                    step,
+                    "step_blocked",
+                    format!("{}受阻，需要你决定：{reason}{note}", step.label()),
+                    now,
+                );
+                let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
+                self.settle(next, lease, event).await;
+            }
+            None => {
+                let excerpt = truncate_chars(outcome.text.trim(), 300);
+                let excerpt = if excerpt.is_empty() {
+                    String::new()
+                } else {
+                    format!("执行者最后的回复：{excerpt}")
+                };
+                let event = step_event(
+                    step,
+                    "step_needs_human",
+                    format!(
+                        "{}：分派者复核没有结论，执行者也没有说明是否完成，需要你判断。{excerpt}",
+                        step.label()
+                    ),
+                    now,
+                );
+                let next = settled_step(step, StepStatus::Blocked, Attention::ManualReview, now);
+                self.settle(next, lease, event).await;
+            }
+        }
+    }
+
+    /// 出错收场。没有任何产出就出错（进程 / 传输层问题）→ 自动重试；已经有
+    /// 产出后出错，或重试用尽 → 转人工（D10）。
+    async fn recover_from_error(
+        self: &Arc<Self>,
+        step: &Step,
+        outcome: &TurnOutcome,
+        force_no_output: bool,
+    ) {
+        let err = if outcome.end == TurnEnd::Handled {
+            "这条消息被智能体的扩展命令直接处理了，没有开始执行".to_string()
+        } else {
+            plain_error(
+                outcome
+                    .errors
+                    .last()
+                    .map(String::as_str)
+                    .unwrap_or_default(),
+            )
+        };
+        let no_output = force_no_output || !outcome.had_output;
+        if no_output && step.attempt < MAX_ATTEMPTS {
+            self.schedule_auto_retry(step, err).await;
+        } else {
+            let reason = if no_output {
+                format!("连续 {} 次都没有跑起来：{}", step.attempt, err)
+            } else {
+                format!("执行中途出错：{err}")
+            };
+            self.fail_step(step, reason).await;
+        }
+    }
+}

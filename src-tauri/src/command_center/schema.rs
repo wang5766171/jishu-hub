@@ -1,0 +1,134 @@
+//! 任务档案库的表结构与版本迁移（`store.rs` 的同一个 `impl Store`）。
+//!
+//! 版本记在 `PRAGMA user_version`。v1 建表；v2（v0.10.0 评审修复轮）给请求表
+//! 原地加三列。以后加版本时在 [`Store::migrate`] 的 `if version < N` 链上补一步
+//! 原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。
+//! 单独成文件只是为了让 `store.rs` 不越过千行。
+
+use std::path::PathBuf;
+
+use rusqlite::Connection;
+
+use super::store::Store;
+
+/// 当前程序支持的档案库版本（`PRAGMA user_version`）。
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
+const BUSY_TIMEOUT_MS: u64 = 5000;
+
+const CREATE_V1: &str = "
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL, goal TEXT NOT NULL, acceptance TEXT,
+    project_scope TEXT NOT NULL, tier TEXT NOT NULL, status TEXT NOT NULL,
+    dispatcher_agent_id TEXT NOT NULL, dispatcher_provider TEXT, dispatcher_model TEXT,
+    dispatcher_session_id TEXT, executor_agent_id TEXT, plan_summary TEXT,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, finished_at INTEGER,
+    known_projects TEXT NOT NULL, known_agents TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS steps (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL, position INTEGER NOT NULL,
+    title TEXT NOT NULL, instruction TEXT NOT NULL, project_path TEXT NOT NULL,
+    depends_on TEXT NOT NULL, agent_id TEXT, status TEXT NOT NULL,
+    attempt INTEGER NOT NULL, rework_rounds INTEGER NOT NULL, session_id TEXT,
+    result_summary TEXT, error TEXT, attention TEXT NOT NULL,
+    suspected_stuck INTEGER NOT NULL, stuck_since INTEGER, lease_token TEXT,
+    lease_at INTEGER, last_progress_at INTEGER, started_at INTEGER,
+    finished_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_steps_task ON steps(task_id, position);
+CREATE INDEX IF NOT EXISTS idx_steps_status ON steps(status);
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, step_id TEXT,
+    at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, data TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id, seq);
+CREATE TABLE IF NOT EXISTS requests (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL, step_id TEXT,
+    session_key TEXT NOT NULL, kind TEXT NOT NULL, request_key TEXT NOT NULL,
+    payload TEXT NOT NULL, state TEXT NOT NULL, tier TEXT NOT NULL,
+    dispatcher_summary TEXT, dispatcher_suggestion TEXT, final_answer TEXT,
+    created_at INTEGER NOT NULL, resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_requests_task ON requests(task_id, created_at);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dispatcher_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at INTEGER NOT NULL,
+    kind TEXT NOT NULL, step_id TEXT, prompt TEXT NOT NULL, output TEXT, ok INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dispatcher_turns_task ON dispatcher_turns(task_id, id);
+";
+
+/// v1 → v2：`requests` 原地加三列（风险分级、因高风险转交的原因、分派者的理由）。
+/// 旧行原样保留，新列取默认值（`risk` = `normal`）。
+const MIGRATE_V1_TO_V2: &str = "
+ALTER TABLE requests ADD COLUMN risk TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE requests ADD COLUMN escalated_reason TEXT;
+ALTER TABLE requests ADD COLUMN dispatcher_reason TEXT;
+";
+
+impl Store {
+    /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
+    pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
+        let path = path.into();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("无法创建任务档案库所在目录：{e}"))?;
+            }
+        }
+        let conn = Connection::open(&path).map_err(|e| format!("无法打开任务档案库：{e}"))?;
+        Self::tune(&conn)?;
+        // 读写各开连接：WAL 让读不被写挡住。个别文件系统不支持时退回默认
+        // 日志模式，靠 busy_timeout 排队，不算错误。
+        let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()));
+        Self::migrate(&conn)?;
+        Ok(Store { path })
+    }
+
+    /// 档案库文件路径（测试用：直接开连接核对落库结果）。
+    #[cfg(test)]
+    pub fn db_path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    fn tune(conn: &Connection) -> Result<(), String> {
+        conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))
+            .map_err(|e| format!("设置任务档案库等锁时间失败：{e}"))
+    }
+
+    pub(super) fn connect(&self) -> Result<Connection, String> {
+        let conn = Connection::open(&self.path).map_err(|e| format!("无法打开任务档案库：{e}"))?;
+        Self::tune(&conn)?;
+        Ok(conn)
+    }
+
+    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列。以后加版本时
+    /// 在 `if version < N` 链上补一步原地迁移即可——不 DROP、不重建（DEVELOP_READ
+    /// §13：任务档案是不可再生的长期数据）。
+    pub fn migrate(conn: &Connection) -> Result<(), String> {
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|e| format!("读取任务档案库版本失败：{e}"))?;
+        if version > SCHEMA_VERSION {
+            return Err(format!(
+                "任务档案库的版本（{version}）高于当前程序支持的版本（{SCHEMA_VERSION}），请先升级应用"
+            ));
+        }
+        if version < 1 {
+            conn.execute_batch(CREATE_V1)
+                .map_err(|e| format!("初始化任务档案库失败：{e}"))?;
+        }
+        // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。新建的库刚建完
+        // v1 的表，也走这一步。
+        if version < 2 {
+            conn.execute_batch(MIGRATE_V1_TO_V2)
+                .map_err(|e| format!("升级任务档案库到 v2 失败：{e}"))?;
+        }        if version != SCHEMA_VERSION {
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(|e| format!("写入任务档案库版本失败：{e}"))?;
+        }
+        Ok(())
+    }
+}

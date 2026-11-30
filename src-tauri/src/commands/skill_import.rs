@@ -1,7 +1,8 @@
 //! Skill 导入命令（v0.9.0 需求20 第三轮）：创建对话框 Skill 工具类型
 //! 支持导入既有 skill——①扫描各 agent 的 skill 根目录列表（只读）；
 //! ②原生文件对话框选 SKILL.md（或含它的目录）读取解析。导入 = 回填表单
-//!（副本语义，不直接落盘）；frontmatter 解析与 task_plan.rs 同形态。
+//!（副本语义，不直接落盘）；frontmatter 解析取 `key: value` 行（与各 agent
+//! 读取 SKILL.md frontmatter 的宽松口径一致，不依赖完整 YAML）。
 //!
 //! v0.9.4 需求3 文件夹化：skill 本质是目录（SKILL.md + references/
 //! scripts 等附属文件）。导入体增设 dir / assets 字段——有附属文件的

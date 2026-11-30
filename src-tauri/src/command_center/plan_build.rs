@@ -1,0 +1,218 @@
+//! 方案落地的纯计算：方案里的步骤怎么变成步骤行、改写方案时怎么并进现有
+//! 步骤、步骤不再执行时怎么作废它名下的请求。
+//!
+//! 这些函数不碰运行态、不发起副作用，落库由 `mod.rs` 的 `apply_initial_plan` /
+//! `apply_replan` 在一个事务里做。单独成文件只是为了让 `mod.rs` 不越过千行。
+
+use std::collections::HashMap;
+
+use super::engine::settled_step;
+use super::model::*;
+use super::prompts::PlannedStep;
+use super::store::Store;
+
+/// 步骤 id 里方案用的那一段：`<任务 id>-s3` → `s3`，`<任务 id>-s3~1` → `s3`。
+fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
+    let rest = step.id.strip_prefix(task_id)?;
+    let rest = rest.strip_prefix('-').unwrap_or(rest);
+    Some(rest.split('~').next().unwrap_or(rest))
+}
+
+/// 给新插入的步骤分配不重复的 id：首次用 `<任务 id>-<方案 id>`，重名时加 `~n`。
+pub(super) fn allocate_step_id(task_id: &str, plan_id: &str, used: &mut Vec<String>) -> String {
+    let base = format!("{task_id}-{plan_id}");
+    let mut candidate = base.clone();
+    let mut n = 1;
+    while used.contains(&candidate) {
+        candidate = format!("{base}~{n}");
+        n += 1;
+    }
+    used.push(candidate.clone());
+    candidate
+}
+
+/// 按方案生成步骤行（都是排队中）。`real_id_of` 把方案 id 换成步骤 id。
+pub(super) fn steps_from_plan(
+    task_id: &str,
+    plan: &[PlannedStep],
+    real_id_of: &dyn Fn(&str) -> String,
+    first_position: u32,
+    now: i64,
+) -> Vec<Step> {
+    plan.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            Step::new(
+                real_id_of(&p.id),
+                task_id,
+                first_position + i as u32,
+                p.title.clone(),
+                p.instruction.clone(),
+                p.project_path.clone(),
+                p.depends_on.iter().map(|d| real_id_of(d)).collect(),
+                p.agent_id.clone(),
+                now,
+            )
+        })
+        .collect()
+}
+
+pub(super) fn plan_summary(steps: &[Step]) -> String {
+    steps
+        .iter()
+        .map(|s| format!("{}. {}", s.position, s.title))
+        .collect::<Vec<_>>()
+        .join("；")
+}
+
+/// 改写方案的合并结果。
+pub(super) struct ReplanMerge {
+    /// 新插入的步骤（新增 + 改写）。
+    pub(super) insert: Vec<Step>,
+    /// 删除的旧行：被改写的、以及新方案里不再出现的未开始步骤。
+    pub(super) delete: Vec<String>,
+    /// 要覆盖的旧行：新方案不再包含、于是被标为跳过的步骤。
+    pub(super) skipped: Vec<Step>,
+    /// 被标跳过时仍在执行的步骤（要先中止）。
+    pub(super) skipped_running: Vec<String>,
+    pub(super) events: Vec<NewEvent>,
+}
+
+/// 把新方案并进现有步骤（规则见 `CommandCenterService::apply_replan`）。
+pub(super) fn merge_replan(
+    task_id: &str,
+    existing: &[Step],
+    plan: &[PlannedStep],
+    now: i64,
+) -> ReplanMerge {
+    let find_existing = |id: &str| existing.iter().find(|e| plan_id_of(e, task_id) == Some(id));
+    let mut used: Vec<String> = existing.iter().map(|s| s.id.clone()).collect();
+    let mut fresh: Vec<PlannedStep> = Vec::new();
+    let mut rewritten = 0usize;
+    let mut delete: Vec<String> = Vec::new();
+    for p in plan {
+        match find_existing(&p.id) {
+            // 新增。
+            None => fresh.push(p.clone()),
+            // 还没开始：整步按新方案改写（旧行删除，新行沿用同一个方案 id）。
+            Some(e) if matches!(e.status, StepStatus::Queued | StepStatus::Ready) => {
+                rewritten += 1;
+                delete.push(e.id.clone());
+                fresh.push(p.clone());
+            }
+            // 已完成 / 执行中 / 已打断 / 失败 / 受阻：原样保留。
+            Some(_) => {}
+        }
+    }
+    // 新步骤排在留下的旧步骤后面；id 首次用 `<任务 id>-<方案 id>`，重名加 `~n`。
+    let next_position = existing.iter().map(|s| s.position).max().unwrap_or(0) + 1;
+    let mut fresh_ids: HashMap<String, String> = HashMap::new();
+    for p in &fresh {
+        let id = allocate_step_id(task_id, &p.id, &mut used);
+        fresh_ids.insert(p.id.clone(), id);
+    }
+    let real_id_of = |plan_id: &str| -> String {
+        fresh_ids
+            .get(plan_id)
+            .cloned()
+            .or_else(|| find_existing(plan_id).map(|e| e.id.clone()))
+            .unwrap_or_default()
+    };
+    let insert = steps_from_plan(task_id, &fresh, &real_id_of, next_position, now);
+
+    // 旧步骤的去留。
+    let mut skipped: Vec<Step> = Vec::new();
+    let mut skipped_running: Vec<String> = Vec::new();
+    let mut skipped_titles: Vec<String> = Vec::new();
+    let mut dropped = 0usize;
+    for e in existing {
+        if delete.contains(&e.id) {
+            continue;
+        }
+        let kept = plan
+            .iter()
+            .any(|p| Some(p.id.as_str()) == plan_id_of(e, task_id));
+        if kept {
+            continue;
+        }
+        match e.status {
+            StepStatus::Queued | StepStatus::Ready => {
+                delete.push(e.id.clone());
+                dropped += 1;
+            }
+            StepStatus::Running
+            | StepStatus::Interrupted
+            | StepStatus::Failed
+            | StepStatus::Blocked => {
+                if e.status == StepStatus::Running {
+                    skipped_running.push(e.id.clone());
+                }
+                skipped_titles.push(format!("{}. {}", e.position, e.title));
+                skipped.push(settled_step(e, StepStatus::Skipped, Attention::None, now));
+            }
+            _ => {}
+        }
+    }
+
+    let mut events = Vec::new();
+    if !skipped_titles.is_empty() {
+        events.push(NewEvent::new(
+            task_id,
+            None,
+            "steps_skipped_by_replan",
+            format!(
+                "新方案不再包含这些步骤，已标记为跳过：{}",
+                skipped_titles.join("、")
+            ),
+            None,
+            now,
+        ));
+    }
+    let mut summary = format!(
+        "方案已调整：新增 {} 步，改写 {rewritten} 步",
+        fresh.len().saturating_sub(rewritten)
+    );
+    if dropped > 0 {
+        summary.push_str(&format!("，移除 {dropped} 个尚未开始的旧步骤"));
+    }
+    if !skipped_titles.is_empty() {
+        summary.push_str(&format!("，不再保留 {} 步", skipped_titles.len()));
+    }
+    events.push(NewEvent::new(
+        task_id,
+        None,
+        "replan_applied",
+        summary,
+        None,
+        now,
+    ));
+    ReplanMerge {
+        insert,
+        delete,
+        skipped,
+        skipped_running,
+        events,
+    }
+}
+
+/// 步骤不再执行（打断 / 跳过 / 被新方案移除）时作废它名下未完结的请求。返回
+/// 作废的请求 id。
+pub(super) fn close_step_requests(
+    store: &Store,
+    step_id: &str,
+    reason: &str,
+    now: i64,
+) -> Result<Vec<String>, String> {
+    let step = store.get_step(step_id)?;
+    let mut closed = Vec::new();
+    for mut rec in store.list_open_requests(Some(&step.task_id))? {
+        if rec.step_id.as_deref() == Some(step_id) {
+            rec.state = RequestState::Failed.as_str().to_string();
+            rec.final_answer = Some(reason.to_string());
+            rec.resolved_at = Some(now);
+            store.update_request(&rec)?;
+            closed.push(rec.id);
+        }
+    }
+    Ok(closed)
+}

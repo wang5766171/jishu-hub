@@ -700,7 +700,7 @@ impl JishuSelfAgent {
     /// 安装器的 install-agent）共用这一处。
     pub fn apply_install_outcome(outcome: &PiExtensionsInstallOutcome) {
         if !outcome.installed.is_empty() {
-            crate::task_plan::ensure_subagents_runtime_config();
+            crate::extension_deploy::ensure_subagents_runtime_config();
             crate::agent::plugin::sync_pi_packages_with_plugins();
         }
         if !outcome.failed.is_empty() {
@@ -882,8 +882,6 @@ impl AgentManifest for JishuSelfAgent {
             | AgentCapabilities::CONFIG_PROJECT
             | AgentCapabilities::IMAGE_INPUT
             | AgentCapabilities::FILE_INPUT
-            | AgentCapabilities::TASK_PLANNING
-            | AgentCapabilities::TASK_SUPERVISION
             // v0.7.4 需求1 B4：常规会话删除（Pi 会话 JSONL + 交互 sidecar）。
             | AgentCapabilities::SESSION_DELETE
             // v0.8.0 需求1 A5：会话分支（Pi 原生 clone RPC，从当前末尾复制整棵
@@ -891,8 +889,6 @@ impl AgentManifest for JishuSelfAgent {
             | AgentCapabilities::SESSION_FORK
             // v0.7.4 需求1 A3：手动 + 自动上下文压缩（Pi 原生 compact RPC）。
             | AgentCapabilities::CONTEXT_COMPACT
-            // v0.7.4 需求3 M2：任务工作模式（任务图编排会话）。
-            | AgentCapabilities::TASK_MODE
             // v0.9.8 评审修复轮 R1-2：用户消息落盘可对账（发送防丢账按此
             // 能力位生效，不再按 agent id 分支）。
             | AgentCapabilities::PERSISTED_RECEIPT
@@ -908,8 +904,8 @@ impl AgentManifest for JishuSelfAgent {
     }
 
     fn is_builtin(&self) -> bool {
-        // v0.7.4 需求3 M1：内建 agent——随 hub 分发/升级，环境检测置顶展示，
-        // 并作为任务模式引擎。共享层按此标志分支，不写死 agent id。
+        // v0.7.4 需求3 M1：内建 agent——随 hub 分发/升级，环境检测置顶展示。
+        // 共享层按此标志分支，不写死 agent id。
         true
     }
 
@@ -1051,6 +1047,18 @@ impl ProjectAdapter for JishuSelfAgent {
 
     fn load_claude_md(&self, path: &str) -> Result<Option<String>, String> {
         crate::project_config::load_claude_md(path).map_err(|e| e.to_string())
+    }
+
+    // v0.10.0 需求1（实施细化 M-r）：项目指令文件路径表——内置智能体读项目根的
+    // AGENTS.md 与 CLAUDE.md。
+    fn instruction_files(
+        &self,
+        project_path: &str,
+    ) -> Result<Vec<crate::agent::InstructionFile>, String> {
+        Ok(crate::agent::instruction_files_in(
+            project_path,
+            &["AGENTS.md", "CLAUDE.md"],
+        ))
     }
 
     fn init_project(&self, project_path: &str) -> Result<bool, String> {
@@ -1527,20 +1535,7 @@ impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {
 /// readonly 分支）。条款见 DEVELOP_READ §8.4「工具可见性对齐引擎原生
 /// 管理」。
 fn template_default_tools(extra: &[&'static str]) -> Vec<&'static str> {
-    let mut tools: Vec<&'static str> = vec![
-        "read",
-        "bash",
-        "edit",
-        "write",
-        // v0.9.7 需求2（R1 生产实测 issue #4）：任务执行器（jishu-task-runner
-        // 扩展）registerTool 注册的三工具是任务模式的底座能力，与
-        // read/bash 同级常驻，不挂任何插件 toml 声明（task-plan 需求3 后
-        // 可能未物化，不能依赖它）——所以进核心工具清单，而不是靠某个
-        // 插件启用才出现。
-        "update_steps",
-        "ask_user",
-        "dispatch_to_node",
-    ];
+    let mut tools: Vec<&'static str> = vec!["read", "bash", "edit", "write"];
     tools.extend_from_slice(extra);
     if cfg!(windows) {
         tools.push("powershell");
@@ -1623,9 +1618,10 @@ pub(crate) fn builtin_extensions() -> &'static Vec<(String, String, String)> {
     })
 }
 
-/// 内置扩展展示名（包目录名 → 数据查询；替代原 match 表）。
 /// 内置扩展的预置适配关系（builtin.json preset_adapters——R2 用户裁决：
-/// rpiv-todo 有任务看板 GUI，应在数据层建立关系）。
+/// 内置扩展若有 hub 侧适配件，在数据层建立关系，使「基于」可见、启停级联）。
+/// v0.10.0：待办清单 → 任务看板的那一对已随任务看板退役，当前没有内置扩展
+/// 带预置适配件；机制保留给后续需要配对的内置件。
 pub(crate) fn builtin_preset_adapters() -> &'static Vec<(String, Vec<String>)> {
     static CACHE: std::sync::OnceLock<Vec<(String, Vec<String>)>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -1657,10 +1653,9 @@ pub(crate) fn builtin_pi_display_name_of(dir_name: &str) -> Option<String> {
 
 /// 内置扩展的 GUI 判定预置（builtin.json 的 gui_verdict/verdict_note——
 /// 用户裁决「内置=预置的」）：逐件判定（R2 用户裁决修正 2026-11-21：
-/// 一刀切 noneeded 是错的——todo 有任务看板 GUI；ask-user/lens/web-access
-/// 结果在会话内呈现；仅 subagents 真后台）。用户可经 `extensions verdict
-/// <pkg> pending` 或界面「重新判定」改判——**只在仍为 pending 时落预置，
-/// 不覆盖用户改判**。
+/// 一刀切 noneeded 是错的——有的结果在会话内呈现；仅 subagents 真后台）。
+/// 用户可经 `extensions verdict <pkg> pending` 或界面「重新判定」改判——
+/// **只在仍为 pending 时落预置，不覆盖用户改判**。
 pub(crate) fn builtin_gui_verdicts() -> &'static Vec<(String, String, String)> {
     static CACHE: std::sync::OnceLock<Vec<(String, String, String)>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -1961,9 +1956,14 @@ impl TransportAdapter for JishuSelfAgent {
         // bash/edit/write）。工具名与语义是 Pi 私有知识，属于 adapter 职责；
         // 对此后新 spawn 的进程生效（Pi 每条消息一个进程）。
         let pi_extension_tools = crate::agent::plugin::enabled_pi_extension_tools();
-        if let Some("readonly") = crate::hub::load_agent_tool_mode("jishu-self").as_deref() {
-            // 只读模式保留交互与任务提交类扩展工具（问答纯交互；
-            // lock/commit 为工作流操作，任务流须可用）。
+        if let Some("readonly") = crate::hub::load_agent_tool_mode("jishu-self")
+            .ok()
+            .flatten()
+            .as_deref()
+        {
+            // 只读模式在 pi 内置只读工具之外，保留按插件启停聚合出的扩展工具
+            //（见 plugin::enabled_pi_extension_tools）——哪些扩展工具可用由
+            // 插件开关决定，不在这里按工具名挑。
             let mut tools: Vec<String> = ["read", "grep", "find", "ls"]
                 .iter()
                 .map(|s| s.to_string())
@@ -2023,14 +2023,14 @@ impl TransportAdapter for JishuSelfAgent {
         // to the packaged production CLI next to the app/resources.
         match resolve_jishu_cli_binary() {
             Ok(cli) => {
-                log::info!("[task-plan-runtime] cli={}", cli.display());
+                log::info!("[pi-spawn] cli={}", cli.display());
                 envs.push((
                     "JISHU_CLI_BIN".to_string(),
                     cli.to_string_lossy().to_string(),
                 ));
             }
             Err(err) => {
-                log::warn!("[task-plan-runtime] failed to resolve jishu-cli: {err}");
+                log::warn!("[pi-spawn] failed to resolve jishu-cli: {err}");
             }
         }
         // v0.9.1 需求12 补充：会话环境变量（配置页高级设置）——settings.json

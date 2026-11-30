@@ -1,7 +1,7 @@
 /**
  * 会话选择钩子单测——v0.9.8 需求23 / 需求24，对应 tests/06-测试清单：
  * S23-U20 搜索态下离开会话不覆盖滚动记忆；
- * S24-U8/U9/U11/U12 任务会话与普通会话走同一个打开函数、读消息只有一份实现。
+ * S24-U11/S24-U12 位置记忆与读消息只有一份实现（打开任何会话走同一个函数）。
  *
  * v0.9.8 评审修复轮 R2，对应 docs/v0.9.8/评审修复轮-R2/tests/O-用例清单.md：
  * O1-U2/U3/U5/U9/U10/U12（指令在读取之前挂好、不等读取结果、晚到的结果不留痕迹）、
@@ -46,15 +46,6 @@ function setup({ lensOn }: { lensOn: string | null }) {
   };
   const closeViewer = vi.fn();
   const refreshSessionUsage = vi.fn();
-  const taskSetters = {
-    setTaskModeActive: vi.fn(),
-    setTaskLaunchOpen: vi.fn(),
-    setTaskLaunchReadOnly: vi.fn(),
-    setActiveTaskInstanceId: vi.fn(),
-    setActiveTaskRequirementFile: vi.fn(),
-    setTaskSelectedNodeId: vi.fn(),
-    setTaskNodeSessionAgentId: vi.fn(),
-  };
   const hook = renderHook(() =>
     useSessionSelection({
       projectId: "p",
@@ -74,13 +65,6 @@ function setup({ lensOn }: { lensOn: string | null }) {
       lastScrollPositionOf: () => (el.scrollHeight - el.scrollTop - el.clientHeight <= 100 ? "bottom" : el.scrollTop),
       armScroll,
       newSessionStreamIdsRef: { current: new Set<string>() },
-      ...taskSetters,
-      taskLaunchOpenRef: { current: false },
-      taskLaunchPhaseRef: { current: "requirements" },
-      taskLaunchGoalRef: { current: null },
-      activeTaskInstanceIdRef: { current: null },
-      activeTaskRequirementFileRef: { current: null },
-      lastKnownStatusRef: { current: null },
       reloadSessionMessagesRef: { current: () => Promise.resolve([]) },
       closeViewer,
       refreshSessionUsageRef: { current: refreshSessionUsage },
@@ -101,7 +85,6 @@ function setup({ lensOn }: { lensOn: string | null }) {
     setSessionMessages,
     closeViewer,
     refreshSessionUsage,
-    taskSetters,
   };
 }
 
@@ -285,50 +268,6 @@ describe("useSessionSelection · 打开后视图停在哪只由打开函数决�
     expect(getCachedSessionMessages("s1")).toEqual([msg("user", "第二次读回来的")]);
   });
 
-  it("任务主会话首次打开（走磁盘）：同样在读盘之前挂好指令，读回后显示消息、刷新用量——O1-U12 / S24-U8", async () => {
-    const h = setup({ lensOn: null });
-    invokeCommand.mockResolvedValue([msg("user", "任务里的消息")]);
-    await open(h, "t1", { keepTaskContext: true });
-    for (const [name, fn] of Object.entries(h.taskSetters)) {
-      expect(fn, name).not.toHaveBeenCalled();
-    }
-    expect(h.selectedSessionRef.current).toBe("t1");
-    expect(h.closeViewer).toHaveBeenCalledTimes(1);
-    expect(invokeCommand).toHaveBeenCalledWith("get_session_messages", expect.objectContaining({ sessionId: "t1", agentId: "a" }));
-    expect(h.setSessionMessages).toHaveBeenCalledWith([msg("user", "任务里的消息")]);
-    expect(h.refreshSessionUsage).toHaveBeenCalledWith("t1");
-    expect(h.armScroll).toHaveBeenCalledWith("t1");
-    expect(h.scrollAction.current).toEqual({ type: "bottom", sessionId: "t1" });
-
-    // 对照：不带这个标记（打开普通会话）→ 任务态被清
-    await open(h, "t2");
-    expect(h.taskSetters.setTaskModeActive).toHaveBeenCalledWith(false);
-    expect(h.taskSetters.setActiveTaskInstanceId).toHaveBeenCalledWith(null);
-    expect(h.taskSetters.setTaskSelectedNodeId).toHaveBeenCalledWith(null);
-  });
-
-  it("节点会话：打开函数不读磁盘消息、先把屏幕清空，但刷新用量、投滚动指令照做；补读按给定的智能体读最新——O1-U13 / S24-U9", async () => {
-    const h = setup({ lensOn: null });
-    invokeCommand.mockResolvedValue([msg("user", "节点会话的消息")]);
-    await open(h, "n1", { keepTaskContext: true, node: true });
-    expect(invokeCommand).not.toHaveBeenCalled();
-    // 屏幕上不放上一个会话的消息；消息由补读提供
-    expect(h.setSessionMessages).toHaveBeenCalledTimes(1);
-    expect(h.setSessionMessages).toHaveBeenCalledWith([]);
-    expect(h.selectedSessionRef.current).toBe("n1");
-    expect(h.refreshSessionUsage).toHaveBeenCalledWith("n1");
-    expect(h.armScroll).toHaveBeenCalledWith("n1");
-    expect(h.scrollAction.current).toEqual({ type: "bottom", sessionId: "n1" });
-
-    let got: Message[] = [];
-    await act(async () => {
-      got = await h.result.current.reloadSessionMessagesRef.current("n1", "codex", true);
-    });
-    expect(invokeCommand).toHaveBeenCalledWith("get_session_messages", expect.objectContaining({ sessionId: "n1", agentId: "codex" }));
-    expect(got).toEqual([msg("user", "节点会话的消息")]);
-    expect(h.setSessionMessages).toHaveBeenLastCalledWith([msg("user", "节点会话的消息")]);
-  });
-
   it("离开会话时：在底部记「底部」，停在中部记当时的高度——S24-U11", async () => {
     const h = setup({ lensOn: null });
     await open(h, "s1");
@@ -454,15 +393,13 @@ describe("useSessionSelection · 位置记忆与离开记录（v0.9.8 评审修�
     expect(localStorage.length).toBe(0);
   });
 
-  it("当前是占位（新对话 / 节点待定）时打开别的会话：不记离开位置——O6-U1", async () => {
+  it("当前是占位（新对话）时打开别的会话：不记离开位置——O6-U1", async () => {
     const h = setup({ lensOn: null });
-    for (const placeholder of ["new", "pending-node"]) {
-      // 选中态就是占位（页面上点「新对话」/ 选中节点后提交的那一轮）
-      h.selectedSessionRef.current = placeholder;
-      await open(h, "s1");
-      expect(h.scrollMemory.current.has(placeholder)).toBe(false);
-      expect(h.scrollMemory.current.has("s1")).toBe(false); // 刚打开、还没显示过，不记
-    }
+    // 选中态就是占位（页面上点「新对话」的那一轮）
+    h.selectedSessionRef.current = "new";
+    await open(h, "s1");
+    expect(h.scrollMemory.current.has("new")).toBe(false);
+    expect(h.scrollMemory.current.has("s1")).toBe(false); // 刚打开、还没显示过，不记
     // 对照：从真实会话离开照旧记
     await open(h, "s2");
     expect(h.scrollMemory.current.get("s1")).toBe(200);
@@ -487,7 +424,7 @@ describe("useSessionSelection · 读取按次序认最新结果（v0.9.8 评审�
     act(() => {
       first = h.result.current.reloadSessionMessagesRef.current("n1", "codex", true);
     });
-    // 绑定的智能体回填，按它重读；第一次读还没回来
+    // 带着另一个智能体参数再读一次；第一次读还没回来
     act(() => {
       second = h.result.current.reloadSessionMessagesRef.current("n1", "claude_code", true);
     });
@@ -498,7 +435,7 @@ describe("useSessionSelection · 读取按次序认最新结果（v0.9.8 评审�
     expect(h.setSessionMessages).toHaveBeenLastCalledWith([msg("user", "后发起的读")]);
     expect(getCachedSessionMessages("n1")).toEqual([msg("user", "后发起的读")]);
 
-    // 先发起的后回来：只把结果交给调用方（补读据此决定要不要重试），不上屏、不覆盖缓存
+    // 先发起的后回来：只把结果交给调用方，不上屏、不覆盖缓存
     await held.settle(0, [msg("user", "先发起的读")]);
     expect(await first).toEqual([msg("user", "先发起的读")]);
     expect(h.setSessionMessages).toHaveBeenLastCalledWith([msg("user", "后发起的读")]);

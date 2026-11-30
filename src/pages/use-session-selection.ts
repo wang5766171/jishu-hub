@@ -1,13 +1,11 @@
 /**
  * 会话选择/加载与发送链（v0.9.3 需求10 收官刀②，chat-page 拆解）：
  * 会话切换（缓存优先/流式截断/滚动记忆）、乐观会话列表、发送时的流注册
- * 与缓存播种、任务模式首条消息包装、session-resolved 观测、通知点击定位
- * 整体迁出。逻辑逐字搬迁，交互语义零变化。
+ * 与缓存播种、通知点击定位整体迁出。逻辑逐字搬迁，交互语义零变化。
  *
  * v0.9.8 需求24 续（用户裁决「任务会话的逻辑改成和普通会话一致」）：**打开任何会话
- * 都走 handleSelectSession**——普通会话、任务主会话、节点子代理的会话。记离开位置、
- * 收起预览、读消息、刷新用量、定位在这里只有一份；任务工作台经「保留任务上下文」
- * 标记复用它，节点会话的消息由 use-node-session-reload 补读。
+ * 都走 handleSelectSession**。记离开位置、收起预览、读消息、刷新用量、定位在这里只有
+ * 一份（v0.10.0 清除任务实现后不再有第二种会话，这条路径是唯一的）。
  *
  * v0.9.8 评审修复轮 R2（用户裁决 5：打开软件进入会话 → 最底部；离开再回来 → 离开的
  * 位置；记忆只在本次运行期）：定位指令在**发起读取之前**挂好，打开函数不等读取结果。
@@ -17,9 +15,9 @@
  * - 读盘期间屏幕上不放上一个会话的消息（清空 + 遮蔽），空白不超过读取耗时；
  * - 读取回来之后的收尾（显示消息、刷新用量、搜索跳转）都先复核「用户还停在这个会话上」。
  *
- * 职责边界：本钩子拥有 optimisticSessions 与 conductor 激活标记集合；
- * 会话消息 state（sessionMessages）留在页面（读写面横跨渲染区），经
- * setter/ref 注入。refreshSessionUsage 定义序在钩子之后，经 ref 运行时取用。
+ * 职责边界：本钩子拥有 optimisticSessions；会话消息 state（sessionMessages）留在页面
+ *（读写面横跨渲染区），经 setter/ref 注入。refreshSessionUsage 定义序在钩子之后，经 ref
+ * 运行时取用。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { devLog } from "@/lib/dev-log";
@@ -32,11 +30,9 @@ import {
   setCachedSessionMessages,
 } from "@/features/session-kernel/kernel/session-cache";
 import { isNoSessionSelected } from "@/features/session-kernel/session-placeholder";
-import { logTaskPhaseDebug } from "@/features/task-instance/task-phase-debug";
 import { filterInvisibleUserMessages } from "./chat-page-utils";
 import type { ScrollAction } from "./use-chat-scroll";
 import type { Message, Project, Session } from "@/types";
-import type { TaskLaunchPhase } from "./chat-page-utils";
 
 /**
  * 读一个会话的消息并显示（见 useSessionSelection 里的实现）。
@@ -49,12 +45,6 @@ export interface SelectSessionOptions {
   /** 按完整视图打开——即使当前有搜索词、该会话有命中，也不落到命中处
    *（v0.9.8 需求23 补充轮「进入会话」：退出搜索并按平时的方式打开）。 */
   fullView?: boolean;
-  /** 任务工作台里打开（任务主会话 / 节点会话）：保留任务上下文——不退出任务模式、
-   * 不清任务选中态。其余与打开普通会话完全相同。 */
-  keepTaskContext?: boolean;
-  /** 节点子代理的会话：它的消息由 use-node-session-reload 从磁盘读最新的一份
-   *（缓存往往是上次离开时的半截），这里不读；定位指令照常投递，消息到了才执行。 */
-  node?: boolean;
 }
 
 export interface SessionSelectionDeps {
@@ -82,25 +72,10 @@ export interface SessionSelectionDeps {
   armScroll: (sessionId: string) => () => void;
   // 流式标记
   newSessionStreamIdsRef: RefObject<Set<string>>;
-  // 任务态重置（切常规会话清任务选中）
-  setTaskModeActive: (v: boolean) => void;
-  setTaskLaunchOpen: (v: boolean) => void;
-  setTaskLaunchReadOnly: (v: boolean) => void;
-  taskLaunchOpenRef: RefObject<boolean>;
-  taskLaunchPhaseRef: RefObject<TaskLaunchPhase>;
-  /** 需求9 #4 补：任务首条 goal（mark_session 建实例即写标题用）。 */
-  taskLaunchGoalRef: RefObject<string | null>;
-  activeTaskInstanceIdRef: RefObject<string | null>;
-  activeTaskRequirementFileRef: RefObject<string | null>;
-  lastKnownStatusRef: RefObject<string | null>;
-  setActiveTaskInstanceId: (v: string | null) => void;
-  setActiveTaskRequirementFile: (v: string | null) => void;
-  setTaskSelectedNodeId: (v: string | null) => void;
-  setTaskNodeSessionAgentId: (v: string | null) => void;
   // 邻接动作
   closeViewer: () => void;
   refreshSessionUsageRef: RefObject<(sessionId: string) => void>;
-  /** 读消息的实现由本钩子填（页面建 ref 是因为节点补读钩子在它之前挂载）。 */
+  /** 读消息的实现由本钩子填（页面建 ref 是因为要作为依赖传进来；重挂载对账经它重读）。 */
   reloadSessionMessagesRef: RefObject<ReloadSessionMessages>;
   // v0.9.8 需求23：搜索态（见 use-search-lens）——有命中的会话打开时落到命中处；
   // 搜索态下离开会话不记滚动位置。
@@ -128,19 +103,6 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     lastScrollPositionOf,
     armScroll,
     newSessionStreamIdsRef,
-    setTaskModeActive,
-    setTaskLaunchOpen,
-    setTaskLaunchReadOnly,
-    taskLaunchOpenRef,
-    taskLaunchPhaseRef,
-    taskLaunchGoalRef,
-    activeTaskInstanceIdRef,
-    activeTaskRequirementFileRef,
-    lastKnownStatusRef,
-    setActiveTaskInstanceId,
-    setActiveTaskRequirementFile,
-    setTaskSelectedNodeId,
-    setTaskNodeSessionAgentId,
     closeViewer,
     refreshSessionUsageRef,
     reloadSessionMessagesRef,
@@ -158,37 +120,6 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     }
   }, [sessions]);
 
-  // 记录哪些 session 已经注入过 launch instruction（只在每个阶段的首条消息注入一次，
-  // 后续消息复用 agent 进程上下文，不重复下达阶段指令，避免 agent 误以为每轮都是新阶段开始）。
-  const injectedLaunchSessionsRef = useRef<Set<string>>(new Set());
-
-  const prepareTaskLaunchMessage = useCallback((message: string) => {
-    if (!taskLaunchOpenRef.current) return message;
-    // 判断当前 session 是否已经激活过 conductor。
-    // selectedSession 为 null 或 "new" 时是首条消息，需要激活 conductor；
-    // 已有 session id 时，检查是否在已激活集合里。
-    const currentSession = selectedSessionRef.current;
-    const isFirstMessage = !currentSession || currentSession === "new";
-    const alreadyInjected = currentSession
-      ? injectedLaunchSessionsRef.current.has(currentSession)
-      : false;
-    if (!isFirstMessage && alreadyInjected) {
-      // 后续消息：conductor 已接管，原样透传（agent 进程已有上下文）。
-      return message;
-    }
-    // 标记当前 session 已激活（pending id 和后续 real id 都标记）。
-    if (currentSession && currentSession !== "new") {
-      injectedLaunchSessionsRef.current.add(currentSession);
-    }
-    // 首条消息：以 /jishu-task 命令激活 conductor 扩展，由其驱动 discuss→plan→execute。
-    // domain 默认 dev（Batch 4 增加 research 后可由 UI 选择）。
-    // 需求9 #4 补：捕获纯 goal——mark_session 建实例即写标题（单步任务
-    // agent 不调 update_steps，步骤上报链不触发）。
-    taskLaunchGoalRef.current = message;
-    return `/jishu-task dev ${message}`;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleSelectSessionRef = useRef<(sessionId: string, options?: SelectSessionOptions) => void>(() => {});
 
   /**
@@ -199,20 +130,20 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
    * 回来定位到历史消息）。
    * v0.9.8 需求23：这个会话正以搜索态显示（只显示命中行）时，此刻的像素位置在完整
    * 列表里没有意义——不记，保留它进入搜索前的位置。
-   * v0.9.8 评审修复轮 R2：离开的是占位（新对话、节点待定）时不记——它们不是会话，
+   * v0.9.8 评审修复轮 R2：离开的是占位（新对话）时不记——它们不是会话，
    * 记下的位置永远没人用，只会留下垃圾条目。
    * 二轮评审 R3（P1-1）：记录只有这一个写点，挂在选中态的变化上（下面的 useLayoutEffect）。
    * 修前只有「点别的会话」「切项目」两条路径记得调它；经「新对话」离开、切到管理页
    *（页面卸载）都不记，回来落在最底部或上一次的旧位置——裁决 5 的「离开再回来进入
    * 离开的位置」只覆盖了两种离开方式。
    * 二轮评审 R3（P2-3）：样本取滚动系统最近一次量到的值，不在离开那一刻现量；这个会话的
-   * 定位指令还挂着没执行（读盘 / 节点补读期间就切走了）时不记——那时屏幕上是空的。
+   * 定位指令还挂着没执行（读盘期间就切走了）时不记——那时屏幕上是空的。
    * leaving：离开的那个会话。
    */
   const noteLeavingSession = useCallback((leaving: string | null) => {
     if (!leaving || isNoSessionSelected(leaving) || isInSearchLens(leaving)) return;
     if (scrollAction.current?.sessionId === leaving) return;
-    // 这个会话本次运行里还没有过一次完整的显示（读盘 / 节点补读期间就切走了，样本没记过）：
+    // 这个会话本次运行里还没有过一次完整的显示（读盘期间就切走了，样本没记过）：
     // 不拿「底部」顶替——那会盖掉它原有的记忆
     const position = lastScrollPositionOf(leaving);
     if (position === undefined) return;
@@ -220,7 +151,7 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     scrollMemory.current.set(leaving, position);
   }, [scrollAction, scrollMemory, isInSearchLens, lastScrollPositionOf]);
 
-  // 选中态从某个会话变成别的（别的会话、新对话、节点占位、切项目后的空），或者页面卸载
+  // 选中态从某个会话变成别的（别的会话、新对话、切项目后的空），或者页面卸载
   //（切到管理页）：那一刻记下离开的会话的位置。回调经 ref 取最新的，效果本身只在
   // 选中态变化时重跑——别的依赖变了不会被当成「离开了一次」。
   const noteLeavingRef = useRef(noteLeavingSession);
@@ -259,10 +190,10 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
   };
 
   /**
-   * 读一个会话的消息并显示——普通会话、任务主会话、节点会话共用这一份实现。
+   * 读一个会话的消息并显示。
    * - 缓存优先：流式结束后的缓存里带着交互卡等内容，回放比磁盘上的更完整；
-   * - 没有缓存才从磁盘读。节点会话（fresh）例外：它的缓存往往是上次离开时的半截
-   *（后台节点的事件不进本视图），先显示缓存避免闪空，随后读磁盘上的最新一份替换；
+   * - 没有缓存才从磁盘读。要求重读（fresh）时：先显示缓存避免闪空，随后读磁盘上的
+   * 最新一份替换；
    * - 会话正在流式输出时，磁盘上已有本轮的用户消息——截掉它及其后，交给流式气泡渲染
    *（v0.8.0 需求7）；
    * - 同一个会话读过不止一次时只认最新那一次的结果（两次读可能乱序返回）。
@@ -310,31 +241,15 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
   };
 
   /**
-   * 打开会话——普通会话、任务主会话、节点会话都走这里（v0.9.8 需求24 续）。
-   * 做的事只有这一份：清任务态（任务工作台里除外）→ 收起预览 → 改选中态（离开位置
-   * 随之记下、未读随之清，见 useLayoutEffect 与 useUnreadClearedOnView）→ 挂定位指令 → 读消息。
+   * 打开会话——所有会话都走这里（v0.9.8 需求24 续）。
+   * 做的事只有这一份：收起预览 → 改选中态（离开位置随之记下、未读随之清，见
+   * useLayoutEffect 与 useUnreadClearedOnView）→ 挂定位指令 → 读消息。
    *
    * 不等读取结果（v0.9.8 评审修复轮 R2）：定位指令在发起读取**之前**挂好。消费点本来就等
    *「消息非空」才执行——消息在缓存里，指令在消息上屏的同一轮提交里被消费；要走磁盘，
    * 读回来那一帧被消费。等读取回来再投，渲染会抢在指令之前提交，指令落空。
    */
   const handleSelectSession = (sessionId: string, options?: SelectSessionOptions) => {
-    if (!options?.keepTaskContext) {
-      setTaskModeActive(false);
-      setTaskLaunchOpen(false);
-      setTaskLaunchReadOnly(false);
-      taskLaunchOpenRef.current = false;
-      // v0.9.2 测试期修复：切常规会话时清除任务选中态——此前 activeTaskInstanceId
-      // 残留，任务树行持续高亮（用户实测：任务会话选过后点常规会话，列表里任务
-      // 行仍是选中态）。节点选择态一并复位，避免回任务时残留节点会话上下文。
-      activeTaskInstanceIdRef.current = null;
-      activeTaskRequirementFileRef.current = null;
-      lastKnownStatusRef.current = null;
-      setActiveTaskInstanceId(null);
-      setActiveTaskRequirementFile(null);
-      setTaskSelectedNodeId(null);
-      setTaskNodeSessionAgentId(null);
-    }
     if (sessionId === selectedSessionRef.current || !projectId) return;
 
     // v0.8.0 需求4 补充：切换会话自动收起右侧预览——预览的文件属于上一会话
@@ -383,13 +298,6 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     // ── 读消息 ──
     // 有缓存用缓存（流式结束后缓存里带着交互卡等；流式中不重读 JSONL，
     // 否则已落盘的用户消息会和流式气泡各出现一次）。
-    if (options?.node) {
-      // 节点会话的消息由 use-node-session-reload 读最新的一份，这里不读；定位指令照常挂着，
-      // 消息到了才执行。屏幕上同样先清空——上一个会话的消息不属于这里。
-      setSessionMessages([]);
-      settle();
-      return;
-    }
     const loaded = reloadSessionMessagesRef.current(sessionId, null);
     if (!(loaded instanceof Promise)) {
       settle();
@@ -433,22 +341,15 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     const isNewSessionSend = !selectedSessionRef.current || selectedSessionRef.current === "new";
     if (isNewSessionSend) {
       newSessionStreamIdsRef.current.add(sid);
-      // Task-mode sessions are tracked by the task instance list, not the
-      // regular optimistic sessions list. Adding them here would make a
-      // duplicate "new session" entry appear in the regular sidebar until the
-      // real session id resolves and the task filter catches up. Skip the
-      // optimistic entry for task mode; the task sidebar already shows it.
-      if (!taskLaunchOpenRef.current) {
-        const newOptSession: Session = {
-          id: sid,
-          path: currentProject?.path || "",
-          messages: [],
-          display_name: t("sessions.newChat") || "新对话",
-          started_at: new Date().toISOString(),
-          last_active: new Date().toISOString(),
-        };
-        setOptimisticSessions(prev => [newOptSession, ...prev]);
-      }
+      const newOptSession: Session = {
+        id: sid,
+        path: currentProject?.path || "",
+        messages: [],
+        display_name: t("sessions.newChat") || "新对话",
+        started_at: new Date().toISOString(),
+        last_active: new Date().toISOString(),
+      };
+      setOptimisticSessions(prev => [newOptSession, ...prev]);
       setSelectedSession(sid);
       selectedSessionRef.current = sid;
       // Seed the cache for this brand-new session with whatever the user is
@@ -469,36 +370,13 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentProject?.path]);
 
-  const handleSessionResolved = useCallback((_pendingSessionId: string, realSessionId: string) => {
-    if (!taskLaunchOpenRef.current) {
-      logTaskPhaseDebug("session-resolved:ignored", {
-        sessionId: realSessionId,
-        taskLaunchOpen: taskLaunchOpenRef.current,
-      });
-      return;
-    }
-    // realSessionId 来自 send_message 的同步返回值，新 session 时仍为 pending（Pi 真 id 由
-    // session_resolved 流式事件异步送达）。任务关联改在 stream listener 收到 session_resolved
-    // 时用真 id 触发 discoverConductorTask，不在此用 pending 触发（必 not-found）。
-    logTaskPhaseDebug("session-resolved", {
-      taskId: activeTaskInstanceIdRef.current,
-      sessionId: realSessionId,
-      phase: taskLaunchPhaseRef.current,
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   return {
-    /** conductor 激活标记集合（事件管线的 launch instruction 注入也消费）。 */
-    injectedLaunchSessionsRef,
     optimisticSessions,
     setOptimisticSessions,
     handleSelectSession,
     handleSelectSessionRef,
-    /** 读一个会话的消息并显示（节点会话补读用）。 */
+    /** 读一个会话的消息并显示（页面重挂载对账时重读当前会话用）。 */
     reloadSessionMessagesRef,
-    prepareTaskLaunchMessage,
     handleMessageSent,
-    handleSessionResolved,
   };
 }

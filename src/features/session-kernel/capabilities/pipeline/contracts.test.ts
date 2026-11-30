@@ -2,12 +2,14 @@
 import { describe, expect, it } from "vitest";
 import { STAGE_TEMPLATES, resolveStages, validatePipeline } from "./contracts";
 
+// v0.10.0 清除任务实现：挂靠 conductor 的 discuss / plan / execute 模板已移除，
+// 模板段改用与运行时无关的评审门禁模板；其余阶段为自定义声明。
 const VIDEO = {
   stages: [
-    { template: "phase.discuss" as const },
+    { name: "需求讨论", prompt: "收敛需求并产出需求文档", gate: "confirm" as const },
     { name: "分镜设计", prompt: "按需求产出分镜表", skills: ["storyboard"] },
     { name: "素材整理" },
-    { name: "视频生成", tools: ["video-render"], gate: "confirm" as const },
+    { template: "phase.review" as const },
   ],
 };
 
@@ -15,20 +17,21 @@ describe("resolveStages", () => {
   it("expands template stages with defaults and merges overrides", () => {
     const stages = resolveStages(VIDEO);
     expect(stages).toHaveLength(4);
-    // 模板段：名称/技能/门禁取模板默认。
+    // 自定义段：声明即生效，没有模板基座。
     expect(stages[0].name).toBe("需求讨论");
-    expect(stages[0].skills).toEqual(STAGE_TEMPLATES["phase.discuss"].skills);
     expect(stages[0].gate).toBe("confirm");
-    // 自定义段：声明覆盖，prompt 与模板基座拼接规则不适用（无模板）。
     expect(stages[1].name).toBe("分镜设计");
     expect(stages[1].skills).toEqual(["storyboard"]);
     expect(stages[1].gate).toBe("none");
+    // 模板段：名称/技能/门禁取模板默认。
+    expect(stages[3].name).toBe(STAGE_TEMPLATES["phase.review"].name);
+    expect(stages[3].skills).toEqual(STAGE_TEMPLATES["phase.review"].skills);
     expect(stages[3].gate).toBe("confirm");
   });
 
   it("appends declaration prompt after template base", () => {
-    const stages = resolveStages({ stages: [{ template: "phase.plan", prompt: "附加约定" }] });
-    expect(stages[0].prompt).toContain("拆分");
+    const stages = resolveStages({ stages: [{ template: "phase.review", prompt: "附加约定" }] });
+    expect(stages[0].prompt).toContain("评审");
     expect(stages[0].prompt.endsWith("附加约定")).toBe(true);
   });
 

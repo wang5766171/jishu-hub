@@ -18,7 +18,6 @@ function makeCtx(sessionId: string | null): SessionKernelContext {
       projectPath: "E:/JishuTest",
       projectEncodedName: "p1",
     },
-    task: { nodeSessions: [] },
     openPanel: vi.fn(),
     closePanel: vi.fn(),
   } as unknown as SessionKernelContext;

@@ -194,7 +194,7 @@ describe("useChatScroll · 指令与遮蔽都属于投给它们的那个会话�
     act(() => {
       h.result.current.armScroll("s1");
     });
-    h.rerender([], "pending-node");
+    h.rerender([], "s2");
     expect(h.el.style.visibility).toBe("");
   });
 

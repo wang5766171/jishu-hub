@@ -111,17 +111,6 @@ export interface PendingChatInteraction {
   request: ConversationInteractionRequest;
 }
 
-export type TaskLaunchPhase = "requirements" | "planning";
-
-// 三阶段顺序（graph 视同 execution 级），用于「阶段标签自动跟随」判定 current_phase
-// 是否前进。conductor 在 turn 内调 conductor_sync_phase 推进 current_phase。
-export const PHASE_LAUNCH_RANK: Record<string, number> = {
-  requirements: 0,
-  planning: 1,
-  execution: 2,
-  graph: 2,
-};
-
 /**
  * v0.9.8 需求2 D2-1/D2-3：编辑重发失败回滚（纯函数，从
  * handleEditLastUserMessage 的 catch 抽出补回归锁）。

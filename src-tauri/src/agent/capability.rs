@@ -24,17 +24,16 @@ bitflags::bitflags! {
         const ABORT                = 1 << 30;
         const APPROVAL_REQUEST     = 1 << 31;
         /// Transport can intercept individual tool calls BEFORE execution and
-        /// pause for an orchestrator decision (P0-1 permission proxy). Adapters
+        /// pause for a policy decision (P0-1 permission proxy). Adapters
         /// declare this only once their transport actually implements pre-execution
         /// interception + same-native-request resume.
         const PRE_EXECUTION_INTERCEPTION = 1 << 32;
         /// Manual + automatic context compaction (v0.7.4 需求1 A3). Only
         /// transports with a native compact mechanism (Pi RPC) declare this.
         const CONTEXT_COMPACT = 1 << 33;
-        /// Supports the task work mode (orchestrated task-graph sessions;
-        /// v0.7.4 需求3 M2). Replaces the hardcoded `agentId === "jishu-self"`
-        /// gating in the chat page with a capability check.
-        const TASK_MODE = 1 << 34;
+        // 1 << 34 与下方的 1 << 52 / 1 << 53：原任务模式 / 任务规划 / 任务监督
+        // 三个能力位，随现有任务实现清除（v0.10.0）。编号留空不复用——历史
+        // 持久化数据里可能带旧位，复用会让旧位被读成新含义。
         /// New-session first connect may adopt a pre-warmed RPC process from
         /// the preconnect pool（评审 P2-⑤ 用户裁决：能力化替代 agent id 分支——
         /// preconnect 池经 registry 查此位决定接管/补池对象，不再硬编码
@@ -54,8 +53,6 @@ bitflags::bitflags! {
 
         const SUBAGENT_DISPATCH    = 1 << 50;
         const SUBAGENT_RECEIVE     = 1 << 51;
-        const TASK_PLANNING        = 1 << 52;
-        const TASK_SUPERVISION     = 1 << 53;
 
         /// Session history is persisted on the hub side (manifest agents with
         /// store="hub"; v0.8.1 需求1 M2). The chat page's turn_complete hook

@@ -21,7 +21,7 @@ description: 创建/安装 Jishu Hub 插件前必读——用户想改变客户�
 │   └─ 需要改变 agent 运行行为？ → pi 扩展（[pi_extension] 段，代码原文透传）
 ├─ "在会话里显示 X"（用户看到什么）
 │   ├─ 面板/统计/列表/图表？ → 会话侧·组合式（纯 TOML，零代码）
-│   │   数据面板 → source: messages/turns/task + mount: dock-panel/rail-widget
+│   │   数据面板 → source: messages/turns/stream-state + mount: dock-panel/rail-widget
 │   │   通知提醒 → source: signal + mount: event-hook + action: desktop-notify
 │   │   代码块增强 → source: code-block/block-type + mount: block-renderer
 │   ├─ 现有积木不够、要自定义渲染？ → 会话侧·混合式（TOML + component.js）
@@ -32,7 +32,7 @@ description: 创建/安装 Jishu Hub 插件前必读——用户想改变客户�
 ```
 
 **判据细则**：
-- 数据在会话里（消息/轮次/任务/信号）→ 会话侧；数据/能力在 agent 手里 → 智能体侧。
+- 数据在会话里（消息/轮次/信号）→ 会话侧；数据/能力在 agent 手里 → 智能体侧。
 - 不确定时追问用户："你想在哪里看到它？AI 用，还是你用？"
 - 一次只造一个插件；组合需求拆多个。
 
@@ -42,7 +42,7 @@ description: 创建/安装 Jishu Hub 插件前必读——用户想改变客户�
 造任何带代码的插件前先读它——三层能力：
 
 1. **api 工具箱**（工厂参数）：h / React hooks 全套 / t / cn / loadAsset（插件目录资产注入，echarts 等库的引入通道）/ **fetch**（网络直通，v0.9.7 二十三轮起免管控开放）
-2. **props.ctx 当前会话**：消息/轮次（含花销）/流式/审批/任务快照 + 订阅；命令（切会话/插输入框/开面板/搜索定位/压缩/确认弹窗…）
+2. **props.ctx 当前会话**：消息/轮次（含花销）/流式/审批 + 订阅；命令（切会话/插输入框/开面板/搜索定位/压缩/确认弹窗…）
 3. **props.ctx.hub 全局面**（二十三轮新增）：`listSessions()`（跨项目会话列表+usage 花销/工具调用 join）/ `sessionStats(id?)`（消息数/轮数/工具分布/花销）/ `listProjects()` / `listAgents()` / `openUrl(url)`
 
 ## 第二层：形态模板（复制填空）
@@ -84,7 +84,7 @@ kind = "session-composed"
 form = "dock-panel"        # 形态=挂载位（与 [render].mount 一致）
 
 [source]
-type = "messages"          # messages | turns | task | signal
+type = "messages"          # messages | turns | stream-state | signal
 # aggregate = "tool-stats" # 可选聚合器（tool-stats 等）
 
 [render]
@@ -111,8 +111,8 @@ default = true
 
 | 挂载 | 合法源 |
 |---|---|
-| dock-panel / sidebar-panel / rail-widget / composer-trailing | messages / turns / stream-state（dock、sidebar 另收 task） |
-| menu（独立页面，v0.9.7 二十二轮） | messages / turns / stream-state / task |
+| dock-panel / sidebar-panel / rail-widget / composer-trailing | messages / turns / stream-state |
+| menu（独立页面，v0.9.7 二十二轮） | messages / turns / stream-state |
 | block-renderer | code-block（声明 languages）/ block-type（声明 blockTypes） |
 | event-hook | signal（声明 signals） |
 
@@ -159,7 +159,7 @@ JishuPlugin.register("session.menu-data-page", {
 });
 ```
 
-安装：`jishu-cli plugins add-hybrid <目录>`（menu 挂载配数据面源：messages/turns/stream-state/task）。
+安装：`jishu-cli plugins add-hybrid <目录>`（menu 挂载配数据面源：messages/turns/stream-state）。
 
 
 ### 模板 3：混合式（会话侧，TOML + component.js）
@@ -280,7 +280,7 @@ form = "event-hook"        # 形态=挂载位（事件钩子，无 UI）
 
 [source]
 type = "signal"
-signals = ["turn-complete"]   # turn-complete | approval-request | task-run-failed
+signals = ["turn-complete"]   # turn-complete | approval-request
 
 [render]
 component = "render.none"
@@ -504,7 +504,6 @@ JishuPlugin.register(pluginId, {
   payload: // 源数据，按 [source].type 定形状：
     //   messages → { kind: "aggregate", data: Message[] }（可配聚合器）
     //   turns    → { kind: "turns", turns: TurnInfo[], activeIndex, jump(i) }
-    //   task     → { kind: "task", task: TaskInfo }
     //   code-block（block-renderer 挂载）→ { kind: "code-block", language, code }
     //   block-type（block-renderer 挂载）→ { kind: "block", blockType, block }
     //   tool-result（tool-output 挂载）→ { kind: "tool-result", toolName, output,
@@ -577,7 +576,7 @@ dist 入口源码（`registerTool` 处即工具清单与 details 形状）；可
 非法组合安装即拒。
 
 **④参考真实样例**：`~/.jishu-hub/plugins/` 是已装插件样例库（如
-session.task-board 的 plugin.toml）；tool-output 认领最小样例：
+session.mermaid-render 的 plugin.toml）；tool-output 认领最小样例：
 
 ```toml
 # plugin.toml —— 认领 web_fetch 的结果渲染 + 声明适配关系

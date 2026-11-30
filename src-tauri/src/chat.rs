@@ -14,11 +14,6 @@ pub struct ChatSession {
     pub agent_id: String,
     pub session_id: String,
     pub process_id: u32,
-    /// 任务模式下这次发送登记的任务实例（评审修复轮 R3 / P1-1：登记先于首条
-    /// prompt）。此刻它挂的会话键是发送用的临时键，会话解析后由后端换成真实
-    /// 会话号。非任务模式没有这一项。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_instance: Option<crate::task_launch::TaskLaunchInstance>,
 }
 
 #[derive(Clone)]
@@ -32,8 +27,7 @@ pub struct ChatProcess {
     /// 只落盘不触达旧进程——发送时比对签名，漂移且回合空闲则回收重拉。
     pub spawn_signature: String,
     /// v0.9.6 需求4：所属项目编码（encode_project_path；标题栏项目标签据此
-    /// 归属——chat_active_sessions 返回给前端）。orchestrator 镜像条目无
-    /// 项目上下文，填空串。
+    /// 归属——chat_active_sessions 返回给前端）。
     pub project_encoded: String,
 }
 
@@ -385,10 +379,14 @@ fn first_visible_vision_model() -> Option<String> {
     None
 }
 
+/// v0.10.0 需求1：记忆引导块 / 会话钉住块殿后最后（记忆是背景层，工具是本轮行动
+/// 层）——`memory_inject::compose_suffix` 自己判定时机、读数据、记状态，任何
+/// 存储故障都只返回空后缀，不阻塞发送。`agent_id` 只进注入记录。
 fn compose_tool_message(
     state: &tauri::State<'_, Mutex<AppState>>,
     session_id: &str,
     project_path: &str,
+    agent_id: &str,
     message: String,
 ) -> String {
     // v0.9.5 重构（用户裁决）：内部提示词一律**后缀**注入——用户消息在最前，
@@ -465,6 +463,14 @@ fn compose_tool_message(
     if !equip_block.is_empty() {
         out = format!("{out}\n\n{equip_block}");
     }
+    // v0.10.0 需求1（实施细化 M-j）：会话钉住块 + 记忆引导块追加在最末——同一
+    // 发送入口、四家智能体同一条链。后缀以「空一行 + 起始标记」开头，空串表示
+    // 这一条不带；标记对与剥离链单源于 agent::internal_prompts。
+    out.push_str(&crate::memory_inject::compose_suffix(
+        session_id,
+        project_path,
+        agent_id,
+    ));
     out
 }
 
@@ -481,14 +487,10 @@ pub async fn send_message(
     // `@[名]` 引用解析（所有出口的默认）；编辑重发显式传入（文本之外还
     // 带着「编辑态保留的工具」这一意图）。
     tool_ids: Option<Vec<String>>,
-    // 任务模式的发送意图（v0.9.8 评审修复轮 R3 / P1-1）：有它，后端在拉起进程
-    // 之前就把任务实例建好并挂在本次发送的会话键上，会话解析后换成真实会话号
-    // ——登记先于首条 prompt，引擎首轮来查「是不是任务会话」就查得到。
-    task_launch: Option<crate::task_launch::TaskLaunchIntent>,
 ) -> Result<ChatSession, String> {
     // v0.9.7 需求5 E2：project_root 兜底换算（空 → 默认空间；正常路径不受影响）。
     let project_path = crate::project::resolve_project_root_or_default(&project_path);
-    // v0.9.7 需求14：会话级模型注入——显式 override（节点/委派链）优先，其次
+    // v0.9.7 需求14：会话级模型注入——显式 override（调用方指定）优先，其次
     // 会话锁定模型（新会话/transient 无记录回落全局 active）。
     let model_override = crate::session_models::resolve_override(
         &session_id.clone().unwrap_or_default(),
@@ -595,19 +597,8 @@ pub async fn send_message(
                     &message,
                     tool_ids.clone(),
                 );
-                let outgoing = compose_tool_message(&state, sid, &project_path, message.clone());
-                // 任务模式：会话已经在，登记只需把任务挂到这个会话上（没有
-                // 「解析出会话号」这一步，也就不需要改绑）。
-                let (task_binding, task_instance) = match &task_launch {
-                    Some(intent) => {
-                        let (binding, instance) =
-                            crate::task_launch::bind_task_session(&project_path, intent, sid)
-                                .map_err(|e| format!("任务登记失败：{e}"))?;
-                        crate::commands::task::emit_task_instance_changed(&app, &project_path);
-                        (Some(binding), Some(instance))
-                    }
-                    None => (None, None),
-                };
+                let outgoing =
+                    compose_tool_message(&state, sid, &project_path, &agent_id, message.clone());
                 match acp
                     .send_prompt(crate::acp_runtime::PromptPayload::composed(
                         outgoing,
@@ -621,19 +612,10 @@ pub async fn send_message(
                             agent_id,
                             session_id: sid.clone(),
                             process_id: process.process_id,
-                            task_instance,
                         });
                     }
                     Err(_) => {
                         log::info!("ACP connection closed for session {}, respawning", sid);
-                        // 这次没发出去、下面改走重新拉起（那里会再登记一次）：先
-                        // 撤销这次的登记，不撤的话新任务会建出两份。
-                        undo_task_binding(
-                            &app,
-                            &project_path,
-                            crate::task_launch::TaskBindingSlot::new(task_binding, true).abandon(),
-                            "这次发送没发出去",
-                        );
                         remove_process_entries(&app, Some(process.process_id), Some(sid))?;
                     }
                 }
@@ -645,8 +627,7 @@ pub async fn send_message(
         .clone()
         .unwrap_or_else(|| format!("pending-{}", uuid::Uuid::new_v4()));
 
-    // 工具注入：会话启用集合非空 → 说明块后缀附加到 prompt（无头任务路径
-    // 不注入——边界：工具插件是 GUI 会话能力）。
+    // 工具注入：会话启用集合非空 → 说明块后缀附加到 prompt。
     // R1-5：先确定本条消息的工具集——「本条带哪些工具」由消息文本决定，
     // 在这个所有出口的必经点解析，自动发送/停止后重发等出口不再各发各的
     // 原文。
@@ -654,7 +635,13 @@ pub async fn send_message(
     // 用户原文随请求一起带走：组装后的文本是给模型看的，扩展命令要的是原文
     //（见 PromptPayload::user_text）。
     let user_text = message.clone();
-    let message = compose_tool_message(&state, &pending_session_id, &project_path, message);
+    let message = compose_tool_message(
+        &state,
+        &pending_session_id,
+        &project_path,
+        &agent_id,
+        message,
+    );
 
     // v0.9.7 需求5 E5：新会话真实 id 解析回调里确保会话子目录（project_path
     // 稍后 move 进 AgentTurnRequest，先克隆）。
@@ -679,41 +666,6 @@ pub async fn send_message(
         )?
     };
 
-    // v0.9.8 评审修复轮 R3（P1-1）：任务模式下**登记先于首条 prompt**。此前任务
-    // 实例由前端在 session_resolved 分片到达后才建，hub 这边发完 SessionResolved
-    // 紧接着就把首条 prompt 写给引擎——引擎跑 before_agent_start 来查「是不是
-    // 任务会话」时登记常常还没落库，首轮的任务锚点、任务纪律、不询问全部落空；
-    // 实例不存在，发第一条之前开关也无处可记。现在：
-    //   拉起之前  → 以发送用的临时会话键建实例（或把已有任务改绑过来）；
-    //   解析回调  → 早于首条 prompt 写出，把会话键换成真实会话号；
-    //   拉起失败 / 进程没解析出会话号就退出 → 撤销这次登记，不留没有会话的任务。
-    // 登记做不成按发送失败处理——不带任务态硬发首条，比发不出去更糟。
-    //
-    // 这次登记的去向（改绑 / 撤销）由 TaskBindingSlot 管：只有发送键是临时键
-    // （新会话，会话还没诞生）时，进程没解析出会话号才撤销；续接已有会话时
-    // 会话早就存在，进程退出时不能撤——进程被空闲回收是常事。
-    let (task_binding, task_instance) = match &task_launch {
-        Some(intent) => {
-            let (binding, instance) = crate::task_launch::bind_task_session(
-                &project_path_for_resolve,
-                intent,
-                &pending_session_id,
-            )
-            .map_err(|e| format!("任务登记失败：{e}"))?;
-            crate::commands::task::emit_task_instance_changed(&app, &project_path_for_resolve);
-            (Some(binding), Some(instance))
-        }
-        None => (None, None),
-    };
-    let task_binding_slot = Arc::new(crate::task_launch::TaskBindingSlot::new(
-        task_binding,
-        crate::agent::command_config::is_transient_session_id(&pending_session_id),
-    ));
-    let task_binding_for_finish = task_binding_slot.clone();
-    let task_binding_for_resolve = task_binding_slot.clone();
-    let project_path_for_finish = project_path_for_resolve.clone();
-    let project_path_for_rollback = project_path_for_resolve.clone();
-
     let cleanup_pid = Arc::new(Mutex::new(None::<u32>));
     let cleanup_pid_for_finish = cleanup_pid.clone();
     let app_for_finish = app.clone();
@@ -732,34 +684,8 @@ pub async fn send_message(
                 .unwrap_or_else(|e| e.into_inner())
                 .to_owned();
             let _ = remove_process_entries(&app_for_finish, pid, Some(&sid_for_finish));
-            // 新会话的进程退出了却始终没解析出会话号：会话没有诞生，撤销这次
-            // 任务登记（续接已有会话的发送不撤，见 TaskBindingSlot）。
-            undo_task_binding(
-                &app_for_finish,
-                &project_path_for_finish,
-                task_binding_for_finish.finished(),
-                "新会话的进程没有解析出会话号",
-            );
         },
         move |real_id: &str| {
-            // v0.9.8 评审修复轮 R3（P1-1）：这个回调早于首条 prompt 写出，也早于
-            // SessionResolved 事件——先把任务挂的会话键换成真实会话号，引擎首轮来
-            // 查、前端收到事件来读时都已经按真实会话号登记。号没变（续接已有
-            // 会话、引擎没给出号）时它什么都不动。
-            match task_binding_for_resolve.resolved(real_id, &sid_for_resolve) {
-                Ok(None) => {}
-                Ok(Some(_)) => crate::commands::task::emit_task_instance_changed(
-                    &app_for_resolve,
-                    &project_path_for_resolve,
-                ),
-                Err(e) => {
-                    log::warn!("任务改绑到真实会话号失败: {e}");
-                    crate::commands::task::emit_task_instance_changed(
-                        &app_for_resolve,
-                        &project_path_for_resolve,
-                    );
-                }
-            }
             if real_id == sid_for_resolve {
                 return;
             }
@@ -772,6 +698,10 @@ pub async fn send_message(
             // M0：会话工具集随 id 解析搬家（pending-<ts> → 真实 id），第二条
             // 消息起 compose 按真实键命中注入。
             agent::tool_plugin::migrate_session_tools(&sid_for_resolve, real_id);
+            // v0.10.0 需求1：会话钉住条目与记忆注入状态在同一挂载点随 id 解析
+            // 搬家（首轮的注入状态以临时号记在暂存区，这里迁到真实号下落盘）。
+            crate::session_pinned::rename_session(&sid_for_resolve, real_id);
+            crate::memory_inject::migrate_session_state(&sid_for_resolve, real_id);
             // v0.9.6 需求6 F3：pending 消息记录同点迁移（首条消息以临时 id
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);
@@ -786,16 +716,7 @@ pub async fn send_message(
     .await
     {
         Ok(handle) => handle,
-        Err(e) => {
-            // 拉起失败：没有会话会诞生，撤销这次任务登记。
-            undo_task_binding(
-                &app,
-                &project_path_for_rollback,
-                task_binding_slot.abandon(),
-                "拉起失败",
-            );
-            return Err(e);
-        }
+        Err(e) => return Err(e),
     };
 
     {
@@ -830,30 +751,7 @@ pub async fn send_message(
         agent_id: handle.agent_id,
         session_id: handle.session_id,
         process_id: handle.process_id,
-        task_instance,
     })
-}
-
-/// 撤销一次任务登记之后的通知（v0.9.8 评审修复轮 R3 / P1-1）：动过登记就广播
-/// 一次，让任务列表与页面按 hub 的现状刷新。撤销失败也算动过——登记已经从
-/// 待办里取走了，界面手里的快照不能再当真。
-fn undo_task_binding(
-    app: &tauri::AppHandle,
-    project_path: &str,
-    undone: Result<bool, String>,
-    what: &str,
-) {
-    let touched = match undone {
-        Ok(false) => false,
-        Ok(true) => true,
-        Err(e) => {
-            log::warn!("任务登记撤销失败（{what}）: {e}");
-            true
-        }
-    };
-    if touched {
-        crate::commands::task::emit_task_instance_changed(app, project_path);
-    }
 }
 
 /// 按当前配置重建该会话的启动签名（纯构建，无副作用；与进程记录的
@@ -1345,6 +1243,10 @@ async fn spawn_resume_session_process(
             // M0：会话工具集随 id 解析搬家（pending-<ts> → 真实 id），第二条
             // 消息起 compose 按真实键命中注入。
             agent::tool_plugin::migrate_session_tools(&sid_for_resolve, real_id);
+            // v0.10.0 需求1：会话钉住条目与记忆注入状态在同一挂载点随 id 解析
+            // 搬家（首轮的注入状态以临时号记在暂存区，这里迁到真实号下落盘）。
+            crate::session_pinned::rename_session(&sid_for_resolve, real_id);
+            crate::memory_inject::migrate_session_state(&sid_for_resolve, real_id);
             // v0.9.6 需求6 F3：pending 消息记录同点迁移（首条消息以临时 id
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);
@@ -1412,8 +1314,8 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
 /// v0.9.6 需求4：全局活跃回合会话清单（标题栏项目标签的数据源）。
 /// 遍历进程表返回 turn_active 的条目（含项目归属编码）；turn_active 判据
 /// 与 chat_turn_active 同源（ACP/Pi/Codex 连接循环标志；CLI 无 acp 的
-/// 条目以「进程存在」等价——回合结束即被 on_finish 移除）。编排器镜像
-/// 条目（project_encoded 空）跳过——无项目归属，不参与标签聚合。
+/// 条目以「进程存在」等价——回合结束即被 on_finish 移除）。无项目归属的
+/// 条目（project_encoded 空）跳过——不参与标签聚合。
 #[tauri::command]
 pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
     let chat_state = app.state::<Mutex<ChatState>>();
@@ -1494,6 +1396,18 @@ pub async fn resolve_chat_permission(
     approved: bool,
     remember: Option<bool>,
 ) -> Result<(), String> {
+    resolve_chat_permission_inner(&app, session_id, request_id, approved, remember).await
+}
+
+/// `resolve_chat_permission` 的本体（v0.10.0 需求2 自命令纯移出，零逻辑变更）：
+/// 给非命令调用方（任务指挥台替执行者答复审批）用的同一条运行时回复路径。
+pub(crate) async fn resolve_chat_permission_inner(
+    app: &AppHandle,
+    session_id: String,
+    request_id: String,
+    approved: bool,
+    remember: Option<bool>,
+) -> Result<(), String> {
     let (acp, _agent_id) = {
         let chat_state = app.state::<Mutex<ChatState>>();
         let state = chat_state
@@ -1523,7 +1437,6 @@ pub async fn resolve_chat_permission(
 #[tauri::command]
 pub async fn respond_chat_interaction(
     app: AppHandle,
-    state: tauri::State<'_, Mutex<AppState>>,
     session_id: String,
     request_id: String,
     value: String,
@@ -1533,6 +1446,25 @@ pub async fn respond_chat_interaction(
     // text channel (which resolves to follow-up unless overridden by transport).
     origin: Option<crate::agent::normalized::InteractionOrigin>,
 ) -> Result<crate::agent::interaction::InteractionResponseDto, String> {
+    // v0.10.0 需求2：本体移入 respond_chat_interaction_inner（零逻辑变更）。
+    // AppState 不再经命令形参注入（`State` 不是 IPC 契约的一部分），本体按
+    // app.state 现取同一份。
+    respond_chat_interaction_inner(&app, session_id, request_id, value, interaction, origin).await
+}
+
+/// `respond_chat_interaction` 的本体（v0.10.0 需求2 自命令纯移出，零逻辑变更）：
+/// 给非命令调用方（任务指挥台替执行者答复提问）用的同一条运行时回复路径。
+/// 返回的 `delivery` 说明答复是写回了进行中的回合（`mid_turn`）还是这条通道
+/// 做不到、需要调用方另行作为新消息发送（`follow_up`）。
+pub(crate) async fn respond_chat_interaction_inner(
+    app: &AppHandle,
+    session_id: String,
+    request_id: String,
+    value: String,
+    interaction: Option<serde_json::Value>,
+    origin: Option<crate::agent::normalized::InteractionOrigin>,
+) -> Result<crate::agent::interaction::InteractionResponseDto, String> {
+    let state = app.state::<Mutex<AppState>>();
     let chat_state = app.state::<Mutex<ChatState>>();
     let (acp, agent_id, supports_interaction_mid_turn) = {
         let chat = chat_state
@@ -1679,8 +1611,8 @@ fn truncate_lines_after_last_user(lines: &[&str], expect_text: &str) -> Result<u
         if msg.get("role").and_then(|r| r.as_str()) != Some("user") {
             continue;
         }
-        // 首 text 块（send 侧单块形态；startsWith 容错工具注入块后缀/任务
-        // 前缀包装造成的差异——expect 传的是落盘原文，正常全等命中）。
+        // 首 text 块（send 侧单块形态；startsWith 容错工具注入块后缀造成的
+        // 差异——expect 传的是落盘原文，正常全等命中）。
         let text = msg
             .get("content")
             .and_then(|c| c.as_array())

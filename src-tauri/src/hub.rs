@@ -1,10 +1,16 @@
-// Note: Key write operations (e.g., sessions.json update) should use advisory
-// file locking (e.g., fs2::FileLock) to prevent concurrent writes when the
-// daemon is running. This will be implemented in v0.7.
+// Note: `state.json` 的写入有纪律（D2）：所有「读出来、改一项、写回去」都经
+// [`update_state`]——进程内一把锁把读-改-写串起来（同步命令在主线程、异步命令在
+// 异步运行时线程，各写各的快照会互相覆盖）；读不出来就报错，绝不拿默认值顶替着
+// 写回去。其它 JSON 文件（sessions.json 等）仍是无锁的整文件写。
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[cfg(test)]
+#[path = "hub_state_tests.rs"]
+mod state_tests;
 
 fn hub_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let home = dirs::home_dir().ok_or("Cannot find home directory")?;
@@ -150,7 +156,10 @@ impl EquipRecommendConfig {
         Self {
             enabled: s.equip_recommend_enabled.unwrap_or(true),
             session_card: s.equip_recommend_session_card.unwrap_or(true),
-            session_limit: s.equip_recommend_session_limit.filter(|n| *n > 0).unwrap_or(1),
+            session_limit: s
+                .equip_recommend_session_limit
+                .filter(|n| *n > 0)
+                .unwrap_or(1),
             input_bar: s.equip_recommend_input_bar.unwrap_or(true),
             market_zone: s.equip_recommend_market_zone.unwrap_or(true),
             third_party: s.equip_recommend_third_party.unwrap_or(true),
@@ -174,45 +183,75 @@ pub fn set_equip_recommend_config(
     market_zone: Option<bool>,
     third_party: Option<bool>,
 ) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    if let Some(v) = enabled {
-        state.equip_recommend_enabled = Some(v);
-    }
-    if let Some(v) = session_card {
-        state.equip_recommend_session_card = Some(v);
-    }
-    if let Some(v) = session_limit {
-        state.equip_recommend_session_limit = Some(v);
-    }
-    if let Some(v) = input_bar {
-        state.equip_recommend_input_bar = Some(v);
-    }
-    if let Some(v) = market_zone {
-        state.equip_recommend_market_zone = Some(v);
-    }
-    if let Some(v) = third_party {
-        state.equip_recommend_third_party = Some(v);
-    }
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| {
+        if let Some(v) = enabled {
+            state.equip_recommend_enabled = Some(v);
+        }
+        if let Some(v) = session_card {
+            state.equip_recommend_session_card = Some(v);
+        }
+        if let Some(v) = session_limit {
+            state.equip_recommend_session_limit = Some(v);
+        }
+        if let Some(v) = input_bar {
+            state.equip_recommend_input_bar = Some(v);
+        }
+        if let Some(v) = market_zone {
+            state.equip_recommend_market_zone = Some(v);
+        }
+        if let Some(v) = third_party {
+            state.equip_recommend_third_party = Some(v);
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// 测试用：把 state.json 换到临时目录里（不碰开发机真实的 `~/.jishu-hub`）。
+#[cfg(test)]
+static STATE_DIR_FOR_TEST: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// 测试用：指定 state.json 所在目录；`None` 恢复默认。
+#[cfg(test)]
+pub fn set_state_dir_for_test(dir: Option<PathBuf>) {
+    *STATE_DIR_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
 fn state_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(test)]
+    if let Some(dir) = STATE_DIR_FOR_TEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        std::fs::create_dir_all(&dir)?;
+        return Ok(dir.join("state.json"));
+    }
     Ok(hub_dir()?.join("state.json"))
 }
 
-/// 读取某 agent 的工具模式（默认 full）。
-pub fn load_agent_tool_mode(agent_id: &str) -> Option<String> {
-    load_state().ok()?.agent_tool_mode.get(agent_id).cloned()
+/// 读取某 agent 的工具模式：`None` = 从未设置过（前端按 full 默认回退）。
+/// 读不出来时报错——不再悄悄当成「没设置过」（D2：那会让界面上显示成默认档）。
+pub fn load_agent_tool_mode(agent_id: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    Ok(load_state()?.agent_tool_mode.get(agent_id).cloned())
 }
 
 /// 设置某 agent 的工具模式并持久化（显式存储含 full 在内的所有选择，
-/// 保证读取值与用户选择一致；从未配置时读取为 None，由前端按 full 默认回退）。
+/// 保证读取值与用户选择一致）。
 pub fn save_agent_tool_mode(agent_id: &str, mode: &str) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    state
-        .agent_tool_mode
-        .insert(agent_id.to_string(), mode.to_string());
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| {
+        state
+            .agent_tool_mode
+            .insert(agent_id.to_string(), mode.to_string());
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// 去掉某 agent 的工具模式记录（回到「从未设置过」）。回滚用；本来就没设过也无害。
+pub fn remove_agent_tool_mode(agent_id: &str) -> Result<(), String> {
+    update_state(|state| {
+        state.agent_tool_mode.remove(agent_id);
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// 读取某 agent 的 thinking 档位（未配置 = 跟随 agent 自身默认）。
@@ -227,11 +266,12 @@ pub fn load_agent_thinking_level(agent_id: &str) -> Option<String> {
 /// 设置某 agent 的 thinking 档位并持久化（合法值以 adapter 声明的
 /// thinking_levels 为准，由 IPC 层校验）。
 pub fn save_agent_thinking_level(agent_id: &str, level: &str) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    state
-        .agent_thinking_level
-        .insert(agent_id.to_string(), level.to_string());
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| {
+        state
+            .agent_thinking_level
+            .insert(agent_id.to_string(), level.to_string());
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// 读取某 agent 的自动压缩偏好（未配置 = 跟随 agent 默认）。
@@ -245,19 +285,40 @@ pub fn load_agent_auto_compaction(agent_id: &str) -> Option<bool> {
 
 /// 设置某 agent 的自动压缩偏好并持久化。
 pub fn save_agent_auto_compaction(agent_id: &str, enabled: bool) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    state
-        .agent_auto_compaction
-        .insert(agent_id.to_string(), enabled);
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| {
+        state
+            .agent_auto_compaction
+            .insert(agent_id.to_string(), enabled);
+    })
+    .map_err(|e| e.to_string())
 }
 
+/// 读不到与「还没有」要分开：文件不存在才是默认值；读不出来（占用、损坏、
+/// 权限）原样报错——读的人按默认值处理是读的人的决定，这里不替它决定。
 pub fn load_state() -> Result<AppState, Box<dyn std::error::Error>> {
     let path = state_path()?;
-    if !path.exists() {
-        return Ok(AppState::default());
-    }
-    read_json(&path)
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AppState::default());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    Ok(serde_json::from_str(&content)?)
+}
+
+/// state.json 读-改-写的互斥（D2）。同步命令在主线程、异步命令在异步运行时线程：
+/// 两个 `save_*` 撞在一起时各读各的快照、后写的盖掉先写的（切了档位读回旧值、
+/// 上次打开的项目丢了……）。所有写入都经 [`update_state`]。
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// 读-改-写 state.json 的唯一入口：锁内重新读盘、改、写回。读不出来就报错——
+/// 绝不拿默认值顶替着写回去（那会把用户的所有设置一起抹掉）。
+pub fn update_state(change: impl FnOnce(&mut AppState)) -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load_state()?;
+    change(&mut state);
+    save_state(&state)
 }
 
 /// v0.9.7 需求4：首启引导完成标志（Some(true) 即已完成）。
@@ -269,9 +330,7 @@ pub fn get_onboarded() -> bool {
 
 /// 标记引导完成（幂等）。
 pub fn set_onboarded(value: bool) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    state.onboarded = Some(value);
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| state.onboarded = Some(value)).map_err(|e| e.to_string())
 }
 
 /// v0.9.8 需求6：引导选择的场景清单（None/空 = 未选，自定义跳过）。
@@ -284,13 +343,14 @@ pub fn get_onboarding_scenes() -> Option<Vec<String>> {
 
 /// 持久化场景清单（空清单归一为 None——与「未选」同形，避免空态歧义）。
 pub fn set_onboarding_scenes(scenes: Vec<String>) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    state.onboarding_scenes = if scenes.is_empty() {
-        None
-    } else {
-        Some(scenes)
-    };
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| {
+        state.onboarding_scenes = if scenes.is_empty() {
+            None
+        } else {
+            Some(scenes)
+        };
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// v0.9.8 需求6：场景建议条是否已被用户关闭。
@@ -302,12 +362,12 @@ pub fn get_scene_suggest_dismissed() -> bool {
 
 /// 场景建议条关闭标志持久化（引导重选场景时前端重置为 false）。
 pub fn set_scene_suggest_dismissed(value: bool) -> Result<(), String> {
-    let mut state = load_state().map_err(|e| e.to_string())?;
-    state.scene_suggest_dismissed = Some(value);
-    save_state(&state).map_err(|e| e.to_string())
+    update_state(|state| state.scene_suggest_dismissed = Some(value)).map_err(|e| e.to_string())
 }
 
-pub fn save_state(state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
+/// 整份写回。只在 [`update_state`] 的锁内调用——单独调用会把别的写入者刚写的
+/// 改动盖掉。
+fn save_state(state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
     let path = state_path()?;
     write_json(&path, state)
 }
@@ -347,9 +407,7 @@ pub fn load_language() -> Result<Option<String>, Box<dyn std::error::Error>> {
 }
 
 pub fn save_language(lang: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut state = load_state().unwrap_or_default();
-    state.language = Some(lang.to_string());
-    save_state(&state)
+    update_state(|state| state.language = Some(lang.to_string()))
 }
 
 pub fn load_always_on_top() -> Result<bool, Box<dyn std::error::Error>> {
@@ -358,9 +416,7 @@ pub fn load_always_on_top() -> Result<bool, Box<dyn std::error::Error>> {
 }
 
 pub fn save_always_on_top(value: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let mut state = load_state().unwrap_or_default();
-    state.always_on_top = Some(value);
-    save_state(&state)
+    update_state(|state| state.always_on_top = Some(value))
 }
 
 pub fn load_last_project() -> Result<Option<String>, Box<dyn std::error::Error>> {
@@ -369,9 +425,7 @@ pub fn load_last_project() -> Result<Option<String>, Box<dyn std::error::Error>>
 }
 
 pub fn save_last_project(encoded_name: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut state = load_state().unwrap_or_default();
-    state.last_project = Some(encoded_name.to_string());
-    save_state(&state)
+    update_state(|state| state.last_project = Some(encoded_name.to_string()))
 }
 
 /// 读取上次自动更新检查时间戳（epoch ms）。
@@ -381,9 +435,7 @@ pub fn load_last_update_check() -> Option<i64> {
 
 /// 记录本次自动更新检查时间戳（v0.7.2 需求 1 / M3.2 冷却用）。
 pub fn save_last_update_check(ts: i64) -> Result<(), Box<dyn std::error::Error>> {
-    let mut state = load_state().unwrap_or_default();
-    state.last_update_check = Some(ts);
-    save_state(&state)
+    update_state(|state| state.last_update_check = Some(ts))
 }
 
 pub fn load_font_sizes() -> Result<(Option<String>, Option<String>), Box<dyn std::error::Error>> {
@@ -392,10 +444,10 @@ pub fn load_font_sizes() -> Result<(Option<String>, Option<String>), Box<dyn std
 }
 
 pub fn save_font_sizes(base: &str, prose: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut state = load_state().unwrap_or_default();
-    state.font_size_base = Some(base.to_string());
-    state.font_size_prose = Some(prose.to_string());
-    save_state(&state)
+    update_state(|state| {
+        state.font_size_base = Some(base.to_string());
+        state.font_size_prose = Some(prose.to_string());
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]

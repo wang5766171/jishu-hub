@@ -4,9 +4,8 @@
  *
  * 职责：agent-event 流式块 → 会话路由（当前 agent 或正在查看的会话）→
  * streamStore 推送 / 会话缓存维护（别名/截断/回写）/ 乐观会话列表刷新 /
- * 审批与交互请求排队 / 任务实例信号发射 / steer 占位与回合收尾（引导重发/
- * 暂存领取）。并行流式的基础：块按 session 路由进各自 store 条目，与当前
- * 选中会话无关。
+ * 审批与交互请求排队 / steer 占位与回合收尾（引导重发/暂存领取）。并行流式的基础：
+ * 块按 session 路由进各自 store 条目，与当前选中会话无关。
  *
  * 依赖注入：监听体只引用 refs 与稳定 setter（原 useEffect 即 mount-only +
  * refs 设计），deps 对象由壳层组装；返回清理函数（语义同原 effect cleanup）。
@@ -21,8 +20,6 @@ import type { AgentEventPayload } from "@/types";
 import { streamStore } from "@/hooks/use-stream-store";
 import { invokeCommand } from "@/hooks/use-invoke";
 import type { Message, Session } from "@/types";
-import type { TaskLaunchInstanceSummary } from "@/features/task-instance/types";
-import { logTaskPhaseDebug } from "@/features/task-instance/task-phase-debug";
 import { isAppWindowActive } from "../window-activity";
 import { interactionRequestFromEvent } from "@/lib/conversation-interaction";
 import {
@@ -35,7 +32,6 @@ import {
   uniqueSessionsById,
   type PendingChatApproval,
   type PendingChatInteraction,
-  type TaskLaunchPhase,
 } from "@/pages/chat-page-utils";
 import type {
   ChatInputHandle,
@@ -60,9 +56,7 @@ const titledOnce = new Set<string>();
 export interface AgentEventPipelineDeps {
   // —— refs（监听体只读 .current）——
   activeIdRef: MutableRefObject<string | null>;
-  activeTaskInstanceIdRef: MutableRefObject<string | null>;
   chatInputRef: MutableRefObject<ChatInputHandle | null>;
-  injectedLaunchSessionsRef: MutableRefObject<Set<string>>;
   isAwayFromBottomRef: MutableRefObject<boolean>;
   lastRealSessionIdRef: MutableRefObject<string | null>;
   messageAreaRef: MutableRefObject<HTMLDivElement | null>;
@@ -75,7 +69,6 @@ export interface AgentEventPipelineDeps {
   projectPathRef: MutableRefObject<string | null>;
   refetchSessionsRef: MutableRefObject<((silent?: boolean) => Promise<Session[]>) | null>;
   selectedSessionRef: MutableRefObject<string | null>;
-  selectedTaskSkillIdRef: MutableRefObject<string>;
   sessionsRef: MutableRefObject<Session[] | null>;
   stagedApiRef: MutableRefObject<StagedGuideApi | null>;
   supportsSteerRef: MutableRefObject<boolean>;
@@ -92,10 +85,6 @@ export interface AgentEventPipelineDeps {
   /** 取走「这个会话当前这次压缩是用户发起的」标记（见 use-compaction）。压缩结束时据此决定
    *  要不要领取待发送区：引擎在自己起的回合开头做的自动压缩不是队列里的一员。 */
   takeCompactionRequest: (sessionId: string) => boolean;
-  taskLaunchOpenRef: MutableRefObject<boolean>;
-  taskLaunchPhaseRef: MutableRefObject<TaskLaunchPhase>;
-  /** 需求9 #4 补：任务首条 goal（prepareTaskLaunchMessage 捕获，建实例即写标题）。 */
-  taskLaunchGoalRef: MutableRefObject<string | null>;
   visitedSessions: MutableRefObject<Set<string>>;
   // —— 稳定 setter ——
   setLiveThinkingLevel: Dispatch<SetStateAction<string | null>>;
@@ -105,9 +94,7 @@ export interface AgentEventPipelineDeps {
   setSelectedSession: Dispatch<SetStateAction<string | null>>;
   setSessionMessages: Dispatch<SetStateAction<Message[]>>;
   // —— 壳层回调（useCallback 稳定引用）——
-  applyTaskLaunchInstanceSnapshot: (record: TaskLaunchInstanceSummary) => void;
   refreshSessionUsage: (sessionId: string) => void;
-  discoverConductorTask: (sessionId: string) => Promise<void>;
   t: TFunction;
 }
 
@@ -260,15 +247,8 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
       const chunks = Array.isArray(payload) ? payload : [payload];
 
       for (const chunk of chunks) {
-        // Ignore chunks for agents we're not currently using — UNLESS the chunk
-        // belongs to the session we're currently viewing. Execution-phase node
-        // sub-agent sessions run under a different agent_id than the active
-        // (conductor) agent, but when the user opens a node session we must
-        // stream its output live instead of waiting for a manual refresh (T8-P8).
-        if (
-          chunk.agent_id !== deps.activeIdRef.current &&
-          chunk.session_id !== deps.selectedSessionRef.current
-        ) {
+        // Ignore chunks for agents we're not currently using.
+        if (chunk.agent_id !== deps.activeIdRef.current) {
           continue;
         }
 
@@ -462,7 +442,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               devLog("pipeline", "压缩结束：终结纯压缩流（divider 已提交缓存）", { session: finalKey });
               // v0.9.8 需求7 补充轮：用户发起的压缩结束 = 引擎空闲 → 发出压缩期间暂存的消息。
               // 二轮评审 R3（P2-8）：只有用户发起的压缩才这样。引擎在自己起的回合开头做的
-              // 自动压缩（任务会话 / 节点会话里的内部回合，流是分隔线到达时自动起的）结束时
+              // 自动压缩（流是分隔线到达时自动起的）结束时
               // 回合还在跑——排队的消息不发给正在跑的引擎，留给回合结束。
               if (deps.takeCompactionRequest(finalKey) || deps.takeCompactionRequest(cid)) {
                 deliverNextStagedGuide(cid, finalKey, "compaction_end");
@@ -484,43 +464,6 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           streamStore.alias(cid, realId);
           // v0.9.4 需求12 测试期修复：连接建立（②→③ 权威切换信号）。
           streamStore.markSessionResolved(cid);
-          // 新任务讨论关联：用 Pi 真实 session id（= conductor 写入任务的 requirement_session_id）
-          // 触发 discover。ChatInput 的 onSessionResolved 拿的是 send_message 同步返回值（新 session
-          // 仍为 pending），匹配不到 conductor 写的真 id；只有此处 session_resolved 事件携带真 id。
-          // v0.9.2 需求6：去掉 deps.taskLaunchOpenRef 门控——会话模式（未开发起器）下
-          // conductor 同样会创建任务实例，需要同样的发现通道（匹配按
-          // requirement_session_id 精确比对，非 conductor 会话不会误关联）。
-          if (!deps.activeTaskInstanceIdRef.current) {
-            logTaskPhaseDebug("launch-link:resolve", {
-              pendingId: cid,
-              realId,
-              phase: deps.taskLaunchPhaseRef.current,
-            });
-            deps.discoverConductorTask(realId).catch((e) =>
-              console.warn("deps.discoverConductorTask failed:", e),
-            );
-          }
-          // v0.9.8 评审修复轮 R3（P1-1）：任务实例改在**发送入口**建——首条消息把任务
-          // 意图随 `send_message` 带给后端，后端在拉起进程之前建实例（先挂发送用的
-          // 临时会话键），会话解析回调里（早于首条 prompt 写出）改绑成这里的真实
-          // 会话号。修前实例是这一刻才由前端 mark 创建的，晚于首条 prompt：引擎首轮
-          // 来查「是不是任务会话」常查不到。这一处退成只读刷新：按任务号读回带真实
-          // 会话号的那一份（任务号为空 = 发送入口那边已经处理过，或者这次不是任务
-          // 发起，都不需要刷新）。
-          if (deps.taskLaunchOpenRef.current && deps.activeTaskInstanceIdRef.current) {
-            const projectRoot = deps.projectPathRef.current;
-            const taskId = deps.activeTaskInstanceIdRef.current;
-            if (projectRoot) {
-              invokeCommand<TaskLaunchInstanceSummary | null>("task_launch_get_instance", {
-                projectRoot,
-                taskId,
-              })
-                .then((record) => {
-                  if (record) deps.applyTaskLaunchInstanceSnapshot(record);
-                })
-                .catch((error) => console.warn("Failed to refresh task launch instance:", error));
-            }
-          }
 
           // Promote the optimistic session id to the real one in the UI.
           deps.setOptimisticSessions(prev => uniqueSessionsById(prev.map(s => s.id === cid ? { ...s, id: realId } : s)));
@@ -548,20 +491,6 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           // 消失，回合结束的自动投递也领不到——消息无声丢失。
           deps.stagedApiRef.current?.moveKey(cid, realId);
           // 占位从队列派生（SteerCoordinator），moveKey 已同步——无需换键。
-          // Migrate launch-injection marker: if the pending id was already
-          // injected with launch instruction, the real id is too (same session).
-          if (deps.injectedLaunchSessionsRef.current.has(cid)) {
-            deps.injectedLaunchSessionsRef.current.add(realId);
-          } else if (deps.taskLaunchOpenRef.current) {
-            // 兜底：任务模式下首条消息发送时 selectedSession 往往还是 null/"new"，
-            // prepareTaskLaunchMessage 不会把 pending id 加入 set（786 行的 if 不满足），
-            // 导致上面的迁移找不到 pending id、real id 永不入 set。此后用户在任务会话里
-            // 发的任何消息都会被误判为首条、重新包装成 /jishu-task 命令——而 Conductor
-            // 命令 handler 见 phase !== "idle" 直接 return，Pi 不启动任何 run，界面卡死
-            // 在"思考中"。任务模式 session resolve 时无条件把 real id 标记为已激活，确保
-            // 后续消息原样透传给已激活的 Conductor。
-            deps.injectedLaunchSessionsRef.current.add(realId);
-          }
           deps.setPendingInteractions((current) =>
             current.map((item) =>
               item.agentId === chunk.agent_id && item.sessionId === cid

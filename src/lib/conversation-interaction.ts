@@ -30,7 +30,7 @@ function stripRecommendedMark(label: string): { label: string; recommended: bool
  * - 拆出 label/description，description 全部相同（模型被要求"别给提示"时的
  *   统一占位文案，如「就选这个？」）或为空 → 不展示；
  * - description 各不相同（真实权衡说明）→ label 主行 + description 次行。
- * 非 rpiv 形态（无序号前缀，如 conductor 的原生 select）原样返回。
+ * 非 rpiv 形态（无序号前缀的原生 select）原样返回。
  * 需求9 #6：两种形态均剥 label 尾部 "(Recommended)"（见上）。
  */
 export function decorateInteractionOptions<

@@ -1,0 +1,910 @@
+//! 场景：步骤执行中的一路——复核、返工、受阻、出错恢复、超时、看护，以及人
+//! 的介入（打断 / 推进 / 重试 / 跳过）。
+
+use std::sync::Arc;
+
+use super::support::*;
+use crate::command_center::model::*;
+
+const DONE: &str = r#"{"verdict": "done", "note": "做得不错"}"#;
+
+/// 执行者说做完了，等巡检把这一轮交给分派者复核；返回这次复核是分派者的
+/// 第几次调用。
+async fn finish_turn(h: &Harness, key: &str, text: &str) -> usize {
+    // 序号要在巡检之前取：巡检返回前复核可能已经发出了调用。
+    let n = h.dispatcher_calls() + 1;
+    h.push(key, vec![text_event(text), complete_event()]);
+    h.tick_now().await;
+    n
+}
+
+#[tokio::test]
+async fn review_pass_completes_the_step() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "干完了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    assert_eq!(done.result_summary.as_deref(), Some("做得不错"));
+    assert_eq!(done.attention, Attention::None);
+    let landed = h.task(&task.id);
+    assert_eq!(landed.status, TaskStatus::Done);
+    assert!(landed.finished_at.is_some());
+    assert_eq!(h.svc.attention_count().unwrap(), 0);
+    // 步骤完成后它的会话不再归指挥台管。
+    assert!(!h.svc.is_tracked(&key));
+}
+
+#[tokio::test]
+async fn review_pass_without_a_note_summarizes_the_executor() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "写了接口，测试通过\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, r#"{"verdict": "done"}"#).await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    assert_eq!(
+        done.result_summary.as_deref(),
+        Some("写了接口，测试通过"),
+        "分派者没写结论时用执行者的话（去掉结束标记）"
+    );
+}
+
+#[tokio::test]
+async fn max_tokens_counts_as_a_finished_turn() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![
+            text_event("写了一点"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::MaxTokens,
+            },
+        ],
+    );
+    h.tick_now().await;
+    let n = h.dispatcher_calls() + 1;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+}
+
+#[tokio::test]
+async fn rework_rounds_are_capped_at_two() {
+    let h = Harness::new();
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    resolve(&h, &task.id, &key, "native-1").await;
+    let rework = r#"{"verdict": "rework", "note": "缺测试", "rework_instruction": "补上接口测试"}"#;
+
+    for round in 1..=2 {
+        let n = finish_turn(&h, "native-1", "写完了").await;
+        h.dispatcher_reply(n, rework).await;
+        let current = h.step(&task.id, "干活");
+        assert_eq!(current.status, StepStatus::Running, "返工期间步骤仍在执行");
+        assert_eq!(current.rework_rounds, round);
+        assert!(h.has_event(&format!("需要返工（第 {round}/2 轮）：补上接口测试")));
+        let resent = h.executor_sends().last().cloned().expect("返工消息");
+        assert_eq!(
+            resent.session_id.as_deref(),
+            Some("native-1"),
+            "返工发回同一会话"
+        );
+        assert!(resent.message.contains("补上接口测试"));
+        assert!(resent.message.contains("需要返工"));
+    }
+
+    let n = finish_turn(&h, "native-1", "又写完了").await;
+    h.dispatcher_reply(n, rework).await;
+    let failed = h.step(&task.id, "干活");
+    assert_eq!(failed.status, StepStatus::Failed);
+    assert_eq!(failed.attention, Attention::Failed);
+    assert_eq!(failed.rework_rounds, 2);
+    assert!(h.has_event("返工 2 轮后分派者仍认为没有完成：缺测试"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    assert_eq!(h.executor_sends().len(), 3, "首轮 + 两轮返工");
+    h.tick().await;
+    assert_eq!(h.executor_sends().len(), 3);
+}
+
+/// 执行者的临时键解析成真实会话号；巡检一次让引擎把它记到步骤上。
+async fn resolve(h: &Harness, task_id: &str, pending_key: &str, native_id: &str) {
+    h.push(
+        pending_key,
+        vec![TapEvent::SessionResolved {
+            native_id: native_id.to_string(),
+        }],
+    );
+    h.tick().await;
+    assert_eq!(
+        h.step(task_id, "干活").session_id.as_deref(),
+        Some(native_id),
+        "真实会话号应记到步骤上"
+    );
+}
+
+#[tokio::test]
+async fn blocked_verdict_parks_the_step_for_a_human() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "不知道用哪种认证").await;
+    h.dispatcher_reply(
+        n,
+        r#"{"verdict": "blocked", "note": "需要定认证方案", "question": "用 JWT 还是 session？"}"#,
+    )
+    .await;
+    let blocked = h.step(&task.id, "干活");
+    assert_eq!(blocked.status, StepStatus::Blocked);
+    assert_eq!(blocked.attention, Attention::Blocked);
+    assert!(blocked.finished_at.is_none());
+    assert!(blocked.lease_token.is_none());
+    assert!(h.has_event("步骤 1「干活」受阻，需要你决定：用 JWT 还是 session？"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    assert_eq!(h.svc.attention_count().unwrap(), 1);
+    assert!(!h.svc.is_tracked(&key), "回合已结束，会话不再归指挥台管");
+    h.tick().await;
+    assert_eq!(h.executor_sends().len(), 1, "受阻的步骤等人，不再自动发起");
+}
+
+#[tokio::test]
+async fn unparseable_review_is_asked_once_more() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, "我觉得挺好的").await;
+    h.dispatcher_reply(n + 1, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+    let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
+    assert_eq!(kinds(&transcript), vec!["dispatch", "review", "review"]);
+    assert!(transcript[2]
+        .prompt
+        .contains("上一次回复不是要求的 JSON 对象"));
+}
+
+fn kinds(turns: &[DispatcherTurn]) -> Vec<&str> {
+    turns.iter().map(|t| t.kind.as_str()).collect()
+}
+
+#[tokio::test]
+async fn review_falls_back_to_the_executor_marker_when_the_dispatcher_fails() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "接口写好了\nSTEP_RESULT: done").await;
+    h.dispatcher_end(n, "", TurnEnd::Error).await;
+    assert!(h.has_event("分派者复核没有完成"));
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    assert_eq!(done.result_summary.as_deref(), Some("接口写好了"));
+    assert!(h.has_event("已完成（分派者复核没有结论，按执行者自己的说明判定）"));
+}
+
+#[tokio::test]
+async fn review_fallback_reads_a_blocked_marker_and_requires_a_marker() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "卡住了\nSTEP_RESULT: blocked — 需要确认认证方式").await;
+    h.dispatcher_end(n, "", TurnEnd::Aborted).await;
+    let blocked = h.step(&task.id, "干活");
+    assert_eq!(blocked.status, StepStatus::Blocked);
+    assert_eq!(blocked.attention, Attention::Blocked);
+    assert!(h.has_event("受阻，需要你决定：需要确认认证方式"));
+
+    // 第二个任务：执行者没留标记，分派者也给不出结论 → 交给人判断。
+    let h2 = Harness::new();
+    let (task2, _, key2) = h2.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h2, &key2, "我做到一半，还在调").await;
+    h2.dispatcher_end(n, "", TurnEnd::Error).await;
+    let parked = h2.step(&task2.id, "干活");
+    assert_eq!(parked.status, StepStatus::Blocked);
+    assert_eq!(parked.attention, Attention::ManualReview);
+    assert!(h2.has_event("需要你判断。执行者最后的回复：我做到一半，还在调"));
+    assert_eq!(h2.task(&task2.id).status, TaskStatus::Attention);
+}
+
+#[tokio::test]
+async fn error_without_output_retries_twice_then_fails() {
+    let h = Harness::new();
+    let (task, step, mut key) = h.start_single(Tier::FullAuto).await;
+
+    fail_turn(&h, &key, "进程崩溃");
+    h.tick_now().await;
+    until(|| h.step(&task.id, "干活").attempt == 2).await;
+    let first = h.step(&task.id, "干活");
+    assert_eq!(
+        first.status,
+        StepStatus::Running,
+        "自动重试期间步骤仍是执行中"
+    );
+    assert_eq!(first.error.as_deref(), Some("进程崩溃"));
+    h.wait_event("这次没有跑起来（进程崩溃），10 秒后自动重试（第 1/2 次）")
+        .await;
+    assert_eq!(h.executor_sends().len(), 1);
+
+    h.clock.advance_secs(9);
+    yield_a_few().await;
+    assert_eq!(h.executor_sends().len(), 1, "退避时间没到不重发");
+    h.clock.advance_secs(1);
+    until(|| h.executor_sends().len() == 2).await;
+    assert!(h.executor_sends()[1].message.contains("这是一次自动重试"));
+    assert!(
+        h.executor_sends()[1].session_id.is_none(),
+        "会话还没解析出来，重试开新会话"
+    );
+    key = h.step_key(&step).await;
+
+    fail_turn(&h, &key, "进程又崩溃");
+    h.tick_now().await;
+    until(|| h.step(&task.id, "干活").attempt == 3).await;
+    h.wait_event("30 秒后自动重试（第 2/2 次）").await;
+    h.clock.advance_secs(30);
+    until(|| h.executor_sends().len() == 3).await;
+    key = h.step_key(&step).await;
+
+    fail_turn(&h, &key, "进程还是崩溃");
+    h.tick_now().await;
+    let failed = h
+        .wait_step_status(&task.id, "干活", StepStatus::Failed)
+        .await;
+    assert_eq!(failed.attention, Attention::Failed);
+    assert_eq!(failed.attempt, 3);
+    h.wait_event("已标记为失败：连续 3 次都没有跑起来：进程还是崩溃")
+        .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    h.clock.advance_secs(120);
+    yield_a_few().await;
+    assert_eq!(h.executor_sends().len(), 3, "重试用尽后不再自动发起");
+}
+
+#[tokio::test]
+async fn error_after_output_fails_without_retry() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    fail_turn(&h, &key, "上下文太长");
+    h.tick().await;
+    let failed = h.step(&task.id, "干活");
+    assert_eq!(failed.status, StepStatus::Failed);
+    assert_eq!(failed.attempt, 1, "已经有产出的失败不自动重试");
+    assert!(h.has_event("已标记为失败：执行中途出错：上下文太长"));
+    assert_eq!(h.executor_sends().len(), 1);
+}
+
+#[tokio::test]
+async fn handled_message_follows_the_retry_rule() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Handled,
+        }],
+    );
+    h.tick_now().await;
+    until(|| h.step(&task.id, "干活").attempt == 2).await;
+    h.wait_event("这条消息被智能体的扩展命令直接处理了").await;
+    h.clock.advance_secs(10);
+    until(|| h.executor_sends().len() == 2).await;
+}
+
+#[tokio::test]
+async fn interrupt_aborts_the_turn_and_keeps_the_step_resumable() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    let after = h.svc.interrupt_step(&step.id).await.unwrap();
+    assert_eq!(after.status, StepStatus::Interrupted);
+    assert_eq!(
+        after.attention,
+        Attention::None,
+        "用户自己打断的，不再标注意"
+    );
+    assert!(after.lease_token.is_none() && after.finished_at.is_none());
+    assert_eq!(h.launcher.aborts(), vec![key.clone()]);
+    assert!(h.has_event("已打断步骤 1「干活」，已有产出保留，可推进或重试"));
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Attention,
+        "最后一步被打断、没人能再推进 → 需要处理"
+    );
+
+    // 之后到达的回合结束原样放行，引擎不再处理。
+    let passed = h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    assert_eq!(passed.len(), 1);
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+    assert_eq!(h.executor_sends().len(), 1);
+    assert_eq!(h.launcher.aborts().len(), 1);
+
+    // 不是执行中的步骤不能打断。
+    let err = h.svc.interrupt_step(&step.id).await.unwrap_err();
+    assert!(err.contains("只有执行中的步骤可以打断"));
+}
+
+#[tokio::test]
+async fn interrupt_still_lands_when_the_runtime_cannot_be_notified() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    // 这一轮已经在跑：中止立刻送，但送不到。
+    h.push(&key, vec![text_event("还在跑")]);
+    h.launcher.fail_abort("会话已关闭");
+    let after = h.svc.interrupt_step(&step.id).await.unwrap();
+    assert_eq!(after.status, StepStatus::Interrupted);
+    assert!(h.has_event("没能通知执行者停下"));
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+}
+
+#[tokio::test]
+async fn abort_from_outside_marks_the_step_interrupted() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![
+            text_event("做了一半"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Aborted,
+            },
+        ],
+    );
+    h.tick().await;
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Interrupted);
+    assert!(h.has_event("步骤 1「干活」被中止，已有产出保留，可推进或重试"));
+    assert!(h.launcher.aborts().is_empty(), "引擎自己没有发起中止");
+}
+
+#[tokio::test]
+async fn advance_on_an_interrupted_step_starts_a_new_turn_in_the_same_session() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let old_lease = step.lease_token.clone();
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".into(),
+        }],
+    );
+    h.tick().await;
+    assert_eq!(
+        h.step(&task.id, "干活").session_id.as_deref(),
+        Some("native-1"),
+        "真实会话号记到步骤上"
+    );
+    h.svc.interrupt_step(&step.id).await.unwrap();
+
+    let advanced = h
+        .svc
+        .advance_step(&step.id, "  继续，先补上测试  ")
+        .await
+        .unwrap();
+    assert_eq!(advanced.status, StepStatus::Running);
+    assert_eq!(advanced.attention, Attention::None);
+    assert_eq!(advanced.attempt, 1, "推进不改尝试次数");
+    assert!(advanced.lease_token.is_some() && advanced.lease_token != old_lease);
+    assert_eq!(advanced.session_id.as_deref(), Some("native-1"));
+    let resent = h.executor_sends().last().cloned().expect("推进消息");
+    assert_eq!(
+        resent.session_id.as_deref(),
+        Some("native-1"),
+        "推进沿用原会话"
+    );
+    assert_eq!(resent.agent_id, EXECUTOR);
+    assert!(resent.message.contains("继续，先补上测试"));
+    assert!(resent.message.contains("STEP_RESULT"));
+    assert!(h.has_event("已推进步骤 1「干活」：继续，先补上测试"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+
+    // 新一轮结束后照常复核。
+    let new_key = h.step_key(&advanced).await;
+    assert_eq!(new_key, "native-1", "按真实会话号追踪");
+    let n = finish_turn(&h, &new_key, "补好了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+}
+
+#[tokio::test]
+async fn advance_during_a_running_turn_steers() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    h.clock.advance_secs(120);
+    let advanced = h.svc.advance_step(&step.id, "别动数据库").await.unwrap();
+    assert_eq!(advanced.status, StepStatus::Running);
+    assert_eq!(
+        h.launcher.steers(),
+        vec![(key.clone(), "别动数据库".to_string())]
+    );
+    assert_eq!(h.executor_sends().len(), 1, "回合进行中：不另起一轮");
+    assert!(h.has_event("已向执行中的步骤 1「干活」补了一句话：别动数据库"));
+    assert_eq!(
+        h.step(&task.id, "干活").last_progress_at,
+        Some(h.clock.now())
+    );
+
+    let err = h.svc.advance_step(&step.id, "   ").await.unwrap_err();
+    assert_eq!(err, "推进时要写一句话");
+    h.launcher.fail_steer("会话已关闭");
+    assert!(h.svc.advance_step(&step.id, "再来一句").await.is_err());
+}
+
+#[tokio::test]
+async fn advance_is_rejected_for_steps_that_never_ran_or_are_finished() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "后一步", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    let queued = h.step(&task.id, "后一步");
+    assert!(h
+        .svc
+        .advance_step(&queued.id, "快点")
+        .await
+        .unwrap_err()
+        .contains("还没开始执行"));
+
+    let (_, step, key) = {
+        h.tick().await;
+        let step = h.step(&task.id, "干活");
+        let key = h.step_key(&step).await;
+        (task.clone(), step, key)
+    };
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert!(h
+        .svc
+        .advance_step(&step.id, "再来")
+        .await
+        .unwrap_err()
+        .contains("已完成"));
+}
+
+#[tokio::test]
+async fn a_running_step_is_never_aborted_by_the_engine_however_long_it_takes() {
+    // 打断与推进由人决定：引擎不设单轮时间上限，再久也只标「疑似卡住」。
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    for _ in 0..12 {
+        h.clock.advance_secs(3600);
+        h.tick().await;
+    }
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Running, "十二个小时后仍在执行");
+    assert!(step.suspected_stuck, "只是被看护标成疑似卡住");
+    assert!(step.lease_token.is_some(), "租约还在：这一轮仍然算数");
+    assert!(h.launcher.aborts().is_empty(), "引擎从不替人中止");
+    assert!(!h.has_event("已停止并标记为失败"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+
+    // 人来打断才会停（这一轮已经有动静，中止立刻送到）。
+    h.push(&key, vec![text_event("还在跑")]);
+    h.svc.interrupt_step(&step.id).await.unwrap();
+    assert_eq!(h.launcher.aborts(), vec![key.clone()]);
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+}
+
+#[tokio::test]
+async fn retry_requeues_with_a_fresh_budget() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    fail_turn(&h, &key, "上下文太长");
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Failed);
+
+    let retried = h.svc.retry_step(&step.id).await.unwrap();
+    assert_eq!(retried.status, StepStatus::Running, "重试后马上重新开始");
+    assert_eq!(retried.attempt, 1);
+    assert_eq!(retried.rework_rounds, 0);
+    assert_eq!(retried.error, None);
+    assert!(retried.lease_token.is_some());
+    assert!(h.has_event("已重新排队步骤 1「干活」，马上重新执行"));
+    until(|| h.executor_sends().len() == 2).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+
+    let running = h.step(&task.id, "干活");
+    let err = h.svc.retry_step(&running.id).await.unwrap_err();
+    assert!(err.contains("只有失败、已打断或受阻的步骤可以重试"));
+}
+
+#[tokio::test]
+async fn skip_flags_the_steps_that_depended_on_it() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "后一步", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let s1 = h.step(&task.id, "干活");
+    let key = h.step_key(&s1).await;
+
+    let skipped = h.svc.skip_step(&s1.id).await.unwrap();
+    assert_eq!(skipped.status, StepStatus::Skipped);
+    assert!(skipped.finished_at.is_some());
+    assert_eq!(h.launcher.aborts(), vec![key]);
+    assert!(h.has_event("已跳过步骤 1「干活」"));
+
+    h.tick().await;
+    let s2 = h.step(&task.id, "后一步");
+    assert_eq!(s2.status, StepStatus::Queued);
+    assert_eq!(s2.attention, Attention::Blocked);
+    assert!(h.has_event("步骤 2「后一步」无法开始：它依赖的「干活」被跳过了"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    assert_eq!(h.executor_sends().len(), 1);
+
+    let err = h.svc.skip_step(&s1.id).await.unwrap_err();
+    assert!(err.contains("不能再跳过"));
+}
+
+#[tokio::test]
+async fn session_resolution_is_remembered_for_both_roles() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let dispatcher_key = h.launcher.key_of_send(1).unwrap();
+
+    // 会话解析事件按发起时的键到达；之后两种键指向同一份追踪。
+    let passed = h.push(
+        &key,
+        vec![
+            text_event("用临时键说了一句"),
+            TapEvent::SessionResolved {
+                native_id: "native-1".into(),
+            },
+        ],
+    );
+    assert_eq!(passed.len(), 2, "会话解析事件照常放行");
+    assert_eq!(
+        h.push("native-1", vec![text_event("用真实会话号说了一句")])
+            .len(),
+        1
+    );
+    h.push(
+        &dispatcher_key,
+        vec![TapEvent::SessionResolved {
+            native_id: "disp-1".into(),
+        }],
+    );
+
+    let info = h
+        .svc
+        .step_for_session("native-1")
+        .unwrap()
+        .expect("按真实会话号能找到步骤");
+    assert_eq!(info.step_id, step.id);
+    assert_eq!(info.task_title, "登录功能");
+    assert_eq!(info.step_title, "干活");
+    assert_eq!(info.step_status, StepStatus::Running);
+    assert_eq!(info.project_path, PROJECT_A);
+    assert_eq!(info.steps.len(), 1);
+    assert_eq!(
+        h.svc.step_for_session(&key).unwrap().map(|i| i.step_id),
+        Some(step.id.clone()),
+        "临时键也认"
+    );
+    assert!(h.svc.step_for_session("someone-else").unwrap().is_none());
+    assert!(
+        h.svc.step_for_session(&dispatcher_key).unwrap().is_none(),
+        "分派者会话不属于任何步骤"
+    );
+
+    h.tick().await;
+    assert_eq!(
+        h.step(&task.id, "干活").session_id.as_deref(),
+        Some("native-1")
+    );
+    assert_eq!(
+        h.task(&task.id).dispatcher_session_id.as_deref(),
+        Some("disp-1")
+    );
+    // 侧边面板的步骤简报带着会话号：别的步骤也能从这里打开。
+    let briefs = h.svc.step_for_session("native-1").unwrap().unwrap().steps;
+    assert_eq!(briefs.len(), 1);
+    assert_eq!(briefs[0].id, step.id);
+    assert_eq!(briefs[0].session_id.as_deref(), Some("native-1"));
+    assert_eq!(briefs[0].title, "干活");
+    assert_eq!(
+        h.svc
+            .step_for_session("native-1")
+            .unwrap()
+            .unwrap()
+            .session_id
+            .as_deref(),
+        Some("native-1")
+    );
+
+    // 步骤还在跑的时候重新分派：分派者沿用同一个真实会话。
+    let me = h.svc.clone();
+    let (task_id, title) = (task.id.clone(), step.title.clone());
+    let replan = tokio::spawn(async move { me.replan_task(&task_id, "再加一步").await });
+    h.await_dispatcher(2).await;
+    let last = h.dispatcher_send(2);
+    assert_eq!(last.agent_id, DISPATCHER);
+    assert_eq!(last.session_id.as_deref(), Some("disp-1"));
+    assert!(last.message.contains("再加一步"));
+    h.dispatcher_reply(2, &plan(&[("s1", &title, PROJECT_A, &[])]))
+        .await;
+    assert_eq!(replan.await.unwrap().unwrap().status, TaskStatus::Active);
+
+    // 两句话都进了同一份追踪：复核时执行者的话是完整的。
+    h.push("native-1", vec![complete_event()]);
+    h.tick_now().await;
+    h.await_dispatcher(3).await;
+    let review_prompt = h.dispatcher_prompts()[2].clone();
+    assert!(review_prompt.contains("用临时键说了一句"));
+    assert!(review_prompt.contains("用真实会话号说了一句"));
+    h.dispatcher_reply(3, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+
+    // 已完成的任务关上了（S7）：不能重新分派，也不能取消。
+    let error = h.svc.replan_task(&task.id, "再来").await.unwrap_err();
+    assert!(error.starts_with(ERR_TASK_DONE), "{error}");
+    let error = h.svc.cancel_task(&task.id).await.unwrap_err();
+    assert!(error.starts_with(ERR_TASK_DONE), "{error}");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done, "状态没被改动");
+    assert_eq!(h.dispatcher_calls(), 3, "没有再调分派者");
+}
+
+#[tokio::test]
+async fn caretaker_marks_stuck_then_clears_on_progress() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+
+    h.clock.advance_secs(60);
+    h.tick().await;
+    assert!(!h.step(&task.id, "干活").suspected_stuck, "刚好到线不算");
+
+    h.clock.advance_secs(60);
+    h.tick().await;
+    let stuck = h.step(&task.id, "干活");
+    assert!(stuck.suspected_stuck);
+    assert_eq!(stuck.stuck_since, Some(h.clock.now()));
+    assert_eq!(stuck.attention, Attention::Stuck);
+    assert_eq!(stuck.status, StepStatus::Running, "看护只标记，不处置");
+    assert!(h.has_event("步骤 1「干活」疑似卡住：2 分钟没有新进展，可打断或推进"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    assert_eq!(h.svc.attention_count().unwrap(), 1);
+
+    // 没有新进展：不重复写。
+    h.clock.advance_secs(60);
+    h.tick().await;
+    assert_eq!(
+        h.texts().iter().filter(|t| t.contains("疑似卡住")).count(),
+        1
+    );
+
+    h.push(&key, vec![TapEvent::Thinking]);
+    h.tick().await;
+    let resumed = h.step(&task.id, "干活");
+    assert!(!resumed.suspected_stuck && resumed.stuck_since.is_none());
+    assert_eq!(resumed.attention, Attention::None);
+    assert!(h.has_event("步骤 1「干活」已恢复进展"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert!(h.launcher.aborts().is_empty());
+}
+
+#[tokio::test]
+async fn caretaker_never_aborts_no_matter_how_long() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    let (task, _, _) = h.start_single(Tier::FullAuto).await;
+    for _ in 0..6 {
+        h.clock.advance_secs(600);
+        h.tick().await;
+    }
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Running);
+    assert!(step.suspected_stuck);
+    assert!(h.launcher.aborts().is_empty(), "看护从不替人中止");
+    assert_eq!(h.executor_sends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_scheduled_retry_is_abandoned_when_the_user_steps_in() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    fail_turn(&h, &key, "进程崩溃");
+    h.tick_now().await;
+    until(|| h.step(&task.id, "干活").attempt == 2).await;
+
+    h.svc.interrupt_step(&step.id).await.unwrap();
+    h.clock.advance_secs(60);
+    yield_a_few().await;
+    assert_eq!(
+        h.executor_sends().len(),
+        1,
+        "人已经打断：排定的自动重试作废"
+    );
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+}
+
+#[tokio::test]
+async fn a_step_that_is_waiting_for_an_answer_is_not_flagged() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    // 让答复送不到执行者，请求就一直挂着。
+    h.launcher.fail_resolve("会话正忙");
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![approval_event("req-1")]);
+    h.tick().await;
+    assert_eq!(h.store.list_open_requests(Some(&task.id)).unwrap().len(), 1);
+
+    h.clock.advance_secs(3600);
+    h.tick().await;
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Running, "等答复的步骤仍在执行");
+    assert!(!step.suspected_stuck, "等答复是正常停顿，不算卡住");
+    assert!(h.launcher.aborts().is_empty());
+}
+
+// ── 发起与事件的竞态 ──────────────────────────────────────────────────────
+//
+// 真实运行时里，新会话的进程一起来就开始发事件，可能早于「发起」返回。引擎因此
+// 先登记会话键再发起（`SendRequest::pending_key`），下面的用例让事件在 `send`
+// 被调用期间（返回之前）就到达。
+
+/// 竞态守卫（执行者）：发起期间到达的整轮回复不丢——复核看得到它，步骤照常
+/// 走完。
+#[tokio::test]
+async fn events_arriving_during_send_are_not_lost_for_the_executor() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    {
+        let svc = h.svc.clone();
+        h.launcher.on_send(Arc::new(move |req| {
+            let Some(key) = req.pending_key.clone() else {
+                return;
+            };
+            if req.agent_id != EXECUTOR {
+                return;
+            }
+            assert!(req.session_id.is_none(), "第一轮是新会话");
+            // 发起还没返回：键已经登记，事件才有人接。
+            assert!(svc.is_tracked(&key), "发起之前键就必须登记好");
+            let passed = svc.on_events(
+                &key,
+                vec![
+                    text_event("接口写好了\nSTEP_RESULT: done"),
+                    complete_event(),
+                ],
+            );
+            assert_eq!(passed.len(), 2, "非请求事件照常放行给界面");
+        }));
+    }
+    // 领租约 + 拉起：拉起期间到达的事件已经记进这一轮。
+    h.tick().await;
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Running);
+    // 下一次巡检看到回合结束，交给分派者复核。
+    h.tick_now().await;
+    h.await_dispatcher(2).await;
+    assert!(
+        h.dispatcher_prompts()[1].contains("接口写好了"),
+        "发起期间到达的执行者回复没有丢：{:?}",
+        h.dispatcher_prompts()[1]
+    );
+    h.dispatcher_reply(2, DONE).await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    assert_eq!(done.result_summary.as_deref(), Some("做得不错"));
+    assert_eq!(h.executor_sends().len(), 1, "没有重复发起");
+}
+
+/// 竞态守卫（分派者）：发起期间到达的整段方案不丢，照常落地。
+#[tokio::test]
+async fn events_arriving_during_send_are_not_lost_for_the_dispatcher() {
+    let h = Harness::new();
+    {
+        let svc = h.svc.clone();
+        let reply = plan(&[("s1", "干活", PROJECT_A, &[])]);
+        h.launcher.on_send(Arc::new(move |req| {
+            let Some(key) = req.pending_key.clone() else {
+                return;
+            };
+            if req.agent_id != DISPATCHER {
+                return;
+            }
+            assert!(svc.is_tracked(&key), "发起之前键就必须登记好");
+            svc.on_events(&key, vec![text_event(&reply), complete_event()]);
+        }));
+    }
+    let task = h.create(Tier::FullAuto).await;
+    h.settle().await;
+    assert_eq!(h.steps(&task.id).len(), 1, "发起期间到达的方案没有丢");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert_eq!(h.dispatcher_calls(), 1, "回音只等来一次，不重出方案");
+}
+
+/// 新会话用引擎预分配的临时键；续聊已有会话时带真实会话号、不带临时键。
+#[tokio::test]
+async fn new_sessions_carry_the_engine_assigned_pending_key() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let first = h.executor_sends()[0].clone();
+    assert!(first.session_id.is_none());
+    assert_eq!(first.pending_key.as_deref(), Some(key.as_str()));
+    assert!(key.starts_with("pending-"));
+    resolve(&h, &task.id, &key, "native-1").await;
+
+    h.svc.interrupt_step(&step.id).await.unwrap();
+    h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    h.settle().await;
+    let again = h.executor_sends()[1].clone();
+    assert_eq!(
+        again.session_id.as_deref(),
+        Some("native-1"),
+        "续聊真实会话"
+    );
+    assert_eq!(again.pending_key, None, "已有会话不再预分配临时键");
+}
+
+/// 工具的中间进度（长命令的流式输出）算进展：长命令一直在出东西就不会被
+/// 看护标成「疑似卡住」。
+#[tokio::test]
+async fn tool_progress_counts_as_progress_for_the_caretaker() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![
+            TapEvent::ToolStart {
+                name: "bash".into(),
+            },
+            TapEvent::ToolProgress {
+                name: "bash".into(),
+            },
+        ],
+    );
+    // 一条跑了三段、每段都有输出的长命令（单段间隔小于阈值，总时长远超）。
+    for _ in 0..3 {
+        h.clock.advance_secs(50);
+        h.push(
+            &key,
+            vec![TapEvent::ToolProgress {
+                name: "bash".into(),
+            }],
+        );
+        h.tick().await;
+    }
+    let step = h.step(&task.id, "干活");
+    assert!(!step.suspected_stuck, "持续有输出的长命令不算卡住");
+    assert_eq!(step.attention, Attention::None);
+    assert_eq!(step.status, StepStatus::Running);
+    assert!(h.launcher.aborts().is_empty());
+}

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use crate::agent;
 use crate::hub;
 use crate::project;
 use crate::project_config;
@@ -154,6 +155,127 @@ pub(crate) fn load_claude_md(
     s.registry
         .require_agent(&agent_id)?
         .load_claude_md(&project_path)
+}
+
+// ── v0.10.0 需求1：项目指令可视化（实施细化 M-r）────────────────────────────
+// 项目指令（CLAUDE.md / AGENTS.md）各家智能体自己读，hub 只做可视化查看 / 编辑。
+// 哪些文件、在项目里的什么路径由 adapter 的路径表给（DEVELOP_READ §5.2：差异经
+// adapter，不写在页面里）；读写只认 adapter 清单里的 label。
+
+fn instruction_list_impl(
+    registry: &agent::AgentRegistry,
+    agent_id: &str,
+    project_path: &str,
+) -> Result<Vec<agent::InstructionFile>, String> {
+    let project_path = project::resolve_project_root_or_default(project_path);
+    registry
+        .require_agent(agent_id)?
+        .instruction_files(&project_path)
+}
+
+/// label → 绝对路径，**只经 adapter 的清单**解析：不在清单里的 label 一律拒绝
+/// （绝对路径、`..`、反斜杠这些形态不可能与清单里的相对路径相等，再卡一道是
+/// 防御）。页面上显示的标签是读写指令文件唯一的入口。
+fn instruction_path(
+    registry: &agent::AgentRegistry,
+    agent_id: &str,
+    project_path: &str,
+    label: &str,
+) -> Result<std::path::PathBuf, String> {
+    let unknown = || format!("这个智能体没有名为「{label}」的指令文件");
+    if label.trim().is_empty()
+        || std::path::Path::new(label).is_absolute()
+        || label.contains("..")
+        || label.contains('\\')
+    {
+        return Err(unknown());
+    }
+    let project_path = project::resolve_project_root_or_default(project_path);
+    registry
+        .require_agent(agent_id)?
+        .instruction_files(&project_path)?
+        .into_iter()
+        .find(|file| file.label == label)
+        .map(|file| std::path::Path::new(&project_path).join(&file.file))
+        .ok_or_else(unknown)
+}
+
+fn instruction_read_impl(
+    registry: &agent::AgentRegistry,
+    agent_id: &str,
+    project_path: &str,
+    label: &str,
+) -> Result<String, String> {
+    let path = instruction_path(registry, agent_id, project_path, label)?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("读取指令文件失败：{e}")),
+    }
+}
+
+fn instruction_write_impl(
+    registry: &agent::AgentRegistry,
+    agent_id: &str,
+    project_path: &str,
+    label: &str,
+    content: &str,
+) -> Result<(), String> {
+    let path = instruction_path(registry, agent_id, project_path, label)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+    }
+    crate::util::atomic_write(&path, content.as_bytes())
+        .map_err(|e| format!("写入指令文件失败：{e}"))
+}
+
+/// 该智能体在项目里的指令文件清单（标签 / 相对路径 / 是否存在）。
+#[tauri::command]
+pub(crate) async fn project_instruction_list(
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+    project_path: String,
+) -> Result<Vec<agent::InstructionFile>, String> {
+    // 只极短持锁克隆 Arc<registry>，IO 移到阻塞线程池（DEVELOP_READ §14.1）。
+    let registry = with_app_state(&state, |s| s.registry.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        instruction_list_impl(&registry, &agent_id, &project_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 读一个指令文件；文件不存在 → 空串。
+#[tauri::command]
+pub(crate) async fn project_instruction_read(
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+    project_path: String,
+    label: String,
+) -> Result<String, String> {
+    let registry = with_app_state(&state, |s| s.registry.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        instruction_read_impl(&registry, &agent_id, &project_path, &label)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 保存一个指令文件：不存在则创建（父目录一并建），原子写。
+#[tauri::command]
+pub(crate) async fn project_instruction_write(
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+    project_path: String,
+    label: String,
+    content: String,
+) -> Result<(), String> {
+    let registry = with_app_state(&state, |s| s.registry.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        instruction_write_impl(&registry, &agent_id, &project_path, &label, &content)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -363,5 +485,103 @@ mod file_list_tests {
         walk_project_files(&root, std::path::Path::new(""), 0, &mut capped);
         assert_eq!(capped.len(), 80);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// v0.10.0 需求1：项目指令可视化——清单 / 读 / 写三个命令体走 adapter 路径表。
+#[cfg(test)]
+mod instruction_tests {
+    use super::*;
+
+    /// 内建智能体的 id：按能力位找（测试里不写具体 id——内建 adapter 的目录是
+    /// 唯一可以知道自己 id 的地方）。
+    fn builtin(registry: &agent::AgentRegistry) -> String {
+        registry
+            .list_agents()
+            .into_iter()
+            .find(|info| registry.get(&info.id).is_some_and(|a| a.is_builtin()))
+            .map(|info| info.id)
+            .expect("registry always loads the builtin agent")
+    }
+
+    #[test]
+    fn instruction_list_read_write_follow_adapter_table() {
+        let registry = agent::AgentRegistry::new();
+        let agent_id = builtin(&registry);
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().to_string_lossy().to_string();
+
+        // 清单：内建智能体的路径表是 AGENTS.md + CLAUDE.md，标签即相对路径，
+        // 文件都还不存在
+        let listed = instruction_list_impl(&registry, &agent_id, &path).unwrap();
+        assert_eq!(
+            listed.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(),
+            ["AGENTS.md", "CLAUDE.md"]
+        );
+        assert!(listed.iter().all(|f| !f.exists && f.label == f.file));
+
+        // 读不存在的文件 → 空串
+        assert_eq!(
+            instruction_read_impl(&registry, &agent_id, &path, "CLAUDE.md").unwrap(),
+            ""
+        );
+
+        // 保存即创建（原子写），清单与读取随之反映
+        let first = "# 项目指令\n\n回答用中文\n";
+        instruction_write_impl(&registry, &agent_id, &path, "CLAUDE.md", first).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("CLAUDE.md")).unwrap(),
+            first
+        );
+        let listed = instruction_list_impl(&registry, &agent_id, &path).unwrap();
+        assert_eq!((listed[0].exists, listed[1].exists), (false, true));
+        assert_eq!(
+            instruction_read_impl(&registry, &agent_id, &path, "CLAUDE.md").unwrap(),
+            first
+        );
+        // 覆盖保存
+        instruction_write_impl(&registry, &agent_id, &path, "CLAUDE.md", "第二版").unwrap();
+        assert_eq!(
+            instruction_read_impl(&registry, &agent_id, &path, "CLAUDE.md").unwrap(),
+            "第二版"
+        );
+
+        // 空项目路径 → 默认空间兜底（E2）：清单仍可列，不 panic、不写盘
+        assert_eq!(
+            instruction_list_impl(&registry, &agent_id, "")
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // 不在清单里的 label / 绝对路径 / `..` / 反斜杠：读写一律拒绝，什么都不写
+        for bad in [
+            "notes.md",
+            "../CLAUDE.md",
+            "C:/Windows/win.ini",
+            "",
+            "  ",
+            ".claude\\CLAUDE.md",
+            "AGENTS.MD",
+        ] {
+            assert!(
+                instruction_read_impl(&registry, &agent_id, &path, bad).is_err(),
+                "读 {bad:?} 不该被放行"
+            );
+            assert!(
+                instruction_write_impl(&registry, &agent_id, &path, bad, "x").is_err(),
+                "写 {bad:?} 不该被放行"
+            );
+        }
+        assert!(!project.path().join("notes.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("CLAUDE.md")).unwrap(),
+            "第二版",
+            "被拒的写入不落盘"
+        );
+
+        // 未知智能体 → 错误（页面收不到清单就不出编辑区）
+        assert!(instruction_list_impl(&registry, "no-such-agent", &path).is_err());
+        assert!(instruction_read_impl(&registry, "no-such-agent", &path, "CLAUDE.md").is_err());
     }
 }

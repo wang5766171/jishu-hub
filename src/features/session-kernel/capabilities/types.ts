@@ -15,7 +15,6 @@ export type SourcePayload =
   | { kind: "block"; blockType: string; block: unknown }
   | { kind: "aggregate"; data: unknown }
   | { kind: "turns"; turns: Array<{ question: string; answer: string }>; activeIndex: number; jump?: (i: number) => void }
-  | { kind: "task"; task: import("../plugins/types").TaskPanelContext | null }
   | { kind: "signal"; signal: unknown };
 
 export interface SourceDeclaration {
@@ -25,7 +24,6 @@ export interface SourceDeclaration {
     | "messages"
     | "turns"
     | "stream-state"
-    | "task"
     | "signal"
     /** v0.9.5 需求1（原需求26）8b：工具返回值源——配 tool-output 挂载
      *  （渲染在 tool_use 卡 output 区，替换默认文本/嗅探）。 */
@@ -148,7 +146,7 @@ export interface SessionComposedManifest {
   config?: ComposedConfigFieldDecl[];
   /** [[agent-tool]] 声明段（6a；可选——缺失即旧行为）。 */
   agent_tool?: AgentToolDecl[];
-  /** 需求7 修1d：菜单形式插件声明段——入口出现在会话侧栏「新任务」下方，
+  /** 需求7 修1d：菜单形式插件声明段——入口出现在会话侧栏「新对话」下方，
    * 点击 = 新会话预填 prompt 发起。启用集上限 5（保存期校验拒超额）。 */
   menu?: { label: string; prompt: string; icon?: string };
 }
@@ -169,11 +167,11 @@ export interface ComposedBuildInput {
 const MOUNT_SOURCE_MATRIX: Record<string, string[]> = {
   "block-renderer": ["code-block", "block-type"],
   "rail-widget": ["messages", "turns", "stream-state"],
-  "dock-panel": ["messages", "turns", "stream-state", "task"],
-  "sidebar-panel": ["messages", "turns", "stream-state", "task"],
+  "dock-panel": ["messages", "turns", "stream-state"],
+  "sidebar-panel": ["messages", "turns", "stream-state"],
   // 二十二轮：菜单页挂载——独立页面（非会话），同数据面源（页面可读
   // 数据也可纯展示）。
-  "menu": ["messages", "turns", "stream-state", "task"],
+  "menu": ["messages", "turns", "stream-state"],
   "composer-trailing": ["messages", "turns", "stream-state"],
   "event-hook": ["signal"],
   // 8b：工具返回值挂载语义（渲染在 tool_use 卡 output 区——非独立块；

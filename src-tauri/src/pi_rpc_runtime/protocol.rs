@@ -333,27 +333,7 @@ pub(crate) fn convert_extension_ui_request(msg: &serde_json::Value) -> Option<No
                 correlation: None,
             })
         }
-        // setStatus with key "jishu-conductor-phase" → PhaseDivider event
-        "setStatus" => {
-            let status_key = msg.get("statusKey").and_then(|v| v.as_str()).unwrap_or("");
-            let status_text = msg.get("statusText").and_then(|v| v.as_str()).unwrap_or("");
-            if status_key == "jishu-conductor-phase" && !status_text.is_empty() {
-                let title = match status_text {
-                    "discuss" => "需求讨论",
-                    "plan" => "流程规划",
-                    "execute" => "流程执行",
-                    "done" => "已完成",
-                    other => other,
-                };
-                Some(NormalizedEvent::PhaseDivider {
-                    phase: status_text.to_string(),
-                    title: title.to_string(),
-                })
-            } else {
-                None
-            }
-        }
-        // confirm, notify, setWidget, setTitle, set_editor_text:
+        // confirm, notify, setStatus, setWidget, setTitle, set_editor_text:
         // fire-and-forget or not mapped to InteractionRequest.
         _ => None,
     }

@@ -5,6 +5,10 @@
  *
  * 职责边界：本钩子拥有 projectSettings 查询、外部模式查询与 accessRefreshKey
  * 刷新键——全部读写点在域内；页面消费派生值与 handleChange/refresh。
+ *
+ * 当前模式的值只有后端读回来的那一个（v0.10.0 D5）：读回来之前 `value` 为
+ * null、`status` 是 "loading"，读失败是 "error"——界面在这两种状态下显示中性的
+ * 文字，不拿任何具体模式（尤其不是最宽松的那一档）顶替显示。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,31 +26,52 @@ export interface AccessModeDeps {
   projectPath: string | null;
 }
 
+/**
+ * 当前模式值的状态：
+ * - "loading"：还没读回来，`value` 为 null；
+ * - "error"：读取失败，`value` 为 null（仍可打开菜单去选）；
+ * - "ready"：`value` 是后端给的值（后端没设过时为 null）。
+ */
+export type AccessModeStatus = "loading" | "error" | "ready";
+
+/** 一次成功 / 失败的外部模式读取；只在与当前的提供方、智能体、刷新键都对得上时才算数。 */
+interface ModeRead {
+  provider: string;
+  agentId: string | null;
+  key: number;
+  value: string | null;
+  status: "ready" | "error";
+}
+
 export function useAccessMode(deps: AccessModeDeps) {
   const { t } = useTranslation();
   const { activeId, permissionModes, permissionModeProvider, projectPath } = deps;
   const canSwitch = permissionModes.length > 0;
 
   const [accessRefreshKey, setAccessRefreshKey] = useState(0);
-  const { data: projectSettings } = useInvoke<ProjectSettings>(
+  const { data: projectSettings, loading: projectSettingsLoading, error: projectSettingsError } = useInvoke<ProjectSettings>(
     permissionModeProvider === "project_settings" && projectPath && activeId ? "load_project_settings_local" : "",
     permissionModeProvider === "project_settings" && projectPath && activeId ? { agentId: activeId, projectPath } : undefined,
     accessRefreshKey,
   );
-  // hub_tool_mode / agent_config 提供方的当前模式（project_settings 走上面的 useInvoke）
-  const [externalPermissionMode, setExternalPermissionMode] = useState<string | null>(null);
+  // hub_tool_mode / agent_config 提供方的当前模式（project_settings 走上面的 useInvoke）。
+  // 只记「哪一次读、读到了什么」：换了智能体 / 提供方、或刷新之后，上一次的读数自然对不上号，
+  // 不必手动清——对不上号就当作还没读到，不会把别的智能体的模式或任何占位值显示出来。
+  const [modeRead, setModeRead] = useState<ModeRead | null>(null);
+  const externalProvider =
+    permissionModeProvider === "hub_tool_mode" || permissionModeProvider === "agent_config"
+      ? permissionModeProvider
+      : null;
   useEffect(() => {
-    if (permissionModeProvider !== "hub_tool_mode" && permissionModeProvider !== "agent_config") {
-      setExternalPermissionMode(null);
-      return;
-    }
+    if (!externalProvider) return;
     let cancelled = false;
-    const cmd = permissionModeProvider === "hub_tool_mode" ? "get_agent_tool_mode" : "get_agent_permission_mode";
+    const cmd = externalProvider === "hub_tool_mode" ? "get_agent_tool_mode" : "get_agent_permission_mode";
+    const read: Omit<ModeRead, "value" | "status"> = { provider: externalProvider, agentId: activeId, key: accessRefreshKey };
     invokeCommand<string | null>(cmd, { agentId: activeId ?? "" })
-      .then((v) => { if (!cancelled) setExternalPermissionMode(v ?? null); })
-      .catch(() => { if (!cancelled) setExternalPermissionMode(null); });
+      .then((v) => { if (!cancelled) setModeRead({ ...read, value: v ?? null, status: "ready" }); })
+      .catch(() => { if (!cancelled) setModeRead({ ...read, value: null, status: "error" }); });
     return () => { cancelled = true; };
-  }, [permissionModeProvider, activeId, accessRefreshKey]);
+  }, [externalProvider, activeId, accessRefreshKey]);
 
   const options = useMemo(() => {
     const labels: Record<string, string> = {
@@ -75,17 +100,37 @@ export function useAccessMode(deps: AccessModeDeps) {
     }));
   }, [permissionModes, t]);
 
-  const value = permissionModeProvider === "project_settings"
-    ? projectSettings?.permissions?.defaultMode || "default"
-    : permissionModeProvider === "hub_tool_mode"
-      ? externalPermissionMode ?? "full"
-      : externalPermissionMode;
+  // 当前模式的值与它的状态：按提供方取，读回来之前一律 null。
+  const { value, status }: { value: string | null; status: AccessModeStatus } = (() => {
+    if (permissionModeProvider === "project_settings") {
+      // 读到了就是后端给的值；没设过时这一档的实际含义就是「默认权限」（选项里也有这一档，
+      // 选它 = 把设置清空）。读失败时即便留着上一次的数据也不拿来当当前值。
+      if (projectSettings && !projectSettingsError) {
+        return { value: projectSettings.permissions?.defaultMode || "default", status: "ready" };
+      }
+      return { value: null, status: projectSettingsLoading ? "loading" : "error" };
+    }
+    if (externalProvider) {
+      const current =
+        modeRead && modeRead.provider === externalProvider && modeRead.agentId === activeId && modeRead.key === accessRefreshKey
+          ? modeRead
+          : null;
+      if (!current) return { value: null, status: "loading" };
+      return { value: current.value, status: current.status };
+    }
+    // 没有提供方：无从读取，也就没有当前模式。
+    return { value: null, status: "ready" };
+  })();
+
+  // 界面文字：读回来之前 / 读失败时是中性的说明，不是任何一档模式的名字。
+  const label = (() => {
+    if (status === "loading") return t("sessions.accessModeLoading");
+    if (status === "error") return t("sessions.accessModeUnknown");
+    return value ? options.find((option) => option.value === value)?.label ?? value : t("sessions.accessUnset");
+  })();
   // 变更前审批档的策略链不含 Once 记忆，审批弹窗不提供「始终允许」。
   const approvalAlwaysHidden =
     permissionModeProvider === "hub_tool_mode" && value === "full-approve";
-  const label = value
-    ? options.find((option) => option.value === value)?.label ?? value
-    : t("sessions.accessUnset");
 
   /** 切换访问/权限模式：按提供方分流保存（项目设置本地/工具模式/agent 配置）。 */
   const handleChange = useCallback(async (mode: string) => {
@@ -123,7 +168,10 @@ export function useAccessMode(deps: AccessModeDeps) {
     /** 是否支持切换（权限模式枚举非空）。 */
     canSwitch,
     options,
+    /** 当前模式：只有后端读回来的那一个；读回来之前 / 读失败时为 null。 */
     value,
+    /** 当前模式值的状态（见 AccessModeStatus）。 */
+    status,
     label,
     approvalAlwaysHidden,
     handleChange,

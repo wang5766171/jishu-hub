@@ -22,26 +22,26 @@ import { rendererRegistry } from "../renderers/registry";
 import { setPluginConfigForTest } from "../../plugins/config-plane";
 
 /** desktop-notify.toml（src-tauri/resources/composed-plugins）的 JSON 形状——
- *  Rust toml 解析后透传给前端的形状，逐字段对齐清单文件。 */
+ *  Rust toml 解析后透传给前端的形状，逐字段对齐清单文件。
+ *  v0.10.0 清除任务实现：清单不再声明 task-run-failed 信号与任务失败开关。 */
 function desktopNotifyManifest() {
   return {
     plugin: {
       id: "session.desktop-notify",
       name: "桌面通知",
-      description: "回合完成、需审批、任务失败时发送系统通知",
+      description: "回合完成、需审批时发送系统通知",
       kind: "session-composed",
     },
     kind: "session-composed" as const,
     source: {
       type: "signal" as const,
-      signals: ["turn-complete", "approval-request", "task-run-failed"],
+      signals: ["turn-complete", "approval-request"],
     },
     render: { component: "render.none", mount: "event-hook" as const },
     action: [{ type: "desktop-notify" as const }],
     config: [
       { key: "notifyTurnComplete", type: "switch" as const, label: "回合完成通知", description: "后台会话回复完毕时通知（正在查看的会话不打扰）", default: true },
       { key: "notifyApproval", type: "switch" as const, label: "审批请求通知", default: true },
-      { key: "notifyTaskFailed", type: "switch" as const, label: "任务失败通知", default: true },
       { key: "sound", type: "switch" as const, label: "提示音", default: true },
       { key: "quietHours", type: "text" as const, label: "静音时段", description: "格式 HH:mm-HH:mm（如 22:00-08:00），留空不静音", default: "", placeholder: "HH:mm-HH:mm" },
     ],
@@ -119,13 +119,11 @@ describe("桌面通知链路（desktop-notify 清单端到端）", () => {
       hook.onSignal({ type: "turn-complete", sessionId: "session-bg-123456", agentId: "a", error: false }, { sessionId: "other" });
       hook.onSignal({ type: "turn-complete", sessionId: "s1", agentId: "a", error: true }, { sessionId: "other" });
       hook.onSignal({ type: "approval-request", sessionId: "s1", agentId: "a" }, { sessionId: "other" });
-      hook.onSignal({ type: "task-run-failed", sessionId: "s1", agentId: "a", title: "数据迁移" }, { sessionId: "other" });
       const sent = invokeMock.mock.calls.map(([, args]) => args as { title: string; body: string });
       expect(sent.map((s) => s.title)).toEqual([
         "Turn complete",
         "Turn failed",
         "Approval needed",
-        "Task failed: 数据迁移",
       ]);
       // 正文带会话定位（会话 id 前 12 位）
       expect(sent[0].body).toBe("Session session-bg-1…");
@@ -134,5 +132,24 @@ describe("桌面通知链路（desktop-notify 清单端到端）", () => {
     } finally {
       await i18n.changeLanguage("zh");
     }
+  });
+
+  /** v0.10.0 清除任务实现：内置信号只剩回合完成 / 审批两类；其余信号（插件自定义）
+   *  不再套用任务失败标题——有 title 用 title，没有交给动作层的默认标题。 */
+  it("插件自定义信号：标题取信号自带的 title；没有 title 时仍有非空标题（动作层默认）", () => {
+    const manifest = desktopNotifyManifest();
+    const desc = buildComposedDescriptor({
+      ...manifest,
+      source: { type: "signal", signals: ["plugin:demo:done", "plugin:demo:plain"] },
+    } as never);
+    const hook = desc.mounts.find((m) => m.kind === "event-hook") as EventHookMountLike | undefined;
+    if (!hook) throw new Error("event-hook 挂载缺失——组合装配失败");
+    hook.onSignal({ type: "plugin:demo:done", sessionId: "s1", title: "导出完成" }, { sessionId: "s1" });
+    hook.onSignal({ type: "plugin:demo:plain", sessionId: "s1" }, { sessionId: "s1" });
+    const titles = invokeMock.mock.calls.map(([, args]) => (args as { title: string }).title);
+    expect(titles).toHaveLength(2);
+    expect(titles[0]).toBe("导出完成");
+    expect(titles[1]).toBeTruthy();
+    expect(titles[1]).not.toMatch(/任务/);
   });
 });

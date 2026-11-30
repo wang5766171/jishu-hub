@@ -43,8 +43,8 @@ describe("applyEditResendRollback（需求2 D2-1/D2-3）", () => {
     expect(r.restoreText).toBe("重发文本");
   });
 
-  it("U2-3 回填文本含任务前缀包装（外发态原样回填，不二次加工）", () => {
-    const outgoing = "/jishu-task dev 编辑后的内容";
+  it("U2-3 回填文本就是外发态文本（原样回填，不二次加工）", () => {
+    const outgoing = "编辑后的内容 @[写后诊断]";
     const r = applyEditResendRollback([userMsg("x")], 0, outgoing);
     expect(r.restoreText).toBe(outgoing);
   });

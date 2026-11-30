@@ -8,7 +8,7 @@
  * 阶段差异只能通过 useChatSession 的声明式入参表达。
  */
 import type { ContentBlock, Message } from "@/types";
-import type { InteractionSplit, StreamToolUse, StepInfo } from "@/hooks/use-stream-store";
+import type { InteractionSplit, StreamToolUse } from "@/hooks/use-stream-store";
 
 /**
  * 准备发送的消息。`prepareMessage` 回调的返回值，允许调用方注入阶段专属的隐藏指令。
@@ -80,9 +80,8 @@ export interface UseChatSessionOptions {
   /** session 解析为真实 id 后的回调（pending → real）。 */
   onSessionResolved?: (realSessionId: string) => void;
   /**
-   * 一轮 agent turn 流式结束后的回调（isStreaming 由 true→false）。
-   * 用于阶段推进同步：conductor 在 turn 内调 conductor_sync_phase 推进 current_phase，
-   * turn 结束即已落库，消费方可在此刷新任务实例以感知阶段变化。
+   * 一轮 agent turn 流式结束后的回调（isStreaming 由 true→false）；回合结束即已落盘，
+   * 消费方可在此做回合级别的同步。
    */
   onTurnComplete?: () => void;
   /** 交互式问答提交后的回调（用于阶段推进，如需求定稿、生成流程图）。 */
@@ -101,8 +100,6 @@ export interface ChatStreamState {
   thinking: string;
   /** 工具调用列表。 */
   tools: StreamToolUse[];
-  /** 编排步骤。 */
-  steps: StepInfo[];
   /** 嵌入的交互问答。 */
   interactionSplits: InteractionSplit[];
   /** 是否正在流式。 */

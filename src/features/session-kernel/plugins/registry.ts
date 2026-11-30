@@ -19,6 +19,7 @@ import { streamStatusPlugin } from "./builtin/stream-status";
 import { contextRingPlugin } from "./builtin/context-ring";
 import { todoBoardPlugin } from "./builtin/todo-board";
 import { agentPreconnectPlugin } from "./builtin/agent-preconnect";
+import { commandCenterStepPanelPlugin } from "./builtin/command-center-step-panel";
 import type { SessionPluginDescriptor } from "./types";
 
 /**
@@ -33,7 +34,6 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // 注：HTML 实时渲染（html-render，聊天流内 ```html 代码块渲染卡）与产物
   // 中心（artifacts，产出文件侧栏预览）是两个能力，均保留——前者处理代码
   // 块、后者处理落盘文件（v0.9.3 测试期用户确认，非 html-preview 残留）。
-  // 任务流程全景（session.flow）已 C5-slice1 组合化（session.task-board）。
   sessionExportPlugin,
   usagePanelPlugin,
   messageSearchPlugin,
@@ -47,6 +47,9 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // v0.9.7 需求12：Agent 预连接池——引擎级插件（实现于 Rust preconnect.rs，
   // mounts 为空），此处描述符承担插件中心开关/配置面（maxPool 池深）。
   agentPreconnectPlugin,
+  // v0.10.0 需求2：步骤会话右缘的任务面板——仅当该会话属于某个任务步骤时才有
+  // 内容（普通会话里内容件返回空并把面板收起）；经停靠面板挂载点进入，内核零改动。
+  commandCenterStepPanelPlugin,
 ];
 
 /** v0.9.5 需求12：会话插件启用态代理映射——插件 id → 代理条目 id（插件

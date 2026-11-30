@@ -1,14 +1,16 @@
 /**
  * 阶段流水线基座（v0.9.3 需求13 C4-slice-1：编排能力契约层）。
  *
- * 三段式（discuss→plan→execute）泛化为「阶段流水线」：manifest [pipeline]
- * 声明阶段序列，每阶段可引用内置阶段模板（核心能力复用——视频生成例的
- * 「需求讨论」段即 phase.discuss 模板）+ 定制（提示词/技能/工具组/门禁/
- * 产出协议）。运行时驱动（conductor 阶段机数据化）为 C4-slice-2。
+ * manifest [pipeline] 声明阶段序列，每阶段可引用内置阶段模板（核心能力复用）
+ * + 定制（提示词/技能/工具组/门禁/产出协议）。
+ *
+ * v0.10.0 清除任务实现：原「需求讨论 / 流程规划 / 执行」三个阶段模板挂靠的是
+ * conductor 的阶段技能，随任务实现一并移除。流水线机制本身保留——阶段以自定义
+ * 声明（名称 + 提示词）为主，内置模板只剩与具体运行时无关的评审门禁。
  */
 
 /** 内置阶段模板键（核心能力，可被组合插件的阶段引用展开）。 */
-export type StageTemplateKey = "phase.discuss" | "phase.plan" | "phase.execute" | "phase.review";
+export type StageTemplateKey = "phase.review";
 
 export interface StageTemplate {
   key: StageTemplateKey;
@@ -27,36 +29,6 @@ export interface StageTemplate {
 }
 
 export const STAGE_TEMPLATES: Record<StageTemplateKey, StageTemplate> = {
-  "phase.discuss": {
-    key: "phase.discuss",
-    name: "需求讨论",
-    description: "结构化问答收敛需求，产出需求文档（lock_requirement 落定）",
-    prompt: "与用户澄清目标/范围/约束，收敛为可执行的需求文档；未澄清前不进入下一阶段。",
-    skills: ["jishu-conductor-dev:discuss"],
-    tools: ["read", "grep", "find", "ls", "lock_requirement", "request_user_input"],
-    gate: "confirm",
-    outputs: [{ kind: "document" }],
-  },
-  "phase.plan": {
-    key: "phase.plan",
-    name: "流程规划",
-    description: "拆分执行节点与依赖（flow-plan），产出方案图",
-    prompt: "将需求拆分为有依赖关系的执行节点，产出 flow-plan；简单任务建议直接执行。",
-    skills: ["jishu-conductor-dev:plan"],
-    tools: ["read", "grep", "find", "ls", "commit_plan", "request_user_input"],
-    gate: "confirm",
-    outputs: [{ kind: "plan" }],
-  },
-  "phase.execute": {
-    key: "phase.execute",
-    name: "执行",
-    description: "按方案图调度节点会话执行（含方案修订）",
-    prompt: "按既定方案执行节点；阻塞/失败按重试与跳过策略处理，方案变更走修订。",
-    skills: ["jishu-conductor-dev:execute"],
-    tools: ["read", "bash", "edit", "write", "grep", "find", "ls", "commit_plan", "dispatch_to_node"],
-    gate: "none",
-    outputs: [{ kind: "artifact" }],
-  },
   "phase.review": {
     key: "phase.review",
     name: "评审确认",

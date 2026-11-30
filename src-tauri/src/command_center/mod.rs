@@ -1,0 +1,862 @@
+//! v0.10.0 需求2：任务指挥台——对外门面。
+//!
+//! 任务层不依赖任何界面框架类型。接入层（`commands/command_center.rs`）只需：
+//! - 构造 [`CommandCenterService`]：给它档案库 [`Store`]、[`TurnLauncher`] 的
+//!   实现、事件出口（闭包）、分派者的工作目录；然后 [`CommandCenterService::start`]；
+//! - 在会话事件的必经之路上调用 [`CommandCenterService::on_events`]（事件门）；
+//! - 把 Tauri 命令转成这里的方法。查询类是同步的（阻塞 IO 由命令层放进
+//!   阻塞线程池）；动作类是异步的，内部的 IO 已经自己放进了阻塞线程池。
+//!
+//! 各文件：
+//!
+//! | 文件 | 放什么 |
+//! | --- | --- |
+//! | `model` | 数据类型与纯函数（serde，跨端 snake_case） |
+//! | `store` | 全局任务档案库（SQLite）；表结构与版本迁移在 `schema` |
+//! | `prompts` | 分派者 / 执行者提示词、JSON 提取、方案校验 |
+//! | `launcher` | 与会话运行时的接缝：拉起回合的 trait、计时器、回合追踪与事件吸收、请分派者答一件事 |
+//! | `service` | 运行态、事件门、巡检循环、启动恢复；只读查询与设置在 `queries`，恢复的落库在 `recover` |
+//! | `engine` | 调度、步骤执行、复核、恢复 |
+//! | `caretaker` | 看护巡检（疑似卡住） |
+//! | `approval` | 三档审批路由 |
+//! | `risk` | 执行者请求的风险分级（全托管下高风险操作转人工） |
+//! | `confirm` | 方案确认门（方案先确认再执行） |
+//! | `plan_build` | 方案落地的纯计算：方案变步骤行、改写方案怎么并、作废请求 |
+//! | `admin` | 档案库整理与任务收尾：删除已结束的任务、找需要处理的任务、列表附带项目路径 |
+//! | `task_state` | 任务行的生命周期写入（比较后再写的状态迁移、一步到位的取消、只动一列的更新） |
+//!
+//! 本文件除门面外放两组成对的流程：**请分派者出方案**（新任务拆步、改写方案、
+//! 方案落库）和**任务级操作 / 人的介入**（建任务、重新分派、取消、打断、推进、
+//! 重试、跳过、改审批档）。方案怎么变成步骤行在 `plan_build.rs`。
+//!
+//! 方案落地是「方案先确认再执行」（R1 甲，`confirm.rs`）的状态源头：开着
+//! `confirm_plan` 时，方案一落库任务就写成 `Confirming`，要等人点「开始执行」。
+//!
+//! 从异步结果写回任务行（方案、放弃、重新分派）一律「比较后再写」（D1）：等分派者
+//! 回话的这几分钟里任务可能被取消 / 删除，落地那一刻以任务**此刻**的状态为准——
+//! 只有还在分派中的任务才接方案；取消之后也不再为它去问分派者。
+
+mod admin;
+mod approval;
+mod caretaker;
+mod confirm;
+mod engine;
+pub mod launcher;
+pub mod model;
+mod plan_build;
+pub mod prompts;
+mod queries;
+mod recover;
+pub mod risk;
+mod schema;
+mod service;
+pub mod store;
+mod task_state;
+
+#[cfg(test)]
+mod tests;
+
+pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
+pub use model::*;
+pub use service::CommandCenterService;
+pub use store::Store;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use engine::{executor_agent, new_token, settled_step, step_event};
+use launcher::{Role, DISPATCH_TIMEOUT_ERR};
+use plan_build::{
+    allocate_step_id, close_step_requests, merge_replan, plan_summary, steps_from_plan, ReplanMerge,
+};
+use prompts::PlannedStep;
+
+/// 出方案最多请分派者 3 次。
+pub(crate) const MAX_PLAN_TRIES: u32 = 3;
+
+// ── 请分派者做事 ────────────────────────────────────────────────────────
+
+impl CommandCenterService {
+    /// 新建任务：入库后立刻返回（状态「分派中」），拆步在后台进行；方案到达
+    /// 或失败都会写时间线并经事件出口通知。
+    pub async fn create_task(self: &Arc<Self>, req: CreateTaskRequest) -> Result<Task, String> {
+        req.validate()?;
+        let now = self.now();
+        let title = req.draft_title();
+        let clean = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let task = Task {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            title,
+            goal: req.goal.trim().to_string(),
+            acceptance: clean(&req.acceptance),
+            project_scope: req
+                .project_scope
+                .iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect(),
+            tier: req.tier,
+            status: TaskStatus::Dispatching,
+            dispatcher_agent_id: req.dispatcher_agent_id.trim().to_string(),
+            dispatcher_provider: clean(&req.dispatcher_provider),
+            dispatcher_model: clean(&req.dispatcher_model),
+            dispatcher_session_id: None,
+            executor_agent_id: clean(&req.executor_agent_id),
+            plan_summary: None,
+            created_at: now,
+            updated_at: now,
+            finished_at: None,
+        };
+        let context = TaskContext {
+            known_projects: req.known_projects,
+            known_agents: req.known_agents,
+        };
+        let event = NewEvent::new(
+            &task.id,
+            None,
+            "task_created",
+            format!(
+                "任务已创建，正在请分派者拆分步骤（审批档：{}）",
+                task.tier.label()
+            ),
+            None,
+            now,
+        );
+        let id = task.id.clone();
+        let stored = task.clone();
+        let written = self
+            .db(move |s| {
+                s.insert_task(&stored, &context)?;
+                s.add_event(&event)?
+                    .ok_or_else(|| "任务没能写入档案库".to_string())
+            })
+            .await?;
+        self.emit_event(&written);
+        let me = Arc::clone(self);
+        self.spawn_job(async move {
+            let _ = me.run_dispatch(id, None).await;
+        });
+        Ok(task)
+    }
+
+    /// 重新分派：给一句话，分派者改写方案（D2）。规则见 [`Self::apply_replan`]。
+    pub async fn replan_task(
+        self: &Arc<Self>,
+        task_id: &str,
+        instruction: &str,
+    ) -> Result<Task, String> {
+        let instruction = instruction.trim();
+        if instruction.is_empty() {
+            return Err("重新分派时要写一句调整要求".to_string());
+        }
+        let wanted = task_id.to_string();
+        let mut task = self.db(move |s| s.get_task(&wanted)).await?;
+        if task.status == TaskStatus::Done {
+            return Err(format!("{ERR_TASK_DONE}任务已完成，不能再重新分派"));
+        }
+        if task.status == TaskStatus::Cancelled {
+            return Err("任务已取消，不能再重新分派".to_string());
+        }
+        let now = self.now();
+        let seen = task.status;
+        task.status = TaskStatus::Dispatching;
+        task.updated_at = now;
+        let event = NewEvent::new(
+            &task.id,
+            None,
+            "replan_requested",
+            format!("已要求分派者调整方案：{instruction}"),
+            None,
+            now,
+        );
+        let stored = task.clone();
+        // 比较后再写（D1）：读任务与写回之间，它可能刚被取消 / 完成。
+        let written = self
+            .db(move |s| s.transition_task(&stored, &[seen], Some(&event)))
+            .await?;
+        let Some(written) = written else {
+            let id = task.id.clone();
+            return Err(self.landing_refused(&id, "这次分派").await);
+        };
+        self.emit_event(&written);
+        let id = task.id.clone();
+        self.clone()
+            .run_dispatch(id, Some(instruction.to_string()))
+            .await
+    }
+
+    /// 请分派者出方案并落地。`instruction` 为 `None` 是新任务拆步，为
+    /// `Some(..)` 是按用户要求改写方案。方案无效时带着纠正说明重出，最多
+    /// [`MAX_PLAN_TRIES`] 次；超时不重试（那一轮还在跑）。
+    pub(super) async fn run_dispatch(
+        self: Arc<Self>,
+        task_id: String,
+        instruction: Option<String>,
+    ) -> Result<Task, String> {
+        let loaded = self
+            .db({
+                let task_id = task_id.clone();
+                move |s| {
+                    let task = s.get_task(&task_id)?;
+                    let context = s.load_task_context(&task_id)?;
+                    let steps = s.list_steps(&task_id)?;
+                    Ok((task, context, steps))
+                }
+            })
+            .await;
+        let (task, context, steps) = loaded?;
+        let projects: Vec<KnownProject> =
+            prompts::projects_in_scope(&context.known_projects, &task.project_scope)
+                .into_iter()
+                .cloned()
+                .collect();
+        let default_executor = task.executor_agent_id.clone().unwrap_or_default();
+        let plan_context = prompts::PlanContext {
+            projects: &projects,
+            known_agents: &context.known_agents,
+        };
+        let kind = if instruction.is_some() {
+            DispatcherTurn::REPLAN
+        } else {
+            DispatcherTurn::DISPATCH
+        };
+        let mut corrective: Option<String> = None;
+        let mut last_error = String::new();
+        let mut plan: Option<(Vec<PlannedStep>, String)> = None;
+        let mut attempts = 0;
+        for try_no in 1..=MAX_PLAN_TRIES {
+            attempts = try_no;
+            // 任务还在等方案吗？等方案的这几分钟里人可能取消了 / 删了（D1）。
+            if !self.still_dispatching(&task.id).await? {
+                let id = task.id.clone();
+                return Err(self.landing_refused(&id, "这次分派").await);
+            }
+            let prompt = match &instruction {
+                None => prompts::dispatch_prompt(
+                    &task.goal,
+                    task.acceptance.as_deref(),
+                    &projects,
+                    &default_executor,
+                    &context.known_agents,
+                    corrective.as_deref(),
+                ),
+                Some(text) => prompts::replan_prompt(
+                    &task.goal,
+                    task.acceptance.as_deref(),
+                    text,
+                    &steps,
+                    &projects,
+                    &default_executor,
+                    &context.known_agents,
+                    corrective.as_deref(),
+                ),
+            };
+            let failure = match self.ask_dispatcher(&task, kind, None, prompt).await {
+                Err(e) => {
+                    corrective = None;
+                    Some(e)
+                }
+                Ok(text) => {
+                    match prompts::parse_plan(&text)
+                        .ok_or_else(|| "输出里没有 JSON 对象".to_string())
+                        .and_then(|doc| prompts::validate_plan(&doc, &plan_context))
+                    {
+                        Ok(validated) => {
+                            plan = Some((validated, text));
+                            None
+                        }
+                        Err(reason) => {
+                            corrective = Some(reason.clone());
+                            Some(reason)
+                        }
+                    }
+                }
+            };
+            let Some(error) = failure else { break };
+            let give_up = try_no == MAX_PLAN_TRIES || error == DISPATCH_TIMEOUT_ERR;
+            last_error = error.clone();
+            // 时间线写不进去 = 任务已经关上（取消 / 删除）：到此为止，不再重试。
+            let noted = self
+                .push_event(NewEvent::new(
+                    &task.id,
+                    None,
+                    "dispatch_failed",
+                    format!(
+                        "第 {try_no} 次没有拿到可执行的方案：{error}{}",
+                        if give_up { "" } else { "，正在重试" }
+                    ),
+                    None,
+                    self.now(),
+                ))
+                .await?;
+            if noted.is_none() {
+                let id = task.id.clone();
+                return Err(self.landing_refused(&id, "这次分派").await);
+            }
+            if give_up {
+                break;
+            }
+        }
+        let Some((validated, text)) = plan else {
+            self.dispatch_gave_up(&task, &steps, &last_error, attempts)
+                .await;
+            return Err(if last_error.is_empty() {
+                "没有拿到可执行的方案".to_string()
+            } else {
+                last_error
+            });
+        };
+        if instruction.is_some() {
+            self.apply_replan(task, steps, &validated).await
+        } else {
+            self.apply_initial_plan(task, &validated, &text).await
+        }
+    }
+
+    /// 出方案失败收场：没有步骤的任务转「需要处理」；已有步骤的按步骤重算
+    /// （原方案保持不变）。
+    async fn dispatch_gave_up(&self, task: &Task, steps: &[Step], error: &str, tries: u32) {
+        let now = self.now();
+        let mut next = task.clone();
+        let timed_out = error == DISPATCH_TIMEOUT_ERR;
+        let advice = "。可以修改目标后重新分派，或换一个分派模型";
+        let text = if steps.is_empty() {
+            next.status = TaskStatus::Attention;
+            if timed_out {
+                format!("等待分派者回应超时，任务需要处理{advice}")
+            } else {
+                format!("连续 {tries} 次都没有拿到可执行的方案：{error}{advice}")
+            }
+        } else {
+            next.status = derive_task_status(steps, true, false);
+            if timed_out {
+                "等待分派者回应超时，方案没有改动".to_string()
+            } else {
+                format!("连续 {tries} 次都没能调整方案：{error}；原方案保持不变")
+            }
+        };
+        next.updated_at = now;
+        let event = NewEvent::new(&task.id, None, "dispatch_gave_up", text, None, now);
+        // 比较后再写（D1）：只有还在分派中的任务才转「需要处理」；等方案的这几分钟里
+        // 被取消 / 删除的，什么都不写。
+        if let Ok(Some(written)) = self
+            .db(move |s| s.transition_task(&next, &[TaskStatus::Dispatching], Some(&event)))
+            .await
+        {
+            self.emit_event(&written);
+        }
+    }
+
+    /// 任务此刻是否还在等分派者的方案。
+    async fn still_dispatching(&self, task_id: &str) -> Result<bool, String> {
+        let wanted = task_id.to_string();
+        Ok(self
+            .db(move |s| s.task_status(&wanted))
+            .await?
+            .is_some_and(|status| status == TaskStatus::Dispatching))
+    }
+
+    /// 异步结果落地时任务已经不在期待的状态：说清楚它现在怎么了（给界面的错误）。
+    async fn landing_refused(&self, task_id: &str, what: &str) -> String {
+        let wanted = task_id.to_string();
+        let current = self.db(move |s| s.task_status(&wanted)).await;
+        match current {
+            Ok(Some(TaskStatus::Cancelled)) => format!("任务已取消，{what}作废"),
+            Ok(Some(TaskStatus::Done)) => {
+                format!("{ERR_TASK_DONE}任务已完成，{what}作废")
+            }
+            Ok(None) => format!("任务已被删除，{what}作废"),
+            _ => format!("任务的状态刚刚变了，{what}作废；请刷新后再试"),
+        }
+    }
+
+    /// 新任务的方案落地：步骤入库（都是排队中），任务标题取方案里的标题。
+    pub(super) async fn apply_initial_plan(
+        &self,
+        task: Task,
+        plan: &[PlannedStep],
+        dispatcher_output: &str,
+    ) -> Result<Task, String> {
+        let now = self.now();
+        let settings = self.db(|s| s.get_settings()).await?;
+        let mut used: Vec<String> = Vec::new();
+        let mut real: HashMap<String, String> = HashMap::new();
+        for p in plan {
+            let id = allocate_step_id(&task.id, &p.id, &mut used);
+            real.insert(p.id.clone(), id);
+        }
+        let steps = steps_from_plan(
+            &task.id,
+            plan,
+            &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
+            1,
+            now,
+        );
+        let mut next = task;
+        if let Some(title) = prompts::parse_plan(dispatcher_output).and_then(|doc| doc.title) {
+            let title = title.trim().to_string();
+            if !title.is_empty() {
+                next.title = title;
+            }
+        }
+        next.plan_summary = Some(plan_summary(&steps));
+        // R1：开着确认门时方案落地 ≠ 开始执行，任务停在「方案待确认」。
+        let awaiting = settings.confirm_plan;
+        next.status = confirm::status_after_plan(&settings, &steps, false);
+        next.updated_at = now;
+        let listing = steps
+            .iter()
+            .map(|s| format!("{}. {}", s.position, s.title))
+            .collect::<Vec<_>>()
+            .join("；");
+        let (kind, text) = if awaiting {
+            (
+                confirm::AWAITING_CONFIRMATION,
+                confirm::awaiting_confirmation_text(steps.len(), false),
+            )
+        } else {
+            (
+                "plan_ready",
+                format!("分派者已给出方案（共 {} 步）：{listing}", steps.len()),
+            )
+        };
+        let event = NewEvent::new(&next.id, None, kind, text, None, now);
+        let stored = next.clone();
+        // 比较后再写（D1）：任务此刻还在分派中才落地；被取消 / 删除的，方案作废。
+        let written = self
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &[event]))
+            .await?;
+        let Some(written) = written else {
+            let id = next.id.clone();
+            return Err(self.landing_refused(&id, "方案").await);
+        };
+        self.emit_all(&written);
+        Ok(next)
+    }
+
+    /// 改写方案落地。取最简单且一致的一条规则：
+    /// - **已完成的步骤保持不变**；
+    /// - **还没开始的步骤**（排队中 / 就绪）被新方案整体替换：新方案里沿用原
+    ///   id 的，内容按新方案改写；没再出现的，删除；新 id，新增；
+    /// - **正在执行 / 已打断 / 失败 / 受阻的步骤**原样保留，除非新方案里不再有
+    ///   它的 id——那就标记为跳过（执行中的先中止，名下未完结的请求作废）；
+    /// - 旧步骤的位置不动，新步骤接在现有最大序号后面（留下的旧步骤在前）；依赖
+    ///   按 id 对应。
+    pub(super) async fn apply_replan(
+        &self,
+        task: Task,
+        existing: Vec<Step>,
+        plan: &[PlannedStep],
+    ) -> Result<Task, String> {
+        let now = self.now();
+        let ReplanMerge {
+            insert,
+            delete,
+            skipped,
+            skipped_running,
+            events,
+        } = merge_replan(&task.id, &existing, plan, now);
+        let mut final_steps: Vec<Step> = existing
+            .iter()
+            .filter(|e| !delete.contains(&e.id) && !skipped.iter().any(|s| s.id == e.id))
+            .cloned()
+            .collect();
+        final_steps.extend(skipped.iter().cloned());
+        final_steps.extend(insert.iter().cloned());
+        final_steps.sort_by_key(|s| s.position);
+        let settings = self.db(|s| s.get_settings()).await?;
+        let mut next = task;
+        next.plan_summary = Some(plan_summary(&final_steps));
+        // R1：新方案里还有没开始的步骤，就再过一次确认门；已经在跑的照常跑。
+        let queued = final_steps
+            .iter()
+            .filter(|s| s.status == StepStatus::Queued)
+            .count();
+        next.status = confirm::status_after_plan(&settings, &final_steps, true);
+        next.updated_at = now;
+        let stored = next.clone();
+        let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();
+        let mut all_events = events;
+        if next.status == TaskStatus::Confirming {
+            all_events.push(NewEvent::new(
+                &next.id,
+                None,
+                confirm::AWAITING_CONFIRMATION,
+                confirm::awaiting_confirmation_text(queued, true),
+                None,
+                now,
+            ));
+        }
+        let written = self
+            .db(move |s| s.apply_plan(&stored, &insert, &delete, &skipped, &all_events))
+            .await?;
+        // 比较后再写（D1）：任务被取消 / 删除了，新方案作废——不中止任何回合。
+        let Some(written) = written else {
+            let id = next.id.clone();
+            return Err(self.landing_refused(&id, "新方案").await);
+        };
+        self.emit_all(&written);
+        // 先落盘再起副作用：新方案不再保留的执行中步骤，现在才中止。
+        for step_id in &skipped_running {
+            if let Some(key) = self.tracked_key_for_step(step_id) {
+                self.mark_abort_requested(&key);
+                let _ = self.launcher.abort(key).await;
+            }
+        }
+        for step_id in &skipped_ids {
+            self.retire_step(step_id, "新方案不再包含这一步，请求作废", now, false)
+                .await;
+        }
+        Ok(next)
+    }
+
+    fn emit_all(&self, events: &[TaskEvent]) {
+        for ev in events {
+            self.emit_event(ev);
+        }
+    }
+}
+
+// ── 任务级操作与人的介入 ────────────────────────────────────────────────
+
+impl CommandCenterService {
+    /// 取消任务：中止执行中的回合（尽力而为），未到终态的步骤全部转「已取消」，
+    /// 未完结的请求作废。之后这个任务的会话不再归指挥台管。
+    pub async fn cancel_task(self: &Arc<Self>, task_id: &str) -> Result<(), String> {
+        let now = self.now();
+        let event = NewEvent::new(
+            task_id,
+            None,
+            "task_cancelled",
+            "任务已取消，执行中的步骤已中止".to_string(),
+            None,
+            now,
+        );
+        // 先把终态一步落库（D1）：步骤、请求、任务行、时间线在一个事务里。落库之后
+        // 任务不再有任何活着的步骤——并发的方案落地会被比较挡下，巡检也不会再拉起。
+        let wanted = task_id.to_string();
+        let cancelled = self
+            .db(move |s| s.cancel_task(&wanted, &event, now))
+            .await?;
+        let Some(cancelled) = cancelled else {
+            return Ok(()); // 已经取消了（并发点了两次）
+        };
+        // 再做副作用：按追踪表中止这个任务名下的执行者回合（落库前刚拉起的也在表里）。
+        self.abort_task_turns(task_id).await;
+        self.emit_event(&cancelled.event);
+        self.forget_task(
+            task_id,
+            &cancelled.cancelled_steps,
+            &cancelled.closed_requests,
+        );
+        Ok(())
+    }
+
+    /// 中止一个任务名下所有还在追踪的执行者回合（尽力而为）。
+    pub(super) async fn abort_task_turns(&self, task_id: &str) {
+        let keys: Vec<String> = {
+            let rt = self.lock_rt();
+            rt.sessions
+                .iter()
+                .filter(|(_, t)| t.task_id == task_id && t.role == Role::Executor)
+                .map(|(k, _)| k.clone())
+                .collect()
+        };
+        for key in keys {
+            self.mark_abort_requested(&key);
+            let _ = self.launcher.abort(key).await;
+        }
+    }
+
+    /// 打断：中止该会话当前回合，步骤转「已打断」，已有产出保留（D2 / §3.5）。
+    pub async fn interrupt_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let wanted = step_id.to_string();
+        let step = self.db(move |s| s.get_step(&wanted)).await?;
+        if step.status != StepStatus::Running {
+            return Err(format!(
+                "只有执行中的步骤可以打断（现在是「{}」）",
+                step.status.label()
+            ));
+        }
+        // S5：回合还没产出任何事件（指令还在路上、会话只是预登记）时中止送不到。
+        // 那就把「要打断」记在追踪上，回合一有动静再送；在那之前这条追踪不能撤。
+        let mut deferred = false;
+        let notified = match self.tracked_key_for_step(&step.id) {
+            Some(key) if self.turn_has_started(&key) == Some(false) => {
+                self.defer_abort(&key);
+                deferred = true;
+                true
+            }
+            Some(key) => {
+                self.mark_abort_requested(&key);
+                self.launcher.abort(key).await.is_ok()
+            }
+            None => true,
+        };
+        let now = self.now();
+        let mut next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+        next.error = None;
+        let text = if deferred {
+            format!(
+                "已打断{}，已有产出保留，可推进或重试（这一轮还在启动，一有动静就会停下）",
+                step.label()
+            )
+        } else if notified {
+            format!("已打断{}，已有产出保留，可推进或重试", step.label())
+        } else {
+            format!(
+                "已打断{}（没能通知执行者停下，它这一轮可能还在跑），已有产出保留，可推进或重试",
+                step.label()
+            )
+        };
+        let event = step_event(&next, "step_interrupted", text, now);
+        self.write_step_and_event(&next, event).await?;
+        self.retire_step(&step.id, "步骤已打断，请求作废", now, deferred)
+            .await;
+        Ok(next)
+    }
+
+    /// 推进：往执行者会话补一句话。回合进行中走引导插话；否则作为新一轮发送。
+    /// 步骤回到运行中，注意标记清掉，尝试次数不变。
+    pub async fn advance_step(
+        self: &Arc<Self>,
+        step_id: &str,
+        message: &str,
+    ) -> Result<Step, String> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Err("推进时要写一句话".to_string());
+        }
+        let wanted = step_id.to_string();
+        let (step, task) = self.db(move |s| s.get_step_with_task(&wanted)).await?;
+        let now = self.now();
+        let agent_id = executor_agent(&step, &task);
+        match step.status {
+            StepStatus::Running => {
+                let live_key = self
+                    .tracked_key_for_step(&step.id)
+                    .filter(|key| self.turn_active(key));
+                let is_live = live_key.is_some();
+                let sent = match live_key {
+                    Some(key) => self.launcher.steer(key, message.to_string()).await,
+                    None => {
+                        self.launch_turn(
+                            &step,
+                            &agent_id,
+                            prompts::follow_up_prompt(&step, message),
+                        )
+                        .await
+                    }
+                };
+                sent.map_err(|e| {
+                    format!("没能把这句话送到执行者：{}", truncate_chars(e.trim(), 300))
+                })?;
+                // 没有进行中的回合时这句话是作为新一轮发出的：排定的自动重试作废，
+                // 免得稍后又发一遍。
+                if !is_live {
+                    self.set_retrying(&step.id, false);
+                }
+                let mut next = step.clone();
+                if next.attention == Attention::Stuck {
+                    next.attention = Attention::None;
+                }
+                next.suspected_stuck = false;
+                next.stuck_since = None;
+                next.last_progress_at = Some(now);
+                next.updated_at = now;
+                let event = step_event(
+                    &next,
+                    "step_advanced",
+                    format!("已向执行中的{}补了一句话：{message}", step.label()),
+                    now,
+                );
+                self.write_step_and_event(&next, event).await?;
+                Ok(next)
+            }
+            StepStatus::Interrupted | StepStatus::Failed | StepStatus::Blocked => {
+                let mut next = step.clone();
+                next.status = StepStatus::Running;
+                next.attention = Attention::None;
+                next.suspected_stuck = false;
+                next.stuck_since = None;
+                next.lease_token = Some(new_token());
+                next.lease_at = Some(now);
+                next.started_at = step.started_at.or(Some(now));
+                next.last_progress_at = Some(now);
+                next.error = None;
+                next.finished_at = None;
+                next.updated_at = now;
+                // 先落库再拉起；拉不起来就退回原状态，不留下「运行中却没人跑」的步骤。
+                let stored = next.clone();
+                self.db(move |s| s.update_step(&stored)).await?;
+                self.set_retrying(&step.id, false);
+                let prompt = prompts::follow_up_prompt(&next, message);
+                if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
+                    let original = step.clone();
+                    let _ = self.db(move |s| s.update_step(&original)).await;
+                    return Err(format!("没能推进：{}", truncate_chars(e.trim(), 300)));
+                }
+                let event = step_event(
+                    &next,
+                    "step_advanced",
+                    format!("已推进{}：{message}", step.label()),
+                    now,
+                );
+                let _ = self.push_event(event).await?;
+                Ok(next)
+            }
+            StepStatus::Queued | StepStatus::Ready => {
+                Err("这个步骤还没开始执行，不需要推进".to_string())
+            }
+            other => Err(format!("这个步骤已经「{}」，不能再推进", other.label())),
+        }
+    }
+
+    /// 重试：步骤重新排队（回到就绪），马上重新执行；尝试与返工计数清零。
+    pub async fn retry_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let wanted = step_id.to_string();
+        let step = self.db(move |s| s.get_step(&wanted)).await?;
+        match step.status {
+            StepStatus::Failed | StepStatus::Interrupted | StepStatus::Blocked => {}
+            other => {
+                return Err(format!(
+                    "只有失败、已打断或受阻的步骤可以重试（现在是「{}」）",
+                    other.label()
+                ))
+            }
+        }
+        let now = self.now();
+        let mut next = step.clone();
+        next.status = StepStatus::Ready;
+        next.attention = Attention::None;
+        next.suspected_stuck = false;
+        next.stuck_since = None;
+        next.lease_token = None;
+        next.lease_at = None;
+        next.started_at = None;
+        next.last_progress_at = None;
+        next.attempt = 0;
+        next.rework_rounds = 0;
+        next.error = None;
+        next.finished_at = None;
+        next.updated_at = now;
+        let event = step_event(
+            &next,
+            "step_requeued",
+            format!("已重新排队{}，马上重新执行", step.label()),
+            now,
+        );
+        self.write_step_and_event(&next, event).await?;
+        self.set_retrying(&step.id, false);
+        self.tick().await;
+        let again = step.id.clone();
+        self.db(move |s| s.get_step(&again)).await
+    }
+
+    /// 跳过：步骤不再执行；依赖它的步骤会标「受阻」等人处理。
+    pub async fn skip_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let wanted = step_id.to_string();
+        let step = self.db(move |s| s.get_step(&wanted)).await?;
+        match step.status {
+            StepStatus::Completed | StepStatus::Skipped | StepStatus::Cancelled => {
+                return Err(format!(
+                    "这个步骤已经「{}」，不能再跳过",
+                    step.status.label()
+                ))
+            }
+            _ => {}
+        }
+        if step.status == StepStatus::Running {
+            if let Some(key) = self.tracked_key_for_step(&step.id) {
+                self.mark_abort_requested(&key);
+                let _ = self.launcher.abort(key).await;
+            }
+        }
+        let now = self.now();
+        let mut next = settled_step(&step, StepStatus::Skipped, Attention::None, now);
+        next.error = None;
+        let event = step_event(
+            &next,
+            "step_skipped",
+            format!("已跳过{}", step.label()),
+            now,
+        );
+        self.write_step_and_event(&next, event).await?;
+        self.retire_step(&step.id, "步骤已跳过，请求作废", now, false)
+            .await;
+        Ok(next)
+    }
+
+    /// 写回步骤（不带租约条件——这是人的直接操作）并追加一条时间线。
+    async fn write_step_and_event(&self, step: &Step, event: NewEvent) -> Result<(), String> {
+        let stored = step.clone();
+        let written = self
+            .db(move |s| {
+                s.update_step(&stored)?;
+                s.add_event(&event)
+            })
+            .await?;
+        if let Some(written) = written {
+            self.emit_event(&written);
+        }
+        Ok(())
+    }
+
+    /// 步骤被人停下（打断 / 跳过）之后：作废它名下未完结的请求，取消排定的自动
+    /// 重试，并停止追踪它的会话——除非 `keep_session`：S5 的延迟打断还要靠这条
+    /// 追踪把中止送到一个尚未开始的回合，等回合结束由巡检撤掉。
+    async fn retire_step(&self, step_id: &str, reason: &str, now: i64, keep_session: bool) {
+        let closed = {
+            let step_id = step_id.to_string();
+            let reason = reason.to_string();
+            self.db(move |s| close_step_requests(s, &step_id, &reason, now))
+                .await
+        }
+        .unwrap_or_default();
+        if !keep_session {
+            self.untrack_step(step_id);
+        }
+        self.set_retrying(step_id, false);
+        self.forget_requests(&closed);
+    }
+
+    /// 请求作废 / 结束之后：清掉内存里的占位、计数与内容。
+    fn forget_requests(&self, request_ids: &[String]) {
+        let mut rt = self.lock_rt();
+        for id in request_ids {
+            rt.in_flight_requests.remove(id);
+            rt.request_attempts.remove(id);
+            rt.resolve_attempts.remove(id);
+            rt.request_meta.remove(id);
+        }
+    }
+
+    /// 任务结束：它的会话、等待中的分派者回音、排定的自动重试都不再归指挥台管。
+    pub(super) fn forget_task(&self, task_id: &str, step_ids: &[String], request_ids: &[String]) {
+        {
+            let mut rt = self.lock_rt();
+            let keys: Vec<String> = rt
+                .sessions
+                .iter()
+                .filter(|(_, t)| t.task_id == task_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in &keys {
+                rt.sessions.remove(key);
+            }
+            let alive: Vec<String> = rt.sessions.keys().cloned().collect();
+            rt.aliases.retain(|_, target| alive.contains(target));
+            rt.pending_dispatch.remove(task_id);
+            for step_id in step_ids {
+                rt.retrying.remove(step_id);
+            }
+        }
+        self.forget_requests(request_ids);
+    }
+}

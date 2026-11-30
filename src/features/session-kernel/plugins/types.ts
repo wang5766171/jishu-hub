@@ -99,8 +99,7 @@ export interface PluginSessionMeta {
   /** 当前项目根绝对路径（v0.9.2 测试期：插件解析 tool_use 相对路径用，
    * 如产物中心把会话产出的相对路径解析为可读的绝对路径）。 */
   projectPath: string | null;
-  /** 项目编码名（get_session_messages 的 encodedName 键；插件跨会话读取
-   * 子节点会话产物用）。 */
+  /** 项目编码名（get_session_messages 的 encodedName 键；插件按编码名跨会话读取用）。 */
   projectEncodedName: string | null;
 }
 
@@ -131,8 +130,6 @@ export interface SessionKernelContext {
   streamState: PluginStreamState | null;
   /** 会话元信息。 */
   sessionMeta: PluginSessionMeta;
-  /** 任务上下文（会话关联任务实例时非空）。 */
-  task: TaskPanelContext | null;
 
   // ── 命令 ──
   scrollToTurn(index: number): void;
@@ -169,10 +166,10 @@ export interface SessionKernelContext {
   devLog(message: string, data?: unknown): void;
   /** 弹确认对话框（Promise<boolean>）。 */
   confirmDialog(opts: { title: string; description?: string; variant?: "default" | "destructive" }): Promise<boolean>;
-  /** 会话信息解析：id → 标题 + 类型。 */
+  /** 会话信息解析：id → 标题 + 类型（"unknown" = 当前项目 / 智能体下查不到这个会话）。 */
   resolveSessionInfo(
     sessionId: string,
-  ): { title: string; kind: "session" | "task" | "node" | "unknown" } | null;
+  ): { title: string; kind: "session" | "unknown" } | null;
 
   // ── hub 级能力（二十三轮）：跨会话/全局异步查询面 ──
   hub: HubCapabilities;
@@ -287,56 +284,6 @@ export type Unsubscribe = () => void;
  * 实现见 plugins/hub-capabilities.ts 的 buildOverlayPluginContext。 */
 export type OverlayPluginContext = Pick<SessionKernelContext, "hub">;
 
-/** 全景面板节点的呈现态摘要（内核侧组装，插件不直接触达 store）。 */
-export interface TaskPanelNode {
-  nodeId: string;
-  title: string;
-  status: string;
-  /** 依赖未就绪提示（如「等待 ②」）。 */
-  waitingFor?: string;
-}
-
-/** 已执行节点的子会话索引（TaskPanelContext.nodeSessions 条目）。 */
-export interface TaskNodeSession {
-  nodeId: string;
-  title: string;
-  /** 子代理会话 id（已回填时非空）。 */
-  sessionId: string | null;
-  /** 子代理 agent id（读会话存储用；空 = 未知）。 */
-  agentId: string | null;
-}
-
-/** 任务上下文（v0.9.2 需求2：流程执行能力与核心会话松耦合的数据面）。 */
-export interface TaskPanelContext {
-  taskId: string;
-  title: string;
-  /** v0.9.7 需求2 去阶段化：恒 "run"（兼容面板插件旧字段，后续版本移除）。 */
-  phase: string;
-  runStatus: string | null;
-  /** 执行进度（终态节点数 / 总数）。 */
-  completed: number;
-  total: number;
-  nodes: TaskPanelNode[];
-  /** 已执行节点的子会话索引（v0.9.2 测试期：插件跨会话识别子节点产出物，
-   * 如产物中心拉取各节点会话消息提取产物文件）。 */
-  nodeSessions: TaskNodeSession[];
-  /** 当前钻入的子任务会话节点（无选中为 null）——看板高亮用。
-   * 可选字段：插件与内核独立演进（版本错位容错），缺失时看板不高亮。 */
-  selectedNodeId?: string | null;
-  /** v0.9.7 需求2 收版反馈 F：无图单对话流（runner）任务——nodes 为步骤清单
-   * （stages_json 映射，无子会话不可钻入），看板据此隐藏主会话入口/禁用
-   * 点击并呈现步骤灯。 */
-  runnerMode?: boolean;
-  /** runnerMode 下的待答问题（ask_user 同步；非 runnerMode 恒空）。 */
-  pendingQuestion?: string | null;
-  /** 钻入子任务会话；null = 取消选择（主区回退任务阶段会话/主会话）。 */
-  onSelectNode(nodeId: string | null): void;
-  /** 打开全屏流程画布（高级视图）。 */
-  onOpenCanvas(): void;
-  /** 取消整个流程（二次确认由内核承担）。 */
-  onCancelRun(): void;
-}
-
 // ── 挂载点 ──
 
 /** 贴边挂件挂载点：贴消息流左/右缘的细条（无标题栏）。 */
@@ -384,7 +331,7 @@ export interface SidebarPanelMount {
 
 /** 菜单页挂载点（二十二轮用户裁决 2026-11-15：菜单与面板是**同等挂载
  * 形式**——面板=代码实现的弹窗/停靠呈现；菜单=代码实现的独立页面呈现，
- * 入口在侧栏「新任务」下方，点击打开整页（非会话页）。内容自由：注册表
+ * 入口在侧栏「新对话」下方，点击打开整页（非会话页）。内容自由：注册表
  * 组件或 @file: 自定义代码页面，可消费数据面源。 */
 export interface MenuPageMount {
   kind: "menu";
@@ -456,7 +403,6 @@ export type SessionSignal =
   /** v0.9.4 需求6 v2：AI 会话标题已生成落盘（session_info）——会话列表可刷新。 */
   | { type: "session-titled"; sessionId: string; title: string }
   | { type: "approval-request"; sessionId: string; agentId: string }
-  | { type: "task-run-failed"; taskId: string; title: string }
   /** 文件预览请求（v0.9.2 测试期）：agent 工具（如 preview_html）经内核
    * 事件管线转发——插件自行决定是否响应（产物中心打开侧栏渲染）。 */
   | { type: "file-preview-request"; file: string; sessionId?: string }
@@ -514,10 +460,9 @@ export interface SessionPluginDescriptor {
   /** v0.9.3 需求12 P1：配置面声明——详情抽屉自动生成设置表单，组件经
    * usePluginConfig 取值（代码常量抽离为可编辑参数的挂点）。 */
   configSchema?: import("./config-plane").PluginConfigField[];
-  /** v0.9.3 需求13 C4：阶段流水线声明（pipeline 型组合插件——编排定义，
-   * 运行时驱动随 C4-slice-2 接 conductor）。 */
+  /** v0.9.3 需求13 C4：阶段流水线声明（pipeline 型组合插件——编排定义）。 */
   pipeline?: import("../capabilities/pipeline/contracts").PipelineDeclaration;
-  /** 需求7 修1d：菜单入口声明（组合清单 [menu] 段——新任务下方入口）。 */
+  /** 需求7 修1d：菜单入口声明（组合清单 [menu] 段——侧栏「新对话」下方入口）。 */
   menu?: { label: string; prompt: string; icon?: string };
   descriptionKey?: string;
   descriptionFallback?: string;

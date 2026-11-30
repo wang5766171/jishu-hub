@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { UniModal } from "@/components/ui/uni-modal";
 import { useTranslation } from "react-i18next";
-import { Loader2, Rocket, RotateCcw, Save, X } from "lucide-react";
+import { Loader2, RotateCcw, Save, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -263,7 +263,6 @@ function BehaviorSection({
   const { t } = useTranslation();
   const selectCls =
     "h-7 rounded-md border border-border/70 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
-  const showScope = faces.panel || faces.rail || faces.composer || faces.render;
   return (
     <section className="mt-5">
       <h4 className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -376,27 +375,9 @@ function BehaviorSection({
             <ShortcutCapture value={behavior.shortcut} onChange={(combo) => onChange({ ...behavior, shortcut: combo })} />
           </div>
         ) : null}
-        {showScope ? (
-          <div className="flex items-center justify-between gap-6 py-3">
-            <div className="min-w-0">
-              <div className="text-sm text-foreground/90">{t("plugins.behaviorScope", "作用域")}</div>
-              <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">
-                {t("plugins.behaviorScopeDesc", "在哪些会话呈现（仅任务会话 = 任务工作区内的会话）")}
-              </div>
-            </div>
-            <select
-              className={cn(selectCls, "shrink-0")}
-              value={behavior.scope ?? "all"}
-              onChange={(e) => onChange({ ...behavior, scope: e.target.value as PluginBehaviorConfig["scope"] })}
-            >
-              <option value="all">{t("plugins.behaviorScopeAll", "全部会话")}</option>
-              <option value="task-only">{t("plugins.behaviorScopeTask", "仅任务会话")}</option>
-            </select>
-          </div>
-        ) : null}
         {faces.render ? (
           <p className="py-2 text-[10.5px] text-muted-foreground/60">
-            {t("plugins.behaviorRenderPending", "渲染类插件目前可设置作用域；默认视图与自动渲染开关暂不提供。")}
+            {t("plugins.behaviorRenderPending", "渲染类插件暂无可设置的使用行为；默认视图与自动渲染开关暂不提供。")}
           </p>
         ) : null}
       </div>
@@ -577,13 +558,10 @@ export function PluginDetailModal({
   plugin,
   initialTab = "info",
   onClose,
-  onLaunchPipeline,
 }: {
   plugin: DrawerPluginInfo;
   initialTab?: "info" | "settings" | "source";
   onClose: () => void;
-  /** C4-slice2c：pipeline 型插件「作为任务启动」——跳会话页预填 /jishu-pipeline。 */
-  onLaunchPipeline?: (pluginId: string, name: string) => void;
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<"info" | "settings" | "source">(initialTab);
@@ -809,20 +787,9 @@ export function PluginDetailModal({
               <p className="text-sm leading-relaxed text-foreground/85">{description}</p>
               {pipelineStages ? (
                 <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {t("plugins.modalPipelineStages", "阶段流水线")}
-                    </h4>
-                    {onLaunchPipeline ? (
-                      <Button
-                        size="sm"
-                        onClick={() => onLaunchPipeline(plugin.id, plugin.display_name)}
-                      >
-                        <Rocket className="mr-1 h-3.5 w-3.5" />
-                        {t("plugins.launchPipelineTask", "作为任务启动")}
-                      </Button>
-                    ) : null}
-                  </div>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("plugins.modalPipelineStages", "阶段流水线")}
+                  </h4>
                   <ol className="space-y-1.5">
                     {pipelineStages.map((stage, index) => (
                       <li key={stage.key} className="flex items-start gap-2 rounded-lg border border-border/50 px-3 py-2">

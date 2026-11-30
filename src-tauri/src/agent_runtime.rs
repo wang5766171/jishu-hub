@@ -209,8 +209,8 @@ pub fn transport_for_agent(
 /// ACP/PiRPC/CodexAppServer JSON-RPC process). This is the runtime ground
 /// truth, NOT the probe/declarative surface: it only fires after a successful
 /// spawn, so what the F12 console sees is the real command path. The frontend
-/// listens on `agent-dispatch` and logs it. Only the GUI (chat) path emits;
-/// the orchestrator blocking path has no `AppHandle`.
+/// listens on `agent-dispatch` and logs it. Only the GUI (chat) path emits
+/// (it is the only path that has an `AppHandle`).
 fn emit_dispatch(
     app: &AppHandle,
     agent_id: &str,
@@ -584,24 +584,21 @@ where
     })
 }
 
+/// 阻塞式跑一轮（CLI `jishu agent run` / `chat send`）。
+///
+/// `cancellation` 取消令牌的内部管线保留（读行 / 等响应处可提前退出，
+/// `read_process_line` 有单测），但本入口不接令牌——此前唯一的带令牌调用方
+/// 是任务编排器的节点执行，随任务实现清除。
 pub fn run_turn_blocking(
     registry: &AgentRegistry,
     request: AgentTurnRequest,
     stdin_bridge: Option<RuntimeStdinBridge>,
 ) -> Result<AgentTurnOutput, String> {
-    run_turn_blocking_cancellable(registry, request, stdin_bridge, None)
-}
-
-pub fn run_turn_blocking_cancellable(
-    registry: &AgentRegistry,
-    request: AgentTurnRequest,
-    stdin_bridge: Option<RuntimeStdinBridge>,
-    cancellation: Option<Arc<AtomicBool>>,
-) -> Result<AgentTurnOutput, String> {
     let agent = registry
         .get(&request.agent_id)
         .ok_or_else(|| format!("Agent not found: {}", request.agent_id))?;
     let transport = transport_for_agent(registry, &request.agent_id)?;
+    let cancellation: Option<Arc<AtomicBool>> = None;
 
     match transport {
         TransportSurface::AcpPreferred => run_acp_turn_blocking(agent, request, cancellation),
@@ -609,9 +606,9 @@ pub fn run_turn_blocking_cancellable(
         TransportSurface::Cli | TransportSurface::Embedded => {
             run_cli_turn_blocking(agent, request, stdin_bridge, cancellation)
         }
-        // The autonomous (task-orchestrator) path keeps using codex exec (CLI)
-        // rather than the app-server turn model — interaction generalization
-        // targets the interactive GUI path (design §5.5).
+        // Blocking runs drive codex through its CLI form rather than the
+        // app-server turn model — interaction generalization targets the
+        // interactive GUI path (design §5.5).
         TransportSurface::CodexAppServer => {
             run_cli_turn_blocking(agent, request, stdin_bridge, cancellation)
         }
@@ -1127,10 +1124,10 @@ async fn acp_wait_for_response(
                 if let Some(option_id) = crate::acp_runtime::permission_option_id(&params, false) {
                     crate::acp_runtime::write_permission_response(stdin, &id, &option_id).await?;
                 }
-                // v0.8.0 需求2 Phase 2：无头审批应由策略链（挂载点 1）在到达
-                // 前以 headless-deny 拒绝并回写；此处为防御断言兜底。
+                // 阻塞式运行没有审批交互通道：工具权限请求一律回写拒绝，并以
+                // 错误结束本轮（交互会话的审批走策略链 + 前端弹窗）。
                 return Err(
-                    "ACP tool permission denied by policy headless-deny (task execution has no interactive approval channel)"
+                    "ACP tool permission denied (non-interactive run has no approval channel)"
                         .to_string(),
                 );
             }

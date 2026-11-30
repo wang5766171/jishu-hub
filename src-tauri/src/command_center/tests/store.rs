@@ -1,0 +1,816 @@
+//! 档案库：建库与迁移保护、各表的增删改查、状态重算。
+
+use rusqlite::Connection;
+
+use super::support::{now, sample_request, sample_step, sample_task, temp_db};
+use crate::command_center::model::*;
+use crate::command_center::schema::SCHEMA_VERSION;
+use crate::command_center::store::Store;
+
+#[test]
+fn open_creates_schema_and_stamps_version() {
+    let (store, path, _dir) = temp_db();
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    for table in [
+        "tasks",
+        "steps",
+        "events",
+        "requests",
+        "settings",
+        "dispatcher_turns",
+    ] {
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [&table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "缺表 {table}");
+    }
+    // 重复打开无事发生。
+    assert_eq!(store.list_tasks().unwrap().len(), 0);
+    drop(conn);
+    Store::open(&path).unwrap();
+}
+
+#[test]
+fn migration_from_older_version_keeps_existing_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cc.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        // 模拟一个更老的库：有一张别的表、版本号 0。
+        conn.execute_batch("CREATE TABLE legacy (id TEXT); INSERT INTO legacy VALUES ('keep me');")
+            .unwrap();
+    }
+    Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let kept: String = conn
+        .query_row("SELECT id FROM legacy", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, "keep me", "迁移不得 DROP 既有数据");
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+}
+
+#[test]
+fn newer_schema_is_rejected_without_touching_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cc.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE future_only (id TEXT); PRAGMA user_version = 99;")
+            .unwrap();
+    }
+    let err = Store::open(&path).unwrap_err();
+    assert!(err.contains("高于当前程序支持的版本"), "{err}");
+    // 没有被改坏。
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 99);
+    let n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM future_only", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[test]
+fn task_roundtrip_keeps_context_across_updates() {
+    let (store, _, _dir) = temp_db();
+    let mut task = sample_task("t1", TaskStatus::Active);
+    task.dispatcher_provider = Some("p".into());
+    task.dispatcher_model = Some("m".into());
+    task.project_scope = vec!["/a".into(), "/b".into()];
+    let context = TaskContext {
+        known_projects: vec![KnownProject {
+            path: "/a".into(),
+            name: "A".into(),
+        }],
+        known_agents: vec!["agent".into()],
+    };
+    store.insert_task(&task, &context).unwrap();
+    assert_eq!(store.get_task("t1").unwrap(), task);
+    assert_eq!(store.load_task_context("t1").unwrap(), context);
+
+    task.title = "改名".into();
+    task.status = TaskStatus::Done;
+    task.finished_at = Some(now() + 5);
+    task.dispatcher_session_id = Some("sess-1".into());
+    task.plan_summary = Some("两步".into());
+    store
+        .transition_task(&task, &[TaskStatus::Active], None)
+        .unwrap();
+    assert_eq!(store.get_task("t1").unwrap(), task);
+    // 整行覆盖不动建任务时解析的清单。
+    assert_eq!(store.load_task_context("t1").unwrap(), context);
+    assert_eq!(
+        store
+            .get_task("t1")
+            .unwrap()
+            .dispatcher_session_id
+            .as_deref(),
+        Some("sess-1")
+    );
+    assert!(store.get_task("nope").is_err());
+}
+
+#[test]
+fn list_tasks_is_newest_first_and_counts_by_status() {
+    let (store, _, _dir) = temp_db();
+    for (i, status) in [
+        (1, TaskStatus::Active),
+        (3, TaskStatus::Attention),
+        (2, TaskStatus::Attention),
+    ] {
+        let mut task = sample_task(&format!("t{i}"), status);
+        task.created_at = 1000 * i;
+        store.insert_task(&task, &TaskContext::default()).unwrap();
+    }
+    let listed: Vec<String> = store
+        .list_tasks()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(listed, vec!["t3", "t2", "t1"]);
+    assert_eq!(
+        store
+            .count_tasks_with_status(TaskStatus::Attention)
+            .unwrap(),
+        2
+    );
+    assert_eq!(store.count_tasks_with_status(TaskStatus::Done).unwrap(), 0);
+}
+
+#[test]
+fn step_roundtrip_full_row() {
+    let (store, _, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    let mut step = sample_step("t1-s1", "t1", StepStatus::Queued);
+    step.depends_on = vec!["t1-s0".into()];
+    step.agent_id = Some("other".into());
+    store.insert_step(&step).unwrap();
+    assert_eq!(store.get_step("t1-s1").unwrap(), step);
+    assert_eq!(store.list_steps("t1").unwrap(), vec![step.clone()]);
+
+    step.status = StepStatus::Running;
+    step.attempt = 2;
+    step.rework_rounds = 1;
+    step.session_id = Some("sess".into());
+    step.error = Some("boom".into());
+    step.attention = Attention::Stuck;
+    step.suspected_stuck = true;
+    step.stuck_since = Some(7);
+    step.lease_token = Some("lease".into());
+    step.lease_at = Some(8);
+    step.last_progress_at = Some(9);
+    step.started_at = Some(10);
+    step.result_summary = Some("做了".into());
+    store.update_step(&step).unwrap();
+    assert_eq!(store.get_step("t1-s1").unwrap(), step);
+
+    assert!(store
+        .update_step(&sample_step("ghost", "t1", StepStatus::Queued))
+        .is_err());
+}
+
+#[test]
+fn conditional_update_only_writes_with_matching_lease() {
+    let (store, _, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    let mut step = sample_step("s1", "t1", StepStatus::Running);
+    step.lease_token = Some("lease-1".into());
+    store.insert_step(&step).unwrap();
+
+    let mut stale = step.clone();
+    stale.status = StepStatus::Failed;
+    assert!(!store
+        .update_step_with_lease(&stale, Some("old-lease"))
+        .unwrap());
+    assert_eq!(store.get_step("s1").unwrap().status, StepStatus::Running);
+
+    let mut fresh = step.clone();
+    fresh.status = StepStatus::Completed;
+    fresh.lease_token = None;
+    assert!(store
+        .update_step_with_lease(&fresh, Some("lease-1"))
+        .unwrap());
+    assert_eq!(store.get_step("s1").unwrap().status, StepStatus::Completed);
+    assert_eq!(store.get_task("t1").unwrap().status, TaskStatus::Done);
+}
+
+#[test]
+fn writing_a_step_rederives_the_task_status() {
+    let (store, _, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Pending),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    for (id, status) in [("a", StepStatus::Queued), ("b", StepStatus::Queued)] {
+        let mut step = sample_step(id, "t1", status);
+        step.position = if id == "a" { 1 } else { 2 };
+        store.insert_step(&step).unwrap();
+    }
+    assert_eq!(store.get_task("t1").unwrap().status, TaskStatus::Active);
+
+    let mut a = store.get_step("a").unwrap();
+    a.status = StepStatus::Failed;
+    a.attention = Attention::Failed;
+    store.update_step(&a).unwrap();
+    assert_eq!(store.get_task("t1").unwrap().status, TaskStatus::Attention);
+
+    a.status = StepStatus::Completed;
+    a.attention = Attention::None;
+    store.update_step(&a).unwrap();
+    let mut b = store.get_step("b").unwrap();
+    b.status = StepStatus::Completed;
+    store.update_step(&b).unwrap();
+    let task = store.get_task("t1").unwrap();
+    assert_eq!(task.status, TaskStatus::Done);
+    assert!(task.finished_at.is_some());
+}
+
+#[test]
+fn dispatching_and_cancelled_tasks_are_not_rederived() {
+    let (store, _, _dir) = temp_db();
+    for (id, status) in [("d", TaskStatus::Dispatching), ("c", TaskStatus::Cancelled)] {
+        store
+            .insert_task(&sample_task(id, status), &TaskContext::default())
+            .unwrap();
+        let mut step = sample_step(&format!("{id}-s"), id, StepStatus::Queued);
+        store.insert_step(&step).unwrap();
+        step.status = StepStatus::Failed;
+        store.update_step(&step).unwrap();
+        assert_eq!(store.get_task(id).unwrap().status, status);
+    }
+}
+
+#[test]
+fn step_queries_scope_session_and_nonterminal() {
+    let (store, _, _dir) = temp_db();
+    for id in ["t1", "t2"] {
+        store
+            .insert_task(
+                &sample_task(id, TaskStatus::Active),
+                &TaskContext::default(),
+            )
+            .unwrap();
+    }
+    let mut a = sample_step("a", "t1", StepStatus::Completed);
+    a.session_id = Some("native-1".into());
+    store.insert_step(&a).unwrap();
+    let mut b = sample_step("b", "t1", StepStatus::Ready);
+    b.position = 2;
+    store.insert_step(&b).unwrap();
+    store
+        .insert_step(&sample_step("c", "t2", StepStatus::Running))
+        .unwrap();
+
+    store.set_step_session("b", "native-2").unwrap();
+    assert_eq!(
+        store.get_step("b").unwrap().session_id.as_deref(),
+        Some("native-2")
+    );
+    assert_eq!(
+        store
+            .find_step_by_session("native-2")
+            .unwrap()
+            .map(|s| s.id),
+        Some("b".into())
+    );
+    assert!(store.find_step_by_session("nope").unwrap().is_none());
+
+    let nonterminal: Vec<String> = store
+        .list_all_nonterminal_steps()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    let mut nonterminal = nonterminal;
+    nonterminal.sort();
+    assert_eq!(
+        nonterminal,
+        vec!["b", "c"],
+        "跨任务，排队中 / 就绪 / 执行中都在"
+    );
+
+    let of_tasks: Vec<String> = store
+        .list_steps_of_tasks(&["t1".to_string()])
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(of_tasks, vec!["a", "b"]);
+    assert!(store.list_steps_of_tasks(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn events_are_append_only_with_increasing_seq() {
+    let (store, _, _dir) = temp_db();
+    for id in ["t1", "t2"] {
+        store
+            .insert_task(
+                &sample_task(id, TaskStatus::Active),
+                &TaskContext::default(),
+            )
+            .unwrap();
+    }
+    let first = store
+        .add_event(&NewEvent::new("t1", None, "k1", "一".into(), None, now()))
+        .unwrap()
+        .expect("写进去了");
+    let second = store
+        .add_event(&NewEvent::new(
+            "t1",
+            Some("s1"),
+            "k2",
+            "二".into(),
+            Some(serde_json::json!({"a": 1})),
+            now(),
+        ))
+        .unwrap()
+        .expect("写进去了");
+    store
+        .add_event(&NewEvent::new(
+            "t2",
+            None,
+            "k3",
+            "别的任务".into(),
+            None,
+            now(),
+        ))
+        .unwrap()
+        .expect("写进去了");
+    assert!(second.seq > first.seq);
+    let all = store.list_events("t1", None).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].text, "一");
+    assert_eq!(all[1].data, Some(serde_json::json!({"a": 1})));
+    let newer = store.list_events("t1", Some(first.seq)).unwrap();
+    assert_eq!(newer.len(), 1);
+    assert_eq!(newer[0].kind, "k2");
+    assert_eq!(
+        store.list_events("t2", Some(second.seq)).unwrap().len(),
+        1,
+        "t2 的事件排在后面：取得到"
+    );
+    assert!(store.list_events("t2", Some(i64::MAX)).unwrap().is_empty());
+}
+
+#[test]
+fn request_roundtrip_and_open_filter() {
+    let (store, _, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    store
+        .insert_task(
+            &sample_task("t2", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    let mut held = sample_request("r1", "t1", "held");
+    store.insert_request(&held).unwrap();
+    assert_eq!(store.get_request("r1").unwrap(), held);
+
+    held.state = "decided".into();
+    held.dispatcher_summary = Some("转述".into());
+    held.dispatcher_suggestion = Some("option:b".into());
+    held.final_answer = Some("选择「乙」".into());
+    store.update_request(&held).unwrap();
+    assert_eq!(store.get_request("r1").unwrap(), held);
+
+    store
+        .insert_request(&sample_request("r2", "t2", "escalated"))
+        .unwrap();
+    store
+        .insert_request(&sample_request("r3", "t1", "resolved"))
+        .unwrap();
+    store
+        .insert_request(&sample_request("r4", "t1", "failed"))
+        .unwrap();
+
+    let open_ids: Vec<String> = store
+        .list_open_requests(None)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(open_ids, vec!["r1", "r2"]);
+    let of_task: Vec<String> = store
+        .list_open_requests(Some("t1"))
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(of_task, vec!["r1"]);
+    // 界面用的那份把处理失败的也带上（仍可直接答复），已答复的不带。
+    let shown: Vec<String> = store
+        .list_unsettled_requests(Some("t1"))
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(shown, vec!["r1", "r4"]);
+    let shown_all: Vec<String> = store
+        .list_unsettled_requests(None)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(shown_all, vec!["r1", "r2", "r4"]);
+    assert!(store.get_request("nope").is_err());
+}
+
+#[test]
+fn settings_default_persist_and_fall_back_when_corrupt() {
+    let (store, _, _dir) = temp_db();
+    assert_eq!(store.get_settings().unwrap(), CcSettings::default());
+    let changed = CcSettings {
+        stuck_threshold_secs: 120,
+        max_parallel_steps: 5,
+        dispatch_timeout_secs: 120,
+        confirm_plan: false,
+    };
+    store.set_settings(&changed).unwrap();
+    assert_eq!(store.get_settings().unwrap(), changed);
+    store.set_settings(&changed).unwrap();
+
+    let conn = Connection::open(store.db_path()).unwrap();
+    conn.execute(
+        "UPDATE settings SET value = '{not json' WHERE key = 'cc_settings'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(store.get_settings().unwrap(), CcSettings::default());
+}
+
+#[test]
+fn dispatcher_turns_keep_order() {
+    let (store, _, _dir) = temp_db();
+    for id in ["t1", "t2"] {
+        store
+            .insert_task(
+                &sample_task(id, TaskStatus::Active),
+                &TaskContext::default(),
+            )
+            .unwrap();
+    }
+    let turn = |kind: &str, prompt: &str, ok| DispatcherTurn {
+        at: 1,
+        kind: kind.into(),
+        step_id: None,
+        prompt: prompt.into(),
+        output: None,
+        ok,
+    };
+    store
+        .add_dispatcher_turn("t1", &turn("dispatch", "一", true))
+        .unwrap();
+    store
+        .add_dispatcher_turn("t1", &turn("review", "二", false))
+        .unwrap();
+    store
+        .add_dispatcher_turn("t2", &turn("decide", "别的", true))
+        .unwrap();
+    let prompts: Vec<String> = store
+        .list_dispatcher_turns("t1")
+        .unwrap()
+        .into_iter()
+        .map(|t| t.prompt)
+        .collect();
+    assert_eq!(prompts, vec!["一", "二"]);
+    assert!(store.list_dispatcher_turns("t9").unwrap().is_empty());
+}
+
+#[test]
+fn counters_summarise_steps_per_task() {
+    let (store, _, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    store
+        .insert_task(
+            &sample_task("t0", TaskStatus::Pending),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    let mut stuck = sample_step("a", "t1", StepStatus::Running);
+    stuck.attention = Attention::Stuck;
+    store.insert_step(&stuck).unwrap();
+    store
+        .insert_step(&sample_step("b", "t1", StepStatus::Completed))
+        .unwrap();
+    store
+        .insert_step(&sample_step("c", "t1", StepStatus::Failed))
+        .unwrap();
+    let mut failed = store.get_step("c").unwrap();
+    failed.attention = Attention::Failed;
+    store.update_step(&failed).unwrap();
+
+    let counters = store.task_counters().unwrap();
+    assert_eq!(
+        counters.get("t1"),
+        Some(&TaskSummaryCounters {
+            total_steps: 3,
+            completed_steps: 1,
+            running_steps: 1,
+            attention_steps: 2,
+        })
+    );
+    assert!(!counters.contains_key("t0"));
+}
+
+#[test]
+fn batch_and_plan_writes_are_atomic_units() {
+    let (store, _, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Dispatching),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    store
+        .insert_task(
+            &sample_task("t2", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    let mut running = sample_step("old", "t2", StepStatus::Running);
+    running.lease_token = Some("l".into());
+    store.insert_step(&running).unwrap();
+    let mut queued = sample_step("q", "t2", StepStatus::Queued);
+    queued.position = 2;
+    store.insert_step(&queued).unwrap();
+
+    // tick 的落盘：步骤 + 最近进展 + 时间线。
+    let mut done = running.clone();
+    done.status = StepStatus::Completed;
+    done.lease_token = None;
+    let mut ready = queued.clone();
+    ready.status = StepStatus::Ready;
+    let written = store
+        .apply_step_batch(
+            &[done.clone(), ready.clone()],
+            &[("q".into(), 42)],
+            &[NewEvent::new(
+                "t2",
+                Some("old"),
+                "step_completed",
+                "完成".into(),
+                None,
+                now(),
+            )],
+        )
+        .unwrap();
+    assert_eq!(written.len(), 1);
+    assert_eq!(store.get_step("old").unwrap(), done);
+    assert_eq!(store.get_step("q").unwrap().last_progress_at, Some(42));
+    assert_eq!(store.get_task("t2").unwrap().status, TaskStatus::Active);
+
+    // 方案落地：删除、插入、覆盖、任务行、时间线。
+    let mut fresh = sample_step("fresh", "t2", StepStatus::Queued);
+    fresh.position = 3;
+    let mut skipped = running.clone();
+    skipped.status = StepStatus::Skipped;
+    skipped.lease_token = None;
+    let mut task = store.get_task("t1").unwrap();
+    task.status = TaskStatus::Active;
+    let written = store
+        .apply_plan(
+            &task,
+            &[fresh.clone()],
+            &["q".into()],
+            &[skipped.clone()],
+            &[NewEvent::new(
+                "t1",
+                None,
+                "plan_ready",
+                "方案".into(),
+                None,
+                now(),
+            )],
+        )
+        .unwrap()
+        .expect("还在分派中的任务照常落地");
+    assert_eq!(written.len(), 1);
+    assert_eq!(store.get_task("t1").unwrap().status, TaskStatus::Active);
+    assert!(store.get_step("q").is_err());
+    assert_eq!(store.get_step("fresh").unwrap(), fresh);
+    assert_eq!(store.get_step("old").unwrap().status, StepStatus::Skipped);
+}
+
+// ── v0.10.0 评审修复轮：档案库 v2 ────────────────────────────────────────
+
+/// v1 的库（请求表没有 v2 加的三列）原地升级：数据都在，新列取默认值，表还是
+/// 原来那张（不是删了重建）。
+#[test]
+fn schema_v1_upgrades_in_place_and_keeps_requests() {
+    let (store, path, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Attention),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    let mut rec = sample_request("r1", "t1", "escalated");
+    rec.dispatcher_summary = Some("执行者想知道用哪个方案".into());
+    rec.dispatcher_suggestion = Some("option:b".into());
+    store.insert_request(&rec).unwrap();
+    store
+        .add_event(&NewEvent::new(
+            "t1",
+            None,
+            "request_escalated",
+            "需要你答复".into(),
+            None,
+            now(),
+        ))
+        .unwrap()
+        .expect("写进去了");
+
+    // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1。
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE requests DROP COLUMN risk;
+             ALTER TABLE requests DROP COLUMN escalated_reason;
+             ALTER TABLE requests DROP COLUMN dispatcher_reason;
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        let created: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'requests'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!created.contains("dispatcher_reason"), "确实是 v1 的表");
+    }
+
+    // 重新打开：原地加列。
+    let store = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let mut columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('requests')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    columns.sort();
+    for column in ["risk", "escalated_reason", "dispatcher_reason"] {
+        assert!(columns.iter().any(|c| c == column), "缺列 {column}");
+    }
+    let mut back = store.get_request("r1").unwrap();
+    assert_eq!(back.state, "escalated");
+    assert_eq!(
+        back.dispatcher_summary.as_deref(),
+        Some("执行者想知道用哪个方案")
+    );
+    assert_eq!(back.dispatcher_suggestion.as_deref(), Some("option:b"));
+    assert_eq!(back.risk, "normal", "老请求按普通操作处理");
+    assert_eq!(back.escalated_reason, None);
+    assert_eq!(back.dispatcher_reason, None);
+    assert_eq!(
+        store.list_events("t1", None).unwrap().len(),
+        1,
+        "时间线还在"
+    );
+
+    // 升级后新列照常读写。
+    back.risk = "high".into();
+    back.escalated_reason = Some("high_risk".into());
+    back.dispatcher_reason = Some("乙更稳妥".into());
+    store.update_request(&back).unwrap();
+    assert_eq!(store.get_request("r1").unwrap(), back);
+    // 再开一次无事发生。
+    drop(conn);
+    Store::open(&path).unwrap();
+    assert_eq!(store.get_request("r1").unwrap(), back);
+}
+
+/// 确认门出现之前存的设置：读出来确认门是开着的（默认值），其余照旧。
+#[test]
+fn settings_saved_before_the_confirmation_gate_existed_load_with_it_on() {
+    let (store, path, _dir) = temp_db();
+    store
+        .set_settings(&CcSettings {
+            stuck_threshold_secs: 300,
+            max_parallel_steps: 3,
+            dispatch_timeout_secs: 120,
+            confirm_plan: false,
+        })
+        .unwrap();
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "UPDATE settings SET value = '{\"stuck_threshold_secs\":300,\"max_parallel_steps\":3,\
+         \"dispatch_timeout_secs\":120}' WHERE key = 'cc_settings'",
+        [],
+    )
+    .unwrap();
+    let settings = store.get_settings().unwrap();
+    assert!(settings.confirm_plan, "老设置默认要确认方案");
+    assert_eq!(settings.stuck_threshold_secs, 300);
+    assert_eq!(settings.max_parallel_steps, 3);
+    assert_eq!(settings.dispatch_timeout_secs, 120);
+    assert_eq!(
+        store.get_settings().unwrap(),
+        CcSettings {
+            confirm_plan: true,
+            ..CcSettings {
+                stuck_threshold_secs: 300,
+                max_parallel_steps: 3,
+                dispatch_timeout_secs: 120,
+                confirm_plan: false,
+            }
+        }
+    );
+}
+
+/// 删除任务：附属数据一并删，别的任务不动（S7）。是不是该删由服务层判断。
+#[test]
+fn deleting_a_task_removes_only_its_own_rows() {
+    let (store, _, _dir) = temp_db();
+    for id in ["t1", "t2"] {
+        store
+            .insert_task(&sample_task(id, TaskStatus::Done), &TaskContext::default())
+            .unwrap();
+        store
+            .insert_step(&sample_step(&format!("s-{id}"), id, StepStatus::Completed))
+            .unwrap();
+        store
+            .insert_request(&sample_request(&format!("r-{id}"), id, "resolved"))
+            .unwrap();
+        store
+            .add_event(&NewEvent::new(
+                id,
+                None,
+                "plan_ready",
+                "方案".into(),
+                None,
+                now(),
+            ))
+            .unwrap()
+            .expect("写进去了");
+        store
+            .add_dispatcher_turn(
+                id,
+                &DispatcherTurn {
+                    at: now(),
+                    kind: DispatcherTurn::DISPATCH.to_string(),
+                    step_id: None,
+                    prompt: "出方案".into(),
+                    output: Some("方案".into()),
+                    ok: true,
+                },
+            )
+            .unwrap();
+    }
+
+    store.delete_task("t1").unwrap();
+    assert!(store.get_task("t1").is_err());
+    assert!(store.get_step("s-t1").is_err());
+    assert!(store.get_request("r-t1").is_err());
+    assert!(store.list_events("t1", None).unwrap().is_empty());
+    assert!(store.list_dispatcher_turns("t1").unwrap().is_empty());
+    assert_eq!(store.list_tasks().unwrap().len(), 1);
+    assert_eq!(store.get_step("s-t2").unwrap().task_id, "t2");
+    assert!(store.get_request("r-t2").is_ok());
+    assert_eq!(store.list_events("t2", None).unwrap().len(), 1);
+    assert_eq!(store.list_dispatcher_turns("t2").unwrap().len(), 1);
+    // 不存在的任务：删了也没事。
+    store.delete_task("nope").unwrap();
+}

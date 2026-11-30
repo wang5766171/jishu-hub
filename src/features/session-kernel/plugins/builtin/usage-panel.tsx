@@ -150,20 +150,12 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
               <div className="space-y-0.5">
                 {data.top_sessions.map((row) => {
                   const info = ctx.resolveSessionInfo(row.session_id);
-                  const kindLabel = info?.kind === "task"
-                    ? t("sessionPlugins.usage.kindTask", "任务")
-                    : info?.kind === "node"
-                      ? t("sessionPlugins.usage.kindNode", "子节点")
-                      : info?.kind === "session"
-                        ? t("sessionPlugins.usage.kindSession", "会话")
-                        : t("sessionPlugins.usage.kindUnknown", "其他项目");
-                  const kindCls = info?.kind === "task"
-                    ? "bg-primary/15 text-primary"
-                    : info?.kind === "node"
-                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                      : info?.kind === "session"
-                        ? "bg-muted text-muted-foreground"
-                        : "bg-muted/60 text-muted-foreground/60";
+                  const kindLabel = info?.kind === "session"
+                    ? t("sessionPlugins.usage.kindSession", "会话")
+                    : t("sessionPlugins.usage.kindUnknown", "其他项目");
+                  const kindCls = info?.kind === "session"
+                    ? "bg-muted text-muted-foreground"
+                    : "bg-muted/60 text-muted-foreground/60";
                   return (
                     <div key={row.session_id} className="flex items-center gap-1.5 rounded px-1.5 py-1 hover:bg-accent/50">
                       <span className={cn("shrink-0 rounded px-1 text-[9px] leading-4", kindCls)}>{kindLabel}</span>

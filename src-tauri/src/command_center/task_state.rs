@@ -1,0 +1,293 @@
+//! 任务行的生命周期写入（`store.rs` 的同一个 `impl Store`，D1）。
+//!
+//! 从异步结果写任务行的每一条路都集中在这里，规矩只有一条：**落库那一刻任务
+//! 此刻的状态才是准的**。分派者的方案、放弃、复核、裁决落地时，手里拿的是几分
+//! 钟前的任务快照；这几分钟里人可能取消了 / 删除了任务。所以：
+//! - 状态迁移是比较后再写（[`Store::transition_task`]）：任务此刻不在期待的
+//!   状态，就什么都不写；
+//! - 取消是一步到位的一个事务（[`Store::cancel_task`]），不留「步骤已取消、任务
+//!   还在分派中」的中间态给并发的方案落地钻空子；
+//! - 只改一列的更新（审批档、分派者会话号）碰不到状态。
+//!
+//! 任务行的**创建**只有 [`Store::insert_task`] 一条路（在 `store.rs`）：这里的
+//! [`update_task_row`] 等更新都是 `UPDATE … WHERE id = ?`，删掉的任务不会被任何一条
+//! 更新写回来。比较后再写的事务用 [`immediate`] 开（先拿写锁，读状态与写回之间没有
+//! 别的写入者）。单独成文件只是为了让 `store.rs` 不越过千行。
+
+use rusqlite::{params, Connection};
+
+use super::model::*;
+use super::store::Store;
+use super::store::{
+    db_err, insert_event_row, query_all, query_one, row_request, row_step, row_task, to_json,
+    update_request_row, update_step_row, OPEN_REQUEST_STATES, REQUEST_COLS, STEP_COLS, TASK_COLS,
+};
+
+/// 一次取消落库的结果。
+#[derive(Debug)]
+pub struct Cancelled {
+    /// 写下的时间线。
+    pub event: TaskEvent,
+    /// 被作废的请求 id。
+    pub closed_requests: Vec<String>,
+    /// 这次转到「已取消」的步骤 id。
+    pub cancelled_steps: Vec<String>,
+}
+
+impl Store {
+    /// 任务此刻的状态；`None` = 任务不在了。
+    pub fn task_status(&self, id: &str) -> Result<Option<TaskStatus>, String> {
+        let conn = self.connect()?;
+        let current: Option<String> = query_one(
+            &conn,
+            "SELECT status FROM tasks WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        Ok(current.map(|s| TaskStatus::parse(&s).unwrap_or(TaskStatus::Pending)))
+    }
+
+    /// 任务状态迁移——「比较后再写」。任务**此刻**的状态在 `expected` 里，才把
+    /// `task` 整行覆盖上去（可带一条时间线），一个事务里完成。任务不在了、或状态
+    /// 已经变了，什么都不写，返回 `Ok(None)`。
+    pub fn transition_task(
+        &self,
+        task: &Task,
+        expected: &[TaskStatus],
+        event: Option<&NewEvent>,
+    ) -> Result<Option<TaskEvent>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        if !task_in_state(&tx, &task.id, expected)? {
+            return Ok(None);
+        }
+        update_task_row(&tx, task)?;
+        let written = event.map(|ev| insert_event_row(&tx, ev)).transpose()?;
+        tx.commit().map_err(db_err)?;
+        Ok(written)
+    }
+
+    /// 改审批档：只动这一列，碰不到状态。任务不在了 / 已取消返回 `false`。
+    pub fn set_task_tier(&self, task_id: &str, tier: Tier, now: i64) -> Result<bool, String> {
+        let conn = self.connect()?;
+        let written = conn
+            .execute(
+                "UPDATE tasks SET tier = ?2, updated_at = ?3 \
+                 WHERE id = ?1 AND status <> 'cancelled'",
+                params![task_id, tier.as_str(), now],
+            )
+            .map_err(db_err)?;
+        Ok(written > 0)
+    }
+
+    /// 记下分派者会话的真实会话号：只动这一列。任务不在了返回 `false`。
+    pub fn set_task_dispatcher_session(
+        &self,
+        task_id: &str,
+        session_key: &str,
+    ) -> Result<bool, String> {
+        let conn = self.connect()?;
+        let written = conn
+            .execute(
+                "UPDATE tasks SET dispatcher_session_id = ?2 WHERE id = ?1",
+                params![task_id, session_key],
+            )
+            .map_err(db_err)?;
+        Ok(written > 0)
+    }
+
+    /// 取消任务，一个事务里做完：未到终态的步骤转「已取消」、未完结的请求作废、
+    /// 任务转「已取消」、写一条时间线（`event` 由调用方拟好）。
+    ///
+    /// 已取消的再取消返回 `Ok(None)`（什么都不写）；已完成的报 `TASK_DONE:`；
+    /// 任务不在了报「没有找到」。
+    pub fn cancel_task(
+        &self,
+        task_id: &str,
+        event: &NewEvent,
+        now: i64,
+    ) -> Result<Option<Cancelled>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let Some(mut task) = query_one(
+            &tx,
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),
+            params![task_id],
+            row_task,
+        )?
+        else {
+            return Err("没有找到这个任务".to_string());
+        };
+        if task.status == TaskStatus::Cancelled {
+            return Ok(None);
+        }
+        if task.status == TaskStatus::Done {
+            return Err(format!("{ERR_TASK_DONE}任务已完成，不能再取消"));
+        }
+        let steps = query_all(
+            &tx,
+            &format!("SELECT {STEP_COLS} FROM steps WHERE task_id = ?1 ORDER BY position, id"),
+            params![task_id],
+            row_step,
+        )?;
+        let mut cancelled_steps = Vec::new();
+        for step in steps.iter().filter(|s| !s.status.is_terminal()) {
+            let next = cancelled_step(step, now);
+            update_step_row(&tx, &next, None)?;
+            cancelled_steps.push(next.id);
+        }
+        let mut closed_requests = Vec::new();
+        let open = format!("IN {OPEN_REQUEST_STATES}");
+        for mut rec in requests_where(&tx, Some(task_id), &open)? {
+            rec.state = RequestState::Failed.as_str().to_string();
+            rec.final_answer = Some("任务已取消，请求作废".to_string());
+            rec.resolved_at = Some(now);
+            update_request_row(&tx, &rec)?;
+            closed_requests.push(rec.id);
+        }
+        task.status = TaskStatus::Cancelled;
+        task.finished_at = Some(now);
+        task.updated_at = now;
+        update_task_row(&tx, &task)?;
+        let written = insert_event_row(&tx, event)?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some(Cancelled {
+            event: written,
+            closed_requests,
+            cancelled_steps,
+        }))
+    }
+}
+
+/// 取消时一个未到终态的步骤落下来的样子。
+fn cancelled_step(step: &Step, now: i64) -> Step {
+    let mut next = step.clone();
+    next.status = StepStatus::Cancelled;
+    next.attention = Attention::None;
+    next.suspected_stuck = false;
+    next.stuck_since = None;
+    next.lease_token = None;
+    next.lease_at = None;
+    next.error = None;
+    next.finished_at = Some(now);
+    next.updated_at = now;
+    next
+}
+
+// ── 行级原语：只更新不建行、比较后再写 ───────────────────────────────────
+
+/// 建任务行（只在这里 INSERT）。项目 / 智能体清单跟着任务一起落库。
+pub(super) fn insert_task_row(
+    conn: &Connection,
+    task: &Task,
+    context: &TaskContext,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO tasks (id, title, goal, acceptance, project_scope, tier, status, \
+         dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
+         executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
+         known_projects, known_agents) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        params![
+            task.id,
+            task.title,
+            task.goal,
+            task.acceptance,
+            to_json(&task.project_scope),
+            task.tier.as_str(),
+            task.status.as_str(),
+            task.dispatcher_agent_id,
+            task.dispatcher_provider,
+            task.dispatcher_model,
+            task.dispatcher_session_id,
+            task.executor_agent_id,
+            task.plan_summary,
+            task.created_at,
+            task.updated_at,
+            task.finished_at,
+            to_json(&context.known_projects),
+            to_json(&context.known_agents),
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// 整行覆盖一个**已存在**的任务（不动项目 / 智能体清单）。任务不在了就什么都不
+/// 写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
+pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, String> {
+    let written = conn
+        .execute(
+            "UPDATE tasks SET title = ?2, goal = ?3, acceptance = ?4, project_scope = ?5, \
+             tier = ?6, status = ?7, dispatcher_agent_id = ?8, dispatcher_provider = ?9, \
+             dispatcher_model = ?10, dispatcher_session_id = ?11, executor_agent_id = ?12, \
+             plan_summary = ?13, created_at = ?14, updated_at = ?15, finished_at = ?16 \
+             WHERE id = ?1",
+            params![
+                task.id,
+                task.title,
+                task.goal,
+                task.acceptance,
+                to_json(&task.project_scope),
+                task.tier.as_str(),
+                task.status.as_str(),
+                task.dispatcher_agent_id,
+                task.dispatcher_provider,
+                task.dispatcher_model,
+                task.dispatcher_session_id,
+                task.executor_agent_id,
+                task.plan_summary,
+                task.created_at,
+                task.updated_at,
+                task.finished_at,
+            ],
+        )
+        .map_err(db_err)?;
+    Ok(written > 0)
+}
+
+/// 开一个立刻拿写锁的事务：里面的「读状态 → 决定 → 写」对其它连接是原子的
+/// （比较后再写的前提）。等锁靠 `busy_timeout`。
+pub(super) fn immediate(conn: &Connection) -> Result<rusqlite::Transaction<'_>, String> {
+    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(db_err)
+}
+
+/// 还能接时间线的任务状态：除了「已取消」。已完成的任务要接——最后一步完成的
+/// 那条时间线是在状态翻成「已完成」之后写的。
+pub(super) const NOT_CANCELLED: &[TaskStatus] = &[
+    TaskStatus::Pending,
+    TaskStatus::Dispatching,
+    TaskStatus::Confirming,
+    TaskStatus::Active,
+    TaskStatus::Attention,
+    TaskStatus::Done,
+];
+
+/// 任务此刻的状态是不是 `expected` 之一。任务不在了算不对。
+pub(super) fn task_in_state(
+    conn: &Connection,
+    task_id: &str,
+    expected: &[TaskStatus],
+) -> Result<bool, String> {
+    let current: Option<String> = query_one(
+        conn,
+        "SELECT status FROM tasks WHERE id = ?1",
+        params![task_id],
+        |r| r.get(0),
+    )?;
+    Ok(current.is_some_and(|s| expected.iter().any(|e| e.as_str() == s)))
+}
+
+/// 没到终态的请求（`condition` 接在 `state` 后面）；可在事务里用。
+pub(super) fn requests_where(
+    conn: &Connection,
+    task_id: Option<&str>,
+    condition: &str,
+) -> Result<Vec<RequestRecord>, String> {
+    let sql = format!(
+        "SELECT {REQUEST_COLS} FROM requests WHERE (state {condition}) \
+         AND (?1 IS NULL OR task_id = ?1) ORDER BY created_at"
+    );
+    query_all(conn, &sql, params![task_id], row_request)
+}

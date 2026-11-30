@@ -40,9 +40,7 @@ pub(crate) fn load_theme() -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) fn save_theme(theme: String) -> Result<(), String> {
-    let mut state = hub::load_state().map_err(|e| e.to_string())?;
-    state.theme = Some(theme);
-    hub::save_state(&state).map_err(|e| e.to_string())
+    hub::update_state(|state| state.theme = Some(theme)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

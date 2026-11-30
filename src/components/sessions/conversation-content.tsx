@@ -84,31 +84,8 @@ export function PhaseDivider({ phase, title }: { phase: string; title: string })
   const theme = (() => {
     // v0.7.2 需求 6：浅色主题下阶段分割线改灰白基调（bg/text/border/shadow 用 muted），
     // 仅保留 dot 的 phase 颜色做语义区分；暗色（dark:*）保持不变。
+    // 未列出的 phase（引擎/扩展自定义的阶段块）走 default 灰阶。
     switch (phase) {
-      case "discuss":
-        return {
-          bg: "bg-muted/80 colorful:bg-indigo-50/80 dark:bg-indigo-950/40",
-          text: "text-muted-foreground colorful:text-indigo-600 dark:text-indigo-400",
-          border: "border-border colorful:border-indigo-200/60 dark:border-indigo-900/60",
-          dot: "bg-indigo-500",
-          shadow: "colorful:shadow-sm colorful:shadow-indigo-100/50 dark:shadow-none"
-        };
-      case "plan":
-        return {
-          bg: "bg-muted/80 colorful:bg-amber-50/80 dark:bg-amber-950/40",
-          text: "text-muted-foreground colorful:text-amber-600 dark:text-amber-400",
-          border: "border-border colorful:border-amber-200/60 dark:border-amber-900/60",
-          dot: "bg-amber-500",
-          shadow: "colorful:shadow-sm colorful:shadow-amber-100/50 dark:shadow-none"
-        };
-      case "execute":
-        return {
-          bg: "bg-muted/80 colorful:bg-emerald-50/80 dark:bg-emerald-950/40",
-          text: "text-muted-foreground colorful:text-emerald-600 dark:text-emerald-400",
-          border: "border-border colorful:border-emerald-200/60 dark:border-emerald-900/60",
-          dot: "bg-emerald-500",
-          shadow: "colorful:shadow-sm colorful:shadow-emerald-100/50 dark:shadow-none"
-        };
       // v0.9.1 需求14 测试期：失败分隔线（红，JSONL errorMessage 持久投影）。
       case "error":
         return {
@@ -118,7 +95,7 @@ export function PhaseDivider({ phase, title }: { phase: string; title: string })
           dot: "bg-red-500",
           shadow: "colorful:shadow-sm colorful:shadow-red-100/50 dark:shadow-none"
         };
-      // v0.8.0 需求10：上下文压缩分隔线（石板灰，与任务阶段区分）。
+      // v0.8.0 需求10：上下文压缩分隔线（石板灰）。
       case "compaction":
         return {
           bg: "bg-muted/80 colorful:bg-slate-100/80 dark:bg-slate-900/40",

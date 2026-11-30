@@ -15,16 +15,12 @@ import { cn } from "@/lib/utils";
  */
 export function SessionComposerTrailing({ ctx }: { ctx: SessionKernelContext }) {
   const enabled = useEnabledSessionPlugins();
-  // 批次4：作用域过滤（task-only 仅任务会话呈现）——与面板/挂件同口径。
   const behaviors = useAllPluginBehaviors();
-  const inTaskSession = ctx.task != null;
   const widgets = listSessionPlugins()
     .filter((plugin) => enabled.has(plugin.id))
     .filter((plugin) => {
-      const bhv = behaviors[plugin.id];
-      if (bhv?.scope === "task-only" && !inTaskSession) return false;
       // 差异性完善（06 ui.visible）：显隐开关（隐藏≠停用——插件仍启用）。
-      if (bhv?.visible === false) return false;
+      if (behaviors[plugin.id]?.visible === false) return false;
       return true;
     })
     .flatMap((plugin) =>

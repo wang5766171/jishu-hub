@@ -910,6 +910,18 @@ impl ProjectAdapter for CodexAdapter {
     fn load_claude_md(&self, _path: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+
+    // v0.10.0 需求1（实施细化 M-r）：项目指令文件路径表——Codex 只读项目根的
+    // AGENTS.md。
+    fn instruction_files(
+        &self,
+        project_path: &str,
+    ) -> Result<Vec<crate::agent::InstructionFile>, String> {
+        Ok(crate::agent::instruction_files_in(
+            project_path,
+            &["AGENTS.md"],
+        ))
+    }
 }
 
 impl EventNormalizer for CodexAdapter {

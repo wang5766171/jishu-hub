@@ -156,7 +156,7 @@ pub fn required_composed_ids() -> Vec<&'static str> {
 }
 
 /// curated required 且 agents 清单形态的 id 集（ensure_builtin_adaptive_plugins
-/// 只物化这些；task-requirements/task-plan 等推荐件默认不落盘）。
+/// 只物化这些；pi-lens 等推荐件默认不落盘）。
 pub fn required_agent_ids() -> Vec<&'static str> {
     curated()
         .iter()

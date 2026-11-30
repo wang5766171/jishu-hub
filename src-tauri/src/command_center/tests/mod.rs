@@ -1,0 +1,22 @@
+//! 指挥台引擎的单元测试与场景测试。
+//!
+//! - `support`：假的运行时、手拨的时钟、装配与等待函数。
+//! - 纯函数：`model`（类型与状态推导）、`prompts`（提示词里的解析与校验）、
+//!   `plan`（巡检的纯计算 + 看护）、`store`（档案库）、`risk`（请求的风险分级）。
+//! - 场景（驱动整个引擎）：`dispatch`（出方案与租约）、`execution`（执行、复核、
+//!   恢复、人的介入）、`approval`（三档审批）、`lifecycle`（取消、启动恢复、
+//!   查询、设置、重新分派）、`review_round`（v0.10.0 评审修复轮）。
+
+mod approval;
+mod dispatch;
+mod execution;
+mod guards;
+mod guards_store;
+mod lifecycle;
+mod model;
+mod plan;
+mod prompts;
+mod review_round;
+mod risk;
+mod store;
+mod support;

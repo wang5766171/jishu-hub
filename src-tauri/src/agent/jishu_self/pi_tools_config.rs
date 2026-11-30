@@ -13,16 +13,7 @@
 //! 本文件职责：defaultTools 的初始化写入（幂等——已有任何显式值不覆盖）。
 
 /// 全量核心工具清单（与 template_default_tools 同源）。
-const CORE_TOOLS: &[&str] = &[
-    "read",
-    "bash",
-    "edit",
-    "write",
-    "update_steps",
-    "ask_user",
-    "dispatch_to_node",
-    // Windows 含 powershell（运行时按平台追加）
-];
+const CORE_TOOLS: &[&str] = &["read", "bash", "edit", "write"];
 
 /// 启动时幂等写入 defaultTools 到 pi settings.json。
 ///
@@ -98,7 +89,6 @@ mod tests {
                 .unwrap();
         let tools = v["defaultTools"].as_array().unwrap();
         assert!(tools.iter().any(|t| t == "read"));
-        assert!(tools.iter().any(|t| t == "update_steps"));
         assert!(tools.iter().any(|t| t == "powershell")); // Windows
 
         // 二次调用不覆盖（改为单工具后不再被重写）

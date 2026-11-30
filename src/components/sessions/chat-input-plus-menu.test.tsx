@@ -24,27 +24,9 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),
 }));
 
-/** v0.9.8 需求7 夹具：含两件历史残留件（task-requirements/task-plan，
- * v0.9.7 去阶段化后保留的编程场景推荐件）+ 一件普通 CLI 插件。 */
+/** 夹具：一件普通 CLI 插件（v0.9.8 需求7 曾在此附带 task-requirements / task-plan
+ *  两件旧任务阶段的残留件并断言被过滤；两件插件与过滤已随任务实现在 v0.10.0 移除）。 */
 const sessionTools = [
-  {
-    id: "task-requirements",
-    display_name: "需求讨论",
-    description: "复杂/模糊需求先聊清楚",
-    usage: "",
-    enabled: true,
-    injectable: true,
-    category: "cli",
-  },
-  {
-    id: "task-plan",
-    display_name: "流程规划",
-    description: "多步骤任务先拆成执行计划",
-    usage: "",
-    enabled: true,
-    injectable: true,
-    category: "cli",
-  },
   {
     id: "dev-god",
     display_name: "写后诊断",
@@ -121,14 +103,10 @@ describe("ChatInput + menu aggregation (v0.9.8 需求7)", () => {
     });
   };
 
-  it("U1: filters legacy stage plugins (task-requirements/task-plan) and renders two groups", async () => {
+  it("U1: CLI 插件平铺可见，输入素材 / 能力挂载两组到位", async () => {
     await openMenu();
 
-    // 残留件入口不出现（入口收敛；能力保留由后端下发，不在本断言范围）
-    expect(screen.queryByText("需求讨论")).not.toBeInTheDocument();
-    expect(screen.queryByText("流程规划")).not.toBeInTheDocument();
-
-    // 普通 CLI 插件仍平铺可见；两组标题到位（输入素材 / 能力挂载）
+    // 普通 CLI 插件平铺可见；两组标题到位（输入素材 / 能力挂载）
     expect(screen.getByText("写后诊断")).toBeInTheDocument();
     expect(screen.getByText("Input Materials")).toBeInTheDocument();
     expect(screen.getByText("Capabilities")).toBeInTheDocument();

@@ -30,10 +30,6 @@ vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: vi.fn(async () => null),
 }));
 
-vi.mock("@/features/task-instance/task-phase-debug", () => ({
-  logTaskPhaseDebug: () => {},
-}));
-
 vi.mock("./session-cache", async (importOriginal) => {
   const orig = await importOriginal<typeof import("./session-cache")>();
   return {
@@ -59,9 +55,7 @@ const message = (role: "user" | "assistant", text: string): Message => ({
 function makeDeps() {
   return {
     activeIdRef: { current: "jishu-self" } as MutableRefObject<string | null>,
-    activeTaskInstanceIdRef: { current: null },
     chatInputRef: { current: { restoreTexts: vi.fn() } } as unknown as MutableRefObject<{ restoreTexts: (t: string[]) => void } | null>,
-    injectedLaunchSessionsRef: { current: new Set<string>() },
     isAwayFromBottomRef: { current: false },
     lastRealSessionIdRef: { current: null },
     messageAreaRef: { current: null },
@@ -72,7 +66,6 @@ function makeDeps() {
     projectPathRef: { current: "D:/x" },
     refetchSessionsRef: { current: null } as MutableRefObject<((silent?: boolean) => Promise<Session[]>) | null>,
     selectedSessionRef: { current: "s1" } as MutableRefObject<string | null>,
-    selectedTaskSkillIdRef: { current: "" },
     sessionsRef: { current: null } as MutableRefObject<Session[] | null>,
     // 「把这个会话的消息写进列表」——本组用例的被测对象
     syncSessionListMessagesRef: { current: vi.fn<(sessionId: string, messages: Message[]) => void>() },
@@ -81,8 +74,6 @@ function makeDeps() {
     takeCompactionRequest: () => true,
     stagedApiRef: { current: null },
     supportsSteerRef: { current: true } as MutableRefObject<boolean>,
-    taskLaunchOpenRef: { current: false },
-    taskLaunchPhaseRef: { current: null },
     visitedSessions: { current: new Set<string>() },
     setLiveThinkingLevel: vi.fn() as unknown as Dispatch<SetStateAction<string | null>>,
     setOptimisticSessions: vi.fn(),
@@ -90,9 +81,7 @@ function makeDeps() {
     setPendingInteractions: vi.fn((update: (cur: unknown[]) => unknown[]) => update),
     setSelectedSession: vi.fn(),
     setSessionMessages: vi.fn(),
-    applyTaskLaunchInstanceSnapshot: vi.fn(),
     refreshSessionUsage: vi.fn(),
-    discoverConductorTask: vi.fn(async () => {}),
     t: ((k: string) => k) as unknown as TFunction,
   };
 }

@@ -268,8 +268,6 @@ export interface PluginBehaviorConfig {
   /** 自动展开策略（面板类）：install-once（默认，装完展示一次）/
    * every-session（每新会话自动打开）/ never。 */
   autoOpen?: "install-once" | "every-session" | "never";
-  /** 作用域：all（默认）/ task-only（仅任务会话）。 */
-  scope?: "all" | "task-only";
   /** 贴边侧位（rail 挂件）：未设置 = defaultSide/布局记忆。（06 ui.side） */
   side?: "left" | "right";
   /** 显隐（composer 挂件）：false = 隐藏呈现但插件仍启用。（06 ui.visible） */
@@ -303,7 +301,6 @@ function behaviorFromValues(user: PluginConfigValues | undefined): PluginBehavio
   if (user["ui.autoOpen"] === "install-once" || user["ui.autoOpen"] === "every-session" || user["ui.autoOpen"] === "never") {
     out.autoOpen = user["ui.autoOpen"];
   }
-  if (user["ui.scope"] === "task-only") out.scope = "task-only";
   // 差异性完善（06 §5.2 对齐）：贴边/显隐/确认/快捷键四键。
   if (user["ui.side"] === "left" || user["ui.side"] === "right") out.side = user["ui.side"];
   if (typeof user["ui.visible"] === "boolean") out.visible = user["ui.visible"];
@@ -323,7 +320,7 @@ export function useAllPluginBehaviors(): Record<string, PluginBehaviorConfig> {
     for (const [id, values] of Object.entries(all)) {
       const b = behaviorFromValues(values);
       if (
-        b.defaultSlot || b.autoOpen || b.scope || b.side ||
+        b.defaultSlot || b.autoOpen || b.side ||
         b.visible === false || b.confirm || b.shortcut
       ) out[id] = b;
     }
@@ -350,7 +347,6 @@ export async function setPluginBehavior(
   const ui: PluginConfigValues = {};
   if (behavior.defaultSlot) ui["ui.slot"] = behavior.defaultSlot;
   if (behavior.autoOpen && behavior.autoOpen !== "install-once") ui["ui.autoOpen"] = behavior.autoOpen;
-  if (behavior.scope === "task-only") ui["ui.scope"] = "task-only";
   // 差异性完善：四新键（非默认态才落盘——存储即差异语义）。
   if (behavior.side) ui["ui.side"] = behavior.side;
   if (behavior.visible === false) ui["ui.visible"] = false;

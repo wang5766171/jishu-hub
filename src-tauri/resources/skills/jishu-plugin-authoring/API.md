@@ -22,11 +22,11 @@
 | 成员 | 说明 |
 |---|---|
 | `props.ctx` | 会话内核上下文（见三/四） |
-| `props.payload` | 清单 `[source]` 声明的聚合数据（messages/turns/task/signal） |
+| `props.payload` | 清单 `[source]` 声明的聚合数据（messages/turns/signal） |
 
 ## 三、`ctx` 当前会话能力（快照 + 命令 + 订阅）
 
-**数据快照**：`turns`（轮次摘要，含每轮花销 cost）、`activeTurnIndex`、`sessionId/sessionTitle`、`messages`（完整消息投影）、`approvals`（待审批面）、`streamState`（流式状态）、`sessionMeta`（agent/模型/上下文占用/项目编码名）、`task`（任务上下文）、`projectPath`。
+**数据快照**：`turns`（轮次摘要，含每轮花销 cost）、`activeTurnIndex`、`sessionId/sessionTitle`、`messages`（完整消息投影）、`approvals`（待审批面）、`streamState`（流式状态）、`sessionMeta`（agent/模型/上下文占用/项目编码名）、`projectPath`。
 
 **命令**：`scrollToTurn(i)`、`searchMessages(q)`、`scrollToMessage(i)`、`insertToComposer(text)`（插入输入框不发送）、`switchSession(id)`（切换会话）、`openFileViewer(path)`、`openPanel(pluginId)/closePanel()`（展开自己的面板）、`compactSession()/isCompacting`、`capabilities`、`autoCompaction/setAutoCompaction`、`devLog(msg, data?)`、`confirmDialog(opts)`、`resolveSessionInfo(id)`。
 
@@ -59,8 +59,8 @@
 ## 四c、开放路线图（二十四轮用户裁决「逐步明确开放 pi 能力」）
 
 - **P0 已开放**：上文全部（api 工具箱/fetch/ctx 会话面/ctx.hub 数据面/agent 定制面）
-- **P1 候补（通道现成，按需启用）**：全局用量总览与轮次级明细（usage_overview/segment——花销趋势图）、pi RPC 闲置读面（get_messages/get_entries/get_tree/get_session_stats/get_commands）、交互请求回写（extension_ui_response）、审批应答、fork 会话、自动压缩开关、任务图读面
-- **P2 候补（需契约设计）**：权限/工具模式切换、排队模式、自动重试、会话命名/导出、子代理与任务写面、skill 分发触发
+- **P1 候补（通道现成，按需启用）**：全局用量总览与轮次级明细（usage_overview/segment——花销趋势图）、pi RPC 闲置读面（get_messages/get_entries/get_tree/get_session_stats/get_commands）、交互请求回写（extension_ui_response）、审批应答、fork 会话、自动压缩开关
+- **P2 候补（需契约设计）**：权限/工具模式切换、排队模式、自动重试、会话命名/导出、子代理写面、skill 分发触发
 - **边界（不开放/需用户级确认）**：任意 shell（pi bash）、绕过 hub 的模型热切（set_model——破坏记账/签名一致性）、凭据重路由（registerProvider）、pi 扩展导入与包安装（任意代码执行）、MCP/skill 全局注入、丢排队消息（clear_queue）
 
 ## 五、示例：会话列表数据页（menu 挂载 + hub 能力）
@@ -128,7 +128,7 @@ api.useEffect(() => {
 
 ### 其余挂载（dock-panel/sidebar/rail/composer/menu/stream-card/titlebar-action/settings-page/panel/event-hook）
 
-payload = 清单 `[source]` 声明的聚合数据（messages/turns/task/signal，
+payload = 清单 `[source]` 声明的聚合数据（messages/turns/signal，
 见 hub-page-capabilities.md「渲染键」）；无 tool-result 型 payload。
 
 ### `[[adapt]]` 段（适配关系声明——需求4 D4-8）

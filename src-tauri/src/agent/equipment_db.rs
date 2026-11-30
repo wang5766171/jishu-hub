@@ -508,7 +508,7 @@ mod tests {
         let list = recommended_list("s1").unwrap();
         assert_eq!(list.len(), 2, "同 ref 不重复");
         assert_eq!(recommended_batch_count("s1").unwrap(), 1, "同刻两 ref = 一批");
-        recommended_add("s1", &["curated:task-plan".into()]).unwrap();
+        recommended_add("s1", &["curated:session.outline".into()]).unwrap();
         assert_eq!(recommended_batch_count("s1").unwrap(), 2);
         recommended_clear().unwrap();
         assert!(recommended_list("s1").unwrap().is_empty());

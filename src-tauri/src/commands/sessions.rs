@@ -35,8 +35,8 @@ pub(crate) fn canonicalize_stripped(path: &std::path::Path) -> String {
 
 /// v0.9.7 需求6 F3：会话内产物引用的点击校验（P1-5：project_root 由前端
 /// 显式传入——不依赖进程表反查，刷新/重启后回放链接依然可校验）。
-/// 前缀限定 ∈ {project_root, project_root/.jishu-hub/tasks}（越界拒绝），
-/// 大小上限（图片 10MB / 文本类 2MB），按扩展名返回面板渲染器类别。
+/// 前缀限定在 project_root 之内（越界拒绝），大小上限（图片 10MB / 文本类
+/// 2MB），按扩展名返回面板渲染器类别。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PreviewFileKind {
@@ -95,18 +95,18 @@ pub(crate) fn validate_preview_file(
         return Err(format!("[not_found] 文件不存在: {path}"));
     }
     let canonical_file = canonicalize_stripped(&file);
-    // 基准目录：项目根 + 任务产物区（任务卡「打开」的产物在 .jishu-hub/tasks 下）。
+    // 基准目录：项目根（会话产物一律在项目内——默认空间的会话工作区也在
+    // 其 `sessions/<会话号>/` 子目录下）。
     let root = std::path::PathBuf::from(&project_root);
     if !root.is_dir() {
         return Err(format!("项目目录不存在: {project_root}"));
     }
     let canonical_root = canonicalize_stripped(&root);
-    let canonical_tasks = canonicalize_stripped(&root.join(".jishu-hub").join("tasks"));
-    let in_bounds = [canonical_root, canonical_tasks].iter().any(|base| {
+    let in_bounds = {
         let f = canonical_file.to_lowercase().replace('/', "\\");
-        let b = base.to_lowercase().replace('/', "\\");
+        let b = canonical_root.to_lowercase().replace('/', "\\");
         f == b || f.starts_with(&format!("{b}\\"))
-    });
+    };
     if !in_bounds {
         return Err(format!("[out_of_scope] 引用超出项目范围，已拦截: {path}"));
     }
@@ -277,9 +277,17 @@ pub(crate) async fn delete_agent_session(
     s.registry
         .require_agent(&agent_id)?
         .delete_session(&session_id, &encoded_name)?;
+    // 下面的联动清理都是文件 / 数据库 IO，不占着 AppState 锁做（DEVELOP_READ §14.1）。
+    drop(s);
     // v0.9.8 需求5（合并版）：会话删除联动清理装备推荐资产（已推记忆/
     // 任务画像的该会话行——防表无限增长；失败不阻断删除主流程）。
     let _ = crate::agent::equipment_db::session_cleanup(&session_id);
+    // v0.10.0 需求1：会话钉住条目与记忆注入状态随会话删除清理（生命周期跟会话
+    // 走；失败只记日志，不阻断删除主流程）。
+    if let Err(e) = crate::session_pinned::remove_session(&session_id) {
+        log::warn!("[session-pinned] 删除会话时清理钉住条目失败 {session_id}：{e}");
+    }
+    crate::memory_inject::remove_session_state(&session_id);
     Ok(())
 }
 
@@ -459,7 +467,7 @@ pub(crate) fn desktop_notify_send(
     };
     let launch = match &session_id {
         Some(sid) => format!("jishu-hub://session/{sid}"),
-        // 无会话定位（任务失败通知）：点击仅打开/聚焦应用。
+        // 无会话定位（不归属某个会话的通知）：点击仅打开/聚焦应用。
         None => "jishu-hub://open".to_string(),
     };
 
@@ -592,115 +600,6 @@ pub(crate) fn export_binary_file(path: String, base64_data: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    /// v0.9.8 需求10 D10-2：产物清单——列 artifacts 目录（递归+大小+排序），
-    /// 目录不存在返回空（历史任务自然降级）。
-    #[test]
-    fn task_artifacts_list_lists_recursively() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(".jishu-hub").join("tasks").join("t1").join("artifacts");
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("report.md"), "# ok").unwrap();
-        std::fs::write(dir.join("sub").join("data.json"), "{}").unwrap();
-        let list = super::task_artifacts_list(
-            root.path().display().to_string(),
-            "t1".to_string(),
-        )
-        .unwrap();
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].rel_path, "report.md");
-        assert_eq!(list[1].rel_path, "sub/data.json");
-        assert_eq!(list[0].size, 4);
-        assert!(list[0].abs_path.ends_with("report.md"));
-        // 不存在的任务 → 空（不报错）。
-        let empty = super::task_artifacts_list(
-            root.path().display().to_string(),
-            "nope".to_string(),
-        )
-        .unwrap();
-        assert!(empty.is_empty());
-    }
-
-    /// 在 `parent` 下建一个指回 `target` 的目录联接（Windows）或符号链接
-    /// （其它平台），建不出来返回 None。Windows 上建符号链接要开发者模式或
-    /// 管理员权限，目录联接不需要；两者对遍历方是同一种考验（`path.is_dir()`
-    /// 都跟随）。仅测试用：标准库没有建目录联接的接口，借 cmd 的 mklink /J。
-    fn dir_link(parent: &std::path::Path, name: &str, target: &std::path::Path) -> Option<()> {
-        let link = parent.join(name);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let status = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(&link)
-                .arg(target)
-                .stdout(std::process::Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .status()
-                .ok()?;
-            status.success().then_some(())
-        }
-        #[cfg(not(windows))]
-        {
-            std::os::unix::fs::symlink(target, &link).ok()
-        }
-    }
-
-    /// 用完先摘掉链接再让临时目录析构（链接指向临时目录自己，不让递归删除
-    /// 去碰它）。
-    struct RemoveLink(std::path::PathBuf);
-
-    impl Drop for RemoveLink {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir(&self.0);
-        }
-    }
-
-    /// v0.9.8 评审修复轮 R2：产物区里有指回祖先目录的链接时，清单遍历不跟随
-    /// ——有限时间内返回，只列普通文件。修前 `path.is_dir()` 跟随链接，一
-    /// 层层走出去要么无限递归、要么把产物区之外的文件当成产物。
-    ///
-    /// 清单调用放在子线程里限时等待：修复不在时这段遍历不收敛，不能让用例
-    /// 本身挂死整个测试进程。
-    #[test]
-    fn artifact_listing_does_not_follow_directory_symlink_loop() {
-        let root = tempfile::tempdir().unwrap();
-        let artifacts = root
-            .path()
-            .join(".jishu-hub")
-            .join("tasks")
-            .join("t1")
-            .join("artifacts");
-        std::fs::create_dir_all(artifacts.join("sub")).unwrap();
-        std::fs::write(artifacts.join("report.md"), "# ok").unwrap();
-        std::fs::write(artifacts.join("sub").join("data.json"), "{}").unwrap();
-        // 产物区之外（项目根）的文件：不得被当成产物列出。
-        std::fs::write(root.path().join("outside.txt"), "outside").unwrap();
-        let outside = root.path().join("outside.txt");
-        if dir_link(&artifacts, "loop", root.path()).is_none() {
-            panic!("前置：建不出指回祖先目录的链接，这条用例测不到要测的东西");
-        }
-        let _remove_link = RemoveLink(artifacts.join("loop"));
-
-        let project_root = root.path().display().to_string();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(super::task_artifacts_list(project_root, "t1".to_string()));
-        });
-        let listed = rx
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .expect("产物清单遍历不收敛（跟随了指回祖先的链接）")
-            .expect("产物清单不应报错");
-        let rels: Vec<&str> = listed.iter().map(|f| f.rel_path.as_str()).collect();
-        assert_eq!(rels, vec!["report.md", "sub/data.json"]);
-        assert!(
-            !listed
-                .iter()
-                .any(|f| std::path::Path::new(&f.abs_path) == outside),
-            "产物区之外的文件不得被列出"
-        );
-    }
-
     use super::{session, PreviewFileKind, Req13Fingerprints};
 
     fn user_msg(text: &str) -> session::Message {
@@ -803,8 +702,8 @@ mod tests {
         assert!(line.contains("dup=true"), "{line}");
     }
 
-    /// v0.9.7 需求6 F3：引用校验——项目内按扩展名返回类别；越界（项目外
-    /// /逃逸路径）拒绝；任务产物区放行。
+    /// v0.9.7 需求6 F3：引用校验——项目内按扩展名返回类别（含多级子目录
+    /// 下的文件）；越界（项目外/逃逸路径）拒绝。
     /// 第五轮评审 P2-6：项目目录扫描纯函数——剥包裹（路径自身尾部 '-'
     /// 不误剥）、无包裹目录/文件不收、排序稳定。
     #[test]
@@ -837,10 +736,9 @@ mod tests {
     #[test]
     fn validate_preview_file_bounds_and_kind() {
         let root = std::env::temp_dir().join(format!("jishu-preview-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("docs")).unwrap();
-        std::fs::create_dir_all(root.join(".jishu-hub/tasks/t1/artifacts")).unwrap();
+        std::fs::create_dir_all(root.join("docs").join("notes")).unwrap();
         std::fs::write(root.join("docs/design.html"), "<html></html>").unwrap();
-        std::fs::write(root.join(".jishu-hub/tasks/t1/artifacts/out.md"), "# ok").unwrap();
+        std::fs::write(root.join("docs").join("notes").join("guide.md"), "# ok").unwrap();
         std::fs::write(root.join("docs/shot.png"), b"png").unwrap();
 
         let html = super::validate_preview_file(
@@ -851,8 +749,11 @@ mod tests {
         .unwrap();
         assert!(matches!(html, PreviewFileKind::Html));
 
+        // 多级子目录下的文件同样在项目根前缀之内。
         let md = super::validate_preview_file(
-            root.join(".jishu-hub/tasks/t1/artifacts/out.md")
+            root.join("docs")
+                .join("notes")
+                .join("guide.md")
                 .to_string_lossy()
                 .into_owned(),
             root.to_string_lossy().into_owned(),
@@ -1208,79 +1109,4 @@ pub(crate) fn usage_session(
     session_id: String,
 ) -> Result<Option<crate::usage_store::SessionUsageRow>, String> {
     crate::usage_store::get_optional(&session_id)
-}
-
-/// v0.9.8 需求10 D10-2（成果卡 L1）：任务产物文件清单——列
-/// `<project>/.jishu-hub/tasks/<task_id>/artifacts/` 下全部文件（递归），
-/// 任务卡产物区数据源。目录不存在/为空返回空数组（历史任务无产物区
-/// 自然降级）；路径全部canonicalize 剥 verbatim 前缀（Windows 前缀问题
-/// 见 canonicalize_stripped 注释），reveal_in_file_manager 直接消费。
-#[derive(serde::Serialize)]
-pub(crate) struct TaskArtifactFile {
-    pub name: String,
-    /// 相对 artifacts 根的子路径（多级产物保留层级展示）。
-    pub rel_path: String,
-    pub abs_path: String,
-    pub size: u64,
-    pub modified_ms: i64,
-}
-
-#[tauri::command]
-pub(crate) fn task_artifacts_list(
-    project_root: String,
-    task_id: String,
-) -> Result<Vec<TaskArtifactFile>, String> {
-    // 与 CLI task_artifact / 预览白名单同源的任务产物区。
-    let root = crate::project::resolve_project_root_or_default(&project_root);
-    let dir = std::path::Path::new(&root).join(".jishu-hub").join("tasks").join(&task_id).join("artifacts");
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    let mut stack = vec![dir.clone()];
-    while let Some(current) = stack.pop() {
-        let entries = std::fs::read_dir(&current).map_err(|e| e.to_string())?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            // v0.9.8 评审修复轮 R2：只下钻**真实目录**——目录项自己的类型不跟随
-            // 链接。此前用 `path.is_dir()`（跟随符号链接 / 目录联接）判定：产物区
-            // 里只要有一个指回祖先目录的链接，遍历就一层层跟着走出去，既可能
-            // 无限递归，也会把产物区之外的文件当成产物列出来。
-            let is_real_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_real_dir {
-                stack.push(path);
-                continue;
-            }
-            let meta = match entry.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            // 指向目录的链接（元数据跟随链接后是目录）不是文件，不列。
-            if !meta.is_file() {
-                continue;
-            }
-            let rel = path
-                .strip_prefix(&dir)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
-            let modified_ms = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            out.push(TaskArtifactFile {
-                name: path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| rel.clone()),
-                rel_path: rel,
-                abs_path: canonicalize_stripped(&path),
-                size: meta.len(),
-                modified_ms,
-            });
-        }
-    }
-    out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    Ok(out)
 }

@@ -153,8 +153,6 @@ function SourceShell({
     switch (manifest.source!.type) {
       case "turns":
         return { kind: "turns", turns: ctx.turns, activeIndex: ctx.activeTurnIndex, jump: (i: number) => ctx.scrollToTurn(i) };
-      case "task":
-        return { kind: "task", task: ctx.task };
       case "messages":
       case "stream-state":
       default: {
@@ -163,12 +161,8 @@ function SourceShell({
         return { kind: "aggregate", data: aggregator ? aggregator(ctx.messages) : ctx.messages };
       }
     }
-    // v0.9.8 需求24 续：任务上下文（ctx.task）进依赖。此前漏了它——「源 = 任务」的面板
-    //（任务看板）挂载后不再随任务重算：进入带任务图的任务时图还没加载，面板按「没有图」
-    // 算了一次，图加载完、执行状态变化它都不动（停在 0/0、没有节点和主会话入口），
-    // 只有主会话来了新消息才顺带刷新。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.messages, ctx.turns, ctx.activeTurnIndex, ctx.task, manifest.source!.type]);
+  }, [ctx.messages, ctx.turns, ctx.activeTurnIndex, manifest.source!.type]);
   return <RendererShell manifest={manifest} schema={schema} payload={payload} sessionId={ctx.sessionId} ctx={ctx} fileComponent={fileComponent} />;
 }
 
@@ -184,7 +178,7 @@ export function buildComposedDescriptor(
 ): SessionPluginDescriptor {
   const id = manifest.plugin.id;
   // C4：pipeline 臂——编排定义类声明，校验走流水线契约，描述符透出
-  //（详情模态/任务启动消费）；无 pipeline 时跳过。
+  //（详情模态消费）；无 pipeline 时跳过。
   if (manifest.pipeline) {
     const pipelineErrors = validatePipeline(manifest.pipeline);
     if (pipelineErrors.length) throw new Error(`组合清单校验失败: ${pipelineErrors.join("; ")}`);
@@ -257,8 +251,8 @@ export function buildComposedDescriptor(
         const signalType = (signal as { type?: string }).type ?? "";
         if (source.signals && !source.signals.includes(signalType)) return;
         const options = getPluginConfigSync(id, schema);
-        // 触发口径门控（desktop-notify 类：三类触发各一开关）。
-        // v0.9.5 需求1（原需求26）5b：gateKey 数据驱动——内置三类信号维持
+        // 触发口径门控（desktop-notify 类：内置信号各有开关）。
+        // v0.9.5 需求1（原需求26）5b：gateKey 数据驱动——内置两类信号维持
         // 硬编码映射；自定义信号（plugin: 前缀）由信号名推导 notify_<name>，
         // 配置无该键则不门控（设计裁决：无配置即放行）。
         // 三轮评审 gateKey 撞键修复：推导带插件 id 段（notify_<pluginId>_<name>）
@@ -266,7 +260,6 @@ export function buildComposedDescriptor(
         const gateKey =
           signalType === "turn-complete" ? "notifyTurnComplete"
           : signalType === "approval-request" ? "notifyApproval"
-          : signalType === "task-run-failed" ? "notifyTaskFailed"
           : signalType.startsWith("plugin:")
             ? `notify_${id}__${signalType.split(":").pop() ?? ""}`
             : null;
@@ -286,7 +279,8 @@ export function buildComposedDescriptor(
             const sig = signal as { error?: boolean; title?: string; sessionId?: string };
             const sid = (sig.sessionId ?? ctx.sessionId ?? "").slice(0, 12);
             // 通知文案走词典（事件钩子不在 React 渲染期，经 i18n 单例取）。修前
-            // 写死中文，英文界面下通知也是中文。
+            // 写死中文，英文界面下通知也是中文。内置两类信号各有标题；其余信号
+            //（插件自定义）用信号自带的标题，没有就交给动作层的默认标题。
             const title =
               signalType === "turn-complete"
                 ? sig.error
@@ -294,9 +288,7 @@ export function buildComposedDescriptor(
                   : i18n.t("sessionPlugins.desktopNotify.turnDone")
                 : signalType === "approval-request"
                   ? i18n.t("sessionPlugins.desktopNotify.approvalTitle")
-                  : sig.title
-                    ? i18n.t("sessionPlugins.desktopNotify.taskFailedTitled", { title: sig.title })
-                    : i18n.t("sessionPlugins.desktopNotify.taskFailedTitle");
+                  : sig.title;
             const body = sid ? i18n.t("sessionPlugins.desktopNotify.sessionRef", { id: sid }) : "";
             params.title = title;
             params.body = body;
@@ -357,7 +349,7 @@ export function buildComposedDescriptor(
     };
     if (render.mount === "dock-panel") {
       // C5-slice1：dock 槽位可声明（slot = "left" | "right" | "float"，缺省
-      // float）——任务看板等重面板默认停靠右侧（随迁 session.flow 形态）。
+      // float）——重面板可声明停靠左右缘。
       const declaredSlot = (render as { slot?: string }).slot;
       const defaultSlot =
         declaredSlot === "left" || declaredSlot === "right" ? declaredSlot : "float";
@@ -380,7 +372,7 @@ export function buildComposedDescriptor(
       mounts.push({ kind: "sidebar-panel", ...mountBase } as SessionPluginDescriptor["mounts"][number]);
     } else if (render.mount === "menu") {
       // 二十二轮：菜单页挂载（与面板同级——代码实现的独立页面，入口在
-      // 侧栏新任务下方，MenuPageHost 整页渲染）。
+      // 侧栏「新对话」下方，MenuPageHost 整页渲染）。
       mounts.push({
         kind: "menu",
         titleKey: "",

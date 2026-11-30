@@ -26,10 +26,6 @@ vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: vi.fn(async () => null),
 }));
 
-vi.mock("@/features/task-instance/task-phase-debug", () => ({
-  logTaskPhaseDebug: () => {},
-}));
-
 vi.mock("./session-cache", async (importOriginal) => {
   const orig = await importOriginal<typeof import("./session-cache")>();
   return {
@@ -51,9 +47,7 @@ const emit = (payload: Record<string, unknown> | Record<string, unknown>[]) => {
 function makeDeps(selected: string) {
   return {
     activeIdRef: { current: "jishu-self" } as MutableRefObject<string | null>,
-    activeTaskInstanceIdRef: { current: null },
     chatInputRef: { current: { restoreTexts: vi.fn() } } as unknown as MutableRefObject<{ restoreTexts: (t: string[]) => void } | null>,
-    injectedLaunchSessionsRef: { current: new Set<string>() },
     isAwayFromBottomRef: { current: false },
     lastRealSessionIdRef: { current: null },
     messageAreaRef: { current: null },
@@ -64,7 +58,6 @@ function makeDeps(selected: string) {
     projectPathRef: { current: "D:/x" },
     refetchSessionsRef: { current: null },
     selectedSessionRef: { current: selected } as MutableRefObject<string | null>,
-    selectedTaskSkillIdRef: { current: "" },
     sessionsRef: { current: null } as MutableRefObject<Session[] | null>,
     stagedApiRef: { current: null },
     supportsSteerRef: { current: true } as MutableRefObject<boolean>,
@@ -72,8 +65,6 @@ function makeDeps(selected: string) {
     // v0.9.8 评审修复轮 R2：排队压缩的执行器（本组用例不涉及，留空）
     runStagedCompactionRef: { current: null },
     takeCompactionRequest: () => true,
-    taskLaunchOpenRef: { current: false },
-    taskLaunchPhaseRef: { current: null },
     visitedSessions: { current: new Set<string>() },
     setLiveThinkingLevel: vi.fn() as unknown as Dispatch<SetStateAction<string | null>>,
     setOptimisticSessions: vi.fn(),
@@ -81,9 +72,7 @@ function makeDeps(selected: string) {
     setPendingInteractions: vi.fn(),
     setSelectedSession: vi.fn(),
     setSessionMessages: vi.fn(),
-    applyTaskLaunchInstanceSnapshot: vi.fn(),
     refreshSessionUsage: vi.fn(),
-    discoverConductorTask: vi.fn(async () => {}),
     t: ((k: string, d?: Record<string, unknown>) =>
       (d ? Object.entries(d).reduce<string>((acc, [kk, vv]) => acc.split(`{{${kk}}}`).join(String(vv)), k) : k)) as unknown as TFunction,
   };

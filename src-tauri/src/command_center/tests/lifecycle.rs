@@ -1,0 +1,588 @@
+//! 场景：取消任务、启动恢复、只读查询、设置、重新分派。
+
+use super::support::*;
+use crate::command_center::model::*;
+
+/// 在后台发起重新分派（它要等分派者回话），返回可等待的句柄。
+fn spawn_replan(
+    h: &Harness,
+    task_id: &str,
+    instruction: &str,
+) -> tokio::task::JoinHandle<Result<Task, String>> {
+    let me = h.svc.clone();
+    let task_id = task_id.to_string();
+    let instruction = instruction.to_string();
+    tokio::spawn(async move { me.replan_task(&task_id, &instruction).await })
+}
+
+#[tokio::test]
+async fn cancel_task_aborts_running_steps_and_voids_requests() {
+    let h = Harness::new();
+    let task = h.create(Tier::ManualReview).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "另一件", PROJECT_B, &[]),
+            ("s3", "后一步", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let s1 = h.step(&task.id, "干活");
+    let k1 = h.step_key(&s1).await;
+    let k2 = h.step_key(&h.step(&task.id, "另一件")).await;
+
+    // 一个挂着等用户答复的请求。
+    h.push(&k1, vec![approval_event("req-1")]);
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"summary": "s", "suggestion": "approve"}"#)
+        .await;
+    assert_eq!(h.request(0).state, "escalated");
+
+    h.svc.cancel_task(&task.id).await.unwrap();
+    let mut aborts = h.launcher.aborts();
+    aborts.sort();
+    let mut expected = vec![k1.clone(), k2.clone()];
+    expected.sort();
+    assert_eq!(aborts, expected, "执行中的回合都被中止");
+    for title in ["干活", "另一件", "后一步"] {
+        let step = h.step(&task.id, title);
+        assert_eq!(step.status, StepStatus::Cancelled, "{title}");
+        assert_eq!(step.attention, Attention::None);
+        assert!(step.finished_at.is_some() && step.lease_token.is_none());
+    }
+    let cancelled = h.task(&task.id);
+    assert_eq!(cancelled.status, TaskStatus::Cancelled);
+    assert!(cancelled.finished_at.is_some());
+    assert!(h.has_event("任务已取消，执行中的步骤已中止"));
+    let rec = h.request(0);
+    assert_eq!(rec.state, "failed");
+    assert_eq!(rec.final_answer.as_deref(), Some("任务已取消，请求作废"));
+    assert!(!h.svc.is_tracked(&k1) && !h.svc.is_tracked(&k2));
+
+    // 之后什么都不再发生。
+    let sends = h.launcher.sends().len();
+    h.tick().await;
+    h.tick().await;
+    assert_eq!(h.launcher.sends().len(), sends);
+    assert_eq!(h.svc.attention_count().unwrap(), 0);
+    assert_eq!(h.svc.list_tasks().unwrap()[0].1.running_steps, 0);
+
+    // 再取消一次是无害的；别的动作被拒绝。
+    h.svc.cancel_task(&task.id).await.unwrap();
+    assert!(h
+        .svc
+        .replan_task(&task.id, "再来")
+        .await
+        .unwrap_err()
+        .contains("已取消"));
+    assert!(h.svc.set_tier(&task.id, Tier::FullAuto).is_err());
+    assert!(h.svc.cancel_task("no-such-task").await.is_err());
+}
+
+#[tokio::test]
+async fn startup_recovery_marks_running_steps_interrupted_and_does_not_resume() {
+    let first = Harness::new();
+    let task = first.create(Tier::FullAuto).await;
+    first
+        .dispatch_plan(
+            &task.id,
+            &plan(&[
+                ("s1", "干活", PROJECT_A, &[]),
+                ("s2", "另一件", PROJECT_B, &[]),
+            ]),
+        )
+        .await;
+    first.tick().await;
+    assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
+    let stale = first.step(&task.id, "干活");
+
+    // 应用重启：同一份档案库，新的引擎实例，内存里什么都没有。
+    let second = first.reopen();
+    second.svc.recover().await.unwrap();
+    for title in ["干活", "另一件"] {
+        let step = second.step(&task.id, title);
+        assert_eq!(step.status, StepStatus::Interrupted, "{title}");
+        assert_eq!(step.attention, Attention::Blocked, "{title}：进入处理面板");
+        assert_eq!(step.error.as_deref(), Some("应用重启时步骤被中断"));
+        assert!(step.lease_token.is_none());
+        assert!(step.finished_at.is_none());
+    }
+    assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
+    assert_eq!(second.svc.attention_count().unwrap(), 1);
+    let detail = second.svc.get_task(&task.id).unwrap();
+    assert!(detail.events.iter().any(|e| e
+        .text
+        .contains("应用重启时步骤被中断，已有产出保留，可推进或重试")));
+
+    // 不自动续跑；人推进之后才继续。
+    second.tick().await;
+    assert!(second.launcher.calls().is_empty());
+    assert_eq!(
+        second.step(&task.id, "干活").status,
+        StepStatus::Interrupted
+    );
+    let advanced = second.svc.advance_step(&stale.id, "接着做").await.unwrap();
+    assert_eq!(advanced.status, StepStatus::Running);
+    assert_eq!(second.executor_sends().len(), 1);
+    assert!(second.executor_message("接着做").contains("接着做"));
+}
+
+#[tokio::test]
+async fn startup_recovery_voids_open_requests_and_unfinished_dispatches() {
+    let first = Harness::new();
+    let task = first.create(Tier::ManualReview).await;
+    let (_, step, key) = {
+        first
+            .dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+            .await;
+        first.tick().await;
+        let step = first.step(&task.id, "干活");
+        let key = first.step_key(&step).await;
+        (task.clone(), step, key)
+    };
+    first.push(&key, vec![approval_event("req-1")]);
+    first.tick_now().await;
+    first.dispatcher_key(2).await;
+    first
+        .dispatcher_reply(2, r#"{"summary": "s", "suggestion": "approve"}"#)
+        .await;
+    // 另一个任务卡在分派中（分派者还没回话）。
+    let stuck = first.create(Tier::FullAuto).await;
+    first.dispatcher_key(3).await;
+
+    let second = first.reopen();
+    second.svc.recover().await.unwrap();
+
+    let rec = second.store.get_request(&first.request(0).id).unwrap();
+    assert_eq!(rec.state, "failed");
+    assert!(rec.final_answer.as_deref().unwrap().contains("应用重启"));
+    let recovered = second.step(&task.id, "干活");
+    assert_eq!(recovered.status, StepStatus::Interrupted);
+    assert_eq!(
+        recovered.attention,
+        Attention::ManualReview,
+        "没能处理完的请求标「需你答复」"
+    );
+    let detail = second.svc.get_task(&task.id).unwrap();
+    // 处理失败的请求仍回到界面（带答复控件）。
+    assert_eq!(detail.open_requests.len(), 1);
+    assert_eq!(detail.open_requests[0].state, "failed");
+    assert!(detail
+        .events
+        .iter()
+        .any(|e| e.text.contains("应用重启时执行者的请求没能处理完，已作废")));
+
+    let pending = second.task(&stuck.id);
+    assert_eq!(pending.status, TaskStatus::Attention);
+    assert!(second
+        .svc
+        .get_task(&stuck.id)
+        .unwrap()
+        .events
+        .iter()
+        .any(|e| e.text.contains("应用重启时分派没有完成，请重新分派")));
+    assert_eq!(second.svc.attention_count().unwrap(), 2);
+    let _ = step;
+}
+
+#[tokio::test]
+async fn start_runs_recovery_before_ticking() {
+    let first = Harness::new();
+    let task = first.create(Tier::FullAuto).await;
+    first
+        .dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    first.tick().await;
+    assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
+
+    let second = first.reopen();
+    let loop_handle = second.svc.clone().start();
+    until(|| second.step(&task.id, "干活").status == StepStatus::Interrupted).await;
+    assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
+    // 巡检循环在跑：推进这一步后，它会在下一轮被领取。
+    second
+        .svc
+        .advance_step(&second.step(&task.id, "干活").id, "接着做")
+        .await
+        .unwrap();
+    assert_eq!(second.launcher.calls().len(), 1, "推进本身立刻发出");
+    loop_handle.abort();
+}
+
+#[tokio::test]
+async fn settings_round_trip_and_validation() {
+    let h = Harness::new();
+    let fresh = CcSettings {
+        confirm_plan: false,
+        ..CcSettings::default()
+    };
+    assert_eq!(h.svc.settings().unwrap(), fresh);
+
+    let err = h
+        .svc
+        .set_settings(CcSettings {
+            max_parallel_steps: 9,
+            ..CcSettings::default()
+        })
+        .unwrap_err();
+    assert_eq!(err, "同时执行的步骤数需在 1 到 8 之间");
+    assert_eq!(h.svc.settings().unwrap(), fresh, "越界不写");
+
+    let good = CcSettings {
+        stuck_threshold_secs: 90,
+        max_parallel_steps: 2,
+        dispatch_timeout_secs: 120,
+        confirm_plan: false,
+    };
+    assert_eq!(h.svc.set_settings(good).unwrap(), good);
+    assert_eq!(h.svc.settings().unwrap(), good);
+    assert_eq!(h.reopen().svc.settings().unwrap(), good, "设置落在档案库里");
+
+    // 设置生效：并行上限 2。
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "a", PROJECT_A, &[]),
+            ("s2", "b", PROJECT_A, &[]),
+            ("s3", "c", PROJECT_A, &[]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let running = h
+        .steps(&task.id)
+        .into_iter()
+        .filter(|s| s.status == StepStatus::Running)
+        .count();
+    assert_eq!(running, 2);
+}
+
+#[tokio::test]
+async fn create_task_rejects_bad_requests_without_side_effects() {
+    let h = Harness::new();
+    let mut req = request(Tier::FullAuto);
+    req.goal = "   ".into();
+    assert_eq!(
+        h.svc.create_task(req).await.unwrap_err(),
+        "任务目标不能为空"
+    );
+    let mut req = request(Tier::FullAuto);
+    req.project_scope = vec!["/somewhere/else".into()];
+    assert!(h
+        .svc
+        .create_task(req)
+        .await
+        .unwrap_err()
+        .contains("没有可用的项目"));
+    assert!(h.svc.list_tasks().unwrap().is_empty());
+    assert!(h.launcher.calls().is_empty());
+}
+
+#[tokio::test]
+async fn queries_return_the_shapes_the_ui_needs() {
+    let h = Harness::new();
+    // 先让一个任务的三次分派都联系不上分派者：它转「需要处理」，没有任何步骤。
+    for n in 1..=3 {
+        h.launcher.fail_send(n, "分派者不可用");
+    }
+    let older = h.create(Tier::FullAuto).await;
+    until(|| h.task(&older.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+    h.clock.advance_secs(1);
+    let newer = h.create(Tier::SmartReview).await;
+    h.dispatch_plan(
+        &newer.id,
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "b", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+
+    let listed = h.svc.list_tasks().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].0.id, newer.id, "新的在前");
+    assert_eq!(listed[1].0.id, older.id);
+    assert_eq!(listed[0].1.total_steps, 2);
+    assert_eq!(listed[0].1.running_steps, 1);
+    assert_eq!(listed[0].1.completed_steps, 0);
+    assert_eq!(listed[1].1, TaskSummaryCounters::default());
+    assert_eq!(
+        h.svc.attention_count().unwrap(),
+        1,
+        "只有分派失败的那个任务需要处理"
+    );
+
+    let detail = h.svc.get_task(&newer.id).unwrap();
+    assert_eq!(detail.task.id, newer.id);
+    assert_eq!(detail.steps.len(), 2);
+    assert_eq!(detail.steps[0].position, 1);
+    assert!(detail.steps[0].status == StepStatus::Running);
+    assert_eq!(detail.open_requests.len(), 0);
+    assert!(detail.events.len() >= 3);
+    assert!(
+        detail.events.windows(2).all(|w| w[0].seq < w[1].seq),
+        "时间线旧的在前"
+    );
+    assert!(detail.events.iter().all(|e| e.task_id == newer.id));
+    assert!(detail.events.iter().any(|e| e.kind == "plan_ready"));
+    assert!(detail
+        .events
+        .iter()
+        .any(|e| e.kind == "step_started" && e.step_id.is_some()));
+    assert!(h.svc.get_task("no-such-task").is_err());
+
+    // 没有任何步骤的任务也查得到。
+    let empty = h.svc.get_task(&older.id).unwrap();
+    assert!(empty.steps.is_empty());
+    let failed_turns = h.svc.dispatcher_transcript(&older.id).unwrap();
+    assert_eq!(
+        failed_turns.len(),
+        3,
+        "三次没联系上的调用都记在分派者对话里"
+    );
+    assert!(failed_turns.iter().all(|t| !t.ok && t.output.is_none()));
+    assert!(h.svc.dispatcher_transcript("no-such-task").is_err());
+    // 发出去的事件与档案里的一致。
+    let emitted = h.events.lock().unwrap().clone();
+    assert_eq!(emitted.len(), detail.events.len() + empty.events.len());
+}
+
+#[tokio::test]
+async fn replan_keeps_running_and_completed_replaces_queued_drops_omitted() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_A, &[]),
+            ("s4", "部署", PROJECT_B, &["s3"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let s1 = h.step(&task.id, "写接口");
+    let k1 = h.step_key(&s1).await;
+    h.push(&k1, vec![text_event("STEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    let before = h.steps(&task.id);
+    let by_title = |title: &str| before.iter().find(|s| s.title == title).cloned().unwrap();
+    assert_eq!(by_title("写接口").status, StepStatus::Completed);
+    assert_eq!(by_title("写测试").status, StepStatus::Running);
+    assert_eq!(by_title("写文档").status, StepStatus::Running);
+    assert_eq!(by_title("部署").status, StepStatus::Queued);
+    let k3 = h.step_key(&by_title("写文档")).await;
+    let k4 = h.step_key(&by_title("写测试")).await;
+
+    // 用户：测试与文档照旧（都在跑），部署不要了，加一步评审。
+    let replan = spawn_replan(&h, &task.id, "部署先不做，加一步代码评审");
+    h.await_dispatcher(3).await;
+    let prompt = h.dispatcher_prompts()[2].clone();
+    assert!(prompt.contains("部署先不做，加一步代码评审"));
+    assert!(prompt.contains("已完成"), "当前方案及其状态带给分派者");
+    assert!(prompt.contains("执行中"));
+    assert!(prompt.contains("排队中"));
+    h.dispatcher_reply(
+        3,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_A, &[]),
+            ("s5", "代码评审", PROJECT_A, &["s3"]),
+        ]),
+    )
+    .await;
+    let after_task = replan.await.unwrap().unwrap();
+    assert_eq!(after_task.status, TaskStatus::Active);
+
+    let after = h.steps(&task.id);
+    let get = |title: &str| {
+        after
+            .iter()
+            .find(|s| s.title == title)
+            .cloned()
+            .unwrap_or_else(|| panic!("缺步骤 {title}"))
+    };
+    assert_eq!(after.len(), 4);
+    assert_eq!(get("写接口"), by_title("写接口"), "已完成的步骤原样保留");
+    assert_eq!(get("写测试").id, by_title("写测试").id);
+    assert_eq!(
+        get("写测试").status,
+        StepStatus::Running,
+        "执行中的步骤原样保留"
+    );
+    assert_eq!(get("写文档").id, by_title("写文档").id);
+    assert_eq!(get("写文档").status, StepStatus::Running);
+    assert!(
+        after.iter().all(|s| s.title != "部署"),
+        "没再出现的未开始步骤被删除"
+    );
+    let review = get("代码评审");
+    assert_eq!(review.status, StepStatus::Queued);
+    assert_eq!(review.depends_on, vec![by_title("写文档").id]);
+    assert_eq!(review.position, 5, "新步骤排在留下的旧步骤后面");
+    assert_eq!(
+        h.task(&task.id).plan_summary.as_deref(),
+        Some("1. 写接口；2. 写测试；3. 写文档；5. 代码评审")
+    );
+    assert!(h.has_event("方案已调整：新增 1 步，改写 0 步，移除 1 个尚未开始的旧步骤"));
+    assert!(h.launcher.aborts().is_empty(), "留下的步骤不受影响");
+    assert!(
+        h.svc.is_tracked(&k3) && h.svc.is_tracked(&k4),
+        "执行中的会话继续被追踪"
+    );
+    assert_eq!(
+        kinds(&h.svc.dispatcher_transcript(&task.id).unwrap()),
+        vec!["dispatch", "review", "replan"]
+    );
+
+    // 排着的新步骤等文档写完；被删掉的部署不再出现。
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "代码评审").status, StepStatus::Queued);
+    assert_eq!(h.steps(&task.id).len(), 4);
+}
+
+fn kinds(turns: &[DispatcherTurn]) -> Vec<&str> {
+    turns.iter().map(|t| t.kind.as_str()).collect()
+}
+
+#[tokio::test]
+async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let before = h.steps(&task.id);
+    let old = |title: &str| before.iter().find(|s| s.title == title).cloned().unwrap();
+    let k1 = h.step_key(&old("写接口")).await;
+    let k3 = h.step_key(&old("写文档")).await;
+
+    // 新方案：改写还在排队的「写测试」（沿用 id），写接口照旧（在跑），不再保留「写文档」（在跑 → 跳过）。
+    let replan = spawn_replan(&h, &task.id, "文档不用写了，测试改成只写接口测试");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "接口测试", PROJECT_B, &["s1"]),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+
+    let after = h.steps(&task.id);
+    assert_eq!(after.len(), 3, "被跳过的步骤仍在档案里");
+    let kept = after.iter().find(|s| s.title == "写接口").unwrap();
+    assert_eq!(kept.id, old("写接口").id);
+    assert_eq!(kept.status, StepStatus::Running);
+    let rewritten = after
+        .iter()
+        .find(|s| s.title == "接口测试")
+        .expect("改写后的步骤");
+    assert_ne!(rewritten.id, old("写测试").id, "被改写的步骤换了新行");
+    assert_eq!(rewritten.status, StepStatus::Queued);
+    assert_eq!(rewritten.project_path, PROJECT_B);
+    assert_eq!(rewritten.depends_on, vec![kept.id.clone()]);
+    assert_eq!(rewritten.position, 4, "新步骤排在留下的旧步骤后面");
+    assert!(
+        after.iter().all(|s| s.id != old("写测试").id),
+        "旧的未开始步骤被替换"
+    );
+    let skipped = after
+        .iter()
+        .find(|s| s.id == old("写文档").id)
+        .expect("被跳过的步骤");
+    assert_eq!(skipped.status, StepStatus::Skipped);
+    assert_eq!(skipped.attention, Attention::None);
+    assert_eq!(
+        h.task(&task.id).plan_summary.as_deref(),
+        Some("1. 写接口；3. 写文档；4. 接口测试")
+    );
+    assert!(h.has_event("方案已调整：新增 0 步，改写 1 步，不再保留 1 步"));
+    assert!(h.has_event("新方案不再包含这些步骤，已标记为跳过：3. 写文档"));
+    assert_eq!(
+        h.launcher.aborts(),
+        vec![k3.clone()],
+        "不再保留的执行中步骤先被中止"
+    );
+    assert!(!h.svc.is_tracked(&k3), "被跳过的步骤不再追踪");
+    assert!(h.svc.is_tracked(&k1), "保留的执行中步骤不受影响");
+    // 迟到的回合结束不再影响它。
+    h.push(&k3, vec![complete_event()]);
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写文档").status, StepStatus::Skipped);
+    assert_eq!(
+        h.step(&task.id, "接口测试").status,
+        StepStatus::Queued,
+        "等写接口完成"
+    );
+}
+
+#[tokio::test]
+async fn replan_with_a_bad_plan_is_corrected_and_never_wrecks_the_current_plan() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    let before = h.steps(&task.id);
+    let replan = spawn_replan(&h, &task.id, "随便改改");
+    let bad = plan(&[("s1", "写接口", "/nope", &[])]);
+    for n in 2..=4 {
+        h.dispatcher_key(n).await;
+        h.dispatcher_reply(n, &bad).await;
+    }
+    let err = replan.await.unwrap().unwrap_err();
+    assert!(err.contains("不在可用项目清单里"), "{err}");
+    assert_eq!(h.steps(&task.id), before, "原方案保持不变");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert!(h.has_event("连续 3 次都没能调整方案"));
+    assert!(h.dispatcher_prompts()[2].contains("上一次的输出有问题"));
+}
+
+#[tokio::test]
+async fn replan_rescues_a_task_whose_dispatch_failed() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let bad = plan(&[("s1", "a", "/nope", &[])]);
+    for n in 1..=3 {
+        h.dispatcher_key(n).await;
+        h.dispatcher_reply(n, &bad).await;
+    }
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+
+    let replan = spawn_replan(&h, &task.id, "项目选 alpha");
+    h.await_dispatcher(4).await;
+    assert!(h.dispatcher_prompts()[3].contains("项目选 alpha"));
+    h.dispatcher_reply(4, &plan(&[("s1", "a", PROJECT_A, &[])]))
+        .await;
+    let rescued = replan.await.unwrap().unwrap();
+    assert_eq!(rescued.status, TaskStatus::Active);
+    assert_eq!(h.steps(&task.id).len(), 1);
+    assert_eq!(h.svc.attention_count().unwrap(), 0);
+    // 空的调整要求被拒绝。
+    assert!(h
+        .svc
+        .replan_task(&task.id, "  ")
+        .await
+        .unwrap_err()
+        .contains("写一句调整要求"));
+    assert!(h.svc.replan_task("no-such-task", "x").await.is_err());
+}

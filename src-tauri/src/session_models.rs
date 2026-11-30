@@ -90,16 +90,45 @@ pub fn resolve_override(session_id: &str, explicit: Option<SessionModel>) -> Opt
 mod tests {
     use super::*;
 
-    fn isolated() -> tempfile::TempDir {
-        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let home = tempfile::tempdir().unwrap();
-        std::env::set_var("JISHU_HUB_HOME", home.path());
-        home
+    /// 测试隔离：持进程级 env 锁 + 把 JISHU_HUB_HOME 指到一次性临时目录，锁一直
+    /// 持到测试结束（与其他模块的 HubHome 同模式）。析构时恢复原值；字段顺序
+    /// 即析构顺序：先删临时目录、再恢复环境变量、最后才放锁。
+    ///
+    /// v0.10.0 修复：此前 `isolated()` 只返回临时目录，锁在函数返回时就放了——
+    /// 测试体执行期间别的用例可以把环境变量切到它自己的临时目录，set 之后
+    /// 立刻 get 读到的是别人的家，偶发失败（记忆体系的用例进来后更易触发）。
+    struct Isolated {
+        _dir: tempfile::TempDir,
+        prev: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Isolated {
+        fn new() -> Self {
+            let lock = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+            let dir = tempfile::tempdir().unwrap();
+            let prev = std::env::var_os("JISHU_HUB_HOME");
+            std::env::set_var("JISHU_HUB_HOME", dir.path());
+            Isolated {
+                _dir: dir,
+                prev,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for Isolated {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("JISHU_HUB_HOME", v),
+                None => std::env::remove_var("JISHU_HUB_HOME"),
+            }
+        }
     }
 
     #[test]
     fn roundtrip_and_transient_guard() {
-        let _home = isolated();
+        let _home = Isolated::new();
         assert!(get_session_model("s1").is_none());
         set_session_model("s1", "zhipu", "glm-5.3").unwrap();
         assert_eq!(
