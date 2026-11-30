@@ -61,11 +61,9 @@ Engage in rich multimodal conversations. Send images and files effortlessly; mul
 </p>
 Switch smoothly between CLI agents (Claude Code, OpenAI Codex, Open Code, and more) via the plugin architecture. Run multiple sessions in parallel across projects without context interference — and pop any session into a floating window to watch its output live.
 
-### Task Mode & Artifacts Center
-<p align="center">
-  <img src="./screenshots/任务模式与产物中心.png" alt="Task Mode & Artifacts Center" width="100%" />
-</p>
-In task mode the agent breaks the work into steps and drives them forward while the task board tracks progress in real time. Files it produces show up as reference cards in the reply — click one to preview it right in the Artifacts sidebar.
+### Task Command Center & Memory
+Hand a goal to the task command center: pick a dispatcher model, and it breaks the goal into steps — each with its own project and executor — while executors work in ordinary sessions, so a single task can span projects. Three approval tiers (full auto, smart review, manual review) decide who answers an executor's questions; when a step looks stuck it is reported to you, and you decide whether to interrupt or advance it.
+Long-term memory lives as Markdown files in a global layer and a per-project layer. Conversations automatically carry each layer's overview, and agents read the details on demand; you can also write personalized instructions that every agent follows on every turn.
 
 ### Plugin Market & Scene Guidance
 <p align="center">
@@ -104,8 +102,17 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - Empty-session scene suggestions: recommended tools per scene, injected with one click
 - Cross-process plugin state sync: change state via CLI, sync in the GUI with one click
 
-### Task Mode & Artifacts Center (v0.9.6+)
-- Multi-step task orchestration: task graph, task & result cards, parallel processing
+### Task Command Center & Memory (v0.10.0)
+- Task command center: an independent top-level area alongside projects and sessions; the steps of one task can land in different projects
+- A dispatcher model of your choosing breaks the goal into steps and reviews the results; executors work in ordinary sessions, with a task panel beside each step session
+- Three approval tiers — full auto / smart review / manual review — chosen per task and changeable at any time
+- Caretaking reports suspected-stuck steps; you interrupt, advance, or retry
+- Long-term memory: Markdown files in a global layer and a per-project layer, with each layer's overview injected into conversations; the management page covers editing, search, import, and export
+- Personalized instructions: global instructions apply on every turn (with version history and rollback); project instruction files can be viewed and edited in the UI
+- Session pinning: pin important passages into the conversation's memory so they survive long dialogs
+- `jishu-cli memo`: read and write layered memory from the command line, for scripts and agents
+
+### Artifacts Center & Session Enhancements (v0.9.6+)
 - Artifacts sidebar: session outputs at a glance, type-routed preview, direct artifact references
 - Edit & resend: rewrite a past message and resend; unsent messages dismissible
 - Agent pre-connect pool: answers from the first keystroke, no cold-start wait
@@ -116,13 +123,10 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - AgentPlugin trait abstraction — ready to onboard the next agent
 - Built-in environment detection and one-click agent installation (npm / winget / choco)
 
-### CLI & Orchestration (v0.6.0)
-- `jishu` CLI binary with 17 subcommands — agents, chat, plans & tasks, plugins, models, diagnostics, and more
-- Orchestrator engine with planner/dispatcher architecture for multi-step task execution
+### Command Line (v0.6.0)
+- `jishu-cli` command-line tool with subcommands for agents, chat, models, plugins, extensions, memory, MCP, skills, and diagnostics
 - LLM provider abstraction (OpenAI / Anthropic) with streaming support
 - ACP (Agent Communication Protocol) server over stdio JSON-RPC
-- Daemon mode for background task orchestration
-- Evolution proposals for self-improving workflows
 
 ### In-App Chat
 - Talk to AI agents directly inside Hub, no terminal required
@@ -230,8 +234,10 @@ npm run tauri dev
 | Path | Description |
 |------|-------------|
 | `~/.jishu-hub/` | Hub metadata (agents, session names, presets, state) |
+| `~/.jishu-hub/command-center.db` | Task command center archive (tasks, steps, timeline) |
+| `~/.jishu-hub/memory/` | Global-layer memory and personalized instructions (Markdown) |
+| `<project>/.jishu-hub/memory/` | Project-layer memory (Markdown, travels with the project) |
 | `~/.jishu-agent/agent/models.json` | Model presets for the built-in agent |
-| `~/.jishu-hub/runs/` | Orchestrator run traces (JSONL) |
 | `~/.claude/` | Claude Code agent data |
 | `~/.codex/` | Codex agent data |
 | `~/.jishu-agent/` | Jishu Self agent data (sessions, model config, extensions) |

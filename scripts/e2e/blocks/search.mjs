@@ -11,7 +11,7 @@
  *   这个会话里发一条带另一个新词的消息——验证侧栏搜索的数据跟着刚聊完的内容走。
  * - 工具标签（评审修复轮 R2）：SE-14 自己造一条「正文里带工具字样」的消息（内联形态，要模型）；
  *   SE-15 在项目已有的会话里找「正文没有工具字样、标签跟在正文之后」的历史消息（尾随形态，不要模型）。
- *   尾随形态没有可靠的自动化造数（它来自旧版本的剥离消息和任务启动包装），SE-15 找不到就标跳过并写明。
+ *   尾随形态没有可靠的自动化造数（它来自旧版本落盘的剥离消息），SE-15 找不到就标跳过并写明。
  *
  * 回复故意要长：搜索态里只留命中行，命中行加起来得比视口高，「打开会话落在哪」「退出搜索后正在
  * 看的那行在不在原处」才会真的滚动、才量得出来（会话太短时视图不动，怎么测都过）。前提不成立
@@ -25,7 +25,7 @@ import { expect } from "../lib-pw.mjs";
 import { pickInjectableTool, reloadIntoSession } from "./fix-round.mjs";
 
 const searchBox = (app) => app.sidebar().locator("input").first();
-/** 侧栏的常规会话行（标题带完整标题提示的那一类；任务会话树的行不在此列）。 */
+/** 侧栏的会话行（标题带完整标题提示的那一类）。 */
 const sessionRows = (app) => app.sidebar().locator("button.flex-col.items-start").filter({ has: app.page.locator("span.truncate[title]") });
 const messageRows = (page) => page.locator('[data-turn-scope="main"] [data-message-index]');
 const gapBars = (page) => page.locator('[data-turn-scope="main"] [data-search-gap]');
@@ -559,7 +559,7 @@ const assertTagSearch = (ctx, judged, more) => {
 
 /** 尾随形态没有自动化造数时跳过用的说明。 */
 const NO_TRAILING_DATA =
-  "尾随形态（正文没有工具字样、标签跟在正文之后）来自旧版本的剥离消息和任务启动包装，没有可靠的自动化造数——请用真实历史会话在界面上取证";
+  "尾随形态（正文没有工具字样、标签跟在正文之后）来自旧版本落盘的剥离消息，没有可靠的自动化造数——请用真实历史会话在界面上取证";
 
 export const searchCases = [
   {
@@ -583,7 +583,7 @@ export const searchCases = [
   {
     id: "SE-2",
     name: "侧栏其他文字的字底不被裁",
-    feature: "侧栏项目名 / 新对话 / 新任务 / 菜单入口 / 任务会话树 / 需求23 补充轮",
+    feature: "侧栏项目名 / 新对话 / 菜单入口 / 需求23 补充轮",
     steps: "读侧栏里会话标题之外、同一写法的每处文字的字体度量",
     expect: "都在裁切线以内；逐处列出量的结果",
     needs: "none",
@@ -591,7 +591,7 @@ export const searchCases = [
       const { app, page } = ctx;
       await settle(ctx);
       const measured = await page.evaluate(measureClip, { scope: "others" });
-      if (measured.length < 3) ctx.skip(`侧栏里只找到 ${measured.length} 处这类文字（项目名、新对话、新任务应常驻，前提不成立）`);
+      if (measured.length < 2) ctx.skip(`侧栏里只找到 ${measured.length} 处这类文字（项目名、新对话应常驻，前提不成立）`);
       assertNotClipped(measured, "侧栏文字");
       return { 量的处数: measured.length, 最贴近裁切线的: Math.max(...measured.map((item) => item.字底超出裁切线)), 明细: measured };
     },

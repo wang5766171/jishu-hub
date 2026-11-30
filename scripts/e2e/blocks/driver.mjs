@@ -122,8 +122,8 @@ export const driverCases = [
     id: "D6",
     name: "契约直调照旧",
     feature: "Tauri 命令直调（跨端契约锚定）",
-    steps: "直调 market_list_bundles 读套装清单 → 直调 task_artifacts_list 查不存在的任务",
-    expect: "套装清单为数组且每项含 id/title/items[{ref,required}]；不存在的任务返回空数组",
+    steps: "直调 market_list_bundles 读套装清单",
+    expect: "套装清单为数组且每项含 id/title/items[{ref,required}]",
     needs: "none",
     run: async ({ app }) => {
       const bundles = await app.invoke("market_list_bundles");
@@ -132,9 +132,7 @@ export const driverCases = [
         bundles.length > 0 &&
         bundles.every((b) => typeof b.id === "string" && typeof b.title === "string" && Array.isArray(b.items) && b.items.every((it) => "ref" in it && typeof it.required === "boolean"));
       if (!shapeOk) throw new Error("market_list_bundles 契约不符: " + JSON.stringify(bundles).slice(0, 200));
-      const empty = await app.invoke("task_artifacts_list", { projectRoot: process.cwd(), taskId: "no-such-task" });
-      if (!Array.isArray(empty) || empty.length !== 0) throw new Error("task_artifacts_list 空目录应返回 []: " + JSON.stringify(empty));
-      return { 套装数: bundles.length, 首个套装: bundles[0].title, 空目录: empty.length };
+      return { 套装数: bundles.length, 首个套装: bundles[0].title };
     },
   },
   {

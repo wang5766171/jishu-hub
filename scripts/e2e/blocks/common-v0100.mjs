@@ -1,0 +1,512 @@
+/**
+ * common-v0100.mjs —— v0.10.0 两个需求（记忆与指令体系、任务指挥台）的积木共用的助手。
+ * 不是积木文件（不导出用例）；只放两份积木都要用的东西，不往 lib-pw 里加助手。
+ *
+ * - 真实 CLI（jishu-cli）的调用：隔离的 JISHU_HUB_HOME、退出码与输出；
+ * - 一次性项目：临时目录 + 用真实命令 `jishu-cli chat send` 让它进项目列表 + 经界面「移除项目」收尾；
+ * - 管理页 / 项目卡片 / 会话行的界面定位，界面语言切回中文；
+ * - 会话落盘文件的定位（按会话号 / 按工作目录）。
+ *
+ * 为什么一次性项目不放在系统临时目录：产品扫描项目时会滤掉系统临时目录下的工作目录
+ *（pi_session.rs 的 is_non_project_cwd，v0.9.6 需求3），放进去的产品根本不认。默认放在
+ * `<home>/.jishu-hub-e2e-projects/`，可用环境变量 JISHU_E2E_PROJECTS_DIR 换位置。
+ * 为什么用命令行登记：「添加项目」走系统原生目录对话框；而内置智能体的项目列表是按
+ * 「会话记录里的工作目录」扫出来的——`jishu-cli chat send --project <目录>` 是用户也能走的
+ * 真实命令，发一条消息就把项目登记进去了（要模型、要已构建的 jishu-cli；缺一则由调用方跳过）。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { expect, escapeRegExp } from "../lib-pw.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(HERE, "..", "..", "..");
+
+/** 界面这侧看到的 hub 数据目录（开发实例若用 JISHU_HUB_HOME 指到了别处，运行器要带同一个变量）。 */
+export const hubHome = () => process.env.JISHU_HUB_HOME || path.join(os.homedir(), ".jishu-hub");
+
+// ── 真实 CLI ──
+export const cliBin = () =>
+  process.env.JISHU_CLI_BIN || path.join(ROOT, "src-tauri", "target", "debug", process.platform === "win32" ? "jishu-cli.exe" : "jishu-cli");
+export const cliAvailable = () => fs.existsSync(cliBin());
+export const CLI_SKIP = `jishu-cli 尚未构建（${cliBin()}）——先构建，或用环境变量 JISHU_CLI_BIN 指定`;
+
+/**
+ * 跑一次真实命令（不经 shell，参数原样传）。返回 { code, stdout, stderr }。
+ * env 给了就整体替换；isoEnv() 给的那份不带 JISHU_PROJECT_PATH（运行器若是从 hub 拉起的
+ * 智能体里跑的，环境里会带着它）。
+ */
+export const runCommand = (file, args, { env = process.env, cwd, timeout = 120000 } = {}) =>
+  new Promise((resolve) => {
+    execFile(file, args, { cwd, env, encoding: "utf8", timeout, windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) =>
+      resolve({ code: err ? (typeof err.code === "number" ? err.code : -1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }),
+    );
+  });
+export const runCli = (args, opts) => runCommand(cliBin(), args, opts);
+
+/** 隔离的环境：JISHU_HUB_HOME 指到临时目录；project 给了就设 JISHU_PROJECT_PATH，否则删掉它。 */
+export function isoEnv(home, project) {
+  const env = { ...process.env, JISHU_HUB_HOME: home };
+  delete env.JISHU_PROJECT_PATH;
+  if (project) env.JISHU_PROJECT_PATH = project;
+  return env;
+}
+
+// ── 小工具 ──
+export const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+export function readJson(file) {
+  const text = readText(file);
+  if (text == null || !text.trim()) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+export const listDir = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : null);
+/** 路径归一（斜杠、大小写、末尾斜杠）——项目路径在界面、命令行、落盘里的写法可能不同。 */
+const BACKSLASH = String.fromCharCode(92);
+export const normPath = (p) => String(p ?? "").trim().split(BACKSLASH).join("/").replace(/\/+$/, "").toLowerCase();
+
+const nonceOf = () => String(Date.now()).slice(-6);
+
+// ── 会话落盘 ──
+export const sessionsRoot = () => process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+/** 文件名里带这个会话号的落盘文件（新的在前）。 */
+export function findSessionFilesById(sessionId, sinceMs = 0) {
+  const root = sessionsRoot();
+  const hits = [];
+  if (!sessionId || !fs.existsSync(root)) return hits;
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".jsonl") && e.name.includes(`_${sessionId}`) && fs.statSync(p).mtimeMs >= sinceMs) hits.push(p);
+    }
+  })(root);
+  return hits.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+}
+/** 工作目录（会话文件首行的 cwd）等于 dir 的第一个落盘文件。 */
+export function findSessionFileByCwd(dir) {
+  const root = sessionsRoot();
+  const wanted = normPath(dir);
+  if (!fs.existsSync(root)) return null;
+  const stack = [root];
+  while (stack.length) {
+    const dir0 = stack.pop();
+    for (const e of fs.readdirSync(dir0, { withFileTypes: true })) {
+      const p = path.join(dir0, e.name);
+      if (e.isDirectory()) {
+        stack.push(p);
+        continue;
+      }
+      if (!e.name.endsWith(".jsonl")) continue;
+      let head = "";
+      try {
+        head = fs.readFileSync(p, "utf8").split("\n", 1)[0] || "";
+      } catch {
+        continue;
+      }
+      if (!/"type"\s*:\s*"session"/.test(head)) continue;
+      try {
+        if (normPath(JSON.parse(head).cwd) === wanted) return p;
+      } catch {
+        /* 首行不是 JSON：跳过 */
+      }
+    }
+  }
+  return null;
+}
+
+// ── 只读观测（list / get 类命令） ──
+/**
+ * 当前项目在项目清单里的记录：标题栏显示的是显示名（可能是用户改过的 custom_name，清单里的 name 未必是它），
+ * 两样都对一遍。对不上返回 null。
+ */
+export async function currentProject(ctx) {
+  const projects = await ctx.app.invoke("scan_projects").catch(() => null);
+  if (!Array.isArray(projects)) return null;
+  // 同名项目（S8）按名字会认错：调用方设了 ctx.state.projectDir（项目根目录）就按目录认
+  if (ctx.state?.projectDir) return projects.find((p) => normPath(p.path) === normPath(ctx.state.projectDir)) ?? null;
+  const name = await ctx.app.currentProjectName();
+  if (!name) return null;
+  const metas = await ctx.app.invoke("load_project_metas").catch(() => null);
+  return projects.find((p) => p.name === name) ?? projects.find((p) => metas?.[p.encoded_name]?.custom_name === name) ?? null;
+}
+/** 当前项目的会话清单（list_sessions，只读）；取不到返回 []。 */
+export async function listSessions(ctx) {
+  const { app } = ctx;
+  const info = await currentProject(ctx);
+  const agentId = await app.chatAgentId();
+  if (!info || !agentId) return [];
+  const list = await app.invoke("list_sessions", { agentId, encodedName: info.encoded_name }).catch(() => []);
+  return Array.isArray(list) ? list : [];
+}
+/** 会话头短号 → 完整会话号（当前项目的会话清单里找）。 */
+export async function fullIdOf(ctx, shortId) {
+  if (!shortId) return null;
+  return (await listSessions(ctx)).find((s) => String(s.id).startsWith(shortId))?.id ?? null;
+}
+
+/** 侧栏的会话标题（刚回到工作区 / 刚切项目时清单还在从后端读：等到它非空或超时）。 */
+export async function waitSessionTitles(ctx, limit = 12, timeoutMs = 15000) {
+  const t0 = Date.now();
+  for (;;) {
+    const titles = await ctx.app.listSessionTitles(limit);
+    if (titles.length || Date.now() - t0 > timeoutMs) return titles;
+    await ctx.app.sleep(400);
+  }
+}
+
+// ── 界面定位 ──
+export const backToWorkspaceButton = (page) => page.getByRole("button", { name: /^(返回工作区|Back to workspace)$/ });
+/** 指挥台左栏的「会话工作区」入口（v0.10.0 用户实测反馈轮起，指挥台页用它代替「返回工作区」按钮）。 */
+export const sessionWorkspaceEntry = (page) => page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
+/** 侧栏的会话行（标题带完整标题提示的那一类）。 */
+export const sidebarRows = (app) => app.sidebar().locator("button.flex-col.items-start").filter({ has: app.page.locator("span.truncate[title]") });
+/** 标题栏的「管理」钮（中英文都认）。 */
+const manageButton = (page) => page.getByRole("button", { name: /^(管理|Manage)$/ });
+
+/**
+ * 回到会话工作区（每块开头 / 收尾都用它）。管理页先点「返回工作区」，指挥台页先点左栏的「会话工作区」：
+ * 那两页上也有 textarea（记忆正文、新建任务的要做成什么），驱动库的 composer() 会把它们
+ * 当成输入框（多命中还会直接报错），ensureWorkspace 的「已在工作区」判断就不准了。
+ * 钉住页面盖在会话区上（多出一个正文输入框），也先关掉。
+ */
+export async function settleWorkspace(ctx) {
+  const { app, page } = ctx;
+  await app.cancelResidualDialog().catch(() => {});
+  const pinned = page.locator("[data-session-pinned-page]");
+  if (await pinned.count()) await pinned.getByRole("button", { name: "← 返回会话", exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+  const sessions = sessionWorkspaceEntry(page);
+  if (await sessions.isVisible().catch(() => false)) await sessions.first().click({ timeout: 5000 }).catch(() => {});
+  const back = backToWorkspaceButton(page);
+  if (await back.isVisible().catch(() => false)) await back.first().click({ timeout: 5000 }).catch(() => {});
+  await app.ensureWorkspace();
+}
+/** 进管理页（默认落在「项目管理」）。 */
+export async function openManage(ctx) {
+  await settleWorkspace(ctx);
+  await ctx.app.navClick(manageButton(ctx.page), { sig: "返回工作区" });
+}
+export const manageMenu = (page) => page.locator("nav.space-y-5");
+/**
+ * 点「项目管理」页的「刷新项目」：应用的项目清单是启动时取的，命令行登记的一次性项目要点它才进清单
+ *（真实用户也是这么看到新目录的）。
+ */
+export async function refreshProjects(ctx) {
+  await openManage(ctx);
+  await ctx.page.locator('button[title="刷新项目"]').click();
+  await ctx.app.sleep(800);
+}
+/**
+ * 两段式按钮（记忆页与指挥台各有一个同款组件）：第一下只把按钮切到确认态——**可访问名也换成了确认文案**，
+ * 所以第二下必须按确认文案、在容器 scope 里重新定位（原名字的定位器此时已经解析不到任何元素）。
+ * 4 秒内没有第二下会自动退回。返回第一下之后按钮是否带 data-armed（记忆页的实现有，指挥台的没有）。
+ */
+export async function twoStep(scope, name, armedText) {
+  await scope.getByRole("button", { name, exact: true }).click();
+  const armed = scope.getByRole("button", { name: armedText, exact: true });
+  await expect(armed).toBeVisible({ timeout: 2500 });
+  const flag = await armed.getAttribute("data-armed");
+  await armed.click({ timeout: 2500 });
+  return flag;
+}
+
+// ── 界面语言（MG-1、CC-3 切英文走查；restore 钩子负责切回） ──
+export const toEnglishButton = (page) => page.locator('button[title="Switch to English"]');
+export const toChineseButton = (page) => page.locator('button[title="切换到中文"]');
+/** 经管理页左下角的语言钮切到英文（只在管理页有这个钮）。 */
+export async function switchToEnglish(ctx) {
+  await openManage(ctx);
+  await toEnglishButton(ctx.page).click();
+  await expect
+    .poll(async () => (await ctx.app.bodyText()).slice(0, 400), { timeout: 10000 })
+    .toMatch(/Back to workspace/);
+}
+/** 切回中文并读回；登记在各块的 restore 上——走查中途失败时界面不会停在英文。 */
+export async function restoreChinese(ctx) {
+  const { app, page } = ctx;
+  if (await app.isChineseUI()) return "本来就是中文";
+  const toggle = toChineseButton(page);
+  if (!(await toggle.isVisible().catch(() => false))) {
+    // 语言钮只在管理页：先进管理页（英文态下「返回工作区」「管理」都是英文文案）
+    const sessions = sessionWorkspaceEntry(page);
+    if (await sessions.isVisible().catch(() => false)) await sessions.first().click({ timeout: 5000 }).catch(() => {});
+    const back = backToWorkspaceButton(page);
+    if (await back.isVisible().catch(() => false)) await back.first().click({ timeout: 5000 }).catch(() => {});
+    await app.ensureWorkspace();
+    await manageButton(page).click();
+  }
+  await expect(toggle).toBeVisible({ timeout: 10000 });
+  await toggle.click();
+  await expect.poll(() => app.isChineseUI(), { timeout: 10000 }).toBe(true);
+  return "已切回中文";
+}
+
+// ── 项目卡片 / 项目详情 ──
+export const projectSearchBox = (page) => page.getByPlaceholder("搜索项目名称或标签...");
+/** 项目卡片（按显示名全等）。 */
+export const projectCard = (page, name) =>
+  page
+    .locator('[data-slot="card"]')
+    .filter({ has: page.locator("h3").filter({ hasText: new RegExp("^" + escapeRegExp(name) + "$") }) });
+/** 项目卡片（按路径：卡片上的路径段落 title 就是项目根目录）——同名项目（S8）只能靠这个区分。 */
+export const projectCardByDir = (page, dir) => page.locator('[data-slot="card"]').filter({ has: page.locator(`p[title=${JSON.stringify(dir)}]`) });
+/** 按名字找卡片；给了 dir（同名项目）就按路径找。 */
+const cardOf = (page, name, dir) => (dir ? projectCardByDir(page, dir) : projectCard(page, name)).first();
+/** 打开项目详情面板：卡片「更多操作」→「编辑」（直接点卡片是进入该项目的会话）。返回面板根元素。 */
+export async function openProjectDetail(ctx, name, { dir } = {}) {
+  const { page } = ctx;
+  await refreshProjects(ctx);
+  const box = projectSearchBox(page);
+  await box.fill(name);
+  const card = cardOf(page, name, dir);
+  if (!(await card.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false))) {
+    const shown = await page.locator('[data-slot="card"] h3').allTextContents();
+    throw new Error(`项目管理页里找不到项目「${name}」的卡片（搜出来的是：${JSON.stringify(shown.slice(0, 12))}）`);
+  }
+  await card.getByRole("button", { name: "更多操作", exact: true }).click();
+  await card.getByRole("button", { name: "编辑", exact: true }).click();
+  const panel = page.locator('[role="tablist"][aria-label="项目"]').locator("xpath=..");
+  await expect(panel).toBeVisible({ timeout: 8000 });
+  return panel;
+}
+/** 卡片菜单「进入会话」= 切到该项目的会话工作区，并校验落点（侧栏项目名）。给了 dir（同名项目）按路径认卡片。 */
+export async function enterProjectViaCard(ctx, name, { dir } = {}) {
+  const { app, page } = ctx;
+  await refreshProjects(ctx);
+  await projectSearchBox(page).fill(name);
+  const card = cardOf(page, name, dir);
+  await expect(card).toBeVisible({ timeout: 10000 });
+  await card.getByRole("button", { name: "更多操作", exact: true }).click();
+  await card.getByRole("button", { name: "进入会话", exact: true }).click();
+  await expect(app.composer()).toBeVisible({ timeout: 15000 });
+  await expect.poll(async () => ((await app.sidebarProjectName()) || "").slice(0, name.length), { timeout: 10000 }).toBe(name);
+  return app.currentProjectName();
+}
+/** 经界面「移除项目」（产品行为：从列表隐藏，不删文件；留下 hidden_projects.json 的一条记录）。给了 dir（同名项目）按路径认卡片。 */
+export async function removeProjectViaGui(ctx, name, { dir } = {}) {
+  const { page } = ctx;
+  const panel = await openProjectDetail(ctx, name, { dir });
+  await panel.getByRole("tab", { name: /^信息/ }).click();
+  const remove = panel.getByRole("button", { name: "移除项目", exact: true });
+  await remove.click();
+  const dlg = page.getByRole("dialog").filter({ hasText: "确认从列表中移除该项目" });
+  await expect(dlg).toBeVisible({ timeout: 5000 });
+  await dlg.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(dlg).toBeHidden({ timeout: 8000 });
+  await projectSearchBox(page).fill(name);
+  await expect(cardOf(page, name, dir)).toHaveCount(0, { timeout: 10000 });
+  await projectSearchBox(page).fill("");
+  return true;
+}
+
+/**
+ * 经界面选聊天模型：输入区的「选择模型」触发钮 → 菜单里点一项（按值 title 认，文案核对）→ 触发钮文案变成它。
+ * 已经在这一项就什么都不做。返回 { before, after, switched }。回合进行中调用方先等回合结束（切模型会重启该智能体的引擎）。
+ */
+export async function pickChatModel(ctx, { label, value } = {}) {
+  const { page } = ctx;
+  await settleWorkspace(ctx);
+  const trigger = page.locator('button[aria-label="选择模型"], button[aria-label="Active model"], button[aria-label="Pick model"]').first();
+  await expect(trigger).toBeEnabled({ timeout: 20000 });
+  const before = ((await trigger.textContent()) || "").trim();
+  if (label && before === label) return { before, after: before, switched: false };
+  await trigger.click();
+  const item = value ? page.locator(`button[title=${JSON.stringify(value)}]`).first() : page.getByRole("button", { name: label, exact: true }).first();
+  await expect(item).toBeVisible({ timeout: 5000 });
+  if (label) await expect(item).toContainText(label);
+  await item.click();
+  if (label) await expect(trigger).toHaveText(label, { timeout: 10000 });
+  const after = ((await trigger.textContent()) || "").trim();
+  await expect(page.locator('button[aria-expanded="true"][aria-label="选择模型"], button[aria-expanded="true"][aria-label="Active model"]')).toHaveCount(0, { timeout: 5000 });
+  return { before, after, switched: true };
+}
+
+// ── 一次性项目 ──
+const projectsDir = () => process.env.JISHU_E2E_PROJECTS_DIR || path.join(os.homedir(), ".jishu-hub-e2e-projects");
+/** 建一个一次性的项目目录（空目录，名字带编号）。调用方负责 removeDisposableProject 收尾。 */
+export function createDisposableProject(prefix = "e2e-proj") {
+  const name = `${prefix}-${nonceOf()}`;
+  const dir = path.join(projectsDir(), name);
+  fs.mkdirSync(dir, { recursive: true });
+  return { name, dir };
+}
+/** 是否已被产品认成项目（scan_projects 里有没有这个路径；只读）。读不到清单时如实抛错。 */
+export async function projectKnown(ctx, dir) {
+  const projects = await ctx.app.invoke("scan_projects").catch((e) => {
+    throw new Error(`读不到项目清单（scan_projects）：${String(e?.message ?? e).slice(0, 160)}`);
+  });
+  if (!Array.isArray(projects)) throw new Error(`scan_projects 返回的不是清单：${JSON.stringify(projects).slice(0, 160)}`);
+  return projects.some((p) => normPath(p.path) === normPath(dir));
+}
+/**
+ * 用真实命令把一次性项目登记进产品：`jishu-cli chat send --project <目录>` 发一条一句话消息
+ * （占模型用量），会话记录落在该目录名下，产品的项目扫描就认得它了。前提不成立时 ctx.skip。
+ */
+export async function registerDisposableProject(ctx, proj, { what = "本用例" } = {}) {
+  if (!cliAvailable()) ctx.skip(`${what}需要一个一次性的项目，登记它要真实命令 jishu-cli（chat send）。${CLI_SKIP}`);
+  const agentId = await ctx.app.chatAgentId();
+  if (!agentId) ctx.skip(`${what}：读不到当前聊天智能体，没法用命令行登记一次性项目`);
+  const nonce = nonceOf();
+  const r = await runCli(["chat", "send", "--agent", agentId, "--project", proj.dir, "--message", `E2E 项目登记 ${nonce}：不要调用任何工具，只回复一个字：好`], { timeout: 240000 });
+  const file = findSessionFileByCwd(proj.dir);
+  if (!file) ctx.skip(`${what}：用 jishu-cli chat send 往一次性项目里发消息后没有产生会话记录（退出码 ${r.code}：${r.stderr.trim().slice(0, 200) || r.stdout.trim().slice(0, 200)}）——项目没有登记进去，前提不成立`);
+  let known = await projectKnown(ctx, proj.dir);
+  for (let i = 0; i < 10 && !known; i++) {
+    await ctx.app.sleep(500);
+    known = await projectKnown(ctx, proj.dir);
+  }
+  if (known === false) throw new Error(`${what}：命令行已在一次性项目里留下会话记录，产品的项目扫描（scan_projects）里却没有它（${proj.dir}）`);
+  return { file, nonce, cliExit: r.code };
+}
+/** 关掉标题栏上某个项目的标签（标签右侧的「关闭标签」钮）；标签已经不在就返回 false。 */
+export async function closeProjectTab(ctx, name) {
+  const { page } = ctx;
+  const tab = page.locator("div[draggable][title]").filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(name) + "$") }) });
+  let n = await tab.count();
+  if (!n) return false;
+  // 同名项目（S8）会各有一个同名标签：逐个关掉（最多 3 个）
+  for (let i = 0; i < 3 && n; i++) {
+    await tab.first().hover();
+    await tab.first().locator('button[title="关闭标签"]').click({ timeout: 5000 });
+    await expect(tab).toHaveCount(n - 1, { timeout: 8000 });
+    n = await tab.count();
+  }
+  if (n) throw new Error(`还有 ${n} 个同名标签没关掉`);
+  return true;
+}
+/**
+ * 收尾：一次性项目从产品里消失、临时目录删掉。任何一步失败都如实抛出。
+ * 项目的清单来自会话记录：登记时发的那条会话就是它的全部依据——经界面删掉这条会话，项目自己就从清单里消失，
+ * 不走「移除项目」（那会给产品的 hidden_projects.json 留一条记录）。删不掉时才退到「移除项目」。
+ */
+/** 删临时目录：刚离开这个项目时引擎进程的当前目录还占着它（Windows），重试几秒。 */
+function rmDirWithRetry(dir) {
+  for (let i = 0; i < 8; i++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 还被占用 */
+    }
+    if (!fs.existsSync(dir)) return true;
+    const until = Date.now() + 1000;
+    while (Date.now() < until) {} // 同步等待：restore 钩子里没有驱动的 sleep 可用
+  }
+  return !fs.existsSync(dir);
+}
+export async function removeDisposableProject(ctx, proj) {
+  const notes = [];
+  const bad = [];
+  const knownNow = () => projectKnown(ctx, proj.dir).catch(() => true);
+  const sessionFile = findSessionFileByCwd(proj.dir);
+  const sessionId = sessionFile ? path.basename(sessionFile).replace(/\.jsonl$/, "").split("_").pop() : null;
+  // 同名项目（S8）按名字会认错卡片 / 认错会话清单：收尾期间一律按目录认
+  const prevDir = ctx.state?.projectDir;
+  if (ctx.state) ctx.state.projectDir = proj.dir;
+  try {
+  if ((await knownNow()) && sessionId) {
+    const original = await ctx.app.currentProjectName();
+    try {
+      await enterProjectViaCard(ctx, proj.name, { dir: proj.dir });
+      // 这个项目是一次性的：里面的会话都是测试建的（登记用的那条 + 步骤会话），逐条经界面删掉，项目自己从清单里消失
+      let failed = null;
+      for (let round = 0; round < 12; round++) {
+        const mine = await listSessions(ctx);
+        if (!mine.length) break;
+        const before = mine.length;
+        for (const s of mine) {
+          const r = await deleteOwnSession(ctx, s.id);
+          if (!r.deleted) failed = `${s.id.slice(0, 8)}：${r.note}`;
+        }
+        if ((await listSessions(ctx)).length >= before) break; // 没有进展：别死循环
+      }
+      const left = await listSessions(ctx);
+      notes.push(left.length ? `项目里还有 ${left.length} 条会话没删掉${failed ? `（${failed}）` : ""}` : "项目里的测试会话已全部删除，项目随之从清单消失");
+      if (left.length) bad.push(`一次性项目里还有 ${left.length} 条会话没删掉${failed ? `（${failed}）` : ""}`);
+      if (original && !/^e2e-/.test(original)) {
+        await ctx.app.newConversation().catch(() => {});
+        await ctx.app.switchProject(original, { expectName: original }).catch((e) => bad.push(`没切回项目「${original}」：${String(e?.message || e).split("\n")[0]}`));
+      }
+    } catch (e) {
+      bad.push(`删登记会话没做成：${String(e?.message || e).split("\n")[0]}`);
+    }
+  }
+  try {
+    if (await closeProjectTab(ctx, proj.name)) notes.push("标签已关闭");
+  } catch (e) {
+    bad.push(`标签没关掉：${String(e?.message || e).split("\n")[0]}`);
+  }
+  try {
+    // 刚删掉登记会话时清单可能还没跟上：等它从清单里消失，再决定要不要走「移除项目」
+    for (let i = 0; i < 8 && (await knownNow()); i++) await new Promise((r) => setTimeout(r, 500));
+    if (await knownNow()) {
+      await removeProjectViaGui(ctx, proj.name, { dir: proj.dir });
+      notes.push("已从项目列表移除");
+    } else notes.push("项目清单里已没有它");
+  } catch (e) {
+    bad.push(`项目没移除：${String(e?.message || e).split("\n")[0]}`);
+  }
+  } finally {
+    if (ctx.state) {
+      if (prevDir) ctx.state.projectDir = prevDir;
+      else delete ctx.state.projectDir;
+    }
+  }
+  notes.push(rmDirWithRetry(proj.dir) ? "临时目录已删除" : "临时目录没有删掉（被占用）");
+  // 目录删不掉多半是产品的引擎进程还把它当当前目录（会话删掉之后引擎进程并不退出）——如实记下，不算还原失败
+  if (bad.length) throw new Error([...bad, ...notes].join("；"));
+  return notes.join("；");
+}
+
+// ── 删除本用例自己建的会话（经界面：右键 →「删除会话」→ 确认） ──
+/**
+ * 只删 fullId 这一个会话（经界面：右键 →「删除会话」→ 确认）。行的身份只认「点开之后会话头的 8 位短号」，
+ * 确认弹窗里写的必须是它的显示名才点「确认」。删不掉不抛错，返回原因（调用方据此报出来）。
+ */
+export async function deleteOwnSession(ctx, fullId) {
+  const { app, page } = ctx;
+  const mine = (await listSessions(ctx)).find((s) => s.id === fullId);
+  if (!mine) return { deleted: true, note: "会话已不在清单里" };
+  // 侧栏的行不带会话号，显示名还会被自动改写：行的身份只认「点开之后会话头的 8 位短号」。
+  // 清单（按最近活动排序）与侧栏同序：先按同一下标点，对不上再从上往下找——对不上的行原样切回来。
+  const short = fullId.slice(0, 8);
+  const rows = sidebarRows(app);
+  const total = await rows.count();
+  const index = (await listSessions(ctx)).findIndex((s) => s.id === fullId);
+  const open = async (i) => {
+    await rows.nth(i).click();
+    let head = null;
+    for (let k = 0; k < 20 && !(head && head.id === short); k++) {
+      head = await app.sessionHeader();
+      if (head && head.id === short) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return head && head.id === short;
+  };
+  let row = -1;
+  const head0 = await app.sessionHeader();
+  if (index >= 0 && index < total && (await open(index))) row = index;
+  for (let i = 0; row < 0 && i < Math.min(total, 12); i++) if (i !== index && (await open(i))) row = i;
+  if (row < 0) return { deleted: false, note: `侧栏里点不到这个会话（会话头短号 ${short}）：共 ${total} 行、清单里下标 ${index}` };
+  await rows.nth(row).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除会话", exact: true }).click();
+  const dlg = page.getByRole("dialog").filter({ hasText: "删除会话" });
+  await expect(dlg).toBeVisible({ timeout: 5000 });
+  const text = (await dlg.textContent()) || "";
+  // 弹窗里写的是会话名（可能是改过的名字，不一定是清单里的显示名）：拿侧栏这一行的标题比
+  const rowTitle = ((await rows.nth(row).locator("span.truncate[title]").first().getAttribute("title")) || "").trim();
+  const names = [rowTitle, String(mine.display_name ?? "")].filter((n) => n.trim().length >= 4).map((n) => n.slice(0, 12));
+  if (!names.some((n) => text.includes(n))) {
+    await dlg.getByRole("button", { name: "取消", exact: true }).click();
+    return { deleted: false, note: `确认弹窗里写的不是这个会话的名字（侧栏「${rowTitle.slice(0, 16)}」）` };
+  }
+  await dlg.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(dlg).toBeHidden({ timeout: 8000 });
+  await new Promise((r) => setTimeout(r, 800));
+  const gone = !(await listSessions(ctx)).some((s) => s.id === fullId);
+  return { deleted: gone, note: gone ? "" : "点了确认，清单里这个会话还在" };
+}

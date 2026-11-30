@@ -12,14 +12,20 @@
  *                测试会话，往里发四条短消息，留在项目里；SE-14 另新建一个会话发一条带工具标签的消息）。
  *                SE-14、SE-15 是评审修复轮 R2 的工具标签用例（用户裁决 8）：SE-14 量内联形态（自己造数），
  *                SE-15 量尾随形态（在项目已有会话里找，找不到就跳过——这种形态没有可靠的自动化造数）
- *   unread       v0.9.8 需求24 任务会话的绿点点击后无法消除——UN-1 任务会话 / UN-2 普通会话回归；
+ *   unread       v0.9.8 需求24 行首绿点点击后无法消除——UN-1、UN-2 普通会话回归；
  *                需要可用模型（在会话里发一条慢消息，回合结束前切走，造出一笔未读）
- *   tasksession  v0.9.8 需求24 续 任务会话与普通会话统一成一套——TS-1 打开就在底部 / TS-2 翻上去离开
- *                回来停在原处 / TS-3 重开后在底部、后台来了新回复回来在最底部 / TS-4 切节点 / TS-5 读盘期间
- *                切走晚到的结果不留痕迹 / TS-6 从翻上去的会话切过去不空白（后两块不需要模型）；
- *                前四块要模型（TS-4 会造一个带任务图的任务；TS-1、TS-3 会重载页面）
  *   approval     v0.9.8 评审修复轮 R2（用户裁决 9）——工具执行审批：AP-1 同意 / AP-2 不同意 / AP-3 框架
  *                默认不替用户放行 + APX-1 还原；需要可用模型；会切换访问权限档位（用例内还原）
+ *   memory       v0.10.0 需求1 记忆与指令体系——MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-18 界面、
+ *                MGX-1 还原核对；MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表
+ *                （占少量模型用量；没有 jishu-cli 或模型时这三块跳过）
+ *   memory-live  v0.10.0 需求1 对话场景——MM-1~MM-8 需要可用模型（每块新建测试会话，占模型用量；MM-6 如实跳过）
+ *                + MGX-1 还原核对
+ *   command      v0.10.0 需求2 任务指挥台——CC-1~CC-8 界面（CC-4 / CC-6 没有现成任务时会建一个并取消：分派要模型，
+ *                没有模型它停在「需要你处理」；CC-8 回归收发要模型）
+ *   command-live v0.10.0 需求2 真实路径——CM-1~CM-12 + 评审修复轮需模型的 CR-1~CR-8、CR-12、CR-13、CR-15、CR-16、CR-21（分派中取消/删除不复活）：每块经界面建真实任务（方案确认门：建完停在
+ *                「待确认方案」，用例点「开始执行」）、让模型真的执行（占模型用量，每块 1~10 分钟）；
+ *                目标是一次性项目（真实命令登记，要已构建的 jishu-cli）；CM-3~CM-5 会切换访问权限档位（用例内调回）
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -31,8 +37,9 @@ import { fixRoundCases, fixRoundCleanupCases, fixRoundReloadCases, fixRoundViewC
 import { compactCases } from "./blocks/compact.mjs";
 import { searchCases } from "./blocks/search.mjs";
 import { unreadCases } from "./blocks/unread.mjs";
-import { taskSessionCases } from "./blocks/task-session.mjs";
 import { approvalCases } from "./blocks/approval.mjs";
+import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } from "./blocks/memory.mjs";
+import { commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -63,18 +70,33 @@ export const SUITES = {
   },
   unread: {
     name: "未读标记",
-    desc: "v0.9.8 需求24：行首绿点 / 红点（没看过的回合结果）点开后不再出现——UN-1 任务会话、UN-2 普通会话回归；需要可用模型（发一条慢消息并在回合结束前切走，造出未读；会话留在项目里；项目里没有任务会话时造一个不调用工具的带任务图的任务）",
+    desc: "v0.9.8 需求24：行首绿点 / 红点（没看过的回合结果）点开后不再出现——UN-1、UN-2 普通会话回归；需要可用模型（发一条慢消息并在回合结束前切走，造出未读；会话留在项目里）",
     cases: unreadCases,
-  },
-  tasksession: {
-    name: "任务会话",
-    desc: "v0.9.8 需求24 续 + 评审修复轮 R2：任务会话与普通会话走同一个打开函数——TS-1 打开就停在底部、在底部离开回来还在底部，TS-2 翻上去离开回来停在原处，TS-3 重开后在底部、在底部离开且后台来了新回复回来停在最底部，TS-4 切节点（自己造一个带任务图的任务），TS-5 读盘期间切走晚到的结果不留痕迹，TS-6 从翻上去的会话切过去不空白、落在最底部；TS-1~TS-4 要模型，TS-1、TS-3 会重载页面",
-    cases: taskSessionCases,
   },
   approval: {
     name: "工具执行审批",
     desc: "v0.9.8 评审修复轮 R2（用户裁决 9：同意与不同意各有自动化）——AP-1 点「仅本次允许」命令真的执行、AP-2 点「拒绝」命令没有执行、AP-3 框架默认不替用户放行（按 Esc 拒绝并报错）；需要可用模型；会切换访问权限档位（用例内 try/finally 切回、APX-1 兜底、切回后读回核对）",
     cases: approvalCases,
   },
-  full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、任务会话、工具执行审批这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
+  memory: {
+    name: "记忆与指令体系",
+    desc: "v0.10.0 需求1：MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-18 界面（MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表，占少量模型用量；没有 jishu-cli 或模型时这三块跳过）+ MGX-1 还原核对。测试建的记忆经界面删除；个性化指令历史会留下测试版本（产品没有清空历史的入口）",
+    cases: [...memoryCliCases, ...memoryGuiCases, ...memoryCleanupCases],
+  },
+  "memory-live": {
+    name: "记忆与指令体系·对话",
+    desc: "v0.10.0 需求1 对话场景：MM-1~MM-8 需要可用模型（每块新建测试会话并发消息，占模型用量；MM-6 需要过线 / 压缩后的长会话，如实跳过；测试会话与测试记忆用完经界面删除）+ MGX-1 还原核对",
+    cases: [...memoryModelCases, ...memoryCleanupCases],
+  },
+  command: {
+    name: "任务指挥台",
+    desc: "v0.10.0 需求2：CC-1~CC-8 界面（CC-4 / CC-6 没有现成任务时会经界面建一个任务并取消——分派要模型，没有模型它停在「需要你处理」；CC-8 回归收发要模型）",
+    cases: [...commandCenterCases, ...commandCenterReviewCases, ...commandCenterCleanupCases],
+  },
+  "command-live": {
+    name: "任务指挥台·真实路径",
+    desc: "v0.10.0 需求2 真实路径：CM-1~CM-12 每块经界面建真实任务、让模型真的执行（占模型用量，每块 10~25 分钟）；目标是一次性项目，用真实命令 jishu-cli chat send 登记（要已构建的 jishu-cli，临时目录在 <home>/.jishu-hub-e2e-projects）；CM-3~CM-5 会切换访问权限档位（用例内调回）；CM-6 会把「疑似卡住」阈值调到 1 分钟（用例内调回）",
+    cases: [...commandCenterModelCases, ...commandCenterReviewModelCases, ...commandCenterCleanupCases],
+  },
+  full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };

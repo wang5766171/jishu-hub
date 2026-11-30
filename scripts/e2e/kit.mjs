@@ -50,13 +50,29 @@ export async function restoreAccessMode(ctx) {
     await app.page.locator('button[title="停止"]:not([disabled])').first().click({ timeout: 3000 }).catch(() => {});
     await app.waitIdle(3000, 60000).catch(() => {});
   }
-  const now = await app.accessMode();
-  const switched = now.label !== saved.fromLabel ? (await app.setAccessMode(saved.fromLabel)).switched : false;
-  const read = await app.readToolMode();
-  const label = (await app.accessMode()).label;
+  // 触发钮文案在后端读回之前是占位的「完全访问」（useAccessMode：externalPermissionMode ?? "full"），刚回到工作区那一下读到的可能是占位——
+  // 所以「要不要切」同时看后端读回；切完对不上就再切一次（最多 3 次），别把占位当成已经调回
+  let read = await app.readToolMode();
+  let label = (await app.accessMode()).label;
+  let switched = false;
+  let attempts = 0;
+  for (; attempts < 3 && (read.effective !== saved.fromEffective || label !== saved.fromLabel); attempts++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    read = await app.readToolMode();
+    label = (await app.accessMode()).label;
+    if (read.effective === saved.fromEffective && label === saved.fromLabel) break;
+    switched = (await app.setAccessMode(saved.fromLabel)).switched || switched;
+    // 切档会重启该智能体全部会话的引擎：后端落盘可能晚于触发钮文案（v0.10.0 实测：任务步骤会话还在时，读回慢几秒）——等它对上再下结论
+    for (let i = 0; i < 40 && (read.effective !== saved.fromEffective || label !== saved.fromLabel); i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      read = await app.readToolMode();
+      label = (await app.accessMode()).label;
+    }
+  }
   if (read.effective !== saved.fromEffective || label !== saved.fromLabel) {
+    const running = await app.invoke("chat_active_sessions").catch(() => "读不到");
     throw new Error(
-      `访问权限档位没有调回原档：运行前「${saved.fromLabel}」（后端值 ${JSON.stringify(saved.fromMode)}），现在触发钮「${label}」、后端值 ${JSON.stringify(read.mode)}`,
+      `访问权限档位没有调回原档（点了 ${attempts} 次）：运行前「${saved.fromLabel}」（后端值 ${JSON.stringify(saved.fromMode)}），现在触发钮「${label}」、后端值 ${JSON.stringify(read.mode)}，流式中会话 ${Array.isArray(running) ? running.length : running}`,
     );
   }
   delete ctx.state.accessRestore;

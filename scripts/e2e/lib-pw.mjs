@@ -480,7 +480,10 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   const onWorkspace = () => composer().isVisible().catch(() => false);
   const backToWorkspace = async () => {
     if (await onWorkspace()) return;
-    await click("返回工作区");
+    // 指挥台页（v0.10.0 用户实测反馈轮起）：左栏的「会话工作区」入口代替了「返回工作区」按钮
+    const sessionsEntry = page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
+    if (await sessionsEntry.isVisible().catch(() => false)) await sessionsEntry.first().click({ timeout: 5000 });
+    else await click("返回工作区");
     await expect(composer()).toBeVisible();
   };
   /**
@@ -530,7 +533,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     }
     // 等界面落定：输入框（工作区）或「返回工作区」（管理页）任一可见。刚 reload / 切页后输入框
     // 要几百毫秒才渲染——只看一眼就断定「不在工作区」会去等一个不存在的按钮。
-    await expect(composer().or(page.getByRole("button", { name: "返回工作区", exact: true })).first()).toBeVisible({ timeout: 20000 });
+    await expect(composer().or(page.getByRole("button", { name: "返回工作区", exact: true })).or(page.locator('[data-page="command-center"]')).first()).toBeVisible({ timeout: 20000 });
     await backToWorkspace();
     if (project && project !== (await currentProjectName())) {
       if (project === (await sidebarProjectName()).slice(0, project.length)) return project;
@@ -606,40 +609,10 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     return { cleared };
   };
 
-  // ── 任务会话行 ──
-  /** 侧栏「任务会话」分组（分组头按钮的父容器）里的任务行。 */
-  const taskRows = () =>
-    sidebar().getByRole("button", { name: /任务会话/ }).locator("xpath=..").locator("button").filter({ hasNotText: "任务会话" });
-  /** 当前项目的任务实例（按侧栏项目名对上项目路径；对不上时退到「最近项目」）。 */
-  const taskRecords = async () => {
-    const name = await currentProjectName();
-    const projects = await invoke("scan_projects").catch(() => []);
-    const hit = (projects || []).find((p) => p.name === name);
-    const root = hit ? hit.path : await invoke("load_last_project").catch(() => null);
-    if (!root) return [];
-    const items = await invoke("task_launch_list_sessions", { projectRoot: root }).catch(() => []);
-    return Array.isArray(items) ? items : [];
-  };
-  /**
-   * 点任务行并校验落点：会话头的短号必须是这个任务的会话。
-   *（短号只有 8 位，相近时间建的会话可能重复——需要更强的落点保证时再核对会话内容。）
-   */
-  const openTaskRow = async (row, task) => {
-    await row.click();
-    const deadline = Date.now() + 10000;
-    let head = null;
-    while (Date.now() < deadline) {
-      head = await sessionHeader();
-      if (head?.id && task.task_session_id?.startsWith(head.id)) return head;
-      await sleep(200);
-    }
-    throw new Error(
-      `点任务行后落点不对：会话头 ${head ? `${head.id}「${head.title}」` : "(没有会话头)"}，期望会话 ${(task.task_session_id || "(无)").slice(0, 8)}「${task.title}」`,
-    );
-  };
+  // ── 会话行状态（未读标记类用例观测行首的灯）──
   /**
    * 会话行行首状态：streaming（蓝色呼吸，回合进行中）/ done（绿：有完成结果未读）/
-   * failed（红：有失败结果未读）/ idle（空占位）。任务行与常规会话行同一种标记。
+   * failed（红：有失败结果未读）/ idle（空占位）。传入侧栏里的会话行定位器。
    */
   const rowState = async (row) => {
     if (await row.locator("span.rounded-full.animate-pulse").first().isVisible().catch(() => false)) return "streaming";
@@ -649,7 +622,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     return (await row.locator("span.rounded-full.bg-red-500").first().isVisible().catch(() => false)) ? "failed" : "done";
   };
 
-  /** 等会话行进入给定状态之一；超时返回最后看到的状态。 */
+  /** 等会话行进入给定状态之一；超时返回最后看到的状态。alive：用例是否还活着（超时后终止等待）。 */
   const waitRowState = async (row, wanted, timeout, alive = null) => {
     const deadline = Date.now() + timeout;
     let last = "idle";
@@ -662,7 +635,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     return last;
   };
 
-  // ── 带任务图的任务（「节点会话」类用例自己造数，不靠模型规划）──
+  // ── 项目 / 会话查询（搜索类用例按短号定位完整会话 id 用）──
   /** 当前项目在项目列表里的记录（按侧栏项目名对上；对不上返回 null）。 */
   const projectInfo = async () => {
     const name = await currentProjectName();
@@ -677,59 +650,6 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   const sessionFullId = async (shortId, encodedName) => {
     const sessions = await invoke("list_sessions", { agentId: "jishu-self", encodedName }).catch(() => []);
     return (sessions || []).find((s) => s.id.startsWith(shortId))?.id ?? null;
-  };
-
-  /**
-   * 造一个任务——**全程真实用户操作**（2026-11-27 用户裁决：测试禁止直造数据，只能 GUI/CLI
-   * 模拟真实用户；原先直调后端命令建图建任务挂主会话的做法已废止）：点「新任务」→ 输入目标
-   * 并发送。任务实例由发送链路真实创建（发送时登记、会话解析后绑定），主会话就是这场对话本身。
-   * goal 的提示词要写明「不要调用任何工具」——不让智能体动项目里的文件、不弹审批卡。
-   * 返回 { task, mainShortId }（task 是任务列表里的那一条记录）。模型不可用时抛的错以
-   * 「模型不可用」开头，调用方据此标跳过。
-   * 任务留在项目里供后续用例复用（滚动/未读类用例优先用现成任务，不会重复造）。
-   */
-  const createTaskViaGui = async ({ goal }) => {
-    await newConversation();
-    await page.locator('button[title="新任务"]').first().click();
-    const before = new Set((await taskRecords()).map((r) => r.task_id));
-    await send(goal);
-    const started = await awaitTurnStart(20000);
-    if (!started) throw new Error("模型不可用：任务首条消息发出后 20 秒内回合未启动");
-    const turn = await waitTurn({ budgetMs: 180000, settleMs: 3000 });
-    await waitIdle(2000, 120000);
-    if (!turn.done) throw new Error("任务的回合没有在时限内结束");
-    // 任务会话没有常规会话头——认领靠差集：发送链路新建的那条任务
-    const added = (await taskRecords()).filter((r) => !before.has(r.task_id) && r.task_session_id);
-    if (!added.length) throw new Error("发送链路没有建出任务（任务列表没有新增带会话的行）——任务创建失败");
-    const task = added[0];
-    return { task, mainShortId: (task.task_session_id ?? "").slice(0, 8) };
-  };
-
-  /**
-   * 等一次执行里所有节点都跑完。返回 [{ nodeId, status, sessionId, agentId }]；超时返回当时的状态。
-   * sessionId 是这个节点那一轮执行产生的子会话。（只读观测，不是造数。）
-   */
-  const waitGraphRun = async (runId, timeout = 240000, alive = null) => {
-    const done = new Set(["succeeded", "failed", "cancelled", "canceled", "skipped"]);
-    const deadline = Date.now() + timeout;
-    let runs = [];
-    while (Date.now() < deadline) {
-      if (alive && !alive()) throw new Error("用例已超时，等待终止");
-      runs = await invoke("orchestrator_get_node_runs", { runId }).catch(() => []);
-      if (Array.isArray(runs) && runs.length > 0 && runs.every((r) => done.has(String(r.status).toLowerCase()))) break;
-      await sleep(2000);
-    }
-    const out = [];
-    for (const r of Array.isArray(runs) ? runs : []) {
-      const attemptCount = r.attempt_count ?? 0;
-      // attempt 编号从 0 开始，最新一次 = attempt_count - 1
-      const attempt =
-        attemptCount > 0
-          ? await invoke("orchestrator_get_attempt", { nodeRunId: r.node_run_id, attemptNumber: attemptCount - 1 }).catch(() => null)
-          : null;
-      out.push({ nodeId: r.node_id, status: r.status, sessionId: attempt?.session_id ?? null, agentId: attempt?.agent_assignment?.agent_id ?? null });
-    }
-    return out;
   };
 
   // ── 访问权限档位（输入区的「访问权限」菜单；审批类用例切档、还原，冒烟的 C4c 也用）──
@@ -1287,15 +1207,10 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     agentSwitchTitle,
     closeGuideCards,
     openMarket,
-    taskRows,
-    taskRecords,
-    openTaskRow,
     rowState,
     waitRowState,
     projectInfo,
     sessionFullId,
-    createTaskViaGui,
-    waitGraphRun,
     chatAgentId,
     readToolMode,
     accessMode,
@@ -1328,15 +1243,15 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
 
   /**
    * 轮询等待方法里「用例是否还活着」这个参数在各自签名的第几位（waitTurn / waitIdle 走选项对象里的 _alive，不在此列）。
-   * 必须按位置放，不能一律追加到末尾：用例只传运行号调 waitGraphRun 时，追加会把它放进「超时时长」那一位——
-   * 截止时刻算出 NaN，等待循环一轮不跑就返回空表，用例以为节点都跑完了（tasksession 场景包 TS-4 首跑实跑踩到）。
+   * 必须按位置放，不能一律追加到末尾——追加会把它挤进「超时时长」那一位，截止时刻算出 NaN，
+   * 等待循环一轮不跑就返回。
    */
-  const ALIVE_AT = { waitRowState: 3, waitGraphRun: 2, waitSessionResolved: 1 };
+  const ALIVE_AT = { waitRowState: 3, waitSessionResolved: 1 };
 
   /**
    * 给单个用例用的驱动视图（运行器每条用例调一次）——用例超时后「终止」它靠这个：
    * - expire() 之后，这条用例再调任何驱动方法都立即抛「用例已超时，后续操作不再执行」；
-   * - 正在进行的轮询等待（waitTurn / waitIdle / waitRowState / waitGraphRun / waitSessionResolved）
+   * - 正在进行的轮询等待（waitTurn / waitIdle / waitRowState / waitSessionResolved）
    *   在下一轮循环里抛「用例已超时，等待终止」——不会带着界面操作（例如按 Esc 关审批卡）活到下一条用例；
    * - 其它属性（page、log、errors、approvalLog…）原样透出。
    * 返回 { app, expire, alive }：expire() 之后 alive() 为假——运行器用它把 ctx 上的助手也一并挡下。

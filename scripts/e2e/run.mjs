@@ -10,12 +10,18 @@
  *   node scripts/e2e/run.mjs --suite compact                斜杠命令与上下文压缩（需要模型；会往测试会话发很长的消息）
  *   node scripts/e2e/run.mjs --suite search                 搜索体验与工具标签（SE-1~SE-3、SE-7、SE-8、SE-11、SE-13、SE-15 不需要模型；其余需要可用模型）
  *   node scripts/e2e/run.mjs --suite unread                 未读标记（需要模型；发一条慢消息并在回合结束前切走）
- *   node scripts/e2e/run.mjs --suite tasksession            任务会话：滚动位置（需要模型；TS-1、TS-3 会重载页面；TS-4 切节点停用——带图任务暂无真实创建路径，待建图恢复）
  *   node scripts/e2e/run.mjs --suite approval               工具执行审批：同意 / 不同意 / 默认不表态（需要模型；会切访问权限档位，用例内还原）
+ *   node scripts/e2e/run.mjs --suite memory                 记忆与指令体系：真实命令 jishu-cli memo / memory（隔离的临时 JISHU_HUB_HOME）+ 管理页 / 会话头的界面
+ *                                                          （要已构建的 jishu-cli；MG-9 / MG-15 / MG-18 要用真实命令登记一次性项目，占少量模型用量）
+ *   node scripts/e2e/run.mjs --suite memory-live            记忆与指令体系·对话：注入块写进了哪条用户消息（需要模型；测试会话与测试记忆用完经界面删除）
+ *   node scripts/e2e/run.mjs --suite command                任务指挥台：入口 / 新建表单 / 英文态 / 档位 / 设置 / 侧边面板 / 档案库位置（CC-8 回归要模型）
+ *   node scripts/e2e/run.mjs --suite command-live           任务指挥台·真实路径：每块建一个真实任务让模型执行（需要模型与已构建的 jishu-cli；占模型用量，每块 10~25 分钟）
  *   node scripts/e2e/run.mjs --suite full                   全量
  *   可选：--project <项目名>   在指定项目里跑（默认：应用当前所在项目）
  *         --out <目录>        结果输出目录（默认 scripts/e2e/results/<时间戳>/，已 gitignore；已存在会告警）
  *         --only I1,I3        只跑指定编号（还原类用例始终执行）
+ *         --keep              测完不清理：还原类用例不跑，各块收尾只调回设置与访问档位，测试建的任务 / 会话 /
+ *                            一次性项目全部保留（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）
  *         --list              列出场景包里的用例
  *         --checklist         输出四字段用例清单（markdown，可直接落 06-测试清单.md）
  *         --no-lang-switch    界面不是中文时不自动切换（默认：临时切中文，结束后还原并读回）
@@ -87,13 +93,8 @@ const SUITE_NOTES = {
     "SE-14 会重载应用页面回到它自己那个会话（有会话的回合在跑时不重载）；SE-15 会打开侧栏搜「@[」命中的最多 5 个已有会话（清掉它们的未读标记）",
   ],
   unread: [
-    "每次运行新建一个对话，并往项目里已有的一个任务会话里发一条慢消息（占用少量模型用量）；项目里没有任务会话时会造一个带任务图的任务（主会话只回复文字、节点不调用工具）——都留在当前项目里",
-    "UN-1 第一步会把任务列表里已有的绿点清掉（产品的「查看即已读」行为）",
-  ],
-  tasksession: [
-    "可能往项目里已有的一个任务会话发一条「数到 600」的消息（TS-3 每次都发；TS-1 量不出位置时也发），占用少量模型用量；项目里一个任务都没有时另造一个带任务图的任务（节点不调用工具）——都留在当前项目里",
-    "TS-4 每次运行新建一个对话、一张任务图、一个带任务图的任务和两个节点子会话，留在当前项目里",
-    "TS-1、TS-3 会重载应用页面（造「启动后第一次进入」的状态；引擎进程不重启）；TS-5、TS-6 会打开项目里消息最多的几个会话（清掉它们的未读标记）",
+    "每次运行新建一个对话，并往项目里列表最前面的那个已有会话里发一条慢消息（占用少量模型用量）——都留在当前项目里",
+    "UN-1 第一步会把会话列表里已有的绿点 / 红点逐个点开清掉（产品的「查看即已读」行为）",
   ],
   approval: [
     "**会切换「访问权限」档位**：切到「变更前审批」（没有这一档时退到「智能审批」）做验证；用例内 try/finally 切回原档、还原用例 APX-1 兜底，切回后读回档位与触发钮文案核对",
@@ -101,13 +102,44 @@ const SUITE_NOTES = {
     "运行前从未设置过档位时，切回后后端会留下显式的「完全访问」——行为相同（都不弹审批），产品没有清除选择的入口；日志的「访问权限档位」一行会如实写出",
     "每次运行新建三个对话，各让模型执行一条 echo 命令（占用少量模型用量），留在当前项目里",
   ],
+  memory: [
+    "MC-1~MC-10 在隔离的临时 JISHU_HUB_HOME 里跑真实命令 jishu-cli memo / memory，不碰真实的记忆；jishu-cli 没构建时跳过（可用环境变量 JISHU_CLI_BIN 指定）",
+    "**会在真实的全局记忆目录（<hub_home>/memory/）里经界面新增、编辑、删除测试记忆**（文件名都以 e2e- 开头），对账磁盘后经界面删除；MGX-1 拿运行前的快照对账，对不上会在日志里大声报出来，不删不认识的文件",
+    "MG-6 会保存个性化指令并回滚：指令历史（instructions.history.json）会留下测试版本——产品没有清空历史的入口，自动化不直接改它",
+    "MG-8 导入 / 导出走系统原生的「另存为 / 打开」对话框，由 user32 消息代填路径并确认（驱动不了就取消并跳过）；导出的 zip 放在系统临时目录、用完删除；不清空用户的记忆来测「覆盖」",
+    "MG-9 / MG-15 / MG-18 / MM-8 需要一个一次性的项目：临时目录建在 <home>/.jishu-hub-e2e-projects（可用环境变量 JISHU_E2E_PROJECTS_DIR 换位置；产品不认系统临时目录下的项目），用真实命令 jishu-cli chat send 登记进项目列表（占少量模型用量），收尾时把项目里的测试会话（登记用的那条 + 步骤会话）逐条经界面删掉，项目自己从清单里消失，再删临时目录（删不掉时才退到「移除项目」，那会给产品的 hidden_projects.json 留一条记录）。注意：产品的引擎进程在会话删掉之后并不退出，还占着这个目录时临时目录删不掉（日志里如实写出）",
+    "MG-11~MG-14 在当前项目已有的会话里钉入 / 移除（只动内容带 e2e 编号的钉住条目）；MG-13 的「转为项目记忆」会在**当前项目**的 .jishu-hub/memory/ 留下 overview.md（那条记忆删掉后文件本身还在）",
+    "MG-1 切英文走查后切回中文（restore 钩子兜底）",
+  ],
+  "memory-live": [
+    "**占模型用量**：每块新建测试会话并发 1~2 条消息（MM-7 两条）；测试会话、测试记忆用完经界面删除（删不掉的会在日志里报出来）",
+    "会在真实的全局记忆目录里经界面新增测试记忆（文件名以 e2e- 开头）并经界面删除；MM-4 让模型自己建一条记忆，也经界面删掉",
+    "MM-7 会保存 / 回滚个性化指令并拨动总开关：指令历史（instructions.history.json）会留下测试版本——产品没有清空历史的入口，自动化不直接改它",
+    "MM-6 需要水位过线 / 压缩后的长会话，本场景包造不出来，如实跳过（不算通过）",
+    "MGX-1 拿运行前的快照对账记忆目录 / 机制设置 / 钉住清单 / 指令正文，对不上会在日志里大声报出来",
+  ],
+  command: [
+    "v0.10.0 评审修复轮：CC-4 / CC-6 / CR-9 / CR-10 / CR-11 没有现成任务时会经界面建一个只读的占位任务——方案确认门默认开着，任务停在「待确认方案」；用例结束经界面取消并「删除任务」（档案库里不留测试任务）",
+    "CC-4 / CC-6 没有现成任务时会经界面建一个任务：分派要模型，没有模型它停在「需要你处理」——用例结束经界面取消（任务行留着，状态「已取消」）",
+    "带 --keep 时（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）：上面说的收尾删除与移除一次性项目都不做——测试建的任务（取消后留着）、回归会话、一次性项目全部留在机器上，由用户自己决定删不删；只调回设置与访问权限档位",
+    "CC-7 会改指挥台设置（阈值 1 分钟、并行 2）并调回原值；CC-3 切英文走查后切回中文",
+    "CC-1 会选中任务列表里的任务（打开任务详情，不改任何东西）",
+  ],
+  "command-live": [
+    "v0.10.0 评审修复轮：CR-1~CR-8、CR-12、CR-13、CR-15、CR-16、CR-21 需要模型；任务建完停在「待确认方案」，用例点「开始执行」；CR-3 会拨动「以后建任务不再确认」/ 设置里的「建任务后先确认分派方案」，CR-5~CR-7 会切访问权限档位，CR-8 会把阈值调到 1 分钟（都在用例内调回）；CR-5 会让执行者往一次性项目的上一级目录写一个测试文件（用完删除）；CR-16 会在 <home>/.jishu-hub-e2e-projects/work 与 /demo 下各建一个同名的一次性项目；CR-21 在「分派中」取消一个任务、再取消并删除一个，然后等 100 秒读回它们没有复活；每块结束经界面取消未结束的任务、删除已结束的任务",
+    "**占模型用量，耗时**：每块经界面建一个真实任务，分派者拆步、执行者真的动手（每块 10~25 分钟）；CM-6~CM-8、CM-10、CM-11、CM-12 的执行者会前台跑一条约 3 分钟的命令或写一篇长文章",
+    "目标是一次性的临时项目（<home>/.jishu-hub-e2e-projects，真实命令 jishu-cli chat send 登记）：用例结束经界面取消任务（已完成的留着，状态「已完成」）、经界面「移除项目」、删掉临时目录；任务行留在指挥台的档案库（<hub_home>/command-center.db）里，hidden_projects.json 多出这些项目的记录",
+    "CM-3~CM-5 **会切换「访问权限」档位**到会弹审批的那一档，用例内调回并读回（同 approval 场景包）；期间界面上一旦出现审批卡，自动化一律点「拒绝」并让用例失败",
+    "CM-6 会把「疑似卡住」阈值调到 1 分钟并调回；CM-10 在两层记忆与指令都空时经界面放一条测试记忆（用完删除）",
+    "任务的步骤会话就是该项目里的普通会话，留在智能体的会话目录里",
+  ],
 };
 const stampOf = (d) =>
   `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(
     d.getMinutes(),
   ).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
 
-function selectedCases(suite, only) {
+function selectedCases(suite, only, keep = false) {
   let cases = suite.cases;
   if (only) {
     const ids = String(only)
@@ -119,6 +151,8 @@ function selectedCases(suite, only) {
     if (missing.length) console.error(`未找到用例：${missing.join(", ")}`);
     cases = picked;
   }
+  // --keep：还原类用例一个都不跑（测试建的任务、会话、项目留给用户看）
+  if (keep) return cases.filter((c) => !c.cleanup);
   // 还原类用例始终保留（否则 --only P1 装上的扩展没人卸）
   for (const c of suite.cases) if (c.cleanup && !cases.includes(c)) cases.push(c);
   return cases;
@@ -220,8 +254,9 @@ async function main() {
     console.error(`未知场景包「${suiteName}」。\n${USAGE}`);
     return 2;
   }
-  const cases = selectedCases(suite, args.only);
+  const cases = selectedCases(suite, args.only, Boolean(args.keep));
   if (!cases.length) return 2;
+  if (args.keep) console.log("本轮带 --keep：测试建的任务、会话、一次性项目跑完都保留，不清理。");
   if (args.list) {
     printList(suiteName, suite, cases);
     return 0;
@@ -275,6 +310,7 @@ async function main() {
     expect,
     state,
     cfg: { suite: suiteName, out, project: null },
+    keepData: Boolean(args.keep), // --keep：各块的收尾钩子据此跳过「取消并删除自己建的任务」那一段，只调回设置
     shot: async (name) => app.shot(path.join(out, "screenshots", `${name}.png`)),
     fixture: (name) => ensureDemoPng(path.join(out, "fixtures", name)), // 演示图运行时现画（仓库忽略全部 png，不入库）
     // 会话落盘真值；needles 是要在整段文字里找的词（返回值里的 found）

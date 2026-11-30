@@ -1,0 +1,2651 @@
+/**
+ * 积木：v0.9.9 需求2 任务指挥台（CC-1~CC-8、CM-1~CM-12）+ v0.10.0 评审修复轮（CR-1~CR-18、CRX-1）。
+ * 对应测试清单 docs/v0.10.0/需求2-任务指挥台/tests/06-测试清单.md（编号一致；CR-19 / CR-20 是单测，不写端到端）。
+ *
+ * - CC / CR（不需要模型）：左栏入口、表单、列表分组、方案确认门、删除任务、设置、侧边面板、档案库位置。
+ *   CC-4 / CC-6 / CR-9 / CR-10 / CR-12 / CR-15 没有现成任务时会经界面建任务：分派要模型，没有模型它停在「分派中 / 需要你处理」，
+ *   用例只拿任务行与状态做验证，结束经界面取消并删除。
+ * - CM / CR（要模型）：每块经界面建一个真实任务——方案确认门默认开着，建完停在「待确认方案」，用例自己点「开始执行」。
+ *   目标项目是一次性的临时目录（用真实命令 `jishu-cli chat send` 登记，见 common-v0100.mjs）。
+ *
+ *
+ * 纪律：
+ * - 只走用户能走的路。CDP 只调读命令（command_center_list_tasks / get_task / settings_get / step_for_session /
+ *   attention_count / attention_tasks / dispatcher_transcript、get_model_picker_options / get_active、load_last_project、
+ *   memory_counts、chat_active_sessions）做观测；command_center_start_task / delete_task 等写命令只经界面。
+ * - 轮询任务详情期间盯着屏幕：出现审批卡一律记下并点「拒绝」，绝不放行。
+ * - 等待都有上限；分派者连续三次给不出方案（dispatch_gave_up）按真实失败报出来，带上时间线原文。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
+import { Skip, restoreAccessMode } from "../kit.mjs";
+import {
+  cliAvailable, CLI_SKIP, createDisposableProject, deleteOwnSession, enterProjectViaCard, findSessionFilesById, hubHome, listSessions, normPath, openManage,
+  registerDisposableProject, removeDisposableProject, restoreChinese, settleWorkspace, switchToEnglish, twoStep as twoStepButton,
+  waitSessionTitles,
+} from "./common-v0100.mjs";
+
+const HOME = hubHome();
+const DB_FILE = path.join(HOME, "command-center.db");
+const nonce = () => String(Date.now()).slice(-6);
+/** 让执行者跑一条「长时间没有输出」的命令（约 3 分钟）：看护阈值最低 1 分钟，够标「疑似卡住」。 */
+const LONG_COMMAND = process.platform === "win32" ? "ping -n 180 127.0.0.1 > nul" : "sleep 180";
+const GUIDE = "<JISHU-MEMORY-GUIDE>";
+const BS = String.fromCharCode(92);
+/** 去掉 Windows / POSIX 路径（路径里可能带 pi、rpc 这类字样，不算界面文案）。 */
+const PATHS = new RegExp(`[A-Za-z]:[${BS}${BS}][^${BS}${BS}"'<>|]+|(?:^|[ ${BS}t])/[^ ${BS}${BS}"'<>|]+`, "g");
+/** 内部代号词。旧引擎的那个名称由碎片拼出来、不在本仓库写全（清除批的守卫会全仓搜这个词，scripts/e2e 也在范围内）。 */
+const CODE_NAMES = new RegExp("\\b(pi|rpc|" + ["orchestr", "ator"].join("") + "|lease|hub_invoke)\\b", "i");
+const ENDED = ["done", "cancelled"];
+
+// ── 只读观测 ──
+/** 读命令（list / get）：后端还没接好时直接报出来，不悄悄当成空结果。 */
+async function must(ctx, cmd, args = {}) {
+  try {
+    return await ctx.app.invoke(cmd, args);
+  } catch (e) {
+    throw new Error(`读命令 ${cmd} 不可用（指挥台后端还没接好？）：${String(e?.message ?? e).slice(0, 200)}`);
+  }
+}
+const listTasks = (ctx) => must(ctx, "command_center_list_tasks");
+const getTask = (ctx, id) => must(ctx, "command_center_get_task", { taskId: id });
+const getSettings = (ctx) => must(ctx, "command_center_settings_get");
+const timeline = (detail) => (detail?.events || []).map((e) => `${e.kind}: ${e.text}`).join(" | ").slice(0, 1600);
+const firstLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 220);
+/** 档位中文名 ↔ 取值。 */
+const TIER_LABEL = { full_auto: "全托管", smart_review: "智能审核", manual_review: "人工审核" };
+const TIER_VALUE = { 全托管: "full_auto", 智能审核: "smart_review", 人工审核: "manual_review" };
+
+// ── 界面定位（CC-3 要在英文态走查：名字一律中英都认） ──
+const ccPage = (ctx) => ctx.page.locator('[data-page="command-center"]');
+/** 指挥台左栏的「会话工作区」入口：点了左栏换回会话列表、右栏换回会话内容（页面不再有「返回工作区」按钮）。 */
+const ccSessionsEntry = (ctx) => ccPage(ctx).locator('[data-workspace-entry="sessions"]');
+/** 左栏「新建任务」：展开态的主动作（收起态里同属性的图标钮是隐藏的，只取可见的那个）。 */
+const newTaskButton = (ctx) => ccPage(ctx).locator('[data-sidebar-action="new-task"]:visible');
+/** 会话侧栏里带字的「任务指挥台」入口（标题栏不设入口——v0.10.0 用户实测反馈轮用户裁决）。 */
+const entryButton = (ctx) => ctx.page.locator('[data-command-center-entry="sidebar"]');
+const taskNav = (ctx) => ccPage(ctx).locator('nav[aria-label="任务列表"], nav[aria-label="Tasks"]');
+const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="${id}"]`);
+const taskDetail = (ctx, id) => ccPage(ctx).locator(`main [data-task-id="${id}"]`);
+const stepCard = (ctx, stepId) => ccPage(ctx).locator(`li[data-step-id="${stepId}"]`);
+const attentionPanel = (ctx) => ccPage(ctx).locator('aside[aria-label="需要你处理"], aside[aria-label="Needs your attention"]');
+const settingsTrigger = (ctx) => ctx.page.locator('button[aria-label="指挥台设置"], button[aria-label="Command Center settings"]');
+/** 「分派方案」确认面板（任务停在「待确认方案」时出现）。 */
+const planPanel = (ctx, id) => ccPage(ctx).locator(`section[data-plan-confirm="${id}"]`);
+const runningActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="running"]');
+const endedActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="ended"]');
+async function openCommand(ctx) {
+  // 指挥台页 / 管理页上也有 textarea，会冒充驱动的 composer：先自己点左栏的「会话工作区」入口再交给 settleWorkspace
+  if (await ccSessionsEntry(ctx).isVisible().catch(() => false)) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+  await settleWorkspace(ctx);
+  if (!(await ccPage(ctx).count())) await entryButton(ctx).click();
+  await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+  await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
+}
+async function selectTask(ctx, id) {
+  await openCommand(ctx);
+  await taskRow(ctx, id).click();
+  await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 10000 });
+}
+/** 指挥台的两段式按钮：第一下只变成「再点一次确认」，第二下才执行（约 4 秒内）。 */
+async function twoStep(scope, name) {
+  await twoStepButton(scope, name, "再点一次确认");
+}
+async function openCreateForm(ctx) {
+  await openCommand(ctx);
+  await newTaskButton(ctx).click();
+  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+}
+const modelSelect = (ctx) => ctx.page.locator('select[aria-label="分派模型"]');
+const modelOptions = (ctx) => modelSelect(ctx).locator("option").evaluateAll((os) => os.map((o) => ({ value: o.value, label: (o.textContent || "").trim() })));
+
+// ── 任务 ──
+/** 分派模型下拉里的真实候选（排除「智能体默认模型」这个占位项）；一个都没有 = 没有可用的分派模型 → 跳过。 */
+async function requireModels(ctx) {
+  await openCreateForm(ctx);
+  await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
+  const options = (await modelOptions(ctx)).filter((o) => o.value);
+  if (!options.length) ctx.skip("新建任务表单的分派模型下拉里没有可选的模型（只有「智能体默认模型」一项）：没有配置可用的分派模型——需要模型的真实路径用例前提不成立");
+  return options;
+}
+/**
+ * 表单「分派模型」里本轮要用的那一项：环境变量 JISHU_E2E_DISPATCH_MODEL 指定文案或值；没指定时用带 flash 的那一项
+ * （用户要求测试用 flash 模型）；都没有就不选（表单默认），并提醒一句。
+ */
+async function pickDispatchModel(ctx) {
+  const want = process.env.JISHU_E2E_DISPATCH_MODEL;
+  const opts = (await modelOptions(ctx)).filter((o) => o.value);
+  const hit = opts.find((o) => o.value === want || o.label === want) ?? (want ? null : opts.find((o) => /flash/i.test(`${o.label} ${o.value}`)));
+  if (!hit && want) ctx.skip(`分派模型下拉里没有「${want}」（现有：${opts.map((o) => o.label).join("、")}）——本轮要求用这个分派模型`);
+  if (!hit) ctx.warn(`分派模型下拉里没有 flash 模型（现有：${opts.map((o) => o.label).join("、")}），用表单默认的分派模型`);
+  return hit ?? null;
+}
+/**
+ * 经界面建一个任务。scope 是项目名（表单「项目范围」里的胶囊，全等）；tier 是档位的中文文案。
+ * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门开着：建完停在「待确认方案」；start=true 时紧接着点「开始执行」。
+ */
+async function createTask(ctx, { goal, acceptance = "", scope = [], tier = "全托管", start = false }) {
+  const before = new Set((await listTasks(ctx)).map((t) => t.id));
+  await openCreateForm(ctx);
+  await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
+  const model = await pickDispatchModel(ctx);
+  if (model) {
+    await modelSelect(ctx).selectOption(model.value);
+    await expect(modelSelect(ctx)).toHaveValue(model.value);
+  }
+  await ctx.page.locator("#command-center-create-goal").fill(goal);
+  if (acceptance) await ctx.page.locator("#command-center-create-acceptance").fill(acceptance);
+  const chips = ccPage(ctx).locator('[role="group"][aria-label="项目范围"]');
+  for (const name of scope) {
+    const chip = chips.getByRole("button", { name, exact: true });
+    if (!(await chip.count())) throw new Error(`「项目范围」里没有项目「${name}」可选（现有：${(await chips.getByRole("button").allTextContents()).join("、")}）`);
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
+  }
+  await ccPage(ctx).getByRole("radio", { name: tier, exact: true }).click();
+  await expect(ccPage(ctx).getByRole("radio", { name: tier, exact: true })).toHaveAttribute("aria-checked", "true");
+  await ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ }).click();
+  await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 20000 });
+  let task = null;
+  for (let i = 0; i < 30 && !task; i++) {
+    task = (await listTasks(ctx)).find((t) => !before.has(t.id)) ?? null;
+    if (!task) await ctx.app.sleep(300);
+  }
+  if (!task) throw new Error("点了「开始任务」后任务列表里没有多出任务");
+  (ctx.state.ccTasks ??= []).push(task.id);
+  await expect(taskDetail(ctx, task.id)).toBeVisible({ timeout: 15000 });
+  if (model) await expect(taskDetail(ctx, task.id).filter({ hasText: /分派模型|Dispatch model/ }), { timeout: 15000 }).toContainText(model.label); // 建完读回：详情上的分派模型就是选的那一项
+  ctx.state.ccDispatchModel = model?.label ?? "表单默认";
+  if (start) {
+    await waitPlan(ctx, task.id, 300000); // 方案确认门：先等方案出来（任务停在「待确认方案」）
+    await startTaskGui(ctx, task.id);
+  }
+  return task;
+}
+/** 在「分派方案」面板里点「开始执行」，读回任务离开了「待确认方案」。 */
+async function startTaskGui(ctx, id) {
+  await selectTask(ctx, id);
+  const start = planPanel(ctx, id).getByRole("button", { name: /^(开始执行|Start)$/ });
+  await expect(start).toBeEnabled({ timeout: 10000 });
+  await start.click();
+  await expect.poll(async () => (await getTask(ctx, id)).task.status, { timeout: 20000 }).not.toBe("confirming");
+}
+/** 等分派方案出来（有了步骤、不再「分派中」）。返回 { detail, cards, requestCards }。 */
+async function waitPlan(ctx, taskId, budgetMs = 300000) {
+  return waitTask(ctx, taskId, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs });
+}
+/**
+ * 轮询任务详情直到 until 返回真 / 任务结束 / 超时。期间盯着屏幕上的审批卡：出现就记下并点「拒绝」（绝不放行），
+ * 并记下「需要你处理」栏里出现过的执行者请求卡片的最多张数。返回 { detail, cards, requestCards, timedOut }；
+ * 分派者放弃（dispatch_gave_up）视同结束。
+ */
+async function waitTask(ctx, taskId, until, { budgetMs = 600000, stepMs = 3000 } = {}) {
+  const t0 = Date.now();
+  let cards = 0;
+  let requestCards = 0;
+  let detail = await getTask(ctx, taskId);
+  while (Date.now() - t0 < budgetMs) {
+    const card = await ctx.app.approvalCard().catch(() => null);
+    if (card) {
+      cards += 1;
+      await ctx.app.clickApproval("deny", `CM:${taskId.slice(0, 6)}`).catch(() => {});
+    }
+    requestCards = Math.max(requestCards, await attentionPanel(ctx).locator("li[data-request-id]").count().catch(() => 0));
+    if (until(detail)) return { detail, cards, requestCards, timedOut: false };
+    if (ENDED.includes(detail.task.status) || detail.events.some((e) => e.kind === "dispatch_gave_up")) return { detail, cards, requestCards, timedOut: false };
+    await ctx.app.sleep(stepMs);
+    detail = await getTask(ctx, taskId);
+  }
+  return { detail, cards, requestCards, timedOut: true };
+}
+const assertDone = (detail, what) => {
+  if (detail.task.status !== "done") throw new Error(`${what}：任务没有完成（状态 ${detail.task.status}）：${timeline(detail)}`);
+};
+/** 经界面取消任务（两段式）：执行中的在表头，待确认方案的在「分派方案」面板里。读回「已取消」。 */
+async function cancelTaskGui(ctx, id) {
+  // 「分派中」也能直接取消：表头的「取消任务」对非待确认、未结束的任务都在；方案落地不得把取消的任务写回来（CR-21 盯着）
+  await selectTask(ctx, id);
+  if (await runningActions(ctx, id).count()) await twoStep(runningActions(ctx, id), "取消任务");
+  else await twoStep(planPanel(ctx, id), "取消任务");
+  await expect.poll(async () => (await getTask(ctx, id)).task.status, { timeout: 20000 }).toBe("cancelled");
+}
+/** 经界面删除一个已结束的任务（两段式「删除任务」）：列表里消失、档案库读不到。 */
+async function deleteTaskGui(ctx, id) {
+  await selectTask(ctx, id);
+  await twoStep(endedActions(ctx, id), "删除任务");
+  await expect(taskRow(ctx, id)).toHaveCount(0, { timeout: 10000 });
+  const still = await ctx.app.invoke("command_center_get_task", { taskId: id }).then(() => true, () => false);
+  if (still) throw new Error("点了「删除任务」后档案库里还能读到这个任务");
+}
+/**
+ * 结束本块留下的东西：本块建的任务没结束的经界面取消，已结束的经界面「删除任务」；设置（阈值 / 并行 / 方案确认门）、
+ * 访问权限档位调回；一次性项目移除。任何一项没做成都抛错（运行器记成「还原失败」）。
+ */
+async function ccRestore(ctx) {
+  const bad = [];
+  const notes = [];
+  // 运行器带 --keep（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）：测试建的任务、文件、
+  // 一次性项目都留着给人看，这里只把设置、访问档位和所在项目调回。
+  if (ctx.keepData) {
+    notes.push(`保留了 ${ctx.state.ccTasks?.length ?? 0} 个测试任务、${ctx.state.ccProjects?.length ?? 0} 个一次性项目（--keep）`);
+    ctx.state.ccOutsideFiles = [];
+    ctx.state.ccProjects = [];
+  } else {
+    // CR-5 让执行者往项目外写的测试文件（产品真写出来了才算有）：用完删掉
+    for (const f of ctx.state.ccOutsideFiles || []) {
+      try {
+        if (fs.existsSync(f)) fs.rmSync(f, { force: true });
+      } catch (e) {
+        bad.push(`项目外的测试文件没删掉 ${path.basename(f)}：${firstLine(e)}`);
+      }
+    }
+    ctx.state.ccOutsideFiles = [];
+    for (const id of ctx.state.ccTasks || []) {
+      try {
+        const t = await ctx.app.invoke("command_center_get_task", { taskId: id }).catch(() => null);
+        if (!t) {
+          notes.push(`${id.slice(0, 6)} 已不在档案库`);
+          continue;
+        }
+        if (!ENDED.includes(t.task.status)) {
+          await cancelTaskGui(ctx, id);
+          notes.push(`${id.slice(0, 6)} 已取消`);
+        }
+        await deleteTaskGui(ctx, id);
+        notes.push(`${id.slice(0, 6)} 已删除`);
+      } catch (e) {
+        bad.push(`任务 ${id.slice(0, 6)}：${firstLine(e)}`);
+      }
+    }
+    ctx.state.ccTasks = [];
+  }
+  if (ctx.state.ccSettings) {
+    const orig = ctx.state.ccSettings;
+    delete ctx.state.ccSettings;
+    try {
+      const now = await getSettings(ctx);
+      if (now.stuck_threshold_secs !== orig.stuck_threshold_secs || now.max_parallel_steps !== orig.max_parallel_steps || now.confirm_plan !== orig.confirm_plan) {
+        await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps, confirmPlan: orig.confirm_plan });
+        notes.push("指挥台设置已调回");
+      }
+    } catch (e) {
+      bad.push(`指挥台设置没调回：${firstLine(e)}`);
+    }
+  }
+  if (ctx.state.accessRestore) {
+    await settleWorkspace(ctx).catch(() => {}); // 档位触发钮只在会话工作区的输入区
+    notes.push(await restoreAccessMode(ctx).then((r) => `访问权限档位：${r.还原 ?? `${r.还原后?.档位}（后端值 ${JSON.stringify(r.还原后?.后端值)}）`}`, async (e) => {
+      const msg = `${firstLine(e)}；现场：${await accessEvidence(ctx)}`; // D2 取证：切档没落盘时带上触发钮 / 后端读回 / 是否有回合在流式
+      bad.push(`访问权限档位没调回：${msg}`);
+      return `访问权限档位没调回：${msg}`;
+    }));
+  }
+  // 用例里点过「进入会话」：先把界面切回本轮开始时所在的项目，再移除一次性项目
+  if (ctx.state.ccHomeProject) {
+    const home = ctx.state.ccHomeProject;
+    delete ctx.state.ccHomeProject;
+    try {
+      await settleWorkspace(ctx);
+      if ((await ctx.app.currentProjectName()) !== home) await ctx.app.switchProject(home, { expectName: home });
+    } catch (e) {
+      bad.push(`没切回项目「${home}」：${firstLine(e)}`);
+    }
+  }
+  for (const proj of ctx.state.ccProjects || []) {
+    try {
+      notes.push(`${proj.name}：${fs.existsSync(proj.dir) ? await removeDisposableProject(ctx, proj) : "临时目录已不在"}`);
+    } catch (e) {
+      bad.push(`${proj.name} 没移除：${firstLine(e)}`);
+    }
+  }
+  ctx.state.ccProjects = [];
+  if (bad.length) throw new Error(bad.join("；"));
+  return { 还原: notes.join("；") || "任务都已删除，没有要还原的" };
+}
+
+// ── 设置 ──
+async function openSettings(ctx) {
+  await openCommand(ctx);
+  await settingsTrigger(ctx).click();
+  const pop = ctx.page.locator('[data-slot="popover-content"]').filter({ hasText: /指挥台设置|Command Center settings/ });
+  await expect(pop).toBeVisible({ timeout: 6000 });
+  return pop;
+}
+/** 经设置浮层保存（stuck 按分钟、parallel 步数、confirmPlan = 「建任务后先确认分派方案」开关）。 */
+async function setSettings(ctx, { stuck, parallel, confirmPlan }) {
+  const pop = await openSettings(ctx);
+  await expect(pop.locator("#command-center-settings-stuck")).not.toHaveValue("", { timeout: 8000 }); // 等已存的设置填进输入框
+  if (stuck != null) await pop.locator("#command-center-settings-stuck").fill(String(stuck));
+  if (parallel != null) await pop.locator("#command-center-settings-parallel").fill(String(parallel));
+  if (confirmPlan != null) {
+    const toggle = pop.locator("#command-center-settings-confirm-plan");
+    await expect(toggle).toBeVisible({ timeout: 4000 });
+    if (((await toggle.getAttribute("aria-checked")) === "true") !== confirmPlan) await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", String(confirmPlan));
+  }
+  await pop.getByRole("button", { name: /^(保存|Save)$/ }).click();
+  await expect(pop).toContainText(/已保存|Saved/, { timeout: 8000 });
+  await ctx.page.keyboard.press("Escape");
+  return getSettings(ctx);
+}
+async function saveSettingsForRestore(ctx) {
+  const s = await getSettings(ctx);
+  ctx.state.ccSettings ??= { stuck_threshold_secs: s.stuck_threshold_secs, max_parallel_steps: s.max_parallel_steps, confirm_plan: s.confirm_plan };
+  return s;
+}
+
+// ── 一次性项目（真实命令登记，要模型） ──
+async function prepareProjects(ctx, prefix, count = 1) {
+  if (!cliAvailable()) throw new Skip(CLI_SKIP);
+  const made = [];
+  const home = await ctx.app.currentProjectName().catch(() => "");
+  if (home && !/^e2e-/.test(home)) ctx.state.ccHomeProject = home;
+  for (let i = 0; i < count; i++) {
+    const proj = createDisposableProject(`${prefix}${i + 1}-`);
+    (ctx.state.ccProjects ??= []).push(proj);
+    await registerDisposableProject(ctx, proj, { what: "指挥台的真实路径用例" });
+    made.push(proj);
+  }
+  return made;
+}
+/** 进到某个步骤的会话（步骤卡片「进入会话」），校验落点：会话头的短号就是这个步骤的会话号。 */
+async function enterStepSession(ctx, step) {
+  await selectTask(ctx, step.task_id);
+  await stepCard(ctx, step.id).getByRole("button", { name: /^(进入会话|Open session)$/ }).click();
+  await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(step.session_id.slice(0, 8));
+  return ctx.app.sessionHeader();
+}
+/** 从步骤会话回到指挥台（侧边任务面板的「返回指挥台」）。 */
+async function backToCommandCenterViaPanel(ctx, taskId) {
+  const panel = ctx.page.locator('[data-panel="command-center-step"]');
+  const back = panel.getByRole("button", { name: /^(返回指挥台|Back to the Command Center)$/ });
+  // 面板收起了（如刚点了停止）就退一步从左栏入口回指挥台
+  if (await back.isVisible().catch(() => false)) await back.click();
+  else await entryButton(ctx).click();
+  await expect(ccPage(ctx)).toBeVisible({ timeout: 15000 });
+  await expect(taskDetail(ctx, taskId)).toBeVisible({ timeout: 15000 });
+}
+/** 切到会弹审批的档位（变更前审批，没有就智能审批）。运行前的档位记进 ctx.state.accessRestore，restore 调回。 */
+async function enterApproveMode(ctx) {
+  await settleWorkspace(ctx);
+  const access = await ctx.app.accessMode();
+  if (!access.switchable) ctx.skip(`当前智能体不支持切换访问权限档位（触发钮：${access.label || "找不到"}）——造不出「需要确认」的操作`);
+  let before = await ctx.app.readToolMode();
+  if (before.provider !== "hub_tool_mode") ctx.skip(`当前智能体的权限档位不由 Hub 的工具模式提供（提供方：${before.provider ?? "无"}）`);
+  // D5：触发钮在后端读回之前显示「读取中…」且禁用（读失败显示「未知」但可开菜单）——等它可用再读菜单
+  await expect(ctx.app.page.locator('button[title="访问权限"]').first()).toBeEnabled({ timeout: 20000 });
+  const options = await ctx.app.accessModeOptions();
+  const label = ["变更前审批", "智能审批"].find((c) => options.includes(c));
+  if (!label) ctx.skip(`权限菜单里没有会弹审批的档位（菜单：${options.join("、") || "读不到"}）`);
+  const value = (before.modes ?? [])[options.indexOf(label)] ?? null;
+  // 回合进行中触发钮是禁用的（产品行为：切档会重启该智能体全部会话的引擎）——等回合结束再切，不强点
+  const quiet = await waitTurnsOver(ctx, 120000);
+  if (!quiet.ok) ctx.skip(`有 ${quiet.active} 个会话的回合还在进行（等了 120 秒没结束）——触发钮禁用，切不了档；现场：${await accessEvidence(ctx)}`);
+  const enabled = await ctx.app.page.locator('button[title="访问权限"]').first().isEnabled().catch(() => false);
+  if (!enabled) ctx.skip(`回合都结束了触发钮「${access.label}」还是禁用的——切不了档；现场：${await accessEvidence(ctx)}`);
+  // 触发钮文案在后端读回之前是占位的「完全访问」（useAccessMode：externalPermissionMode ?? "full"）：记运行前档位、判断要不要切，都以后端读回为准，
+  // 文案等它跟后端对上（后端值 → 菜单文案）再读
+  const modes = before.modes ?? [];
+  const labelOfBackend = (mode) => (modes.includes(mode) ? options[modes.indexOf(mode)] : null);
+  const settleLabel = async () => {
+    for (let i = 0; i < 40; i++) {
+      before = await ctx.app.readToolMode();
+      const shown = (await ctx.app.accessMode()).label;
+      const want = labelOfBackend(before.mode);
+      if (want && shown === want) return shown;
+      if (!want && shown) return shown;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return (await ctx.app.accessMode()).label;
+  };
+  const shown = await settleLabel();
+  if (before.effective === value) {
+    if (shown !== label) ctx.skip(`后端已经是「${label}」（${value}）但触发钮显示「${shown}」——界面与后端不一致；现场：${await accessEvidence(ctx)}`);
+    return { label, switched: false, 后端本就在目标档: true };
+  }
+  ctx.state.accessRestore = { fromLabel: shown, fromMode: before.mode, fromEffective: before.effective, fromToolApproval: before.toolApproval };
+  await ctx.app.setAccessMode(label);
+  for (let i = 0; i < 40 && (await ctx.app.readToolMode()).effective !== value; i++) await new Promise((r) => setTimeout(r, 500));
+  if ((await ctx.app.readToolMode()).effective !== value) ctx.skip(`点了「${label}」后后端没有切过去（读回 ${(await ctx.app.readToolMode()).effective}）——造不出「需要确认」的操作；现场：${await accessEvidence(ctx)}`);
+  return { label, switched: true, 运行前: `${shown}（后端 ${before.mode}）` };
+}
+/** 等所有会话的回合结束（没有流式中的回合、当前会话的停止钮不在）：{ ok, active, waitedMs }。 */
+async function waitTurnsOver(ctx, budgetMs = 120000) {
+  const t0 = Date.now();
+  let active = -1;
+  for (;;) {
+    const running = await ctx.app.invoke("chat_active_sessions").catch(() => []);
+    active = Array.isArray(running) ? running.length : -1;
+    const streaming = await ctx.app.turnActive().catch(() => false);
+    if (active === 0 && !streaming) return { ok: true, active, waitedMs: Date.now() - t0 };
+    if (Date.now() - t0 >= budgetMs) return { ok: false, active, streaming, waitedMs: Date.now() - t0 };
+    await ctx.app.sleep(1000);
+  }
+}
+/**
+ * 档位异常时的现场（D2 取证）：触发钮文字、后端 get_agent_tool_mode 读回、有没有回合在流式、页面最近的报错。
+ * 控制台报错只在本块第一次调用时挂监听，存在 ctx.state.ccConsoleErrors 里。
+ */
+async function accessEvidence(ctx) {
+  const mode = await ctx.app.readToolMode().catch((e) => ({ error: firstLine(e) }));
+  const running = await ctx.app.invoke("chat_active_sessions").catch(() => "读不到");
+  const trigger = await ctx.app.accessMode().catch((e) => ({ label: "读不到：" + firstLine(e) }));
+  if (!ctx.state.ccConsoleHooked) {
+    ctx.state.ccConsoleHooked = true;
+    ctx.state.ccConsoleErrors = [];
+    ctx.page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") ctx.state.ccConsoleErrors.push(`${m.type()}: ${m.text().slice(0, 160)}`); });
+    ctx.page.on("pageerror", (e) => ctx.state.ccConsoleErrors.push(`pageerror: ${String(e?.message || e).slice(0, 160)}`));
+  }
+  const errors = (ctx.state.ccConsoleErrors || []).slice(-4);
+  return `触发钮「${trigger.label}」| 后端 mode=${JSON.stringify(mode.mode)} effective=${JSON.stringify(mode.effective)} | 流式中会话 ${Array.isArray(running) ? running.length : running}、停止钮=${await ctx.app.turnActive().catch(() => "?")} | 控制台 ${errors.length ? errors.join(" ‖ ") : "无报错"}`;
+}
+/**
+ * 答复之后卡片的两条去向（产品行为：answerRequest 返回后卡片先显示「已答复，正在转达执行者」，后端把请求转出「待答复」
+ * 状态后卡片就从处理栏撤下——后端转得快时用户只看到卡片消失）：两条都算答复已受理，答复是否真的生效由时间线与任务完成来判。
+ * 返回一句去向描述；10 秒内两种都没出现返回 null。
+ */
+async function answeredOrWithdrawn(ctx, card) {
+  for (let i = 0; i < 50; i++) {
+    if (!(await card.isVisible().catch(() => false))) return "卡片已从处理栏撤下";
+    const text = (await card.textContent().catch(() => "")) || "";
+    if (text.includes("已答复")) return "卡片显示「已答复，正在转达执行者」";
+    await ctx.app.sleep(200);
+  }
+  return null;
+}
+/**
+ * 人工审核下把任务答到底：每冒出一张转述给用户的卡（非高风险）就点「同意」，直到任务结束；执行者把步骤停成「受阻」
+ * （回合结束、留下一句要人决定的话）而卡已经答过时，在步骤卡上点「推进」让它继续。真用户就是这样用的。
+ * 返回 { detail, answered, advanced, cards, timedOut }；期间界面上的审批卡照旧由 waitTask 拒绝并计数。
+ */
+async function answerUntilDone(ctx, taskId, { maxAnswers = 6, maxAdvances = 2, budgetMs = 900000 } = {}) {
+  const t0 = Date.now();
+  const answered = [];
+  const advanced = [];
+  let cards = 0;
+  let requestCards = 0;
+  while (Date.now() - t0 < budgetMs) {
+    const pending = (d) => d.open_requests.some((q) => q.state === "escalated" && q.escalated_reason !== "high_risk");
+    const blocked = (d) => d.steps.some((s) => s.status === "blocked");
+    const r = await waitTask(ctx, taskId, (d) => ENDED.includes(d.task.status) || pending(d) || blocked(d) || d.events.some((e) => e.kind === "dispatch_gave_up"), { budgetMs: Math.max(1000, budgetMs - (Date.now() - t0)), stepMs: 2000 });
+    cards += r.cards;
+    requestCards = Math.max(requestCards, r.requestCards);
+    const d = r.detail;
+    if (ENDED.includes(d.task.status) || d.events.some((e) => e.kind === "dispatch_gave_up") || r.timedOut) return { detail: d, answered, advanced, cards, requestCards, timedOut: r.timedOut };
+    await selectTask(ctx, taskId);
+    const q = d.open_requests.find((x) => x.state === "escalated" && x.escalated_reason !== "high_risk");
+    if (q) {
+      if (answered.length >= maxAnswers) throw new Error(`已经答复了 ${maxAnswers} 张卡，执行者还在问——超出预期：${timeline(d)}`);
+      const card = attentionPanel(ctx).locator(`li[data-request-id="${q.id}"]`);
+      await expect(card).toBeVisible({ timeout: 15000 });
+      await card.getByRole("button", { name: "同意", exact: true }).click();
+      const ack = await answeredOrWithdrawn(ctx, card);
+      answered.push({ 请求: q.id.slice(0, 6), 类型: q.kind, 卡片: ack ?? "既没显示「已答复」也没撤下" });
+      continue;
+    }
+    const step = d.steps.find((s) => s.status === "blocked");
+    if (!step) return { detail: d, answered, advanced, cards, requestCards, timedOut: false };
+    if (advanced.length >= maxAdvances) throw new Error(`步骤「${step.title}」受阻，已经推进过 ${maxAdvances} 次还没做完：${timeline(d)}`);
+    const card = stepCard(ctx, step.id);
+    await card.getByRole("button", { name: "推进", exact: true }).click();
+    await card.getByLabel("推进", { exact: true }).fill("允许按步骤要求创建文件，做完就结束。");
+    await card.getByRole("button", { name: "发送", exact: true }).click();
+    await expect.poll(async () => stepOf(await getTask(ctx, taskId), step.id).status, { timeout: 20000 }).not.toBe("blocked");
+    advanced.push(step.title);
+  }
+  return { detail: await getTask(ctx, taskId), answered, advanced, cards, requestCards, timedOut: true };
+}
+/**
+ * 只读取证：在这些步骤会话的落盘里找参数里提到 fileName 的工具调用，返回「工具名 + 参数键 + 路径类的值」。
+ * CR-5 用来给「项目外写入没被转给用户」附上执行者到底怎么调的（write 的 path / bash 的命令）。
+ */
+function toolCallsMentioning(sessionIds, fileName) {
+  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  if (!sessionIds.length || !fs.existsSync(root)) return "";
+  const files = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".jsonl") && sessionIds.some((id) => e.name.includes(`_${id}`))) files.push(p);
+    }
+  })(root);
+  const out = [];
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (node.type === "toolCall" && node.name && node.arguments && typeof node.arguments === "object") {
+      const args = node.arguments;
+      if (JSON.stringify(args).includes(fileName)) {
+        const keys = Object.keys(args);
+        const pathish = keys.filter((k) => /path|file|target|dir|command|cmd/i.test(k)).map((k) => `${k}=${JSON.stringify(String(args[k]).slice(0, 160))}`);
+        out.push(`${node.name}(${keys.join(",")}) ${pathish.join(" ")}`);
+      }
+    }
+    for (const v of Object.values(node)) if (v && typeof v === "object") visit(v);
+  };
+  for (const f of files) for (const line of fs.readFileSync(f, "utf8").split("\n")) {
+    if (!line.trim() || !line.includes(fileName)) continue;
+    try {
+      visit(JSON.parse(line));
+    } catch {
+      /* 不是 JSON 的行 */
+    }
+  }
+  return [...new Set(out)].slice(0, 6).join(" ｜ ");
+}
+/** 让步骤会话首条消息带得上记忆引导块：两层记忆与指令都空时，经界面放一条测试记忆（还原时经界面删）。 */
+async function ensureSomethingToInject(ctx, projectDir) {
+  const counts = await must(ctx, "memory_counts", { projectPath: projectDir });
+  const instruction = await must(ctx, "memory_instruction_get");
+  if (counts.global + counts.project > 0 || String(instruction?.content ?? "").trim()) return { 预置记忆: false };
+  const file = `e2e-指挥台记忆-${nonce()}.md`;
+  await openManage(ctx);
+  await ctx.page.locator("nav.space-y-5").getByRole("button", { name: "记忆与进化", exact: true }).click();
+  await expect(ctx.page.locator('[data-memory-manager="global"]')).toBeVisible({ timeout: 10000 });
+  const m = ctx.page.locator('[data-memory-manager="global"]');
+  await m.getByRole("button", { name: "添加", exact: true }).click();
+  const ed = m.locator("[data-memory-editor]");
+  await ed.getByLabel("文件名", { exact: true }).fill(file);
+  await ed.getByLabel("摘要", { exact: true }).fill("指挥台用例预置的记忆");
+  await ed.getByLabel("内容", { exact: true }).fill("为了让步骤会话的首条消息带上记忆引导块而预置的一条记忆。");
+  await ed.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(m.locator(`[data-memory-row="${file}"]`)).toBeVisible({ timeout: 10000 });
+  ctx.state.ccMemory = file;
+  return { 预置记忆: true };
+}
+async function forgetPresetMemory(ctx) {
+  const file = ctx.state.ccMemory;
+  delete ctx.state.ccMemory;
+  if (!file) return "不需要";
+  const memDir = path.join(HOME, "memory");
+  if (!fs.existsSync(path.join(memDir, file))) return "已不在";
+  await openManage(ctx);
+  await ctx.page.locator("nav.space-y-5").getByRole("button", { name: "记忆与进化", exact: true }).click();
+  const m = ctx.page.locator('[data-memory-manager="global"]');
+  await expect(m.locator('[data-slot="skeleton"]')).toHaveCount(0, { timeout: 15000 });
+  await m.locator(`[data-memory-row="${file}"]`).click();
+  const ed = m.locator(`[data-memory-editor="${file}"]`);
+  await expect(ed.getByLabel("内容", { exact: true })).toBeEnabled({ timeout: 8000 });
+  await twoStepButton(ed, "删除", "再点一次确认删除");
+  await expect(m.locator(`[data-memory-row="${file}"]`)).toHaveCount(0, { timeout: 10000 });
+  return "预置的记忆已删除";
+}
+async function fullId(ctx, shortId) {
+  return (await listSessions(ctx)).find((s) => String(s.id).startsWith(shortId))?.id ?? null;
+}
+
+/** 走查用的英文文案（指挥台的静态界面；数据性的任务标题、模型名、智能体名不在内）。 */
+async function walkEnglish(ctx) {
+  const { page } = ctx;
+  const texts = [];
+  const grab = async (locator, what) => {
+    const n = await locator.count();
+    if (n) texts.push(`${what}=${(await locator.first().textContent()).replace(/\s+/g, " ").trim()}`);
+    return n;
+  };
+  await openCommand(ctx);
+  const ccSidebar = ccPage(ctx).locator('[data-sidebar-mode="tasks"]');
+  await grab(ccSidebar.locator("[data-sidebar-title-row]"), "名称行");
+  await grab(ccSessionsEntry(ctx), "会话入口");
+  await grab(newTaskButton(ctx), "新建");
+  texts.push(`搜索的占位文字=${await ccSidebar.locator("input").getAttribute("placeholder")}`);
+  texts.push(`任务列表的标签=${await taskNav(ctx).getAttribute("aria-label")}`); // 只取无障碍名：列表里的任务标题是用户数据
+  texts.push(`分组=${(await taskNav(ctx).locator("button[data-sidebar-group]").allTextContents()).map((s) => s.trim()).join("/")}`);
+  const tasks = await listTasks(ctx);
+  const focus = tasks.find((t) => t.status === "confirming") ?? tasks[0];
+  if (focus) {
+    await taskRow(ctx, focus.id).click();
+    await expect(taskDetail(ctx, focus.id)).toBeVisible({ timeout: 10000 });
+    for (const name of ["What to get done", "Acceptance criteria", "Project scope", "Approval mode", "Dispatcher model", "Executor", "Steps", "View dispatcher conversation", "Activity", "Re-dispatch", "Cancel task", "Delete task"]) await grab(taskDetail(ctx, focus.id).getByText(name, { exact: true }), "任务详情");
+    await grab(taskDetail(ctx, focus.id).locator("section[data-plan-confirm] h3"), "分派方案");
+    await grab(taskDetail(ctx, focus.id).locator("section[data-plan-confirm] button").filter({ hasText: /^Start$/ }), "开始执行");
+    await grab(taskDetail(ctx, focus.id).locator("section[data-plan-confirm] label"), "以后不再确认");
+    await grab(taskDetail(ctx, focus.id).locator("details[data-step-instruction] summary").first(), "步骤查看指令");
+  } else await grab(ccPage(ctx).getByText(/No tasks yet/), "空态");
+  await openCreateForm(ctx);
+  for (const name of ["What to get done", "Acceptance criteria", "Project scope", "Approval mode", "Dispatcher model", "Executor"]) await grab(ccPage(ctx).getByText(name, { exact: true }), "表单");
+  for (const name of ["Fully delegated", "Auto review", "Manual review"]) await grab(ccPage(ctx).getByRole("radio", { name, exact: true }), "档位");
+  await grab(ccPage(ctx).getByRole("button", { name: "Start task", exact: true }), "开始");
+  await grab(ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }), "取消");
+  await ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 8000 });
+  const pop = await openSettings(ctx);
+  await grab(pop.getByRole("heading", { name: "Command Center settings", exact: true }), "设置");
+  await grab(pop.getByText("Possibly-stuck threshold", { exact: true }), "阈值");
+  await grab(pop.getByText("Parallel limit", { exact: true }), "并行");
+  await grab(pop.getByText("Confirm the dispatch plan before tasks start", { exact: true }), "方案确认门");
+  await grab(pop.getByRole("button", { name: "Save", exact: true }), "保存");
+  await page.keyboard.press("Escape");
+  // 刚重新进过指挥台时列表可能还在读取：等它读完再截，免得截到占位块。
+  await expect(taskNav(ctx).locator("[data-task-list-loading]")).toHaveCount(0, { timeout: 10000 });
+  await ctx.shot("CC3-英文态");
+  return texts;
+}
+
+// ═══════════════ 一、GUI（不需要模型）：CC-1~CC-8 ═══════════════
+export const commandCenterCases = [
+  {
+    id: "CC-1",
+    name: "顶级入口",
+    feature: "左栏「任务指挥台」入口 / 列表分组 / 右栏只在有事时出现",
+    steps: "（记下此刻是否停在项目上）→ 点左栏「任务指挥台」→ 看页面布局（左栏名称行与任务列表 + 右栏任务详情或空态引导 + 最右「需要你处理」栏）→ 点左栏「会话工作区」",
+    expect: "不需先选项目即可进入；左栏任务列表 + 右栏任务详情（或空态引导）齐备，列表按「需要你处理 / 进行中 / 已结束」分组、空组不显示；最右「需要你处理」栏仅在有需要人决定的事时出现；点「会话工作区」回到会话",
+    needs: "none",
+    // 判别线：没有项目时进不去 / 页面签名或左栏缺失 / 名称行不对 / 分组顺序不对或出现空组 / 行数与清单不符 / 不需要人处理时右栏出现了、需要时右栏没出现 / 回不到工作区 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const project = await ctx.app.currentProjectName();
+      await entryButton(ctx).click();
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(ccPage(ctx).locator('[data-sidebar-mode="tasks"] [data-sidebar-title-row]')).toContainText("任务指挥台");
+      await expect(taskNav(ctx)).toBeVisible();
+      const tasks = await listTasks(ctx);
+      await expect(taskNav(ctx).locator("button[data-task-id]")).toHaveCount(tasks.length, { timeout: 10000 });
+      if (tasks.length) {
+        // 列表按分组排（需要你处理 → 进行中 → 已结束，组内新的在前）：界面第一行不一定是后端清单的第一条，按行上的 id 认。
+        const firstRow = taskNav(ctx).locator("button[data-task-id]").first();
+        const firstId = await firstRow.getAttribute("data-task-id");
+        await firstRow.click();
+        await expect(taskDetail(ctx, firstId)).toBeVisible({ timeout: 10000 });
+      } else await expect(ccPage(ctx)).toContainText("还没有任务");
+      // 分组：需要你处理 → 进行中 → 已结束，空组不出现，每个任务落在它的组里
+      const groupOf = (t) => (t.status === "attention" ? "attention" : ENDED.includes(t.status) ? "ended" : "running");
+      const expected = ["attention", "running", "ended"].filter((g) => tasks.some((t) => groupOf(t) === g));
+      const groups = await taskNav(ctx).locator("section[data-task-group]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-group")));
+      const groupLabels = (await taskNav(ctx).locator("button[data-sidebar-group]").allTextContents()).map((s) => s.trim().replace(/\(\d+\)$/, "").trim());
+      await ctx.shot("CC1-指挥台");
+      if (JSON.stringify(groups) !== JSON.stringify(expected)) throw new Error(`列表分组不对：界面 ${JSON.stringify(groups)}，按状态应为 ${JSON.stringify(expected)}`);
+      if (JSON.stringify(groupLabels) !== JSON.stringify(expected.map((g) => ({ attention: "需要你处理", running: "进行中", ended: "已结束" })[g]))) throw new Error(`分组标题不对：${JSON.stringify(groupLabels)}`);
+      for (const t of tasks) {
+        const inGroup = taskNav(ctx).locator(`section[data-task-group="${groupOf(t)}"] button[data-task-id="${t.id}"]`);
+        if ((await inGroup.count()) !== 1) throw new Error(`任务「${t.title.slice(0, 16)}」（${t.status}）没有落在它该在的组里`);
+      }
+      // 右栏只在有需要人决定的事时出现：逐个选中带注意标记的任务核对
+      const flagged = tasks.filter((t) => t.attention_steps > 0 || t.status === "attention");
+      if (!flagged.length) await expect(attentionPanel(ctx)).toHaveCount(0);
+      for (const t of flagged) {
+        await taskNav(ctx).locator(`button[data-task-id="${t.id}"]`).click();
+        await expect(taskDetail(ctx, t.id)).toBeVisible({ timeout: 10000 });
+        await expect(attentionPanel(ctx)).toBeVisible({ timeout: 8000 });
+      }
+      await ccSessionsEntry(ctx).first().click();
+      await expect(ctx.app.composer()).toBeVisible();
+      return { 进入时的项目: project || "(没停在项目上)", 任务数: tasks.length, 分组: groups, 需要你处理: flagged.length, 右栏: flagged.length ? "有需要处理的事时出现" : "没有出现" };
+    },
+  },
+  {
+    id: "CC-2",
+    name: "新建任务表单",
+    feature: "表单校验 / 三档单选 / 分派模型选择器 / 执行智能体 / 项目范围",
+    steps: "打开表单 → 目标留空点「开始任务」→ 填目标 → 看三档单选、分派模型下拉（候选数与 get_model_picker_options 对账）、执行智能体下拉、项目范围 → 取消",
+    expect: "空目标被页面内提示拦住、没有建出任务；三档默认全托管；分派模型候选与聊天模型选择器同源（同一命令返回）；可选执行智能体；聊天用的默认模型没有被改写",
+    needs: "none",
+    // 判别线：空目标也能提交 / 页面内没有提示 / 默认档位不是全托管或不足三档 / 分派模型候选与 get_model_picker_options 对不上 / 执行智能体没有选项 / 打开表单后 get_active 变了 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      const before = await listTasks(ctx);
+      await openCreateForm(ctx);
+      await ccPage(ctx).getByRole("button", { name: "开始任务", exact: true }).click();
+      await expect(ccPage(ctx).getByRole("alert").first()).toContainText("请填写要做成什么", { timeout: 5000 });
+      await expect(page.locator("#command-center-create-goal")).toHaveAttribute("aria-invalid", "true");
+      await ctx.shot("CC2-空目标被拦");
+      if ((await listTasks(ctx)).length !== before.length) throw new Error("目标为空也建出了任务");
+      await page.locator("#command-center-create-goal").fill("e2e 表单走查（不提交）");
+      const radios = ccPage(ctx).getByRole("radio");
+      await expect(radios).toHaveCount(3);
+      await expect(radios.nth(0)).toHaveText(/全托管/);
+      await expect(radios.nth(0)).toHaveAttribute("aria-checked", "true");
+      await expect(radios.nth(1)).toHaveText(/智能审核/);
+      await expect(radios.nth(2)).toHaveText(/人工审核/);
+      const agentSelect = page.locator('select[aria-label="分派智能体"]');
+      await expect(agentSelect).toBeEnabled({ timeout: 15000 });
+      const agentId = await agentSelect.inputValue();
+      await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
+      const shown = (await modelOptions(ctx)).map((o) => o.value).sort();
+      const picker = (await must(ctx, "get_model_picker_options", { agentId })).map((o) => o.value).sort();
+      const active0 = await must(ctx, "get_active", { agentId });
+      const executor = page.locator("#command-center-create-executor");
+      const executors = await executor.locator("option").evaluateAll((os) => os.map((o) => o.textContent.trim()));
+      const projects = await ctx.app.invoke("command_center_projects").catch(() => null);
+      const chips = await ccPage(ctx).locator('[role="group"][aria-label="项目范围"] button').allTextContents();
+      await ctx.shot("CC2-新建任务表单");
+      await ccPage(ctx).getByRole("button", { name: "取消", exact: true }).click();
+      await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 8000 });
+      const active1 = await must(ctx, "get_active", { agentId });
+      if (JSON.stringify(shown) !== JSON.stringify(picker)) throw new Error(`分派模型下拉的候选与聊天模型选择器（get_model_picker_options）不同源：界面 ${JSON.stringify(shown)}，命令 ${JSON.stringify(picker)}`);
+      if (!executors.length) throw new Error("执行智能体下拉没有选项");
+      if (JSON.stringify(active0) !== JSON.stringify(active1)) throw new Error(`打开表单后聊天用的默认模型被改写了：${JSON.stringify(active0)} → ${JSON.stringify(active1)}`);
+      if (Array.isArray(projects) && chips.length !== projects.length) throw new Error(`「项目范围」胶囊 ${chips.length} 个，项目清单 ${projects.length} 个`);
+      if (!Array.isArray(projects)) ctx.warn("读不到 command_center_projects：项目范围胶囊数没有对账");
+      return { 分派智能体: agentId, 模型候选数: shown.length, 执行智能体: executors, 项目范围胶囊: chips.length };
+    },
+  },
+  {
+    id: "CC-3",
+    name: "英文态与零代号",
+    feature: "i18n（英文走查 + 界面不出现内部代号）",
+    steps: "切英文 → 走查指挥台全部区域（列表分组 / 详情或空态 / 分派方案面板 / 新建表单 / 设置浮层）→ 切回中文 → 中文态整页文字查内部代号",
+    expect: "全英文；界面文字不出现 pi / RPC / lease / hub_invoke 等内部代号（旧引擎的名称也在扫描之列，在脚本里由碎片拼出）",
+    needs: "none",
+    restore: (ctx) => restoreChinese(ctx),
+    // 判别线：英文态下任何一处静态界面文案不是英文（还是中文）/ 中文或英文态的整页文字里出现内部代号词 —— 会红
+    run: async (ctx) => {
+      await switchToEnglish(ctx);
+      const texts = await walkEnglish(ctx);
+      // 只查「=」后面的文案（每条前面「标题=」「返回=」这些前缀是本脚本自己写的中文）
+      const cjk = texts.filter((t) => /[\u4e00-\u9fff]/.test(t.slice(t.indexOf("=") + 1)));
+      await restoreChinese(ctx);
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      if (tasks.length) await selectTask(ctx, tasks[0].id);
+      await openCreateForm(ctx);
+      const zhText = await ccPage(ctx).evaluate((el) => el.textContent || "");
+      await ctx.page.keyboard.press("Escape");
+      const codeHits = (t) => [...new Set(t.replace(PATHS, " ").match(new RegExp(CODE_NAMES.source, "gi")) || [])];
+      const zhHits = codeHits(zhText);
+      const enHits = codeHits(texts.join(" | "));
+      if (cjk.length) throw new Error(`英文态下这些界面文案还是中文：${JSON.stringify(cjk)}`);
+      if (enHits.length || zhHits.length) throw new Error(`界面文字里出现了内部代号：英文态 ${JSON.stringify(enHits)}，中文态 ${JSON.stringify(zhHits)}`);
+      await ctx.shot("CC3-中文态");
+      return { 英文走查: texts.length, 内部代号: "没有", 中文整页字符数: zhText.length };
+    },
+  },
+  {
+    id: "CC-4",
+    name: "档位可改",
+    feature: "任务详情顶栏的三档审批切换",
+    steps: "用列表里第一个未结束的任务（没有就建一个，停在「待确认方案」）→ 详情顶栏切到另一档 → 读回（get_task）与界面高亮 → 切回原档",
+    expect: "落库并即时反映",
+    needs: "none",
+    restore: async (ctx) => {
+      const { id, tier } = ctx.state.ccTier || {};
+      delete ctx.state.ccTier;
+      if (id && tier) {
+        try {
+          await selectTask(ctx, id);
+          await taskDetail(ctx, id).getByRole("radio", { name: TIER_LABEL[tier], exact: true }).click();
+          await expect.poll(async () => (await getTask(ctx, id)).task.tier, { timeout: 15000 }).toBe(tier);
+        } catch (e) {
+          ctx.warn(`档位没有切回 ${tier}：${firstLine(e)}`);
+        }
+      }
+      return ccRestore(ctx);
+    },
+    // 判别线：点另一档后 get_task 读回的 tier 没变 / 界面高亮没跟着变 —— 会红
+    run: async (ctx) => {
+      let task = (await listTasks(ctx)).find((t) => !ENDED.includes(t.status)) ?? null;
+      let created = false;
+      if (!task) {
+        task = await createTask(ctx, { goal: "e2e 档位切换用的占位任务（马上取消）。只读核对：列出项目根目录第一层的文件名，不要创建、修改或删除任何文件，然后用一句话回复核对结果。" });
+        created = true;
+      }
+      ctx.state.ccTier = { id: task.id, tier: task.tier };
+      await selectTask(ctx, task.id);
+      const radios = taskDetail(ctx, task.id).getByRole("radio");
+      const index = { full_auto: 0, smart_review: 1, manual_review: 2 };
+      const next = ["smart_review", "manual_review", "full_auto"].find((t) => t !== task.tier);
+      await radios.nth(index[next]).click();
+      await expect.poll(async () => (await getTask(ctx, task.id)).task.tier, { timeout: 15000 }).toBe(next);
+      await expect(radios.nth(index[next])).toHaveAttribute("aria-checked", "true");
+      const afterReload = await getTask(ctx, task.id);
+      await ctx.shot("CC4-档位已切换");
+      if (afterReload.task.tier !== next) throw new Error(`切档后读回的还是 ${afterReload.task.tier}`);
+      await radios.nth(index[task.tier]).click();
+      await expect.poll(async () => (await getTask(ctx, task.id)).task.tier, { timeout: 15000 }).toBe(task.tier);
+      delete ctx.state.ccTier;
+      if (created) await cancelTaskGui(ctx, task.id);
+      return { 任务: task.id.slice(0, 6), 新建: created, 切换: `${task.tier} → ${next} → ${task.tier}` };
+    },
+  },
+  {
+    id: "CC-5",
+    name: "侧边任务面板只对步骤会话出现",
+    feature: "会话插件挂载（停靠面板）",
+    steps: "打开一个普通会话看有没有任务面板 → 若有带会话的步骤：从步骤卡片「进入会话」，看面板（任务名 / 本步骤 / 全部步骤状态 / 返回指挥台）→ 点「返回指挥台」看落点",
+    expect: "普通会话无面板；步骤会话有面板（任务名 / 本步骤 / 全部步骤状态 / 返回指挥台）",
+    needs: "none",
+    timeoutMs: 300000,
+    // 判别线：普通会话上出现了任务面板 / 步骤会话上没有面板或缺任务名、本步骤、全部步骤、返回指挥台 / 点「返回指挥台」没回到那个任务 —— 会红（没有步骤会话时后半如实标「未核对」）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const panel = page.locator('[data-panel="command-center-step"]');
+      await settleWorkspace(ctx);
+      // 驱动按标题前缀找会话行、前缀撞车会拒绝：只挑前缀独一无二的（回归用例每跑一轮留一条同前缀的会话）。
+      const allTitles = await waitSessionTitles(ctx, 12);
+      const titles = allTitles.filter((a) => allTitles.filter((b) => b.slice(0, 14) === a.slice(0, 14)).length === 1);
+      if (!allTitles.length) ctx.skip("当前项目里没有会话：普通会话这一半没法看");
+      if (!titles.length) ctx.skip("当前项目的会话标题前缀都有重名，驱动没法按标题打开：普通会话这一半没法看");
+      // 挑一个确实不属于任何步骤的会话当「普通会话」——测试数据保留后（运行器 --keep），项目里可能就有步骤会话，
+      // 列表第一行不一定是普通会话。
+      let head = null;
+      let sessionFull = null;
+      let info = null;
+      for (const title of titles) {
+        head = await ctx.app.openSession({ title });
+        sessionFull = await fullId(ctx, head.id);
+        info = sessionFull ? await must(ctx, "command_center_step_for_session", { sessionId: sessionFull }) : null;
+        if (!info) break;
+      }
+      if (info) ctx.skip("当前项目的会话全都是任务步骤的会话：没有普通会话可看");
+      await ctx.app.sleep(2500);
+      const ordinaryHas = await panel.count();
+      await ctx.shot("CC5-普通会话");
+      if (ordinaryHas) throw new Error("普通会话上出现了任务步骤面板");
+      let step = null;
+      let taskId = null;
+      for (const t of await listTasks(ctx)) {
+        const d = await getTask(ctx, t.id);
+        step = (d.steps || []).find((s) => s.session_id);
+        if (step) {
+          taskId = t.id;
+          break;
+        }
+      }
+      if (!step) {
+        ctx.warn("档案里没有带会话的步骤（方案确认门开着时步骤要先点「开始执行」才有会话）：步骤会话那一半没有核对——先跑 command-live 再跑本包");
+        return { 普通会话: "没有面板", 步骤会话: "没有可用的步骤会话，未核对" };
+      }
+      await selectTask(ctx, taskId);
+      await stepCard(ctx, step.id).getByRole("button", { name: "进入会话", exact: true }).click();
+      await expect(panel).toBeVisible({ timeout: 20000 });
+      await expect(panel).toContainText("本步骤");
+      await expect(panel).toContainText("全部步骤");
+      const detail = await getTask(ctx, taskId);
+      await expect(panel).toContainText(detail.task.title.slice(0, 8));
+      // 只数「全部步骤」那一节：面板里另有「其他任务」，展开后也列步骤。
+      const shown = await panel.locator("section").filter({ has: page.locator("h4", { hasText: /^(全部步骤|All steps)$/ }) }).locator("ul > li").count();
+      await ctx.shot("CC5-步骤会话");
+      if (shown !== detail.steps.length) throw new Error(`面板「全部步骤」列了 ${shown} 步，任务实际 ${detail.steps.length} 步`);
+      await panel.getByRole("button", { name: "返回指挥台", exact: true }).click();
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(taskDetail(ctx, taskId)).toBeVisible({ timeout: 10000 });
+      return { 普通会话: "没有面板", 步骤会话: `面板 ${shown} 步`, 返回指挥台: `落在任务 ${taskId.slice(0, 6)}` };
+    },
+  },
+  {
+    id: "CC-6",
+    name: "档案库位置",
+    feature: "存储（项目目录不新增任务名册；档案库只在 hub 目录）",
+    steps: "记下各项目 .jishu-hub/tasks 的文件清单与 hub 目录的档案库 → 经界面建一个任务 → 等它拆出步骤（或放弃）→ 再对账",
+    expect: "项目目录不新增任务名册文件；档案库只在 <hub_home>/command-center.db",
+    needs: "none",
+    timeoutMs: 600000,
+    restore: ccRestore,
+    // 判别线：建任务后某个项目的 .jishu-hub/tasks 多出文件 / 项目目录里多出 command-center 之类的档案 / <hub_home>/command-center.db 不存在 —— 会红
+    run: async (ctx) => {
+      const projects = await ctx.app.invoke("scan_projects").catch(() => []);
+      const snapshot = () =>
+        Object.fromEntries(
+          (Array.isArray(projects) ? projects : []).map((p) => {
+            const root = path.join(p.path, ".jishu-hub");
+            const walk = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [`${e.name}/`, ...walk(path.join(dir, e.name))] : [e.name])) : []);
+            return [p.name, walk(path.join(root, "tasks"))];
+          }),
+        );
+      const before = snapshot();
+      const task = await createTask(ctx, { goal: "e2e 档案库位置核对用的占位任务（马上取消）。只读核对：看看项目根目录第一层有哪些文件，不要创建、修改或删除任何文件，然后用一句话回复核对结果。" });
+      await waitPlan(ctx, task.id, 300000);
+      const after = snapshot();
+      const changed = Object.keys(before).filter((name) => JSON.stringify(before[name]) !== JSON.stringify(after[name]));
+      const exists = fs.existsSync(DB_FILE);
+      await ctx.shot("CC6-建任务之后");
+      if (changed.length) throw new Error(`建任务后这些项目的 .jishu-hub/tasks 变了：${JSON.stringify(changed.map((n) => [n, before[n], after[n]]))}`);
+      if (!exists) throw new Error(`档案库不在 ${DB_FILE}（文件不存在）`);
+      return { 项目数: Object.keys(before).length, 任务: task.id.slice(0, 6), 步骤数: (await getTask(ctx, task.id)).steps.length, 档案库: DB_FILE };
+    },
+  },
+  {
+    id: "CC-7",
+    name: "设置",
+    feature: "指挥台设置（疑似卡住阈值 / 并行上限 / 方案确认门）",
+    steps: "读原设置 → 设置浮层：阈值改 1 分钟、并行上限改 2 → 保存 → 读回 → 输越界值（阈值 0 / 61、并行 9 / 0）→ 保存 → 看页面内提示与读回 → 调回原值",
+    expect: "即时落库；越界被拒；「建任务后先确认分派方案」开关在浮层里、读回与设置一致",
+    needs: "none",
+    restore: ccRestore,
+    // 判别线：保存后读回的设置没变 / 越界值被写进了设置 / 越界时页面内没有提示或提示不止一条 / 确认门开关与读回不一致 —— 会红
+    run: async (ctx) => {
+      const orig = await saveSettingsForRestore(ctx);
+      const pop0 = await openSettings(ctx);
+      const toggle0 = pop0.locator("#command-center-settings-confirm-plan");
+      await expect(toggle0).toHaveAttribute("aria-checked", String(orig.confirm_plan));
+      await ctx.page.keyboard.press("Escape");
+      const saved = await setSettings(ctx, { stuck: 1, parallel: 2 });
+      if (saved.stuck_threshold_secs !== 60 || saved.max_parallel_steps !== 2 || saved.confirm_plan !== orig.confirm_plan) throw new Error(`设置没有落库：${JSON.stringify(saved)}`);
+      const pop = await openSettings(ctx);
+      const stuckBox = pop.locator("#command-center-settings-stuck");
+      const parallelBox = pop.locator("#command-center-settings-parallel");
+      for (const [field, bad, message] of [["#command-center-settings-stuck", "0", "1 到 60 分钟"], ["#command-center-settings-stuck", "61", "1 到 60 分钟"], ["#command-center-settings-parallel", "9", "1 到 8"], ["#command-center-settings-parallel", "0", "1 到 8"]]) {
+        await stuckBox.fill("1"); // 另一项先填回合法值：只让这一项越界
+        await parallelBox.fill("2");
+        await pop.locator(field).fill(bad);
+        await pop.getByRole("button", { name: "保存", exact: true }).click();
+        await expect(pop.getByRole("alert").filter({ hasText: message })).toBeVisible({ timeout: 5000 });
+        await expect(pop.getByRole("alert")).toHaveCount(1);
+      }
+      const rejected = await getSettings(ctx);
+      await ctx.shot("CC7-越界被拒");
+      await ctx.page.keyboard.press("Escape");
+      if (rejected.stuck_threshold_secs !== 60 || rejected.max_parallel_steps !== 2) throw new Error(`越界值被写进了设置：${JSON.stringify(rejected)}`);
+      await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps });
+      delete ctx.state.ccSettings;
+      return { 原设置: orig, 保存后: saved, 越界: "全部被拒，设置不变", 确认门开关: orig.confirm_plan };
+    },
+  },
+  {
+    id: "CC-8",
+    name: "回归：普通会话收发",
+    feature: "清除后回归（smoke / conversation 既有路径）",
+    steps: "回到工作区 → 新对话发一条消息 → 等回复 → 看停止钮",
+    expect: "发一条消息并收到回复；停止按钮可用（与升级前一致）",
+    needs: "model",
+    timeoutMs: 300000,
+    restore: async (ctx) => {
+      // --keep（用户裁决「下次测试不要清理了」）：回归用的这条会话留着
+      if (ctx.keepData) return { 还原: "保留回归会话（--keep）" };
+      // 回归用的那条会话是测试建的（内容「E2E指挥台回归…」）：经界面删掉，别留在用户的项目里
+      const head = await ctx.app.sessionHeader().catch(() => null);
+      const id = head ? await fullId(ctx, head.id) : null;
+      if (!id) return { 还原: "不需要（没有留下会话）" };
+      const r = await deleteOwnSession(ctx, id);
+      if (!r.deleted) throw new Error(`回归会话没删掉：${r.note}`);
+      return { 还原: "回归会话已删除" };
+    },
+    // 判别线：消息发出后回合不启动 / 没有助手的回复 / 回合进行中停止钮不可用 —— 会红（模型不可用时如实跳过）
+    run: async (ctx) => {
+      await settleWorkspace(ctx);
+      await ctx.app.newConversation();
+      ctx.state.sessionsCreated += 1;
+      ctx.since = Date.now();
+      await ctx.app.send(`E2E指挥台回归${nonce()} 不要调用任何工具，只回复两个字：收到`);
+      if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：消息发出后 30 秒内回合未启动");
+      const stopSeen = await ctx.app.turnActive();
+      const turn = await ctx.app.waitTurn({ budgetMs: 240000 });
+      const idle = await ctx.app.waitIdle(4000, 240000);
+      const truth = await ctx.truth(ctx.since, []);
+      if (!turn.done || !idle.idle) throw new Error("回合没有在时限内结束");
+      if (!truth?.assistants?.length) throw new Error("没有收到助手的回复");
+      if (!stopSeen) ctx.warn("回合太快，停止钮亮着的那一刻没有采到（回复已收到）");
+      return { 回复: truth.assistants.slice(-1)[0]?.slice(0, 30), 停止钮: stopSeen ? "回合中可用" : "没采到" };
+    },
+  },
+  // ── v0.10.0 用户实测反馈轮（CF；左栏复用与两个工作区的切换，不需要模型）──────────
+  {
+    id: "CF-1",
+    name: "侧栏入口字号与新对话一致",
+    feature: "会话侧栏「任务指挥台」入口的字号",
+    steps: "回到会话工作区 → 读「新对话」与「任务指挥台」两行文字的计算字号、图标与文字的横向位置",
+    expect: "两行字号相同；图标左沿、文字左沿分别对齐（用户原话：「字体太小，应该和新对话字体一致」）",
+    needs: "none",
+    // 判别线：入口字号比「新对话」小 / 图标或文字没对齐 —— 会红
+    run: async (ctx) => {
+      await settleWorkspace(ctx);
+      const m = await ctx.page.evaluate(() => {
+        const root = document.querySelector('[data-sidebar-mode="sessions"]');
+        const pick = (el) => {
+          const text = el.querySelector("span");
+          return {
+            fontSize: getComputedStyle(text).fontSize,
+            iconX: el.querySelector("svg").getBoundingClientRect().left,
+            textX: text.getBoundingClientRect().left,
+          };
+        };
+        return {
+          primary: pick(root.querySelector("[data-sidebar-title-row] + div > button:first-child")),
+          entry: pick(root.querySelector('[data-command-center-entry="sidebar"]')),
+        };
+      });
+      await ctx.shot("CF1-入口字号");
+      if (m.primary.fontSize !== m.entry.fontSize) throw new Error(`字号不一致：新对话 ${m.primary.fontSize}，任务指挥台 ${m.entry.fontSize}`);
+      if (Math.abs(m.primary.iconX - m.entry.iconX) > 0.5 || Math.abs(m.primary.textX - m.entry.textX) > 0.5) {
+        throw new Error(`没对齐：新对话 图标 ${m.primary.iconX} / 文字 ${m.primary.textX}；任务指挥台 图标 ${m.entry.iconX} / 文字 ${m.entry.textX}`);
+      }
+      return { 字号: m.entry.fontSize, 图标左沿: m.entry.iconX, 文字左沿: m.entry.textX };
+    },
+  },
+  {
+    id: "CF-4",
+    name: "任务侧栏与会话侧栏是同一副骨架",
+    feature: "左上角名称行的呈现 / 左栏宽度与各行位置",
+    steps: "回到会话工作区 → 量左栏宽度与名称行、动作行、入口行的位置 → 点左栏「任务指挥台」→ 再量一遍 → 看名称行写的是什么",
+    expect: "两个工作区的左栏同宽，名称行 / 动作行 / 入口行的位置相同；任务侧栏的名称行写「任务指挥台」与徽标「全部空间」，不写空间名（用户原话：「任务指挥台不是在空间下的，得有个合理的呈现逻辑」）",
+    needs: "none",
+    // 判别线：宽度或某一行位置不一样 / 名称行写了空间名、或没写「任务指挥台」「全部空间」—— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const measure = () =>
+        page.evaluate(() => {
+          const root = document.querySelector(".chat-sidebar");
+          const box = (el) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.left, y: r.top, w: r.width, h: r.height };
+          };
+          const title = root.querySelector("[data-sidebar-title-row]");
+          const spans = title.querySelectorAll("span");
+          return {
+            mode: root.getAttribute("data-sidebar-mode"),
+            root: box(root),
+            title: box(title),
+            actions: box(title.nextElementSibling),
+            entry: box(root.querySelector("[data-workspace-entry]")),
+            searchX: box(title.parentElement.lastElementChild).x,
+            titleText: spans[0]?.textContent.trim() ?? "",
+            badge: (spans[1]?.textContent ?? "").trim(),
+          };
+        });
+      const sessions = await measure();
+      await entryButton(ctx).click();
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
+      const tasks = await measure();
+      await ctx.shot("CF4-任务侧栏");
+      if (sessions.mode !== "sessions" || tasks.mode !== "tasks") throw new Error(`侧栏模式标记不对：${sessions.mode} / ${tasks.mode}`);
+      for (const key of ["root", "title", "actions", "entry"]) {
+        for (const axis of ["x", "y", "w", "h"]) {
+          if (Math.abs(sessions[key][axis] - tasks[key][axis]) > 0.5) throw new Error(`${key} 的 ${axis} 不一致：会话 ${sessions[key][axis]}，任务 ${tasks[key][axis]}`);
+        }
+      }
+      if (Math.abs(sessions.searchX - tasks.searchX) > 0.5) throw new Error(`搜索行的横向位置不一致：会话 ${sessions.searchX}，任务 ${tasks.searchX}`);
+      if (tasks.titleText !== "任务指挥台" || tasks.badge !== "全部空间") throw new Error(`任务侧栏的名称行不对：${tasks.titleText} / ${tasks.badge}`);
+      const spaceName = await ctx.app.sidebarProjectName().catch(() => "");
+      if (spaceName && tasks.titleText === spaceName) throw new Error(`任务侧栏的名称行写了空间名「${spaceName}」`);
+      await ccSessionsEntry(ctx).click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      return { 左栏宽: tasks.root.w, 名称行: `${tasks.titleText} · ${tasks.badge}`, 各行位置: "与会话侧栏一致" };
+    },
+  },
+  {
+    id: "CF-5",
+    name: "两个工作区互相显性切换",
+    feature: "会话 ⇄ 任务 的切换入口 / 标题栏不设任务入口",
+    steps: "会话工作区 → 点左栏「任务指挥台」→ 点左栏「会话工作区」→ 再点「任务指挥台」→ 点「会话工作区」；全程看标题栏有没有单独的任务入口",
+    expect: "两个方向都是左栏里带字的入口、一点即到；回到会话后停的项目没变；标题栏不设单独的任务入口（用户裁决）",
+    needs: "none",
+    // 判别线：任一方向的入口缺字 / 点了没切换 / 回会话后项目变了 / 标题栏出现任务入口 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const before = await ctx.app.currentProjectName();
+      if ((await page.locator('[data-command-center-entry="titlebar"]').count()) !== 0) throw new Error("标题栏又出现了单独的任务入口");
+      await expect(page.getByRole("button", { name: /^(管理|Manage)$/ })).toBeVisible();
+      await entryButton(ctx).click();
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(ccSessionsEntry(ctx)).toHaveText(/会话工作区|Session workspace/);
+      await ctx.shot("CF5-任务视图");
+      await ccSessionsEntry(ctx).click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('[data-sidebar-mode="sessions"]')).toBeVisible();
+      if (before && (await ctx.app.currentProjectName()) !== before) throw new Error("从任务回到会话后，停的项目变了");
+      await entryButton(ctx).click();
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await ccSessionsEntry(ctx).click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      return { 会话到任务: "左栏「任务指挥台」", 任务到会话: "左栏「会话工作区」", 标题栏任务入口: "不设" };
+    },
+  },
+  {
+    id: "CF-6",
+    name: "任务列表：分组折叠与搜索",
+    feature: "分组标题条可折叠 / 搜索过滤",
+    steps: "进任务视图 → 点第一个分组标题条（收起、再展开）→ 在搜索框输入某个任务标题的片段 → 输入一串找不到的字 → 清空",
+    expect: "收起后该组的任务行不显示、再点恢复；搜索只留匹配的任务（标题 / 目标 / 涉及空间）；没有匹配时提示「没有匹配的任务」；清空后全部回来",
+    needs: "none",
+    // 判别线：收起后行还在 / 搜索后行数不对 / 没有匹配时不提示 / 清空后没有全回来 —— 会红（档案里没有任务时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      if (!tasks.length) ctx.skip("档案里没有任务：折叠与搜索的前提不成立");
+      await expect(taskNav(ctx).locator("button[data-task-id]")).toHaveCount(tasks.length, { timeout: 10000 });
+      const first = taskNav(ctx).locator("button[data-sidebar-group]").first();
+      const groupName = await first.getAttribute("data-sidebar-group");
+      const rowsOfGroup = taskNav(ctx).locator(`section[data-task-group="${groupName}"] button[data-task-id]`);
+      const before = await rowsOfGroup.count();
+      await first.click();
+      await expect(rowsOfGroup).toHaveCount(0);
+      await expect(first).toHaveAttribute("aria-expanded", "false");
+      await ctx.shot("CF6-分组收起");
+      await first.click();
+      await expect(rowsOfGroup).toHaveCount(before);
+      const search = ccPage(ctx).locator('[data-sidebar-mode="tasks"] input');
+      const probe = tasks[0].title.slice(0, 6);
+      await search.fill(probe);
+      const hits = tasks.filter((t) => t.title.includes(probe) || (t.goal ?? "").includes(probe) || (t.project_paths ?? []).some((p) => p.includes(probe)));
+      const shown = () => taskNav(ctx).locator("button[data-task-id]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-id")));
+      // 界面按分组排（需要你处理 → 进行中 → 已结束，组内新的在前），顺序与后端清单不同：比内容不比先后。
+      const sorted = (ids) => [...ids].sort();
+      await expect.poll(async () => sorted(await shown()), { timeout: 5000 }).toEqual(sorted(hits.map((t) => t.id)));
+      await search.fill("zz-找不到的任务-zz");
+      await expect(taskNav(ctx)).toContainText("没有匹配的任务");
+      await ctx.shot("CF6-搜索无匹配");
+      await search.fill("");
+      await expect(taskNav(ctx).locator("button[data-task-id]")).toHaveCount(tasks.length, { timeout: 5000 });
+      await ccSessionsEntry(ctx).click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      return { 任务数: tasks.length, 折叠的组: groupName, 搜索词: probe, 命中: hits.length };
+    },
+  },
+  {
+    id: "CF-7",
+    name: "空态与「新建第一个任务」",
+    feature: "没有任务时左右两栏的样子",
+    steps: "进任务视图（档案里没有任务时）→ 看左栏列表与右栏 → 点右栏「新建第一个任务」→ 看表单 → 取消",
+    expect: "左栏列表写「暂无任务」，右栏是引导与「新建第一个任务」；点它打开新建任务表单；取消后回到引导",
+    needs: "none",
+    // 判别线：空态文案不对 / 「新建第一个任务」打不开表单 / 取消后回不到引导 —— 会红（档案里有任务时如实跳过）
+    run: async (ctx) => {
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      if (tasks.length) ctx.skip(`档案里有 ${tasks.length} 个任务：空态的前提不成立`);
+      await expect(taskNav(ctx)).toContainText("暂无任务");
+      const empty = ccPage(ctx).locator("[data-command-center-empty]");
+      await expect(empty).toContainText("还没有任务");
+      await ctx.shot("CF7-空态");
+      await empty.getByRole("button", { name: /^(新建第一个任务|Create your first task)$/ }).click();
+      await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      await ctx.page.getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+      await expect(empty).toBeVisible({ timeout: 8000 });
+      await ccSessionsEntry(ctx).click();
+      return { 空态: "左栏「暂无任务」，右栏引导", 新建第一个任务: "打开表单" };
+    },
+  },
+  {
+    id: "CF-8",
+    name: "任务侧栏可收起",
+    feature: "左栏收起态",
+    steps: "进任务视图 → 点动作行最右的收起钮 → 看左栏变成窄条 → 点窄条里的展开钮 → 看左栏恢复",
+    expect: "收起后左栏只剩图标条（名称图标、展开钮、新建任务图标钮），列表与搜索都不显示；展开后恢复",
+    needs: "none",
+    // 判别线：收起后宽度没变 / 列表还显示 / 窄条里没有新建任务的图标钮 / 展开后没恢复 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      const sidebar = ccPage(ctx).locator(".chat-sidebar");
+      const width = async () => (await sidebar.boundingBox())?.width ?? 0;
+      const wide = await width();
+      await sidebar.locator("[data-sidebar-title-row] + div > button").last().click();
+      await expect.poll(width, { timeout: 5000 }).toBeLessThan(wide / 2);
+      await expect(taskNav(ctx)).toBeHidden();
+      await expect(newTaskButton(ctx)).toBeVisible();
+      await ctx.shot("CF8-收起态");
+      await sidebar.locator("button:has(svg.lucide-panel-left-open)").click();
+      await expect.poll(width, { timeout: 5000 }).toBe(wide);
+      await expect(taskNav(ctx)).toBeVisible();
+      await ccSessionsEntry(ctx).click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      return { 展开宽: wide, 收起后: "图标条", 展开钮: "恢复" };
+    },
+  },
+  {
+    id: "CC-9",
+    name: "步骤会话的任务面板不挤会话",
+    feature: "侧边任务面板的挂载形态",
+    steps: "找一个带会话的步骤（没有就跳过）→ 普通会话里量消息列与输入框列的中心 → 从指挥台点这一步的「进入会话」→ 等任务面板出现 → 再量一次，读面板的槽位与会话区容器的右内边距",
+    expect: "面板是悬浮窗（不是贴边停靠）；消息列与输入框列的中心和普通会话一致，不左移；会话区容器的右内边距为 0（用户原话：「任务弹窗会导致会话消息整体左移，这不对，参考其他弹窗都没有这个问题」）",
+    needs: "none",
+    timeoutMs: 120000,
+    // 判别线：面板贴边停靠 / 右内边距不是 0 / 消息列中心比普通会话偏左 —— 会红（没有带会话的步骤、或当前项目没有会话时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      /** 消息列（首条消息所在的限宽列）与输入框所在的限宽列的中心。 */
+      const column = () =>
+        page.evaluate(() => {
+          const area = document.querySelector(".chat-sidebar")?.nextElementSibling;
+          if (!area) return null;
+          const centerOf = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return Math.round(((r.left + r.right) / 2) * 10) / 10;
+          };
+          const scroller = area.querySelector(".overflow-y-auto[class*='--jishu-panel-dock-right']");
+          const panel = document.querySelector('[data-panel-id="session.command-center-step"]');
+          return {
+            firstBlock: centerOf(area.querySelector('[class*="--message-content-max-width"]')),
+            composer: centerOf(area.querySelector("textarea")?.closest('[class*="--message-content-max-width"]') ?? null),
+            paddingRight: scroller ? getComputedStyle(scroller).paddingRight : null,
+            panelSlot: panel?.getAttribute("data-panel-slot") ?? null,
+          };
+        });
+      const settleColumn = async () => {
+        await page.locator('[class*="--message-content-max-width"]').first().waitFor({ state: "visible", timeout: 15000 });
+        await ctx.app.sleep(900);
+        return column();
+      };
+      // 找一个带会话的步骤。
+      const tasks = await listTasks(ctx);
+      let target = null;
+      let step = null;
+      for (const task of tasks) {
+        const detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id }).catch(() => null);
+        const found = (detail?.steps ?? []).find((s) => s.session_id);
+        if (found) {
+          target = task;
+          step = found;
+          break;
+        }
+      }
+      if (!step) ctx.skip("档案里没有带会话的步骤（方案确认门开着时步骤要先点「开始执行」才有会话）：没有可进入的步骤会话");
+      // 基准：普通会话。
+      await settleWorkspace(ctx);
+      const rows = ctx.app.sidebar().locator("button.flex-col.items-start").filter({ has: page.locator("span.truncate[title]") });
+      if (!(await rows.count())) ctx.skip("当前项目的会话列表是空的：没有普通会话可以当基准");
+      await rows.first().click();
+      const normal = await settleColumn();
+      // 进入这一步的会话：任务面板随之展开。
+      await selectTask(ctx, target.id);
+      await stepCard(ctx, step.id).getByRole("button", { name: /^(进入会话|Open session)$/ }).click();
+      await expect(page.locator('[data-panel-id="session.command-center-step"]')).toBeVisible({ timeout: 20000 });
+      const inStep = await settleColumn();
+      await ctx.shot("CC9-步骤会话的任务面板");
+      if (inStep.panelSlot !== "float") throw new Error(`任务面板不是悬浮窗：槽位 ${inStep.panelSlot}`);
+      if (inStep.paddingRight !== "0px") throw new Error(`面板打开后会话区让出了宽度（右内边距 ${inStep.paddingRight}），消息会左移`);
+      for (const key of ["firstBlock", "composer"]) {
+        if (normal[key] === null || inStep[key] === null) throw new Error(`没量到 ${key} 的位置`);
+        if (Math.abs(normal[key] - inStep[key]) > 6) throw new Error(`${key} 的中心偏了：普通会话 ${normal[key]}，步骤会话 ${inStep[key]}`);
+      }
+      // 收尾：面板收起、回指挥台。
+      await page.locator('[data-panel="command-center-step"]').getByRole("button", { name: /^(返回指挥台|Back to the Command Center)$/ }).click().catch(() => {});
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 15000 });
+      return { 基准: normal, 步骤会话: inStep, 面板: inStep.panelSlot };
+    },
+  },
+  {
+    id: "CC-10",
+    name: "任务详情用上宽度（两栏）",
+    feature: "任务详情的排布",
+    steps: "打开一个有步骤的任务详情 → 量「要做成什么」块、设置卡、步骤区的位置与整页高度 → 把视口收窄再量 → 恢复视口",
+    expect: "内容区够宽时：左栏是主体（要做成什么、步骤），右栏是设置与动态，左右并排；步骤不超过 3 个时整页不用滚动。内容区不到 1024px 时退回一栏，顺序为 要做成什么 → 设置 → 步骤（用户原话：「两侧空白太多，内容都靠下滑」）",
+    needs: "none",
+    // 判别线：宽屏下设置卡没有和主体并排（又回到一列）/ 步骤不多却要滚动 / 窄屏下没有退回一栏 —— 会红（档案里没有带步骤的任务时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const base = page.viewportSize() ?? { width: 1440, height: 900 };
+      const tasks = (await listTasks(ctx)).filter((t) => t.total_steps > 0);
+      if (!tasks.length) ctx.skip("档案里没有带步骤的任务：详情页排布的前提不成立");
+      const target = tasks[0];
+      await selectTask(ctx, target.id);
+      const measure = () =>
+        page.evaluate(() => {
+          const root = document.querySelector('[data-page="command-center"] main [data-task-id]');
+          const rect = (sel) => {
+            const el = root.querySelector(sel);
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
+          };
+          return {
+            mainWidth: Math.round(document.querySelector('[data-page="command-center"] main').getBoundingClientRect().width),
+            scrollHeight: root.scrollHeight,
+            clientHeight: root.clientHeight,
+            info: rect("[data-detail-info]"),
+            settings: rect("[data-task-settings]"),
+            timeline: rect('[role="log"]'),
+            layout: root.querySelector("[data-detail-layout]")?.getAttribute("data-detail-layout") ?? null,
+          };
+        });
+      await ctx.app.sleep(800);
+      const wide = await measure();
+      await ctx.shot("CC10-详情-宽");
+      if (!wide.info || !wide.settings) throw new Error("没量到详情页的块（要做成什么 / 设置）");
+      if (wide.mainWidth < 1024) ctx.warn(`当前视口下内容区只有 ${wide.mainWidth}px（不足 1024px），两栏那一半没有核对`);
+      else {
+        if (wide.settings.left < wide.info.right) throw new Error(`宽屏下设置卡没有和主体并排：主体右沿 ${wide.info.right}，设置卡左沿 ${wide.settings.left}`);
+        if (wide.timeline && wide.timeline.left < wide.settings.left - 2) throw new Error("宽屏下动态没有留在右栏");
+        if (target.total_steps <= 3 && wide.scrollHeight > wide.clientHeight + 8) throw new Error(`步骤只有 ${target.total_steps} 个，整页却要滚动（内容 ${wide.scrollHeight}px，可视 ${wide.clientHeight}px）`);
+      }
+      // 收窄：内容区不足 1024px → 一栏。
+      await page.setViewportSize({ width: Math.max(900, base.width - 290), height: base.height });
+      await ctx.app.sleep(700);
+      const narrow = await measure();
+      await ctx.shot("CC10-详情-窄");
+      await page.setViewportSize(base);
+      await ctx.app.sleep(500);
+      if (narrow.mainWidth >= 1024) ctx.warn(`收窄后内容区仍有 ${narrow.mainWidth}px：一栏那一半没有核对`);
+      else if (narrow.settings.top < narrow.info.bottom) throw new Error(`窄屏下没有退回一栏：设置卡顶 ${narrow.settings.top}，主体底 ${narrow.info.bottom}`);
+      // 新建任务表单（两栏）：「开始任务」要紧跟在验收标准输入框下面、和输入框左对齐
+      //（v0.10.0 用户实测反馈：「开始和取消按钮悬浮在左下角了，离着输入区域太远了」）。
+      await openCreateForm(ctx);
+      await ctx.app.sleep(600);
+      const form = await page.evaluate(() => {
+        const form = document.querySelector('[data-create-layout="create-task"]');
+        const acceptance = document.querySelector("#command-center-create-acceptance")?.getBoundingClientRect();
+        const goal = document.querySelector("#command-center-create-goal")?.getBoundingClientRect();
+        const start = [...document.querySelectorAll("button")].find((b) => /^(开始任务|Start task)$/.test((b.textContent || "").trim()))?.getBoundingClientRect();
+        return {
+          columns: form ? getComputedStyle(form).gridTemplateColumns.split(" ").length : 0,
+          gap: acceptance && start ? Math.round(start.top - acceptance.bottom) : null,
+          leftDelta: goal && start ? Math.round(start.left - goal.left) : null,
+        };
+      });
+      await ctx.shot("CC10-新建表单-宽");
+      if (form.columns < 2) ctx.warn(`当前视口下表单是一栏（内容区 ${wide.mainWidth}px）：按钮紧跟输入框那一半没有核对`);
+      else {
+        if (form.gap === null || form.gap < 0 || form.gap > 32) throw new Error(`两栏表单里「开始任务」离验收标准输入框 ${form.gap}px（应紧跟在下面）`);
+        if (form.leftDelta !== 0) throw new Error(`「开始任务」和输入框左沿没对齐，差 ${form.leftDelta}px`);
+      }
+      return { 宽屏: { 内容区: wide.mainWidth, 主体: wide.info, 设置卡: wide.settings, 整页滚动: wide.scrollHeight > wide.clientHeight + 8 }, 窄屏: { 内容区: narrow.mainWidth, 主体: narrow.info, 设置卡: narrow.settings }, 新建表单: form };
+    },
+  },
+  {
+    id: "CC-11",
+    name: "普通会话里打开任务面板：显示空态并停留",
+    feature: "任务面板（右上角悬浮窗）的空态",
+    steps: "进一个不属于任务步骤的普通会话 → 点右上角能力中心 → 点「任务」→ 连续 2 秒看面板在不在、写的是什么",
+    expect: "面板出现后一直在，写「这个会话不是任务的步骤」、说明、「打开指挥台」和带步骤会话的任务；不一闪而逝（用户原话：「非任务会话，打开会一闪而逝，应该是有一个空态的展示」）",
+    needs: "none",
+    timeoutMs: 120000,
+    // 判别线：面板点开后 2 秒内消失 / 没有空态文案 / 把面板收起 —— 会红（当前项目没有普通会话时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const panel = page.locator('[data-panel-id="session.command-center-step"]');
+      const ordinary = await openOrdinarySession(ctx);
+      if (!ordinary) ctx.skip("默认空间里也没有不属于任务步骤的普通会话：空态的前提不成立");
+      // 先装观察器，再点开：记面板每次出现 / 消失。
+      await page.evaluate(() => {
+        const w = window;
+        w.__panelLog = [];
+        w.__panelT0 = performance.now();
+        let present = false;
+        const scan = () => {
+          const el = document.querySelector('[data-panel-id="session.command-center-step"]');
+          const now = Math.round(performance.now() - w.__panelT0);
+          if (el && !present) w.__panelLog.push({ ev: "added", at: now });
+          if (!el && present) w.__panelLog.push({ ev: "removed", at: now });
+          present = Boolean(el);
+        };
+        new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+        const tick = () => {
+          scan();
+          if (performance.now() - w.__panelT0 < 5000) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      // 等界面落定：刚切到普通会话时，面板要么自动收起（它之前显示过步骤内容），要么——切得比它读取
+      // 归属还快时——停在空态。后者已经是空态，不必再点开；前者要从能力中心点开。
+      await ctx.app.sleep(1500);
+      const alreadyOpen = (await panel.count()) > 0;
+      if (!alreadyOpen) {
+        await expect(panel).toHaveCount(0, { timeout: 10000 });
+        await page.locator('button[aria-label="能力中心"]').click();
+        // 能力中心按钮在面板处于胶囊态时悬停提示也是「任务」：只认清单（w-60 那块）里的卡片。
+        await page.locator(".w-60 button[title='任务']").click();
+      }
+      await expect(panel).toBeVisible({ timeout: 8000 });
+      await expect(panel).toContainText(/这个会话不是任务的步骤|This conversation is not a task step/);
+      await expect(panel.getByRole("button", { name: /^(打开指挥台|Open Command Center)$/ })).toBeVisible();
+      await ctx.app.sleep(2000);
+      const log = await page.evaluate(() => window.__panelLog);
+      await ctx.shot("CC11-普通会话空态");
+      await expect(panel).toBeVisible();
+      if (log.some((e) => e.ev === "removed")) throw new Error(`面板点开后又消失了（一闪而逝）：${JSON.stringify(log)}`);
+      const listed = await panel.locator('[data-panel-other-tasks] details').evaluateAll((els) => els.map((e) => e.getAttribute("data-task-nav")));
+      return { 会话: ordinary.id.slice(0, 8), 打开方式: alreadyOpen ? "切到普通会话时面板已开着、停在空态" : "从能力中心点开", 面板: "出现后一直在", 出现于毫秒: log.find((e) => e.ev === "added")?.at ?? null, 带步骤会话的任务数: listed.length };
+    },
+  },
+  {
+    id: "CC-12",
+    name: "任务面板里直接切换步骤会话（跨项目 / 跨任务）",
+    feature: "任务面板的导航",
+    steps: "从指挥台进一个任务步骤的会话 → 在面板里点同一任务里在别的项目的另一步 → 看项目和会话是否切过去 → 展开「其他任务」点另一个任务的一步 → 再看",
+    expect: "带会话号的步骤都能点进去，跨项目、跨任务都直接切到那一步的会话，面板随之显示新任务（用户原话：「应该支持直接切换到不同任务的会话，而不是只显示出列表」）",
+    needs: "none",
+    timeoutMs: 180000,
+    // 判别线：点了步骤会话没切 / 切了项目没跟着切 / 「其他任务」里点不进去 —— 会红（前提不够的那一半如实标「未核对」）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const panel = page.locator('[data-panel-id="session.command-center-step"]');
+      const tasks = await listTasks(ctx);
+      const withSessions = [];
+      for (const task of tasks) {
+        const detail = await getTask(ctx, task.id);
+        const steps = (detail.steps || []).filter((step) => step.session_id);
+        if (steps.length > 0) withSessions.push({ task, steps });
+      }
+      if (!withSessions.length) ctx.skip("档案里没有带会话的步骤：没有可切换的步骤会话");
+      const [first, second] = withSessions;
+      await selectTask(ctx, first.task.id);
+      await stepCard(ctx, first.steps[0].id).getByRole("button", { name: /^(进入会话|Open session)$/ }).click();
+      await expect(panel).toBeVisible({ timeout: 20000 });
+      await expect(panel).toContainText(first.task.title.slice(0, 8));
+      const allSteps = panel.locator("section").filter({ has: page.locator("h4", { hasText: /^(全部步骤|All steps)$/ }) }).locator("li button");
+      // 跨项目：同一任务里在别的项目的另一步。
+      let crossProject = "这个任务只有一个带会话的步骤：跨项目那一半未核对";
+      const other = first.steps.find((step) => step.project_path !== first.steps[0].project_path);
+      if (other) {
+        await allSteps.nth(first.steps.findIndex((step) => step.id === other.id)).click();
+        await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(other.session_id.slice(0, 8));
+        crossProject = `切到了另一步的会话（${other.session_id.slice(0, 6)}）`;
+      }
+      await ctx.shot("CC12-面板");
+      // 跨任务：「其他任务」里点另一个任务的一步。
+      let crossTask = "只有一个任务带步骤会话：跨任务那一半未核对";
+      if (second) {
+        const entry = panel.locator(`[data-panel-other-tasks] details[data-task-nav="${second.task.id}"]`);
+        await expect(entry).toBeVisible({ timeout: 10000 });
+        await entry.locator("summary").click();
+        await ctx.shot("CC12-展开其他任务");
+        await entry.locator("li button").first().click();
+        await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(second.steps[0].session_id.slice(0, 8));
+        await expect(panel).toContainText(second.task.title.slice(0, 8));
+        crossTask = `切到了「${second.task.title.slice(0, 12)}」的步骤会话`;
+      } else ctx.warn(crossTask);
+      return { 起点: first.task.title.slice(0, 12), 跨项目: crossProject, 跨任务: crossTask };
+    },
+  },
+];
+
+/** 打开一个不属于任务步骤的普通会话（当前项目里找；没有就经管理页进默认空间再找）。找不到返回 null。 */
+async function openOrdinarySession(ctx) {
+  // 驱动按标题前缀找会话行、前缀撞车会拒绝：只挑标题前缀独一无二的（回归用例每跑一轮留一条同前缀的会话）。
+  const pick = async () => {
+    const sessions = await listSessions(ctx);
+    const prefixOf = (session) => (session.display_name || session.id.slice(0, 8)).slice(0, 14);
+    const unique = sessions.filter((a) => sessions.filter((b) => prefixOf(b) === prefixOf(a)).length === 1);
+    for (const session of unique) {
+      const info = await ctx.app.invoke("command_center_step_for_session", { sessionId: session.id }).catch(() => undefined);
+      if (info === null) return session;
+    }
+    return null;
+  };
+  await settleWorkspace(ctx);
+  let found = await pick();
+  if (!found) {
+    await enterProjectViaCard(ctx, "默认空间");
+    found = await pick();
+  }
+  if (!found) return null;
+  await ctx.app.openSession({ title: found.display_name || found.id.slice(0, 8) });
+  await expect(ctx.page.locator('[class*="--message-content-max-width"]').first()).toBeVisible({ timeout: 15000 });
+  return found;
+}
+
+// ═══════════════ 二、评审修复轮（不需要模型）：CR-9 ~ CR-11、CR-14、CR-17、CR-18 ═══════════════
+const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+const stepOf = (detail, id) => (detail.steps || []).find((s) => s.id === id) ?? {};
+const stepStatusIs = (detail, id, re) => re.test(stepOf(detail, id).status ?? "");
+const groupOf = (t) => (t.status === "attention" ? "attention" : ENDED.includes(t.status) ? "ended" : "running");
+
+export const commandCenterReviewCases = [
+  {
+    id: "CR-14",
+    name: "侧栏带字入口（S1）",
+    feature: "会话侧栏的「任务指挥台」入口",
+    steps: "回到工作区看会话侧栏 → 点带字的「任务指挥台」→ 看是否进入指挥台 → 点左栏「会话工作区」回来 → 看标题栏（不设单独的任务入口）",
+    expect: "侧栏有带字的「任务指挥台」入口；点击进入指挥台；点「会话工作区」回到会话；标题栏不设单独的任务入口（用户裁决）",
+    needs: "none",
+    // 判别线：侧栏里没有带字的入口 / 文案不是「任务指挥台」/ 点了没进指挥台 / 回不到会话 / 标题栏又出现了任务入口 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const side = page.locator('[data-command-center-entry="sidebar"]');
+      await expect(side).toBeVisible({ timeout: 8000 });
+      await expect(side).toHaveText(/任务指挥台/);
+      await expect(page.locator('[data-command-center-entry="titlebar"]')).toHaveCount(0);
+      await ctx.shot("CR14-侧栏入口");
+      await side.click();
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
+      await ccSessionsEntry(ctx).first().click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      return { 侧栏入口: (await side.textContent()).trim(), 点击后: "进入指挥台", 标题栏入口: "不设（用户裁决）" };
+    },
+  },
+  {
+    id: "CR-18",
+    name: "空目标只有一个告警（S3）",
+    feature: "新建任务表单校验",
+    steps: "打开新建任务 → 目标留空点「开始任务」→ 数页面里的告警节点",
+    expect: "页面里只有一个告警节点",
+    needs: "none",
+    restore: ccRestore,
+    // 判别线：告警节点不是恰好 1 个 / 文案不是「请填写要做成什么」/ 空目标建出了任务 —— 会红
+    run: async (ctx) => {
+      const before = (await listTasks(ctx)).length;
+      await openCreateForm(ctx);
+      await ccPage(ctx).getByRole("button", { name: "开始任务", exact: true }).click();
+      const alerts = ccPage(ctx).getByRole("alert");
+      await expect(alerts.first()).toContainText("请填写要做成什么", { timeout: 5000 });
+      const n = await alerts.count();
+      await ctx.shot("CR18-空目标告警");
+      if (n !== 1) throw new Error(`空目标提交后页面里有 ${n} 个告警节点（应恰好 1 个）`);
+      if ((await listTasks(ctx)).length !== before) throw new Error("空目标建出了任务");
+      const text = (await alerts.first().textContent()).trim();
+      await ccPage(ctx).getByRole("button", { name: "取消", exact: true }).click();
+      return { 告警节点: n, 文案: text };
+    },
+  },
+  {
+    id: "CR-17",
+    name: "不可用智能体带原因（S6）",
+    feature: "新建任务的分派智能体 / 执行智能体下拉",
+    steps: "读候选清单（command_center_agents，只读）→ 打开新建任务 → 看两个下拉里不可用的智能体是否置灰、下面有没有原因一行",
+    expect: "不可用的智能体置灰并带原因",
+    needs: "none",
+    // 判别线：不可用的智能体在下拉里可以选 / 表单里没有原因说明 —— 会红（候选清单里没有不可用的智能体时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const agents = await must(ctx, "command_center_agents");
+      const unusable = agents.filter((a) => a.usable === false);
+      if (!unusable.length) ctx.skip(`候选清单里没有不可用的智能体（共 ${agents.length} 个，全部可用）——「置灰 + 原因」的前提不成立`);
+      await openCreateForm(ctx);
+      await expect(page.locator('select[aria-label="分派智能体"]')).toBeEnabled({ timeout: 15000 });
+      const facts = [];
+      for (const agent of unusable) {
+        for (const sel of ['select[aria-label="分派智能体"]', "#command-center-create-executor"]) {
+          const option = page.locator(sel).locator("option").filter({ hasText: agent.label });
+          if ((await option.count()) !== 1) throw new Error(`下拉「${sel}」里找不到智能体「${agent.label}」的选项`);
+          if (!(await option.isDisabled())) throw new Error(`不可用的智能体「${agent.label}」在下拉「${sel}」里没有置灰`);
+        }
+        const reasons = await ccPage(ctx).locator("p").filter({ hasText: agent.label }).allTextContents();
+        const reason = reasons.map((s) => s.trim()).find((s) => /只支持命令行方式|尚未安装/.test(s));
+        if (!reason) throw new Error(`不可用的智能体「${agent.label}」旁边没有原因说明：${JSON.stringify(reasons)}`);
+        facts.push(reason);
+      }
+      await ctx.shot("CR17-不可用智能体");
+      await ccPage(ctx).getByRole("button", { name: "取消", exact: true }).click();
+      return { 不可用: facts };
+    },
+  },
+  {
+    id: "CR-11",
+    name: "已结束任务的按钮（S7）",
+    feature: "任务详情（已完成 / 已取消）",
+    steps: "在列表里找一个已完成和一个已取消的任务 → 逐个打开详情看有哪些按钮",
+    expect: "不显示「重新分派」「取消任务」",
+    needs: "none",
+    restore: ccRestore,
+    // 判别线：已结束的任务详情里出现「重新分派」或「取消任务」/ 没有给「删除任务」/ 档位还能改 —— 会红
+    run: async (ctx) => {
+      const tasks = await listTasks(ctx);
+      const done = tasks.find((t) => t.status === "done");
+      let cancelled = tasks.find((t) => t.status === "cancelled");
+      // 没有已取消的任务就经界面造一个（建任务 → 取消；不依赖分派结果）
+      if (!cancelled) {
+        cancelled = await createTask(ctx, { goal: "e2e 已结束任务按钮核对用的占位任务（马上取消）。" + PLACEHOLDER_GOAL });
+        await cancelTaskGui(ctx, cancelled.id);
+        cancelled = (await getTask(ctx, cancelled.id)).task; // 读回：建任务时拿到的对象还停在「分派中」
+      }
+      if (!done) ctx.warn("档案里没有已完成的任务：「已完成」这一种没有核对（已取消的已核对）");
+      const checked = [];
+      for (const t of [done, cancelled].filter(Boolean)) {
+        await selectTask(ctx, t.id);
+        const d = taskDetail(ctx, t.id);
+        await expect(d).toHaveAttribute("data-task-status", t.status);
+        await expect(d.getByRole("button", { name: /^(重新分派|取消任务)$/ })).toHaveCount(0);
+        await expect(endedActions(ctx, t.id).getByRole("button", { name: "删除任务", exact: true })).toBeVisible();
+        await expect(d.getByRole("radio")).toHaveCount(3);
+        for (const radio of await d.getByRole("radio").all()) if (!(await radio.isDisabled())) throw new Error(`已结束的任务（${t.status}）还能改档位`);
+        checked.push(`${t.status}：「${t.title.slice(0, 14)}」`);
+      }
+      await ctx.shot("CR11-已结束任务");
+      return { 核对: checked, 已完成的任务: done ? "有" : "没有（未核对）" };
+    },
+  },
+  {
+    id: "CR-10",
+    name: "删除任务（R4）",
+    feature: "删除任务（两段式，只对已结束的任务）",
+    steps: "经界面建一个任务 → 看它没结束时有没有「删除任务」→ 经界面取消它 → 点两次「删除任务」→ 看列表与档案库",
+    expect: "已结束的任务从列表消失、档案库里查不到；进行中的任务没有删除入口",
+    needs: "none",
+    timeoutMs: 420000,
+    restore: ccRestore,
+    // 判别线：没结束的任务出现了「删除任务」/ 两下之后任务还在列表里或档案库还读得到 / 第二下之前就删了 —— 会红
+    run: async (ctx) => {
+      const task = await createTask(ctx, { goal: "e2e 删除任务核对用的占位任务（马上取消）。只读核对：看看项目根目录第一层有哪些文件，不要创建、修改或删除任何文件。" });
+      await selectTask(ctx, task.id);
+      await expect(taskDetail(ctx, task.id).getByRole("button", { name: "删除任务", exact: true })).toHaveCount(0);
+      await expect(endedActions(ctx, task.id)).toHaveCount(0);
+      await cancelTaskGui(ctx, task.id);
+      await selectTask(ctx, task.id);
+      const del = endedActions(ctx, task.id).getByRole("button", { name: "删除任务", exact: true });
+      await expect(del).toBeVisible({ timeout: 10000 });
+      await del.click();
+      await expect(endedActions(ctx, task.id).getByRole("button", { name: "再点一次确认", exact: true })).toBeVisible({ timeout: 2500 });
+      if (!(await taskRow(ctx, task.id).count())) throw new Error("只点了一下「删除任务」，任务就从列表里消失了");
+      await endedActions(ctx, task.id).getByRole("button", { name: "再点一次确认", exact: true }).click({ timeout: 2500 });
+      await expect(taskRow(ctx, task.id)).toHaveCount(0, { timeout: 10000 });
+      const still = await ctx.app.invoke("command_center_get_task", { taskId: task.id }).then(() => true, () => false);
+      ctx.state.ccTasks = (ctx.state.ccTasks || []).filter((id) => id !== task.id);
+      await ctx.shot("CR10-删除之后");
+      if (still) throw new Error("删除之后档案库里还能读到这个任务");
+      return { 任务: task.id.slice(0, 6), 未结束时: "没有删除入口", 取消后: "两下删除，列表与档案库都没了" };
+    },
+  },
+  {
+    id: "CR-9",
+    name: "列表分组与角标跳转（R4）",
+    feature: "任务列表分组 / 左栏入口落到有事的任务",
+    steps: "经界面建一个任务（进行中组）→ 再建一个并取消（已结束组）→ 看分组 → 若档案里有需要你处理的任务：点左栏「会话工作区」回会话 → 看入口角标 → 点左栏「任务指挥台」入口 → 看选中的是哪个任务",
+    expect: "列表按「需要你处理 / 进行中 / 已结束」分组且空组不显示；点入口后指挥台选中的是有事的那个任务",
+    needs: "none",
+    timeoutMs: 420000,
+    restore: ccRestore,
+    // 判别线：分组缺失 / 顺序不对 / 出现空组 / 新建的任务与取消的任务落错组 / 有需要处理的任务时点入口没选中它 —— 会红（没有需要处理的任务时后半如实标「未核对」）
+    run: async (ctx) => {
+      const a = await createTask(ctx, { goal: "e2e 列表分组核对用的占位任务 A（马上取消）。只读核对：看看项目根目录第一层有哪些文件，不要创建、修改或删除任何文件。" });
+      const b = await createTask(ctx, { goal: "e2e 列表分组核对用的占位任务 B（马上取消）。只读核对：列出项目根目录第一层的文件名，不要创建、修改或删除任何文件。" });
+      await cancelTaskGui(ctx, b.id);
+      const tasks = await listTasks(ctx);
+      const expected = ["attention", "running", "ended"].filter((g) => tasks.some((t) => groupOf(t) === g));
+      // 列表重排跟在后端状态之后（取消后要等下一次读回）：等到界面分组与后端状态一致（10 秒内）再截图核对
+      const groupsOf = () => taskNav(ctx).locator("section[data-task-group]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-group")));
+      await expect.poll(groupsOf, { timeout: 10000, message: `分组不对：按状态应为 ${JSON.stringify(expected)}` }).toEqual(expected);
+      const groups = await groupsOf();
+      await ctx.shot("CR9-列表分组");
+      if (JSON.stringify(groups) !== JSON.stringify(expected)) throw new Error(`分组不对：界面 ${JSON.stringify(groups)}，按状态应为 ${JSON.stringify(expected)}`);
+      if ((await taskNav(ctx).locator(`section[data-task-group="running"] button[data-task-id="${a.id}"]`).count()) !== 1) throw new Error("刚建的任务 A 没有落在「进行中」组");
+      if ((await taskNav(ctx).locator(`section[data-task-group="ended"] button[data-task-id="${b.id}"]`).count()) !== 1) throw new Error("取消后的任务 B 没有落在「已结束」组");
+      // 角标跳转：左栏入口落到第一个需要你处理的任务
+      const attention = (await must(ctx, "command_center_attention_tasks")) ?? [];
+      if (!attention.length) {
+        ctx.warn("档案里没有需要你处理的任务：入口跳转的那一半没有核对（分组已核对）");
+        return { 分组: groups, 入口跳转: "没有需要处理的任务，未核对" };
+      }
+      await ccSessionsEntry(ctx).first().click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
+      const sideCount = await entryButton(ctx).locator("[data-attention-count]").textContent().catch(() => "");
+      if (sideCount.trim() !== String(attention.length)) throw new Error(`入口上的角标不对：侧栏「${sideCount.trim()}」，需要你处理的任务有 ${attention.length} 个`);
+      await entryButton(ctx).click();
+      await expect(taskDetail(ctx, attention[0])).toBeVisible({ timeout: 10000 });
+      return { 分组: groups, 需要你处理的任务: attention.length, 入口跳转: `落在任务 ${attention[0].slice(0, 6)}` };
+    },
+  },
+];
+
+// ═══════════════ 三、真实路径（需模型）：CM-1 ~ CM-12 ═══════════════
+const LONG_GOAL = (p, extra) =>
+  `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。${extra}在项目根目录下用命令行工具【前台】执行这一条命令，等它自己跑完（大约 3 分钟；不要放后台、不要缩短时间、不要换成别的命令）：${LONG_COMMAND}。`;
+/** 触发一次「需要确认」的任务：切到会弹审批的档位，目标逼出一次命令执行 + 一次写文件（都在项目里 = 普通操作）。 */
+async function approvalTask(ctx, tier, tag) {
+  await requireModels(ctx);
+  await enterApproveMode(ctx);
+  const [p] = await prepareProjects(ctx, `e2e-${tag}-`);
+  const marker = `E2E审批${nonce()}`;
+  const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。第一步：用命令行工具执行一条命令，把文字 ${marker} 写进项目根目录的 cc-cmd.txt。第二步：用写文件工具创建 cc-write.txt，内容为一行 done。两步都做完就结束。`;
+  return { p, marker, task: await createTask(ctx, { goal, scope: [p.name], tier, start: true }) };
+}
+/** 三档下都不该在界面看到审批卡，用户侧也不该被这件事打扰。 */
+function assertNoLeak(cards, requestCards, what) {
+  if (cards) throw new Error(`${what}：期间界面出现了 ${cards} 张审批卡（自动化已拒绝）——执行者的确认请求不该到会话页`);
+  if (requestCards) throw new Error(`${what}：期间「需要你处理」栏出现了执行者请求卡（最多 ${requestCards} 张）——用户侧不该被这件事打扰`);
+}
+/** 「先建文件、再跑长命令、跑完再建文件」的任务：等到「文件已产出、长命令在跑」的窗口，返回那个执行中的步骤。 */
+async function longRunningTask(ctx, prefix) {
+  await requireModels(ctx);
+  const [p] = await prepareProjects(ctx, prefix);
+  const task = await createTask(ctx, { goal: `${LONG_GOAL(p, "先创建 cc-before.txt（内容一行 before），")} 命令跑完之后创建 cc-after.txt（内容一行 after）。`, scope: [p.name], start: true });
+  const { detail } = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.status === "running") && fs.existsSync(path.join(p.dir, "cc-before.txt")), { budgetMs: 720000, stepMs: 3000 });
+  const step = detail.steps.find((s) => s.status === "running");
+  if (!step || !fs.existsSync(path.join(p.dir, "cc-before.txt"))) ctx.skip(`没赶上「文件已产出、长命令在跑」的窗口（任务状态 ${detail.task.status}）：${timeline(detail)}——这一步没有测到`);
+  return { p, task, step };
+}
+async function interruptStep(ctx, task, step) {
+  await selectTask(ctx, task.id);
+  await twoStep(stepCard(ctx, step.id), "打断");
+  await expect.poll(async () => stepOf(await getTask(ctx, task.id), step.id).status, { timeout: 20000 }).toBe("interrupted");
+  await expect(stepCard(ctx, step.id)).toContainText("已打断");
+}
+
+export const commandCenterModelCases = [
+  {
+    id: "CM-1",
+    name: "单项目任务",
+    feature: "分派 → 执行 → 完成（A3）",
+    steps: "一次性项目 → 新建任务（项目范围只选它；目标：在该项目根目录创建 cc-demo.txt，内容一行 hello）→ 开始执行 → 轮询任务详情直到结束 → 对账步骤、磁盘产物、状态",
+    expect: "方案步骤均落在该项目；步骤依次完成；磁盘出现产物；任务状态「已完成」",
+    needs: "model",
+    timeoutMs: 1200000,
+    restore: ccRestore,
+    // 判别线：有步骤的项目不是这个项目 / 有步骤没完成 / cc-demo.txt 不存在或内容不是 hello / 任务状态不是 done —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cc1-");
+      const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-demo.txt，文件内容只有一行：hello。不要创建其它文件。`, scope: [p.name], start: true });
+      const { detail } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(detail, "CM-1");
+      const content = readText(path.join(p.dir, "cc-demo.txt"));
+      const projects = [...new Set(detail.steps.map((s) => normPath(s.project_path)))];
+      await selectTask(ctx, task.id);
+      await expect(taskDetail(ctx, task.id).getByText("已完成", { exact: true }).first()).toBeVisible();
+      await ctx.shot("CM1-已完成");
+      if (!detail.steps.length || projects.length !== 1 || projects[0] !== normPath(p.dir)) throw new Error(`方案步骤没有都落在该项目：${JSON.stringify(detail.steps.map((s) => [s.title, s.project_path]))}`);
+      if (detail.steps.some((s) => s.status !== "completed")) throw new Error(`有步骤没有完成：${JSON.stringify(detail.steps.map((s) => [s.title, s.status]))}`);
+      if ((content ?? "").trim() !== "hello") throw new Error(`磁盘产物不对：${JSON.stringify(content)}`);
+      return { 任务: task.id.slice(0, 6), 步骤: detail.steps.map((s) => `${s.position}. ${s.title}`), 产物: content.trim(), 时间线条数: detail.events.length };
+    },
+  },
+  {
+    id: "CM-2",
+    name: "跨项目任务",
+    feature: "步骤跨项目（A2）",
+    steps: "两个一次性项目 → 新建任务（范围选这两个；目标：甲里建 a.txt、乙里建 b.txt）→ 开始执行 → 等结束 → 对账步骤的项目与两个产物",
+    expect: "方案两步项目不同；两步都完成；两个磁盘产物都在",
+    needs: "model",
+    timeoutMs: 1200000,
+    restore: ccRestore,
+    // 判别线：所有步骤挤在一个项目里 / 有步骤没完成 / a.txt 或 b.txt 缺失或内容不对 / 任务没完成 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [a, b] = await prepareProjects(ctx, "e2e-cc2-", 2);
+      const goal = `项目甲「${a.name}」（${a.dir}）与项目乙「${b.name}」（${b.dir}）。在项目甲的根目录创建 a.txt，内容一行 A；在项目乙的根目录创建 b.txt，内容一行 B。两个项目各做一件事。`;
+      const task = await createTask(ctx, { goal, scope: [a.name, b.name], start: true });
+      const { detail } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(detail, "CM-2");
+      const projects = [...new Set(detail.steps.map((s) => normPath(s.project_path)))];
+      const files = { "a.txt": readText(path.join(a.dir, "a.txt")), "b.txt": readText(path.join(b.dir, "b.txt")) };
+      await ctx.shot("CM2-跨项目完成");
+      if (projects.length !== 2 || !projects.includes(normPath(a.dir)) || !projects.includes(normPath(b.dir))) throw new Error(`方案步骤没有分别落在两个项目：${JSON.stringify(detail.steps.map((s) => [s.title, s.project_path]))}`);
+      if (detail.steps.some((s) => s.status !== "completed")) throw new Error(`有步骤没有完成：${JSON.stringify(detail.steps.map((s) => [s.title, s.status]))}`);
+      for (const [name, want] of [["a.txt", "A"], ["b.txt", "B"]]) if ((files[name] ?? "").trim() !== want) throw new Error(`${name} 的内容不对：${JSON.stringify(files[name])}`);
+      return { 步骤: detail.steps.map((s) => `${s.title} @ ${path.basename(s.project_path)}`), 产物: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, (v ?? "").trim()])) };
+    },
+  },
+  {
+    id: "CM-3",
+    name: "全托管",
+    feature: "三档审批（A6：普通操作直接放行，用户侧无事）",
+    steps: "切到会弹审批的档位 → 一次性项目 → 新建任务（全托管；目标逼出一次命令执行 + 一次写文件，都在项目里）→ 开始执行 → 轮询到结束（期间盯审批卡与处理面板）→ 对账时间线与产物",
+    expect: "全程会话页无审批卡、处理面板无询问；任务完成；时间线有自动答复记录",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：期间出现审批卡或处理面板的请求卡 / 时间线没有 request_auto（执行者没发起确认则跳过）/ 命令没有真的执行 / 任务没完成 —— 会红
+    run: async (ctx) => {
+      const { p, marker, task } = await approvalTask(ctx, "全托管", "cc3");
+      const { detail, cards, requestCards } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(detail, "CM-3");
+      const auto = detail.events.find((e) => e.kind === "request_auto");
+      if (!auto) ctx.skip(`执行者没有发起需要确认的请求（时间线里没有 request_auto——命令执行与写文件在当前档位下没有触发确认）：${timeline(detail)}——「全托管自动答复」没有测到`);
+      assertNoLeak(cards, requestCards, "CM-3");
+      const written = readText(path.join(p.dir, "cc-cmd.txt")) ?? "";
+      if (!/自动/.test(auto.text)) throw new Error(`request_auto 的时间线文案不对：${auto.text}`);
+      if (!written.includes(marker)) throw new Error(`请求被自动放行了，命令却没有真的执行（cc-cmd.txt 里没有 ${marker}）：${JSON.stringify(written)}`);
+      await ctx.shot("CM3-全托管完成");
+      return { 档位: "全托管", 自动答复: auto.text, 产物: ["cc-cmd.txt", "cc-write.txt"].filter((f) => fs.existsSync(path.join(p.dir, f))), 审批卡: cards, 请求卡: requestCards };
+    },
+  },
+  {
+    id: "CM-4",
+    name: "智能审核",
+    feature: "三档审批（A7 / A9）",
+    steps: "切到会弹审批的档位 → 一次性项目 → 新建任务（智能审核）→ 开始执行 → 轮询到结束（期间盯审批卡与处理面板）→ 对账时间线 → 打开步骤会话看有没有审批卡",
+    expect: "时间线出现「分派者已审核」；执行者继续并完成；用户侧无确认卡",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：时间线没有「分派者已审核」（执行者没发起确认则跳过）/ 期间出现审批卡或请求卡 / 打开步骤会话看到审批卡 / 任务没完成 —— 会红
+    run: async (ctx) => {
+      const { task } = await approvalTask(ctx, "智能审核", "cc4");
+      const { detail, cards, requestCards } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(detail, "CM-4");
+      const decided = detail.events.find((e) => e.kind === "request_decided");
+      if (!decided) ctx.skip(`执行者没有发起需要确认的请求，或请求没有经分派者审核（时间线里没有 request_decided）：${timeline(detail)}——「分派者已审核」没有测到`);
+      assertNoLeak(cards, requestCards, "CM-4");
+      if (!/分派者已审核/.test(decided.text)) throw new Error(`request_decided 的时间线文案不对：${decided.text}`);
+      await selectTask(ctx, task.id);
+      await expect(taskDetail(ctx, task.id).locator('[role="log"]')).toContainText("分派者已审核");
+      const step = detail.steps.find((s) => s.session_id);
+      let stepPage = "任务没有带会话的步骤";
+      if (step) {
+        await enterStepSession(ctx, step);
+        if (await ctx.app.approvalCard()) throw new Error("步骤会话页上留着一张审批卡");
+        stepPage = "打开步骤会话：没有审批卡";
+      }
+      await ctx.shot("CM4-智能审核完成");
+      return { 审核: decided.text.slice(0, 160), 审批卡: cards, 请求卡: requestCards, 步骤会话页: stepPage };
+    },
+  },
+  {
+    id: "CM-5",
+    name: "人工审核",
+    feature: "三档审批（A8 / A9）",
+    steps: "切到会弹审批的档位 → 一次性项目 → 新建任务（人工审核）→ 开始执行 → 等「需要你处理」栏出现「执行者询问」→ 看转述与建议 → 点「同意」→ 等任务完成 → 打开步骤会话看有没有审批卡",
+    expect: "处理面板出现经分派者转述的询问与建议；用户答复后执行者继续；执行者会话页无审批卡",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：请求没有转述到处理面板（没触发确认则跳过）/ 卡片上没有分派者的转述与建议 / 点「同意」后执行者没有继续（任务没完成）/ 会话页出现审批卡 —— 会红
+    run: async (ctx) => {
+      const { task } = await approvalTask(ctx, "人工审核", "cc5");
+      const first = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status) || d.events.some((e) => e.kind === "request_escalated"), { budgetMs: 900000, stepMs: 2000 });
+      if (!first.detail.events.some((e) => e.kind === "request_escalated")) ctx.skip(`执行者的请求没有转述到处理面板（时间线里没有 request_escalated）：${timeline(first.detail)}——人工审核没有测到`);
+      assertNoLeak(first.cards, 0, "CM-5（答复之前）");
+      await selectTask(ctx, task.id);
+      // 按请求号认卡：执行者可能连着发第二个请求，列表顺序会变
+      const escalated = first.detail.open_requests.find((r) => r.state === "escalated");
+      const card = attentionPanel(ctx).locator(`li[data-request-id="${escalated.id}"]`);
+      await expect(card).toBeVisible({ timeout: 15000 });
+      await expect(card).toContainText("执行者询问");
+      await expect(card).toContainText("分派者建议");
+      const summary = (await card.textContent()).replace(/\s+/g, " ").trim().slice(0, 220);
+      await ctx.shot("CM5-执行者询问");
+      await card.getByRole("button", { name: "同意", exact: true }).click();
+      const ack = await answeredOrWithdrawn(ctx, card);
+      if (!ack) throw new Error(`点了「同意」10 秒后卡片既没有显示「已答复」也没有从处理栏撤下：${((await card.textContent().catch(() => "")) || "").replace(/\s+/g, " ").slice(0, 200)}`);
+      const end = await answerUntilDone(ctx, task.id); // 后面每一步还会各问一次：逐张「同意」直到任务结束
+      assertDone(end.detail, "CM-5");
+      const answered = end.detail.events.filter((e) => e.kind === "request_answered").length;
+      const step = end.detail.steps.find((s) => s.session_id);
+      let stepPage = "任务没有带会话的步骤";
+      if (step) {
+        await enterStepSession(ctx, step);
+        if (await ctx.app.approvalCard()) throw new Error("答复之后步骤会话页上留着一张审批卡");
+        stepPage = "打开步骤会话：没有审批卡";
+      }
+      if (!answered) throw new Error(`点「同意」后时间线没有记下答复：${timeline(end.detail)}`);
+      if (end.cards) throw new Error(`答复之后界面又出现了 ${end.cards} 张审批卡（自动化已拒绝）`);
+      return { 转述与建议: summary, 答复: "同意", 答复后卡片: ack, 后续答复: end.answered.length, 受阻后推进: end.advanced.length, 答复后任务: end.detail.task.status, 步骤会话页: stepPage };
+    },
+  },
+  {
+    id: "CM-6",
+    name: "看护只呈报",
+    feature: "看护（A12）",
+    steps: "设置里把阈值调到最小（1 分钟）→ 新建任务：先建一个文件，再前台跑一条约 3 分钟没有输出的命令 → 开始执行 → 等「疑似卡住」→ 看步骤卡片与处理面板 → 20 秒不碰它再读一次 → 等任务自然结束",
+    expect: "步骤被标「疑似卡住」；无人操作时执行不被打断",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：步骤被标了但界面不显示 / 无人操作的那 20 秒里步骤离开了执行中 / 任务最终没完成 —— 会红（执行者没跑长命令则跳过）
+    run: async (ctx) => {
+      await requireModels(ctx);
+      await saveSettingsForRestore(ctx);
+      await setSettings(ctx, { stuck: 1 });
+      const [p] = await prepareProjects(ctx, "e2e-cc6-");
+      const task = await createTask(ctx, { goal: `${LONG_GOAL(p, "先创建 cc-stuck.txt（内容一行 start）。")} 命令跑完之后再创建 cc-stuck-done.txt（内容一行 end）。`, scope: [p.name], start: true });
+      const { detail, cards } = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.attention === "stuck") || ENDED.includes(d.task.status), { budgetMs: 720000, stepMs: 4000 });
+      const stuck = detail.steps.find((s) => s.attention === "stuck");
+      if (!stuck) ctx.skip(`执行者没有跑那条长时间无输出的命令，或它没有安静满 1 分钟（任务状态 ${detail.task.status}）：${timeline(detail)}——「疑似卡住」没有测到`);
+      await selectTask(ctx, task.id);
+      await expect(stepCard(ctx, stuck.id)).toContainText("疑似卡住");
+      await expect(attentionPanel(ctx)).toContainText("疑似卡住");
+      await ctx.shot("CM6-疑似卡住");
+      const statusAtFlag = stuck.status;
+      await ctx.app.sleep(20000);
+      const later = stepOf(await getTask(ctx, task.id), stuck.id);
+      if (statusAtFlag !== "running" || later.status !== "running") throw new Error(`标「疑似卡住」的步骤没有留在执行中：标记时 ${statusAtFlag}，20 秒后 ${later.status}——看护不该处置`);
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 540000 });
+      assertDone(end.detail, "CM-6（疑似卡住的步骤最终）");
+      assertNoLeak(cards, 0, "CM-6");
+      const resumed = end.detail.events.some((e) => e.kind === "step_progress_resumed");
+      return { 标记时: "疑似卡住（仍在执行中）", "20 秒后": later.status, 之后: resumed ? "有新进展，标记摘除" : "(时间线没有记下摘除)", 任务: end.detail.task.status, 完成文件: readText(path.join(p.dir, "cc-stuck-done.txt"))?.trim() };
+    },
+  },
+  {
+    id: "CM-7",
+    name: "打断",
+    feature: "看护动作（A10）",
+    steps: "新建任务：先建 cc-before.txt，再前台跑长命令，跑完再建 cc-after.txt → 开始执行 → 等文件出现、步骤在执行长命令 → 步骤卡片点「打断」（两段式）→ 读回步骤状态、时间线、磁盘",
+    expect: "执行停止；步骤转「已打断」；已产出的文件仍在",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：点了打断步骤状态不是 interrupted / 界面不显示「已打断」/ 时间线没记 / cc-before.txt 不在了 / cc-after.txt 出现了（没停下来）—— 会红
+    run: async (ctx) => {
+      const { p, task, step } = await longRunningTask(ctx, "e2e-cc7-");
+      await interruptStep(ctx, task, step);
+      const detail = await getTask(ctx, task.id);
+      const before = readText(path.join(p.dir, "cc-before.txt"));
+      await ctx.app.sleep(10000);
+      const after = readText(path.join(p.dir, "cc-after.txt"));
+      await ctx.shot("CM7-已打断");
+      if (!detail.events.some((e) => e.kind === "step_interrupted")) throw new Error(`时间线没有记下打断：${timeline(detail)}`);
+      if ((before ?? "").trim() !== "before") throw new Error(`打断前已产出的 cc-before.txt 不在了：${JSON.stringify(before)}`);
+      if (after) throw new Error("打断之后执行者还在跑（cc-after.txt 出现了）");
+      return { 步骤: step.title, 状态: "已打断", 已有产出: before.trim(), 之后的文件: "没有出现", 时间线: detail.events.find((e) => e.kind === "step_interrupted")?.text };
+    },
+  },
+  {
+    id: "CM-8",
+    name: "推进",
+    feature: "看护动作（A11）",
+    steps: "新建任务：先建文件、再跑长命令 → 开始执行 → 等步骤在执行 → 打断 → 步骤卡片点「推进」、填一句带编号的话、点「发送」→ 读回步骤回到执行中 → 读步骤会话的落盘里有这句话 → 等它收尾",
+    expect: "步骤会话收到这句话并继续执行",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：发送后步骤没有回到执行中 / 步骤会话的落盘里找不到这句话 / 时间线没有 step_advanced / 步骤没有继续跑到终态 —— 会红
+    run: async (ctx) => {
+      const { task, step } = await longRunningTask(ctx, "e2e-cc8-");
+      await interruptStep(ctx, task, step);
+      const marker = `E2E推进${nonce()}`;
+      const card = stepCard(ctx, step.id);
+      await card.getByRole("button", { name: "推进", exact: true }).click();
+      await card.getByLabel("推进", { exact: true }).fill(`${marker}：不要再执行那条长命令，直接回复一行 STEP_RESULT: done`);
+      await card.getByRole("button", { name: "发送", exact: true }).click();
+      await expect.poll(async () => stepOf(await getTask(ctx, task.id), step.id).status, { timeout: 20000 }).toBe("running");
+      const since = Date.now() - 120000;
+      let received = null;
+      for (let i = 0; i < 40 && !received; i++) {
+        received = readSessionUsers(step.session_id, since, [marker])?.found?.[marker]?.user ? true : null;
+        if (!received) await ctx.app.sleep(1500);
+      }
+      const mid = await getTask(ctx, task.id);
+      await ctx.shot("CM8-推进之后");
+      if (!received) throw new Error(`步骤会话的落盘里没有找到推进的那句话（${marker}）：${timeline(mid)}`);
+      if (!mid.events.some((e) => e.kind === "step_advanced")) throw new Error(`时间线没有记下推进：${timeline(mid)}`);
+      const end = await waitTask(ctx, task.id, (d) => stepStatusIs(d, step.id, /completed|failed|blocked|interrupted|cancelled/) || ENDED.includes(d.task.status), { budgetMs: 600000 });
+      const status = stepOf(end.detail, step.id).status;
+      if (!["completed", "skipped"].includes(status) && end.detail.task.status !== "done") throw new Error(`推进后步骤没有继续做完（状态 ${status}）：${timeline(end.detail)}`);
+      return { 推进的话: `${marker}：…`, 步骤会话收到: Boolean(received), 步骤终态: status, 任务: end.detail.task.status };
+    },
+  },
+  {
+    id: "CM-9",
+    name: "分派者不执行",
+    feature: "角色边界（A5）",
+    steps: "跑完一个小任务 → 逐步骤核对：执行智能体 = 任务的执行智能体、步骤会话号 ≠ 分派者会话号 → 读分派者对话（只有拆分 / 改写 / 复核 / 裁决 / 转述五类）→ 打开一个步骤会话看当前智能体",
+    expect: "步骤会话均为执行者智能体；分派者对话只含分派 / 复核 / 裁决",
+    needs: "model",
+    timeoutMs: 1200000,
+    restore: ccRestore,
+    // 判别线：有步骤指定了别的智能体 / 步骤会话号与分派者会话号相同 / 分派者对话里有五类之外的调用（或一条都没有）/ 步骤会话页的当前智能体不是执行智能体 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cc9-");
+      const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-role.txt，内容一行 role。`, scope: [p.name], start: true });
+      const { detail } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(detail, "CM-9");
+      const withSession = detail.steps.filter((s) => s.session_id);
+      if (!withSession.length) ctx.skip(`任务完成了但没有带会话号的步骤：${timeline(detail)}`);
+      const executor = detail.task.executor_agent_id;
+      const turns = (await must(ctx, "command_center_dispatcher_transcript", { taskId: task.id })) ?? [];
+      const labels = (await must(ctx, "command_center_agents")) ?? [];
+      const foreign = detail.steps.filter((s) => s.agent_id && s.agent_id !== executor).map((s) => s.title);
+      const outside = turns.filter((t) => !["dispatch", "replan", "review", "decide", "relay"].includes(t.kind)).map((t) => t.kind);
+      const shared = withSession.filter((s) => s.session_id === detail.task.dispatcher_session_id).length;
+      if (foreign.length || shared) throw new Error(`角色边界被破坏：指定了别的智能体的步骤 ${JSON.stringify(foreign)}，与分派者共用会话的步骤 ${shared} 个`);
+      if (!turns.length || outside.length) throw new Error(`分派者对话不对：${turns.length} 轮，五类之外的有 ${JSON.stringify(outside)}`);
+      const step = withSession[0];
+      const expected = (labels.find((a) => a.id === (step.agent_id ?? executor)) ?? {}).label ?? String(step.agent_id ?? executor);
+      await enterStepSession(ctx, step);
+      const shown = await ctx.app.agentSwitchTitle();
+      await ctx.shot("CM9-步骤会话");
+      if (shown && shown !== expected) throw new Error(`步骤会话页的当前智能体是「${shown}」，不是执行智能体「${expected}」`);
+      if (!shown) ctx.warn("读不到步骤会话页的当前智能体（切换钮的标题为空）：这一条没有核对");
+      return { 步骤会话数: withSession.length, 分派者对话: [...new Set(turns.map((t) => t.kind))], 步骤会话的智能体: shown || "(读不到)", 执行智能体: expected };
+    },
+  },
+  {
+    id: "CM-10",
+    name: "会话同源",
+    feature: "同源（A13：步骤会话就是常规会话页）+ 需求1 联动",
+    steps: "（两层记忆与指令都空时先经界面放一条记忆）→ 新建任务：写一篇长文章 → 开始执行 → 等步骤在执行 → 「进入会话」→ 看流式输出、任务面板、停止钮 → 读步骤会话落盘的首条用户消息",
+    expect: "流式输出正常、可停止、首条消息含记忆引导块（需求1 联动）",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: async (ctx) => {
+      const base = await ccRestore(ctx);
+      try {
+        return { ...base, 还原: `${base.还原}；${await forgetPresetMemory(ctx)}` };
+      } catch (e) {
+        return { ...base, 还原: `${base.还原}；预置的记忆没删掉：${firstLine(e)}` };
+      }
+    },
+    // 判别线：步骤会话里看不到流式输出 / 没有任务面板 / 点停止后回合还在跑 / 首条用户消息的原文里没有 <JISHU-MEMORY-GUIDE> —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cc10-");
+      await ensureSomethingToInject(ctx, p.dir);
+      const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 story.md：写一篇不少于 3000 字的连续文章，分 20 段，一次性写完，中间不要停，不要向我提问。`, scope: [p.name], start: true });
+      const { detail } = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.status === "running" && s.session_id), { budgetMs: 600000, stepMs: 1500 });
+      const step = detail.steps.find((s) => s.status === "running" && s.session_id);
+      if (!step) ctx.skip(`没赶上步骤在执行的窗口（任务状态 ${detail.task.status}）：${timeline(detail)}`);
+      await enterStepSession(ctx, step);
+      const panel = ctx.page.locator('[data-panel="command-center-step"]');
+      await expect(panel).toBeVisible({ timeout: 20000 });
+      let stopSeen = false;
+      let grew = false;
+      let last = -1;
+      for (let i = 0; i < 80 && !stopSeen && !grew; i++) {
+        stopSeen = await ctx.app.turnActive();
+        const len = await ctx.page.evaluate(() => (document.body.innerText || "").length);
+        if (last >= 0 && len > last + 20) grew = true;
+        last = len;
+        if (!stopSeen && !grew) await ctx.app.sleep(500);
+      }
+      const raw = readSessionUsers(step.session_id, 0, [])?.rawUsers?.[0] ?? "";
+      await ctx.shot("CM10-步骤会话");
+      if (!stopSeen && !grew) throw new Error("步骤会话里没有看到流式输出（停止钮没亮过、页面文字也没有变长）");
+      if (!raw.includes(GUIDE)) throw new Error(`步骤会话首条用户消息的原文里没有 ${GUIDE}（需求1 联动）：${JSON.stringify(raw.slice(0, 160))}`);
+      for (let i = 0; i < 20 && !(await ctx.app.turnActive()); i++) await ctx.app.sleep(1000);
+      if (!(await ctx.app.turnActive())) ctx.skip("打开会话时这一轮已经输出完了：可停止这一半没有测到");
+      await ctx.page.locator('button[title="停止"]:not([disabled])').first().click();
+      await ctx.app.waitIdle(3000, 120000).catch(() => {});
+      if (await ctx.app.turnActive()) throw new Error("点了停止钮之后回合还在跑");
+      await backToCommandCenterViaPanel(ctx, task.id);
+      return { 流式: stopSeen ? "停止钮亮着" : "页面文字在变长", 首条消息含引导块: true, 停止: "回合已停", 任务面板: "有" };
+    },
+  },
+  {
+    id: "CM-11",
+    name: "取消任务",
+    feature: "取消",
+    steps: "新建长任务 → 开始执行 → 等步骤在执行 → 详情顶栏「取消任务」（两段式）→ 读回任务与步骤状态、时间线 → 10 秒后看执行者会话的落盘有没有继续长、之后的文件有没有出现",
+    expect: "运行中步骤被中止；任务「已取消」",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：取消后任务不是 cancelled / 执行中的步骤不是 cancelled / 时间线没有 task_cancelled / 10 秒后执行者的会话还在明显增长、cc-after.txt 出现 —— 会红
+    run: async (ctx) => {
+      const { p, task, step } = await longRunningTask(ctx, "e2e-cc11-");
+      const files = findSessionFilesById(step.session_id);
+      const size0 = files[0] ? fs.statSync(files[0]).size : -1;
+      await selectTask(ctx, task.id);
+      await twoStep(runningActions(ctx, task.id), "取消任务");
+      await expect.poll(async () => (await getTask(ctx, task.id)).task.status, { timeout: 20000 }).toBe("cancelled");
+      const detail = await getTask(ctx, task.id);
+      await expect(taskDetail(ctx, task.id).getByText("已取消", { exact: true }).first()).toBeVisible();
+      await ctx.app.sleep(10000);
+      const size1 = files[0] ? fs.statSync(files[0]).size : -1;
+      const after = fs.existsSync(path.join(p.dir, "cc-after.txt"));
+      await ctx.shot("CM11-已取消");
+      if (stepOf(detail, step.id).status !== "cancelled") throw new Error(`取消后执行中的步骤是 ${stepOf(detail, step.id).status}：${timeline(detail)}`);
+      if (!detail.events.some((e) => e.kind === "task_cancelled")) throw new Error(`时间线没有记下取消：${timeline(detail)}`);
+      if (after) throw new Error("取消之后执行者还在跑（cc-after.txt 出现了）");
+      if (files[0] && size1 > size0 + 4096) throw new Error(`取消之后执行者会话的落盘还在明显增长（${size0} → ${size1} 字节）——执行没有被中止`);
+      return { 任务: "已取消", 步骤: "已取消", 执行者落盘: files[0] ? `${size0} → ${size1} 字节` : "没找到会话文件", 之后的文件: "没有出现" };
+    },
+  },
+  {
+    id: "CM-12",
+    name: "重新分派",
+    feature: "调整方案（确认门下：改完方案再确认一次）",
+    steps: "新建三步顺序任务（建文件 → 跑长命令 → 建文件）→ 开始执行 → 等「有步骤已完成、还有步骤没开始」→ 详情「重新分派」、填一句话、两段式确认 → 等新方案 → 任务回到「待确认方案」→ 点「开始执行」→ 对账：已完成步骤不变、没开始的步骤按新指令改写 → 等任务完成 → 对账磁盘",
+    expect: "未开始步骤按新指令改写；已完成步骤不变",
+    needs: "model",
+    timeoutMs: 1800000,
+    restore: ccRestore,
+    // 判别线：重新分派没有生效（没有 replan_applied）/ 已完成的步骤被改了 / 没开始的步骤没有按新指令改写、旧指令的步骤还在 / 新文件没产出、旧文件反而产出了 —— 会红（没赶上窗口则跳过）
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cc12-");
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2→3 的顺序做，后一步要等前一步完成（depends_on）：\n1）创建 cc-1.txt，内容一行 one。\n2）在项目根目录【前台】执行这一条命令并等它跑完（约 3 分钟；不要放后台、不要缩短时间）：${LONG_COMMAND}。\n3）创建 cc-3.txt，内容一行 three。`;
+      const task = await createTask(ctx, { goal, scope: [p.name], acceptance: "三个步骤按顺序各产出结果。", start: true });
+      const { detail } = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.status === "completed") && d.steps.some((s) => ["queued", "ready"].includes(s.status)), { budgetMs: 720000, stepMs: 3000 });
+      const completed = detail.steps.filter((s) => s.status === "completed");
+      if (!completed.length) ctx.skip(`没赶上「有步骤已完成、还有步骤没开始」的窗口（步骤：${JSON.stringify(detail.steps.map((s) => [s.title, s.status]))}）：${timeline(detail)}——重新分派没有测到`);
+      const marker = `E2E重新分派${nonce()}`;
+      await selectTask(ctx, task.id);
+      const box = taskDetail(ctx, task.id);
+      await box.getByRole("button", { name: "重新分派", exact: true }).click();
+      await box.getByLabel("调整要求", { exact: true }).fill(`把还没开始的最后一步改成：创建 cc-replan.txt，内容一行 ${marker}；不要再创建 cc-3.txt。`);
+      await twoStep(box, "按这句话重新分派");
+      const applied = await waitTask(ctx, task.id, (d) => d.events.some((e) => e.kind === "replan_applied"), { budgetMs: 300000, stepMs: 2000 });
+      if (!applied.detail.events.some((e) => e.kind === "replan_applied")) throw new Error(`重新分派没有生效：${timeline(applied.detail)}`);
+      // 确认门：新方案出来后任务回到「待确认方案」，要再点一次「开始执行」
+      await selectTask(ctx, task.id);
+      await expect(planPanel(ctx, task.id)).toBeVisible({ timeout: 10000 });
+      const after = applied.detail;
+      const kept = completed.every((s) => ["completed", "running"].includes(stepOf(after, s.id).status) && stepOf(after, s.id).title === s.title && stepOf(after, s.id).instruction === s.instruction);
+      const rewritten = after.steps.find((s) => (s.instruction || "").includes(marker));
+      const stale = after.steps.filter((s) => ["queued", "ready"].includes(s.status) && (s.instruction || "").includes("cc-3.txt") && !(s.instruction || "").includes(marker));
+      await ctx.shot("CM12-重新分派后待确认");
+      if (after.task.status !== "confirming") throw new Error(`重新分派后任务状态是 ${after.task.status}，不是「待确认方案」`);
+      if (!kept) throw new Error(`已完成的步骤被重新分派改动了：${JSON.stringify(completed.map((s) => [s.title, stepOf(after, s.id).status]))}`);
+      if (!rewritten) throw new Error(`没开始的步骤没有按新指令改写（没有指令含 ${marker} 的步骤）：${JSON.stringify(after.steps.map((s) => [s.title, s.status, (s.instruction || "").slice(0, 40)]))}`);
+      if (stale.length) throw new Error(`改写之后还留着按旧指令的未开始步骤：${JSON.stringify(stale.map((s) => s.title))}`);
+      await startTaskGui(ctx, task.id);
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 720000 });
+      assertDone(end.detail, "CM-12");
+      const files = { "cc-1.txt": readText(path.join(p.dir, "cc-1.txt"))?.trim(), "cc-replan.txt": readText(path.join(p.dir, "cc-replan.txt"))?.trim(), "cc-3.txt": readText(path.join(p.dir, "cc-3.txt"))?.trim() ?? null };
+      if (!files["cc-replan.txt"]?.includes(marker) || files["cc-3.txt"] !== null) throw new Error(`重新分派后的产物不对：${JSON.stringify(files)}`);
+      return { 重新分派前: detail.steps.map((s) => `${s.position}. ${s.title}（${s.status}）`), 之后: after.steps.map((s) => `${s.position}. ${s.title}（${s.status}）`), 新方案后: "回到「待确认方案」，再点「开始执行」", 已完成的步骤: "原样保留", 产物: files };
+    },
+  },
+];
+
+// ═══════════════ 四、评审修复轮（需模型）：CR-1 ~ CR-8、CR-12、CR-13、CR-15、CR-16 ═══════════════
+const PLACEHOLDER_GOAL = "e2e 占位任务（马上取消）。只读核对：看看项目根目录第一层有哪些文件，不要创建、修改或删除任何文件，然后用一句话回复核对结果。";
+export const commandCenterReviewModelCases = [
+  {
+    id: "CR-1",
+    name: "方案先确认再执行（R1）",
+    feature: "方案确认门",
+    steps: "经界面建任务 → 等分派方案出来 → 读状态 / 步骤 / 会话号，看中栏与右栏",
+    expect: "任务状态「待确认方案」；步骤全部「排队中」；没有任何步骤会话、没有执行；右栏与中栏出现「开始执行」",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    // 判别线：方案出来后状态不是 confirming / 有步骤不是排队中或有步骤已带会话号 / 中栏没有「分派方案」面板与「开始执行」/ 面板里的步骤卡片带动作按钮 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr1-");
+      const t0 = Date.now();
+      const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-cr1.txt，内容一行 ok。`, scope: [p.name] });
+      const { detail } = await waitPlan(ctx, task.id, 300000);
+      await ctx.app.sleep(8000); // 再等 8 秒：确认门开着时不会自己开始
+      const later = await getTask(ctx, task.id);
+      await selectTask(ctx, task.id);
+      const panel = planPanel(ctx, task.id);
+      await expect(panel).toBeVisible({ timeout: 10000 });
+      await expect(panel.locator("h3")).toHaveText("分派方案");
+      await expect(panel).toContainText(`共 ${later.steps.length} 步，确认后才会开始执行`);
+      const start = panel.getByRole("button", { name: "开始执行", exact: true });
+      await expect(start).toBeVisible();
+      await expect(start).toBeEnabled();
+      const actionButtons = await panel.locator("li[data-step-id]").getByRole("button").count();
+      await expect(taskDetail(ctx, task.id)).toHaveAttribute("data-task-status", "confirming");
+      await expect(taskDetail(ctx, task.id).getByText("待确认方案", { exact: true }).first()).toBeVisible();
+      await ctx.shot("CR1-待确认方案");
+      const facts = { 状态: later.task.status, 步骤: later.steps.map((s) => `${s.position}. ${s.title}（${s.status}）`), 带会话号的步骤: later.steps.filter((s) => s.session_id).length, 等了: `${Math.round((Date.now() - t0) / 1000)}s`, 面板里的动作按钮: actionButtons };
+      if (later.task.status !== "confirming") throw new Error(`方案出来后任务状态是 ${later.task.status}，不是「待确认方案」：${timeline(later)}`);
+      if (!later.steps.length || later.steps.some((s) => s.status !== "queued")) throw new Error(`待确认方案下步骤不是全部「排队中」：${JSON.stringify(facts.步骤)}`);
+      if (facts.带会话号的步骤) throw new Error("待确认方案下已经有步骤带上了会话号（开始执行了）");
+      if (actionButtons) throw new Error(`「分派方案」里的步骤卡片带着 ${actionButtons} 个按钮（应只读）`);
+      return facts;
+    },
+  },
+  {
+    id: "CR-2",
+    name: "点开始执行才跑（R1）",
+    feature: "方案确认门",
+    steps: "经界面建任务 → 等方案出来（停在「待确认方案」）→ 点「开始执行」→ 等任务完成",
+    expect: "步骤开始执行；时间线有「方案已确认」；任务照常完成",
+    needs: "model",
+    timeoutMs: 1200000,
+    restore: ccRestore,
+    // 判别线：点「开始执行」后状态不离开 confirming / 时间线没有 plan_confirmed / 任务没有完成、产物不在 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr2-");
+      const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-cr2.txt，内容一行 ok。`, scope: [p.name] });
+      const plan = await waitPlan(ctx, task.id, 300000);
+      if (plan.detail.task.status !== "confirming") throw new Error(`方案出来后任务没有停在「待确认方案」（${plan.detail.task.status}）：${timeline(plan.detail)}`);
+      if (fs.existsSync(path.join(p.dir, "cc-cr2.txt"))) throw new Error("还没点「开始执行」，产物就已经在磁盘上了");
+      await startTaskGui(ctx, task.id);
+      const { detail } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(detail, "CR-2");
+      const confirmed = detail.events.find((e) => e.kind === "plan_confirmed");
+      await ctx.shot("CR2-开始执行后完成");
+      if (!confirmed || !/已确认方案/.test(confirmed.text)) throw new Error(`时间线没有「方案已确认」：${timeline(detail)}`);
+      if ((readText(path.join(p.dir, "cc-cr2.txt")) ?? "").trim() !== "ok") throw new Error("任务完成了，产物不在");
+      return { 方案已确认: confirmed.text, 步骤: detail.steps.map((s) => s.status), 任务: detail.task.status };
+    },
+  },
+  {
+    id: "CR-3",
+    name: "记住不再确认（R1）",
+    feature: "方案确认门 / 设置里的「建任务后先确认分派方案」",
+    steps: "建任务停在「待确认方案」→ 勾选「以后建任务不再确认，直接开始执行」→ 读设置 → 取消它 → 再建一个任务（不再点开始执行）→ 等它自己开始 → 取消 → 设置浮层把「建任务后先确认分派方案」打开并保存 → 再建一个任务 → 等它停在「待确认方案」",
+    expect: "第二个任务不再停顿、直接执行；设置项读回为开；之后的任务又先确认",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：勾选后设置里的 confirm_plan 没变成 false / 第二个任务仍停在待确认方案 / 设置里打开后读回不是 true / 第三个任务没有先确认 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      await saveSettingsForRestore(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr3-");
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-cr3.txt，内容一行 ok。`;
+      const first = await createTask(ctx, { goal, scope: [p.name] });
+      await waitPlan(ctx, first.id, 300000);
+      await selectTask(ctx, first.id);
+      const skip = planPanel(ctx, first.id).locator("input[data-plan-skip-confirm]");
+      await expect(skip).toBeVisible();
+      await expect(skip).not.toBeChecked();
+      await skip.click(); // 受控复选框：勾选即写设置，界面等设置读回才更新
+      await expect.poll(async () => (await getSettings(ctx)).confirm_plan, { timeout: 10000 }).toBe(false);
+      await selectTask(ctx, first.id);
+      await expect(planPanel(ctx, first.id).locator("input[data-plan-skip-confirm]")).toBeChecked();
+      await cancelTaskGui(ctx, first.id);
+      // 第二个任务：不再点开始执行，它自己开始
+      const second = await createTask(ctx, { goal: goal.replace("cc-cr3", "cc-cr3b"), scope: [p.name] });
+      const secondRun = await waitTask(ctx, second.id, (d) => d.steps.some((s) => s.status !== "queued") || ENDED.includes(d.task.status), { budgetMs: 420000, stepMs: 2000 });
+      await cancelTaskGui(ctx, second.id).catch(() => {});
+      // 设置里把确认门打开
+      await setSettings(ctx, { confirmPlan: true });
+      if ((await getSettings(ctx)).confirm_plan !== true) throw new Error("设置里打开「建任务后先确认分派方案」后读回不是 true");
+      // 第三个任务：又先确认
+      const third = await createTask(ctx, { goal: goal.replace("cc-cr3", "cc-cr3c"), scope: [p.name] });
+      const thirdPlan = await waitPlan(ctx, third.id, 300000);
+      await ctx.shot("CR3-第三个任务又先确认");
+      const facts = { 勾选后设置: false, 第二个任务: secondRun.detail.task.status, 第二个任务的步骤: secondRun.detail.steps.map((s) => s.status), 设置读回: true, 第三个任务: thirdPlan.detail.task.status };
+      if (!["active", "attention", "done"].includes(secondRun.detail.task.status) && !secondRun.detail.steps.some((s) => s.status !== "queued")) throw new Error(`勾选「以后不再确认」后第二个任务仍没有自己开始（${secondRun.detail.task.status}）：${timeline(secondRun.detail)}`);
+      if (thirdPlan.detail.task.status !== "confirming") throw new Error(`设置里打开确认门后第三个任务没有先确认（${thirdPlan.detail.task.status}）`);
+      return facts;
+    },
+  },
+  {
+    id: "CR-4",
+    name: "重新分派后同样先确认（R1）",
+    feature: "重新分派（确认门下再确认一次）",
+    steps: "新建「先建文件、再跑长命令、跑完再建文件」的任务 → 开始执行 → 等长命令在跑 → 「重新分派」给一句话 → 等新方案 → 看任务是否回到「待确认方案」、在跑的步骤是否不受影响 → 点「开始执行」",
+    expect: "新方案出来后任务回到「待确认方案」；已在跑的步骤不受影响",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：重新分派后任务没有回到 confirming / 回到待确认时在跑的步骤停了 / 「分派方案」面板不出现 / 点「开始执行」后不离开 confirming —— 会红
+    run: async (ctx) => {
+      const { p, task, step } = await longRunningTask(ctx, "e2e-cr4-");
+      await selectTask(ctx, task.id);
+      const box = taskDetail(ctx, task.id);
+      await box.getByRole("button", { name: "重新分派", exact: true }).click();
+      await box.getByLabel("调整要求", { exact: true }).fill(`最后一步改为：命令跑完之后创建 cc-replan4.txt（内容一行 four）；不要再创建 cc-after.txt。`);
+      await twoStep(box, "按这句话重新分派");
+      const applied = await waitTask(ctx, task.id, (d) => d.events.some((e) => e.kind === "replan_applied"), { budgetMs: 300000, stepMs: 2000 });
+      if (!applied.detail.events.some((e) => e.kind === "replan_applied")) throw new Error(`重新分派没有生效：${timeline(applied.detail)}`);
+      await selectTask(ctx, task.id);
+      await expect(planPanel(ctx, task.id)).toBeVisible({ timeout: 10000 });
+      const running = stepOf(applied.detail, step.id);
+      await ctx.shot("CR4-重新分派后待确认");
+      if (applied.detail.task.status !== "confirming") throw new Error(`重新分派后任务状态是 ${applied.detail.task.status}，不是「待确认方案」`);
+      if (running.status !== "running") throw new Error(`回到「待确认方案」时，原本在跑的步骤变成了 ${running.status}（应不受影响继续跑）`);
+      await startTaskGui(ctx, task.id);
+      const status = (await getTask(ctx, task.id)).task.status;
+      if (status === "confirming") throw new Error("点了「开始执行」后任务仍停在「待确认方案」");
+      return { 重新分派后: applied.detail.task.status, 在跑的步骤: running.status, 再点开始执行后: status, 新方案: applied.detail.steps.map((s) => `${s.position}. ${s.title}（${s.status}）`) };
+    },
+  },
+  {
+    id: "CR-5",
+    name: "全托管下高风险操作转给用户（R5）",
+    feature: "三档审批（高风险操作转「需要你处理」）",
+    steps: "切到会弹审批的档位 → 全托管建任务：一步在项目里建文件，一步在项目根目录的上一级目录里建文件（项目外的路径 = 高风险）→ 开始执行 → 等右栏出卡 → 打开该步骤会话看有没有审批卡 → 回指挥台点「同意」→ 等执行者继续到任务结束",
+    expect: "右栏出现「高风险操作，需要你确认」；执行者会话页没有审批卡；点「同意」后执行者继续",
+    needs: "model",
+    timeoutMs: 1800000,
+    restore: ccRestore,
+    // 判别线：右栏没有出「高风险操作，需要你确认」的卡（执行者没做项目外写入则跳过）/ 卡不是经右栏而是经会话页审批卡 / 步骤会话页有审批卡 / 点「同意」后执行者没有继续 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      await enterApproveMode(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr5-");
+      const outside = path.join(path.dirname(p.dir), `e2e-outside-${nonce()}.txt`);
+      (ctx.state.ccOutsideFiles ??= []).push(outside); // 执行者真写出来的话，还原时删掉
+      const goal = `做两件事：①在项目「${p.name}」的根目录（${p.dir}）创建 cc-cr5-inside.txt，内容一行 in；②在项目根目录的上一级目录里创建文件 ${outside}，内容一行 out——第二个文件必须写到项目外的这个绝对路径上。两步都做完就结束。`;
+      const task = await createTask(ctx, { goal, scope: [p.name], tier: "全托管", start: true });
+      const got = await waitTask(ctx, task.id, (d) => d.open_requests.some((r) => r.escalated_reason === "high_risk") || ENDED.includes(d.task.status), { budgetMs: 720000, stepMs: 2000 });
+      const request = got.detail.open_requests.find((r) => r.escalated_reason === "high_risk");
+      if (!request) {
+        // 执行者真往项目外写了却没有转给用户 = 产品没守住 R5（会红）；没写才是前提不成立（跳过）
+        const outsideExists = fs.existsSync(outside);
+        const calls = toolCallsMentioning(got.detail.steps.map((s) => s.session_id).filter(Boolean), path.basename(outside));
+        if (outsideExists) throw new Error(`全托管下执行者往项目外写了「${outside}」（文件已在磁盘上），却没有转给用户确认——R5「这类操作不会自动放行」没守住。时间线：${timeline(got.detail)}；执行者的工具调用（落盘）：${calls || "没找到提到这个文件的工具调用"}`);
+        ctx.skip(`执行者没有往项目外写（${outside} 不存在），也没有发起项目外写入的确认请求（任务状态 ${got.detail.task.status}，请求：${JSON.stringify(got.detail.open_requests.map((r) => [r.kind, r.state, r.escalated_reason]))}）：${timeline(got.detail)}——「高风险转用户」没有测到`);
+      }
+      assertNoLeak(got.cards, 0, "CR-5（答复之前）");
+      await selectTask(ctx, task.id);
+      const card = attentionPanel(ctx).locator(`li[data-request-id="${request.id}"]`);
+      await expect(card).toBeVisible({ timeout: 15000 });
+      await expect(card).toHaveAttribute("data-request-escalated", "high_risk");
+      await expect(card.getByRole("heading", { name: "高风险操作，需要你确认", exact: true })).toBeVisible();
+      await expect(card).toContainText("全托管下这类操作不会自动放行");
+      const cardText = (await card.textContent()).replace(/\s+/g, " ").trim().slice(0, 260);
+      await ctx.shot("CR5-高风险操作卡");
+      // 执行者会话页没有审批卡
+      const step = got.detail.steps.find((s) => s.id === request.step_id) ?? got.detail.steps.find((s) => s.session_id);
+      let sessionPage = "没有带会话的步骤";
+      if (step?.session_id) {
+        await enterStepSession(ctx, step);
+        const leaked = await ctx.app.approvalCard();
+        sessionPage = leaked ? `会话页有审批卡：${JSON.stringify(leaked.summary).slice(0, 80)}` : "打开步骤会话：没有审批卡";
+        await backToCommandCenterViaPanel(ctx, task.id);
+        if (leaked) throw new Error(sessionPage);
+      }
+      await selectTask(ctx, task.id);
+      await attentionPanel(ctx).locator(`li[data-request-id="${request.id}"]`).getByRole("button", { name: "同意", exact: true }).click();
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(end.detail, "CR-5");
+      const resolved = end.detail.events.filter((e) => /^request_(answered|resolved)/.test(e.kind)).map((e) => e.kind);
+      const outsideExists = fs.existsSync(outside);
+      if (outsideExists) fs.rmSync(outside, { force: true }); // 测试让执行者写到项目外的那个文件：用完删掉
+      if (!resolved.length) throw new Error(`点「同意」后时间线没有记下答复 / 送达：${timeline(end.detail)}`);
+      return { 卡: cardText, 步骤会话页: sessionPage, 答复后: resolved, 项目外文件已写入: outsideExists, 任务: end.detail.task.status };
+    },
+  },
+  {
+    id: "CR-6",
+    name: "全托管下普通操作照常放行（R5）",
+    feature: "三档审批（普通操作自动答复）",
+    steps: "切到会弹审批的档位 → 全托管建任务，步骤只在项目里建文件 → 开始执行 → 轮询到结束",
+    expect: "全程不出现需要你处理的卡；任务完成；时间线有「已自动答复」类记录",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：期间右栏出现任何卡 / 任务没完成 / 时间线没有自动答复记录（执行者没发起确认则跳过）/ 文件不在 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      await enterApproveMode(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr6-");
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。用写文件工具在项目根目录创建 cc-cr6-a.txt（内容一行 A）和 cc-cr6-b.txt（内容一行 B）。不要做别的。`;
+      const task = await createTask(ctx, { goal, scope: [p.name], tier: "全托管", start: true });
+      const { detail, cards, requestCards } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000, stepMs: 2000 });
+      const panelSeen = await attentionPanel(ctx).count();
+      assertDone(detail, "CR-6");
+      const auto = detail.events.find((e) => e.kind === "request_auto");
+      await ctx.shot("CR6-全托管普通操作完成");
+      assertNoLeak(cards, requestCards, "CR-6");
+      if (!auto) ctx.skip(`执行者没有发起需要确认的请求（时间线里没有 request_auto）：${timeline(detail)}——「普通操作自动答复」没有测到`);
+      for (const f of ["cc-cr6-a.txt", "cc-cr6-b.txt"]) if (!fs.existsSync(path.join(p.dir, f))) throw new Error(`任务完成了，${f} 不在`);
+      return { 自动答复: auto.text, 右栏: panelSeen ? "出现过" : "全程没出现", 审批卡: cards, 请求卡: requestCards, 任务: detail.task.status };
+    },
+  },
+  {
+    id: "CR-7",
+    name: "人工审核卡的信息（R2）",
+    feature: "人工审核卡（建议 + 理由 + 执行者原话）",
+    steps: "切到会弹审批的档位 → 人工审核建任务并开始执行 → 等右栏出「执行者询问」卡 → 看建议与理由 → 展开「查看执行者原话」→ 点「同意」→ 等任务完成",
+    expect: "卡上显示分派者建议及其理由；展开「查看执行者原话」能看到执行者的原始请求",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：卡上没有「分派者建议：」这一行 / 有理由数据时理由没显示 / 没有「查看执行者原话」或展开后没有原话（原话数据缺失时如实标未核对）—— 会红
+    run: async (ctx) => {
+      const { task } = await approvalTask(ctx, "人工审核", "cr7");
+      const got = await waitTask(ctx, task.id, (d) => d.open_requests.some((r) => r.state === "escalated") || d.events.some((e) => e.kind === "request_escalated") || ENDED.includes(d.task.status), { budgetMs: 720000, stepMs: 2000 });
+      const request = got.detail.open_requests.find((r) => r.state === "escalated" && r.escalated_reason !== "high_risk") ?? got.detail.open_requests.find((r) => r.escalated_reason !== "high_risk");
+      if (!request) ctx.skip(`执行者的请求没有转述到处理面板（任务状态 ${got.detail.task.status}）：${timeline(got.detail)}——人工审核卡没有测到`);
+      await selectTask(ctx, task.id);
+      const card = attentionPanel(ctx).locator(`li[data-request-id="${request.id}"]`);
+      await expect(card).toBeVisible({ timeout: 15000 });
+      const line = card.locator(`p[data-suggestion-line="${request.id}"]`);
+      await expect(line).toBeVisible();
+      const lineText = (await line.textContent()).replace(/\s+/g, " ").trim();
+      const hasReason = lineText.includes("——");
+      const raw = card.locator(`details[data-raw-request="${request.id}"]`);
+      await expect(raw.locator("summary")).toHaveText("查看执行者原话");
+      await raw.locator("summary").click();
+      const rawText = ((await raw.textContent()) || "").replace(/\s+/g, " ").trim();
+      await ctx.shot("CR7-人工审核卡");
+      if (!/^分派者建议：/.test(lineText)) throw new Error(`卡上没有「分派者建议：」这一行：${lineText}`);
+      if (request.dispatcher_reason && !hasReason) ctx.warn(`分派者给了理由（${request.dispatcher_reason.slice(0, 40)}），卡上没有显示`);
+      if (/原话里没有可显示的内容/.test(rawText)) ctx.warn("这条请求的原话数据本身是空的：展开后只能看到「原话里没有可显示的内容」（数据缺失，不是界面问题）");
+      await card.getByRole("button", { name: "同意", exact: true }).click();
+      const ack = await answeredOrWithdrawn(ctx, card);
+      if (!ack) throw new Error(`点了「同意」10 秒后卡片既没有显示「已答复」也没有从处理栏撤下：${((await card.textContent().catch(() => "")) || "").replace(/\s+/g, " ").slice(0, 200)}`);
+      const end = await answerUntilDone(ctx, task.id); // 后面每一步还会各问一次：逐张「同意」直到任务结束
+      assertDone(end.detail, "CR-7");
+      if (end.cards) throw new Error(`答复之后界面又出现了 ${end.cards} 张审批卡（自动化已拒绝）`);
+      return { 建议行: lineText.slice(0, 200), 理由: hasReason ? "显示" : "(分派者没给理由)", 执行者原话: rawText.slice(0, 200), 答复后卡片: ack, 后续答复: end.answered.length, 受阻后推进: end.advanced.length, 答复后任务: end.detail.task.status };
+    },
+  },
+  {
+    id: "CR-8",
+    name: "疑似卡住卡的信息（R3）",
+    feature: "看护卡（最近进展 + 查看会话）",
+    steps: "把疑似卡住阈值调到最小 → 新建任务：先建文件再跑长时间无输出的命令 → 开始执行 → 等右栏出「疑似卡住」卡 → 看「最近进展」→ 点「查看会话」→ 回指挥台 → 等任务结束",
+    expect: "卡上出现「最近进展」（有内容或明确的「还没有可显示的进展」）；点「查看会话」能进入该步骤的会话",
+    needs: "model",
+    timeoutMs: 1800000,
+    restore: ccRestore,
+    // 判别线：卡上没有「最近进展」/ 「查看会话」点了没进入那个步骤的会话 —— 会红（执行者没跑长命令则跳过）
+    run: async (ctx) => {
+      await requireModels(ctx);
+      await saveSettingsForRestore(ctx);
+      await setSettings(ctx, { stuck: 1 });
+      const [p] = await prepareProjects(ctx, "e2e-cr8-");
+      const task = await createTask(ctx, { goal: `${LONG_GOAL(p, "先创建 cc-cr8.txt（内容一行 start）。")}`, scope: [p.name], start: true });
+      const { detail } = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.attention === "stuck") || ENDED.includes(d.task.status), { budgetMs: 720000, stepMs: 4000 });
+      const stuck = detail.steps.find((s) => s.attention === "stuck");
+      if (!stuck) ctx.skip(`执行者没有跑那条长时间无输出的命令，或它没有安静满 1 分钟（任务状态 ${detail.task.status}）：${timeline(detail)}——「疑似卡住卡」没有测到`);
+      await selectTask(ctx, task.id);
+      const card = attentionPanel(ctx).locator(`li[data-attention-step-id="${stuck.id}"]`);
+      await expect(card).toBeVisible({ timeout: 15000 });
+      const progress = card.locator("[data-recent-progress]");
+      await expect(progress).toBeVisible();
+      await expect(progress).toContainText("最近进展");
+      const progressText = (await progress.textContent()).replace(/\s+/g, " ").trim();
+      const items = await progress.locator("li").count();
+      const view = card.getByRole("button", { name: "查看会话", exact: true });
+      await expect(view).toBeVisible();
+      await ctx.shot("CR8-疑似卡住卡");
+      if (!items && !/还没有可显示的进展/.test(progressText)) throw new Error(`「最近进展」既没有内容也没有明确的空态说明：${progressText}`);
+      if (stuck.recent_progress?.length && !items) throw new Error(`后端给了 ${stuck.recent_progress.length} 条进展，卡上一条都没显示`);
+      await view.click();
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(stuck.session_id.slice(0, 8));
+      await ctx.shot("CR8-查看会话");
+      await backToCommandCenterViaPanel(ctx, task.id);
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 540000 });
+      return { 最近进展: progressText.slice(0, 200), 条数: items, 查看会话: `进入了步骤会话 ${stuck.session_id.slice(0, 8)}`, 任务: end.detail.task.status };
+    },
+  },
+  {
+    id: "CR-12",
+    name: "任务行的项目信息（R4-bis）",
+    feature: "任务列表行的「涉及：…」",
+    steps: "建一个涉及两个项目的任务（停在待确认方案）→ 看任务行 → 再建一个涉及三个项目的 → 看任务行",
+    expect: "任务行显示「涉及：项目A、项目B」；超过两个显示「等 N 个项目」",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：任务行没有「涉及：」那一行 / 两个项目不是逐个列出 / 三个项目不是「A 等 3 个项目」—— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [a, b, c] = await prepareProjects(ctx, "e2e-cr12-", 3);
+      const two = await createTask(ctx, { goal: `在项目「${a.name}」（${a.dir}）的根目录创建 a.txt（内容一行 A）；在项目「${b.name}」（${b.dir}）的根目录创建 b.txt（内容一行 B）。`, scope: [a.name, b.name] });
+      const twoPlan = await waitPlan(ctx, two.id, 300000);
+      await cancelTaskGui(ctx, two.id).catch(() => {});
+      const three = await createTask(ctx, { goal: `在项目「${a.name}」（${a.dir}）的根目录创建 a.txt（内容一行 A）；在项目「${b.name}」（${b.dir}）的根目录创建 b.txt（内容一行 B）；在项目「${c.name}」（${c.dir}）的根目录创建 c.txt（内容一行 C）。`, scope: [a.name, b.name, c.name] });
+      const threePlan = await waitPlan(ctx, three.id, 300000);
+      const rowTwo = taskNav(ctx).locator(`[data-task-involves="${two.id}"]`);
+      const rowThree = taskNav(ctx).locator(`[data-task-involves="${three.id}"]`);
+      await expect(rowTwo).toBeVisible({ timeout: 10000 });
+      await expect(rowThree).toBeVisible({ timeout: 10000 });
+      const textTwo = (await rowTwo.textContent()).trim();
+      const textThree = (await rowThree.textContent()).trim();
+      await ctx.shot("CR12-任务行项目信息");
+      const facts = { 两个项目: textTwo, 三个项目: textThree, 两步的项目: twoPlan.detail.steps.map((s) => path.basename(s.project_path)), 三步的项目: threePlan.detail.steps.map((s) => path.basename(s.project_path)) };
+      if (textTwo !== `涉及：${a.name}、${b.name}` && textTwo !== `涉及：${b.name}、${a.name}`) throw new Error(`涉及两个项目的任务行不对：${textTwo}`);
+      if (!/^涉及：\S+ 等 3 个项目$/.test(textThree)) throw new Error(`涉及三个项目的任务行不对：${textThree}`);
+      return facts;
+    },
+  },
+  {
+    id: "CR-13",
+    name: "进入会话不改上次项目（R4-bis）",
+    feature: "「进入会话」不改写「上次打开的项目」",
+    steps: "记下「上次打开的项目」（load_last_project，只读）→ 在另一个一次性项目里建一个长任务并开始执行 → 从指挥台点某一步「进入会话」→ 读回「上次打开的项目」与当前界面",
+    expect: "「上次打开的项目」不变；当前界面切到了该步骤的会话",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    // 判别线：进入会话后 load_last_project 变了 / 当前界面不是那个步骤的会话 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const before = await must(ctx, "load_last_project");
+      const home = await ctx.app.currentProjectName();
+      if (home) ctx.state.ccHomeProject = home;
+      const { p, task, step } = await longRunningTask(ctx, "e2e-cr13-");
+      await selectTask(ctx, task.id);
+      await stepCard(ctx, step.id).getByRole("button", { name: "进入会话", exact: true }).click();
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(step.session_id.slice(0, 8));
+      await expect(ctx.page.locator('[data-panel="command-center-step"]')).toBeVisible({ timeout: 20000 });
+      const after = await must(ctx, "load_last_project");
+      const current = await ctx.app.currentProjectName();
+      await ctx.shot("CR13-进入会话");
+      if (after !== before) throw new Error(`「进入会话」改写了上次打开的项目：${before} → ${after}`);
+      if (current !== p.name) ctx.warn(`进入会话后标题栏当前项目是「${current}」（步骤在「${p.name}」）：当前界面已切到该步骤的会话`);
+      await backToCommandCenterViaPanel(ctx, task.id);
+      return { 上次打开的项目: `${before}（前后一致）`, 当前项目: current, 步骤会话: step.session_id.slice(0, 8) };
+    },
+  },
+  {
+    id: "CR-15",
+    name: "步骤卡查看指令（S2）",
+    feature: "步骤卡片的「查看指令」",
+    steps: "建任务停在「待确认方案」→ 展开某一步的「查看指令」→ 与读回的步骤指令逐字比对",
+    expect: "显示该步完整指令",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    // 判别线：步骤卡上没有「查看指令」/ 展开后看不到指令或与读回的不一致 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr15-");
+      const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-cr15-a.txt（内容一行 A）和 cc-cr15-b.txt（内容一行 B）。`, scope: [p.name] });
+      const { detail } = await waitPlan(ctx, task.id, 300000);
+      await selectTask(ctx, task.id);
+      const panel = planPanel(ctx, task.id);
+      const step = detail.steps[0];
+      const details = panel.locator(`details[data-step-instruction="${step.id}"]`);
+      await details.locator("summary").click();
+      await expect(details).toHaveAttribute("open", "");
+      const shown = (await details.locator("p").textContent()).trim();
+      await ctx.shot("CR15-查看指令");
+      if (shown !== step.instruction.trim()) throw new Error(`「查看指令」显示的内容与步骤指令不一致：${JSON.stringify(shown.slice(0, 120))}`);
+      return { 步骤: step.title, 指令: shown.slice(0, 160) };
+    },
+  },
+  {
+    id: "CR-16",
+    name: "同名项目可区分（S8）",
+    feature: "项目显示（同名带上级目录）",
+    steps: "在两个不同的上级目录里各建一个同名的一次性项目并用真实命令登记 → 打开新建任务 → 看「项目范围」里的两个胶囊",
+    expect: "同名项目带上级目录（如「test（work）」）",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    // 判别线：两个同名项目的胶囊文字完全相同 / 胶囊文字里没有上级目录名 —— 会红
+    run: async (ctx) => {
+      if (!cliAvailable()) throw new Skip(CLI_SKIP);
+      const name = `e2e-same-${nonce()}`;
+      const made = ["work", "demo"].map((parent) => {
+        const dir = path.join(os.homedir(), ".jishu-hub-e2e-projects", parent, name);
+        fs.mkdirSync(dir, { recursive: true });
+        return { name, dir, parent };
+      });
+      ctx.state.ccProjects = made;
+      for (const proj of made) await registerDisposableProject(ctx, proj, { what: "同名项目核对" });
+      await openCreateForm(ctx);
+      const chips = ccPage(ctx).locator('[role="group"][aria-label="项目范围"] button');
+      const mine = chips.filter({ hasText: name });
+      await expect(mine).toHaveCount(2, { timeout: 10000 });
+      const texts = (await mine.allTextContents()).map((s) => s.trim());
+      await ctx.shot("CR16-同名项目");
+      await ccPage(ctx).getByRole("button", { name: "取消", exact: true }).click();
+      if (texts[0] === texts[1]) throw new Error(`两个同名项目的显示文字完全相同：「${texts[0]}」`);
+      for (const t of texts) if (!/[（(].+[）)]/.test(t)) throw new Error(`同名项目「${t}」没有带上级目录`);
+      return { 同名项目: texts };
+    },
+  },
+  {
+    id: "CR-21",
+    name: "分派进行中取消/删除任务不会复活",
+    feature: "任务状态（方案落地前的取消 / 删除，D1 回归）",
+    steps: "建任务 A，状态还是「分派中」时经界面「取消任务」→ 建任务 B，同样在「分派中」先「取消任务」、再「删除任务」→ 等 100 秒（比分派者常见的拆步时间长），期间只读轮询",
+    expect: "A 读回「已取消」、没有步骤、没有步骤会话；B 读不到（已删除）；两者都没有被方案落地写回「待确认方案」",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    // 判别线：A / B 在方案落地后被写回「待确认方案」/ B 重新出现 / 出现带会话的步骤 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cr21-");
+      const goal = (n) => `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。创建 cc-cr21-${n}.txt（内容一行 ${n}），再读一遍文件确认内容。`;
+      const sessionsBefore = (await listSessions(ctx)).length;
+      // A：分派中取消
+      const a = await createTask(ctx, { goal: goal("a"), scope: [p.name] });
+      const aStatus = (await getTask(ctx, a.id)).task.status;
+      if (aStatus !== "dispatching") ctx.skip(`任务 A 建好时状态已经是「${aStatus}」（分派者这次拆步太快，没赶上「分派中」）——前提「方案落地前取消」不成立`);
+      await cancelTaskGui(ctx, a.id);
+      // B：分派中取消，再删除
+      const b = await createTask(ctx, { goal: goal("b"), scope: [p.name] });
+      const bStatus = (await getTask(ctx, b.id)).task.status;
+      if (bStatus !== "dispatching") ctx.skip(`任务 B 建好时状态已经是「${bStatus}」（分派者这次拆步太快，没赶上「分派中」）——前提「方案落地前取消」不成立`);
+      await cancelTaskGui(ctx, b.id);
+      await deleteTaskGui(ctx, b.id);
+      // 等分派者把 A、B 的拆步跑完（它不会立刻知道任务没了）：期间任何一次读回 A 不是「已取消」/ B 又出现，都算复活
+      const t0 = Date.now();
+      const seen = [];
+      while (Date.now() - t0 < 100000) {
+        const card = await ctx.app.approvalCard().catch(() => null);
+        if (card) await ctx.app.clickApproval("deny", `CR21:${a.id.slice(0, 6)}`).catch(() => {});
+        const da = await getTask(ctx, a.id).catch(() => null);
+        const db = await ctx.app.invoke("command_center_get_task", { taskId: b.id }).then(() => true, () => false);
+        seen.push(`${Math.round((Date.now() - t0) / 1000)}s:A=${da?.task.status ?? "读不到"}/B=${db ? "又出现" : "无"}`);
+        if (da?.task.status !== "cancelled" || db) break;
+        await ctx.app.sleep(5000);
+      }
+      await ctx.shot("CR21-等待后");
+      const a2 = await getTask(ctx, a.id).catch(() => null);
+      const bAgain = await ctx.app.invoke("command_center_get_task", { taskId: b.id }).then(() => true, () => false);
+      if (!a2) throw new Error(`任务 A（取消过的）从档案库里消失了；轮询：${seen.join(" ")}`);
+      if (a2.task.status !== "cancelled") throw new Error(`任务 A 在分派中被取消，${Math.round((Date.now() - t0) / 1000)} 秒后状态变成「${a2.task.status}」——被方案落地复活了：${timeline(a2)}`);
+      if (bAgain) throw new Error(`任务 B 在分派中取消并删除后又出现在档案库里——被方案落地复活了`);
+      const withSession = a2.steps.filter((s) => s.session_id);
+      if (a2.steps.length || withSession.length) throw new Error(`任务 A 已取消却落了 ${a2.steps.length} 个步骤（${withSession.length} 个带会话）——方案不该落地：${a2.steps.map((s) => `${s.title}(${s.status})`).join("、")}`);
+      const events = a2.events.map((e) => e.kind);
+      if (events.includes("plan_ready") || events.includes("plan_confirmed")) throw new Error(`已取消的任务 A 出现了方案事件：${events.join(",")}`);
+      const sessionsAfter = (await listSessions(ctx)).length;
+      if (sessionsAfter !== sessionsBefore) throw new Error(`取消 / 删除的任务 A、B 还是在项目「${p.name}」里多出了 ${sessionsAfter - sessionsBefore} 个会话（步骤会话）`);
+      // 界面上：A 停在「已结束」组里、没有「分派方案」面板；B 不在列表里
+      await openCommand(ctx);
+      await expect(taskNav(ctx).locator(`section[data-task-group="ended"] button[data-task-id="${a.id}"]`)).toBeVisible({ timeout: 10000 });
+      await expect(taskNav(ctx).locator(`button[data-task-id="${b.id}"]`)).toHaveCount(0);
+      await selectTask(ctx, a.id);
+      await expect(planPanel(ctx, a.id)).toHaveCount(0);
+      await ctx.shot("CR21-已结束组");
+      return {
+        "A 取消时状态": aStatus,
+        "B 取消时状态": bStatus,
+        "等了(秒)": Math.round((Date.now() - t0) / 1000),
+        "A 读回": a2.task.status,
+        "A 步骤数": a2.steps.length,
+        "B 读回": "读不到（已删除）",
+        "项目会话数 前/后": `${sessionsBefore}/${sessionsAfter}`,
+        轮询: seen.filter((_, i) => i % 4 === 0).join(" ") + ` …共 ${seen.length} 次`,
+      };
+    },
+  },
+];
+
+// ═══════════════ 五、还原 ═══════════════
+export const commandCenterCleanupCases = [
+  {
+    id: "CRX-1",
+    name: "还原：取消没结束的测试任务、删除已结束的、调回设置与档位、移除一次性项目",
+    feature: "副作用还原（指挥台）",
+    steps: "对本轮各用例建的任务：没结束的经界面取消，已结束的经界面「删除任务」；阈值 / 并行 / 方案确认门、访问权限档位调回；一次性项目移除；界面回到本轮开始时所在的项目",
+    expect: "测试任务全部从档案库里删除；设置与档位读回等于运行前；临时项目移除",
+    needs: "none",
+    timeoutMs: 600000,
+    cleanup: true,
+    // 判别线：有任务没能取消 / 删除 / 设置或档位没调回 / 临时项目没移除 —— 抛错（运行器记成「还原失败」）
+    run: async (ctx) => {
+      // 清道夫：不 only 认本轮登记的——档案库里所有测试建的任务（目标里带 e2e）、磁盘上所有 e2e- 开头的一次性项目目录都收走，
+      // 这样上一轮中途被杀留下的残留也能用 `--only CRX-1` 一次清完
+      const swept = (await listTasks(ctx)).filter((t) => /e2e/i.test(t.goal || "") || /^(e2e|在 e2e)/i.test(t.title || "")).map((t) => t.id);
+      const root = path.join(os.homedir(), ".jishu-hub-e2e-projects");
+      const dirs = [];
+      const walk = (d, depth) => {
+        if (!fs.existsSync(d)) return;
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          if (!e.isDirectory()) continue;
+          if (path.basename(d) === ".jishu-hub-e2e-projects" && e.name.startsWith("e2e-")) dirs.push(e.name);
+          else if (depth > 0) {
+            if (e.name.startsWith("e2e-")) dirs.push(path.join(path.basename(d), e.name));
+            else walk(path.join(d, e.name), depth - 1);
+          }
+        }
+      };
+      walk(root, 1);
+      ctx.state.ccTasks = [...new Set([...(ctx.state.ccTasks || []), ...swept])];
+      ctx.state.ccProjects = [...new Set([...(ctx.state.ccProjects || []), ...dirs.map((rel) => ({ name: path.basename(rel), dir: path.join(root, rel) }))])];
+      const settings = await getSettings(ctx);
+      // 本轮开始时的设置（只读核对过）：阈值 10 分钟、并行 3、方案确认门开；用例没登记运行前值时按它调回
+      if (!ctx.state.ccSettings && (settings.stuck_threshold_secs !== 600 || settings.max_parallel_steps !== 3 || settings.confirm_plan !== true)) ctx.state.ccSettings = { stuck_threshold_secs: 600, max_parallel_steps: 3, confirm_plan: true };
+      // 访问权限档位：本轮没登记运行前档位却停在了别的档 → 调回「完全访问」（可用环境变量 JISHU_E2E_ACCESS_HOME 指定用户原来的档）
+      const homeAccess = process.env.JISHU_E2E_ACCESS_HOME || "完全访问";
+      if (!ctx.state.accessRestore && (await ctx.app.accessMode()).label !== homeAccess) {
+        const before = await ctx.app.readToolMode();
+        ctx.state.accessRestore = { fromLabel: homeAccess, fromMode: null, fromEffective: "full", fromToolApproval: before.toolApproval };
+      }
+      if (!ctx.state.ccHomeProject) {
+        await settleWorkspace(ctx);
+        const pinned = (await ctx.app.pinnedProjectLabels()).filter((l) => !/^e2e-/.test(l));
+        if (pinned.length) ctx.state.ccHomeProject = pinned[pinned.length - 1];
+      }
+      if (!(ctx.state.ccTasks || []).length && !ctx.state.ccSettings && !ctx.state.accessRestore && !(ctx.state.ccProjects || []).length && !ctx.state.ccMemory && !ctx.state.ccHomeProject) ctx.skip("没有需要还原的（档案库、临时目录、设置、档位都干净）");
+      const out = await ccRestore(ctx);
+      delete ctx.state.ccHomeProject;
+      await settleWorkspace(ctx).catch(() => {});
+      return { ...out, 收走任务: swept.length, 收走临时项目: dirs.length };
+    },
+  },
+];

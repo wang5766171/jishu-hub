@@ -11,12 +11,13 @@
  *   "allow" 只点「仅本次允许」并报告点了几次、哪个钮，放行范围之外的卡点「拒绝」；"deny" 点「拒绝」；
  *   旧的默认值 true（自动放行）不再被接受；「始终允许」任何情况下都不点；
  * - 用例租约 forCase：超时（expire）后正在进行的轮询等待下一轮退出、之后的驱动调用立即抛错，新用例照常可用；
- *   用例视图里的 waitGraphRun 只传运行号时「是否还活着」放对参数位置（T13）。
+ *   用例视图里的 waitSessionResolved 不传参数时「是否还活着」放对参数位置（T13）。
  *
  * 这是「框架默认不放行」这条缺陷（评审 R2-9）的判别力对照：把 lib-pw.mjs 里 waitTurn 的默认值临时改回
  * 自动放行，T4 / T10 必红。实机上的对应用例是 approval 场景包的 AP-1 / AP-2 / AP-3。
- * T13 是「用例视图把参数放错位置」的对照：把 forCase 里的按位置放改回一律追加到末尾，T13 必红（立即返回空表）。
- * 假页面只实现 waitTurn / waitIdle / clickApproval / cancelResidualDialog / waitGraphRun / forCase 会碰到的那几个方法。
+ * T13 是「用例视图把参数放错位置」的对照：把 forCase 里的按位置放改回一律追加到末尾，T13 必红（立即报
+ * 「会话 id 未解析」，而不是等到用例超时才终止）。
+ * 假页面只实现 waitTurn / waitIdle / clickApproval / cancelResidualDialog / waitSessionResolved / forCase 会碰到的那几个方法。
  */
 import { chromium } from "playwright";
 
@@ -211,45 +212,25 @@ app = (await settle(open({ log: () => {} }))).v;
   const log = app.approvalLog.slice(before);
   check("T12 cancelResidualDialog 遇到审批卡 → Esc 拒绝、记日志、返回 [审批卡] 开头", /^\[审批卡\]/.test(String(text)) && log.length === 1 && log[0].by === "cancelResidualDialog", String(text).slice(0, 60));
 }
-// T13 用例视图里的 waitGraphRun 只传运行号：「用例是否还活着」要放进第三个参数，不能挤掉超时时长
-//（修前被追加成第二个参数 → 截止时刻 NaN → 一轮不跑就返回空表，用例以为节点都跑完了——TS-4 首跑实跑踩到）
+// T13 用例视图里的 waitSessionResolved 不传参数：「用例是否还活着」要放进第二个参数，不能占用「超时时长」那一位
+//（修前被追加成第一个参数 → 截止时刻 NaN → 一轮不跑就报「会话 id 未解析」，用例以为解析超时——原先由一个
+// 只传运行号的轮询等待首跑实跑踩到，那个等待已随任务实现移除，按位置放的约定由这里继续守）
 {
-  const runs = { list: [{ node_id: "n1", status: "running", node_run_id: "nr1", attempt_count: 0 }] };
-  const fake = makeFake({ url: "http://tauri.localhost/" });
-  const baseEvaluate = fake.page.evaluate;
-  fake.page.evaluate = async (fn, a) => {
-    const cmd = Array.isArray(a) ? a[0] : null;
-    if (cmd === "orchestrator_get_node_runs") return runs.list;
-    if (cmd === "orchestrator_get_attempt") return { session_id: "s-node" };
-    return baseEvaluate(fn, a);
-  };
-  current = fake;
+  current = makeFake({ url: "http://tauri.localhost/" });
   app = (await settle(open({ log: () => {} }))).v;
   const lease = app.forCase();
   const t0 = Date.now();
-  const waiting = settle(lease.app.waitGraphRun("run-1"));
-  // 节点 200 毫秒后跑完；waitGraphRun 每 2 秒看一次——要等到第二轮才返回
-  setTimeout(() => {
-    runs.list = [{ node_id: "n1", status: "succeeded", node_run_id: "nr1", attempt_count: 1 }];
-  }, 200);
+  const waiting = settle(lease.app.waitSessionResolved());
+  // 等待期间用例超时：下一轮循环里终止（假页面的会话头始终是空，解析不了）
+  setTimeout(() => lease.expire(), 300);
   const r = await waiting;
   const ms = Date.now() - t0;
-  check(
-    "T13 用例视图里 waitGraphRun(运行号)：等到节点都跑完才返回，带子会话号",
-    r.ok && Array.isArray(r.v) && r.v.length === 1 && r.v[0].status === "succeeded" && r.v[0].sessionId === "s-node" && ms >= 1900,
-    r.ok ? `${ms}ms ${JSON.stringify(r.v)}` : brief(r),
-  );
-  // 等待期间用例超时：下一轮循环里终止
-  runs.list = [{ node_id: "n1", status: "running", node_run_id: "nr1", attempt_count: 0 }];
-  const lease2 = app.forCase();
+  check("T13 用例视图里 waitSessionResolved()：等待期间用例超时 → 下一轮循环里终止", !r.ok && /用例已超时，等待终止/.test(r.message) && ms < 3000, `${ms}ms ${brief(r)}`);
+  // 超时时长照常生效：不经用例视图、只给 300 毫秒 → 等满后按「未解析」报错（不是立刻报）
   const t1 = Date.now();
-  const waiting2 = settle(lease2.app.waitGraphRun("run-1"));
-  setTimeout(() => lease2.expire(), 300);
-  const r2 = await waiting2;
-  const ms2 = Date.now() - t1;
-  check("T13b waitGraphRun 等待期间用例超时 → 下一轮循环里终止", !r2.ok && /用例已超时，等待终止/.test(r2.message) && ms2 < 4500, `${ms2}ms ${brief(r2)}`);
-  const plain = await settle(app.waitGraphRun("run-1", 100)); // 不经用例视图、不传超时：10 毫秒后按当时的状态返回
-  check("T13c 超时时长照常生效（100 毫秒后按当时的状态返回）", plain.ok && plain.v.length === 1 && plain.v[0].status === "running" && plain.v[0].sessionId === null, JSON.stringify(plain.v));
+  const plain = await settle(app.waitSessionResolved(300));
+  const ms1 = Date.now() - t1;
+  check("T13b 超时时长照常生效（300 毫秒后报会话 id 未解析）", !plain.ok && /300ms 内未解析/.test(plain.message) && ms1 >= 300, `${ms1}ms ${brief(plain)}`);
 }
 
 const failed = results.filter((ok) => !ok).length;

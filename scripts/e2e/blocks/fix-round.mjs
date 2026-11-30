@@ -91,8 +91,8 @@ export async function reloadIntoSession(ctx, { shortId, keyword }) {
   const box = app.sidebar().locator("input").first();
   await box.fill(keyword);
   const rows = app.sidebar().locator("button.flex-col.items-start");
-  // 先等搜索把列表过滤完（防抖 + 异步）再动手：没过滤完时列表前几行是「任务会话」分组，
-  // 点到会打开任务面板——面板开着时输入框被禁用，后面几个用例一开场就点不动。
+  // 先等搜索把列表过滤完（防抖 + 异步）再动手：没过滤完时点到的不是要找的那一行，
+  // 会打开别的会话，后面的落点校验跟着错位。
   let last = -1;
   let stableRounds = 0;
   for (let i = 0; i < 40 && stableRounds < 2; i++) {
