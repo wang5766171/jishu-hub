@@ -2029,8 +2029,6 @@
       "cancelTaskHint": "Running steps stop. Work already produced is kept. This cannot be undone.",
       "deleteTask": "Delete task",
       "deleteTaskHint": "Once deleted, this task, its steps and its records are gone for good. This cannot be undone.",
-      "viewTranscript": "View dispatcher conversation",
-      "hideTranscript": "Hide dispatcher conversation",
       "steps": "Steps",
       "stepsPending": "The dispatcher is breaking the task into steps. They run as soon as the plan is ready.",
       "loadFailed": "Could not load the task",
@@ -2050,7 +2048,8 @@
         "decide": "Decide request",
         "relay": "Relay",
         "batch": "Plan batch",
-        "handle": "Handle a stuck step"
+        "handle": "Handle a stuck step",
+        "talk": "Talk with you"
       }
     },
     "timeline": {
@@ -2226,6 +2225,22 @@
       "tasksWithSessions": "Tasks with step conversations",
       "tasksWithSessionsHint": "Click a step to open its conversation",
       "noSessionYet": "This step has no conversation yet"
+    },
+    "taskBar": {
+      "mode": "View",
+      "board": "Board",
+      "chat": "Chat",
+      "running": "{{n}} step(s) running",
+      "attention": "Needs you",
+      "noTask": "Command Center"
+    },
+    "conversation": {
+      "empty": "You have not talked to the lead agent yet. Ask about progress, tell a step something, or say \"schedule another batch\"",
+      "placeholder": "Say something to the lead agent (Enter to send, Shift+Enter for a new line)",
+      "send": "Send",
+      "thinking": "The lead agent is thinking… (if it is busy, your message waits its turn)",
+      "you": "You",
+      "reviewStep": "Review step {{n}}"
     },
     "unknown": {
       "agent": "Unrecognized agent",

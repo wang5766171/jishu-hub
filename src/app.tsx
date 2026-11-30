@@ -9,6 +9,7 @@ import { MigrationOverlay } from "@/components/migration-overlay";
 import { useTranslation } from "react-i18next";
 import { Copy, Minus, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
+import { CommandTaskBar } from "@/features/command-center/components/task-bar";
 import { useProjectTabs } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
 import logoLightSvg from "@/assets/logo-light.svg";
@@ -827,16 +828,22 @@ useEffect(() => {
           currentPage={currentPage}
           onNavigate={setCurrentPage}
           disabled={blockingLoading}
+          // v0.10.0 公司实测反馈轮第 8 条：任务模式下这一排换成任务条（任务名 / 状态 / 看板·会话切换），
+          // 不再显示会话区的项目标签——回会话区走左栏的「会话工作区」。
           tabs={
-            <ProjectTabs
-              currentProject={currentProject}
-              projects={projects}
-              projectMetas={projectMetas}
-              tabs={projectTabs}
-              onSwitchToProject={handleTabSwitchToProject}
-              onCloseCurrentProject={handleCloseCurrentTab}
-              inactive={currentPage !== "chat"}
-            />
+            currentPage === "command" ? (
+              <CommandTaskBar />
+            ) : (
+              <ProjectTabs
+                currentProject={currentProject}
+                projects={projects}
+                projectMetas={projectMetas}
+                tabs={projectTabs}
+                onSwitchToProject={handleTabSwitchToProject}
+                onCloseCurrentProject={handleCloseCurrentTab}
+                inactive={currentPage !== "chat"}
+              />
+            )
           }
         />
         {/* v0.9.7 需求1 T5：pi 版本变更横幅（软提示、无关闭按钮、不拦截会话） */}

@@ -17,6 +17,7 @@ import type {
   TaskDetail,
   TaskListItem,
   Tier,
+  TalkReply,
 } from "../types";
 import { makeTask, sampleAgents, sampleModelOptions, sampleProjects, sampleSettings } from "./test-data";
 
@@ -32,6 +33,8 @@ export interface BackendData {
   /** 按智能体 id 的当前激活模型。 */
   activeModels?: Record<string, { provider: string; model: string } | null>;
   transcripts?: Record<string, DispatcherTurn[]>;
+  /** 用户和分派者说话（v0.10.0 公司实测反馈轮第 6 条）：可以返回 Promise 来模拟「正在想」。 */
+  talk?: (taskId: string, message: string) => TalkReply | Promise<TalkReply>;
   /** 按会话 id 的「属于哪个步骤」。 */
   stepForSession?: Record<string, StepInfo | null>;
   attentionCount?: number;
@@ -65,6 +68,8 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
       }
       case "command_center_dispatcher_transcript":
         return data.transcripts?.[String(args.taskId)] ?? [];
+      case "command_center_talk":
+        return data.talk ? data.talk(String(args.taskId), String(args.message)) : { reply: "好", done: null };
       case "command_center_settings_get":
         return data.settings ?? sampleSettings();
       case "command_center_settings_set":

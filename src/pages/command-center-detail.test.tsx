@@ -3,11 +3,12 @@
  * 两段式取消、重新分派、进入会话、分派者对话、动态。
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { makeDetail, makeStep, makeTask, makeTurn } from "@/features/command-center/__fixtures__/test-data";
-import type { CommandCenterStep, StepStatus, TaskDetail } from "@/features/command-center/types";
+import type { CommandCenterStep, StepStatus, TalkReply, TaskDetail } from "@/features/command-center/types";
+import { resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -307,27 +308,86 @@ describe("任务详情：任务级动作", () => {
 });
 
 describe("任务详情：分派者对话与动态", () => {
-  beforeEach(() => installBackend(invokeMock));
+  beforeEach(() => {
+    resetCenterViewForTests();
+    installBackend(invokeMock);
+  });
+  afterEach(() => resetCenterViewForTests());
 
-  it("折叠着不读；展开才取，按种类标出每一轮", async () => {
+  it("看板模式不读对话；切到会话模式才读：它自己做的事是小卡片（按种类标出、复核带步骤号），没完成的标出来；切回看板就收起", async () => {
     await openDetail([makeStep()], {
       transcripts: {
         "task-1": [
-          makeTurn({ kind: "dispatch", prompt: "请把目标拆成步骤", output: "{\"steps\":[]}" }),
-          makeTurn({ at: makeTurn().at + 60_000, kind: "review", prompt: "这一步做完了吗", output: null, ok: false }),
+          makeTurn({ kind: "dispatch", prompt: "请把目标拆分步骤", output: "{\"steps\":[]}" }),
+          makeTurn({ at: makeTurn().at + 60_000, kind: "review", step_id: "task-1-s1", prompt: "这一步做完了吗", output: null, ok: false }),
         ],
       },
     });
     expect(argsOf(invokeMock, "command_center_dispatcher_transcript")).toEqual([]);
+    expect(screen.queryByText("拆分步骤")).toBeNull();
+    expect(document.querySelector('[data-task-view="board"]')).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "查看分派者对话" }));
+    act(() => setViewMode("chat"));
     expect(await screen.findByText("拆分步骤")).toBeInTheDocument();
-    expect(screen.getByText("复核步骤")).toBeInTheDocument();
+    expect(screen.getByText("复核步骤 1")).toBeInTheDocument();
     expect(screen.getByText("这一轮没有完成")).toBeInTheDocument();
     expect(argsOf(invokeMock, "command_center_dispatcher_transcript")).toEqual([{ taskId: "task-1" }]);
+    expect(document.querySelector('[data-task-view="chat"]')).not.toBeNull();
+    // 小卡片点开能看这一轮的输入。
+    fireEvent.click(screen.getByText("拆分步骤"));
+    expect(screen.getByText("请把目标拆分步骤")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "收起分派者对话" }));
+    act(() => setViewMode("board"));
     await waitFor(() => expect(screen.queryByText("拆分步骤")).toBeNull());
+  });
+
+  it("会话模式：发一句话 → command_center_talk；等回答时先画你那句 + 正在想；回答回来后对话里多一轮", async () => {
+    const turns = [makeTurn({ kind: "dispatch", prompt: "请把目标拆分步骤", output: "{\"steps\":[]}" })];
+    let answer!: () => void;
+    await openDetail([makeStep()], {
+      transcripts: { "task-1": turns },
+      talk: (_taskId, message) =>
+        new Promise<TalkReply>((resolve) => {
+          answer = () => {
+            turns.push(makeTurn({ at: makeTurn().at + 120_000, kind: "talk", prompt: message, output: "第 1 步正在进行" }));
+            resolve({ reply: "第 1 步正在进行", done: null });
+          };
+        }),
+    });
+    act(() => setViewMode("chat"));
+    const input = await screen.findByRole("textbox", { name: /和主智能体说点什么/ });
+    fireEvent.change(input, { target: { value: "现在进行到哪一步了？" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(argsOf(invokeMock, "command_center_talk")).toEqual([{ taskId: "task-1", message: "现在进行到哪一步了？" }]);
+    expect(await screen.findByText("现在进行到哪一步了？")).toBeInTheDocument();
+    expect(screen.getByText(/主智能体正在想/)).toBeInTheDocument();
+    expect(document.querySelector("[data-talk-pending]")).not.toBeNull();
+
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText("第 1 步正在进行")).toBeInTheDocument();
+    expect(screen.queryByText(/主智能体正在想/)).toBeNull();
+    expect(document.querySelector("[data-talk-pending]")).toBeNull();
+    expect(screen.getAllByText("现在进行到哪一步了？")).toHaveLength(1);
+    expect(argsOf(invokeMock, "command_center_dispatcher_transcript").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("会话模式：分派者没能回答 → 页面内提示后端的那句话，输入框还能用", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask()],
+      details: { "task-1": makeDetail() },
+      transcripts: { "task-1": [] },
+      talk: () => Promise.reject("分派者没能回答：等待分派者回应超时"),
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    act(() => setViewMode("chat"));
+    const input = await screen.findByRole("textbox", { name: /和主智能体说点什么/ });
+    fireEvent.change(input, { target: { value: "在吗" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("分派者没能回答：等待分派者回应超时");
+    expect(screen.getByRole("textbox", { name: /和主智能体说点什么/ })).toBeEnabled();
   });
 
   it("动态：按先后列出后端给的文字", async () => {

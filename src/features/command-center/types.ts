@@ -58,7 +58,9 @@ export type EscalatedReason = "high_risk";
 
 /** 分派者对话里一轮的种类。`batch` = 安排下一批（需求3）。 */
 /** `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。 */
-export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle";
+/** `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）；
+ * `talk`：用户在会话模式里和分派者说话（第 6 条）——这一轮的 prompt 是用户原话、output 是给用户看的回答。 */
+export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle" | "talk";
 
 /**
  * 任务的一个批次（需求3）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。
@@ -304,6 +306,12 @@ export type AnswerValue =
   | { kind: "deny" }
   | { kind: "option"; value: string }
   | { kind: "text"; value: string };
+
+/** 用户和分派者说一句话之后，后端返回的：给用户看的回答 + 引擎替它做了什么（没做 → null）。 */
+export interface TalkReply {
+  reply: string;
+  done: string | null;
+}
 
 /** 新建任务的入参（命令入参形状）。 */
 export interface CreateTaskInput {

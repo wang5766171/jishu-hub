@@ -29,7 +29,7 @@ import { restoreAccessMode } from "../kit.mjs";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
   ENDED, LONG_COMMAND, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession,
-  listTasks, newTaskButton, nonce, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
+  listTasks, newTaskButton, nonce, openCommand, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
   selectTask, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
 
@@ -850,6 +850,115 @@ export const commandCenterFeedbackCases = [
         任务状态: detail.task.status,
         步骤: detail.steps.map((s) => `${s.title}:${s.status}`),
       };
+    },
+  },
+  {
+    id: "FB-12",
+    name: "和主智能体说话：会话模式里问一句，回答出现在会话里；时间线与分派者对话里都有",
+    feature: "会话模式（公司实测反馈轮第 6 条，CC-K1）",
+    steps: "建一个全托管任务 → 顶部任务条点「会话」→ 在输入框问「现在进行到哪一步了」→ 发送 → 等回答",
+    expect: "等回答时先画你那句并写「正在想」；回答回来后会话里有你的一句和分派者的一句、没有「正在想」；分派者对话多一轮 kind=talk；时间线有「你对分派者说」与「分派者回答」",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb12-");
+      const task = await createTask(ctx, {
+        goal: "只做一件事：在项目根目录新建文件 fb12-note.txt，写入一行 done。",
+        scope: [proj.name],
+        tier: "全托管",
+        autoRun: true,
+      });
+      await selectTask(ctx, task.id);
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
+      const input = ccPage(ctx).locator("[data-conversation] textarea");
+      await expect(input).toBeVisible({ timeout: 10000 });
+      const question = `现在进行到哪一步了？（e2e ${nonce()}）`;
+      await input.fill(question);
+      await ccPage(ctx).locator("[data-conversation]").getByRole("button", { name: "发送" }).click();
+      // 发出去那一刻先画你那句；分派者若正忙（复核 / 出方案）这句话排在后面。
+      await expect(ccPage(ctx).locator("[data-talk-pending]")).toHaveCount(1, { timeout: 8000 });
+      await expect(ccPage(ctx).locator("[data-talk-thinking]")).toHaveCount(1);
+      await ctx.shot("FB12-等待回答");
+      await waitTask(ctx, task.id, (d) => d.events.some((e) => e.kind === "dispatcher_replied"), { budgetMs: 300000, stepMs: 1000 });
+      await expect(ccPage(ctx).locator("[data-talk-user]").filter({ hasText: "现在进行到哪一步了" })).toHaveCount(1, { timeout: 15000 });
+      const replyBox = ccPage(ctx).locator("[data-talk-reply]");
+      await expect(replyBox).toHaveCount(1, { timeout: 15000 });
+      await expect(ccPage(ctx).locator("[data-talk-pending]")).toHaveCount(0);
+      await expect(ccPage(ctx).locator("[data-talk-thinking]")).toHaveCount(0);
+      const reply = ((await replyBox.textContent()) || "").trim();
+      if (!reply) throw new Error("分派者的回答是空的");
+      const turns = await ctx.app.invoke("command_center_dispatcher_transcript", { taskId: task.id });
+      const talk = turns.filter((turn) => turn.kind === "talk");
+      if (talk.length !== 1) throw new Error(`分派者对话里 talk 那一轮有 ${talk.length} 个（应为 1）`);
+      if (talk[0].prompt !== question) throw new Error("对话记录里记的不是你的原话");
+      await ctx.shot("FB12-分派者回答");
+      // 它自己做的事在会话里是一行小卡片，不摊开。
+      const cards = ccPage(ctx).locator("[data-internal-turn]");
+      const cardCount = await cards.count();
+      if (cardCount === 0) throw new Error("会话里没有它自己做的事（拆方案至少一张小卡片）");
+      await ctx.shot("FB12-会话全貌");
+      // 收尾：模式切回看板（记在本机，不切回去会留给后面的用例和人）。
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
+      return {
+        任务: task.id.slice(0, 8),
+        你问的: question,
+        分派者的回答: reply.slice(0, 200),
+        对话里多的一轮: "talk",
+        它自己做的事卡片数: cardCount,
+      };
+    },
+  },
+  {
+    id: "FB-13",
+    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条，切换后右栏随之换，换任务后模式保持；会话工作区的标题栏照旧",
+    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条，CC-K2）",
+    steps: "进指挥台并选一个任务 → 读任务条 → 点「会话」→ 看右栏 → 换一个任务 → 看模式 → 点「看板」→ 回会话工作区看标题栏",
+    expect: "任务条上有任务名、状态、看板 / 会话两项；有进行中的步骤才出「N 步进行中」、有需要你处理的才出角标；会话模式下右栏是对话（有输入框）不是看板；换任务后仍是会话；看板模式右栏是步骤；会话工作区的标题栏没有任务条",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      if (tasks.length < 2) ctx.skip("档案里不足两个任务，没法换");
+      await selectTask(ctx, tasks[0].id);
+      const bar = page.locator("[data-task-bar]");
+      await expect(bar).toBeVisible({ timeout: 10000 });
+      await expect(bar).toHaveAttribute("data-task-bar", "task");
+      const title = ((await bar.locator("[data-task-bar-title]").textContent()) || "").trim();
+      if (!title) throw new Error("任务条上没有任务名");
+      if (tasks[0].running_steps > 0) await expect(bar.locator("[data-task-bar-running]")).toContainText("步进行中");
+      else await expect(bar.locator("[data-task-bar-running]")).toHaveCount(0);
+      if (tasks[0].attention_steps > 0) await expect(bar.locator("[data-task-bar-attention]")).toBeVisible();
+      else await expect(bar.locator("[data-task-bar-attention]")).toHaveCount(0);
+      await expect(bar.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "true");
+      await ctx.shot("FB13-任务条");
+
+      await bar.getByRole("tab", { name: "会话" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
+      await expect(ccPage(ctx).locator("[data-conversation] textarea")).toBeVisible();
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toHaveCount(0);
+      await expect(bar.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "true");
+
+      // 换一个任务：仍是会话。
+      await selectTask(ctx, tasks[1].id);
+      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
+      await expect(bar.locator("[data-task-bar-title]")).toContainText(tasks[1].title.slice(0, 6));
+      await ctx.shot("FB13-会话模式");
+
+      await bar.getByRole("tab", { name: "看板" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
+      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toHaveCount(0);
+      // 回会话工作区：标题栏不再有任务条。
+      await ccSessionsEntry(ctx).click();
+      await expect(page.locator("[data-task-bar]")).toHaveCount(0, { timeout: 8000 });
+      // 收尾：把开发实例的模式留在看板（之后建任务的用例都按看板写）。
+      await enterCommandViaSidebar(ctx);
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
+      return { 任务条: { 任务名: title, 进行中: tasks[0].running_steps, 需要你处理: tasks[0].attention_steps }, 换任务后仍是会话: true, 回会话工作区后任务条: "没有了" };
     },
   },
 ];

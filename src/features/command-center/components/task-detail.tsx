@@ -14,6 +14,10 @@
  * - 进行中（含待分派 / 分派中 / 需要你处理）：重新分派 + 取消任务；
  * - 已结束（已完成 / 已取消）：只有删除任务。
  *
+ * 两种模式（v0.10.0 公司实测反馈轮第 6 条，用户：「任务指挥台应该有看板和会话两种模式」）：看板 = 下面这套；
+ * 会话 = 同一个表头 + 和主智能体对话（`DispatcherConversation`）。在顶部任务条上切换，选择记住。
+ * 原来只读的「分派者对话」折叠列表被会话模式取代。
+ *
  * 批次（v0.10.0 需求3）：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
  * 任务走完（已完成 / 需要处理 / 已取消）后，「步骤」区标题下面出现「安排下一批」的
  * 输入框——写一句这一批要做什么，带着前面所有批次的结果再安排一轮。待确认方案时，
@@ -32,12 +36,13 @@ import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../
 import type { TaskBatch, Tier } from "../types";
 import { AddBatch } from "./add-batch";
 import { BatchGroupView } from "./batch-group";
-import { DispatcherTranscript } from "./dispatcher-transcript";
 import { InlineNotice } from "./inline-notice";
 import { PlanConfirmPanel } from "./plan-confirm-panel";
 import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
+import { DispatcherConversation } from "./dispatcher-conversation";
+import { useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
 import { TwoStepButton } from "./two-step-button";
 
@@ -86,6 +91,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 收起了哪些批次：按任务记（换任务从头算），默认都展开。
   const [closedBatches, setClosedBatches] = useState<ClosedBatches>(NO_CLOSED);
 
+  const viewMode = useViewMode();
   const detail = cc.detail;
   if (!detail) return null;
   const { task, steps, events } = detail;
@@ -166,9 +172,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const submitBatch = (instruction: string) =>
     action.run("add-batch", () => cc.addBatch(task.id, instruction));
 
-  return (
-    <div className="@container h-full overflow-y-auto px-5 py-4" data-task-id={task.id} data-task-status={task.status}>
-      <div className="mx-auto flex max-w-[96rem] flex-col gap-5">
+  const header = (
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             <h2 className="break-words text-base font-semibold text-foreground">{task.title}</h2>
@@ -206,6 +210,27 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
             </div>
           )}
         </header>
+  );
+
+  // 会话模式：表头照旧，下面是和主智能体的对话。
+  if (viewMode === "chat") {
+    return (
+      <div className="@container flex h-full min-h-0 flex-col px-5 py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
+        <div className="mx-auto flex w-full max-w-[96rem] shrink-0 flex-col gap-3">
+          {header}
+          {!confirming && action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
+        </div>
+        <div className="mx-auto mt-4 flex w-full max-w-[96rem] min-h-0 flex-1 flex-col">
+          <DispatcherConversation />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="@container h-full overflow-y-auto px-5 py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board">
+      <div className="mx-auto flex max-w-[96rem] flex-col gap-5">
+        {header}
 
         {!confirming && replanOpen && !ended && (
           <div className="flex items-center gap-1.5">
@@ -312,8 +337,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               </section>
             )}
 
-            {/* 待确认方案时最新一批的步骤卡片在「分派方案」里，这里不再重复一遍。 */}
-            <DispatcherTranscript className={`order-4 ${NARROW_ORDER_RESET}`} />
+            {/* 分派者对话挪到了「会话」模式（v0.10.0 公司实测反馈轮第 6 条）。 */}
           </div>
 
           {/* 右栏：这一任务的设置与动态。窄容器时设置块排到「要做成什么」后面、动态排在最后。 */}

@@ -473,9 +473,26 @@ impl NewRequest {
 /// `ask_dispatcher` 的超时错误原文；出方案时见到它就不再重试。
 pub(super) const DISPATCH_TIMEOUT_ERR: &str = "等待分派者回应超时";
 
+/// 一轮分派者调用发出去的东西。
+pub(super) struct AskTurn {
+    /// 发给模型的全文。
+    pub prompt: String,
+    /// 对话记录里这一轮记的提示词（给人看的）；空 = 记全文。
+    pub recorded_prompt: Option<String>,
+}
+
 impl CommandCenterService {
-    /// 请分派者答一件事，等它这一轮说完。同一个任务同一时刻只有一轮分派者
-    /// 调用；每次调用都记进分派者对话。超时或出错时那一轮被留在原地（不中止）。
+    /// 分派者的「发言权」：同一个任务同一时刻只有一件分派者的事在做（每任务一把锁）。
+    /// 答复之后要紧接着落地的事（出方案 → 步骤入库、复核 → 写步骤结论）整段都拿着它，
+    /// 这样排在后面的话（用户说话 / 处置）看到的才是落地之后的状态，而不是
+    /// 「分派者已经答了、引擎还没写」的中间态。
+    pub(super) async fn dispatcher_permit(&self, task_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.dispatcher_lock(task_id).lock_owned().await
+    }
+
+    /// 请分派者答一件事，等它这一轮说完。每次调用都记进分派者对话。超时或出错时
+    /// 那一轮被留在原地（不中止）。答复之后不紧接着落地的事用它；要落地的先拿
+    /// [`Self::dispatcher_permit`]，再用 [`Self::ask_dispatcher_holding`]。
     pub(super) async fn ask_dispatcher(
         &self,
         task: &Task,
@@ -483,23 +500,67 @@ impl CommandCenterService {
         step_id: Option<&str>,
         prompt: String,
     ) -> Result<String, String> {
-        let per_task = self.dispatcher_lock(&task.id);
-        let _guard = per_task.lock().await;
+        let permit = self.dispatcher_permit(&task.id).await;
+        self.ask_dispatcher_holding(&permit, &task.id, kind, step_id, move |_, _| AskTurn {
+            prompt,
+            recorded_prompt: None,
+        })
+        .await
+    }
+
+    /// 同 [`Self::ask_dispatcher`]，但发出去的全文是拿到发言权**之后**、按当时的任务与步骤
+    /// 现做的（`prepare`）——这一轮若排在别的分派者的事后面，它看到的是那件事做完之后的
+    /// 状态，不是排队前读的旧快照。`recorded_prompt` 是对话记录里这一轮记的提示词（给人看的），
+    /// 空 = 记全文——用户和分派者说话时记录的就是用户原话（`talk.rs`）。
+    pub(super) async fn ask_dispatcher_prepared<F>(
+        &self,
+        task_id: &str,
+        kind: &str,
+        step_id: Option<&str>,
+        prepare: F,
+    ) -> Result<String, String>
+    where
+        F: FnOnce(&Task, &[Step]) -> AskTurn,
+    {
+        let permit = self.dispatcher_permit(task_id).await;
+        self.ask_dispatcher_holding(&permit, task_id, kind, step_id, prepare)
+            .await
+    }
+
+    /// 调用方已经拿着这个任务的发言权（[`Self::dispatcher_permit`]）时的那一轮；锁由调用方
+    /// 攥着，这里不再拿。
+    pub(super) async fn ask_dispatcher_holding<F>(
+        &self,
+        permit: &tokio::sync::OwnedMutexGuard<()>,
+        task_id: &str,
+        kind: &str,
+        step_id: Option<&str>,
+        prepare: F,
+    ) -> Result<String, String>
+    where
+        F: FnOnce(&Task, &[Step]) -> AskTurn,
+    {
+        let _permit = permit;
         let started = self.now();
         let loaded = self
             .db({
-                let task_id = task.id.clone();
-                move |s| Ok((s.get_settings()?, s.task_status(&task_id)?))
+                let task_id = task_id.to_string();
+                move |s| Ok((s.get_settings()?, s.get_task_with_steps(&task_id)?))
             })
             .await;
-        let (settings, status) = loaded?;
+        let (settings, snapshot) = loaded?;
         let timeout_ms = (settings.dispatch_timeout_secs as i64) * 1000;
         // 任务已经关上（取消 / 删除，D1）：不再为它打扰分派者。
-        match status {
-            Some(TaskStatus::Cancelled) => return Err("任务已取消，不再请分派者".to_string()),
-            None => return Err("任务已被删除，不再请分派者".to_string()),
-            _ => {}
+        let Some((task, steps)) = snapshot else {
+            return Err("任务已被删除，不再请分派者".to_string());
+        };
+        if task.status == TaskStatus::Cancelled {
+            return Err("任务已取消，不再请分派者".to_string());
         }
+        let AskTurn {
+            prompt,
+            recorded_prompt,
+        } = prepare(&task, &steps);
         let deadline = started.saturating_add(timeout_ms);
         let remaining = || Duration::from_millis(deadline.saturating_sub(self.now()).max(0) as u64);
         let (tx, rx) = oneshot::channel();
@@ -565,7 +626,7 @@ impl CommandCenterService {
             at: started,
             kind: kind.to_string(),
             step_id: step_id.map(str::to_string),
-            prompt,
+            prompt: recorded_prompt.unwrap_or(prompt),
             output: outcome.as_ref().ok().cloned(),
             ok: outcome.is_ok(),
         };

@@ -605,6 +605,18 @@ pub(crate) async fn command_center_advance_step(
     service.advance_step(&step_id, &message).await.map(|_| ())
 }
 
+/// 用户在「会话」模式里和这个任务的分派者说一句话（v0.10.0 公司实测反馈轮第 6 条）。
+/// 返回分派者给用户看的回答，以及引擎替它做了什么。
+#[tauri::command]
+pub(crate) async fn command_center_talk(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    message: String,
+) -> Result<crate::command_center::talk::TalkReply, String> {
+    let service = service(&cc)?;
+    service.talk_to_dispatcher(&task_id, &message).await
+}
+
 #[tauri::command]
 pub(crate) async fn command_center_retry_step(
     cc: tauri::State<'_, CommandCenterState>,

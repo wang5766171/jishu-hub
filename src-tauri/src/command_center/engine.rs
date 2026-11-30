@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use super::caretaker::{self, CaretakerAction};
 use super::handle::HandleTrigger;
-use super::launcher::Role;
+use super::launcher::{AskTurn, Role};
 use super::launcher::SendRequest;
 use super::model::*;
 use super::prompts::{self, Verdict, VerdictKind};
@@ -795,13 +795,25 @@ impl CommandCenterService {
     async fn review_step(self: &Arc<Self>, step: &Step, task: &Task, outcome: &TurnOutcome) {
         let output = truncate_chars(outcome.text.trim(), 6000);
         let mut verdict = Err("分派者没有给出复核结论".to_string());
+        // 整段拿着发言权：问 → 写这一步的结论。排在后面的话（用户说话 / 处置）要等结论
+        // 写完才发得出去，看到的才是这一步定了之后的状态。
+        let permit = self.dispatcher_permit(&task.id).await;
         for attempt in 0..2u32 {
             let mut prompt = prompts::review_prompt(step, task, &output);
             if attempt > 0 {
                 prompt.push_str("\n\n（上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。）");
             }
             match self
-                .ask_dispatcher(task, DispatcherTurn::REVIEW, Some(&step.id), prompt)
+                .ask_dispatcher_holding(
+                    &permit,
+                    &task.id,
+                    DispatcherTurn::REVIEW,
+                    Some(&step.id),
+                    move |_, _| AskTurn {
+                        prompt,
+                        recorded_prompt: None,
+                    },
+                )
                 .await
             {
                 Ok(text) => match prompts::parse_verdict(&text) {

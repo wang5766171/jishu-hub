@@ -61,6 +61,7 @@ pub mod risk;
 mod schema;
 mod service;
 pub mod store;
+pub mod talk;
 mod task_state;
 
 #[cfg(test)]
@@ -77,7 +78,7 @@ use std::sync::Arc;
 
 use batch::DispatchJob;
 use engine::{executor_agent, new_token, settled_step, step_event};
-use launcher::{Role, DISPATCH_TIMEOUT_ERR};
+use launcher::{AskTurn, Role, DISPATCH_TIMEOUT_ERR};
 use plan_build::{
     allocate_step_id, close_step_requests, merge_replan, plan_summary, steps_from_plan, ReplanMerge,
 };
@@ -220,6 +221,9 @@ impl CommandCenterService {
         task_id: String,
         job: DispatchJob,
     ) -> Result<Task, String> {
+        // 整段拿着发言权：读现状 → 问（可能重试几次）→ 方案入库。排在后面的话（用户说话 /
+        // 处置）要等方案落了地才发得出去，看到的才是新方案。
+        let permit = self.dispatcher_permit(&task_id).await;
         let loaded = self
             .db({
                 let task_id = task_id.clone();
@@ -311,7 +315,13 @@ impl CommandCenterService {
                     )
                 }
             };
-            let failure = match self.ask_dispatcher(&task, kind, None, prompt).await {
+            let failure = match self
+                .ask_dispatcher_holding(&permit, &task.id, kind, None, move |_, _| AskTurn {
+                    prompt,
+                    recorded_prompt: None,
+                })
+                .await
+            {
                 Err(e) => {
                     corrective = None;
                     Some(e)

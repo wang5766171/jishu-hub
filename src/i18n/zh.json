@@ -2026,8 +2026,6 @@
       "cancelTaskHint": "取消后执行中的步骤会停下，已有产出保留，且无法恢复",
       "deleteTask": "删除任务",
       "deleteTaskHint": "删除后这个任务连同它的步骤与记录都不再出现，无法恢复",
-      "viewTranscript": "查看分派者对话",
-      "hideTranscript": "收起分派者对话",
       "steps": "步骤",
       "stepsPending": "分派者正在拆分步骤，方案出来后会立即执行。",
       "loadFailed": "任务详情读取失败",
@@ -2047,7 +2045,8 @@
         "decide": "审核请求",
         "relay": "转述与转达",
         "batch": "安排批次",
-        "handle": "处置状况"
+        "handle": "处置状况",
+        "talk": "和你商量"
       }
     },
     "timeline": {
@@ -2223,6 +2222,22 @@
       "tasksWithSessions": "带步骤会话的任务",
       "tasksWithSessionsHint": "点一步就能进它的会话",
       "noSessionYet": "这一步还没有会话"
+    },
+    "taskBar": {
+      "mode": "查看方式",
+      "board": "看板",
+      "chat": "会话",
+      "running": "{{n}} 步进行中",
+      "attention": "需要你处理",
+      "noTask": "任务指挥台"
+    },
+    "conversation": {
+      "empty": "还没有和主智能体说过话。可以问进度、给某一步交代一句，或者说「再安排一批」。",
+      "placeholder": "和主智能体说点什么（回车发送，Shift+回车换行）",
+      "send": "发送",
+      "thinking": "主智能体正在想…（它若正忙，这句话排在后面）",
+      "you": "你",
+      "reviewStep": "复核步骤 {{n}}"
     },
     "unknown": {
       "agent": "未识别的智能体",

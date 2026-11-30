@@ -848,6 +848,8 @@ impl DispatcherTurn {
     pub const BATCH: &'static str = "batch";
     /// 处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么办。
     pub const HANDLE: &'static str = "handle";
+    /// 用户在「会话」模式里和分派者说话（v0.10.0 公司实测反馈轮第 6 条）：记录的提示词就是用户原话。
+    pub const TALK: &'static str = "talk";
 }
 
 /// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。

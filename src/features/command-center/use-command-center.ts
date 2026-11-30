@@ -15,6 +15,7 @@ import { createContext, createElement, useCallback, useContext, useEffect, useRe
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
 import { rememberViewedTask } from "@/lib/command-center-nav";
+import { setTaskBarSnapshot } from "./command-center-view";
 import {
   addCommandCenterBatch,
   answerCommandCenterRequest,
@@ -37,6 +38,7 @@ import {
   setCommandCenterTier,
   skipCommandCenterStep,
   startCommandCenterTask,
+  talkToCommandCenterDispatcher,
 } from "./api";
 import { groupTasks, projectLabelOf } from "./labels";
 import { useCommandCenterEvents } from "./use-command-center-events";
@@ -49,6 +51,7 @@ import type {
   CreateTaskInput,
   DispatcherTurn,
   StepInfo,
+  TalkReply,
   TaskDetail,
   TaskListItem,
   Tier,
@@ -116,6 +119,11 @@ export interface CommandCenterState {
    * 一样等到分派者把方案出完才返回，失败时抛出后端给的那句话。
    */
   addBatch(taskId: string, instruction: string): Promise<void>;
+  /**
+   * 和这个任务的分派者说一句话（v0.10.0 公司实测反馈轮第 6 条）：等它回答，然后把对话与详情重新读一遍。
+   * 分派者没能回答时抛出后端给的那句话。
+   */
+  talkToDispatcher(taskId: string, message: string): Promise<TalkReply>;
   setTier(taskId: string, tier: Tier): Promise<void>;
   interruptStep(stepId: string): Promise<void>;
   advanceStep(stepId: string, message: string): Promise<void>;
@@ -334,6 +342,24 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const startCreating = useCallback(() => setCreating(true), []);
   const closeCreating = useCallback(() => setCreating(false), []);
 
+  // ── 顶部任务条要的一行摘要（v0.10.0 公司实测反馈轮第 8 条）：唯一写点在这里 ──
+  useEffect(() => {
+    const row = creatingRef.current
+      ? null
+      : (tasksRef.current.find((task) => task.id === selectedRef.current) ?? null);
+    setTaskBarSnapshot(
+      row
+        ? {
+            taskId: row.id,
+            title: row.title,
+            status: row.status,
+            running: row.running_steps,
+            attention: row.attention_steps,
+          }
+        : null,
+    );
+  }, [tasks, selectedTaskId, creating]);
+
   // ── 默认落点（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）──
   // 没带着任务进来：任务清单到了就落在最近有动静的那个任务上，不用再手点一下列表。
   // 带着任务进来的照旧落它——除非清单里已经没有它（比如被删了），那就同样落到最近的，
@@ -405,6 +431,13 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await afterChange(taskId);
   }, [afterChange]);
 
+  const talkToDispatcher = useCallback(async (taskId: string, message: string) => {
+    const reply = await talkToCommandCenterDispatcher(taskId, message);
+    // 对话展开着时 refreshDetail 会跟着重读对话（下面的时间线、任务状态也一并刷新）。
+    void refresh(taskId);
+    return reply;
+  }, [refresh]);
+
   const setTier = useCallback(async (taskId: string, tier: Tier) => {
     await setCommandCenterTier(taskId, tier);
     await afterChange(taskId);
@@ -472,6 +505,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     deleteTask,
     replanTask,
     addBatch,
+    talkToDispatcher,
     setTier,
     interruptStep,
     advanceStep,

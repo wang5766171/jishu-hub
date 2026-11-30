@@ -102,6 +102,27 @@ impl Store {
         .ok_or_else(|| "没有找到这个任务".to_string())
     }
 
+    /// 某个任务和它的全部步骤（按显示序号），一次读成：同一个连接、同一个读事务，
+    /// 不会读到「任务还是旧状态、步骤已经是新的」这种中间态。任务不在了 → `None`。
+    pub fn get_task_with_steps(&self, id: &str) -> Result<Option<(Task, Vec<Step>)>, String> {
+        let conn = self.connect()?;
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let task = query_one(
+            &tx,
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),
+            params![id],
+            row_task,
+        )?;
+        let steps = query_all(
+            &tx,
+            &format!("SELECT {STEP_COLS} FROM steps WHERE task_id = ?1 ORDER BY position, id"),
+            params![id],
+            row_step,
+        )?;
+        tx.commit().map_err(db_err)?;
+        Ok(task.map(|task| (task, steps)))
+    }
+
     /// 新的在前。
     pub fn list_tasks(&self) -> Result<Vec<Task>, String> {
         let conn = self.connect()?;
@@ -370,6 +391,24 @@ impl Store {
             params![task_id, after_seq],
             row_event,
         )
+    }
+
+    /// 把这个任务最近一轮 talk 的回答改写成给用户看的话（v0.10.0 公司实测反馈轮第 6 条；分派者回的是
+    /// JSON，对话记录里不留 JSON）。没有 talk 那一轮 → `Ok(false)`。
+    pub fn rewrite_last_dispatcher_turn_output(
+        &self,
+        task_id: &str,
+        output: &str,
+    ) -> Result<bool, String> {
+        let conn = self.connect()?;
+        let written = conn
+            .execute(
+                "UPDATE dispatcher_turns SET output = ?2 WHERE id = \
+                 (SELECT MAX(id) FROM dispatcher_turns WHERE task_id = ?1 AND kind = 'talk')",
+                params![task_id, output],
+            )
+            .map_err(db_err)?;
+        Ok(written > 0)
     }
 
     /// 一个步骤在时间线上有多少条某种事件（自动处置的次数上限靠它数；v0.10.0 公司实测反馈轮第 9 条后半）。

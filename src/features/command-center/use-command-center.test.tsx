@@ -10,6 +10,7 @@ import {
   useCommandCenterStepForSession,
 } from "./use-command-center";
 import { lastViewedTask, rememberViewedTask } from "@/lib/command-center-nav";
+import { getTaskBarSnapshot, resetCenterViewForTests } from "./command-center-view";
 import { COMMAND_CENTER_EVENT } from "./use-command-center-events";
 import { argsOf, installBackend } from "./__fixtures__/mock-backend";
 import { makeDetail, makeStepInfo, makeTask } from "./__fixtures__/test-data";
@@ -547,6 +548,28 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     emit({ task_id: "task-2" });
     await waitFor(() => expect(result.current.tasks[1]?.updated_at).toBe(makeTask().updated_at + 50_000));
     expect(result.current.selectedTaskId).toBe("task-1");
+  });
+
+  it("顶部任务条的镜像跟着选中任务走：选中谁就是谁、状态变了跟着变、打开新建表单就清空（v0.10.0 公司实测反馈轮第 8 条）", async () => {
+    resetCenterViewForTests();
+    installBackend(invokeMock, {
+      tasks: [
+        makeTask({ status: "attention", running_steps: 2, attention_steps: 1 }),
+        makeTask({ id: "task-2", title: "另一个任务", status: "done", running_steps: 0, attention_steps: 0 }),
+      ],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2", status: "done" }), steps: [] }) },
+    });
+    const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-1" }));
+    await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-1"));
+    expect(getTaskBarSnapshot()).toMatchObject({ title: "给登录页加验证码", status: "attention", running: 2, attention: 1 });
+    act(() => result.current.selectTask("task-2"));
+    await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-2"));
+    expect(getTaskBarSnapshot()).toMatchObject({ status: "done", running: 0, attention: 0 });
+    act(() => result.current.startCreating());
+    await waitFor(() => expect(getTaskBarSnapshot()).toBeNull());
+    act(() => result.current.closeCreating());
+    await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-2"));
+    resetCenterViewForTests();
   });
 
   it("pickMostRecentTask：updated_at 最大的；一样新时取清单里靠前的；空清单给 null", () => {

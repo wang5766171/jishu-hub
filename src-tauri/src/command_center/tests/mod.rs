@@ -25,3 +25,4 @@ mod review_round;
 mod risk;
 mod store;
 mod support;
+mod talk;

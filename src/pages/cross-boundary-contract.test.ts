@@ -360,6 +360,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_skip_step",
       "command_center_start_task",
       "command_center_step_for_session",
+      // v0.10.0 公司实测反馈轮第 6 条：会话模式里和分派者说话。
+      "command_center_talk",
     ]);
   });
 

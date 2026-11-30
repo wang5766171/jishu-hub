@@ -699,6 +699,7 @@ pub fn run() {
             commands::command_center::command_center_set_tier,
             commands::command_center::command_center_interrupt_step,
             commands::command_center::command_center_advance_step,
+            commands::command_center::command_center_talk,
             commands::command_center::command_center_retry_step,
             commands::command_center::command_center_skip_step,
             commands::command_center::command_center_answer_request,

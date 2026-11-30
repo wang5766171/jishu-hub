@@ -20,6 +20,7 @@ import type {
   CreateTaskInput,
   DispatcherTurn,
   StepInfo,
+  TalkReply,
   TaskDetail,
   TaskListItem,
   Tier,
@@ -69,6 +70,11 @@ export function createCommandCenterTask(input: CreateTaskInput): Promise<Command
 
 export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {
   return invokeCommand<TaskDetail>("command_center_get_task", { taskId });
+}
+
+/** 和这个任务的分派者说一句话（v0.10.0 公司实测反馈轮第 6 条）。分派者正忙时后端会让这句话排队，命令跟着等。 */
+export function talkToCommandCenterDispatcher(taskId: string, message: string): Promise<TalkReply> {
+  return invokeCommand<TalkReply>("command_center_talk", { taskId, message });
 }
 
 export function getDispatcherTranscript(taskId: string): Promise<DispatcherTurn[]> {
