@@ -1,6 +1,6 @@
 [package]
 name = "jishu-hub"
-version = "0.9.8"
+version = "0.10.0"
 description = "A desktop hub for managing AI agent projects, sessions, and configuration"
 authors = ["wang5766171"]
 license = "MIT"
@@ -20,9 +20,8 @@ name = "jishu-cli"
 path = "src/bin/jishu-cli.rs"
 
 [features]
-default = ["cli", "orchestrator"]
+default = ["cli"]
 cli = ["clap"]
-orchestrator = []
 
 [build-dependencies]
 tauri-build = { version = "2.6.2", features = [] }
@@ -48,7 +47,6 @@ thiserror = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 toml = "0.8"
 clap = { version = "4", features = ["derive", "env"], optional = true }
-tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.12", features = ["stream", "rustls-tls", "blocking", "json"], default-features = false }
