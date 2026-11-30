@@ -10,9 +10,13 @@
 //! 执行者提示词的关键约定：执行者只做**一个步骤**，看不到分派者的对话；
 //! 回复最后一行是 `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`。
 //! 这个标记是分派者复核不可用时的兜底结论（见 `parse_step_marker`）。
+//!
+//! 任务批次的提示词（安排一批时给分派者的「前面的批次」、给第 2 批起执行者的「前情」）
+//! 在 `batch_prompts.rs`；这里的几个块函数对它开放。
 
 use serde::Deserialize;
 
+use super::batches::BatchRecord;
 use super::model::Decision;
 use super::model::*;
 
@@ -23,7 +27,7 @@ const OUTPUT_CHARS: usize = 6000;
 /// 给模型的步骤指令最多带这么多字符。
 const INSTRUCTION_CHARS: usize = 1500;
 
-const JSON_ONLY: &str =
+pub(super) const JSON_ONLY: &str =
     "只输出一个 JSON 对象：不要解释、不要使用 Markdown 代码块、不要在 JSON 前后写任何文字。";
 
 // ── 拆步 / 改写方案 ──────────────────────────────────────────────────────
@@ -43,7 +47,7 @@ pub fn projects_in_scope<'a>(
         .collect()
 }
 
-fn projects_block(projects: &[KnownProject]) -> String {
+pub(super) fn projects_block(projects: &[KnownProject]) -> String {
     if projects.is_empty() {
         return "（没有可用的项目）".to_string();
     }
@@ -54,7 +58,7 @@ fn projects_block(projects: &[KnownProject]) -> String {
     out
 }
 
-fn agents_block(default_executor: &str, known_agents: &[String]) -> String {
+pub(super) fn agents_block(default_executor: &str, known_agents: &[String]) -> String {
     let others: Vec<&str> = known_agents
         .iter()
         .map(String::as_str)
@@ -72,12 +76,12 @@ fn agents_block(default_executor: &str, known_agents: &[String]) -> String {
     out
 }
 
-const PLAN_FORMAT: &str = "【输出格式】\n\
+pub(super) const PLAN_FORMAT: &str = "【输出格式】\n\
 {\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \"title\": \"步骤标题\", \
 \"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \"depends_on\": [], \
 \"agent\": \"\"}]}";
 
-fn goal_block(goal: &str, acceptance: Option<&str>) -> String {
+pub(super) fn goal_block(goal: &str, acceptance: Option<&str>) -> String {
     let mut out = format!("【任务目标】\n{}\n", goal.trim());
     let acceptance = acceptance.map(str::trim).unwrap_or_default();
     out.push_str("【验收标准】\n");
@@ -90,7 +94,7 @@ fn goal_block(goal: &str, acceptance: Option<&str>) -> String {
     out
 }
 
-fn corrective_block(corrective: Option<&str>) -> String {
+pub(super) fn corrective_block(corrective: Option<&str>) -> String {
     match corrective {
         Some(reason) => format!(
             "\n【注意】上一次的输出有问题：{reason}。请重新只输出一个符合上述格式的 JSON 对象。\n"
@@ -402,10 +406,27 @@ fn tier_rule(tier: Tier) -> &'static str {
 
 /// 给执行者的步骤指令。`note` 是附注（自动重试 / 重新执行等），可为空。
 pub fn executor_prompt(step: &Step, task: &Task, note: &str) -> String {
+    executor_prompt_with_history(step, task, note, &[])
+}
+
+/// 给执行者的步骤指令；第 2 批起带「前情」——前面批次每一步的标题、状态与产出摘要
+/// （由 `batch_prompts::prior_context` 按档案生成，不靠分派者转述）。`history` 是这个
+/// 步骤所属批次之前的各批；为空时不带这一段（第 1 批与引入批次之前完全一样）。
+pub fn executor_prompt_with_history(
+    step: &Step,
+    task: &Task,
+    note: &str,
+    history: &[BatchRecord<'_>],
+) -> String {
     let mut out = String::from(
         "你正在执行一个多步骤任务中的一个步骤。安排这个任务的是任务分派者；你看不到分派者的对话，也看不到其它步骤，不需要向任何人解释任务全貌。\n\n",
     );
     out.push_str(&goal_block(&task.goal, task.acceptance.as_deref()));
+    let prior = super::batch_prompts::prior_context(history);
+    if !prior.is_empty() {
+        out.push_str(&prior);
+        out.push('\n');
+    }
     out.push_str(&format!(
         "【本步骤】第 {} 步：{}\n",
         step.position, step.title

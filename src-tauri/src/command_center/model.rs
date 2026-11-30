@@ -304,6 +304,14 @@ pub struct Step {
     /// 不在进行、或应用重启之后，为空。
     #[serde(default)]
     pub recent_progress: Vec<ProgressSnippet>,
+    /// 属于第几批（v0.10.0 需求3）。一个任务可以分多个批次安排；存量任务是第 1 批。
+    /// 步骤属于哪个批次一经写入不再变。
+    #[serde(default = "default_batch_no")]
+    pub batch_no: u32,
+}
+
+fn default_batch_no() -> u32 {
+    1
 }
 
 impl Step {
@@ -345,6 +353,7 @@ impl Step {
             created_at: now,
             updated_at: now,
             recent_progress: Vec::new(),
+            batch_no: default_batch_no(),
         }
     }
 
@@ -459,6 +468,8 @@ pub const ERR_TASK_NOT_CONFIRMABLE: &str = "TASK_NOT_CONFIRMABLE:";
 pub const ERR_TASK_NOT_FINISHED: &str = "TASK_NOT_FINISHED:";
 /// - 对已完成的任务重新分派 / 取消。
 pub const ERR_TASK_DONE: &str = "TASK_DONE:";
+/// - 任务还没走完（不是已完成 / 需要处理 / 已取消）就安排下一批（v0.10.0 需求3）。
+pub const ERR_TASK_NOT_SETTLED: &str = "TASK_NOT_SETTLED:";
 
 /// 请求的风险分级取值（见 [`RequestRecord::risk`]）。
 pub const RISK_NORMAL: &str = "normal";
@@ -517,12 +528,18 @@ pub struct TaskDetail {
     pub events: Vec<TaskEvent>,
     /// 界面要显示的请求：还没到终态的，加上处理失败的（失败的仍可直接答复）。
     pub open_requests: Vec<RequestRecord>,
+    /// 这个任务的批次，按批次号升序（v0.10.0 需求3；类型在 `batches.rs`）。
+    pub batches: Vec<super::batches::Batch>,
 }
 
 /// 步骤的简要状态（侧边任务面板用）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepBrief {
     pub id: String,
+    /// 任务里的显示序号（批次之后序号跨批次连续，不能按行号数）。
+    pub position: u32,
+    /// 属于第几批。
+    pub batch_no: u32,
     pub title: String,
     pub status: StepStatus,
     pub attention: Attention,
@@ -719,102 +736,10 @@ pub enum AnswerValue {
     Text(String),
 }
 
-/// 一个裁决：`approve` / `deny` / `option:<id>` / `text:<内容>`。分派者的建议
-/// 与用户的答复都用这一种写法，答复执行者时按它换算。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decision {
-    raw: String,
-}
-
-impl Decision {
-    /// 宽松识别：大小写不敏感，`approved` / `allowed` / `denied` / `reject` 也认。
-    pub fn parse(raw: &str) -> Option<Decision> {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let (head, tail) = match raw.split_once(':') {
-            Some((head, tail)) => (head.trim().to_lowercase(), tail.trim().to_string()),
-            None => (raw.to_lowercase(), String::new()),
-        };
-        let normalized = match head.as_str() {
-            "approve" | "approved" | "allow" | "allowed" | "yes" => "approve".to_string(),
-            "deny" | "denied" | "reject" | "rejected" | "no" => "deny".to_string(),
-            "option" if !tail.is_empty() => format!("option:{tail}"),
-            "text" if !tail.is_empty() => format!("text:{tail}"),
-            _ => return None,
-        };
-        Some(Decision { raw: normalized })
-    }
-
-    /// 不识别也照样收下：当自由答复处理（分派者的建议可能是整句话）。
-    pub fn lenient(raw: &str) -> Decision {
-        Decision::parse(raw).unwrap_or_else(|| Decision {
-            raw: format!("text:{}", raw.trim()),
-        })
-    }
-
-    pub fn approve() -> Decision {
-        Decision {
-            raw: "approve".to_string(),
-        }
-    }
-
-    pub fn deny() -> Decision {
-        Decision {
-            raw: "deny".to_string(),
-        }
-    }
-
-    pub fn option(id: &str) -> Decision {
-        Decision {
-            raw: format!("option:{}", id.trim()),
-        }
-    }
-
-    pub fn text(text: &str) -> Decision {
-        Decision {
-            raw: format!("text:{}", text.trim()),
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.raw
-    }
-
-    pub fn is_approve(&self) -> bool {
-        self.raw == "approve"
-    }
-
-    pub fn is_deny(&self) -> bool {
-        self.raw == "deny"
-    }
-
-    pub fn option_id(&self) -> Option<&str> {
-        self.raw.strip_prefix("option:").filter(|s| !s.is_empty())
-    }
-
-    pub fn free_text(&self) -> Option<&str> {
-        self.raw.strip_prefix("text:").filter(|s| !s.is_empty())
-    }
-
-    /// 给人看的答复。
-    pub fn label(&self) -> String {
-        if self.is_approve() {
-            return "允许".to_string();
-        }
-        if self.is_deny() {
-            return "拒绝".to_string();
-        }
-        if let Some(id) = self.option_id() {
-            return format!("选择「{id}」");
-        }
-        self.free_text()
-            .map(|t| format!("自由答复：{}", truncate_chars(t, 200)))
-            .unwrap_or_else(|| self.raw.clone())
-    }
-}
-
+/// 一个裁决的写法（`approve` / `deny` / `option:<id>` / `text:<内容>`）。类型本身在
+/// `decision.rs`（v0.10.0 需求3 实施时为了让本文件不越过千行原样搬出）；在这里重新
+/// 导出，`model::*` 与 `model::Decision` 两条路径照旧可用。
+pub use super::decision::Decision;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TaskSummaryCounters {
@@ -836,6 +761,9 @@ pub struct TaskListItem {
     /// 方案出来之前为空。
     #[serde(default)]
     pub project_paths: Vec<String>,
+    /// 这个任务安排了几个批次（v0.10.0 需求3）；还没有批次记录时为 0。
+    #[serde(default)]
+    pub batch_count: u32,
 }
 
 impl TaskListItem {
@@ -843,11 +771,13 @@ impl TaskListItem {
         task: Task,
         counters: TaskSummaryCounters,
         project_paths: Vec<String>,
+        batch_count: u32,
     ) -> TaskListItem {
         TaskListItem {
             task,
             counters,
             project_paths,
+            batch_count,
         }
     }
 }
@@ -875,6 +805,8 @@ impl DispatcherTurn {
     pub const DECIDE: &'static str = "decide";
     /// 人工审核：把执行者的请求转述给用户 / 把用户的答复转达执行者。
     pub const RELAY: &'static str = "relay";
+    /// 安排下一批（v0.10.0 需求3）：请分派者按人对这一批的要求出方案。
+    pub const BATCH: &'static str = "batch";
 }
 
 /// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。

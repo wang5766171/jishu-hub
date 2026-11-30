@@ -38,6 +38,9 @@ impl CommandCenterService {
             steps,
             events,
             open_requests,
+            // 批次（需求3）：按批次号升序。最新批次的状态与任务状态一致（同一个写点），
+            // 前面的批次是它们还是最新批次时的状态。
+            batches: self.store.list_batches(id)?,
         })
     }
 
@@ -140,6 +143,8 @@ impl From<&Step> for StepBrief {
     fn from(step: &Step) -> StepBrief {
         StepBrief {
             id: step.id.clone(),
+            position: step.position,
+            batch_no: step.batch_no,
             title: step.title.clone(),
             status: step.status,
             attention: step.attention,

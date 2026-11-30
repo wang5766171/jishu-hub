@@ -1,8 +1,10 @@
 //! 任务档案库的表结构与版本迁移（`store.rs` 的同一个 `impl Store`）。
 //!
 //! 版本记在 `PRAGMA user_version`。v1 建表；v2（v0.10.0 评审修复轮）给请求表
-//! 原地加三列。以后加版本时在 [`Store::migrate`] 的 `if version < N` 链上补一步
-//! 原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。
+//! 原地加三列；v3（v0.10.0 需求3 任务批次）加批次表、给步骤表原地加批次号，存量
+//! 任务各自回填成第 1 批。以后加版本时在 [`Store::migrate`] 的 `if version < N`
+//! 链上补一步原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的
+//! 长期数据）。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
 
 use std::path::PathBuf;
@@ -12,7 +14,7 @@ use rusqlite::Connection;
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -68,6 +70,20 @@ ALTER TABLE requests ADD COLUMN escalated_reason TEXT;
 ALTER TABLE requests ADD COLUMN dispatcher_reason TEXT;
 ";
 
+/// v2 → v3（v0.10.0 需求3 任务批次）：加批次表；步骤表原地加批次号；存量任务各自
+/// 回填成第 1 批（没有单独的要求——它的要求就是任务目标），状态取任务此刻的状态。
+/// 新建的库刚建完 v1 的表、还没有任务，回填那一句什么都不写。
+const MIGRATE_V2_TO_V3: &str = "
+CREATE TABLE IF NOT EXISTS batches (
+    task_id TEXT NOT NULL, no INTEGER NOT NULL, instruction TEXT,
+    status TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, no)
+);
+ALTER TABLE steps ADD COLUMN batch_no INTEGER NOT NULL DEFAULT 1;
+INSERT INTO batches (task_id, no, instruction, status, created_at)
+    SELECT id, 1, NULL, status, created_at FROM tasks;
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -104,9 +120,9 @@ impl Store {
         Ok(conn)
     }
 
-    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列。以后加版本时
-    /// 在 `if version < N` 链上补一步原地迁移即可——不 DROP、不重建（DEVELOP_READ
-    /// §13：任务档案是不可再生的长期数据）。
+    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次。以后
+    /// 加版本时在 `if version < N` 链上补一步原地迁移即可——不 DROP、不重建
+    /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
     pub fn migrate(conn: &Connection) -> Result<(), String> {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -125,7 +141,13 @@ impl Store {
         if version < 2 {
             conn.execute_batch(MIGRATE_V1_TO_V2)
                 .map_err(|e| format!("升级任务档案库到 v2 失败：{e}"))?;
-        }        if version != SCHEMA_VERSION {
+        }
+        // v2 → v3（v0.10.0 需求3）：批次表、步骤的批次号、存量任务回填第 1 批。
+        if version < 3 {
+            conn.execute_batch(MIGRATE_V2_TO_V3)
+                .map_err(|e| format!("升级任务档案库到 v3 失败：{e}"))?;
+        }
+        if version != SCHEMA_VERSION {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(|e| format!("写入任务档案库版本失败：{e}"))?;
         }

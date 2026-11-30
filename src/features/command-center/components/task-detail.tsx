@@ -13,6 +13,11 @@
  * - 待确认方案：动作都在「分派方案」那一块里（开始执行 / 取消任务 / 以后不再确认）；
  * - 进行中（含待分派 / 分派中 / 需要你处理）：重新分派 + 取消任务；
  * - 已结束（已完成 / 已取消）：只有删除任务。
+ *
+ * 批次（v0.10.0 需求3）：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
+ * 任务走完（已完成 / 需要处理 / 已取消）后，「步骤」区标题下面出现「安排下一批」的
+ * 输入框——写一句这一批要做什么，带着前面所有批次的结果再安排一轮。待确认方案时，
+ * 面板里只放这一批（最新批次）的新步骤，前面批次的步骤照旧列在下面。
  */
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,12 +27,13 @@ import { useActionState } from "../use-action-state";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useModelLabel } from "../use-model-label";
-import { isEndedTask } from "../labels";
-import type { Tier } from "../types";
+import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../labels";
+import type { TaskBatch, Tier } from "../types";
+import { AddBatch } from "./add-batch";
+import { BatchGroupView } from "./batch-group";
 import { DispatcherTranscript } from "./dispatcher-transcript";
 import { InlineNotice } from "./inline-notice";
 import { PlanConfirmPanel } from "./plan-confirm-panel";
-import { StepCard } from "./step-card";
 import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
@@ -36,6 +42,14 @@ import { TwoStepButton } from "./two-step-button";
 
 /** 一栏时的先后（设置块排在「要做成什么」后面）；两栏时左栏自成一组，顺序归零。 */
 const NARROW_ORDER_RESET = "@5xl:order-none";
+
+/** 收起了哪些批次（按任务记；换任务就从头算）。 */
+interface ClosedBatches {
+  taskId: string;
+  nos: ReadonlySet<number>;
+}
+
+const NO_CLOSED: ClosedBatches = { taskId: "", nos: new Set() };
 
 export interface TaskDetailProps {
   onOpenSession?: OpenSessionFn;
@@ -58,6 +72,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 审批档的乐观值：点下去立刻高亮；成功后数据接管，失败则撤回。
   const [tierOverride, setTierOverride] = useState<{ taskId: string; tier: Tier } | null>(null);
   const tierSeqRef = useRef(0);
+  // 收起了哪些批次：按任务记（换任务从头算），默认都展开。
+  const [closedBatches, setClosedBatches] = useState<ClosedBatches>(NO_CLOSED);
 
   const detail = cc.detail;
   if (!detail) return null;
@@ -68,6 +84,32 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const confirming = task.status === "confirming";
   const shownTier = tierOverride && tierOverride.taskId === task.id ? tierOverride.tier : task.tier;
   const completed = steps.filter((step) => step.status === "completed").length;
+  // 批次分组。任务还没有任何步骤（第 1 批还没出方案）时不分组——那说明一句话就够。
+  // 待确认方案时最新那一批在「分派方案」面板里，步骤区只列前面的批次（历史）。
+  const groups = steps.length > 0 ? groupStepsByBatches(detail.batches, steps) : [];
+  const pendingGroup = confirming ? groups[groups.length - 1] : undefined;
+  const shownGroups = confirming ? groups.slice(0, -1) : groups;
+  // 安排下一批：任务走完（已完成 / 需要处理 / 已取消）且已有方案；一批还没走完不叠下一批。
+  const canAddBatch = !confirming && isSettledTask(task.status) && steps.length > 0;
+  const liveCount = steps.filter((step) => isLiveStep(step.status)).length;
+  const closedNos = closedBatches.taskId === task.id ? closedBatches.nos : NO_CLOSED.nos;
+  const toggleBatch = (no: number) =>
+    setClosedBatches((prev) => {
+      const base = prev.taskId === task.id ? prev.nos : NO_CLOSED.nos;
+      const next = new Set(base);
+      if (next.has(no)) next.delete(no);
+      else next.add(no);
+      return { taskId: task.id, nos: next };
+    });
+  // 步骤的批次号对不上任何批次记录（不该发生）：照样成一组，按「待分派」显示，不丢步骤。
+  const batchOf = (group: (typeof groups)[number]): TaskBatch =>
+    group.batch ?? {
+      task_id: task.id,
+      no: group.no,
+      instruction: null,
+      status: "pending",
+      created_at: task.created_at,
+    };
   // 查不到显示名时用中性占位——绝不回落成智能体的内部标识。
   const agentLabel = (id: string | null) =>
     id ? (agentLabelOf(id) ?? t("commandCenter.unknown.agent")) : null;
@@ -108,6 +150,10 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
     action.clearError();
   };
 
+  // 安排下一批：后端要等分派者把方案出完才返回（可能几分钟）。任务转「分派中」后输入框
+  // 会收起，失败的那句话仍由这一块顶上的提示给出（动作状态留在详情里，不随输入框卸载）。
+  const submitBatch = (instruction: string) =>
+    action.run("add-batch", () => cc.addBatch(task.id, instruction));
 
   return (
     <div className="@container h-full overflow-y-auto px-5 py-4" data-task-id={task.id} data-task-status={task.status}>
@@ -184,7 +230,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
             {confirming && (
               <PlanConfirmPanel
                 task={task}
-                steps={steps}
+                steps={pendingGroup?.steps ?? steps}
+                batchNo={pendingGroup?.no ?? 1}
                 executorAgentId={task.executor_agent_id}
                 className={`order-first ${NARROW_ORDER_RESET}`}
               />
@@ -203,8 +250,15 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               </div>
             </section>
 
-            {!confirming && (
-              <section className={`flex flex-col gap-2 order-3 ${NARROW_ORDER_RESET}`}>
+            {/*
+              步骤区：按批次分组。待确认方案时最新那一批在「分派方案」面板里，这里只列前面的
+              批次（没有历史批次时整块不出——面板里已经有全部步骤了）。
+            */}
+            {(!confirming || shownGroups.length > 0) && (
+              <section
+                className={`flex flex-col gap-2 order-3 ${NARROW_ORDER_RESET}`}
+                data-detail-steps={confirming ? "history" : "all"}
+              >
                 <div className="flex items-center gap-2">
                   <h3 className="text-xs font-medium text-muted-foreground">{t("commandCenter.detail.steps")}</h3>
                   {steps.length > 0 && (
@@ -213,28 +267,41 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                     </span>
                   )}
                 </div>
-                {steps.length === 0 ? (
+                {/* 安排下一批：任务走完才出现，放在标题正下方（不用滚到底）。 */}
+                {canAddBatch && (
+                  <AddBatch
+                    taskId={task.id}
+                    liveCount={liveCount}
+                    busy={busy}
+                    onSubmit={submitBatch}
+                    className="mb-1"
+                  />
+                )}
+                {shownGroups.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     {task.status === "pending" || task.status === "dispatching"
                       ? t("commandCenter.detail.stepsPending")
                       : t("commandCenter.detail.noSteps")}
                   </p>
                 ) : (
-                  <ol className="flex flex-col gap-2.5">
-                    {steps.map((step) => (
-                      <StepCard
-                        key={step.id}
-                        step={step}
+                  <div className="flex flex-col gap-3" data-batch-list>
+                    {shownGroups.map((group) => (
+                      <BatchGroupView
+                        key={group.no}
+                        batch={batchOf(group)}
+                        steps={group.steps}
                         executorAgentId={task.executor_agent_id}
                         onOpenSession={onOpenSession}
+                        open={!closedNos.has(group.no)}
+                        onToggle={() => toggleBatch(group.no)}
                       />
                     ))}
-                  </ol>
+                  </div>
                 )}
               </section>
             )}
 
-            {/* 待确认方案时步骤卡片在「分派方案」里，这里不再重复一遍。 */}
+            {/* 待确认方案时最新一批的步骤卡片在「分派方案」里，这里不再重复一遍。 */}
             <DispatcherTranscript className={`order-4 ${NARROW_ORDER_RESET}`} />
           </div>
 

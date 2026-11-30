@@ -2,9 +2,9 @@
  * 任务导航面板（v0.10.0 需求2；装包实测反馈后改版）：会话右上角的悬浮「任务」面板。
  *
  * 它是会话插件（停靠面板挂载点）的内容件，只经受控上下文取会话号、发命令：
- * - 步骤会话里：任务名、本步骤（标题 / 状态 / 注意标记）、全部步骤。带会话号的步骤
- *   都能直接点进去——跨项目也在这里切（和指挥台「进入会话」同一条路：经导航事件
- *   交给 App，面板自己不切项目）；
+ * - 步骤会话里：任务名、本步骤（标题 / 状态 / 注意标记）、全部步骤（按批次分段，序号与
+ *   详情一致）。带会话号的步骤都能直接点进去——跨项目也在这里切（和指挥台「进入会话」
+ *   同一条路：经导航事件交给 App，面板自己不切项目）；
  * - 普通会话里打开：显示空态（这个会话不是任务的步骤）和带步骤会话的任务，不自动
  *   收起（用户：「非任务会话，打开会一闪而逝，应该是有一个空态的展示」）；
  * - 「其他任务」：带步骤会话的其他任务，点开就能进它的步骤会话（用户：「应该支持
@@ -235,32 +235,50 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
 
       <section className="flex flex-col gap-1.5">
         <h4 className="text-[11px] font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
-        <ul className="flex flex-col gap-0.5">
-          {info.steps.map((brief: StepBrief, index: number) => {
-            const label = `${t("commandCenter.step.position", { n: index + 1 })} · ${brief.title}`;
-            return (
-              <li key={brief.id}>
-                {brief.session_id ? (
-                  <StepRow
-                    label={label}
-                    status={brief.status}
-                    attention={brief.attention}
-                    active={brief.id === info.step_id}
-                    onOpen={() =>
-                      openStepSession({ projectPath: brief.project_path, sessionId: brief.session_id ?? "", agentId: null })
-                    }
-                  />
-                ) : (
-                  <PendingStepRow label={label} status={brief.status} attention={brief.attention} />
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <StepList steps={info.steps} activeId={info.step_id} />
       </section>
 
       <TasksWithSessions excludeTaskId={info.task_id} title={t("commandCenter.stepSessionPanel.otherTasks")} />
     </div>
+  );
+}
+
+/**
+ * 一个任务的全部步骤。序号用档案里的显示序号（批次之后序号跨批次连续，不能按行号数）；
+ * 任务安排过多个批次时，批次之间有一行「第 N 批」分段（需求3）。
+ */
+function StepList({ steps, activeId }: { steps: StepBrief[]; activeId: string }) {
+  const { t } = useTranslation();
+  const multiBatch = new Set(steps.map((brief) => brief.batch_no)).size > 1;
+  return (
+    <ul className="flex flex-col gap-0.5" data-panel-step-list>
+      {steps.map((brief: StepBrief, index: number) => {
+        const label = `${t("commandCenter.step.position", { n: brief.position || index + 1 })} · ${brief.title}`;
+        const startsBatch = index === 0 || steps[index - 1].batch_no !== brief.batch_no;
+        return (
+          <li key={brief.id} className="flex flex-col gap-0.5">
+            {multiBatch && startsBatch && (
+              <p className="px-2 pt-1 text-[11px] font-medium text-muted-foreground" data-panel-batch={brief.batch_no}>
+                {t("commandCenter.batch.named", { no: brief.batch_no })}
+              </p>
+            )}
+            {brief.session_id ? (
+              <StepRow
+                label={label}
+                status={brief.status}
+                attention={brief.attention}
+                active={brief.id === activeId}
+                onOpen={() =>
+                  openStepSession({ projectPath: brief.project_path, sessionId: brief.session_id ?? "", agentId: null })
+                }
+              />
+            ) : (
+              <PendingStepRow label={label} status={brief.status} attention={brief.attention} />
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

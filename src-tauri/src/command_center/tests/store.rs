@@ -656,13 +656,16 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
         .unwrap()
         .expect("写进去了");
 
-    // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1。
+    // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1（v3 加的批次表与步骤的批次号也
+    // 一并去掉——它们是更晚的版本才有的）。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
             "ALTER TABLE requests DROP COLUMN risk;
              ALTER TABLE requests DROP COLUMN escalated_reason;
              ALTER TABLE requests DROP COLUMN dispatcher_reason;
+             ALTER TABLE steps DROP COLUMN batch_no;
+             DROP TABLE batches;
              PRAGMA user_version = 1;",
         )
         .unwrap();

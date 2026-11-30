@@ -1,0 +1,210 @@
+//! 「安排下一批」在 `CommandCenterService` 一侧的流程（v0.10.0 需求3）：封存上一批并建
+//! 新批次之后请分派者出方案、方案落地、走不通时收场。批次是什么、档案库里的事务与
+//! 状态口径在 `batches.rs`；提示词在 `batch_prompts.rs`；出方案的重试循环本身仍在
+//! `mod.rs` 的 `run_dispatch`（三种来路共用），这里只有它专属的两头。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::batches::{Batch, BatchRecord};
+use super::confirm;
+use super::launcher::DISPATCH_TIMEOUT_ERR;
+use super::model::*;
+use super::plan_build::{allocate_step_id, plan_summary, steps_from_plan};
+use super::prompts::PlannedStep;
+use super::service::CommandCenterService;
+
+/// 请分派者出一次方案是为了什么（[`CommandCenterService::run_dispatch`] 的三种来路）。
+#[derive(Debug, Clone)]
+pub(crate) enum DispatchJob {
+    /// 新任务拆步（落进第 1 批）。
+    Initial,
+    /// 按用户要求改写**最新批次**的方案。
+    Replan(String),
+    /// 安排下一批：批次行已经建好（`Store::begin_batch`），按它的要求出方案。
+    Batch { batch_no: u32 },
+}
+
+/// 一个任务在某一刻的批次与步骤：用来取「某一批之前的各批」——给分派者安排下一批时
+/// 参考（[`CommandCenterService::run_dispatch`]），或给第 2 批起的执行者当「前情」
+/// （`engine.rs` 的 `run_step`）。
+pub(super) struct PriorBatches {
+    batches: Vec<Batch>,
+    /// 步骤按批次归堆（批次号升序）。
+    grouped: Vec<(u32, Vec<Step>)>,
+}
+
+impl PriorBatches {
+    pub(super) fn new(batches: &[Batch], steps: &[Step]) -> PriorBatches {
+        let mut grouped: HashMap<u32, Vec<Step>> = HashMap::new();
+        for step in steps {
+            grouped.entry(step.batch_no).or_default().push(step.clone());
+        }
+        let mut grouped: Vec<(u32, Vec<Step>)> = grouped.into_iter().collect();
+        grouped.sort_by_key(|(no, _)| *no);
+        PriorBatches {
+            batches: batches.to_vec(),
+            grouped,
+        }
+    }
+
+    /// 从档案库读一个任务的批次与全部步骤。
+    pub(super) async fn load(
+        service: &CommandCenterService,
+        task_id: &str,
+    ) -> Result<PriorBatches, String> {
+        let task_id = task_id.to_string();
+        let (batches, steps) = service
+            .db(move |s| Ok((s.list_batches(&task_id)?, s.list_steps(&task_id)?)))
+            .await?;
+        Ok(PriorBatches::new(&batches, &steps))
+    }
+
+    /// `before` 之前的各批（按批次号升序），每批带着自己的步骤。
+    pub(super) fn records(&self, before: u32) -> Vec<BatchRecord<'_>> {
+        static EMPTY: Vec<Step> = Vec::new();
+        self.batches
+            .iter()
+            .filter(|b| b.no < before)
+            .map(|b| BatchRecord {
+                no: b.no,
+                instruction: b.instruction.as_deref(),
+                steps: self
+                    .grouped
+                    .iter()
+                    .find(|(no, _)| *no == b.no)
+                    .map(|(_, s)| s.as_slice())
+                    .unwrap_or(&EMPTY),
+            })
+            .collect()
+    }
+}
+
+impl CommandCenterService {
+    /// 安排下一批（v0.10.0 需求3）：任务走完（已完成 / 需要处理 / 已取消）之后，带着
+    /// 前面所有批次的结果再安排一轮。`instruction` 是人对这一批的要求。
+    ///
+    /// 先在一个事务里封存上一批、建新批次、任务转「分派中」并写时间线；落库之后才做
+    /// 副作用（中止被封存的执行中步骤的回合）。随后请分派者出方案并落地——和重新分派
+    /// 一样等到方案出来才返回（可能要几分钟），期间的进展经事件出口通知。
+    pub async fn add_batch(
+        self: &Arc<Self>,
+        task_id: &str,
+        instruction: &str,
+    ) -> Result<(), String> {
+        let instruction = instruction.trim();
+        if instruction.is_empty() {
+            return Err("安排下一批时要写一句这一批要做什么".to_string());
+        }
+        let now = self.now();
+        let begun = {
+            let task_id = task_id.to_string();
+            let instruction = instruction.to_string();
+            self.db(move |s| s.begin_batch(&task_id, &instruction, now))
+                .await?
+        };
+        self.emit_all(&begun.events);
+        // 封存时还在执行的步骤：现在才中止它们的回合（落库前刚拉起的也在追踪表里）。
+        for step in &begun.sealed_steps {
+            if let Some(key) = self.tracked_key_for_step(&step.id) {
+                self.mark_abort_requested(&key);
+                let _ = self.launcher.abort(key).await;
+            }
+        }
+        self.forget_requests(&begun.closed_requests);
+        let batch_no = begun.batch.no;
+        self.clone()
+            .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no })
+            .await
+            .map(|_| ())
+    }
+
+    /// 新批次的方案落地（和 `apply_initial_plan` 同一条路）：步骤入库（落进这一批、序号
+    /// 接着前面批次往下排、id 带批次前缀），任务标题不变，方案摘要换成这一批的；开着
+    /// 确认门就停在「方案待确认」。比较后再写（D1）：任务此刻还在分派中才落地。
+    pub(super) async fn apply_batch_plan(
+        &self,
+        task: Task,
+        batch_no: u32,
+        existing: &[Step],
+        plan: &[PlannedStep],
+    ) -> Result<Task, String> {
+        let now = self.now();
+        let settings = self.db(|s| s.get_settings()).await?;
+        // 新步骤的 id 不能和任何批次的撞；序号接在任务里最大的序号后面。
+        let mut used: Vec<String> = existing.iter().map(|s| s.id.clone()).collect();
+        let mut real: HashMap<String, String> = HashMap::new();
+        for p in plan {
+            let id = allocate_step_id(&task.id, &p.id, &mut used, batch_no);
+            real.insert(p.id.clone(), id);
+        }
+        let first_position = existing.iter().map(|s| s.position).max().unwrap_or(0) + 1;
+        let steps = steps_from_plan(
+            &task.id,
+            plan,
+            &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
+            first_position,
+            batch_no,
+            now,
+        );
+        let mut next = task;
+        next.plan_summary = Some(plan_summary(&steps));
+        let awaiting = settings.confirm_plan;
+        next.status = confirm::status_after_plan(&settings, &steps, false);
+        next.updated_at = now;
+        let listing = steps
+            .iter()
+            .map(|s| format!("{}. {}", s.position, s.title))
+            .collect::<Vec<_>>()
+            .join("；");
+        let (kind, text) = if awaiting {
+            (
+                confirm::AWAITING_CONFIRMATION,
+                confirm::awaiting_confirmation_text_for(batch_no, steps.len()),
+            )
+        } else {
+            (
+                "plan_ready",
+                format!(
+                    "分派者已给出第 {batch_no} 批的方案（共 {} 步）：{listing}",
+                    steps.len()
+                ),
+            )
+        };
+        let event = NewEvent::new(&next.id, None, kind, text, None, now);
+        let stored = next.clone();
+        let written = self
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &[event]))
+            .await?;
+        let Some(written) = written else {
+            let id = next.id.clone();
+            return Err(self.landing_refused(&id, "方案").await);
+        };
+        self.emit_all(&written);
+        Ok(next)
+    }
+
+    /// 新批次没能安排成功（分派者连续给不出方案 / 超时）：撤掉这个还没有步骤的批次，
+    /// 任务回到上一批的状态，写一条时间线。撤批的事务在 `Store::withdraw_batch`
+    /// （比较后再写，D1）。
+    pub(super) async fn batch_gave_up(&self, task: &Task, batch_no: u32, error: &str, tries: u32) {
+        let now = self.now();
+        let text = if error == DISPATCH_TIMEOUT_ERR {
+            format!("等待分派者回应超时，第 {batch_no} 批没有安排成功。可以再安排一次，或换一个分派模型")
+        } else {
+            format!(
+                "没能安排第 {batch_no} 批：连续 {tries} 次都没有拿到可执行的方案：{error}。可以再安排一次，或换一个分派模型"
+            )
+        };
+        let event = NewEvent::new(&task.id, None, "dispatch_gave_up", text, None, now);
+        if let Ok(Some(written)) = self
+            .db({
+                let task_id = task.id.clone();
+                move |s| s.withdraw_batch(&task_id, now, &event)
+            })
+            .await
+        {
+            self.emit_event(&written);
+        }
+    }
+}

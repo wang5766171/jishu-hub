@@ -148,7 +148,10 @@ impl Store {
         task.status = TaskStatus::Cancelled;
         task.finished_at = Some(now);
         task.updated_at = now;
+        // 先写任务行（它顺手把最新批次——可能正是安排到一半、还没有步骤的那一批——标成
+        // 已取消），再撤掉空批次：上一批的状态原样留着（它当时是已完成就还是已完成）。
         update_task_row(&tx, &task)?;
+        super::batches::drop_empty_batches(&tx, task_id)?;
         let written = insert_event_row(&tx, event)?;
         tx.commit().map_err(db_err)?;
         Ok(Some(Cancelled {
@@ -159,8 +162,9 @@ impl Store {
     }
 }
 
-/// 取消时一个未到终态的步骤落下来的样子。
-fn cancelled_step(step: &Step, now: i64) -> Step {
+/// 取消时一个未到终态的步骤落下来的样子（安排下一批封存上一批时也用它，见
+/// `batches.rs`）。
+pub(super) fn cancelled_step(step: &Step, now: i64) -> Step {
     let mut next = step.clone();
     next.status = StepStatus::Cancelled;
     next.attention = Attention::None;
@@ -213,8 +217,9 @@ pub(super) fn insert_task_row(
     Ok(())
 }
 
-/// 整行覆盖一个**已存在**的任务（不动项目 / 智能体清单）。任务不在了就什么都不
-/// 写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
+/// 整行覆盖一个**已存在**的任务（不动项目 / 智能体清单），并把**最新批次**的状态写成
+/// 任务此刻的状态（需求3：批次在它还是最新批次期间跟着任务走，之后冻结；这里是唯一的
+/// 写点）。任务不在了就什么都不写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
 pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, String> {
     let written = conn
         .execute(
@@ -243,6 +248,12 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
             ],
         )
         .map_err(db_err)?;
+    conn.execute(
+        "UPDATE batches SET status = ?2 WHERE task_id = ?1 \
+         AND no = (SELECT MAX(no) FROM batches WHERE task_id = ?1)",
+        params![task.id, task.status.as_str()],
+    )
+    .map_err(db_err)?;
     Ok(written > 0)
 }
 

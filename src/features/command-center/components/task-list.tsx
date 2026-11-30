@@ -7,7 +7,7 @@
  * 都与会话列表是同一副样子——
  * - 行首灯：红点 = 需要你处理；蓝呼吸 = 正在执行（含分派中）；其余不亮。
  * - 第一行：标题 + 右侧「已完成步骤/总步骤」（会话行那个位置放的是时间）。
- * - 第二行：状态 + 「涉及：…」（评审 R4-bis ①）。
+ * - 第二行：状态 +「N 个批次」（多于一个批次才显示，需求3）+「涉及：…」（评审 R4-bis ①）。
  */
 import { useTranslation } from "react-i18next";
 import { useMemo, useState, type ReactNode } from "react";
@@ -51,6 +51,12 @@ function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: b
   const secondLine: ReactNode = (
     <>
       <span data-task-status={task.status}>{t(TASK_STATUS_LABEL_KEY[task.status])}</span>
+      {task.batch_count > 1 && (
+        <>
+          <span> · </span>
+          <span data-task-batches={task.id}>{t("commandCenter.list.batches", { count: task.batch_count })}</span>
+        </>
+      )}
       {involves !== null && (
         <>
           <span> · </span>

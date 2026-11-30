@@ -5,9 +5,11 @@
 //!   `plan`（巡检的纯计算 + 看护）、`store`（档案库）、`risk`（请求的风险分级）。
 //! - 场景（驱动整个引擎）：`dispatch`（出方案与租约）、`execution`（执行、复核、
 //!   恢复、人的介入）、`approval`（三档审批）、`lifecycle`（取消、启动恢复、
-//!   查询、设置、重新分派）、`review_round`（v0.10.0 评审修复轮）。
+//!   查询、设置、重新分派）、`review_round`（v0.10.0 评审修复轮）、`batches`
+//!   （v0.10.0 需求3 任务批次：迁移、安排下一批、封存、上下文共享）。
 
 mod approval;
+mod batches;
 mod dispatch;
 mod execution;
 mod guards;

@@ -90,6 +90,15 @@ export function replanCommandCenterTask(taskId: string, instruction: string): Pr
   return invokeCommand<void>("command_center_replan_task", { taskId, instruction });
 }
 
+/**
+ * 安排下一批（需求3）：任务走完（已完成 / 需要处理 / 已取消）之后，带着前面所有批次的
+ * 结果再安排一轮。和重新分派一样，等到分派者把方案出完才返回（可能要几分钟）。
+ * 任务还没走完时后端报带 `TASK_NOT_SETTLED:` 前缀的错误。
+ */
+export function addCommandCenterBatch(taskId: string, instruction: string): Promise<void> {
+  return invokeCommand<void>("command_center_add_batch", { taskId, instruction });
+}
+
 export function setCommandCenterTier(taskId: string, tier: Tier): Promise<void> {
   return invokeCommand<void>("command_center_set_tier", { taskId, tier });
 }

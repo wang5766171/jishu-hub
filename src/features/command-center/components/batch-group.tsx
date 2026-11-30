@@ -1,0 +1,97 @@
+/**
+ * 批次分组（v0.10.0 需求3）：任务详情「步骤」区里的一批——可折叠的标题行 + 这一批的
+ * 步骤卡片。
+ *
+ * 标题行：折叠箭头 +「第 N 批」+ 状态徽标 + 这一批的要求（第 2 批起；单行截断，悬停看
+ * 全文）+ 步数。只有一个批次的任务也显示这一行——安排第 2 批时版式不跳，也让人一眼
+ * 知道这个任务可以往下安排。外观复用任务状态徽标与任务列表分组标题的样子。
+ */
+import { ChevronDown } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+import { TASK_STATUS_LABEL_KEY } from "../labels";
+import type { CommandCenterStep, TaskBatch } from "../types";
+import { StepCard } from "./step-card";
+import type { OpenSessionFn } from "./step-actions";
+import { TaskStatusBadge } from "./status-badge";
+
+export interface BatchGroupViewProps {
+  batch: TaskBatch;
+  steps: CommandCenterStep[];
+  executorAgentId: string | null;
+  onOpenSession?: OpenSessionFn;
+  open: boolean;
+  onToggle: () => void;
+}
+
+export function BatchGroupView({
+  batch,
+  steps,
+  executorAgentId,
+  onOpenSession,
+  open,
+  onToggle,
+}: BatchGroupViewProps) {
+  const { t } = useTranslation();
+  const label = t("commandCenter.batch.named", { no: batch.no });
+  return (
+    <div
+      className="flex flex-col gap-2"
+      data-batch={batch.no}
+      data-batch-status={batch.status}
+      aria-label={`${label} · ${t(TASK_STATUS_LABEL_KEY[batch.status])}`}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        data-batch-toggle={batch.no}
+        className="group flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            !open && "-rotate-90",
+          )}
+        />
+        <span className="shrink-0 text-xs font-medium text-foreground">{label}</span>
+        <TaskStatusBadge status={batch.status} />
+        {batch.instruction && (
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+            title={batch.instruction}
+            data-batch-instruction={batch.no}
+          >
+            {t("commandCenter.batch.instruction", { text: batch.instruction })}
+          </span>
+        )}
+        <span
+          className={cn(
+            "shrink-0 text-xs tabular-nums text-muted-foreground",
+            !batch.instruction && "ml-auto",
+          )}
+        >
+          {t("commandCenter.batch.stepCount", { count: steps.length })}
+        </span>
+      </button>
+      {open && steps.length === 0 && (
+        <p className="pl-6 text-xs text-muted-foreground" data-batch-empty={batch.no}>
+          {t("commandCenter.batch.noSteps")}
+        </p>
+      )}
+      {open && steps.length > 0 && (
+        <ol className="flex flex-col gap-2.5 pl-1">
+          {steps.map((step) => (
+            <StepCard
+              key={step.id}
+              step={step}
+              executorAgentId={executorAgentId}
+              onOpenSession={onOpenSession}
+            />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}

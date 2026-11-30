@@ -10,10 +10,12 @@
 //!
 //! 表：`tasks` 任务（含建任务时解析好的可用项目 / 智能体清单）、`steps` 步骤、
 //! `events` 追加式时间线、`requests` 被接管的执行者请求及其处理过程、
-//! `settings` 键值（JSON）、`dispatcher_turns` 分派者对话。
+//! `settings` 键值（JSON）、`dispatcher_turns` 分派者对话、`batches` 批次（需求3，
+//! 读写与事务在 `batches.rs`）。
 //!
 //! 不变量（本模块保证，调用方不必自己维护）：
-//! - **每次写步骤都顺带按步骤重算所属任务的状态**（`model::derive_task_status`）。
+//! - **每次写步骤都顺带重算所属任务的状态**（`batches::task_status_of`：只看最新批次的
+//!   步骤与任何批次里还没结束的步骤）。
 //!   已取消 / 分派中 / 方案待确认的任务不参与重算。
 //! - **任务行只由 [`Store::insert_task`] 创建**（D1）。其余每一条写任务行的路都是
 //!   `UPDATE … WHERE id = ?`：删掉的任务不会被迟到的后台结果写回来。
@@ -25,6 +27,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use super::batches::{insert_batch_row, task_status_of};
 use super::model::*;
 use super::task_state::{
     immediate, insert_task_row, requests_where, task_in_state, update_task_row, NOT_CANCELLED,
@@ -47,7 +50,7 @@ pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
      suspected_stuck, stuck_since, lease_token, lease_at, last_progress_at, started_at, \
-     finished_at, created_at, updated_at";
+     finished_at, created_at, updated_at, batch_no";
 pub(super) const REQUEST_COLS: &str =
     "id, task_id, step_id, session_key, kind, request_key, payload, \
      state, tier, dispatcher_summary, dispatcher_suggestion, final_answer, created_at, \
@@ -67,12 +70,24 @@ pub(super) const OPEN_REQUEST_STATES: &str = "('held', 'auto', 'decided', 'escal
 impl Store {
     // ── 任务 ────────────────────────────────────────────────────────────
 
-    /// 写入任务，连同建任务时解析好的项目 / 智能体清单。**这是唯一能建任务行的
-    /// 入口**（D1）；id 已存在时报错。之后改任务行一律走
-    /// [`Self::transition_task`] / [`Self::apply_plan`] / `task_state.rs` 里的更新。
+    /// 写入任务，连同建任务时解析好的项目 / 智能体清单，以及它的第 1 批（需求3：建任务
+    /// 就是第一次安排）。**这是唯一能建任务行的入口**（D1）；id 已存在时报错。之后改
+    /// 任务行一律走 [`Self::transition_task`] / [`Self::apply_plan`] / `task_state.rs` 里的更新。
     pub fn insert_task(&self, task: &Task, context: &TaskContext) -> Result<(), String> {
         let conn = self.connect()?;
-        insert_task_row(&conn, task, context)
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        insert_task_row(&tx, task, context)?;
+        insert_batch_row(
+            &tx,
+            &super::batches::Batch {
+                task_id: task.id.clone(),
+                no: 1,
+                instruction: None,
+                status: task.status,
+                created_at: task.created_at,
+            },
+        )?;
+        tx.commit().map_err(db_err)
     }
 
     pub fn get_task(&self, id: &str) -> Result<Task, String> {
@@ -479,7 +494,9 @@ impl Store {
 
     // ── 汇总 ────────────────────────────────────────────────────────────
 
-    /// 每个任务的步骤计数（没有步骤的任务不在表里）。
+    /// 每个任务的步骤计数（没有步骤的任务不在表里）。总数、已完成、执行中按全部步骤
+    /// 算；带注意标记的只数**最新批次**的（需求3：前面批次里的失败是历史，不再让任务行
+    /// 报「需要你处理」——与 `batches::task_status_of` 同一口径，那边还会看任务状态）。
     pub fn task_counters(&self) -> Result<HashMap<String, TaskSummaryCounters>, String> {
         let conn = self.connect()?;
         let rows: Vec<(String, TaskSummaryCounters)> = query_all(
@@ -487,7 +504,9 @@ impl Store {
             "SELECT task_id, COUNT(*), \
                     SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), \
                     SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), \
-                    SUM(CASE WHEN attention != 'none' THEN 1 ELSE 0 END) \
+                    SUM(CASE WHEN attention != 'none' AND batch_no = \
+                        (SELECT MAX(batch_no) FROM steps latest WHERE latest.task_id = steps.task_id) \
+                        THEN 1 ELSE 0 END) \
              FROM steps GROUP BY task_id",
             params![],
             |r| Ok((r.get(0)?, row_counters(r)?)),
@@ -516,7 +535,7 @@ fn placeholders(n: usize) -> String {
     vec!["?"; n].join(", ")
 }
 
-fn bad(field: &str, reason: impl std::fmt::Display) -> rusqlite::Error {
+pub(super) fn bad(field: &str, reason: impl std::fmt::Display) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
         0,
         rusqlite::types::Type::Text,
@@ -571,8 +590,9 @@ fn task_id_of(conn: &Connection, step_id: &str) -> Result<Option<String>, String
     .map_err(db_err)
 }
 
-/// 按步骤重算所属任务的状态。已取消 / 分派中 / 方案待确认的任务不参与——后两种
-/// 是引擎在状态源头显式写入的（`Confirming` 只由 `start_task` 解除）。
+/// 按步骤重算所属任务的状态（口径见 `batches::task_status_of`）。已取消 / 分派中 /
+/// 方案待确认的任务不参与——后两种是引擎在状态源头显式写入的（`Confirming` 只由
+/// `start_task` 解除）。
 fn refresh_task_status(conn: &Connection, task_id: &str, now: i64) -> Result<(), String> {
     let Some(mut task) = query_one(
         conn,
@@ -595,7 +615,7 @@ fn refresh_task_status(conn: &Connection, task_id: &str, now: i64) -> Result<(),
         params![task_id],
         row_step,
     )?;
-    let status = derive_task_status(&steps, true, false);
+    let status = task_status_of(&steps);
     let finished_at = if status == TaskStatus::Done {
         task.finished_at.or(Some(now))
     } else {
@@ -607,6 +627,10 @@ fn refresh_task_status(conn: &Connection, task_id: &str, now: i64) -> Result<(),
         task.updated_at = now;
         update_task_row(conn, &task)?;
     }
+    // 批次的状态按各自的步骤重算（需求3）：最新批次跟着任务落定，历史批次里被人重新
+    // 执行的步骤落定后那一批也跟着变。要在任务行写入之后——那一笔会把最新批次写成任务
+    // 此刻的状态，而上一批的步骤在跑时任务是「进行中」、这一批自己的步骤其实都做完了。
+    super::batches::sync_batch_statuses(conn, task_id, &steps)?;
     Ok(())
 }
 
@@ -635,15 +659,16 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
 }
 
 fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
+    // `batch_no` 只在 INSERT 里写（步骤属于哪个批次一经写入不再变），所以 UPDATE 的 SQL
+    // 不含它，绑定值也比 UPDATE 多一个。
     let sql = format!(
         "INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
-         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
     );
-    conn.execute(
-        &sql,
-        rusqlite::params_from_iter(bindings(&step_params(step))),
-    )
-    .map_err(db_err)?;
+    let mut owned = step_params(step);
+    owned.push(Box::new(i64::from(step.batch_no)));
+    conn.execute(&sql, rusqlite::params_from_iter(bindings(&owned)))
+        .map_err(db_err)?;
     Ok(())
 }
 
@@ -677,7 +702,8 @@ fn bindings(owned: &[Box<dyn rusqlite::ToSql>]) -> impl Iterator<Item = &dyn rus
     owned.iter().map(|v| v.as_ref())
 }
 
-/// 步骤整行的绑定值，顺序与 [`STEP_COLS`] / [`UPDATE_STEP_SQL`] 一致。
+/// 步骤整行的绑定值，顺序与 [`STEP_COLS`] / [`UPDATE_STEP_SQL`] 一致（不含 `batch_no`：
+/// 它只在 INSERT 里写，见 [`insert_step_row`]）。
 fn step_params(step: &Step) -> Vec<Box<dyn rusqlite::ToSql>> {
     vec![
         Box::new(step.id.clone()),
@@ -742,6 +768,7 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         updated_at: row.get(23)?,
         // 最近进展只活在内存里，档案里没有这一列。
         recent_progress: Vec::new(),
+        batch_no: row.get::<_, i64>(24)?.max(1) as u32,
     })
 }
 

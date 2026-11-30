@@ -9,12 +9,14 @@ import type {
   Attention,
   CommandCenterAgent,
   CommandCenterProject,
+  CommandCenterStep,
   DispatcherTurnKind,
   RequestKind,
   RequestOption,
   RequestPayload,
   RequestState,
   StepStatus,
+  TaskBatch,
   TaskListItem,
   TaskStatus,
   Tier,
@@ -91,6 +93,7 @@ export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> 
   review: "commandCenter.transcript.kind.review",
   decide: "commandCenter.transcript.kind.decide",
   relay: "commandCenter.transcript.kind.relay",
+  batch: "commandCenter.transcript.kind.batch",
 };
 
 // ── 任务列表分组（v0.10.0 评审 R4 ①）─────────────────────────────────
@@ -117,7 +120,45 @@ export function taskGroupOf(status: TaskStatus): TaskGroup {
   return "running";
 }
 
+/**
+ * 走完的任务（需求3）：已完成 / 需要处理 / 已取消——这一批走到底了、或走不动了、或被
+ * 取消了，可以带着前面所有批次的结果安排下一批。进行中（含待分派 / 分派中 / 待确认
+ * 方案）不行：一批还没走完不叠下一批。
+ */
+export function isSettledTask(status: TaskStatus): boolean {
+  return status === "done" || status === "attention" || status === "cancelled";
+}
 
+/** 还没到终态的步骤：排队中 / 就绪 / 执行中。 */
+export function isLiveStep(status: StepStatus): boolean {
+  return status === "queued" || status === "ready" || status === "running";
+}
+
+/** 步骤按批次归组后的一组。 */
+export interface BatchGroup {
+  /** 档案里的批次记录；步骤的批次号对不上任何记录时为 null（不丢步骤，照样成一组）。 */
+  batch: TaskBatch | null;
+  no: number;
+  steps: CommandCenterStep[];
+}
+
+/**
+ * 把任务的步骤按批次归组（批次号升序）。有记录没步骤的批次也列出来（正在安排的新批次）；
+ * 步骤按档案给的顺序落在各自的组里。
+ */
+export function groupStepsByBatches(
+  batches: readonly TaskBatch[],
+  steps: readonly CommandCenterStep[],
+): BatchGroup[] {
+  const groups = new Map<number, BatchGroup>();
+  for (const batch of batches) groups.set(batch.no, { batch, no: batch.no, steps: [] });
+  for (const step of steps) {
+    const group = groups.get(step.batch_no) ?? { batch: null, no: step.batch_no, steps: [] };
+    group.steps.push(step);
+    groups.set(step.batch_no, group);
+  }
+  return [...groups.values()].sort((a, b) => a.no - b.no);
+}
 
 /** 把任务排成「需要你处理 → 进行中 → 已结束」，组内新的在前；空组不出现。 */
 export function groupTasks(
@@ -182,6 +223,7 @@ const ERROR_PREFIXES = [
   "TASK_NOT_CONFIRMABLE",
   "TASK_NOT_FINISHED",
   "TASK_DONE",
+  "TASK_NOT_SETTLED",
 ] as const;
 
 /** 去掉 `前缀:`（例如 `TASK_NOT_CONFIRMABLE:这个任务不在待确认状态` → 后半句）；不是这些前缀则原样返回。 */

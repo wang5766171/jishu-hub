@@ -22,8 +22,9 @@
  *   memory-live  v0.10.0 需求1 对话场景——MM-1~MM-8 需要可用模型（每块新建测试会话，占模型用量；MM-6 如实跳过）
  *                + MGX-1 还原核对
  *   command      v0.10.0 需求2 任务指挥台——CC-1~CC-8 界面（CC-4 / CC-6 没有现成任务时会建一个并取消：分派要模型，
- *                没有模型它停在「需要你处理」；CC-8 回归收发要模型）
- *   command-live v0.10.0 需求2 真实路径——CM-1~CM-12 + 评审修复轮需模型的 CR-1~CR-8、CR-12、CR-13、CR-15、CR-16、CR-21（分派中取消/删除不复活）：每块经界面建真实任务（方案确认门：建完停在
+ *                没有模型它停在「需要你处理」；CC-8 回归收发要模型）+ 需求3 任务批次 CB-1~CB-7 界面（只用档案里现成的任务：
+ *                走完且有步骤的、多批次的任务没有时对应块如实跳过——多批次的数据要等 command-live 的 BM 跑过）
+ *   command-live v0.10.0 需求2 真实路径——CM-1~CM-12 + 评审修复轮需模型的 CR-1~CR-8、CR-12、CR-13、CR-15、CR-16、CR-21（分派中取消/删除不复活）+ 需求3 任务批次 BM-1~BM-2：每块经界面建真实任务（方案确认门：建完停在
  *                「待确认方案」，用例点「开始执行」）、让模型真的执行（占模型用量，每块 1~10 分钟）；
  *                目标是一次性项目（真实命令登记，要已构建的 jishu-cli）；CM-3~CM-5 会切换访问权限档位（用例内调回）
  *   full         smoke + conversation + market
@@ -39,7 +40,7 @@ import { searchCases } from "./blocks/search.mjs";
 import { unreadCases } from "./blocks/unread.mjs";
 import { approvalCases } from "./blocks/approval.mjs";
 import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } from "./blocks/memory.mjs";
-import { commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
+import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -90,13 +91,13 @@ export const SUITES = {
   },
   command: {
     name: "任务指挥台",
-    desc: "v0.10.0 需求2：CC-1~CC-8 界面（CC-4 / CC-6 没有现成任务时会经界面建一个任务并取消——分派要模型，没有模型它停在「需要你处理」；CC-8 回归收发要模型）",
-    cases: [...commandCenterCases, ...commandCenterReviewCases, ...commandCenterCleanupCases],
+    desc: "v0.10.0 需求2：CC-1~CC-8 界面（CC-4 / CC-6 没有现成任务时会经界面建一个任务并取消——分派要模型，没有模型它停在「需要你处理」；CC-8 回归收发要模型）+ 需求3 任务批次 CB-1~CB-7 界面（只用档案里现成的任务，不发分派；多批次的数据没有时 CB-6 / CB-7 如实跳过）",
+    cases: [...commandCenterCases, ...commandCenterReviewCases, ...commandCenterBatchCases, ...commandCenterCleanupCases],
   },
   "command-live": {
     name: "任务指挥台·真实路径",
-    desc: "v0.10.0 需求2 真实路径：CM-1~CM-12 每块经界面建真实任务、让模型真的执行（占模型用量，每块 10~25 分钟）；目标是一次性项目，用真实命令 jishu-cli chat send 登记（要已构建的 jishu-cli，临时目录在 <home>/.jishu-hub-e2e-projects）；CM-3~CM-5 会切换访问权限档位（用例内调回）；CM-6 会把「疑似卡住」阈值调到 1 分钟（用例内调回）",
-    cases: [...commandCenterModelCases, ...commandCenterReviewModelCases, ...commandCenterCleanupCases],
+    desc: "v0.10.0 需求2 真实路径：CM-1~CM-12 每块经界面建真实任务、让模型真的执行（占模型用量，每块 10~25 分钟）；目标是一次性项目，用真实命令 jishu-cli chat send 登记（要已构建的 jishu-cli，临时目录在 <home>/.jishu-hub-e2e-projects）；CM-3~CM-5 会切换访问权限档位（用例内调回）；CM-6 会把「疑似卡住」阈值调到 1 分钟（用例内调回）。需求3 任务批次 BM-1~BM-2：做完一批再安排一批 / 取消之后接着做（各要两轮分派与执行，占模型用量）",
+    cases: [...commandCenterModelCases, ...commandCenterReviewModelCases, ...commandCenterBatchModelCases, ...commandCenterCleanupCases],
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };

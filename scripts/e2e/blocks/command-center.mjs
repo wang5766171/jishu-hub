@@ -1,13 +1,18 @@
 /**
- * 积木：v0.9.9 需求2 任务指挥台（CC-1~CC-8、CM-1~CM-12）+ v0.10.0 评审修复轮（CR-1~CR-18、CRX-1）。
- * 对应测试清单 docs/v0.10.0/需求2-任务指挥台/tests/06-测试清单.md（编号一致；CR-19 / CR-20 是单测，不写端到端）。
+ * 积木：v0.9.9 需求2 任务指挥台（CC-1~CC-8、CM-1~CM-12）+ v0.10.0 评审修复轮（CR-1~CR-18、CRX-1）
+ * + v0.10.0 需求3 任务批次（CB-1~CB-7 界面、BM-1~BM-2 真实模型）。
+ * 对应测试清单 docs/v0.10.0/需求2-任务指挥台/tests/06-测试清单.md（编号一致；CR-19 / CR-20 是单测，不写端到端）；
+ * 批次的对应 docs/v0.10.0/需求3-任务批次（多批次共享上下文）/tests/06-测试清单.md。
  *
  * - CC / CR（不需要模型）：左栏入口、表单、列表分组、方案确认门、删除任务、设置、侧边面板、档案库位置。
  *   CC-4 / CC-6 / CR-9 / CR-10 / CR-12 / CR-15 没有现成任务时会经界面建任务：分派要模型，没有模型它停在「分派中 / 需要你处理」，
  *   用例只拿任务行与状态做验证，结束经界面取消并删除。
  * - CM / CR（要模型）：每块经界面建一个真实任务——方案确认门默认开着，建完停在「待确认方案」，用例自己点「开始执行」。
  *   目标项目是一次性的临时目录（用真实命令 `jishu-cli chat send` 登记，见 common-v0100.mjs）。
- *
+ * - CB（不需要模型）：只用档案里现成的任务看批次分组、安排下一批的可见性与空内容提示、折叠、英文态、面板分段、列表行；
+ *   按属性挑任务（走完且有步骤的 / 没有方案的 / 多批次的），没有对应的数据时如实跳过或在返回值里记「没测到」。
+ * - BM（要模型，每块两轮分派与执行）：经界面走完一批再安排下一批（BM-1，要求里不提文件名，考分派者与执行者拿没拿到
+ *   前面的批次）、取消之后接着做（BM-2）。
  *
  * 纪律：
  * - 只走用户能走的路。CDP 只调读命令（command_center_list_tasks / get_task / settings_get / step_for_session /
@@ -1691,6 +1696,397 @@ async function interruptStep(ctx, task, step) {
   await expect(stepCard(ctx, step.id)).toContainText("已打断");
 }
 
+// ── 任务批次（v0.10.0 需求3；CB 界面、BM 真实模型）────────────────────────
+/** 详情「步骤」区里的一批（`data-batch` = 批次号）。 */
+const batchGroup = (ctx, no) => ccPage(ctx).locator(`[data-detail-steps] [data-batch="${no}"]`);
+const batchToggle = (ctx, no) => batchGroup(ctx, no).locator(`[data-batch-toggle="${no}"]`);
+const stepsSection = (ctx, id) => taskDetail(ctx, id).locator("[data-detail-steps]");
+/** 「安排下一批」那一行（任务走完才出现）。 */
+const addBatchBox = (ctx) => ccPage(ctx).locator("[data-add-batch]");
+const addBatchInput = (ctx) => addBatchBox(ctx).locator("input[data-add-batch-input]");
+const addBatchSubmit = (ctx) => addBatchBox(ctx).locator("button[data-add-batch-submit]");
+/** 走完的任务：可以安排下一批。 */
+const SETTLED = ["done", "attention", "cancelled"];
+/** 任务状态的中文文案（与界面同一口径；CB-1 核对批次标题行上的状态徽标）。 */
+const TASK_STATUS_ZH = { pending: "待分派", dispatching: "分派中", confirming: "待确认方案", active: "进行中", attention: "需要你处理", done: "已完成", cancelled: "已取消" };
+/**
+ * 按属性挑一个任务（不按行号：数据保留后列表分组与行号都会变）：逐个读详情，第一个让 `predicate`
+ * 为真的。没有返回 null——由用例决定是跳过还是如实记「这一半没测到」。
+ */
+async function findTask(ctx, predicate) {
+  for (const task of await listTasks(ctx)) {
+    const detail = await getTask(ctx, task.id).catch(() => null);
+    if (detail && predicate(task, detail)) return { task, detail };
+  }
+  return null;
+}
+/**
+ * 经界面安排下一批：在步骤区写一句话、点「安排」。任务先转「分派中」，等分派者出方案后离开它。
+ * 返回此时的详情（`confirming` / `active`，或没能安排成功时回到走完的状态——时间线里有 dispatch_gave_up）。
+ */
+async function addBatchGui(ctx, taskId, instruction) {
+  await selectTask(ctx, taskId);
+  const before = (await getTask(ctx, taskId)).task.status;
+  const input = addBatchInput(ctx);
+  await expect(input).toBeVisible({ timeout: 10000 });
+  await input.fill(instruction);
+  await addBatchSubmit(ctx).click();
+  // 任务离开走完的状态（先是「分派中」；模型回得快时可能直接到了「待确认方案」）。
+  await expect.poll(async () => (await getTask(ctx, taskId)).task.status, { timeout: 30000 }).not.toBe(before);
+  await expect(addBatchBox(ctx)).toHaveCount(0, { timeout: 10000 });
+  const { detail, timedOut } = await waitTask(ctx, taskId, (d) => d.task.status !== "dispatching", { budgetMs: 600000, stepMs: 3000 });
+  if (timedOut) throw new Error(`安排下一批后 10 分钟任务还在「分派中」：${timeline(detail)}`);
+  return detail;
+}
+const batchesOf = (detail) => (detail.batches ?? []).map((b) => `${b.no}:${b.status}`).join(" ");
+
+export const commandCenterBatchCases = [
+  {
+    id: "CB-1",
+    name: "步骤按批次分组显示",
+    feature: "详情·步骤区（任务批次）",
+    steps: "选一个不在待确认方案、且有步骤的任务 → 看步骤区的批次分组",
+    expect: "每一组有「第 N 批」标题、状态徽标、步数；组里的步骤卡片数 = 档案里这一批的步骤数；第 2 批起标题行上有这一批的要求；默认都展开（用户原话：「应该有一个批次的概念，任务可以多个批次的安排」）",
+    needs: "none",
+    // 判别线：没有分组 / 分组与档案的批次对不上 / 组里的卡片数与档案对不上 / 标题行缺状态徽标或步数 / 要求没显示 / 默认是收起的 —— 会红（没有这样的任务时如实跳过）
+    run: async (ctx) => {
+      const picked = await findTask(ctx, (task, detail) => task.status !== "confirming" && detail.steps.length > 0);
+      if (!picked) ctx.skip("档案里没有不在待确认方案、且有步骤的任务：没有可以看批次分组的详情");
+      const { task, detail } = picked;
+      await selectTask(ctx, task.id);
+      const section = stepsSection(ctx, task.id);
+      await expect(section.locator("[data-batch-list]")).toBeVisible({ timeout: 10000 });
+      const nos = await section.locator("[data-batch-list] > [data-batch]").evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-batch"))));
+      const expected = [...new Set([...detail.batches.map((b) => b.no), ...detail.steps.map((s) => s.batch_no)])].sort((a, b) => a - b);
+      if (JSON.stringify(nos) !== JSON.stringify(expected)) throw new Error(`界面上的批次分组与档案对不上：界面 ${JSON.stringify(nos)}，档案 ${JSON.stringify(expected)}`);
+      const groups = [];
+      for (const no of nos) {
+        const toggle = batchToggle(ctx, no);
+        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        const heading = ((await toggle.textContent()) || "").replace(/\s+/g, " ");
+        const batch = detail.batches.find((b) => b.no === no);
+        const want = detail.steps.filter((s) => s.batch_no === no).length;
+        const cards = await batchGroup(ctx, no).locator("li[data-step-id]").count();
+        if (cards !== want) throw new Error(`第 ${no} 批组里的步骤卡片有 ${cards} 张，档案里是 ${want} 步`);
+        if (!new RegExp(`第 ${no} 批`).test(heading)) throw new Error(`第 ${no} 批的标题行里没有批次名：「${heading}」`);
+        if (batch && !heading.includes(TASK_STATUS_ZH[batch.status])) throw new Error(`第 ${no} 批的标题行里没有状态「${TASK_STATUS_ZH[batch.status]}」：「${heading}」`);
+        if (!heading.includes(`${want} 步`)) throw new Error(`第 ${no} 批的标题行里步数不对：「${heading}」`);
+        if (batch?.instruction && !heading.includes(batch.instruction.trim().slice(0, 10))) throw new Error(`第 ${no} 批的标题行里没有这一批的要求：「${heading}」`);
+        groups.push({ 批次: no, 步骤: cards, 状态: batch ? batch.status : "(没有批次记录)" });
+      }
+      await ctx.shot("CB1-批次分组");
+      return { 任务: task.id.slice(0, 6), 分组: groups };
+    },
+  },
+  {
+    id: "CB-2",
+    name: "安排下一批只对走完的任务出现",
+    feature: "详情·步骤区（任务批次）",
+    steps: "分别选：走完且有步骤的任务（没有就跳过）、没有步骤的任务、未走完且有步骤的任务（没有就记「没测到」）→ 看步骤区标题下有没有「安排下一批」",
+    expect: "走完的（已完成 / 需要处理 / 已取消）出现输入框与「安排」；没有方案的不出现；未走完的不出现",
+    needs: "none",
+    // 判别线：走完的任务没有输入框 / 没有方案或未走完的任务出现了输入框 —— 会红
+    run: async (ctx) => {
+      const settled = await findTask(ctx, (task, detail) => SETTLED.includes(task.status) && detail.steps.length > 0);
+      if (!settled) ctx.skip("档案里没有走完且有步骤的任务：没有可以安排下一批的详情");
+      await selectTask(ctx, settled.task.id);
+      await expect(addBatchBox(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(addBatchSubmit(ctx)).toBeEnabled();
+      await expect(addBatchBox(ctx)).toHaveAttribute("data-add-batch", settled.task.id);
+      await ctx.shot("CB2-安排下一批");
+      const seen = { 走完有步骤: `${settled.task.status}：有` };
+      const bare = await findTask(ctx, (_task, detail) => detail.steps.length === 0);
+      if (bare) {
+        await selectTask(ctx, bare.task.id);
+        await expect(addBatchBox(ctx)).toHaveCount(0);
+        seen.没有步骤 = `${bare.task.status}：没有`;
+      } else seen.没有步骤 = "档案里没有这样的任务，没测到";
+      const running = await findTask(ctx, (task, detail) => !SETTLED.includes(task.status) && detail.steps.length > 0);
+      if (running) {
+        await selectTask(ctx, running.task.id);
+        // 详情的根节点带着 data-task-id，和里面的内容同一次提交画出来（待确认方案的任务步骤区在「分派方案」面板里，不另有步骤区）。
+        await expect(taskDetail(ctx, running.task.id).locator("header")).toBeVisible({ timeout: 10000 });
+        await expect(addBatchBox(ctx)).toHaveCount(0);
+        seen.未走完有步骤 = `${running.task.status}：没有`;
+      } else seen.未走完有步骤 = "档案里没有这样的任务，没测到";
+      return seen;
+    },
+  },
+  {
+    id: "CB-3",
+    name: "空内容不安排",
+    feature: "详情·步骤区（任务批次）",
+    steps: "选一个走完且有步骤的任务（没有就跳过）→ 不写内容点「安排」→ 看输入框下的提示 → 读回任务状态与时间线条数",
+    expect: "输入框下出现「请写一句这一批要做什么」；任务状态不变；时间线没有多出「已要求安排」",
+    needs: "none",
+    // 判别线：没有提示 / 任务状态变了 / 时间线多了「已要求安排」 —— 会红
+    run: async (ctx) => {
+      const settled = await findTask(ctx, (task, detail) => SETTLED.includes(task.status) && detail.steps.length > 0);
+      if (!settled) ctx.skip("档案里没有走完且有步骤的任务：没有可以安排下一批的详情");
+      await selectTask(ctx, settled.task.id);
+      const before = await getTask(ctx, settled.task.id);
+      await addBatchSubmit(ctx).click();
+      await expect(addBatchBox(ctx).locator("[data-add-batch-empty]")).toContainText("请写一句这一批要做什么", { timeout: 5000 });
+      await expect(addBatchInput(ctx)).toHaveAttribute("aria-invalid", "true");
+      await ctx.app.sleep(1500);
+      const after = await getTask(ctx, settled.task.id);
+      await ctx.shot("CB3-空内容");
+      if (after.task.status !== before.task.status) throw new Error(`空内容点「安排」后任务状态从 ${before.task.status} 变成了 ${after.task.status}`);
+      // 这个任务以前可能真的安排过批次（时间线里本来就有「已要求安排」）：比的是条数有没有变多。
+      const requested = (detail) => detail.events.filter((e) => e.kind === "batch_requested").length;
+      if (after.events.length !== before.events.length || requested(after) !== requested(before)) {
+        throw new Error(`空内容点「安排」后时间线变了：${before.events.length} → ${after.events.length} 条，「已要求安排」${requested(before)} → ${requested(after)} 条`);
+      }
+      // 写了字之后提示收起。
+      await addBatchInput(ctx).fill("先不安排，只是输入");
+      await expect(addBatchBox(ctx).locator("[data-add-batch-empty]")).toHaveCount(0, { timeout: 5000 });
+      return { 任务状态: after.task.status, 时间线: `${after.events.length} 条（没变）`, 提示: "出现后收起" };
+    },
+  },
+  {
+    id: "CB-4",
+    name: "批次可折叠",
+    feature: "详情·步骤区（任务批次）",
+    steps: "选一个有步骤、不在待确认方案的任务（没有就跳过）→ 点第 1 批的标题 → 再点一次",
+    expect: "第一次收起（组里没有步骤卡片、箭头朝右）、第二次展开；其它批次不受影响",
+    needs: "none",
+    // 判别线：点了没变化 / 收起后组里还有卡片 / 展开后卡片数与收起前不一样 —— 会红
+    run: async (ctx) => {
+      const picked = await findTask(ctx, (task, detail) => task.status !== "confirming" && detail.steps.length > 0);
+      if (!picked) ctx.skip("档案里没有有步骤、不在待确认方案的任务：没有可以折叠的批次");
+      await selectTask(ctx, picked.task.id);
+      const toggle = batchToggle(ctx, 1);
+      const group = batchGroup(ctx, 1);
+      const cardsBefore = await group.locator("li[data-step-id]").count();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(group.locator("li[data-step-id]")).toHaveCount(0);
+      const other = await stepsSection(ctx, picked.task.id).locator('[data-batch-list] > [data-batch]:not([data-batch="1"]) li[data-step-id]').count();
+      const otherBefore = picked.detail.steps.filter((s) => s.batch_no !== 1).length;
+      if (other !== otherBefore) throw new Error(`收起第 1 批时别的批次的卡片数变了：${other}，收起前 ${otherBefore}`);
+      await ctx.shot("CB4-收起");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(group.locator("li[data-step-id]")).toHaveCount(cardsBefore);
+      return { "第 1 批卡片": cardsBefore, 收起后: 0, 再展开: cardsBefore };
+    },
+  },
+  {
+    id: "CB-5",
+    name: "英文态下的批次与安排下一批",
+    feature: "i18n（任务批次）",
+    steps: "切英文 → 选一个有步骤的任务看批次标题 → 选一个走完且有步骤的任务看输入框与按钮（没有就只看前一半）→ 切回中文",
+    expect: "批次标题是「Batch 1」这样的英文；输入框的无障碍名与按钮是英文；不出现内部代号",
+    needs: "none",
+    restore: (ctx) => restoreChinese(ctx),
+    // 判别线：批次标题还是中文 / 输入框或按钮还是中文 / 出现代号词 —— 会红
+    run: async (ctx) => {
+      await switchToEnglish(ctx);
+      await openCommand(ctx);
+      const picked = await findTask(ctx, (task, detail) => task.status !== "confirming" && detail.steps.length > 0);
+      if (!picked) {
+        await restoreChinese(ctx);
+        ctx.skip("档案里没有有步骤、不在待确认方案的任务：没有可以看批次标题的详情");
+      }
+      await selectTask(ctx, picked.task.id);
+      const heading = ((await batchToggle(ctx, 1).textContent()) || "").replace(/\s+/g, " ");
+      const composer = {};
+      const settled = await findTask(ctx, (task, detail) => SETTLED.includes(task.status) && detail.steps.length > 0);
+      if (settled) {
+        await selectTask(ctx, settled.task.id);
+        await expect(addBatchBox(ctx)).toBeVisible({ timeout: 10000 });
+        composer.输入框 = await addBatchInput(ctx).getAttribute("aria-label");
+        composer.按钮 = (await addBatchSubmit(ctx).textContent()).trim();
+        composer.占位 = await addBatchInput(ctx).getAttribute("placeholder");
+        await ctx.shot("CB5-英文态");
+      } else composer.说明 = "档案里没有走完且有步骤的任务，输入框这一半没测到";
+      const text = `${heading} ${Object.values(composer).join(" ")}`;
+      await restoreChinese(ctx);
+      const cjk = [...new Set(text.replace(/\(没有批次记录\)/g, "").match(/[\u4e00-\u9fff]+/g) || [])];
+      if (!/Batch 1(?![0-9])/.test(heading)) throw new Error(`英文态下第 1 批的标题不是「Batch 1」：「${heading}」`);
+      if (cjk.length) throw new Error(`英文态下批次相关的文案里还有中文：${JSON.stringify(cjk)}`);
+      if (composer.按钮 && composer.按钮 !== "Plan") throw new Error(`英文态下按钮不是「Plan」：「${composer.按钮}」`);
+      return { 批次标题: heading, ...composer };
+    },
+  },
+  {
+    id: "CB-6",
+    name: "会话里的任务面板按批次分段",
+    feature: "会话「任务」面板（任务批次）",
+    steps: "找一个安排过多个批次、且某一步带会话号的任务（没有就跳过）→ 从指挥台点这一步的「进入会话」→ 看「全部步骤」→ 点「返回指挥台」",
+    expect: "批次之间有「第 N 批」分段；步骤序号与档案里的显示序号一致（不是行号）",
+    needs: "none",
+    // 判别线：没有分段 / 步骤序号与档案对不上 —— 会红
+    run: async (ctx) => {
+      const picked = await findTask(ctx, (_task, detail) => new Set(detail.steps.map((s) => s.batch_no)).size > 1 && detail.steps.some((s) => s.session_id));
+      if (!picked) ctx.skip("档案里没有安排过多个批次、且带步骤会话的任务：这一块要等真实路径的批次用例跑过才有数据");
+      const step = picked.detail.steps.find((s) => s.session_id);
+      await enterStepSession(ctx, step);
+      const panel = ctx.page.locator('[data-panel="command-center-step"]');
+      await expect(panel).toBeVisible({ timeout: 20000 });
+      const list = panel.locator("[data-panel-step-list]");
+      const batchNos = await list.locator("[data-panel-batch]").evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-panel-batch"))));
+      const want = [...new Set(picked.detail.steps.map((s) => s.batch_no))];
+      if (JSON.stringify(batchNos) !== JSON.stringify(want)) throw new Error(`面板里的批次分段 ${JSON.stringify(batchNos)}与档案 ${JSON.stringify(want)}对不上`);
+      for (const brief of picked.detail.steps) {
+        const label = `步骤 ${brief.position} · ${brief.title}`;
+        const row = list.getByRole("button", { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) });
+        if (brief.session_id) await expect(row.first()).toBeVisible();
+        else if ((await row.count()) !== 0) throw new Error(`没有会话号的步骤「${label}」在面板里是可点的按钮`);
+      }
+      await ctx.shot("CB6-面板分段");
+      await backToCommandCenterViaPanel(ctx, picked.task.id);
+      return { 批次分段: batchNos, 步骤: picked.detail.steps.map((s) => `${s.position}·${s.title}`) };
+    },
+  },
+  {
+    id: "CB-7",
+    name: "列表行显示批次数",
+    feature: "任务列表（任务批次）",
+    steps: "找一个安排过多个批次的任务（没有就跳过）→ 看它那一行的第二行",
+    expect: "状态后面有「N 个批次」，N 与档案一致",
+    needs: "none",
+    // 判别线：第二行没有批次数 / 数目不对 —— 会红
+    run: async (ctx) => {
+      const picked = await findTask(ctx, (task) => task.batch_count > 1);
+      if (!picked) ctx.skip("档案里没有安排过多个批次的任务：这一块要等真实路径的批次用例跑过才有数据");
+      await openCommand(ctx);
+      const shown = (await taskRow(ctx, picked.task.id).locator("[data-task-batches]").textContent()) || "";
+      if (!shown.includes(`${picked.task.batch_count} 个批次`)) throw new Error(`列表行的批次数是「${shown}」，档案里是 ${picked.task.batch_count}`);
+      return { 任务: picked.task.id.slice(0, 6), 第二行: shown.trim() };
+    },
+  },
+];
+
+export const commandCenterBatchModelCases = [
+  {
+    id: "BM-1",
+    name: "做完一批再安排一批，上下文接着走",
+    feature: "任务批次（安排下一批 / 上下文共享）",
+    steps: "一次性项目 → 经界面建任务：在项目里创建 a.txt（一行 hello）和 b.txt（一行 world）→ 开始执行 → 等已完成 → 在步骤区写「把上一批创建的两个文件按创建顺序合并成 all.txt」点「安排」→ 等「待确认方案」→ 看确认面板 → 开始执行 → 等已完成 → 对账详情、分派者对话、第 2 批步骤会话的首条消息、磁盘产物、列表行",
+    expect: "确认面板标题是「第 2 批方案」、只列第 2 批的新步骤；任务再次「已完成」；详情里两个批次各自的状态；分派者对话里有一轮「安排批次」，输入里有第 1 批每一步的标题与产出；第 2 批步骤会话的首条消息含「前情」与第 1 批的步骤标题；all.txt 两行依次是 hello / world，a.txt b.txt 原样；列表行有「2 个批次」（用户原话：「多批次之间共享上下文」）",
+    needs: "model",
+    timeoutMs: 1800000,
+    restore: ccRestore,
+    // 判别线：安排后没有出方案 / 面板列了第 1 批的步骤 / 分派者的输入里没有第 1 批的步骤 / 第 2 批会话首条消息没有前情 / all.txt 内容或顺序不对 / 任务没完成 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-bm1-");
+      const task = await createTask(ctx, {
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建两个文件：a.txt，内容只有一行 hello；b.txt，内容只有一行 world。先创建 a.txt，再创建 b.txt。不要创建其它文件。`,
+        scope: [p.name],
+        start: true,
+      });
+      const first = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(first.detail, "BM-1 第 1 批");
+      const firstTitles = first.detail.steps.filter((s) => s.batch_no === 1).map((s) => s.title);
+      const a0 = readText(path.join(p.dir, "a.txt"));
+      const b0 = readText(path.join(p.dir, "b.txt"));
+      if ((a0 ?? "").trim() !== "hello" || (b0 ?? "").trim() !== "world") throw new Error(`第 1 批的产物不对：a.txt ${JSON.stringify(a0)}，b.txt ${JSON.stringify(b0)}`);
+
+      // 安排下一批：要求里不提文件名——分派者要从前面的批次里知道是哪两个文件。
+      const planned = await addBatchGui(ctx, task.id, "把上一批创建的两个文件按创建顺序合并成 all.txt，不要改动原来那两个文件。");
+      if (planned.task.status !== "confirming") throw new Error(`安排第 2 批之后任务不是「待确认方案」（${planned.task.status}）：${timeline(planned)}`);
+      const panel = planPanel(ctx, task.id);
+      await expect(panel).toHaveAttribute("data-plan-batch", "2", { timeout: 15000 });
+      await expect(panel.getByRole("heading", { level: 3 })).toHaveText("第 2 批方案");
+      // 方案刚落地时步骤都还没开始（没有会话号）：后面核对会话要用跑完之后的详情。
+      const plannedSteps = planned.steps.filter((s) => s.batch_no === 2);
+      if (!plannedSteps.length) throw new Error(`第 2 批没有步骤：${JSON.stringify(planned.steps.map((s) => [s.batch_no, s.title]))}`);
+      await expect(panel.locator("li[data-step-id]")).toHaveCount(plannedSteps.length, { timeout: 15000 });
+      // 第 1 批的步骤不重复出现在面板里；它们在下面的历史里。
+      await expect(panel.locator(`li[data-step-id="${first.detail.steps[0].id}"]`)).toHaveCount(0);
+      await ctx.shot("BM1-第2批方案");
+      await startTaskGui(ctx, task.id);
+      const second = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(second.detail, "BM-1 第 2 批");
+      const detail = second.detail;
+      const newSteps = detail.steps.filter((s) => s.batch_no === 2);
+
+      // 详情：两个批次与它们的步骤。
+      await selectTask(ctx, task.id);
+      await expect(batchToggle(ctx, 1)).toContainText("已完成", { timeout: 15000 });
+      await expect(batchToggle(ctx, 2)).toContainText("把上一批创建的两个文件");
+      await expect(batchGroup(ctx, 2).locator("li[data-step-id]")).toHaveCount(newSteps.length);
+      if (batchesOf(detail) !== "1:done 2:done") throw new Error(`批次状态不对：${batchesOf(detail)}`);
+      if (detail.steps.some((s) => s.batch_no !== 1 && s.batch_no !== 2)) throw new Error("有步骤不属于任何一个批次");
+      const positions = detail.steps.map((s) => s.position);
+      if (new Set(positions).size !== positions.length) throw new Error(`步骤序号有重复：${JSON.stringify(positions)}`);
+      await expect(taskRow(ctx, task.id).locator("[data-task-batches]")).toHaveText("2 个批次", { timeout: 15000 });
+
+      // 上下文共享——分派者：安排批次那一轮的输入里有第 1 批每一步的标题与产出。
+      const turns = await must(ctx, "command_center_dispatcher_transcript", { taskId: task.id });
+      const batchTurns = turns.filter((t) => t.kind === "batch");
+      if (!batchTurns.length || !batchTurns[0].ok) throw new Error(`分派者对话里没有成功的「安排批次」一轮：${JSON.stringify(turns.map((t) => [t.kind, t.ok]))}`);
+      const prompt = batchTurns[0].prompt;
+      const missing = firstTitles.filter((title) => !prompt.includes(title));
+      if (!prompt.includes("【前面的批次】") || !prompt.includes("把上一批创建的两个文件")) throw new Error("安排批次的提示词里没有前面的批次或这一批的要求");
+      if (missing.length) throw new Error(`安排批次的提示词里缺第 1 批的步骤标题：${JSON.stringify(missing)}`);
+
+      // 上下文共享——执行者：第 2 批步骤会话的首条消息带「前情」与第 1 批的步骤标题。
+      const withSession = newSteps.filter((s) => s.session_id);
+      if (!withSession.length) ctx.skip(`第 2 批的步骤没有带会话号的：${timeline(detail)}`);
+      const raw = readSessionUsers(withSession[0].session_id, 0, [])?.rawUsers?.[0] ?? "";
+      if (!raw.includes("【前情】")) throw new Error(`第 2 批步骤会话的首条消息里没有「前情」：${JSON.stringify(raw.slice(0, 200))}`);
+      const missingInContext = firstTitles.filter((title) => !raw.includes(title));
+      if (missingInContext.length) throw new Error(`第 2 批步骤会话的首条消息里缺第 1 批的步骤标题：${JSON.stringify(missingInContext)}`);
+
+      // 效果：all.txt 按创建顺序合并，原文件没动。
+      const lines = (readText(path.join(p.dir, "all.txt")) ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (JSON.stringify(lines) !== JSON.stringify(["hello", "world"])) throw new Error(`all.txt 不对：${JSON.stringify(readText(path.join(p.dir, "all.txt")))}`);
+      if ((readText(path.join(p.dir, "a.txt")) ?? "").trim() !== "hello" || (readText(path.join(p.dir, "b.txt")) ?? "").trim() !== "world") throw new Error("原来的两个文件被改动了");
+      await ctx.shot("BM1-两批完成");
+      return {
+        任务: task.id.slice(0, 6),
+        "第 1 批": firstTitles,
+        "第 2 批": newSteps.map((s) => s.title),
+        批次状态: batchesOf(detail),
+        分派者对话: turns.map((t) => t.kind).join("/"),
+        "第 2 批首条消息含前情": true,
+        "all.txt": lines.join(" / "),
+      };
+    },
+  },
+  {
+    id: "BM-2",
+    name: "取消之后接着做",
+    feature: "任务批次（已取消的任务安排下一批）",
+    steps: "长任务 → 开始执行 → 等步骤在执行 → 取消任务 → 看第 1 批 → 在步骤区写「创建 done.txt，内容一行 ok」点「安排」→ 开始执行 → 等已完成 → 对账",
+    expect: "已取消的任务能安排下一批；第 2 批完成后任务「已完成」；第 1 批仍是「已取消」；done.txt 内容 ok（用户原话：「一个任务完成/取消之后，我没有办法继续推进」）",
+    needs: "model",
+    timeoutMs: 1800000,
+    restore: ccRestore,
+    // 判别线：已取消的任务没有输入框 / 安排后没出方案 / 第 1 批的状态变了 / 任务没完成 / done.txt 不对 —— 会红
+    run: async (ctx) => {
+      const { p, task } = await longRunningTask(ctx, "e2e-bm2-");
+      await selectTask(ctx, task.id);
+      await twoStep(runningActions(ctx, task.id), "取消任务");
+      await expect.poll(async () => (await getTask(ctx, task.id)).task.status, { timeout: 20000 }).toBe("cancelled");
+      const cancelled = await getTask(ctx, task.id);
+      if (batchesOf(cancelled) !== "1:cancelled") throw new Error(`取消后第 1 批的状态不是已取消：${batchesOf(cancelled)}`);
+      await expect(batchToggle(ctx, 1)).toContainText("已取消", { timeout: 15000 });
+      await expect(addBatchBox(ctx)).toBeVisible({ timeout: 10000 });
+      await ctx.shot("BM2-已取消可继续");
+
+      const planned = await addBatchGui(ctx, task.id, `在项目「${p.name}」的根目录（${p.dir}）创建 done.txt，内容只有一行 ok。不要创建其它文件，不要运行长命令。`);
+      if (planned.task.status !== "confirming") throw new Error(`安排第 2 批之后任务不是「待确认方案」（${planned.task.status}）：${timeline(planned)}`);
+      await startTaskGui(ctx, task.id);
+      const second = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 900000 });
+      assertDone(second.detail, "BM-2 第 2 批");
+      const detail = second.detail;
+      if (batchesOf(detail) !== "1:cancelled 2:done") throw new Error(`批次状态不对：${batchesOf(detail)}`);
+      const ok = (readText(path.join(p.dir, "done.txt")) ?? "").trim();
+      if (ok !== "ok") throw new Error(`done.txt 的内容不对：${JSON.stringify(ok)}`);
+      await selectTask(ctx, task.id);
+      await expect(batchToggle(ctx, 1)).toContainText("已取消", { timeout: 15000 });
+      await expect(batchToggle(ctx, 2)).toContainText("已完成");
+      await expect(taskDetail(ctx, task.id).getByText("已完成", { exact: true }).first()).toBeVisible();
+      await ctx.shot("BM2-取消后继续完成");
+      return { 任务: task.id.slice(0, 6), 批次状态: batchesOf(detail), "第 2 批": detail.steps.filter((s) => s.batch_no === 2).map((s) => s.title), "done.txt": ok };
+    },
+  },
+];
+
 export const commandCenterModelCases = [
   {
     id: "CM-1",
@@ -1957,7 +2353,7 @@ export const commandCenterModelCases = [
       const turns = (await must(ctx, "command_center_dispatcher_transcript", { taskId: task.id })) ?? [];
       const labels = (await must(ctx, "command_center_agents")) ?? [];
       const foreign = detail.steps.filter((s) => s.agent_id && s.agent_id !== executor).map((s) => s.title);
-      const outside = turns.filter((t) => !["dispatch", "replan", "review", "decide", "relay"].includes(t.kind)).map((t) => t.kind);
+      const outside = turns.filter((t) => !["dispatch", "replan", "review", "decide", "relay", "batch"].includes(t.kind)).map((t) => t.kind);
       const shared = withSession.filter((s) => s.session_id === detail.task.dispatcher_session_id).length;
       if (foreign.length || shared) throw new Error(`角色边界被破坏：指定了别的智能体的步骤 ${JSON.stringify(foreign)}，与分派者共用会话的步骤 ${shared} 个`);
       if (!turns.length || outside.length) throw new Error(`分派者对话不对：${turns.length} 轮，五类之外的有 ${JSON.stringify(outside)}`);

@@ -1997,7 +1997,8 @@
       "groupRunning": "进行中",
       "groupEnded": "已结束",
       "involves": "涉及：{{projects}}",
-      "involvesMany": "涉及：{{first}} 等 {{count}} 个项目"
+      "involvesMany": "涉及：{{first}} 等 {{count}} 个项目",
+      "batches": "{{count}} 个批次"
     },
     "main": {
       "emptyTitle": "还没有任务",
@@ -2043,7 +2044,8 @@
         "replan": "调整方案",
         "review": "复核步骤",
         "decide": "审核请求",
-        "relay": "转述与转达"
+        "relay": "转述与转达",
+        "batch": "安排批次"
       }
     },
     "timeline": {
@@ -2185,6 +2187,18 @@
       "summary": "共 {{n}} 步，确认后才会开始执行",
       "start": "开始执行",
       "skipNextTime": "以后建任务不再确认，直接开始执行"
+    },
+    "batch": {
+      "named": "第 {{no}} 批",
+      "instruction": "这一批的要求：{{text}}",
+      "stepCount": "{{count}} 步",
+      "noSteps": "分派者正在安排这一批的步骤",
+      "add": "安排下一批",
+      "placeholder": "写一句这一批要做什么，会接着前面的结果继续",
+      "send": "安排",
+      "empty": "请写一句这一批要做什么",
+      "hintLive": "当前批次还有 {{count}} 步没结束，安排下一批会先停下它们",
+      "planTitle": "第 {{no}} 批方案"
     },
     "stepSessionPanel": {
       "name": "任务步骤面板",

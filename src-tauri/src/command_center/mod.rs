@@ -22,12 +22,17 @@
 //! | `risk` | 执行者请求的风险分级（全托管下高风险操作转人工） |
 //! | `confirm` | 方案确认门（方案先确认再执行） |
 //! | `plan_build` | 方案落地的纯计算：方案变步骤行、改写方案怎么并、作废请求 |
+//! | `batches` | 任务批次（需求3）：批次的数据类型、任务状态取哪些步骤来推、批次行读写、安排下一批的事务 |
+//! | `batch` | 安排下一批在服务侧的流程：请分派者出方案、方案落地、走不通时收场 |
+//! | `batch_prompts` | 批次之间共享上下文的两段提示词：给分派者的「前面的批次」、给执行者的「前情」 |
+//! | `decision` | 执行者请求的裁决写法（`Decision`） |
 //! | `admin` | 档案库整理与任务收尾：删除已结束的任务、找需要处理的任务、列表附带项目路径 |
 //! | `task_state` | 任务行的生命周期写入（比较后再写的状态迁移、一步到位的取消、只动一列的更新） |
 //!
-//! 本文件除门面外放两组成对的流程：**请分派者出方案**（新任务拆步、改写方案、
-//! 方案落库）和**任务级操作 / 人的介入**（建任务、重新分派、取消、打断、推进、
-//! 重试、跳过、改审批档）。方案怎么变成步骤行在 `plan_build.rs`。
+//! 本文件除门面外放两组成对的流程：**请分派者出方案**（新任务拆步、改写方案、方案
+//! 落库；安排下一批走同一个重试循环，专属的两头在 `batch.rs`）和**任务级操作 / 人的
+//! 介入**（建任务、重新分派、取消、打断、推进、重试、跳过、改审批档）。方案怎么变成
+//! 步骤行在 `plan_build.rs`。
 //!
 //! 方案落地是「方案先确认再执行」（R1 甲，`confirm.rs`）的状态源头：开着
 //! `confirm_plan` 时，方案一落库任务就写成 `Confirming`，要等人点「开始执行」。
@@ -38,8 +43,12 @@
 
 mod admin;
 mod approval;
+mod batch;
+mod batch_prompts;
+mod batches;
 mod caretaker;
 mod confirm;
+mod decision;
 mod engine;
 pub mod launcher;
 pub mod model;
@@ -56,6 +65,7 @@ mod task_state;
 #[cfg(test)]
 mod tests;
 
+pub use batches::*;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
 pub use service::CommandCenterService;
@@ -64,6 +74,7 @@ pub use store::Store;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use batch::DispatchJob;
 use engine::{executor_agent, new_token, settled_step, step_event};
 use launcher::{Role, DISPATCH_TIMEOUT_ERR};
 use plan_build::{
@@ -140,12 +151,13 @@ impl CommandCenterService {
         self.emit_event(&written);
         let me = Arc::clone(self);
         self.spawn_job(async move {
-            let _ = me.run_dispatch(id, None).await;
+            let _ = me.run_dispatch(id, DispatchJob::Initial).await;
         });
         Ok(task)
     }
 
-    /// 重新分派：给一句话，分派者改写方案（D2）。规则见 [`Self::apply_replan`]。
+    /// 重新分派：给一句话，分派者改写**最新批次**的方案（D2）。规则见 [`Self::apply_replan`]。
+    /// 已完成 / 已取消的任务不能重新分派——要在它上面继续做，安排下一批（`add_batch`）。
     pub async fn replan_task(
         self: &Arc<Self>,
         task_id: &str,
@@ -158,10 +170,12 @@ impl CommandCenterService {
         let wanted = task_id.to_string();
         let mut task = self.db(move |s| s.get_task(&wanted)).await?;
         if task.status == TaskStatus::Done {
-            return Err(format!("{ERR_TASK_DONE}任务已完成，不能再重新分派"));
+            return Err(format!(
+                "{ERR_TASK_DONE}任务已完成，不能再重新分派；要在这个任务上继续做，请安排下一批"
+            ));
         }
         if task.status == TaskStatus::Cancelled {
-            return Err("任务已取消，不能再重新分派".to_string());
+            return Err("任务已取消，不能再重新分派；要在这个任务上继续做，请安排下一批".to_string());
         }
         let now = self.now();
         let seen = task.status;
@@ -187,17 +201,17 @@ impl CommandCenterService {
         self.emit_event(&written);
         let id = task.id.clone();
         self.clone()
-            .run_dispatch(id, Some(instruction.to_string()))
+            .run_dispatch(id, DispatchJob::Replan(instruction.to_string()))
             .await
     }
 
-    /// 请分派者出方案并落地。`instruction` 为 `None` 是新任务拆步，为
-    /// `Some(..)` 是按用户要求改写方案。方案无效时带着纠正说明重出，最多
-    /// [`MAX_PLAN_TRIES`] 次；超时不重试（那一轮还在跑）。
+    /// 请分派者出方案并落地。三种来路（[`DispatchJob`]）共用同一个重试循环：方案无效时
+    /// 带着纠正说明重出，最多 [`MAX_PLAN_TRIES`] 次；超时不重试（那一轮还在跑）。
+    /// 安排下一批专属的方案落地与放弃收场在 `batch.rs`。
     pub(super) async fn run_dispatch(
         self: Arc<Self>,
         task_id: String,
-        instruction: Option<String>,
+        job: DispatchJob,
     ) -> Result<Task, String> {
         let loaded = self
             .db({
@@ -206,11 +220,12 @@ impl CommandCenterService {
                     let task = s.get_task(&task_id)?;
                     let context = s.load_task_context(&task_id)?;
                     let steps = s.list_steps(&task_id)?;
-                    Ok((task, context, steps))
+                    let batches = s.list_batches(&task_id)?;
+                    Ok((task, context, steps, batches))
                 }
             })
             .await;
-        let (task, context, steps) = loaded?;
+        let (task, context, all_steps, batches) = loaded?;
         let projects: Vec<KnownProject> =
             prompts::projects_in_scope(&context.known_projects, &task.project_scope)
                 .into_iter()
@@ -221,10 +236,30 @@ impl CommandCenterService {
             projects: &projects,
             known_agents: &context.known_agents,
         };
-        let kind = if instruction.is_some() {
-            DispatcherTurn::REPLAN
-        } else {
-            DispatcherTurn::DISPATCH
+        // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却
+        // 不能和任何批次的撞（需求3）。
+        let latest_no = all_steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
+        let current: Vec<Step> = all_steps
+            .iter()
+            .filter(|s| s.batch_no == latest_no)
+            .cloned()
+            .collect();
+        let all_ids: Vec<String> = all_steps.iter().map(|s| s.id.clone()).collect();
+        let prior = batch::PriorBatches::new(&batches, &all_steps);
+        let (kind, batch_no) = match &job {
+            DispatchJob::Initial => (DispatcherTurn::DISPATCH, None),
+            DispatchJob::Replan(_) => (DispatcherTurn::REPLAN, None),
+            DispatchJob::Batch { batch_no } => (DispatcherTurn::BATCH, Some(*batch_no)),
+        };
+        let batch_instruction = match batch_no {
+            None => None,
+            Some(no) => Some(
+                batches
+                    .iter()
+                    .find(|b| b.no == no)
+                    .and_then(|b| b.instruction.clone())
+                    .ok_or_else(|| format!("第 {no} 批的安排已经撤回"))?,
+            ),
         };
         let mut corrective: Option<String> = None;
         let mut last_error = String::new();
@@ -237,8 +272,8 @@ impl CommandCenterService {
                 let id = task.id.clone();
                 return Err(self.landing_refused(&id, "这次分派").await);
             }
-            let prompt = match &instruction {
-                None => prompts::dispatch_prompt(
+            let prompt = match &job {
+                DispatchJob::Initial => prompts::dispatch_prompt(
                     &task.goal,
                     task.acceptance.as_deref(),
                     &projects,
@@ -246,16 +281,28 @@ impl CommandCenterService {
                     &context.known_agents,
                     corrective.as_deref(),
                 ),
-                Some(text) => prompts::replan_prompt(
+                DispatchJob::Replan(text) => prompts::replan_prompt(
                     &task.goal,
                     task.acceptance.as_deref(),
                     text,
-                    &steps,
+                    &current,
                     &projects,
                     &default_executor,
                     &context.known_agents,
                     corrective.as_deref(),
                 ),
+                DispatchJob::Batch { batch_no } => {
+                    batch_prompts::batch_prompt(
+                        &task.goal,
+                        task.acceptance.as_deref(),
+                        batch_instruction.as_deref().unwrap_or_default(),
+                        &prior.records(*batch_no),
+                        &projects,
+                        &default_executor,
+                        &context.known_agents,
+                        corrective.as_deref(),
+                    )
+                }
             };
             let failure = match self.ask_dispatcher(&task, kind, None, prompt).await {
                 Err(e) => {
@@ -304,18 +351,31 @@ impl CommandCenterService {
             }
         }
         let Some((validated, text)) = plan else {
-            self.dispatch_gave_up(&task, &steps, &last_error, attempts)
-                .await;
+            match &job {
+                DispatchJob::Batch { batch_no } => {
+                    self.batch_gave_up(&task, *batch_no, &last_error, attempts)
+                        .await
+                }
+                _ => self.dispatch_gave_up(&task, &all_steps, &last_error, attempts).await,
+            }
             return Err(if last_error.is_empty() {
                 "没有拿到可执行的方案".to_string()
             } else {
                 last_error
             });
         };
-        if instruction.is_some() {
-            self.apply_replan(task, steps, &validated).await
-        } else {
-            self.apply_initial_plan(task, &validated, &text).await
+        match job {
+            DispatchJob::Initial => {
+                self.apply_initial_plan(task, &validated, &text).await
+            }
+            DispatchJob::Replan(_) => {
+                self.apply_replan(task, current, &all_steps, &all_ids, &validated)
+                    .await
+            }
+            DispatchJob::Batch { batch_no } => {
+                self.apply_batch_plan(task, batch_no, &all_steps, &validated)
+                    .await
+            }
         }
     }
 
@@ -334,7 +394,7 @@ impl CommandCenterService {
                 format!("连续 {tries} 次都没有拿到可执行的方案：{error}{advice}")
             }
         } else {
-            next.status = derive_task_status(steps, true, false);
+            next.status = task_status_of(steps);
             if timed_out {
                 "等待分派者回应超时，方案没有改动".to_string()
             } else {
@@ -376,7 +436,7 @@ impl CommandCenterService {
         }
     }
 
-    /// 新任务的方案落地：步骤入库（都是排队中），任务标题取方案里的标题。
+    /// 新任务的方案落地：步骤入库（都是排队中，落进第 1 批），任务标题取方案里的标题。
     pub(super) async fn apply_initial_plan(
         &self,
         task: Task,
@@ -388,13 +448,14 @@ impl CommandCenterService {
         let mut used: Vec<String> = Vec::new();
         let mut real: HashMap<String, String> = HashMap::new();
         for p in plan {
-            let id = allocate_step_id(&task.id, &p.id, &mut used);
+            let id = allocate_step_id(&task.id, &p.id, &mut used, 1);
             real.insert(p.id.clone(), id);
         }
         let steps = steps_from_plan(
             &task.id,
             plan,
             &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
+            1,
             1,
             now,
         );
@@ -448,20 +509,27 @@ impl CommandCenterService {
     ///   它的 id——那就标记为跳过（执行中的先中止，名下未完结的请求作废）；
     /// - 旧步骤的位置不动，新步骤接在现有最大序号后面（留下的旧步骤在前）；依赖
     ///   按 id 对应。
+    ///
+    /// 只动**最新批次**（需求3）：`existing` 是它的步骤，前面批次的步骤不参与合并、
+    /// 不会被删或标跳过；`all_steps` 是任务的全部步骤，只用来保证新步骤的 id 与序号
+    /// 不和任何批次撞。
     pub(super) async fn apply_replan(
         &self,
         task: Task,
         existing: Vec<Step>,
+        all_steps: &[Step],
+        all_ids: &[String],
         plan: &[PlannedStep],
     ) -> Result<Task, String> {
         let now = self.now();
+        let next_position = all_steps.iter().map(|s| s.position).max().unwrap_or(0) + 1;
         let ReplanMerge {
             insert,
             delete,
             skipped,
             skipped_running,
             events,
-        } = merge_replan(&task.id, &existing, plan, now);
+        } = merge_replan(&task.id, &existing, plan, all_ids, next_position, now);
         let mut final_steps: Vec<Step> = existing
             .iter()
             .filter(|e| !delete.contains(&e.id) && !skipped.iter().any(|s| s.id == e.id))

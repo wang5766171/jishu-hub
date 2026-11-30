@@ -43,6 +43,8 @@ export interface BackendData {
   startTask?: (taskId: string) => CommandCenterTask;
   /** 重新分派之后做什么（例如把任务改成「待确认方案」）。 */
   replanTask?: (taskId: string, instruction: string) => void;
+  /** 安排下一批（需求3）之后做什么（例如把任务改成「分派中」）。 */
+  addBatch?: (taskId: string, instruction: string) => void;
   deleteTask?: (taskId: string) => void;
 }
 
@@ -94,6 +96,10 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
       }
       case "command_center_replan_task":
         data.replanTask?.(String(args.taskId), String(args.instruction));
+        return null;
+      case "command_center_add_batch":
+        // 需求3：安排下一批。真实后端等分派者出完方案才返回；替身只回调（用例在里面改任务状态）。
+        data.addBatch?.(String(args.taskId), String(args.instruction));
         return null;
       case "command_center_delete_task": {
         const taskId = String(args.taskId);

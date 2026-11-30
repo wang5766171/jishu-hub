@@ -20,7 +20,7 @@ impl Store {
     pub fn delete_task(&self, task_id: &str) -> Result<(), String> {
         let conn = self.connect()?;
         let tx = conn.unchecked_transaction().map_err(db_err)?;
-        for table in ["requests", "events", "steps", "dispatcher_turns"] {
+        for table in ["requests", "events", "steps", "dispatcher_turns", "batches"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE task_id = ?1"),
                 params![task_id],
@@ -97,11 +97,12 @@ impl CommandCenterService {
         self.store.attention_task_ids()
     }
 
-    /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）。
+    /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（需求3）。
     pub fn task_list_items(&self) -> Result<Vec<TaskListItem>, String> {
         let tasks = self.store.list_tasks()?;
         let counters = self.store.task_counters()?;
         let paths = self.store.task_project_paths()?;
+        let batches = self.store.batch_counts()?;
         Ok(tasks
             .into_iter()
             .map(|task| {
@@ -110,6 +111,7 @@ impl CommandCenterService {
                     task,
                     counters.get(&id).copied().unwrap_or_default(),
                     paths.get(&id).cloned().unwrap_or_default(),
+                    batches.get(&id).copied().unwrap_or(0),
                 )
             })
             .collect())

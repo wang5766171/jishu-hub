@@ -565,10 +565,32 @@ impl CommandCenterService {
         }
         let note = if retry { RETRY_NOTE } else { "" };
         let agent_id = executor_agent(&step, &task);
-        let prompt = prompts::executor_prompt(&step, &task, note);
+        let prompt = match self.executor_prompt_of(&step, &task, note).await {
+            Ok(prompt) => prompt,
+            Err(e) => {
+                // 读不到前面的批次就不带「前情」照常执行（指令本身是全的），只记一笔。
+                self.note_error(format!("读取步骤「{}」前面的批次失败：{e}", step.title));
+                prompts::executor_prompt(&step, &task, note)
+            }
+        };
         if let Err(e) = self.launch_turn(&step, &agent_id, prompt).await {
             self.on_launch_failure(&step, e).await;
         }
+    }
+
+    /// 这一步该发给执行者的指令。第 2 批起的步骤带「前情」（前面批次每一步的标题、
+    /// 状态与产出摘要，需求3）；第 1 批与以前完全一样，不多读一次档案库。
+    async fn executor_prompt_of(&self, step: &Step, task: &Task, note: &str) -> Result<String, String> {
+        if step.batch_no <= 1 {
+            return Ok(prompts::executor_prompt(step, task, note));
+        }
+        let prior = super::batch::PriorBatches::load(self, &step.task_id).await?;
+        Ok(prompts::executor_prompt_with_history(
+            step,
+            task,
+            note,
+            &prior.records(step.batch_no),
+        ))
     }
 
     /// 这一轮没发出去（没有任何产出）→ 按自动重试规则处理。

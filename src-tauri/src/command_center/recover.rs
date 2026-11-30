@@ -3,6 +3,7 @@
 //! 执行者请求作废；停在「分派中」的任务按步骤重算状态。停在「方案待确认」的任务
 //! 不碰（它的步骤都还没开始）。
 
+use super::batches::task_status_of;
 use super::model::*;
 use super::store::Store;
 
@@ -66,6 +67,24 @@ pub(super) fn recover_in_store(store: &Store, now: i64) -> Result<(), String> {
             continue;
         }
         let steps = store.list_steps(&task.id)?;
+        // 安排到一半的新批次（需求3）：还没拿到方案应用就重启了——撤掉它，任务回到上一批
+        // 的状态（同一个事务里写时间线，见 `Store::withdraw_batch`）。
+        let interrupted = store
+            .list_batches(&task.id)?
+            .pop()
+            .filter(|b| b.no > 1 && steps.iter().all(|s| s.batch_no != b.no));
+        if let Some(batch) = interrupted {
+            let event = NewEvent::new(
+                &task.id,
+                None,
+                "dispatch_gave_up",
+                format!("应用重启时第 {} 批没有安排完成，需要重新安排", batch.no),
+                None,
+                now,
+            );
+            store.withdraw_batch(&task.id, now, &event)?;
+            continue;
+        }
         // 比较后再写：只动此刻还在分派中的任务。
         if steps.is_empty() {
             task.status = TaskStatus::Attention;
@@ -80,7 +99,7 @@ pub(super) fn recover_in_store(store: &Store, now: i64) -> Result<(), String> {
                 now,
             ));
         } else {
-            task.status = derive_task_status(&steps, true, false);
+            task.status = task_status_of(&steps);
             task.updated_at = now;
             store.transition_task(&task, &[TaskStatus::Dispatching], None)?;
         }

@@ -86,6 +86,11 @@ const commandCenterCommandsRs = readFileSync(
   join(repoRoot, "src-tauri", "src", "commands", "command_center.rs"),
   "utf-8",
 );
+// v0.10.0 需求3：批次（Batch）定义在 batches.rs——model.rs 不越过千行。
+const commandCenterBatchesRs = readFileSync(
+  join(repoRoot, "src-tauri", "src", "command_center", "batches.rs"),
+  "utf-8",
+);
 const libRs = readFileSync(join(repoRoot, "src-tauri", "src", "lib.rs"), "utf-8");
 const commandCenterTypesTs = readFileSync(
   join(repoRoot, "src", "features", "command-center", "types.ts"),
@@ -174,11 +179,24 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     );
   });
 
+  // v0.10.0 需求3：批次定义在 batches.rs。
+  it.each([["Batch", "TaskBatch"]])("Rust %s ↔ TS %s 字段集合一致（批次）", (rustStruct, tsInterface) => {
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
+      sortedFields(rustStructFieldsIn(commandCenterBatchesRs, rustStruct, "batches.rs")),
+    );
+  });
+
   // v0.10.0 评审轮冻结契约里新增 / 改动的字段：两边都必须有，缺一个就是漂移。
   const frozen: Array<{ file: string; fileLabel: string; struct: string; ts: string; fields: string[] }> = [
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskStatus", ts: "TaskStatus", fields: ["confirming"] },
-    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskListItem", ts: "TaskListItem", fields: ["project_paths"] },
-    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Step", ts: "CommandCenterStep", fields: ["recent_progress"] },
+    {
+      file: commandCenterModelRs,
+      fileLabel: "model.rs",
+      struct: "TaskListItem",
+      ts: "TaskListItem",
+      fields: ["project_paths", "batch_count"],
+    },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Step", ts: "CommandCenterStep", fields: ["recent_progress", "batch_no"] },
     {
       file: commandCenterModelRs,
       fileLabel: "model.rs",
@@ -187,7 +205,9 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
       fields: ["risk", "escalated_reason", "dispatcher_reason"],
     },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "CcSettings", ts: "CommandCenterSettings", fields: ["confirm_plan"] },
-    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id", "position", "batch_no"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskDetail", ts: "TaskDetail", fields: ["batches"] },
+    { file: commandCenterBatchesRs, fileLabel: "batches.rs", struct: "Batch", ts: "TaskBatch", fields: ["task_id", "no", "instruction", "status", "created_at"] },
     { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterProject", ts: "CommandCenterProject", fields: ["display_name"] },
     { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterAgent", ts: "CommandCenterAgent", fields: ["usable", "unusable_reason"] },
   ];
@@ -236,6 +256,22 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     expect(tsUnionValues(commandCenterTypesTs, "TaskStatus")).toContain("confirming");
   });
 
+  // v0.10.0 需求3：分派者对话多了一轮「安排批次」——后端的种类常量与前端的种类联合、文案键表一一对应。
+  it("分派者对话的种类：Rust 常量 ↔ TS 联合类型 ↔ 文案键表一一对应（含「安排批次」）", () => {
+    // 种类常量在 `impl DispatcherTurn` 里（不在 struct 上）。
+    const implBlock = commandCenterModelRs.match(/impl DispatcherTurn \{([\s\S]*?)\n\}/);
+    expect(implBlock, "model.rs 应有 impl DispatcherTurn").toBeTruthy();
+    const rustKinds = [...implBlock![1].matchAll(/pub const [A-Z_]+: &'static str = "([a-z_]+)";/g)].map((x) => x[1]);
+    expect(sortedFields(tsUnionValues(commandCenterTypesTs, "DispatcherTurnKind"))).toEqual(sortedFields(rustKinds));
+    expect(rustKinds).toContain("batch");
+    const labelsSource = readFileSync(join(repoRoot, "src", "features", "command-center", "labels.ts"), "utf-8");
+    const keyMap = labelsSource.match(
+      /export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> = \{([\s\S]*?)\n\};/,
+    );
+    expect(keyMap, "labels.ts 应有 DISPATCHER_TURN_KIND_LABEL_KEY").toBeTruthy();
+    const mapped = [...keyMap![1].matchAll(/^\s*([a-z_]+):/gm)].map((x) => x[1]);
+    expect(sortedFields(mapped)).toEqual(sortedFields(rustKinds));
+  });
 
   it("设置里没有「单轮执行时间上限」（看护只呈报不处置）：两边都不再有 turn_timeout_secs", () => {
     expect(rustStructFieldsIn(commandCenterModelRs, "CcSettings", "model.rs")).not.toContain("turn_timeout_secs");
@@ -243,20 +279,21 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
   });
 
   it("任务列表项是摊平的：Task 的字段 + 四个计数 + 涉及的项目在同一层", () => {
-    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths`。
+    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths` + `batch_count`（需求3）。
     const body = rustStructBodyIn(commandCenterModelRs, "TaskListItem", "model.rs");
     expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub task: Task,/);
     expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub counters: TaskSummaryCounters,/);
     expect(rustStructFieldsIn(commandCenterModelRs, "TaskListItem", "model.rs").sort()).toEqual([
+      "batch_count",
       "counters",
       "project_paths",
       "task",
     ]);
-    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数与 project_paths，与 Rust 一致。
+    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数、project_paths 与 batch_count，与 Rust 一致。
     const counters = rustStructFieldsIn(commandCenterModelRs, "TaskSummaryCounters", "model.rs");
     expect(sortedFields(counters)).toEqual(["attention_steps", "completed_steps", "running_steps", "total_steps"]);
     expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, "TaskListItem"))).toEqual(
-      sortedFields([...counters, "project_paths"]),
+      sortedFields([...counters, "project_paths", "batch_count"]),
     );
     // 摊平后没有重名（serde 的 flatten 遇到重名会相互覆盖）。
     const taskFields = rustStructFieldsIn(commandCenterModelRs, "Task", "model.rs");
@@ -268,7 +305,7 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
 describe("跨端契约：任务指挥台的后端错误前缀（Rust 常量 ↔ 前端剥离的前缀）", () => {
   const labelsTs = readFileSync(join(repoRoot, "src", "features", "command-center", "labels.ts"), "utf-8");
 
-  it("Rust 的三个错误前缀常量与前端 labels.ts 里要剥离的前缀逐个一致", () => {
+  it("Rust 的四个错误前缀常量与前端 labels.ts 里要剥离的前缀逐个一致", () => {
     const rustPrefixes = [...commandCenterModelRs.matchAll(/pub const (ERR_TASK_\w+): &str = "([A-Z_]+:)";/g)].map(
       (m) => m[2],
     );
@@ -278,7 +315,13 @@ describe("跨端契约：任务指挥台的后端错误前缀（Rust 常量 ↔ 
     const tsPrefixes = [...m![1].matchAll(/"([A-Z_]+)"/g)].map((x) => `${x[1]}:`);
     expect(sortedFields(tsPrefixes)).toEqual(sortedFields(rustPrefixes));
     expect(tsPrefixes).toEqual(
-      expect.arrayContaining(["TASK_NOT_CONFIRMABLE:", "TASK_NOT_FINISHED:", "TASK_DONE:"]),
+      expect.arrayContaining([
+        "TASK_NOT_CONFIRMABLE:",
+        "TASK_NOT_FINISHED:",
+        "TASK_DONE:",
+        // v0.10.0 需求3：任务还没走完就安排下一批。
+        "TASK_NOT_SETTLED:",
+      ]),
     );
   });
 });
@@ -293,6 +336,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
 
   it("Rust 命令清单（锚定，防止无意增删）", () => {
     expect([...rustCommands].sort()).toEqual([
+      // v0.10.0 需求3：任务走完后带着前面的结果再安排一轮（任务批次）。
+      "command_center_add_batch",
       "command_center_advance_step",
       "command_center_agents",
       "command_center_answer_request",

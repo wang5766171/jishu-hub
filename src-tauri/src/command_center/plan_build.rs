@@ -2,7 +2,11 @@
 //! 步骤、步骤不再执行时怎么作废它名下的请求。
 //!
 //! 这些函数不碰运行态、不发起副作用，落库由 `mod.rs` 的 `apply_initial_plan` /
-//! `apply_replan` 在一个事务里做。单独成文件只是为了让 `mod.rs` 不越过千行。
+//! `apply_replan` 与 `batch.rs` 的 `apply_batch_plan` 在一个事务里做。单独成文件只是
+//! 为了让 `mod.rs` 不越过千行。
+//!
+//! 批次（v0.10.0 需求3）：新步骤只会落进正在安排的那一批（`steps_from_plan` 显式接收
+//! 批次号）；第 2 批起步骤 id 带批次前缀；序号跨批次连续。
 
 use std::collections::HashMap;
 
@@ -12,15 +16,35 @@ use super::prompts::PlannedStep;
 use super::store::Store;
 
 /// 步骤 id 里方案用的那一段：`<任务 id>-s3` → `s3`，`<任务 id>-s3~1` → `s3`。
+///
+/// 第 2 批起 id 带批次前缀（`<任务 id>-b2-s1`，见 [`allocate_step_id`]）：按这一步自己
+/// 所属的批次号摘掉**一个**前缀——所以方案 id 本身长得像 `b2-s1` 也不会认错。
 fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
     let rest = step.id.strip_prefix(task_id)?;
     let rest = rest.strip_prefix('-').unwrap_or(rest);
+    let rest = if step.batch_no > 1 {
+        rest.strip_prefix(&format!("b{}-", step.batch_no))
+            .unwrap_or(rest)
+    } else {
+        rest
+    };
     Some(rest.split('~').next().unwrap_or(rest))
 }
 
 /// 给新插入的步骤分配不重复的 id：首次用 `<任务 id>-<方案 id>`，重名时加 `~n`。
-pub(super) fn allocate_step_id(task_id: &str, plan_id: &str, used: &mut Vec<String>) -> String {
-    let base = format!("{task_id}-{plan_id}");
+/// 第 2 批起前面多一段批次号（`<任务 id>-b2-<方案 id>`），和前面批次里同一个方案 id
+/// 的步骤不会撞。`used` 里要有这个任务**全部**步骤的 id。
+pub(super) fn allocate_step_id(
+    task_id: &str,
+    plan_id: &str,
+    used: &mut Vec<String>,
+    batch_no: u32,
+) -> String {
+    let base = if batch_no > 1 {
+        format!("{task_id}-b{batch_no}-{plan_id}")
+    } else {
+        format!("{task_id}-{plan_id}")
+    };
     let mut candidate = base.clone();
     let mut n = 1;
     while used.contains(&candidate) {
@@ -31,18 +55,21 @@ pub(super) fn allocate_step_id(task_id: &str, plan_id: &str, used: &mut Vec<Stri
     candidate
 }
 
-/// 按方案生成步骤行（都是排队中）。`real_id_of` 把方案 id 换成步骤 id。
+/// 按方案生成步骤行（都是排队中），落进第 `batch_no` 批。`real_id_of` 把方案 id 换成
+/// 步骤 id。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn steps_from_plan(
     task_id: &str,
     plan: &[PlannedStep],
     real_id_of: &dyn Fn(&str) -> String,
     first_position: u32,
+    batch_no: u32,
     now: i64,
 ) -> Vec<Step> {
     plan.iter()
         .enumerate()
         .map(|(i, p)| {
-            Step::new(
+            let mut step = Step::new(
                 real_id_of(&p.id),
                 task_id,
                 first_position + i as u32,
@@ -52,7 +79,9 @@ pub(super) fn steps_from_plan(
                 p.depends_on.iter().map(|d| real_id_of(d)).collect(),
                 p.agent_id.clone(),
                 now,
-            )
+            );
+            step.batch_no = batch_no;
+            step
         })
         .collect()
 }
@@ -79,14 +108,26 @@ pub(super) struct ReplanMerge {
 }
 
 /// 把新方案并进现有步骤（规则见 `CommandCenterService::apply_replan`）。
+///
+/// `existing` 是**最新批次**的步骤（重新分派只动最新批次）；`all_ids` 是这个任务全部
+/// 步骤的 id——新步骤的 id 不能和任何批次的撞；`next_position` 接在任务里最大的序号后面
+/// （批次之后序号跨批次连续）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn merge_replan(
     task_id: &str,
     existing: &[Step],
     plan: &[PlannedStep],
+    all_ids: &[String],
+    next_position: u32,
     now: i64,
 ) -> ReplanMerge {
     let find_existing = |id: &str| existing.iter().find(|e| plan_id_of(e, task_id) == Some(id));
-    let mut used: Vec<String> = existing.iter().map(|s| s.id.clone()).collect();
+    let mut used: Vec<String> = all_ids.to_vec();
+    let batch_no = existing
+        .iter()
+        .map(|s| s.batch_no)
+        .max()
+        .unwrap_or(1);
     let mut fresh: Vec<PlannedStep> = Vec::new();
     let mut rewritten = 0usize;
     let mut delete: Vec<String> = Vec::new();
@@ -105,10 +146,9 @@ pub(super) fn merge_replan(
         }
     }
     // 新步骤排在留下的旧步骤后面；id 首次用 `<任务 id>-<方案 id>`，重名加 `~n`。
-    let next_position = existing.iter().map(|s| s.position).max().unwrap_or(0) + 1;
     let mut fresh_ids: HashMap<String, String> = HashMap::new();
     for p in &fresh {
-        let id = allocate_step_id(task_id, &p.id, &mut used);
+        let id = allocate_step_id(task_id, &p.id, &mut used, batch_no);
         fresh_ids.insert(p.id.clone(), id);
     }
     let real_id_of = |plan_id: &str| -> String {
@@ -118,7 +158,7 @@ pub(super) fn merge_replan(
             .or_else(|| find_existing(plan_id).map(|e| e.id.clone()))
             .unwrap_or_default()
     };
-    let insert = steps_from_plan(task_id, &fresh, &real_id_of, next_position, now);
+    let insert = steps_from_plan(task_id, &fresh, &real_id_of, next_position, batch_no, now);
 
     // 旧步骤的去留。
     let mut skipped: Vec<Step> = Vec::new();

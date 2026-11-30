@@ -530,7 +530,7 @@ fn cross_boundary_structs_serialize_snake_case() {
     assert_eq!(value["acceptance"], json!(null));
 
     let value = serde_json::to_value(sample_step("s", "t", StepStatus::Running)).unwrap();
-    let keys: [&str; 25] = [
+    let keys: [&str; 26] = [
         "id",
         "task_id",
         "position",
@@ -556,11 +556,13 @@ fn cross_boundary_structs_serialize_snake_case() {
         "created_at",
         "updated_at",
         "recent_progress",
+        "batch_no",
     ];
     assert_eq!(value.as_object().map(|o| o.len()), Some(keys.len()));
     for key in keys {
         assert!(value.get(key).is_some(), "Step.{key}");
     }
+    assert_eq!(value["batch_no"], json!(1), "新建的步骤属于第 1 批");
     assert_eq!(
         value["recent_progress"],
         json!([]),

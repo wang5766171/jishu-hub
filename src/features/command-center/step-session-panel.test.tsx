@@ -88,7 +88,7 @@ describe("任务导航面板内容件", () => {
           steps: [
             { ...makeStepInfo().steps[0], status: "running" },
             { ...makeStepInfo().steps[1], status: "queued", attention: "blocked" },
-            { ...makeStepInfo().steps[0], id: "task-1-s3", title: "补测试", status: "completed" },
+            { ...makeStepInfo().steps[0], id: "task-1-s3", position: 3, title: "补测试", status: "completed" },
           ],
         }),
       },
@@ -144,9 +144,9 @@ describe("任务导航面板内容件", () => {
         // 另一个步骤已有执行者会话：从这里可以点开
         { ...makeStepInfo().steps[1], status: "running", session_id: "sess-2" },
         // 带会话号、在别的项目里：也能点开（切项目由 App 经「进入会话」那条路做）
-        { ...makeStepInfo().steps[0], id: "task-1-s3", title: "别的项目", project_path: "D:\\work\\other", session_id: "sess-3" },
+        { ...makeStepInfo().steps[0], id: "task-1-s3", position: 3, title: "别的项目", project_path: "D:\\work\\other", session_id: "sess-3" },
         // 还没有会话号的步骤：点不进去
-        { ...makeStepInfo().steps[1], id: "task-1-s4", title: "还没开始", session_id: null },
+        { ...makeStepInfo().steps[1], id: "task-1-s4", position: 4, title: "还没开始", session_id: null },
       ],
     });
     installBackend(invokeMock, { stepForSession: { "sess-step": info } });

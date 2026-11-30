@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use super::batches::task_status_of;
 use super::model::*;
 use super::service::CommandCenterService;
 
@@ -27,6 +28,16 @@ pub(super) fn awaiting_confirmation_text(queued: usize, adjusted: bool) -> Strin
         format!("方案已调整，其中 {queued} 步还没开始，确认后才会开始执行")
     } else {
         format!("方案已出，共 {queued} 步，确认后才会开始执行")
+    }
+}
+
+/// 同一句话，按批次说（需求3：新批次同样过确认门）。第 1 批就是
+/// [`awaiting_confirmation_text`]。
+pub(super) fn awaiting_confirmation_text_for(batch_no: u32, queued: usize) -> String {
+    if batch_no > 1 {
+        format!("第 {batch_no} 批方案已出，共 {queued} 步，确认后才会开始执行")
+    } else {
+        awaiting_confirmation_text(queued, false)
     }
 }
 
@@ -56,20 +67,20 @@ fn confirm_in_store(
         return Ok(None);
     }
     let steps = store.list_steps(task_id)?;
-    let queued = steps
-        .iter()
-        .filter(|s| s.status == StepStatus::Queued)
-        .count();
-    task.status = derive_task_status(&steps, true, false);
+    let mut queued = 0usize;
+    let mut queued_batch = 1u32;
+    for step in steps.iter().filter(|s| s.status == StepStatus::Queued) {
+        queued += 1;
+        queued_batch = queued_batch.max(step.batch_no);
+    }
+    task.status = task_status_of(&steps);
     task.updated_at = now;
-    let event = NewEvent::new(
-        task_id,
-        None,
-        PLAN_CONFIRMED,
-        format!("已确认方案，开始执行（{queued} 步待开始）"),
-        None,
-        now,
-    );
+    let confirmed = if queued_batch > 1 {
+        format!("已确认第 {queued_batch} 批方案，开始执行（{queued} 步待开始）")
+    } else {
+        format!("已确认方案，开始执行（{queued} 步待开始）")
+    };
+    let event = NewEvent::new(task_id, None, PLAN_CONFIRMED, confirmed, None, now);
     store.transition_task(&task, &[TaskStatus::Confirming], Some(&event))
 }
 

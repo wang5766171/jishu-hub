@@ -15,6 +15,7 @@ import { createContext, createElement, useCallback, useContext, useEffect, useRe
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
 import {
+  addCommandCenterBatch,
   answerCommandCenterRequest,
   advanceCommandCenterStep,
   cancelCommandCenterTask,
@@ -109,6 +110,11 @@ export interface CommandCenterState {
   /** 删除任务档案（只对已结束的任务）。删掉的是当前选中的那个时，改选相邻的一个，或回到空态。 */
   deleteTask(taskId: string): Promise<void>;
   replanTask(taskId: string, instruction: string): Promise<void>;
+  /**
+   * 安排下一批（需求3）：只能对走完的任务（已完成 / 需要处理 / 已取消）调用；和重新分派
+   * 一样等到分派者把方案出完才返回，失败时抛出后端给的那句话。
+   */
+  addBatch(taskId: string, instruction: string): Promise<void>;
   setTier(taskId: string, tier: Tier): Promise<void>;
   interruptStep(stepId: string): Promise<void>;
   advanceStep(stepId: string, message: string): Promise<void>;
@@ -357,6 +363,10 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await afterChange(taskId);
   }, [afterChange]);
 
+  const addBatch = useCallback(async (taskId: string, instruction: string) => {
+    await addCommandCenterBatch(taskId, instruction);
+    await afterChange(taskId);
+  }, [afterChange]);
 
   const setTier = useCallback(async (taskId: string, tier: Tier) => {
     await setCommandCenterTier(taskId, tier);
@@ -424,6 +434,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     cancelTask,
     deleteTask,
     replanTask,
+    addBatch,
     setTier,
     interruptStep,
     advanceStep,

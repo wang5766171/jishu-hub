@@ -2000,7 +2000,8 @@
       "groupRunning": "In progress",
       "groupEnded": "Finished",
       "involves": "Involves: {{projects}}",
-      "involvesMany": "Involves: {{first}} and {{count}} projects in total"
+      "involvesMany": "Involves: {{first}} and {{count}} projects in total",
+      "batches": "{{count}} batches"
     },
     "main": {
       "emptyTitle": "No tasks yet",
@@ -2046,7 +2047,8 @@
         "replan": "Adjust plan",
         "review": "Review step",
         "decide": "Decide request",
-        "relay": "Relay"
+        "relay": "Relay",
+        "batch": "Plan batch"
       }
     },
     "timeline": {
@@ -2188,6 +2190,18 @@
       "summary": "{{n}} steps in total. Nothing runs until you confirm",
       "start": "Start",
       "skipNextTime": "Skip this confirmation for future tasks and start right away"
+    },
+    "batch": {
+      "named": "Batch {{no}}",
+      "instruction": "Request for this batch: {{text}}",
+      "stepCount": "{{count}} steps",
+      "noSteps": "The dispatcher is planning the steps for this batch",
+      "add": "Plan the next batch",
+      "placeholder": "Describe what the next batch should do; it continues from the earlier results",
+      "send": "Plan",
+      "empty": "Describe what this batch should do",
+      "hintLive": "{{count}} steps in the current batch are still unfinished and will be stopped first",
+      "planTitle": "Batch {{no}} plan"
     },
     "stepSessionPanel": {
       "name": "Task step panel",

@@ -10,6 +10,7 @@ import type {
   ProgressSnippet,
   RequestRecord,
   StepInfo,
+  TaskBatch,
   TaskDetail,
   TaskEvent,
   TaskListItem,
@@ -39,6 +40,7 @@ export const makeTask = (overrides: Partial<TaskListItem> = {}): TaskListItem =>
   running_steps: 1,
   attention_steps: 0,
   project_paths: [],
+  batch_count: 1,
   ...overrides,
 });
 
@@ -46,6 +48,7 @@ export const makeStep = (overrides: Partial<CommandCenterStep> = {}): CommandCen
   id: "task-1-s1",
   task_id: "task-1",
   position: 1,
+  batch_no: 1,
   title: "写验证码组件",
   instruction: "实现验证码组件并接入登录页",
   project_path: "D:\\work\\jishu-hub",
@@ -114,6 +117,17 @@ export const makeDetail = (overrides: Partial<TaskDetail> = {}): TaskDetail => (
   steps: [makeStep()],
   events: [makeEvent()],
   open_requests: [],
+  batches: [makeBatch()],
+  ...overrides,
+});
+
+/** 一个批次（需求3）；默认是第 1 批、跟着任务状态、没有单独的要求。 */
+export const makeBatch = (overrides: Partial<TaskBatch> = {}): TaskBatch => ({
+  task_id: "task-1",
+  no: 1,
+  instruction: null,
+  status: "active",
+  created_at: T0,
   ...overrides,
 });
 
@@ -139,6 +153,8 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
   steps: [
     {
       id: "task-1-s1",
+      position: 1,
+      batch_no: 1,
       title: "写验证码组件",
       status: "running",
       attention: "none",
@@ -149,6 +165,8 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
     },
     {
       id: "task-1-s2",
+      position: 2,
+      batch_no: 1,
       title: "接入登录页",
       status: "queued",
       attention: "none",

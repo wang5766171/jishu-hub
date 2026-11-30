@@ -7,9 +7,11 @@
  *
  * 某一步已有等答复的请求时，只出请求那一张卡（答复就是人对这一步的决定），
  * 不再重复出一张步骤卡。
+ *
+ * 只看最新批次的步骤（加上任何批次里还没结束的），见 [`attentionScopeSteps`]。
  */
-import { isAnswerable, lastProgressOf, minutesSince } from "./labels";
-import type { CommandCenterStep, RequestRecord, TaskDetail } from "./types";
+import { isAnswerable, isLiveStep, lastProgressOf, minutesSince } from "./labels";
+import type { CommandCenterStep, RequestRecord, TaskBatch, TaskDetail } from "./types";
 
 export interface AttentionStepItem {
   type: "step";
@@ -31,12 +33,25 @@ export interface AttentionRequestItem {
 
 export type AttentionItem = AttentionStepItem | AttentionRequestItem;
 
+/**
+ * 「需要你处理」面板该看的步骤（需求3）：**最新批次**的，加上任何批次里还没结束的
+ * （上一批里被人重新执行的）。前面批次里的失败、打断是历史——任务走完那一批之后就不再
+ * 报「需要你处理」，与后端推任务状态的口径一致（列表行首灯同理）。
+ */
+export function attentionScopeSteps(
+  batches: readonly TaskBatch[],
+  steps: readonly CommandCenterStep[],
+): CommandCenterStep[] {
+  const latest = Math.max(0, ...batches.map((batch) => batch.no), ...steps.map((step) => step.batch_no));
+  return steps.filter((step) => step.batch_no === latest || isLiveStep(step.status));
+}
+
 export function deriveAttentionItems(detail: TaskDetail, now: number): AttentionItem[] {
   const answerable = detail.open_requests.filter((request) => isAnswerable(request.state));
   const requestOf = (stepId: string) => answerable.find((request) => request.step_id === stepId) ?? null;
 
   const stepItems: AttentionItem[] = [];
-  for (const step of detail.steps) {
+  for (const step of attentionScopeSteps(detail.batches, detail.steps)) {
     if (step.attention === "none") continue;
     const pendingRequest = requestOf(step.id);
     // 需你答复的步骤：有等答复的请求时由请求卡代表；没有（答复正在转达等）只留一条说明。
