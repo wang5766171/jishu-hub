@@ -119,6 +119,29 @@
 
 # 第二部分：改动记录
 
+## 2026-11-29 | 主仓清除现有任务实现：hub 侧 pi 扩展联动——pi 保持原版（1.5.0-15）——jishu-hub v0.10.0 需求2 任务指挥台（清除阶段）
+
+**版本**：无。本条**不涉及 fork 源码**——fork 仍是上游原版 `e0bb9db08`、版本 `1.5.0-15`、分支 `release_v1.5.0-15`，无提交、无新 tag；自研尾号不动。按 §1.1「无论什么样的改动都必须如实、详细地记录」，本条为主仓侧影响 pi 扩展落盘面的改动，以及 fork 仓内两处文档的更正留痕。
+
+**背景**：用户裁决现有任务实现（含执行引擎）全部清除，为「任务指挥台」落地让路。主仓 `src-tauri/src/task_launch/`（8 文件）、`src-tauri/src/orchestrator/`（50 文件）两棵子树整体删除；`task_plan.rs` 拆解——pi 扩展部署 / 注册 / 下线的共享半区迁入新模块 `src-tauri/src/extension_deploy.rs`（函数名不变，启动钩子改调它），任务规划技能解析半区随任务代码删除。
+
+| 位置 | 改动 | 说明 |
+|---|---|---|
+| 主仓 `resources/extensions/jishu-task-runner.ts`（+ `.contract.test.ts`） | **删除** | 任务执行器扩展（v0.9.7 需求2 起随包部署；`registerTool` 注册 `update_steps` / `ask_user` / `dispatch_to_node`，每轮经 hubInvoke 回报步骤）不再随包分发 |
+| 主仓 `extension_deploy::retire_task_runner_extension` | **新增启动回收**（幂等） | 取代原 `task_plan::ensure_task_runner_extension`（每次启动重新部署）。清的是 hub 历史上部署到用户机器的任务态产物：① `extensions/jishu-task-runner.ts`（及前身 `jishu-task-conductor.ts`）文件 + `settings.json` `extensions` 注册条目；② `settings.json` `defaultTools` 里的三个执行器工具名（只摘精确同名项；摘空则移除该键，回落引擎默认工具集）；③ `skills/jishu-conductor-dev/` 里 hub 部署过的四份 SKILL.md（目录里另有文件则保留目录）与 `skills/jishu-task-planner/`，含早期误部署到 `<根>/skills/` 的同名残留；④ `agent/task-plan/` 任务规划技能目录（hub 经 git sparse 检出的四份上游技能副本：gstack / superpowers / openspec / compound-engineering） |
+| 主仓 `resources/extensions/jishu-tool-approval.ts` | 删「不询问」通路 | 原每轮 `before_agent_start` 经 hubInvoke（`\x00hub_invoke:` select 标题）向 hub 查「本会话是不是任务会话、开没开不询问」，命中则跳过逐次确认。hub 侧命令已不存在，扩展只按 `settings.json` 的 `toolApproval` 档位行事（off / smart / ask_always）；`tool_call` 事件第二参 `ctx.ui.confirm` 的调用形态不变。契约测试同步重写（原用例全部围绕不询问） |
+| 主仓 `resources/extensions/session-context.ts` | 话术措辞 | 注入 system prompt 的那段指引原写「conductor 需要当前会话时…」，去掉已不存在的执行器称呼；注入结构与 `before_agent_start` 返回 `{systemPrompt}` 的机制不变 |
+| 主仓 `pi_rpc_runtime/hub_invoke.rs` | 删 7 个桥接命令 | `runner_update_steps` / `runner_capability_plugins` / `conductor_revise_plan` / `conductor_dispatch_to_node` / `runner_load_task_state` / `orchestrator_validate_proposal` / `orchestrator_start_run_from_revision`；保留 `composed_plugin_pipeline` / `plugin_preview_html` / `plugin_invoke`。桥接协议本身（保留标题前缀 `\x00hub_invoke:` + `extension_ui_response` 回写）不变 |
+| 主仓 `pi_rpc_runtime/normalize.rs`、`protocol.rs` | 删 conductor 阶段标记解析 | 实时流里 `message_start(role=custom, customType=jishu-conductor:phase-enter:*)` → `PhaseDivider`、`setStatus(statusKey=jishu-conductor-phase)` → `PhaseDivider` 两条解析删除（发射方 conductor 扩展 v0.9.7 已下线，属残留）。`PhaseDivider` 事件保留给上下文压缩分隔线 |
+| fork `docs/development-note.md` | 更正 | §八「分发机制」里指向主仓 `task_plan::ensure_request_user_input_extension` 的函数已不存在（`task_plan` 模块拆解）：改为说明该自研扩展已在主仓下线、现由 `extension_deploy::retire_request_user_input_extension` 做反向清理；新增 §九 补记 |
+| fork `packages/coding-agent/docs/request-user-input.md` | 更正 | 顶部更新块同上：去掉失效函数名，补 2026-11-29 补记 |
+
+**不动的用户数据**（不在回收面，原地保留）：会话 JSONL 里执行器写入的自定义条目（`customType: jishu-task-runner`）、项目下 `.jishu-hub/tasks/`、hub 数据目录里的任务库与运行记录、`settings.json` 里早已无作用的全局键 `taskNoAsk`。
+
+**验证（2026-11-29）**：主仓 `cargo check` 0 error（2 条既有 warning，与本次无关）；`cargo test` lib 656 passed / 0 failed / 1 ignored，`tests/` 8 passed；`cargo build --bin jishu-cli --features cli` 通过；扩展契约测试 vitest 2 文件 12 passed（`jishu-tool-approval` 9 + `session-context` 3）。fork 文档两处改动在子模块工作树内，**尚未提交**（主仓本轮不做任何提交）。
+
+**提交状态（2026-11-30 补记）**：主仓按需求分批提交时，fork 内这两处文档的提交被 fork 自己的提交前检查（`.husky/pre-commit` → `npm run check`）拦下——`tsc --noEmit` 在 `packages/ai/test/fireworks-models.test.ts`、`packages/ai/test/anthropic-empty-thinking-signature-compat.test.ts` 两个**存量测试文件**上报类型错误，与这两处文档无关。没有绕过检查：子模块里这两处文档仍未提交，主仓的子模块指针保持 `e0bb9db08`。是等存量类型错误修好后再提交，还是对这两处文档单独放行，由用户决定。
+
 ## 2026-11-20 | R1「装载诊断降级」实施后经用户裁决回退——pi 保持原版（1.5.0-15）——jishu-hub v0.9.8 需求15 方案 A
 
 **裁决链**：深挖轮 R1 曾把 main.ts 扩展装载诊断降为 warning（pi 1.5.0-16，fork 提交后未推送）；用户质询「pi 是成熟开源系统，原生装扩展不可能有灾难性问题」——复核确认**工具名冲突时 exit(1) 是 pi 有意的 fail-loud 设计**（原生用户自己管包、报错直达终端、可自行卸载解决），R1 把上游故意设计当缺陷修属方向错误。**fork 已 reset 回 `e0bb9db08`（上游原版，版本回 1.5.0-15，R1 提交废弃未推送）**；bundle 重建、pi-runtime.zip 重打（254,609,424 B 与原版一致）、hub `PI_AGENT_VERSION` 回 15、用户目录恢复原版——pi 侧零改动。

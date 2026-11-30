@@ -754,15 +754,18 @@ fn ignores_request_user_input_tool_start_until_extension_ui_request_arrives() {
     assert!(events.is_empty());
 }
 
+/// v0.10.0：自定义角色（role=custom）的 message_start 不产生任何事件——既不当
+/// 作用户引导，也不重建分隔线（原任务执行器的阶段转场标记随任务实现清除；
+/// 其它扩展的自定义消息同样只是被忽略，不泄漏进内容流）。
 #[test]
-fn detects_custom_role_phase_enter_marker() {
+fn ignores_custom_role_message_start() {
     let events = normalize_pi_agent_event(
         &json!({
             "type": "message_start",
             "message": {
                 "role": "custom",
-                "customType": "jishu-conductor:phase-enter:plan",
-                "content": "进入流程规划阶段",
+                "customType": "some-extension:marker",
+                "content": "标记内容",
                 "display": true,
                 "timestamp": 0
             }
@@ -771,13 +774,7 @@ fn detects_custom_role_phase_enter_marker() {
         &mut Vec::new(),
     );
 
-    match events.as_slice() {
-        [NormalizedEvent::PhaseDivider { phase, title }] => {
-            assert_eq!(phase, "plan");
-            assert_eq!(title, "流程规划");
-        }
-        other => panic!("expected phase divider, got {other:?}"),
-    }
+    assert!(events.is_empty(), "got {events:?}");
 }
 
 #[test]
@@ -1757,7 +1754,7 @@ rl.on('line', (line) => {
     send({ type: 'response', id: m.id, command: 'get_state', success: true, data: { sessionId: session, model: { contextWindow: 200000 }, thinkingLevel: 'high', autoCompactionEnabled: true } });
   } else if (m.type === 'get_commands') {
     if (cmdsMode === 'late-line') {
-      send({ type: 'message_start', message: { role: 'custom', customType: 'jishu-conductor:phase-enter:execute', content: '' } });
+      send({ type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 0, errorMessage: 'transient' });
     }
     if (cmdsMode === 'fail') {
       send({ type: 'response', id: m.id, command: 'get_commands', success: false, error: 'Unknown command: get_commands' });
@@ -1921,6 +1918,11 @@ impl FakePi {
                         NormalizedEvent::Error { message, .. } => format!("error:{message}"),
                         NormalizedEvent::CompactionStatus { active, .. } => {
                             format!("compaction_status:{active}")
+                        }
+                        NormalizedEvent::AutoRetryStatus {
+                            active, attempt, ..
+                        } => {
+                            format!("auto_retry:{active}:{attempt}")
                         }
                         NormalizedEvent::PhaseDivider { title, .. } => {
                             format!("divider:{title}")
@@ -2964,60 +2966,6 @@ async fn prompt_rejected_during_compaction_shows_chinese() {
     crate::pending_messages::drop_session(session);
 }
 
-/// 需求22（评审修复轮 R2 / C4）：执行器每轮的查询按会话回答——是不是任务
-/// 会话、开没开不询问，都以 hub 的任务登记为准。修前这里透出的是全局配置
-/// 里的一个布尔键，任一会话打开所有会话一起为真。
-#[test]
-fn hub_invoke_runner_capability_plugins_answers_per_session() {
-    let project = tempfile::tempdir().unwrap();
-    let root = project.path().to_string_lossy().to_string();
-    let task_a =
-        crate::task_launch::mark_task_session(&root, None, "sess-a", "jishu-task-runner", None)
-            .unwrap();
-    let task_c =
-        crate::task_launch::mark_task_session(&root, None, "sess-c", "jishu-task-runner", None)
-            .unwrap();
-    crate::task_launch::set_no_ask_for_session(Some(&root), "sess-a", true).unwrap();
-
-    let query = |params: serde_json::Value| {
-        runner_capability_plugins(&params, &|project_root, session_id| {
-            crate::task_launch::query_task_instance(project_root, session_id)
-        })
-        .unwrap()
-    };
-
-    // 任务 A（开）：任务会话、开、带任务号。
-    let a = query(json!({ "session_id": "sess-a", "project_root": root }));
-    assert_eq!(a["taskSession"], json!(true));
-    assert_eq!(a["noAsk"], json!(true));
-    assert_eq!(a["taskId"], json!(task_a.task_id));
-    assert!(a.get("enabled").is_some(), "能力插件启用态照旧透出");
-    // 任务 C（关）：任务会话，但不开——别的任务的开关不串过来。
-    let c = query(json!({ "session_id": "sess-c", "project_root": root }));
-    assert_eq!(c["taskSession"], json!(true));
-    assert_eq!(c["noAsk"], json!(false), "一个任务开了，别的任务不受影响");
-    assert_eq!(c["taskId"], json!(task_c.task_id));
-    // 普通会话：不是任务会话，更谈不上不询问。
-    let b = query(json!({ "session_id": "sess-b", "project_root": root }));
-    assert_eq!(b["taskSession"], json!(false));
-    assert_eq!(b["noAsk"], json!(false), "普通会话不得进入不询问");
-    assert!(b["taskId"].is_null());
-    // 没带会话号：无从判断，按「不是任务会话」回答。
-    let none = query(json!({}));
-    assert_eq!(none["taskSession"], json!(false));
-    assert_eq!(none["noAsk"], json!(false));
-    // 驼峰键同样认（扩展侧历史写法）。
-    let camel = query(json!({ "sessionId": "sess-a", "projectRoot": root }));
-    assert_eq!(camel["noAsk"], json!(true));
-    // 查询本身出错：不把不询问给到不确定的会话。
-    let failed = runner_capability_plugins(&json!({ "session_id": "sess-x" }), &|_, _| {
-        Err("编排库打不开".to_string())
-    })
-    .unwrap();
-    assert_eq!(failed["taskSession"], json!(false));
-    assert_eq!(failed["noAsk"], json!(false));
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // v0.9.8 评审修复轮 R3：登记先于首条 prompt / 账本身份与时刻 / 回执到过不落
 // 终态 / 等命令清单 / 回执认不出时不猜 / 善中期才到的「已处理」
@@ -3357,10 +3305,10 @@ async fn lines_arriving_during_the_wait_are_not_lost() {
     assert_eq!(
         pi.events(),
         vec![
-            "divider:流程执行".to_string(),
+            "auto_retry:true:1".to_string(),
             "turn_complete:Handled".to_string()
         ],
-        "等清单期间到达的分隔线照常上屏，且排在后面的回执之前"
+        "等清单期间到达的事件行照常上屏，且排在后面的回执之前"
     );
 }
 

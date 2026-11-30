@@ -344,9 +344,10 @@ fn set_plugin_enabled_for_extension(plugin_id: &str, enabled: bool) -> Result<()
 /// 用户裁决，`set_plugin_enabled` 的入口守卫必拒）——级联不去撞这道墙：对
 /// 它们不尝试、不记台账，它们保持启用。
 ///
-/// v0.9.8 评审修复轮 R2：此前每个适配件都照试，撞墙只留一条告警。内置的
-/// 待办清单扩展预置适配指向 required 的任务看板，于是只要它处于停用态，每次
-/// 注册表重建触发的对账都再失败一遍、再告警一遍（「级联停用永败」）。
+/// v0.9.8 评审修复轮 R2：此前每个适配件都照试，撞墙只留一条告警。当时
+/// 内置的待办清单扩展预置适配指向一个 required 件，于是只要它处于停用态，
+/// 每次注册表重建触发的对账都再失败一遍、再告警一遍（「级联停用永败」）。
+/// （v0.10.0：那一对预置适配已随任务看板退役，规则保留。）
 /// 只约束适配件：内置 pi 扩展包的启停闸门走内部写入，不受这条约束（R1-0）。
 pub(crate) fn adapter_cascadable(plugin_id: &str) -> bool {
     !crate::agent::plugin::CORE_PLUGIN_IDS.contains(&plugin_id)
@@ -706,6 +707,9 @@ pub fn sync_all() {
         // 预置适配关系（builtin.json preset_adapters）在 rebuild 之后插入
         // ——rebuild 全量 DELETE+从 plugin.toml [[adapt]] 重算会抹掉 preset 行。
         apply_preset_adapters()?;
+        // v0.10.0：适配件已清空、却还落着派生值 adapted 的判定行回正（预置
+        // 适配件退役后的失真）——须在适配关系落定之后。
+        normalize_stale_adapted_verdicts()?;
         reconcile_cascade()?;
         Ok(())
     };
@@ -736,7 +740,54 @@ pub fn apply_builtin_verdict_presets() -> Result<(), String> {
     Ok(())
 }
 
-/// 预置适配关系（builtin.json preset_adapters：如 rpiv-todo → 任务看板）。
+/// 落库的派生值 `adapted` 回正（v0.10.0）。`adapted` 本是派生值——`registry_list`
+/// 按「适配件非空」现算，`set_verdict` 也不收它；登记簿里真存着 `adapted`
+/// 的行只可能来自内置判定预置（M-1 迁移时 builtin.json 的预置原样落库）。
+/// 预置指向的适配件一旦退役，这个落库值就失真：适配件已空，界面仍显示
+/// 「已适配」。处理：适配件为空的 `adapted` 行回落到该包**当前**的内置预置
+/// （noneeded / session）；没有预置、或预置本身仍是 adapted，则回到 pending
+/// （待判定）。只动这类行——用户结论只能是 pending / noneeded / session，
+/// 不在回收面；也不对其它 pending 行落预置（R3：预置只在 M-1 写一次）。
+fn normalize_stale_adapted_verdicts() -> Result<(), String> {
+    let stale: Vec<String> = with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT pkg_key FROM extensions
+             WHERE gui_verdict = 'adapted'
+               AND NOT EXISTS (SELECT 1 FROM plugin_adaptations WHERE pkg_key = extensions.pkg_key)",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    })?;
+    if stale.is_empty() {
+        return Ok(());
+    }
+    let presets = crate::agent::jishu_self::builtin_gui_verdicts();
+    for pkg_key in stale {
+        let fallback = presets
+            .iter()
+            .find(|(key, _, _)| key == &pkg_key)
+            .filter(|(_, verdict, _)| verdict == "noneeded" || verdict == "session");
+        with_conn(|conn| {
+            match fallback {
+                Some((_, verdict, note)) => conn.execute(
+                    "UPDATE extensions SET gui_verdict = ?2, verdict_note = ?3, updated_at = ?4
+                     WHERE pkg_key = ?1",
+                    rusqlite::params![pkg_key, verdict, note, now_ms()],
+                )?,
+                None => conn.execute(
+                    "UPDATE extensions SET gui_verdict = 'pending', verdict_note = NULL, updated_at = ?2
+                     WHERE pkg_key = ?1",
+                    rusqlite::params![pkg_key, now_ms()],
+                )?,
+            };
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// 预置适配关系（builtin.json preset_adapters：内置扩展包与适配件的预置
+/// 配对）。
 /// 独立于判定预置——必须在 rebuild_adaptations **之后**执行（后者全量
 /// DELETE+从 plugin.toml 重算，会抹掉 preset 行）。仅在该扩展无任何
 /// 适配行时插入（不与用户产出件竞争）。
@@ -1097,8 +1148,8 @@ mod tests {
 
     /// v0.9.8 评审修复轮 R2：级联停用不去撞「核心 / required 件不可禁用」的
     /// 墙——required 的适配件不尝试、不记台账、保持启用；启停闸门与其它适配
-    /// 件照常级联。内置的待办清单扩展预置适配指向 required 的任务看板，此前
-    /// 只要它停用，每次对账都再失败一遍、再告警一遍。
+    /// 件照常级联。（v0.10.0：required 适配件的样例从已退役的任务看板换成
+    /// 同为 required 的 Mermaid 渲染件。）
     #[test]
     fn cascade_disable_skips_protected_adapters_but_still_closes_gate() {
         let guard = crate::agent::manifest::env_test_lock()
@@ -1111,11 +1162,11 @@ mod tests {
         std::fs::write(&pi, r#"{"packages": ["npm:pi-web-access@0.32.0"]}"#).unwrap();
         std::env::set_var("JISHU_PI_SETTINGS", &pi);
 
-        // 前置：任务看板确实是 required——否则这条用例测不到要测的东西。
+        // 前置：Mermaid 渲染件确实是 required——否则这条用例测不到要测的东西。
         assert!(crate::agent::plugin::market::is_required_plugin(
-            "session.task-board"
+            "session.mermaid-render"
         ));
-        assert!(!adapter_cascadable("session.task-board"));
+        assert!(!adapter_cascadable("session.mermaid-render"));
         assert!(!adapter_cascadable("jishu-self"), "核心引擎不可禁用");
         assert!(adapter_cascadable("session.usage"));
 
@@ -1123,7 +1174,7 @@ mod tests {
         sync_registry_face(&[], &["npm:pi-web-access@0.32.0".to_string()], None).unwrap();
         rebuild_adaptations(&[
             (
-                "session.task-board".to_string(),
+                "session.mermaid-render".to_string(),
                 vec![("npm:pi-web-access".to_string(), None)],
             ),
             (
@@ -1140,21 +1191,21 @@ mod tests {
         assert_eq!(
             cascaded,
             vec!["pi-web-access".to_string(), "session.usage".to_string()],
-            "闸门与普通适配件级联停用；required 的任务看板不在其中"
+            "闸门与普通适配件级联停用；required 件不在其中"
         );
         let disabled = crate::agent::plugin::load_plugin_config().disabled;
         assert!(disabled.iter().any(|x| x == "pi-web-access"));
         assert!(disabled.iter().any(|x| x == "session.usage"));
         assert!(
-            !disabled.iter().any(|x| x == "session.task-board"),
+            !disabled.iter().any(|x| x == "session.mermaid-render"),
             "required 件保持启用"
         );
         // 对账重跑：没有可再停的，结果不变。
         reconcile_cascade().unwrap();
         let disabled = crate::agent::plugin::load_plugin_config().disabled;
         assert!(disabled.iter().any(|x| x == "pi-web-access"));
-        assert!(!disabled.iter().any(|x| x == "session.task-board"));
-        // 恢复：精确反启联动停的那两个；任务看板从头到尾没动过。
+        assert!(!disabled.iter().any(|x| x == "session.mermaid-render"));
+        // 恢复：精确反启联动停的那两个；required 件从头到尾没动过。
         let (_, restored) = set_extension_active("npm:pi-web-access").unwrap();
         let mut restored = restored;
         restored.sort();
@@ -1165,6 +1216,71 @@ mod tests {
 
         std::env::remove_var("JISHU_HUB_HOME");
         std::env::remove_var("JISHU_PI_SETTINGS");
+        std::env::remove_var("JISHU_EXTENSIONS_DB");
+    }
+
+    /// v0.10.0：落库的派生值 adapted 在适配件退役后失真——回正到该包当前的
+    /// 内置预置（待办清单：session）；没有预置的包回到 pending 且清掉过期的
+    /// 判定说明；仍有适配件的行、用户结论行（noneeded）不在回收面。
+    #[test]
+    fn stale_stored_adapted_verdict_falls_back_to_current_preset_or_pending() {
+        let guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _tmp = test_db(&guard);
+        ensure_schema().unwrap();
+        let insert = |key: &str, verdict: &str, note: &str| {
+            // pkg_key 形态与 sync_registry_face 一致：`npm:<包目录>`。
+            let pkg_key = format!("npm:{key}");
+            with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO extensions (source, pkg_key, display, builtin, state, gui_verdict, verdict_note, updated_at)
+                     VALUES (?1, ?2, ?3, 0, 'active', ?4, ?5, 0)",
+                    rusqlite::params![pkg_key, pkg_key, key, verdict, note],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        let todo = "@juicesharp/rpiv-todo";
+        insert(todo, "adapted", "过期：任务看板适配");
+        insert("third-party/plain", "adapted", "过期说明");
+        insert("third-party/decided", "noneeded", "用户结论");
+        insert("third-party/live", "adapted", "");
+        rebuild_adaptations(&[(
+            "session.user-view".to_string(),
+            vec![("npm:third-party/live".to_string(), None)],
+        )])
+        .unwrap();
+
+        normalize_stale_adapted_verdicts().unwrap();
+
+        let row = |key: &str| -> (String, Option<String>) {
+            with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT gui_verdict, verdict_note FROM extensions WHERE pkg_key = ?1",
+                    [format!("npm:{key}")],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+                )?)
+            })
+            .unwrap()
+        };
+        let (_, verdict, note) = crate::agent::jishu_self::builtin_gui_verdicts()
+            .into_iter()
+            .find(|(key, _, _)| key == &format!("npm:{todo}"))
+            .cloned()
+            .expect("待办清单应有内置判定预置");
+        assert_eq!(row(todo), (verdict.clone(), Some(note.clone())));
+        assert_eq!(row("third-party/plain"), ("pending".to_string(), None));
+        assert_eq!(
+            row("third-party/decided"),
+            ("noneeded".to_string(), Some("用户结论".to_string())),
+            "用户结论不动"
+        );
+        assert_eq!(row("third-party/live").0, "adapted", "仍有适配件的行不动");
+        // 幂等：再跑一遍不变。
+        normalize_stale_adapted_verdicts().unwrap();
+        assert_eq!(row(todo), (verdict.clone(), Some(note.clone())));
         std::env::remove_var("JISHU_EXTENSIONS_DB");
     }
 }

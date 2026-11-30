@@ -33,33 +33,22 @@ pub fn run(cli: Cli) -> ExitCode {
 
 fn dispatch(cmd: Commands, ctx: &ExecutionContext) -> Result<(), CliError> {
     match cmd {
-        Commands::Agents { action } => commands::orchestrator::agents::run(action, ctx),
+        Commands::Agents { action } => commands::agents::run(action, ctx),
         Commands::Chat { action } => commands::agent::chat::run(action, ctx),
         Commands::Doctor { fix, format, only } => {
             commands::doctor::run(fix, &format, only.as_deref(), ctx)
         }
-        Commands::Plan { action } => commands::orchestrator::plan::run(action, ctx),
-        Commands::Task { action } => commands::orchestrator::task::run(action, ctx),
-        Commands::Event { action } => commands::orchestrator::event::run(action, ctx),
         Commands::Run {
             prompt,
             agent,
             project,
         } => commands::agent::run::run(&prompt, agent.as_deref(), &project, ctx),
         Commands::Model { action } => commands::agent::model::run(action, ctx),
-        Commands::Daemon { action } => commands::orchestrator::daemon::run(action, ctx),
-        Commands::Evolve {
-            plan,
-            project,
-            dry_run,
-        } => commands::orchestrator::evolve::run(plan.as_deref(), &project, dry_run, ctx),
         Commands::Acp { action } => commands::acp::run(action, ctx),
         Commands::Plugins { action } => commands::plugins::run(action, ctx),
         Commands::Extensions { action } => commands::extensions::run(action, ctx),
-        Commands::TaskArtifact { action } => {
-            commands::task_artifact::run_task_artifact(action, ctx)
-        }
         Commands::Memory { action } => commands::memory::run(action, ctx),
+        Commands::Memo { action } => commands::memo::run(action, ctx),
         Commands::Mcp { action } => commands::mcp::run(action, ctx),
         Commands::Skill { action } => commands::skill::run(action, ctx),
     }

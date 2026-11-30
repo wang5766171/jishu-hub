@@ -3,7 +3,8 @@
 //! 把「允许吗？」决策统一为可组合的 waterfall 链（DSH tools/pre-execute 语义
 //! 对应物；DEVELOP_READ §6 目标态）。铁律：策略**拥有决策就短路返回
 //! Allow/Deny**；否则**必须委托下家**；全链 Delegate = 交给既有交互路径
-//! （弹 UI / 无头默认拒绝）。
+//! （弹 UI；非交互的 CLI 阻塞运行没有审批通道，由 agent_runtime 直接回写
+//! 拒绝）。
 //!
 //! 单调性取舍（02 §2.1）：v1 用顺序折叠——从前往后第一个拥有决策者生效，
 //! 天然满足「Deny 不可被后续翻转」；策略顺序即配置语义。
@@ -12,22 +13,13 @@
 //! 拦截；链挂在**审批决策点**（agent 原生审批请求到达时先过链再决定是否
 //! 打扰用户）。`PRE_EXECUTION_INTERCEPTION` 能力位留给进程内/fork 钩子路径
 //! （需求1 P-2 将以 beforeToolCall 真实声明）。
+//!
+//! v0.10.0：决策通道枚举（无头任务 / 任务编排器两档）与只对这两档有意义的
+//! 内置策略（无头拒绝、节点 payload 门、高风险门）随现有任务实现清除。
+//! 当前到达策略链的审批请求全部来自交互会话，上下文里不再带通道位。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-
-/// 决策通道：审批请求来自哪条执行路径。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecisionChannel {
-    /// 交互会话（GUI chat）——Delegate 可弹 UI 打扰用户。
-    Interactive,
-    /// 无头任务（HeadlessTask）——无用户在场，Delegate 等价拒绝。
-    /// 预留：headless 流水线通道（v0.8.0 需求1 框架面，未接线）。
-    #[allow(dead_code)]
-    HeadlessTask,
-    /// 编排器节点派发——Delegate 等待编排器审批流。
-    Orchestrator,
-}
 
 /// 审批动作三分类（wire 语义，对齐 normalized::ApprovalKind）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,25 +35,19 @@ pub enum ApprovalKindWire {
 /// 决策上下文：策略唯一输入（不可变快照，策略无副作用）。
 #[derive(Debug, Clone)]
 pub struct ApprovalContext {
-    /// 预留：无头通道策略件读取（HeadlessDenyPolicy 接线时启用）。
-    #[allow(dead_code)]
-    pub channel: DecisionChannel,
     pub kind: ApprovalKindWire,
     pub session_id: String,
-    /// 动作标识（工具名 / 节点标题等，LowRisk 判定用）。
+    /// 动作标识（工具名，LowRisk 判定用）。
     pub tool: Option<String>,
     pub payload: serde_json::Value,
-    /// 编排器通道的事实位（其余通道忽略）：
-    /// - `payload_declares`：节点 payload 自身声明需要审批；
-    /// - `high_risk`：节点风险判定。
-    pub payload_declares: bool,
-    pub high_risk: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyDecision {
     Allow,
-    /// 预留：策略链直接拒绝（当前链产物仅 Allow/Delegate，Deny 经 HeadlessDenyPolicy）。
+    /// 策略链直接拒绝。v0.10.0：无头拒绝策略随任务实现清除后，当前没有内置
+    /// 策略产出 Deny；变体是链契约的一部分（DEVELOP_READ §6「短路 Allow /
+    /// Deny」），三个 transport 的路由都接它，后续接入产出 Deny 的策略即生效。
     #[allow(dead_code)]
     Deny,
     Delegate,
@@ -125,26 +111,8 @@ impl std::fmt::Debug for PolicyChain {
 }
 
 // ---------------------------------------------------------------------------
-// 内置策略（v1 五个 + 编排器档位门控两个）
+// 内置策略
 // ---------------------------------------------------------------------------
-
-#[allow(dead_code)]
-/// 无头通道拒绝：HeadlessTask → Deny；其余委托。替换 agent_runtime 无头
-/// 会话审批的硬编码自动拒绝（挂载点 1 生效后该分支成为防御断言）。
-pub struct HeadlessDenyPolicy;
-
-impl ApprovalPolicy for HeadlessDenyPolicy {
-    fn id(&self) -> &'static str {
-        "headless-deny"
-    }
-    fn evaluate(&self, ctx: &ApprovalContext) -> PolicyDecision {
-        if ctx.channel == DecisionChannel::HeadlessTask {
-            PolicyDecision::Deny
-        } else {
-            PolicyDecision::Delegate
-        }
-    }
-}
 
 /// 低风险自动放行：动作经 tool_view 分类为已知只读类（FileRead/Search/Think）
 /// → Allow；未知一律委托弹窗（保守：只放行已知读类）。
@@ -167,7 +135,7 @@ impl ApprovalPolicy for LowRiskAutoAllowPolicy {
     }
 }
 
-/// 直接放行（编排器 Never 档 / 测试用）。
+/// 直接放行（完全访问档）。
 pub struct AlwaysAllowPolicy;
 
 impl ApprovalPolicy for AlwaysAllowPolicy {
@@ -180,7 +148,7 @@ impl ApprovalPolicy for AlwaysAllowPolicy {
 }
 
 #[allow(dead_code)]
-/// 直接委托（即弹窗/等审批；编排器 Always 档 / 测试用）。
+/// 直接委托（即弹窗；测试用）。
 pub struct AlwaysAskPolicy;
 
 impl ApprovalPolicy for AlwaysAskPolicy {
@@ -193,8 +161,9 @@ impl ApprovalPolicy for AlwaysAskPolicy {
 }
 
 /// 会话内 Once 记忆：同会话同动作（kind + 规范化 payload 键）已批准过 →
-/// Allow；否则委托。v1 为进程内记忆（HashSet），跨重启不保留——编排器通道
-/// 的持久化 Once 由 store 支撑的 StoreOncePolicy 承担。
+/// Allow；否则委托。记忆经 `OnceMemory` trait 注入：交互会话默认链挂的是
+/// SQLite 默认记忆（跨重启有效，v0.8.1 M4 起；回写见 [`remember_for_session`]），
+/// 测试注入内存实现。
 pub struct OnceApprovalPolicy {
     session: String,
     memory: Arc<dyn crate::agent::policy_store::OnceMemory>,
@@ -313,10 +282,11 @@ pub fn for_ask_always_session(_session_id: &str) -> PolicyChain {
 ///   的 --tools 机制），与变更前审批同链——写类弹窗由用户亲自拒绝
 /// - 未知值 → 保守走智能审批链
 pub fn for_session_tool_mode(agent_id: &str, session_id: &str) -> PolicyChain {
-    chain_for_tool_mode(
-        crate::hub::load_agent_tool_mode(agent_id).as_deref(),
-        session_id,
-    )
+    let mode = crate::hub::load_agent_tool_mode(agent_id).unwrap_or_else(|e| {
+        log::warn!("[policy] 读不到 {agent_id} 的工具模式，按没设置过处理：{e}");
+        None
+    });
+    chain_for_tool_mode(mode.as_deref(), session_id)
 }
 
 /// 纯函数分派（单测面）：mode 缺省/未知与 full 同为完全访问。
@@ -328,69 +298,29 @@ fn chain_for_tool_mode(mode: Option<&str>, session_id: &str) -> PolicyChain {
     }
 }
 
-#[allow(dead_code)]
-/// 无头会话默认链（经注册表挂会话记忆）。
-pub fn for_headless_session(session_id: &str) -> PolicyChain {
-    PolicyChain::new(vec![
-        Box::new(OnceApprovalPolicy::new(
-            session_id,
-            crate::agent::policy_store::default_memory(),
-        )),
-        Box::new(LowRiskAutoAllowPolicy),
-        Box::new(HeadlessDenyPolicy),
-    ])
-}
-
-// ---------------------------------------------------------------------------
-// 编排器档位门控（挂载点 3；同语义替换 execute.rs 内联 match）
-// ---------------------------------------------------------------------------
-
-/// payload 声明门：节点 payload 自身声明需要审批 → Delegate；否则 Allow。
-/// （对应内联 match 的 `Never => payload_requires_approval`。）
-pub struct PayloadGatePolicy;
-
-impl ApprovalPolicy for PayloadGatePolicy {
-    fn id(&self) -> &'static str {
-        "payload-gate"
-    }
-    fn evaluate(&self, ctx: &ApprovalContext) -> PolicyDecision {
-        if ctx.payload_declares {
-            PolicyDecision::Delegate
-        } else {
-            PolicyDecision::Allow
-        }
-    }
-}
-
-/// 高风险门：high_risk → Delegate；否则 Allow（对应 `OnHighRisk => high_risk`）。
-pub struct HighRiskGatePolicy;
-
-impl ApprovalPolicy for HighRiskGatePolicy {
-    fn id(&self) -> &'static str {
-        "high-risk-gate"
-    }
-    fn evaluate(&self, ctx: &ApprovalContext) -> PolicyDecision {
-        if ctx.high_risk {
-            PolicyDecision::Delegate
-        } else {
-            PolicyDecision::Allow
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn ctx(channel: DecisionChannel, tool: Option<&str>) -> ApprovalContext {
+    fn ctx(tool: Option<&str>) -> ApprovalContext {
         ApprovalContext {
-            channel,
             kind: ApprovalKindWire::Other,
             session_id: "s1".into(),
             tool: tool.map(str::to_string),
             payload: serde_json::json!({}),
-            payload_declares: false,
-            high_risk: false,
+        }
+    }
+
+    /// 测试用拒绝策略：产出 Deny，用来验链的单调性（内置策略当前没有产出
+    /// Deny 的——见 `PolicyDecision::Deny` 注释）。
+    struct DenyAllPolicy;
+
+    impl ApprovalPolicy for DenyAllPolicy {
+        fn id(&self) -> &'static str {
+            "deny-all"
+        }
+        fn evaluate(&self, _ctx: &ApprovalContext) -> PolicyDecision {
+            PolicyDecision::Deny
         }
     }
 
@@ -402,52 +332,38 @@ mod tests {
         ]);
         // 只读工具：always-ask 委托 → low-risk 放行。
         assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::Interactive, Some("read"))),
+            chain.evaluate(&ctx(Some("read"))),
             ChainOutcome::Allow("low-risk-auto-allow")
         );
         // 未知工具：全链委托。
-        assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::Interactive, Some("bash"))),
-            ChainOutcome::Delegate
-        );
+        assert_eq!(chain.evaluate(&ctx(Some("bash"))), ChainOutcome::Delegate);
         // 空链全委托。
         assert_eq!(
-            PolicyChain::empty().evaluate(&ctx(DecisionChannel::Interactive, None)),
+            PolicyChain::empty().evaluate(&ctx(None)),
             ChainOutcome::Delegate
         );
     }
 
     #[test]
     fn deny_cannot_be_flipped_by_later_policies() {
-        let chain = PolicyChain::new(vec![
-            Box::new(HeadlessDenyPolicy),
-            Box::new(AlwaysAllowPolicy),
+        let chain = PolicyChain::new(vec![Box::new(DenyAllPolicy), Box::new(AlwaysAllowPolicy)]);
+        // 第一个拥有决策者生效：deny 短路，后面的 allow 翻不了。
+        assert_eq!(
+            chain.evaluate(&ctx(Some("read"))),
+            ChainOutcome::Deny("deny-all")
+        );
+        // Deny 排在放行之后则轮不到它：前面的 low-risk 已短路。
+        let late = PolicyChain::new(vec![
+            Box::new(LowRiskAutoAllowPolicy),
+            Box::new(DenyAllPolicy),
         ]);
         assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::HeadlessTask, Some("read"))),
-            ChainOutcome::Deny("headless-deny")
-        );
-        // 同链对交互通道：deny 委托 → always-allow。
-        assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::Interactive, Some("bash"))),
-            ChainOutcome::Allow("always-allow")
-        );
-    }
-
-    #[test]
-    fn headless_deny_only_targets_headless_channel() {
-        let p = HeadlessDenyPolicy;
-        assert_eq!(
-            p.evaluate(&ctx(DecisionChannel::HeadlessTask, None)),
-            PolicyDecision::Deny
+            late.evaluate(&ctx(Some("read"))),
+            ChainOutcome::Allow("low-risk-auto-allow")
         );
         assert_eq!(
-            p.evaluate(&ctx(DecisionChannel::Interactive, None)),
-            PolicyDecision::Delegate
-        );
-        assert_eq!(
-            p.evaluate(&ctx(DecisionChannel::Orchestrator, None)),
-            PolicyDecision::Delegate
+            late.evaluate(&ctx(Some("bash"))),
+            ChainOutcome::Deny("deny-all")
         );
     }
 
@@ -456,23 +372,20 @@ mod tests {
         let p = LowRiskAutoAllowPolicy;
         for tool in ["read", "grep", "glob", "thinking"] {
             assert_eq!(
-                p.evaluate(&ctx(DecisionChannel::Interactive, Some(tool))),
+                p.evaluate(&ctx(Some(tool))),
                 PolicyDecision::Allow,
                 "{tool}"
             );
         }
         for tool in ["bash", "write", "edit", "unknown", "webfetch"] {
             assert_eq!(
-                p.evaluate(&ctx(DecisionChannel::Interactive, Some(tool))),
+                p.evaluate(&ctx(Some(tool))),
                 PolicyDecision::Delegate,
                 "{tool}"
             );
         }
         // 无工具名 → 委托（保守）。
-        assert_eq!(
-            p.evaluate(&ctx(DecisionChannel::Interactive, None)),
-            PolicyDecision::Delegate
-        );
+        assert_eq!(p.evaluate(&ctx(None)), PolicyDecision::Delegate);
     }
 
     #[test]
@@ -486,7 +399,7 @@ mod tests {
             Box::new(LowRiskAutoAllowPolicy),
         ]);
         // 首次：委托。
-        let first = ctx(DecisionChannel::Interactive, Some("bash"));
+        let first = ctx(Some("bash"));
         assert_eq!(chain.evaluate(&first), ChainOutcome::Delegate);
         // 记录批准后：同会话同动作形状 → once 命中放行。
         memory.remember_once("s1", &OnceApprovalPolicy::action_key(&first));
@@ -494,33 +407,13 @@ mod tests {
         // 不同会话不共享记忆。
         let other_session = ApprovalContext {
             session_id: "s2".into(),
-            ..ctx(DecisionChannel::Interactive, Some("bash"))
+            ..ctx(Some("bash"))
         };
         assert_eq!(chain.evaluate(&other_session), ChainOutcome::Delegate);
         // 只读工具即使无记忆也被 low-risk 放行（链顺序语义）。
         assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::Interactive, Some("grep"))),
+            chain.evaluate(&ctx(Some("grep"))),
             ChainOutcome::Allow("low-risk-auto-allow")
-        );
-    }
-
-    #[test]
-    fn headless_task_chain_denies_unknown_and_allows_readonly() {
-        let chain = PolicyChain::new(vec![
-            Box::new(OnceApprovalPolicy::new(
-                "s1",
-                std::sync::Arc::new(crate::agent::policy_store::InMemoryOnceMemory::new()),
-            )),
-            Box::new(LowRiskAutoAllowPolicy),
-            Box::new(HeadlessDenyPolicy),
-        ]);
-        assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::HeadlessTask, Some("read"))),
-            ChainOutcome::Allow("low-risk-auto-allow")
-        );
-        assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::HeadlessTask, Some("bash"))),
-            ChainOutcome::Deny("headless-deny")
         );
     }
 
@@ -530,10 +423,10 @@ mod tests {
         // 委托弹窗——即使此前写入过「始终允许」记忆（该档链不挂 Once）。
         let chain = for_ask_always_session("s-ask-always");
         assert_eq!(
-            chain.evaluate(&ctx(DecisionChannel::Interactive, Some("read"))),
+            chain.evaluate(&ctx(Some("read"))),
             ChainOutcome::Allow("low-risk-auto-allow")
         );
-        let write = ctx(DecisionChannel::Interactive, Some("bash"));
+        let write = ctx(Some("bash"));
         assert_eq!(chain.evaluate(&write), ChainOutcome::Delegate);
         remember_for_session("s-ask-always", &write);
         assert_eq!(chain.evaluate(&write), ChainOutcome::Delegate);
@@ -544,7 +437,7 @@ mod tests {
         // 真实链路：到达（Delegate 弹窗）登记 → 「始终允许」取回同形状回写 →
         // 同动作再次到达经 Once 命中。形状（tool/kind/payload 键）任一侧漂移
         // 记忆即失效——曾因回写侧 tool=None 兜底导致「始终允许」无效。
-        let mut arrival = ctx(DecisionChannel::Interactive, Some("bash"));
+        let mut arrival = ctx(Some("bash"));
         // session_id 与链/记忆桶一致（evaluate 有 ctx.session_id == policy.session 前置）。
         arrival.session_id = "s-roundtrip".into();
         arrival.payload =
@@ -579,26 +472,5 @@ mod tests {
         other_tool.payload =
             serde_json::json!({ "tool": "write", "summary": "x", "mode": "smart" });
         assert_eq!(chain.evaluate(&other_tool), ChainOutcome::Delegate);
-    }
-
-    #[test]
-    fn orchestrator_gates_match_inline_match_semantics() {
-        // Never：payload 未声明 → 放行；声明 → 委托。
-        let never = PolicyChain::new(vec![Box::new(PayloadGatePolicy)]);
-        let mut c = ctx(DecisionChannel::Orchestrator, None);
-        assert_eq!(never.evaluate(&c), ChainOutcome::Allow("payload-gate"));
-        c.payload_declares = true;
-        assert_eq!(never.evaluate(&c), ChainOutcome::Delegate);
-        // OnHighRisk：低风险放行，高风险委托。
-        let on_high = PolicyChain::new(vec![Box::new(HighRiskGatePolicy)]);
-        let mut c2 = ctx(DecisionChannel::Orchestrator, None);
-        assert_eq!(on_high.evaluate(&c2), ChainOutcome::Allow("high-risk-gate"));
-        c2.high_risk = true;
-        assert_eq!(on_high.evaluate(&c2), ChainOutcome::Delegate);
-        // Always：空链委托。
-        assert_eq!(
-            PolicyChain::empty().evaluate(&ctx(DecisionChannel::Orchestrator, None)),
-            ChainOutcome::Delegate
-        );
     }
 }

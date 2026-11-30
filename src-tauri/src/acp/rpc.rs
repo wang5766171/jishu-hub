@@ -1,3 +1,9 @@
+//! ACP stdio 服务端的 JSON-RPC 2.0 帧类型与写出辅助（`server.rs` 的协议
+//! 封装层：请求 / 响应 / 错误 / 通知四个结构 + 构造函数）。
+//!
+//! 纯移动（零逻辑变更）：原位于任务编排器子树的 `daemon/rpc.rs`，随任务
+//! 编排器清除迁至此处——它是 `jishu acp start` 的协议帧，与任务编排无关。
+
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 

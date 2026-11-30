@@ -6,6 +6,7 @@
 //! Distinct from `acp_runtime.rs` which is the Tauri-internal mpsc-based
 //! runtime for spawning agents within the desktop app.
 
+pub mod rpc;
 pub mod server;
 pub mod session;
 

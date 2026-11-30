@@ -141,11 +141,9 @@ pub const CORE_PLUGIN_IDS: [&str; 1] = [super::JISHU_SELF_AGENT_ID];
 /// 系统插件 id 清单（v0.9.0 需求1 二期）：hub 随包分发、启动幂等重部署——
 /// 卸载/编辑无意义（下次启动即恢复），plugin_remove 拒绝、前端隐藏入口；
 /// 可禁用（mcp-resolver 禁用 = MCP 服务总开关，见 mcp_inject）。
-pub const SYSTEM_PLUGIN_IDS: [&str; 11] = [
+pub const SYSTEM_PLUGIN_IDS: [&str; 9] = [
     "mcp-resolver",
     "skill-resolver",
-    "task-requirements",
-    "task-plan",
     // v0.9.0 需求22：预置核心引擎指南（jishu CLI / MCP 创建 / Skill 创建）。
     "jishu-cli-guide",
     "mcp-create-tool",
@@ -416,8 +414,8 @@ fn plugin_display_name(id: &str) -> String {
 /// 前端实现（`src/features/session-kernel/plugins`）按 id 对齐；此处登记
 /// 描述符供统一插件管理面展示与启停持久化。**注册纪律**：前端实现未落地
 /// 的 id 不登记（插件页不出现无实现的开关）——`session.html-render` 随 M4
-/// 增补。`session.flow` 已 C5-slice1 组合化为 `session.task-board`（经
-/// BUILTIN_COMPOSED_MANIFESTS 装配），此处不再登记。
+/// 增补。任务流程类能力（原 `session.flow` 及其后继的任务看板）已随现有
+/// 任务实现清除（v0.10.0），此处不登记。
 pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)] {
     &[
         // (id, display_name)——display_name 为兜底文案，插件页按 id 走 i18n。
@@ -441,20 +439,24 @@ pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)]
         //（开关=池总闸、配置面 maxPool=池深）；实现全在 Rust（preconnect.rs），
         // 前端描述符仅承担管理面（开关/配置/详情），mounts 为空。
         ("session.agent-preconnect", "Agent 预连接"),
+        // v0.10.0 需求2：步骤会话右缘的任务面板（仅当该会话属于某个任务步骤时出现；
+        // 数据取指挥台查询命令）。任务能力一律经插件挂载点进入，内核不含任务分支；
+        // 不登记的话插件页的启用集里没有它，面板会被启用过滤摘掉。
+        ("session.command-center-step", "任务步骤面板"),
     ]
 }
 
 /// pi 扩展工具兜底集（v0.9.2 需求7 fail-safe）：清单聚合结果为空时回落，
-/// 宁可"关不掉"不可"流程死"（历史教训：lock_requirement 缺失致需求讨论停摆）。
+/// 宁可"关不掉"不可"流程死"（历史教训：闸门清单里缺了某个流程必需的工具，
+/// 整个流程停摆）。
 /// v0.9.5 需求5：自研 request_user_input / dispatch_subagent /
 /// list_subagent_models 下线，兜底集换为等价新集合（ask_user_question /
 /// subagent / bg_wait）+ 新纳管包工具（todo / mcp / mcpScript）；lens 可
 /// 禁用能力不进兜底。
-pub const DEFAULT_PI_TOOLS: [&str; 9] = [
+/// v0.10.0：任务流程的三个工具（lock_requirement / commit_plan /
+/// dispatch_to_node）随现有任务实现清除——注册它们的扩展已不存在。
+pub const DEFAULT_PI_TOOLS: [&str; 6] = [
     "ask_user_question",
-    "lock_requirement",
-    "commit_plan",
-    "dispatch_to_node",
     "subagent",
     "bg_wait",
     "todo",
@@ -774,16 +776,10 @@ pub type PluginFactory = fn() -> Box<dyn AgentPlugin + Send + Sync>;
 /// 内建自适应插件清单（v0.8.1 需求10）：hub 内嵌 TOML（含 [pi_extension]
 /// 与 [tool] 双段），启动时部署到 ~/.jishu-hub/agents/ 与 pi extensions 目录。
 /// 这些是 hub 分发的能力插件——与用户自建 manifest 同一装载管线，但不可卸载。
+/// （任务流程的两个能力插件——需求讨论 / 流程规划——已随现有任务实现
+/// 清除，回收见 `RETIRED_BUILTIN_PLUGINS`。）
 pub fn builtin_adaptive_plugins() -> Vec<(&'static str, &'static str)> {
     vec![
-        (
-            "task-requirements",
-            include_str!("../../resources/plugins/task-requirements/plugin.toml"),
-        ),
-        (
-            "task-plan",
-            include_str!("../../resources/plugins/task-plan/plugin.toml"),
-        ),
         // v0.9.2 需求7：交互问答纯闸门插件（v0.9.5 需求5 改治 npm 包
         // rpiv-ask-user-question 的 ask_user_question，热插拔）。
         (
@@ -894,14 +890,18 @@ pub fn skill_resolver_plugin_toml() -> String {
     )
 }
 
-/// 退役内建插件 id 清单（幂等回收用）。v0.9.5 需求11：mcp-adapter——
-/// pi 1.1.0 原生 MCP client 落地，adapter 桥接层退役（D0 开源优先）。
-const RETIRED_BUILTIN_PLUGINS: &[&str] = &["mcp-adapter"];
+/// 退役内建插件 id 清单（幂等回收用）。
+/// - v0.9.5 需求11：mcp-adapter——pi 1.1.0 原生 MCP client 落地，adapter
+///   桥接层退役（D0 开源优先）。
+/// - v0.10.0：task-requirements / task-plan——原任务流程的需求讨论 / 流程
+///   规划两个能力插件，随现有任务实现清除；它们曾是市场推荐件，用户机器
+///   上可能已物化成 toml。
+const RETIRED_BUILTIN_PLUGINS: &[&str] = &["mcp-adapter", "task-requirements", "task-plan"];
 
 /// 部署内建自适应插件与 MCP 解析器（幂等——文件已存在且内容一致则跳过）。
 /// 仅写 manifest TOML 到 agents 目录（与用户自建走同一装载管线）；
-/// pi 扩展入口文件由 task_plan.rs 的 conductor 部署管线管理（v1 过渡：
-/// conductor 仍为单一 TS 文件，插件 TOML 引用其函数名的入口约定在 v2 拆分）。
+/// pi 扩展入口文件由 pi_deploy 部署管线与 extension_deploy 的随包单文件
+/// 扩展通道管理，本函数不碰。
 pub fn ensure_builtin_adaptive_plugins() {
     let dir = super::manifest::manifest_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -918,7 +918,7 @@ pub fn ensure_builtin_adaptive_plugins() {
     }
     let statics = builtin_adaptive_plugins();
     // v0.9.7 需求3 C3.4：只物化 curated required 集（agents/pi-package 形态）。
-    // 非必需件（task-requirements/task-plan/pi-lens 等推荐件）默认不落盘
+    // 非必需件（pi-lens 等推荐件）默认不落盘
     // = 不在 plugin_list = 市场可见可装；已物化的不覆盖（尊重改造）。
     let required_ids = market::required_agent_ids();
     let required_pi = market::required_pi_package_ids();
@@ -992,7 +992,7 @@ pub fn builtin_plugin_specs() -> Vec<(PluginFactory, bool)> {
 fn builtin_agent_description(id: &str) -> Option<String> {
     Some(
         match id {
-            "jishu-self" => "内置智能体（内嵌 Pi 引擎，机枢 agent 本体，含任务流程编排能力）",
+            "jishu-self" => "内置智能体（内嵌 Pi 引擎，机枢 agent 本体，可作为任务指挥台的分派者或执行者）",
             "claude-code" => "Claude Code 接入适配器（经 ACP 通道驱动官方 CLI）",
             "codex" => "Codex 接入适配器（经 app-server 协议驱动官方 CLI）",
             "opencode" => "OpenCode 接入适配器（第三方开源编码智能体）",
@@ -1484,7 +1484,7 @@ mod tests {
         assert!(file.mcp.is_none()); // 解析器是 server 本体，[mcp] 会自指
         assert!(file.tool.is_none());
         assert!(is_system_plugin("mcp-resolver"));
-        assert!(is_system_plugin("task-requirements"));
+        assert!(is_system_plugin("pi-lens"));
         assert!(!is_system_plugin("user-tool"));
     }
 
@@ -1555,14 +1555,26 @@ mod tests {
         let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         std::env::set_var("JISHU_HUB_HOME", tmp.path());
-        ensure_builtin_adaptive_plugins();
+        // v0.10.0：已退役内建插件（需求讨论 / 流程规划——原任务流程的两个
+        // 能力插件）在用户机器上可能已物化成 toml；清单移除后必须回收，否则
+        // 它们会以用户插件形态继续装载。预置残留再跑部署。
         let dir = super::super::manifest::manifest_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("task-requirements.toml"), "# residue").unwrap();
+        std::fs::write(dir.join("task-plan.toml"), "# residue").unwrap();
+        ensure_builtin_adaptive_plugins();
+        for retired in ["task-requirements", "task-plan"] {
+            assert!(
+                !dir.join(format!("{retired}.toml")).exists(),
+                "已退役内建插件 {retired} 的残留未被回收"
+            );
+        }
         // v0.9.7 需求3 C3.4：收敛后只物化 curated required 集——
-        // task-requirements/task-plan/pi-lens（编程推荐件）默认不落盘。
+        // pi-lens（编程推荐件）默认不落盘。
         let deployed: Vec<&str> = SYSTEM_PLUGIN_IDS
             .iter()
             .copied()
-            .filter(|id| !matches!(*id, "task-requirements" | "task-plan" | "pi-lens"))
+            .filter(|id| *id != "pi-lens")
             .collect();
         for id in &deployed {
             assert!(
@@ -1570,12 +1582,10 @@ mod tests {
                 "{id} should be deployed"
             );
         }
-        for id in ["task-requirements", "task-plan", "pi-lens"] {
-            assert!(
-                !dir.join(format!("{id}.toml")).exists(),
-                "{id} should NOT be deployed by default (market/recommendation item)"
-            );
-        }
+        assert!(
+            !dir.join("pi-lens.toml").exists(),
+            "pi-lens should NOT be deployed by default (market/recommendation item)"
+        );
         // 全部已部署系统 manifest 解析且校验合法；指南插件为 [skill] 声明形态。
         for id in &deployed {
             let toml_src = std::fs::read_to_string(dir.join(format!("{id}.toml"))).unwrap();
@@ -1704,27 +1714,17 @@ mod tests {
         let declared = vec![
             (
                 "interactive-qa".to_string(),
-                vec!["request_user_input".to_string()],
+                vec!["ask_user_question".to_string()],
             ),
-            (
-                "task-requirements".to_string(),
-                vec!["lock_requirement".to_string()],
-            ),
-            ("task-plan".to_string(), vec!["commit_plan".to_string()]),
+            ("jishu-subagent".to_string(), vec!["subagent".to_string()]),
             (
                 "dup-plugin".to_string(),
-                vec!["request_user_input".to_string()],
+                vec!["ask_user_question".to_string()],
             ),
         ];
-        let disabled: HashSet<String> = ["task-plan".to_string()].into_iter().collect();
+        let disabled: HashSet<String> = ["jishu-subagent".to_string()].into_iter().collect();
         let merged = merge_pi_extension_tools(&declared, &disabled);
-        assert_eq!(
-            merged,
-            vec![
-                "request_user_input".to_string(),
-                "lock_requirement".to_string()
-            ]
-        );
+        assert_eq!(merged, vec!["ask_user_question".to_string()]);
         // 全禁用 → 空（调用方兜底 DEFAULT_PI_TOOLS）
         let all_disabled: HashSet<String> = declared.iter().map(|(id, _)| id.clone()).collect();
         assert!(merge_pi_extension_tools(&declared, &all_disabled).is_empty());

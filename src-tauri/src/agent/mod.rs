@@ -325,25 +325,6 @@ const HEALTH_CACHE_TTL_MS: i64 = 60_000;
 /// - 命令行：`jishu-hub`(CLI) / `jishu agent`(TUI)
 pub const JISHU_SELF_AGENT_ID: &str = "jishu-self";
 
-/// `TaskInstance.planner_agent_id` 的历史遗留别名（下划线）。
-///
-/// 该字段的 SQL 列默认值长期是 `'jishu_agent'`（`task_launch.rs`），与 registry 的
-/// `jishu-self` 不相等。既有数据库里已存在带此值的行，**仅改默认字面量无法回填旧行**，
-/// 故必须在解析层归一化，见 [`normalize_agent_id`]。
-pub const LEGACY_JISHU_AGENT_ALIAS: &str = "jishu_agent";
-
-/// 把可能来自历史数据/外部输入的 agent id 归一为 registry 可查的权威 id。
-///
-/// 目前只处理 `jishu_agent` → `jishu-self` 这一个别名；未知值原样返回，
-/// 由调用方按"查不到"处理。
-pub fn normalize_agent_id(raw: &str) -> &str {
-    if raw == LEGACY_JISHU_AGENT_ALIAS {
-        JISHU_SELF_AGENT_ID
-    } else {
-        raw
-    }
-}
-
 impl AgentRegistry {
     pub fn new() -> Self {
         // v0.8.1 需求2：装载统一走插件管线——内建插件工厂清单注入（替换原
@@ -819,7 +800,7 @@ mod tests {
             jishu.available_version.as_deref(),
             Some(crate::agent::jishu_self::PI_AGENT_VERSION)
         );
-        // v0.7.4 需求3 M1/M2：内建标志与任务模式能力位经 adapter 声明。
+        // v0.7.4 需求3 M1：内建标志经 adapter 声明。
         assert!(jishu.builtin, "jishu-self should declare is_builtin");
         // v0.7.4 需求4：会话页思考档位选择器按 thinking_levels 声明显隐
         //（adapter 驱动，未来 agent 支持动态档位时只需声明即可出现）。
@@ -828,13 +809,16 @@ mod tests {
             7,
             "jishu-self declares the pi level set"
         );
+        // 能力位经 adapter 声明（序列化为十进制串）：落盘回执位——发送防丢账
+        // 按它生效（chat.rs send_message），不按 agent id 分支。
         let jishu_caps = jishu
             .capabilities
             .parse::<u64>()
             .expect("capabilities decimal string");
         assert!(
-            AgentCapabilities::from_bits_retain(jishu_caps).contains(AgentCapabilities::TASK_MODE),
-            "jishu-self should declare TASK_MODE"
+            AgentCapabilities::from_bits_retain(jishu_caps)
+                .contains(AgentCapabilities::PERSISTED_RECEIPT),
+            "jishu-self should declare PERSISTED_RECEIPT"
         );
 
         // v0.7.4：模型推荐目录由 adapter 声明（前端按目录渲染候选，无 agentId 分支）。

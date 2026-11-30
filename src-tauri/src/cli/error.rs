@@ -22,9 +22,6 @@ pub enum CliError {
     #[error("aborted")]
     Aborted,
 
-    #[error("orchestrator error: {0}")]
-    Orchestrator(String),
-
     #[error("permission denied: {0}")]
     Permission(String),
 
@@ -38,14 +35,14 @@ impl CliError {
     ///   2   - invalid argument
     ///   3   - not found
     ///   4   - agent unhealthy
-    ///   5   - daemon / permission / orchestrator
+    ///   5   - daemon / permission
     ///   130 - SIGINT (aborted)
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::InvalidArg(_) => 2,
             Self::NotFound(_) => 3,
             Self::AgentUnhealthy(_) => 4,
-            Self::Daemon(_) | Self::Permission(_) | Self::Orchestrator(_) => 5,
+            Self::Daemon(_) | Self::Permission(_) => 5,
             Self::Aborted => 130,
             Self::Io(_) | Self::Serde(_) | Self::Internal(_) => 1,
         }

@@ -31,17 +31,13 @@ const BUILTIN_COMPOSED_MANIFESTS: &[(&str, &str)] = &[
         "session.desktop-notify",
         include_str!("../../../resources/composed-plugins/desktop-notify.toml"),
     ),
-    // v0.9.3 需求13 C4：pipeline 型样例（编排定义可视化；运行时驱动 C4-slice-2）。
+    // v0.9.3 需求13 C4：pipeline 型样例（编排定义可视化）。
     (
         "session.video-maker",
         include_str!("../../../resources/composed-plugins/video-maker.toml"),
     ),
-    // v0.9.3 需求13 C5-slice1：任务看板自 session.flow 组合化（task 源 ×
-    // render.task-board × dock；内置 TS 插件随之退役）。
-    (
-        "session.task-board",
-        include_str!("../../../resources/composed-plugins/task-board.toml"),
-    ),
+    // （任务看板 session.task-board 已随现有任务实现清除——回收见
+    // RETIRED_BUILTIN_COMPOSED。）
     // 需求14 M5 批1：html/interaction 自 TS 内置件组合化（mermaid 先例——
     // 组件经渲染键注册，描述符/挂载由本清单承载）。
     (
@@ -87,13 +83,37 @@ const BUILTIN_THEME_PLUGINS: &[(&str, &str, &str)] = &[(
     include_str!("../../../resources/composed-plugins/theme-midnight.css"),
 )];
 
+/// 已退役的内置组合插件 id（v0.10.0，幂等回收用）：`session.task-board`
+/// 任务看板——task 源，数据来自已清除的任务图，渲染键 render.task-board 也
+/// 随之退役。它曾是 curated required 件，每台机器上都物化过；清单与市场
+/// 条目移除后必须回收用户侧目录，否则残留清单会以用户插件形态继续装载，
+/// 指向已不存在的数据源与渲染件。
+const RETIRED_BUILTIN_COMPOSED: &[&str] = &["session.task-board"];
+
 /// 幂等部署内置组合清单（lib.rs 启动调用）。
-/// v0.9.7 需求3 C3：**只物化 curated required 集**（默认安装 20 件中的
+/// v0.9.7 需求3 C3：**只物化 curated required 集**（默认安装集中的
 /// composed 形态）——非必需件不落盘 = 不在 plugin_list = 市场可见可装；
 /// 用户已物化的非必需件**不覆盖**（尊重改造）、不删除；必需件保留覆写
 /// 自愈（系统语义）。phase-divider 随需求2 去阶段化退出默认集（已物化
 /// 用户侧残留不删——市场不再提供，重启后由 plugin_list 照常呈现）。
+/// v0.10.0：先回收 [`RETIRED_BUILTIN_COMPOSED`]——整目录删除。内置件是
+/// 系统语义（必需件每次启动覆写重部署，用户改造须经「另存为」新插件），
+/// 该目录里没有需要保留的用户数据。
 pub fn ensure_builtin_composed_manifests() {
+    for retired in RETIRED_BUILTIN_COMPOSED {
+        let dir = composed_plugins_root().join(retired);
+        if !dir.exists() {
+            continue;
+        }
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {
+                log::info!("[composition] retired builtin composed plugin removed: {retired}")
+            }
+            Err(e) => {
+                log::warn!("[composition] cannot remove retired builtin composed {retired}: {e}")
+            }
+        }
+    }
     let required = market::required_composed_ids();
     for (id, toml) in BUILTIN_COMPOSED_MANIFESTS {
         let dir = composed_plugins_root().join(id);
@@ -457,15 +477,14 @@ pub fn validate_composed_guards(id: &str, value: &toml::Value) -> Result<(), Str
     // 仍装得上、装载期才死（SKILL 承诺「非法组合安装即拒」兑现不了）。
     // 内核侧附加裁决一并镜像：无源挂载（app-theme/app-overlay）不得带源；
     // app-theme 必须带 [theme]；[theme] 必须配 app-theme。
+    // v0.10.0：task 源（数据来自任务图）随现有任务实现清除，三个挂载位的
+    // 合法源同步摘除——内核矩阵已无该源，留着会让 task 源件装得上、装载即死。
     const COMPOSED_MOUNT_SOURCES: &[(&str, &[&str])] = &[
         ("block-renderer", &["code-block", "block-type"]),
         ("rail-widget", &["messages", "turns", "stream-state"]),
-        ("dock-panel", &["messages", "turns", "stream-state", "task"]),
-        (
-            "sidebar-panel",
-            &["messages", "turns", "stream-state", "task"],
-        ),
-        ("menu", &["messages", "turns", "stream-state", "task"]),
+        ("dock-panel", &["messages", "turns", "stream-state"]),
+        ("sidebar-panel", &["messages", "turns", "stream-state"]),
+        ("menu", &["messages", "turns", "stream-state"]),
         ("composer-trailing", &["messages", "turns", "stream-state"]),
         ("event-hook", &["signal"]),
         ("tool-output", &["tool-result"]),
@@ -777,7 +796,8 @@ pub fn resolve_pipeline_stages(
     Ok(out)
 }
 
-/// 按插件 id 取展开后的流水线（`/jishu-pipeline` 扩展命令经 hub_invoke 消费）。
+/// 按插件 id 取展开后的流水线（经 hub_invoke 的 `composed_plugin_pipeline`
+/// 命令消费——pi 扩展按插件 id 同步取阶段声明）。
 pub fn composed_pipeline_by_id(id: &str) -> Result<serde_json::Value, String> {
     let manifest = composed_session_manifests()
         .into_iter()
@@ -883,6 +903,77 @@ component = "@file:component.js"
 mount = "block-renderer"
 "#
         )
+    }
+
+    /// v0.10.0：已退役内置组合件（任务看板）的物化残留——启动部署时整目录
+    /// 回收；同目录下的用户插件不受影响；必需内置件照常物化；重复执行无副作用。
+    #[test]
+    fn ensure_retires_materialized_task_board_residue() {
+        let _guard = lock_env();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let root = composed_plugins_root();
+        let retired = root.join("session.task-board");
+        std::fs::create_dir_all(&retired).unwrap();
+        std::fs::write(
+            retired.join("plugin.toml"),
+            "[plugin]\nid = \"session.task-board\"\n",
+        )
+        .unwrap();
+        save_composed_manifest(
+            "session.user-keep",
+            &code_block_toml("session.user-keep", &["k1"]),
+        )
+        .unwrap();
+
+        ensure_builtin_composed_manifests();
+
+        assert!(!retired.exists(), "退役内置件的物化目录未被回收");
+        assert!(
+            root.join("session.user-keep").is_dir(),
+            "用户插件不得被误删"
+        );
+        assert!(
+            root.join("session.mermaid-render")
+                .join("plugin.toml")
+                .is_file(),
+            "必需内置件应照常物化"
+        );
+        ensure_builtin_composed_manifests();
+        assert!(!retired.exists());
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// v0.10.0 守卫：内置组合清单不得再声明 task 源（数据来自已清除的任务
+    /// 图）与阶段模板（已退役，阶段一律显式声明）——task 源件没有后端数据
+    /// 可喂，模板件在 Rust 侧本就被 resolve_pipeline_stages 拒绝。
+    #[test]
+    fn builtin_composed_manifests_carry_no_task_source_or_retired_template() {
+        for (id, toml_src) in BUILTIN_COMPOSED_MANIFESTS {
+            let value: toml::Value = toml_src.parse().unwrap();
+            let source_type = value
+                .get("source")
+                .and_then(|s| s.get("type"))
+                .and_then(|t| t.as_str());
+            assert_ne!(source_type, Some("task"), "{id} 仍声明 task 源");
+            let stages = value
+                .get("pipeline")
+                .and_then(|p| p.get("stages"))
+                .and_then(|s| s.as_array())
+                .map(|s| s.as_slice())
+                .unwrap_or(&[]);
+            for (index, stage) in stages.iter().enumerate() {
+                assert!(
+                    stage.get("template").is_none(),
+                    "{id} 阶段 {} 仍引用已退役的阶段模板",
+                    index + 1
+                );
+            }
+            if !stages.is_empty() {
+                resolve_pipeline_stages(&serde_json::to_value(&value).unwrap())
+                    .unwrap_or_else(|e| panic!("{id} 流水线须可展开: {e}"));
+            }
+        }
     }
 
     /// 需求14 M1（02 §3.3）：用户插件之间同语言互斥（fail loud 指认先装者）；

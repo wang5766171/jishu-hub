@@ -1,11 +1,11 @@
 use clap::{Parser, Subcommand};
 
-/// Jishu — jishu-self agent + multi-agent orchestrator CLI.
+/// Jishu — jishu-self agent CLI.
 #[derive(Parser, Debug)]
 #[command(
     name = "jishu-cli",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Jishu agent and multi-agent orchestrator"
+    about = "Jishu agent"
 )]
 pub struct Cli {
     /// Output results as JSON-lines.
@@ -49,24 +49,6 @@ pub enum Commands {
         only: Option<String>,
     },
 
-    /// Manage plans.
-    Plan {
-        #[command(subcommand)]
-        action: PlanAction,
-    },
-
-    /// Manage tasks within a plan.
-    Task {
-        #[command(subcommand)]
-        action: TaskAction,
-    },
-
-    /// Query events.
-    Event {
-        #[command(subcommand)]
-        action: EventAction,
-    },
-
     /// Execute a single prompt (non-interactive).
     Run {
         /// The prompt to send.
@@ -87,27 +69,6 @@ pub enum Commands {
         action: ModelAction,
     },
 
-    /// Daemon management.
-    Daemon {
-        #[command(subcommand)]
-        action: DaemonAction,
-    },
-
-    /// Evolve the current project using an orchestrator plan.
-    Evolve {
-        /// Path to the plan file.
-        #[arg(long)]
-        plan: Option<String>,
-
-        /// Project path.
-        #[arg(long, default_value = ".")]
-        project: String,
-
-        /// Dry run: show what would be done without executing.
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     /// ACP (Agent Communication Protocol) bridge.
     Acp {
         #[command(subcommand)]
@@ -126,17 +87,16 @@ pub enum Commands {
         action: ExtensionAction,
     },
 
-    /// Task artifacts for tool plugins (lock-requirement/commit-plan).
-    #[command(name = "task-artifact")]
-    TaskArtifact {
-        #[command(subcommand)]
-        action: TaskArtifactAction,
-    },
-
     /// Project memory shared across agents (key-value store).
     Memory {
         #[command(subcommand)]
         action: MemoryAction,
+    },
+
+    /// Manage layered long-term memory (global and project layers).
+    Memo {
+        #[command(subcommand)]
+        action: MemoAction,
     },
 
     /// Hub MCP aggregation server and agent config injection
@@ -242,105 +202,6 @@ pub enum ChatAction {
     },
 }
 
-// ── Plan ─────────────────────────────────────────────────────────────────────
-
-#[derive(Subcommand, Debug)]
-pub enum PlanAction {
-    /// Create a new plan.
-    Create {
-        /// Plan name.
-        name: String,
-
-        /// Plan description.
-        #[arg(long)]
-        description: Option<String>,
-    },
-
-    /// List all plans.
-    List,
-
-    /// Show plan details and task status.
-    Show {
-        /// Plan ID.
-        plan_id: String,
-    },
-
-    /// Delete a plan.
-    Delete {
-        /// Plan ID.
-        plan_id: String,
-    },
-}
-
-// ── Task ─────────────────────────────────────────────────────────────────────
-
-#[derive(Subcommand, Debug)]
-pub enum TaskAction {
-    /// Add a task to a plan.
-    Add {
-        /// Plan ID.
-        #[arg(long)]
-        plan: String,
-
-        /// Task description.
-        description: String,
-    },
-
-    /// Update task status.
-    Update {
-        /// Task ID.
-        task_id: String,
-
-        /// New status (pending, in-progress, done, failed).
-        #[arg(long)]
-        status: String,
-    },
-
-    /// List tasks in a plan.
-    List {
-        /// Plan ID.
-        plan_id: String,
-    },
-
-    /// Find a task instance by session ID.
-    Find {
-        /// Session ID to look up.
-        #[arg(long)]
-        session: String,
-
-        /// Project root path (defaults to current directory).
-        #[arg(long, default_value = ".")]
-        project: String,
-    },
-}
-
-// ── Event ────────────────────────────────────────────────────────────────────
-
-#[derive(Subcommand, Debug)]
-pub enum EventAction {
-    /// Query events with optional filters.
-    Query {
-        /// Filter by event type.
-        #[arg(long)]
-        r#type: Option<String>,
-
-        /// Filter by agent.
-        #[arg(long)]
-        agent: Option<String>,
-
-        /// Limit number of results.
-        #[arg(long, default_value = "50")]
-        limit: usize,
-    },
-
-    /// Tail events in real time.
-    Tail {
-        /// Filter by event type.
-        #[arg(long)]
-        r#type: Option<String>,
-    },
-}
-
 // ── Model ────────────────────────────────────────────────────────────────────
 
 #[derive(Subcommand, Debug)]
@@ -353,27 +214,6 @@ pub enum ModelAction {
         /// Target model as `<provider>/<model>` (see `list`).
         target: String,
     },
-}
-
-// ── Daemon ───────────────────────────────────────────────────────────────────
-
-#[derive(Subcommand, Debug)]
-pub enum DaemonAction {
-    /// Start the daemon.
-    Start {
-        /// Run in the background.
-        #[arg(long)]
-        detach: bool,
-    },
-
-    /// Stop the daemon.
-    Stop,
-
-    /// Show daemon status.
-    Status,
-
-    /// Restart the daemon.
-    Restart,
 }
 
 // ── ACP ──────────────────────────────────────────────────────────────────────
@@ -521,55 +361,6 @@ pub enum PluginAction {
     },
 }
 
-// ── Task artifact（v0.8.1 需求10：自适应插件 CLI 形态）───────────────────────
-
-#[derive(Subcommand, Debug)]
-pub enum TaskArtifactAction {
-    /// Lock the discussed requirements into structured artifacts.
-    #[command(name = "lock-requirement")]
-    LockRequirement {
-        /// Requirement title.
-        #[arg(long)]
-        title: String,
-
-        /// Goal statement.
-        #[arg(long)]
-        goal: String,
-
-        /// Scope items, semicolon-separated.
-        #[arg(long)]
-        scope: String,
-
-        /// Acceptance criteria, semicolon-separated.
-        #[arg(long)]
-        acceptance: String,
-
-        /// Project path.
-        #[arg(long, default_value = ".")]
-        project: String,
-
-        /// Task id (defaults to free-<unix-ts>).
-        #[arg(long)]
-        task_id: Option<String>,
-    },
-
-    /// Commit a flow plan proposal as structured artifacts.
-    #[command(name = "commit-plan")]
-    CommitPlan {
-        /// Plan nodes as JSON.
-        #[arg(long)]
-        nodes: String,
-
-        /// Project path.
-        #[arg(long, default_value = ".")]
-        project: String,
-
-        /// Task id (defaults to free-<unix-ts>).
-        #[arg(long)]
-        task_id: Option<String>,
-    },
-}
-
 // ── Memory（v0.8.1 需求8 P1：项目记忆 KV）────────────────────────────────────
 
 #[derive(Subcommand, Debug)]
@@ -616,6 +407,159 @@ pub enum MemoryAction {
         /// Key.
         #[arg(long)]
         key: String,
+    },
+}
+
+// ── Memo（v0.10.0 需求1：分层记忆，自动化写入面）──────────────────────────────
+// 帮助文案（`///` 文档注释）只写英文（help_text_carries_no_internal_notes 守卫）；
+// 出处与内部编号留在普通 `//` 注释里。
+
+#[derive(Subcommand, Debug)]
+pub enum MemoAction {
+    /// Add a topic memory file and append its overview row.
+    Add {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path (default: JISHU_PROJECT_PATH, then auto-detected
+        /// from the current directory).
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Topic file name (the ".md" suffix is optional).
+        #[arg(long)]
+        file: String,
+
+        /// One-line summary.
+        #[arg(long)]
+        summary: String,
+
+        /// Tag (repeatable).
+        #[arg(long = "tag")]
+        tag: Vec<String>,
+
+        /// Memory content as plain text.
+        #[arg(long)]
+        content: Option<String>,
+
+        /// Read the content from a file.
+        #[arg(long)]
+        from_file: Option<String>,
+
+        /// Overwrite an existing file with the same name.
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Append a timestamped section to an existing topic file.
+    Append {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Topic file name.
+        #[arg(long)]
+        file: String,
+
+        /// Text to append.
+        #[arg(long)]
+        content: Option<String>,
+
+        /// Read the text from a file.
+        #[arg(long)]
+        from_file: Option<String>,
+    },
+
+    /// List memory entries as an overview table.
+    List {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
+    },
+
+    /// Print the full content of one topic file.
+    Show {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Topic file name.
+        #[arg(long)]
+        file: String,
+    },
+
+    /// Search file names, summaries, tags and content.
+    Search {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Keyword (case-insensitive substring).
+        #[arg(long)]
+        keyword: String,
+    },
+
+    /// Delete a topic file and its overview row.
+    Delete {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Topic file name.
+        #[arg(long)]
+        file: String,
+    },
+
+    /// Rename a topic file and its overview row.
+    Rename {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Current topic file name.
+        #[arg(long)]
+        file: String,
+
+        /// New topic file name.
+        #[arg(long)]
+        to: String,
+    },
+
+    /// Reconcile files and overview rows (adds missing rows, reports stale
+    /// ones; exits non-zero when stale rows remain).
+    Check {
+        /// Use the global layer.
+        #[arg(long)]
+        global: bool,
+
+        /// Project root path.
+        #[arg(long)]
+        project: Option<String>,
     },
 }
 

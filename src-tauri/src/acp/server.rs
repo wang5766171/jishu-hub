@@ -1,5 +1,5 @@
+use super::rpc;
 use super::session::AcpSession;
-use crate::orchestrator::daemon::rpc;
 use std::io::{BufRead, Write};
 
 /// Run the ACP server over stdio, speaking JSON-RPC 2.0.

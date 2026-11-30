@@ -30,7 +30,7 @@ impl AcpSession {
     /// Process a prompt message and return a list of normalized events.
     ///
     /// For v0.6.0 this is a stub that echoes the message back. Future versions
-    /// will route through the orchestrator / agent system.
+    /// will route through the agent runtime.
     pub fn prompt(&mut self, message: String) -> Vec<NormalizedEvent> {
         let mut events = Vec::new();
 
@@ -42,7 +42,7 @@ impl AcpSession {
         }
 
         // Stub: echo the message back. Real implementation will delegate to
-        // the orchestrator via ChatRequest.
+        // the agent runtime via ChatRequest.
         let _ = &self.cwd;
         let _ = &self.model;
         events.push(NormalizedEvent::TextDelta {
