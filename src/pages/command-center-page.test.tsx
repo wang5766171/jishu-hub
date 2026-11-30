@@ -3,7 +3,7 @@
  * 右栏只在有需要处理的事时出现。
  */
 import type { ComponentProps } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
@@ -108,9 +108,55 @@ describe("CommandCenterPage", () => {
     expect(screen.getAllByRole("button", { name: "新建任务" })).toHaveLength(1);
   });
 
-  it("有任务但没选：右栏提示从左侧选一个", async () => {
-    installBackend(invokeMock, { tasks: [makeTask()] });
+  it("有任务、没带任务进入：不用点列表，右栏直接是最近有动静的那个任务（v0.10.0 公司实测反馈第 11 条，用户：「默认进入最近的一个任务中」）", async () => {
+    const later = makeTask({
+      id: "task-2",
+      title: "重构设置页",
+      goal: "把设置页重构成两栏",
+      updated_at: makeTask().updated_at + 5000,
+    });
+    installBackend(invokeMock, {
+      tasks: [makeTask(), later],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: later, steps: [] }) },
+    });
+    const { container } = renderPage();
+    // 落在 task-2 上：右栏是它的目标，左栏里它那一行高亮。
+    expect(await screen.findByText(/把设置页重构成两栏/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /重构设置页/ })).toHaveAttribute("data-selected", "true");
+    expect(screen.getByRole("button", { name: /给登录页加验证码/ })).not.toHaveAttribute("data-selected", "true");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }]);
+    expect(screen.queryByText(/从左侧选择一个任务/)).toBeNull();
+    expect(screen.queryByText(/还没有任务/)).toBeNull();
+    expect(container.querySelector('[data-page="command-center"]')).not.toBeNull();
+  });
+
+  it("点「新建任务」赶在任务清单前面：清单到了不抢——表单照旧开着；取消后才提示「从左侧选择一个任务」", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "command_center_list_tasks") {
+        await gate;
+        return [makeTask()];
+      }
+      return base(cmd, args);
+    });
     renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    await act(async () => {
+      release();
+    });
+    // 清单到了：左栏里有任务，表单还开着，没有被「自动落在最近的任务上」带跑。
+    expect(await screen.findByRole("button", { name: /给登录页加验证码/ })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(screen.queryByText(/给登录页加图形验证码/)).toBeNull();
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    // 没有选中的任务了：右栏提示从左侧选一个（不是「还没有任务」）。
     expect(await screen.findByText(/从左侧选择一个任务/)).toBeInTheDocument();
     expect(screen.queryByText(/还没有任务/)).toBeNull();
   });
@@ -200,18 +246,22 @@ describe("CommandCenterPage", () => {
     expect(rowTwo.querySelector('[data-attention="true"]')).toBeNull();
     expect(rowTwo.querySelector("[data-row-light]")).toBeNull();
 
+    // 进页面时已经自动落在最近有动静的那个任务上（两个一样新 → 清单里靠前的 task-1）并读了它的详情；
     // 点第二行 → 选中它并读它的详情。
     fireEvent.click(rowTwo);
-    await waitFor(() => expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }]));
+    await waitFor(() =>
+      expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-1" }, { taskId: "task-2" }]),
+    );
     expect(container.querySelector('[data-page="command-center"]')).not.toBeNull();
   });
 
-  it("选中任务 → 加载详情并渲染目标、验收标准与每个步骤及其状态文案", async () => {
+  it("只有一个任务：进页面就落在它上面（不用点）→ 加载详情并渲染目标、验收标准与每个步骤及其状态文案", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
     const { container } = renderPage();
     const row = await screen.findByRole("button", { name: /给登录页加验证码/ });
-    // 点之前没有读详情。
-    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+    // 没带任务进来：清单到了自动落在最近有动静的任务上，详情跟着读。
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-1" }]));
+    expect(row).toHaveAttribute("data-selected", "true");
 
     fireEvent.click(row);
     expect(await screen.findByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();

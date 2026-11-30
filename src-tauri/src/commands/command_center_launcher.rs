@@ -1248,6 +1248,8 @@ mod tests {
             dispatcher_provider: None,
             dispatcher_model: None,
             executor_agent_id: Some(EXECUTOR.to_string()),
+            // 这个用例测的是默认的确认门：不勾「自动执行」。
+            auto_run: false,
             known_projects: vec![KnownProject {
                 path: PROJECT.to_string(),
                 name: "alpha".to_string(),

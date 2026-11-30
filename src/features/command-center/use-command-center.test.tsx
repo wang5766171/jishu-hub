@@ -3,7 +3,13 @@
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pickNeighborTask, useCommandCenterState, useCommandCenterStepForSession } from "./use-command-center";
+import {
+  pickMostRecentTask,
+  pickNeighborTask,
+  useCommandCenterState,
+  useCommandCenterStepForSession,
+} from "./use-command-center";
+import { lastViewedTask, rememberViewedTask } from "@/lib/command-center-nav";
 import { COMMAND_CENTER_EVENT } from "./use-command-center-events";
 import { argsOf, installBackend } from "./__fixtures__/mock-backend";
 import { makeDetail, makeStepInfo, makeTask } from "./__fixtures__/test-data";
@@ -143,7 +149,6 @@ describe("useCommandCenterState", () => {
         stuck_threshold_secs: 120,
         max_parallel_steps: 2,
         dispatch_timeout_secs: 600,
-        confirm_plan: true,
       });
     });
 
@@ -163,7 +168,6 @@ describe("useCommandCenterState", () => {
           stuck_threshold_secs: 120,
           max_parallel_steps: 2,
           dispatch_timeout_secs: 600,
-          confirm_plan: true,
         },
       },
     ]);
@@ -202,6 +206,7 @@ describe("useCommandCenterState", () => {
         dispatcherProvider: null,
         dispatcherModel: null,
         executorAgentId: "claude_code",
+        autoRun: false,
       });
     });
 
@@ -215,6 +220,7 @@ describe("useCommandCenterState", () => {
         dispatcherProvider: null,
         dispatcherModel: null,
         executorAgentId: "claude_code",
+        autoRun: false,
       },
     ]);
     expect(result.current.selectedTaskId).toBe("task-new");
@@ -397,5 +403,155 @@ describe("useCommandCenterState：开始执行与删除任务（v0.10.0 评审 R
     expect(result.current.projectLabel("d:/work/test/")).toBe("test（work）");
     expect(result.current.projectLabel("/home/me/other")).toBe("other");
     expect(result.current.projectLabel(null)).toBeNull();
+  });
+});
+
+describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）", () => {
+  /** task-2 比 task-1 晚 5 秒有动静。 */
+  const twoTasks = () => [
+    makeTask(),
+    makeTask({ id: "task-2", title: "另一个任务", updated_at: makeTask().updated_at + 5000 }),
+  ];
+
+  beforeEach(() => {
+    eventMock.handlers.clear();
+    rememberViewedTask(null);
+    installBackend(invokeMock, {
+      tasks: twoTasks(),
+      details: {
+        "task-1": makeDetail(),
+        "task-2": makeDetail({ task: makeTask({ id: "task-2", title: "另一个任务" }) }),
+      },
+    });
+  });
+
+  it("没带任务进入：任务清单到了就落在最近有动静的那个任务上（updated_at 最大），并记为「看过」", async () => {
+    const { result } = renderHook(() => useCommandCenterState());
+
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
+    expect(lastViewedTask()).toBe("task-2");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }]);
+    expect(result.current.detail?.task.id).toBe("task-2");
+  });
+
+  it("带着任务 id 进入：照旧落它（哪怕别的任务更有动静）", async () => {
+    const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-1" }));
+
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.selectedTaskId).toBe("task-1");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-1" }]);
+  });
+
+  it("带的任务 id 已经不在清单里（比如被删了）→ 落到最近有动静的，不对着「任务不存在」", async () => {
+    const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-gone" }));
+
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("task-2"));
+    expect(result.current.detailError).toBeNull();
+  });
+
+  it("任务清单到之前人已经点了「新建」→ 不抢：表单照旧开着，不选任务", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = invokeMock.getMockImplementation()!;
+    const rows = twoTasks();
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "command_center_list_tasks") {
+        await gate;
+        return rows;
+      }
+      return base(cmd, args);
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+
+    act(() => {
+      result.current.startCreating();
+    });
+    expect(result.current.creating).toBe(true);
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.tasks).toHaveLength(2);
+    expect(result.current.creating).toBe(true);
+    expect(result.current.selectedTaskId).toBeNull();
+  });
+
+  it("任务清单到之前人已经点了自己想看的任务 → 不抢", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = invokeMock.getMockImplementation()!;
+    const rows = twoTasks();
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "command_center_list_tasks") {
+        await gate;
+        return rows;
+      }
+      return base(cmd, args);
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+
+    act(() => {
+      result.current.selectTask("task-1");
+    });
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.selectedTaskId).toBe("task-1");
+  });
+
+  it("清单第一次读失败：不落地；之后读成功了再落", async () => {
+    const good = installBackend;
+    installBackend(invokeMock, { tasks: twoTasks(), fail: { command_center_list_tasks: "库被占用" } });
+    const { result } = renderHook(() => useCommandCenterState());
+
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    expect(result.current.selectedTaskId).toBeNull();
+
+    good(invokeMock, {
+      tasks: twoTasks(),
+      details: { "task-2": makeDetail({ task: makeTask({ id: "task-2", title: "另一个任务" }) }) },
+    });
+    emit({});
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
+    expect(result.current.listError).toBeNull();
+  });
+
+  it("人选了自己想看的任务之后清单再变：不动人的选中（落点只在「没有选中的任务」时才定）", async () => {
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
+
+    act(() => {
+      result.current.selectTask("task-1");
+    });
+    // 模拟 task-2 又有动静之后任务层发来变更事件。
+    installBackend(invokeMock, {
+      tasks: [
+        makeTask(),
+        makeTask({ id: "task-2", title: "另一个任务", updated_at: makeTask().updated_at + 50_000 }),
+      ],
+      details: { "task-1": makeDetail() },
+    });
+    emit({ task_id: "task-2" });
+    await waitFor(() => expect(result.current.tasks[1]?.updated_at).toBe(makeTask().updated_at + 50_000));
+    expect(result.current.selectedTaskId).toBe("task-1");
+  });
+
+  it("pickMostRecentTask：updated_at 最大的；一样新时取清单里靠前的；空清单给 null", () => {
+    const a = makeTask({ id: "a", updated_at: 10 });
+    const b = makeTask({ id: "b", updated_at: 30 });
+    const c = makeTask({ id: "c", updated_at: 30 });
+    expect(pickMostRecentTask([a, b, c])?.id).toBe("b");
+    expect(pickMostRecentTask([b, c, a])?.id).toBe("b");
+    expect(pickMostRecentTask([a])?.id).toBe("a");
+    expect(pickMostRecentTask([])).toBeNull();
   });
 });

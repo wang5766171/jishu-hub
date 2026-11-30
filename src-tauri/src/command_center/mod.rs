@@ -34,8 +34,8 @@
 //! 介入**（建任务、重新分派、取消、打断、推进、重试、跳过、改审批档）。方案怎么变成
 //! 步骤行在 `plan_build.rs`。
 //!
-//! 方案落地是「方案先确认再执行」（R1 甲，`confirm.rs`）的状态源头：开着
-//! `confirm_plan` 时，方案一落库任务就写成 `Confirming`，要等人点「开始执行」。
+//! 方案落地是「方案先确认再执行」（R1 甲，`confirm.rs`）的状态源头：任务没勾
+//! 「自动执行」时，方案一落库任务就写成 `Confirming`，要等人点「开始执行」。
 //!
 //! 从异步结果写回任务行（方案、放弃、重新分派）一律「比较后再写」（D1）：等分派者
 //! 回话的这几分钟里任务可能被取消 / 删除，落地那一刻以任务**此刻**的状态为准——
@@ -120,6 +120,7 @@ impl CommandCenterService {
             dispatcher_session_id: None,
             executor_agent_id: clean(&req.executor_agent_id),
             plan_summary: None,
+            auto_run: req.auto_run,
             created_at: now,
             updated_at: now,
             finished_at: None,
@@ -444,7 +445,6 @@ impl CommandCenterService {
         dispatcher_output: &str,
     ) -> Result<Task, String> {
         let now = self.now();
-        let settings = self.db(|s| s.get_settings()).await?;
         let mut used: Vec<String> = Vec::new();
         let mut real: HashMap<String, String> = HashMap::new();
         for p in plan {
@@ -467,9 +467,10 @@ impl CommandCenterService {
             }
         }
         next.plan_summary = Some(plan_summary(&steps));
-        // R1：开着确认门时方案落地 ≠ 开始执行，任务停在「方案待确认」。
-        let awaiting = settings.confirm_plan;
-        next.status = confirm::status_after_plan(&settings, &steps, false);
+        // R1：没勾「自动执行」时方案落地 ≠ 开始执行，任务停在「方案待确认」；勾了的直接开始
+        // （v0.10.0 公司实测反馈轮第 1 条：按任务记，不再是一个全局开关）。
+        let awaiting = !next.auto_run;
+        next.status = confirm::status_after_plan(!next.auto_run, &steps, false);
         next.updated_at = now;
         let listing = steps
             .iter()
@@ -538,15 +539,15 @@ impl CommandCenterService {
         final_steps.extend(skipped.iter().cloned());
         final_steps.extend(insert.iter().cloned());
         final_steps.sort_by_key(|s| s.position);
-        let settings = self.db(|s| s.get_settings()).await?;
         let mut next = task;
         next.plan_summary = Some(plan_summary(&final_steps));
-        // R1：新方案里还有没开始的步骤，就再过一次确认门；已经在跑的照常跑。
+        // R1：新方案里还有没开始的步骤，就再过一次确认门（任务勾了「自动执行」的不再确认）；
+        // 已经在跑的照常跑。
         let queued = final_steps
             .iter()
             .filter(|s| s.status == StepStatus::Queued)
             .count();
-        next.status = confirm::status_after_plan(&settings, &final_steps, true);
+        next.status = confirm::status_after_plan(!next.auto_run, &final_steps, true);
         next.updated_at = now;
         let stored = next.clone();
         let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();

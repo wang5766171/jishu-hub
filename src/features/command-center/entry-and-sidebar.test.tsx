@@ -1,13 +1,13 @@
 /**
- * 入口跳转（v0.10.0 评审 R4 ②）与侧栏入口（评审 S1）。
+ * 入口跳转（v0.10.0 评审 R4 ②；公司实测反馈轮第 11 条修订，用户裁决「甲」）与侧栏入口（评审 S1）。
  *
- * 跳转：先问「哪些任务需要你处理」，有就带着第一个的 id 打开指挥台（页面会选中它），
- * 没有或问不到就不带任务打开。侧栏入口：带字、带「需要你处理」的任务数，点击与
- * 标题栏入口走同一条路。
+ * 跳转：先问「哪些任务需要你处理」，有就带着第一个的 id 打开指挥台（页面会选中它）；
+ * 没有 → 带着上次看过的任务打开（这次运行内）；都没看过或问不到就不带任务打开，
+ * 页面自己落在最近有动静的任务上。侧栏入口：带字、带「需要你处理」的任务数，点击走这条路。
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openCommandCenter, onCommandCenterNav } from "@/lib/command-center-nav";
+import { openCommandCenter, onCommandCenterNav, rememberViewedTask } from "@/lib/command-center-nav";
 import { openCommandCenterAtAttention } from "./attention-jump";
 import { CommandCenterSidebarEntry } from "./components/sidebar-entry";
 import { ChatSidebar } from "@/pages/chat-sidebar";
@@ -32,9 +32,11 @@ function listenNav() {
   return { seen, off };
 }
 
-describe("入口跳转：落到第一个需要你处理的任务", () => {
+describe("入口跳转：需要你处理的优先，没有落上次看过的，都没有就不带任务", () => {
   beforeEach(() => {
     invokeMock.mockReset();
+    // 「上次看过的任务」记在模块里：每条用例从「这次运行还没看过」开始。
+    rememberViewedTask(null);
   });
 
   it("有需要你处理的任务 → 带着第一个的 id 打开", async () => {
@@ -48,12 +50,30 @@ describe("入口跳转：落到第一个需要你处理的任务", () => {
     expect(seen).toEqual([{ taskId: "task-9" }]);
   });
 
-  it("没有需要你处理的任务 → 不带任务打开（保持上次的选中）", async () => {
+  it("没有需要你处理的任务、这次运行也没看过任务 → 不带任务打开（页面落到最近有动静的那个）", async () => {
     invokeMock.mockImplementation(async () => []);
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
     expect(seen).toEqual([{}]);
+  });
+
+  it("没有需要你处理的任务、但这次运行里看过某个任务 → 带着它打开（用户：「默认进入最近的一个任务中」）", async () => {
+    rememberViewedTask("task-4");
+    invokeMock.mockImplementation(async () => []);
+    const { seen, off } = listenNav();
+    await openCommandCenterAtAttention();
+    off();
+    expect(seen).toEqual([{ taskId: "task-4" }]);
+  });
+
+  it("需要你处理的优先于上次看过的（用户答「甲」）", async () => {
+    rememberViewedTask("task-4");
+    invokeMock.mockImplementation(async () => ["task-9"]);
+    const { seen, off } = listenNav();
+    await openCommandCenterAtAttention();
+    off();
+    expect(seen).toEqual([{ taskId: "task-9" }]);
   });
 
   it("查不到（命令失败）→ 照样打开，不带任务，不抛出", async () => {

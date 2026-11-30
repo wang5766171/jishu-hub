@@ -274,6 +274,7 @@ fn sample_task(tier: Tier) -> Task {
         dispatcher_session_id: None,
         executor_agent_id: Some(EXECUTOR.into()),
         plan_summary: None,
+        auto_run: false,
         created_at: 1,
         updated_at: 1,
         finished_at: None,

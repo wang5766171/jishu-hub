@@ -77,13 +77,7 @@ async fn full_auto_high_risk_approval_goes_to_the_user_instead_of_auto_approving
 #[tokio::test]
 async fn confirm_plan_keeps_every_step_queued_across_ticks_until_start_task() {
     let h = Harness::new();
-    h.svc
-        .set_settings(CcSettings {
-            confirm_plan: true,
-            ..CcSettings::default()
-        })
-        .unwrap();
-    let task = h.create(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::FullAuto).await;
     let steps = h
         .dispatch_plan(
             &task.id,
@@ -113,7 +107,7 @@ async fn confirm_plan_keeps_every_step_queued_across_ticks_until_start_task() {
     assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
 
     // 不在等确认的任务不能「开始执行」（另一个任务还在分派中）。
-    let other = h.create(Tier::FullAuto).await;
+    let other = h.create_gated(Tier::FullAuto).await;
     let error = h.svc.start_task(&other.id).await.unwrap_err();
     assert!(error.starts_with(ERR_TASK_NOT_CONFIRMABLE), "{error}");
     // 把那个任务的分派做完（确认门开着，它也停在「方案待确认」）。
@@ -141,16 +135,9 @@ async fn confirm_plan_keeps_every_step_queued_across_ticks_until_start_task() {
     assert!(again.starts_with(ERR_TASK_NOT_CONFIRMABLE), "{again}");
 }
 
-/// 打开确认门的一套装配。
+/// 确认门用例的装配（确认门按任务记：这套用例里建的任务走 `create_gated`）。
 fn gated() -> Harness {
-    let h = Harness::new();
-    h.svc
-        .set_settings(CcSettings {
-            confirm_plan: true,
-            ..CcSettings::default()
-        })
-        .unwrap();
-    h
+    Harness::new()
 }
 
 /// 复核通过的那句话。
@@ -189,7 +176,7 @@ fn rows_for(h: &Harness, table: &str, task_id: &str) -> i64 {
 #[tokio::test]
 async fn replanning_while_steps_are_still_queued_asks_again() {
     let h = gated();
-    let task = h.create(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(
         &task.id,
         &plan(&[
@@ -252,7 +239,7 @@ async fn replanning_while_steps_are_still_queued_asks_again() {
 #[tokio::test]
 async fn replanning_with_nothing_left_to_start_does_not_ask_again() {
     let h = gated();
-    let task = h.create(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
         .await;
     h.svc.start_task(&task.id).await.unwrap();
@@ -282,7 +269,7 @@ async fn replanning_with_nothing_left_to_start_does_not_ask_again() {
 #[tokio::test]
 async fn a_task_awaiting_confirmation_can_still_be_cancelled() {
     let h = gated();
-    let task = h.create(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(
         &task.id,
         &plan(&[
@@ -314,7 +301,7 @@ async fn a_task_awaiting_confirmation_can_still_be_cancelled() {
 #[tokio::test]
 async fn recovery_leaves_a_task_awaiting_confirmation_untouched() {
     let first = gated();
-    let task = first.create(Tier::FullAuto).await;
+    let task = first.create_gated(Tier::FullAuto).await;
     first
         .dispatch_plan(
             &task.id,
@@ -343,8 +330,8 @@ async fn recovery_leaves_a_task_awaiting_confirmation_untouched() {
         .iter()
         .all(|e| e.kind != "step_interrupted"));
     assert!(
-        again.svc.settings().unwrap().confirm_plan,
-        "设置留在档案库里"
+        !again.task(&task.id).auto_run,
+        "「不自动」记在任务上，重开档案库还在"
     );
     again.tick().await;
     assert!(again.executor_sends().is_empty(), "重启后也不会自己开始");
@@ -719,16 +706,28 @@ async fn attention_tasks_are_listed_most_recently_first() {
     assert_eq!(h.svc.attention_tasks().unwrap(), vec![first.id.clone()]);
 }
 
-/// 在同一套装配里再建一个打开确认门的任务（改设置只影响之后落地的方案）。
+/// 在同一套装配里再建一个不勾「自动执行」的任务（按任务记，不影响别的任务）。
 async fn gated_task(h: &Harness) -> Task {
-    h.svc
-        .set_settings(CcSettings {
-            confirm_plan: true,
-            ..CcSettings::default()
-        })
-        .unwrap();
-    let task = h.create(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "等确认", PROJECT_A, &[])]))
         .await;
     task
+}
+
+/// v0.10.0 公司实测反馈轮第 1 条（CU-H1）：勾了「自动执行」的任务，方案落地直接开始，不停在
+/// 「方案待确认」；同一套装配里没勾的那个照旧先确认——按任务记，互不影响。
+#[tokio::test]
+async fn an_auto_run_task_starts_without_confirmation() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await; // `request()` 勾着「自动执行」
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert!(!h.has_event("方案已出，共 1 步，确认后才会开始执行"));
+
+    let other = h.create_gated(Tier::FullAuto).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "等确认", PROJECT_A, &[])]))
+        .await;
+    assert_eq!(h.task(&other.id).status, TaskStatus::Confirming);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
 }

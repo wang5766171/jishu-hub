@@ -2112,6 +2112,7 @@
       "goal": "要做成什么",
       "goalPlaceholder": "描述要完成的事，可以分几行写",
       "goalRequired": "请填写要做成什么",
+      "autoRun": "方案出来后直接开始执行",
       "acceptance": "验收标准",
       "acceptancePlaceholder": "怎样算做完（可不填）",
       "scope": "项目范围",
@@ -2123,9 +2124,8 @@
       "modelDefault": "智能体默认模型",
       "executor": "执行智能体",
       "executorRequired": "没有可用的智能体，无法开始任务",
-      "agentUnavailable": "{{name}}（暂不可用）",
-      "agentReasonCli": "{{name}}：只支持命令行方式，暂不能在指挥台里使用",
-      "agentReasonNotInstalled": "{{name}}：尚未安装",
+      "agentOptionCliOnly": "{{name}}（仅支持命令行）",
+      "agentOptionNotInstalled": "{{name}}（未安装）",
       "start": "开始任务",
       "creating": "正在创建…"
     },
@@ -2139,9 +2139,7 @@
       "save": "保存",
       "saved": "已保存",
       "invalidStuck": "疑似卡住阈值需在 1 到 60 分钟之间",
-      "invalidParallel": "并行上限需在 1 到 8 之间",
-      "confirmPlan": "建任务后先确认分派方案",
-      "confirmPlanHint": "开着：分派者出方案后先给你看，点「开始执行」才开始跑；关掉：出方案后立刻执行。"
+      "invalidParallel": "并行上限需在 1 到 8 之间"
     },
     "tier": {
       "fullAuto": "全托管",
@@ -2185,8 +2183,7 @@
     "plan": {
       "title": "分派方案",
       "summary": "共 {{n}} 步，确认后才会开始执行",
-      "start": "开始执行",
-      "skipNextTime": "以后建任务不再确认，直接开始执行"
+      "start": "开始执行"
     },
     "batch": {
       "named": "第 {{no}} 批",
@@ -2209,10 +2206,10 @@
       "back": "返回指挥台",
       "openCommandCenter": "打开指挥台",
       "emptyTitle": "这个会话不是任务的步骤",
-      "emptyHint": "在指挥台里点某个步骤的「进入会话」，这里会显示那个任务和这一步的进展。下面是带步骤会话的任务，点一步就能进去。",
+      "emptyHint": "在指挥台里点某个步骤的「进入会话」，这里会显示那个任务和这一步的进展。",
       "otherTasks": "其他任务",
       "tasksWithSessions": "带步骤会话的任务",
-      "noTasksWithSessions": "还没有带步骤会话的任务",
+      "tasksWithSessionsHint": "点一步就能进它的会话",
       "noSessionYet": "这一步还没有会话"
     },
     "unknown": {

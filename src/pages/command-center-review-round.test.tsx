@@ -16,7 +16,6 @@ import {
   makeRequest,
   makeStep,
   makeTask,
-  sampleSettings,
 } from "@/features/command-center/__fixtures__/test-data";
 import type { CommandCenterStep, RequestRecord, TaskDetail, TaskListItem } from "@/features/command-center/types";
 
@@ -68,7 +67,7 @@ describe("R1 方案确认门", () => {
     chatState.agents = [];
   });
 
-  it("待确认方案：显示「分派方案」、共几步、只读的步骤卡片、「开始执行」「取消任务」和不预勾的勾选框；没有重新分派，也没有步骤动作", async () => {
+  it("待确认方案：显示「分派方案」、共几步、只读的步骤卡片、「开始执行」「取消任务」、没有「以后不再确认」的勾选；没有重新分派，也没有步骤动作", async () => {
     const task = makeTask({ status: "confirming", total_steps: 2, running_steps: 0 });
     const plan = detailOf(task, [
       queuedStep({ id: "task-1-s1", position: 1, title: "写验证码组件" }),
@@ -93,9 +92,8 @@ describe("R1 方案确认门", () => {
     expect(screen.queryByRole("button", { name: "重新分派" })).toBeNull();
     // 中栏不再重复一遍步骤列表。
     expect(document.querySelectorAll('li[data-step-id="task-1-s1"]')).toHaveLength(1);
-    // 勾选框缺省不勾。
-    const skip = within(panel).getByRole("checkbox", { name: "以后建任务不再确认，直接开始执行" });
-    expect(skip).not.toBeChecked();
+    // 确认页上没有「以后不再确认」的勾选（按任务记，v0.10.0 公司实测反馈轮第 1 条）。
+    expect(within(panel).queryByRole("checkbox")).toBeNull();
     expect(argsOf(invokeMock, "command_center_start_task")).toEqual([]);
     expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([]);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -128,26 +126,13 @@ describe("R1 方案确认门", () => {
     });
   });
 
-  it("勾选框把 confirm_plan 写成 false（其余设置原样带回）；取消勾选写回 true", async () => {
+  it("确认页上没有「以后建任务不再确认」的勾选（按任务记，v0.10.0 公司实测反馈轮第 1 条）", async () => {
     const task = makeTask({ status: "confirming" });
     await openSelected(task, detailOf(task, [queuedStep()]));
-    const skip = screen.getByRole("checkbox", { name: "以后建任务不再确认，直接开始执行" });
-
-    fireEvent.click(skip);
-    await waitFor(() =>
-      expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([
-        { settings: { ...sampleSettings(), confirm_plan: false } },
-      ]),
-    );
-    // 勾选框反映已保存的设置：保存后保持勾上。
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: "以后建任务不再确认，直接开始执行" })).toBeChecked());
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "以后建任务不再确认，直接开始执行" }));
-    await waitFor(() =>
-      expect(argsOf(invokeMock, "command_center_settings_set")[1]).toEqual({
-        settings: { ...sampleSettings(), confirm_plan: true },
-      }),
-    );
+    expect(screen.getByRole("region", { name: "分派方案" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText("以后建任务不再确认，直接开始执行")).toBeNull();
+    expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([]);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
@@ -757,7 +742,7 @@ describe("S6 不可用的智能体", () => {
     { id: "missing", label: "没装的", usable: false, unusable_reason: "not_installed" as const },
   ];
 
-  it("两个下拉列出全部智能体：不可用的是禁用项并带「（暂不可用）」，下面写明原因；默认选可用的", async () => {
+  it("两个下拉列出全部智能体：不可用的是禁用项、原因写在选项里，不再另起说明行；默认选可用的", async () => {
     installBackend(invokeMock, { tasks: [], agents });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
@@ -770,8 +755,8 @@ describe("S6 不可用的智能体", () => {
     });
 
     for (const select of [dispatcher, executor]) {
-      const cli = within(select).getByRole("option", { name: "命令行专用（暂不可用）" });
-      const missing = within(select).getByRole("option", { name: "没装的（暂不可用）" });
+      const cli = within(select).getByRole("option", { name: "命令行专用（仅支持命令行）" });
+      const missing = within(select).getByRole("option", { name: "没装的（未安装）" });
       expect(cli).toBeDisabled();
       expect(missing).toBeDisabled();
       expect(within(select).getByRole("option", { name: "Jishu Agent" })).not.toBeDisabled();
@@ -779,10 +764,11 @@ describe("S6 不可用的智能体", () => {
     }
     expect(dispatcher).toHaveValue("jishu-self");
     expect(executor).toHaveValue("jishu-self");
-    // 下拉下面写明原因。
-    // 两个下拉下面各一行。
-    expect(screen.getAllByText("命令行专用：只支持命令行方式，暂不能在指挥台里使用")).toHaveLength(2);
-    expect(screen.getAllByText("没装的：尚未安装")).toHaveLength(2);
+    // 原因只写在选项里（v0.10.0 公司实测反馈轮第 2 条）：表单里没有单独的说明行。
+    expect(screen.queryByText("命令行专用：只支持命令行方式，暂不能在指挥台里使用")).toBeNull();
+    expect(screen.queryByText("没装的：尚未安装")).toBeNull();
+    expect(screen.queryByText("命令行专用（暂不可用）")).toBeNull();
+    expect(screen.queryByText("没装的（暂不可用）")).toBeNull();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

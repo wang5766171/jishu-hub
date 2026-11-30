@@ -215,10 +215,7 @@ async fn start_runs_recovery_before_ticking() {
 #[tokio::test]
 async fn settings_round_trip_and_validation() {
     let h = Harness::new();
-    let fresh = CcSettings {
-        confirm_plan: false,
-        ..CcSettings::default()
-    };
+    let fresh = CcSettings::default();
     assert_eq!(h.svc.settings().unwrap(), fresh);
 
     let err = h
@@ -235,7 +232,6 @@ async fn settings_round_trip_and_validation() {
         stuck_threshold_secs: 90,
         max_parallel_steps: 2,
         dispatch_timeout_secs: 120,
-        confirm_plan: false,
     };
     assert_eq!(h.svc.set_settings(good).unwrap(), good);
     assert_eq!(h.svc.settings().unwrap(), good);

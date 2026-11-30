@@ -32,6 +32,7 @@ export const makeTask = (overrides: Partial<TaskListItem> = {}): TaskListItem =>
   dispatcher_session_id: null,
   executor_agent_id: "jishu-self",
   plan_summary: null,
+  auto_run: false,
   created_at: T0,
   updated_at: T0,
   finished_at: null,
@@ -183,7 +184,6 @@ export const sampleSettings = (): CommandCenterSettings => ({
   stuck_threshold_secs: 600,
   max_parallel_steps: 3,
   dispatch_timeout_secs: 600,
-  confirm_plan: true,
 });
 
 export const sampleProjects = (): CommandCenterProject[] => [

@@ -45,7 +45,7 @@ pub struct Store {
 pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, tier, status, \
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
-     known_projects, known_agents";
+     known_projects, known_agents, auto_run";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
@@ -655,6 +655,7 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
         finished_at: row.get(15)?,
+        auto_run: row.get(18)?,
     })
 }
 

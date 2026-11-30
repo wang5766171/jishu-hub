@@ -107,6 +107,8 @@ export interface CommandCenterTask {
   dispatcher_session_id: string | null;
   executor_agent_id: string | null;
   plan_summary: string | null;
+  /** 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条；按任务记）。 */
+  auto_run: boolean;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -282,8 +284,6 @@ export interface CommandCenterSettings {
   /** 每个任务同时执行的步骤上限（1–8）。 */
   max_parallel_steps: number;
   dispatch_timeout_secs: number;
-  /** 建任务后先确认分派方案，确认了才开始执行（默认开）。 */
-  confirm_plan: boolean;
 }
 
 /** 用户在处理面板里对「执行者询问」的答复（命令入参）。 */
@@ -304,4 +304,6 @@ export interface CreateTaskInput {
   dispatcherProvider: string | null;
   dispatcherModel: string | null;
   executorAgentId: string;
+  /** 方案出来直接开始执行、不等人确认（缺省不勾）。 */
+  autoRun: boolean;
 }

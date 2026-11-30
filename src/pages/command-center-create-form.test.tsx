@@ -100,6 +100,32 @@ describe("新建任务表单", () => {
     expect(screen.getByText("不选 = 不限项目")).toBeInTheDocument();
   });
 
+  it("「方案出来后直接开始执行」在任务输入框下面，默认不勾；勾上后提交带 autoRun: true；重新打开仍是没勾", async () => {
+    const goal = await openForm();
+    const box = () => screen.getByRole("checkbox", { name: "方案出来后直接开始执行" });
+    expect(box()).not.toBeChecked();
+    // 位置：在任务输入框那一块里、验收标准输入框之前。
+    const goalBlock = screen.getByRole("textbox", { name: "要做成什么" }).closest("div");
+    expect(goalBlock).not.toBeNull();
+    expect(goalBlock).toContainElement(box());
+    expect(goalBlock).not.toContainElement(screen.getByRole("textbox", { name: "验收标准" }));
+
+    fireEvent.change(goal, { target: { value: "给登录页加验证码" } });
+    fireEvent.click(box());
+    expect(box()).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+    expect(argsOf(invokeMock, "command_center_create_task")[0]).toMatchObject({ autoRun: true });
+
+    // 重新打开表单：不记上次的选择。
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    expect(box()).not.toBeChecked();
+    await settle();
+  });
+
   it("提交：入参形状（审批档默认全托管、项目范围是数组、分派字段齐全），成功后收起表单并选中新任务", async () => {
     await openForm();
     fillGoal("  给登录页加验证码  ");
@@ -122,6 +148,7 @@ describe("新建任务表单", () => {
       dispatcherProvider: "zhipu",
       dispatcherModel: "glm-5.3",
       executorAgentId: "jishu-self",
+      autoRun: false,
     });
     // 表单收起，新任务被选中并读它的详情。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());

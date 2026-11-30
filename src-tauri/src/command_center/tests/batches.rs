@@ -117,17 +117,18 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
         ))
         .unwrap()
         .expect("写进去了");
-    // 退回 v2 的样子：去掉 v3 加的批次表与步骤的批次号，版本号改回 2。
+    // 退回 v2 的样子：去掉 v3 加的批次表与步骤的批次号、v4 加的任务「自动执行」，版本号改回 2。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
             "ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
+             ALTER TABLE tasks DROP COLUMN auto_run;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 3, "当前程序支持的是 v3");
+    assert_eq!(SCHEMA_VERSION, 4, "当前程序支持的是 v4");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -349,12 +350,11 @@ async fn adding_a_batch_to_a_done_task_briefs_the_dispatcher_with_everything_bef
     );
 }
 
-/// BU-5 的另一半：开着确认门时第 2 批同样先停在「方案待确认」，点了开始执行才跑。
+/// BU-5 的另一半：没勾「自动执行」的任务，第 2 批同样先停在「方案待确认」，点了开始执行才跑。
 #[tokio::test]
 async fn a_new_batch_passes_through_the_confirmation_gate_like_the_first() {
     let h = Harness::new();
-    h.svc.set_settings(CcSettings::default()).unwrap(); // 默认开着确认门
-    let task = h.create(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
@@ -387,6 +387,8 @@ async fn a_new_batch_passes_through_the_confirmation_gate_like_the_first() {
 async fn attention_task(h: &Harness, id: &str) -> Task {
     let mut task = sample_task(id, TaskStatus::Active);
     task.title = "登录功能".into();
+    // 这些用例后面会安排下一批并等它自动做完：任务要勾着「自动执行」。
+    task.auto_run = true;
     h.store.insert_task(&task, &context_of()).unwrap();
     let mut failed = sample_step(&format!("{id}-s1"), id, StepStatus::Failed);
     failed.title = "写接口".into();
@@ -1045,5 +1047,76 @@ fn task_status_only_looks_at_the_latest_batch_and_live_steps() {
     assert_eq!(
         batch_status_of(&[cancelled], TaskStatus::Done),
         TaskStatus::Attention
+    );
+}
+
+// ── v0.10.0 公司实测反馈轮第 1 条：方案确认门按任务记（`tasks.auto_run`）──────────
+
+/// CU-H4：v3 的档案库原地升到 v4——任务表多出「自动执行」，旧任务都是「不自动」，原有数据一行不丢。
+#[test]
+fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
+    let (store, path, _dir) = temp_db();
+    let mut done = sample_task("t-done", TaskStatus::Done);
+    done.finished_at = Some(BASE_MS + 5);
+    store.insert_task(&done, &TaskContext::default()).unwrap();
+    let step = sample_step("t-done-s1", "t-done", StepStatus::Completed);
+    store.insert_step(&step).unwrap();
+    // 退回 v3 的样子：去掉 v4 加的「自动执行」，版本号改回 3。
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE tasks DROP COLUMN auto_run;
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let has_auto_run: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name = 'auto_run'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_auto_run, 1, "任务表多出「自动执行」一列");
+    let stored: i64 = conn
+        .query_row("SELECT auto_run FROM tasks WHERE id = 't-done'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, 0, "旧任务都是「不自动」");
+    assert_eq!(store.get_task("t-done").unwrap(), done, "原有数据一行不丢");
+    assert_eq!(store.get_step("t-done-s1").unwrap(), step);
+    // 再打开一次：幂等。
+    let _again = Store::open(&path).unwrap();
+}
+
+/// CU-H2：勾了「自动执行」的任务，安排下一批出的方案不确认、直接开始。
+#[tokio::test]
+async fn a_new_batch_of_an_auto_run_task_starts_without_confirmation() {
+    let h = Harness::new();
+    let task = done_task(&h).await; // `request()` 默认勾着「自动执行」
+    let adding = spawn_add_batch(&h, &task.id, "合并文件");
+    h.await_dispatcher(3).await;
+    h.dispatcher_reply(3, &plan(&[("s1", "合并文件", PROJECT_A, &[])]))
+        .await;
+    adding.await.unwrap().unwrap();
+    assert_ne!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "勾了自动执行：方案不确认、直接开始"
+    );
+    assert!(!h.has_event("第 2 批方案已出，共 1 步，确认后才会开始执行"));
+    finish_running(&h, &task.id).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    assert_eq!(
+        statuses(&h, &task.id),
+        vec![TaskStatus::Done, TaskStatus::Done]
     );
 }

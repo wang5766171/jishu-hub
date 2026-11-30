@@ -244,6 +244,10 @@ pub struct Task {
     /// 默认执行智能体（方案未指定时用它）。
     pub executor_agent_id: Option<String>,
     pub plan_summary: Option<String>,
+    /// 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条，用户原话「应该是在
+    /// 任务输入框下面增加个自动执行的选项，勾选后就直接开始执行不再确认」）。按任务记：这个
+    /// 任务之后的重新分派、安排下一批出的方案也直接开始。
+    pub auto_run: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
@@ -579,10 +583,9 @@ pub struct CcSettings {
     /// 等分派者回应的上限秒数（默认 600，60..=1800）。
     #[serde(default = "default_dispatch_timeout")]
     pub dispatch_timeout_secs: u64,
-    /// 方案先确认再执行（R1 甲，默认开）：分派者出方案后任务停在「方案待确认」，
-    /// 人点「开始执行」才开始跑。关掉 = 出方案后立刻执行。
-    #[serde(default = "default_confirm_plan")]
-    pub confirm_plan: bool,
+    // 「方案先确认再执行」不再是一个全局设置（v0.10.0 公司实测反馈轮第 1 条：用户原话
+    // 「不能在开始前确认，而且也不能直接影响所有任务」）——改按任务记在 `tasks.auto_run`。
+    // 旧档案库的设置里带着 `confirm_plan` 这一项时读出来直接忽略。
 }
 
 fn default_stuck_threshold() -> u64 {
@@ -594,18 +597,12 @@ fn default_max_parallel() -> u32 {
 fn default_dispatch_timeout() -> u64 {
     600
 }
-/// 旧的设置里没有这一项：按「先确认」理解（R1 甲）。
-fn default_confirm_plan() -> bool {
-    true
-}
-
 impl Default for CcSettings {
     fn default() -> CcSettings {
         CcSettings {
             stuck_threshold_secs: default_stuck_threshold(),
             max_parallel_steps: default_max_parallel(),
             dispatch_timeout_secs: default_dispatch_timeout(),
-            confirm_plan: default_confirm_plan(),
         }
     }
 }
@@ -653,6 +650,8 @@ pub struct CreateTaskRequest {
     pub dispatcher_model: Option<String>,
     /// 默认执行智能体。
     pub executor_agent_id: Option<String>,
+    /// 方案出来直接开始执行、不等人确认。
+    pub auto_run: bool,
     pub known_projects: Vec<KnownProject>,
     /// 当前可用、可以干活的智能体 id。
     pub known_agents: Vec<String>,

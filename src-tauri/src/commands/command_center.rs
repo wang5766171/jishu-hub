@@ -401,6 +401,8 @@ pub(crate) async fn command_center_create_task(
     dispatcher_provider: Option<String>,
     dispatcher_model: Option<String>,
     executor_agent_id: Option<String>,
+    // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 不自动（先确认方案）。
+    auto_run: Option<bool>,
 ) -> Result<Task, String> {
     let service = service(&cc)?;
     let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
@@ -459,6 +461,7 @@ pub(crate) async fn command_center_create_task(
             dispatcher_provider,
             dispatcher_model,
             executor_agent_id,
+            auto_run: auto_run.unwrap_or(false),
             known_projects: projects
                 .into_iter()
                 .map(|project| KnownProject {
@@ -709,6 +712,7 @@ mod tests {
                 dispatcher_session_id: None,
                 executor_agent_id: Some("e".into()),
                 plan_summary: None,
+                auto_run: false,
                 created_at: 1,
                 updated_at: 2,
                 finished_at: None,
@@ -732,8 +736,9 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 16 个字段 + 4 个计数 + 项目路径 + 批次数（需求3）。
-        assert_eq!(flat.len(), 22);
+        // 任务的 17 个字段 + 4 个计数 + 项目路径 + 批次数（需求3）。
+        assert_eq!(flat.len(), 23);
+        assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("batch_count").and_then(|v| v.as_u64()), Some(2));
         assert_eq!(
             flat.get("project_paths"),

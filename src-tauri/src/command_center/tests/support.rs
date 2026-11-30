@@ -444,6 +444,7 @@ pub fn sample_task(id: &str, status: TaskStatus) -> Task {
         dispatcher_session_id: None,
         executor_agent_id: Some(EXECUTOR.to_string()),
         plan_summary: None,
+        auto_run: false,
         created_at: BASE_MS,
         updated_at: BASE_MS,
         finished_at: None,
@@ -508,13 +509,9 @@ impl Harness {
         let dir = tempfile::tempdir().expect("临时目录");
         let store = Store::open(dir.path().join("command-center.db")).expect("打开档案库");
         let harness = Harness::assemble(dir, store, BASE_MS);
-        // 引擎默认「方案先确认再执行」（R1 甲）。存量用例都是按「出方案立刻执行」
-        // 写的，新建的档案库统一关掉确认门（只在新建时写一次：重开同一份档案库
-        // 保留里面存的设置）；确认门自己的用例在 review_round.rs 里显式打开。
-        let _ = harness.svc.set_settings(CcSettings {
-            confirm_plan: false,
-            ..CcSettings::default()
-        });
+        // 「方案先确认再执行」按任务记（v0.10.0 公司实测反馈轮第 1 条起）：`request()` 建的
+        // 任务勾了「自动执行」，出方案立刻执行（存量用例都是按这个写的）；确认门自己的用例
+        // 用 `create_gated` / `gated_request`（review_round.rs）。
         harness
     }
 
@@ -609,9 +606,14 @@ impl Harness {
         until(|| self.has_event(needle)).await;
     }
 
-    /// 新建一个任务（默认不限定项目范围）。
+    /// 新建一个任务（默认不限定项目范围；勾了「自动执行」，出方案立刻执行）。
     pub async fn create(&self, tier: Tier) -> Task {
         self.create_with(request(tier)).await
+    }
+
+    /// 新建一个不勾「自动执行」的任务：方案出来停在「方案待确认」。
+    pub async fn create_gated(&self, tier: Tier) -> Task {
+        self.create_with(gated_request(tier)).await
     }
 
     pub async fn create_with(&self, req: CreateTaskRequest) -> Task {
@@ -821,13 +823,17 @@ impl Harness {
     }
 }
 
-/// 改设置时用的底座：确认门关着（与测试装配的默认一致）。存量用例用
-/// `CcSettings { …, ..CcSettings::default() }` 改设置会把默认打开的确认门一起
-/// 带进来，步骤就停在排队中了。
+/// 改设置时用的底座。名字是历史（确认门曾经是全局设置、这里负责把它关上）；确认门
+/// 现在按任务记，它就是默认设置。
 pub fn confirm_off() -> CcSettings {
-    CcSettings {
-        confirm_plan: false,
-        ..CcSettings::default()
+    CcSettings::default()
+}
+
+/// 一份**不勾**「自动执行」的建任务请求：方案出来停在「方案待确认」（确认门自己的用例用）。
+pub fn gated_request(tier: Tier) -> CreateTaskRequest {
+    CreateTaskRequest {
+        auto_run: false,
+        ..request(tier)
     }
 }
 
@@ -843,6 +849,8 @@ pub fn request(tier: Tier) -> CreateTaskRequest {
         dispatcher_provider: Some("provider-x".to_string()),
         dispatcher_model: Some("model-x".to_string()),
         executor_agent_id: Some(EXECUTOR.to_string()),
+        // 存量用例按「出方案立刻执行」写：默认勾上。
+        auto_run: true,
         known_projects: vec![
             KnownProject {
                 path: PROJECT_A.to_string(),

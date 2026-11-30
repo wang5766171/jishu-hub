@@ -130,7 +130,6 @@ impl CommandCenterService {
         plan: &[PlannedStep],
     ) -> Result<Task, String> {
         let now = self.now();
-        let settings = self.db(|s| s.get_settings()).await?;
         // 新步骤的 id 不能和任何批次的撞；序号接在任务里最大的序号后面。
         let mut used: Vec<String> = existing.iter().map(|s| s.id.clone()).collect();
         let mut real: HashMap<String, String> = HashMap::new();
@@ -149,8 +148,8 @@ impl CommandCenterService {
         );
         let mut next = task;
         next.plan_summary = Some(plan_summary(&steps));
-        let awaiting = settings.confirm_plan;
-        next.status = confirm::status_after_plan(&settings, &steps, false);
+        let awaiting = !next.auto_run;
+        next.status = confirm::status_after_plan(!next.auto_run, &steps, false);
         next.updated_at = now;
         let listing = steps
             .iter()

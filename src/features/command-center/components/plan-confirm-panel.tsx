@@ -2,8 +2,9 @@
  * 分派方案确认（v0.10.0 评审 R1）：方案出来后先给人看，点「开始执行」才开始跑。
  *
  * 任务处在「待确认方案」时，中栏用这一块代替平时表头上的操作：
- * 标题、共几步、步骤卡片（都还没开始，只读）、「开始执行」、「取消任务」，
- * 以及一个「以后建任务不再确认」的勾选框——勾上只改设置，对下一个任务起作用。
+ * 标题、共几步、步骤卡片（都还没开始，只读）、「开始执行」、「取消任务」。
+ * 要不要过这道门按任务记（v0.10.0 公司实测反馈轮第 1 条）：新建任务时勾了
+ * 「方案出来后直接开始执行」的任务不会停在这里，这一块也就不出现。
  *
  * 批次（v0.10.0 需求3）：新批次同样过这道门。`steps` 只传这一批（最新批次）的新步骤；
  * 第 2 批起标题写「第 N 批方案」，前面批次的步骤不在这里（详情的步骤区照旧列着）。
@@ -36,19 +37,8 @@ export function PlanConfirmPanel({
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const action = useActionState();
-  const settings = cc.settings;
   const busy = action.pending !== null;
-  // 勾选框反映的是已保存的设置：设置里已经不再确认时它才是勾上的（缺省不勾）。
-  const skipSaved = settings ? settings.confirm_plan === false : false;
   const title = batchNo > 1 ? t("commandCenter.batch.planTitle", { no: batchNo }) : t("commandCenter.plan.title");
-
-  /** 勾上 = 以后建任务不再确认（设置 confirm_plan 写成 false）；取消勾选写回 true。只对之后的任务起作用。 */
-  const saveSkipConfirm = (skip: boolean) => {
-    if (!settings) return;
-    void action.run("skip-confirm", async () => {
-      await cc.saveSettings({ ...settings, confirm_plan: !skip });
-    });
-  };
 
   return (
     <section
@@ -91,17 +81,6 @@ export function PlanConfirmPanel({
           disabled={busy}
         />
       </div>
-
-      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <input
-          type="checkbox"
-          data-plan-skip-confirm={skipSaved ? "true" : "false"}
-          checked={skipSaved}
-          disabled={busy || settings === null}
-          onChange={(e) => saveSkipConfirm(e.target.checked)}
-        />
-        {t("commandCenter.plan.skipNextTime")}
-      </label>
     </section>
   );
 }

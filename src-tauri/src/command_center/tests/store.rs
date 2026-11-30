@@ -454,7 +454,6 @@ fn settings_default_persist_and_fall_back_when_corrupt() {
         stuck_threshold_secs: 120,
         max_parallel_steps: 5,
         dispatch_timeout_secs: 120,
-        confirm_plan: false,
     };
     store.set_settings(&changed).unwrap();
     assert_eq!(store.get_settings().unwrap(), changed);
@@ -656,8 +655,8 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
         .unwrap()
         .expect("写进去了");
 
-    // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1（v3 加的批次表与步骤的批次号也
-    // 一并去掉——它们是更晚的版本才有的）。
+    // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1（v3 加的批次表与步骤的批次号、
+    // v4 加的任务「自动执行」也一并去掉——它们是更晚的版本才有的）。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -666,6 +665,7 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE requests DROP COLUMN dispatcher_reason;
              ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
+             ALTER TABLE tasks DROP COLUMN auto_run;
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -727,40 +727,32 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
 
 /// 确认门出现之前存的设置：读出来确认门是开着的（默认值），其余照旧。
 #[test]
-fn settings_saved_before_the_confirmation_gate_existed_load_with_it_on() {
+fn settings_saved_with_the_old_global_confirmation_switch_are_ignored() {
+    // v0.10.0 公司实测反馈轮第 1 条：确认门改按任务记（`tasks.auto_run`），设置里不再有
+    // `confirm_plan`。旧档案库的设置带着这一项时原样忽略，其余照常读出来（CU-H3）。
     let (store, path, _dir) = temp_db();
     store
         .set_settings(&CcSettings {
             stuck_threshold_secs: 300,
             max_parallel_steps: 3,
             dispatch_timeout_secs: 120,
-            confirm_plan: false,
         })
         .unwrap();
-    let conn = Connection::open(&path).unwrap();
-    conn.execute(
-        "UPDATE settings SET value = '{\"stuck_threshold_secs\":300,\"max_parallel_steps\":3,\
-         \"dispatch_timeout_secs\":120}' WHERE key = 'cc_settings'",
-        [],
-    )
-    .unwrap();
-    let settings = store.get_settings().unwrap();
-    assert!(settings.confirm_plan, "老设置默认要确认方案");
-    assert_eq!(settings.stuck_threshold_secs, 300);
-    assert_eq!(settings.max_parallel_steps, 3);
-    assert_eq!(settings.dispatch_timeout_secs, 120);
-    assert_eq!(
-        store.get_settings().unwrap(),
-        CcSettings {
-            confirm_plan: true,
-            ..CcSettings {
-                stuck_threshold_secs: 300,
-                max_parallel_steps: 3,
-                dispatch_timeout_secs: 120,
-                confirm_plan: false,
-            }
-        }
-    );
+    for legacy in [
+        r#"{"stuck_threshold_secs":300,"max_parallel_steps":3,"dispatch_timeout_secs":120,"confirm_plan":true}"#,
+        r#"{"confirm_plan":false,"stuck_threshold_secs":300,"max_parallel_steps":3,"dispatch_timeout_secs":120}"#,
+    ] {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "UPDATE settings SET value = ?1 WHERE key = 'cc_settings'",
+            [legacy],
+        )
+        .unwrap();
+        let settings = store.get_settings().unwrap();
+        assert_eq!(settings.stuck_threshold_secs, 300);
+        assert_eq!(settings.max_parallel_steps, 3);
+        assert_eq!(settings.dispatch_timeout_secs, 120);
+    }
 }
 
 /// 删除任务：附属数据一并删，别的任务不动（S7）。是不是该删由服务层判断。

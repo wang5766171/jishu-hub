@@ -56,3 +56,22 @@ export function onStepSessionNav(handler: (detail: StepSessionNavDetail) => void
   window.addEventListener(NAV_STEP_SESSION_EVENT, listener);
   return () => window.removeEventListener(NAV_STEP_SESSION_EVENT, listener);
 }
+
+/**
+ * 上次在指挥台里看过的任务（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）。
+ *
+ * 从左栏进指挥台、又没有需要你处理的任务时，落回它。只在应用开着期间记得、不落盘——
+ * 与「会话位置记忆只在软件开启期间有效」同一口径。指挥台页面每次进入都重新挂载，
+ * 所以记在模块里而不是页面状态里。
+ */
+let lastViewedTaskId: string | null = null;
+
+/** 记下「正在看这个任务」；传 `null` = 清掉（删到最后一个任务、测试复位）。 */
+export function rememberViewedTask(taskId: string | null): void {
+  lastViewedTaskId = taskId;
+}
+
+/** 上次看过的任务号；这次运行还没看过 → null。 */
+export function lastViewedTask(): string | null {
+  return lastViewedTaskId;
+}

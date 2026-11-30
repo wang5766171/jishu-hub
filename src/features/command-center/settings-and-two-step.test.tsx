@@ -34,7 +34,7 @@ describe("指挥台设置", () => {
 
   it("按已存设置填入：秒换成分钟", async () => {
     installBackend(invokeMock, {
-      settings: { stuck_threshold_secs: 1800, max_parallel_steps: 5, dispatch_timeout_secs: 300, confirm_plan: true },
+      settings: { stuck_threshold_secs: 1800, max_parallel_steps: 5, dispatch_timeout_secs: 300 },
     });
     await openForm();
     expect(stuck()).toHaveValue(30);
@@ -43,7 +43,7 @@ describe("指挥台设置", () => {
 
   it("保存：分钟换算成秒，没在这里展示的那一项（分派超时）原样带回", async () => {
     installBackend(invokeMock, {
-      settings: { stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 300, confirm_plan: true },
+      settings: { stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 300 },
     });
     await openForm();
     fireEvent.change(stuck(), { target: { value: "15" } });
@@ -56,7 +56,6 @@ describe("指挥台设置", () => {
           stuck_threshold_secs: 900,
           max_parallel_steps: 6,
           dispatch_timeout_secs: 300,
-          confirm_plan: true,
         },
       },
     ]));
@@ -144,57 +143,19 @@ describe("两段式按钮", () => {
   });
 });
 
-describe("设置里的「建任务后先确认分派方案」开关（v0.10.0 评审 R1）", () => {
+describe("设置里不再有「建任务后先确认分派方案」开关（v0.10.0 公司实测反馈轮第 1 条：按任务记）", () => {
   beforeEach(() => installBackend(invokeMock));
 
-  const confirmSwitch = () => screen.getByRole("switch", { name: "建任务后先确认分派方案" });
-
-  it("缺省开着；关掉后保存写入 confirm_plan:false（其余设置不变）", async () => {
+  it("浮层里只有阈值和并行上限两项，没有这个开关；保存也不再写 confirm_plan", async () => {
     await openForm();
-    expect(confirmSwitch()).toHaveAttribute("aria-checked", "true");
-
-    fireEvent.click(confirmSwitch());
-    expect(confirmSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("建任务后先确认分派方案")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([
-        { settings: { stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 600, confirm_plan: false } },
+        { settings: { stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 600 } },
       ]),
     );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("已经是关的：开关反映已存的设置，保存写回 true", async () => {
-    installBackend(invokeMock, {
-      settings: { stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 600, confirm_plan: false },
-    });
-    await openForm();
-    expect(confirmSwitch()).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(confirmSwitch());
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    await waitFor(() =>
-      expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([
-        { settings: { stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 600, confirm_plan: true } },
-      ]),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("旧档案里没有 confirm_plan：按默认开显示", async () => {
-    installBackend(invokeMock);
-    const impl = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "command_center_settings_get") {
-        return Promise.resolve({ stuck_threshold_secs: 600, max_parallel_steps: 3, dispatch_timeout_secs: 600 });
-      }
-      return impl(cmd, args);
-    });
-    await openForm();
-    expect(confirmSwitch()).toHaveAttribute("aria-checked", "true");
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

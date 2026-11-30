@@ -2,7 +2,8 @@
 //!
 //! 版本记在 `PRAGMA user_version`。v1 建表；v2（v0.10.0 评审修复轮）给请求表
 //! 原地加三列；v3（v0.10.0 需求3 任务批次）加批次表、给步骤表原地加批次号，存量
-//! 任务各自回填成第 1 批。以后加版本时在 [`Store::migrate`] 的 `if version < N`
+//! 任务各自回填成第 1 批；v4（v0.10.0 公司实测反馈轮第 1 条）给任务表原地加「自动执行」
+//! 一列（按任务记「方案出来直接开始、不再确认」）。以后加版本时在 [`Store::migrate`] 的 `if version < N`
 //! 链上补一步原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的
 //! 长期数据）。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
@@ -14,7 +15,7 @@ use rusqlite::Connection;
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -84,6 +85,12 @@ INSERT INTO batches (task_id, no, instruction, status, created_at)
     SELECT id, 1, NULL, status, created_at FROM tasks;
 ";
 
+/// v3 → v4（v0.10.0 公司实测反馈轮第 1 条）：任务表原地加「自动执行」。旧行都是「不自动」
+/// （原来那个全局的「先确认方案」开关随之取消——按任务记，不再影响所有任务）。
+const MIGRATE_V3_TO_V4: &str = "
+ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -120,7 +127,7 @@ impl Store {
         Ok(conn)
     }
 
-    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次。以后
+    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」。以后
     /// 加版本时在 `if version < N` 链上补一步原地迁移即可——不 DROP、不重建
     /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
     pub fn migrate(conn: &Connection) -> Result<(), String> {
@@ -146,6 +153,11 @@ impl Store {
         if version < 3 {
             conn.execute_batch(MIGRATE_V2_TO_V3)
                 .map_err(|e| format!("升级任务档案库到 v3 失败：{e}"))?;
+        }
+        // v3 → v4（v0.10.0 公司实测反馈轮第 1 条）：任务表原地加「自动执行」。
+        if version < 4 {
+            conn.execute_batch(MIGRATE_V3_TO_V4)
+                .map_err(|e| format!("升级任务档案库到 v4 失败：{e}"))?;
         }
         if version != SCHEMA_VERSION {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)

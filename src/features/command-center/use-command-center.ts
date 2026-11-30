@@ -14,6 +14,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
+import { rememberViewedTask } from "@/lib/command-center-nav";
 import {
   addCommandCenterBatch,
   answerCommandCenterRequest,
@@ -147,6 +148,18 @@ export function pickNeighborTask(before: readonly TaskListItem[], removedId: str
   return others[rank] ?? others[rank - 1] ?? null;
 }
 
+/**
+ * 最近有动静的那个任务：`updated_at` 最大；一样新时取清单里靠前的。空清单给 null。
+ * （v0.10.0 公司实测反馈轮第 11 条：进入指挥台默认落到一个任务上。）
+ */
+export function pickMostRecentTask(tasks: readonly TaskListItem[]): TaskListItem | null {
+  let latest: TaskListItem | null = null;
+  for (const task of tasks) {
+    if (!latest || (task.updated_at ?? 0) > (latest.updated_at ?? 0)) latest = task;
+  }
+  return latest;
+}
+
 export function useCommandCenterState(options: UseCommandCenterStateOptions = {}): CommandCenterState {
   const [tasks, setTasks] = useState<TaskListItem[]>([]);
   // 最新列表的同步读法（删除任务后算「下一个选中谁」时要读它）。
@@ -164,6 +177,9 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const selectedRef = useRef<string | null>(selectedTaskId);
   selectedRef.current = selectedTaskId;
   const [creating, setCreating] = useState(false);
+  // 新建表单开没开的同步读法：默认落点要等任务清单到了才定，那时得知道人是不是已经点了「新建」。
+  const creatingRef = useRef(creating);
+  creatingRef.current = creating;
   const [detailBox, setDetailBox] = useState<DetailBox | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -183,17 +199,19 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   }, []);
 
   // ── 重查 ──
-  const refreshTasks = useCallback(async () => {
+  const refreshTasks = useCallback(async (): Promise<TaskListItem[]> => {
     const run = ++listRunRef.current;
     try {
       const rows = await listCommandCenterTasks();
-      if (run !== listRunRef.current) return;
+      if (run !== listRunRef.current) return [];
       setTasks(rows);
       setListError(null);
+      return rows;
     } catch (e) {
-      if (run !== listRunRef.current) return;
+      if (run !== listRunRef.current) return [];
       logFailure("list_tasks", e);
       setListError(userFacingError(e));
+      return [];
     } finally {
       if (run === listRunRef.current) setListLoading(false);
     }
@@ -273,7 +291,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   /** 变更后的重查：列表总是查；详情与对话只在「就是选中的那个任务」或「不知道是哪个」时查。 */
   const refresh = useCallback(async (changedTaskId: string | null = null) => {
     const selected = selectedRef.current;
-    const jobs: Promise<void>[] = [refreshTasks()];
+    const jobs: Promise<unknown>[] = [refreshTasks()];
     if (selected && (changedTaskId === null || changedTaskId === selected)) {
       jobs.push(refreshDetail(true));
     }
@@ -310,9 +328,28 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const showTask = useCallback((taskId: string | null) => {
     setCreating(false);
     setSelectedTaskId(taskId);
+    // 看过哪个任务记下来（这次运行内）：下次从左栏进指挥台、没有需要你处理的任务时落回它。
+    rememberViewedTask(taskId);
   }, []);
   const startCreating = useCallback(() => setCreating(true), []);
   const closeCreating = useCallback(() => setCreating(false), []);
+
+  // ── 默认落点（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）──
+  // 没带着任务进来：任务清单到了就落在最近有动静的那个任务上，不用再手点一下列表。
+  // 带着任务进来的照旧落它——除非清单里已经没有它（比如被删了），那就同样落到最近的，
+  // 不让人对着一个「任务不存在」的右栏。只在「没有选中的任务」时才定：人已经选了哪个任务、
+  // 或者清单回来之前已经点了「新建」，都不抢。
+  useEffect(() => {
+    if (listLoading || listError !== null) return;
+    if (creatingRef.current) return;
+    const selected = selectedRef.current;
+    if (selected !== null && tasks.some((task) => task.id === selected)) {
+      rememberViewedTask(selected);
+      return;
+    }
+    const latest = pickMostRecentTask(tasks);
+    if (latest) showTask(latest.id);
+  }, [listLoading, listError, tasks, showTask]);
 
   const createTask = useCallback(async (input: CreateTaskInput) => {
     const task = await createCommandCenterTask(input);

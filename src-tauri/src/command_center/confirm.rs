@@ -1,6 +1,6 @@
-//! 方案确认门（v0.10.0 评审修复轮 R1 甲）。
+//! 方案确认门（v0.10.0 评审修复轮 R1 甲；v0.10.0 公司实测反馈轮第 1 条起按任务记）。
 //!
-//! 开着 `confirm_plan`（默认开）时，方案落地不等于开始执行：任务停在
+//! 任务没勾「自动执行」（默认）时，方案落地不等于开始执行：任务停在
 //! [`TaskStatus::Confirming`]（方案待确认），步骤全是排队中，巡检不推进它们；人点
 //! 「开始执行」（[`CommandCenterService::start_task`]）任务才回到按步骤推导的状态。
 //! 关掉 = 出方案后立刻执行（原来的行为）。
@@ -41,14 +41,10 @@ pub(super) fn awaiting_confirmation_text_for(batch_no: u32, queued: usize) -> St
     }
 }
 
-/// 方案落地后任务该是什么状态：开着确认门就是「方案待确认」，否则按步骤推导。
-pub(super) fn status_after_plan(
-    settings: &CcSettings,
-    steps: &[Step],
-    adjusted: bool,
-) -> TaskStatus {
-    if settings.confirm_plan && (!adjusted || steps.iter().any(|s| s.status == StepStatus::Queued))
-    {
+/// 方案落地后任务该是什么状态：这个任务要确认（没勾「自动执行」）就是「方案待确认」，
+/// 否则按步骤推导、直接开始。
+pub(super) fn status_after_plan(confirm_plan: bool, steps: &[Step], adjusted: bool) -> TaskStatus {
+    if confirm_plan && (!adjusted || steps.iter().any(|s| s.status == StepStatus::Queued)) {
         return TaskStatus::Confirming;
     }
     derive_task_status(steps, true, false)

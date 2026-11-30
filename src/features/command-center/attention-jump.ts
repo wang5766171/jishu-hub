@@ -1,12 +1,15 @@
 /**
- * 入口跳转（v0.10.0 评审 R4 ②）：打开指挥台并落到第一个需要你处理的任务。
+ * 进入指挥台的落点（v0.10.0 评审 R4 ②；v0.10.0 公司实测反馈轮第 11 条修订，用户裁决「甲」）。
  *
- * 标题栏与侧栏的两个入口共用这一条：先问「哪些任务需要你处理」，有就带着
- * 第一个的 id 打开（页面会选中它），没有、或问不到，就不带任务打开——保持
- * 上次的选中，不因为一次失败的查询把人挡在门外。
+ * 左栏入口与会话页任务面板空态里的「打开指挥台」共用这一条：
+ * 1. 有需要你处理的任务 → 带着第一个的 id 打开（页面会选中它）；
+ * 2. 没有 → 上次在指挥台里看过的那个任务（这次运行内记得）；
+ * 3. 这次运行还没看过 → 不带任务打开，页面在任务清单到了之后自己落在最近有动静的那个任务上
+ *    （`pickMostRecentTask`）。
+ * 问不到（命令失败）按「没有需要你处理的」处理，不因为一次失败的查询把人挡在门外。
  */
 import { devLog } from "@/lib/dev-log";
-import { openCommandCenter } from "@/lib/command-center-nav";
+import { lastViewedTask, openCommandCenter } from "@/lib/command-center-nav";
 import { getCommandCenterAttentionTasks } from "./api";
 
 export async function openCommandCenterAtAttention(): Promise<void> {
@@ -17,5 +20,5 @@ export async function openCommandCenterAtAttention(): Promise<void> {
   } catch (e) {
     devLog("ipc", "[command-center] attention_tasks failed", { error: String(e) });
   }
-  openCommandCenter(first);
+  openCommandCenter(first ?? lastViewedTask() ?? undefined);
 }

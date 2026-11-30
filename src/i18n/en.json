@@ -2115,6 +2115,7 @@
       "goal": "What to get done",
       "goalPlaceholder": "Describe what should be done. Multiple lines are fine.",
       "goalRequired": "Describe what to get done first",
+      "autoRun": "Start right away once the plan is ready",
       "acceptance": "Acceptance criteria",
       "acceptancePlaceholder": "What counts as done (optional)",
       "scope": "Project scope",
@@ -2126,9 +2127,8 @@
       "modelDefault": "Agent default model",
       "executor": "Executor",
       "executorRequired": "No agent is available, so the task cannot start",
-      "agentUnavailable": "{{name}} (unavailable)",
-      "agentReasonCli": "{{name}}: command-line only, so it can't be used in the Command Center yet",
-      "agentReasonNotInstalled": "{{name}}: not installed yet",
+      "agentOptionCliOnly": "{{name}} (command line only)",
+      "agentOptionNotInstalled": "{{name}} (not installed)",
       "start": "Start task",
       "creating": "Starting…"
     },
@@ -2142,9 +2142,7 @@
       "save": "Save",
       "saved": "Saved",
       "invalidStuck": "The possibly-stuck threshold must be between 1 and 60 minutes",
-      "invalidParallel": "The parallel limit must be between 1 and 8",
-      "confirmPlan": "Confirm the dispatch plan before tasks start",
-      "confirmPlanHint": "On: the plan is shown to you first and nothing runs until you click Start; off: execution begins as soon as the plan is ready."
+      "invalidParallel": "The parallel limit must be between 1 and 8"
     },
     "tier": {
       "fullAuto": "Fully delegated",
@@ -2188,8 +2186,7 @@
     "plan": {
       "title": "Dispatch plan",
       "summary": "{{n}} steps in total. Nothing runs until you confirm",
-      "start": "Start",
-      "skipNextTime": "Skip this confirmation for future tasks and start right away"
+      "start": "Start"
     },
     "batch": {
       "named": "Batch {{no}}",
@@ -2212,10 +2209,10 @@
       "back": "Back to Command Center",
       "openCommandCenter": "Open Command Center",
       "emptyTitle": "This conversation is not a task step",
-      "emptyHint": "Open a step from the Command Center and this panel shows that task and step. Tasks with step conversations are listed below; click a step to open it.",
+      "emptyHint": "Open a step from the Command Center and this panel shows that task and step.",
       "otherTasks": "Other tasks",
       "tasksWithSessions": "Tasks with step conversations",
-      "noTasksWithSessions": "No tasks with step conversations yet",
+      "tasksWithSessionsHint": "Click a step to open its conversation",
       "noSessionYet": "This step has no conversation yet"
     },
     "unknown": {

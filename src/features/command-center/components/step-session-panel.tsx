@@ -8,7 +8,8 @@
  * - 普通会话里打开：显示空态（这个会话不是任务的步骤）和带步骤会话的任务，不自动
  *   收起（用户：「非任务会话，打开会一闪而逝，应该是有一个空态的展示」）；
  * - 「其他任务」：带步骤会话的其他任务，点开就能进它的步骤会话（用户：「应该支持
- *   直接切换到不同任务的会话，而不是只显示出列表」）；
+ *   直接切换到不同任务的会话，而不是只显示出列表」）；没有这样的任务时整块不显示——
+ *   连标题和「还没有…」的空话都不出（v0.10.0 公司实测反馈轮第 12 条）；
  * - 从步骤会话切到普通会话时仍自动收起：面板是因为那个步骤才出现的，缘由没了就收
  *   （面板外壳由宿主画，插件只能从里面收）；
  * - 数据直接取指挥台的查询命令；任务层每次变更后重查（状态跟着走）。
@@ -20,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { openCommandCenter, openStepSession } from "@/lib/command-center-nav";
+import { openCommandCenterAtAttention } from "../attention-jump";
 import { cn } from "@/lib/utils";
 import type { SessionKernelContext } from "@/features/session-kernel/plugins/types";
 import { getCommandCenterTask, listCommandCenterTasks } from "../api";
@@ -130,18 +132,31 @@ function PendingStepRow({ label, status, attention }: { label: string; status: S
   );
 }
 
-/** 带步骤会话的任务清单：点开一个任务，它的步骤会话都在里面，点一步进去。 */
-function TasksWithSessions({ excludeTaskId, title }: { excludeTaskId: string | null; title: string }) {
+/**
+ * 带步骤会话的任务清单：点开一个任务，它的步骤会话都在里面，点一步进去。
+ * 没有这样的任务时整块不显示（标题也不出）。`hint`：标题下多一行「点一步就能进它的会话」
+ * （空态里用；步骤会话里的「其他任务」地方紧，不加）。
+ */
+function TasksWithSessions({
+  excludeTaskId,
+  title,
+  hint = false,
+}: {
+  excludeTaskId: string | null;
+  title: string;
+  hint?: boolean;
+}) {
   const { t } = useTranslation();
   const { items, loading } = useTasksWithStepSessions(excludeTaskId);
+  if (!loading && items.length === 0) return null;
   return (
     <section className="flex flex-col gap-1.5" data-panel-other-tasks={excludeTaskId ?? "all"}>
       <h4 className="text-[11px] font-medium text-muted-foreground">{title}</h4>
-      {loading ? (
-        <p className="text-muted-foreground">{t("commandCenter.loading")}</p>
-      ) : items.length === 0 ? (
-        <p className="text-muted-foreground">{t("commandCenter.stepSessionPanel.noTasksWithSessions")}</p>
-      ) : (
+      {loading && <p className="text-muted-foreground">{t("commandCenter.loading")}</p>}
+      {!loading && hint && (
+        <p className="text-muted-foreground">{t("commandCenter.stepSessionPanel.tasksWithSessionsHint")}</p>
+      )}
+      {!loading && (
         <ul className="flex flex-col gap-1">
           {items.map(({ task, executorAgentId, steps }) => (
             <li key={task.id}>
@@ -208,11 +223,16 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
         <p className="text-sm font-medium text-foreground">{t("commandCenter.stepSessionPanel.emptyTitle")}</p>
         <p className="leading-relaxed text-muted-foreground">{t("commandCenter.stepSessionPanel.emptyHint")}</p>
         <div>
-          <Button variant="outline" size="xs" onClick={() => openCommandCenter()}>
+          {/* 与左栏入口同一个落点：需要你处理的 → 上次看过的 → 最近有动静的（公司实测反馈轮第 11 条）。 */}
+          <Button variant="outline" size="xs" onClick={() => void openCommandCenterAtAttention()}>
             {t("commandCenter.stepSessionPanel.openCommandCenter")}
           </Button>
         </div>
-        <TasksWithSessions excludeTaskId={null} title={t("commandCenter.stepSessionPanel.tasksWithSessions")} />
+        <TasksWithSessions
+          excludeTaskId={null}
+          title={t("commandCenter.stepSessionPanel.tasksWithSessions")}
+          hint
+        />
       </div>
     );
   }

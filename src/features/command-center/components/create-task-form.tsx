@@ -23,10 +23,11 @@ import { cn } from "@/lib/utils";
 import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
 import { fetchActiveModel, fetchModelOptions } from "../api";
 import { useAgentLabel } from "../use-agent-label";
-import { isUsableAgent, TIER_ORDER, UNUSABLE_REASON_KEY } from "../labels";
+import { isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
 import type { CreateTaskInput, Tier } from "../types";
+import type { CommandCenterAgent } from "../types";
 import { InlineNotice } from "./inline-notice";
 import { TierSelector } from "./tier-selector";
 
@@ -117,6 +118,8 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   const [tier, setTier] = useState<Tier>(TIER_ORDER[0]);
   const [dispatcherAgentId, setDispatcherAgentId] = useState<string | null>(null);
   const [executorAgentId, setExecutorAgentId] = useState<string | null>(null);
+  // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）：按任务记，每次打开表单都是没勾。
+  const [autoRun, setAutoRun] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const models = useDispatcherModels(dispatcherAgentId);
   const { reloadCandidates } = cc;
@@ -127,7 +130,8 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   }, [reloadCandidates]);
 
   // 默认值：分派智能体 = 当前聊天智能体（不可用或不在清单里则取第一个可用的）；执行智能体 = 第一个可用的。
-  // 不可用的智能体（只支持命令行方式 / 尚未安装）列在下拉里但禁用，下面写明原因（评审 S6）。
+  // 不可用的智能体（只支持命令行方式 / 尚未安装）列在下拉里但禁用，选项后面写明原因（评审 S6；
+  // v0.10.0 公司实测反馈轮第 2 条：原因写进选项，不再另起说明行）。
   const { agents } = cc;
   const usableAgents = agents.filter(isUsableAgent);
   useEffect(() => {
@@ -139,9 +143,12 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     );
     setExecutorAgentId((prev) => (usable(prev) ? prev : (usableAgents[0]?.id ?? null)));
   }, [agents, chatAgentId]);
-  const unusableAgents = agents.filter((agent) => !isUsableAgent(agent));
   const { candidatesReady } = cc;
   const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");
+  const agentOptionLabel = (agent: CommandCenterAgent) =>
+    isUsableAgent(agent)
+      ? agentName(agent.id)
+      : t(UNUSABLE_OPTION_KEY[agent.unusable_reason ?? "not_installed"], { name: agentName(agent.id) });
 
   const toggleScope = (path: string) =>
     setScope((prev) => (prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path]));
@@ -165,6 +172,7 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
       dispatcherProvider: provider,
       dispatcherModel: model,
       executorAgentId,
+      autoRun,
     };
     void action.run("create", async () => {
       await cc.createTask(input);
@@ -197,6 +205,15 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
               {t("commandCenter.create.goalRequired")}
             </InlineNotice>
           )}
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              data-create-auto-run={autoRun ? "true" : "false"}
+              checked={autoRun}
+              onChange={(e) => setAutoRun(e.target.checked)}
+            />
+            {t("commandCenter.create.autoRun")}
+          </label>
         </div>
 
         <div className="flex flex-col gap-1.5 order-2 @4xl:order-none">
@@ -274,9 +291,7 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
             >
               {agents.map((agent) => (
                 <option key={agent.id} value={agent.id} disabled={!isUsableAgent(agent)}>
-                  {isUsableAgent(agent)
-                    ? agentName(agent.id)
-                    : t("commandCenter.create.agentUnavailable", { name: agentName(agent.id) })}
+                  {agentOptionLabel(agent)}
                 </option>
               ))}
             </select>
@@ -298,11 +313,6 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
               )}
             </select>
           </div>
-          {unusableAgents.map((agent) => (
-            <InlineNotice key={`dispatcher-${agent.id}`} tone="info" className="px-1.5">
-              {t(UNUSABLE_REASON_KEY[agent.unusable_reason ?? "not_installed"], { name: agentName(agent.id) })}
-            </InlineNotice>
-          ))}
         </div>
 
         <div className="flex flex-col gap-1.5 order-6 @4xl:order-none">
@@ -316,17 +326,10 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
           >
             {agents.map((agent) => (
               <option key={agent.id} value={agent.id} disabled={!isUsableAgent(agent)}>
-                {isUsableAgent(agent)
-                  ? agentName(agent.id)
-                  : t("commandCenter.create.agentUnavailable", { name: agentName(agent.id) })}
+                {agentOptionLabel(agent)}
               </option>
             ))}
           </select>
-          {unusableAgents.map((agent) => (
-            <InlineNotice key={`executor-${agent.id}`} tone="info" className="px-1.5">
-              {t(UNUSABLE_REASON_KEY[agent.unusable_reason ?? "not_installed"], { name: agentName(agent.id) })}
-            </InlineNotice>
-          ))}
           {/* 只在目标已填、候选清单也到了之后才判「没有可用的智能体」：空目标提交时只出目标那一个告警（评审 S3）。 */}
           {submitted && !goalInvalid && noUsableAgents && candidatesReady && (
             <InlineNotice tone="error" className="px-1.5 py-1">

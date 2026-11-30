@@ -15,7 +15,7 @@ import {
   stripCommandCenterErrorPrefix,
   taskGroupOf,
   TASK_GROUP_LABEL_KEY,
-  UNUSABLE_REASON_KEY,
+  UNUSABLE_OPTION_KEY,
 } from "./labels";
 import { ALL_LABEL_KEYS } from "./labels";
 import { makeRequest, makeTask, sampleProjects } from "./__fixtures__/test-data";
@@ -125,12 +125,12 @@ describe("相对时间（R3 最近进展用）", () => {
   });
 });
 
-describe("不可用智能体的原因（S6）", () => {
+describe("不可用智能体的原因（S6；公司实测反馈轮第 2 条：原因写进下拉选项）", () => {
   it("usable 缺省按能用算；每种原因都有文案键", () => {
     expect(isUsableAgent({ usable: true })).toBe(true);
     expect(isUsableAgent({ usable: undefined as unknown as boolean })).toBe(true);
     expect(isUsableAgent({ usable: false })).toBe(false);
-    for (const key of Object.values(UNUSABLE_REASON_KEY)) {
+    for (const key of Object.values(UNUSABLE_OPTION_KEY)) {
       expect(i18next.exists(key)).toBe(true);
       expect(ALL_LABEL_KEYS).toContain(key);
     }

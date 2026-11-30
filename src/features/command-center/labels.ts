@@ -81,10 +81,11 @@ export function isUsableAgent(agent: Pick<CommandCenterAgent, "usable">): boolea
   return agent.usable !== false;
 }
 
-/** 不可用的原因 → 说明这句话的文案键（评审 S6：在下拉下面写明为什么）。 */
-export const UNUSABLE_REASON_KEY: Record<UnusableReason, string> = {
-  cli_transport: "commandCenter.create.agentReasonCli",
-  not_installed: "commandCenter.create.agentReasonNotInstalled",
+/** 不可用的原因 → 下拉选项里跟在名字后面那半句的文案键（评审 S6 的原因说明；v0.10.0 公司
+ * 实测反馈轮第 2 条：说明行去掉，原因写进选项——打开下拉就能看到装没装）。 */
+export const UNUSABLE_OPTION_KEY: Record<UnusableReason, string> = {
+  cli_transport: "commandCenter.create.agentOptionCliOnly",
+  not_installed: "commandCenter.create.agentOptionNotInstalled",
 };
 
 export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> = {
@@ -212,7 +213,7 @@ export const ALL_LABEL_KEYS: readonly string[] = [
     ...Object.values(REQUEST_KIND_LABEL_KEY),
     ...Object.values(DISPATCHER_TURN_KIND_LABEL_KEY),
     ...Object.values(TASK_GROUP_LABEL_KEY),
-    ...Object.values(UNUSABLE_REASON_KEY),
+    ...Object.values(UNUSABLE_OPTION_KEY),
   ]),
 ];
 

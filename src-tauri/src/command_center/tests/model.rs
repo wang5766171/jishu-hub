@@ -293,14 +293,12 @@ fn settings_validate_inclusive_bounds() {
         stuck_threshold_secs: 60,
         max_parallel_steps: 1,
         dispatch_timeout_secs: 60,
-        confirm_plan: true,
     };
     assert!(ok.validate().is_ok());
     let ok = CcSettings {
         stuck_threshold_secs: 3600,
         max_parallel_steps: 8,
         dispatch_timeout_secs: 1800,
-        confirm_plan: false,
     };
     assert!(ok.validate().is_ok());
     assert!(CcSettings::default().validate().is_ok());
@@ -503,7 +501,7 @@ fn dispatcher_turn_kinds() {
 #[test]
 fn cross_boundary_structs_serialize_snake_case() {
     let value = serde_json::to_value(sample_task("t", TaskStatus::Active)).unwrap();
-    let keys: [&str; 16] = [
+    let keys: [&str; 17] = [
         "id",
         "title",
         "goal",
@@ -517,6 +515,7 @@ fn cross_boundary_structs_serialize_snake_case() {
         "dispatcher_session_id",
         "executor_agent_id",
         "plan_summary",
+        "auto_run",
         "created_at",
         "updated_at",
         "finished_at",

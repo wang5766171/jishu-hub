@@ -204,7 +204,7 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
       ts: "RequestRecord",
       fields: ["risk", "escalated_reason", "dispatcher_reason"],
     },
-    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "CcSettings", ts: "CommandCenterSettings", fields: ["confirm_plan"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["auto_run"] },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id", "position", "batch_no"] },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskDetail", ts: "TaskDetail", fields: ["batches"] },
     { file: commandCenterBatchesRs, fileLabel: "batches.rs", struct: "Batch", ts: "TaskBatch", fields: ["task_id", "no", "instruction", "status", "created_at"] },

@@ -66,11 +66,11 @@ const TIER_VALUE = { 全托管: "full_auto", 智能审核: "smart_review", 人�
 // ── 界面定位（CC-3 要在英文态走查：名字一律中英都认） ──
 export const ccPage = (ctx) => ctx.page.locator('[data-page="command-center"]');
 /** 指挥台左栏的「会话工作区」入口：点了左栏换回会话列表、右栏换回会话内容（页面不再有「返回工作区」按钮）。 */
-const ccSessionsEntry = (ctx) => ccPage(ctx).locator('[data-workspace-entry="sessions"]');
+export const ccSessionsEntry = (ctx) => ccPage(ctx).locator('[data-workspace-entry="sessions"]');
 /** 左栏「新建任务」：展开态的主动作（收起态里同属性的图标钮是隐藏的，只取可见的那个）。 */
 export const newTaskButton = (ctx) => ccPage(ctx).locator('[data-sidebar-action="new-task"]:visible');
 /** 会话侧栏里带字的「任务指挥台」入口（标题栏不设入口——v0.10.0 用户实测反馈轮用户裁决）。 */
-const entryButton = (ctx) => ctx.page.locator('[data-command-center-entry="sidebar"]');
+export const entryButton = (ctx) => ctx.page.locator('[data-command-center-entry="sidebar"]');
 const taskNav = (ctx) => ccPage(ctx).locator('nav[aria-label="任务列表"], nav[aria-label="Tasks"]');
 export const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="${id}"]`);
 export const taskDetail = (ctx, id) => ccPage(ctx).locator(`main [data-task-id="${id}"]`);
@@ -129,9 +129,10 @@ async function pickDispatchModel(ctx) {
 }
 /**
  * 经界面建一个任务。scope 是项目名（表单「项目范围」里的胶囊，全等）；tier 是档位的中文文案。
- * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门开着：建完停在「待确认方案」；start=true 时紧接着点「开始执行」。
+ * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门按任务记：autoRun=true
+ * 时勾上表单里的「方案出来后直接开始执行」，建完方案一出来就跑；不勾时建完停在「待确认方案」，start=true 时紧接着点「开始执行」。
  */
-export async function createTask(ctx, { goal, acceptance = "", scope = [], tier = "全托管", start = false }) {
+export async function createTask(ctx, { goal, acceptance = "", scope = [], tier = "全托管", start = false, autoRun = false }) {
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await openCreateForm(ctx);
   await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
@@ -151,6 +152,12 @@ export async function createTask(ctx, { goal, acceptance = "", scope = [], tier 
   }
   await ccPage(ctx).getByRole("radio", { name: tier, exact: true }).click();
   await expect(ccPage(ctx).getByRole("radio", { name: tier, exact: true })).toHaveAttribute("aria-checked", "true");
+  if (autoRun) {
+    const box = ccPage(ctx).locator("input[data-create-auto-run]");
+    await expect(box).not.toBeChecked();
+    await box.check();
+    await expect(box).toBeChecked();
+  }
   await ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ }).click();
   await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 20000 });
   let task = null;
@@ -159,13 +166,16 @@ export async function createTask(ctx, { goal, acceptance = "", scope = [], tier 
     if (!task) await ctx.app.sleep(300);
   }
   if (!task) throw new Error("点了「开始任务」后任务列表里没有多出任务");
+  if (Boolean(task.auto_run) !== autoRun) throw new Error(`建完读回的「自动执行」是 ${task.auto_run}，表单里${autoRun ? "勾了" : "没勾"}`);
   (ctx.state.ccTasks ??= []).push(task.id);
   await expect(taskDetail(ctx, task.id)).toBeVisible({ timeout: 15000 });
   if (model) await expect(taskDetail(ctx, task.id).filter({ hasText: /分派模型|Dispatch model/ }), { timeout: 15000 }).toContainText(model.label); // 建完读回：详情上的分派模型就是选的那一项
   ctx.state.ccDispatchModel = model?.label ?? "表单默认";
   if (start) {
-    await waitPlan(ctx, task.id, 300000); // 方案确认门：先等方案出来（任务停在「待确认方案」）
-    await startTaskGui(ctx, task.id);
+    // 方案确认门按任务记：没勾「自动执行」→ 先等方案出来（任务停在「待确认方案」），再点「开始执行」；
+    // 勾了 → 方案一出来就跑，右栏根本没有确认面板。
+    await waitPlan(ctx, task.id, 300000);
+    if (!autoRun) await startTaskGui(ctx, task.id);
   }
   return task;
 }
@@ -228,7 +238,7 @@ async function deleteTaskGui(ctx, id) {
  * 结束本块留下的东西：本块建的任务没结束的经界面取消，已结束的经界面「删除任务」；设置（阈值 / 并行 / 方案确认门）、
  * 访问权限档位调回；一次性项目移除。任何一项没做成都抛错（运行器记成「还原失败」）。
  */
-async function ccRestore(ctx) {
+export async function ccRestore(ctx) {
   const bad = [];
   const notes = [];
   // 运行器带 --keep（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）：测试建的任务、文件、
@@ -271,8 +281,8 @@ async function ccRestore(ctx) {
     delete ctx.state.ccSettings;
     try {
       const now = await getSettings(ctx);
-      if (now.stuck_threshold_secs !== orig.stuck_threshold_secs || now.max_parallel_steps !== orig.max_parallel_steps || now.confirm_plan !== orig.confirm_plan) {
-        await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps, confirmPlan: orig.confirm_plan });
+      if (now.stuck_threshold_secs !== orig.stuck_threshold_secs || now.max_parallel_steps !== orig.max_parallel_steps) {
+        await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps });
         notes.push("指挥台设置已调回");
       }
     } catch (e) {
@@ -318,18 +328,12 @@ async function openSettings(ctx) {
   await expect(pop).toBeVisible({ timeout: 6000 });
   return pop;
 }
-/** 经设置浮层保存（stuck 按分钟、parallel 步数、confirmPlan = 「建任务后先确认分派方案」开关）。 */
-async function setSettings(ctx, { stuck, parallel, confirmPlan }) {
+/** 经设置浮层保存（stuck 按分钟、parallel 步数）。方案确认门按任务记（v0.10.0 公司实测反馈轮第 1 条），浮层里不再有它。 */
+async function setSettings(ctx, { stuck, parallel }) {
   const pop = await openSettings(ctx);
   await expect(pop.locator("#command-center-settings-stuck")).not.toHaveValue("", { timeout: 8000 }); // 等已存的设置填进输入框
   if (stuck != null) await pop.locator("#command-center-settings-stuck").fill(String(stuck));
   if (parallel != null) await pop.locator("#command-center-settings-parallel").fill(String(parallel));
-  if (confirmPlan != null) {
-    const toggle = pop.locator("#command-center-settings-confirm-plan");
-    await expect(toggle).toBeVisible({ timeout: 4000 });
-    if (((await toggle.getAttribute("aria-checked")) === "true") !== confirmPlan) await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-checked", String(confirmPlan));
-  }
   await pop.getByRole("button", { name: /^(保存|Save)$/ }).click();
   await expect(pop).toContainText(/已保存|Saved/, { timeout: 8000 });
   await ctx.page.keyboard.press("Escape");
@@ -337,7 +341,7 @@ async function setSettings(ctx, { stuck, parallel, confirmPlan }) {
 }
 async function saveSettingsForRestore(ctx) {
   const s = await getSettings(ctx);
-  ctx.state.ccSettings ??= { stuck_threshold_secs: s.stuck_threshold_secs, max_parallel_steps: s.max_parallel_steps, confirm_plan: s.confirm_plan };
+  ctx.state.ccSettings ??= { stuck_threshold_secs: s.stuck_threshold_secs, max_parallel_steps: s.max_parallel_steps };
   return s;
 }
 
@@ -607,11 +611,11 @@ async function walkEnglish(ctx) {
     for (const name of ["What to get done", "Acceptance criteria", "Project scope", "Approval mode", "Dispatcher model", "Executor", "Steps", "View dispatcher conversation", "Activity", "Re-dispatch", "Cancel task", "Delete task"]) await grab(taskDetail(ctx, focus.id).getByText(name, { exact: true }), "任务详情");
     await grab(taskDetail(ctx, focus.id).locator("section[data-plan-confirm] h3"), "分派方案");
     await grab(taskDetail(ctx, focus.id).locator("section[data-plan-confirm] button").filter({ hasText: /^Start$/ }), "开始执行");
-    await grab(taskDetail(ctx, focus.id).locator("section[data-plan-confirm] label"), "以后不再确认");
     await grab(taskDetail(ctx, focus.id).locator("details[data-step-instruction] summary").first(), "步骤查看指令");
   } else await grab(ccPage(ctx).getByText(/No tasks yet/), "空态");
   await openCreateForm(ctx);
   for (const name of ["What to get done", "Acceptance criteria", "Project scope", "Approval mode", "Dispatcher model", "Executor"]) await grab(ccPage(ctx).getByText(name, { exact: true }), "表单");
+  await grab(ccPage(ctx).locator("label").filter({ hasText: /直接开始执行|Start right away/ }), "自动执行");
   for (const name of ["Fully delegated", "Auto review", "Manual review"]) await grab(ccPage(ctx).getByRole("radio", { name, exact: true }), "档位");
   await grab(ccPage(ctx).getByRole("button", { name: "Start task", exact: true }), "开始");
   await grab(ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }), "取消");
@@ -906,20 +910,20 @@ export const commandCenterCases = [
   {
     id: "CC-7",
     name: "设置",
-    feature: "指挥台设置（疑似卡住阈值 / 并行上限 / 方案确认门）",
+    feature: "指挥台设置（疑似卡住阈值 / 并行上限）",
     steps: "读原设置 → 设置浮层：阈值改 1 分钟、并行上限改 2 → 保存 → 读回 → 输越界值（阈值 0 / 61、并行 9 / 0）→ 保存 → 看页面内提示与读回 → 调回原值",
-    expect: "即时落库；越界被拒；「建任务后先确认分派方案」开关在浮层里、读回与设置一致",
+    expect: "即时落库；越界被拒；浮层里只有这两项（方案确认门按任务记，不在这里）",
     needs: "none",
     restore: ccRestore,
-    // 判别线：保存后读回的设置没变 / 越界值被写进了设置 / 越界时页面内没有提示或提示不止一条 / 确认门开关与读回不一致 —— 会红
+    // 判别线：保存后读回的设置没变 / 越界值被写进了设置 / 越界时页面内没有提示或提示不止一条 / 浮层里又冒出「先确认分派方案」的开关 —— 会红
     run: async (ctx) => {
       const orig = await saveSettingsForRestore(ctx);
       const pop0 = await openSettings(ctx);
-      const toggle0 = pop0.locator("#command-center-settings-confirm-plan");
-      await expect(toggle0).toHaveAttribute("aria-checked", String(orig.confirm_plan));
+      await expect(pop0.getByRole("switch")).toHaveCount(0);
+      await expect(pop0.getByText(/先确认分派方案|Confirm the dispatch plan/)).toHaveCount(0);
       await ctx.page.keyboard.press("Escape");
       const saved = await setSettings(ctx, { stuck: 1, parallel: 2 });
-      if (saved.stuck_threshold_secs !== 60 || saved.max_parallel_steps !== 2 || saved.confirm_plan !== orig.confirm_plan) throw new Error(`设置没有落库：${JSON.stringify(saved)}`);
+      if (saved.stuck_threshold_secs !== 60 || saved.max_parallel_steps !== 2) throw new Error(`设置没有落库：${JSON.stringify(saved)}`);
       const pop = await openSettings(ctx);
       const stuckBox = pop.locator("#command-center-settings-stuck");
       const parallelBox = pop.locator("#command-center-settings-parallel");
@@ -937,7 +941,7 @@ export const commandCenterCases = [
       if (rejected.stuck_threshold_secs !== 60 || rejected.max_parallel_steps !== 2) throw new Error(`越界值被写进了设置：${JSON.stringify(rejected)}`);
       await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps });
       delete ctx.state.ccSettings;
-      return { 原设置: orig, 保存后: saved, 越界: "全部被拒，设置不变", 确认门开关: orig.confirm_plan };
+      return { 原设置: orig, 保存后: saved, 越界: "全部被拒，设置不变", 确认门开关: "浮层里没有（按任务记）" };
     },
   },
   {
@@ -1525,12 +1529,12 @@ export const commandCenterReviewCases = [
   },
   {
     id: "CR-17",
-    name: "不可用智能体带原因（S6）",
+    name: "不可用智能体带原因（S6；公司实测反馈轮第 2 条：原因写进下拉选项）",
     feature: "新建任务的分派智能体 / 执行智能体下拉",
-    steps: "读候选清单（command_center_agents，只读）→ 打开新建任务 → 看两个下拉里不可用的智能体是否置灰、下面有没有原因一行",
-    expect: "不可用的智能体置灰并带原因",
+    steps: "读候选清单（command_center_agents，只读）→ 打开新建任务 → 看两个下拉里不可用的智能体是否置灰、选项里有没有原因；表单里没有单独的说明行",
+    expect: "不可用的智能体置灰，选项后面写明原因（未安装 / 仅支持命令行）；表单里没有单独的说明行",
     needs: "none",
-    // 判别线：不可用的智能体在下拉里可以选 / 表单里没有原因说明 —— 会红（候选清单里没有不可用的智能体时如实跳过）
+    // 判别线：不可用的智能体在下拉里可以选 / 选项里没有原因 / 表单里又出现单独的说明行 —— 会红（候选清单里没有不可用的智能体时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       const agents = await must(ctx, "command_center_agents");
@@ -1544,11 +1548,14 @@ export const commandCenterReviewCases = [
           const option = page.locator(sel).locator("option").filter({ hasText: agent.label });
           if ((await option.count()) !== 1) throw new Error(`下拉「${sel}」里找不到智能体「${agent.label}」的选项`);
           if (!(await option.isDisabled())) throw new Error(`不可用的智能体「${agent.label}」在下拉「${sel}」里没有置灰`);
+          const text = ((await option.textContent()) || "").trim();
+          if (!/仅支持命令行|未安装|command line only|not installed/.test(text)) throw new Error(`下拉「${sel}」里「${agent.label}」的选项后面没有原因：${text}`);
+          if (/暂不可用|unavailable/.test(text)) throw new Error(`下拉「${sel}」里「${agent.label}」还是笼统的「暂不可用」：${text}`);
         }
-        const reasons = await ccPage(ctx).locator("p").filter({ hasText: agent.label }).allTextContents();
-        const reason = reasons.map((s) => s.trim()).find((s) => /只支持命令行方式|尚未安装/.test(s));
-        if (!reason) throw new Error(`不可用的智能体「${agent.label}」旁边没有原因说明：${JSON.stringify(reasons)}`);
-        facts.push(reason);
+        // 原因只写在选项里：表单里不再有单独的说明行（下拉下面那两行「X：尚未安装」去掉了）。
+        const notices = await ccPage(ctx).locator("p").filter({ hasText: new RegExp(`${agent.label}\\s*[:：]`) }).count();
+        if (notices > 0) throw new Error(`表单里还有「${agent.label}」的单独说明行（${notices} 行）`);
+        facts.push("选项里带原因");
       }
       await ctx.shot("CR17-不可用智能体");
       await ccPage(ctx).getByRole("button", { name: "取消", exact: true }).click();
@@ -2566,45 +2573,37 @@ export const commandCenterReviewModelCases = [
   },
   {
     id: "CR-3",
-    name: "记住不再确认（R1）",
-    feature: "方案确认门 / 设置里的「建任务后先确认分派方案」",
-    steps: "建任务停在「待确认方案」→ 勾选「以后建任务不再确认，直接开始执行」→ 读设置 → 取消它 → 再建一个任务（不再点开始执行）→ 等它自己开始 → 取消 → 设置浮层把「建任务后先确认分派方案」打开并保存 → 再建一个任务 → 等它停在「待确认方案」",
-    expect: "第二个任务不再停顿、直接执行；设置项读回为开；之后的任务又先确认",
+    name: "勾了「自动执行」的任务直接开始；没勾的照旧先确认（按任务记）",
+    feature: "方案确认门（v0.10.0 公司实测反馈轮第 1 条：新建任务表单的「方案出来后直接开始执行」）",
+    steps: "新建任务时勾上「方案出来后直接开始执行」→ 不点开始执行 → 等它自己开始 → 取消 → 再建一个不勾的 → 等它停在「待确认方案」→ 看确认页上没有「以后不再确认」的勾选",
+    expect: "勾了的任务不进「待确认方案」，方案一出来步骤就开始执行，读回任务带着「自动执行」；没勾的任务停在「待确认方案」，读回是「不自动」；确认页上没有勾选框",
     needs: "model",
     timeoutMs: 1500000,
     restore: ccRestore,
-    // 判别线：勾选后设置里的 confirm_plan 没变成 false / 第二个任务仍停在待确认方案 / 设置里打开后读回不是 true / 第三个任务没有先确认 —— 会红
+    // 判别线：勾了的任务仍停在待确认方案 / 没勾的任务没有先确认 / 确认页上又出现勾选框 —— 会红
     run: async (ctx) => {
       await requireModels(ctx);
-      await saveSettingsForRestore(ctx);
       const [p] = await prepareProjects(ctx, "e2e-cr3-");
       const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-cr3.txt，内容一行 ok。`;
-      const first = await createTask(ctx, { goal, scope: [p.name] });
-      await waitPlan(ctx, first.id, 300000);
-      await selectTask(ctx, first.id);
-      const skip = planPanel(ctx, first.id).locator("input[data-plan-skip-confirm]");
-      await expect(skip).toBeVisible();
-      await expect(skip).not.toBeChecked();
-      await skip.click(); // 受控复选框：勾选即写设置，界面等设置读回才更新
-      await expect.poll(async () => (await getSettings(ctx)).confirm_plan, { timeout: 10000 }).toBe(false);
-      await selectTask(ctx, first.id);
-      await expect(planPanel(ctx, first.id).locator("input[data-plan-skip-confirm]")).toBeChecked();
-      await cancelTaskGui(ctx, first.id);
-      // 第二个任务：不再点开始执行，它自己开始
+      // 第一个：勾了自动执行——不点开始执行，它自己开始
+      const first = await createTask(ctx, { goal, scope: [p.name], autoRun: true });
+      const firstRun = await waitTask(ctx, first.id, (d) => d.steps.some((st) => st.status !== "queued") || ENDED.includes(d.task.status), { budgetMs: 420000, stepMs: 2000 });
+      await ctx.shot("CR3-勾了自动执行的任务自己开始");
+      await cancelTaskGui(ctx, first.id).catch(() => {});
+      if (!firstRun.detail.task.auto_run) throw new Error("读回的任务没有带「自动执行」");
+      if (!["active", "attention", "done"].includes(firstRun.detail.task.status) && !firstRun.detail.steps.some((st) => st.status !== "queued")) {
+        throw new Error(`勾了「自动执行」的任务仍没有自己开始（${firstRun.detail.task.status}）：${timeline(firstRun.detail)}`);
+      }
+      // 第二个：没勾——停在「待确认方案」，确认页上没有勾选框
       const second = await createTask(ctx, { goal: goal.replace("cc-cr3", "cc-cr3b"), scope: [p.name] });
-      const secondRun = await waitTask(ctx, second.id, (d) => d.steps.some((s) => s.status !== "queued") || ENDED.includes(d.task.status), { budgetMs: 420000, stepMs: 2000 });
-      await cancelTaskGui(ctx, second.id).catch(() => {});
-      // 设置里把确认门打开
-      await setSettings(ctx, { confirmPlan: true });
-      if ((await getSettings(ctx)).confirm_plan !== true) throw new Error("设置里打开「建任务后先确认分派方案」后读回不是 true");
-      // 第三个任务：又先确认
-      const third = await createTask(ctx, { goal: goal.replace("cc-cr3", "cc-cr3c"), scope: [p.name] });
-      const thirdPlan = await waitPlan(ctx, third.id, 300000);
-      await ctx.shot("CR3-第三个任务又先确认");
-      const facts = { 勾选后设置: false, 第二个任务: secondRun.detail.task.status, 第二个任务的步骤: secondRun.detail.steps.map((s) => s.status), 设置读回: true, 第三个任务: thirdPlan.detail.task.status };
-      if (!["active", "attention", "done"].includes(secondRun.detail.task.status) && !secondRun.detail.steps.some((s) => s.status !== "queued")) throw new Error(`勾选「以后不再确认」后第二个任务仍没有自己开始（${secondRun.detail.task.status}）：${timeline(secondRun.detail)}`);
-      if (thirdPlan.detail.task.status !== "confirming") throw new Error(`设置里打开确认门后第三个任务没有先确认（${thirdPlan.detail.task.status}）`);
-      return facts;
+      const secondPlan = await waitPlan(ctx, second.id, 300000);
+      if (secondPlan.detail.task.auto_run) throw new Error("没勾的任务读回却是「自动执行」");
+      if (secondPlan.detail.task.status !== "confirming") throw new Error(`没勾「自动执行」的任务没有先确认（${secondPlan.detail.task.status}）：${timeline(secondPlan.detail)}`);
+      await selectTask(ctx, second.id);
+      await expect(planPanel(ctx, second.id).getByRole("checkbox")).toHaveCount(0);
+      await ctx.shot("CR3-没勾的任务先确认");
+      await cancelTaskGui(ctx, second.id);
+      return { 勾了的任务: firstRun.detail.task.status, 勾了的任务读回自动执行: firstRun.detail.task.auto_run, 没勾的任务: secondPlan.detail.task.status, 确认页上的勾选框: 0 };
     },
   },
   {
@@ -3024,8 +3023,8 @@ export const commandCenterCleanupCases = [
       ctx.state.ccTasks = [...new Set([...(ctx.state.ccTasks || []), ...swept])];
       ctx.state.ccProjects = [...new Set([...(ctx.state.ccProjects || []), ...dirs.map((rel) => ({ name: path.basename(rel), dir: path.join(root, rel) }))])];
       const settings = await getSettings(ctx);
-      // 本轮开始时的设置（只读核对过）：阈值 10 分钟、并行 3、方案确认门开；用例没登记运行前值时按它调回
-      if (!ctx.state.ccSettings && (settings.stuck_threshold_secs !== 600 || settings.max_parallel_steps !== 3 || settings.confirm_plan !== true)) ctx.state.ccSettings = { stuck_threshold_secs: 600, max_parallel_steps: 3, confirm_plan: true };
+      // 本轮开始时的设置（只读核对过）：阈值 10 分钟、并行 3；用例没登记运行前值时按它调回
+      if (!ctx.state.ccSettings && (settings.stuck_threshold_secs !== 600 || settings.max_parallel_steps !== 3)) ctx.state.ccSettings = { stuck_threshold_secs: 600, max_parallel_steps: 3 };
       // 访问权限档位：本轮没登记运行前档位却停在了别的档 → 调回「完全访问」（可用环境变量 JISHU_E2E_ACCESS_HOME 指定用户原来的档）
       const homeAccess = process.env.JISHU_E2E_ACCESS_HOME || "完全访问";
       if (!ctx.state.accessRestore && (await ctx.app.accessMode()).label !== homeAccess) {

@@ -30,7 +30,11 @@ vi.mock("@/features/session-kernel/capabilities/composition/loader", () => ({
 
 const noop = () => {};
 
-function renderSessionSidebar() {
+function renderSessionSidebar(selectedId: string | null = null, withSecond = false) {
+  const sessions = [
+    { id: "s1", path: "", messages: [], display_name: "会话一", started_at: null, last_active: null },
+    ...(withSecond ? [{ id: "s2", path: "", messages: [], display_name: "会话二", started_at: null, last_active: null }] : []),
+  ];
   const utils = render(
     <ChatSidebar
       currentProject={{ name: "jishu-hub", path: "D:/p", encoded_name: "D--p", session_count: 1, last_active: null, has_claude_md: false, initialized: true } as never}
@@ -45,9 +49,9 @@ function renderSessionSidebar() {
       messageSearchTotal={0}
       requestMessageSearchNavigation={noop}
       searchResults={[]}
-      displaySessions={[{ id: "s1", path: "", messages: [], display_name: "会话一", started_at: null, last_active: null } as never]}
+      displaySessions={sessions as never}
       sessionNames={null}
-      selectedSession={null}
+      selectedSession={selectedId}
       streamingSessionIds={[]}
       refreshingSessionId={null}
       regularSessionsOpen
@@ -147,21 +151,31 @@ describe("会话侧栏与任务侧栏是同一副骨架", () => {
   });
 
   it("列表区：分组标题条与列表行的几何类名两边一致", async () => {
-    installBackend(invokeMock, { tasks: [makeTask()] });
-    const sessions = renderSessionSidebar();
+    installBackend(invokeMock, {
+      tasks: [makeTask(), makeTask({ id: "task-2", title: "另一个任务", updated_at: makeTask().updated_at + 5000 })],
+    });
+    // 两边都是「一个选中、一个没选中」：进指挥台没带任务时默认落在最近的任务上（v0.10.0 公司实测
+    // 反馈轮第 11 条），任务这边一定有一行是选中态——选中比选中，没选比没选。
+    const sessions = renderSessionSidebar("s1", true);
     const tasks = renderTaskSidebar();
-    await waitFor(() => expect(tasks.querySelector("button[data-task-id]")).not.toBeNull());
+    await waitFor(() => expect(tasks.querySelector('button[data-task-id][data-selected="true"]')).not.toBeNull());
 
     expect(withoutBorders(classOf(tasks, 'button[data-sidebar-group="running"]'))).toBe(
       withoutBorders(classOf(sessions, 'button[data-sidebar-group="sessions"]')),
     );
-    expect(classOf(tasks, "button[data-task-id]")).toBe(
-      classOf(sessions, "[data-sidebar-list] button:not([data-sidebar-group])"),
-    );
-    // 行首灯槽同一个尺寸。
-    const light = (root: Element, rowSel: string) =>
-      norm((root.querySelector(`${rowSel} > div:first-child > span:first-child`) as HTMLElement).className);
-    expect(light(tasks, "button[data-task-id]")).toBe(light(sessions, "[data-sidebar-list] button:not([data-sidebar-group])"));
+    const sessionRows = [...sessions.querySelectorAll("[data-sidebar-list] button:not([data-sidebar-group])")];
+    const taskRows = [...tasks.querySelectorAll("button[data-task-id]")];
+    expect(sessionRows).toHaveLength(2);
+    expect(taskRows).toHaveLength(2);
+    const selectedTask = taskRows.find((row) => row.getAttribute("data-selected") === "true") as HTMLElement;
+    const plainTask = taskRows.find((row) => row.getAttribute("data-selected") !== "true") as HTMLElement;
+    expect(norm(plainTask.className)).toBe(norm(sessionRows[1].className));
+    expect(norm(selectedTask.className)).toBe(norm(sessionRows[0].className));
+    // 行首灯槽同一个尺寸（选中 / 没选中各比一次）。
+    const light = (row: Element) =>
+      norm((row.firstElementChild?.firstElementChild as HTMLElement | null)?.className);
+    expect(light(plainTask)).toBe(light(sessionRows[1]));
+    expect(light(selectedTask)).toBe(light(sessionRows[0]));
   });
 
   it("收起态：三行的几何类名两边一致", async () => {

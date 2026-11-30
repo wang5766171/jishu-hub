@@ -1,8 +1,10 @@
 /**
- * 指挥台设置（v0.10.0 需求2）：左栏动作行里「设置」钮点开的浮层，三项——疑似卡住
- * 阈值（分钟）、并行上限、建任务后是否先确认分派方案（评审 R1，默认开）。越界值
- * 在页面内提示、不发请求；保存结果也在浮层里提示，不弹窗。没在这里展示的那一项
- * （等待分派者的时间）原样带回，不改。
+ * 指挥台设置（v0.10.0 需求2）：左栏动作行里「设置」钮点开的浮层，两项——疑似卡住
+ * 阈值（分钟）、并行上限。越界值在页面内提示、不发请求；保存结果也在浮层里提示，
+ * 不弹窗。没在这里展示的那一项（等待分派者的时间）原样带回，不改。
+ *
+ * 「建任务后先确认分派方案」曾经是这里的第三个开关（评审 R1）：v0.10.0 公司实测反馈轮
+ * 第 1 条起改按任务记——新建任务表单里的「方案出来后直接开始执行」勾选，这里不再有。
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Switch } from "@/components/ui/switch";
 import { SIDEBAR_ICON_BUTTON_CLASS } from "@/components/sidebar/workspace-sidebar";
 import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
@@ -24,9 +25,6 @@ export const PARALLEL_RANGE = { min: 1, max: 8 } as const;
 
 /** 读不到已存设置时，没在这里展示的那一项（分派超时）按后端默认值带回。 */
 const UNTOUCHED_DEFAULTS = { dispatch_timeout_secs: 600 } as const;
-
-/** 「先确认分派方案」的默认值（后端默认也是开）。 */
-export const CONFIRM_PLAN_DEFAULT = true;
 
 /** 整数字符串 → 数量；不是纯整数（空、小数、带符号以外的东西）时为 null。 */
 export function parseCount(raw: string): number | null {
@@ -52,11 +50,6 @@ function toMinutesInput(secs: number | undefined): string {
   return typeof secs === "number" && Number.isFinite(secs) && secs > 0 ? String(Math.max(1, Math.round(secs / 60))) : "";
 }
 
-/** 后端没给 confirm_plan（旧档案）时按默认开。 */
-function toConfirmPlan(value: boolean | undefined | null): boolean {
-  return typeof value === "boolean" ? value : CONFIRM_PLAN_DEFAULT;
-}
-
 export function SettingsForm() {
   const { t } = useTranslation();
   const cc = useCommandCenter();
@@ -65,7 +58,6 @@ export function SettingsForm() {
   const [parallelRaw, setParallelRaw] = useState(() =>
     typeof cc.settings?.max_parallel_steps === "number" ? String(cc.settings.max_parallel_steps) : "",
   );
-  const [confirmPlan, setConfirmPlan] = useState(() => toConfirmPlan(cc.settings?.confirm_plan));
   const [invalid, setInvalid] = useState<{ stuck: boolean; parallel: boolean } | null>(null);
   const [saved, setSaved] = useState(false);
   // 已存设置晚一步才到：到的那次把输入框填上，之后只认用户改的值。
@@ -77,7 +69,6 @@ export function SettingsForm() {
     seededRef.current = true;
     setStuckRaw(toMinutesInput(settings.stuck_threshold_secs));
     setParallelRaw(String(settings.max_parallel_steps));
-    setConfirmPlan(toConfirmPlan(settings.confirm_plan));
   }, [settings]);
 
   const busy = action.pending !== null;
@@ -95,7 +86,6 @@ export function SettingsForm() {
       stuck_threshold_secs: (result.stuckMinutes as number) * 60,
       max_parallel_steps: result.parallel as number,
       dispatch_timeout_secs: base.dispatch_timeout_secs,
-      confirm_plan: confirmPlan,
     };
     void action.run("save", async () => {
       await cc.saveSettings(next);
@@ -150,22 +140,6 @@ export function SettingsForm() {
         />
         <p className="text-xs text-muted-foreground">{t("commandCenter.settings.parallelLimitHint")}</p>
         {invalid?.parallel && <InlineNotice tone="error">{t("commandCenter.settings.invalidParallel")}</InlineNotice>}
-      </div>
-
-      {/* 评审 R1：建任务后先确认分派方案（默认开）；关掉后出方案就立刻执行。 */}
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-3">
-          <Label htmlFor="command-center-settings-confirm-plan">{t("commandCenter.settings.confirmPlan")}</Label>
-          <Switch
-            id="command-center-settings-confirm-plan"
-            checked={confirmPlan}
-            onCheckedChange={(checked) => {
-              setConfirmPlan(checked);
-              setSaved(false);
-            }}
-          />
-        </div>
-        <p className="text-xs text-muted-foreground">{t("commandCenter.settings.confirmPlanHint")}</p>
       </div>
 
       {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
