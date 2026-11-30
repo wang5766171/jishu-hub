@@ -1,7 +1,7 @@
 /**
  * 顶部任务条（v0.10.0 公司实测反馈轮第 8 条，用户：「任务模式下，上方的标签最好能利用起来…设计下
  * 什么内容可以呈现在那」）：任务模式下标题栏中间那一排不再是会话区的项目标签，换成当前任务的一行——
- * 任务名 + 状态 + 进行中的步骤数 + 需要你处理的角标——和「看板 / 会话 / 产物」切换（承接第 6、13 条）。
+ * 任务名 + 状态 + 进行中的步骤数 + 需要你处理的角标——和「看板 / 会话」切换（承接第 6 条）。
  * 没选任务时只写「任务指挥台」。回会话区走左栏的「会话工作区」入口。
  *
  * 画在标题栏的拖拽区里：只有切换按钮设成不可拖拽，别的地方照旧能拖窗口。
@@ -11,13 +11,12 @@ import { cn } from "@/lib/utils";
 import { useTaskBarSnapshot, useViewMode, setViewMode, type CenterViewMode } from "../command-center-view";
 import { TaskStatusBadge } from "./status-badge";
 
-const MODES: readonly CenterViewMode[] = ["board", "chat", "artifacts"];
+const MODES: readonly CenterViewMode[] = ["board", "chat"];
 
 /** 每个模式的按钮文字（写死的键，i18n 守卫才扫得到）。 */
 const MODE_LABEL_KEY: Record<CenterViewMode, string> = {
   board: "commandCenter.taskBar.board",
   chat: "commandCenter.taskBar.chat",
-  artifacts: "commandCenter.taskBar.artifacts",
 };
 
 export function CommandTaskBar() {

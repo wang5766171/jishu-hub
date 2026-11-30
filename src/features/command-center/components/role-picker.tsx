@@ -43,8 +43,8 @@ export function RolePicker({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 rounded-xl border border-l-2 p-3",
-        dispatcher ? "border-primary/40 border-l-primary" : "border-border border-l-emerald-500 bg-card",
+        "flex flex-col gap-2 rounded-xl border p-3",
+        dispatcher ? "border-primary/40" : "border-border bg-card",
       )}
       data-role-picker={role}
     >

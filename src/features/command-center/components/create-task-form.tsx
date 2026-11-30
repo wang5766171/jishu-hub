@@ -18,6 +18,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgent } from "@/agents";
+import { AgentLogo } from "@/agents/AgentLogo";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -118,6 +119,8 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     label: agentOptionLabel(agent),
     disabled: !isUsableAgent(agent),
     title: agent.id,
+    // 智能体头像和会话区选智能体用的是同一个件（用户：「选择智能体参考会话区选择智能体，增加智能体图标显示」）。
+    icon: <AgentLogo agentId={agent.id} size={16} />,
   }));
 
   const toggleScope = (path: string) =>

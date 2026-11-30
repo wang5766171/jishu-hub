@@ -32,6 +32,11 @@ vi.mock("@/agents", () => ({
   useAgent: () => ({ chatAgentId: chatState.chatAgentId, agents: chatState.agents }),
 }));
 
+// 智能体头像：真的 AgentLogo 要主题提供者，这里换成只画记号的替身（图标有没有接上靠记号核对）。
+vi.mock("@/agents/AgentLogo", () => ({
+  AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
+}));
+
 const CONFIRM = "再点一次确认";
 const MINUTE = 60_000;
 

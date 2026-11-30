@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, RotateCw, SquareArrowOutUpRight } from "lucide-react";
+import { FolderOpen, RotateCw, SquareArrowOutUpRight, X } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { userFacingError } from "@/lib/user-facing-error";
 import {
@@ -24,7 +24,7 @@ interface TextFilePreview {
 
 const TOOL_BUTTON = "rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
 
-export function ArtifactPreview({ file }: { file: string | null }) {
+export function ArtifactPreview({ file, onClose }: { file: string | null; onClose?: () => void }) {
   const { t } = useTranslation();
   const kind = file ? artifactKind(file) : null;
   const [loaded, setLoaded] = useState<LoadedArtifact | null>(null);
@@ -118,6 +118,17 @@ export function ArtifactPreview({ file }: { file: string | null }) {
         >
           <SquareArrowOutUpRight className="h-3.5 w-3.5" />
         </button>
+        {onClose && (
+          <button
+            type="button"
+            title={t("commandCenter.artifacts.closePreview")}
+            aria-label={t("commandCenter.artifacts.closePreview")}
+            onClick={onClose}
+            className={TOOL_BUTTON}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       {actionError !== null && (
         <InlineNotice tone="error" className="shrink-0">

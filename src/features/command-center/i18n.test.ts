@@ -75,7 +75,6 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.detail.cancelTask": "取消任务",
   "commandCenter.taskBar.board": "看板",
   "commandCenter.taskBar.chat": "会话",
-  "commandCenter.taskBar.artifacts": "产物",
   "commandCenter.artifacts.title": "产物",
   "commandCenter.artifacts.openFolder": "打开文件夹",
   "commandCenter.step.enterSession": "进入会话",

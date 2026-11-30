@@ -1,5 +1,5 @@
 /**
- * 顶部任务条与「看板 / 会话 / 产物」模式（v0.10.0 公司实测反馈轮第 6、8、13 条）。
+ * 顶部任务条与「看板 / 会话」模式（v0.10.0 公司实测反馈轮第 6、8 条）。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,12 +20,11 @@ describe("顶部任务条", () => {
   });
   afterEach(() => resetCenterViewForTests());
 
-  it("没选任务：只写「任务指挥台」和看板 / 会话 / 产物三项", () => {
+  it("没选任务：只写「任务指挥台」和看板 / 会话两项", () => {
     render(<CommandTaskBar />);
     expect(screen.getByText("任务指挥台")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByRole("tab", { name: "产物" })).toHaveAttribute("aria-selected", "false");
     expect(document.querySelector("[data-task-bar-title]")).toBeNull();
   });
 
@@ -42,20 +41,18 @@ describe("顶部任务条", () => {
     expect(screen.getAllByText("进行中")).toHaveLength(1);
   });
 
-  it("模式切换：点「会话」切过去并记住；点「看板」切回来", () => {
+  it("模式切换：点「会话」切过去；点「看板」切回来；不记在本机（进入任务默认看板）", () => {
     render(<CommandTaskBar />);
     fireEvent.click(screen.getByRole("tab", { name: "会话" }));
     expect(getViewMode()).toBe("chat");
-    expect(window.localStorage.getItem(MODE_KEY)).toBe("chat");
+    expect(window.localStorage.getItem(MODE_KEY)).toBeNull();
     expect(screen.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "看板" }));
     expect(getViewMode()).toBe("board");
-    expect(window.localStorage.getItem(MODE_KEY)).toBe("board");
-    // 产物（v0.10.0 公司实测反馈轮第 13 条）：第三项，同样记住。
-    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
-    expect(getViewMode()).toBe("artifacts");
-    expect(window.localStorage.getItem(MODE_KEY)).toBe("artifacts");
-    expect(screen.getByRole("tab", { name: "产物" })).toHaveAttribute("aria-selected", "true");
+    expect(window.localStorage.getItem(MODE_KEY)).toBeNull();
+    // 以前记在本机存储里的「产物」不再认：启动时清掉，模式只有看板 / 会话。
+    expect(screen.queryByRole("tab", { name: "产物" })).toBeNull();
+    expect(getViewMode()).not.toBe("artifacts");
   });
 
   it("任务模式下标题栏换成任务条，不再显示项目标签；其它页面照旧是项目标签（App 源码）", () => {

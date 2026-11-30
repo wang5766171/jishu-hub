@@ -9,7 +9,7 @@
  *
  * 测试与场景包认这几个钩子：触发件 `data-picker` / `data-value`，候选项 `role="option"` / `data-option`。
  */
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,8 @@ export interface PickerOption {
   disabled?: boolean;
   /** 悬停提示；缺省是值本身。 */
   title?: string;
+  /** 这一项左边的小图标（智能体的头像，和会话区选智能体一样）。 */
+  icon?: ReactNode;
 }
 
 export interface PickerMenuProps {
@@ -73,6 +75,7 @@ export function PickerMenu({
           )}
         >
           <span className="shrink-0 text-xs text-muted-foreground">{caption}</span>
+          {current?.icon ? <span className="flex h-4 w-4 shrink-0 items-center justify-center">{current.icon}</span> : null}
           <span className={cn("min-w-0 flex-1 truncate text-left", mono ? "font-mono text-xs" : "text-foreground")}>
             {current?.label ?? (empty ? emptyText : value)}
           </span>
@@ -108,6 +111,7 @@ export function PickerMenu({
                 <span className="flex h-3 w-3 shrink-0 items-center justify-center">
                   {selected ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-transparent" />}
                 </span>
+                {option.icon ? <span className="flex h-4 w-4 shrink-0 items-center justify-center">{option.icon}</span> : null}
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
               </button>
             );

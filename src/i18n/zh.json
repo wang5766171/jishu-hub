@@ -2252,7 +2252,6 @@
       "mode": "查看方式",
       "board": "看板",
       "chat": "会话",
-      "artifacts": "产物",
       "running": "{{n}} 步进行中",
       "attention": "需要你处理",
       "noTask": "任务指挥台"
@@ -2278,7 +2277,8 @@
       "openFolder": "打开文件夹",
       "openInSystem": "用系统默认应用打开",
       "openFailed": "没打开成：{{reason}}",
-      "truncated": "文件太大，预览只显示了前面一部分"
+      "truncated": "文件太大，预览只显示了前面一部分",
+      "closePreview": "关闭预览"
     },
     "unknown": {
       "agent": "未识别的智能体",

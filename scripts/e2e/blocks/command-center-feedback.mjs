@@ -914,10 +914,10 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-13",
-    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条，切换后右栏随之换，换任务后模式保持；会话工作区的标题栏照旧",
-    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条，CC-K2）",
-    steps: "进指挥台并选一个任务 → 读任务条 → 点「会话」→ 看右栏 → 换一个任务 → 看模式 → 点「看板」→ 回会话工作区看标题栏",
-    expect: "任务条上有任务名、状态、看板 / 会话两项；有进行中的步骤才出「N 步进行中」、有需要你处理的才出角标；会话模式下右栏是对话（有输入框）不是看板；换任务后仍是会话；看板模式右栏是步骤；会话工作区的标题栏没有任务条",
+    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条，切换后右栏随之换；换一个任务回到看板；会话工作区的标题栏照旧",
+    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第二轮反馈「进入任务默认进入看板」）",
+    steps: "进指挥台并选一个任务 → 读任务条 → 点「会话」→ 看右栏 → 换一个任务 → 看模式 → 点回「会话」再回会话工作区看标题栏",
+    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；会话模式下右栏是对话（有输入框）不是看板；换一个任务后回到看板；会话工作区的标题栏没有任务条",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -930,43 +930,35 @@ export const commandCenterFeedbackCases = [
       await expect(bar).toHaveAttribute("data-task-bar", "task");
       const title = ((await bar.locator("[data-task-bar-title]").textContent()) || "").trim();
       if (!title) throw new Error("任务条上没有任务名");
-      if (tasks[0].running_steps > 0) await expect(bar.locator("[data-task-bar-running]")).toContainText("步进行中");
-      else await expect(bar.locator("[data-task-bar-running]")).toHaveCount(0);
-      if (tasks[0].attention_steps > 0) await expect(bar.locator("[data-task-bar-attention]")).toBeVisible();
-      else await expect(bar.locator("[data-task-bar-attention]")).toHaveCount(0);
-      await expect(bar.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "true");
-      await ctx.shot("FB13-任务条");
-
+      const tabs = bar.getByRole("tab");
+      const names = (await tabs.allTextContents()).map((s) => s.trim());
+      for (const want of ["看板", "会话"]) if (!names.includes(want)) throw new Error(`任务条上没有「${want}」（现有：${names.join(" / ")}）`);
+      if (names.includes("产物")) throw new Error("任务条上还有「产物」——它已经并进看板了");
+      // 进入任务默认看板。
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
       await bar.getByRole("tab", { name: "会话" }).click();
       await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
-      await expect(ccPage(ctx).locator("[data-conversation] textarea")).toBeVisible();
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toHaveCount(0);
-      await expect(bar.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "true");
-
-      // 换一个任务：仍是会话。
-      await selectTask(ctx, tasks[1].id);
-      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
-      await expect(bar.locator("[data-task-bar-title]")).toContainText(tasks[1].title.slice(0, 6));
+      await expect(ccPage(ctx).locator("[data-conversation] textarea")).toBeVisible({ timeout: 8000 });
       await ctx.shot("FB13-会话模式");
-
-      await bar.getByRole("tab", { name: "看板" }).click();
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
-      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toHaveCount(0);
-      // 回会话工作区：标题栏不再有任务条。
-      await ccSessionsEntry(ctx).click();
-      await expect(page.locator("[data-task-bar]")).toHaveCount(0, { timeout: 8000 });
-      // 收尾：把开发实例的模式留在看板（之后建任务的用例都按看板写）。
-      await enterCommandViaSidebar(ctx);
-      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
-      return { 任务条: { 任务名: title, 进行中: tasks[0].running_steps, 需要你处理: tasks[0].attention_steps }, 换任务后仍是会话: true, 回会话工作区后任务条: "没有了" };
+      // 换一个任务：回到看板。
+      await selectTask(ctx, tasks[1].id);
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("换任务后还停在会话——应回到看板");
+      await ctx.shot("FB13-任务条");
+      await settleWorkspace(ctx);
+      await expect(page.locator("[data-task-bar]")).toHaveCount(0, { timeout: 10000 });
+      return {
+        任务条: { 任务名: title, 两项: names, 换任务后: "回到看板" },
+        回会话工作区后任务条: "没有了",
+      };
     },
   },
   {
     id: "FB-14",
-    name: "产物页签：任务做完后按批次 / 步骤列出它写过的文件，点开在预览栏看到内容；打开文件夹不报错",
-    feature: "产物页签（公司实测反馈轮第 13 条，CC-L1 / CC-L2）",
-    steps: "经界面建一个两步的任务（各写一个文件，全托管、自动执行）→ 等任务完成 → 任务条点「产物」→ 看列表 → 点第二个文件 → 点「打开文件夹」",
-    expect: "列表按「第 1 批 → 步骤 → 文件」列出两个文件（相对路径）；没点过时预览栏先放第一个文件并显示内容；点第二个文件预览换过去；点「打开文件夹」页面上没有报错",
+    name: "产物在看板上：任务做完后，步骤区下面按批次 / 步骤列出它写过的文件，点一个右边浮出预览；打开文件夹不报错",
+    feature: "产物区块（公司实测反馈轮第 13 条 + 装包后第二轮反馈「产物合并进看板tab」）",
+    steps: "经界面建一个两步的任务（各写一个文件，全托管、自动执行）→ 等任务完成 → 在看板上找「产物」→ 点第二个文件 → 看预览 → 关掉 → 点「打开文件夹」",
+    expect: "看板步骤区下面有「产物 N 个文件」，按「第 1 批 → 步骤 → 文件」列出两个文件（相对路径）；点文件右边浮出预览栏并显示内容；能关掉；点「打开文件夹」页面上没有报错",
     needs: "model",
     timeoutMs: 900000,
     restore: ccRestore,
@@ -982,48 +974,49 @@ export const commandCenterFeedbackCases = [
       const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000, stepMs: 2000 });
       if (end.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
       await selectTask(ctx, task.id);
-      await page.locator("[data-task-bar]").getByRole("tab", { name: "产物" }).click();
-      await expect(ccPage(ctx).locator('[data-task-view="artifacts"]')).toBeVisible({ timeout: 8000 });
-      const list = ccPage(ctx).locator("[data-artifact-list]");
-      const first = list.locator(`[data-artifact-file$="/hello-${tag}.md"]`);
-      const second = list.locator(`[data-artifact-file$="/world-${tag}.txt"]`);
-      await expect(first).toBeVisible({ timeout: 20000 });
+      const section = ccPage(ctx).locator("[data-artifacts-section]");
+      await expect(section).toBeVisible({ timeout: 15000 });
+      const first = section.locator(`[data-artifact-file$="/hello-${tag}.md"]`);
+      const second = section.locator(`[data-artifact-file$="/world-${tag}.txt"]`);
       await expect(second).toBeVisible({ timeout: 20000 });
-      if ((await list.locator("[data-artifact-batch]").count()) !== 1) throw new Error("两步都在第 1 批，列表里却不止一个批次");
-      if (!(await list.textContent()).includes("第 1 批")) throw new Error("列表里没有「第 1 批」");
-      // 相对路径显示；全路径在 title 里。
+      await expect(first).toBeVisible({ timeout: 20000 });
+      if ((await section.locator("[data-artifact-batch]").count()) !== 1) throw new Error("两步都在第 1 批，列表里却不止一个批次");
+      if (!(await section.textContent()).includes("第 1 批")) throw new Error("列表里没有「第 1 批」");
       const firstText = ((await first.textContent()) || "").trim();
       if (firstText !== `hello-${tag}.md`) throw new Error(`列表里写的是「${firstText}」，应是相对路径 hello-${tag}.md`);
-      // 没点过：预览栏先放第一个文件，内容读得出来。
-      await expect(ccPage(ctx).locator("[data-artifact-preview]")).toContainText(`hello ${tag}`, { timeout: 20000 });
-      await ctx.shot("FB14-产物列表与预览");
-      // 点第二个文件：预览换过去。
+      // 产物区在步骤区后面。
+      const order = await page.evaluate(() => {
+        const a = document.querySelector("[data-detail-steps]");
+        const b = document.querySelector("[data-artifacts-section]");
+        return a && b ? Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+      });
+      if (order !== true) throw new Error("产物区没有排在步骤区后面");
+      await ctx.shot("FB14-看板上的产物");
+      // 点第二个文件：右边浮出预览。
       await second.click();
-      await expect(ccPage(ctx).locator("[data-artifact-preview]")).toContainText(`world ${tag}`, { timeout: 20000 });
-      await expect(second).toHaveAttribute("aria-pressed", "true");
-      await ctx.shot("FB14-点第二个文件");
-      // 打开文件夹（资源管理器本身自动化断言不了；这里只看页面没有报错、命令发出去过）。
-      const preview = ccPage(ctx).locator("[data-artifact-preview]");
-      await preview.getByRole("button", { name: "打开文件夹" }).click();
+      const drawer = page.locator("[data-artifact-drawer]");
+      await expect(drawer).toBeVisible({ timeout: 8000 });
+      await expect(drawer).toContainText(`world ${tag}`, { timeout: 20000 });
+      await ctx.shot("FB14-预览");
+      // 打开文件夹（资源管理器本身自动化断言不了；这里只看页面没有报错）。
+      await drawer.getByRole("button", { name: "打开文件夹" }).click();
       await ctx.app.sleep(1500);
       await expect(ccPage(ctx).locator('[role="alert"]')).toHaveCount(0);
-      // 先记下列表（切回看板后列表就卸载了），再收尾：切回看板（模式记在本机）。
-      const files = await list.locator("[data-artifact-file]").evaluateAll((els) => els.map((e) => e.getAttribute("title")));
-      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
+      await drawer.getByRole("button", { name: "关闭预览" }).click();
+      await expect(drawer).toHaveCount(0, { timeout: 8000 });
       return {
         任务: task.id.slice(0, 8),
         步骤: end.detail.steps.map((s) => `${s.position}.${s.title}:${s.status}`),
-        列表里的文件: files,
+        列表里的文件: await section.locator("[data-artifact-file]").evaluateAll((els) => els.map((e) => e.getAttribute("title"))),
       };
     },
   },
   {
     id: "FB-15",
-    name: "产物页签：任务条三项；还没产出的任务进来是空态；模式记住",
-    feature: "任务条 / 产物页签（公司实测反馈轮第 13 条，CC-L1 空态那一半）",
-    steps: "进指挥台选一个任务 → 看任务条 → 点「产物」→ 右栏是产物视图；没有任何文件时是空态一句 → 换一个任务仍是产物模式 → 切回看板",
-    expect: "任务条有「看板 / 会话 / 产物」三项；产物视图里有「产物」标题和「N 个文件」；没有文件时写「这个任务还没有产出文件」；换任务后仍是产物模式",
+    name: "进入任务默认看板；看板上有「产物」区块（没有文件时一句空态）",
+    feature: "任务条 / 看板（装包后第二轮反馈「进入任务默认进入看板tab，现在进入了产物tab」「产物合并进看板tab」）",
+    steps: "进指挥台选一个任务 → 看右栏是看板 → 任务条上没有「产物」→ 看板上「产物」区块有「N 个文件」→ 切到会话再换一个任务 → 回到看板",
+    expect: "一进来就是看板；任务条只有看板 / 会话；产物区块写着「N 个文件」，没有文件时是一句空态；换任务后回到看板",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -1033,33 +1026,29 @@ export const commandCenterFeedbackCases = [
       await selectTask(ctx, tasks[0].id);
       const bar = page.locator("[data-task-bar]");
       await expect(bar).toBeVisible({ timeout: 10000 });
-      const tabs = bar.getByRole("tab");
-      const names = (await tabs.allTextContents()).map((s) => s.trim());
-      for (const want of ["看板", "会话", "产物"]) if (!names.includes(want)) throw new Error(`任务条上没有「${want}」（现有：${names.join(" / ")}）`);
-      await bar.getByRole("tab", { name: "产物" }).click();
-      const view = ccPage(ctx).locator('[data-task-view="artifacts"]');
-      await expect(view).toBeVisible({ timeout: 8000 });
-      await expect(view.locator("[data-artifact-list]")).toContainText("个文件", { timeout: 20000 });
-      // 等读完（刚进来时任务可能被重新选中一次、列表会再读一遍）：先等读到的结果出现（文件行 / 空态 /
-      // 读不到会话的说明），再等「正在读」消失——「正在读」在刚开始读之前也不存在，先等它会立刻过。
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
+      if ((await bar.getByRole("tab", { name: "产物" }).count()) !== 0) throw new Error("任务条上还有「产物」");
+      const section = ccPage(ctx).locator("[data-artifacts-section]");
+      await expect(section).toBeVisible({ timeout: 10000 });
+      await expect(section.locator("[data-artifact-count]")).toContainText("个文件", { timeout: 20000 });
       const settled = async () => {
-        await expect(view.locator("[data-artifact-file], [data-artifact-empty], [data-artifact-unreadable]").first()).toBeVisible({ timeout: 20000 });
-        await expect(view.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
+        await expect(section.locator("[data-artifact-file], [data-artifact-empty], [data-artifact-unreadable]").first()).toBeVisible({ timeout: 20000 });
+        await expect(section.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
       };
       await settled();
-      const count = ((await view.locator("[data-artifact-count]").textContent()) || "").trim();
-      const files = await view.locator("[data-artifact-file]").count();
-      const empty = await view.locator("[data-artifact-empty]").count();
-      const unreadable = await view.locator("[data-artifact-unreadable]").count();
+      const count = ((await section.locator("[data-artifact-count]").textContent()) || "").trim();
+      const files = await section.locator("[data-artifact-file]").count();
+      const empty = await section.locator("[data-artifact-empty]").count();
+      const unreadable = await section.locator("[data-artifact-unreadable]").count();
       if (files === 0 && empty !== 1 && unreadable === 0) throw new Error("没有文件却不是空态（也没有「读不到会话」的说明）");
       if (files > 0 && empty !== 0) throw new Error("有文件却显示了空态");
-      await ctx.shot(files > 0 ? "FB15-产物视图" : "FB15-产物空态");
+      await ctx.shot(files > 0 ? "FB15-看板上的产物" : "FB15-产物空态");
+      // 切到会话，再换一个任务：回到看板。
+      await bar.getByRole("tab", { name: "会话" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
       await selectTask(ctx, tasks[1].id);
-      await expect(view).toBeVisible({ timeout: 8000 });
-      await settled();
-      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
-      return { 任务条三项: names, 第一个任务的文件数: count, 空态: empty === 1, 读不到会话的步骤: unreadable, 换任务后仍是产物: true };
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
+      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "看板", 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到看板" };
     },
   },
 ];

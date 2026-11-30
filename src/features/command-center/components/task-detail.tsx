@@ -14,10 +14,9 @@
  * - 进行中（含待分派 / 分派中 / 需要你处理）：重新分派 + 取消任务；
  * - 已结束（已完成 / 已取消）：只有删除任务。
  *
- * 三种模式（v0.10.0 公司实测反馈轮第 6、13 条，用户：「任务指挥台应该有看板和会话两种模式」「增加产物查询」）：
- * 看板 = 下面这套；
- * 会话 = 同一个表头 + 和主智能体对话（`DispatcherConversation`）；产物 = 同一个表头 + 按批次列出的产物与
- * 预览栏（`TaskArtifacts`，公司实测反馈轮第 13 条）。在顶部任务条上切换，选择记住。
+ * 两种模式（v0.10.0 公司实测反馈轮第 6 条，用户：「任务指挥台应该有看板和会话两种模式」）：看板 = 下面这套
+ * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 同一个表头 + 和主智能体对话
+ * （`DispatcherConversation`）。在顶部任务条上切换；进入一个任务默认落在看板。
  * 原来只读的「分派者对话」折叠列表被会话模式取代。
  *
  * 批次（v0.10.0 需求3）：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
@@ -25,7 +24,7 @@
  * 输入框——写一句这一批要做什么，带着前面所有批次的结果再安排一轮。待确认方案时，
  * 面板里只放这一批（最新批次）的新步骤，前面批次的步骤照旧列在下面。
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,8 +43,8 @@ import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
 import { DispatcherConversation } from "./dispatcher-conversation";
-import { TaskArtifacts } from "./task-artifacts";
-import { useViewMode } from "../command-center-view";
+import { TaskArtifactsSection } from "./task-artifacts-section";
+import { setViewMode, useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
 import { TwoStepButton } from "./two-step-button";
 
@@ -96,6 +95,11 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
 
   const viewMode = useViewMode();
   const detail = cc.detail;
+  // 进入一个任务默认落在看板（用户装包后第二轮反馈：「进入任务默认进入看板tab」）：换了任务就回看板。
+  const detailTaskId = detail?.task.id ?? null;
+  useEffect(() => {
+    setViewMode("board");
+  }, [detailTaskId]);
   if (!detail) return null;
   const { task, steps, events } = detail;
 
@@ -214,18 +218,6 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
           )}
         </header>
   );
-
-  // 产物模式：表头照旧，下面是按批次列出的产物与预览栏（v0.10.0 公司实测反馈轮第 13 条）。
-  if (viewMode === "artifacts") {
-    return (
-      <div className="@container flex h-full min-h-0 flex-col px-5 py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="artifacts">
-        <div className="mx-auto flex w-full max-w-[96rem] shrink-0 flex-col gap-3">{header}</div>
-        <div className="mx-auto mt-4 flex w-full max-w-[96rem] min-h-0 flex-1 flex-col">
-          <TaskArtifacts />
-        </div>
-      </div>
-    );
-  }
 
   // 会话模式：表头照旧，下面是和主智能体的对话。
   if (viewMode === "chat") {
@@ -349,6 +341,16 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                     ))}
                   </div>
                 )}
+              </section>
+            )}
+
+            {/*
+              产物区（公司实测反馈轮第 13 条；装包后第二轮反馈「产物合并进看板tab」）：按批次列出这个任务
+              产出的文件，点开在右边预览。
+            */}
+            {steps.length > 0 && (
+              <section className={`flex flex-col gap-2 order-4 ${NARROW_ORDER_RESET}`} data-detail-artifacts>
+                <TaskArtifactsSection />
               </section>
             )}
 

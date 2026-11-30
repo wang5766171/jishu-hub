@@ -28,6 +28,11 @@ vi.mock("@/agents", () => ({
   useAgent: () => ({ chatAgentId: "jishu-self", agents: chatState.agents }),
 }));
 
+// 智能体头像：真的 AgentLogo 要主题提供者，这里换成只画记号的替身（图标有没有接上靠记号核对）。
+vi.mock("@/agents/AgentLogo", () => ({
+  AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
+}));
+
 const GLM: ModelPickerOption = {
   value: "zhipu/glm-5.4",
   label: "智谱 AI · glm-5.4",

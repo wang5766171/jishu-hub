@@ -2255,7 +2255,6 @@
       "mode": "View",
       "board": "Board",
       "chat": "Chat",
-      "artifacts": "Artifacts",
       "running": "{{n}} step(s) running",
       "attention": "Needs you",
       "noTask": "Command Center"
@@ -2281,7 +2280,8 @@
       "openFolder": "Show in folder",
       "openInSystem": "Open with the default app",
       "openFailed": "Could not open: {{reason}}",
-      "truncated": "The file is large; the preview shows only the first part"
+      "truncated": "The file is large; the preview shows only the first part",
+      "closePreview": "Close preview"
     },
     "unknown": {
       "agent": "Unrecognized agent",

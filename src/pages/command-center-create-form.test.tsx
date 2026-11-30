@@ -21,6 +21,11 @@ vi.mock("@/agents", () => ({
   useAgent: () => ({ chatAgentId: agentState.chatAgentId, agents: [] }),
 }));
 
+// 智能体头像：真的 AgentLogo 要主题提供者，这里换成只画记号的替身（图标有没有接上靠记号核对）。
+vi.mock("@/agents/AgentLogo", () => ({
+  AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
+}));
+
 // 用例末尾让点击触发的动作（异步）在 act 作用域里落定，避免状态更新落在 act 之外。
 const settle = async () => {
   await act(async () => {
@@ -63,6 +68,23 @@ describe("新建任务表单", () => {
     // 「上次建任务选的」记在浏览器存储里：每条用例从没记过开始。
     window.localStorage.clear();
     backend();
+  });
+
+  it("智能体选择器带智能体图标：触发件上是选中的那个，候选项每项都带自己的（和会话区选智能体一样）；两张角色卡没有左侧彩边", async () => {
+    await openForm();
+    const trigger = pickerTrigger("dispatcher", "agent");
+    expect(trigger.querySelector("[data-agent-logo]")?.getAttribute("data-agent-logo")).toBe(pickerValue("dispatcher", "agent"));
+    const options = openPicker("dispatcher", "agent");
+    expect(options.length).toBeGreaterThan(0);
+    for (const option of options) {
+      expect(option.querySelector("[data-agent-logo]")?.getAttribute("data-agent-logo")).toBe(option.getAttribute("data-option"));
+    }
+    closePickers();
+    for (const role of ["dispatcher", "executor"] as const) {
+      const card = document.querySelector(`[data-role-picker="${role}"]`) as HTMLElement;
+      expect(card.className).not.toMatch(/\bborder-l(-|\b)/);
+      expect(card.className).not.toMatch(/border-l-(primary|emerald)/);
+    }
   });
 
   it("目标留空点「开始任务」：被页面内提示拦住，不发创建请求", async () => {
