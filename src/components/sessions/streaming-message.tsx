@@ -183,8 +183,10 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   // is the guide Pi injected right before segment i+1, so it renders inline
   // between segment i and segment i+1, matching the final committed order
   // instead of staying pinned at the bottom until the turn completes.
+  // v0.10.0 需求4：位置 0 也算——引导在本轮还没有任何输出时就送达（发出消息后紧接着
+  // 点引导），它显示在用户气泡之后、正文之前；此前这种引导被直接丢掉。
   const sanitizedSplits = Array.from(new Set(steerSplits))
-    .filter((idx) => idx > 0 && idx < content.length)
+    .filter((idx) => idx === 0 || (idx > 0 && idx < content.length))
     .sort((a, b) => a - b);
   const userInsertions = [
     ...sanitizedSplits

@@ -20,6 +20,7 @@ import {
   useStreamingSessionIds,
 } from "@/hooks/use-stream-store";
 import { steerCoordinator } from "@/features/session-kernel/kernel/steer-coordinator";
+import { reconcileStreamingSessions } from "@/features/session-kernel/kernel/stream-reconcile";
 import { devLog } from "@/lib/dev-log";
 import { useSyncExternalStore } from "react";
 import { MessageView } from "@/components/sessions/message-view";
@@ -1044,28 +1045,32 @@ export function ChatPage({
   // （气泡冻结、「刷新会话」被流式守卫拒绝、列表动效常转）。挂载时逐一
   // 询问后端回合真值（chat_turn_active）：已结束的丢弃流式状态并清其缓存
   // 条目，点击时重读 JSONL 拿完整历史；若正查看该会话则立即重载一次。
+  // v0.10.0 需求4：判定挪进 reconcileStreamingSessions，按对话的全部身份键问——
+  // 只问一个键会在「进程被回收后重拉」时把还在跑的回合误判成已结束，用户刚发的
+  // 消息气泡随之消失。
   useEffect(() => {
     const streamingIds = streamStore.getStreamingIds();
     if (streamingIds.length === 0) return;
     let cancelled = false;
-    for (const sid of streamingIds) {
-      invokeCommand<boolean>("chat_turn_active", { sessionId: sid })
-        .then((active) => {
-          if (cancelled || active) return;
-          streamStore.drop(sid);
-          deleteCachedSessionMessages(sid);
-          // 正查看的就是它：直接重读磁盘上的最新一份。不走打开函数——同一个会话会被
-          // 「已是当前会话」的守卫拦掉，视图停在发送时种下的半截缓存上，少了最后一轮
-          //（二轮评审 R3 P2-10）。
-          if (selectedSessionRef.current === sid) {
-            void reloadSessionMessagesRef.current(sid, null, true);
-          }
-        })
-        .catch(() => {
-          // 查询失败（后端未就绪等）：保守保留本地状态——宁可有重复
-          // 渲染，也不中断仍在进行的直播。
-        });
-    }
+    void reconcileStreamingSessions({
+      streamingIds,
+      identityKeysOf: (id) => streamStore.identityKeys(id),
+      turnActive: (id) => invokeCommand<boolean>("chat_turn_active", { sessionId: id }),
+      onIdle: (idle) => {
+        if (cancelled) return;
+        // 身份键要在 drop 之前取全：缓存在哪个键下不确定，逐个清。
+        const keys = streamStore.identityKeys(idle);
+        streamStore.drop(idle);
+        for (const key of keys) deleteCachedSessionMessages(key);
+        // 正查看的就是它：直接重读磁盘上的最新一份。不走打开函数——同一个会话会被
+        // 「已是当前会话」的守卫拦掉，视图停在发送时种下的半截缓存上，少了最后一轮
+        //（二轮评审 R3 P2-10）。
+        const viewing = selectedSessionRef.current;
+        if (viewing !== null && keys.includes(viewing)) {
+          void reloadSessionMessagesRef.current(viewing, null, true);
+        }
+      },
+    });
     return () => {
       cancelled = true;
     };

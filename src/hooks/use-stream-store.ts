@@ -198,7 +198,10 @@ function canStartContinuationStream(chunk: StreamChunk): boolean {
     || chunk.data.kind === "tool_use_result"
     || chunk.data.kind === "message"
     || chunk.data.kind === "phase_divider"
-    || chunk.data.kind === "interaction_request";
+    || chunk.data.kind === "interaction_request"
+    // v0.10.0 需求4：后端报「用户消息进了会话」——不是从输入框发出的回合（指挥台派发、
+    // 返工、推进）以它开始，流要先起来，这条消息才有地方记。
+    || chunk.data.kind === "user_message";
 }
 
 /** v0.9.6 需求1：compaction 分隔线终态文案集合（与 Rust normalize.rs
@@ -309,6 +312,21 @@ class StreamStore {
     this.currentPid.set(this.canonical(sid), pid);
   }
 
+  /** v0.10.0 需求4：后端报的用户消息已经在缓存里了（打开会话时从磁盘读到）——这条流
+   * 的用户消息按「已另行提交」处理：不再记草稿，回合结束时不重复提交。 */
+  markUserMessageCommitted(sid: string): void {
+    const key = this.canonical(sid);
+    const prev = this.sessions.get(key);
+    if (!prev) {
+      // 这条用户消息是这一轮的第一个事件、流还没起来：起一条「用户消息已提交」的流等回复。
+      this.start(sid, null, [], { committedUserMessage: true });
+      return;
+    }
+    if (prev.pendingUserMessage !== null || prev.committedUserMessage) return;
+    this.sessions.set(key, { ...prev, committedUserMessage: true });
+    this.scheduleFlush();
+  }
+
   /** v0.9.4 需求12 测试期修复：session_resolved 到达（连接建立）——②→③
    * 权威切换（同时视为 hasReceivedEvent：连接后必有内容流）。
    * v0.9.5 需求2 测试期：登记 resolvedOnce（跨回合记忆，drop 不清）。 */
@@ -342,7 +360,8 @@ class StreamStore {
     let { content, text, thinking, error, tools, resolvedId, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt } = prev;
     let { hasReceivedEvent: hasEvent, sessionResolved } = prev;
     const pendingToolIds = prev.pendingToolIds;
-    const { pendingUserMessage, abortKey, isStreaming, turnToken } = prev;
+    const { abortKey, isStreaming, turnToken } = prev;
+    let { pendingUserMessage } = prev;
     const chunks = [...prev.chunks, chunk];
 
     const data = chunk.data;
@@ -509,6 +528,17 @@ class StreamStore {
           this.aliases.set(realId, key);
         }
       }
+    } else if (data.kind === "user_message") {
+      // v0.10.0 需求4（公司实测反馈：流式输出阶段用户消息消失）：后端报「这条用户消息
+      // 进了会话历史」。直播区的用户气泡以它为准——
+      // - 流上还没有用户消息（不是从输入框发的：指挥台派发、返工、推进）：记成这一轮的
+      //   用户消息，气泡照常显示，回合结束时提交进列表。此前这种回合根本没有用户气泡，
+      //   要刷新重读磁盘才出现；
+      // - 流上已有输入框发消息时记的草稿：草稿就是它到达前的临时显示，原文以草稿为准；
+      // - 这条流的用户消息已另行提交进缓存（编辑重发、压缩后自动发出、引导补发）：不动。
+      if (pendingUserMessage === null && !prev.committedUserMessage) {
+        pendingUserMessage = data.content;
+      }
     } else if (data.kind === "steer_injected") {
       // Record the index at which Pi injected the steer (the start of the
       // next assistant segment), plus the steer's text so the live view can
@@ -521,6 +551,15 @@ class StreamStore {
         steerSplits = [...steerSplits, content.length];
         steerTexts = [...steerTexts, data.content];
         content = freezeLastBlock(content);
+      } else if (!prev.committedUserMessage) {
+        // v0.10.0 需求4：上面那条规则的例外——引导在本轮**还没有任何输出**时就送达
+        // （发出消息后紧接着点引导）。这时它的用户消息还在流上（草稿或后端报的那条），
+        // 引导是排在后面的第二条用户消息：记在位置 0，直播时显示在用户气泡之后、正文之前，
+        // 回合结束时照常提交。此前它被直接丢掉，刷新重读磁盘才出现。
+        // 用户消息已另行提交进缓存的流（上面的 no-tool follow-up）不适用：那种引导已经
+        // 作为用户消息提交过了，再记一次会重复。
+        steerSplits = [...steerSplits, 0];
+        steerTexts = [...steerTexts, data.content];
       }
     } else if (data.kind === "phase_divider") {
       // Phase transition divider — push as a content block so it renders

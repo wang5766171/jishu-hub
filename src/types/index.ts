@@ -360,6 +360,9 @@ export type NormalizedEvent =
   | { kind: "session_resolved"; session_id: string }
   | { kind: "thinking_level_changed"; level: string }
   | { kind: "steer_injected"; content: string }
+  /** v0.10.0 需求4：一条用户消息进了会话历史（后端在引擎回报落盘时、或把消息交给
+   *  引擎时发）。直播区的用户气泡以它为准。 */
+  | { kind: "user_message"; content: string }
   | { kind: "turn_complete"; reason: string; usage: unknown | null }
   | { kind: "error"; message: string; recoverable: boolean }
   | { kind: "sub_agent_dispatch"; run_id: string; step_id: string; target_agent: string; sub_run_id?: string; request: unknown }
