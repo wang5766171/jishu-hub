@@ -34,16 +34,16 @@ import {
 
 const HOME = hubHome();
 const DB_FILE = path.join(HOME, "command-center.db");
-const nonce = () => String(Date.now()).slice(-6);
+export const nonce = () => String(Date.now()).slice(-6);
 /** 让执行者跑一条「长时间没有输出」的命令（约 3 分钟）：看护阈值最低 1 分钟，够标「疑似卡住」。 */
-const LONG_COMMAND = process.platform === "win32" ? "ping -n 180 127.0.0.1 > nul" : "sleep 180";
+export const LONG_COMMAND = process.platform === "win32" ? "ping -n 180 127.0.0.1 > nul" : "sleep 180";
 const GUIDE = "<JISHU-MEMORY-GUIDE>";
 const BS = String.fromCharCode(92);
 /** 去掉 Windows / POSIX 路径（路径里可能带 pi、rpc 这类字样，不算界面文案）。 */
 const PATHS = new RegExp(`[A-Za-z]:[${BS}${BS}][^${BS}${BS}"'<>|]+|(?:^|[ ${BS}t])/[^ ${BS}${BS}"'<>|]+`, "g");
 /** 内部代号词。旧引擎的那个名称由碎片拼出来、不在本仓库写全（清除批的守卫会全仓搜这个词，scripts/e2e 也在范围内）。 */
 const CODE_NAMES = new RegExp("\\b(pi|rpc|" + ["orchestr", "ator"].join("") + "|lease|hub_invoke)\\b", "i");
-const ENDED = ["done", "cancelled"];
+export const ENDED = ["done", "cancelled"];
 
 // ── 只读观测 ──
 /** 读命令（list / get）：后端还没接好时直接报出来，不悄悄当成空结果。 */
@@ -54,26 +54,26 @@ async function must(ctx, cmd, args = {}) {
     throw new Error(`读命令 ${cmd} 不可用（指挥台后端还没接好？）：${String(e?.message ?? e).slice(0, 200)}`);
   }
 }
-const listTasks = (ctx) => must(ctx, "command_center_list_tasks");
+export const listTasks = (ctx) => must(ctx, "command_center_list_tasks");
 const getTask = (ctx, id) => must(ctx, "command_center_get_task", { taskId: id });
 const getSettings = (ctx) => must(ctx, "command_center_settings_get");
-const timeline = (detail) => (detail?.events || []).map((e) => `${e.kind}: ${e.text}`).join(" | ").slice(0, 1600);
+export const timeline = (detail) => (detail?.events || []).map((e) => `${e.kind}: ${e.text}`).join(" | ").slice(0, 1600);
 const firstLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 220);
 /** 档位中文名 ↔ 取值。 */
 const TIER_LABEL = { full_auto: "全托管", smart_review: "智能审核", manual_review: "人工审核" };
 const TIER_VALUE = { 全托管: "full_auto", 智能审核: "smart_review", 人工审核: "manual_review" };
 
 // ── 界面定位（CC-3 要在英文态走查：名字一律中英都认） ──
-const ccPage = (ctx) => ctx.page.locator('[data-page="command-center"]');
+export const ccPage = (ctx) => ctx.page.locator('[data-page="command-center"]');
 /** 指挥台左栏的「会话工作区」入口：点了左栏换回会话列表、右栏换回会话内容（页面不再有「返回工作区」按钮）。 */
 const ccSessionsEntry = (ctx) => ccPage(ctx).locator('[data-workspace-entry="sessions"]');
 /** 左栏「新建任务」：展开态的主动作（收起态里同属性的图标钮是隐藏的，只取可见的那个）。 */
-const newTaskButton = (ctx) => ccPage(ctx).locator('[data-sidebar-action="new-task"]:visible');
+export const newTaskButton = (ctx) => ccPage(ctx).locator('[data-sidebar-action="new-task"]:visible');
 /** 会话侧栏里带字的「任务指挥台」入口（标题栏不设入口——v0.10.0 用户实测反馈轮用户裁决）。 */
 const entryButton = (ctx) => ctx.page.locator('[data-command-center-entry="sidebar"]');
 const taskNav = (ctx) => ccPage(ctx).locator('nav[aria-label="任务列表"], nav[aria-label="Tasks"]');
-const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="${id}"]`);
-const taskDetail = (ctx, id) => ccPage(ctx).locator(`main [data-task-id="${id}"]`);
+export const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="${id}"]`);
+export const taskDetail = (ctx, id) => ccPage(ctx).locator(`main [data-task-id="${id}"]`);
 const stepCard = (ctx, stepId) => ccPage(ctx).locator(`li[data-step-id="${stepId}"]`);
 const attentionPanel = (ctx) => ccPage(ctx).locator('aside[aria-label="需要你处理"], aside[aria-label="Needs your attention"]');
 const settingsTrigger = (ctx) => ctx.page.locator('button[aria-label="指挥台设置"], button[aria-label="Command Center settings"]');
@@ -81,7 +81,7 @@ const settingsTrigger = (ctx) => ctx.page.locator('button[aria-label="指挥台�
 const planPanel = (ctx, id) => ccPage(ctx).locator(`section[data-plan-confirm="${id}"]`);
 const runningActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="running"]');
 const endedActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="ended"]');
-async function openCommand(ctx) {
+export async function openCommand(ctx) {
   // 指挥台页 / 管理页上也有 textarea，会冒充驱动的 composer：先自己点左栏的「会话工作区」入口再交给 settleWorkspace
   if (await ccSessionsEntry(ctx).isVisible().catch(() => false)) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
   await settleWorkspace(ctx);
@@ -89,7 +89,7 @@ async function openCommand(ctx) {
   await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
   await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
 }
-async function selectTask(ctx, id) {
+export async function selectTask(ctx, id) {
   await openCommand(ctx);
   await taskRow(ctx, id).click();
   await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 10000 });
@@ -98,7 +98,7 @@ async function selectTask(ctx, id) {
 async function twoStep(scope, name) {
   await twoStepButton(scope, name, "再点一次确认");
 }
-async function openCreateForm(ctx) {
+export async function openCreateForm(ctx) {
   await openCommand(ctx);
   await newTaskButton(ctx).click();
   await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
@@ -131,7 +131,7 @@ async function pickDispatchModel(ctx) {
  * 经界面建一个任务。scope 是项目名（表单「项目范围」里的胶囊，全等）；tier 是档位的中文文案。
  * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门开着：建完停在「待确认方案」；start=true 时紧接着点「开始执行」。
  */
-async function createTask(ctx, { goal, acceptance = "", scope = [], tier = "全托管", start = false }) {
+export async function createTask(ctx, { goal, acceptance = "", scope = [], tier = "全托管", start = false }) {
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await openCreateForm(ctx);
   await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
@@ -186,7 +186,7 @@ async function waitPlan(ctx, taskId, budgetMs = 300000) {
  * 并记下「需要你处理」栏里出现过的执行者请求卡片的最多张数。返回 { detail, cards, requestCards, timedOut }；
  * 分派者放弃（dispatch_gave_up）视同结束。
  */
-async function waitTask(ctx, taskId, until, { budgetMs = 600000, stepMs = 3000 } = {}) {
+export async function waitTask(ctx, taskId, until, { budgetMs = 600000, stepMs = 3000 } = {}) {
   const t0 = Date.now();
   let cards = 0;
   let requestCards = 0;
@@ -342,7 +342,7 @@ async function saveSettingsForRestore(ctx) {
 }
 
 // ── 一次性项目（真实命令登记，要模型） ──
-async function prepareProjects(ctx, prefix, count = 1) {
+export async function prepareProjects(ctx, prefix, count = 1) {
   if (!cliAvailable()) throw new Skip(CLI_SKIP);
   const made = [];
   const home = await ctx.app.currentProjectName().catch(() => "");
@@ -356,7 +356,7 @@ async function prepareProjects(ctx, prefix, count = 1) {
   return made;
 }
 /** 进到某个步骤的会话（步骤卡片「进入会话」），校验落点：会话头的短号就是这个步骤的会话号。 */
-async function enterStepSession(ctx, step) {
+export async function enterStepSession(ctx, step) {
   await selectTask(ctx, step.task_id);
   await stepCard(ctx, step.id).getByRole("button", { name: /^(进入会话|Open session)$/ }).click();
   await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(step.session_id.slice(0, 8));

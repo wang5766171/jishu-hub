@@ -137,6 +137,13 @@ pub trait ConfigAdapter: Send + Sync {
     fn permission_modes(&self) -> Option<(Vec<String>, crate::agent::PermissionModeProvider)> {
         None
     }
+    /// 进程身份里「不在命令行上、但进程一启动就固定下来」的配置（v0.10.0 公司实测反馈
+    /// 第 6 点：切换访问权限档位不打断正在跑的回合）。启动签名会带上它——这类配置一变：
+    /// 按旧配置起的**空闲**进程在下一次发送前按漂移回收重拉、预连接池里的旧进程不被接管；
+    /// 回合进行中的进程照旧不动。`None` = 这个智能体没有这类配置（签名只看命令行与环境）。
+    fn process_config_tag(&self) -> Option<String> {
+        None
+    }
 
     // ---- 角色访问器（v0.8.1 M1）：能力即接口，默认 None ----
     fn as_raw_config(&self) -> Option<&dyn crate::agent::config_roles::RawConfigStore> {

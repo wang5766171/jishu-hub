@@ -100,6 +100,9 @@ pub struct PreparedAcpTurn {
     pub native_session_id: Option<String>,
     pub message: String,
     pub command: AcpCommandSpec,
+    /// 进程启动时就固定下来、又不在命令行上的配置（[`crate::agent::ConfigAdapter::process_config_tag`]）；
+    /// 启动签名的一部分。
+    pub config_tag: Option<String>,
     pub transport: TransportSurface,
     pub resolved_session_prompt_injection: Option<ResolvedSessionPromptInjection>,
     /// 随请求带来的防丢账身份（见 [`AgentTurnRequest::pending_entry`]）。
@@ -117,24 +120,31 @@ pub struct GuiTurnHandle {
 }
 
 /// 启动签名（临时需求：模型切换不生效修复）：AcpCommandSpec 的稳定摘要——
-/// program + args + 排序 envs 的 sha256。**归一排除**易变项：
+/// program + args + 排序 envs + 进程启动时固定的配置（[`PreparedAcpTurn::config_tag`]）的 sha256。
+/// **归一排除**易变项：
 /// - args 中 `--session-id <值>`（首条消息以 pending id 启动、后续以真实 id
 ///   重建，值不同但进程语义相同，不排除会每轮假漂移）；
 /// - env `JISHU_SESSION_ID`（同因）。
 ///
-/// 其余任何差异（--provider/--model、通道 env、工具面、系统提示）都视为
-/// 配置漂移——调用方据此回收长驻进程并按当前配置重拉。
+/// 其余任何差异（--provider/--model、通道 env、工具面、系统提示、审批开关这类
+/// 启动时读入的配置）都视为配置漂移——调用方据此回收长驻进程并按当前配置重拉
+/// （回合进行中的不回收，见 `chat::send_message` 的漂移检测）。
 pub fn acp_turn_signature(prepared: &PreparedGuiTurn) -> Option<String> {
     let PreparedGuiTurn::Acp(acp) = prepared else {
         return None;
     };
-    acp_command_signature(&acp.command)
+    acp_command_signature(&acp.command, acp.config_tag.as_deref())
 }
 
 /// v0.9.7 需求12：command 级启动签名（`acp_turn_signature` 的底层——
 /// 预连接池持有 AcpCommandSpec（无 PreparedGuiTurn 包装）时直接计算，
 /// 归一规则与回合签名完全一致（同一把尺子，池条目与真实回合可互比）。
-pub fn acp_command_signature(command: &crate::agent::AcpCommandSpec) -> Option<String> {
+/// `config_tag` 是这个智能体「启动时固定、不在命令行上」的配置
+/// （[`crate::agent::ConfigAdapter::process_config_tag`]）；没有就传 `None`。
+pub fn acp_command_signature(
+    command: &crate::agent::AcpCommandSpec,
+    config_tag: Option<&str>,
+) -> Option<String> {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(command.program.as_bytes());
@@ -167,6 +177,10 @@ pub fn acp_command_signature(command: &crate::agent::AcpCommandSpec) -> Option<S
         // 显式 escape 防编辑器剥控制字符（评审 P1-1）：env 间以 0x1e 分隔。
         hasher.update(b"\x1e");
     }
+    // 启动时固定、不在命令行上的配置（v0.10.0 公司实测反馈第 6 点）。固定写上这段分隔，
+    // 让「没有这类配置」和「有、值为空串」不会落到同一个摘要上。
+    hasher.update(b"\x00config\x00");
+    hasher.update(config_tag.unwrap_or("").as_bytes());
     Some(format!("{:x}", hasher.finalize()))
 }
 
@@ -279,6 +293,7 @@ pub fn prepare_gui_turn(
                 user_text: request.user_text,
                 message: request.message,
                 command,
+                config_tag: agent.process_config_tag(),
                 transport,
                 resolved_session_prompt_injection: agent.resolved_session_prompt_injection(),
             }))
@@ -1236,6 +1251,15 @@ mod signature_tests {
     use super::*;
 
     fn acp_prepared(args: Vec<String>, envs: Vec<(String, String)>) -> PreparedGuiTurn {
+        acp_prepared_with_tag(args, envs, None)
+    }
+
+    /// 同上，带「启动时固定的配置」（[`PreparedAcpTurn::config_tag`]）。
+    fn acp_prepared_with_tag(
+        args: Vec<String>,
+        envs: Vec<(String, String)>,
+        config_tag: Option<&str>,
+    ) -> PreparedGuiTurn {
         PreparedGuiTurn::Acp(PreparedAcpTurn {
             agent_id: "jishu-self".into(),
             project_path: "D:/p".into(),
@@ -1247,11 +1271,40 @@ mod signature_tests {
                 args,
                 envs,
             },
+            config_tag: config_tag.map(str::to_string),
             transport: TransportSurface::PiRpc,
             resolved_session_prompt_injection: None,
             pending_entry: None,
             user_text: None,
         })
+    }
+
+    /// v0.10.0 公司实测反馈第 6 点（CU-F7）：命令行、环境都一样，只有启动时固定的配置变了
+    /// （内置智能体三个「完全」档之间的审批开关）——必须算漂移，否则切换档位之后，空闲的
+    /// 旧进程下一次发送照旧被复用，新档位不生效。配置没变则签名不变（不假漂移）。
+    #[test]
+    fn signature_changes_when_startup_config_changes() {
+        let args = vec!["--mode".into(), "rpc".into()];
+        let before = acp_turn_signature(&acp_prepared_with_tag(
+            args.clone(),
+            vec![],
+            Some("toolApproval=off"),
+        ))
+        .unwrap();
+        let same = acp_turn_signature(&acp_prepared_with_tag(
+            args.clone(),
+            vec![],
+            Some("toolApproval=off"),
+        ))
+        .unwrap();
+        let after = acp_turn_signature(&acp_prepared_with_tag(
+            args,
+            vec![],
+            Some("toolApproval=smart"),
+        ))
+        .unwrap();
+        assert_eq!(before, same, "配置没变不算漂移");
+        assert_ne!(before, after, "审批开关变了必须算漂移");
     }
 
     /// 临时需求（模型切换不生效）：签名归一——session id 变化不产生假漂移

@@ -407,6 +407,126 @@ async fn advance_on_an_interrupted_step_starts_a_new_turn_in_the_same_session() 
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
 }
 
+/// v0.10.0 公司实测反馈第 9 条（CU-F2）：进程被关停时运行时会补一个「已中止」的回合结束
+/// （此前静默退出、不发，指挥台内存里这一步永远「在跑」，之后点推进报「会话连接已不在」）。
+/// 收到之后：步骤转已打断、不再被追踪；这时点「推进」走「新一轮发送」，不再去给一个已经
+/// 不存在的进程插话。
+#[tokio::test]
+async fn a_turn_cut_by_a_shutdown_settles_and_advancing_no_longer_steers() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![
+            text_event("做了一半"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Aborted,
+            },
+        ],
+    );
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+    assert!(
+        !h.svc.is_tracked(&key),
+        "这一步的回合已经收场，指挥台不再认为它在跑"
+    );
+
+    let advanced = h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    assert_eq!(advanced.status, StepStatus::Running);
+    assert!(
+        h.launcher.steers().is_empty(),
+        "不再插话——那个进程已经不在了"
+    );
+    assert_eq!(h.executor_sends().len(), 2, "作为新一轮发出去");
+    assert!(h.executor_message("接着做").contains("STEP_RESULT"));
+}
+
+/// v0.10.0 公司实测反馈第 9 条（CU-F5）：步骤停下之后，人在它的会话里发了消息——这一步
+/// 继续执行（等于人在会话页里点了「推进」），这一轮重新归指挥台管，结束时照常复核。
+#[tokio::test]
+async fn a_user_message_in_a_stopped_step_session_resumes_the_step() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".into(),
+        }],
+    );
+    h.tick().await;
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+    assert!(!h.svc.is_tracked("native-1"));
+
+    // 人在会话页里发了一句：运行时报「用户消息进会话」，事件门登记，巡检查档案。
+    h.svc.note_user_message("native-1");
+    h.tick().await;
+    let resumed = h.step(&task.id, "干活");
+    assert_eq!(resumed.status, StepStatus::Running);
+    assert_eq!(resumed.attention, Attention::None);
+    assert!(resumed.lease_token.is_some());
+    assert_eq!(resumed.session_id.as_deref(), Some("native-1"));
+    assert!(h.svc.is_tracked("native-1"), "这一轮的事件重新归指挥台管");
+    assert!(h.has_event("你在步骤 1「干活」的会话里发了消息，这一步继续执行"));
+    assert_eq!(
+        h.executor_sends().len(),
+        1,
+        "话是人在会话页说的，引擎不另发"
+    );
+    assert!(h.launcher.steers().is_empty());
+
+    // 同一条消息被登记两次：第二次什么都不做（步骤已经在跑）。
+    h.svc.note_user_message("native-1");
+    h.tick().await;
+    assert_eq!(
+        h.kinds()
+            .iter()
+            .filter(|kind| kind.as_str() == "step_resumed")
+            .count(),
+        1
+    );
+
+    // 这一轮结束照常复核。
+    let n = finish_turn(&h, "native-1", "接着做完了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+}
+
+/// CU-F5 的反面：不属于任何步骤的会话、或步骤并不是「已停下」——人在里面发消息，指挥台不动。
+#[tokio::test]
+async fn a_user_message_resumes_nothing_unless_a_stopped_step_owns_the_session() {
+    let h = Harness::new();
+    // 用户自己的会话：查不到步骤。
+    h.svc.note_user_message("my-own-session");
+    h.tick().await;
+    assert!(!h.svc.is_tracked("my-own-session"));
+    assert!(!h.has_kind("step_resumed"));
+
+    // 已完成的步骤：人在它的会话里继续说话，步骤不回到执行中。
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".into(),
+        }],
+    );
+    h.tick().await;
+    let n = finish_turn(&h, &key, "干完了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+    h.svc.note_user_message("native-1");
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+    assert!(!h.svc.is_tracked("native-1"));
+    assert!(!h.has_kind("step_resumed"));
+}
+
 #[tokio::test]
 async fn advance_during_a_running_turn_steers() {
     let h = Harness::new();

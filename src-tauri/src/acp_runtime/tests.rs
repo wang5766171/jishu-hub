@@ -763,3 +763,204 @@ use super::interaction::{
 };
 use super::normalize::acp_unexpected_eof_error;
 use super::protocol::handle_prompt_response;
+
+// ── v0.10.0 公司实测反馈轮（第 9 条推进报错 / 需求4 用户消息消失）─────────────────
+
+/// v0.10.0 公司实测反馈第 9 条（CU-F4）：真的把连接循环跑起来——
+/// - 回合还在跑时收到关停请求：必须补一个「已中止」的回合结束。不补，等「回合结束」的
+///   地方（界面直播流、指挥台的回合账）永远等不到，指挥台会一直以为这一步还在跑；
+/// - 回合已经正常结束（空闲）再关停：不补，不凭空造出第二次回合结束。
+/// 顺带验需求4（CU-G7）：首条用户消息交给引擎时通知了界面，文本是不带注入块的用户原文。
+#[tokio::test]
+async fn connection_exit_settles_an_unfinished_turn_only() {
+    static NOOP: fn(&str) = |_| {};
+
+    for turn_finished_first in [false, true] {
+        // 假智能体：只借它一根可写的 stdin，不应答；应答行由测试预先放进 stdout 通道。
+        #[cfg(target_os = "windows")]
+        let mut command = {
+            let mut c = tokio::process::Command::new("cmd");
+            c.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
+            c
+        };
+        #[cfg(not(target_os = "windows"))]
+        let mut command = {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", "sleep 30"]);
+            c
+        };
+        command
+            .stdin(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command.spawn().expect("spawn fake agent");
+        let stdin = child.stdin.take().expect("piped stdin");
+
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<NormalizedEvent>();
+        let emit: AcpEventEmit = Arc::new(move |events: &[NormalizedEvent], _session_id: &str| {
+            for event in events {
+                let _ = event_tx.send(event.clone());
+            }
+        });
+        // 握手两步的应答；首条 prompt（id=2）的应答只在「回合先结束」那一种情形里给。
+        let (line_tx, stdout_rx) = tokio::sync::mpsc::channel::<String>(16);
+        line_tx
+            .try_send(
+                json!({ "jsonrpc": "2.0", "id": 0, "result": { "protocolVersion": 1, "agentCapabilities": {} } })
+                    .to_string(),
+            )
+            .unwrap();
+        line_tx
+            .try_send(
+                json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "ses_1", "configOptions": {} } })
+                    .to_string(),
+            )
+            .unwrap();
+        if turn_finished_first {
+            line_tx
+                .try_send(
+                    json!({ "jsonrpc": "2.0", "id": 2, "result": { "stopReason": "end_turn" } })
+                        .to_string(),
+                )
+                .unwrap();
+        }
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(8);
+        let turn_active = Arc::new(AtomicBool::new(true));
+        let acp_session_id = Arc::new(std::sync::Mutex::new(None));
+        let mut handle = tokio::spawn(acp_connection_loop(
+            emit,
+            "pending-test".to_string(),
+            Arc::new(TokioMutex::new(stdin)),
+            acp_session_id,
+            stdout_rx,
+            "D:/p".to_string(),
+            None,
+            Arc::new(TokioMutex::new(String::new())),
+            cmd_rx,
+            "把登录页的按钮改成蓝色".to_string(),
+            Default::default(),
+            turn_active,
+            &NOOP,
+        ));
+
+        // 收事件，直到满足条件；把路上收到的一并带回。连接循环中途就退出（出错）时
+        // 立刻带着它的结果失败，不干等超时。
+        async fn collect_until(
+            rx: &mut tokio::sync::mpsc::UnboundedReceiver<NormalizedEvent>,
+            handle: &mut tokio::task::JoinHandle<Result<(), String>>,
+            done: impl Fn(&NormalizedEvent) -> bool,
+        ) -> Vec<NormalizedEvent> {
+            let mut out = Vec::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let event = tokio::select! {
+                    event = rx.recv() => match event {
+                        Some(event) => event,
+                        None => panic!("事件通道提前关闭（已收到 {} 个事件：{:?}）", out.len(), out),
+                    },
+                    result = &mut *handle => {
+                        panic!("连接循环提前结束：{result:?}（已收到 {} 个事件：{:?}）", out.len(), out)
+                    }
+                    _ = tokio::time::sleep_until(deadline) => {
+                        panic!("等事件超时（已收到 {} 个事件：{:?}）", out.len(), out)
+                    }
+                };
+                let hit = done(&event);
+                out.push(event);
+                if hit {
+                    return out;
+                }
+            }
+        }
+
+        let mut events = collect_until(&mut event_rx, &mut handle, |event| {
+            matches!(event, NormalizedEvent::SessionResolved { .. })
+        })
+        .await;
+        if turn_finished_first {
+            // 等这一轮正常结束，再关停。
+            events.extend(
+                collect_until(&mut event_rx, &mut handle, |event| {
+                    matches!(event, NormalizedEvent::TurnComplete { .. })
+                })
+                .await,
+            );
+        }
+        cmd_tx.send(AcpCommand::Shutdown).await.unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("连接循环没有退出")
+            .expect("连接循环任务异常结束");
+        assert!(result.is_ok(), "关停不是出错退出：{result:?}");
+        while let Ok(event) = event_rx.try_recv() {
+            events.push(event);
+        }
+        drop(line_tx);
+        let _ = child.kill().await;
+
+        let completes: Vec<TurnEndReason> = events
+            .iter()
+            .filter_map(|event| match event {
+                NormalizedEvent::TurnComplete { reason, .. } => Some(reason.clone()),
+                _ => None,
+            })
+            .collect();
+        if turn_finished_first {
+            assert_eq!(
+                completes,
+                vec![TurnEndReason::Complete],
+                "空闲后关停：不补第二次回合结束"
+            );
+        } else {
+            assert_eq!(
+                completes,
+                vec![TurnEndReason::Aborted],
+                "回合还在跑就关停：补一个已中止的回合结束"
+            );
+        }
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                NormalizedEvent::UserMessage { content } if content == "把登录页的按钮改成蓝色"
+            )),
+            "首条用户消息交给引擎时通知了界面"
+        );
+    }
+}
+
+/// CU-F3 / CU-F4 的判定本体：回合未结束才补终结，空闲不补。
+#[test]
+fn settle_on_connection_exit_only_when_turn_unfinished() {
+    let settled = settle_on_connection_exit(true).expect("回合未结束要补终结");
+    assert_eq!(
+        settled,
+        NormalizedEvent::TurnComplete {
+            reason: TurnEndReason::Aborted,
+            usage: None,
+        }
+    );
+    assert!(
+        settle_on_connection_exit(false).is_none(),
+        "空闲会话不凭空造回合"
+    );
+}
+
+/// 需求4（CU-G7）：用户消息事件的文本是剥掉注入块之后的那一段，与回放读出来的一致；
+/// 整条都是注入块（用户什么都没写）时没有事件。
+#[test]
+fn user_message_event_carries_the_visible_text_only() {
+    let event = NormalizedEvent::user_message(
+        "帮我看下这个报错\n\n<JISHU-MEMORY-GUIDE>\n全局记忆：……\n</JISHU-MEMORY-GUIDE>",
+    )
+    .expect("有用户原文");
+    assert_eq!(event.event_type(), "user_message");
+    match event {
+        NormalizedEvent::UserMessage { content } => {
+            assert_eq!(content, "帮我看下这个报错");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(
+        NormalizedEvent::user_message("   \n\t ").is_none(),
+        "没有用户原文就没有事件"
+    );
+}

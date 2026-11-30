@@ -36,7 +36,7 @@ mod watchdog;
 // `super::X` 引用均保持拆分前形态（§12：原 pub 项经根 pub use 重导出）。
 // allow：部分名字的消费面是 #[cfg(test)] tests 模块——lib check 时未编译。
 #[allow(unused_imports)]
-pub(crate) use approval::route_tool_approval;
+pub(crate) use approval::{route_tool_approval, tool_approval_event};
 #[allow(unused_imports)]
 pub(crate) use hub_invoke::{answer_hub_invoke, handle_hub_invoke, HUB_APP_HANDLE};
 #[allow(unused_imports)]
@@ -2256,6 +2256,9 @@ async fn pi_rpc_connection_loop(
                                 &session_id,
                                 json!({}),
                             );
+                            // 这一回合已经收场：连接随后的退出不能再补一次终结
+                            // （见循环出口的 `settle_on_connection_exit`）。
+                            state = LoopState::Idle;
                         }
                         true
                     }
@@ -2335,6 +2338,9 @@ async fn pi_rpc_connection_loop(
                     // 评审修复轮 R2（C2）：进程被杀，这一回合不可能再有落盘
                     // 回执——这次发送的账落成终态。
                     finalize_turn_prompt(&mut turn_prompt, &session_id);
+                    // 这一回合已经收场：连接随后的退出不能再补一次终结
+                    // （见循环出口的 `settle_on_connection_exit`）。
+                    state = LoopState::Idle;
                     true
                 } else if compaction_settle_due(
                     compaction_settle_at,
@@ -2453,6 +2459,13 @@ async fn pi_rpc_connection_loop(
 
     if !buf.is_empty() {
         flush_buf(&emit, &session_id, &mut buf);
+    }
+    // v0.10.0 公司实测反馈第 9 条：回合还没结束连接就收了（关停请求 / 命令通道关闭）——
+    // 给这一回合收场，否则等「回合结束」的地方永远等不到。
+    if let Some(event) =
+        crate::acp_runtime::settle_on_connection_exit(!matches!(state, LoopState::Idle))
+    {
+        emit(&[event], &session_id);
     }
     Ok(())
 }

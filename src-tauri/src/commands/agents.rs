@@ -1253,24 +1253,42 @@ pub(crate) async fn set_agent_tool_mode(
     }
 
     if changed {
-        // 收集并清空该 agent 全部会话条目的 AcpControl（gui id 与 resolved id
-        // 可能各持一份克隆，shutdown 幂等），existing_acp_session 随后找不到
-        // 可复用进程即触发 respawn。
+        // 收集并清空该 agent 会话条目的 AcpControl（gui id 与 resolved id 可能各持一份
+        // 克隆，shutdown 幂等），existing_acp_session 随后找不到可复用进程即触发 respawn。
+        //
+        // v0.10.0 公司实测反馈第 6 点（用户裁决「这个不应该打断」）：回合还在跑的会话
+        // **不重启**——它带着旧档位把这一轮跑完。审批开关已经进了启动签名
+        // （`ConfigAdapter::process_config_tag`），回合结束后进程留着，下一次发送时按
+        // 漂移回收重拉，新档位从下一轮起生效。空闲的会话照旧立即重启。
         let chat_state = app.state::<std::sync::Mutex<crate::chat::ChatState>>();
-        let controls: Vec<crate::acp_runtime::AcpControl> = {
+        let (still_running, controls): (usize, Vec<crate::acp_runtime::AcpControl>) = {
             let mut s = chat_state
                 .lock()
                 .map_err(|_| "Chat state lock poisoned".to_string())?;
+            let turn_running =
+                |p: &crate::chat::ChatProcess| p.acp.as_ref().is_some_and(|acp| acp.turn_active());
+            let still_running = s
+                .processes
+                .values()
+                .filter(|p| p.agent_id == agent_id && turn_running(p))
+                .count();
             let keys: Vec<String> = s
                 .processes
                 .iter()
-                .filter(|(_, p)| p.agent_id == agent_id)
+                .filter(|(_, p)| p.agent_id == agent_id && !turn_running(p))
                 .map(|(k, _)| k.clone())
                 .collect();
-            keys.iter()
+            let controls = keys
+                .iter()
                 .filter_map(|k| s.processes.get_mut(k).and_then(|p| p.acp.take()))
-                .collect()
+                .collect();
+            (still_running, controls)
         };
+        if still_running > 0 {
+            log::info!(
+                "[tool-mode] {agent_id} 有 {still_running} 个会话的回合还在跑，没有重启；下一次发送前按新档位重拉"
+            );
+        }
         for control in controls {
             control.shutdown().await;
         }

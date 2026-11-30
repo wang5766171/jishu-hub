@@ -27,6 +27,10 @@
  *   command-live v0.10.0 需求2 真实路径——CM-1~CM-12 + 评审修复轮需模型的 CR-1~CR-8、CR-12、CR-13、CR-15、CR-16、CR-21（分派中取消/删除不复活）+ 需求3 任务批次 BM-1~BM-2：每块经界面建真实任务（方案确认门：建完停在
  *                「待确认方案」，用例点「开始执行」）、让模型真的执行（占模型用量，每块 1~10 分钟）；
  *                目标是一次性项目（真实命令登记，要已构建的 jishu-cli）；CM-3~CM-5 会切换访问权限档位（用例内调回）
+ *   command-feedback  v0.10.0 公司实测反馈轮·第一批——FB-1（不需要模型：点「新建任务」后点得回原任务）；
+ *                FB-2 / FB-4（要模型：回合在后台跑时切档位不打断、切页回来用户消息还在、不切页再发一条）；
+ *                FB-3（要模型 + 已构建的 jishu-cli：经界面建真实任务，步骤在跑时切档位，任务正常完成）。
+ *                FB-2 / FB-3 会切换访问权限档位（用例内调回）；测试建的任务、会话、一次性项目留着（--keep）
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -39,6 +43,7 @@ import { compactCases } from "./blocks/compact.mjs";
 import { searchCases } from "./blocks/search.mjs";
 import { unreadCases } from "./blocks/unread.mjs";
 import { approvalCases } from "./blocks/approval.mjs";
+import { commandCenterFeedbackCases } from "./blocks/command-center-feedback.mjs";
 import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } from "./blocks/memory.mjs";
 import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
 
@@ -98,6 +103,11 @@ export const SUITES = {
     name: "任务指挥台·真实路径",
     desc: "v0.10.0 需求2 真实路径：CM-1~CM-12 每块经界面建真实任务、让模型真的执行（占模型用量，每块 10~25 分钟）；目标是一次性项目，用真实命令 jishu-cli chat send 登记（要已构建的 jishu-cli，临时目录在 <home>/.jishu-hub-e2e-projects）；CM-3~CM-5 会切换访问权限档位（用例内调回）；CM-6 会把「疑似卡住」阈值调到 1 分钟（用例内调回）。需求3 任务批次 BM-1~BM-2：做完一批再安排一批 / 取消之后接着做（各要两轮分派与执行，占模型用量）",
     cases: [...commandCenterModelCases, ...commandCenterReviewModelCases, ...commandCenterBatchModelCases, ...commandCenterCleanupCases],
+  },
+  "command-feedback": {
+    name: "公司实测反馈轮·第一批",
+    desc: "v0.10.0 公司实测反馈轮第一批：FB-1 点「新建任务」后点得回原任务（不需要模型）；FB-2 回合在后台跑时切换访问权限档位不打断、输出中切到管理页再回来用户消息还在（要模型）；FB-3 经界面建真实任务，步骤在跑时切档位，步骤不被打断、任务正常完成，步骤会话首轮就看得到派发的那条消息（要模型和已构建的 jishu-cli，目标是一次性项目）；FB-4 不切页、输出中再发一条，两条都在（要模型）。FB-2 / FB-3 会切换访问权限档位（用例内调回）；测试建的任务、会话、一次性项目留着",
+    cases: commandCenterFeedbackCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };

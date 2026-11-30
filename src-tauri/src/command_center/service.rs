@@ -74,6 +74,9 @@ pub(super) enum Work {
     /// 回合刚有动静，而人在这之前已经要求打断（S5）：现在把中止送过去。
     /// 中止要调运行时，不能在事件门里做，所以留给巡检。
     AbortTurn { key: String },
+    /// 不在册的会话上来了新的用户消息（v0.10.0 公司实测反馈第 9 条）：查档案，看它是不是
+    /// 一个已停下步骤的会话；是的话让这一步继续。查档案做 IO，不能在事件门里做。
+    UserMessageOnUntracked { key: String },
 }
 
 /// 内存运行态。`on_events` 与各后台任务共用一把锁，锁内不做 IO。
@@ -635,6 +638,18 @@ impl CommandCenterService {
         out
     }
 
+    /// 事件门：不在册的会话上来了新的用户消息。只登记、叫醒巡检——查档案（做 IO）留给
+    /// [`Self::resume_step_on_user_message`]，事件通路上不做。必须立刻返回。
+    pub fn note_user_message(&self, session_key: &str) {
+        {
+            let mut rt = self.lock_rt();
+            rt.work.push_back(Work::UserMessageOnUntracked {
+                key: session_key.to_string(),
+            });
+        }
+        self.wake.notify_one();
+    }
+
     // ── 生命周期 ────────────────────────────────────────────────────────
 
     /// 启动恢复 + 巡检循环（每 2 秒一次，事件门有新东西时立刻加一次）。
@@ -756,6 +771,7 @@ impl CommandCenterService {
         }
         let mut aliases = Vec::new();
         let mut aborts = Vec::new();
+        let mut user_messages = Vec::new();
         for work in batch {
             match work {
                 Work::PersistAlias {
@@ -764,6 +780,7 @@ impl CommandCenterService {
                     step_id,
                 } => aliases.push((key, task_id, step_id)),
                 Work::AbortTurn { key } => aborts.push(key),
+                Work::UserMessageOnUntracked { key } => user_messages.push(key),
             }
         }
         if !aliases.is_empty() {
@@ -788,7 +805,71 @@ impl CommandCenterService {
             self.mark_abort_requested(&key);
             self.spawn_job(self.clone().abort_turn(key));
         }
+        for key in user_messages {
+            // 一条消息处理失败不拖累后面的（记下来，巡检照常走完）。
+            if let Err(e) = self.resume_step_on_user_message(key).await {
+                self.record_error(format!("处理会话里的新消息失败：{e}"));
+            }
+        }
         Ok(())
+    }
+
+    /// 人在某个步骤的会话里发了话（会话页的输入框），而这一步已经停下——已打断 / 失败 /
+    /// 受阻：这一步继续执行。等同人在指挥台点了「推进」，只是话是人在会话页说的，引擎
+    /// 不再另发；这一轮结束时照常复核。
+    ///
+    /// v0.10.0 公司实测反馈第 9 条的另一半：运行时在进程被关停时会给回合收场（步骤转
+    /// 「已打断」），人在步骤会话里编辑重发、点停止后再发一句，都从这里接回来。
+    ///
+    /// 先登记追踪再落库：这一轮的事件已经在路上（人发消息在先），登记晚了会漏掉它的结束。
+    /// 步骤此刻不是「已停下」的（巡检到它之前人已经点了重试、或任务已取消）就什么都不做。
+    pub(super) async fn resume_step_on_user_message(
+        self: &Arc<Self>,
+        key: String,
+    ) -> Result<(), String> {
+        let found = self
+            .db({
+                let key = key.clone();
+                move |s| {
+                    let Some(step) = s.find_step_by_session(&key)? else {
+                        return Ok(None);
+                    };
+                    let task = s.get_task(&step.task_id)?;
+                    Ok(Some((step, task)))
+                }
+            })
+            .await?;
+        let Some((step, task)) = found else {
+            return Ok(());
+        };
+        let resumable = matches!(
+            step.status,
+            StepStatus::Interrupted | StepStatus::Failed | StepStatus::Blocked
+        ) && task.status != TaskStatus::Cancelled;
+        if !resumable {
+            return Ok(());
+        }
+        self.track(&key, &step.task_id, Some(&step.id), Role::Executor, true);
+        let now = self.now();
+        let mut next = step.clone();
+        next.status = StepStatus::Running;
+        next.attention = Attention::None;
+        next.suspected_stuck = false;
+        next.stuck_since = None;
+        next.lease_token = Some(engine::new_token());
+        next.lease_at = Some(now);
+        next.started_at = step.started_at.or(Some(now));
+        next.last_progress_at = Some(now);
+        next.error = None;
+        next.finished_at = None;
+        next.updated_at = now;
+        let event = engine::step_event(
+            &next,
+            "step_resumed",
+            format!("你在{}的会话里发了消息，这一步继续执行", step.label()),
+            now,
+        );
+        self.write_step_and_event(&next, event).await
     }
 
     /// 把中止送给一个会话的当前回合（尽力而为，失败只记录）。引擎只在人要求

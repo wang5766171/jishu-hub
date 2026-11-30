@@ -833,6 +833,9 @@ pub enum TapEvent {
         name: String,
     },
     Thinking,
+    /// 一条用户消息进了会话历史（v0.10.0 需求4）。引擎只把它当作「这一轮已经有动静」
+    /// 的证据；它不是执行者的进展，不刷新最近进展时刻。
+    UserMessage,
     TurnComplete {
         end: TurnEnd,
     },

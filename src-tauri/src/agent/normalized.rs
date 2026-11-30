@@ -179,6 +179,16 @@ pub enum NormalizedEvent {
     SteerInjected {
         content: String,
     },
+    /// v0.10.0 需求4（公司实测反馈：流式输出阶段用户消息消失）：一条用户消息进了
+    /// 会话历史。`content` 是用户看得到的那一段（已剥掉注入块），与回放读出来的一致。
+    ///
+    /// 界面直播区的用户气泡以它为准：输入框发送时前端自己记的草稿只是它到达前的临时
+    /// 显示；不是从输入框发出的回合（指挥台派发、返工、推进）只有它。pi 在引擎回报
+    /// 「用户消息已落盘」时发（`message_end(role=user)`，与落地账销账同一个位置）；没有
+    /// 落盘回报能力的通道（ACP、codex）在把消息交给引擎时发。
+    UserMessage {
+        content: String,
+    },
     TurnComplete {
         reason: TurnEndReason,
         usage: Option<UsageStats>,
@@ -256,6 +266,7 @@ impl NormalizedEvent {
             NormalizedEvent::SessionResolved { .. } => "session_resolved",
             NormalizedEvent::ThinkingLevelChanged { .. } => "thinking_level_changed",
             NormalizedEvent::SteerInjected { .. } => "steer_injected",
+            NormalizedEvent::UserMessage { .. } => "user_message",
             NormalizedEvent::TurnComplete { .. } => "turn_complete",
             NormalizedEvent::Error { .. } => "error",
             NormalizedEvent::SubAgentDispatch { .. } => "sub_agent_dispatch",
@@ -265,6 +276,13 @@ impl NormalizedEvent {
             NormalizedEvent::SteerQueueCleared { .. } => "steer_queue_cleared",
             NormalizedEvent::AutoRetryStatus { .. } => "auto_retry_status",
         }
+    }
+
+    /// 一条用户消息里「用户看得到的那一段」成了事件；全是注入块（用户什么都没写）
+    /// 时没有事件。剥离用的是回放的同一个函数，直播与刷新后看到的文字一致。
+    pub fn user_message(text: &str) -> Option<NormalizedEvent> {
+        let (visible, _) = crate::agent::internal_prompts::extract_tool_snapshot(text);
+        (!visible.trim().is_empty()).then(|| NormalizedEvent::UserMessage { content: visible })
     }
 }
 

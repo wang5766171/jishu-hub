@@ -790,7 +790,8 @@ fn surfaces_user_role_message_start_as_steer_injected() {
         }
     });
 
-    // 登记过的 steer 文本 → SteerInjected（并消费登记）。
+    // 登记过的 steer 文本 → SteerInjected。登记留到它的 message_end 再销
+    // （v0.10.0 需求4：落盘那一步要凭登记认出这是引导，不当用户消息再发一遍）。
     let mut steers = vec!["改用 TypeScript 实现".to_string()];
     let events = normalize_pi_agent_event(&event, None, &mut steers);
     match events.as_slice() {
@@ -799,7 +800,27 @@ fn surfaces_user_role_message_start_as_steer_injected() {
         }
         other => panic!("expected [SteerInjected], got {other:?}"),
     }
-    assert!(steers.is_empty(), "steer 登记应被消费");
+    assert_eq!(
+        steers,
+        vec!["改用 TypeScript 实现".to_string()],
+        "message_start 不销登记"
+    );
+
+    // 同一条的 message_end：销登记，不再产生事件。
+    let events = normalize_pi_agent_event(
+        &json!({
+            "type": "message_end",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "text", "text": "改用 TypeScript 实现" }],
+                "timestamp": 0
+            }
+        }),
+        None,
+        &mut steers,
+    );
+    assert!(events.is_empty(), "引导的 message_end 不重复发: {events:?}");
+    assert!(steers.is_empty(), "登记在 message_end 被消费");
 
     // 未登记（普通 prompt / 压缩前排队的消息回显）→ 不产生事件，
     // 否则用户消息会被误标「已引导」并重复渲染（v0.8.0 需求10 修复）。
@@ -842,20 +863,24 @@ fn ignores_assistant_role_message_start() {
 
 #[test]
 fn ignores_message_end_for_steer() {
-    // Only message_start is converted; message_end is a duplicate marker.
-    let events = normalize_pi_agent_event(
-        &json!({
-            "type": "message_end",
+    // 引导的 message_end 不产生事件：它的 message_start 已经以 SteerInjected 交过。
+    // v0.10.0 需求4 起 message_end 也是「用户消息落盘」的时刻，引导要凭登记认出来——
+    // 所以按真实顺序走一遍：登记 → message_start → message_end。
+    let msg = |event_type: &str| {
+        json!({
+            "type": event_type,
             "message": {
                 "role": "user",
                 "content": [{ "type": "text", "text": "steer text" }],
                 "timestamp": 0
             }
-        }),
-        None,
-        &mut Vec::new(),
-    );
+        })
+    };
+    let mut steers = vec!["steer text".to_string()];
+    let _ = normalize_pi_agent_event(&msg("message_start"), None, &mut steers);
+    let events = normalize_pi_agent_event(&msg("message_end"), None, &mut steers);
     assert!(events.is_empty());
+    assert!(steers.is_empty(), "登记在 message_end 被消费");
 }
 
 #[test]
@@ -3669,4 +3694,81 @@ async fn startup_exit_without_signature_does_not_heal() {
         "注册表原样: {pkgs:?}"
     );
     clear_health_fixture();
+}
+
+/// v0.10.0 需求4（CU-G7，pi 这一段）：用户消息落盘（`message_end(role=user)`）时给界面发
+/// `UserMessage`，文本是剥掉注入块的用户原文——与回放读出来的一致。引导（经 Steer 命令
+/// 注入）在它的 `message_start` 已经以 `SteerInjected` 交过，`message_end` 只销登记、不再发；
+/// 整条都是注入块、或不是用户消息，都不发。
+#[test]
+fn user_message_is_reported_when_pi_persists_it() {
+    use super::normalize_pi_agent_event;
+    use crate::agent::normalized::NormalizedEvent;
+
+    fn user_event(event_type: &str, text: &str) -> serde_json::Value {
+        serde_json::json!({
+            "type": event_type,
+            "message": {
+                "role": "user",
+                "content": [{ "type": "text", "text": text }]
+            }
+        })
+    }
+
+    // 普通的 prompt：落盘时报一条，注入块剥掉。
+    let mut steers = Vec::new();
+    let events = normalize_pi_agent_event(
+        &user_event(
+            "message_end",
+            "把登录页的按钮改成蓝色\n\n<JISHU-MEMORY-GUIDE>\n全局记忆：……\n</JISHU-MEMORY-GUIDE>",
+        ),
+        None,
+        &mut steers,
+    );
+    assert_eq!(
+        events,
+        vec![NormalizedEvent::UserMessage {
+            content: "把登录页的按钮改成蓝色".to_string()
+        }]
+    );
+
+    // 整条都是注入块：没有用户原文，不发。
+    assert!(normalize_pi_agent_event(
+        &user_event(
+            "message_end",
+            "<JISHU-MEMORY-GUIDE>\n全局记忆：……\n</JISHU-MEMORY-GUIDE>"
+        ),
+        None,
+        &mut steers,
+    )
+    .is_empty());
+
+    // 引导：登记在册 → message_start 标成「已引导」，message_end 只销登记。
+    steers.push("别动数据库".to_string());
+    let start = normalize_pi_agent_event(
+        &user_event("message_start", "别动数据库"),
+        None,
+        &mut steers,
+    );
+    assert_eq!(
+        start,
+        vec![NormalizedEvent::SteerInjected {
+            content: "别动数据库".to_string()
+        }]
+    );
+    assert_eq!(
+        steers,
+        vec!["别动数据库".to_string()],
+        "message_start 不销登记"
+    );
+    let end = normalize_pi_agent_event(&user_event("message_end", "别动数据库"), None, &mut steers);
+    assert!(end.is_empty(), "引导不再当用户消息发一次");
+    assert!(steers.is_empty(), "message_end 销登记");
+
+    // 不是用户消息（模型的 message_end）：不发。
+    let assistant = serde_json::json!({
+        "type": "message_end",
+        "message": { "role": "assistant", "content": [{ "type": "text", "text": "好的" }] }
+    });
+    assert!(normalize_pi_agent_event(&assistant, None, &mut steers).is_empty());
 }

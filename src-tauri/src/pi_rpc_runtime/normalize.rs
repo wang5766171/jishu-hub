@@ -194,6 +194,39 @@ fn est_block_tokens(value: Option<&serde_json::Value>) -> u64 {
     ((text.chars().count() as f64) / 2.5).ceil() as u64
 }
 
+/// 一条 pi 消息事件里消息的角色（`message.role`）。
+fn user_message_role(event: &serde_json::Value) -> Option<&str> {
+    event
+        .get("message")
+        .and_then(|m| m.get("role"))
+        .and_then(|v| v.as_str())
+}
+
+/// 一条 pi 消息事件里用户消息的文本：文本块按行拼起来（没有文本块是空串）。
+fn user_message_text(event: &serde_json::Value) -> String {
+    event
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|v| v.as_array())
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| {
+                    if block.get("type").and_then(|v| v.as_str()) == Some("text") {
+                        block
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
 pub(crate) fn normalize_pi_agent_event(
     event: &serde_json::Value,
     context_window: Option<u64>,
@@ -575,36 +608,14 @@ pub(crate) fn normalize_pi_agent_event(
         // `message_start` is converted. Assistant `message_start`
         // (role=assistant) is still ignored: the assistant content arrives
         // incrementally via `message_update` above.
+        //
+        // v0.10.0 需求4：引导的登记留到它的 `message_end` 再销（见下面 message_end
+        // 分支）——同一对 start / end 紧挨着到，start 只负责把它标成「已引导」。
         "message_start" => {
-            let role = event
-                .get("message")
-                .and_then(|m| m.get("role"))
-                .and_then(|v| v.as_str());
-            if role != Some("user") {
+            if user_message_role(event) != Some("user") {
                 return vec![];
             }
-
-            let content = event
-                .get("message")
-                .and_then(|m| m.get("content"))
-                .and_then(|v| v.as_array())
-                .map(|blocks| {
-                    blocks
-                        .iter()
-                        .filter_map(|block| {
-                            if block.get("type").and_then(|v| v.as_str()) == Some("text") {
-                                block
-                                    .get("text")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::to_string)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default();
+            let content = user_message_text(event);
             if content.is_empty() {
                 return vec![];
             }
@@ -613,12 +624,32 @@ pub(crate) fn normalize_pi_agent_event(
             // 只有经 Steer 命令注入的文本才是真正的引导（连接循环登记，
             // 此处按文匹配消费），否则会把用户消息误标为「已引导」并重复渲染。
             match pending_steers.iter().position(|s| s == &content) {
-                Some(idx) => {
-                    pending_steers.remove(idx);
-                    vec![NormalizedEvent::SteerInjected { content }]
-                }
+                Some(_) => vec![NormalizedEvent::SteerInjected { content }],
                 None => vec![],
             }
+        }
+
+        // -- 用户消息进了会话历史 ------------------------------------------
+        // pi 在 message_end(role=user) 时把这条消息落盘（与落地账销账同一个时刻）。
+        // 引导（经 Steer 命令注入的文本）在它的 message_start 已经以 SteerInjected
+        // 交过，这里只销登记；其余用户消息——本轮的 prompt、排队后送达的 follow-up——
+        // 以 UserMessage 交给界面：直播区的用户气泡以它为准（v0.10.0 需求4，公司
+        // 实测反馈「流式输出阶段用户消息消失」）。
+        "message_end" => {
+            if user_message_role(event) != Some("user") {
+                return vec![];
+            }
+            let content = user_message_text(event);
+            if content.is_empty() {
+                return vec![];
+            }
+            if let Some(idx) = pending_steers.iter().position(|s| s == &content) {
+                pending_steers.remove(idx);
+                return vec![];
+            }
+            NormalizedEvent::user_message(&content)
+                .into_iter()
+                .collect()
         }
 
         // 需求1 A7：thinking 级别变更（Pi clamp 后的生效值）。

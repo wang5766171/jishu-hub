@@ -306,6 +306,24 @@ impl AcpControl {
 /// plain closure capturing a channel does not.
 pub type AcpEventEmit = Arc<dyn Fn(&[NormalizedEvent], &str) + Send + Sync>;
 
+/// 连接结束时要不要给**还没结束的回合**收场（v0.10.0 公司实测反馈第 9 条）。
+///
+/// 回合还在进行连接就收了——关停请求、命令通道关闭、进程 EOF——这个回合不可能再有自己的
+/// 结束事件。所有等「回合结束」的地方（界面的直播流、指挥台的回合账、会话列表的动效）
+/// 都靠它收场：不补这一个，「正在输出」就永远挂着，指挥台也会一直以为这一步还在跑，
+/// 之后点「推进」报「会话连接已不在」。
+///
+/// 只在回合未结束时给（`turn_unfinished`）：空闲会话被回收不发，不凭空造出一次回合。
+/// 出错退出（`Prompting` 中进程 EOF / 致命错误）由调用方走 `Err` 路径、发 Error +
+/// TurnComplete，不经这里；自己已经发过终结的退出路径要先把循环状态归位，避免双发。
+/// 三个运行时（pi RPC / ACP / codex app-server）的连接循环出口共用这一个判定。
+pub(crate) fn settle_on_connection_exit(turn_unfinished: bool) -> Option<NormalizedEvent> {
+    turn_unfinished.then(|| NormalizedEvent::TurnComplete {
+        reason: TurnEndReason::Aborted,
+        usage: None,
+    })
+}
+
 /// 事件门（v0.10.0 需求2）：会话事件发往界面**之前**经过的可选过滤钩子。
 ///
 /// 输入是一批归一化事件和它们所属的会话键；返回值是继续发往界面的那批事件
@@ -702,6 +720,8 @@ async fn acp_connection_loop(
     on_session_resolved(&session_id);
 
     // 3. Send first message
+    // v0.10.0 需求4：这条用户消息交给引擎 = 它进了会话历史（ACP 没有落盘回报），通知界面。
+    let first_user_message = NormalizedEvent::user_message(&first_message);
     let prompt_id = writer
         .request(
             "session/prompt",
@@ -712,6 +732,9 @@ async fn acp_connection_loop(
         )
         .await?;
     log::debug!("ACP sent first prompt, id={}", prompt_id);
+    if let Some(event) = first_user_message {
+        emit(&[event], &pending_session_id);
+    }
 
     // 4. Main loop
     let mut state = LoopState::Prompting { prompt_id };
@@ -749,12 +772,14 @@ async fn acp_connection_loop(
             cmd = cmd_future => {
                 match cmd {
                     Some(AcpCommand::Prompt(prompt)) => {
-                        let msg = prompt.message;
                         log::info!("ACP loop received Prompt command, current state={}", match &state {
                             LoopState::Idle => "Idle",
                             LoopState::Prompting { .. } => "Prompting",
                             LoopState::CancelPending { .. } => "CancelPending",
                         });
+                        // v0.10.0 需求4：用户消息交给引擎时通知界面（取用户原文，不带注入块）。
+                        let user_message = NormalizedEvent::user_message(prompt.user_text());
+                        let msg = prompt.message;
                         match &mut state {
                             LoopState::Idle => {
                                 usage = None;
@@ -765,6 +790,9 @@ async fn acp_connection_loop(
                                 })).await?;
                                 log::info!("ACP sent prompt to pi, id={}", id);
                                 state = LoopState::Prompting { prompt_id: id };
+                                if let Some(event) = user_message {
+                                    emit(&[event], &pending_session_id);
+                                }
                             }
                             LoopState::Prompting { .. } => {
                                 log::warn!("ACP prompt ignored: still in Prompting state");
@@ -822,12 +850,17 @@ async fn acp_connection_loop(
                             AcpSteerAction::SendNow(msg) => {
                                 usage = None;
                                 turn_had_content = false;
+                                // 空闲会话上的引导就是一条新消息：同样通知界面（v0.10.0 需求4）。
+                                let user_message = NormalizedEvent::user_message(&msg);
                                 let id = writer.request("session/prompt", json!({
                                     "sessionId": session_id,
                                     "prompt": [{ "type": "text", "text": msg }]
                                 })).await?;
                                 log::info!("ACP sent steer follow-up prompt immediately, id={}", id);
                                 state = LoopState::Prompting { prompt_id: id };
+                                if let Some(event) = user_message {
+                                    emit(&[event], &pending_session_id);
+                                }
                             }
                             AcpSteerAction::Queued => {
                                 log::info!(
@@ -1065,15 +1098,20 @@ async fn acp_connection_loop(
                                 state = if let Some(msg) = buffered_after_cancel {
                                     usage = None;
                                     turn_had_content = false;
+                                    let user_message = NormalizedEvent::user_message(&msg);
                                     let new_id = writer.request("session/prompt", json!({
                                         "sessionId": session_id,
                                         "prompt": [{ "type": "text", "text": msg }]
                                     })).await?;
                                     log::info!("ACP sent buffered prompt after cancel, id={}", new_id);
+                                    if let Some(event) = user_message {
+                                        emit(&[event], &pending_session_id);
+                                    }
                                     LoopState::Prompting { prompt_id: new_id }
                                 } else if let Some(msg) = pop_next_acp_follow_up(&mut pending_follow_up_prompts) {
                                     usage = None;
                                     turn_had_content = false;
+                                    let user_message = NormalizedEvent::user_message(&msg);
                                     let new_id = writer.request("session/prompt", json!({
                                         "sessionId": session_id,
                                         "prompt": [{ "type": "text", "text": msg }]
@@ -1083,6 +1121,9 @@ async fn acp_connection_loop(
                                         new_id,
                                         pending_follow_up_prompts.len()
                                     );
+                                    if let Some(event) = user_message {
+                                        emit(&[event], &pending_session_id);
+                                    }
                                     LoopState::Prompting { prompt_id: new_id }
                                 } else {
                                     log::info!("ACP state -> Idle after prompt response");
@@ -1114,6 +1155,9 @@ async fn acp_connection_loop(
                                         usage: usage.take(),
                                     });
                                     flush_buf(&emit, &session_id, &mut buf);
+                                    // 这一回合已经收场：连接随后的退出不能再补一次终结
+                                    // （见循环出口的 `settle_on_connection_exit`）。
+                                    state = LoopState::Idle;
                                     force_exit = true;
                                 } else if let LoopState::CancelPending {
                                     cancel_request_id,
@@ -1411,6 +1455,11 @@ async fn acp_connection_loop(
 
     if !buf.is_empty() {
         flush_buf(&emit, &session_id, &mut buf);
+    }
+    // v0.10.0 公司实测反馈第 9 条：回合还没结束连接就收了（关停请求 / 命令通道关闭 /
+    // 进程 EOF）——给这一回合收场，否则等「回合结束」的地方永远等不到。
+    if let Some(event) = settle_on_connection_exit(!matches!(state, LoopState::Idle)) {
+        emit(&[event], &session_id);
     }
     Ok(())
 }

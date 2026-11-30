@@ -628,6 +628,7 @@ fn to_tap(event: &NormalizedEvent, memo: &Memo, session_key: &str) -> TapEvent {
             name: memo.tool_of(call_id).unwrap_or_default(),
         },
         NormalizedEvent::Thinking { .. } => TapEvent::Thinking,
+        NormalizedEvent::UserMessage { .. } => TapEvent::UserMessage,
         NormalizedEvent::SessionResolved { session_id } => TapEvent::SessionResolved {
             native_id: session_id.clone(),
         },
@@ -719,6 +720,15 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
     Arc::new(move |events: &[NormalizedEvent], session_key: &str| {
         // 不在册的会话（用户自己的会话）：零成本放行。
         if !svc.is_tracked(session_key) {
+            // v0.10.0 公司实测反馈第 9 条：不在册的会话上出现了新的用户消息。它可能是
+            // 某个已停下步骤（已打断 / 失败 / 受阻）的会话——人在会话页里发了话，就是让
+            // 这一步继续。这里只登记（每轮一条用户消息、一次内存操作），查档案留给巡检。
+            if events
+                .iter()
+                .any(|event| matches!(event, NormalizedEvent::UserMessage { .. }))
+            {
+                svc.note_user_message(session_key);
+            }
             return events.to_vec();
         }
         let taps: Vec<TapEvent> = events
@@ -763,7 +773,8 @@ mod tests {
     use super::*;
     use crate::agent::normalized::InteractionOption;
     use crate::command_center::{
-        CreateTaskRequest, KnownProject, SendResult, Store, TaskEvent, TaskStatus, TurnLauncher,
+        CreateTaskRequest, KnownProject, SendResult, StepStatus, Store, TaskEvent, TaskStatus,
+        TurnLauncher,
     };
     use std::time::{Duration, Instant};
 
@@ -1152,6 +1163,8 @@ mod tests {
         gui_batch: Mutex<Vec<&'static str>>,
         /// 答复提问时备忘里有没有请求信息。
         interaction_capture: Mutex<Vec<bool>>,
+        /// 执行者会话的键（按发起先后）。
+        executor_keys: Mutex<Vec<String>>,
     }
 
     impl TurnLauncher for GateLauncher {
@@ -1161,6 +1174,12 @@ mod tests {
                 .clone()
                 .or_else(|| req.session_id.clone())
                 .unwrap_or_default();
+            if req.agent_id == EXECUTOR {
+                self.executor_keys
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(key.clone());
+            }
             let gate = self.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let (Some(gate), Some(pending)) = (gate, req.pending_key.clone()) {
                 if req.agent_id == DISPATCHER {
@@ -1246,6 +1265,7 @@ mod tests {
             memo: Mutex::new(None),
             gui_batch: Mutex::new(Vec::new()),
             interaction_capture: Mutex::new(Vec::new()),
+            executor_keys: Mutex::new(Vec::new()),
         });
         let svc = CommandCenterService::new(
             store,
@@ -1307,5 +1327,83 @@ mod tests {
         );
         assert!(detail.open_requests.is_empty());
         assert_eq!(detail.task.status, TaskStatus::Active);
+    }
+
+    /// v0.10.0 公司实测反馈第 9 条（CU-F5 的事件门那一段）：步骤停下之后它的会话已经不在册；
+    /// 人在这个会话里发消息，运行时报的「用户消息进会话」经事件门到达——事件门认出来并登记，
+    /// 事件本身原样放行给界面；巡检让这一步继续执行。
+    #[tokio::test]
+    async fn gate_reports_a_user_message_on_a_stopped_step_session_and_the_step_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("command-center.db")).unwrap();
+        let launcher = Arc::new(GateLauncher {
+            gate: Mutex::new(None),
+            memo: Mutex::new(None),
+            gui_batch: Mutex::new(Vec::new()),
+            interaction_capture: Mutex::new(Vec::new()),
+            executor_keys: Mutex::new(Vec::new()),
+        });
+        let svc = CommandCenterService::new(
+            store,
+            launcher.clone(),
+            Arc::new(|_event: &TaskEvent| {}),
+            dir.path().to_path_buf(),
+        );
+        let memo = Memo::default();
+        let gate = command_center_gate(svc.clone(), memo.clone());
+        *launcher.gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(gate.clone());
+        *launcher.memo.lock().unwrap_or_else(|e| e.into_inner()) = Some(memo.clone());
+
+        let task = svc.create_task(request()).await.unwrap();
+        until(|| svc.active_jobs() == 0).await;
+        svc.start_task(&task.id).await.unwrap();
+        until(|| svc.active_jobs() == 0).await;
+        svc.tick().await;
+        until(|| svc.active_jobs() == 0).await;
+        let key = launcher
+            .executor_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())[0]
+            .clone();
+
+        // 真实会话号解析出来；随后这一轮被运行时收场（进程被关停）→ 步骤已打断、不再在册。
+        let resolved = NormalizedEvent::SessionResolved {
+            session_id: "native-1".into(),
+        };
+        assert_eq!(kinds(&gate(&[resolved], &key)), ["session_resolved"]);
+        svc.tick().await;
+        until(|| svc.active_jobs() == 0).await;
+        let cut = NormalizedEvent::TurnComplete {
+            reason: TurnEndReason::Aborted,
+            usage: None,
+        };
+        assert_eq!(kinds(&gate(&[cut], &key)), ["turn_complete"]);
+        svc.tick().await;
+        until(|| svc.active_jobs() == 0).await;
+        assert_eq!(
+            svc.get_task(&task.id).unwrap().steps[0].status,
+            StepStatus::Interrupted
+        );
+        assert!(!svc.is_tracked("native-1"));
+
+        // 人在这个会话里发了一句：用户消息事件与后续内容都原样到界面，指挥台登记在案。
+        let user_message = NormalizedEvent::UserMessage {
+            content: "接着做，先把测试补上".into(),
+        };
+        let kept = gate(&[user_message, text("好的")], "native-1");
+        assert_eq!(kinds(&kept), ["user_message", "text_delta"], "原样放行");
+        svc.tick().await;
+
+        let step = &svc.get_task(&task.id).unwrap().steps[0];
+        assert_eq!(step.status, StepStatus::Running, "这一步继续执行");
+        assert!(svc.is_tracked("native-1"), "这一轮重新归指挥台管");
+        assert!(
+            launcher
+                .executor_keys
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .len()
+                == 1
+        );
     }
 }

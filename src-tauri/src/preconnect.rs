@@ -153,10 +153,12 @@ fn build_spec(
         user_text: None,
     };
     let prepared = agent_runtime::prepare_gui_turn(registry, request).ok()?;
+    // 签名走回合签名同一个函数：命令行、环境、启动时固定的配置（审批开关）一把尺子，
+    // 池里的进程和真实回合可以互比（v0.10.0 公司实测反馈第 6 点）。
+    let signature = agent_runtime::acp_turn_signature(&prepared)?;
     let agent_runtime::PreparedGuiTurn::Acp(acp) = &prepared else {
         return None;
     };
-    let signature = agent_runtime::acp_command_signature(&acp.command)?;
     Some((acp.command.clone(), signature))
 }
 
@@ -342,7 +344,8 @@ pub fn take_for_turn(
     {
         return None;
     }
-    let signature = agent_runtime::acp_command_signature(&turn.command)?;
+    let signature =
+        agent_runtime::acp_command_signature(&turn.command, turn.config_tag.as_deref())?;
     let mut guard = pool().lock().unwrap_or_else(|e| e.into_inner());
     // 漂移条目（同项目、签名不同）与死条目一并清掉。
     let mut idx = None;
@@ -502,6 +505,7 @@ mod tests {
                 args: vec!["--mode".into(), "rpc".into()],
                 envs: vec![],
             },
+            config_tag: None,
             transport: crate::agent::TransportSurface::PiRpc,
             resolved_session_prompt_injection: None,
             pending_entry: None,
@@ -536,7 +540,9 @@ mod tests {
         // 有能力 → 池中有同项目、同签名、活条目即可接管。
         clear_pool(Some("D:/p"));
         let turn = pi_rpc_turn("jishu-self");
-        let signature = agent_runtime::acp_command_signature(&turn.command).unwrap();
+        let signature =
+            agent_runtime::acp_command_signature(&turn.command, turn.config_tag.as_deref())
+                .unwrap();
         let child = spawn_test_child();
         let enabled = Settings {
             enabled: true,

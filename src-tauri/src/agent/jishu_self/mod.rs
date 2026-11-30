@@ -1321,6 +1321,21 @@ impl ConfigAdapter for JishuSelfAgent {
         ))
     }
 
+    /// 三个「完全」档（full / full-approve / smart-approve）的工具集、命令行都一样，差别只在
+    /// 审批开关；而它是 pi 扩展在进程启动时从 Pi 设置读进内存的。没写过这一项时扩展按
+    /// smart 生效。readonly 档改的是命令行（工具白名单），不靠这里。
+    fn process_config_tag(&self) -> Option<String> {
+        let approval = config::load_jishu_config()
+            .ok()
+            .and_then(|cfg| {
+                cfg.get("toolApproval")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "smart".to_string());
+        Some(format!("toolApproval={approval}"))
+    }
+
     fn config_surface(&self) -> crate::agent::ConfigSurface {
         crate::agent::ConfigSurface::ModelStore {
             provider: "pi".to_string(),

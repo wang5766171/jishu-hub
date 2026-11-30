@@ -440,6 +440,8 @@ async fn codex_connection_loop(
 
     // 3. turn/start (first message). The response carries the Turn id; the turn
     //    keeps streaming afterwards and ends with turn/completed.
+    // v0.10.0 需求4：这条用户消息交给引擎 = 它进了会话历史（codex 没有落盘回报），通知界面。
+    let first_user_message = NormalizedEvent::user_message(&first_message);
     let turn_start_id = writer
         .request(
             "turn/start",
@@ -464,6 +466,9 @@ async fn codex_connection_loop(
     .map_err(|e| format!("codex turn/start failed: {e}"))?;
     let active_turn_id = extract_turn_id(&turn_resp);
     flush_buf(&emit, &pending_session_id, &mut buf);
+    if let Some(event) = first_user_message {
+        emit(&[event], &pending_session_id);
+    }
 
     let mut state = LoopState::Prompting { active_turn_id };
 
@@ -532,6 +537,13 @@ async fn codex_connection_loop(
 
     if !buf.is_empty() {
         flush_buf(&emit, &envelope_id, &mut buf);
+    }
+    // v0.10.0 公司实测反馈第 9 条：回合还没结束连接就收了（关停请求 / 命令通道关闭）——
+    // 给这一回合收场，否则等「回合结束」的地方永远等不到。
+    if let Some(event) =
+        crate::acp_runtime::settle_on_connection_exit(!matches!(state, LoopState::Idle { .. }))
+    {
+        emit(&[event], &envelope_id);
     }
     Ok(())
 }
@@ -841,6 +853,8 @@ async fn handle_command(
 ) -> Result<bool, String> {
     match cmd {
         Some(AcpCommand::Prompt(prompt)) => {
+            // v0.10.0 需求4：用户消息交给引擎时通知界面（取用户原文，不带注入块）。
+            let user_message = NormalizedEvent::user_message(prompt.user_text());
             let msg = prompt.message;
             match state {
                 LoopState::Idle { .. } => {
@@ -859,6 +873,9 @@ async fn handle_command(
                     *state = LoopState::Prompting {
                         active_turn_id: None,
                     };
+                    if let Some(event) = user_message {
+                        buf.push(event);
+                    }
                 }
                 LoopState::Prompting { .. } | LoopState::CancelPending => {
                     log::warn!("codex turn/start ignored: a turn is already in progress");

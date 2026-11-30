@@ -372,8 +372,10 @@ impl Tracked {
                     return TurnSignal::Resolved(native_id.clone());
                 }
             }
-            // 两类请求事件在运行态那一层就被截走了，不会到这里。
+            // 两类请求事件在运行态那一层就被截走了，不会到这里。用户消息进会话（需求4）
+            // 只是「这一轮有动静」的证据：上面已经记过一笔，没有别的要做。
             TapEvent::ApprovalRequest { .. } | TapEvent::InteractionRequest { .. } => {}
+            TapEvent::UserMessage => {}
             TapEvent::Other => {}
         }
         TurnSignal::None
