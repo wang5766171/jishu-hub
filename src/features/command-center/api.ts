@@ -20,6 +20,7 @@ import type {
   CreateTaskInput,
   DispatcherTurn,
   StepInfo,
+  StepToolCalls,
   TalkReply,
   TaskDetail,
   TaskListItem,
@@ -79,6 +80,11 @@ export function talkToCommandCenterDispatcher(taskId: string, message: string): 
 
 export function getDispatcherTranscript(taskId: string): Promise<DispatcherTurn[]> {
   return invokeCommand<DispatcherTurn[]>("command_center_dispatcher_transcript", { taskId });
+}
+
+/** 这个任务各步骤会话里的工具调用（产物页签，v0.10.0 公司实测反馈轮第 13 条）。 */
+export function getCommandCenterArtifacts(taskId: string): Promise<StepToolCalls[]> {
+  return invokeCommand<StepToolCalls[]>("command_center_artifacts", { taskId });
 }
 
 export function cancelCommandCenterTask(taskId: string): Promise<void> {

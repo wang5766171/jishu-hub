@@ -2227,6 +2227,7 @@
       "mode": "查看方式",
       "board": "看板",
       "chat": "会话",
+      "artifacts": "产物",
       "running": "{{n}} 步进行中",
       "attention": "需要你处理",
       "noTask": "任务指挥台"
@@ -2238,6 +2239,21 @@
       "thinking": "主智能体正在想…（它若正忙，这句话排在后面）",
       "you": "你",
       "reviewStep": "复核步骤 {{n}}"
+    },
+    "artifacts": {
+      "title": "产物",
+      "count": "{{n}} 个文件",
+      "refresh": "刷新",
+      "loading": "正在读各步骤的会话…",
+      "empty": "这个任务还没有产出文件。",
+      "emptyHint": "只列智能体用写文件的工具生成或修改过的文件；步骤还没开跑，或者只是查看、搜索，都不会有。",
+      "batch": "第 {{n}} 批",
+      "unreadable": "读不到这一步的会话：{{reason}}",
+      "pick": "点一个文件，在这里预览",
+      "openFolder": "打开文件夹",
+      "openInSystem": "用系统默认应用打开",
+      "openFailed": "没打开成：{{reason}}",
+      "truncated": "文件太大，预览只显示了前面一部分"
     },
     "unknown": {
       "agent": "未识别的智能体",

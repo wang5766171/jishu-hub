@@ -961,6 +961,103 @@ export const commandCenterFeedbackCases = [
       return { 任务条: { 任务名: title, 进行中: tasks[0].running_steps, 需要你处理: tasks[0].attention_steps }, 换任务后仍是会话: true, 回会话工作区后任务条: "没有了" };
     },
   },
+  {
+    id: "FB-14",
+    name: "产物页签：任务做完后按批次 / 步骤列出它写过的文件，点开在预览栏看到内容；打开文件夹不报错",
+    feature: "产物页签（公司实测反馈轮第 13 条，CC-L1 / CC-L2）",
+    steps: "经界面建一个两步的任务（各写一个文件，全托管、自动执行）→ 等任务完成 → 任务条点「产物」→ 看列表 → 点第二个文件 → 点「打开文件夹」",
+    expect: "列表按「第 1 批 → 步骤 → 文件」列出两个文件（相对路径）；没点过时预览栏先放第一个文件并显示内容；点第二个文件预览换过去；点「打开文件夹」页面上没有报错",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb14-");
+      const tag = nonce();
+      const goal =
+        `只做两步，别的都不要做：第一步在项目根目录新建文件 hello-${tag}.md，写入一行「hello ${tag}」；` +
+        `第二步依赖第一步，在项目根目录再新建文件 world-${tag}.txt，写入一行「world ${tag}」。两个文件都放在项目根目录。`;
+      const task = await createTask(ctx, { goal, scope: [proj.name], tier: "全托管", autoRun: true });
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000, stepMs: 2000 });
+      if (end.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
+      await selectTask(ctx, task.id);
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "产物" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="artifacts"]')).toBeVisible({ timeout: 8000 });
+      const list = ccPage(ctx).locator("[data-artifact-list]");
+      const first = list.locator(`[data-artifact-file$="/hello-${tag}.md"]`);
+      const second = list.locator(`[data-artifact-file$="/world-${tag}.txt"]`);
+      await expect(first).toBeVisible({ timeout: 20000 });
+      await expect(second).toBeVisible({ timeout: 20000 });
+      if ((await list.locator("[data-artifact-batch]").count()) !== 1) throw new Error("两步都在第 1 批，列表里却不止一个批次");
+      if (!(await list.textContent()).includes("第 1 批")) throw new Error("列表里没有「第 1 批」");
+      // 相对路径显示；全路径在 title 里。
+      const firstText = ((await first.textContent()) || "").trim();
+      if (firstText !== `hello-${tag}.md`) throw new Error(`列表里写的是「${firstText}」，应是相对路径 hello-${tag}.md`);
+      // 没点过：预览栏先放第一个文件，内容读得出来。
+      await expect(ccPage(ctx).locator("[data-artifact-preview]")).toContainText(`hello ${tag}`, { timeout: 20000 });
+      await ctx.shot("FB14-产物列表与预览");
+      // 点第二个文件：预览换过去。
+      await second.click();
+      await expect(ccPage(ctx).locator("[data-artifact-preview]")).toContainText(`world ${tag}`, { timeout: 20000 });
+      await expect(second).toHaveAttribute("aria-pressed", "true");
+      await ctx.shot("FB14-点第二个文件");
+      // 打开文件夹（资源管理器本身自动化断言不了；这里只看页面没有报错、命令发出去过）。
+      const preview = ccPage(ctx).locator("[data-artifact-preview]");
+      await preview.getByRole("button", { name: "打开文件夹" }).click();
+      await ctx.app.sleep(1500);
+      await expect(ccPage(ctx).locator('[role="alert"]')).toHaveCount(0);
+      // 先记下列表（切回看板后列表就卸载了），再收尾：切回看板（模式记在本机）。
+      const files = await list.locator("[data-artifact-file]").evaluateAll((els) => els.map((e) => e.getAttribute("title")));
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
+      return {
+        任务: task.id.slice(0, 8),
+        步骤: end.detail.steps.map((s) => `${s.position}.${s.title}:${s.status}`),
+        列表里的文件: files,
+      };
+    },
+  },
+  {
+    id: "FB-15",
+    name: "产物页签：任务条三项；还没产出的任务进来是空态；模式记住",
+    feature: "任务条 / 产物页签（公司实测反馈轮第 13 条，CC-L1 空态那一半）",
+    steps: "进指挥台选一个任务 → 看任务条 → 点「产物」→ 右栏是产物视图；没有任何文件时是空态一句 → 换一个任务仍是产物模式 → 切回看板",
+    expect: "任务条有「看板 / 会话 / 产物」三项；产物视图里有「产物」标题和「N 个文件」；没有文件时写「这个任务还没有产出文件」；换任务后仍是产物模式",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      if (tasks.length < 2) ctx.skip("档案里不足两个任务，没法换");
+      await selectTask(ctx, tasks[0].id);
+      const bar = page.locator("[data-task-bar]");
+      await expect(bar).toBeVisible({ timeout: 10000 });
+      const tabs = bar.getByRole("tab");
+      const names = (await tabs.allTextContents()).map((s) => s.trim());
+      for (const want of ["看板", "会话", "产物"]) if (!names.includes(want)) throw new Error(`任务条上没有「${want}」（现有：${names.join(" / ")}）`);
+      await bar.getByRole("tab", { name: "产物" }).click();
+      const view = ccPage(ctx).locator('[data-task-view="artifacts"]');
+      await expect(view).toBeVisible({ timeout: 8000 });
+      await expect(view.locator("[data-artifact-list]")).toContainText("个文件", { timeout: 20000 });
+      // 等读完（刚进来时任务可能被重新选中一次、列表会再读一遍）：读的提示没了，要么有文件行，要么是空态。
+      await expect(view.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
+      await expect(view.locator("[data-artifact-file], [data-artifact-empty]").first()).toBeVisible({ timeout: 20000 });
+      const count = ((await view.locator("[data-artifact-count]").textContent()) || "").trim();
+      const files = await view.locator("[data-artifact-file]").count();
+      const empty = await view.locator("[data-artifact-empty]").count();
+      if (files === 0 && empty !== 1) throw new Error("没有文件却不是空态");
+      if (files > 0 && empty !== 0) throw new Error("有文件却显示了空态");
+      await ctx.shot(files > 0 ? "FB15-产物视图" : "FB15-产物空态");
+      await selectTask(ctx, tasks[1].id);
+      await expect(view).toBeVisible({ timeout: 8000 });
+      await expect(view.locator("[data-artifact-loading]")).toHaveCount(0, { timeout: 20000 });
+      await expect(view.locator("[data-artifact-file], [data-artifact-empty]").first()).toBeVisible({ timeout: 20000 });
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
+      return { 任务条三项: names, 第一个任务的文件数: count, 空态: empty === 1, 换任务后仍是产物: true };
+    },
+  },
 ];
 
 /** 经左栏入口进指挥台（真人进指挥台的那条路），不预设选中哪个任务。 */

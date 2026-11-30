@@ -313,6 +313,27 @@ export interface TalkReply {
   done: string | null;
 }
 
+/** 一个步骤会话里的一次工具调用（后端只留名字与入参里的字符串项，v0.10.0 公司实测反馈轮第 13 条）。 */
+export interface StepToolCall {
+  name: string;
+  input: Record<string, string>;
+}
+
+/**
+ * 一个步骤会话里的工具调用。「哪些算产物」不在后端判——前端按会话页产物中心那一份规则算
+ * （`task-artifacts.ts`）。
+ */
+export interface StepToolCalls {
+  step_id: string;
+  /** 跑这一步的智能体。 */
+  agent_id: string;
+  project_path: string;
+  session_id: string;
+  /** 会话读不到时的原因；读到了为 null。 */
+  error: string | null;
+  calls: StepToolCall[];
+}
+
 /** 新建任务的入参（命令入参形状）。 */
 export interface CreateTaskInput {
   goal: string;

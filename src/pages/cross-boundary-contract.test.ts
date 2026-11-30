@@ -341,6 +341,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_advance_step",
       "command_center_agents",
       "command_center_answer_request",
+      // v0.10.0 公司实测反馈轮第 13 条：产物页签——各步骤会话里的工具调用。
+      "command_center_artifacts",
       "command_center_attention_count",
       // v0.10.0 评审轮：入口跳转落到第一个需要你处理的任务（R4 ②）。
       "command_center_attention_tasks",

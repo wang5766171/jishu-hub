@@ -14,6 +14,7 @@ import type {
   CreateTaskInput,
   DispatcherTurn,
   StepInfo,
+  StepToolCalls,
   TaskDetail,
   TaskListItem,
   Tier,
@@ -33,6 +34,10 @@ export interface BackendData {
   /** 按智能体 id 的当前激活模型。 */
   activeModels?: Record<string, { provider: string; model: string } | null>;
   transcripts?: Record<string, DispatcherTurn[]>;
+  /** 按任务 id 的「各步骤会话里的工具调用」（产物页签，v0.10.0 公司实测反馈轮第 13 条）。 */
+  artifacts?: Record<string, StepToolCalls[] | (() => StepToolCalls[])>;
+  /** 预览读文本文件：按路径给内容（默认给一行同名文字）。 */
+  fileText?: (path: string) => string;
   /** 用户和分派者说话（v0.10.0 公司实测反馈轮第 6 条）：可以返回 Promise 来模拟「正在想」。 */
   talk?: (taskId: string, message: string) => TalkReply | Promise<TalkReply>;
   /** 按会话 id 的「属于哪个步骤」。 */
@@ -70,6 +75,17 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         return data.transcripts?.[String(args.taskId)] ?? [];
       case "command_center_talk":
         return data.talk ? data.talk(String(args.taskId), String(args.message)) : { reply: "好", done: null };
+      case "command_center_artifacts": {
+        const own = data.artifacts?.[String(args.taskId)];
+        return typeof own === "function" ? own() : (own ?? []);
+      }
+      case "read_text_file": {
+        const path = String(args.path);
+        const content = data.fileText ? data.fileText(path) : `（${path}）`;
+        return { content, truncated: false, size: content.length };
+      }
+      case "read_image_as_data_url":
+        return "data:image/png;base64,iVBORw0KGgo=";
       case "command_center_settings_get":
         return data.settings ?? sampleSettings();
       case "command_center_settings_set":

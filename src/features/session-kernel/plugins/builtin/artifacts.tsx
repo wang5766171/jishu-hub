@@ -18,9 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, File, FileQuestion, FolderOpen, List, MoreHorizontal, RotateCw, SquareArrowOutUpRight, X } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { AlertTriangle, File, FolderOpen, List, MoreHorizontal, RotateCw, SquareArrowOutUpRight, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { buildPathLedger, resolveLedgerPath } from "./artifacts-ledger";
@@ -74,21 +72,9 @@ function subscribePreview(cb: () => void): () => void {
 import { extractSessionArtifacts } from "../../capabilities/sources/artifact-index";
 
 export { extractSessionArtifacts, extractArtifactPathsFromRawMessages } from "../../capabilities/sources/artifact-index";
+import { ArtifactPreviewBody, artifactKind, type LoadedArtifact } from "./artifact-preview";
 
-// ── 类型分流 ──
-
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
-const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
-const HTML_EXT = /\.(html?|xhtml)$/i;
-
-type ArtifactKind = "html" | "image" | "markdown" | "text";
-
-function artifactKind(file: string): ArtifactKind {
-  if (HTML_EXT.test(file)) return "html";
-  if (IMAGE_EXT.test(file)) return "image";
-  if (MARKDOWN_EXT.test(file)) return "markdown";
-  return "text";
-}
+// ── 类型分流 / 渲染：`artifact-preview.tsx`（指挥台的产物页签复用同一套）──
 
 // ── 侧栏面板组件 ──
 
@@ -96,15 +82,6 @@ interface TextFilePreview {
   content: string;
   truncated: boolean;
   size: number;
-}
-
-interface LoadedArtifact {
-  kind: ArtifactKind;
-  /** text/markdown/html：文本内容。 */
-  content: string | null;
-  /** image：data URL。 */
-  dataUrl: string | null;
-  truncated: boolean;
 }
 
 export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
@@ -499,70 +476,14 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
               document.body,
             )
           : null}
-        {/* URL 预览（dev server 直连）：allow-same-origin 使 SPA 获得自身
-            localhost 源的 localStorage/路由能力（与 app 源不同，沙箱内无法
-            触达 tauri IPC）；key 携 refreshNonce 使「刷新」真实重载页面。 */}
-        {isUrlPreview && current ? (
-          <iframe
-            key={`url-${current}-${preview.version}-${refreshNonce}`}
-            title={t("sessionPlugins.artifacts.panelTitle", "产物中心")}
-            sandbox="allow-scripts allow-forms allow-popups allow-same-origin allow-modals allow-downloads"
-            src={current}
-            className="min-h-0 w-full flex-1 border-0 bg-white"
-          />
-        ) : error && !loaded ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-            <FileQuestion className="h-6 w-6 text-muted-foreground/40" />
-            <div className="text-xs text-muted-foreground">
-              {t("sessionPlugins.artifacts.unsupported", "该文件暂不支持预览（可经「...」用系统默认应用打开）")}
-            </div>
-            <div className="max-w-full truncate text-[10px] text-muted-foreground/60" title={error}>
-              {error}
-            </div>
-          </div>
-        ) : loaded?.kind === "html" && loaded.content != null ? (
-          <iframe
-            key={`${current}-${preview.version}-${refreshNonce}`}
-            title={t("sessionPlugins.artifacts.panelTitle", "产物中心")}
-            sandbox="allow-scripts allow-forms allow-popups"
-            srcDoc={loaded.content}
-            className="min-h-0 w-full flex-1 border-0 bg-white"
-          />
-        ) : loaded?.kind === "image" && loaded.dataUrl ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/20 p-3">
-            {/* key 强制重载（刷新语义可感知）。 */}
-            <img
-              key={`${current}-${preview.version}-${refreshNonce}`}
-              src={loaded.dataUrl}
-              alt={current ?? ""}
-              className="max-h-full max-w-full object-contain"
-            />
-          </div>
-        ) : loaded?.kind === "markdown" && loaded.content != null ? (
-          <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-            <div className="markdown-prose" key={`${current}-${preview.version}-${refreshNonce}`}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{loaded.content}</ReactMarkdown>
-            </div>
-          </div>
-        ) : loaded?.content != null ? (
-          <pre
-            key={`${current}-${preview.version}-${refreshNonce}`}
-            className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-mono text-xs leading-relaxed text-foreground/85"
-          >
-            {loaded.content}
-          </pre>
-        ) : (
-          <div className="flex flex-1 items-center justify-center px-6 text-center text-xs text-muted-foreground">
-            {loading
-              ? t("sessionPlugins.artifacts.loading", "读取中…")
-              : t("sessionPlugins.artifacts.empty", "暂无预览")}
-          </div>
-        )}
-        {error && loaded ? (
-          <div className="shrink-0 border-t border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[10px] text-amber-600 dark:text-amber-400">
-            {error}
-          </div>
-        ) : null}
+        <ArtifactPreviewBody
+          file={current}
+          reloadKey={`${current}-${preview.version}-${refreshNonce}`}
+          isUrl={isUrlPreview}
+          loaded={loaded}
+          loading={loading}
+          error={error}
+        />
       </div>
     </div>
   );

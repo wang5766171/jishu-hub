@@ -24,5 +24,6 @@ mod prompts;
 mod review_round;
 mod risk;
 mod store;
+mod artifacts;
 mod support;
 mod talk;

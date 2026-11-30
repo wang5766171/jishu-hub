@@ -1,5 +1,5 @@
 /**
- * 指挥台的「看板 / 会话」模式与顶部任务条要显示的东西（v0.10.0 公司实测反馈轮第 6、8 条）。
+ * 指挥台的「看板 / 会话 / 产物」模式与顶部任务条要显示的东西（v0.10.0 公司实测反馈轮第 6、8、13 条）。
  *
  * - 模式记在本机浏览器存储里：下次打开指挥台还是上次那个模式（用户：「看板和会话两种模式」）。
  * - 任务条画在标题栏里（App 渲染），拿不到指挥台页面的数据层；所以由数据层把「当前任务的一行摘要」
@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from "react";
 import type { TaskStatus } from "./types";
 
-export type CenterViewMode = "board" | "chat";
+export type CenterViewMode = "board" | "chat" | "artifacts";
 
 /** 任务条要的一行摘要。 */
 export interface TaskBarSnapshot {
@@ -27,7 +27,8 @@ const MODE_KEY = "jishu-hub.command-center.view.v1";
 
 function readMode(): CenterViewMode {
   try {
-    return window.localStorage.getItem(MODE_KEY) === "chat" ? "chat" : "board";
+    const saved = window.localStorage.getItem(MODE_KEY);
+    return saved === "chat" || saved === "artifacts" ? saved : "board";
   } catch {
     return "board";
   }

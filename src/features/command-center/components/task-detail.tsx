@@ -14,8 +14,10 @@
  * - 进行中（含待分派 / 分派中 / 需要你处理）：重新分派 + 取消任务；
  * - 已结束（已完成 / 已取消）：只有删除任务。
  *
- * 两种模式（v0.10.0 公司实测反馈轮第 6 条，用户：「任务指挥台应该有看板和会话两种模式」）：看板 = 下面这套；
- * 会话 = 同一个表头 + 和主智能体对话（`DispatcherConversation`）。在顶部任务条上切换，选择记住。
+ * 三种模式（v0.10.0 公司实测反馈轮第 6、13 条，用户：「任务指挥台应该有看板和会话两种模式」「增加产物查询」）：
+ * 看板 = 下面这套；
+ * 会话 = 同一个表头 + 和主智能体对话（`DispatcherConversation`）；产物 = 同一个表头 + 按批次列出的产物与
+ * 预览栏（`TaskArtifacts`，公司实测反馈轮第 13 条）。在顶部任务条上切换，选择记住。
  * 原来只读的「分派者对话」折叠列表被会话模式取代。
  *
  * 批次（v0.10.0 需求3）：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
@@ -42,6 +44,7 @@ import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
 import { DispatcherConversation } from "./dispatcher-conversation";
+import { TaskArtifacts } from "./task-artifacts";
 import { useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
 import { TwoStepButton } from "./two-step-button";
@@ -211,6 +214,18 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
           )}
         </header>
   );
+
+  // 产物模式：表头照旧，下面是按批次列出的产物与预览栏（v0.10.0 公司实测反馈轮第 13 条）。
+  if (viewMode === "artifacts") {
+    return (
+      <div className="@container flex h-full min-h-0 flex-col px-5 py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="artifacts">
+        <div className="mx-auto flex w-full max-w-[96rem] shrink-0 flex-col gap-3">{header}</div>
+        <div className="mx-auto mt-4 flex w-full max-w-[96rem] min-h-0 flex-1 flex-col">
+          <TaskArtifacts />
+        </div>
+      </div>
+    );
+  }
 
   // 会话模式：表头照旧，下面是和主智能体的对话。
   if (viewMode === "chat") {

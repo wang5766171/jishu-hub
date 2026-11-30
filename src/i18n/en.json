@@ -2230,6 +2230,7 @@
       "mode": "View",
       "board": "Board",
       "chat": "Chat",
+      "artifacts": "Artifacts",
       "running": "{{n}} step(s) running",
       "attention": "Needs you",
       "noTask": "Command Center"
@@ -2241,6 +2242,21 @@
       "thinking": "The lead agent is thinking… (if it is busy, your message waits its turn)",
       "you": "You",
       "reviewStep": "Review step {{n}}"
+    },
+    "artifacts": {
+      "title": "Artifacts",
+      "count": "{{n}} files",
+      "refresh": "Refresh",
+      "loading": "Reading step sessions…",
+      "empty": "This task has not produced any files yet.",
+      "emptyHint": "Only files an agent created or edited with a file-writing tool are listed; steps that have not started, or only read and searched, have none.",
+      "batch": "Batch {{n}}",
+      "unreadable": "Cannot read this step's session: {{reason}}",
+      "pick": "Pick a file to preview it here",
+      "openFolder": "Show in folder",
+      "openInSystem": "Open with the default app",
+      "openFailed": "Could not open: {{reason}}",
+      "truncated": "The file is large; the preview shows only the first part"
     },
     "unknown": {
       "agent": "Unrecognized agent",

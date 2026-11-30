@@ -2,11 +2,11 @@
  * 任务详情（v0.10.0 需求2）：审批档切换、步骤动作（打断 / 推进 / 重试 / 跳过）、
  * 两段式取消、重新分派、进入会话、分派者对话、动态。
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
-import { makeDetail, makeStep, makeTask, makeTurn } from "@/features/command-center/__fixtures__/test-data";
+import { makeBatch, makeDetail, makeStep, makeTask, makeTurn } from "@/features/command-center/__fixtures__/test-data";
 import type { CommandCenterStep, StepStatus, TalkReply, TaskDetail } from "@/features/command-center/types";
 import { resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 
@@ -408,5 +408,132 @@ describe("任务详情：分派者对话与动态", () => {
       expect.stringContaining("任务已创建"),
       expect.stringContaining("第二步已开始"),
     ]);
+  });
+});
+
+describe("任务详情：产物页签（v0.10.0 公司实测反馈轮第 13 条）", () => {
+  beforeEach(() => {
+    resetCenterViewForTests();
+    installBackend(invokeMock);
+  });
+  // 这一组的页面都开着产物模式：每条用例结束把页面卸掉，别让上一条的页面跟着下一条的数据重画。
+  afterEach(() => {
+    cleanup();
+    resetCenterViewForTests();
+  });
+
+  const ROOT = "D:\\work\\jishu-hub";
+  const A = "D:/work/jishu-hub/docs/a.md";
+  const PNG = "D:/work/jishu-hub/docs/shot.png";
+  const calls = (stepId: string, list: Array<{ name: string; input: Record<string, string> }>, error: string | null = null) => ({
+    step_id: stepId,
+    agent_id: "jishu-self",
+    project_path: ROOT,
+    session_id: `sess-${stepId}`,
+    error,
+    calls: list,
+  });
+  const twoBatches = () =>
+    makeDetail({
+      steps: [
+        makeStep({ id: "task-1-s1", position: 1, batch_no: 1, title: "写文档", status: "completed", session_id: "sess-1" }),
+        makeStep({ id: "task-1-s2", position: 2, batch_no: 2, title: "截图", status: "completed", session_id: "sess-2" }),
+        makeStep({ id: "task-1-s3", position: 3, batch_no: 2, title: "会话丢了", status: "failed", session_id: "sess-3" }),
+      ],
+      batches: [makeBatch(), makeBatch({ no: 2, instruction: "再补一张截图", status: "active" })],
+    });
+  const artifacts = {
+    "task-1": [
+      calls("task-1-s1", [{ name: "write", input: { path: "docs/a.md", content: "# 标题" } }]),
+      calls("task-1-s2", [{ name: "write", input: { path: "docs/shot.png", content: "..." } }]),
+      calls("task-1-s3", [], "会话文件不在了"),
+    ],
+  };
+
+  async function openArtifacts(extra: BackendData = {}) {
+    installBackend(invokeMock, {
+      tasks: [makeTask()],
+      details: { "task-1": twoBatches() },
+      artifacts,
+      fileText: (path) => (path.endsWith("a.md") ? "# 标题\n\n正文" : ""),
+      ...extra,
+    });
+    const view = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    // 看板模式不读产物。
+    expect(argsOf(invokeMock, "command_center_artifacts")).toEqual([]);
+    act(() => setViewMode("artifacts"));
+    expect(await screen.findByText("第 1 批", {}, { timeout: 3000 })).toBeInTheDocument();
+    return view;
+  }
+
+  it("列表按批次 → 步骤 → 文件画出来（相对路径、批次带要求、读不到会话的写明）；没点过先预览第一个文件；点别的文件预览换", async () => {
+    await openArtifacts();
+    expect(document.querySelector('[data-task-view="artifacts"]')).not.toBeNull();
+    expect(argsOf(invokeMock, "command_center_artifacts")).toEqual([{ taskId: "task-1" }]);
+    const batches = document.querySelectorAll("[data-artifact-batch]");
+    expect(Array.from(batches).map((el) => el.getAttribute("data-artifact-batch"))).toEqual(["1", "2"]);
+    expect(screen.getByText("再补一张截图")).toBeInTheDocument();
+    expect(screen.getByText("读不到这一步的会话：会话文件不在了")).toBeInTheDocument();
+    expect(screen.getByText("2 个文件")).toBeInTheDocument();
+
+    // 没点过：预览栏先放第一个文件。
+    expect(document.querySelector("[data-preview-path]")).toHaveTextContent(A);
+    await waitFor(() => expect(argsOf(invokeMock, "read_text_file")).toContainEqual({ path: A }));
+    expect(await screen.findByRole("heading", { level: 1, name: "标题" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "docs/a.md" })).toHaveAttribute("aria-pressed", "true");
+
+    // 点第二个文件：预览换过去（图片走 read_image_as_data_url）。
+    fireEvent.click(screen.getByRole("button", { name: "docs/shot.png" }));
+    await waitFor(() => expect(argsOf(invokeMock, "read_image_as_data_url")).toContainEqual({ path: PNG }));
+    expect(document.querySelector("[data-preview-path]")).toHaveTextContent(PNG);
+    expect(await screen.findByRole("img")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "docs/shot.png" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "docs/a.md" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("打开文件夹：每行与预览栏都发 reveal_in_file_manager；用系统默认应用打开发 open_with_default_app", async () => {
+    const { container } = await openArtifacts();
+    const rowButton = container.querySelector('[data-artifact-reveal="D:/work/jishu-hub/docs/shot.png"]') as HTMLElement;
+    fireEvent.click(rowButton);
+    await waitFor(() => expect(argsOf(invokeMock, "reveal_in_file_manager")).toContainEqual({ path: PNG }));
+    const preview = document.querySelector("[data-artifact-preview]") as HTMLElement;
+    fireEvent.click(within(preview).getByRole("button", { name: "打开文件夹" }));
+    await waitFor(() => expect(argsOf(invokeMock, "reveal_in_file_manager")).toContainEqual({ path: A }));
+    fireEvent.click(within(preview).getByRole("button", { name: "用系统默认应用打开" }));
+    await waitFor(() => expect(argsOf(invokeMock, "open_with_default_app")).toContainEqual({ path: A }));
+  });
+
+  it("打开文件夹失败：原因写在页面上（指挥台零弹窗）", async () => {
+    const view = await openArtifacts({ fail: { reveal_in_file_manager: "资源管理器没有响应" } });
+    const preview = document.querySelector("[data-artifact-preview]") as HTMLElement;
+    fireEvent.click(within(preview).getByRole("button", { name: "打开文件夹" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("没打开成：资源管理器没有响应");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.unmount();
+  });
+
+  it("文件读不到（已被删 / 改名）：预览栏里写明原因，列表照旧列着", async () => {
+    await openArtifacts({ fail: { read_text_file: "文件不存在：docs/a.md" } });
+    expect(await screen.findByText("文件不存在：docs/a.md")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "docs/a.md" })).toBeInTheDocument();
+  });
+
+  it("没有产物 → 空态一句；点「刷新」重读", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask()],
+      details: { "task-1": makeDetail({ steps: [makeStep({ session_id: "sess-1" })] }) },
+      artifacts: { "task-1": [calls("task-1-s1", [{ name: "read", input: { path: "a.ts" } }])] },
+    });
+    const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    // 等看板画出来再切（和真人一样：先看到任务，再点「产物」）。
+    await waitFor(() => expect(container.querySelector('[data-task-view="board"]')).not.toBeNull());
+    act(() => setViewMode("artifacts"));
+    expect(await screen.findByText("这个任务还没有产出文件。", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(document.querySelector("[data-artifact-file]")).toBeNull();
+    const reads = () => argsOf(invokeMock, "command_center_artifacts").length;
+    const before = reads();
+    const list = document.querySelector("[data-artifact-list]") as HTMLElement;
+    fireEvent.click(within(list).getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(reads()).toBe(before + 1));
   });
 });

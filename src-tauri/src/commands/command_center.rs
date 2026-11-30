@@ -16,8 +16,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::command_center::{
     AnswerValue, CcSettings, CommandCenterService, CreateTaskRequest, DispatcherTurn, KnownProject,
-    StepInfo, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
+    StepInfo, StepToolCalls, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
 };
+use crate::command_center::artifacts::collect_step_calls;
 use crate::commands::command_center_launcher::{command_center_gate, HubLauncher, Memo};
 use crate::AppState;
 
@@ -503,6 +504,36 @@ pub(crate) async fn command_center_dispatcher_transcript(
 ) -> Result<Vec<DispatcherTurn>, String> {
     let service = service(&cc)?;
     blocking(move || service.dispatcher_transcript(&task_id)).await
+}
+
+/// 任务的产物查询（v0.10.0 公司实测反馈轮第 13 条）：逐个读这个任务里有会话号的步骤的
+/// 会话，回每个会话的工具调用（名字 + 入参里的字符串项）。「哪些算产物」在界面按会话页
+/// 产物中心那一份规则算，这里不判。
+#[tauri::command]
+pub(crate) async fn command_center_artifacts(
+    app: AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<Vec<StepToolCalls>, String> {
+    let service = service(&cc)?;
+    let registry = registry_of(&app)?;
+    let detail = blocking({
+        let service = Arc::clone(&service);
+        move || service.get_task(&task_id)
+    })
+    .await?;
+    blocking(move || {
+        Ok(collect_step_calls(
+            &detail.task,
+            &detail.steps,
+            |agent_id, encoded, session_id| {
+                registry
+                    .require_agent(agent_id)?
+                    .get_session_messages(session_id, encoded)
+            },
+        ))
+    })
+    .await
 }
 
 /// 注意：等到分派者把方案改完才返回（可能要几分钟）；期间的进展经

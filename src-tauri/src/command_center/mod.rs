@@ -43,6 +43,7 @@
 
 mod admin;
 mod approval;
+pub(crate) mod artifacts;
 mod batch;
 mod batch_prompts;
 mod batches;
@@ -68,6 +69,7 @@ mod task_state;
 mod tests;
 
 pub use batches::*;
+pub use artifacts::StepToolCalls;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
 pub use service::CommandCenterService;
