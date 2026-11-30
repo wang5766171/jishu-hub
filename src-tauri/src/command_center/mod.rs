@@ -101,6 +101,9 @@ impl CommandCenterService {
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
         };
+        // 执行模型要「服务商 + 模型名」成对才作数（v0.10.0 公司实测反馈轮第 3 / 4 条）：只给一半
+        // 按没给处理，这个任务照旧跟随全局激活模型。
+        let executor_model = clean(&req.executor_provider).zip(clean(&req.executor_model));
         let task = Task {
             id: uuid::Uuid::new_v4().simple().to_string(),
             title,
@@ -119,6 +122,8 @@ impl CommandCenterService {
             dispatcher_model: clean(&req.dispatcher_model),
             dispatcher_session_id: None,
             executor_agent_id: clean(&req.executor_agent_id),
+            executor_provider: executor_model.as_ref().map(|m| m.0.clone()),
+            executor_model: executor_model.map(|m| m.1),
             plan_summary: None,
             auto_run: req.auto_run,
             created_at: now,

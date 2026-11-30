@@ -6,13 +6,14 @@
  * 复现截图里的情形：指挥台候选清单里没有这个智能体，详情一度显示了「jishu-self ·
  * zhipu/glm-5.4」。
  */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
 import type { CommandCenterAgent, TaskListItem } from "@/features/command-center/types";
+import { closePickers, openPicker, pickerValue, pickerTrigger } from "@/features/command-center/__fixtures__/picker-helpers";
 
 const { invokeMock, chatState } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -76,6 +77,7 @@ function bodyText(): string {
 describe("任务详情：分派模型 / 执行智能体写显示名，不写内部标识", () => {
   beforeEach(() => {
     chatState.agents = [];
+    window.localStorage.clear();
   });
 
   it("智能体名取自聊天页的智能体清单，模型名取自模型选择器的显示标签", async () => {
@@ -83,7 +85,7 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
     await openTask();
 
     expect(await screen.findByText("Jishu Agent · 智谱 AI · glm-5.4")).toBeInTheDocument();
-    expect(executorText()).toBe("Jishu Agent");
+    expect(executorText()).toBe("Jishu Agent · 跟随聊天页的激活模型");
     // 页面文字里没有任何内部标识。
     expect(bodyText()).not.toContain("jishu-self");
     expect(bodyText()).not.toContain("zhipu/glm-5.4");
@@ -111,10 +113,18 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
     expect(await screen.findByText("Jishu Agent · 智能体默认模型")).toBeInTheDocument();
   });
 
+  it("任务定格了执行模型：执行者一行写「执行者 · 模型」的显示名，不写内部标识", async () => {
+    chatState.agents = [JISHU];
+    await openTask({ task: { executor_provider: "zhipu", executor_model: "other" }, modelOptions: [GLM, OTHER] });
+    expect(await screen.findByText("Jishu Agent · 智谱 AI · other")).toBeInTheDocument();
+    expect(executorText()).toBe("Jishu Agent · 智谱 AI · other");
+    expect(document.body.textContent).not.toContain("zhipu/other");
+  });
+
   it("两处清单都没有这个智能体：中性占位，仍不显示标识", async () => {
     await openTask();
     expect(await screen.findByText("未识别的智能体 · 智谱 AI · glm-5.4")).toBeInTheDocument();
-    expect(executorText()).toBe("未识别的智能体");
+    expect(executorText()).toBe("未识别的智能体 · 跟随聊天页的激活模型");
     expect(bodyText()).not.toContain("jishu-self");
   });
 
@@ -128,10 +138,10 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
   it("聊天页清单里没有、候选清单里有正常的名字：用候选清单的", async () => {
     await openTask({ agents: [{ id: "jishu-self", label: "Jishu Agent", usable: true, unusable_reason: null }] });
     expect(await screen.findByText("Jishu Agent · 智谱 AI · glm-5.4")).toBeInTheDocument();
-    expect(executorText()).toBe("Jishu Agent");
+    expect(executorText()).toBe("Jishu Agent · 跟随聊天页的激活模型");
   });
 
-  it("新建任务表单的两个下拉同样只写名字", async () => {
+  it("新建任务表单的两组选择器同样只写名字", async () => {
     chatState.agents = [JISHU];
     installBackend(invokeMock, {
       tasks: [],
@@ -143,15 +153,19 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    const dispatcher = await screen.findByRole("combobox", { name: "分派智能体" });
-    const executor = screen.getByRole("combobox", { name: "执行智能体" });
-
-    expect(within(dispatcher).getByRole("option", { name: "Jishu Agent" })).toBeInTheDocument();
-    expect(within(executor).getByRole("option", { name: "Jishu Agent" })).toBeInTheDocument();
-    expect(within(executor).getByRole("option", { name: "Claude Code" })).toBeInTheDocument();
-    for (const select of [dispatcher, executor]) {
-      expect(within(select).queryByRole("option", { name: "jishu-self" })).toBeNull();
-    }
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // 触发件上写的是选中的那一项的名字。
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+    expect(pickerTrigger("dispatcher", "agent")).toHaveTextContent("Jishu Agent");
+    expect(pickerTrigger("executor", "agent")).toHaveTextContent("Jishu Agent");
+    // 点开执行者的智能体：两项都写名字，没有内部标识。
+    const options = openPicker("executor", "agent");
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["Jishu Agent", "Claude Code"]);
+    closePickers();
+    expect(document.body.textContent).not.toContain("jishu-self");
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

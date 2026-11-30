@@ -190,8 +190,9 @@ pub(super) fn insert_task_row(
         "INSERT INTO tasks (id, title, goal, acceptance, project_scope, tier, status, \
          dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
          executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
-         known_projects, known_agents, auto_run) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         known_projects, known_agents, auto_run, executor_provider, executor_model) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
+         ?20, ?21)",
         params![
             task.id,
             task.title,
@@ -212,6 +213,8 @@ pub(super) fn insert_task_row(
             to_json(&context.known_projects),
             to_json(&context.known_agents),
             i64::from(task.auto_run),
+            task.executor_provider,
+            task.executor_model,
         ],
     )
     .map_err(db_err)?;
@@ -228,7 +231,7 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
              tier = ?6, status = ?7, dispatcher_agent_id = ?8, dispatcher_provider = ?9, \
              dispatcher_model = ?10, dispatcher_session_id = ?11, executor_agent_id = ?12, \
              plan_summary = ?13, created_at = ?14, updated_at = ?15, finished_at = ?16, \
-             auto_run = ?17 \
+             auto_run = ?17, executor_provider = ?18, executor_model = ?19 \
              WHERE id = ?1",
             params![
                 task.id,
@@ -248,6 +251,8 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
                 task.updated_at,
                 task.finished_at,
                 i64::from(task.auto_run),
+                task.executor_provider,
+                task.executor_model,
             ],
         )
         .map_err(db_err)?;

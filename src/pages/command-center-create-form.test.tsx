@@ -2,11 +2,12 @@
  * 新建任务表单（v0.10.0 需求2）：页面内校验、提交入参形状、分派模型只读不写。
  * 经真实页面操作（点「新建任务」打开表单），断言落在发给后端的命令与入参上。
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { makeDetail, makeTask, sampleAgents, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
+import { closePickers, openPicker, pick, pickerTrigger, pickerValue } from "@/features/command-center/__fixtures__/picker-helpers";
 
 const { invokeMock, agentState } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -42,12 +43,11 @@ async function openForm() {
   render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const goal = await screen.findByRole("textbox", { name: "要做成什么" });
-  // 等默认的模型候选到位再操作（否则提交时模型还没选上）。
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("combobox", { name: "分派模型" }) as HTMLSelectElement).value,
-    ).toBe("zhipu/glm-5.3"),
-  );
+  // 等两组默认的模型候选都到位再操作（否则提交时模型还没选上）。
+  await waitFor(() => {
+    expect(pickerValue("dispatcher", "model")).toBe("zhipu/glm-5.3");
+    expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3");
+  });
   return goal;
 }
 
@@ -60,6 +60,8 @@ const WRITE_COMMANDS = ["set_active", "session_model_set"];
 describe("新建任务表单", () => {
   beforeEach(() => {
     agentState.chatAgentId = "jishu-self";
+    // 「上次建任务选的」记在浏览器存储里：每条用例从没记过开始。
+    window.localStorage.clear();
     backend();
   });
 
@@ -91,13 +93,45 @@ describe("新建任务表单", () => {
     expect(screen.getByText("执行者可以询问，由分派者审核并决定怎么做")).toBeInTheDocument();
     expect(screen.getByText("执行者可以询问，经分派者转给你决定，结果由分派者转达")).toBeInTheDocument();
 
-    expect(screen.getByRole("combobox", { name: "分派智能体" })).toHaveValue("jishu-self");
-    expect(screen.getByRole("combobox", { name: "执行智能体" })).toHaveValue("jishu-self");
-    expect(screen.getByRole("combobox", { name: "分派模型" })).toHaveValue("zhipu/glm-5.3");
-    // 候选与聊天选模型同源：同一条命令、同一个入参。
-    expect(argsOf(invokeMock, "get_model_picker_options")).toEqual([{ agentId: "jishu-self" }]);
-    expect(argsOf(invokeMock, "get_active")).toEqual([{ agentId: "jishu-self" }]);
+    // 默认值三条规则（公司实测反馈轮第 3 条）：分派者 = 当前聊天智能体 + 它此刻的激活模型；
+    // 执行者 = 内置智能体 + 它此刻的激活模型。
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+    expect(pickerValue("dispatcher", "model")).toBe("zhipu/glm-5.3");
+    expect(pickerValue("executor", "agent")).toBe("jishu-self");
+    expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3");
+    // 候选与聊天选模型同源：同一条命令、同一个入参（两组各读一次）。
+    expect(argsOf(invokeMock, "get_model_picker_options")).toEqual([{ agentId: "jishu-self" }, { agentId: "jishu-self" }]);
+    expect(argsOf(invokeMock, "get_active")).toEqual([{ agentId: "jishu-self" }, { agentId: "jishu-self" }]);
     expect(screen.getByText("不选 = 不限项目")).toBeInTheDocument();
+  });
+
+  it("执行者默认是内置智能体（哪怕它不排在清单第一个）；分派者默认是当前聊天智能体（公司实测反馈轮第 3 条）", async () => {
+    backend({ agents: [...sampleAgents()].reverse() });
+    await openForm();
+    expect(pickerValue("executor", "agent")).toBe("jishu-self");
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+  });
+
+  it("模型默认是智能体此刻的激活模型（不是候选的第一项）；换了执行智能体，执行模型跟着它走", async () => {
+    backend({
+      modelOptions: { "jishu-self": sampleModelOptions(), "claude_code": sampleModelOptions() },
+      activeModels: {
+        "jishu-self": { provider: "zhipu", model: "flash" },
+        "claude_code": { provider: "zhipu", model: "glm-5.3" },
+      },
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitFor(() => {
+      expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
+      expect(pickerValue("executor", "model")).toBe("zhipu/flash");
+    });
+    pick("executor", "agent", "claude_code");
+    await waitFor(() => expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3"));
+    // 分派者那组不受影响。
+    expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
+    await settle();
   });
 
   it("「方案出来后直接开始执行」在任务输入框下面，默认不勾；勾上后提交带 autoRun: true；重新打开仍是没勾", async () => {
@@ -148,6 +182,8 @@ describe("新建任务表单", () => {
       dispatcherProvider: "zhipu",
       dispatcherModel: "glm-5.3",
       executorAgentId: "jishu-self",
+      executorProvider: "zhipu",
+      executorModel: "glm-5.3",
       autoRun: false,
     });
     // 表单收起，新任务被选中并读它的详情。
@@ -181,12 +217,15 @@ describe("新建任务表单", () => {
   it("换执行智能体 → executorAgentId 随之", async () => {
     await openForm();
     fillGoal("做点事");
-    fireEvent.change(screen.getByRole("combobox", { name: "执行智能体" }), { target: { value: "claude_code" } });
+    pick("executor", "agent", "claude_code");
+    // 换了执行智能体：模型候选按新智能体重新取，默认是它的激活模型（这里读到的还是 zhipu / glm-5.3）。
+    await waitFor(() => expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3"));
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
     await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
-    expect(
-      (argsOf(invokeMock, "command_center_create_task")[0] as Record<string, unknown>).executorAgentId,
-    ).toBe("claude_code");
+    const input = argsOf(invokeMock, "command_center_create_task")[0] as Record<string, unknown>;
+    expect(input.executorAgentId).toBe("claude_code");
+    expect(input.executorProvider).toBe("zhipu");
+    expect(input.executorModel).toBe("glm-5.3");
     await settle();
   });
 
@@ -199,13 +238,15 @@ describe("新建任务表单", () => {
       activeModels: { "jishu-self": { provider: "zhipu", model: "glm-5.3" }, "claude_code": null },
     });
     await openForm();
-    fireEvent.change(screen.getByRole("combobox", { name: "分派智能体" }), { target: { value: "claude_code" } });
+    pick("dispatcher", "agent", "claude_code");
 
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "分派模型" })).toHaveValue("anthropic/opus"));
-    expect(argsOf(invokeMock, "get_model_picker_options")).toEqual([
-      { agentId: "jishu-self" },
-      { agentId: "claude_code" },
-    ]);
+    await waitFor(() => expect(pickerValue("dispatcher", "model")).toBe("anthropic/opus"));
+    // 换了分派智能体：只重新取它的候选（执行者那组不动）。
+    const reads = argsOf(invokeMock, "get_model_picker_options");
+    expect(reads[reads.length - 1]).toEqual({ agentId: "claude_code" });
+    expect(reads.filter((call) => (call as { agentId?: string }).agentId === "claude_code")).toHaveLength(1);
+    // 执行者那组没受影响。
+    expect(pickerValue("executor", "agent")).toBe("jishu-self");
     fillGoal("做点事");
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
     await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
@@ -220,9 +261,9 @@ describe("新建任务表单", () => {
     backend({ modelOptions: { "jishu-self": [] } });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    const model = await screen.findByRole("combobox", { name: "分派模型" });
-    await waitFor(() => expect(model).toBeDisabled());
-    expect(within(model).getByRole("option", { name: "智能体默认模型" })).toBeInTheDocument();
+    // 触发件上直接写「智能体默认模型」、不可点。
+    await waitFor(() => expect(pickerTrigger("dispatcher", "model")).toBeDisabled());
+    expect(pickerTrigger("dispatcher", "model")).toHaveTextContent("智能体默认模型");
 
     fillGoal("做点事");
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
@@ -235,7 +276,7 @@ describe("新建任务表单", () => {
   it("当前聊天智能体不在可用清单里 → 分派智能体取第一个", async () => {
     agentState.chatAgentId = "some-other-agent";
     await openForm();
-    expect(screen.getByRole("combobox", { name: "分派智能体" })).toHaveValue("jishu-self");
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
   });
 
   it("没有可用的智能体：提交被页面内提示拦住", async () => {
@@ -278,6 +319,93 @@ describe("新建任务表单", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("分派者、执行者各一组「智能体 + 模型」：各有角色名和一句说明、不是浏览器原生下拉；不能选的智能体带原因且不可点（公司实测反馈轮第 3 条）", async () => {
+    backend({
+      agents: [
+        { id: "jishu-self", label: "Jishu-self", usable: true, unusable_reason: null },
+        { id: "missing", label: "没装的", usable: false, unusable_reason: "not_installed" },
+      ],
+    });
+    await openForm();
+    const dispatcher = document.querySelector('[data-role-picker="dispatcher"]') as HTMLElement;
+    const executor = document.querySelector('[data-role-picker="executor"]') as HTMLElement;
+    expect(within(dispatcher).getByText("分派者")).toBeInTheDocument();
+    expect(within(dispatcher).getByText("拆方案、复核每一步、裁决执行者的请求")).toBeInTheDocument();
+    expect(within(executor).getByText("执行者")).toBeInTheDocument();
+    expect(within(executor).getByText("按步骤动手做")).toBeInTheDocument();
+    // 两组一眼分得开：角色名的文字不同。
+    expect(dispatcher.querySelector("[data-role-title]")).toHaveTextContent("分派者");
+    expect(executor.querySelector("[data-role-title]")).toHaveTextContent("执行者");
+    // 不是原生下拉：表单里没有 <select>；四个触发件都是「按钮 + 弹层」。
+    expect(document.querySelector("form select")).toBeNull();
+    for (const role of ["dispatcher", "executor"] as const) {
+      for (const kind of ["agent", "model"] as const) {
+        expect(pickerTrigger(role, kind).tagName).toBe("BUTTON");
+        expect(pickerTrigger(role, kind)).toHaveAttribute("aria-haspopup", "listbox");
+      }
+    }
+    // 不能选的智能体：列出来、名字后面写原因、不可点；能选的没有原因后缀。
+    const options = openPicker("executor", "agent");
+    const missing = options.find((option) => option.dataset.option === "missing");
+    const usable = options.find((option) => option.dataset.option === "jishu-self");
+    expect(missing).toHaveTextContent("没装的（未安装）");
+    expect(missing).toBeDisabled();
+    expect(usable).toHaveTextContent("Jishu-self");
+    expect(usable).not.toBeDisabled();
+    closePickers();
+    await settle();
+  });
+
+  it("记住上次选的：建任务成功后记下两组；再打开表单带出来，仍可改；上次选的智能体现在不可用 → 回到默认规则，模型还在候选里就照样带出（公司实测反馈轮第 3 条）", async () => {
+    backend({
+      modelOptions: { "jishu-self": sampleModelOptions(), "claude_code": sampleModelOptions() },
+      agents: [...sampleAgents(), { id: "codex", label: "Codex", usable: true, unusable_reason: null }],
+    });
+    await openForm();
+    pick("dispatcher", "model", "zhipu/flash");
+    pick("executor", "agent", "claude_code");
+    await waitFor(() => expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3"));
+    pick("executor", "model", "zhipu/flash");
+    fillGoal("做点事");
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+    // 提交的执行模型就是执行者那一组选的。
+    expect(argsOf(invokeMock, "command_center_create_task")[0]).toMatchObject({
+      dispatcherProvider: "zhipu",
+      dispatcherModel: "flash",
+      executorAgentId: "claude_code",
+      executorProvider: "zhipu",
+      executorModel: "flash",
+    });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    await settle();
+
+    // 再打开表单：带出上次那一组。
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitFor(() => {
+      expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
+      expect(pickerValue("executor", "agent")).toBe("claude_code");
+      expect(pickerValue("executor", "model")).toBe("zhipu/flash");
+    });
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+    // 仍可改。
+    pick("executor", "model", "zhipu/glm-5.3");
+    expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3");
+    await settle();
+    cleanup();
+
+    // 上次选的执行智能体现在不在清单里了：执行者回到内置智能体；模型还在候选里，照样带出。
+    backend({ modelOptions: { "jishu-self": sampleModelOptions() }, agents: [sampleAgents()[0]] });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitFor(() => expect(pickerValue("executor", "agent")).toBe("jishu-self"));
+    await waitFor(() => expect(pickerValue("executor", "model")).toBe("zhipu/flash"));
+    expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
+    await settle();
+  });
+
   it("全程只读模型候选：绝不调用 set_active / session_model_set", async () => {
     backend({
       modelOptions: {
@@ -289,9 +417,11 @@ describe("新建任务表单", () => {
     await openForm();
     fillGoal("做点事");
     for (const agent of ["claude_code", "codex", "jishu-self"]) {
-      fireEvent.change(screen.getByRole("combobox", { name: "分派智能体" }), { target: { value: agent } });
-      fireEvent.change(screen.getByRole("combobox", { name: "分派模型" }), { target: { value: "zhipu/flash" } });
-      fireEvent.change(screen.getByRole("combobox", { name: "执行智能体" }), { target: { value: agent } });
+      pick("dispatcher", "agent", agent);
+      // 换了智能体，模型候选重新取：等取回来（触发件不再「读取中」）再选。
+      await waitFor(() => expect(pickerTrigger("dispatcher", "model")).not.toBeDisabled());
+      pick("dispatcher", "model", "zhipu/flash");
+      pick("executor", "agent", agent);
     }
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
     await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));

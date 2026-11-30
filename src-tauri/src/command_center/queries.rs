@@ -33,6 +33,23 @@ impl CommandCenterService {
         for step in steps.iter_mut().filter(|s| s.status == StepStatus::Running) {
             step.recent_progress = progress.get(&step.id).cloned().unwrap_or_default();
         }
+        // 每一步实际用的模型（v0.10.0 公司实测反馈轮第 7 条）：会话里锁定的优先（人在这个会话里
+        // 手动切过），否则是任务上定格的；都没有（旧任务）→ 空。
+        let frozen = task.executor_model_ref();
+        let ids: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| s.session_id.as_deref())
+            .collect();
+        let locked = crate::session_models::get_many(&ids);
+        for step in steps.iter_mut() {
+            step.executor_model = step
+                .session_id
+                .as_deref()
+                .and_then(|id| locked.get(id))
+                .cloned()
+                .or(frozen.clone().map(|m| (m.provider, m.model)))
+                .map(|(provider, model)| ModelRef { provider, model });
+        }
         Ok(TaskDetail {
             task,
             steps,

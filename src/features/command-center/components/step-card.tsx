@@ -1,11 +1,14 @@
 /**
  * 步骤卡片（v0.10.0 需求2）：一步在哪个项目做、进展如何、能对它做什么。
  * 完整指令可展开看（评审 S2）；方案待确认时卡片只读（评审 R1）。
+ * 标题下写明这一步实际用的「执行者 · 模型」（v0.10.0 公司实测反馈轮第 7 条）；旧任务没有 → 不出这一行。
  */
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { lastProgressOf, minutesSince } from "../labels";
+import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
+import { useModelLabel } from "../use-model-label";
 import { useNow } from "../use-now";
 import type { CommandCenterStep } from "../types";
 import { RecentProgress } from "./recent-progress";
@@ -23,8 +26,16 @@ export interface StepCardProps {
 export function StepCard({ step, executorAgentId, onOpenSession, locked = false }: StepCardProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
+  const agentLabelOf = useAgentLabel();
   const now = useNow(60_000);
   const projectLabel = cc.projectLabel(step.project_path);
+  // 这一步的执行者：步骤自己指定的，否则是任务的默认执行者；模型是后端算好的「实际用的那个」。
+  const executorId = step.agent_id ?? executorAgentId;
+  const modelLabel = useModelLabel(
+    executorId,
+    step.executor_model?.provider ?? null,
+    step.executor_model?.model ?? null,
+  );
   const note = step.error ?? step.result_summary;
   const stuck = step.attention === "stuck";
   const stuckMinutes = stuck ? minutesSince(lastProgressOf(step), now) : null;
@@ -43,6 +54,14 @@ export function StepCard({ step, executorAgentId, onOpenSession, locked = false 
           <p className="mt-0.5 text-xs text-muted-foreground" title={step.project_path}>
             {t("commandCenter.step.project")}：{projectLabel ?? t("commandCenter.step.noProject")}
           </p>
+          {step.executor_model && (
+            <p className="mt-0.5 text-xs text-muted-foreground" data-step-model={step.id}>
+              {t("commandCenter.step.executorModel", {
+                agent: (executorId ? agentLabelOf(executorId) : null) ?? t("commandCenter.unknown.agent"),
+                model: modelLabel ?? t("commandCenter.loading"),
+              })}
+            </p>
+          )}
         </div>
         <StepStatusBadge status={step.status} />
       </div>

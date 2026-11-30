@@ -124,11 +124,13 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
             "ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
              ALTER TABLE tasks DROP COLUMN auto_run;
+             ALTER TABLE tasks DROP COLUMN executor_model;
+             ALTER TABLE tasks DROP COLUMN executor_provider;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 4, "当前程序支持的是 v4");
+    assert_eq!(SCHEMA_VERSION, 5, "当前程序支持的是 v5");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -1066,6 +1068,8 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
             "ALTER TABLE tasks DROP COLUMN auto_run;
+             ALTER TABLE tasks DROP COLUMN executor_model;
+             ALTER TABLE tasks DROP COLUMN executor_provider;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1092,6 +1096,52 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
         .unwrap();
     assert_eq!(stored, 0, "旧任务都是「不自动」");
     assert_eq!(store.get_task("t-done").unwrap(), done, "原有数据一行不丢");
+    assert_eq!(store.get_step("t-done-s1").unwrap(), step);
+    // 再打开一次：幂等。
+    let _again = Store::open(&path).unwrap();
+}
+
+/// CU-I1（公司实测反馈轮第三批）：v4 的库打开后任务表多出「定格的执行模型」两列，
+/// 旧任务两列为空（照旧跟随全局激活模型），原有数据一行不丢。
+#[test]
+fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
+    let (store, path, _dir) = temp_db();
+    let mut done = sample_task("t-done", TaskStatus::Done);
+    done.finished_at = Some(BASE_MS + 5);
+    store.insert_task(&done, &TaskContext::default()).unwrap();
+    let step = sample_step("t-done-s1", "t-done", StepStatus::Completed);
+    store.insert_step(&step).unwrap();
+    // 退回 v4 的样子：去掉 v5 加的两列，版本号改回 4。
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE tasks DROP COLUMN executor_model;
+             ALTER TABLE tasks DROP COLUMN executor_provider;
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let cols: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('tasks') \
+             WHERE name IN ('executor_provider', 'executor_model')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cols, 2, "任务表多出「定格的执行模型」两列");
+    assert_eq!(
+        store.get_task("t-done").unwrap(),
+        done,
+        "旧任务两列为空，原有数据一行不丢"
+    );
     assert_eq!(store.get_step("t-done-s1").unwrap(), step);
     // 再打开一次：幂等。
     let _again = Store::open(&path).unwrap();

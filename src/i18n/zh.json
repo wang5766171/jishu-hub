@@ -2032,6 +2032,7 @@
       "stepsPending": "分派者正在拆分步骤，方案出来后会立即执行。",
       "loadFailed": "任务详情读取失败",
       "noSteps": "还没有步骤",
+      "executorModelFollowsGlobal": "跟随聊天页的激活模型",
       "executorUnspecified": "未指定"
     },
     "transcript": {
@@ -2056,6 +2057,7 @@
       "position": "步骤 {{n}}",
       "project": "项目",
       "noProject": "未指定项目",
+      "executorModel": "执行：{{agent}} · {{model}}",
       "viewInstruction": "查看指令",
       "recentProgress": "最近进展",
       "noRecentProgress": "还没有可显示的进展",
@@ -2119,10 +2121,18 @@
       "scopeHint": "不选 = 不限项目",
       "scopeEmpty": "没有可选的项目，将按不限项目创建",
       "tier": "审批方式",
-      "dispatcherModel": "分派模型",
-      "dispatcherAgent": "分派智能体",
+      "role": {
+        "dispatcher": "分派者",
+        "dispatcherHint": "拆方案、复核每一步、裁决执行者的请求",
+        "executor": "执行者",
+        "executorHint": "按步骤动手做"
+      },
+      "picker": {
+        "agent": "智能体",
+        "model": "模型"
+      },
+      "modelFrozenHint": "两个模型在点「开始任务」时定格在这个任务上，之后聊天页换模型不影响它",
       "modelDefault": "智能体默认模型",
-      "executor": "执行智能体",
       "executorRequired": "没有可用的智能体，无法开始任务",
       "agentOptionCliOnly": "{{name}}（仅支持命令行）",
       "agentOptionNotInstalled": "{{name}}（未安装）",

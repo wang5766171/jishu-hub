@@ -12,16 +12,25 @@
  * - FB-5（要模型，经界面建真实任务）= CC-H1：勾「方案出来后直接开始执行」建任务，不停下来等确认（第 1 条）。
  * - FB-6（不需要模型）= CC-H3：新建表单的智能体下拉里，不能选的那几项名字后面写明原因（第 2 条）。
  * - FB-7（不需要模型）= CC-H4：进指挥台落在哪——需要你处理的 → 上次看过的 → 最近有动静的（第 11 条，用户裁决「甲」）。
+ * - FB-8（不需要模型）= CC-I1：新建表单的分派者、执行者两组「按钮 + 弹层」选择器，各有角色名和说明（第 3 条）。
+ * - FB-9（要模型，经界面建真实任务）= CC-I2：选的执行模型定格到任务上——建完任务后在聊天页换掉全局激活模型，
+ *   步骤照旧用建任务时选的那个（第 3 / 4 / 7 条）。
+ * - FB-10（要模型）= CC-I3：新建表单记住上次选的执行者那组（第 3 条）。
  *
  * 纪律同 command-center.mjs：只走用户能走的路，CDP 只调读命令。测试建的任务、会话、一次性项目都留着
- * （运行器加 --keep）。会切换访问权限档位的积木把运行前的档位记进 ctx.state.accessRestore，restore 调回。
+ * （运行器加 --keep）。会切换访问权限档位的积木把运行前的档位记进 ctx.state.accessRestore，restore 调回；
+ * FB-9 会切换聊天页的全局激活模型，同样记下来、用例结束调回。
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { restoreAccessMode } from "../kit.mjs";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
-  ENDED, LONG_COMMAND, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession, listTasks,
-  newTaskButton, nonce, openCreateForm, prepareProjects, selectTask, taskDetail, taskRow, timeline, waitTask,
+  ENDED, LONG_COMMAND, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession,
+  listTasks, newTaskButton, nonce, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
+  selectTask, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
 
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
@@ -344,9 +353,13 @@ export const commandCenterFeedbackCases = [
         (d) => d.steps.some((s) => ["running", "completed"].includes(s.status)),
         { budgetMs: 300000, stepMs: 500 },
       );
-      const statusWhenRunning = started.detail.task.status;
+      // 界面跟着变更事件刷新，比后端晚一两秒：等右栏真的画出步骤卡再读（第一轮就是读早了，后端已经在跑、
+      // 右栏还停在「分派中」）。
+      const cards = ccPage(ctx).locator(`main li[data-step-id^="${task.id}-s"]`);
+      await expect(cards.first()).toBeVisible({ timeout: 20000 });
+      const statusWhenRunning = (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status;
       const panelCount = await ccPage(ctx).locator(`section[data-plan-confirm="${task.id}"]`).count();
-      const cardCount = await ccPage(ctx).locator(`main li[data-step-id^="${task.id}-s"]`).count();
+      const cardCount = await cards.count();
       await ctx.shot("FB5-方案出来直接开跑");
       watching = false;
       await watch;
@@ -378,14 +391,14 @@ export const commandCenterFeedbackCases = [
     needs: "none",
     run: async (ctx) => {
       await openCreateForm(ctx);
-      const dispatcher = ccPage(ctx).locator('select[aria-label="分派智能体"], select[aria-label="Dispatcher agent"]');
-      const executor = ctx.page.locator("#command-center-create-executor");
-      // 智能体清单没读到之前两个下拉是禁用的。
-      await expect(dispatcher).toBeEnabled({ timeout: 20000 });
-      await expect(executor).toBeEnabled({ timeout: 20000 });
-      const optionsOf = (select) =>
-        select.locator("option").evaluateAll((os) => os.map((o) => ({ label: (o.textContent || "").trim(), disabled: o.disabled })));
-      const groups = [["分派智能体", await optionsOf(dispatcher)], ["执行智能体", await optionsOf(executor)]];
+      // 智能体清单没读到之前两组选择器是禁用的。
+      await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
+      await expect(pickerTrigger(ctx, "executor", "agent")).toBeEnabled({ timeout: 20000 });
+      // 像真人那样点开读候选：值、文字、能不能选。
+      const groups = [
+        ["分派者的「智能体」", await readPickerOptions(ctx, "dispatcher", "agent")],
+        ["执行者的「智能体」", await readPickerOptions(ctx, "executor", "agent")],
+      ];
       const REASON = /（未安装）|（仅支持命令行）|\(not installed\)|\(command line only\)/i;
       const unusable = [];
       for (const [name, options] of groups) {
@@ -498,6 +511,274 @@ export const commandCenterFeedbackCases = [
       };
     },
   },
+  {
+    id: "FB-8",
+    name: "新建表单的分派者、执行者两组选择器：各有角色名和一句说明，「智能体」「模型」都是按钮 + 弹层，点开能选",
+    feature: "新建任务表单（公司实测反馈轮第 3 条，CC-I1）",
+    steps: "进指挥台 → 点「新建任务」→ 读两张卡的角色名 / 说明、数每张卡里的选择器 → 点开执行者的「模型」换一项再换回 → 点开执行者的「智能体」截图 → 取消",
+    expect: "分派者、执行者两张卡，各有角色名与一句说明；每张卡里「智能体」「模型」两个触发件都是按钮，表单里没有原生下拉；弹层能选，选完触发件跟着变",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCreateForm(ctx);
+      await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
+      await expect(pickerTrigger(ctx, "executor", "model")).toBeEnabled({ timeout: 20000 });
+      const card = (role) => ccPage(ctx).locator(`[data-role-picker="${role}"]`);
+      const facts = {};
+      for (const [role, name] of [
+        ["dispatcher", "分派者"],
+        ["executor", "执行者"],
+      ]) {
+        const title = ((await card(role).locator("[data-role-title]").textContent()) || "").trim();
+        if (title !== name) throw new Error(`「${role}」那张卡的角色名是「${title}」，应为「${name}」`);
+        const triggers = await card(role).locator("[data-picker]").count();
+        if (triggers !== 2) throw new Error(`「${name}」那张卡里有 ${triggers} 个选择器（应为 2：智能体、模型）`);
+        const native = await card(role).locator("select").count();
+        if (native) throw new Error(`「${name}」那张卡里还有 ${native} 个原生下拉`);
+        for (const kind of ["agent", "model"]) {
+          if ((await pickerTrigger(ctx, role, kind).getAttribute("role")) !== "combobox") {
+            throw new Error(`「${name}」的「${kind}」不是「按钮 + 弹层」`);
+          }
+        }
+        facts[name] = {
+          角色名: title,
+          说明: ((await card(role).locator("p").nth(1).textContent()) || "").trim(),
+          触发件: triggers,
+        };
+      }
+      // 换一项再换回：执行者的「模型」。
+      const before = await pickerTrigger(ctx, "executor", "model").getAttribute("data-value");
+      const options = await readPickerOptions(ctx, "executor", "model");
+      const other = options.find((o) => o.value && o.value !== before);
+      let switched = "只有一个候选，没换";
+      if (other) {
+        await pickOption(ctx, "executor", "model", other.value);
+        switched = `${before} → ${other.value}`;
+        await pickOption(ctx, "executor", "model", before);
+      }
+      await ctx.shot("FB8-新建表单的两组选择器");
+      await pickerTrigger(ctx, "executor", "agent").click();
+      await expect(page.locator('[data-slot="popover-content"] [role="option"]').first()).toBeVisible({ timeout: 5000 });
+      await ctx.shot("FB8-点开执行者的智能体");
+      await page.keyboard.press("Escape");
+      await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+      await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
+      if (await ccPage(ctx).locator("form select").count()) throw new Error("表单里还有原生下拉");
+      return { ...facts, 执行者的模型换了又换回: switched, 执行者的模型候选: options.map((o) => o.label) };
+    },
+  },
+  {
+    id: "FB-9",
+    name: "选的执行模型定格到任务上：建完任务后在聊天页换掉全局激活模型，这个任务的步骤照旧用建任务时选的那个",
+    feature: "执行模型定格（公司实测反馈轮第 3 / 4 / 7 条，CC-I2）",
+    steps: "新建任务（不勾自动执行；执行者的「模型」选一项记下）→ 任务停在待确认方案 → 到聊天页的新对话里把模型换成另一项（全局激活模型）→ 回指挥台点「开始执行」→ 等任务完成 → 看详情、步骤卡、步骤会话里实际用的模型 → 把聊天页的模型换回去",
+    expect: "全局激活模型确实换了；详情里执行者一行 = 建任务时选的模型；每张步骤卡写「执行：执行者 · 模型」= 选的那个；步骤会话里每条助手回复用的模型 = 选的那个（读会话文件），没有切到后来换的那个；任务完成；最后全局激活模型调回",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: async (ctx) => {
+      try {
+        return await restoreGlobalModel(ctx);
+      } finally {
+        await ccRestore(ctx);
+      }
+    },
+    run: async (ctx) => {
+      const { app } = ctx;
+      await app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb9-");
+      const active0 = await ctx.app.invoke("get_active", { agentId: "jishu-self" });
+      const offered = await ctx.app.invoke("get_model_picker_options", { agentId: "jishu-self" });
+      const frozen = `${active0.provider}/${active0.model}`;
+      const other = offered.find((o) => o.value && o.value !== frozen);
+      if (!other) ctx.skip(`内置智能体只有「${frozen}」一个模型可换：没法造「建完任务后换全局激活模型」`);
+      const frozenLabel = (offered.find((o) => o.value === frozen) || {}).label || frozen;
+      ctx.state.fb9Model = { from: active0, to: other };
+
+      const task = await createTask(ctx, {
+        goal: "只做一件事：在项目根目录新建文件 fb9-note.txt，写入一行 done。",
+        scope: [proj.name],
+        tier: "全托管",
+        executorModel: frozen,
+      });
+      const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status !== "dispatching", {
+        budgetMs: 300000,
+      });
+      if (planned.detail.task.status !== "confirming") {
+        ctx.skip(`任务没有停在待确认方案（状态 ${planned.detail.task.status}），没法在开跑前换模型`);
+      }
+
+      // 聊天页：先回会话工作区，再在新对话里把模型换成另一项（这一步改的是全局激活模型）。
+      await backToWorkspace(ctx);
+      await app.newConversation();
+      await pickGlobalModel(ctx, other.value);
+      const active1 = await ctx.app.invoke("get_active", { agentId: "jishu-self" });
+      if (`${active1.provider}/${active1.model}` !== other.value) {
+        throw new Error(`聊天页换模型没换成：读回的全局激活模型是 ${active1.provider}/${active1.model}`);
+      }
+
+      // 回指挥台：开始执行。
+      await selectTask(ctx, task.id);
+      const start = ccPage(ctx).locator(`section[data-plan-confirm="${task.id}"]`).getByRole("button", { name: /^(开始执行|Start)$/ });
+      await expect(start).toBeEnabled({ timeout: 10000 });
+      await start.click();
+      await expect
+        .poll(async () => (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status, { timeout: 20000 })
+        .not.toBe("confirming");
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000 });
+      const active2 = await ctx.app.invoke("get_active", { agentId: "jishu-self" });
+      if (end.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
+      if (`${end.detail.task.executor_provider}/${end.detail.task.executor_model}` !== frozen) {
+        throw new Error(`任务上定格的执行模型是 ${end.detail.task.executor_provider}/${end.detail.task.executor_model}，建任务时选的是 ${frozen}`);
+      }
+      if (`${active2.provider}/${active2.model}` !== other.value) {
+        throw new Error(`前提不成立：任务跑的过程中全局激活模型不是「${other.value}」而是 ${active2.provider}/${active2.model}`);
+      }
+      const stepFacts = [];
+      for (const step of end.detail.steps) {
+        const reported = step.executor_model ? `${step.executor_model.provider}/${step.executor_model.model}` : "（后端没给）";
+        if (reported !== frozen) throw new Error(`步骤「${step.title}」后端报的实际模型是 ${reported}，应为 ${frozen}`);
+        if (!step.session_id) {
+          stepFacts.push(`${step.title}：没有会话`);
+          continue;
+        }
+        const used = modelsUsedInSession(step.session_id);
+        if (used.length === 0) stepFacts.push(`${step.title}：会话文件里没读到助手回复`);
+        if (used.some((m) => m !== frozen)) {
+          throw new Error(`步骤「${step.title}」的会话里用到了别的模型：${used.join("、")}（应为 ${frozen}）`);
+        }
+        stepFacts.push(`${step.title}：${used.join("、") || "（没读到）"}`);
+      }
+
+      // 界面：详情里执行者那一行、每张步骤卡的「执行：…」。
+      await selectTask(ctx, task.id);
+      await expect(taskDetail(ctx, task.id).locator("[data-task-executor-model]"), { timeout: 15000 }).toContainText(frozenLabel);
+      const cards = taskDetail(ctx, task.id).locator("[data-step-model]");
+      await expect(cards.first(), { timeout: 15000 }).toContainText(frozenLabel);
+      await expect(cards).toHaveCount(end.detail.steps.length, { timeout: 15000 });
+      await ctx.shot("FB9-任务完成后详情与步骤卡上的执行模型");
+
+      // 还原：聊天页的模型换回去。
+      await backToWorkspace(ctx);
+      await app.newConversation();
+      await pickGlobalModel(ctx, frozen);
+      const active3 = await ctx.app.invoke("get_active", { agentId: "jishu-self" });
+      if (`${active3.provider}/${active3.model}` !== frozen) throw new Error(`聊天页的模型没调回来：现在是 ${active3.provider}/${active3.model}`);
+      ctx.state.fb9Model = null;
+      return {
+        任务: task.id.slice(0, 8),
+        建任务时选的执行模型: frozen,
+        开跑前换成的全局激活模型: other.value,
+        任务上定格的执行模型: `${end.detail.task.executor_provider}/${end.detail.task.executor_model}`,
+        步骤会话里实际用的模型: stepFacts,
+        任务结束状态: end.detail.task.status,
+        全局激活模型已调回: `${active3.provider}/${active3.model}`,
+      };
+    },
+  },
+  {
+    id: "FB-10",
+    name: "新建表单记住上次选的：建完一个任务（执行者换成另一个智能体）再点「新建任务」、整页刷新后再点，两次都带出那一组",
+    feature: "新建任务表单（公司实测反馈轮第 3 条，CC-I3）",
+    steps: "新建任务：执行者的智能体换成另一个可用的 → 开始任务 → 任务停在待确认方案 → 取消任务 → 再点「新建任务」读执行者那组 → 取消 → 整页刷新 → 进指挥台 → 再点「新建任务」读执行者那组 → 取消",
+    expect: "两次都带出上次选的执行智能体与它的模型；分派者那组没被带偏；任务已取消",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb10-");
+      const agents = (await ctx.app.invoke("command_center_agents")).filter((a) => a.usable && a.id !== "jishu-self");
+      if (!agents.length) ctx.skip("没有第二个可用的智能体：没法换执行者");
+      const agent = agents[0];
+      const task = await createTask(ctx, {
+        goal: "只做一件事：在项目根目录新建文件 fb10-note.txt，写入一行 done。这个任务马上取消，不用真的做。",
+        scope: [proj.name],
+        tier: "全托管",
+        executorAgent: agent.id,
+      });
+      const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs: 300000 });
+      if (planned.detail.task.status === "confirming") await cancelTaskGui(ctx, task.id);
+      await expect
+        .poll(async () => (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status, { timeout: 20000 })
+        .toBe("cancelled");
+
+      // 这个执行智能体有没有模型候选：有的话「模型」那一格才该带出一项；没有的话那一格是「智能体默认模型」、不可点。
+      const agentModels = await ctx.app.invoke("get_model_picker_options", { agentId: agent.id }).catch(() => []);
+      const readExecutor = async () => {
+        await expect(pickerTrigger(ctx, "executor", "agent")).toBeEnabled({ timeout: 20000 });
+        // 模型候选是异步到的：等它落定再读（没有候选的智能体那一格一直禁用，没法等它「能点」）。
+        await page.waitForTimeout(1500);
+        return {
+          agent: await pickerTrigger(ctx, "executor", "agent").getAttribute("data-value"),
+          model: await pickerTrigger(ctx, "executor", "model").getAttribute("data-value"),
+          dispatcherAgent: await pickerTrigger(ctx, "dispatcher", "agent").getAttribute("data-value"),
+        };
+      };
+      await newTaskButton(ctx).click();
+      await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      const again = await readExecutor();
+      await ctx.shot("FB10-再点新建任务带出上次的执行者");
+      await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+      await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
+
+      await page.reload();
+      await settleWorkspace(ctx);
+      if (await ccPage(ctx).count()) {
+        await ccSessionsEntry(ctx).click();
+        await settleWorkspace(ctx);
+      }
+      await enterCommandViaSidebar(ctx);
+      await newTaskButton(ctx).click();
+      await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      const afterReload = await readExecutor();
+      await ctx.shot("FB10-刷新后带出上次的执行者");
+      await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+      await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
+
+      for (const [what, read] of [["再点「新建任务」", again], ["整页刷新后", afterReload]]) {
+        if (read.agent !== agent.id) throw new Error(`${what}：执行者的智能体是「${read.agent}」，没有带出上次选的「${agent.id}」`);
+        if (!read.model && agentModels.length) throw new Error(`${what}：执行者的模型是空的（这个智能体有 ${agentModels.length} 个候选）`);
+        if (read.dispatcherAgent !== "jishu-self") throw new Error(`${what}：分派者的智能体被带成了「${read.dispatcherAgent}」`);
+      }
+      // 模型也一样记：这个智能体没有模型候选，再用内置智能体、把执行模型换成一项非默认的建一个，看带出的是不是它。
+      // （顺便把开发实例记住的执行者从上一个智能体换回内置。）
+      const builtIn = (await ctx.app.invoke("get_model_picker_options", { agentId: "jishu-self" }).catch(() => [])).find(
+        (o) => o.value && !/flash/i.test(o.value),
+      );
+      let modelRemembered = "内置智能体只有一个模型，没法换";
+      if (builtIn) {
+        const second = await createTask(ctx, {
+          goal: "只做一件事：在项目根目录新建文件 fb10-note.txt，写入一行 done。这个任务马上取消，不用真的做。",
+          scope: [proj.name],
+          tier: "全托管",
+          executorModel: builtIn.value,
+        });
+        const secondPlan = await waitTask(ctx, second.id, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs: 300000 });
+        if (secondPlan.detail.task.status === "confirming") await cancelTaskGui(ctx, second.id);
+        await expect
+          .poll(async () => (await ctx.app.invoke("command_center_get_task", { taskId: second.id })).task.status, { timeout: 20000 })
+          .toBe("cancelled");
+        await newTaskButton(ctx).click();
+        await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+        const withModel = await readExecutor();
+        await ctx.shot("FB10-执行模型也带出上次选的");
+        if (withModel.agent !== "jishu-self") throw new Error(`换回内置智能体建完再打开表单：执行者的智能体是「${withModel.agent}」`);
+        if (withModel.model !== builtIn.value) throw new Error(`执行者的模型是「${withModel.model}」，没有带出上次选的「${builtIn.value}」`);
+        modelRemembered = builtIn.value;
+        await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+        await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
+      }
+      return {
+        上次选的执行智能体: agent.id,
+        这个智能体的模型候选数: agentModels.length,
+        执行模型带出上次选的: modelRemembered,
+        再点新建任务: again,
+        整页刷新后: afterReload,
+        留下的: "开发实例的这个页面来源记住了「执行者 = 内置智能体、执行模型 = 上一次选的那一项」；之后建任务的用例都显式选模型，不受影响",
+      };
+    },
+  },
 ];
 
 /** 经左栏入口进指挥台（真人进指挥台的那条路），不预设选中哪个任务。 */
@@ -506,4 +787,82 @@ async function enterCommandViaSidebar(ctx) {
   await settleWorkspace(ctx);
   await entryButton(ctx).click();
   await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+}
+
+/**
+ * 聊天页「新对话」里选模型（真人换全局激活模型的那条路）：点输入框右下角的「选择模型」、点候选项，
+ * 读回全局激活模型。候选项的 title 就是「服务商/模型名」。
+ */
+async function pickGlobalModel(ctx, value) {
+  const { page } = ctx;
+  const trigger = page
+    .locator('button[aria-haspopup="menu"][aria-label="选择模型"], button[aria-haspopup="menu"][aria-label="Pick model"]')
+    .first();
+  await expect(trigger).toBeEnabled({ timeout: 20000 });
+  await trigger.click();
+  const option = page.locator(`button[title="${value}"]`).first();
+  await expect(option).toBeVisible({ timeout: 5000 });
+  await option.click();
+  await expect
+    .poll(
+      async () => {
+        const active = await ctx.app.invoke("get_active", { agentId: "jishu-self" });
+        return active ? `${active.provider}/${active.model}` : null;
+      },
+      { timeout: 10000 },
+    )
+    .toBe(value);
+}
+
+/** 回到会话工作区（在指挥台上就点左栏的「会话工作区」），等输入框出来。 */
+async function backToWorkspace(ctx) {
+  if (await ccPage(ctx).count()) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+  await settleWorkspace(ctx);
+}
+
+/** FB-9 的还原：用例中途失败时也把聊天页的全局激活模型调回去。 */
+async function restoreGlobalModel(ctx) {
+  const saved = ctx.state.fb9Model;
+  if (!saved) return { 全局模型: "不需要（本轮没有换过）" };
+  const { app } = ctx;
+  const current = await app.invoke("get_active", { agentId: "jishu-self" }).catch(() => null);
+  const want = `${saved.from.provider}/${saved.from.model}`;
+  ctx.state.fb9Model = null;
+  if (current && `${current.provider}/${current.model}` === want) return { 全局模型: "已经是原来的" };
+  await backToWorkspace(ctx);
+  await app.newConversation();
+  await pickGlobalModel(ctx, want);
+  return { 全局模型: `已调回 ${want}` };
+}
+
+/**
+ * 某个会话的文件里，助手回复用过的模型（只读）：会话文件在 `<home>/.jishu-agent/agent/sessions` 下面，
+ * 文件名以 `_会话号.jsonl` 结尾；每条助手消息都记着自己的 provider / model。读不到文件 → 空数组。
+ */
+function modelsUsedInSession(sessionId) {
+  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  if (!fs.existsSync(root)) return [];
+  let file = null;
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (file) return;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".jsonl") && e.name.includes(`_${sessionId}`)) file = p;
+    }
+  })(root);
+  if (!file) return [];
+  const out = new Set();
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry.type === "message" && entry.message?.role === "assistant" && entry.message.model) {
+        out.add(`${entry.message.provider}/${entry.message.model}`);
+      }
+    } catch {
+      /* 不是 JSON 的行 */
+    }
+  }
+  return [...out];
 }

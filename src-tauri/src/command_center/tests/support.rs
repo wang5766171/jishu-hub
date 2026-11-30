@@ -443,6 +443,8 @@ pub fn sample_task(id: &str, status: TaskStatus) -> Task {
         dispatcher_model: None,
         dispatcher_session_id: None,
         executor_agent_id: Some(EXECUTOR.to_string()),
+        executor_provider: None,
+        executor_model: None,
         plan_summary: None,
         auto_run: false,
         created_at: BASE_MS,
@@ -849,6 +851,9 @@ pub fn request(tier: Tier) -> CreateTaskRequest {
         dispatcher_provider: Some("provider-x".to_string()),
         dispatcher_model: Some("model-x".to_string()),
         executor_agent_id: Some(EXECUTOR.to_string()),
+        // 存量用例不关心执行模型：默认不定格（跟随全局激活模型）。
+        executor_provider: None,
+        executor_model: None,
         // 存量用例按「出方案立刻执行」写：默认勾上。
         auto_run: true,
         known_projects: vec![

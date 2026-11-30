@@ -520,6 +520,16 @@ impl CommandCenterService {
         if let Some(key) = &fresh {
             self.track(key, &step.task_id, Some(&step.id), Role::Executor, false);
         }
+        // 执行者用任务上定格的模型（v0.10.0 公司实测反馈轮第 3 / 4 条）；旧任务没定格 → 不带，
+        // 照旧跟随全局激活模型。
+        let frozen = self
+            .db({
+                let task_id = step.task_id.clone();
+                move |s| s.get_task(&task_id).map(|task| task.executor_model_ref())
+            })
+            .await
+            .ok()
+            .flatten();
         let result = self
             .launcher
             .send(SendRequest {
@@ -528,8 +538,9 @@ impl CommandCenterService {
                 session_id: known.clone(),
                 pending_key: fresh.clone(),
                 message,
-                provider: None,
-                model: None,
+                provider: frozen.as_ref().map(|m| m.provider.clone()),
+                model: frozen.as_ref().map(|m| m.model.clone()),
+                keep_session_model: true,
             })
             .await;
         match result {

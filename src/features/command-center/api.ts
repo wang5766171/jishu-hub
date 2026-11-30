@@ -61,6 +61,8 @@ export function createCommandCenterTask(input: CreateTaskInput): Promise<Command
     dispatcherProvider: input.dispatcherProvider,
     dispatcherModel: input.dispatcherModel,
     executorAgentId: input.executorAgentId,
+    executorProvider: input.executorProvider,
+    executorModel: input.executorModel,
     autoRun: input.autoRun,
   });
 }

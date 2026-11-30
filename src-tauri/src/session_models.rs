@@ -50,13 +50,33 @@ pub fn get_session_model(session_id: &str) -> Option<SessionModel> {
     {
         return None; // 新会话（pending-*）/空 id 无会话级语义
     }
-    let v = load_all().get(session_id)?.clone();
-    let provider = v.get("provider")?.as_str()?.to_string();
-    let model = v.get("model")?.as_str()?.to_string();
+    entry(&load_all().get(session_id)?.clone())
+}
+
+/// 表里的一条记录（服务商或模型名为空 = 没锁）。
+fn entry(value: &serde_json::Value) -> Option<SessionModel> {
+    let provider = value.get("provider")?.as_str()?.to_string();
+    let model = value.get("model")?.as_str()?.to_string();
     if provider.is_empty() || model.is_empty() {
         return None;
     }
     Some((provider, model))
+}
+
+/// 一批会话各自锁定的模型（只读一次表；v0.10.0 任务指挥台给出每一步实际用的模型）。
+/// 没有记录、空 id、临时键的会话不在结果里。
+pub fn get_many(session_ids: &[&str]) -> HashMap<String, SessionModel> {
+    if session_ids.is_empty() {
+        return HashMap::new();
+    }
+    let all = load_all();
+    session_ids
+        .iter()
+        .filter(|id| {
+            !id.trim().is_empty() && !crate::agent::command_config::is_transient_session_id(id)
+        })
+        .filter_map(|id| Some(((*id).to_string(), entry(all.get(*id)?)?)))
+        .collect()
 }
 
 /// 覆写（model 空 = 清除该会话锁定，回落全局）。

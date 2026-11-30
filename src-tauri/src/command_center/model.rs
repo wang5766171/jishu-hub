@@ -243,6 +243,10 @@ pub struct Task {
     pub dispatcher_session_id: Option<String>,
     /// 默认执行智能体（方案未指定时用它）。
     pub executor_agent_id: Option<String>,
+    /// 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）：建任务那一刻记下的执行者用的模型，
+    /// 之后全局激活模型怎么变，这个任务都不受影响。空 = 旧任务，照旧跟随全局激活模型。
+    pub executor_provider: Option<String>,
+    pub executor_model: Option<String>,
     pub plan_summary: Option<String>,
     /// 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条，用户原话「应该是在
     /// 任务输入框下面增加个自动执行的选项，勾选后就直接开始执行不再确认」）。按任务记：这个
@@ -251,6 +255,34 @@ pub struct Task {
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
+}
+
+/// 一个模型：服务商 + 模型名（任务上定格的执行模型、步骤实际用的模型都是这个形状）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRef {
+    pub provider: String,
+    pub model: String,
+}
+
+/// 「服务商 + 模型名」成对、且都不是空白才有；否则 `None`。
+fn model_pair(provider: &Option<String>, model: &Option<String>) -> Option<ModelRef> {
+    let clean = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let provider = clean(provider)?;
+    let model = clean(model)?;
+    Some(ModelRef { provider, model })
+}
+
+impl Task {
+    /// 定格的执行模型；空 = 跟随全局激活模型（旧任务，或建任务时没给全）。
+    pub fn executor_model_ref(&self) -> Option<ModelRef> {
+        model_pair(&self.executor_provider, &self.executor_model)
+    }
 }
 
 /// 步骤最近的一条进展（R3：判断「疑似卡住」时给人看的依据）。只活在内存里，
@@ -312,6 +344,10 @@ pub struct Step {
     /// 步骤属于哪个批次一经写入不再变。
     #[serde(default = "default_batch_no")]
     pub batch_no: u32,
+    /// 这一步实际用的模型（v0.10.0 公司实测反馈轮第 7 条；查询时算出来、不落库）：会话里
+    /// 锁定的模型优先（人在这个会话里手动切过就是它），否则是任务上定格的；都没有 → 空。
+    #[serde(default)]
+    pub executor_model: Option<ModelRef>,
 }
 
 fn default_batch_no() -> u32 {
@@ -358,6 +394,7 @@ impl Step {
             updated_at: now,
             recent_progress: Vec::new(),
             batch_no: default_batch_no(),
+            executor_model: None,
         }
     }
 
@@ -650,6 +687,9 @@ pub struct CreateTaskRequest {
     pub dispatcher_model: Option<String>,
     /// 默认执行智能体。
     pub executor_agent_id: Option<String>,
+    /// 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）。空 = 跟随全局激活模型。
+    pub executor_provider: Option<String>,
+    pub executor_model: Option<String>,
     /// 方案出来直接开始执行、不等人确认。
     pub auto_run: bool,
     pub known_projects: Vec<KnownProject>,

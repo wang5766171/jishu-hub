@@ -103,25 +103,46 @@ export async function openCreateForm(ctx) {
   await newTaskButton(ctx).click();
   await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
 }
-const modelSelect = (ctx) => ctx.page.locator('select[aria-label="分派模型"]');
-const modelOptions = (ctx) => modelSelect(ctx).locator("option").evaluateAll((os) => os.map((o) => ({ value: o.value, label: (o.textContent || "").trim() })));
+/** 新建表单里某一组选择器的触发件（v0.10.0 公司实测反馈轮第 3 条：分派者 / 执行者 × 智能体 / 模型，按钮 + 弹层）。 */
+export const pickerTrigger = (ctx, role, kind) => ccPage(ctx).locator(`[data-role-picker="${role}"] [data-picker="${role}-${kind}"]`);
+/** 像真人那样读某一组的候选：点开弹层、逐项读值 / 文字 / 能不能选，再按 Esc 关掉。这一组没有候选时返回空数组。 */
+export async function readPickerOptions(ctx, role, kind) {
+  const trigger = pickerTrigger(ctx, role, kind);
+  await expect(trigger).toBeVisible({ timeout: 15000 });
+  if (await trigger.isDisabled()) return [];
+  await trigger.click();
+  const options = ctx.page.locator('[data-slot="popover-content"] [role="option"]');
+  await expect(options.first()).toBeVisible({ timeout: 5000 });
+  const rows = await options.evaluateAll((os) =>
+    os.map((o) => ({ value: o.getAttribute("data-option"), label: (o.textContent || "").trim(), disabled: o.hasAttribute("disabled") })),
+  );
+  await ctx.page.keyboard.press("Escape");
+  await expect(options).toHaveCount(0, { timeout: 5000 });
+  return rows;
+}
+/** 像真人那样选一项：点开、点那一项、读回触发件上的值。 */
+export async function pickOption(ctx, role, kind, value) {
+  await pickerTrigger(ctx, role, kind).click();
+  await ctx.page.locator(`[data-slot="popover-content"] [role="option"][data-option="${value}"]`).click();
+  await expect(pickerTrigger(ctx, role, kind)).toHaveAttribute("data-value", value);
+}
 
 // ── 任务 ──
-/** 分派模型下拉里的真实候选（排除「智能体默认模型」这个占位项）；一个都没有 = 没有可用的分派模型 → 跳过。 */
+/** 分派者「模型」那一组里的真实候选（排除「智能体默认模型」这个占位项）；一个都没有 = 没有可用的分派模型 → 跳过。 */
 async function requireModels(ctx) {
   await openCreateForm(ctx);
-  await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
-  const options = (await modelOptions(ctx)).filter((o) => o.value);
-  if (!options.length) ctx.skip("新建任务表单的分派模型下拉里没有可选的模型（只有「智能体默认模型」一项）：没有配置可用的分派模型——需要模型的真实路径用例前提不成立");
+  await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
+  const options = (await readPickerOptions(ctx, "dispatcher", "model")).filter((o) => o.value);
+  if (!options.length) ctx.skip("新建任务表单里分派者的「模型」没有可选的：没有配置可用的分派模型——需要模型的真实路径用例前提不成立");
   return options;
 }
 /**
- * 表单「分派模型」里本轮要用的那一项：环境变量 JISHU_E2E_DISPATCH_MODEL 指定文案或值；没指定时用带 flash 的那一项
+ * 表单里分派者「模型」那一项：环境变量 JISHU_E2E_DISPATCH_MODEL 指定文案或值；没指定时用带 flash 的那一项
  * （用户要求测试用 flash 模型）；都没有就不选（表单默认），并提醒一句。
  */
 async function pickDispatchModel(ctx) {
   const want = process.env.JISHU_E2E_DISPATCH_MODEL;
-  const opts = (await modelOptions(ctx)).filter((o) => o.value);
+  const opts = (await readPickerOptions(ctx, "dispatcher", "model")).filter((o) => o.value);
   const hit = opts.find((o) => o.value === want || o.label === want) ?? (want ? null : opts.find((o) => /flash/i.test(`${o.label} ${o.value}`)));
   if (!hit && want) ctx.skip(`分派模型下拉里没有「${want}」（现有：${opts.map((o) => o.label).join("、")}）——本轮要求用这个分派模型`);
   if (!hit) ctx.warn(`分派模型下拉里没有 flash 模型（现有：${opts.map((o) => o.label).join("、")}），用表单默认的分派模型`);
@@ -132,15 +153,33 @@ async function pickDispatchModel(ctx) {
  * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门按任务记：autoRun=true
  * 时勾上表单里的「方案出来后直接开始执行」，建完方案一出来就跑；不勾时建完停在「待确认方案」，start=true 时紧接着点「开始执行」。
  */
-export async function createTask(ctx, { goal, acceptance = "", scope = [], tier = "全托管", start = false, autoRun = false }) {
+export async function createTask(
+  ctx,
+  {
+    goal,
+    acceptance = "",
+    scope = [],
+    tier = "全托管",
+    start = false,
+    autoRun = false,
+    executorModel = null,
+    dispatcherAgent = "jishu-self",
+    executorAgent = "jishu-self",
+  },
+) {
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await openCreateForm(ctx);
-  await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
-  const model = await pickDispatchModel(ctx);
-  if (model) {
-    await modelSelect(ctx).selectOption(model.value);
-    await expect(modelSelect(ctx)).toHaveValue(model.value);
+  await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
+  // 两组的智能体都显式选（缺省内置智能体）：表单会带出上次建任务选的（公司实测反馈轮第 3 条），不显式选就不确定。
+  for (const [role, want] of [["dispatcher", dispatcherAgent], ["executor", executorAgent]]) {
+    if ((await pickerTrigger(ctx, role, "agent").getAttribute("data-value")) === want) continue;
+    const offered = (await readPickerOptions(ctx, role, "agent")).some((o) => o.value === want && !o.disabled);
+    if (!offered) ctx.skip(`新建表单里${role === "dispatcher" ? "分派者" : "执行者"}的「智能体」选不了「${want}」`);
+    await pickOption(ctx, role, "agent", want);
   }
+  await expect(pickerTrigger(ctx, "dispatcher", "model")).toBeEnabled({ timeout: 20000 });
+  const model = await pickDispatchModel(ctx);
+  if (model) await pickOption(ctx, "dispatcher", "model", model.value);
   await ctx.page.locator("#command-center-create-goal").fill(goal);
   if (acceptance) await ctx.page.locator("#command-center-create-acceptance").fill(acceptance);
   const chips = ccPage(ctx).locator('[role="group"][aria-label="项目范围"]');
@@ -152,6 +191,10 @@ export async function createTask(ctx, { goal, acceptance = "", scope = [], tier 
   }
   await ccPage(ctx).getByRole("radio", { name: tier, exact: true }).click();
   await expect(ccPage(ctx).getByRole("radio", { name: tier, exact: true })).toHaveAttribute("aria-checked", "true");
+  // 执行模型：指定了就用指定的；没指定就跟分派模型那一项（测试一律用 flash），
+  // 不让「上次选的」把执行者带到别的模型上。
+  const executorPick = executorModel ?? (executorAgent === dispatcherAgent && model ? model.value : null);
+  if (executorPick) await pickOption(ctx, "executor", "model", executorPick);
   if (autoRun) {
     const box = ccPage(ctx).locator("input[data-create-auto-run]");
     await expect(box).not.toBeChecked();
@@ -167,6 +210,9 @@ export async function createTask(ctx, { goal, acceptance = "", scope = [], tier 
   }
   if (!task) throw new Error("点了「开始任务」后任务列表里没有多出任务");
   if (Boolean(task.auto_run) !== autoRun) throw new Error(`建完读回的「自动执行」是 ${task.auto_run}，表单里${autoRun ? "勾了" : "没勾"}`);
+  if (executorPick && `${task.executor_provider}/${task.executor_model}` !== executorPick) {
+    throw new Error(`建完读回的执行模型是 ${task.executor_provider}/${task.executor_model}，表单里选的是 ${executorPick}`);
+  }
   (ctx.state.ccTasks ??= []).push(task.id);
   await expect(taskDetail(ctx, task.id)).toBeVisible({ timeout: 15000 });
   if (model) await expect(taskDetail(ctx, task.id).filter({ hasText: /分派模型|Dispatch model/ }), { timeout: 15000 }).toContainText(model.label); // 建完读回：详情上的分派模型就是选的那一项
@@ -219,7 +265,7 @@ const assertDone = (detail, what) => {
   if (detail.task.status !== "done") throw new Error(`${what}：任务没有完成（状态 ${detail.task.status}）：${timeline(detail)}`);
 };
 /** 经界面取消任务（两段式）：执行中的在表头，待确认方案的在「分派方案」面板里。读回「已取消」。 */
-async function cancelTaskGui(ctx, id) {
+export async function cancelTaskGui(ctx, id) {
   // 「分派中」也能直接取消：表头的「取消任务」对非待确认、未结束的任务都在；方案落地不得把取消的任务写回来（CR-21 盯着）
   await selectTask(ctx, id);
   if (await runningActions(ctx, id).count()) await twoStep(runningActions(ctx, id), "取消任务");
@@ -710,15 +756,12 @@ export const commandCenterCases = [
       await expect(radios.nth(0)).toHaveAttribute("aria-checked", "true");
       await expect(radios.nth(1)).toHaveText(/智能审核/);
       await expect(radios.nth(2)).toHaveText(/人工审核/);
-      const agentSelect = page.locator('select[aria-label="分派智能体"]');
-      await expect(agentSelect).toBeEnabled({ timeout: 15000 });
-      const agentId = await agentSelect.inputValue();
-      await expect(modelSelect(ctx)).toBeEnabled({ timeout: 20000 });
-      const shown = (await modelOptions(ctx)).map((o) => o.value).sort();
+      await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 15000 });
+      const agentId = await pickerTrigger(ctx, "dispatcher", "agent").getAttribute("data-value");
+      const shown = (await readPickerOptions(ctx, "dispatcher", "model")).map((o) => o.value).sort();
       const picker = (await must(ctx, "get_model_picker_options", { agentId })).map((o) => o.value).sort();
       const active0 = await must(ctx, "get_active", { agentId });
-      const executor = page.locator("#command-center-create-executor");
-      const executors = await executor.locator("option").evaluateAll((os) => os.map((o) => o.textContent.trim()));
+      const executors = (await readPickerOptions(ctx, "executor", "agent")).map((o) => o.label);
       const projects = await ctx.app.invoke("command_center_projects").catch(() => null);
       const chips = await ccPage(ctx).locator('[role="group"][aria-label="项目范围"] button').allTextContents();
       await ctx.shot("CC2-新建任务表单");
@@ -726,7 +769,7 @@ export const commandCenterCases = [
       await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 8000 });
       const active1 = await must(ctx, "get_active", { agentId });
       if (JSON.stringify(shown) !== JSON.stringify(picker)) throw new Error(`分派模型下拉的候选与聊天模型选择器（get_model_picker_options）不同源：界面 ${JSON.stringify(shown)}，命令 ${JSON.stringify(picker)}`);
-      if (!executors.length) throw new Error("执行智能体下拉没有选项");
+      if (!executors.length) throw new Error("执行者的「智能体」里没有选项");
       if (JSON.stringify(active0) !== JSON.stringify(active1)) throw new Error(`打开表单后聊天用的默认模型被改写了：${JSON.stringify(active0)} → ${JSON.stringify(active1)}`);
       if (Array.isArray(projects) && chips.length !== projects.length) throw new Error(`「项目范围」胶囊 ${chips.length} 个，项目清单 ${projects.length} 个`);
       if (!Array.isArray(projects)) ctx.warn("读不到 command_center_projects：项目范围胶囊数没有对账");
@@ -1541,16 +1584,17 @@ export const commandCenterReviewCases = [
       const unusable = agents.filter((a) => a.usable === false);
       if (!unusable.length) ctx.skip(`候选清单里没有不可用的智能体（共 ${agents.length} 个，全部可用）——「置灰 + 原因」的前提不成立`);
       await openCreateForm(ctx);
-      await expect(page.locator('select[aria-label="分派智能体"]')).toBeEnabled({ timeout: 15000 });
+      await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 15000 });
       const facts = [];
       for (const agent of unusable) {
-        for (const sel of ['select[aria-label="分派智能体"]', "#command-center-create-executor"]) {
-          const option = page.locator(sel).locator("option").filter({ hasText: agent.label });
-          if ((await option.count()) !== 1) throw new Error(`下拉「${sel}」里找不到智能体「${agent.label}」的选项`);
-          if (!(await option.isDisabled())) throw new Error(`不可用的智能体「${agent.label}」在下拉「${sel}」里没有置灰`);
-          const text = ((await option.textContent()) || "").trim();
-          if (!/仅支持命令行|未安装|command line only|not installed/.test(text)) throw new Error(`下拉「${sel}」里「${agent.label}」的选项后面没有原因：${text}`);
-          if (/暂不可用|unavailable/.test(text)) throw new Error(`下拉「${sel}」里「${agent.label}」还是笼统的「暂不可用」：${text}`);
+        for (const role of ["dispatcher", "executor"]) {
+          const sel = `${role === "dispatcher" ? "分派者" : "执行者"}的「智能体」`;
+          const option = (await readPickerOptions(ctx, role, "agent")).find((o) => o.value === agent.id);
+          if (!option) throw new Error(`「${sel}」里找不到智能体「${agent.label}」的选项`);
+          if (!option.disabled) throw new Error(`不可用的智能体「${agent.label}」在「${sel}」里没有置灰`);
+          const text = option.label;
+          if (!/仅支持命令行|未安装|command line only|not installed/.test(text)) throw new Error(`「${sel}」里「${agent.label}」的选项后面没有原因：${text}`);
+          if (/暂不可用|unavailable/.test(text)) throw new Error(`「${sel}」里「${agent.label}」还是笼统的「暂不可用」：${text}`);
         }
         // 原因只写在选项里：表单里不再有单独的说明行（下拉下面那两行「X：尚未安装」去掉了）。
         const notices = await ccPage(ctx).locator("p").filter({ hasText: new RegExp(`${agent.label}\\s*[:：]`) }).count();

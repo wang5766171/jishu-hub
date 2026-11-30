@@ -273,6 +273,8 @@ fn sample_task(tier: Tier) -> Task {
         dispatcher_model: None,
         dispatcher_session_id: None,
         executor_agent_id: Some(EXECUTOR.into()),
+        executor_provider: None,
+        executor_model: None,
         plan_summary: None,
         auto_run: false,
         created_at: 1,

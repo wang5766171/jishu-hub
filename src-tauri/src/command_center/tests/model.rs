@@ -501,7 +501,7 @@ fn dispatcher_turn_kinds() {
 #[test]
 fn cross_boundary_structs_serialize_snake_case() {
     let value = serde_json::to_value(sample_task("t", TaskStatus::Active)).unwrap();
-    let keys: [&str; 17] = [
+    let keys: [&str; 19] = [
         "id",
         "title",
         "goal",
@@ -514,6 +514,8 @@ fn cross_boundary_structs_serialize_snake_case() {
         "dispatcher_model",
         "dispatcher_session_id",
         "executor_agent_id",
+        "executor_provider",
+        "executor_model",
         "plan_summary",
         "auto_run",
         "created_at",
@@ -529,7 +531,7 @@ fn cross_boundary_structs_serialize_snake_case() {
     assert_eq!(value["acceptance"], json!(null));
 
     let value = serde_json::to_value(sample_step("s", "t", StepStatus::Running)).unwrap();
-    let keys: [&str; 26] = [
+    let keys: [&str; 27] = [
         "id",
         "task_id",
         "position",
@@ -556,11 +558,17 @@ fn cross_boundary_structs_serialize_snake_case() {
         "updated_at",
         "recent_progress",
         "batch_no",
+        "executor_model",
     ];
     assert_eq!(value.as_object().map(|o| o.len()), Some(keys.len()));
     for key in keys {
         assert!(value.get(key).is_some(), "Step.{key}");
     }
+    assert_eq!(
+        value["executor_model"],
+        json!(null),
+        "档案里的步骤不带模型（实际用的模型是查询时算出来的）"
+    );
     assert_eq!(value["batch_no"], json!(1), "新建的步骤属于第 1 批");
     assert_eq!(
         value["recent_progress"],

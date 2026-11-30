@@ -2,40 +2,40 @@
  * 新建任务表单（v0.10.0 需求2）：指挥台右栏里的页面内表单（不弹窗）。
  *
  * 排法（v0.10.0 用户实测反馈轮，用户：「两侧空白太多，内容都靠下滑」）：两栏——左栏填
- * 要做成什么与验收标准，右栏选项目范围 / 审批方式 / 分派模型 / 执行智能体。按容器宽度
+ * 要做成什么与验收标准，右栏选项目范围 / 审批方式 / 分派者 / 执行者。按容器宽度
  * 切换，不够宽时退回一栏，顺序与原先相同。
  *
- * - 要做成什么（必填）、验收标准（可不填）；
+ * - 要做成什么（必填）、验收标准（可不填）、方案出来后直接开始执行（第 1 条，默认不勾）；
  * - 项目范围：多选，不选 = 不限（任务不挂在项目下，项目只出现在步骤上）；
  * - 审批方式：三档，默认全托管；
- * - 分派模型：智能体 + 模型。候选与聊天选模型同源（同一命令），**只读不写**——
- *   选的模型随任务下发给分派者，不回写聊天用的默认模型；智能体没有可选模型时
- *   用它的默认模型（下发 null）；
- * - 执行智能体：默认第一个可用的。
+ * - 分派者、执行者各一组「智能体 + 模型」（公司实测反馈轮第 3 条，用户：「现在的智能体选择和模型
+ *   选择的样式就是一个素的下拉框，需要增加样式，增加区分」）。默认值——分派者：上次选的 →
+ *   当前聊天智能体；执行者：上次选的 → 内置智能体；模型：上次选的 → 这个智能体此刻的激活模型。
+ *   点「开始任务」时两个模型定格记在任务上（第 4 条），之后聊天页换模型不影响这个任务；选择
+ *   记在本机，下次打开表单带出来，仍可改。候选与聊天选模型同源（同一命令），**只读不写**；
+ *   智能体没有可选模型时用它的默认模型（下发 null）。
  */
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgent } from "@/agents";
-import { devLog } from "@/lib/dev-log";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
-import { fetchActiveModel, fetchModelOptions } from "../api";
 import { useAgentLabel } from "../use-agent-label";
-import { isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
+import { BUILTIN_AGENT_ID, isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
+import { readLastSelection, writeLastSelection } from "../last-selection";
 import { useActionState } from "../use-action-state";
+import { useAgentModels } from "../use-agent-models";
 import { useCommandCenter } from "../use-command-center";
 import type { CreateTaskInput, Tier } from "../types";
 import type { CommandCenterAgent } from "../types";
 import { InlineNotice } from "./inline-notice";
+import type { PickerOption } from "./picker-menu";
+import { RolePicker } from "./role-picker";
 import { TierSelector } from "./tier-selector";
 
 const TEXTAREA_CLASS =
   "min-h-20 w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 placeholder:text-muted-foreground disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30";
-
-const SELECT_CLASS =
-  "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30";
 
 /** 把「provider/model」拆开；没有斜杠时整段当模型名。 */
 export function splitModelValue(value: string): { provider: string | null; model: string | null } {
@@ -43,59 +43,6 @@ export function splitModelValue(value: string): { provider: string | null; model
   const slash = value.indexOf("/");
   if (slash === -1) return { provider: null, model: value };
   return { provider: value.slice(0, slash), model: value.slice(slash + 1) || null };
-}
-
-/** 某个智能体的模型候选 + 默认值（只读）。失败时按「没有可选模型」处理。 */
-function useDispatcherModels(agentId: string | null): {
-  options: ModelPickerOption[];
-  loading: boolean;
-  value: string;
-  setValue: (value: string) => void;
-} {
-  const [options, setOptions] = useState<ModelPickerOption[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [value, setValue] = useState("");
-  const runRef = useRef(0);
-
-  useEffect(() => {
-    const run = ++runRef.current;
-    if (!agentId) {
-      setOptions([]);
-      setValue("");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    void Promise.all([
-      fetchModelOptions(agentId),
-      // 读不到当前激活模型不影响选：回落到候选的第一项。
-      fetchActiveModel(agentId).catch(() => null),
-    ])
-      .then(([list, active]) => {
-        if (run !== runRef.current) return;
-        setOptions(list);
-        const activeValue = active ? `${active.provider}/${active.model}` : null;
-        setValue((prev) => {
-          if (list.length === 0) return "";
-          // 上一个智能体选的模型在这边也有：保留用户的选择。
-          if (prev && list.some((option) => option.value === prev)) return prev;
-          return activeValue && list.some((option) => option.value === activeValue)
-            ? activeValue
-            : list[0].value;
-        });
-      })
-      .catch((e: unknown) => {
-        if (run !== runRef.current) return;
-        devLog("ipc", "[command-center] model options failed", { error: String(e) });
-        setOptions([]);
-        setValue("");
-      })
-      .finally(() => {
-        if (run === runRef.current) setLoading(false);
-      });
-  }, [agentId]);
-
-  return { options, loading, value, setValue };
 }
 
 export interface CreateTaskFormProps {
@@ -121,7 +68,10 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）：按任务记，每次打开表单都是没勾。
   const [autoRun, setAutoRun] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const models = useDispatcherModels(dispatcherAgentId);
+  // 上次建任务选的两组（打开表单时读一次；这次运行里建的才算）。
+  const [last] = useState(() => readLastSelection());
+  const dispatcherModels = useAgentModels(dispatcherAgentId, last?.dispatcher.modelValue ?? "");
+  const executorModels = useAgentModels(executorAgentId, last?.executor.modelValue ?? "");
   const { reloadCandidates } = cc;
 
   // 候选项打开表单时重读一次（期间可能新加了项目 / 智能体）。
@@ -129,9 +79,9 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     void reloadCandidates();
   }, [reloadCandidates]);
 
-  // 默认值：分派智能体 = 当前聊天智能体（不可用或不在清单里则取第一个可用的）；执行智能体 = 第一个可用的。
-  // 不可用的智能体（只支持命令行方式 / 尚未安装）列在下拉里但禁用，选项后面写明原因（评审 S6；
-  // v0.10.0 公司实测反馈轮第 2 条：原因写进选项，不再另起说明行）。
+  // 默认值（公司实测反馈轮第 3 条）：分派者 = 上次选的 → 当前聊天智能体 → 第一个可用的；
+  // 执行者 = 上次选的 → 内置智能体 → 第一个可用的。不可用的智能体（只支持命令行方式 / 尚未安装）
+  // 列在选择器里但禁用，名字后面写明原因（第 2 条）。
   const { agents } = cc;
   const usableAgents = agents.filter(isUsableAgent);
   useEffect(() => {
@@ -139,16 +89,36 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     const usable = (id: string | null): id is string =>
       id !== null && usableAgents.some((agent) => agent.id === id);
     setDispatcherAgentId((prev) =>
-      usable(prev) ? prev : usable(chatAgentId) ? chatAgentId : (usableAgents[0]?.id ?? null),
+      usable(prev)
+        ? prev
+        : usable(last?.dispatcher.agentId ?? null)
+          ? (last?.dispatcher.agentId ?? null)
+          : usable(chatAgentId)
+            ? chatAgentId
+            : (usableAgents[0]?.id ?? null),
     );
-    setExecutorAgentId((prev) => (usable(prev) ? prev : (usableAgents[0]?.id ?? null)));
-  }, [agents, chatAgentId]);
+    setExecutorAgentId((prev) =>
+      usable(prev)
+        ? prev
+        : usable(last?.executor.agentId ?? null)
+          ? (last?.executor.agentId ?? null)
+          : usable(BUILTIN_AGENT_ID)
+            ? BUILTIN_AGENT_ID
+            : (usableAgents[0]?.id ?? null),
+    );
+  }, [agents, chatAgentId, last]);
   const { candidatesReady } = cc;
   const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");
   const agentOptionLabel = (agent: CommandCenterAgent) =>
     isUsableAgent(agent)
       ? agentName(agent.id)
       : t(UNUSABLE_OPTION_KEY[agent.unusable_reason ?? "not_installed"], { name: agentName(agent.id) });
+  const agentOptions: PickerOption[] = agents.map((agent) => ({
+    value: agent.id,
+    label: agentOptionLabel(agent),
+    disabled: !isUsableAgent(agent),
+    title: agent.id,
+  }));
 
   const toggleScope = (path: string) =>
     setScope((prev) => (prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path]));
@@ -162,20 +132,28 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     setSubmitted(true);
     // 空目标被页面内提示拦住，不发请求。
     if (goalInvalid || noUsableAgents || !dispatcherAgentId || !executorAgentId) return;
-    const { provider, model } = splitModelValue(models.value);
+    const dispatcher = splitModelValue(dispatcherModels.value);
+    const executor = splitModelValue(executorModels.value);
     const input: CreateTaskInput = {
       goal: goal.trim(),
       acceptance: acceptance.trim() || null,
       projectScope: scope,
       tier,
       dispatcherAgentId,
-      dispatcherProvider: provider,
-      dispatcherModel: model,
+      dispatcherProvider: dispatcher.provider,
+      dispatcherModel: dispatcher.model,
       executorAgentId,
+      executorProvider: executor.provider,
+      executorModel: executor.model,
       autoRun,
     };
     void action.run("create", async () => {
       await cc.createTask(input);
+      // 建成功了才记：下次打开表单带出这一组。
+      writeLastSelection({
+        dispatcher: { agentId: dispatcherAgentId, modelValue: dispatcherModels.value },
+        executor: { agentId: executorAgentId, modelValue: executorModels.value },
+      });
       onCreated();
     });
   };
@@ -186,7 +164,7 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
         <h2 className="text-base font-semibold text-foreground">{t("commandCenter.create.title")}</h2>
         {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
 
-        {/* 两栏：左栏填目标与验收标准、按钮紧跟在下面；右栏选范围 / 审批方式 / 模型 / 执行者。容器不够宽时一栏：
+        {/* 两栏：左栏填目标与验收标准、按钮紧跟在下面；右栏选范围 / 审批方式 / 分派者 / 执行者。容器不够宽时一栏：
             左右两栏这层「拆开」（display: contents），各块靠 order 排成原先的先后（按钮最后）。 */}
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 @4xl:grid-cols-[minmax(0,1fr)_22rem]" data-create-layout="create-task">
         <div className="contents @4xl:order-none @4xl:flex @4xl:min-w-0 @4xl:flex-col @4xl:gap-5 @4xl:col-start-1">
@@ -276,67 +254,51 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
           <TierSelector stacked value={tier} onChange={setTier} label={t("commandCenter.create.tier")} />
         </div>
 
-        <div className="flex flex-col gap-1.5 order-5 @4xl:order-none">
-          <span id="command-center-create-dispatcher-label" className="text-sm font-medium text-foreground">
-            {t("commandCenter.create.dispatcherModel")}
-          </span>
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2 @4xl:grid-cols-1">
-            <select
-              aria-label={t("commandCenter.create.dispatcherAgent")}
-              aria-describedby="command-center-create-dispatcher-label"
-              value={dispatcherAgentId ?? ""}
-              onChange={(e) => setDispatcherAgentId(e.target.value || null)}
-              disabled={agents.length === 0}
-              className={SELECT_CLASS}
-            >
-              {agents.map((agent) => (
-                <option key={agent.id} value={agent.id} disabled={!isUsableAgent(agent)}>
-                  {agentOptionLabel(agent)}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={t("commandCenter.create.dispatcherModel")}
-              value={models.value}
-              onChange={(e) => models.setValue(e.target.value)}
-              disabled={models.options.length === 0 || models.loading}
-              className={SELECT_CLASS}
-            >
-              {models.options.length === 0 ? (
-                <option value="">{t("commandCenter.create.modelDefault")}</option>
-              ) : (
-                models.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
+        {/* 分派者、执行者各一张卡（公司实测反馈轮第 3 条）：角色名 + 一句说明 + 「智能体」「模型」两个选择器。
+            窄屏一栏时排在审批方式后面（order-5 / order-6），两栏时归回各自位置。 */}
+        <div className="order-5 @4xl:order-none">
+          <RolePicker
+            role="dispatcher"
+            title={t("commandCenter.create.role.dispatcher")}
+            hint={t("commandCenter.create.role.dispatcherHint")}
+            agentCaption={t("commandCenter.create.picker.agent")}
+            modelCaption={t("commandCenter.create.picker.model")}
+            modelDefaultText={t("commandCenter.create.modelDefault")}
+            agentId={dispatcherAgentId}
+            agentOptions={agentOptions}
+            agentsDisabled={agents.length === 0}
+            onAgentChange={setDispatcherAgentId}
+            models={dispatcherModels}
+          />
         </div>
 
-        <div className="flex flex-col gap-1.5 order-6 @4xl:order-none">
-          <Label htmlFor="command-center-create-executor">{t("commandCenter.create.executor")}</Label>
-          <select
-            id="command-center-create-executor"
-            value={executorAgentId ?? ""}
-            onChange={(e) => setExecutorAgentId(e.target.value || null)}
-            disabled={agents.length === 0}
-            className={SELECT_CLASS}
-          >
-            {agents.map((agent) => (
-              <option key={agent.id} value={agent.id} disabled={!isUsableAgent(agent)}>
-                {agentOptionLabel(agent)}
-              </option>
-            ))}
-          </select>
-          {/* 只在目标已填、候选清单也到了之后才判「没有可用的智能体」：空目标提交时只出目标那一个告警（评审 S3）。 */}
-          {submitted && !goalInvalid && noUsableAgents && candidatesReady && (
+        <div className="order-6 @4xl:order-none">
+          <RolePicker
+            role="executor"
+            title={t("commandCenter.create.role.executor")}
+            hint={t("commandCenter.create.role.executorHint")}
+            agentCaption={t("commandCenter.create.picker.agent")}
+            modelCaption={t("commandCenter.create.picker.model")}
+            modelDefaultText={t("commandCenter.create.modelDefault")}
+            agentId={executorAgentId}
+            agentOptions={agentOptions}
+            agentsDisabled={agents.length === 0}
+            onAgentChange={setExecutorAgentId}
+            models={executorModels}
+          />
+        </div>
+
+        <p className="order-6 @4xl:order-none text-xs text-muted-foreground" data-create-model-hint>
+          {t("commandCenter.create.modelFrozenHint")}
+        </p>
+        {/* 只在目标已填、候选清单也到了之后才判「没有可用的智能体」：空目标提交时只出目标那一个告警（评审 S3）。 */}
+        {submitted && !goalInvalid && noUsableAgents && candidatesReady && (
+          <div className="order-6 @4xl:order-none">
             <InlineNotice tone="error" className="px-1.5 py-1">
               {t("commandCenter.create.executorRequired")}
             </InlineNotice>
-          )}
-        </div>
+          </div>
+        )}
         </div>
         </div>
       </form>

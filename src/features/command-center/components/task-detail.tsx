@@ -27,6 +27,7 @@ import { useActionState } from "../use-action-state";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useModelLabel } from "../use-model-label";
+import type { ModelRef } from "../types";
 import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../labels";
 import type { TaskBatch, Tier } from "../types";
 import { AddBatch } from "./add-batch";
@@ -66,6 +67,16 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
     taskNow?.dispatcher_agent_id ?? null,
     taskNow?.dispatcher_provider ?? null,
     taskNow?.dispatcher_model ?? null,
+  );
+  // 执行模型（公司实测反馈轮第 7 条）：任务上定格的那个；旧任务没有 → 写明「跟随聊天页的激活模型」。
+  const frozenExecutorModel: ModelRef | null =
+    taskNow?.executor_provider && taskNow?.executor_model
+      ? { provider: taskNow.executor_provider, model: taskNow.executor_model }
+      : null;
+  const executorModelLabel = useModelLabel(
+    taskNow?.executor_agent_id ?? null,
+    frozenExecutorModel?.provider ?? null,
+    frozenExecutorModel?.model ?? null,
   );
   const [replanOpen, setReplanOpen] = useState(false);
   const [replanText, setReplanText] = useState("");
@@ -347,8 +358,12 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                   {modelLabel}
                 </span>
                 <span className="text-xs font-medium leading-5 text-muted-foreground">{t("commandCenter.detail.executor")}</span>
-                <span className="min-w-0 break-words text-foreground">
+                <span className="min-w-0 break-words text-foreground" data-task-executor-model>
                   {agentLabel(task.executor_agent_id) ?? t("commandCenter.detail.executorUnspecified")}
+                  {" · "}
+                  {frozenExecutorModel
+                    ? (executorModelLabel ?? t("commandCenter.loading"))
+                    : t("commandCenter.detail.executorModelFollowsGlobal")}
                 </span>
               </div>
             </div>

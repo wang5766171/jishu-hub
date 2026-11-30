@@ -15,7 +15,7 @@ use rusqlite::Connection;
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -91,6 +91,13 @@ const MIGRATE_V3_TO_V4: &str = "
 ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// v4 → v5（v0.10.0 公司实测反馈轮第 3 / 4 / 7 条）：任务表原地加「定格的执行模型」两列。
+/// 旧行两列为空 = 这个任务照旧跟随全局激活模型（不追溯）。
+const MIGRATE_V4_TO_V5: &str = "
+ALTER TABLE tasks ADD COLUMN executor_provider TEXT;
+ALTER TABLE tasks ADD COLUMN executor_model TEXT;
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -127,7 +134,8 @@ impl Store {
         Ok(conn)
     }
 
-    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」。以后
+    /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
+    /// v5 给任务表加定格的执行模型。以后
     /// 加版本时在 `if version < N` 链上补一步原地迁移即可——不 DROP、不重建
     /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
     pub fn migrate(conn: &Connection) -> Result<(), String> {
@@ -158,6 +166,11 @@ impl Store {
         if version < 4 {
             conn.execute_batch(MIGRATE_V3_TO_V4)
                 .map_err(|e| format!("升级任务档案库到 v4 失败：{e}"))?;
+        }
+        // v4 → v5（v0.10.0 公司实测反馈轮第 3 / 4 / 7 条）：任务表原地加定格的执行模型。
+        if version < 5 {
+            conn.execute_batch(MIGRATE_V4_TO_V5)
+                .map_err(|e| format!("升级任务档案库到 v5 失败：{e}"))?;
         }
         if version != SCHEMA_VERSION {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)

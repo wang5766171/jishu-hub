@@ -401,6 +401,9 @@ pub(crate) async fn command_center_create_task(
     dispatcher_provider: Option<String>,
     dispatcher_model: Option<String>,
     executor_agent_id: Option<String>,
+    // 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）。不传 = 跟随全局激活模型。
+    executor_provider: Option<String>,
+    executor_model: Option<String>,
     // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 不自动（先确认方案）。
     auto_run: Option<bool>,
 ) -> Result<Task, String> {
@@ -461,6 +464,8 @@ pub(crate) async fn command_center_create_task(
             dispatcher_provider,
             dispatcher_model,
             executor_agent_id,
+            executor_provider,
+            executor_model,
             auto_run: auto_run.unwrap_or(false),
             known_projects: projects
                 .into_iter()
@@ -711,6 +716,8 @@ mod tests {
                 dispatcher_model: None,
                 dispatcher_session_id: None,
                 executor_agent_id: Some("e".into()),
+                executor_provider: None,
+                executor_model: None,
                 plan_summary: None,
                 auto_run: false,
                 created_at: 1,
@@ -736,8 +743,8 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 17 个字段 + 4 个计数 + 项目路径 + 批次数（需求3）。
-        assert_eq!(flat.len(), 23);
+        // 任务的 19 个字段 + 4 个计数 + 项目路径 + 批次数（需求3）。
+        assert_eq!(flat.len(), 25);
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("batch_count").and_then(|v| v.as_u64()), Some(2));
         assert_eq!(

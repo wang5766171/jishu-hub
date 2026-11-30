@@ -2035,6 +2035,7 @@
       "stepsPending": "The dispatcher is breaking the task into steps. They run as soon as the plan is ready.",
       "loadFailed": "Could not load the task",
       "noSteps": "No steps yet",
+      "executorModelFollowsGlobal": "Follows the active model in Chat",
       "executorUnspecified": "Not specified"
     },
     "transcript": {
@@ -2059,6 +2060,7 @@
       "position": "Step {{n}}",
       "project": "Project",
       "noProject": "No project",
+      "executorModel": "Runs with: {{agent}} · {{model}}",
       "viewInstruction": "View instruction",
       "recentProgress": "Recent activity",
       "noRecentProgress": "No activity to show yet",
@@ -2122,10 +2124,18 @@
       "scopeHint": "None selected = any project",
       "scopeEmpty": "No projects to choose from. The task will not be limited to a project.",
       "tier": "Approval mode",
-      "dispatcherModel": "Dispatcher model",
-      "dispatcherAgent": "Dispatcher agent",
+      "role": {
+        "dispatcher": "Dispatcher",
+        "dispatcherHint": "Breaks the goal into steps, reviews each step, decides on requests",
+        "executor": "Executor",
+        "executorHint": "Does the actual work of each step"
+      },
+      "picker": {
+        "agent": "Agent",
+        "model": "Model"
+      },
+      "modelFrozenHint": "Both models are fixed to this task when you click Start; changing the model in Chat afterwards does not affect it",
       "modelDefault": "Agent default model",
-      "executor": "Executor",
       "executorRequired": "No agent is available, so the task cannot start",
       "agentOptionCliOnly": "{{name}} (command line only)",
       "agentOptionNotInstalled": "{{name}} (not installed)",

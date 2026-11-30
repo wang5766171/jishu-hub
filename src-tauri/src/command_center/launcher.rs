@@ -53,6 +53,10 @@ pub struct SendRequest {
     pub message: String,
     pub provider: Option<String>,
     pub model: Option<String>,
+    /// 已有会话上已经锁了模型时，不拿 `provider` / `model` 去覆盖（执行者用：人在步骤会话里
+    /// 手动切过模型，就以他的为准；v0.10.0 公司实测反馈轮第 7 条）。为假 = 每次都锁成给定的
+    /// 模型（分派者用）。新会话不受这个开关影响：都是显式下发。
+    pub keep_session_model: bool,
 }
 
 /// 拉起结果。`session_key` 是这轮对话随后事件所用的键：新会话就是发起时给的
@@ -521,6 +525,7 @@ impl CommandCenterService {
             message: prompt.clone(),
             provider: task.dispatcher_provider.clone(),
             model: task.dispatcher_model.clone(),
+            keep_session_model: false,
         });
         let outcome: Result<String, String> =
             match with_timeout(&self.timer, remaining(), send).await {

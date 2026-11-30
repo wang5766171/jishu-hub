@@ -666,6 +666,8 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
              ALTER TABLE tasks DROP COLUMN auto_run;
+             ALTER TABLE tasks DROP COLUMN executor_model;
+             ALTER TABLE tasks DROP COLUMN executor_provider;
              PRAGMA user_version = 1;",
         )
         .unwrap();

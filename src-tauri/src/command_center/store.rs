@@ -45,7 +45,8 @@ pub struct Store {
 pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, tier, status, \
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
-     known_projects, known_agents, auto_run";
+     known_projects, known_agents, auto_run, \
+     executor_provider, executor_model";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
@@ -656,6 +657,8 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         updated_at: row.get(14)?,
         finished_at: row.get(15)?,
         auto_run: row.get(18)?,
+        executor_provider: row.get(19)?,
+        executor_model: row.get(20)?,
     })
 }
 
@@ -769,6 +772,8 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         updated_at: row.get(23)?,
         // 最近进展只活在内存里，档案里没有这一列。
         recent_progress: Vec::new(),
+        // 这一步实际用的模型是查询时算出来的，档案里没有这一列。
+        executor_model: None,
         batch_no: row.get::<_, i64>(24)?.max(1) as u32,
     })
 }

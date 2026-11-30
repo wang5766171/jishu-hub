@@ -342,6 +342,45 @@ describe("CommandCenterPage", () => {
     expect(within(panel).getByText("步骤 1 疑似卡住")).toBeInTheDocument();
   });
 
+  it("任务详情与步骤卡显示执行模型：定格了的详情写「执行者 · 模型」、步骤卡写「执行：执行者 · 模型」；某一步在会话里手动切过，显示实际用的那个（公司实测反馈轮第 7 条）", async () => {
+    const frozen = makeTask({ executor_provider: "zhipu", executor_model: "flash" });
+    installBackend(invokeMock, {
+      tasks: [frozen],
+      details: {
+        "task-1": makeDetail({
+          task: frozen,
+          steps: [
+            makeStep({ executor_model: { provider: "zhipu", model: "flash" } }),
+            makeStep({
+              id: "task-1-s2",
+              position: 2,
+              title: "接入登录页",
+              status: "queued",
+              session_id: "sess-2",
+              executor_model: { provider: "zhipu", model: "glm-5.3" },
+            }),
+          ],
+        }),
+      },
+    });
+    const { container } = renderPage();
+    await screen.findByRole("heading", { name: "给登录页加验证码" });
+    const executorRow = await screen.findByText("Jishu Agent · 智谱 · flash");
+    expect(executorRow).toHaveAttribute("data-task-executor-model");
+    expect(screen.getByText("执行：Jishu Agent · 智谱 · flash")).toHaveAttribute("data-step-model", "task-1-s1");
+    expect(screen.getByText("执行：Jishu Agent · 智谱 · glm-5.3")).toHaveAttribute("data-step-model", "task-1-s2");
+    expect(screen.getByText("Jishu Agent · 智谱 · glm-5.3")).toBeInTheDocument();
+    expect(container.querySelector("[data-step-model]")).not.toBeNull();
+  });
+
+  it("旧任务（没有定格执行模型）：详情写「跟随聊天页的激活模型」，步骤卡不出「执行：」这一行", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
+    const { container } = renderPage();
+    await screen.findByRole("heading", { name: "给登录页加验证码" });
+    expect(await screen.findByText("Jishu Agent · 跟随聊天页的激活模型")).toHaveAttribute("data-task-executor-model");
+    expect(container.querySelector("[data-step-model]")).toBeNull();
+  });
+
   it("详情读不到：页面内提示 + 重试，不弹窗", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: {} });
     renderPage();

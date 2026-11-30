@@ -9,6 +9,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { closePickers, openPicker, pickerTrigger, pickerValue } from "@/features/command-center/__fixtures__/picker-helpers";
 import type { BackendData } from "@/features/command-center/__fixtures__/mock-backend";
 import {
   makeDetail,
@@ -734,6 +735,7 @@ describe("S3 新建任务空目标提交只出一个告警", () => {
 describe("S6 不可用的智能体", () => {
   beforeEach(() => {
     chatState.agents = [{ id: "jishu-self", display_name: "Jishu Agent" }];
+    window.localStorage.clear();
   });
 
   const agents = [
@@ -742,28 +744,38 @@ describe("S6 不可用的智能体", () => {
     { id: "missing", label: "没装的", usable: false, unusable_reason: "not_installed" as const },
   ];
 
-  it("两个下拉列出全部智能体：不可用的是禁用项、原因写在选项里，不再另起说明行；默认选可用的", async () => {
+  // 候选清单是异步到的：等两组的智能体都选定（默认选可用的）再点开看。
+  const waitAgents = async () => {
+    await waitFor(() => {
+      expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+      expect(pickerValue("executor", "agent")).toBe("jishu-self");
+    });
+  };
+
+  it("两组选择器都列出全部智能体：不可用的是禁用项、原因写在选项里，不再另起说明行；默认选可用的", async () => {
     installBackend(invokeMock, { tasks: [], agents });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    const dispatcher = await screen.findByRole("combobox", { name: "分派智能体" });
-    const executor = screen.getByRole("combobox", { name: "执行智能体" });
-    // 候选清单是异步到的：等两个下拉都填满（全部 3 个智能体）再数。
-    await waitFor(() => {
-      expect(within(dispatcher).getAllByRole("option")).toHaveLength(3);
-      expect(within(executor).getAllByRole("option")).toHaveLength(3);
-    });
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitAgents();
 
-    for (const select of [dispatcher, executor]) {
-      const cli = within(select).getByRole("option", { name: "命令行专用（仅支持命令行）" });
-      const missing = within(select).getByRole("option", { name: "没装的（未安装）" });
+    for (const role of ["dispatcher", "executor"] as const) {
+      const options = openPicker(role, "agent");
+      expect(options).toHaveLength(3);
+      const cli = options.find((option) => option.dataset.option === "cli-only");
+      const missing = options.find((option) => option.dataset.option === "missing");
+      expect(cli).toHaveTextContent("命令行专用（仅支持命令行）");
+      expect(missing).toHaveTextContent("没装的（未安装）");
       expect(cli).toBeDisabled();
       expect(missing).toBeDisabled();
-      expect(within(select).getByRole("option", { name: "Jishu Agent" })).not.toBeDisabled();
-      expect(within(select).queryByRole("option", { name: "命令行专用" })).toBeNull();
+      const usable = options.find((option) => option.dataset.option === "jishu-self");
+      expect(usable).toHaveTextContent("Jishu Agent");
+      expect(usable).not.toBeDisabled();
+      expect(usable).toHaveAttribute("aria-selected", "true");
+      closePickers();
     }
-    expect(dispatcher).toHaveValue("jishu-self");
-    expect(executor).toHaveValue("jishu-self");
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+    expect(pickerValue("executor", "agent")).toBe("jishu-self");
     // 原因只写在选项里（v0.10.0 公司实测反馈轮第 2 条）：表单里没有单独的说明行。
     expect(screen.queryByText("命令行专用：只支持命令行方式，暂不能在指挥台里使用")).toBeNull();
     expect(screen.queryByText("没装的：尚未安装")).toBeNull();
@@ -774,14 +786,17 @@ describe("S6 不可用的智能体", () => {
     });
   });
 
-  it("一个可用的都没有：下拉里只有禁用项，提交被拦", async () => {
+  it("一个可用的都没有：选择器里只有禁用项，提交被拦", async () => {
     installBackend(invokeMock, { tasks: [], agents: agents.filter((agent) => !agent.usable) });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    const dispatcher = await screen.findByRole("combobox", { name: "分派智能体" });
-    // 下拉里只有禁用项（没有可选的）——等候选清单到了再数。
-    await waitFor(() => expect(within(dispatcher).getAllByRole("option").length).toBe(2));
-    expect(within(dispatcher).getAllByRole("option").every((option) => (option as HTMLOptionElement).disabled)).toBe(true);
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitFor(() => expect(pickerTrigger("dispatcher", "agent")).not.toBeDisabled());
+    // 点开只有两项，都是禁用的（没有可选的）。
+    const options = openPicker("dispatcher", "agent");
+    expect(options).toHaveLength(2);
+    expect(options.every((option) => option.hasAttribute("disabled"))).toBe(true);
+    closePickers();
     fireEvent.change(screen.getByRole("textbox", { name: "要做成什么" }), { target: { value: "做点事" } });
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
     expect(await screen.findByText("没有可用的智能体，无法开始任务")).toBeInTheDocument();

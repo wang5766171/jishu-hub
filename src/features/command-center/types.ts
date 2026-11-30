@@ -106,6 +106,9 @@ export interface CommandCenterTask {
   dispatcher_model: string | null;
   dispatcher_session_id: string | null;
   executor_agent_id: string | null;
+  /** 定格的执行模型（公司实测反馈轮第 3 / 4 条）：建任务那一刻记下的，之后聊天页换模型不影响这个任务。空 = 旧任务，跟随全局激活模型。 */
+  executor_provider: string | null;
+  executor_model: string | null;
   plan_summary: string | null;
   /** 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条；按任务记）。 */
   auto_run: boolean;
@@ -131,6 +134,12 @@ export interface ProgressSnippet {
   at: number;
   kind: "tool_start" | "tool_end" | "text";
   text: string;
+}
+
+/** 一个模型：服务商 + 模型名。 */
+export interface ModelRef {
+  provider: string;
+  model: string;
 }
 
 export interface CommandCenterStep {
@@ -169,6 +178,8 @@ export interface CommandCenterStep {
   finished_at: number | null;
   created_at: number;
   updated_at: number;
+  /** 这一步实际用的模型（公司实测反馈轮第 7 条；后端查询时算出来）：会话里锁定的优先，否则是任务上定格的；都没有 → null。 */
+  executor_model: ModelRef | null;
 }
 
 /** 时间线上的一条记录；`text` 是直接给用户看的一句话。 */
@@ -304,6 +315,9 @@ export interface CreateTaskInput {
   dispatcherProvider: string | null;
   dispatcherModel: string | null;
   executorAgentId: string;
+  /** 定格的执行模型；为 null = 跟随聊天页的激活模型。 */
+  executorProvider: string | null;
+  executorModel: string | null;
   /** 方案出来直接开始执行、不等人确认（缺省不勾）。 */
   autoRun: boolean;
 }

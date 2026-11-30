@@ -206,6 +206,8 @@ describe("useCommandCenterState", () => {
         dispatcherProvider: null,
         dispatcherModel: null,
         executorAgentId: "claude_code",
+        executorProvider: null,
+        executorModel: null,
         autoRun: false,
       });
     });
@@ -220,6 +222,8 @@ describe("useCommandCenterState", () => {
         dispatcherProvider: null,
         dispatcherModel: null,
         executorAgentId: "claude_code",
+        executorProvider: null,
+        executorModel: null,
         autoRun: false,
       },
     ]);

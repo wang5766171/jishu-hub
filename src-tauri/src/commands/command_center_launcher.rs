@@ -313,12 +313,18 @@ fn plain_error(error: String) -> String {
 /// 模型怎么下发（见模块说明「分派者的模型」；纯函数，单测用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ModelDelivery {
-    /// 不指定：跟随会话锁定 / 全局默认（执行者都是这样）。
+    /// 不指定：跟随会话锁定 / 全局默认（没定格执行模型的旧任务）。
     Default,
     /// 新会话：经 `send_message` 的 `model_override` 显式下发。
     Explicit((String, String)),
     /// 已有会话：先把模型锁到这个会话上，发送时不带显式覆盖。
     LockToSession {
+        session_id: String,
+        model: (String, String),
+    },
+    /// 已有会话、会话里还没锁模型：先把任务上定格的模型锁到会话上，发送时不带显式覆盖。
+    /// 会话里已经锁了模型（人在这个会话里手动切过）：什么都不动，沿用会话锁定的那个。
+    LockIfUnlocked {
         session_id: String,
         model: (String, String),
     },
@@ -328,6 +334,7 @@ fn model_delivery(
     session_id: Option<&str>,
     provider: Option<&str>,
     model: Option<&str>,
+    keep_session_model: bool,
 ) -> ModelDelivery {
     let Some((provider, model)) = provider.zip(model) else {
         return ModelDelivery::Default;
@@ -338,11 +345,59 @@ fn model_delivery(
     }
     let pair = (provider.to_string(), model.to_string());
     match session_id {
-        Some(existing) if !is_transient_session_id(existing) => ModelDelivery::LockToSession {
-            session_id: existing.to_string(),
-            model: pair,
-        },
+        Some(existing) if !is_transient_session_id(existing) => {
+            if keep_session_model {
+                ModelDelivery::LockIfUnlocked {
+                    session_id: existing.to_string(),
+                    model: pair,
+                }
+            } else {
+                ModelDelivery::LockToSession {
+                    session_id: existing.to_string(),
+                    model: pair,
+                }
+            }
+        }
         _ => ModelDelivery::Explicit(pair),
+    }
+}
+
+/// 把模型锁到会话上；返回「发送时要带的显式覆盖」（锁成功了就是 `None`）。
+/// `only_if_unlocked`：会话里已经锁了模型就什么都不动（人在这个会话里手动切过）。
+/// 锁模型要读写一个小文件：放进阻塞线程池。锁不上就退回显式覆盖（代价是空闲后每次发送
+/// 都会重启一次引擎进程，见模块说明）。
+async fn lock_model_to_session(
+    session_id: String,
+    model: (String, String),
+    only_if_unlocked: bool,
+) -> Option<(String, String)> {
+    let for_log = session_id.clone();
+    let fallback = model.clone();
+    let locked = tokio::task::spawn_blocking(move || {
+        let current = crate::session_models::get_session_model(&session_id);
+        // 已经锁的是这个模型就不重写文件（每次给分派者发消息都会走到这里）。
+        if current.as_ref() == Some(&model) {
+            return Ok(());
+        }
+        // 执行者的会话里已经锁了模型（人在这个会话里手动切过）：以他的为准，不覆盖。
+        if only_if_unlocked && current.is_some() {
+            return Ok(());
+        }
+        crate::session_models::set_session_model(&session_id, &model.0, &model.1)
+    })
+    .await;
+    match locked {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => {
+            log::warn!("[command-center] 没能把模型锁到会话 {for_log} 上，改用显式覆盖：{error}");
+            Some(fallback)
+        }
+        Err(error) => {
+            log::warn!(
+                "[command-center] 锁模型的后台任务异常结束（会话 {for_log}），改用显式覆盖：{error}"
+            );
+            Some(fallback)
+        }
     }
 }
 
@@ -363,41 +418,17 @@ impl TurnLauncher for HubLauncher {
             session_id.as_deref(),
             req.provider.as_deref(),
             req.model.as_deref(),
+            req.keep_session_model,
         );
         Box::pin(async move {
             let model_override = match delivery {
                 ModelDelivery::Default => None,
                 ModelDelivery::Explicit(pair) => Some(pair),
                 ModelDelivery::LockToSession { session_id, model } => {
-                    // 锁模型要读写一个小文件：放进阻塞线程池。锁不上就退回显式覆盖
-                    // （代价是空闲后每次发送都会重启一次引擎进程，见模块说明）。
-                    let for_log = session_id.clone();
-                    let fallback = model.clone();
-                    let locked = tokio::task::spawn_blocking(move || {
-                        // 已经锁的是这个模型就不重写文件（每次给分派者发消息都会走到这里）。
-                        if crate::session_models::get_session_model(&session_id).as_ref()
-                            == Some(&model)
-                        {
-                            return Ok(());
-                        }
-                        crate::session_models::set_session_model(&session_id, &model.0, &model.1)
-                    })
-                    .await;
-                    match locked {
-                        Ok(Ok(())) => None,
-                        Ok(Err(error)) => {
-                            log::warn!(
-                                "[command-center] 没能把分派模型锁到会话 {for_log} 上，改用显式覆盖：{error}"
-                            );
-                            Some(fallback)
-                        }
-                        Err(error) => {
-                            log::warn!(
-                                "[command-center] 锁分派模型的后台任务异常结束（会话 {for_log}），改用显式覆盖：{error}"
-                            );
-                            Some(fallback)
-                        }
-                    }
+                    lock_model_to_session(session_id, model, false).await
+                }
+                ModelDelivery::LockIfUnlocked { session_id, model } => {
+                    lock_model_to_session(session_id, model, true).await
                 }
             };
             let state = app_state(&app)?;
@@ -1099,27 +1130,35 @@ mod tests {
     fn dispatcher_model_is_explicit_for_new_sessions_and_locked_for_existing_ones() {
         let pair = ("provider-x".to_string(), "model-x".to_string());
         // 没给模型 / 只给一半 / 空白：不指定。
-        assert_eq!(model_delivery(None, None, None), ModelDelivery::Default);
         assert_eq!(
-            model_delivery(Some("pending-1"), Some("provider-x"), None),
+            model_delivery(None, None, None, false),
             ModelDelivery::Default
         );
         assert_eq!(
-            model_delivery(Some("pending-1"), Some("  "), Some("model-x")),
+            model_delivery(Some("pending-1"), Some("provider-x"), None, false),
+            ModelDelivery::Default
+        );
+        assert_eq!(
+            model_delivery(Some("pending-1"), Some("  "), Some("model-x"), false),
             ModelDelivery::Default
         );
         // 新会话：显式覆盖（首尾空白去掉）。
         assert_eq!(
-            model_delivery(None, Some("provider-x"), Some(" model-x ")),
+            model_delivery(None, Some("provider-x"), Some(" model-x "), false),
             ModelDelivery::Explicit(pair.clone())
         );
         assert_eq!(
-            model_delivery(Some("pending-1"), Some("provider-x"), Some("model-x")),
+            model_delivery(
+                Some("pending-1"),
+                Some("provider-x"),
+                Some("model-x"),
+                false
+            ),
             ModelDelivery::Explicit(pair.clone())
         );
         // 已有会话（真实会话号）：锁到会话上。
         assert_eq!(
-            model_delivery(Some("native-1"), Some("provider-x"), Some("model-x")),
+            model_delivery(Some("native-1"), Some("provider-x"), Some("model-x"), false),
             ModelDelivery::LockToSession {
                 session_id: "native-1".to_string(),
                 model: pair,
@@ -1248,6 +1287,8 @@ mod tests {
             dispatcher_provider: None,
             dispatcher_model: None,
             executor_agent_id: Some(EXECUTOR.to_string()),
+            executor_provider: None,
+            executor_model: None,
             // 这个用例测的是默认的确认门：不勾「自动执行」。
             auto_run: false,
             known_projects: vec![KnownProject {
@@ -1406,6 +1447,69 @@ mod tests {
                 .unwrap_or_else(|e| e.into_inner())
                 .len()
                 == 1
+        );
+    }
+
+    /// 执行者的模型（v0.10.0 公司实测反馈轮第 4 / 7 条）：新会话显式下发；已有会话只在还没锁
+    /// 模型时锁上——会话里已经锁了（人在这个会话里手动切过）就沿用，不覆盖。
+    #[test]
+    fn executor_model_is_locked_only_when_the_session_has_none() {
+        let pair = ("provider-y".to_string(), "model-y".to_string());
+        assert_eq!(
+            model_delivery(Some("pending-1"), Some("provider-y"), Some("model-y"), true),
+            ModelDelivery::Explicit(pair.clone())
+        );
+        assert_eq!(
+            model_delivery(Some("native-1"), Some("provider-y"), Some("model-y"), true),
+            ModelDelivery::LockIfUnlocked {
+                session_id: "native-1".to_string(),
+                model: pair,
+            }
+        );
+        // 没定格执行模型（旧任务）：不指定。
+        assert_eq!(
+            model_delivery(Some("native-1"), Some("provider-y"), None, true),
+            ModelDelivery::Default
+        );
+    }
+
+    /// 会话里已经锁了模型（人切的）：执行者的回合不覆盖它、也不带显式覆盖；会话没锁才锁成
+    /// 任务上定格的。分派者不受这个开关影响：每次都锁成给定的模型。
+    #[tokio::test]
+    async fn locking_respects_a_model_the_user_picked_in_the_session() {
+        let picked = "cc-launcher-test-user-picked-model";
+        let fresh = "cc-launcher-test-fresh-session";
+        let task_model = ("provider-y".to_string(), "model-y".to_string());
+        crate::session_models::set_session_model(picked, "provider-u", "model-u").unwrap();
+        // 清掉可能的残留（model 空 = 清除锁定）。
+        crate::session_models::set_session_model(fresh, "", "").unwrap();
+
+        // 会话里已经锁了：不覆盖。
+        assert_eq!(
+            lock_model_to_session(picked.to_string(), task_model.clone(), true).await,
+            None
+        );
+        assert_eq!(
+            crate::session_models::get_session_model(picked),
+            Some(("provider-u".to_string(), "model-u".to_string()))
+        );
+        // 会话没锁：锁成任务的。
+        assert_eq!(
+            lock_model_to_session(fresh.to_string(), task_model.clone(), true).await,
+            None
+        );
+        assert_eq!(
+            crate::session_models::get_session_model(fresh),
+            Some(task_model.clone())
+        );
+        // 分派者（开关为假）：每次都锁成给定的模型。
+        assert_eq!(
+            lock_model_to_session(picked.to_string(), task_model.clone(), false).await,
+            None
+        );
+        assert_eq!(
+            crate::session_models::get_session_model(picked),
+            Some(task_model)
         );
     }
 }
