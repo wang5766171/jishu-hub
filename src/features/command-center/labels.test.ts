@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { deriveAttentionItems } from "./attention-items";
+import { deriveAttentionItems, dispatcherNoteOf } from "./attention-items";
+import zh from "@/i18n/zh.json";
+import en from "@/i18n/en.json";
 import {
   ALL_LABEL_KEYS,
+  DISPATCHER_TURN_KIND_LABEL_KEY,
   isSamePath,
   minutesSince,
   modelDisplayLabel,
@@ -214,6 +217,34 @@ describe("deriveAttentionItems：从详情算出需要你处理的清单", () =>
     const item = items[0];
     expect(item.type).toBe("step");
     if (item.type === "step") expect(item.relaying).toBe(true);
+  });
+
+  it("步骤卡带「分派者的判断」：时间线里这一步最新的一条处置（v0.10.0 公司实测反馈轮第 9 条后半）；没有就不带，别的步骤的不算", () => {
+    const blocked = makeStep({ id: "s-blocked", status: "blocked", attention: "blocked" });
+    const detail = makeDetail({
+      steps: [blocked],
+      events: [
+        { seq: 1, task_id: blocked.task_id, step_id: blocked.id, at: 1, kind: "step_blocked", text: "受阻" },
+        { seq: 2, task_id: blocked.task_id, step_id: blocked.id, at: 2, kind: "step_auto_instruct", text: "分派者替你推进了" },
+        { seq: 3, task_id: blocked.task_id, step_id: blocked.id, at: 3, kind: "step_auto_escalated", text: "  分派者看过，认为需要你来决定  " },
+        { seq: 4, task_id: blocked.task_id, step_id: "other", at: 4, kind: "step_auto_wait", text: "别的步骤的" },
+      ],
+    });
+    expect(dispatcherNoteOf(detail, blocked.id)).toBe("分派者看过，认为需要你来决定");
+    const items = deriveAttentionItems(detail, Date.now());
+    const item = items[0];
+    expect(item.type).toBe("step");
+    if (item.type === "step") expect(item.dispatcherNote).toBe("分派者看过，认为需要你来决定");
+    expect(dispatcherNoteOf(makeDetail(), "task-1-s1")).toBeNull();
+    const plain = deriveAttentionItems(makeDetail({ steps: [blocked] }), Date.now())[0];
+    if (plain.type === "step") expect(plain.dispatcherNote).toBeNull();
+  });
+
+  it("分派者对话里「处置」一轮有名字（中英都有）", () => {
+    const dig = (dict: unknown, key: string): unknown =>
+      key.split(".").reduce((node, part) => (node as Record<string, unknown> | undefined)?.[part], dict);
+    expect(dig(zh, DISPATCHER_TURN_KIND_LABEL_KEY.handle)).toBe("处置状况");
+    expect(String(dig(en, DISPATCHER_TURN_KIND_LABEL_KEY.handle))).toBe("Handle a stuck step");
   });
 
   it("只有已转述 / 处理失败的请求才算等用户答复", () => {

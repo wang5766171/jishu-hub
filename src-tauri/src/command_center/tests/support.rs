@@ -142,7 +142,21 @@ struct FakeState {
     steer_error: Option<String>,
     abort_error: Option<String>,
     /// `send` 被调用时同步执行的钩子（模拟「事件早于发起返回就到达」）。
-    on_send: Option<Arc<dyn Fn(&SendRequest) + Send + Sync>>,
+    on_sends: Vec<Arc<dyn Fn(&SendRequest) + Send + Sync>>,
+    /// 给「处置」那一轮排好的回话（按先后取；`None` = 这一次先不答，留给用例自己回）。
+    handle_replies: std::collections::VecDeque<Option<String>>,
+}
+
+/// 处置提示词的开头（`handle.rs` 的 `handle_prompt`）。测试助手靠它把「处置」那一轮和别的
+/// 分派者调用分开数：出方案 / 复核 / 裁决的序号不受处置影响。
+pub const HANDLE_PROMPT_PREFIX: &str = "你是任务分派者。一个步骤出了状况";
+
+/// 没排回话时，假的分派者对处置一律回「交给人」——存量用例都按「出了状况就留给人」写的。
+pub const DEFAULT_HANDLE_REPLY: &str =
+    r#"{"action": "escalate", "reason": "（测试默认：交给人）"}"#;
+
+fn is_handle(req: &SendRequest) -> bool {
+    req.message.starts_with(HANDLE_PROMPT_PREFIX)
 }
 
 /// 假的运行时里可以设成失败的三类调用。
@@ -169,7 +183,29 @@ impl FakeLauncher {
     /// 之后每次 `send` 被调用时同步执行 `hook`（在 `send` 返回之前——此刻引擎
     /// 已经登记好这一轮的会话键）。
     pub fn on_send(&self, hook: Arc<dyn Fn(&SendRequest) + Send + Sync>) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).on_send = Some(hook);
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_sends
+            .push(hook);
+    }
+
+    /// 给接下来的「处置」各排一句回话（按先后取；`None` = 这一次先不答）。
+    pub fn script_handle(&self, replies: Vec<Option<String>>) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .handle_replies
+            .extend(replies);
+    }
+
+    /// 下一次「处置」该怎么回：排好的回话；没排就回「交给人」；排了「先不答」就不回。
+    fn next_handle_reply(&self) -> Option<String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.handle_replies.is_empty() {
+            return Some(DEFAULT_HANDLE_REPLY.to_string());
+        }
+        state.handle_replies.pop_front().flatten()
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -297,7 +333,7 @@ impl FakeLauncher {
 
 impl TurnLauncher for FakeLauncher {
     fn send(&self, req: SendRequest) -> BoxFut<SendResult> {
-        let (key, hook) = {
+        let (key, hooks) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let n = state.keys.len() + 1;
             state.calls.push(Call::Send(req.clone()));
@@ -315,10 +351,10 @@ impl TurnLauncher for FakeLauncher {
                     format!("pending-{}", state.next_pending)
                 });
             state.keys.push(key.clone());
-            (key, state.on_send.clone())
+            (key, state.on_sends.clone())
         };
         // 钩子在锁外执行（钩子里会去动引擎的运行态）。
-        if let Some(hook) = &hook {
+        for hook in &hooks {
             hook(&req);
         }
         Box::pin(async move { Ok(SendResult { session_key: key }) })
@@ -548,6 +584,26 @@ impl Harness {
             clock.clock_fn(),
             clock.timer(),
         );
+        // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）：
+        // 引擎在发起前就已经登记好这一轮的会话键，回话早于发起返回也不会丢。
+        {
+            let svc = Arc::clone(&svc);
+            let launcher_for_hook = Arc::clone(&launcher);
+            launcher.on_send(Arc::new(move |req| {
+                if !is_handle(req) {
+                    return;
+                }
+                let Some(reply) = launcher_for_hook.next_handle_reply() else {
+                    return;
+                };
+                let key = req
+                    .session_id
+                    .clone()
+                    .or_else(|| req.pending_key.clone())
+                    .unwrap_or_default();
+                svc.on_events(&key, vec![text_event(&reply), complete_event()]);
+            }));
+        }
         Harness {
             dir,
             store,
@@ -676,6 +732,15 @@ impl Harness {
         self.store.get_request(&id).expect("读请求")
     }
 
+    /// 发给分派者的全部消息里「处置」那几轮（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
+    pub fn handle_sends(&self) -> Vec<SendRequest> {
+        self.launcher
+            .sends()
+            .into_iter()
+            .filter(is_handle)
+            .collect()
+    }
+
     /// 发给执行者的全部消息。
     pub fn executor_sends(&self) -> Vec<SendRequest> {
         self.launcher
@@ -699,7 +764,7 @@ impl Harness {
         self.launcher
             .sends()
             .iter()
-            .filter(|req| req.agent_id == DISPATCHER)
+            .filter(|req| req.agent_id == DISPATCHER && !is_handle(req))
             .count()
     }
 
@@ -718,7 +783,7 @@ impl Harness {
         self.launcher
             .sends()
             .into_iter()
-            .filter(|req| req.agent_id == DISPATCHER)
+            .filter(|req| req.agent_id == DISPATCHER && !is_handle(req))
             .nth(n - 1)
             .unwrap_or_else(|| panic!("分派者还没有被调用 {n} 次"))
     }
@@ -747,7 +812,7 @@ impl Harness {
             .sends()
             .iter()
             .enumerate()
-            .filter(|(_, req)| req.agent_id == DISPATCHER)
+            .filter(|(_, req)| req.agent_id == DISPATCHER && !is_handle(req))
             .map(|(i, _)| i + 1)
             .nth(n - 1)
             .and_then(|i| self.launcher.key_of_send(i))
@@ -755,6 +820,23 @@ impl Harness {
             .unwrap_or_else(|| panic!("分派者第 {n} 次调用没有会话键"));
         until(|| self.svc.is_tracked(&key)).await;
         let _ = wanted;
+        key
+    }
+
+    /// 等分派者第 m 次「处置」被调用（从 1 数），返回它的会话键。
+    pub async fn handle_key(&self, m: usize) -> String {
+        until(|| self.handle_sends().len() >= m).await;
+        let key = self
+            .launcher
+            .sends()
+            .iter()
+            .enumerate()
+            .filter(|(_, req)| is_handle(req))
+            .map(|(i, _)| i + 1)
+            .nth(m - 1)
+            .and_then(|i| self.launcher.key_of_send(i))
+            .unwrap_or_else(|| panic!("处置第 {m} 次调用没有会话键"));
+        until(|| self.svc.is_tracked(&key)).await;
         key
     }
 

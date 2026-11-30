@@ -381,6 +381,41 @@ describe("CommandCenterPage", () => {
     expect(container.querySelector("[data-step-model]")).toBeNull();
   });
 
+  it("步骤出状况后分派者看过：处理卡上多一行「分派者的判断」（公司实测反馈轮第 9 条后半、第 14 条）", async () => {
+    const blocked = makeStep({ status: "blocked", attention: "blocked" });
+    const task = makeTask({ status: "attention", attention_steps: 1 });
+    installBackend(invokeMock, {
+      tasks: [task],
+      details: {
+        "task-1": makeDetail({
+          task,
+          steps: [blocked],
+          events: [
+            { seq: 1, task_id: "task-1", step_id: blocked.id, at: 1, kind: "step_blocked", text: "步骤 1「写验证码组件」受阻，需要你决定：用哪个口令" },
+            {
+              seq: 2,
+              task_id: "task-1",
+              step_id: blocked.id,
+              at: 2,
+              kind: "step_auto_escalated",
+              text: "步骤 1「写验证码组件」受阻后分派者看过，认为需要你来决定：口令只有用户有",
+            },
+          ],
+        }),
+      },
+    });
+    const { container } = renderPage();
+    await screen.findByRole("heading", { name: "给登录页加验证码" });
+    // 时间线里也有这句话，所以按处理卡上的那一行找。
+    await waitFor(() =>
+      expect(container.querySelector("[data-dispatcher-note]")).toHaveTextContent("受阻后分派者看过，认为需要你来决定"),
+    );
+    const note = container.querySelector("[data-dispatcher-note]") as HTMLElement;
+    expect(note).toHaveAttribute("data-dispatcher-note", blocked.id);
+    expect(note).toHaveTextContent("分派者的判断：");
+    expect(container.querySelector("[data-attention-step-id]")).not.toBeNull();
+  });
+
   it("详情读不到：页面内提示 + 重试，不弹窗", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: {} });
     renderPage();

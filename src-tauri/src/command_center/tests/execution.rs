@@ -253,6 +253,9 @@ async fn error_without_output_retries_twice_then_fails() {
     h.clock.advance_secs(120);
     yield_a_few().await;
     assert_eq!(h.executor_sends().len(), 3, "重试用尽后不再自动发起");
+    h.settle().await;
+    // 连续没跑起来是运行时 / 传输的问题：不请分派者处置（v0.10.0 公司实测反馈轮第 14 条）。
+    assert!(h.handle_sends().is_empty(), "连续没跑起来的失败不请分派者处置");
 }
 
 #[tokio::test]
@@ -802,14 +805,19 @@ async fn caretaker_marks_stuck_then_clears_on_progress() {
     assert!(h.has_event("步骤 1「干活」疑似卡住：2 分钟没有新进展，可打断或推进"));
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
     assert_eq!(h.svc.attention_count().unwrap(), 1);
+    // 标了之后引擎请分派者看了一眼（v0.10.0 公司实测反馈轮第 9 条后半）；假的分派者默认回「交给人」。
+    assert_eq!(h.handle_sends().len(), 1, "被标卡住后请分派者处置了一次");
+    assert!(h.handle_sends()[0].message.contains("120 秒没有新进展"));
+    assert!(h.has_event("被标疑似卡住后分派者看过，认为需要你来决定"));
 
-    // 没有新进展：不重复写。
+    // 没有新进展：不重复写（只数看护自己那一条「疑似卡住：」）。
     h.clock.advance_secs(60);
     h.tick().await;
     assert_eq!(
-        h.texts().iter().filter(|t| t.contains("疑似卡住")).count(),
+        h.texts().iter().filter(|t| t.contains("疑似卡住：")).count(),
         1
     );
+    assert_eq!(h.handle_sends().len(), 1, "同一个标记只请一次");
 
     h.push(&key, vec![TapEvent::Thinking]);
     h.tick().await;

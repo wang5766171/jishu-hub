@@ -1,0 +1,443 @@
+//! 场景：分派者「处置」（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）——步骤受阻 / 失败 /
+//! 被标疑似卡住 / 下游被挡时，引擎请分派者看一眼；它补一句话、调整方案、继续等，或者交给人。
+
+use super::support::*;
+use crate::command_center::model::*;
+
+const BLOCKED_VERDICT: &str = r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#;
+const INSTRUCT: &str = r#"{"action": "instruct", "instruction": "直接新建一个示例配置文件，不需要真实口令", "reason": "测试环境不需要真实凭据"}"#;
+
+/// 执行者以受阻结束 → 分派者复核判 blocked。返回复核是分派者的第几次调用。
+async fn block_step(h: &Harness, key: &str) -> usize {
+    let n = h.dispatcher_calls() + 1;
+    h.push(
+        key,
+        vec![
+            text_event("卡住了\nSTEP_RESULT: blocked — 需要口令"),
+            complete_event(),
+        ],
+    );
+    h.tick_now().await;
+    h.await_dispatcher(n).await;
+    n
+}
+
+fn step_of(h: &Harness, task: &Task) -> Step {
+    h.step(&task.id, "干活")
+}
+
+#[tokio::test]
+async fn a_blocked_step_is_handed_to_the_dispatcher_who_can_push_it_on() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(INSTRUCT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+
+    until(|| step_of(&h, &task).status == StepStatus::Running).await;
+    // 多了一轮「处置」：带着步骤号、目标、步骤、受阻的问题。
+    let handles = h.handle_sends();
+    assert_eq!(handles.len(), 1, "受阻后请分派者处置了一次");
+    assert_eq!(handles[0].agent_id, DISPATCHER);
+    let prompt = &handles[0].message;
+    assert!(prompt.contains("【任务目标】"));
+    assert!(prompt.contains("【本步骤指令】"));
+    assert!(prompt.contains("用哪个口令"), "提示词里有受阻的问题");
+    assert!(
+        prompt.contains("STEP_RESULT: blocked"),
+        "提示词里有执行者最后的回复"
+    );
+    assert!(
+        prompt.contains("\"action\": \"instruct\"") && !prompt.contains("\"action\": \"wait\"")
+    );
+    // 分派者补的那句话发给了执行者；步骤回到运行中、注意标记清掉；任务不再「需要你处理」。
+    until(|| {
+        h.executor_sends().iter().any(|r| {
+            r.message
+                .contains("直接新建一个示例配置文件，不需要真实口令")
+        })
+    })
+    .await;
+    let step = step_of(&h, &task);
+    assert_eq!(step.status, StepStatus::Running);
+    assert_eq!(step.attention, Attention::None);
+    until(|| {
+        h.has_event("受阻后分派者替你推进了这一步（第 1/2 次自动处置）：测试环境不需要真实凭据")
+    })
+    .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    // 分派者对话里记了这一轮。
+    let turns = h.svc.dispatcher_transcript(&task.id).unwrap();
+    assert_eq!(
+        turns
+            .iter()
+            .filter(|t| t.kind == DispatcherTurn::HANDLE && t.step_id.is_some())
+            .count(),
+        1
+    );
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn the_dispatcher_may_adjust_the_plan_instead() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "replan", "instruction": "去掉对口令的依赖，直接用示例配置", "reason": "测试环境没有真实口令"}"#.to_string(),
+    )]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+
+    // 调整方案走的是「重新分派」：分派者下一次（非处置）调用带着它的要求。
+    let replan_call = review + 1;
+    h.await_dispatcher(replan_call).await;
+    let sent = h.dispatcher_send(replan_call);
+    assert!(
+        sent.message.contains("去掉对口令的依赖，直接用示例配置"),
+        "重新分派的提示词带着分派者的要求"
+    );
+    until(|| {
+        h.has_event(
+            "受阻后分派者决定调整方案（第 1/2 次自动处置）：去掉对口令的依赖，直接用示例配置",
+        )
+    })
+    .await;
+    // 新方案照旧校验：回一份合法方案，任务继续走。
+    h.dispatcher_reply(
+        replan_call,
+        &plan(&[
+            ("s2", "重做", PROJECT_A, &[]),
+            ("s3", "验收", PROJECT_A, &["s2"]),
+        ]),
+    )
+    .await;
+    // 方案落了地要等巡检才开跑（生产里每 2 秒一次）。
+    h.tick().await;
+    until(|| h.step(&task.id, "重做").status == StepStatus::Running).await;
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn when_the_dispatcher_says_it_needs_the_user_the_step_stays_for_the_user() {
+    let h = Harness::new();
+    // 没排回话：假的分派者默认回「交给人」。
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+
+    let after = h.step(&task.id, "干活");
+    assert_eq!(after.status, StepStatus::Blocked, "步骤不动");
+    assert_eq!(after.attention, Attention::Blocked);
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Attention,
+        "任务仍需要你处理"
+    );
+    until(|| h.has_event("受阻后分派者看过，认为需要你来决定")).await;
+    assert_eq!(h.executor_sends().len(), 1, "没给执行者发任何新消息");
+    assert_eq!(step.id, after.id);
+}
+
+#[tokio::test]
+async fn under_manual_review_the_dispatcher_only_leaves_a_suggestion() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(INSTRUCT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::ManualReview).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Blocked,
+        "人工审核：步骤不动"
+    );
+    assert_eq!(h.executor_sends().len(), 1, "没有替人给执行者发消息");
+    until(|| {
+        h.has_event(
+            "受阻后分派者的建议：给执行者补一句「直接新建一个示例配置文件，不需要真实口令」",
+        )
+    })
+    .await;
+    until(|| h.has_event("这个任务要你审核，不自动执行")).await;
+}
+
+#[tokio::test]
+async fn a_stuck_step_is_judged_by_the_dispatcher_without_being_interrupted() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "wait", "reason": "它在跑一条很长的命令"}"#.to_string(),
+    )]);
+    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.handle_sends().len() == 1).await;
+    until(|| h.handle_sends().len() == 1).await;
+    until(|| !step_of(&h, &task).suspected_stuck).await;
+
+    let step = step_of(&h, &task);
+    assert_eq!(step.status, StepStatus::Running, "继续等：步骤照旧在跑");
+    assert!(!step.suspected_stuck && step.attention == Attention::None);
+    assert!(h.launcher.aborts().is_empty(), "从不中止");
+    until(|| h.has_event("被标疑似卡住后，分派者判断它还在正常进行（第 1/2 次自动处置）：它在跑一条很长的命令。继续等")).await;
+    assert!(
+        h.handle_sends()[0].message.contains("120 秒没有新进展"),
+        "提示词里写了等了多久"
+    );
+    // 重新计时：从「继续等」那一刻算起不到一分钟不会再标；等够一分钟才标第二次。
+    h.clock.advance_secs(59);
+    h.tick_now().await;
+    assert!(
+        !step_of(&h, &task).suspected_stuck,
+        "「继续等」之后重新计时"
+    );
+    h.clock.advance_secs(2);
+    h.tick_now().await;
+    assert!(step_of(&h, &task).suspected_stuck, "又等够了才标第二次");
+    until(|| h.handle_sends().len() == 2).await;
+    h.settle().await;
+    assert!(
+        h.has_event("被标疑似卡住后分派者看过，认为需要你来决定"),
+        "第二次默认交给人"
+    );
+}
+
+/// 疑似卡住时补一句话：往进行中的回合里插话（引导），不打断、不重发。
+#[tokio::test]
+async fn a_stuck_step_may_get_a_steer_into_the_running_turn() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    h.launcher.script_handle(vec![Some(INSTRUCT.to_string())]);
+    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.handle_sends().len() == 1).await;
+    until(|| !h.step(&task.id, "干活").suspected_stuck).await;
+    h.settle().await;
+
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    assert!(h.launcher.aborts().is_empty(), "没有中止");
+    let steers = h.launcher.steers();
+    assert_eq!(steers.len(), 1, "给进行中的回合插了一句话");
+    assert!(steers[0].1.contains("直接新建一个示例配置文件"));
+    assert_eq!(h.executor_sends().len(), 1, "没有另起一轮");
+    until(|| h.has_event("被标疑似卡住后分派者替你推进了这一步（第 1/2 次自动处置）")).await;
+}
+
+#[tokio::test]
+async fn each_step_is_handled_at_most_twice() {
+    let h = Harness::new();
+    h.launcher
+        .script_handle(vec![Some(INSTRUCT.to_string()), Some(INSTRUCT.to_string())]);
+    let (task, _, mut key) = h.start_single(Tier::FullAuto).await;
+    for round in 1..=2 {
+        let review = block_step(&h, &key).await;
+        h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+        until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+        until(|| h.handle_sends().len() == round).await;
+        h.settle().await;
+        key = h.step_key(&step_of(&h, &task)).await;
+        until(|| h.has_event(&format!("第 {round}/2 次自动处置"))).await;
+    }
+    // 第三次受阻：不再请分派者，写一条「已自动处置过 2 次」。
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.has_event("已经自动处置过 2 次，这次不再自动处置，留给你处理")).await;
+    h.settle().await;
+    assert_eq!(h.handle_sends().len(), 2, "第三次没有再请分派者");
+    assert_eq!(step_of(&h, &task).status, StepStatus::Blocked);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+}
+
+#[tokio::test]
+async fn when_the_dispatcher_gives_no_opinion_the_step_stays_for_the_user() {
+    let h = Harness::new();
+    // 两次都不是要求的 JSON。
+    h.launcher.script_handle(vec![
+        Some("我觉得应该继续".to_string()),
+        Some("维持原状".to_string()),
+    ]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.has_event("没能给出意见")).await;
+    h.settle().await;
+    assert_eq!(h.handle_sends().len(), 2, "认不出时追问一次");
+    assert!(
+        h.handle_sends()[1]
+            .message
+            .contains("上一次回复不是要求的 JSON 对象"),
+        "追问时说明上次哪里不对"
+    );
+    until(|| {
+        h.has_event(
+            "受阻后请分派者处置，它没能给出意见（分派者的处置意见无法识别），这一步留给你处理",
+        )
+    })
+    .await;
+    assert_eq!(step_of(&h, &task).status, StepStatus::Blocked);
+    assert_eq!(h.executor_sends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_step_that_cannot_start_because_a_skipped_dependency_is_handed_over() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "replan", "instruction": "第二步不再依赖第一步", "reason": "第一步可以不要"}"#.to_string(),
+    )]);
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "装依赖", PROJECT_A, &[]),
+            ("s2", "写代码", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    // 人跳过了第一步 → 第二步没法开始 → 请分派者处置（挡住它的那一步是人跳过的）。
+    h.svc
+        .skip_step(&h.step(&task.id, "装依赖").id)
+        .await
+        .unwrap();
+    h.tick_now().await;
+    until(|| h.handle_sends().len() == 1).await;
+    let prompt = &h.handle_sends()[0].message;
+    assert!(
+        prompt.contains("「装依赖」被跳过了"),
+        "提示词里写明是被谁挡住的"
+    );
+    assert!(
+        prompt.contains("\"action\": \"replan\"") && !prompt.contains("\"action\": \"instruct\"")
+    );
+    until(|| {
+        h.has_event("无法开始后分派者决定调整方案（第 1/2 次自动处置）：第二步不再依赖第一步")
+    })
+    .await;
+    // 重新分派：分派者去掉依赖 → 第二步能开始了。
+    // 出方案是第 1 次，重新分派是第 2 次（中间没有复核）。
+    h.await_dispatcher(2).await;
+    assert!(h
+        .dispatcher_send(2)
+        .message
+        .contains("第二步不再依赖第一步"));
+    h.dispatcher_reply(2, &plan(&[("s2", "写代码", PROJECT_A, &[])]))
+        .await;
+    h.tick().await;
+    until(|| h.step(&task.id, "写代码").status == StepStatus::Running).await;
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn a_failed_dependency_is_handled_as_the_upstream_itself_not_twice() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "装依赖", PROJECT_A, &[]),
+            ("s2", "写代码", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let first = h.step(&task.id, "装依赖");
+    let key = h.step_key(&first).await;
+    // 第一步：已经有产出后出错 → 失败 → 请分派者处置（默认交给人）。
+    h.push(
+        &key,
+        vec![
+            text_event("装到一半"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Error,
+            },
+        ],
+    );
+    h.tick_now().await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+    h.tick_now().await;
+    h.settle().await;
+    let prompt = &h.handle_sends()[0].message;
+    assert!(
+        prompt.contains("这一步失败了：执行中途出错"),
+        "处置的是上游本身"
+    );
+    assert!(
+        prompt.contains("还等着这一步的步骤有「写代码」"),
+        "提示词里写明下游"
+    );
+    // 下游被挡不再另请一次。
+    assert_eq!(h.handle_sends().len(), 1);
+    assert_eq!(
+        h.step(&task.id, "写代码").attention,
+        Attention::Blocked,
+        "下游照旧标「无法开始」"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_handled_for_a_closed_task_or_after_the_user_acted() {
+    // 任务取消后：步骤被标卡住也不请分派者。
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+    let (task, _, _) = h.start_single(Tier::FullAuto).await;
+    h.svc.cancel_task(&task.id).await.unwrap();
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    h.settle().await;
+    assert!(h.handle_sends().is_empty(), "取消了的任务不处置");
+    assert_eq!(h.dispatcher_calls(), 1, "没有打扰分派者");
+
+    // 人先处理了：分派者答复时情况已经不在了 → 什么都不做。
+    let h = Harness::new();
+    h.launcher.script_handle(vec![None]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let review = block_step(&h, &key).await;
+    // 处置按住不回：复核的回话要手动给（`dispatcher_reply` 会等后台任务跑完，这里等不到）。
+    let review_key = h.dispatcher_key(review).await;
+    h.push(
+        &review_key,
+        vec![text_event(BLOCKED_VERDICT), complete_event()],
+    );
+    until(|| h.handle_sends().len() == 1).await;
+    h.svc
+        .retry_step(&h.step(&task.id, "干活").id)
+        .await
+        .unwrap();
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+    // 分派者这时才回「补一句话」：步骤已经被人重试了，不再推进。
+    let handle_key = h.handle_key(1).await;
+    h.push(&handle_key, vec![text_event(INSTRUCT), complete_event()]);
+    until(|| h.svc.active_jobs() == 0).await;
+    assert!(
+        !h.has_event("分派者替你推进了这一步"),
+        "情况不在了就什么都不做"
+    );
+    let sent = h.executor_sends();
+    assert!(
+        !sent
+            .iter()
+            .any(|r| r.message.contains("直接新建一个示例配置文件")),
+        "没发分派者那句话"
+    );
+}

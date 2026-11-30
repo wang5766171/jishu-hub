@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::caretaker::{self, CaretakerAction};
+use super::handle::HandleTrigger;
 use super::launcher::Role;
 use super::launcher::SendRequest;
 use super::model::*;
@@ -82,6 +83,9 @@ pub(crate) struct TickPlan {
     /// 领取了租约、要去拉起执行者的步骤：(步骤 id, 租约)。
     pub leases: Vec<(String, String)>,
     pub turn_ends: Vec<TurnEndJob>,
+    /// 出了状况、要请分派者处置的步骤：(步骤 id, 为什么)。方案还没被人确认的任务不进这里
+    /// （v0.10.0 公司实测反馈轮第 9 条后半、第 14 条，见 `handle.rs`）。
+    pub handles: Vec<(String, HandleTrigger)>,
 }
 
 pub(super) fn new_token() -> String {
@@ -286,6 +290,11 @@ fn schedule_task(
                     }
                     next.last_progress_at = Some(idle_since);
                     next.updated_at = now;
+                    // 看护只管标；标了之后请分派者看一眼怎么办。方案还没被人确认的任务不处置。
+                    if !held {
+                        plan.handles
+                            .push((step.id.clone(), HandleTrigger::Stuck { idle_secs }));
+                    }
                     break 'pass Some(next);
                 }
                 CaretakerAction::Clear => {
@@ -388,6 +397,11 @@ fn schedule_task(
                 let mut next = step.clone();
                 next.attention = Attention::Blocked;
                 next.updated_at = now;
+                // 挡住它的那一步不会再被自动处置时（被人跳过 / 取消 / 不在方案里），请分派者看这一步怎么办；
+                // 上游失败 / 被打断时处置的是上游本身（提示词里写明下游），这里不另请一次。
+                if let Some(trigger) = HandleTrigger::deps_blocked(&dep.0, dep.1) {
+                    plan.handles.push((step.id.clone(), trigger));
+                }
                 Some(next)
             }
         } else if step.attention == Attention::Blocked {
@@ -684,7 +698,27 @@ impl CommandCenterService {
         self.run_step(step_id, lease, true).await;
     }
 
-    /// 标记失败（转人工：重试 / 跳过 / 推进）。
+    /// 标记失败（转人工：重试 / 跳过 / 推进），并请分派者看一眼能不能替人处置
+    /// （v0.10.0 公司实测反馈轮第 14 条）。`executor_text` 是执行者这一轮最后说的话。
+    pub(super) async fn fail_step_handled(
+        self: &Arc<Self>,
+        step: &Step,
+        reason: String,
+        executor_text: &str,
+    ) {
+        self.fail_step(step, reason.clone()).await;
+        let executor_text = truncate_chars(executor_text.trim(), 6000);
+        self.spawn_handle(
+            &step.id,
+            HandleTrigger::Failed {
+                reason: truncate_chars(&reason, 800),
+                executor_text,
+            },
+        );
+    }
+
+    /// 标记失败（转人工：重试 / 跳过 / 推进）。连续没跑起来那种走这里：是运行时 / 传输的问题，
+    /// 请分派者处置也处置不了，直接留给人。
     pub(super) async fn fail_step(&self, step: &Step, reason: String) {
         let now = self.now();
         let event = step_event(
@@ -826,7 +860,7 @@ impl CommandCenterService {
                         "返工 {MAX_REWORK} 轮后分派者仍认为没有完成：{}",
                         verdict.note
                     );
-                    self.fail_step(step, reason).await;
+                    self.fail_step_handled(step, reason, &outcome.text).await;
                     return;
                 }
                 let round = step.rework_rounds + 1;
@@ -888,7 +922,17 @@ impl CommandCenterService {
                     now,
                 );
                 let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
+                let step_id = next.id.clone();
                 self.settle(next, lease, event).await;
+                // 受阻：写完之后再请分派者看一眼能不能替人决定（人工审核档只记建议）。
+                // 顺序不能反：处置的后台任务一起来就去看步骤状态，要先让它看到的是「受阻」。
+                self.spawn_handle(
+                    &step_id,
+                    HandleTrigger::Blocked {
+                        question: truncate_chars(&question, 800),
+                        executor_text: truncate_chars(outcome.text.trim(), 6000),
+                    },
+                );
             }
         }
     }
@@ -970,12 +1014,18 @@ impl CommandCenterService {
         if no_output && step.attempt < MAX_ATTEMPTS {
             self.schedule_auto_retry(step, err).await;
         } else {
-            let reason = if no_output {
-                format!("连续 {} 次都没有跑起来：{}", step.attempt, err)
+            if no_output {
+                // 连续没跑起来：运行时 / 传输的问题，处置不了，留给人。
+                self.fail_step(
+                    step,
+                    format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
+                )
+                .await;
             } else {
-                format!("执行中途出错：{err}")
-            };
-            self.fail_step(step, reason).await;
+                // 已经有产出后出错：请分派者看一眼（v0.10.0 公司实测反馈轮第 14 条）。
+                self.fail_step_handled(step, format!("执行中途出错：{err}"), &outcome.text)
+                    .await;
+            }
         }
     }
 }

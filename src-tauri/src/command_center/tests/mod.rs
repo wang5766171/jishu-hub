@@ -10,6 +10,7 @@
 //!   （v0.10.0 公司实测反馈轮第 3 / 4 / 7 条：执行模型定格在任务上）。
 
 mod approval;
+mod auto_handle;
 mod batches;
 mod dispatch;
 mod execution;

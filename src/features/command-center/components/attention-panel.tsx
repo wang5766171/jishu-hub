@@ -2,7 +2,8 @@
  * 「需要你处理」面板（v0.10.0 需求2，指挥台右栏）：只在这里有卡时才出现。
  * 每件需要人决定的事一张卡：
  * - 步骤疑似卡住 → 最近在做什么 + 查看会话 + 打断 / 推进（评审 R3；只呈报，处置由人决定）；
- * - 步骤受阻 / 失败 → 原因 + 重试 / 跳过 / 推进；
+ * - 步骤受阻 / 失败 → 原因 + 重试 / 跳过 / 推进；卡上带一条「分派者的判断」——出状况后引擎请分派者
+ *   看过一眼，它推进了 / 认为要你来决定 / 只给了建议（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）；
  * - 执行者询问（人工审核，经分派者转述）→ 转述 + 分派者的建议与理由 + 执行者原话
  *   + 同意 / 不同意 / 选项 / 自由答复（评审 R2）；
  * - 高风险操作（全托管下不会自动放行，不经分派者）→ 执行者的原话 + 同意 / 不同意（评审 R5）。
@@ -52,7 +53,7 @@ function AttentionStepCard({
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
-  const { step, minutesStuck, relaying } = item;
+  const { step, minutesStuck, relaying, dispatcherNote } = item;
   const reason = step.error ?? step.result_summary;
   const stuck = step.attention === "stuck";
 
@@ -84,6 +85,12 @@ function AttentionStepCard({
           title={reason}
         >
           {reason}
+        </p>
+      )}
+      {dispatcherNote !== null && (
+        <p className="mt-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs leading-snug text-foreground/90" data-dispatcher-note={step.id}>
+          <span className="font-medium text-muted-foreground">{t("commandCenter.attention.dispatcherNote")}：</span>
+          {dispatcherNote}
         </p>
       )}
       {stuck && (

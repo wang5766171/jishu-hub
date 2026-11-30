@@ -2049,7 +2049,8 @@
         "review": "Review step",
         "decide": "Decide request",
         "relay": "Relay",
-        "batch": "Plan batch"
+        "batch": "Plan batch",
+        "handle": "Handle a stuck step"
       }
     },
     "timeline": {
@@ -2089,6 +2090,7 @@
       "relaying": "Your answer is being relayed to the executor.",
       "request": "Executor asks",
       "requestFailedHint": "The dispatcher could not handle this request. You can answer the executor directly.",
+      "dispatcherNote": "Dispatcher's judgment",
       "suggestionLine": "Dispatcher suggests: {{suggestion}}",
       "suggestionReason": "— {{reason}}",
       "suggestionApprove": "approve",

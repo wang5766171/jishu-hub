@@ -8,6 +8,9 @@
  * 某一步已有等答复的请求时，只出请求那一张卡（答复就是人对这一步的决定），
  * 不再重复出一张步骤卡。
  *
+ * 步骤卡上带一条「分派者的判断」（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：引擎在步骤出状况后请
+ * 分派者看过一眼，它推进了 / 调整了方案 / 认为要你来决定 / 只给了建议——取时间线里这一步最新的那一条。
+ *
  * 只看最新批次的步骤（加上任何批次里还没结束的），见 [`attentionScopeSteps`]。
  */
 import { isAnswerable, isLiveStep, lastProgressOf, minutesSince } from "./labels";
@@ -21,6 +24,8 @@ export interface AttentionStepItem {
   minutesStuck: number | null;
   /** 用户已经答复、正在转达执行者（此时只是告知，不需要人做什么）。 */
   relaying: boolean;
+  /** 分派者对这一步出状况后的判断（时间线里最新的那一条；没有 → null）。 */
+  dispatcherNote: string | null;
 }
 
 export interface AttentionRequestItem {
@@ -46,6 +51,20 @@ export function attentionScopeSteps(
   return steps.filter((step) => step.batch_no === latest || isLiveStep(step.status));
 }
 
+/** 时间线里以 `step_auto_` 开头的事件种类就是分派者处置留下的（见后端 handle.rs）。 */
+const DISPATCHER_NOTE_EVENT_PREFIX = "step_auto_";
+
+/** 这一步时间线里分派者最新的一条判断。 */
+export function dispatcherNoteOf(detail: TaskDetail, stepId: string): string | null {
+  let latest: string | null = null;
+  for (const event of detail.events) {
+    if (event.step_id === stepId && event.kind.startsWith(DISPATCHER_NOTE_EVENT_PREFIX) && event.text.trim() !== "") {
+      latest = event.text.trim();
+    }
+  }
+  return latest;
+}
+
 export function deriveAttentionItems(detail: TaskDetail, now: number): AttentionItem[] {
   const answerable = detail.open_requests.filter((request) => isAnswerable(request.state));
   const requestOf = (stepId: string) => answerable.find((request) => request.step_id === stepId) ?? null;
@@ -66,6 +85,7 @@ export function deriveAttentionItems(detail: TaskDetail, now: number): Attention
         detail.open_requests.some(
           (request) => request.step_id === step.id && request.state === "answered",
         ),
+      dispatcherNote: dispatcherNoteOf(detail, step.id),
     });
   }
 

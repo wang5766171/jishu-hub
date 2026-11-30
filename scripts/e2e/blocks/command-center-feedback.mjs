@@ -779,6 +779,79 @@ export const commandCenterFeedbackCases = [
       };
     },
   },
+  {
+    id: "FB-11",
+    name: "步骤受阻后分派者自己处置：引擎请分派者看一眼，时间线 / 处理卡 / 分派者对话里都看得到",
+    feature: "分派者「处置」（公司实测反馈轮第 9 条后半、第 14 条，CC-J1）",
+    steps: "建一个全托管任务，目标写明「文件不存在就停下来回复 STEP_RESULT: blocked」→ 等这一步受阻 → 看分派者对话里多出的一轮「处置」、时间线里分派者的判断、处理卡上的那一行",
+    expect: "步骤受阻后分派者对话里多一轮 kind=handle；时间线里有这一步的分派者判断（推进了 / 调整了方案 / 认为要你来决定 / 没能给意见，四者之一）；这一步还留在「需要你处理」时处理卡上有「分派者的判断」那一行；任务不悬空",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      const { app } = ctx;
+      await app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb11-");
+      const task = await createTask(ctx, {
+        goal:
+          "只做一件事：读取项目根目录的 deploy.config.json 并原样说出它的内容。如果这个文件不存在，不要创建它、不要猜测内容，停下来并在回复的最后一行写：STEP_RESULT: blocked — 需要用户提供 deploy.config.json",
+        scope: [proj.name],
+        tier: "全托管",
+        autoRun: true,
+      });
+      // 等：任务走完，或者有步骤受阻 / 失败，或者时间线里已经出现分派者的判断。
+      const settle = await waitTask(
+        ctx,
+        task.id,
+        (d) =>
+          ENDED.includes(d.task.status) ||
+          d.steps.some((s) => ["blocked", "failed"].includes(s.status)) ||
+          d.events.some((e) => e.kind.startsWith("step_auto_")),
+        { budgetMs: 300000, stepMs: 1000 },
+      );
+      // 受阻之后分派者要想一会儿：再等到时间线里出现它的判断（或任务走完）。
+      const judged = await waitTask(
+        ctx,
+        task.id,
+        (d) => ENDED.includes(d.task.status) || d.events.some((e) => e.kind.startsWith("step_auto_")),
+        { budgetMs: 300000, stepMs: 1000 },
+      );
+      const detail = judged.detail;
+      const blocked = detail.events.some((e) => e.kind === "step_blocked");
+      const notes = detail.events.filter((e) => e.kind.startsWith("step_auto_"));
+      if (!blocked && !notes.length) {
+        ctx.skip(`这一步没有受阻（任务状态 ${detail.task.status}，步骤 ${detail.steps.map((s) => s.status).join("/")}）：执行者或分派者没有按目标停下来，没走到「处置」`);
+      }
+      if (blocked && !notes.length) throw new Error("步骤受阻了，但时间线里没有分派者的判断（处置没有发生或没有留下记录）");
+      const turns = await ctx.app.invoke("command_center_dispatcher_transcript", { taskId: task.id });
+      const handles = turns.filter((turn) => turn.kind === "handle");
+      if (notes.length && !handles.length) throw new Error("时间线里有分派者的判断，分派者对话里却没有「处置」那一轮");
+      if (handles.length && !handles[0].prompt.includes("先请你判断怎么处置")) throw new Error("「处置」那一轮的提示词不对");
+      // 这一步还留在「需要你处理」时，处理卡上有那一行。
+      let cardNote = "（这一步已经不需要人处理）";
+      const pending = detail.steps.find((s) => s.attention !== "none" && ["blocked", "failed", "running"].includes(s.status));
+      if (pending) {
+        await selectTask(ctx, task.id);
+        const note = ccPage(ctx).locator(`[data-dispatcher-note="${pending.id}"]`);
+        await expect(note).toBeVisible({ timeout: 15000 });
+        await expect(note).toContainText("分派者的判断");
+        cardNote = (await note.textContent()) || "";
+        await ctx.shot("FB11-处理卡上的分派者判断");
+      } else {
+        await selectTask(ctx, task.id);
+        await ctx.shot("FB11-分派者处置后的任务");
+      }
+      return {
+        任务: task.id.slice(0, 8),
+        步骤受阻: blocked,
+        分派者处置的轮数: handles.length,
+        时间线里的判断: notes.map((e) => e.text.slice(0, 120)),
+        处理卡上的那一行: cardNote.slice(0, 160),
+        任务状态: detail.task.status,
+        步骤: detail.steps.map((s) => `${s.title}:${s.status}`),
+      };
+    },
+  },
 ];
 
 /** 经左栏入口进指挥台（真人进指挥台的那条路），不预设选中哪个任务。 */

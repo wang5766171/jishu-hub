@@ -846,6 +846,8 @@ impl DispatcherTurn {
     pub const RELAY: &'static str = "relay";
     /// 安排下一批（v0.10.0 需求3）：请分派者按人对这一批的要求出方案。
     pub const BATCH: &'static str = "batch";
+    /// 处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么办。
+    pub const HANDLE: &'static str = "handle";
 }
 
 /// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。

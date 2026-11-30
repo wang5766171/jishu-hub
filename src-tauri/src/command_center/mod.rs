@@ -50,6 +50,7 @@ mod caretaker;
 mod confirm;
 mod decision;
 mod engine;
+mod handle;
 pub mod launcher;
 pub mod model;
 mod plan_build;

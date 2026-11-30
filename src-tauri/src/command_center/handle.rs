@@ -1,0 +1,794 @@
+//! 分派者「处置」（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
+//!
+//! 步骤受阻 / 已经有产出后出错 / 返工超限 / 下游被上游挡住 / 运行中被标「疑似卡住」——这些
+//! 原来一律停下来等人（推进 / 重试 / 跳过）。现在引擎先请分派者看一眼，由它判断怎么处置：
+//! 继续等（只有疑似卡住能选）、给执行者补一句话（引擎替它发，等于人点了「推进」）、调整方案
+//! （引擎按它的要求重新分派）、确实要用户决定（附理由）。
+//!
+//! 分工不变：语义判断在分派者（模型），预算与状态在引擎（确定性代码）——
+//! - 全托管、智能审核：分派者判断后直接执行；人工审核：只记一条建议，步骤不动；
+//! - 每个步骤最多自动处置 [`MAX_AUTO_HANDLES`] 次（含「继续等」），超了转人；分派者给不出
+//!   意见（出错 / 两次都不是要求的 JSON）也转人；
+//! - 打断仍然只由人决定：这里没有任何中止回合的动作；疑似卡住时的「补一句话」是往进行中
+//!   的回合里插话（引导），不是打断重发；
+//! - 分派者答复时人可能已经处理过这一步（状态变了）：引擎先再看一眼，情况不在了就什么都不做。
+//!
+//! 时间线上这几种事件（界面在处理卡上显示最新一条）：`step_auto_wait` / `step_auto_instruct` /
+//! `step_auto_replan` / `step_auto_escalated` / `step_auto_advice` / `step_auto_failed` /
+//! `step_auto_gave_up`。
+
+use serde::Deserialize;
+
+use super::engine::step_event;
+use super::model::*;
+use super::prompts;
+use super::service::CommandCenterService;
+
+/// 一个步骤最多自动处置这么多次（含「继续等」）。
+pub(crate) const MAX_AUTO_HANDLES: usize = 2;
+
+/// 算进次数上限的事件（继续等 / 推进 / 调整方案）。
+const COUNTED_EVENT_KINDS: [&str; 3] = ["step_auto_wait", "step_auto_instruct", "step_auto_replan"];
+
+/// 为什么要请分派者看这一步（带着当时的现场）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HandleTrigger {
+    /// 运行中被标「疑似卡住」：已经多久没有新进展。
+    Stuck { idle_secs: u64 },
+    /// 执行者停下来，说需要有人决定。
+    Blocked {
+        question: String,
+        executor_text: String,
+    },
+    /// 已经有产出后出错 / 返工超限 / 连续没跑起来。
+    Failed {
+        reason: String,
+        executor_text: String,
+    },
+    /// 下游步骤没法开始，而挡住它的那一步不会再由引擎自动处置（被人跳过 / 取消，或已不在方案里）。
+    /// 上游失败 / 被打断时**不**走这一种：那时请分派者处置的是上游本身，提示词里会写明
+    /// 哪些步骤依赖它——免得上下游同时各请一次、互相打架。
+    DepsBlocked {
+        dep_title: String,
+        happened: &'static str,
+    },
+}
+
+impl HandleTrigger {
+    /// 巡检发现下游被挡：只有挡住它的那一步「不会再被自动处置」时才请分派者（见 [`HandleTrigger::DepsBlocked`]）。
+    pub(crate) fn deps_blocked(dep_title: &str, happened: &'static str) -> Option<Self> {
+        matches!(happened, "被跳过了" | "被取消了" | "已经不在方案里").then(|| {
+            HandleTrigger::DepsBlocked {
+                dep_title: dep_title.to_string(),
+                happened,
+            }
+        })
+    }
+    /// 这一刻情况还在不在（人可能已经处理过这一步）。
+    pub(crate) fn still_applies(&self, step: &Step) -> bool {
+        match self {
+            HandleTrigger::Stuck { .. } => {
+                step.status == StepStatus::Running && step.suspected_stuck
+            }
+            HandleTrigger::Blocked { .. } => step.status == StepStatus::Blocked,
+            HandleTrigger::Failed { .. } => step.status == StepStatus::Failed,
+            HandleTrigger::DepsBlocked { .. } => {
+                step.status == StepStatus::Queued && step.attention == Attention::Blocked
+            }
+        }
+    }
+
+    /// 时间线上叫它什么。
+    fn noun(&self) -> &'static str {
+        match self {
+            HandleTrigger::Stuck { .. } => "被标疑似卡住后",
+            HandleTrigger::Blocked { .. } => "受阻后",
+            HandleTrigger::Failed { .. } => "失败后",
+            HandleTrigger::DepsBlocked { .. } => "无法开始后",
+        }
+    }
+
+    /// 这一步能选哪几种处置。
+    fn allowed(&self) -> &'static [HandleAction] {
+        match self {
+            HandleTrigger::Stuck { .. } => &[
+                HandleAction::Wait,
+                HandleAction::Instruct,
+                HandleAction::Escalate,
+            ],
+            HandleTrigger::Blocked { .. } | HandleTrigger::Failed { .. } => &[
+                HandleAction::Instruct,
+                HandleAction::Replan,
+                HandleAction::Escalate,
+            ],
+            HandleTrigger::DepsBlocked { .. } => &[HandleAction::Replan, HandleAction::Escalate],
+        }
+    }
+}
+
+/// 分派者选的处置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HandleAction {
+    /// 撤销「疑似卡住」标记，重新计时继续等。
+    Wait,
+    /// 给执行者一句话，引擎替它发（等于人点了「推进」）。
+    Instruct,
+    /// 调整方案：引擎按它的要求重新分派。
+    Replan,
+    /// 确实要用户决定。
+    Escalate,
+}
+
+impl HandleAction {
+    fn as_str(&self) -> &'static str {
+        match self {
+            HandleAction::Wait => "wait",
+            HandleAction::Instruct => "instruct",
+            HandleAction::Replan => "replan",
+            HandleAction::Escalate => "escalate",
+        }
+    }
+}
+
+/// 解析出来的处置。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HandleDecision {
+    pub action: HandleAction,
+    /// 给执行者的一句话，或调整方案的要求。
+    pub instruction: String,
+    /// 分派者的理由（给人看）。
+    pub reason: String,
+}
+
+impl HandleDecision {
+    /// 给人看的建议（人工审核档只记建议）。
+    pub(crate) fn advice(&self) -> String {
+        match self.action {
+            HandleAction::Wait => format!("继续等：{}", self.reason),
+            HandleAction::Instruct => format!(
+                "给执行者补一句「{}」",
+                truncate_chars(&self.instruction, 300)
+            ),
+            HandleAction::Replan => format!("调整方案：{}", truncate_chars(&self.instruction, 300)),
+            HandleAction::Escalate => format!("需要你来决定：{}", self.reason),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct HandleDoc {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    instruction: String,
+    #[serde(default)]
+    reason: String,
+}
+
+/// 从分派者的回复里解析出处置。认不出的 action、`instruct` / `replan` 没带指令 → `None`。
+pub(crate) fn parse_handle(text: &str) -> Option<HandleDecision> {
+    let doc: HandleDoc = prompts::parse_json(text)?;
+    let action = match doc.action.trim().to_lowercase().as_str() {
+        "wait" | "keep_waiting" | "continue" => HandleAction::Wait,
+        "instruct" | "advance" | "follow_up" | "steer" => HandleAction::Instruct,
+        "replan" | "adjust_plan" | "modify_plan" => HandleAction::Replan,
+        "escalate" | "needs_user" | "ask_user" => HandleAction::Escalate,
+        _ => return None,
+    };
+    let decision = HandleDecision {
+        action,
+        instruction: doc.instruction.trim().to_string(),
+        reason: doc.reason.trim().to_string(),
+    };
+    if matches!(action, HandleAction::Instruct | HandleAction::Replan)
+        && decision.instruction.is_empty()
+    {
+        return None;
+    }
+    Some(decision)
+}
+
+/// 给分派者看的现场。`dependents`：还等着这一步的下游步骤标题（受阻 / 失败时提醒分派者一并考虑）。
+pub(crate) fn handle_prompt(
+    task: &Task,
+    step: &Step,
+    trigger: &HandleTrigger,
+    recent_progress: &[ProgressSnippet],
+    threshold_secs: u64,
+    dependents: &[String],
+    corrective: Option<&str>,
+) -> String {
+    let mut out = String::from(
+        "你是任务分派者。一个步骤出了状况，现在要停下来等人处理；先请你判断怎么处置。\n",
+    );
+    out.push_str(prompts::JSON_ONLY);
+    out.push_str("\n\n");
+    out.push_str(&prompts::goal_block(&task.goal, task.acceptance.as_deref()));
+    out.push_str(&format!("【本步骤标题】\n{}\n", step.title));
+    out.push_str(&format!(
+        "【本步骤指令】\n{}\n",
+        truncate_chars(step.instruction.trim(), 1500)
+    ));
+    out.push_str("【出了什么事】\n");
+    match trigger {
+        HandleTrigger::Stuck { idle_secs } => {
+            out.push_str(&format!(
+                "这一步正在执行，但已经有 {} 秒没有新进展（判定阈值 {} 秒），被标为「疑似卡住」。它可能只是在跑一条很长的命令，也可能真的卡住了。\n",
+                idle_secs, threshold_secs
+            ));
+            if recent_progress.is_empty() {
+                out.push_str("最近没有记录到任何进展。\n");
+            } else {
+                out.push_str("最近的进展（旧 → 新）：\n");
+                for item in recent_progress {
+                    out.push_str(&format!("- {}\n", truncate_chars(&item.text, 200)));
+                }
+            }
+        }
+        HandleTrigger::Blocked {
+            question,
+            executor_text,
+        } => {
+            out.push_str(&format!(
+                "执行者停下来了，说需要有人决定：{}\n",
+                truncate_chars(question, 800)
+            ));
+            push_executor_text(&mut out, executor_text);
+        }
+        HandleTrigger::Failed {
+            reason,
+            executor_text,
+        } => {
+            out.push_str(&format!("这一步失败了：{}\n", truncate_chars(reason, 800)));
+            push_executor_text(&mut out, executor_text);
+        }
+        HandleTrigger::DepsBlocked {
+            dep_title,
+            happened,
+        } => {
+            out.push_str(&format!(
+                "这一步还没开始，也没法开始：它依赖的「{}」{}。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。\n",
+                dep_title, happened
+            ));
+        }
+    }
+    if !dependents.is_empty() && !matches!(trigger, HandleTrigger::DepsBlocked { .. }) {
+        let titles: Vec<String> = dependents
+            .iter()
+            .map(|t| format!("「{}」", truncate_chars(t, 80)))
+            .collect();
+        out.push_str(&format!(
+            "注意：还等着这一步的步骤有{}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。\n",
+            titles.join("、")
+        ));
+    }
+    out.push_str("\n【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）\n");
+    for action in trigger.allowed() {
+        out.push_str(match action {
+            HandleAction::Wait => {
+                "{\"action\": \"wait\", \"instruction\": \"\", \"reason\": \"为什么判断它还在正常进行\"}\n"
+            }
+            HandleAction::Instruct => {
+                "{\"action\": \"instruct\", \"instruction\": \"给执行者的一句话：告诉它该怎么做、缺的信息是什么\", \"reason\": \"为什么补这一句就能继续\"}\n"
+            }
+            HandleAction::Replan => {
+                "{\"action\": \"replan\", \"instruction\": \"怎么调整方案：改哪些步骤、依赖怎么改\", \"reason\": \"为什么原方案走不通\"}\n"
+            }
+            HandleAction::Escalate => {
+                "{\"action\": \"escalate\", \"instruction\": \"\", \"reason\": \"为什么必须由用户决定\"}\n"
+            }
+        });
+    }
+    out.push_str(
+        "\n【判定规则】\n\
+- 缺的只是一句明确的指示、一个可以自己做的决定：选 instruct，把话说具体。\n\
+- 这一步依赖的东西确实没了：选 replan。\n\
+- 只有疑似卡住可以选 wait；拿不准就别选它。\n\
+- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n",
+    );
+    if let Some(note) = corrective {
+        out.push_str(&format!("\n（{note}）"));
+    }
+    out
+}
+
+fn push_executor_text(out: &mut String, executor_text: &str) {
+    let text = executor_text.trim();
+    if text.is_empty() {
+        out.push_str("（执行者这一轮没有任何文字回复）\n");
+    } else {
+        out.push_str(&format!(
+            "【执行者最后的回复】\n{}\n",
+            truncate_chars(text, 6000)
+        ));
+    }
+}
+
+// ── 引擎方法 ────────────────────────────────────────────────────────────
+
+impl CommandCenterService {
+    /// 情况出现之后（巡检里算出来的）另起一个后台任务去请分派者看。单独拆成同步函数，
+    /// 理由同 `spawn_retry`：从链外发起，异步调用链内部不要求「自己可以再发起自己」。
+    pub(super) fn spawn_handle(self: &std::sync::Arc<Self>, step_id: &str, trigger: HandleTrigger) {
+        self.spawn_job(self.clone().auto_handle(step_id.to_string(), trigger));
+    }
+
+    /// 请分派者处置一个出状况的步骤。规则见模块说明。
+    pub(super) async fn auto_handle(
+        self: std::sync::Arc<Self>,
+        step_id: String,
+        trigger: HandleTrigger,
+    ) {
+        let wanted = step_id.clone();
+        let Ok((step, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+            return;
+        };
+        if !trigger.still_applies(&step) || !auto_allowed(&task) {
+            return;
+        }
+        // 次数上限：按时间线数这一步已经自动处置过几次。
+        let counted = self
+            .db({
+                let (task_id, step_id) = (task.id.clone(), step.id.clone());
+                move |s| {
+                    Ok(COUNTED_EVENT_KINDS
+                        .iter()
+                        .map(|kind| s.count_step_events(&task_id, &step_id, kind))
+                        .collect::<Result<Vec<usize>, String>>()?
+                        .into_iter()
+                        .sum::<usize>())
+                }
+            })
+            .await
+            .unwrap_or(0);
+        if counted >= MAX_AUTO_HANDLES {
+            let gave_up = self
+                .db({
+                    let (task_id, step_id) = (task.id.clone(), step.id.clone());
+                    move |s| s.count_step_events(&task_id, &step_id, "step_auto_gave_up")
+                })
+                .await
+                .unwrap_or(0);
+            if gave_up == 0 {
+                let now = self.now();
+                let _ = self
+                    .push_event(step_event(
+                        &step,
+                        "step_auto_gave_up",
+                        format!(
+                            "{}{}已经自动处置过 {MAX_AUTO_HANDLES} 次，这次不再自动处置，留给你处理",
+                            step.label(),
+                            trigger.noun()
+                        ),
+                        now,
+                    ))
+                    .await;
+            }
+            return;
+        }
+
+        let threshold_secs = self
+            .db(|s| s.get_settings())
+            .await
+            .map(|s| s.stuck_threshold_secs)
+            .unwrap_or(600);
+        let progress = self.recent_progress().remove(&step.id).unwrap_or_default();
+        // 还等着这一步的下游步骤：写进提示词，让分派者调整方案时一并考虑。
+        let dependents = self
+            .db({
+                let (task_id, step_id) = (task.id.clone(), step.id.clone());
+                move |s| {
+                    Ok(s.list_steps(&task_id)?
+                        .into_iter()
+                        .filter(|other| other.id != step_id && other.depends_on.contains(&step_id))
+                        .map(|other| other.title)
+                        .collect::<Vec<String>>())
+                }
+            })
+            .await
+            .unwrap_or_default();
+        let mut decision = None;
+        let mut failure = String::new();
+        let mut corrective: Option<String> = None;
+        for _ in 0..2u32 {
+            let prompt = handle_prompt(
+                &task,
+                &step,
+                &trigger,
+                &progress,
+                threshold_secs,
+                &dependents,
+                corrective.as_deref(),
+            );
+            match self
+                .ask_dispatcher(&task, DispatcherTurn::HANDLE, Some(&step.id), prompt)
+                .await
+            {
+                Ok(text) => match parse_handle(&text) {
+                    Some(parsed) if trigger.allowed().contains(&parsed.action) => {
+                        decision = Some(parsed);
+                        break;
+                    }
+                    Some(_) => {
+                        failure = "分派者选了这一步不能选的处置".to_string();
+                        corrective = Some(format!(
+                            "上一次回复里的 action 不是这一步能选的（只能是 {}），请重新输出一个 JSON 对象。",
+                            trigger
+                                .allowed()
+                                .iter()
+                                .map(|a| a.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        ));
+                    }
+                    None => {
+                        failure = "分派者的处置意见无法识别".to_string();
+                        corrective = Some(
+                            "上一次回复不是要求的 JSON 对象（action 只能是 wait / instruct / replan / escalate；instruct 与 replan 必须带 instruction），请只输出一个 JSON 对象。"
+                                .to_string(),
+                        );
+                    }
+                },
+                Err(e) => {
+                    failure = e;
+                    break;
+                }
+            }
+        }
+        let Some(decision) = decision else {
+            let now = self.now();
+            let _ = self
+                .push_event(step_event(
+                    &step,
+                    "step_auto_failed",
+                    format!(
+                        "{}{}请分派者处置，它没能给出意见（{}），这一步留给你处理",
+                        step.label(),
+                        trigger.noun(),
+                        truncate_chars(failure.trim(), 300)
+                    ),
+                    now,
+                ))
+                .await;
+            return;
+        };
+
+        // 分派者答复时人可能已经处理过这一步：再看一眼，情况不在了就什么都不做。
+        let wanted = step.id.clone();
+        let Ok((now_step, now_task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+            return;
+        };
+        if !trigger.still_applies(&now_step) || !auto_allowed(&now_task) {
+            return;
+        }
+        let now = self.now();
+        let round = counted + 1;
+        let data = serde_json::json!({
+            "action": decision.action.as_str(),
+            "instruction": truncate_chars(&decision.instruction, 1000),
+            "reason": truncate_chars(&decision.reason, 1000),
+            "round": round,
+        });
+        let event = |kind: &str, text: String| {
+            let mut ev = step_event(&now_step, kind, text, now);
+            ev.data = Some(data.clone());
+            ev
+        };
+        // 人工审核档：只记建议，步骤不动。
+        if task.tier == Tier::ManualReview {
+            let _ = self
+                .push_event(event(
+                    "step_auto_advice",
+                    format!(
+                        "{}{}分派者的建议：{}（这个任务要你审核，不自动执行）",
+                        now_step.label(),
+                        trigger.noun(),
+                        decision.advice()
+                    ),
+                ))
+                .await;
+            return;
+        }
+        match decision.action {
+            HandleAction::Wait => {
+                let mut next = now_step.clone();
+                next.suspected_stuck = false;
+                next.stuck_since = None;
+                if next.attention == Attention::Stuck {
+                    next.attention = Attention::None;
+                }
+                // 重新计时：不然下一次巡检看到「还是这么久没进展」立刻又标一次。
+                next.last_progress_at = Some(now);
+                next.updated_at = now;
+                let ev = event(
+                    "step_auto_wait",
+                    format!(
+                        "{}被标疑似卡住后，分派者判断它还在正常进行（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}。继续等",
+                        next.label(),
+                        truncate_chars(&decision.reason, 300)
+                    ),
+                );
+                let _ = self.write_step_and_event(&next, ev).await;
+                self.reset_patience(&next.id, now);
+            }
+            HandleAction::Instruct => {
+                let instruction = decision.instruction.clone();
+                match self.advance_step(&now_step.id, &instruction).await {
+                    Ok(_) => {
+                        let _ = self
+                            .push_event(event(
+                                "step_auto_instruct",
+                                format!(
+                                    "{}{}分派者替你推进了这一步（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}",
+                                    now_step.label(),
+                                    trigger.noun(),
+                                    truncate_chars(&decision.reason, 300)
+                                ),
+                            ))
+                            .await;
+                    }
+                    Err(e) => {
+                        let _ = self
+                            .push_event(step_event(
+                                &now_step,
+                                "step_auto_failed",
+                                format!(
+                                    "{}{}分派者想推进这一步，但没能发出去：{}",
+                                    now_step.label(),
+                                    trigger.noun(),
+                                    truncate_chars(e.trim(), 300)
+                                ),
+                                now,
+                            ))
+                            .await;
+                    }
+                }
+            }
+            HandleAction::Replan => {
+                let instruction = decision.instruction.clone();
+                let task_id = now_task.id.clone();
+                let requested = self
+                    .push_event(event(
+                        "step_auto_replan",
+                        format!(
+                            "{}{}分派者决定调整方案（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}",
+                            now_step.label(),
+                            trigger.noun(),
+                            truncate_chars(&instruction, 300)
+                        ),
+                    ))
+                    .await;
+                if !matches!(requested, Ok(Some(_))) {
+                    return;
+                }
+                if let Err(e) = self.replan_task(&task_id, &instruction).await {
+                    let _ = self
+                        .push_event(step_event(
+                            &now_step,
+                            "step_auto_failed",
+                            format!(
+                                "{}{}分派者想调整方案，但没有调成：{}",
+                                now_step.label(),
+                                trigger.noun(),
+                                truncate_chars(e.trim(), 300)
+                            ),
+                            now,
+                        ))
+                        .await;
+                }
+            }
+            HandleAction::Escalate => {
+                let _ = self
+                    .push_event(event(
+                        "step_auto_escalated",
+                        format!(
+                            "{}{}分派者看过，认为需要你来决定：{}",
+                            now_step.label(),
+                            trigger.noun(),
+                            truncate_chars(&decision.reason, 400)
+                        ),
+                    ))
+                    .await;
+            }
+        }
+    }
+}
+
+/// 自动处置只在「活着」的任务上做：停在待确认方案的不动（那一步要么等人确认、要么等复核），
+/// 取消 / 已完成的不打扰分派者。
+fn auto_allowed(task: &Task) -> bool {
+    matches!(task.status, TaskStatus::Active | TaskStatus::Attention)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_handle_accepts_the_four_actions_and_tolerates_fences() {
+        let fenced = "```json\n{\"action\": \"instruct\", \"instruction\": \"直接新建一个示例配置文件\", \"reason\": \"不需要真实凭据\"}\n```";
+        let parsed = parse_handle(fenced).unwrap();
+        assert_eq!(parsed.action, HandleAction::Instruct);
+        assert_eq!(parsed.instruction, "直接新建一个示例配置文件");
+        assert_eq!(parsed.reason, "不需要真实凭据");
+        let wait = r#"{"action": "wait", "reason": "在跑长命令"}"#;
+        assert_eq!(parse_handle(wait).unwrap().action, HandleAction::Wait);
+        let replan = r#"{"action": "replan", "instruction": "去掉依赖"}"#;
+        assert_eq!(parse_handle(replan).unwrap().action, HandleAction::Replan);
+        let escalate = r#"{"action": "escalate", "reason": "需要密码"}"#;
+        assert_eq!(
+            parse_handle(escalate).unwrap().action,
+            HandleAction::Escalate
+        );
+        // 前后带解释文字、action 的大小写不同也认。
+        let noisy = "好的，我的判断是：\n{\"action\": \"Escalate\", \"reason\": \"要用户提供口令\"}\n以上。";
+        assert_eq!(parse_handle(noisy).unwrap().action, HandleAction::Escalate);
+    }
+
+    #[test]
+    fn parse_handle_rejects_unknown_actions_and_missing_instructions() {
+        assert_eq!(parse_handle(r#"{"action": "abort"}"#), None);
+        assert_eq!(
+            parse_handle(r#"{"action": "instruct", "reason": "x"}"#),
+            None,
+            "instruct 没带指令"
+        );
+        assert_eq!(
+            parse_handle(r#"{"action": "replan", "instruction": "  "}"#),
+            None
+        );
+        assert_eq!(parse_handle("不好意思维持原状"), None);
+    }
+
+    #[test]
+    fn a_trigger_only_applies_while_the_situation_holds() {
+        let mut step = Step::new(
+            "s".into(),
+            "t",
+            1,
+            "干活".into(),
+            "做".into(),
+            "D:/p".into(),
+            vec![],
+            None,
+            0,
+        );
+        step.status = StepStatus::Running;
+        assert!(
+            !HandleTrigger::Stuck { idle_secs: 600 }.still_applies(&step),
+            "没被标卡住"
+        );
+        step.suspected_stuck = true;
+        assert!(HandleTrigger::Stuck { idle_secs: 600 }.still_applies(&step));
+        // 人已经推进过（标记摘了）：情况不在了。
+        step.suspected_stuck = false;
+        assert!(!HandleTrigger::Stuck { idle_secs: 600 }.still_applies(&step));
+        step.status = StepStatus::Blocked;
+        assert!(HandleTrigger::Blocked {
+            question: "要哪个口令".into(),
+            executor_text: String::new()
+        }
+        .still_applies(&step));
+        assert!(!HandleTrigger::Failed {
+            reason: String::new(),
+            executor_text: String::new()
+        }
+        .still_applies(&step));
+        step.status = StepStatus::Failed;
+        assert!(HandleTrigger::Failed {
+            reason: String::new(),
+            executor_text: String::new()
+        }
+        .still_applies(&step));
+        step.status = StepStatus::Queued;
+        step.attention = Attention::Blocked;
+        assert!(HandleTrigger::DepsBlocked {
+            dep_title: "x".into(),
+            happened: "失败了"
+        }
+        .still_applies(&step));
+    }
+
+    #[test]
+    fn a_blocked_dependent_is_handled_only_when_nobody_else_will() {
+        let skipped = HandleTrigger::deps_blocked("装依赖", "被跳过了").unwrap();
+        assert!(matches!(skipped, HandleTrigger::DepsBlocked { .. }));
+        assert!(HandleTrigger::deps_blocked("装依赖", "已经不在方案里").is_some());
+        // 失败 / 被打断：那时处置的是上游那一步本身（提示词里带上下游），不另请一次。
+        assert!(HandleTrigger::deps_blocked("装依赖", "失败了").is_none());
+        assert!(HandleTrigger::deps_blocked("装依赖", "被打断了").is_none());
+    }
+
+    #[test]
+    fn the_prompt_lists_only_the_allowed_actions() {
+        let task = Task {
+            id: "t".into(),
+            title: "T".into(),
+            goal: "把事做完".into(),
+            acceptance: None,
+            project_scope: vec![],
+            tier: Tier::FullAuto,
+            status: TaskStatus::Active,
+            dispatcher_agent_id: "d".into(),
+            dispatcher_provider: None,
+            dispatcher_model: None,
+            dispatcher_session_id: None,
+            executor_agent_id: None,
+            executor_provider: None,
+            executor_model: None,
+            plan_summary: None,
+            auto_run: true,
+            created_at: 0,
+            updated_at: 0,
+            finished_at: None,
+        };
+        let step = Step::new(
+            "s".into(),
+            "t",
+            1,
+            "建配置".into(),
+            "建 config.txt".into(),
+            "D:/p".into(),
+            vec![],
+            None,
+            0,
+        );
+        let stuck = handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Stuck { idle_secs: 700 },
+            &[ProgressSnippet {
+                at: 0,
+                kind: "tool_start".into(),
+                text: "npm test".into(),
+            }],
+            600,
+            &["验收".to_string()],
+            None,
+        );
+        assert!(stuck.contains("\"action\": \"wait\""));
+        assert!(stuck.contains("\"action\": \"instruct\""));
+        assert!(
+            !stuck.contains("\"action\": \"replan\""),
+            "疑似卡住不能调整方案"
+        );
+        assert!(stuck.contains("700 秒") && stuck.contains("npm test"));
+        assert!(
+            stuck.contains("还等着这一步的步骤有「验收」"),
+            "提示词里要写明下游步骤"
+        );
+
+        let deps = handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::DepsBlocked {
+                dep_title: "装依赖".into(),
+                happened: "失败了",
+            },
+            &[],
+            600,
+            &[],
+            None,
+        );
+        assert!(deps.contains("\"action\": \"replan\""));
+        assert!(
+            !deps.contains("\"action\": \"instruct\"") && !deps.contains("\"action\": \"wait\"")
+        );
+        assert!(deps.contains("「装依赖」失败了"));
+
+        let blocked = handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Blocked {
+                question: "用哪个口令".into(),
+                executor_text: "STEP_RESULT: blocked".into(),
+            },
+            &[],
+            600,
+            &[],
+            Some("上一次回复不是 JSON"),
+        );
+        assert!(blocked.contains("用哪个口令") && blocked.contains("STEP_RESULT: blocked"));
+        assert!(blocked.contains("（上一次回复不是 JSON）"));
+    }
+}

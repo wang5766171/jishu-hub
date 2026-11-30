@@ -372,6 +372,24 @@ impl Store {
         )
     }
 
+    /// 一个步骤在时间线上有多少条某种事件（自动处置的次数上限靠它数；v0.10.0 公司实测反馈轮第 9 条后半）。
+    pub fn count_step_events(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        kind: &str,
+    ) -> Result<usize, String> {
+        let conn = self.connect()?;
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND step_id = ?2 AND kind = ?3",
+                params![task_id, step_id, kind],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(n.max(0) as usize)
+    }
+
     // ── 请求 ────────────────────────────────────────────────────────────
 
     /// 建请求行（只在这里 INSERT）。

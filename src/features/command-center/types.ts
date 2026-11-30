@@ -57,7 +57,8 @@ export type RequestRisk = "normal" | "high";
 export type EscalatedReason = "high_risk";
 
 /** 分派者对话里一轮的种类。`batch` = 安排下一批（需求3）。 */
-export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch";
+/** `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。 */
+export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle";
 
 /**
  * 任务的一个批次（需求3）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。

@@ -553,6 +553,20 @@ impl CommandCenterService {
     }
 
     /// 标记 / 取消「已排定自动重试」。
+    /// 「继续等」之后重新计时（分派者处置，见 `handle.rs`）：看护算「多久没有新进展」用的是
+    /// 内存里这个会话最近一次来事件的时刻，光改档案里的时刻不够。
+    pub(super) fn reset_patience(&self, step_id: &str, now: i64) {
+        let mut rt = self.lock_rt();
+        for tracked in rt.sessions.values_mut() {
+            if tracked.role == Role::Executor
+                && tracked.step_id.as_deref() == Some(step_id)
+                && tracked.turn.last_event_at < now
+            {
+                tracked.turn.last_event_at = now;
+            }
+        }
+    }
+
     pub(super) fn set_retrying(&self, step_id: &str, retrying: bool) {
         let mut rt = self.lock_rt();
         if retrying {
@@ -756,6 +770,10 @@ impl CommandCenterService {
             let lease = job.lease.clone();
             let outcome = job.outcome.clone();
             self.spawn_job(self.clone().handle_turn_end(step_id, lease, outcome));
+        }
+        // 8. 出了状况的步骤（被标疑似卡住 / 下游被挡）：请分派者处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
+        for (step_id, trigger) in plan.handles {
+            self.spawn_job(self.clone().auto_handle(step_id, trigger));
         }
         Ok(())
     }

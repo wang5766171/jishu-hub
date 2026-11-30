@@ -2046,7 +2046,8 @@
         "review": "复核步骤",
         "decide": "审核请求",
         "relay": "转述与转达",
-        "batch": "安排批次"
+        "batch": "安排批次",
+        "handle": "处置状况"
       }
     },
     "timeline": {
@@ -2086,6 +2087,7 @@
       "relaying": "你的答复正在转达执行者，请稍候。",
       "request": "执行者询问",
       "requestFailedHint": "分派者没能处理这项请求，你可以直接答复执行者。",
+      "dispatcherNote": "分派者的判断",
       "suggestionLine": "分派者建议：{{suggestion}}",
       "suggestionReason": "——{{reason}}",
       "suggestionApprove": "同意",
