@@ -1,11 +1,14 @@
 //! 场景：分派者「处置」（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）——步骤受阻 / 失败 /
-//! 被标疑似卡住 / 下游被挡时，引擎请分派者看一眼；它补一句话、调整方案、继续等，或者交给人。
+//! 被标疑似卡住 / 下游被挡时，引擎请分派者看一眼；它补一句话、调整方案、继续等、打断并继续，或者交给人。
 
 use super::support::*;
 use crate::command_center::model::*;
 
 const BLOCKED_VERDICT: &str = r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#;
 const INSTRUCT: &str = r#"{"action": "instruct", "instruction": "直接新建一个示例配置文件，不需要真实口令", "reason": "测试环境不需要真实凭据"}"#;
+const WAIT: &str = r#"{"action": "wait", "reason": "它在跑一条很长的命令"}"#;
+const INTERRUPT: &str = r#"{"action": "interrupt", "instruction": "跳过那步检查，直接改配置", "reason": "命令在等输入，不会自己返回"}"#;
+const DONE: &str = r#"{"verdict": "done", "note": "做得不错"}"#;
 
 /// 执行者以受阻结束 → 分派者复核判 blocked。返回复核是分派者的第几次调用。
 async fn block_step(h: &Harness, key: &str) -> usize {
@@ -440,4 +443,276 @@ async fn nothing_is_handled_for_a_closed_task_or_after_the_user_acted() {
             .any(|r| r.message.contains("直接新建一个示例配置文件")),
         "没发分派者那句话"
     );
+}
+
+// ── 打断并继续（2026-12-01 公司实测「识别到卡住没有自动推进」）────────────────────
+//
+// 执行者发出的一条命令一直不返回，模型停在原地等结果。补一句话它收不到，原来只能交给人。
+// 现在分派者可以选「打断并继续」：引擎按它的判断中止这一轮，紧接着把它的话发到同一会话。
+
+fn stuck_threshold_60(h: &Harness) {
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            ..confirm_off()
+        })
+        .unwrap();
+}
+
+/// 执行者发了一条命令之后就不动了（卡住的真实样子：最近有进展，然后没完没了地等结果）。
+fn ran_a_command(h: &Harness, key: &str) {
+    h.push(key, vec![TapEvent::ToolStart { name: "bash".into() }]);
+}
+
+/// 标卡住、分派者选「打断并继续」→ 中止已送出。
+async fn flag_and_interrupt(h: &Harness) {
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.launcher.aborts().len() == 1).await;
+    until(|| h.has_event("被标疑似卡住后，分派者判断它卡住了，打断这一轮并让它继续（第 1/2 次自动处置）：命令在等输入，不会自己返回")).await;
+}
+
+#[tokio::test]
+async fn a_truly_stuck_step_is_interrupted_by_the_dispatcher_and_pushed_on_in_the_same_session() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 真实路径里新会话一发起来就解析出真实会话号并落档：后面的「接着发」才知道发回哪条会话。
+    h.push(&key, vec![TapEvent::SessionResolved { native_id: "real-1".into() }]);
+    ran_a_command(&h, &key);
+    flag_and_interrupt(&h).await;
+
+    // 中止送出、那一轮还没收场：步骤照旧运行中（不闪「已打断」），卡住标记还挂着等收场。
+    let step = step_of(&h, &task);
+    assert_eq!(step.status, StepStatus::Running);
+    assert!(step.suspected_stuck);
+    assert_eq!(h.executor_sends().len(), 1, "那一轮收场之前不另起一轮");
+    assert!(h.launcher.steers().is_empty(), "不是往卡住的回合里插话");
+
+    // 那一轮收场（被中止）：紧接着把分派者的话作为新一轮发到同一条会话。
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.tick().await;
+    until(|| h.executor_sends().len() == 2).await;
+    let sent = h.executor_sends();
+    assert_eq!(sent[1].session_id.as_deref(), Some("real-1"), "发回同一条会话，不另起");
+    assert!(sent[1].message.contains("任务分派者打断了那一轮，让你接着做"));
+    assert!(sent[1].message.contains("跳过那步检查，直接改配置"));
+    assert!(sent[1].message.contains("120 秒没有新进展"), "写明停了多久");
+    assert!(sent[1].message.contains("STEP_RESULT"), "照旧要求以结束标记收尾");
+    let step = step_of(&h, &task);
+    assert_eq!(step.status, StepStatus::Running, "不经过「已打断」");
+    assert_eq!(step.attention, Attention::None);
+    assert!(!step.suspected_stuck, "卡住标记清掉");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active, "任务不再「需要你处理」");
+    until(|| h.has_event("分派者推进了步骤 1「干活」：跳过那步检查，直接改配置")).await;
+    assert!(!h.has_event("被中止，已有产出保留"), "不是意外中止");
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn the_last_automatic_handle_cannot_wait_any_more() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher
+        .script_handle(vec![Some(WAIT.to_string()), Some(INTERRUPT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    ran_a_command(&h, &key);
+
+    // 第一次：分派者判断它在跑长命令，继续等（第 1/2 次）。
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| !step_of(&h, &task).suspected_stuck).await;
+    h.settle().await;
+    assert!(h.handle_sends()[0].message.contains("\"action\": \"wait\""));
+    assert!(h.launcher.aborts().is_empty());
+
+    // 第二次是最后一次自动处置：不能再选「继续等」——提示词里不列它，写明这是最后一次。
+    h.clock.advance_secs(61);
+    h.tick_now().await;
+    until(|| h.launcher.aborts().len() == 1).await;
+    let prompt = &h.handle_sends()[1].message;
+    assert!(!prompt.contains("\"action\": \"wait\""), "最后一次不列「继续等」");
+    assert!(prompt.contains("\"action\": \"interrupt\""));
+    assert!(prompt.contains("这是最后一次自动处置"));
+    assert!(prompt.contains("61 秒没有新进展"), "从上一次「继续等」重新计时");
+    assert!(prompt.contains("距离最近一条真实进展已经 181 秒"), "另给总时长：前后一共停了多久");
+
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.tick().await;
+    until(|| h.executor_sends().len() == 2).await;
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_that_never_settles_is_pushed_on_after_the_grace_period() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    ran_a_command(&h, &key);
+    flag_and_interrupt(&h).await;
+
+    // 中止送出去了，那一轮却迟迟不收场（工具不响应中止）：宽限期内不另起一轮。
+    h.clock.advance_secs(14);
+    h.tick().await;
+    assert_eq!(h.executor_sends().len(), 1);
+    // 过了宽限期：按已收场处理，接着的话照发——不能让「打断并继续」卡在半路。
+    h.clock.advance_secs(2);
+    h.tick().await;
+    until(|| h.executor_sends().len() == 2).await;
+    assert!(h.executor_sends()[1].message.contains("跳过那步检查，直接改配置"));
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn when_the_abort_cannot_be_delivered_the_step_is_still_pushed_on() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    // 进程已经不在了：中止送不到（公司实测第 9 条后半的那种情形）。
+    h.launcher.fail_abort("会话连接已不在");
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    ran_a_command(&h, &key);
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.launcher.aborts().len() == 1).await;
+    until(|| h.has_event("打断这一轮并让它继续")).await;
+    h.tick().await;
+    until(|| h.executor_sends().len() == 2).await;
+    assert!(h.executor_sends()[1].message.contains("跳过那步检查，直接改配置"));
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    h.settle().await;
+}
+
+/// 指令发出去之后一直没起来（这一轮没产出过任何事件）：没有正在跑的东西可停，不发中止，
+/// 直接按已收场处理、接着发——不等「一有动静再送」（卡在这一步上的回合多半永远不会有动静）。
+#[tokio::test]
+async fn a_turn_that_never_produced_anything_is_pushed_on_without_an_abort() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.handle_sends().len() == 1).await;
+    until(|| h.has_event("打断这一轮并让它继续")).await;
+    assert!(h.launcher.aborts().is_empty(), "没起来过的回合无从中止");
+    h.tick().await;
+    until(|| h.executor_sends().len() == 2).await;
+    assert!(h.executor_sends()[1].message.contains("跳过那步检查，直接改配置"));
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    h.settle().await;
+}
+
+/// 人先处理了这一步：分派者那句「打断并继续」不能再冒出来。
+///
+/// 场景要凑到「带着旧租约的待发那句」遇上「新一轮以中止收场」才有判别力：人打断（旧那一轮不再归
+/// 引擎管，那句留在表里）→ 人重试（新租约、新一轮）→ 新这一轮被人在会话页里停掉（以中止收场，
+/// 步骤此时还在运行中）。去掉租约守卫，这时引擎会把人停掉的这一轮当成「分派者打断的那一轮」，
+/// 拿旧的那句另起一轮——人按的停止就被架空了。
+#[tokio::test]
+async fn a_pending_interrupt_never_fires_after_the_user_handled_the_step() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    ran_a_command(&h, &key);
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.launcher.aborts().len() == 1).await;
+    until(|| h.has_event("打断这一轮并让它继续")).await;
+    h.settle().await;
+
+    // 人打断了这一步：步骤转「已打断」。
+    h.svc.interrupt_step(&step.id).await.unwrap();
+    assert_eq!(step_of(&h, &task).status, StepStatus::Interrupted);
+    // 人重试：新租约、新的一轮。
+    h.svc.retry_step(&step.id).await.unwrap();
+    until(|| step_of(&h, &task).status == StepStatus::Running).await;
+    let key = h.step_key(&step_of(&h, &task)).await;
+    // 重试的那一轮发出去了（执行者收到第 2 次步骤指令）。
+    until(|| h.executor_sends().len() == 2).await;
+    let before = h.executor_sends().len();
+    // 新这一轮被人在会话页里停掉：以中止收场，步骤此刻还在运行中。
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.tick_now().await;
+    h.settle().await;
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Interrupted,
+        "人停掉的这一轮照常按「已打断」处理"
+    );
+    until(|| h.has_event("被中止，已有产出保留，可推进或重试")).await;
+    assert_eq!(h.executor_sends().len(), before, "没有另起一轮");
+    assert!(
+        !h.executor_sends()
+            .iter()
+            .any(|r| r.message.contains("跳过那步检查，直接改配置")),
+        "分派者那句没发出去"
+    );
+}
+
+/// 人打断后自己推进了一句、这一轮正常做完：留下来的那句被顺手清掉，复核照常走。
+#[tokio::test]
+async fn a_stale_pending_interrupt_is_dropped_when_the_next_turn_ends_normally() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, step, _key) = h.start_single(Tier::FullAuto).await;
+    ran_a_command(&h, &_key);
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.launcher.aborts().len() == 1).await;
+    until(|| h.has_event("打断这一轮并让它继续")).await;
+    h.settle().await;
+
+    h.svc.interrupt_step(&step.id).await.unwrap();
+    h.svc.advance_step(&step.id, "按原来的做，不用检查")
+        .await
+        .unwrap();
+    until(|| step_of(&h, &task).status == StepStatus::Running).await;
+    let key = h.step_key(&step_of(&h, &task)).await;
+    h.push(
+        &key,
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    // 这一轮正常收场 → 照常复核（出方案是第 1 次，复核是第 2 次）→ 完成。
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(2, DONE).await;
+    until(|| step_of(&h, &task).status == StepStatus::Completed).await;
+    h.settle().await;
+    let sent = h.executor_sends();
+    assert!(
+        !sent.iter().any(|r| r.message.contains("跳过那步检查，直接改配置")),
+        "分派者那句没发出去"
+    );
+    assert!(
+        sent.iter().any(|r| r.message.contains("按原来的做，不用检查")),
+        "人推进的那句照常发了"
+    );
+}
+
+#[tokio::test]
+async fn under_manual_review_interrupt_is_only_a_suggestion() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, _, _key) = h.start_single(Tier::ManualReview).await;
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+    assert!(h.launcher.aborts().is_empty(), "人工审核：不替人打断");
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    assert_eq!(h.executor_sends().len(), 1);
+    until(|| {
+        h.has_event(
+            "被标疑似卡住后分派者的建议：打断这一轮并让它继续：「跳过那步检查，直接改配置」（这个任务要你审核，不自动执行）",
+        )
+    })
+    .await;
 }

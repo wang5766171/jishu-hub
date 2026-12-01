@@ -470,6 +470,16 @@ pub fn follow_up_prompt(step: &Step, message: &str) -> String {
     )
 }
 
+/// 分派者「打断并继续」：卡住的那一轮已被打断，分派者的话作为新一轮发到同一会话。
+pub fn resume_prompt(step: &Step, idle_secs: u64, instruction: &str) -> String {
+    format!(
+        "你刚才执行「{}」这一步时停住了：已经有 {} 秒没有新进展（多半是某条命令一直没有返回），任务分派者打断了那一轮，让你接着做。之前做完的都还在，不要从头重来；卡住的那件事换一种做法。\n\n【分派者的要求】\n{}\n\n（完成后仍然以 STEP_RESULT 行结束回复。）\n",
+        step.title,
+        idle_secs,
+        instruction.trim()
+    )
+}
+
 // ── JSON 提取与解析 ──────────────────────────────────────────────────────
 
 /// 取出文本里第一个配平的 `{...}`。字符串内部的花括号与转义不算数。

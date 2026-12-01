@@ -10,11 +10,12 @@
 //! 租约：步骤从 Ready 变 Running 时写入随机 `lease_token`；后台任务写回状态
 //! 一律带上自己领取时的租约，租约不符就放弃（人已经重试 / 打断 / 跳过了）。
 //!
-//! **引擎从不自行中止任何回合**（DEVELOP_READ §10.1：打断与推进由人决定，卡住
-//! 永远只是「疑似」）。一轮执行多久都不设上限：长时间没有新进展只由看护标成
-//! 「疑似卡住」并呈报，中止与否由人决定。进程死掉、传输出错表现为回合以出错
-//! 收场，走出错恢复（没产出就自动重试 ≤2 次，否则转人工）——那是回合结束
-//! 之后的处置，不是打断正在执行的回合。
+//! **引擎自己从不中止任何回合**（DEVELOP_READ §10.1）。一轮执行多久都不设上限：长时间没有新进展
+//! 只由看护标成「疑似卡住」并呈报。中止只有两个来处：人（打断 / 跳过 / 取消），和分派者在
+//! 处置里明确选了「打断并继续」（`handle.rs` → [`CommandCenterService::interrupt_and_continue`]）
+//! ——后者是引擎替分派者执行它的判断，不是引擎自己判断卡不卡。进程死掉、传输出错表现为回合以
+//! 出错收场，走出错恢复（没产出就自动重试 ≤2 次，否则转人工）——那是回合结束之后的处置，不是
+//! 打断正在执行的回合。
 //!
 //! 每次巡检（`plan_tick`）是纯计算：拿步骤快照 + 运行态快照算出「要改哪些
 //! 步骤、写哪些时间线、起哪些后台任务」，落盘成功后才执行副作用。
@@ -29,7 +30,7 @@ use super::launcher::{AskTurn, Role};
 use super::launcher::SendRequest;
 use super::model::*;
 use super::prompts::{self, Verdict, VerdictKind};
-use super::service::CommandCenterService;
+use super::service::{CommandCenterService, Continuation};
 
 /// 一步最多发起 3 次（首次 + 2 次自动重试）。
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -472,7 +473,7 @@ impl Step {
 
 impl CommandCenterService {
     /// 带租约写回一个步骤（可选附一条时间线）。返回是否写进去了。
-    async fn commit_step(
+    pub(super) async fn commit_step(
         &self,
         step: &Step,
         lease: Option<&str>,
@@ -764,6 +765,16 @@ impl CommandCenterService {
         if step.status != StepStatus::Running || step.lease_token != lease {
             return; // 人在回合结束后、处理前动了这个步骤
         }
+        // 分派者「打断并继续」：这一轮是按它的判断打断的（租约对得上），接着把它的话发出去。
+        // 别的收场（自己跑完 / 出错 / 人打断的）顺手把没发出去的那句清掉。
+        let continuation = self
+            .take_continuation(&step.id)
+            .filter(|c| outcome.end == TurnEnd::Aborted && c.lease == lease);
+        if let Some(continuation) = continuation {
+            self.continue_after_interrupt(&step, &task, &continuation)
+                .await;
+            return;
+        }
         match outcome.end {
             TurnEnd::Complete | TurnEnd::MaxTokens => {
                 self.review_step(&step, &task, &outcome).await
@@ -787,6 +798,92 @@ impl CommandCenterService {
                     self.untrack_step(&step.id);
                 }
             }
+        }
+    }
+
+    /// 分派者「打断并继续」的前半（v0.10.0 公司实测反馈「识别到卡住没有自动推进」）：按分派者的
+    /// 判断中止卡住的那一轮，记下打断之后要接着说的话；那一轮收场时（[`Self::handle_turn_end`]）
+    /// 由后半接着发。回合已经不在跑（刚好自己结束了 / 从没起来）就不打断，直接发。
+    ///
+    /// 这是引擎唯一会中止执行者回合的地方，且只在分派者明确选了「打断并继续」之后（全托管、
+    /// 智能审核档）——看护照旧只标不处置，引擎自己不判断卡不卡。
+    pub(super) async fn interrupt_and_continue(
+        self: &Arc<Self>,
+        step: &Step,
+        task: &Task,
+        instruction: &str,
+        idle_secs: u64,
+    ) {
+        let now = self.now();
+        let continuation = Continuation {
+            lease: step.lease_token.clone(),
+            instruction: instruction.to_string(),
+            idle_secs,
+            abort_at: now,
+        };
+        let live = self
+            .tracked_key_for_step(&step.id)
+            .filter(|key| self.turn_active(key));
+        let Some(key) = live else {
+            self.continue_after_interrupt(step, task, &continuation)
+                .await;
+            return;
+        };
+        self.set_continuation(&step.id, continuation);
+        if self.turn_has_started(&key) == Some(false) {
+            // 这一轮还没产出任何事件（指令发出去后一直没起来）：没有正在跑的东西可停，直接按已收场
+            // 处理。不像人的打断那样等「一有动静再送」——卡在这一步上的回合多半永远不会有动静，
+            // 而引擎要接着发下一轮；新的一轮到了运行时，还挂着没起来的旧请求由运行时按既有规矩作废
+            // （提示词到达时上一轮还挂着 → 中止旧的那轮、等它收场再发）。
+            self.force_turn_end(&key);
+            return;
+        }
+        self.mark_abort_requested(&key);
+        if self.launcher.abort(key.clone()).await.is_err() {
+            // 通知不到执行者：这一轮不会自己收场，按已收场处理，接着的话照发。
+            self.force_turn_end(&key);
+        }
+    }
+
+    /// 「打断并继续」的后半：卡住的那一轮已经停下，把分派者的话作为新一轮发到同一会话。
+    /// 步骤照旧是运行中（不经过「已打断」），卡住标记清掉、重新计时。
+    pub(super) async fn continue_after_interrupt(
+        self: &Arc<Self>,
+        step: &Step,
+        task: &Task,
+        continuation: &Continuation,
+    ) {
+        let now = self.now();
+        let lease = step.lease_token.as_deref();
+        let instruction = truncate_chars(continuation.instruction.trim(), 2000);
+        let mut next = step.clone();
+        next.suspected_stuck = false;
+        next.stuck_since = None;
+        if next.attention == Attention::Stuck {
+            next.attention = Attention::None;
+        }
+        next.last_progress_at = Some(now);
+        next.updated_at = now;
+        let event = step_event(
+            &next,
+            "step_advanced",
+            format!(
+                "分派者推进了{}：{}",
+                next.label(),
+                truncate_chars(&instruction, 300)
+            ),
+            now,
+        );
+        if !matches!(
+            self.commit_step(&next, lease, Some(event)).await,
+            Ok((true, _))
+        ) {
+            return;
+        }
+        let agent_id = executor_agent(&next, task);
+        let prompt = prompts::resume_prompt(&next, continuation.idle_secs, &instruction);
+        if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
+            self.on_launch_failure(&next, e).await;
         }
     }
 

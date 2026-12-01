@@ -112,9 +112,27 @@ pub(super) struct Runtime {
     /// 答完，整段拿着那个任务的发言权——引擎要请分派者出方案 / 复核 / 处置得排在后面，不然
     /// 引擎会把人的回答当成自己要的结论，人的回答也在界面中途停掉。
     pub lead_turns: HashMap<String, LeadTurn>,
+    /// 分派者「打断并继续」进行到一半的步骤：打断已经送出去、还没等到那一轮收场，按步骤记
+    /// （见 [`Continuation`]）。收场时由 `handle_turn_end` 取走。
+    pub continuations: HashMap<String, Continuation>,
     /// 最近一次记下的内部错误（诊断用；写入经 `record_error`，同时落日志）。
     pub last_tick_error: Option<String>,
 }
+
+/// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
+/// 那一轮随进程一起没了，步骤按启动恢复的规矩标「已打断」等人处理。
+pub(super) struct Continuation {
+    /// 发起打断时这一步的租约：回合收场时对不上，就不是那一轮的收场（人已经重试 / 推进过），不接着发。
+    pub lease: Option<String>,
+    pub instruction: String,
+    /// 打断时已经多久没有新进展（写进接着发的那句话里）。
+    pub idle_secs: u64,
+    /// 中止送出去的时刻。过了宽限期那一轮还没收场（工具不响应中止 / 进程失联），按已收场处理。
+    pub abort_at: i64,
+}
+
+/// 打断送出去之后，最多等这么久让那一轮自己收场。
+pub(super) const INTERRUPT_GRACE_MS: i64 = 15_000;
 
 /// 人在分派者会话里的那一轮拿着的发言权：锁随这一轮存活（见 [`CommandCenterService::begin_lead_turn`]），
 /// 放进 `Runtime::lead_turns` 时按任务号记。
@@ -149,6 +167,7 @@ impl Default for Runtime {
             request_meta: HashMap::new(),
             dispatcher_locks: HashMap::new(),
             lead_turns: HashMap::new(),
+            continuations: HashMap::new(),
             last_tick_error: None,
         }
     }
@@ -619,6 +638,66 @@ impl CommandCenterService {
         }
     }
 
+    /// 分派者「打断并继续」：记下打断之后要接着发给执行者的话（替换这一步上还没来得及发的）。
+    pub(super) fn set_continuation(&self, step_id: &str, continuation: Continuation) {
+        self.lock_rt()
+            .continuations
+            .insert(step_id.to_string(), continuation);
+    }
+
+    /// 取走这一步待发的「接着说的话」。
+    pub(super) fn take_continuation(&self, step_id: &str) -> Option<Continuation> {
+        self.lock_rt().continuations.remove(step_id)
+    }
+
+    /// 把一个键上的这一轮记成「已收场（被引擎打断）」。中止送不到执行者、或送出去之后迟迟
+    /// 不收场时用：那一轮不会自己收场，而引擎要接着发下一轮。巡检看到收场就接着处理。
+    pub(super) fn force_turn_end(&self, key: &str) {
+        {
+            let mut rt = self.lock_rt();
+            let Some(canonical) = rt.canonical_key(key) else {
+                return;
+            };
+            let Some(tracked) = rt.sessions.get_mut(&canonical) else {
+                return;
+            };
+            if tracked.turn.active && tracked.turn.end.is_none() {
+                tracked.turn.active = false;
+                tracked.turn.end = Some(TurnEnd::Aborted);
+                tracked.turn.abort_requested = true;
+            }
+        }
+        self.wake.notify_one();
+    }
+
+    /// 「打断并继续」的宽限期到了、那一轮还没收场的步骤：按已收场处理，接着的话才发得出去。
+    fn expire_interrupts(&self, now: i64) {
+        let due: Vec<(String, String)> = {
+            let rt = self.lock_rt();
+            rt.continuations
+                .iter()
+                .filter(|(_, c)| now.saturating_sub(c.abort_at) >= INTERRUPT_GRACE_MS)
+                .filter_map(|(step_id, _)| {
+                    let (key, tracked) = rt
+                        .sessions
+                        .iter()
+                        .find(|(_, t)| {
+                            t.role == Role::Executor && t.step_id.as_deref() == Some(step_id.as_str())
+                        })?;
+                    let running = tracked.turn.active && tracked.turn.end.is_none();
+                    running.then(|| (step_id.clone(), key.clone()))
+                })
+                .collect()
+        };
+        for (step_id, key) in due {
+            log::info!(
+                "[command-center] 步骤 {step_id} 被打断后 {} 秒仍未收场，按已收场处理、接着发下一轮",
+                INTERRUPT_GRACE_MS / 1000
+            );
+            self.force_turn_end(&key);
+        }
+    }
+
     /// 巡检用的运行态快照：步骤 id ─▶ 追踪信息。
     pub(super) fn tracker_snapshot(&self) -> HashMap<String, TrackedInfo> {
         let rt = self.lock_rt();
@@ -792,6 +871,8 @@ impl CommandCenterService {
         if all.is_empty() {
             return Ok(());
         }
+        // 「打断并继续」的宽限期到了还没收场的，先按已收场处理（下面的纯计算才会看到它）。
+        self.expire_interrupts(self.now());
         // 5. 纯计算：回合结束、看护、依赖、租约。
         let infos = self.tracker_snapshot();
         let plan = engine::plan_tick(&all, &settings, &infos, &open, &held, self.now());

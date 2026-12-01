@@ -3,19 +3,22 @@
 //! 步骤受阻 / 已经有产出后出错 / 返工超限 / 下游被上游挡住 / 运行中被标「疑似卡住」——这些
 //! 原来一律停下来等人（推进 / 重试 / 跳过）。现在引擎先请分派者看一眼，由它判断怎么处置：
 //! 继续等（只有疑似卡住能选）、给执行者补一句话（引擎替它发，等于人点了「推进」）、调整方案
-//! （引擎按它的要求重新分派）、确实要用户决定（附理由）。
+//! （引擎按它的要求重新分派）、打断并继续（只有疑似卡住能选，见下）、确实要用户决定（附理由）。
 //!
 //! 分工不变：语义判断在分派者（模型），预算与状态在引擎（确定性代码）——
 //! - 全托管、智能审核：分派者判断后直接执行；人工审核：只记一条建议，步骤不动；
-//! - 每个步骤最多自动处置 [`MAX_AUTO_HANDLES`] 次（含「继续等」），超了转人；分派者给不出
-//!   意见（出错 / 两次都不是要求的 JSON）也转人；
-//! - 打断仍然只由人决定：这里没有任何中止回合的动作；疑似卡住时的「补一句话」是往进行中
-//!   的回合里插话（引导），不是打断重发；
+//! - 每个步骤最多自动处置 [`MAX_AUTO_HANDLES`] 次（含「继续等」），超了转人；最后一次自动处置
+//!   不能再选「继续等」（再等下去下一步就是转人，等于没处置）；分派者给不出意见（出错 / 两次都
+//!   不是要求的 JSON）也转人；
+//! - 打断只由人和分派者决定，引擎与看护自己不打断：「打断并继续」是分派者判断步骤真卡住了
+//!   （2026-12-01 公司实测「识别到卡住没有自动推进」：执行者发出的一条命令一直不返回，补一句话
+//!   它收不到，原来只能交给人）——引擎按它的判断中止这一轮，紧接着把它的话作为新一轮发到
+//!   同一会话，等于人点了「打断」再点「推进」。卡住永远只是「疑似」，中止与否过的是分派者的判断；
 //! - 分派者答复时人可能已经处理过这一步（状态变了）：引擎先再看一眼，情况不在了就什么都不做。
 //!
 //! 时间线上这几种事件（界面在处理卡上显示最新一条）：`step_auto_wait` / `step_auto_instruct` /
-//! `step_auto_replan` / `step_auto_escalated` / `step_auto_advice` / `step_auto_failed` /
-//! `step_auto_gave_up`。
+//! `step_auto_interrupt` / `step_auto_replan` / `step_auto_escalated` / `step_auto_advice` /
+//! `step_auto_failed` / `step_auto_gave_up`。
 
 use serde::Deserialize;
 
@@ -27,8 +30,13 @@ use super::service::CommandCenterService;
 /// 一个步骤最多自动处置这么多次（含「继续等」）。
 pub(crate) const MAX_AUTO_HANDLES: usize = 2;
 
-/// 算进次数上限的事件（继续等 / 推进 / 调整方案）。
-const COUNTED_EVENT_KINDS: [&str; 3] = ["step_auto_wait", "step_auto_instruct", "step_auto_replan"];
+/// 算进次数上限的事件（继续等 / 推进 / 打断并继续 / 调整方案）。
+const COUNTED_EVENT_KINDS: [&str; 4] = [
+    "step_auto_wait",
+    "step_auto_instruct",
+    "step_auto_interrupt",
+    "step_auto_replan",
+];
 
 /// 为什么要请分派者看这一步（带着当时的现场）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,12 +96,19 @@ impl HandleTrigger {
         }
     }
 
-    /// 这一步能选哪几种处置。
-    fn allowed(&self) -> &'static [HandleAction] {
+    /// 这一步能选哪几种处置。`last_chance`：这是这个步骤最后一次自动处置——之后再出状况就转人，
+    /// 这时疑似卡住不能再选「继续等」（再等一轮就转人了，等于没处置）。
+    fn allowed(&self, last_chance: bool) -> &'static [HandleAction] {
         match self {
+            HandleTrigger::Stuck { .. } if last_chance => &[
+                HandleAction::Instruct,
+                HandleAction::Interrupt,
+                HandleAction::Escalate,
+            ],
             HandleTrigger::Stuck { .. } => &[
                 HandleAction::Wait,
                 HandleAction::Instruct,
+                HandleAction::Interrupt,
                 HandleAction::Escalate,
             ],
             HandleTrigger::Blocked { .. } | HandleTrigger::Failed { .. } => &[
@@ -113,6 +128,9 @@ pub(crate) enum HandleAction {
     Wait,
     /// 给执行者一句话，引擎替它发（等于人点了「推进」）。
     Instruct,
+    /// 打断并继续：引擎中止卡住的那一轮，紧接着把这句话作为新一轮发到同一会话
+    /// （等于人点了「打断」再点「推进」）。只有疑似卡住能选。
+    Interrupt,
     /// 调整方案：引擎按它的要求重新分派。
     Replan,
     /// 确实要用户决定。
@@ -124,6 +142,7 @@ impl HandleAction {
         match self {
             HandleAction::Wait => "wait",
             HandleAction::Instruct => "instruct",
+            HandleAction::Interrupt => "interrupt",
             HandleAction::Replan => "replan",
             HandleAction::Escalate => "escalate",
         }
@@ -149,6 +168,10 @@ impl HandleDecision {
                 "给执行者补一句「{}」",
                 truncate_chars(&self.instruction, 300)
             ),
+            HandleAction::Interrupt => format!(
+                "打断这一轮并让它继续：「{}」",
+                truncate_chars(&self.instruction, 300)
+            ),
             HandleAction::Replan => format!("调整方案：{}", truncate_chars(&self.instruction, 300)),
             HandleAction::Escalate => format!("需要你来决定：{}", self.reason),
         }
@@ -165,12 +188,13 @@ struct HandleDoc {
     reason: String,
 }
 
-/// 从分派者的回复里解析出处置。认不出的 action、`instruct` / `replan` 没带指令 → `None`。
+/// 从分派者的回复里解析出处置。认不出的 action、`instruct` / `interrupt` / `replan` 没带指令 → `None`。
 pub(crate) fn parse_handle(text: &str) -> Option<HandleDecision> {
     let doc: HandleDoc = prompts::parse_json(text)?;
     let action = match doc.action.trim().to_lowercase().as_str() {
         "wait" | "keep_waiting" | "continue" => HandleAction::Wait,
         "instruct" | "advance" | "follow_up" | "steer" => HandleAction::Instruct,
+        "interrupt" | "interrupt_and_continue" | "restart" => HandleAction::Interrupt,
         "replan" | "adjust_plan" | "modify_plan" => HandleAction::Replan,
         "escalate" | "needs_user" | "ask_user" => HandleAction::Escalate,
         _ => return None,
@@ -180,8 +204,10 @@ pub(crate) fn parse_handle(text: &str) -> Option<HandleDecision> {
         instruction: doc.instruction.trim().to_string(),
         reason: doc.reason.trim().to_string(),
     };
-    if matches!(action, HandleAction::Instruct | HandleAction::Replan)
-        && decision.instruction.is_empty()
+    if matches!(
+        action,
+        HandleAction::Instruct | HandleAction::Interrupt | HandleAction::Replan
+    ) && decision.instruction.is_empty()
     {
         return None;
     }
@@ -189,6 +215,9 @@ pub(crate) fn parse_handle(text: &str) -> Option<HandleDecision> {
 }
 
 /// 给分派者看的现场。`dependents`：还等着这一步的下游步骤标题（受阻 / 失败时提醒分派者一并考虑）。
+/// `last_chance`：这是这个步骤最后一次自动处置（见 [`HandleTrigger::allowed`]）。`now`：现在几点
+/// （写「距离最近一条真实进展多久」用）。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_prompt(
     task: &Task,
     step: &Step,
@@ -197,6 +226,8 @@ pub(crate) fn handle_prompt(
     threshold_secs: u64,
     dependents: &[String],
     corrective: Option<&str>,
+    last_chance: bool,
+    now: i64,
 ) -> String {
     let mut out = String::from(
         "你是任务分派者。一个步骤出了状况，现在要停下来等人处理；先请你判断怎么处置。\n",
@@ -223,7 +254,19 @@ pub(crate) fn handle_prompt(
                 for item in recent_progress {
                     out.push_str(&format!("- {}\n", truncate_chars(&item.text, 200)));
                 }
+                // 上面的「已经 N 秒」是从上一次「继续等」重新计时的；这里另给从最近一条真实进展
+                // 算起的总时长——最后一次判断时要知道它前后一共停了多久。
+                if let Some(last) = recent_progress.last() {
+                    let since = now.saturating_sub(last.at).max(0) / 1000;
+                    out.push_str(&format!(
+                        "距离最近一条真实进展已经 {since} 秒（上面那个数是从上一次「继续等」重新计时的）。\n"
+                    ));
+                }
             }
+            out.push_str(
+                "它多半正停在最近这一步上等结果：一条不会自己返回的命令（等输入、起了不退出的服务、卡在网络或连接上）\n\
+                 时，往这一轮里补一句话它也收不到——只能打断这一轮再让它继续。\n",
+            );
         }
         HandleTrigger::Blocked {
             question,
@@ -262,14 +305,18 @@ pub(crate) fn handle_prompt(
             titles.join("、")
         ));
     }
+    let allowed = trigger.allowed(last_chance);
     out.push_str("\n【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）\n");
-    for action in trigger.allowed() {
+    for action in allowed {
         out.push_str(match action {
             HandleAction::Wait => {
                 "{\"action\": \"wait\", \"instruction\": \"\", \"reason\": \"为什么判断它还在正常进行\"}\n"
             }
             HandleAction::Instruct => {
                 "{\"action\": \"instruct\", \"instruction\": \"给执行者的一句话：告诉它该怎么做、缺的信息是什么\", \"reason\": \"为什么补这一句就能继续\"}\n"
+            }
+            HandleAction::Interrupt => {
+                "{\"action\": \"interrupt\", \"instruction\": \"打断后让它怎么继续：换一种做法、跳过卡住的那一步、先别做哪件事\", \"reason\": \"为什么判断它真的卡住了\"}\n"
             }
             HandleAction::Replan => {
                 "{\"action\": \"replan\", \"instruction\": \"怎么调整方案：改哪些步骤、依赖怎么改\", \"reason\": \"为什么原方案走不通\"}\n"
@@ -279,13 +326,29 @@ pub(crate) fn handle_prompt(
             }
         });
     }
-    out.push_str(
-        "\n【判定规则】\n\
+    out.push_str(match trigger {
+        HandleTrigger::Stuck { .. } if last_chance => {
+            "\n【判定规则】\n\
+- 这一步已经自动处置过一次，这是最后一次自动处置：之后它再出状况就要交给用户了，所以这次不能再选 wait，必须给出真正的处置。\n\
+- 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。\n\
+- 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。\n\
+- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n"
+        }
+        HandleTrigger::Stuck { .. } => {
+            "\n【判定规则】\n\
+- 等的时间不长、这一步本来就有要跑很久的命令（编译、全量测试、等待窗口）：选 wait。\n\
+- 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。\n\
+- 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。\n\
+- 这一步依赖的东西确实没了：选 escalate 说明情况（疑似卡住不能调整方案）。\n\
+- 拿不准就别选 wait；涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n"
+        }
+        _ => {
+            "\n【判定规则】\n\
 - 缺的只是一句明确的指示、一个可以自己做的决定：选 instruct，把话说具体。\n\
 - 这一步依赖的东西确实没了：选 replan。\n\
-- 只有疑似卡住可以选 wait；拿不准就别选它。\n\
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n",
-    );
+- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n"
+        }
+    });
     if let Some(note) = corrective {
         out.push_str(&format!("\n（{note}）"));
     }
@@ -390,6 +453,9 @@ impl CommandCenterService {
         let mut decision = None;
         let mut failure = String::new();
         let mut corrective: Option<String> = None;
+        // 这是这个步骤最后一次自动处置（再出状况就转人）：疑似卡住不能再选「继续等」。
+        let last_chance = counted + 1 >= MAX_AUTO_HANDLES;
+        let now = self.now();
         for _ in 0..2u32 {
             let prompt = handle_prompt(
                 &task,
@@ -399,13 +465,15 @@ impl CommandCenterService {
                 threshold_secs,
                 &dependents,
                 corrective.as_deref(),
+                last_chance,
+                now,
             );
             match self
                 .ask_dispatcher(&task, DispatcherTurn::HANDLE, Some(&step.id), prompt)
                 .await
             {
                 Ok(text) => match parse_handle(&text) {
-                    Some(parsed) if trigger.allowed().contains(&parsed.action) => {
+                    Some(parsed) if trigger.allowed(last_chance).contains(&parsed.action) => {
                         decision = Some(parsed);
                         break;
                     }
@@ -414,7 +482,7 @@ impl CommandCenterService {
                         corrective = Some(format!(
                             "上一次回复里的 action 不是这一步能选的（只能是 {}），请重新输出一个 JSON 对象。",
                             trigger
-                                .allowed()
+                                .allowed(last_chance)
                                 .iter()
                                 .map(|a| a.as_str())
                                 .collect::<Vec<_>>()
@@ -424,7 +492,7 @@ impl CommandCenterService {
                     None => {
                         failure = "分派者的处置意见无法识别".to_string();
                         corrective = Some(
-                            "上一次回复不是要求的 JSON 对象（action 只能是 wait / instruct / replan / escalate；instruct 与 replan 必须带 instruction），请只输出一个 JSON 对象。"
+                            "上一次回复不是要求的 JSON 对象（action 只能是 wait / instruct / interrupt / replan / escalate；instruct、interrupt 与 replan 必须带 instruction），请只输出一个 JSON 对象。"
                                 .to_string(),
                         );
                     }
@@ -544,6 +612,26 @@ impl CommandCenterService {
                     }
                 }
             }
+            HandleAction::Interrupt => {
+                let instruction = decision.instruction.clone();
+                let idle_secs = match &trigger {
+                    HandleTrigger::Stuck { idle_secs } => *idle_secs,
+                    _ => 0,
+                };
+                self.interrupt_and_continue(&now_step, &now_task, &instruction, idle_secs)
+                    .await;
+                let _ = self
+                    .push_event(event(
+                        "step_auto_interrupt",
+                        format!(
+                            "{}{}，分派者判断它卡住了，打断这一轮并让它继续（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}",
+                            now_step.label(),
+                            trigger.noun(),
+                            truncate_chars(&decision.reason, 300)
+                        ),
+                    ))
+                    .await;
+            }
             HandleAction::Replan => {
                 let instruction = decision.instruction.clone();
                 let task_id = now_task.id.clone();
@@ -623,6 +711,12 @@ mod tests {
         // 前后带解释文字、action 的大小写不同也认。
         let noisy = "好的，我的判断是：\n{\"action\": \"Escalate\", \"reason\": \"要用户提供口令\"}\n以上。";
         assert_eq!(parse_handle(noisy).unwrap().action, HandleAction::Escalate);
+        // 打断并继续：带指令才认。
+        let interrupt = r#"{"action": "interrupt", "instruction": "跳过那步检查，直接改配置", "reason": "命令在等输入"}"#;
+        let parsed = parse_handle(interrupt).unwrap();
+        assert_eq!(parsed.action, HandleAction::Interrupt);
+        assert_eq!(parsed.instruction, "跳过那步检查，直接改配置");
+        assert!(parsed.advice().starts_with("打断这一轮并让它继续：「跳过那步检查"));
     }
 
     #[test]
@@ -632,6 +726,11 @@ mod tests {
             parse_handle(r#"{"action": "instruct", "reason": "x"}"#),
             None,
             "instruct 没带指令"
+        );
+        assert_eq!(
+            parse_handle(r#"{"action": "interrupt", "reason": "卡住了"}"#),
+            None,
+            "interrupt 没带指令：打断之后不知道让它怎么继续"
         );
         assert_eq!(
             parse_handle(r#"{"action": "replan", "instruction": "  "}"#),
@@ -745,9 +844,12 @@ mod tests {
             600,
             &["验收".to_string()],
             None,
+            false,
+            0,
         );
         assert!(stuck.contains("\"action\": \"wait\""));
         assert!(stuck.contains("\"action\": \"instruct\""));
+        assert!(stuck.contains("\"action\": \"interrupt\""));
         assert!(
             !stuck.contains("\"action\": \"replan\""),
             "疑似卡住不能调整方案"
@@ -757,6 +859,25 @@ mod tests {
             stuck.contains("还等着这一步的步骤有「验收」"),
             "提示词里要写明下游步骤"
         );
+
+        // 最后一次自动处置：不能再选「继续等」——再等一轮就转人了，等于没处置。
+        let last = handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Stuck { idle_secs: 700 },
+            &[],
+            600,
+            &[],
+            None,
+            true,
+            0,
+        );
+        assert!(
+            !last.contains("\"action\": \"wait\""),
+            "最后一次自动处置不列「继续等」"
+        );
+        assert!(last.contains("\"action\": \"interrupt\""));
+        assert!(last.contains("这是最后一次自动处置"));
 
         let deps = handle_prompt(
             &task,
@@ -769,6 +890,8 @@ mod tests {
             600,
             &[],
             None,
+            false,
+            0,
         );
         assert!(deps.contains("\"action\": \"replan\""));
         assert!(
@@ -787,8 +910,12 @@ mod tests {
             600,
             &[],
             Some("上一次回复不是 JSON"),
+            false,
+            0,
         );
         assert!(blocked.contains("用哪个口令") && blocked.contains("STEP_RESULT: blocked"));
         assert!(blocked.contains("（上一次回复不是 JSON）"));
+        // 打断并继续只有疑似卡住能选：受阻的处置里不列它。
+        assert!(!blocked.contains("\"action\": \"interrupt\""));
     }
 }
