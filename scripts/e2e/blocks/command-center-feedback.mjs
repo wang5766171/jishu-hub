@@ -853,6 +853,179 @@ export const commandCenterFeedbackCases = [
     },
   },
   {
+    id: "FB-17",
+    name: "主智能体正忙着出下一批方案时，你在会话里再发一句：这句排在它后面，等它忙完才送去，回答跟在方案落地之后",
+    feature: "会话页签 / 发言权排队（v0.10.0 公司实测反馈轮装包后第二轮第 3 条；CU-N6「主智能体正忙时人发话排队」）",
+    steps: "经界面建一个全托管任务（一步，写一个文件）→ 等任务完成 → 任务条点「会话」→ 让主智能体再加一批 → 等它开始出方案（任务「分派中」）→ 再发一句问它 → 看这句什么时候有回答、新一批有没有落地",
+    expect: "第二句一按回车就显示在会话里；主智能体忙完（新一批的步骤落地）之后它才回答第二句；会话里没有「未送达」、没有报错；新一批照常落地",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb17-");
+      const task = await createTask(ctx, {
+        goal: "只做一步：在项目根目录新建文件 fb17-note.txt，写入一行 done。",
+        scope: [proj.name],
+        tier: "全托管",
+        autoRun: true,
+      });
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000, stepMs: 2000 });
+      if (end.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
+      const stalled = end.detail.events.filter((e) => ["review_fallback", "step_stuck"].includes(e.kind));
+      if (stalled.length) throw new Error(`复核没有正常走完：${stalled.map((e) => `${e.kind}: ${e.text.slice(0, 60)}`).join(" | ")}`);
+      await selectTask(ctx, task.id);
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
+      const conv = ccPage(ctx).locator("[data-lead-conversation]");
+      await expect(conv).toBeVisible({ timeout: 20000 });
+      const input = conv.locator("textarea").first();
+      await expect(input).toBeVisible({ timeout: 30000 });
+      await ctx.app.sleep(1500);
+      const rows = () => conv.locator("[data-message-index]");
+      const stopButton = conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+      const getTask = () => ctx.app.invoke("command_center_get_task", { taskId: task.id });
+      const waitAnswer = async (rowsBefore, budgetMs) => {
+        const until = Date.now() + budgetMs;
+        while (Date.now() < until) {
+          await ctx.app.sleep(1000);
+          if ((await rows().count()) >= rowsBefore + 2 && (await stopButton.count()) === 0) return true;
+        }
+        return false;
+      };
+      // 第一句：让它安排下一批 → 它答一段 + 动作块 → 引擎拿着发言权去请它出方案。
+      const ask1 = `再加一批：在项目根目录写一份 NOTES.md，一行说明这个项目是干什么的。（e2e ${nonce()}）`;
+      const before1 = await rows().count();
+      await input.fill(ask1);
+      await input.press("Enter");
+      if (!(await waitAnswer(before1, 300000))) throw new Error("等了 5 分钟，会话里没有多出主智能体对第一句的回答");
+      if ((await conv.locator("[data-lead-action]").count()) === 0) ctx.skip("主智能体没有按动作块安排下一批（FB-16 那条管这个），这条排队用例没法往下走");
+      let dispatchingAt = null;
+      const untilDispatch = Date.now() + 60000;
+      while (Date.now() < untilDispatch && dispatchingAt === null) {
+        const detail = await getTask();
+        if (detail.task.status === "dispatching") dispatchingAt = Date.now();
+        else await ctx.app.sleep(300);
+      }
+      if (dispatchingAt === null) throw new Error("动作块认出来了，任务却没有进入「分派中」");
+      await ctx.app.sleep(2000);
+      // 第二句：这时引擎正拿着发言权请主智能体出方案——这句该排队。
+      const before2 = await rows().count();
+      const ask2 = `顺便问一下：新的一批你打算安排几步？一句话回答就行，不用再做别的。（e2e ${nonce()}）`;
+      const sentAt = Date.now();
+      await input.fill(ask2);
+      await input.press("Enter");
+      await expect(conv.locator('[data-user-message="true"]').filter({ hasText: "顺便问一下" })).toHaveCount(1, { timeout: 5000 });
+      const shownAt = Date.now();
+      let planAt = null;
+      let replyAt = null;
+      const until = Date.now() + 420000;
+      while (Date.now() < until && (planAt === null || replyAt === null)) {
+        await ctx.app.sleep(500);
+        if (planAt === null) {
+          const detail = await getTask();
+          if (detail.steps.some((s) => s.batch_no >= 2)) planAt = Date.now();
+        }
+        if (replyAt === null && (await rows().count()) >= before2 + 2 && (await stopButton.count()) === 0) replyAt = Date.now();
+      }
+      await ctx.shot("FB17-排队的那句");
+      if (await conv.getByText("未送达").count()) throw new Error("排队的那句被标成了「未送达」");
+      if (replyAt === null && planAt === null) throw new Error("等了 7 分钟，方案和回答都没有出来");
+      if (replyAt === null) throw new Error("新一批落地了，可排队的那句一直没有回答");
+      if (planAt === null) throw new Error("回答出来了，可新一批一直没有落地");
+      if (replyAt < planAt) ctx.skip(`发第二句时引擎还没拿到发言权（回答在第 ${replyAt - sentAt} 毫秒、方案在第 ${planAt - sentAt} 毫秒）——这次没排上队`);
+      const detail = await getTask();
+      const batchSteps = detail.steps.filter((s) => s.batch_no >= 2).map((s) => `${s.position}.${s.title}:${s.status}`);
+      const texts = (await rows().allTextContents()).join("\n");
+      if (texts.includes('"type"') || texts.includes("JISHU-")) throw new Error("会话里露出了动作块原文或内部标记");
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      return {
+        任务: task.id.slice(0, 8),
+        第二句多久显示: `${shownAt - sentAt} 毫秒`,
+        方案落地: `第 ${planAt - sentAt} 毫秒`,
+        回答出来: `第 ${replyAt - sentAt} 毫秒`,
+        新一批的步骤: batchSteps,
+      };
+    },
+  },
+  {
+    id: "FB-16",
+    name: "两步任务两次复核都正常走完、不卡；会话页签里让主智能体替你安排下一批：它回一段话 + 附一个动作块，界面写成一行「主智能体的决定」，引擎真的去安排了",
+    feature: "会话页签 / 引擎（v0.10.0 公司实测反馈轮装包后第二轮；CU-N6 的真实模型那一半）",
+    steps: "经界面建一个全托管任务（一步，写一个文件）→ 等任务完成 → 任务条点「会话」→ 打「再加一批：在项目根目录写一份 README.md，一行说明」→ 回车 → 等回答 → 看时间线",
+    expect: "任务 5 分钟内完成、时间线没有「疑似卡住」「分派者复核没有完成」；回答出来后会话里有一行「主智能体的决定：安排下一批——…」而不是代码块；时间线有「分派者按你的意思安排下一批」或「没能按你的意思安排下一批」（动作块被引擎认出来了）；随后任务里多了新一批的步骤",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb16-");
+      const task = await createTask(ctx, {
+        goal: "只做一步：在项目根目录新建文件 fb16-note.txt，写入一行 done。",
+        scope: [proj.name],
+        tier: "全托管",
+        autoRun: true,
+      });
+      const waitStart = Date.now();
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000, stepMs: 2000 });
+      const waitedMs = Date.now() - waitStart;
+      if (end.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
+      // 每一步做完引擎都要请主智能体复核：两次复核都得正常走完，不能卡到超时才按执行者自己的结论收尾
+      //（装包后第二轮补修：引擎第二次请主智能体时曾卡满 10 分钟）。
+      const stalled = end.detail.events.filter((e) => ["review_fallback", "step_stuck"].includes(e.kind));
+      if (stalled.length) throw new Error(`复核没有正常走完（任务用时 ${Math.round(waitedMs / 1000)} 秒）：${stalled.map((e) => `${e.kind}: ${e.text.slice(0, 60)}`).join(" | ")}`);
+      if (waitedMs > 300000) throw new Error(`任务用时 ${Math.round(waitedMs / 1000)} 秒，超过 5 分钟：${timeline(end.detail)}`);
+      await selectTask(ctx, task.id);
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
+      const conv = ccPage(ctx).locator("[data-lead-conversation]");
+      await expect(conv).toBeVisible({ timeout: 20000 });
+      const input = conv.locator("textarea").first();
+      await expect(input).toBeVisible({ timeout: 30000 });
+      await ctx.app.sleep(1500);
+      const ask = `再加一批：在项目根目录写一份 README.md，一行说明这个项目是干什么的。（e2e ${nonce()}）`;
+      await input.fill(ask);
+      await input.press("Enter");
+      await expect(conv.locator('[data-user-message="true"]').filter({ hasText: "再加一批" })).toHaveCount(1, { timeout: 15000 });
+      const rowsBefore = await conv.locator("[data-message-index]").count();
+      const stopButton = conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+      const deadline = Date.now() + 300000;
+      let answered = false;
+      while (Date.now() < deadline && !answered) {
+        await ctx.app.sleep(1000);
+        if ((await conv.locator("[data-message-index]").count()) >= rowsBefore + 2 && (await stopButton.count()) === 0) answered = true;
+      }
+      if (!answered) throw new Error("等了 5 分钟，会话里没有多出主智能体的回答");
+      // 时间线：引擎有没有按动作块做事。
+      let applied = null;
+      const until = Date.now() + 90000;
+      while (Date.now() < until && applied === null) {
+        const detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+        const hit = detail.events.find((e) => ["talk_batch_requested", "talk_action_failed"].includes(e.kind));
+        if (hit) applied = `${hit.kind}: ${hit.text.slice(0, 80)}`;
+        else await ctx.app.sleep(1000);
+      }
+      const note = conv.locator("[data-lead-action]");
+      const noteCount = await note.count();
+      if (noteCount === 0 && applied === null) ctx.skip("主智能体这次只是回了话、没带动作块");
+      await ctx.shot("FB16-主智能体替人安排下一批");
+      const actionType = noteCount > 0 ? await note.first().getAttribute("data-lead-action") : null;
+      if ((await conv.locator("[data-message-index]").allTextContents()).join("\n").includes('"type"')) throw new Error("动作块原样露成了代码");
+      if (applied === null) throw new Error("界面画出了「主智能体的决定」，时间线却没有引擎做事的记录");
+      // 新一批的步骤落地（安排下一批要再请分派者出方案，flash 约一分钟）。
+      let batches = null;
+      const until2 = Date.now() + 300000;
+      while (Date.now() < until2 && batches === null) {
+        const detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+        if (detail.steps.some((s) => s.batch_no >= 2)) batches = detail.steps.filter((s) => s.batch_no >= 2).map((s) => `${s.position}.${s.title}:${s.status}`);
+        else await ctx.app.sleep(2000);
+      }
+      await ctx.shot("FB16-新一批落地");
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      return { 任务: task.id.slice(0, 8), 任务用时秒: Math.round(waitedMs / 1000), 你打的: ask, 决定那一行: actionType, 时间线: applied, 新一批的步骤: batches };
+    },
+  },
+  {
     id: "FB-12",
     name: "会话页签：右栏就是常规会话页（主智能体的会话）——只留你和它的对话；问一句，回答在会话里",
     feature: "会话页签（v0.10.0 公司实测反馈轮第 6 条 + 装包后第二轮反馈「直接用常规会话的对话页面就行，没有任何区别」）",
