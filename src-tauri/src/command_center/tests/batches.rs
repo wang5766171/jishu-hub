@@ -139,7 +139,7 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
     assert_eq!(store.list_tasks().unwrap().len(), 2, "任务都在");
-    let mut back = store.get_step("t-done-s1").unwrap();
+    let back = store.get_step("t-done-s1").unwrap();
     assert_eq!(back.result_summary.as_deref(), Some("做完了"));
     assert_eq!(back.batch_no, 1, "存量步骤归第 1 批");
     assert_eq!(back, step, "存量步骤其余字段原样");
@@ -323,7 +323,7 @@ async fn adding_a_batch_to_a_done_task_briefs_the_dispatcher_with_everything_bef
 
     // BU-6 / BU-7：跑起来，执行者拿得到前情。
     h.tick().await;
-    let key = h.step_key(&merged).await;
+    let _key = h.step_key(&merged).await;
     let message = h.executor_message("合并文件");
     assert!(
         message.contains("【前情】"),

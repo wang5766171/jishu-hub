@@ -169,7 +169,7 @@ fn spawn_pi_rpc_session_inner(
     let (stderr_done_tx, stderr_done_rx) = tokio::sync::watch::channel(false);
     if let Some(stderr_stream) = stderr {
         let stderr_buf_clone = stderr_buf.clone();
-        let mut stderr_done_tx = stderr_done_tx;
+        let stderr_done_tx = stderr_done_tx;
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr_stream).lines();
             while let Ok(Some(line)) = reader.next_line().await {
