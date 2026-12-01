@@ -183,9 +183,11 @@ describe("悬浮窗内容", () => {
 });
 
 describe("插件描述符与会话页接线", () => {
-  it("一个带文字的头部入口 + 一个悬浮的停靠面板，都是同一个插件 id", () => {
+  // v0.10.0 装包后第三轮反馈（用户：「导出会话按钮旁边还有一个记忆按钮，这个记忆按钮去掉即可，记忆已经
+  // 集成到悬浮插件里了」）：会话头的入口按钮去掉，只剩一个悬浮的停靠面板，入口归能力中心。
+  it("只有一个悬浮的停靠面板，没有会话头入口；插件 id 不变", () => {
     const mounts = dialogMemoryPlugin.mounts;
-    expect(mounts.find((m) => m.kind === "header-action")).toMatchObject({ labelFallback: "对话记忆" });
+    expect(mounts.find((m) => m.kind === "header-action")).toBeUndefined();
     expect(mounts.find((m) => m.kind === "dock-panel")).toMatchObject({ titleFallback: "对话记忆", defaultSlot: "float" });
     expect(DIALOG_MEMORY_PLUGIN_ID).toBe("session.dialog-memory");
     const registry = readFileSync(join(__dirname, "..", "session-kernel", "plugins", "registry.ts"), "utf-8");

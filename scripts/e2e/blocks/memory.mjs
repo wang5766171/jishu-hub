@@ -216,12 +216,27 @@ async function forgetMemories(ctx, projectOf) {
 // ── 会话头 / 钉住页面 ──
 const messageRows = (ctx) => ctx.page.locator('[data-turn-scope="main"] [data-message-index]');
 const pinnedPage = (ctx) => ctx.page.locator("[data-session-pinned-page]");
-/** 会话头的「对话记忆」入口（v0.10.0 公司实测反馈轮第 3 条：原来两个小图标徽标换成它）。 */
-const dialogMemoryEntry = (ctx) => ctx.page.getByRole("button", { name: "对话记忆", exact: true }).first();
+/**
+ * 「对话记忆」的入口：能力中心里的卡片（v0.10.0 装包后第三轮反馈：会话头那个按钮去掉了——用户
+ * 「这个记忆按钮去掉即可，记忆已经集成到悬浮插件里了」；入口归能力中心）。
+ */
+const sessionHubButton = (ctx) => ctx.page.locator("button[aria-label='能力中心']");
+const dialogMemoryEntry = (ctx) =>
+  ctx.page.locator("[data-session-hub-list] button[title='对话记忆'], button[data-session-hub-entry='session.dialog-memory']").first();
 const dialogMemoryPanel = (ctx) => ctx.page.locator("[data-dialog-memory]");
-/** 点入口打开「对话记忆」悬浮窗。 */
+/** 会话头上不该再有「对话记忆」按钮（去掉之后任何地方点开了它，这个都还能查）。 */
+const dialogMemoryHeaderButton = (ctx) => ctx.page.getByRole("button", { name: "对话记忆", exact: true });
+/** 从能力中心点卡片打开「对话记忆」悬浮窗（和用户一样：先点能力中心，再点卡片）。
+ *  能力中心按钮在有面板展开着（如自动弹开的对话记忆之外的悬浮窗）时第一下是收起它，第二下才弹清单——最多点三下。 */
 async function openDialogMemory(ctx) {
-  await dialogMemoryEntry(ctx).click();
+  if (!(await dialogMemoryPanel(ctx).count())) {
+    for (let i = 0; i < 3 && !(await dialogMemoryEntry(ctx).count()); i++) {
+      await sessionHubButton(ctx).click();
+      await ctx.app.sleep(700);
+    }
+    await expect(dialogMemoryEntry(ctx)).toBeVisible({ timeout: 6000 });
+    await dialogMemoryEntry(ctx).click();
+  }
   await expect(dialogMemoryPanel(ctx)).toBeVisible({ timeout: 8000 });
 }
 /** 收起悬浮窗（面板壳上的「收起为胶囊」，和人一样；入口只负责打开）。 */
@@ -1312,12 +1327,12 @@ const mgBlocks = [
 const mgBlocks2 = [
   {
     id: "MG-10",
-    name: "会话头「对话记忆」入口与悬浮窗",
-    feature: "对话记忆（v0.10.0 公司实测反馈轮第 3 条，裁决「甲」= 右上角悬浮窗）",
-    steps: "打开一个已有会话 → 头部有带文字的「对话记忆」、没有原来两个小图标 → 记下消息列位置 → 点入口 → 悬浮窗：记忆库条数与前几条、本会话钉住列表 → 再量消息列位置 → 点「进入记忆菜单」看落点",
-    expect: "入口带文字；悬浮窗盖在会话区上、消息列不左移；条数 = 全局 + 当前项目两层记忆文件数（= memory_counts）；最多列 5 条；「进入记忆菜单」落到记忆与进化页的「项目记忆」· 当前项目",
+    name: "能力中心「对话记忆」卡片与悬浮窗（会话头不再有记忆按钮）",
+    feature: "对话记忆（v0.10.0 公司实测反馈轮第 3 条，裁决「甲」= 右上角悬浮窗；装包后第三轮反馈：会话头的按钮去掉，入口归能力中心）",
+    steps: "打开一个已有会话 → 会话头没有「对话记忆」按钮、也没有原来两个小图标 → 记下消息列位置 → 点右上角能力中心 → 点「对话记忆」卡片 → 悬浮窗：记忆库条数与前几条、本会话钉住列表 → 再量消息列位置 → 点「进入记忆菜单」看落点",
+    expect: "会话头没有记忆按钮；卡片能打开悬浮窗；悬浮窗盖在会话区上、消息列不左移；条数 = 全局 + 当前项目两层记忆文件数（= memory_counts）；最多列 5 条；「进入记忆菜单」落到记忆与进化页的「项目记忆」· 当前项目",
     needs: "none",
-    // 判别线：入口不带文字 / 原来的小图标还在 / 条数与磁盘或读命令对不上 / 列超过 5 条 / 消息列左移了 / 落点不是当前项目的项目记忆 —— 会红
+    // 判别线：会话头还有「对话记忆」按钮 / 能力中心里没有这张卡、点了开不出悬浮窗 / 原来的小图标还在 / 条数与磁盘或读命令对不上 / 列超过 5 条 / 消息列左移了 / 落点不是当前项目的项目记忆 —— 会红
     run: async (ctx) => {
       const { page } = ctx;
       const found = await openSessionWithMessages(ctx, 1);
@@ -1327,7 +1342,7 @@ const mgBlocks2 = [
       const topicCount = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".md") && !RESERVED.has(f.toLowerCase())).length : 0);
       const onDisk = topicCount(MEM_DIR) + (projectDir ? topicCount(projectDir) : 0);
       const counts = await ctx.app.invoke("memory_counts", info?.path ? { projectPath: info.path } : {}).catch(() => null);
-      await expect(dialogMemoryEntry(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(dialogMemoryHeaderButton(ctx)).toHaveCount(0);
       await expect(page.locator("button[data-pin-badge], button[data-memory-badge]")).toHaveCount(0);
       const columnX = async () => {
         const row = messageRows(ctx).first();
