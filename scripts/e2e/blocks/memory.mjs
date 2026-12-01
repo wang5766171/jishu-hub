@@ -224,8 +224,13 @@ const sessionHubButton = (ctx) => ctx.page.locator("button[aria-label='能力中
 const dialogMemoryEntry = (ctx) =>
   ctx.page.locator("[data-session-hub-list] button[title='对话记忆'], button[data-session-hub-entry='session.dialog-memory']").first();
 const dialogMemoryPanel = (ctx) => ctx.page.locator("[data-dialog-memory]");
-/** 会话头上不该再有「对话记忆」按钮（去掉之后任何地方点开了它，这个都还能查）。 */
-const dialogMemoryHeaderButton = (ctx) => ctx.page.getByRole("button", { name: "对话记忆", exact: true });
+/** 会话头那一行上的按钮（无障碍名 / 提示 / 文字）。只看会话头：悬浮窗收起后的胶囊也叫「对话记忆」，
+ *  它画在能力中心旁、不在会话头里，不算「会话头的记忆按钮」。找不到会话头 → null。 */
+const sessionHeaderButtons = (ctx) =>
+  ctx.page.evaluate(() => {
+    const header = [...document.querySelectorAll('div[class*="h-[44px]"][class*="px-5"]')].find((d) => !d.closest("[data-right-sidebar]"));
+    return header ? [...header.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || (b.textContent || "").trim() || "") : null;
+  });
 /** 从能力中心点卡片打开「对话记忆」悬浮窗（和用户一样：先点能力中心，再点卡片）。
  *  能力中心按钮在有面板展开着（如自动弹开的对话记忆之外的悬浮窗）时第一下是收起它，第二下才弹清单——最多点三下。 */
 async function openDialogMemory(ctx) {
@@ -1342,8 +1347,18 @@ const mgBlocks2 = [
       const topicCount = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".md") && !RESERVED.has(f.toLowerCase())).length : 0);
       const onDisk = topicCount(MEM_DIR) + (projectDir ? topicCount(projectDir) : 0);
       const counts = await ctx.app.invoke("memory_counts", info?.path ? { projectPath: info.path } : {}).catch(() => null);
-      await expect(dialogMemoryHeaderButton(ctx)).toHaveCount(0);
+      const headerButtons = await sessionHeaderButtons(ctx);
+      if (!headerButtons) throw new Error("找不到会话头（带 h-[44px] px-5 的那一行）");
+      if (headerButtons.some((t) => t.includes("对话记忆"))) throw new Error(`会话头还有记忆按钮：${headerButtons.join(",")}`);
       await expect(page.locator("button[data-pin-badge], button[data-memory-badge]")).toHaveCount(0);
+      // 起始状态要干净：右侧栏（产物中心 / 日志中心）要是还开着（上一块留下的），内容区被顶窄、消息列偏左；
+      // 点开悬浮窗时产品会按「一次只显示一个」把右侧栏收掉，消息列就回到居中位置——那是起始状态不干净，
+      // 不是悬浮窗把消息列挤动了。先像人一样把右侧栏收起来再量。
+      if (await page.locator("[data-right-sidebar] [data-right-sidebar-collapse]").count()) {
+        await page.locator("[data-right-sidebar] [data-right-sidebar-collapse]").first().click();
+        await expect(page.locator("[data-right-sidebar]")).toHaveCount(0, { timeout: 6000 });
+        await ctx.app.sleep(400);
+      }
       const columnX = async () => {
         const row = messageRows(ctx).first();
         return row.count() ? Math.round((await row.boundingBox())?.x ?? -1) : -1;
@@ -1361,7 +1376,7 @@ const mgBlocks2 = [
       await expect(page.locator("[data-memory-project-view]")).toBeVisible({ timeout: 8000 });
       const viewPath = await page.locator("[data-memory-project-view]").getAttribute("data-memory-project-view");
       await ctx.shot("MG10-进入记忆菜单落点");
-      const facts = { 会话: found.title.slice(0, 20), 磁盘条数: onDisk, memory_counts: counts, 悬浮窗条数: countsText.trim(), 列出条数: Math.min(5, onDisk), 消息列x: `${beforeX} → ${afterX}`, 落点页签: selectedTab.trim(), 落点项目: viewPath };
+      const facts = { 会话: found.title.slice(0, 20), 会话头按钮: headerButtons, 磁盘条数: onDisk, memory_counts: counts, 悬浮窗条数: countsText.trim(), 列出条数: Math.min(5, onDisk), 消息列x: `${beforeX} → ${afterX}`, 落点页签: selectedTab.trim(), 落点项目: viewPath };
       if (counts && counts.global + counts.project !== onDisk) throw new Error(`memory_counts（${JSON.stringify(counts)}）与磁盘文件数（${onDisk}）对不上`);
       if (!countsText.includes(String(onDisk === 0 ? 0 : "")) && !new RegExp(`全局\\s*${counts?.global}\\s*·\\s*项目\\s*${counts?.project}`).test(countsText)) throw new Error(`悬浮窗的条数「${countsText}」与 memory_counts（${JSON.stringify(counts)}）对不上`);
       if (beforeX >= 0 && afterX !== beforeX) throw new Error(`悬浮窗打开后消息列左移了：${beforeX} → ${afterX}`);
