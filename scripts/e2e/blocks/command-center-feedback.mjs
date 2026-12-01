@@ -7,6 +7,7 @@
  *   常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。
  * - FB-19（要模型，经界面建真实任务）= CC-J2：步骤在后台跑着、人没在它的会话页上，之后点「进入会话」，页面按进行中
  *   显示（用户：「任务中的步骤会自己停……会话已经结束了，实际也没有完成」——其实是它发出的命令一直没返回）。
+ * - FB-20（不需要模型）= CC-J1 的免模型版：用档案里现成的任务量会话页签铺满，装了新包之后的冒烟用。
  * - FB-1（不需要模型）= CC-F1：点「新建任务」后，点列表里刚才那个任务回得去（第 5 条）。
  * - FB-2（要模型）= CC-F2 + CU-F7 + CC-G3：回合在后台跑时切换访问权限档位，回合不被打断（第 6 点裁决）；
  *   输出中切到管理页再回来，用户消息还在（需求4）。
@@ -82,6 +83,64 @@ async function switchTierFromIdlePage(ctx) {
   ctx.state.accessRestore = { fromLabel: current, fromMode: before.mode, fromEffective: before.effective, fromToolApproval: before.toolApproval };
   const r = await app.setAccessMode(target);
   return { from: r.before, to: r.after };
+}
+
+/** 量会话页签：会话页 / 常规会话页本体 / 右栏的几何，外面两层容器的盒样式，右栏宽度，上面有没有表头。 */
+async function measureChatTab(ctx) {
+  return ctx.page.evaluate(() => {
+    const conv = document.querySelector("[data-lead-conversation]");
+    const main = conv.closest("main");
+    const view = conv.parentElement;
+    const aside = document.querySelector("[data-command-center-main] > aside");
+    const rect = (el) => {
+      const b = el.getBoundingClientRect();
+      return { left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width) };
+    };
+    const box = (el) => {
+      const s = getComputedStyle(el);
+      return { maxWidth: s.maxWidth, marginLeft: s.marginLeft, marginRight: s.marginRight, paddingLeft: s.paddingLeft, paddingRight: s.paddingRight };
+    };
+    return {
+      innerWidth: window.innerWidth,
+      main: rect(main),
+      view: rect(view),
+      conversation: rect(conv),
+      chatPage: rect(conv.firstElementChild),
+      viewBox: box(view),
+      conversationBox: box(conv),
+      asideWidth: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
+      headersAbove: view.querySelectorAll("h2").length,
+      taskActions: view.querySelectorAll("[data-task-actions]").length,
+      conversationIsFirst: view.firstElementChild === conv,
+    };
+  });
+}
+
+/** 会话页签铺满右栏的判据（FB-18 / FB-20 共用）：返回不满足的几条，空数组 = 通过。 */
+function chatTabProblems(geo) {
+  const bad = [];
+  if (Math.abs(geo.conversation.width - geo.main.width) > 1) bad.push(`会话页宽 ${geo.conversation.width}，右栏宽 ${geo.main.width}`);
+  if (Math.abs(geo.chatPage.width - geo.main.width) > 1) bad.push(`常规会话页本体宽 ${geo.chatPage.width}，右栏宽 ${geo.main.width}`);
+  const rightGap = geo.innerWidth - geo.conversation.right;
+  if (Math.abs(rightGap - geo.asideWidth) > 1) bad.push(`会话页右边还空着 ${rightGap} 像素（「需要你处理」栏宽 ${geo.asideWidth}）`);
+  for (const [name, b] of [["会话页签容器", geo.viewBox], ["会话页外层", geo.conversationBox]]) {
+    if (b.maxWidth !== "none" || b.marginLeft === "auto" || b.marginRight === "auto" || b.paddingLeft !== "0px" || b.paddingRight !== "0px") {
+      bad.push(`${name}带着壳：${JSON.stringify(b)}`);
+    }
+  }
+  if (geo.headersAbove || geo.taskActions || !geo.conversationIsFirst) bad.push("会话页上面还压着表头");
+  return { bad, rightGap };
+}
+
+/** 进到某个任务的会话页签，等常规会话页挂出来。 */
+async function openChatTab(ctx, taskId) {
+  await selectTask(ctx, taskId);
+  await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
+  const conv = ccPage(ctx).locator("[data-lead-conversation]");
+  await expect(conv).toBeVisible({ timeout: 30000 });
+  await expect(conv.locator("textarea").first()).toBeVisible({ timeout: 30000 });
+  await ctx.app.sleep(1000);
+  return conv;
 }
 
 export const commandCenterFeedbackCases = [
@@ -1251,51 +1310,10 @@ export const commandCenterFeedbackCases = [
         tier: "全托管",
         autoRun: true,
       });
-      await selectTask(ctx, task.id);
-      await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
-      const conv = ccPage(ctx).locator("[data-lead-conversation]");
-      await expect(conv).toBeVisible({ timeout: 30000 });
-      await expect(conv.locator("textarea").first()).toBeVisible({ timeout: 30000 });
-      await ctx.app.sleep(1000);
-      const geo = await ctx.page.evaluate(() => {
-        const conv = document.querySelector("[data-lead-conversation]");
-        const main = conv.closest("main");
-        const view = conv.parentElement;
-        const aside = document.querySelector("[data-command-center-main] > aside");
-        const rect = (el) => {
-          const b = el.getBoundingClientRect();
-          return { left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width) };
-        };
-        const box = (el) => {
-          const s = getComputedStyle(el);
-          return { maxWidth: s.maxWidth, marginLeft: s.marginLeft, marginRight: s.marginRight, paddingLeft: s.paddingLeft, paddingRight: s.paddingRight };
-        };
-        return {
-          innerWidth: window.innerWidth,
-          main: rect(main),
-          view: rect(view),
-          conversation: rect(conv),
-          chatPage: rect(conv.firstElementChild),
-          viewBox: box(view),
-          conversationBox: box(conv),
-          asideWidth: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
-          headersAbove: view.querySelectorAll("h2").length,
-          taskActions: view.querySelectorAll("[data-task-actions]").length,
-          conversationIsFirst: view.firstElementChild === conv,
-        };
-      });
+      await openChatTab(ctx, task.id);
+      const geo = await measureChatTab(ctx);
       await ctx.shot("FB18-会话页签铺满右栏");
-      const bad = [];
-      if (Math.abs(geo.conversation.width - geo.main.width) > 1) bad.push(`会话页宽 ${geo.conversation.width}，右栏宽 ${geo.main.width}`);
-      if (Math.abs(geo.chatPage.width - geo.main.width) > 1) bad.push(`常规会话页本体宽 ${geo.chatPage.width}，右栏宽 ${geo.main.width}`);
-      const rightGap = geo.innerWidth - geo.conversation.right;
-      if (Math.abs(rightGap - geo.asideWidth) > 1) bad.push(`会话页右边还空着 ${rightGap} 像素（「需要你处理」栏宽 ${geo.asideWidth}）`);
-      for (const [name, b] of [["会话页签容器", geo.viewBox], ["会话页外层", geo.conversationBox]]) {
-        if (b.maxWidth !== "none" || b.marginLeft === "auto" || b.marginRight === "auto" || b.paddingLeft !== "0px" || b.paddingRight !== "0px") {
-          bad.push(`${name}带着壳：${JSON.stringify(b)}`);
-        }
-      }
-      if (geo.headersAbove || geo.taskActions || !geo.conversationIsFirst) bad.push("会话页上面还压着表头");
+      const { bad, rightGap } = chatTabProblems(geo);
       if (bad.length) throw new Error(bad.join("；"));
       await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
       return {
@@ -1370,6 +1388,44 @@ export const commandCenterFeedbackCases = [
         回合结束后: "恢复成可发送",
         任务: end.detail.task.status,
         "done 文件": done,
+      };
+    },
+  },
+  {
+    id: "FB-20",
+    name: "会话页签里的会话页原样铺满右栏（用档案里现成的任务量，不需要模型）",
+    feature: "会话页签 / 布局（FB-18 的免模型版：装了新包之后的冒烟用）",
+    steps: "进指挥台 → 找一个有分派者会话的任务 → 任务条点「会话」→ 量会话页的宽度和位置",
+    expect: "同 FB-18：会话页与右栏一样宽；右边没有别的空白；会话页与主栏之间没有限宽 / 居中 / 留边的壳；会话页上面没有表头",
+    needs: "none",
+    // 判别线同 FB-18（壳是从样式上量的，窗口再窄也红）。档案里没有带分派者会话的任务时如实跳过。
+    run: async (ctx) => {
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      let picked = null;
+      for (const t of tasks) {
+        const lead = await ctx.app.invoke("command_center_lead_session", { taskId: t.id }).catch(() => null);
+        if (lead?.session_id) {
+          picked = t;
+          break;
+        }
+      }
+      if (!picked) ctx.skip("档案里没有带分派者会话的任务（FB-18 / FB-16 这类要模型的用例建过才有）");
+      await openChatTab(ctx, picked.id);
+      const geo = await measureChatTab(ctx);
+      await ctx.shot("FB20-会话页签铺满右栏");
+      const { bad, rightGap } = chatTabProblems(geo);
+      if (bad.length) throw new Error(bad.join("；"));
+      await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      return {
+        任务: picked.id.slice(0, 8),
+        窗口宽: geo.innerWidth,
+        右栏: geo.main.width,
+        会话页: geo.conversation.width,
+        右边留白: rightGap,
+        需要你处理栏: geo.asideWidth || "没有",
+        会话页占窗口: `${Math.round((geo.conversation.width / geo.innerWidth) * 100)}%`,
+        表头: "没有另起",
       };
     },
   },
