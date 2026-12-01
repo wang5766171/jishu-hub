@@ -15,8 +15,9 @@
  * - 已结束（已完成 / 已取消）：只有删除任务。
  *
  * 两种模式（v0.10.0 公司实测反馈轮第 6 条，用户：「任务指挥台应该有看板和会话两种模式」）：看板 = 下面这套
- * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 同一个表头 + 主智能体的会话——就是常规会话页
- * （`LeadConversation`：藏起左栏、看分派者那条会话；装包后第二轮反馈「直接用常规会话的对话页面就行」）。
+ * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 主智能体的会话，就是常规会话页
+ * （`LeadConversation`：藏起左栏、看分派者那条会话；装包后第二轮反馈「直接用常规会话的对话页面就行」），
+ * 原样铺满这一栏——不看板那层限宽居中的壳，也不另起表头（2026-12-01 公司实测反馈「和常规会话页面一模一样」）。
  * 在顶部任务条上切换；进入一个任务默认落在看板。
  * 原来只读的「分派者对话」折叠列表被会话模式取代。
  *
@@ -220,17 +221,19 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
         </header>
   );
 
-  // 会话模式：表头照旧，下面是和主智能体的对话。
+  // 会话模式：这一栏就是常规会话页，原样铺满——不套看板那层「限宽居中 + 边距」的壳，表头也不另起
+  // 一行（2026-12-01 公司实测：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块，用户：「应该和
+  // 常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。任务名与状态在标题栏的任务条里，
+  // 任务级动作（重新分派 / 取消 / 删除）在看板。动作出错时的提示浮在会话页顶上，不挤占它。
   if (viewMode === "chat") {
     return (
-      <div className="@container flex h-full min-h-0 flex-col px-5 py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
-        <div className="mx-auto flex w-full max-w-[96rem] shrink-0 flex-col gap-3">
-          {header}
-          {!confirming && action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
-        </div>
-        <div className="mx-auto mt-4 flex w-full max-w-[96rem] min-h-0 flex-1 flex-col">
-          <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} />
-        </div>
+      <div className="relative flex h-full min-h-0 flex-col" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
+        <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} />
+        {!confirming && action.error !== null && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
+            <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
+          </div>
+        )}
       </div>
     );
   }

@@ -390,6 +390,34 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
     expect(document.querySelector("[data-lead-conversation='lead-session-1']")).not.toBeNull();
   });
 
+  // 2026-12-01 公司实测：2560 宽的屏上，会话页签里的会话页只占中间一窄条（外面套着看板那层「限宽 1536 +
+  // 居中 + 边距」的壳，上面还叠着一行表头），用户：「应该和常规会话页面一模一样，感觉被……挤到了中间，导致变形了」。
+  it("会话页原样铺满这一栏：会话页和主栏之间没有限宽 / 居中 / 边距的壳，上面也不另起表头", async () => {
+    await openWithAgents({ leadSessions: { "task-1": LEAD } });
+    expect(document.querySelector('[data-task-view="board"] [data-task-actions="running"]')).not.toBeNull();
+    act(() => setViewMode("chat"));
+    const host = await screen.findByTestId("chat-page");
+    const conversation = host.parentElement;
+    const view = conversation?.parentElement;
+    expect(conversation).toHaveAttribute("data-lead-conversation", "lead-session-1");
+    expect(view).toHaveAttribute("data-task-view", "chat");
+    // 往上到主栏只隔这两层；两层都不限宽、不居中、不留边距，会话页跟着主栏有多宽铺多宽。
+    expect(view?.parentElement?.tagName).toBe("MAIN");
+    for (const layer of [conversation!, view!]) {
+      expect(layer.className).not.toMatch(/max-w-|mx-auto|\bpx-|\bpy-|\bmt-/);
+    }
+    // 表头（任务名 + 重新分派 / 取消任务）不再压在会话页上面：它在看板和标题栏的任务条里。
+    expect(view?.firstElementChild).toBe(conversation);
+    expect(document.querySelector('[data-task-view="chat"] h2')).toBeNull();
+    expect(document.querySelector('[data-task-view="chat"] [data-task-actions]')).toBeNull();
+    // 源码守卫：会话页签这一支不再套看板的壳、不再渲染表头。
+    const page = readFileSync(join(__dirname, "..", "features", "command-center", "components", "task-detail.tsx"), "utf-8");
+    const chatBranch = page.slice(page.indexOf('if (viewMode === "chat")'), page.indexOf('data-task-view="board"'));
+    expect(chatBranch.length).toBeGreaterThan(0);
+    expect(chatBranch).not.toContain("max-w-");
+    expect(chatBranch).not.toContain("{header}");
+  });
+
   it("没有会话：一句说明，不挂会话页（还没出方案 / 升级前建的旧任务两种说法）", async () => {
     await openWithAgents({ leadSessions: { "task-1": { ...LEAD, session_id: null } } });
     act(() => setViewMode("chat"));
@@ -417,6 +445,39 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
     await openWithAgents({ fail: { command_center_lead_session: "任务不存在" } });
     act(() => setViewMode("chat"));
     expect(await screen.findByRole("alert")).toHaveTextContent("任务不存在");
+  });
+
+  // 2026-12-01 实测抓到：建完任务立刻切到会话页签，分派者的会话号还没解析出来——页面写「找不到这个任务主智能体
+  // 的会话（可能是升级前建的任务）」，而且不再更新（只在进来那一刻读了一次），直到换任务或重进才变。
+  it("刚建的任务：会话号还没出来时过一会儿再读，读到就挂上会话页；换任务后旧的补读不再干扰", async () => {
+    let reads = 0;
+    await openWithAgents({ leadSessions: { "task-1": () => (reads++ === 0 ? { ...LEAD, session_id: null } : LEAD) } });
+    vi.useFakeTimers();
+    try {
+      act(() => setViewMode("chat"));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(reads).toBe(1);
+      expect(screen.queryByTestId("chat-page")).toBeNull();
+      // 假计时器下不能再用 findBy*（它靠真计时器轮询）：读完那一拍直接查
+      expect(screen.getByText("找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。")).toBeInTheDocument();
+
+      // 1.5 秒后再读：会话号出来了 → 会话页出现
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(reads).toBe(2);
+      expect(screen.getByTestId("chat-page")).toHaveAttribute("data-session", "lead-session-1");
+      // 读到了就不再反复读
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("常规会话页本身带「藏左栏」的开关，对话区原样（源码）", () => {

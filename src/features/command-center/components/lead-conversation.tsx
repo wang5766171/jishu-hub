@@ -39,17 +39,27 @@ export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: strin
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     setInfo(null);
     setError(null);
-    getLeadSession(taskId)
-      .then((next) => {
-        if (!cancelled) setInfo(next);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(userFacingError(e));
-      });
+    const load = () => {
+      getLeadSession(taskId)
+        .then((next) => {
+          if (cancelled) return;
+          setInfo(next);
+          // 刚建的任务：分派者的会话号可能还没解析出来，这一次读到的是空。过一会儿再读，读到为止——
+          // 不然会话页签一直写着「找不到会话（可能是升级前建的任务）」，直到换任务或重进才变
+          // （2026-12-01 实测抓到：建完任务立刻切到会话页签就是这句话）。
+          if (!next.session_id) timer = setTimeout(load, 1500);
+        })
+        .catch((e) => {
+          if (!cancelled) setError(userFacingError(e));
+        });
+    };
+    load();
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [taskId]);
 
@@ -84,19 +94,35 @@ export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: strin
   const sessionNames = useMemo<Record<string, string>>(() => (session_id ? { [session_id]: taskTitle } : {}), [session_id, taskTitle]);
   const providerValue = scoped as ContextType<typeof AgentContext>;
 
-  if (error !== null) return <InlineNotice tone="error">{error}</InlineNotice>;
-  if (!info) return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+  // 还没有会话页可挂的几种情形（读取中 / 读不到 / 没有会话）：在这一栏正中给一句说明。
+  const centered = "flex flex-1 min-h-0 items-center justify-center p-6";
+  if (error !== null) {
+    return (
+      <div className={centered}>
+        <InlineNotice tone="error">{error}</InlineNotice>
+      </div>
+    );
+  }
+  if (!info) {
+    return (
+      <div className={centered}>
+        <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+      </div>
+    );
+  }
   if (!session_id) {
     // 已有方案却找不到会话：多半是升级前建的任务（那时分派者的会话号没记进档案）。
     return (
-      <p className="text-sm leading-relaxed text-muted-foreground" data-lead-no-session>
-        {t(hasPlan ? "commandCenter.lead.sessionMissing" : "commandCenter.lead.noSession")}
-      </p>
+      <div className={centered}>
+        <p className="text-sm leading-relaxed text-muted-foreground" data-lead-no-session>
+          {t(hasPlan ? "commandCenter.lead.sessionMissing" : "commandCenter.lead.noSession")}
+        </p>
+      </div>
     );
   }
   return (
     <AgentContext.Provider value={providerValue}>
-      <div className="h-full min-h-0" data-lead-conversation={session_id} data-lead-agent={agent_id}>
+      <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
         <ChatPage
           currentProject={project}
           hideSidebar
