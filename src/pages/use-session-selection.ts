@@ -241,6 +241,25 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
   };
 
   /**
+   * v0.10.0（2026-12-01 公司实测「任务中的步骤会自己停……会话已经结束了，实际也没有完成」）：
+   * 任务步骤的会话是引擎在后台发起的，人后来才点进去时前端没有它的流式状态——页面只把磁盘上的
+   * 消息摆出来，输入框给的是发送而不是停止，正在跑的命令折叠在工作记录里，看着像执行者自己停了；
+   * 其实是它发出的一条命令一直没返回，模型在等结果。打开会话时前端没有它的流，就问一次后端
+   * 「这一轮还在跑吗」，在跑就接上这条流（`streamStore.attachRunning`）。
+   * - 前端已有流式状态的不问：那是这里发起或跟着看过一轮的，状态是真的；
+   * - 答回来之前这条会话已经有流了（人在这里发了话、它的事件先到）：不覆盖；
+   * - 查询失败按「不在跑」处理：页面照旧，它的下一个事件到达时流会自己起来（`pushTracked`）。
+   */
+  const attachRunningTurn = (sessionId: string) => {
+    if (streamStore.hasState(sessionId)) return;
+    void invokeCommand<boolean>("chat_turn_active", { sessionId })
+      .then((active) => {
+        if (active && !streamStore.hasState(sessionId)) streamStore.attachRunning(sessionId);
+      })
+      .catch(() => {});
+  };
+
+  /**
    * 打开会话——所有会话都走这里（v0.9.8 需求24 续）。
    * 做的事只有这一份：收起预览 → 改选中态（离开位置随之记下、未读随之清，见
    * useLayoutEffect 与 useUnreadClearedOnView）→ 挂定位指令 → 读消息。
@@ -299,6 +318,8 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     // 有缓存用缓存（流式结束后缓存里带着交互卡等；流式中不重读 JSONL，
     // 否则已落盘的用户消息会和流式气泡各出现一次）。
     const loaded = reloadSessionMessagesRef.current(sessionId, null);
+    // 前端没有这条会话的流式状态：问一次后端「这一轮还在跑吗」，在跑就接上（见 attachRunningTurn）。
+    attachRunningTurn(sessionId);
     if (!(loaded instanceof Promise)) {
       settle();
       return;

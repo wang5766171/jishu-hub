@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/types";
 import { deleteCachedSessionMessages, getCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
 import { devLog } from "@/lib/dev-log";
+import { streamStore } from "@/hooks/use-stream-store";
 import { useSessionSelection, type SelectSessionOptions } from "./use-session-selection";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
@@ -90,6 +91,9 @@ function setup({ lensOn }: { lensOn: string | null }) {
 
 let hits: Set<string>;
 
+/** 打开会话还会问后端「这一轮还在跑吗」（`chat_turn_active`）；这里只数读盘的调用。 */
+const readCalls = () => invokeCommand.mock.calls.filter(([cmd]) => cmd === "get_session_messages");
+
 const open = async (h: ReturnType<typeof setup>, sessionId: string, options?: SelectSessionOptions) => {
   await act(async () => {
     await h.result.current.handleSelectSession(sessionId, options);
@@ -102,10 +106,15 @@ const open = async (h: ReturnType<typeof setup>, sessionId: string, options?: Se
 
 const msg = (role: "user" | "assistant", text: string): Message => ({ role, content: [{ type: "text", text }], timestamp: 1 });
 
-/** 让之后的读盘都挂起；settle 放回其中一次（按发起顺序从 0 数）——两次读可以乱序返回。 */
+/** 让之后的读盘都挂起；settle 放回其中一次（按发起顺序从 0 数）——两次读可以乱序返回。
+ *  只挂读盘（`get_session_messages`）：打开会话还会问后端「这一轮还在跑吗」，那一个照常立刻答「不在跑」。 */
 function holdReads() {
   const resolvers: ((v: Message[]) => void)[] = [];
-  invokeCommand.mockImplementation(() => new Promise<Message[]>((r) => { resolvers.push(r); }));
+  invokeCommand.mockImplementation((cmd: string) =>
+    cmd === "chat_turn_active"
+      ? Promise.resolve(false)
+      : new Promise<Message[]>((r) => { resolvers.push(r); }),
+  );
   return {
     settle: async (index: number, messages: Message[]) => {
       await act(async () => {
@@ -118,9 +127,13 @@ function holdReads() {
 beforeEach(() => {
   hits = new Set();
   invokeCommand.mockReset();
-  invokeCommand.mockResolvedValue([]);
-  // 消息缓存是模块级的——每条用例从没有缓存开始
-  for (const id of ["s1", "s2", "s3", "t1", "t2", "n1"]) deleteCachedSessionMessages(id);
+  // 后端答「这一轮不在跑」；读消息的默认返回仍是空数组。
+  invokeCommand.mockImplementation((cmd: string) => Promise.resolve(cmd === "chat_turn_active" ? false : []));
+  // 消息缓存与流式状态都是模块级的——每条用例从没有缓存、没有流开始
+  for (const id of ["s1", "s2", "s3", "t1", "t2", "n1"]) {
+    deleteCachedSessionMessages(id);
+    streamStore.drop(id);
+  }
 });
 
 afterEach(() => {
@@ -189,7 +202,7 @@ describe("useSessionSelection · 打开后视图停在哪只由打开函数决�
     expect(h.armScroll).toHaveBeenCalledWith("s1");
     expect(h.setSessionMessages).toHaveBeenCalledWith([]); // 读盘期间屏幕上没有内容
     expect(h.refreshSessionUsage).not.toHaveBeenCalled();
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(readCalls()).toHaveLength(1);
 
     await held.settle(0, [msg("user", "读回来的")]);
     expect(h.setSessionMessages).toHaveBeenLastCalledWith([msg("user", "读回来的")]);
@@ -254,7 +267,7 @@ describe("useSessionSelection · 打开后视图停在哪只由打开函数决�
     act(() => {
       h.result.current.handleSelectSession("s1"); // 读盘又挂起（这是第二次读 s1）
     });
-    expect(invokeCommand).toHaveBeenCalledTimes(2);
+    expect(readCalls()).toHaveLength(2);
     // 第一次读 s1 的结果这时才回来
     await held.settle(0, [msg("user", "第一次读回来的")]);
     // 屏幕上不出现它（第二次打开 s1 时屏幕已清空，等着）、它的收尾不做：第二次读回来才显示、才刷新用量
@@ -300,7 +313,7 @@ describe("useSessionSelection · 打开后视图停在哪只由打开函数决�
     setCachedSessionMessages("s1", cached);
     const h = setup({ lensOn: null });
     await open(h, "s1");
-    expect(invokeCommand).not.toHaveBeenCalled();
+    expect(readCalls()).toHaveLength(0); // 有缓存：不读磁盘（问后端「这一轮还在跑吗」不算读盘）
     expect(h.setSessionMessages).toHaveBeenLastCalledWith(cached);
 
     const latest = [msg("assistant", "磁盘上的最新一条")];
@@ -484,5 +497,81 @@ describe("useSessionSelection · 读取按次序认最新结果（v0.9.8 评审�
     expect(await first).toEqual([msg("user", "第一次")]);
     expect(h.setSessionMessages).toHaveBeenLastCalledWith([msg("user", "第二次")]);
     expect(getCachedSessionMessages("n1")).toEqual([msg("user", "第二次")]);
+  });
+});
+
+/**
+ * v0.10.0（2026-12-01 公司实测「任务中的步骤会自己停……会话已经结束了，实际也没有完成」）：步骤会话是
+ * 引擎在后台发起的，人后来才点进去时前端没有它的流式状态——页面只把磁盘上的消息摆出来，输入框给的是
+ * 发送而不是停止，看着像执行者自己停了。打开会话时前端没有它的流，就问一次后端「这一轮还在跑吗」。
+ */
+describe("useSessionSelection · 打开前端没跟着看的会话：问后端这一轮还在跑吗", () => {
+  const turnActiveCalls = () => invokeCommand.mock.calls.filter(([cmd]) => cmd === "chat_turn_active");
+
+  it("后端说还在跑：接上这条流——页面按进行中显示，不按「已结束」", async () => {
+    const h = setup({ lensOn: null });
+    invokeCommand.mockImplementation((cmd: string) => Promise.resolve(cmd === "chat_turn_active" ? true : []));
+    await open(h, "s1");
+
+    expect(turnActiveCalls()).toEqual([["chat_turn_active", { sessionId: "s1" }]]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const state = streamStore.getState("s1");
+    expect(state?.isStreaming).toBe(true);
+    expect(state?.pendingUserMessage).toBeNull();
+    expect(state?.committedUserMessage).toBe(true);
+    expect(state?.sessionResolved && state?.hasReceivedEvent && state.promptAccepted).toBe(true);
+  });
+
+  it("后端说不在跑 / 问失败：不起流，页面照旧", async () => {
+    const h = setup({ lensOn: null });
+    await open(h, "s1");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(turnActiveCalls()).toHaveLength(1);
+    expect(streamStore.hasState("s1")).toBe(false);
+
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "chat_turn_active" ? Promise.reject(new Error("backend not ready")) : Promise.resolve([]),
+    );
+    await open(h, "s2");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(streamStore.hasState("s2")).toBe(false);
+  });
+
+  it("前端已有这条会话的流（这里发起或跟着看过一轮）：不问、不覆盖", async () => {
+    const h = setup({ lensOn: null });
+    act(() => {
+      streamStore.start("s1", "这里刚发的一句话");
+    });
+    await open(h, "s1");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(turnActiveCalls()).toHaveLength(0);
+    expect(streamStore.getState("s1")?.pendingUserMessage).toBe("这里刚发的一句话");
+  });
+
+  it("问回来之前人在这里发了话：新起的那条流不被接上动作冲掉", async () => {
+    const h = setup({ lensOn: null });
+    let answer: (active: boolean) => void = () => {};
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "chat_turn_active" ? new Promise<boolean>((resolve) => { answer = resolve; }) : Promise.resolve([]),
+    );
+    await open(h, "s1");
+    expect(streamStore.hasState("s1")).toBe(false);
+    act(() => {
+      streamStore.start("s1", "人刚发的一句话");
+    });
+    await act(async () => {
+      answer(true);
+      await Promise.resolve();
+    });
+    expect(streamStore.getState("s1")?.pendingUserMessage).toBe("人刚发的一句话");
+    expect(streamStore.getState("s1")?.text).toBe("");
   });
 });

@@ -1963,6 +1963,7 @@ export function ChatPage({
                       expandSignal={messageExpandSignal}
                       onEditLastUserMessage={handleEditLastUserMessage}
                       onDismissUnsent={handleDismissUnsent}
+                      turnLive={currentStream?.isStreaming === true}
                     />
                   </div>
                 ) : null}

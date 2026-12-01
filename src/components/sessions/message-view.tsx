@@ -242,6 +242,12 @@ interface MessageViewProps {
    * 挂死后并入渲染的行）。仅 unsent 消息渲染删除入口；页面承担调
    * dismiss_pending_message 与本地列表移除。 */
   onDismissUnsent?: ((msg: Message) => void) | null;
+  /**
+   * v0.10.0（2026-12-01 公司实测）：这条会话的回合还在跑。磁盘消息里还没有结果的工具调用
+   * 按「运行中」呈现——后台发起的步骤会话，人点进去时它发出的命令一直没返回，卡片原先一律
+   * 按成功摆出来，看不出它们还挂着。回合不在跑时照旧（旧会话里本来就没留结果的调用不改口径）。
+   */
+  turnLive?: boolean;
 }
 
 export interface MessageSearchStatus {
@@ -621,11 +627,13 @@ function interactionBlockToItem(block: Extract<ContentBlock, { type: "interactio
   };
 }
 
-function buildRenderItemsForMessages(
+/** 一行消息里的渲染条目（纯函数；导出只为单测直接核对条目的状态）。 */
+export function buildRenderItemsForMessages(
   messages: Message[],
   messageIndices: number[],
   resultMap: Map<string, { output: string; details?: Record<string, unknown> }>,
   errorToolIds: Set<string>,
+  turnLive = false,
 ): RenderItem[] {
   const items: RenderItem[] = [];
   let pendingTools: ToolCall[] = [];
@@ -707,7 +715,14 @@ function buildRenderItemsForMessages(
           // 回放状态与直播对齐：tool_result 带 is_error 的失败调用显示
           // Error 徽标（此前硬编码 success，把真实失败掩成 Done）；
           // 存在后置同名成功结果的按「已重试成功」呈现（需求9-①）。
-          status: retried ? "success" : errorToolIds.has(block.id) ? "error" : "success",
+          // 还没有结果的调用在回合进行中按「运行中」呈现（见 turnLive）。
+          status: retried
+            ? "success"
+            : errorToolIds.has(block.id)
+              ? "error"
+              : turnLive && !resultMap.has(block.id)
+                ? "running"
+                : "success",
           retriedSuccess: retried || undefined,
           input: typeof block.input === "object" && block.input !== null
             ? (block.input as Record<string, unknown>)
@@ -1136,6 +1151,7 @@ export const MessageView = memo(function MessageView({
   expandSignal,
   onEditLastUserMessage,
   onDismissUnsent,
+  turnLive = false,
 }: MessageViewProps) {
   const { t } = useTranslation();
   // v0.8.1 需求7：用户消息 pill 的 id→中文名映射（全局工具目录，见 embedded-tools.tsx）。
@@ -1557,6 +1573,7 @@ export const MessageView = memo(function MessageView({
             row.kind === "assistant" ? row.messageIndices : [row.messageIndex],
             resultMap,
             errorToolIds,
+            turnLive,
           ),
           copyText: row.kind === "assistant" ? extractMessagesText(messages, row.messageIndices) : "",
         };
@@ -1564,7 +1581,7 @@ export const MessageView = memo(function MessageView({
       }
       return entry;
     };
-  }, [messages, resultMap, errorToolIds]);
+  }, [messages, resultMap, errorToolIds, turnLive]);
 
   // 需求13：仅最后一条用户消息挂编辑提交（引用稳定——不随搜索词变化）。
   const editSubmit = useMemo(() => {

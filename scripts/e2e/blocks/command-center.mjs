@@ -1714,7 +1714,7 @@ export const commandCenterReviewCases = [
 ];
 
 // ═══════════════ 三、真实路径（需模型）：CM-1 ~ CM-12 ═══════════════
-const LONG_GOAL = (p, extra) =>
+export const LONG_GOAL = (p, extra) =>
   `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。${extra}在项目根目录下用命令行工具【前台】执行这一条命令，等它自己跑完（大约 3 分钟；不要放后台、不要缩短时间、不要换成别的命令）：${LONG_COMMAND}。`;
 /** 触发一次「需要确认」的任务：切到会弹审批的档位，目标逼出一次命令执行 + 一次写文件（都在项目里 = 普通操作）。 */
 async function approvalTask(ctx, tier, tag) {

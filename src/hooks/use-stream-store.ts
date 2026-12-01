@@ -337,7 +337,32 @@ class StreamStore {
     const prev = this.sessions.get(key);
     if (!prev || prev.sessionResolved) return;
     this.sessions.set(key, { ...prev, sessionResolved: true, hasReceivedEvent: true });
-    devLog("store", "session_resolved（②→③：连接建立）", { id: sid });
+      devLog("store", "session_resolved（②→③：连接建立）", { id: sid });
+      this.scheduleFlush();
+    }
+
+  /**
+   * v0.10.0（2026-12-01 公司实测「任务中的步骤会自己停……会话已经结束了」）：接上一个不是从这里
+   * 发起、却还在跑的回合。任务步骤的会话是引擎在后台发起的，人后来才点进去——前端没有它的流式
+   * 状态，页面只把磁盘上的消息摆出来：输入框给的是发送而不是停止，正在跑的命令折叠在工作记录里，
+   * 看着像执行者自己停了（其实它发出的一条命令一直没返回，模型在等结果）。打开会话时问过后端
+   * 「这一轮还在跑」，在跑就这样接上。
+   *
+   * 流一建立就是「已连上、在等下一个事件」：不显示「正在赶来」（那是这里刚发出一句话、等智能体
+   * 连上时的说法）；用户消息早已落盘，回合结束时不重复提交（同自动发送暂存消息起的流）。
+   */
+  attachRunning(sid: string): void {
+    this.start(sid, null, [], { committedUserMessage: true });
+    const key = this.canonical(sid);
+    const prev = this.sessions.get(key);
+    if (!prev) return;
+    this.sessions.set(key, {
+      ...prev,
+      promptAccepted: true,
+      sessionResolved: true,
+      hasReceivedEvent: true,
+    });
+    devLog("store", "接上进行中的回合（打开会话时问过后端）", { id: sid });
     this.scheduleFlush();
   }
 

@@ -445,3 +445,38 @@ describe("评审修复轮 R2：会话删除后流存储不再记得它", () => {
     streamStore.drop(realId);
   });
 });
+
+describe("v0.10.0（2026-12-01 公司实测）：接上进行中的回合——打开一个后台发起、还在跑的会话", () => {
+  const SID = "session-attach-running";
+
+  it("流一建立就是「进行中、已连上」：列表行显示在跑、页面不显示「正在赶来」；用户消息不重复提交", () => {
+    streamStore.drop(SID);
+    expect(streamStore.hasState(SID)).toBe(false);
+
+    streamStore.attachRunning(SID);
+
+    const state = streamStore.getState(SID);
+    expect(state?.isStreaming).toBe(true);
+    expect(state?.pendingUserMessage).toBeNull();
+    expect(state?.committedUserMessage).toBe(true);
+    // 已受理 + 已连上 + 已有事件：阶段判定走「思考中」，不走「智能体正在赶来」
+    expect(state?.promptAccepted).toBe(true);
+    expect(state?.sessionResolved).toBe(true);
+    expect(state?.hasReceivedEvent).toBe(true);
+    expect(streamStore.getStreamingIds()).toContain(SID);
+    streamStore.drop(SID);
+  });
+
+  it("接上之后它的事件进这条流；回合结束就停", () => {
+    streamStore.drop(SID);
+    streamStore.attachRunning(SID);
+    // 命令回来了：工具事件进这条流（直播卡片接着更新）
+    expect(streamStore.pushTracked(SID, chunk({ kind: "tool_use_start", call_id: "call-1", tool: "bash", input: { command: "mvn test" } }))).toBe(true);
+    streamStore.pushTracked(SID, chunk({ kind: "text_delta", delta: "两条命令都跑完了" }));
+    expect(streamStore.getState(SID)?.tools[0]?.id).toBe("call-1");
+    expect(streamStore.getState(SID)?.text).toBe("两条命令都跑完了");
+    streamStore.end(SID);
+    expect(streamStore.isStreaming(SID)).toBe(false);
+    streamStore.drop(SID);
+  });
+});

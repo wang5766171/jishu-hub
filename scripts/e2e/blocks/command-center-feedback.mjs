@@ -1,8 +1,12 @@
 /**
- * 积木：v0.10.0 公司实测反馈轮 · 第一、二批（FB-1 ~ FB-7，2026-11-30）。
+ * 积木：v0.10.0 公司实测反馈轮 · 第一、二批（FB-1 ~ FB-7，2026-11-30）；第七批（2026-12-01 装包后第三轮）。
  * 对应 docs/v0.10.0/需求2-任务指挥台/tests/06-测试清单.md §九、§十 与
  * docs/v0.10.0/需求4-流式输出阶段用户消息消失/tests/06-测试清单.md：
  *
+ * - FB-18（要模型，经界面建真实任务）= CC-J1：会话页签里的会话页原样铺满右栏，和常规会话页一样（用户：「应该和
+ *   常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。
+ * - FB-19（要模型，经界面建真实任务）= CC-J2：步骤在后台跑着、人没在它的会话页上，之后点「进入会话」，页面按进行中
+ *   显示（用户：「任务中的步骤会自己停……会话已经结束了，实际也没有完成」——其实是它发出的命令一直没返回）。
  * - FB-1（不需要模型）= CC-F1：点「新建任务」后，点列表里刚才那个任务回得去（第 5 条）。
  * - FB-2（要模型）= CC-F2 + CU-F7 + CC-G3：回合在后台跑时切换访问权限档位，回合不被打断（第 6 点裁决）；
  *   输出中切到管理页再回来，用户消息还在（需求4）。
@@ -28,7 +32,7 @@ import { expect } from "../lib-pw.mjs";
 import { restoreAccessMode } from "../kit.mjs";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
-  ENDED, LONG_COMMAND, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession,
+  ENDED, LONG_COMMAND, LONG_GOAL, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession,
   listTasks, newTaskButton, nonce, openCommand, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
   selectTask, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
@@ -1225,6 +1229,148 @@ export const commandCenterFeedbackCases = [
       await selectTask(ctx, tasks[1].id);
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
       return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "看板", 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到看板" };
+    },
+  },
+  {
+    id: "FB-18",
+    name: "会话页签里的会话页原样铺满右栏：和常规会话页一样占满，上面不另起表头",
+    feature: "会话页签 / 布局（2026-12-01 公司实测第二轮：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块）",
+    steps: "经界面建一个全托管任务（一步，写一个文件）→ 任务条点「会话」→ 量会话页的宽度和位置",
+    expect: "会话页与右栏一样宽（差不过 1 像素）；右边没有别的空白（有「需要你处理」栏时只让出它的宽度）；会话页与主栏之间没有限宽 / 居中 / 留边的壳；会话页上面没有表头",
+    needs: "model",
+    timeoutMs: 600000,
+    restore: ccRestore,
+    // 判别线：会话页外面有限宽 / 居中 / 留边的壳、或上面压着表头、或宽度不等于右栏 —— 会红（窗口再窄也红：壳是从样式上量的）
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb18-");
+      const task = await createTask(ctx, {
+        goal: "只做一步：在项目根目录新建文件 fb18-note.txt，写入一行 done。",
+        scope: [proj.name],
+        tier: "全托管",
+        autoRun: true,
+      });
+      await selectTask(ctx, task.id);
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
+      const conv = ccPage(ctx).locator("[data-lead-conversation]");
+      await expect(conv).toBeVisible({ timeout: 30000 });
+      await expect(conv.locator("textarea").first()).toBeVisible({ timeout: 30000 });
+      await ctx.app.sleep(1000);
+      const geo = await ctx.page.evaluate(() => {
+        const conv = document.querySelector("[data-lead-conversation]");
+        const main = conv.closest("main");
+        const view = conv.parentElement;
+        const aside = document.querySelector("[data-command-center-main] > aside");
+        const rect = (el) => {
+          const b = el.getBoundingClientRect();
+          return { left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width) };
+        };
+        const box = (el) => {
+          const s = getComputedStyle(el);
+          return { maxWidth: s.maxWidth, marginLeft: s.marginLeft, marginRight: s.marginRight, paddingLeft: s.paddingLeft, paddingRight: s.paddingRight };
+        };
+        return {
+          innerWidth: window.innerWidth,
+          main: rect(main),
+          view: rect(view),
+          conversation: rect(conv),
+          chatPage: rect(conv.firstElementChild),
+          viewBox: box(view),
+          conversationBox: box(conv),
+          asideWidth: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
+          headersAbove: view.querySelectorAll("h2").length,
+          taskActions: view.querySelectorAll("[data-task-actions]").length,
+          conversationIsFirst: view.firstElementChild === conv,
+        };
+      });
+      await ctx.shot("FB18-会话页签铺满右栏");
+      const bad = [];
+      if (Math.abs(geo.conversation.width - geo.main.width) > 1) bad.push(`会话页宽 ${geo.conversation.width}，右栏宽 ${geo.main.width}`);
+      if (Math.abs(geo.chatPage.width - geo.main.width) > 1) bad.push(`常规会话页本体宽 ${geo.chatPage.width}，右栏宽 ${geo.main.width}`);
+      const rightGap = geo.innerWidth - geo.conversation.right;
+      if (Math.abs(rightGap - geo.asideWidth) > 1) bad.push(`会话页右边还空着 ${rightGap} 像素（「需要你处理」栏宽 ${geo.asideWidth}）`);
+      for (const [name, b] of [["会话页签容器", geo.viewBox], ["会话页外层", geo.conversationBox]]) {
+        if (b.maxWidth !== "none" || b.marginLeft === "auto" || b.marginRight === "auto" || b.paddingLeft !== "0px" || b.paddingRight !== "0px") {
+          bad.push(`${name}带着壳：${JSON.stringify(b)}`);
+        }
+      }
+      if (geo.headersAbove || geo.taskActions || !geo.conversationIsFirst) bad.push("会话页上面还压着表头");
+      if (bad.length) throw new Error(bad.join("；"));
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      return {
+        窗口宽: geo.innerWidth,
+        右栏: geo.main.width,
+        会话页: geo.conversation.width,
+        右边留白: rightGap,
+        需要你处理栏: geo.asideWidth || "没有",
+        会话页占窗口: `${Math.round((geo.conversation.width / geo.innerWidth) * 100)}%`,
+        表头: "没有另起",
+      };
+    },
+  },
+  {
+    id: "FB-19",
+    name: "步骤在后台跑着、人没在它的会话页上：之后点「进入会话」，页面按进行中显示，不按已结束摆出来",
+    feature: "打开会话 / 步骤会话（2026-12-01 公司实测第二轮「任务中的步骤会自己停……会话已经结束了，实际也没有完成」）",
+    steps: "经界面建一个全托管任务（一步：先建 start 文件，再前台跑一条约 3 分钟没有输出的命令，跑完建 done 文件）→ 停在看板上等它跑起来、进了那条长命令 → 步骤卡片点「进入会话」→ 看输入框与页面底部 → 等任务做完",
+    expect: "一进去输入框右下角就是「停止」；页面底部有进行中的提示（不是「正在赶来」）；回合结束后恢复成可发送；任务最终完成",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    // 判别线：打开会话后停止键不在场、底部没有任何进行中提示（页面把进行中的回合按已结束摆出来）—— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [p] = await prepareProjects(ctx, "e2e-fb19-");
+      const fileText = (name) => (fs.existsSync(path.join(p.dir, name)) ? fs.readFileSync(path.join(p.dir, name), "utf8").trim() : null);
+      const task = await createTask(ctx, {
+        goal: `${LONG_GOAL(p, "先创建 fb19-start.txt（内容一行 start）。")} 命令跑完之后再创建 fb19-done.txt（内容一行 end）。`,
+        scope: [p.name],
+        tier: "全托管",
+        autoRun: true,
+      });
+      // 停在看板上（不看步骤的会话）：等跑长命令的那一步开始执行、并且已经跑了 10 秒以上。
+      // 认它靠步骤指令里带着那条命令：分派者会把目标拆成几步，前面几步几秒就做完，不能拿「此刻在跑的
+      // 第一步」当它（前两轮实测都打开了一步马上就做完的会话）。
+      const longStep = (d) => (d.steps || []).find((s) => s.status === "running" && s.session_id && String(s.instruction ?? "").includes(LONG_COMMAND)) ?? null;
+      const started = await waitTask(
+        ctx,
+        task.id,
+        (d) => {
+          const s = longStep(d);
+          return Boolean(s && Date.now() - (s.started_at ?? Date.now()) > 10000) || ENDED.includes(d.task.status);
+        },
+        { budgetMs: 600000, stepMs: 3000 },
+      );
+      await selectTask(ctx, task.id);
+      await ctx.app.sleep(3000);
+      const now = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+      const live = longStep(now);
+      if (!live) ctx.skip(`没有在跑长命令的步骤（任务状态 ${now.task.status}）：${timeline(now)}`);
+      await enterStepSession(ctx, live);
+      const active = await waitUntil(() => ctx.app.turnActive(), 15000);
+      if (!active) throw new Error("打开步骤会话后输入框右下角没有「停止」——页面把进行中的回合按已结束摆出来了");
+      const phase = (await page.getByText(/思考中|工具调用中|处理中|深度思考中|正在赶来/).first().textContent().catch(() => "")) || "";
+      if (!phase) throw new Error("页面底部没有任何进行中的提示");
+      if (/正在赶来/.test(phase)) throw new Error(`进行中的提示是「${phase.trim()}」：这一轮不是这里刚发出的，不该说「正在赶来」`);
+      await ctx.shot("FB19-打开后台在跑的步骤会话");
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 540000, stepMs: 3000 });
+      if (end.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
+      const stillActive = await waitUntil(() => ctx.app.turnActive(), 20000);
+      if (stillActive) throw new Error("回合结束了，步骤会话页还显示「停止」");
+      const done = fileText("fb19-done.txt");
+      if (done !== "end") throw new Error(`done 文件的内容是 ${JSON.stringify(done)}`);
+      await ctx.shot("FB19-回合结束后");
+      return {
+        步骤: live.title,
+        步骤拆分: `${(end.detail.steps || []).length} 步`,
+        进会话前: fileText("fb19-start.txt") ? "已进入长命令" : "回合进行中（没等到 start 文件）",
+        进去后: `停止键 + 「${phase.trim()}」`,
+        回合结束后: "恢复成可发送",
+        任务: end.detail.task.status,
+        "done 文件": done,
+      };
     },
   },
 ];
