@@ -404,7 +404,13 @@
     "equipSuggestTitle": "Recommended plugins",
     "equipSuggestInstallHint": "Click to install and use",
     "agentToolSection": "Plugin tools",
-    "readonlyToolNote": "Read-only mode does not load plugin action tools"
+    "readonlyToolNote": "Read-only mode does not load plugin action tools",
+    "leadAction": {
+      "instruct": "Lead agent's decision: step {{step}} — {{text}}",
+      "replan": "Lead agent's decision: adjust the plan — {{instruction}}",
+      "addBatch": "Lead agent's decision: schedule the next batch — {{instruction}}",
+      "unknown": "The lead agent attached a decision"
+    }
   },
   "plugins": {
     "entryStepFace": "Business face (what · where)",
@@ -2259,14 +2265,6 @@
       "attention": "Needs you",
       "noTask": "Command Center"
     },
-    "conversation": {
-      "empty": "You have not talked to the lead agent yet. Ask about progress, tell a step something, or say \"schedule another batch\"",
-      "placeholder": "Say something to the lead agent (Enter to send, Shift+Enter for a new line)",
-      "send": "Send",
-      "thinking": "The lead agent is thinking… (if it is busy, your message waits its turn)",
-      "you": "You",
-      "reviewStep": "Review step {{n}}"
-    },
     "artifacts": {
       "title": "Artifacts",
       "count": "{{n}} files",
@@ -2287,6 +2285,11 @@
       "agent": "Unrecognized agent",
       "status": "Unknown status",
       "kind": "Unknown type"
+    },
+    "lead": {
+      "noSession": "The plan is not ready yet, so the lead agent has no conversation of its own.",
+      "projectName": "Task command center",
+      "sessionMissing": "The lead agent's conversation for this task cannot be found (it may have been created before the upgrade); new tasks are not affected."
     }
   }
 }

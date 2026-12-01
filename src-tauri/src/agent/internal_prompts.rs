@@ -55,6 +55,15 @@ pub const SESSION_PINNED_CLOSE: &str = "</JISHU-SESSION-PINNED>";
 pub const MEMORY_GUIDE_OPEN: &str = "<JISHU-MEMORY-GUIDE>";
 pub const MEMORY_GUIDE_CLOSE: &str = "</JISHU-MEMORY-GUIDE>";
 
+/// v0.10.0 公司实测反馈轮（装包后第二轮）：人在常规会话页里和分派者（主智能体）说话时，用户
+/// 消息后面附的「任务现状 + 能做的三件事 + 回答格式」（`command_center/talk.rs`）。回放时剥掉，
+/// 界面上只有人打的那句。
+pub const TASK_TALK_OPEN: &str = "<JISHU-TASK-TALK>";
+pub const TASK_TALK_CLOSE: &str = "</JISHU-TASK-TALK>";
+/// 引擎自己问分派者的那一轮，用户消息开头带这个标记（读会话时整轮不给人看；不剥——靠它认）。
+pub const LEAD_TURN_OPEN: &str = "<JISHU-LEAD-TURN";
+pub const LEAD_TURN_CLOSE: &str = "</JISHU-LEAD-TURN>";
+
 // ---------------------------------------------------------------------------
 // 话术版本登记（resources/prompts/，台账见该目录 CHANGELOG.md）
 // ---------------------------------------------------------------------------
@@ -228,11 +237,34 @@ pub fn version_anchor_line() -> String {
 /// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
 /// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
-    strip_equip_catalog_block(&strip_image_dispatch_block(&strip_mcp_hint_block(
-        &strip_plugins_block(&strip_exec_contract_block(&strip_session_pinned_block(
-            &strip_memory_guide_block(text),
+    strip_lead_turn_marker(&strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
+        &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
+            &strip_session_pinned_block(&strip_memory_guide_block(text)),
         ))),
-    )))
+    ))))
+}
+
+/// 剥离 <JISHU-TASK-TALK>…</JISHU-TASK-TALK>（人和分派者说话时附的任务现状块，
+/// v0.10.0 公司实测反馈轮装包后第二轮：回放不可见）。
+fn strip_task_talk_block(text: &str) -> String {
+    strip_block(text, TASK_TALK_OPEN, TASK_TALK_CLOSE, false).unwrap_or_else(|| text.to_string())
+}
+
+/// 剥离引擎轮次的标记对 `<JISHU-LEAD-TURN …></JISHU-LEAD-TURN>`（它独占开头一行，连同后面的换行）。
+/// 引擎问分派者的消息本来整轮不给人看（`command_center/talk.rs`）；这里剥它是为了会话标题——
+/// 标题取自第一条用户消息，不剥会把标记露在会话页标题栏上。
+fn strip_lead_turn_marker(text: &str) -> String {
+    let mut rest = text;
+    let mut prefix = String::new();
+    while let Some(start) = rest.find(LEAD_TURN_OPEN) {
+        let after = &rest[start..];
+        let Some(end_rel) = after.find(LEAD_TURN_CLOSE) else { break };
+        let after_close = &after[end_rel + LEAD_TURN_CLOSE.len()..];
+        prefix.push_str(&rest[..start]);
+        rest = after_close.trim_start_matches('\n');
+    }
+    prefix.push_str(rest);
+    prefix
 }
 
 /// 回放派生（v0.9.0 需求3 方案 C）：剥全部注入块 + 从工具块 `## <id> — <desc>`

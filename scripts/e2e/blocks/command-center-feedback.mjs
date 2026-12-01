@@ -854,62 +854,60 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-12",
-    name: "和主智能体说话：会话模式里问一句，回答出现在会话里；时间线与分派者对话里都有",
-    feature: "会话模式（公司实测反馈轮第 6 条，CC-K1）",
-    steps: "建一个全托管任务 → 顶部任务条点「会话」→ 在输入框问「现在进行到哪一步了」→ 发送 → 等回答",
-    expect: "等回答时先画你那句并写「正在想」；回答回来后会话里有你的一句和分派者的一句、没有「正在想」；分派者对话多一轮 kind=talk；时间线有「你对分派者说」与「分派者回答」",
+    name: "会话页签：右栏就是常规会话页（主智能体的会话）——只留你和它的对话；问一句，回答在会话里",
+    feature: "会话页签（v0.10.0 公司实测反馈轮第 6 条 + 装包后第二轮反馈「直接用常规会话的对话页面就行，没有任何区别」）",
+    steps: "经界面建一个全托管任务 → 等方案出来 → 任务条点「会话」→ 看右栏是常规会话页（有消息区和输入框、没有会话列表）→ 在输入框问「现在进行到哪一步了」→ 回车 → 等回答",
+    expect: "右栏是常规会话页：有输入框和插件入口，没有会话列表；会话里看不到引擎问主智能体的提示词和 JSON；你发的只显示你打的那句；回答回来后会话里多一条助手消息",
     needs: "model",
     timeoutMs: 900000,
     restore: ccRestore,
     run: async (ctx) => {
-      const { app, page } = ctx;
-      await app.ensureWorkspace();
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
       const [proj] = await prepareProjects(ctx, "e2e-fb12-");
-      const task = await createTask(ctx, {
-        goal: "只做一件事：在项目根目录新建文件 fb12-note.txt，写入一行 done。",
-        scope: [proj.name],
-        tier: "全托管",
-        autoRun: true,
-      });
+      const task = await createTask(ctx, { goal: "只做一件事：在项目根目录新建文件 fb12-note.txt，写入一行 done。", scope: [proj.name], tier: "全托管", autoRun: true });
+      await waitTask(ctx, task.id, (d) => d.steps.length > 0 && Boolean(d.task.dispatcher_session_id), { budgetMs: 300000, stepMs: 1000 });
       await selectTask(ctx, task.id);
       await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
-      const input = ccPage(ctx).locator("[data-conversation] textarea");
-      await expect(input).toBeVisible({ timeout: 10000 });
+      const conv = ccPage(ctx).locator("[data-lead-conversation]");
+      await expect(conv).toBeVisible({ timeout: 20000 });
+      // 常规会话页：有输入框；没有会话列表（左栏藏了）。
+      const input = conv.locator("textarea").first();
+      await expect(input).toBeVisible({ timeout: 30000 });
+      await ctx.app.sleep(1500); // 等消息区从磁盘读出来
+      if ((await conv.locator("nav[data-task-list], [data-sidebar-mode]").count()) !== 0) throw new Error("会话页签里还画着会话列表");
+      const rowsBeforeText = (await conv.locator("[data-message-index]").allTextContents()).join("\n");
+      if (rowsBeforeText.includes("你是任务分派者") || rowsBeforeText.includes("JISHU-")) throw new Error("会话的消息里露出了引擎问主智能体的提示词");
+      // 标题栏写任务名（这条会话的默认标题是引擎的第一句提示词）。
+      const headerText = (await conv.locator("header, [data-session-header]").first().textContent().catch(() => "")) || "";
+      if (headerText.includes("JISHU-")) throw new Error("标题栏露出了内部标记");
+      await ctx.shot("FB12-会话页签是常规会话页");
       const question = `现在进行到哪一步了？（e2e ${nonce()}）`;
       await input.fill(question);
-      await ccPage(ctx).locator("[data-conversation]").getByRole("button", { name: "发送" }).click();
-      // 发出去那一刻先画你那句；分派者若正忙（复核 / 出方案）这句话排在后面。
-      await expect(ccPage(ctx).locator("[data-talk-pending]")).toHaveCount(1, { timeout: 8000 });
-      await expect(ccPage(ctx).locator("[data-talk-thinking]")).toHaveCount(1);
-      await ctx.shot("FB12-等待回答");
-      await waitTask(ctx, task.id, (d) => d.events.some((e) => e.kind === "dispatcher_replied"), { budgetMs: 300000, stepMs: 1000 });
-      await expect(ccPage(ctx).locator("[data-talk-user]").filter({ hasText: "现在进行到哪一步了" })).toHaveCount(1, { timeout: 15000 });
-      const replyBox = ccPage(ctx).locator("[data-talk-reply]");
-      await expect(replyBox).toHaveCount(1, { timeout: 15000 });
-      await expect(ccPage(ctx).locator("[data-talk-pending]")).toHaveCount(0);
-      await expect(ccPage(ctx).locator("[data-talk-thinking]")).toHaveCount(0);
-      const reply = ((await replyBox.textContent()) || "").trim();
-      if (!reply) throw new Error("分派者的回答是空的");
-      const turns = await ctx.app.invoke("command_center_dispatcher_transcript", { taskId: task.id });
-      const talk = turns.filter((turn) => turn.kind === "talk");
-      if (talk.length !== 1) throw new Error(`分派者对话里 talk 那一轮有 ${talk.length} 个（应为 1）`);
-      if (talk[0].prompt !== question) throw new Error("对话记录里记的不是你的原话");
-      await ctx.shot("FB12-分派者回答");
-      // 它自己做的事在会话里是一行小卡片，不摊开。
-      const cards = ccPage(ctx).locator("[data-internal-turn]");
-      const cardCount = await cards.count();
-      if (cardCount === 0) throw new Error("会话里没有它自己做的事（拆方案至少一张小卡片）");
-      await ctx.shot("FB12-会话全貌");
-      // 收尾：模式切回看板（记在本机，不切回去会留给后面的用例和人）。
+      await input.press("Enter");
+      // 你那句先画出来，而且只有你打的那句（后面附的说明块不露）。
+      await expect(conv.locator('[data-user-message="true"]').filter({ hasText: "现在进行到哪一步了" })).toHaveCount(1, { timeout: 15000 });
+      if (((await conv.locator('[data-user-message="true"]').allTextContents()).join("\n")).includes("JISHU-TASK-TALK")) throw new Error("用户气泡里露出了附在后面的说明块");
+      // 等回答：回合结束后多出一条助手消息。
+      const rowsBefore = await conv.locator("[data-message-index]").count();
+      const stopButton = conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+      const deadline = Date.now() + 300000;
+      let answered = false;
+      while (Date.now() < deadline && !answered) {
+        await ctx.app.sleep(1000);
+        const rows = await conv.locator("[data-message-index]").count();
+        const busy = (await stopButton.count()) > 0;
+        if (rows >= rowsBefore + 2 && !busy) answered = true;
+      }
+      if (!answered) throw new Error("等了 5 分钟，会话里没有多出主智能体的回答");
+      const text = (await conv.locator("[data-message-index]").allTextContents()).join("\n");
+      if (text.includes("jishu-action") && text.includes("\"type\"")) throw new Error("回答里的动作块原样露成了代码");
+      if (text.includes("JISHU-")) throw new Error("会话的消息里露出了内部标记");
+      await ctx.shot("FB12-回答在会话里");
+      // 收尾：切回看板（这次打开里有效）。
       await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
-      return {
-        任务: task.id.slice(0, 8),
-        你问的: question,
-        分派者的回答: reply.slice(0, 200),
-        对话里多的一轮: "talk",
-        它自己做的事卡片数: cardCount,
-      };
+      return { 任务: task.id.slice(0, 8), 你问的: question, 会话页: "常规会话页（有输入框、没有会话列表）", 引擎提示词露出: false, 回答出来了: true };
     },
   },
   {
@@ -917,7 +915,7 @@ export const commandCenterFeedbackCases = [
     name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条，切换后右栏随之换；换一个任务回到看板；会话工作区的标题栏照旧",
     feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第二轮反馈「进入任务默认进入看板」）",
     steps: "进指挥台并选一个任务 → 读任务条 → 点「会话」→ 看右栏 → 换一个任务 → 看模式 → 点回「会话」再回会话工作区看标题栏",
-    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；会话模式下右栏是对话（有输入框）不是看板；换一个任务后回到看板；会话工作区的标题栏没有任务条",
+    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；会话模式下右栏是常规会话页（主智能体的会话，有输入框）不是看板；换一个任务后回到看板；会话工作区的标题栏没有任务条",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -938,7 +936,12 @@ export const commandCenterFeedbackCases = [
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
       await bar.getByRole("tab", { name: "会话" }).click();
       await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
-      await expect(ccPage(ctx).locator("[data-conversation] textarea")).toBeVisible({ timeout: 8000 });
+      // 会话页签 = 常规会话页（主智能体的会话）；升级前建的旧任务找不到会话时是一句说明。
+      const pane = ccPage(ctx).locator("[data-lead-conversation], [data-lead-no-session]");
+      await expect(pane.first()).toBeVisible({ timeout: 30000 });
+      if ((await ccPage(ctx).locator("[data-lead-conversation]").count()) > 0) {
+        await expect(ccPage(ctx).locator("[data-lead-conversation] textarea").first()).toBeVisible({ timeout: 30000 });
+      }
       await ctx.shot("FB13-会话模式");
       // 换一个任务：回到看板。
       await selectTask(ctx, tasks[1].id);

@@ -1,342 +1,328 @@
-//! 场景：用户和分派者说话（v0.10.0 公司实测反馈轮第 6 条：看板 / 会话两种模式）。
+//! 场景：人在常规会话页里和分派者（主智能体）说话（v0.10.0 公司实测反馈轮第 6 条 → 装包后第二轮反馈
+//! 「直接用常规会话的对话页面就行，没有任何区别」）。分派者的会话就是一条普通会话；这里验数据层的
+//! 几件事：引擎轮次带标记、读会话时藏起来；人的话附说明块；回合结束引擎按动作块做事；事件门
+//! 不把引擎轮次发往界面。
 
 use super::support::*;
+use crate::agent::internal_prompts::{LEAD_TURN_CLOSE, LEAD_TURN_OPEN, TASK_TALK_OPEN};
+use crate::agent::normalized::NormalizedEvent;
 use crate::command_center::model::*;
+use crate::command_center::talk::{
+    hide_lead_engine_turns, parse_lead_action, talk_context_block, TalkAction,
+};
+use crate::session::{ContentBlock, Message};
 
 const DONE: &str = r#"{"verdict": "done", "note": "做得不错"}"#;
-const ASK: &str = "现在进行到哪一步了？";
 
-async fn talk(
-    h: &Harness,
-    task_id: &str,
-    message: &str,
-) -> tokio::task::JoinHandle<Result<crate::command_center::talk::TalkReply, String>> {
-    let me = h.svc.clone();
-    let (id, msg) = (task_id.to_string(), message.to_string());
-    tokio::spawn(async move { me.talk_to_dispatcher(&id, &msg).await })
+fn text_of(text: &str, role: &str) -> Message {
+    Message {
+        role: role.to_string(),
+        content: vec![ContentBlock::Text {
+            text: text.to_string(),
+            tool_ids: Vec::new(),
+        }],
+        timestamp: None,
+        unsent: None,
+    }
+}
+
+/** 人在分派者会话里说一句、分派者答一段（经事件出口喂给引擎）。不等后台任务：分派者可能
+ * 让引擎去调整方案 / 安排下一批，那要再喂它回话。 */
+async fn human_turn(h: &Harness, key: &str, reply: &str) {
+    h.push(key, vec![text_event(reply), complete_event()]);
+    h.tick_now().await;
+}
+
+/** 让分派者的临时键解析成真实会话号（真实运行时在会话建好后会发 SessionResolved；档案里
+ * 记下的分派者会话号就是它——`send_message` / 读会话都按它认「这是分派者的会话」）。 */
+async fn resolve_lead(h: &Harness, pending: &str, real: &str) {
+    h.push(
+        pending,
+        vec![TapEvent::SessionResolved {
+            native_id: real.to_string(),
+        }],
+    );
+    h.tick().await;
+    assert!(h.svc.is_tracked(real), "真实会话号也认得");
+}
+
+const LEAD_REAL: &str = "01a22e2e-lead-4c6d-9f10-aaaaaaaaaaaa";
+
+#[test]
+fn the_context_block_carries_the_state_and_the_three_actions_and_is_stripped_on_read() {
+    let mut task = sample_task("t1", TaskStatus::Active);
+    task.goal = "给登录页加验证码".into();
+    let steps = vec![sample_step("t1-s1", "t1", StepStatus::Running)];
+    let block = talk_context_block(&task, &steps);
+    assert!(block.starts_with(TASK_TALK_OPEN));
+    assert!(block.contains("给登录页加验证码"));
+    assert!(block.contains("【任务现状】正在执行"));
+    assert!(block.contains("1. 「步骤 t1-s1」— 执行中"));
+    assert!(block.contains("jishu-action"));
+    for kind in ["instruct", "replan", "add_batch"] {
+        assert!(block.contains(kind), "说明块里要有 {kind}");
+    }
+    let shown = crate::agent::internal_prompts::strip_internal_prompts(&format!(
+        "让第 1 步用示例配置\n\n{block}"
+    ));
+    assert_eq!(shown.trim(), "让第 1 步用示例配置", "回放时只剩人打的那句");
 }
 
 #[tokio::test]
-async fn what_the_user_says_goes_into_the_dispatchers_own_conversation() {
+async fn engine_turns_carry_a_marker_and_are_hidden_when_the_lead_session_is_read() {
     let h = Harness::new();
-    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
-    let asked = talk(&h, &task.id, ASK).await;
-    h.await_dispatcher(2).await;
-    let sent = h.dispatcher_send(2);
+    h.start_single(Tier::FullAuto).await;
+    // 引擎问分派者的提示词：开头带标记，标记后面才是原来的提示词。
+    let sent = h.dispatcher_send(1).message;
     assert!(
-        sent.message
-            .starts_with("你是任务分派者。现在用户在和你商量这个任务"),
-        "同一会话里的新一轮"
+        sent.starts_with(&format!(
+            "{LEAD_TURN_OPEN} kind=\"dispatch\"{LEAD_TURN_CLOSE}\n"
+        )),
+        "{sent}"
     );
-    assert!(sent.message.contains("【任务目标】"));
-    assert!(
-        sent.message.contains("1. 「干活」— 执行中"),
-        "提示词里有每一步的序号 / 标题 / 状态"
+    assert!(strip_lead_marker(&sent).starts_with("你是任务分派者"));
+    // 读会话时：带标记的那一轮（问 + 答）不给人看，人和分派者的对话留着。
+    let messages = vec![
+        text_of(&sent, "user"),
+        text_of(r#"{"steps": []}"#, "assistant"),
+        text_of("现在到哪了？", "user"),
+        text_of("在第 1 步。", "assistant"),
+    ];
+    let kept = hide_lead_engine_turns(messages);
+    assert_eq!(
+        kept.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+        vec!["user", "assistant"]
     );
-    assert!(
-        sent.message.contains("\"type\": \"add_batch\""),
-        "提示词里有能做的四件事"
-    );
-    assert!(sent.message.contains(ASK), "提示词里有用户原话");
-    h.dispatcher_reply(2, r#"{"reply": "第 1 步正在进行", "action": null}"#)
-        .await;
-    let reply = asked.await.unwrap().unwrap();
-
-    assert_eq!(reply.reply, "第 1 步正在进行");
-    assert!(reply.done.is_none(), "只是回答：什么都没做");
-    // 对话记录：这一轮记的就是用户原话与给用户看的回答。
-    let turns = h.svc.dispatcher_transcript(&task.id).unwrap();
-    let last = turns.last().unwrap();
-    assert_eq!(last.kind, DispatcherTurn::TALK);
-    assert!(last.step_id.is_none());
-    assert_eq!(last.prompt, ASK);
-    assert_eq!(last.output.as_deref(), Some("第 1 步正在进行"));
-    assert!(h.has_event("你对分派者说：现在进行到哪一步了？"));
-    assert!(h.has_event("分派者回答：第 1 步正在进行"));
-    // 步骤一个不动。
-    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
-    assert_eq!(h.executor_sends().len(), 1);
-    h.settle().await;
+    let pending = h.dispatcher_key(1).await;
+    assert!(!h.svc.is_lead_session(&pending), "临时键不是会话号");
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    assert!(h.svc.is_lead_session(LEAD_REAL), "分派者的会话认得出来");
+    assert!(!h.svc.is_lead_session("not-a-lead-session"));
 }
 
 #[tokio::test]
-async fn the_dispatcher_may_push_a_step_on_for_the_user() {
+async fn a_human_turn_with_an_instruct_action_pushes_the_step_on() {
     let h = Harness::new();
-    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
-    let asked = talk(&h, &task.id, "让第 1 步直接用示例配置，别等真实口令").await;
-    h.await_dispatcher(2).await;
-    h.dispatcher_reply(
-        2,
-        r#"{"reply": "已交代它用示例配置", "action": {"type": "instruct", "step": 1, "text": "直接用示例配置，不需要真实口令"}}"#,
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let lead = h.dispatcher_key(1).await;
+    human_turn(
+        &h,
+        &lead,
+        "好的，我让它用示例配置，不要真实口令。\n\n```jishu-action\n{\"type\": \"instruct\", \"step\": 1, \"text\": \"直接用示例配置\"}\n```",
     )
     .await;
-    let reply = asked.await.unwrap().unwrap();
-
-    // 步骤的回合还在跑：这句话作为引导插进去（等于人点了「推进」）。
-    assert_eq!(reply.reply, "已交代它用示例配置");
-    assert_eq!(reply.done.as_deref(), Some("已给步骤 1 补了一句话"));
     let steers = h.launcher.steers();
-    assert_eq!(steers.len(), 1);
-    assert!(steers[0].1.contains("直接用示例配置，不需要真实口令"));
-    assert!(h.has_event("步骤 1「干活」分派者按你的意思补了一句话：直接用示例配置，不需要真实口令"));
+    assert_eq!(
+        steers.len(),
+        1,
+        "引擎替分派者给执行者补了这句话（等于人点了「推进」）"
+    );
+    assert!(steers[0].1.contains("直接用示例配置"));
+    assert!(h.has_event("步骤 1「干活」分派者按你的意思补了一句话：直接用示例配置"));
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
-
-    // 指的步骤找不到：不当成失败，回答里附一句。
-    let asked = talk(&h, &task.id, "让第 9 步快点").await;
-    h.await_dispatcher(3).await;
-    h.dispatcher_reply(
-        3,
-        r#"{"reply": "好的", "action": {"type": "instruct", "step": 9, "text": "快点"}}"#,
-    )
-    .await;
-    let reply = asked.await.unwrap().unwrap();
-    assert!(reply.done.is_none());
-    assert!(reply.reply.contains("没找到第 9 步"), "{}", reply.reply);
-    assert_eq!(h.launcher.steers().len(), 1, "没有再补话");
-    h.settle().await;
 }
 
 #[tokio::test]
-async fn the_dispatcher_may_adjust_the_plan_in_the_background() {
+async fn a_replan_action_adjusts_the_plan_in_the_background() {
     let h = Harness::new();
-    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
-    let asked = talk(&h, &task.id, "把第 2 步改成不依赖第 1 步").await;
+    h.start_single(Tier::FullAuto).await;
+    let lead = h.dispatcher_key(1).await;
+    human_turn(
+        &h,
+        &lead,
+        "好，先只做登录页。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```",
+    )
+    .await;
+    assert!(h.has_event("分派者按你的意思调整方案：先只做登录页"));
     h.await_dispatcher(2).await;
-    h.dispatcher_reply(
-        2,
-        r#"{"reply": "好，我来调整", "action": {"type": "replan", "instruction": "第 2 步不依赖第 1 步"}}"#,
-    )
-    .await;
-    let reply = asked.await.unwrap().unwrap();
-    // 命令先回：调整方案在后台走「重新分派」。
-    assert_eq!(
-        reply.done.as_deref(),
-        Some("已要求调整方案，新方案出来会显示在看板里")
-    );
-    until(|| h.has_event("分派者按你的意思调整方案：第 2 步不依赖第 1 步")).await;
-    h.await_dispatcher(3).await;
+    let asked = strip_lead_marker(&h.dispatcher_send(2).message).to_string();
     assert!(
-        h.dispatcher_send(3)
-            .message
-            .contains("第 2 步不依赖第 1 步"),
-        "重新分派的提示词带着分派者的要求"
+        asked.contains("先只做登录页"),
+        "下一次分派者调用带着它的要求：{asked}"
     );
-    h.dispatcher_reply(
-        3,
-        &plan(&[
-            ("s1", "干活", PROJECT_A, &[]),
-            ("s2", "收尾", PROJECT_B, &[]),
-        ]),
-    )
-    .await;
-    until(|| h.steps(&task.id).len() == 2).await;
-    h.settle().await;
-}
-
-#[tokio::test]
-async fn a_new_subtask_means_the_next_batch_of_the_same_task() {
-    // 用户裁决：「子任务」= 当前任务再加一批，不另起新任务。安排下一批只对走完的任务开放：
-    // 先让任务做完。
-    let h = Harness::new();
-    let (task, _, key) = h.start_single(Tier::FullAuto).await;
-    let n = h.dispatcher_calls() + 1;
-    h.push(
-        &key,
-        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
-    );
-    h.tick_now().await;
-    h.dispatcher_reply(n, DONE).await;
-    until(|| h.task(&task.id).status == TaskStatus::Done).await;
-    h.settle().await;
-
-    let asked = talk(&h, &task.id, "再开一个子任务：补一份说明文档").await;
-    let n = h.dispatcher_calls() + 1;
-    h.await_dispatcher(n).await;
-    h.dispatcher_reply(
-        n,
-        r#"{"reply": "好，给你加一批", "action": {"type": "add_batch", "instruction": "补一份说明文档"}}"#,
-    )
-    .await;
-    let reply = asked.await.unwrap().unwrap();
-    assert_eq!(
-        reply.done.as_deref(),
-        Some("已安排下一批，方案出来会显示在看板里")
-    );
-    until(|| h.has_event("分派者按你的意思安排下一批：补一份说明文档")).await;
-    // 后台走「安排下一批」：分派者被请去出这一批的方案，提示词带着它的要求。
-    h.await_dispatcher(n + 1).await;
-    assert!(
-        h.dispatcher_send(n + 1).message.contains("补一份说明文档"),
-        "出这一批方案的提示词带着要求"
-    );
-    h.dispatcher_reply(n + 1, &plan(&[("s1", "写说明文档", PROJECT_A, &[])]))
+    h.dispatcher_reply(2, &plan(&[("s1", "登录页", PROJECT_A, &[])]))
         .await;
-    until(|| h.steps(&task.id).len() == 2).await;
-    assert_eq!(
-        h.svc.get_task(&task.id).unwrap().batches.len(),
-        2,
-        "同一个任务多了第二批"
-    );
-    assert_eq!(h.store.list_tasks().unwrap().len(), 1, "没有另起新任务");
     h.settle().await;
 }
 
 #[tokio::test]
-async fn a_finished_task_cannot_be_replanned_from_the_conversation() {
+async fn an_add_batch_action_means_the_next_batch_of_the_same_task() {
     let h = Harness::new();
-    let (task, _, key) = h.start_single(Tier::FullAuto).await;
-    let n = h.dispatcher_calls() + 1;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    let lead = h.dispatcher_key(1).await;
+    // 第一步做完 → 复核通过 → 任务完成。
     h.push(
         &key,
         vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
     );
     h.tick_now().await;
-    h.dispatcher_reply(n, DONE).await;
-    until(|| h.task(&task.id).status == TaskStatus::Done).await;
+    h.dispatcher_reply(2, DONE).await;
     h.settle().await;
-
-    let asked = talk(&h, &task.id, "把方案改一下").await;
-    let n = h.dispatcher_calls() + 1;
-    h.await_dispatcher(n).await;
-    h.dispatcher_reply(
-        n,
-        r#"{"reply": "好", "action": {"type": "replan", "instruction": "改"}}"#,
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    human_turn(
+        &h,
+        &lead,
+        "好，接着写文档。\n\n```jishu-action\n{\"type\": \"add_batch\", \"instruction\": \"写一份 README\"}\n```",
     )
     .await;
-    let reply = asked.await.unwrap().unwrap();
-    assert!(reply.done.is_none());
+    assert!(h.has_event("分派者按你的意思安排下一批：写一份 README"));
+    h.await_dispatcher(3).await;
+    let asked = strip_lead_marker(&h.dispatcher_send(3).message).to_string();
+    assert!(asked.contains("写一份 README"), "{asked}");
+    h.dispatcher_reply(3, &plan(&[("b1", "README", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
     assert!(
-        reply.reply.contains("任务已完成，不能再调整方案"),
-        "{}",
-        reply.reply
+        h.svc
+            .dispatcher_transcript(&task.id)
+            .unwrap()
+            .iter()
+            .all(|t| t.kind != "talk"),
+        "没有 talk 这种轮次了：人的话就是会话里的普通消息"
     );
-    assert_eq!(h.dispatcher_calls(), n, "没有为它重新分派");
 }
 
 #[tokio::test]
-async fn an_unreadable_answer_is_an_error_and_changes_nothing() {
+async fn plain_chat_changes_nothing_and_unreadable_actions_are_noted() {
     let h = Harness::new();
-    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
-    let asked = talk(&h, &task.id, ASK).await;
-    h.await_dispatcher(2).await;
-    h.dispatcher_reply(2, "我觉得还行").await;
-    h.await_dispatcher(3).await;
-    assert!(
-        h.dispatcher_send(3)
-            .message
-            .contains("上一次回复不是要求的 JSON 对象"),
-        "追问时说明上次哪里不对"
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let lead = h.dispatcher_key(1).await;
+    human_turn(&h, &lead, "现在在第 1 步，还要一会儿。").await;
+    assert!(h.launcher.steers().is_empty(), "只是商量：引擎什么都不做");
+    // 指的步骤找不到：记一条，不当成失败。
+    human_turn(
+        &h,
+        &lead,
+        "```jishu-action\n{\"type\": \"instruct\", \"step\": 9, \"text\": \"快点\"}\n```",
+    )
+    .await;
+    assert!(h.has_event("分派者想给第 9 步补话，但没找到这一步"));
+    // 这一轮没正常结束：时间线一条。
+    h.push(
+        &lead,
+        vec![
+            text_event("说到一半"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Aborted,
+            },
+        ],
     );
-    h.dispatcher_reply(3, "{\"reply\": \"\"}").await;
-    let error = asked.await.unwrap().unwrap_err();
-    assert!(error.contains("分派者没能回答"), "{error}");
-    until(|| h.has_event("分派者没能回答（分派者的回答无法识别）")).await;
+    h.tick().await;
+    assert!(h.has_event("分派者这一轮没有正常结束（被中止）"));
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
-    assert_eq!(h.dispatcher_calls(), 3, "只追问一次");
-    h.settle().await;
 }
 
 #[tokio::test]
-async fn nothing_is_sent_for_a_closed_task_or_an_empty_message() {
-    let h = Harness::new();
-    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
-    let error = h.svc.talk_to_dispatcher(&task.id, "   ").await.unwrap_err();
-    assert_eq!(error, "要写一句话");
-    let error = h
-        .svc
-        .talk_to_dispatcher("no-such-task", ASK)
-        .await
-        .unwrap_err();
-    assert!(!error.is_empty());
-    h.svc.cancel_task(&task.id).await.unwrap();
-    let error = h.svc.talk_to_dispatcher(&task.id, ASK).await.unwrap_err();
-    assert!(error.contains("任务已取消"), "{error}");
-    assert_eq!(h.dispatcher_calls(), 1, "没有打扰分派者");
-}
-
-#[tokio::test]
-async fn a_message_waits_for_the_dispatchers_current_turn() {
-    let h = Harness::new();
-    let (task, _, key) = h.start_single(Tier::FullAuto).await;
-    // 执行者这一轮结束 → 分派者要复核，但测试先不答复：它在忙。
-    let n = h.dispatcher_calls() + 1;
-    h.push(
-        &key,
-        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
-    );
-    h.tick_now().await;
-    h.await_dispatcher(n).await;
-    let asked = talk(&h, &task.id, ASK).await;
-    yield_a_few().await;
-    assert_eq!(h.dispatcher_calls(), n, "分派者在忙：这句话还没发出");
-    // 复核答复了 → 这句话才发出去，排在它后面。
-    h.dispatcher_reply(n, DONE).await;
-    h.await_dispatcher(n + 1).await;
-    assert!(
-        h.dispatcher_send(n + 1).message.contains(ASK),
-        "发给分派者的是这句话"
-    );
-    h.dispatcher_reply(n + 1, r#"{"reply": "已经做完了", "action": null}"#)
-        .await;
-    let reply = asked.await.unwrap().unwrap();
-    assert_eq!(reply.reply, "已经做完了");
-    let turns = h.svc.dispatcher_transcript(&task.id).unwrap();
-    let kinds: Vec<&str> = turns.iter().map(|t| t.kind.as_str()).collect();
-    assert_eq!(
-        kinds,
-        vec!["dispatch", "review", "talk"],
-        "顺序：复核在前、说话在后"
-    );
-}
-
-#[tokio::test]
-async fn a_message_queued_behind_the_plan_sees_the_new_plan() {
+async fn tracking_a_lead_session_with_its_real_id_persists_it() {
+    // 真实运行时常在「发起」返回时就给出真实会话号（不走 SessionResolved）：追踪到它就得落进档案，
+    // 不然人在会话页里给它发话、读它的会话都认不出来。
     let h = Harness::new();
     let task = h.create(Tier::FullAuto).await;
     h.await_dispatcher(1).await;
-    // 分派者正在出方案，测试先不答复：这句话排着，此刻档案里还没有步骤。
-    let asked = talk(&h, &task.id, ASK).await;
-    yield_a_few().await;
-    assert_eq!(h.dispatcher_calls(), 1, "分派者在忙：这句话还没发出");
-    assert!(h.steps(&task.id).is_empty());
-    // 方案出来了 → 这句话才发出去，看到的应该是新方案，不是排队前的「还没有步骤」
-    // （公司实测：问「进行到哪一步了」，分派者答「不掌握执行进度」）。
-    h.dispatcher_reply(1, &plan(&[("s1", "写实现", PROJECT_A, &[])]))
-        .await;
-    h.await_dispatcher(2).await;
-    let sent = h.dispatcher_send(2).message;
-    assert!(sent.contains("1. 「写实现」— "), "按新方案说现状：{sent}");
     assert!(
-        !sent.contains("（还没有步骤）"),
-        "不是排队前的旧快照：{sent}"
+        h.task(&task.id).dispatcher_session_id.is_none(),
+        "临时键不算"
     );
-    assert!(sent.contains("【任务现状】正在执行"), "{sent}");
-    assert!(sent.contains("（共 1 步："), "{sent}");
-    // 它要给这一步补话：这一步是这句话排着的时候才出来的，也得找得到。
-    h.tick().await;
-    assert_eq!(h.step(&task.id, "写实现").status, StepStatus::Running);
-    h.dispatcher_reply(
-        2,
-        r#"{"reply": "第 1 步正在做", "action": {"type": "instruct", "step": 1, "text": "先写测试"}}"#,
-    )
-    .await;
-    let reply = asked.await.unwrap().unwrap();
-    assert_eq!(reply.done.as_deref(), Some("已给步骤 1 补了一句话"));
-    assert!(h.has_event("步骤 1「写实现」分派者按你的意思补了一句话：先写测试"));
+    let real = "01a22e2e-real-4c6d-9f10-bbbbbbbbbbbb";
+    h.svc.track(
+        real,
+        &task.id,
+        None,
+        crate::command_center::launcher::Role::Dispatcher,
+        true,
+    );
+    h.tick_now().await; // 分派者那一轮还没答：只巡检一次、不等后台任务
+    assert_eq!(
+        h.task(&task.id).dispatcher_session_id.as_deref(),
+        Some(real)
+    );
+    assert!(h.svc.is_lead_session(real));
+    let info = h.svc.lead_session_info(&task.id).unwrap();
+    assert_eq!(info.session_id.as_deref(), Some(real));
 }
 
 #[tokio::test]
-async fn the_answer_shown_in_the_conversation_is_the_reply_not_the_json() {
+async fn the_lead_session_info_says_where_the_session_lives_and_tracks_it() {
     let h = Harness::new();
-    let (task, _, _key) = h.start_single(Tier::FullAuto).await;
-    let asked = talk(&h, &task.id, ASK).await;
-    h.await_dispatcher(2).await;
-    h.dispatcher_reply(2, r#"{"reply": "第 1 步正在进行", "action": null}"#)
-        .await;
-    asked.await.unwrap().unwrap();
-    let turns = h.svc.dispatcher_transcript(&task.id).unwrap();
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    let lead = LEAD_REAL;
+    let info = h.svc.lead_session_info(&task.id).unwrap();
+    assert_eq!(info.session_id.as_deref(), Some(lead));
+    assert_eq!(info.agent_id, DISPATCHER);
+    assert_eq!(info.project_path, h.svc.dispatcher_cwd.to_string_lossy());
     assert_eq!(
-        turns.last().unwrap().output.as_deref(),
-        Some("第 1 步正在进行")
+        info.project_encoded,
+        crate::project::encode_project_path(&info.project_path)
     );
+    assert!(h.svc.is_tracked(&lead));
+    // 人在分派者会话里发话：要附的说明块。
+    let (task_id, block) = h
+        .svc
+        .lead_talk_block(&lead)
+        .await
+        .expect("分派者会话有说明块");
+    assert_eq!(task_id, task.id);
+    assert!(block.starts_with(TASK_TALK_OPEN) && block.contains("jishu-action"));
+    assert!(
+        h.svc.lead_talk_block("some-other-session").await.is_none(),
+        "别的会话不带"
+    );
+}
+
+#[test]
+fn parse_lead_action_tolerates_the_old_json_reply_and_refuses_incomplete_actions() {
+    assert_eq!(
+        parse_lead_action(
+            "```jishu-action\n{\"type\": \"instruct\", \"step\": 2, \"text\": \"用示例配置\"}\n```"
+        ),
+        Some(TalkAction::Instruct {
+            step: "2".into(),
+            text: "用示例配置".into()
+        })
+    );
+    assert_eq!(
+        parse_lead_action("{\"reply\": \"好\", \"action\": {\"type\": \"replan\", \"instruction\": \"去掉依赖\"}}"),
+        Some(TalkAction::Replan { instruction: "去掉依赖".into() })
+    );
+    assert_eq!(
+        parse_lead_action(
+            "```jishu-action\n{\"type\": \"instruct\", \"step\": 1, \"text\": \"\"}\n```"
+        ),
+        None
+    );
+    assert_eq!(
+        parse_lead_action("```json\n{\"type\": \"replan\", \"instruction\": \"x\"}\n```"),
+        None,
+        "普通代码块不算"
+    );
+}
+
+#[tokio::test]
+async fn the_gate_keeps_engine_turns_away_from_the_gui_and_passes_human_turns() {
+    use crate::commands::command_center_launcher::{command_center_gate, Memo};
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.await_dispatcher(1).await;
+    let lead = h.dispatcher_key(1).await;
+    let gate = command_center_gate(h.svc.clone(), Memo::default());
+    // 用思考增量探门：它不进分派者这一轮的回答文本（探完引擎照常能收到干净的方案）。
+    let text = NormalizedEvent::Thinking {
+        delta: "想想".into(),
+    };
+    // 引擎正等着出方案的回音：这一轮的事件不发给界面。
+    assert!(
+        gate(&[text.clone()], &lead).is_empty(),
+        "引擎轮次不发往界面"
+    );
+    // 引擎收到方案、方案落地（经事件出口喂回去；真实运行时里那一轮同样过门，界面同样看不到）。
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.tick().await;
+    assert_eq!(h.steps(&task.id).len(), 1, "引擎收到了方案");
+    // 人在会话页里说话的轮次：照常放行。
+    assert_eq!(gate(&[text.clone()], &lead).len(), 1, "人的轮次照常放行");
+    // 不是分派者会话：零成本放行。
+    assert_eq!(gate(&[text], "someone-elses-session").len(), 1);
 }

@@ -156,7 +156,15 @@ pub const DEFAULT_HANDLE_REPLY: &str =
     r#"{"action": "escalate", "reason": "（测试默认：交给人）"}"#;
 
 fn is_handle(req: &SendRequest) -> bool {
-    req.message.starts_with(HANDLE_PROMPT_PREFIX)
+    strip_lead_marker(&req.message).starts_with(HANDLE_PROMPT_PREFIX)
+}
+
+/// 引擎问分派者的消息开头带 `<JISHU-LEAD-TURN …>` 标记行；测试断言提示词时先把它剥掉。
+pub fn strip_lead_marker(message: &str) -> &str {
+    match message.find(crate::agent::internal_prompts::LEAD_TURN_CLOSE) {
+        Some(end) => message[end + crate::agent::internal_prompts::LEAD_TURN_CLOSE.len()..].trim_start_matches('\n'),
+        None => message,
+    }
 }
 
 /// 假的运行时里可以设成失败的三类调用。

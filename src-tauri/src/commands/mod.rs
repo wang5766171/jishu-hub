@@ -3,7 +3,7 @@ pub(crate) mod agents;
 pub(crate) mod channel_probe;
 // v0.10.0 需求2：任务指挥台（命令层；command_center_launcher 是它专用的运行时适配器）。
 pub(crate) mod command_center;
-mod command_center_launcher;
+pub(crate) mod command_center_launcher;
 pub(crate) mod config;
 pub(crate) mod custom_commands;
 pub(crate) mod env_check;

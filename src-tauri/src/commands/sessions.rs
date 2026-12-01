@@ -181,6 +181,7 @@ pub(crate) async fn list_sessions(
 pub(crate) async fn get_session_messages(
     app: tauri::AppHandle,
     state: tauri::State<'_, Mutex<AppState>>,
+    cc: tauri::State<'_, crate::commands::command_center::CommandCenterState>,
     agent_id: String,
     session_id: String,
     encoded_name: String,
@@ -192,6 +193,12 @@ pub(crate) async fn get_session_messages(
         .registry
         .require_agent(&agent_id)?
         .get_session_messages(&session_id, &encoded_name)?;
+    // v0.10.0 公司实测反馈轮装包后第二轮：分派者（主智能体）的会话用常规会话页看——引擎问它的
+    // 那些轮次（出方案 / 复核 / 处置，带 <JISHU-LEAD-TURN> 标记）整轮不给人看，只留人和它的对话。
+    // 要在剥注入块之前做：剥完标记就认不出来了。
+    if crate::commands::command_center::is_lead_session(&cc, &session_id) {
+        messages = crate::command_center::talk::hide_lead_engine_turns(messages);
+    }
     // 剥注入块并派生 tool_ids——与会话列表同一个函数（见 strip_user_injected_blocks）。
     strip_user_injected_blocks(&mut messages);
     // v0.9.8 需求13 复测取证（窗口期停止重复渲染悬案）：读取层指纹——

@@ -1,36 +1,37 @@
-//! 用户和分派者说话（v0.10.0 公司实测反馈轮第 6 条：看板 / 会话两种模式）。
+//! 用户在常规会话页里和分派者（主智能体）说话（v0.10.0 公司实测反馈轮第 6 条 → 装包后第二轮反馈，
+//! 用户：「直接用常规会话的对话页面就行，没有任何区别……包括各种插件都复用支持即可」）。
 //!
-//! 主智能体（分派者）是每个任务一个的会话，有完整历史。人在指挥台的「会话」模式里说的每一句话
-//! 都进这个会话（和它拆方案、复核、处置是同一份历史），所以它记得全部来龙去脉。
+//! 分派者的会话就是一条普通会话：人在指挥台右栏的「会话」页签里用常规会话页看它、在里面打字
+//! （和别的会话没有区别，插件都在）。分工不变——分派者负责理解人的意思并决定做什么，引擎
+//! （确定性代码）负责执行与预算。两件事落在数据层：
 //!
-//! 分工不变：分派者（模型）负责理解人的意思并给出一个 JSON 回答——`reply` 是给人看的话，
-//! `action` 是它想做的四件事之一；引擎（确定性代码）负责执行与预算：
-//! - 不动（只是商量、问进度）；
-//! - 给某一步补一句话 = 引擎替它点「推进」（`advance_step`）；
-//! - 调整方案 = 走「重新分派」，照旧过方案校验与确认门（后台跑）；
-//! - 安排下一批 = 走「安排下一批」，照旧过确认门（后台跑）。用户裁决原话「我这的子任务就是指的
-//!   在当前任务控制台增加一个批次任务，通过会话不需要支持创建一个新任务」：会话里说的「子任务」
-//!   就是下一批，**不**另起新任务。
+//! - **发出去的话带一段看不见的说明**（[`talk_context_block`]）：任务现状 + 分派者能替人做的
+//!   三件事（给某一步补话 / 调整方案 / 安排下一批）+ 回答的格式约定。它作为 `<JISHU-TASK-TALK>`
+//!   注入块附在用户消息后面，走记忆引导块同一套机制：回放时剥掉，界面上只有人打的那句
+//!   （`send_message` 入口追加，`internal_prompts` 剥离）。
+//! - **回合结束后引擎读它的回答**（[`CommandCenterService::finish_lead_reply`]）：回答是写给
+//!   用户看的话；要引擎做事时在末尾附一个 ```jishu-action 代码块。引擎只认这个块
+//!   （[`parse_lead_action`]），按它做事：补话 = 替它点「推进」，调整方案 = 走「重新分派」
+//!   （照旧过方案校验与确认门，后台跑），安排下一批 = 走「安排下一批」（照旧过确认门，后台跑）。
+//!   用户裁决原话「我这的子任务就是指的在当前任务控制台增加一个批次任务，通过会话不需要支持
+//!   创建一个新任务」：会话里说的「子任务」就是下一批，**不**另起新任务。
 //!
-//! 分派者正忙（出方案 / 复核 / 处置）时，这句话排在它那一轮后面（`ask_dispatcher` 的每任务一把锁），
-//! 排到了才读现状（`ask_dispatcher_prepared`）：它看到的是那一轮做完之后的状态，不是排队前的旧快照。
-//! 对话记录（`dispatcher_turns`）里 talk 那一轮的 prompt 就是用户原话、output 就是给用户看的回答。
+//! 引擎自己问分派者的那些轮次（出方案 / 复核 / 处置 / 裁决）带 `<JISHU-LEAD-TURN>` 标记
+//! （[`super::launcher`] 加的），读会话时整轮不给人看（[`hide_lead_engine_turns`]），流式期间
+//! 事件门也不把它们发往界面——会话页里只留人和分派者的对话。
 
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::engine::step_event;
-use super::launcher::AskTurn;
 use super::model::*;
-use super::prompts;
 use super::service::CommandCenterService;
+use crate::session::{ContentBlock, Message};
 
-/// 分派者想做的一件事。
+/// 分派者想让引擎做的一件事。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TalkAction {
-    /// 只是回答。
-    None,
     /// 给某一步补一句话（`step` 是人写的步骤序号 / 方案里的 id）。
     Instruct { step: String, text: String },
     /// 调整还没开始的步骤。
@@ -39,100 +40,33 @@ pub enum TalkAction {
     AddBatch { instruction: String },
 }
 
-/// 解析出来的回答。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TalkDecision {
-    /// 给用户看的话。
-    pub reply: String,
-    pub action: TalkAction,
+/// 这个任务的分派者会话在哪儿（右栏「会话」页签用常规会话页打开它）。字段名用下划线（界面 `types.ts`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LeadSessionInfo {
+    pub task_id: String,
+    /// 分派者会话号；方案还没出来时还没有会话 → `None`。
+    pub session_id: Option<String>,
+    /// 分派者会话所在的目录（hub 自己的目录，不在任何项目下；会话列表里因此看不到它）。
+    pub project_path: String,
+    pub project_encoded: String,
+    /// 跑分派者的智能体。
+    pub agent_id: String,
 }
 
-#[derive(Deserialize, Default)]
-struct TalkDoc {
-    #[serde(default)]
-    reply: String,
-    #[serde(default)]
-    action: Option<ActionDoc>,
-}
+/// 回答里引擎认的动作块的语言标记。
+pub(crate) const ACTION_BLOCK_LANGUAGE: &str = "jishu-action";
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ActionDoc {
-    None,
-    Instruct {
-        /// 序号（数字）或方案里的 id / 完整 id（字符串）。
-        #[serde(default)]
-        step: serde_json::Value,
-        #[serde(default)]
-        text: String,
-    },
-    Replan {
-        #[serde(default)]
-        instruction: String,
-    },
-    AddBatch {
-        #[serde(default)]
-        instruction: String,
-    },
-}
-
-fn step_ref(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::String(s) => Some(s.trim().to_string()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
-/// 从分派者的回答里解析出 `reply` 与 `action`。`reply` 为空、action 类型不认、instruct 没指明步骤
-/// 或没带话、replan / add_batch 没带要求 → `None`。
-pub(crate) fn parse_talk(text: &str) -> Option<TalkDecision> {
-    let doc: TalkDoc = prompts::parse_json(text)?;
-    let reply = doc.reply.trim().to_string();
-    if reply.is_empty() {
-        return None;
-    }
-    let action = match doc.action {
-        None | Some(ActionDoc::None) => TalkAction::None,
-        Some(ActionDoc::Instruct { step, text }) => {
-            let step = step_ref(&step).filter(|s| !s.is_empty())?;
-            let text = text.trim().to_string();
-            if text.is_empty() {
-                return None;
-            }
-            TalkAction::Instruct { step, text }
-        }
-        Some(ActionDoc::Replan { instruction }) => {
-            let instruction = instruction.trim().to_string();
-            if instruction.is_empty() {
-                return None;
-            }
-            TalkAction::Replan { instruction }
-        }
-        Some(ActionDoc::AddBatch { instruction }) => {
-            let instruction = instruction.trim().to_string();
-            if instruction.is_empty() {
-                return None;
-            }
-            TalkAction::AddBatch { instruction }
-        }
-    };
-    Some(TalkDecision { reply, action })
-}
-
-/// 给分派者看的现场：目标、现在的方案（每一步的序号 / 标题 / 状态）、用户的话、能做的四件事。
-pub(crate) fn talk_prompt(
-    task: &Task,
-    steps: &[Step],
-    message: &str,
-    corrective: Option<&str>,
-) -> String {
-    let mut out = String::from(
-        "你是任务分派者。现在用户在和你商量这个任务：你可以回答、替他给某一步补一句话、调整方案，或者安排下一批。你不执行任何步骤。\n",
+/// 给用户消息带的说明块：任务现状 + 能做的三件事 + 回答格式。界面上看不见（回放时剥掉）。
+pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
+    let mut out = String::new();
+    out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
+    out.push_str(
+        "\n你现在在和人商量下面这个任务（分派者是你，执行者是别人；你不执行任何步骤）。\n",
     );
-    out.push_str(prompts::JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&prompts::goal_block(&task.goal, task.acceptance.as_deref()));
+    out.push_str(&super::prompts::goal_block(
+        &task.goal,
+        task.acceptance.as_deref(),
+    ));
     out.push_str("【任务现状】");
     out.push_str(match task.status {
         TaskStatus::Pending => "还没有方案",
@@ -174,140 +108,174 @@ pub(crate) fn talk_prompt(
         }
         out.push('\n');
     }
-    out.push_str("\n【用户这次说的话】\n");
-    out.push_str(truncate_chars(message.trim(), 4000).trim());
-    out.push('\n');
     out.push_str(
-        "\n【你可以做的】（只输出其中一个对象。reply 是给用户看的话：用用户的语言，简短说清你做了什么、为什么；action 是你要引擎替你做的事）\n\
-{\"reply\": \"给用户看的话\", \"action\": null}\n\
-{\"reply\": \"给用户看的话\", \"action\": {\"type\": \"instruct\", \"step\": 2, \"text\": \"给这一步的执行者补的一句话\"}}\n\
-{\"reply\": \"给用户看的话\", \"action\": {\"type\": \"replan\", \"instruction\": \"怎么调整还没开始的步骤、依赖怎么改\"}}\n\
-{\"reply\": \"给用户看的话\", \"action\": {\"type\": \"add_batch\", \"instruction\": \"这一批要做什么\"}}\n",
+        "\n【怎么回答】先用用户的语言、用普通文字写给他看的话（简短说清你的判断；只是商量、问进度、\n\
+         要你解释时就只有这段话）。如果你要引擎替你做一件事，在最后单独输出一个代码块，语言标记写\n\
+         jishu-action，内容是一个 JSON 对象，三选一：\n\
+         {\"type\": \"instruct\", \"step\": 2, \"text\": \"给这一步的执行者补的一句话\"}（给某一步补话，等于替用户点了「推进」）\n\
+         {\"type\": \"replan\", \"instruction\": \"怎么调整还没开始的步骤、依赖怎么改\"}（调整方案，照旧过校验与确认）\n\
+         {\"type\": \"add_batch\", \"instruction\": \"这一批要做什么\"}（给当前任务安排下一批）\n\
+         【规则】\n\
+         - 用户想给正在做或已经停下的某一步交代一句：instruct，step 写这一步的序号。\n\
+         - 用户想改还没开始的步骤、增删步骤、改依赖：replan（任务已完成或已取消时不能调整方案，在给他看的话里说明）。\n\
+         - 用户说「新开一个子任务」「再加一批」「接着做下一批」：add_batch——在这个任务里加一批，不要另起新任务。\n\
+         - 需要用户提供凭据、花钱、删数据、改项目外的内容：在给他看的话里问清楚，不带动作块。\n\
+         - 不带动作块时不要输出代码块。\n",
     );
-    out.push_str(
-        "\n【规则】\n\
-- 只是商量、问进度、要你解释：action 为 null，在 reply 里回答。\n\
-- 用户想给正在做或已经停下的某一步交代一句：instruct，step 写这一步的序号。\n\
-- 用户想改还没开始的步骤、增删步骤、改依赖：replan（任务已完成或已取消时不能调整方案，在 reply 里说明）。\n\
-- 用户说「新开一个子任务」「再加一批」「接着做下一批」：add_batch——在这个任务里加一批，不要另起新任务。\n\
-- 需要用户提供凭据、花钱、删数据、改项目外的内容：在 reply 里问清楚，action 为 null。\n",
-    );
-    if let Some(note) = corrective {
-        out.push_str(&format!("\n（{note}）"));
+    out.push_str(crate::agent::internal_prompts::TASK_TALK_CLOSE);
+    out
+}
+
+/// 从分派者的回答里认出它想让引擎做的事：最后一个 ```jishu-action 代码块；没有的话，整段就是
+/// 一个带 action 的 JSON 对象也算（老会话里它可能还按旧格式答）。都不是 / 认不出 → `None`。
+pub(crate) fn parse_lead_action(text: &str) -> Option<TalkAction> {
+    let mut block: Option<&str> = None;
+    let mut rest = text;
+    while let Some(start) = rest.find("```") {
+        let after = &rest[start + 3..];
+        let Some(end_rel) = after.find("```") else {
+            break;
+        };
+        let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
+        if lang.trim() == ACTION_BLOCK_LANGUAGE {
+            block = Some(body[..end_rel.saturating_sub(lang.len() + 1)].trim());
+        }
+        rest = &after[end_rel + 3..];
+    }
+    if let Some(block) = block {
+        return parse_action_doc(block);
+    }
+    #[derive(Deserialize)]
+    struct LegacyDoc {
+        #[serde(default)]
+        action: Option<serde_json::Value>,
+    }
+    let legacy: Option<LegacyDoc> = if text.trim_start().starts_with('{') {
+        super::prompts::parse_json(text.trim())
+    } else {
+        None
+    };
+    legacy?.action.and_then(|value| parse_action_value(&value))
+}
+
+fn parse_action_doc(block: &str) -> Option<TalkAction> {
+    let value: serde_json::Value = super::prompts::parse_json(block)?;
+    parse_action_value(&value)
+}
+
+fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
+    let kind = value.get("type")?.as_str()?;
+    match kind {
+        "instruct" => {
+            let step = match value.get("step")? {
+                serde_json::Value::String(s) => s.trim().to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                _ => return None,
+            };
+            let text = value.get("text")?.as_str()?.trim().to_string();
+            if step.is_empty() || text.is_empty() {
+                return None;
+            }
+            Some(TalkAction::Instruct { step, text })
+        }
+        "replan" | "add_batch" => {
+            let instruction = value.get("instruction")?.as_str()?.trim().to_string();
+            if instruction.is_empty() {
+                return None;
+            }
+            if kind == "replan" {
+                Some(TalkAction::Replan { instruction })
+            } else {
+                Some(TalkAction::AddBatch { instruction })
+            }
+        }
+        _ => None,
+    }
+}
+
+/// 这条用户消息是不是引擎问分派者的（带 `<JISHU-LEAD-TURN>` 标记）。
+pub(crate) fn is_engine_turn_prompt(message: &Message) -> bool {
+    if message.role != "user" {
+        return false;
+    }
+    message.content.iter().any(|block| {
+        matches!(block, ContentBlock::Text { text, .. } if text.trim_start().starts_with(crate::agent::internal_prompts::LEAD_TURN_OPEN))
+    })
+}
+
+/// 这条用户消息里有没有给人看的文字（只有工具结果的那种没有）。
+fn has_visible_text(message: &Message) -> bool {
+    message
+        .content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::Text { text, .. } if !text.trim().is_empty()))
+}
+
+/// 读会话时把引擎问分派者的轮次藏起来：带标记的用户消息开始藏，直到下一条**人在说话**的用户
+/// 消息（有文字的）才停；中间分派者调了工具，用户侧会多一条只有工具结果、没有文字的消息——那不是
+/// 人在说话，不能把「藏」停掉。只留人和分派者的对话。
+pub(crate) fn hide_lead_engine_turns(messages: Vec<Message>) -> Vec<Message> {
+    let mut out: Vec<Message> = Vec::with_capacity(messages.len());
+    let mut hiding = false;
+    for message in messages {
+        if message.role == "user" {
+            if is_engine_turn_prompt(&message) {
+                hiding = true;
+            } else if has_visible_text(&message) {
+                hiding = false;
+            }
+        }
+        if !hiding {
+            out.push(message);
+        }
     }
     out
 }
 
-/// 命令返回给界面的东西。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct TalkReply {
-    /// 给用户看的话（引擎执行动作时的说明附在后面）。
-    pub reply: String,
-    /// 引擎替它做了什么（给界面的一句短语）；没做 → `None`。
-    #[serde(rename = "done")]
-    pub done: Option<String>,
-}
-
 impl CommandCenterService {
-    /// 用户在「会话」模式里发了一句话。规则见模块说明。
-    pub async fn talk_to_dispatcher(
-        self: &Arc<Self>,
+    /// 人在会话页里和分派者说完一句、分派者这一轮结束了：看它有没有要让引擎做的事，有就做。
+    /// 回答本身留在会话里给人看（不走时间线）；这里只把「引擎替它做了什么」记进时间线。
+    pub(super) async fn finish_lead_reply(
+        self: Arc<Self>,
         task_id: &str,
-        message: &str,
-    ) -> Result<TalkReply, String> {
-        let message = message.trim();
-        if message.is_empty() {
-            return Err("要写一句话".to_string());
-        }
-        let wanted = task_id.to_string();
-        let task = self.db(move |s| s.get_task(&wanted)).await?;
-        if task.status == TaskStatus::Cancelled {
-            return Err(
-                "任务已取消，分派者不再参与；要在这个任务上继续做，请安排下一批".to_string(),
-            );
-        }
-        let started = self.now();
-        self.push_event(NewEvent::new(
-            &task.id,
-            None,
-            "user_talked",
-            format!("你对分派者说：{}", truncate_chars(message, 300)),
-            None,
-            started,
-        ))
-        .await?;
-
-        let mut decision = None;
-        let mut failure = String::new();
-        let mut corrective: Option<String> = None;
-        for _ in 0..2u32 {
-            // 现状在排到之后现读（`ask_dispatcher_prepared`）：分派者若正忙着出方案，这句话
-            // 看到的是出完之后的方案，不是排队前的「还没有步骤」。
-            let correction = corrective.clone();
-            let asked = self
-                .ask_dispatcher_prepared(
-                    &task.id,
-                    DispatcherTurn::TALK,
-                    None,
-                    move |task, steps| AskTurn {
-                        prompt: talk_prompt(task, steps, message, correction.as_deref()),
-                        recorded_prompt: Some(message.to_string()),
-                    },
-                )
-                .await;
-            match asked {
-                Ok(text) => match parse_talk(&text) {
-                    Some(parsed) => {
-                        decision = Some(parsed);
-                        break;
-                    }
-                    None => {
-                        failure = "分派者的回答无法识别".to_string();
-                        corrective = Some(
-                            "上一次回复不是要求的 JSON 对象（要有非空的 reply；action 只能是 null 或 instruct / replan / add_batch 之一，instruct 要带 step 与 text，replan 与 add_batch 要带 instruction），请只输出一个 JSON 对象。".to_string(),
-                        );
-                    }
-                },
-                Err(e) => {
-                    failure = e;
-                    break;
-                }
-            }
-        }
-        let Some(decision) = decision else {
-            let _ = self
-                .push_event(NewEvent::new(
-                    &task.id,
-                    None,
-                    "talk_failed",
-                    format!("分派者没能回答（{}）", truncate_chars(failure.trim(), 300)),
-                    None,
-                    self.now(),
-                ))
-                .await;
-            return Err(format!(
-                "分派者没能回答：{}",
-                truncate_chars(failure.trim(), 300)
-            ));
-        };
-
-        // 动作按回答之后的最新状态做（它想话的这一轮里，步骤可能又往前走了）。
-        let wanted = task.id.clone();
-        let latest = self.db(move |s| s.get_task_with_steps(&wanted)).await?;
-        let Some((task, steps)) = latest else {
-            // 回答期间任务被删了：没什么可做的，回答照给。
-            return Ok(TalkReply {
-                reply: decision.reply,
-                done: None,
-            });
-        };
-
-        // 执行动作。发不出去、找不到步骤、规则不允许：不当成失败，附在回答后面告诉人。
+        reply: Result<String, String>,
+    ) {
         let now = self.now();
+        let text = match reply {
+            Ok(text) => text,
+            Err(e) => {
+                let _ = self
+                    .push_event(NewEvent::new(
+                        task_id,
+                        None,
+                        "talk_failed",
+                        format!(
+                            "分派者这一轮没有正常结束（{}）",
+                            truncate_chars(e.trim(), 300)
+                        ),
+                        None,
+                        now,
+                    ))
+                    .await;
+                return;
+            }
+        };
+        let Some(action) = parse_lead_action(&text) else {
+            return;
+        };
+        // 动作按回答之后的最新状态做（它想话的这一轮里，步骤可能又往前走了）。
+        let wanted = task_id.to_string();
+        let latest = self
+            .db(move |s| s.get_task_with_steps(&wanted))
+            .await
+            .ok()
+            .flatten();
+        let Some((task, steps)) = latest else {
+            // 回答期间任务被删了：没什么可做的。
+            return;
+        };
         let mut notes: Vec<String> = Vec::new();
-        let mut done = None;
-        match &decision.action {
-            TalkAction::None => {}
+        match &action {
             TalkAction::Instruct { step, text } => {
                 let target = steps.iter().find(|s| {
                     s.id == *step
@@ -328,34 +296,34 @@ impl CommandCenterService {
                                 now,
                             );
                             let _ = self.push_event(event).await;
-                            done = Some(format!("已给步骤 {} 补了一句话", target.position));
                         }
                         Err(e) => notes.push(format!(
-                            "（想给步骤 {} 补话，但没发出去：{}）",
+                            "分派者想给步骤 {} 补话，但没发出去：{}",
                             target.position,
                             truncate_chars(e.trim(), 200)
                         )),
                     },
-                    None => notes.push(format!("（没找到第 {step} 步，没有补话）")),
+                    None => notes.push(format!("分派者想给第 {step} 步补话，但没找到这一步")),
                 }
             }
             TalkAction::Replan { instruction } => {
                 if task.status == TaskStatus::Done {
-                    notes.push("（任务已完成，不能再调整方案；要在这个任务上继续做，可以说「再安排一批」）".to_string());
+                    notes.push("分派者想调整方案，但任务已完成，不能再调整；要在这个任务上继续做，可以安排下一批".to_string());
                 } else {
-                    self.push_event(NewEvent::new(
-                        &task.id,
-                        None,
-                        "talk_replan_requested",
-                        format!(
-                            "分派者按你的意思调整方案：{}",
-                            truncate_chars(instruction.trim(), 300)
-                        ),
-                        None,
-                        now,
-                    ))
-                    .await?;
-                    let me = Arc::clone(self);
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            &task.id,
+                            None,
+                            "talk_replan_requested",
+                            format!(
+                                "分派者按你的意思调整方案：{}",
+                                truncate_chars(instruction.trim(), 300)
+                            ),
+                            None,
+                            now,
+                        ))
+                        .await;
+                    let me = Arc::clone(&self);
                     let (id, instruction) = (task.id.clone(), instruction.clone());
                     self.spawn_job(async move {
                         if let Err(e) = me.replan_task(&id, &instruction).await {
@@ -375,23 +343,23 @@ impl CommandCenterService {
                                 .await;
                         }
                     });
-                    done = Some("已要求调整方案，新方案出来会显示在看板里".to_string());
                 }
             }
             TalkAction::AddBatch { instruction } => {
-                self.push_event(NewEvent::new(
-                    &task.id,
-                    None,
-                    "talk_batch_requested",
-                    format!(
-                        "分派者按你的意思安排下一批：{}",
-                        truncate_chars(instruction.trim(), 300)
-                    ),
-                    None,
-                    now,
-                ))
-                .await?;
-                let me = Arc::clone(self);
+                let _ = self
+                    .push_event(NewEvent::new(
+                        &task.id,
+                        None,
+                        "talk_batch_requested",
+                        format!(
+                            "分派者按你的意思安排下一批：{}",
+                            truncate_chars(instruction.trim(), 300)
+                        ),
+                        None,
+                        now,
+                    ))
+                    .await;
+                let me = Arc::clone(&self);
                 let (id, instruction) = (task.id.clone(), instruction.clone());
                 self.spawn_job(async move {
                     if let Err(e) = me.add_batch(&id, &instruction).await {
@@ -411,35 +379,20 @@ impl CommandCenterService {
                             .await;
                     }
                 });
-                done = Some("已安排下一批，方案出来会显示在看板里".to_string());
             }
         }
-        let mut reply = decision.reply.clone();
-        for note in &notes {
-            reply.push(' ');
-            reply.push_str(note);
+        for note in notes {
+            let _ = self
+                .push_event(NewEvent::new(
+                    task_id,
+                    None,
+                    "talk_action_failed",
+                    note,
+                    None,
+                    self.now(),
+                ))
+                .await;
         }
-        // 对话记录里这一轮给用户看的回答 + 时间线一条。
-        let recorded = self
-            .db({
-                let (task_id, reply) = (task.id.clone(), reply.clone());
-                move |s| s.rewrite_last_dispatcher_turn_output(&task_id, &reply)
-            })
-            .await;
-        if !matches!(recorded, Ok(true)) {
-            self.record_error("没能把分派者的回答写进对话记录");
-        }
-        let _ = self
-            .push_event(NewEvent::new(
-                &task.id,
-                None,
-                "dispatcher_replied",
-                format!("分派者回答：{}", truncate_chars(&reply, 400)),
-                None,
-                self.now(),
-            ))
-            .await;
-        Ok(TalkReply { reply, done })
     }
 }
 
@@ -448,91 +401,113 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_talk_accepts_the_four_actions() {
-        let plain = parse_talk(r#"{"reply": "现在在做第 1 步", "action": null}"#).unwrap();
+    fn parse_lead_action_reads_the_last_action_block_and_tolerates_the_old_json_reply() {
+        let fenced = "第 2 步我让它用示例配置。\n\n```jishu-action\n{\"type\": \"instruct\", \"step\": 2, \"text\": \"用示例配置\"}\n```";
         assert_eq!(
-            plain,
-            TalkDecision {
-                reply: "现在在做第 1 步".into(),
-                action: TalkAction::None
-            }
-        );
-        let none = parse_talk(r#"{"reply": "好", "action": {"type": "none"}}"#).unwrap();
-        assert_eq!(none.action, TalkAction::None);
-        let instruct = parse_talk(
-            "```json\n{\"reply\": \"已交代\", \"action\": {\"type\": \"instruct\", \"step\": 2, \"text\": \"用示例配置\"}}\n```",
-        )
-        .unwrap();
-        assert_eq!(
-            instruct.action,
-            TalkAction::Instruct {
+            parse_lead_action(fenced),
+            Some(TalkAction::Instruct {
                 step: "2".into(),
                 text: "用示例配置".into()
-            }
+            })
         );
-        let replan = parse_talk(
-            r#"{"reply": "好", "action": {"type": "replan", "instruction": "去掉依赖"}}"#,
-        )
-        .unwrap();
+        let two = "```jishu-action\n{\"type\": \"replan\", \"instruction\": \"去掉依赖\"}\n```\n再补一句\n```jishu-action\n{\"type\": \"add_batch\", \"instruction\": \"写文档\"}\n```";
         assert_eq!(
-            replan.action,
-            TalkAction::Replan {
-                instruction: "去掉依赖".into()
-            }
+            parse_lead_action(two),
+            Some(TalkAction::AddBatch {
+                instruction: "写文档".into()
+            })
         );
-        let batch =
-            parse_talk(r#"我的回答：{"reply": "好", "action": {"type": "add_batch", "instruction": "再加两步"}} 以上。"#).unwrap();
+        // 普通代码块不算；老格式（整段 JSON）也算。
         assert_eq!(
-            batch.action,
-            TalkAction::AddBatch {
-                instruction: "再加两步".into()
-            }
-        );
-        let by_id = parse_talk(
-            r#"{"reply": "好", "action": {"type": "instruct", "step": "s1", "text": "继续"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            by_id.action,
-            TalkAction::Instruct {
-                step: "s1".into(),
-                text: "继续".into()
-            }
-        );
-    }
-
-    #[test]
-    fn parse_talk_rejects_incomplete_answers() {
-        assert_eq!(
-            parse_talk(r#"{"reply": "", "action": null}"#),
-            None,
-            "回答为空"
-        );
-        assert_eq!(parse_talk(r#"{"action": null}"#), None);
-        assert_eq!(
-            parse_talk(r#"{"reply": "x", "action": {"type": "abort"}}"#),
-            None,
-            "类型不认"
-        );
-        assert_eq!(
-            parse_talk(r#"{"reply": "x", "action": {"type": "instruct", "text": "继续"}}"#),
-            None,
-            "没指明步骤"
-        );
-        assert_eq!(
-            parse_talk(
-                r#"{"reply": "x", "action": {"type": "instruct", "step": 1, "text": "  "}}"#
+            parse_lead_action(
+                "看这个：\n```json\n{\"type\": \"replan\", \"instruction\": \"x\"}\n```"
             ),
             None
         );
         assert_eq!(
-            parse_talk(r#"{"reply": "x", "action": {"type": "replan", "instruction": ""}}"#),
+            parse_lead_action("{\"reply\": \"好\", \"action\": {\"type\": \"replan\", \"instruction\": \"去掉依赖\"}}"),
+            Some(TalkAction::Replan { instruction: "去掉依赖".into() })
+        );
+        // 只是商量：没有动作。
+        assert_eq!(parse_lead_action("现在在第 1 步，还要一会儿。"), None);
+        // 动作不完整：instruct 没带话 / 类型不认。
+        assert_eq!(
+            parse_lead_action(
+                "```jishu-action\n{\"type\": \"instruct\", \"step\": 1, \"text\": \"\"}\n```"
+            ),
             None
         );
         assert_eq!(
-            parse_talk(r#"{"reply": "x", "action": {"type": "add_batch"}}"#),
+            parse_lead_action("```jishu-action\n{\"type\": \"abort\"}\n```"),
             None
         );
-        assert_eq!(parse_talk("好的，我这就去办"), None);
+    }
+
+    #[test]
+    fn the_engine_turn_marker_is_stripped_from_what_people_see() {
+        use crate::agent::internal_prompts::strip_internal_prompts;
+        let marked =
+            "<JISHU-LEAD-TURN kind=\"dispatch\"></JISHU-LEAD-TURN>\n你是任务分派者。请拆分步骤。";
+        assert_eq!(
+            strip_internal_prompts(marked),
+            "你是任务分派者。请拆分步骤。",
+            "会话标题取自第一条用户消息，不能带标记"
+        );
+        assert_eq!(strip_internal_prompts("普通消息"), "普通消息");
+    }
+
+    #[test]
+    fn engine_turns_are_hidden_and_human_turns_stay() {
+        let user = |text: &str| Message {
+            role: "user".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+        };
+        let assistant = |text: &str| Message {
+            role: "assistant".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+        };
+        let engine_prompt = format!(
+            "{LEAD}kind=review{CLOSE}\n这一步做完了吗",
+            LEAD = crate::agent::internal_prompts::LEAD_TURN_OPEN,
+            CLOSE = crate::agent::internal_prompts::LEAD_TURN_CLOSE
+        );
+        // 引擎那一轮里分派者调了工具：用户侧多一条只有工具结果的消息，不能把「藏」停掉。
+        let tool_result = Message {
+            role: "user".into(),
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call-1".into(),
+                content: serde_json::json!("0000000 done"),
+                is_error: false,
+                details: None,
+            }],
+            timestamp: None,
+            unsent: None,
+        };
+        let messages = vec![
+            user(&engine_prompt),
+            assistant("我看看文件。"),
+            tool_result,
+            assistant("{\"verdict\": \"done\"}"),
+            user("现在到哪了？"),
+            assistant("在第 1 步。"),
+            user(&engine_prompt),
+            assistant("{\"verdict\": \"rework\"}"),
+        ];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(
+            kept.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+            vec!["user", "assistant"],
+            "只留人和分派者的对话"
+        );
     }
 }

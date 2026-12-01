@@ -688,7 +688,6 @@ pub fn run() {
             commands::command_center::command_center_create_task,
             commands::command_center::command_center_list_tasks,
             commands::command_center::command_center_get_task,
-            commands::command_center::command_center_dispatcher_transcript,
             commands::command_center::command_center_cancel_task,
             // v0.10.0 评审修复轮：方案确认（R1）、删除已结束任务、需要处理的任务（S7）。
             commands::command_center::command_center_start_task,
@@ -700,7 +699,7 @@ pub fn run() {
             commands::command_center::command_center_set_tier,
             commands::command_center::command_center_interrupt_step,
             commands::command_center::command_center_advance_step,
-            commands::command_center::command_center_talk,
+            commands::command_center::command_center_lead_session,
             commands::command_center::command_center_artifacts,
             commands::command_center::command_center_retry_step,
             commands::command_center::command_center_skip_step,

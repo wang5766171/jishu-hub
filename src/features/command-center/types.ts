@@ -307,10 +307,18 @@ export type AnswerValue =
   | { kind: "option"; value: string }
   | { kind: "text"; value: string };
 
-/** 用户和分派者说一句话之后，后端返回的：给用户看的回答 + 引擎替它做了什么（没做 → null）。 */
-export interface TalkReply {
-  reply: string;
-  done: string | null;
+/**
+ * 分派者（主智能体）的会话在哪儿（v0.10.0 公司实测反馈轮装包后第二轮：右栏的「会话」页签用常规会话页
+ * 打开它）。`project_path` 是 hub 自己的目录——不在任何项目下，常规会话列表里因此看不到这条会话。
+ */
+export interface LeadSessionInfo {
+  task_id: string;
+  /** 方案还没出来时还没有会话 → null。 */
+  session_id: string | null;
+  project_path: string;
+  project_encoded: string;
+  /** 跑分派者的智能体（建任务时选的；可能和会话区当前的不一样）。 */
+  agent_id: string;
 }
 
 /** 一个步骤会话里的一次工具调用（后端只留名字与入参里的字符串项，v0.10.0 公司实测反馈轮第 13 条）。 */

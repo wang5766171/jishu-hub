@@ -18,7 +18,7 @@ import type {
   TaskDetail,
   TaskListItem,
   Tier,
-  TalkReply,
+  LeadSessionInfo,
 } from "../types";
 import { makeTask, sampleAgents, sampleModelOptions, sampleProjects, sampleSettings } from "./test-data";
 
@@ -38,8 +38,8 @@ export interface BackendData {
   artifacts?: Record<string, StepToolCalls[] | (() => StepToolCalls[])>;
   /** 预览读文本文件：按路径给内容（默认给一行同名文字）。 */
   fileText?: (path: string) => string;
-  /** 用户和分派者说话（v0.10.0 公司实测反馈轮第 6 条）：可以返回 Promise 来模拟「正在想」。 */
-  talk?: (taskId: string, message: string) => TalkReply | Promise<TalkReply>;
+  /** 按任务 id 的「分派者会话在哪儿」（右栏「会话」页签用；装包后第二轮）。 */
+  leadSessions?: Record<string, LeadSessionInfo | (() => LeadSessionInfo)>;
   /** 按会话 id 的「属于哪个步骤」。 */
   stepForSession?: Record<string, StepInfo | null>;
   attentionCount?: number;
@@ -73,8 +73,10 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
       }
       case "command_center_dispatcher_transcript":
         return data.transcripts?.[String(args.taskId)] ?? [];
-      case "command_center_talk":
-        return data.talk ? data.talk(String(args.taskId), String(args.message)) : { reply: "好", done: null };
+      case "command_center_lead_session": {
+        const own = data.leadSessions?.[String(args.taskId)];
+        return typeof own === "function" ? own() : (own ?? { task_id: String(args.taskId), session_id: null, project_path: "", project_encoded: "", agent_id: "jishu-self" });
+      }
       case "command_center_artifacts": {
         const own = data.artifacts?.[String(args.taskId)];
         return typeof own === "function" ? own() : (own ?? []);

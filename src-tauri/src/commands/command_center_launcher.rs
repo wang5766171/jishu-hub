@@ -766,6 +766,11 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             .iter()
             .map(|event| to_tap(event, &memo, session_key))
             .collect();
+        // 引擎正问着分派者（出方案 / 复核 / 处置）：这一轮是引擎和分派者之间的事，不给人看——
+        // 事件照常交给引擎（它等着回音），但不发往界面。人在会话页里和分派者说话的轮次照常放行
+        // （v0.10.0 公司实测反馈轮装包后第二轮反馈）。要在交给引擎**之前**判：引擎收到回合结束
+        // 就把「在等回音」撤了。
+        let engine_turn = svc.is_engine_turn(session_key);
         let kept = svc.on_events(session_key, taps.clone());
         // 引擎只可能摘掉两类请求事件，放行的顺序不变：对回原事件的序号，发往
         // 界面的仍是运行时产出的那一份（不经序列化往返）。
@@ -782,6 +787,7 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             }
             out
         };
+        let out = if engine_turn { Vec::new() } else { out };
         for event in events {
             match event {
                 // 新会话首次解析：之前用的临时键，现在有了真实会话号。
@@ -1226,7 +1232,9 @@ mod tests {
                         r#"{{"title": "干活", "steps": [{{"id": "s1", "title": "干活", "instruction": "做", "project": "{PROJECT}", "depends_on": []}}]}}"#
                     );
                     let kept = gate(&[text(&plan), complete()], &pending);
-                    assert_eq!(kinds(&kept), ["text_delta", "turn_complete"]);
+                    // 引擎问分派者的那一轮不发给界面（v0.10.0 公司实测反馈轮装包后第二轮：
+                    // 会话页里只留人和分派者的对话）；引擎自己照常收到回音（方案落地见下面的断言）。
+                    assert!(kept.is_empty(), "引擎轮次不发往界面：{:?}", kinds(&kept));
                 } else {
                     let events = vec![
                         tool_start("c1"),

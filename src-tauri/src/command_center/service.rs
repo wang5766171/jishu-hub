@@ -77,6 +77,12 @@ pub(super) enum Work {
     /// 不在册的会话上来了新的用户消息（v0.10.0 公司实测反馈第 9 条）：查档案，看它是不是
     /// 一个已停下步骤的会话；是的话让这一步继续。查档案做 IO，不能在事件门里做。
     UserMessageOnUntracked { key: String },
+    /// 人在常规会话页里和分派者说完一句、分派者答完了（v0.10.0 公司实测反馈轮装包后第二轮）：
+    /// 看它有没有要让引擎做的事。要做 IO，不能在事件门里做。
+    LeadReplied {
+        task_id: String,
+        reply: Result<String, String>,
+    },
 }
 
 /// 内存运行态。`on_events` 与各后台任务共用一把锁，锁内不做 IO。
@@ -208,9 +214,13 @@ impl Runtime {
         match signal {
             TurnSignal::None => {}
             TurnSignal::DispatcherDone(reply) => {
-                // 有人正等着这一轮的回音就交给它；没人等（比如已经超时）就丢掉。
+                // 有人正等着这一轮的回音就交给它；没人等 = 是人在会话页里和分派者说话、它答完了
+                // （v0.10.0 公司实测反馈轮装包后第二轮）：留给巡检去看它有没有要让引擎做的事。
                 if let Some(tx) = self.pending_dispatch.remove(&task_id) {
                     let _ = tx.send(reply);
+                } else {
+                    self.work.push_back(Work::LeadReplied { task_id, reply });
+                    wake = true;
                 }
             }
             TurnSignal::Resolved(native_id) => {
@@ -394,7 +404,7 @@ impl CommandCenterService {
     }
 
     /// 每个任务一把分派者锁。
-    pub(super) fn dispatcher_lock(&self, task_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    pub fn dispatcher_lock(&self, task_id: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.lock_rt()
             .dispatcher_locks
             .entry(task_id.to_string())
@@ -441,6 +451,16 @@ impl CommandCenterService {
             entry.pending_key = None;
         } else if key.starts_with("pending-") {
             entry.pending_key = Some(key.to_string());
+        }
+        // 分派者的会话号要落进档案（v0.10.0 公司实测反馈轮装包后第二轮）：运行时常在「发起」返回时
+        // 就给出真实会话号、不再发 SessionResolved，那一列以前从没写过（靠内存里的追踪凑合，重启就丢）。
+        // 人在会话页里给分派者发话、读它的会话，都按档案里的会话号认。锁内不做 IO：留给巡检落盘。
+        if role == Role::Dispatcher && !crate::agent::command_config::is_transient_session_id(key) {
+            rt.work.push_back(Work::PersistAlias {
+                key: key.to_string(),
+                task_id: task_id.to_string(),
+                step_id: None,
+            });
         }
     }
 
@@ -790,6 +810,7 @@ impl CommandCenterService {
         let mut aliases = Vec::new();
         let mut aborts = Vec::new();
         let mut user_messages = Vec::new();
+        let mut lead_replies = Vec::new();
         for work in batch {
             match work {
                 Work::PersistAlias {
@@ -799,6 +820,7 @@ impl CommandCenterService {
                 } => aliases.push((key, task_id, step_id)),
                 Work::AbortTurn { key } => aborts.push(key),
                 Work::UserMessageOnUntracked { key } => user_messages.push(key),
+                Work::LeadReplied { task_id, reply } => lead_replies.push((task_id, reply)),
             }
         }
         if !aliases.is_empty() {
@@ -829,7 +851,74 @@ impl CommandCenterService {
                 self.record_error(format!("处理会话里的新消息失败：{e}"));
             }
         }
+        for (task_id, reply) in lead_replies {
+            self.clone().finish_lead_reply(&task_id, reply).await;
+        }
         Ok(())
+    }
+
+    /// 这个会话是不是分派者的、而且引擎正等着它的回音（出方案 / 复核 / 处置进行中）。
+    /// 事件门据此把这一轮的事件留给引擎、不发往界面。
+    pub fn is_engine_turn(&self, session_key: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))
+            .filter(|t| t.role == Role::Dispatcher)
+            .is_some_and(|t| rt.pending_dispatch.contains_key(&t.task_id))
+    }
+
+    /// 某条会话是不是某个任务的分派者会话（读会话时据此把引擎问它的轮次藏起来）。
+    pub fn is_lead_session(&self, session_id: &str) -> bool {
+        self.store
+            .task_by_lead_session(session_id)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// 人往分派者会话里发话：要附在消息后面的说明块（不是分派者会话 → `None`）。
+    pub async fn lead_talk_block(&self, session_id: &str) -> Option<(String, String)> {
+        let wanted = session_id.to_string();
+        self.db(move |s| -> Result<Option<(String, String)>, String> {
+            let Some(task) = s.task_by_lead_session(&wanted)? else {
+                return Ok(None);
+            };
+            let steps = s.list_steps(&task.id)?;
+            Ok(Some((
+                task.id.clone(),
+                crate::command_center::talk::talk_context_block(&task, &steps),
+            )))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// 分派者会话在哪儿（右栏「会话」页签打开它用）。顺带把这条会话登记进追踪：重启后追踪是空的，
+    /// 不登记的话人在里面说话，引擎收不到「它答完了」。
+    pub fn lead_session_info(&self, task_id: &str) -> Result<crate::command_center::talk::LeadSessionInfo, String> {
+        let task = self.store.get_task(task_id)?;
+        // 档案里没有（这一列以前不写）、但内存里追踪着真实会话号：用内存里的。
+        let session_id = task
+            .dispatcher_session_id
+            .clone()
+            .filter(|s| !s.is_empty() && !crate::agent::command_config::is_transient_session_id(s))
+            .or_else(|| {
+                self.dispatcher_session(&task.id)
+                    .filter(|s| !crate::agent::command_config::is_transient_session_id(s))
+            });
+        if let Some(session_id) = &session_id {
+            if !self.is_tracked(session_id) {
+                self.track(session_id, &task.id, None, Role::Dispatcher, true);
+            }
+        }
+        Ok(crate::command_center::talk::LeadSessionInfo {
+            task_id: task.id,
+            session_id,
+            project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
+            project_encoded: crate::project::encode_project_path(&self.dispatcher_cwd.to_string_lossy()),
+            agent_id: task.dispatcher_agent_id,
+        })
     }
 
     /// 人在某个步骤的会话里发了话（会话页的输入框），而这一步已经停下——已打断 / 失败 /

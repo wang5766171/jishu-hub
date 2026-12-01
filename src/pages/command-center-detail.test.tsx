@@ -3,11 +3,14 @@
  * 两段式取消、重新分派、进入会话、分派者对话、动态。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { AgentContext } from "@/agents/AgentContext";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
-import { makeBatch, makeDetail, makeStep, makeTask, makeTurn } from "@/features/command-center/__fixtures__/test-data";
-import type { CommandCenterStep, StepStatus, TalkReply, TaskDetail } from "@/features/command-center/types";
+import { makeBatch, makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
+import type { CommandCenterStep, StepStatus, TaskDetail } from "@/features/command-center/types";
 import { resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -18,6 +21,27 @@ vi.mock("@/hooks/use-invoke", () => ({
 vi.mock("@/agents", () => ({
   useAgent: () => ({ chatAgentId: "jishu-self", agents: [] }),
 }));
+
+// 会话页签里挂的是常规会话页（2400 行、绑着一堆全局状态）：换成只画记号的替身，核对的是「数据源怎么给」
+// （哪条会话、哪个目录、藏不藏左栏、智能体上下文是谁）。
+vi.mock("@/pages/chat-page", async () => {
+  const { useContext } = await import("react");
+  const { AgentContext } = await import("@/agents/AgentContext");
+  return {
+    ChatPage: (props: { currentProject: { path: string } | null; hideSidebar?: boolean; navigateToSession?: string | null }) => {
+      const agent = useContext(AgentContext);
+      return (
+        <div
+          data-testid="chat-page"
+          data-session={props.navigateToSession ?? ""}
+          data-hide-sidebar={String(Boolean(props.hideSidebar))}
+          data-project={props.currentProject?.path ?? ""}
+          data-agent={agent.chatAgentId ?? ""}
+        />
+      );
+    },
+  };
+});
 
 // 智能体头像：真的 AgentLogo 要主题提供者，这里换成只画记号的替身（图标有没有接上靠记号核对）。
 vi.mock("@/agents/AgentLogo", () => ({
@@ -312,89 +336,97 @@ describe("任务详情：任务级动作", () => {
   });
 });
 
-describe("任务详情：分派者对话与动态", () => {
+describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公司实测反馈轮装包后第二轮）", () => {
   beforeEach(() => {
     resetCenterViewForTests();
     installBackend(invokeMock);
   });
-  afterEach(() => resetCenterViewForTests());
-
-  it("看板模式不读对话；切到会话模式才读：它自己做的事是小卡片（按种类标出、复核带步骤号），没完成的标出来；切回看板就收起", async () => {
-    await openDetail([makeStep()], {
-      transcripts: {
-        "task-1": [
-          makeTurn({ kind: "dispatch", prompt: "请把目标拆分步骤", output: "{\"steps\":[]}" }),
-          makeTurn({ at: makeTurn().at + 60_000, kind: "review", step_id: "task-1-s1", prompt: "这一步做完了吗", output: null, ok: false }),
-        ],
-      },
-    });
-    expect(argsOf(invokeMock, "command_center_dispatcher_transcript")).toEqual([]);
-    expect(screen.queryByText("拆分步骤")).toBeNull();
-    expect(document.querySelector('[data-task-view="board"]')).not.toBeNull();
-
-    act(() => setViewMode("chat"));
-    expect(await screen.findByText("拆分步骤")).toBeInTheDocument();
-    expect(screen.getByText("复核步骤 1")).toBeInTheDocument();
-    expect(screen.getByText("这一轮没有完成")).toBeInTheDocument();
-    expect(argsOf(invokeMock, "command_center_dispatcher_transcript")).toEqual([{ taskId: "task-1" }]);
-    expect(document.querySelector('[data-task-view="chat"]')).not.toBeNull();
-    // 小卡片点开能看这一轮的输入。
-    fireEvent.click(screen.getByText("拆分步骤"));
-    expect(screen.getByText("请把目标拆分步骤")).toBeInTheDocument();
-
-    act(() => setViewMode("board"));
-    await waitFor(() => expect(screen.queryByText("拆分步骤")).toBeNull());
+  afterEach(() => {
+    cleanup();
+    resetCenterViewForTests();
   });
 
-  it("会话模式：发一句话 → command_center_talk；等回答时先画你那句 + 正在想；回答回来后对话里多一轮", async () => {
-    const turns = [makeTurn({ kind: "dispatch", prompt: "请把目标拆分步骤", output: "{\"steps\":[]}" })];
-    let answer!: () => void;
-    await openDetail([makeStep()], {
-      transcripts: { "task-1": turns },
-      talk: (_taskId, message) =>
-        new Promise<TalkReply>((resolve) => {
-          answer = () => {
-            turns.push(makeTurn({ at: makeTurn().at + 120_000, kind: "talk", prompt: message, output: "第 1 步正在进行" }));
-            resolve({ reply: "第 1 步正在进行", done: null });
-          };
-        }),
-    });
-    act(() => setViewMode("chat"));
-    const input = await screen.findByRole("textbox", { name: /和主智能体说点什么/ });
-    fireEvent.change(input, { target: { value: "现在进行到哪一步了？" } });
-    fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    expect(argsOf(invokeMock, "command_center_talk")).toEqual([{ taskId: "task-1", message: "现在进行到哪一步了？" }]);
-    expect(await screen.findByText("现在进行到哪一步了？")).toBeInTheDocument();
-    expect(screen.getByText(/主智能体正在想/)).toBeInTheDocument();
-    expect(document.querySelector("[data-talk-pending]")).not.toBeNull();
+  const LEAD = {
+    task_id: "task-1",
+    session_id: "lead-session-1",
+    project_path: "C:\\hub\\command-center\\dispatcher",
+    project_encoded: "c--hub-command-center-dispatcher",
+    agent_id: "agent-lead",
+  };
 
-    await act(async () => {
-      answer();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(await screen.findByText("第 1 步正在进行")).toBeInTheDocument();
-    expect(screen.queryByText(/主智能体正在想/)).toBeNull();
-    expect(document.querySelector("[data-talk-pending]")).toBeNull();
-    expect(screen.getAllByText("现在进行到哪一步了？")).toHaveLength(1);
-    expect(argsOf(invokeMock, "command_center_dispatcher_transcript").length).toBeGreaterThanOrEqual(2);
+  // 智能体上下文（真件）：会话区当前选的是 jishu-self；分派者用的是 agent-lead。
+  const AGENTS_BASE = {
+    agents: [],
+    chatAgentId: "jishu-self",
+    chatAgent: null,
+    manageAgentId: null,
+    manageAgent: null,
+    chatCapabilities: null,
+    setChatAgent: vi.fn(),
+    setManageAgent: vi.fn(),
+    refreshHealth: async () => {},
+    healthLoading: false,
+  };
+  async function openWithAgents(extra: BackendData = {}) {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": detailWith([makeStep()]) }, ...extra });
+    render(
+      <AgentContext.Provider value={AGENTS_BASE}>
+        <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />
+      </AgentContext.Provider>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-task-view="board"]')).not.toBeNull());
+  }
+
+  it("切到会话：问后端分派者会话在哪儿 → 常规会话页（藏左栏）看那条会话；智能体上下文 = 分派者，不是会话区的", async () => {
+    await openWithAgents({ leadSessions: { "task-1": LEAD } });
+    expect(argsOf(invokeMock, "command_center_lead_session")).toEqual([]);
+    act(() => setViewMode("chat"));
+    const host = await screen.findByTestId("chat-page");
+    expect(host).toHaveAttribute("data-session", "lead-session-1");
+    expect(host).toHaveAttribute("data-hide-sidebar", "true");
+    expect(host).toHaveAttribute("data-project", "C:\\hub\\command-center\\dispatcher");
+    expect(host).toHaveAttribute("data-agent", "agent-lead");
+    expect(argsOf(invokeMock, "command_center_lead_session")).toEqual([{ taskId: "task-1" }]);
+    expect(document.querySelector("[data-lead-conversation='lead-session-1']")).not.toBeNull();
   });
 
-  it("会话模式：分派者没能回答 → 页面内提示后端的那句话，输入框还能用", async () => {
+  it("没有会话：一句说明，不挂会话页（还没出方案 / 升级前建的旧任务两种说法）", async () => {
+    await openWithAgents({ leadSessions: { "task-1": { ...LEAD, session_id: null } } });
+    act(() => setViewMode("chat"));
+    // 有步骤（已有方案）→ 旧任务的说法。
+    expect(await screen.findByText("找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-page")).toBeNull();
+    cleanup();
     installBackend(invokeMock, {
-      tasks: [makeTask()],
-      details: { "task-1": makeDetail() },
-      transcripts: { "task-1": [] },
-      talk: () => Promise.reject("分派者没能回答：等待分派者回应超时"),
+      tasks: [makeTask({ status: "dispatching", total_steps: 0 })],
+      details: { "task-1": makeDetail({ steps: [], task: makeTask({ status: "dispatching", total_steps: 0 }) }) },
+      leadSessions: { "task-1": { ...LEAD, session_id: null } },
     });
-    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-    // 等任务进来（进入任务默认落在看板），再切到会话。
+    render(
+      <AgentContext.Provider value={AGENTS_BASE}>
+        <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />
+      </AgentContext.Provider>,
+    );
+    // 等任务进来（进来那一刻落在看板），再切到会话。
     await waitFor(() => expect(document.querySelector('[data-task-view="board"]')).not.toBeNull());
     act(() => setViewMode("chat"));
-    const input = await screen.findByRole("textbox", { name: /和主智能体说点什么/ });
-    fireEvent.change(input, { target: { value: "在吗" } });
-    fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("分派者没能回答：等待分派者回应超时");
-    expect(screen.getByRole("textbox", { name: /和主智能体说点什么/ })).toBeEnabled();
+    expect(await screen.findByText("方案还没出来，主智能体还没有自己的会话。")).toBeInTheDocument();
+  });
+
+  it("读不到：页面内提示", async () => {
+    await openWithAgents({ fail: { command_center_lead_session: "任务不存在" } });
+    act(() => setViewMode("chat"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("任务不存在");
+  });
+
+  it("常规会话页本身带「藏左栏」的开关，对话区原样（源码）", () => {
+    const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf-8");
+    expect(page).toContain("hideSidebar?: boolean;");
+    expect(page).toContain("{!hideSidebar && (");
+    const lead = readFileSync(join(__dirname, "..", "features", "command-center", "components", "lead-conversation.tsx"), "utf-8");
+    expect(lead).toContain("<ChatPage");
+    expect(lead).toContain("hideSidebar");
+    expect(lead).toContain("navigateToSession={session_id}");
   });
 
   it("动态：按先后列出后端给的文字", async () => {

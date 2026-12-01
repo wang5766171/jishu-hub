@@ -15,8 +15,9 @@
  * - 已结束（已完成 / 已取消）：只有删除任务。
  *
  * 两种模式（v0.10.0 公司实测反馈轮第 6 条，用户：「任务指挥台应该有看板和会话两种模式」）：看板 = 下面这套
- * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 同一个表头 + 和主智能体对话
- * （`DispatcherConversation`）。在顶部任务条上切换；进入一个任务默认落在看板。
+ * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 同一个表头 + 主智能体的会话——就是常规会话页
+ * （`LeadConversation`：藏起左栏、看分派者那条会话；装包后第二轮反馈「直接用常规会话的对话页面就行」）。
+ * 在顶部任务条上切换；进入一个任务默认落在看板。
  * 原来只读的「分派者对话」折叠列表被会话模式取代。
  *
  * 批次（v0.10.0 需求3）：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
@@ -42,7 +43,7 @@ import { PlanConfirmPanel } from "./plan-confirm-panel";
 import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
-import { DispatcherConversation } from "./dispatcher-conversation";
+import { LeadConversation } from "./lead-conversation";
 import { TaskArtifactsSection } from "./task-artifacts-section";
 import { setViewMode, useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
@@ -228,7 +229,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
           {!confirming && action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
         </div>
         <div className="mx-auto mt-4 flex w-full max-w-[96rem] min-h-0 flex-1 flex-col">
-          <DispatcherConversation />
+          <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} />
         </div>
       </div>
     );

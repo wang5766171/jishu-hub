@@ -353,6 +353,12 @@ impl Tracked {
                 progress(turn)
             }
             TapEvent::ToolProgress { .. } | TapEvent::Thinking => progress(turn),
+            TapEvent::UserMessage => {
+                // 新的一轮以用户的话开头（人在会话页里和分派者说话，v0.10.0 公司实测反馈轮装包后
+                // 第二轮）：上一轮攒下的回答作废，从这句之后重新攒。引擎问分派者的轮次开头也是
+                // 用户消息，但那时文本本来就是空的。
+                turn.text.clear();
+            }
             TapEvent::TurnComplete { end } => {
                 turn.end = Some(*end);
                 turn.active = false;
@@ -376,10 +382,8 @@ impl Tracked {
                     return TurnSignal::Resolved(native_id.clone());
                 }
             }
-            // 两类请求事件在运行态那一层就被截走了，不会到这里。用户消息进会话（需求4）
-            // 只是「这一轮有动静」的证据：上面已经记过一笔，没有别的要做。
+            // 两类请求事件在运行态那一层就被截走了，不会到这里。
             TapEvent::ApprovalRequest { .. } | TapEvent::InteractionRequest { .. } => {}
-            TapEvent::UserMessage => {}
             TapEvent::Other => {}
         }
         TurnSignal::None
@@ -508,25 +512,6 @@ impl CommandCenterService {
         .await
     }
 
-    /// 同 [`Self::ask_dispatcher`]，但发出去的全文是拿到发言权**之后**、按当时的任务与步骤
-    /// 现做的（`prepare`）——这一轮若排在别的分派者的事后面，它看到的是那件事做完之后的
-    /// 状态，不是排队前读的旧快照。`recorded_prompt` 是对话记录里这一轮记的提示词（给人看的），
-    /// 空 = 记全文——用户和分派者说话时记录的就是用户原话（`talk.rs`）。
-    pub(super) async fn ask_dispatcher_prepared<F>(
-        &self,
-        task_id: &str,
-        kind: &str,
-        step_id: Option<&str>,
-        prepare: F,
-    ) -> Result<String, String>
-    where
-        F: FnOnce(&Task, &[Step]) -> AskTurn,
-    {
-        let permit = self.dispatcher_permit(task_id).await;
-        self.ask_dispatcher_holding(&permit, task_id, kind, step_id, prepare)
-            .await
-    }
-
     /// 调用方已经拿着这个任务的发言权（[`Self::dispatcher_permit`]）时的那一轮；锁由调用方
     /// 攥着，这里不再拿。
     pub(super) async fn ask_dispatcher_holding<F>(
@@ -583,7 +568,12 @@ impl CommandCenterService {
             project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
             session_id: known.clone(),
             pending_key: fresh.clone(),
-            message: prompt.clone(),
+            // 开头带引擎轮次的标记：读会话时整轮不给人看（只留人和分派者的对话）。
+            message: format!(
+                "{LEAD} kind=\"{kind}\"{CLOSE}\n{prompt}",
+                LEAD = crate::agent::internal_prompts::LEAD_TURN_OPEN,
+                CLOSE = crate::agent::internal_prompts::LEAD_TURN_CLOSE
+            ),
             provider: task.dispatcher_provider.clone(),
             model: task.dispatcher_model.clone(),
             keep_session_model: false,

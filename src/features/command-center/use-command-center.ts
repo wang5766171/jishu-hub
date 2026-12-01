@@ -29,7 +29,6 @@ import {
   getCommandCenterSettings,
   getCommandCenterTask,
   getCommandCenterStepForSession,
-  getDispatcherTranscript,
   interruptCommandCenterStep,
   listCommandCenterTasks,
   replanCommandCenterTask,
@@ -38,7 +37,6 @@ import {
   setCommandCenterTier,
   skipCommandCenterStep,
   startCommandCenterTask,
-  talkToCommandCenterDispatcher,
 } from "./api";
 import { groupTasks, projectLabelOf } from "./labels";
 import { useCommandCenterEvents } from "./use-command-center-events";
@@ -49,9 +47,7 @@ import type {
   CommandCenterSettings,
   CommandCenterTask,
   CreateTaskInput,
-  DispatcherTurn,
   StepInfo,
-  TalkReply,
   TaskDetail,
   TaskListItem,
   Tier,
@@ -97,12 +93,6 @@ export interface CommandCenterState {
   detailLoading: boolean;
   detailError: string | null;
 
-  // ── 分派者对话（展开才读） ──
-  transcriptOpen: boolean;
-  setTranscriptOpen(open: boolean): void;
-  transcript: DispatcherTurn[];
-  transcriptLoading: boolean;
-
   // ── 设置 ──
   settings: CommandCenterSettings | null;
 
@@ -119,11 +109,6 @@ export interface CommandCenterState {
    * 一样等到分派者把方案出完才返回，失败时抛出后端给的那句话。
    */
   addBatch(taskId: string, instruction: string): Promise<void>;
-  /**
-   * 和这个任务的分派者说一句话（v0.10.0 公司实测反馈轮第 6 条）：等它回答，然后把对话与详情重新读一遍。
-   * 分派者没能回答时抛出后端给的那句话。
-   */
-  talkToDispatcher(taskId: string, message: string): Promise<TalkReply>;
   setTier(taskId: string, tier: Tier): Promise<void>;
   interruptStep(stepId: string): Promise<void>;
   advanceStep(stepId: string, message: string): Promise<void>;
@@ -138,11 +123,6 @@ export interface CommandCenterState {
 interface DetailBox {
   taskId: string;
   data: TaskDetail;
-}
-
-interface TranscriptBox {
-  taskId: string;
-  turns: DispatcherTurn[];
 }
 
 /**
@@ -192,15 +172,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
-  const transcriptOpenRef = useRef(transcriptOpen);
-  transcriptOpenRef.current = transcriptOpen;
-  const [transcriptBox, setTranscriptBox] = useState<TranscriptBox | null>(null);
-  const [transcriptLoading, setTranscriptLoading] = useState(false);
-
   const listRunRef = useRef(0);
   const detailRunRef = useRef(0);
-  const transcriptRunRef = useRef(0);
 
   const logFailure = useCallback((what: string, e: unknown) => {
     devLog("ipc", `[command-center] ${what} failed`, { error: String(e) });
@@ -225,28 +198,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     }
   }, [logFailure]);
 
-  /** 分派者对话：展开着才读；没展开时把加载态归零。 */
-  const refreshTranscript = useCallback(async (silent: boolean) => {
-    const taskId = selectedRef.current;
-    const run = ++transcriptRunRef.current;
-    if (!transcriptOpenRef.current || !taskId) {
-      setTranscriptLoading(false);
-      return;
-    }
-    if (!silent) setTranscriptLoading(true);
-    try {
-      const turns = await getDispatcherTranscript(taskId);
-      if (run !== transcriptRunRef.current) return;
-      setTranscriptBox({ taskId, turns });
-    } catch (e) {
-      if (run !== transcriptRunRef.current) return;
-      logFailure("dispatcher_transcript", e);
-      setTranscriptBox({ taskId, turns: [] });
-    } finally {
-      if (run === transcriptRunRef.current) setTranscriptLoading(false);
-    }
-  }, [logFailure]);
-
   const refreshDetail = useCallback(async (silent: boolean) => {
     const taskId = selectedRef.current;
     const run = ++detailRunRef.current;
@@ -261,8 +212,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
       if (run !== detailRunRef.current) return;
       setDetailBox({ taskId, data });
       setDetailError(null);
-      // 对话展开着时跟着详情一起刷新（分派者每被调用一次就多一轮）。
-      if (transcriptOpenRef.current) void refreshTranscript(true);
     } catch (e) {
       if (run !== detailRunRef.current) return;
       logFailure("get_task", e);
@@ -270,7 +219,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     } finally {
       if (run === detailRunRef.current) setDetailLoading(false);
     }
-  }, [logFailure, refreshTranscript]);
+  }, [logFailure]);
 
   const refreshSettings = useCallback(async () => {
     try {
@@ -323,13 +272,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   useEffect(() => {
     setDetailError(null);
     void refreshDetail(false);
-    void refreshTranscript(false);
-  }, [selectedTaskId, refreshDetail, refreshTranscript]);
-
-  // ── 对话展开：读一次 ──
-  useEffect(() => {
-    if (transcriptOpen) void refreshTranscript(false);
-  }, [transcriptOpen, refreshTranscript]);
+  }, [selectedTaskId, refreshDetail]);
 
   // ── 动作 ──
   /** 「正在看某个任务」：选中和表单开关在同一次更新里一起写，不靠「值变了」的副作用。 */
@@ -409,13 +352,11 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
       selectedRef.current = next?.id ?? null;
       setSelectedTaskId(next?.id ?? null);
     }
-    // 在途的详情 / 对话读取作废，被删任务的详情立刻从屏幕上拿掉。
+    // 在途的详情读取作废，被删任务的详情立刻从屏幕上拿掉。
     detailRunRef.current += 1;
-    transcriptRunRef.current += 1;
     setDetailLoading(false);
     setDetailError(null);
     setDetailBox((prev) => (prev?.taskId === taskId ? null : prev));
-    setTranscriptBox((prev) => (prev?.taskId === taskId ? null : prev));
     setTasks(before.filter((task) => task.id !== taskId));
     // 只重查列表：变更事件随后带被删任务的 id 到达时，选中的已是别的任务（或没有），不会去读它。
     await refreshTasks();
@@ -430,13 +371,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await addCommandCenterBatch(taskId, instruction);
     await afterChange(taskId);
   }, [afterChange]);
-
-  const talkToDispatcher = useCallback(async (taskId: string, message: string) => {
-    const reply = await talkToCommandCenterDispatcher(taskId, message);
-    // 对话展开着时 refreshDetail 会跟着重读对话（下面的时间线、任务状态也一并刷新）。
-    void refresh(taskId);
-    return reply;
-  }, [refresh]);
 
   const setTier = useCallback(async (taskId: string, tier: Tier) => {
     await setCommandCenterTier(taskId, tier);
@@ -494,10 +428,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     detail: detailBox && detailBox.taskId === selectedTaskId ? detailBox.data : null,
     detailLoading,
     detailError,
-    transcriptOpen,
-    setTranscriptOpen,
-    transcript: transcriptBox && transcriptBox.taskId === selectedTaskId ? transcriptBox.turns : [],
-    transcriptLoading,
     settings,
     createTask,
     startTask,
@@ -505,7 +435,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     deleteTask,
     replanTask,
     addBatch,
-    talkToDispatcher,
     setTier,
     interruptStep,
     advanceStep,

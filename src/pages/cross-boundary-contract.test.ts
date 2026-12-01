@@ -349,9 +349,10 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_cancel_task",
       "command_center_create_task",
       "command_center_delete_task",
-      "command_center_dispatcher_transcript",
       "command_center_get_task",
       "command_center_interrupt_step",
+      // v0.10.0 公司实测反馈轮装包后第二轮：右栏「会话」页签用常规会话页看分派者的会话。
+      "command_center_lead_session",
       "command_center_list_tasks",
       "command_center_projects",
       "command_center_replan_task",
@@ -362,8 +363,6 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_skip_step",
       "command_center_start_task",
       "command_center_step_for_session",
-      // v0.10.0 公司实测反馈轮第 6 条：会话模式里和分派者说话。
-      "command_center_talk",
     ]);
   });
 

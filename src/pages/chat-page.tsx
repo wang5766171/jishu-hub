@@ -150,6 +150,7 @@ export function ChatPage({
   onPluginCreateLaunchConsumed,
   onProjectLeaveSession,
   onOpenCommandCenter,
+  hideSidebar = false,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -173,6 +174,9 @@ export function ChatPage({
   /** v0.10.0 需求2（评审 S1）：侧栏「任务指挥台」入口的点击——打开指挥台
    *  （App 层经 openCommandCenter(firstAttentionId) 换页）。缺省不显示入口。 */
   onOpenCommandCenter?: () => void;
+  /** v0.10.0 公司实测反馈轮装包后第二轮：嵌在指挥台右栏「会话」页签里时不画左栏（指挥台自己有
+   * 左栏）；对话区原样——和会话区没有任何区别，插件都在。 */
+  hideSidebar?: boolean;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -1780,6 +1784,7 @@ export function ChatPage({
     <BlockRenderersProvider enabled={enabledSessionPlugins}>
     <PluginSignalBridge enabled={enabledSessionPlugins} ctx={sessionKernelCtx} />
     <div className="flex h-full">
+      {!hideSidebar && (
       <ChatSidebar
         currentProject={currentProject}
         projectDisplayName={projectDisplayName}
@@ -1822,6 +1827,7 @@ export function ChatPage({
         handleRefreshSession={handleRefreshSession}
         setRenameOpen={setRenameOpen}
       />
+      )}
 
       {/* Right: Chat area */}
       <div className="relative flex-1 flex flex-col min-w-0 bg-background">

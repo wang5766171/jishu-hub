@@ -388,6 +388,7 @@ fn compose_tool_message(
     project_path: &str,
     agent_id: &str,
     message: String,
+    lead_block: &str,
 ) -> String {
     // v0.9.5 重构（用户裁决）：内部提示词一律**后缀**注入——用户消息在最前，
     // 图片委派块紧随其后（直指上方附件行），工具块 / MCP 提示殿后。历史格式
@@ -463,6 +464,11 @@ fn compose_tool_message(
     if !equip_block.is_empty() {
         out = format!("{out}\n\n{equip_block}");
     }
+    // v0.10.0 公司实测反馈轮装包后第二轮：人往分派者（主智能体）会话里发的话，后面附任务现状
+    // 与动作约定（`command_center/talk.rs`）；空串 = 这一条不带。它也是行动层，排在记忆块之前。
+    if !lead_block.is_empty() {
+        out = format!("{out}\n\n{lead_block}");
+    }
     // v0.10.0 需求1（实施细化 M-j）：会话钉住块 + 记忆引导块追加在最末——同一
     // 发送入口、四家智能体同一条链。后缀以「空一行 + 起始标记」开头，空串表示
     // 这一条不带；标记对与剥离链单源于 agent::internal_prompts。
@@ -490,6 +496,12 @@ pub async fn send_message(
 ) -> Result<ChatSession, String> {
     // v0.9.7 需求5 E2：project_root 兜底换算（空 → 默认空间；正常路径不受影响）。
     let project_path = crate::project::resolve_project_root_or_default(&project_path);
+    // v0.10.0 公司实测反馈轮装包后第二轮：这条会话若是某个任务的分派者会话，消息后面要附
+    // 任务现状块；同时拿着那个任务的分派者锁直到这条消息发出去（引擎正问着分派者时排在后面）。
+    let (lead_block, _lead_turn) = crate::commands::command_center::lead_talk_block(&app, session_id.as_deref())
+        .await
+        .unzip();
+    let lead_block = lead_block.unwrap_or_default();
     // v0.9.7 需求14：会话级模型注入——显式 override（调用方指定）优先，其次
     // 会话锁定模型（新会话/transient 无记录回落全局 active）。
     let model_override = crate::session_models::resolve_override(
@@ -597,8 +609,14 @@ pub async fn send_message(
                     &message,
                     tool_ids.clone(),
                 );
-                let outgoing =
-                    compose_tool_message(&state, sid, &project_path, &agent_id, message.clone());
+                let outgoing = compose_tool_message(
+                    &state,
+                    sid,
+                    &project_path,
+                    &agent_id,
+                    message.clone(),
+                    &lead_block,
+                );
                 match acp
                     .send_prompt(crate::acp_runtime::PromptPayload::composed(
                         outgoing,
@@ -641,6 +659,7 @@ pub async fn send_message(
         &project_path,
         &agent_id,
         message,
+        &lead_block,
     );
 
     // v0.9.7 需求5 E5：新会话真实 id 解析回调里确保会话子目录（project_path

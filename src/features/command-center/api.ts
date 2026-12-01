@@ -18,10 +18,9 @@ import type {
   CommandCenterSettings,
   CommandCenterTask,
   CreateTaskInput,
-  DispatcherTurn,
+  LeadSessionInfo,
   StepInfo,
   StepToolCalls,
-  TalkReply,
   TaskDetail,
   TaskListItem,
   Tier,
@@ -73,13 +72,10 @@ export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {
   return invokeCommand<TaskDetail>("command_center_get_task", { taskId });
 }
 
-/** 和这个任务的分派者说一句话（v0.10.0 公司实测反馈轮第 6 条）。分派者正忙时后端会让这句话排队，命令跟着等。 */
-export function talkToCommandCenterDispatcher(taskId: string, message: string): Promise<TalkReply> {
-  return invokeCommand<TalkReply>("command_center_talk", { taskId, message });
-}
-
-export function getDispatcherTranscript(taskId: string): Promise<DispatcherTurn[]> {
-  return invokeCommand<DispatcherTurn[]>("command_center_dispatcher_transcript", { taskId });
+/** 这个任务的分派者（主智能体）的会话在哪儿（v0.10.0 公司实测反馈轮装包后第二轮：右栏的「会话」页签
+ * 用常规会话页看它）。 */
+export function getLeadSession(taskId: string): Promise<LeadSessionInfo> {
+  return invokeCommand<LeadSessionInfo>("command_center_lead_session", { taskId });
 }
 
 /** 这个任务各步骤会话里的工具调用（产物页签，v0.10.0 公司实测反馈轮第 13 条）。 */

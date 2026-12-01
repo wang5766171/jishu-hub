@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::command_center::{
-    AnswerValue, CcSettings, CommandCenterService, CreateTaskRequest, DispatcherTurn, KnownProject,
+    AnswerValue, CcSettings, CommandCenterService, CreateTaskRequest, KnownProject,
     StepInfo, StepToolCalls, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
 };
 use crate::command_center::artifacts::collect_step_calls;
@@ -497,14 +497,6 @@ pub(crate) async fn command_center_get_task(
     blocking(move || service.get_task(&task_id)).await
 }
 
-#[tauri::command]
-pub(crate) async fn command_center_dispatcher_transcript(
-    cc: tauri::State<'_, CommandCenterState>,
-    task_id: String,
-) -> Result<Vec<DispatcherTurn>, String> {
-    let service = service(&cc)?;
-    blocking(move || service.dispatcher_transcript(&task_id)).await
-}
 
 /// 任务的产物查询（v0.10.0 公司实测反馈轮第 13 条）：逐个读这个任务里有会话号的步骤的
 /// 会话，回每个会话的工具调用（名字 + 入参里的字符串项）。「哪些算产物」在界面按会话页
@@ -636,16 +628,36 @@ pub(crate) async fn command_center_advance_step(
     service.advance_step(&step_id, &message).await.map(|_| ())
 }
 
-/// 用户在「会话」模式里和这个任务的分派者说一句话（v0.10.0 公司实测反馈轮第 6 条）。
-/// 返回分派者给用户看的回答，以及引擎替它做了什么。
+/// 这个任务的分派者（主智能体）的会话在哪儿（v0.10.0 公司实测反馈轮装包后第二轮反馈：右栏的
+/// 「会话」页签用常规会话页看它）：会话号、它所在的目录（hub 自己的目录，不在任何项目下）、
+/// 跑它的智能体。顺带把这条会话登记进指挥台的追踪。
 #[tauri::command]
-pub(crate) async fn command_center_talk(
+pub(crate) async fn command_center_lead_session(
     cc: tauri::State<'_, CommandCenterState>,
     task_id: String,
-    message: String,
-) -> Result<crate::command_center::talk::TalkReply, String> {
+) -> Result<crate::command_center::talk::LeadSessionInfo, String> {
     let service = service(&cc)?;
-    service.talk_to_dispatcher(&task_id, &message).await
+    blocking(move || service.lead_session_info(&task_id)).await
+}
+
+/// 人往分派者的会话里发话（`send_message` 入口调用，v0.10.0 公司实测反馈轮装包后第二轮反馈）：
+/// 这条会话若属于某个任务，返回要附在消息后面的说明块，并拿着这个任务的分派者锁直到调用方
+/// 放掉——引擎正问着分派者时，人的话排在它那一轮后面，不会插进去。不是分派者的会话 → `None`。
+pub(crate) async fn lead_talk_block(
+    app: &AppHandle,
+    session_id: Option<&str>,
+) -> Option<(String, tokio::sync::OwnedMutexGuard<()>)> {
+    let cc = app.try_state::<CommandCenterState>()?;
+    let service = service(&cc).ok()?;
+    let session_id = session_id?;
+    let (task_id, block) = service.lead_talk_block(session_id).await?;
+    let lock = service.dispatcher_lock(&task_id).lock_owned().await;
+    Some((block, lock))
+}
+
+/// 某条会话是不是某个任务的分派者会话（`get_session_messages` 据此把引擎问它的轮次藏起来）。
+pub(crate) fn is_lead_session(cc: &CommandCenterState, session_id: &str) -> bool {
+    service(cc).map(|s| s.is_lead_session(session_id)).unwrap_or(false)
 }
 
 #[tauri::command]

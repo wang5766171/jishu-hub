@@ -104,6 +104,17 @@ impl Store {
 
     /// 某个任务和它的全部步骤（按显示序号），一次读成：同一个连接、同一个读事务，
     /// 不会读到「任务还是旧状态、步骤已经是新的」这种中间态。任务不在了 → `None`。
+    /// 按分派者会话号找它的任务（人在会话页里给分派者发话时用；一条分派者会话只属于一个任务）。
+    pub fn task_by_lead_session(&self, session_id: &str) -> Result<Option<Task>, String> {
+        let conn = self.connect()?;
+        query_one(
+            &conn,
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE dispatcher_session_id = ?1 LIMIT 1"),
+            params![session_id],
+            row_task,
+        )
+    }
+
     pub fn get_task_with_steps(&self, id: &str) -> Result<Option<(Task, Vec<Step>)>, String> {
         let conn = self.connect()?;
         let tx = conn.unchecked_transaction().map_err(db_err)?;

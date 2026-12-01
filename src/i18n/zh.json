@@ -401,7 +401,13 @@
     "equipSuggestTitle": "推荐插件",
     "equipSuggestInstallHint": "点击安装使用",
     "agentToolSection": "插件工具",
-    "readonlyToolNote": "只读模式不加载插件动作类工具"
+    "readonlyToolNote": "只读模式不加载插件动作类工具",
+    "leadAction": {
+      "instruct": "主智能体的决定：第 {{step}} 步这样做——{{text}}",
+      "replan": "主智能体的决定：调整方案——{{instruction}}",
+      "addBatch": "主智能体的决定：安排下一批——{{instruction}}",
+      "unknown": "主智能体附带了一个决定"
+    }
   },
   "plugins": {
     "entryStepFace": "业务形态（做什么·在哪用）",
@@ -2256,14 +2262,6 @@
       "attention": "需要你处理",
       "noTask": "任务指挥台"
     },
-    "conversation": {
-      "empty": "还没有和主智能体说过话。可以问进度、给某一步交代一句，或者说「再安排一批」。",
-      "placeholder": "和主智能体说点什么（回车发送，Shift+回车换行）",
-      "send": "发送",
-      "thinking": "主智能体正在想…（它若正忙，这句话排在后面）",
-      "you": "你",
-      "reviewStep": "复核步骤 {{n}}"
-    },
     "artifacts": {
       "title": "产物",
       "count": "{{n}} 个文件",
@@ -2284,6 +2282,11 @@
       "agent": "未识别的智能体",
       "status": "未知状态",
       "kind": "未知类型"
+    },
+    "lead": {
+      "noSession": "方案还没出来，主智能体还没有自己的会话。",
+      "projectName": "任务指挥台",
+      "sessionMissing": "找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。"
     }
   }
 }
