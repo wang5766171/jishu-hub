@@ -1507,6 +1507,7 @@ export const commandCenterFeedbackCases = [
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
+      if (!(await devLogOn(ctx))) ctx.skip("日志中心没开（正式构建里要在设置里打开「强制开启」才进能力中心）");
       const attentionTaskId = await pickAttentionTask(ctx);
       const tasks = await listTasks(ctx);
       const picked = attentionTaskId ?? tasks[0]?.id;
@@ -1602,10 +1603,12 @@ export const commandCenterFeedbackCases = [
       });
       if (headerButtons.some((t) => t.includes("对话记忆"))) bad.push(`会话头还有记忆按钮：${headerButtons.join(",")}`);
 
+      const logOn = await devLogOn(ctx);
       const entries = await openSessionHubList(ctx);
-      for (const id of ["session.dialog-memory", "session.artifacts", "session.dev-log"]) {
+      for (const id of ["session.dialog-memory", "session.artifacts", ...(logOn ? ["session.dev-log"] : [])]) {
         if (!entries.includes(id)) bad.push(`能力中心里没有 ${id}`);
       }
+      if (!logOn && entries.includes("session.dev-log")) bad.push("日志中心没开，能力中心里却列了它");
       await ctx.shot("FB24-会话页-能力中心");
       if (bad.length) throw new Error(bad.join("；"));
 
@@ -1620,20 +1623,24 @@ export const commandCenterFeedbackCases = [
       const r = await collapseAndExpand(ctx, { title: "产物中心", badge: null, shotName: "FB24-会话页-产物中心-收起为胶囊" });
       bad.push(...r.bad);
 
-      // 日志中心
-      await openSessionHubList(ctx);
-      await page.locator('[data-session-hub-entry="session.dev-log"]').click();
-      const devlogShell = rightShell(ctx, "session.dev-log");
-      await expect(devlogShell).toBeVisible({ timeout: 10000 });
-      const title = await rightShellTitle(ctx).textContent();
-      if (title !== "开发日志中心") bad.push(`日志中心标题「${title}」`);
-      await ctx.shot("FB24-会话页-日志中心");
-      await rightShellCollapse(ctx).first().click();
-      await expect(rightCapsule(ctx, "开发日志中心")).toBeVisible({ timeout: 6000 });
-      await rightCapsule(ctx, "开发日志中心").click();
-      await expect(devlogShell).toBeVisible({ timeout: 6000 });
+      // 日志中心（没开就跳过这一段）
+      let logCenter = "没开，跳过";
+      if (logOn) {
+        await openSessionHubList(ctx);
+        await page.locator('[data-session-hub-entry="session.dev-log"]').click();
+        const devlogShell = rightShell(ctx, "session.dev-log");
+        await expect(devlogShell).toBeVisible({ timeout: 10000 });
+        const title = await rightShellTitle(ctx).textContent();
+        if (title !== "开发日志中心") bad.push(`日志中心标题「${title}」`);
+        await ctx.shot("FB24-会话页-日志中心");
+        await rightShellCollapse(ctx).first().click();
+        await expect(rightCapsule(ctx, "开发日志中心")).toBeVisible({ timeout: 6000 });
+        await rightCapsule(ctx, "开发日志中心").click();
+        await expect(devlogShell).toBeVisible({ timeout: 6000 });
+        logCenter = "在公共外壳里，收起为胶囊";
+      }
       if (bad.length) throw new Error(bad.join("；"));
-      return { 会话头按钮: headerButtons, 能力中心: entries, 产物中心标题行: geo.header, 会话头: geo.sessionHeader, 产物中心胶囊: r.collapsedGeo.capsules };
+      return { 会话头按钮: headerButtons, 能力中心: entries, 日志中心: logCenter, 产物中心标题行: geo.header, 会话头: geo.sessionHeader, 产物中心胶囊: r.collapsedGeo.capsules };
     },
   },
 ];
@@ -1697,6 +1704,13 @@ function shellAlignProblems(geo, ref) {
   if (Math.abs(geo.header.top - ref.top) > 1) bad.push(`外壳标题行顶边 ${geo.header.top}，对照行顶边 ${ref.top}`);
   if (Math.abs(geo.header.height - ref.height) > 1) bad.push(`外壳标题行高 ${geo.header.height}，对照行高 ${ref.height}`);
   return bad;
+}
+
+/** 日志中心算不算启用：开发构建恒开；正式构建看设置里的「强制开启」开关（读命令 get_dev_log_forced）。
+ *  没开时它不进能力中心（产品口径），依赖它的积木如实跳过。 */
+async function devLogOn(ctx) {
+  if (ctx.page.url().startsWith("http://localhost:")) return true;
+  return Boolean(await ctx.app.invoke("get_dev_log_forced").catch(() => false));
 }
 
 /** 档案里「需要你处理」的任务（读命令）；没有 → null。 */
