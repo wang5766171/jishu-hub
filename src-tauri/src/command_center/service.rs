@@ -108,8 +108,28 @@ pub(super) struct Runtime {
     pub request_meta: HashMap<String, RequestMeta>,
     /// 每个任务一把锁：同一任务同一时刻只有一轮分派者调用。
     pub dispatcher_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    /// 人正在和分派者说话的那一轮，按任务记（v0.10.0 装包后第二轮补修）：从人按下发送到分派者
+    /// 答完，整段拿着那个任务的发言权——引擎要请分派者出方案 / 复核 / 处置得排在后面，不然
+    /// 引擎会把人的回答当成自己要的结论，人的回答也在界面中途停掉。
+    pub lead_turns: HashMap<String, LeadTurn>,
     /// 最近一次记下的内部错误（诊断用；写入经 `record_error`，同时落日志）。
     pub last_tick_error: Option<String>,
+}
+
+/// 人在分派者会话里的那一轮拿着的发言权：锁随这一轮存活（见 [`CommandCenterService::begin_lead_turn`]），
+/// 放进 `Runtime::lead_turns` 时按任务号记。
+pub(super) struct LeadTurn {
+    /// 只为它的 Drop 攥着锁：这一项从 `lead_turns` 里拿掉，锁就还回去。
+    #[allow(dead_code)]
+    permit: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// 人在分派者会话里开始说话：发送入口要的两样东西。
+#[derive(Debug, Clone)]
+pub struct LeadTurnStarted {
+    pub task_id: String,
+    /// 要附在消息后面的任务现状块（`talk::talk_context_block`）。
+    pub block: String,
 }
 
 impl Default for Runtime {
@@ -128,6 +148,7 @@ impl Default for Runtime {
             resolve_attempts: HashMap::new(),
             request_meta: HashMap::new(),
             dispatcher_locks: HashMap::new(),
+            lead_turns: HashMap::new(),
             last_tick_error: None,
         }
     }
@@ -215,10 +236,12 @@ impl Runtime {
             TurnSignal::None => {}
             TurnSignal::DispatcherDone(reply) => {
                 // 有人正等着这一轮的回音就交给它；没人等 = 是人在会话页里和分派者说话、它答完了
-                // （v0.10.0 公司实测反馈轮装包后第二轮）：留给巡检去看它有没有要让引擎做的事。
+                // （v0.10.0 公司实测反馈轮装包后第二轮）：先把这一轮拿着的发言权还回去（引擎的调用
+                // 可能正等着它），再留给巡检去看它有没有要让引擎做的事。
                 if let Some(tx) = self.pending_dispatch.remove(&task_id) {
                     let _ = tx.send(reply);
                 } else {
+                    self.lead_turns.remove(&task_id);
                     self.work.push_back(Work::LeadReplied { task_id, reply });
                     wake = true;
                 }
@@ -874,6 +897,28 @@ impl CommandCenterService {
             .ok()
             .flatten()
             .is_some()
+    }
+
+    /// 人要在分派者会话里说话（`send_message` 入口调用，v0.10.0 公司实测反馈轮装包后第二轮）：
+    /// 等这个任务的发言权——引擎正请分派者出方案 / 复核 / 处置时排在后面——拿到后由引擎替这一轮
+    /// 攥着，直到分派者答完（`Runtime::absorb`）或话没发出去（[`Self::release_lead_turn`]）。
+    /// 发言权要攥整轮，不能只攥到「消息发出去」：分派者答人的那一轮里引擎若插进来问，引擎会把
+    /// 人的回答当成自己要的结论，人的回答也在界面中途停掉（装包后第二轮补修）。
+    /// 顺手登记追踪：这一轮的事件已经在路上，不登记的话引擎收不到「它答完了」、发言权还不回去。
+    /// 不是分派者会话 → `None`。引擎自己发起的回合不走这里——它正拿着发言权。
+    pub async fn begin_lead_turn(&self, session_id: &str) -> Option<LeadTurnStarted> {
+        let (task_id, block) = self.lead_talk_block(session_id).await?;
+        let permit = self.dispatcher_lock(&task_id).lock_owned().await;
+        self.track(session_id, &task_id, None, Role::Dispatcher, true);
+        self.lock_rt()
+            .lead_turns
+            .insert(task_id.clone(), LeadTurn { permit });
+        Some(LeadTurnStarted { task_id, block })
+    }
+
+    /// 人的那一轮没发出去：把这个任务的发言权还回去。
+    pub fn release_lead_turn(&self, task_id: &str) {
+        self.lock_rt().lead_turns.remove(task_id);
     }
 
     /// 人往分派者会话里发话：要附在消息后面的说明块（不是分派者会话 → `None`）。

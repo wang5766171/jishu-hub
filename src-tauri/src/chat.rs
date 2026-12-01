@@ -480,8 +480,51 @@ fn compose_tool_message(
     out
 }
 
+/// 人在会话页里发消息（界面调用的命令）。与 [`send_message_as`] 只差一步：这条会话若是某个任务的
+/// 分派者会话，先拿下那个任务的发言权、把任务现状块附在消息后面（v0.10.0 公司实测反馈轮装包后
+/// 第二轮反馈）；话没发出去就把发言权还回去，发出去了则由引擎攥到分派者答完。
 #[tauri::command]
 pub async fn send_message(
+    app: AppHandle,
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+    project_path: String,
+    session_id: Option<String>,
+    message: String,
+    model_override: Option<(String, String)>,
+    tool_ids: Option<Vec<String>>,
+) -> Result<ChatSession, String> {
+    let lead = crate::commands::command_center::begin_lead_turn(&app, session_id.as_deref()).await;
+    let lead_block = lead.as_ref().map(|turn| turn.block.as_str()).unwrap_or_default();
+    let held_for = lead.as_ref().map(|turn| (app.clone(), turn.task_id.clone()));
+    let sent = send_message_as(
+        app,
+        state,
+        agent_id,
+        project_path,
+        session_id,
+        message,
+        model_override,
+        tool_ids,
+        lead_block,
+    )
+    .await;
+    if sent.is_err() {
+        if let Some((app, task_id)) = held_for {
+            crate::commands::command_center::release_lead_turn(&app, &task_id);
+        }
+    }
+    sent
+}
+
+/// 发送入口的本体：偏好、日志桥、事件出口、记忆注入都在这一条链上。界面的命令是
+/// [`send_message`]；引擎自己拉起的回合（任务指挥台的出站适配器）直接调这里、`lead_block` 传空——
+/// 引擎问分派者时正拿着那个任务的发言权，不能再走「人说话」那条路去等它（装包后第二轮补修：
+/// 那样每一步的复核都会卡满一次超时）。
+///
+/// `lead_block`：要附在消息后面的任务现状块；空 = 不附。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_message_as(
     app: AppHandle,
     state: tauri::State<'_, Mutex<AppState>>,
     agent_id: String,
@@ -493,15 +536,10 @@ pub async fn send_message(
     // `@[名]` 引用解析（所有出口的默认）；编辑重发显式传入（文本之外还
     // 带着「编辑态保留的工具」这一意图）。
     tool_ids: Option<Vec<String>>,
+    lead_block: &str,
 ) -> Result<ChatSession, String> {
     // v0.9.7 需求5 E2：project_root 兜底换算（空 → 默认空间；正常路径不受影响）。
     let project_path = crate::project::resolve_project_root_or_default(&project_path);
-    // v0.10.0 公司实测反馈轮装包后第二轮：这条会话若是某个任务的分派者会话，消息后面要附
-    // 任务现状块；同时拿着那个任务的分派者锁直到这条消息发出去（引擎正问着分派者时排在后面）。
-    let (lead_block, _lead_turn) = crate::commands::command_center::lead_talk_block(&app, session_id.as_deref())
-        .await
-        .unzip();
-    let lead_block = lead_block.unwrap_or_default();
     // v0.9.7 需求14：会话级模型注入——显式 override（调用方指定）优先，其次
     // 会话锁定模型（新会话/transient 无记录回落全局 active）。
     let model_override = crate::session_models::resolve_override(
@@ -615,7 +653,7 @@ pub async fn send_message(
                     &project_path,
                     &agent_id,
                     message.clone(),
-                    &lead_block,
+                    lead_block,
                 );
                 match acp
                     .send_prompt(crate::acp_runtime::PromptPayload::composed(
@@ -659,7 +697,7 @@ pub async fn send_message(
         &project_path,
         &agent_id,
         message,
-        &lead_block,
+        lead_block,
     );
 
     // v0.9.7 需求5 E5：新会话真实 id 解析回调里确保会话子目录（project_path

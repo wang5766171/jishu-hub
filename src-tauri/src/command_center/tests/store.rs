@@ -104,7 +104,6 @@ fn task_roundtrip_keeps_context_across_updates() {
     task.title = "改名".into();
     task.status = TaskStatus::Done;
     task.finished_at = Some(now() + 5);
-    task.dispatcher_session_id = Some("sess-1".into());
     task.plan_summary = Some("两步".into());
     store
         .transition_task(&task, &[TaskStatus::Active], None)
@@ -112,14 +111,11 @@ fn task_roundtrip_keeps_context_across_updates() {
     assert_eq!(store.get_task("t1").unwrap(), task);
     // 整行覆盖不动建任务时解析的清单。
     assert_eq!(store.load_task_context("t1").unwrap(), context);
-    assert_eq!(
-        store
-            .get_task("t1")
-            .unwrap()
-            .dispatcher_session_id
-            .as_deref(),
-        Some("sess-1")
-    );
+    // 分派者会话号只由定向写点落盘，整行覆盖不碰它（talk.rs 的 overwriting_a_task_row_…）。
+    assert!(store.set_task_dispatcher_session("t1", "sess-1").unwrap());
+    task.dispatcher_session_id = Some("sess-1".into());
+    assert_eq!(store.get_task("t1").unwrap(), task);
+    assert!(!store.set_task_dispatcher_session("nope", "sess-1").unwrap());
     assert!(store.get_task("nope").is_err());
 }
 

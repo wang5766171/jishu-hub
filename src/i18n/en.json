@@ -2079,8 +2079,7 @@
         "decide": "Decide request",
         "relay": "Relay",
         "batch": "Plan batch",
-        "handle": "Handle a stuck step",
-        "talk": "Talk with you"
+        "handle": "Handle a stuck step"
       }
     },
     "timeline": {

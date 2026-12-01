@@ -3,9 +3,10 @@
 //! 两个职责，都落在会话运行时的既有入口上，不另写协议帧：
 //!
 //! 1. **出站**（[`HubLauncher`] 实现引擎的 [`TurnLauncher`]）：拉起回合走
-//!    `chat::send_message`——与界面发送同一个入口（偏好、日志桥、事件出口、记忆
-//!    注入全部自动获得）；引导插话 / 中止走 `chat::steer_chat` / `chat::abort_chat`；
-//!    答复执行者的审批与提问走界面答复所用的同一条运行时回复路径
+//!    `chat::send_message_as`——与界面发送（`chat::send_message`）同一条链（偏好、日志桥、
+//!    事件出口、记忆注入全部自动获得），只是不经「人在分派者会话里说话」那一步（附任务现状块、
+//!    拿发言权）：引擎问分派者时自己正拿着发言权；引导插话 / 中止走 `chat::steer_chat` /
+//!    `chat::abort_chat`；答复执行者的审批与提问走界面答复所用的同一条运行时回复路径
 //!    （`resolve_chat_permission_inner` / `respond_chat_interaction_inner`）。
 //! 2. **入站**（[`command_center_gate`]）：装进 `acp_runtime` 事件门的闭包——把运行
 //!    时事件换算成引擎的 `TapEvent` 交给 `CommandCenterService::on_events`，只把
@@ -432,7 +433,8 @@ impl TurnLauncher for HubLauncher {
                 }
             };
             let state = app_state(&app)?;
-            let session = chat::send_message(
+            // 引擎自己发起的回合：不附任务现状块、不等发言权（引擎正拿着它；装包后第二轮补修）。
+            let session = chat::send_message_as(
                 app.clone(),
                 state,
                 req.agent_id,
@@ -441,6 +443,7 @@ impl TurnLauncher for HubLauncher {
                 req.message,
                 model_override,
                 None,
+                "",
             )
             .await
             .map_err(plain_error)?;
@@ -566,7 +569,7 @@ impl TurnLauncher for HubLauncher {
                 );
             };
             let state = app_state(&app)?;
-            chat::send_message(
+            chat::send_message_as(
                 app.clone(),
                 state,
                 profile.agent_id,
@@ -575,6 +578,7 @@ impl TurnLauncher for HubLauncher {
                 reply,
                 None,
                 None,
+                "",
             )
             .await
             .map_err(plain_error)?;

@@ -640,19 +640,27 @@ pub(crate) async fn command_center_lead_session(
     blocking(move || service.lead_session_info(&task_id)).await
 }
 
-/// 人往分派者的会话里发话（`send_message` 入口调用，v0.10.0 公司实测反馈轮装包后第二轮反馈）：
-/// 这条会话若属于某个任务，返回要附在消息后面的说明块，并拿着这个任务的分派者锁直到调用方
-/// 放掉——引擎正问着分派者时，人的话排在它那一轮后面，不会插进去。不是分派者的会话 → `None`。
-pub(crate) async fn lead_talk_block(
+/// 人往分派者的会话里发话（只有 `send_message` 命令调用——人在会话页里说话；引擎自己发起的
+/// 回合走 `chat::send_message_as`，不经这里，v0.10.0 公司实测反馈轮装包后第二轮反馈）：
+/// 这条会话若属于某个任务，返回要附在消息后面的说明块，并由引擎替这一轮拿着那个任务的发言权、
+/// 直到分派者答完——引擎正问着分派者时人的话排在它那一轮后面；分派者答人的时候引擎也排在后面。
+/// 不是分派者的会话 → `None`。
+pub(crate) async fn begin_lead_turn(
     app: &AppHandle,
     session_id: Option<&str>,
-) -> Option<(String, tokio::sync::OwnedMutexGuard<()>)> {
+) -> Option<crate::command_center::LeadTurnStarted> {
     let cc = app.try_state::<CommandCenterState>()?;
     let service = service(&cc).ok()?;
     let session_id = session_id?;
-    let (task_id, block) = service.lead_talk_block(session_id).await?;
-    let lock = service.dispatcher_lock(&task_id).lock_owned().await;
-    Some((block, lock))
+    service.begin_lead_turn(session_id).await
+}
+
+/// 人的那一轮没发出去：把发言权还回去。
+pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
+    let Some(cc) = app.try_state::<CommandCenterState>() else {
+        return;
+    };
+    let _ = service(&cc).map(|s| s.release_lead_turn(task_id));
 }
 
 /// 某条会话是不是某个任务的分派者会话（`get_session_messages` 据此把引擎问它的轮次藏起来）。

@@ -234,12 +234,15 @@ pub struct Task {
     pub acceptance: Option<String>,
     /// 用户限定的项目范围（路径）；空 = 不限。
     pub project_scope: Vec<String>,
+    /// 审批档。建成之后只由 `set_task_tier` 改，整行覆盖（`update_task_row`）不碰它——这里的值
+    /// 可能比档案里的旧。
     pub tier: Tier,
     pub status: TaskStatus,
     pub dispatcher_agent_id: String,
     pub dispatcher_provider: Option<String>,
     pub dispatcher_model: Option<String>,
-    /// 分派者会话的真实会话号（新会话解析后才有）。
+    /// 分派者会话的真实会话号（追踪到之后才有）。只由 `set_task_dispatcher_session` 写，
+    /// 整行覆盖（`update_task_row`）不碰它——这里的值可能比档案里的旧。
     pub dispatcher_session_id: Option<String>,
     /// 默认执行智能体（方案未指定时用它）。
     pub executor_agent_id: Option<String>,
@@ -848,8 +851,6 @@ impl DispatcherTurn {
     pub const BATCH: &'static str = "batch";
     /// 处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么办。
     pub const HANDLE: &'static str = "handle";
-    /// 用户在「会话」模式里和分派者说话（v0.10.0 公司实测反馈轮第 6 条）：记录的提示词就是用户原话。
-    pub const TALK: &'static str = "talk";
 }
 
 /// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。

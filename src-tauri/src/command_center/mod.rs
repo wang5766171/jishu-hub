@@ -72,7 +72,7 @@ pub use batches::*;
 pub use artifacts::StepToolCalls;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
-pub use service::CommandCenterService;
+pub use service::{CommandCenterService, LeadTurnStarted};
 pub use store::Store;
 
 use std::collections::HashMap;

@@ -56,6 +56,7 @@ pub(super) const REQUEST_COLS: &str =
     "id, task_id, step_id, session_key, kind, request_key, payload, \
      state, tier, dispatcher_summary, dispatcher_suggestion, final_answer, created_at, \
      resolved_at, risk, escalated_reason, dispatcher_reason";
+#[cfg(test)]
 const TURN_COLS: &str = "at, kind, step_id, prompt, output, ok";
 const EVENT_COLS: &str = "seq, task_id, step_id, at, kind, text, data";
 
@@ -404,24 +405,6 @@ impl Store {
         )
     }
 
-    /// 把这个任务最近一轮 talk 的回答改写成给用户看的话（v0.10.0 公司实测反馈轮第 6 条；分派者回的是
-    /// JSON，对话记录里不留 JSON）。没有 talk 那一轮 → `Ok(false)`。
-    pub fn rewrite_last_dispatcher_turn_output(
-        &self,
-        task_id: &str,
-        output: &str,
-    ) -> Result<bool, String> {
-        let conn = self.connect()?;
-        let written = conn
-            .execute(
-                "UPDATE dispatcher_turns SET output = ?2 WHERE id = \
-                 (SELECT MAX(id) FROM dispatcher_turns WHERE task_id = ?1 AND kind = 'talk')",
-                params![task_id, output],
-            )
-            .map_err(db_err)?;
-        Ok(written > 0)
-    }
-
     /// 一个步骤在时间线上有多少条某种事件（自动处置的次数上限靠它数；v0.10.0 公司实测反馈轮第 9 条后半）。
     pub fn count_step_events(
         &self,
@@ -550,7 +533,8 @@ impl Store {
         Ok(written > 0)
     }
 
-    /// 旧的在前。
+    /// 旧的在前。界面上已经不单独读这份记录，只有测试拿它对账。
+    #[cfg(test)]
     pub fn list_dispatcher_turns(&self, task_id: &str) -> Result<Vec<DispatcherTurn>, String> {
         let conn = self.connect()?;
         query_all(
@@ -976,6 +960,7 @@ pub(super) fn row_request(row: &Row<'_>) -> rusqlite::Result<RequestRecord> {
     })
 }
 
+#[cfg(test)]
 fn row_turn(row: &Row<'_>) -> rusqlite::Result<DispatcherTurn> {
     let ok: i64 = row.get(5)?;
     Ok(DispatcherTurn {

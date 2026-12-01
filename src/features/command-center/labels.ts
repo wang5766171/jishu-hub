@@ -99,7 +99,6 @@ export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> 
   relay: "commandCenter.transcript.kind.relay",
   batch: "commandCenter.transcript.kind.batch",
   handle: "commandCenter.transcript.kind.handle",
-  talk: "commandCenter.transcript.kind.talk",
 };
 
 // ── 任务列表分组（v0.10.0 评审 R4 ①）─────────────────────────────────

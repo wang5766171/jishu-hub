@@ -56,11 +56,10 @@ export type RequestRisk = "normal" | "high";
 /** 请求为什么转给了人：`high_risk` = 全托管下因为高风险才转来（不经分派者）；其余为 null。 */
 export type EscalatedReason = "high_risk";
 
-/** 分派者对话里一轮的种类。`batch` = 安排下一批（需求3）。 */
-/** `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。 */
-/** `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）；
- * `talk`：用户在会话模式里和分派者说话（第 6 条）——这一轮的 prompt 是用户原话、output 是给用户看的回答。 */
-export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle" | "talk";
+/** 分派者被引擎请过的那一轮的种类。`batch` = 安排下一批（需求3）；
+ * `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
+ * 人在常规会话页里和分派者说话不是这里的一种轮次——那是会话里的普通消息。 */
+export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle";
 
 /**
  * 任务的一个批次（需求3）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。

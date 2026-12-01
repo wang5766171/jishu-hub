@@ -61,6 +61,9 @@ impl CommandCenterService {
         })
     }
 
+    /// 分派者被请过哪几轮。界面上已经不单独读这份记录（人在常规会话页里直接看分派者的会话），
+    /// 只有测试拿它对账。
+    #[cfg(test)]
     pub fn dispatcher_transcript(&self, id: &str) -> Result<Vec<DispatcherTurn>, String> {
         self.store.get_task(id)?;
         self.store.list_dispatcher_turns(id)

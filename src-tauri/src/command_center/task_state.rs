@@ -224,14 +224,20 @@ pub(super) fn insert_task_row(
 /// 整行覆盖一个**已存在**的任务（不动项目 / 智能体清单），并把**最新批次**的状态写成
 /// 任务此刻的状态（需求3：批次在它还是最新批次期间跟着任务走，之后冻结；这里是唯一的
 /// 写点）。任务不在了就什么都不写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
+///
+/// 不写审批档与分派者会话号这两列：它们只由定向写点改（`set_task_tier`、
+/// `set_task_dispatcher_session`）。这里的 `task` 多半是更早读出来的——方案落地用的就是发起
+/// 分派之前读的那一份——照着它整行写回去，会把这期间人改的审批档写回旧的、把刚落盘的会话号
+/// 写回空。人在会话页里给分派者发话、重启后打开它的会话，都按会话号那一列认会话
+/// （v0.10.0 装包后第二轮补修）。
 pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, String> {
     let written = conn
         .execute(
             "UPDATE tasks SET title = ?2, goal = ?3, acceptance = ?4, project_scope = ?5, \
-             tier = ?6, status = ?7, dispatcher_agent_id = ?8, dispatcher_provider = ?9, \
-             dispatcher_model = ?10, dispatcher_session_id = ?11, executor_agent_id = ?12, \
-             plan_summary = ?13, created_at = ?14, updated_at = ?15, finished_at = ?16, \
-             auto_run = ?17, executor_provider = ?18, executor_model = ?19 \
+             status = ?6, dispatcher_agent_id = ?7, dispatcher_provider = ?8, \
+             dispatcher_model = ?9, executor_agent_id = ?10, \
+             plan_summary = ?11, created_at = ?12, updated_at = ?13, finished_at = ?14, \
+             auto_run = ?15, executor_provider = ?16, executor_model = ?17 \
              WHERE id = ?1",
             params![
                 task.id,
@@ -239,12 +245,10 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
                 task.goal,
                 task.acceptance,
                 to_json(&task.project_scope),
-                task.tier.as_str(),
                 task.status.as_str(),
                 task.dispatcher_agent_id,
                 task.dispatcher_provider,
                 task.dispatcher_model,
-                task.dispatcher_session_id,
                 task.executor_agent_id,
                 task.plan_summary,
                 task.created_at,

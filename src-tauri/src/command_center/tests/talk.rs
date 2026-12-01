@@ -10,7 +10,10 @@ use crate::command_center::model::*;
 use crate::command_center::talk::{
     hide_lead_engine_turns, parse_lead_action, talk_context_block, TalkAction,
 };
+use crate::command_center::CommandCenterService;
 use crate::session::{ContentBlock, Message};
+use std::sync::Arc;
+use std::time::Duration;
 
 const DONE: &str = r#"{"verdict": "done", "note": "做得不错"}"#;
 
@@ -256,11 +259,11 @@ async fn the_lead_session_info_says_where_the_session_lives_and_tracks_it() {
         info.project_encoded,
         crate::project::encode_project_path(&info.project_path)
     );
-    assert!(h.svc.is_tracked(&lead));
+    assert!(h.svc.is_tracked(lead));
     // 人在分派者会话里发话：要附的说明块。
     let (task_id, block) = h
         .svc
-        .lead_talk_block(&lead)
+        .lead_talk_block(lead)
         .await
         .expect("分派者会话有说明块");
     assert_eq!(task_id, task.id);
@@ -313,7 +316,7 @@ async fn the_gate_keeps_engine_turns_away_from_the_gui_and_passes_human_turns() 
     };
     // 引擎正等着出方案的回音：这一轮的事件不发给界面。
     assert!(
-        gate(&[text.clone()], &lead).is_empty(),
+        gate(std::slice::from_ref(&text), &lead).is_empty(),
         "引擎轮次不发往界面"
     );
     // 引擎收到方案、方案落地（经事件出口喂回去；真实运行时里那一轮同样过门，界面同样看不到）。
@@ -322,7 +325,211 @@ async fn the_gate_keeps_engine_turns_away_from_the_gui_and_passes_human_turns() 
     h.tick().await;
     assert_eq!(h.steps(&task.id).len(), 1, "引擎收到了方案");
     // 人在会话页里说话的轮次：照常放行。
-    assert_eq!(gate(&[text.clone()], &lead).len(), 1, "人的轮次照常放行");
+    assert_eq!(
+        gate(std::slice::from_ref(&text), &lead).len(),
+        1,
+        "人的轮次照常放行"
+    );
     // 不是分派者会话：零成本放行。
     assert_eq!(gate(&[text], "someone-elses-session").len(), 1);
+}
+
+// ── 装包后第二轮补修：发言权（真实模型补测抓到的回归——引擎第二次请分派者复核卡满一次超时） ──
+
+/** 引擎这时能不能马上拿到这个任务的发言权（拿到了立刻还回去）。 */
+async fn floor_is_free(svc: &Arc<CommandCenterService>, task_id: &str) -> bool {
+    let svc = Arc::clone(svc);
+    let id = task_id.to_string();
+    tokio::time::timeout(Duration::from_millis(300), async move {
+        let _permit = svc.dispatcher_permit(&id).await;
+    })
+    .await
+    .is_ok()
+}
+
+#[test]
+fn the_engine_launches_its_own_turns_without_taking_the_human_path() {
+    // 引擎拉起回合的两处调用（出站、答复另起一轮）都走 send_message_as：不附任务现状块、不等发言权。
+    // 引擎问分派者时自己正拿着发言权，再去等它就是死锁（每一步的复核都卡到超时）。
+    let launcher = include_str!("../../commands/command_center_launcher.rs");
+    assert_eq!(
+        launcher.matches("chat::send_message_as(").count(),
+        2,
+        "出站 + 答复另起一轮"
+    );
+    assert!(
+        !launcher.contains("chat::send_message("),
+        "引擎不能走人在会话页里发话的那个命令"
+    );
+    // 拿「人在分派者会话里说话」发言权的只有界面调用的那个命令；入口本体不拿。
+    let chat = include_str!("../../chat.rs");
+    let command = chat
+        .split("pub async fn send_message(")
+        .nth(1)
+        .and_then(|rest| rest.split("pub(crate) async fn send_message_as(").next())
+        .expect("找到 send_message 命令");
+    assert!(command.contains("begin_lead_turn("));
+    assert!(command.contains("release_lead_turn("), "话没发出去要还回去");
+    let body = chat
+        .split("pub(crate) async fn send_message_as(")
+        .nth(1)
+        .expect("找到入口本体");
+    assert!(!body.contains("begin_lead_turn("), "入口本体不拿发言权");
+}
+
+#[tokio::test]
+async fn a_human_turn_holds_the_floor_until_the_lead_answers() {
+    let h = Harness::new();
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    // 人在会话页里按下发送。
+    let started = h
+        .svc
+        .begin_lead_turn(LEAD_REAL)
+        .await
+        .expect("分派者会话：拿到发言权与说明块");
+    assert_eq!(started.task_id, task.id);
+    assert!(started.block.starts_with(TASK_TALK_OPEN));
+    // 分派者还在答人的话：引擎这时要请它复核，拿不到发言权。
+    assert!(
+        !floor_is_free(&h.svc, &task.id).await,
+        "答完之前引擎得等"
+    );
+    // 分派者答完了（只是回答，没有动作块）：发言权还回去。
+    h.push(
+        LEAD_REAL,
+        vec![text_event("在第 1 步，还要一会儿。"), complete_event()],
+    );
+    assert!(
+        floor_is_free(&h.svc, &task.id).await,
+        "答完了：引擎拿得到"
+    );
+    h.tick().await;
+    assert!(h.launcher.steers().is_empty(), "只是商量：引擎什么都不做");
+}
+
+#[tokio::test]
+async fn a_turn_that_never_left_gives_the_floor_back() {
+    let h = Harness::new();
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    assert!(
+        h.svc.begin_lead_turn("some-other-session").await.is_none(),
+        "不是分派者会话：不拿发言权"
+    );
+    let started = h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    assert!(!floor_is_free(&h.svc, &task.id).await);
+    // 话没发出去（`send_message` 返回错误）：发送入口让它把发言权还回去。
+    h.svc.release_lead_turn(&started.task_id);
+    assert!(
+        floor_is_free(&h.svc, &task.id).await,
+        "没发出去就不该占着"
+    );
+    // 不是自己拿着的那一轮：什么都不做。
+    h.svc.release_lead_turn("no-such-task");
+}
+
+#[tokio::test]
+async fn two_tasks_each_keep_their_own_floor() {
+    let h = Harness::new();
+    let (a, _step_a, _key_a) = h.start_single(Tier::FullAuto).await;
+    let pending_a = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending_a, LEAD_REAL).await;
+    // 第二个任务也走到「一步在跑」。
+    let b = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&b.id, &plan(&[("s1", "乙的活", PROJECT_A, &[])])).await;
+    h.tick().await;
+    let lead_b = "01a22e2e-lead-b-4c6d-9f10-bbbbbbbbbbbb";
+    let pending_b = h.dispatcher_key(2).await;
+    resolve_lead(&h, &pending_b, lead_b).await;
+    // 两个任务的主智能体会话里各有一轮人在说话。
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("甲：分派者会话");
+    h.svc.begin_lead_turn(lead_b).await.expect("乙：分派者会话");
+    assert!(!floor_is_free(&h.svc, &a.id).await);
+    assert!(!floor_is_free(&h.svc, &b.id).await);
+    // 甲答完了：只有甲的发言权还回去。
+    h.push(LEAD_REAL, vec![text_event("甲：好"), complete_event()]);
+    assert!(
+        floor_is_free(&h.svc, &a.id).await,
+        "甲答完了：甲的发言权还回去"
+    );
+    assert!(
+        !floor_is_free(&h.svc, &b.id).await,
+        "乙还在答：乙的发言权仍被这一轮占着"
+    );
+    h.push(lead_b, vec![text_event("乙：好"), complete_event()]);
+    assert!(floor_is_free(&h.svc, &b.id).await);
+    h.tick().await;
+}
+
+#[tokio::test]
+async fn after_a_restart_a_human_turn_registers_the_lead_session_so_its_end_is_seen() {
+    let h = Harness::new();
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(2, DONE).await;
+    h.settle().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    // 重启之后追踪是空的。
+    let h = h.reopen();
+    assert!(!h.svc.is_tracked(LEAD_REAL));
+    let started = h.svc.begin_lead_turn(LEAD_REAL).await.expect("档案里有会话号：拿得到发言权");
+    assert_eq!(started.task_id, task.id);
+    assert!(h.svc.is_tracked(LEAD_REAL), "人在这里发话：先登记追踪");
+    // 分派者答了，带一个「安排下一批」的动作块。
+    h.push(
+        LEAD_REAL,
+        vec![
+            text_event(
+                "好，接着写文档。\n\n```jishu-action\n{\"type\": \"add_batch\", \"instruction\": \"写一份 README\"}\n```",
+            ),
+            complete_event(),
+        ],
+    );
+    h.tick_now().await;
+    assert!(h.has_event("分派者按你的意思安排下一批：写一份 README"));
+    // 紧接着引擎就去请分派者出下一批的方案——它拿得到发言权，说明人的那一轮答完就还回去了
+    // （没还的话这里永远等不到）。
+    h.await_dispatcher(1).await;
+    h.dispatcher_reply(1, &plan(&[("b1", "README", PROJECT_A, &[])])).await;
+    h.settle().await;
+}
+
+#[tokio::test]
+async fn overwriting_a_task_row_leaves_the_tier_and_the_lead_session_alone() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.await_dispatcher(1).await;
+    // 分派者在出方案这几秒里：人改了审批档；它的真实会话号落了盘。
+    assert!(h.store.set_task_tier(&task.id, Tier::SmartReview, now()).unwrap());
+    assert!(h.store.set_task_dispatcher_session(&task.id, LEAD_REAL).unwrap());
+    // 方案落地：整行覆盖，拿的是发起分派之前读的那一份任务。
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    let landed = h.task(&task.id);
+    assert_eq!(
+        landed.tier, Tier::SmartReview,
+        "方案落地不把人刚改的审批档写回旧的"
+    );
+    assert_eq!(
+        landed.dispatcher_session_id.as_deref(),
+        Some(LEAD_REAL),
+        "也不把分派者会话号写回空"
+    );
+    // 状态迁移（同样是整行覆盖）不碰这两列。
+    let mut next = h.task(&task.id);
+    assert!(h.store.set_task_tier(&task.id, Tier::ManualReview, now()).unwrap());
+    next.status = TaskStatus::Attention;
+    h.store.transition_task(&next, &[TaskStatus::Active], None).unwrap();
+    let after = h.task(&task.id);
+    assert_eq!(after.status, TaskStatus::Attention);
+    assert_eq!(after.tier, Tier::ManualReview, "状态迁移不把审批档写回旧的");
+    assert_eq!(after.dispatcher_session_id.as_deref(), Some(LEAD_REAL));
 }
