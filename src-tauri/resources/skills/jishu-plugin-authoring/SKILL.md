@@ -82,6 +82,10 @@ name = "我的统计面板"
 description = "会话消息统计"
 kind = "session-composed"
 form = "dock-panel"        # 形态=挂载位（与 [render].mount 一致）
+# 可选（v0.10.0）：taskBoard = true——声明「支持在任务看板上打开」。任务指挥台看板右上角的
+# 能力中心只列声明了这一项的面板；开了就显示在看板的公共右侧栏里（和会话页的侧边栏、
+# 「需要你处理」是同一副外壳）。不写 = 只在会话页里用。只认 true / false。
+taskBoard = true
 
 [source]
 type = "messages"          # messages | turns | stream-state | signal
@@ -106,6 +110,10 @@ type = "switch"
 label = "显示明细"
 default = true
 ```
+
+**任务看板**（v0.10.0）：`[plugin] taskBoard = true` 的面板，除了会话页，还能在任务指挥台的看板上打开
+（看板右上角能力中心）。看板上没有会话：组件拿到的 `ctx` 只有全局面（`ctx.hub`），会话面的数据与命令为空——
+要在看板上也能画，组件就不能只靠 `sessionId` / 会话消息取数（见 API.md「六」）。
 
 **源 × 挂载配对矩阵**（非法组合安装即拒）：
 

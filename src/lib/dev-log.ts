@@ -58,6 +58,28 @@ export function isDevLogForced(): boolean {
   return forceEnabled;
 }
 
+/**
+ * 日志中心此刻可用不可用（dev 构建恒可用，或强制开启）。开关的订阅与日志条目流分开：
+ * 条目流在关闭时零开销、不订阅；开关本身任何构建都可订阅——日志中心做成插件后，
+ * 「已启用的会话插件」集合要在开关翻动时重算（v0.10.0 装包后第三轮反馈）。
+ */
+let flagVersion = 0;
+const flagListeners = new Set<() => void>();
+function notifyFlag(): void {
+  flagVersion += 1;
+  for (const l of flagListeners) l();
+}
+export function devLogAvailable(): boolean {
+  return IS_DEV || forceEnabled;
+}
+export function devLogFlagVersion(): number {
+  return flagVersion;
+}
+export function subscribeDevLogFlag(listener: () => void): () => void {
+  flagListeners.add(listener);
+  return () => flagListeners.delete(listener);
+}
+
 /** 启动时从后端 settings.json 水合（app 挂载早期调用一次）。水合前
  *  isDevLogForced() 返回 false（短暂闪断可接受——localStorage 跨启动
  *  丢失已被后端持久化解决，不再使用 localStorage）。 */
@@ -70,12 +92,14 @@ export async function hydrateDevLogForced(): Promise<void> {
   }
   version += 1;
   for (const l of listeners) l();
+  notifyFlag();
 }
 
 export async function setDevLogForced(v: boolean): Promise<void> {
   forceEnabled = v;
   version += 1;
   for (const l of listeners) l();
+  notifyFlag();
   try {
     const { invokeCommand } = await import("@/hooks/use-invoke");
     await invokeCommand("set_dev_log_forced", { enabled: v });
@@ -85,7 +109,7 @@ export async function setDevLogForced(v: boolean): Promise<void> {
 }
 
 function enabled(): boolean {
-  return IS_DEV || forceEnabled;
+  return devLogAvailable();
 }
 
 let entries: DevLogEntry[] = [];

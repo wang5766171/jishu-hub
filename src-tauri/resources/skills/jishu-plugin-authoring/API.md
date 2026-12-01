@@ -131,6 +131,17 @@ api.useEffect(() => {
 payload = 清单 `[source]` 声明的聚合数据（messages/turns/signal，
 见 hub-page-capabilities.md「渲染键」）；无 tool-result 型 payload。
 
+### 在任务看板上打开（`[plugin] taskBoard = true`，v0.10.0 装包后第三轮反馈）
+
+清单 `[plugin]` 段写 `taskBoard = true` 的面板（dock-panel / sidebar-panel），除了会话页，还会出现在
+任务指挥台看板右上角的能力中心里；点开显示在看板的公共右侧栏（与会话页的侧边栏面板、文件预览、
+「需要你处理」同一副外壳：标题行、收起为胶囊、拖拽调宽）。校验：只认布尔值，写成字符串 / 数字在装载期拒绝。
+
+看板上没有会话：面板组件拿到的 `ctx` 是应用浮层那一种（同 `app-overlay` 形态）——只有 `ctx.hub` 全局面
+（`sessionId` 为空、项目路径为空），会话面的数据与命令（`messages` / `turns` / `openPanel` / `sendMessage` 等）
+为空实现。要在看板上也能画，组件得靠 `ctx.hub.*` 取数，或像日志中心那样自己读全局源；只靠会话数据的面板
+在看板上会显示空态。「会话」页签里那套会话页打开同一个插件时，`ctx` 仍是正常的会话上下文。
+
 ### `[[adapt]]` 段（适配关系声明——需求4 D4-8）
 
 为**独立安装的 pi 扩展**做 GUI 适配的插件，在 plugin.toml 顶层声明（数组，

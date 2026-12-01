@@ -20,8 +20,10 @@ import { contextRingPlugin } from "./builtin/context-ring";
 import { todoBoardPlugin } from "./builtin/todo-board";
 import { agentPreconnectPlugin } from "./builtin/agent-preconnect";
 import { commandCenterStepPanelPlugin } from "./builtin/command-center-step-panel";
+import { devLogCenterPlugin, DEV_LOG_CENTER_PLUGIN_ID } from "./builtin/dev-log-center";
 import { dialogMemoryPlugin } from "./builtin/dialog-memory";
 import type { SessionPluginDescriptor } from "./types";
+import { devLogAvailable, devLogFlagVersion, subscribeDevLogFlag } from "@/lib/dev-log";
 
 /**
  * 前端会话插件注册表（v0.9.2 需求1 P3）——镜像后端微内核形态：
@@ -51,9 +53,18 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // v0.10.0 需求2：步骤会话右缘的任务面板——仅当该会话属于某个任务步骤时才有
   // 内容（普通会话里内容件返回空并把面板收起）；经停靠面板挂载点进入，内核零改动。
   commandCenterStepPanelPlugin,
-  // v0.10.0 公司实测反馈轮第 3 条（需求1）：会话头「对话记忆」入口 + 右上角悬浮窗。
+  // v0.10.0 公司实测反馈轮第 3 条（需求1）：右上角悬浮窗（记忆库摘要 / 本会话钉住的内容 / 进入
+  // 记忆菜单）；记忆被写入时自动弹开。会话头的入口按钮已按装包后第三轮反馈去掉，入口归能力中心。
   dialogMemoryPlugin,
+  // v0.10.0 装包后第三轮反馈：日志中心做成插件——公共右侧栏里的面板，会话页与任务看板都能开。
+  // 管理条目是插件页的「开发日志中心」卡，不走后端启停清单（见 SESSION_PLUGIN_NO_BACKEND_ENTRY）；
+  // 启停看 devLogAvailable()（dev 构建恒开，或强制开启）。
+  devLogCenterPlugin,
 ];
+
+/** 不在后端启停清单里的会话插件 id：它们的开关由别处管（待办看板代理到工具条目；
+ *  日志中心是设置里的强制开关，管理卡是插件页的虚拟卡）。启用判定不经后端清单。 */
+const SESSION_PLUGIN_NO_BACKEND_ENTRY: ReadonlySet<string> = new Set([DEV_LOG_CENTER_PLUGIN_ID]);
 
 /** v0.9.5 需求12：会话插件启用态代理映射——插件 id → 代理条目 id（插件
  * 中心同一条目控制工具与挂件；用户裁决：用户层面一个「待办」插件）。
@@ -88,6 +99,8 @@ export function useEnabledSessionPlugins(): Set<string> {
   // v0.9.3 需求13：组合清单异步装载完成 → 版本快照变化 → 交集重算（否则
   // 组合插件在首查后被剔除出启用集，且 provider 不重算——渲染失效根因②）。
   const composedRev = useSyncExternalStore(subscribeComposed, composedVersion, () => 0);
+  // 日志中心的开关（dev 恒开 / 强制开启）翻动时重算——它决定「日志中心」算不算已启用。
+  const devLogFlagRev = useSyncExternalStore(subscribeDevLogFlag, devLogFlagVersion, () => 0);
 
   const refresh = useCallback(async () => {
     try {
@@ -106,26 +119,36 @@ export function useEnabledSessionPlugins(): Set<string> {
 
   useEffect(() => {
     void refresh();
-    const unlisten = listen("plugins-changed", () => void refresh());
+    // 没有事件总线的地方（非 Tauri 环境 / 单测）listen 会拒绝：当成「收不到广播」处理，
+    // 不留一个没人接的拒绝（指挥台的右侧栏也读这个集合，会把这条带进它的用例里）。
+    const unlisten = listen("plugins-changed", () => void refresh()).catch(() => () => {});
     return () => {
       void unlisten.then((fn) => fn());
     };
   }, [refresh]);
 
-  return useMemo(() => {
-    if (backendEnabled === null) return defaultEnabled();
-    // 需求12：代理映射换算后查集（session.todo-board ← pi-todo 启用态）。
-    return new Set(
-      listSessionPlugins()
-        .map((p) => p.id)
-        .filter((id) => backendEnabled.has(SESSION_PLUGIN_PROXY[id] ?? id)),
-    );
-    // composedRev 进依赖：装载完成后重算交集。
+  return useMemo(
+    () => enabledSessionPluginIds(backendEnabled, devLogAvailable()),
+    // composedRev / devLogFlagRev 进依赖：装载完成 / 开关翻动后重算。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendEnabled, composedRev]);
+    [backendEnabled, composedRev, devLogFlagRev],
+  );
 }
 
-function defaultEnabled(): Set<string> {
-  // 初值全启用：首次渲染（后端清单未返回前）不闪烁；后端权威值到达后校正。
-  return new Set(listSessionPlugins().map((p) => p.id));
+/**
+ * 已启用的会话插件 id 集合（纯计算，`useEnabledSessionPlugins` 的芯）：
+ * - 后端清单还没回来（null）→ 全启用（首屏不闪烁，权威值到了再校正）；
+ * - 回来了 → 取交集；代理映射换算后查集（session.todo-board ← pi-todo 启用态）；
+ *   没有后端管理条目的（日志中心）不经清单；
+ * - 日志中心只在 dev 构建或强制开启时算启用（架构文档 §11）。
+ */
+export function enabledSessionPluginIds(backendEnabled: Set<string> | null, devLogOn: boolean): Set<string> {
+  const ids = listSessionPlugins().map((p) => p.id);
+  const base =
+    backendEnabled === null
+      ? ids
+      : ids.filter((id) => SESSION_PLUGIN_NO_BACKEND_ENTRY.has(id) || backendEnabled.has(SESSION_PLUGIN_PROXY[id] ?? id));
+  const result = new Set(base);
+  if (!devLogOn) result.delete(DEV_LOG_CENTER_PLUGIN_ID);
+  return result;
 }
