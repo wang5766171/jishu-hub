@@ -309,8 +309,20 @@ function RequestCard({ item }: { item: AttentionRequestItem }) {
   );
 }
 
+/** 当前选中的任务有几件要处理的事（0 = 没选任务或没有）。右侧栏据此自动打开 / 显示角标。 */
+export function useAttentionCount(): number {
+  const cc = useCommandCenter();
+  const detail = cc.detail;
+  if (!detail) return 0;
+  return deriveAttentionItems(detail, Date.now()).length;
+}
+
+/**
+ * 「需要你处理」的卡片列表。外壳、标题行、条数角标、收起钮都由公共右侧栏给
+ * （`right-sidebar.tsx` → components/sidebar/right-sidebar）——v0.10.0 装包后第三轮
+ * 反馈：原来这里是挤在布局里的固定栏，标题行和会话头对不上、也收不起来。
+ */
 export function AttentionPanel({ onOpenSession }: { onOpenSession?: OpenSessionFn }) {
-  const { t } = useTranslation();
   const cc = useCommandCenter();
   // 「几分钟没有新进展」要跟着时间走。
   const now = useNow(30_000);
@@ -320,30 +332,21 @@ export function AttentionPanel({ onOpenSession }: { onOpenSession?: OpenSessionF
   if (items.length === 0) return null;
 
   return (
-    <aside
-      aria-label={t("commandCenter.attention.title")}
-      className="flex h-full w-80 shrink-0 flex-col border-l border-border bg-card 2xl:w-96"
-    >
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <h2 className="text-sm font-semibold text-foreground">{t("commandCenter.attention.title")}</h2>
-        <Badge variant="secondary">{items.length}</Badge>
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">
-        <ul className="flex flex-col gap-2.5">
-          {items.map((item) =>
-            item.type === "step" ? (
-              <AttentionStepCard
-                key={item.key}
-                item={item}
-                executorAgentId={detail.task.executor_agent_id}
-                onOpenSession={onOpenSession}
-              />
-            ) : (
-              <RequestCard key={item.key} item={item} />
-            ),
-          )}
-        </ul>
-      </div>
-    </aside>
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <ul className="flex flex-col gap-2.5">
+        {items.map((item) =>
+          item.type === "step" ? (
+            <AttentionStepCard
+              key={item.key}
+              item={item}
+              executorAgentId={detail.task.executor_agent_id}
+              onOpenSession={onOpenSession}
+            />
+          ) : (
+            <RequestCard key={item.key} item={item} />
+          ),
+        )}
+      </ul>
+    </div>
   );
 }

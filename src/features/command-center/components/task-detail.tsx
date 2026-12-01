@@ -45,6 +45,7 @@ import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
 import { LeadConversation } from "./lead-conversation";
+import { BoardHub } from "./right-sidebar";
 import { TaskArtifactsSection } from "./task-artifacts-section";
 import { setViewMode, useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
@@ -187,37 +188,43 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
             <h2 className="break-words text-base font-semibold text-foreground">{task.title}</h2>
             <TaskStatusBadge status={task.status} />
           </div>
-          {/* 待确认方案：表头不放操作，动作都在下面的「分派方案」里。 */}
-          {!confirming && !ended && (
-            <div className="flex shrink-0 items-center gap-2" data-task-actions="running">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                aria-expanded={replanOpen}
-                onClick={() => setReplanOpen((open) => !open)}
-              >
-                {t("commandCenter.detail.replan")}
-              </Button>
-              <TwoStepButton
-                label={t("commandCenter.detail.cancelTask")}
-                title={t("commandCenter.detail.cancelTaskHint")}
-                onConfirm={() => void action.run("cancel", () => cc.cancelTask(task.id))}
-                disabled={busy}
-              />
-            </div>
-          )}
-          {/* 已结束的任务只能删除（评审 S7 / R4 ③）。 */}
-          {ended && (
-            <div className="flex shrink-0 items-center gap-2" data-task-actions="ended">
-              <TwoStepButton
-                label={t("commandCenter.detail.deleteTask")}
-                title={t("commandCenter.detail.deleteTaskHint")}
-                onConfirm={() => void action.run("delete", () => cc.deleteTask(task.id))}
-                disabled={busy}
-              />
-            </div>
-          )}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {/* 待确认方案：表头不放操作，动作都在下面的「分派方案」里。 */}
+            {!confirming && !ended && (
+              <div className="flex items-center gap-2" data-task-actions="running">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  aria-expanded={replanOpen}
+                  onClick={() => setReplanOpen((open) => !open)}
+                >
+                  {t("commandCenter.detail.replan")}
+                </Button>
+                <TwoStepButton
+                  label={t("commandCenter.detail.cancelTask")}
+                  title={t("commandCenter.detail.cancelTaskHint")}
+                  onConfirm={() => void action.run("cancel", () => cc.cancelTask(task.id))}
+                  disabled={busy}
+                />
+              </div>
+            )}
+            {/* 已结束的任务只能删除（评审 S7 / R4 ③）。 */}
+            {ended && (
+              <div className="flex items-center gap-2" data-task-actions="ended">
+                <TwoStepButton
+                  label={t("commandCenter.detail.deleteTask")}
+                  title={t("commandCenter.detail.deleteTaskHint")}
+                  onConfirm={() => void action.run("delete", () => cc.deleteTask(task.id))}
+                  disabled={busy}
+                />
+              </div>
+            )}
+            {/* 看板的能力中心（v0.10.0 装包后第三轮反馈「看板也可以有插件」）：收起中的右侧栏
+                住户在这里显示胶囊，按钮弹出能在看板上打开的插件。只画在看板上——「会话」页签里
+                那套会话页有自己的能力中心。 */}
+            <BoardHub />
+          </div>
         </header>
   );
 

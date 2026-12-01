@@ -1,0 +1,382 @@
+/**
+ * 指挥台的右侧栏与看板的能力中心（v0.10.0 装包后第三轮反馈）。
+ * 用户原话：「现在右侧需要你处理是一个固定的侧边栏，无法折叠，样式也不一致……上方标题栏样式是和
+ * 会话标题对齐一致的，侧边栏可以收起来」「产物的看板也支持接入插件入口……这需要在声明插件的时候
+ * 增加一项是否支持任务看板使用」；裁决：收起后「变成右上角胶囊」、看板插件「都开在右侧栏」。
+ * 对应用例 tests/06-测试清单.md §十八 CU-Q5~Q9、Q12、Q13、Q13b。
+ */
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import type { SessionKernelContext, SessionPluginDescriptor } from "@/features/session-kernel/plugins/types";
+import { getSessionSidebarState, registerSidebarRenderer, resetSessionSidebarForTest } from "@/features/session-kernel/shell/session-sidebar";
+import { CommandCenterProvider, useCommandCenter, type CommandCenterState } from "../use-command-center";
+import { installBackend } from "../__fixtures__/mock-backend";
+import { makeDetail, makeStep, makeTask } from "../__fixtures__/test-data";
+import { ATTENTION_SIDEBAR_ID, BoardHub, CommandCenterRightSidebar, boardPluginsOf, buildBoardPluginContext } from "./right-sidebar";
+
+const { invokeMock, registry } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  registry: { plugins: [] as unknown[], enabled: new Set<string>() },
+}));
+
+vi.mock("@/hooks/use-invoke", () => ({
+  invokeCommand: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
+vi.mock("@/features/session-kernel/plugins/registry", () => ({
+  listSessionPlugins: () => registry.plugins,
+  useEnabledSessionPlugins: () => registry.enabled,
+}));
+// 看板上没有会话：这里只关心「面板拿到上下文后面板画出来了」，上下文本身另有用例。
+vi.mock("@/lib/dev-log", () => ({ devLog: vi.fn() }));
+vi.mock("@/features/session-kernel/plugins/hub-capabilities", () => ({
+  buildOverlayPluginContext: () => ({ hub: { listSessions: async () => [] } }),
+}));
+
+/** 让用例能调指挥台的动作（换选中任务）。 */
+let cc: CommandCenterState | null = null;
+function CcProbe() {
+  cc = useCommandCenter();
+  return null;
+}
+
+const stuckDetail = (taskId: string) =>
+  makeDetail({
+    task: makeTask({ id: taskId, title: `任务${taskId.slice(-1)}`, attention_steps: 1 }),
+    steps: [
+      makeStep({
+        id: `${taskId}-s1`,
+        task_id: taskId,
+        attention: "stuck",
+        suspected_stuck: true,
+        status: "running",
+        recent_progress: [{ at: Date.now() - 60_000, kind: "text", text: "正在跑测试" }],
+      }),
+    ],
+  });
+
+const quietDetail = (taskId: string) =>
+  makeDetail({
+    task: makeTask({ id: taskId }),
+    steps: [makeStep({ id: `${taskId}-s1`, task_id: taskId })],
+  });
+
+const attentionAside = () =>
+  document.querySelector('[data-right-sidebar][data-command-center-sidebar="attention"]') as HTMLElement | null;
+const boardAside = () =>
+  document.querySelector("[data-right-sidebar][data-command-center-sidebar]") as HTMLElement | null;
+
+function mount(initialTaskId: string | null) {
+  return render(
+    <CommandCenterProvider initialTaskId={initialTaskId}>
+      <CcProbe />
+      <BoardHub />
+      <CommandCenterRightSidebar />
+    </CommandCenterProvider>,
+  );
+}
+
+/** 右侧栏自动打开是副作用，等它落定。 */
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收起为胶囊", () => {
+  beforeEach(async () => {
+    resetSessionSidebarForTest();
+    registry.plugins.length = 0;
+    registry.enabled = new Set();
+    await i18n.changeLanguage("zh");
+  });
+  afterEach(() => {
+    resetSessionSidebarForTest();
+    vi.restoreAllMocks();
+  });
+
+  it("CU-Q5 选中的任务有要处理的事 → 右侧栏自动打开：公共外壳（data-right-sidebar）、标题「需要你处理」、角标 1、标题行与会话头同高同内边距", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    const aside = attentionAside() as HTMLElement;
+    expect(screen.getByRole("complementary", { name: "需要你处理" })).toBe(aside);
+    expect(aside.querySelector("[data-right-sidebar-badge]")).toHaveTextContent("1");
+    const header = (aside.querySelector("[data-right-sidebar-title]") as HTMLElement).parentElement as HTMLElement;
+    expect(header.className).toContain("h-[44px]");
+    expect(header.className).toContain("px-5");
+    // 卡片是原来的「需要你处理」面板
+    expect(aside.querySelector('[data-attention-step-id="task-1-s1"]')).not.toBeNull();
+    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: false });
+  });
+
+  it("CU-Q6 没有要处理的事 → 右侧栏不出现（没有外壳、没有胶囊）", async () => {
+    const detail = quietDetail("task-1");
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": detail } });
+    const view = mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    await settle();
+    expect(attentionAside()).toBeNull();
+    expect(screen.queryByTitle(/展开需要你处理/)).toBeNull();
+    expect(getSessionSidebarState().openId).toBeNull();
+    view.unmount();
+  });
+
+  it("CU-Q7 有 → 无：事情处理完，右侧栏自己关掉（胶囊也不留）", async () => {
+    const busy = stuckDetail("task-1");
+    const data = { tasks: [makeTask({ attention_steps: 1 })], details: { "task-1": busy } as Record<string, ReturnType<typeof makeDetail>> };
+    installBackend(invokeMock, data);
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    data.details["task-1"] = quietDetail("task-1");
+    await act(async () => {
+      await cc?.refresh("task-1");
+    });
+    await waitFor(() => expect(attentionAside()).toBeNull());
+    expect(screen.queryByTitle(/展开需要你处理/)).toBeNull();
+    expect(getSessionSidebarState().openId).toBeNull();
+  });
+
+  it("CU-Q8 点收起 → 外壳消失、右上角出带条数的胶囊；点胶囊 → 重新展开；这个任务期间不再自动弹开", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    fireEvent.click(screen.getByTitle("收起面板"));
+    await waitFor(() => expect(attentionAside()).toBeNull());
+    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: true });
+    const capsule = await screen.findByTitle("展开需要你处理");
+    expect(capsule).toHaveTextContent("1");
+
+    // 条数没变、详情重查 → 不自己弹开（人收起过的，这个任务期间说了算）
+    await act(async () => {
+      await cc?.refresh("task-1");
+    });
+    await settle();
+    expect(attentionAside()).toBeNull();
+    expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument();
+
+    // 点胶囊 → 展开
+    fireEvent.click(screen.getByTitle("展开需要你处理"));
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    expect(getSessionSidebarState().collapsed).toBe(false);
+    expect(screen.queryByTitle("展开需要你处理")).toBeNull();
+  });
+
+  it("CU-Q9 换一个任务重新算：上个任务收起过，新任务有要处理的事 → 重新自动打开；新任务没有 → 关掉", async () => {
+    installBackend(invokeMock, {
+      tasks: [
+        makeTask({ attention_steps: 1 }),
+        makeTask({ id: "task-2", title: "第二个任务", attention_steps: 1 }),
+        makeTask({ id: "task-3", title: "第三个任务" }),
+      ],
+      details: {
+        "task-1": stuckDetail("task-1"),
+        "task-2": stuckDetail("task-2"),
+        "task-3": quietDetail("task-3"),
+      },
+    });
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    fireEvent.click(screen.getByTitle("收起面板"));
+    await waitFor(() => expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument());
+
+    // 换到有事的任务 → 自动重新打开（显示它的事）
+    act(() => cc?.selectTask("task-2"));
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    expect(attentionAside()?.querySelector('[data-attention-step-id="task-2-s1"]')).not.toBeNull();
+    expect(getSessionSidebarState().collapsed).toBe(false);
+
+    // 换到没事的任务 → 关掉，胶囊也没了
+    act(() => cc?.selectTask("task-3"));
+    await waitFor(() => expect(attentionAside()).toBeNull());
+    expect(screen.queryByTitle("展开需要你处理")).toBeNull();
+    expect(getSessionSidebarState().openId).toBeNull();
+  });
+
+  it("CU-Q12 离开指挥台：自己这一侧的住户收掉，不跨页面残留", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    const view = mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    view.unmount();
+    expect(getSessionSidebarState().openId).toBeNull();
+  });
+});
+
+describe("看板的能力中心：声明了「支持任务看板」的插件开在右侧栏", () => {
+  const boardPlugin = {
+    id: "test.board",
+    displayNameKey: "",
+    displayNameFallback: "看板面板",
+    descriptionKey: "",
+    descriptionFallback: "",
+    source: "builtin",
+    icon: "bug",
+    taskBoard: true,
+    mounts: [
+      {
+        kind: "sidebar-panel",
+        titleKey: "",
+        titleFallback: "看板面板",
+        Component: ({ ctx }: { ctx: SessionKernelContext }) => {
+          ctx.subscribe.messages(() => {});
+          return <div data-testid="board-panel">看板面板内容 · 会话 {ctx.sessionId ?? "（没有）"}</div>;
+        },
+      },
+    ],
+  } as unknown as SessionPluginDescriptor;
+  const sessionOnly = {
+    id: "test.session-only",
+    displayNameKey: "",
+    displayNameFallback: "只在会话里的面板",
+    descriptionKey: "",
+    descriptionFallback: "",
+    source: "builtin",
+    mounts: [
+      {
+        kind: "sidebar-panel",
+        titleKey: "",
+        titleFallback: "只在会话里的面板",
+        Component: () => <div data-testid="session-panel">只在会话里</div>,
+      },
+    ],
+  } as unknown as SessionPluginDescriptor;
+
+  it("CU-Q13d 看板上打开的插件拿到的上下文：会话面是空的、不炸（订阅 / 命令都是空操作），全局面在", async () => {
+    const ctx = buildBoardPluginContext();
+    expect(ctx.sessionId).toBeNull();
+    expect(ctx.messages).toEqual([]);
+    expect(ctx.hub).toBeDefined();
+    const off = ctx.subscribe.messages(() => {});
+    expect(() => {
+      off();
+      ctx.openPanel("x");
+      ctx.insertToComposer("x");
+      void ctx.confirmDialog({ title: "t" });
+    }).not.toThrow();
+    await expect(ctx.confirmDialog({ title: "t" })).resolves.toBe(false);
+
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector('[data-board-hub-entry="test.board"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('[data-board-hub-entry="test.board"]') as HTMLElement);
+    await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.board"));
+    // 面板渲染时真的用到了 ctx（订阅 + 读会话号），没有炸、外壳照常画出来
+    expect(screen.getByTestId("board-panel")).toBeInTheDocument();
+  });
+
+  beforeEach(async () => {
+    resetSessionSidebarForTest();
+    registry.plugins.length = 0;
+    registry.plugins.push(boardPlugin, sessionOnly);
+    registry.enabled = new Set(["test.board", "test.session-only"]);
+    await i18n.changeLanguage("zh");
+  });
+  afterEach(() => resetSessionSidebarForTest());
+
+  it("CU-Q13 清单只列声明了 taskBoard 且已启用的插件；点一个 → 面板开在同一个右侧栏里；再点按钮收起为胶囊", async () => {
+    expect(boardPluginsOf(new Set(["test.board", "test.session-only"])).map((p) => p.id)).toEqual(["test.board"]);
+    expect(boardPluginsOf(new Set(["test.session-only"]))).toEqual([]);
+
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    await settle();
+    expect(boardAside()).toBeNull();
+
+    // 看板右上角的能力中心 → 清单里只有支持看板的那个
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector("[data-board-hub-list]")).not.toBeNull());
+    const list = document.querySelector("[data-board-hub-list]") as HTMLElement;
+    expect(list.querySelector('[data-board-hub-entry="test.board"]')).not.toBeNull();
+    expect(list.querySelector('[data-board-hub-entry="test.session-only"]')).toBeNull();
+
+    // 点开 → 开在右侧栏（公共外壳），标题 = 面板名
+    fireEvent.click(list.querySelector('[data-board-hub-entry="test.board"]') as HTMLElement);
+    await waitFor(() => expect(boardAside()).not.toBeNull());
+    expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.board");
+    expect(boardAside()).toHaveTextContent("看板面板");
+    expect(screen.getByTestId("board-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("session-panel")).toBeNull();
+
+    // 按钮现在代表这个面板：点它 = 收起为胶囊；胶囊点开 = 展开
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(boardAside()).toBeNull());
+    expect(screen.getByTitle("展开看板面板")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("展开看板面板"));
+    await waitFor(() => expect(boardAside()).not.toBeNull());
+    expect(getSessionSidebarState().collapsed).toBe(false);
+  });
+
+  it("CU-Q13b 看板上开了插件之后，「需要你处理」还有路回去：按钮角标报数；清单第一张卡回到它，回去后角标消失", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    mount("task-1");
+    // 「需要你处理」自动打开着：按钮不报数（事就在眼前）
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    expect(document.querySelector("[data-board-hub-pending]")).toBeNull();
+
+    // 开一个看板插件 → 它占了右侧栏；按钮上报「还有 1 件要处理」
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector("[data-board-hub-list]")).not.toBeNull());
+    fireEvent.click(document.querySelector('[data-board-hub-entry="test.board"]') as HTMLElement);
+    await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.board"));
+    expect(document.querySelector("[data-board-hub-pending]")).toHaveAttribute("data-board-hub-pending", "1");
+
+    // 按钮现在代表这个面板：点它 = 把面板收起为胶囊（与会话页能力中心同一口径）；角标还在
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(boardAside()).toBeNull());
+    expect(screen.getByTitle("展开看板面板")).toBeInTheDocument();
+    expect(document.querySelector("[data-board-hub-pending]")).toHaveAttribute("data-board-hub-pending", "1");
+
+    // 再点 → 清单；第一张卡 = 需要你处理 → 点它回到「需要你处理」
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    const entry = await waitFor(() => {
+      const node = document.querySelector("[data-board-hub-attention-entry]");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(entry).toHaveTextContent("需要你处理");
+    fireEvent.click(entry);
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: false });
+    expect(document.querySelector("[data-board-hub-pending]")).toBeNull();
+    expect(document.querySelector("[data-board-hub-list]")).toBeNull();
+  });
+
+  it("CU-Q13c 「会话」页签里的会话页也能画这个插件时（它那一层挂着），指挥台不重复画外壳；它卸载后这里接着画", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector("[data-board-hub-list]")).not.toBeNull());
+    fireEvent.click(document.querySelector('[data-board-hub-entry="test.board"]') as HTMLElement);
+    await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.board"));
+
+    // 会话页那一层挂上来、说它也能画 → 这里不画（住户还开着，不是被收掉）
+    const offSession = registerSidebarRenderer("session", (id) => id === "test.board");
+    await waitFor(() => expect(boardAside()).toBeNull());
+    expect(getSessionSidebarState()).toMatchObject({ openId: "test.board", collapsed: false });
+
+    // 会话页那一层卸载 → 这里接着画
+    offSession();
+    await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.board"));
+  });
+
+  it("没有支持看板的插件、也没有住户时，能力中心整块不画", async () => {
+    registry.enabled = new Set(["test.session-only"]);
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    await settle();
+    expect(document.querySelector("[data-board-hub]")).toBeNull();
+  });
+});

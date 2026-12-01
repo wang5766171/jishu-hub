@@ -369,7 +369,14 @@ export function buildComposedDescriptor(
         ...mountBase,
       } as SessionPluginDescriptor["mounts"][number]);
     } else if (render.mount === "sidebar-panel") {
-      mounts.push({ kind: "sidebar-panel", ...mountBase } as SessionPluginDescriptor["mounts"][number]);
+      // 标题与 dock 分支同口径（plugin.name）——侧栏外壳的标题行要显示它；原先漏了，
+      // 外壳会拿到空 key（v0.10.0 装包后第三轮反馈顺带修）。
+      mounts.push({
+        kind: "sidebar-panel",
+        titleKey: "",
+        titleFallback: manifest.plugin.name,
+        ...mountBase,
+      } as SessionPluginDescriptor["mounts"][number]);
     } else if (render.mount === "menu") {
       // 二十二轮：菜单页挂载（与面板同级——代码实现的独立页面，入口在
       // 侧栏「新对话」下方，MenuPageHost 整页渲染）。
@@ -404,6 +411,8 @@ export function buildComposedDescriptor(
     // 需求14 M4（B15）：[plugin].icon 透传——能力中心/插件中心图标统一走
     // 声明值（icon-picker 注册表渲染），新插件不再一律回退同一图标。
     icon: manifest.plugin.icon,
+    // v0.10.0 装包后第三轮反馈：[plugin].taskBoard 透传（面板能否在任务看板里打开）。
+    taskBoard: manifest.plugin.taskBoard,
     // 需求14 M2（S3）：主题声明透传（base 归一化缺省 dark——暗色基座的
     // dark: variant 工具类可用面更广，02 §4.1 示例取向）。
     theme: manifest.theme

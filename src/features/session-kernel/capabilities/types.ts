@@ -132,7 +132,8 @@ export interface SessionComposedManifest {
    *  source/render 改可选——纯流水线清单（如 video-maker）不再被迫填假渲染臂；
    *  「至少一臂」由 validateManifest 保证（无 pipeline 且无 source/render 拒绝）。 */
   pipeline?: import("./pipeline/contracts").PipelineDeclaration;
-  plugin: { id: string; name: string; description?: string; icon?: string };
+  /** v0.10.0 装包后第三轮反馈：`taskBoard = true` = 面板也能在任务指挥台的看板里打开。 */
+  plugin: { id: string; name: string; description?: string; icon?: string; taskBoard?: boolean };
   kind: "session-composed";
   source?: SourceDeclaration;
   render?: { component: string; mount: string; fallback?: string };
@@ -200,6 +201,11 @@ export function validateManifest(
 ): string[] {
   const errors: string[] = [];
   if (!manifest.plugin?.id) errors.push("[plugin] id 缺失");
+  // v0.10.0 装包后第三轮反馈：taskBoard 只认布尔（写成字符串 / 数字在装载期拒绝，
+  // 不等到看板那一侧读错）。纯流水线清单也可能声明它，所以放在「至少一臂」之前。
+  if (manifest.plugin?.taskBoard !== undefined && typeof manifest.plugin.taskBoard !== "boolean") {
+    errors.push(`[plugin] taskBoard 必须是布尔值（true / false），现在是: ${String(manifest.plugin.taskBoard)}`);
+  }
   // 1a（v0.9.5 需求1，原需求26）：至少一臂——无 pipeline 且无渲染声明（source/render
   // 均缺失）的空清单拒绝；纯 pipeline 清单（如 video-maker）不再强求渲染字段。
   // 声明了 source/render 任一字段即视为声明了渲染臂，按完整渲染校验（残缺报具体缺失）。

@@ -480,6 +480,12 @@ export interface SessionPluginDescriptor {
   mounts: PluginMount[];
   /** 快捷键（如 "ctrl+f"）：按下组合键切换对应面板显隐。null = 无绑定。 */
   shortcut?: string;
+  /** v0.10.0 装包后第三轮反馈（用户：「在声明插件的时候增加一项是否支持任务看板使用」）：
+   *  这个插件的面板能不能在任务指挥台的看板里打开——看板的能力中心只列声明了的。
+   *  只是描述符上的一项声明：看板那一侧谁来渲染由指挥台自己的宿主决定（内核不认识
+   *  任务，§8.4）；声明了就意味着它的面板组件不依赖会话数据（看板上没有会话，
+   *  ctx 的会话字段为空）。组合清单写 `[plugin] taskBoard = true`。 */
+  taskBoard?: boolean;
 }
 
 /** 需求14 M5（06-P2）：应用级浮层挂载——页面层外常驻（AppOverlayHost 消费），

@@ -174,6 +174,31 @@ describe("需求14 M4：descriptor 透传 [plugin].icon（B15）", () => {
   });
 });
 
+describe("v0.10.0 装包后第三轮反馈：descriptor 透传 [plugin].taskBoard（是否支持任务看板使用）", () => {
+  it("声明 taskBoard = true 时描述符携带；没声明 → undefined", () => {
+    const manifest = {
+      ...baseManifest(),
+      plugin: { id: "test.boardable", name: "看板件", taskBoard: true },
+    } as SessionComposedManifest;
+    expect(buildComposedDescriptor(manifest).taskBoard).toBe(true);
+    expect(buildComposedDescriptor(baseManifest()).taskBoard).toBeUndefined();
+  });
+
+  it("sidebar-panel 挂载带标题（侧栏外壳的标题行要显示它）", () => {
+    const base = baseManifest();
+    const manifest = {
+      ...base,
+      plugin: { id: "test.board-sidebar", name: "看板侧栏件", taskBoard: true },
+      render: { ...base.render, mount: "sidebar-panel" },
+    } as unknown as SessionComposedManifest;
+    const mount = buildComposedDescriptor(manifest).mounts.find((m) => m.kind === "sidebar-panel") as unknown as {
+      titleKey: string;
+      titleFallback: string;
+    };
+    expect(mount).toMatchObject({ titleKey: "", titleFallback: "看板侧栏件" });
+  });
+});
+
 describe("需求14 M2：主题描述符透传（app-theme 无会话挂载臂）", () => {
   it("descriptor 携带 theme（base 缺省归一 dark）且 mounts 为空", () => {
     const manifest = {

@@ -8,6 +8,14 @@
  * - FB-19（要模型，经界面建真实任务）= CC-J2：步骤在后台跑着、人没在它的会话页上，之后点「进入会话」，页面按进行中
  *   显示（用户：「任务中的步骤会自己停……会话已经结束了，实际也没有完成」——其实是它发出的命令一直没返回）。
  * - FB-20（不需要模型）= CC-J1 的免模型版：用档案里现成的任务量会话页签铺满，装了新包之后的冒烟用。
+ * - FB-21 / FB-22（不需要模型）= CC-Q1（装包后第三轮反馈·补充，tests/06 §十八）：「需要你处理」栏是公共右侧栏——
+ *   看板里、会话页签里标题行都与主区顶部那一行对齐，可收起为右上角胶囊（用户：「上方标题栏样式是和会话标题对齐
+ *   一致的，侧边栏可以收起来」；裁决「变成右上角胶囊」）。
+ * - FB-23（不需要模型）= CC-Q3 看板一侧：看板能力中心 → 日志中心开在右侧栏；切到会话页签不丢、不重复画；
+ *   回看板还在；回得去「需要你处理」（用户：「产物的看板也支持接入插件入口……比如首当其冲的将日志中心加过来」；
+ *   裁决「都开在右侧栏」）。
+ * - FB-24（不需要模型）= CC-Q2 + CC-Q4：会话页的产物中心 / 日志中心在公共右侧栏里、收起变胶囊；会话头没有记忆按钮，
+ *   对话记忆从能力中心打开（用户：「这个记忆按钮去掉即可，记忆已经集成到悬浮插件里了」）。
  * - FB-1（不需要模型）= CC-F1：点「新建任务」后，点列表里刚才那个任务回得去（第 5 条）。
  * - FB-2（要模型）= CC-F2 + CU-F7 + CC-G3：回合在后台跑时切换访问权限档位，回合不被打断（第 6 点裁决）；
  *   输出中切到管理页再回来，用户消息还在（需求4）。
@@ -1429,7 +1437,304 @@ export const commandCenterFeedbackCases = [
       };
     },
   },
+  {
+    id: "FB-21",
+    name: "看板里「需要你处理」是公共右侧栏：标题行与主区顶边对齐，可收起为右上角胶囊（不需要模型）",
+    feature: "看板 / 右侧栏（装包后第三轮反馈·补充，CC-Q1 看板一侧）",
+    steps: "进指挥台 → 选一个需要你处理的任务 → 量右侧栏标题行与主区顶边 → 点收起 → 看胶囊 → 点胶囊",
+    expect: "外壳带 data-right-sidebar、标题「需要你处理」、角标 = 卡片数、有「收起面板」钮；标题行顶边 = 主区顶边、高 44；收起后外壳消失、主区铺满、右上角胶囊「需要你处理 N」；点胶囊外壳回来",
+    needs: "none",
+    // 判别线：还是挤在布局里的固定栏（没有 data-right-sidebar / 没有收起钮）/ 标题行和主区顶边错位 / 收起后主区没铺满 /
+    // 胶囊没有或文字不带条数 / 点胶囊回不来 —— 会红。档案里没有需要你处理的任务时如实跳过。
+    run: async (ctx) => {
+      await openCommand(ctx);
+      const taskId = await pickAttentionTask(ctx);
+      if (!taskId) ctx.skip("档案里没有需要你处理的任务（指挥台场景包 / 真实模型用例建过的才有）");
+      await selectTask(ctx, taskId);
+      await expect(rightShell(ctx, "attention")).toBeVisible({ timeout: 10000 });
+      await ctx.app.sleep(600);
+      const geo = await measureRightShell(ctx);
+      const cards = await ctx.page.locator("[data-right-sidebar] [data-attention-step-id], [data-right-sidebar] [data-request-id]").count();
+      const bad = shellAlignProblems(geo, { top: geo.mainTop, height: 44 });
+      if (geo.kinds[0] !== "attention") bad.push(`外壳不是「需要你处理」：${geo.kinds.join(",")}`);
+      if (geo.title !== "需要你处理") bad.push(`标题「${geo.title}」`);
+      if (Number(geo.badge) !== cards) bad.push(`角标 ${geo.badge}，卡片 ${cards} 张`);
+      if (geo.collapseLabel !== "收起面板") bad.push(`收起钮提示「${geo.collapseLabel}」`);
+      await ctx.shot("FB21-看板-需要你处理-右侧栏");
+      const r = await collapseAndExpand(ctx, { title: "需要你处理", badge: cards, shotName: "FB21-看板-收起为胶囊" });
+      bad.push(...r.bad);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 任务: taskId.slice(0, 8), 标题行: geo.header, 主区顶边: geo.mainTop, 卡片: cards, 胶囊: r.collapsedGeo.capsules };
+    },
+  },
+  {
+    id: "FB-22",
+    name: "会话页签里「需要你处理」也在右侧栏：标题行与会话头对齐，收起为胶囊（不需要模型）",
+    feature: "会话页签 / 右侧栏（装包后第三轮反馈·补充，CC-Q1 会话页签一侧）",
+    steps: "同一个需要你处理的任务 → 任务条点「会话」→ 量右侧栏标题行与会话头 → 点收起 → 胶囊在会话页能力中心旁 → 点胶囊",
+    expect: "页面上只有一个右侧栏外壳；标题行与会话头：顶边相同、高都是 44；收起后主区铺满、胶囊「需要你处理 N」；点胶囊回来",
+    needs: "none",
+    // 判别线同 FB-21；另外：外壳多于一个（两处各画一遍）/ 会话头找不到 —— 会红。
+    run: async (ctx) => {
+      await openCommand(ctx);
+      const taskId = await pickAttentionTask(ctx);
+      if (!taskId) ctx.skip("档案里没有需要你处理的任务");
+      await openChatTab(ctx, taskId);
+      await expect(rightShell(ctx, "attention")).toBeVisible({ timeout: 15000 });
+      await ctx.app.sleep(600);
+      const geo = await measureRightShell(ctx);
+      const cards = await ctx.page.locator("[data-right-sidebar] [data-attention-step-id], [data-right-sidebar] [data-request-id]").count();
+      const bad = shellAlignProblems(geo, geo.sessionHeader);
+      if (geo.shells !== 1) bad.push(`右侧栏外壳有 ${geo.shells} 个：${geo.kinds.join(",")}`);
+      if (geo.title !== "需要你处理") bad.push(`标题「${geo.title}」`);
+      await ctx.shot("FB22-会话页签-需要你处理-右侧栏");
+      const r = await collapseAndExpand(ctx, { title: "需要你处理", badge: cards, shotName: "FB22-会话页签-收起为胶囊" });
+      bad.push(...r.bad);
+      await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 任务: taskId.slice(0, 8), 标题行: geo.header, 会话头: geo.sessionHeader, 卡片: cards, 胶囊: r.collapsedGeo.capsules };
+    },
+  },
+  {
+    id: "FB-23",
+    name: "看板能力中心 → 日志中心开在右侧栏；切会话页签不丢、不重复画；回得去「需要你处理」（不需要模型）",
+    feature: "看板 / 能力中心 / 右侧栏（装包后第三轮反馈·补充，CC-Q3 看板一侧）",
+    steps: "进指挥台 → 选任务 → 看板右上角能力中心 → 点「开发日志中心」→ 看右侧栏 → 切到会话页签 → 切回看板 → 能力中心 → 点「需要你处理」",
+    expect: "清单里有 session.dev-log；点开后外壳 data-command-center-sidebar=\"session.dev-log\"、标题「开发日志中心」；会话页签里还是它且只有一个外壳；回看板还在；有待处理的事时按钮报数、清单第一张卡回到「需要你处理」",
+    needs: "none",
+    // 判别线：清单里没有日志中心 / 点开不在右侧栏（另起悬浮窗）/ 切到会话页签后被收掉或画了两遍 / 回看板没了 /
+    // 开了插件之后「需要你处理」回不去（按钮不报数、清单里没有那张卡）—— 会红。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      const attentionTaskId = await pickAttentionTask(ctx);
+      const tasks = await listTasks(ctx);
+      const picked = attentionTaskId ?? tasks[0]?.id;
+      if (!picked) ctx.skip("档案里没有任务");
+      await selectTask(ctx, picked);
+      await expect(page.locator("[data-board-hub-button]")).toBeVisible({ timeout: 10000 });
+      // 先让右侧栏空出来（有「需要你处理」开着时点按钮是收起它）
+      if (await page.locator("[data-right-sidebar]").count()) await rightShellCollapse(ctx).first().click();
+      await expect(page.locator("[data-right-sidebar]")).toHaveCount(0, { timeout: 6000 });
+      await page.locator("[data-board-hub-button]").click();
+      const list = page.locator("[data-board-hub-list]");
+      await expect(list).toBeVisible({ timeout: 6000 });
+      const entries = await list.locator("[data-board-hub-entry]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-board-hub-entry")));
+      if (!entries.includes("session.dev-log")) throw new Error(`看板能力中心里没有日志中心：${entries.join(",") || "（空）"}`);
+      await ctx.shot("FB23-看板-能力中心");
+      await list.locator('[data-board-hub-entry="session.dev-log"]').click();
+      const devlogShell = rightShell(ctx, "session.dev-log");
+      await expect(devlogShell).toBeVisible({ timeout: 8000 });
+      await expect(devlogShell.locator("[data-dev-log-panel]")).toBeVisible({ timeout: 8000 });
+      const title1 = await rightShellTitle(ctx).textContent();
+      await ctx.shot("FB23-看板-日志中心在右侧栏");
+
+      // 切到会话页签：还是它，且只有一个外壳
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "会话" }).click();
+      await expect(page.locator("[data-lead-conversation]")).toBeVisible({ timeout: 30000 });
+      await ctx.app.sleep(1500);
+      const inChat = await measureRightShell(ctx);
+      await ctx.shot("FB23-会话页签-日志中心还在");
+      // 切回看板：还在
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click();
+      await ctx.app.sleep(1000);
+      const backBoard = await measureRightShell(ctx);
+      await ctx.shot("FB23-回看板-日志中心还在");
+      if (await page.locator("[data-right-sidebar]").count()) await rightShellCollapse(ctx).first().click();
+      await ctx.app.sleep(400);
+
+      const bad = [];
+      if (title1 !== "开发日志中心") bad.push(`看板上日志中心标题「${title1}」`);
+      if (inChat.shells !== 1 || inChat.kinds[0] !== "session.dev-log") bad.push(`会话页签里外壳：${inChat.shells} 个（${inChat.kinds.join(",") || "没有"}）`);
+      if (backBoard.shells !== 1 || backBoard.kinds[0] !== "session.dev-log") bad.push(`回看板后外壳：${backBoard.shells} 个（${backBoard.kinds.join(",") || "没有"}）`);
+
+      // 回得去「需要你处理」
+      let attentionBack = "不需要（这个任务没有要处理的事）";
+      if (attentionTaskId === picked) {
+        const pending = page.locator("[data-board-hub-pending]");
+        await expect(pending).toBeVisible({ timeout: 6000 });
+        // 按钮现在代表日志中心：第一下收起为胶囊，第二下弹清单
+        if (await page.locator("[data-right-sidebar]").count()) await page.locator("[data-board-hub-button]").click();
+        await page.locator("[data-board-hub-button]").click();
+        const entry = page.locator("[data-board-hub-attention-entry]");
+        await expect(entry).toBeVisible({ timeout: 6000 });
+        await ctx.shot("FB23-看板-能力中心-回到需要你处理");
+        await entry.click();
+        await expect(rightShell(ctx, "attention")).toBeVisible({ timeout: 8000 });
+        await expect(page.locator("[data-board-hub-pending]")).toHaveCount(0, { timeout: 6000 });
+        attentionBack = "按钮报数 → 清单第一张卡 → 回到「需要你处理」，报数消失";
+      }
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 任务: picked.slice(0, 8), 清单: entries, 看板标题: title1, 会话页签外壳: inChat.kinds, 回看板外壳: backBoard.kinds, 回到需要你处理: attentionBack };
+    },
+  },
+  {
+    id: "FB-24",
+    name: "会话页：产物中心 / 日志中心在公共右侧栏里，收起变胶囊；会话头没有记忆按钮（不需要模型）",
+    feature: "会话页 / 右侧栏 / 能力中心（装包后第三轮反馈·补充，CC-Q2 + CC-Q4）",
+    steps: "回会话工作区 → 打开一个会话 → 看会话头按钮 → 点能力中心 → 点「产物中心」→ 量标题行与会话头 → 收起 → 胶囊 → 展开 → 能力中心 → 点「开发日志中心」→ 收起",
+    expect: "会话头没有「对话记忆」按钮；清单里有 session.dialog-memory / session.artifacts / session.dev-log；产物中心外壳 data-sidebar-plugin=\"session.artifacts\"、标题行与会话头对齐；收起后胶囊「产物中心」在能力中心旁；日志中心同理",
+    needs: "none",
+    // 判别线：会话头还有记忆按钮 / 清单里没有这三张卡 / 产物中心不在公共外壳里 / 标题行与会话头错位 / 收起后没有胶囊 —— 会红。
+    run: async (ctx) => {
+      const { page } = ctx;
+      if (await ccPage(ctx).count()) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+      await settleWorkspace(ctx);
+      await ctx.app.sleep(800);
+      // 打开一个会话（点了没切过去就换一行再点；新对话页没有会话头，量不了）
+      const rows = sideRows(ctx.app);
+      const rowCount = Math.min(await rows.count(), 4);
+      if (!rowCount) ctx.skip("当前项目里没有会话：会话头与能力中心只在打开会话后出现");
+      let opened = false;
+      for (let i = 0; i < rowCount && !opened; i++) {
+        await rows.nth(i).click();
+        opened = await page.locator("[data-session-hub-button]").first().isVisible().catch(() => false);
+        if (!opened) await ctx.app.sleep(2500);
+        opened = opened || (await page.locator("[data-session-hub-button]").first().isVisible().catch(() => false));
+      }
+      if (!opened) throw new Error(`点了 ${rowCount} 个会话行，会话页都没出来（没有会话头 / 能力中心按钮）`);
+      await ctx.app.sleep(800);
+      const bad = [];
+      // 会话头上的按钮：不该有「对话记忆」
+      const headerButtons = await page.evaluate(() => {
+        const header = [...document.querySelectorAll('div[class*="h-[44px]"][class*="px-5"]')].find((d) => !d.closest("[data-right-sidebar]"));
+        return header ? [...header.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent?.trim() || "") : [];
+      });
+      if (headerButtons.some((t) => t.includes("对话记忆"))) bad.push(`会话头还有记忆按钮：${headerButtons.join(",")}`);
+
+      const entries = await openSessionHubList(ctx);
+      for (const id of ["session.dialog-memory", "session.artifacts", "session.dev-log"]) {
+        if (!entries.includes(id)) bad.push(`能力中心里没有 ${id}`);
+      }
+      await ctx.shot("FB24-会话页-能力中心");
+      if (bad.length) throw new Error(bad.join("；"));
+
+      // 产物中心
+      await page.locator('[data-session-hub-entry="session.artifacts"]').click();
+      await expect(rightShell(ctx, "session.artifacts")).toBeVisible({ timeout: 10000 });
+      await ctx.app.sleep(800);
+      const geo = await measureRightShell(ctx);
+      bad.push(...shellAlignProblems(geo, geo.sessionHeader));
+      if (geo.title !== "产物中心") bad.push(`标题「${geo.title}」`);
+      await ctx.shot("FB24-会话页-产物中心");
+      const r = await collapseAndExpand(ctx, { title: "产物中心", badge: null, shotName: "FB24-会话页-产物中心-收起为胶囊" });
+      bad.push(...r.bad);
+
+      // 日志中心
+      await openSessionHubList(ctx);
+      await page.locator('[data-session-hub-entry="session.dev-log"]').click();
+      const devlogShell = rightShell(ctx, "session.dev-log");
+      await expect(devlogShell).toBeVisible({ timeout: 10000 });
+      const title = await rightShellTitle(ctx).textContent();
+      if (title !== "开发日志中心") bad.push(`日志中心标题「${title}」`);
+      await ctx.shot("FB24-会话页-日志中心");
+      await rightShellCollapse(ctx).first().click();
+      await expect(rightCapsule(ctx, "开发日志中心")).toBeVisible({ timeout: 6000 });
+      await rightCapsule(ctx, "开发日志中心").click();
+      await expect(devlogShell).toBeVisible({ timeout: 6000 });
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 会话头按钮: headerButtons, 能力中心: entries, 产物中心标题行: geo.header, 会话头: geo.sessionHeader, 产物中心胶囊: r.collapsedGeo.capsules };
+    },
+  },
 ];
+
+// ── 公共右侧栏（装包后第三轮反馈·补充）：量法与动作 ──
+
+/** 右侧栏外壳：kind = attention | 插件 id。 */
+const rightShell = (ctx, kind) =>
+  ctx.page.locator(
+    kind === "attention"
+      ? '[data-right-sidebar][data-command-center-sidebar="attention"]'
+      : `[data-right-sidebar][data-command-center-sidebar="${kind}"], [data-right-sidebar][data-sidebar-plugin="${kind}"]`,
+  );
+const rightShellTitle = (ctx) => ctx.page.locator("[data-right-sidebar] [data-right-sidebar-title]");
+const rightShellCollapse = (ctx) => ctx.page.locator("[data-right-sidebar] [data-right-sidebar-collapse]");
+const rightCapsule = (ctx, title) => ctx.page.locator(`[data-right-sidebar-capsule="${title}"]`);
+
+/**
+ * 量「外壳标题行」和「对照的那一行」：对照 = 主区顶部那一行（看板 = 主区顶边；会话页签 / 常规会话页 = 会话头）。
+ * 另带回主区（让位后）的右缘、窗口宽、外壳个数、胶囊文字。
+ */
+async function measureRightShell(ctx) {
+  return ctx.page.evaluate(() => {
+    const rect = (el) => {
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      return { top: Math.round(b.top), height: Math.round(b.height), paddingLeft: s.paddingLeft, bg: s.backgroundColor, right: Math.round(b.right) };
+    };
+    const shells = [...document.querySelectorAll("[data-right-sidebar]")];
+    const aside = shells[0] ?? null;
+    const header = aside?.querySelector("[data-right-sidebar-title]")?.parentElement ?? null;
+    const conv = document.querySelector("[data-lead-conversation]");
+    // 会话头：带 h-[44px] + px-5 的那一行（chat-page 的会话头写法），不在外壳里；取最宽的那个
+    const sessionHeader = [...document.querySelectorAll('div[class*="h-[44px]"][class*="px-5"]')]
+      .filter((d) => !d.closest("[data-right-sidebar]"))
+      .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+    // 主区：指挥台是 main；常规会话页没有 main 元素，用会话头那一行代替（它横贯会话区）
+    const main = document.querySelector("[data-command-center-main] > main") ?? conv?.closest("main") ?? document.querySelector("main") ?? sessionHeader;
+    return {
+      shells: shells.length,
+      kinds: shells.map((s) => (s.hasAttribute("data-file-viewer") ? "file-viewer" : (s.getAttribute("data-command-center-sidebar") ?? s.getAttribute("data-sidebar-plugin")))),
+      title: aside?.querySelector("[data-right-sidebar-title]")?.textContent ?? null,
+      badge: aside?.querySelector("[data-right-sidebar-badge]")?.textContent ?? null,
+      header: rect(header),
+      mainTop: main ? Math.round(main.getBoundingClientRect().top) : null,
+      mainRight: main ? Math.round(main.getBoundingClientRect().right) : null,
+      sessionHeader: rect(sessionHeader),
+      innerWidth: window.innerWidth,
+      collapseLabel: aside?.querySelector("[data-right-sidebar-collapse]")?.getAttribute("title") ?? null,
+      capsules: [...document.querySelectorAll("[data-right-sidebar-capsule]")].map((n) => n.textContent),
+    };
+  });
+}
+
+/** 外壳标题行与对照行对齐的判据：顶边、高度一致（差不过 1 像素）。返回不满足的几条，空数组 = 通过。 */
+function shellAlignProblems(geo, ref) {
+  const bad = [];
+  if (!geo.header) return ["没有右侧栏外壳"];
+  if (!ref) return ["找不到对照的那一行（主区顶边 / 会话头）"];
+  if (Math.abs(geo.header.top - ref.top) > 1) bad.push(`外壳标题行顶边 ${geo.header.top}，对照行顶边 ${ref.top}`);
+  if (Math.abs(geo.header.height - ref.height) > 1) bad.push(`外壳标题行高 ${geo.header.height}，对照行高 ${ref.height}`);
+  return bad;
+}
+
+/** 档案里「需要你处理」的任务（读命令）；没有 → null。 */
+async function pickAttentionTask(ctx) {
+  const ids = await ctx.app.invoke("command_center_attention_tasks").catch(() => []);
+  return Array.isArray(ids) && ids.length ? ids[0] : null;
+}
+
+/** 点外壳标题行的收起钮 → 外壳消失、主区铺满、右上角出带条数的胶囊；点胶囊 → 外壳回来。 */
+async function collapseAndExpand(ctx, { title, badge, shotName }) {
+  const { page } = ctx;
+  await expect(rightShellCollapse(ctx).first()).toBeVisible({ timeout: 8000 });
+  await rightShellCollapse(ctx).first().click();
+  await expect(page.locator("[data-right-sidebar]")).toHaveCount(0, { timeout: 6000 });
+  await ctx.app.sleep(400);
+  const geo = await measureRightShell(ctx);
+  const bad = [];
+  if (Math.abs(geo.mainRight - geo.innerWidth) > 1) bad.push(`收起后主区右缘 ${geo.mainRight}，窗口宽 ${geo.innerWidth}（没有铺满）`);
+  const capsule = rightCapsule(ctx, title);
+  await expect(capsule).toBeVisible({ timeout: 6000 });
+  const capsuleText = await capsule.textContent();
+  if (badge != null && capsuleText !== `${title}${badge}`) bad.push(`胶囊文字「${capsuleText}」，应为「${title}${badge}」`);
+  await ctx.shot(shotName);
+  await capsule.click();
+  await expect(page.locator("[data-right-sidebar]")).toHaveCount(1, { timeout: 6000 });
+  await expect(capsule).toHaveCount(0, { timeout: 6000 });
+  return { bad, collapsedGeo: geo };
+}
+
+/** 会话页的能力中心清单（点按钮；有面板展开着时第一下是收起它，第二下才弹清单）。返回清单里的插件 id。 */
+async function openSessionHubList(ctx) {
+  for (let i = 0; i < 3 && !(await ctx.page.locator("[data-session-hub-list]").count()); i++) {
+    await ctx.page.locator("[data-session-hub-button]").click();
+    await ctx.app.sleep(700);
+  }
+  await expect(ctx.page.locator("[data-session-hub-list]")).toBeVisible({ timeout: 6000 });
+  return ctx.page.locator("[data-session-hub-list] button[data-session-hub-entry]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-session-hub-entry")));
+}
 
 /** 经左栏入口进指挥台（真人进指挥台的那条路），不预设选中哪个任务。 */
 async function enterCommandViaSidebar(ctx) {

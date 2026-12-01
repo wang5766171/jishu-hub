@@ -4,9 +4,11 @@
 
 import { useState } from "react";
 import {
+  Bell,
   Blocks,
   Bot,
   Brain,
+  Bug,
   Cloud,
   Database,
   FileCode,
@@ -49,6 +51,9 @@ export const PLUGIN_ICON_REGISTRY: Record<string, LucideIcon> = {
   cloud: Cloud,
   server: Server,
   package: Package,
+  // v0.10.0 装包后第三轮反馈：公共右侧栏的住户图标——「需要你处理」用 bell，日志中心用 bug。
+  bell: Bell,
+  bug: Bug,
 };
 
 /** 键 → 图标组件；空/未知键回退 Bot。 */

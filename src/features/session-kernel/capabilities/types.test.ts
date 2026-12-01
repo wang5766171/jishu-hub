@@ -47,6 +47,29 @@ describe("validateManifest（source×mount 配对矩阵，测试期修复23 契�
     ).toEqual([]);
   });
 
+  it("v0.10.0 装包后第三轮反馈：[plugin].taskBoard 只认布尔——写成字符串 / 数字在装载期拒绝；纯流水线清单也校验", () => {
+    const base = manifest({});
+    expect(
+      validateManifest(
+        { ...base, plugin: { id: "test.plugin", name: "测试", taskBoard: true } },
+        renderers,
+      ),
+    ).toEqual([]);
+    expect(
+      validateManifest(
+        { ...base, plugin: { id: "test.plugin", name: "测试", taskBoard: "true" as unknown as boolean } },
+        renderers,
+      ).some((e) => e.includes("taskBoard 必须是布尔值")),
+    ).toBe(true);
+    // 纯流水线清单（没有渲染臂）走到「至少一臂」之前就报，不被提前返回吞掉。
+    const pipelineOnly = {
+      plugin: { id: "test.pipeline", name: "流水线", taskBoard: 1 as unknown as boolean },
+      kind: "session-composed",
+      pipeline: { stages: [] } as unknown as SessionComposedManifest["pipeline"],
+    } as SessionComposedManifest;
+    expect(validateManifest(pipelineOnly, renderers).some((e) => e.includes("taskBoard 必须是布尔值"))).toBe(true);
+  });
+
   it("@file: 混合插件规则（需求25 P1 + 需求14 M1 解禁）：代码就绪 + block-renderer 放开 + 无导出动作", () => {
     const fileManifest = manifest({
       source: { type: "messages" },

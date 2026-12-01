@@ -3,7 +3,8 @@
  * 这里只放「当前这一项的内容」——
  * - 新建中（`cc.creating`，与选中任务由同一个动作决定）：新建任务表单；
  * - 没选任务：还没有任务 → 引导 +「新建第一个任务」；有任务 → 提示从左侧选一个；
- * - 选中任务：任务详情；有需要你处理的事时，右侧出现「需要你处理」栏。
+ * - 选中任务：任务详情；右侧是公共右侧栏（`right-sidebar.tsx`）：有需要你处理的事时
+ *   「需要你处理」在那里打开，看板的能力中心点开的插件也在那里（v0.10.0 装包后第三轮反馈）。
  */
 import { useTranslation } from "react-i18next";
 import { ClipboardList, Plus } from "lucide-react";
@@ -11,9 +12,9 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCommandCenter } from "../use-command-center";
 import type { OpenSessionFn } from "./step-actions";
-import { AttentionPanel } from "./attention-panel";
 import { CreateTaskForm } from "./create-task-form";
 import { InlineNotice } from "./inline-notice";
+import { CommandCenterRightSidebar } from "./right-sidebar";
 import { TaskDetail } from "./task-detail";
 
 export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessionFn }) {
@@ -76,9 +77,10 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   return (
     <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</main>
-      {/* 右栏只在「正在看一个任务」且有需要你处理的事时出现；卡上的「查看会话」走与步骤卡片同一条打开会话的路。
-          新建表单打开时不出现——它是选中的那个任务的，不该和表单并排。 */}
-      {!creating && <AttentionPanel onOpenSession={onOpenSession} />}
+      {/* 公共右侧栏的指挥台一侧：外壳贴窗口右缘（fixed），主区由 app 层顶开；
+          「需要你处理」有事时自动打开，看板插件从能力中心点开。新建表单打开时没有选中的任务，
+          右侧栏自然为空。 */}
+      <CommandCenterRightSidebar onOpenSession={onOpenSession} />
     </div>
   );
 }
