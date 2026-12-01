@@ -88,7 +88,7 @@ export const SUITES = {
   },
   memory: {
     name: "记忆与指令体系",
-    desc: "v0.10.0 需求1：MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-19 界面（公司实测反馈轮：MG-10 会话头「对话记忆」入口与悬浮窗、MG-19 记忆页全局 / 项目切换；MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表，占少量模型用量；没有 jishu-cli 或模型时这三块跳过）+ MGX-1 还原核对。测试建的记忆经界面删除；个性化指令历史会留下测试版本（产品没有清空历史的入口）",
+    desc: "v0.10.0 需求1：MC-1~MC-10 真实命令（隔离的临时 JISHU_HUB_HOME）、MG-1~MG-19 界面（公司实测反馈轮：MG-10 能力中心「对话记忆」卡片与悬浮窗（会话头不再有记忆按钮）、MG-19 记忆页全局 / 项目切换；MG-9 / MG-15 / MG-18 要把一次性项目用真实命令 jishu-cli chat send 登记进项目列表，占少量模型用量；没有 jishu-cli 或模型时这三块跳过）+ MGX-1 还原核对。测试建的记忆经界面删除；个性化指令历史会留下测试版本（产品没有清空历史的入口）",
     cases: [...memoryCliCases, ...memoryGuiCases, ...memoryCleanupCases],
   },
   "memory-live": {
