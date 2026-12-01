@@ -27,9 +27,8 @@ import { AppOverlayHost } from "@/features/session-kernel/plugins/mounts/app-ove
 import { AgentProvider, useAgent } from "@/agents";
 import { FileViewerProvider, useFileViewer } from "@/components/file-viewer";
 import {
-  SESSION_SIDEBAR_WIDTH_RATIO,
-  clampSidebarWidth,
   setSessionSidebarEffectiveWidth,
+  sidebarPushWidth,
   useSessionSidebar,
 } from "@/features/session-kernel/shell/session-sidebar";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -916,12 +915,9 @@ function ViewerPushRow({ children }: { children: ReactNode }) {
   const marginRef = useRef(0);
   const [baseWidth, setBaseWidth] = useState(() => window.innerWidth);
 
-  const sidebarEffective = sidebar.openId
-    ? clampSidebarWidth(
-        sidebar.userWidth ?? baseWidth * SESSION_SIDEBAR_WIDTH_RATIO,
-        window.innerWidth,
-      )
-    : null;
+  // 收起为胶囊时外壳不画，主区也不让位（sidebarPushWidth：没有住户 / 收起 → 0）。
+  const pushed = sidebarPushWidth(sidebar, baseWidth, window.innerWidth);
+  const sidebarEffective = pushed > 0 ? pushed : null;
 
   // 回填生效宽度（面板渲染用）；引用稳定，值不变不触发订阅者。
   useEffect(() => {

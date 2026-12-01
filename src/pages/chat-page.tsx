@@ -29,7 +29,7 @@ import { SessionPanelLayer } from "@/features/session-kernel/plugins/mounts/sess
 import { MenuPageHost } from "@/features/session-kernel/plugins/mounts/menu-page-host";
 import { SessionSidebarLayer } from "@/features/session-kernel/plugins/mounts/session-sidebar-layer";
 import { requestPanelActivation, requestPanelClose } from "@/features/session-kernel/shell/panel-activation";
-import { closeSessionSidebar } from "@/features/session-kernel/shell/session-sidebar";
+import { closeSessionSidebar, getSessionSidebarState } from "@/features/session-kernel/shell/session-sidebar";
 import { BlockRenderersProvider } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
 import { PluginSignalBridge } from "@/features/session-kernel/plugins/mounts/plugin-signal-bridge";
 import { SessionPluginActions } from "@/features/session-kernel/plugins/mounts/session-plugin-actions";
@@ -43,7 +43,7 @@ import { useSessionPinnedEntry } from "@/features/memory/use-session-pinned-entr
 // 重新设计的入口形态见需求1 GUI 统一优化（02 §GUI 重设计）。
 // 5e/5f（v0.9.5 需求1）：插件快捷执行共享（命令面板 / /plugin 命令）。
 import { runPluginQuickAction } from "@/lib/plugin-quick-run";
-import { useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
+import { listSessionPlugins, useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { emitSessionSignal, subscribeSessionSignals } from "@/features/session-kernel/signals";
 import { SessionDataHub } from "@/features/session-kernel/kernel/data-hub";
 import { SessionRailSlot } from "@/features/session-kernel/plugins/mounts/session-rail-slot";
@@ -1116,7 +1116,12 @@ export function ChatPage({
     // 形态）——用户实测 A 会话 HTML 预览后点「新对话」，右半空白占位
     //（openId 未清；插件自治收起链在组件测试中为绿，实机仍复现，改为
     // 壳层确定性收起，与 closeViewer 同语义）。
-    closeSessionSidebar();
+    // v0.10.0 装包后第三轮反馈：右侧栏是公共的——只收会话插件的住户；指挥台在「会话」
+    // 页签里挂的会话页点「新对话」时，「需要你处理」那一栏是指挥台的，不动。
+    {
+      const openId = getSessionSidebarState().openId;
+      if (openId !== null && listSessionPlugins().some((p) => p.id === openId)) closeSessionSidebar();
+    }
 
     setSelectedSession("new");
     selectedSessionRef.current = "new";
@@ -1286,7 +1291,9 @@ export function ChatPage({
   //（ViewerPushRow 读 session-sidebar 壳层状态）——不收起则管理页布局被
   // 压去一半、原侧栏位置空白（用户实测）。会话侧栏是会话区语义，随宿主
   // 页面生命周期收起，不做跨页面残留。
-  useEffect(() => () => closeSessionSidebar(), []);
+  // v0.10.0 装包后第三轮反馈：右侧栏成了公共的，收尾挪到 SessionSidebarLayer 自己身上——
+  // 它最清楚自己能画哪些住户；离开时只有住户再没人能画才收（指挥台在「会话」页签里
+  // 也挂着一个会话页实例，切回看板时看板自己能画的插件要留着）。
 
   // v0.9.2 测试期（插件机制）：agent 工具事件 → 内核信号管线。preview_html
   // 等工具经 hub_invoke 校验后广播 session-plugin-preview；内核转发为

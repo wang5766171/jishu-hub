@@ -1,12 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, FileText, FolderSearch, GitCompare, Loader2, PanelRightClose } from "lucide-react";
+import { ExternalLink, FileText, FolderSearch, GitCompare, Loader2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import { RightSidebar } from "@/components/sidebar/right-sidebar";
 import { cn } from "@/lib/utils";
 import type { DiffPreview, DiffRow } from "@/lib/text-preview";
 import { clampPanelWidth, defaultPanelWidth, fitPanelWidth, loadPanelWidth, savePanelWidth } from "@/lib/panel-width";
@@ -78,24 +79,13 @@ export function FileViewerProvider({ children, projectPath }: { children: ReactN
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // 左缘拖拽调整宽度（v0.8.0 需求4）。pointer capture 全程接管；拖拽中
-  // 禁用文本选择，防止拖过消息区时误选内容。
-  const handleResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    document.body.style.userSelect = "none";
-  }, []);
-
-  const handleResizeMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      applyWidth(window.innerWidth - event.clientX);
-    }
+  // 左缘拖拽调整宽度（v0.8.0 需求4）：拖动 / 松手的接管在公共右侧栏外壳里，这里只
+  // 给三个回调——拖动时按「窗口右缘到光标」定宽，松手持久化，双击按内容自适应。
+  const handleResizeMove = useCallback((next: number) => {
+    applyWidth(next);
   }, [applyWidth]);
 
-  const handleResizeEnd = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    event.currentTarget.releasePointerCapture(event.pointerId);
-    document.body.style.userSelect = "";
+  const handleResizeEnd = useCallback(() => {
     if (widthRef.current !== null) savePanelWidth(widthRef.current);
   }, []);
 
@@ -178,62 +168,38 @@ export function FileViewerProvider({ children, projectPath }: { children: ReactN
     <FileViewerContext.Provider value={{ open, target, effectiveWidth, openViewer, closeViewer }}>
       {children}
       {open && target && (
-        <div
-          className="fixed right-0 top-11 bottom-6 z-40 flex flex-col border-l border-border bg-[var(--color-card)] shadow-lg"
-          style={{ width: `${effectiveWidth}px` }}
+        <RightSidebar
+          title={target.path}
+          width={`${effectiveWidth}px`}
+          collapseLabel={t("fileViewer.collapse", "收起预览")}
+          onCollapse={closeViewer}
+          data={{ "data-file-viewer": "" }}
+          onResize={handleResizeMove}
+          onResizeEnd={handleResizeEnd}
+          onResizeReset={handleFitWidth}
+          actions={
+            hasPath ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => void handleReveal()}
+                  title={t("fileViewer.reveal", "在资源管理器中显示")}
+                >
+                  <FolderSearch className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => void handleOpenWith()}
+                  title={t("fileViewer.openWith", "用关联应用打开")}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            ) : undefined
+          }
         >
-          {/* 左缘拖拽条：拖动调宽，双击自适应内容宽度（v0.8.0 需求4） */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t("fileViewer.resizeHandle", "调整预览宽度")}
-            onPointerDown={handleResizeStart}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-            onDoubleClick={handleFitWidth}
-            className="absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-ew-resize hover:bg-primary/40 active:bg-primary/60"
-          />
-          {/* v0.8.0 需求4 补充：首行样式与会话区域标题行一致（px-5/44px/
-              layer-1 底/同款 ghost icon-xs 按钮），去掉前置文件图标。 */}
-          <div
-            className="flex items-center justify-between px-5 h-[44px] border-b border-border/30"
-            style={{ background: "var(--color-layer-1)" }}
-          >
-            <span className="min-w-0 flex-1 truncate font-medium text-sm" title={target.path}>
-              {target.path}
-            </span>
-            <div className="flex items-center gap-1">
-              {hasPath && (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => void handleReveal()}
-                    title={t("fileViewer.reveal", "在资源管理器中显示")}
-                  >
-                    <FolderSearch className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => void handleOpenWith()}
-                    title={t("fileViewer.openWith", "用关联应用打开")}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </>
-              )}
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                onClick={closeViewer}
-                title={t("fileViewer.collapse", "收起预览")}
-              >
-                <PanelRightClose className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </div>
 
           <div className="flex items-center gap-1 border-b border-border/30 px-3 pt-2">
             <TabButton active={tab === "preview"} onClick={() => setTab("preview")} icon={<FileText className="h-3.5 w-3.5" />}>
@@ -277,7 +243,7 @@ export function FileViewerProvider({ children, projectPath }: { children: ReactN
               <EmptyState text={t("fileViewer.empty", "没有可预览的文本内容")} />
             )}
           </div>
-        </div>
+        </RightSidebar>
       )}
       {confirmDialogNode}
     </FileViewerContext.Provider>

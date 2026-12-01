@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionKernelContext } from "../types";
 
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn(async () => null) }));
-vi.mock("@/components/dev/dev-log-center", () => ({ DevLogCenter: () => null }));
+vi.mock("@/components/dev/dev-log-center", () => ({ DevLogPanel: () => null }));
 
 const plugins = vi.hoisted(() => [] as unknown[]);
 vi.mock("../registry", () => ({

@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DevLogCenter } from "@/components/dev/dev-log-center";
-import { isDevLogForced } from "@/lib/dev-log";
 import { useTranslation } from "react-i18next";
 import { devLog } from "@/lib/dev-log";
 import { getCurrentWindow as tauriGetCurrentWindow } from "@tauri-apps/api/window";
@@ -20,12 +18,16 @@ import {
 } from "../../shell/dock-layout";
 import {
   closeSessionSidebar,
+  collapseSessionSidebar,
+  expandSessionSidebar,
   openSessionSidebar,
   useSessionSidebar,
+  type SidebarOccupant,
 } from "../../shell/session-sidebar";
 import { usePanelActivation, consumePanelActivation } from "../../shell/panel-activation";
 import { openManagePage } from "@/lib/app-nav";
 import { resolvePluginIcon } from "@/components/ui/icon-picker";
+import { RightSidebarCapsule } from "@/components/sidebar/right-sidebar";
 import { useAllPluginBehaviors, type PluginBehaviorConfig } from "../config-plane";
 import { listSessionPlugins, useEnabledSessionPlugins } from "../registry";
 import { dockPanelsOf, sidebarPanelsOf } from "../types";
@@ -393,16 +395,37 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
 
   // ── 侧边栏形态插件（v0.9.2 测试期：能力中心统一调度悬浮/侧栏两形态）──
   const sidebarEntries = useMemo(() => {
-    const entries: Array<{ id: string; title: string }> = [];
+    const entries: Array<{ id: string; title: string; occupant: SidebarOccupant }> = [];
     for (const plugin of listSessionPlugins()) {
       if (!enabled.has(plugin.id)) continue;
       for (const mount of sidebarPanelsOf(plugin)) {
-        entries.push({ id: plugin.id, title: t(mount.titleKey, mount.titleFallback) });
+        entries.push({
+          id: plugin.id,
+          title: t(mount.titleKey, mount.titleFallback),
+          occupant: { id: plugin.id, titleKey: mount.titleKey, titleFallback: mount.titleFallback, icon: plugin.icon },
+        });
       }
     }
     return entries;
   }, [enabled, t]);
-  const sidebarOpenId = useSessionSidebar().openId;
+  const sidebar = useSessionSidebar();
+  const sidebarOpenId = sidebar.openId;
+  /** 侧边栏住户的显示信息：声明为侧栏的取登记项；行为键归所的 dock 插件现查它的停靠挂载。 */
+  const sidebarOccupantOf = useCallback(
+    (id: string): SidebarOccupant => {
+      const hit = sidebarEntries.find((entry) => entry.id === id);
+      if (hit) return hit.occupant;
+      const plugin = listSessionPlugins().find((p) => p.id === id);
+      const mount = plugin ? dockPanelsOf(plugin)[0] : undefined;
+      return {
+        id,
+        titleKey: mount?.titleKey ?? plugin?.displayNameKey ?? "sessionPanels.hub.title",
+        titleFallback: mount?.titleFallback ?? plugin?.displayNameFallback ?? id,
+        icon: plugin?.icon,
+      };
+    },
+    [sidebarEntries],
+  );
   // 批次4：行为键「右侧栏」归所的面板按侧栏形态调度（能力中心/激活路由）。
   const isSidebarPlugin = useCallback(
     (id: string) =>
@@ -428,13 +451,14 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     (id: string) => {
       if (isSidebarPlugin(id)) {
         hideAllDockPanels();
-        if (sidebarOpenId !== id) openSessionSidebar(id);
+        // 同一个住户已开着（收起为胶囊）= 展开；开别的 = 换住户。
+        openSessionSidebar(sidebarOccupantOf(id));
       } else {
         closeSessionSidebar();
         showPanel(id);
       }
     },
-    [isSidebarPlugin, sidebarOpenId, hideAllDockPanels, showPanel],
+    [isSidebarPlugin, sidebarOccupantOf, hideAllDockPanels, showPanel],
   );
 
   // ctx.openPanel/closePanel 落点：插件请求展开/收起面板 → 按形态生效。
@@ -449,7 +473,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       }
       if (isSidebarPlugin(activation.pluginId)) {
         hideAllDockPanels();
-        openSessionSidebar(activation.pluginId);
+        openSessionSidebar(sidebarOccupantOf(activation.pluginId));
       } else {
         closeSessionSidebar();
         showPanel(activation.pluginId);
@@ -472,7 +496,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     if (pluginId) {
       if (isSidebarPlugin(pluginId)) {
         hideAllDockPanels();
-        if (sidebarOpenId !== pluginId) openSessionSidebar(pluginId);
+        openSessionSidebar(sidebarOccupantOf(pluginId));
       } else {
         closeSessionSidebar();
         showPanel(pluginId);
@@ -500,8 +524,19 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // 中心按钮显示其图标）或侧栏面板。
   const capsulePanel = collapsedPanels[0] ?? null;
   const activePluginId = activePanel?.id ?? capsulePanel?.id ?? sidebarOpenId;
+  // v0.10.0 装包后第三轮反馈：右侧栏收起为胶囊——住户可能是会话插件，也可能是别的
+  // 区域登记进来的（任务指挥台的「需要你处理」）；标题 / 角标取登记的显示信息。
+  const sidebarOccupantOpen = sidebarOpenId !== null && sidebar.occupant !== null;
+  const sidebarTitle = sidebar.occupant ? t(sidebar.occupant.titleKey, sidebar.occupant.titleFallback) : null;
+  const sidebarIcon = (() => {
+    if (!sidebar.occupant) return null;
+    // 会话插件按 id 走内置图标映射（产物中心没有声明 icon 也有自己的图标）。
+    if (listSessionPlugins().some((p) => p.id === sidebar.occupant?.id)) return null;
+    const Icon = sidebar.occupant.icon ? resolvePluginIcon(sidebar.occupant.icon) : null;
+    return Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : null;
+  })();
   const activeTitle =
-    activePanel?.title ?? capsulePanel?.title ?? sidebarEntries.find((e) => e.id === sidebarOpenId)?.title ?? null;
+    activePanel?.title ?? capsulePanel?.title ?? (sidebarOccupantOpen ? sidebarTitle : null) ?? null;
   const ActiveIcon = activePluginId ? pluginIconOf(activePluginId) : LayoutGrid;
 
   return (
@@ -526,14 +561,21 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
         />
       ))}
 
-      {/* v0.9.4 需求12：dev 日志中心——dev 构建恒启用；生产构建默认剔除
-          （import.meta.env.DEV 静态 false），强制开关（isDevLogForced，
-          settings.json 持久化）可开（安装包排查场景）。 */}
-      {(import.meta.env.DEV || isDevLogForced()) && <DevLogCenter />}
+      {/* v0.10.0 装包后第三轮反馈：日志中心不再是这里写死的悬浮窗——它是插件
+          `session.dev-log`（侧边栏面板），和别的面板一样从能力中心打开。 */}
 
       {/* ── 能力中心按钮（图标 = 当前展开插件）+ 左侧并排胶囊（需求13 三轮：
           胶囊在左/按钮在右/中间间隔 gap-2；胶囊 = 活动功能的信息缩略）── */}
-      <div ref={hubRef} className="pointer-events-auto absolute right-2 top-2 flex items-center gap-2">
+      <div ref={hubRef} className="pointer-events-auto absolute right-2 top-2 flex items-center gap-2" data-session-hub="">
+        {/* 右侧栏收起为胶囊：住户不管是哪一处登记的，胶囊都画在这里（看板没有自己的能力中心时也靠这里）。 */}
+        {sidebarOpenId && sidebar.collapsed && sidebarOccupantOpen && (
+          <RightSidebarCapsule
+            title={sidebarTitle ?? sidebarOpenId}
+            icon={sidebarIcon ?? (activePluginId ? <ActiveIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : undefined)}
+            badge={sidebar.occupant?.badge}
+            onClick={expandSessionSidebar}
+          />
+        )}
         {collapsedPanels.map((panel) => {
           const Capsule = panel.CapsuleComponent;
           const FallbackIcon = pluginIconOf(panel.id);
@@ -558,6 +600,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
           type="button"
           title={activeTitle ?? t("sessionPanels.hub.title", "能力中心")}
           aria-label={t("sessionPanels.hub.title", "能力中心")}
+          data-session-hub-button=""
           onClick={() => {
             // 2026-09-11 三轮调整：有面板展开时点击 = 收起面板（图标复位能力
             // 中心）；无面板展开时才弹出/关闭能力列表。2026-09-12：统一覆盖
@@ -565,6 +608,11 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             if (activePanel) {
               // 可见面板态：显式收起（需求12 四轮：与幂等展开解耦）。
               hidePanel(activePanel.id);
+              setHubOpen(false);
+            } else if (sidebarOccupantOpen && !sidebar.collapsed) {
+              // 右侧栏展开着：收起为胶囊（与悬浮面板「有展开点它 = 收起」同一口径）。
+              devLog("panel", "能力中心按钮：右侧栏收起为胶囊", { id: sidebarOpenId, action: "collapse-sidebar" });
+              collapseSessionSidebar();
               setHubOpen(false);
             } else {
               // 需求13 五轮：胶囊态或无活动 → 弹能力清单（切换不同插件；
@@ -584,7 +632,10 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
         </button>
 
         {hubOpen && (
-          <div className="absolute right-0 top-10 w-60 rounded-xl border border-border/70 bg-popover/95 p-3 shadow-lg backdrop-blur">
+          <div
+            className="absolute right-0 top-10 w-60 rounded-xl border border-border/70 bg-popover/95 p-3 shadow-lg backdrop-blur"
+            data-session-hub-list=""
+          >
             <div className="mb-1 text-[9px] font-medium text-muted-foreground">
               {t("sessionPanels.hub.title", "能力中心")}
             </div>
@@ -603,6 +654,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
                     key={entry.id}
                     type="button"
                     title={entry.title}
+                    data-session-hub-entry={entry.id}
                     onClick={() => {
                       activatePanel(entry.id);
                       setHubOpen(false);

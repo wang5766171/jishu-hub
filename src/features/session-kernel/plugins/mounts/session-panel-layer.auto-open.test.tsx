@@ -12,7 +12,7 @@ import type { SessionKernelContext, SessionPluginDescriptor } from "../types";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand }));
-vi.mock("@/components/dev/dev-log-center", () => ({ DevLogCenter: () => null }));
+vi.mock("@/components/dev/dev-log-center", () => ({ DevLogPanel: () => null }));
 
 const PLUGIN_ID = "test.auto-open-panel";
 const plugins = vi.hoisted(() => [] as unknown[]);
