@@ -267,6 +267,11 @@ impl Store {
         self.steps_where("status IN ('queued', 'ready', 'running')", params![])
     }
 
+    /// 执行中的步骤（v0.10.0 需求7：退出保护列出「正在执行的任务」）。
+    pub fn list_running_steps(&self) -> Result<Vec<Step>, String> {
+        self.steps_where("status = 'running'", params![])
+    }
+
     pub fn set_step_session(&self, step_id: &str, session_id: &str) -> Result<(), String> {
         let conn = self.connect()?;
         conn.execute(

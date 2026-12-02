@@ -2352,6 +2352,10 @@
     "ask": "Ask every time",
     "tray": "Minimize to tray",
     "quit": "Quit"
-    }
+    },
+    "quitTitle": "Tasks are still running. Quit anyway?",
+    "quitDesc": "Quitting stops the following immediately; they won't resume on the next launch:",
+    "quitWait": "Keep waiting",
+    "quitAnyway": "Quit anyway"
   }
 }

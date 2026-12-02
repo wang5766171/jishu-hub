@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::command_center::{
     AnswerValue, CcSettings, CommandCenterService, CreateTaskRequest, KnownProject,
-    StepInfo, StepToolCalls, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
+    Step, StepInfo, StepToolCalls, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
 };
 use crate::command_center::artifacts::collect_step_calls;
 use crate::commands::command_center_launcher::{command_center_gate, HubLauncher, Memo};
@@ -737,6 +737,21 @@ pub(crate) async fn command_center_attention_count(
 ) -> Result<usize, String> {
     let service = service(&cc)?;
     blocking(move || service.attention_count()).await
+}
+
+/// v0.10.0 需求7：执行中的步骤和它所属的任务（退出保护列清单用）。
+/// 指挥台没启动 / 档案库打不开 / 查询失败 → 当作没有（不因为列不出来就拦着不让退）。
+pub(crate) async fn running_steps_for_quit(app: &AppHandle) -> Vec<(Task, Step)> {
+    let Some(cc) = app.try_state::<CommandCenterState>() else {
+        return Vec::new();
+    };
+    let Ok(service) = service(&cc) else {
+        return Vec::new();
+    };
+    blocking(move || service.running_steps_with_task())
+        .await
+        .ok()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

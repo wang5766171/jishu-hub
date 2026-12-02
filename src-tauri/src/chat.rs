@@ -1409,6 +1409,15 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
 /// 条目（project_encoded 空）跳过——不参与标签聚合。
 #[tauri::command]
 pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
+    running_turn_sessions(&app)
+        .into_iter()
+        .filter(|session| !session.project_encoded.is_empty())
+        .collect()
+}
+
+/// v0.10.0 需求7：有回合在跑的会话（不看项目归属——退出保护的清单要列全）。
+/// 判据与 [`chat_turn_active`] 同源；id 取真实会话号（未解析出来时是临时号）。
+pub(crate) fn running_turn_sessions(app: &AppHandle) -> Vec<ActiveChatSession> {
     let chat_state = app.state::<Mutex<ChatState>>();
     let Ok(state) = chat_state.lock() else {
         return Vec::new();
@@ -1416,7 +1425,6 @@ pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
     state
         .processes
         .iter()
-        .filter(|(_, process)| !process.project_encoded.is_empty())
         .filter(|(_, process)| match &process.acp {
             Some(acp) => acp.turn_active(),
             None => true,

@@ -275,6 +275,29 @@ pub(crate) fn last_thinking_level_from_file(path: &std::path::Path) -> Option<St
     last_thinking_level_from_lines(&lines)
 }
 
+/// v0.10.0 需求7：给退出保护的清单用的会话名——用户改过的名字（session_info）优先，
+/// 没有就取首条用户消息的开头。找不到文件 / 读不了 → None（调用方显示会话号）。
+pub(crate) fn session_display_title(session_id: &str) -> Option<String> {
+    let path = find_session_file(session_id)?;
+    let content = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = content.lines().collect();
+    let named = lines.iter().rev().find_map(|line| {
+        let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
+        if v.get("type").and_then(|t| t.as_str()) != Some("session_info") {
+            return None;
+        }
+        v.get("name")
+            .and_then(|n| n.as_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    });
+    if let Some(name) = named {
+        return Some(name);
+    }
+    sanitize_title(&first_user_text_from_lines(&lines)?)
+}
+
 /// 标题清洗：剥引号包裹/句末标点，换行折叠空白，上限 60 字符，空 → None。
 pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
     let mut s = raw.trim();

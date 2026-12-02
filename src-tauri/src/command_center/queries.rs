@@ -73,6 +73,18 @@ impl CommandCenterService {
         self.store.count_tasks_with_status(TaskStatus::Attention)
     }
 
+    /// v0.10.0 需求7：执行中的步骤和它所属的任务（退出保护列清单用）。任务读不出来的步骤跳过。
+    pub fn running_steps_with_task(&self) -> Result<Vec<(Task, Step)>, String> {
+        let steps = self.store.list_running_steps()?;
+        let mut out = Vec::new();
+        for step in steps {
+            if let Ok(task) = self.store.get_task(&step.task_id) {
+                out.push((task, step));
+            }
+        }
+        Ok(out)
+    }
+
     /// 某个会话属于哪个步骤（侧边任务面板用）。真实会话号与临时键都认；
     /// 内存里没有（比如刚重启）就按档案里的会话号找。
     pub fn step_for_session(&self, session_id: &str) -> Result<Option<StepInfo>, String> {

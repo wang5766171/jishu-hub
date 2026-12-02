@@ -29,3 +29,22 @@ pub(crate) fn window_close_behavior_set(behavior: String) -> Result<String, Stri
 pub(crate) fn resolve_close_request(app: AppHandle, choice: String, remember: bool) -> Result<(), String> {
     window_lifecycle::resolve_close_request(&app, choice.trim(), remember)
 }
+
+/// 退出（唯一口子）：有正在执行的任务或有回合在跑的会话 → 发 `quit-confirm-requested`
+/// 让前端确认；没有 → 直接退。
+#[tauri::command]
+pub(crate) async fn request_quit(app: AppHandle) -> Result<(), String> {
+    window_lifecycle::request_quit(app).await
+}
+
+/// 用户在退出确认弹窗里选了「仍然退出」：令牌对上才退。
+#[tauri::command]
+pub(crate) fn confirm_quit(app: AppHandle, token: String) -> Result<(), String> {
+    window_lifecycle::confirm_quit(&app, &token)
+}
+
+/// 用户选了「继续等待」：这次退出请求作废。
+#[tauri::command]
+pub(crate) fn cancel_quit(token: String) {
+    window_lifecycle::cancel_quit_confirmation(&token);
+}

@@ -19,3 +19,26 @@ export function setCloseBehavior(behavior: CloseBehavior): Promise<CloseBehavior
 export function resolveCloseRequest(choice: "tray" | "quit", remember: boolean): Promise<void> {
   return invokeCommand<void>("resolve_close_request", { choice, remember });
 }
+
+/** 「正在执行」清单里的一项：task = 指挥台里执行中的步骤；session = 有回合在跑的会话。 */
+export interface RunningItem {
+  kind: "task" | "session";
+  title: string;
+  detail: string;
+}
+
+/** 退出确认弹窗发来的内容。 */
+export interface QuitConfirmRequest {
+  token: string;
+  items: RunningItem[];
+}
+
+/** 用户选了「仍然退出」：带上后端给的一次性令牌。 */
+export function confirmQuit(token: string): Promise<void> {
+  return invokeCommand<void>("confirm_quit", { token });
+}
+
+/** 用户选了「继续等待」：这次退出请求作废。 */
+export function cancelQuit(token: string): Promise<void> {
+  return invokeCommand<void>("cancel_quit", { token });
+}

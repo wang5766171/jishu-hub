@@ -7,9 +7,17 @@
 //!   `quit` → 退出；没设过（`ask`）→ 发 `close-requested` 给前端弹「最小化到托盘 / 直接退出」，
 //!   前端调 `resolve_close_request(choice, remember)`。
 //! - 托盘只在第一次隐藏时创建（启动不常驻）：左键单击唤起窗口，菜单「显示主窗口 / 退出」。
+//! - 退出只有一个口子 [`request_quit`]（窗口 × 且设置为退出 / 托盘菜单 / 弹窗里的「直接退出」都走它）：
+//!   有正在执行的任务（指挥台里执行中的步骤）或有回合在跑的会话 → 发 `quit-confirm-requested`
+//!   带清单和一次性令牌，前端确认后调 `confirm_quit(token)`；没有 → 直接退。
+//!   更新安装的 `app.exit` 不经过这里（更新不该被拦）。
 //! - 逻辑都在进程层：窗口藏起来以后会话与任务照常跑；前端只负责弹窗。
 //! - 系统关机 / 注销不走这里（窗口被系统直接收走），不拦。
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::hub;
@@ -50,7 +58,10 @@ pub fn on_window_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
 
 /// 让前端弹「最小化到托盘 / 直接退出」；托盘建不出来时带上标记，前端只留「退出」。
 fn emit_close_requested(app: &AppHandle, tray_unavailable: bool) {
-    let _ = app.emit("close-requested", serde_json::json!({ "trayUnavailable": tray_unavailable }));
+    let _ = app.emit(
+        "close-requested",
+        serde_json::json!({ "trayUnavailable": tray_unavailable }),
+    );
 }
 
 /// 按用户在弹窗里的选择处理这次关闭；`remember` = 把选择记成以后的行为。
@@ -68,11 +79,6 @@ pub fn resolve_close_request(app: &AppHandle, choice: &str, remember: bool) -> R
         _ => quit_now(app),
     }
     Ok(())
-}
-
-/// 退出应用（v0.10.0 需求7 的退出保护接进来之前：直接退）。
-pub fn quit_now(app: &AppHandle) {
-    app.exit(0);
 }
 
 /// 显示并聚焦主窗口。
@@ -146,9 +152,204 @@ pub fn ensure_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// ── 退出保护 ──
+
+/// 「正在执行」清单里的一项（发给前端的形状）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunningItem {
+    /// "task"：指挥台里执行中的步骤；"session"：有回合在跑的会话。
+    pub kind: &'static str,
+    /// 标题：任务 = 任务标题；会话 = 会话名（取不到就是会话号的前 8 位）。
+    pub title: String,
+    /// 说明：任务 = 步骤标题 · 项目路径；会话 = 智能体名 · 项目目录。
+    pub detail: String,
+}
+
+/// 执行中的步骤（给人看的字段已经取好）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningStepBrief {
+    pub task_title: String,
+    pub step_title: String,
+    pub project_path: String,
+    /// 这一步正在用的会话号。
+    pub session_id: Option<String>,
+}
+
+/// 有回合在跑的会话（给人看的字段已经取好）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningSessionBrief {
+    pub session_id: String,
+    /// 会话名；取不到就是 None。
+    pub title: Option<String>,
+    pub agent_name: String,
+    pub project_name: String,
+}
+
+fn short_session_id(session_id: &str) -> String {
+    session_id.chars().take(8).collect()
+}
+
+/// 把执行中的步骤和有回合在跑的会话合成一份清单（纯函数）：
+/// 步骤自己的会话不重复列（那一条回合就是这个步骤在跑）。
+pub fn merge_running_items(steps: &[RunningStepBrief], sessions: &[RunningSessionBrief]) -> Vec<RunningItem> {
+    let step_sessions: Vec<&str> = steps.iter().filter_map(|step| step.session_id.as_deref()).collect();
+    let mut items: Vec<RunningItem> = steps
+        .iter()
+        .map(|step| RunningItem {
+            kind: "task",
+            title: step.task_title.clone(),
+            detail: format!("{} · {}", step.step_title, step.project_path),
+        })
+        .collect();
+    items.extend(sessions.iter().filter_map(|session| {
+        if step_sessions.contains(&session.session_id.as_str()) {
+            return None;
+        }
+        Some(RunningItem {
+            kind: "session",
+            title: session
+                .title
+                .clone()
+                .unwrap_or_else(|| short_session_id(&session.session_id)),
+            detail: format!("{} · {}", session.agent_name, session.project_name),
+        })
+    }));
+    items
+}
+
+static PENDING_QUIT: Mutex<Option<String>> = Mutex::new(None);
+static QUIT_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn pending_quit<T>(f: impl FnOnce(&mut Option<String>) -> T) -> T {
+    let mut guard = PENDING_QUIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut guard)
+}
+
+/// 这次退出要先等人确认：记下一次性令牌（确认时原样带回，别的事件绕不过去）。
+pub fn begin_quit_confirmation() -> String {
+    let token = format!(
+        "{:x}-{}",
+        crate::util::now_ms(),
+        QUIT_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    pending_quit(|pending| *pending = Some(token.clone()));
+    token
+}
+
+/// 令牌对得上 → 清掉并放行；对不上（已经确认过 / 被取消过 / 伪造的）→ 不放行。
+pub fn take_quit_token(token: &str) -> bool {
+    pending_quit(|pending| {
+        if pending.as_deref() == Some(token) {
+            *pending = None;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+/// 用户选了「继续等待」：这次退出请求作废。
+pub fn cancel_quit_confirmation(token: &str) {
+    pending_quit(|pending| {
+        if pending.as_deref() == Some(token) {
+            *pending = None;
+        }
+    });
+}
+
+/// 退出（同步入口：窗口 × 且设置为退出、托盘菜单、弹窗里的「直接退出」）。
+pub fn quit_now(app: &AppHandle) {
+    tauri::async_runtime::spawn(request_quit(app.clone()));
+}
+
+/// 退出（唯一口子）。有正在执行的任务或有回合在跑的会话 → 发 `quit-confirm-requested`
+/// 让前端确认；没有 → 直接退。
+pub async fn request_quit(app: AppHandle) -> Result<(), String> {
+    let items = collect_running_items(&app).await;
+    if items.is_empty() {
+        app.exit(0);
+        return Ok(());
+    }
+    let token = begin_quit_confirmation();
+    if let Err(e) = app.emit(
+        "quit-confirm-requested",
+        serde_json::json!({ "token": token, "items": items }),
+    ) {
+        // 送不到前端就没人能确认：宁可不退（窗口留着），也不在有任务在跑时悄悄退掉。
+        log::error!("[window] 退出确认请求发不出去，这次退出取消: {e}");
+        cancel_quit_confirmation(&token);
+    }
+    Ok(())
+}
+
+/// 前端「仍然退出」：令牌对上才退。
+pub fn confirm_quit(app: &AppHandle, token: &str) -> Result<(), String> {
+    if take_quit_token(token) {
+        app.exit(0);
+        Ok(())
+    } else {
+        Err("这次退出请求已经失效，请重新操作".to_string())
+    }
+}
+
+/// 汇总「正在执行」的清单：指挥台里执行中的步骤 + 有回合在跑的会话。
+/// 会话名要读会话文件，放阻塞线程池里做。
+async fn collect_running_items(app: &AppHandle) -> Vec<RunningItem> {
+    let sessions = crate::chat::running_turn_sessions(app);
+    let agent_names: std::collections::HashMap<String, String> = app
+        .try_state::<Mutex<crate::AppState>>()
+        .and_then(|state| state.lock().ok().map(|state| state.registry.clone()))
+        .map(|registry| {
+            sessions
+                .iter()
+                .map(|session| {
+                    let name = registry
+                        .require_agent(&session.agent_id)
+                        .map(|agent| agent.info().display_name)
+                        .unwrap_or_else(|_| session.agent_id.clone());
+                    (session.agent_id.clone(), name)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let steps = crate::commands::command_center::running_steps_for_quit(app)
+        .await
+        .into_iter()
+        .map(|(task, step)| RunningStepBrief {
+            task_title: task.title,
+            step_title: step.title,
+            project_path: step.project_path,
+            session_id: step.session_id,
+        })
+        .collect::<Vec<_>>();
+    let briefs = tauri::async_runtime::spawn_blocking(move || {
+        sessions
+            .iter()
+            .map(|session| {
+                let project_path = crate::project::decode_project_path(&session.project_encoded);
+                RunningSessionBrief {
+                    session_id: session.session_id.clone(),
+                    title: crate::agent::jishu_self::session_title::session_display_title(&session.session_id),
+                    agent_name: agent_names.get(&session.agent_id).cloned().unwrap_or_else(|| session.agent_id.clone()),
+                    project_name: std::path::Path::new(&project_path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or(project_path),
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    merge_running_items(&steps, &briefs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 令牌用例共用同一个进程级状态：串行跑。
+    static SERIAL: Mutex<()> = Mutex::new(());
 
     #[test]
     fn close_behavior_values_are_normalized() {
@@ -159,5 +360,76 @@ mod tests {
         // 手改坏的值：按「问」处理，不 panic
         assert_eq!(normalize_close_behavior(Some("Tray")), CLOSE_ASK);
         assert_eq!(normalize_close_behavior(Some("")), CLOSE_ASK);
+    }
+
+    #[test]
+    fn quit_token_is_one_shot_and_must_match() {
+        let _serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let token = begin_quit_confirmation();
+        assert!(!token.is_empty());
+        // 错的令牌不放行，这次请求还在
+        assert!(!take_quit_token("forged"));
+        assert!(take_quit_token(&token), "对的令牌放行");
+        // 一次性：同一个令牌再来一次不放行
+        assert!(!take_quit_token(&token));
+        // 「继续等待」之后令牌作废
+        let token = begin_quit_confirmation();
+        cancel_quit_confirmation(&token);
+        assert!(!take_quit_token(&token));
+    }
+
+    #[test]
+    fn running_items_merge_steps_and_sessions_without_double_counting() {
+        let steps = vec![
+            RunningStepBrief {
+                task_title: "重构登录".to_string(),
+                step_title: "步骤 1 梳理现状".to_string(),
+                project_path: "D:/repo".to_string(),
+                session_id: Some("sess-step".to_string()),
+            },
+            RunningStepBrief {
+                task_title: "写文档".to_string(),
+                step_title: "步骤 2".to_string(),
+                project_path: "D:/docs".to_string(),
+                session_id: None,
+            },
+        ];
+        let sessions = vec![
+            RunningSessionBrief {
+                session_id: "sess-step".to_string(),
+                title: Some("步骤自己的会话".to_string()),
+                agent_name: "Jishu Agent".to_string(),
+                project_name: "repo".to_string(),
+            },
+            RunningSessionBrief {
+                session_id: "20251202_120000_abcdef12".to_string(),
+                title: None,
+                agent_name: "Claude Code".to_string(),
+                project_name: "hub".to_string(),
+            },
+        ];
+        let items = merge_running_items(&steps, &sessions);
+        assert_eq!(
+            items,
+            vec![
+                RunningItem {
+                    kind: "task",
+                    title: "重构登录".to_string(),
+                    detail: "步骤 1 梳理现状 · D:/repo".to_string(),
+                },
+                RunningItem {
+                    kind: "task",
+                    title: "写文档".to_string(),
+                    detail: "步骤 2 · D:/docs".to_string(),
+                },
+                RunningItem {
+                    kind: "session",
+                    title: "20251202".to_string(),
+                    detail: "Claude Code · hub".to_string(),
+                },
+            ]
+        );
+        // 什么都没有 → 空清单（调用方据此直接退）
+        assert!(merge_running_items(&[], &[]).is_empty());
     }
 }
