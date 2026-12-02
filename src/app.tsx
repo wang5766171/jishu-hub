@@ -9,6 +9,7 @@ import { MigrationOverlay } from "@/components/migration-overlay";
 import { useTranslation } from "react-i18next";
 import { Copy, Minus, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
+import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
 import { useProjectTabs } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
@@ -833,15 +834,27 @@ useEffect(() => {
             currentPage === "command" ? (
               <CommandTaskBar />
             ) : (
-              <ProjectTabs
-                currentProject={currentProject}
-                projects={projects}
-                projectMetas={projectMetas}
-                tabs={projectTabs}
-                onSwitchToProject={handleTabSwitchToProject}
-                onCloseCurrentProject={handleCloseCurrentTab}
-                inactive={currentPage !== "chat"}
-              />
+              // v0.10.0 需求5 第 7 条：标签栏右边「新标签」（选已有项目 / 打开新目录）。标签栏没有标签时
+              // 整个不画，所以「+」是它的兄弟节点；外层 min-w-0：标签多到溢出时标签栏自己滚，「+」不被挤走。
+              <div className="flex h-full min-w-0 max-w-full items-end">
+                <ProjectTabs
+                  currentProject={currentProject}
+                  projects={projects}
+                  projectMetas={projectMetas}
+                  tabs={projectTabs}
+                  onSwitchToProject={handleTabSwitchToProject}
+                  onCloseCurrentProject={handleCloseCurrentTab}
+                  inactive={currentPage !== "chat"}
+                />
+                <NewTabButton
+                  projects={projects}
+                  projectMetas={projectMetas}
+                  agentId={chatAgentId}
+                  refetchProjects={refetchProjects}
+                  onSwitchToProject={handleTabSwitchToProject}
+                  onEnterProject={handleEnterProject}
+                />
+              </div>
             )
           }
         />
