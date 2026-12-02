@@ -120,7 +120,8 @@ public class W {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
-  public static IntPtr Main(uint pid) {
+  // 不叫 Main：Add-Type 把名为 Main 的静态方法当程序入口点，签名不对直接编译失败
+  public static IntPtr FindMain(uint pid) {
     IntPtr found = IntPtr.Zero; IntPtr any = IntPtr.Zero;
     EnumWindows(delegate(IntPtr h, IntPtr l) {
       uint p; GetWindowThreadProcessId(h, out p);
@@ -146,7 +147,7 @@ $builds = @(Get-Process jishu-hub -ErrorAction SilentlyContinue | Where-Object {
 if ($builds.Count -eq 0) { Write-Output 'none'; exit 0 }
 # 再启动唤起的那一小会儿会有两份：优先取有主窗口的那份（藏着的也算），不取马上要退的那个
 $pick = $null
-foreach ($c in $builds) { $hh = [W]::Main([uint32]$c.Id); if ($hh -ne [IntPtr]::Zero) { $pick = $c; $h = $hh; break } }
+foreach ($c in $builds) { $hh = [W]::FindMain([uint32]$c.Id); if ($hh -ne [IntPtr]::Zero) { $pick = $c; $h = $hh; break } }
 if (-not $pick) { $pick = $builds[0]; $h = $pick.MainWindowHandle }
 Write-Output ("count=" + $builds.Count + " pid=" + $pick.Id + " hwnd=" + $h.ToInt64() + " visible=" + [W]::IsWindowVisible($h) + " release=" + ($pick.Path -like ('*' + $bs + 'release' + $bs + '*')) + " exe=" + $pick.Path + " classes=" + [W]::Classes([uint32]$pick.Id))
 `;
@@ -883,7 +884,7 @@ export const requirement7Cases = [
     name: "回合在跑时请求退出 → 弹窗列出这个会话 → 「继续等待」留在程序里（要模型）",
     feature: "退出保护",
     steps: "新对话发一条慢消息 → 回合进行中请求退出 → 看弹窗和清单 → 点「继续等待」→ 弹窗消失、程序还在 → 等回合结束",
-    expect: "弹窗出现；清单 ≥ 1 条且含这个会话；继续等待后弹窗消失、后端的待确认令牌作废、回合没被打断",
+    expect: "弹窗出现；清单 ≥ 1 条、这个会话恰好列一条；继续等待后弹窗消失、后端的待确认令牌作废、回合没被打断",
     needs: "model",
     timeoutMs: 600000,
     run: async (ctx) => {
@@ -891,12 +892,16 @@ export const requirement7Cases = [
       await settleWorkspace(ctx);
       await ctx.app.closeGuideCards();
       await ctx.app.newConversation();
-      await ctx.app.send(`不要调用任何工具。从 1 数到 120，每行一个数字，只输出数字。${Date.now().toString().slice(-6)}`);
+      const mark = Date.now().toString().slice(-6);
+      await ctx.app.send(`不要调用任何工具。从 1 数到 120，每行一个数字，只输出数字。${mark}`);
       if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       await ctx.app.invoke("request_quit");
       await expect(page.locator("[data-quit-dialog]")).toBeVisible({ timeout: 10000 });
       const items = await page.locator("[data-quit-dialog] [data-quit-items] li").allTextContents();
       if (!items.length) throw new Error("退出确认弹窗里没列出任何在跑的东西");
+      // 新会话的第一回合里后端有临时号和真实号两条——清单里这个会话只能出现一次（曾经列了两遍）
+      const hits = items.filter((text) => text.includes(mark));
+      if (hits.length !== 1) throw new Error(`清单里这个会话出现了 ${hits.length} 次（应为 1 次）：${items.join(" / ")}`);
       await ctx.shot("R7-CG3-退出确认弹窗");
       await page.getByRole("button", { name: "继续等待", exact: true }).click();
       await expect(page.locator("[data-quit-dialog]")).toHaveCount(0, { timeout: 5000 });
@@ -1002,7 +1007,7 @@ export const requirement7PackCases = [
     name: "设置改「直接退出」→ 回合在跑时点关闭走退出确认 → 继续等待 → 设置调回（要模型）",
     feature: "退出保护",
     steps: "窗口藏着就再启动一次叫回来 → 管理 → 外观 → 窗口组选「直接退出」→ 回工作区新对话发一条慢消息 → 回合进行中点关闭 → 看退出确认弹窗 → 点「继续等待」→ 等回合结束 → 把设置调回「每次问我」",
-    expect: "设置 quit 时点关闭不弹首次关闭弹窗、直接走退出确认；清单里有在跑的；继续等待后窗口在、回合没断；结束时设置是 ask",
+    expect: "设置 quit 时点关闭不弹首次关闭弹窗、直接走退出确认；清单里有在跑的且这个会话只列一条；继续等待后窗口在、回合没断；结束时设置是 ask",
     needs: "model",
     timeoutMs: 600000,
     run: async (ctx) => {
@@ -1024,7 +1029,8 @@ export const requirement7PackCases = [
       await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
       await ctx.app.closeGuideCards();
       await ctx.app.newConversation();
-      await ctx.app.send(`不要调用任何工具。从 1 数到 600，每行一个数字，只输出数字。${Date.now().toString().slice(-6)}`);
+      const mark = Date.now().toString().slice(-6);
+      await ctx.app.send(`不要调用任何工具。从 1 数到 600，每行一个数字，只输出数字。${mark}`);
       if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       win = await buildWindow(ctx);
       await closeBuildWindow(ctx, win.hwnd);
@@ -1032,6 +1038,9 @@ export const requirement7PackCases = [
       if ((await page.locator("[data-close-dialog]").count()) !== 0) throw new Error("设置是「直接退出」，点关闭还弹了首次关闭弹窗");
       const items = await page.locator("[data-quit-dialog] [data-quit-items] li").allTextContents();
       if (!items.length) throw new Error("退出确认弹窗里没列出任何在跑的东西");
+      // 新会话的第一回合里后端有临时号和真实号两条——清单里这个会话只能出现一次（首跑时列了两遍，见 02 §五「测试期修复」）
+      const hits = items.filter((text) => text.includes(mark));
+      if (hits.length !== 1) throw new Error(`清单里这个会话出现了 ${hits.length} 次（应为 1 次）：${items.join(" / ")}`);
       await ctx.shot("R7-CP4-设置退出时的确认弹窗");
       await page.getByRole("button", { name: "继续等待", exact: true }).click();
       await expect(page.locator("[data-quit-dialog]")).toHaveCount(0, { timeout: 5000 });
