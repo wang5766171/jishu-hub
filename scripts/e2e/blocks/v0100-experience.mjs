@@ -766,6 +766,50 @@ export const requirement7Cases = [
     },
   },
   {
+    id: "R7-CG4",
+    name: "英文态走查：设置页「窗口」组与首次关闭弹窗全英文（只点取消；结束切回中文）",
+    feature: "i18n",
+    steps: "切英文 → 管理 → Appearance → 看「窗口」组三个选项 → 回工作区 → 给开发实例的窗口发关闭消息 → 看弹窗 → 点取消",
+    expect: "设置项与弹窗全是英文；取消后窗口还在。退出确认弹窗要回合在跑才出，英文态没单独走（文字由 i18n 守卫与单测盖住）",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      if ((await ctx.app.invoke("window_close_behavior_get")) !== "ask") {
+        await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" });
+      }
+      await switchToEnglish(ctx);
+      await manageMenu(page).getByRole("button", { name: /^Appearance/ }).first().click();
+      const group = page.locator("[data-close-behavior-setting]");
+      await expect(group).toBeVisible({ timeout: 10000 });
+      for (const name of ["Ask every time", "Minimize to tray", "Quit"]) {
+        await expect(group.getByRole("radio", { name })).toBeVisible();
+      }
+      const groupText = (await group.textContent()).replace(/\s+/g, " ");
+      if (/[\u4e00-\u9fff]/.test(groupText)) throw new Error(`英文态下「窗口」组里有中文：${groupText.slice(0, 160)}`);
+      await group.scrollIntoViewIfNeeded();
+      await ctx.shot("R7-CG4-英文设置项");
+      // 回工作区，真关一次窗口看弹窗
+      await page.getByRole("button", { name: /Back to workspace/ }).first().click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
+      const win = await devWindow(ctx);
+      if (!win || !win.visible) ctx.skip("找不到开发实例的可见窗口（只认 target\\debug 那个进程）");
+      await closeDevWindow(ctx, win.hwnd);
+      const dialog = page.locator("[data-close-dialog]");
+      await expect(dialog).toBeVisible({ timeout: 10000 });
+      const text = (await dialog.textContent()).replace(/\s+/g, " ");
+      for (const word of ["Close Jishu Hub?", "Remember my choice", "Minimize to tray", "Quit", "Cancel"]) {
+        if (!text.includes(word)) throw new Error(`英文关闭弹窗里没有「${word}」：${text.slice(0, 200)}`);
+      }
+      if (/[\u4e00-\u9fff]/.test(text)) throw new Error(`英文关闭弹窗里有中文：${text.slice(0, 200)}`);
+      await ctx.shot("R7-CG4-英文关闭弹窗");
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(dialog).toHaveCount(0, { timeout: 5000 });
+      if (!(await devWindowVisible(ctx, win.hwnd))) throw new Error("点取消后窗口不见了");
+    },
+    restore: async (ctx) => restoreChinese(ctx),
+  },
+  {
     id: "R7-CP",
     name: "托盘常驻 / 再次启动唤起 / 有任务退出（CP-1 ~ CP-6，真实构建）",
     feature: "关闭到托盘 / 退出保护",
