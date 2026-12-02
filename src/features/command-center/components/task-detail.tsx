@@ -17,9 +17,15 @@
  * 两种模式（v0.10.0 公司实测反馈轮第 6 条，用户：「任务指挥台应该有看板和会话两种模式」）：看板 = 下面这套
  * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 主智能体的会话，就是常规会话页
  * （`LeadConversation`：藏起左栏、看分派者那条会话；装包后第二轮反馈「直接用常规会话的对话页面就行」），
- * 原样铺满这一栏——不看板那层限宽居中的壳，也不另起表头（2026-12-01 公司实测反馈「和常规会话页面一模一样」）。
+ * 原样铺满这一栏——不另起表头（2026-12-01 公司实测反馈「和常规会话页面一模一样」）。
  * 在顶部任务条上切换；进入一个任务默认落在看板。
  * 原来只读的「分派者对话」折叠列表被会话模式取代。
+ *
+ * 看板的内容列与常规会话页的会话列同一条宽度规则（装包后第五轮反馈，用户：「任务指挥台看板的页面，和会话
+ * 页面调整成一样的宽度，只是会话页面中间是会话区，看板页面中间是看板内容」）：居中、最宽
+ * `max(820px, 70%)`、列内左右各 16——和消息列表 / 输入框用的是同一个变量（`--message-content-max-width`），
+ * 两页的列左右缘对齐，换页签只有中间的内容变。能力中心不在这一页的表头里：它浮在主区右上角
+ * （`main.tsx`，和会话页同一个屏幕位置）。
  *
  * 批次（v0.10.0 任务批次（原「需求3」））：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
  * 任务走完（已完成 / 需要处理 / 已取消）后，「步骤」区标题下面出现「安排下一批」的
@@ -45,7 +51,6 @@ import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
 import { LeadConversation } from "./lead-conversation";
-import { BoardHub } from "./right-sidebar";
 import { TaskArtifactsSection } from "./task-artifacts-section";
 import { setViewMode, useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
@@ -227,10 +232,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                 />
               </div>
             )}
-            {/* 看板的能力中心（v0.10.0 装包后第三轮反馈「看板也可以有插件」）：收起中的右侧栏
-                住户在这里显示胶囊，按钮弹出能在看板上打开的插件。只画在看板上——「会话」页签里
-                那套会话页有自己的能力中心。 */}
-            <BoardHub />
+            {/* 看板的能力中心不在这里：它浮在主区右上角（`main.tsx`），和会话页的能力中心同一个位置
+                （装包后第五轮反馈「应该在右上角，和会话页面相同的位置」）。 */}
           </div>
         </header>
   );
@@ -253,8 +256,9 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   }
 
   return (
-    <div className="@container h-full overflow-y-auto px-5 py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board">
-      <div className="mx-auto flex max-w-[96rem] flex-col gap-5">
+    <div className="@container h-full overflow-y-auto py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board">
+      {/* 内容列：和常规会话页的会话列同一条宽度规则（居中、最宽 max(820px, 70%)、列内左右各 16）。 */}
+      <div className="mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4" data-board-column="">
         {header}
 
         {!confirming && replanOpen && !ended && (

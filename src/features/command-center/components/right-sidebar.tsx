@@ -50,6 +50,15 @@ import type { OpenSessionFn } from "./step-actions";
 /** 「需要你处理」作为右侧栏住户的 id（不是插件）。 */
 export const ATTENTION_SIDEBAR_ID = "command-center.attention";
 
+/**
+ * 看板的能力中心浮在主区的哪个位置：和会话页的能力中心同一个屏幕位置（装包后第五轮反馈，用户：「能力中心
+ * 同理，应该在右上角，和会话页面相同的位置」）。会话页的按钮浮在会话区右上角 `right-2 top-2`，而会话区在
+ * 会话头下面（`chat-page.tsx`：`h-[44px]`，border-box，下边框算在这 44 里）；看板没有会话头那一行，所以补上
+ * 这一段——44px + top-2。偏移跟着根字号走、不写死 rem：这台机器上根字号 15px，top-2 是 7.5px 不是 8px。
+ * 画这一层的地方在 `main.tsx`（不随内容滚动、不跟着内容列走）。
+ */
+export const BOARD_HUB_POSITION_CLASS = "right-2 top-[calc(44px+0.5rem)]";
+
 /** 能在看板上打开的会话插件：描述符声明了 `taskBoard` 且已启用。 */
 export function boardPluginsOf(enabled: Set<string>): SessionPluginDescriptor[] {
   return listSessionPlugins().filter((plugin) => plugin.taskBoard === true && enabled.has(plugin.id));
@@ -149,6 +158,13 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   // 这个任务期间不再自己弹开；换一个任务重新算。没有要处理的事了 → 关掉。
   const collapsedByUserFor = useRef<string | null>(null);
   useEffect(() => {
+    // 新建任务表单打开期间选中任务没有被清掉（`startCreating` 只翻 creating，详情还在）：那时上一个任务的
+    // 「需要你处理」不摆出来——展开着的收掉，表单才有整幅宽度（装包后第五轮回归 CC-10 时量出来的：以前它
+    // 自动开着，表单被挤成一栏）；人收起成的胶囊不动，关掉表单还在。
+    if (cc.creating) {
+      if (sidebar.openId === ATTENTION_SIDEBAR_ID && collapsedByUserFor.current !== taskId) closeSessionSidebar();
+      return;
+    }
     if (count > 0) {
       if (collapsedByUserFor.current === taskId) return;
       if (sidebar.openId === null || sidebar.openId === ATTENTION_SIDEBAR_ID) {
@@ -157,9 +173,9 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
     } else if (sidebar.openId === ATTENTION_SIDEBAR_ID) {
       closeSessionSidebar();
     }
-    // attention 每次渲染是新对象，不进依赖：只在条数 / 任务 / 开着谁变化时跑。
+    // attention 每次渲染是新对象，不进依赖：只在条数 / 任务 / 开着谁 / 新建与否变化时跑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count, taskId, sidebar.openId]);
+  }, [cc.creating, count, taskId, sidebar.openId]);
 
   // 向壳层登记「我能画哪些住户」（需要你处理 + 支持看板的插件）；离开指挥台时，正开着的自己人
   // 没人能画了才收掉，不跨页面残留。「会话」页签里那套会话页卸载时看同一个登记表：看板打开的
@@ -225,8 +241,9 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
 }
 
 /**
- * 看板右上角的能力中心（只画在看板上；「会话」页签里那套会话页有自己的）：收起中的右侧栏住户
+ * 看板的能力中心（只画在看板上；「会话」页签里那套会话页有自己的）：收起中的右侧栏住户
  * 在这里显示胶囊；按钮弹出能在看板上打开的插件清单，点开一个 = 在右侧栏打开。
+ * 画在主区右上角的浮层里（`main.tsx`，位置见 `BOARD_HUB_POSITION_CLASS`），不在任务详情的表头里。
  */
 export function BoardHub() {
   const { t } = useTranslation();

@@ -195,6 +195,58 @@ describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收�
     expect(getSessionSidebarState().openId).toBeNull();
   });
 
+  it("CU-K4 新建任务表单打开期间：上一个任务的「需要你处理」不算数 → 正开着的右侧栏自己收掉、胶囊也不留；关掉表单回到任务 → 重新自动打开", async () => {
+    //（装包后第五轮回归时量出来的：点「新建任务」不清选中的任务，上一个任务的右侧栏会把表单挤成一栏）
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+
+    // 点「新建任务」：选中的任务没被清掉（startCreating 只翻 creating），详情还在
+    act(() => cc?.startCreating());
+    expect(cc?.creating).toBe(true);
+    expect(cc?.selectedTaskId).toBe("task-1");
+    await waitFor(() => expect(attentionAside()).toBeNull());
+    expect(screen.queryByTitle("展开需要你处理")).toBeNull();
+    expect(getSessionSidebarState().openId).toBeNull();
+
+    // 表单期间详情变了也不弹开
+    await act(async () => {
+      await cc?.refresh("task-1");
+    });
+    await settle();
+    expect(attentionAside()).toBeNull();
+
+    // 取消新建 → 回到这个任务 → 有事就重新打开
+    act(() => cc?.closeCreating());
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: false });
+  });
+
+  it("CU-K5 人把「需要你处理」收起成胶囊后点「新建任务」：胶囊留着、不弹开；关掉表单还是胶囊（这个任务期间不再自动弹开）", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    fireEvent.click(screen.getByTitle("收起面板"));
+    await waitFor(() => expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument());
+
+    act(() => cc?.startCreating());
+    await settle();
+    expect(attentionAside()).toBeNull();
+    expect(screen.getByTitle("展开需要你处理")).toHaveTextContent("1");
+    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: true });
+
+    act(() => cc?.closeCreating());
+    await settle();
+    expect(attentionAside()).toBeNull();
+    expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument();
+  });
+
   it("CU-Q12 离开指挥台：自己这一侧的住户收掉，不跨页面残留", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask({ attention_steps: 1 })],

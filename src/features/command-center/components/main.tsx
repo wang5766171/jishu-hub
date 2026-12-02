@@ -5,21 +5,27 @@
  * - 没选任务：还没有任务 → 引导 +「新建第一个任务」；有任务 → 提示从左侧选一个；
  * - 选中任务：任务详情；右侧是公共右侧栏（`right-sidebar.tsx`）：有需要你处理的事时
  *   「需要你处理」在那里打开，看板的能力中心点开的插件也在那里（v0.10.0 装包后第三轮反馈）。
+ *
+ * 看板的能力中心浮在主区右上角（装包后第五轮反馈，用户：「能力中心同理，应该在右上角，和会话页面相同的
+ * 位置」）：是主区上面一层不随内容滚动的浮层，不跟着内容列走——和会话页的能力中心同一个屏幕位置。
+ * 只在看板上、选中了任务时画；「会话」页签里那套会话页有自己的能力中心。
  */
 import { useTranslation } from "react-i18next";
 import { ClipboardList, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCommandCenter } from "../use-command-center";
+import { useViewMode } from "../command-center-view";
 import type { OpenSessionFn } from "./step-actions";
 import { CreateTaskForm } from "./create-task-form";
 import { InlineNotice } from "./inline-notice";
-import { CommandCenterRightSidebar } from "./right-sidebar";
+import { BOARD_HUB_POSITION_CLASS, BoardHub, CommandCenterRightSidebar } from "./right-sidebar";
 import { TaskDetail } from "./task-detail";
 
 export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessionFn }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
+  const viewMode = useViewMode();
   const { selectedTaskId, creating, startCreating, closeCreating } = cc;
 
   let body;
@@ -74,12 +80,24 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
     body = <TaskDetail onOpenSession={onOpenSession} />;
   }
 
+  // 看板的能力中心：看板 + 选中了任务 + 详情读到了，才画（以前画在任务详情的表头里）。
+  const boardHub = !creating && selectedTaskId !== null && cc.detail !== null && viewMode === "board";
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</main>
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {body}
+        {boardHub && (
+          <div className="pointer-events-none absolute inset-0 z-20" data-board-hub-layer="">
+            <div className={`pointer-events-auto absolute ${BOARD_HUB_POSITION_CLASS}`}>
+              <BoardHub />
+            </div>
+          </div>
+        )}
+      </main>
       {/* 公共右侧栏的指挥台一侧：外壳贴窗口右缘（fixed），主区由 app 层顶开；
-          「需要你处理」有事时自动打开，看板插件从能力中心点开。新建表单打开时没有选中的任务，
-          右侧栏自然为空。 */}
+          「需要你处理」有事时自动打开，看板插件从能力中心点开。新建表单打开时不摆「需要你处理」
+          （选中任务其实没被清掉，见 `right-sidebar.tsx` 的自动打开）。 */}
       <CommandCenterRightSidebar onOpenSession={onOpenSession} />
     </div>
   );
