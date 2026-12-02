@@ -195,7 +195,7 @@ describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收�
     expect(getSessionSidebarState().openId).toBeNull();
   });
 
-  it("CU-K4 新建任务表单打开期间：上一个任务的「需要你处理」不算数 → 正开着的右侧栏自己收掉、胶囊也不留；关掉表单回到任务 → 重新自动打开", async () => {
+  it("CU-S4 新建任务表单打开期间：上一个任务的「需要你处理」不算数 → 正开着的右侧栏自己收掉、胶囊也不留；关掉表单回到任务 → 重新自动打开", async () => {
     //（装包后第五轮回归时量出来的：点「新建任务」不清选中的任务，上一个任务的右侧栏会把表单挤成一栏）
     installBackend(invokeMock, {
       tasks: [makeTask({ attention_steps: 1 })],
@@ -225,7 +225,7 @@ describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收�
     expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: false });
   });
 
-  it("CU-K5 人把「需要你处理」收起成胶囊后点「新建任务」：胶囊留着、不弹开；关掉表单还是胶囊（这个任务期间不再自动弹开）", async () => {
+  it("CU-S5 人把「需要你处理」收起成胶囊后点「新建任务」：胶囊留着、不弹开；关掉表单还是胶囊（这个任务期间不再自动弹开）", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask({ attention_steps: 1 })],
       details: { "task-1": stuckDetail("task-1") },
