@@ -343,7 +343,7 @@ pub struct Step {
     /// 不在进行、或应用重启之后，为空。
     #[serde(default)]
     pub recent_progress: Vec<ProgressSnippet>,
-    /// 属于第几批（v0.10.0 需求3）。一个任务可以分多个批次安排；存量任务是第 1 批。
+    /// 属于第几批（v0.10.0 任务批次（原「需求3」））。一个任务可以分多个批次安排；存量任务是第 1 批。
     /// 步骤属于哪个批次一经写入不再变。
     #[serde(default = "default_batch_no")]
     pub batch_no: u32,
@@ -512,7 +512,7 @@ pub const ERR_TASK_NOT_CONFIRMABLE: &str = "TASK_NOT_CONFIRMABLE:";
 pub const ERR_TASK_NOT_FINISHED: &str = "TASK_NOT_FINISHED:";
 /// - 对已完成的任务重新分派 / 取消。
 pub const ERR_TASK_DONE: &str = "TASK_DONE:";
-/// - 任务还没走完（不是已完成 / 需要处理 / 已取消）就安排下一批（v0.10.0 需求3）。
+/// - 任务还没走完（不是已完成 / 需要处理 / 已取消）就安排下一批（v0.10.0 任务批次（原「需求3」））。
 pub const ERR_TASK_NOT_SETTLED: &str = "TASK_NOT_SETTLED:";
 
 /// 请求的风险分级取值（见 [`RequestRecord::risk`]）。
@@ -572,7 +572,7 @@ pub struct TaskDetail {
     pub events: Vec<TaskEvent>,
     /// 界面要显示的请求：还没到终态的，加上处理失败的（失败的仍可直接答复）。
     pub open_requests: Vec<RequestRecord>,
-    /// 这个任务的批次，按批次号升序（v0.10.0 需求3；类型在 `batches.rs`）。
+    /// 这个任务的批次，按批次号升序（v0.10.0 任务批次（原「需求3」）；类型在 `batches.rs`）。
     pub batches: Vec<super::batches::Batch>,
 }
 
@@ -779,7 +779,7 @@ pub enum AnswerValue {
 }
 
 /// 一个裁决的写法（`approve` / `deny` / `option:<id>` / `text:<内容>`）。类型本身在
-/// `decision.rs`（v0.10.0 需求3 实施时为了让本文件不越过千行原样搬出）；在这里重新
+/// `decision.rs`（v0.10.0 任务批次（原「需求3」） 实施时为了让本文件不越过千行原样搬出）；在这里重新
 /// 导出，`model::*` 与 `model::Decision` 两条路径照旧可用。
 pub use super::decision::Decision;
 
@@ -803,7 +803,7 @@ pub struct TaskListItem {
     /// 方案出来之前为空。
     #[serde(default)]
     pub project_paths: Vec<String>,
-    /// 这个任务安排了几个批次（v0.10.0 需求3）；还没有批次记录时为 0。
+    /// 这个任务安排了几个批次（v0.10.0 任务批次（原「需求3」））；还没有批次记录时为 0。
     #[serde(default)]
     pub batch_count: u32,
 }
@@ -847,7 +847,7 @@ impl DispatcherTurn {
     pub const DECIDE: &'static str = "decide";
     /// 人工审核：把执行者的请求转述给用户 / 把用户的答复转达执行者。
     pub const RELAY: &'static str = "relay";
-    /// 安排下一批（v0.10.0 需求3）：请分派者按人对这一批的要求出方案。
+    /// 安排下一批（v0.10.0 任务批次（原「需求3」））：请分派者按人对这一批的要求出方案。
     pub const BATCH: &'static str = "batch";
     /// 处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么办。
     pub const HANDLE: &'static str = "handle";
@@ -877,7 +877,7 @@ pub enum TapEvent {
         name: String,
     },
     Thinking,
-    /// 一条用户消息进了会话历史（v0.10.0 需求4）。引擎只把它当作「这一轮已经有动静」
+    /// 一条用户消息进了会话历史（v0.10.0 流式消息消失修复，原「需求4」）。引擎只把它当作「这一轮已经有动静」
     /// 的证据；它不是执行者的进展，不刷新最近进展时刻。
     UserMessage,
     TurnComplete {

@@ -694,7 +694,7 @@ pub fn run() {
             commands::command_center::command_center_delete_task,
             commands::command_center::command_center_attention_tasks,
             commands::command_center::command_center_replan_task,
-            // v0.10.0 需求3：任务批次——任务走完后带着前面的结果再安排一轮。
+            // v0.10.0 任务批次（原「需求3」）——任务走完后带着前面的结果再安排一轮。
             commands::command_center::command_center_add_batch,
             commands::command_center::command_center_set_tier,
             commands::command_center::command_center_interrupt_step,

@@ -543,7 +543,7 @@ pub(crate) async fn command_center_replan_task(
         .map(|_| ())
 }
 
-/// 安排下一批（v0.10.0 需求3）：任务走完（已完成 / 需要处理 / 已取消）之后，带着前面
+/// 安排下一批（v0.10.0 任务批次（原「需求3」））：任务走完（已完成 / 需要处理 / 已取消）之后，带着前面
 /// 所有批次的结果再安排一轮。和重新分派一样等到方案出来才返回（可能要几分钟）。
 /// 任务还没走完时报带 `TASK_NOT_SETTLED:` 前缀的错误。
 #[tauri::command]
@@ -813,7 +813,7 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 19 个字段 + 4 个计数 + 项目路径 + 批次数（需求3）。
+        // 任务的 19 个字段 + 4 个计数 + 项目路径 + 批次数（任务批次）。
         assert_eq!(flat.len(), 25);
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("batch_count").and_then(|v| v.as_u64()), Some(2));

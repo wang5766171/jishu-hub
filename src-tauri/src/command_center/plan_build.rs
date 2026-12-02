@@ -5,7 +5,7 @@
 //! `apply_replan` 与 `batch.rs` 的 `apply_batch_plan` 在一个事务里做。单独成文件只是
 //! 为了让 `mod.rs` 不越过千行。
 //!
-//! 批次（v0.10.0 需求3）：新步骤只会落进正在安排的那一批（`steps_from_plan` 显式接收
+//! 批次（v0.10.0 任务批次（原「需求3」））：新步骤只会落进正在安排的那一批（`steps_from_plan` 显式接收
 //! 批次号）；第 2 批起步骤 id 带批次前缀；序号跨批次连续。
 
 use std::collections::HashMap;

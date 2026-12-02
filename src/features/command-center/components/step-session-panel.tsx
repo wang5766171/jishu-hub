@@ -265,7 +265,7 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
 
 /**
  * 一个任务的全部步骤。序号用档案里的显示序号（批次之后序号跨批次连续，不能按行号数）；
- * 任务安排过多个批次时，批次之间有一行「第 N 批」分段（需求3）。
+ * 任务安排过多个批次时，批次之间有一行「第 N 批」分段（任务批次）。
  */
 function StepList({ steps, activeId }: { steps: StepBrief[]; activeId: string }) {
   const { t } = useTranslation();

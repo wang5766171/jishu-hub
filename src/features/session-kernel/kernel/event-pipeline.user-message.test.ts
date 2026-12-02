@@ -1,5 +1,5 @@
 /**
- * v0.10.0 需求4：直播区的用户气泡以后端报的「用户消息进了会话」为准
+ * v0.10.0 流式消息消失修复（原「需求4」）：直播区的用户气泡以后端报的「用户消息进了会话」为准
  *（tests/06-测试清单 CU-G1 / CU-G2 / CU-G3 / CU-G6）。
  *
  * 公司实测反馈「流式输出阶段用户消息消失」：此前直播区的用户消息只有一个来源——输入框
@@ -102,7 +102,7 @@ const committed = (): Message[] => cacheMemory.get("s1") ?? [];
 const userTexts = (messages: Message[]) =>
   messages.filter((m) => m.role === "user").map((m) => m.content.find((b) => b.type === "text")?.text);
 
-describe("v0.10.0 需求4：直播区的用户气泡以后端报的「用户消息进了会话」为准", () => {
+describe("v0.10.0 流式消息消失修复（原「需求4」）：直播区的用户气泡以后端报的「用户消息进了会话」为准", () => {
   let deps: ReturnType<typeof makeDeps>;
   let stop: (() => void) | null = null;
   const base = [message("user", "上一轮的问题"), message("assistant", "上一轮的回答")];

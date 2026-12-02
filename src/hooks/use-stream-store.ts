@@ -199,7 +199,7 @@ function canStartContinuationStream(chunk: StreamChunk): boolean {
     || chunk.data.kind === "message"
     || chunk.data.kind === "phase_divider"
     || chunk.data.kind === "interaction_request"
-    // v0.10.0 需求4：后端报「用户消息进了会话」——不是从输入框发出的回合（指挥台派发、
+    // v0.10.0 流式消息消失修复（原「需求4」）：后端报「用户消息进了会话」——不是从输入框发出的回合（指挥台派发、
     // 返工、推进）以它开始，流要先起来，这条消息才有地方记。
     || chunk.data.kind === "user_message";
 }
@@ -312,7 +312,7 @@ class StreamStore {
     this.currentPid.set(this.canonical(sid), pid);
   }
 
-  /** v0.10.0 需求4：后端报的用户消息已经在缓存里了（打开会话时从磁盘读到）——这条流
+  /** v0.10.0 流式消息消失修复（原「需求4」）：后端报的用户消息已经在缓存里了（打开会话时从磁盘读到）——这条流
    * 的用户消息按「已另行提交」处理：不再记草稿，回合结束时不重复提交。 */
   markUserMessageCommitted(sid: string): void {
     const key = this.canonical(sid);
@@ -554,7 +554,7 @@ class StreamStore {
         }
       }
     } else if (data.kind === "user_message") {
-      // v0.10.0 需求4（公司实测反馈：流式输出阶段用户消息消失）：后端报「这条用户消息
+      // v0.10.0 流式消息消失修复（原「需求4」）（公司实测反馈：流式输出阶段用户消息消失）：后端报「这条用户消息
       // 进了会话历史」。直播区的用户气泡以它为准——
       // - 流上还没有用户消息（不是从输入框发的：指挥台派发、返工、推进）：记成这一轮的
       //   用户消息，气泡照常显示，回合结束时提交进列表。此前这种回合根本没有用户气泡，
@@ -577,7 +577,7 @@ class StreamStore {
         steerTexts = [...steerTexts, data.content];
         content = freezeLastBlock(content);
       } else if (!prev.committedUserMessage) {
-        // v0.10.0 需求4：上面那条规则的例外——引导在本轮**还没有任何输出**时就送达
+        // v0.10.0 流式消息消失修复（原「需求4」）：上面那条规则的例外——引导在本轮**还没有任何输出**时就送达
         // （发出消息后紧接着点引导）。这时它的用户消息还在流上（草稿或后端报的那条），
         // 引导是排在后面的第二条用户消息：记在位置 0，直播时显示在用户气泡之后、正文之前，
         // 回合结束时照常提交。此前它被直接丢掉，刷新重读磁盘才出现。

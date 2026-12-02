@@ -720,7 +720,7 @@ async fn acp_connection_loop(
     on_session_resolved(&session_id);
 
     // 3. Send first message
-    // v0.10.0 需求4：这条用户消息交给引擎 = 它进了会话历史（ACP 没有落盘回报），通知界面。
+    // v0.10.0 流式消息消失修复（原「需求4」）：这条用户消息交给引擎 = 它进了会话历史（ACP 没有落盘回报），通知界面。
     let first_user_message = NormalizedEvent::user_message(&first_message);
     let prompt_id = writer
         .request(
@@ -777,7 +777,7 @@ async fn acp_connection_loop(
                             LoopState::Prompting { .. } => "Prompting",
                             LoopState::CancelPending { .. } => "CancelPending",
                         });
-                        // v0.10.0 需求4：用户消息交给引擎时通知界面（取用户原文，不带注入块）。
+                        // v0.10.0 流式消息消失修复（原「需求4」）：用户消息交给引擎时通知界面（取用户原文，不带注入块）。
                         let user_message = NormalizedEvent::user_message(prompt.user_text());
                         let msg = prompt.message;
                         match &mut state {
@@ -850,7 +850,7 @@ async fn acp_connection_loop(
                             AcpSteerAction::SendNow(msg) => {
                                 usage = None;
                                 turn_had_content = false;
-                                // 空闲会话上的引导就是一条新消息：同样通知界面（v0.10.0 需求4）。
+                                // 空闲会话上的引导就是一条新消息：同样通知界面（v0.10.0 流式消息消失修复，原「需求4」）。
                                 let user_message = NormalizedEvent::user_message(&msg);
                                 let id = writer.request("session/prompt", json!({
                                     "sessionId": session_id,

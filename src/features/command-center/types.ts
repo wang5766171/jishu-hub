@@ -56,13 +56,13 @@ export type RequestRisk = "normal" | "high";
 /** 请求为什么转给了人：`high_risk` = 全托管下因为高风险才转来（不经分派者）；其余为 null。 */
 export type EscalatedReason = "high_risk";
 
-/** 分派者被引擎请过的那一轮的种类。`batch` = 安排下一批（需求3）；
+/** 分派者被引擎请过的那一轮的种类。`batch` = 安排下一批（任务批次）；
  * `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
  * 人在常规会话页里和分派者说话不是这里的一种轮次——那是会话里的普通消息。 */
 export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle";
 
 /**
- * 任务的一个批次（需求3）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。
+ * 任务的一个批次（任务批次）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。
  * 第 1 批没有单独的要求（就是任务目标）。批次的状态取任务状态的同一组取值：最新批次
  * 等于任务状态，前面的批次是它们还是最新批次时的状态。
  */
@@ -127,7 +127,7 @@ export interface TaskListItem extends CommandCenterTask {
   attention_steps: number;
   /** 这个任务的步骤落在了哪些项目（路径，去重）。 */
   project_paths: string[];
-  /** 这个任务安排了几个批次（需求3）。 */
+  /** 这个任务安排了几个批次（任务批次）。 */
   batch_count: number;
 }
 
@@ -149,7 +149,7 @@ export interface CommandCenterStep {
   task_id: string;
   /** 从 1 开始的显示序号。批次之后序号跨批次连续（第 2 批接着第 1 批往下排）。 */
   position: number;
-  /** 属于第几个批次（需求3）。 */
+  /** 属于第几个批次（任务批次）。 */
   batch_no: number;
   title: string;
   instruction: string;
@@ -249,7 +249,7 @@ export interface TaskDetail {
   /** 旧的在前、新的在后。 */
   events: TaskEvent[];
   open_requests: RequestRecord[];
-  /** 这个任务的批次，按批次号升序（需求3）。 */
+  /** 这个任务的批次，按批次号升序（任务批次）。 */
   batches: TaskBatch[];
 }
 
@@ -267,7 +267,7 @@ export interface StepBrief {
   id: string;
   /** 任务里的显示序号（与详情一致；批次之后不能按行号数）。 */
   position: number;
-  /** 属于第几个批次（需求3）。 */
+  /** 属于第几个批次（任务批次）。 */
   batch_no: number;
   title: string;
   status: StepStatus;

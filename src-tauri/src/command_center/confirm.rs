@@ -31,7 +31,7 @@ pub(super) fn awaiting_confirmation_text(queued: usize, adjusted: bool) -> Strin
     }
 }
 
-/// 同一句话，按批次说（需求3：新批次同样过确认门）。第 1 批就是
+/// 同一句话，按批次说（任务批次：新批次同样过确认门）。第 1 批就是
 /// [`awaiting_confirmation_text`]。
 pub(super) fn awaiting_confirmation_text_for(batch_no: u32, queued: usize) -> String {
     if batch_no > 1 {

@@ -791,7 +791,7 @@ fn surfaces_user_role_message_start_as_steer_injected() {
     });
 
     // 登记过的 steer 文本 → SteerInjected。登记留到它的 message_end 再销
-    // （v0.10.0 需求4：落盘那一步要凭登记认出这是引导，不当用户消息再发一遍）。
+    // （v0.10.0 流式消息消失修复（原「需求4」）：落盘那一步要凭登记认出这是引导，不当用户消息再发一遍）。
     let mut steers = vec!["改用 TypeScript 实现".to_string()];
     let events = normalize_pi_agent_event(&event, None, &mut steers);
     match events.as_slice() {
@@ -864,7 +864,7 @@ fn ignores_assistant_role_message_start() {
 #[test]
 fn ignores_message_end_for_steer() {
     // 引导的 message_end 不产生事件：它的 message_start 已经以 SteerInjected 交过。
-    // v0.10.0 需求4 起 message_end 也是「用户消息落盘」的时刻，引导要凭登记认出来——
+    // v0.10.0 流式消息消失修复（原「需求4」） 起 message_end 也是「用户消息落盘」的时刻，引导要凭登记认出来——
     // 所以按真实顺序走一遍：登记 → message_start → message_end。
     let msg = |event_type: &str| {
         json!({
@@ -3696,7 +3696,7 @@ async fn startup_exit_without_signature_does_not_heal() {
     clear_health_fixture();
 }
 
-/// v0.10.0 需求4（CU-G7，pi 这一段）：用户消息落盘（`message_end(role=user)`）时给界面发
+/// v0.10.0 流式消息消失修复（原「需求4」）（CU-G7，pi 这一段）：用户消息落盘（`message_end(role=user)`）时给界面发
 /// `UserMessage`，文本是剥掉注入块的用户原文——与回放读出来的一致。引导（经 Steer 命令
 /// 注入）在它的 `message_start` 已经以 `SteerInjected` 交过，`message_end` 只销登记、不再发；
 /// 整条都是注入块、或不是用户消息，都不发。

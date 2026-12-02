@@ -609,7 +609,7 @@ pub(crate) fn normalize_pi_agent_event(
         // (role=assistant) is still ignored: the assistant content arrives
         // incrementally via `message_update` above.
         //
-        // v0.10.0 需求4：引导的登记留到它的 `message_end` 再销（见下面 message_end
+        // v0.10.0 流式消息消失修复（原「需求4」）：引导的登记留到它的 `message_end` 再销（见下面 message_end
         // 分支）——同一对 start / end 紧挨着到，start 只负责把它标成「已引导」。
         "message_start" => {
             if user_message_role(event) != Some("user") {
@@ -633,7 +633,7 @@ pub(crate) fn normalize_pi_agent_event(
         // pi 在 message_end(role=user) 时把这条消息落盘（与落地账销账同一个时刻）。
         // 引导（经 Steer 命令注入的文本）在它的 message_start 已经以 SteerInjected
         // 交过，这里只销登记；其余用户消息——本轮的 prompt、排队后送达的 follow-up——
-        // 以 UserMessage 交给界面：直播区的用户气泡以它为准（v0.10.0 需求4，公司
+        // 以 UserMessage 交给界面：直播区的用户气泡以它为准（v0.10.0 流式消息消失修复，原「需求4」，公司
         // 实测反馈「流式输出阶段用户消息消失」）。
         "message_end" => {
             if user_message_role(event) != Some("user") {

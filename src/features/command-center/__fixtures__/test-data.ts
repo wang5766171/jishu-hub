@@ -125,7 +125,7 @@ export const makeDetail = (overrides: Partial<TaskDetail> = {}): TaskDetail => (
   ...overrides,
 });
 
-/** 一个批次（需求3）；默认是第 1 批、跟着任务状态、没有单独的要求。 */
+/** 一个批次（任务批次）；默认是第 1 批、跟着任务状态、没有单独的要求。 */
 export const makeBatch = (overrides: Partial<TaskBatch> = {}): TaskBatch => ({
   task_id: "task-1",
   no: 1,

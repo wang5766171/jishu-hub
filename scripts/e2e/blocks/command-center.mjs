@@ -1,8 +1,8 @@
 /**
  * 积木：v0.9.9 需求2 任务指挥台（CC-1~CC-8、CM-1~CM-12）+ v0.10.0 评审修复轮（CR-1~CR-18、CRX-1）
- * + v0.10.0 需求3 任务批次（CB-1~CB-7 界面、BM-1~BM-2 真实模型）。
+ * + v0.10.0 任务批次（原「需求3」，2026-12-02 并入需求2；CB-1~CB-7 界面、BM-1~BM-2 真实模型）。
  * 对应测试清单 docs/v0.10.0/需求2-任务指挥台/tests/06-测试清单.md（编号一致；CR-19 / CR-20 是单测，不写端到端）；
- * 批次的对应 docs/v0.10.0/需求3-任务批次（多批次共享上下文）/tests/06-测试清单.md。
+ * 批次的对应 docs/v0.10.0/需求2-任务指挥台/tests/06-测试清单.md §二十。
  *
  * - CC / CR（不需要模型）：左栏入口、表单、列表分组、方案确认门、删除任务、设置、侧边面板、档案库位置。
  *   CC-4 / CC-6 / CR-9 / CR-10 / CR-12 / CR-15 没有现成任务时会经界面建任务：分派要模型，没有模型它停在「分派中 / 需要你处理」，
@@ -1747,7 +1747,7 @@ async function interruptStep(ctx, task, step) {
   await expect(stepCard(ctx, step.id)).toContainText("已打断");
 }
 
-// ── 任务批次（v0.10.0 需求3；CB 界面、BM 真实模型）────────────────────────
+// ── 任务批次（v0.10.0，原「需求3」；CB 界面、BM 真实模型）────────────────────────
 /** 详情「步骤」区里的一批（`data-batch` = 批次号）。 */
 const batchGroup = (ctx, no) => ccPage(ctx).locator(`[data-detail-steps] [data-batch="${no}"]`);
 const batchToggle = (ctx, no) => batchGroup(ctx, no).locator(`[data-batch-toggle="${no}"]`);

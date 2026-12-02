@@ -105,7 +105,7 @@ export interface CommandCenterState {
   deleteTask(taskId: string): Promise<void>;
   replanTask(taskId: string, instruction: string): Promise<void>;
   /**
-   * 安排下一批（需求3）：只能对走完的任务（已完成 / 需要处理 / 已取消）调用；和重新分派
+   * 安排下一批（任务批次）：只能对走完的任务（已完成 / 需要处理 / 已取消）调用；和重新分派
    * 一样等到分派者把方案出完才返回，失败时抛出后端给的那句话。
    */
   addBatch(taskId: string, instruction: string): Promise<void>;

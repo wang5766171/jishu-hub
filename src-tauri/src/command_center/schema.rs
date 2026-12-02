@@ -1,7 +1,7 @@
 //! 任务档案库的表结构与版本迁移（`store.rs` 的同一个 `impl Store`）。
 //!
 //! 版本记在 `PRAGMA user_version`。v1 建表；v2（v0.10.0 评审修复轮）给请求表
-//! 原地加三列；v3（v0.10.0 需求3 任务批次）加批次表、给步骤表原地加批次号，存量
+//! 原地加三列；v3（v0.10.0 任务批次（原「需求3」））加批次表、给步骤表原地加批次号，存量
 //! 任务各自回填成第 1 批；v4（v0.10.0 公司实测反馈轮第 1 条）给任务表原地加「自动执行」
 //! 一列（按任务记「方案出来直接开始、不再确认」）。以后加版本时在 [`Store::migrate`] 的 `if version < N`
 //! 链上补一步原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的
@@ -71,7 +71,7 @@ ALTER TABLE requests ADD COLUMN escalated_reason TEXT;
 ALTER TABLE requests ADD COLUMN dispatcher_reason TEXT;
 ";
 
-/// v2 → v3（v0.10.0 需求3 任务批次）：加批次表；步骤表原地加批次号；存量任务各自
+/// v2 → v3（v0.10.0 任务批次（原「需求3」））：加批次表；步骤表原地加批次号；存量任务各自
 /// 回填成第 1 批（没有单独的要求——它的要求就是任务目标），状态取任务此刻的状态。
 /// 新建的库刚建完 v1 的表、还没有任务，回填那一句什么都不写。
 const MIGRATE_V2_TO_V3: &str = "
@@ -157,7 +157,7 @@ impl Store {
             conn.execute_batch(MIGRATE_V1_TO_V2)
                 .map_err(|e| format!("升级任务档案库到 v2 失败：{e}"))?;
         }
-        // v2 → v3（v0.10.0 需求3）：批次表、步骤的批次号、存量任务回填第 1 批。
+        // v2 → v3（v0.10.0 任务批次（原「需求3」））：批次表、步骤的批次号、存量任务回填第 1 批。
         if version < 3 {
             conn.execute_batch(MIGRATE_V2_TO_V3)
                 .map_err(|e| format!("升级任务档案库到 v3 失败：{e}"))?;

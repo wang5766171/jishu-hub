@@ -1,5 +1,5 @@
 /**
- * v0.10.0 需求4：重挂载对账按「对话的身份」判（tests/06-测试清单 CU-G4 / CU-G5）。
+ * v0.10.0 流式消息消失修复（原「需求4」）：重挂载对账按「对话的身份」判（tests/06-测试清单 CU-G4 / CU-G5）。
  *
  * 公司实测反馈「流式输出阶段用户消息消失」的入口之一：回合输出中切到管理页或任务指挥台
  * 再切回来，用户刚发的消息气泡没了。原因是对账只问了一个键——进程被回收后重拉，进程表
@@ -9,7 +9,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { reconcileStreamingSessions } from "./stream-reconcile";
 
-describe("v0.10.0 需求4：重挂载对账按对话的全部身份键判", () => {
+describe("v0.10.0 流式消息消失修复（原「需求4」）：重挂载对账按对话的全部身份键判", () => {
   // 一个本次运行新建的对话：流挂在真实会话号下，别名里有它的临时键。
   const identityKeysOf = (id: string) => (id === "pending-1" || id === "real-1" ? ["real-1", "pending-1"] : [id]);
 

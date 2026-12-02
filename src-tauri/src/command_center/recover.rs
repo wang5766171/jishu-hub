@@ -67,7 +67,7 @@ pub(super) fn recover_in_store(store: &Store, now: i64) -> Result<(), String> {
             continue;
         }
         let steps = store.list_steps(&task.id)?;
-        // 安排到一半的新批次（需求3）：还没拿到方案应用就重启了——撤掉它，任务回到上一批
+        // 安排到一半的新批次（任务批次）：还没拿到方案应用就重启了——撤掉它，任务回到上一批
         // 的状态（同一个事务里写时间线，见 `Store::withdraw_batch`）。
         let interrupted = store
             .list_batches(&task.id)?

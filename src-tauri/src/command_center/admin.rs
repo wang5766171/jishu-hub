@@ -97,7 +97,7 @@ impl CommandCenterService {
         self.store.attention_task_ids()
     }
 
-    /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（需求3）。
+    /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（任务批次）。
     pub fn task_list_items(&self) -> Result<Vec<TaskListItem>, String> {
         let tasks = self.store.list_tasks()?;
         let counters = self.store.task_counters()?;

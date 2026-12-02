@@ -51,7 +51,7 @@ export interface BackendData {
   startTask?: (taskId: string) => CommandCenterTask;
   /** 重新分派之后做什么（例如把任务改成「待确认方案」）。 */
   replanTask?: (taskId: string, instruction: string) => void;
-  /** 安排下一批（需求3）之后做什么（例如把任务改成「分派中」）。 */
+  /** 安排下一批（任务批次）之后做什么（例如把任务改成「分派中」）。 */
   addBatch?: (taskId: string, instruction: string) => void;
   deleteTask?: (taskId: string) => void;
 }

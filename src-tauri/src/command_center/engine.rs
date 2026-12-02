@@ -605,7 +605,7 @@ impl CommandCenterService {
     }
 
     /// 这一步该发给执行者的指令。第 2 批起的步骤带「前情」（前面批次每一步的标题、
-    /// 状态与产出摘要，需求3）；第 1 批与以前完全一样，不多读一次档案库。
+    /// 状态与产出摘要，任务批次）；第 1 批与以前完全一样，不多读一次档案库。
     async fn executor_prompt_of(&self, step: &Step, task: &Task, note: &str) -> Result<String, String> {
         if step.batch_no <= 1 {
             return Ok(prompts::executor_prompt(step, task, note));

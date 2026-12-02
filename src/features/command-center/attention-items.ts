@@ -39,7 +39,7 @@ export interface AttentionRequestItem {
 export type AttentionItem = AttentionStepItem | AttentionRequestItem;
 
 /**
- * 「需要你处理」面板该看的步骤（需求3）：**最新批次**的，加上任何批次里还没结束的
+ * 「需要你处理」面板该看的步骤（任务批次）：**最新批次**的，加上任何批次里还没结束的
  * （上一批里被人重新执行的）。前面批次里的失败、打断是历史——任务走完那一批之后就不再
  * 报「需要你处理」，与后端推任务状态的口径一致（列表行首灯同理）。
  */

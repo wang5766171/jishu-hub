@@ -505,7 +505,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           }
         }
 
-        // v0.10.0 需求4：后端报的用户消息已经在缓存末尾（打开会话时从磁盘读到了它，这个
+        // v0.10.0 流式消息消失修复（原「需求4」）：后端报的用户消息已经在缓存末尾（打开会话时从磁盘读到了它，这个
         // 事件随后才被处理）——不再记草稿，按「已另行提交」处理；否则直播区会出现第二个
         // 气泡、回合结束再提交一遍。只认「末尾那一条就是它」：缓存是旧的（后面的轮次还没
         // 读进来）时末尾是更早的一条用户消息，哪怕文字相同也不算。
@@ -808,7 +808,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           // Instead, after we've built the final assistantContent, re-scan it to
           // find each answered interaction's tool_use block and use its REAL index.
           // Sanitize + sort: each split marks the start of a new segment.
-          // v0.10.0 需求4：位置 0 也算——引导在本轮还没有任何输出时就送达，记在 0
+          // v0.10.0 流式消息消失修复（原「需求4」）：位置 0 也算——引导在本轮还没有任何输出时就送达，记在 0
           // （用户气泡之后、正文之前）；空的首段提交时自然跳过。
           const steerSplits = Array.from(new Set(state?.steerSplits ?? []))
             .filter((idx) => idx === 0 || (idx > 0 && idx < (state?.content.length ?? 0)))

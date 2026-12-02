@@ -86,7 +86,7 @@ const commandCenterCommandsRs = readFileSync(
   join(repoRoot, "src-tauri", "src", "commands", "command_center.rs"),
   "utf-8",
 );
-// v0.10.0 需求3：批次（Batch）定义在 batches.rs——model.rs 不越过千行。
+// v0.10.0 任务批次（原「需求3」）：批次（Batch）定义在 batches.rs——model.rs 不越过千行。
 const commandCenterBatchesRs = readFileSync(
   join(repoRoot, "src-tauri", "src", "command_center", "batches.rs"),
   "utf-8",
@@ -179,7 +179,7 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     );
   });
 
-  // v0.10.0 需求3：批次定义在 batches.rs。
+  // v0.10.0 任务批次（原「需求3」）：批次定义在 batches.rs。
   it.each([["Batch", "TaskBatch"]])("Rust %s ↔ TS %s 字段集合一致（批次）", (rustStruct, tsInterface) => {
     expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
       sortedFields(rustStructFieldsIn(commandCenterBatchesRs, rustStruct, "batches.rs")),
@@ -256,7 +256,7 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     expect(tsUnionValues(commandCenterTypesTs, "TaskStatus")).toContain("confirming");
   });
 
-  // v0.10.0 需求3：分派者对话多了一轮「安排批次」——后端的种类常量与前端的种类联合、文案键表一一对应。
+  // v0.10.0 任务批次（原「需求3」）：分派者对话多了一轮「安排批次」——后端的种类常量与前端的种类联合、文案键表一一对应。
   it("分派者对话的种类：Rust 常量 ↔ TS 联合类型 ↔ 文案键表一一对应（含「安排批次」）", () => {
     // 种类常量在 `impl DispatcherTurn` 里（不在 struct 上）。
     const implBlock = commandCenterModelRs.match(/impl DispatcherTurn \{([\s\S]*?)\n\}/);
@@ -279,7 +279,7 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
   });
 
   it("任务列表项是摊平的：Task 的字段 + 四个计数 + 涉及的项目在同一层", () => {
-    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths` + `batch_count`（需求3）。
+    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths` + `batch_count`（任务批次）。
     const body = rustStructBodyIn(commandCenterModelRs, "TaskListItem", "model.rs");
     expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub task: Task,/);
     expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub counters: TaskSummaryCounters,/);
@@ -319,7 +319,7 @@ describe("跨端契约：任务指挥台的后端错误前缀（Rust 常量 ↔ 
         "TASK_NOT_CONFIRMABLE:",
         "TASK_NOT_FINISHED:",
         "TASK_DONE:",
-        // v0.10.0 需求3：任务还没走完就安排下一批。
+        // v0.10.0 任务批次（原「需求3」）：任务还没走完就安排下一批。
         "TASK_NOT_SETTLED:",
       ]),
     );
@@ -336,7 +336,7 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
 
   it("Rust 命令清单（锚定，防止无意增删）", () => {
     expect([...rustCommands].sort()).toEqual([
-      // v0.10.0 需求3：任务走完后带着前面的结果再安排一轮（任务批次）。
+      // v0.10.0 任务批次（原「需求3」）：任务走完后带着前面的结果再安排一轮（任务批次）。
       "command_center_add_batch",
       "command_center_advance_step",
       "command_center_agents",

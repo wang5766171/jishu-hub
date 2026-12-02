@@ -764,13 +764,13 @@ use super::interaction::{
 use super::normalize::acp_unexpected_eof_error;
 use super::protocol::handle_prompt_response;
 
-// ── v0.10.0 公司实测反馈轮（第 9 条推进报错 / 需求4 用户消息消失）─────────────────
+// ── v0.10.0 公司实测反馈轮（第 9 条推进报错 / 流式用户消息消失（原「需求4」））─────────────────
 
 /// v0.10.0 公司实测反馈第 9 条（CU-F4）：真的把连接循环跑起来——
 /// - 回合还在跑时收到关停请求：必须补一个「已中止」的回合结束。不补，等「回合结束」的
 ///   地方（界面直播流、指挥台的回合账）永远等不到，指挥台会一直以为这一步还在跑；
 /// - 回合已经正常结束（空闲）再关停：不补，不凭空造出第二次回合结束。
-/// 顺带验需求4（CU-G7）：首条用户消息交给引擎时通知了界面，文本是不带注入块的用户原文。
+/// 顺带验流式消息消失（原「需求4」，CU-G7）：首条用户消息交给引擎时通知了界面，文本是不带注入块的用户原文。
 #[tokio::test]
 async fn connection_exit_settles_an_unfinished_turn_only() {
     static NOOP: fn(&str) = |_| {};
@@ -944,7 +944,7 @@ fn settle_on_connection_exit_only_when_turn_unfinished() {
     );
 }
 
-/// 需求4（CU-G7）：用户消息事件的文本是剥掉注入块之后的那一段，与回放读出来的一致；
+/// 流式消息消失（原「需求4」，CU-G7）：用户消息事件的文本是剥掉注入块之后的那一段，与回放读出来的一致；
 /// 整条都是注入块（用户什么都没写）时没有事件。
 #[test]
 fn user_message_event_carries_the_visible_text_only() {

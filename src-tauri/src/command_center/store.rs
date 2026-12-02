@@ -10,7 +10,7 @@
 //!
 //! 表：`tasks` 任务（含建任务时解析好的可用项目 / 智能体清单）、`steps` 步骤、
 //! `events` 追加式时间线、`requests` 被接管的执行者请求及其处理过程、
-//! `settings` 键值（JSON）、`dispatcher_turns` 分派者对话、`batches` 批次（需求3，
+//! `settings` 键值（JSON）、`dispatcher_turns` 分派者对话、`batches` 批次（任务批次，
 //! 读写与事务在 `batches.rs`）。
 //!
 //! 不变量（本模块保证，调用方不必自己维护）：
@@ -72,7 +72,7 @@ pub(super) const OPEN_REQUEST_STATES: &str = "('held', 'auto', 'decided', 'escal
 impl Store {
     // ── 任务 ────────────────────────────────────────────────────────────
 
-    /// 写入任务，连同建任务时解析好的项目 / 智能体清单，以及它的第 1 批（需求3：建任务
+    /// 写入任务，连同建任务时解析好的项目 / 智能体清单，以及它的第 1 批（任务批次：建任务
     /// 就是第一次安排）。**这是唯一能建任务行的入口**（D1）；id 已存在时报错。之后改
     /// 任务行一律走 [`Self::transition_task`] / [`Self::apply_plan`] / `task_state.rs` 里的更新。
     pub fn insert_task(&self, task: &Task, context: &TaskContext) -> Result<(), String> {
@@ -548,7 +548,7 @@ impl Store {
     // ── 汇总 ────────────────────────────────────────────────────────────
 
     /// 每个任务的步骤计数（没有步骤的任务不在表里）。总数、已完成、执行中按全部步骤
-    /// 算；带注意标记的只数**最新批次**的（需求3：前面批次里的失败是历史，不再让任务行
+    /// 算；带注意标记的只数**最新批次**的（任务批次：前面批次里的失败是历史，不再让任务行
     /// 报「需要你处理」——与 `batches::task_status_of` 同一口径，那边还会看任务状态）。
     pub fn task_counters(&self) -> Result<HashMap<String, TaskSummaryCounters>, String> {
         let conn = self.connect()?;
@@ -680,7 +680,7 @@ fn refresh_task_status(conn: &Connection, task_id: &str, now: i64) -> Result<(),
         task.updated_at = now;
         update_task_row(conn, &task)?;
     }
-    // 批次的状态按各自的步骤重算（需求3）：最新批次跟着任务落定，历史批次里被人重新
+    // 批次的状态按各自的步骤重算（任务批次）：最新批次跟着任务落定，历史批次里被人重新
     // 执行的步骤落定后那一批也跟着变。要在任务行写入之后——那一笔会把最新批次写成任务
     // 此刻的状态，而上一批的步骤在跑时任务是「进行中」、这一批自己的步骤其实都做完了。
     super::batches::sync_batch_statuses(conn, task_id, &steps)?;
