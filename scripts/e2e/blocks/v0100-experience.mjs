@@ -523,6 +523,48 @@ export const requirement5Cases = [
       return "一次性项目已收尾";
     },
   },
+  {
+    id: "R5-CG12",
+    name: "标签栏「+」和标签文字在同一条水平线上（与每个标签文字的中心相差不超过 1.5 像素）",
+    feature: "标签栏「新标签」（2026-12-03 用户反馈第 2 条：加号高度没有居中）",
+    steps: "回到会话工作区 → 量「+」的中心与每个标签文字的中心",
+    expect: "「+」贴着标签栏底边（下边距 5 像素）；和每个标签文字中心的差 ≤ 1.5 像素",
+    needs: "none",
+    // 判别线：回到按整条标题栏居中（self-center）——比标签文字高出六七个像素 —— 会红。
+    run: async (ctx) => {
+      await settleWorkspace(ctx);
+      const geo = await ctx.page.evaluate(() => {
+        const plus = document.querySelector("[data-tab-new]");
+        const wrapper = plus?.parentElement;
+        const tabs = wrapper ? [...wrapper.firstElementChild.children] : [];
+        const textCenter = (el) => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode())) {
+            if (!node.textContent.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const r = range.getBoundingClientRect();
+            return (r.top + r.bottom) / 2;
+          }
+          return null;
+        };
+        const b = plus.getBoundingClientRect();
+        return {
+          plusCenter: (b.top + b.bottom) / 2,
+          bottomGap: wrapper.getBoundingClientRect().bottom - b.bottom,
+          height: b.height,
+          tabs: tabs.map((tab) => ({ text: tab.textContent.trim(), center: textCenter(tab), pinned: tab.hasAttribute("draggable") })),
+        };
+      });
+      if (!geo.tabs.length) ctx.skip("标签栏里没有标签，没有可比的文字");
+      const diffs = geo.tabs.map((tab) => ({ 标签: tab.text, 差: Math.round((geo.plusCenter - tab.center) * 10) / 10, 固定标签: tab.pinned }));
+      for (const d of diffs) {
+        if (Math.abs(d.差) > 1.5) throw new Error(`「+」比标签「${d.标签}」的文字中心${d.差 > 0 ? "低" : "高"} ${Math.abs(d.差)} 像素：${JSON.stringify(diffs)}`);
+      }
+      return { 加号下边距: Math.round(geo.bottomGap * 10) / 10, 加号高: geo.height, 与各标签文字中心的差: diffs };
+    },
+  },
 ];
 
 /** 在会话记录里找带 ≥4 行 shell 命令的工具调用的会话，新的在前（只读）。 */
@@ -909,6 +951,46 @@ export const requirement7Cases = [
       if (!(await ctx.app.turnActive())) ctx.warn?.("点「继续等待」后回合已经不在了（可能是模型数得快）——这条没验到「不打断」");
       await ctx.app.waitTurn({ budgetMs: 240000 });
       if (!(await ctx.app.composer().isVisible())) throw new Error("回合结束后页面不在了");
+    },
+  },
+  {
+    id: "R7-CG5",
+    name: "外观页的版式：组名是二级标题（比正文大、加粗）、组与组之间留 40 像素",
+    feature: "外观页（2026-12-03 用户反馈第 3 条：窗口 / 系统配色的标题比正文还小、上下太挤）",
+    steps: "管理 → 外观 → 量「系统配色」「我的配色」「窗口」的字号与正文比、量组与组之间的间距",
+    expect: "三个组名都是标题（h3）、加粗、字号 > 正文；页面标题比组名再大；相邻两组之间的间距 ≥ 40 像素（2.5rem）",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openManage(ctx);
+      await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
+      await expect(page.locator("[data-close-behavior-setting]")).toBeVisible({ timeout: 15000 });
+      const geo = await page.evaluate(() => {
+        // 只看内容区：左侧菜单里也有「外观」两个字
+        const content = document.querySelector("[data-close-behavior-setting]").closest(".space-y-10, .space-y-6");
+        const leaf = (text) => [...content.querySelectorAll("*")].find((el) => el.children.length === 0 && el.textContent.trim() === text);
+        const font = (el) => parseFloat(getComputedStyle(el).fontSize);
+        const headings = ["系统配色", "我的配色", "窗口"].map((text) => {
+          const el = leaf(text);
+          return { text, tag: el?.tagName ?? "", size: el ? font(el) : 0, weight: el ? getComputedStyle(el).fontWeight : "" };
+        });
+        const boxes = [leaf("系统配色")?.parentElement, leaf("我的配色")?.parentElement?.parentElement, document.querySelector("[data-close-behavior-setting]")];
+        const gaps = [];
+        for (let i = 1; i < boxes.length; i++) gaps.push(boxes[i].getBoundingClientRect().top - boxes[i - 1].getBoundingClientRect().bottom);
+        const title = content.querySelector("h2");
+        return { headings, bodySize: font(leaf("暗色")), titleSize: title ? font(title) : 0, rem: parseFloat(getComputedStyle(document.documentElement).fontSize), gaps };
+      });
+      const bad = [];
+      for (const h of geo.headings) {
+        if (h.tag !== "H3") bad.push(`「${h.text}」不是标题（是 <${h.tag}>）`);
+        if (!(h.size > geo.bodySize)) bad.push(`「${h.text}」字号 ${h.size}，正文 ${geo.bodySize}（没有比正文大）`);
+        if (Number(h.weight) < 600) bad.push(`「${h.text}」字重 ${h.weight}（没有加粗）`);
+        if (!(geo.titleSize > h.size)) bad.push(`页面标题 ${geo.titleSize} 没有比「${h.text}」${h.size} 大`);
+      }
+      for (const gap of geo.gaps) if (gap < 2.4 * geo.rem) bad.push(`组间距 ${Math.round(gap)}，不足 40 像素（${Math.round(2.4 * geo.rem)}）`);
+      await ctx.shot("R7-CG5-外观页版式");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 组名字号: geo.headings.map((h) => h.size), 正文字号: geo.bodySize, 页面标题字号: geo.titleSize, 组间距: geo.gaps.map((g) => Math.round(g)) };
     },
   },
 ];

@@ -1808,6 +1808,71 @@ export const commandCenterFeedbackCases = [
       };
     },
   },
+  {
+    id: "FB-27",
+    name: "新建任务的项目范围：项目多时不再把表单撑高——默认只列 6 个、限高；「展开全部」后全部列出、限高可滚；已选的排最前（不需要模型）",
+    feature: "新建任务 / 项目范围（2026-12-03 用户反馈第 1 条：项目太多把页面撑大）",
+    steps: "新建任务 → 数项目范围里画出的胶囊、量它的高度 → 点「展开全部（共 N 个）」→ 再数、再量 → 选一个收着时没画出来的 → 点「收起」→ 看第一个胶囊 → 取消",
+    expect: "项目 > 6 个时：收着只画 6 个、高度 ≤ 96、不出滚动条、按钮文字带总数；展开后画的个数 = 项目总数、高度 ≤ 224、内容可滚；收起后第一个是刚选的那个。项目 ≤ 6 个时没有按钮、全部画出",
+    needs: "none",
+    // 判别线：项目很多时胶囊一行行往下堆（高度 > 96）/ 没有展开按钮 / 展开后不是全部 / 收起后看不到刚选的 —— 会红。
+    run: async (ctx) => {
+      await openCreateForm(ctx);
+      const scope = ctx.page.locator("[data-create-scope]");
+      await expect(scope).toBeVisible({ timeout: 10000 });
+      const read = () =>
+        scope.evaluate((el) => {
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+          const toggle = document.querySelector("[data-create-scope-toggle]");
+          return {
+            rem,
+            chips: el.querySelectorAll("button").length,
+            height: el.getBoundingClientRect().height,
+            scrollHeight: el.scrollHeight,
+            overflowY: getComputedStyle(el).overflowY,
+            first: el.querySelector("button")?.textContent?.trim() ?? null,
+            firstPressed: el.querySelector("button")?.getAttribute("aria-pressed") ?? null,
+            toggle: toggle ? { text: toggle.textContent.trim(), expanded: toggle.getAttribute("aria-expanded") === "true" } : null,
+          };
+        });
+      const collapsed = await read();
+      if (!collapsed.toggle) ctx.skip(`项目不超过 6 个（画了 ${collapsed.chips} 个），这条要项目多才验得到折叠`);
+      const total = Number(/(\d+)/.exec(collapsed.toggle.text)?.[1]);
+      if (!total) throw new Error(`展开按钮文字里没有总数：「${collapsed.toggle.text}」`);
+      const bad = [];
+      if (collapsed.chips !== 6) bad.push(`收着时画了 ${collapsed.chips} 个胶囊（应为 6）`);
+      if (collapsed.height > 6.5 * collapsed.rem) bad.push(`收着时高 ${Math.round(collapsed.height)}（上限 96）`);
+      if (collapsed.overflowY !== "hidden") bad.push(`收着时 overflow-y 是 ${collapsed.overflowY}`);
+      if (collapsed.toggle.expanded) bad.push("按钮一开始就是展开态");
+      await scope.scrollIntoViewIfNeeded();
+      await ctx.shot("FB27-项目范围-收着");
+
+      await ctx.page.locator("[data-create-scope-toggle]").click();
+      const expanded = await read();
+      if (expanded.chips !== total) bad.push(`展开后画了 ${expanded.chips} 个（项目共 ${total} 个）`);
+      if (expanded.height > 14.5 * expanded.rem) bad.push(`展开后高 ${Math.round(expanded.height)}（上限 224）`);
+      if (expanded.overflowY !== "auto") bad.push(`展开后 overflow-y 是 ${expanded.overflowY}`);
+      if (expanded.scrollHeight <= expanded.height) bad.push("展开后内容没有超出，滚动那一半没验到");
+      await ctx.shot("FB27-项目范围-展开");
+
+      // 选一个收着时没画出来的（展开态里的第 8 个），再收起：它该排在第一个、带着选中态
+      const picked = (await scope.locator("button").nth(7).textContent()).trim();
+      await scope.locator("button").nth(7).click();
+      await ctx.page.locator("[data-create-scope-toggle]").click();
+      const again = await read();
+      if (again.chips !== 6) bad.push(`再收起后画了 ${again.chips} 个（应为 6）`);
+      if (again.first !== picked) bad.push(`收起后第一个是「${again.first}」，应为刚选的「${picked}」（已选的排最前）`);
+      if (again.firstPressed !== "true") bad.push(`收起后第一个「${again.first}」不是选中态`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 项目总数: total, 收着高: Math.round(collapsed.height), 展开高: Math.round(expanded.height), 展开后内容高: expanded.scrollHeight, 刚选的: picked };
+    },
+    restore: async (ctx) => {
+      // 表单留着也不发请求；点「取消」收起，后面的用例从干净的局面开始
+      const cancel = ctx.page.locator('[data-page="command-center"]').getByRole("button", { name: /^(取消|Cancel)$/ }).first();
+      if (await cancel.isVisible().catch(() => false)) await cancel.click().catch(() => {});
+      return { 还原: "新建任务表单已收起（没有建任务）" };
+    },
+  },
 ];
 
 // ── 公共右侧栏（装包后第三轮反馈·补充）：量法与动作 ──
