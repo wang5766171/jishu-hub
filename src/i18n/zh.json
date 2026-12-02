@@ -38,7 +38,12 @@
     "closeProject": "关闭当前项目",
     "switchToProject": "切换到「{{name}}」项目的对话",
     "pinnedHint": "已固定的项目",
-    "closeTab": "关闭标签"
+    "closeTab": "关闭标签",
+    "newTab": "新标签",
+    "searchProjects": "搜索项目",
+    "noMatchingProjects": "没有匹配的项目",
+    "openNewDirectory": "打开新目录"
+
   },
   "manage": {
     "back": "返回工作区",
@@ -1492,7 +1497,10 @@
     "imageOutput": "图片输出",
     "htmlOutput": "HTML 输出",
     "rawOutput": "原始输出",
-    "imageOutputBadge": "图片输出"
+    "imageOutputBadge": "图片输出",
+    "commandExpandLines": "展开（还有 {{count}} 行）",
+    "commandExpand": "展开",
+    "commandCollapse": "收起"
   },
   "turnGroup": {
     "worked": "已工作",

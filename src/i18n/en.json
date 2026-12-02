@@ -38,7 +38,12 @@
     "closeProject": "Close current project",
     "switchToProject": "Switch to project \"{{name}}\"",
     "pinnedHint": "Pinned projects",
-    "closeTab": "Close tab"
+    "closeTab": "Close tab",
+    "newTab": "New tab",
+    "searchProjects": "Search projects",
+    "noMatchingProjects": "No matching projects",
+    "openNewDirectory": "Open a folder"
+
   },
   "manage": {
     "back": "Back to workspace",
@@ -1495,7 +1500,10 @@
     "imageOutput": "Image output",
     "htmlOutput": "HTML output",
     "rawOutput": "Raw output",
-    "imageOutputBadge": "Image output"
+    "imageOutputBadge": "Image output",
+    "commandExpandLines": "Expand ({{count}} more lines)",
+    "commandExpand": "Expand",
+    "commandCollapse": "Collapse"
   },
   "turnGroup": {
     "worked": "Worked",

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type { ToolCall } from "./types";
@@ -12,6 +12,13 @@ import { matchToolResultRenderer } from "@/features/session-kernel/plugins/mount
 import { useFileViewer } from "@/components/file-viewer";
 import { ChevronDown, ChevronRight, FileSearch } from "lucide-react";
 import { buildDiffPreview, getToolPath } from "@/lib/text-preview";
+import { useCommandExpanded } from "./command-expand-state";
+
+/**
+ * v0.10.0 需求5 第 1 条：命令卡表头默认最多显示这么多行。
+ * 用户原话：「命令行卡片，默认展示指定最多三行，展开才显示全部」。
+ */
+export const COMMAND_COLLAPSE_LINES = 3;
 
 /** v0.9.4 需求8：running 态实时计时（每秒 tick；完成态用 endedAt 差值，
  * 无 tick）。返回与既有 duration 展示同格式的字符串。 */
@@ -125,9 +132,46 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
     || (call.input.command as string)
     || (call.input.pattern as string)
     || "";
-  // v0.9.5 需求4（用户实测 08:18）：收起态命令完整显示（自动换行），
-  // 不做 60 字符截断——前导 ... 看不到命令开头。
+  // 收起态命令不做字符串截断（v0.9.5 需求4 用户实测：前导 ... 看不到命令开头）——DOM 里始终是完整命令。
   const shortPath = path;
+  // v0.10.0 需求5 第 1 条（用户：「命令行卡片，默认展示指定最多三行，展开才显示全部。就是在会话中，命令行
+  // 有的太长了，占一页都经常遇到」）：命令卡的表头默认只显示前 3 行，右边给「展开（还有 N 行）」。
+  // - 折叠靠 CSS 按视觉行数截：一行很长、自动折成多行的也算；所以文字还在 DOM 里（按文字查找、选中复制不受影响）。
+  // - 展开状态按这一张卡记（切走再回来、流式转回放都还在；见 command-expand-state）。
+  // - 卡身（点表头展开看输出）是另一回事：那里本来就显示完整命令，不受这个折叠影响。
+  const commandText = call.kind === "shell_exec" && typeof call.input.command === "string" ? call.input.command : null;
+  const hiddenLines = commandText !== null ? Math.max(0, commandText.split(/\r?\n/).length - COMMAND_COLLAPSE_LINES) : 0;
+  const [commandExpanded, setCommandExpanded] = useCommandExpanded(call.id);
+  const [commandOverflows, setCommandOverflows] = useState(false);
+  // 逻辑行数没超、但一行很长被自动折成多行时，也要折叠并出「展开」：没折叠的时候量一下高度够不够 3 行。
+  //（已折叠时不量——折叠后高度恒为 3 行，量了会来回翻。）
+  const clampCommand = commandText !== null && !commandExpanded && (hiddenLines > 0 || commandOverflows);
+  const clampAppliedRef = useRef(false);
+  clampAppliedRef.current = clampCommand;
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el || commandText === null || commandExpanded) {
+      setCommandOverflows(false);
+      return;
+    }
+    const measure = () => {
+      if (clampAppliedRef.current) return;
+      const lineHeight = Number.parseFloat(window.getComputedStyle(el).lineHeight);
+      setCommandOverflows(
+        Number.isFinite(lineHeight) && lineHeight > 0 && el.getBoundingClientRect().height > lineHeight * COMMAND_COLLAPSE_LINES + 1,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [commandText, commandExpanded]);
+  const showCommandToggle = commandText !== null && (hiddenLines > 0 || commandOverflows);
+  const commandToggleLabel = hiddenLines > 0
+    ? t("tools.commandExpandLines", { count: hiddenLines })
+    : t("tools.commandExpand");
   const duration = useRunningElapsed(call.startedAt, call.endedAt);
   const isFile = call.kind.startsWith("file_") && path;
   // v0.9.1 需求3 #3 测试期补充：powershell 与 bash 共用 shell_exec 卡片
@@ -154,9 +198,39 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
         <span className="text-[0.73em] font-semibold text-muted-foreground uppercase tracking-wide">
           {headerLabel}
         </span>
-        <span className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[0.95em] text-[var(--color-foreground)]" title={path}>
+        <span
+          ref={textRef}
+          data-command-text=""
+          className={cn(
+            "min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[0.95em] text-[var(--color-foreground)]",
+            clampCommand && "line-clamp-3",
+          )}
+          title={path}
+        >
           {shortPath}
         </span>
+        {showCommandToggle && (
+          <span
+            role="button"
+            tabIndex={0}
+            data-command-toggle=""
+            title={commandExpanded ? t("tools.commandCollapse") : commandToggleLabel}
+            onClick={(event) => {
+              event.stopPropagation();
+              setCommandExpanded(!commandExpanded);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                setCommandExpanded(!commandExpanded);
+              }
+            }}
+            className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[0.78em] text-muted-foreground hover:bg-[var(--color-accent)] hover:text-foreground"
+          >
+            {commandExpanded ? t("tools.commandCollapse") : commandToggleLabel}
+          </span>
+        )}
         {diff && (
           <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[0.9em] font-semibold">
             <span className="text-green-600">+{diff.added}</span>
@@ -196,7 +270,7 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
       </button>
 
       {expanded && (
-        <div className="border-t border-border/40 px-3 py-2">
+        <div data-call-body="" className="border-t border-border/40 px-3 py-2">
           <ToolCallCardBody call={call} />
         </div>
       )}
