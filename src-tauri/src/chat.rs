@@ -1033,17 +1033,26 @@ pub async fn steer_chat(app: AppHandle, session_id: String, message: String) -> 
     acp.steer(message).await
 }
 
-/// Set the agent's thinking level (v0.7.4 需求1 A7). Hub-side persistence
-/// (applied at PiRpc spawn) + best-effort immediate push to the live
-/// session when one exists. Capability-gated on the adapter's declared
-/// `thinking_levels()`.
+/// v0.10.0 需求6-A：设置思考等级——只影响当前会话。
+/// 用户原话：「jishu agent 思考等级只影响会话内，新会话默认取模型配置（缺陷）」。
+/// - 会话正在跑：直接下发给它的进程（Pi 把它记进这个会话的记录，下次续聊自己恢复）；
+/// - 会话没在跑：记成「这个会话下次起来时带上」的一次性意图（thinking_scope）；
+///   `session_id` 为空 = 还没发首条消息的新对话页 → 记到这个智能体的下一个新会话上。
+/// `level` 为空：撤掉还没生效的选择。Hub 不再保存任何「智能体级」档位。
 #[tauri::command]
 pub async fn set_agent_thinking_level(
     app: AppHandle,
     session_id: Option<String>,
     agent_id: String,
-    level: String,
+    level: Option<String>,
 ) -> Result<(), String> {
+    let Some(level) = level else {
+        match crate::thinking_scope::real_session_id(session_id.as_deref()) {
+            Some(sid) => crate::thinking_scope::clear_for_session(sid),
+            None => crate::thinking_scope::clear_for_next_new_session(&agent_id),
+        }
+        return Ok(());
+    };
     // 防御层：UI 已按 capability 隐藏入口，此处再校验声明，避免绕过。
     let app_state = app.state::<Mutex<crate::AppState>>();
     let supported = {
@@ -1061,26 +1070,51 @@ pub async fn set_agent_thinking_level(
         ));
     }
 
-    // 1) Hub 侧持久化（spawn 时应用，Pi 也会把它持久化为默认级别）。
-    crate::hub::save_agent_thinking_level(&agent_id, &level)?;
-
-    // 2) 活跃会话即时下发（无活跃进程时仅持久化，下条消息 spawn 生效）。
-    if let Some(session_id) = session_id {
-        let acp = {
-            let chat_state = app.state::<Mutex<ChatState>>();
-            let state = chat_state
-                .lock()
-                .map_err(|_| "Chat state lock poisoned".to_string())?;
-            state
-                .processes
-                .get(&session_id)
-                .and_then(|process| process.acp.clone())
-        };
-        if let Some(acp) = acp {
-            acp.set_thinking_level(level).await?;
-        }
+    // 会话正在跑 → 即时下发；没在跑 → 记成一次性意图，起会话时带上
+    let session_id = crate::thinking_scope::real_session_id(session_id.as_deref()).map(str::to_string);
+    let acp = {
+        let chat_state = app.state::<Mutex<ChatState>>();
+        let state = chat_state
+            .lock()
+            .map_err(|_| "Chat state lock poisoned".to_string())?;
+        session_id
+            .as_deref()
+            .and_then(|sid| state.processes.get(sid))
+            .and_then(|process| process.acp.clone())
+    };
+    match (acp, session_id.as_deref()) {
+        (Some(acp), _) => acp.set_thinking_level(level).await?,
+        (None, Some(sid)) => crate::thinking_scope::set_for_session(sid, &level),
+        (None, None) => crate::thinking_scope::set_for_next_new_session(&agent_id, &level),
     }
     Ok(())
+}
+
+/// v0.10.0 需求6-A：读某个会话自己的思考等级（给选择器显示）。
+/// 先看还没生效的选择（用户在这个没在跑的会话里刚选的），再读会话记录里最后一次变更；
+/// 都没有 → None（界面显示「默认」）。`session_id` 为空 = 新对话页：只看「下一个新会话」的选择。
+#[tauri::command]
+pub async fn session_thinking_level(
+    session_id: Option<String>,
+    agent_id: String,
+) -> Result<Option<String>, String> {
+    let sid = crate::thinking_scope::real_session_id(session_id.as_deref());
+    if let Some(pending) = crate::thinking_scope::pending_choice(sid, &agent_id) {
+        return Ok(Some(pending));
+    }
+    let Some(sid) = sid.map(str::to_string) else {
+        return Ok(None);
+    };
+    // 读会话文件是阻塞 IO：放阻塞线程池，不占异步工作线程
+    tokio::task::spawn_blocking(move || read_session_thinking_level(&sid))
+        .await
+        .map_err(|e| format!("读取会话思考等级的任务异常结束：{e}"))
+}
+
+/// 会话记录里最后一次思考等级变更；找不到文件 / 读不了 → None（按「默认」显示，不报错）。
+fn read_session_thinking_level(session_id: &str) -> Option<String> {
+    let path = crate::agent::jishu_self::session_title::find_session_file(session_id)?;
+    crate::agent::jishu_self::session_title::last_thinking_level_from_file(&path)
 }
 
 /// Look up an agent's live AcpControls (v0.7.4 需求1 A3 helper): every

@@ -127,8 +127,8 @@ pub struct AgentStatus {
     pub permission_mode_provider: Option<PermissionModeProvider>,
     /// 可选 thinking 档位（空 = 不支持，UI 隐藏选择器；v0.7.4 需求1 A7）。
     pub thinking_levels: Vec<String>,
-    /// Hub 侧持久化的当前 thinking 档位（未配置 = 跟随 agent 默认；会话内
-    /// 生效值以 thinking_level_changed 事件为准）。
+    /// 恒为 None（v0.10.0 需求6-A：档位属于会话，不属于智能体——会话内生效值以
+    /// thinking_level_changed 事件为准；字段留着是为了不破坏状态清单的形状）。
     pub thinking_level: Option<String>,
     /// 内建 agent（随 hub 分发/升级；环境检测置顶、任务模式引擎）。
     /// v0.7.4 需求3：共享层按此标志分支，不写死 agent id。
@@ -479,11 +479,10 @@ impl AgentRegistry {
                         (modes, Some(provider))
                     });
                 let thinking_levels = a.thinking_levels();
-                let thinking_level = if thinking_levels.is_empty() {
-                    None
-                } else {
-                    crate::hub::load_agent_thinking_level(&info.id)
-                };
+                // v0.10.0 需求6-A：不再有「智能体级」的当前档位——档位属于会话
+                //（会话内以 thinking_level_changed 事件为准，没在跑的会话由
+                // session_thinking_level 读会话记录）。字段留着，恒为 None。
+                let thinking_level: Option<String> = None;
                 AgentStatus {
                     id: info.id.clone(),
                     display_name: info.display_name.clone(),

@@ -103,7 +103,7 @@ pub fn spawn_pi_rpc_session(
     pending_session_id: String,
     child: tokio::process::Child,
     _project_path: String,
-    _requested_session_id: Option<String>,
+    requested_session_id: Option<String>,
     first_message: Option<PromptPayload>,
     resolved_session_prompt_injection: Option<ResolvedSessionPromptInjection>,
     on_finish: impl FnOnce() + Send + 'static,
@@ -113,8 +113,14 @@ pub fn spawn_pi_rpc_session(
     //（tauri_event_emitter 接收 app 所有权）。
     let devlog = dev_log_emitter(&app);
     let emit = tauri_event_emitter(app, agent_id.clone());
-    // 需求1 A7：Hub 侧 thinking 档位偏好（state.json），spawn 时应用。
-    let thinking_pref = crate::hub::load_agent_thinking_level(&agent_id);
+    // v0.10.0 需求6-A：不再有「智能体级」档位（那会把上一个会话的选择带进新会话）。
+    // 只在用户为这个会话 / 这个智能体的下一个新会话先选过档位时带上，取走即失效；
+    // 续聊的会话由 Pi 按自己的会话记录恢复档位。
+    let thinking_pref = crate::thinking_scope::take_for_spawn(
+        &pending_session_id,
+        &agent_id,
+        requested_session_id.is_some(),
+    );
     // 需求1 A3：Hub 侧自动压缩偏好，spawn 时应用。
     let auto_compaction_pref = crate::hub::load_agent_auto_compaction(&agent_id);
     spawn_pi_rpc_session_inner(

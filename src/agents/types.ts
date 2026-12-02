@@ -41,7 +41,8 @@ export interface AgentStatus {
   permission_modes?: string[];
   /** 可选 thinking 档位（空/缺省 = 不支持，隐藏选择器；v0.7.4 需求1 A7）。 */
   thinking_levels?: string[];
-  /** Hub 侧持久化的当前档位（会话内生效值以 thinking_level_changed 事件为准）。 */
+  /** 恒为空（v0.10.0 需求6-A：档位属于会话，不属于智能体——会话内生效值以 thinking_level_changed
+   *  事件为准，没在跑的会话读 session_thinking_level；字段留着是为了不破坏状态清单的形状）。 */
   thinking_level?: string | null;
   /** 权限模式读写提供方。 */
   permission_mode_provider?: "project_settings" | "hub_tool_mode" | "agent_config";

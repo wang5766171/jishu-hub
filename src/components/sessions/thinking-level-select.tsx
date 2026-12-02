@@ -1,7 +1,7 @@
 // v0.7.4 需求1 A7：thinking 档位选择器（模型选择器/水位圆环同一控制区）。
-// 选项来自 adapter 声明（AgentStatus.thinking_levels），显示值优先取会话
-// 内事件回传的生效值（Pi clamp 后），回退 Hub 持久化值。切换即写 Hub
-// 持久化 + 活跃会话即时下发（Pi 侧同时持久化为默认级别）。
+// 选项来自 adapter 声明（AgentStatus.thinking_levels）。显示值由 v0.10.0 需求6-A 起
+// 按会话记（use-session-thinking-level）：会话内事件回传的生效值 → 后端读回的
+// （没生效的选择 / 会话记录里最后一次变更）→ 「默认」。切换只作用于当前会话。
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,7 +29,7 @@ export function ThinkingLevelSelect({
   onChange,
 }: {
   levels: string[];
-  /** 会话内生效值（事件回传）或 Hub 持久化值 */
+  /** 当前会话的档位（事件回传 / 用户刚选的 / 后端读回的）；null = 「默认」 */
   value: string | null;
   onChange: (level: string) => void;
 }) {
@@ -47,7 +47,7 @@ export function ThinkingLevelSelect({
   }, [open]);
 
   if (levels.length === 0) return null;
-  // 值可能来自 Hub 持久化（上一个模型的档位）而不在当前模型支持列表——
+  // 值可能来自会话记录（上一个模型的档位）而不在当前模型支持列表——
   // 如实显示该值；Pi 会在下一轮就近收敛并经事件回传更新。
   const current = value ?? null;
 

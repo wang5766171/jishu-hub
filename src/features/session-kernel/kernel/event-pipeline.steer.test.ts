@@ -389,3 +389,39 @@ describe("v0.9.4 需求7：steer 停止链路", () => {
     });
   });
 });
+
+// v0.10.0 需求6-A：思考档位按会话记——事件管线这一半（显示值那一半见 chat-core/use-thinking-level.test.tsx）。
+describe("v0.10.0 需求6-A：思考档位事件只认正在查看的会话", () => {
+  let deps: ReturnType<typeof makeDeps>;
+  let stop: (() => void) | null = null;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    steerCoordinator.clearAll();
+    deps = makeDeps();
+    stop = startAgentEventPipeline(deps as never);
+    streamStore.start("s1", "用户问题");
+  });
+
+  afterEach(() => {
+    stop?.();
+    streamStore.drop("s1");
+    streamStore.drop("s2");
+  });
+
+  it("CU-10h 后台会话（s2）起进程时报的档位不改当前会话（s1）的显示值；s1 自己的才改", () => {
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s2",
+      data: { kind: "thinking_level_changed", level: "max" },
+    });
+    expect(deps.setLiveThinkingLevel).not.toHaveBeenCalled();
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "thinking_level_changed", level: "high" },
+    });
+    expect(deps.setLiveThinkingLevel).toHaveBeenCalledTimes(1);
+    expect(deps.setLiveThinkingLevel).toHaveBeenCalledWith("high");
+  });
+});

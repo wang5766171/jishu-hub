@@ -103,7 +103,6 @@ fn a_state_file_that_cannot_be_read_is_never_overwritten_with_defaults() {
     assert!(set_onboarding_scenes(vec!["a".into()]).is_err());
     assert!(set_scene_suggest_dismissed(true).is_err());
     assert!(set_equip_recommend_config(None, Some(false), None, None, None, None).is_err());
-    assert!(save_agent_thinking_level("jishu-self", "max").is_err());
     assert!(save_agent_auto_compaction("jishu-self", true).is_err());
     assert_eq!(
         std::fs::read(&path).unwrap(),

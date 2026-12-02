@@ -107,6 +107,7 @@ import { getSessionUsage, setSessionUsage } from "@/lib/session-usage";
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
 import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/embedded-tools";
 import { useModelPicker } from "@/features/chat-core/use-model-picker";
+import { useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
@@ -216,29 +217,8 @@ export function ChatPage({
   // 依赖数组的 handler——依赖数组在渲染期求值，靠后的 const 会触发 TDZ
   // （测试期修复：Cannot access 'alertDialog' before initialization）。
   const { confirm: confirmDialog, alert: alertDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
-  // 需求1 A7：thinking 档位当前值（优先取会话内 thinking_level_changed
-  // 事件回传的生效值，回退 Hub 持久化值）。候选档位已改由 useModelPicker
-  // 按当前模型派生（v0.8.0 需求3 聚合 IPC）。
-  const [liveThinkingLevel, setLiveThinkingLevel] = useState<string | null>(null);
-  const thinkingLevelValue = liveThinkingLevel ?? active?.thinking_level ?? null;
-  const handleThinkingLevelChange = useCallback(async (level: string) => {
-    if (!activeId) return;
-    setLiveThinkingLevel(level);
-    try {
-      await invokeCommand("set_agent_thinking_level", {
-        agentId: activeId,
-        sessionId: selectedSessionRef.current,
-        level,
-      });
-    } catch (err) {
-      console.error("Failed to set thinking level:", err);
-    }
-  }, [activeId]);
-
-  // 切换 agent 时清除会话内生效值（下一轮事件/Hub 持久化值接管显示）。
-  useEffect(() => {
-    setLiveThinkingLevel(null);
-  }, [activeId]);
+  // v0.10.0 需求6-A：思考档位按会话记——见下方 selectedSessionRef 之后的 useSessionThinkingLevel
+  // （候选档位由 useModelPicker 按当前模型派生，v0.8.0 需求3 聚合 IPC）。
 
   // 需求1 A3：上下文压缩（capability CONTEXT_COMPACT 门控）。v0.8.0
   // 需求3：压缩控制域拆分至 use-compaction（IPC 与状态内聚）。
@@ -326,6 +306,20 @@ export function ChatPage({
   // v0.9.2 需求6：最近一次流式解析出的真实 session id（新会话从 "new" 起步时，
   // selectedSession 要等 session_resolved 才回填）。
   const lastRealSessionIdRef = useRef<string | null>(null);
+  // v0.10.0 需求6-A：思考档位按会话记（实现在 features/chat-core/use-thinking-level）。
+  // 显示值：会话内事件回传 / 用户刚选的 → 后端读回的（没生效的选择 / 会话记录里最后一次变更）→ 默认。
+  // 切换会话或智能体时重置；不再读智能体状态里的 thinking_level（档位不属于智能体）。
+  const {
+    value: thinkingLevelValue,
+    setLiveLevel: setLiveThinkingLevel,
+    handleChange: handleThinkingLevelChange,
+    resetToDefault: resetThinkingLevelToDefault,
+  } = useSessionThinkingLevel({
+    agentId: activeId,
+    selectedSession,
+    getSelectedSession: () => selectedSessionRef.current,
+    scopeKey: currentProject?.path ?? null,
+  });
   const visitedSessions = visitedSessionsStore;
   const scrollMemory = scrollMemoryStore;
   const sessionMessagesRef = useRef(sessionMessages);
@@ -1126,6 +1120,8 @@ export function ChatPage({
     setSelectedSession("new");
     selectedSessionRef.current = "new";
     setSessionMessages([]);
+    // v0.10.0 需求6-A：新对话从「默认」起步——上一个新对话页上选过但没发出去的档位不留着。
+    void resetThinkingLevelToDefault();
 
     requestAnimationFrame(() => {
       chatInputRef.current?.focus();

@@ -153,7 +153,7 @@ pub async fn generate_and_persist(session_id: &str) -> Option<String> {
 }
 
 /// sessions 根目录下扫全部项目目录定位 `<session_id>.jsonl`。
-fn find_session_file(session_id: &str) -> Option<PathBuf> {
+pub(crate) fn find_session_file(session_id: &str) -> Option<PathBuf> {
     if session_id.is_empty() || session_id.contains(['/', '\\']) || session_id.contains("..") {
         return None; // 纯 id，防路径逃逸
     }
@@ -244,6 +244,35 @@ fn last_model_from_lines(lines: &[&str]) -> Option<(String, String)> {
         }
     }
     None
+}
+
+/// v0.10.0 需求6-A：会话记录里最后一次思考等级变更
+/// （pi 的 `{"type":"thinking_level_change","thinkingLevel":"high"}`）→ 这个会话自己的档位。
+/// 没改过（一直用模型默认）→ None。只认行内确实带这个类型标记的行，别的行不解析。
+pub(crate) fn last_thinking_level_from_lines(lines: &[&str]) -> Option<String> {
+    for line in lines.iter().rev() {
+        if !line.contains(r#""type":"thinking_level_change""#) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v.get("type").and_then(|t| t.as_str()) != Some("thinking_level_change") {
+            continue;
+        }
+        let level = v.get("thinkingLevel").and_then(|l| l.as_str())?;
+        if !level.is_empty() {
+            return Some(level.to_string());
+        }
+    }
+    None
+}
+
+/// 读一个会话文件里的最后一次思考等级变更；文件不存在 / 读不了 → None。
+pub(crate) fn last_thinking_level_from_file(path: &std::path::Path) -> Option<String> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = content.lines().collect();
+    last_thinking_level_from_lines(&lines)
 }
 
 /// 标题清洗：剥引号包裹/句末标点，换行折叠空白，上限 60 字符，空 → None。
@@ -383,6 +412,60 @@ mod tests {
             r#"{"type":"session_info","id":"n1","name":"已有命名"}"#,
         ];
         assert!(has_session_info(&named));
+    }
+
+    #[test]
+    fn last_thinking_level_is_read_from_the_last_change_entry() {
+        let lines = vec![
+            r#"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"聊聊 thinking_level_change 这个词"}],"provider":"zhipu","model":"glm-5.3"}}"#,
+            r#"{"type":"thinking_level_change","id":"t1","parentId":"a1","timestamp":"2026-12-02T00:00:00.000Z","thinkingLevel":"low"}"#,
+            r#"{"type":"message","id":"u2","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#,
+            r#"{"type":"thinking_level_change","id":"t2","parentId":"u2","timestamp":"2026-12-02T00:01:00.000Z","thinkingLevel":"max"}"#,
+        ];
+        assert_eq!(last_thinking_level_from_lines(&lines).as_deref(), Some("max"));
+        assert_eq!(last_thinking_level_from_lines(&lines[..3]).as_deref(), Some("low"));
+        // 没改过 → None；正文里出现这个词不算；坏行跳过；空档位不算
+        assert_eq!(last_thinking_level_from_lines(&lines[..1]), None);
+        assert_eq!(last_thinking_level_from_lines(&[r#"{"type":"thinking_level_change","id":"t3""#]), None);
+        assert_eq!(
+            last_thinking_level_from_lines(&[r#"{"type":"thinking_level_change","id":"t3","thinkingLevel":""}"#]),
+            None
+        );
+        assert_eq!(last_thinking_level_from_lines(&[]), None);
+    }
+
+    #[test]
+    fn thinking_level_is_read_per_session_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.jsonl");
+        std::fs::write(
+            &a,
+            concat!(
+                r#"{"type":"session","id":"s"}"#, "\n",
+                r#"{"type":"thinking_level_change","id":"t1","thinkingLevel":"medium"}"#, "\n",
+                r#"{"type":"message","id":"m1","message":{"role":"user","content":[]}}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let b = dir.path().join("b.jsonl");
+        std::fs::write(
+            &b,
+            concat!(
+                r#"{"type":"thinking_level_change","id":"t1","thinkingLevel":"medium"}"#, "\n",
+                r#"{"type":"thinking_level_change","id":"t2","thinkingLevel":"high"}"#, "\n",
+            ),
+        )
+        .unwrap();
+        // 各读各的：A 改过一次是 medium，B 改过两次是 high
+        assert_eq!(last_thinking_level_from_file(&a).as_deref(), Some("medium"));
+        assert_eq!(last_thinking_level_from_file(&b).as_deref(), Some("high"));
+        // 没改过的会话、空文件、不存在的文件 → None
+        let plain = dir.path().join("plain.jsonl");
+        std::fs::write(&plain, r#"{"type":"message","id":"m1","message":{"role":"user","content":[]}}"#).unwrap();
+        assert_eq!(last_thinking_level_from_file(&plain), None);
+        std::fs::write(&plain, "").unwrap();
+        assert_eq!(last_thinking_level_from_file(&plain), None);
+        assert_eq!(last_thinking_level_from_file(&dir.path().join("nope.jsonl")), None);
     }
 
     /// 真机链路验证（ignored：需真网 + 真会话）：

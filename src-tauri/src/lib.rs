@@ -48,6 +48,8 @@ mod session;
 mod session_models;
 // v0.10.0 需求1：会话级钉住（对话记忆）存取。
 mod session_pinned;
+// v0.10.0 需求6-A：思考等级只影响会话内（还没生效的选择在进程内记一次性意图）。
+mod thinking_scope;
 mod usage_store;
 mod util;
 
@@ -667,6 +669,7 @@ pub fn run() {
             chat::abort_chat,
             chat::steer_chat,
             chat::set_agent_thinking_level,
+            chat::session_thinking_level,
             chat::compact_agent_session,
             chat::fork_agent_session,
             chat::chat_turn_active,

@@ -91,11 +91,9 @@ pub struct AppState {
     /// Hub 全局持久化；PiRpc spawn 时按 readonly 追加 --tools 白名单。
     #[serde(default)]
     pub agent_tool_mode: HashMap<String, String>,
-    /// agent thinking 档位（v0.7.4 需求1 A7）：agent_id -> agent 自己的
-    /// level id（pi: off..max）。Hub 侧权威持久化；PiRpc spawn 完成
-    /// get_state 后应用（与 Pi 自身的默认级别持久化保持一致）。
-    #[serde(default)]
-    pub agent_thinking_level: HashMap<String, String>,
+    // v0.10.0 需求6-A：这里原有「智能体级」的 agent_thinking_level（agent_id -> 档位），
+    // 每次起会话都盖到新会话上——已删。思考等级的权威在 Pi 的会话记录里；旧 state.json
+    // 里残留的那个键读入时被忽略、下次写入时自然消失。
     /// agent 自动压缩开关（v0.7.4 需求1 A3）：agent_id -> bool。未配置 =
     /// 跟随 agent 自身默认；PiRpc spawn 完成 get_state 后应用。
     #[serde(default)]
@@ -250,26 +248,6 @@ pub fn save_agent_tool_mode(agent_id: &str, mode: &str) -> Result<(), String> {
 pub fn remove_agent_tool_mode(agent_id: &str) -> Result<(), String> {
     update_state(|state| {
         state.agent_tool_mode.remove(agent_id);
-    })
-    .map_err(|e| e.to_string())
-}
-
-/// 读取某 agent 的 thinking 档位（未配置 = 跟随 agent 自身默认）。
-pub fn load_agent_thinking_level(agent_id: &str) -> Option<String> {
-    load_state()
-        .ok()?
-        .agent_thinking_level
-        .get(agent_id)
-        .cloned()
-}
-
-/// 设置某 agent 的 thinking 档位并持久化（合法值以 adapter 声明的
-/// thinking_levels 为准，由 IPC 层校验）。
-pub fn save_agent_thinking_level(agent_id: &str, level: &str) -> Result<(), String> {
-    update_state(|state| {
-        state
-            .agent_thinking_level
-            .insert(agent_id.to_string(), level.to_string());
     })
     .map_err(|e| e.to_string())
 }

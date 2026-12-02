@@ -87,7 +87,8 @@ export interface AgentEventPipelineDeps {
   takeCompactionRequest: (sessionId: string) => boolean;
   visitedSessions: MutableRefObject<Set<string>>;
   // —— 稳定 setter ——
-  setLiveThinkingLevel: Dispatch<SetStateAction<string | null>>;
+  // v0.10.0 需求6-A：思考档位按会话记后由 use-session-thinking-level 提供（不再是页面上的 useState）。
+  setLiveThinkingLevel: (level: string) => void;
   setOptimisticSessions: Dispatch<SetStateAction<Session[]>>;
   setPendingApprovals: Dispatch<SetStateAction<PendingChatApproval[]>>;
   setPendingInteractions: Dispatch<SetStateAction<PendingChatInteraction[]>>;
@@ -382,7 +383,12 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
         }
 
         // 需求1 A7：会话内 thinking 生效值（Pi clamp 后）回传。
-        if (chunk.data.kind === "thinking_level_changed") {
+        // v0.10.0 需求6-A：只认正在查看的会话——后台会话起进程时也会报自己的档位，
+        // 不能盖掉当前会话选择器上显示的值（判定与上面草稿回填同一条）。
+        if (
+          chunk.data.kind === "thinking_level_changed"
+          && (cid === deps.selectedSessionRef.current || cid === streamStore.getState(cid)?.resolvedId)
+        ) {
           deps.setLiveThinkingLevel(chunk.data.level);
         }
 

@@ -1,0 +1,244 @@
+/**
+ * v0.10.0 需求6-A：思考等级按会话记。
+ * 用户原话：「jishu agent 思考等级只影响会话内，新会话默认取模型配置（缺陷）」
+ * 对应用例 tests/06-测试清单.md CU-10（真实模型链路是 CM-1 / CM-2）。
+ */
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
+
+import { invokeCommand } from "@/hooks/use-invoke";
+import { useSessionThinkingLevel } from "./use-thinking-level";
+
+type Call = { command: string; args: Record<string, unknown> | undefined };
+
+/** 假后端：记下每次调用；session_thinking_level 按 readBack 应答（可以是挂起的 promise）。 */
+function fakeBackend(readBack: Record<string, () => Promise<unknown> | unknown> = {}) {
+  const calls: Call[] = [];
+  vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+    calls.push({ command, args });
+    if (command === "session_thinking_level") {
+      const key = String((args?.sessionId as string | null) ?? "draft");
+      const answer = readBack[key];
+      return answer ? answer() : null;
+    }
+    return null;
+  });
+  const of = (command: string) => calls.filter((c) => c.command === command).map((c) => c.args);
+  return { calls, of };
+}
+
+const flush = async () => {
+  await act(async () => {
+    await Promise.resolve();
+  });
+};
+
+function setup(readBack: Parameters<typeof fakeBackend>[0] = {}) {
+  const backend = fakeBackend(readBack);
+  let selected: string | null = null;
+  const hook = renderHook(
+    (
+      { agentId, selectedSession, scopeKey }: { agentId: string | null; selectedSession: string | null; scopeKey?: string | null },
+    ) => {
+      selected = selectedSession;
+      return useSessionThinkingLevel({ agentId, selectedSession, getSelectedSession: () => selected, scopeKey });
+    },
+    {
+      initialProps: {
+        agentId: "jishu-self" as string | null,
+        selectedSession: null as string | null,
+        scopeKey: null as string | null,
+      },
+    },
+  );
+  const switchTo = async (selectedSession: string | null, agentId: string | null = "jishu-self") => {
+    await act(async () => {
+      hook.rerender({ agentId, selectedSession, scopeKey: null });
+    });
+    await flush();
+  };
+  // 换项目（停在新对话页）
+  const rescope = async (scopeKey: string | null) => {
+    await act(async () => {
+      hook.rerender({ agentId: "jishu-self", selectedSession: null, scopeKey });
+    });
+    await flush();
+  };
+  return { hook, switchTo, rescope, backend };
+}
+
+describe("思考等级按会话记（需求6-A）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("CU-10a 新对话页选的档位记给「下一个新会话」；离开新对话页就撤掉，已有会话读它自己的", async () => {
+    const { hook, switchTo, backend } = setup();
+    await flush();
+    expect(hook.result.current.value).toBeNull();
+    expect(backend.of("set_agent_thinking_level")).toEqual([]);
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(hook.result.current.value).toBe("high");
+    expect(backend.of("set_agent_thinking_level")).toEqual([
+      { agentId: "jishu-self", sessionId: null, level: "high" },
+    ]);
+
+    await switchTo("sess-a");
+    expect(hook.result.current.value).toBeNull();
+    expect(backend.of("set_agent_thinking_level")[1]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+    expect(backend.of("session_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: "sess-a" });
+  });
+
+  it("CU-10b 两个会话各读各的：A 是 high、B 是 low，来回切显示跟着各自走", async () => {
+    const { hook, switchTo } = setup({
+      "sess-a": () => "high",
+      "sess-b": () => "low",
+    });
+    await switchTo("sess-a");
+    expect(hook.result.current.value).toBe("high");
+    await switchTo("sess-b");
+    expect(hook.result.current.value).toBe("low");
+    await switchTo("sess-a");
+    expect(hook.result.current.value).toBe("high");
+  });
+
+  it("CU-10c 会话内回传的值不跟到别的会话：A 里回到 max，切到 B 清空，切回 A 是 A 自己记录里的值", async () => {
+    const { hook, switchTo } = setup({ "sess-a": () => "high" });
+    await switchTo("sess-a");
+    act(() => hook.result.current.setLiveLevel("max"));
+    expect(hook.result.current.value).toBe("max");
+    await switchTo("sess-b");
+    expect(hook.result.current.value).toBeNull();
+    await switchTo("sess-a");
+    expect(hook.result.current.value).toBe("high");
+  });
+
+  it("CU-10d 在没在跑的旧会话里选档位 → 记给这个会话（带它的会话号）", async () => {
+    const { hook, switchTo, backend } = setup({ "sess-a": () => "low" });
+    await switchTo("sess-a");
+    await act(async () => {
+      await hook.result.current.handleChange("max");
+    });
+    expect(hook.result.current.value).toBe("max");
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({
+      agentId: "jishu-self",
+      sessionId: "sess-a",
+      level: "max",
+    });
+  });
+
+  it("CU-10e 读回慢的会话切走后晚到，不覆盖当前会话的值", async () => {
+    let resolveA: (level: unknown) => void = () => {};
+    const { hook, switchTo } = setup({
+      "sess-a": () => new Promise((resolve) => (resolveA = resolve)),
+      "sess-b": () => "low",
+    });
+    await switchTo("sess-a");
+    await switchTo("sess-b");
+    expect(hook.result.current.value).toBe("low");
+    await act(async () => {
+      resolveA("high");
+    });
+    expect(hook.result.current.value).toBe("low");
+  });
+
+  it("CU-10f 后端给的不是字符串 / 读失败 / 没有智能体 → 显示「默认」，不报错", async () => {
+    const { hook, switchTo } = setup({
+      "sess-a": () => undefined,
+      "sess-b": () => Promise.reject(new Error("boom")),
+    });
+    await switchTo("sess-a");
+    expect(hook.result.current.value).toBeNull();
+    await switchTo("sess-b");
+    expect(hook.result.current.value).toBeNull();
+    await switchTo("sess-b", null);
+    expect(hook.result.current.value).toBeNull();
+    const before = vi.mocked(invokeCommand).mock.calls.length;
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(vi.mocked(invokeCommand).mock.calls.length).toBe(before);
+  });
+
+  it("CU-10g 切换智能体：离开的是上一个智能体的新对话页 → 撤的是上一个智能体那份；新智能体的会话读它自己的", async () => {
+    const { hook, switchTo, backend } = setup();
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    await switchTo(null, "codex");
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+    expect(backend.of("session_thinking_level").slice(-1)[0]).toEqual({ agentId: "codex", sessionId: null });
+    expect(hook.result.current.value).toBeNull();
+  });
+
+  it("CU-10j 页面用 \"new\" 占位表示新对话：当新对话页处理（不发会话号；\"new\" 与 null 来回切不算切换）", async () => {
+    const { hook, switchTo, backend } = setup({ "sess-a": () => "high" });
+    await switchTo("new");
+    expect(hook.result.current.value).toBeNull();
+    expect(backend.of("session_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null });
+    await act(async () => {
+      await hook.result.current.handleChange("max");
+    });
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: "max" });
+    expect(hook.result.current.value).toBe("max");
+    // null ↔ "new" 不算切换：值不重置、不撤选择
+    await switchTo(null);
+    expect(hook.result.current.value).toBe("max");
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1);
+    // 从 "new" 切到已有会话：撤掉新对话页的选择，读回已有会话自己的
+    await switchTo("new");
+    await switchTo("sess-a");
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+    expect(hook.result.current.value).toBe("high");
+  });
+
+  it("CU-10k 点「新对话」（resetToDefault）：回到「默认」，撤掉新对话页上还没生效的选择", async () => {
+    const { hook, backend } = setup();
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(hook.result.current.value).toBe("high");
+    await act(async () => {
+      await hook.result.current.resetToDefault();
+    });
+    expect(hook.result.current.value).toBeNull();
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+  });
+
+  it("CU-10l 停在新对话页时页面卸载（切到管理页 / 换项目）→ 撤掉新对话页上还没生效的选择；停在已有会话上卸载则不发", async () => {
+    const { hook, backend } = setup({ "sess-a": () => "high" });
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1);
+    hook.unmount();
+    await flush();
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+
+    const second = setup({ "sess-a": () => "high" });
+    await second.switchTo("sess-a");
+    const before = second.backend.of("set_agent_thinking_level").length;
+    second.hook.unmount();
+    await flush();
+    expect(second.backend.of("set_agent_thinking_level")).toHaveLength(before);
+  });
+
+  it("CU-10m 换项目（两边都停在新对话页）：重置成「默认」，撤掉上一个项目新对话页上还没生效的选择", async () => {
+    const { hook, rescope, backend } = setup();
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(hook.result.current.value).toBe("high");
+    await rescope("D:/other-project");
+    expect(hook.result.current.value).toBeNull();
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+  });
+});
