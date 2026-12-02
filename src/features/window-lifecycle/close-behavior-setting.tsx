@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { userFacingError } from "@/lib/user-facing-error";
+import { SectionTitle } from "@/components/ui/section-title";
 import { getCloseBehavior, setCloseBehavior, type CloseBehavior } from "./api";
 
 const OPTIONS: ReadonlyArray<CloseBehavior> = ["ask", "tray", "quit"];
@@ -43,7 +44,8 @@ export function CloseBehaviorSetting() {
 
   return (
     <div data-close-behavior-setting="">
-      <div className="mb-2 text-xs font-medium text-muted-foreground">{t("window.settingsGroup")}</div>
+      {/* 和外观页另外两组（「系统配色」「我的配色」）同一个二级标题件 */}
+      <SectionTitle>{t("window.settingsGroup")}</SectionTitle>
       <div className="text-sm" id="close-behavior-label">
         {t("window.closeBehaviorLabel")}
       </div>

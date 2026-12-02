@@ -3,6 +3,7 @@
  * - 两组：「系统配色」（内置三档，不可编辑）+「我的配色」（用户创建，可删除）
  * - 「新增配色」按钮直接打开主题编辑器（不跳插件中心）
  * - 文案全部改为用户语言
+ * - 版式（用户 2026-12-03）：组名是二级标题（比正文大），组与组之间留 40 像素
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTheme, type BuiltinTheme } from "@/hooks/use-theme";
@@ -11,6 +12,7 @@ import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { subscribeComposed, composedVersion } from "@/features/session-kernel/capabilities/composition/loader";
 import { cn } from "@/lib/utils";
 import { Check, Plus, Trash2 } from "lucide-react";
+import { SectionTitle } from "@/components/ui/section-title";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
 import { CloseBehaviorSetting } from "@/features/window-lifecycle/close-behavior-setting";
 
@@ -61,15 +63,16 @@ export function AppearancePage() {
   };
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-10 p-6">
       <div>
-        <h3 className="text-base font-semibold">外观</h3>
+        {/* 页面标题比二级标题再大一档（18 对 16 像素） */}
+        <h2 className="text-lg font-semibold">外观</h2>
         <p className="mt-1 text-xs text-muted-foreground">选择你喜欢的界面配色，或创建自己的配色方案。</p>
       </div>
 
       {/* 系统配色 */}
       <div>
-        <div className="mb-2 text-xs font-medium text-muted-foreground">系统配色</div>
+        <SectionTitle>系统配色</SectionTitle>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(160px,1fr))]">
           {SYSTEM_THEMES.map((meta) => {
             const active = theme === meta.key;
@@ -90,8 +93,8 @@ export function AppearancePage() {
 
       {/* 我的配色 */}
       <div>
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-medium text-muted-foreground">我的配色</span>
+        <div className="mb-3 flex items-center justify-between">
+          <SectionTitle className="mb-0">我的配色</SectionTitle>
           <button type="button" onClick={() => setWizardOpen(true)}
             className="flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs text-primary hover:bg-primary/10">
             <Plus className="h-3.5 w-3.5" />

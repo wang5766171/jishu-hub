@@ -112,6 +112,8 @@ describe("设置项「关闭窗口时」（需求7）", () => {
       return null;
     });
     render(<CloseBehaviorSetting />);
+    // 「窗口」是外观页里的二级标题：h3、16 像素、加粗（和「系统配色」「我的配色」同一个件）
+    expect(screen.getByRole("heading", { level: 3, name: "窗口" })).toHaveClass("text-base", "font-semibold");
     expect(await screen.findByRole("radio", { name: "最小化到托盘" })).toHaveProperty("checked", true);
     expect(screen.getByRole("radio", { name: "每次问我" })).toHaveProperty("checked", false);
     await act(async () => {
