@@ -149,6 +149,18 @@ async function fullIdOf(ctx, header, enc) {
 
 // ── 需求5 会话页体验补强 ──
 
+/** 点开页面上收着的两层：回合的「已工作 N 项」与连着的工具组——不点开，里面的命令卡不在页面上。 */
+async function expandCollapsedWork(page) {
+  for (const collapsed of ['[data-turn-work-toggle][aria-expanded="false"]', '[data-tool-group-toggle][aria-expanded="false"]']) {
+    const buttons = page.locator(collapsed);
+    for (let round = 0; round < 12 && (await buttons.count()) > 0; round++) {
+      await buttons.first().scrollIntoViewIfNeeded();
+      await buttons.first().click();
+      await sleep(200);
+    }
+  }
+}
+
 export const requirement5Cases = [
   {
     id: "R5-CG5",
@@ -294,31 +306,24 @@ export const requirement5Cases = [
           await loadEarlier.first().click();
           await sleep(400);
         }
-        // 完成的回合默认只显示正文：工具调用收在「已工作 N 项」里（不点开，命令卡不在页面上）；
-        // 里面连着好几条还会再收成一组（「执行 4 条命令 · 4 项」）。两层都点开。
-        for (const collapsed of [
-          '[data-turn-work-toggle][aria-expanded="false"]',
-          '[data-tool-group-toggle][aria-expanded="false"]',
-        ]) {
-          const buttons = page.locator(collapsed);
-          for (let round = 0; round < 12 && (await buttons.count()) > 0; round++) {
-            await buttons.first().scrollIntoViewIfNeeded();
-            await buttons.first().click();
-            await sleep(200);
-          }
-        }
+        // 完成的回合默认只显示正文，工具调用收在两层折叠里——都点开
+        await expandCollapsedWork(page);
         const deadline = Date.now() + 4000;
         while ((await page.locator("[data-command-toggle]").count()) === 0 && Date.now() < deadline) await sleep(250);
         return (await page.locator("[data-command-toggle]").count()) > 0 ? title : null;
       };
       let opened = null;
+      let openedEnc = null;
       const tried = [];
       for (const candidate of candidates.slice(0, 8)) {
         const item = items.find((one) => one.enc.toLowerCase() === candidate.encoded.toLowerCase());
         await switchToProjectByEnc(ctx, item.enc);
         await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
         opened = await openWithCards(item.enc, candidate.sessionId);
-        if (opened) break;
+        if (opened) {
+          openedEnc = item.enc;
+          break;
+        }
         tried.push(candidate.sessionId.slice(0, 8));
       }
       if (!opened) {
@@ -367,6 +372,37 @@ export const requirement5Cases = [
       await sleep(300);
       const back = await height();
       if (back !== 3) throw new Error(`点收起后是 ${back} 行，应为 3`);
+      // 刷新保持（CG-3）：展开 → 整页刷新 → 重新打开这个会话 → 这张卡还是展开的；最后收回去
+      const firstLine = ((await textEl.textContent()) || "").split(/\r?\n/)[0];
+      await toggle.click();
+      await sleep(300);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
+      await settleWorkspace(ctx);
+      // 刷新后应用落在哪个项目不保证——切回这个会话所在的项目，等侧栏把它列出来
+      await switchToProjectByEnc(ctx, openedEnc);
+      const row = ctx.app.sidebar().getByRole("button", { name: new RegExp("^" + escapeRegExp(opened.slice(0, 8))) }).first();
+      await expect(row).toBeVisible({ timeout: 20000 });
+      await row.click();
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.title, { timeout: 10000 }).toBe(opened);
+      // 刷新后消息要重新读：等回合的「已工作」画出来（命令卡在它里面，点开才有），再点开两层折叠，再等带展开按钮的卡
+      await expect(page.locator("[data-turn-work-toggle]").first()).toBeVisible({ timeout: 30000 });
+      await expandCollapsedWork(page);
+      await expect(page.locator("[data-command-toggle]").first()).toBeVisible({ timeout: 15000 });
+      const after = page.locator("[data-command-toggle]");
+      let same = null;
+      for (let i = 0; i < (await after.count()); i++) {
+        const text = (await after.nth(i).locator("xpath=..").locator("[data-command-text]").textContent()) || "";
+        if (text.split(/\r?\n/)[0] === firstLine) {
+          same = after.nth(i);
+          break;
+        }
+      }
+      if (!same) throw new Error("整页刷新后找不到同一张命令卡");
+      if ((await same.textContent()).trim() !== "收起") throw new Error("整页刷新后这张卡收回去了——展开状态没保持");
+      await same.scrollIntoViewIfNeeded();
+      await ctx.shot("R5-CG1-刷新后仍展开");
+      await same.click();
     },
   },
   {
