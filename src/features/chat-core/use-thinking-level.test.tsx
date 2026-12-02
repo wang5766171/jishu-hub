@@ -241,4 +241,30 @@ describe("思考等级按会话记（需求6-A）", () => {
     expect(hook.result.current.value).toBeNull();
     expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
   });
+
+  it("CU-10n 发首条消息的过程中页面先记临时号（new_session_… / pending-…）：仍是新对话页，不撤掉给下一个新会话记的选择；真会话号到了才撤", async () => {
+    // 场景包 R6-CM1 实测：新对话选「高」→ 发送 → 页面先把选中会话记成临时号，旧逻辑当成「切到了别的会话」，
+    // 立刻撤掉了新对话页的选择——后端起会话时已经取不到了，会话跑在模型默认档位上。
+    const { hook, switchTo, backend } = setup({ "sess-real": () => "high" });
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(hook.result.current.value).toBe("high");
+
+    await switchTo("new_session_1733123456789");
+    expect(hook.result.current.value).toBe("high");
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1);
+    expect(backend.of("session_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null });
+
+    await switchTo("pending-36336");
+    expect(hook.result.current.value).toBe("high");
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1);
+
+    // 真会话号到了（后端已经取走选择）：这时才撤——撤的是「下一个新会话」那份，对这个会话没有影响
+    await switchTo("sess-real");
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
+    expect(backend.of("session_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: "sess-real" });
+    expect(hook.result.current.value).toBe("high");
+  });
 });

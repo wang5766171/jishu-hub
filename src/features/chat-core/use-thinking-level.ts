@@ -38,9 +38,14 @@ export interface SessionThinkingLevel {
   resetToDefault: () => Promise<void>;
 }
 
-/** 新对话页：页面把「选中会话」记成占位的 "new"（或空）——统一成 null。 */
+/** 新对话页：页面把「选中会话」记成占位的 "new"（或空）；发首条消息、进程还没起来的那段
+ *  记的是临时号（pending-… / new_session_…，与后端 is_transient_session_id 同一条规则）——
+ *  都不是会话。临时号那段要是当成「切到了别的会话」，新对话页上刚选的档位会被立刻撤掉，
+ *  后端起会话时取不到（场景包 R6-CM1 实测）。 */
 export function realSessionId(selected: string | null | undefined): string | null {
-  return !selected || selected === "new" ? null : selected;
+  if (!selected || selected === "new") return null;
+  if (selected.startsWith("pending-") || selected.startsWith("new_session_")) return null;
+  return selected;
 }
 
 const invokeDefault: typeof invokeCommand = (command, args) => invokeCommand(command, args);
