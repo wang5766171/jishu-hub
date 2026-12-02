@@ -12,8 +12,10 @@
  * - R6-CG1  新对话页的思考档位是「默认」（不带上一个会话的）
  * - R6-CG2  已有会话各显示自己记录里的档位；回到新对话又是「默认」
  * - R6-CG3  插件中心「核心引擎」页签：随包扩展有开关、Jishu Agent 没有
+ * - R6-CG7  英文态关闭确认弹窗走查（只点取消）
  * - R7-CG1  首次关闭弹窗（真点关闭：给开发实例的窗口发关闭消息）→ 两选项 + 「记住」默认勾上 → 取消窗口留着
  * - R7-CG2  设置页「关闭窗口时」三选一：点了落库，整页刷新后回显（用例内调回「每次问我」）
+ * - R7-CG4  英文态走查（设置页「窗口」组与关闭弹窗，只点取消）
  * 需要模型：
  * - R5-CG7  临时仓库：下拉切到另一分支 / 新建分支 → 徽标与 git 一致（项目用 jishu-cli 真实登记，占一点模型用量）
  * - R6-CM1  A 会话选高档位跑一轮 → 新开 B 跑一轮 → B 的档位是模型默认、A 仍是高
@@ -21,15 +23,26 @@
  * 如实跳过：
  * - R5-CG9  「+」打开新目录（系统目录选择框自动化不了）
  * - R6-CG4 / R6-CG5 / R6-CG6 / R6-CP1  内置扩展真的关掉 / 再开 / 重启仍在——会改用户真实环境，等用户裁决
- * - R7-CP1~CP6  托盘常驻、再次启动唤起、有任务退出——要真实构建，开发实例上不跑
+ * - R7-CP   占位：这一组在下面的场景包 v0100-pack 里
  *
- * 纪律同别的积木：只走用户能走的路，CDP 只调读命令（两处例外写明理由：R7 用 PowerShell 给开发实例自己的窗口
- * 发关闭消息——关窗是系统行为，页内驱动不了；R5-CG7 在一次性目录里建 git 仓库——那是测试自己的目录）。
- * 绝不碰安装版的进程（只按可执行文件路径找 target\debug 那一个）。
+ * 场景包 v0100-pack（需求7·直启冒烟，要真实构建）：装包后用 start.mjs --exe 直启 target\release 的那个再跑。
+ * - R7-CP1  首次关闭选「最小化到托盘」+「记住」→ 窗口隐藏、进程不变、托盘图标建出来、设置是 tray
+ * - R7-CP2  缩在托盘时再启动一次 → 窗口回来、没有第二个实例（单实例只在正式构建里注册，开发实例上跳过）
+ * - R7-CP3  记住生效：再点关闭不弹窗、直接进托盘
+ * - R7-CP4  设置「直接退出」→ 回合在跑时点关闭走退出确认 → 继续等待 → 调回「每次问我」（要模型）
+ * - R7-CP6  没有在跑的：不勾「记住」点「直接退出」→ 程序退出（跑完应用就没了，所以排在最后）
+ * 托盘图标上的单击、托盘菜单里的「显示主窗口 / 退出」自动化点不到，留给人手点；R7-CP5（指挥台任务在跑）没进包。
+ *
+ * 纪律同别的积木：只走用户能走的路，CDP 只调读命令（三处例外写明理由：R7 用 PowerShell 给仓库构建的那个实例自己的窗口
+ * 发关闭消息——关窗是系统行为，页内驱动不了；R7-CP2 像用户那样再启动一次程序——单实例唤起是进程间的事；
+ * R5-CG7 在一次性目录里建 git 仓库——那是测试自己的目录）。v0100-pack 例外再加两处：R7-CP4 / R7-CP6 开头把关闭行为
+ * 设置成「每次问我」（命令，为的是不依赖上一次跑完留下的值）。
+ * 绝不碰安装版的进程（只按可执行文件路径找 target\debug 或 target\release 那两个）。
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { escapeRegExp, expect } from "../lib-pw.mjs";
 import {
   enterProjectViaCard, manageMenu, openManage, refreshProjects, removeDisposableProject, restoreChinese, sessionsRoot, settleWorkspace,
@@ -93,28 +106,65 @@ async function enterProject(ctx, { git: wantGit }) {
   return picked;
 }
 
-/** 开发实例（target\debug 那个）的主窗口句柄；找不到就返回 null。只按可执行文件路径认，不碰安装版。 */
-async function devWindow(ctx) {
+/** 本仓库构建出来的那个实例（target\debug 或 target\release）的主窗口情况；找不到就返回 null。
+ *  只按可执行文件路径认，绝不碰安装版。主窗口按窗口类名「Tauri Window」找（隐藏后 Get-Process 的
+ *  MainWindowHandle 是 0，按类名找藏着的也找得到）；顺带带回进程的全部窗口类名——托盘图标在的话里面有「tray_icon_app」。 */
+async function buildWindow(ctx) {
   const script = `
 Add-Type @"
-using System; using System.Runtime.InteropServices;
+using System; using System.Runtime.InteropServices; using System.Text;
 public class W {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
+  public static IntPtr Main(uint pid) {
+    IntPtr found = IntPtr.Zero; IntPtr any = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid) { var c = new StringBuilder(256); GetClassName(h, c, 256); if (c.ToString() == "Tauri Window") { if (IsWindowVisible(h)) { found = h; return false; } if (any == IntPtr.Zero) any = h; } }
+      return true;
+    }, IntPtr.Zero);
+    return found != IntPtr.Zero ? found : any;
+  }
+  public static string Classes(uint pid) {
+    var sb = new StringBuilder();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid) { var c = new StringBuilder(256); GetClassName(h, c, 256); sb.Append(c.ToString()).Append(';'); }
+      return true;
+    }, IntPtr.Zero);
+    return sb.ToString();
+  }
 }
 "@
-$pattern = '*' + [char]92 + 'target' + [char]92 + 'debug' + [char]92 + 'jishu-hub.exe'
-$dev = Get-Process jishu-hub -ErrorAction SilentlyContinue | Where-Object { $_.Path -like $pattern } | Select-Object -First 1
-if (-not $dev) { Write-Output 'none'; exit 0 }
-$h = $dev.MainWindowHandle
-Write-Output ("pid=" + $dev.Id + " hwnd=" + $h.ToInt64() + " visible=" + [W]::IsWindowVisible($h))
+$bs = [char]92
+$patterns = @(('target' + $bs + 'debug'), ('target' + $bs + 'release')) | ForEach-Object { '*' + $bs + $_ + $bs + 'jishu-hub.exe' }
+$builds = @(Get-Process jishu-hub -ErrorAction SilentlyContinue | Where-Object { $p = $_.Path; $patterns | Where-Object { $p -like $_ } })
+if ($builds.Count -eq 0) { Write-Output 'none'; exit 0 }
+# 再启动唤起的那一小会儿会有两份：优先取有主窗口的那份（藏着的也算），不取马上要退的那个
+$pick = $null
+foreach ($c in $builds) { $hh = [W]::Main([uint32]$c.Id); if ($hh -ne [IntPtr]::Zero) { $pick = $c; $h = $hh; break } }
+if (-not $pick) { $pick = $builds[0]; $h = $pick.MainWindowHandle }
+Write-Output ("count=" + $builds.Count + " pid=" + $pick.Id + " hwnd=" + $h.ToInt64() + " visible=" + [W]::IsWindowVisible($h) + " release=" + ($pick.Path -like ('*' + $bs + 'release' + $bs + '*')) + " exe=" + $pick.Path + " classes=" + [W]::Classes([uint32]$pick.Id))
 `;
   const out = await ctx.app.runPowerShell(script).catch(() => "none");
-  const m = /pid=(\d+) hwnd=(\d+) visible=(True|False)/.exec(out);
-  return m ? { pid: Number(m[1]), hwnd: m[2], visible: m[3] === "True" } : null;
+  const m = /count=(\d+) pid=(\d+) hwnd=(\d+) visible=(True|False) release=(True|False) exe=(.*) classes=(.*)/i.exec(out);
+  if (!m) return null;
+  return {
+    count: Number(m[1]),
+    pid: Number(m[2]),
+    hwnd: m[3],
+    visible: m[4] === "True",
+    release: m[5] === "True",
+    exe: m[6].trim(),
+    classes: m[7],
+  };
 }
 
-async function withDevWindow(ctx, hwnd, body) {
+async function withWindow(ctx, hwnd, body) {
   const script = `
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -128,8 +178,18 @@ ${body}
 `;
   return ctx.app.runPowerShell(script);
 }
-const closeDevWindow = (ctx, hwnd) => withDevWindow(ctx, hwnd, `[W]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Write-Output 'posted'`);
-const devWindowVisible = async (ctx, hwnd) => (await withDevWindow(ctx, hwnd, `Write-Output ([W]::IsWindowVisible($h))`)).trim() === "True";
+/** 像用户点窗口的 × 一样给它发关闭消息（不杀进程；拦不拦由产品决定）。 */
+const closeBuildWindow = (ctx, hwnd) => withWindow(ctx, hwnd, `[W]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Write-Output 'posted'`);
+const buildWindowVisible = async (ctx, hwnd) => (await withWindow(ctx, hwnd, `Write-Output ([W]::IsWindowVisible($h))`)).trim() === "True";
+
+/** 窗口缩在托盘里时把它叫回来的办法之一：像用户那样再点一次程序图标（不带调试口参数再启动一次）。
+ *  只有正式构建有单实例：第二份把自己交给已经开着的那个然后退出，原来那个把窗口叫出来。 */
+async function relaunchToShow(ctx, exe) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"));
+  if (process.env.WEBVIEW2_USER_DATA_FOLDER) env.WEBVIEW2_USER_DATA_FOLDER = `${process.env.WEBVIEW2_USER_DATA_FOLDER}-second`;
+  const child = spawn(exe, [], { detached: true, stdio: "ignore", env });
+  child.unref();
+}
 
 /** 思考档位选择器当前显示的文字。 */
 const thinkingLabel = async (page) => (await page.locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]').first().textContent()).replace(/\s+/g, "").trim();
@@ -721,9 +781,9 @@ export const requirement7Cases = [
       if ((await ctx.app.invoke("window_close_behavior_get")) !== "ask") {
         await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" });
       }
-      const win = await devWindow(ctx);
-      if (!win || !win.visible) ctx.skip("找不到开发实例的可见窗口（只认 target\\debug 那个进程）");
-      await closeDevWindow(ctx, win.hwnd);
+      const win = await buildWindow(ctx);
+      if (!win || !win.visible) ctx.skip("找不到仓库构建的可见窗口（只认 target\\debug 或 target\\release 那个进程）");
+      await closeBuildWindow(ctx, win.hwnd);
       await expect(page.locator("[data-close-dialog]")).toBeVisible({ timeout: 10000 });
       await expect(page.getByRole("button", { name: "最小化到托盘" })).toBeEnabled();
       await expect(page.getByRole("button", { name: "直接退出" })).toBeEnabled();
@@ -731,7 +791,7 @@ export const requirement7Cases = [
       await ctx.shot("R7-CG1-首次关闭弹窗");
       await page.getByRole("button", { name: "取消", exact: true }).first().click();
       await expect(page.locator("[data-close-dialog]")).toHaveCount(0, { timeout: 5000 });
-      if (!(await devWindowVisible(ctx, win.hwnd))) throw new Error("点取消后窗口不见了");
+      if (!(await buildWindowVisible(ctx, win.hwnd))) throw new Error("点取消后窗口不见了");
       if ((await ctx.app.invoke("window_close_behavior_get")) !== "ask") throw new Error("点取消不该改设置");
     },
   },
@@ -762,7 +822,7 @@ export const requirement7Cases = [
     },
     restore: async (ctx) => {
       await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" }).catch(() => {});
-      return "关闭行为已调回「每次问我」";
+      return { 还原: "关闭行为已调回「每次问我」" };
     },
   },
   {
@@ -792,9 +852,9 @@ export const requirement7Cases = [
       // 回工作区，真关一次窗口看弹窗
       await page.getByRole("button", { name: /Back to workspace/ }).first().click();
       await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
-      const win = await devWindow(ctx);
-      if (!win || !win.visible) ctx.skip("找不到开发实例的可见窗口（只认 target\\debug 那个进程）");
-      await closeDevWindow(ctx, win.hwnd);
+      const win = await buildWindow(ctx);
+      if (!win || !win.visible) ctx.skip("找不到仓库构建的可见窗口（只认 target\\debug 或 target\\release 那个进程）");
+      await closeBuildWindow(ctx, win.hwnd);
       const dialog = page.locator("[data-close-dialog]");
       await expect(dialog).toBeVisible({ timeout: 10000 });
       const text = (await dialog.textContent()).replace(/\s+/g, " ");
@@ -805,7 +865,7 @@ export const requirement7Cases = [
       await ctx.shot("R7-CG4-英文关闭弹窗");
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(dialog).toHaveCount(0, { timeout: 5000 });
-      if (!(await devWindowVisible(ctx, win.hwnd))) throw new Error("点取消后窗口不见了");
+      if (!(await buildWindowVisible(ctx, win.hwnd))) throw new Error("点取消后窗口不见了");
     },
     restore: async (ctx) => restoreChinese(ctx),
   },
@@ -816,7 +876,7 @@ export const requirement7Cases = [
     steps: "装包后在真实构建上做",
     expect: "见 tests/06 清单",
     needs: "none",
-    run: async (ctx) => ctx.skip("要真实构建（再次启动程序、托盘图标、真退出）——开发实例上不跑；装包后的直启冒烟再做"),
+    run: async (ctx) => ctx.skip("这几条要在真实构建上跑：装包后直启正式构建，跑场景包 v0100-pack（R7-CP1 ~ CP4、CP6）；托盘图标上的单击与托盘菜单留给人手点"),
   },
   {
     id: "R7-CG3",
@@ -844,6 +904,188 @@ export const requirement7Cases = [
       if (!(await ctx.app.turnActive())) ctx.warn?.("点「继续等待」后回合已经不在了（可能是模型数得快）——这条没验到「不打断」");
       await ctx.app.waitTurn({ budgetMs: 240000 });
       if (!(await ctx.app.composer().isVisible())) throw new Error("回合结束后页面不在了");
+    },
+  },
+];
+
+// ── 需求7 直启冒烟（真实构建）──
+//
+// 场景包 v0100-pack：装包后用 `WEBVIEW2_USER_DATA_FOLDER=<临时目录> node scripts/e2e/start.mjs --exe <target/release/jishu-hub.exe>`
+// 直启正式构建再跑。五条按顺序跑、后一条接着前一条的状态；最后一条跑完应用就退出了。
+// 托盘图标上的单击、托盘菜单里的「显示主窗口 / 退出」自动化点不到（系统托盘不在页面里），留给人手点。
+
+/** 关闭行为设置的落盘值（只读 state.json）：应用退出以后读不回命令，只能看文件。 */
+function storedCloseBehavior() {
+  try {
+    const raw = fs.readFileSync(path.join(os.homedir(), ".jishu-hub", "state.json"), "utf8");
+    return JSON.parse(raw).close_behavior ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
+export const requirement7PackCases = [
+  {
+    id: "R7-CP1",
+    name: "首次关闭选「最小化到托盘」+「记住」→ 窗口隐藏、托盘图标建出来、设置变成托盘",
+    feature: "关闭到托盘",
+    steps: "确认设置是「每次问我」→ 给窗口发关闭消息 → 弹窗里（「记住」勾着）点「最小化到托盘」→ 看窗口 / 进程 / 托盘 / 设置",
+    expect: "窗口不可见、进程还是原来那一个；进程里多出托盘图标对象（窗口类 tray_icon_app）；设置是 tray",
+    needs: "build",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const get = () => ctx.app.invoke("window_close_behavior_get");
+      if ((await get()) !== "ask") await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" });
+      const win = await buildWindow(ctx);
+      if (!win || !win.visible) ctx.skip("找不到仓库构建的可见窗口");
+      if (win.classes.includes("tray_icon_app")) ctx.warn?.("还没隐藏就已经有托盘图标对象了——预期是首次隐藏时才建");
+      await closeBuildWindow(ctx, win.hwnd);
+      const dialog = page.locator("[data-close-dialog]");
+      await expect(dialog).toBeVisible({ timeout: 10000 });
+      expect(await page.locator("[data-close-remember]").isChecked()).toBe(true);
+      await ctx.shot("R7-CP1-首次关闭弹窗");
+      await dialog.getByRole("button", { name: "最小化到托盘", exact: true }).click();
+      await expect(dialog).toHaveCount(0, { timeout: 8000 });
+      await expect.poll(async () => (await buildWindow(ctx))?.visible, { timeout: 10000 }).toBe(false);
+      const after = await buildWindow(ctx);
+      if (after.count !== 1 || after.pid !== win.pid) {
+        throw new Error(`窗口隐藏后进程变了：之前 ${win.pid}，现在 ${after.pid}（共 ${after.count} 个）`);
+      }
+      if (!after.classes.includes("tray_icon_app")) throw new Error(`窗口藏了，但进程里没有托盘图标对象（窗口类名：${after.classes.slice(0, 200)}）`);
+      if ((await get()) !== "tray") throw new Error("勾着「记住」选了托盘，设置却不是 tray");
+    },
+  },
+  {
+    id: "R7-CP2",
+    name: "窗口缩在托盘里时再点一次程序图标 → 窗口回来，没有第二个实例",
+    feature: "关闭到托盘",
+    steps: "（接着上一条，窗口藏着）→ 像用户那样再启动一次程序 → 等窗口可见 → 数仓库构建的进程",
+    expect: "窗口可见、页面还能操作；仓库构建的进程只有一个，还是原来那个",
+    needs: "build",
+    run: async (ctx) => {
+      const before = await buildWindow(ctx);
+      if (!before) ctx.skip("找不到仓库构建的实例");
+      if (before.visible) ctx.skip("窗口现在是可见的——这条要接着 R7-CP1（窗口已缩进托盘）跑");
+      if (!before.release) ctx.skip("单实例插件只在正式构建里注册——开发实例上再启动会开出第二个实例，不跑");
+      await relaunchToShow(ctx, before.exe);
+      await expect.poll(async () => (await buildWindow(ctx))?.visible, { timeout: 30000 }).toBe(true);
+      // 第二份把自己交出去之后要过一会儿才退：等它退干净再数
+      await expect.poll(async () => (await buildWindow(ctx))?.count, { timeout: 15000 }).toBe(1);
+      const after = await buildWindow(ctx);
+      if (after.pid !== before.pid) throw new Error(`再启动后换了一个进程：之前 ${before.pid}，现在 ${after.pid}`);
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 15000 });
+    },
+  },
+  {
+    id: "R7-CP3",
+    name: "记住生效：再点关闭不弹窗、直接藏进托盘",
+    feature: "关闭到托盘",
+    steps: "（设置是托盘、窗口可见）→ 给窗口发关闭消息 → 看有没有弹窗、窗口可不可见",
+    expect: "没有弹窗；窗口隐藏；进程还是那一个",
+    needs: "build",
+    run: async (ctx) => {
+      const { page } = ctx;
+      if ((await ctx.app.invoke("window_close_behavior_get")) !== "tray") ctx.skip("设置不是「最小化到托盘」——要接着 R7-CP1 / R7-CP2 跑");
+      const win = await buildWindow(ctx);
+      if (!win || !win.visible) ctx.skip("窗口不可见——要接着 R7-CP2 跑");
+      await closeBuildWindow(ctx, win.hwnd);
+      await sleep(1500);
+      if ((await page.locator("[data-close-dialog]").count()) !== 0) throw new Error("设置已经是托盘，点关闭还弹窗");
+      await expect.poll(async () => (await buildWindow(ctx))?.visible, { timeout: 10000 }).toBe(false);
+      const after = await buildWindow(ctx);
+      if (after.count !== 1 || after.pid !== win.pid) throw new Error(`再关一次后进程变了：之前 ${win.pid}，现在 ${after.pid}`);
+    },
+  },
+  {
+    id: "R7-CP4",
+    name: "设置改「直接退出」→ 回合在跑时点关闭走退出确认 → 继续等待 → 设置调回（要模型）",
+    feature: "退出保护",
+    steps: "窗口藏着就再启动一次叫回来 → 管理 → 外观 → 窗口组选「直接退出」→ 回工作区新对话发一条慢消息 → 回合进行中点关闭 → 看退出确认弹窗 → 点「继续等待」→ 等回合结束 → 把设置调回「每次问我」",
+    expect: "设置 quit 时点关闭不弹首次关闭弹窗、直接走退出确认；清单里有在跑的；继续等待后窗口在、回合没断；结束时设置是 ask",
+    needs: "model",
+    timeoutMs: 600000,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const get = () => ctx.app.invoke("window_close_behavior_get");
+      let win = await buildWindow(ctx);
+      if (!win) ctx.skip("找不到仓库构建的实例");
+      if (!win.visible) {
+        if (!win.release) ctx.skip("窗口藏着、又是开发实例（没有单实例）——叫不回来");
+        await relaunchToShow(ctx, win.exe);
+        await expect.poll(async () => (await buildWindow(ctx))?.visible, { timeout: 30000 }).toBe(true);
+      }
+      await openManage(ctx);
+      await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
+      await page.locator("[data-close-behavior-setting]").getByRole("radio", { name: "直接退出" }).check();
+      await expect.poll(get, { timeout: 8000 }).toBe("quit");
+      await page.getByRole("button", { name: "返回工作区", exact: true }).first().click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
+      await ctx.app.closeGuideCards();
+      await ctx.app.newConversation();
+      await ctx.app.send(`不要调用任何工具。从 1 数到 600，每行一个数字，只输出数字。${Date.now().toString().slice(-6)}`);
+      if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
+      win = await buildWindow(ctx);
+      await closeBuildWindow(ctx, win.hwnd);
+      await expect(page.locator("[data-quit-dialog]")).toBeVisible({ timeout: 10000 });
+      if ((await page.locator("[data-close-dialog]").count()) !== 0) throw new Error("设置是「直接退出」，点关闭还弹了首次关闭弹窗");
+      const items = await page.locator("[data-quit-dialog] [data-quit-items] li").allTextContents();
+      if (!items.length) throw new Error("退出确认弹窗里没列出任何在跑的东西");
+      await ctx.shot("R7-CP4-设置退出时的确认弹窗");
+      await page.getByRole("button", { name: "继续等待", exact: true }).click();
+      await expect(page.locator("[data-quit-dialog]")).toHaveCount(0, { timeout: 5000 });
+      if (!(await buildWindowVisible(ctx, win.hwnd))) throw new Error("点「继续等待」后窗口不见了");
+      if (!(await ctx.app.turnActive())) ctx.warn?.("点「继续等待」后回合已经不在了（可能是模型数得快）——这条没验到「不打断」");
+      await ctx.app.waitTurn({ budgetMs: 240000 });
+      // 调回「每次问我」——经界面，和用户改设置是同一条路
+      await openManage(ctx);
+      await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
+      await page.locator("[data-close-behavior-setting]").getByRole("radio", { name: "每次问我" }).check();
+      await expect.poll(get, { timeout: 8000 }).toBe("ask");
+    },
+    restore: async (ctx) => {
+      // 中途失败时也要调回：「直接退出」留在用户的状态里，下次点关闭就不问他了
+      await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" }).catch(() => {});
+      return { 还原: "关闭行为已调回「每次问我」" };
+    },
+  },
+  {
+    id: "R7-CP6",
+    name: "没有在跑的：弹窗里不勾「记住」点「直接退出」→ 不弹退出确认，程序退出",
+    feature: "退出保护",
+    steps: "确认设置是「每次问我」、没有回合在跑 → 给窗口发关闭消息 → 弹窗里取消勾选「记住」→ 点「直接退出」→ 看有没有退出确认弹窗、进程在不在",
+    expect: "没有退出确认弹窗；进程在 20 秒内退出；设置没被改（落盘值与退出前相同）",
+    needs: "build",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      if ((await ctx.app.invoke("window_close_behavior_get")) !== "ask") await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" });
+      if (await ctx.app.turnActive()) ctx.skip("有回合在跑——这条验的是「没有在跑的直接退」");
+      const win = await buildWindow(ctx);
+      if (!win || !win.visible) ctx.skip("找不到仓库构建的可见窗口");
+      const storedBefore = storedCloseBehavior();
+      await closeBuildWindow(ctx, win.hwnd);
+      const dialog = page.locator("[data-close-dialog]");
+      await expect(dialog).toBeVisible({ timeout: 10000 });
+      await ctx.shot("R7-CP6-直接退出前");
+      await page.locator("[data-close-remember]").uncheck();
+      await dialog.getByRole("button", { name: "直接退出", exact: true }).click();
+      // 程序退出后页面就没了：数进程只走 PowerShell（不经过应用），弹窗在页面还在的每一刻看一眼
+      let sawQuitDialog = false;
+      const deadline = Date.now() + 20000;
+      let left = await buildWindow(ctx);
+      while (left && left.pid === win.pid && Date.now() < deadline) {
+        sawQuitDialog ||= (await page.locator("[data-quit-dialog]").count().catch(() => 0)) > 0;
+        await sleep(300);
+        left = await buildWindow(ctx);
+      }
+      if (left && left.pid === win.pid) throw new Error(`点了「直接退出」20 秒后进程 ${win.pid} 还在`);
+      if (sawQuitDialog) throw new Error("没有在跑的，点「直接退出」还弹了退出确认");
+      const storedAfter = storedCloseBehavior();
+      if (storedBefore !== undefined && storedAfter !== storedBefore) {
+        throw new Error(`没勾「记住」，落盘的关闭行为却从 ${storedBefore} 变成了 ${storedAfter}`);
+      }
     },
   },
 ];

@@ -49,7 +49,7 @@ import { approvalCases } from "./blocks/approval.mjs";
 import { commandCenterFeedbackCases } from "./blocks/command-center-feedback.mjs";
 import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } from "./blocks/memory.mjs";
 import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
-import { requirement5Cases, requirement6Cases, requirement7Cases } from "./blocks/v0100-experience.mjs";
+import { requirement5Cases, requirement6Cases, requirement7Cases, requirement7PackCases } from "./blocks/v0100-experience.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -122,6 +122,11 @@ export const SUITES = {
     name: "需求5/6/7·真实路径",
     desc: "v0.10.0 需求5 / 6 / 7 需要模型的三条：临时仓库里切分支 / 新建分支（项目用 jishu-cli 真实登记，占一点模型用量，用例收尾移除）、A 会话选高档位后新开 B 仍是模型默认、回合在跑时请求退出的确认弹窗。各发一到两条很短的消息",
     cases: [...requirement5Cases, ...requirement6Cases, ...requirement7Cases].filter((c) => c.needs === "model"),
+  },
+  "v0100-pack": {
+    name: "需求7·直启冒烟",
+    desc: "v0.10.0 需求7 要真实构建的五条：装包后直启正式构建再跑（WEBVIEW2_USER_DATA_FOLDER=<仓库外的临时目录> node scripts/e2e/start.mjs --exe src-tauri/target/release/jishu-hub.exe）。按顺序跑、后一条接着前一条的状态：首次关闭选托盘并记住 → 缩在托盘时再启动一次把窗口叫回来（单实例）→ 记住生效直接进托盘 → 设置「直接退出」后回合在跑时点关闭走退出确认（要模型，新对话发一条数数的慢消息）→ 不勾「记住」点「直接退出」程序退出。最后一条跑完应用就退出了；托盘图标上的单击、托盘菜单留给人手点。开发实例上第二条跳过",
+    cases: requirement7PackCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
