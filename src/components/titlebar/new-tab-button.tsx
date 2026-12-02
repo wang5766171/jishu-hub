@@ -98,7 +98,11 @@ export function NewTabButton({
             aria-label={t("titlebar.newTab")}
             onDoubleClick={(e) => e.stopPropagation()}
             style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-            className="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground transition-fast hover:bg-accent/40 hover:text-foreground"
+            // 和标签在同一条水平线上（用户 2026-12-03：「高度没有居中」）：外层是 items-end，标签贴着标题栏底边排——
+            // 固定标签 32 像素高（文字中心离底边 16）、当前标签 36 像素高（文字中心离底边 18）。按钮自己 24 像素高，
+            // 贴底边再留 5 像素：中心离底边 17，正落在两种标签的文字中心之间（各差 1 像素）。
+            // 以前是 self-center——按整条标题栏的高度居中，比标签文字高出一截。
+            className="mb-[5px] flex h-6 w-6 shrink-0 items-center justify-center self-end rounded-md text-muted-foreground transition-fast hover:bg-accent/40 hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={2.3} />
           </button>

@@ -134,4 +134,15 @@ describe("标签栏「新标签」按钮（需求5 第 7 条）", () => {
     expect(screen.getByText("添加项目")).toBeInTheDocument();
     expect(onEnterProject).not.toHaveBeenCalled();
   });
+
+  it("CU-8f「+」和标签在同一条水平线上：贴着标题栏底边再留 5 像素（正落在固定标签与当前标签的文字中心之间），不按整条标题栏居中", () => {
+    mount();
+    const button = document.querySelector("[data-tab-new]") as HTMLElement;
+    // 标签栏外层是 items-end：标签贴底边排——固定标签 32 像素高（文字中心离底边 16）、当前标签 36 像素高（离底边 18）。
+    // 「+」自己是 24 像素高：贴底边 + 下边距 5 像素 → 中心离底边 17，和两种标签的文字中心各差 1 像素。
+    expect(button.className).toMatch(/\bh-6\b/);
+    expect(button.className).toMatch(/\bself-end\b/);
+    expect(button.className).toMatch(/\bmb-\[5px\]/);
+    expect(button.className).not.toMatch(/\bself-center\b/);
+  });
 });
