@@ -30,7 +30,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { expect } from "../lib-pw.mjs";
+import { escapeRegExp, expect } from "../lib-pw.mjs";
 import {
   enterProjectViaCard, manageMenu, openManage, refreshProjects, removeDisposableProject, restoreChinese, sessionsRoot, settleWorkspace,
   switchToEnglish,
@@ -137,6 +137,15 @@ const thinkingLabel = async (page) => (await page.locator('button[aria-label="�
 /** 读某个会话自己记录里的档位（只读命令）。 */
 const readLevel = async (ctx, sessionId) =>
   ctx.app.invoke("session_thinking_level", { agentId: await ctx.app.chatAgentId(), sessionId });
+
+/** 会话头的完整会话号。短号只有 8 位、相近时间建的会话会重复（测试连着建会话时常见）——
+ *  同短号的几个里按会话头的标题认；认不出退回第一个。 */
+async function fullIdOf(ctx, header, enc) {
+  const sessions =
+    (await ctx.app.invoke("list_sessions", { agentId: await ctx.app.chatAgentId(), encodedName: enc }).catch(() => [])) || [];
+  const same = sessions.filter((s) => s.id.startsWith(header.id));
+  return (same.find((s) => (s.display_name || "") === header.title) ?? same[0])?.id ?? null;
+}
 
 // ── 需求5 会话页体验补强 ──
 
@@ -523,14 +532,17 @@ export const requirement6Cases = [
       const names = { off: "关闭", minimal: "极简", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最大" };
       let distinct = new Set();
       for (const title of titles.slice(0, 5)) {
-        await ctx.app.openSession({ title });
+        // 同名会话可能有好几个（测试留下的「收到」…）：点第一个以这个标题开头的行，后面按会话头核对是哪一个
+        const row = ctx.app.sidebar().getByRole("button", { name: new RegExp("^" + escapeRegExp(title)) }).first();
+        await row.click();
         await sleep(900);
         const header = await ctx.app.sessionHeader();
-        const fullId = await ctx.app.sessionFullId(header.id, plain.enc).catch(() => null);
+        if (!header || !header.title.startsWith(title.slice(0, 6))) throw new Error(`点了「${title}」，会话头却是「${header?.title ?? "(无)"}」`);
+        const fullId = await fullIdOf(ctx, header, plain.enc);
         const level = fullId ? await readLevel(ctx, fullId) : null;
         const label = await thinkingLabel(ctx.page);
         const want = level ? names[level] ?? level : "默认";
-        if (label !== want) throw new Error(`会话「${title.slice(0, 12)}」界面显示「${label}」，它自己的档位是「${want}」`);
+        if (label !== want) throw new Error(`会话「${header.title.slice(0, 12)}」界面显示「${label}」，它自己的档位是「${want}」`);
         distinct.add(want);
       }
       await ctx.app.newConversation();
@@ -571,6 +583,38 @@ export const requirement6Cases = [
     },
   },
   {
+    id: "R6-CG7",
+    name: "英文态走查：关闭确认弹窗全英文（只点取消，不改任何开关；结束切回中文）",
+    feature: "i18n",
+    steps: "切英文 → 管理 → 插件中心 → 点「工具审批」开关 → 看确认弹窗 → 点取消 → 看开关没变",
+    expect: "弹窗的标题句式、说明、两个按钮全是英文（卡名来自后端清单，是中文名，引号里原样带出）；取消后开关仍是开",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await switchToEnglish(ctx);
+      await page.getByRole("button", { name: /^Plugins/ }).first().click();
+      await sleep(900);
+      const card = page.locator('[data-plugin-card="hub-ext.tool-approval"]');
+      await expect(card).toBeVisible({ timeout: 10000 });
+      await expect(card.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+      await card.getByRole("switch").click();
+      const dialog = page.getByRole("alertdialog").or(page.getByRole("dialog")).first();
+      await expect(dialog).toBeVisible({ timeout: 5000 });
+      const text = (await dialog.textContent()).replace(/\s+/g, " ");
+      // 引号里是后端清单给的卡名（中文），不算界面文字
+      const chrome = text.replace(/“[^”]*”/g, "“”");
+      for (const word of ["Turn off “”?", "Safety extension", "Turn off anyway", "Cancel"]) {
+        if (!chrome.includes(word)) throw new Error(`确认弹窗里没有「${word}」：${text.slice(0, 200)}`);
+      }
+      if (/[\u4e00-\u9fff]/.test(chrome)) throw new Error(`确认弹窗的界面文字里有中文：${chrome.slice(0, 200)}`);
+      await ctx.shot("R6-CG7-英文关闭确认");
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(dialog).toBeHidden({ timeout: 5000 });
+      await expect(card.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    },
+    restore: async (ctx) => restoreChinese(ctx),
+  },
+  {
     id: "R6-CG4",
     name: "关闭安全类有提示 / 关闭后入口消失 / 再开恢复 / 重启仍关（CG-4 ~ CG-6、CP-1）",
     feature: "扩展可关闭",
@@ -595,7 +639,7 @@ export const requirement6Cases = [
       const encoded = plain.enc;
       const levelOf = async () => {
         const header = await ctx.app.sessionHeader();
-        const fullId = await ctx.app.sessionFullId(header.id, encoded);
+        const fullId = await fullIdOf(ctx, header, encoded);
         for (let i = 0; i < 20 && !(await readLevel(ctx, fullId)); i++) await sleep(500);
         return readLevel(ctx, fullId);
       };
