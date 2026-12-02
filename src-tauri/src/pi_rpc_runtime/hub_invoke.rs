@@ -33,6 +33,11 @@ pub(crate) fn handle_hub_invoke(
         // （外链 CSS/JS、HMR 均由 dev server 提供；单文件 srcDoc 预览必然丢样
         // 式——用户实测 agent 被迫内联资源）。仅放行本机回环地址。
         "plugin_preview_html" => {
+            // v0.10.0 需求6-B：用户关了「HTML 预览」插件后不再打开面板——关着的新会话里
+            // 扩展本就不装载，这里兜住关之前就已经起着的会话。
+            if !crate::extension_deploy::is_bundled_extension_enabled("html-preview") {
+                return Err("「HTML 预览」插件已关闭，无法打开预览（在插件中心重新打开即可）".to_string());
+            }
             let session_id = params
                 .get("session_id")
                 .and_then(|v| v.as_str())

@@ -77,29 +77,121 @@ fn ensure_extension_in(agent_dir: &Path, rel_path: &str, source: &str) {
     register_extension_in_settings(agent_dir, rel_path);
 }
 
-/// v0.9.3 需求22 P1：逐次工具审批扩展（自 pi 内置迁主仓部署，零 fork）。
-/// 在 Hub setup hook 调用，每次启动自动确保。
-pub fn ensure_jishu_tool_approval_extension() {
+// ── v0.10.0 需求6-B：随包单文件扩展进插件体系（有稳定 id，能关）──
+//
+// 用户原话：「扩展支持关闭，尤其是内置的扩展，现在只能开着，没法关闭」。
+// 此前这几件每次启动都被强制补装，插件中心里也没有它们的开关。现在每件在
+// 插件中心有一张卡（id 见下），开关走和别的插件同一套禁用集（plugins.json）：
+// 关了 → 启动不再补装，settings.json 里的注册摘掉（正在生效的也停）；
+// 再开 → 下次启动 / 启停时补装并注册。
+
+/// 一件随包分发的单文件 pi 扩展。
+pub(crate) struct BundledExtension {
+    /// 插件中心的 id（plugins.json 禁用集记的就是它；不随版本变）。
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub description: &'static str,
+    /// `settings.json` `extensions` 数组里的路径。
+    pub rel_path: &'static str,
+    pub source: &'static str,
+}
+
+pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 5] = [
+    BundledExtension {
+        id: "hub-ext.tool-approval",
+        display_name: "工具审批",
+        description: "智能体每执行一次工具前弹出确认（安全类：关了就不再逐次确认）",
+        rel_path: "extensions/jishu-tool-approval.ts",
+        source: JISHU_TOOL_APPROVAL_EXTENSION_TS,
+    },
+    BundledExtension {
+        id: "hub-ext.batch-guard",
+        display_name: "批量守卫",
+        description: "一次执行大批工具前拦一下，防止误伤（安全类）",
+        rel_path: "extensions/jishu-batch-guard.ts",
+        source: JISHU_BATCH_GUARD_EXTENSION_TS,
+    },
+    BundledExtension {
+        id: "hub-ext.session-context",
+        display_name: "会话上下文",
+        description: "每轮把当前会话号与产物引用格式告诉智能体",
+        rel_path: "extensions/session-context.ts",
+        source: SESSION_CONTEXT_EXTENSION_TS,
+    },
+    // html-preview 不另设 hub-ext id：右侧预览面板（会话插件 html-preview）和
+    // 这个给智能体用的 preview_html 工具是同一个插件的两半，共用插件 id 的开关。
+    BundledExtension {
+        id: "html-preview",
+        display_name: "HTML 预览",
+        description: "智能体把 HTML 文件渲染到右侧预览面板的工具",
+        rel_path: "extensions/html-preview.ts",
+        source: HTML_PREVIEW_EXTENSION_TS,
+    },
+    BundledExtension {
+        id: "hub-ext.plugin-invoke",
+        display_name: "插件工具调用",
+        description: "让智能体能调用插件提供的工具（关了以后插件工具都调不到）",
+        rel_path: "extensions/plugin-invoke.ts",
+        source: PLUGIN_INVOKE_EXTENSION_TS,
+    },
+];
+
+pub(crate) fn bundled_extension(id: &str) -> Option<&'static BundledExtension> {
+    BUNDLED_EXTENSIONS.iter().find(|ext| ext.id == id)
+}
+
+/// 只在本模块里另起 id 的那几件（html-preview 复用已有插件 id，插件中心本来就有它的卡）。
+pub(crate) fn own_bundled_extension_ids() -> impl Iterator<Item = &'static str> {
+    BUNDLED_EXTENSIONS
+        .iter()
+        .filter(|ext| ext.id.starts_with("hub-ext."))
+        .map(|ext| ext.id)
+}
+
+pub(crate) fn is_bundled_extension_enabled(id: &str) -> bool {
+    !crate::agent::plugin::load_plugin_config()
+        .disabled
+        .iter()
+        .any(|x| x == id)
+}
+
+/// 把一件随包扩展对齐到它的开关：开着 → 部署 + 注册；关着 → 不补装，并摘掉注册
+/// （已经装过的文件留着不删——没注册就不会被装载，再开时也不用重写）。
+fn sync_extension_state(agent_dir: &Path, ext: &BundledExtension, enabled: bool) {
+    if enabled {
+        ensure_extension_in(agent_dir, ext.rel_path, ext.source);
+    } else {
+        unregister_extension_from_settings(agent_dir, ext.rel_path);
+    }
+}
+
+/// 按禁用集对齐一件随包扩展（启动钩子与插件启停后调用，幂等）。
+pub fn sync_bundled_extension(id: &str) {
+    let Some(ext) = bundled_extension(id) else {
+        return;
+    };
     let Ok(agent_dir) = jishu_agent_dir() else {
         return;
     };
-    ensure_extension_in(
-        &agent_dir,
-        "extensions/jishu-tool-approval.ts",
-        JISHU_TOOL_APPROVAL_EXTENSION_TS,
-    );
+    sync_extension_state(&agent_dir, ext, is_bundled_extension_enabled(id));
+}
+
+/// 全部对齐一遍。
+pub fn sync_bundled_extensions() {
+    for ext in &BUNDLED_EXTENSIONS {
+        sync_bundled_extension(ext.id);
+    }
+}
+
+/// v0.9.3 需求22 P1：逐次工具审批扩展（自 pi 内置迁主仓部署，零 fork）。
+/// 在 Hub setup hook 调用，每次启动自动确保；v0.10.0 需求6-B 起用户关了就不补。
+pub fn ensure_jishu_tool_approval_extension() {
+    sync_bundled_extension("hub-ext.tool-approval");
 }
 
 /// v0.9.3 需求22 P2：工具批次守卫扩展（自 pi harness 内置迁主仓部署，零 fork）。
 pub fn ensure_jishu_batch_guard_extension() {
-    let Ok(agent_dir) = jishu_agent_dir() else {
-        return;
-    };
-    ensure_extension_in(
-        &agent_dir,
-        "extensions/jishu-batch-guard.ts",
-        JISHU_BATCH_GUARD_EXTENSION_TS,
-    );
+    sync_bundled_extension("hub-ext.batch-guard");
 }
 
 /// v0.9.5 需求5：settings.json extensions 数组幂等移除 `rel_path`（register
@@ -339,41 +431,20 @@ fn ensure_subagents_runtime_config_in(agent_dir: &Path) {
 /// system prompt（每轮），取代往 user message 拼提示词的旧做法（避免污染
 /// 会话列表名/内容/搜索）。
 pub fn ensure_session_context_extension() {
-    let Ok(agent_dir) = jishu_agent_dir() else {
-        return;
-    };
-    ensure_extension_in(
-        &agent_dir,
-        "extensions/session-context.ts",
-        SESSION_CONTEXT_EXTENSION_TS,
-    );
+    sync_bundled_extension("hub-ext.session-context");
 }
 
 /// 自动部署 `html-preview` 扩展（v0.9.2 测试期）：注册 preview_html 工具，
 /// agent 开发 HTML 页面后可主动调用，把文件渲染到 Hub 右侧预览面板。
 pub fn ensure_html_preview_extension() {
-    let Ok(agent_dir) = jishu_agent_dir() else {
-        return;
-    };
-    ensure_extension_in(
-        &agent_dir,
-        "extensions/html-preview.ts",
-        HTML_PREVIEW_EXTENSION_TS,
-    );
+    sync_bundled_extension("html-preview");
 }
 
 /// v0.9.5 需求1（原需求26）6b：通用 plugin-invoke 扩展部署（幂等）——读取
 /// hub 物化的 agent-tools.json 动态注册 agent 工具（扩展文件静态，声明数据
 /// 运行时读；启停联动经 materialize_agent_tools 刷新物化面）。
 pub fn ensure_plugin_invoke_extension() {
-    let Ok(agent_dir) = jishu_agent_dir() else {
-        return;
-    };
-    ensure_extension_in(
-        &agent_dir,
-        "extensions/plugin-invoke.ts",
-        PLUGIN_INVOKE_EXTENSION_TS,
-    );
+    sync_bundled_extension("hub-ext.plugin-invoke");
 }
 
 #[cfg(test)]
@@ -533,6 +604,56 @@ mod tests {
             "二次执行不改写 settings.json"
         );
         assert_eq!(settings_extensions(&dir).len(), bundled.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 登记表本身（v0.10.0 需求6-B）：id 稳定且唯一、路径互不相同、源码非空；
+    /// html-preview 复用已有插件 id，其余四件是自己的 hub-ext id。
+    #[test]
+    fn bundled_extension_registry_is_consistent() {
+        let mut ids = std::collections::HashSet::new();
+        let mut paths = std::collections::HashSet::new();
+        for ext in &BUNDLED_EXTENSIONS {
+            assert!(ids.insert(ext.id), "id 重复：{}", ext.id);
+            assert!(paths.insert(ext.rel_path), "路径重复：{}", ext.rel_path);
+            assert!(!ext.source.trim().is_empty(), "{} 内嵌源为空", ext.id);
+            assert!(!ext.display_name.trim().is_empty());
+            assert!(!ext.description.trim().is_empty());
+        }
+        assert!(bundled_extension("html-preview").is_some());
+        assert_eq!(own_bundled_extension_ids().count(), 4);
+        assert!(bundled_extension("hub-ext.nope").is_none());
+    }
+
+    /// v0.10.0 需求6-B（CU-5）：用户关了的随包扩展——没装过的不补装、不注册；
+    /// 装过的把注册摘掉（文件留着）；再开回来补装并注册；同批里开着的照常。
+    #[test]
+    fn disabled_bundled_extension_is_not_deployed_or_registered() {
+        let dir = ext_test_dir("bundled-off");
+        let approval = bundled_extension("hub-ext.tool-approval").unwrap();
+        let context = bundled_extension("hub-ext.session-context").unwrap();
+        // 关着：不补装、不注册
+        sync_extension_state(&dir, approval, false);
+        assert!(!dir.join(approval.rel_path).exists());
+        assert!(!dir.join("settings.json").exists(), "关着的扩展不该凭空建出 settings.json");
+        // 同一批里开着的照常
+        sync_extension_state(&dir, context, true);
+        assert!(dir.join(context.rel_path).exists());
+        assert!(settings_extensions(&dir).contains(&context.rel_path.to_string()));
+        // 开过一次（已部署已注册）再关：文件留着，注册摘掉，别的扩展的注册不动
+        sync_extension_state(&dir, approval, true);
+        assert!(settings_extensions(&dir).contains(&approval.rel_path.to_string()));
+        sync_extension_state(&dir, approval, false);
+        assert!(dir.join(approval.rel_path).exists());
+        assert!(!settings_extensions(&dir).contains(&approval.rel_path.to_string()));
+        assert!(
+            settings_extensions(&dir).contains(&context.rel_path.to_string()),
+            "别的扩展的注册不该被摘"
+        );
+        // 再开：注册回来
+        sync_extension_state(&dir, approval, true);
+        assert!(settings_extensions(&dir).contains(&approval.rel_path.to_string()));
+        assert_eq!(settings_extensions(&dir).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

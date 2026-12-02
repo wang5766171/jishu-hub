@@ -354,6 +354,8 @@ impl AgentRegistry {
         // map——无 agent 实现；启停与 agent/tool 插件共用 plugins.json）。
         let mut plugins = plugins;
         plugins.extend(plugin::session_plugin_descriptors(&disabled));
+        // v0.10.0 需求6-B：随包单文件扩展也进清单（带开关的卡）。
+        plugins.extend(plugin::bundled_extension_descriptors(&disabled));
         // v0.9.3 需求13 C1：组合式插件（manifest 驱动，前端引擎装配）。
         // v0.9.5 需求5 测试期修复：按 id 去重——内置会话描述符与部署组合
         // 清单可能同 id（session.mermaid-render 双注册，插件中心渲染重复

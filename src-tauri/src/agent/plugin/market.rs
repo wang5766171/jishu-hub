@@ -2,8 +2,9 @@
 //! 默认安装集收敛的权威模块。
 //!
 //! - `curated.json`（include_str 内嵌）同时驱动：市场精选列表、required
-//!   20 件默认安装集（`ensure_*` 收敛的物化范围、`plugin_set_enabled`
-//!   的拒绝禁用名单）、需求4 首启场景推荐（`scenes[]`）。
+//!   20 件默认安装集（`ensure_*` 收敛的物化范围；v0.10.0 需求6-B 起不再是
+//!   「拒绝禁用名单」——默认安装集里的件也能在插件中心关掉，只有核心引擎不可关）、
+//!   需求4 首启场景推荐（`scenes[]`）。
 //! - 安装/卸载按 kind 分派：composed（+theme）/ agent（agents 清单形态）/
 //!   pi-package（toml + npm 包）/ builtin-ts（编译内置，启停即装卸）。
 //! - 「不落盘 = 不装」：非必需件默认不物化——不出现在 plugin_list，市场

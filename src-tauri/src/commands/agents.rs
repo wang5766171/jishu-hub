@@ -101,6 +101,9 @@ fn rebuild_registry(app: &tauri::AppHandle, state: &tauri::State<'_, Mutex<AppSt
     // 需求4 D4-8：扩展统一登记簿随插件/启停/装卸变化对账（注册面∪
     // [[adapt]] 关系表∪级联停用——索引层，失败不阻断装载）。
     crate::agent::extensions_db::sync_all();
+    // v0.10.0 需求6-B：随包单文件扩展随启停对齐（关了摘注册、开了补装并注册）。
+    // 对新起的会话生效；正在跑的会话进程里已经装载的，到它下次启动才变。
+    crate::extension_deploy::sync_bundled_extensions();
 }
 
 /// 启停插件并热生效（core 插件拒绝；写 plugins.json 持久化；agent 与 tool
@@ -333,7 +336,11 @@ fn session_tool_entries(
         }
     }
     // 需求7 补充四：混合件 [[agent-tool]] 进挂载清单（插件级聚合）。
-    list.extend(agent_tool_session_entries(selected));
+    // v0.10.0 需求6-B：用户关了「插件工具调用」扩展后，智能体调不到插件工具——
+    // 清单里也不再列（列出来点上去也没用）。
+    if crate::extension_deploy::is_bundled_extension_enabled("hub-ext.plugin-invoke") {
+        list.extend(agent_tool_session_entries(selected));
+    }
 
     list
 }

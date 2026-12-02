@@ -383,6 +383,8 @@ fn known_plugin_ids() -> HashSet<String> {
     for (id, _manifest) in composed_session_manifests() {
         ids.insert(id);
     }
+    // v0.10.0 需求6-B：随包单文件扩展（hub-ext.*）进了插件体系，启停同走本通道。
+    ids.extend(crate::extension_deploy::own_bundled_extension_ids().map(str::to_string));
     ids
 }
 
@@ -399,6 +401,10 @@ fn plugin_display_name(id: &str) -> String {
         .find(|(pid, _)| *pid == id)
     {
         return (*name).to_string();
+    }
+    // v0.10.0 需求6-B：随包单文件扩展的登记名。
+    if let Some(ext) = crate::extension_deploy::bundled_extension(id) {
+        return ext.display_name.to_string();
     }
     if let Some(entry) = market::market_list_curated(None)
         .into_iter()
@@ -547,19 +553,45 @@ pub fn session_plugin_descriptors(disabled: &HashSet<String>) -> Vec<PluginDescr
         .collect()
 }
 
+/// v0.10.0 需求6-B：随包单文件扩展的描述符（纯函数，可测）——插件中心里给它们
+/// 一张带开关的卡。按「工具插件 + 系统件 + 核心引擎类目」登记：不可卸载 / 编辑
+/// （随包分发），可禁用。html-preview 复用已有插件 id，不在这里重复出卡。
+pub fn bundled_extension_descriptors(disabled: &HashSet<String>) -> Vec<PluginDescriptor> {
+    crate::extension_deploy::own_bundled_extension_ids()
+        .filter_map(crate::extension_deploy::bundled_extension)
+        .map(|ext| PluginDescriptor {
+            id: ext.id.to_string(),
+            display_name: ext.display_name.to_string(),
+            description: Some(ext.description.to_string()),
+            kind: PluginKind::Tool,
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            source_path: None,
+            core: false,
+            enabled: !disabled.contains(ext.id),
+            has_mcp: false,
+            has_panel: false,
+            has_skill: false,
+            has_pi_extension: true,
+            panel: None,
+            system: true,
+            icon: "terminal".to_string(),
+            composed: false,
+            has_pipeline: false,
+            category: Some("core".to_string()),
+            form: None,
+        })
+        .collect()
+}
+
 /// 设置插件启停并落盘。core 插件拒绝；未知 id 拒绝（配置漂移防写入）。
-/// v0.9.7 需求3 C3.3：curated `required` 件（默认安装 19 件）拒绝禁用
-///（数据驱动读 curated.json，不引入第二套白名单——单一真源）。
+/// v0.9.7 需求3 C3.3 曾拒绝禁用 curated `required` 件（默认安装 19 件）。
+/// v0.10.0 需求6-B 放开：用户原话「扩展支持关闭，尤其是内置的扩展，现在只能开着，
+/// 没法关闭」——现在只有核心引擎（jishu-self）不可关；默认安装集里的件和随包的
+/// 单文件扩展都能关，风险提示放在界面上（关闭前确认），这里不再拦。
 pub fn set_plugin_enabled(id: &str, enabled: bool) -> Result<PluginConfig, String> {
     if CORE_PLUGIN_IDS.contains(&id) {
         return Err(format!(
             "插件「{}」是核心引擎，不可禁用",
-            plugin_display_name(id)
-        ));
-    }
-    if !enabled && market::is_required_plugin(id) {
-        return Err(format!(
-            "插件「{}」为系统内置（默认安装集），不可禁用——可在插件市场查看",
             plugin_display_name(id)
         ));
     }
@@ -1655,16 +1687,66 @@ mod tests {
         assert_eq!(plugin_display_name("jishu-self"), "Jishu Agent");
         // 未知 id → 原样退回（不猜测）
         assert_eq!(plugin_display_name("no-such-plugin"), "no-such-plugin");
-        // mermaid-render 为 curated required（默认安装集）——禁用被守卫拦下，
-        // 文案含显示名、不含「Plugin <id>」前缀形态（required 守卫先于
-        // known ids 检查，tempdir 环境可直接走通）。
-        let err = set_plugin_enabled("session.mermaid-render", false)
-            .expect_err("required 件禁用应被守卫拒绝");
-        assert!(err.contains("Mermaid 图表渲染"), "文案应含显示名: {err}");
+        // v0.10.0 需求6-B：随包单文件扩展 → 登记名
+        assert_eq!(plugin_display_name("hub-ext.tool-approval"), "工具审批");
+        // 核心引擎守卫的文案含显示名、不含「Plugin <id>」前缀形态。
+        //（v0.9.7 的「默认安装集不可禁用」守卫已随需求6-B 放开，见下一个用例。）
+        let err = set_plugin_enabled("jishu-self", false).expect_err("核心引擎禁用应被守卫拒绝");
+        assert!(err.contains("Jishu Agent"), "文案应含显示名: {err}");
         assert!(
-            !err.contains("Plugin session.mermaid-render"),
+            !err.contains("Plugin jishu-self"),
             "不应直出 id 前缀: {err}"
         );
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// v0.10.0 需求6-B（CU-4）：随包单文件扩展与默认安装集里的件都能关、能再开；
+    /// 核心引擎与未知 id 仍拒绝；插件中心给随包扩展出带开关的卡。
+    #[test]
+    fn bundled_extensions_and_default_set_can_be_disabled() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        // 随包单文件扩展：id 进了已知集，可关可开
+        let config = set_plugin_enabled("hub-ext.tool-approval", false).unwrap();
+        assert!(config.disabled.contains(&"hub-ext.tool-approval".to_string()));
+        set_plugin_enabled("hub-ext.tool-approval", true).unwrap();
+        assert!(
+            !load_plugin_config().disabled.iter().any(|x| x == "hub-ext.tool-approval"),
+            "再开后应从禁用集移除"
+        );
+        // 默认安装集里的件也能关（v0.9.7 需求3 的 required 守卫已放开）。
+        // 系统件（mcp-resolver / html-preview）的清单是启动时部署到 hub 目录的：测试环境先部署一份。
+        ensure_builtin_adaptive_plugins();
+        for id in ["session.mermaid-render", "mcp-resolver", "html-preview"] {
+            assert!(
+                market::is_required_plugin(id),
+                "{id} 应在默认安装集里——前提变了要同步本用例"
+            );
+            set_plugin_enabled(id, false).unwrap_or_else(|e| panic!("{id} 应可关: {e}"));
+            set_plugin_enabled(id, true).unwrap_or_else(|e| panic!("{id} 应可再开: {e}"));
+        }
+        assert!(load_plugin_config().disabled.is_empty(), "用例收尾后禁用集应为空");
+        // 核心引擎与未知 id 仍拒绝
+        assert!(set_plugin_enabled("jishu-self", false).is_err());
+        assert!(set_plugin_enabled("hub-ext.nope", false).is_err());
+        // 描述符：四件自己的卡（html-preview 复用已有插件的卡），系统件、可关、核心引擎类目
+        let disabled: HashSet<String> = ["hub-ext.batch-guard".to_string()].into_iter().collect();
+        let descriptors = bundled_extension_descriptors(&disabled);
+        let mut ids: Vec<&str> = descriptors.iter().map(|d| d.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            ["hub-ext.batch-guard", "hub-ext.plugin-invoke", "hub-ext.session-context", "hub-ext.tool-approval"]
+        );
+        for d in &descriptors {
+            assert!(d.system && !d.core && d.has_pi_extension);
+            assert_eq!(d.category.as_deref(), Some("core"));
+            assert_eq!(d.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+            assert!(!d.description.as_deref().unwrap_or("").is_empty());
+        }
+        assert!(!descriptors.iter().find(|d| d.id == "hub-ext.batch-guard").unwrap().enabled);
+        assert!(descriptors.iter().find(|d| d.id == "hub-ext.tool-approval").unwrap().enabled);
         std::env::remove_var("JISHU_HUB_HOME");
     }
 
