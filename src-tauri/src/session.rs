@@ -45,6 +45,11 @@ pub enum ContentBlock {
         name: String,
         #[serde(default)]
         input: serde_json::Value,
+        /// 渲染意图（v0.10.0 需求5 测试期修复）：回放时由 `tool_view::attach_tool_views`
+        /// 按直播同一个分类器补上，与 `tool_use_start` 事件携带的是同一个形状；
+        /// 没有就是通用卡（v0.9.0 需求4 的无 view 旧块裁决不变）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<crate::agent::tool_view::ToolView>,
     },
     #[serde(rename = "tool_result")]
     ToolResult {

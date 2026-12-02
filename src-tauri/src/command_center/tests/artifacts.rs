@@ -26,6 +26,7 @@ fn tool_use(name: &str, input: serde_json::Value) -> Message {
         id: "call-1".to_string(),
         name: name.to_string(),
         input,
+        view: None,
     })
 }
 

@@ -203,6 +203,9 @@ pub(crate) async fn get_session_messages(
     }
     // 剥注入块并派生 tool_ids——与会话列表同一个函数（见 strip_user_injected_blocks）。
     strip_user_injected_blocks(&mut messages);
+    // v0.10.0 需求5 测试期修复：回放的工具调用块补渲染意图——会话记录里没有 view，
+    // 不补的话回放全是「工具」通用卡，长命令折叠在回放里不生效（见 tool_view::attach_tool_views）。
+    crate::agent::tool_view::attach_tool_views(&agent_id, &mut messages);
     // v0.9.8 需求13 复测取证（窗口期停止重复渲染悬案）：读取层指纹——
     // 区分「后端就返回了重复」与「前端自己堆叠」。与前端缓存总闸
     // （session-cache.ts setCachedSessionMessages）同一指纹口径（user 首个

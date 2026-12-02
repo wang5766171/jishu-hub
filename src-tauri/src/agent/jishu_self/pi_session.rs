@@ -747,7 +747,7 @@ fn find_pi_interaction_tool(
 ) -> Option<String> {
     messages.iter().find_map(|message| {
         message.content.iter().find_map(|block| match block {
-            crate::session::ContentBlock::ToolUse { id, name, input }
+            crate::session::ContentBlock::ToolUse { id, name, input, .. }
                 if pi_interaction_tool_name(name)
                     && !used.contains(id)
                     && ["question", "prompt", "title"]
@@ -1036,6 +1036,8 @@ fn parse_assistant_content(value: &serde_json::Value) -> Vec<crate::session::Con
                             .get("arguments")
                             .cloned()
                             .unwrap_or(serde_json::Value::Null),
+                        // 会话记录里没有渲染意图：回放出口统一补（commands::sessions::get_session_messages）。
+                        view: None,
                     }),
                     _ => None,
                 })

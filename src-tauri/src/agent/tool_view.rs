@@ -68,6 +68,29 @@ pub fn classify_tool_view_for(agent: &str, tool: &str, input: &Value) -> ToolVie
     }
 }
 
+/// v0.10.0 需求5 测试期修复：回放补渲染意图。会话记录里的工具调用块一直没带 view
+///（pi 的 JSONL 只存 type/id/name/arguments，各适配器读出来也没有）——回放时全部落成
+///「工具」通用卡：直播有的分类（命令卡 / 读文件 / 改动概览）回放全丢，长命令折叠
+///（需求5 第 1 条）在回放里也不生效。回放出口（`get_session_messages`）统一补：
+/// 没有 view 的块按直播同一个分类器补上，已经带了的不动。返回补了几块。
+pub fn attach_tool_views(agent: &str, messages: &mut [crate::session::Message]) -> usize {
+    let mut filled = 0;
+    for message in messages {
+        for block in &mut message.content {
+            if let crate::session::ContentBlock::ToolUse {
+                name, input, view, ..
+            } = block
+            {
+                if view.is_none() {
+                    *view = Some(classify_tool_view_for(agent, name, input));
+                    filled += 1;
+                }
+            }
+        }
+    }
+    filled
+}
+
 /// agent 方言覆写表（v2 声明驱动钩子）：同一工具名在不同 agent 语义不同、
 /// 或全局表未收录的 agent 专属名，在此逐条声明。**初始为空**——填表触发
 /// 条件即归档重启条件：manifest agent 实际出现分类偏差时。
@@ -390,5 +413,68 @@ mod tests {
         let view = classify_tool_view_for("codex", "file_delete", &json!({"path": "a.txt"}));
         assert_eq!(view.kind, ToolViewKind::FileDelete);
         assert_eq!(view.locations[0].path, "a.txt");
+    }
+
+    /// v0.10.0 需求5 测试期修复：回放补渲染意图。会话记录里的工具调用块没有 view，
+    /// 回放时按直播同一个分类器补上；已经带了的不动；序列化形状与直播事件一致。
+    #[test]
+    fn attach_tool_views_fills_replay_blocks_with_the_live_classifier() {
+        use crate::session::{ContentBlock, Message};
+        let tool = |id: &str, name: &str, input: Value, view: Option<ToolView>| Message {
+            role: "assistant".to_string(),
+            content: vec![ContentBlock::ToolUse {
+                id: id.to_string(),
+                name: name.to_string(),
+                input,
+                view,
+            }],
+            timestamp: None,
+            unsent: None,
+        };
+        let mut messages = vec![
+            tool(
+                "a",
+                "bash",
+                json!({"command": "echo 1\necho 2\necho 3\necho 4"}),
+                None,
+            ),
+            tool("b", "read", json!({"path": "src/main.rs", "line": 12}), None),
+            tool("c", "mcp__x__y", json!({}), None),
+            tool(
+                "d",
+                "bash",
+                json!({"command": "echo 5"}),
+                Some(ToolView {
+                    kind: ToolViewKind::Think,
+                    locations: Vec::new(),
+                }),
+            ),
+            Message {
+                role: "assistant".to_string(),
+                content: vec![ContentBlock::Text {
+                    text: "plain".to_string(),
+                    tool_ids: Vec::new(),
+                }],
+                timestamp: None,
+                unsent: None,
+            },
+        ];
+
+        assert_eq!(attach_tool_views("jishu-self", &mut messages), 3);
+
+        let kind_of = |index: usize| match &messages[index].content[0] {
+            ContentBlock::ToolUse { view, .. } => view.clone(),
+            other => panic!("not a tool block: {other:?}"),
+        };
+        assert_eq!(kind_of(0).unwrap().kind, ToolViewKind::ShellExec);
+        let read = kind_of(1).unwrap();
+        assert_eq!(read.kind, ToolViewKind::FileRead);
+        assert_eq!(read.locations[0].path, "src/main.rs");
+        assert_eq!(read.locations[0].line, Some(12));
+        assert_eq!(kind_of(2).unwrap().kind, ToolViewKind::Other);
+        assert_eq!(kind_of(3).unwrap().kind, ToolViewKind::Think, "已经带了的不动");
+
+        let wire = serde_json::to_value(&messages[0]).unwrap();
+        assert_eq!(wire["content"][0]["view"]["kind"], "shell_exec");
     }
 }

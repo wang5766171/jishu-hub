@@ -275,6 +275,8 @@ fn append_part_blocks(part: &serde_json::Value, content: &mut Vec<crate::session
                     id: call_id.clone(),
                     name: tool,
                     input,
+                    // 渲染意图在回放出口统一补（commands::sessions::get_session_messages）。
+                    view: None,
                 });
 
                 if let Some(output) = state.get("output").cloned() {
