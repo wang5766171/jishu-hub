@@ -775,7 +775,16 @@
     "sourceReadonly": "(read-only — system/builtin, or edited via the form wizard)",
     "sourceNoFiles": "This plugin has no local source files (built-in Rust implementation).",
     "sourceHybridNote": "Contains a code component: after saving it returns to \"Pending installs\" and takes effect after confirmation (safety valve).",
-    "sourceOpenLocation": "Open location"
+    "sourceOpenLocation": "Open location",
+    "disableRiskTitle": "Turn off “{{name}}”?",
+    "disableRiskGeneric": "New sessions won't have this capability. You can turn it back on here at any time.",
+    "disableRiskConfirm": "Turn off anyway",
+    "disableRisk_hub_ext_tool_approval": "Safety extension: after turning it off, the agent no longer asks before each tool call — deleting files or running commands won't prompt you first. Applies to new sessions; running sessions change when they restart.",
+    "disableRisk_hub_ext_batch_guard": "Safety extension: after turning it off, large batches of tool calls are no longer intercepted, so accidental damage (e.g. mass file edits) can't be stopped in time. Applies to new sessions.",
+    "disableRisk_mcp_resolver": "This is the master switch for MCP: after turning it off, all MCP servers and their tools are unavailable. Applies to new sessions.",
+    "disableRisk_skill_resolver": "This is the master switch for skills: after turning it off, no skills are available. Applies to new sessions.",
+    "disableRisk_hub_ext_plugin_invoke": "Other capabilities depend on it: after turning it off, the agent can no longer call tools provided by plugins (e.g. the tools used for creating skills or MCP servers, or by the command center). Applies to new sessions.",
+    "disableRisk_hub_ext_session_context": "Other capabilities depend on it: after turning it off, the agent no longer knows the current session id or the artifact reference format, so pages and images generated in a session may not land in the artifact center automatically. Applies to new sessions."
   },
   "nativeMcp": {
     "title": "Native MCP services",

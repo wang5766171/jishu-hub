@@ -211,6 +211,16 @@ const CATEGORY_VALUES: ReadonlySet<string> = new Set([
   "core", "skill", "mcp", "extension", "custom",
 ]);
 
+/** v0.10.0 需求6-B：关闭前要弹风险确认的插件 id（说明文案见 plugins.disableRisk.*）。 */
+const RISKY_PLUGIN_IDS: ReadonlySet<string> = new Set([
+  "hub-ext.tool-approval",
+  "hub-ext.batch-guard",
+  "mcp-resolver",
+  "skill-resolver",
+  "hub-ext.plugin-invoke",
+  "hub-ext.session-context",
+]);
+
 /** 五类口径归类（2026-11-14 用户裁决，见 00-原始需求「已安装统一页与分类
  * 重整」）：显式声明优先（五类直用/旧八类归一）→ 系统能力（内置智能体/
  * 核心引擎/系统插件/内置会话能力）归核心引擎 → 技能/MCP 按声明段 →
@@ -632,16 +642,30 @@ export function PluginsPage({
     [alertDialog, refresh, t],
   );
 
+  // v0.10.0 需求6-B：内置扩展可关了（只有核心引擎不可关）。关掉下面这些件
+  // 影响大——关闭前弹一次确认把后果说清楚：安全类（工具审批 / 批量守卫）、
+  // 两个总闸（MCP / 技能）、别的能力依赖它的两件（插件工具调用 / 会话上下文）。
   const handleToggle = useCallback(
     (plugin: PluginDescriptor, enabled: boolean) => {
       void withBusy(plugin.id, async () => {
+        if (!enabled && RISKY_PLUGIN_IDS.has(plugin.id)) {
+          const ok = await confirmDialog({
+            title: t("plugins.disableRiskTitle", { name: plugin.display_name }),
+            description: t(
+              `plugins.disableRisk_${plugin.id.replace(/[.-]/g, "_")}`,
+              t("plugins.disableRiskGeneric"),
+            ),
+            confirmText: t("plugins.disableRiskConfirm"),
+          });
+          if (!ok) return;
+        }
         await invokeCommand("plugin_set_enabled", {
           pluginId: plugin.id,
           enabled,
         });
       });
     },
-    [withBusy],
+    [withBusy, confirmDialog, t],
   );
 
   const handleRemove = useCallback(

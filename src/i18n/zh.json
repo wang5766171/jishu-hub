@@ -772,7 +772,16 @@
     "sourceReadonly": "（只读——系统/内置件或经表单向导编辑）",
     "sourceNoFiles": "该插件无本地源码文件（内置 Rust 实现）。",
     "sourceHybridNote": "含代码组件：保存后将回到「待确认安装」状态，需确认后生效（安全阀）。",
-    "sourceOpenLocation": "打开所在位置"
+    "sourceOpenLocation": "打开所在位置",
+    "disableRiskTitle": "关闭「{{name}}」？",
+    "disableRiskGeneric": "关了以后，新开的会话里就没有这项能力；随时可以在这里重新打开。",
+    "disableRiskConfirm": "仍然关闭",
+    "disableRisk_hub_ext_tool_approval": "这是安全类扩展：关了以后，智能体执行工具前不再逐次确认——删文件、跑命令都不会先问你。对新开的会话生效，正在进行的会话到它下次启动才变。",
+    "disableRisk_hub_ext_batch_guard": "这是安全类扩展：关了以后，智能体一次执行大批工具前不再拦截，误伤（比如批量删改文件）没法及时叫停。对新开的会话生效。",
+    "disableRisk_mcp_resolver": "这是 MCP 服务的总开关：关了以后所有 MCP 服务和它们提供的工具都不可用。对新开的会话生效。",
+    "disableRisk_skill_resolver": "这是技能的总开关：关了以后所有技能都不可用。对新开的会话生效。",
+    "disableRisk_hub_ext_plugin_invoke": "别的能力依赖它：关了以后，插件提供的工具智能体都调不到（比如创建技能、创建 MCP、指挥台用到的工具）。对新开的会话生效。",
+    "disableRisk_hub_ext_session_context": "别的能力依赖它：关了以后，智能体不知道当前会话号和产物引用格式，会话里生成的页面、图片可能不会自动进产物中心。对新开的会话生效。"
   },
   "nativeMcp": {
     "title": "原生 MCP 服务",
