@@ -2220,10 +2220,26 @@
       "replanEmpty": "请写一句调整要求",
       "answerEmpty": "请先写一句答复"
     },
-    "plan": {
+        "plan": {
       "title": "分派方案",
       "summary": "共 {{n}} 步，确认后才会开始执行",
-      "start": "开始执行"
+      "summaryCount": "共 {{n}} 步",
+      "start": "开始执行",
+      "adjust": "调整方案",
+      "adjustHint": "想怎么改，到「会话」里跟主智能体说；改完的方案回到这里再确认"
+    },
+    "planCard": {
+      "name": "方案卡片",
+      "description": "方案卡片：主智能体出的每一版方案在会话里画成卡片，待确认时可以在卡片上直接开始执行",
+      "adjustedTitle": "调整后的方案",
+      "depends": "等第 {{n}} 步",
+      "stepDetail": "步骤说明",
+      "superseded": "已被后面的方案取代",
+      "adjusting": "主智能体正在调整方案…",
+      "running": "已开始执行",
+      "done": "已执行完",
+      "cancelled": "已取消",
+      "startHint": "想调整就直接在下面说"
     },
     "batch": {
       "named": "第 {{no}} 批",

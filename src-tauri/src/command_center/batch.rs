@@ -128,6 +128,7 @@ impl CommandCenterService {
         batch_no: u32,
         existing: &[Step],
         plan: &[PlannedStep],
+        record: Option<&serde_json::Value>,
     ) -> Result<Task, String> {
         let now = self.now();
         // 新步骤的 id 不能和任何批次的撞；序号接在任务里最大的序号后面。
@@ -170,10 +171,11 @@ impl CommandCenterService {
                 ),
             )
         };
-        let event = NewEvent::new(&next.id, None, kind, text, None, now);
+        let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
+        events.extend(super::talk::plan_record_event(&next.id, record, now));
         let stored = next.clone();
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &[event]))
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events))
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();

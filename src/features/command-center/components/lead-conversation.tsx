@@ -14,7 +14,7 @@
  * 人在里面打的字走常规发送入口；引擎在数据层做剩下的事（附任务现状、回合结束按动作块做事、把引擎
  * 自己问分派者的轮次藏起来）——见 `rust:command_center/talk.rs`。
  */
-import { useContext, useEffect, useMemo, useState, type ContextType } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
@@ -22,8 +22,42 @@ import { CapabilitySet } from "@/agents/types";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Project } from "@/types";
 import { getLeadSession } from "../api";
+import { CommandCenterContext } from "../use-command-center";
 import type { LeadSessionInfo } from "../types";
 import { InlineNotice } from "./inline-notice";
+import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
+import { deleteCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
+
+
+/** 把光标落到这一栏的输入框上（会话页刚挂出来时输入框可能还没渲染：隔几拍再试，最多 12 拍）。
+ *  返回取消函数。 */
+export function focusLeadComposer(sessionId: string, host: Pick<Window, "setTimeout" | "clearTimeout"> = window): () => void {
+  let cancelled = false;
+  let timer: number | null = null;
+  let tries = 0;
+  const attempt = () => {
+    if (cancelled) return;
+    const textarea = document.querySelector<HTMLTextAreaElement>(`[data-lead-conversation="${sessionId}"] textarea`);
+    if (textarea) {
+      textarea.focus();
+      return;
+    }
+    if (++tries < 12) timer = host.setTimeout(attempt, 150);
+  };
+  attempt();
+  return () => {
+    cancelled = true;
+    if (timer !== null) host.clearTimeout(timer);
+  };
+}
+
+/** 这个任务的时间线里最后一笔方案记录的序号（没有 → 0）。不在指挥台里 / 详情不是这个任务 → 0。 */
+export function lastPlanRecordSeq(detail: { task: { id: string }; events: Array<{ seq: number; kind: string }> } | null | undefined, taskId: string): number {
+  if (!detail || detail.task.id !== taskId) return 0;
+  let last = 0;
+  for (const event of detail.events) if (event.kind === "plan_adopted" && event.seq > last) last = event.seq;
+  return last;
+}
 
 // 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
 // 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑，刚选中的会话立刻被清掉。
@@ -31,9 +65,34 @@ const NO_REFRESH = async () => 0;
 const NO_NAMES = async () => ({}) as Record<string, string>;
 const NO_SWITCH = () => {};
 
-export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: string; taskTitle: string; hasPlan: boolean }) {
+export function LeadConversation({
+  taskId,
+  taskTitle,
+  hasPlan,
+  focusNonce = 0,
+}: {
+  taskId: string;
+  taskTitle: string;
+  hasPlan: boolean;
+  /** 变一次就把光标落到输入框（看板「调整方案」切过来时给）。 */
+  focusNonce?: number;
+}) {
   const { t } = useTranslation();
   const agentsApi = useContext(AgentContext);
+  const cc = useContext(CommandCenterContext);
+  const taskStatus = cc?.detail?.task.id === taskId ? cc.detail.task.status : null;
+  // 新方案落地（时间线里多了一笔方案记录 `plan_adopted`）：先清掉这条会话的消息缓存、再重挂会话页（= 重读
+  // 消息），新方案卡片才会出现——引擎出方案那一轮的事件不发给界面，会话页自己不知道消息变了，缓存里还是旧
+  // 消息（装包后第四轮反馈）。记最后一笔的序号而不是笔数：详情里的事件列表是有窗口的，旧的滚出去笔数会变。
+  const planSeq = lastPlanRecordSeq(cc?.detail, taskId);
+  const [loadedSeq, setLoadedSeq] = useState(planSeq);
+  // 会话号在下面读出来（早退之前拿不到）：经 ref 交给上面这个 effect。
+  const sessionIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (planSeq === loadedSeq) return;
+    if (sessionIdRef.current) deleteCachedSessionMessages(sessionIdRef.current);
+    setLoadedSeq(planSeq);
+  }, [planSeq, loadedSeq]);
   const [info, setInfo] = useState<LeadSessionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,6 +124,12 @@ export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: strin
 
   // 钩子都在前面、早退之前（条件渲染里 hook 数量变了 React 会报错）。
   const { project_path, project_encoded, agent_id, session_id } = info ?? { project_path: "", project_encoded: "", agent_id: "", session_id: null };
+  // 「调整方案」跳过来：光标落到输入框（会话号读到之后才聚焦）。
+  useEffect(() => {
+    if (!focusNonce || !session_id) return;
+    return focusLeadComposer(session_id);
+  }, [focusNonce, session_id]);
+  sessionIdRef.current = session_id;
   const projectName = t("commandCenter.lead.projectName");
   const project = useMemo<Project>(
     () => ({
@@ -93,6 +158,8 @@ export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: strin
   // 会话页标题栏写任务名（这条会话的默认标题取自引擎的第一句提示词「你是任务分派者」，不好看）。
   const sessionNames = useMemo<Record<string, string>>(() => (session_id ? { [session_id]: taskTitle } : {}), [session_id, taskTitle]);
   const providerValue = scoped as ContextType<typeof AgentContext>;
+  // 方案卡片要知道自己属于哪个任务、任务现在什么状态（plan-card.tsx）。
+  const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus }), [taskId, taskStatus]);
 
   // 还没有会话页可挂的几种情形（读取中 / 读不到 / 没有会话）：在这一栏正中给一句说明。
   const centered = "flex flex-1 min-h-0 items-center justify-center p-6";
@@ -121,9 +188,11 @@ export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: strin
     );
   }
   return (
+    <LeadTaskContext.Provider value={leadContext}>
     <AgentContext.Provider value={providerValue}>
       <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
         <ChatPage
+          key={`${session_id}#${loadedSeq}`}
           currentProject={project}
           hideSidebar
           navigateToSession={session_id}
@@ -134,5 +203,6 @@ export function LeadConversation({ taskId, taskTitle, hasPlan }: { taskId: strin
         />
       </div>
     </AgentContext.Provider>
+    </LeadTaskContext.Provider>
   );
 }

@@ -182,6 +182,13 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const submitBatch = (instruction: string) =>
     action.run("add-batch", () => cc.addBatch(task.id, instruction));
 
+  // 「调整方案」：切到会话页签，并让那一页把光标落到输入框（nonce 变一次聚焦一次）。
+  const [chatFocusNonce, setChatFocusNonce] = useState(0);
+  const adjustPlan = () => {
+    setChatFocusNonce((n) => n + 1);
+    setViewMode("chat");
+  };
+
   const header = (
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -235,7 +242,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   if (viewMode === "chat") {
     return (
       <div className="relative flex h-full min-h-0 flex-col" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
-        <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} />
+        <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} focusNonce={chatFocusNonce} />
         {!confirming && action.error !== null && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
             <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
@@ -288,6 +295,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                 batchNo={pendingGroup?.no ?? 1}
                 executorAgentId={task.executor_agent_id}
                 className={`order-first ${NARROW_ORDER_RESET}`}
+                onAdjust={adjustPlan}
               />
             )}
 

@@ -971,6 +971,22 @@ impl CommandCenterService {
             .is_some_and(|t| rt.pending_dispatch.contains_key(&t.task_id))
     }
 
+    /// 这个分派者会话的任务落过地的方案（`plan_adopted` 事件的 `data`，按先后）。读会话时据此把落了地
+    /// 的方案换成方案卡片（`talk::project_lead_engine_turns`）。不是分派者会话 → 空。
+    pub fn adopted_plans(&self, session_id: &str) -> Vec<serde_json::Value> {
+        let Ok(Some(task)) = self.store.task_by_lead_session(session_id) else {
+            return Vec::new();
+        };
+        let Ok(events) = self.store.list_events(&task.id, None) else {
+            return Vec::new();
+        };
+        events
+            .into_iter()
+            .filter(|event| event.kind == super::talk::PLAN_ADOPTED_EVENT)
+            .filter_map(|event| event.data)
+            .collect()
+    }
+
     /// 某条会话是不是某个任务的分派者会话（读会话时据此把引擎问它的轮次藏起来）。
     pub fn is_lead_session(&self, session_id: &str) -> bool {
         self.store

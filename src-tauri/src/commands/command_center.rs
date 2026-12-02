@@ -668,6 +668,13 @@ pub(crate) fn is_lead_session(cc: &CommandCenterState, session_id: &str) -> bool
     service(cc).map(|s| s.is_lead_session(session_id)).unwrap_or(false)
 }
 
+/// 分派者会话里落过地的方案记录（读会话时把落了地的方案换成方案卡片）。不是分派者会话 → 空。
+pub(crate) fn adopted_plans(cc: &CommandCenterState, session_id: &str) -> Vec<serde_json::Value> {
+    service(cc)
+        .map(|s| s.adopted_plans(session_id))
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub(crate) async fn command_center_retry_step(
     cc: tauri::State<'_, CommandCenterState>,

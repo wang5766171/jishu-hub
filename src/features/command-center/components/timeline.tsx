@@ -10,6 +10,9 @@ import type { TaskEvent } from "../types";
 /** 离底部多近算「贴着底部」（像素）。 */
 const STICK_THRESHOLD_PX = 48;
 
+/** 不进「动态」的事件：只给机器看的记录（方案落地记录给会话里的方案卡片用，见 plan-card.tsx）。 */
+const HIDDEN_KINDS = new Set(["plan_adopted"]);
+
 export function Timeline({ events, className }: { events: TaskEvent[]; className?: string }) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -26,7 +29,7 @@ export function Timeline({ events, className }: { events: TaskEvent[]; className
     stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
   };
 
-  const ordered = [...events].sort((a, b) => a.seq - b.seq);
+  const ordered = events.filter((event) => !HIDDEN_KINDS.has(event.kind)).sort((a, b) => a.seq - b.seq);
 
   return (
     <section className={className}>

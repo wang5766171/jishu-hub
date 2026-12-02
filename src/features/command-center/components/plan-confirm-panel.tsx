@@ -8,6 +8,10 @@
  *
  * 批次（v0.10.0 需求3）：新批次同样过这道门。`steps` 只传这一批（最新批次）的新步骤；
  * 第 2 批起标题写「第 N 批方案」，前面批次的步骤不在这里（详情的步骤区照旧列着）。
+ *
+ * 调整方案（v0.10.0 装包后第四轮反馈，用户：「我只能点击开始执行或取消任务，没法调整，应该在这个
+ * 界面上可以通过会话调整方案」→ 裁决「面板加入口，切到会话页签」）：面板上的「调整方案」切到会话页签，
+ * 在那里跟主智能体说怎么改；改完的新方案在会话里也是一张卡片，回到这里也会更新。
  */
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -25,6 +29,7 @@ export function PlanConfirmPanel({
   batchNo = 1,
   executorAgentId,
   className,
+  onAdjust,
 }: {
   task: CommandCenterTask;
   steps: CommandCenterStep[];
@@ -33,6 +38,8 @@ export function PlanConfirmPanel({
   executorAgentId: string | null;
   /** 外层给的定位（详情页两栏排布里它在左栏最前；窄容器下靠 order 排到最前）。 */
   className?: string;
+  /** 点「调整方案」：切到会话页签、光标落到输入框（看板给；不给就没有这个按钮）。 */
+  onAdjust?: () => void;
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
@@ -80,7 +87,13 @@ export function PlanConfirmPanel({
           onConfirm={() => void action.run("cancel", () => cc.cancelTask(task.id))}
           disabled={busy}
         />
+        {onAdjust && (
+          <Button variant="outline" size="sm" disabled={busy} onClick={onAdjust} data-plan-adjust="">
+            {t("commandCenter.plan.adjust")}
+          </Button>
+        )}
       </div>
+      {onAdjust && <p className="text-xs text-muted-foreground">{t("commandCenter.plan.adjustHint")}</p>}
     </section>
   );
 }

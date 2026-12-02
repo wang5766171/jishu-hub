@@ -8,7 +8,8 @@ use crate::agent::internal_prompts::{LEAD_TURN_CLOSE, LEAD_TURN_OPEN, TASK_TALK_
 use crate::agent::normalized::NormalizedEvent;
 use crate::command_center::model::*;
 use crate::command_center::talk::{
-    hide_lead_engine_turns, parse_lead_action, talk_context_block, TalkAction,
+    hide_lead_engine_turns, parse_lead_action, project_lead_engine_turns, read_lead_action,
+    talk_context_block, tidy_action_fence, LeadAction, TalkAction, PLAN_CARD_LANGUAGE,
 };
 use crate::command_center::CommandCenterService;
 use crate::session::{ContentBlock, Message};
@@ -532,4 +533,202 @@ async fn overwriting_a_task_row_leaves_the_tier_and_the_lead_session_alone() {
     assert_eq!(after.status, TaskStatus::Attention);
     assert_eq!(after.tier, Tier::ManualReview, "状态迁移不把审批档写回旧的");
     assert_eq!(after.dispatcher_session_id.as_deref(), Some(LEAD_REAL));
+}
+
+// ── 装包后第四轮反馈：方案在会话里直接看到、能在会话里点开始执行（tests/06 §十九 CP-R1 ~ R3）──
+
+fn marker(kind: &str) -> String {
+    format!("{LEAD_TURN_OPEN} kind=\"{kind}\"{LEAD_TURN_CLOSE}\n")
+}
+
+/// 一条 `plan_adopted` 记录（和 `run_dispatch` 写的同一个形状）。
+fn adopted_of(plan_text: &str, reason: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "plan": serde_json::from_str::<serde_json::Value>(plan_text).unwrap(),
+        "batch_no": 1,
+        "reason": reason,
+        "adjusted": reason.is_some(),
+    })
+}
+
+#[test]
+fn adopted_plans_become_cards_and_everything_else_in_engine_turns_stays_hidden() {
+    let first = plan(&[("s1", "干活", PROJECT_A, &[])]);
+    let second = plan(&[("s1", "登录页", PROJECT_A, &[]), ("s2", "收尾", PROJECT_A, &["s1"])]);
+    let rejected = r#"{"title": "x", "steps": [{"id": "s1", "title": "没通过校验", "instruction": "x", "project": "不存在"}]}"#;
+    let adopted = vec![adopted_of(&first, None), adopted_of(&second, Some("先只做登录页"))];
+    let messages = vec![
+        text_of("给登录页加验证码", "user"),
+        text_of(&format!("{}你是任务分派者……", marker("dispatch")), "user"),
+        text_of(rejected, "assistant"),
+        text_of(&format!("{}上一次的输出有问题……", marker("dispatch")), "user"),
+        text_of("", "user"),
+        text_of(&first, "assistant"),
+        text_of("现在到哪了？", "user"),
+        text_of("在第 1 步。", "assistant"),
+        text_of(&format!("{}复核一下", marker("review")), "user"),
+        text_of(DONE, "assistant"),
+        text_of("先只做登录页", "user"),
+        text_of("好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```", "assistant"),
+        text_of(&format!("{}任务已经开始执行，用户要求你调整方案", marker("replan")), "user"),
+        text_of(&second, "assistant"),
+    ];
+    let shown = project_lead_engine_turns(messages, &adopted);
+    let texts: Vec<&str> = shown
+        .iter()
+        .map(|m| match &m.content[0] {
+            ContentBlock::Text { text, .. } => text.as_str(),
+            _ => "",
+        })
+        .collect();
+    assert_eq!(
+        shown.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+        vec!["user", "assistant", "user", "assistant", "user", "assistant", "assistant"],
+        "目标、方案卡片、人问、答、人要求调整、主智能体的话、新方案卡片"
+    );
+    assert_eq!(texts[0], "给登录页加验证码");
+    let card = |i: usize| serde_json::from_str::<serde_json::Value>(
+        texts[i].trim_start_matches(&format!("```{PLAN_CARD_LANGUAGE}\n")).trim_end_matches("\n```"),
+    )
+    .unwrap();
+    assert!(texts[1].starts_with(&format!("```{PLAN_CARD_LANGUAGE}\n")), "{}", texts[1]);
+    let first_card = card(1);
+    assert_eq!(first_card["latest"], false);
+    assert_eq!(first_card["plan"]["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(first_card["plan"]["steps"][0]["title"], "干活");
+    assert_eq!(texts[2], "现在到哪了？");
+    assert_eq!(texts[3], "在第 1 步。");
+    assert_eq!(texts[4], "先只做登录页");
+    assert!(texts[5].starts_with("好。"), "人和分派者的对话原样：{}", texts[5]);
+    let second_card = card(6);
+    assert_eq!(second_card["latest"], true);
+    assert_eq!(second_card["adjusted"], true);
+    assert_eq!(second_card["reason"], "先只做登录页");
+    assert_eq!(second_card["plan"]["steps"].as_array().unwrap().len(), 2);
+    assert!(
+        !shown.iter().any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("没通过校验") || text.contains("任务分派者") || text.contains("做得不错")))),
+        "没通过校验的尝试、引擎的提示词、复核轮次都不给人看"
+    );
+}
+
+#[test]
+fn without_records_the_lead_session_reads_as_before() {
+    let messages = vec![
+        text_of("给登录页加验证码", "user"),
+        text_of(&format!("{}你是任务分派者", marker("dispatch")), "user"),
+        text_of(&plan(&[("s1", "干活", PROJECT_A, &[])]), "assistant"),
+        text_of("现在到哪了？", "user"),
+        text_of("在第 1 步。", "assistant"),
+    ];
+    let shown = project_lead_engine_turns(messages.clone(), &[]);
+    assert_eq!(
+        shown.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+        vec!["user", "user", "assistant"]
+    );
+    assert_eq!(
+        hide_lead_engine_turns(messages).len(),
+        shown.len(),
+        "老入口 = 没有记录时的样子"
+    );
+}
+
+#[test]
+fn the_marker_kind_is_read_and_non_engine_messages_have_none() {
+    assert_eq!(
+        crate::command_center::talk::engine_turn_kind(&text_of(&marker("replan"), "user")).as_deref(),
+        Some("replan")
+    );
+    assert_eq!(crate::command_center::talk::engine_turn_kind(&text_of("你好", "user")), None);
+    assert_eq!(crate::command_center::talk::engine_turn_kind(&text_of(&marker("review"), "assistant")), None);
+}
+
+#[tokio::test]
+async fn landing_a_plan_records_it_and_a_replan_records_another() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    // 分派者的会话号解析出来之后，档案里才认得「这是分派者的会话」。
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    let adopted = h.svc.adopted_plans(LEAD_REAL);
+    assert_eq!(adopted.len(), 1, "第一次出的方案记一笔");
+    assert_eq!(adopted[0]["batch_no"], 1);
+    assert_eq!(adopted[0]["adjusted"], false);
+    assert!(adopted[0]["reason"].is_null());
+    assert_eq!(adopted[0]["plan"]["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(adopted[0]["plan"]["steps"][0]["title"], "干活");
+    assert!(h.svc.adopted_plans("not-a-lead-session").is_empty());
+
+    human_turn(
+        &h,
+        &pending,
+        "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```",
+    )
+    .await;
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "登录页", PROJECT_A, &[])])).await;
+    h.settle().await;
+    let adopted = h.svc.adopted_plans(LEAD_REAL);
+    assert_eq!(adopted.len(), 2, "调整后的方案再记一笔");
+    assert_eq!(adopted[1]["adjusted"], true);
+    assert_eq!(adopted[1]["reason"], "先只做登录页");
+    assert_eq!(adopted[1]["plan"]["steps"][0]["title"], "登录页");
+}
+
+// ── 装包后第四轮反馈实测：动作块没收尾 / 写坏 ──
+
+#[test]
+fn an_action_block_without_a_closing_fence_still_counts_and_a_broken_one_is_reported() {
+    // flash 回答到结尾常常不写收尾的 ```：后面的全当块内容。
+    let unclosed = "好的，改成两步。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}";
+    assert_eq!(
+        read_lead_action(unclosed),
+        LeadAction::Action(TalkAction::Replan { instruction: "先只做登录页".into() })
+    );
+    // 成对的照旧；写坏的明说，不一声不响。
+    assert_eq!(
+        read_lead_action("```jishu-action\n{\"type\": \"instruct\", \"step\": 2, \"text\": \"用示例配置\"}\n```"),
+        LeadAction::Action(TalkAction::Instruct { step: "2".into(), text: "用示例配置".into() })
+    );
+    assert_eq!(read_lead_action("```jishu-action\n{not json}\n```"), LeadAction::Malformed);
+    assert_eq!(read_lead_action("```jishu-action\n{\"type\": \"replan\"}\n```"), LeadAction::Malformed);
+    assert_eq!(read_lead_action("只是说说。"), LeadAction::None);
+}
+
+#[test]
+fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
+    // 围栏写在句子中间、没有收尾：读出来另起一行并补上收尾，界面才画得出「主智能体的决定」。
+    let messy = "收到，改成两步。```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}";
+    assert_eq!(
+        tidy_action_fence(messy),
+        "收到，改成两步。\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```"
+    );
+    // 成对的、后面还有话的：原样。
+    let tidy = "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"x\"}\n```\n再补一句";
+    assert_eq!(tidy_action_fence(tidy), tidy);
+    assert_eq!(tidy_action_fence("只是说说。"), "只是说说。");
+    // 读会话：人的那一轮里分派者的回答被理整齐，人自己那句不动。
+    let messages = vec![
+        text_of("把方案改成两步", "user"),
+        text_of(messy, "assistant"),
+    ];
+    let shown = project_lead_engine_turns(messages, &[]);
+    let text_at = |i: usize| match &shown[i].content[0] {
+        ContentBlock::Text { text, .. } => text.as_str(),
+        _ => "",
+    };
+    assert_eq!(text_at(1), tidy_action_fence(messy));
+    assert_eq!(text_at(0), "把方案改成两步");
+}
+
+#[tokio::test]
+async fn a_malformed_action_block_is_noted_instead_of_being_dropped() {
+    let h = Harness::new();
+    h.start_single(Tier::FullAuto).await;
+    let lead = h.dispatcher_key(1).await;
+    human_turn(&h, &lead, "好的。\n\n```jishu-action\n{\"type\": \"replan\"}\n```").await;
+    assert!(h.has_event("它写的动作块认不出来，没有执行"));
+    assert!(!h.has_event("分派者按你的意思调整方案"), "写坏的动作块不能被执行");
 }

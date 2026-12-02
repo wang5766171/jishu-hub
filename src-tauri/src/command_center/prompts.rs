@@ -14,7 +14,7 @@
 //! 任务批次的提示词（安排一批时给分派者的「前面的批次」、给第 2 批起执行者的「前情」）
 //! 在 `batch_prompts.rs`；这里的几个块函数对它开放。
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::batches::BatchRecord;
 use super::model::Decision;
@@ -573,8 +573,9 @@ fn steps_or_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PlanStep>,
     }
 }
 
-/// 模型给的一份方案。
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+/// 模型给的一份方案。可序列化：方案落地时原样记进时间线（`plan_adopted`），读会话时据此认出
+/// 哪一条回复是落了地的方案、画成方案卡片（装包后第四轮反馈）。
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct PlanDoc {
     #[serde(default)]
     pub title: Option<String>,
@@ -582,7 +583,7 @@ pub struct PlanDoc {
     pub steps: Vec<PlanStep>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct PlanStep {
     #[serde(default)]
     pub id: String,

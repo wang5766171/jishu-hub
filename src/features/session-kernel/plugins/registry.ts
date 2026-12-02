@@ -20,6 +20,7 @@ import { contextRingPlugin } from "./builtin/context-ring";
 import { todoBoardPlugin } from "./builtin/todo-board";
 import { agentPreconnectPlugin } from "./builtin/agent-preconnect";
 import { commandCenterStepPanelPlugin } from "./builtin/command-center-step-panel";
+import { commandCenterPlanCardPlugin } from "./builtin/command-center-plan-card";
 import { devLogCenterPlugin, DEV_LOG_CENTER_PLUGIN_ID } from "./builtin/dev-log-center";
 import { dialogMemoryPlugin } from "./builtin/dialog-memory";
 import type { SessionPluginDescriptor } from "./types";
@@ -53,6 +54,9 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // v0.10.0 需求2：步骤会话右缘的任务面板——仅当该会话属于某个任务步骤时才有
   // 内容（普通会话里内容件返回空并把面板收起）；经停靠面板挂载点进入，内核零改动。
   commandCenterStepPanelPlugin,
+  // v0.10.0 装包后第四轮反馈：主智能体会话里的方案卡片（代码块语言 jishu-plan 的渲染件）——
+  // 引擎把落了地的每一版方案换成这种代码块，这里把它画成卡片，待确认时能在卡片上开始执行。
+  commandCenterPlanCardPlugin,
   // v0.10.0 公司实测反馈轮第 3 条（需求1）：右上角悬浮窗（记忆库摘要 / 本会话钉住的内容 / 进入
   // 记忆菜单）；记忆被写入时自动弹开。会话头的入口按钮已按装包后第三轮反馈去掉，入口归能力中心。
   dialogMemoryPlugin,

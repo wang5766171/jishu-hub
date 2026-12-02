@@ -2223,10 +2223,26 @@
       "replanEmpty": "Write one line of adjustment first",
       "answerEmpty": "Write an answer first"
     },
-    "plan": {
+        "plan": {
       "title": "Dispatch plan",
       "summary": "{{n}} steps in total. Nothing runs until you confirm",
-      "start": "Start"
+      "summaryCount": "{{n}} steps",
+      "start": "Start",
+      "adjust": "Adjust plan",
+      "adjustHint": "Tell the lead agent what to change in the conversation; the revised plan comes back here for confirmation"
+    },
+    "planCard": {
+      "name": "Plan card",
+      "description": "Plan card: every version of the lead agent's plan appears as a card in the conversation; start it right from the card while it awaits confirmation",
+      "adjustedTitle": "Revised plan",
+      "depends": "after step {{n}}",
+      "stepDetail": "Step details",
+      "superseded": "Replaced by a later plan",
+      "adjusting": "The lead agent is revising the plan…",
+      "running": "Execution started",
+      "done": "Execution finished",
+      "cancelled": "Cancelled",
+      "startHint": "To change anything, just say so below"
     },
     "batch": {
       "named": "Batch {{no}}",

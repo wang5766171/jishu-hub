@@ -17,7 +17,8 @@
 //!   创建一个新任务」：会话里说的「子任务」就是下一批，**不**另起新任务。
 //!
 //! 引擎自己问分派者的那些轮次（出方案 / 复核 / 处置 / 裁决）带 `<JISHU-LEAD-TURN>` 标记
-//! （[`super::launcher`] 加的），读会话时整轮不给人看（[`hide_lead_engine_turns`]），流式期间
+//! （[`super::launcher`] 加的），读会话时整轮不给人看（[`project_lead_engine_turns`]；装包后第四轮
+//! 起出方案轮次里落了地的方案换成方案卡片留在会话里），流式期间
 //! 事件门也不把它们发往界面——会话页里只留人和分派者的对话。
 
 use std::sync::Arc;
@@ -126,25 +127,64 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
     out
 }
 
+/// 分派者回答里的动作块读出来是什么。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LeadAction {
+    /// 回答里没有动作块：只是说话。
+    None,
+    /// 有，而且认得。
+    Action(TalkAction),
+    /// 有动作块，但里面的 JSON 认不出（写了却执行不了——要明说，不能一声不响）。
+    Malformed,
+}
+
 /// 从分派者的回答里认出它想让引擎做的事：最后一个 ```jishu-action 代码块；没有的话，整段就是
-/// 一个带 action 的 JSON 对象也算（老会话里它可能还按旧格式答）。都不是 / 认不出 → `None`。
-pub(crate) fn parse_lead_action(text: &str) -> Option<TalkAction> {
-    let mut block: Option<&str> = None;
+/// 一个带 action 的 JSON 对象也算（老会话里它可能还按旧格式答）。都不是 → [`LeadAction::None`]。
+///
+/// 围栏没收尾也算（装包后第四轮反馈实测：flash 回答到结尾常常不写收尾的 ```，正文停在 `"}`——
+/// 只认成对围栏时这个动作块就被当成没有，引擎什么也不做，人在会话里说了怎么改、方案却不动）。
+pub(crate) fn read_lead_action(text: &str) -> LeadAction {
+    let mut block: Option<Result<TalkAction, ()>> = None;
     let mut rest = text;
     while let Some(start) = rest.find("```") {
         let after = &rest[start + 3..];
-        let Some(end_rel) = after.find("```") else {
-            break;
+        let (lang, body, tail) = match after.find("```") {
+            Some(end_rel) => {
+                let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
+                (lang, body[..end_rel.saturating_sub(lang.len() + 1)].trim(), &after[end_rel + 3..])
+            }
+            // 没有收尾的围栏：后面的全当块内容（写到结尾就停了）。
+            None => {
+                let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
+                (lang, body.trim(), "")
+            }
         };
-        let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
         if lang.trim() == ACTION_BLOCK_LANGUAGE {
-            block = Some(body[..end_rel.saturating_sub(lang.len() + 1)].trim());
+            block = Some(parse_action_doc(body).ok_or(()));
         }
-        rest = &after[end_rel + 3..];
+        rest = tail;
     }
-    if let Some(block) = block {
-        return parse_action_doc(block);
+    match block {
+        Some(Ok(action)) => LeadAction::Action(action),
+        Some(Err(())) => LeadAction::Malformed,
+        None => match parse_legacy_action(text) {
+            Some(action) => LeadAction::Action(action),
+            None => LeadAction::None,
+        },
     }
+}
+
+/// 只要动作本身（测试用）：认不出 / 没有都算 `None`。
+#[cfg(test)]
+pub(crate) fn parse_lead_action(text: &str) -> Option<TalkAction> {
+    match read_lead_action(text) {
+        LeadAction::Action(action) => Some(action),
+        _ => None,
+    }
+}
+
+/// 整段回答就是一个带 action 的 JSON 对象（老会话里它可能还按旧格式答）。
+fn parse_legacy_action(text: &str) -> Option<TalkAction> {
     #[derive(Deserialize)]
     struct LegacyDoc {
         #[serde(default)]
@@ -193,13 +233,44 @@ fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
     }
 }
 
-/// 这条用户消息是不是引擎问分派者的（带 `<JISHU-LEAD-TURN>` 标记）。
-pub(crate) fn is_engine_turn_prompt(message: &Message) -> bool {
+/// 方案落地时记的时间线事件（`mod.rs` 的 `run_dispatch`）：`data` = `{ plan, batch_no, reason, adjusted }`。
+/// 界面的「动态」不显示它——它只用来在读会话时认出哪条回复是落了地的方案（装包后第四轮反馈）。
+pub(crate) const PLAN_ADOPTED_EVENT: &str = "plan_adopted";
+/// 方案卡片在会话里占的代码块语言：读会话时把落了地的方案换成一条只有这种代码块的助手消息，
+/// 会话插件（`session.command-center-plan-card`）把它画成卡片。
+pub(crate) const PLAN_CARD_LANGUAGE: &str = "jishu-plan";
+/// 出方案的引擎轮次（标记里的 kind）：只有这几轮里落了地的方案要给人看。
+const PLAN_TURN_KINDS: [&str; 3] = [
+    DispatcherTurn::DISPATCH,
+    DispatcherTurn::REPLAN,
+    DispatcherTurn::BATCH,
+];
+
+/// 方案落地时随方案一起写进时间线的那一笔（`plan_adopted`，`data` = 记录本身；`record` 为空就不写）。
+pub(crate) fn plan_record_event(task_id: &str, record: Option<&serde_json::Value>, now: i64) -> Option<NewEvent> {
+    record.map(|data| NewEvent::new(task_id, None, PLAN_ADOPTED_EVENT, String::new(), Some(data.clone()), now))
+}
+
+/// 引擎轮次标记里的 kind（`<JISHU-LEAD-TURN kind="…">`）；不是引擎轮次 → `None`。
+pub(crate) fn engine_turn_kind(message: &Message) -> Option<String> {
     if message.role != "user" {
-        return false;
+        return None;
     }
-    message.content.iter().any(|block| {
-        matches!(block, ContentBlock::Text { text, .. } if text.trim_start().starts_with(crate::agent::internal_prompts::LEAD_TURN_OPEN))
+    message.content.iter().find_map(|block| {
+        let ContentBlock::Text { text, .. } = block else {
+            return None;
+        };
+        let rest = text
+            .trim_start()
+            .strip_prefix(crate::agent::internal_prompts::LEAD_TURN_OPEN)?
+            .trim_start();
+        // 真实写法是 `kind="dispatch"`；不带引号的写法（单测里有）也认。
+        let after = rest.strip_prefix("kind=")?.trim_start();
+        let kind = match after.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"')?.0,
+            None => after.split(|c: char| c.is_whitespace() || c == '<' || c == '>').next()?,
+        };
+        (!kind.is_empty()).then(|| kind.to_string())
     })
 }
 
@@ -211,22 +282,128 @@ fn has_visible_text(message: &Message) -> bool {
         .any(|block| matches!(block, ContentBlock::Text { text, .. } if !text.trim().is_empty()))
 }
 
-/// 读会话时把引擎问分派者的轮次藏起来：带标记的用户消息开始藏，直到下一条**人在说话**的用户
-/// 消息（有文字的）才停；中间分派者调了工具，用户侧会多一条只有工具结果、没有文字的消息——那不是
-/// 人在说话，不能把「藏」停掉。只留人和分派者的对话。
-pub(crate) fn hide_lead_engine_turns(messages: Vec<Message>) -> Vec<Message> {
-    let mut out: Vec<Message> = Vec::with_capacity(messages.len());
-    let mut hiding = false;
-    for message in messages {
-        if message.role == "user" {
-            if is_engine_turn_prompt(&message) {
-                hiding = true;
-            } else if has_visible_text(&message) {
-                hiding = false;
+/// 分派者回答人的那一轮：把动作块的围栏理整齐（只动 ```jishu-action 这一种）——引擎认得出没另起一行、
+/// 没收尾的动作块（[`read_lead_action`]），界面上的「主智能体的决定」也要画得出来，不然会话里是一大段原文。
+fn tidy_lead_reply(message: Message) -> Message {
+    if message.role != "assistant" {
+        return message;
+    }
+    let content = message
+        .content
+        .into_iter()
+        .map(|block| match block {
+            ContentBlock::Text { text, tool_ids } => ContentBlock::Text {
+                text: tidy_action_fence(&text),
+                tool_ids,
+            },
+            other => other,
+        })
+        .collect();
+    Message { content, ..message }
+}
+
+/// 动作块（```jishu-action）的围栏没另起一行就另起一行；没有收尾就补一个（写到结尾就停了）。其余文字原样。
+pub(crate) fn tidy_action_fence(text: &str) -> String {
+    let fence = format!("```{ACTION_BLOCK_LANGUAGE}");
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut rest = text;
+    loop {
+        let Some(pos) = rest.find(&fence) else {
+            out.push_str(rest);
+            break;
+        };
+        let (before, after) = rest.split_at(pos);
+        let after = &after[fence.len()..];
+        out.push_str(before);
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&fence);
+        match after.find("```") {
+            Some(end) => {
+                out.push_str(&after[..end + 3]);
+                rest = &after[end + 3..];
+            }
+            None => {
+                out.push_str(after.trim_end());
+                out.push_str("\n```");
+                rest = "";
             }
         }
-        if !hiding {
-            out.push(message);
+    }
+    out
+}
+
+/// 读会话时把引擎问分派者的轮次藏起来（没有落地记录可对照时的样子，见 [`project_lead_engine_turns`]）。
+#[cfg(test)]
+pub(crate) fn hide_lead_engine_turns(messages: Vec<Message>) -> Vec<Message> {
+    project_lead_engine_turns(messages, &[])
+}
+
+/// 读会话时把引擎问分派者的轮次整理成人该看的样子（装包后第四轮反馈，用户：「进入会话页签，也应该
+/// 能看到之前创建方案的历史会话记录。方案应该在会话中直接渲染出来」）：
+/// - 引擎轮次从带标记的用户消息开始，直到下一条**人在说话**的用户消息（有文字的）为止；中间分派者调了
+///   工具，用户侧会多一条只有工具结果、没有文字的消息——那不是人在说话，不算轮次结束；
+/// - 出方案的轮次（dispatch / replan / batch）：提示词、工具调用、没通过校验的尝试都不显示；分派者
+///   那一轮里**落了地的方案**（`plan_adopted` 记过的，按内容对上）换成一张方案卡片——一条只有
+///   ```jishu-plan 代码块的助手消息，内容是那条记录（最后落地的那个多一个 `latest: true`）；
+/// - 其它引擎轮次（复核 / 裁决 / 转述 / 处置）：整轮不给人看；
+/// - 人和分派者的对话原样。
+///
+/// `adopted` 是这个任务 `plan_adopted` 事件的 `data`，按先后。
+pub(crate) fn project_lead_engine_turns(
+    messages: Vec<Message>,
+    adopted: &[serde_json::Value],
+) -> Vec<Message> {
+    let recorded: Vec<Option<super::prompts::PlanDoc>> = adopted
+        .iter()
+        .map(|entry| serde_json::from_value(entry["plan"].clone()).ok())
+        .collect();
+    let latest = adopted.len().saturating_sub(1);
+    let mut out: Vec<Message> = Vec::with_capacity(messages.len());
+    // 正在引擎轮次里：Some(标记里的 kind)。
+    let mut turn: Option<String> = None;
+    for message in messages {
+        if message.role == "user" {
+            if let Some(kind) = engine_turn_kind(&message) {
+                turn = Some(kind);
+                continue;
+            } else if has_visible_text(&message) {
+                turn = None;
+            }
+        }
+        let Some(kind) = turn.as_deref() else {
+            out.push(tidy_lead_reply(message));
+            continue;
+        };
+        if !PLAN_TURN_KINDS.contains(&kind) || message.role != "assistant" {
+            continue;
+        }
+        for block in &message.content {
+            let ContentBlock::Text { text, .. } = block else {
+                continue;
+            };
+            let Some(doc) = super::prompts::parse_plan(text) else {
+                continue;
+            };
+            let Some(index) = recorded.iter().position(|entry| entry.as_ref() == Some(&doc)) else {
+                continue;
+            };
+            let Some(mut card) = adopted.get(index).cloned() else {
+                continue;
+            };
+            if let Some(fields) = card.as_object_mut() {
+                fields.insert("latest".into(), serde_json::Value::Bool(index == latest));
+            }
+            out.push(Message {
+                role: "assistant".to_string(),
+                content: vec![ContentBlock::Text {
+                    text: format!("```{PLAN_CARD_LANGUAGE}\n{card}\n```"),
+                    tool_ids: Vec::new(),
+                }],
+                timestamp: message.timestamp,
+                unsent: None,
+            });
         }
     }
     out
@@ -260,8 +437,23 @@ impl CommandCenterService {
                 return;
             }
         };
-        let Some(action) = parse_lead_action(&text) else {
-            return;
+        let action = match read_lead_action(&text) {
+            LeadAction::Action(action) => action,
+            LeadAction::None => return,
+            LeadAction::Malformed => {
+                // 它想替人做一件事，可动作块写坏了：一声不响会让人以为已经做了——明说。
+                let _ = self
+                    .push_event(NewEvent::new(
+                        task_id,
+                        None,
+                        "talk_action_failed",
+                        "分派者想让引擎替你做一件事，但它写的动作块认不出来，没有执行；可以换个说法再说一次".to_string(),
+                        None,
+                        now,
+                    ))
+                    .await;
+                return;
+            }
         };
         // 动作按回答之后的最新状态做（它想话的这一轮里，步骤可能又往前走了）。
         let wanted = task_id.to_string();

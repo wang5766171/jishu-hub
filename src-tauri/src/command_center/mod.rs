@@ -383,16 +383,32 @@ impl CommandCenterService {
                 last_error
             });
         };
+        // 记下这一版方案（装包后第四轮反馈：方案要在会话里直接看到）：读分派者会话时据此认出这一条回复
+        // 是落了地的方案，画成方案卡片；没通过校验的尝试没有记录，不给人看。
+        let (batch_no, reason, adjusted) = match &job {
+            DispatchJob::Initial => (latest_no, None, false),
+            DispatchJob::Replan(text) => (latest_no, Some(text.trim().to_string()), true),
+            DispatchJob::Batch { batch_no } => (*batch_no, batch_instruction.clone(), false),
+        };
+        // 记录随方案在同一个事务里落地：界面一看到任务离开「分派中」就会重读会话，晚一步写的记录赶不上。
+        let record = prompts::parse_plan(&text).map(|doc| {
+            serde_json::json!({
+                "plan": doc,
+                "batch_no": batch_no,
+                "reason": reason,
+                "adjusted": adjusted,
+            })
+        });
         match job {
             DispatchJob::Initial => {
-                self.apply_initial_plan(task, &validated, &text).await
+                self.apply_initial_plan(task, &validated, &text, record.as_ref()).await
             }
             DispatchJob::Replan(_) => {
-                self.apply_replan(task, current, &all_steps, &all_ids, &validated)
+                self.apply_replan(task, current, &all_steps, &all_ids, &validated, record.as_ref())
                     .await
             }
             DispatchJob::Batch { batch_no } => {
-                self.apply_batch_plan(task, batch_no, &all_steps, &validated)
+                self.apply_batch_plan(task, batch_no, &all_steps, &validated, record.as_ref())
                     .await
             }
         }
@@ -461,6 +477,7 @@ impl CommandCenterService {
         task: Task,
         plan: &[PlannedStep],
         dispatcher_output: &str,
+        record: Option<&serde_json::Value>,
     ) -> Result<Task, String> {
         let now = self.now();
         let mut used: Vec<String> = Vec::new();
@@ -506,11 +523,12 @@ impl CommandCenterService {
                 format!("分派者已给出方案（共 {} 步）：{listing}", steps.len()),
             )
         };
-        let event = NewEvent::new(&next.id, None, kind, text, None, now);
+        let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
+        events.extend(talk::plan_record_event(&next.id, record, now));
         let stored = next.clone();
         // 比较后再写（D1）：任务此刻还在分派中才落地；被取消 / 删除的，方案作废。
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &[event]))
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events))
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();
@@ -539,6 +557,7 @@ impl CommandCenterService {
         all_steps: &[Step],
         all_ids: &[String],
         plan: &[PlannedStep],
+        record: Option<&serde_json::Value>,
     ) -> Result<Task, String> {
         let now = self.now();
         let next_position = all_steps.iter().map(|s| s.position).max().unwrap_or(0) + 1;
@@ -580,6 +599,7 @@ impl CommandCenterService {
                 now,
             ));
         }
+        all_events.extend(talk::plan_record_event(&next.id, record, now));
         let written = self
             .db(move |s| s.apply_plan(&stored, &insert, &delete, &skipped, &all_events))
             .await?;
