@@ -20,6 +20,9 @@
  *   会话里有方案卡片 → 说一句怎么改 → 新方案卡片出现 → 在卡片上点「开始执行」（用户：「应该在这个界面上可以通过会话
  *   调整方案，调整完后再确认，直到方案用户觉得没问题了再点击开始执行」「方案应该在会话中直接渲染出来……用户可以在
  *   会话中直接确认方案没有问题，开始执行」）。
+ * - FB-26（不需要模型）= CC-K1 + CC-K2（装包后第五轮反馈，tests/06 §二十二）：看板内容列与会话页签里的会话列左右缘
+ *   对齐、两页的能力中心按钮在同一个屏幕位置（用户：「任务指挥台看板的页面，和会话页面调整成一样的宽度，只是会话
+ *   页面中间是会话区，看板页面中间是看板内容」「能力中心同理，应该在右上角，和会话页面相同的位置」）。
  * - FB-1（不需要模型）= CC-F1：点「新建任务」后，点列表里刚才那个任务回得去（第 5 条）。
  * - FB-2（要模型）= CC-F2 + CU-F7 + CC-G3：回合在后台跑时切换访问权限档位，回合不被打断（第 6 点裁决）；
  *   输出中切到管理页再回来，用户消息还在（流式消息消失，原「需求4」）。
@@ -1735,6 +1738,76 @@ export const commandCenterFeedbackCases = [
       };
     },
   },
+  {
+    id: "FB-26",
+    name: "看板页和会话页同一副版式：看板内容列与会话列左右缘对齐，能力中心在同一个位置（不需要模型）",
+    feature: "看板 / 会话页签 / 布局（装包后第五轮反馈，CC-K1 / CC-K2）",
+    steps: "进指挥台 → 选一个有分派者会话的任务 → 收起右侧栏 → 量看板内容列和能力中心按钮 → 任务条点「会话」→ 量会话列和能力中心按钮 → 对比 → 回看板",
+    expect: "看板内容列的左右缘 = 会话页签里会话列的左右缘（差不过 1 像素）；看板的能力中心按钮与会话页的能力中心按钮右缘相同、上下位置相同；能力中心不在任务详情的表头里",
+    needs: "none",
+    // 判别线：看板列另有一套限宽（比会话列窄 / 宽）/ 左右缘对不上 / 能力中心还在详情表头里（跟着内容列走）/
+    // 两页按钮的右缘或上下位置对不上 —— 会红。档案里没有带分派者会话的任务时如实跳过（会话页签量不了）。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      const tasks = await listTasks(ctx);
+      let picked = null;
+      for (const t of tasks) {
+        const lead = await ctx.app.invoke("command_center_lead_session", { taskId: t.id }).catch(() => null);
+        if (lead?.session_id) {
+          picked = t;
+          break;
+        }
+      }
+      if (!picked) ctx.skip("档案里没有带分派者会话的任务（FB-18 / FB-16 这类要模型的用例建过才有）");
+      await selectTask(ctx, picked.id);
+      await expect(page.locator('[data-task-view="board"] > [data-board-column]')).toBeVisible({ timeout: 15000 });
+      await collapseRightShell(ctx);
+      await ctx.app.sleep(700);
+      const board = await measureBoardColumn(ctx);
+      await ctx.shot("FB26-看板-内容列与能力中心");
+      await openChatTab(ctx, picked.id);
+      await collapseRightShell(ctx);
+      await ctx.app.sleep(900);
+      const chat = await measureChatColumn(ctx);
+      await ctx.shot("FB26-会话页签-会话列与能力中心");
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      const bad = [];
+      const near = (a, b) => Math.abs(a - b) <= 1;
+      if (!near(board.main.width, chat.main.width)) bad.push(`两页的主区宽度就不一样：看板 ${board.main.width}，会话 ${chat.main.width}`);
+      // 同一条宽度规则下，列唯一的差别来自滚动条：会话页的消息列在出了滚动条的容器里（窄几像素），输入框那一列不在；
+      // 看板内容长到自己滚动时也会窄。所以拿和自己同一个滚动状态的那一列比，差不过 1 像素。
+      const widths = chat.columns.map((c) => c.width);
+      if (widths.length && Math.max(...widths) - Math.min(...widths) > 16) bad.push(`会话页自己的几列就差了 ${Math.round(Math.max(...widths) - Math.min(...widths))} 像素：${chat.columns.map((c) => `${c.left}–${c.right}`).join(" / ")}`);
+      const ref = chat.columns.find((c) => c.scrolled === board.columnScrolled) ?? chat.columns[0];
+      if (!ref) bad.push("会话页里没量到列（消息列表 / 输入框都没画出来）");
+      else if (ref.scrolled !== board.columnScrolled) {
+        // 没有同一个滚动状态的列可比：只要求落在一个滚动条的宽度之内
+        if (Math.abs(board.column.left - ref.left) > 16 || Math.abs(board.column.right - ref.right) > 16) bad.push(`左右缘：看板列 ${board.column.left}–${board.column.right}，会话列 ${ref.left}–${ref.right}`);
+      } else {
+        if (!near(board.column.left, ref.left)) bad.push(`左缘：看板列 ${board.column.left}，会话列 ${ref.left}`);
+        if (!near(board.column.right, ref.right)) bad.push(`右缘：看板列 ${board.column.right}，会话列 ${ref.right}`);
+      }
+      if (board.hubInHeader) bad.push("看板的能力中心还在任务详情的表头里（跟着内容列走）");
+      let hub = "看板上没有能力中心按钮（没有支持看板的插件），这一半没量到";
+      if (board.hub && chat.hub) {
+        hub = `右缘 ${board.hub.right} / ${chat.hub.right}，中心高 ${board.hub.centerY} / ${chat.hub.centerY}`;
+        if (!near(board.hub.right, chat.hub.right)) bad.push(`能力中心右缘：看板 ${board.hub.right}，会话页 ${chat.hub.right}`);
+        if (!near(board.hub.centerY, chat.hub.centerY)) bad.push(`能力中心上下位置：看板 ${board.hub.centerY}，会话页 ${chat.hub.centerY}`);
+      } else if (board.hub && !chat.hub) {
+        bad.push("会话页里找不到能力中心按钮，量不了");
+      }
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        任务: picked.id.slice(0, 8),
+        窗口宽: board.innerWidth,
+        主区宽: board.main.width,
+        看板列: `${board.column.left} – ${board.column.right}（${board.column.width}${board.columnScrolled ? "，内容在滚动" : ""}）`,
+        会话列: chat.columns.map((c) => `${c.left} – ${c.right}（${c.width}，${c.kind === "输入框" ? "输入框列" : "消息列"}${c.scrolled ? "·滚动中" : ""}）`).join(" / "),
+        能力中心: hub,
+      };
+    },
+  },
 ];
 
 // ── 公共右侧栏（装包后第三轮反馈·补充）：量法与动作 ──
@@ -1830,6 +1903,72 @@ async function collapseAndExpand(ctx, { title, badge, shotName }) {
   await expect(page.locator("[data-right-sidebar]")).toHaveCount(1, { timeout: 6000 });
   await expect(capsule).toHaveCount(0, { timeout: 6000 });
   return { bad, collapsedGeo: geo };
+}
+
+/** 右侧栏开着就收起它（点外壳上的收起钮；没有外壳就什么都不做）——量列宽之前先让主区铺满。 */
+async function collapseRightShell(ctx) {
+  const { page } = ctx;
+  for (let i = 0; i < 2 && (await page.locator("[data-right-sidebar]").count()); i++) {
+    await page.locator("[data-right-sidebar] [data-right-sidebar-collapse]").first().click();
+    await expect(page.locator("[data-right-sidebar]")).toHaveCount(0, { timeout: 6000 });
+    await ctx.app.sleep(400);
+  }
+}
+
+/** 几何值不取整（保留两位小数）：两页的位置差要按 1 像素的容差比，先取整会把 0.4 像素的差放大成 1 像素。 */
+const geoOf = (el) => {
+  if (!el) return null;
+  const b = el.getBoundingClientRect();
+  const n = (v) => Math.round(v * 100) / 100;
+  return { left: n(b.left), right: n(b.right), width: n(b.width), top: n(b.top), centerY: n(b.top + b.height / 2) };
+};
+/** 这一列是不是落在一个出了滚动条的滚动容器里（滚动条占掉的几像素会让列窄一点——会话页的消息列就是这样，
+ *  输入框那一列不在滚动容器里所以不窄；看板内容长到自己滚动时同样会窄）。 */
+const inScrolledBox = (el) => {
+  for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (/(auto|scroll)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 1) return true;
+  }
+  return false;
+};
+
+/** 看板上量的几何（FB-26）：主区、内容列（带「在不在滚动容器里」）、能力中心按钮；按钮还在不在任务详情的表头里。 */
+async function measureBoardColumn(ctx) {
+  return ctx.page.evaluate(
+    ([fnSrc, scrolledSrc]) => {
+      const geoOf = eval(`(${fnSrc})`);
+      const inScrolledBox = eval(`(${scrolledSrc})`);
+      const main = document.querySelector("[data-command-center-main] > main");
+      const column = document.querySelector('[data-task-view="board"] > [data-board-column]');
+      return {
+        innerWidth: window.innerWidth,
+        main: geoOf(main),
+        column: geoOf(column),
+        columnScrolled: inScrolledBox(column),
+        hub: geoOf(document.querySelector("[data-board-hub-button]")),
+        hubInHeader: document.querySelector('[data-task-view="board"] [data-board-hub]') !== null,
+      };
+    },
+    [geoOf.toString(), inScrolledBox.toString()],
+  );
+}
+
+/** 会话页签里量的几何（FB-26）：主区、会话列（消息列表 / 输入框那一列，同一个限宽变量；各带「在不在滚动容器里」）、能力中心按钮。 */
+async function measureChatColumn(ctx) {
+  return ctx.page.evaluate(
+    ([fnSrc, scrolledSrc]) => {
+      const geoOf = eval(`(${fnSrc})`);
+      const inScrolledBox = eval(`(${scrolledSrc})`);
+      const conv = document.querySelector("[data-lead-conversation]");
+      const main = conv?.closest("main") ?? null;
+      // 会话列：消息列表、输入框、空态标题都用同一条规则（mx-auto + message-content-max-width）；取画出来的那些
+      const columns = [...conv.querySelectorAll(".mx-auto.w-full")]
+        .filter((el) => String(el.className).includes("message-content-max-width") && el.getBoundingClientRect().width > 0)
+        .map((el) => ({ ...geoOf(el), kind: el.querySelector("textarea") ? "输入框" : "消息", scrolled: inScrolledBox(el) }));
+      return { main: geoOf(main), columns, hub: geoOf(conv.querySelector("[data-session-hub-button]")) };
+    },
+    [geoOf.toString(), inScrolledBox.toString()],
+  );
 }
 
 /** 会话页的能力中心清单（点按钮；有面板展开着时第一下是收起它，第二下才弹清单）。返回清单里的插件 id。 */
