@@ -16,6 +16,10 @@
  *   裁决「都开在右侧栏」）。
  * - FB-24（不需要模型）= CC-Q2 + CC-Q4：会话页的产物中心 / 日志中心在公共右侧栏里、收起变胶囊；会话头没有记忆按钮，
  *   对话记忆从能力中心打开（用户：「这个记忆按钮去掉即可，记忆已经集成到悬浮插件里了」）。
+ * - FB-25（要模型，经界面建真实任务）= CP-E1（装包后第四轮反馈，tests/06 §十九）：待确认方案时看板点「调整方案」→
+ *   会话里有方案卡片 → 说一句怎么改 → 新方案卡片出现 → 在卡片上点「开始执行」（用户：「应该在这个界面上可以通过会话
+ *   调整方案，调整完后再确认，直到方案用户觉得没问题了再点击开始执行」「方案应该在会话中直接渲染出来……用户可以在
+ *   会话中直接确认方案没有问题，开始执行」）。
  * - FB-1（不需要模型）= CC-F1：点「新建任务」后，点列表里刚才那个任务回得去（第 5 条）。
  * - FB-2（要模型）= CC-F2 + CU-F7 + CC-G3：回合在后台跑时切换访问权限档位，回合不被打断（第 6 点裁决）；
  *   输出中切到管理页再回来，用户消息还在（需求4）。
@@ -1641,6 +1645,94 @@ export const commandCenterFeedbackCases = [
       }
       if (bad.length) throw new Error(bad.join("；"));
       return { 会话头按钮: headerButtons, 能力中心: entries, 日志中心: logCenter, 产物中心标题行: geo.header, 会话头: geo.sessionHeader, 产物中心胶囊: r.collapsedGeo.capsules };
+    },
+  },
+  {
+    id: "FB-25",
+    name: "待确认方案：看板点「调整方案」→ 会话里有方案卡片 → 说一句怎么改 → 新方案卡片出现 → 在卡片上点「开始执行」",
+    feature: "待确认方案 / 会话里的方案卡片（装包后第四轮反馈，CP-E1）",
+    steps: "新建任务（不勾「方案出来后直接开始执行」）→ 等方案出来 → 看板「分派方案」面板点「调整方案」→ 落在会话页签：方案是一张卡片、带「开始执行」、光标在输入框 → 输入「改成两步…」回车 → 等主智能体把方案改完 → 会话里多一张卡片（最新、写着按你的要求）→ 点卡片上的「开始执行」→ 任务进行中 → 取消任务",
+    expect: "面板上有「调整方案」；点后会话页签里方案是卡片（不是 JSON）、最新一张带「开始执行」、输入框拿到焦点；说完怎么改后任务回到待确认方案、会话里两张卡片（新的标题「调整后的方案」，旧的一张标「已被后面的方案取代」）；点最新卡片上的「开始执行」任务离开待确认方案；会话里引擎的提示词和没落地的尝试都看不到",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: ccRestore,
+    // 判别线：面板上没有「调整方案」/ 点了没切到会话 / 会话里方案是原始 JSON 或没有卡片 / 最新卡片没有开始执行 /
+    // 说了怎么改之后没有新卡片（会话页没重读消息）/ 点了卡片任务不动 —— 会红。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-fb25-");
+      const task = await createTask(ctx, { goal: "只做一件事：在项目根目录新建文件 fb25-note.txt，写入一行 done。", scope: [proj.name], tier: "全托管", autoRun: false });
+      const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs: 300000, stepMs: 1000 });
+      if (planned.detail.task.status !== "confirming") throw new Error(`没勾「自动执行」，方案出来后任务却不在「待确认方案」（${planned.detail.task.status}）：${timeline(planned.detail)}`);
+      await selectTask(ctx, task.id);
+      const panel = ccPage(ctx).locator(`section[data-plan-confirm="${task.id}"]`);
+      await expect(panel).toBeVisible({ timeout: 15000 });
+      const first = (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).steps.map((s) => s.title);
+      await ctx.shot("FB25-待确认方案-看板");
+      const adjust = panel.getByRole("button", { name: /^(调整方案|Adjust plan)$/ });
+      await expect(adjust).toBeVisible();
+      await adjust.click();
+
+      // 会话页签：方案卡片
+      const conv = ccPage(ctx).locator("[data-lead-conversation]");
+      await expect(conv).toBeVisible({ timeout: 20000 });
+      const input = conv.locator("textarea").first();
+      await expect(input).toBeVisible({ timeout: 30000 });
+      const cards = page.locator("[data-plan-card]");
+      await expect(cards).toHaveCount(1, { timeout: 30000 });
+      const latest = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      await expect(latest).toHaveAttribute("data-plan-card-state", "awaiting");
+      const cardText = (await latest.textContent()) || "";
+      for (const title of first) {
+        if (!cardText.includes(title)) throw new Error(`会话里的方案卡片没有写步骤「${title}」：${cardText.slice(0, 200)}`);
+      }
+      await expect(latest.getByRole("button", { name: /^(开始执行|Start)$/ })).toBeVisible();
+      const bodyText = (await conv.locator("[data-message-index]").allTextContents()).join("\n");
+      if (bodyText.includes("你是任务分派者") || bodyText.includes("JISHU-") || bodyText.includes('"depends_on"')) throw new Error("会话里露出了引擎的提示词或方案的原始 JSON");
+      // 光标落在输入框
+      await expect.poll(async () => page.evaluate(() => document.activeElement?.tagName ?? ""), { timeout: 8000 }).toBe("TEXTAREA");
+      await ctx.shot("FB25-会话里的方案卡片");
+
+      // 说一句怎么改
+      const ask = `把方案改成两步：第一步在项目根目录新建 a.txt 写一行 a，第二步等第一步做完再新建 b.txt 写一行 b。（e2e ${nonce()}）`;
+      await input.fill(ask);
+      await input.press("Enter");
+      await expect(conv.locator('[data-user-message="true"]').filter({ hasText: "把方案改成两步" })).toHaveCount(1, { timeout: 15000 });
+      // 等主智能体把方案改完：任务回到「待确认方案」、步骤和原来不一样
+      const changed = await waitTask(ctx, task.id, (d) => d.task.status === "confirming" && d.steps.map((s) => s.title).join("|") !== first.join("|"), { budgetMs: 300000, stepMs: 1000 });
+      if (changed.timedOut) throw new Error(`等了 5 分钟，方案没有按你的要求改：${timeline(changed.detail)}`);
+      await expect(page.locator("[data-plan-card]")).toHaveCount(2, { timeout: 30000 });
+      const latest2 = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      await expect(latest2).toHaveCount(1);
+      await expect(latest2).toHaveAttribute("data-plan-card-state", "awaiting");
+      await expect(latest2).toContainText(/调整后的方案|Revised plan/);
+      await expect(page.locator('[data-plan-card][data-plan-card-latest="false"]')).toHaveAttribute("data-plan-card-state", "superseded");
+      for (const step of changed.detail.steps) {
+        if (!(await latest2.textContent()).includes(step.title)) throw new Error(`新卡片里没有步骤「${step.title}」`);
+      }
+      await ctx.shot("FB25-调整后的方案卡片");
+
+      // 在卡片上点「开始执行」
+      await latest2.getByRole("button", { name: /^(开始执行|Start)$/ }).click();
+      await expect.poll(async () => (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status, { timeout: 30000 }).not.toBe("confirming");
+      const after = (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status;
+      await ctx.app.sleep(1500);
+      await expect(page.locator('[data-plan-card][data-plan-card-latest="true"]')).toHaveAttribute("data-plan-card-state", "running");
+      await ctx.shot("FB25-卡片上点了开始执行");
+      // 省模型：验证完就取消，不让它真跑完
+      await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
+      await cancelTaskGui(ctx, task.id);
+      return {
+        任务: task.id.slice(0, 8),
+        分派模型: ctx.state.ccDispatchModel ?? "",
+        第一版步骤: first,
+        调整后步骤: changed.detail.steps.map((s) => `${s.title}:${s.status}`),
+        你打的: ask.slice(0, 40),
+        会话里的卡片数: 2,
+        点卡片上的开始执行后: after,
+        收尾: "已取消任务（省模型）",
+      };
     },
   },
 ];
