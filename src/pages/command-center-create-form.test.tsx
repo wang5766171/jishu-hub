@@ -225,6 +225,56 @@ describe("新建任务表单", () => {
     await settle();
   });
 
+  it("项目范围多了不把表单撑高：默认只列前 6 个、限高不滚 +「展开全部（共 N 个）」；展开后全部列出、限高可滚；已选的排最前，收起后也看得到", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      path: `D:\\work\\p${String(i).padStart(2, "0")}`,
+      name: `p${String(i).padStart(2, "0")}`,
+      display_name: `项目${String(i).padStart(2, "0")}`,
+    }));
+    backend({ projects: many });
+    await openForm();
+    // 外层 fieldset 也叫「项目范围」（legend），按锚点取里面那一排胶囊
+    const group = () => document.querySelector("[data-create-scope]") as HTMLElement;
+    const chips = () => within(group()).getAllByRole("button");
+    const toggle = () => screen.getByRole("button", { name: /展开全部|收起/ });
+
+    // 收着：只画前 6 个，多出来的不在页面上（高度有上限、不出滚动条）
+    expect(chips().map((chip) => chip.textContent)).toEqual(["项目00", "项目01", "项目02", "项目03", "项目04", "项目05"]);
+    expect(group().className).toMatch(/\bmax-h-24\b/);
+    expect(group().className).toMatch(/\boverflow-hidden\b/);
+    expect(toggle()).toHaveTextContent("展开全部（共 30 个）");
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+
+    // 展开：全部列出，限高、可滚
+    fireEvent.click(toggle());
+    expect(chips()).toHaveLength(30);
+    expect(group().className).toMatch(/\bmax-h-56\b/);
+    expect(group().className).toMatch(/\boverflow-y-auto\b/);
+    expect(toggle()).toHaveTextContent("收起");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(within(group()).getByRole("button", { name: "项目20" }));
+
+    // 收起：已选的排最前，看得到自己选了什么；提交时选择还在
+    fireEvent.click(toggle());
+    expect(chips()).toHaveLength(6);
+    expect(chips()[0]).toHaveTextContent("项目20");
+    expect(chips()[0]).toHaveAttribute("aria-pressed", "true");
+    fillGoal("做点事");
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+    expect((argsOf(invokeMock, "command_center_create_task")[0] as Record<string, unknown>).projectScope).toEqual([
+      "D:\\work\\p20",
+    ]);
+  });
+
+  it("项目不超过 6 个：没有展开按钮，全部列出，不限高", async () => {
+    await openForm();
+    expect(screen.queryByRole("button", { name: /展开全部|收起/ })).toBeNull();
+    const group = document.querySelector("[data-create-scope]") as HTMLElement;
+    expect(within(group).getAllByRole("button").map((chip) => chip.textContent)).toEqual(["alpha", "beta"]);
+    expect(group.className).not.toMatch(/max-h-/);
+  });
+
   it("改审批档 → tier 随之", async () => {
     await openForm();
     fillGoal("做点事");

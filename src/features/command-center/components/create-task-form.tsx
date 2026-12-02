@@ -38,6 +38,9 @@ import { TierSelector } from "./tier-selector";
 const TEXTAREA_CLASS =
   "min-h-20 w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 placeholder:text-muted-foreground disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30";
 
+/** 项目范围收着时最多画几个。右栏 22rem 宽、胶囊最宽 9rem：6 个最多占三行（三行 = 96 像素，正是收着时的高度上限）。 */
+const SCOPE_COLLAPSED_COUNT = 6;
+
 /** 把「provider/model」拆开；没有斜杠时整段当模型名。 */
 export function splitModelValue(value: string): { provider: string | null; model: string | null } {
   if (!value) return { provider: null, model: null };
@@ -63,6 +66,7 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   const [goal, setGoal] = useState("");
   const [acceptance, setAcceptance] = useState("");
   const [scope, setScope] = useState<string[]>([]);
+  const [scopeExpanded, setScopeExpanded] = useState(false);
   const [tier, setTier] = useState<Tier>(TIER_ORDER[0]);
   const [dispatcherAgentId, setDispatcherAgentId] = useState<string | null>(null);
   const [executorAgentId, setExecutorAgentId] = useState<string | null>(null);
@@ -125,6 +129,16 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
 
   const toggleScope = (path: string) =>
     setScope((prev) => (prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path]));
+
+  // 项目范围（用户 2026-12-03：「当项目太多的时候把页面撑的太大了，限制窗口高度，多余的项目默认隐藏，可以点击展开按钮展开」）：
+  // 超过 SCOPE_COLLAPSED_COUNT 个时收着——只画前几个、限高不出滚动条；点「展开全部」后全部画出、限高可滚。
+  // 已选的排最前（各自顺序不变）：收着时也看得到自己选了什么。
+  const scopeFoldable = cc.projects.length > SCOPE_COLLAPSED_COUNT;
+  const scopeProjects = [
+    ...cc.projects.filter((project) => scope.includes(project.path)),
+    ...cc.projects.filter((project) => !scope.includes(project.path)),
+  ];
+  const scopeShown = scopeFoldable && !scopeExpanded ? scopeProjects.slice(0, SCOPE_COLLAPSED_COUNT) : scopeProjects;
 
   const goalInvalid = goal.trim() === "";
   const noUsableAgents = usableAgents.length === 0;
@@ -223,8 +237,16 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
         <div className="contents @4xl:order-none @4xl:flex @4xl:min-w-0 @4xl:flex-col @4xl:gap-5 @4xl:col-start-2 @4xl:row-start-1">
         <fieldset className="flex flex-col gap-1.5 order-3 @4xl:order-none">
           <legend className="mb-1.5 text-sm font-medium text-foreground">{t("commandCenter.create.scope")}</legend>
-          <div role="group" aria-label={t("commandCenter.create.scope")} className="flex flex-wrap gap-1.5">
-            {cc.projects.map((project) => {
+          <div
+            role="group"
+            aria-label={t("commandCenter.create.scope")}
+            data-create-scope={scopeFoldable ? (scopeExpanded ? "expanded" : "collapsed") : "all"}
+            className={cn(
+              "flex flex-wrap gap-1.5",
+              scopeFoldable && (scopeExpanded ? "max-h-56 overflow-y-auto" : "max-h-24 overflow-hidden"),
+            )}
+          >
+            {scopeShown.map((project) => {
               const on = scope.includes(project.path);
               return (
                 <button
@@ -234,7 +256,7 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
                   title={project.path}
                   onClick={() => toggleScope(project.path)}
                   className={cn(
-                    "rounded-full border px-3 py-1 text-xs transition-fast",
+                    "h-7 max-w-[9rem] truncate rounded-full border px-3 py-1 text-xs transition-fast",
                     on
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border text-foreground hover:bg-accent/50",
@@ -247,6 +269,19 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
           </div>
           <p className="text-xs text-muted-foreground">
             {cc.projects.length === 0 ? t("commandCenter.create.scopeEmpty") : t("commandCenter.create.scopeHint")}
+            {scopeFoldable && (
+              <button
+                type="button"
+                data-create-scope-toggle=""
+                aria-expanded={scopeExpanded}
+                onClick={() => setScopeExpanded((prev) => !prev)}
+                className="ml-2 text-primary underline-offset-2 hover:underline"
+              >
+                {scopeExpanded
+                  ? t("commandCenter.create.scopeCollapse")
+                  : t("commandCenter.create.scopeExpand", { count: cc.projects.length })}
+              </button>
+            )}
           </p>
         </fieldset>
 

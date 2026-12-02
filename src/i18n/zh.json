@@ -2167,6 +2167,8 @@
       "scope": "项目范围",
       "scopeHint": "不选 = 不限项目",
       "scopeEmpty": "没有可选的项目，将按不限项目创建",
+      "scopeExpand": "展开全部（共 {{count}} 个）",
+      "scopeCollapse": "收起",
       "tier": "审批方式",
       "role": {
         "dispatcher": "分派者",

@@ -2170,6 +2170,8 @@
       "scope": "Project scope",
       "scopeHint": "None selected = any project",
       "scopeEmpty": "No projects to choose from. The task will not be limited to a project.",
+      "scopeExpand": "Show all ({{count}})",
+      "scopeCollapse": "Show less",
       "tier": "Approval mode",
       "role": {
         "dispatcher": "Dispatcher",
