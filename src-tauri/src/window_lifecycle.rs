@@ -190,7 +190,9 @@ fn short_session_id(session_id: &str) -> String {
 }
 
 /// 把执行中的步骤和有回合在跑的会话合成一份清单（纯函数）：
-/// 步骤自己的会话不重复列（那一条回合就是这个步骤在跑）。
+/// 步骤自己的会话不重复列（那一条回合就是这个步骤在跑）；同一个会话也只列一次——
+/// 新会话的第一回合里进程表有临时号和真实号两条（[`crate::chat::running_turn_sessions`]
+/// 都报成真实会话号），不合并的话弹窗里这一行会出现两遍。
 pub fn merge_running_items(steps: &[RunningStepBrief], sessions: &[RunningSessionBrief]) -> Vec<RunningItem> {
     let step_sessions: Vec<&str> = steps.iter().filter_map(|step| step.session_id.as_deref()).collect();
     let mut items: Vec<RunningItem> = steps
@@ -201,10 +203,14 @@ pub fn merge_running_items(steps: &[RunningStepBrief], sessions: &[RunningSessio
             detail: format!("{} · {}", step.step_title, step.project_path),
         })
         .collect();
+    let mut listed_sessions: Vec<&str> = Vec::new();
     items.extend(sessions.iter().filter_map(|session| {
-        if step_sessions.contains(&session.session_id.as_str()) {
+        if step_sessions.contains(&session.session_id.as_str())
+            || listed_sessions.contains(&session.session_id.as_str())
+        {
             return None;
         }
+        listed_sessions.push(&session.session_id.as_str());
         Some(RunningItem {
             kind: "session",
             title: session
@@ -431,5 +437,30 @@ mod tests {
         );
         // 什么都没有 → 空清单（调用方据此直接退）
         assert!(merge_running_items(&[], &[]).is_empty());
+    }
+
+    /// 新会话的第一回合里进程表有临时号和真实号两条、报出来是同一个真实会话号——
+    /// 清单里同一个会话只列一次（R7-CP4 实测：弹窗里同一行出现两遍）。
+    #[test]
+    fn running_items_list_a_double_keyed_session_once() {
+        let brief = |session_id: &str, title: Option<&str>| RunningSessionBrief {
+            session_id: session_id.to_string(),
+            title: title.map(str::to_string),
+            agent_name: "Jishu Agent".to_string(),
+            project_name: "JishuProjects".to_string(),
+        };
+        let items = merge_running_items(
+            &[],
+            &[
+                brief("01a2379a-8e27", Some("数到 600")),
+                brief("01a2379a-8e27", Some("数到 600")),
+                brief("01a2379b-1111", None),
+                brief("01a2379a-8e27", Some("数到 600")),
+            ],
+        );
+        assert_eq!(
+            items.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(),
+            vec![("session", "数到 600"), ("session", "01a2379b")],
+        );
     }
 }
