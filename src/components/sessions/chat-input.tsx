@@ -17,6 +17,8 @@ import { FilePreview } from "./file-preview";
 import { InteractionComposer } from "./interaction-composer";
 import { MessageStaging, type StagedMessage } from "./message-staging";
 import type { SessionSendContext } from "@/features/session-kernel/kernel/steer-coordinator";
+// v0.10.0 需求5：输入框「+」旁的 git 分支徽标（只在 git 项目出现；一行挂载，实现在 features/git-branch）。
+import { GitBranchBadge } from "@/features/git-branch/git-branch-badge";
 import {
   findExtensionSlashCommand,
   findLocalSlashCommand,
@@ -1959,6 +1961,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               >
                 <Plus className="h-4 w-4" strokeWidth={2.3} />
               </Button>
+              <GitBranchBadge projectPath={projectPath} turnActive={sending || isStreaming} />
               {toolMenuOpen && (
                 <div className="absolute bottom-[calc(100%+0.45rem)] left-0 z-[80] w-44 rounded-xl border border-border bg-popover p-1.5 shadow-xl">
                   {/* v0.9.8 需求7：+ 菜单按「输入素材 / 能力挂载」两类归组

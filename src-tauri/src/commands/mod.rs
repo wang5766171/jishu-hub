@@ -7,6 +7,8 @@ pub(crate) mod command_center_launcher;
 pub(crate) mod config;
 pub(crate) mod custom_commands;
 pub(crate) mod env_check;
+// v0.10.0 需求5：输入框「+」旁的 git 分支徽标（系统 git 的结果，不引 git 库）。
+pub(crate) mod git_branch;
 pub(crate) mod memory;
 // v0.10.0 需求1：记忆与指令体系（分层记忆文件 / 机制设置 / 指令 / 导入导出 / 会话钉住）。
 pub(crate) mod memory_files;

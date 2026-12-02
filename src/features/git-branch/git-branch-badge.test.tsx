@@ -1,0 +1,196 @@
+/**
+ * v0.10.0 需求5 第 6 条：输入框「+」旁的 git 分支徽标。
+ * 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到当前项目是git项目才出现」
+ * 对应用例 tests/06-测试清单.md CU-9（界面上的真实路径是 CG-5 ~ CG-7）。
+ */
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeCommand } from "@/hooks/use-invoke";
+import type { GitBranchInfo } from "./types";
+import { resetGitBranchStoreForTest } from "./use-git-branch";
+import { GitBranchBadge } from "./git-branch-badge";
+
+vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
+
+const info = (current: string, names: string[], detached = false): GitBranchInfo => ({
+  current,
+  detached,
+  branches: names.map((name) => ({ name, current: !detached && name === current })),
+});
+
+/** 一个假的仓库：记着当前分支，按命令名应答。 */
+function fakeRepo(initial: GitBranchInfo, projectPath = "D:/repo") {
+  const repo = { info: initial, calls: [] as Array<[string, Record<string, unknown> | undefined]> };
+  vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+    repo.calls.push([command, args]);
+    if (command === "git_branch_info") return args?.projectPath === projectPath ? repo.info : null;
+    if (command === "git_branch_switch") {
+      const name = String(args?.name);
+      if (name === "conflicted") throw new Error("切换分支失败：error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/a.ts");
+      repo.info = info(name, repo.info.branches.map((b) => b.name));
+      return repo.info;
+    }
+    if (command === "git_branch_create") {
+      const name = String(args?.name);
+      repo.info = info(name, [...repo.info.branches.map((b) => b.name), name].sort());
+      return repo.info;
+    }
+    if (command === "git_branch_pull") return { ...repo.info, summary: "Already up to date." };
+    throw new Error("unexpected command " + command);
+  });
+  return repo;
+}
+
+const badge = () => document.querySelector("[data-git-branch]") as HTMLElement | null;
+const menu = () => document.querySelector("[data-git-branch-menu]") as HTMLElement | null;
+const branchItem = (name: string) => menu()?.querySelector(`[data-git-branch-item="${name}"]`) as HTMLElement | null;
+
+describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetGitBranchStoreForTest();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("CU-9a 不是 git 仓库（后端回 null）→ 不画徽标；没有项目路径 → 不画也不问后端", async () => {
+    fakeRepo(info("main", ["main"]));
+    vi.mocked(invokeCommand).mockImplementation(async () => null);
+    const view = render(<GitBranchBadge projectPath="D:/plain" />);
+    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/plain" }));
+    expect(badge()).toBeNull();
+    view.unmount();
+    vi.mocked(invokeCommand).mockClear();
+    render(<GitBranchBadge projectPath={null} />);
+    expect(badge()).toBeNull();
+    expect(invokeCommand).not.toHaveBeenCalled();
+  });
+
+  it("CU-9b git 仓库 → 徽标显示当前分支；点开列出本地分支（当前打勾）、搜索框、拉取更新、新建分支", async () => {
+    fakeRepo(info("feature_v0.10.0", ["master", "feature/v0.10.0", "feature/v0.9.1"]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("feature_v0.10.0"));
+    expect(badge()).toHaveAttribute("title", "当前分支：feature_v0.10.0");
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    expect(menu()).toHaveTextContent("本地分支");
+    expect(branchItem("master")).not.toBeNull();
+    expect(branchItem("feature/v0.9.1")).not.toBeNull();
+    expect(branchItem("feature_v0.10.0")?.querySelector("[data-git-branch-current]")).not.toBeNull();
+    expect(menu()!.querySelector("[data-git-branch-search]")).not.toBeNull();
+    expect(menu()!.querySelector("[data-git-branch-pull]")).not.toBeNull();
+    expect(menu()!.querySelector("[data-git-branch-new]")).not.toBeNull();
+  });
+
+  it("CU-9c 点另一条分支 → 切过去、徽标跟着变、清单收起；切换被挡住时浮层不收、显示 git 的原话、徽标不变", async () => {
+    const repo = fakeRepo(info("main", ["conflicted", "feature/one", "main"]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    fireEvent.click(branchItem("feature/one")!);
+    await waitFor(() => expect(badge()).toHaveTextContent("feature/one"));
+    expect(invokeCommand).toHaveBeenCalledWith("git_branch_switch", { projectPath: "D:/repo", name: "feature/one" });
+    await waitFor(() => expect(menu()).toBeNull());
+
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    fireEvent.click(branchItem("conflicted")!);
+    await waitFor(() => expect(menu()!.querySelector("[data-git-branch-error]")).toHaveTextContent("Your local changes"));
+    expect(badge()).toHaveTextContent("feature/one");
+    expect(menu()).not.toBeNull();
+    expect(repo.calls.filter((c) => c[0] === "git_branch_switch")).toHaveLength(2);
+  });
+
+  it("CU-9d 搜索按名字过滤；新建分支：空名不发，填了名字 → 创建并切过去、徽标变、清单里有它", async () => {
+    const repo = fakeRepo(info("main", ["main", "feature/x"]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).not.toBeNull());
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    fireEvent.change(menu()!.querySelector("[data-git-branch-search]")!, { target: { value: "X" } });
+    expect(branchItem("feature/x")).not.toBeNull();
+    expect(branchItem("main")).toBeNull();
+    fireEvent.change(menu()!.querySelector("[data-git-branch-search]")!, { target: { value: "zzz" } });
+    expect(menu()).toHaveTextContent("没有匹配的分支");
+    fireEvent.change(menu()!.querySelector("[data-git-branch-search]")!, { target: { value: "" } });
+
+    fireEvent.click(menu()!.querySelector("[data-git-branch-new]")!);
+    const input = (await waitFor(() => menu()!.querySelector("[data-git-branch-name]"))) as HTMLInputElement;
+    fireEvent.click(menu()!.querySelector("[data-git-branch-create]")!);
+    expect(repo.calls.map((c) => c[0])).not.toContain("git_branch_create");
+    fireEvent.change(input, { target: { value: "feature/y" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(badge()).toHaveTextContent("feature/y"));
+    expect(repo.calls.find((c) => c[0] === "git_branch_create")?.[1]).toEqual({ projectPath: "D:/repo", name: "feature/y" });
+    expect(branchItem("feature/y")).not.toBeNull();
+  });
+
+  it("CU-9e 拉取更新 → 调 git_branch_pull，浮层里显示 git 说的一句", async () => {
+    const repo = fakeRepo(info("main", ["main"]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).not.toBeNull());
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    fireEvent.click(menu()!.querySelector("[data-git-branch-pull]")!);
+    await waitFor(() => expect(menu()!.querySelector("[data-git-branch-notice]")).toHaveTextContent("Already up to date."));
+    expect(repo.calls.map((c) => c[0])).toContain("git_branch_pull");
+  });
+
+  it("CU-9f 同一个项目的两个会话共享结果：一边切了分支，另一边的徽标跟着变，且只问了一次后端", async () => {
+    const repo = fakeRepo(info("main", ["main", "dev"]));
+    const a = render(<GitBranchBadge projectPath="D:/repo" />);
+    const b = render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).not.toBeNull());
+    await act(async () => {});
+    expect(repo.calls.filter((c) => c[0] === "git_branch_info")).toHaveLength(1);
+    fireEvent.click(document.querySelectorAll("[data-git-branch]")[1]);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    fireEvent.click(branchItem("dev")!);
+    await waitFor(() => {
+      const names = [...document.querySelectorAll("[data-git-branch]")].map((n) => n.textContent);
+      expect(names).toEqual(["dev", "dev"]);
+    });
+    a.unmount();
+    b.unmount();
+  });
+
+  it("CU-9g 回合进行中 → 徽标还在、浮层能开，但切换 / 拉取 / 新建都置灰，点了不发；回合里切过的分支结束后能读到新的", async () => {
+    const repo = fakeRepo(info("main", ["main", "dev"]));
+    const view = render(<GitBranchBadge projectPath="D:/repo" turnActive />);
+    await waitFor(() => expect(badge()).not.toBeNull());
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    expect(menu()).toHaveTextContent("回合进行中");
+    expect(branchItem("dev")).toBeDisabled();
+    expect(menu()!.querySelector("[data-git-branch-pull]")).toBeDisabled();
+    expect(menu()!.querySelector("[data-git-branch-new]")).toBeDisabled();
+    fireEvent.click(branchItem("dev")!);
+    fireEvent.click(menu()!.querySelector("[data-git-branch-pull]")!);
+    await act(async () => {});
+    // 浮层打开时本来就会再读一次分支；除了读，不该发任何切换 / 拉取
+    expect(repo.calls.map((c) => c[0]).filter((c) => c !== "git_branch_info")).toEqual([]);
+
+    // 智能体在回合里自己切了分支：结束后再读一次就是新的
+    repo.info = info("dev", ["dev", "main"]);
+    view.rerender(<GitBranchBadge projectPath="D:/repo" turnActive={false} />);
+    await waitFor(() => expect(badge()).toHaveTextContent("dev"));
+  });
+
+  it("回合结束（turnActive 由真变假）→ 重新问一次后端（智能体可能自己切过分支）", async () => {
+    const repo = fakeRepo(info("main", ["main"]));
+    const view = render(<GitBranchBadge projectPath="D:/repo" turnActive />);
+    await waitFor(() => expect(repo.calls.filter((c) => c[0] === "git_branch_info")).toHaveLength(1));
+    view.rerender(<GitBranchBadge projectPath="D:/repo" turnActive={false} />);
+    await waitFor(() => expect(repo.calls.filter((c) => c[0] === "git_branch_info")).toHaveLength(2));
+  });
+
+  it("CU-9h 后端给的不是分支信息（旧版后端 / 调用层给了 undefined）→ 不画徽标、不报错", async () => {
+    vi.mocked(invokeCommand).mockImplementation(async () => undefined);
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/repo" }));
+    await act(async () => {});
+    expect(badge()).toBeNull();
+  });
+});

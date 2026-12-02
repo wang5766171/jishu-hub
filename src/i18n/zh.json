@@ -2310,5 +2310,19 @@
       "projectName": "任务指挥台",
       "sessionMissing": "找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。"
     }
+  },
+  "gitBranch": {
+    "badgeTitle": "当前分支：{{name}}",
+    "detached": "游离 HEAD（{{name}}）",
+    "search": "搜索分支",
+    "local": "本地分支",
+    "noMatch": "没有匹配的分支",
+    "pull": "拉取更新",
+    "pullDone": "已拉取",
+    "new": "新建分支",
+    "namePlaceholder": "分支名，如 feature/xxx",
+    "create": "创建并切换",
+    "busyTurn": "回合进行中，暂时不能切换分支、新建或拉取",
+    "readFailed": "读取分支信息失败"
   }
 }

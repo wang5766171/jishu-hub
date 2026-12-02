@@ -2313,5 +2313,19 @@
       "projectName": "Task command center",
       "sessionMissing": "The lead agent's conversation for this task cannot be found (it may have been created before the upgrade); new tasks are not affected."
     }
+  },
+  "gitBranch": {
+    "badgeTitle": "Current branch: {{name}}",
+    "detached": "detached HEAD ({{name}})",
+    "search": "Search branches",
+    "local": "Local branches",
+    "noMatch": "No matching branches",
+    "pull": "Pull updates",
+    "pullDone": "Pulled",
+    "new": "New branch",
+    "namePlaceholder": "Branch name, e.g. feature/xxx",
+    "create": "Create & switch",
+    "busyTurn": "Turn in progress — switching, creating and pulling are paused",
+    "readFailed": "Could not read branch info"
   }
 }

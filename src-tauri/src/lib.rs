@@ -421,6 +421,11 @@ pub fn run() {
             commands::projects::list_project_files,
             commands::projects::add_project,
             commands::projects::remove_project,
+            // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（当前分支 / 切换 / 新建 / 拉取更新）。
+            commands::git_branch::git_branch_info,
+            commands::git_branch::git_branch_switch,
+            commands::git_branch::git_branch_create,
+            commands::git_branch::git_branch_pull,
             commands::sessions::list_sessions,
             commands::sessions::usage_overview,
             commands::sessions::export_text_file,

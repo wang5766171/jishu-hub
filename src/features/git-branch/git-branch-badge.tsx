@@ -1,0 +1,231 @@
+/**
+ * v0.10.0 需求5 第 6 条：输入框「+」旁的 git 分支徽标。
+ * 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到当前项目是git项目才出现」
+ *
+ * - 只有当前项目是 git 仓库才画（后端回 null 就不画）；点开是分支浮层，版式照用户给的参考图：
+ *   搜索框 →「本地分支」清单（当前分支打勾，点一条就切过去）→「拉取更新」→「新建分支」。
+ * - 切换 / 新建 / 拉取都走系统 git，失败时把 git 自己的话（未提交改动挡住切换之类）显示在浮层里，
+ *   不另编一句；徽标保持原样。
+ * - 本会话回合进行中：徽标照常显示（智能体自己可能切分支，看得见是好事），但不让切——
+ *   别在智能体干到一半时换它脚下的分支。
+ * - 数据在模块级按项目共享（use-git-branch.ts）：同一个项目的几个标签一起变。
+ * - 参考图里的「Worktree」这次没做（见需求 02「实施补充」）。
+ */
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Check, ChevronDown, GitBranch as GitBranchIcon, Loader2, Plus, RefreshCw, Search } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { userFacingError } from "@/lib/user-facing-error";
+import { refreshGitBranch, useGitBranch } from "./use-git-branch";
+
+export interface GitBranchBadgeProps {
+  /** 当前项目的目录；不是 git 仓库 / 没有项目时不画。 */
+  projectPath: string | null;
+  /** 本会话有回合在进行：照常显示，但切换 / 新建 / 拉取置灰。 */
+  turnActive?: boolean;
+}
+
+const itemClass =
+  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent";
+
+type Busy = null | "switch" | "create" | "pull";
+
+export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBadgeProps) {
+  const { t } = useTranslation();
+  const { visible, info, readError, switchBranch, createBranch, pull } = useGitBranch(projectPath, turnActive);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // 浮层打开时重新问一次 git（用户可能刚在终端 / 别的工具里切过）；关掉时收掉上一次的提示和输入
+  useEffect(() => {
+    if (!projectPath) return;
+    if (open) {
+      setError(null);
+      setNotice(null);
+      void refreshGitBranch(projectPath);
+    } else {
+      setCreating(false);
+      setNewName("");
+    }
+  }, [open, projectPath]);
+
+  const q = query.trim().toLowerCase();
+  const branches = useMemo(() => info?.branches ?? [], [info]);
+  const shown = q ? branches.filter((branch) => branch.name.toLowerCase().includes(q)) : branches;
+  const locked = turnActive || busy !== null;
+
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+  };
+
+  const run = async (kind: Exclude<Busy, null>, task: () => Promise<void>) => {
+    setBusy(kind);
+    setError(null);
+    setNotice(null);
+    try {
+      await task();
+    } catch (err) {
+      setError(userFacingError(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitCreate = () => {
+    const name = newName.trim();
+    if (!name || locked) return;
+    void run("create", async () => {
+      await createBranch(name);
+      setNewName("");
+      setCreating(false);
+    });
+  };
+
+  if (!visible || !info) return null;
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setOpen(true);
+        else close();
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-git-branch=""
+          title={t("gitBranch.badgeTitle", { name: info.current })}
+          className="flex h-8 max-w-56 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground transition-fast hover:bg-accent/40 hover:text-foreground"
+        >
+          <GitBranchIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate @max-[559px]:hidden">
+            {info.detached ? t("gitBranch.detached", { name: info.current }) : info.current}
+          </span>
+          <ChevronDown className="h-3 w-3 shrink-0 @max-[559px]:hidden" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" side="top" sideOffset={8} className="w-80 p-0" data-git-branch-menu="">
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <input
+            data-git-branch-search=""
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("gitBranch.search")}
+            className="h-7 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+        <div className="px-3 pb-1 pt-2 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground/70">
+          {t("gitBranch.local")}
+        </div>
+        <div data-git-branch-list="" className="max-h-64 overflow-y-auto p-1">
+          {shown.length === 0 ? (
+            <p className="px-2 py-3 text-xs text-muted-foreground">{t("gitBranch.noMatch")}</p>
+          ) : (
+            shown.map((branch) => (
+              <button
+                key={branch.name}
+                type="button"
+                data-git-branch-item={branch.name}
+                disabled={locked}
+                className={itemClass}
+                onClick={() =>
+                  void run("switch", async () => {
+                    await switchBranch(branch.name);
+                    close();
+                  })
+                }
+              >
+                <GitBranchIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{branch.name}</span>
+                {branch.current && <Check data-git-branch-current="" className="h-3.5 w-3.5 shrink-0 text-primary" />}
+              </button>
+            ))
+          )}
+        </div>
+        <div className="border-t border-border p-1">
+          <button
+            type="button"
+            data-git-branch-pull=""
+            disabled={locked}
+            className={itemClass}
+            onClick={() =>
+              void run("pull", async () => {
+                const result = await pull();
+                setNotice(result.summary.trim() || t("gitBranch.pullDone"));
+              })
+            }
+          >
+            {busy === "pull" ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span>{t("gitBranch.pull")}</span>
+          </button>
+          <button
+            type="button"
+            data-git-branch-new=""
+            disabled={locked}
+            className={itemClass}
+            onClick={() => setCreating((value) => !value)}
+          >
+            <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>{t("gitBranch.new")}</span>
+          </button>
+          {creating && (
+            <div className="flex items-center gap-1.5 px-1 pb-1 pt-0.5">
+              <input
+                data-git-branch-name=""
+                autoFocus
+                value={newName}
+                placeholder={t("gitBranch.namePlaceholder")}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitCreate();
+                }}
+                className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 text-sm outline-none focus:border-ring"
+              />
+              <button
+                type="button"
+                data-git-branch-create=""
+                disabled={!newName.trim() || locked}
+                className="h-7 shrink-0 rounded-md bg-primary px-2 text-xs text-primary-foreground transition-fast hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45"
+                onClick={submitCreate}
+              >
+                {t("gitBranch.create")}
+              </button>
+            </div>
+          )}
+        </div>
+        {(error || notice || readError || turnActive) && (
+          <div className="space-y-1 border-t border-border px-3 py-2 text-xs">
+            {error && (
+              <p data-git-branch-error="" className="whitespace-pre-wrap break-words text-destructive">
+                {error}
+              </p>
+            )}
+            {notice && (
+              <p data-git-branch-notice="" className="break-words text-muted-foreground">
+                {notice}
+              </p>
+            )}
+            {readError && (
+              <p className="break-words text-destructive">
+                {t("gitBranch.readFailed")}：{userFacingError(readError)}
+              </p>
+            )}
+            {turnActive && <p className="text-muted-foreground">{t("gitBranch.busyTurn")}</p>}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
