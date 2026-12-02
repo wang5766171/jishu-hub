@@ -56,6 +56,8 @@ export const TurnGroupView = memo(function TurnGroupView({
           <button
             type="button"
             onClick={() => setWorkOpen(!workOpen)}
+            aria-expanded={workOpen}
+            data-turn-work-toggle=""
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-accent/40"
           >
             <Hammer className="h-3.5 w-3.5 shrink-0" />

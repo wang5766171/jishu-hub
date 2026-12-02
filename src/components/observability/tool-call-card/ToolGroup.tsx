@@ -30,6 +30,8 @@ export const ToolGroup = memo(function ToolGroup({ calls, defaultExpanded }: Too
     >
       <button
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        data-tool-group-toggle=""
         className="w-full flex items-center gap-2 bg-[var(--tool-card-header-bg)] px-3 py-2 text-left hover:bg-[var(--color-accent)]/45 transition-fast"
       >
         <span className="text-[0.95em] font-semibold text-[var(--color-foreground)] truncate">

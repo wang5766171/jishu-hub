@@ -49,6 +49,7 @@ import { approvalCases } from "./blocks/approval.mjs";
 import { commandCenterFeedbackCases } from "./blocks/command-center-feedback.mjs";
 import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } from "./blocks/memory.mjs";
 import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
+import { requirement5Cases, requirement6Cases, requirement7Cases } from "./blocks/v0100-experience.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -111,6 +112,16 @@ export const SUITES = {
     name: "公司实测反馈轮·第一至八批",
     desc: "v0.10.0 公司实测反馈轮第一至七批。第一批：FB-1 点「新建任务」后点得回原任务（不需要模型）；FB-2 回合在后台跑时切换访问权限档位不打断、输出中切到管理页再回来用户消息还在（要模型）；FB-3 经界面建真实任务，步骤在跑时切档位，步骤不被打断、任务正常完成，步骤会话首轮就看得到派发的那条消息（要模型和已构建的 jishu-cli，目标是一次性项目）；FB-4 不切页、输出中再发一条，两条都在（要模型）。第二批：FB-5 勾「方案出来后直接开始执行」建任务，不停下来等确认（要模型和已构建的 jishu-cli）；FB-6 新建表单两组选择器里不能选的智能体带原因（不需要模型）；FB-7 进指挥台落在哪（不需要模型；会整页刷新一次）。第三批：FB-8 新建表单的分派者、执行者两组「按钮 + 弹层」选择器（不需要模型）；FB-9 执行模型定格——建完任务后在聊天页换掉全局激活模型，步骤照旧用建任务时选的（要模型和已构建的 jishu-cli；会切换聊天页的全局激活模型，用例内调回）；FB-10 新建表单记住上次选的执行者（要模型；开发实例的这个页面会记住那个执行者）。第四批：FB-11 步骤受阻后分派者自己处置——引擎请分派者看一眼，时间线 / 处理卡 / 分派者对话里都看得到（要模型和已构建的 jishu-cli）。第五批：FB-12 会话模式里和主智能体说话（要模型和已构建的 jishu-cli）；FB-13 顶部任务条与看板 / 会话切换（不需要模型）。第六批：FB-14 产物页签——任务做完后按批次 / 步骤列出它写过的文件，点开预览（要模型和已构建的 jishu-cli）；FB-15 产物页签的空态与任务条三项（不需要模型）。第七批（2026-12-01 装包后第三轮）：FB-18 会话页签里的会话页原样铺满右栏（要模型和已构建的 jishu-cli）；FB-19 步骤在后台跑长命令、人没在它的会话页上，之后点「进入会话」按进行中显示——停止键 + 进行中提示，回合结束后恢复可发送、任务完成（要模型和已构建的 jishu-cli；约 6 分钟）；FB-20 同 FB-18 的量法，用档案里现成的任务（不需要模型；装了新包之后的冒烟用）。第八批（2026-12-01 装包后第三轮反馈·补充，都不需要模型）：FB-21 看板里「需要你处理」是公共右侧栏——标题行与主区顶边对齐、收起为右上角胶囊；FB-22 会话页签里同上（与会话头对齐）；FB-23 看板能力中心 → 日志中心开在右侧栏，切会话页签不丢、不重复画，回得去「需要你处理」；FB-24 会话页的产物中心 / 日志中心在公共右侧栏里，会话头没有记忆按钮（对话记忆从能力中心打开）。第九批（2026-12-02）：FB-25 待确认方案时看板点「调整方案」→ 会话里的方案卡片 → 说一句怎么改 → 新卡片 → 在卡片上开始执行（要模型）；FB-26 看板内容列与会话列左右缘对齐、两页的能力中心在同一个位置（不需要模型）。FB-2 / FB-3 会切换访问权限档位（用例内调回）；测试建的任务、会话、一次性项目留着",
     cases: commandCenterFeedbackCases,
+  },
+  "v0100-exp": {
+    name: "需求5/6/7·界面",
+    desc: "v0.10.0 需求5 / 6 / 7 的界面层（都不需要模型）：命令卡折叠（现成会话里找得到才算）、git 分支徽标（git 项目显示 / 非 git 项目不显示）、标签栏「+」、思考档位按会话记、插件中心里随包扩展的卡、首次关闭弹窗、设置页「关闭窗口时」。会真的关一次开发实例的窗口（点取消）、会改一次关闭行为设置（用例内调回）；内置扩展真的启停那几条等用户裁决，如实跳过",
+    cases: [...requirement5Cases, ...requirement6Cases, ...requirement7Cases].filter((c) => c.needs !== "model"),
+  },
+  "v0100-exp-live": {
+    name: "需求5/6/7·真实路径",
+    desc: "v0.10.0 需求5 / 6 / 7 需要模型的三条：临时仓库里切分支 / 新建分支（项目用 jishu-cli 真实登记，占一点模型用量，用例收尾移除）、A 会话选高档位后新开 B 仍是模型默认、回合在跑时请求退出的确认弹窗。各发一到两条很短的消息",
+    cases: [...requirement5Cases, ...requirement6Cases, ...requirement7Cases].filter((c) => c.needs === "model"),
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
