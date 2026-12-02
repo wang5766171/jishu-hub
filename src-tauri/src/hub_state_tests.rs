@@ -97,6 +97,7 @@ fn a_state_file_that_cannot_be_read_is_never_overwritten_with_defaults() {
     assert!(save_last_project("x").is_err());
     assert!(save_language("zh").is_err());
     assert!(save_always_on_top(true).is_err());
+    assert!(save_close_behavior("tray").is_err());
     assert!(save_font_sizes("s", "s").is_err());
     assert!(save_last_update_check(1).is_err());
     assert!(set_onboarded(true).is_err());

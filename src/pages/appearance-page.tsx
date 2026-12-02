@@ -12,6 +12,7 @@ import { subscribeComposed, composedVersion } from "@/features/session-kernel/ca
 import { cn } from "@/lib/utils";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
+import { CloseBehaviorSetting } from "@/features/window-lifecycle/close-behavior-setting";
 
 const SYSTEM_THEMES: Array<{ key: BuiltinTheme; label: string; swatch: string[] }> = [
   { key: "light", label: "浅色", swatch: ["#ffffff", "#f4f4f5", "#3f3f46"] },
@@ -136,6 +137,10 @@ export function AppearancePage() {
           </div>
         )}
       </div>
+
+      {/* v0.10.0 需求7：「窗口」组——关闭窗口时（托盘 / 退出 / 每次问）。
+          v0.10.1 信息架构重审前先放在外观页（代定，可否决）。 */}
+      <CloseBehaviorSetting />
 
       {/* 主题编辑器 */}
       <PluginThemeWizard

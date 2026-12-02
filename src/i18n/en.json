@@ -2336,5 +2336,22 @@
     "create": "Create & switch",
     "busyTurn": "Turn in progress — switching, creating and pulling are paused",
     "readFailed": "Could not read branch info"
+  },
+  "window": {
+    "closeTitle": "Close Jishu Hub?",
+    "closeDesc": "Minimizing to the tray keeps the app running in the background, so ongoing chats and tasks continue. Click the tray icon to bring the window back.",
+    "closeRemember": "Remember my choice",
+    "closeRememberHint": "You can change this later under Manage → Appearance → Window.",
+    "closeTray": "Minimize to tray",
+    "closeQuit": "Quit",
+    "trayUnavailable": "The tray icon couldn't be created on this machine, so you can only quit, or cancel and keep using the app.",
+    "settingsGroup": "Window",
+    "closeBehaviorLabel": "When closing the window",
+    "closeBehaviorHint": "What happens when you click × in the corner. With “Minimize to tray” the app keeps running in the background; click the tray icon to bring the window back.",
+    "closeBehavior": {
+    "ask": "Ask every time",
+    "tray": "Minimize to tray",
+    "quit": "Quit"
+    }
   }
 }

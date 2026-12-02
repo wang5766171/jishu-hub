@@ -77,6 +77,10 @@ pub struct AppState {
     pub last_project: Option<String>,
     pub language: Option<String>,
     pub always_on_top: Option<bool>,
+    /// 关闭窗口时的行为（v0.10.0 需求7）：ask（首次问，默认）/ tray（最小化到托盘）/
+    /// quit（直接退出）。首次关闭弹窗的「记住我的选择」和设置页改的是同一项。
+    #[serde(default)]
+    pub close_behavior: Option<String>,
     pub theme: Option<String>,
     pub font_size_base: Option<String>,
     pub font_size_prose: Option<String>,
@@ -386,6 +390,16 @@ pub fn load_language() -> Result<Option<String>, Box<dyn std::error::Error>> {
 
 pub fn save_language(lang: &str) -> Result<(), Box<dyn std::error::Error>> {
     update_state(|state| state.language = Some(lang.to_string()))
+}
+
+/// 读取关闭窗口时的行为（没设过 = None，由调用方按「问」处理）。
+pub fn load_close_behavior() -> Result<Option<String>, Box<dyn std::error::Error>> {
+    Ok(load_state()?.close_behavior)
+}
+
+/// 保存关闭窗口时的行为（合法值由调用方校验）。
+pub fn save_close_behavior(value: &str) -> Result<(), Box<dyn std::error::Error>> {
+    update_state(|state| state.close_behavior = Some(value.to_string()))
 }
 
 pub fn load_always_on_top() -> Result<bool, Box<dyn std::error::Error>> {

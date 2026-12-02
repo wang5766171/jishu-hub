@@ -2333,5 +2333,22 @@
     "create": "创建并切换",
     "busyTurn": "回合进行中，暂时不能切换分支、新建或拉取",
     "readFailed": "读取分支信息失败"
+  },
+  "window": {
+    "closeTitle": "要关闭 Jishu Hub 吗？",
+    "closeDesc": "最小化到托盘后程序继续在后台运行，正在进行的对话和任务不会中断；点托盘图标可以叫回窗口。",
+    "closeRemember": "记住我的选择",
+    "closeRememberHint": "记住了以后可以在「管理 → 外观 → 窗口」里改。",
+    "closeTray": "最小化到托盘",
+    "closeQuit": "直接退出",
+    "trayUnavailable": "这台机器上建不出托盘图标，现在只能直接退出，或者取消后继续用。",
+    "settingsGroup": "窗口",
+    "closeBehaviorLabel": "关闭窗口时",
+    "closeBehaviorHint": "点窗口右上角的 × 时怎么处理。选「最小化到托盘」后程序继续在后台运行；点托盘图标可以叫回窗口。",
+    "closeBehavior": {
+    "ask": "每次问我",
+    "tray": "最小化到托盘",
+    "quit": "直接退出"
+    }
   }
 }

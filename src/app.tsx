@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { Copy, Minus, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
+import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecycle-guard";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
 import { useProjectTabs } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
@@ -1032,6 +1033,8 @@ function App() {
       <AgentProvider>
         <ErrorBoundary>
           <AppContentWrapper />
+          {/* v0.10.0 需求7：关闭窗口 / 退出的确认弹窗（全局挂载，引导页期间也在；实现在 features/window-lifecycle）。 */}
+          <WindowLifecycleGuard />
         </ErrorBoundary>
       </AgentProvider>
     </ThemeProvider>

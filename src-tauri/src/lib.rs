@@ -52,6 +52,8 @@ mod session_pinned;
 mod thinking_scope;
 mod usage_store;
 mod util;
+// v0.10.0 需求7：关闭到托盘与退出保护（窗口关闭分流、托盘、退出前的「正在执行」清单）。
+mod window_lifecycle;
 
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -226,6 +228,9 @@ pub fn run() {
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(url) = argv.iter().find(|a| a.starts_with("jishu-hub://")) {
                 handle_deep_link(app, url);
+            } else {
+                // v0.10.0 需求7：程序已经开着（可能缩在托盘里）时再点一次图标 → 把窗口叫出来。
+                window_lifecycle::show_main_window(app);
             }
         }));
     #[cfg(debug_assertions)]
@@ -246,6 +251,13 @@ pub fn run() {
                 .level(log::LevelFilter::Info)
                 .build(),
         )
+        // v0.10.0 需求7：关闭窗口一律先拦下，再按设置分流到「托盘 / 退出 / 弹窗问」
+        //（逻辑在 window_lifecycle；系统关机 / 注销不经过这里，不拦）。
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                window_lifecycle::on_window_close(window.app_handle(), api);
+            }
+        })
         .setup(|app| {
             let __setup_t0 = std::time::Instant::now();
             // 需求16：版本数据迁移（所有数据消费者之前；critical 失败发
@@ -484,6 +496,10 @@ pub fn run() {
             commands::settings::set_scene_suggest_dismissed,
             commands::settings::load_font_sizes,
             commands::settings::save_font_sizes,
+            // v0.10.0 需求7：关闭窗口 / 托盘 / 退出。
+            commands::window_lifecycle::window_close_behavior_get,
+            commands::window_lifecycle::window_close_behavior_set,
+            commands::window_lifecycle::resolve_close_request,
             commands::custom_commands::list_custom_commands,
             commands::custom_commands::agent_command_presets,
             commands::custom_commands::save_custom_command,
