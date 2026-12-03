@@ -361,8 +361,12 @@ pub(crate) fn normalize_pi_agent_event(
                 if let Some(error) = error_message {
                     // recoverable：压缩失败不中断会话，用户可重试（手动压缩/下一
                     // 轮阈值触发自动重试）。
+                    // 收口批（待核查项 T1）：引擎原话（"Compaction failed: …"）经
+                    // engine_error_message 换成人话再上屏——与压缩命令被拒那条路
+                    // 同一个映射；此前这里原样透传，回合进行中压缩失败时英文原话
+                    // 直接出现在分隔线下面。
                     events.push(NormalizedEvent::Error {
-                        message: error,
+                        message: engine_error_message(&error),
                         recoverable: true,
                     });
                 }

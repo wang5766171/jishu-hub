@@ -313,6 +313,27 @@ fn plugin_preview_html_valid_file_reaches_hub_gate() {
     let _ = std::fs::remove_file(&html);
 }
 
+/// 收口批（评审 P1）：用户关了「插件工具调用」扩展后，关之前起着的会话再调
+/// 插件工具——闸门直接拒绝（与 HTML 预览同一道闸）。修前这里没有闸，照常放行。
+#[test]
+fn plugin_invoke_refused_while_extension_is_off() {
+    let _guard = crate::agent::manifest::env_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    std::env::set_var("JISHU_HUB_HOME", tmp.path());
+    crate::agent::plugin::set_plugin_enabled("hub-ext.plugin-invoke", false).unwrap();
+    let err =
+        handle_hub_invoke("plugin_invoke", &serde_json::json!({"tool": "anything"})).unwrap_err();
+    assert!(err.contains("已关闭"), "unexpected: {err}");
+    crate::agent::plugin::set_plugin_enabled("hub-ext.plugin-invoke", true).unwrap();
+    // 开着：闸门放行，落到后面的「清单里没有这个工具」
+    let err =
+        handle_hub_invoke("plugin_invoke", &serde_json::json!({"tool": "anything"})).unwrap_err();
+    assert!(err.contains("不存在"), "unexpected: {err}");
+    std::env::remove_var("JISHU_HUB_HOME");
+}
+
 /// 真实形态回归：写小说场景的分段（thinking + text + toolCall=write +
 /// toolResults），验证分段记账的精确字段与内容归因。
 #[test]
@@ -568,7 +589,25 @@ fn compaction_end_renders_success_aborted_and_failure_states() {
             NormalizedEvent::PhaseDivider { title, .. },
             NormalizedEvent::CompactionStatus { active: false, .. },
             NormalizedEvent::Error { message, recoverable: true }
-        ] if title == "上下文压缩失败" && message.contains("provider 500")
+        ] if title == "上下文压缩失败" && message == "上下文压缩失败：provider 500"
+    ));
+
+    // 收口批（待核查项 T1）：失败原因是已知的那几种，分隔线下给的是人话——
+    // 此前引擎原话 "Compaction failed: Nothing to compact (session too small)"
+    // 原样上屏（修前这条断言是红的）。
+    let too_small = normalize_pi_agent_event(
+        &serde_json::json!({
+            "type": "compaction_end", "reason": "threshold",
+            "result": null, "aborted": false,
+            "errorMessage": "Compaction failed: Nothing to compact (session too small)"
+        }),
+        None,
+        &mut Vec::new(),
+    );
+    assert!(matches!(
+        too_small.as_slice(),
+        [.., NormalizedEvent::Error { message, recoverable: true }]
+            if message == "会话内容还不多，暂时不需要压缩。"
     ));
 }
 
@@ -1709,6 +1748,16 @@ fn known_engine_errors_map_to_chinese() {
     assert_eq!(
         zh("Compaction failed: provider 500"),
         "上下文压缩失败：provider 500"
+    );
+    // 收口批（待核查项 T1）：带前缀的已知原因也要换成人话（引擎的 compaction_end
+    // 一定带 "Compaction failed: " 前缀——修先前缀分支抢在已知清单前面，清单形同虚设）
+    assert_eq!(
+        zh("Compaction failed: Nothing to compact (session too small)"),
+        "会话内容还不多，暂时不需要压缩。"
+    );
+    assert_eq!(
+        zh("Compaction failed: Already compacted"),
+        "上下文刚刚压缩过，不需要再压缩。"
     );
     assert_eq!(
         zh("something odd happened"),

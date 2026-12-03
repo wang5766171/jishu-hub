@@ -351,10 +351,23 @@ pub(crate) fn convert_extension_ui_request(msg: &serde_json::Value) -> Option<No
 /// 引擎拒收，界面原样显示 "Cannot submit a prompt while compaction is in
 /// progress…"。标记串取自引擎 agent-session.ts 的报错原文。
 pub(crate) fn engine_error_message(raw: &str) -> String {
+    // 压缩失败：引擎把原因接在固定前缀后面（compaction_end 的 errorMessage）。
+    // 原因是已知的那几种 → 换成给用户看的一句话；其余来自模型服务（各家
+    // 文案不同，无法穷举），保留原话供排查。
     if let Some(reason) = raw.strip_prefix("Compaction failed: ") {
-        // 失败原因来自模型服务（各家文案不同，无法穷举），保留原话供排查。
-        return format!("上下文压缩失败：{reason}");
+        return match known_engine_reason(reason) {
+            Some(zh) => zh.to_string(),
+            None => format!("上下文压缩失败：{reason}"),
+        };
     }
+    match known_engine_reason(raw) {
+        Some(zh) => zh.to_string(),
+        None => format!("智能体返回了错误：{raw}"),
+    }
+}
+
+/// 已知引擎报错的原话 → 给用户看的一句话；不认识返回 None。
+fn known_engine_reason(raw: &str) -> Option<&'static str> {
     let known: &[(&str, &str)] = &[
         (
             "Cannot submit a prompt while compaction is in progress",
@@ -383,10 +396,8 @@ pub(crate) fn engine_error_message(raw: &str) -> String {
         ("Already compacted", "上下文刚刚压缩过，不需要再压缩。"),
         ("Nothing to compact", "会话内容还不多，暂时不需要压缩。"),
     ];
-    for (marker, zh) in known {
-        if raw.contains(marker) {
-            return (*zh).to_string();
-        }
-    }
-    format!("智能体返回了错误：{raw}")
+    known
+        .iter()
+        .find(|(marker, _)| raw.contains(marker))
+        .map(|(_, zh)| *zh)
 }
