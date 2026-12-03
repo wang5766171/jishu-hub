@@ -51,6 +51,7 @@ import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } 
 import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
 import { requirement5Cases, requirement6Cases, requirement7Cases, requirement7PackCases } from "./blocks/v0100-experience.mjs";
 import { closeoutCases, closeoutModelCases } from "./blocks/closeout.mjs";
+import { closeoutLiveCases } from "./blocks/closeout-live.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -136,8 +137,8 @@ export const SUITES = {
   },
   "closeout-live": {
     name: "收口批·真实路径",
-    desc: "v0.10.0 收口批需要模型或改真实环境的用例：删会话立即停引擎、生成中打断 ≥5 次（T2）、「打断并继续」（C4）、托盘态任务推进、有任务时退出弹窗、任务思考等级回归、关内置扩展 → 重启仍关 → 再开恢复（D17-A，做完恢复）、压缩失败分隔线下的文案（T1）",
-    cases: closeoutModelCases,
+    desc: "v0.10.0 收口批需要模型或改真实环境的用例：删会话立即停引擎、关内置扩展 → 重启仍关 → 再开恢复（D17-A，6a 与 6b 之间要重启开发实例；做完恢复）、生成中打断 ≥5 次（T2）、「打断并继续」（C4）、任务思考等级回归、托盘态任务推进、有任务时从托盘退出弹窗。SK-CG-3 要环境变量 JISHU_E2E_DEV_LOG 指向开发实例的日志",
+    cases: [...closeoutLiveCases, ...closeoutModelCases],
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };

@@ -26,11 +26,15 @@ import os from "node:os";
 import path from "node:path";
 import { expect, runPowerShell } from "../lib-pw.mjs";
 import {
-  currentProject, listSessions, normPath, openManage, projectCardByDir, removeProjectViaGui, sessionsRoot, settleWorkspace,
-  sidebarRows, waitSessionTitles,
+  currentProject, listSessions, normPath, openManage, projectCardByDir, removeProjectViaGui, restoreChinese, sessionsRoot, settleWorkspace,
+  sidebarRows, switchToEnglish, waitSessionTitles,
 } from "./common-v0100.mjs";
+import { restoreAccessMode } from "../kit.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const nonceOf = (tag) => `${tag}${String(Date.now()).slice(-6)}`;
+/** 会弹审批的档位（与 approval 场景包同序：先「变更前审批」，没有就「智能审批」）。 */
+const APPROVE_MODES = ["变更前审批", "智能审批"];
 
 // ── 缺陷 C2：已隐藏的项目能找回 ──
 
@@ -448,6 +452,99 @@ export const closeoutCases = [
       if (!from) return "没切过项目";
       await switchToProjectByEnc(ctx, from).catch((e) => ctx.warn(`没能切回原项目：${e?.message || e}`));
       return `已切回原项目 ${from}`;
+    },
+  },
+  {
+    id: "SK-CM-7",
+    name: "T1：对内容不多的会话发 /compact 制造一次压缩失败，分隔线下面不出现引擎英文原话（中英各一次；不需要模型）",
+    feature: "会话压缩失败提示",
+    steps: "打开一条消息很少的会话（校验落点）→ 输入 /compact 点发送 → 等压缩分隔线或「压缩失败」弹窗 → 记分隔线文字、分隔线下的红框文字、弹窗文字 → 切英文再做一次 → 切回中文",
+    expect: "中文界面：分隔线下与弹窗里没有人读不懂的英文原话（如 Compaction failed: Nothing to compact），有中文说明；英文界面记下实际显示的文字",
+    needs: "none",
+    timeoutMs: 240000,
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await settleWorkspace(ctx);
+      const { info, switched } = await pickProjectWithSessions(ctx);
+      const stats = projectSessionStats(info.path).filter((s) => s.id).sort((a, b) => a.bytes - b.bytes);
+      if (!stats.length) ctx.skip("没有落盘会话");
+      // 消息最少的那个会话：引擎对「没什么可压缩」的会话直接报错（Nothing to compact），不用模型就能造出一次压缩失败。
+      // 侧栏里点不开就顺延到下一条（小会话可能不在侧栏可见行里）
+      let target = null;
+      for (const stat of stats.slice(0, 5)) {
+        if (await openSessionById(ctx, stat.id)) {
+          target = stat;
+          break;
+        }
+      }
+      if (!target) ctx.skip("侧栏里点不开任何一个落盘会话");
+      await sleep(1500);
+      const dividers = () => page.locator('[data-phase="compaction"]');
+      const dialog = () => page.getByRole("dialog").first();
+      const readErrorBoxes = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('[data-turn-scope="main"] [class*="bg-destructive/10"]')]
+            .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+            .filter(Boolean),
+        );
+      const results = {};
+      for (const lang of ["zh", "en"]) {
+        if (lang === "en") await switchToEnglish(ctx);
+        await settleWorkspace(ctx);
+        // 切语言后页面重建：必须重新落回目标会话（没有选中会话时 /compact 只会弹「命令不可用」）
+        let opened = await openSessionById(ctx, target.id);
+        if (!opened) {
+          await settleWorkspace(ctx);
+          opened = await openSessionById(ctx, target.id);
+        }
+        if (!opened) throw new Error(`${lang}：侧栏里点不开目标会话 ${target.id.slice(0, 8)}`);
+        const head = await app.sessionHeader();
+        await sleep(1500);
+        const before = await dividers().count();
+        // 命令面板会把回车当成「选中这一项」：带结尾空格关掉面板，再点发送钮（与 compact 场景包同一个做法）
+        await app.type("/compact ");
+        await page.locator(`button[title="${lang === "zh" ? "发送" : "Send"}"]`).first().click();
+        await expect(app.composer()).toHaveValue("", { timeout: 8000 });
+        // 结果二选一（多半两个都有）：新的压缩分隔线、弹窗；最多等 60 秒，出现后再留 3 秒让另一个也到
+        const deadline = Date.now() + 60000;
+        let dividerText = "";
+        while (Date.now() < deadline) {
+          const count = await dividers().count();
+          if (count > before) dividerText = ((await dividers().last().textContent()) || "").trim();
+          if (dividerText && await dialog().isVisible().catch(() => false)) break;
+          await sleep(300);
+        }
+        await sleep(3000);
+        const count = await dividers().count();
+        if (count > before) dividerText = ((await dividers().last().textContent()) || "").trim();
+        const dialogVisible = await dialog().isVisible().catch(() => false);
+        const dialogText = dialogVisible ? ((await dialog().textContent()) || "").replace(/\s+/g, " ").trim() : "";
+        const errorBoxes = await readErrorBoxes();
+        await ctx.shot(`SK-CM-7-${lang === "zh" ? "中文" : "英文"}-压缩失败`);
+        if (dialogVisible) {
+          await dialog().getByRole("button").last().click().catch(() => {});
+          await expect(dialog()).toHaveCount(0, { timeout: 5000 }).catch(() => {});
+        }
+        // 引擎英文原话（出现即不合格）；英文界面里反过来记中文
+        const texts = [dividerText, ...errorBoxes, dialogText].filter(Boolean);
+        const english = texts.filter((s) => /Compaction failed|Nothing to compact|Already compacted|session too small/.test(s));
+        const chinese = lang === "en" ? texts.filter((s) => /[\u4e00-\u9fff]/.test(s)) : [];
+        results[lang] = { session: target.id.slice(0, 8), sessionHeader: head?.id ?? null, divider: dividerText || null, errorBoxes, dialogText, english, chineseInEnglishUi: chinese };
+      }
+      ctx.app.log(`SK-CM-7 事实：${JSON.stringify(results)}`);
+      await ctx.shot("SK-CM-7-压缩失败分隔线下的文案");
+      const made = Object.values(results).some((r) => r.divider || r.dialogText);
+      if (!made) ctx.skip("60 秒内既没有压缩分隔线也没有弹窗——压缩失败没造出来，这一条没测到");
+      if (results.zh?.english.length) throw new Error(`压缩失败的提示里有英文原话直出：${JSON.stringify(results.zh.english)}`);
+      return { project: info.name, switched, ...results };
+    },
+    restore: async (ctx) => {
+      const notes = [];
+      notes.push((await restoreChinese(ctx)) ?? "");
+      const { from } = ctx.state.skProjectSwitch || {};
+      delete ctx.state.skProjectSwitch;
+      if (from) await switchToProjectByEnc(ctx, from).catch((e) => ctx.warn(`没能切回原项目：${e?.message || e}`));
+      return notes.join("；");
     },
   },
   {

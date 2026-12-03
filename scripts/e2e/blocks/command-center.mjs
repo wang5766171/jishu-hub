@@ -184,6 +184,11 @@ export async function createTask(
   if (acceptance) await ctx.page.locator("#command-center-create-acceptance").fill(acceptance);
   const chips = ccPage(ctx).locator('[role="group"][aria-label="项目范围"]');
   for (const name of scope) {
+    // 项目范围超过 6 个时收着（装包后第六轮 1）：要选的那个没画出来就先点「展开全部」
+    if (!(await chips.getByRole("button", { name, exact: true }).count())) {
+      const toggle = ccPage(ctx).locator('button[data-create-scope-toggle][aria-expanded="false"]');
+      if (await toggle.count()) await toggle.click();
+    }
     const chip = chips.getByRole("button", { name, exact: true });
     if (!(await chip.count())) throw new Error(`「项目范围」里没有项目「${name}」可选（现有：${(await chips.getByRole("button").allTextContents()).join("、")}）`);
     await chip.click();

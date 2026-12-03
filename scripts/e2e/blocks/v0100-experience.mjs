@@ -109,7 +109,7 @@ async function enterProject(ctx, { git: wantGit }) {
 /** 本仓库构建出来的那个实例（target\debug 或 target\release）的主窗口情况；找不到就返回 null。
  *  只按可执行文件路径认，绝不碰安装版。主窗口按窗口类名「Tauri Window」找（隐藏后 Get-Process 的
  *  MainWindowHandle 是 0，按类名找藏着的也找得到）；顺带带回进程的全部窗口类名——托盘图标在的话里面有「tray_icon_app」。 */
-async function buildWindow(ctx) {
+export async function buildWindow(ctx) {
   const script = `
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -165,7 +165,7 @@ Write-Output ("count=" + $builds.Count + " pid=" + $pick.Id + " hwnd=" + $h.ToIn
   };
 }
 
-async function withWindow(ctx, hwnd, body) {
+export async function withWindow(ctx, hwnd, body) {
   const script = `
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -180,8 +180,8 @@ ${body}
   return ctx.app.runPowerShell(script);
 }
 /** 像用户点窗口的 × 一样给它发关闭消息（不杀进程；拦不拦由产品决定）。 */
-const closeBuildWindow = (ctx, hwnd) => withWindow(ctx, hwnd, `[W]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Write-Output 'posted'`);
-const buildWindowVisible = async (ctx, hwnd) => (await withWindow(ctx, hwnd, `Write-Output ([W]::IsWindowVisible($h))`)).trim() === "True";
+export const closeBuildWindow = (ctx, hwnd) => withWindow(ctx, hwnd, `[W]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Write-Output 'posted'`);
+export const buildWindowVisible = async (ctx, hwnd) => (await withWindow(ctx, hwnd, `Write-Output ([W]::IsWindowVisible($h))`)).trim() === "True";
 
 /** 窗口缩在托盘里时把它叫回来的办法之一：像用户那样再点一次程序图标（不带调试口参数再启动一次）。
  *  只有正式构建有单实例：第二份把自己交给已经开着的那个然后退出，原来那个把窗口叫出来。 */
