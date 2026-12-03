@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeCommand } from "@/hooks/use-invoke";
 import type { GitBranchInfo } from "./types";
-import { resetGitBranchStoreForTest } from "./use-git-branch";
+import { resetGitBranchStoreForTest, BUSY_REFRESH_INTERVAL_MS } from "./use-git-branch";
 import { GitBranchBadge } from "./git-branch-badge";
 
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
@@ -231,6 +231,66 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     expect(menu()!.querySelector("[data-git-branch-error]")).not.toHaveTextContent("[turn_running]");
     expect(badge()).toHaveTextContent("main");
     expect(menu()).not.toBeNull();
+  });
+
+  it("CU-9k 后端的闸挡下来之后：除了浮层里的提示，按真值重读——清单和拉取 / 新建跟着置灰——收口批二轮评审 P1-5", async () => {
+    const repo = fakeRepo(info("main", ["main", "dev"]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    expect(branchItem("dev")).not.toBeDisabled();
+    // 点下去那一刻别的会话的回合开始了：切换被闸挡下，之后读回来 running_turns = 1
+    repo.info = { ...info("main", ["main", "dev"]), running_turns: 1 };
+    vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+      repo.calls.push([command, args]);
+      if (command === "git_branch_info") return repo.info;
+      if (command === "git_branch_switch") throw new Error("[turn_running] 这个项目里有 1 个会话的回合还在进行。");
+      throw new Error("unexpected command " + command);
+    });
+    fireEvent.click(branchItem("dev")!);
+    await waitFor(() => expect(menu()!.querySelector("[data-git-branch-error]")).toHaveTextContent("回合进行中"));
+    await waitFor(() => expect(branchItem("dev")).toBeDisabled());
+    expect(menu()!.querySelector("[data-git-branch-pull]")).toBeDisabled();
+    expect(menu()!.querySelector("[data-git-branch-new]")).toBeDisabled();
+  });
+
+  it("CU-9l 别的会话的回合结束了（不是本会话，没有通知到这里）：忙的期间定时重读，置灰自己解除，回到 0 就不再读——收口批二轮评审 P1-5", async () => {
+    vi.useFakeTimers();
+    try {
+      const repo = fakeRepo({ ...info("main", ["main", "dev"]), running_turns: 1 });
+      render(<GitBranchBadge projectPath="D:/repo" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(badge()).toHaveTextContent("main");
+      const reads = () => repo.calls.filter((c) => c[0] === "git_branch_info").length;
+      expect(reads()).toBe(1);
+      // 那边的回合结束了
+      repo.info = info("main", ["main", "dev"]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BUSY_REFRESH_INTERVAL_MS - 100);
+      });
+      expect(reads()).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(reads()).toBe(2);
+      // 回到 0：定时器收掉，不再起 git 进程
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BUSY_REFRESH_INTERVAL_MS * 3);
+      });
+      expect(reads()).toBe(2);
+      fireEvent.click(badge()!);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(menu()).not.toBeNull();
+      expect(menu()).not.toHaveTextContent("回合进行中");
+      expect(branchItem("dev")).not.toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("CU-9h 后端给的不是分支信息（旧版后端 / 调用层给了 undefined）→ 不画徽标、不报错", async () => {

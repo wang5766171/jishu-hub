@@ -80,8 +80,14 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
       await task();
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
-      // 点下去那一刻才开始的回合：后端执行前的闸挡下来，按界面语言说同一件事
-      setError(raw.startsWith(TURN_RUNNING_PREFIX) ? t("gitBranch.busyTurn") : userFacingError(err));
+      if (raw.startsWith(TURN_RUNNING_PREFIX)) {
+        // 点下去那一刻才开始的回合：后端执行前的闸挡下来，按界面语言说同一件事；
+        // 闸挡下来说明本项目里有回合在跑、只是界面还不知道——按真值重读，徽标跟着置灰
+        setError(t("gitBranch.busyTurn"));
+        if (projectPath) void refreshGitBranch(projectPath);
+      } else {
+        setError(userFacingError(err));
+      }
     } finally {
       setBusy(null);
     }

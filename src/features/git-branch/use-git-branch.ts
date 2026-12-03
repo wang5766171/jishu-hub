@@ -28,6 +28,11 @@ const inflight = new Map<string, Promise<void>>();
 
 /** 窗口重新获得焦点时的最小间隔（切来切去不该每次都起三个 git 进程）。 */
 const FOCUS_REFRESH_MIN_INTERVAL_MS = 2000;
+/**
+ * 本项目里有回合在跑（别的会话、指挥台后台跑的步骤）时的重读间隔：那边的回合结束没有任何通知到这里，
+ * 置灰只能靠重读解除。只在忙的期间读，回到 0 就停（收口批二轮评审 P1-5）。
+ */
+export const BUSY_REFRESH_INTERVAL_MS = 5000;
 
 function emit(): void {
   for (const fn of listeners) fn();
@@ -137,6 +142,16 @@ export function useGitBranch(projectPath: string | null, turnActive = false): Gi
     activeRef.current = turnActive;
     if (projectPath && wasActive && !turnActive) void refreshGitBranch(projectPath);
   }, [turnActive, projectPath]);
+
+  // 本项目里有回合在跑：那边的回合结束时不会通知到这里（不是本会话），忙的期间定时重读，回到 0 就不再读
+  const projectBusy = (entry.info?.running_turns ?? 0) > 0;
+  useEffect(() => {
+    if (!projectPath || !projectBusy) return;
+    const timer = setInterval(() => {
+      if (isAppWindowActive()) void refreshGitBranch(projectPath);
+    }, BUSY_REFRESH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [projectPath, projectBusy]);
 
   const switchBranch = useCallback(
     async (name: string) => {

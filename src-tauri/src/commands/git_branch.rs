@@ -125,13 +125,15 @@ fn running_in_project(sessions: &[ActiveChatSession], project_path: &str) -> usi
         .count()
 }
 
+/// 此刻这个项目里有几个会话的回合在跑（进程表）。
+fn running_now(app: &AppHandle, project_path: &str) -> usize {
+    running_in_project(&crate::chat::running_turn_sessions(app), project_path)
+}
+
 /// 这个项目里有会话的回合还在跑 → 不动分支。界面上按「我正看着的会话」置灰只是一层提示，这里是
 /// 执行前的闸：从点击到 git 真正跑起来之间回合才开始、或者同一个项目里别的会话在跑，都挡在这里。
 fn refuse_while_running(app: &AppHandle, dir: &Path) -> Result<(), String> {
-    let running = running_in_project(
-        &crate::chat::running_turn_sessions(app),
-        &dir.to_string_lossy(),
-    );
+    let running = running_now(app, &dir.to_string_lossy());
     if running > 0 {
         return Err(format!(
             "{TURN_RUNNING_PREFIX}这个项目里有 {running} 个会话的回合还在进行，现在动分支会换掉它们脚下的分支；等它们结束（或先停止）再切。"
@@ -254,9 +256,8 @@ pub(crate) async fn git_branch_info(
     project_path: String,
 ) -> Result<Option<GitBranchInfo>, String> {
     let dir = resolve_dir(&project_path)?;
-    let running = running_in_project(&crate::chat::running_turn_sessions(&app), &project_path);
     Ok(probe(&dir).await?.map(|mut info| {
-        info.running_turns = running;
+        info.running_turns = running_now(&app, &project_path);
         info
     }))
 }
@@ -270,7 +271,7 @@ pub(crate) async fn git_branch_switch(
 ) -> Result<GitBranchInfo, String> {
     let dir = resolve_dir(&project_path)?;
     refuse_while_running(&app, &dir)?;
-    switch_to(&dir, &name).await
+    Ok(finished(switch_to(&dir, &name).await?, &app, &project_path))
 }
 
 /// 新建分支并切过去。
@@ -282,7 +283,7 @@ pub(crate) async fn git_branch_create(
 ) -> Result<GitBranchInfo, String> {
     let dir = resolve_dir(&project_path)?;
     refuse_while_running(&app, &dir)?;
-    create_at(&dir, &name).await
+    Ok(finished(create_at(&dir, &name).await?, &app, &project_path))
 }
 
 /// 「拉取更新」：只允许快进（`--ff-only`），不和远端分叉时悄悄生成合并提交。
@@ -293,7 +294,17 @@ pub(crate) async fn git_branch_pull(
 ) -> Result<GitPullResult, String> {
     let dir = resolve_dir(&project_path)?;
     refuse_while_running(&app, &dir)?;
-    pull_at(&dir).await
+    let mut result = pull_at(&dir).await?;
+    result.info = finished(result.info, &app, &project_path);
+    Ok(result)
+}
+
+/// 写操作结束后按此刻的真值填「这个项目里有几个回合在跑」——切换最长可以跑 10 分钟、拉取 60 秒，
+/// 这期间项目里起了回合（后台任务、别的标签）的话，前端拿返回值覆盖缓存，写死 0 会把置灰冲掉
+/// （收口批二轮评审 P1-5）。
+fn finished(mut info: GitBranchInfo, app: &AppHandle, project_path: &str) -> GitBranchInfo {
+    info.running_turns = running_now(app, project_path);
+    info
 }
 
 /// 切到已有的本地分支（闸已过）。被未提交改动挡住时把 git 的原话报上来。
