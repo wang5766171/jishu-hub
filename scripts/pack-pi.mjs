@@ -269,18 +269,43 @@ console.log(`All ${Object.keys(runtimeDeps).length} runtime dependencies present
 //    - package.json（workspace 元数据，兜底解析）
 const piRuntimeZip = resolve(root, "third_party", "pi-runtime.zip");
 
-// 闭包起点：runtime-deps 直接清单 ∪ @earendil-works/*（实体包自身的依赖同样 hoisted）。
-// 排除 @earendil-works/pi-coding-agent 实体：全源码树仅 examples/ 引用它
+// 闭包起点：runtime-deps 直接清单 ∪ @earendil-works/* 里的 **workspace 实体**（实体包自身的
+// 依赖同样 hoisted）。排除 @earendil-works/pi-coding-agent 实体：全源码树仅 examples/ 引用它
 //（运行时入口=packages/coding-agent/dist/bundle 路径，subagent 散模块只
 // import pi-tui/pi-ai/pi-agent-core/pi-mcp/pi-codemode——import 统计为据）；
 // 与 packages/coding-agent 同一份 28.6MB，打 zip 一次即可。
+//
+// v1.7.0-15 合并补（2026-12-03）："workspace 实体"改为按源码树 packages/ 下的清单核对，
+// 不再按 node_modules/@earendil-works/ 的目录名一律收录。上游 v1.7.0 新增 apps/*
+//（p2 / p3 实验性应用）后，那个目录下不再只有 workspace 实体——还有 apps 从 registry
+// 装的上游外部包（design-tokens / elanor-* / gondolin）和 workspace 链接 p3。按目录名
+// 收会把整个 p3 应用连同它的依赖树（react-dom、@base-ui/react…）打进运行时包：实测
+// 316.1 MB，比 1.5.0-15 的 254.6 MB 多 61.5 MB，而这些与 coding-agent 运行时无关。
 const closureSeeds = new Set(Object.keys(runtimeDeps));
 const nmDir = join(piBundle, "node_modules");
+const workspaceNames = new Set();
+const wsDir = join(piBundle, "packages");
+if (existsSync(wsDir)) {
+  for (const dir of readdirSync(wsDir, { withFileTypes: true })) {
+    const pkgJson = join(wsDir, dir.name, "package.json");
+    if (!dir.isDirectory() || !existsSync(pkgJson)) continue;
+    try {
+      workspaceNames.add(JSON.parse(readFileSync(pkgJson, "utf-8")).name);
+    } catch {
+      // 读不出清单的目录不是可用的 workspace 实体，跳过
+    }
+  }
+}
+if (workspaceNames.size === 0) {
+  console.error("[pack-pi] FAILED: pi-bundle/packages 下没有读到任何 workspace 清单——运行时包会缺内部包。");
+  process.exit(1);
+}
 for (const scope of ["@earendil-works"]) {
   const scopeDir = join(nmDir, scope);
   if (!existsSync(scopeDir)) continue;
   for (const pkg of readdirSync(scopeDir)) {
     if (scope === "@earendil-works" && pkg === "pi-coding-agent") continue;
+    if (!workspaceNames.has(`${scope}/${pkg}`)) continue;
     closureSeeds.add(`${scope}/${pkg}`);
   }
 }
