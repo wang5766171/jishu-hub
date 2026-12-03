@@ -26,7 +26,11 @@
   "errorBoundary": {
     "title": "Something went wrong",
     "retry": "Retry",
-    "reload": "Reload interface"
+    "reload": "Reload interface",
+    "fatalWhat": "The interface hit an unexpected error, and this page replaced the window.",
+    "fatalWhy": "Most likely a defect in this version. Agents keep running in the background; reloading usually brings the interface back.",
+    "fatalHow": "If this page comes back after reloading, expand the technical details below and post them to the project's issues (Gitee\u00a0/\u00a0GitHub).",
+    "fatalDetails": "Technical details (for troubleshooting)"
   },
   "time": {
     "justNow": "just now",

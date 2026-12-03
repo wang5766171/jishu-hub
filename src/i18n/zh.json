@@ -26,7 +26,11 @@
   "errorBoundary": {
     "title": "界面出了点问题",
     "retry": "重试",
-    "reload": "重新加载界面"
+    "reload": "重新加载界面",
+    "fatalWhat": "界面碰到一个没预料到的错误，整个窗口被这一页替掉了。",
+    "fatalWhy": "多半是这一版的缺陷。智能体在后台照常跑，重新加载通常就能接着用。",
+    "fatalHow": "重新加载后还停在这一页的话，展开下面的技术信息，发到项目的 issue（Gitee\u00a0/\u00a0GitHub）。",
+    "fatalDetails": "技术信息（排查用）"
   },
   "time": {
     "justNow": "刚刚",
