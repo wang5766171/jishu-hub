@@ -60,6 +60,11 @@ pub fn materialize_agent_tools() {
     // 6c：全局名唯一（跨插件撞名保留首个——按清单排序稳定）。
     let mut seen = std::collections::HashSet::new();
     entries.retain(|e| seen.insert(e.name.clone()));
+    // v0.10.0 收口批（评审 P1）：「插件工具调用」扩展关着 = 清单写空。扩展不装载，
+    // 清单里留着谁都没有意义；关之前起着的会话读到空清单也就调不到（闸门的源头一半）。
+    if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.plugin-invoke") {
+        entries.clear();
+    }
     let path = crate::agent::manifest::hub_home().join("agent-tools.json");
     if let Ok(json) = serde_json::to_string_pretty(&entries) {
         let _ = crate::util::atomic_write(&path, json.as_bytes());
@@ -216,6 +221,35 @@ mod agent_tool_tests {
         assert!(load_agent_tools().is_empty());
         std::fs::write(tmp.path().join("agent-tools.json"), "not-json").unwrap();
         assert!(load_agent_tools().is_empty());
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// 收口批（评审 P1）：「插件工具调用」扩展关着 → 清单写空；再开 → 恢复。
+    /// 修前关它只藏了「+」菜单，清单原样重写——关之前起着的会话里插件工具照样调得到。
+    #[test]
+    fn materialized_list_is_empty_while_plugin_invoke_extension_is_off() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        save_composed_manifest(
+            "session.tool-a",
+            &composed_toml("session.tool-a", Some("export_session")),
+        )
+        .unwrap();
+        materialize_agent_tools();
+        assert_eq!(load_agent_tools().len(), 1);
+        let _ = set_plugin_enabled("hub-ext.plugin-invoke", false);
+        materialize_agent_tools();
+        assert!(
+            load_agent_tools().is_empty(),
+            "「插件工具调用」关着，清单不该有工具：{:?}",
+            load_agent_tools()
+        );
+        let _ = set_plugin_enabled("hub-ext.plugin-invoke", true);
+        materialize_agent_tools();
+        assert_eq!(load_agent_tools().len(), 1);
         std::env::remove_var("JISHU_HUB_HOME");
     }
 }

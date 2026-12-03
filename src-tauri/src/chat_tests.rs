@@ -99,7 +99,7 @@ mod tests {
         if matched.is_empty() {
             return message.to_string();
         }
-        let block = tp::render_tool_block(&matched);
+        let block = tp::render_tool_block_with(&matched, &tp::ResolverSwitches::ON);
         if block.trim().is_empty() {
             return message.to_string();
         }

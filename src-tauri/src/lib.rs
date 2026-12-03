@@ -694,7 +694,7 @@ pub fn run() {
             chat::abort_chat,
             chat::steer_chat,
             chat::set_agent_thinking_level,
-            chat::session_thinking_level,
+            commands::sessions::session_thinking_level,
             chat::compact_agent_session,
             chat::fork_agent_session,
             chat::chat_turn_active,

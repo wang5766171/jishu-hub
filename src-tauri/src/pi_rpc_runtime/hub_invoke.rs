@@ -111,6 +111,14 @@ pub(crate) fn handle_hub_invoke(
         // 动作链消费），同步返回受理结果（UI 类动作异步执行——工具返回
         // "已触发"语义，与 preview_html 的受理模式同构）。
         "plugin_invoke" => {
+            // v0.10.0 收口批（评审 P1）：用户关了「插件工具调用」后不再放行——与
+            // plugin_preview_html 同一道闸，兜住关之前就已经起着的会话。
+            if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.plugin-invoke") {
+                return Err(
+                    "「插件工具调用」已关闭，无法调用插件工具（在插件中心重新打开即可）"
+                        .to_string(),
+                );
+            }
             let tool = params
                 .get("tool")
                 .and_then(|v| v.as_str())

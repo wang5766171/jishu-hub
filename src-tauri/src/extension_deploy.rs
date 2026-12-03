@@ -82,8 +82,17 @@ fn ensure_extension_in(agent_dir: &Path, rel_path: &str, source: &str) {
 // 用户原话：「扩展支持关闭，尤其是内置的扩展，现在只能开着，没法关闭」。
 // 此前这几件每次启动都被强制补装，插件中心里也没有它们的开关。现在每件在
 // 插件中心有一张卡（id 见下），开关走和别的插件同一套禁用集（plugins.json）：
-// 关了 → 启动不再补装，settings.json 里的注册摘掉（正在生效的也停）；
-// 再开 → 下次启动 / 启停时补装并注册。
+// 关了 → 部署文件删掉、settings.json 里的注册摘掉；再开 → 下次启动 / 启停时
+// 重新部署并注册（部署幂等，内容相同不重写）。
+//
+// 「关 = 删文件」是必须的：引擎对 `<agent 目录>/extensions/` 是整目录自动发现
+// （pi package-manager 的 addAutoDiscoveredResources，默认 enabled），settings.json
+// 的 `extensions` 数组只是显式登记，摘掉登记拦不住装载（v0.10.0 收口批评审 P0：
+// 关了以后新会话里工具审批照样弹）。只摘登记还有第二个后果——文件留在目录里，
+// 启动后的「发现未注册的智能体扩展」会把它当成新扩展再请用户启用。
+// 已经起着的进程里扩展还在：进程的启动签名含随包扩展的启用集
+// （`process_config_tag`），空闲会话下次发送时按新配置重拉，预热池里的旧进程
+// 按漂移回收；正在进行的那一轮不受影响。
 
 /// 一件随包分发的单文件 pi 扩展。
 pub(crate) struct BundledExtension {
@@ -155,13 +164,24 @@ pub(crate) fn is_bundled_extension_enabled(id: &str) -> bool {
         .any(|x| x == id)
 }
 
-/// 把一件随包扩展对齐到它的开关：开着 → 部署 + 注册；关着 → 不补装，并摘掉注册
-/// （已经装过的文件留着不删——没注册就不会被装载，再开时也不用重写）。
+/// 开着的随包扩展的 id，按登记表顺序用逗号连起来（进引擎进程的启动签名：
+/// 启停随包扩展 = 改了一份「启动时固定」的配置，旧进程按漂移回收重拉）。
+pub(crate) fn bundled_extension_state_tag() -> String {
+    BUNDLED_EXTENSIONS
+        .iter()
+        .filter(|ext| is_bundled_extension_enabled(ext.id))
+        .map(|ext| ext.id)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// 把一件随包扩展对齐到它的开关：开着 → 部署 + 注册；关着 → 部署文件删掉、注册摘掉
+/// （文件留着引擎会自动装载，见模块说明；再开时重新部署，部署本身幂等）。
 fn sync_extension_state(agent_dir: &Path, ext: &BundledExtension, enabled: bool) {
     if enabled {
         ensure_extension_in(agent_dir, ext.rel_path, ext.source);
     } else {
-        unregister_extension_from_settings(agent_dir, ext.rel_path);
+        retire_extension(agent_dir, ext.rel_path);
     }
 }
 
@@ -626,7 +646,8 @@ mod tests {
     }
 
     /// v0.10.0 需求6-B（CU-5）：用户关了的随包扩展——没装过的不补装、不注册；
-    /// 装过的把注册摘掉（文件留着）；再开回来补装并注册；同批里开着的照常。
+    /// 装过的部署文件删掉、注册摘掉（文件留着引擎会整目录自动装载——收口批评审 P0）；
+    /// 再开回来重新部署并注册；同批里开着的照常。
     #[test]
     fn disabled_bundled_extension_is_not_deployed_or_registered() {
         let dir = ext_test_dir("bundled-off");
@@ -640,18 +661,32 @@ mod tests {
         sync_extension_state(&dir, context, true);
         assert!(dir.join(context.rel_path).exists());
         assert!(settings_extensions(&dir).contains(&context.rel_path.to_string()));
-        // 开过一次（已部署已注册）再关：文件留着，注册摘掉，别的扩展的注册不动
+        // 开过一次（已部署已注册）再关：文件删掉（否则引擎照样装载）、注册摘掉，别的扩展不动
         sync_extension_state(&dir, approval, true);
         assert!(settings_extensions(&dir).contains(&approval.rel_path.to_string()));
         sync_extension_state(&dir, approval, false);
-        assert!(dir.join(approval.rel_path).exists());
+        assert!(
+            !dir.join(approval.rel_path).exists(),
+            "关了的随包扩展文件还在扩展目录里——引擎整目录自动装载，关了等于没关"
+        );
         assert!(!settings_extensions(&dir).contains(&approval.rel_path.to_string()));
         assert!(
             settings_extensions(&dir).contains(&context.rel_path.to_string()),
             "别的扩展的注册不该被摘"
         );
-        // 再开：注册回来
+        assert!(
+            dir.join(context.rel_path).exists(),
+            "别的扩展的文件不该被删"
+        );
+        // 再关一次：幂等
+        sync_extension_state(&dir, approval, false);
+        assert!(!dir.join(approval.rel_path).exists());
+        // 再开：文件重新部署（内容是随包的那一份）、注册回来
         sync_extension_state(&dir, approval, true);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(approval.rel_path)).unwrap(),
+            approval.source
+        );
         assert!(settings_extensions(&dir).contains(&approval.rel_path.to_string()));
         assert_eq!(settings_extensions(&dir).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);

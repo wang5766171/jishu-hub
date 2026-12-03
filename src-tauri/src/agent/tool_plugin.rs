@@ -233,9 +233,41 @@ pub fn cleanup_stale_pending_sessions() {
 // 注入与剥离
 // ---------------------------------------------------------------------------
 
+/// 两个总闸此刻的开闭：MCP 解析器（`mcp-resolver`）、技能解析器（`skill-resolver`）。
+/// 回收部署（`mcp_inject` / `skill_deploy`）、发送入口的注入提示、「+」菜单条目都看这一对判据——
+/// 注入的内容要和智能体实际拿得到的能力一致。收口批评审 R-D P1-3：此前总闸关了只回收条目，
+/// 只要还有 MCP / 技能插件开着，每条消息后面仍在说「你有 MCP 服务 / 技能文件已在你的目录里」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolverSwitches {
+    pub mcp: bool,
+    pub skill: bool,
+}
+
+impl ResolverSwitches {
+    pub fn load() -> Self {
+        Self {
+            mcp: super::plugin::is_mcp_resolver_enabled(),
+            skill: super::plugin::is_skill_resolver_enabled(),
+        }
+    }
+
+    /// 测试用：两个总闸都开着（断言「有没有启用的插件」时不看这台机器上的 plugins.json）。
+    #[cfg(test)]
+    pub const ON: Self = Self {
+        mcp: true,
+        skill: true,
+    };
+}
+
 /// 渲染注入块：紧凑说明（每工具 3-5 行），标记对包裹供回放剥离
 /// （标记与头部话术统一于 internal_prompts，头部话术带版本登记）。
 pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
+    render_tool_block_with(plugins, &ResolverSwitches::load())
+}
+
+/// [`render_tool_block`] 的本体：MCP 小节只在 MCP 解析器开着时写，技能小节只在技能解析器开着时写
+/// （关着的时候服务条目 / 技能文件已经回收，写了智能体也用不上）。
+pub fn render_tool_block_with(plugins: &[&ToolPlugin], switches: &ResolverSwitches) -> String {
     let mut out = String::new();
     out.push_str(super::internal_prompts::TOOL_BLOCK_OPEN);
     out.push('\n');
@@ -251,10 +283,14 @@ pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
             .filter(|p| p.file_name().is_some_and(|n| n == plugin.id()))
             .map(|r| super::skill_deploy::dir_source_skills(r, plugin.id()))
             .unwrap_or_default();
+        let skill_decl = plugin.file.skill.as_ref();
+        let has_skill = switches.skill && (skill_decl.is_some() || !dir_skills.is_empty());
+        let has_mcp = switches.mcp && plugin.file.mcp.is_some();
         // M3 → v0.9.0 需求2 接线：注入参与判定收敛到 adaptive 引擎
         //（participates_in_injection = 有 [tool]/[mcp]/[skill] 段；PiOnly
         // 形态走 pi 扩展部署管线，不进 prompt 注入——跳过而非 panic）。
-        if !super::adaptive::participates_in_injection(&plugin.file) && dir_skills.is_empty() {
+        // 总闸关着的那类小节不算「有段」：一件插件只剩被关的小节时整件跳过。
+        if !super::adaptive::participates_in_injection(&plugin.file) && !has_skill {
             log::debug!(
                 "[tool-plugin] skip {} in prompt injection (no [tool]/[mcp]/[skill] section)",
                 plugin.id()
@@ -264,7 +300,7 @@ pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
         // v0.9.0 需求20 第二轮：MCP/Skill 声明的小节（选中即注入提示；结构
         // 性可用与选择无关——MCP 经 jishu-hub 常驻通道，skill 已分发到 agent
         // skill 目录）。header 形态沿用 `## id — desc`（tool_ids 快照兼容）。
-        if plugin.file.mcp.is_some() {
+        if has_mcp {
             out.push_str(&format!("\n## {} — MCP 服务\n", plugin.file.info.id));
             // 三轮评审 C15：小节正文迁入 prompts/mcp-section.md（话术三件套
             // 纪律：改话术 = 改文件 + 版本号 +1 + CHANGELOG 台账；同批修正
@@ -279,16 +315,16 @@ pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
         }
         // v0.9.1 需求9：[skill] 单/双形态共用小节——单数沿用插件 id 名，
         // 多 skill 逐项列出（部署名 `<pid>__<name>`）。
-        if let Some(decl) = plugin.file.skill.as_ref() {
+        if has_skill {
             out.push_str(&format!("\n## {} — Skill\n", plugin.file.info.id));
-            match decl {
-                schema::SkillDecl::One(skill) => {
+            match plugin.file.skill.as_ref() {
+                Some(schema::SkillDecl::One(skill)) => {
                     out.push_str(&format!(
                         "本会话启用了 skill「{}」：{}\n（skill 文件已在你可访问的 skill 目录中，按 skill 名即可使用。）\n",
                         plugin.file.info.id, skill.description
                     ));
                 }
-                schema::SkillDecl::Many(entries) => {
+                Some(schema::SkillDecl::Many(entries)) => {
                     for e in entries {
                         out.push_str(&format!(
                             "本会话启用了 skill「{}」：{}\n（skill 文件已在你可访问的 skill 目录中，按 skill 名即可使用。）\n",
@@ -297,12 +333,10 @@ pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
                         ));
                     }
                 }
+                None => {}
             }
-        }
-        // v0.9.4 需求3：目录形式 skill 骨架逐项小节（同 [[skill]] 多项
-        // 形态的口径，部署名即 dir_name = `<pid>__<name>`）。
-        if !dir_skills.is_empty() {
-            out.push_str(&format!("\n## {} — Skill\n", plugin.file.info.id));
+            // v0.9.4 需求3：目录形式 skill 骨架逐项小节（同 [[skill]] 多项
+            // 形态的口径，部署名即 dir_name = `<pid>__<name>`）。
             for d in &dir_skills {
                 out.push_str(&format!(
                     "本会话启用了 skill「{}」：{}\n（skill 文件已在你可访问的 skill 目录中，按 skill 名即可使用。）\n",
@@ -339,9 +373,15 @@ pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
 /// v0.9.1 需求12：jishu-hub MCP 解析服务全局提示块——会话未勾选任何工具
 /// 插件时注入（勾选路径走 render_tool_block，各服务小节已含同款指引），
 /// 保证每个智能体每轮消息都能识别解析服务并优先经它调用 MCP 工具。
-/// 存在**启用的** [mcp] 插件才产出（与聚合 server 的暴露范围一致）。
+/// 存在**启用的** [mcp] 插件才产出（与聚合 server 的暴露范围一致）；MCP 解析器总闸关着时不产出
+/// （服务条目已回收，智能体照提示去调一个没有的工具）。
 pub fn render_hub_mcp_resolver_hint(plugins: &[&ToolPlugin]) -> String {
-    let has_mcp = plugins.iter().any(|p| p.enabled && p.file.mcp.is_some());
+    render_hub_mcp_resolver_hint_with(plugins, ResolverSwitches::load().mcp)
+}
+
+/// [`render_hub_mcp_resolver_hint`] 的本体；`mcp_on` = MCP 解析器总闸开着。
+pub fn render_hub_mcp_resolver_hint_with(plugins: &[&ToolPlugin], mcp_on: bool) -> String {
+    let has_mcp = mcp_on && plugins.iter().any(|p| p.enabled && p.file.mcp.is_some());
     if !has_mcp {
         return String::new();
     }
@@ -458,7 +498,7 @@ mod tests {
             tool_plugin("dingtalk", "钉钉", "dt send --to x", None, None),
         ];
         let refs: Vec<&ToolPlugin> = plugins.iter().collect();
-        let block = render_tool_block(&refs);
+        let block = render_tool_block_with(&refs, &ResolverSwitches::ON);
         assert!(block.starts_with(crate::agent::internal_prompts::TOOL_BLOCK_OPEN));
         assert!(block.ends_with(crate::agent::internal_prompts::TOOL_BLOCK_CLOSE));
         assert!(block.contains("## gh — GitHub CLI"));
@@ -603,15 +643,18 @@ usage = "u"
         );
         // v0.9.1 需求12：全局解析服务提示块——启用 [mcp] 插件才有
         //（v0.9.5 mcp-hint v2：注册名以 list 返回为准，不引导拼接前缀）。
+        // 总闸显式给「开」：断言的是「有没有启用的 [mcp] 插件」，不看这台机器上的 plugins.json。
         {
-            let block = render_hub_mcp_resolver_hint(&[&mcp_plugin]);
+            let block = render_hub_mcp_resolver_hint_with(&[&mcp_plugin], true);
             assert!(block.contains("jishu-hub — MCP 解析服务"));
             assert!(block.contains("以 list 返回的名称为准"), "缺注册名如实指引");
             assert!(block.contains("hub_mcp_list"));
             assert!(block.contains("hub_mcp_call"));
             // 无 [mcp] 插件 → 空块。
-            let none = render_hub_mcp_resolver_hint(&[&skill_plugin]);
+            let none = render_hub_mcp_resolver_hint_with(&[&skill_plugin], true);
             assert!(none.is_empty());
+            // 收口批评审 R-D P1-3：MCP 解析器总闸关了 → 空块（服务条目已回收，不能再叫智能体去调）。
+            assert!(render_hub_mcp_resolver_hint_with(&[&mcp_plugin], false).is_empty());
             // 禁用的 [mcp] 插件 → 空块（与聚合 server 暴露范围一致）。
             let mut disabled_mcp = ToolPlugin::for_test(
                 std::sync::Arc::new(AgentManifestFile {
@@ -650,10 +693,10 @@ usage = "u"
                 false,
             );
             disabled_mcp.enabled = false;
-            assert!(render_hub_mcp_resolver_hint(&[&disabled_mcp]).is_empty());
+            assert!(render_hub_mcp_resolver_hint_with(&[&disabled_mcp], true).is_empty());
         }
 
-        let block = render_tool_block(&[&mcp_plugin, &skill_plugin]);
+        let block = render_tool_block_with(&[&mcp_plugin, &skill_plugin], &ResolverSwitches::ON);
         assert!(block.contains("## mcp-x — MCP 服务"));
         assert!(block.contains("mcp-x__"));
         assert!(block.contains("## skill-y — Skill"));
@@ -663,6 +706,43 @@ usage = "u"
         let (_, ids) = crate::agent::internal_prompts::extract_tool_snapshot(&block);
         assert!(ids.contains(&"mcp-x".to_string()));
         assert!(ids.contains(&"skill-y".to_string()));
+
+        // 收口批评审 R-D P1-3：总闸关着的小节不写——回收侧已经把服务条目 / 技能文件收走了，
+        // 写了智能体也用不上。只剩被关的小节的插件整件不进块（快照里也没有它）。
+        let mcp_off = render_tool_block_with(
+            &[&mcp_plugin, &skill_plugin],
+            &ResolverSwitches {
+                mcp: false,
+                skill: true,
+            },
+        );
+        assert!(!mcp_off.contains("## mcp-x"), "MCP 总闸关：不写 MCP 小节");
+        assert!(mcp_off.contains("## skill-y — Skill"), "技能总闸开着：照写");
+        let (_, ids) = crate::agent::internal_prompts::extract_tool_snapshot(&mcp_off);
+        assert!(!ids.contains(&"mcp-x".to_string()));
+        assert!(ids.contains(&"skill-y".to_string()));
+
+        let skill_off = render_tool_block_with(
+            &[&mcp_plugin, &skill_plugin],
+            &ResolverSwitches {
+                mcp: true,
+                skill: false,
+            },
+        );
+        assert!(
+            !skill_off.contains("## skill-y"),
+            "技能总闸关：不写技能小节"
+        );
+        assert!(!skill_off.contains("skill 文件已在你可访问的 skill 目录中"));
+        assert!(
+            skill_off.contains("## mcp-x — MCP 服务"),
+            "MCP 总闸开着：照写"
+        );
+
+        // 对照：带 [tool] 段的插件，总闸只关掉对应的小节，工具小节照写。
+        let both = tool_plugin("both", "d", "u", None, None);
+        let block = render_tool_block_with(&[&both], &ResolverSwitches::ON);
+        assert!(block.contains("## both — d"));
     }
 
     #[test]
@@ -671,7 +751,7 @@ usage = "u"
         // .expect 直接 panic。现在应跳过该插件，块内只有另一个正常插件。
         let pi_only = tool_plugin_no_tool_section("pi-only");
         let normal = tool_plugin("normal", "d", "u", None, None);
-        let block = render_tool_block(&[&pi_only, &normal]);
+        let block = render_tool_block_with(&[&pi_only, &normal], &ResolverSwitches::ON);
         assert!(block.contains("normal"));
         assert!(!block.contains("pi-only"));
     }

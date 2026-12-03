@@ -101,8 +101,9 @@ fn rebuild_registry(app: &tauri::AppHandle, state: &tauri::State<'_, Mutex<AppSt
     // 需求4 D4-8：扩展统一登记簿随插件/启停/装卸变化对账（注册面∪
     // [[adapt]] 关系表∪级联停用——索引层，失败不阻断装载）。
     crate::agent::extensions_db::sync_all();
-    // v0.10.0 需求6-B：随包单文件扩展随启停对齐（关了摘注册、开了补装并注册）。
-    // 对新起的会话生效；正在跑的会话进程里已经装载的，到它下次启动才变。
+    // v0.10.0 需求6-B：随包单文件扩展随启停对齐（关 = 删掉部署文件并摘注册，开 = 补装并注册）。
+    // 启用集在进程启动签名里（`process_config_tag`）：旧签名的空闲进程（含预连接池里的）在下次
+    // 发话时被换掉，新起的会话装载的就是现在的集合；正在跑的那一轮不受影响，到它结束才变。
     crate::extension_deploy::sync_bundled_extensions();
 }
 
@@ -167,6 +168,14 @@ pub(crate) fn plugin_remove(
         if agent::plugin::is_system_plugin(&plugin_id) {
             return Err(format!(
                 "Plugin {plugin_id} is a system plugin and cannot be removed"
+            ));
+        }
+        // v0.10.0 收口批（评审 P1）：随包扩展不能卸载——它的清单每次启动都会补回来，
+        // 而卸载会顺手清掉停用标记，等于把用户刚关掉的扩展悄悄打开。要停用请在插件中心关。
+        if let Some(ext) = crate::extension_deploy::bundled_extension(&plugin_id) {
+            return Err(format!(
+                "「{}」是随包扩展，不能卸载（可以在插件中心关闭）",
+                ext.display_name
             ));
         }
         descriptor
@@ -257,15 +266,35 @@ pub(crate) fn session_tool_list(
             .collect();
     let s = state.lock().unwrap_or_else(|e| e.into_inner());
     let tools = s.tool_plugins.lock().unwrap_or_else(|e| e.into_inner());
-    session_tool_entries(&tools, &selected)
+    session_tool_entries_with(
+        &tools,
+        &selected,
+        &agent::tool_plugin::ResolverSwitches::load(),
+    )
 }
 
 /// 会话挂载清单（session_tool_list 命令体；v0.9.8 评审修复轮 R1-5：发送
 /// 入口的工具引用解析 [`resolve_tool_refs`] 同源复用——「显示名 → 工具 id」
-/// 的归一口径只此一份）。
+/// 的归一口径只此一份）。两个总闸按这台机器此刻的开闭算。
 fn session_tool_entries(
     tools: &[agent::tool_plugin::ToolPlugin],
     selected: &std::collections::HashSet<String>,
+) -> Vec<SessionToolInfo> {
+    session_tool_entries_with(
+        tools,
+        selected,
+        &agent::tool_plugin::ResolverSwitches::load(),
+    )
+}
+
+/// [`session_tool_entries`] 的本体。总闸关着的能力不进清单（收口批评审 R-D P1-3，与
+/// `render_tool_block_with` 同一个判据）：MCP 解析器关了，[mcp] 那一类不列；技能解析器关了，技能
+/// 那一类不列——列出来勾上也没用（小节不注入、服务条目 / 技能文件已回收）。一件插件只剩被关的
+/// 那类小节时整件不列；什么段都没有的（纯 pi 扩展形态）照旧列。
+fn session_tool_entries_with(
+    tools: &[agent::tool_plugin::ToolPlugin],
+    selected: &std::collections::HashSet<String>,
+    switches: &agent::tool_plugin::ResolverSwitches,
 ) -> Vec<SessionToolInfo> {
     // v0.9.8 需求5（合并版，用户裁决「推荐效果一致」）：已装 pi 扩展进
     // 挂载清单（category=extension）——+ 菜单可引用、消息可 @[点名]，
@@ -275,7 +304,7 @@ fn session_tool_entries(
     let mut list = tools
         .iter()
         .filter(|p| p.enabled)
-        .map(|p| {
+        .filter_map(|p| {
             let dir_root = p
                 .source_path
                 .parent()
@@ -284,6 +313,13 @@ fn session_tool_entries(
                 .map(|r| agent::skill_deploy::dir_source_skills(r, p.id()))
                 .unwrap_or_default();
             let has_dir_skill = !dir_skills.is_empty();
+            let mcp_visible = switches.mcp && p.file.mcp.is_some();
+            let skill_visible = switches.skill && (p.file.skill.is_some() || has_dir_skill);
+            let declares = p.file.mcp.is_some() || p.file.skill.is_some() || has_dir_skill;
+            let visible = p.file.tool.is_some() || mcp_visible || skill_visible;
+            if declares && !visible {
+                return None;
+            }
             let description = p
                 .file
                 .tool
@@ -295,7 +331,7 @@ fn session_tool_entries(
                         .map(|d| d.description.clone())
                         .unwrap_or_default()
                 });
-            SessionToolInfo {
+            Some(SessionToolInfo {
                 id: p.id().to_string(),
                 display_name: p.file.info.display_name.clone(),
                 description,
@@ -306,19 +342,16 @@ fn session_tool_entries(
                     .map(|t| t.usage.clone())
                     .unwrap_or_default(),
                 enabled: selected.contains(p.id()),
-                injectable: p.file.tool.is_some()
-                    || p.file.mcp.is_some()
-                    || p.file.skill.is_some()
-                    || has_dir_skill,
-                category: if p.file.mcp.is_some() {
+                injectable: visible,
+                category: if mcp_visible {
                     "mcp".to_string()
-                } else if p.file.skill.is_some() || has_dir_skill {
+                } else if skill_visible {
                     "skill".to_string()
                 } else {
                     "cli".to_string()
                 },
                 keep_text: false,
-            }
+            })
         })
         .collect::<Vec<_>>();
     if let Ok(entries) = agent::extensions_db::registry_list() {
@@ -458,6 +491,117 @@ fn agent_tool_session_entries(selected: &std::collections::HashSet<String>) -> V
         });
     }
     out
+}
+
+/// 收口批评审 R-D P1-3：「+」菜单的挂载清单看两个总闸——关着的那类小节不列（列出来勾上也没用）。
+#[cfg(test)]
+mod session_tool_entries_tests {
+    use super::*;
+    use crate::agent::manifest::schema::{
+        AgentManifestFile, InfoSection, ManifestKind, McpSection, SkillDecl, SkillSection,
+    };
+    use crate::agent::tool_plugin::{ResolverSwitches, ToolPlugin};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn plugin(id: &str, mcp: bool, skill: bool) -> ToolPlugin {
+        ToolPlugin::for_test(
+            Arc::new(AgentManifestFile {
+                schema: 1,
+                kind: ManifestKind::Tool,
+                info: InfoSection {
+                    id: id.to_string(),
+                    display_name: id.to_string(),
+                    icon: String::new(),
+                    install_hint: None,
+                    category: None,
+                    description: None,
+                    form: None,
+                },
+                probe: None,
+                transport: None,
+                config: None,
+                session: None,
+                capabilities: None,
+                pi_extension: None,
+                mcp: mcp.then(|| McpSection {
+                    transport: Default::default(),
+                    command: Some("npx".into()),
+                    args: None,
+                    env: None,
+                    url: None,
+                    vision_tools: None,
+                    headers: None,
+                }),
+                panel: None,
+                skill: skill.then(|| {
+                    SkillDecl::One(SkillSection {
+                        description: "自查清单".into(),
+                        body: "逐文件检查。".into(),
+                    })
+                }),
+                skills: None,
+                tool: None,
+            }),
+            PathBuf::from(format!("/agents/{id}.toml")),
+            true,
+        )
+    }
+
+    fn ids_of(list: &[SessionToolInfo], prefix: &str) -> Vec<String> {
+        list.iter()
+            .filter(|e| e.id.starts_with(prefix))
+            .map(|e| format!("{}={}", e.id, e.category))
+            .collect()
+    }
+
+    #[test]
+    fn entries_of_a_switched_off_kind_are_not_listed() {
+        let tools = [plugin("t-mcp", true, false), plugin("t-skill", false, true)];
+        let on = session_tool_entries_with(&tools, &Default::default(), &ResolverSwitches::ON);
+        assert_eq!(ids_of(&on, "t-"), ["t-mcp=mcp", "t-skill=skill"]);
+
+        let mcp_off = session_tool_entries_with(
+            &tools,
+            &Default::default(),
+            &ResolverSwitches {
+                mcp: false,
+                skill: true,
+            },
+        );
+        assert_eq!(
+            ids_of(&mcp_off, "t-"),
+            ["t-skill=skill"],
+            "MCP 总闸关：只剩被关的小节的插件不列"
+        );
+
+        let skill_off = session_tool_entries_with(
+            &tools,
+            &Default::default(),
+            &ResolverSwitches {
+                mcp: true,
+                skill: false,
+            },
+        );
+        assert_eq!(
+            ids_of(&skill_off, "t-"),
+            ["t-mcp=mcp"],
+            "技能总闸关：技能插件不列"
+        );
+
+        // 勾着也不列：之前勾上的 MCP 插件，总闸关了以后清单里没有它（@[名] 也解析不到）
+        let selected: std::collections::HashSet<String> =
+            ["t-mcp".to_string()].into_iter().collect();
+        let still_gone = session_tool_entries_with(
+            &tools,
+            &selected,
+            &ResolverSwitches {
+                mcp: false,
+                skill: false,
+            },
+        );
+        assert!(ids_of(&still_gone, "t-").is_empty());
+    }
 }
 
 #[cfg(test)]

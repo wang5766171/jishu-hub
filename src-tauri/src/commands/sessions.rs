@@ -316,6 +316,41 @@ pub(crate) async fn delete_agent_session(
     Ok(())
 }
 
+/// v0.10.0 需求6-A：读某个会话自己的思考等级（给选择器显示）。
+/// 先看还没生效的选择（用户在这个没在跑的会话里刚选的），再问这家智能体的适配器——档位记在哪
+/// 是各家自己的事（收口批评审 R-D P1-1：这个命令此前在 chat 模块里写死去内置智能体的会话目录
+/// 找，不管问的是哪家）；都没有 → None（界面显示「默认」）。
+/// `session_id` 为空 = 新对话页：只看「下一个新会话」的选择。
+#[tauri::command]
+pub(crate) async fn session_thinking_level(
+    state: tauri::State<'_, Mutex<AppState>>,
+    session_id: Option<String>,
+    agent_id: String,
+) -> Result<Option<String>, String> {
+    let sid = crate::thinking_scope::real_session_id(session_id.as_deref());
+    if let Some(pending) = crate::thinking_scope::pending_choice(sid, &agent_id) {
+        return Ok(Some(pending));
+    }
+    let Some(sid) = sid.map(str::to_string) else {
+        return Ok(None);
+    };
+    let registry = {
+        let s = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        s.registry.clone()
+    };
+    // 读会话文件是阻塞 IO：放阻塞线程池，不占异步工作线程
+    tokio::task::spawn_blocking(move || {
+        let level = registry
+            .require_agent(&agent_id)?
+            .session_thinking_level(&sid);
+        Ok::<Option<String>, String>(level)
+    })
+    .await
+    .map_err(|e| format!("读取会话思考等级的任务异常结束：{e}"))?
+}
+
 /// Persist one turn's messages through the agent's session adapter
 /// (v0.8.1 需求1 M2). Frontend calls this on turn_complete for agents that
 /// declare HUB_SESSION_PERSIST; builtin adapters no-op (their native store

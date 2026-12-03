@@ -1272,6 +1272,17 @@ impl SessionAdapter for JishuSelfAgent {
         pi_session::list_pi_sessions(encoded_name)
     }
 
+    /// 只读这一个会话的文件（不必把整个项目的会话都解析一遍）。
+    fn session_display_title(&self, session_id: &str, _encoded_name: &str) -> Option<String> {
+        session_title::session_display_title(session_id)
+    }
+
+    /// 档位记在 jishu 的会话记录里：读这个会话最后一次变更（别的智能体没有这个方法，答 None）。
+    fn session_thinking_level(&self, session_id: &str) -> Option<String> {
+        let path = session_title::find_session_file(session_id)?;
+        session_title::last_thinking_level_from_file(&path)
+    }
+
     fn get_session_messages(
         &self,
         session_id: &str,
@@ -1333,7 +1344,13 @@ impl ConfigAdapter for JishuSelfAgent {
                     .map(str::to_string)
             })
             .unwrap_or_else(|| "smart".to_string());
-        Some(format!("toolApproval={approval}"))
+        // v0.10.0 收口批评审 P0：随包扩展的启用集同样是「启动时固定、不在命令行上」的
+        // 配置——写进签名，关 / 开之后旧进程（含预热池里的）在下次发送时按漂移回收
+        // 重拉，开关才真的落到引擎上；只是删部署文件的话，已经起着的进程里扩展还在。
+        Some(format!(
+            "toolApproval={approval};bundledExt={}",
+            crate::extension_deploy::bundled_extension_state_tag()
+        ))
     }
 
     fn config_surface(&self) -> crate::agent::ConfigSurface {

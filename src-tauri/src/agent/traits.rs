@@ -172,6 +172,25 @@ pub trait ConfigAdapter: Send + Sync {
 
 pub trait SessionAdapter {
     fn list_sessions(&self, encoded_name: &str) -> Result<Vec<Session>, String>;
+    /// 给人看的会话名（用户改过的名字优先，没有就取首条用户消息的开头）。
+    /// 会话记录是各家的私有数据：共享层要会话名只能问这里，不直接去某一家的目录里找
+    /// （v0.10.0 收口批评审 P1：退出保护的清单只在内置智能体的目录里找，别家的会话显示成一串编号）。
+    /// 默认从 [`SessionAdapter::list_sessions`] 的结果里取 `display_name`；取法不同的适配器自己覆盖。
+    /// 找不到 / 读不了 → None（调用方显示会话号）。
+    fn session_display_title(&self, session_id: &str, encoded_name: &str) -> Option<String> {
+        self.list_sessions(encoded_name)
+            .ok()?
+            .into_iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.display_name)
+            .filter(|name| !name.trim().is_empty())
+    }
+    /// 这个会话上一次用的思考等级（给选择器显示「这个会话用的是哪一档」）。档位记在哪是各家自己的
+    /// 事：只有把它记进自己会话记录的适配器实现这个方法。默认 None = 读不出来（界面显示「默认」）。
+    /// 收口批评审 R-D P1-1：此前读档位的命令写死去内置智能体的会话目录里找，不管问的是哪家。
+    fn session_thinking_level(&self, _session_id: &str) -> Option<String> {
+        None
+    }
     fn get_session_messages(
         &self,
         session_id: &str,
@@ -355,4 +374,79 @@ impl<T> AgentPlugin for T where
         + Send
         + Sync
 {
+}
+
+#[cfg(test)]
+mod session_title_tests {
+    use super::*;
+
+    /// 只报清单的假适配器：(会话号, 名字)。
+    struct Stub(Vec<(&'static str, Option<&'static str>)>);
+
+    impl SessionAdapter for Stub {
+        fn list_sessions(&self, _encoded_name: &str) -> Result<Vec<Session>, String> {
+            Ok(self
+                .0
+                .iter()
+                .map(|(id, name)| Session {
+                    id: (*id).to_string(),
+                    path: std::path::PathBuf::new(),
+                    messages: Vec::new(),
+                    started_at: None,
+                    display_name: name.map(str::to_string),
+                    last_active: None,
+                    project_path: None,
+                    agent_id: None,
+                })
+                .collect())
+        }
+        fn get_session_messages(
+            &self,
+            _session_id: &str,
+            _encoded_name: &str,
+        ) -> Result<Vec<Message>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// 收口批（评审 P1）：会话名经适配器取——默认实现只认会话号对得上的那一条；
+    /// 空名字、找不到、清单读不了都是 None（调用方显示会话号）。
+    #[test]
+    fn session_display_title_default_takes_the_matching_session_only() {
+        let stub = Stub(vec![
+            ("a", Some("整理笔记")),
+            ("b", Some("  ")),
+            ("c", None),
+        ]);
+        assert_eq!(
+            stub.session_display_title("a", "enc").as_deref(),
+            Some("整理笔记")
+        );
+        assert_eq!(stub.session_display_title("b", "enc"), None);
+        assert_eq!(stub.session_display_title("c", "enc"), None);
+        assert_eq!(stub.session_display_title("zzz", "enc"), None);
+
+        struct Broken;
+        impl SessionAdapter for Broken {
+            fn list_sessions(&self, _encoded_name: &str) -> Result<Vec<Session>, String> {
+                Err("read failed".to_string())
+            }
+            fn get_session_messages(
+                &self,
+                _session_id: &str,
+                _encoded_name: &str,
+            ) -> Result<Vec<Message>, String> {
+                Ok(Vec::new())
+            }
+        }
+        assert_eq!(Broken.session_display_title("a", "enc"), None);
+    }
+
+    /// 收口批（评审 R-D P1-1）：会话的思考等级经适配器问——没把档位记进会话记录的智能体
+    /// 不实现这个方法，答 None（界面显示「默认」），不去任何一家的目录里找。
+    #[test]
+    fn session_thinking_level_defaults_to_none_for_agents_that_do_not_record_it() {
+        let stub = Stub(vec![("a", Some("整理笔记"))]);
+        assert_eq!(stub.session_thinking_level("a"), None);
+    }
 }

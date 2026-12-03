@@ -452,6 +452,9 @@ pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)]
         // v0.10.0 装包后第四轮反馈：主智能体会话里的方案卡片（代码块语言 jishu-plan 的渲染件；
         // 读会话时数据层把落了地的方案换成这种代码块）。同上，不登记会被启用过滤摘掉。
         ("session.command-center-plan-card", "方案卡片"),
+        // v0.10.0 公司实测反馈轮装包后第二轮：主智能体给引擎的动作块（代码块语言 jishu-action）在
+        // 会话里写成一行「它的决定」。收口批评审 R-B P1-3 从内核渲染组件挪成插件条目，同样要登记。
+        ("session.command-center-action-note", "主智能体的决定"),
         // v0.10.0 公司实测反馈轮第 3 条（需求1）：会话头「对话记忆」入口 + 悬浮窗（记忆库摘要、
         // 本会话钉住的内容、进入记忆菜单；写入后自动弹开）。同样要登记，不然启用过滤会摘掉它。
         ("session.dialog-memory", "对话记忆"),
