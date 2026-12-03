@@ -258,7 +258,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   page.setDefaultTimeout(actionTimeout);
 
   // 错误捕获：Playwright 事件订阅挂在 Page 对象上，同一目标跨 reload 存活。
-  // ⚠ 本应用 main.tsx 的 window.onerror 会把整个界面替换成「Frontend Error」页——
+  // ⚠ 本应用的全局错误处理器会把整个界面替换成兜底错误页（v0.10.0 收口批起带 data-frontend-error 标记）——
   //   脚本不要故意制造未捕获异常（验证捕获链用 console.error）；误入错误页用 page.reload() 恢复。
   const errors = [];
   page.on("pageerror", (e) => errors.push("EXC:" + String(e?.message || e).slice(0, 300)));
@@ -528,7 +528,23 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
    */
   const ensureWorkspace = async (project) => {
     await cancelResidualDialog();
-    if (/Frontend Error/.test((await bodyText()).slice(0, 200))) {
+    // 兜底错误页（v0.10.0 收口批 D 项起带 data-frontend-error 标记、标题走 i18n）；
+    // 旧构建那一页的标题是写死的 "Frontend Error" / "Unhandled Promise Rejection"
+    const readCrashed = () =>
+      page.evaluate(
+        () =>
+          Boolean(document.querySelector("[data-frontend-error]")) ||
+          /Frontend Error|Unhandled Promise Rejection/.test((document.body.textContent || "").slice(0, 200)),
+      );
+    let crashed;
+    try {
+      crashed = await readCrashed();
+    } catch {
+      // 这一眼自己没看成（多半页面正在整页重载）：等一下再看一次，还不行就把原因直接抛出来，不当成「没崩」
+      await sleep(500);
+      crashed = await readCrashed();
+    }
+    if (crashed) {
       await page.reload({ waitUntil: "domcontentloaded" });
     }
     // 等界面落定：输入框（工作区）或「返回工作区」（管理页）任一可见。刚 reload / 切页后输入框
