@@ -3,14 +3,14 @@
 //! 版本记在 `PRAGMA user_version`。v1 建表；v2（v0.10.0 评审修复轮）给请求表
 //! 原地加三列；v3（v0.10.0 任务批次（原「需求3」））加批次表、给步骤表原地加批次号，存量
 //! 任务各自回填成第 1 批；v4（v0.10.0 公司实测反馈轮第 1 条）给任务表原地加「自动执行」
-//! 一列（按任务记「方案出来直接开始、不再确认」）。以后加版本时在 [`Store::migrate`] 的 `if version < N`
-//! 链上补一步原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的
-//! 长期数据）。
+//! 一列（按任务记「方案出来直接开始、不再确认」）。以后加版本时在 [`MIGRATION_STEPS`] 上补一步
+//! 原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。
+//! 每一级迁移是一个事务（语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
 
 use std::path::PathBuf;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::store::Store;
 
@@ -136,8 +136,12 @@ impl Store {
 
     /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
     /// v5 给任务表加定格的执行模型。以后
-    /// 加版本时在 `if version < N` 链上补一步原地迁移即可——不 DROP、不重建
+    /// 加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
+    ///
+    /// 每一级是一个事务：这一级的语句和「版本号 = 这一级」同生同灭。做到一半失败（磁盘满、被杀毒
+    /// 软件占住、这一刻断电）就整级回滚，下次启动从这一级重来。收口批评审 R-A P1-1：此前每句各自
+    /// 生效、版本号最后才写，中途失败一次之后再启动会撞上「上一次已经加过的列」，指挥台再也打不开。
     pub fn migrate(conn: &Connection) -> Result<(), String> {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -147,35 +151,35 @@ impl Store {
                 "任务档案库的版本（{version}）高于当前程序支持的版本（{SCHEMA_VERSION}），请先升级应用"
             ));
         }
-        if version < 1 {
-            conn.execute_batch(CREATE_V1)
-                .map_err(|e| format!("初始化任务档案库失败：{e}"))?;
-        }
-        // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。新建的库刚建完
-        // v1 的表，也走这一步。
-        if version < 2 {
-            conn.execute_batch(MIGRATE_V1_TO_V2)
-                .map_err(|e| format!("升级任务档案库到 v2 失败：{e}"))?;
-        }
-        // v2 → v3（v0.10.0 任务批次（原「需求3」））：批次表、步骤的批次号、存量任务回填第 1 批。
-        if version < 3 {
-            conn.execute_batch(MIGRATE_V2_TO_V3)
-                .map_err(|e| format!("升级任务档案库到 v3 失败：{e}"))?;
-        }
-        // v3 → v4（v0.10.0 公司实测反馈轮第 1 条）：任务表原地加「自动执行」。
-        if version < 4 {
-            conn.execute_batch(MIGRATE_V3_TO_V4)
-                .map_err(|e| format!("升级任务档案库到 v4 失败：{e}"))?;
-        }
-        // v4 → v5（v0.10.0 公司实测反馈轮第 3 / 4 / 7 条）：任务表原地加定格的执行模型。
-        if version < 5 {
-            conn.execute_batch(MIGRATE_V4_TO_V5)
-                .map_err(|e| format!("升级任务档案库到 v5 失败：{e}"))?;
-        }
-        if version != SCHEMA_VERSION {
-            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
-                .map_err(|e| format!("写入任务档案库版本失败：{e}"))?;
+        let mut current = version;
+        for (target, sql, failure) in MIGRATION_STEPS {
+            if current >= target {
+                continue;
+            }
+            apply_migration_step(conn, target, sql).map_err(|e| format!("{failure}：{e}"))?;
+            current = target;
         }
         Ok(())
     }
+}
+
+/// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
+const MIGRATION_STEPS: [(i64, &str, &str); 5] = [
+    (1, CREATE_V1, "初始化任务档案库失败"),
+    // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
+    (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
+    // v2 → v3（v0.10.0 任务批次（原「需求3」））：批次表、步骤的批次号、存量任务回填第 1 批。
+    (3, MIGRATE_V2_TO_V3, "升级任务档案库到 v3 失败"),
+    // v3 → v4（v0.10.0 公司实测反馈轮第 1 条）：任务表原地加「自动执行」。
+    (4, MIGRATE_V3_TO_V4, "升级任务档案库到 v4 失败"),
+    // v4 → v5（v0.10.0 公司实测反馈轮第 3 / 4 / 7 条）：任务表原地加定格的执行模型。
+    (5, MIGRATE_V4_TO_V5, "升级任务档案库到 v5 失败"),
+];
+
+/// 一级迁移：语句和版本号写在同一个事务里。先拿写锁（IMMEDIATE），免得做到一半才发现别人在写。
+fn apply_migration_step(conn: &Connection, target: i64, sql: &str) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute_batch(sql)?;
+    tx.execute_batch(&format!("PRAGMA user_version = {target};"))?;
+    tx.commit()
 }

@@ -83,6 +83,84 @@ fn newer_schema_is_rejected_without_touching_data() {
     assert_eq!(n, 0);
 }
 
+/// 收口批评审 R-A P1-1：一级迁移做到一半失败，这一级的改动一句都不留（连版本号），下次启动从
+/// 这一级重来；原因修好后再开一次能成功。此前每句各自生效，中途失败一次之后再启动会撞上
+/// 「上一次已经加过的列」，指挥台再也打不开。
+#[test]
+fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succeeds() {
+    let (store, path, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    store
+        .insert_step(&sample_step("t1-s1", "t1", StepStatus::Running))
+        .unwrap();
+    let user_version = |conn: &Connection| -> i64 {
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    let table_exists = |conn: &Connection, table: &str| -> bool {
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        n > 0
+    };
+    // 退回 v2 的样子。
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE steps DROP COLUMN batch_no;
+             DROP TABLE batches;
+             ALTER TABLE tasks DROP COLUMN auto_run;
+             ALTER TABLE tasks DROP COLUMN executor_model;
+             ALTER TABLE tasks DROP COLUMN executor_provider;
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        assert!(!table_exists(&conn, "batches"));
+    }
+    // 让 v2 → v3 这一级的第二句失败：这一级第一句刚建了批次表，第二句要给步骤表加批次号，
+    // 这里让步骤表「已经有一列」撞上它。
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("ALTER TABLE steps ADD COLUMN batch_no INTEGER NOT NULL DEFAULT 7;")
+        .unwrap();
+
+    let error = Store::open(&path).unwrap_err();
+    assert!(error.contains("升级任务档案库到 v3 失败"), "{error}");
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(user_version(&conn), 2, "版本号没动");
+        assert!(
+            !table_exists(&conn, "batches"),
+            "建表那一句也回滚了，不留半截"
+        );
+    }
+
+    // 原因修好（去掉那一列），再开一次：从 v2 一路升到最新，数据都在。
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("ALTER TABLE steps DROP COLUMN batch_no;")
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(user_version(&conn), SCHEMA_VERSION);
+    assert!(table_exists(&conn, "batches"));
+    let back = store.get_step("t1-s1").unwrap();
+    assert_eq!(
+        back.batch_no, 1,
+        "存量步骤归第 1 批（不是撞车那一列留下的 7）"
+    );
+    assert_eq!(store.list_tasks().unwrap().len(), 1, "任务都在");
+}
+
 #[test]
 fn task_roundtrip_keeps_context_across_updates() {
     let (store, _, _dir) = temp_db();
