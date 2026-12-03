@@ -7,7 +7,9 @@
  * - 切换 / 新建 / 拉取都走系统 git，失败时把 git 自己的话（未提交改动挡住切换之类）显示在浮层里，
  *   不另编一句；徽标保持原样。
  * - 本会话回合进行中：徽标照常显示（智能体自己可能切分支，看得见是好事），但不让切——
- *   别在智能体干到一半时换它脚下的分支。
+ *   别在智能体干到一半时换它脚下的分支。同一个项目里**别的**会话（含指挥台在后台跑的步骤会话）
+ *   有回合在跑时也一样：后端读分支信息时带上「这个项目里有几个回合在跑」，这里按它置灰；
+ *   后端执行前还有一道闸（点下去那一刻才开始的回合由它挡，报回来的是同一句话）。
  * - 数据在模块级按项目共享（use-git-branch.ts）：同一个项目的几个标签一起变。
  * - 参考图里的「Worktree」这次没做（见需求 02「实施补充」）。
  */
@@ -17,6 +19,9 @@ import { Check, ChevronDown, GitBranch as GitBranchIcon, Loader2, Plus, RefreshC
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { userFacingError } from "@/lib/user-facing-error";
 import { refreshGitBranch, useGitBranch } from "./use-git-branch";
+
+/** 后端执行前的闸挡下来的错误前缀（Rust `TURN_RUNNING_PREFIX`）：这个项目里有回合在跑。 */
+const TURN_RUNNING_PREFIX = "[turn_running]";
 
 export interface GitBranchBadgeProps {
   /** 当前项目的目录；不是 git 仓库 / 没有项目时不画。 */
@@ -57,7 +62,10 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
   const q = query.trim().toLowerCase();
   const branches = useMemo(() => info?.branches ?? [], [info]);
   const shown = q ? branches.filter((branch) => branch.name.toLowerCase().includes(q)) : branches;
-  const locked = turnActive || busy !== null;
+  // 本项目里有回合在跑（任何会话，含指挥台在后台跑的步骤会话）。收口批评审 R-C P1-2：此前只看
+  // 「我正看着的这个会话」，同一个项目里别的会话在跑时照样能切。
+  const projectBusy = (info?.running_turns ?? 0) > 0;
+  const locked = turnActive || projectBusy || busy !== null;
 
   const close = () => {
     setOpen(false);
@@ -71,7 +79,9 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
     try {
       await task();
     } catch (err) {
-      setError(userFacingError(err));
+      const raw = err instanceof Error ? err.message : String(err);
+      // 点下去那一刻才开始的回合：后端执行前的闸挡下来，按界面语言说同一件事
+      setError(raw.startsWith(TURN_RUNNING_PREFIX) ? t("gitBranch.busyTurn") : userFacingError(err));
     } finally {
       setBusy(null);
     }
@@ -205,7 +215,7 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
             </div>
           )}
         </div>
-        {(error || notice || readError || turnActive) && (
+        {(error || notice || readError || turnActive || projectBusy) && (
           <div className="space-y-1 border-t border-border px-3 py-2 text-xs">
             {error && (
               <p data-git-branch-error="" className="whitespace-pre-wrap break-words text-destructive">
@@ -222,7 +232,7 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
                 {t("gitBranch.readFailed")}：{userFacingError(readError)}
               </p>
             )}
-            {turnActive && <p className="text-muted-foreground">{t("gitBranch.busyTurn")}</p>}
+            {(turnActive || projectBusy) && <p className="text-muted-foreground">{t("gitBranch.busyTurn")}</p>}
           </div>
         )}
       </PopoverContent>

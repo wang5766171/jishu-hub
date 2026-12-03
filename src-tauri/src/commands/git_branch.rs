@@ -3,23 +3,42 @@
 //! 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到当前项目是git项目才出现」。
 //! 这里只做一件事：拿系统 git 的结果交给前端。不引 git 库（为几个查询去编译 libgit2 不值），前端不拼命令。
 //!
-//! - 起进程是阻塞 IO：走 tokio 进程 + 期限，不占主线程；超时杀掉整棵进程树。
+//! - 起进程是阻塞 IO：走 tokio 进程 + 期限，不占主线程；超时杀掉整棵进程树。只读查询 5 秒；切换 /
+//!   新建分支要改写工作区，给 10 分钟（杀在半路仓库会停在「切了一半」）；拉取 60 秒。
 //! - 不是 git 仓库、或机器上没有 git → `Ok(None)`（前端不画徽标），不算错误；超时、git 自己报错才是 `Err`。
 //! - 一律不给交互（`GIT_TERMINAL_PROMPT=0`）：拉取时要凭据就按失败报，不挂在没人看的弹窗上。
 //! - 只读查询带 `GIT_OPTIONAL_LOCKS=0`：git 不顺手刷新索引，不动用户工作区的状态。
+//! - 这个项目里有会话的回合在跑（任何会话，含指挥台在后台跑的步骤会话）时不动分支：执行前在
+//!   进程表上把关（`refuse_while_running`），读分支信息时把这个数带给前端去置灰。
 
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::AppHandle;
 
+use crate::chat::ActiveChatSession;
 use crate::process_command::{extend_path_for_child_tokio, tokio_no_window};
 
 /// 只读查询的期限。
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// 切换 / 新建分支：`git switch` 要改写工作区的文件（大仓库、慢硬盘、杀毒软件实时扫描时可能要
+/// 好一会儿），给分钟级。它不能按只读查询的 5 秒切——杀在半路，一部分文件已经是新分支的内容、
+/// 分支指针却还在旧的上面，仓库停在「切了一半」（收口批评审 R-C P1-1）。
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(600);
 /// 「拉取更新」走网络，给长一些。
 const PULL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 只读查询 / 拉取超时后的话。
+const READ_TIMED_OUT: &str =
+    "git 超过 {secs} 秒仍未结束，已强制结束——多半是网络不通，或它在等人输入凭据。";
+/// 切换分支超时后的话：明说工作区可能只切了一半，让人先看一眼再决定。
+const SWITCH_TIMED_OUT: &str = "切换分支超过 {secs} 秒还没结束，已强制结束。切换可能只做了一半：\
+请先在终端里用 git status 看一眼工作区的状态，再决定要不要重试。";
+
+/// 结构化错误前缀：这个项目里有会话的回合还在进行，不动分支（前端按前缀判断、换成界面语言的说明）。
+const TURN_RUNNING_PREFIX: &str = "[turn_running] ";
 
 /// 一条本地分支。字段名跨端原样序列化（前端 `GitBranch` 同名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,6 +54,10 @@ pub struct GitBranchInfo {
     /// HEAD 没有指向任何分支（游离 HEAD）。
     pub detached: bool,
     pub branches: Vec<GitBranch>,
+    /// 这个项目里此刻有几个会话的回合在跑（任何会话，含指挥台在后台跑的步骤会话）。大于 0 时
+    /// 前端把切换 / 新建 / 拉取置灰——别在智能体干到一半时换它脚下的分支（收口批评审 R-C P1-2：
+    /// 此前只看「我正看着的这个会话」，同一个项目里别的会话在跑时照样能切）。
+    pub running_turns: usize,
 }
 
 /// 「拉取更新」的结果：分支情况 + git 自己说的一句结果（「Already up to date.」或快进摘要）。
@@ -60,7 +83,13 @@ fn git_command(dir: &Path) -> tokio::process::Command {
 /// 起不来的那一下单独标出来：机器上没有 git 时上层按「不可用」处理，不算错误。
 const UNAVAILABLE_PREFIX: &str = "[git-unavailable] ";
 
-async fn run_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Output, String> {
+/// 起一次 git。`timed_out`：到点没结束的话（`{secs}` 换成秒数）——只读查询和切换分支说的不一样。
+async fn run_git(
+    dir: &Path,
+    args: &[&str],
+    limit: Duration,
+    timed_out: &str,
+) -> Result<Output, String> {
     let mut cmd = git_command(dir);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -81,12 +110,34 @@ async fn run_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Output, S
                     log::warn!("结束超时的 git 进程树失败（pid {pid}）: {e}");
                 }
             }
-            Err(format!(
-                "git 超过 {} 秒仍未结束，已强制结束——多半是网络不通，或它在等人输入凭据。",
-                limit.as_secs()
-            ))
+            Err(timed_out.replace("{secs}", &limit.as_secs().to_string()))
         }
     }
+}
+
+/// 这个项目里有几个会话的回合在跑。项目按编码后的名字比（进程表里记的是编码），不分大小写
+/// （Windows 路径）。
+fn running_in_project(sessions: &[ActiveChatSession], project_path: &str) -> usize {
+    let wanted = crate::project::encode_project_path(project_path);
+    sessions
+        .iter()
+        .filter(|session| session.project_encoded.eq_ignore_ascii_case(&wanted))
+        .count()
+}
+
+/// 这个项目里有会话的回合还在跑 → 不动分支。界面上按「我正看着的会话」置灰只是一层提示，这里是
+/// 执行前的闸：从点击到 git 真正跑起来之间回合才开始、或者同一个项目里别的会话在跑，都挡在这里。
+fn refuse_while_running(app: &AppHandle, dir: &Path) -> Result<(), String> {
+    let running = running_in_project(
+        &crate::chat::running_turn_sessions(app),
+        &dir.to_string_lossy(),
+    );
+    if running > 0 {
+        return Err(format!(
+            "{TURN_RUNNING_PREFIX}这个项目里有 {running} 个会话的回合还在进行，现在动分支会换掉它们脚下的分支；等它们结束（或先停止）再切。"
+        ));
+    }
+    Ok(())
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -119,23 +170,32 @@ pub(crate) fn parse_branch_list(stdout: &str) -> Vec<String> {
 }
 
 /// 读当前分支和分支清单。空仓库（还没有提交）时 `symbolic-ref` 照样给出分支名，清单为空。
-async fn read_info(dir: &Path) -> Result<GitBranchInfo, String> {
+/// `running_turns` 由调用方给（读分支信息那一刻这个项目里有几个回合在跑）。
+async fn read_info(dir: &Path, running_turns: usize) -> Result<GitBranchInfo, String> {
     let head = run_git(
         dir,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
         READ_TIMEOUT,
+        READ_TIMED_OUT,
     )
     .await?;
     let (current, detached) = if head.status.success() {
         (text(&head.stdout), false)
     } else {
-        let hash = run_git(dir, &["rev-parse", "--short", "HEAD"], READ_TIMEOUT).await?;
+        let hash = run_git(
+            dir,
+            &["rev-parse", "--short", "HEAD"],
+            READ_TIMEOUT,
+            READ_TIMED_OUT,
+        )
+        .await?;
         (text(&hash.stdout), true)
     };
     let list = run_git(
         dir,
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
         READ_TIMEOUT,
+        READ_TIMED_OUT,
     )
     .await?;
     let branches = parse_branch_list(&text(&list.stdout))
@@ -149,13 +209,21 @@ async fn read_info(dir: &Path) -> Result<GitBranchInfo, String> {
         current,
         detached,
         branches,
+        running_turns,
     })
 }
 
 /// 这个目录在不在 git 仓库里；不在（或没有 git）→ `None`。
 async fn probe(dir: &Path) -> Result<Option<GitBranchInfo>, String> {
-    match run_git(dir, &["rev-parse", "--is-inside-work-tree"], READ_TIMEOUT).await {
-        Ok(output) if output.status.success() => read_info(dir).await.map(Some),
+    match run_git(
+        dir,
+        &["rev-parse", "--is-inside-work-tree"],
+        READ_TIMEOUT,
+        READ_TIMED_OUT,
+    )
+    .await
+    {
+        Ok(output) if output.status.success() => read_info(dir, 0).await.map(Some),
         // 不在工作树里（普通目录、或在 .git 里面）→ 不可用
         Ok(_) => Ok(None),
         Err(e) if e.starts_with(UNAVAILABLE_PREFIX) => Ok(None),
@@ -179,51 +247,88 @@ fn require_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-/// 当前分支、是不是游离 HEAD、本地分支清单。不是 git 仓库 / 没装 git → `None`。
+/// 当前分支、是不是游离 HEAD、本地分支清单、这个项目里有几个回合在跑。不是 git 仓库 / 没装 git → `None`。
 #[tauri::command]
-pub(crate) async fn git_branch_info(project_path: String) -> Result<Option<GitBranchInfo>, String> {
-    probe(&resolve_dir(&project_path)?).await
+pub(crate) async fn git_branch_info(
+    app: AppHandle,
+    project_path: String,
+) -> Result<Option<GitBranchInfo>, String> {
+    let dir = resolve_dir(&project_path)?;
+    let running = running_in_project(&crate::chat::running_turn_sessions(&app), &project_path);
+    Ok(probe(&dir).await?.map(|mut info| {
+        info.running_turns = running;
+        info
+    }))
 }
 
 /// 切到已有的本地分支。被未提交改动挡住时把 git 的原话报上来。
 #[tauri::command]
 pub(crate) async fn git_branch_switch(
+    app: AppHandle,
     project_path: String,
     name: String,
 ) -> Result<GitBranchInfo, String> {
     let dir = resolve_dir(&project_path)?;
-    let name = require_name(&name)?;
-    let output = run_git(&dir, &["switch", &name], READ_TIMEOUT).await?;
-    if !output.status.success() {
-        return Err(failed("切换分支", &output));
-    }
-    read_info(&dir).await
+    refuse_while_running(&app, &dir)?;
+    switch_to(&dir, &name).await
 }
 
 /// 新建分支并切过去。
 #[tauri::command]
 pub(crate) async fn git_branch_create(
+    app: AppHandle,
     project_path: String,
     name: String,
 ) -> Result<GitBranchInfo, String> {
     let dir = resolve_dir(&project_path)?;
-    let name = require_name(&name)?;
-    let output = run_git(&dir, &["switch", "-c", &name], READ_TIMEOUT).await?;
-    if !output.status.success() {
-        return Err(failed("新建分支", &output));
-    }
-    read_info(&dir).await
+    refuse_while_running(&app, &dir)?;
+    create_at(&dir, &name).await
 }
 
 /// 「拉取更新」：只允许快进（`--ff-only`），不和远端分叉时悄悄生成合并提交。
 #[tauri::command]
-pub(crate) async fn git_branch_pull(project_path: String) -> Result<GitPullResult, String> {
+pub(crate) async fn git_branch_pull(
+    app: AppHandle,
+    project_path: String,
+) -> Result<GitPullResult, String> {
     let dir = resolve_dir(&project_path)?;
-    let output = run_git(&dir, &["pull", "--ff-only"], PULL_TIMEOUT).await?;
+    refuse_while_running(&app, &dir)?;
+    pull_at(&dir).await
+}
+
+/// 切到已有的本地分支（闸已过）。被未提交改动挡住时把 git 的原话报上来。
+async fn switch_to(dir: &Path, name: &str) -> Result<GitBranchInfo, String> {
+    let name = require_name(name)?;
+    let output = run_git(dir, &["switch", &name], SWITCH_TIMEOUT, SWITCH_TIMED_OUT).await?;
+    if !output.status.success() {
+        return Err(failed("切换分支", &output));
+    }
+    read_info(dir, 0).await
+}
+
+/// 新建分支并切过去（闸已过）。
+async fn create_at(dir: &Path, name: &str) -> Result<GitBranchInfo, String> {
+    let name = require_name(name)?;
+    let output = run_git(
+        dir,
+        &["switch", "-c", &name],
+        SWITCH_TIMEOUT,
+        SWITCH_TIMED_OUT,
+    )
+    .await?;
+    if !output.status.success() {
+        return Err(failed("新建分支", &output));
+    }
+    read_info(dir, 0).await
+}
+
+/// 「拉取更新」（闸已过）。
+async fn pull_at(dir: &Path) -> Result<GitPullResult, String> {
+    let output = run_git(dir, &["pull", "--ff-only"], PULL_TIMEOUT, READ_TIMED_OUT).await?;
     if !output.status.success() {
         return Err(failed("拉取更新", &output));
     }
-    let info = read_info(&dir).await?;
+    let info = read_info(dir, 0).await?;
     Ok(GitPullResult {
         info,
         summary: text(&output.stdout),
@@ -342,27 +447,16 @@ mod tests {
         }
         let repo = temp_repo();
         let dir = repo.path().to_path_buf();
-        let switched = block_on(git_branch_switch(
-            dir.to_str().expect("utf8 path").to_string(),
-            "feature/one".to_string(),
-        ))
-        .expect("switch");
+        let switched = block_on(switch_to(&dir, "feature/one")).expect("switch");
         assert_eq!(switched.current, "feature/one");
+        assert_eq!(switched.running_turns, 0);
 
-        let created = block_on(git_branch_create(
-            dir.to_str().expect("utf8 path").to_string(),
-            "feature/two".to_string(),
-        ))
-        .expect("create");
+        let created = block_on(create_at(&dir, "feature/two")).expect("create");
         assert_eq!(created.current, "feature/two");
         assert_eq!(created.branches.len(), 3);
 
         // 切到不存在的分支：把 git 的原话报上来
-        let err = block_on(git_branch_switch(
-            dir.to_str().expect("utf8 path").to_string(),
-            "nope".to_string(),
-        ))
-        .expect_err("should fail");
+        let err = block_on(switch_to(&dir, "nope")).expect_err("should fail");
         assert!(err.contains("切换分支失败"), "{err}");
 
         // 游离 HEAD：current 是短哈希、detached = true
@@ -387,14 +481,42 @@ mod tests {
 
     #[test]
     fn missing_directory_and_empty_name_are_rejected_before_git_runs() {
-        assert!(block_on(git_branch_info("Z:/definitely/not/here".to_string())).is_err());
+        assert!(resolve_dir("Z:/definitely/not/here").is_err());
         let repo = temp_repo();
-        let err = block_on(git_branch_switch(
-            repo.path().to_str().expect("utf8 path").to_string(),
-            "  ".to_string(),
-        ))
-        .expect_err("empty name");
+        let err = block_on(switch_to(repo.path(), "  ")).expect_err("empty name");
         assert!(err.contains("分支名不能为空"), "{err}");
+    }
+
+    /// 收口批评审 R-C P1-2：按项目数「在跑的回合」——只认本项目的会话（编码后比，不分大小写）。
+    #[test]
+    fn running_turns_are_counted_per_project_case_insensitively() {
+        let session = |project_encoded: &str| ActiveChatSession {
+            session_id: String::new(),
+            agent_id: String::new(),
+            project_encoded: project_encoded.to_string(),
+        };
+        let sessions = vec![
+            session("D--work-repo"),
+            session("d--WORK-repo"),
+            session("D--work-repo-2"),
+            session("E--elsewhere"),
+        ];
+        assert_eq!(running_in_project(&sessions, "D:/work/repo"), 2);
+        assert_eq!(running_in_project(&sessions, "E:\\elsewhere"), 1);
+        assert_eq!(running_in_project(&sessions, "D:\\work\\other"), 0);
+        assert!(running_in_project(&[], "D:/work/repo") == 0);
+    }
+
+    /// 收口批评审 R-C P1-1：切换分支的期限是分钟级，不是只读查询的 5 秒；到点的话要明说
+    /// 「可能只切了一半」。
+    #[test]
+    fn switching_gets_a_minute_level_deadline_and_its_own_timeout_message() {
+        assert!(
+            SWITCH_TIMEOUT >= Duration::from_secs(60),
+            "切换分支不能按 5 秒切"
+        );
+        assert!(SWITCH_TIMED_OUT.contains("只做了一半") && SWITCH_TIMED_OUT.contains("git status"));
+        assert!(!READ_TIMED_OUT.contains("只做了一半"));
     }
 
     #[test]
@@ -414,9 +536,11 @@ mod tests {
             dir.path(),
             &["-c", &format!("alias.slow={slow}"), "slow"],
             Duration::from_secs(1),
+            SWITCH_TIMED_OUT,
         ))
         .expect_err("should time out");
-        assert!(err.contains("仍未结束"), "{err}");
+        assert!(err.contains("切换分支超过 1 秒还没结束"), "{err}");
+        assert!(err.contains("只做了一半"), "{err}");
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "超时后没有及时返回：{:?}",
@@ -478,10 +602,10 @@ mod tests {
         }
         let root = tempfile::tempdir().expect("tempdir");
         let (up, down) = remote_and_clones(root.path());
-        let down_path = down.to_str().expect("utf8").to_string();
+        let pull = || block_on(pull_at(&down));
 
         // 远端没有新东西
-        let same = block_on(git_branch_pull(down_path.clone())).expect("pull: up to date");
+        let same = pull().expect("pull: up to date");
         assert_eq!(same.info.current, "main");
         assert_eq!(same.summary, "Already up to date.");
 
@@ -490,7 +614,7 @@ mod tests {
         git_in(&up, &["add", "b.txt"]);
         git_in(&up, &["commit", "--quiet", "-m", "two"]);
         git_in(&up, &["push", "--quiet", "origin", "main"]);
-        let fast = block_on(git_branch_pull(down_path.clone())).expect("pull: fast-forward");
+        let fast = pull().expect("pull: fast-forward");
         assert_eq!(fast.info.current, "main");
         assert!(fast.summary.contains("Fast-forward"), "{}", fast.summary);
         assert!(down.join("b.txt").is_file());
@@ -503,7 +627,7 @@ mod tests {
         std::fs::write(down.join("d.txt"), "four\n").expect("write");
         git_in(&down, &["add", "d.txt"]);
         git_in(&down, &["commit", "--quiet", "-m", "four"]);
-        let err = block_on(git_branch_pull(down_path)).expect_err("diverged: must fail");
+        let err = pull().expect_err("diverged: must fail");
         assert!(err.contains("拉取更新失败"), "{err}");
         assert!(err.contains("fast-forward"), "{err}");
         assert!(!down.join("c.txt").is_file());

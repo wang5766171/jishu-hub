@@ -15,6 +15,8 @@ export interface GitBranchInfo {
   current: string;
   detached: boolean;
   branches: GitBranch[];
+  /** 这个项目里有几个会话的回合在跑（任何会话，含指挥台在后台跑的步骤会话）。 */
+  running_turns: number;
 }
 
 /** 「拉取更新」的结果：分支情况 + git 自己说的一句（后端 #[serde(flatten)] 摊平）。 */
@@ -22,5 +24,6 @@ export interface GitPullResult {
   current: string;
   detached: boolean;
   branches: GitBranch[];
+  running_turns: number;
   summary: string;
 }

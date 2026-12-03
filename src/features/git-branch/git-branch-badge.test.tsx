@@ -16,6 +16,7 @@ const info = (current: string, names: string[], detached = false): GitBranchInfo
   current,
   detached,
   branches: names.map((name) => ({ name, current: !detached && name === current })),
+  running_turns: 0,
 });
 
 /** 一个假的仓库：记着当前分支，按命令名应答。 */
@@ -184,6 +185,52 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     await waitFor(() => expect(repo.calls.filter((c) => c[0] === "git_branch_info")).toHaveLength(1));
     view.rerender(<GitBranchBadge projectPath="D:/repo" turnActive={false} />);
     await waitFor(() => expect(repo.calls.filter((c) => c[0] === "git_branch_info")).toHaveLength(2));
+  });
+
+  it("CU-9i 本项目里别的会话有回合在跑（后端报 running_turns > 0，本会话是空闲的）→ 一样置灰、显示同一句提示；回合数回到 0 就能切——收口批 R-C P1-2", async () => {
+    const repo = fakeRepo({ ...info("main", ["main", "dev"]), running_turns: 1 });
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+    expect(badge()).not.toBeNull();
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    expect(menu()).toHaveTextContent("回合进行中");
+    expect(branchItem("dev")).toBeDisabled();
+    expect(menu()!.querySelector("[data-git-branch-pull]")).toBeDisabled();
+    expect(menu()!.querySelector("[data-git-branch-new]")).toBeDisabled();
+    await act(async () => {});
+    expect(repo.calls.map((c) => c[0]).filter((c) => c !== "git_branch_info")).toEqual([]);
+
+    // 那个会话结束了：浮层一开就重新问后端，读到 0 → 能切
+    repo.info = info("main", ["main", "dev"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(menu()).toBeNull());
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(branchItem("dev")).not.toBeDisabled());
+    expect(menu()).not.toHaveTextContent("回合进行中");
+    fireEvent.click(branchItem("dev")!);
+    await waitFor(() => expect(badge()).toHaveTextContent("dev"));
+  });
+
+  it("CU-9j 点下去那一刻才开始了一个回合（前端还不知道）：后端执行前的闸挡下来，浮层里按界面语言显示同一句提示——收口批 R-C P1-2", async () => {
+    const repo = fakeRepo(info("main", ["main", "dev"]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+      repo.calls.push([command, args]);
+      if (command === "git_branch_info") return repo.info;
+      if (command === "git_branch_switch") {
+        throw new Error("[turn_running] 这个项目里有 1 个会话的回合还在进行，现在动分支会换掉它们脚下的分支；等它们结束（或先停止）再切。");
+      }
+      throw new Error("unexpected command " + command);
+    });
+    fireEvent.click(branchItem("dev")!);
+    await waitFor(() => expect(menu()!.querySelector("[data-git-branch-error]")).toHaveTextContent("回合进行中"));
+    expect(menu()!.querySelector("[data-git-branch-error]")).not.toHaveTextContent("[turn_running]");
+    expect(badge()).toHaveTextContent("main");
+    expect(menu()).not.toBeNull();
   });
 
   it("CU-9h 后端给的不是分支信息（旧版后端 / 调用层给了 undefined）→ 不画徽标、不报错", async () => {
