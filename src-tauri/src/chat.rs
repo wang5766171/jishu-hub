@@ -989,16 +989,7 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
         return Ok(AbortChatOutcome { process_found: true });
     }
 
-    let abort_result = {
-        let s = app_state
-            .lock()
-            .map_err(|_| "App state lock poisoned".to_string())?;
-        if let Some(agent) = s.registry.get(&process.agent_id) {
-            agent.abort_chat_process(process.process_id)
-        } else {
-            crate::process_control::terminate_process_tree(process.process_id)
-        }
-    };
+    let abort_result = terminate_chat_process(&app_state, &process.agent_id, process.process_id);
 
     match abort_result {
         Ok(()) => {
@@ -1270,6 +1261,132 @@ fn existing_chat_process(app: &AppHandle, session_id: &str, agent_id: &str) -> O
     let state = chat_state.lock().ok()?;
     let process = state.processes.get(session_id)?;
     (process.agent_id == agent_id).then(|| process.clone())
+}
+
+// ── v0.10.0 收口批 C1：删会话时叫它的引擎进程退出 ──
+//
+// 删会话只清文件和关联记录，没人叫它的进程退出——要等空闲满 10 分钟才被回收；
+// 指挥台每一步都是一个会话，后台会攒一堆进程占着项目目录。删除前先停引擎：
+// 一是进程立即退出，二是引擎可能还在写会话文件，先停再删才不会「删完又冒出来」。
+
+/// 停引擎的时长上限：连接循环退出后等子进程最多 5 秒、超时杀树，再留一点余量。
+const SESSION_ENGINE_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// 删会话前停引擎的结果（给日志与测试）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionEngineStop {
+    /// 进程表里没有这个会话的连接（引擎早已回收 / 从没起过）。
+    NoProcess,
+    /// 已请求退出并等到收尾（进程已退、文件句柄已放）。
+    Stopped,
+    /// 已请求退出，但限时内没等到收尾（进程随后被杀树）。
+    StillFinishing,
+    /// 命令行通道的进程（没有连接循环）：已直接结束进程树。
+    Terminated,
+    /// 命令行通道的进程结束失败——删除照常进行（进程随回合结束自己退出）。
+    TerminateFailed,
+}
+
+/// 从进程表摘走这个会话的连接：只摘属于该智能体的那条——进程表按会话号存，
+/// 别的智能体恰好同名的会话不碰。摘走（而不是只读）是为了关闭期间没人再拿它发消息；
+/// 连接循环退出时的清扫按 pid 找不到条目，自然无事可做。
+pub(crate) fn take_session_process_for_shutdown(
+    state: &mut ChatState,
+    session_id: &str,
+    agent_id: &str,
+) -> Option<ChatProcess> {
+    let owned = state
+        .processes
+        .get(session_id)
+        .is_some_and(|p| p.agent_id == agent_id);
+    if !owned {
+        return None;
+    }
+    let process = state.processes.remove(session_id)?;
+    // 新会话第一回合里同一个进程还挂着临时号键——一并摘掉。
+    state
+        .processes
+        .retain(|_, item| item.process_id != process.process_id);
+    Some(process)
+}
+
+/// 向连接循环发 Shutdown 并限时等它收尾（进程退出 + 清理完成）。返回是否等到。
+pub(crate) async fn shutdown_session_control(acp: &crate::acp_runtime::AcpControl) -> bool {
+    shutdown_session_control_within(acp, SESSION_ENGINE_STOP_WAIT).await
+}
+
+async fn shutdown_session_control_within(
+    acp: &crate::acp_runtime::AcpControl,
+    wait: std::time::Duration,
+) -> bool {
+    acp.shutdown().await;
+    tokio::time::timeout(wait, acp.wait_finished())
+        .await
+        .is_ok()
+}
+
+/// 结束命令行通道的回合进程（按智能体声明的中止方式，没有就杀进程树）。
+/// `abort_chat` 与删会话共用。
+fn terminate_chat_process(
+    app_state: &Mutex<AppState>,
+    agent_id: &str,
+    process_id: u32,
+) -> Result<(), String> {
+    let s = app_state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    match s.registry.get(agent_id) {
+        Some(agent) => agent.abort_chat_process(process_id),
+        None => crate::process_control::terminate_process_tree(process_id),
+    }
+}
+
+/// 删会话前停引擎：进程表里没有它的连接就直接返回；连接型（PiRpc / ACP）发
+/// Shutdown 等收尾；命令行通道直接结束进程树。
+pub(crate) async fn stop_session_engine(
+    app: &AppHandle,
+    agent_id: &str,
+    session_id: &str,
+) -> SessionEngineStop {
+    let chat_state = app.state::<Mutex<ChatState>>();
+    let process = {
+        let mut state = chat_state.lock().unwrap_or_else(|e| e.into_inner());
+        take_session_process_for_shutdown(&mut state, session_id, agent_id)
+    };
+    let Some(process) = process else {
+        return SessionEngineStop::NoProcess;
+    };
+    if let Some(acp) = process.acp.as_ref() {
+        let outcome = if shutdown_session_control(acp).await {
+            SessionEngineStop::Stopped
+        } else {
+            SessionEngineStop::StillFinishing
+        };
+        log::info!(
+            "[session-delete] 停引擎 session={session_id} pid={} 连接型 → {outcome:?}",
+            process.process_id
+        );
+        return outcome;
+    }
+    let outcome = match terminate_chat_process(
+        &app.state::<Mutex<AppState>>(),
+        agent_id,
+        process.process_id,
+    ) {
+        Ok(()) => SessionEngineStop::Terminated,
+        Err(err) => {
+            log::warn!(
+                "[session-delete] 结束回合进程失败 session={session_id} pid={}：{err}",
+                process.process_id
+            );
+            SessionEngineStop::TerminateFailed
+        }
+    };
+    log::info!(
+        "[session-delete] 停引擎 session={session_id} pid={} 命令行通道 → {outcome:?}",
+        process.process_id
+    );
+    outcome
 }
 
 /// 历史会话的静默 resume：拉起一个仅恢复会话、不发首条消息的 PiRpc
@@ -1922,6 +2039,131 @@ mod tests {
             "人话里不留英文残片：{err}"
         );
         assert!(!err.contains("No active ACP session"), "{err}");
+    }
+
+    // ── v0.10.0 收口批 C1：删会话前停引擎 ──
+
+    fn process_of(
+        agent_id: &str,
+        pid: u32,
+        acp: Option<crate::acp_runtime::AcpControl>,
+    ) -> ChatProcess {
+        ChatProcess {
+            agent_id: agent_id.to_string(),
+            process_id: pid,
+            stdin: None,
+            acp,
+            spawn_signature: String::new(),
+            project_encoded: String::new(),
+        }
+    }
+
+    fn state_with(entries: Vec<(&str, ChatProcess)>) -> ChatState {
+        let mut state = ChatState::new();
+        for (key, process) in entries {
+            state.processes.insert(key.to_string(), process);
+        }
+        state
+    }
+
+    /// 只摘属于该智能体的那条；同一个进程挂着的临时号键一并摘；别人的不动。
+    #[test]
+    fn take_session_process_claims_only_the_owning_agents_entry() {
+        let state = state_with(vec![
+            ("sid", process_of("agent-a", 10, None)),
+            ("pending-1", process_of("agent-a", 10, None)),
+            ("other", process_of("agent-b", 11, None)),
+        ]);
+        let mut state = state;
+        assert!(take_session_process_for_shutdown(&mut state, "sid", "agent-b").is_none());
+        assert_eq!(state.processes.len(), 3, "智能体不匹配时一条都不动");
+        assert!(take_session_process_for_shutdown(&mut state, "missing", "agent-a").is_none());
+        assert_eq!(state.processes.len(), 3);
+
+        let claimed = take_session_process_for_shutdown(&mut state, "sid", "agent-a").unwrap();
+        assert_eq!(claimed.process_id, 10);
+        assert_eq!(claimed.agent_id, "agent-a");
+        assert_eq!(
+            state.processes.keys().collect::<Vec<_>>(),
+            vec!["other"],
+            "本会话的键与同一进程的临时号键都摘掉，别人的留着"
+        );
+    }
+
+    fn control_with_receiver(
+        signal_finished: bool,
+    ) -> (
+        crate::acp_runtime::AcpControl,
+        std::sync::mpsc::Receiver<&'static str>,
+    ) {
+        use crate::acp_runtime::{AcpCommand, AcpControl};
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
+        let (finished_tx, _) = tokio::sync::watch::channel(false);
+        let finished_tx = Arc::new(finished_tx);
+        let finished_for_task = finished_tx.clone();
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        tokio::spawn(async move {
+            while let Some(command) = cmd_rx.recv().await {
+                if matches!(command, AcpCommand::Shutdown) {
+                    let _ = seen_tx.send("shutdown");
+                    if signal_finished {
+                        let _ = finished_for_task.send(true);
+                    }
+                }
+            }
+        });
+        let control = AcpControl {
+            tx: cmd_tx,
+            acp_session_id: Arc::new(Mutex::new(None)),
+            supports_interaction_mid_turn: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            turn_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            finished: finished_tx,
+        };
+        (control, seen_rx)
+    }
+
+    /// 发的是 Shutdown，并等到连接循环的收尾信号才返回。
+    #[tokio::test]
+    async fn shutdown_session_control_sends_shutdown_and_waits_for_finish() {
+        let (control, seen) = control_with_receiver(true);
+        assert!(shutdown_session_control_within(&control, std::time::Duration::from_secs(5)).await);
+        assert_eq!(seen.try_recv().unwrap(), "shutdown");
+        assert!(control.turn_active(), "收尾标志由连接循环清，这里不动它");
+    }
+
+    /// 连接循环迟迟不收尾：限时返回「没等到」，不卡死删除。
+    #[tokio::test]
+    async fn shutdown_session_control_gives_up_after_the_deadline() {
+        let (control, seen) = control_with_receiver(false);
+        let started = std::time::Instant::now();
+        assert!(
+            !shutdown_session_control_within(&control, std::time::Duration::from_millis(50)).await
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            seen.try_recv().unwrap(),
+            "shutdown",
+            "限时归限时，退出请求已经发出去了"
+        );
+    }
+
+    /// 连接循环的接收端已经不在（进程早已退出）：Shutdown 发不出去也当作等不到，不 panic。
+    #[tokio::test]
+    async fn shutdown_session_control_survives_a_closed_channel() {
+        use crate::acp_runtime::AcpControl;
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(1);
+        drop(cmd_rx);
+        let (finished_tx, _) = tokio::sync::watch::channel(false);
+        let control = AcpControl {
+            tx: cmd_tx,
+            acp_session_id: Arc::new(Mutex::new(None)),
+            supports_interaction_mid_turn: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            turn_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            finished: Arc::new(finished_tx),
+        };
+        assert!(
+            !shutdown_session_control_within(&control, std::time::Duration::from_millis(50)).await
+        );
     }
 
     /// 需求13：截断定位与校验——从尾向前找 user 行、文本 startsWith 校验、

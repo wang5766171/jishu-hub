@@ -278,11 +278,24 @@ struct Req13Fingerprints {
 /// this returns the adapter's structured error for agents without it.
 #[tauri::command]
 pub(crate) async fn delete_agent_session(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Mutex<AppState>>,
     agent_id: String,
     session_id: String,
     encoded_name: String,
 ) -> Result<(), String> {
+    {
+        let s = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        s.registry.require_agent(&agent_id)?;
+    }
+    // v0.10.0 收口批 C1：先叫这个会话的引擎进程退出、等它收尾，再删文件——
+    // 此前没人叫它退出，要等空闲满 10 分钟才被回收；而且引擎可能还在写会话
+    // 文件，先删后停会「删完又冒出来 / 留下半行」。等不到收尾也照常删
+    //（进程随后被杀树）。
+    let stop = crate::chat::stop_session_engine(&app, &agent_id, &session_id).await;
+    log::info!("[session-delete] agent={agent_id} session={session_id} 停引擎={stop:?}，开始删除");
     let s = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
