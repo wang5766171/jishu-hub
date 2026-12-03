@@ -146,3 +146,29 @@ fn removing_a_tool_mode_takes_the_agent_back_to_never_set() {
         "本来就没设过也无害"
     );
 }
+
+/// 收口批 C2：隐藏 → 取消隐藏的落盘闭环（「移除项目」= 隐藏，「已隐藏的项目」
+/// 里的「取消隐藏」要真的把它从隐藏集合里拿掉；文件不存在时取消隐藏无害）。
+#[test]
+fn unhide_removes_only_the_named_project_from_the_hidden_set() {
+    let (_dir, _guard) = isolated();
+    hide_project("D--Code--alpha").unwrap();
+    hide_project("D--Code--beta").unwrap();
+    assert_eq!(load_hidden_set().len(), 2);
+    assert!(is_project_hidden("D--Code--alpha").unwrap());
+
+    unhide_project("D--Code--alpha").unwrap();
+    let hidden = load_hidden_set();
+    assert_eq!(hidden.len(), 1);
+    assert!(!is_project_hidden("D--Code--alpha").unwrap());
+    assert!(is_project_hidden("D--Code--beta").unwrap());
+
+    // 本来就没隐藏过的：无害、幂等。
+    unhide_project("D--never-hidden").unwrap();
+    assert_eq!(load_hidden_set().len(), 1);
+
+    // 隐藏文件还不存在时取消隐藏也不报错（全新安装的第一天）。
+    std::fs::remove_file(_dir.path().join("hidden_projects.json")).unwrap();
+    assert!(unhide_project("D--Code--beta").is_ok());
+    assert!(load_hidden_set().is_empty());
+}

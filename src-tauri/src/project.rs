@@ -20,12 +20,17 @@ pub struct Project {
     pub initialized: bool,
 }
 
+/// 项目扫描的第一个来源：`~/.claude/projects`（每个项目一个编码名目录）。
+/// 第二个来源是手动添加清单（[`crate::hub::load_manual_projects`]）。
+pub(crate) fn claude_projects_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".claude").join("projects"))
+}
+
 pub fn scan_projects() -> Vec<Project> {
-    let home = match dirs::home_dir() {
-        Some(h) => h,
+    let projects_dir = match claude_projects_dir() {
+        Some(dir) => dir,
         None => return Vec::new(),
     };
-    let projects_dir = home.join(".claude").join("projects");
 
     // v0.7.2 需求 1 / M4.1：一次性加载隐藏集合，避免每个项目重读 hidden_projects.json
     let hidden = crate::hub::load_hidden_set();
@@ -87,6 +92,76 @@ pub fn scan_projects() -> Vec<Project> {
 
     projects.sort_by(|a, b| b.last_active.cmp(&a.last_active));
     projects
+}
+
+/// v0.10.0 收口批 C2：被隐藏的项目里现在还能找回来的那些（「项目管理」页的
+/// 「已隐藏的项目」清单）。「移除项目」实际是隐藏（hidden_projects.json），此前
+/// 界面没有任何入口把它找回来——隐藏等于消失。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HiddenProject {
+    pub encoded_name: String,
+    #[serde(serialize_with = "serialize_pathbuf")]
+    pub path: PathBuf,
+    pub name: String,
+}
+
+/// 隐藏集合 → 可找回的隐藏项目。只列来源还在的：`~/.claude/projects` 下有它的
+/// 记录目录（`recorded_dir_exists`），或在手动添加清单（`manual_paths`）里——
+/// 来源已消失的隐藏记录，取消隐藏也变不回来，不列。`decode` 把编码名还原成路径
+///（注入进来，测试不用碰文件系统）。按名称排序。
+pub(crate) fn recoverable_hidden_projects(
+    hidden: &std::collections::HashSet<String>,
+    recorded_dir_exists: impl Fn(&str) -> bool,
+    manual_paths: &[String],
+    decode: impl Fn(&str) -> String,
+) -> Vec<HiddenProject> {
+    let mut out: Vec<HiddenProject> = Vec::new();
+    for encoded in hidden {
+        let manual_path = manual_paths
+            .iter()
+            .find(|path| encode_project_path(path) == *encoded);
+        if manual_path.is_none() && !recorded_dir_exists(encoded) {
+            continue;
+        }
+        let path = match manual_path {
+            Some(path) => PathBuf::from(path),
+            None => PathBuf::from(decode(encoded)),
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| encoded.clone());
+        out.push(HiddenProject {
+            encoded_name: encoded.clone(),
+            path,
+            name,
+        });
+    }
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.encoded_name.cmp(&b.encoded_name))
+    });
+    out
+}
+
+/// 见 [`recoverable_hidden_projects`]。解码路径要对着文件系统逐段匹配，调用方
+///（Tauri 命令）放阻塞线程池跑。
+pub(crate) fn list_hidden_projects() -> Vec<HiddenProject> {
+    let hidden = crate::hub::load_hidden_set();
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let projects_dir = claude_projects_dir();
+    let manual = crate::hub::load_manual_projects().unwrap_or_default();
+    recoverable_hidden_projects(
+        &hidden,
+        |encoded| projects_dir.as_ref().is_some_and(|dir| dir.join(encoded).is_dir()),
+        &manual,
+        decode_project_path,
+    )
 }
 
 pub fn merge_projects(projects: Vec<Project>) -> Vec<Project> {
@@ -744,5 +819,54 @@ mod tests {
         assert!(!got.contains('T'));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// 收口批 C2：可找回的隐藏项目——来源还在的才列；手动添加的用清单里的真实路径；
+    /// 名称取路径末段；按名称排序（与集合的随机顺序无关）。
+    #[test]
+    fn recoverable_hidden_projects_lists_only_those_with_a_source() {
+        // 「D:\手动\乙」编码后是 D--手动-乙（手动清单里按编码名对上）
+        let hidden: std::collections::HashSet<String> = [
+            "D--gone", // 记录目录没了、也不在手动清单里
+            "D--Code--zeta",
+            "D--Code--alpha",
+            "D--手动-乙",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let recorded = |encoded: &str| encoded != "D--gone";
+        let manual = vec!["D:\\手动\\乙".to_string()];
+        let got = recoverable_hidden_projects(
+            &hidden,
+            recorded,
+            &manual,
+            // 解码桩：真实解码要对着文件系统逐段匹配，这里只把「D--」还原成「D:\」、其余「--」还原成「\」
+            |encoded| {
+                let rest = encoded
+                    .strip_prefix("D--")
+                    .unwrap_or(encoded)
+                    .replace("--", "\\");
+                format!("D:\\{rest}")
+            },
+        );
+        let names: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["alpha", "zeta", "乙"]);
+        assert_eq!(got[0].encoded_name, "D--Code--alpha");
+        assert_eq!(got[0].path, PathBuf::from("D:\\Code\\alpha"));
+        // 手动添加的那个：路径用清单里的原文，不靠解码。
+        assert_eq!(got[2].path, PathBuf::from("D:\\手动\\乙"));
+    }
+
+    /// 收口批 C2：记录目录还在但不在任何清单里的隐藏项目也列（扫描的第一来源）。
+    #[test]
+    fn recoverable_hidden_projects_keeps_recorded_dir_even_if_not_manual() {
+        let hidden: std::collections::HashSet<String> =
+            ["D--Code--alpha".to_string()].into_iter().collect();
+        let got = recoverable_hidden_projects(&hidden, |_| true, &[], |_| "X".to_string());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, PathBuf::from("X"));
+        // 解码不出路径名时用编码名顶上，不留空名。
+        assert_eq!(got[0].name, "X");
     }
 }

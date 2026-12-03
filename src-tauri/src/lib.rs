@@ -438,6 +438,9 @@ pub fn run() {
             commands::projects::list_project_files,
             commands::projects::add_project,
             commands::projects::remove_project,
+            // v0.10.0 收口批 C2：「已隐藏的项目」清单与取消隐藏。
+            commands::projects::list_hidden_projects,
+            commands::projects::unhide_project,
             // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（当前分支 / 切换 / 新建 / 拉取更新）。
             commands::git_branch::git_branch_info,
             commands::git_branch::git_branch_switch,

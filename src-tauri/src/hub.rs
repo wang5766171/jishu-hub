@@ -448,6 +448,16 @@ pub struct HiddenProjects {
 }
 
 fn hidden_projects_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    // 测试与 state.json 共用同一个隔离目录（见 state_path 的说明）。
+    #[cfg(test)]
+    if let Some(dir) = STATE_DIR_FOR_TEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        std::fs::create_dir_all(&dir)?;
+        return Ok(dir.join("hidden_projects.json"));
+    }
     Ok(hub_dir()?.join("hidden_projects.json"))
 }
 

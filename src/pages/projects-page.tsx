@@ -21,14 +21,35 @@ interface ProjectsPageProps {
   onEnterProject?: (project: Project) => void;
 }
 
+/** v0.10.0 收口批 C2：被隐藏的项目（后端 list_hidden_projects，字段与 Project 同为下划线）。 */
+interface HiddenProject {
+  encoded_name: string;
+  path: string;
+  name: string;
+}
+
 export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchProjectMetas, onEnterProject }: ProjectsPageProps) {
   const { t } = useTranslation();
   const { alert: alertDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
   const { agents, manageAgentId: activeId } = useAgent();
   // merges 只用于「已合并」标记，轻量，保留在本组件加载；不阻塞列表渲染。
   const { data: merges, refetch: refetchMerges } = useInvoke<ProjectMergeInfo>("get_project_merges");
+  // 「移除项目」实际是隐藏；这里给一个找回的入口（没有可找回的隐藏项目时整块不显示）。
+  const { data: hiddenProjects, refetch: refetchHidden } = useInvoke<HiddenProject[]>("list_hidden_projects");
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   // 复用 App 已加载的 projects，不再每次挂载重复 scan_projects。
   const loading = projects === null;
+
+  const handleUnhide = async (encodedName: string) => {
+    try {
+      await invokeCommand("unhide_project", { encodedName });
+      await refetchProjects();
+      refetchHidden();
+    } catch (err) {
+      console.error("Failed to unhide project:", err);
+      void alertDialog({ title: t("projects.unhideFailed"), description: String(err) });
+    }
+  };
 
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
 
@@ -283,6 +304,45 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
         </div>
       )}
 
+      {/* v0.10.0 收口批 C2：被移除（隐藏）的项目从这里找回。 */}
+      {Array.isArray(hiddenProjects) && hiddenProjects.length > 0 && (
+        <div
+          className="mt-6 rounded-[10px] border border-border/70 bg-muted/25"
+          data-testid="hidden-projects-section"
+        >
+          <button
+            type="button"
+            onClick={() => setHiddenOpen(!hiddenOpen)}
+            aria-expanded={hiddenOpen}
+            className="flex w-full items-center gap-1.5 px-4 py-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {hiddenOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            {t("projects.hiddenSection", { count: hiddenProjects.length })}
+          </button>
+          {hiddenOpen && (
+            <ul className="space-y-1 border-t border-border/60 px-4 py-2">
+              <li className="pb-1 text-[11px] text-muted-foreground">{t("projects.hiddenSectionHint")}</li>
+              {hiddenProjects.map((hidden) => (
+                <li key={hidden.encoded_name} className="flex items-center justify-between gap-3 py-1">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm">{hidden.name}</div>
+                    <div className="truncate text-[11px] text-muted-foreground" title={hidden.path}>{hidden.path}</div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleUnhide(hidden.encoded_name)}
+                    aria-label={`${t("projects.unhide")}: ${hidden.name}`}
+                  >
+                    {t("projects.unhide")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       </div>
 
       {selectedProject && (
@@ -297,7 +357,7 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
             project={selectedProject}
             onClose={() => setSelectedProject(null)}
             onViewSessions={(_name) => {}}
-            onRemoved={() => { setSelectedProject(null); refetchProjects(); }}
+            onRemoved={() => { setSelectedProject(null); refetchProjects(); refetchHidden(); }}
             projectMetas={projectMetas ?? undefined}
             onUpdateMetas={refetchProjectMetas}
             merges={merges ?? undefined}

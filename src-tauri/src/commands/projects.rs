@@ -47,6 +47,21 @@ pub(crate) fn remove_project(encoded_name: String) -> Result<(), String> {
     hub::hide_project(&encoded_name).map_err(|e| e.to_string())
 }
 
+/// v0.10.0 收口批 C2：被隐藏的项目里现在还能找回来的那些（见
+/// `project::list_hidden_projects`）。解码路径要对着文件系统逐段匹配，放阻塞线程池。
+#[tauri::command]
+pub(crate) async fn list_hidden_projects() -> Vec<project::HiddenProject> {
+    tauri::async_runtime::spawn_blocking(project::list_hidden_projects)
+        .await
+        .unwrap_or_default()
+}
+
+/// v0.10.0 收口批 C2：取消隐藏——下一次扫描项目时它回到列表。
+#[tauri::command]
+pub(crate) fn unhide_project(encoded_name: String) -> Result<(), String> {
+    hub::unhide_project(&encoded_name).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) fn init_project(
     state: tauri::State<'_, Mutex<AppState>>,
