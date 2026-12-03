@@ -2273,6 +2273,10 @@
       "cancelled": "Cancelled",
       "startHint": "To change anything, just say so below"
     },
+    "actionNote": {
+      "name": "Lead agent's decisions",
+      "description": "Lead agent's decisions: the lead agent's instructions to the working agents (how to do a step, adjust the plan, plan the next batch) appear as one line in the conversation"
+    },
     "batch": {
       "named": "Batch {{no}}",
       "instruction": "Request for this batch: {{text}}",
@@ -2346,7 +2350,7 @@
     "new": "New branch",
     "namePlaceholder": "Branch name, e.g. feature/xxx",
     "create": "Create & switch",
-    "busyTurn": "Turn in progress — switching, creating and pulling are paused",
+    "busyTurn": "Turn in progress (any session in this project, including background tasks) — switching, creating and pulling are paused",
     "readFailed": "Could not read branch info"
   },
   "window": {

@@ -574,4 +574,34 @@ describe("useSessionSelection · 打开前端没跟着看的会话：问后端�
     expect(streamStore.getState("s1")?.pendingUserMessage).toBe("人刚发的一句话");
     expect(streamStore.getState("s1")?.text).toBe("");
   });
+
+  it("问回来之前这一轮已经结束了（那时没有流，终结者进不了流）：不接——收口批 R-B P1-1", async () => {
+    const h = setup({ lensOn: null });
+    const end = (sessionId: string) =>
+      streamStore.pushTracked(sessionId, { session_id: sessionId, event_type: "turn_complete", data: { kind: "turn_complete", reason: "Complete", usage: null } });
+    let answer: (active: boolean) => void = () => {};
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "chat_turn_active" ? new Promise<boolean>((resolve) => { answer = resolve; }) : Promise.resolve([]),
+    );
+    await open(h, "s1");
+    expect(streamStore.hasState("s1")).toBe(false);
+    // 后端查的时候这一轮还在跑（答的是 true），但「回合结束」比答案先到：没有流，它进不了任何一条流
+    expect(end("s1")).toBe(false);
+    await act(async () => {
+      answer(true);
+      await Promise.resolve();
+    });
+    // 接上的是一条已经结束的回合：流永远等不到结束（输入框一直是停止键）
+    expect(streamStore.hasState("s1")).toBe(false);
+
+    // 对照：结束发生在问之前不算——号是问的时候取的，之后没有新的结束，后端说在跑就接
+    expect(end("s2")).toBe(false);
+    invokeCommand.mockImplementation((cmd: string) => Promise.resolve(cmd === "chat_turn_active" ? true : []));
+    await open(h, "s2");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(streamStore.hasState("s2")).toBe(true);
+    expect(turnActiveCalls().map(([, args]) => (args as { sessionId: string }).sessionId)).toEqual(["s1", "s2"]);
+  });
 });

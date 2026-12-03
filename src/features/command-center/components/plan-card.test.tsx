@@ -10,13 +10,21 @@ import { commandCenterPlanCardPlugin, PLAN_CARD_LANGUAGE } from "@/features/sess
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import type { TaskStatus } from "../types";
 
+// 智能体显示名来自聊天页那份清单（useAgent）：卡片上不露智能体的内部标识（收口批评审 R-B P1-4）。
+const { agentState } = vi.hoisted(() => ({
+  agentState: { agents: [] as Array<{ id: string; display_name: string }> },
+}));
+vi.mock("@/agents", () => ({
+  useAgent: () => ({ chatAgentId: "jishu-self", agents: agentState.agents }),
+}));
+
 const plan = (steps: Array<[id: string, title: string, deps?: string[]]>) => ({ title: "登录功能", steps: steps.map(([id, title, deps = []]) => ({ id, title, instruction: `执行：${title}`, project: "D:\\work\\jishu-hub", depends_on: deps })) });
 
 const card = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ latest: true, batch_no: 1, reason: null, adjusted: false, plan: plan([["s1", "写接口"], ["s2", "写测试", ["s1"]]]), ...extra });
 
 function mount(code: string, { taskId = "task-1" as string | null, status = "confirming" as TaskStatus | null, startTask = vi.fn(async () => {}) } = {}) {
-  const state = { startTask } as unknown as CommandCenterState;
+  const state = { startTask, agents: [] } as unknown as CommandCenterState;
   const view = render(
     <CommandCenterContext.Provider value={state}>
       <LeadTaskContext.Provider value={{ taskId, taskStatus: status }}>
@@ -113,6 +121,29 @@ describe("方案卡片：画出来什么", () => {
   it("代码认不出来：什么都不画", () => {
     const { container } = mount("not a plan");
     expect(container.querySelector("[data-plan-card]")).toBeNull();
+  });
+
+  it("步骤指定的执行智能体显示的是名字，不是内部标识——收口批评审 R-B P1-4", () => {
+    agentState.agents = [{ id: "jishu-self", display_name: "Jishu Agent" }];
+    try {
+      const withAgent = JSON.stringify({
+        latest: false,
+        batch_no: 1,
+        reason: null,
+        adjusted: false,
+        plan: { title: null, steps: [{ id: "s1", title: "写接口", instruction: "", project: "", depends_on: [], agent: "jishu-self" }] },
+      });
+      mount(withAgent);
+      const section = screen.getByRole("region", { name: "分派方案" });
+      expect(section).toHaveTextContent("Jishu Agent");
+      expect(section).not.toHaveTextContent("jishu-self");
+    } finally {
+      agentState.agents = [];
+    }
+    // 查不到显示名：中性的占位，也不露内部标识
+    mount(JSON.stringify({ latest: false, plan: { steps: [{ id: "s1", title: "写接口", agent: "codex" }] } }));
+    const section = screen.getAllByRole("region")[1];
+    expect(section).not.toHaveTextContent("codex");
   });
 });
 

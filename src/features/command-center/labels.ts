@@ -76,9 +76,6 @@ export const REQUEST_KIND_LABEL_KEY: Record<RequestKind, string> = {
   interaction: "commandCenter.requestKind.interaction",
 };
 
-/** 内置智能体（Jishu Agent）的 id：新建任务时执行者的默认值是它（公司实测反馈轮第 3 条）。 */
-export const BUILTIN_AGENT_ID = "jishu-self";
-
 /** 智能体能不能在指挥台里用：候选清单给了 `usable`；没给时按能用算。 */
 export function isUsableAgent(agent: Pick<CommandCenterAgent, "usable">): boolean {
   return agent.usable !== false;

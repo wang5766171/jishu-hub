@@ -135,13 +135,13 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
 
   it("候选清单给的 label 就是原始 id：当作没有，改用聊天页的名字", async () => {
     chatState.agents = [JISHU];
-    await openTask({ agents: [{ id: "jishu-self", label: "jishu-self", usable: true, unusable_reason: null }] });
+    await openTask({ agents: [{ id: "jishu-self", builtin: true, label: "jishu-self", usable: true, unusable_reason: null }] });
     expect(await screen.findByText("Jishu Agent · 智谱 AI · glm-5.4")).toBeInTheDocument();
     expect(bodyText()).not.toContain("jishu-self");
   });
 
   it("聊天页清单里没有、候选清单里有正常的名字：用候选清单的", async () => {
-    await openTask({ agents: [{ id: "jishu-self", label: "Jishu Agent", usable: true, unusable_reason: null }] });
+    await openTask({ agents: [{ id: "jishu-self", builtin: true, label: "Jishu Agent", usable: true, unusable_reason: null }] });
     expect(await screen.findByText("Jishu Agent · 智谱 AI · glm-5.4")).toBeInTheDocument();
     expect(executorText()).toBe("Jishu Agent · 跟随聊天页的激活模型");
   });
@@ -151,8 +151,8 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
     installBackend(invokeMock, {
       tasks: [],
       agents: [
-        { id: "jishu-self", label: "jishu-self", usable: true, unusable_reason: null },
-        { id: "claude_code", label: "Claude Code", usable: true, unusable_reason: null },
+        { id: "jishu-self", builtin: true, label: "jishu-self", usable: true, unusable_reason: null },
+        { id: "claude_code", builtin: false, label: "Claude Code", usable: true, unusable_reason: null },
       ],
       modelOptions: { "jishu-self": [GLM] },
     });

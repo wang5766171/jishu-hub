@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useAgentLabel } from "../use-agent-label";
-import { BUILTIN_AGENT_ID, isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
+import { isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
 import { readLastSelection, writeLastSelection } from "../last-selection";
 import { useActionState } from "../use-action-state";
 import { useAgentModels } from "../use-agent-models";
@@ -102,14 +102,14 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
             ? chatAgentId
             : (usableAgents[0]?.id ?? null),
     );
+    // 执行者的默认值是内置智能体：候选清单带了 builtin 标志，这里只认标志（任务页不写死智能体的 id）
+    const builtinAgentId = usableAgents.find((agent) => agent.builtin)?.id ?? null;
     setExecutorAgentId((prev) =>
       usable(prev)
         ? prev
         : usable(last?.executor.agentId ?? null)
           ? (last?.executor.agentId ?? null)
-          : usable(BUILTIN_AGENT_ID)
-            ? BUILTIN_AGENT_ID
-            : (usableAgents[0]?.id ?? null),
+          : (builtinAgentId ?? usableAgents[0]?.id ?? null),
     );
   }, [agents, chatAgentId, last]);
   const { candidatesReady } = cc;
@@ -122,7 +122,8 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     value: agent.id,
     label: agentOptionLabel(agent),
     disabled: !isUsableAgent(agent),
-    title: agent.id,
+    // 悬停提示用显示名——不把智能体的内部代号露给人（收口批评审 P1）
+    title: agentOptionLabel(agent),
     // 智能体头像和会话区选智能体用的是同一个件（用户：「选择智能体参考会话区选择智能体，增加智能体图标显示」）。
     icon: <AgentLogo agentId={agent.id} size={16} />,
   }));

@@ -209,7 +209,7 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskDetail", ts: "TaskDetail", fields: ["batches"] },
     { file: commandCenterBatchesRs, fileLabel: "batches.rs", struct: "Batch", ts: "TaskBatch", fields: ["task_id", "no", "instruction", "status", "created_at"] },
     { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterProject", ts: "CommandCenterProject", fields: ["display_name"] },
-    { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterAgent", ts: "CommandCenterAgent", fields: ["usable", "unusable_reason"] },
+    { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterAgent", ts: "CommandCenterAgent", fields: ["usable", "unusable_reason", "builtin"] },
   ];
   it.each(frozen)(
     "$struct ↔ $ts 都含本轮新增字段 $fields",

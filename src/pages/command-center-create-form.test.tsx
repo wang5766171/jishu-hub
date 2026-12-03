@@ -394,8 +394,8 @@ describe("新建任务表单", () => {
   it("分派者、执行者各一组「智能体 + 模型」：各有角色名和一句说明、不是浏览器原生下拉；不能选的智能体带原因且不可点（公司实测反馈轮第 3 条）", async () => {
     backend({
       agents: [
-        { id: "jishu-self", label: "Jishu-self", usable: true, unusable_reason: null },
-        { id: "missing", label: "没装的", usable: false, unusable_reason: "not_installed" },
+        { id: "jishu-self", builtin: true, label: "Jishu-self", usable: true, unusable_reason: null },
+        { id: "missing", builtin: false, label: "没装的", usable: false, unusable_reason: "not_installed" },
       ],
     });
     await openForm();
@@ -431,7 +431,7 @@ describe("新建任务表单", () => {
   it("记住上次选的：建任务成功后记下两组；再打开表单带出来，仍可改；上次选的智能体现在不可用 → 回到默认规则，模型还在候选里就照样带出（公司实测反馈轮第 3 条）", async () => {
     backend({
       modelOptions: { "jishu-self": sampleModelOptions(), "claude_code": sampleModelOptions() },
-      agents: [...sampleAgents(), { id: "codex", label: "Codex", usable: true, unusable_reason: null }],
+      agents: [...sampleAgents(), { id: "codex", builtin: false, label: "Codex", usable: true, unusable_reason: null }],
     });
     await openForm();
     pick("dispatcher", "model", "zhipu/flash");
@@ -484,7 +484,7 @@ describe("新建任务表单", () => {
         "jishu-self": sampleModelOptions(),
         "claude_code": sampleModelOptions(),
       },
-      agents: [...sampleAgents(), { id: "codex", label: "Codex", usable: true, unusable_reason: null }],
+      agents: [...sampleAgents(), { id: "codex", builtin: false, label: "Codex", usable: true, unusable_reason: null }],
     });
     await openForm();
     fillGoal("做点事");

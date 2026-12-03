@@ -92,6 +92,8 @@ export interface CommandCenterAgent {
   label: string;
   usable: boolean;
   unusable_reason: UnusableReason | null;
+  /** 内置智能体（随应用出厂的那一个）：新建任务时执行者的默认值是它。任务页只认这个标志，不认智能体的 id。 */
+  builtin: boolean;
 }
 
 export interface CommandCenterTask {

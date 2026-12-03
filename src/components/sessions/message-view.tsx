@@ -404,42 +404,6 @@ const TextBlock = memo(function TextBlock({
   );
 });
 
-interface LeadActionDoc {
-  type?: unknown;
-  step?: unknown;
-  text?: unknown;
-  instruction?: unknown;
-}
-
-/** 主智能体给引擎的动作块（`command_center/talk.rs` 的 ```jishu-action）：按类型写成一句话。 */
-function LeadActionNote({ code }: { code: string }) {
-  const { t } = useTranslation();
-  let parsed: LeadActionDoc | null = null;
-  try {
-    parsed = JSON.parse(code) as LeadActionDoc;
-  } catch {
-    parsed = null;
-  }
-  const rawType = typeof parsed?.type === "string" ? parsed.type : "";
-  const type = ["instruct", "replan", "add_batch"].includes(rawType) ? rawType : "";
-  const step = typeof parsed?.step === "string" || typeof parsed?.step === "number" ? String(parsed.step) : "";
-  const text = typeof parsed?.text === "string" ? parsed.text : "";
-  const instruction = typeof parsed?.instruction === "string" ? parsed.instruction : "";
-  const line =
-    type === "instruct" && step
-      ? t("sessions.leadAction.instruct", { step, text })
-      : type === "replan" && instruction
-        ? t("sessions.leadAction.replan", { instruction })
-        : type === "add_batch" && instruction
-          ? t("sessions.leadAction.addBatch", { instruction })
-          : t("sessions.leadAction.unknown");
-  return (
-    <p className="my-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground" data-lead-action={type || "unknown"} data-lead-action-raw={rawType || undefined}>
-      {line}
-    </p>
-  );
-}
-
 /** pre 覆写：提取子 code 的语言与文本，咨询块渲染器（Context 注入）。
  * v0.9.3 测试期修复：取数改经 extractCodeText 递归提取——rehype-highlight
  * 会把 html 等已识别语言拆成 hljs span 节点，原先只收集纯字符串子节点，
@@ -454,11 +418,6 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
       : undefined;
   const language = /language-([\w-]+)/.exec(codeProps?.className ?? "")?.[1] ?? "";
   const code = extractCodeText(codeProps?.children as React.ReactNode);
-  // v0.10.0 公司实测反馈轮装包后第二轮：主智能体在会话里给引擎的动作块（```jishu-action）——
-  // 给人看的是一行「它的决定」，不摊开 JSON。
-  if (language.toLowerCase() === "jishu-action" && code) {
-    return <LeadActionNote code={code} />;
-  }
   const renderer = renderers.length > 0 && language && code ? matchBlockRenderer(renderers, language, code) : null;
   // 需求14：遮蔽命中观测——哪个插件接管了哪个语言的代码块。
   // 日志在提交之后写：渲染期间写日志会同步刷新日志面板，把正在进行的低优先级渲染

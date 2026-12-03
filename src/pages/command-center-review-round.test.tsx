@@ -744,9 +744,9 @@ describe("S6 不可用的智能体", () => {
   });
 
   const agents = [
-    { id: "jishu-self", label: "Jishu-self", usable: true, unusable_reason: null },
-    { id: "cli-only", label: "命令行专用", usable: false, unusable_reason: "cli_transport" as const },
-    { id: "missing", label: "没装的", usable: false, unusable_reason: "not_installed" as const },
+    { id: "jishu-self", builtin: true, label: "Jishu-self", usable: true, unusable_reason: null },
+    { id: "cli-only", builtin: false, label: "命令行专用", usable: false, unusable_reason: "cli_transport" as const },
+    { id: "missing", builtin: false, label: "没装的", usable: false, unusable_reason: "not_installed" as const },
   ];
 
   // 候选清单是异步到的：等两组的智能体都选定（默认选可用的）再点开看。

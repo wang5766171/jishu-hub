@@ -195,8 +195,8 @@ export const sampleProjects = (): CommandCenterProject[] => [
 ];
 
 export const sampleAgents = (): CommandCenterAgent[] => [
-  { id: "jishu-self", label: "Jishu Agent", usable: true, unusable_reason: null },
-  { id: "claude_code", label: "Claude Code", usable: true, unusable_reason: null },
+  { id: "jishu-self", builtin: true, label: "Jishu Agent", usable: true, unusable_reason: null },
+  { id: "claude_code", builtin: false, label: "Claude Code", usable: true, unusable_reason: null },
 ];
 
 export const sampleModelOptions = (): Array<{

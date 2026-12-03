@@ -231,6 +231,10 @@ class StreamStore {
   /** 本回合 send 返回的进程 id（noteProcess 供给，session_resolved 到达
    *  时快照进 resolvedPid）。 */
   private currentPid = new Map<string, number>();
+  /** 收口批评审 R-B P1-1：每个会话见过的「回合结束」次数（按身份键记；跨回合记忆，drop 不清）。
+   *  打开会话时问后端「这一轮还在跑吗」，答案是一张快照——问和答之间这一轮可能已经结束（那时
+   *  没有流，终结者进不了流）。问之前取这个号（`turnEndSerial`），答案回来时对不上就不再接。 */
+  private turnEnds = new Map<string, number>();
   private listeners = new Set<Listener>();
   private flushScheduled = false;
 
@@ -251,6 +255,17 @@ class StreamStore {
       if (target === key) keys.push(other);
     }
     return [...new Set(keys)];
+  }
+
+  /** 这条会话到现在为止见过几次「回合结束」（接流前取号用，见 `turnEnds`）。 */
+  turnEndSerial(sid: string): number {
+    let seen = 0;
+    for (const key of this.identityKeys(sid)) seen = Math.max(seen, this.turnEnds.get(key) ?? 0);
+    return seen;
+  }
+
+  private noteTurnEnd(sid: string): void {
+    for (const key of this.identityKeys(sid)) this.turnEnds.set(key, (this.turnEnds.get(key) ?? 0) + 1);
   }
 
   /** Begin tracking a session that we just sent a message to. */
@@ -370,7 +385,12 @@ class StreamStore {
    *  continuation. Lifecycle-only events must not create empty streaming state. */
   pushTracked(sid: string, chunk: StreamChunk): boolean {
     if (!this.hasState(sid)) {
-      if (!canStartContinuationStream(chunk)) return false;
+      if (!canStartContinuationStream(chunk)) {
+        // 没有流，这次「回合结束」进不了任何一条流——仍要记下来：正等着「这一轮还在跑吗」
+        // 答案的接流据此作废（见 turnEnds）。
+        if (chunk.data.kind === "turn_complete") this.noteTurnEnd(sid);
+        return false;
+      }
       this.start(sid, null);
     }
     this.push(sid, chunk);
@@ -379,6 +399,7 @@ class StreamStore {
 
   /** Push a chunk into the appropriate per-session buffer. */
   push(sid: string, chunk: StreamChunk): void {
+    if (chunk.data.kind === "turn_complete") this.noteTurnEnd(sid);
     const key = this.canonical(sid);
     const prev = this.sessions.get(key) ?? emptyState(key, null);
 

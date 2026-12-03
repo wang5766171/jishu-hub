@@ -2270,6 +2270,10 @@
       "cancelled": "已取消",
       "startHint": "想调整就直接在下面说"
     },
+    "actionNote": {
+      "name": "主智能体的决定",
+      "description": "主智能体的决定：主智能体给执行智能体的指示（第几步怎么做、调整方案、安排下一批）在会话里写成一句话"
+    },
     "batch": {
       "named": "第 {{no}} 批",
       "instruction": "这一批的要求：{{text}}",
@@ -2343,7 +2347,7 @@
     "new": "新建分支",
     "namePlaceholder": "分支名，如 feature/xxx",
     "create": "创建并切换",
-    "busyTurn": "回合进行中，暂时不能切换分支、新建或拉取",
+    "busyTurn": "回合进行中（本项目里的任何会话，含后台任务），暂时不能切换分支、新建或拉取",
     "readFailed": "读取分支信息失败"
   },
   "window": {

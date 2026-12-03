@@ -21,6 +21,7 @@ import { todoBoardPlugin } from "./builtin/todo-board";
 import { agentPreconnectPlugin } from "./builtin/agent-preconnect";
 import { commandCenterStepPanelPlugin } from "./builtin/command-center-step-panel";
 import { commandCenterPlanCardPlugin } from "./builtin/command-center-plan-card";
+import { commandCenterActionNotePlugin } from "./builtin/command-center-action-note";
 import { devLogCenterPlugin, DEV_LOG_CENTER_PLUGIN_ID } from "./builtin/dev-log-center";
 import { dialogMemoryPlugin } from "./builtin/dialog-memory";
 import type { SessionPluginDescriptor } from "./types";
@@ -57,6 +58,9 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // v0.10.0 装包后第四轮反馈：主智能体会话里的方案卡片（代码块语言 jishu-plan 的渲染件）——
   // 引擎把落了地的每一版方案换成这种代码块，这里把它画成卡片，待确认时能在卡片上开始执行。
   commandCenterPlanCardPlugin,
+  // 公司实测反馈轮装包后第二轮：主智能体给引擎的动作块（代码块语言 jishu-action）在会话里写成一行
+  // 「它的决定」。收口批评审 R-B P1-3：原先写死在内核的 MarkdownPreWithRenderers 里，挪成插件条目。
+  commandCenterActionNotePlugin,
   // v0.10.0 公司实测反馈轮第 3 条（需求1）：右上角悬浮窗（记忆库摘要 / 本会话钉住的内容 / 进入
   // 记忆菜单）；记忆被写入时自动弹开。会话头的入口按钮已按装包后第三轮反馈去掉，入口归能力中心。
   dialogMemoryPlugin,

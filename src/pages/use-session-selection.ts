@@ -248,13 +248,20 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
    * 「这一轮还在跑吗」，在跑就接上这条流（`streamStore.attachRunning`）。
    * - 前端已有流式状态的不问：那是这里发起或跟着看过一轮的，状态是真的；
    * - 答回来之前这条会话已经有流了（人在这里发了话、它的事件先到）：不覆盖；
+   * - 答回来之前这一轮已经结束了（那时没有流，终结者进不了流）：不接——接上的是一条等不到结束的流
+   *   （收口批评审 R-B P1-1；靠流式状态里记的「回合结束」次数对号）；
    * - 查询失败按「不在跑」处理：页面照旧，它的下一个事件到达时流会自己起来（`pushTracked`）。
+   * 引擎私下问主智能体（出方案 / 复核 / 处置）的那一轮事件不发界面，后端答「不在跑」——这里接不上，
+   * 也不该接。
    */
   const attachRunningTurn = (sessionId: string) => {
     if (streamStore.hasState(sessionId)) return;
+    const asked = streamStore.turnEndSerial(sessionId);
     void invokeCommand<boolean>("chat_turn_active", { sessionId })
       .then((active) => {
-        if (active && !streamStore.hasState(sessionId)) streamStore.attachRunning(sessionId);
+        if (active && !streamStore.hasState(sessionId) && streamStore.turnEndSerial(sessionId) === asked) {
+          streamStore.attachRunning(sessionId);
+        }
       })
       .catch(() => {});
   };

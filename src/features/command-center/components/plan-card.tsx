@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { MessageSquareMore } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CommandCenterContext } from "../use-command-center";
+import { useAgentLabel } from "../use-agent-label";
 import type { CommandCenterTask } from "../types";
 import { useActionState } from "../use-action-state";
 
@@ -115,6 +116,8 @@ export function CommandCenterPlanCard({ code }: { code: string }) {
   const cc = useContext(CommandCenterContext);
   const { taskId, taskStatus } = useContext(LeadTaskContext);
   const action = useActionState();
+  // 方案里的 agent 是智能体 id：给人看的是显示名（指挥台别处都这么做，这里此前漏了）
+  const agentLabelOf = useAgentLabel();
   const data = useMemo(() => parsePlanCard(code), [code]);
   if (!data) return null;
 
@@ -173,7 +176,7 @@ export function CommandCenterPlanCard({ code }: { code: string }) {
                       })}
                     </span>
                   )}
-                  {step.agent && <span>{step.agent}</span>}
+                  {step.agent && <span>{agentLabelOf(step.agent) ?? t("commandCenter.unknown.agent")}</span>}
                 </p>
                 {step.instruction && (
                   <details className="mt-1 text-xs text-muted-foreground">
