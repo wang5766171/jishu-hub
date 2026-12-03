@@ -55,6 +55,27 @@ const pkgsToUpdate = [
   "packages/schema/package.json",
 ];
 
+// workspace 内部包（@earendil-works/* 且在本仓库 packages/ 下有同名包）。
+// 所有 workspace 成员对它们的引用都必须钉到 <Pi版本>-<自研尾号>：裸 Pi 版本
+// （如 1.7.0）在 npm registry 上是真上游包，匹配不上 fork 版本时 npm 会悄悄
+// 装外部副本（带 pi 品牌）嵌在该成员的 node_modules 下。
+const internalDeps = [
+  "@earendil-works/pi-agent-core",
+  "@earendil-works/pi-ai",
+  "@earendil-works/pi-tui",
+  "@earendil-works/pi-coding-agent",
+  "@earendil-works/chord",
+  "@earendil-works/pi-telemetry",
+  // v1.4.0-14 补：运行时闭包新增包与 workspace 互引（同上遗漏后果）。
+  "@earendil-works/pi-codemode",
+  "@earendil-works/pi-mcp",
+  "@earendil-works/pi-durable",
+  // v1.5.0-15 合并补：pi-schema（同上）。
+  "@earendil-works/pi-schema",
+  // v1.7.0-15 合并补：pi-env（durable/env 同为 workspace 包；apps/p2、p3 依赖它）。
+  "@earendil-works/pi-env",
+];
+
 // fork packages/ 实际目录与清单一致性告警（console.warn 级，不阻断）：
 // 仅比对「有 package.json 的 workspace 包」——目录存在但清单已被上游移除
 // 的（如 client/protocol/server）本就不可能入 pkgsToUpdate，纳入比对只会
@@ -96,24 +117,10 @@ for (const pkgPath of pkgsToUpdate) {
     }
     const oldVersion = json.version;
     json.version = newVersion;
-    
+
     // Also update cross-dependencies within the workspace
     // （评审十二同步：pi-server/pi-client/pi-protocol 已随上游移除，现存
     // workspace package.json 零引用（实测 grep 2026-11-14）——死条目删除。）
-    const internalDeps = [
-      "@earendil-works/pi-agent-core",
-      "@earendil-works/pi-ai",
-      "@earendil-works/pi-tui",
-      "@earendil-works/pi-coding-agent",
-      "@earendil-works/chord",
-      "@earendil-works/pi-telemetry",
-      // v1.4.0-14 补：运行时闭包新增包与 workspace 互引（同上遗漏后果）。
-      "@earendil-works/pi-codemode",
-      "@earendil-works/pi-mcp",
-      "@earendil-works/pi-durable",
-      // v1.5.0-15 合并补：pi-schema（同上）。
-      "@earendil-works/pi-schema",
-    ];
     for (const depType of ["dependencies", "devDependencies", "peerDependencies"]) {
       if (json[depType]) {
         for (const dep of Object.keys(json[depType])) {
@@ -126,6 +133,34 @@ for (const pkgPath of pkgsToUpdate) {
 
     fs.writeFileSync(fullPath, JSON.stringify(json, null, "\t") + "\n");
     console.log(`  - Updated ${pkgPath} (from ${oldVersion} to ${newVersion})`);
+  }
+}
+
+// v1.7.0-15 合并补：上游 v1.7.0 新增 apps/*（p2 / p3，private 实验性应用，workspace
+// 成员）。它们对 pi 内部包写的是上游精确版本（如 1.7.0），与 fork 版本（1.7.0-15）
+// 匹配不上——2026-12-03 合并实测 npm 从 registry 装了 15 个真上游包嵌在
+// apps/*/node_modules 下。这里只钉内部依赖，不改它们自己的 version（上游原样）。
+const APPS_DIR = path.join(ROOT_DIR, "apps");
+if (fs.existsSync(APPS_DIR)) {
+  for (const entry of fs.readdirSync(APPS_DIR, { withFileTypes: true })) {
+    const pkgPath = path.join(APPS_DIR, entry.name, "package.json");
+    if (!entry.isDirectory() || !fs.existsSync(pkgPath)) continue;
+    const json = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+    let changed = 0;
+    for (const depType of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+      const deps = json[depType];
+      if (!deps) continue;
+      for (const dep of Object.keys(deps)) {
+        if (internalDeps.includes(dep) && deps[dep] !== newVersion) {
+          deps[dep] = newVersion;
+          changed++;
+        }
+      }
+    }
+    if (changed > 0) {
+      fs.writeFileSync(pkgPath, JSON.stringify(json, null, "\t") + "\n");
+      console.log(`  - Pinned ${changed} internal deps in apps/${entry.name}/package.json (own version ${json.version} kept)`);
+    }
   }
 }
 
