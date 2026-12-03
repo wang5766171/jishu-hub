@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import i18n from "@/i18n";
 
 interface Props {
   children: ReactNode;
@@ -26,16 +27,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      // v0.10.0 收口批 C5：类组件里用不了 useTranslation，走 i18n 实例取文案
+      //（此前三句英文写死，中文界面整页报错时也是英文）。
       return this.props.fallback ?? (
         <div style={{ padding: 32, textAlign: "center" }}>
-          <h2>Something went wrong</h2>
+          <h2>{i18n.t("errorBoundary.title")}</h2>
           <p style={{ color: "#888" }}>{this.state.error?.message}</p>
           <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 16 }}>
             <button onClick={() => this.setState({ hasError: false, error: undefined })}>
-              Retry
+              {i18n.t("errorBoundary.retry")}
             </button>
             <button onClick={() => window.location.reload()}>
-              Reload Page
+              {i18n.t("errorBoundary.reload")}
             </button>
           </div>
         </div>

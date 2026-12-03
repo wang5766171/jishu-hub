@@ -23,6 +23,11 @@
     "notFound": "Not found",
     "listSeparator": ", "
   },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "retry": "Retry",
+    "reload": "Reload interface"
+  },
   "time": {
     "justNow": "just now",
     "minutesAgo": "{{count}} minutes ago",
@@ -145,7 +150,11 @@
     "viewSessions": "View Sessions",
     "openInTerminal": "Open in Terminal",
     "removeProject": "Remove Project",
-    "removeProjectConfirm": "Remove this project from the list? (Actual files will not be deleted)",
+    "removeProjectConfirm": "Remove this project from the list? (Actual files are not deleted; you can bring it back later under \"Hidden projects\" on the Projects page)",
+    "hiddenSection": "Hidden projects ({{count}})",
+    "hiddenSectionHint": "Removed projects are listed here; unhide one to bring it back",
+    "unhide": "Unhide",
+    "unhideFailed": "Could not unhide the project",
     "addProjectTitle": "Add Project",
     "untracked": "Untracked",
     "untrackedHint": "Not managed by any agent yet; starting a chat connects it automatically",

@@ -23,6 +23,11 @@
     "notFound": "未找到",
     "listSeparator": "、"
   },
+  "errorBoundary": {
+    "title": "界面出了点问题",
+    "retry": "重试",
+    "reload": "重新加载界面"
+  },
   "time": {
     "justNow": "刚刚",
     "minutesAgo": "{{count}} 分钟前",
@@ -145,7 +150,11 @@
     "viewSessions": "查看会话",
     "openInTerminal": "在终端打开",
     "removeProject": "移除项目",
-    "removeProjectConfirm": "确认从列表中移除该项目？（不会删除实际文件）",
+    "removeProjectConfirm": "确认从列表中移除该项目？（不会删除实际文件；之后可在项目管理页的「已隐藏的项目」里找回）",
+    "hiddenSection": "已隐藏的项目（{{count}}）",
+    "hiddenSectionHint": "被移除的项目记在这里，取消隐藏后回到列表",
+    "unhide": "取消隐藏",
+    "unhideFailed": "取消隐藏失败",
     "addProjectTitle": "添加项目",
     "untracked": "未纳管",
     "untrackedHint": "尚未被任何智能体纳管，发起对话后将自动接入",
