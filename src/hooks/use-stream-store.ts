@@ -825,6 +825,7 @@ class StreamStore {
       this.resolvedOnce.delete(key);
       this.resolvedPid.delete(key);
       this.currentPid.delete(key);
+      this.turnEnds.delete(key);
     }
     this.scheduleFlush();
   }

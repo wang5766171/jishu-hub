@@ -403,4 +403,23 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
   it.each(rustCommands)("%s：api.ts 的入参名 = Rust 形参名的 camelCase", (name) => {
     expect(sortedFields(apiArgs(name))).toEqual(sortedFields(rustArgs(name)));
   });
+
+  // 收口批二轮评审：会话里指挥台占的两种代码块语言，前端插件描述符与后端读写各是一个常量，
+  // 此前只靠注释对齐——任何一边改了字，卡片就悄悄变回普通代码块。读两边源码钉住。
+  it("指挥台占的代码块语言：前端插件描述符与后端常量逐字一致（jishu-action / jishu-plan）", () => {
+    const talkRs = readFileSync(join(repoRoot, "src-tauri", "src", "command_center", "talk.rs"), "utf-8");
+    const rustConst = (name: string) => {
+      const m = new RegExp(`const ${name}: &str = "([^"]+)"`).exec(talkRs);
+      if (!m) throw new Error(`talk.rs 里找不到常量 ${name}`);
+      return m[1];
+    };
+    const tsConst = (file: string, name: string) => {
+      const src = readFileSync(join(repoRoot, "src", "features", "session-kernel", "plugins", "builtin", file), "utf-8");
+      const m = new RegExp(`export const ${name} = "([^"]+)"`).exec(src);
+      if (!m) throw new Error(`${file} 里找不到常量 ${name}`);
+      return m[1];
+    };
+    expect(tsConst("command-center-action-note.tsx", "ACTION_NOTE_LANGUAGE")).toBe(rustConst("ACTION_BLOCK_LANGUAGE"));
+    expect(tsConst("command-center-plan-card.tsx", "PLAN_CARD_LANGUAGE")).toBe(rustConst("PLAN_CARD_LANGUAGE"));
+  });
 });

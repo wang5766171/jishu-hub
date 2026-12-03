@@ -389,6 +389,10 @@ pub fn load_language() -> Result<Option<String>, Box<dyn std::error::Error>> {
 }
 
 pub fn save_language(lang: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // 值没变就不写盘：前端每次启动挂载都会同步一次界面语言（收口批二轮评审），不必每次都原子写一遍
+    if load_state()?.language.as_deref() == Some(lang) {
+        return Ok(());
+    }
     update_state(|state| state.language = Some(lang.to_string()))
 }
 

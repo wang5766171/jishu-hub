@@ -429,11 +429,18 @@ describe("评审修复轮 R2：会话删除后流存储不再记得它", () => {
     } as never);
     streamStore.noteProcess(pendingId, 4242);
     streamStore.push(pendingId, chunk({ kind: "phase_divider", phase: "review", title: "评审确认" }));
+    // 回合结束的计数（接流前对号用）记在这个对话的全部身份键上
+    streamStore.push(pendingId, chunk({ kind: "turn_complete", reason: "Stop", usage: null }));
+    expect(streamStore.turnEndSerial(realId)).toBe(1);
     streamStore.drop(pendingId);
     // 删除前：别名与连接记忆都在（需求19-B：drop 不清）
     expect(new Set(streamStore.identityKeys(pendingId))).toEqual(new Set([pendingId, realId]));
 
     streamStore.forgetSession(realId);
+
+    // 回合结束的计数也一并清掉（收口批二轮评审：漏清的话同号重建的会话会带着旧计数）
+    expect(streamStore.turnEndSerial(realId)).toBe(0);
+    expect(streamStore.turnEndSerial(pendingId)).toBe(0);
 
     // 两个身份键互不再关联
     expect(streamStore.identityKeys(pendingId)).toEqual([pendingId]);

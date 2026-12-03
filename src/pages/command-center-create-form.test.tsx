@@ -134,6 +134,27 @@ describe("新建任务表单", () => {
     expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
   });
 
+  it("「执行者默认是内置智能体」只认后端给的 builtin 标志，不认写死的 id——收口批评审 R-B P1-2 / 二轮评审", async () => {
+    const builtin = "my-builtin-engine";
+    backend({
+      agents: [
+        { id: "claude_code", builtin: false, label: "Claude Code", usable: true, unusable_reason: null },
+        { id: builtin, builtin: true, label: "内置引擎", usable: true, unusable_reason: null },
+      ],
+      modelOptions: { [builtin]: sampleModelOptions(), claude_code: sampleModelOptions() },
+      activeModels: {
+        [builtin]: { provider: "zhipu", model: "glm-5.3" },
+        claude_code: { provider: "zhipu", model: "glm-5.3" },
+      },
+    });
+    agentState.chatAgentId = "claude_code";
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitFor(() => expect(pickerValue("executor", "agent")).toBe(builtin));
+    expect(pickerValue("dispatcher", "agent")).toBe("claude_code");
+  });
+
   it("模型默认是智能体此刻的激活模型（不是候选的第一项）；换了执行智能体，执行模型跟着它走", async () => {
     backend({
       modelOptions: { "jishu-self": sampleModelOptions(), "claude_code": sampleModelOptions() },

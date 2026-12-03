@@ -1503,9 +1503,10 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
 
 /// v0.9.6 需求4：全局活跃回合会话清单（标题栏项目标签的数据源）。
 /// 遍历进程表返回 turn_active 的条目（含项目归属编码）；turn_active 判据
-/// 与 chat_turn_active 同源（ACP/Pi/Codex 连接循环标志；CLI 无 acp 的
-/// 条目以「进程存在」等价——回合结束即被 on_finish 移除）。无项目归属的
-/// 条目（project_encoded 空）跳过——不参与标签聚合。
+/// 是进程表的回合标志（ACP/Pi/Codex 连接循环标志；CLI 无 acp 的
+/// 条目以「进程存在」等价——回合结束即被 on_finish 移除）。[`chat_turn_active`]
+/// 在这之上还多一层「引擎私下问主智能体的轮次不答在跑」，这里不多这一层。
+/// 无项目归属的条目（project_encoded 空）跳过——不参与标签聚合。
 #[tauri::command]
 pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
     running_turn_sessions(&app)
@@ -1515,7 +1516,8 @@ pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
 }
 
 /// v0.10.0 需求7：有回合在跑的会话（不看项目归属——退出保护的清单要列全）。
-/// 判据与 [`chat_turn_active`] 同源；id 取真实会话号（未解析出来时是临时号）。
+/// 判据是进程表的回合标志；[`chat_turn_active`] 对界面作答时在这之上再减掉引擎私下问主智能体的
+/// 轮次，退出清单不减（那一轮确实在跑）。id 取真实会话号（未解析出来时是临时号）。
 pub(crate) fn running_turn_sessions(app: &AppHandle) -> Vec<ActiveChatSession> {
     let chat_state = app.state::<Mutex<ChatState>>();
     let Ok(state) = chat_state.lock() else {
