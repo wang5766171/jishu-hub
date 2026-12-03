@@ -12,8 +12,13 @@
  * - 没选中文字、在消息行上右键：改出「钉入整条消息」+「复制」两项。
  * 钉入的结果是一枚 2 秒自动消失的轻提示（PinNoticeHost 常驻在本组件里），
  * 没有任何弹窗。
+ *
+ * v0.10.0 收口批 C3：菜单什么时候关——只认用户想让页面滚动的**输入**（滚轮、触摸滑动、
+ * 翻页 / 方向键、滚动条拖动、菜单外按下）和 Esc；不再监听 scroll 事件本身。scroll 事件
+ * 不区分来源：会话刚打开时的定位滚动是程序发的，以前它会把刚弹出的菜单关掉
+ *（打开会话后一两秒内右键，菜单自己闪没）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import i18n from "@/i18n";
 import { invokeCommand } from "@/hooks/use-invoke";
@@ -55,9 +60,13 @@ const MESSAGE_CONTAINER = "[data-message-stream]";
 /** 这些元素上的右键保留原生菜单（链接菜单、输入框菜单比「钉入整条消息」更常用）。 */
 const NATIVE_MENU_TARGETS = "a[href], input, textarea, [contenteditable='true']";
 
+/** 按下去会让页面滚动的键（方向键、翻页、行首尾、空格）。 */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
 export function SelectionContextMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [entries, setEntries] = useState<PluginActionEntry[]>([]);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent): void => {
@@ -113,13 +122,35 @@ export function SelectionContextMenu() {
       })();
     };
     const onClickAway = (): void => setMenu(null);
+    // 收口批 C3：菜单自己身上的按下与滑动不算「用户想滚动」（点菜单项、滚轮刚好停在菜单上）。
+    const insideMenu = (target: EventTarget | null): boolean =>
+      target instanceof Node && menuRef.current !== null && menuRef.current.contains(target);
+    const onPointerDown = (e: PointerEvent): void => {
+      // 左键：拖滚动条、在别处开始新的框选、点任何地方——都收起菜单；右键是弹菜单本身。
+      if (e.button === 0 && !insideMenu(e.target)) setMenu(null);
+    };
+    const onWheel = (e: WheelEvent): void => {
+      if (!insideMenu(e.target)) setMenu(null);
+    };
+    const onTouchMove = (e: TouchEvent): void => {
+      if (!insideMenu(e.target)) setMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape" || SCROLL_KEYS.has(e.key)) setMenu(null);
+    };
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("click", onClickAway);
-    window.addEventListener("scroll", onClickAway, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    window.addEventListener("touchmove", onTouchMove, { capture: true, passive: true });
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("click", onClickAway);
-      window.removeEventListener("scroll", onClickAway, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("wheel", onWheel, true);
+      window.removeEventListener("touchmove", onTouchMove, true);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
 
@@ -152,6 +183,8 @@ export function SelectionContextMenu() {
       <PinNoticeHost />
       {menu && style ? (
         <div
+          ref={menuRef}
+          data-selection-menu=""
           className="fixed z-[90] min-w-44 rounded-md border border-border bg-background py-1 shadow-lg"
           style={style}
         >
