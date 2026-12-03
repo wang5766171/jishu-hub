@@ -164,12 +164,30 @@ pub(crate) fn is_bundled_extension_enabled(id: &str) -> bool {
         .any(|x| x == id)
 }
 
+/// 一件随包扩展部署到智能体扩展目录的文件现在在不在（引擎装载看的就是它）。
+fn bundled_extension_deployed(agent_dir: &Path, ext: &BundledExtension) -> bool {
+    agent_dir.join(ext.rel_path).exists()
+}
+
 /// 开着的随包扩展的 id，按登记表顺序用逗号连起来（进引擎进程的启动签名：
 /// 启停随包扩展 = 改了一份「启动时固定」的配置，旧进程按漂移回收重拉）。
+///
+/// 按磁盘上的文件算，不按账本（plugins.json）算：账本在开关一按就先写了，文件要等
+/// 注册表重建走到最后才删 / 才部署；中间那一段里起的进程要是按账本拿签名，装载的却是
+/// 旧的文件状态，等文件真动了签名不再变，它就被当成新鲜的留下来（关的方向关不干净，
+/// 开的方向不弹审批）。按文件算，文件真动了签名才变，窗口期起的进程事后一定判漂移；
+/// 删文件失败时签名也如实不变（收口批二轮评审 P1-3 / P1-4）。
 pub(crate) fn bundled_extension_state_tag() -> String {
+    match jishu_agent_dir() {
+        Ok(agent_dir) => bundled_extension_state_tag_in(&agent_dir),
+        Err(_) => String::new(),
+    }
+}
+
+fn bundled_extension_state_tag_in(agent_dir: &Path) -> String {
     BUNDLED_EXTENSIONS
         .iter()
-        .filter(|ext| is_bundled_extension_enabled(ext.id))
+        .filter(|ext| bundled_extension_deployed(agent_dir, ext))
         .map(|ext| ext.id)
         .collect::<Vec<_>>()
         .join(",")
@@ -177,41 +195,86 @@ pub(crate) fn bundled_extension_state_tag() -> String {
 
 /// 把一件随包扩展对齐到它的开关：开着 → 部署 + 注册；关着 → 部署文件删掉、注册摘掉
 /// （文件留着引擎会自动装载，见模块说明；再开时重新部署，部署本身幂等）。
-fn sync_extension_state(agent_dir: &Path, ext: &BundledExtension, enabled: bool) {
+/// 对不齐（文件删不掉 / 写不上）时返回一句给人看的话：账本已经记了，但引擎眼里的状态没跟上，
+/// 不能悄悄当成成功。
+fn sync_extension_state(
+    agent_dir: &Path,
+    ext: &BundledExtension,
+    enabled: bool,
+) -> Result<(), String> {
     if enabled {
         ensure_extension_in(agent_dir, ext.rel_path, ext.source);
+        if std::fs::read_to_string(agent_dir.join(ext.rel_path))
+            .ok()
+            .as_deref()
+            == Some(ext.source)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "「{}」已记录开启，但部署到智能体扩展目录的文件没写上——下次启动会重试；在这之前新开的会话里用不了它",
+                ext.display_name
+            ))
+        }
     } else {
-        retire_extension(agent_dir, ext.rel_path);
+        retire_extension(agent_dir, ext.rel_path).map_err(|e| {
+            format!(
+                "「{}」已记录关闭，但部署到智能体扩展目录的文件没删掉（{e}）——下次启动会重试；在这之前新开的会话里它仍然生效",
+                ext.display_name
+            )
+        })
     }
 }
 
-/// 按禁用集对齐一件随包扩展（启动钩子与插件启停后调用，幂等）。
-pub fn sync_bundled_extension(id: &str) {
+/// 按禁用集对齐一件随包扩展（启动钩子与插件启停后调用，幂等）。对不齐时返回给人看的原因。
+pub fn sync_bundled_extension(id: &str) -> Result<(), String> {
     let Some(ext) = bundled_extension(id) else {
-        return;
+        return Ok(());
     };
-    let Ok(agent_dir) = jishu_agent_dir() else {
-        return;
-    };
-    sync_extension_state(&agent_dir, ext, is_bundled_extension_enabled(id));
+    let agent_dir = jishu_agent_dir()?;
+    sync_extension_state(&agent_dir, ext, is_bundled_extension_enabled(id))
 }
 
-/// 全部对齐一遍。
-pub fn sync_bundled_extensions() {
-    for ext in &BUNDLED_EXTENSIONS {
-        sync_bundled_extension(ext.id);
-    }
+/// 全部对齐一遍；返回没对齐的那些的原因（给启动日志与界面开关用）。
+pub fn sync_bundled_extensions() -> Vec<String> {
+    BUNDLED_EXTENSIONS
+        .iter()
+        .filter_map(|ext| sync_bundled_extension(ext.id).err())
+        .collect()
+}
+
+/// 随包扩展不能卸载：它的清单每次启动都会补回来，而卸载会顺手清掉停用标记，等于把用户
+/// 刚关掉的扩展悄悄打开。界面与命令行同一个判据；返回给人看的原因。
+pub(crate) fn refuse_removing_bundled(id: &str) -> Option<String> {
+    bundled_extension(id).map(|ext| {
+        format!(
+            "「{}」是随包扩展，不能卸载（可以在插件中心关闭）",
+            ext.display_name
+        )
+    })
 }
 
 /// v0.9.3 需求22 P1：逐次工具审批扩展（自 pi 内置迁主仓部署，零 fork）。
 /// 在 Hub setup hook 调用，每次启动自动确保；v0.10.0 需求6-B 起用户关了就不补。
 pub fn ensure_jishu_tool_approval_extension() {
-    sync_bundled_extension("hub-ext.tool-approval");
+    warn_if_unsynced(
+        "hub-ext.tool-approval",
+        sync_bundled_extension("hub-ext.tool-approval"),
+    );
 }
 
 /// v0.9.3 需求22 P2：工具批次守卫扩展（自 pi harness 内置迁主仓部署，零 fork）。
 pub fn ensure_jishu_batch_guard_extension() {
-    sync_bundled_extension("hub-ext.batch-guard");
+    warn_if_unsynced(
+        "hub-ext.batch-guard",
+        sync_bundled_extension("hub-ext.batch-guard"),
+    );
+}
+
+fn warn_if_unsynced(id: &str, result: Result<(), String>) {
+    if let Err(reason) = result {
+        log::warn!("[extension-deploy] 随包扩展 {id} 没对齐到开关：{reason}");
+    }
 }
 
 /// v0.9.5 需求5：settings.json extensions 数组幂等移除 `rel_path`（register
@@ -245,12 +308,22 @@ pub(crate) fn unregister_extension_from_settings(agent_dir: &Path, rel_path: &st
 /// 扩展文件 + settings.json extensions 注册条目。被 npm 包扩展替换：
 /// request-user-input.ts → @juicesharp/rpiv-ask-user-question（ask_user_question），
 /// jishu-subagent.ts → pi-subagents（subagent/bg_wait）。
-pub(crate) fn retire_extension(agent_dir: &Path, rel_path: &str) {
+/// 删除的结果原样返回（文件本来就不在算成功）：这条函数现在也在「用户关掉一件随包扩展」
+/// 的路径上，删失败 = 「关了」没关成，调用方要能知道、要给人一句话；启动期的一次性迁移
+/// 调用方自己记日志、不阻断启动。注册条目照旧摘掉。
+pub(crate) fn retire_extension(agent_dir: &Path, rel_path: &str) -> std::io::Result<()> {
     let target = agent_dir.join(rel_path);
     if target.exists() {
-        let _ = std::fs::remove_file(&target);
+        std::fs::remove_file(&target)?;
     }
     unregister_extension_from_settings(agent_dir, rel_path);
+    Ok(())
+}
+
+fn warn_retire_failed(rel_path: &str, result: std::io::Result<()>) {
+    if let Err(e) = result {
+        log::warn!("[extension-deploy] 下线扩展 {rel_path} 时没删掉部署文件：{e}");
+    }
 }
 
 /// v0.9.5 需求5：自研 request_user_input 扩展下线（能力由 npm 包
@@ -259,7 +332,10 @@ pub fn retire_request_user_input_extension() {
     let Ok(agent_dir) = jishu_agent_dir() else {
         return;
     };
-    retire_extension(&agent_dir, "extensions/request-user-input.ts");
+    warn_retire_failed(
+        "extensions/request-user-input.ts",
+        retire_extension(&agent_dir, "extensions/request-user-input.ts"),
+    );
 }
 
 /// v0.9.5 需求5：自研 dispatch_subagent 委派扩展下线（能力由 npm 包
@@ -268,7 +344,10 @@ pub fn retire_jishu_subagent_extension() {
     let Ok(agent_dir) = jishu_agent_dir() else {
         return;
     };
-    retire_extension(&agent_dir, "extensions/jishu-subagent.ts");
+    warn_retire_failed(
+        "extensions/jishu-subagent.ts",
+        retire_extension(&agent_dir, "extensions/jishu-subagent.ts"),
+    );
 }
 
 // ── 任务执行器扩展下线（v0.10.0：现有任务实现整体清除）──
@@ -326,8 +405,14 @@ fn retire_task_runner_extension_in(agent_dir: &Path) {
     .any(|rel| agent_dir.join(rel).exists());
 
     // 1. 扩展文件 + 注册条目。
-    retire_extension(agent_dir, TASK_RUNNER_EXT_REL);
-    retire_extension(agent_dir, TASK_CONDUCTOR_EXT_REL);
+    warn_retire_failed(
+        TASK_RUNNER_EXT_REL,
+        retire_extension(agent_dir, TASK_RUNNER_EXT_REL),
+    );
+    warn_retire_failed(
+        TASK_CONDUCTOR_EXT_REL,
+        retire_extension(agent_dir, TASK_CONDUCTOR_EXT_REL),
+    );
 
     // 2. defaultTools 里的执行器工具名。
     prune_default_tools(agent_dir, &TASK_RUNNER_TOOLS);
@@ -451,20 +536,26 @@ fn ensure_subagents_runtime_config_in(agent_dir: &Path) {
 /// system prompt（每轮），取代往 user message 拼提示词的旧做法（避免污染
 /// 会话列表名/内容/搜索）。
 pub fn ensure_session_context_extension() {
-    sync_bundled_extension("hub-ext.session-context");
+    warn_if_unsynced(
+        "hub-ext.session-context",
+        sync_bundled_extension("hub-ext.session-context"),
+    );
 }
 
 /// 自动部署 `html-preview` 扩展（v0.9.2 测试期）：注册 preview_html 工具，
 /// agent 开发 HTML 页面后可主动调用，把文件渲染到 Hub 右侧预览面板。
 pub fn ensure_html_preview_extension() {
-    sync_bundled_extension("html-preview");
+    warn_if_unsynced("html-preview", sync_bundled_extension("html-preview"));
 }
 
 /// v0.9.5 需求1（原需求26）6b：通用 plugin-invoke 扩展部署（幂等）——读取
 /// hub 物化的 agent-tools.json 动态注册 agent 工具（扩展文件静态，声明数据
 /// 运行时读；启停联动经 materialize_agent_tools 刷新物化面）。
 pub fn ensure_plugin_invoke_extension() {
-    sync_bundled_extension("hub-ext.plugin-invoke");
+    warn_if_unsynced(
+        "hub-ext.plugin-invoke",
+        sync_bundled_extension("hub-ext.plugin-invoke"),
+    );
 }
 
 #[cfg(test)]
@@ -654,17 +745,17 @@ mod tests {
         let approval = bundled_extension("hub-ext.tool-approval").unwrap();
         let context = bundled_extension("hub-ext.session-context").unwrap();
         // 关着：不补装、不注册
-        sync_extension_state(&dir, approval, false);
+        sync_extension_state(&dir, approval, false).unwrap();
         assert!(!dir.join(approval.rel_path).exists());
         assert!(!dir.join("settings.json").exists(), "关着的扩展不该凭空建出 settings.json");
         // 同一批里开着的照常
-        sync_extension_state(&dir, context, true);
+        sync_extension_state(&dir, context, true).unwrap();
         assert!(dir.join(context.rel_path).exists());
         assert!(settings_extensions(&dir).contains(&context.rel_path.to_string()));
         // 开过一次（已部署已注册）再关：文件删掉（否则引擎照样装载）、注册摘掉，别的扩展不动
-        sync_extension_state(&dir, approval, true);
+        sync_extension_state(&dir, approval, true).unwrap();
         assert!(settings_extensions(&dir).contains(&approval.rel_path.to_string()));
-        sync_extension_state(&dir, approval, false);
+        sync_extension_state(&dir, approval, false).unwrap();
         assert!(
             !dir.join(approval.rel_path).exists(),
             "关了的随包扩展文件还在扩展目录里——引擎整目录自动装载，关了等于没关"
@@ -679,10 +770,10 @@ mod tests {
             "别的扩展的文件不该被删"
         );
         // 再关一次：幂等
-        sync_extension_state(&dir, approval, false);
+        sync_extension_state(&dir, approval, false).unwrap();
         assert!(!dir.join(approval.rel_path).exists());
         // 再开：文件重新部署（内容是随包的那一份）、注册回来
-        sync_extension_state(&dir, approval, true);
+        sync_extension_state(&dir, approval, true).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join(approval.rel_path)).unwrap(),
             approval.source
@@ -690,6 +781,83 @@ mod tests {
         assert!(settings_extensions(&dir).contains(&approval.rel_path.to_string()));
         assert_eq!(settings_extensions(&dir).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 收口批二轮评审 P1-3：进进程启动签名的随包扩展状态按磁盘上的文件算——文件部署了才进签名、
+    /// 删掉了才出签名（账本先写、文件后动，窗口期起的进程要能事后判漂移）。
+    #[test]
+    fn bundled_state_tag_follows_the_files_on_disk() {
+        let dir = ext_test_dir("tag-disk");
+        let approval = bundled_extension("hub-ext.tool-approval").unwrap();
+        let context = bundled_extension("hub-ext.session-context").unwrap();
+        assert_eq!(bundled_extension_state_tag_in(&dir), "");
+        sync_extension_state(&dir, context, true).unwrap();
+        assert_eq!(bundled_extension_state_tag_in(&dir), context.id);
+        sync_extension_state(&dir, approval, true).unwrap();
+        assert_eq!(
+            bundled_extension_state_tag_in(&dir),
+            format!("{},{}", approval.id, context.id),
+            "按登记表顺序"
+        );
+        // 关掉：文件删掉的那一刻出签名（不等账本）
+        sync_extension_state(&dir, approval, false).unwrap();
+        assert_eq!(bundled_extension_state_tag_in(&dir), context.id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 收口批二轮评审 P1-4：部署文件删不掉（杀毒软件占着 / 只读 / 被别的进程握着）时不能悄悄
+    /// 当成关成功——返回一句给人看的话，点名是哪一件；签名如实不变（引擎眼里的状态没变）。
+    /// 用一个同名目录模拟「删不掉」：remove_file 对目录报错。
+    #[test]
+    fn disabling_reports_when_the_deployed_file_cannot_be_removed() {
+        let dir = ext_test_dir("bundled-undeletable");
+        let approval = bundled_extension("hub-ext.tool-approval").unwrap();
+        std::fs::create_dir_all(dir.join(approval.rel_path)).unwrap();
+        assert_eq!(bundled_extension_state_tag_in(&dir), approval.id);
+        let reason = sync_extension_state(&dir, approval, false).unwrap_err();
+        assert!(
+            reason.contains(approval.display_name),
+            "要点名是哪一件：{reason}"
+        );
+        assert!(reason.contains("没删掉"), "{reason}");
+        assert!(reason.contains("下次启动会重试"), "{reason}");
+        assert_eq!(
+            bundled_extension_state_tag_in(&dir),
+            approval.id,
+            "文件还在，签名就该当它还装载着——不然旧进程不会被换掉"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 界面与命令行共用同一条「随包扩展不能卸载」的判据；不是随包扩展的不拦。
+    #[test]
+    fn removing_a_bundled_extension_is_refused_with_the_display_name() {
+        let reason = refuse_removing_bundled("html-preview").unwrap();
+        assert!(reason.contains("HTML 预览"));
+        assert!(reason.contains("不能卸载"));
+        assert!(refuse_removing_bundled("hub-ext.tool-approval").is_some());
+        assert!(refuse_removing_bundled("some-user-plugin").is_none());
+    }
+
+    /// 两条卸载路径（界面、命令行）都接到共用判据上；命令行启停随包扩展也当场对齐部署文件
+    /// （收口批二轮评审 P1-2：此前只堵了界面那一条）。读源码钉住接线。
+    #[test]
+    fn removal_and_cli_paths_are_wired_to_the_shared_predicates() {
+        let gui: &str = include_str!("commands/agents.rs");
+        let cli: &str = include_str!("cli/commands/plugins.rs");
+        for (name, src) in [
+            ("commands/agents.rs", gui),
+            ("cli/commands/plugins.rs", cli),
+        ] {
+            assert!(
+                src.contains("refuse_removing_bundled("),
+                "{name} 的卸载路径没走共用判据"
+            );
+        }
+        assert!(
+            cli.contains("sync_bundled_extension(id)"),
+            "命令行启停随包扩展没有当场对齐部署文件"
+        );
     }
 
     /// v0.9.5 需求5：自研扩展下线迁移——retire_extension 删文件 + 摘
@@ -710,7 +878,7 @@ mod tests {
         )
         .unwrap();
 
-        retire_extension(&dir, "extensions/x-retire.ts");
+        retire_extension(&dir, "extensions/x-retire.ts").unwrap();
         assert!(!dir.join("extensions/x-retire.ts").exists());
         let arr = settings_extensions(&dir);
         assert!(!arr.contains(&"extensions/x-retire.ts".to_string()));
@@ -724,7 +892,7 @@ mod tests {
             "npm:pi-subagents@0.72.0"
         );
         // 幂等：再次 retire 无副作用
-        retire_extension(&dir, "extensions/x-retire.ts");
+        retire_extension(&dir, "extensions/x-retire.ts").unwrap();
         assert!(settings_extensions(&dir).contains(&"extensions/keep.ts".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -69,7 +69,10 @@ pub(crate) fn plugin_list(state: tauri::State<'_, Mutex<AppState>>) -> PluginLis
 /// 迁移到可用项（GUI 反馈 3：禁用后全局选择面必须同步收口）。
 /// 需求7：工具插件装载快照（AppState.tool_plugins）随同一 plugins.json
 /// 启停集合同步重载。
-fn rebuild_registry(app: &tauri::AppHandle, state: &tauri::State<'_, Mutex<AppState>>) {
+fn rebuild_registry(
+    app: &tauri::AppHandle,
+    state: &tauri::State<'_, Mutex<AppState>>,
+) -> Vec<String> {
     // v0.8.1 M6：装载与探测预热在拿 AppState 锁**之前**完成——工具插件的
     // installed() 首次探测会同步 spawn where/--version，放锁内会阻塞所有命令。
     let disabled: std::collections::HashSet<String> = agent::plugin::load_plugin_config()
@@ -102,9 +105,10 @@ fn rebuild_registry(app: &tauri::AppHandle, state: &tauri::State<'_, Mutex<AppSt
     // [[adapt]] 关系表∪级联停用——索引层，失败不阻断装载）。
     crate::agent::extensions_db::sync_all();
     // v0.10.0 需求6-B：随包单文件扩展随启停对齐（关 = 删掉部署文件并摘注册，开 = 补装并注册）。
-    // 启用集在进程启动签名里（`process_config_tag`）：旧签名的空闲进程（含预连接池里的）在下次
-    // 发话时被换掉，新起的会话装载的就是现在的集合；正在跑的那一轮不受影响，到它结束才变。
-    crate::extension_deploy::sync_bundled_extensions();
+    // 引擎装载的是磁盘上的文件，所以启用集在进程启动签名里按文件算（`process_config_tag`）：
+    // 文件真动了签名才变，旧签名的空闲进程（含预连接池里的）在下次发话时被换掉，新起的会话
+    // 装载的就是现在的集合；正在跑的那一轮不受影响，到它结束才变。没对齐的那些原因返回给调用方。
+    crate::extension_deploy::sync_bundled_extensions()
 }
 
 /// 启停插件并热生效（core 插件拒绝；写 plugins.json 持久化；agent 与 tool
@@ -119,19 +123,28 @@ pub(crate) fn plugin_set_enabled(
     enabled: bool,
 ) -> Result<(), String> {
     agent::plugin::set_plugin_enabled(&plugin_id, enabled)?;
-    rebuild_registry(&app, &state);
+    let unsynced = rebuild_registry(&app, &state);
     agent::plugin::clear_pending_confirm_marker(&plugin_id);
     // v0.9.7 需求12：预连接插件开关联动（禁用即杀池/启用即重建）——非该
     // 插件的启停也可能间接影响（registry 重建），统一走一次联动（幂等）。
     let _ = with_app_state(&state, |s| {
         crate::preconnect::on_settings_changed(&s.registry)
     });
-    log::info!(
-        "[plugin] {} {}d (registry rebuilt)",
-        plugin_id,
-        if enabled { "enable" } else { "disable" }
-    );
-    Ok(())
+    if unsynced.is_empty() {
+        log::info!(
+            "[plugin] {} {}d (registry rebuilt)",
+            plugin_id,
+            if enabled { "enable" } else { "disable" }
+        );
+        Ok(())
+    } else {
+        // 账本已经记了、注册表也重建了，只是随包扩展部署到智能体目录的文件没对齐：
+        // 把后端的原因原样给界面（收口批二轮评审 P1-4——此前删文件失败是不出声的）
+        for reason in &unsynced {
+            log::warn!("[plugin] {plugin_id} 启停后随包扩展没对齐：{reason}");
+        }
+        Err(unsynced.join("；"))
+    }
 }
 
 /// 卸载 manifest 插件（删除其 toml 文件 + 清理启停配置 + 热重建）。
@@ -170,13 +183,10 @@ pub(crate) fn plugin_remove(
                 "Plugin {plugin_id} is a system plugin and cannot be removed"
             ));
         }
-        // v0.10.0 收口批（评审 P1）：随包扩展不能卸载——它的清单每次启动都会补回来，
-        // 而卸载会顺手清掉停用标记，等于把用户刚关掉的扩展悄悄打开。要停用请在插件中心关。
-        if let Some(ext) = crate::extension_deploy::bundled_extension(&plugin_id) {
-            return Err(format!(
-                "「{}」是随包扩展，不能卸载（可以在插件中心关闭）",
-                ext.display_name
-            ));
+        // v0.10.0 收口批（评审 P1）：随包扩展不能卸载——判据与命令行共用一份
+        // （它的清单每次启动都会补回来，而卸载会顺手清掉停用标记，等于把用户刚关掉的扩展悄悄打开）。
+        if let Some(reason) = crate::extension_deploy::refuse_removing_bundled(&plugin_id) {
+            return Err(reason);
         }
         descriptor
             .source_path
@@ -434,13 +444,26 @@ pub(crate) fn apply_turn_tool_set(
     message: &str,
     explicit: Option<Vec<String>>,
 ) {
-    let tool_ids = explicit.unwrap_or_else(|| {
-        resolve_tool_refs_from_message(message, || {
+    let tool_ids = match explicit {
+        None => resolve_tool_refs_from_message(message, || {
             let s = state.lock().unwrap_or_else(|e| e.into_inner());
             let tools = s.tool_plugins.lock().unwrap_or_else(|e| e.into_inner());
             session_tool_entries(&tools, &Default::default())
-        })
-    });
+        }),
+        // 编辑重发带着「编辑态保留的工具」：总闸关着的那一类此刻列不出来（服务条目已回收、小节不注入），
+        // 停用着的插件同理——和按文本解析走同一条清单，否则消息后面会挂一段空头的工具块（收口批二轮评审）。
+        Some(ids) if !ids.is_empty() => {
+            let s = state.lock().unwrap_or_else(|e| e.into_inner());
+            let tools = s.tool_plugins.lock().unwrap_or_else(|e| e.into_inner());
+            let listed: std::collections::HashSet<String> =
+                session_tool_entries(&tools, &Default::default())
+                    .into_iter()
+                    .map(|entry| entry.id)
+                    .collect();
+            ids.into_iter().filter(|id| listed.contains(id)).collect()
+        }
+        Some(ids) => ids,
+    };
     if let Err(e) = session_set_tools(session_id.to_string(), tool_ids) {
         log::warn!("[send_message] 写入会话工具集失败（本条消息工具不注入）: {e}");
     }

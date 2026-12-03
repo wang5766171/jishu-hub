@@ -659,10 +659,17 @@ export function PluginsPage({
           });
           if (!ok) return;
         }
-        await invokeCommand("plugin_set_enabled", {
-          pluginId: plugin.id,
-          enabled,
-        });
+        try {
+          await invokeCommand("plugin_set_enabled", {
+            pluginId: plugin.id,
+            enabled,
+          });
+        } catch (err) {
+          // 开关已经记下、只是随包扩展部署到智能体目录的文件没对齐（删不掉 / 写不上）：后端把原因报上来。
+          // 先把清单刷成真实状态（开关显示已记下的那一侧），再把原因给人看——withBusy 出错时不刷新。
+          await refresh();
+          throw err;
+        }
       });
     },
     [withBusy, confirmDialog, t],

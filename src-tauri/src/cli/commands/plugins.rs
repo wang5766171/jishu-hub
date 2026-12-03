@@ -867,6 +867,11 @@ fn remove(id: &str, ctx: &ExecutionContext) -> Result<(), CliError> {
             return Ok(());
         }
     };
+    // 随包扩展拒绝（v0.10.0 收口批，与 GUI plugin_remove 同一个判据）：它的清单每次启动都会
+    // 补回来，而下面「清 disabled 引用」会把用户刚关掉的它悄悄打开。
+    if let Some(reason) = crate::extension_deploy::refuse_removing_bundled(id) {
+        return Err(CliError::InvalidArg(reason));
+    }
     // 系统插件拒绝（v0.9.0 需求1 二期，与 GUI plugin_remove 同规则）：
     // 随包分发、启动幂等重部署——卸载是无操作。
     if agent::plugin::is_system_plugin(id) {
@@ -927,6 +932,13 @@ fn set_enabled(id: &str, enabled: bool, ctx: &ExecutionContext) -> Result<(), Cl
     // 由 GUI 确认卡轮询感知；GUI 点「同步」时 plugin_reload 落档刷新并消费
     // 标记。多条改动累积（读改写数组），GUI 一次轮询全量取走。
     record_cli_plugin_change(id, if enabled { "enable" } else { "disable" });
+    // v0.10.0 收口批（二轮评审 P1-2）：随包扩展的「关 = 删掉部署到智能体扩展目录的文件」在命令行
+    // 也要当场落地——只写账本的话引擎照样装载，要等界面点「同步」或下次启动才真关。
+    if crate::extension_deploy::bundled_extension(id).is_some() {
+        if let Err(reason) = crate::extension_deploy::sync_bundled_extension(id) {
+            eprintln!("warn: {reason}");
+        }
+    }
     if ctx.json {
         println!("{}", serde_json::json!({"id": id, "enabled": enabled}));
     } else {

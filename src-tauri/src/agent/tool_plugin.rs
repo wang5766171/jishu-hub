@@ -268,11 +268,7 @@ pub fn render_tool_block(plugins: &[&ToolPlugin]) -> String {
 /// [`render_tool_block`] 的本体：MCP 小节只在 MCP 解析器开着时写，技能小节只在技能解析器开着时写
 /// （关着的时候服务条目 / 技能文件已经回收，写了智能体也用不上）。
 pub fn render_tool_block_with(plugins: &[&ToolPlugin], switches: &ResolverSwitches) -> String {
-    let mut out = String::new();
-    out.push_str(super::internal_prompts::TOOL_BLOCK_OPEN);
-    out.push('\n');
-    out.push_str(&super::internal_prompts::PROMPT_TOOL_HEADER.body());
-    out.push('\n');
+    let mut body = String::new();
     for plugin in plugins {
         // v0.9.4 需求3 补口：目录形式 skill 骨架（plugin.toml 剥离 [skill]
         // 段，能力声明在插件目录 skills/<name>/SKILL.md）凭目录源参与注入
@@ -286,13 +282,12 @@ pub fn render_tool_block_with(plugins: &[&ToolPlugin], switches: &ResolverSwitch
         let skill_decl = plugin.file.skill.as_ref();
         let has_skill = switches.skill && (skill_decl.is_some() || !dir_skills.is_empty());
         let has_mcp = switches.mcp && plugin.file.mcp.is_some();
-        // M3 → v0.9.0 需求2 接线：注入参与判定收敛到 adaptive 引擎
-        //（participates_in_injection = 有 [tool]/[mcp]/[skill] 段；PiOnly
-        // 形态走 pi 扩展部署管线，不进 prompt 注入——跳过而非 panic）。
-        // 总闸关着的那类小节不算「有段」：一件插件只剩被关的小节时整件跳过。
-        if !super::adaptive::participates_in_injection(&plugin.file) && !has_skill {
+        // 一件插件此刻没有可写的小节 → 整件跳过：PiOnly 形态（没有 [tool]/[mcp]/[skill] 段，只走 pi 扩展
+        // 部署管线，不进 prompt 注入——跳过而非 panic），或者它有的那几类小节此刻都被总闸关着。
+        let participates = super::adaptive::participates_in_injection(&plugin.file);
+        if (!participates && !has_skill) || (plugin.file.tool.is_none() && !has_mcp && !has_skill) {
             log::debug!(
-                "[tool-plugin] skip {} in prompt injection (no [tool]/[mcp]/[skill] section)",
+                "[tool-plugin] skip {} in prompt injection (nothing to inject)",
                 plugin.id()
             );
             continue;
@@ -301,32 +296,32 @@ pub fn render_tool_block_with(plugins: &[&ToolPlugin], switches: &ResolverSwitch
         // 性可用与选择无关——MCP 经 jishu-hub 常驻通道，skill 已分发到 agent
         // skill 目录）。header 形态沿用 `## id — desc`（tool_ids 快照兼容）。
         if has_mcp {
-            out.push_str(&format!("\n## {} — MCP 服务\n", plugin.file.info.id));
+            body.push_str(&format!("\n## {} — MCP 服务\n", plugin.file.info.id));
             // 三轮评审 C15：小节正文迁入 prompts/mcp-section.md（话术三件套
             // 纪律：改话术 = 改文件 + 版本号 +1 + CHANGELOG 台账；同批修正
             // 「为名干」笔误）。
-            out.push_str(
+            body.push_str(
                 &crate::agent::internal_prompts::PROMPT_MCP_SECTION
                     .body()
                     .replace("{{display_name}}", &plugin.file.info.display_name)
                     .replace("{{plugin_id}}", &plugin.file.info.id),
             );
-            out.push('\n');
+            body.push('\n');
         }
         // v0.9.1 需求9：[skill] 单/双形态共用小节——单数沿用插件 id 名，
         // 多 skill 逐项列出（部署名 `<pid>__<name>`）。
         if has_skill {
-            out.push_str(&format!("\n## {} — Skill\n", plugin.file.info.id));
+            body.push_str(&format!("\n## {} — Skill\n", plugin.file.info.id));
             match plugin.file.skill.as_ref() {
                 Some(schema::SkillDecl::One(skill)) => {
-                    out.push_str(&format!(
+                    body.push_str(&format!(
                         "本会话启用了 skill「{}」：{}\n（skill 文件已在你可访问的 skill 目录中，按 skill 名即可使用。）\n",
                         plugin.file.info.id, skill.description
                     ));
                 }
                 Some(schema::SkillDecl::Many(entries)) => {
                     for e in entries {
-                        out.push_str(&format!(
+                        body.push_str(&format!(
                             "本会话启用了 skill「{}」：{}\n（skill 文件已在你可访问的 skill 目录中，按 skill 名即可使用。）\n",
                             super::skill_deploy::skill_dir_name(&plugin.file.info.id, &e.name),
                             e.description
@@ -338,7 +333,7 @@ pub fn render_tool_block_with(plugins: &[&ToolPlugin], switches: &ResolverSwitch
             // v0.9.4 需求3：目录形式 skill 骨架逐项小节（同 [[skill]] 多项
             // 形态的口径，部署名即 dir_name = `<pid>__<name>`）。
             for d in &dir_skills {
-                out.push_str(&format!(
+                body.push_str(&format!(
                     "本会话启用了 skill「{}」：{}\n（skill 文件已在你可访问的 skill 目录中，按 skill 名即可使用。）\n",
                     d.dir_name, d.description
                 ));
@@ -347,25 +342,36 @@ pub fn render_tool_block_with(plugins: &[&ToolPlugin], switches: &ResolverSwitch
         let Some(tool) = plugin.file.tool.as_ref() else {
             continue;
         };
-        out.push_str(&format!(
+        body.push_str(&format!(
             "\n## {} — {}\n",
             plugin.file.info.id, tool.description
         ));
-        out.push_str(&format!("用法: {}\n", tool.usage));
+        body.push_str(&format!("用法: {}\n", tool.usage));
         let status: &str = if plugin.installed() {
             "状态: 命令已安装，可直接执行"
         } else {
             "状态: 命令未检测到——按描述用等效 shell 方式实现，不要按插件名调用"
         };
-        out.push_str(status);
-        out.push('\n');
+        body.push_str(status);
+        body.push('\n');
         if let Some(example) = &tool.example {
-            out.push_str(&format!("示例: {example}\n"));
+            body.push_str(&format!("示例: {example}\n"));
         }
         if let Some(notes) = &tool.notes {
-            out.push_str(&format!("注意: {notes}\n"));
+            body.push_str(&format!("注意: {notes}\n"));
         }
     }
+    // 一段小节都没有（总闸关着、或勾选的件只剩被关的小节）：不挂空头的「本会话启用了以下工具插件」
+    //（收口批二轮评审）。调用方据此判空，消息原样返回。
+    if body.trim().is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str(super::internal_prompts::TOOL_BLOCK_OPEN);
+    out.push('\n');
+    out.push_str(&super::internal_prompts::PROMPT_TOOL_HEADER.body());
+    out.push('\n');
+    out.push_str(&body);
     out.push_str(super::internal_prompts::TOOL_BLOCK_CLOSE);
     out
 }
@@ -738,6 +744,17 @@ usage = "u"
             skill_off.contains("## mcp-x — MCP 服务"),
             "MCP 总闸开着：照写"
         );
+
+        // 收口批二轮评审：勾选的件只剩被总闸关掉的小节 → 一段都不写，也不挂空头的
+        //「本会话启用了以下工具插件」（此前块里只有头话术和标记）。
+        let all_off = render_tool_block_with(
+            &[&mcp_plugin, &skill_plugin],
+            &ResolverSwitches {
+                mcp: false,
+                skill: false,
+            },
+        );
+        assert!(all_off.is_empty(), "没有小节就不该有块：{all_off:?}");
 
         // 对照：带 [tool] 段的插件，总闸只关掉对应的小节，工具小节照写。
         let both = tool_plugin("both", "d", "u", None, None);
