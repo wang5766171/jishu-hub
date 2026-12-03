@@ -94,6 +94,28 @@ describe("插件中心 · 内置扩展可关（需求6 第 2 条）", () => {
     expect(within(cardOf("CLI 指南")).getByRole("switch")).toBeTruthy();
   });
 
+  it("CU-11a2 「HTML 预览」是随包件（后端没给 system 标记）：卡上同样不给卸载 / 编辑；用户自己的工具插件照旧有——收口批 评审 R-D P1-4", async () => {
+    // 卸载它 = 清单下次启动又补回来，还顺手清掉停用标记（把用户刚关掉的它悄悄打开）
+    const preview = {
+      ...BUNDLED,
+      id: "html-preview",
+      display_name: "HTML 预览",
+      description: "把会话里产出的 HTML 直接画出来",
+      system: false,
+      has_pi_extension: false,
+    };
+    const mine = { ...preview, id: "my-tool", display_name: "我的工具", description: "自己装的工具" };
+    setup([preview, mine]);
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    await screen.findByText("我的工具");
+    expect(within(cardOf("HTML 预览")).queryByRole("button", { name: /卸载|编辑|删除/ })).toBeNull();
+    expect(within(cardOf("我的工具")).getByRole("button", { name: /卸载|plugins\.remove/ })).toBeTruthy();
+  });
+
   it("CU-11b 关安全类（工具审批）→ 先弹风险确认；取消不发；确认后才关", async () => {
     setup([BUNDLED]);
     await openPage();

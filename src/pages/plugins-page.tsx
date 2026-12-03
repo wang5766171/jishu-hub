@@ -912,12 +912,15 @@ export function PluginsPage({
   /** v0.9.3 需求11：插件卡片（workbuddy 风格紧凑卡）——图标+名称+开关一行，
    * 徽章与元信息两行内收敛，动作按钮底部一行；网格自适应列数铺满区域。 */
   const renderCard = (plugin: PluginDescriptor) => {
-        const busy = busyIds.has(plugin.id);
-        const installing = installingIds.has(plugin.id);
-        // 需求5：健康状态 join（内置与 manifest 插件的安装检测承接）。
-        const status = agents.find((a) => a.id === plugin.id);
-        const installed = status?.health?.installed ?? null;
-        const cliVersion = status?.health?.version ?? null;
+    const busy = busyIds.has(plugin.id);
+    const installing = installingIds.has(plugin.id);
+    // 需求5：健康状态 join（内置与 manifest 插件的安装检测承接）。
+    const status = agents.find((a) => a.id === plugin.id);
+    const installed = status?.health?.installed ?? null;
+    const cliVersion = status?.health?.version ?? null;
+    // 系统件和随包补充表里的件不给「编辑文件 / 卸载」：清单每次启动都补回来，卸载还会顺手清掉
+    // 停用标记（收口批 评审 R-D P1-4）。
+    const canRemove = !plugin.system && !HUB_SHIPPED_EXTRA.has(plugin.id);
         return (
           <div
             key={plugin.id}
@@ -1248,8 +1251,11 @@ export function PluginsPage({
               {/* v0.9.0 需求1 二期：系统插件隐藏编辑/卸载（随包分发、启动
                * 幂等重部署——编辑会被覆盖，卸载是无操作）。
                * 需求14 M4（G9 全类型可编辑）：组合/混合件编辑铅笔直达详情
-               * 「源码」tab（可编辑保存）；A 家族维持表单向导编辑模式。 */}
-              {!plugin.system && (plugin.kind === "manifest" || plugin.kind === "tool") && (
+               * 「源码」tab（可编辑保存）；A 家族维持表单向导编辑模式。
+               * v0.10.0 收口批（评审 R-D P1-4）：随包补充表里的件同样不给——「HTML 预览」
+               * 的清单每次启动补回来，卸载还会顺手清掉停用标记，等于把用户刚关掉的它悄悄打开
+               * （后端 plugin_remove 也拒；这里是不给它露出来）。 */}
+              {canRemove && (plugin.kind === "manifest" || plugin.kind === "tool") && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -1280,7 +1286,7 @@ export function PluginsPage({
                   <Pencil className="h-3 w-3" />
                 </Button>
               )}
-              {(plugin.composed && !plugin.system) || (!plugin.system && (plugin.kind === "manifest" || plugin.kind === "tool")) ? (
+              {canRemove && (plugin.composed || plugin.kind === "manifest" || plugin.kind === "tool") ? (
                 <Button
                   variant="ghost"
                   size="icon"
