@@ -190,6 +190,73 @@ struct RuntimeRecord {
     /// 路径文本的文件」，subagent import 即 Cannot find package）。
     #[serde(default)]
     healed: bool,
+    /// 需求8 装包后反馈（第二个，2026-12-03 晚）：运行时包的内容指纹。同一个
+    /// pi 版本重新打包（例如 zip 白名单补文件）时版本号不变、内容变了——只比
+    /// 版本号的话已装了坏包的机器永远修不好。指纹对不上就重装一次。
+    /// 旧记录没有这一项：视为「内容未知」→ 重装一次（资源 zip 找得到时）。
+    #[serde(default)]
+    fingerprint: Option<u64>,
+}
+
+/// 当前进程用到的资源 zip 的内容指纹（`None` = 还没算 / 找不到资源 zip）。
+/// 只算一次：资源在进程生命周期内不会变。
+static RUNTIME_FINGERPRINT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+
+/// 运行时包内容指纹：对 zip 中央目录每个条目的「名字 / 大小 / CRC32」做
+/// FNV-1a 64。不读文件体（268 MB），毫秒级；内容变 → CRC 变 → 指纹变；同内容
+/// 重压 → 指纹不变（pack-pi 每次构建都重压 zip，mtime / 整包哈希每次都不同，
+/// 不能当指纹）。FNV 的参数写死，不依赖标准库哈希的内部实现。
+pub(crate) fn runtime_fingerprint(zip_path: &Path) -> Option<u64> {
+    let file = std::fs::File::open(zip_path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let feed = |bytes: &[u8], hash: &mut u64| {
+        for &byte in bytes {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).ok()?;
+        feed(entry.name().as_bytes(), &mut hash);
+        feed(&entry.size().to_le_bytes(), &mut hash);
+        feed(&entry.crc32().to_le_bytes(), &mut hash);
+    }
+    Some(hash)
+}
+
+/// 把 zip 的指纹记进进程缓存（已算过就不重复）。
+pub(crate) fn cache_fingerprint_for_zip(zip_path: &Path) {
+    if RUNTIME_FINGERPRINT.get().is_some_and(Option::is_some) {
+        return;
+    }
+    let _ = RUNTIME_FINGERPRINT.set(runtime_fingerprint(zip_path));
+}
+
+fn cache_fingerprint(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        if let Ok(zip_path) = bundled_runtime_zip(&resource_dir) {
+            cache_fingerprint_for_zip(&zip_path);
+        }
+    }
+}
+
+/// 记录与「当前这版运行时包」是否一致。指纹未知（资源 zip 找不到——开发态可能
+/// 没有 resources）时退回只比版本；已知时必须版本与指纹都对（旧记录无指纹 →
+/// 不一致，触发一次重装）。
+fn runtime_up_to_date_with(record: &RuntimeRecord, current: Option<u64>) -> bool {
+    if record.version != crate::agent::jishu_self::PI_AGENT_VERSION {
+        return false;
+    }
+    match current {
+        Some(current) => record.fingerprint == Some(current),
+        None => true,
+    }
+}
+
+fn runtime_up_to_date(record: &RuntimeRecord) -> bool {
+    runtime_up_to_date_with(record, RUNTIME_FINGERPRINT.get().copied().flatten())
 }
 
 /// `~/.jishu-agent/agent-runtime.json`（记录文件在 agent 根，卸载器不碰——
@@ -201,11 +268,11 @@ pub(crate) fn runtime_record_path() -> Option<PathBuf> {
 }
 
 /// 读取记录版本；文件不存在/损坏一律视为「无记录」（触发重装）。
-pub(crate) fn read_recorded_version(record_path: &Path) -> Option<String> {
+/// 读整条记录；文件不存在/损坏一律视为「无记录」（触发重装）。
+fn read_record(record_path: &Path) -> Option<RuntimeRecord> {
     std::fs::read_to_string(record_path)
         .ok()
         .and_then(|c| serde_json::from_str::<RuntimeRecord>(&c).ok())
-        .map(|r| r.version)
 }
 
 /// 需求8 修复A：一次性本地 heal——record 未标记 healed 时修复 zip 链路写坏的
@@ -232,7 +299,7 @@ fn heal_once_if_needed(record_path: &Path) {
             healed_record.healed = true;
             if let Ok(body) = serde_json::to_string_pretty(&healed_record) {
                 // 评审 P2-⑨：记录文件原子写（tempfile 替换）——崩溃窗口不落
-                // 半截 JSON（半截记录会被 read_recorded_version 判损坏触发
+                // 半截 JSON（半截记录会被 read_record 判损坏触发
                 // 不必要的整包重装）。
                 let _ = crate::util::atomic_write(record_path, body.as_bytes());
             }
@@ -243,13 +310,17 @@ fn heal_once_if_needed(record_path: &Path) {
 
 /// 需求8 修复A：写记录（含 healed 标志）——安装完成后 heal 过即置 true，
 /// Ready 路径不再重复 heal。评审 P2-⑨：原子写（tempfile 替换）。
-fn write_record(record_path: &Path, version: &str, healed: bool) -> Result<(), String> {
+/// 写记录（含 healed 标志与运行时包指纹）。三条安装链路（启动钩子 / 手动
+/// 入口 / `--install-agent` CLI）都经这里，免得某一条写出缺字段的记录、下次
+/// 启动又因指纹缺失重装一遍。
+pub(crate) fn write_record(record_path: &Path, healed: bool) -> Result<(), String> {
     if let Some(parent) = record_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create record dir: {e}"))?;
     }
     let body = serde_json::to_string_pretty(&RuntimeRecord {
-        version: version.to_string(),
+        version: crate::agent::jishu_self::PI_AGENT_VERSION.to_string(),
         healed,
+        fingerprint: RUNTIME_FINGERPRINT.get().copied().flatten(),
     })
     .map_err(|e| e.to_string())?;
     crate::util::atomic_write(record_path, body.as_bytes())
@@ -336,8 +407,12 @@ pub(crate) async fn ensure_agent_runtime(
 ) -> Result<AgentRuntimeState, String> {
     let record_path =
         runtime_record_path().ok_or_else(|| "cannot resolve ~/.jishu-agent".to_string())?;
-    let recorded = read_recorded_version(&record_path);
-    if recorded.as_deref() == Some(crate::agent::jishu_self::PI_AGENT_VERSION) {
+    // 需求8 装包后反馈：先算这版运行时包的指纹（毫秒级，只算一次）——记录里
+    // 的指纹对不上（含旧记录没有指纹）同样要走一遍安装。
+    cache_fingerprint(app);
+    let record = read_record(&record_path);
+    let recorded = record.as_ref().map(|r| r.version.clone());
+    if record.as_ref().is_some_and(runtime_up_to_date) {
         // 需求8 修复A：Ready 秒进不重装 → 存量机器的坏 workspace 链接只能
         // 在这里一次性自愈（详见 heal_once_if_needed）。
         heal_once_if_needed(&record_path);
@@ -441,11 +516,7 @@ async fn install_runtime_locked(
             false
         }
     };
-    write_record(
-        record_path,
-        crate::agent::jishu_self::PI_AGENT_VERSION,
-        healed,
-    )?;
+    write_record(record_path, healed)?;
     // 需求9 #7：安装完成后立即重探 agent 健康——安装窗口内（packages 已
     // rename 进 backup、复制未完）前端 AgentProvider 的 probe 可能把
     // installed=false 写进缓存且此后无人刷新（0.9.6→0.9.7 卸载重装后恒显
@@ -470,11 +541,12 @@ async fn install_runtime_locked(
 
 /// 当前状态推导（T4 `agent_runtime_status` 与前端横幅共用口径）。
 pub(crate) fn current_state() -> AgentRuntimeState {
-    let recorded = runtime_record_path().and_then(|p| read_recorded_version(&p));
+    let record = runtime_record_path().and_then(|p| read_record(&p));
+    let recorded = record.as_ref().map(|r| r.version.clone());
     if INIT_IN_PROGRESS.load(Ordering::SeqCst) {
         return AgentRuntimeState::InitRunning { recorded };
     }
-    if recorded.as_deref() == Some(crate::agent::jishu_self::PI_AGENT_VERSION) {
+    if record.as_ref().is_some_and(runtime_up_to_date) {
         AgentRuntimeState::Ready
     } else {
         AgentRuntimeState::Mismatch { recorded }
@@ -494,12 +566,18 @@ pub(crate) fn extract_bundled_runtime_for_manual_install(
         .resource_dir()
         .map_err(|e| format!("resolve resource dir: {e}"))?;
     let zip_path = bundled_runtime_zip(&resource_dir)?;
+    // 需求8 装包后反馈：这条链路装完也要写带指纹的记录，先把指纹算出来。
+    cache_fingerprint_for_zip(&zip_path);
     extract_zip_to_temp(&zip_path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_recorded_version(record_path: &Path) -> Option<String> {
+        read_record(record_path).map(|r| r.version)
+    }
 
     #[test]
     fn record_roundtrip_and_missing_file() {
@@ -508,21 +586,82 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let record = dir.join("nested").join("agent-runtime.json");
         assert_eq!(read_recorded_version(&record), None);
-        write_record(&record, "1.5.0-15", false).unwrap();
-        assert_eq!(read_recorded_version(&record).as_deref(), Some("1.5.0-15"));
+        let expected = crate::agent::jishu_self::PI_AGENT_VERSION;
+        write_record(&record, false).unwrap();
+        assert_eq!(read_recorded_version(&record).as_deref(), Some(expected));
         // 需求8 修复A：healed 标志 round-trip + 旧格式（无 healed）兼容读取。
-        write_record(&record, "1.5.0-15", true).unwrap();
+        write_record(&record, true).unwrap();
         let body = std::fs::read_to_string(&record).unwrap();
         assert!(body.contains("\"healed\": true"), "healed 应落盘: {body}");
+        // 需求8 装包后反馈：指纹字段随记录落盘（测试进程没算过指纹 → null）。
+        let parsed = read_record(&record).unwrap();
+        assert!(body.contains("\"fingerprint\""), "fingerprint 键应落盘: {body}");
+        assert!(parsed.fingerprint.is_none());
         let legacy =
-            serde_json::to_string_pretty(&serde_json::json!({"version": "1.5.0-15"})).unwrap();
+            serde_json::to_string_pretty(&serde_json::json!({"version": expected})).unwrap();
         std::fs::write(&record, legacy).unwrap();
         assert_eq!(
             read_recorded_version(&record).as_deref(),
-            Some("1.5.0-15"),
+            Some(expected),
             "旧格式记录（无 healed 字段）应正常读出版本"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 需求8 装包后反馈：指纹只看内容（条目名 / 大小 / CRC），不看时间戳——
+    /// pack-pi 每次构建都重压 zip，同内容的两份 zip 指纹必须相同；内容变了才变；
+    /// 不是 zip 的文件算不出指纹。
+    #[test]
+    fn runtime_fingerprint_tracks_content_not_timestamps() {
+        let dir = std::env::temp_dir().join(format!("jishu-fp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |name: &str, second: &[u8]| {
+            let path = dir.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options: zip::write::SimpleFileOptions = Default::default();
+            writer.start_file("packages/coding-agent/package.json", options).unwrap();
+            std::io::Write::write_all(&mut writer, b"{}").unwrap();
+            writer.start_file("bin/node.exe", options).unwrap();
+            std::io::Write::write_all(&mut writer, second).unwrap();
+            writer.finish().unwrap();
+            path
+        };
+        let a = make("a.zip", b"node-a");
+        let b = make("b.zip", b"node-a");
+        let c = make("c.zip", b"node-b");
+        let (fa, fb, fc) = (
+            runtime_fingerprint(&a),
+            runtime_fingerprint(&b),
+            runtime_fingerprint(&c),
+        );
+        assert_eq!(fa, fb, "同内容的 zip 指纹应相同");
+        assert_ne!(fa, fc, "内容变了指纹应变");
+        let plain = dir.join("plain.txt");
+        std::fs::write(&plain, b"not a zip").unwrap();
+        assert_eq!(runtime_fingerprint(&plain), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 需求8 装包后反馈：记录与当前运行时包是否一致——版本与指纹都对才算一致；
+    /// 旧记录没有指纹、而当前指纹已知 → 不一致（重装一次把坏包修好）；指纹
+    /// 未知（开发态没有资源 zip）→ 只比版本。
+    #[test]
+    fn up_to_date_requires_version_and_fingerprint() {
+        let version = || crate::agent::jishu_self::PI_AGENT_VERSION.to_string();
+        let rec = |version: String, fingerprint: Option<u64>| RuntimeRecord {
+            version,
+            healed: true,
+            fingerprint,
+        };
+        // 指纹未知：只比版本
+        assert!(runtime_up_to_date_with(&rec(version(), None), None));
+        assert!(!runtime_up_to_date_with(&rec("1.0.0".into(), None), None));
+        // 指纹已知：旧记录无指纹 → 不一致；对上才一致
+        assert!(!runtime_up_to_date_with(&rec(version(), None), Some(7)));
+        assert!(runtime_up_to_date_with(&rec(version(), Some(7)), Some(7)));
+        assert!(!runtime_up_to_date_with(&rec(version(), Some(8)), Some(7)));
+        assert!(!runtime_up_to_date_with(&rec("1.0.0".into(), Some(7)), Some(7)));
     }
 
     #[test]

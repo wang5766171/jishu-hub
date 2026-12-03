@@ -302,14 +302,14 @@ async fn install_internal_jishu_agent(app: tauri::AppHandle) -> Result<String, S
         Err(e) => summary = format!("{summary}\npi extensions install skipped: {e}"),
     }
     // v0.9.7 需求1：手动安装成功即写版本记录（状态命令立刻 Ready）。
+    // 需求8 装包后反馈：与启动钩子 / CLI 共用写记录（带 healed 与运行时包指纹），
+    // 先把这次用的 zip 的指纹算出来，否则写出的记录缺指纹、下次启动又重装。
     if let Some(record) = crate::agent_runtime_init::runtime_record_path() {
-        if let Err(e) = std::fs::write(
-            &record,
-            serde_json::to_string_pretty(&serde_json::json!({
-                "version": crate::agent::jishu_self::PI_AGENT_VERSION
-            }))
-            .unwrap_or_default(),
-        ) {
+        let healed = record
+            .parent()
+            .and_then(|dir| heal_workspace_links(dir).ok())
+            .is_some();
+        if let Err(e) = crate::agent_runtime_init::write_record(&record, healed) {
             summary = format!("{summary}\nwrite runtime record failed: {e}");
         }
     }
@@ -536,19 +536,16 @@ pub fn run_install_agent_cli() -> i32 {
             }
             // v0.9.7 需求1：写版本记录（与 GUI 链路一致）。
             // 需求8 修复A：写记录前 heal 一次（老 zip 兜底），healed 落盘。
+            // 需求8 装包后反馈：记录带运行时包指纹（先把这次用的 zip 的指纹算出来）。
+            crate::agent_runtime_init::cache_fingerprint_for_zip(&zip_path);
             if let Some(record) = crate::agent_runtime_init::runtime_record_path() {
                 let healed = record
                     .parent()
                     .and_then(|dir| heal_workspace_links(dir).ok())
                     .is_some();
-                let _ = std::fs::write(
-                    &record,
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "version": crate::agent::jishu_self::PI_AGENT_VERSION,
-                        "healed": healed,
-                    }))
-                    .unwrap_or_default(),
-                );
+                if let Err(e) = crate::agent_runtime_init::write_record(&record, healed) {
+                    eprintln!("[install-agent] write runtime record failed: {e}");
+                }
             }
             0
         }
@@ -892,6 +889,60 @@ mod tests {
             crate::agent::jishu_self::PI_AGENT_VERSION
         );
         eprintln!("[CF-11] installed cli --version: {text}");
+
+        // 需求8 装包后反馈（第二个，2026-12-03 晚）：装好的 pi 必须还是 jishu 的身份。
+        // 用一个假提供方验证：`--list-models` 列得出它，说明 pi 读的是我们指定的配置
+        // 目录——`JISHU_CODING_AGENT_DIR` 只在 jishu 身份下生效；zip 白名单漏了
+        // `packages/coding-agent/package.json` 时身份会回落成上游 pi，改读 ~/.pi/agent，
+        // hub 传的 --provider 就「Unknown provider」（08:23 / 08:56 两个包就是这么坏的）。
+        let cli = target
+            .join("packages")
+            .join("coding-agent")
+            .join("dist")
+            .join("bundle")
+            .join("cli.js");
+        assert!(
+            target
+                .join("packages")
+                .join("coding-agent")
+                .join("package.json")
+                .is_file(),
+            "装好的运行时必须带 packages/coding-agent/package.json（pi 靠它认身份）"
+        );
+        std::fs::write(
+            agent_dir.join("models.json"),
+            serde_json::json!({
+                "providers": { "zipcheck": {
+                    "baseUrl": "http://127.0.0.1:9/",
+                    "apiKey": "zipcheck-key",
+                    "api": "anthropic-messages",
+                    "authHeader": false,
+                    "models": [{
+                        "id": "zipcheck-model", "name": "Zipcheck model", "reasoning": false,
+                        "input": ["text"],
+                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                        "contextWindow": 128000, "maxTokens": 8192
+                    }]
+                }}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut listed = std::process::Command::new(&node);
+        listed
+            .arg(&cli)
+            .args(["--list-models"])
+            .env("JISHU_CODING_AGENT_DIR", &agent_dir)
+            .env("PI_SKIP_VERSION_CHECK", "1")
+            .env("PI_OFFLINE", "1");
+        let out = listed.output().unwrap();
+        let listed_text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && listed_text.contains("zipcheck") && listed_text.contains("zipcheck-model"),
+            "装好的 pi 应列出假提供方（身份应是 jishu、读指定目录）\nstdout: {listed_text}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        eprintln!("[CF-11] installed cli --list-models lists zipcheck/zipcheck-model");
 
         drop(running);
         assert_eq!(sweep_until(&target, 1), 1);

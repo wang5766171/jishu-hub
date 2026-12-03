@@ -341,6 +341,19 @@ console.log("Packing pi-runtime.zip...");
 await packRuntimeZip(piBundle, piRuntimeZip, keepPackages);
 console.log(`pi-runtime.zip ready: ${statSync(piRuntimeZip).size} bytes`);
 
+// v0.10.0 需求8 装包后反馈（2026-12-03）：zip 是白名单打包，内容 ≠ pi-bundle 目录，
+// 而 pi 升级时的握手 / 模型验证都是在 pi-bundle 目录上做的——白名单漏了
+// `packages/coding-agent/package.json`，用户机器上 pi 丢身份、引擎启动即退，打包链上
+// 没有任何一步能发现。打完 zip 只认解压后的副本：拉起来、列模型、RPC 握手，不过就失败。
+const { verifyPiRuntimeZip } = await import("./verify-pi-runtime-zip.mjs");
+try {
+  await verifyPiRuntimeZip(piRuntimeZip);
+} catch (error) {
+  console.error(`\n[pack-pi] FAILED: pi-runtime.zip 解压冒烟没过——${error instanceof Error ? error.message : error}`);
+  console.error("[pack-pi] 缺的文件补进 packRuntimeZip 的 patterns；pi-bundle 不会被打进安装包。");
+  process.exit(1);
+}
+
 console.log("pi-bundle preparation complete!");
 
 // v0.9.7 需求1 T1 + 反馈二轮：pi-bundle → pi-runtime.zip（**store 级=纯容器**）。
@@ -363,6 +376,12 @@ async function packRuntimeZip(bundleDir, zipPath, keepPackages) {
     "bin/**",
     "package.json",
     "packages/coding-agent/dist/**",
+    // v0.10.0 需求8 装包后反馈：pi 自身的清单必须在 dist 旁边——启动时 config.ts 按
+    // `findNodePackageDir(__dirname)` 往上找 package.json 读 piConfig（jishu 身份、
+    // .jishu-agent 配置目录）。缺了它就找到仓库根的 pi-monorepo，身份回落成上游 pi，
+    // 改读 ~/.pi/agent，hub 传的 --provider 于是「Unknown provider」。1.5.0 的 bundle
+    // 把这份内容内联了，1.7.0 改成运行时读文件，白名单从那时起就缺这一项。
+    "packages/coding-agent/package.json",
     "packages/ai/dist/providers/data/**",
     ...[...keepPackages].map((p) => `node_modules/${p}/**`),
   ];
