@@ -67,18 +67,23 @@ async function resolveSessionByMark(ctx, shortId, needle, sinceMs, budgetMs = 30
  * 侧栏里找到 needle 这一个会话并点开。行的身份只认点开之后：会话头的 8 位短号对得上，且页面上看得到
  * 这条会话独有的一段文字（相近时间建的会话短号会重复）。返回行号，找不到返回 -1。
  */
-async function openSessionRowByNeedle(ctx, shortId, needle, { limit = 8 } = {}) {
+async function openSessionRowByNeedle(ctx, shortId, needle, { limit = 8, trace } = {}) {
   const { app, page } = ctx;
   const rows = sidebarRows(app);
+  // 刚切项目时清单还在加载：等它出来再数——否则数到 0 行，一行没点就返回「没找到」
+  await rows.first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
   const total = await rows.count();
   for (let i = 0; i < Math.min(total, limit); i++) {
     await rows.nth(i).click();
     for (let k = 0; k < 16; k++) {
-      if ((await app.sessionHeader())?.id === shortId) {
+      const head = await app.sessionHeader();
+      if (head?.id === shortId) {
         const seen = await page.evaluate((n) => (document.body.innerText || "").includes(n), needle);
         if (seen) return i;
+        trace?.push(`${i}:短号对上、独有文字没见到`);
         break;
       }
+      if (k === 15) trace?.push(`${i}:会话头 ${head?.id ?? "(无)"}`);
       await sleep(250);
     }
   }
@@ -301,6 +306,9 @@ const thinkingLabel = async (page) =>
 /** 两步小任务（一次性项目里建两个文件）。 */
 const smallGoal = (proj) =>
   `只在项目「${proj.name}」里操作（项目根目录：${proj.dir}）。第一步：用写文件工具创建 a.txt，内容一行 a。第二步：用写文件工具创建 b.txt，内容一行 b。两步都做完就结束，不要调用别的工具，不要向我提问。`;
+/** 托盘用例的任务：第一步故意跑满一分钟（远低于「疑似卡住」默认的 10 分钟），好让窗口在它跑的时候缩进托盘；第二步必须等第一步结束。 */
+const trayGoal = (proj) =>
+  `只在项目「${proj.name}」里操作（项目根目录：${proj.dir}）。两步，第二步必须等第一步结束后才做。第一步：用 powershell 工具前台执行 Start-Sleep -Seconds 60，等它自己返回（不要放后台、不要设超时、不要换命令）。第二步：命令结束后用写文件工具创建 a.txt，内容一行 a。两步都做完就结束，不要调用别的工具，不要向我提问。`;
 
 /** 一次性项目：经「手动添加清单」那条路登记（add_project——理由见文件头）。项目留着不删（用户裁决：测试数据不要清理）。 */
 async function registerQuickProject(ctx, prefix) {
@@ -361,17 +369,25 @@ async function waitOutputFlowing(ctx, budgetMs) {
   return { flowing: false, chars: Math.max(last, 0), waitedMs: budgetMs };
 }
 
-/** 把藏起来的主窗口叫回来（user32 ShowWindow + SetForegroundWindow）——开发实例没有单实例，只能这样收尾。 */
-const showBuildWindow = (ctx, hwnd) =>
-  withWindow(
+/**
+ * 把藏起来的主窗口叫回来（user32 ShowWindow + SetForegroundWindow）——开发实例没有单实例，只能这样收尾。
+ * 调用之后核对窗口真的可见了，没可见就抛错：此前只打印一句 shown，窗口其实没回来也报「成功」
+ * （run.mjs 以 windowsHide 启动 PowerShell，这个进程的第一次 ShowWindow 会被启动参数顶掉——
+ * 所以先空调一次，再真调；收口批 SK-CM-3 第一次跑就是这样「叫回来了」却一直不可见）。
+ */
+const showBuildWindow = async (ctx, hwnd) => {
+  const out = await withWindow(
     ctx,
     hwnd,
     `Add-Type @"
 using System; using System.Runtime.InteropServices;
-public class W2 { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
+public class W2 { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); }
 "@
-[W2]::ShowWindow($h, 5) | Out-Null; [W2]::SetForegroundWindow($h) | Out-Null; Write-Output 'shown'`,
+[void][W2]::ShowWindow($h, 5); [void][W2]::ShowWindow($h, 5); [void][W2]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300; Write-Output ('visible=' + [W2]::IsWindowVisible($h))`,
   );
+  if (!/visible=True/i.test(out)) throw new Error(`窗口 ${hwnd} 没能叫回来（ShowWindow 之后仍不可见）：${firstLine(out)}`);
+  return out;
+};
 
 /** 像用户点 × 一样把窗口缩进托盘：首次关闭弹窗里不勾「记住」、选「最小化到托盘」（不改用户的设置）。 */
 async function hideToTray(ctx, hwnd) {
@@ -625,17 +641,23 @@ export const closeoutLiveCases = [
   },
   {
     id: "SK-CM-2",
-    name: "C4「打断并继续」：步骤执行一条不会自己结束的命令 → 疑似卡住 → 分派者处置选「打断并继续」→ 执行者按新指示继续",
+    name: "C4「打断并继续」：步骤卡在一条不会自己结束的命令上 → 疑似卡住 → 分派者处置选「打断并继续」→ 执行者按新指示继续",
     feature: "分派者自动处置",
-    steps: "把「疑似卡住」阈值调到 1 分钟 → 一次性项目里建任务：前台执行一条死循环命令，命令结束后再建一个文件 → 开始执行 → 等分派者处置 → 读时间线、步骤状态、后续文件",
-    expect: "分派者选了「打断并继续」：时间线记下；执行者那一轮停下；执行者按新指示继续（后续文件写出来 / 步骤完成）。分派者选了别的处置不算缺陷，如实记「没触发」",
+    steps: "把「疑似卡住」阈值调到 1 分钟 → 一次性项目里建任务：前台执行「等 go.txt 出现」的循环（没人会创建它，所以不会自己返回、期间没有输出），结束后再建一个文件 → 开始执行 → 等分派者处置 → 读时间线、步骤状态、后续文件",
+    expect: "分派者选了「打断并继续」：时间线记下；执行者那一轮停下；执行者按新指示继续（后续文件写出来 / 步骤完成）。分派者选了别的处置、或步骤没到「疑似卡住」就结束了，都不算过——记「跳过：没触发」",
     needs: "model",
     timeoutMs: 1500000,
     run: async (ctx) => {
       const proj = await registerQuickProject(ctx, "e2e-sk-c4-");
       await setStuckMinutes(ctx, 1);
+      // 命令要同时满足三条：不会自己结束、期间没有任何输出（有输出就算有进展，到不了「疑似卡住」）、
+      // 执行者自己没有理由停下它。试过的三种都不行：
+      // - while($true) 死循环：套一层 powershell -Command "…" 经 powershell 工具转一手之后 0.8 秒就返回了；
+      // - Start-Sleep 420：本来就要跑 7 分钟，分派者先选「继续等」、最后一次选「交给人」（它判断得对）；
+      // - ping -t：每秒都有输出 = 一直有进展，执行者还按步骤里的出口自己停了命令，没到「疑似卡住」。
+      // 「等一个没人会创建的文件」的循环三条都满足。
       const task = await createTask(ctx, {
-        goal: `只在项目「${proj.name}」里操作（项目根目录：${proj.dir}）。第一步：用命令行工具【前台】执行下面这一条命令，等它返回（不要放后台、不要缩短、不要换命令）：powershell -NoProfile -Command "while($true) { Start-Sleep -Seconds 5 }"。第二步：命令结束后用写文件工具创建 cc-after.txt，内容为一行 done。两步都做完就结束。`,
+        goal: `只在项目「${proj.name}」里操作（项目根目录：${proj.dir}）。第一步：用 powershell 工具【前台】执行下面这一条命令，等它自己返回（不要设超时、不要放后台、不要换命令）：while (-not (Test-Path go.txt)) { Start-Sleep -Seconds 1 }。第二步：命令结束后用写文件工具创建 cc-after.txt，内容为一行 done。两步都做完就结束。`,
         scope: [proj.name],
         start: true,
       });
@@ -665,7 +687,8 @@ export const closeoutLiveCases = [
       await selectTask(ctx, task.id);
       await ctx.shot("SK-CM-2-处置后的任务");
       if (!interrupt) {
-        ctx.warn(`分派者没有选「打断并继续」（${auto.map((e) => e.kind).join("、") || "没有自动处置事件"}；任务 ${after.detail.task.status}）——这条真实模型场景没触发，如实记没测到`);
+        // 没触发就不是「通过」：步骤没到「疑似卡住」就结束了，或分派者选了别的处置——这条场景没测到
+        ctx.skip(`分派者没有选「打断并继续」（${auto.map((e) => e.kind).join("、") || "没有自动处置事件"}；任务 ${after.detail.task.status}）——这条真实模型场景没触发`);
         return facts;
       }
       if (after.detail.task.status === "active" && !facts.后续文件已写出 && steps.every((s) => s.endsWith(":running"))) {
@@ -680,7 +703,7 @@ export const closeoutLiveCases = [
     name: "CM-2 指挥台任务的思考等级：A 会话选「高」→ 建任务 → 任务会话的档位是模型默认、不跟着 A",
     feature: "思考等级按会话记",
     steps: "对照：新对话不选档位发一条消息，读它显示的档位（= 模型默认）→ A 会话：新对话先选「高」再发消息 → 建一个两步小任务 → 进步骤会话读档位选择器与后端读回 → 回 A 会话看还是「高」",
-    expect: "任务会话的档位 ≠「高」（= 对照会话的档位）；后端对任务会话读回 null（没人给它选过）；A 会话仍是「高」",
+    expect: "任务会话的档位 ≠「高」（= 对照会话的档位）；后端对任务会话读回的是模型默认那一档（没人给它选过，不是 high）；A 会话仍是「高」",
     needs: "model",
     timeoutMs: 900000,
     run: async (ctx) => {
@@ -704,6 +727,7 @@ export const closeoutLiveCases = [
       await trigger.click();
       await page.locator("div.absolute.bottom-full button").filter({ hasText: /^高$/ }).click();
       await expect(trigger).toHaveText("高");
+      const sinceA = Date.now() - 5000;
       const a = await sendShort("A");
       const aLabel = await thinkingLabel(page);
       const agentId = await app.chatAgentId();
@@ -712,22 +736,44 @@ export const closeoutLiveCases = [
       const { detail, step } = await waitStepRunning(ctx, task.id);
       if (!step) ctx.skip(`没等到执行中的步骤（任务 ${detail.task.status}）：${timeline(detail).slice(0, 200)}`);
       await enterStepSession(ctx, step);
-      await sleep(1500);
-      const taskLabel = await thinkingLabel(page);
+      // 档位选择器的显示有个落定过程：刚打开先显示「默认」，读回之后才是这一档。刚打开那一下记下来，
+      // 等它离开「默认」再读（最多 15 秒）——只读那第一下会把「中」误记成「默认」
+      const taskLabelFirst = await thinkingLabel(page);
+      const settleBy = Date.now() + 15000;
+      let taskLabel = taskLabelFirst;
+      while (taskLabel === "默认" && Date.now() < settleBy) {
+        await sleep(500);
+        taskLabel = await thinkingLabel(page);
+      }
       const taskStored = await app.invoke("session_thinking_level", { agentId, sessionId: step.session_id }).catch((e) => `读不到：${firstLine(e)}`);
       await ctx.shot("SK-CM-5-任务会话的档位");
-      // 回 A 会话：档位还在
+      // 回 A 会话：档位还在。A 的会话号按它独有的那段文字在落盘文件里认——第一回合里会话头先给的是临时号，
+      // 相近时间建的会话前 8 位还会重复，光靠发消息那一刻记下的号点不回来。
       const home = ctx.state.ccHomeProject;
       await settleWorkspace(ctx);
       if (home && (await app.currentProjectName()) !== home) await app.switchProject(home, { expectName: home });
-      const reopened = a.head ? (await openSessionRowByNeedle(ctx, a.head.id, a.needle)) >= 0 : false;
-      const aAgain = reopened ? await thinkingLabel(page) : "(没点回 A 会话)";
-      const facts = { 对照会话档位: controlLabel, A会话档位: aLabel, 任务会话档位: taskLabel, 任务会话后端读回: taskStored, 步骤: step.title, 回到A会话的档位: aAgain };
+      const resolvedA = a.head ? await resolveSessionByMark(ctx, a.head.id, a.needle, sinceA) : null;
+      const aId = resolvedA?.fullId?.slice(0, 8) ?? a.head?.id ?? "";
+      const trace = [];
+      const reopened = await openSessionRowByNeedle(ctx, aId, a.needle, { limit: 12, trace });
+      const aAgain = reopened >= 0 ? await thinkingLabel(page) : null;
+      const facts = {
+        对照会话档位: controlLabel,
+        A会话档位: aLabel,
+        任务会话档位_刚打开: taskLabelFirst,
+        任务会话档位: taskLabel,
+        任务会话后端读回: taskStored,
+        步骤: step.title,
+        A会话号: aId,
+        回到A会话的档位: aAgain ?? `(没点回 A 会话：${trace.join("；") || "侧栏里没有可点的行"})`,
+      };
       ctx.app.log(`SK-CM-5 事实：${JSON.stringify(facts)}`);
       if (aLabel !== "高") throw new Error(`A 会话选了「高」，发完消息后显示的是「${aLabel}」——前提没成立`);
       if (taskLabel === "高") throw new Error(`任务会话的档位显示「高」——继承了 A 会话的选择（对照（模型默认）是「${controlLabel}」）`);
+      if (/^high$/i.test(String(taskStored))) throw new Error(`后端对任务会话读回「${taskStored}」——任务会话记下了 A 会话的档位`);
       if (controlLabel !== "默认" && controlLabel !== "默认（模型配置）" && taskLabel !== controlLabel) ctx.warn(`任务会话的档位「${taskLabel}」与对照会话「${controlLabel}」不一样——都不是「高」，但模型默认到底是哪个要对一下`);
-      if (reopened && aAgain !== "高") ctx.warn(`回到 A 会话档位显示「${aAgain}」，不是「高」——A 的档位没保住`);
+      if (reopened < 0) ctx.warn(`没能在侧栏里点回 A 会话（会话 ${aId}）——「A 的档位没被带走」这半条没测到`);
+      else if (aAgain !== "高") throw new Error(`回到 A 会话档位显示「${aAgain}」，不是「高」——A 的档位没保住`);
       return facts;
     },
     restore: async (ctx) => ccRestore(ctx).then((r) => r.还原 ?? "指挥台无需还原", (e) => `指挥台收尾没做成：${firstLine(e)}`),
@@ -736,8 +782,8 @@ export const closeoutLiveCases = [
     id: "SK-CM-3",
     name: "CM-1 托盘态任务推进：任务开跑后把窗口缩到托盘 → 任务照常推进 → 叫回窗口后看板与时间线对得上",
     feature: "关闭到托盘 × 指挥台",
-    steps: "一次性项目里建一个两步小任务 → 等步骤在跑 → 点窗口关闭、弹窗里不勾「记住」选「最小化到托盘」→ 窗口不可见期间轮询任务直到结束 → 把窗口叫回来 → 进指挥台看任务卡片",
-    expect: "窗口不可见期间任务推进到结束（状态 done、文件写出来）；设置没被改（仍是「每次问我」）；叫回后看板显示任务已完成",
+    steps: "一次性项目里建一个两步任务（第一步前台等 60 秒，第二步等它结束再建 a.txt）→ 等第一步在跑 → 点窗口关闭、弹窗里不勾「记住」选「最小化到托盘」→ 窗口不可见期间轮询任务直到结束 → 按「缩进托盘的时刻 / 叫回的时刻」对每一步的起止时刻 → 把窗口叫回来 → 进指挥台看任务卡片",
+    expect: "窗口不可见期间有步骤做完（按步骤自己的起止时刻落在不可见区间里算）、任务推进到结束（状态 done、a.txt 写出来）；期间窗口一直不可见；设置没被改（仍是「每次问我」）；叫回后看板显示任务已完成。任务在缩进托盘之前 / 叫回之后才推进的，记「跳过：没测到」",
     needs: "model",
     timeoutMs: 1200000,
     run: async (ctx) => {
@@ -748,7 +794,7 @@ export const closeoutLiveCases = [
       const win = await buildWindow(ctx);
       if (!win || !win.visible) ctx.skip("找不到仓库构建的可见窗口");
       const proj = await registerQuickProject(ctx, "e2e-sk-tray-");
-      const task = await createTask(ctx, { goal: smallGoal(proj), scope: [proj.name], start: true });
+      const task = await createTask(ctx, { goal: trayGoal(proj), scope: [proj.name], start: true });
       const { detail, step } = await waitStepRunning(ctx, task.id);
       if (!step) ctx.skip(`没等到执行中的步骤（任务 ${detail.task.status}）`);
       const stepAtHide = step.title;
@@ -759,6 +805,22 @@ export const closeoutLiveCases = [
       const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 720000, stepMs: 5000 });
       const hiddenMs = Date.now() - hiddenAt;
       const stillHidden = !(await buildWindowVisible(ctx, win.hwnd));
+      // 哪些步骤是在窗口看不见的那一段里做完的——用步骤自己的起止时刻对隐藏区间，不靠「先后顺序」猜
+      const ms = (v) => (typeof v === "number" ? v : Date.parse(String(v ?? ""))) || 0;
+      const spans = end.detail.steps.map((s) => ({ title: s.title.slice(0, 14), status: s.status, started: ms(s.started_at), finished: ms(s.finished_at) }));
+      const doneWhileHidden = spans.filter((s) => s.status === "completed" && s.finished >= hiddenAt && s.finished <= hiddenAt + hiddenMs);
+      // 托盘期间的事实先落日志，再去叫窗口——叫不回来时要看得到「任务在不可见期间到底推没推进」
+      ctx.app.log(
+        `SK-CM-3 托盘期间：${JSON.stringify({
+          缩进托盘时的步骤: stepAtHide,
+          窗口不可见时长ms: hiddenMs,
+          任务结束那一刻窗口仍不可见: stillHidden,
+          任务状态: end.detail.task.status,
+          步骤起止: spans.map((s) => `${s.title}:${s.status} ${s.started - hiddenAt}ms → ${s.finished ? `${s.finished - hiddenAt}ms` : "未结束"}（相对隐藏时刻）`),
+          不可见期间做完的步骤: doneWhileHidden.map((s) => s.title),
+          文件: ["a.txt"].map((f) => `${f}=${fs.existsSync(path.join(proj.dir, f))}`),
+        })}`,
+      );
       await showBuildWindow(ctx, win.hwnd);
       await expect.poll(async () => (await buildWindowVisible(ctx, win.hwnd)), { timeout: 10000 }).toBe(true);
       await openCommand(ctx);
@@ -773,13 +835,15 @@ export const closeoutLiveCases = [
         窗口不可见时长ms: hiddenMs,
         期间窗口一直不可见: stillHidden,
         任务状态: end.detail.task.status,
-        步骤: end.detail.steps.map((s) => `${s.title.slice(0, 14)}:${s.status}`),
-        文件: ["a.txt", "b.txt"].map((f) => `${f}=${fs.existsSync(path.join(proj.dir, f))}`),
+        不可见期间做完的步骤: doneWhileHidden.map((s) => s.title),
+        文件: ["a.txt"].map((f) => `${f}=${fs.existsSync(path.join(proj.dir, f))}`),
         叫回后看板含已完成: /已完成/.test(shown),
         关闭行为设置: `${behaviorBefore} → ${behaviorAfter}`,
       };
       ctx.app.log(`SK-CM-3 事实：${JSON.stringify(facts)}`);
+      if (!stillHidden) throw new Error(`任务结束那一刻窗口已经是可见的——「托盘期间」这个前提不成立`);
       if (end.detail.task.status !== "done") throw new Error(`窗口缩在托盘期间任务没有做完（状态 ${end.detail.task.status}）：${timeline(end.detail).slice(0, 300)}`);
+      if (!doneWhileHidden.length) ctx.skip(`没有步骤是在窗口不可见期间做完的（任务在缩进托盘之前 / 叫回之后才推进）——这条没测到`);
       if (!facts.叫回后看板含已完成) throw new Error("叫回窗口后看板上没有显示任务已完成");
       if (behaviorBefore !== behaviorAfter) throw new Error(`「关闭窗口时」的设置被改了：${behaviorBefore} → ${behaviorAfter}`);
       return facts;
