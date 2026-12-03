@@ -132,6 +132,26 @@ pub fn shutdown_all(reason: &str) {
     }
 }
 
+/// 需求8 装包后反馈：安装/更新 pi 运行时期间清空池进程，但**保留焦点记忆**
+/// （与 `shutdown_all` 的区别：那是退出专用，会清记忆）——池里的 pi 进程跑在
+/// `~/.jishu-agent/bin/node.exe` 上，不清掉运行时文件就换不了；装完由
+/// `on_settings_changed` 按记忆的焦点重建。
+pub fn drain(reason: &str) {
+    let mut guard = pool().lock().unwrap_or_else(|e| e.into_inner());
+    let count = guard.entries.len();
+    kill_all(&mut guard);
+    if count > 0 {
+        log::info!("[preconnect] drain ({reason}): killed {count} process(es)");
+    }
+}
+
+/// 池记忆的焦点项目（None = 尚未声明过）。目前只有单测断言 `drain` 不清记忆
+/// 时用；生产侧的重建走 `on_settings_changed`。
+#[cfg(test)]
+pub fn focus() -> Option<String> {
+    pool().lock().unwrap_or_else(|e| e.into_inner()).focus.clone()
+}
+
 // ── spawn ──
 
 /// 按「新会话首连」形态构建预连对象的启动 spec（session_id=None → 无
@@ -178,6 +198,13 @@ fn insert_spawned(
         let _ = child.start_kill();
         return false;
     }
+    // 需求8 装包后反馈：运行时正在安装/更新——这个进程跑的是旧运行时（或半装
+    // 的目录），杀掉拒插；装完 `on_settings_changed` 会按记忆的焦点重建。
+    if crate::agent_runtime_init::pi_spawn_blocked() {
+        let _ = child.start_kill();
+        log::info!("[preconnect] dropped spawn for {project_path}: agent runtime installing");
+        return false;
+    }
     if !settings.enabled || guard.entries.len() >= settings.max_pool {
         // 容量/开关复查：以插池瞬间快照为准，杀超额进程（评审 P1-2）。
         let _ = child.start_kill();
@@ -208,6 +235,9 @@ fn fill_async(
 ) {
     tauri::async_runtime::spawn(async move {
         for _ in 0..want {
+            // 需求8 装包后反馈：启动期安装钩子（或手动安装）在跑时等它装完再
+            // 起进程——现在起只会占住 `bin\node.exe` 让安装必败。
+            crate::agent_runtime_init::wait_pi_spawn_allowed().await;
             // 每次 spawn 前用最新配置构建（长池龄期间用户可能改模型/工具面）。
             let Some((spec, signature)) = build_spec(&registry, &agent_id, &project_path) else {
                 log::warn!("[preconnect] build spec failed for {project_path}, skip refill");
@@ -590,6 +620,89 @@ mod tests {
         let signatures: Vec<&str> = guard.entries.iter().map(|e| e.signature.as_str()).collect();
         assert_eq!(signatures, ["sig-b"], "收缩必须杀队首最老、保留队尾新进程");
         drop(guard);
+        clear_pool(None);
+    }
+
+    // ── v0.10.0 需求8 装包后反馈（CF-6 / CF-7，见需求8 tests/06 §四）──
+
+    /// 闸门标志是进程级的：用例拨动后由守卫在 drop 时复位（中途 panic 也不
+    /// 会把别的用例卡在等闸上）。
+    struct StartupFlagReset;
+
+    impl StartupFlagReset {
+        fn set(running: bool) -> Self {
+            crate::agent_runtime_init::test_hooks::set_startup_hook_running(running);
+            StartupFlagReset
+        }
+    }
+
+    impl Drop for StartupFlagReset {
+        fn drop(&mut self) {
+            crate::agent_runtime_init::test_hooks::set_startup_hook_running(false);
+        }
+    }
+
+    /// 等进程真的没了（start_kill 只是发信号；tasklist 有零点几秒延迟）。
+    fn wait_until_gone(pid: u32) {
+        for _ in 0..50 {
+            if !crate::process_control::is_process_running(pid) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("pid {pid} 应已被杀");
+    }
+
+    /// CF-6：运行时安装进行中，插池被拒、刚起的进程被杀；开闸后同样操作放行。
+    #[test]
+    fn insert_spawned_rejected_while_agent_runtime_installing() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        clear_pool(Some("D:/p"));
+        let enabled = Settings {
+            enabled: true,
+            max_pool: 3,
+        };
+
+        let _reset = StartupFlagReset::set(true);
+        let child = spawn_test_child();
+        let pid = child.id().unwrap();
+        assert!(!insert_spawned(&enabled, "D:/p", "sig-a".into(), child));
+        assert!(pool().lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty());
+        wait_until_gone(pid);
+        drop(_reset);
+
+        let child = spawn_test_child();
+        assert!(insert_spawned(&enabled, "D:/p", "sig-a".into(), child));
+        assert_eq!(pool().lock().unwrap_or_else(|e| e.into_inner()).entries.len(), 1);
+        clear_pool(None);
+    }
+
+    /// CF-7：drain 清空池进程但保留焦点记忆。
+    #[test]
+    fn drain_kills_entries_but_keeps_focus() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        clear_pool(Some("D:/p"));
+        let enabled = Settings {
+            enabled: true,
+            max_pool: 3,
+        };
+        let child_a = spawn_test_child();
+        let pid_a = child_a.id().unwrap();
+        let child_b = spawn_test_child();
+        let pid_b = child_b.id().unwrap();
+        assert!(insert_spawned(&enabled, "D:/p", "sig-a".into(), child_a));
+        assert!(insert_spawned(&enabled, "D:/p", "sig-b".into(), child_b));
+
+        drain("test");
+
+        assert!(pool().lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty());
+        assert_eq!(focus().as_deref(), Some("D:/p"), "drain 不该清焦点记忆");
+        wait_until_gone(pid_a);
+        wait_until_gone(pid_b);
         clear_pool(None);
     }
 }

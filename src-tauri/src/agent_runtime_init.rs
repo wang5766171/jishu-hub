@@ -20,6 +20,157 @@ use tauri::Emitter;
 /// 初始化进行中标志（IPC `agent_runtime_status` 报 init-running / 并发幂等）。
 static INIT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
+// ── v0.10.0 需求8 装包后反馈（一直提示更新 / 自动更新没装上）──
+//
+// 根因：pi 版本变更后的首次启动，安装钩子还在解压（268 MB，十几秒），前端
+// 已经把预热池填满（3 个常驻 pi 进程）——它们和它们拉起的 MCP 子进程全跑在
+// `~/.jishu-agent/bin/node.exe` 上。Windows 不许覆盖运行中的 exe 映像，钩子
+// 复制到 `bin\node.exe` 必败（os error 32）→ 回滚 → 一次性放弃；「一键更新」
+// 走同一条路，同样必败。预热池是 v0.9.7 需求12（2026-11-11）加的，上一次升
+// pi（2026-11-08）时还没有它，所以这次才暴露。
+//
+// 修法：① 闸门——启动期安装钩子在跑（或任何安装在跑）时不许起 pi 进程，
+// 预热池补池与新会话首连都等闸门开；② 安装前清空预热池（保留焦点记忆），
+// 安装期间插池复查再拦一道；③ 旧 `bin/node.exe` 改名挪开再放新文件
+// （`commands::agent_install`）；④ 复制步骤带重试；⑤ 失败原因记下来给横幅。
+
+/// 启动期安装钩子在跑（含重试）——此时起 pi 进程会占住 `bin\node.exe`。
+static STARTUP_HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
+/// 运行时文件替换窗口（备份 → 复制 → 回滚）——探活不得在此时起 node
+/// （半装的目录上探活必败，还会反过来占住文件挡安装）。
+static RUNTIME_SWAPPING: AtomicBool = AtomicBool::new(false);
+/// 闸门打开时唤醒等闸门的任务（预热补池 / 新会话首连）。
+static SPAWN_GATE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// 最近一次安装失败的原因（`agent_runtime_status` 带给横幅；成功即清）。
+static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// 复制运行时的尝试次数与间隔：解压只做一次，只重试复制（杀毒/索引器扫
+/// 新解压出来的文件造成的瞬时占用，等一下再复制就过）。
+const INSTALL_ATTEMPTS: u32 = 3;
+const INSTALL_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// pi 进程此刻能不能起：启动期钩子或任何安装序列在跑都不能。
+pub(crate) fn pi_spawn_blocked() -> bool {
+    STARTUP_HOOK_RUNNING.load(Ordering::SeqCst) || INIT_IN_PROGRESS.load(Ordering::SeqCst)
+}
+
+/// 等到可以起 pi 进程为止。`notified()` 先建后查标志：开闸发生在「查标志」与
+/// 「挂起等待」之间时，建好的等待任务在首次轮询时直接完成，不丢唤醒。
+pub(crate) async fn wait_pi_spawn_allowed() {
+    loop {
+        let notified = SPAWN_GATE.notified();
+        if !pi_spawn_blocked() {
+            return;
+        }
+        notified.await;
+    }
+}
+
+fn open_spawn_gate() {
+    SPAWN_GATE.notify_waiters();
+}
+
+/// 运行时文件替换窗口内（探活据此不起进程）。
+pub(crate) fn runtime_swapping() -> bool {
+    RUNTIME_SWAPPING.load(Ordering::SeqCst)
+}
+
+/// 进入替换窗口；返回的守卫 drop 时退出（panic 也不把标志卡死）。
+pub(crate) fn enter_runtime_swap() -> impl Drop {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RUNTIME_SWAPPING.store(false, Ordering::SeqCst);
+        }
+    }
+    RUNTIME_SWAPPING.store(true, Ordering::SeqCst);
+    Guard
+}
+
+pub(crate) fn last_error() -> Option<String> {
+    LAST_ERROR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn set_last_error(error: Option<String>) {
+    *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = error;
+}
+
+/// 启动钩子专用入口：关闸 → 安装（失败自动重试）→ 开闸。闸门由守岗对象在
+/// drop 时打开——安装任务 panic 被运行时吞掉时也不会把闸门关死。
+struct StartupGateGuard;
+
+impl StartupGateGuard {
+    fn arm() -> Self {
+        STARTUP_HOOK_RUNNING.store(true, Ordering::SeqCst);
+        StartupGateGuard
+    }
+}
+
+impl Drop for StartupGateGuard {
+    fn drop(&mut self) {
+        STARTUP_HOOK_RUNNING.store(false, Ordering::SeqCst);
+        open_spawn_gate();
+    }
+}
+
+/// 启动钩子调用（`lib.rs .setup`）：与手动入口共用 `ensure_agent_runtime`，
+/// 外面多一层闸门——装完之前预热池和新会话都不起 pi 进程。
+pub(crate) async fn ensure_agent_runtime_at_startup(
+    app: &tauri::AppHandle,
+) -> Result<AgentRuntimeState, String> {
+    let _gate = StartupGateGuard::arm();
+    ensure_agent_runtime(app).await
+}
+
+/// 复制运行时的重试壳：每次尝试前先做一次 `before`（清预热池），失败按
+/// `delay` 等一下再试，`attempts` 次全败返回最后一次的错误。
+async fn with_install_retries<F, B>(
+    attempts: u32,
+    delay: std::time::Duration,
+    mut before: B,
+    mut op: F,
+) -> Result<String, String>
+where
+    F: FnMut() -> Result<String, String>,
+    B: FnMut(),
+{
+    let mut last_error = None;
+    for attempt in 1..=attempts {
+        before();
+        match op() {
+            Ok(msg) => return Ok(msg),
+            Err(e) => {
+                log::warn!("[agent-runtime] install attempt {attempt}/{attempts} failed: {e}");
+                last_error = Some(e);
+                if attempt < attempts {
+                    tokio::time::sleep(delay).await;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "install failed".to_string()))
+}
+
+/// 单测钩：直接拨动全局闸门标志（CF-5 / CF-6 / CF-8 / CF-10 用）。
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    pub(crate) fn set_startup_hook_running(running: bool) {
+        super::STARTUP_HOOK_RUNNING.store(running, super::Ordering::SeqCst);
+        super::open_spawn_gate();
+    }
+
+    pub(crate) fn set_runtime_swapping(swapping: bool) {
+        super::RUNTIME_SWAPPING.store(swapping, super::Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_last_error(error: Option<String>) {
+        super::set_last_error(error);
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum AgentRuntimeState {
@@ -190,6 +341,10 @@ pub(crate) async fn ensure_agent_runtime(
         // 需求8 修复A：Ready 秒进不重装 → 存量机器的坏 workspace 链接只能
         // 在这里一次性自愈（详见 heal_once_if_needed）。
         heal_once_if_needed(&record_path);
+        // 需求8 装包后反馈：上次安装挪开的旧 node.exe，用它的进程退了就删掉。
+        if let Some(dir) = record_path.parent() {
+            crate::commands::agent_install::sweep_parked_nodes(dir);
+        }
         return Ok(AgentRuntimeState::Ready);
     }
     if INIT_IN_PROGRESS.swap(true, Ordering::SeqCst) {
@@ -198,6 +353,10 @@ pub(crate) async fn ensure_agent_runtime(
     }
     let result = install_runtime_locked(app, &record_path).await;
     INIT_IN_PROGRESS.store(false, Ordering::SeqCst);
+    // 等闸门的预热补池 / 新会话首连放行（启动期钩子的闸门另有守卫）。
+    open_spawn_gate();
+    // 需求8 装包后反馈：失败原因留给横幅——用户看得到为什么没装上。
+    set_last_error(result.as_ref().err().cloned());
     result
 }
 
@@ -216,14 +375,34 @@ async fn install_runtime_locked(
     emit_progress(app, "extract", &zip_path.display().to_string());
     let temp_bundle = extract_zip_to_temp(&zip_path)?;
 
+    // 需求8 装包后反馈：有会话在跑就不换运行时——它们占着运行时文件，且换
+    // 完旧进程里的代码与新文件对不上。启动期有闸门保证没有；这里兜手动入口
+    // 与「钩子关闸前刚好起了一个」的窄窗口。
+    if let Some(reason) = crate::pi_rpc_runtime::live_pi_session_block_reason() {
+        let _ = std::fs::remove_dir_all(&temp_bundle);
+        return Err(reason);
+    }
+
     emit_progress(app, "install", "copying pi runtime to ~/.jishu-agent");
-    let output = match crate::commands::agent_install::install_pi_bundle_from(&temp_bundle) {
+    // 每次尝试前清空预热池（保留焦点记忆）：池里的 pi 进程跑在
+    // `bin\node.exe` 上，不清就复制必败。
+    let output = match with_install_retries(
+        INSTALL_ATTEMPTS,
+        INSTALL_RETRY_DELAY,
+        || crate::preconnect::drain("agent-runtime-install"),
+        || crate::commands::agent_install::install_pi_bundle_from(&temp_bundle),
+    )
+    .await
+    {
         Ok(msg) => msg,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&temp_bundle);
             return Err(e);
         }
     };
+    // 安装期间在途 spawn、躲过插池复查的预热进程跑的是旧代码——清掉，下面
+    // 按记忆的焦点用新运行时重建。
+    crate::preconnect::drain("agent-runtime-installed");
     let _ = std::fs::remove_dir_all(&temp_bundle);
     log::info!("[agent-runtime] {output}");
 
@@ -273,10 +452,14 @@ async fn install_runtime_locked(
     // 「未安装」、重启才恢复的竞态）。主动刷新消除缓存竞态。
     if let Some(state) = app.try_state::<std::sync::Mutex<crate::AppState>>() {
         if let Ok(registry) = crate::with_app_state(&state, |s| s.registry.clone()) {
-            let _ =
-                tauri::async_runtime::spawn_blocking(move || registry.refresh_health_blocking())
-                    .await;
+            let registry_for_probe = registry.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                registry_for_probe.refresh_health_blocking()
+            })
+            .await;
             log::info!("[agent-runtime] post-install agent health refreshed");
+            // 需求8 装包后反馈：预热池按记忆的焦点项目重建（安装期间清空了）。
+            crate::preconnect::on_settings_changed(&registry);
         }
     }
     Ok(AgentRuntimeState::Mismatch {
@@ -398,5 +581,100 @@ mod tests {
         assert!(out.join("bin/node.exe").is_file());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    // ── v0.10.0 需求8 装包后反馈（CF-4 / CF-5 / CF-10，见需求8 tests/06 §四）──
+
+    /// 全局标志类用例串行（闸门标志是进程级的）。
+    fn lock_globals() -> std::sync::MutexGuard<'static, ()> {
+        crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// CF-4：复制重试——前两次失败、第三次成功，且每次尝试前都清一次预热池；
+    /// 三次全败返回最后一次的错误。
+    #[test]
+    fn install_retries_until_success() {
+        let mut calls = 0;
+        let outcome = tauri::async_runtime::block_on(with_install_retries(
+            3,
+            std::time::Duration::ZERO,
+            || {},
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err(format!("locked ({calls})"))
+                } else {
+                    Ok("installed".to_string())
+                }
+            },
+        ));
+        assert_eq!(outcome.as_deref(), Ok("installed"));
+        assert_eq!(calls, 3);
+
+        let mut calls = 0;
+        let mut drains = 0;
+        let outcome = tauri::async_runtime::block_on(with_install_retries(
+            3,
+            std::time::Duration::ZERO,
+            || drains += 1,
+            || {
+                calls += 1;
+                Err(format!("locked ({calls})"))
+            },
+        ));
+        assert_eq!(outcome.unwrap_err(), "locked (3)");
+        assert_eq!((calls, drains), (3, 3), "每次尝试前都清一次池");
+    }
+
+    /// CF-5：闸门——没关闸时等待立即返回；关闸后等待任务不返回；开闸后立刻返回。
+    #[test]
+    fn spawn_gate_blocks_then_releases() {
+        let _globals = lock_globals();
+        tauri::async_runtime::block_on(async {
+            assert!(!pi_spawn_blocked());
+            tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                wait_pi_spawn_allowed(),
+            )
+            .await
+            .expect("闸门没关时等待应立即返回");
+
+            let gate = StartupGateGuard::arm();
+            assert!(pi_spawn_blocked());
+            let mut waiter = tauri::async_runtime::spawn(async {
+                wait_pi_spawn_allowed().await;
+                "released"
+            });
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(300), &mut waiter)
+                    .await
+                    .is_err(),
+                "关闸期间等待任务不应返回"
+            );
+
+            drop(gate);
+            assert!(!pi_spawn_blocked());
+            let released = tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+                .await
+                .expect("开闸后等待任务应立刻返回")
+                .unwrap();
+            assert_eq!(released, "released");
+        });
+    }
+
+    /// CF-10：状态查询带最近一次失败原因；清掉后为 null。
+    #[test]
+    fn status_reports_last_error() {
+        let _globals = lock_globals();
+        test_hooks::set_last_error(Some("disk full".to_string()));
+        let status = crate::commands::agent_install::agent_runtime_status().unwrap();
+        assert_eq!(status["last_error"], "disk full");
+        assert!(status["expected"].is_string());
+
+        test_hooks::set_last_error(None);
+        let status = crate::commands::agent_install::agent_runtime_status().unwrap();
+        assert!(status["last_error"].is_null());
     }
 }

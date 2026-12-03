@@ -94,6 +94,44 @@ use crate::dev_log_bridge::noop_dev_log_emitter;
 // Public entry point
 // ---------------------------------------------------------------------------
 
+// ── v0.10.0 需求8 装包后反馈：在跑的 pi RPC 进程登记 ──
+//
+// 安装/更新运行时前要确认没有会话在跑：它们跑在 `~/.jishu-agent/bin/node.exe`
+// 上占着运行时文件，而且换完之后旧进程内存里的代码与新文件对不上（懒加载的
+// 块会从新版本读）。预热池的空闲进程不在这里（它们还没走到 spawn_pi_rpc_session，
+// 由 preconnect::drain 清）。只登记 pid，不持有句柄——连接循环退出即注销。
+
+static LIVE_PI_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn live_pids() -> std::sync::MutexGuard<'static, Vec<u32>> {
+    LIVE_PI_PIDS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn register_live_pi_process(pid: u32) {
+    let mut pids = live_pids();
+    if !pids.contains(&pid) {
+        pids.push(pid);
+    }
+}
+
+pub(crate) fn unregister_live_pi_process(pid: u32) {
+    live_pids().retain(|p| *p != pid);
+}
+
+pub(crate) fn live_pi_process_count() -> usize {
+    live_pids().len()
+}
+
+/// 有会话在跑 → 返回不装的原因（给横幅 / 日志）；没有 → None。
+pub(crate) fn live_pi_session_block_reason() -> Option<String> {
+    let count = live_pi_process_count();
+    (count > 0).then(|| {
+        format!(
+            "有 {count} 个智能体会话正在运行，更新会打断它们。请先结束这些会话，或重启 Jishu Hub（启动时会自动更新）"
+        )
+    })
+}
+
 /// Spawn the Pi RPC driver: starts Pi in `--mode rpc`, returns an
 /// `AcpControl` that speaks Pi's native protocol internally.
 #[allow(clippy::too_many_arguments)] // 连接装配参数清单（各 transport 同形态），打包结构体属 API 重设计
@@ -154,6 +192,10 @@ fn spawn_pi_rpc_session_inner(
 ) -> AcpControl {
     // v0.9.5：watchdog 杀进程用 pid（child 的所有权在下方移入清理任务）。
     let child_pid = child.id();
+    // 需求8 装包后反馈：登记在跑的 pi 进程——安装/更新运行时前据此判断有没有会话在跑。
+    if let Some(pid) = child_pid {
+        register_live_pi_process(pid);
+    }
     let stdin = child.stdin.take().expect("Pi RPC process must have stdin");
     let stdout = child
         .stdout
@@ -239,6 +281,9 @@ fn spawn_pi_rpc_session_inner(
             child_pid,
         )
         .await;
+        if let Some(pid) = child_pid {
+            unregister_live_pi_process(pid);
+        }
 
         // 三轮评审 B2：会话连接退出——清扫本会话挂起的哨兵自动应答（未送达
         // 的追问 input 永不到，条目不再滞留；协议表其余两张按 request_id 键、

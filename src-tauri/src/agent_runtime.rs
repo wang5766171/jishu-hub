@@ -345,6 +345,12 @@ where
             start_gui_cli_turn(app, turn, on_finish, on_session_resolved).await
         }
         PreparedGuiTurn::Acp(turn) => {
+            // 需求8 装包后反馈：pi 运行时正在安装/更新（启动期钩子或一键更新）
+            // 时等它装完再起进程——现在起只会占住 `bin\node.exe` 让安装必败，
+            // 起来的也是旧运行时。只有 pi 这一种 transport 等闸。
+            if turn.transport == TransportSurface::PiRpc {
+                crate::agent_runtime_init::wait_pi_spawn_allowed().await;
+            }
             let message = turn.message.clone();
             start_gui_acp_turn(app, turn, Some(message), on_finish, on_session_resolved)
         }
@@ -372,6 +378,7 @@ where
             if turn.transport != TransportSurface::PiRpc {
                 return Err("Session fork is not supported by this agent".to_string());
             }
+            crate::agent_runtime_init::wait_pi_spawn_allowed().await;
             start_gui_acp_turn(app, turn, None, on_finish, on_session_resolved)
         }
     }

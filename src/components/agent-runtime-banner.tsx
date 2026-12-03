@@ -8,6 +8,9 @@
  *   消费 `agent-runtime-progress` 事件；需求4 引导页落地前这是首装的进度出口。
  * - 一键更新 → `agent_runtime_init`（幂等）→ 完成后横幅短暂切换
  *   「已更新，新会话生效」再消失。
+ * - v0.10.0 需求8 装包后反馈：装不了时横幅上写明原因——自动更新没成（状态里
+ *   带的 `last_error`）或点了「一键更新」被拒（命令抛出的错误），不再「转圈
+ *   完横幅还在、不知道为什么」。按钮留着可重试。
  */
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,12 +23,20 @@ interface AgentRuntimeStatus {
   state: "ready" | "init_running" | "mismatch";
   recorded: string | null;
   expected: string;
+  /** 最近一次自动更新没成功的原因（后端记的；成功即清）。 */
+  last_error?: string | null;
 }
 
 type BannerState =
-  | { kind: "mismatch"; expected: string; stage: string | null }
+  | { kind: "mismatch"; expected: string; stage: string | null; error: string | null }
   | { kind: "running"; stage: string | null }
   | { kind: "done"; expected: string };
+
+/** 命令抛出来的错误统一成一行文字（字符串 / Error / 其它）。 */
+function errorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.trim() || "unknown error";
+}
 
 export function AgentRuntimeBanner() {
   const { t } = useTranslation();
@@ -44,7 +55,12 @@ export function AgentRuntimeBanner() {
         const status = await invokeCommand<AgentRuntimeStatus>("agent_runtime_status");
         if (cancelled) return;
         if (status.state === "mismatch") {
-          setBanner({ kind: "mismatch", expected: status.expected, stage: null });
+          setBanner({
+            kind: "mismatch",
+            expected: status.expected,
+            stage: null,
+            error: status.last_error ?? null,
+          });
         } else if (status.state === "init_running") {
           setBanner({ kind: "running", stage: null });
         } else {
@@ -106,8 +122,13 @@ export function AgentRuntimeBanner() {
         doneTimer.current = setTimeout(() => setBanner(null), 4000);
       }
       // 非 ready（如启动钩子仍在跑）：轮询对账会接管横幅状态。
-    } catch {
-      // 失败保持 mismatch 横幅（不可关闭语义：下次启动仍在），按钮可重试。
+    } catch (error) {
+      // 失败保持 mismatch 横幅（不可关闭语义：下次启动仍在），把原因写在横幅
+      // 上（需求8 装包后反馈）；按钮可重试。
+      const text = errorText(error);
+      setBanner((prev) =>
+        prev && prev.kind === "mismatch" ? { ...prev, error: text } : prev,
+      );
     } finally {
       setUpdating(false);
     }
@@ -136,8 +157,16 @@ export function AgentRuntimeBanner() {
       <RefreshCw className={cn("h-3.5 w-3.5 shrink-0", updating && "animate-spin")} />
       {banner.kind === "mismatch" && (
         <>
-          <span className="flex-1 truncate text-foreground/90">
+          <span
+            className="flex-1 truncate text-foreground/90"
+            title={banner.error ?? undefined}
+          >
             {t("agentRuntime.bannerText", { expected: banner.expected })}
+            {banner.error && (
+              <span className="ml-2 text-destructive">
+                {t("agentRuntime.installFailed", { error: banner.error })}
+              </span>
+            )}
           </span>
           <button
             onClick={handleUpdate}

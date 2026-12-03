@@ -1576,7 +1576,8 @@
     "stageExtract": "Extracting runtime…",
     "stageInstall": "Copying runtime files…",
     "stageExtensions": "Configuring extensions…",
-    "updatedToast": "Updated to {{expected}} — new sessions use it"
+    "updatedToast": "Updated to {{expected}} — new sessions use it",
+    "installFailed": "Update failed: {{error}}"
   },
   "scenes": {
     "programming": "Programming",

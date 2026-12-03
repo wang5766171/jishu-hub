@@ -1573,7 +1573,8 @@
     "stageExtract": "正在解压运行时…",
     "stageInstall": "正在复制运行时文件…",
     "stageExtensions": "正在配置扩展…",
-    "updatedToast": "已更新到 {{expected}}，新会话生效"
+    "updatedToast": "已更新到 {{expected}}，新会话生效",
+    "installFailed": "更新失败：{{error}}"
   },
   "scenes": {
     "programming": "编程",

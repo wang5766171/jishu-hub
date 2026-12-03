@@ -3772,3 +3772,25 @@ fn user_message_is_reported_when_pi_persists_it() {
     });
     assert!(normalize_pi_agent_event(&assistant, None, &mut steers).is_empty());
 }
+
+// ── v0.10.0 需求8 装包后反馈（CF-9，见需求8 tests/06 §四）──
+
+/// CF-9：在跑的 pi 进程登记——有会话在跑时给出拒绝安装的原因，注销后不再拒绝。
+#[test]
+fn live_pi_sessions_block_runtime_install_with_reason() {
+    let _guard = crate::agent::manifest::env_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    super::register_live_pi_process(4_000_000);
+    super::register_live_pi_process(4_000_001);
+    super::register_live_pi_process(4_000_001); // 重复登记不重复计数
+    assert_eq!(super::live_pi_process_count(), 2);
+    let reason = super::live_pi_session_block_reason().unwrap();
+    assert!(reason.contains("2 个"), "原因应写明会话数: {reason}");
+
+    super::unregister_live_pi_process(4_000_000);
+    super::unregister_live_pi_process(4_000_001);
+    super::unregister_live_pi_process(4_000_001);
+    assert_eq!(super::live_pi_process_count(), 0);
+    assert!(super::live_pi_session_block_reason().is_none());
+}

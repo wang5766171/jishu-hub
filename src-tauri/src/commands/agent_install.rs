@@ -75,8 +75,9 @@ pub(crate) async fn install_agent_command(
 
 // ── v0.9.7 需求1 T4：agent 运行时状态/初始化 IPC（引导页门控与版本横幅消费）──
 
-/// 状态查询（无副作用）：`{state: ready|init_running|mismatch, recorded, expected}`。
-/// `init-running` 表示启动钩子（或一键更新）正在跑。
+/// 状态查询（无副作用）：`{state: ready|init_running|mismatch, recorded, expected, last_error}`。
+/// `init-running` 表示启动钩子（或一键更新）正在跑；`last_error` 是最近一次
+/// 安装失败的原因（需求8 装包后反馈：横幅据此告诉用户为什么没装上）。
 #[tauri::command]
 pub(crate) fn agent_runtime_status() -> Result<serde_json::Value, String> {
     let mut value = serde_json::to_value(crate::agent_runtime_init::current_state())
@@ -85,6 +86,10 @@ pub(crate) fn agent_runtime_status() -> Result<serde_json::Value, String> {
         map.insert(
             "expected".to_string(),
             serde_json::json!(crate::agent::jishu_self::PI_AGENT_VERSION),
+        );
+        map.insert(
+            "last_error".to_string(),
+            serde_json::json!(crate::agent_runtime_init::last_error()),
         );
     }
     Ok(value)
@@ -258,6 +263,11 @@ fn restore_managed_pi_runtime(
 }
 
 async fn install_internal_jishu_agent(app: tauri::AppHandle) -> Result<String, String> {
+    // 需求8 装包后反馈：有会话在跑就不换运行时（理由见
+    // agent_runtime_init::install_runtime_locked）。
+    if let Some(reason) = crate::pi_rpc_runtime::live_pi_session_block_reason() {
+        return Err(reason);
+    }
     // v0.9.7 需求1 T3（P0-2 附带修复）：手动安装改走 zip 解压入口，与启动钩子
     // 共用 extract——原硬编码散目录（res/third_party/pi-bundle）在 resources
     // 单 zip 化后必然报「bundled pi-bundle not found」。
@@ -313,24 +323,108 @@ async fn install_internal_jishu_agent(app: tauri::AppHandle) -> Result<String, S
 /// /更新 hub 时 agent 一致地落到用户目录。
 pub(crate) fn install_pi_bundle_from(source: &std::path::Path) -> Result<String, String> {
     let target = crate::agent::jishu_self::pi_agent_dir().ok_or("Failed to get target dir")?;
+    let message = install_pi_bundle_to(source, std::path::Path::new(&target))?;
+    register_jishu_cli_shim(std::path::Path::new(&target));
+    Ok(message)
+}
+
+/// 需求8 装包后反馈：Windows 上正在运行的 exe 映像不能覆盖也不能删除，但可以
+/// 改名（目录项能改，映射的节不动）。把旧的 `bin/node.exe` 改名挪开，再放新
+/// 文件——预热池/会话/残留进程占着它时安装照样能成。旧文件要等用它的进程
+/// 退出后才删得掉，先留在原地，由 [`sweep_parked_nodes`] 清扫。
+/// 非 Windows 或文件不存在返回 None；改名失败报错（这种占用下直接覆盖同样会败）。
+fn park_portable_node(target: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = target;
+        Ok(None)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let node = target.join("bin").join("node.exe");
+        if !node.is_file() {
+            return Ok(None);
+        }
+        let parked = target
+            .join("bin")
+            .join(format!("node.exe.old-{}", uuid::Uuid::new_v4()));
+        std::fs::rename(&node, &parked)
+            .map(|_| Some(parked))
+            .map_err(|error| {
+                format!(
+                    "Failed to move the running {} out of the way: {error}",
+                    node.display()
+                )
+            })
+    }
+}
+
+/// 安装失败回滚时把挪开的旧 node.exe 放回原名（复制可能已经写了新的
+/// `bin/node.exe`，rename 直接盖掉）。
+fn unpark_portable_node(parked: Option<std::path::PathBuf>) {
+    if let Some(parked) = parked {
+        let _ = std::fs::rename(&parked, parked.with_file_name("node.exe"));
+    }
+}
+
+/// 需求8 装包后反馈：清扫挪开的旧 `bin/node.exe.old-*`。用它的进程还活着
+/// 就删不掉（忽略，下次启动/安装再扫），退出后即删。返回删掉的个数。
+pub(crate) fn sweep_parked_nodes(agent_dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(agent_dir.join("bin")) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_parked = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("node.exe.old-")
+            && path.is_file();
+        if is_parked && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+            log::info!("[agent-install] removed parked {}", path.display());
+        }
+    }
+    removed
+}
+
+/// [`install_pi_bundle_from`] 的内核，目标目录显式传入（单测用临时目录；
+/// 生产入口都经 `install_pi_bundle_from`）。
+/// 序列：备份 `packages` / `node_modules` → 旧 node.exe 改名挪开 → 复制 →
+/// 成功删备份并清扫挪开的旧文件；失败把三样都放回去。只做文件操作——
+/// `jishu` 命令 shim 的登记在生产入口里。
+pub(crate) fn install_pi_bundle_to(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<String, String> {
     if !source.exists() {
         return Err(format!(
             "bundled pi-bundle not found at {}",
             source.display()
         ));
     }
-    if let Err(e) = std::fs::create_dir_all(&target) {
+    if let Err(e) = std::fs::create_dir_all(target) {
         return Err(format!("Failed to create target directory: {}", e));
     }
+    let _swap = crate::agent_runtime_init::enter_runtime_swap();
     // 需求9 #7：backup 自身失败时内部还原（见 backup_managed_pi_runtime），
     // 此处恢复 `?` 直传——旧残缺点已消除。
-    let backup = backup_managed_pi_runtime(std::path::Path::new(&target))?;
-    if let Err(e) = copy_dir_recursive(source, std::path::Path::new(&target)) {
-        let _ = restore_managed_pi_runtime(std::path::Path::new(&target), &backup);
+    let backup = backup_managed_pi_runtime(target)?;
+    let parked = match park_portable_node(target) {
+        Ok(parked) => parked,
+        Err(e) => {
+            let _ = restore_managed_pi_runtime(target, &backup);
+            return Err(e);
+        }
+    };
+    if let Err(e) = copy_dir_recursive(source, target) {
+        let _ = restore_managed_pi_runtime(target, &backup);
+        unpark_portable_node(parked);
         return Err(format!("Failed to copy bundled pi agent files: {}", e));
     }
     let _ = std::fs::remove_dir_all(&backup);
-    register_jishu_cli_shim(std::path::Path::new(&target));
+    sweep_parked_nodes(target);
     Ok("Bundled Jishu Agent runtime installed.".to_string())
 }
 
@@ -570,5 +664,247 @@ mod tests {
         assert!(root.join("settings.json").exists());
         assert!(root.join("sessions/keep.jsonl").exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    // ── v0.10.0 需求8 装包后反馈（CF-1 / CF-2 / CF-3 / CF-11，见需求8 tests/06 §四）──
+
+    fn test_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("jishu-install-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn bin_names(target: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(target.join("bin"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn parked_names(target: &std::path::Path) -> Vec<String> {
+        bin_names(target)
+            .into_iter()
+            .filter(|n| n.starts_with("node.exe.old-"))
+            .collect()
+    }
+
+    /// 跑到清扫成功为止（进程刚被杀时映像释放有零点几秒延迟），最多 5 秒。
+    fn sweep_until(target: &std::path::Path, expect: usize) -> usize {
+        let mut removed = 0;
+        for _ in 0..50 {
+            removed = super::sweep_parked_nodes(target);
+            if removed >= expect {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        removed
+    }
+
+    /// 造一个「运行中的 node.exe」：把系统自带的 ping.exe 复制成
+    /// `target/bin/node.exe` 并用它起一个常驻进程——真正的 exe 映像，Windows
+    /// 不许覆盖/删除，与预热池占住 node.exe 是同一种占用。drop 时杀掉。
+    #[cfg(target_os = "windows")]
+    struct RunningExe(std::process::Child);
+
+    #[cfg(target_os = "windows")]
+    impl RunningExe {
+        fn spawn(target: &std::path::Path) -> (Self, Vec<u8>) {
+            let node = target.join("bin").join("node.exe");
+            std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+            let ping = std::env::var("SystemRoot")
+                .map(|root| std::path::PathBuf::from(root).join("System32").join("ping.exe"))
+                .unwrap();
+            let original = std::fs::read(&ping).unwrap();
+            std::fs::copy(&ping, &node).unwrap();
+            let mut cmd = std::process::Command::new(&node);
+            cmd.args(["-n", "120", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            crate::process_command::std_no_window(&mut cmd);
+            (RunningExe(cmd.spawn().unwrap()), original)
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    impl Drop for RunningExe {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// 最小源目录：`bin/node.exe`（与旧文件内容不同）+ 一个包文件。
+    fn write_source(source: &std::path::Path) {
+        std::fs::create_dir_all(source.join("bin")).unwrap();
+        std::fs::create_dir_all(source.join("packages").join("coding-agent")).unwrap();
+        std::fs::write(source.join("bin").join("node.exe"), b"new node").unwrap();
+        std::fs::write(
+            source.join("packages").join("coding-agent").join("new.js"),
+            b"new",
+        )
+        .unwrap();
+    }
+
+    /// CF-1 + CF-2：旧的 node.exe 正在运行——直接覆盖会败，安装照样成功；
+    /// 旧文件改名留在原地，进程退出后清扫删除。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn install_succeeds_while_old_node_exe_is_running() {
+        let base = test_dir("running");
+        let (source, target) = (base.join("source"), base.join("target"));
+        write_source(&source);
+        let (mut running, original) = RunningExe::spawn(&target);
+        let node = target.join("bin").join("node.exe");
+
+        // 前提：直接覆盖运行中的 exe 会败——否则这个用例没复现到问题。
+        let direct = std::fs::copy(source.join("bin").join("node.exe"), &node);
+        assert!(direct.is_err(), "覆盖运行中的 exe 本该失败: {direct:?}");
+
+        let message = super::install_pi_bundle_to(&source, &target).unwrap();
+        assert!(message.contains("installed"), "{message}");
+        assert_eq!(std::fs::read(&node).unwrap(), b"new node", "新 node.exe 应落位");
+        assert!(target.join("packages/coding-agent/new.js").is_file());
+        let parked = parked_names(&target);
+        assert_eq!(parked.len(), 1, "旧 node.exe 应改名留在 bin");
+        assert_eq!(
+            std::fs::read(target.join("bin").join(&parked[0])).unwrap(),
+            original,
+            "挪开的旧文件内容不变"
+        );
+        assert!(running.0.try_wait().unwrap().is_none(), "旧进程不该被打断");
+        assert_eq!(super::sweep_parked_nodes(&target), 0, "进程没退，旧文件删不掉");
+
+        drop(running);
+        assert_eq!(sweep_until(&target, 1), 1, "进程退出后旧文件应被清扫");
+        assert_eq!(bin_names(&target), ["node.exe".to_string()]);
+        assert_eq!(super::sweep_parked_nodes(&target), 0, "再清扫应幂等");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// CF-3：复制中途失败 → `packages` / `node_modules` / 旧 node.exe 全部回到原样。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn failed_copy_restores_everything_including_parked_node() {
+        let base = test_dir("rollback");
+        let (source, target) = (base.join("source"), base.join("target"));
+        write_source(&source);
+        std::fs::create_dir_all(source.join("docs")).unwrap();
+        std::fs::write(source.join("docs").join("readme.md"), b"doc").unwrap();
+
+        std::fs::create_dir_all(target.join("packages")).unwrap();
+        std::fs::create_dir_all(target.join("node_modules")).unwrap();
+        std::fs::write(target.join("packages").join("old.txt"), b"old package").unwrap();
+        std::fs::write(target.join("node_modules").join("old.txt"), b"old dep").unwrap();
+        // 目标里的 `docs` 是文件、源里是目录 → 复制到这里必败。
+        std::fs::write(target.join("docs"), b"in the way").unwrap();
+        let (mut running, original) = RunningExe::spawn(&target);
+
+        let error = super::install_pi_bundle_to(&source, &target).unwrap_err();
+        assert!(error.contains("Failed to copy"), "{error}");
+
+        assert_eq!(
+            std::fs::read(target.join("packages").join("old.txt")).unwrap(),
+            b"old package"
+        );
+        assert!(!target.join("packages/coding-agent").exists());
+        assert_eq!(
+            std::fs::read(target.join("node_modules").join("old.txt")).unwrap(),
+            b"old dep"
+        );
+        assert_eq!(std::fs::read(target.join("docs")).unwrap(), b"in the way");
+        assert_eq!(
+            std::fs::read(target.join("bin").join("node.exe")).unwrap(),
+            original,
+            "旧 node.exe 应回到原名原内容"
+        );
+        assert!(parked_names(&target).is_empty(), "不应留下 node.exe.old-*");
+        let leftovers: Vec<String> = std::fs::read_dir(&target)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(".runtime-backup-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应留下备份目录: {leftovers:?}");
+        assert!(running.0.try_wait().unwrap().is_none(), "回滚后旧进程应还活着");
+        drop(running);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// CF-11（显式跑）：真实 `third_party/pi-runtime.zip` + 真实便携 node.exe 常驻。
+    /// 安装成功，装好的 node 能跑、装好的 cli 报 `PI_AGENT_VERSION`；进程退出
+    /// 后清扫掉旧文件。zip 不存在（没跑过 pack-pi）时直接返回。
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "需要 third_party/pi-runtime.zip（构建产物），约 30 秒；cargo test -- --ignored 显式跑"]
+    fn real_runtime_zip_installs_while_portable_node_is_running() {
+        let zip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("third_party")
+            .join("pi-runtime.zip");
+        if !zip.is_file() {
+            eprintln!("[CF-11] skip: {} not found", zip.display());
+            return;
+        }
+        let source = crate::agent_runtime_init::extract_zip_to_temp(&zip).unwrap();
+        let target = test_dir("real");
+        let node = target.join("bin").join("node.exe");
+        std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+        std::fs::copy(source.join("bin").join("node.exe"), &node).unwrap();
+        let mut cmd = std::process::Command::new(&node);
+        cmd.args(["-e", "setInterval(() => {}, 1000)"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        crate::process_command::std_no_window(&mut cmd);
+        let running = RunningExe(cmd.spawn().unwrap());
+
+        let started = std::time::Instant::now();
+        super::install_pi_bundle_to(&source, &target).unwrap();
+        eprintln!("[CF-11] install took {:?}", started.elapsed());
+        assert_eq!(parked_names(&target).len(), 1);
+
+        // 装好的 cli（用装好的 node）报编译期版本；agent 目录指到临时目录，不碰真实配置。
+        let agent_dir = target.join("sandbox-agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let mut version = std::process::Command::new(&node);
+        version.args([
+            target
+                .join("packages")
+                .join("coding-agent")
+                .join("dist")
+                .join("bundle")
+                .join("cli.js")
+                .to_string_lossy()
+                .as_ref(),
+            "--version",
+        ]);
+        version.env("JISHU_CODING_AGENT_DIR", &agent_dir);
+        version.env("PI_SKIP_VERSION_CHECK", "1");
+        let out = version.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(out.status.success(), "cli --version 失败: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            text.contains(crate::agent::jishu_self::PI_AGENT_VERSION),
+            "装好的 cli 应报 {}，实际 {text:?}",
+            crate::agent::jishu_self::PI_AGENT_VERSION
+        );
+        eprintln!("[CF-11] installed cli --version: {text}");
+
+        drop(running);
+        assert_eq!(sweep_until(&target, 1), 1);
+        let _ = std::fs::remove_dir_all(&source);
+        let _ = std::fs::remove_dir_all(&target);
+    }
+
+    /// 非 Windows 上 park 是空操作（编译面覆盖）。
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn park_is_noop_elsewhere() {
+        let base = test_dir("noop");
+        assert_eq!(super::park_portable_node(&base).unwrap(), None);
+        let _ = std::fs::remove_dir_all(base);
     }
 }

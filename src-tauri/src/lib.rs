@@ -348,10 +348,13 @@ pub fn run() {
             // 零动作——「按需初始化」语义；用户侧误删运行时由 pi 版本变更
             // 或环境检测页手动安装兜底）。进度走 `agent-runtime-progress`
             // 事件，引导页（需求4）只消费不触发。
+            // v0.10.0 需求8 装包后反馈：经 `ensure_agent_runtime_at_startup`
+            // ——多一层闸门，装完之前预热池和新会话不起 pi 进程（否则它们占住
+            // `bin\node.exe`，安装必败，横幅一直挂着）。
             {
                 let runtime_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    match agent_runtime_init::ensure_agent_runtime(&runtime_app).await {
+                    match agent_runtime_init::ensure_agent_runtime_at_startup(&runtime_app).await {
                         Ok(agent_runtime_init::AgentRuntimeState::Ready) => {
                             log::info!(
                                 "[startup] agent runtime ready (record matches {})",
@@ -360,7 +363,7 @@ pub fn run() {
                         }
                         Ok(_) => log::info!("[startup] agent runtime installed"),
                         Err(e) => log::warn!(
-                            "[startup] agent runtime init deferred: {e}（环境检测页手动安装兜底）"
+                            "[startup] agent runtime init deferred: {e}（横幅显示原因；环境检测页手动安装兜底）"
                         ),
                     }
                 });
