@@ -11,6 +11,7 @@ import { Copy, Minus, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecycle-guard";
+import { LanguageSync } from "@/features/window-lifecycle/language-sync";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
 import { useProjectTabs } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
@@ -1031,10 +1032,13 @@ function App() {
   return (
     <ThemeProvider>
       <AgentProvider>
+        {/* v0.10.0 需求7：关闭窗口 / 退出的确认弹窗、界面语言同步（全局挂载，引导页期间也在；
+            实现在 features/window-lifecycle）。挂在错误边界外面：主界面一崩，弹窗跟着被兜底页换掉的话，
+            点 × 就没人接。 */}
+        <WindowLifecycleGuard />
+        <LanguageSync />
         <ErrorBoundary>
           <AppContentWrapper />
-          {/* v0.10.0 需求7：关闭窗口 / 退出的确认弹窗（全局挂载，引导页期间也在；实现在 features/window-lifecycle）。 */}
-          <WindowLifecycleGuard />
         </ErrorBoundary>
       </AgentProvider>
     </ThemeProvider>

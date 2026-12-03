@@ -6,10 +6,12 @@
 //! - 关闭窗口一律先拦下，再按设置 `close_behavior` 分流：`tray` → 隐藏窗口（没有托盘就先建）；
 //!   `quit` → 退出；没设过（`ask`）→ 发 `close-requested` 给前端弹「最小化到托盘 / 直接退出」，
 //!   前端调 `resolve_close_request(choice, remember)`。
-//! - 托盘只在第一次隐藏时创建（启动不常驻）：左键单击唤起窗口，菜单「显示主窗口 / 退出」。
+//! - 托盘只在第一次隐藏时创建（启动不常驻）：左键单击唤起窗口，菜单「显示主窗口 / 退出」；
+//!   菜单文字跟着界面语言（界面语言一变，`commands::settings::save_language` 调 [`refresh_tray_labels`]）。
 //! - 退出只有一个口子 [`request_quit`]（窗口 × 且设置为退出 / 托盘菜单 / 弹窗里的「直接退出」都走它）：
-//!   有正在执行的任务（指挥台里执行中的步骤）或有回合在跑的会话 → 发 `quit-confirm-requested`
-//!   带清单和一次性令牌，前端确认后调 `confirm_quit(token)`；没有 → 直接退。
+//!   有正在执行的任务（指挥台里执行中的步骤）或有回合在跑的会话 → 先把主窗口叫到前台，再发
+//!   `quit-confirm-requested` 带清单和一次性令牌，前端确认后调 `confirm_quit(token)`；没有 → 直接退。
+//!   弹窗在窗口里，窗口藏着或最小化时人看不见——不叫出来，「退出」就像没反应。
 //!   更新安装的 `app.exit` 不经过这里（更新不该被拦）。
 //! - 逻辑都在进程层：窗口藏起来以后会话与任务照常跑；前端只负责弹窗。
 //! - 系统关机 / 注销不走这里（窗口被系统直接收走），不拦。
@@ -57,7 +59,10 @@ pub fn on_window_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
 }
 
 /// 让前端弹「最小化到托盘 / 直接退出」；托盘建不出来时带上标记，前端只留「退出」。
+/// 弹窗在主窗口里：窗口最小化着的时候先还原到前台（从任务栏缩略图点 × 的情形），
+/// 否则弹窗弹在看不见的地方，点 × 像没反应。
 fn emit_close_requested(app: &AppHandle, tray_unavailable: bool) {
+    show_main_window(app);
     let _ = app.emit(
         "close-requested",
         serde_json::json!({ "trayUnavailable": tray_unavailable }),
@@ -111,6 +116,21 @@ fn tray_labels() -> (&'static str, &'static str) {
     }
 }
 
+/// 托盘菜单的两项（建好之后才有）：界面语言变了就改它们的文字。
+static TRAY_MENU_ITEMS: std::sync::OnceLock<(
+    tauri::menu::MenuItem<tauri::Wry>,
+    tauri::menu::MenuItem<tauri::Wry>,
+)> = std::sync::OnceLock::new();
+
+/// 界面语言变了：托盘菜单的两项换成新文字。托盘还没建就什么都不做——建的时候按当时的语言取。
+pub fn refresh_tray_labels() {
+    if let Some((show, quit)) = TRAY_MENU_ITEMS.get() {
+        let (show_label, quit_label) = tray_labels();
+        let _ = show.set_text(show_label);
+        let _ = quit.set_text(quit_label);
+    }
+}
+
 /// 建托盘（已有就什么都不做）。
 pub fn ensure_tray(app: &AppHandle) -> Result<(), String> {
     use tauri::menu::{Menu, MenuItem};
@@ -120,8 +140,11 @@ pub fn ensure_tray(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let (show_label, quit_label) = tray_labels();
-    let show = MenuItem::with_id(app, "show", show_label, true, None::<&str>).map_err(|e| e.to_string())?;
-    let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>).map_err(|e| e.to_string())?;
+    let show = MenuItem::with_id(app, "show", show_label, true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let _ = TRAY_MENU_ITEMS.set((show.clone(), quit.clone()));
     let menu = Menu::with_items(app, &[&show, &quit]).map_err(|e| e.to_string())?;
     let icon = app
         .default_window_icon()
@@ -277,6 +300,9 @@ pub async fn request_quit(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let token = begin_quit_confirmation();
+    // 确认弹窗在主窗口里：窗口缩在托盘 / 最小化时先把它叫到前台——不然从托盘点「退出」
+    // 程序不退、屏幕上什么也不出现，像按钮坏了（收口批真实路径复现）。
+    show_main_window(&app);
     if let Err(e) = app.emit(
         "quit-confirm-requested",
         serde_json::json!({ "token": token, "items": items }),
@@ -298,22 +324,45 @@ pub fn confirm_quit(app: &AppHandle, token: &str) -> Result<(), String> {
     }
 }
 
+/// 这家智能体给人看的名字；没登记 / 读不了 → 原样用智能体 id。
+fn agent_display_name(registry: &crate::agent::AgentRegistry, agent_id: &str) -> String {
+    registry
+        .require_agent(agent_id)
+        .map(|agent| agent.info().display_name)
+        .unwrap_or_else(|_| agent_id.to_string())
+}
+
+/// 会话名：问这家智能体的适配器（会话记录是各家的私有数据，共享层不去某一家的目录里找——
+/// 收口批评审 P1：此前写死内置智能体的目录，别家智能体的会话在清单里显示成一串编号）。
+/// 智能体没登记 / 读不了 → None（清单显示会话号）。
+fn session_title_of(
+    registry: Option<&crate::agent::AgentRegistry>,
+    session: &crate::chat::ActiveChatSession,
+) -> Option<String> {
+    let registry = registry?;
+    registry
+        .require_agent(&session.agent_id)
+        .ok()?
+        .session_display_title(&session.session_id, &session.project_encoded)
+}
+
 /// 汇总「正在执行」的清单：指挥台里执行中的步骤 + 有回合在跑的会话。
-/// 会话名要读会话文件，放阻塞线程池里做。
+/// 会话名要读会话记录，放阻塞线程池里做。
 async fn collect_running_items(app: &AppHandle) -> Vec<RunningItem> {
     let sessions = crate::chat::running_turn_sessions(app);
-    let agent_names: std::collections::HashMap<String, String> = app
+    let registry: Option<std::sync::Arc<crate::agent::AgentRegistry>> = app
         .try_state::<Mutex<crate::AppState>>()
-        .and_then(|state| state.lock().ok().map(|state| state.registry.clone()))
+        .and_then(|state| state.lock().ok().map(|state| state.registry.clone()));
+    let agent_names: std::collections::HashMap<String, String> = registry
+        .as_deref()
         .map(|registry| {
             sessions
                 .iter()
                 .map(|session| {
-                    let name = registry
-                        .require_agent(&session.agent_id)
-                        .map(|agent| agent.info().display_name)
-                        .unwrap_or_else(|_| session.agent_id.clone());
-                    (session.agent_id.clone(), name)
+                    (
+                        session.agent_id.clone(),
+                        agent_display_name(registry, &session.agent_id),
+                    )
                 })
                 .collect()
         })
@@ -335,8 +384,11 @@ async fn collect_running_items(app: &AppHandle) -> Vec<RunningItem> {
                 let project_path = crate::project::decode_project_path(&session.project_encoded);
                 RunningSessionBrief {
                     session_id: session.session_id.clone(),
-                    title: crate::agent::jishu_self::session_title::session_display_title(&session.session_id),
-                    agent_name: agent_names.get(&session.agent_id).cloned().unwrap_or_else(|| session.agent_id.clone()),
+                    title: session_title_of(registry.as_deref(), session),
+                    agent_name: agent_names
+                        .get(&session.agent_id)
+                        .cloned()
+                        .unwrap_or_else(|| session.agent_id.clone()),
                     project_name: std::path::Path::new(&project_path)
                         .file_name()
                         .map(|name| name.to_string_lossy().to_string())

@@ -7,9 +7,13 @@ pub(crate) fn load_language() -> Result<Option<String>, String> {
     hub::load_language().map_err(|e| e.to_string())
 }
 
+/// 界面语言存给后端，并刷新托盘菜单的文字（v0.10.0 需求7：托盘菜单跟界面语言——
+/// 界面语言本来只存在浏览器本地存储里，后端那份没人写，英文界面下菜单恒中文）。
 #[tauri::command]
 pub(crate) fn save_language(lang: String) -> Result<(), String> {
-    hub::save_language(&lang).map_err(|e| e.to_string())
+    hub::save_language(&lang).map_err(|e| e.to_string())?;
+    crate::window_lifecycle::refresh_tray_labels();
+    Ok(())
 }
 
 #[tauri::command]
