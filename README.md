@@ -45,7 +45,7 @@ For users in China, downloads are also available from [Gitee Releases](https://g
 <p align="center">
   <img src="./screenshots/会话-暗.png" alt="Chat (Dark)" width="100%" />
 </p>
-A clean, focused, and immersive chat interface natively on your desktop. Jishu Hub replaces scattered terminal windows with a beautifully designed dark-mode workspace.
+A clean, focused, and immersive chat interface natively on your desktop. Jishu Hub replaces scattered terminal windows with a beautifully designed dark-mode workspace. Below the input box sits the current project's git branch badge (open it to switch, create, or pull); the “+” at the end of the tab bar switches to another project or opens a new folder; long command cards fold to three lines until you expand them.
 
 ### Multimodal Capabilities
 <p align="center">
@@ -56,14 +56,20 @@ Engage in rich multimodal conversations. Send images and files effortlessly; mul
 
 ### Multi-Agent Collaboration & Parallel Tasks
 <p align="center">
-  <img src="./screenshots/智能体切换.png" alt="Agent Switching" width="49%" />
-  <img src="./screenshots/多任务的并行处理.png" alt="Parallel Tasks" width="49%" />
+  <img src="./screenshots/智能体切换.png" alt="Agent Switching" width="100%" />
 </p>
 Switch smoothly between CLI agents (Claude Code, OpenAI Codex, Open Code, and more) via the plugin architecture. Run multiple sessions in parallel across projects without context interference — and pop any session into a floating window to watch its output live.
 
 ### Task Command Center & Memory
-Hand a goal to the task command center: pick a dispatcher model, and it breaks the goal into steps — each with its own project and executor — while executors work in ordinary sessions, so a single task can span projects. Three approval tiers (full auto, smart review, manual review) decide who answers an executor's questions; when a step looks stuck it is reported to you, and you decide whether to interrupt or advance it.
+Hand a goal to the task command center: pick a dispatcher model, and it breaks the goal into steps — each with its own project and executor — while executors work in ordinary sessions, so a single task can span projects. Three approval tiers (full auto, smart review, manual review) decide who answers an executor's questions; when a step looks stuck it is reported to you, and you decide whether to interrupt or advance it. Once a batch has run, plan the next batch on top of what already happened.
 Long-term memory lives as Markdown files in a global layer and a per-project layer. Conversations automatically carry each layer's overview, and agents read the details on demand; you can also write personalized instructions that every agent follows on every turn.
+<p align="center">
+  <img src="./screenshots/任务指挥台.png" alt="Task Command Center" width="100%" />
+</p>
+<p align="center">
+  <img src="./screenshots/个性化指令.png" alt="Personalized instructions" width="49%" />
+  <img src="./screenshots/记忆与进化.png" alt="Memory" width="49%" />
+</p>
 
 ### Plugin Market & Scene Guidance
 <p align="center">
@@ -79,6 +85,12 @@ A three-source plugin market: curated picks, the Pi extension ecosystem, and the
   <img src="./screenshots/场景推荐横条.png" alt="Suggested plugins in a new conversation" width="100%" />
 </p>
 In a new conversation, suggested plugins for the scene appear right above the input box — click to mount one.
+
+### Plugin Center: Bundled Extensions Can Be Switched Off
+<p align="center">
+  <img src="./screenshots/插件中心-核心引擎.png" alt="Plugin Center · Core" width="100%" />
+</p>
+In the plugin center's “Core” tab, every bundled extension has its own switch: a switched-off extension is no longer loaded and stays off after a restart; only the agent core itself cannot be switched off.
 
 ### Project & Session Management
 <p align="center">
@@ -107,10 +119,19 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - A dispatcher model of your choosing breaks the goal into steps and reviews the results; executors work in ordinary sessions, with a task panel beside each step session
 - Three approval tiers — full auto / smart review / manual review — chosen per task and changeable at any time
 - Caretaking reports suspected-stuck steps; you interrupt, advance, or retry
+- Task batches: once a batch has run, plan the next batch on top of what already happened — new steps carry the earlier context; a cancelled task can be continued this way too
 - Long-term memory: Markdown files in a global layer and a per-project layer, with each layer's overview injected into conversations; the management page covers editing, search, import, and export
 - Personalized instructions: global instructions apply on every turn (with version history and rollback); project instruction files can be viewed and edited in the UI
 - Session pinning: pin important passages into the conversation's memory so they survive long dialogs
 - `jishu-cli memo`: read and write layered memory from the command line, for scripts and agents
+
+### Session Page, Switches & Window (v0.10.0)
+- Command-card folding: long command cards show three lines by default; expand for the full command, and the choice is remembered
+- Git branch badge: appears only in git projects — switch, create, or pull; held back while a turn is running in that project
+- Tab-bar “+”: switch to an existing project or open a new folder
+- Thinking level is per session: changing one session leaves the others alone, and new sessions take the model config's default
+- Extensions can be switched off — bundled ones included; a switched-off extension is no longer loaded (only the agent core cannot be switched off)
+- Close to tray: the first close asks and can remember the answer (change it later in settings); before quitting, whatever is still running is listed (quit protection)
 
 ### Artifacts Center & Session Enhancements (v0.9.6+)
 - Artifacts sidebar: session outputs at a glance, type-routed preview, direct artifact references
