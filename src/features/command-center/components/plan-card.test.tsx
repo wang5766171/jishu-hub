@@ -145,6 +145,14 @@ describe("方案卡片：画出来什么", () => {
     const section = screen.getAllByRole("region")[1];
     expect(section).not.toHaveTextContent("codex");
   });
+
+  it("在指挥台页面之外渲染（没有指挥台的 Provider）：不抛错——合法内容照画、认不出来什么都不画——收口批二轮评审 P1-1", () => {
+    // 方案卡片是会话插件：普通会话里只要出现 ```jishu-plan 块就会渲染它，那时没有指挥台的 Provider
+    const outside = (code: string) => render(<CommandCenterPlanCard code={code} />);
+    expect(() => outside(card({ latest: false }))).not.toThrow();
+    expect(screen.getByRole("region", { name: "分派方案" })).toBeInTheDocument();
+    expect(() => outside("not a plan")).not.toThrow();
+  });
 });
 
 describe("方案卡片是会话插件（CP-U5）", () => {

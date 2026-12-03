@@ -9,15 +9,24 @@
  * 两处都给不出显示名时返回 null：调用方换一个中性的占位。界面上任何时候
  * 都不显示智能体的内部标识（DEVELOP_READ §5.2）。
  */
-import { useCallback, useMemo } from "react";
+import { useCallback, useContext, useMemo } from "react";
 import { useAgent } from "@/agents";
 import { resolveAgentLabel } from "./labels";
-import { useCommandCenter } from "./use-command-center";
+import { CommandCenterContext, type CommandCenterState } from "./use-command-center";
 
-/** 返回「智能体 id → 显示名」的查法；查不到为 null。 */
+/** 指挥台的 Provider 不在时（普通会话里的方案卡片）用的空清单：模块级常量，返回的查法不会每次渲染都换引用。 */
+const NO_COMMAND_CENTER_AGENTS: CommandCenterState["agents"] = [];
+
+/**
+ * 返回「智能体 id → 显示名」的查法；查不到为 null。
+ *
+ * 指挥台的候选清单只经 `useContext` 读，不走会在 Provider 之外抛错的 `useCommandCenter()`：
+ * 方案卡片是会话插件，任何会话页里出现 ```jishu-plan 块都会渲染它，而指挥台的 Provider 只挂在指挥台页面里
+ * （收口批二轮评审 P1-1：此前在普通会话里出现这种块会把整个会话页崩到兜底页）。
+ */
 export function useAgentLabel(): (id: string | null | undefined) => string | null {
   const { agents: chatAgents } = useAgent();
-  const { agents: commandCenterAgents } = useCommandCenter();
+  const commandCenterAgents = useContext(CommandCenterContext)?.agents ?? NO_COMMAND_CENTER_AGENTS;
 
   const chatEntries = useMemo(
     () => (chatAgents ?? []).map((agent) => ({ id: agent.id, label: agent.display_name })),
