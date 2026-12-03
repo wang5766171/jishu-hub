@@ -335,6 +335,30 @@ async fn the_gate_keeps_engine_turns_away_from_the_gui_and_passes_human_turns() 
     assert_eq!(gate(&[text], "someone-elses-session").len(), 1);
 }
 
+/// 收口批评审 R-B P1-1：事件门扣着的那一轮，界面对账（`chat_turn_active`）要答「没有」——
+/// 否则「会话」页签在这时打开会接上一条永远等不到结束的流。判据与门同源。
+#[tokio::test]
+async fn a_turn_the_gate_keeps_from_the_gui_is_not_reported_as_running() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.await_dispatcher(1).await;
+    let lead = h.dispatcher_key(1).await;
+    // 引擎正等着出方案的回音：进程表说在跑，可这一轮的事件不发界面——界面跟不上。
+    assert!(
+        !h.svc.ui_followable_turn(&lead, true),
+        "引擎轮次不答「在跑」"
+    );
+    // 不是分派者会话：进程表说什么就是什么。
+    assert!(h.svc.ui_followable_turn("someone-elses-session", true));
+    assert!(!h.svc.ui_followable_turn("someone-elses-session", false));
+    // 引擎收到方案、这一轮结束：之后分派者会话上有回合就都是人的，界面跟得上。
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.tick().await;
+    assert!(h.svc.ui_followable_turn(&lead, true));
+    assert!(!h.svc.ui_followable_turn(&lead, false));
+}
+
 // ── 装包后第二轮补修：发言权（真实模型补测抓到的回归——引擎第二次请分派者复核卡满一次超时） ──
 
 /** 引擎这时能不能马上拿到这个任务的发言权（拿到了立刻还回去）。 */
@@ -430,6 +454,31 @@ async fn a_turn_that_never_left_gives_the_floor_back() {
     );
     // 不是自己拿着的那一轮：什么都不做。
     h.svc.release_lead_turn("no-such-task");
+}
+
+/// 收口批评审 R-A P1-2：分派者还在回答人的话时取消任务——会话从引擎的视野里撤掉，这一轮的结束
+/// 引擎再也看不见，发言权没人还。之后在这个任务里再发话、安排下一批都会一直等下去。
+#[tokio::test]
+async fn cancelling_the_task_while_the_lead_is_answering_gives_the_floor_back() {
+    let h = Harness::new();
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    assert!(!floor_is_free(&h.svc, &task.id).await, "答完之前引擎得等");
+    // 人回到看板取消任务。
+    h.svc.cancel_task(&task.id).await.unwrap();
+    assert!(
+        floor_is_free(&h.svc, &task.id).await,
+        "取消任务：发言权要还回去"
+    );
+    // 取消过的任务仍能在会话里说话、仍能安排下一批：再发一句拿得到发言权。
+    let again =
+        tokio::time::timeout(Duration::from_millis(300), h.svc.begin_lead_turn(LEAD_REAL)).await;
+    assert!(
+        matches!(again, Ok(Some(_))),
+        "取消后再次发话不该卡在发言权上"
+    );
 }
 
 #[tokio::test]

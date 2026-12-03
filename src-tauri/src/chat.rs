@@ -1081,33 +1081,6 @@ pub async fn set_agent_thinking_level(
     Ok(())
 }
 
-/// v0.10.0 需求6-A：读某个会话自己的思考等级（给选择器显示）。
-/// 先看还没生效的选择（用户在这个没在跑的会话里刚选的），再读会话记录里最后一次变更；
-/// 都没有 → None（界面显示「默认」）。`session_id` 为空 = 新对话页：只看「下一个新会话」的选择。
-#[tauri::command]
-pub async fn session_thinking_level(
-    session_id: Option<String>,
-    agent_id: String,
-) -> Result<Option<String>, String> {
-    let sid = crate::thinking_scope::real_session_id(session_id.as_deref());
-    if let Some(pending) = crate::thinking_scope::pending_choice(sid, &agent_id) {
-        return Ok(Some(pending));
-    }
-    let Some(sid) = sid.map(str::to_string) else {
-        return Ok(None);
-    };
-    // 读会话文件是阻塞 IO：放阻塞线程池，不占异步工作线程
-    tokio::task::spawn_blocking(move || read_session_thinking_level(&sid))
-        .await
-        .map_err(|e| format!("读取会话思考等级的任务异常结束：{e}"))
-}
-
-/// 会话记录里最后一次思考等级变更；找不到文件 / 读不了 → None（按「默认」显示，不报错）。
-fn read_session_thinking_level(session_id: &str) -> Option<String> {
-    let path = crate::agent::jishu_self::session_title::find_session_file(session_id)?;
-    crate::agent::jishu_self::session_title::last_thinking_level_from_file(&path)
-}
-
 /// Look up an agent's live AcpControls (v0.7.4 需求1 A3 helper): every
 /// session process owned by the agent.
 pub(crate) fn live_acp_controls_for_agent(
@@ -1504,19 +1477,28 @@ async fn spawn_resume_session_process(
 /// 的 turn_active 标志回答；CLI 会话（acp=None，进程即回合，回合结束进程即
 /// 被 on_finish 移除）以「进程条目存在」等价判定。查无进程（含 fork 重键后
 /// 的旧 id）视为不在进行中。
+///
+/// 问的是「有没有界面跟得上的回合」，不只是「进程在不在跑」：引擎私下问主智能体
+/// （出方案 / 复核 / 处置）的那一轮，事件门整批扣下不发界面，前端接上也等不到结束
+/// （收口批评审 R-B P1-1：「会话」页签在这时打开会接上一条永远不结束的流，输入框成了
+/// 停止键，点停止中止的还是引擎那一轮）。判据与事件门同源
+/// （`commands::command_center::ui_followable_turn` → `is_engine_turn`）。
 #[tauri::command]
 pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
     let chat_state = app.state::<Mutex<ChatState>>();
-    let Ok(state) = chat_state.lock() else {
-        return false;
+    let running = {
+        let Ok(state) = chat_state.lock() else {
+            return false;
+        };
+        match state.processes.get(&session_id) {
+            Some(process) => match &process.acp {
+                Some(acp) => acp.turn_active(),
+                None => true,
+            },
+            None => false,
+        }
     };
-    match state.processes.get(&session_id) {
-        Some(process) => match &process.acp {
-            Some(acp) => acp.turn_active(),
-            None => true,
-        },
-        None => false,
-    }
+    crate::commands::command_center::ui_followable_turn(&app, &session_id, running)
 }
 
 /// v0.9.6 需求4：全局活跃回合会话清单（标题栏项目标签的数据源）。

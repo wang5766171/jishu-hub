@@ -53,6 +53,24 @@ fn registry_of(app: &AppHandle) -> Result<Arc<crate::agent::AgentRegistry>, Stri
     Ok(s.registry.clone())
 }
 
+/// 界面对账「这一轮还在跑吗」（`chat::chat_turn_active`）：进程表说在跑（`process_running`）时，
+/// 再看这一轮的事件发不发界面——引擎正问着分派者（出方案 / 复核 / 处置）的那一轮事件门整批扣下，
+/// 前端接不上，答「没有」。判据与事件门同源（`CommandCenterService::is_engine_turn`）。
+/// 服务没启动（档案库打不开）时没有引擎轮次，按进程表答。
+pub(crate) fn ui_followable_turn(
+    app: &AppHandle,
+    session_key: &str,
+    process_running: bool,
+) -> bool {
+    match app
+        .try_state::<CommandCenterState>()
+        .and_then(|state| state.service.clone())
+    {
+        Some(service) => service.ui_followable_turn(session_key, process_running),
+        None => process_running,
+    }
+}
+
 async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -149,6 +167,9 @@ pub(crate) struct CommandCenterAgent {
     pub label: String,
     pub usable: bool,
     pub unusable_reason: Option<String>,
+    /// 内置智能体（随应用出厂的那一个）：新建任务时执行者的默认值是它（公司实测反馈轮第 3 条）。
+    /// 界面按这个标志认，不在任务页里写死智能体的 id（收口批评审 P1）。
+    pub builtin: bool,
 }
 
 /// 项目在界面上显示的名字：用户改过名就用改名，否则目录名（与项目页同一口径）。
@@ -280,12 +301,13 @@ pub(crate) fn agent_unusable_reason(
     }
 }
 
-/// 候选里的一个智能体：带着能不能用、不能用是为什么。
+/// 候选里的一个智能体：带着能不能用、不能用是为什么、是不是内置的那一个。
 pub(crate) fn agent_entry(
     id: &str,
     label: &str,
     installed: bool,
     transport: &crate::agent::TransportSurface,
+    builtin: bool,
 ) -> CommandCenterAgent {
     let unusable_reason = agent_unusable_reason(installed, transport);
     CommandCenterAgent {
@@ -293,6 +315,7 @@ pub(crate) fn agent_entry(
         label: label.to_string(),
         usable: unusable_reason.is_none(),
         unusable_reason: unusable_reason.map(str::to_string),
+        builtin,
     }
 }
 
@@ -330,6 +353,7 @@ fn list_agents(registry: &crate::agent::AgentRegistry) -> Vec<CommandCenterAgent
                     &status.display_name,
                     status.health.installed,
                     &status.transport,
+                    status.builtin,
                 ),
             )
         })
@@ -938,12 +962,12 @@ mod tests {
     #[test]
     fn agents_carry_usability_and_reason_with_usable_first() {
         use crate::agent::TransportSurface::*;
-        let usable = agent_entry("a", "Alpha", true, &AcpPreferred);
-        let missing = agent_entry("b", "Bravo", false, &AcpPreferred);
-        let cli = agent_entry("c", "Charlie", true, &Cli);
-        let embedded = agent_entry("d", "Delta", true, &Embedded);
-        let codex = agent_entry("e", "Echo", true, &CodexAppServer);
-        let pi = agent_entry("f", "Foxtrot", true, &PiRpc);
+        let usable = agent_entry("a", "Alpha", true, &AcpPreferred, false);
+        let missing = agent_entry("b", "Bravo", false, &AcpPreferred, false);
+        let cli = agent_entry("c", "Charlie", true, &Cli, false);
+        let embedded = agent_entry("d", "Delta", true, &Embedded, false);
+        let codex = agent_entry("e", "Echo", true, &CodexAppServer, false);
+        let pi = agent_entry("f", "Foxtrot", true, &PiRpc, false);
         assert!(usable.usable && usable.unusable_reason.is_none());
         assert!(codex.usable && pi.usable, "走事件门的通道都能用");
         assert_eq!(
@@ -979,7 +1003,15 @@ mod tests {
                 "label": "Charlie",
                 "usable": false,
                 "unusable_reason": "cli_transport",
+                "builtin": false,
             })
+        );
+        // 内置智能体带标记：前端「执行者默认选内置智能体」只认这个标志，不写死智能体 id
+        // （收口批评审 R-B P1-2）。
+        let builtin = agent_entry("jishu-self", "Jishu Agent", true, &PiRpc, true);
+        assert_eq!(
+            serde_json::to_value(&builtin).unwrap()["builtin"],
+            serde_json::json!(true)
         );
     }
 

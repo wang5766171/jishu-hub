@@ -964,6 +964,10 @@ impl CommandCenterService {
                 rt.retrying.remove(step_id);
             }
         }
+        // 人在分派者会话里说话的那一轮还攥着发言权（`begin_lead_turn`）：它的归还只靠引擎看见
+        // 「分派者这一轮结束了」，可上面已经把这条会话从引擎的视野里撤掉——不在这里还，之后这个
+        // 任务里再发话、安排下一批都在等一块永远拿不到的牌子（收口批评审 R-A P1-2）。
+        self.release_lead_turn(task_id);
         self.forget_requests(request_ids);
     }
 }

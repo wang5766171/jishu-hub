@@ -971,6 +971,13 @@ impl CommandCenterService {
             .is_some_and(|t| rt.pending_dispatch.contains_key(&t.task_id))
     }
 
+    /// 界面对账「这一轮还在跑吗」用的判据（`chat::chat_turn_active`）：进程表说在跑
+    /// （`process_running`），而且这一轮的事件发界面。引擎正问着分派者时答「没有」——事件门
+    /// 不发它的任何事件（连回合结束也不发），界面接上就是一条永远等不到结束的流。
+    pub fn ui_followable_turn(&self, session_key: &str, process_running: bool) -> bool {
+        process_running && !self.is_engine_turn(session_key)
+    }
+
     /// 这个分派者会话的任务落过地的方案（`plan_adopted` 事件的 `data`，按先后）。读会话时据此把落了地
     /// 的方案换成方案卡片（`talk::project_lead_engine_turns`）。不是分派者会话 → 空。
     pub fn adopted_plans(&self, session_id: &str) -> Vec<serde_json::Value> {
