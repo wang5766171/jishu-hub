@@ -246,7 +246,6 @@ pub fn run() {
         // 虽在依赖里但未注册，导致所有 log 调用被静默丢弃）。插件的默认去向是终端 + 日志文件两处都写
         //（开发模式和安装版一样）：文件在 <本地应用数据>/com.jishu-hub.app/logs/。
         .plugin({
-            use tauri_plugin_log::{Target, TargetKind};
             let log = tauri_plugin_log::Builder::default()
                 .level(log::LevelFilter::Info)
                 // 插件的默认值是单个文件上限 40KB、超了就把整个文件删掉重写（KeepOne）：跑一会儿旧日志
@@ -263,12 +262,15 @@ pub fn run() {
             // 文件日志就停了（内存随日志量涨）；启动时活动件已到上限、转存又失败，会从 build() 报出来、
             // 应用起不来。日志突然停了或起不来，先看 logs 目录里有没有被占着的旧件。
             #[cfg(debug_assertions)]
-            let log = log.targets([
-                Target::new(TargetKind::Stdout),
-                Target::new(TargetKind::LogDir {
-                    file_name: Some("Jishu Hub-dev".into()),
-                }),
-            ]);
+            let log = log.targets({
+                use tauri_plugin_log::{Target, TargetKind};
+                [
+                    Target::new(TargetKind::Stdout),
+                    Target::new(TargetKind::LogDir {
+                        file_name: Some("Jishu Hub-dev".into()),
+                    }),
+                ]
+            });
             log.build()
         })
         // v0.10.0 需求7：关闭窗口一律先拦下，再按设置分流到「托盘 / 退出 / 弹窗问」
