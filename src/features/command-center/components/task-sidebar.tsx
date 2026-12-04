@@ -5,7 +5,8 @@
  * 列表区、收起态的位置和样子都不变，只是放进去的内容换成任务这一套——
  * - 名称行：「任务指挥台」+ 徽标「全部空间」。这一行回答「下面这份列表属于谁」：
  *   会话模式写的是空间名；任务不属于任何空间，所以这里不写空间名，用徽标说明范围。
- * - 动作行：新建任务、刷新、指挥台设置、收起（与会话模式的新对话 / 刷新 / 收起同位）。
+ * - 动作行：新建任务、刷新、指挥台设置、收起（与会话模式的新对话 / 刷新 / 收起同位）。指挥台设置
+ *   在插件中心「任务指挥台」卡上（一页纸批注第 5 条），这里的齿轮点了直达那张卡的设置。
  * - 入口行：「会话工作区」——与会话模式的「任务指挥台」入口互为对称，点了回会话。
  * - 搜索行：按标题、目标、涉及空间过滤任务列表。
  * - 列表区：任务列表（TaskList）。
@@ -18,6 +19,7 @@ import {
   PanelLeftClose,
   Plus,
   RotateCw,
+  Settings,
 } from "lucide-react";
 import {
   SidebarActionsRow,
@@ -34,7 +36,7 @@ import {
 } from "@/components/sidebar/workspace-sidebar";
 import { cn } from "@/lib/utils";
 import { useCommandCenter } from "../use-command-center";
-import { CommandCenterSettingsPopover } from "./settings-popover";
+import { openCommandCenterSettings } from "../open-settings";
 import { TaskList } from "./task-list";
 
 export function CommandCenterSidebar({
@@ -80,7 +82,13 @@ export function CommandCenterSidebar({
           >
             <RotateCw className="h-3.5 w-3.5" />
           </SidebarIconButton>
-          <CommandCenterSettingsPopover />
+          <SidebarIconButton
+            dataAttr="settings"
+            title={t("commandCenter.settings.title")}
+            onClick={openCommandCenterSettings}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </SidebarIconButton>
           <SidebarIconButton onClick={() => onCollapsedChange(true)}>
             <PanelLeftClose className="h-3.5 w-3.5" />
           </SidebarIconButton>

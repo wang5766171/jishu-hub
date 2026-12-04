@@ -59,11 +59,10 @@ describe("useCommandCenterState", () => {
     });
   });
 
-  it("挂载即读列表 / 设置 / 候选项；选中的任务读详情", async () => {
+  it("挂载即读列表 / 候选项；选中的任务读详情", async () => {
     const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-1" }));
     await waitFor(() => expect(result.current.tasks).toHaveLength(2));
     await waitFor(() => expect(result.current.detail?.task.id).toBe("task-1"));
-    expect(result.current.settings?.stuck_threshold_secs).toBe(600);
     expect(result.current.agents.map((agent) => agent.id)).toEqual(["jishu-self", "claude_code"]);
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-1" }]);
     expect(result.current.detailLoading).toBe(false);
@@ -146,11 +145,6 @@ describe("useCommandCenterState", () => {
       await result.current.replanTask("task-1", "先做登录页");
       await result.current.setTier("task-1", "manual_review");
       await result.current.answerRequest("req-1", { kind: "option", value: "a" });
-      await result.current.saveSettings({
-        stuck_threshold_secs: 120,
-        max_parallel_steps: 2,
-        dispatch_timeout_secs: 600,
-      });
     });
 
     expect(argsOf(invokeMock, "command_center_interrupt_step")).toEqual([{ stepId: "task-1-s1" }]);
@@ -163,18 +157,8 @@ describe("useCommandCenterState", () => {
     expect(argsOf(invokeMock, "command_center_answer_request")).toEqual([
       { requestId: "req-1", answer: { kind: "option", value: "a" } },
     ]);
-    expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([
-      {
-        settings: {
-          stuck_threshold_secs: 120,
-          max_parallel_steps: 2,
-          dispatch_timeout_secs: 600,
-        },
-      },
-    ]);
     // 每个动作后都紧跟一次列表重查（8 个动作）。
     expect(argsOf(invokeMock, "command_center_list_tasks").length).toBe(listBefore + 8);
-    expect(result.current.settings?.stuck_threshold_secs).toBe(120);
   });
 
   it("动作失败时原样抛出，由调用方决定在哪里提示", async () => {

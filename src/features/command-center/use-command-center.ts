@@ -26,14 +26,12 @@ import {
   fetchCommandCenterAgents,
   fetchCommandCenterProjects,
   getCommandCenterAttentionCount,
-  getCommandCenterSettings,
   getCommandCenterTask,
   getCommandCenterStepForSession,
   interruptCommandCenterStep,
   listCommandCenterTasks,
   replanCommandCenterTask,
   retryCommandCenterStep,
-  setCommandCenterSettings,
   setCommandCenterTier,
   skipCommandCenterStep,
   startCommandCenterTask,
@@ -44,7 +42,6 @@ import type {
   AnswerValue,
   CommandCenterAgent,
   CommandCenterProject,
-  CommandCenterSettings,
   CommandCenterTask,
   CreateTaskInput,
   StepInfo,
@@ -93,9 +90,6 @@ export interface CommandCenterState {
   detailLoading: boolean;
   detailError: string | null;
 
-  // ── 设置 ──
-  settings: CommandCenterSettings | null;
-
   // ── 动作（失败时抛出）──
   createTask(input: CreateTaskInput): Promise<CommandCenterTask>;
   /** 确认分派方案，之后才开始执行。 */
@@ -115,7 +109,6 @@ export interface CommandCenterState {
   retryStep(stepId: string): Promise<void>;
   skipStep(stepId: string): Promise<void>;
   answerRequest(requestId: string, answer: AnswerValue): Promise<void>;
-  saveSettings(settings: CommandCenterSettings): Promise<CommandCenterSettings>;
   /** 立刻重查；带任务 id 时只重查列表和该任务（当前选中的话）。 */
   refresh(changedTaskId?: string | null): Promise<void>;
 }
@@ -159,7 +152,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const [agents, setAgents] = useState<CommandCenterAgent[]>([]);
   // 候选清单（项目 / 智能体）到了没有：没到之前新建表单不判「没有可用的智能体」，也不让提交。
   const [candidatesReady, setCandidatesReady] = useState(false);
-  const [settings, setSettings] = useState<CommandCenterSettings | null>(null);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(options.initialTaskId ?? null);
   const selectedRef = useRef<string | null>(selectedTaskId);
@@ -221,14 +213,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     }
   }, [logFailure]);
 
-  const refreshSettings = useCallback(async () => {
-    try {
-      setSettings(await getCommandCenterSettings());
-    } catch (e) {
-      logFailure("settings_get", e);
-    }
-  }, [logFailure]);
-
   const reloadCandidates = useCallback(async () => {
     const [projectList, agentList] = await Promise.all([
       fetchCommandCenterProjects().catch((e: unknown) => {
@@ -258,7 +242,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   // ── 首次加载 + 变更订阅 ──
   useEffect(() => {
     void refreshTasks();
-    void refreshSettings();
     void reloadCandidates();
     // 只在挂载时跑一次；后续刷新由 refresh / 变更事件驱动。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -278,6 +261,9 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   /** 「正在看某个任务」：选中和表单开关在同一次更新里一起写，不靠「值变了」的副作用。 */
   const showTask = useCallback((taskId: string | null) => {
     setCreating(false);
+    // 先把人选的记进 ref：清单刚到、默认落点那条效果还没跑完时人就点了另一行，那条效果读到的
+    // 是人选的这个，不会把它盖回「最近有动静的那个」。
+    selectedRef.current = taskId;
     setSelectedTaskId(taskId);
     // 看过哪个任务记下来（这次运行内）：下次从左栏进指挥台、没有需要你处理的任务时落回它。
     rememberViewedTask(taskId);
@@ -400,12 +386,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await afterChange(null);
   }, [afterChange]);
 
-  const saveSettings = useCallback(async (next: CommandCenterSettings) => {
-    const saved = await setCommandCenterSettings(next);
-    setSettings(saved);
-    return saved;
-  }, []);
-
   const projectLabel = useCallback(
     (path: string | null | undefined) => projectLabelOf(path, projects),
     [projects],
@@ -428,7 +408,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     detail: detailBox && detailBox.taskId === selectedTaskId ? detailBox.data : null,
     detailLoading,
     detailError,
-    settings,
     createTask,
     startTask,
     cancelTask,
@@ -441,7 +420,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     retryStep,
     skipStep,
     answerRequest,
-    saveSettings,
     refresh,
   };
 }

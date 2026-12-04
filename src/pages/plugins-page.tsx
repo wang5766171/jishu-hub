@@ -28,6 +28,7 @@ import { PluginMarketPanel } from "./plugin-market";
 import { marketUpdateFailures, startExtensionUpdateAll, startSkillUpdateAll, updatesPending, useMarketUpdates, type ExtensionUpdateStatus, type SkillUpdateStatus } from "./plugin-market-updates";
 import { MarketSearchBox } from "./plugin-market";
 import { isMarketUpdated, subscribeMarketUpdate } from "@/lib/market-update-signal";
+import { onPluginCenterOpen, takePendingPluginCenterTarget, type PluginCenterTarget } from "@/lib/plugin-center-nav";
 import { buildGuiAdaptDraft } from "@/components/market/gui-adapt-draft";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { isPluginForm, PLUGIN_FORM_VALUES, type PluginForm } from "./plugin-wizard-utils";
@@ -873,6 +874,34 @@ export function PluginsPage({
     window.addEventListener("jishu:plugin-spotlight", onSpotlight);
     return () => window.removeEventListener("jishu:plugin-spotlight", onSpotlight);
   }, []);
+  // v0.10.0 一页纸批注第 5 条：从别处直达某张卡（任务指挥台的设置按钮 →「任务指挥台」卡）。
+  // 切到它所在的分类、聚光；要开设置的直接打开详情弹窗的「设置」页。清单还没到时请求先留着，
+  // 到了再办；页面刚挂载时事件已经发过了，靠留存的那一份补办。
+  const [openTarget, setOpenTarget] = useState<PluginCenterTarget | null>(null);
+  useEffect(() => {
+    const off = onPluginCenterOpen(setOpenTarget);
+    const late = takePendingPluginCenterTarget();
+    if (late) setOpenTarget(late);
+    return off;
+  }, []);
+  const pluginsLoaded = result != null;
+  useEffect(() => {
+    if (!openTarget || !pluginsLoaded) return;
+    const target = openTarget;
+    setOpenTarget(null);
+    const plugin = result?.plugins.find((p) => p.id === target.id);
+    if (!plugin) return; // 没有这张卡：停在插件中心就好
+    setSearch("");
+    setView("installed");
+    setActiveTab(categoryOf(plugin));
+    if (target.open === "settings") {
+      setDetailTab("settings");
+      setDetailTarget(plugin);
+    }
+    window.dispatchEvent(new CustomEvent("jishu:plugin-spotlight", { detail: { id: plugin.id } }));
+    // 只在「有待办的请求」和「清单到了」这两件事变化时办；办的时候读最新的一份。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTarget, pluginsLoaded]);
   /** 搜索命中：id/显示名/描述/来源路径 +（会话插件）块渲染器接管语言集。 */
   const matchesSearch = useCallback((p: PluginDescriptor) => {
     const q = search.trim().toLowerCase();

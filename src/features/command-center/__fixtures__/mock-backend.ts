@@ -9,7 +9,6 @@ import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
 import type {
   CommandCenterAgent,
   CommandCenterProject,
-  CommandCenterSettings,
   CommandCenterTask,
   CreateTaskInput,
   DispatcherTurn,
@@ -20,13 +19,12 @@ import type {
   Tier,
   LeadSessionInfo,
 } from "../types";
-import { makeTask, sampleAgents, sampleModelOptions, sampleProjects, sampleSettings } from "./test-data";
+import { makeTask, sampleAgents, sampleModelOptions, sampleProjects } from "./test-data";
 
 export interface BackendData {
   tasks?: TaskListItem[];
   /** 按任务 id 的详情；读不到的任务抛错（模拟后端「任务不存在」）。 */
   details?: Record<string, TaskDetail | (() => TaskDetail)>;
-  settings?: CommandCenterSettings;
   projects?: CommandCenterProject[];
   agents?: CommandCenterAgent[];
   /** 按智能体 id 的模型候选。 */
@@ -88,11 +86,6 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
       }
       case "read_image_as_data_url":
         return "data:image/png;base64,iVBORw0KGgo=";
-      case "command_center_settings_get":
-        return data.settings ?? sampleSettings();
-      case "command_center_settings_set":
-        data.settings = args.settings as CommandCenterSettings;
-        return args.settings;
       case "command_center_projects":
         return data.projects ?? sampleProjects();
       case "command_center_agents":

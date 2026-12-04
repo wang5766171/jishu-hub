@@ -20,7 +20,10 @@ export type PluginConfigValue = boolean | number | string;
 export interface PluginConfigFieldBase {
   key: string;
   label: string;
+  /** 文案走 i18n（内置插件用）：有这个键就显示它，`label` 只作回落。组合件的字段没有键，照旧显示 label。 */
+  labelKey?: string;
   description?: string;
+  descriptionKey?: string;
 }
 
 export type PluginConfigField =
@@ -32,11 +35,12 @@ export type PluginConfigField =
       max?: number;
       step?: number;
       unit?: string;
+      unitKey?: string;
     })
   | (PluginConfigFieldBase & {
       type: "select";
       default: string;
-      options: Array<{ value: string; label: string }>;
+      options: Array<{ value: string; label: string; labelKey?: string }>;
     })
   | (PluginConfigFieldBase & {
       type: "text";
@@ -46,7 +50,12 @@ export type PluginConfigField =
     })
   | (PluginConfigFieldBase & { type: "textarea"; default: string; rows?: number })
   | (PluginConfigFieldBase & { type: "shortcut"; default: string })
-  | (PluginConfigFieldBase & { type: "section"; label: string; fields: PluginConfigField[] });
+  | (PluginConfigFieldBase & {
+      type: "section";
+      label: string;
+      labelKey?: string;
+      fields: PluginConfigField[];
+    });
 
 export type PluginConfigValues = Record<string, PluginConfigValue>;
 
@@ -183,14 +192,15 @@ export function cfgBool(values: PluginConfigValues, key: string, fallback: boole
   return typeof v === "boolean" ? v : fallback;
 }
 
-/** React 组件消费：配置热生效（保存 → 重渲染）。 */
+/** React 组件消费：配置热生效（保存 → 重渲染）。值对象按「这个插件的已存值」记：别处的配置变了、
+ *  或组件自己重渲染，这里给回同一个对象（放进 effect 依赖里不会每次渲染都触发）。 */
 export function usePluginConfig(
   pluginId: string,
   schema: PluginConfigField[],
 ): { values: PluginConfigValues; ready: boolean } {
   const all = useSyncExternalStore(subscribe, snapshot);
   const user = all[pluginId];
-  const values = mergeConfig(schema, user);
+  const values = useMemo(() => mergeConfig(schema, user), [schema, user]);
   return { values, ready: cache != null };
 }
 

@@ -154,7 +154,6 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     ["StepInfo", "StepInfo"],
     // 侧边面板按步骤的执行者会话号打开别的步骤：简要清单的字段界面全都读到。
     ["StepBrief", "StepBrief"],
-    ["CcSettings", "CommandCenterSettings"],
     // v0.10.0 评审轮：步骤与请求记录改成整份对齐（含租约 / 会话键这些界面不读的内部字段），
     // 新增 recent_progress、risk、escalated_reason、dispatcher_reason 一并守住。
     ["Step", "CommandCenterStep"],
@@ -273,9 +272,8 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     expect(sortedFields(mapped)).toEqual(sortedFields(rustKinds));
   });
 
-  it("设置里没有「单轮执行时间上限」（看护只呈报不处置）：两边都不再有 turn_timeout_secs", () => {
+  it("设置里没有「单轮执行时间上限」（看护只呈报不处置）：不再有 turn_timeout_secs", () => {
     expect(rustStructFieldsIn(commandCenterModelRs, "CcSettings", "model.rs")).not.toContain("turn_timeout_secs");
-    expect(tsInterfaceFieldsExt(commandCenterTypesTs, "CommandCenterSettings")).not.toContain("turn_timeout_secs");
   });
 
   it("任务列表项是摊平的：Task 的字段 + 四个计数 + 涉及的项目在同一层", () => {
@@ -358,8 +356,6 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_replan_task",
       "command_center_retry_step",
       "command_center_set_tier",
-      "command_center_settings_get",
-      "command_center_settings_set",
       "command_center_skip_step",
       "command_center_start_task",
       "command_center_step_for_session",

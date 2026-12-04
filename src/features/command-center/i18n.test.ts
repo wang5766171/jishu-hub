@@ -89,7 +89,6 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.attention.answer": "答复",
   "commandCenter.stepSessionPanel.back": "返回指挥台",
   "commandCenter.timeline.title": "动态",
-  "commandCenter.settings.save": "保存",
   // 任务状态
   "commandCenter.status.task.pending": "待分派",
   "commandCenter.status.task.dispatching": "分派中",

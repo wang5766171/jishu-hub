@@ -1429,6 +1429,32 @@
       "streaming": "生成中",
       "retrying": "重试"
     },
+    "command-center": {
+      "name": "任务指挥台",
+      "description": "把目标拆成步骤、分派给智能体执行并看护到底。这里是指挥台的设置：卡住时间、自动处置次数、新建任务的默认值等",
+      "config": {
+        "scheduling": "调度与看护",
+        "stuckMinutes": "多久没有新进展算「疑似卡住」",
+        "stuckMinutesDesc": "步骤这么久没有新进展就标出来，交给分派者判断怎么办",
+        "unitMinutes": "分钟",
+        "maxAutoHandles": "自动处置次数",
+        "maxAutoHandlesDesc": "一个步骤出状况后，最多让分派者自动处置几次；用完留给你。0 = 不自动处置",
+        "unitTimes": "次",
+        "maxParallel": "同时执行的步骤数",
+        "maxParallelDesc": "每个任务最多几步同时跑",
+        "unitSteps": "个",
+        "newTask": "新建任务的默认值",
+        "autoRunDefault": "「自动执行」默认勾选",
+        "autoRunDefaultDesc": "新建任务时，「方案出来直接开始执行」默认勾不勾；每个任务仍能单独改",
+        "defaultTier": "默认审批方式",
+        "defaultTierDesc": "新建任务时默认选哪一档；每个任务仍能单独改",
+        "autoRetry": "重启后自动重试被打断的步骤",
+        "autoRetryDesc": "应用重启时还在执行的步骤，重新打开后自动再执行一遍：接着原来的会话，先确认已经做到哪了",
+        "dispatchTimeout": "等分派者回应的时间",
+        "dispatchTimeoutDesc": "请分派者出方案、复核或处置时，最多等它多久",
+        "unitSeconds": "秒"
+      }
+    },
     "agentPreconnect": {
       "name": "智能体预连接",
       "description": "对当前标签项目预启动智能体进程，新对话首连免冷启动等待（跟随标签切换，仅对新会话生效）"
@@ -1444,6 +1470,8 @@
       "panelTitle": "产物中心",
       "sessionFiles": "会话产出",
       "noFiles": "尚未检测到本会话的产物文件",
+      "taskFiles": "任务产出",
+      "noFilesTask": "这个任务还没有产出文件",
       "empty": "暂无预览",
       "loading": "读取中…",
       "refresh": "刷新（智能体覆写文件后重读）",
@@ -2203,16 +2231,7 @@
       "creating": "正在创建…"
     },
     "settings": {
-      "title": "指挥台设置",
-      "stuckThreshold": "疑似卡住阈值",
-      "stuckThresholdUnit": "分钟",
-      "stuckThresholdHint": "超过这么久没有新进展就标「疑似卡住」，只提醒不处置（1–60）",
-      "parallelLimit": "并行上限",
-      "parallelLimitHint": "每个任务同时执行的步骤数（1–8）",
-      "save": "保存",
-      "saved": "已保存",
-      "invalidStuck": "疑似卡住阈值需在 1 到 60 分钟之间",
-      "invalidParallel": "并行上限需在 1 到 8 之间"
+      "title": "指挥台设置"
     },
     "tier": {
       "fullAuto": "全托管",
@@ -2322,12 +2341,10 @@
       "emptyHint": "只列智能体用写文件的工具生成或修改过的文件；步骤还没开跑，或者只是查看、搜索，都不会有。",
       "batch": "第 {{n}} 批",
       "unreadable": "读不到这一步的会话：{{reason}}",
-      "pick": "点一个文件，在这里预览",
       "openFolder": "打开文件夹",
-      "openInSystem": "用系统默认应用打开",
-      "openFailed": "没打开成：{{reason}}",
-      "truncated": "文件太大，预览只显示了前面一部分",
-      "closePreview": "关闭预览"
+      "openCenter": "在产物中心查看",
+      "centerOff": "产物中心插件已停用，在插件中心里开启后可以在这里预览。",
+      "openFailed": "没打开成：{{reason}}"
     },
     "unknown": {
       "agent": "未识别的智能体",

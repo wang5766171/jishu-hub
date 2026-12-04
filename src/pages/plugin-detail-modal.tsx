@@ -20,10 +20,10 @@ import { PluginIcon } from "@/components/ui/icon-picker";
 import {
   diffAgainstDefaults,
   getPluginBehavior,
-  getPluginConfig,
   mergeConfig,
   setPluginBehavior,
   setPluginConfig,
+  usePluginConfig,
   type PluginBehaviorConfig,
   type PluginConfigField,
   type PluginConfigValues,
@@ -54,6 +54,9 @@ export interface DrawerPluginInfo {
 
 type LeafField = Exclude<PluginConfigField, { type: "section" }>;
 
+/** 没有配置面的插件：给 `usePluginConfig` 的空清单（同一个对象，不让它每次渲染都重算）。 */
+const NO_SCHEMA: PluginConfigField[] = [];
+
 function flatten(schema: PluginConfigField[]): LeafField[] {
   const out: LeafField[] = [];
   for (const field of schema) {
@@ -61,6 +64,11 @@ function flatten(schema: PluginConfigField[]): LeafField[] {
     else out.push(field);
   }
   return out;
+}
+
+/** 字段的单位 / 选项文案：声明了 i18n 键就用它（内置插件），没有就显示原文（组合件）。 */
+function captionOf(t: (key: string) => string, key: string | undefined, fallback: string): string {
+  return key ? t(key) : fallback;
 }
 
 /** 字段控件（text-sm 级、宽松可点区；number 步进/select/text/开关）。 */
@@ -73,6 +81,7 @@ function FieldControl({
   value: PluginConfigValues[string] | undefined;
   onChange: (value: string | number | boolean) => void;
 }) {
+  const { t } = useTranslation();
   switch (field.type) {
     case "switch":
       return (
@@ -92,6 +101,7 @@ function FieldControl({
           </button>
           <input
             type="number"
+            aria-label={captionOf(t, field.labelKey, field.label)}
             className="h-7 w-20 rounded-md border border-border/70 bg-transparent px-2 text-center text-sm tabular-nums outline-none focus:border-primary/60"
             value={num}
             min={field.min}
@@ -106,7 +116,11 @@ function FieldControl({
           >
             +
           </button>
-          {field.unit ? <span className="text-xs text-muted-foreground">{field.unit}</span> : null}
+          {field.unit || field.unitKey ? (
+            <span className="text-xs text-muted-foreground">
+              {captionOf(t, field.unitKey, field.unit ?? "")}
+            </span>
+          ) : null}
         </span>
       );
     }
@@ -116,10 +130,11 @@ function FieldControl({
           className="h-8 rounded-md border border-border/70 bg-transparent px-2 text-sm outline-none focus:border-primary/60"
           value={String(value ?? field.default)}
           onChange={(e) => onChange(e.target.value)}
+          aria-label={captionOf(t, field.labelKey, field.label)}
         >
           {field.options.map((opt) => (
             <option key={opt.value} value={opt.value}>
-              {opt.label}
+              {captionOf(t, opt.labelKey, opt.label)}
             </option>
           ))}
         </select>
@@ -128,6 +143,7 @@ function FieldControl({
       return (
         <input
           type="text"
+          aria-label={captionOf(t, field.labelKey, field.label)}
           className="h-8 w-64 rounded-md border border-border/70 bg-transparent px-2.5 text-sm outline-none focus:border-primary/60"
           placeholder={field.placeholder}
           maxLength={field.maxLength}
@@ -158,20 +174,30 @@ function SettingsForm({
   values: PluginConfigValues;
   onChange: (key: string, value: string | number | boolean) => void;
 }) {
+  const { t } = useTranslation();
+  const labelOf = (field: { label: string; labelKey?: string }) => captionOf(t, field.labelKey, field.label);
+  const descriptionOf = (field: { description?: string; descriptionKey?: string }) =>
+    field.descriptionKey
+      ? t(field.descriptionKey)
+      : field.description;
   return (
     <div className="divide-y divide-border/40">
       {schema.map((field, index) =>
         field.type === "section" ? (
           <section key={`sec-${index}`} className="py-3">
             <h4 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {field.label}
+              {labelOf(field)}
             </h4>
             {flatten([field]).map((leaf) => (
-              <div key={leaf.key} className="flex items-center justify-between gap-6 border-b border-border/20 py-3 last:border-0">
+              <div
+                key={leaf.key}
+                data-config-field={leaf.key}
+                className="flex items-center justify-between gap-6 border-b border-border/20 py-3 last:border-0"
+              >
                 <div className="min-w-0">
-                  <div className="text-sm text-foreground/90">{leaf.label}</div>
-                  {leaf.description ? (
-                    <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">{leaf.description}</div>
+                  <div className="text-sm text-foreground/90">{labelOf(leaf)}</div>
+                  {descriptionOf(leaf) ? (
+                    <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">{descriptionOf(leaf)}</div>
                   ) : null}
                 </div>
                 <div className="shrink-0">
@@ -181,11 +207,15 @@ function SettingsForm({
             ))}
           </section>
         ) : (
-          <div key={field.key} className="flex items-center justify-between gap-6 py-3.5">
+          <div
+            key={field.key}
+            data-config-field={field.key}
+            className="flex items-center justify-between gap-6 py-3.5"
+          >
             <div className="min-w-0">
-              <div className="text-sm text-foreground/90">{field.label}</div>
-              {field.description ? (
-                <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">{field.description}</div>
+              <div className="text-sm text-foreground/90">{labelOf(field)}</div>
+              {descriptionOf(field) ? (
+                <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">{descriptionOf(field)}</div>
               ) : null}
             </div>
             <div className="shrink-0">
@@ -574,6 +604,9 @@ export function PluginDetailModal({
     ? listSessionPlugins().find((p) => p.id === plugin.id)
     : null;
   const configSchema = sessionDescriptor?.configSchema;
+  // 配置缓存没就绪就先去读（打开插件中心之前不一定有谁读过配置——比如一启动就进指挥台点「设置」：
+  // 读之前表单只能显示默认值，这时点保存会把别的已存项也写回默认）。读到了、或别处改了，带出已存的值。
+  const { values: savedValues, ready: savedReady } = usePluginConfig(plugin.id, configSchema ?? NO_SCHEMA);
   // 批次3：使用行为段适用面——数据面挂载（面板/挂件）才呈现；面板类才有
   // 「默认归所/自动展开」两项（双维度：业务形态驱动行为段内容）。
   const usageMountKinds = new Set(sessionDescriptor?.mounts.map((m) => m.kind) ?? []);
@@ -594,8 +627,10 @@ export function PluginDetailModal({
   );
 
   useEffect(() => {
-    if (configSchema) setStored(getPluginConfig(plugin.id, configSchema));
-  }, [plugin.id, configSchema]);
+    if (!configSchema || !savedReady) return;
+    // 内容没变就保留原来那个对象：setState 撞上同一个值不出新渲染。
+    setStored((prev) => (JSON.stringify(prev) === JSON.stringify(savedValues) ? prev : savedValues));
+  }, [configSchema, savedReady, savedValues]);
 
   // 批次3：行为键状态（选即存即生效；config 缓存就绪后校正初值）。
   const [behavior, setBehavior] = useState<PluginBehaviorConfig>(() => getPluginBehavior(plugin.id));

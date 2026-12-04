@@ -5,23 +5,30 @@
  * 要做成什么与验收标准，右栏选项目范围 / 审批方式 / 分派者 / 执行者。按容器宽度
  * 切换，不够宽时退回一栏，顺序与原先相同。
  *
- * - 要做成什么（必填）、验收标准（可不填）、方案出来后直接开始执行（第 1 条，默认不勾）；
+ * - 要做成什么（必填）、验收标准（可不填）、方案出来后直接开始执行（第 1 条；默认勾不勾取插件中心
+ *   「任务指挥台」卡的设置，v0.10.0 一页纸批注第 5 条「是否默认直接执行（默认是否勾选）」）；
  * - 项目范围：多选，不选 = 不限（任务不挂在项目下，项目只出现在步骤上）；
- * - 审批方式：三档，默认全托管；
+ * - 审批方式：三档，默认选哪一档同样取「任务指挥台」卡的设置（agent 补充的配置项）；
  * - 分派者、执行者各一组「智能体 + 模型」（公司实测反馈轮第 3 条，用户：「现在的智能体选择和模型
- *   选择的样式就是一个素的下拉框，需要增加样式，增加区分」）。默认值——分派者：上次选的 →
- *   当前聊天智能体；执行者：上次选的 → 内置智能体；模型：上次选的 → 这个智能体此刻的激活模型。
+ *   选择的样式就是一个素的下拉框，需要增加样式，增加区分」）。默认值——分派者、执行者都是：上次选的 →
+ *   内置智能体（Jishu Agent）→ 第一个可用的（一页纸批注第 6 条，用户：「都默认为内置的jishu agent
+ *   智能体」；「上次选的」是公司实测反馈轮第 3 条用户的原话「下次新建任务默认带出上次选的智能体和模型」）；
+ *   模型：上次选的 → 这个智能体此刻的激活模型。
  *   点「开始任务」时两个模型定格记在任务上（第 4 条），之后聊天页换模型不影响这个任务；选择
  *   记在本机，下次打开表单带出来，仍可改。候选与聊天选模型同源（同一命令），**只读不写**；
  *   智能体没有可选模型时用它的默认模型（下发 null）。
  */
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useAgent } from "@/agents";
 import { AgentLogo } from "@/agents/AgentLogo";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import {
+  COMMAND_CENTER_PLUGIN_ID,
+  commandCenterConfigSchema,
+} from "@/features/session-kernel/plugins/builtin/command-center-plugin";
+import { usePluginConfig } from "@/features/session-kernel/plugins/config-plane";
 import { useAgentLabel } from "../use-agent-label";
 import { isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
 import { readLastSelection, writeLastSelection } from "../last-selection";
@@ -49,6 +56,13 @@ export function splitModelValue(value: string): { provider: string | null; model
   return { provider: value.slice(0, slash), model: value.slice(slash + 1) || null };
 }
 
+/** 插件中心「任务指挥台」卡里配的默认审批档；不认识的值（旧配置、手改坏了）回落到第一档。 */
+export function defaultTierOf(configured: string | undefined): Tier {
+  return (TIER_ORDER as readonly string[]).includes(configured ?? "")
+    ? (configured as Tier)
+    : TIER_ORDER[0];
+}
+
 export interface CreateTaskFormProps {
   /** 创建成功后由页面收起表单。 */
   onCreated: () => void;
@@ -58,20 +72,23 @@ export interface CreateTaskFormProps {
 export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
-  const { chatAgentId } = useAgent();
   // 下拉里写智能体的名字，不写内部标识（与聊天页智能体切换器同一来源）。
   const agentLabelOf = useAgentLabel();
   const action = useActionState();
+  // 新建任务的默认值取插件中心「任务指挥台」卡的设置（v0.10.0 一页纸批注第 5 条）；保存后热生效。
+  const { values: commandCenterConfig } = usePluginConfig(COMMAND_CENTER_PLUGIN_ID, commandCenterConfigSchema);
 
   const [goal, setGoal] = useState("");
   const [acceptance, setAcceptance] = useState("");
   const [scope, setScope] = useState<string[]>([]);
   const [scopeExpanded, setScopeExpanded] = useState(false);
-  const [tier, setTier] = useState<Tier>(TIER_ORDER[0]);
+  // 审批档与「自动执行」：人没动之前跟着设置走（null = 还没动），动过以人为准。
+  const [tierPicked, setTier] = useState<Tier | null>(null);
+  const tier = tierPicked ?? defaultTierOf(commandCenterConfig.defaultTier as string);
   const [dispatcherAgentId, setDispatcherAgentId] = useState<string | null>(null);
   const [executorAgentId, setExecutorAgentId] = useState<string | null>(null);
-  // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）：按任务记，每次打开表单都是没勾。
-  const [autoRun, setAutoRun] = useState(false);
+  const [autoRunPicked, setAutoRun] = useState<boolean | null>(null);
+  const autoRun = autoRunPicked ?? commandCenterConfig.autoRunDefault === true;
   const [submitted, setSubmitted] = useState(false);
   // 上次建任务选的两组（打开表单时读一次；这次运行里建的才算）。
   const [last] = useState(() => readLastSelection());
@@ -84,34 +101,25 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     void reloadCandidates();
   }, [reloadCandidates]);
 
-  // 默认值（公司实测反馈轮第 3 条）：分派者 = 上次选的 → 当前聊天智能体 → 第一个可用的；
-  // 执行者 = 上次选的 → 内置智能体 → 第一个可用的。不可用的智能体（只支持命令行方式 / 尚未安装）
-  // 列在选择器里但禁用，名字后面写明原因（第 2 条）。
+  // 默认值（公司实测反馈轮第 3 条 + 一页纸批注第 6 条）：分派者、执行者都是 上次选的 → 内置智能体 →
+  // 第一个可用的。不可用的智能体（只支持命令行方式 / 尚未安装）列在选择器里但禁用，名字后面写明原因（第 2 条）。
   const { agents } = cc;
   const usableAgents = agents.filter(isUsableAgent);
   useEffect(() => {
     if (usableAgents.length === 0) return;
     const usable = (id: string | null): id is string =>
       id !== null && usableAgents.some((agent) => agent.id === id);
-    setDispatcherAgentId((prev) =>
-      usable(prev)
-        ? prev
-        : usable(last?.dispatcher.agentId ?? null)
-          ? (last?.dispatcher.agentId ?? null)
-          : usable(chatAgentId)
-            ? chatAgentId
-            : (usableAgents[0]?.id ?? null),
-    );
-    // 执行者的默认值是内置智能体：候选清单带了 builtin 标志，这里只认标志（任务页不写死智能体的 id）
+    // 默认值是内置智能体：候选清单带了 builtin 标志，这里只认标志（任务页不写死智能体的 id）。
     const builtinAgentId = usableAgents.find((agent) => agent.builtin)?.id ?? null;
-    setExecutorAgentId((prev) =>
-      usable(prev)
-        ? prev
-        : usable(last?.executor.agentId ?? null)
-          ? (last?.executor.agentId ?? null)
-          : (builtinAgentId ?? usableAgents[0]?.id ?? null),
-    );
-  }, [agents, chatAgentId, last]);
+    const pick = (previous: string | null, remembered: string | null | undefined) =>
+      usable(previous)
+        ? previous
+        : usable(remembered ?? null)
+          ? (remembered ?? null)
+          : (builtinAgentId ?? usableAgents[0]?.id ?? null);
+    setDispatcherAgentId((prev) => pick(prev, last?.dispatcher.agentId));
+    setExecutorAgentId((prev) => pick(prev, last?.executor.agentId));
+  }, [agents, last]);
   const { candidatesReady } = cc;
   const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");
   const agentOptionLabel = (agent: CommandCenterAgent) =>

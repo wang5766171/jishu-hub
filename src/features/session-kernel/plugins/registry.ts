@@ -19,6 +19,7 @@ import { streamStatusPlugin } from "./builtin/stream-status";
 import { contextRingPlugin } from "./builtin/context-ring";
 import { todoBoardPlugin } from "./builtin/todo-board";
 import { agentPreconnectPlugin } from "./builtin/agent-preconnect";
+import { commandCenterPlugin } from "./builtin/command-center-plugin";
 import { commandCenterStepPanelPlugin } from "./builtin/command-center-step-panel";
 import { commandCenterPlanCardPlugin } from "./builtin/command-center-plan-card";
 import { commandCenterActionNotePlugin } from "./builtin/command-center-action-note";
@@ -52,6 +53,9 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // v0.9.7 需求12：Agent 预连接池——引擎级插件（实现于 Rust preconnect.rs，
   // mounts 为空），此处描述符承担插件中心开关/配置面（maxPool 池深）。
   agentPreconnectPlugin,
+  // v0.10.0 一页纸批注第 5 条：任务指挥台的设置卡——无挂载、不可关（后端列在核心件里），
+  // 只承担插件中心的配置面；指挥台引擎与新建任务表单读的就是这张卡的配置。
+  commandCenterPlugin,
   // v0.10.0 需求2：步骤会话右缘的任务面板——仅当该会话属于某个任务步骤时才有
   // 内容（普通会话里内容件返回空并把面板收起）；经停靠面板挂载点进入，内核零改动。
   commandCenterStepPanelPlugin,

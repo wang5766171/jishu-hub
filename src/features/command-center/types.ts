@@ -293,14 +293,6 @@ export interface StepInfo {
   steps: StepBrief[];
 }
 
-export interface CommandCenterSettings {
-  /** 多少秒没有新进展标「疑似卡住」（60–3600）。 */
-  stuck_threshold_secs: number;
-  /** 每个任务同时执行的步骤上限（1–8）。 */
-  max_parallel_steps: number;
-  dispatch_timeout_secs: number;
-}
-
 /** 用户在处理面板里对「执行者询问」的答复（命令入参）。 */
 export type AnswerValue =
   | { kind: "approve" }

@@ -4,7 +4,6 @@
 import type {
   CommandCenterAgent,
   CommandCenterProject,
-  CommandCenterSettings,
   CommandCenterStep,
   DispatcherTurn,
   ProgressSnippet,
@@ -181,12 +180,6 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
     },
   ],
   ...overrides,
-});
-
-export const sampleSettings = (): CommandCenterSettings => ({
-  stuck_threshold_secs: 600,
-  max_parallel_steps: 3,
-  dispatch_timeout_secs: 600,
 });
 
 export const sampleProjects = (): CommandCenterProject[] => [

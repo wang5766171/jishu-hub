@@ -15,7 +15,6 @@ import type {
   AnswerValue,
   CommandCenterAgent,
   CommandCenterProject,
-  CommandCenterSettings,
   CommandCenterTask,
   CreateTaskInput,
   LeadSessionInfo,
@@ -137,16 +136,6 @@ export function skipCommandCenterStep(stepId: string): Promise<void> {
 
 export function answerCommandCenterRequest(requestId: string, answer: AnswerValue): Promise<void> {
   return invokeCommand<void>("command_center_answer_request", { requestId, answer });
-}
-
-// ── 设置 ──────────────────────────────────────────────────────────────
-
-export function getCommandCenterSettings(): Promise<CommandCenterSettings> {
-  return invokeCommand<CommandCenterSettings>("command_center_settings_get");
-}
-
-export function setCommandCenterSettings(settings: CommandCenterSettings): Promise<CommandCenterSettings> {
-  return invokeCommand<CommandCenterSettings>("command_center_settings_set", { settings });
 }
 
 // ── 会话页侧边任务面板 ────────────────────────────────────────────────

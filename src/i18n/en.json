@@ -1432,6 +1432,32 @@
       "streaming": "Streaming",
       "retrying": "Retrying"
     },
+    "command-center": {
+      "name": "Command Center",
+      "description": "Breaks a goal into steps, dispatches them to agents and watches over them. This is where the command center is configured: stuck time, automatic handling, defaults for new tasks, and more",
+      "config": {
+        "scheduling": "Scheduling and watching",
+        "stuckMinutes": "How long without progress counts as “possibly stuck”",
+        "stuckMinutesDesc": "A step is flagged after this long without progress, and the dispatcher decides what to do",
+        "unitMinutes": "minutes",
+        "maxAutoHandles": "Automatic handling attempts",
+        "maxAutoHandlesDesc": "When a step runs into trouble, how many times the dispatcher may handle it automatically before it is left to you. 0 = never",
+        "unitTimes": "times",
+        "maxParallel": "Steps running at the same time",
+        "maxParallelDesc": "How many steps of one task may run at once",
+        "unitSteps": "",
+        "newTask": "Defaults for new tasks",
+        "autoRunDefault": "Start automatically (checked by default)",
+        "autoRunDefaultDesc": "Whether “start executing as soon as the plan is ready” is checked when you create a task; each task can still change it",
+        "defaultTier": "Default approval mode",
+        "defaultTierDesc": "Which approval mode is selected when you create a task; each task can still change it",
+        "autoRetry": "Retry interrupted steps after a restart",
+        "autoRetryDesc": "Steps that were running when the app restarted are run again automatically: the same session continues and first checks how far it got",
+        "dispatchTimeout": "Time to wait for the dispatcher",
+        "dispatchTimeoutDesc": "How long to wait at most when asking the dispatcher for a plan, a review or a decision",
+        "unitSeconds": "seconds"
+      }
+    },
     "agentPreconnect": {
       "name": "Agent Preconnect",
       "description": "Pre-spawn jishu agent processes for the current tab's project so the first message of a new chat skips cold start (follows tab switches, new sessions only)"
@@ -1447,6 +1473,8 @@
       "panelTitle": "Artifacts",
       "sessionFiles": "Session output",
       "noFiles": "No artifacts detected from this session yet",
+      "taskFiles": "Task output",
+      "noFilesTask": "This task has not produced any files yet",
       "empty": "No preview yet",
       "loading": "Loading…",
       "refresh": "Refresh (re-read after the agent overwrites the file)",
@@ -2206,16 +2234,7 @@
       "creating": "Starting…"
     },
     "settings": {
-      "title": "Command Center settings",
-      "stuckThreshold": "Possibly-stuck threshold",
-      "stuckThresholdUnit": "minutes",
-      "stuckThresholdHint": "A step with no progress for this long is marked \"possibly stuck\". It is only flagged, never stopped (1-60)",
-      "parallelLimit": "Parallel limit",
-      "parallelLimitHint": "Steps that may run at the same time per task (1-8)",
-      "save": "Save",
-      "saved": "Saved",
-      "invalidStuck": "The possibly-stuck threshold must be between 1 and 60 minutes",
-      "invalidParallel": "The parallel limit must be between 1 and 8"
+      "title": "Command Center settings"
     },
     "tier": {
       "fullAuto": "Fully delegated",
@@ -2325,12 +2344,10 @@
       "emptyHint": "Only files an agent created or edited with a file-writing tool are listed; steps that have not started, or only read and searched, have none.",
       "batch": "Batch {{n}}",
       "unreadable": "Cannot read this step's session: {{reason}}",
-      "pick": "Pick a file to preview it here",
       "openFolder": "Show in folder",
-      "openInSystem": "Open with the default app",
-      "openFailed": "Could not open: {{reason}}",
-      "truncated": "The file is large; the preview shows only the first part",
-      "closePreview": "Close preview"
+      "openCenter": "Open in Artifact Center",
+      "centerOff": "The Artifact Center plugin is off. Turn it on in Plugins to preview files here.",
+      "openFailed": "Could not open: {{reason}}"
     },
     "unknown": {
       "agent": "Unrecognized agent",

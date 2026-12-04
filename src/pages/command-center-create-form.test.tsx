@@ -6,6 +6,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
+import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleAgents, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
 import { closePickers, openPicker, pick, pickerTrigger, pickerValue } from "@/features/command-center/__fixtures__/picker-helpers";
 
@@ -99,7 +101,7 @@ describe("新建任务表单", () => {
     expect(commandsCalled(invokeMock)).not.toContain("command_center_create_task");
   });
 
-  it("默认值：审批方式全托管、分派智能体 = 当前聊天智能体、模型 = 它当前激活的模型、执行智能体 = 第一个", async () => {
+  it("默认值：审批方式全托管、分派智能体和执行智能体都是内置智能体、模型 = 它此刻的激活模型", async () => {
     await openForm();
 
     expect(screen.getByRole("radiogroup", { name: "审批方式" })).toBeInTheDocument();
@@ -115,8 +117,8 @@ describe("新建任务表单", () => {
     expect(screen.getByText("执行者可以询问，由分派者审核并决定怎么做")).toBeInTheDocument();
     expect(screen.getByText("执行者可以询问，经分派者转给你决定，结果由分派者转达")).toBeInTheDocument();
 
-    // 默认值三条规则（公司实测反馈轮第 3 条）：分派者 = 当前聊天智能体 + 它此刻的激活模型；
-    // 执行者 = 内置智能体 + 它此刻的激活模型。
+    // 默认值（v0.10.0 一页纸批注第 6 条，用户：「都默认为内置的jishu agent智能体」）：分派者、执行者
+    // 都是内置智能体 + 它此刻的激活模型。
     expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
     expect(pickerValue("dispatcher", "model")).toBe("zhipu/glm-5.3");
     expect(pickerValue("executor", "agent")).toBe("jishu-self");
@@ -127,14 +129,14 @@ describe("新建任务表单", () => {
     expect(screen.getByText("不选 = 不限项目")).toBeInTheDocument();
   });
 
-  it("执行者默认是内置智能体（哪怕它不排在清单第一个）；分派者默认是当前聊天智能体（公司实测反馈轮第 3 条）", async () => {
+  it("分派者、执行者都默认是内置智能体（哪怕它不排在清单第一个）", async () => {
     backend({ agents: [...sampleAgents()].reverse() });
     await openForm();
     expect(pickerValue("executor", "agent")).toBe("jishu-self");
     expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
   });
 
-  it("「执行者默认是内置智能体」只认后端给的 builtin 标志，不认写死的 id——收口批评审 R-B P1-2 / 二轮评审", async () => {
+  it("「默认是内置智能体」只认后端给的 builtin 标志，不认写死的 id；当前聊天智能体是别的也不影响（一页纸批注第 6 条）——收口批评审 R-B P1-2 / 二轮评审", async () => {
     const builtin = "my-builtin-engine";
     backend({
       agents: [
@@ -147,12 +149,41 @@ describe("新建任务表单", () => {
         claude_code: { provider: "zhipu", model: "glm-5.3" },
       },
     });
+    // 聊天页当前选的是另一个智能体：以前分派者跟着它走，现在分派者、执行者都是内置的那个。
     agentState.chatAgentId = "claude_code";
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitFor(() => expect(pickerValue("executor", "agent")).toBe(builtin));
-    expect(pickerValue("dispatcher", "agent")).toBe("claude_code");
+    expect(pickerValue("dispatcher", "agent")).toBe(builtin);
+  });
+
+  it("默认审批档和「自动执行」默认勾不勾，跟着插件中心「任务指挥台」卡的设置走（一页纸批注第 5 条）；不认识的档位回落到全托管", async () => {
+    __resetConfigCacheForTest();
+    setPluginConfigForTest({ defaultTier: "smart_review", autoRunDefault: true }, COMMAND_CENTER_PLUGIN_ID);
+    try {
+      const goal = await openForm();
+      expect(screen.getByRole("radio", { name: "智能审核" })).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" })).toBeChecked();
+      // 人动过以人为准。
+      fireEvent.click(screen.getByRole("radio", { name: "人工审核" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }));
+      fireEvent.change(goal, { target: { value: "给登录页加验证码" } });
+      fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+      await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+      expect(argsOf(invokeMock, "command_center_create_task")[0]).toMatchObject({ tier: "manual_review", autoRun: false });
+
+      // 配置里的档位不认识（旧配置 / 手改坏了）：回落到第一档；自动执行没配 = 不勾。
+      __resetConfigCacheForTest();
+      setPluginConfigForTest({ defaultTier: "whatever" }, COMMAND_CENTER_PLUGIN_ID);
+      cleanup();
+      backend();
+      await openForm();
+      expect(screen.getByRole("radio", { name: "全托管" })).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" })).not.toBeChecked();
+    } finally {
+      __resetConfigCacheForTest();
+    }
   });
 
   it("模型默认是智能体此刻的激活模型（不是候选的第一项）；换了执行智能体，执行模型跟着它走", async () => {
@@ -231,7 +262,10 @@ describe("新建任务表单", () => {
     });
     // 表单收起，新任务被选中并读它的详情。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
-    expect(await screen.findByRole("heading", { name: "给登录页加验证码" })).toBeInTheDocument();
+    // 详情页不再写一遍任务标题（标题栏的任务条里有）：看板落在新任务上就是选中了它。
+    await waitFor(() =>
+      expect(document.querySelector('[data-task-view="board"][data-task-id="task-new"]')).not.toBeNull(),
+    );
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
   });
 
