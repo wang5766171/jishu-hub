@@ -180,8 +180,10 @@ function selectedCases(suite, only, keep = false) {
   }
   // --keep：还原类用例一个都不跑（测试建的任务、会话、项目留给用户看）
   if (keep) return cases.filter((c) => !c.cleanup);
-  // 还原类用例始终保留（否则 --only P1 装上的扩展没人卸）
-  for (const c of suite.cases) if (c.cleanup && !cases.includes(c)) cases.push(c);
+  // 还原类用例始终保留（否则 --only P1 装上的扩展没人卸）。「清道夫」式的还原（explicitOnly）除外：
+  // 它收走的不只是本轮建的东西，还有档案库里以前留下的测试数据——只能点名跑。
+  //（2026-12-05：`--suite command --only CC-3` 漏带 --keep，CRX-1 把档案库里 62 个测试任务删了。）
+  for (const c of suite.cases) if (c.cleanup && !c.explicitOnly && !cases.includes(c)) cases.push(c);
   return cases;
 }
 

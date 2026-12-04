@@ -3146,6 +3146,9 @@ export const commandCenterCleanupCases = [
     needs: "none",
     timeoutMs: 600000,
     cleanup: true,
+    // 收走的不只是本轮建的，还有档案库里以前留下的全部测试任务和一次性项目：不跟着别的用例自动跑，只有点名
+    //（`--only CRX-1`）才跑。2026-12-05 漏带 --keep 跑 `--only CC-3` 时它自动跑了，删掉了 62 个测试任务。
+    explicitOnly: true,
     // 判别线：有任务没能取消 / 删除 / 设置或档位没调回 / 临时项目没移除 —— 抛错（运行器记成「还原失败」）
     run: async (ctx) => {
       // 清道夫：不 only 认本轮登记的——档案库里所有测试建的任务（目标里带 e2e）、磁盘上所有 e2e- 开头的一次性项目目录都收走，
