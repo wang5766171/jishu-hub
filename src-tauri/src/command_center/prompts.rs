@@ -9,7 +9,7 @@
 //!
 //! 执行者提示词的关键约定：执行者只做**一个步骤**，看不到分派者的对话；
 //! 回复最后一行是 `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`。
-//! 这个标记是分派者复核不可用时的兜底结论（见 `parse_step_marker`）。
+//! 分派者决定不复核这一步时、或复核不可用时，引擎就按这个标记收场（见 `parse_step_marker`）。
 //!
 //! 任务批次的提示词（安排一批时给分派者的「前面的批次」、给第 2 批起执行者的「前情」）
 //! 在 `batch_prompts.rs`；这里的几个块函数对它开放。
@@ -193,10 +193,16 @@ pub fn replan_prompt(
 
 // ── 复核 ────────────────────────────────────────────────────────────────
 
-/// 复核一个步骤的执行结果。
+/// 复核一个步骤的执行结果。**要不要复核由分派者自己决定**（v0.10.0 一页纸批注第 4 条，
+/// 用户：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多约束，不要强制
+/// 让其复核或不复核」）：它可以给结论，也可以回 `skip`——不复核，直接采信执行者自己的
+/// 结束标记（引擎按 `STEP_RESULT` 收场）。这里只约定答法的形状（引擎要解析），不规定它
+/// 该复核哪一步。
 pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String {
-    let mut out =
-        String::from("你是任务分派者。一个步骤执行完了，请你对照目标判断它是否真的完成。\n\n");
+    let mut out = String::from(
+        "你是任务分派者。一个步骤执行完了。要不要复核这一步，由你自己决定：值得检查的就检查，\
+不必每一步都检查。\n\n",
+    );
     out.push_str(JSON_ONLY);
     out.push_str("\n\n");
     out.push_str(&goal_block(&task.goal, task.acceptance.as_deref()));
@@ -214,13 +220,14 @@ pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String 
     };
     out.push_str(&shown);
     out.push_str(
-        "\n\n【判定规则】\n\
-- done：步骤指令要求的事情都做了，且没有明显违背验收标准。\n\
-- rework：有明确的遗漏或做错，并且能用一段话告诉执行者怎么改。\n\
-- blocked：执行者遇到了必须由用户决定的问题（例如它以 STEP_RESULT: blocked 结尾，或提出了自己无法解决的疑问）。\n\n\
-【输出格式】（只输出其中一个对象，verdict 只能是 done、rework、blocked 之一）\n\
+        "\n\n【怎么答】（只输出其中一个对象；verdict 只能是 skip、done、rework、blocked 之一）\n\
+不复核，直接采信执行者自己的结束标记（它以 STEP_RESULT: done 结尾就算完成，以 STEP_RESULT: blocked 结尾就按受阻处理）：\n\
+{\"verdict\": \"skip\", \"note\": \"不复核的理由\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
+复核了，结论是完成（步骤指令要求的事情都做了，且没有明显违背验收标准）：\n\
 {\"verdict\": \"done\", \"note\": \"给用户看的一两句结论\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
+复核了，有明确的遗漏或做错，并且能用一段话告诉执行者怎么改：\n\
 {\"verdict\": \"rework\", \"note\": \"为什么不合格\", \"rework_instruction\": \"给执行者的具体返工指令\", \"question\": \"\"}\n\
+复核了，执行者遇到了必须由用户决定的问题（例如它以 STEP_RESULT: blocked 结尾，或提出了自己无法解决的疑问）：\n\
 {\"verdict\": \"blocked\", \"note\": \"执行者卡在哪里\", \"rework_instruction\": \"\", \"question\": \"需要用户回答的问题\"}\n",
     );
     out
@@ -609,6 +616,8 @@ pub enum VerdictKind {
     Done,
     Rework,
     Blocked,
+    /// 分派者决定不复核：按执行者自己的结束标记收场（一页纸批注第 4 条）。
+    Skip,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -637,6 +646,7 @@ pub fn parse_verdict(text: &str) -> Option<Verdict> {
         "done" | "complete" | "completed" => VerdictKind::Done,
         "rework" | "needs_rework" | "retry" => VerdictKind::Rework,
         "blocked" | "needs_user" | "need_user_decision" => VerdictKind::Blocked,
+        "skip" | "no_review" | "trust" => VerdictKind::Skip,
         _ => return None,
     };
     Some(Verdict {

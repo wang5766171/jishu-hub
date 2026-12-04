@@ -592,6 +592,9 @@ impl Harness {
             clock.clock_fn(),
             clock.timer(),
         );
+        // 设置一律给默认值：用例不读真实用户目录下的插件配置面（要改由用例自己 `set_settings`）。
+        svc.set_settings(CcSettings::default())
+            .expect("默认设置合法");
         // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）：
         // 引擎在发起前就已经登记好这一轮的会话键，回话早于发起返回也不会丢。
         {

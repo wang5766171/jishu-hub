@@ -82,8 +82,10 @@ async fn cancel_task_aborts_running_steps_and_voids_requests() {
     assert!(h.svc.cancel_task("no-such-task").await.is_err());
 }
 
+/// 一页纸批注第 7 条（用户 2026-12-04：「改成自动重试」）：应用重启时还在执行的步骤自动重新
+/// 执行——重新排队，下一轮巡检接着**原来的会话**发指令，指令里带「被重启打断、先确认做到哪了」。
 #[tokio::test]
-async fn startup_recovery_marks_running_steps_interrupted_and_does_not_resume() {
+async fn startup_recovery_automatically_reruns_running_steps() {
     let first = Harness::new();
     let task = first.create(Tier::FullAuto).await;
     first
@@ -97,10 +99,95 @@ async fn startup_recovery_marks_running_steps_interrupted_and_does_not_resume() 
         .await;
     first.tick().await;
     assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
-    let stale = first.step(&task.id, "干活");
+    let before: Vec<(String, Option<String>)> = first
+        .steps(&task.id)
+        .into_iter()
+        .map(|s| (s.title.clone(), s.session_id.clone()))
+        .collect();
 
     // 应用重启：同一份档案库，新的引擎实例，内存里什么都没有。
     let second = first.reopen();
+    second.svc.recover().await.unwrap();
+    for (title, session_id) in &before {
+        let step = second.step(&task.id, title);
+        assert_eq!(step.status, StepStatus::Ready, "{title}：重新排队");
+        assert_eq!(step.attention, Attention::None, "{title}：不进处理面板");
+        assert!(step.lease_token.is_none(), "{title}：旧租约作废");
+        assert!(step.error.is_none());
+        assert_eq!(step.attempt, 0, "{title}：尝试次数从头数");
+        assert_eq!(
+            &step.session_id, session_id,
+            "{title}：会话号不动，接着原来的会话做"
+        );
+    }
+    assert!(second
+        .store
+        .list_events(&task.id, None)
+        .unwrap()
+        .iter()
+        .any(|e| e.text.contains("应用重启时步骤被中断，已自动重新执行")));
+    assert_eq!(second.task(&task.id).status, TaskStatus::Active);
+    assert_eq!(second.svc.attention_count().unwrap(), 0, "没有要人处理的事");
+
+    // 下一轮巡检就重新执行；这一轮的指令带「被重启打断」的说明。
+    second.tick().await;
+    assert_eq!(second.step(&task.id, "干活").status, StepStatus::Running);
+    let sends = second.executor_sends();
+    assert_eq!(sends.len(), 2, "两步都重新发起");
+    for sent in &sends {
+        assert!(
+            sent.message.contains("上一轮执行被应用重启打断"),
+            "{:?}",
+            sent.message
+        );
+        assert!(sent.message.contains("已经完成的部分不要重做"));
+        assert!(
+            sent.message.contains("STEP_RESULT"),
+            "照旧要求以结束标记收尾"
+        );
+    }
+    // 说明只给重启后的第一轮：人打断再重试，新一轮不带它。
+    let rerun = second.step(&task.id, "干活");
+    let after = second.svc.interrupt_step(&rerun.id).await.unwrap();
+    assert_eq!(after.status, StepStatus::Interrupted);
+    let retried = second.svc.retry_step(&rerun.id).await.unwrap();
+    assert_eq!(retried.status, StepStatus::Running);
+    // 发指令是巡检里另起的后台任务：等它落地。
+    until(|| second.executor_sends().len() == 3).await;
+    let later = second.executor_sends();
+    assert_eq!(later.len(), 3, "打断不另起一轮；重试另起一轮");
+    assert!(
+        !later[2].message.contains("上一轮执行被应用重启打断"),
+        "人重试的不带自动重试的说明"
+    );
+}
+
+/// 设置里关掉「重启后自动重试」（插件中心「任务指挥台」卡）：回到原先的做法——标「已打断」
+/// 进处理面板，不自动续跑，等人推进或重试。
+#[tokio::test]
+async fn with_automatic_retry_switched_off_running_steps_stay_interrupted() {
+    let first = Harness::new();
+    let task = first.create(Tier::FullAuto).await;
+    first
+        .dispatch_plan(
+            &task.id,
+            &plan(&[
+                ("s1", "干活", PROJECT_A, &[]),
+                ("s2", "另一件", PROJECT_B, &[]),
+            ]),
+        )
+        .await;
+    first.tick().await;
+    assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
+
+    let second = first.reopen();
+    second
+        .svc
+        .set_settings(CcSettings {
+            auto_retry_after_restart: false,
+            ..CcSettings::default()
+        })
+        .unwrap();
     second.svc.recover().await.unwrap();
     for title in ["干活", "另一件"] {
         let step = second.step(&task.id, title);
@@ -112,10 +199,15 @@ async fn startup_recovery_marks_running_steps_interrupted_and_does_not_resume() 
     }
     assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
     assert_eq!(second.svc.attention_count().unwrap(), 1);
-    let detail = second.svc.get_task(&task.id).unwrap();
-    assert!(detail.events.iter().any(|e| e
-        .text
-        .contains("应用重启时步骤被中断，已有产出保留，可推进或重试")));
+    assert!(second
+        .svc
+        .get_task(&task.id)
+        .unwrap()
+        .events
+        .iter()
+        .any(|e| e
+            .text
+            .contains("应用重启时步骤被中断，已有产出保留，可推进或重试")));
 
     // 不自动续跑；人推进之后才继续。
     second.tick().await;
@@ -124,10 +216,20 @@ async fn startup_recovery_marks_running_steps_interrupted_and_does_not_resume() 
         second.step(&task.id, "干活").status,
         StepStatus::Interrupted
     );
-    let advanced = second.svc.advance_step(&stale.id, "接着做").await.unwrap();
+    let advanced = second
+        .svc
+        .advance_step(&second.step(&task.id, "干活").id, "接着做")
+        .await
+        .unwrap();
     assert_eq!(advanced.status, StepStatus::Running);
     assert_eq!(second.executor_sends().len(), 1);
     assert!(second.executor_message("接着做").contains("接着做"));
+    assert!(
+        !second
+            .executor_message("接着做")
+            .contains("上一轮执行被应用重启打断"),
+        "人推进的不带自动重试的说明"
+    );
 }
 
 #[tokio::test]
@@ -160,20 +262,19 @@ async fn startup_recovery_voids_open_requests_and_unfinished_dispatches() {
     assert_eq!(rec.state, "failed");
     assert!(rec.final_answer.as_deref().unwrap().contains("应用重启"));
     let recovered = second.step(&task.id, "干活");
-    assert_eq!(recovered.status, StepStatus::Interrupted);
     assert_eq!(
-        recovered.attention,
-        Attention::ManualReview,
-        "没能处理完的请求标「需你答复」"
+        recovered.status,
+        StepStatus::Ready,
+        "所在步骤自动重新排队（一页纸批注第 7 条），不再标「需你答复」"
     );
+    assert_eq!(recovered.attention, Attention::None);
     let detail = second.svc.get_task(&task.id).unwrap();
     // 处理失败的请求仍回到界面（带答复控件）。
     assert_eq!(detail.open_requests.len(), 1);
     assert_eq!(detail.open_requests[0].state, "failed");
-    assert!(detail
-        .events
-        .iter()
-        .any(|e| e.text.contains("应用重启时执行者的请求没能处理完，已作废")));
+    assert!(detail.events.iter().any(|e| e
+        .text
+        .contains("应用重启时执行者的请求没能处理完，已作废；所在步骤会自动重新执行")));
 
     let pending = second.task(&stuck.id);
     assert_eq!(pending.status, TaskStatus::Attention);
@@ -184,7 +285,11 @@ async fn startup_recovery_voids_open_requests_and_unfinished_dispatches() {
         .events
         .iter()
         .any(|e| e.text.contains("应用重启时分派没有完成，请重新分派")));
-    assert_eq!(second.svc.attention_count().unwrap(), 2);
+    assert_eq!(
+        second.svc.attention_count().unwrap(),
+        1,
+        "只有分派没完成的那个任务要人处理"
+    );
     let _ = step;
 }
 
@@ -198,7 +303,16 @@ async fn start_runs_recovery_before_ticking() {
     first.tick().await;
     assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
 
+    // 关掉「重启后自动重试」：恢复的落点才是「已打断」，才看得出恢复先于巡检
+    // （开着的话巡检一跑步骤就重新执行了）。
     let second = first.reopen();
+    second
+        .svc
+        .set_settings(CcSettings {
+            auto_retry_after_restart: false,
+            ..CcSettings::default()
+        })
+        .unwrap();
     let loop_handle = second.svc.clone().start();
     until(|| second.step(&task.id, "干活").status == StepStatus::Interrupted).await;
     assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
@@ -213,10 +327,11 @@ async fn start_runs_recovery_before_ticking() {
 }
 
 #[tokio::test]
-async fn settings_round_trip_and_validation() {
+async fn settings_validation_and_effect() {
+    // 设置的来源是插件配置面（`settings.rs`）；这里直接给一份（`set_settings` 只在测试里有）。
     let h = Harness::new();
     let fresh = CcSettings::default();
-    assert_eq!(h.svc.settings().unwrap(), fresh);
+    assert_eq!(h.svc.settings(), fresh);
 
     let err = h
         .svc
@@ -226,16 +341,16 @@ async fn settings_round_trip_and_validation() {
         })
         .unwrap_err();
     assert_eq!(err, "同时执行的步骤数需在 1 到 8 之间");
-    assert_eq!(h.svc.settings().unwrap(), fresh, "越界不写");
+    assert_eq!(h.svc.settings(), fresh, "越界不换");
 
     let good = CcSettings {
         stuck_threshold_secs: 90,
         max_parallel_steps: 2,
         dispatch_timeout_secs: 120,
+        ..CcSettings::default()
     };
     assert_eq!(h.svc.set_settings(good).unwrap(), good);
-    assert_eq!(h.svc.settings().unwrap(), good);
-    assert_eq!(h.reopen().svc.settings().unwrap(), good, "设置落在档案库里");
+    assert_eq!(h.svc.settings(), good);
 
     // 设置生效：并行上限 2。
     let task = h.create(Tier::FullAuto).await;

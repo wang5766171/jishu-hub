@@ -10,8 +10,8 @@
 //!
 //! 表：`tasks` 任务（含建任务时解析好的可用项目 / 智能体清单）、`steps` 步骤、
 //! `events` 追加式时间线、`requests` 被接管的执行者请求及其处理过程、
-//! `settings` 键值（JSON）、`dispatcher_turns` 分派者对话、`batches` 批次（任务批次，
-//! 读写与事务在 `batches.rs`）。
+//! `dispatcher_turns` 分派者对话、`batches` 批次（任务批次，读写与事务在 `batches.rs`）。
+//! （`settings` 表是旧版留下的，指挥台设置已改存插件配置面，不再读写。）
 //!
 //! 不变量（本模块保证，调用方不必自己维护）：
 //! - **每次写步骤都顺带重算所属任务的状态**（`batches::task_status_of`：只看最新批次的
@@ -32,8 +32,6 @@ use super::model::*;
 use super::task_state::{
     immediate, insert_task_row, requests_where, task_in_state, update_task_row, NOT_CANCELLED,
 };
-
-const SETTINGS_KEY: &str = "cc_settings";
 
 /// 任务档案库。所有方法都是 `&self`，各自开连接。建库、迁移与开连接在
 /// [`super::schema`]（同一个 `impl`）。
@@ -480,34 +478,8 @@ impl Store {
         requests_where(&conn, task_id, condition)
     }
 
-    /// 指挥台设置；没存过就返回默认值。存了的值读不出来（损坏）时也回落默认。
-    pub fn get_settings(&self) -> Result<CcSettings, String> {
-        let conn = self.connect()?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                params![SETTINGS_KEY],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db_err)?;
-        Ok(raw
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default())
-    }
-
-    /// 写指挥台设置。取值范围由调用方先校验。
-    pub fn set_settings(&self, settings: &CcSettings) -> Result<(), String> {
-        let conn = self.connect()?;
-        let json = serde_json::to_string(settings).map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2) \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![SETTINGS_KEY, json],
-        )
-        .map_err(db_err)?;
-        Ok(())
-    }
+    // 指挥台设置不在档案库里（v0.10.0 一页纸批注第 5 条起）：权威来源是插件配置面，见
+    // `settings.rs`。`settings` 表（键 `cc_settings`）不再读写，留给旧库原样留着。
 
     // ── 分派者对话 ──────────────────────────────────────────────────────
 

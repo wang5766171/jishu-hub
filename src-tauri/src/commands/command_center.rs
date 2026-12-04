@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::command_center::{
-    AnswerValue, CcSettings, CommandCenterService, CreateTaskRequest, KnownProject,
+    AnswerValue, CommandCenterService, CreateTaskRequest, KnownProject,
     Step, StepInfo, StepToolCalls, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
 };
 use crate::command_center::artifacts::collect_step_calls;
@@ -429,7 +429,8 @@ pub(crate) async fn command_center_create_task(
     // 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）。不传 = 跟随全局激活模型。
     executor_provider: Option<String>,
     executor_model: Option<String>,
-    // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 不自动（先确认方案）。
+    // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 按指挥台设置里的默认值
+    // （插件中心「任务指挥台」卡，一页纸批注第 5 条「是否默认直接执行」）。
     auto_run: Option<bool>,
 ) -> Result<Task, String> {
     let service = service(&cc)?;
@@ -491,7 +492,7 @@ pub(crate) async fn command_center_create_task(
             executor_agent_id,
             executor_provider,
             executor_model,
-            auto_run: auto_run.unwrap_or(false),
+            auto_run: auto_run.unwrap_or_else(|| service.settings().auto_run_default),
             known_projects: projects
                 .into_iter()
                 .map(|project| KnownProject {
@@ -727,23 +728,6 @@ pub(crate) async fn command_center_answer_request(
 ) -> Result<(), String> {
     let service = service(&cc)?;
     service.answer_request(&request_id, answer.into()).await
-}
-
-#[tauri::command]
-pub(crate) async fn command_center_settings_get(
-    cc: tauri::State<'_, CommandCenterState>,
-) -> Result<CcSettings, String> {
-    let service = service(&cc)?;
-    blocking(move || service.settings()).await
-}
-
-#[tauri::command]
-pub(crate) async fn command_center_settings_set(
-    cc: tauri::State<'_, CommandCenterState>,
-    settings: CcSettings,
-) -> Result<CcSettings, String> {
-    let service = service(&cc)?;
-    blocking(move || service.set_settings(settings)).await
 }
 
 #[tauri::command]

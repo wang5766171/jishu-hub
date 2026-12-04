@@ -201,6 +201,92 @@ async fn review_fallback_reads_a_blocked_marker_and_requires_a_marker() {
     assert_eq!(h2.task(&task2.id).status, TaskStatus::Attention);
 }
 
+// ── 分派者自己决定要不要复核（v0.10.0 一页纸批注第 4 条）──────────────────────────
+//
+// 用户 2026-12-04：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多约束，
+// 不要强制让其复核或不复核」。它回「不复核」时，引擎按执行者自己的结束标记收场。
+
+const SKIP: &str = r#"{"verdict": "skip", "note": "简单的一步，不必复核"}"#;
+
+/// 不复核 + 执行者以 done 收尾 → 已完成，产出摘要取执行者的话。
+#[tokio::test]
+async fn the_dispatcher_may_decline_to_review_and_trust_the_executor_marker() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "接口写好了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, SKIP).await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    assert_eq!(done.attention, Attention::None);
+    assert_eq!(done.result_summary.as_deref(), Some("接口写好了"));
+    assert!(h.has_event("已完成（分派者没有复核这一步，按执行者自己的说明判定）"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    // 只问了这一次：没有追问、没有返工。
+    assert_eq!(
+        kinds(&h.svc.dispatcher_transcript(&task.id).unwrap()),
+        vec!["dispatch", "review"]
+    );
+    assert_eq!(h.executor_sends().len(), 1);
+}
+
+/// 不复核 + 执行者以 blocked 收尾 → 受阻，照旧请分派者看一眼能不能替人处置。
+#[tokio::test]
+async fn declining_to_review_reads_a_blocked_marker_and_still_asks_the_dispatcher_to_handle_it() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "instruct", "instruction": "用示例配置，不需要真实口令", "reason": "测试环境"}"#.to_string(),
+    )]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "卡住了\nSTEP_RESULT: blocked — 需要口令").await;
+    h.dispatcher_reply(n, SKIP).await;
+    assert!(
+        h.has_event("受阻，需要你决定：需要口令（分派者没有复核这一步，按执行者自己的说明判定）")
+    );
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+    assert_eq!(h.handle_sends().len(), 1, "受阻照旧请分派者处置");
+    h.settle().await;
+}
+
+/// 不复核，但执行者没留结束标记——没法采信：追问一次要结论，按结论走。
+#[tokio::test]
+async fn declining_to_review_without_an_executor_marker_is_asked_for_a_real_verdict() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "我做到一半，还在调").await;
+    h.dispatcher_reply(n, SKIP).await;
+    h.dispatcher_reply(
+        n + 1,
+        r#"{"verdict": "rework", "note": "没做完", "rework_instruction": "接着调通再收尾"}"#,
+    )
+    .await;
+    until(|| h.step(&task.id, "干活").rework_rounds == 1).await;
+    let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
+    let reviews: Vec<&DispatcherTurn> = transcript
+        .iter()
+        .filter(|t| t.kind == DispatcherTurn::REVIEW)
+        .collect();
+    assert_eq!(reviews.len(), 2, "追问一次");
+    assert!(reviews[1]
+        .prompt
+        .contains("没有 STEP_RESULT 结束标记，没法直接采信"));
+    assert!(h.has_event("需要返工（第 1/2 轮）：接着调通再收尾"));
+}
+
+/// 不复核、执行者又没留标记、追问后仍不给结论 → 交给人（和复核不了同一条路）。
+#[tokio::test]
+async fn declining_to_review_twice_without_a_marker_leaves_the_step_to_the_user() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "我做到一半，还在调").await;
+    h.dispatcher_reply(n, SKIP).await;
+    h.dispatcher_reply(n + 1, SKIP).await;
+    let parked = h.step(&task.id, "干活");
+    assert_eq!(parked.status, StepStatus::Blocked);
+    assert_eq!(parked.attention, Attention::ManualReview);
+    assert!(h.has_event("需要你判断。执行者最后的回复：我做到一半，还在调"));
+    assert_eq!(h.dispatcher_calls(), 3, "出方案 + 两次复核，不再问第三次");
+}
+
 #[tokio::test]
 async fn error_without_output_retries_twice_then_fails() {
     let h = Harness::new();

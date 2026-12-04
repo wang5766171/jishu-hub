@@ -293,12 +293,16 @@ fn settings_validate_inclusive_bounds() {
         stuck_threshold_secs: 60,
         max_parallel_steps: 1,
         dispatch_timeout_secs: 60,
+        max_auto_handles: 0,
+        ..CcSettings::default()
     };
     assert!(ok.validate().is_ok());
     let ok = CcSettings {
         stuck_threshold_secs: 3600,
         max_parallel_steps: 8,
         dispatch_timeout_secs: 1800,
+        max_auto_handles: 100,
+        ..CcSettings::default()
     };
     assert!(ok.validate().is_ok());
     assert!(CcSettings::default().validate().is_ok());
@@ -318,6 +322,9 @@ fn settings_validate_inclusive_bounds() {
     assert!(bad.validate().unwrap_err().contains("分派者"));
     bad.dispatch_timeout_secs = 1801;
     assert!(bad.validate().is_err());
+    bad = CcSettings::default();
+    bad.max_auto_handles = 101;
+    assert!(bad.validate().unwrap_err().contains("自动处置次数"));
 }
 
 #[test]

@@ -520,27 +520,8 @@ fn request_roundtrip_and_open_filter() {
     assert!(store.get_request("nope").is_err());
 }
 
-#[test]
-fn settings_default_persist_and_fall_back_when_corrupt() {
-    let (store, _, _dir) = temp_db();
-    assert_eq!(store.get_settings().unwrap(), CcSettings::default());
-    let changed = CcSettings {
-        stuck_threshold_secs: 120,
-        max_parallel_steps: 5,
-        dispatch_timeout_secs: 120,
-    };
-    store.set_settings(&changed).unwrap();
-    assert_eq!(store.get_settings().unwrap(), changed);
-    store.set_settings(&changed).unwrap();
-
-    let conn = Connection::open(store.db_path()).unwrap();
-    conn.execute(
-        "UPDATE settings SET value = '{not json' WHERE key = 'cc_settings'",
-        [],
-    )
-    .unwrap();
-    assert_eq!(store.get_settings().unwrap(), CcSettings::default());
-}
+// 指挥台设置不再存档案库（v0.10.0 一页纸批注第 5 条起改存插件配置面）：读写的用例在
+// `settings.rs` 末尾；旧库 `settings` 表里留下的行原样留着、不再读。
 
 #[test]
 fn dispatcher_turns_keep_order() {
@@ -799,36 +780,6 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
     drop(conn);
     Store::open(&path).unwrap();
     assert_eq!(store.get_request("r1").unwrap(), back);
-}
-
-/// 确认门出现之前存的设置：读出来确认门是开着的（默认值），其余照旧。
-#[test]
-fn settings_saved_with_the_old_global_confirmation_switch_are_ignored() {
-    // v0.10.0 公司实测反馈轮第 1 条：确认门改按任务记（`tasks.auto_run`），设置里不再有
-    // `confirm_plan`。旧档案库的设置带着这一项时原样忽略，其余照常读出来（CU-H3）。
-    let (store, path, _dir) = temp_db();
-    store
-        .set_settings(&CcSettings {
-            stuck_threshold_secs: 300,
-            max_parallel_steps: 3,
-            dispatch_timeout_secs: 120,
-        })
-        .unwrap();
-    for legacy in [
-        r#"{"stuck_threshold_secs":300,"max_parallel_steps":3,"dispatch_timeout_secs":120,"confirm_plan":true}"#,
-        r#"{"confirm_plan":false,"stuck_threshold_secs":300,"max_parallel_steps":3,"dispatch_timeout_secs":120}"#,
-    ] {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute(
-            "UPDATE settings SET value = ?1 WHERE key = 'cc_settings'",
-            [legacy],
-        )
-        .unwrap();
-        let settings = store.get_settings().unwrap();
-        assert_eq!(settings.stuck_threshold_secs, 300);
-        assert_eq!(settings.max_parallel_steps, 3);
-        assert_eq!(settings.dispatch_timeout_secs, 120);
-    }
 }
 
 /// 删除任务：附属数据一并删，别的任务不动（S7）。是不是该删由服务层判断。

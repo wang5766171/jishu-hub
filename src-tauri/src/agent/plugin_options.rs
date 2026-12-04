@@ -21,7 +21,7 @@ use crate::agent::manifest::env_test_lock;
 type PluginValues = HashMap<String, serde_json::Value>;
 type AllConfigs = HashMap<String, PluginValues>;
 
-fn config_path() -> PathBuf {
+pub(crate) fn config_path() -> PathBuf {
     super::manifest::hub_home().join("plugins-config.json")
 }
 

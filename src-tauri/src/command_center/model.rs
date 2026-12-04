@@ -609,6 +609,11 @@ pub struct StepInfo {
 
 /// 指挥台设置。
 ///
+/// 权威来源只有一处：插件配置面——插件中心「核心引擎」里的「任务指挥台」卡（v0.10.0
+/// 一页纸批注第 5 条，用户：「任务指挥台这些可配置项都放到插件中心（需要增加一个核心
+/// 引擎的内置插件）」），值落在 `~/.jishu-hub/plugins-config.json`。这里是它读出来之后
+/// 的形状：怎么读、缺了越界了怎么回落，见 [`super::settings`]。
+///
 /// 这里**没有**「单轮执行时间上限」这一项，是有意的：引擎从不自行中止正在
 /// 执行的回合——打断与推进由人决定，卡住永远只是「疑似」，由看护标记并呈报
 /// （DEVELOP_READ §10.1）。
@@ -623,6 +628,22 @@ pub struct CcSettings {
     /// 等分派者回应的上限秒数（默认 600，60..=1800）。
     #[serde(default = "default_dispatch_timeout")]
     pub dispatch_timeout_secs: u64,
+    /// 一个步骤最多自动处置几次（含「继续等」；默认 10，0..=100）。0 = 不自动处置，
+    /// 出状况直接留给人。用户 2026-12-04：「自动处置次数默认值调整到10，这个值也可以
+    /// 通过配置更改」。
+    #[serde(default = "default_max_auto_handles")]
+    pub max_auto_handles: u32,
+    /// 新建任务时「自动执行」默认勾不勾（默认不勾）。按任务记的 `tasks.auto_run` 不变，
+    /// 这一项只是表单打开时的初始值；界面没带 `auto_run` 时后端也拿它兜底。
+    #[serde(default)]
+    pub auto_run_default: bool,
+    /// 新建任务时审批档位的初始值（默认全托管）。
+    #[serde(default = "default_tier")]
+    pub default_tier: Tier,
+    /// 应用重启后，被重启打断、还在「执行中」的步骤自动重新执行（默认开）。
+    /// 用户 2026-12-04（一页纸第 7 条）：「改成自动重试」。
+    #[serde(default = "default_auto_retry_after_restart")]
+    pub auto_retry_after_restart: bool,
     // 「方案先确认再执行」不再是一个全局设置（v0.10.0 公司实测反馈轮第 1 条：用户原话
     // 「不能在开始前确认，而且也不能直接影响所有任务」）——改按任务记在 `tasks.auto_run`。
     // 旧档案库的设置里带着 `confirm_plan` 这一项时读出来直接忽略。
@@ -637,34 +658,57 @@ fn default_max_parallel() -> u32 {
 fn default_dispatch_timeout() -> u64 {
     600
 }
+fn default_max_auto_handles() -> u32 {
+    10
+}
+fn default_tier() -> Tier {
+    Tier::FullAuto
+}
+fn default_auto_retry_after_restart() -> bool {
+    true
+}
 impl Default for CcSettings {
     fn default() -> CcSettings {
         CcSettings {
             stuck_threshold_secs: default_stuck_threshold(),
             max_parallel_steps: default_max_parallel(),
             dispatch_timeout_secs: default_dispatch_timeout(),
+            max_auto_handles: default_max_auto_handles(),
+            auto_run_default: false,
+            default_tier: default_tier(),
+            auto_retry_after_restart: default_auto_retry_after_restart(),
         }
     }
 }
 
+/// 各项的取值范围：`settings.rs` 读配置时按它把越界的值钳回范围内。
 impl CcSettings {
-    pub const STUCK_RANGE: (u64, u64) = (60, 3600);
     pub const PARALLEL_RANGE: (u32, u32) = (1, 8);
     pub const DISPATCH_RANGE: (u64, u64) = (60, 1800);
+    pub const AUTO_HANDLES_RANGE: (u32, u32) = (0, 100);
 
-    /// 逐项校验取值范围；越界时用人话说明是哪一项。
+    /// 卡住时间的范围（秒）：只给测试里直接塞设置的那条路校验用；正式路径读配置时是钳到范围内，不走这里。
+    #[cfg(test)]
+    pub const STUCK_RANGE: (u64, u64) = (60, 3600);
+
+    /// 逐项校验取值范围；越界时用人话说明是哪一项。只有测试用（用例往引擎里直接塞设置的那条路）。
+    #[cfg(test)]
     pub fn validate(&self) -> Result<(), String> {
-        let (lo, hi) = CcSettings::STUCK_RANGE;
+        let (lo, hi) = Self::STUCK_RANGE;
         if self.stuck_threshold_secs < lo || self.stuck_threshold_secs > hi {
             return Err(format!("「疑似卡住」的判定时间需在 {lo} 到 {hi} 秒之间"));
         }
-        let (lo, hi) = CcSettings::PARALLEL_RANGE;
+        let (lo, hi) = Self::PARALLEL_RANGE;
         if self.max_parallel_steps < lo || self.max_parallel_steps > hi {
             return Err(format!("同时执行的步骤数需在 {lo} 到 {hi} 之间"));
         }
-        let (lo, hi) = CcSettings::DISPATCH_RANGE;
+        let (lo, hi) = Self::DISPATCH_RANGE;
         if self.dispatch_timeout_secs < lo || self.dispatch_timeout_secs > hi {
             return Err(format!("等待分派者的时间需在 {lo} 到 {hi} 秒之间"));
+        }
+        let (lo, hi) = Self::AUTO_HANDLES_RANGE;
+        if self.max_auto_handles < lo || self.max_auto_handles > hi {
+            return Err(format!("自动处置次数需在 {lo} 到 {hi} 之间"));
         }
         Ok(())
     }

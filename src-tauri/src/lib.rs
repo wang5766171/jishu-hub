@@ -737,8 +737,6 @@ pub fn run() {
             commands::command_center::command_center_retry_step,
             commands::command_center::command_center_skip_step,
             commands::command_center::command_center_answer_request,
-            commands::command_center::command_center_settings_get,
-            commands::command_center::command_center_settings_set,
             commands::command_center::command_center_step_for_session,
             commands::command_center::command_center_attention_count,
         ])

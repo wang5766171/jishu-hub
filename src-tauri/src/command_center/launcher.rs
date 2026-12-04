@@ -527,18 +527,18 @@ impl CommandCenterService {
     {
         let _permit = permit;
         let started = self.now();
-        let loaded = self
+        let settings = self.settings();
+        let snapshot = self
             .db({
                 let task_id = task_id.to_string();
-                move |s| Ok((s.get_settings()?, s.get_task_with_steps(&task_id)?))
+                move |s| s.get_task_with_steps(&task_id)
             })
             .await;
-        let (settings, snapshot) = loaded?;
-        let timeout_ms = (settings.dispatch_timeout_secs as i64) * 1000;
         // 任务已经关上（取消 / 删除，D1）：不再为它打扰分派者。
-        let Some((task, steps)) = snapshot else {
+        let Some((task, steps)) = snapshot? else {
             return Err("任务已被删除，不再请分派者".to_string());
         };
+        let timeout_ms = (settings.dispatch_timeout_secs as i64) * 1000;
         if task.status == TaskStatus::Cancelled {
             return Err("任务已取消，不再请分派者".to_string());
         }

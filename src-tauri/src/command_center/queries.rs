@@ -159,14 +159,30 @@ impl CommandCenterService {
         self.store.get_task(task_id)
     }
 
-    pub fn settings(&self) -> Result<CcSettings, String> {
-        self.store.get_settings()
+    /// 此刻生效的设置（来源见 `settings.rs`）。测试里可以不经插件配置面直接给一份
+    /// （[`Self::set_settings`]，只在测试构建里有）。
+    pub fn settings(&self) -> CcSettings {
+        #[cfg(test)]
+        {
+            let override_with = *self
+                .settings_override
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(settings) = override_with {
+                return settings;
+            }
+        }
+        super::settings::load()
     }
 
-    /// 写设置；越界时报错、不写。
-    pub fn set_settings(&self, settings: CcSettings) -> Result<CcSettings, String> {
+    /// 测试用：直接给一份设置（用例里拨卡住阈值、并行上限、自动处置次数）。越界报错、不换。
+    #[cfg(test)]
+    pub(crate) fn set_settings(&self, settings: CcSettings) -> Result<CcSettings, String> {
         settings.validate()?;
-        self.store.set_settings(&settings)?;
+        *self
+            .settings_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(settings);
         Ok(settings)
     }
 }

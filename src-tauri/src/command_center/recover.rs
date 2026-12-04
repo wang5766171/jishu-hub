@@ -1,39 +1,78 @@
-//! 启动恢复的落库部分（D9 / D10）。规则见 `CommandCenterService::recover`：
-//! 档案里还在「执行中」的步骤标「已打断」并进入处理面板，不自动续跑；没处理完的
-//! 执行者请求作废；停在「分派中」的任务按步骤重算状态。停在「方案待确认」的任务
-//! 不碰（它的步骤都还没开始）。
+//! 启动恢复的落库部分（D9 / D10；v0.10.0 一页纸批注第 7 条改了头一条）。规则见
+//! [`CommandCenterService::recover`]：
+//! - 档案里还在「执行中」的步骤——进程已经不在了——按设置分两种：
+//!   - 「重启后自动重试」开着（默认；用户 2026-12-04：「改成自动重试」）：重新排队，下一轮巡检
+//!     接着原来的会话自动再执行一遍（发给执行者的指令带一句「上一轮被应用重启打断，先确认
+//!     做到哪了」，见 `engine.rs` 的 `RESTART_NOTE`）；
+//!   - 关着：标「已打断」并进入处理面板，等人推进或重试（原先的做法）；
+//! - 没处理完的执行者请求作废（它们随进程一起没了）：所在步骤重新排队的，请求作废后随步骤
+//!   一起重来；步骤留给人的，标「需你答复」以便在处理面板里看到；
+//! - 停在「分派中」的任务按步骤重算状态。停在「方案待确认」的任务不碰（它的步骤都还没开始）。
+//!
+//! 返回重新排队的步骤 id（引擎记下它们，发指令时才知道要带「被重启打断」的那句说明）。
 
 use super::batches::task_status_of;
 use super::model::*;
 use super::store::Store;
 
-/// 启动恢复的落库部分。
-pub(super) fn recover_in_store(store: &Store, now: i64) -> Result<(), String> {
+/// 启动恢复的落库部分。`auto_retry`：执行中的步骤是重新排队（真）还是标「已打断」（假）。
+pub(super) fn recover_in_store(
+    store: &Store,
+    now: i64,
+    auto_retry: bool,
+) -> Result<Vec<String>, String> {
     let running = store.list_all_nonterminal_steps()?;
     let mut events: Vec<NewEvent> = Vec::new();
+    let mut requeued: Vec<String> = Vec::new();
     for mut step in running
         .into_iter()
         .filter(|s| s.status == StepStatus::Running)
     {
-        step.status = StepStatus::Interrupted;
-        step.attention = Attention::Blocked;
-        step.error = Some("应用重启时步骤被中断".to_string());
+        // 两种做法共同的收尾：进程没了，租约和卡住标记都不作数。
         step.suspected_stuck = false;
         step.stuck_since = None;
         step.lease_token = None;
         step.lease_at = None;
         step.updated_at = now;
-        events.push(NewEvent::new(
-            &step.task_id,
-            Some(&step.id),
-            "step_interrupted",
-            format!(
-                "{}：应用重启时步骤被中断，已有产出保留，可推进或重试",
-                step.label()
-            ),
-            None,
-            now,
-        ));
+        if auto_retry {
+            // 和人点「重试」落到同一个状态（`retry_step`）：回到就绪、尝试与返工计数清零；
+            // 会话号不动——接着原来的会话做，执行者看得到自己上一轮做到哪了。
+            step.status = StepStatus::Ready;
+            step.attention = Attention::None;
+            step.started_at = None;
+            step.last_progress_at = None;
+            step.attempt = 0;
+            step.rework_rounds = 0;
+            step.error = None;
+            step.finished_at = None;
+            requeued.push(step.id.clone());
+            events.push(NewEvent::new(
+                &step.task_id,
+                Some(&step.id),
+                "step_requeued",
+                format!(
+                    "{}：应用重启时步骤被中断，已自动重新执行（接着原来的会话，先确认做到哪了）",
+                    step.label()
+                ),
+                None,
+                now,
+            ));
+        } else {
+            step.status = StepStatus::Interrupted;
+            step.attention = Attention::Blocked;
+            step.error = Some("应用重启时步骤被中断".to_string());
+            events.push(NewEvent::new(
+                &step.task_id,
+                Some(&step.id),
+                "step_interrupted",
+                format!(
+                    "{}：应用重启时步骤被中断，已有产出保留，可推进或重试",
+                    step.label()
+                ),
+                None,
+                now,
+            ));
+        }
         store.update_step(&step)?;
     }
     let open = store.list_open_requests(None)?;
@@ -44,14 +83,25 @@ pub(super) fn recover_in_store(store: &Store, now: i64) -> Result<(), String> {
         store.update_request(&rec)?;
         let task_id = rec.task_id.clone();
         let step_id = rec.step_id.clone();
+        let again = step_id
+            .as_deref()
+            .is_some_and(|id| requeued.iter().any(|r| r == id));
         events.push(NewEvent::new(
             &task_id,
             step_id.as_deref(),
             "request_failed",
-            "应用重启时执行者的请求没能处理完，已作废；推进或重试所在步骤即可".to_string(),
+            if again {
+                "应用重启时执行者的请求没能处理完，已作废；所在步骤会自动重新执行，需要的话它会再问"
+                    .to_string()
+            } else {
+                "应用重启时执行者的请求没能处理完，已作废；推进或重试所在步骤即可".to_string()
+            },
             None,
             now,
         ));
+        if again {
+            continue;
+        }
         if let Some(step_id) = step_id {
             if let Ok(mut step) = store.get_step(&step_id) {
                 if step.attention != Attention::ManualReview {
@@ -107,5 +157,5 @@ pub(super) fn recover_in_store(store: &Store, now: i64) -> Result<(), String> {
     for ev in &events {
         store.add_event(ev)?;
     }
-    Ok(())
+    Ok(requeued)
 }

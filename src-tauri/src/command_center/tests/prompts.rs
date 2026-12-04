@@ -183,8 +183,35 @@ fn parse_verdict() {
             .unwrap();
     assert_eq!(blocked.kind, prompts::VerdictKind::Blocked);
     assert_eq!(blocked.question, "用 JWT 还是 session？");
+    // 一页纸批注第 4 条：「不复核」。
+    let skip = prompts::parse_verdict(r#"{"verdict": "Skip", "note": "不必看"}"#).unwrap();
+    assert_eq!(skip.kind, prompts::VerdictKind::Skip);
+    assert_eq!(
+        prompts::parse_verdict(r#"{"verdict": "no_review"}"#)
+            .unwrap()
+            .kind,
+        prompts::VerdictKind::Skip
+    );
     assert!(prompts::parse_verdict(r#"{"verdict": "maybe"}"#).is_none());
     assert!(prompts::parse_verdict("不是 json").is_none());
+}
+
+/// 一页纸批注第 4 条（用户：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多
+/// 约束，不要强制让其复核或不复核」）：复核提示词把「复不复核」交给分派者、写明不复核怎么答，
+/// 不再要求它一定复核。
+#[test]
+fn review_prompt_leaves_whether_to_review_to_the_dispatcher() {
+    let step = sample_step();
+    let task = sample_task(Tier::FullAuto);
+    let review = prompts::review_prompt(&step, &task, "做完了");
+    assert!(review.contains("要不要复核这一步，由你自己决定"));
+    assert!(review.contains("{\"verdict\": \"skip\""));
+    assert!(review.contains("不必每一步都检查"));
+    assert!(!review.contains("判断它是否真的完成"), "不再要求它一定复核");
+    assert!(
+        !review.contains("【判定规则】"),
+        "不再用判定规则规定它怎么复核"
+    );
 }
 
 #[test]

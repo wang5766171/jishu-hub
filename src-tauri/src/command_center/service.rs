@@ -98,6 +98,9 @@ pub(super) struct Runtime {
     pub request_rx: mpsc::UnboundedReceiver<NewRequest>,
     /// 排定了自动重试的步骤（等待期间不重复处理）。
     pub retrying: HashSet<String>,
+    /// 启动恢复时重新排队的步骤（应用重启时它们还在执行，「重启后自动重试」开着）：发指令的
+    /// 那一刻取走——这一轮要带「上一轮被应用重启打断」的说明（`engine.rs` 的 `RESTART_NOTE`）。
+    pub restart_retries: HashSet<String>,
     /// 正在处理中（分派者调用或答复送达进行中）的请求 id。
     pub in_flight_requests: HashSet<String>,
     /// 每个请求已经请分派者处理过几次。
@@ -161,6 +164,7 @@ impl Default for Runtime {
             request_tx,
             request_rx,
             retrying: HashSet::new(),
+            restart_retries: HashSet::new(),
             in_flight_requests: HashSet::new(),
             request_attempts: HashMap::new(),
             resolve_attempts: HashMap::new(),
@@ -314,6 +318,9 @@ pub struct CommandCenterService {
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     jobs: Arc<AtomicUsize>,
+    /// 测试用：设置不经插件配置面，直接给一份（见 `queries.rs` 的 `settings` / `set_settings`）。
+    #[cfg(test)]
+    pub(super) settings_override: Mutex<Option<CcSettings>>,
 }
 
 fn system_now_ms() -> i64 {
@@ -370,6 +377,8 @@ impl CommandCenterService {
             dispatcher_cwd,
             wake: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
+            #[cfg(test)]
+            settings_override: Mutex::new(None),
         })
     }
 
@@ -807,17 +816,32 @@ impl CommandCenterService {
         })
     }
 
-    /// 启动恢复（D9 / D10）：
-    /// - 档案里还在「执行中」的步骤——进程已经不在了——标「已打断」并进入
-    ///   处理面板，**不自动续跑**，等人推进或重试；
-    /// - 没处理完的执行者请求作废（它们随进程一起没了），对应步骤标「需你
-    ///   答复」以便在处理面板里看到；
-    /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要
-    ///   处理」，等人重新分派；
+    /// 启动恢复（D9 / D10；v0.10.0 一页纸批注第 7 条「改成自动重试」）：
+    /// - 档案里还在「执行中」的步骤——进程已经不在了——按设置「重启后自动重试」（插件中心
+    ///   「任务指挥台」卡，默认开）处理：开着就重新排队，下一轮巡检接着原来的会话自动再执行
+    ///   一遍（指令里带一句「上一轮被应用重启打断，先确认做到哪了」）；关着就标「已打断」进入
+    ///   处理面板，等人推进或重试；
+    /// - 没处理完的执行者请求作废（它们随进程一起没了）：所在步骤重新排队的随步骤一起重来，
+    ///   留给人的标「需你答复」以便在处理面板里看到；
+    /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要处理」，等人重新分派；
     /// - 停在「方案待确认」的任务照旧：它的步骤都还没开始，没有东西要恢复。
     pub async fn recover(&self) -> Result<(), String> {
         let now = self.now();
-        self.db(move |s| recover_in_store(s, now)).await
+        let auto_retry = self.settings().auto_retry_after_restart;
+        let requeued = self
+            .db(move |s| recover_in_store(s, now, auto_retry))
+            .await?;
+        {
+            let mut rt = self.lock_rt();
+            rt.restart_retries.extend(requeued);
+        }
+        Ok(())
+    }
+
+    /// 这一步是不是「应用重启时被打断、现在重新执行」：是就把标记取走（只对紧接着的这一轮生效）。
+    pub(super) fn take_restart_retry(&self, step_id: &str) -> bool {
+        let mut rt = self.lock_rt();
+        rt.restart_retries.remove(step_id)
     }
 
     /// 一次巡检。生产由 [`Self::start`] 的循环每 2 秒调一次；测试直接调。
@@ -857,14 +881,11 @@ impl CommandCenterService {
             .filter_map(|r| r.step_id)
             .collect();
 
-        // 停在「方案待确认」的任务（R1）：巡检不推进它们的步骤。
-        let (settings, held) = self
-            .db(|s| {
-                Ok((
-                    s.get_settings()?,
-                    s.task_ids_with_status(TaskStatus::Confirming)?,
-                ))
-            })
+        // 停在「方案待确认」的任务（R1）：巡检不推进它们的步骤。设置每次巡检现读
+        // （插件中心里改了，下一轮就生效）。
+        let settings = self.settings();
+        let held = self
+            .db(|s| s.task_ids_with_status(TaskStatus::Confirming))
             .await?;
         let held: HashSet<String> = held.into_iter().collect();
         let all = self.db(move |s| s.list_steps_of_tasks(&task_ids)).await?;

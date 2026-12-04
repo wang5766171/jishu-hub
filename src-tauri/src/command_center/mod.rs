@@ -15,7 +15,8 @@
 //! | `store` | 全局任务档案库（SQLite）；表结构与版本迁移在 `schema` |
 //! | `prompts` | 分派者 / 执行者提示词、JSON 提取、方案校验 |
 //! | `launcher` | 与会话运行时的接缝：拉起回合的 trait、计时器、回合追踪与事件吸收、请分派者答一件事 |
-//! | `service` | 运行态、事件门、巡检循环、启动恢复；只读查询与设置在 `queries`，恢复的落库在 `recover` |
+//! | `service` | 运行态、事件门、巡检循环、启动恢复；只读查询在 `queries`，恢复的落库在 `recover` |
+//! | `settings` | 指挥台设置的来源：插件配置面（插件中心「任务指挥台」卡）→ [`model::CcSettings`] |
 //! | `engine` | 调度、步骤执行、复核、恢复 |
 //! | `caretaker` | 看护巡检（疑似卡住） |
 //! | `approval` | 三档审批路由 |
@@ -61,6 +62,7 @@ mod recover;
 pub mod risk;
 mod schema;
 mod service;
+mod settings;
 pub mod store;
 pub mod talk;
 mod task_state;
@@ -68,8 +70,8 @@ mod task_state;
 #[cfg(test)]
 mod tests;
 
-pub use batches::*;
 pub use artifacts::StepToolCalls;
+pub use batches::*;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
 pub use service::{CommandCenterService, LeadTurnStarted};

@@ -65,7 +65,7 @@ async fn a_blocked_step_is_handed_to_the_dispatcher_who_can_push_it_on() {
     assert_eq!(step.status, StepStatus::Running);
     assert_eq!(step.attention, Attention::None);
     until(|| {
-        h.has_event("受阻后分派者替你推进了这一步（第 1/2 次自动处置）：测试环境不需要真实凭据")
+        h.has_event("受阻后分派者替你推进了这一步（第 1/10 次自动处置）：测试环境不需要真实凭据")
     })
     .await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
@@ -101,7 +101,7 @@ async fn the_dispatcher_may_adjust_the_plan_instead() {
     );
     until(|| {
         h.has_event(
-            "受阻后分派者决定调整方案（第 1/2 次自动处置）：去掉对口令的依赖，直接用示例配置",
+            "受阻后分派者决定调整方案（第 1/10 次自动处置）：去掉对口令的依赖，直接用示例配置",
         )
     })
     .await;
@@ -191,7 +191,7 @@ async fn a_stuck_step_is_judged_by_the_dispatcher_without_being_interrupted() {
     assert_eq!(step.status, StepStatus::Running, "继续等：步骤照旧在跑");
     assert!(!step.suspected_stuck && step.attention == Attention::None);
     assert!(h.launcher.aborts().is_empty(), "从不中止");
-    until(|| h.has_event("被标疑似卡住后，分派者判断它还在正常进行（第 1/2 次自动处置）：它在跑一条很长的命令。继续等")).await;
+    until(|| h.has_event("被标疑似卡住后，分派者判断它还在正常进行（第 1/10 次自动处置）：它在跑一条很长的命令。继续等")).await;
     assert!(
         h.handle_sends()[0].message.contains("120 秒没有新进展"),
         "提示词里写了等了多久"
@@ -238,12 +238,19 @@ async fn a_stuck_step_may_get_a_steer_into_the_running_turn() {
     assert_eq!(steers.len(), 1, "给进行中的回合插了一句话");
     assert!(steers[0].1.contains("直接新建一个示例配置文件"));
     assert_eq!(h.executor_sends().len(), 1, "没有另起一轮");
-    until(|| h.has_event("被标疑似卡住后分派者替你推进了这一步（第 1/2 次自动处置）")).await;
+    until(|| h.has_event("被标疑似卡住后分派者替你推进了这一步（第 1/10 次自动处置）")).await;
 }
 
 #[tokio::test]
-async fn each_step_is_handled_at_most_twice() {
+async fn each_step_is_handled_at_most_the_configured_number_of_times() {
     let h = Harness::new();
+    // 次数上限是设置（插件中心「任务指挥台」卡）：这里拨到 2，验上限本身。
+    h.svc
+        .set_settings(CcSettings {
+            max_auto_handles: 2,
+            ..confirm_off()
+        })
+        .unwrap();
     h.launcher
         .script_handle(vec![Some(INSTRUCT.to_string()), Some(INSTRUCT.to_string())]);
     let (task, _, mut key) = h.start_single(Tier::FullAuto).await;
@@ -262,6 +269,51 @@ async fn each_step_is_handled_at_most_twice() {
     until(|| h.has_event("已经自动处置过 2 次，这次不再自动处置，留给你处理")).await;
     h.settle().await;
     assert_eq!(h.handle_sends().len(), 2, "第三次没有再请分派者");
+    assert_eq!(step_of(&h, &task).status, StepStatus::Blocked);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+}
+
+/// 用户 2026-12-04：「自动处置次数默认值调整到10」——不改设置时，第三次出状况照旧自动处置。
+#[tokio::test]
+async fn by_default_a_step_is_still_handled_the_third_time() {
+    let h = Harness::new();
+    h.launcher
+        .script_handle((0..3).map(|_| Some(INSTRUCT.to_string())).collect());
+    let (task, _, mut key) = h.start_single(Tier::FullAuto).await;
+    for round in 1..=3 {
+        let review = block_step(&h, &key).await;
+        h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+        until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+        until(|| h.handle_sends().len() == round).await;
+        h.settle().await;
+        key = h.step_key(&step_of(&h, &task)).await;
+        until(|| h.has_event(&format!("第 {round}/10 次自动处置"))).await;
+    }
+    assert!(
+        !h.has_event("这次不再自动处置"),
+        "默认 10 次：第三次还没有到上限"
+    );
+    h.settle().await;
+}
+
+/// 次数设成 0 = 不自动处置：出状况直接留给人，时间线里说明是设置关的。
+#[tokio::test]
+async fn zero_means_never_handle_automatically() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            max_auto_handles: 0,
+            ..confirm_off()
+        })
+        .unwrap();
+    h.launcher.script_handle(vec![Some(INSTRUCT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.has_event("受阻后自动处置已关（指挥台设置里的次数是 0），出状况一律留给你处理"))
+        .await;
+    h.settle().await;
+    assert!(h.handle_sends().is_empty(), "一次都没有请分派者处置");
     assert_eq!(step_of(&h, &task).status, StepStatus::Blocked);
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
 }
@@ -328,7 +380,7 @@ async fn a_step_that_cannot_start_because_a_skipped_dependency_is_handed_over() 
         prompt.contains("\"action\": \"replan\"") && !prompt.contains("\"action\": \"instruct\"")
     );
     until(|| {
-        h.has_event("无法开始后分派者决定调整方案（第 1/2 次自动处置）：第二步不再依赖第一步")
+        h.has_event("无法开始后分派者决定调整方案（第 1/10 次自动处置）：第二步不再依赖第一步")
     })
     .await;
     // 重新分派：分派者去掉依赖 → 第二步能开始了。
@@ -469,7 +521,7 @@ async fn flag_and_interrupt(h: &Harness) {
     h.clock.advance_secs(120);
     h.tick_now().await;
     until(|| h.launcher.aborts().len() == 1).await;
-    until(|| h.has_event("被标疑似卡住后，分派者判断它卡住了，打断这一轮并让它继续（第 1/2 次自动处置）：命令在等输入，不会自己返回")).await;
+    until(|| h.has_event("被标疑似卡住后，分派者判断它卡住了，打断这一轮并让它继续（第 1/10 次自动处置）：命令在等输入，不会自己返回")).await;
 }
 
 #[tokio::test]
@@ -513,7 +565,14 @@ async fn a_truly_stuck_step_is_interrupted_by_the_dispatcher_and_pushed_on_in_th
 #[tokio::test]
 async fn the_last_automatic_handle_cannot_wait_any_more() {
     let h = Harness::new();
-    stuck_threshold_60(&h);
+    // 卡住阈值 1 分钟、自动处置次数拨到 2：第二次就是最后一次自动处置。
+    h.svc
+        .set_settings(CcSettings {
+            stuck_threshold_secs: 60,
+            max_auto_handles: 2,
+            ..confirm_off()
+        })
+        .unwrap();
     h.launcher
         .script_handle(vec![Some(WAIT.to_string()), Some(INTERRUPT.to_string())]);
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
@@ -534,7 +593,7 @@ async fn the_last_automatic_handle_cannot_wait_any_more() {
     let prompt = &h.handle_sends()[1].message;
     assert!(!prompt.contains("\"action\": \"wait\""), "最后一次不列「继续等」");
     assert!(prompt.contains("\"action\": \"interrupt\""));
-    assert!(prompt.contains("这是最后一次自动处置"));
+    assert!(prompt.contains("这是最后一次"));
     assert!(prompt.contains("61 秒没有新进展"), "从上一次「继续等」重新计时");
     assert!(prompt.contains("距离最近一条真实进展已经 181 秒"), "另给总时长：前后一共停了多久");
 

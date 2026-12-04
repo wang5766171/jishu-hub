@@ -136,7 +136,9 @@ pub struct PluginConfig {
 }
 
 /// 核心引擎 id 清单（恒装载，禁用请求双层拒绝的依据）。
-pub const CORE_PLUGIN_IDS: [&str; 1] = [super::JISHU_SELF_AGENT_ID];
+/// v0.10.0 一页纸批注第 5 条起多一个：`session.command-center`（插件中心里的「任务指挥台」
+/// 设置卡）——指挥台是独立顶级区域，不能关，那张卡只放设置、没有开关。
+pub const CORE_PLUGIN_IDS: [&str; 2] = [super::JISHU_SELF_AGENT_ID, "session.command-center"];
 
 /// 系统插件 id 清单（v0.9.0 需求1 二期）：hub 随包分发、启动幂等重部署——
 /// 卸载/编辑无意义（下次启动即恢复），plugin_remove 拒绝、前端隐藏入口；
@@ -458,6 +460,10 @@ pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)]
         // v0.10.0 公司实测反馈轮第 3 条（需求1）：会话头「对话记忆」入口 + 悬浮窗（记忆库摘要、
         // 本会话钉住的内容、进入记忆菜单；写入后自动弹开）。同样要登记，不然启用过滤会摘掉它。
         ("session.dialog-memory", "对话记忆"),
+        // v0.10.0 一页纸批注第 5 条（2026-12-04）：任务指挥台的设置卡——无挂载、不可关（列在
+        // CORE_PLUGIN_IDS），只承担插件中心的配置面；设置就是指挥台引擎读的那一份
+        //（`command_center/settings.rs`）。不登记的话启用集里没有它，插件页不出这张卡。
+        ("session.command-center", "任务指挥台"),
     ]
 }
 
@@ -539,8 +545,10 @@ pub fn session_plugin_descriptors(disabled: &HashSet<String>) -> Vec<PluginDescr
             kind: PluginKind::Session,
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
             source_path: None,
-            core: false,
-            enabled: !disabled.contains(*id),
+            // 核心件（任务指挥台的设置卡）没有开关、不可禁用——手工写进禁用集也不算关（双保险，
+            // 同内置智能体）；其余会话插件看禁用集。
+            core: CORE_PLUGIN_IDS.contains(id),
+            enabled: CORE_PLUGIN_IDS.contains(id) || !disabled.contains(*id),
             has_mcp: false,
             has_panel: false,
             has_skill: false,
@@ -1821,15 +1829,24 @@ mod tests {
         assert!(merge_pi_extension_tools(&declared, &all_disabled).is_empty());
     }
 
-    /// v0.9.2 需求1：会话能力插件描述符——kind=Session、非 core、随禁用
-    /// 集合启停；且进入 known ids（set_plugin_enabled 可用）。
+    /// v0.9.2 需求1：会话能力插件描述符——kind=Session、随禁用集合启停；且进入 known ids
+    /// （set_plugin_enabled 可用）。例外只有任务指挥台的设置卡：它是核心件（不可关）。
     #[test]
     fn session_plugin_descriptors_follow_disabled_set() {
         let disabled: std::collections::HashSet<String> =
             ["session.stream-status".to_string()].into_iter().collect();
         let descriptors = session_plugin_descriptors(&disabled);
         assert!(descriptors.iter().all(|d| d.kind == PluginKind::Session));
-        assert!(descriptors.iter().all(|d| !d.core));
+        let core: Vec<&str> = descriptors
+            .iter()
+            .filter(|d| d.core)
+            .map(|d| d.id.as_str())
+            .collect();
+        assert_eq!(
+            core,
+            vec!["session.command-center"],
+            "会话插件里只有任务指挥台的设置卡是核心件"
+        );
         let nav = descriptors
             .iter()
             .find(|d| d.id == "session.stream-status")
@@ -1842,6 +1859,23 @@ mod tests {
                 .unwrap()
                 .enabled
         );
+    }
+
+    /// v0.10.0 一页纸批注第 5 条：任务指挥台的设置卡不能关——手工把它写进禁用集也不算关，
+    /// 启停请求被拒。
+    #[test]
+    fn the_command_center_card_cannot_be_disabled() {
+        let mut disabled: std::collections::HashSet<String> = Default::default();
+        disabled.insert("session.command-center".to_string());
+        assert!(
+            session_plugin_descriptors(&disabled)
+                .iter()
+                .find(|d| d.id == "session.command-center")
+                .unwrap()
+                .enabled,
+            "描述符恒启用（前端据此不画开关）"
+        );
+        assert!(set_plugin_enabled("session.command-center", false).is_err());
     }
 }
 

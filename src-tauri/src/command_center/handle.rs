@@ -7,7 +7,9 @@
 //!
 //! 分工不变：语义判断在分派者（模型），预算与状态在引擎（确定性代码）——
 //! - 全托管、智能审核：分派者判断后直接执行；人工审核：只记一条建议，步骤不动；
-//! - 每个步骤最多自动处置 [`MAX_AUTO_HANDLES`] 次（含「继续等」），超了转人；最后一次自动处置
+//! - 每个步骤最多自动处置 N 次（含「继续等」；N 是设置 `max_auto_handles`，默认 10，用户
+//!   2026-12-04：「自动处置次数默认值调整到10，这个值也可以通过配置更改」；0 = 不自动处置），
+//!   超了转人；最后一次自动处置
 //!   不能再选「继续等」（再等下去下一步就是转人，等于没处置）；分派者给不出意见（出错 / 两次都
 //!   不是要求的 JSON）也转人；
 //! - 打断只由人和分派者决定，引擎与看护自己不打断：「打断并继续」是分派者判断步骤真卡住了
@@ -26,9 +28,6 @@ use super::engine::step_event;
 use super::model::*;
 use super::prompts;
 use super::service::CommandCenterService;
-
-/// 一个步骤最多自动处置这么多次（含「继续等」）。
-pub(crate) const MAX_AUTO_HANDLES: usize = 2;
 
 /// 算进次数上限的事件（继续等 / 推进 / 打断并继续 / 调整方案）。
 const COUNTED_EVENT_KINDS: [&str; 4] = [
@@ -329,10 +328,10 @@ pub(crate) fn handle_prompt(
     out.push_str(match trigger {
         HandleTrigger::Stuck { .. } if last_chance => {
             "\n【判定规则】\n\
-- 这一步已经自动处置过一次，这是最后一次自动处置：之后它再出状况就要交给用户了，所以这次不能再选 wait，必须给出真正的处置。\n\
+- 这一步的自动处置次数已经用完，这是最后一次：之后它再出状况就要交给用户了，所以这次不能再选 wait，必须给出真正的处置。\n\
 - 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。\n\
 - 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。\n\
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n"
+- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。\n"
         }
         HandleTrigger::Stuck { .. } => {
             "\n【判定规则】\n\
@@ -340,13 +339,13 @@ pub(crate) fn handle_prompt(
 - 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。\n\
 - 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。\n\
 - 这一步依赖的东西确实没了：选 escalate 说明情况（疑似卡住不能调整方案）。\n\
-- 拿不准就别选 wait；涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n"
+- 拿不准就别选 wait；涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。\n"
         }
         _ => {
             "\n【判定规则】\n\
 - 缺的只是一句明确的指示、一个可以自己做的决定：选 instruct，把话说具体。\n\
 - 这一步依赖的东西确实没了：选 replan。\n\
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你两次处置都没解决：选 escalate，把理由写清楚。\n"
+- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。\n"
         }
     });
     if let Some(note) = corrective {
@@ -389,6 +388,9 @@ impl CommandCenterService {
         if !trigger.still_applies(&step) || !auto_allowed(&task) {
             return;
         }
+        let settings = self.settings();
+        let max_handles = settings.max_auto_handles as usize;
+        let threshold_secs = settings.stuck_threshold_secs;
         // 次数上限：按时间线数这一步已经自动处置过几次。
         let counted = self
             .db({
@@ -404,7 +406,7 @@ impl CommandCenterService {
             })
             .await
             .unwrap_or(0);
-        if counted >= MAX_AUTO_HANDLES {
+        if counted >= max_handles {
             let gave_up = self
                 .db({
                     let (task_id, step_id) = (task.id.clone(), step.id.clone());
@@ -414,15 +416,16 @@ impl CommandCenterService {
                 .unwrap_or(0);
             if gave_up == 0 {
                 let now = self.now();
+                let why = if max_handles == 0 {
+                    "自动处置已关（指挥台设置里的次数是 0），出状况一律留给你处理".to_string()
+                } else {
+                    format!("已经自动处置过 {max_handles} 次，这次不再自动处置，留给你处理")
+                };
                 let _ = self
                     .push_event(step_event(
                         &step,
                         "step_auto_gave_up",
-                        format!(
-                            "{}{}已经自动处置过 {MAX_AUTO_HANDLES} 次，这次不再自动处置，留给你处理",
-                            step.label(),
-                            trigger.noun()
-                        ),
+                        format!("{}{}{why}", step.label(), trigger.noun()),
                         now,
                     ))
                     .await;
@@ -430,11 +433,6 @@ impl CommandCenterService {
             return;
         }
 
-        let threshold_secs = self
-            .db(|s| s.get_settings())
-            .await
-            .map(|s| s.stuck_threshold_secs)
-            .unwrap_or(600);
         let progress = self.recent_progress().remove(&step.id).unwrap_or_default();
         // 还等着这一步的下游步骤：写进提示词，让分派者调整方案时一并考虑。
         let dependents = self
@@ -454,7 +452,7 @@ impl CommandCenterService {
         let mut failure = String::new();
         let mut corrective: Option<String> = None;
         // 这是这个步骤最后一次自动处置（再出状况就转人）：疑似卡住不能再选「继续等」。
-        let last_chance = counted + 1 >= MAX_AUTO_HANDLES;
+        let last_chance = counted + 1 >= max_handles;
         let now = self.now();
         for _ in 0..2u32 {
             let prompt = handle_prompt(
@@ -571,7 +569,7 @@ impl CommandCenterService {
                 let ev = event(
                     "step_auto_wait",
                     format!(
-                        "{}被标疑似卡住后，分派者判断它还在正常进行（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}。继续等",
+                        "{}被标疑似卡住后，分派者判断它还在正常进行（第 {round}/{max_handles} 次自动处置）：{}。继续等",
                         next.label(),
                         truncate_chars(&decision.reason, 300)
                     ),
@@ -587,7 +585,7 @@ impl CommandCenterService {
                             .push_event(event(
                                 "step_auto_instruct",
                                 format!(
-                                    "{}{}分派者替你推进了这一步（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}",
+                                    "{}{}分派者替你推进了这一步（第 {round}/{max_handles} 次自动处置）：{}",
                                     now_step.label(),
                                     trigger.noun(),
                                     truncate_chars(&decision.reason, 300)
@@ -624,7 +622,7 @@ impl CommandCenterService {
                     .push_event(event(
                         "step_auto_interrupt",
                         format!(
-                            "{}{}，分派者判断它卡住了，打断这一轮并让它继续（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}",
+                            "{}{}，分派者判断它卡住了，打断这一轮并让它继续（第 {round}/{max_handles} 次自动处置）：{}",
                             now_step.label(),
                             trigger.noun(),
                             truncate_chars(&decision.reason, 300)
@@ -639,7 +637,7 @@ impl CommandCenterService {
                     .push_event(event(
                         "step_auto_replan",
                         format!(
-                            "{}{}分派者决定调整方案（第 {round}/{MAX_AUTO_HANDLES} 次自动处置）：{}",
+                            "{}{}分派者决定调整方案（第 {round}/{max_handles} 次自动处置）：{}",
                             now_step.label(),
                             trigger.noun(),
                             truncate_chars(&instruction, 300)
@@ -877,7 +875,11 @@ mod tests {
             "最后一次自动处置不列「继续等」"
         );
         assert!(last.contains("\"action\": \"interrupt\""));
-        assert!(last.contains("这是最后一次自动处置"));
+        assert!(last.contains("这是最后一次"));
+        assert!(
+            !last.contains("自动处置过一次"),
+            "不再写死「处置过一次」：次数可配"
+        );
 
         let deps = handle_prompt(
             &task,

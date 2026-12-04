@@ -3,8 +3,9 @@
 //! 分工（DEVELOP_READ §10）：分派者（模型）产提案，引擎（确定性代码）做
 //! 裁决。本文件里没有任何语义判断——
 //! - 「一步算不算完成」「执行者的请求该不该答应」由分派者给结论
-//!   （`ask_dispatcher`），引擎只管次数上限（返工 ≤2 轮、自动重试 ≤2 次、
-//!   出方案 ≤3 次）与状态流转；
+//!   （`ask_dispatcher`），复不复核也由它自己定（一页纸批注第 4 条：它可以回
+//!   「不复核」，引擎改按执行者自己的结束标记收场）；引擎只管次数上限（返工 ≤2 轮、
+//!   自动重试 ≤2 次、出方案 ≤3 次）与状态流转；
 //! - 校验（项目是否在清单里、依赖是否成环）不信任模型，不合格就退回重出。
 //!
 //! 租约：步骤从 Ready 变 Running 时写入随机 `lease_token`；后台任务写回状态
@@ -15,7 +16,8 @@
 //! 处置里明确选了「打断并继续」（`handle.rs` → [`CommandCenterService::interrupt_and_continue`]）
 //! ——后者是引擎替分派者执行它的判断，不是引擎自己判断卡不卡。进程死掉、传输出错表现为回合以
 //! 出错收场，走出错恢复（没产出就自动重试 ≤2 次，否则转人工）——那是回合结束之后的处置，不是
-//! 打断正在执行的回合。
+//! 打断正在执行的回合。应用重启时还在执行的步骤，按设置自动重新执行（`recover.rs`、
+//! [`RESTART_NOTE`]）。
 //!
 //! 每次巡检（`plan_tick`）是纯计算：拿步骤快照 + 运行态快照算出「要改哪些
 //! 步骤、写哪些时间线、起哪些后台任务」，落盘成功后才执行副作用。
@@ -26,8 +28,8 @@ use std::time::Duration;
 
 use super::caretaker::{self, CaretakerAction};
 use super::handle::HandleTrigger;
-use super::launcher::{AskTurn, Role};
 use super::launcher::SendRequest;
+use super::launcher::{AskTurn, Role};
 use super::model::*;
 use super::prompts::{self, Verdict, VerdictKind};
 use super::service::{CommandCenterService, Continuation};
@@ -41,6 +43,12 @@ const RETRY_DELAYS_MS: [u64; 2] = [10_000, 30_000];
 /// 最近进展时刻落库的最小间隔（毫秒）：不必每个事件都写库。
 const PROGRESS_PERSIST_INTERVAL_MS: i64 = 30_000;
 const RETRY_NOTE: &str = "上一次发送没有成功启动，这是一次自动重试。请照常执行本步骤。";
+/// 应用重启后自动重新执行的一轮附的说明（v0.10.0 一页纸批注第 7 条，用户：「改成自动重试」）。
+/// 发回原来的会话：执行者看得到自己上一轮做到哪了，这里再明说一遍——哪些已经做过由它自己判断，
+/// 引擎不替它猜。
+pub(super) const RESTART_NOTE: &str =
+    "上一轮执行被应用重启打断，这一轮是自动重试：接着这个会话做。\
+先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。";
 
 /// 一轮对话结束时引擎取走的现场。
 #[derive(Debug, Clone)]
@@ -589,7 +597,14 @@ impl CommandCenterService {
         if step.status != StepStatus::Running || step.lease_token != lease {
             return; // 人已经动了这个步骤
         }
-        let note = if retry { RETRY_NOTE } else { "" };
+        // 启动恢复重新排队的步骤：这一轮带「被应用重启打断」的说明；其余按是不是自动重试。
+        let note = if self.take_restart_retry(&step.id) {
+            RESTART_NOTE
+        } else if retry {
+            RETRY_NOTE
+        } else {
+            ""
+        };
         let agent_id = executor_agent(&step, &task);
         let prompt = match self.executor_prompt_of(&step, &task, note).await {
             Ok(prompt) => prompt,
@@ -606,7 +621,12 @@ impl CommandCenterService {
 
     /// 这一步该发给执行者的指令。第 2 批起的步骤带「前情」（前面批次每一步的标题、
     /// 状态与产出摘要，任务批次）；第 1 批与以前完全一样，不多读一次档案库。
-    async fn executor_prompt_of(&self, step: &Step, task: &Task, note: &str) -> Result<String, String> {
+    async fn executor_prompt_of(
+        &self,
+        step: &Step,
+        task: &Task,
+        note: &str,
+    ) -> Result<String, String> {
         if step.batch_no <= 1 {
             return Ok(prompts::executor_prompt(step, task, note));
         }
@@ -741,6 +761,7 @@ impl CommandCenterService {
             Ok((true, _)) => {
                 self.untrack_step(&step_id);
                 self.set_retrying(&step_id, false);
+                self.take_restart_retry(&step_id);
             }
             Ok((false, _)) => {}
             Err(e) => self.note_error(format!("写回步骤失败：{e}")),
@@ -887,19 +908,27 @@ impl CommandCenterService {
         }
     }
 
-    /// 复核：请分派者判断这一步做完没有。分派者给不出结论时退回执行者自己
-    /// 的结束标记。
+    /// 复核：**要不要复核由分派者自己决定**（v0.10.0 一页纸批注第 4 条，用户：「改成分派者智能体
+    /// 自行决定是否需要复核，给他足够的自由度，不用过多约束，不要强制让其复核或不复核」）。
+    /// 它可以给结论（完成 / 返工 / 受阻），也可以选择不复核、直接采信执行者自己的结束标记
+    /// （[`Self::settle_by_executor_marker`]）。选了不复核但执行者没留结束标记时没法采信，追问
+    /// 一次要结论；格式不对也追问一次。分派者给不出可识别的答复（出错、追问后仍不对）时，
+    /// 同样退回执行者的结束标记。
     async fn review_step(self: &Arc<Self>, step: &Step, task: &Task, outcome: &TurnOutcome) {
         let output = truncate_chars(outcome.text.trim(), 6000);
         let mut verdict = Err("分派者没有给出复核结论".to_string());
+        let mut corrective: Option<String> = None;
         // 整段拿着发言权：问 → 写这一步的结论。排在后面的话（用户说话 / 处置）要等结论
         // 写完才发得出去，看到的才是这一步定了之后的状态。
         let permit = self.dispatcher_permit(&task.id).await;
-        for attempt in 0..2u32 {
+        let mut declined = false;
+        // 最多三轮：答复不对 → 追问 → 再不对就按复核不了处理。「不复核」却没法采信只追问一次。
+        for _ in 0..3u32 {
             let mut prompt = prompts::review_prompt(step, task, &output);
-            if attempt > 0 {
-                prompt.push_str("\n\n（上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。）");
+            if let Some(note) = &corrective {
+                prompt.push_str(&format!("\n\n（{note}）"));
             }
+            let retrying_format = corrective.is_some();
             match self
                 .ask_dispatcher_holding(
                     &permit,
@@ -914,11 +943,45 @@ impl CommandCenterService {
                 .await
             {
                 Ok(text) => match prompts::parse_verdict(&text) {
+                    Some(Verdict {
+                        kind: VerdictKind::Skip,
+                        ..
+                    }) if declined => {
+                        // 追问之后还是「不复核」：执行者没留标记，没法收场，交给人。
+                        verdict = Err("分派者选择不复核，但执行者没有说明是否完成".to_string());
+                        break;
+                    }
+                    Some(Verdict {
+                        kind: VerdictKind::Skip,
+                        ..
+                    }) => {
+                        declined = true;
+                        // 不复核：按执行者自己的结束标记收场。
+                        let note = "（分派者没有复核这一步，按执行者自己的说明判定）";
+                        if self
+                            .settle_by_executor_marker(step, outcome, note, true)
+                            .await
+                        {
+                            return;
+                        }
+                        verdict = Err("分派者选择不复核，但执行者没有说明是否完成".to_string());
+                        corrective = Some(
+                            "你选择了不复核，但执行者的回复里没有 STEP_RESULT 结束标记，没法直接采信；请复核后从 done、rework、blocked 里选一个。"
+                                .to_string(),
+                        );
+                    }
                     Some(v) => {
                         verdict = Ok(v);
                         break;
                     }
-                    None => verdict = Err("分派者的复核结论无法识别".to_string()),
+                    None => {
+                        verdict = Err("分派者的复核结论无法识别".to_string());
+                        if retrying_format {
+                            break; // 格式不对已经追问过一次：不再问第三次。
+                        }
+                        corrective =
+                            Some("上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。".to_string());
+                    }
                 },
                 Err(e) => {
                     verdict = Err(e);
@@ -1043,61 +1106,97 @@ impl CommandCenterService {
                     },
                 );
             }
+            // `review_step` 里不复核的结论不会走到这里（那边直接按执行者的标记收场）；
+            // 真到了就按同一个办法处理。
+            VerdictKind::Skip => self.apply_executor_marker(step, outcome).await,
         }
     }
 
     /// 分派者复核不了：看执行者自己留的结束标记。没有标记就交给人。
-    async fn apply_executor_marker(&self, step: &Step, outcome: &TurnOutcome) {
+    async fn apply_executor_marker(self: &Arc<Self>, step: &Step, outcome: &TurnOutcome) {
+        let note = "（分派者复核没有结论，按执行者自己的说明判定）";
+        if self
+            .settle_by_executor_marker(step, outcome, note, false)
+            .await
+        {
+            return;
+        }
         let now = self.now();
         let lease = step.lease_token.as_deref();
-        let note = "（分派者复核没有结论，按执行者自己的说明判定）";
-        match prompts::parse_step_marker(&outcome.text) {
-            Some(marker) if marker.done => {
-                let mut next = settled_step(step, StepStatus::Completed, Attention::None, now);
-                next.result_summary = result_summary("", &marker.body);
-                let event = step_event(
-                    &next,
-                    "step_completed",
-                    format!("{}已完成{note}", step.label()),
-                    now,
-                );
-                self.settle(next, lease, event).await;
-            }
-            Some(marker) => {
-                let reason = if marker.reason.is_empty() {
-                    "执行者没有说明原因".to_string()
-                } else {
-                    truncate_chars(&marker.reason, 400)
-                };
-                let event = step_event(
-                    step,
-                    "step_blocked",
-                    format!("{}受阻，需要你决定：{reason}{note}", step.label()),
-                    now,
-                );
-                let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
-                self.settle(next, lease, event).await;
-            }
-            None => {
-                let excerpt = truncate_chars(outcome.text.trim(), 300);
-                let excerpt = if excerpt.is_empty() {
-                    String::new()
-                } else {
-                    format!("执行者最后的回复：{excerpt}")
-                };
-                let event = step_event(
-                    step,
-                    "step_needs_human",
-                    format!(
-                        "{}：分派者复核没有结论，执行者也没有说明是否完成，需要你判断。{excerpt}",
-                        step.label()
-                    ),
-                    now,
-                );
-                let next = settled_step(step, StepStatus::Blocked, Attention::ManualReview, now);
-                self.settle(next, lease, event).await;
-            }
+        let excerpt = truncate_chars(outcome.text.trim(), 300);
+        let excerpt = if excerpt.is_empty() {
+            String::new()
+        } else {
+            format!("执行者最后的回复：{excerpt}")
+        };
+        let event = step_event(
+            step,
+            "step_needs_human",
+            format!(
+                "{}：分派者复核没有结论，执行者也没有说明是否完成，需要你判断。{excerpt}",
+                step.label()
+            ),
+            now,
+        );
+        let next = settled_step(step, StepStatus::Blocked, Attention::ManualReview, now);
+        self.settle(next, lease, event).await;
+    }
+
+    /// 按执行者自己留的结束标记收场：`STEP_RESULT: done` → 已完成；`STEP_RESULT: blocked` →
+    /// 受阻（`then_handle` 为真时，写完之后照旧请分派者看一眼能不能替人处置，同复核判受阻）。
+    /// 没有标记、或标记认不出时什么都不写、返回假——「一步算不算完成」只有分派者能判断，
+    /// 引擎不替它猜（DEVELOP_READ §10）。`note` 接在时间线文案后面，说明为什么按执行者的
+    /// 说明判定。
+    async fn settle_by_executor_marker(
+        self: &Arc<Self>,
+        step: &Step,
+        outcome: &TurnOutcome,
+        note: &str,
+        then_handle: bool,
+    ) -> bool {
+        let Some(marker) = prompts::parse_step_marker(&outcome.text) else {
+            return false;
+        };
+        let now = self.now();
+        let lease = step.lease_token.as_deref();
+        if marker.done {
+            let mut next = settled_step(step, StepStatus::Completed, Attention::None, now);
+            next.result_summary = result_summary("", &marker.body);
+            let event = step_event(
+                &next,
+                "step_completed",
+                format!("{}已完成{note}", step.label()),
+                now,
+            );
+            self.settle(next, lease, event).await;
+            return true;
         }
+        let reason = if marker.reason.is_empty() {
+            "执行者没有说明原因".to_string()
+        } else {
+            truncate_chars(&marker.reason, 400)
+        };
+        let event = step_event(
+            step,
+            "step_blocked",
+            format!("{}受阻，需要你决定：{reason}{note}", step.label()),
+            now,
+        );
+        let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
+        let step_id = next.id.clone();
+        self.settle(next, lease, event).await;
+        if then_handle {
+            // 受阻：写完之后再请分派者看一眼能不能替人决定（人工审核档只记建议）。
+            // 顺序不能反：处置的后台任务一起来就去看步骤状态，要先让它看到的是「受阻」。
+            self.spawn_handle(
+                &step_id,
+                HandleTrigger::Blocked {
+                    question: truncate_chars(&reason, 800),
+                    executor_text: truncate_chars(outcome.text.trim(), 6000),
+                },
+            );
+        }
+        true
     }
 
     /// 出错收场。没有任何产出就出错（进程 / 传输层问题）→ 自动重试；已经有
