@@ -50,7 +50,7 @@ import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
   ENDED, LONG_COMMAND, LONG_GOAL, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession,
   listTasks, newTaskButton, nonce, openCommand, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
-  selectTask, taskDetail, taskRow, timeline, waitTask,
+  selectTask, showBoard, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
 
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
@@ -147,6 +147,14 @@ function chatTabProblems(geo) {
   return { bad, rightGap };
 }
 
+/** 左栏「新建任务」先给会话页签的发起框（装包后第七轮反馈第 1 条）：这里要的是表单，从发起框里的「填写表单新建」进。 */
+async function openFormFromStarter(ctx) {
+  const start = ccPage(ctx).locator("[data-command-center-start]");
+  await expect(start).toBeVisible({ timeout: 8000 });
+  await start.getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).click();
+  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+}
+
 /** 进到某个任务的会话页签，等常规会话页挂出来。 */
 async function openChatTab(ctx, taskId) {
   await selectTask(ctx, taskId);
@@ -161,11 +169,12 @@ async function openChatTab(ctx, taskId) {
 export const commandCenterFeedbackCases = [
   {
     id: "FB-1",
-    name: "点「新建任务」后，点列表里刚才那个任务回得去；取消新建也回到它",
-    feature: "新建任务表单 / 任务列表（公司实测反馈第 5 条）",
-    steps: "进指挥台 → 点列表里第一个任务 → 点「新建任务」 → 再点列表里刚才那个任务 → 再点「新建任务」 → 点「取消」",
-    expect: "表单收起，右栏是那个任务的详情（两次都是）；表单打开时列表里它仍是选中的",
+    name: "点「新建任务」落到会话页签的发起框（什么都不选）；点列表里刚才那个任务回得去；从发起框进表单再取消，回到发起框",
+    feature: "新建任务 / 任务列表（公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条「可以通过会话直接发起任务」）",
+    steps: "进指挥台 → 点列表里第一个任务（看板）→ 点左栏「新建任务」→ 看右栏 → 再点列表里刚才那个任务 → 再点「新建任务」→ 点「填写表单新建」→ 点「取消」",
+    expect: "点「新建任务」后：落回会话页签、列表里没有选中的行，右栏是「直接说一句话发起任务」的发起框；点刚才那个任务回到它的会话页签（列表里它选中）；发起框 → 表单 → 取消后回到发起框",
     needs: "none",
+    // 判别线：点「新建任务」直接开了表单 / 还停在看板 / 列表里原来那行还高亮 / 点原任务回不去 / 取消表单后不是发起框 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
       if (!tasks.length) ctx.skip("档案里没有任务，没法点");
@@ -175,21 +184,28 @@ export const commandCenterFeedbackCases = [
 
       // 照真人那样直接点左栏的「新建任务」（不经 openCreateForm——它会先绕去会话工作区再回来，
       // 指挥台页重挂载、选中态清零，测的就不是「同一个页面里点了新建再点回去」）。
+      const start = ccPage(ctx).locator("[data-command-center-start]");
+      const viaForm = start.getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ });
       await newTaskButton(ctx).click();
-      await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      await expect(start).toBeVisible({ timeout: 8000 });
       await expect(taskDetail(ctx, id)).toHaveCount(0);
-      await expect(taskRow(ctx, id)).toHaveAttribute("data-selected", "true");
+      await expect(taskRow(ctx, id)).not.toHaveAttribute("data-selected", "true");
+      await expect(ctx.page.locator('[data-task-view="board"]')).toHaveCount(0);
+      await ctx.shot("FB1-新建任务落到发起框");
       await taskRow(ctx, id).click();
-      await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
+      await expect(start).toHaveCount(0, { timeout: 5000 });
       await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 5000 });
-      await ctx.shot("FB1-点原任务后回到详情");
+      await expect(taskRow(ctx, id)).toHaveAttribute("data-selected", "true");
+      await ctx.shot("FB1-点原任务后回到它");
 
       await newTaskButton(ctx).click();
+      await expect(start).toBeVisible({ timeout: 8000 });
+      await viaForm.click();
       await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
       await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
       await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
-      await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 5000 });
-      return { 任务: id.slice(0, 8), 点原任务后: "回到详情", 取消新建后: "回到详情" };
+      await expect(start).toBeVisible({ timeout: 5000 });
+      return { 任务: id.slice(0, 8), 点新建任务后: "会话页签的发起框，什么都不选", 点原任务后: "回到它的会话页签", 取消新建后: "回到发起框" };
     },
   },
   {
@@ -793,7 +809,7 @@ export const commandCenterFeedbackCases = [
         };
       };
       await newTaskButton(ctx).click();
-      await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      await openFormFromStarter(ctx);
       const again = await readExecutor();
       await ctx.shot("FB10-再点新建任务带出上次的执行者");
       await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
@@ -807,7 +823,7 @@ export const commandCenterFeedbackCases = [
       }
       await enterCommandViaSidebar(ctx);
       await newTaskButton(ctx).click();
-      await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      await openFormFromStarter(ctx);
       const afterReload = await readExecutor();
       await ctx.shot("FB10-刷新后带出上次的执行者");
       await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
@@ -837,7 +853,7 @@ export const commandCenterFeedbackCases = [
           .poll(async () => (await ctx.app.invoke("command_center_get_task", { taskId: second.id })).task.status, { timeout: 20000 })
           .toBe("cancelled");
         await newTaskButton(ctx).click();
-        await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+        await openFormFromStarter(ctx);
         const withModel = await readExecutor();
         await ctx.shot("FB10-执行模型也带出上次选的");
         if (withModel.agent !== "jishu-self") throw new Error(`换回内置智能体建完再打开表单：执行者的智能体是「${withModel.agent}」`);
@@ -1162,17 +1178,19 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-13",
-    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条，切换后右栏随之换；换一个任务回到看板；会话工作区的标题栏照旧",
-    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第二轮反馈「进入任务默认进入看板」）",
-    steps: "进指挥台并选一个任务 → 读任务条 → 点「会话」→ 看右栏 → 换一个任务 → 看模式 → 点回「会话」再回会话工作区看标题栏",
-    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；会话模式下右栏是常规会话页（主智能体的会话，有输入框）不是看板；换一个任务后回到看板；会话工作区的标题栏没有任务条",
+    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条；进任务默认在会话，切换后右栏随之换；换一个任务回到会话；会话工作区的标题栏照旧",
+    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第七轮反馈第 1 条「进入任务控制台，默认改为进入会话tab」）",
+    steps: "进指挥台点一个任务 → 读任务条 → 看右栏是会话 → 点「看板」→ 看右栏 → 换一个任务 → 看模式 → 回会话工作区看标题栏",
+    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；进入任务默认在会话：右栏是常规会话页（主智能体的会话，有输入框）不是看板；点「看板」后右栏是看板；换一个任务后回到会话；会话工作区的标题栏没有任务条",
     needs: "none",
+    // 判别线：进任务停在看板 / 任务条上多一项 / 看板切不过去 / 换任务后还停在看板 —— 会红（档案里不足两个任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
       const tasks = await listTasks(ctx);
       if (tasks.length < 2) ctx.skip("档案里不足两个任务，没法换");
-      await selectTask(ctx, tasks[0].id);
+      // 不经 selectTask（它会顺手切到看板）：像真人那样直接点左栏的一行。
+      await taskRow(ctx, tasks[0].id).click();
       const bar = page.locator("[data-task-bar]");
       await expect(bar).toBeVisible({ timeout: 10000 });
       await expect(bar).toHaveAttribute("data-task-bar", "task");
@@ -1182,26 +1200,27 @@ export const commandCenterFeedbackCases = [
       const names = (await tabs.allTextContents()).map((s) => s.trim());
       for (const want of ["看板", "会话"]) if (!names.includes(want)) throw new Error(`任务条上没有「${want}」（现有：${names.join(" / ")}）`);
       if (names.includes("产物")) throw new Error("任务条上还有「产物」——它已经并进看板了");
-      // 进入任务默认看板。
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
-      await bar.getByRole("tab", { name: "会话" }).click();
+      // 进入任务默认在会话（装包后第七轮反馈第 1 条）。会话页签 = 常规会话页（主智能体的会话）；升级前建的旧任务找不到
+      // 会话时是一句说明。
       await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
-      // 会话页签 = 常规会话页（主智能体的会话）；升级前建的旧任务找不到会话时是一句说明。
+      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("进入任务停在看板——应默认在会话");
       const pane = ccPage(ctx).locator("[data-lead-conversation], [data-lead-no-session]");
       await expect(pane.first()).toBeVisible({ timeout: 30000 });
       if ((await ccPage(ctx).locator("[data-lead-conversation]").count()) > 0) {
         await expect(ccPage(ctx).locator("[data-lead-conversation] textarea").first()).toBeVisible({ timeout: 30000 });
       }
-      await ctx.shot("FB13-会话模式");
-      // 换一个任务：回到看板。
-      await selectTask(ctx, tasks[1].id);
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
-      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("换任务后还停在会话——应回到看板");
-      await ctx.shot("FB13-任务条");
+      await ctx.shot("FB13-进入任务默认会话");
+      await bar.getByRole("tab", { name: "看板" }).click();
+      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
+      // 换一个任务：回到会话。
+      await taskRow(ctx, tasks[1].id).click();
+      await expect(ccPage(ctx).locator(`main [data-task-id="${tasks[1].id}"][data-task-view="chat"]`)).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("换任务后还停在看板——应回到会话");
+      await ctx.shot("FB13-换任务回到会话");
       await settleWorkspace(ctx);
       await expect(page.locator("[data-task-bar]")).toHaveCount(0, { timeout: 10000 });
       return {
-        任务条: { 任务名: title, 两项: names, 换任务后: "回到看板" },
+        任务条: { 任务名: title, 两项: names, 进入任务: "会话", 点看板后: "看板", 换任务后: "回到会话" },
         回会话工作区后任务条: "没有了",
       };
     },
@@ -1269,13 +1288,13 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-15",
-    name: "进入任务默认看板；看板上有「产物」区块（没有文件时一句空态）",
-    feature: "任务条 / 看板（装包后第二轮反馈「进入任务默认进入看板tab，现在进入了产物tab」「产物合并进看板tab」）",
-    steps: "进指挥台选一个有步骤的任务 → 看右栏是看板 → 任务条上没有「产物」→ 看板上「产物」区块有「N 个文件」→ 切到会话再换一个任务 → 回到看板",
-    expect: "一进来就是看板；任务条只有看板 / 会话；有步骤的任务产物区块写着「N 个文件」，没有文件时是一句空态（没有步骤的任务不画产物区块，不算）；换任务后回到看板",
+    name: "进入任务默认在会话；看板上有「产物」区块（没有文件时一句空态）",
+    feature: "任务条 / 看板（装包后第七轮反馈第 1 条「默认改为进入会话tab」+ 第二轮「产物合并进看板tab」）",
+    steps: "进指挥台点一个有步骤的任务 → 看右栏是会话 → 任务条上没有「产物」→ 点「看板」→ 看板上「产物」区块有「N 个文件」→ 切到会话再换一个任务 → 回到会话",
+    expect: "一进来是会话；任务条只有看板 / 会话；看板上产物区块写着「N 个文件」，没有文件时是一句空态（没有步骤的任务不画产物区块，不算）；换任务后回到会话",
     needs: "none",
-    // 判别线：进来不是看板 / 任务条上还有「产物」/ 有步骤的任务没有产物区块 / 区块里不写「N 个文件」/ 没有文件却不是空态 / 换任务后停在会话 —— 会红
-    //（档案里没有带步骤的任务、或不足两个任务时如实跳过）
+    // 判别线：进来不是会话 / 任务条上还有「产物」/ 看板上没有产物区块 / 区块里不写「N 个文件」/ 没有文件却不是空态 / 换任务后停在看板
+    // —— 会红（档案里没有带步骤的任务、或不足两个任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
@@ -1292,11 +1311,14 @@ export const commandCenterFeedbackCases = [
       }
       if (!withSteps) ctx.skip("档案里没有带步骤的任务：没有画产物区块的看板");
       const other = tasks.find((t) => t.id !== withSteps.id);
-      await selectTask(ctx, withSteps.id);
+      // 像真人那样直接点左栏的一行（不经 selectTask）：进来默认在会话。
+      await taskRow(ctx, withSteps.id).click();
       const bar = page.locator("[data-task-bar]");
       await expect(bar).toBeVisible({ timeout: 10000 });
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
+      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("进入任务停在看板——应默认在会话");
       if ((await bar.getByRole("tab", { name: "产物" }).count()) !== 0) throw new Error("任务条上还有「产物」");
+      await showBoard(ctx);
       const section = ccPage(ctx).locator("[data-artifacts-section]");
       await expect(section).toBeVisible({ timeout: 10000 });
       await expect(section.locator("[data-artifact-count]")).toContainText("个文件", { timeout: 20000 });
@@ -1312,12 +1334,11 @@ export const commandCenterFeedbackCases = [
       if (files === 0 && empty !== 1 && unreadable === 0) throw new Error("没有文件却不是空态（也没有「读不到会话」的说明）");
       if (files > 0 && empty !== 0) throw new Error("有文件却显示了空态");
       await ctx.shot(files > 0 ? "FB15-看板上的产物" : "FB15-产物空态");
-      // 切到会话，再换一个任务：回到看板。
-      await bar.getByRole("tab", { name: "会话" }).click();
-      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
-      await selectTask(ctx, other.id);
-      await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
-      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "看板", 任务: withSteps.id.slice(0, 8), 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到看板" };
+      // 换一个任务（刚才在看板上）：回到会话。
+      await taskRow(ctx, other.id).click();
+      await expect(ccPage(ctx).locator(`main [data-task-id="${other.id}"][data-task-view="chat"]`)).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("换任务后还停在看板——应回到会话");
+      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "会话", 任务: withSteps.id.slice(0, 8), 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到会话" };
     },
   },
   {
@@ -1670,7 +1691,7 @@ export const commandCenterFeedbackCases = [
     name: "待确认方案：看板点「调整方案」→ 会话里有方案卡片 → 说一句怎么改 → 新方案卡片出现 → 在卡片上点「开始执行」",
     feature: "待确认方案 / 会话里的方案卡片（装包后第四轮反馈，CP-E1）",
     steps: "新建任务（不勾「方案出来后直接开始执行」）→ 等方案出来 → 看板「分派方案」面板点「调整方案」→ 落在会话页签：方案是一张卡片、带「开始执行」、光标在输入框 → 输入「改成两步…」回车 → 等主智能体把方案改完 → 会话里多一张卡片（最新、写着按你的要求）→ 点卡片上的「开始执行」→ 任务进行中 → 取消任务",
-    expect: "面板上有「调整方案」；点后会话页签里方案是卡片（不是 JSON）、最新一张带「开始执行」、输入框拿到焦点；说完怎么改后任务回到待确认方案、会话里两张卡片（新的标题「调整后的方案」，旧的一张标「已被后面的方案取代」）；点最新卡片上的「开始执行」任务离开待确认方案；会话里引擎的提示词和没落地的尝试都看不到",
+    expect: "面板上有「调整方案」；点后会话页签里方案是卡片（不是 JSON）、带「开始执行」、输入框拿到焦点；说完怎么改后任务回到待确认方案、会话里只有一张卡片——新的那张（标题「调整后的方案」，格子里的步骤就是任务当前的步骤；旧方案按第七轮反馈裁决「不留」）；点卡片上的「开始执行」任务离开待确认方案；会话里引擎的提示词和没落地的尝试都看不到",
     needs: "model",
     timeoutMs: 900000,
     restore: ccRestore,
@@ -1720,14 +1741,16 @@ export const commandCenterFeedbackCases = [
       // 等主智能体把方案改完：任务回到「待确认方案」、步骤和原来不一样
       const changed = await waitTask(ctx, task.id, (d) => d.task.status === "confirming" && d.steps.map((s) => s.title).join("|") !== first.join("|"), { budgetMs: 300000, stepMs: 1000 });
       if (changed.timedOut) throw new Error(`等了 5 分钟，方案没有按你的要求改：${timeline(changed.detail)}`);
-      await expect(page.locator("[data-plan-card]")).toHaveCount(2, { timeout: 30000 });
+      await expect(page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
       const latest2 = page.locator('[data-plan-card][data-plan-card-latest="true"]');
       await expect(latest2).toHaveCount(1);
       await expect(latest2).toHaveAttribute("data-plan-card-state", "awaiting");
       await expect(latest2).toContainText(/调整后的方案|Revised plan/);
-      await expect(page.locator('[data-plan-card][data-plan-card-latest="false"]')).toHaveAttribute("data-plan-card-state", "superseded");
+      // 装包后第七轮反馈第 7 条（裁决「不留」）：旧方案的卡片不再保留，会话里只有最新这一张；
+      // 卡片上的步骤 = 任务当前的步骤（和看板同一份数据），一个步骤一格。
+      await expect(latest2.locator("[data-plan-card-step]")).toHaveCount(changed.detail.steps.length);
       for (const step of changed.detail.steps) {
-        if (!(await latest2.textContent()).includes(step.title)) throw new Error(`新卡片里没有步骤「${step.title}」`);
+        await expect(latest2.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
       }
       await ctx.shot("FB25-调整后的方案卡片");
 
@@ -1747,7 +1770,7 @@ export const commandCenterFeedbackCases = [
         第一版步骤: first,
         调整后步骤: changed.detail.steps.map((s) => `${s.title}:${s.status}`),
         你打的: ask.slice(0, 40),
-        会话里的卡片数: 2,
+        会话里的卡片数: 1,
         点卡片上的开始执行后: after,
         收尾: "已取消任务（省模型）",
       };
