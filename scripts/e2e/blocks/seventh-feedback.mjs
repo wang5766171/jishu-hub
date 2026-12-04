@@ -3,11 +3,18 @@
  * `tests/06-测试清单.md` §二十七；需求6 第 4 条的清单在需求6 的 `tests/06`）。
  *
  * 覆盖什么：
- * - SF-1（VW-D1 / VW-D2）  进指挥台默认在「会话」页签；左栏「新建任务」先给一句话发起框，表单从「填写表单新建」进；
+ * - SF-1（VW-D1 / VW-D2）  进指挥台默认在「会话」页签；左栏「新建任务」先落回会话页签的常规新会话页（发起页），表单在
+ *                          「看板」页签里（装包后第八轮反馈第 3 / 4 条起）；
  * - SF-2（PC-D1）          会话里的方案卡片和看板同一份步骤、有宽度上限、步骤多列（只用档案里现成的任务）；
- * - SF-3（CT-D1 + ST-D1）  在会话里发起任务 → 主智能体先对验收标准 →「不填验收标准」→ 出方案期间会话里有「正在出方案」
+ * - SF-3（EB-D1 + ST-D1 + EA-D1）
+ *                          在会话里发起任务（事项明确）→ 主智能体不问、直接出方案；出方案期间会话里有「正在出方案」
  *                          在动、引擎的提示词和方案文字不露出 → 方案卡片 = 看板步骤（要模型，flash）；
- * - SF-4（CT-D2）          带验收标准：回一句 → 主智能体确认 → 出方案，任务里记着验收标准（要模型，flash）；
+ *                          第八轮反馈第 1 / 2 条起：会话上方没有飘着的「不填验收标准」、事项明确不问；
+ * - SF-4（EB-D2）          在会话里发起任务（话很含糊）：主智能体至多问一次、选项里带「不填」；答完不再确认、直接出方案
+ *                          （要模型，flash；主智能体不问就如实跳过——「问一次」那条路由 SF-4b / SF-4c 走）；
+ * - SF-4b / SF-4c（EB-D2b / EB-D2c）
+ *                          话里明说「你来问我，我选不填」/「先问清楚我的想法再出方案」：真问了的时候只问一次、选项里带「不填」、
+ *                          人答完不再问第二个问题、直接出方案（要模型，flash；第八轮反馈第 2 条）；
  * - SF-5（PR-D1）          步骤写了没登记的真实目录：自动登记成项目（要模型，flash；分派者没照做就如实跳过）；
  * - SF-6（ST-D3）          看板表单发起的任务：出方案中途才切到会话页签，照样看得到「正在出方案」（接流时补分隔线；要模型，flash）；
  * - TL-D1（需求6）         模型设置里按模型选「思考深度」→ 新会话实际用的就是那一档；选回「默认」恢复（两条很短的消息）。
@@ -27,34 +34,39 @@ import {
   cancelTaskGui,
   ccPage,
   ccRestore,
+  chatView,
+  clearFormDraftViaCancel,
   createTask,
   ENDED,
+  ensureNotAutoRun,
   entryButton,
-  getSettings,
   listTasks,
   newTaskButton,
   nonce,
   openCommand,
-  openSettings,
-  pickerTrigger,
   prepareProjects,
-  saveCardAndClose,
+  rememberLastSelection,
   showBoard,
+  showBoardOfNew,
   showChat,
-  storedSettings,
+  starter,
+  starterInput,
+  startPage,
   taskDetail,
   taskRow,
   timeline,
   waitTask,
+  WIDE_VIEWPORT,
 } from "./command-center.mjs";
 
 const getTask = (ctx, id) => ctx.app.invoke("command_center_get_task", { taskId: id });
-/** 「会话」页签的外壳（选中任务后才有）。 */
-const chatView = (ctx, id) => ccPage(ctx).locator(`[data-task-view="chat"][data-task-id="${id}"]`);
 /** 会话页签里那条常规会话页（主智能体的会话）。 */
 const leadConv = (ctx) => ccPage(ctx).locator("[data-lead-conversation]");
-/** 一句话发起框。 */
-const starter = (ctx) => ccPage(ctx).locator("[data-command-center-start]");
+/** 发起页右下角的模型菜单（常规会话页的那一个）：触发件的 title 是当前模型，选项的 title 是「服务商/模型名」。 */
+const starterModelTrigger = (ctx) => starter(ctx).locator("[data-model-trigger]");
+const starterModelMenu = (ctx) => starter(ctx).locator("[data-model-menu]");
+/** 主智能体向人提问时输入框上方那张卡（等待您的选择）：容器的 aria-labelledby 是 `interaction-<请求号>`（一张卡一个号）。 */
+const questionCards = (conv) => conv.locator('[aria-labelledby^="interaction-"]');
 /** 出方案轮次开头那条「正在出方案」分隔线（只在直播期间存在）。 */
 const planDivider = (ctx) => ctx.page.locator('[data-phase="task_plan"]');
 const stopButton = (conv) => conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
@@ -80,17 +92,22 @@ async function enterCommandViaSidebar(ctx) {
 
 /**
  * 等主智能体这一轮说完（回合结束，会话里至少有一条不是用户说的消息）。返回说之前 / 说之后的行数。
+ * `stopAtQuestion`：主智能体向人提问（输入框上方出现「等待您的选择」的卡）时也算等到——那一轮停在问题上，不等它说完。
  * 没等到就抛错。
  */
-async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能体的回答" } = {}) {
+async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能体的回答", stopAtQuestion = false } = {}) {
   const conv = leadConv(ctx);
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     await ctx.app.sleep(700);
     const users = await userBubbles(conv).count();
     const rows = await conv.locator("[data-message-index]").count();
+    if (stopAtQuestion && (await questionCards(conv).count()) > 0) {
+      await ctx.app.sleep(600);
+      return { users, rows, asked: true };
+    }
     const busy = (await stopButton(conv).count()) > 0;
-    if (rows > users && !busy) return { users, rows };
+    if (rows > users && !busy) return { users, rows, asked: false };
     // 任务没有「失败」这个状态：分派者这一轮没正常收场，记在时间线上。
     const current = await getTask(ctx, ctx.state.sfTaskId);
     if (current.events.some((e) => e.kind === "talk_failed" || e.kind === "dispatch_gave_up")) {
@@ -101,25 +118,198 @@ async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能体的�
 }
 
 /**
- * 打字之前先确认发起框用的分派模型是 flash（测试一律用 flash；建完任务再查，模型已经被调用过了）。
- * 发起框和表单取的是同一组默认值：从「填写表单新建」进表单读一眼分派模型，取消回发起框。不是 flash 就如实跳过。
+ * 读第一张提问卡：它的问题（按 aria-labelledby 指的那一个标题元素读）、它自己的请求号（aria-labelledby 的值，一张卡一个）、
+ * 全部选项文字。选项文字不带前面的字母序号（「B不填验收标准，直接出方案」读成「不填验收标准，直接出方案」）。
  */
-async function assertStarterUsesFlash(ctx) {
-  const start = starter(ctx);
-  await start.getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).click();
-  const trigger = pickerTrigger(ctx, "dispatcher", "model");
-  await expect(trigger).toBeEnabled({ timeout: 20000 });
-  const shown = ((await trigger.textContent()) || "").replace(/\s+/g, " ").trim();
-  await ccPage(ctx).locator('[data-create-layout="create-task"]').getByRole("button", { name: /^(取消|Cancel)$/ }).click();
-  await expect(start).toBeVisible({ timeout: 8000 });
-  if (!/flash/i.test(shown)) {
-    ctx.skip(`发起框用的分派模型是「${shown}」，不是 flash（取的是上次建任务选的 / 激活模型）——先把聊天页的模型换成 flash 再跑`);
+async function readQuestion(ctx) {
+  const card = questionCards(leadConv(ctx)).first();
+  await expect(card).toBeVisible({ timeout: 10000 });
+  const cardId = (await card.getAttribute("aria-labelledby")) || "";
+  const titleId = cardId.split(/\s+/)[0];
+  const prompt = titleId
+    ? ((await ctx.page.locator(`[id="${titleId}"]`).first().textContent()) || "").trim()
+    : ((await card.locator("p.font-medium").first().textContent()) || "").trim();
+  const options = await card.locator("button[aria-pressed]").evaluateAll((els) =>
+    els.map((el) => {
+      const clone = el.cloneNode(true);
+      const first = clone.firstElementChild;
+      if (first && /^[A-Z]$/.test((first.textContent || "").trim())) first.remove();
+      return (clone.textContent || "").replace(/\s+/g, " ").trim();
+    }),
+  );
+  return { prompt, options, cardId };
+}
+
+/** 「不填…」那一项的下标（认「不填」两个字）；没有 → -1。 */
+const skipOptionIndex = (options) => options.findIndex((text) => /不填/.test(text));
+
+/** 「其他 / 补充」那一项的下标；没有 → -1。 */
+const otherOptionIndex = (options) => options.findIndex((text) => /^(其他|Other)/.test(text));
+
+/**
+ * 一个「具体的做法」的选项的下标：不是「其他 / 补充」、不是「不填」、也不是「我来描述」（那一项的意思是人等会儿自己打字，
+ * 选了它主智能体就停下来等——12-05 实测）；没有 → -1。
+ */
+const firstRealOptionIndex = (options) =>
+  options.findIndex((text) => !/^(其他|Other)|不填|我来描述|自己描述|自己写|稍后|稍候/.test(text));
+
+/**
+ * 像真人那样回答主智能体的提问卡：`index` 点第几项；`customText` 走「其他 / 补充」自己写一句（卡上没有自己写的入口时
+ * 退而选第一个具体的做法，返回里写明）。最后点「提交选择」。返回这张卡的问题、选项、是怎么答的。
+ */
+async function answerQuestion(ctx, { index = -1, customText = null } = {}) {
+  const card = questionCards(leadConv(ctx)).first();
+  const { prompt, options, cardId } = await readQuestion(ctx);
+  const optionButtons = card.locator("button[aria-pressed]");
+  let how = "";
+  if (customText !== null) {
+    // 「其他 / 补充」点了才出文本框；卡上只有文本框（没有选项）时直接写。
+    if (!(await card.locator("textarea").count()) && otherOptionIndex(options) >= 0) {
+      await optionButtons.nth(otherOptionIndex(options)).click();
+    }
+    if (await card.locator("textarea").count()) {
+      await card.locator("textarea").fill(customText);
+      how = `自己写了一句：「${customText}」`;
+    } else {
+      index = firstRealOptionIndex(options);
+      if (index < 0) throw new Error(`提问卡上没有「其他 / 补充」、也没有一个具体的做法可选：${options.join(" / ")}`);
+      how = `卡上没有自己写的入口，选了第 ${index + 1} 项「${options[index]}」`;
+    }
   }
+  if (!how) {
+    if (index < 0 || index >= options.length) {
+      throw new Error(`要在提问卡里选第 ${index + 1} 项，可它只有 ${options.length} 项：${options.join(" / ")}`);
+    }
+    await optionButtons.nth(index).click();
+    how = `选了第 ${index + 1} 项「${options[index]}」`;
+  }
+  await card.getByRole("button", { name: /^(提交选择|Submit)/ }).click();
+  if (!(await waitQuestionSettled(ctx, cardId))) throw new Error(`点了「提交选择」15 秒后这张提问卡还在：「${prompt.slice(0, 50)}」`);
+  return { prompt, options, how };
+}
+
+/**
+ * 等刚答过的那张卡离开。按它的请求号认：主智能体紧接着把同一句再问一遍是另一张卡（另一个请求号），不算「还在」——
+ * 那种情况由盯着出方案的那段记成「又问了一次」。等到 → true，超时 → false。
+ */
+async function waitQuestionSettled(ctx, submittedCardId, budgetMs = 15000) {
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (!(await leadConv(ctx).locator(`[aria-labelledby="${submittedCardId}"]`).count())) return true;
+    await ctx.app.sleep(400);
+  }
+  return false;
+}
+
+/**
+ * 答完提问卡之后用户气泡落在哪个数，拿它当后面盯出方案的基数。答案怎么递由产品定：「追加一句」会紧接着多一个用户气泡，
+ * 「回合中途插话」不生成——等到分晓（多了一个用户气泡，或者助手在卡之后接着写了），最多 5 秒。
+ * 这样之后出方案期间多出来的任何一个用户气泡都不是测试替人答出来的。
+ */
+async function usersAfterAnswer(ctx, before, budgetMs = 5000) {
+  const conv = leadConv(ctx);
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    const users = await userBubbles(conv).count();
+    const rows = await conv.locator("[data-message-index]").count();
+    if (users > before.users || rows > before.rows) break;
+    await ctx.app.sleep(300);
+  }
+  return userBubbles(conv).count();
+}
+
+/**
+ * 主智能体先问人时的公共流程（SF-4b / SF-4c）：等第一张提问卡 → 按 `choose(选项)` 回答（返回要点的下标）→ 盯着它出方案
+ * （答完再问会被 watchPlanTurn 记下来、并替人答一句让流程走得下去）→ 核对方案落地。
+ * 返回 { asked, shown, answered, picked, watched, problems }；它没问（直接出方案）时 asked: false。
+ */
+async function runAskPath(ctx, { label = "SF", choose }) {
+  const conv = leadConv(ctx);
+  const problems = [];
+  const first = await waitLeadReply(ctx, { what: "主智能体的提问", stopAtQuestion: true });
+  if (!first.asked) return { asked: false, problems };
+  const shown = await readQuestion(ctx);
+  await ctx.shot(`${label}-主智能体问了一次-${nonce()}`);
+  const picked = choose(shown.options);
+  if (picked.index < 0) throw new Error(`提问卡上没有一个可点的做法（${picked.why ?? ""}）：${shown.options.join(" / ")}`);
+  const answered = await answerQuestion(ctx, { index: picked.index });
+  // 基数 = 答完那一下的用户气泡数（见 usersAfterAnswer）：之后出方案期间多出来的任何一个用户气泡都不是测试答出来的。
+  const usersBefore = await usersAfterAnswer(ctx, first);
+  const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore });
+  problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
+  if (!watched.sawDivider) problems.push("出方案期间会话里没有出现「正在出方案」的分隔线");
+  if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
+    problems.push(`回答之后方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
+  }
+  return { asked: true, shown, answered, picked, watched, problems };
+}
+
+/**
+ * 方案没落地时的线索（二轮评审 R2-B P2-13：「没有分隔线、状态 pending」看不出卡在哪）：会话里画着「主智能体的决定」
+ * 而任务没动，多半是主智能体交的动作块引擎没认出来；再带上会话末尾的一段话。
+ */
+async function planNotLandedNote(ctx) {
+  const conv = leadConv(ctx);
+  const chips = await conv.locator("[data-lead-action]").count().catch(() => 0);
+  const text = ((await conv.innerText().catch(() => "")) || "").replace(/\s+/g, " ").trim();
+  const parts = [];
+  if (chips) {
+    parts.push(`会话里画着「主智能体的决定」（${chips} 处）而任务没动——主智能体交的动作块引擎可能没认出来，看分派者会话落盘的最后一段`);
+  }
+  parts.push(`会话末尾：「${text.slice(-200)}」`);
+  return parts.join("；");
+}
+
+/** 会话里助手说的话（不含人打的那些气泡）：核对「主智能体写给人看的话」只看这一份，不然主智能体照抄目标里的短语也能对上。 */
+async function assistantText(conv) {
+  const whole = (await conv.innerText().catch(() => "")) || "";
+  const users = await conv.locator('[data-user-message="true"]').allInnerTexts().catch(() => []);
+  let text = whole;
+  for (const user of users) {
+    if (user.trim()) text = text.replace(user, "");
+  }
+  return text;
+}
+
+/** 主智能体写给人看的话里有没有它定下的验收标准：任务里记的每一条（按换行 / 分号拆开、去掉编号）有一条原样出现在回复里就算写了。 */
+function acceptanceShownIn(reply, acceptance) {
+  if (!acceptance) return false;
+  const squash = (s) => s.replace(/\s+/g, "");
+  const shown = squash(reply);
+  return acceptance
+    .split(/\n|；|;/)
+    .map((line) => squash(line.replace(/^\s*(\d+[.、)）]|[-*•])\s*/, "")))
+    .some((line) => line.length >= 8 && shown.includes(line));
+}
+
+/**
+ * 打字之前先确认发起页用的分派模型是 flash（测试一律用 flash；建完任务再查，模型已经被调用过了）。
+ * 发起页是常规新会话页：右下角的模型菜单就是分派模型（第八轮反馈第 3 条）。当前不是 flash 就在这里换成候选里的 flash；
+ * 候选里也没有就如实跳过。建完任务产品会把这一组记成「上次选的」：所以先把它记下来，收尾时写回（rememberLastSelection）。
+ */
+async function ensureStarterUsesFlash(ctx) {
+  await rememberLastSelection(ctx);
+  const trigger = starterModelTrigger(ctx);
+  await expect(trigger).toBeVisible({ timeout: 20000 });
+  const shown = (await trigger.getAttribute("title")) || "";
+  if (/flash/i.test(shown)) return shown;
+  await trigger.click();
+  // 菜单是弹出层：点到它画出来再数选项（刚点完就数会数成 0）。
+  await expect(starterModelMenu(ctx)).toBeVisible({ timeout: 5000 });
+  const flash = starterModelMenu(ctx).locator("button[title*='flash' i]");
+  if (!(await flash.count())) {
+    await trigger.click();
+    ctx.skip(`发起页当前的分派模型是「${shown}」，候选里也没有 flash——先把聊天页的模型换成 flash 再跑`);
+  }
+  await flash.first().click();
+  await expect(trigger).toHaveAttribute("title", /flash/i, { timeout: 5000 });
+  return (await trigger.getAttribute("title")) || "";
 }
 
 /**
  * 出方案期间盯屏幕：每 0.7 秒记一次有没有「正在出方案」分隔线、会话里有没有多出用户没打的气泡、有没有露出
- * 引擎的提示词或方案文字；直到方案出来 / 任务停住 / 超时。返回 { detail, sawDivider, problems, shots }。
+ * 引擎的提示词或方案文字；直到方案出来 / 任务停住 / 超时。`usersBefore` 是开始盯之前的用户气泡数（测试自己替人答过的
+ * 那一下之后取的数），期间多出一个都算问题。返回 { detail, sawDivider, problems, shots }。
  */
 async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   const conv = leadConv(ctx);
@@ -128,12 +318,24 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   let dividerShot = false;
   let notedAction = false;
   let leakShot = false;
+  let answeredExtra = false;
   const problems = [];
   const shots = [];
   let detail = await getTask(ctx, ctx.state.sfTaskId);
   while (Date.now() - t0 < budgetMs) {
     const card = await ctx.app.approvalCard().catch(() => null);
     if (card) await ctx.app.clickApproval("deny", `SF:${ctx.state.sfTaskId.slice(0, 6)}`).catch(() => {});
+    // 出方案之前不该再问人（第八轮反馈第 2 条，用户：「光启动就问了我两次一样的问题」）：出现了就记下来，并替人答一句
+    // 让它继续——不然流程停在这张卡上。
+    if (!answeredExtra && (await questionCards(conv).count()) > 0) {
+      answeredExtra = true;
+      await ctx.shot(`SF-出方案前又问了一次-${nonce()}`);
+      const beforeAnswer = { users: await userBubbles(conv).count(), rows: await conv.locator("[data-message-index]").count() };
+      const asked = await answerQuestion(ctx, { customText: "不用再确认，按你定的直接出方案。" }).catch((e) => ({ prompt: "", options: [String(e)] }));
+      problems.push(`出方案之前主智能体又问了一次：「${asked.prompt}」（${asked.options.join(" / ")}）`);
+      // 这次是测试替人答的：它带来的用户气泡不算「用户没打的」，基数挪到它之后。
+      usersBefore = await usersAfterAnswer(ctx, beforeAnswer);
+    }
     const divider = await planDivider(ctx).count();
     if (divider) {
       sawDivider = true;
@@ -174,18 +376,20 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
 }
 
 /**
- * 在会话里一句话发起任务（真人路径：左栏「新建任务」→ 发起框里打字 → 回车）。返回新任务。
- * 打字之前先确认发起框用的分派模型是 flash（测试一律用 flash），不是就如实跳过。
+ * 在会话里一句话发起任务（真人路径：左栏「新建任务」→ 新会话页的输入框里打字 → 回车）。返回新任务。
+ * 打字之前先把发起页的分派模型换成 flash（测试一律用 flash）；刚建完顺手核对会话上方没有飘着的按钮。
  */
 async function startFromConversation(ctx, goal) {
   await openCommand(ctx);
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await newTaskButton(ctx).click();
-  await expect(starter(ctx)).toBeVisible({ timeout: 8000 });
-  await assertStarterUsesFlash(ctx);
-  const input = starter(ctx).locator("[data-command-center-start-input]");
+  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  await ensureStarterUsesFlash(ctx);
+  const input = starterInput(ctx);
+  await expect(input).toBeEditable({ timeout: 15000 });
   await input.fill(goal);
-  await expect(starter(ctx).locator("[data-command-center-start-send]")).toBeEnabled({ timeout: 20000 });
+  const send = starter(ctx).getByRole("button", { name: /^(发送|Send)$/ });
+  await expect(send).toBeEnabled({ timeout: 20000 });
   await input.press("Enter");
   let task = null;
   for (let i = 0; i < 40 && !task; i++) {
@@ -196,7 +400,7 @@ async function startFromConversation(ctx, goal) {
   if (task.goal.trim() !== goal.trim()) throw new Error(`任务目标是「${task.goal.slice(0, 60)}」，不是你打的那句`);
   const model = `${task.dispatcher_provider}/${task.dispatcher_model}`;
   if (!/flash/i.test(model)) {
-    throw new Error(`一句话发起用的分派模型是 ${model}，不是 flash——发起框取的是上次建任务选的 / 激活模型，先在聊天页把模型换成 flash 再跑`);
+    throw new Error(`一句话发起用的分派模型是 ${model}，不是 flash——发起页模型菜单里选的不是 flash，先在聊天页把模型换成 flash 再跑`);
   }
   (ctx.state.ccTasks ??= []).push(task.id);
   ctx.state.sfTaskId = task.id;
@@ -204,6 +408,18 @@ async function startFromConversation(ctx, goal) {
   await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
   await expect(leadConv(ctx)).toBeVisible({ timeout: 30000 });
   await expect(leadConv(ctx).locator("textarea").first()).toBeVisible({ timeout: 30000 });
+  // 刚建完（主智能体还没回答）：会话里没有飘着的「不填验收标准」（第八轮反馈第 1 条，用户：「先给我说为何这样加，
+  // 然后去掉」）。数的是会话页签里带这几个字的文字，提问卡里的选项不算（主智能体问的时候选项里有「不填验收标准，直接出方案」）。
+  const stray = await chatView(ctx, task.id).evaluate((root) => {
+    const needle = "不填验收标准";
+    return [...root.querySelectorAll("*")].filter(
+      (el) =>
+        !el.closest('[aria-labelledby^="interaction-"]') &&
+        [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent || "").includes(needle)),
+    ).length;
+  });
+  if (stray) throw new Error(`任务刚建完，会话页签里有 ${stray} 处写着「不填验收标准」（飘着的按钮又回来了）`);
+  await ctx.shot(`SF-刚发起-会话上方没有飘着的按钮-${nonce()}`);
   return task;
 }
 
@@ -229,25 +445,6 @@ async function checkCardAgainstBoard(ctx, detail) {
   for (const step of detail.steps) await expect(detailBox.locator(`li[data-step-id="${step.id}"]`)).toContainText(step.title);
 }
 
-/** 卡片的宽度上限要在够宽的窗口下才量得出（内容列是「至少 820px、再按 70%」，窗口不宽时卡片和内容列同宽）。 */
-const WIDE_VIEWPORT = { width: 2400, height: 900 };
-
-/** 本块建的「任务指挥台」卡设置改动交给 ccRestore（它按 ctx.state.ccSettings 调回）。 */
-async function rememberCardSettings(ctx) {
-  ctx.state.ccSettings ??= await storedSettings(ctx);
-}
-
-/** 一句话发起的任务跟着卡的「自动执行」默认值走：先把卡弄成不勾（方案出来停在待确认，省模型）。 */
-async function ensureNotAutoRun(ctx) {
-  const settings = await getSettings(ctx);
-  if (!settings.autoRunDefault) return "卡的「自动执行」默认没勾";
-  await rememberCardSettings(ctx);
-  const modal = await openSettings(ctx);
-  await modal.locator('[data-config-field="autoRunDefault"] [role="switch"]').setChecked(false);
-  await saveCardAndClose(ctx, modal);
-  return "把卡的「自动执行」默认临时改成没勾（用例收尾调回）";
-}
-
 /** 收尾：测试建的任务不结束的经界面取消；设置调回。 */
 async function finishTask(ctx, taskId) {
   const current = (await getTask(ctx, taskId)).task.status;
@@ -255,15 +452,139 @@ async function finishTask(ctx, taskId) {
   return current;
 }
 
+/**
+ * 「主智能体先问、人答、它直接出方案」两条用例（SF-4b 选不填 / SF-4c 先问清楚想做什么）共用的壳。
+ * `choose(选项)` 返回怎么答第一张卡（`{ index, pickedSkip }`：点第几项、点的是不是「不填」那一项）；
+ * `check({ shown, stored, pickedSkip })` 返回问题描述（空 = 没问题）。
+ *
+ * 为什么话里明说「来问我」「先问清楚」：提示词改完以后，半含糊的话（「把那个弄一下」「英文还是日文还没定」）主智能体
+ * 三次都自己定了、一次没问——它自己什么时候问由模型定，测不成。这里要测的是「真问了的时候」那几条：只问一次、
+ * 选项带「不填」、答完不再确认。
+ * 判别线：问了第二次（答完又问）/ 该带「不填」的卡没带 / 选了不填任务里却记着验收标准 / 人答完想做什么任务里没记标准 /
+ * 回答之后不出方案 / 卡片和看板对不上 —— 会红。没问（直接出了方案）：这条路没走到，如实跳过。
+ */
+function askPathCase({ id, label, name, steps, expect, prefix, goalFor, choose, check }) {
+  return {
+    id,
+    name,
+    feature: "会话发起任务 × 验收标准（装包后第八轮反馈第 2 条：问是例外——真问的时候只问一次，选项里带「不填」）",
+    steps,
+    expect,
+    needs: "model",
+    timeoutMs: 900000,
+    restore: async (ctx) => {
+      try {
+        return await ccRestore(ctx);
+      } finally {
+        ctx.state.sfTaskId = null;
+      }
+    },
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      await ensureNotAutoRun(ctx);
+      const [proj] = await prepareProjects(ctx, prefix);
+      const tag = nonce();
+      const goal = goalFor(proj.name, tag);
+      const task = await startFromConversation(ctx, goal);
+      const path = await runAskPath(ctx, { label, choose });
+      if (!path.asked) {
+        await ctx.shot(`${id}-主智能体没问-${tag}`);
+        const current = await getTask(ctx, task.id);
+        await finishTask(ctx, task.id);
+        ctx.skip(`主智能体没问、直接出了方案（${timeline(current).slice(0, 200)}）——「问一次」这条路没走到`);
+      }
+      const problems = [...path.problems];
+      const stored = path.watched.detail.task.acceptance || "";
+      const extra = check({ shown: path.shown, stored, pickedSkip: path.picked.pickedSkip });
+      if (extra) problems.push(extra);
+      if (!problems.length) await checkCardAgainstBoard(ctx, path.watched.detail);
+      // 有问题：先把出问题时的会话拍下来，再收尾（收尾会把界面切到看板，运行器的「失败现场」拍到的就不是这里了）。
+      if (problems.length) await ctx.shot(`${id}-有问题时-会话现场-${tag}`);
+      const before = await finishTask(ctx, task.id);
+      if (problems.length) throw new Error(problems.join("；"));
+      return {
+        任务: task.id.slice(0, 8),
+        分派模型: `${task.dispatcher_provider}/${task.dispatcher_model}`,
+        你打的: goal.slice(0, 64),
+        主智能体问了几次: 1,
+        提问卡: { 问题: path.shown.prompt.slice(0, 60), 选项: path.shown.options },
+        怎么答的: path.answered.how,
+        任务里记的验收标准: stored ? stored.slice(0, 80) : "（空）",
+        "出方案期间看到「正在出方案」": path.watched.sawDivider,
+        方案步骤: path.watched.detail.steps.map((s) => s.title),
+        收尾: `${before} → 已取消任务（数据留着）`,
+      };
+    },
+  };
+}
+
+/** 真问了的时候：主智能体只问一次；选项里带「不填」；选了之后不再确认、任务不记验收标准、直接出方案。 */
+const askPathCases = [
+  askPathCase({
+    id: "SF-4b",
+    label: "SF4b",
+    prefix: "e2e-sf4b-",
+    name: "在会话里发起任务（人说「验收标准我不会写，你问我、我选不填」）：主智能体只问一次、选项里带「不填」；选「不填」后不再确认、任务不记验收标准、直接出方案",
+    steps: "左栏「新建任务」→ 打一句要做的事 +「验收标准我不会写，你来问我，我选不填」→ 回车 → 等主智能体问（它不问就直接出方案的话，这条路没走到、如实跳过）→ 提问卡选带「不填」的那一项提交 → 出方案期间盯屏幕（看它还问不问）→ 等方案出来 → 核对任务里没记验收标准、卡片 = 看板 → 取消任务",
+    expect: "主智能体问了一次；提问卡的选项里有一项带「不填」；选了之后不追问、直接出方案；任务里不记验收标准；出方案期间没有多出用户没打的气泡、不露内部内容；卡片 = 看板步骤；任务停在待确认方案",
+    goalFor: (name, tag) => `给项目「${name}」搭一个能跑起来的项目骨架。验收标准我不会写——你来问我，我选不填。（e2e ${tag}）`,
+    choose: (options) => {
+      const index = skipOptionIndex(options);
+      // 没有「不填」那一项：这一条已经记成问题；回答时点一个具体的做法，让流程走得下去。
+      return index >= 0 ? { index, pickedSkip: true } : { index: Math.max(firstRealOptionIndex(options), 0), pickedSkip: false };
+    },
+    check: ({ shown, stored, pickedSkip }) => {
+      const problems = [];
+      if (skipOptionIndex(shown.options) < 0) problems.push(`提问卡的选项里没有带「不填」字样的那一项：${shown.options.join(" / ")}`);
+      // 只有真选了「不填」，「任务里记着验收标准」才是问题（卡上没有「不填」、点的是别的做法时，记着标准是对的）。
+      if (pickedSkip && stored) problems.push(`选了不填，任务里却记着验收标准：「${stored.slice(0, 60)}」`);
+      return problems.join("；");
+    },
+  }),
+  askPathCase({
+    id: "SF-4c",
+    label: "SF4c",
+    prefix: "e2e-sf4c-",
+    name: "在会话里发起任务（人说「先问清楚我的想法再出方案」）：主智能体问一次想做什么；人答完它不再问验收标准、自己定了直接出方案",
+    steps: "左栏「新建任务」→ 打一句「还没想好要做什么，先问清楚我的想法，再出方案」→ 回车 → 等主智能体问（它不问就直接出方案的话，这条路没走到、如实跳过）→ 提问卡选第一个正经做法提交 → 出方案期间盯屏幕（看它还问不问验收标准）→ 等方案出来 → 核对任务里记着它自己定的验收标准、卡片 = 看板 → 取消任务",
+    expect: "主智能体问了一次（问的是想做什么，不是验收标准）；人选了一个做法之后不再追问（没有第二张提问卡）、直接出方案；任务里记着它自己定的验收标准；出方案期间没有多出用户没打的气泡、不露内部内容；卡片 = 看板步骤；任务停在待确认方案",
+    goalFor: (name, tag) => `我想给项目「${name}」做点东西，具体要做什么还没想好——先问清楚我的想法，再出方案。（e2e ${tag}）`,
+    choose: (options) => ({ index: firstRealOptionIndex(options), pickedSkip: false }),
+    check: ({ shown, stored }) => {
+      const problems = [];
+      // 问的应是「想做什么」这一类，不是验收标准。问法很多，不能靠几个词卡死（二轮评审 R2-B P1-4：06:10 那轮它问的
+      // 「你想对项目做哪个方向的事？选定后我会据此定验收标准……」是对的，只因为后半句提到「验收标准」被判成了错）。
+      // - 问号前那一句明确在问验收标准（以它开头，或者「怎么定 / 定什么 / 有没有 / 按哪个」紧挨着它）→ 才是问题；
+      // - 问的是别的、只是顺口提到「我会据此定验收标准」→ 不算；
+      // - 和「想做什么」这类词一个都不沾 → 记一笔提示（人看截图），不当成错。
+      const asked = shown.prompt.split(/[？?]/)[0];
+      const askingAcceptance =
+        /^\s*(\[[^\]]*\]\s*)?验收/.test(asked) ||
+        /验收(标准)?\s*(怎么|如何|是什么|要不要|有没有|按哪|定什么|定哪|填什么|写什么|用哪)/.test(asked) ||
+        /(怎么|如何|要不要|有没有|需要什么|定什么|按哪|按什么)\s*(写|填|定)?\s*验收/.test(asked);
+      if (askingAcceptance) {
+        problems.push(`主智能体问的是验收标准，不是「想做什么」：「${shown.prompt.slice(0, 80)}」`);
+      } else if (!/什么|哪些|哪个|哪|希望|想要|需求|怎样|如何|想法|方向|功能/.test(shown.prompt)) {
+        ctx.warn(`主智能体问的问题里没有「想做什么」这类词，人看一眼问的是不是想做什么：「${shown.prompt.slice(0, 80)}」`);
+      }
+      if (!stored) problems.push("人答完想做什么，任务里却没记主智能体自己定的验收标准");
+      return problems.join("；");
+    },
+  }),
+];
+
+
 export const seventhFeedbackCases = [
   {
     id: "SF-1",
-    name: "进指挥台默认在「会话」页签；左栏「新建任务」先进一句话发起框，表单从「填写表单新建」进",
-    feature: "指挥台入口 / 会话页签（装包后第七轮反馈第 1 条）",
-    steps: "整页刷新 → 会话工作区点左栏「任务指挥台」→ 读页签 → 点「新建任务」→ 看发起框 → 点「填写表单新建」→ 取消 → 点左栏一个任务 → 读页签",
-    expect: "进指挥台落在「会话」页签（没有看板）；点「新建任务」后是一句话发起框、没有选中任何任务、没有看板；「填写表单新建」打开表单；取消回到发起框；点一个任务回去落在它的「会话」页签",
+    name: "进指挥台默认在「会话」页签；左栏「新建任务」先进新会话页，表单在「看板」页签里",
+    feature: "指挥台入口 / 会话页签（装包后第七轮反馈第 1 条 + 第八轮反馈第 3 / 4 条）",
+    steps: "整页刷新 → 会话工作区点左栏「任务指挥台」→ 读页签 → 点「新建任务」→ 看新会话页（标题、输入框、发送钮）→ 点页签「看板」→ 看表单 → 点「取消」→ 点左栏一个任务 → 读页签",
+    expect: "进指挥台落在「会话」页签（没有看板）；点「新建任务」后是常规新会话页（发起页）、没有选中任何任务、没有看板、没有「填写表单新建」；点页签「看板」直接是新建任务表单；取消回到新会话页（会话页签）；点一个任务回去落在它的「会话」页签",
     needs: "none",
-    // 判别线：进指挥台落在看板 / 点「新建任务」直接进表单或还选着任务 / 取消后没有发起框 / 点任务后停在看板 —— 会红
+    // 半路失败时表单里可能留着东西（草稿在页面内存里，只有「取消」和建成功才清）：经界面看一眼，有就点「取消」。
+    restore: (ctx) => clearFormDraftViaCancel(ctx),
+    // 判别线：进指挥台落在看板 / 点「新建任务」直接进表单或还选着任务 / 看板页签里不是表单 / 取消后没有新会话页 / 点任务后停在看板 —— 会红
     run: async (ctx) => {
       const { page } = ctx;
       // 整页刷新：页签记忆清零，量的是「刚进来」的样子。
@@ -275,20 +596,24 @@ export const seventhFeedbackCases = [
         await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 20000 });
         if (await ccPage(ctx).locator('[data-task-view="board"]').count()) throw new Error("进指挥台停在看板——应默认在会话");
       } else {
-        await expect(starter(ctx)).toBeVisible({ timeout: 20000 });
+        await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
       }
       if (await ccPage(ctx).locator('[data-task-view="board"]').count()) throw new Error("进指挥台画着看板——应默认在会话");
       await ctx.shot("SF1-进指挥台默认会话页签");
 
       await newTaskButton(ctx).click();
-      await expect(starter(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
       if (await ccPage(ctx).locator("[data-task-view]").count()) throw new Error("点了「新建任务」，页面还选中着一个任务");
-      await ctx.shot("SF1-新建任务先进发起框");
-      await starter(ctx).getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).click();
-      await expect(page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
-      await ctx.shot("SF1-从发起框进表单");
+      // 是常规新会话页那一屏：标题、输入框、发送钮都在；没有另画的入口。
+      await expect(startPage(ctx)).toHaveText(/想完成什么/);
+      await expect(starterInput(ctx)).toBeVisible();
+      await expect(starter(ctx).getByRole("button", { name: /^(发送|Send)$/ })).toBeDisabled();
+      if (await ccPage(ctx).getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).count()) throw new Error("新会话页下面还留着「填写表单新建」");
+      await ctx.shot("SF1-新建任务先进新会话页");
+      await showBoardOfNew(ctx);
+      await ctx.shot("SF1-切到看板页签是新建表单");
       await ccPage(ctx).locator('[data-create-layout="create-task"]').getByRole("button", { name: /^(取消|Cancel)$/ }).click();
-      await expect(starter(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
       if ((await listTasks(ctx)).length !== tasks.length) throw new Error("进出一趟表单，任务列表里多了任务");
 
       if (!tasks.length) ctx.skip("档案里没有任务：点任务回去这一步没法做（前面几步已核对）");
@@ -297,9 +622,9 @@ export const seventhFeedbackCases = [
       if (await ccPage(ctx).locator('[data-task-view="board"]').count()) throw new Error("点任务回去停在看板——应落在会话");
       await ctx.shot("SF1-点任务回去落在会话");
       return {
-        进指挥台: tasks.length ? "会话页签" : "会话页签（没有任务：发起框）",
-        新建任务: "先进发起框，没有选中任务",
-        表单: "从「填写表单新建」进，取消回到发起框",
+        进指挥台: tasks.length ? "会话页签" : "会话页签（没有任务：新会话页）",
+        新建任务: "先进新会话页（常规会话页那一屏），没有选中任务",
+        表单: "点页签「看板」直接是表单，取消回到新会话页",
         点任务回去: tasks.length ? "会话页签" : "没测（没有任务）",
       };
     },
@@ -387,10 +712,10 @@ export const seventhFeedbackCases = [
   },
   {
     id: "SF-3",
-    name: "在会话里发起任务：主智能体先对验收标准 →「不填验收标准」→ 出方案期间会话里有「正在出方案」在动、不露内部内容 → 卡片 = 看板",
-    feature: "会话发起任务 / 出方案那一轮可见（装包后第七轮反馈第 1、2 条，用户裁决「取默认值」「可以选不填」）",
-    steps: "把卡的「自动执行」默认弄成不勾 → 左栏「新建任务」→ 打一句含糊的、提炼不出验收标准的话 → 回车 → 等主智能体问验收标准 → 点「不填验收标准」→ 看输入框 → 回车 → 出方案期间连续盯屏幕 → 等方案出来 → 核对卡片与看板 → 取消任务",
-    expect: "任务是「还没有方案」、目标就是那句话、分派模型是 flash；主智能体先问验收标准（这句话提炼不出标准，没有直接出方案）；点按钮那句话进了输入框、没自动发送；发送后出方案，期间会话里有「正在出方案…」分隔线，没有多出用户没打的气泡，没有露出引擎的提示词或方案文字；方案出来后卡片上的步骤 = 看板上的步骤、分隔线不在了；任务停在待确认方案",
+    name: "在会话里发起任务（事项明确）：主智能体不问、直接出方案；出方案期间会话里有「正在出方案」在动、不露内部内容 → 卡片 = 看板",
+    feature: "会话发起任务 / 出方案那一轮可见（装包后第七轮反馈第 1、2 条；第八轮反馈第 1、2 条：没有飘着的按钮、事项明确不问）",
+    steps: "把卡的「自动执行」默认弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车 → 刚建完看会话上方（截图）→ 等主智能体回答（盯着有没有提问卡）→ 出方案期间连续盯屏幕 → 等方案出来 → 核对卡片与看板 → 取消任务",
+    expect: "任务是「还没有方案」、目标就是那句话、分派模型是 flash；刚建完时会话上方没有飘着的「不填验收标准」；主智能体一次都没问（没有提问卡），任务里记着它自己定的验收标准；出方案期间会话里有「正在出方案…」分隔线，没有多出用户没打的气泡，没有露出引擎的提示词或方案文字；方案出来后卡片上的步骤 = 看板上的步骤；任务停在待确认方案",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -400,62 +725,65 @@ export const seventhFeedbackCases = [
         ctx.state.sfTaskId = null;
       }
     },
-    // 判别线：主智能体不问验收标准直接出方案 / 按钮不填输入框 / 出方案期间没有分隔线 / 期间多出一个「用户」气泡（引擎的提示词）/
-    // 会话里露出方案 JSON / 卡片和看板对不上 —— 会红。
+    // 判别线：会话上方还飘着「不填验收标准」 / 事项明确主智能体还是问了（出方案前又问一次同理）/ 任务里没记验收标准 /
+    // 出方案期间没有分隔线 / 期间多出一个「用户」气泡（引擎的提示词）/ 会话里露出方案 JSON / 卡片和看板对不上 —— 会红。
     run: async (ctx) => {
-      const { page } = ctx;
       await ctx.app.ensureWorkspace();
       const autoRunNote = await ensureNotAutoRun(ctx);
       const [proj] = await prepareProjects(ctx, "e2e-sf3-");
       const tag = nonce();
-      // 这句话故意含糊：说不出「做到什么样算做完」，主智能体该先问验收标准（用户裁决：「提炼不出验收标准，agent 需要问一下
-      // 用户」）。说得太具体（比如「新建某个文件写一行字」）时产品允许它直接写标准出方案，那是另一条路（CT-D2）。
-      const goal = `帮我把项目「${proj.name}」的说明完善一下。（e2e ${tag}）`;
+      // 事项明确：做成什么、有多少、多大、只要什么文件都说了——主智能体该自己定验收标准、当轮交出方案，不问
+      //（第八轮反馈第 2 条，用户：「不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」）。
+      const goal =
+        `在项目「${proj.name}」的 docs 目录下写一份小说设定文档 novel-plan.md：一共 10 章，每章列出 3 个情节点，每个情节点 2 到 3 句话；` +
+        `只要这一个文件，不要别的。（e2e ${tag}）`;
       const task = await startFromConversation(ctx, goal);
       if (task.status !== "pending") throw new Error(`刚发起的任务状态是「${task.status}」，应是还没有方案`);
-      await ctx.shot(`SF3-发起后落在会话-${tag}`);
 
-      // 主智能体先问验收标准（不直接出方案）。
+      const problems = [];
       const conv = leadConv(ctx);
-      await waitLeadReply(ctx, { what: "主智能体的第一句回答" });
-      const first = (await getTask(ctx, task.id)).task;
-      const input = conv.locator("textarea").first();
-      const usersBefore = await userBubbles(conv).count();
-      if (first.status !== "pending") {
-        // 这句话含糊，但「提炼得出提炼不出」是主智能体自己的判断：它要是自己定了验收标准直接往下走（回了一句「如果符合
-        // 预期我就推进」又带上动作块），产品是按「提炼得出就直接写给他看」放行的。这一轮走不到「问 → 不填」那两步，
-        // 如实记一笔；出方案那一轮可见、卡片 = 看板照常验。
-        ctx.warn(`主智能体没问验收标准：自己写了标准就出方案了（任务状态 ${first.status}）——「先问、选不填」这两步这一轮没走到`);
-      } else {
-        await expect(conv.locator("[data-lead-skip-acceptance]")).toBeVisible({ timeout: 15000 });
-        await ctx.shot(`SF3-主智能体先对验收标准-${tag}`);
-
-        // 「不填验收标准」：把那句话填进输入框，是草稿。
-        await conv.locator("[data-lead-skip-acceptance]").click();
-        await expect(input).not.toHaveValue("", { timeout: 5000 });
-        await ctx.app.sleep(1200);
-        if ((await userBubbles(conv).count()) !== usersBefore) throw new Error("点了「不填验收标准」就把消息发出去了——应是填进输入框的草稿");
-        await ctx.shot(`SF3-不填验收标准是草稿-${tag}`);
-        await input.press("Enter");
-        await expect(userBubbles(conv)).toHaveCount(usersBefore + 1, { timeout: 15000 });
+      // 主智能体这一轮：直接回答（写给它定的验收标准 + 方案动作）。要是它问了，记下来并替人答一句让它继续。
+      const first = await waitLeadReply(ctx, { what: "主智能体的第一句回答", stopAtQuestion: true });
+      if (first.asked) {
+        await ctx.shot(`SF3-事项明确却问了-${tag}`);
+        const asked = await answerQuestion(ctx, { customText: "不用问，按你理解的标准直接出方案。" });
+        problems.push(`事项明确的任务，主智能体还是问了：「${asked.prompt}」（${asked.options.join(" / ")}）`);
+        await waitLeadReply(ctx, { what: "主智能体在回答之后的动作" });
       }
+      // 只看助手说的话（二轮评审 R2-B P2-1：连人打的那句一起搜的话，主智能体照抄目标里的短语也能对上）。
+      const reply = await assistantText(conv);
+      const firstState = (await getTask(ctx, task.id)).task;
+      if (!firstState.acceptance && firstState.status === "pending") {
+        problems.push(`主智能体答完了，任务里没记验收标准、也没有开始出方案；${await planNotLandedNote(ctx)}`);
+      }
+      await ctx.shot(`SF3-主智能体直接定了验收标准-${tag}`);
 
       // 出方案期间盯屏幕。
-      const watched = await watchPlanTurn(ctx, { usersBefore: first.status === "pending" ? usersBefore + 1 : usersBefore });
-      if (watched.problems.length) throw new Error(`出方案期间：${watched.problems.join("；")}`);
-      if (!watched.sawDivider) throw new Error("出方案期间会话里没有出现「正在出方案」的分隔线");
+      const watched = await watchPlanTurn(ctx, { usersBefore: await userBubbles(conv).count() });
+      problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
+      if (!watched.sawDivider) problems.push("出方案期间会话里没有出现「正在出方案」的分隔线");
       if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
-        throw new Error(`方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}`);
+        problems.push(`方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
       }
-      if (watched.detail.task.acceptance) throw new Error(`选了不填，任务里却记着验收标准：「${watched.detail.task.acceptance.slice(0, 60)}」`);
-      await checkCardAgainstBoard(ctx, watched.detail);
+      // 回复里写了它定的验收标准：任务里记的那几条有一条原样出现在写给人看的话里（措辞完全不同、只提到「标准」的记一笔）。
+      const standards = watched.detail.task.acceptance || "";
+      if (!standards) problems.push("任务里没有记验收标准（主智能体自己定的那一组）");
+      else if (!acceptanceShownIn(reply, standards)) {
+        if (/验收|标准/.test(reply)) ctx.warn("主智能体的回复里提到了标准，但没有一条和任务里记的原样对上（措辞不同）");
+        else problems.push("主智能体的回复里没有写它定的验收标准：「验收」「标准」都没出现，任务里记的那几条也没有一条原样出现在回复里");
+      }
+      if (!problems.length) await checkCardAgainstBoard(ctx, watched.detail);
+      // 有问题：先拍下出问题时的会话，再收尾（收尾会把界面切到看板，运行器的「失败现场」拍到的就不是这里了）。
+      if (problems.length) await ctx.shot(`SF3-有问题时-会话现场-${tag}`);
       const before = await finishTask(ctx, task.id);
-      const asked = first.status === "pending";
+      if (problems.length) throw new Error(problems.join("；"));
       return {
         任务: task.id.slice(0, 8),
         分派模型: `${task.dispatcher_provider}/${task.dispatcher_model}`,
         你打的: goal.slice(0, 40),
-        主智能体先问验收标准: asked ? "问了，「不填验收标准」填进输入框是草稿" : "没问，自己写了标准直接出方案（见提示）",
+        会话上方: "没有飘着的「不填验收标准」",
+        主智能体问了几次: 0,
+        任务里记的验收标准: (watched.detail.task.acceptance || "").slice(0, 80),
         出方案期间: { "看到「正在出方案」": watched.sawDivider, 多出的用户气泡: 0, 内部内容露出: 0 },
         方案步骤: watched.detail.steps.map((s) => s.title),
         卡片对看板: "逐步一致",
@@ -466,12 +794,13 @@ export const seventhFeedbackCases = [
   },
   {
     id: "SF-4",
-    name: "在会话里发起任务（带验收标准）：回一句验收标准 → 主智能体确认 → 出方案，任务里记着这句验收标准",
-    feature: "会话发起任务 × 验收标准（装包后第七轮反馈第 1 条，用户裁决「提炼不出验收标准时要问一下」）",
-    steps: "左栏「新建任务」→ 打一句含糊的、提炼不出验收标准的话 → 回车 → 等主智能体问验收标准 → 输入一句验收标准回车 → 等方案出来 → 读任务里的验收标准 → 核对卡片 → 取消任务",
-    expect: "主智能体先问验收标准；回一句之后主智能体确认并出方案；任务里的验收标准带着你说的那句（原样或如实转述，含你写的记号）；卡片 = 看板步骤；任务停在待确认方案",
+    name: "在会话里发起任务（话很含糊）：主智能体至多问一次、选项里带「不填」；答完不再确认、直接出方案",
+    feature: "会话发起任务 × 验收标准（装包后第八轮反馈第 2 条，用户：「光启动就问了我两次一样的问题……不要引导智能体去进行询问」）",
+    steps: "左栏「新建任务」→ 打一句没有可验收内容的话 → 回车 → 等主智能体问（它不问、自己定了标准直接出方案的话，这条路没走到、如实跳过）→ 提问卡选「不填」那一项提交 → 出方案期间盯屏幕（看它还问不问）→ 等方案出来 → 核对卡片 → 取消任务",
+    expect: "主智能体问了一次；提问卡的选项里有一项是「不填验收标准，直接出方案」这一类，选了之后不再追问、直接出方案，任务里不记验收标准；出方案期间没有多出用户没打的气泡、不露内部内容；卡片 = 看板步骤；任务停在待确认方案。主智能体不问时这条用例如实跳过（不算通过）——「问了只问一次、选项带不填」由话里明说要它问的 SF-4b / SF-4c 覆盖",
     needs: "model",
-    timeoutMs: 900000,
+    // 等第一句回答最多 480 秒、出方案 360 秒，加上开头登记项目等：用例总时限留出余量（二轮评审 R2-B P2-11：顶到总时限时报的是「用例超时」，看不出卡在哪一步）。
+    timeoutMs: 1050000,
     restore: async (ctx) => {
       try {
         return await ccRestore(ctx);
@@ -479,50 +808,63 @@ export const seventhFeedbackCases = [
         ctx.state.sfTaskId = null;
       }
     },
-    // 判别线：主智能体不问 / 回了验收标准后不出方案 / 任务里的验收标准没有你说的内容 / 卡片和看板对不上 —— 会红。
+    // 判别线：问了两次（答完又问）/ 提问卡的选项里没有「不填」这一类 / 选了不填任务里却记着验收标准 / 回答之后不出方案 /
+    // 卡片和看板对不上 —— 会红。主智能体没问：跳过。
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
       await ensureNotAutoRun(ctx);
       const [proj] = await prepareProjects(ctx, "e2e-sf4-");
       const tag = nonce();
-      // 同 SF-3：这句话故意含糊，主智能体该先问验收标准。
-      const goal = `给项目「${proj.name}」加一个方便找文件的小功能。（e2e ${tag}）`;
+      // 故意含糊：说不出「做到什么样算完」。提示词把提问定成例外——真提炼不出才问，只问一次，选项里带「不填」。
+      const goal = `帮我把项目「${proj.name}」的那个弄一下。（e2e ${tag}）`;
       const task = await startFromConversation(ctx, goal);
-      const conv = leadConv(ctx);
-      await waitLeadReply(ctx, { what: "主智能体的第一句回答" });
-      const first = (await getTask(ctx, task.id)).task;
-      if (first.status !== "pending") {
-        // 主智能体自己定了验收标准直接出方案（它的判断，见 SF-3）：这一轮走不到「回一句验收标准」，如实跳过。
-        ctx.skip(`主智能体没问验收标准，自己写了标准就出方案了（任务状态 ${first.status}）——「回一句验收标准」这条路这一轮走不到`);
+      // 话故意含糊：主智能体常常自己定标准往下走，会花好几分钟翻文件（实测一次跑了近三分钟的 find），
+      // 第一句回答要等得比平时久。
+      const first = await waitLeadReply(ctx, { what: "主智能体的第一句回答", stopAtQuestion: true, budgetMs: 480000 });
+      const problems = [];
+      // 不问也合规（「至多问一次」）——但这条用例要验的是「真问了的时候只问一次、选项带不填」：没问就是这条路没走到，
+      // 如实跳过，不算通过（和 SF-4b / SF-4c 同一个口径）。
+      if (!first.asked) {
+        await ctx.shot(`SF4-主智能体没问-${tag}`);
+        const current = await getTask(ctx, task.id);
+        await finishTask(ctx, task.id);
+        ctx.skip(`主智能体没问、自己定了标准直接出方案（${timeline(current).slice(0, 200)}）——「问一次、选项带不填」这条路没走到（话里明说要它问的 SF-4b / SF-4c 覆盖那一段）`);
       }
-      await ctx.shot(`SF4-主智能体先对验收标准-${tag}`);
-
-      const acceptance = `验收标准：项目根目录多一个 FILES.md，列出全部文件名、每个一行，别的文件都不动。文件末尾写一行「sf4 ${tag}」。（验收 ${tag}）`;
-      const usersBefore = await userBubbles(conv).count();
-      const input = conv.locator("textarea").first();
-      await input.fill(acceptance);
-      await input.press("Enter");
-      await expect(userBubbles(conv)).toHaveCount(usersBefore + 1, { timeout: 15000 });
-      const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore: usersBefore + 1 });
-      if (watched.problems.length) throw new Error(`出方案期间：${watched.problems.join("；")}`);
+      await ctx.shot(`SF4-主智能体问了一次-${tag}`);
+      const shown = await readQuestion(ctx);
+      const skipIndex = skipOptionIndex(shown.options);
+      if (skipIndex < 0) problems.push(`提问卡的选项里没有带「不填」字样的那一项：${shown.options.join(" / ")}`);
+      const askedInfo = await answerQuestion(ctx, skipIndex >= 0 ? { index: skipIndex } : { customText: "不填验收标准，直接出方案。" });
+      // 出方案期间：它要是又问一次，watchPlanTurn 记下来并替人答一句。基数 = 答完那一下的用户气泡数。
+      const usersBefore = await usersAfterAnswer(ctx, first);
+      const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore });
+      problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
+      if (!watched.sawDivider) problems.push("出方案期间会话里没有出现「正在出方案」的分隔线");
       if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
-        throw new Error(`回了验收标准之后方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}`);
+        problems.push(`回答之后方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
       }
       const stored = watched.detail.task.acceptance || "";
-      if (!stored.includes(tag)) throw new Error(`任务里的验收标准没有带上你说的那句（记号 ${tag}）：「${stored.slice(0, 80)}」`);
-      await checkCardAgainstBoard(ctx, watched.detail);
+      // 只有卡上真有「不填」、人也选了它，「任务里记着验收标准」才是问题。
+      if (skipIndex >= 0 && stored) problems.push(`选了不填，任务里却记着验收标准：「${stored.slice(0, 60)}」`);
+      if (!problems.length) await checkCardAgainstBoard(ctx, watched.detail);
+      // 有问题：先拍下出问题时的会话，再收尾（收尾会把界面切到看板）。
+      if (problems.length) await ctx.shot(`SF4-有问题时-会话现场-${tag}`);
       const before = await finishTask(ctx, task.id);
+      if (problems.length) throw new Error(problems.join("；"));
       return {
         任务: task.id.slice(0, 8),
         分派模型: `${task.dispatcher_provider}/${task.dispatcher_model}`,
-        你说的验收标准: acceptance.slice(0, 40),
-        任务里记的: stored.slice(0, 80),
+        你打的: goal.slice(0, 40),
+        主智能体问了几次: 1,
+        提问卡: { 问题: shown.prompt.slice(0, 60), 选项: shown.options, 怎么答的: askedInfo.how },
+        任务里记的验收标准: stored ? stored.slice(0, 80) : "（空：选了不填）",
         "出方案期间看到「正在出方案」": watched.sawDivider,
         方案步骤: watched.detail.steps.map((s) => s.title),
         收尾: `${before} → 已取消任务（数据留着）`,
       };
     },
   },
+  ...askPathCases,
   {
     id: "SF-5",
     name: "步骤写了没登记的真实目录：自动登记成项目，方案照常通过",

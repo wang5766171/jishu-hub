@@ -48,9 +48,9 @@ import { expect } from "../lib-pw.mjs";
 import { restoreAccessMode } from "../kit.mjs";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
-  ENDED, LONG_COMMAND, LONG_GOAL, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, createTask, entryButton, enterStepSession,
+  ENDED, LONG_COMMAND, LONG_GOAL, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, clearFormDraftViaCancel, createTask, entryButton, enterStepSession,
   listTasks, newTaskButton, nonce, openCommand, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
-  selectTask, showBoard, taskDetail, taskRow, timeline, waitTask,
+  selectTask, showBoard, showBoardOfNew, startPage, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
 
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
@@ -147,12 +147,12 @@ function chatTabProblems(geo) {
   return { bad, rightGap };
 }
 
-/** 左栏「新建任务」先给会话页签的发起框（装包后第七轮反馈第 1 条）：这里要的是表单，从发起框里的「填写表单新建」进。 */
+/** 已经点过左栏「新建任务」、落在会话页签的常规新会话页（发起页；装包后第七轮反馈第 1 条）：这里要的是表单——
+ *  切到「看板」页签就是（装包后第八轮反馈第 4 条，用户：「我切换上方tab的时候，如果是在新会话界面切换到，那么自然就
+ *  进入看板的新任务界面」）。 */
 async function openFormFromStarter(ctx) {
-  const start = ccPage(ctx).locator("[data-command-center-start]");
-  await expect(start).toBeVisible({ timeout: 8000 });
-  await start.getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).click();
-  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  await showBoardOfNew(ctx);
 }
 
 /** 进到某个任务的会话页签，等常规会话页挂出来。 */
@@ -169,12 +169,14 @@ async function openChatTab(ctx, taskId) {
 export const commandCenterFeedbackCases = [
   {
     id: "FB-1",
-    name: "点「新建任务」落到会话页签的发起框（什么都不选）；点列表里刚才那个任务回得去；从发起框进表单再取消，回到发起框",
-    feature: "新建任务 / 任务列表（公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条「可以通过会话直接发起任务」）",
-    steps: "进指挥台 → 点列表里第一个任务（看板）→ 点左栏「新建任务」→ 看右栏 → 再点列表里刚才那个任务 → 再点「新建任务」→ 点「填写表单新建」→ 点「取消」",
-    expect: "点「新建任务」后：落回会话页签、列表里没有选中的行，右栏是「直接说一句话发起任务」的发起框；点刚才那个任务回到它的会话页签（列表里它选中）；发起框 → 表单 → 取消后回到发起框",
+    name: "点「新建任务」落到会话页签的新会话页（什么都不选）；点列表里刚才那个任务回得去；切到看板是新建表单，取消回新会话页",
+    feature: "新建任务 / 任务列表（公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条「可以通过会话直接发起任务」+ 第八轮反馈第 4 条）",
+    steps: "进指挥台 → 点列表里第一个任务（看板）→ 点左栏「新建任务」→ 看右栏 → 再点列表里刚才那个任务 → 再点「新建任务」→ 点页签「看板」→ 点「取消」",
+    expect: "点「新建任务」后：落回会话页签、列表里没有选中的行，右栏是常规新会话页（发起页）；点刚才那个任务回到它（列表里它选中）；新会话页 → 切「看板」→ 新建任务表单 → 取消后回到新会话页（会话页签）",
     needs: "none",
-    // 判别线：点「新建任务」直接开了表单 / 还停在看板 / 列表里原来那行还高亮 / 点原任务回不去 / 取消表单后不是发起框 —— 会红
+    // 半路失败时表单可能开着（草稿在页面内存里，只有「取消」和建成功才清）：经界面看一眼，有填的字就点「取消」。
+    restore: (ctx) => clearFormDraftViaCancel(ctx),
+    // 判别线：点「新建任务」直接开了表单 / 还停在看板 / 列表里原来那行还高亮 / 点原任务回不去 / 看板页签里不是表单 / 取消表单后不是新会话页 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
       if (!tasks.length) ctx.skip("档案里没有任务，没法点");
@@ -184,28 +186,26 @@ export const commandCenterFeedbackCases = [
 
       // 照真人那样直接点左栏的「新建任务」（不经 openCreateForm——它会先绕去会话工作区再回来，
       // 指挥台页重挂载、选中态清零，测的就不是「同一个页面里点了新建再点回去」）。
-      const start = ccPage(ctx).locator("[data-command-center-start]");
-      const viaForm = start.getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ });
       await newTaskButton(ctx).click();
-      await expect(start).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
       await expect(taskDetail(ctx, id)).toHaveCount(0);
       await expect(taskRow(ctx, id)).not.toHaveAttribute("data-selected", "true");
       await expect(ctx.page.locator('[data-task-view="board"]')).toHaveCount(0);
-      await ctx.shot("FB1-新建任务落到发起框");
+      await ctx.shot("FB1-新建任务落到新会话页");
       await taskRow(ctx, id).click();
-      await expect(start).toHaveCount(0, { timeout: 5000 });
+      await expect(startPage(ctx)).toHaveCount(0, { timeout: 5000 });
       await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 5000 });
       await expect(taskRow(ctx, id)).toHaveAttribute("data-selected", "true");
       await ctx.shot("FB1-点原任务后回到它");
 
       await newTaskButton(ctx).click();
-      await expect(start).toBeVisible({ timeout: 8000 });
-      await viaForm.click();
-      await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      await openFormFromStarter(ctx);
+      await ctx.shot("FB1-切到看板是新建表单");
       await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
       await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
-      await expect(start).toBeVisible({ timeout: 5000 });
-      return { 任务: id.slice(0, 8), 点新建任务后: "会话页签的发起框，什么都不选", 点原任务后: "回到它的会话页签", 取消新建后: "回到发起框" };
+      await expect(startPage(ctx)).toBeVisible({ timeout: 5000 });
+      return { 任务: id.slice(0, 8), 点新建任务后: "会话页签的新会话页，什么都不选", 点原任务后: "回到它", 看板页签: "新建任务表单；取消回新会话页" };
     },
   },
   {
@@ -525,7 +525,7 @@ export const commandCenterFeedbackCases = [
     name: "进指挥台落在哪：有需要你处理的任务落它；没有就落上次看过的；都没看过落最近有动静的",
     feature: "左栏入口 / 指挥台默认落点（公司实测反馈第 11 条，CC-H4）",
     steps: "进指挥台 → 问后端「哪些任务需要你处理」→ 点列表里一个任务 → 点左栏「会话工作区」→ 点左栏「任务指挥台」→ 看右栏是谁；档案里没有需要你处理的任务时，再整页刷新后点「任务指挥台」看落在哪",
-    expect: "有需要你处理的任务 → 落第一个；没有 → 落在刚才点过的那个任务；刷新之后（这次运行还没看过任何任务）→ 落在最近有动静的那个任务；右栏都是任务详情，不是「从左侧选择一个任务」",
+    expect: "有需要你处理的任务 → 落第一个；没有 → 落在刚才点过的那个任务；刷新之后（这次运行还没看过任何任务）→ 落在最近有动静的那个任务；右栏都是任务详情，不是「正在新建」的新会话页",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -539,7 +539,8 @@ export const commandCenterFeedbackCases = [
         await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 10000 });
         await expect(taskRow(ctx, id)).toHaveAttribute("data-selected", "true");
         if ((await selectedId()) !== id) throw new Error(`${what}：列表里选中的是 ${await selectedId()}，应为 ${id}`);
-        await expect(ccPage(ctx).getByText(/从左侧选择一个任务|Select a task from the left/)).toHaveCount(0);
+        // 落在一个任务上：不是「正在新建」的样子（第八轮反馈起没选任务 = 新建：会话页签是新会话页）。
+        await expect(ccPage(ctx).locator("[data-command-center-start]")).toHaveCount(0);
       };
 
       // 1）点一个不需要你处理的任务（记住它），回会话工作区，再从左栏入口进来。

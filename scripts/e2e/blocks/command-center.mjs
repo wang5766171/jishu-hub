@@ -121,6 +121,27 @@ export async function showChat(ctx) {
   await expect(chat).toBeVisible({ timeout: 8000 });
 }
 /**
+ * 没选任务时「会话」页签里那一屏：常规新会话页（发起页，v0.10.0 需求2 装包后第八轮反馈第 3 条——用户：「直接用
+ * 如图3所示的新会话页面不就行了吗，相当于图3页面进行适配」）。标题在，就说明那一屏挂出来了。
+ */
+export const startPage = (ctx) => ccPage(ctx).locator("[data-command-center-start] [data-start-composer-heading]");
+/** 没选任务时切页签（第八轮反馈第 4 条：两个页签各是「新建」的一副样子）——没有任务视图可等，等的是那一副样子。 */
+export async function showBoardOfNew(ctx) {
+  await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: /^(看板|Board)$/ }).click();
+  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+}
+export async function showChatOfNew(ctx) {
+  await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: /^(会话|Chat)$/ }).click();
+  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+}
+/** 发起页的根（常规新会话页那一屏）：里面就是常规输入框（textarea、「+」、模型菜单、底行）。 */
+export const starter = (ctx) => ccPage(ctx).locator("[data-command-center-start]");
+export const starterInput = (ctx) => starter(ctx).locator("textarea").first();
+/** 「会话」页签的外壳（选中任务后才有）：校验落点用——落点必须是这个任务的会话页签。 */
+export const chatView = (ctx, id) => ccPage(ctx).locator(`[data-task-view="chat"][data-task-id="${id}"]`);
+/** 够宽的窗口（量宽度上限、宽屏下的版式用）。用完调回 DEFAULT_VIEWPORT。 */
+export const WIDE_VIEWPORT = { width: 2400, height: 900 };
+/**
  * 在左栏选中一个任务，并落在它的看板上。装包后第七轮反馈第 1 条起进任务默认在「会话」页签——
  * 这里顺手切到看板：老用例都是看着看板写的。要测「进来默认落在哪」的用例不调它，自己点行（`taskRow`）。
  */
@@ -137,11 +158,10 @@ async function twoStep(scope, name) {
 export async function openCreateForm(ctx) {
   await openCommand(ctx);
   await newTaskButton(ctx).click();
-  // 左栏「新建任务」先给会话页签里「直接说一句话发起任务」的发起框（装包后第七轮反馈第 1 条）；表单从
-  // 发起框里的「填写表单新建」进。
-  await expect(ccPage(ctx).locator("[data-command-center-start]")).toBeVisible({ timeout: 8000 });
-  await ccPage(ctx).locator("[data-command-center-start]").getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).click();
-  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+  // 左栏「新建任务」什么都不选、落回会话页签——那里是常规新会话页（发起页，装包后第七轮反馈第 1 条）；表单在
+  // 「看板」页签里：没选任务时切过去就是（第八轮反馈第 4 条）。
+  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  await showBoardOfNew(ctx);
 }
 /** 新建表单里某一组选择器的触发件（v0.10.0 公司实测反馈轮第 3 条：分派者 / 执行者 × 智能体 / 模型，按钮 + 弹层）。 */
 export const pickerTrigger = (ctx, role, kind) => ccPage(ctx).locator(`[data-role-picker="${role}"] [data-picker="${role}-${kind}"]`);
@@ -207,6 +227,9 @@ export async function createTask(
     executorAgent = "jishu-self",
   },
 ) {
+  // 经表单建任务成功，产品同样会把选的两组记成「上次选的」：先记下现在的值，收尾（ccRestore）写回
+  //（二轮评审 R2-B P2-9：以前只有发起页那条路记了）。
+  await rememberLastSelection(ctx);
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await openCreateForm(ctx);
   await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
@@ -410,6 +433,7 @@ export async function ccRestore(ctx) {
     }
   }
   ctx.state.ccProjects = [];
+  await restoreLastSelection(ctx, notes, bad);
   if (bad.length) throw new Error(bad.join("；"));
   return { 还原: notes.join("；") || "任务都已删除，没有要还原的" };
 }
@@ -463,6 +487,60 @@ const setSettings = setCommandCenterSettings;
 async function saveSettingsForRestore(ctx) {
   ctx.state.ccSettings ??= await storedSettings(ctx);
   return getSettings(ctx);
+}
+/**
+ * 一句话发起的任务跟着卡的「自动执行」默认值走：先把卡弄成不勾（方案出来停在待确认，省模型、也不会真去执行）。
+ * 运行前的设置记进 ctx.state.ccSettings，ccRestore 原样调回。
+ */
+export async function ensureNotAutoRun(ctx) {
+  const settings = await getSettings(ctx);
+  if (!settings.autoRunDefault) return "卡的「自动执行」默认没勾";
+  await saveSettingsForRestore(ctx);
+  const modal = await openSettings(ctx);
+  await modal.locator('[data-config-field="autoRunDefault"] [role="switch"]').setChecked(false);
+  await saveCardAndClose(ctx, modal);
+  return "把卡的「自动执行」默认临时改成没勾（用例收尾调回）";
+}
+
+// ── 「上次建任务选的智能体和模型」──
+/** 产品把它记在本机存储的这一个键里（`features/command-center/last-selection.ts`）：发起页 / 新建表单默认带出它。 */
+const LAST_SELECTION_KEY = "jishu-hub.command-center.last-selection.v1";
+/**
+ * 在发起页 / 表单上换智能体、换模型的用例动手前调一次：记下它现在的值（一轮里只记第一次），ccRestore 收尾时写回——
+ * 不然建完一次任务，测试选的那组就成了以后的默认值。读、写都只碰这一个键，写回后读回核对。
+ */
+export async function rememberLastSelection(ctx) {
+  if (ctx.state.lastSelection !== undefined) return;
+  ctx.state.lastSelection = await ctx.page.evaluate((key) => window.localStorage.getItem(key), LAST_SELECTION_KEY);
+}
+async function restoreLastSelection(ctx, notes, bad) {
+  if (ctx.state.lastSelection === undefined) return;
+  const original = ctx.state.lastSelection;
+  delete ctx.state.lastSelection;
+  try {
+    await ctx.page.evaluate(
+      ({ key, value }) => (value === null ? window.localStorage.removeItem(key) : window.localStorage.setItem(key, value)),
+      { key: LAST_SELECTION_KEY, value: original },
+    );
+    const now = await ctx.page.evaluate((key) => window.localStorage.getItem(key), LAST_SELECTION_KEY);
+    if (now !== original) throw new Error(`读回的是 ${String(now).slice(0, 80)}，应为 ${String(original).slice(0, 80)}`);
+    notes.push("「上次选的」已写回");
+  } catch (e) {
+    bad.push(`「上次选的」没写回：${firstLine(e)}`);
+  }
+}
+
+/**
+ * 用表单的界面用例的收尾：表单草稿在页面内存里（只有「取消」和建成功才清），用例半路失败会把它留给同一轮里
+ * 后面开表单的用例。这里经界面看一眼：表单里有内容就点「取消」，干净的不动。
+ */
+export async function clearFormDraftViaCancel(ctx) {
+  await openCreateForm(ctx);
+  const typed = async (id) => ((await ctx.page.locator(`#${id}`).inputValue()) || "").trim();
+  if (!(await typed("command-center-create-goal")) && !(await typed("command-center-create-acceptance"))) return null;
+  await ccPage(ctx).locator('[data-create-layout="create-task"]').getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  return { 表单草稿: "上一个用例留下了一份，已点「取消」清掉" };
 }
 
 // ── 一次性项目（真实命令登记，要模型） ──
@@ -764,8 +842,8 @@ export const commandCenterCases = [
     id: "CC-1",
     name: "顶级入口",
     feature: "左栏「任务指挥台」入口 / 列表分组 / 右栏只在有事时出现",
-    steps: "（记下此刻是否停在项目上）→ 点左栏「任务指挥台」→ 看页面布局（左栏名称行与任务列表 + 右栏任务详情或空态引导 + 最右「需要你处理」栏）→ 点左栏「会话工作区」",
-    expect: "不需先选项目即可进入；左栏任务列表 + 右栏任务详情（或空态引导）齐备，列表按「需要你处理 / 进行中 / 已结束」分组、空组不显示；最右「需要你处理」栏仅在有需要人决定的事时出现；点「会话工作区」回到会话",
+    steps: "（记下此刻是否停在项目上）→ 点左栏「任务指挥台」→ 看页面布局（左栏名称行与任务列表 + 右栏任务详情，没有任务时是新会话页 + 最右「需要你处理」栏）→ 点左栏「会话工作区」",
+    expect: "不需先选项目即可进入；左栏任务列表 + 右栏任务详情（没有任务时是新会话页）齐备，列表按「需要你处理 / 进行中 / 已结束」分组、空组不显示；最右「需要你处理」栏仅在有需要人决定的事时出现；点「会话工作区」回到会话",
     needs: "none",
     // 判别线：没有项目时进不去 / 页面签名或左栏缺失 / 名称行不对 / 分组顺序不对或出现空组 / 行数与清单不符 / 不需要人处理时右栏出现了、需要时右栏没出现 / 回不到工作区 —— 会红
     run: async (ctx) => {
@@ -784,7 +862,7 @@ export const commandCenterCases = [
         const firstId = await firstRow.getAttribute("data-task-id");
         await firstRow.click();
         await expect(taskDetail(ctx, firstId)).toBeVisible({ timeout: 10000 });
-      } else await expect(ccPage(ctx)).toContainText("还没有任务");
+      } else await expect(startPage(ctx)).toBeVisible({ timeout: 10000 });
       // 分组：需要你处理 → 进行中 → 已结束，空组不出现，每个任务落在它的组里
       const groupOf = (t) => (t.status === "attention" ? "attention" : ENDED.includes(t.status) ? "ended" : "running");
       const expected = ["attention", "running", "ended"].filter((g) => tasks.some((t) => groupOf(t) === g));
@@ -1266,33 +1344,36 @@ export const commandCenterCases = [
   },
   {
     id: "CF-7",
-    name: "空态与「新建第一个任务」",
+    name: "没有任务时的两个页签：新会话页与新建表单",
     feature: "没有任务时左右两栏的样子",
-    steps: "进任务视图（档案里没有任务时）→ 看左栏列表与右栏（会话页签是一句话发起框）→ 切到看板 → 点右栏「新建第一个任务」→ 回到会话页签的发起框 → 点「填写表单新建」→ 看表单 → 取消",
-    expect: "左栏列表写「暂无任务」；默认的「会话」页签里右栏是一句话发起框；看板页签里是引导与「新建第一个任务」；点它回到会话页签的发起框（和左栏「新建任务」同一条路）；从「填写表单新建」进表单；取消后回到发起框",
+    steps: "进任务视图（档案里没有任务时）→ 看左栏列表与「会话」页签 → 切到看板页签 → 填两个字 → 切回会话 → 再切到看板 → 点「取消」",
+    expect: "左栏列表写「暂无任务」；默认的「会话」页签里是常规新会话页（发起页）；看板页签里直接是新建任务表单（没有「还没有任务」的引导，也没有「新建第一个任务」）；切走再切回表单里填的还在；取消回新会话页",
     needs: "none",
-    // 判别线：空态文案不对 / 「新建第一个任务」点了没回到发起框 / 表单打不开 / 取消后回不到发起框 —— 会红（档案里有任务时如实跳过）
+    // 半路失败时表单里会留着填的字（草稿在页面内存里，只有「取消」和建成功才清）：经界面看一眼，有就点「取消」。
+    restore: (ctx) => clearFormDraftViaCancel(ctx),
+    // 判别线：空态文案不对 / 看板页签里不是表单（还有引导） / 切页签后草稿丢了 / 取消后回不到新会话页 —— 会红（档案里有任务时如实跳过）
     run: async (ctx) => {
       await openCommand(ctx);
       const tasks = await listTasks(ctx);
-      if (tasks.length) ctx.skip(`档案里有 ${tasks.length} 个任务：空态的前提不成立`);
+      if (tasks.length) ctx.skip(`档案里有 ${tasks.length} 个任务：没有任务的前提不成立`);
       await expect(taskNav(ctx)).toContainText("暂无任务");
-      // 装包后第七轮反馈第 1 条：默认在「会话」页签，没选任务时右栏是一句话发起框；引导在看板页签上。
-      const start = ccPage(ctx).locator("[data-command-center-start]");
-      await expect(start).toBeVisible();
-      await showBoard(ctx);
-      const empty = ccPage(ctx).locator("[data-command-center-empty]");
-      await expect(empty).toContainText("还没有任务");
-      await ctx.shot("CF7-空态");
-      await empty.getByRole("button", { name: /^(新建第一个任务|Create your first task)$/ }).click();
-      // 和左栏「新建任务」是同一条路：先回到一句话发起框；表单从「填写表单新建」进。
-      await expect(start).toBeVisible({ timeout: 8000 });
-      await start.getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ }).click();
-      await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+      // 装包后第七轮反馈第 1 条 + 第八轮反馈第 3 / 4 条：没有任务 = 正在新建——会话页签是新会话页，看板页签是表单。
+      await expect(startPage(ctx)).toBeVisible();
+      await ctx.shot("CF7-没有任务-会话页签");
+      await showBoardOfNew(ctx);
+      await expect(ccPage(ctx)).not.toContainText(/还没有任务/);
+      await expect(ccPage(ctx).getByRole("button", { name: /^(新建第一个任务|Create your first task)$/ })).toHaveCount(0);
+      await ctx.shot("CF7-没有任务-看板页签");
+      await ctx.page.locator("#command-center-create-goal").fill("第一个任务（e2e）");
+      await showChatOfNew(ctx);
+      await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0);
+      await showBoardOfNew(ctx);
+      await expect(ctx.page.locator("#command-center-create-goal")).toHaveValue("第一个任务（e2e）");
       await ctx.page.getByRole("button", { name: /^(取消|Cancel)$/ }).click();
-      await expect(start).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      await ctx.shot("CF7-取消后回新会话页");
       await ccSessionsEntry(ctx).click();
-      return { 空态: "左栏「暂无任务」，看板页签里是引导", 新建第一个任务: "回到会话页签的发起框；表单从「填写表单新建」进，取消回发起框" };
+      return { 没有任务: "左栏「暂无任务」；会话页签是新会话页、看板页签直接是新建表单", 切页签: "表单里填的还在", 取消: "回新会话页" };
     },
   },
   {
