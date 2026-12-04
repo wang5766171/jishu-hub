@@ -351,6 +351,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_interrupt_step",
       // v0.10.0 公司实测反馈轮装包后第二轮：右栏「会话」页签用常规会话页看分派者的会话。
       "command_center_lead_session",
+      // v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页就是常规会话页，任务还没建时问分派者的会话在哪个目录。
+      "command_center_lead_workspace",
       "command_center_list_tasks",
       // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
       "command_center_plan_turn_title",
@@ -400,7 +402,16 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
     }
     const open = rest.match(/^\s*,\s*\{/);
     if (!open) return [];
-    return literalFields(rest.slice(open[0].length));
+    const body = rest.slice(open[0].length);
+    // 字面量开头先展开另一个入参构造函数的返回值（`{ ...createTaskArgs(input), firstMessage }`，装包后第八轮
+    // 反馈第 3 条：从会话发起 = 表单那一份入参 + 第一句话）：被展开的键也算进来，和 Rust 的形参逐个对上。
+    const spread = body.match(/^\s*\.\.\.(\w+)\(\w+\)\s*,?/);
+    if (!spread) return literalFields(body);
+    const fn = new RegExp(`function ${spread[1]}\\([^)]*\\)\\s*\\{\\s*return\\s*\\{([\\s\\S]*?)\\n\\s*\\};`).exec(
+      commandCenterApiTs,
+    );
+    if (!fn) throw new Error(`api.ts 里找不到入参构造函数 ${spread[1]} 的返回对象`);
+    return [...literalFields(fn[1]), ...literalFields(body.slice(spread[0].length))];
   }
 
   /** Rust 命令的业务形参名（去掉框架注入的 app / cc），转成 camelCase。 */

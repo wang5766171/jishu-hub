@@ -36,7 +36,7 @@ try {
 
 let mode: CenterViewMode = "chat";
 let snapshot: TaskBarSnapshot | null = null;
-/** 这次打开里进入过的任务。换了一个任务才回会话；同一个任务再选一次（关掉表单、再点同一行）不动当前页签。 */
+/** 这次打开里进入过的任务。换了一个任务才回会话；同一个任务再选一次（比如在列表里再点同一行）不动当前页签。 */
 let enteredTask: string | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());

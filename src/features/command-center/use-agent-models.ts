@@ -22,21 +22,28 @@ export interface AgentModels {
   /** 选中的那一项（「服务商/模型名」）；没有候选时为空串。 */
   value: string;
   setValue: (value: string) => void;
+  /** `value` 是不是人亲手选的：是 → 选的那一项；null → 按规则算出来的默认值（新建任务表单的草稿只记人选过的，
+   *  见 `create-task-form.tsx`）。 */
+  chosen: string | null;
 }
 
 export function useAgentModels(agentId: string | null, initial = ""): AgentModels {
   const [options, setOptions] = useState<ModelPickerOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [value, setValueState] = useState("");
-  const runRef = useRef(0);
-  // 人亲手选的那一项（null = 还没选过，现在的值是按规则算出来的默认值）。
+  // 人亲手选的那一项（null = 还没选过，现在的值是按规则算出来的默认值）。外面要读它（草稿只记人选过的），
+  // 所以放在状态里；候选到手那一刻在更新函数里读的用 ref（同一个值的影子）。
+  const [chosen, setChosen] = useState<string | null>(null);
   const chosenRef = useRef<string | null>(null);
+  chosenRef.current = chosen;
+  const runRef = useRef(0);
   // 上次选的只在候选到手那一刻用一次；它变了不重读候选。
   const initialRef = useRef(initial);
   initialRef.current = initial;
 
   const setValue = useCallback((next: string) => {
     chosenRef.current = next;
+    setChosen(next);
     setValueState(next);
   }, []);
 
@@ -45,6 +52,7 @@ export function useAgentModels(agentId: string | null, initial = ""): AgentModel
     if (!agentId) {
       setOptions([]);
       setValueState("");
+      setChosen(null);
       setLoading(false);
       return;
     }
@@ -58,10 +66,16 @@ export function useAgentModels(agentId: string | null, initial = ""): AgentModel
         if (run !== runRef.current) return;
         setOptions(list);
         const activeValue = active ? `${active.provider}/${active.model}` : null;
+        const offered = (candidate: string | null): candidate is string =>
+          candidate !== null && candidate !== "" && list.some((option) => option.value === candidate);
+        // 人亲手选的那一项，换了智能体之后这边没有：就不算「选过」了——现在的值是按规则带出来的
+        //（不算清掉的话，表单草稿会把它记成人选的）。
+        if (!offered(chosenRef.current)) {
+          chosenRef.current = null;
+          setChosen(null);
+        }
         setValueState(() => {
           if (list.length === 0) return "";
-          const offered = (candidate: string | null): candidate is string =>
-            candidate !== null && candidate !== "" && list.some((option) => option.value === candidate);
           // 人亲手选过的模型在这边也有：保留。
           const chosen = chosenRef.current;
           if (offered(chosen)) return chosen;
@@ -76,11 +90,12 @@ export function useAgentModels(agentId: string | null, initial = ""): AgentModel
         devLog("ipc", "[command-center] model options failed", { error: String(e) });
         setOptions([]);
         setValueState("");
+        setChosen(null);
       })
       .finally(() => {
         if (run === runRef.current) setLoading(false);
       });
   }, [agentId]);
 
-  return { options, loading, value, setValue };
+  return { options, loading, value, setValue, chosen };
 }

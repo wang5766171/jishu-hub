@@ -761,6 +761,8 @@ pub fn run() {
             commands::command_center::command_center_interrupt_step,
             commands::command_center::command_center_advance_step,
             commands::command_center::command_center_lead_session,
+            // v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页是常规会话页的输入框——任务还没建时要知道分派者会话在哪个目录。
+            commands::command_center::command_center_lead_workspace,
             // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
             commands::command_center::command_center_plan_turn_title,
             commands::command_center::command_center_artifacts,

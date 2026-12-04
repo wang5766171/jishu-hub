@@ -40,6 +40,11 @@ vi.mock("@/agents", () => ({
 vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
+// 没选任务时会话页签里是常规新会话页（发起页）：换成只照发起适配画的替身（command-center-start.test 里有发起页自己的用例）。
+vi.mock("@/pages/chat-page", async () => {
+  const { ChatPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
+  return { ChatPage: ChatPageStub };
+});
 
 const CONFIRM = "再点一次确认";
 const MINUTE = 60_000;
@@ -558,7 +563,7 @@ describe("R4 列表分组与删除任务", () => {
     });
   });
 
-  it("删除最后一个任务：回到空态", async () => {
+  it("删除最后一个任务：右栏换成新建任务表单（没有任务可选 = 正在新建）", async () => {
     const done = makeTask({ id: "task-1", title: "做完的", status: "done" });
     installBackend(invokeMock, { tasks: [done], details: { "task-1": detailOf(done, []) } });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
@@ -566,9 +571,8 @@ describe("R4 列表分组与删除任务", () => {
     await screen.findByText("执行智能体");
     fireEvent.click(screen.getByRole("button", { name: "删除任务" }));
     fireEvent.click(screen.getByRole("button", { name: CONFIRM }));
-    // 没有任务了：右栏换成引导（「还没有任务」），左栏列表写「暂无任务」；被删任务的详情不再显示。
-    await screen.findByText(/还没有任务/);
-    // 详情页不再写任务标题：被删任务的看板也不在了。
+    // 没有任务了：在看板上删的、页签不动，右栏就是新建任务表单；左栏列表写「暂无任务」；被删任务的详情不再显示。
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
     expect(document.querySelector('[data-task-id="task-1"]')).toBeNull();
     expect(screen.getByText("暂无任务")).toBeInTheDocument();
     await act(async () => {

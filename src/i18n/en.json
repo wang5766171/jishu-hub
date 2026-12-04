@@ -347,6 +347,7 @@
     "slashNeedSession": "Use this command in an existing session.",
     "slashNoMatch": "No matching command",
     "slashUnavailable": "This command can't be used right now.",
+    "startExtensionCommandBlocked": "Extension commands can't be used to start a task: write what to do as a sentence.",
     "sendFailed": "Send failed",
     "usageContextUsed": "Context {{percent}}% used",
     "usageWatermarkDetail": "{{used}} / {{total}} tokens used",
@@ -2100,24 +2101,14 @@
       "involvesMany": "Involves: {{first}} and {{count}} projects in total",
       "batches": "{{count}} batches"
     },
-    "main": {
-      "emptyTitle": "No tasks yet",
-      "emptyBody": "Hand the dispatcher something to get done. It breaks the work into steps, assigns them to executors and reports back.",
-      "emptyAction": "Create your first task"
-    },
     "start": {
       "title": "What do you want done? Just say it",
-      "hint": "One sentence is one task: the lead agent confirms the acceptance criteria with you first, then draws up the plan.",
       "placeholder": "e.g. Add a captcha to the login page, with tests",
-      "aria": "What to get done",
-      "send": "Send",
-      "viaForm": "Use the form instead",
       "noAgent": "No agent can run tasks yet: install or enable one in Settings first.",
-      "skipAcceptance": "Skip acceptance criteria",
-      "skipAcceptanceText": "Leave the acceptance criteria blank and draw up the plan."
+      "needGoal": "Write a sentence about what to do before starting a task.",
+      "notReady": "Still getting the agents and models ready for starting a task. Try again in a moment."
     },
     "detail": {
-      "selectHint": "Select a task on the left to see its progress, or click \"New task\".",
       "settings": "Task settings",
       "goal": "What to get done",
       "acceptance": "Acceptance criteria",

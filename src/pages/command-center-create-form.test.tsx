@@ -13,6 +13,8 @@ import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/buil
 import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleAgents, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
 import { closePickers, openPicker, pick, pickerTrigger, pickerValue } from "@/features/command-center/__fixtures__/picker-helpers";
+import { readCreateTaskDraft } from "@/features/command-center/create-task-draft";
+import { writeLastSelection } from "@/features/command-center/last-selection";
 
 const { invokeMock, agentState } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -30,6 +32,11 @@ vi.mock("@/agents", () => ({
 vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
+// 左栏「新建任务」先到会话页签的常规新会话页（发起页）：换成只照发起适配画的替身，这里只看表单。
+vi.mock("@/pages/chat-page", async () => {
+  const { ChatPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
+  return { ChatPage: ChatPageStub };
+});
 
 // 用例末尾让点击触发的动作（异步）在 act 作用域里落定，避免状态更新落在 act 之外。
 const settle = async () => {
@@ -547,6 +554,87 @@ describe("新建任务表单", () => {
     await settle();
   });
 
+  it("草稿只记人动过的：选了分派者、写了目标，切走再回来——分派者还是选的那个、目标还在；没选过的模型和执行者按规则重新带", async () => {
+    backend({
+      modelOptions: { "jishu-self": sampleModelOptions(), "claude_code": sampleModelOptions() },
+    });
+    await openForm();
+    pick("dispatcher", "agent", "claude_code");
+    await waitFor(() => expect(pickerTrigger("dispatcher", "model")).not.toBeDisabled());
+    fillGoal("做到一半的事");
+    await settle();
+    // 草稿里：目标和人选的分派者在；按规则带出来的默认值（分派模型、执行者）不在。
+    expect(readCreateTaskDraft()).toMatchObject({
+      goal: "做到一半的事",
+      dispatcherAgentId: "claude_code",
+      dispatcherModelValue: "",
+      executorAgentId: null,
+      executorModelValue: "",
+    });
+    cleanup();
+
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    await openCreateFormUi();
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toHaveValue("做到一半的事");
+    await waitFor(() => expect(pickerValue("dispatcher", "model")).toBe("zhipu/glm-5.3"));
+    expect(pickerValue("dispatcher", "agent")).toBe("claude_code");
+    expect(pickerValue("executor", "agent")).toBe("jishu-self");
+    await settle();
+  });
+
+  it("只是进过一次表单、什么都没动：切走再回来，分派者和模型跟着「上次选的」重新带（不被没动过的默认值定住）", async () => {
+    await openForm();
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+    await settle();
+    cleanup();
+
+    // 期间在发起页建了一个任务，「上次选的」换了。（这里不再重装后端——重装会把草稿清掉，这条用例就没东西可测了。）
+    writeLastSelection({
+      dispatcher: { agentId: "claude_code", modelValue: "zhipu/flash" },
+      executor: { agentId: "jishu-self", modelValue: "zhipu/glm-5.3" },
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    await openCreateFormUi();
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    await waitFor(() => {
+      expect(pickerValue("dispatcher", "agent")).toBe("claude_code");
+      expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
+    });
+    expect(screen.getByRole("textbox", { name: "要做成什么" })).toHaveValue("");
+    await settle();
+  });
+
+  it("模型候选还在读的时候不能提交：「开始任务」灰着、提交表单也不发请求（不然模型两项会按空下发，和读完之后显示的不一样）；读完照常", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    backend();
+    const installed = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_model_picker_options") await gate;
+      return installed(cmd, args);
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    await openCreateFormUi();
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    // 智能体清单到了、两组模型候选还在读：能填目标，不能提交。
+    await waitFor(() => expect(pickerTrigger("dispatcher", "model")).toBeDisabled());
+    fillGoal("做点事");
+    const start = screen.getByRole("button", { name: "开始任务" });
+    expect(start).toBeDisabled();
+    fireEvent.submit(screen.getByRole("textbox", { name: "要做成什么" }).closest("form")!);
+    expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    fireEvent.click(start);
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+    await settle();
+  });
+
   it("全程只读模型候选：绝不调用 set_active / session_model_set", async () => {
     backend({
       modelOptions: {
@@ -564,6 +652,8 @@ describe("新建任务表单", () => {
       pick("dispatcher", "model", "zhipu/flash");
       pick("executor", "agent", agent);
     }
+    // 最后一次换智能体之后模型候选要重读：读完「开始任务」才可点。
+    await waitFor(() => expect(screen.getByRole("button", { name: "开始任务" })).not.toBeDisabled());
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
     await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
 

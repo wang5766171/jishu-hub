@@ -1,90 +1,281 @@
 /**
- * 在会话里直接发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户原话：「进入任务控制台，默认改为进入
- * 会话tab，可以通过会话直接发起任务」；裁决：「是取默认值，只是现在任务发起有做什么和验收标准，如果用户的
- * 会话中提炼不出验收标准，agent需要问一下用户，用户可以让选择不填」）。
+ * 在会话里直接发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户原话：「进入任务控制台，默认改为进入会话tab，
+ * 可以通过会话直接发起任务」；裁决：「是取默认值，只是现在任务发起有做什么和验收标准……」）。
  *
- * 「会话」页签里没选任务时显示：一句话输入框。发出去 = 按新建任务的默认值建一个任务（`useCreateTaskDefaults`），
- * 那句话同时是任务目标和主智能体会话的第一句；接着页面落到这个任务的会话上——主智能体先和用户确认
- * 验收标准（提炼不出来就问一次，用户可以不填），再出方案。想要项目范围之类的可选项，走下面的「填写表单」。
+ * 第八轮反馈第 3 条（用户：「如图2，新任务，会话界面，为何新做一个，直接用如图3所示的新会话页面不就行了吗，相当于
+ * 图3页面进行适配，图3选择的智能体和模型就是分派智能体，将审批方式换到+号旁边这个完全访问，也就是任务会话这里
+ * 不选工具权限了，这里选审批方式。+号的功能保留，发起任务也可以添加一些技能、扩展等」）：这一页**就是常规
+ * 新会话页**——再挂一个常规会话页（和分派者会话页签同一个件），把「新会话」那一屏的几处交给发起适配
+ * （`startAdapter`，见 features/chat-core/start-composer-adapter.ts）：
+ * - 智能体、模型 = 分派者与分派模型（底行的智能体切换器、右下的模型菜单；选的只属于这一次发起，不写聊天用的全局默认）；
+ * - 「+」右边的胶囊 = 审批方式（这里不选工具权限）；
+ * - 底行的「项目」= 项目范围（不限，或者选一个）；
+ * - 发送 = 按其余默认值建任务，那句话（连同附件、点名的技能）原样发给主智能体，接着落到新任务的会话上。
+ * 「+」（附件 / 技能 / MCP / 扩展）、推荐条、草稿、回车发送都是常规会话页自己的，这里不另画。
+ *
+ * 数据层面的区分同分派者会话页（lead-conversation.tsx）：会话跑在 hub 自己的目录下，任务还没建时目录问后端要。
  */
-import { useState, type FormEvent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, ClipboardList } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { useActionState } from "../use-action-state";
+import { ArrowLeftRight, Check, FolderOpen, ShieldCheck } from "lucide-react";
+import { ChatPage } from "@/pages/chat-page";
+import { AgentContext } from "@/agents/AgentContext";
+import { AgentSwitcher } from "@/agents/AgentSwitcher";
+import { CapabilitySet } from "@/agents/types";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { COMPOSER_FOOTER_TRIGGER_CLASS, ComposerContextFooter, ComposerFooterItem } from "@/components/sessions/composer-context-footer";
+import { userFacingError } from "@/lib/user-facing-error";
+import type { Project } from "@/types";
+import type { StartComposerAdapter, StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
+import { clearCreateTaskDraft } from "../create-task-draft";
+import { getLeadWorkspace } from "../api";
+import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER } from "../labels";
+import type { LeadWorkspace, Tier } from "../types";
 import { useCommandCenter } from "../use-command-center";
-import { useCreateTaskDefaults } from "../use-create-task-defaults";
+import { useTaskStartPicks } from "../use-task-start-picks";
 import { InlineNotice } from "./inline-notice";
 
-/** 输入框的写法和会话页的输入框同一套类名（多行、回车发送、Shift+回车换行）。 */
-const TEXTAREA_CLASS =
-  "max-h-40 min-h-[2.75rem] w-full resize-none bg-transparent px-1 py-2 text-sm outline-none placeholder:text-muted-foreground disabled:opacity-50";
+// 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
+// 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑。发起页没有别的会话可去，都是空操作。
+const NO_REFRESH = async () => 0;
+const NO_NAMES = async () => ({}) as Record<string, string>;
+const NO_SWITCH = () => {};
+
+/** 底行的「项目范围」：不限，或者选一个项目。样子和常规那一行的项目一致（图标 + 当前值 + 小圆钮）。 */
+function ScopePicker({ value, onChange }: { value: string | null; onChange: (path: string | null) => void }) {
+  const { t } = useTranslation();
+  const cc = useCommandCenter();
+  const [open, setOpen] = useState(false);
+  const caption = t("commandCenter.create.scope");
+  const unlimited = t("commandCenter.detail.scopeUnlimited");
+  const current = value === null ? unlimited : (cc.projectLabel(value) ?? value);
+  const options = [
+    { value: "", label: unlimited, title: t("commandCenter.create.scopeHint") },
+    ...cc.projects.map((project) => ({
+      value: project.path,
+      label: project.display_name || project.name,
+      title: project.path,
+    })),
+  ];
+  return (
+    <ComposerFooterItem
+      item="scope"
+      mono={false}
+      icon={<FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />}
+      label={`${caption}：${current}`}
+      labelTitle={value ?? options[0]?.title}
+      trigger={
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={caption}
+              title={caption}
+              data-picker="scope"
+              data-value={value ?? ""}
+              className={COMPOSER_FOOTER_TRIGGER_CLASS}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" side="top" className="w-64 p-1.5">
+            <div role="listbox" aria-label={caption} className="max-h-64 overflow-y-auto">
+              {options.map((option) => {
+                const selected = (option.value || null) === value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    data-option={option.value}
+                    title={option.title}
+                    onClick={() => {
+                      onChange(option.value || null);
+                      setOpen(false);
+                    }}
+                    className={`flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs transition-fast hover:bg-accent/60 ${
+                      selected ? "font-medium text-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                      {selected ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-transparent" />}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
+      }
+    />
+  );
+}
 
 export function StartFromConversation() {
   const { t } = useTranslation();
   const cc = useCommandCenter();
-  const action = useActionState();
-  const { ready, noUsableAgent, defaults } = useCreateTaskDefaults();
-  const [text, setText] = useState("");
-  const busy = action.pending !== null;
-  const canSend = ready && defaults !== null && text.trim() !== "" && !busy;
+  const agentsApi = useContext(AgentContext);
+  const {
+    ready,
+    noUsableAgent,
+    dispatcherAgentId,
+    setDispatcherAgentId,
+    dispatcherModels,
+    tier,
+    setTier,
+    scope,
+    setScope,
+    input,
+    remember,
+  } = useTaskStartPicks();
+  const { reloadCandidates } = cc;
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canSend || defaults === null) return;
-    const goal = text.trim();
-    void action.run("start", async () => {
-      await cc.startTaskFromConversation({ ...defaults, goal, acceptance: null });
-    });
+  // 候选项（项目 / 智能体）进来时重读一次（期间可能新加了），和新建任务表单一样。
+  useEffect(() => {
+    void reloadCandidates();
+  }, [reloadCandidates]);
+
+  // 分派者的会话跑在 hub 自己的目录下：常规会话页要有目录才画，任务还没建时问后端要。
+  const [workspace, setWorkspace] = useState<LeadWorkspace | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getLeadWorkspace().then(
+      (next) => {
+        if (!cancelled) setWorkspace(next);
+      },
+      (e: unknown) => {
+        if (!cancelled) setWorkspaceError(userFacingError(e));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const { startTaskFromConversation } = cc;
+  // 正在建：这段时间外面不能发（按一下回车建到一半、再按一下会建出第二个任务——首轮评审 B P1-1）。
+  const [starting, setStarting] = useState(false);
+  const submit = useCallback(
+    async (message: string, details: StartComposerSubmitDetails) => {
+      // 候选还没到齐就按了发送（正常走不到：外面已经把发送钮灰着）：报错，不闷着头返回——输入框会把「没报错」
+      // 当成发成功了，把那句话清掉。
+      if (input === null) throw new Error(t("commandCenter.start.notReady"));
+      // 任务目标 = 人打的那一句（附件说明、点名的技能标记不进去）。只点了技能、一个字没写：不成任务——
+      // 目标不能是「@[某某技能]」。报错后那句话留在输入框里，人接着写。
+      const goal = details.text.trim();
+      if (!goal) throw new Error(t("commandCenter.start.needGoal"));
+      setStarting(true);
+      try {
+        await startTaskFromConversation({ ...input, goal, acceptance: null }, message);
+        // 建成功了才记：下次打开表单 / 发起页带出这一组；看板上打到一半的表单草稿也不要了。
+        remember();
+        clearCreateTaskDraft();
+      } finally {
+        setStarting(false);
+      }
+    },
+    [input, startTaskFromConversation, remember, t],
+  );
+
+  // 钩子都在前面、早退之前（条件渲染里 hook 数量变了 React 会报错）。
+  const projectName = t("commandCenter.lead.projectName");
+  // 给常规会话页的「项目」引用必须稳定：页面里有按它做依赖的效果（换了就重跑）。
+  const project = useMemo<Project | null>(
+    () =>
+      workspace
+        ? {
+            name: projectName,
+            path: workspace.project_path,
+            encoded_name: workspace.project_encoded,
+            session_count: 0,
+            last_active: null,
+            has_claude_md: false,
+            agent_ids: [],
+            initialized: true,
+          }
+        : null,
+    [projectName, workspace],
+  );
+  // 这页只认能用于任务的智能体（没装的、只支持命令行的不列——和新建任务表单一样）；选的那个就是会话页的「当前智能体」。
+  const usableIds = useMemo(() => new Set(cc.agents.filter(isUsableAgent).map((agent) => agent.id)), [cc.agents]);
+  const scoped = useMemo<ContextType<typeof AgentContext>>(() => {
+    const agents = (agentsApi?.agents ?? []).filter((candidate) => usableIds.has(candidate.id));
+    const agent = agents.find((candidate) => candidate.id === dispatcherAgentId) ?? null;
+    return {
+      ...agentsApi,
+      agents,
+      chatAgentId: dispatcherAgentId,
+      chatAgent: agent,
+      chatCapabilities: agent ? new CapabilitySet(agent.capabilities) : null,
+      setChatAgent: setDispatcherAgentId,
+    };
+  }, [agentsApi, usableIds, dispatcherAgentId]);
+
+  const notice = noUsableAgent ? (
+    <InlineNotice tone="info">{t("commandCenter.start.noAgent")}</InlineNotice>
+  ) : undefined;
+
+  if (workspace === null) {
+    // 目录还没读到（或者读不到）：不挂会话页——没有目录它会画成「请选择项目」，闪一下又换掉。
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6" data-command-center-start="">
+        {workspaceError !== null && <InlineNotice tone="error">{workspaceError}</InlineNotice>}
+      </div>
+    );
+  }
+
+  const startAdapter: StartComposerAdapter = {
+    heading: t("commandCenter.start.title"),
+    placeholder: t("commandCenter.start.placeholder"),
+    submit,
+    // 候选到齐了、且上一句不在建：能发。
+    ready: ready && !starting,
+    notice,
+    footer: (
+      <ComposerContextFooter>
+        <ScopePicker value={scope} onChange={setScope} />
+        <AgentSwitcher value={dispatcherAgentId} onChange={setDispatcherAgentId} dropUp>
+          {scoped.chatAgent && <span className="truncate">{scoped.chatAgent.display_name}</span>}
+        </AgentSwitcher>
+      </ComposerContextFooter>
+    ),
+    chip: {
+      label: t(TIER_LABEL_KEY[tier]),
+      title: t("commandCenter.create.tier"),
+      value: tier,
+      options: TIER_ORDER.map((value) => ({
+        value,
+        label: t(TIER_LABEL_KEY[value]),
+        description: t(TIER_DESC_KEY[value]),
+      })),
+      onChange: (value) => setTier(value as Tier),
+      icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />,
+    },
+    model: {
+      options: dispatcherModels.options,
+      value: dispatcherModels.value,
+      select: dispatcherModels.setValue,
+      emptyText: t("commandCenter.create.modelDefault"),
+    },
   };
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 py-10" data-command-center-start="">
-      <div className="w-full max-w-2xl">
-        <h2 className="text-lg font-semibold text-foreground">{t("commandCenter.start.title")}</h2>
-        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{t("commandCenter.start.hint")}</p>
-      </div>
-      <form
-        onSubmit={submit}
-        noValidate
-        className="flex w-full max-w-2xl flex-col gap-2 rounded-xl border border-border bg-card p-2 shadow-xs"
-        data-command-center-start-form=""
-      >
-        <textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            // 回车发送、Shift+回车换行；输入法组合中的回车不算。
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-          placeholder={t("commandCenter.start.placeholder")}
-          aria-label={t("commandCenter.start.aria")}
-          rows={3}
-          autoFocus
-          className={TEXTAREA_CLASS}
-          data-command-center-start-input=""
+    <AgentContext.Provider value={scoped}>
+      <div className="min-h-0 flex-1" data-command-center-start="">
+        <ChatPage
+          currentProject={project}
+          hideSidebar
+          navigateToSession={null}
+          onRefresh={NO_REFRESH}
+          sessionNames={null}
+          refetchNames={NO_NAMES}
+          onSwitchProject={NO_SWITCH}
+          startAdapter={startAdapter}
         />
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground"
-            onClick={() => cc.startCreating()}
-          >
-            <ClipboardList className="h-3.5 w-3.5" />
-            {t("commandCenter.start.viaForm")}
-          </Button>
-          <Button type="submit" size="icon-sm" disabled={!canSend} aria-label={t("commandCenter.start.send")} data-command-center-start-send="">
-            <ArrowUp className="h-4 w-4" />
-          </Button>
-        </div>
-      </form>
-      {noUsableAgent && <InlineNotice tone="info">{t("commandCenter.start.noAgent")}</InlineNotice>}
-      {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
-    </div>
+      </div>
+    </AgentContext.Provider>
   );
 }

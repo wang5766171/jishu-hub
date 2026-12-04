@@ -344,6 +344,7 @@
     "slashNeedSession": "这个命令要在已有会话里使用。",
     "slashNoMatch": "没有匹配的命令",
     "slashUnavailable": "这个命令现在不能用。",
+    "startExtensionCommandBlocked": "发起任务时不能用扩展命令：把要做的事写成一句话。",
     "sendFailed": "发送失败",
     "usageContextUsed": "上下文已用 {{percent}}%",
     "usageWatermarkDetail": "已用 {{used}} / {{total}} tokens",
@@ -2097,24 +2098,14 @@
       "involvesMany": "涉及：{{first}} 等 {{count}} 个项目",
       "batches": "{{count}} 个批次"
     },
-    "main": {
-      "emptyTitle": "还没有任务",
-      "emptyBody": "把要做的事交给分派者：它会拆成步骤、分给执行者去做，做完向你汇报。",
-      "emptyAction": "新建第一个任务"
-    },
     "start": {
       "title": "想完成什么？直接说",
-      "hint": "一句话就是一个任务：主智能体会先和你确认验收标准，再出方案。",
       "placeholder": "例如：给登录页加验证码，并补上测试",
-      "aria": "想完成什么",
-      "send": "发送",
-      "viaForm": "填写表单新建",
       "noAgent": "还没有能用于任务的智能体：先在设置里安装或启用一个。",
-      "skipAcceptance": "不填验收标准",
-      "skipAcceptanceText": "验收标准不填，直接出方案。"
+      "needGoal": "先写一句要做什么，再发起任务。",
+      "notReady": "还在准备发起任务要用的智能体和模型，稍等一下再发。"
     },
     "detail": {
-      "selectHint": "从左侧选择一个任务查看进度，或点「新建任务」。",
       "settings": "任务设置",
       "goal": "要做成什么",
       "acceptance": "验收标准",

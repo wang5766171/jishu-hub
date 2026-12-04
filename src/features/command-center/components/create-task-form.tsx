@@ -17,8 +17,12 @@
  *   点「开始任务」时两个模型定格记在任务上（第 4 条），之后聊天页换模型不影响这个任务；选择
  *   记在本机，下次打开表单带出来，仍可改。候选与聊天选模型同源（同一命令），**只读不写**；
  *   智能体没有可选模型时用它的默认模型（下发 null）。
+ *
+ * 草稿（v0.10.0 需求2 装包后第八轮反馈第 4 条）：没选任务时「看板」页签是这张表单、「会话」页签是常规新会话页，
+ * 切页签表单会被卸载——填到一半的内容记在模块级的草稿里（`create-task-draft.ts`），切回来还在；建成功（这里或
+ * 发起页）、点「取消」才清。草稿只记人动过的：按规则带出来的默认值（分派者 / 执行者 / 模型）不记，下次打开照规则重新带。
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentLogo } from "@/agents/AgentLogo";
 import { Button } from "@/components/ui/button";
@@ -30,6 +34,7 @@ import {
 } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
 import { usePluginConfig } from "@/features/session-kernel/plugins/config-plane";
 import { useAgentLabel } from "../use-agent-label";
+import { clearCreateTaskDraft, readCreateTaskDraft, writeCreateTaskDraft } from "../create-task-draft";
 import { isUsableAgent, pickDefaultAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
 import { readLastSelection, writeLastSelection } from "../last-selection";
 import { useActionState } from "../use-action-state";
@@ -64,12 +69,11 @@ export function defaultTierOf(configured: string | undefined): Tier {
 }
 
 export interface CreateTaskFormProps {
-  /** 创建成功后由页面收起表单。 */
-  onCreated: () => void;
+  /** 「取消」：收起表单（建成功不用通知——那以后选中的就是新任务，表单自然收起）。 */
   onCancel: () => void;
 }
 
-export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
+export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   // 下拉里写智能体的名字，不写内部标识（与聊天页智能体切换器同一来源）。
@@ -78,16 +82,21 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   // 新建任务的默认值取插件中心「任务指挥台」卡的设置（v0.10.0 一页纸批注第 5 条）；保存后热生效。
   const { values: commandCenterConfig } = usePluginConfig(COMMAND_CENTER_PLUGIN_ID, commandCenterConfigSchema);
 
-  const [goal, setGoal] = useState("");
-  const [acceptance, setAcceptance] = useState("");
-  const [scope, setScope] = useState<string[]>([]);
-  const [scopeExpanded, setScopeExpanded] = useState(false);
+  // 切页签回来时带出切走之前的草稿（第一次打开是 null → 全部从默认值起）。
+  const [saved] = useState(() => readCreateTaskDraft());
+  const [goal, setGoal] = useState(saved?.goal ?? "");
+  const [acceptance, setAcceptance] = useState(saved?.acceptance ?? "");
+  const [scope, setScope] = useState<string[]>(saved?.scope ?? []);
+  const [scopeExpanded, setScopeExpanded] = useState(saved?.scopeExpanded ?? false);
   // 审批档与「自动执行」：人没动之前跟着设置走（null = 还没动），动过以人为准。
-  const [tierPicked, setTier] = useState<Tier | null>(null);
+  const [tierPicked, setTier] = useState<Tier | null>(saved?.tier ?? null);
   const tier = tierPicked ?? defaultTierOf(commandCenterConfig.defaultTier as string);
-  const [dispatcherAgentId, setDispatcherAgentId] = useState<string | null>(null);
-  const [executorAgentId, setExecutorAgentId] = useState<string | null>(null);
-  const [autoRunPicked, setAutoRun] = useState<boolean | null>(null);
+  const [dispatcherAgentId, setDispatcherAgentId] = useState<string | null>(saved?.dispatcherAgentId ?? null);
+  const [executorAgentId, setExecutorAgentId] = useState<string | null>(saved?.executorAgentId ?? null);
+  // 分派者 / 执行者是不是人亲手选的（草稿里只记人选过的，见下面写草稿的地方）；从草稿带回来的就是。
+  const [dispatcherAgentPicked, setDispatcherAgentPicked] = useState(saved?.dispatcherAgentId != null);
+  const [executorAgentPicked, setExecutorAgentPicked] = useState(saved?.executorAgentId != null);
+  const [autoRunPicked, setAutoRun] = useState<boolean | null>(saved?.autoRun ?? null);
   const autoRun = autoRunPicked ?? commandCenterConfig.autoRunDefault === true;
   const [submitted, setSubmitted] = useState(false);
   // 上次建任务选的两组（打开表单时读一次；这次运行里建的才算）。
@@ -95,11 +104,57 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   const dispatcherModels = useAgentModels(dispatcherAgentId, last?.dispatcher.modelValue ?? "");
   const executorModels = useAgentModels(executorAgentId, last?.executor.modelValue ?? "");
   const { reloadCandidates } = cc;
+  // 切页签回来：把切走之前选的模型也带回来（记成「人亲手选过的」；候选到了这个钩子自己核对还在不在）。
+  const restoredRef = useRef(false);
+  const { setValue: pickDispatcherModel } = dispatcherModels;
+  const { setValue: pickExecutorModel } = executorModels;
+  useEffect(() => {
+    if (restoredRef.current || !saved) return;
+    restoredRef.current = true;
+    if (saved.dispatcherModelValue) pickDispatcherModel(saved.dispatcherModelValue);
+    if (saved.executorModelValue) pickExecutorModel(saved.executorModelValue);
+  }, [saved, pickDispatcherModel, pickExecutorModel]);
 
   // 候选项打开表单时重读一次（期间可能新加了项目 / 智能体）。
   useEffect(() => {
     void reloadCandidates();
   }, [reloadCandidates]);
+
+  // 草稿：每次改动都记下来（切页签表单会卸载，见文件头）。候选还在读的时候模型那两项是空的——
+  // 这时留着切走之前记的，不拿空值盖掉。
+  const dispatcherModelValue = dispatcherModels.loading ? (saved?.dispatcherModelValue ?? "") : dispatcherModels.value;
+  const executorModelValue = executorModels.loading ? (saved?.executorModelValue ?? "") : executorModels.value;
+  // 分派者 / 执行者 / 模型只记人亲手选的：按规则带出来的默认值不记——记了的话，下次打开表单一看「已经有选的了」，
+  // 就不再跟「上次选的」（只是进过一次看板，表单就被定住了；评审 B P1-2）。
+  useEffect(() => {
+    writeCreateTaskDraft({
+      goal,
+      acceptance,
+      scope,
+      scopeExpanded,
+      tier: tierPicked,
+      dispatcherAgentId: dispatcherAgentPicked ? dispatcherAgentId : null,
+      executorAgentId: executorAgentPicked ? executorAgentId : null,
+      autoRun: autoRunPicked,
+      dispatcherModelValue: dispatcherModels.chosen === null ? "" : dispatcherModelValue,
+      executorModelValue: executorModels.chosen === null ? "" : executorModelValue,
+    });
+  }, [
+    goal,
+    acceptance,
+    scope,
+    scopeExpanded,
+    tierPicked,
+    dispatcherAgentPicked,
+    executorAgentPicked,
+    dispatcherAgentId,
+    executorAgentId,
+    autoRunPicked,
+    dispatcherModels.chosen,
+    executorModels.chosen,
+    dispatcherModelValue,
+    executorModelValue,
+  ]);
 
   // 默认值（公司实测反馈轮第 3 条 + 一页纸批注第 6 条）：分派者、执行者都是 上次选的 → 内置智能体 →
   // 第一个可用的。不可用的智能体（只支持命令行方式 / 尚未安装）列在选择器里但禁用，名字后面写明原因（第 2 条）。
@@ -143,12 +198,14 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
   const goalInvalid = goal.trim() === "";
   const noUsableAgents = usableAgents.length === 0;
   const busy = action.pending !== null;
+  // 两组模型候选还在读：这时提交，模型两项会按「空」下发（用智能体自己的默认模型），和读完之后显示的不一样。
+  const modelsLoading = dispatcherModels.loading || executorModels.loading;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitted(true);
     // 空目标被页面内提示拦住，不发请求。
-    if (goalInvalid || noUsableAgents || !dispatcherAgentId || !executorAgentId) return;
+    if (goalInvalid || noUsableAgents || !dispatcherAgentId || !executorAgentId || modelsLoading) return;
     const dispatcher = splitModelValue(dispatcherModels.value);
     const executor = splitModelValue(executorModels.value);
     const input: CreateTaskInput = {
@@ -166,12 +223,12 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
     };
     void action.run("create", async () => {
       await cc.createTask(input);
-      // 建成功了才记：下次打开表单带出这一组。
+      // 建成功了才记：下次打开表单带出这一组。这次的草稿不要了。
       writeLastSelection({
         dispatcher: { agentId: dispatcherAgentId, modelValue: dispatcherModels.value },
         executor: { agentId: executorAgentId, modelValue: executorModels.value },
       });
-      onCreated();
+      clearCreateTaskDraft();
     });
   };
 
@@ -224,11 +281,22 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
 
         {/* 按钮紧跟目标与验收标准（v0.10.0 用户实测反馈：「开始和取消按钮悬浮在左下角了，离着输入区域太远了」）；窄屏时排到最后。 */}
         <div className="flex items-center gap-2 order-7 @4xl:order-none">
-          {/* 候选清单没到之前不让提交：那时还判不了有没有可用的智能体。 */}
-          <Button type="submit" size="sm" disabled={busy || !candidatesReady}>
+          {/* 候选清单没到、或两组模型候选还在读（那两栏暂时写着「智能体默认模型」）时不让提交：这时还判不了有没有可用的智能体，
+              模型两项也是空的——和发起页同一条规矩（候选到齐才能发）。 */}
+          <Button type="submit" size="sm" disabled={busy || !candidatesReady || modelsLoading}>
             {busy ? t("commandCenter.create.creating") : t("commandCenter.create.start")}
           </Button>
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              // 取消 = 这份不要了（切页签离开才留着）。
+              clearCreateTaskDraft();
+              onCancel();
+            }}
+          >
             {t("common.cancel")}
           </Button>
         </div>
@@ -305,7 +373,10 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
             agentId={dispatcherAgentId}
             agentOptions={agentOptions}
             agentsDisabled={agents.length === 0}
-            onAgentChange={setDispatcherAgentId}
+            onAgentChange={(id) => {
+              setDispatcherAgentPicked(true);
+              setDispatcherAgentId(id);
+            }}
             models={dispatcherModels}
           />
         </div>
@@ -321,7 +392,10 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
             agentId={executorAgentId}
             agentOptions={agentOptions}
             agentsDisabled={agents.length === 0}
-            onAgentChange={setExecutorAgentId}
+            onAgentChange={(id) => {
+              setExecutorAgentPicked(true);
+              setExecutorAgentId(id);
+            }}
             models={executorModels}
           />
         </div>

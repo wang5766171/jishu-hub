@@ -10,7 +10,7 @@ import {
   useCommandCenterStepForSession,
 } from "./use-command-center";
 import { lastViewedTask, rememberViewedTask } from "@/lib/command-center-nav";
-import { getTaskBarSnapshot, resetCenterViewForTests } from "./command-center-view";
+import { getTaskBarSnapshot, getViewMode, resetCenterViewForTests, setViewMode } from "./command-center-view";
 import { COMMAND_CENTER_EVENT } from "./use-command-center-events";
 import { argsOf, installBackend } from "./__fixtures__/mock-backend";
 import { makeDetail, makeStepInfo, makeTask } from "./__fixtures__/test-data";
@@ -261,6 +261,8 @@ describe("useCommandCenterState", () => {
       executorProvider: null,
       executorModel: null,
       autoRun: false,
+      // 没另外给第一句话：下发空，后端拿目标当第一句（第八轮反馈第 3 条）。
+      firstMessage: null,
     };
     await act(async () => {
       await result.current.startTaskFromConversation(input);
@@ -269,6 +271,34 @@ describe("useCommandCenterState", () => {
     expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([input]);
     expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
     expect(result.current.selectedTaskId).toBe("task-new");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
+  });
+
+  it("在会话里发起任务时带了第一句话（附件说明、点名的技能在里面）：原样下发给后端，目标还是目标", async () => {
+    installBackend(invokeMock, {
+      tasks: [],
+      startFromConversation: (input) => makeTask({ id: "task-new", title: input.goal, goal: input.goal, status: "pending" }),
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    const input = {
+      goal: "给登录页加验证码",
+      acceptance: null,
+      projectScope: [],
+      tier: "full_auto" as const,
+      dispatcherAgentId: "jishu-self",
+      dispatcherProvider: "zhipu",
+      dispatcherModel: "glm-5.3",
+      executorAgentId: "jishu-self",
+      executorProvider: null,
+      executorModel: null,
+      autoRun: false,
+    };
+    const first = "@[代码评审] 给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n图片1（批次 7）: D:\\hub\\uploads\\shot.png\n<!--JISHU_HUB_IMAGES_END-->";
+    await act(async () => {
+      await result.current.startTaskFromConversation(input, first);
+    });
+    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([{ ...input, firstMessage: first }]);
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
   });
 
@@ -295,7 +325,8 @@ describe("useCommandCenterState", () => {
     expect(result.current.selectedTaskId).toBeNull();
   });
 
-  it("左栏「新建任务」：什么都不选、落回会话页签；之后任务清单再刷新（任何动作后的重查）也不把最近的任务选回来（§二十七 ST-G9）", async () => {
+  it("左栏「新建任务」：什么都不选、落回会话页签；之后任务清单再刷新（任何动作后的重查）也不把最近的任务选回来（§二十七 ST-G9 / ED-G5）", async () => {
+    resetCenterViewForTests();
     installBackend(invokeMock, { tasks: [makeTask()] });
     const { result } = renderHook(() => useCommandCenterState());
     await waitFor(() => expect(result.current.listLoading).toBe(false));
@@ -304,20 +335,39 @@ describe("useCommandCenterState", () => {
 
     act(() => result.current.startFromConversation());
     expect(result.current.selectedTaskId).toBeNull();
-    expect(result.current.creating).toBe(false);
+    expect(getViewMode()).toBe("chat");
 
     // 一个动作后的重查（清单换了新的一份数组）：默认落点不抢。
     await act(async () => {
       await result.current.setTier("task-1", "full_auto");
     });
     expect(result.current.selectedTaskId).toBeNull();
+    resetCenterViewForTests();
+  });
 
-    // 从发起框进表单再取消：还是什么都不选。
-    act(() => result.current.startCreating());
-    expect(result.current.creating).toBe(true);
+  it("ED-G4 表单上的「取消」：回「会话」页签的新会话页，还是什么都不选；之后清单再刷新也不把最近的任务选回来", async () => {
+    resetCenterViewForTests();
+    installBackend(invokeMock, { tasks: [makeTask()] });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-1"));
+    act(() => result.current.startFromConversation());
+    // 人在看板页签上（那里是新建任务表单），点「取消」。
+    act(() => setViewMode("board"));
+    expect(getViewMode()).toBe("board");
+
+    act(() => result.current.closeCreateForm());
     expect(result.current.selectedTaskId).toBeNull();
-    act(() => result.current.closeCreating());
+    expect(getViewMode()).toBe("chat");
+
+    await waitForListener();
+    emit({});
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_list_tasks").length).toBeGreaterThan(1));
     expect(result.current.selectedTaskId).toBeNull();
+
+    // 之后点任务行照常落到那个任务上（新建状态结束）。
+    act(() => result.current.selectTask("task-1"));
+    expect(result.current.selectedTaskId).toBe("task-1");
+    resetCenterViewForTests();
   });
 });
 
@@ -546,7 +596,7 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     expect(result.current.detailError).toBeNull();
   });
 
-  it("任务清单到之前人已经点了「新建」→ 不抢：表单照旧开着，不选任务", async () => {
+  it("任务清单到之前人已经点了「新建任务」→ 不抢：什么都不选，不把最近的任务选回来", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -563,15 +613,14 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     const { result } = renderHook(() => useCommandCenterState());
 
     act(() => {
-      result.current.startCreating();
+      result.current.startFromConversation();
     });
-    expect(result.current.creating).toBe(true);
+    expect(result.current.selectedTaskId).toBeNull();
     await act(async () => {
       release();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(result.current.tasks).toHaveLength(2);
-    expect(result.current.creating).toBe(true);
     expect(result.current.selectedTaskId).toBeNull();
   });
 
@@ -638,7 +687,7 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     expect(result.current.selectedTaskId).toBe("task-1");
   });
 
-  it("顶部任务条的镜像跟着选中任务走：选中谁就是谁、状态变了跟着变、打开新建表单就清空（v0.10.0 公司实测反馈轮第 8 条）", async () => {
+  it("顶部任务条的镜像跟着选中任务走：选中谁就是谁、状态变了跟着变、点「新建任务」（什么都不选）就清空，点回任务又有（v0.10.0 公司实测反馈轮第 8 条）", async () => {
     resetCenterViewForTests();
     installBackend(invokeMock, {
       tasks: [
@@ -653,9 +702,9 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     act(() => result.current.selectTask("task-2"));
     await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-2"));
     expect(getTaskBarSnapshot()).toMatchObject({ status: "done", running: 0, attention: 0 });
-    act(() => result.current.startCreating());
+    act(() => result.current.startFromConversation());
     await waitFor(() => expect(getTaskBarSnapshot()).toBeNull());
-    act(() => result.current.closeCreating());
+    act(() => result.current.selectTask("task-2"));
     await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-2"));
     resetCenterViewForTests();
   });

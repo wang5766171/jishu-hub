@@ -18,7 +18,9 @@ import type {
   TaskListItem,
   Tier,
   LeadSessionInfo,
+  LeadWorkspace,
 } from "../types";
+import { clearCreateTaskDraft } from "../create-task-draft";
 import { makeTask, sampleAgents, sampleModelOptions, sampleProjects } from "./test-data";
 
 export interface BackendData {
@@ -38,6 +40,8 @@ export interface BackendData {
   fileText?: (path: string) => string;
   /** 按任务 id 的「分派者会话在哪儿」（右栏「会话」页签用；装包后第二轮）。 */
   leadSessions?: Record<string, LeadSessionInfo | (() => LeadSessionInfo)>;
+  /** 「分派者会话在哪个目录」（任务还没建时发起页问；装包后第八轮反馈第 3 条）。 */
+  leadWorkspace?: LeadWorkspace;
   /** 按会话 id 的「属于哪个步骤」。 */
   stepForSession?: Record<string, StepInfo | null>;
   attentionCount?: number;
@@ -59,6 +63,8 @@ export interface BackendData {
 export type InvokeArgs = Record<string, unknown> | undefined;
 
 export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
+  // 新建任务表单的草稿是模块级的（切页签不丢）；跨用例留着会串——每个用例从干净的草稿开始。
+  clearCreateTaskDraft();
   invokeMock.mockReset();
   invokeMock.mockImplementation(async (cmd: string, args: InvokeArgs = {}) => {
     const failure = data.fail?.[cmd];
@@ -90,6 +96,8 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         return "data:image/png;base64,iVBORw0KGgo=";
       case "command_center_projects":
         return data.projects ?? sampleProjects();
+      case "command_center_lead_workspace":
+        return data.leadWorkspace ?? { project_path: "C:/hub/command-center/dispatcher", project_encoded: "hub-command-center-dispatcher" };
       case "command_center_agents":
         return data.agents ?? sampleAgents();
       case "get_model_picker_options":
@@ -141,7 +149,8 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
           ? data.createTask(args as unknown as CreateTaskInput)
           : makeTask({ id: "task-new", title: String(args.goal).slice(0, 20), goal: String(args.goal) });
       case "command_center_start_task_from_conversation":
-        // 需求2 装包后第七轮反馈第 1 条：会话里发起的任务先是「待分派」（主智能体在和用户确认验收标准）。
+        // 需求2 装包后第七轮反馈第 1 条 + 第八轮反馈第 2 条：会话里发起的任务先是「待出方案」（主智能体定验收标准——
+        // 事项明确就当轮交出方案，实在看不出才问一次）。
         return data.startFromConversation
           ? data.startFromConversation(args as unknown as CreateTaskInput)
           : makeTask({ id: "task-new", title: String(args.goal).slice(0, 20), goal: String(args.goal), status: "pending" });

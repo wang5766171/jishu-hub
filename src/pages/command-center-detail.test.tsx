@@ -29,12 +29,20 @@ vi.mock("@/agents", () => ({
 }));
 
 // 会话页签里挂的是常规会话页（2400 行、绑着一堆全局状态）：换成只画记号的替身，核对的是「数据源怎么给」
-// （哪条会话、哪个目录、藏不藏左栏、智能体上下文是谁）。
+// （哪条会话、哪个目录、藏不藏左栏、智能体上下文是谁）。没选任务时会话页签里是发起页（常规新会话页 + 发起适配，
+// 第八轮反馈第 3 条）：那一屏用只照发起适配画的替身。
 vi.mock("@/pages/chat-page", async () => {
   const { useContext } = await import("react");
   const { AgentContext } = await import("@/agents/AgentContext");
+  const { StartPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
   return {
-    ChatPage: (props: { currentProject: { path: string } | null; hideSidebar?: boolean; navigateToSession?: string | null }) => {
+    ChatPage: (props: {
+      currentProject: { path: string } | null;
+      hideSidebar?: boolean;
+      navigateToSession?: string | null;
+      startAdapter?: import("@/features/chat-core/start-composer-adapter").StartComposerAdapter;
+    }) => {
+      if (props.startAdapter) return <StartPageStub adapter={props.startAdapter} />;
       const agent = useContext(AgentContext);
       return (
         <div
@@ -740,8 +748,8 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    // 取消表单：什么都不选，右栏是「直接说一句话发起任务」的发起框。
-    await waitFor(() => expect(document.querySelector("[data-command-center-start]")).not.toBeNull());
+    // 取消表单：什么都不选，回会话页签的新会话页（发起页）。
+    await waitFor(() => expect(document.querySelector("[data-command-center-start] [data-start-page]")).not.toBeNull());
     expect(document.querySelector("[data-task-view]")).toBeNull();
     // 点回刚才那个任务：它再挂上来，页签停在会话（「新建任务」把页签切到了会话）。
     fireEvent.click(screen.getByRole("button", { name: /给登录页加验证码/ }));

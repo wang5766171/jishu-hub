@@ -68,6 +68,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
         )}
         title={active.display_name}
         aria-label={active.display_name}
+        data-agent-switcher={active.id}
       >
         <AgentLogo agentId={active.id} size={18} />
         {children}
@@ -100,6 +101,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
             {agents.map((agent) => (
               <button
                 key={agent.id}
+                data-agent-switcher-option={agent.id}
                 onClick={() => {
                   // v0.9.0 需求21：CLI 未装但配置目录存在（桌面端形态）→ 直接
                   // 切换进入设置页；两者皆无才弹安装引导。

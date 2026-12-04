@@ -7,7 +7,7 @@
  * jsdom 不排版：这里锚定的是「用的是不是同一条规则」（类名、结构、共用的常量 + 源码守卫）；
  * 真实像素由场景包 FB-26 在开发实例上量（看板列与会话列的左右缘、两页能力中心按钮的位置）。
  */
-import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +30,10 @@ vi.mock("@/hooks/use-invoke", () => ({
 vi.mock("@/agents", () => ({
   useAgent: () => ({ chatAgentId: "jishu-self", agents: [] }),
 }));
-vi.mock("@/pages/chat-page", () => ({ ChatPage: () => <div data-testid="chat-page" /> }));
+vi.mock("@/pages/chat-page", async () => {
+  const { ChatPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
+  return { ChatPage: ChatPageStub };
+});
 vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
@@ -137,7 +140,7 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     expect(column.className).toContain("mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4");
   });
 
-  it("能力中心只在看板上画：切到会话页签没有（会话页有自己的），回看板又有；发起框与新建表单上都没有", async () => {
+  it("能力中心只在看板上画：切到会话页签没有（会话页有自己的），回看板又有；新会话页与新建表单上都没有", async () => {
     const container = await openBoard();
     expect(hubLayerOf(container)).not.toBeNull();
 
@@ -148,13 +151,13 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     act(() => setViewMode("board"));
     await waitFor(() => expect(hubLayerOf(container)).not.toBeNull());
 
-    // 左栏「新建任务」：落回会话页签、什么都不选，右栏是「直接说一句话发起任务」的发起框。
+    // 左栏「新建任务」：落回会话页签、什么都不选，右栏是常规新会话页（发起页）。
     fireEvent.click(container.querySelector('[data-sidebar-action="new-task"]') as HTMLElement);
-    await waitFor(() => expect(container.querySelector("[data-command-center-start]")).not.toBeNull());
+    await waitFor(() => expect(container.querySelector("[data-command-center-start] [data-start-page]")).not.toBeNull());
     expect(container.querySelector('[data-task-view="board"]')).toBeNull();
     expect(hubLayerOf(container)).toBeNull();
-    // 表单从发起框里的「填写表单新建」进。
-    fireEvent.click(within(container).getByRole("button", { name: "填写表单新建" }));
+    // 切到看板页签就是新建任务表单（第八轮反馈第 4 条）。
+    act(() => setViewMode("board"));
     await waitFor(() => expect(container.querySelector('[data-create-layout="create-task"]')).not.toBeNull());
     expect(hubLayerOf(container)).toBeNull();
   });

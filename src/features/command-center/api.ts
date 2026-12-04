@@ -18,6 +18,7 @@ import type {
   CommandCenterTask,
   CreateTaskInput,
   LeadSessionInfo,
+  LeadWorkspace,
   StepInfo,
   StepToolCalls,
   TaskDetail,
@@ -72,9 +73,21 @@ export function createCommandCenterTask(input: CreateTaskInput): Promise<Command
   return invokeCommand<CommandCenterTask>("command_center_create_task", createTaskArgs(input));
 }
 
-/** 在会话里直接发起任务：入参和新建任务一样，goal 是用户说的那一句（v0.10.0 需求2 装包后第七轮反馈第 1 条）。 */
-export function startCommandCenterTaskFromConversation(input: CreateTaskInput): Promise<CommandCenterTask> {
-  return invokeCommand<CommandCenterTask>("command_center_start_task_from_conversation", createTaskArgs(input));
+/**
+ * 在会话里直接发起任务：入参和新建任务一样，goal 是任务目标（v0.10.0 需求2 装包后第七轮反馈第 1 条）。
+ * `firstMessage` 是原样发给主智能体的第一句话（第八轮反馈第 3 条：发起页是常规会话页的输入框，那句话里可能带
+ * 附件说明、点名的技能）；不给就是目标。
+ */
+export function startCommandCenterTaskFromConversation(input: CreateTaskInput, firstMessage?: string | null): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_start_task_from_conversation", {
+    ...createTaskArgs(input),
+    firstMessage: firstMessage ?? null,
+  });
+}
+
+/** 分派者的会话在哪个目录——任务还没建时发起页问它（常规会话页要有目录才画；v0.10.0 需求2 装包后第八轮反馈第 3 条）。 */
+export function getLeadWorkspace(): Promise<LeadWorkspace> {
+  return invokeCommand<LeadWorkspace>("command_center_lead_workspace");
 }
 
 export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {

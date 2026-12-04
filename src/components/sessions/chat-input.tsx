@@ -17,6 +17,7 @@ import { FilePreview } from "./file-preview";
 import { InteractionComposer } from "./interaction-composer";
 import { MessageStaging, type StagedMessage } from "./message-staging";
 import type { SessionSendContext } from "@/features/session-kernel/kernel/steer-coordinator";
+import type { StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
 // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（只在 git 项目出现；一行挂载，实现在 features/git-branch）。
 import { GitBranchBadge } from "@/features/git-branch/git-branch-badge";
 import {
@@ -91,6 +92,20 @@ export function extractToolTokens(text: string, tools: ToolTokenSource[]): { tex
   });
   TOOL_TOKEN_RE.lastIndex = 0;
   return { text: replaced.trimStart(), toolIds: ids };
+}
+
+/**
+ * 把点名的工具标记（`@[名]`，只去认得工具的那些）从一句话里摘掉——发送改道时外面拿它当任务目标
+ * （v0.10.0 需求2 装包后第八轮反馈第 3 条：发起任务的页面上可以挂技能，任务标题 / 目标里不该出现标记；
+ * 原样发给主智能体的那一句由 `extractToolTokens` 保留标记）。标记两侧的空格 / 制表符一起摘掉，
+ * 摘掉空隙的那一处留一个空格（原本紧挨着的不添）。
+ */
+export function stripToolTokens(text: string, tools: ToolTokenSource[]): string {
+  const stripped = text.replace(/[ \t]*@\[([^\]]+)\][ \t]*/g, (match, name: string) => {
+    if (!tools.some((tool) => tool.display_name === name)) return match;
+    return match.trim() === match ? "" : " ";
+  });
+  return stripped.trim();
 }
 
 /** 是否含工具 token（无副作用：独立正则，不动全局 RE 的 lastIndex）。 */
@@ -192,6 +207,9 @@ interface ChatInputProps {
   /** v0.9.8 需求10 D10-3：只读会话（+菜单底部披露「动作类工具不加载」）。 */
   readonlyMode?: boolean;
   disabled?: boolean;
+  /** 只拦发送（v0.10.0 需求2 装包后第八轮反馈第 3 条）：可以照常打字、加附件，发送钮灰着、回车不发——外面还没
+   *  准备好接这条消息（比如建任务的候选没到齐）。和 `disabled`（整个输入框不能用）不是一回事。 */
+  sendDisabled?: boolean;
   isSessionStreaming?: boolean;
   allowFiles?: boolean;
   agentDisplayName?: string;
@@ -223,7 +241,11 @@ interface ChatInputProps {
    *  不发给智能体；扩展命令不经此钩子。 */
   onBeforeSend?: (message: string) => Promise<boolean | void> | boolean | void;
   onMessageSent?: (chatSessionId: string, userMessage: string, toolIds?: string[]) => void;
-  onSubmitMessage?: (message: string) => Promise<{ sessionId?: string } | void>;
+  /** 发送改道（v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台的发起页就是常规会话页的输入框，发送 = 建任务，
+   *  不建普通会话）。给了它，发送就不起流、不调 `send_message`，把组装好的那句话交给外面：
+   *  `message` 是原样发出去的那句（点名的技能 `@[…]` 留着、附件说明块跟在后面）；`details.text` 是附件说明块
+   *  之前的那一段、`@[…]` 已摘掉（任务目标用它）；`details.toolIds` 是这条点名的工具。 */
+  onSubmitMessage?: (message: string, details: StartComposerSubmitDetails) => Promise<{ sessionId?: string } | void>;
   containerClassName?: string;
   panelClassName?: string;
   contextFooter?: ReactNode;
@@ -236,6 +258,9 @@ interface ChatInputProps {
    *  显示中性的「未知」但照常可开菜单（仍可以去选）。缺省按已读到处理。 */
   accessModeStatus?: "loading" | "error" | "ready";
   onAccessModeChange?: (value: string) => void | Promise<void>;
+  /** 这个胶囊里的图标（「+」右边那个）。缺省是钥匙（工具权限）；换一个含义的选择器可以换图标
+   *  （v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台发起页在这个位置选审批方式）。 */
+  accessModeIcon?: ReactNode;
   interactionRequest?: ConversationInteractionRequest | null;
   onInteractionSubmit?: (submission: ConversationInteractionSubmission) => void | Promise<void>;
   /** Called when user clicks "guide" on a staged message during streaming.
@@ -260,14 +285,11 @@ function isInsideProject(filePath: string, projectPath: string): boolean {
 /** v0.9.1 需求3 #1：ChatInput 命令句柄——focus 沿用原 textarea 转发语义；
  * restoreTexts 供 chat-page 在收到 steer_queue_cleared（停止清队）时把被清空
  * 的排队文本追加回草稿，不打字丢失。setText（需求9 #8）为替换语义——
- * 预填场景（创建插件/流水线）用：旧草稿+新预填追加会累积两份。
- * isEmpty（v0.10.0 需求2 装包后第七轮反馈第 1 条）：输入框里现在是空的——外部往输入框
- * 里填一句话之前先问它，人正在写的草稿不被盖掉。 */
+ * 预填场景（创建插件/流水线）用：旧草稿+新预填追加会累积两份。 */
 export interface ChatInputHandle {
   focus: () => void;
   restoreTexts: (texts: string[]) => void;
   setText: (text: string) => void;
-  isEmpty: () => boolean;
 }
 
 const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput({
@@ -277,6 +299,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   readonlyMode,
   showSceneSuggest = false,
   disabled = false,
+  sendDisabled = false,
   isSessionStreaming: isSessionStreamingProp = false,
   allowFiles = true,
   agentDisplayName,
@@ -302,6 +325,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   accessModeValue,
   accessModeStatus = "ready",
   onAccessModeChange,
+  accessModeIcon,
   interactionRequest = null,
   onInteractionSubmit,
   onGuideStaged,
@@ -849,7 +873,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           scrollInputCaretIntoView();
         });
       },
-      isEmpty: () => messageRef.current.trim().length === 0,
     }),
     [onDraftChange, scrollInputCaretIntoView],
   );
@@ -935,6 +958,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         ? t("sessions.chatPlaceholderSingleFile", { agent: agentDisplayName ?? t("sessions.currentAgent") })
         : t("sessions.chatPlaceholderMultiFile")
   );
+  // 发送改道在途（外面正拿上一句话建任务，v0.10.0 需求2）：这段时间发送钮灰着、回车 / 再点发送都不再交出去——
+  // 中间再按一次会建出第二个任务。ref 是闸（按下去当场生效，不等重画）；state 只管按钮的样子。`sending`
+  // 顶不上这个用处：没有流的时候它一置位就被上面那条效果复位。
+  // ref 里放的是「在途的那一次」的牌子：发起页按一下回车，闸在存附件之前就合上（带文件时要先等上传完，这段时间
+  // 再按一次会再存一遍文件、再建一个任务——二轮评审 R2-A P1）；汇集点上的闸凭着牌子认得「这是我自己那一次」。
+  const redirectedInFlightRef = useRef<object | null>(null);
+  const [redirectedInFlight, setRedirectedInFlight] = useState(false);
+  // 现在能不能发：有内容，外面没有说「还没准备好接」（sendDisabled），上一句也不在途。
+  const canSend = !sendDisabled && !redirectedInFlight && (message.trim().length > 0 || files.length > 0);
 
   const handlePaste = useCallback(
     (e: React.ClipboardEvent) => {
@@ -1125,18 +1157,18 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   // 自动发送、停止后重发等出口此前绕过这里直接发原文，消息里点名的
   // 工具说明不注入。
   const composeOutgoing = useCallback(
-    (rawText: string): { message: string; sessionKey: string; toolIds: string[] } => {
+    (rawText: string): { message: string; sessionKey: string; toolIds: string[]; plain: string } => {
       const sessionKey = nextPendingId();
       const hasTokens = TOOL_TOKEN_RE.test(rawText);
       TOOL_TOKEN_RE.lastIndex = 0;
       if (!hasTokens && !sessionTools.some((t) => t.enabled)) {
-        return { message: rawText, sessionKey, toolIds: [] };
+        return { message: rawText, sessionKey, toolIds: [], plain: rawText };
       }
       const { text: strippedText, toolIds } = extractToolTokens(rawText, sessionTools);
       setSessionTools((prev) =>
         prev.map((t) => ({ ...t, enabled: toolIds.includes(t.id) })),
       );
-      return { message: strippedText, sessionKey, toolIds };
+      return { message: strippedText, sessionKey, toolIds, plain: stripToolTokens(strippedText, sessionTools) };
     },
     [nextPendingId, sessionTools],
   );
@@ -1189,11 +1221,23 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     clearComposer: boolean,
     pendingIdOverride?: string,
     toolIds?: string[],
-    options?: { extensionCommand?: boolean },
+    options?: {
+      extensionCommand?: boolean;
+      /** 附件说明块之前的那一段（`@[…]` 已摘掉）——发送改道时外面拿它当任务目标；不给就是 `fullMessage`。 */
+      plainText?: string;
+      /** 发送改道那一次的牌子：闸是在存附件之前合上的，汇集点凭着它认得「这是我自己那一次」。 */
+      redirectToken?: object;
+    },
   ) => {
     if (!projectPath) {
       throw new Error("project path is required");
     }
+    // 发送改道在途：这句话不交出去（外面正拿上一句建任务），原文留在输入框里——除非它就是在途的那一次自己。
+    // 闸放在这个汇集点上，所以每个出口都过它：回车 / 点发送、斜杠命令、提问卡的回答、暂存区的引导。
+    // 后两个出口（`clearComposer = false` 的那两处）在发起页上走不到——发起页是新会话，没有进行中的回合，
+    // 也就没有提问卡和暂存区。
+    const inFlight = redirectedInFlightRef.current;
+    if (onSubmitMessage && inFlight !== null && inFlight !== options?.redirectToken) return;
 
     // 扩展命令就是命令本身：不经发送前钩子（它面向「发给智能体的消息」，
     // 改写后引擎拿到的就不是这条命令了）。
@@ -1213,18 +1257,32 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     setActiveSessionId(pendingId);
 
     if (onSubmitMessage) {
+      // 发起的那一次在 `handleSend` 里就把闸合上了；从别的出口进来、走到这里闸还开着的，现在合上。
+      if (redirectedInFlightRef.current === null) {
+        redirectedInFlightRef.current = options?.redirectToken ?? {};
+        setRedirectedInFlight(true);
+      }
       if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
-      const result = await onSubmitMessage(fullMessage);
-      if (result?.sessionId && result.sessionId !== pendingId) {
-        setActiveSessionId(result.sessionId);
+      try {
+        const result = await onSubmitMessage(fullMessage, {
+          text: options?.plainText ?? fullMessage,
+          toolIds: toolIds ?? [],
+        });
+        if (result?.sessionId && result.sessionId !== pendingId) {
+          setActiveSessionId(result.sessionId);
+        }
+        if (clearComposer) {
+          setMessage("");
+          onDraftChange?.("");
+          setFiles([]);
+        }
+      } finally {
+        // 成了、没成都收尾（没成时原文还在输入框里，原因由 handleSend 交给页面提示）。
+        redirectedInFlightRef.current = null;
+        setRedirectedInFlight(false);
+        setSending(false);
+        setActiveSessionId(null);
       }
-      if (clearComposer) {
-        setMessage("");
-        onDraftChange?.("");
-        setFiles([]);
-      }
-      setSending(false);
-      setActiveSessionId(null);
       return;
     }
 
@@ -1272,20 +1330,22 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   };
 
   const handleSend = async () => {
-    if (!projectPath || disabled) return;
+    if (!projectPath || disabled || sendDisabled || redirectedInFlightRef.current) return;
     if (!message.trim() && files.length === 0) return;
 
     // ── hub 内建命令（/compact 等）：发送时本地执行 ──
     // 需求7 补充（2026-11-24 用户裁决）：内建命令在发送时本地执行——不发给
     // 智能体，也不进暂存区；立即执行还是排队由执行方决定（压缩与普通消息
     // 等价处理：回合进行中进待发送区，见页面的压缩请求入口）。
-    const localEntry = findSlashCommandEntry(message, slashCommands);
-    if (localEntry?.local) {
+    const matchedEntry = findSlashCommandEntry(message, slashCommands);
+    // 命令不可用时要弹提示：先把斜杠面板收起来——它浮在输入框上方、层级比弹窗还高，「没有匹配的命令」那一条会压在弹窗文字上。
+    if (matchedEntry && (!matchedEntry.local || !matchedEntry.available)) closeSuggestions();
+    if (matchedEntry?.local) {
       const localCommand = findLocalSlashCommand(message, slashCommands);
       if (!localCommand) {
         // 当前端不可用的内建命令（面板里不显示）：手输也不执行。输入框
         // 不清空，交给页面给出提示。
-        onSlashCommandUnavailable?.(localEntry.name, localEntry.unavailableHint);
+        onSlashCommandUnavailable?.(matchedEntry.name, matchedEntry.unavailableHint);
         return;
       }
       if (!onSlashCommand) return; // 没有执行器：不动输入，也不当作消息发出去
@@ -1293,6 +1353,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       onDraftChange?.("");
       // 命令执行与附件无关：附件留在输入框，随下一条消息走。
       await onSlashCommand(localCommand.name, localCommand.args);
+      return;
+    }
+    // 面板里当前不可用的扩展命令（比如发起任务的页面上不列它们）：手输也不发——不然它会被当成一句话发出去。
+    // 和不可用的内建命令一样：输入框不清空，交给页面给出提示。
+    if (matchedEntry && !matchedEntry.available) {
+      onSlashCommandUnavailable?.(matchedEntry.name, matchedEntry.unavailableHint);
       return;
     }
 
@@ -1369,6 +1435,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     }
 
     setSending(true);
+    // 发起页（发送改道）：闸在这里就合上。下面带附件时要先等上传，这段时间里再按一次回车会再存一遍文件、
+    // 建出第二个任务（二轮评审 R2-A P1）。牌子跟着这一次调用走到汇集点；没走到汇集点就失败的，在这里放开。
+    const redirectToken = onSubmitMessage && redirectedInFlightRef.current === null ? {} : null;
+    if (redirectToken) {
+      redirectedInFlightRef.current = redirectToken;
+      setRedirectedInFlight(true);
+    }
     try {
       let fullMessage = message.trim();
       // 内联工具 pill（v0.8.1 → v0.9.0 需求3 元数据化 → 评审修复轮 R1-5）：
@@ -1386,10 +1459,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       setHistoryPos(null);
       draftBeforeHistoryRef.current = "";
 
+      // 附件说明块之前的那一段（点名的技能 `@[…]` 已摘掉）——发送改道时它当任务目标，附件说明不进去。
+      let plainText = composed.plain;
       if (allowFiles && files.length > 0) {
         const allFileLines = await saveInputFiles(files);
         if (!fullMessage) {
           fullMessage = t("projects.defaultFileMessage");
+          // 发起任务时这句占位话不当任务目标：只挂了附件、一个字没写，外面按「先写一句要做什么」拦住
+          // （和只点技能没打字同一条规矩；不然任务目标成了「请查看这些文件」，二轮评审 R2-A P2-4）。
+          plainText = onSubmitMessage ? "" : fullMessage;
         }
         if (allFileLines.length > 0) {
           const fileListStr = allFileLines.join("\n");
@@ -1397,13 +1475,19 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         }
       }
 
-      await sendPreparedMessage(fullMessage, true, pendingId, composed.toolIds);
+      await sendPreparedMessage(fullMessage, true, pendingId, composed.toolIds, { plainText, redirectToken: redirectToken ?? undefined });
     } catch (err) {
       console.error("Failed to send message:", err);
       setSending(false);
       // 这次发送没有成立（附件没存上，或发送调用被当场拒绝）：交给页面提示用户原因。
       // 原文还在输入框里。此前只进控制台——界面上的乐观流没人收，停在「正在赶来」。
       onSendFailed?.(err);
+    } finally {
+      // 走到了汇集点的，那边已经放开；这里只管「没走到就失败」的那一次（比如附件没存上）。
+      if (redirectToken && redirectedInFlightRef.current === redirectToken) {
+        redirectedInFlightRef.current = null;
+        setRedirectedInFlight(false);
+      }
     }
   };
 
@@ -1837,6 +1921,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                   <button
                     key={cmd.name}
                     type="button"
+                    data-slash-name={cmd.name}
+                    data-slash-source={"source" in cmd ? cmd.source : undefined}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       commitSlash(cmd.name);
@@ -2022,6 +2108,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                         }}
                         disabled={disabled || sending || isStreaming}
                         title={tool.description}
+                        data-tool-category={tool.category ?? "cli"}
+                        data-tool-name={tool.display_name}
                         className={cn(
                           "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-45",
                           indent && "pl-4",
@@ -2137,7 +2225,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                       accessModeReadOnly && "cursor-default hover:bg-background/80 hover:text-muted-foreground",
                     )}
                   >
-                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />
+                    {accessModeIcon ?? <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />}
                     <span className="max-w-[8rem] truncate @max-[559px]:hidden">{accessModeLabel}</span>
                     {!accessModeReadOnly && <ChevronDown className="h-3 w-3" />}
                   </button>
@@ -2197,16 +2285,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             ) : (
               <Button
                 type="button"
-                variant={(message.trim() || files.length > 0) ? "default" : "secondary"}
+                // 外面还没准备好接（sendDisabled）时，哪怕有内容也按「发不了」的样子画。
+                variant={canSend ? "default" : "secondary"}
                 size="icon-sm"
                 className={`h-8 w-8 rounded-full transition-colors transition-shadow ${
-                  (message.trim() || files.length > 0)
+                  canSend
                     ? "bg-[var(--icon-send-bg)] text-[var(--icon-send-fg)] shadow-sm hover:opacity-90"
                     : "text-muted-foreground opacity-50"
                 }`}
-                style={(message.trim() || files.length > 0) ? { backgroundColor: 'var(--icon-send-bg)', color: 'var(--icon-send-fg)' } : undefined}
+                style={canSend ? { backgroundColor: 'var(--icon-send-bg)', color: 'var(--icon-send-fg)' } : undefined}
                 onClick={handleSend}
-                disabled={disabled || (!message.trim() && files.length === 0)}
+                disabled={disabled || !canSend}
                 aria-label={t("sessions.send")}
                 title={t("sessions.send")}
               >

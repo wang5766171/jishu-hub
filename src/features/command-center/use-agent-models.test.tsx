@@ -51,6 +51,21 @@ describe("useAgentModels：选哪一项", () => {
     rerender({ agent: "b" });
     await waitFor(() => expect(result.current.options.map((o) => o.value)).toEqual(["p/b1", "p/a2"]));
     expect(result.current.value, "人选的 a2 在 b 的候选里也有：保留").toBe("p/a2");
+    expect(result.current.chosen, "还是人选的").toBe("p/a2");
+  });
+
+  it("人选的模型换了智能体之后那边没有：就不算「选过」了（二轮评审 R2-A P2-6：不清的话表单草稿会把按规则带出来的记成人选的）", async () => {
+    backend({ c: { provider: "p", model: "c1" } });
+    const { result, rerender } = renderHook(({ agent }: { agent: string }) => useAgentModels(agent), {
+      initialProps: { agent: "a" },
+    });
+    await waitFor(() => expect(result.current.value).toBe("p/a1"));
+    act(() => result.current.setValue("p/a2"));
+    expect(result.current.chosen).toBe("p/a2");
+    // c 的候选里没有 a2：值按规则回落成 c 的激活模型，这一项不是人选的。
+    rerender({ agent: "c" });
+    await waitFor(() => expect(result.current.value).toBe("p/c1"));
+    expect(result.current.chosen).toBeNull();
   });
 
   it("按规则算出来的默认值不算「选过」：换了智能体就按新智能体重新算，哪怕原来的那一项也在新候选里", async () => {

@@ -579,7 +579,7 @@ impl CommandCenterService {
         }
         let send = self.launcher.send(SendRequest {
             agent_id: task.dispatcher_agent_id.clone(),
-            project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
+            project_path: self.lead_workspace().project_path,
             session_id: known.clone(),
             pending_key: fresh.clone(),
             // 开头带引擎轮次的标记：读会话时整轮不给人看（只留人和分派者的对话）。

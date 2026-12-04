@@ -314,6 +314,15 @@ export interface LeadSessionInfo {
   agent_id: string;
 }
 
+/**
+ * 分派者会话所在的目录（v0.10.0 需求2 装包后第八轮反馈第 3 条）：任务还没建时发起页问它——发起页就是常规会话页
+ * 的输入框，常规会话页要有目录才画。和 `LeadSessionInfo` 里的是同一处。
+ */
+export interface LeadWorkspace {
+  project_path: string;
+  project_encoded: string;
+}
+
 /** 一个步骤会话里的一次工具调用（后端只留名字与入参里的字符串项，v0.10.0 公司实测反馈轮第 13 条）。 */
 export interface StepToolCall {
   name: string;

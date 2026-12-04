@@ -36,6 +36,11 @@ vi.mock("@/agents", () => ({
 vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
+// 没选任务时会话页签里是常规新会话页（发起页）：换成只照发起适配画的替身。
+vi.mock("@/pages/chat-page", async () => {
+  const { ChatPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
+  return { ChatPage: ChatPageStub };
+});
 
 const GLM: ModelPickerOption = {
   value: "zhipu/glm-5.4",

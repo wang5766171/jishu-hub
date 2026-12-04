@@ -561,9 +561,10 @@ pub(crate) async fn command_center_create_task(
 }
 
 /// 在会话里直接发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：「可以通过会话直接发起任务」）。
-/// 入参和新建任务表单一样（界面按表单的默认值给），goal 就是用户说的那一句；任务建好后那句话直接发给
-/// 主智能体，由它和用户确认验收标准再出方案（用户：「如果用户的会话中提炼不出验收标准，agent需要问
-/// 一下用户，用户可以让选择不填」）。
+/// 入参和新建任务表单一样（界面按表单的默认值给），goal 是任务目标。`first_message` 是原样发给主智能体的
+/// 第一句话——发起页是常规会话页的输入框（第八轮反馈第 3 条），那句话里可能带附件说明、点名的技能，
+/// 和目标可以不是同一句；不给时就是目标。主智能体定的验收标准随方案动作块交回、接着出方案；事项明确的任务
+/// 不问（第八轮反馈第 2 条，用户：「不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」）。
 #[tauri::command]
 pub(crate) async fn command_center_start_task_from_conversation(
     app: AppHandle,
@@ -579,6 +580,7 @@ pub(crate) async fn command_center_start_task_from_conversation(
     executor_provider: Option<String>,
     executor_model: Option<String>,
     auto_run: Option<bool>,
+    first_message: Option<String>,
 ) -> Result<Task, String> {
     let service = service(&cc)?;
     let request = build_create_request(
@@ -597,8 +599,19 @@ pub(crate) async fn command_center_start_task_from_conversation(
         auto_run,
     )
     .await?;
-    let first = request.goal.clone();
+    // 第一句话：给了、且不是空白就用它；否则就是目标（规则和用例在 `command_center::lead_first_message`）。
+    let first = crate::command_center::lead_first_message(&request.goal, first_message.as_deref());
     service.start_task_from_conversation(request, &first).await
+}
+
+/// 分派者会话所在的目录（v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台的发起页就是常规会话页的输入框，
+/// 任务还没建时它要知道分派者的会话在哪个目录）。
+#[tauri::command]
+pub(crate) async fn command_center_lead_workspace(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<crate::command_center::talk::LeadWorkspace, String> {
+    let service = service(&cc)?;
+    blocking(move || Ok(service.lead_workspace())).await
 }
 
 #[tauri::command]

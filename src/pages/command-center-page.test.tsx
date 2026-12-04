@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
-import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
-import { getViewMode, resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
+import { showBoardWithoutTask } from "@/features/command-center/__fixtures__/open-create-form";
+import { START_INPUT_NAME } from "@/features/command-center/__fixtures__/start-page-stub";
+import { getViewMode, resetCenterViewForTests } from "@/features/command-center/command-center-view";
 afterEach(() => resetCenterViewForTests());
 import {
   makeBatch,
@@ -32,6 +33,12 @@ vi.mock("@/agents", () => ({
 vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
+// 没选任务时会话页签里是常规新会话页（发起页，第八轮反馈第 3 条）：换成只照发起适配画的替身，发起页本身的用例在
+// command-center-start.test。
+vi.mock("@/pages/chat-page", async () => {
+  const { ChatPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
+  return { ChatPage: ChatPageStub };
+});
 
 const STEP_STATUS_ZH: Record<StepStatus, string> = {
   queued: "排队中",
@@ -85,7 +92,7 @@ describe("CommandCenterPage", () => {
     installBackend(invokeMock);
   });
 
-  it("左栏：名称行写「任务指挥台」与「全部空间」；「会话工作区」回到会话；「新建任务」先进发起框、表单从「填写表单新建」进；设置入口可寻", async () => {
+  it("左栏：名称行写「任务指挥台」与「全部空间」；「会话工作区」回到会话；设置入口可寻；没有任务时两个页签各是「新建」的一副样子", async () => {
     installBackend(invokeMock, { tasks: [] });
     const { onBack } = renderPage();
 
@@ -100,37 +107,32 @@ describe("CommandCenterPage", () => {
 
     expect(screen.getByRole("button", { name: "指挥台设置" })).toBeInTheDocument();
 
-    // 空态：默认在「会话」页签，右栏是「直接说一句话发起任务」（装包后第七轮反馈第 1 条）；左栏列表「暂无任务」，
-    // 「需要你处理」栏不出现。切到看板页签才是「还没有任务」的引导。
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
+    // 没有任务：默认在「会话」页签，右栏是常规新会话页（发起页，装包后第七轮反馈第 1 条）；左栏列表「暂无任务」，
+    // 「需要你处理」栏不出现。
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
     expect(screen.queryByText(/还没有任务/)).toBeNull();
     expect(within(sidebar).getByText("暂无任务")).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
-    await act(async () => {
-      setViewMode("board");
-    });
-    expect(await screen.findByText(/还没有任务/)).toBeInTheDocument();
-
-    await openCreateFormUi();
+    // 切到看板页签：直接是新建任务表单（第八轮反馈第 4 条；不再有「还没有任务」的引导）。
+    await showBoardWithoutTask();
     expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "开始任务" })).toBeInTheDocument();
+    expect(screen.queryByText(/还没有任务/)).toBeNull();
+    expect(screen.queryByText(/新建第一个任务/)).toBeNull();
     // 整页零弹窗。
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("看板页签空态的「新建第一个任务」：回到会话页签的发起框（直接说一句话发起任务）", async () => {
+  it("一个任务都没有：左栏「新建任务」是唯一叫这个名字的按钮；新会话页 ⇄ 新建表单随页签切", async () => {
     installBackend(invokeMock, { tasks: [] });
     renderPage();
-    // 没有任务可落：等清单到了（会话页签的发起框出现）再切到看板页签。
-    await screen.findByRole("textbox", { name: "想完成什么" });
-    await act(async () => {
-      setViewMode("board");
-    });
-    fireEvent.click(await screen.findByRole("button", { name: "新建第一个任务" }));
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
-    expect(screen.queryByText(/还没有任务/)).toBeNull();
-    // 左栏那个是唯一叫「新建任务」的按钮（空态里的按钮另有名字）。
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
     expect(screen.getAllByRole("button", { name: "新建任务" })).toHaveLength(1);
+    await showBoardWithoutTask();
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
   });
 
   it("有任务、没带任务进入：不用点列表，右栏直接是最近有动静的那个任务（v0.10.0 公司实测反馈第 11 条，用户：「默认进入最近的一个任务中」）", async () => {
@@ -156,7 +158,7 @@ describe("CommandCenterPage", () => {
     expect(container.querySelector('[data-page="command-center"]')).not.toBeNull();
   });
 
-  it("点「新建任务」赶在任务清单前面：清单到了不抢——什么都不选，留在会话页签的发起框；从发起框进表单，取消后回到发起框", async () => {
+  it("点「新建任务」赶在任务清单前面：清单到了不抢——什么都不选，留在会话页签的新会话页；看板页签是表单，取消回新会话页", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -175,42 +177,38 @@ describe("CommandCenterPage", () => {
     await act(async () => {
       release();
     });
-    // 清单到了：左栏里有任务，但没有被「自动落在最近的任务上」带跑——什么都不选，右栏是发起框。
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
+    // 清单到了：左栏里有任务，但没有被「自动落在最近的任务上」带跑——什么都不选，右栏是新会话页。
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /给登录页加验证码/ })).not.toHaveAttribute("data-selected", "true");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
-    // 从发起框进表单：表单开着，同样没有选中任务；取消后回到发起框。
-    await openCreateFormUi();
+    // 切到看板页签：表单开着，同样没有选中任务；取消回新会话页，还是什么都不选。
+    await showBoardWithoutTask();
     expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
-    // 看板页签里才是提示从左侧选一个（不是「还没有任务」）。
-    await act(async () => {
-      setViewMode("board");
-    });
-    expect(await screen.findByText(/从左侧选择一个任务/)).toBeInTheDocument();
-    expect(screen.queryByText(/还没有任务/)).toBeNull();
+    // 没有任务被选中：两个页签里都不出现任务的详情。
+    expect(screen.queryByText(/给登录页加图形验证码\s+并补上测试/)).toBeNull();
   });
 
-  it("在看板上点「新建任务」：落回会话页签、什么都不选，发起框出来；点列表里的任务回去，停在会话页签", async () => {
+  it("在看板上点「新建任务」：落回会话页签、什么都不选，新会话页出来；点列表里的任务回去，停在会话页签", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
     renderPage();
     await showBoard("task-1");
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
     expect(getViewMode()).toBe("chat");
     expect(screen.getByRole("button", { name: /给登录页加验证码/ })).not.toHaveAttribute("data-selected", "true");
-    // 发起框下面能进表单；取消表单回到发起框。
-    fireEvent.click(screen.getByRole("button", { name: "填写表单新建" }));
+    // 切到看板页签是新建表单；取消回新会话页。
+    await showBoardWithoutTask();
     expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
     // 点列表里的任务回去：停在会话页签（「新建任务」把页签切到了会话）。
     fireEvent.click(screen.getByRole("button", { name: /给登录页加验证码/ }));
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-1"]')).not.toBeNull());
-    expect(screen.queryByRole("textbox", { name: "想完成什么" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
   });
 
   it("进入指挥台默认在「会话」页签；换了任务才落回会话（装包后第七轮反馈第 1 条，用户：「进入任务控制台，默认改为进入会话tab」）", async () => {
@@ -351,7 +349,7 @@ describe("CommandCenterPage", () => {
     expect(project).toHaveAttribute("title", "D:\\work\\jishu-hub");
   });
 
-  it("点「新建任务」：落回会话页签的发起框、什么都不选；再点列表里刚才那个任务回得去（v0.10.0 公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条）", async () => {
+  it("点「新建任务」：落回会话页签的新会话页、什么都不选；再点列表里刚才那个任务回得去（v0.10.0 公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条）", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
     renderPage();
     const row = await screen.findByRole("button", { name: /给登录页加验证码/ });
@@ -360,24 +358,33 @@ describe("CommandCenterPage", () => {
     expect(await screen.findByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();
     expect(row).toHaveAttribute("data-selected", "true");
 
-    // 点「新建任务」：什么都不选（列表里没有高亮的行），右栏换成会话页签里的发起框；原任务的详情不在。
-    await openCreateFormUi();
-    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    // 点「新建任务」：什么都不选（列表里没有高亮的行），页签落回会话、右栏换成新会话页；原任务的详情不在。
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
+    expect(getViewMode()).toBe("chat");
     expect(screen.queryByText(/给登录页加图形验证码\s+并补上测试/)).toBeNull();
     expect(row).not.toHaveAttribute("data-selected", "true");
 
-    // 再点刚才那个任务：表单收起、回到它的详情（停在会话页签）。
+    // 看板页签里是新建任务表单，同样没有选中任务。
+    await showBoardWithoutTask();
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(row).not.toHaveAttribute("data-selected", "true");
+
+    // 再点刚才那个任务：表单收起、回到它的详情（还是刚才那个任务，页签不动：留在看板）。
     fireEvent.click(row);
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
-    await waitFor(() => expect(document.querySelector('[data-task-id="task-1"][data-task-view="chat"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-1"][data-task-view="board"]')).not.toBeNull());
     expect(row).toHaveAttribute("data-selected", "true");
 
-    // 取消新建（从发起框进的表单）：回到发起框，还是什么都不选。
-    await openCreateFormUi();
+    // 表单上的「取消」（从看板页签进的表单）：回新会话页，还是什么都不选。
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
+    await showBoardWithoutTask();
     await screen.findByRole("textbox", { name: "要做成什么" });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
-    expect(await screen.findByRole("textbox", { name: "想完成什么" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
+    expect(getViewMode()).toBe("chat");
     expect(row).not.toHaveAttribute("data-selected", "true");
   });
 
@@ -594,8 +601,8 @@ describe("CommandCenterPage", () => {
   it("新建表单：按钮跟着输入框（和目标、验收标准同在左栏，排在它们后面）；窄屏一栏时排到最后", async () => {
     installBackend(invokeMock, { tasks: [] });
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "新建任务" }));
-    fireEvent.click(await screen.findByRole("button", { name: "填写表单新建" }));
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
+    await showBoardWithoutTask();
     const goal = await screen.findByRole("textbox", { name: "要做成什么" });
     const form = goal.closest('[data-create-layout="create-task"]') as HTMLElement;
     const start = screen.getByRole("button", { name: "开始任务" });

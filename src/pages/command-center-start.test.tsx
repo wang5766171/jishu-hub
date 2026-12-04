@@ -1,17 +1,29 @@
 /**
- * 在会话里直接发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：「进入任务控制台，默认改为进入会话tab，
- * 可以通过会话直接发起任务」；裁决：「是取默认值」）。经真实页面操作，断言落在发给后端的命令与入参上。
- * 用例：tests/06-测试清单.md §二十七 ST-G1 ~ ST-G12（VW-G2 / VW-G3 是评审修复轮补的）。
+ * 指挥台的发起页 = 常规新会话页 + 发起适配（v0.10.0 需求2 装包后第八轮反馈第 3 / 4 条，用户原话见
+ * `features/command-center/components/start-from-conversation.tsx` 文件头；第七轮反馈第 1 条：「进入任务控制台，默认
+ * 改为进入会话tab，可以通过会话直接发起任务」，裁决：「是取默认值」）。经真实页面操作，断言落在发给后端的命令与
+ * 入参上。会话页用 `__fixtures__/start-page-stub` 里的替身（真会话页在 jsdom 里挂不起来；输入框自己的规矩另见
+ * `components/sessions/chat-input-start-adapter.test.tsx`，整页的样子在开发实例上量）。
+ * 用例：tests/06-测试清单.md §二十九 EC-G1 ~ G8、ED-G1 ~ G4；§二十七 ST-G2 / G5 ~ G8 / G7b、VW-G2 / VW-G3。
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ContextType } from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
+import { AgentContext } from "@/agents/AgentContext";
+import type { AgentStatus } from "@/agents/types";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { START_INPUT_NAME, START_SEND_NAME, startAdapterProbe } from "@/features/command-center/__fixtures__/start-page-stub";
 import { getViewMode, resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { CommandTaskBar } from "@/features/command-center/components/task-bar";
+import { readCreateTaskDraft } from "@/features/command-center/create-task-draft";
 import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
 import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
+import { TIER_LABEL_KEY } from "@/features/command-center/labels";
 
 afterEach(() => resetCenterViewForTests());
 
@@ -26,12 +38,10 @@ vi.mock("@/agents", () => ({
 vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
-// 会话页只留记号：这里看的是「发起之后落到了哪个任务的会话上」。
-vi.mock("@/pages/chat-page", () => ({
-  ChatPage: ({ navigateToSession }: { navigateToSession?: string | null }) => (
-    <div data-testid="chat-page" data-session={navigateToSession} />
-  ),
-}));
+vi.mock("@/pages/chat-page", async () => {
+  const { ChatPageStub } = await import("@/features/command-center/__fixtures__/start-page-stub");
+  return { ChatPage: ChatPageStub };
+});
 
 const STARTED = makeTask({ id: "task-new", title: "给登录页加验证码", goal: "给登录页加验证码", status: "pending" });
 
@@ -47,7 +57,36 @@ const DEFAULTS = {
   executorProvider: "zhipu",
   executorModel: "glm-5.3",
   autoRun: false,
+  firstMessage: "给登录页加验证码",
 };
+
+/** 两个都装了的智能体（会话页底行的切换器从这里读；任务那边的候选是后端替身给的同一批 id）。 */
+const AGENT_NAMES: Record<string, string> = { "jishu-self": "Jishu Agent", claude_code: "Claude Code" };
+function agentContextOf(ids: string[]): ContextType<typeof AgentContext> {
+  const agents = ids.map(
+    (id) =>
+      ({
+        id,
+        display_name: AGENT_NAMES[id] ?? id,
+        capabilities: "",
+        health: { installed: true, version: "1.0", error: null },
+        config_dir_exists: true,
+      }) as unknown as AgentStatus,
+  );
+  const noop = () => {};
+  return {
+    agents,
+    chatAgentId: "jishu-self",
+    manageAgentId: "jishu-self",
+    chatAgent: agents[0] ?? null,
+    manageAgent: agents[0] ?? null,
+    chatCapabilities: null,
+    setChatAgent: noop,
+    setManageAgent: noop,
+    refreshHealth: async () => {},
+    healthLoading: false,
+  };
+}
 
 function backend(overrides: Parameters<typeof installBackend>[1] = {}) {
   installBackend(invokeMock, {
@@ -58,49 +97,85 @@ function backend(overrides: Parameters<typeof installBackend>[1] = {}) {
   });
 }
 
-function renderPage() {
-  return render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+/** 挂页面（带上标题栏的任务条——页签画在那里；给 `agents` 时会话页的智能体切换器才有东西可选）。 */
+function renderPage(options: { agents?: string[] } = {}) {
+  const page = <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />;
+  return render(
+    options.agents ? (
+      <AgentContext.Provider value={agentContextOf(options.agents)}>
+        <CommandTaskBar />
+        {page}
+      </AgentContext.Provider>
+    ) : (
+      <>
+        <CommandTaskBar />
+        {page}
+      </>
+    ),
+  );
 }
 
-const input = () => screen.getByRole("textbox", { name: "想完成什么" });
-const send = () => screen.getByRole("button", { name: "发送" });
+const input = () => screen.getByRole("textbox", { name: START_INPUT_NAME });
+const send = () => screen.getByRole("button", { name: START_SEND_NAME });
+const startArgs = () => argsOf(invokeMock, "command_center_start_task_from_conversation");
 
-/** 等发起框出来（任务清单到了）、打上目标、等两组默认的模型候选都到位（发送钮可点）。 */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/** 等发起页出来（任务清单到了）、等建任务要的候选都到位（发送钮可点）。 */
 async function ready() {
-  await screen.findByRole("textbox", { name: "想完成什么" });
-  fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
-  await waitFor(() => expect(send()).not.toBeDisabled());
+  await screen.findByRole("textbox", { name: START_INPUT_NAME });
+  await waitFor(() => expect(startAdapterProbe.current?.ready).toBe(true));
 }
 
-describe("在会话里直接发起任务", () => {
+async function typeAndSend(text: string) {
+  fireEvent.change(input(), { target: { value: text } });
+  await waitFor(() => expect(send()).not.toBeDisabled());
+  fireEvent.click(send());
+}
+
+const main = () => document.querySelector("[data-command-center-main]") as HTMLElement;
+
+describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () => {
   beforeEach(() => {
     window.localStorage.clear();
     __resetConfigCacheForTest();
+    startAdapterProbe.current = null;
+    startAdapterProbe.error = null;
     backend();
   });
 
-  it("ST-G1 「会话」页签里没选任务：右栏是一句话发起任务——一句引导、输入框、「填写表单新建」、发送钮（空内容不能发）", async () => {
+  it("EC-G1 / ED-G1 没选任务时「会话」页签里是常规新会话页（会话页拿到的就是发起适配），不是另画的输入框；没有「填写表单新建」", async () => {
     renderPage();
     expect(await screen.findByRole("heading", { name: "想完成什么？直接说" })).toBeInTheDocument();
-    expect(screen.getByText("一句话就是一个任务：主智能体会先和你确认验收标准，再出方案。")).toBeInTheDocument();
+    const page = document.querySelector("[data-command-center-start] [data-start-page]") as HTMLElement;
+    expect(page).not.toBeNull();
     expect(input()).toHaveAttribute("placeholder", "例如：给登录页加验证码，并补上测试");
-    expect(input()).toHaveFocus();
+    // 主区里只有这一个输入框、这一组按钮——会话页签没在它外面另画表单、引导或入口。
+    expect(within(main()).getAllByRole("textbox")).toHaveLength(1);
+    for (const button of main().querySelectorAll("button")) expect(page.contains(button)).toBe(true);
+    expect(screen.queryByRole("button", { name: "填写表单新建" })).toBeNull();
+    expect(document.body.textContent).not.toContain("填写表单新建");
+    // 空内容不能发。
     expect(send()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "填写表单新建" })).toBeInTheDocument();
-    // 没有弹窗，也没有「还没有任务」的引导（那是看板页签的）。
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByText(/还没有任务/)).toBeNull();
+    // 会话页是按「新会话」那一屏挂的：没有左栏、不打开任何会话。候选到齐后外面说「可以发了」。
+    await waitFor(() => expect(startAdapterProbe.current?.ready).toBe(true));
+    expect(startAdapterProbe.current!.heading).toBe("想完成什么？直接说");
   });
 
-  it("ST-G2 回车发送：按新建任务的默认值建任务，那句话是任务目标、验收标准不带；发完落到新任务的会话上", async () => {
+  it("ST-G2 回车发送：按新建任务的默认值建任务，那句话是任务目标、也原样发给主智能体（验收标准不带）；发完落到新任务的会话上", async () => {
     renderPage();
     await ready();
     fireEvent.change(input(), { target: { value: "  给登录页加验证码  " } });
     expect(send()).not.toBeDisabled();
     fireEvent.keyDown(input(), { key: "Enter" });
 
-    await waitFor(() => expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toHaveLength(1));
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")[0]).toEqual(DEFAULTS);
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual(DEFAULTS);
     // 走的是「从会话发起」这一条，不是表单那一条（那条一建好就请分派者拆步骤）。
     expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
     // 全程只读模型候选：不写激活模型、不写会话模型。
@@ -108,64 +183,128 @@ describe("在会话里直接发起任务", () => {
     expect(called).not.toContain("set_active");
     expect(called).not.toContain("session_model_set");
 
-    // 发完：发起框收起，页面落在新任务的「会话」页签上（主智能体正在回答那句话）。
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "想完成什么" })).toBeNull());
+    // 发完：发起页收起，页面落在新任务的「会话」页签上（主智能体正在回答那句话）。
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull());
     // 详情读到之后才有任务页签的外壳（读之前主区是读取中的骨架）。
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-new"]')).not.toBeNull());
     expect(await screen.findByTestId("chat-page")).toHaveAttribute("data-session", "lead-1");
+    expect(getViewMode()).toBe("chat");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await settle();
   });
 
-  it("ST-G3 Shift+回车换行、不发送；输入法组合中的回车不发送；只有空白不能发", async () => {
+  it("EC-G2 这页选的智能体就是分派者：底行换一个 → 建任务入参的分派者、分派模型跟着变（按新智能体的激活模型重算）；执行者照旧取默认", async () => {
+    // 两个智能体的激活模型不一样：换了分派者，模型「重算」才看得出来。
+    backend({ activeModels: { "claude_code": { provider: "zhipu", model: "flash" } } });
+    renderPage({ agents: ["jishu-self", "claude_code"] });
+    await ready();
+    // 底行的智能体切换器：当前是默认的那个（内置智能体）。
+    const footer = document.querySelector("[data-command-center-start] [data-composer-footer]") as HTMLElement;
+    expect(within(footer).getByTitle("Jishu Agent")).toBeInTheDocument();
+    fireEvent.click(within(footer).getByTitle("Jishu Agent"));
+    fireEvent.click(await screen.findByRole("button", { name: /Claude Code/ }));
+    await waitFor(() => expect(within(footer).getByTitle("Claude Code")).toBeInTheDocument());
+
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({
+      ...DEFAULTS,
+      dispatcherAgentId: "claude_code",
+      dispatcherProvider: "zhipu",
+      dispatcherModel: "flash",
+      executorAgentId: "jishu-self",
+    });
+    await settle();
+  });
+
+  it("EC-G3 换模型：分派模型的两项跟着变；全程不写激活模型、不写会话模型", async () => {
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    expect(screen.getByTitle("智谱 · glm-5.3")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("智谱 · glm-5.3"));
+    fireEvent.click(await screen.findByTitle("zhipu/flash"));
+
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, dispatcherModel: "flash" });
+    const called = commandsCalled(invokeMock);
+    expect(called).not.toContain("set_active");
+    expect(called).not.toContain("session_model_set");
+    await settle();
+  });
+
+  it("EC-G4 「+」旁边是审批方式：没动之前是设置里的默认档；选「人工审核」→ 入参的 tier 变；这页没有工具权限的胶囊", async () => {
+    setPluginConfigForTest({ defaultTier: "smart_review" }, COMMAND_CENTER_PLUGIN_ID);
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    const chip = () => screen.getByTitle("审批方式");
+    expect(chip()).toHaveTextContent(tierLabel("smart_review"));
+    fireEvent.click(chip());
+    fireEvent.click(await screen.findByRole("menuitem", { name: tierLabel("manual_review") }));
+    expect(chip()).toHaveTextContent(tierLabel("manual_review"));
+    // 常规新会话页「+」右边那个是工具权限（完全访问 / 变更前审批 / 只读）：这页换成审批方式，不出现它。
+    expect(document.body.textContent).not.toContain("完全访问");
+    expect(document.body.textContent).not.toContain("变更前审批");
+
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, tier: "manual_review" });
+    await settle();
+  });
+
+  it("EC-G5 底行的项目 = 项目范围：默认「不限」；选一个 → 入参的 projectScope 是它", async () => {
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    const scope = () => document.querySelector("[data-command-center-start] [data-picker='scope']") as HTMLElement;
+    expect(scope()).toHaveAttribute("data-value", "");
+    expect(document.querySelector("[data-command-center-start] [data-composer-footer-item='scope']")?.textContent).toContain("不限");
+    fireEvent.click(scope());
+    const option = await screen.findByRole("option", { name: "alpha" });
+    fireEvent.click(option);
+    expect(scope()).toHaveAttribute("data-value", "D:\\work\\alpha");
+
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, projectScope: ["D:\\work\\alpha"] });
+    await settle();
+  });
+
+  it("EC-G6 会话页交来的那句话分两段：任务目标取「附件说明之前的那一段」，原样发给主智能体的是组装好的整句", async () => {
     renderPage();
     await ready();
-    fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
-    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true });
-    fireEvent.keyDown(input(), { key: "Enter", isComposing: true });
-    fireEvent.change(input(), { target: { value: "   " } });
-    expect(send()).toBeDisabled();
-    fireEvent.keyDown(input(), { key: "Enter" });
-    fireEvent.submit(input().closest("form")!);
+    const adapter = startAdapterProbe.current!;
+    const full = "给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n[用户在本次对话中上传了以下文件…]\nD:\\shot.png\n<!--JISHU_HUB_IMAGES_END-->";
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await adapter.submit(full, { text: "给登录页加验证码", toolIds: ["skill-review"] });
     });
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([]);
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, goal: "给登录页加验证码", firstMessage: full });
+    await settle();
   });
 
-  it("ST-G4 「填写表单新建」打开新建任务表单（可选项目范围之类），不发请求", async () => {
-    renderPage();
-    await ready();
-    fireEvent.click(screen.getByRole("button", { name: "填写表单新建" }));
-    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "想完成什么" })).toBeNull();
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([]);
-  });
-
-  it("ST-G5 没有能用于任务的智能体：说一句怎么办，发送钮不能点", async () => {
+  it("ST-G5 没有能用于任务的智能体：输入框下面说一句怎么办，发送钮不能点", async () => {
     backend({ agents: [] });
     renderPage();
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
     expect(await screen.findByText("还没有能用于任务的智能体：先在设置里安装或启用一个。")).toBeInTheDocument();
     fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
-    expect(send()).toBeDisabled();
+    await waitFor(() => expect(send()).toBeDisabled());
     fireEvent.submit(input().closest("form")!);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([]);
+    await settle();
+    expect(startArgs()).toEqual([]);
   });
 
-  it("ST-G6 发起失败：错误显示在发起框里（不弹窗），打的那句话还在", async () => {
+  it("ST-G6 发起失败：留在发起页、那句话还在、没有建出任务（原因由会话页弹窗提示，见输入框的真渲染用例）", async () => {
     backend({ fail: { command_center_start_task_from_conversation: "所选的项目范围里没有可用的项目" } });
     renderPage();
     await ready();
-    fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
-    fireEvent.click(send());
-    expect(await screen.findByRole("alert")).toHaveTextContent("所选的项目范围里没有可用的项目");
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startAdapterProbe.error).toBe("所选的项目范围里没有可用的项目"));
     expect(input()).toHaveValue("给登录页加验证码");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "想完成什么？直接说" })).toBeInTheDocument();
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+    // 没记住这一组（建成功了才记）。
+    expect(window.localStorage.getItem("jishu-hub.command-center.last-selection.v1")).toBeNull();
   });
 
   it("ST-G7 默认值和新建表单同源：审批档、「自动执行」跟着插件中心「任务指挥台」卡的设置走；上次建任务选的两组也带出来", async () => {
@@ -186,19 +325,16 @@ describe("在会话里直接发起任务", () => {
     });
     renderPage();
     await ready();
-    fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
-    fireEvent.click(send());
-    await waitFor(() => expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toHaveLength(1));
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")[0]).toEqual({
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({
       ...DEFAULTS,
       tier: "smart_review",
       autoRun: true,
       dispatcherModel: "flash",
       executorAgentId: "claude_code",
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await settle();
   });
 
   it("ST-G8 候选还没到齐（智能体清单没回来）时不能发：不发带着空值的请求", async () => {
@@ -215,15 +351,13 @@ describe("在会话里直接发起任务", () => {
       return installed(cmd, args);
     });
     renderPage();
-    await screen.findByRole("textbox", { name: "想完成什么" });
-    fireEvent.change(screen.getByRole("textbox", { name: "想完成什么" }), { target: { value: "给登录页加验证码" } });
-    // 任务清单到了（发起框出来了）、智能体清单没到：不能发。
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
+    fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
+    // 任务清单到了（发起页出来了）、智能体清单没到：能打字，不能发。
+    await settle();
     expect(send()).toBeDisabled();
-    fireEvent.submit(screen.getByRole("textbox", { name: "想完成什么" }).closest("form")!);
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([]);
+    fireEvent.submit(input().closest("form")!);
+    expect(startArgs()).toEqual([]);
     await act(async () => {
       release();
     });
@@ -231,23 +365,198 @@ describe("在会话里直接发起任务", () => {
     expect(send()).not.toBeDisabled();
   });
 
-  it("ST-G7b 默认的智能体没有可选模型（或读不到候选）：照样能发，模型那两项按表单的规矩下发空（用智能体自己的默认模型）", async () => {
+  it("ST-G7b 默认的智能体没有可选模型（或读不到候选）：照样能发，模型那两项按表单的规矩下发空（用智能体自己的默认模型）；模型那个位置写「智能体默认模型」", async () => {
     backend({ modelOptions: { "jishu-self": [] }, activeModels: { "jishu-self": null } });
     renderPage();
     await ready();
-    fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
-    fireEvent.click(send());
-    await waitFor(() => expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toHaveLength(1));
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")[0]).toEqual({
+    expect(document.querySelector("[data-start-page] [data-start-composer-model-empty]")).toHaveTextContent("智能体默认模型");
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({
       ...DEFAULTS,
       dispatcherProvider: null,
       dispatcherModel: null,
       executorProvider: null,
       executorModel: null,
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await settle();
+  });
+
+  it("EC-G11 分派者的目录读不到：发起页不挂会话页，说明原因", async () => {
+    backend({ fail: { command_center_lead_workspace: "档案库被占用" } });
+    renderPage();
+    expect(await screen.findByText(/档案库被占用/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
+    expect(startAdapterProbe.current).toBeNull();
+  });
+
+  it("EC-G6l 只点了技能、一个字没写：不建任务（目标不能是「@[某某技能]」），报一句「先写一句要做什么，再发起任务」", async () => {
+    renderPage();
+    await ready();
+    await expect(
+      startAdapterProbe.current!.submit("@[代码评审]", { text: "  ", toolIds: ["skill-review"] }),
+    ).rejects.toThrow("先写一句要做什么，再发起任务。");
+    expect(startArgs()).toEqual([]);
+    await settle();
+  });
+
+  it("EC-G6m 在途：建任务还没返回时外面说「先别发」（发送钮灰着、表单提交也不交出去）；返回后落到新任务上，只建了一个", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    backend();
+    const installed = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "command_center_start_task_from_conversation") await gate;
+      return installed(cmd, args);
+    });
+    renderPage();
+    await ready();
+    fireEvent.change(input(), { target: { value: "给登录页加验证码" } });
+    fireEvent.click(send());
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    // 在途：那句话还在、外面说先别发；再提交一次也不交出去。
+    expect(input()).toHaveValue("给登录页加验证码");
+    expect(document.querySelector("[data-start-page]")).toHaveAttribute("data-ready", "false");
+    expect(send()).toBeDisabled();
+    fireEvent.submit(input().closest("form")!);
+    expect(startArgs()).toHaveLength(1);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull());
+    expect(startArgs()).toHaveLength(1);
+    await settle();
+  });
+
+  it("ST-G8b 候选没到齐时外面硬交来一句：报错（不闷着头返回——输入框会把「没报错」当成发成功了），不建任务", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    backend();
+    const installed = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "command_center_agents") await gate;
+      return installed(cmd, args);
+    });
+    renderPage();
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
+    await settle();
+    await expect(
+      startAdapterProbe.current!.submit("给登录页加验证码", { text: "给登录页加验证码", toolIds: [] }),
+    ).rejects.toThrow("还在准备发起任务要用的智能体和模型，稍等一下再发。");
+    expect(startArgs()).toEqual([]);
+    await act(async () => {
+      release();
+    });
+  });
+
+  it("EC-G6n 发起页交给输入框的命令清单：扩展命令标成不可用并带一句提示（手输时输入框不发送、只提示）；提示模板和技能照旧", () => {
+    const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf-8");
+    const block = /const composerSlashCommands = useMemo\([\s\S]*?\n  \);/.exec(page)?.[0] ?? "";
+    expect(block, "没取到 composerSlashCommands").toContain("composerSlashCommands");
+    expect(block).toContain('command.source === "extension"');
+    expect(block).toContain("available: false");
+    expect(block).toContain("sessions.startExtensionCommandBlocked");
+    // 传给输入框的就是这一份（不是没加工的那一份）。
+    expect(page).toMatch(/slashCommands=\{composerSlashCommands\}/);
+    // 输入框：清单里不可用的命令手输也不发，交给页面提示。
+    const input = readFileSync(join(__dirname, "..", "components", "sessions", "chat-input.tsx"), "utf-8");
+    expect(input).toMatch(/if \(matchedEntry && !matchedEntry\.available\) \{\r?\n\s+onSlashCommandUnavailable\?\.\(matchedEntry\.name, matchedEntry\.unavailableHint\);\r?\n\s+return;/);
+  });
+});
+
+describe("页签切换 ⇄ 新建表单（第八轮反馈第 4 条）", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    __resetConfigCacheForTest();
+    startAdapterProbe.current = null;
+    startAdapterProbe.error = null;
+    installBackend(invokeMock, {
+      tasks: [],
+      details: { "task-new": makeDetail({ task: STARTED, steps: [] }) },
+      projects: [
+        { path: "D:\\work\\alpha", name: "alpha", display_name: "alpha" },
+        { path: "D:\\work\\beta", name: "beta", display_name: "beta" },
+      ],
+    });
+  });
+
+  const formGoal = () => screen.findByRole("textbox", { name: "要做成什么" });
+
+  it("ED-G2 在新会话页点「看板」：直接是新建任务表单（不发请求）；点回「会话」又是新会话页", async () => {
+    renderPage();
+    await ready();
+    // 页签在标题栏的任务条里；没选任务时任务条只写「任务指挥台」。
+    expect(screen.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+
+    expect(await formGoal()).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
+    expect(screen.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "true");
+    expect(startArgs()).toEqual([]);
+    expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull();
+  });
+
+  it("ED-G3 表单里打到一半切页签再回来：目标、验收标准、项目范围、审批方式都还在", async () => {
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+    await formGoal();
+    fireEvent.change(screen.getByRole("textbox", { name: "要做成什么" }), { target: { value: "做一个销售报表页" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "验收标准" }), { target: { value: "能按月筛选" } });
+    fireEvent.click(screen.getByTitle("D:\\work\\alpha"));
+    fireEvent.click(screen.getByRole("radio", { name: "人工审核" }));
+
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+    expect(await formGoal()).toHaveValue("做一个销售报表页");
+    expect(screen.getByRole("textbox", { name: "验收标准" })).toHaveValue("能按月筛选");
+    expect(screen.getByTitle("D:\\work\\alpha")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "人工审核" })).toHaveAttribute("aria-checked", "true");
+    expect(readCreateTaskDraft()).toMatchObject({ goal: "做一个销售报表页", acceptance: "能按月筛选", scope: ["D:\\work\\alpha"], tier: "manual_review" });
+  });
+
+  it("ED-G3b 表单打到一半、从发起页把任务建成了：那份表单草稿不要了（再进表单是干净的）", async () => {
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+    await formGoal();
+    fireEvent.change(screen.getByRole("textbox", { name: "要做成什么" }), { target: { value: "做一个销售报表页" } });
+    expect(readCreateTaskDraft()).toMatchObject({ goal: "做一个销售报表页" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    await screen.findByRole("textbox", { name: START_INPUT_NAME });
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(readCreateTaskDraft()).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull());
+    await settle();
+  });
+
+  it("ED-G4 表单上的「取消」：丢下表单、回「会话」页签的新会话页，还是什么都不选；表单里填的不再带出来", async () => {
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+    await formGoal();
+    fireEvent.change(screen.getByRole("textbox", { name: "要做成什么" }), { target: { value: "做一个销售报表页" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
+    expect(getViewMode()).toBe("chat");
+    expect(readCreateTaskDraft()).toBeNull();
+    // 再进表单是干净的。
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+    expect(await formGoal()).toHaveValue("");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
   });
 });
 
@@ -263,6 +572,7 @@ describe("落在哪个页签：默认页签在选中任务那一刻定，只在�
   beforeEach(() => {
     window.localStorage.clear();
     __resetConfigCacheForTest();
+    startAdapterProbe.current = null;
     backend({ tasks: [A, B], details });
   });
 
@@ -302,3 +612,7 @@ describe("落在哪个页签：默认页签在选中任务那一刻定，只在�
     expect(getViewMode()).toBe("board");
   });
 });
+
+function tierLabel(tier: keyof typeof TIER_LABEL_KEY): string {
+  return { full_auto: "全托管", smart_review: "智能审核", manual_review: "人工审核" }[tier];
+}

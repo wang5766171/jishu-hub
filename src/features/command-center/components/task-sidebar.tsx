@@ -47,7 +47,7 @@ export function CommandCenterSidebar({
 }: {
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
-  /** 打开新建任务表单（显示在右栏）。 */
+  /** 「新建任务」：什么都不选、去发起页（会话页签的常规新会话页，说一句话就能发起）。 */
   onNewTask: () => void;
   /** 去「会话工作区」：左栏换回会话列表、右栏换回会话内容。 */
   onOpenSessions: () => void;

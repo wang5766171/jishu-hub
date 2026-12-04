@@ -9,7 +9,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type { SessionKernelContext, SessionPluginDescriptor } from "@/features/session-kernel/plugins/types";
-import { getSessionSidebarState, registerSidebarRenderer, resetSessionSidebarForTest } from "@/features/session-kernel/shell/session-sidebar";
+import { getSessionSidebarState, openSessionSidebar, registerSidebarRenderer, resetSessionSidebarForTest } from "@/features/session-kernel/shell/session-sidebar";
 import { takePendingPluginCenterTarget } from "@/lib/plugin-center-nav";
 import { CommandCenterProvider, useCommandCenter, type CommandCenterState } from "../use-command-center";
 import { installBackend } from "../__fixtures__/mock-backend";
@@ -196,8 +196,9 @@ describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收�
     expect(getSessionSidebarState().openId).toBeNull();
   });
 
-  it("CU-S4 新建任务表单打开期间：上一个任务的「需要你处理」不算数 → 正开着的右侧栏自己收掉、胶囊也不留；关掉表单回到任务 → 重新自动打开", async () => {
-    //（装包后第五轮回归时量出来的：点「新建任务」不清选中的任务，上一个任务的右侧栏会把表单挤成一栏）
+  it("CU-S4 新建任务期间（什么都不选）：上一个任务的「需要你处理」不算数 → 正开着的右侧栏自己收掉、胶囊也不留；点回任务 → 重新自动打开", async () => {
+    //（装包后第五轮回归时量出来的：点「新建任务」后上一个任务的右侧栏会把表单挤成一栏。
+    // 第八轮反馈第 4 条起「新建」= 什么都不选：会话页签是新会话页、看板页签是新建表单。）
     installBackend(invokeMock, {
       tasks: [makeTask({ attention_steps: 1 })],
       details: { "task-1": stuckDetail("task-1") },
@@ -205,28 +206,27 @@ describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收�
     mount("task-1");
     await waitFor(() => expect(attentionAside()).not.toBeNull());
 
-    // 点「新建任务」：选中的任务没被清掉（startCreating 只翻 creating），详情还在
-    act(() => cc?.startCreating());
-    expect(cc?.creating).toBe(true);
-    expect(cc?.selectedTaskId).toBe("task-1");
+    // 点左栏「新建任务」：什么都不选了
+    act(() => cc?.startFromConversation());
+    expect(cc?.selectedTaskId).toBeNull();
     await waitFor(() => expect(attentionAside()).toBeNull());
     expect(screen.queryByTitle("展开需要你处理")).toBeNull();
     expect(getSessionSidebarState().openId).toBeNull();
 
-    // 表单期间详情变了也不弹开
+    // 新建期间那个任务有动静也不弹开
     await act(async () => {
       await cc?.refresh("task-1");
     });
     await settle();
     expect(attentionAside()).toBeNull();
 
-    // 取消新建 → 回到这个任务 → 有事就重新打开
-    act(() => cc?.closeCreating());
+    // 点回这个任务 → 有事就重新打开
+    act(() => cc?.selectTask("task-1"));
     await waitFor(() => expect(attentionAside()).not.toBeNull());
     expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: false });
   });
 
-  it("CU-S5 人把「需要你处理」收起成胶囊后点「新建任务」：胶囊留着、不弹开；关掉表单还是胶囊（这个任务期间不再自动弹开）", async () => {
+  it("CU-S5 人把「需要你处理」收起成胶囊后点「新建任务」：胶囊也收掉（没有选中的任务，它没有内容可指）；点回任务时不自己弹开、胶囊摆回来（收起的记忆还在）", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask({ attention_steps: 1 })],
       details: { "task-1": stuckDetail("task-1") },
@@ -236,16 +236,44 @@ describe("指挥台的右侧栏：「需要你处理」用公共外壳，可收�
     fireEvent.click(screen.getByTitle("收起面板"));
     await waitFor(() => expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument());
 
-    act(() => cc?.startCreating());
+    act(() => cc?.startFromConversation());
     await settle();
+    // 新建期间：没有「需要你处理」的栏，也没有角标为 0 的胶囊（角标数的是选中的任务，这时没有）。
     expect(attentionAside()).toBeNull();
-    expect(screen.getByTitle("展开需要你处理")).toHaveTextContent("1");
-    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: true });
+    expect(screen.queryByTitle("展开需要你处理")).toBeNull();
+    expect(getSessionSidebarState().openId).toBeNull();
 
-    act(() => cc?.closeCreating());
+    // 点回这个任务：人为它收起过——不自己弹开，胶囊摆回来；点胶囊才展开。
+    act(() => cc?.selectTask("task-1"));
     await settle();
     expect(attentionAside()).toBeNull();
-    expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument());
+    expect(getSessionSidebarState()).toMatchObject({ openId: ATTENTION_SIDEBAR_ID, collapsed: true });
+    fireEvent.click(screen.getByTitle("展开需要你处理"));
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    expect(getSessionSidebarState().collapsed).toBe(false);
+  });
+
+  it("CU-S5b 人收起过的任务：新建期间人开着一个别的面板，回到任务时它不被顶掉（胶囊这时不摆）", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ attention_steps: 1 })],
+      details: { "task-1": stuckDetail("task-1") },
+    });
+    mount("task-1");
+    await waitFor(() => expect(attentionAside()).not.toBeNull());
+    fireEvent.click(screen.getByTitle("收起面板"));
+    await waitFor(() => expect(screen.getByTitle("展开需要你处理")).toBeInTheDocument());
+    act(() => cc?.startFromConversation());
+    await settle();
+    expect(getSessionSidebarState().openId).toBeNull();
+
+    // 新建期间开着一个别的面板（看板插件 / 别的住户）：回到任务时不抢它。
+    registerSidebarRenderer("test.other", (id) => id === "test.other");
+    act(() => openSessionSidebar({ id: "test.other", titleKey: "", titleFallback: "别的面板" }));
+    act(() => cc?.selectTask("task-1"));
+    await settle();
+    expect(getSessionSidebarState()).toMatchObject({ openId: "test.other", collapsed: false });
+    expect(screen.queryByTitle("展开需要你处理")).toBeNull();
   });
 
   it("CU-Q12 离开指挥台：自己这一侧的住户收掉，不跨页面残留", async () => {

@@ -110,7 +110,9 @@ import { useModelPicker } from "@/features/chat-core/use-model-picker";
 import { useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
-import { useComposerFill } from "@/features/chat-core/use-composer-fill";
+import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
+import { ComposerContextFooter, ComposerFooterItem, COMPOSER_FOOTER_TRIGGER_CLASS } from "@/components/sessions/composer-context-footer";
+import { ModelPickerMenu } from "@/components/sessions/model-picker-menu";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
 import { useMessageSearch } from "@/features/chat-core/use-message-search";
@@ -153,8 +155,7 @@ export function ChatPage({
   onProjectLeaveSession,
   onOpenCommandCenter,
   hideSidebar = false,
-  composerFill = null,
-  onComposerFillConsumed,
+  startAdapter,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -181,11 +182,10 @@ export function ChatPage({
   /** v0.10.0 公司实测反馈轮装包后第二轮：嵌在指挥台右栏「会话」页签里时不画左栏（指挥台自己有
    * 左栏）；对话区原样——和会话区没有任何区别，插件都在。 */
   hideSidebar?: boolean;
-  /** 外部要往输入框里填一句话（v0.10.0 需求2 装包后第七轮反馈第 1 条：指挥台「不填验收标准」）：
-   *  nonce 变一次填一次。填进去的是草稿，发送仍由人来按。 */
-  composerFill?: { nonce: number; text: string } | null;
-  /** composerFill 填完的回调（外部清掉它：会话页重挂时防重的记号归零，外部不清就会再填一遍）。 */
-  onComposerFillConsumed?: () => void;
+  /** 常规新会话页的「发起」适配（v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台的发起页就是这一屏，用户：
+   *  「直接用如图3所示的新会话页面……相当于图3页面进行适配」）。给了它，新会话那一屏的标题、发送去向、「+」右边
+   *  的胶囊、底行、模型选择都按它来；其余（输入框、「+」、推荐条）照常规。 */
+  startAdapter?: StartComposerAdapter;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -951,6 +951,20 @@ export function ChatPage({
     ],
     [hasSelectedSession, supportsCompact, supportsFork, currentStream?.isStreaming, t, piSlashCommands],
   );
+  // 发起页（指挥台的新会话页）不列扩展命令：扩展命令由引擎立即执行、不起回合——当成任务的第一句发出去，任务就停在
+  // 「还没有方案」。清单里留着但标成不可用，手输时输入框不发送、给出下面这句（和不可用的内建命令同一条路）。
+  // 内建命令照旧：没有会话时它们本来就不可用，手输会得到「需要先打开会话」的提示。
+  const composerSlashCommands = useMemo(
+    () =>
+      startAdapter
+        ? slashCommands.map((command) =>
+            "source" in command && command.source === "extension"
+              ? { ...command, available: false, unavailableHint: t("sessions.startExtensionCommandBlocked") }
+              : command,
+          )
+        : slashCommands,
+    [startAdapter, slashCommands, t],
+  );
   // hub 内建命令的执行——发送时由 chat-input 调用（名字 + 参数）。内建命令
   // 都以「已有选中会话」为可用条件，输入框只在可用时才调到这里；不可用的
   // 内建命令由下面的 handleSlashCommandUnavailable 给出提示。
@@ -1234,10 +1248,6 @@ export function ChatPage({
     }, 200);
     onPluginCreateLaunchConsumed?.();
   }, [pluginCreateLaunch, handleNewSession, t, onPluginCreateLaunchConsumed]);
-
-  // 外部往输入框里填一句话（「不填验收标准」）：规则和重试在 useComposerFill 里（同一个序号只填一次、输入框没挂出来
-  // 隔几拍再填、已有草稿不盖）。填完告诉外部——外部清掉它，不然会话页重挂（新方案落地）时会再填一遍。
-  useComposerFill(chatInputRef, composerFill, onComposerFillConsumed);
 
   // v0.8.0 需求5：刷新会话（右键菜单与会话头部按钮统一入口，作用于指定
   // 会话）。反馈三层：refreshingSessionId 驱动头部按钮/被刷新行的旋转动画、
@@ -1678,8 +1688,16 @@ export function ChatPage({
     : "";
   const projectDisplayName = currentProjectMeta?.custom_name || currentProject?.name || t("sessions.noProject");
   const projectPath = currentProject?.path ?? "";
-  const activeModelLabel = activeModelValue
-    ? modelPicker.labelFor(activeModelValue)
+  // 模型选择：常规用聊天那一套（当前值 / 选择都写回智能体的全局设置）；发起适配给了就只用它的——选的模型是
+  // 这一次发起的参数，不回写全局（v0.10.0 需求2 装包后第八轮反馈第 3 条）。
+  const pickerOptions = startAdapter ? startAdapter.model.options : modelOptions;
+  const pickerValue = startAdapter ? startAdapter.model.value : activeModelValue;
+  const pickModel = startAdapter ? startAdapter.model.select : modelPicker.select;
+  const labelForModel = startAdapter
+    ? (value: string) => pickerOptions.find((o) => o.value === value)?.label ?? value
+    : modelPicker.labelFor;
+  const activeModelLabel = pickerValue
+    ? labelForModel(pickerValue)
     : (t("sessions.activeModel") || "Pick model");
   // 模型选择器+水位圆环（v0.7.3 需求2 收尾）：移至发送按钮左侧同一行（trailingControls）。
   const modelTrailingControls = (
@@ -1695,7 +1713,17 @@ export function ChatPage({
               v0.9.3 需求8：水位环迁移为 session.context-ring 插件（composer-
               trailing 挂载点，插件页可停用）。 */}
           <SessionComposerTrailing ctx={sessionKernelCtx} />
-          {modelOptions.length === 0 ? (
+          {pickerOptions.length === 0 ? (
+            startAdapter ? (
+              /* 发起页没有一个模型可选：写一句外面给的话（常规那颗「前往配置」钮在指挥台里没有可去的地方）。 */
+              <span
+                className="inline-flex h-7 items-center px-2 text-xs text-muted-foreground"
+                title={startAdapter.model.emptyText ?? undefined}
+                data-start-composer-model-empty=""
+              >
+                {startAdapter.model.emptyText ?? ""}
+              </span>
+            ) : (
             /* v0.9.2 需求10：黄色提示文案改为「前往配置」按钮——点击直达
                管理页模型设置并定位当前会话智能体（App 层切 manageAgent）。 */
             <button
@@ -1707,79 +1735,56 @@ export function ChatPage({
               <Cpu className="h-3 w-3" />
               {t("sessions.goModelConfig")}
             </button>
+            )
           ) : (
-            <>
-              <button
-                type="button"
-                aria-label={t("sessions.activeModel") || "Active model"}
-                aria-haspopup="menu"
-                aria-expanded={modelMenuOpen}
-                title={activeModelLabel}
-                onClick={() => setModelMenuOpen((open) => !open)}
-                className={cn(
-                  "inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md text-xs font-mono text-muted-foreground transition-fast hover:bg-accent/30 hover:text-foreground",
-                  modelMenuOpen && "bg-accent/30 text-foreground",
-                )}
-              >
-                <Cpu className="hidden h-3.5 w-3.5 @max-[559px]:inline-flex" />
-                <span className="min-w-0 truncate @max-[559px]:hidden">{activeModelLabel}</span>
-                <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", modelMenuOpen && "rotate-180")} />
-              </button>
-              {modelMenuOpen && (
-                <div className="absolute bottom-full right-0 mb-1 z-50 max-h-64 w-[230px] overflow-y-auto rounded-lg border border-border bg-popover p-2 shadow-lg">
-                  {modelOptions.map((o) => (
-                    <button
-                      key={o.value}
-                      type="button"
-                      title={o.value}
-                      onClick={() => {
-                        setModelMenuOpen(false);
-                        void modelPicker.select(o.value);
-                      }}
-                      className={cn(
-                        "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-mono transition-fast hover:bg-accent/60",
-                        o.value === activeModelValue ? "font-medium text-foreground" : "text-muted-foreground",
-                      )}
-                    >
-                      <span className={cn(
-                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                        o.value === activeModelValue ? "bg-primary" : "bg-transparent",
-                      )} />
-                      <span className="min-w-0 flex-1 truncate">{o.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
+            <ModelPickerMenu
+              options={pickerOptions}
+              value={pickerValue}
+              label={activeModelLabel}
+              ariaLabel={t("sessions.activeModel") || "Active model"}
+              open={modelMenuOpen}
+              onOpenChange={setModelMenuOpen}
+              onSelect={(value) => {
+                void pickModel(value);
+              }}
+            />
           )}
-          {/* 思考强度居模型右侧（v0.8.0 需求4 补充用户定序）。 */}
-          <ThinkingLevelSelect
-            levels={modelPicker.thinkingLevels}
-            value={thinkingLevelValue}
-            onChange={(level) => void handleThinkingLevelChange(level)}
-          />
+          {/* 思考强度居模型右侧（v0.8.0 需求4 补充用户定序）。发起适配不给思考档位：那一次发起没有「会话」可以记它。 */}
+          {!startAdapter && (
+            <ThinkingLevelSelect
+              levels={modelPicker.thinkingLevels}
+              value={thinkingLevelValue}
+              onChange={(level) => void handleThinkingLevelChange(level)}
+            />
+          )}
         </span>
       ) : null
   );
 
-  const startComposerFooter = currentProject ? (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/40 bg-muted/45 px-4 py-2.5 text-xs text-muted-foreground">
+  // 新会话那一屏输入框下面的一行：发起适配给了就用它的（指挥台的发起页：项目范围 + 分派者），常规是项目路径 + 智能体。
+  // 项目这一组为什么用 ComposerFooterItem（宽度上限加在组上）：见 composer-context-footer.tsx（需求10）。
+  const startComposerFooter = startAdapter ? (
+    startAdapter.footer
+  ) : currentProject ? (
+    <ComposerContextFooter>
       {projectPath && (
-        <span className="inline-flex min-w-0 items-center gap-1">
-          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />
-          <span className="min-w-0 max-w-[45%] truncate text-left font-mono text-[0.92em]" title={`${t("sessions.projectPath")}: ${projectPath}`}>
-            {projectPath}
-          </span>
-          {/* 单个左右堆叠箭头图标：进入项目管理页（切换项目） */}
-          <button
-            type="button"
-            onClick={onSwitchProject}
-            title={t("sessions.switchProject")}
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-fast hover:bg-accent/45 hover:text-foreground"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
-          </button>
-        </span>
+        <ComposerFooterItem
+          item="project"
+          icon={<FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />}
+          label={projectPath}
+          labelTitle={`${t("sessions.projectPath")}: ${projectPath}`}
+          // 单个左右堆叠箭头图标：进入项目管理页（切换项目）
+          trigger={
+            <button
+              type="button"
+              onClick={onSwitchProject}
+              title={t("sessions.switchProject")}
+              className={COMPOSER_FOOTER_TRIGGER_CLASS}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </button>
+          }
+        />
       )}
       {!supportsModelPicker && (
         /* v0.9.3 需求8：水位环迁移为 session.context-ring 插件（无模型行位点）。 */
@@ -1792,7 +1797,7 @@ export function ChatPage({
           <span className="truncate">{active.display_name}</span>
         )}
       </AgentSwitcher>
-    </div>
+    </ComposerContextFooter>
   ) : null;
 
   return (
@@ -2089,8 +2094,11 @@ export function ChatPage({
             : "relative shrink-0"
           }>
             {showStartComposer ? (
-              <h1 className="mb-14 w-full max-w-[var(--message-content-max-width)] text-center text-[2rem] font-medium leading-tight tracking-normal text-foreground">
-                {t("sessions.startPrompt", { project: projectDisplayName })}
+              <h1
+                className="mb-14 w-full max-w-[var(--message-content-max-width)] text-center text-[2rem] font-medium leading-tight tracking-normal text-foreground"
+                data-start-composer-heading=""
+              >
+                {startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })}
               </h1>
             ) : isAwayFromBottom ? (
               <button
@@ -2106,17 +2114,23 @@ export function ChatPage({
               sessionId={selectedSession === "new" ? null : selectedSession}
               projectPath={currentProject?.path ?? null}
               agentId={activeId}
-              readonlyMode={accessModeValue === "readonly"}
+              readonlyMode={!startAdapter && accessModeValue === "readonly"}
               showSceneSuggest={showStartComposer}
               stagedApiRef={stagedApiRef}
-              onMessageSent={handleMessageSent}
+              onMessageSent={startAdapter ? undefined : handleMessageSent}
+              // 发起适配：发送不起流、不建普通会话，把那句话交给外面（指挥台拿它建任务）；它说还没准备好（建任务的
+              // 候选没到齐）时可以照常打字，发送钮灰着、回车不发。
+              onSubmitMessage={startAdapter ? startAdapter.submit : undefined}
+              sendDisabled={startAdapter ? startAdapter.ready === false : false}
               onBeforeSend={handleBeforeSend}
               allowFiles={capabilities ? (capabilities.has("FILE_INPUT") || capabilities.has("IMAGE_INPUT")) : true}
               agentDisplayName={active?.display_name}
+              placeholder={startAdapter?.placeholder}
               initialDraft={getSessionDraft(draftSessionKey)}
               historyScope={projectId}
               onDraftChange={(v) => setSessionDraft(draftSessionKey, v)}
-              slashCommands={slashCommands}
+              // 发起页不列扩展命令、手输也不发（为什么见 `composerSlashCommands`）。
+              slashCommands={composerSlashCommands}
               trailingControls={modelTrailingControls}
               onSlashCommand={handleSlashCommand}
               onSlashCommandUnavailable={handleSlashCommandUnavailable}
@@ -2124,13 +2138,15 @@ export function ChatPage({
               containerClassName={showStartComposer ? "mx-auto w-full max-w-[var(--message-content-max-width)] px-0 pb-0 pt-0" : undefined}
               panelClassName={showStartComposer ? "rounded-[22px] border-border/70 bg-card/98 shadow-[0_18px_48px_rgba(0,0,0,0.10)]" : undefined}
               contextFooter={startComposerFooter}
-              accessModeLabel={accessModeLabel}
-              accessModeTitle={supportsAccessModeSwitch ? t("sessions.accessMode") : t("sessions.accessModeReadOnly")}
-              accessModeReadOnly={!supportsAccessModeSwitch}
-              accessModeOptions={accessModeOptions}
-              accessModeValue={accessModeValue ?? undefined}
-              accessModeStatus={accessModeStatus}
-              onAccessModeChange={handleAccessModeChange}
+              // 「+」右边的胶囊：发起适配给了就是它的（指挥台的发起页在这里选审批方式），常规是工具权限。
+              accessModeLabel={startAdapter?.chip.label ?? accessModeLabel}
+              accessModeTitle={startAdapter?.chip.title ?? (supportsAccessModeSwitch ? t("sessions.accessMode") : t("sessions.accessModeReadOnly"))}
+              accessModeReadOnly={startAdapter ? false : !supportsAccessModeSwitch}
+              accessModeOptions={startAdapter?.chip.options ?? accessModeOptions}
+              accessModeValue={startAdapter?.chip.value ?? accessModeValue ?? undefined}
+              accessModeStatus={startAdapter ? "ready" : accessModeStatus}
+              onAccessModeChange={startAdapter?.chip.onChange ?? handleAccessModeChange}
+              accessModeIcon={startAdapter?.chip.icon}
               interactionRequest={activeInteraction?.request}
               onInteractionSubmit={handleInteractionSubmit}
               onAbort={async () => {
@@ -2395,6 +2411,12 @@ export function ChatPage({
                 });
               }}
             />
+            {/* 发起适配要给人看的一句话（比如「还没有能用的智能体」）：紧跟在输入框下面、和输入框同宽。 */}
+            {startAdapter?.notice && (
+              <div className="mt-3 w-full max-w-[var(--message-content-max-width)]" data-start-composer-notice="">
+                {startAdapter.notice}
+              </div>
+            )}
           </div>
         )}
       </div>

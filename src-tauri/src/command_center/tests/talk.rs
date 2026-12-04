@@ -1076,6 +1076,107 @@ fn an_action_block_without_a_closing_fence_still_counts_and_a_broken_one_is_repo
     assert_eq!(read_lead_action("只是说说。"), LeadAction::None);
 }
 
+// ── 装包后第八轮反馈复测（SF-4b）：动作块围成了四个反引号 ──
+
+#[test]
+fn an_action_block_fenced_with_more_than_three_backticks_still_counts() {
+    // flash 的一句回答里带着行内代码，动作块围成了四个。只认三个时语言标记前多出一个反引号、对不上，
+    // 这个动作块被当成没有。
+    let four = "好，不填。\n\n````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n````";
+    assert_eq!(
+        read_lead_action(four),
+        LeadAction::Action(TalkAction::Plan { acceptance: None })
+    );
+    // 开头三个、收尾四个，后面还有话和第二个动作块：收尾整串吃掉，最后一个动作块照旧算数。
+    let mixed = "好。\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n````\n再改一下：\n```jishu-action\n{\"type\": \"instruct\", \"step\": \"2\", \"text\": \"用示例配置\"}\n```";
+    assert_eq!(
+        read_lead_action(mixed),
+        LeadAction::Action(TalkAction::Instruct {
+            step: "2".into(),
+            text: "用示例配置".into(),
+        })
+    );
+    // 开头四个、没收尾。
+    let open_four = "````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"登录必须先过验证码\"}";
+    assert_eq!(
+        read_lead_action(open_four),
+        LeadAction::Action(TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+        })
+    );
+    // 正文里的行内代码（一个、两个反引号）不算围栏；四个反引号里包着的别的语言不是动作块。
+    assert_eq!(read_lead_action("先跑 `npm test`，再看 ``README``。"), LeadAction::None);
+    assert_eq!(read_lead_action("````json\n{\"type\": \"plan\"}\n````"), LeadAction::None);
+    // 句子中间一段三个反引号的行内代码、换行再写动作块：前面那段不成块，真动作块照旧认（二轮评审 R2-A P2-5：
+    // 收尾围栏要是从语言行之后找，真动作块的开头会被当成前一段的收尾吃掉）。
+    assert_eq!(
+        read_lead_action("收到。```x```\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```"),
+        LeadAction::Action(TalkAction::Replan {
+            instruction: "先只做登录页".into(),
+        })
+    );
+}
+
+#[test]
+fn a_bare_action_json_at_the_end_of_the_reply_still_counts() {
+    // 同一天复测 SF-3：flash 有一次把动作直接贴在话的后面，一个反引号都没写。只认「结尾就是它」的那一个。
+    let bare = "任务目标很明确。\n\n1. 只建这一个文件；\n2. 共 10 章。\n{\"type\": \"plan\", \"acceptance\": \"只建 novel-plan.md；共 10 章\"}";
+    assert_eq!(
+        read_lead_action(bare),
+        LeadAction::Action(TalkAction::Plan {
+            acceptance: Some("只建 novel-plan.md；共 10 章".into()),
+        })
+    );
+    // 多行排版的也算。
+    let pretty = "好，调整方案。\n{\n  \"type\": \"replan\",\n  \"instruction\": \"先只做登录页\"\n}\n";
+    assert_eq!(
+        read_lead_action(pretty),
+        LeadAction::Action(TalkAction::Replan {
+            instruction: "先只做登录页".into(),
+        })
+    );
+    // JSON 后面还有话：不是「结尾就是它」。
+    assert_eq!(read_lead_action("{\"type\": \"replan\", \"instruction\": \"先只做登录页\"} 可以这样改吗？"), LeadAction::None);
+    // 围栏里包着的（别的语言标记，收没收尾都一样）是在举例说明格式，不交给引擎。
+    assert_eq!(
+        read_lead_action("动作块这样写：\n```json\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```"),
+        LeadAction::None
+    );
+    assert_eq!(
+        read_lead_action("动作块这样写：\n```json\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}"),
+        LeadAction::None
+    );
+    // 前面有过成对的围栏（比如它贴了一段代码），末尾的裸动作照样认。
+    assert_eq!(
+        read_lead_action("先看：\n```bash\nls\n```\n好，出方案。\n{\"type\": \"plan\", \"acceptance\": \"\"}"),
+        LeadAction::Action(TalkAction::Plan { acceptance: None })
+    );
+    // 末尾的 JSON 不是动作：不认，也不当成写坏（没有围栏，说不准它是不是想交给引擎）。
+    assert_eq!(read_lead_action("任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}"), LeadAction::None);
+    assert_eq!(read_lead_action("{\"type\": \"replan\"}"), LeadAction::None);
+}
+
+#[tokio::test]
+async fn a_plan_action_the_lead_wrote_in_an_unusual_shape_moves_the_task_on() {
+    // 真实失败（同一天复测）：SF-4b 那次围栏写成了四个反引号、SF-3 那次一个围栏都没写——两种写法引擎都没认出来，
+    // 任务一直停在待出方案。逐个写法建一个任务，都要往下走。
+    for reply in [
+        "好，不填，按我说的口径做。\n\n````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n````",
+        "任务目标很明确，验收标准我定了三条。\n{\"type\": \"plan\", \"acceptance\": \"\"}",
+    ] {
+        let h = Harness::new();
+        let (task, key) = start_from_conversation(&h).await;
+        h.push(&key, vec![text_event(reply), complete_event()]);
+        h.tick_now().await;
+        let moved = h.task(&task.id);
+        assert_eq!(moved.status, TaskStatus::Dispatching, "动作要认得出，任务才能往下走：{reply}");
+        assert_eq!(moved.acceptance, None);
+        assert!(h.has_event("验收标准不填，正在请分派者拆分步骤"));
+        h.await_dispatcher(2).await;
+        assert_eq!(h.dispatcher_calls(), 2, "照样去请它出方案：{reply}");
+    }
+}
+
 #[test]
 fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
     // 围栏写在句子中间、没有收尾：读出来另起一行并补上收尾，界面才画得出「主智能体的决定」。
@@ -1088,6 +1189,15 @@ fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
     let tidy = "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"x\"}\n```\n再补一句";
     assert_eq!(tidy_action_fence(tidy), tidy);
     assert_eq!(tidy_action_fence("只是说说。"), "只是说说。");
+    // 围栏写成四个反引号：按三个画，前后多出来的反引号不留在会话里。
+    let four = "好，不填。\n\n````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n````\n后面还有话。";
+    assert_eq!(
+        tidy_action_fence(four),
+        "好，不填。\n\n```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n```\n后面还有话。"
+    );
+    // 正文里提到语言标记、前面没有围栏：原样。
+    let mention = "正文里提到 jishu-action 这个语言标记，不是围栏。";
+    assert_eq!(tidy_action_fence(mention), mention);
     // 读会话：人的那一轮里分派者的回答被理整齐，人自己那句不动。
     let messages = vec![
         text_of("把方案改成两步", "user"),
@@ -1147,20 +1257,20 @@ async fn start_from_conversation(h: &Harness) -> (Task, String) {
 async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_session() {
     let h = Harness::new();
     let (task, key) = start_from_conversation(&h).await;
-    // 任务建好了，但还没出方案：等主智能体和用户确认验收标准。
+    // 任务建好了，但还没出方案：主智能体先定验收标准（自己定，或问用户）。
     assert_eq!(task.status, TaskStatus::Pending);
     assert_eq!(task.goal, FIRST_WORDS);
     assert_eq!(task.acceptance, None);
-    assert!(h.has_event("任务已创建，主智能体正在和你确认验收标准"));
+    assert!(h.has_event("任务已创建，主智能体正在定验收标准、准备出方案"));
     assert!(key.starts_with("pending-"), "主智能体的会话是新开的：{key}");
     let send = h.dispatcher_send(1);
     assert_eq!(send.agent_id, DISPATCHER);
     assert!(send.session_id.is_none());
-    // 那句话就是会话里的第一句（人看得见），后面附上「先确认验收标准」的说明（回放时剥掉）。
+    // 那句话就是会话里的第一句（人看得见），后面附上「定验收标准、直接出方案」的说明（回放时剥掉）。
     assert!(send.message.starts_with(FIRST_WORDS), "{}", send.message);
     assert!(send.message.contains(TASK_TALK_OPEN));
     assert!(send.message.contains("【现在要做的事】"));
-    assert!(send.message.contains("用户可以说「不填」"));
+    assert!(send.message.contains("验收标准由你来定"));
     // 这一轮是人和主智能体的对话，不是引擎问它：事件照常发界面。
     assert!(h.svc.ui_followable_turn(&key, true));
     // 只有这一轮在跑：引擎没有去请它出方案。
@@ -1184,15 +1294,17 @@ async fn when_the_lead_only_asks_the_task_waits_for_the_users_answer() {
         TaskStatus::Pending,
         "还在等用户回答"
     );
-    assert!(!h.has_event("验收标准已确认"), "没有动作块：不出方案");
+    assert!(!h.has_event("验收标准已定"), "没有动作块：不出方案");
     assert_eq!(h.dispatcher_calls(), 1, "引擎没去请它出方案");
-    // 用户接着回答时附的说明里仍然是「先确认验收标准」这一套。
+    // 用户接着回答时附的说明里仍然是这一套。
     let (_, block) = h
         .svc
         .lead_talk_block(LEAD_REAL)
         .await
         .expect("分派者会话有说明块");
     assert!(block.contains("【现在要做的事】"));
+    assert!(block.contains("他回答之后不再确认"));
+    assert!(block.contains("也不再问第二个问题"));
 }
 
 #[tokio::test]
@@ -1205,7 +1317,9 @@ async fn a_plan_action_records_the_acceptance_and_asks_for_the_plan() {
     let moved = h.task(&task.id);
     assert_eq!(moved.status, TaskStatus::Dispatching);
     assert_eq!(moved.acceptance.as_deref(), Some("登录必须先过验证码"));
-    assert!(h.has_event("验收标准已确认，正在请分派者拆分步骤：登录必须先过验证码"));
+    // 时间线不写「已确认」：事项明确的任务用户没有确认过，是主智能体自己定的（第八轮反馈第 2 条）。
+    assert!(h.has_event("验收标准已定，正在请分派者拆分步骤：登录必须先过验证码"));
+    assert!(!h.has_event("验收标准已确认"), "没有等用户点头，别写成「已确认」");
     // 引擎接着请主智能体出方案：这一轮是引擎问它，出的方案带上刚记下的验收标准。
     h.await_dispatcher(2).await;
     let prompt = h.dispatcher_prompts()[1].clone();
@@ -1313,4 +1427,161 @@ fn the_conversation_start_instructions_are_only_attached_while_the_task_has_no_p
         "已有方案的任务不带这段"
     );
     assert!(planned.contains("{\"type\": \"replan\""));
+}
+
+// ── v0.10.0 需求2 装包后第八轮反馈第 2 条：事项明确就不问、直接出方案（tests/06 §二十九 EB-G1 ~ EB-G3）──
+//
+// 用户原话：「光启动就问了我两次一样的问题，一次是确认方案，一次是确认执行，你不觉得重复了吗。另外优化下提示词，
+// 不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」。提示词只能钉文字——模型照不照做由要模型的
+// 界面用例 EB-D1 / EB-D2 验。
+
+#[test]
+fn the_start_instructions_tell_the_lead_to_decide_and_plan_right_away_when_the_task_is_clear() {
+    let task = sample_task("t-start", TaskStatus::Pending);
+    let block = talk_context_block(&task, &[]);
+    let start = block.find("【现在要做的事】").expect("还没有方案的任务带这段");
+    let start = &block[start..];
+    // 默认的路：验收标准由主智能体定，当轮就交出方案动作。
+    assert!(start.contains("验收标准由你来定"));
+    assert!(start.contains("这一轮就交出方案"));
+    assert!(start.contains("{\"type\": \"plan\""));
+    assert!(start.contains("事项明确的任务直接往下走"));
+    // 不引导它去确认：明说不要问「可以开始了吗」；以前那几句要人点头的话没有了。
+    assert!(start.contains("不要问「可以开始了吗」「是否确认」"));
+    assert!(
+        !block.contains("确认你理解的目标"),
+        "不再让主智能体先确认目标（第七轮的写法，模型照着走成了连问两次）"
+    );
+    assert!(!block.contains("都定了"), "不再有「目标和验收标准都定了」这类要人点头的话");
+}
+
+#[test]
+fn asking_is_the_exception_once_with_a_blank_option_and_without_a_second_confirmation() {
+    let task = sample_task("t-start", TaskStatus::Pending);
+    let block = talk_context_block(&task, &[]);
+    let start = block.find("【现在要做的事】").unwrap();
+    let start = &block[start..];
+    assert!(start.contains("才问：只问一次"), "问是例外、只许一次");
+    // 选项写「直接出方案」不写「由你决定」：选了它任务里不记验收标准（第七轮裁决：用户可以让选择不填）；
+    // 「由你决定」会让模型以为该把自己定的标准填进去（第八轮评审 A）。
+    assert!(
+        start.contains("「不填验收标准，直接出方案」"),
+        "选项里必须带「不填」：{start}"
+    );
+    assert!(
+        !start.contains("由你决定"),
+        "「由你决定」和「acceptance 写空字符串」互相矛盾"
+    );
+    assert!(start.contains("这一轮只问，不带动作块"));
+    assert!(start.contains("他回答之后不再确认"), "答完不再追问确认");
+    assert!(start.contains("选了不填时 acceptance 写空字符串"));
+    // 目标和原话不是同一句（第八轮反馈第 3 条）：附件、技能挂在「他说的那句话」上，标签写的是说明块里真有的那个，
+    // 方向也对（【任务目标】排在【现在要做的事】前面——二轮评审 R2-A P2-1：第一版写成了「下面」）。
+    assert!(
+        start.contains("上面【任务目标】是他这句话的正文"),
+        "{start}"
+    );
+    assert!(
+        !start.contains("下面"),
+        "【任务目标】在上面，别指反"
+    );
+    assert!(
+        !start.contains("上面【目标】那句"),
+        "说明块里没有叫【目标】的标签"
+    );
+}
+
+#[test]
+fn unsaid_details_are_not_a_reason_to_ask_and_the_lead_never_asks_a_second_time() {
+    let task = sample_task("t-start", TaskStatus::Pending);
+    let block = talk_context_block(&task, &[]);
+    let start = block.find("【现在要做的事】").unwrap();
+    let start = &block[start..];
+    // 实测（12-05，flash）：人选了「不填」之后，它接着又问「骨架用哪种技术栈」。话里没说到的细节要它自己定、写明假设。
+    assert!(start.contains("不算「看不出」"), "没说到的细节不算提问的理由");
+    assert!(start.contains("写明你的假设"));
+    assert!(start.contains("不要为这些问他"));
+    assert!(start.contains("也不再问第二个问题"), "答完不再问第二个问题");
+}
+
+// ── v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页是常规会话页的输入框（tests/06 §二十九 EC-G9 / EC-G10）──
+
+#[test]
+fn the_first_message_sent_to_the_lead_falls_back_to_the_goal() {
+    use crate::command_center::lead_first_message;
+    let goal = "给登录页加验证码";
+    // 不给第一句，或者只有空白：就是目标。
+    assert_eq!(lead_first_message(goal, None), goal);
+    assert_eq!(lead_first_message(goal, Some(" \n\t")), goal);
+    // 给了：去掉首尾空白原样用（附件说明块、点名的技能都留着）。
+    let first = "给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n截图: C:/tmp/shot.png\n<!--JISHU_HUB_IMAGES_END-->";
+    assert_eq!(lead_first_message(goal, Some(&format!("  {first}\n"))), first);
+    // 和目标相同也没有特殊处理。
+    assert_eq!(lead_first_message(goal, Some(goal)), goal);
+}
+
+#[test]
+fn the_start_command_uses_the_shared_first_message_rule() {
+    // 命令层不许自己再写一遍回落规则（第八轮评审 A：这段逻辑曾经只在命令层，没有任何用例经过它）。
+    let command = include_str!("../../commands/command_center.rs");
+    let body = command
+        .split("pub(crate) async fn command_center_start_task_from_conversation(")
+        .nth(1)
+        .and_then(|rest| rest.split("#[tauri::command]").next())
+        .expect("找到从会话发起任务的命令");
+    // 连入参一起钉（二轮评审 R2-A P2-2：只钉函数名的话，把第二个入参改成 None 回落就坏了，这条照样绿）。
+    assert!(
+        body.contains(
+            "crate::command_center::lead_first_message(&request.goal, first_message.as_deref())"
+        ),
+        "发起任务的命令要用 lead_first_message，且把人给的第一句话传进去：{body}"
+    );
+}
+
+#[tokio::test]
+async fn the_first_message_can_differ_from_the_goal() {
+    let h = Harness::new();
+    let mut req = gated_request(Tier::FullAuto);
+    req.goal = "给登录页加验证码".to_string();
+    // 常规会话页的输入框发出去的那句话：正文后面跟着附件说明块。
+    let first = "给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n[用户在本次对话中上传了以下文件，请使用 Read 工具查看对应的文件路径：]\n\
+                 截图: C:/tmp/shot.png\n<!--JISHU_HUB_IMAGES_END-->";
+    let task = h
+        .svc
+        .start_task_from_conversation(req, first)
+        .await
+        .expect("在会话里发起");
+    assert_eq!(
+        task.goal,
+        "给登录页加验证码",
+        "附件说明不进任务目标（列表、看板、出方案时给人看的那一句）"
+    );
+    h.await_dispatcher(1).await;
+    let send = h.dispatcher_send(1);
+    assert!(
+        send.message.starts_with(first),
+        "主智能体收到的是原样那句：{}",
+        send.message
+    );
+    assert!(send.message.contains(TASK_TALK_OPEN));
+}
+
+#[tokio::test]
+async fn the_lead_workspace_is_the_directory_the_lead_session_info_reports() {
+    let h = Harness::new();
+    // 任务还没建时界面只能问「分派者的会话在哪个目录」。
+    let workspace = h.svc.lead_workspace();
+    assert!(!workspace.project_path.trim().is_empty());
+    assert_eq!(
+        workspace.project_encoded,
+        crate::project::encode_project_path(&workspace.project_path)
+    );
+    // 和建了任务之后 `lead_session_info` 给的是同一处。
+    let (task, _key) = start_from_conversation(&h).await;
+    let info = h.svc.lead_session_info(&task.id).unwrap();
+    assert_eq!(workspace.project_path, info.project_path);
+    assert_eq!(workspace.project_encoded, info.project_encoded);
+    // 也是第一句话实际发去的目录——两边都调同一个函数的断言恒真（第八轮评审 A），要对上真正发出去的那一份。
+    h.await_dispatcher(1).await;
+    assert_eq!(h.dispatcher_send(1).project_path, workspace.project_path);
 }

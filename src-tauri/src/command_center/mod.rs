@@ -144,6 +144,16 @@ pub(crate) struct RegisteredDir {
     pub hidden: bool,
 }
 
+/// 在会话里发起任务时，原样发给主智能体的第一句话（v0.10.0 需求2 装包后第八轮反馈第 3 条）：`first_message`
+/// 给了、且去掉首尾空白后还有字，就用它（去掉首尾空白）；没给、或者只有空白，就是任务目标 `goal`。
+pub(crate) fn lead_first_message(goal: &str, first_message: Option<&str>) -> String {
+    first_message
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .unwrap_or(goal)
+        .to_string()
+}
+
 // ── 请分派者做事 ────────────────────────────────────────────────────────
 
 impl CommandCenterService {
@@ -282,9 +292,12 @@ impl CommandCenterService {
 
     /// 在会话里发起任务（v0.10.0 装包后第七轮反馈第 1 条，用户原话：「可以通过会话直接发起任务」；裁决：
     /// 「是取默认值，只是现在任务发起有做什么和验收标准，如果用户的会话中提炼不出验收标准，agent需要问一下
-    /// 用户，用户可以让选择不填」）：任务以「待分派」建好（验收标准还没有），用户那句话直接发给主智能体——
-    /// 它是这条会话的第一句，人看得见、答话实时可见。主智能体和用户确认验收标准后带回动作块
-    /// （`talk::TalkAction::Plan`），引擎才记下验收标准、请它出方案（`talk::finish_lead_reply`）。
+    /// 用户，用户可以让选择不填」）：任务以「待分派」建好（验收标准还没有），`message` 直接发给主智能体——
+    /// 它是这条会话的第一句，人看得见、答话实时可见。主智能体定了验收标准（自己定，或问过用户）后带回
+    /// 动作块（`talk::TalkAction::Plan`），引擎才记下验收标准、请它出方案（`talk::finish_lead_reply`）。
+    ///
+    /// `message` 可以和目标（`req.goal`）不是同一句（第八轮反馈第 3 条：发起页是常规会话页的输入框，
+    /// 那句话里可能带附件说明、点名的技能）——目标是要做成什么，`message` 是原样发给主智能体的话。
     pub async fn start_task_from_conversation(
         self: &Arc<Self>,
         req: CreateTaskRequest,
@@ -298,7 +311,7 @@ impl CommandCenterService {
             .insert_new_task(
                 req,
                 TaskStatus::Pending,
-                "任务已创建，主智能体正在和你确认验收标准".to_string(),
+                "任务已创建，主智能体正在定验收标准、准备出方案".to_string(),
             )
             .await?;
         let me = Arc::clone(self);
@@ -381,7 +394,7 @@ impl CommandCenterService {
     }
 
     /// 在会话里发起的任务：把用户那句话发给主智能体（新会话）。和人在分派者会话里说话同样对待——
-    /// 附上任务现状块（这时它写的是「先和用户确认验收标准」），回放时这一块不给人看；主智能体答完
+    /// 附上任务现状块（这时它写的是「验收标准由你定，事项明确就直接交出方案动作」），回放时这一块不给人看；主智能体答完
     /// 引擎照 `talk::finish_lead_reply` 读它的动作块。没能发出去：任务留着，时间线写明原因。
     pub(super) async fn open_lead_conversation(self: Arc<Self>, task_id: &str, message: &str) {
         let wanted = task_id.to_string();
@@ -395,7 +408,7 @@ impl CommandCenterService {
             .launcher
             .send(SendRequest {
                 agent_id: task.dispatcher_agent_id.clone(),
-                project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
+                project_path: self.lead_workspace().project_path,
                 session_id: None,
                 pending_key: Some(key.clone()),
                 message: format!("{message}\n\n{block}"),

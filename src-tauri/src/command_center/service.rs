@@ -1178,13 +1178,25 @@ impl CommandCenterService {
                 self.track(session_id, &task.id, None, Role::Dispatcher, true);
             }
         }
+        let workspace = self.lead_workspace();
         Ok(crate::command_center::talk::LeadSessionInfo {
             task_id: task.id,
             session_id,
-            project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
-            project_encoded: crate::project::encode_project_path(&self.dispatcher_cwd.to_string_lossy()),
+            project_path: workspace.project_path,
+            project_encoded: workspace.project_encoded,
             agent_id: task.dispatcher_agent_id,
         })
+    }
+
+    /// 分派者会话所在的目录（v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页就是常规会话页的输入框，
+    /// 常规会话页要有目录才画——任务还没建时界面从这里拿，和 `lead_session_info` 给的是同一处）。
+    pub fn lead_workspace(&self) -> crate::command_center::talk::LeadWorkspace {
+        let project_path = self.dispatcher_cwd.to_string_lossy().into_owned();
+        let project_encoded = crate::project::encode_project_path(&project_path);
+        crate::command_center::talk::LeadWorkspace {
+            project_path,
+            project_encoded,
+        }
     }
 
     /// 人在某个步骤的会话里发了话（会话页的输入框），而这一步已经停下——已打断 / 失败 /

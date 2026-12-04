@@ -237,25 +237,39 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   // 自动打开：选中的任务有要处理的事、右侧栏空着（或正开着它）→ 打开并展开。人把这一栏收起过的，
   // 这个任务期间不再自己弹开；换一个任务重新算。没有要处理的事了 → 关掉。
   const collapsedByUserFor = useRef<string | null>(null);
+  // 正在新建（没选任务：「会话」页签是新会话页、「看板」页签是新建表单）时不摆「需要你处理」：这时本来就没有选中的
+  // 任务，这一栏没有内容——开着的、人收起成的胶囊都收掉，表单才有整幅宽度（装包后第五轮回归 CC-10 时量出来的：
+  // 以前它自动开着，表单被挤成一栏）。「给哪个任务收起的」照旧记着：回到那个任务时不自己弹开，把胶囊摆回来。
+  //（第八轮反馈第 4 条起「新建」= 什么都不选：不收的话新会话页上会留一个不属于任何任务、角标是 0 的胶囊。）
+  const creating = cc.selectedTaskId === null;
+  // 「新建期间把胶囊收掉了，还没摆回去」：回到任务、它的事到了（条数 > 0）那一刻才摆——刚点回来时详情还在读，
+  // 条数先是 0。只在右侧栏空着时摆：人开着别的面板，不能被它顶掉。
+  const capsuleToRestoreRef = useRef(false);
   useEffect(() => {
-    // 新建表单打开期间不摆「需要你处理」：表单从会话页签的发起框进，打开时本来就没有选中的任务；万一还选着
-    //（表单打开只翻 creating），上一个任务的「需要你处理」也不摆——展开着的收掉，表单才有整幅宽度（装包后
-    // 第五轮回归 CC-10 时量出来的：以前它自动开着，表单被挤成一栏）；人收起成的胶囊不动，关掉表单还在。
-    if (cc.creating) {
-      if (sidebar.openId === ATTENTION_SIDEBAR_ID && collapsedByUserFor.current !== taskId) closeSessionSidebar();
+    if (creating) {
+      capsuleToRestoreRef.current = true;
+      if (sidebar.openId === ATTENTION_SIDEBAR_ID) closeSessionSidebar();
       return;
     }
     if (count > 0) {
-      if (collapsedByUserFor.current === taskId) return;
+      const restoreCapsule = capsuleToRestoreRef.current && sidebar.openId === null;
+      capsuleToRestoreRef.current = false;
+      if (collapsedByUserFor.current === taskId) {
+        if (restoreCapsule) {
+          openSessionSidebar(attention);
+          collapseSessionSidebar();
+        }
+        return;
+      }
       if (sidebar.openId === null || sidebar.openId === ATTENTION_SIDEBAR_ID) {
         openSessionSidebar(attention);
       }
     } else if (sidebar.openId === ATTENTION_SIDEBAR_ID) {
       closeSessionSidebar();
     }
-    // attention 每次渲染是新对象，不进依赖：只在条数 / 任务 / 开着谁 / 新建与否变化时跑。
+    // attention 每次渲染是新对象，不进依赖：只在条数 / 任务 / 开着谁 / 是否在新建变化时跑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cc.creating, count, taskId, sidebar.openId]);
+  }, [creating, count, taskId, sidebar.openId]);
 
   // 向壳层登记「我能画哪些住户」（需要你处理 + 支持看板的插件）；离开指挥台时，正开着的自己人
   // 没人能画了才收掉，不跨页面残留。「会话」页签里那套会话页卸载时看同一个登记表：看板打开的

@@ -40,8 +40,8 @@ pub enum TalkAction {
     Replan { instruction: String },
     /// 给当前任务安排下一批。
     AddBatch { instruction: String },
-    /// 任务还没有方案（用户在会话里发起的）：验收标准和用户确认过了，请引擎出方案。
-    /// acceptance 为空 = 用户选择不填（v0.10.0 装包后第七轮反馈第 1 条）。
+    /// 任务还没有方案（用户在会话里发起的）：验收标准定了（主智能体自己定的，或问过用户），请引擎出方案。
+    /// acceptance 为空 = 人选了「不填」（v0.10.0 装包后第七轮反馈第 1 条）；任务里不记验收标准。
     Plan { acceptance: Option<String> },
 }
 
@@ -56,6 +56,14 @@ pub struct LeadSessionInfo {
     pub project_encoded: String,
     /// 跑分派者的智能体。
     pub agent_id: String,
+}
+
+/// 分派者会话所在的目录（hub 自己的目录，不在任何项目下；会话列表里因此看不到它）。发起页——任务还没建——
+/// 拿它当常规会话页的「项目」（v0.10.0 需求2 装包后第八轮反馈第 3 条）。字段名用下划线（界面 `types.ts`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LeadWorkspace {
+    pub project_path: String,
+    pub project_encoded: String,
 }
 
 /// 回答里引擎认的动作块的语言标记。
@@ -128,16 +136,27 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
          - 不带动作块时不要输出代码块。\n",
     );
     if task.status == TaskStatus::Pending {
-        // 在会话里发起的任务（v0.10.0 装包后第七轮反馈第 1 条，用户裁决：「如果用户的会话中提炼不出验收标准，
-        // agent 需要问一下用户，用户可以让选择不填」）：先和用户确认验收标准，才出方案。
+        // 在会话里发起的任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户裁决：「如果用户的会话中提炼不出验收标准，
+        // agent 需要问一下用户，用户可以让选择不填」；第八轮反馈第 2 条，用户：「光启动就问了我两次一样的问题，一次是
+        // 确认方案，一次是确认执行……不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」）。
+        // 默认的路是「自己定、当轮就交出方案」；问是例外，只许问一次。以前这里写的是「先确认你理解的目标 →
+        // 验收标准……提炼不出来就问 → 都定了再输出动作块」，模型照着走成了连问两次（确认方案、确认执行）。
+        // 只写「只问一次」不够：实测（12-05，flash）人选了「不填」之后，它接着又问「骨架用哪种技术栈」——
+        // 所以第 3 条把「没说的细节」排除在提问理由之外，第 5 条写明答完不再问第二个问题。
         out.push_str(
-            "\n【现在要做的事】这个任务是用户刚在会话里发起的，还没有方案；上面【目标】那句就是他说的话。\n\
-             1. 先用一两句话向他确认你理解的目标。\n\
-             2. 验收标准：能从目标里明确提炼出来的，直接写给他看；提炼不出来就问他一个问题——这一轮只问，\n\
-                不带动作块。用户可以说「不填」。\n\
-             3. 目标和验收标准都定了（或者用户说不填），在最后单独输出一个代码块，语言标记写 jishu-action，\n\
-                内容：{\"type\": \"plan\", \"acceptance\": \"验收标准\"}（用户不填时 acceptance 写空字符串）。\n\
+            "\n【现在要做的事】这个任务是用户刚在会话里发起的，还没有方案。上面【任务目标】是他这句话的正文，\n\
+             这句话就是任务的来由（他这句话里可能还带着附件、点名的技能或扩展）。\n\
+             1. 验收标准由你来定：能从他的话里提炼出来的，就用几条简短的标准写给他看。不用先问他确认，\n\
+                也不要问「可以开始了吗」「是否确认」这类问题——事项明确的任务直接往下走。\n\
+             2. 定得下来：这一轮就交出方案。写给他看的话之后，在最后单独输出一个代码块，语言标记写\n\
+                jishu-action，内容：{\"type\": \"plan\", \"acceptance\": \"你定的验收标准\"}。\n\
                 引擎会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n\
+             3. 他的话里没说到的细节（用什么技术、放在哪个目录这类）不算「看不出」：按最常见的做法定，\n\
+                在给他看的话里写明你的假设，不要为这些问他。\n\
+             4. 只有实在看不出「要做什么、做成什么样算完」、不问就会做偏时才问：只问一次，选项里必须有一项是\n\
+                「不填验收标准，直接出方案」；这一轮只问，不带动作块。\n\
+             5. 他回答之后不再确认、也不再问第二个问题（还有没定的细节照第 3 条自己定）：直接按第 2 条输出动作块，\n\
+                他给了标准就用他的，选了不填时 acceptance 写空字符串（你打算按什么口径做，在给他看的话里写明）。\n\
              - 这一步不要用 instruct / replan / add_batch。\n",
         );
     }
@@ -161,21 +180,29 @@ pub(crate) enum LeadAction {
 ///
 /// 围栏没收尾也算（装包后第四轮反馈实测：flash 回答到结尾常常不写收尾的 ```，正文停在 `"}`——
 /// 只认成对围栏时这个动作块就被当成没有，引擎什么也不做，人在会话里说了怎么改、方案却不动）。
+///
+/// 围栏是三个**或更多**反引号（装包后第八轮反馈复测：flash 的一句回答里带着行内代码，动作块围成了
+/// 四个——只认三个时语言标记前多出一个反引号、对不上，动作块被当成没有；界面上那颗「主智能体的决定」
+/// 照画，任务却停在待出方案）。
+///
+/// 一行围栏都没写、把动作 JSON 直接贴在话的后面也算（同一天复测 SF-3：只认「回答的结尾就是它」的那一个，
+/// 见 [`trailing_bare_action`]）。
 pub(crate) fn read_lead_action(text: &str) -> LeadAction {
     let mut block: Option<Result<TalkAction, ()>> = None;
     let mut rest = text;
     while let Some(start) = rest.find("```") {
-        let after = &rest[start + 3..];
-        let (lang, body, tail) = match after.find("```") {
-            Some(end_rel) => {
-                let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
-                (lang, body[..end_rel.saturating_sub(lang.len() + 1)].trim(), &after[end_rel + 3..])
-            }
+        let open = fence_run_len(&rest[start..]);
+        let after = &rest[start + open..];
+        let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
+        let (body, tail) = match after.find("```") {
+            // 收尾围栏从语言那一行的开头找：句子中间的行内代码（```x```）后面换行再写动作块时，
+            // 真动作块的开头不会被当成前一段的收尾吃掉（二轮评审 R2-A P2-5）。
+            Some(end) => (
+                body[..end.saturating_sub(lang.len() + 1)].trim(),
+                &after[end + fence_run_len(&after[end..])..],
+            ),
             // 没有收尾的围栏：后面的全当块内容（写到结尾就停了）。
-            None => {
-                let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
-                (lang, body.trim(), "")
-            }
+            None => (body.trim(), ""),
         };
         if lang.trim() == ACTION_BLOCK_LANGUAGE {
             block = Some(parse_action_doc(body).ok_or(()));
@@ -185,11 +212,54 @@ pub(crate) fn read_lead_action(text: &str) -> LeadAction {
     match block {
         Some(Ok(action)) => LeadAction::Action(action),
         Some(Err(())) => LeadAction::Malformed,
-        None => match parse_legacy_action(text) {
+        None => match parse_legacy_action(text).or_else(|| trailing_bare_action(text)) {
             Some(action) => LeadAction::Action(action),
             None => LeadAction::None,
         },
     }
+}
+
+/// 回答的**结尾**是一段没加代码块的动作 JSON（装包后第八轮反馈复测 SF-3：flash 有一次把动作直接贴在话的
+/// 后面，一个反引号都没写——只认代码块时它被当成没有，任务停在待出方案）。只认「后面只剩空白」的那一个；
+/// 它必须在所有围栏的外面——围栏里包着的（别的语言标记、或者围栏没收尾）是在举例说明格式，不是给引擎的。
+/// 认不出是动作（键不对、缺字段）就不算，也不报「写坏了」：没有围栏，说不准它是不是想交给引擎。
+fn trailing_bare_action(text: &str) -> Option<TalkAction> {
+    let trimmed = text.trim_end();
+    if !trimmed.ends_with('}') {
+        return None;
+    }
+    let mut from = 0;
+    while let Some(offset) = text[from..].find('{') {
+        let start = from + offset;
+        if start >= trimmed.len() {
+            break;
+        }
+        let candidate = &text[start..];
+        if let Some(object) = super::prompts::extract_json_object(candidate) {
+            let outside_fences = count_fence_runs(&text[..start]) % 2 == 0;
+            let is_last = candidate[object.len()..].trim().is_empty();
+            if outside_fences && is_last {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(object) {
+                    if let Some(action) = parse_action_value(&value) {
+                        return Some(action);
+                    }
+                }
+            }
+        }
+        from = start + 1;
+    }
+    None
+}
+
+/// `text` 里围栏（三个或更多连续反引号）有几串。
+fn count_fence_runs(text: &str) -> usize {
+    let mut rest = text;
+    let mut runs = 0;
+    while let Some(start) = rest.find("```") {
+        runs += 1;
+        rest = &rest[start + fence_run_len(&rest[start..])..];
+    }
+    runs
 }
 
 /// 只要动作本身（测试用）：认不出 / 没有都算 `None`。
@@ -355,26 +425,28 @@ fn tidy_lead_reply(message: Message) -> Message {
 }
 
 /// 动作块（```jishu-action）的围栏没另起一行就另起一行；没有收尾就补一个（写到结尾就停了）。其余文字原样。
+/// 围栏写成三个以上的反引号时按三个画：多出来的那几个不留在会话里（引擎认得出四个的，见
+/// [`read_lead_action`]；这里只管画出来前后别留孤零零的反引号）。
 pub(crate) fn tidy_action_fence(text: &str) -> String {
-    let fence = format!("```{ACTION_BLOCK_LANGUAGE}");
     let mut out = String::with_capacity(text.len() + 8);
     let mut rest = text;
     loop {
-        let Some(pos) = rest.find(&fence) else {
+        // 围栏 = 紧挨着语言标记的一串反引号（三个或更多）；语言标记前面不是这样一串的，只是正文里提到了它。
+        let Some((fence_at, lang_at)) = find_action_fence(rest) else {
             out.push_str(rest);
             break;
         };
-        let (before, after) = rest.split_at(pos);
-        let after = &after[fence.len()..];
-        out.push_str(before);
+        let after = &rest[lang_at + ACTION_BLOCK_LANGUAGE.len()..];
+        out.push_str(&rest[..fence_at]);
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
-        out.push_str(&fence);
+        out.push_str("```");
+        out.push_str(ACTION_BLOCK_LANGUAGE);
         match after.find("```") {
             Some(end) => {
                 out.push_str(&after[..end + 3]);
-                rest = &after[end + 3..];
+                rest = &after[end + fence_run_len(&after[end..])..];
             }
             None => {
                 out.push_str(after.trim_end());
@@ -384,6 +456,29 @@ pub(crate) fn tidy_action_fence(text: &str) -> String {
         }
     }
     out
+}
+
+/// 开头连续反引号的个数（围栏至少三个；模型写过四个）。
+fn fence_run_len(text: &str) -> usize {
+    text.bytes().take_while(|byte| *byte == b'`').count()
+}
+
+/// 下一个动作块的围栏：`(围栏起点, 语言标记的位置)`。
+fn find_action_fence(text: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    while let Some(offset) = text[from..].find(ACTION_BLOCK_LANGUAGE) {
+        let lang_at = from + offset;
+        let run = text[..lang_at]
+            .bytes()
+            .rev()
+            .take_while(|byte| *byte == b'`')
+            .count();
+        if run >= 3 {
+            return Some((lang_at - run, lang_at));
+        }
+        from = lang_at + ACTION_BLOCK_LANGUAGE.len();
+    }
+    None
 }
 
 /// 读会话时把引擎问分派者的轮次藏起来（没有落地记录可对照时的样子，见 [`project_lead_engine_turns`]）。
@@ -632,7 +727,7 @@ impl CommandCenterService {
                 } else {
                     let now = self.now();
                     let mut next = task.clone();
-                    // 验收标准 = 用户确认过的那一句；用户说不填就没有。
+                    // 验收标准 = 主智能体交回来的那一句（它自己定的，或用户给的）；用户选了不填就没有。
                     next.acceptance = acceptance.clone().filter(|a| !a.trim().is_empty());
                     next.status = TaskStatus::Dispatching;
                     next.updated_at = now;
@@ -642,7 +737,7 @@ impl CommandCenterService {
                         "dispatch_requested",
                         match &next.acceptance {
                             Some(acceptance) => format!(
-                                "验收标准已确认，正在请分派者拆分步骤：{}",
+                                "验收标准已定，正在请分派者拆分步骤：{}",
                                 truncate_chars(acceptance.trim(), 300)
                             ),
                             None => "验收标准不填，正在请分派者拆分步骤".to_string(),
