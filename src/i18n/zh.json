@@ -21,7 +21,8 @@
     "disabled": "已禁用",
     "enabled": "已启用",
     "notFound": "未找到",
-    "listSeparator": "、"
+    "listSeparator": "、",
+    "retry": "重试"
   },
   "errorBoundary": {
     "title": "界面出了点问题",
@@ -1156,6 +1157,12 @@
     "proxyResponsesHint": "端点必须支持 OpenAI Responses API（Chat Completions 兼容端点不可用）。",
     "thinkingLevelsLabel": "支持思考档位",
     "thinkingLevelsHint": "勾选该模型实际支持的档位：会话页只显示勾选的档位；选到不支持的档位会自动就近生效。预设模型已按官方资料预填。",
+    "modelDefaultThinking": "思考深度",
+    "modelDefaultThinkingAria": "思考深度：{{model}}",
+    "modelDefaultThinkingHint": "每个模型新开会话时默认用的思考深度。选「默认」表示这个模型不单独设：项目设置里设了就用项目的，没设就是「中」；模型不支持那一档时自动就近生效。",
+    "modelDefaultThinkingUnsupportedOption": "{{level}}（此模型不支持）",
+    "modelDefaultThinkingSaveFailedDetail": "思考深度没保存上：{{reason}}",
+    "modelDefaultThinkingLoadFailed": "各模型的思考深度读不出来：{{reason}}",
     "reasoningEffortLabel": "推理力度",
     "reasoningEffortHint": "控制模型推理深度（codex 的 model_reasoning_effort）。修改后新会话生效；xhigh 仅部分新模型支持。",
     "thinkingBudgetTitle": "思考预算",
@@ -1179,8 +1186,7 @@
     "customProvidersEmptyHint": "在左侧输入供应商标识（如 zhipu）点击添加，配置地址与密钥后即可在上方模型卡选择其模型",
     "customProviderIdPlaceholder": "供应商标识（如 zhipu）",
     "customProvidersHint": "模型 ID 为 provider/model 形式；保存（页头）后写入 opencode.json 的 provider 段。",
-    "jishuBehaviorHintV3": "此处设置新会话的全局默认行为（思考档位、上下文压缩、初始工具、请求重试），均写入全局配置；项目配置可覆盖思考档位与压缩。会话内的即时控制（工具模式 完整/只读、临时切换档位）在会话页输入框旁进行；模型选择在「模型设置」。",
-    "defaultThinkingLevelHelp": "写入 Jishu Agent 的全局默认思考档位（defaultThinkingLevel），对之后新开的会话生效；会话内的档位切换不受影响。",
+    "jishuBehaviorHintV4": "此处设置新会话的全局默认行为（上下文压缩、初始工具、请求重试），均写入全局配置；项目配置可覆盖压缩。默认用的思考深度按模型设，在「模型设置」的模型行上。会话内的即时控制（工具模式 完整/只读、临时切换档位）在会话页输入框旁进行；模型选择在「模型设置」。",
     "resetToDefault": "恢复默认",
     "compactionTitle": "上下文压缩",
     "compactionHelp": "上下文用量达到模型窗口的指定百分比时自动摘要压缩（compaction）。此处为全局默认，项目配置优先于它。",
@@ -1268,7 +1274,7 @@
     "notesPlaceholder": "输入备注",
     "addMetaHint": "点击编辑按钮添加自定义名称、标签或备注",
     "matcher": "匹配器",
-    "fieldMapThinkingLevel": "该项目的默认思考档位（jishu：.jishu-agent/settings.json 的 defaultThinkingLevel，未跟随后续会话内切换）。",
+    "fieldMapThinkingLevel": "该项目里新开会话时默认用的思考深度。模型自己设了思考深度的以模型为准（模型设置里按模型设）；没设的模型用这里的，这里也不设就是「中」；模型不支持那一档时自动就近生效。",
     "compaction": "上下文压缩",
     "compactionEnabled": "启用自动压缩",
     "compactionThreshold": "压缩阈值",
@@ -2096,6 +2102,17 @@
       "emptyBody": "把要做的事交给分派者：它会拆成步骤、分给执行者去做，做完向你汇报。",
       "emptyAction": "新建第一个任务"
     },
+    "start": {
+      "title": "想完成什么？直接说",
+      "hint": "一句话就是一个任务：主智能体会先和你确认验收标准，再出方案。",
+      "placeholder": "例如：给登录页加验证码，并补上测试",
+      "aria": "想完成什么",
+      "send": "发送",
+      "viaForm": "填写表单新建",
+      "noAgent": "还没有能用于任务的智能体：先在设置里安装或启用一个。",
+      "skipAcceptance": "不填验收标准",
+      "skipAcceptanceText": "验收标准不填，直接出方案。"
+    },
     "detail": {
       "selectHint": "从左侧选择一个任务查看进度，或点「新建任务」。",
       "settings": "任务设置",
@@ -2284,11 +2301,8 @@
     },
     "planCard": {
       "name": "方案卡片",
-      "description": "方案卡片：主智能体出的每一版方案在会话里画成卡片，待确认时可以在卡片上直接开始执行",
+      "description": "方案卡片：主智能体的方案在会话里画成卡片，画的是任务当前的步骤；待确认时可以在卡片上直接开始执行",
       "adjustedTitle": "调整后的方案",
-      "depends": "等第 {{n}} 步",
-      "stepDetail": "步骤说明",
-      "superseded": "已被后面的方案取代",
       "adjusting": "主智能体正在调整方案…",
       "running": "已开始执行",
       "done": "已执行完",

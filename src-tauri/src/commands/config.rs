@@ -141,6 +141,42 @@ pub(crate) fn set_active(
     store.set_active_model(active.as_ref())
 }
 
+/// v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考等级（「渠道/模型 id」→ 档位）。
+/// 没有这个设置的智能体报错，页面据此不出这个设置。
+#[tauri::command]
+pub(crate) fn get_model_thinking_levels(
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let s = state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    s.registry
+        .require_agent(&agent_id)?
+        .as_thinking_level_config()
+        .ok_or("Agent does not support per-model thinking level")?
+        .load_model_thinking_levels()
+}
+
+/// v0.10.0 需求6 装包后反馈第 4 条：写一个模型的默认思考等级；`level` 为空 = 这个模型不单独设。
+#[tauri::command]
+pub(crate) fn set_model_thinking_level(
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+    provider: String,
+    model: String,
+    level: Option<String>,
+) -> Result<(), String> {
+    let s = state
+        .lock()
+        .map_err(|_| "App state lock poisoned".to_string())?;
+    s.registry
+        .require_agent(&agent_id)?
+        .as_thinking_level_config()
+        .ok_or("Agent does not support per-model thinking level")?
+        .set_model_thinking_level(&provider, &model, level.as_deref())
+}
+
 #[derive(serde::Serialize)]
 pub(crate) struct RawConfigInfo {
     content: String,

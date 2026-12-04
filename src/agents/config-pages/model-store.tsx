@@ -43,6 +43,8 @@ export function ModelStoreConfigPage({
   );
 
   const supportsMcp = configSurface.kind === "model_store" && configSurface.supports_mcp;
+  // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度——智能体在配置面上声明了才出（按声明渲染，不靠调用后看报不报错）。
+  const supportsModelThinkingLevel = configSurface.kind === "model_store" && configSurface.supports_model_thinking_level === true;
   // v0.8.0 需求9 收尾：保存按钮上移至页头（与大标题同行）。行为块经
   // onSaveStateChange/registerSave 上报；MCP 编辑器经 onStateChange 上报。
   const [behaviorSaveState, setBehaviorSaveState] = useState({ dirty: false, saving: false });
@@ -112,6 +114,7 @@ export function ModelStoreConfigPage({
         <ModelManager
           onSaveStateChange={setModelsSaveState}
           registerSave={registerModelsSave}
+          supportsModelThinkingLevel={supportsModelThinkingLevel}
         />
       )}
 

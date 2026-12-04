@@ -183,6 +183,11 @@ pub enum ConfigSurface {
         supports_picker: bool,
         #[serde(default)]
         supports_mcp: bool,
+        /// 能不能按模型设「新会话默认用的思考深度」（v0.10.0 需求6 装包后反馈第 4 条）。前端按声明
+        /// 渲染：声明了才在模型行上出下拉、才发读命令——不靠「调了报错」判断支不支持（读失败要能
+        /// 和不支持分开：前者说一声、给重试，后者根本不出这一项）。
+        #[serde(default)]
+        supports_model_thinking_level: bool,
     },
     Unsupported,
 }
@@ -793,6 +798,7 @@ mod tests {
                 provider: "pi".to_string(),
                 supports_picker: true,
                 supports_mcp: true,
+                supports_model_thinking_level: true,
             }
         );
         assert_eq!(jishu.terminal_surface, TerminalSurface::Supported);

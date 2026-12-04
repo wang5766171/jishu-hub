@@ -21,7 +21,8 @@
     "disabled": "Disabled",
     "enabled": "Enabled",
     "notFound": "Not found",
-    "listSeparator": ", "
+    "listSeparator": ", ",
+    "retry": "Retry"
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -1159,6 +1160,12 @@
     "proxyResponsesHint": "The endpoint must support the OpenAI Responses API (Chat Completions-compatible endpoints will not work).",
     "thinkingLevelsLabel": "Supported thinking levels",
     "thinkingLevelsHint": "Tick the levels this model actually supports: the chat selector only offers ticked levels, and an unsupported persisted level snaps to the nearest one. Presets come pre-filled from official docs.",
+    "modelDefaultThinking": "Thinking depth",
+    "modelDefaultThinkingAria": "Thinking depth: {{model}}",
+    "modelDefaultThinkingHint": "The thinking depth each model uses in new sessions by default. \"Default\" means no per-model setting: the project's default applies if it sets one, otherwise \"Medium\"; a level the model does not support snaps to the nearest one.",
+    "modelDefaultThinkingUnsupportedOption": "{{level}} (not supported by this model)",
+    "modelDefaultThinkingSaveFailedDetail": "The thinking depth was not saved: {{reason}}",
+    "modelDefaultThinkingLoadFailed": "Could not read the per-model thinking depths: {{reason}}",
     "reasoningEffortLabel": "Reasoning effort",
     "reasoningEffortHint": "Controls reasoning depth (codex model_reasoning_effort). Takes effect for new sessions; xhigh only on some newer models.",
     "thinkingBudgetTitle": "Thinking budget",
@@ -1182,8 +1189,7 @@
     "customProvidersEmptyHint": "Enter a provider id (e.g. zhipu) on the left and add it; after configuring the URL and key, its models appear in the model card above",
     "customProviderIdPlaceholder": "provider id (e.g. zhipu)",
     "customProvidersHint": "Model ids use the provider/model form; save (header) writes the provider section of opencode.json.",
-    "jishuBehaviorHintV3": "Global defaults for new sessions (thinking level, context compaction, initial tools, request retry); project settings can override thinking level and compaction. In-session controls (tool mode full/readonly, temporary thinking level) live next to the chat input; model choice is under Models.",
-    "defaultThinkingLevelHelp": "Writes the jishu agent's global default thinking level (defaultThinkingLevel); applies to newly started sessions. In-session switching is unaffected.",
+    "jishuBehaviorHintV4": "Global defaults for new sessions (context compaction, initial tools, request retry); project settings can override compaction. The default thinking depth is set per model on the model rows under Models. In-session controls (tool mode full/readonly, temporary thinking level) live next to the chat input; model choice is under Models.",
     "resetToDefault": "Reset to default",
     "compactionTitle": "Context compaction",
     "compactionHelp": "Auto-compaction (summarize) when context usage reaches the given percentage of the model's window. This is the global default; project config overrides it.",
@@ -1271,7 +1277,7 @@
     "notesPlaceholder": "Enter notes",
     "addMetaHint": "Click edit to add a custom name, tags, or notes",
     "matcher": "Matcher",
-    "fieldMapThinkingLevel": "Default thinking level for this project (jishu: defaultThinkingLevel in .jishu-agent/settings.json; in-session switching still applies on top).",
+    "fieldMapThinkingLevel": "The thinking depth new sessions in this project use by default. A model with its own thinking depth keeps that (set per model in model settings); other models use this, and \"Medium\" applies if this is unset too. A level the model does not support snaps to the nearest one.",
     "compaction": "Context compaction",
     "compactionEnabled": "Enable auto compaction",
     "compactionThreshold": "Compaction threshold",
@@ -2099,6 +2105,17 @@
       "emptyBody": "Hand the dispatcher something to get done. It breaks the work into steps, assigns them to executors and reports back.",
       "emptyAction": "Create your first task"
     },
+    "start": {
+      "title": "What do you want done? Just say it",
+      "hint": "One sentence is one task: the lead agent confirms the acceptance criteria with you first, then draws up the plan.",
+      "placeholder": "e.g. Add a captcha to the login page, with tests",
+      "aria": "What to get done",
+      "send": "Send",
+      "viaForm": "Use the form instead",
+      "noAgent": "No agent can run tasks yet: install or enable one in Settings first.",
+      "skipAcceptance": "Skip acceptance criteria",
+      "skipAcceptanceText": "Leave the acceptance criteria blank and draw up the plan."
+    },
     "detail": {
       "selectHint": "Select a task on the left to see its progress, or click \"New task\".",
       "settings": "Task settings",
@@ -2287,11 +2304,8 @@
     },
     "planCard": {
       "name": "Plan card",
-      "description": "Plan card: every version of the lead agent's plan appears as a card in the conversation; start it right from the card while it awaits confirmation",
+      "description": "Plan card: the lead agent's plan appears as a card in the conversation showing the task's current steps; start it right from the card while it awaits confirmation",
       "adjustedTitle": "Revised plan",
-      "depends": "after step {{n}}",
-      "stepDetail": "Step details",
-      "superseded": "Replaced by a later plan",
       "adjusting": "The lead agent is revising the plan…",
       "running": "Execution started",
       "done": "Execution finished",

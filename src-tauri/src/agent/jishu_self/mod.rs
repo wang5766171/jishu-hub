@@ -1084,6 +1084,64 @@ mod tests {
             .is_none());
     }
 
+    /// v0.10.0 需求6 装包后反馈第 4 条（评审修复补的守卫）：按模型的默认思考档位要进进程启动签名——
+    /// 改了档位签名就得变，按旧档位起好的预热进程才会被回收。撤掉签名里的这一段，这条会红。
+    #[test]
+    fn thinking_levels_are_part_of_the_process_signature() {
+        use std::collections::HashMap;
+        let mut levels = HashMap::new();
+        assert_eq!(thinking_signature_segment(&levels), "", "没设过：空段");
+        levels.insert("zhipu/glm-5.3".to_string(), "high".to_string());
+        levels.insert("zhipu/glm-5.3-flash".to_string(), "low".to_string());
+        let before = thinking_signature_segment(&levels);
+        assert_eq!(
+            before, "zhipu/glm-5.3-flash=low,zhipu/glm-5.3=high",
+            "排序后拼接，和条目顺序无关"
+        );
+        levels.insert("zhipu/glm-5.3".to_string(), "max".to_string());
+        assert_ne!(
+            thinking_signature_segment(&levels),
+            before,
+            "改一档，签名就变"
+        );
+    }
+
+    /// 档位校验是唯一一道闸（Pi 读设置不做校验）：不认识的档位在写任何东西之前就被拦下。
+    #[test]
+    fn a_thinking_level_the_agent_does_not_know_is_refused() {
+        let known = JishuSelfAgent::new().thinking_levels();
+        assert_eq!(
+            known,
+            vec!["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+            "Pi 的七档"
+        );
+        assert!(check_thinking_level(Some("high"), &known).is_ok());
+        assert!(check_thinking_level(None, &known).is_ok(), "删条目不用校验");
+        assert_eq!(
+            check_thinking_level(Some("ultra"), &known).unwrap_err(),
+            "不认识的思考档位：ultra"
+        );
+        assert!(
+            check_thinking_level(Some("High"), &known).is_err(),
+            "大小写不同也不认：Pi 那边原样匹配"
+        );
+    }
+
+    /// 支不支持「按模型设默认思考深度」由智能体声明，前端按声明渲染（不靠调了报错来判断）。
+    #[test]
+    fn the_model_page_declares_whether_per_model_thinking_depth_is_supported() {
+        assert!(
+            matches!(
+                JishuSelfAgent::new().config_surface(),
+                crate::agent::ConfigSurface::ModelStore {
+                    supports_model_thinking_level: true,
+                    ..
+                }
+            ),
+            "没声明，前端就不出下拉、也不发读命令"
+        );
+    }
+
     /// v0.9.8 评审修复轮 R2：内置包自愈的结果把「装成了哪些」和「哪些失败了」
     /// 分开给。修前任一包失败就整体返回 Err——装成了的包随之丢失，调用方当作
     /// 什么都没装、跳过注册同步。
@@ -1336,20 +1394,25 @@ impl ConfigAdapter for JishuSelfAgent {
     /// 审批开关；而它是 pi 扩展在进程启动时从 Pi 设置读进内存的。没写过这一项时扩展按
     /// smart 生效。readonly 档改的是命令行（工具白名单），不靠这里。
     fn process_config_tag(&self) -> Option<String> {
-        let approval = config::load_jishu_config()
-            .ok()
-            .and_then(|cfg| {
-                cfg.get("toolApproval")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-            })
+        let cfg = config::load_jishu_config().ok();
+        let approval = cfg
+            .as_ref()
+            .and_then(|c| c.get("toolApproval"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
             .unwrap_or_else(|| "smart".to_string());
         // v0.10.0 收口批评审 P0：随包扩展的启用集同样是「启动时固定、不在命令行上」的
         // 配置——写进签名，关 / 开之后旧进程（含预热池里的）在下次发送时按漂移回收
         // 重拉，开关才真的落到引擎上；只是删部署文件的话，已经起着的进程里扩展还在。
+        // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考档位也是——Pi 启动时按它定这一
+        // 进程的档位，之后不重读；不进签名的话，改完档位下一个新会话接管到的还是按旧档位
+        // 起好的预热进程。这张表不在通用配置视图里（预设、模版不搬它），要从设置文件本身读。
+        let thinking =
+            thinking_signature_segment(&config::load_model_thinking_levels().unwrap_or_default());
         Some(format!(
-            "toolApproval={approval};bundledExt={}",
-            crate::extension_deploy::bundled_extension_state_tag()
+            "toolApproval={approval};bundledExt={};thinking={}",
+            crate::extension_deploy::bundled_extension_state_tag(),
+            thinking
         ))
     }
 
@@ -1358,6 +1421,8 @@ impl ConfigAdapter for JishuSelfAgent {
             provider: "pi".to_string(),
             supports_picker: true,
             supports_mcp: true,
+            // v0.10.0 需求6 装包后反馈第 4 条：默认思考档位按模型设（模型行上的下拉）。
+            supports_model_thinking_level: true,
         }
     }
 
@@ -1374,16 +1439,17 @@ impl ConfigAdapter for JishuSelfAgent {
         // requires_fill + model_store_patch——应用时选服务商预设/填密钥/勾模型，
         // 渠道合并写 models.json（现有渠道保留），行为字段写 settings.json。
         // 旧的三个纯思考档位模版（R15 产物，单键无法形成可用配置）已移除。
+        // v0.10.0 需求6 装包后反馈第 4 条：模版不再带思考档位——默认档位按模型设
+        //（渠道的模型列表里），不属于这里的统一设置。
         vec![
             crate::hub::ConfigTemplate {
                 requires_fill: true,
                 id: "jishu-daily-dev".into(),
                 name: "日常开发".into(),
-                description: "日常编码与迭代的均衡配置：高档思考、默认工具集（读写/终端/编辑）、\
+                description: "日常编码与迭代的均衡配置：默认工具集（读写/终端/编辑）、\
                               标准自动重试、常规上下文压缩。适合大多数开发任务，速度与质量平衡。"
                     .into(),
                 config: serde_json::json!({
-                    "defaultThinkingLevel": "high",
                     "compaction": { "enabled": true, "thresholdPercent": 95, "keepRecentTokens": 20000 },
                     "defaultTools": template_default_tools(&[]),
                     "retry": { "enabled": true, "maxRetries": 10, "baseDelayMs": 2000 }
@@ -1394,12 +1460,10 @@ impl ConfigAdapter for JishuSelfAgent {
                 requires_fill: true,
                 id: "jishu-deep-dive".into(),
                 name: "深度攻坚".into(),
-                description:
-                    "疑难问题与大型重构：最大档思考、全部内置工具（含内容搜索/文件查找/列目录）、\
-                              更强重试与更大上下文保留，长会话不丢关键信息。耗时与 token 消耗最高。"
-                        .into(),
+                description: "疑难问题与大型重构：全部内置工具（含内容搜索/文件查找/列目录）、\
+                              标准重试与更大上下文保留，长会话不丢关键信息。"
+                    .into(),
                 config: serde_json::json!({
-                    "defaultThinkingLevel": "max",
                     "compaction": { "enabled": true, "thresholdPercent": 95, "keepRecentTokens": 40000 },
                     "defaultTools": template_default_tools(&["grep", "find", "ls"]),
                     "retry": { "enabled": true, "maxRetries": 10, "baseDelayMs": 2000 }
@@ -1410,11 +1474,10 @@ impl ConfigAdapter for JishuSelfAgent {
                 requires_fill: true,
                 id: "jishu-quick-qa".into(),
                 name: "快速问答".into(),
-                description: "简单问题与轻量任务：低档思考几乎即问即答、默认工具集、标准重试。\
-                              响应最快、消耗最低，适合答疑、查询、小改动确认。"
+                description: "简单问题与轻量任务：默认工具集、标准重试。\
+                              适合答疑、查询、小改动确认。"
                     .into(),
                 config: serde_json::json!({
-                    "defaultThinkingLevel": "low",
                     "compaction": { "enabled": true, "thresholdPercent": 95, "keepRecentTokens": 20000 },
                     "defaultTools": template_default_tools(&[]),
                     "retry": { "enabled": true, "maxRetries": 10, "baseDelayMs": 2000 }
@@ -1432,6 +1495,12 @@ impl ConfigAdapter for JishuSelfAgent {
     }
 
     fn as_model_store(&self) -> Option<&dyn crate::agent::config_roles::ModelStore> {
+        Some(self)
+    }
+
+    fn as_thinking_level_config(
+        &self,
+    ) -> Option<&dyn crate::agent::config_roles::ModelThinkingLevelConfig> {
         Some(self)
     }
 
@@ -1497,8 +1566,48 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
             .transpose()?;
         jishu_settings::set_active(parsed)
     }
+}
 
-    // ── MCP adapter methods ──
+impl crate::agent::config_roles::ModelThinkingLevelConfig for JishuSelfAgent {
+    fn load_model_thinking_levels(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        config::load_model_thinking_levels().map_err(|e| e.to_string())
+    }
+
+    fn set_model_thinking_level(
+        &self,
+        provider: &str,
+        model: &str,
+        level: Option<&str>,
+    ) -> Result<(), String> {
+        check_thinking_level(level, &AgentManifest::thinking_levels(self))?;
+        config::set_model_thinking_level(provider, model, level).map_err(|e| e.to_string())
+    }
+}
+
+/// 进程启动签名里「按模型的默认思考档位」那一段（v0.10.0 需求6 装包后反馈第 4 条）：`模型=档位` 排序后
+/// 用逗号连接，空表是空串。Pi 启动时按这张表定这一进程的档位、之后不重读；不进签名的话，改完档位下一个
+/// 新会话接管到的还是按旧档位起好的预热进程。纯函数（单测直接测它，不读真实文件）。
+pub(super) fn thinking_signature_segment(
+    levels: &std::collections::HashMap<String, String>,
+) -> String {
+    let mut parts: Vec<String> = levels
+        .iter()
+        .map(|(model, level)| format!("{model}={level}"))
+        .collect();
+    parts.sort();
+    parts.join(",")
+}
+
+/// 设一个模型的默认思考档位之前的校验（纯函数）：档位只认这个智能体声明的那几档——写了别的值，Pi 读设置
+/// 时这一项就不成立，而 Pi 那边不做校验，这里是唯一一道闸。删掉条目（`None`）不用校验。
+pub(super) fn check_thinking_level(level: Option<&str>, known: &[String]) -> Result<(), String> {
+    match level {
+        None => Ok(()),
+        Some(level) if known.iter().any(|k| k == level) => Ok(()),
+        Some(level) => Err(format!("不认识的思考档位：{level}")),
+    }
 }
 
 impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {

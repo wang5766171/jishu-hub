@@ -1,10 +1,7 @@
-// v0.7.5 行为与权限页补全：R15 死字段整改后仅剩 defaultThinkingLevel 一项，
-// 设置项不完整。本块暴露 Pi Settings schema（settings-manager.ts）核查过的
-// 行为相关真实字段：
-//  - defaultThinkingLevel：全局默认思考档位
+// v0.7.5 行为与权限页补全：R15 死字段整改后设置项不完整。本块暴露 Pi Settings schema
+// （settings-manager.ts）核查过的行为相关真实字段：
 //  - compaction：{enabled, thresholdPercent} 全局默认压缩（v0.8.0 需求9：
-//    阈值按窗口百分比，默认 90%；项目级 .pi/settings.json 深合并覆盖）
-//    （项目级 .pi/settings.json 深合并覆盖）
+//    阈值按窗口百分比，默认 90%；项目级 .jishu-agent/settings.json 深合并覆盖）
 //  - defaultTools：新会话初始激活的内置工具（全集 read/bash/edit/write/
 //    grep/find/ls + powershell（Windows 专属可选，v0.9.1 需求6 配置页开关；
 //    未设置时 Pi 默认 read/bash/edit/write）。类型选择是
@@ -14,6 +11,9 @@
 // 历史死字段（permissions/temperature/maxTokens/thinkingEnabled/skipDangerous/
 // verbose/maxTurns）Pi 不读取，不恢复；会话页的工具模式（完整/只读）是 Hub
 // 侧会话时能力（spawn --tools 覆盖 defaultTools），与本页互不冲突。
+// v0.10.0 需求6 装包后反馈第 4 条（用户：「模型默认思考等级设置，不应该在agent统一的
+// 设置中，应该在添加模型的位置按不同模型进行设置」）：这里不再有全局的默认思考档位，
+// 改在渠道的模型列表里按模型设（model-manager.tsx）。
 // 保存为键级覆盖：null = 删除键恢复 Pi 默认（后端 merge_config_patch）。
 
 import { useEffect, useRef, useState } from "react";
@@ -89,23 +89,13 @@ export function JishuAgentSettingsBlock({
   registerSave?: (save: () => void) => void;
 }) {
   const { t } = useTranslation();
-  const { manageAgentId, manageAgent } = useAgent();
-  // v0.8.0 需求3（B2-② 收敛）：档位全集来自 AgentStatus（adapter 声明），
-  // 不再前端硬编码 PI_THINKING_LEVELS。
-  const manageThinkingLevels = manageAgent?.thinking_levels ?? [
-    "off", "minimal", "low", "medium", "high",
-  ];
+  const { manageAgentId } = useAgent();
   const agentId = manageAgentId ?? "";
 
-  const savedThinking =
-    typeof agentConfig?.defaultThinkingLevel === "string"
-      ? (agentConfig.defaultThinkingLevel as string)
-      : "";
   const savedCompaction = (agentConfig?.compaction ?? null) as Compaction | null;
   const savedTools = (agentConfig?.defaultTools ?? null) as string[] | null;
   const savedRetry = (agentConfig?.retry ?? null) as Retry | null;
 
-  const [thinking, setThinking] = useState(savedThinking);
   const [compaction, setCompaction] = useState<Compaction | null>(savedCompaction);
   const [tools, setTools] = useState<string[] | null>(savedTools);
   const [toolPreset, setToolPreset] = useState<ToolPresetType>(deriveToolPreset(savedTools));
@@ -114,7 +104,6 @@ export function JishuAgentSettingsBlock({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setThinking(savedThinking);
     setCompaction(savedCompaction);
     setTools(savedTools);
     setToolPreset(deriveToolPreset(savedTools));
@@ -135,7 +124,6 @@ export function JishuAgentSettingsBlock({
   const savedToolsNormalized = savedTools ?? [...PI_ALL_TOOLS];
 
   const dirty =
-    thinking !== savedThinking ||
     !jsonEq(compaction, savedCompaction) ||
     !jsonEq(toolsPayload, savedToolsNormalized) ||
     !jsonEq(retry, savedRetry);
@@ -145,12 +133,11 @@ export function JishuAgentSettingsBlock({
     setSaving(true);
     setError(null);
     try {
-      // 键级覆盖：4 个键全量提交，null = 删除键恢复 Pi 默认；
+      // 键级覆盖：3 个键全量提交，null = 删除键恢复 Pi 默认；
       // 未变化的键写入原值，后端合并后等价无操作。
         await invokeCommand("save_config", {
           agentId,
           config: {
-            defaultThinkingLevel: thinking || null,
             compaction: compaction ?? null,
             defaultTools: toolsPayload,
             retry: retry ?? null,
@@ -217,29 +204,6 @@ export function JishuAgentSettingsBlock({
           {error}
         </div>
       )}
-
-      {/* 默认思考档位 */}
-      <div className="space-y-1.5 sm:max-w-[280px]">
-        <Label htmlFor="jishu-default-thinking">
-          <span className="inline-flex items-center gap-0.5">
-            {t("sessions.thinkingLevel.title")}
-            <SectionHelp content={t("config.defaultThinkingLevelHelp")} />
-          </span>
-        </Label>
-        <select
-          id="jishu-default-thinking"
-          value={manageThinkingLevels.includes(thinking) ? thinking : ""}
-          onChange={(e) => setThinking(e.target.value)}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <option value="">{t("sessions.thinkingLevel.unset")}</option>
-          {manageThinkingLevels.map((lvl) => (
-            <option key={lvl} value={lvl}>
-              {t(`sessions.thinkingLevel.${lvl}`)}
-            </option>
-          ))}
-        </select>
-      </div>
 
       {/* 上下文压缩 */}
       <div className="space-y-2.5 rounded-md border border-border/40 bg-muted/20 p-3">

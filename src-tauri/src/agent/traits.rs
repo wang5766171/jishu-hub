@@ -155,6 +155,12 @@ pub trait ConfigAdapter: Send + Sync {
     fn as_model_store(&self) -> Option<&dyn crate::agent::config_roles::ModelStore> {
         None
     }
+    /// 按模型的默认思考等级（v0.10.0 需求6 装包后反馈第 4 条）。默认 None = 这个智能体没有这个设置。
+    fn as_thinking_level_config(
+        &self,
+    ) -> Option<&dyn crate::agent::config_roles::ModelThinkingLevelConfig> {
+        None
+    }
     fn as_mcp(&self) -> Option<&dyn crate::agent::config_roles::McpIntegration> {
         None
     }

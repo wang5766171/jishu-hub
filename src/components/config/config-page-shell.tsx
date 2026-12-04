@@ -16,7 +16,7 @@ export const CONFIG_SECTION_META: Record<
   { titleKey: string; descKey: string }
 > = {
   models: { titleKey: "manage.menuModels", descKey: "manage.pageDescModels" },
-  behavior: { titleKey: "manage.menuBehavior", descKey: "config.jishuBehaviorHintV3" },
+  behavior: { titleKey: "manage.menuBehavior", descKey: "config.jishuBehaviorHintV4" },
   templates: { titleKey: "manage.menuTemplates", descKey: "manage.pageDescTemplates" },
   backups: { titleKey: "manage.menuBackups", descKey: "manage.pageDescBackups" },
   advanced: { titleKey: "manage.menuAdvanced", descKey: "manage.pageDescAdvanced" },

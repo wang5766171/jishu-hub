@@ -91,7 +91,14 @@ export type ConfigSurface =
       supports_model_providers?: boolean;
     }
   | { kind: "raw"; format: string }
-  | { kind: "model_store"; provider: string; supports_picker: boolean; supports_mcp: boolean }
+  | {
+      kind: "model_store";
+      provider: string;
+      supports_picker: boolean;
+      supports_mcp: boolean;
+      /** v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度（jishu 声明）。没声明的智能体模型行上不出下拉。 */
+      supports_model_thinking_level?: boolean;
+    }
   | { kind: "unsupported" };
 
 export type ProjectSettingsSurface =

@@ -129,4 +129,29 @@ describe("JishuAgentSettingsBlock powershell 开关", () => {
     expect(powershell.disabled).toBe(true);
     expect((screen.getByLabelText("Read") as HTMLInputElement).checked).toBe(true);
   });
+
+  it("no longer has an agent-wide default thinking level (v0.10.0 需求6 装包后反馈第 4 条) and never writes that key", async () => {
+    setUserAgent(WINDOWS_UA);
+    const registered: Array<() => void> = [];
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    // 落盘里即使还留着旧的全局档位，这一页也不显示它。
+    render(
+      <JishuAgentSettingsBlock
+        agentConfig={{ defaultTools: null, defaultThinkingLevel: "high" }}
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={(fn) => registered.push(fn)}
+      />,
+    );
+    expect(document.getElementById("jishu-default-thinking")).toBeNull();
+    expect(screen.queryByText("Thinking depth")).toBeNull();
+
+    fireEvent.change(document.getElementById("jishu-tool-preset") as HTMLSelectElement, { target: { value: "custom" } });
+    expect(registered.length).toBeGreaterThan(0);
+    await registered[registered.length - 1]!();
+    const save = invokeCommandMock.mock.calls.find((call) => call[0] === "save_config");
+    expect(save).toBeDefined();
+    const config = (save![1] as { config: Record<string, unknown> }).config;
+    expect(Object.keys(config).sort()).toEqual(["compaction", "defaultTools", "retry"]);
+  });
 });

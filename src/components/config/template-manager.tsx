@@ -113,17 +113,11 @@ function extractConfigItems(config: ClaudeConfig, t: (k: string, opts?: Record<s
 function ConfigSummary({ config }: { config: Record<string, unknown> }) {
   const { t } = useTranslation();
   // 摘要按数据形状识别：claude 形状走 extractConfigItems；jishu 行为形状
-  //（defaultThinkingLevel/compaction/defaultTools/retry/model_store_patch）
-  // v0.7.5 需求6 补充展示，未识别结构自然略过。
+  //（compaction/defaultTools/retry/model_store_patch）v0.7.5 需求6 补充展示，
+  // 未识别结构自然略过。全局的默认思考档位 v0.10.0 需求6 退役（按模型设），
+  // 旧模版里带着也不展示、应用时后端会剔除。
   const items = extractConfigItems(config as unknown as ClaudeConfig, t);
 
-  const level = config.defaultThinkingLevel as string | undefined;
-  if (level) {
-    items.push({
-      label: t("sessions.thinkingLevel.title"),
-      value: t(`sessions.thinkingLevel.${level}`),
-    });
-  }
   const compaction = config.compaction as { enabled?: boolean } | undefined;
   if (compaction) {
     items.push({

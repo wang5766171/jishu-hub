@@ -42,6 +42,12 @@ import type {
   PiProviderConfig,
   PiModelsConfig,
 } from "./model-types";
+import { supportedThinkingLevels } from "./model-types";
+import {
+  ModelThinkingDefaultSelect,
+  useModelThinkingDefaults,
+  type ModelThinkingDefaultsState,
+} from "./model-thinking-default";
 // v0.9.2 需求9：探测落库返回形状（与 Rust channel_models_store/channel_probe 对齐）。
 interface ChannelModelsProbe {
   supported: boolean;
@@ -72,17 +78,23 @@ export function ModelManager({
   onSaveStateChange,
   /** 需求16 续三：当前活动表单/详情的提交函数注册（页头保存按钮触发）。 */
   registerSave,
+  /** 这个智能体在配置面上声明了「按模型的默认思考深度」（没声明：不出下拉、不发命令）。 */
+  supportsModelThinkingLevel = false,
 }: {
   onChanged?: () => void;
   onActiveModelChange?: (modelId: string | null) => void;
   onSaveStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
   registerSave?: (fn: (() => void) | null) => void;
+  /** 这个智能体在配置面上声明了「按模型的默认思考深度」（没声明：不出下拉、不发命令）。 */
+  supportsModelThinkingLevel?: boolean;
 }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
-  // v0.7.0 需求一：管理作用域 agent_id（模型库 IPC 必填）。
   const { manageAgentId } = useAgent();
   const agentId = manageAgentId ?? "";
+  // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度（模型列表里一个模型一个下拉）。挂在管理器这一层：
+  // 删模型 / 删渠道后的清理也走它（和下拉同一份状态）。
+  const thinking = useModelThinkingDefaults(agentId, supportsModelThinkingLevel === true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -193,6 +205,8 @@ export function ModelManager({
           ? { provider: name, model: active.model }
           : undefined,
       );
+      // 渠道删掉了，它下面单独设过默认思考深度的模型一并清掉（删除成功之后才清；没设过的不发命令）。
+      for (const m of removed?.models ?? []) await thinking.forget(name, m.id);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -242,6 +256,8 @@ export function ModelManager({
           ? { provider: providerName, model: modelId }
           : undefined,
       );
+      // 模型删掉了，它单独设的默认思考深度也清掉（删除成功之后才清；没设过的不发命令）。
+      await thinking.forget(providerName, modelId);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -459,6 +475,7 @@ export function ModelManager({
           {selectedProvider && config.providers[selectedProvider] ? (
             <ProviderDetailPanel
               agentId={agentId}
+              thinking={thinking}
               name={selectedProvider}
               provider={config.providers[selectedProvider]}
               models={config.providers[selectedProvider].models ?? []}
@@ -546,6 +563,7 @@ const API_OPTIONS = [
  */
 function ProviderDetailPanel({
   agentId,
+  thinking,
   name,
   provider,
   models,
@@ -566,6 +584,8 @@ function ProviderDetailPanel({
 }: {
   /** v0.9.2 需求9：探测落库作用域（管理作用域 agent）。 */
   agentId: string;
+  /** v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度（管理器那一层的状态，删模型后的清理和它同源）。 */
+  thinking: ModelThinkingDefaultsState;
   name: string;
   provider: PiProviderConfig;
   models: PiModelEntry[];
@@ -624,6 +644,11 @@ function ProviderDetailPanel({
   const [probing, setProbing] = useState(false);
   const [probeState, setProbeState] = useState<"none" | "unsupported" | "failed" | "ok">("none");
   const channelKey = `${agentId}::${name}`;
+  // 换了渠道：上一个渠道留下的「没保存上」不带过来（报错跟着出事的那一批模型走）。
+  const clearThinkingError = thinking.clearError;
+  useEffect(() => {
+    clearThinkingError();
+  }, [name, clearThinkingError]);
 
   // 读显式可见性记录（进详情页即展示）。
   useEffect(() => {
@@ -1157,6 +1182,12 @@ function ProviderDetailPanel({
             </Button>
           </div>
         </div>
+        {thinking.defaults !== null &&
+          mergedModels.some((entry) => !entry.probeOnly && entry.model.reasoning) && (
+            <p className="px-1 text-[10px] leading-relaxed text-muted-foreground/70">
+              {t("config.modelDefaultThinkingHint")}
+            </p>
+          )}
 
         {renderInlineForm("add")}
         {mergedModels.length === 0 && !inlineAddOpen ? (
@@ -1186,7 +1217,7 @@ function ProviderDetailPanel({
                 >
                   <div className="flex items-center gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-mono text-xs truncate">{m.id}</span>
                         {m.contextWindow && (
                           <span className="text-[10px] text-muted-foreground/70">
@@ -1206,6 +1237,17 @@ function ProviderDetailPanel({
                           <span className="text-[10px] px-1 rounded bg-muted text-muted-foreground">
                             {t("config.reasoning")}
                           </span>
+                        )}
+                        {/* 已配置的推理模型：默认思考等级在这里按模型设（v0.10.0 需求6 装包后反馈第 4 条）。 */}
+                        {!probeOnly && m.reasoning && thinking.defaults !== null && (
+                          <ModelThinkingDefaultSelect
+                            modelId={m.id}
+                            value={thinking.defaults[`${name}/${m.id}`]}
+                            supported={supportedThinkingLevels(
+                              m.thinkingLevelMap as Record<string, unknown> | undefined,
+                            )}
+                            onChange={(level) => void thinking.set(name, m.id, level)}
+                          />
                         )}
                       </div>
                       {m.baseUrl && (
@@ -1330,6 +1372,19 @@ function ProviderDetailPanel({
               );
             })}
           </ul>
+        )}
+        {thinking.loadError !== null && (
+          <p className="px-1 text-[10px] text-destructive" data-model-thinking-load-error>
+            {t("config.modelDefaultThinkingLoadFailed", { reason: thinking.loadError })}{" "}
+            <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={thinking.retry}>
+              {t("common.retry")}
+            </button>
+          </p>
+        )}
+        {thinking.error !== null && (
+          <p className="px-1 text-[10px] text-destructive" data-model-thinking-error>
+            {t("config.modelDefaultThinkingSaveFailedDetail", { reason: thinking.error })}
+          </p>
         )}
 
       </div>

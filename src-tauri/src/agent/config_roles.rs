@@ -38,6 +38,23 @@ pub trait ModelStore: Send + Sync {
     fn set_active_model(&self, active: Option<&Value>) -> Result<(), String>;
 }
 
+/// 按模型的默认思考等级（v0.10.0 需求6 装包后反馈第 4 条，用户：「模型默认思考等级设置，不应该在
+/// agent 统一的设置中，应该在添加模型的位置按不同模型进行设置」）。档位记在哪家智能体自己的设置里
+/// 由它的 adapter 实现——新会话启动时是它自己读的；没有这个概念的智能体不出这个设置。
+pub trait ModelThinkingLevelConfig: Send + Sync {
+    /// 「渠道/模型 id」→ 默认档位（只记了单独设过的模型）。
+    fn load_model_thinking_levels(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String>;
+    /// 写一个模型的默认档位；None = 删掉它的条目（这个模型不单独设）。
+    fn set_model_thinking_level(
+        &self,
+        provider: &str,
+        model: &str,
+        level: Option<&str>,
+    ) -> Result<(), String>;
+}
+
 /// MCP 适配器集成（如 jishu-self 的 mcp 转发桥）。
 pub trait McpIntegration: Send + Sync {
     fn check_mcp(&self) -> Result<Value, String>;
