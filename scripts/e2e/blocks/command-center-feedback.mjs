@@ -1805,15 +1805,20 @@ export const commandCenterFeedbackCases = [
       }
       if (board.hubInHeader) bad.push("看板的能力中心还在任务详情的表头里（跟着内容列走）");
       // 能力中心贴主区右上角（用户 2026-12-04：「任务指挥台的能力中心位置没有贴右上角」；此前按「和会话页相同的位置」
-      // 补了 44px 会话头的高度，结果比看板第一行低了一截）：右缘离主区右缘一个 right-2，中心高与看板第一行的操作按钮
-      //（重新分派 / 取消任务 / 删除任务）对齐。会话页的能力中心在 44px 的会话头下面，两边不再要求同高。
+      // 补了 44px 会话头的高度，结果比看板第一行低了一截）：右缘离主区右缘一个 right-2。主区够宽（≥ 820px + 34rem）时
+      // 和看板第一行的操作按钮（重新分派 / 取消任务 / 删除任务）同一行、中心对齐；不够宽时看板内容列顶部多留 40px、
+      // 第一行落到这一排下面（评审修复：此前窄主区下两者叠在一起，细量在 FB-28）。会话页的能力中心在 44px 的会话头
+      // 下面，两边不再要求同高。
       let hub = "看板上没有能力中心按钮（没有支持看板的插件），这一半没量到";
       if (board.hub) {
         const gap = Math.round((board.main.right - board.hub.right) * 100) / 100;
-        hub = `离主区右缘 ${gap} 像素，中心高 ${board.hub.centerY}` + (board.firstAction ? `，第一行操作按钮中心高 ${board.firstAction.centerY}` : "（这个任务第一行没有操作按钮）") + `；会话页的中心高 ${chat.hub ? chat.hub.centerY : "（没有）"}`;
+        const wide = board.main.width >= 820 + 34 * board.rem;
+        hub = `离主区右缘 ${gap} 像素，中心高 ${board.hub.centerY}` + (board.firstAction ? `，第一行操作按钮中心高 ${board.firstAction.centerY}（主区 ${wide ? "够宽" : "不够宽"}，${wide ? "同一行" : "第一行在下面"}）` : "（这个任务第一行没有操作按钮）") + `；会话页的中心高 ${chat.hub ? chat.hub.centerY : "（没有）"}`;
         if (gap < 6 || gap > 10) bad.push(`能力中心没有贴右上角：右缘离主区右缘 ${gap} 像素`);
-        if (board.firstAction) {
-          if (Math.abs(board.hub.centerY - board.firstAction.centerY) > 2) bad.push(`能力中心和看板第一行的操作按钮没对齐：${board.hub.centerY} / ${board.firstAction.centerY}`);
+        if (board.firstAction && wide) {
+          if (Math.abs(board.hub.centerY - board.firstAction.centerY) > 2) bad.push(`主区 ${board.main.width}px 够宽，能力中心和看板第一行的操作按钮没对齐：${board.hub.centerY} / ${board.firstAction.centerY}`);
+        } else if (board.firstAction) {
+          if (board.firstAction.top < board.hubRow.bottom + 4) bad.push(`主区 ${board.main.width}px 不够宽，看板第一行的操作按钮（顶 ${board.firstAction.top}）没有落到能力中心这一排（底 ${board.hubRow.bottom}）下面`);
         } else if (Math.abs(board.hub.top - board.main.top - 16) > 3) {
           bad.push(`能力中心离主区顶边 ${Math.round(board.hub.top - board.main.top)} 像素（第一行没有操作按钮可比，应在 16 上下）`);
         }
@@ -1892,6 +1897,66 @@ export const commandCenterFeedbackCases = [
       const cancel = ctx.page.locator('[data-page="command-center"]').getByRole("button", { name: /^(取消|Cancel)$/ }).first();
       if (await cancel.isVisible().catch(() => false)) await cancel.click().catch(() => {});
       return { 还原: "新建任务表单已收起（没有建任务）" };
+    },
+  },
+  {
+    id: "FB-28",
+    name: "主区不够宽时，看板的内容列让出能力中心那一排：不压住第一行的操作按钮（右侧栏开着 / 收起两种；不需要模型）",
+    feature: "看板布局（2026-12-04 评审修复：能力中心贴右上角之后，窄主区下和取消任务 / 删除任务叠在一起）",
+    steps: "进指挥台 → 选一个看板第一行有操作按钮的任务 → 右侧栏开着就先量这一种（没开着就跳过）→ 收起右侧栏（出胶囊）再量 → 每次都量能力中心这一整排（含胶囊）和第一行全部操作按钮的位置",
+    expect: "主区不到「820px + 34rem」时（15px 字号下是 1330px；门槛跟着根字号走）：第一行的操作按钮整个在能力中心这一排下面（按钮顶 ≥ 这一排底 + 4 像素），一个都不叠；够宽时：同一行、左右不叠。两种局面里至少量到一种不够宽的，否则事实里如实写「没量到」",
+    needs: "none",
+    // 判别线：窄主区下操作按钮和能力中心这一排有重叠 / 按钮的顶跑到这一排的底的上头 —— 会红。档案里没有看板第一行带操作按钮的任务时如实跳过。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      let picked = null;
+      for (const t of await listTasks(ctx)) {
+        const d = await ctx.app.invoke("command_center_get_task", { taskId: t.id }).catch(() => null);
+        if (d && d.steps.length > 0 && d.task.status !== "confirming") {
+          picked = t;
+          break;
+        }
+      }
+      if (!picked) ctx.skip("档案里没有看板第一行带操作按钮的任务");
+      await selectTask(ctx, picked.id);
+      await expect(page.locator('[data-task-view="board"] > [data-board-column]')).toBeVisible({ timeout: 15000 });
+      const measure = async (label, shotName) => {
+        await ctx.app.sleep(700);
+        const m = await measureBoardColumn(ctx);
+        await ctx.shot(shotName);
+        if (!m.hubRow || !m.actions.length) {
+          return { label, note: `没量到：能力中心这一排${m.hubRow ? "在" : "不在"}，第一行操作按钮 ${m.actions.length} 个` };
+        }
+        const bad = [];
+        const wide = m.main.width >= 820 + 34 * m.rem;
+        const row = `${m.hubRow.left}–${m.hubRow.right}，${m.hubRow.top}–${m.hubRow.bottom}`;
+        for (const a of m.actions) {
+          const box = `${a.left}–${a.right}，${a.top}–${a.bottom}`;
+          const overlap = a.left < m.hubRow.right && a.right > m.hubRow.left && a.top < m.hubRow.bottom && a.bottom > m.hubRow.top;
+          if (overlap) bad.push(`${label}：「${a.text}」（${box}）和能力中心这一排（${row}）叠在一起`);
+          else if (!wide && a.top < m.hubRow.bottom + 4) {
+            bad.push(`${label}：主区 ${Math.round(m.main.width)}px 不够宽，「${a.text}」的顶 ${a.top} 没有落到这一排的底 ${m.hubRow.bottom} 下面`);
+          } else if (wide && Math.abs(a.centerY - m.hubRow.centerY) > 2) {
+            bad.push(`${label}：主区 ${Math.round(m.main.width)}px 够宽，「${a.text}」没有和能力中心同一行：${a.centerY} / ${m.hubRow.centerY}`);
+          }
+        }
+        return { label, wide, bad, 主区宽: Math.round(m.main.width), 能力中心这一排: row, 第一行按钮: m.actions.map((a) => `${a.text} ${a.left}–${a.right}，${a.top}–${a.bottom}`).join("；") };
+      };
+      const samples = [];
+      if (await page.locator("[data-right-sidebar]").count()) {
+        samples.push(await measure("右侧栏开着", "FB28-右侧栏开着-第一行在能力中心下面"));
+      }
+      await collapseRightShell(ctx);
+      samples.push(await measure("右侧栏收起", "FB28-右侧栏收起-第一行在能力中心下面"));
+      const bad = samples.flatMap((s) => s.bad ?? []);
+      if (bad.length) throw new Error(bad.join("；"));
+      const narrow = samples.filter((s) => s.wide === false);
+      return {
+        任务: picked.id.slice(0, 8),
+        量到的: samples.map((s) => `${s.label}：${s.note ?? `${s.wide ? "主区够宽" : "主区不够宽"}，${s.主区宽}px，能力中心这一排 ${s.能力中心这一排}；第一行按钮 ${s.第一行按钮}`}`).join("｜"),
+        不够宽的局面: narrow.length ? `量到 ${narrow.length} 种，都没有叠` : "没量到（窗口很宽，两种局面主区都 ≥ 820px + 34rem）",
+      };
     },
   },
 ];
@@ -2006,7 +2071,7 @@ const geoOf = (el) => {
   if (!el) return null;
   const b = el.getBoundingClientRect();
   const n = (v) => Math.round(v * 100) / 100;
-  return { left: n(b.left), right: n(b.right), width: n(b.width), top: n(b.top), centerY: n(b.top + b.height / 2) };
+  return { left: n(b.left), right: n(b.right), width: n(b.width), top: n(b.top), bottom: n(b.bottom), height: n(b.height), centerY: n(b.top + b.height / 2) };
 };
 /** 这一列是不是落在一个出了滚动条的滚动容器里（滚动条占掉的几像素会让列窄一点——会话页的消息列就是这样，
  *  输入框那一列不在滚动容器里所以不窄；看板内容长到自己滚动时同样会窄）。 */
@@ -2028,13 +2093,21 @@ async function measureBoardColumn(ctx) {
       const column = document.querySelector('[data-task-view="board"] > [data-board-column]');
       return {
         innerWidth: window.innerWidth,
+        // 根字号（像素）：看板让出能力中心那一排的门槛是 820px + 34rem，跟着字号走。
+        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
         main: geoOf(main),
         column: geoOf(column),
         columnScrolled: inScrolledBox(column),
         hub: geoOf(document.querySelector("[data-board-hub-button]")),
         hubInHeader: document.querySelector('[data-task-view="board"] [data-board-hub]') !== null,
-        // 看板第一行的操作按钮（重新分派 / 取消任务；已结束的任务是删除任务）：能力中心和它中心对齐。
+        // 看板第一行的操作按钮（重新分派 / 取消任务；已结束的任务是删除任务）：主区够宽时能力和它同一行、中心对齐。
         firstAction: geoOf(document.querySelector('[data-task-view="board"] [data-task-actions] button')),
+        // 能力中心这一整排（含收起成的胶囊）和第一行的全部操作按钮：主区不够宽时内容列要让出这一排（FB-28）。
+        hubRow: geoOf(document.querySelector("[data-command-center-main] [data-board-hub]")),
+        actions: [...document.querySelectorAll('[data-task-view="board"] [data-task-actions] button')].map((el) => ({
+          ...geoOf(el),
+          text: el.textContent.trim(),
+        })),
       };
     },
     [geoOf.toString(), inScrolledBox.toString()],

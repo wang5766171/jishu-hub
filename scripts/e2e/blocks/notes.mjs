@@ -356,6 +356,63 @@ export const notesCases = [
     },
   },
   {
+    id: "ON-7",
+    name: "退出弹窗的说法和「重启后自动重试」一致：开关开着说「任务步骤下次启动会自动接着跑」，关着才是原句（要模型；接在 ON-6a 之后）",
+    feature: "退出保护 × 启动恢复（一页纸批注第 7 条；2026-12-04 评审修复：弹窗原来说「不会自动接着跑」，和默认行为相反）",
+    steps: "（接着 ON-6a，有一步正在执行）选那个任务 → 卡上「重启后自动重试」打开 → 请求退出 → 读弹窗的那句说明 → 点「继续等待」→ 把卡上这一项关掉 → 回看板 → 再请求退出 → 读说明 → 点「继续等待」→ 把这一项调回原样",
+    expect: "开关开着：弹窗说明里有「下次启动会自动接着跑」、没有「不会自动接着跑」，清单里列着这个任务；点「继续等待」后弹窗没了、应用没退。开关关着：说明是原句（「下次启动不会自动接着跑」）。两项拍截图",
+    needs: "model",
+    timeoutMs: 600000,
+    restore: ccRestore,
+    // 判别线：开关开着弹窗仍说「不会自动接着跑」/ 开关关着却说会接着跑 / 清单里没有这个任务 / 点「继续等待」后应用退了 —— 会红。
+    // 档案里没有正在执行的任务时如实跳过（没有在执行的东西，请求退出会直接退，不能拿来试）。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      let found = null;
+      for (const t of await listTasks(ctx)) {
+        const d = await detailOf(ctx, t.id).catch(() => null);
+        if (d && d.steps.some((s) => s.status === "running")) {
+          found = d;
+          break;
+        }
+      }
+      if (!found) ctx.skip("档案里没有正在执行的任务：先跑 ON-6a，趁着步骤还在跑再跑这一条");
+      (ctx.state.ccTasks ??= []).push(found.task.id);
+      const readDialog = async (shotName) => {
+        await ctx.app.invoke("request_quit");
+        await expect(page.locator("[data-quit-dialog]")).toBeVisible({ timeout: 8000 });
+        const desc = (await page.locator("[data-quit-desc]").textContent())?.trim() ?? "";
+        const items = await page.locator("[data-quit-items] li").allTextContents();
+        await ctx.shot(shotName);
+        await page.locator("[data-quit-dialog]").getByRole("button", { name: /^(继续等待|Keep waiting)$/ }).click();
+        await expect(page.locator("[data-quit-dialog]")).toHaveCount(0, { timeout: 6000 });
+        if (!(await page.locator("[data-task-view='board']").count())) throw new Error("点「继续等待」之后看板不在了：应用可能退了");
+        return { desc, items };
+      };
+      await selectTask(ctx, found.task.id);
+      const before = await rememberSettings(ctx);
+      const facts = {};
+      if (!before.autoRetryAfterRestart) await setCardValues(ctx, { autoRetryAfterRestart: true });
+      await openCommand(ctx);
+      await selectTask(ctx, found.task.id);
+      const on = await readDialog("ON7-退出弹窗-会自动接着跑");
+      if (!on.desc.includes("下次启动会自动接着跑") || on.desc.includes("不会自动接着跑")) throw new Error(`开关开着，弹窗的说法不对：${on.desc}`);
+      if (!on.items.some((text) => text.includes(found.task.title))) throw new Error(`弹窗清单里没有这个任务：${found.task.title}；列的是 ${on.items.join(" | ")}`);
+      facts["开关开着"] = on.desc;
+
+      await setCardValues(ctx, { autoRetryAfterRestart: false });
+      await openCommand(ctx);
+      await selectTask(ctx, found.task.id);
+      const off = await readDialog("ON7-退出弹窗-不会自动接着跑");
+      if (!off.desc.includes("下次启动不会自动接着跑")) throw new Error(`开关关着，弹窗的说法不对：${off.desc}`);
+      facts["开关关着"] = off.desc;
+      // 调回原样（后面还要重启开发实例跑 ON-6b：那一条要开关开着）。
+      if (before.autoRetryAfterRestart) await setCardValues(ctx, { autoRetryAfterRestart: true });
+      return { 任务: found.task.id.slice(0, 8), ...facts };
+    },
+  },
+  {
     id: "ON-6b",
     name: "重启后自动重试（下半）：重启回来，被打断的那一步自己重新执行，接着原来的会话把任务做完",
     feature: "启动恢复（一页纸批注第 7 条）",
