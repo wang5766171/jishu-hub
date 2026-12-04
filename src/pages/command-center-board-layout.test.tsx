@@ -94,7 +94,7 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     }
   });
 
-  it("能力中心不在任务详情的表头里，浮在主区右上角——和会话页的能力中心同一个屏幕位置", async () => {
+  it("能力中心不在任务详情的表头里，浮在主区右上角——贴右上角，和详情第一行的操作按钮同一行", async () => {
     const container = await openBoard();
     // 不再是表头操作区里的一个按钮
     expect(container.querySelector('[data-task-view="board"] header [data-board-hub]')).toBeNull();
@@ -106,13 +106,15 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     expect(anchor.className).toContain("pointer-events-auto");
     expect(anchor.className).toContain(BOARD_HUB_POSITION_CLASS);
     expect(layer.querySelector("[data-board-hub] [data-board-hub-button]")).not.toBeNull();
-    // 会话页的按钮浮在「会话头下面的会话区」右上角 right-2 top-2：会话头 h-[44px]（border-box，下边框算在内）；
-    // 看板没有会话头那一行，补上这一段——44px + top-2（偏移跟着根字号走，不写死 rem：根字号 15px 时 top-2 是 7.5px）。
-    expect(BOARD_HUB_POSITION_CLASS).toBe("right-2 top-[calc(44px+0.5rem)]");
-    // 源码守卫：会话页那边的数（会话头高、按钮偏移）变了，这边要跟着算。
+    // 贴右上角（用户 2026-12-04：「任务指挥台的能力中心位置没有贴右上角」）：看板根 py-4、这一排按钮高 h-8，
+    // 所以离主区顶边 top-4 时正与详情第一行的操作按钮（同样 py-4 起步、同样高）中心对齐。
+    // 此前为了「和会话页相同的位置」补了 44px 的会话头高度，结果比详情第一行低一截、悬在中间。
+    expect(BOARD_HUB_POSITION_CLASS).toBe("right-2 top-4");
+    // 源码守卫：看板根的内边距变了，这边要跟着改。
     const read = (...p: string[]) => readFileSync(join(__dirname, "..", ...p), "utf-8");
-    expect(read("pages/chat-page.tsx")).toMatch(/px-5 h-\[44px\] flex items-center border-b/);
-    expect(read("features/session-kernel/plugins/mounts/session-panel-layer.tsx")).toContain('absolute right-2 top-2 flex items-center gap-2');
+    expect(read("features/command-center/components/task-detail.tsx")).toContain(
+      'className="@container h-full overflow-y-auto py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board"',
+    );
   });
 
   it("能力中心只在看板上画：切到会话页签没有（会话页有自己的），回看板又有；打开新建表单时没有", async () => {

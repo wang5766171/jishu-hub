@@ -14,6 +14,10 @@
  * 渲染分流：html→iframe 沙箱；图片→read_image_as_data_url；markdown→
  * ReactMarkdown；其余文本→等宽换行视图；读失败（二进制等）→友好占位
  * （保留打开文件夹/系统打开入口）。
+ *
+ * 任务看板也用这一个面板（v0.10.0，用户：「应该将会话的产物中心引进来进行使用，不要单独实现」）：
+ * 看板上没有会话，指挥台把任务的产物经 `ctx.artifactFiles` 交进来（声明了 `taskBoard`），
+ * 面板本体 `ArtifactsPanel` 只有这一份。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -52,6 +56,14 @@ function clearPreviewFile(): void {
   for (const fn of previewListeners) fn();
 }
 
+/**
+ * 宿主指定先看哪个文件（任务看板点产物列表里的一个文件时用）：和会话里点标签是同一个动作。
+ * `ownerKey` = 这批产物归谁（看板上「哪个任务」），要和交给面板的 `artifactFiles.owner` 一致。
+ */
+export function previewArtifact(ownerKey: string, file: string): void {
+  setPreviewFile(file, ownerKey);
+}
+
 /** 状态对指定会话可见的预览文件（会话不匹配 = 该会话无预览）。 */
 function previewFileOf(state: PreviewState, sessionKey: string | null): string | null {
   return state.sessionKey !== null && state.sessionKey === sessionKey ? state.file : null;
@@ -74,7 +86,7 @@ import { extractSessionArtifacts } from "../../capabilities/sources/artifact-ind
 export { extractSessionArtifacts, extractArtifactPathsFromRawMessages } from "../../capabilities/sources/artifact-index";
 import { ArtifactPreviewBody, artifactKind, type LoadedArtifact } from "./artifact-preview";
 
-// ── 类型分流 / 渲染：`artifact-preview.tsx`（指挥台的产物页签复用同一套）──
+// ── 类型分流 / 渲染：`artifact-preview.tsx` ──
 
 // ── 侧栏面板组件 ──
 
@@ -84,41 +96,97 @@ interface TextFilePreview {
   size: number;
 }
 
+/** 面板里列的一个文件（`source`：来源标注，列表里跟在文件名后面）。 */
+export interface ArtifactCandidate {
+  file: string;
+  source: string | null;
+}
+
+/**
+ * 会话页的挂载：产物从当前会话的消息里认（写文件类工具调用 + 路径台账）。任务看板上宿主经
+ * `ctx.artifactFiles` 把任务的产物交进来（`right-sidebar.tsx`），这时不再看会话消息——面板是同一个。
+ */
 export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   const { t } = useTranslation();
-  const preview = useSyncExternalStore(subscribePreview, getPreviewSnapshot);
   const sessionId = ctx.sessionId;
   const projectPath = ctx.sessionMeta?.projectPath ?? null;
   const mainFiles = useMemo(
     () => extractSessionArtifacts(ctx.messages, projectPath),
     [ctx.messages, projectPath],
   );
-
-  // v0.9.3 测试期修复：预览/标签按会话作用域。current 只取「归属当前会话」
-  // 的预览（切回原会话时其预览自然恢复）。
-  const current = previewFileOf(preview, sessionId);
-
   // 修复20：路径台账（agent 操作推导的迁移/落位记录）。
   const pathLedger = useMemo(
     () => buildPathLedger(ctx.messages.map((m) => ({ blocks: m.blocks }))),
     [ctx.messages],
   );
-  /** 旧产物记录 → 最终落位（无换算命中时回原路径，由动作层报错）。 */
+  const host = ctx.artifactFiles ?? null;
+
+  /** 旧产物记录 → 最终落位（无换算命中时回原路径，由动作层报错）。宿主给的已经是最终位置，不换算。 */
   const resolvePath = useCallback(
-    (file: string) => resolveLedgerPath(file, pathLedger) ?? file,
-    [pathLedger],
+    (file: string) => (host !== null ? file : resolveLedgerPath(file, pathLedger) ?? file),
+    [host, pathLedger],
   );
 
   // 候选：显示层同样走台账换算——列表/标签/路径栏直接呈现最终落位
   //（打开已验证可用后用户要求显示一致）；去重键用换算后的小写路径。
-  const candidates = useMemo(() => {
-    const byFile = new Map<string, { file: string; source: string | null }>();
+  const candidates = useMemo<ArtifactCandidate[]>(() => {
+    const byFile = new Map<string, ArtifactCandidate>();
+    if (host !== null) {
+      for (const file of host.files) {
+        const key = file.toLowerCase();
+        if (!byFile.has(key)) byFile.set(key, { file, source: null });
+      }
+      return [...byFile.values()];
+    }
     for (const file of mainFiles) {
       const resolved = resolveLedgerPath(file, pathLedger) ?? file;
       byFile.set(resolved.toLowerCase(), { file: resolved, source: null });
     }
-    return Array.from(byFile.values());
-  }, [mainFiles, pathLedger]);
+    return [...byFile.values()];
+  }, [host, mainFiles, pathLedger]);
+
+  return (
+    <ArtifactsPanel
+      candidates={candidates}
+      ownerKey={host !== null ? host.owner : sessionId}
+      resolvePath={resolvePath}
+      closePanel={ctx.closePanel}
+      listLabel={t(host !== null ? "sessionPlugins.artifacts.taskFiles" : "sessionPlugins.artifacts.sessionFiles", "会话产出")}
+      emptyText={t(
+        host !== null ? "sessionPlugins.artifacts.noFilesTask" : "sessionPlugins.artifacts.noFiles",
+        "尚未检测到本会话的产物文件",
+      )}
+    />
+  );
+}
+
+interface ArtifactsPanelProps {
+  /** 这个面板该列的文件（最终位置、已去重；顺序 = 产出先后）。 */
+  candidates: ArtifactCandidate[];
+  /** 这批产物归谁（会话号，或看板上「哪个任务」）：预览与标签按归属分开记，换归属就归位。 */
+  ownerKey: string | null;
+  /** 读文件 / 打开文件之前把记录里的位置换成最终落位。 */
+  resolvePath: (file: string) => string;
+  /** 关掉自己所在的面板（关掉最后一个标签时）。 */
+  closePanel: () => void;
+  /** 「…」列表的标题与会话页的叫法（会话产出 / 任务产出）。 */
+  listLabel: string;
+  /** 一个文件都没有时写的话。 */
+  emptyText: string;
+}
+
+/**
+ * 产物中心面板的本体：会话页与任务看板打开的是同一个面板（用户 2026-12-04：「任务指挥台看板中打开产物，
+ * 现在看侧边栏是一个新的样式，应该将会话的产物中心引进来进行使用，不要单独实现」）——
+ * 标签栏、预览、刷新、打开文件夹 / 系统打开都只有这一份。
+ */
+export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, listLabel, emptyText }: ArtifactsPanelProps) {
+  const { t } = useTranslation();
+  const preview = useSyncExternalStore(subscribePreview, getPreviewSnapshot);
+
+  // v0.9.3 测试期修复：预览/标签按会话作用域。current 只取「归属当前会话」
+  // 的预览（切回原会话时其预览自然恢复）。
+  const current = previewFileOf(preview, ownerKey);
 
   // 「会话产出」竖向列表（标签栏最左按钮 hover/点击展开）。
   const [listHovered, setListHovered] = useState(false);
@@ -129,22 +197,22 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   // 关闭最后一个 = 收起整个侧栏（ctx.closePanel）。
   const [openTabs, setOpenTabs] = useState<string[]>(() => (current ? [current] : []));
 
-  // v0.9.3 测试期修复（跨会话泄漏 + 空会话可开面板）：会话切换 → 标签栏
-  // 归位本会话；本会话无任何产物与预览时收起侧栏（A 会话 preview_html 自动
-  // 展开的侧栏不跟进新会话）。**首挂载跳过**（ref 初值 = 当前会话）：空会话
+  // v0.9.3 测试期修复（跨会话泄漏 + 空会话可开面板）：换了归属（切会话 / 看板上换任务）→ 标签栏
+  // 归位这一批产物；这一批没有任何产物与预览时收起侧栏（A 会话 preview_html 自动
+  // 展开的侧栏不跟进新会话）。**首挂载跳过**（ref 初值 = 当前归属）：空会话
   // 里用户主动点开产物中心是正常操作，不能挂载即收起——否则面板表现为
   // 「点了没反应」（开着瞬间被关）。
-  const prevSessionRef = useRef<string | null>(sessionId);
+  const prevOwnerRef = useRef<string | null>(ownerKey);
   useEffect(() => {
-    const switched = prevSessionRef.current !== sessionId;
-    prevSessionRef.current = sessionId;
+    const switched = prevOwnerRef.current !== ownerKey;
+    prevOwnerRef.current = ownerKey;
     if (!switched) return;
     setOpenTabs(current ? [current] : []);
-    if (!current && mainFiles.length === 0) {
-      ctx.closePanel();
+    if (!current && candidates.length === 0) {
+      closePanel();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId]);
+  }, [ownerKey]);
 
   // 当前预览变化 → 确保标签存在。
   useEffect(() => {
@@ -155,23 +223,23 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   // 无任何预览且无标签 → 默认打开最新产物。
   useEffect(() => {
     if (!current && openTabs.length === 0 && candidates.length > 0) {
-      setPreviewFile(candidates[candidates.length - 1].file, sessionId);
+      setPreviewFile(candidates[candidates.length - 1].file, ownerKey);
     }
-  }, [current, openTabs.length, candidates, sessionId]);
+  }, [current, openTabs.length, candidates, ownerKey]);
 
   const closeTab = useCallback(
     (file: string) => {
       const remaining = openTabs.filter((f) => f !== file);
       setOpenTabs(remaining);
       if (file === current) {
-        if (remaining.length > 0) setPreviewFile(remaining[remaining.length - 1], sessionId);
+        if (remaining.length > 0) setPreviewFile(remaining[remaining.length - 1], ownerKey);
         else {
           clearPreviewFile();
-          ctx.closePanel();
+          closePanel();
         }
       }
     },
-    [openTabs, current, ctx, sessionId],
+    [openTabs, current, closePanel, ownerKey],
   );
 
   // 内容加载：按类型分流（图片 data URL / 文本 read_text_file）。
@@ -284,7 +352,7 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
         <div className="group relative flex items-stretch">
           <button
             type="button"
-            title={t("sessionPlugins.artifacts.sessionFiles", "会话产出")}
+            title={listLabel}
             className={cn(
               "flex w-8 shrink-0 items-center justify-center rounded-t-md border-x border-t transition-colors",
               listHovered
@@ -304,11 +372,11 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
               onMouseLeave={() => setListHovered(false)}
             >
               <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
-                {t("sessionPlugins.artifacts.sessionFiles", "会话产出")}
+                {listLabel}
               </div>
               {candidates.length === 0 ? (
                 <div className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground/60">
-                  {t("sessionPlugins.artifacts.noFiles", "尚未检测到本会话的产物文件")}
+                  {emptyText}
                 </div>
               ) : (
                 candidates.map(({ file, source }) => {
@@ -319,10 +387,10 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
                       key={file}
                       type="button"
                       title={file}
-                      onClick={() => {
-                        setPreviewFile(file, sessionId);
-                        setListHovered(false);
-                      }}
+                    onClick={() => {
+                      setPreviewFile(file, ownerKey);
+                      setListHovered(false);
+                    }}
                       className={cn(
                         "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors",
                         active
@@ -350,7 +418,7 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
         <div className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
           {openTabs.length === 0 ? (
             <span className="flex items-center px-2 text-[11px] text-muted-foreground/50">
-              {t("sessionPlugins.artifacts.noFiles", "尚未检测到本会话的产物文件")}
+              {emptyText}
             </span>
           ) : (
             openTabs.map((file) => {
@@ -369,7 +437,7 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
                   <button
                     type="button"
                     title={file}
-                    onClick={() => setPreviewFile(file, sessionId)}
+                    onClick={() => setPreviewFile(file, ownerKey)}
                     className="flex min-w-0 items-center gap-1.5 py-1 pl-2.5 pr-1 text-[11px]"
                   >
                     <File className="h-3 w-3 shrink-0 opacity-60" />
@@ -489,8 +557,10 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   );
 }
 
+export const ARTIFACTS_PLUGIN_ID = "session.artifacts";
+
 export const artifactsPlugin: SessionPluginDescriptor = {
-  id: "session.artifacts",
+  id: ARTIFACTS_PLUGIN_ID,
   displayNameKey: "sessionPlugins.artifacts.name",
   displayNameFallback: "产物中心",
   descriptionKey: "sessionPlugins.artifacts.description",
@@ -499,6 +569,9 @@ export const artifactsPlugin: SessionPluginDescriptor = {
   contractVersion: SESSION_PLUGIN_CONTRACT_VERSION,
   source: "builtin",
   permissions: ["read:messages", "panel:open"],
+  // 任务看板上也能开（用户 2026-12-04：「应该将会话的产物中心引进来进行使用，不要单独实现」）：
+  // 看板上没有会话，产物由指挥台经 ctx.artifactFiles 交进来（`command-center/components/right-sidebar.tsx`）。
+  taskBoard: true,
   mounts: [
     {
       // 常驻事件消费：agent 工具的预览请求 → 记录文件（归属信号来源会话，

@@ -18,6 +18,10 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
 }));
+// 产物中心（会话页那一个面板）读文件走的是 Tauri 原生的 invoke：也接到同一个替身上，才看得到它读了哪个文件。
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
 vi.mock("@/agents", () => ({
   useAgent: () => ({ chatAgentId: "jishu-self", agents: [] }),
 }));
@@ -380,6 +384,9 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
   it("切到会话：问后端分派者会话在哪儿 → 常规会话页（藏左栏）看那条会话；智能体上下文 = 分派者，不是会话区的", async () => {
     await openWithAgents({ leadSessions: { "task-1": LEAD } });
     expect(argsOf(invokeMock, "command_center_lead_session")).toEqual([]);
+    // 等详情挂上后的那几条效果落定（「进任务默认落在看板」也在其中）：人切页签总在它之后，这里也一样，
+    // 否则整批用例一起跑、机器慢的时候切过去又被它拨回看板。
+    await settle();
     act(() => setViewMode("chat"));
     const host = await screen.findByTestId("chat-page");
     expect(host).toHaveAttribute("data-session", "lead-session-1");
@@ -563,7 +570,20 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     return view;
   }
 
-  it("看板上步骤区下面就是产物：按批次 → 步骤 → 文件（相对路径、批次带要求、读不到会话的写明）；点文件右边浮出预览、点别的换过去、能关", async () => {
+  /** 右侧栏里的产物中心（会话页那一个面板）在指挥台这一侧的外壳。 */
+  const centerAside = () =>
+    document.querySelector('[data-right-sidebar][data-command-center-sidebar="session.artifacts"]') as HTMLElement | null;
+  const waitCenter = async () => {
+    const aside = await waitFor(() => {
+      const el = centerAside();
+      if (!el) throw new Error("产物中心没有在右侧栏里打开");
+      return el;
+    });
+    return aside as HTMLElement;
+  };
+
+  it("看板上步骤区下面就是产物：按批次 → 步骤 → 文件（相对路径、批次带要求、读不到会话的写明）；点文件 = 右侧栏里打开会话页的产物中心、先看它；点别的换过去；关掉最后一个标签右侧栏收起", async () => {
+    //（用户 2026-12-04：「任务指挥台看板中打开产物，现在看侧边栏是一个新的样式，应该将会话的产物中心引进来进行使用，不要单独实现」）
     const { container } = await openBoard();
     expect(document.querySelector('[data-task-view="artifacts"]')).toBeNull();
     const section = (await waitFor(() => {
@@ -579,35 +599,84 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     // 步骤区在产物区前面。
     const steps = container.querySelector("[data-detail-steps]") as HTMLElement;
     expect(steps.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // 没点之前没有预览。
+    // 没点之前右侧栏里没有产物中心；指挥台自己那套预览抽屉不再有。
+    expect(centerAside()).toBeNull();
     expect(document.querySelector("[data-artifact-drawer]")).toBeNull();
 
     fireEvent.click(within(section).getByRole("button", { name: "docs/a.md" }));
     await waitFor(() => expect(argsOf(invokeMock, "read_text_file")).toContainEqual({ path: A }));
+    // 开的是公共右侧栏外壳里的「产物中心」——会话页那一个面板（标签栏 + 预览），不是另做的一套。
+    const aside = await waitCenter();
+    expect(screen.getByRole("complementary", { name: "产物中心" })).toBe(aside);
+    // 列表按钮的提示写「任务产出」（会话页上是「会话产出」）。
+    expect(aside.querySelector('button[title="任务产出"]')).not.toBeNull();
     expect(await screen.findByRole("heading", { level: 1, name: "标题" })).toBeInTheDocument();
+    const tabOf = (file: string) => aside.querySelector(`button[title="${file}"]`) as HTMLElement | null;
+    expect(tabOf(A)).not.toBeNull();
+
     fireEvent.click(within(section).getByRole("button", { name: "docs/shot.png" }));
     await waitFor(() => expect(argsOf(invokeMock, "read_image_as_data_url")).toContainEqual({ path: PNG }));
     expect(await screen.findByRole("img")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
-    await waitFor(() => expect(document.querySelector("[data-artifact-drawer]")).toBeNull());
+    // 两个标签都在（a.md、shot.png）。
+    expect(tabOf(A)).not.toBeNull();
+    expect(tabOf(PNG)).not.toBeNull();
+
+    // 关掉最后一个标签 = 产物中心收起（右侧栏整个收掉，不留空白的一条）。
+    const closeTabOf = (file: string) =>
+      tabOf(file)!.parentElement!.querySelector('button[title="关闭标签"]') as HTMLElement;
+    fireEvent.click(closeTabOf(PNG));
+    await waitFor(() => expect(tabOf(PNG)).toBeNull());
+    expect(centerAside()).not.toBeNull();
+    fireEvent.click(closeTabOf(A));
+    await waitFor(() => expect(centerAside()).toBeNull());
   });
 
-  it("打开文件夹：每行与预览栏都发 reveal_in_file_manager；用系统默认应用打开发 open_with_default_app；失败写在页面上", async () => {
+  it("标题旁的按钮直接打开产物中心（默认看最新的产物）；里面的「打开文件夹」「系统默认应用打开」发的是正在看的那个文件；每行的「打开文件夹」照旧", async () => {
     const { container } = await openBoard();
     await waitFor(() => expect(argsOf(invokeMock, "command_center_artifacts")).toHaveLength(1));
-    fireEvent.click(container.querySelector('[data-artifact-reveal="D:/work/jishu-hub/docs/shot.png"]') as HTMLElement);
+    const section = container.querySelector("[data-artifacts-section]") as HTMLElement;
+    fireEvent.click(container.querySelector('[data-artifact-reveal="D:/work/jishu-hub/docs/a.md"]') as HTMLElement);
+    await waitFor(() => expect(argsOf(invokeMock, "reveal_in_file_manager")).toContainEqual({ path: A }));
+
+    fireEvent.click(within(section).getByRole("button", { name: "在产物中心查看" }));
+    const aside = await waitCenter();
+    // 默认看最新产物（shot.png）。
+    await waitFor(() => expect(argsOf(invokeMock, "read_image_as_data_url")).toContainEqual({ path: PNG }));
+    fireEvent.click(within(aside).getByRole("button", { name: "更多" }));
+    fireEvent.click(within(aside).getByRole("button", { name: "打开文件夹" }));
     await waitFor(() => expect(argsOf(invokeMock, "reveal_in_file_manager")).toContainEqual({ path: PNG }));
-    fireEvent.click(screen.getByRole("button", { name: "docs/a.md" }));
-    await waitFor(() => expect(argsOf(invokeMock, "read_text_file")).toContainEqual({ path: A }));
-    const drawer = (await waitFor(() => {
-      const el = document.querySelector("[data-artifact-drawer]");
-      if (!el) throw new Error("no drawer");
+    fireEvent.click(within(aside).getByRole("button", { name: "更多" }));
+    fireEvent.click(within(aside).getByRole("button", { name: "使用系统默认应用打开" }));
+    await waitFor(() => expect(argsOf(invokeMock, "open_with_default_app")).toContainEqual({ path: PNG }));
+  });
+
+  it("产物中心插件停用着：产物区写明开启后才能预览，点文件不开右侧栏；每行的「打开文件夹」照常能用", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask()],
+      details: { "task-1": twoBatches() },
+      artifacts,
+      fileText,
+    });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "plugin_list"
+        ? Promise.resolve({ plugins: [{ id: "session.artifacts", kind: "session", enabled: false }] })
+        : base(cmd, args),
+    );
+    const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    const section = (await waitFor(() => {
+      const el = document.querySelector("[data-artifacts-section]");
+      if (!el) throw new Error("no artifacts section");
       return el as HTMLElement;
     })) as HTMLElement;
-    fireEvent.click(within(drawer).getByRole("button", { name: "打开文件夹" }));
+    expect(await within(section).findByText("产物中心插件已停用，在插件中心里开启后可以在这里预览。")).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "在产物中心查看" })).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "docs/a.md" }));
+    await settle();
+    expect(centerAside()).toBeNull();
+    expect(argsOf(invokeMock, "read_text_file")).toEqual([]);
+    fireEvent.click(container.querySelector('[data-artifact-reveal="D:/work/jishu-hub/docs/a.md"]') as HTMLElement);
     await waitFor(() => expect(argsOf(invokeMock, "reveal_in_file_manager")).toContainEqual({ path: A }));
-    fireEvent.click(within(drawer).getByRole("button", { name: "用系统默认应用打开" }));
-    await waitFor(() => expect(argsOf(invokeMock, "open_with_default_app")).toContainEqual({ path: A }));
   });
 
   it("打开文件夹失败：原因写在页面上（指挥台零弹窗）", async () => {

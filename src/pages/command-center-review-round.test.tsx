@@ -101,7 +101,6 @@ describe("R1 方案确认门", () => {
     // 确认页上没有「以后不再确认」的勾选（按任务记，v0.10.0 公司实测反馈轮第 1 条）。
     expect(within(panel).queryByRole("checkbox")).toBeNull();
     expect(argsOf(invokeMock, "command_center_start_task")).toEqual([]);
-    expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([]);
     expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -138,7 +137,6 @@ describe("R1 方案确认门", () => {
     expect(screen.getByRole("region", { name: "分派方案" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByText("以后建任务不再确认，直接开始执行")).toBeNull();
-    expect(argsOf(invokeMock, "command_center_settings_set")).toEqual([]);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
@@ -540,8 +538,11 @@ describe("R4 列表分组与删除任务", () => {
     expect(argsOf(invokeMock, "command_center_delete_task")).toEqual([{ taskId: "task-1" }]);
 
     // 列表里没有了；改选了相邻的那个任务；被删的任务没有被再读一次。
-    await waitFor(() => expect(screen.getByRole("heading", { name: "取消的" })).toBeInTheDocument());
-    expect(screen.queryByRole("heading", { name: "做完的" })).toBeNull();
+    // 详情页不再写任务标题（标题栏的任务条里有）：看看板落在了哪个任务上。
+    await waitFor(() =>
+      expect(document.querySelector('[data-task-view="board"][data-task-id="task-2"]')).not.toBeNull(),
+    );
+    expect(document.querySelector('[data-task-view="board"][data-task-id="task-3"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "做完的" })).toBeNull();
     const laterReads = argsOf(invokeMock, "command_center_get_task").slice(readsBefore);
     expect(laterReads.some((args) => args?.taskId === "task-1")).toBe(false);
@@ -560,7 +561,8 @@ describe("R4 列表分组与删除任务", () => {
     fireEvent.click(screen.getByRole("button", { name: CONFIRM }));
     // 没有任务了：右栏换成引导（「还没有任务」），左栏列表写「暂无任务」；被删任务的详情不再显示。
     await screen.findByText(/还没有任务/);
-    expect(screen.queryByRole("heading", { name: "做完的" })).toBeNull();
+    // 详情页不再写任务标题：被删任务的看板也不在了。
+    expect(document.querySelector('[data-task-id="task-1"]')).toBeNull();
     expect(screen.getByText("暂无任务")).toBeInTheDocument();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

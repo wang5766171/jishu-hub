@@ -8,7 +8,8 @@
  * - 「需要你处理」：选中的任务有要处理的事时自动打开；右上角收起后变成带条数的胶囊（用户裁决
  *   「变成右上角胶囊」），点胶囊再展开；换一个任务重新自动打开。
  * - 声明了 `taskBoard` 的会话插件：看板右上角的能力中心点开，面板画在同一个右侧栏里（用户裁决
- *   「都开在右侧栏」）。
+ *   「都开在右侧栏」）。产物中心（会话页那一个）也在其中：看板上点一个产物 = 在这里打开它
+ *   （`useBoardArtifactCenter`），不另做一套预览。
  * 一次只显示一个住户；「会话」页签里那套会话页自己的侧边栏面板（产物中心等）与本侧共用同一个位置
  * （同一个壳层状态）。看板与「会话」页签里这一栏都在。
  *
@@ -17,12 +18,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bell, LayoutGrid } from "lucide-react";
+import { Bell, LayoutGrid, Settings } from "lucide-react";
 import { RightSidebar, RightSidebarCapsule } from "@/components/sidebar/right-sidebar";
 import { cn } from "@/lib/utils";
 import { resolvePluginIcon } from "@/components/ui/icon-picker";
 import { buildOverlayPluginContext } from "@/features/session-kernel/plugins/hub-capabilities";
 import { devLog } from "@/lib/dev-log";
+import { ARTIFACTS_PLUGIN_ID, previewArtifact } from "@/features/session-kernel/plugins/builtin/artifacts";
 import { listSessionPlugins, useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import {
   dockPanelsOf,
@@ -44,6 +46,8 @@ import {
   useSessionSidebar,
 } from "@/features/session-kernel/shell/session-sidebar";
 import { useCommandCenter } from "../use-command-center";
+import { openCommandCenterSettings } from "../open-settings";
+import { taskArtifactFiles, taskArtifactOwner, useTaskArtifactsContext } from "../use-task-artifacts";
 import { AttentionPanel, useAttentionCount } from "./attention-panel";
 import type { OpenSessionFn } from "./step-actions";
 
@@ -51,13 +55,18 @@ import type { OpenSessionFn } from "./step-actions";
 export const ATTENTION_SIDEBAR_ID = "command-center.attention";
 
 /**
- * 看板的能力中心浮在主区的哪个位置：和会话页的能力中心同一个屏幕位置（装包后第五轮反馈，用户：「能力中心
- * 同理，应该在右上角，和会话页面相同的位置」）。会话页的按钮浮在会话区右上角 `right-2 top-2`，而会话区在
- * 会话头下面（`chat-page.tsx`：`h-[44px]`，border-box，下边框算在这 44 里）；看板没有会话头那一行，所以补上
- * 这一段——44px + top-2。偏移跟着根字号走、不写死 rem：这台机器上根字号 15px，top-2 是 7.5px 不是 8px。
- * 画这一层的地方在 `main.tsx`（不随内容滚动、不跟着内容列走）。
+ * 看板右上角这一排（能力中心、设置）浮在主区的哪个位置：贴主区右上角，和任务详情第一行的操作按钮
+ * （重新分派 / 取消任务，`task-detail.tsx`：看板根 `py-4`，按钮高 `h-8`）中心对齐——用户 2026-12-04：
+ * 「任务指挥台的能力中心位置没有贴右上角」。此前按装包后第五轮反馈「和会话页相同的位置」补了 44px
+ * （会话页的按钮在会话头下面），结果比详情第一行低了一截、悬在中间。
+ * 偏移跟着根字号走、不写死像素：这台机器上根字号 15px，top-4 是 15px。画这一层的地方在 `main.tsx`
+ * （不随内容滚动、不跟着内容列走）。真实像素对齐由场景包 FB-26 量。
  */
-export const BOARD_HUB_POSITION_CLASS = "right-2 top-[calc(44px+0.5rem)]";
+export const BOARD_HUB_POSITION_CLASS = "right-2 top-4";
+
+/** 这排按钮共用的外观（30px 见方、和会话页能力中心按钮同款）。 */
+const BOARD_HUB_BUTTON_CLASS =
+  "relative flex h-8 w-8 items-center justify-center rounded-lg border border-border/60 bg-background/90 shadow-sm backdrop-blur transition-colors text-muted-foreground hover:text-foreground";
 
 /** 能在看板上打开的会话插件：描述符声明了 `taskBoard` 且已启用。 */
 export function boardPluginsOf(enabled: Set<string>): SessionPluginDescriptor[] {
@@ -86,10 +95,40 @@ function boardOccupantOf(plugin: SessionPluginDescriptor) {
 }
 
 /**
+ * 看板上的产物中心入口：开的就是会话页那一个产物中心面板（用户 2026-12-04：「应该将会话的产物中心引进来
+ * 进行使用，不要单独实现」）。点产物列表里的一个文件 = 在右侧栏里打开产物中心、先看这个文件；
+ * 不给文件 = 打开看这个任务的全部产物。产物中心插件停用着（或没选中任务）时是 null——那时看板的
+ * 产物区不提供预览。
+ */
+export function useBoardArtifactCenter(): ((file: string | null) => void) | null {
+  const enabled = useEnabledSessionPlugins();
+  const cc = useCommandCenter();
+  const taskId = cc.detail?.task.id ?? null;
+  const plugin = useMemo(
+    () => boardPluginsOf(enabled).find((p) => p.id === ARTIFACTS_PLUGIN_ID) ?? null,
+    [enabled],
+  );
+  return useMemo(() => {
+    if (plugin === null || taskId === null) return null;
+    const occupant = boardOccupantOf(plugin);
+    return (file: string | null) => {
+      // 先定看哪个文件再开面板：面板挂上来时预览已经归这个任务，直接落到标签上。
+      if (file !== null) previewArtifact(taskArtifactOwner(taskId), file);
+      openSessionSidebar(occupant);
+    };
+  }, [plugin, taskId]);
+}
+
+/**
  * 看板上打开的会话插件拿到的上下文：看板上没有会话——会话面的数据是空快照、命令是空操作，
  * 只有 `hub` 全局面是真的（同应用浮层形态；插件编写技能 API.md「六」）。面板不能只靠会话数据取数。
+ * 例外两处（v0.10.0，用户：「应该将会话的产物中心引进来进行使用，不要单独实现」）：
+ * - `artifactFiles`：给了就把这批文件交给产物中心列出来（当前任务的产物，调用方算好）；
+ * - `closePanel`：面板自己要关（产物中心关掉最后一个标签）= 收掉右侧栏。
  */
-export function buildBoardPluginContext(): SessionKernelContext {
+export function buildBoardPluginContext(
+  artifactFiles: SessionKernelContext["artifactFiles"] = null,
+): SessionKernelContext {
   const noop = () => {};
   const unsubscribe = () => noop;
   return {
@@ -111,6 +150,7 @@ export function buildBoardPluginContext(): SessionKernelContext {
       projectPath: null,
       projectEncodedName: null,
     },
+    artifactFiles,
     scrollToTurn: noop,
     searchMessages: () => [],
     scrollToMessage: noop,
@@ -118,7 +158,7 @@ export function buildBoardPluginContext(): SessionKernelContext {
     switchSession: noop,
     openFileViewer: noop,
     openPanel: noop,
-    closePanel: noop,
+    closePanel: closeSessionSidebar,
     compactSession: noop,
     isCompacting: false,
     capabilities: { compact: false },
@@ -146,7 +186,16 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   const count = useAttentionCount();
   const taskId = cc.detail?.task.id ?? null;
   const boardPlugins = useMemo(() => boardPluginsOf(enabled), [enabled]);
-  const boardCtx = useMemo(() => buildBoardPluginContext(), []);
+  // 看板上打开的产物中心列的是当前任务的产物（同一份读取，和看板的产物区共用）。
+  const { groups: artifactGroups } = useTaskArtifactsContext();
+  const artifactFiles = useMemo(
+    () =>
+      taskId !== null
+        ? { owner: taskArtifactOwner(taskId), files: taskArtifactFiles(artifactGroups) }
+        : null,
+    [taskId, artifactGroups],
+  );
+  const boardCtx = useMemo(() => buildBoardPluginContext(artifactFiles), [artifactFiles]);
 
   // 「需要你处理」的住户信息：条数变了就更新角标（只有它正开着才会被写进去）。
   const attention = attentionOccupantOf(count);
@@ -241,8 +290,12 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
 }
 
 /**
- * 看板的能力中心（只画在看板上；「会话」页签里那套会话页有自己的）：收起中的右侧栏住户
- * 在这里显示胶囊；按钮弹出能在看板上打开的插件清单，点开一个 = 在右侧栏打开。
+ * 看板右上角这一排（只画在看板上；「会话」页签里那套会话页有自己的）：
+ * - 设置：直达插件中心「任务指挥台」卡的设置（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台看板增加设置
+ *   按钮，点击之后跳转到插件中心进行设置」）；
+ * - 能力中心：收起中的右侧栏住户在这里显示胶囊；按钮弹出能在看板上打开的插件清单，点开一个 = 在右侧栏打开。
+ *   按钮上不再报「还有几件要处理」——旁边的胶囊和标题栏的任务条已经报了，同一件事不在一处以上重复
+ *   （用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，这些优化下，不要重复显示」）。
  * 画在主区右上角的浮层里（`main.tsx`，位置见 `BOARD_HUB_POSITION_CLASS`），不在任务详情的表头里。
  */
 export function BoardHub() {
@@ -268,13 +321,9 @@ export function BoardHub() {
   const OccupantIcon = sidebar.occupant?.icon ? resolvePluginIcon(sidebar.occupant.icon) : null;
   const activePlugin = occupantOpen ? boardPlugins.find((p) => p.id === sidebar.openId) ?? null : null;
   const ActiveIcon = activePlugin?.icon ? resolvePluginIcon(activePlugin.icon) : LayoutGrid;
-  // 「需要你处理」正展开着 → 它的事就在眼前，按钮上不用再报数；被插件顶掉或收起着 → 报数提醒。
   const attentionOpen = sidebar.openId === ATTENTION_SIDEBAR_ID;
-  const attentionVisible = attentionOpen && !sidebar.collapsed;
   const attentionTitle = t("commandCenter.attention.title", "需要你处理");
-  const pendingAttention = attentionCount > 0 && !attentionVisible ? attentionCount : 0;
 
-  if (!occupantOpen && boardPlugins.length === 0) return null;
   return (
     <div ref={hubRef} className="relative flex shrink-0 items-center gap-2" data-board-hub="">
       {occupantOpen && sidebar.collapsed && occupantTitle && (
@@ -285,6 +334,16 @@ export function BoardHub() {
           onClick={expandSessionSidebar}
         />
       )}
+      <button
+        type="button"
+        title={t("commandCenter.settings.title")}
+        aria-label={t("commandCenter.settings.title")}
+        data-board-settings-button=""
+        onClick={openCommandCenterSettings}
+        className={BOARD_HUB_BUTTON_CLASS}
+      >
+        <Settings className="h-4 w-4" />
+      </button>
       {boardPlugins.length > 0 && (
         <button
           type="button"
@@ -299,20 +358,12 @@ export function BoardHub() {
             }
             setOpen((v) => !v);
           }}
-          className={
-            "relative flex h-8 w-8 items-center justify-center rounded-lg border border-border/60 bg-background/90 shadow-sm backdrop-blur transition-colors " +
-            (activePlugin ? "border-primary/40 bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")
-          }
+          className={cn(
+            BOARD_HUB_BUTTON_CLASS,
+            activePlugin && "border-primary/40 bg-primary/10 text-primary"
+          )}
         >
           <ActiveIcon className="h-4 w-4" />
-          {pendingAttention > 0 && (
-            <span
-              className="absolute -right-1.5 -top-1.5 rounded-full bg-primary px-1 text-[10px] font-semibold tabular-nums text-primary-foreground shadow"
-              data-board-hub-pending={pendingAttention}
-            >
-              {pendingAttention}
-            </span>
-          )}
         </button>
       )}
       {open && (

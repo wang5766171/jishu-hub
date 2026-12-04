@@ -2,7 +2,7 @@
  * 批次分组（v0.10.0 任务批次（原「需求3」））：任务详情「步骤」区里的一批——可折叠的标题行 + 这一批的
  * 步骤卡片。
  *
- * 标题行：折叠箭头 +「第 N 批」+ 状态徽标 + 这一批的要求（第 2 批起；单行截断，悬停看
+ * 标题行：折叠箭头 +「第 N 批」+ 状态徽标（最新一批不画，见 `latest`）+ 这一批的要求（第 2 批起；单行截断，悬停看
  * 全文）+ 步数。只有一个批次的任务也显示这一行——安排第 2 批时版式不跳，也让人一眼
  * 知道这个任务可以往下安排。外观复用任务状态徽标与任务列表分组标题的样子。
  */
@@ -10,7 +10,7 @@ import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { TASK_STATUS_LABEL_KEY } from "../labels";
-import type { CommandCenterStep, TaskBatch } from "../types";
+import type { CommandCenterStep, CommandCenterTask, TaskBatch } from "../types";
 import { StepCard } from "./step-card";
 import type { OpenSessionFn } from "./step-actions";
 import { TaskStatusBadge } from "./status-badge";
@@ -19,6 +19,14 @@ export interface BatchGroupViewProps {
   batch: TaskBatch;
   steps: CommandCenterStep[];
   executorAgentId: string | null;
+  /** 这一批所属的任务（给到步骤卡：任务设置里已有的信息，卡上不再重复写）。 */
+  task?: CommandCenterTask | null;
+  /**
+   * 是不是最新的一批。最新一批的状态和任务状态是同一个写点写出来的、永远一样，所以不再画状态徽标——
+   * 标题栏的任务条上已经写着任务状态（用户 2026-12-04：「很多重复信息显示…不要重复显示」）。
+   * 前面的批次是它们还是最新批次时的状态，和现在的任务状态不是一回事，照画。
+   */
+  latest?: boolean;
   onOpenSession?: OpenSessionFn;
   open: boolean;
   onToggle: () => void;
@@ -28,6 +36,8 @@ export function BatchGroupView({
   batch,
   steps,
   executorAgentId,
+  task = null,
+  latest = true,
   onOpenSession,
   open,
   onToggle,
@@ -56,7 +66,7 @@ export function BatchGroupView({
           )}
         />
         <span className="shrink-0 text-xs font-medium text-foreground">{label}</span>
-        <TaskStatusBadge status={batch.status} />
+        {!latest && <TaskStatusBadge status={batch.status} />}
         {batch.instruction && (
           <span
             className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
@@ -87,6 +97,7 @@ export function BatchGroupView({
               key={step.id}
               step={step}
               executorAgentId={executorAgentId}
+              task={task}
               onOpenSession={onOpenSession}
             />
           ))}

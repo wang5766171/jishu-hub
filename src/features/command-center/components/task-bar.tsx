@@ -4,6 +4,10 @@
  * 任务名 + 状态 + 进行中的步骤数 + 需要你处理的角标——和「看板 / 会话」切换（承接第 6 条）。
  * 没选任务时只写「任务指挥台」。回会话区走左栏的「会话工作区」入口。
  *
+ * 「需要你处理」在这一条上只出现一次（用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，
+ * 这些优化下，不要重复显示」）：任务状态本来就是「需要你处理」时，状态徽标和角标说的是同一件事，
+ * 合成一个带条数的角标；别的情况下有要处理的事才另出角标。
+ *
  * 画在标题栏的拖拽区里：只有切换按钮设成不可拖拽，别的地方照旧能拖窗口。
  */
 import { useTranslation } from "react-i18next";
@@ -23,6 +27,8 @@ export function CommandTaskBar() {
   const { t } = useTranslation();
   const mode = useViewMode();
   const snapshot = useTaskBarSnapshot();
+  // 状态徽标和「需要你处理」角标说的是同一件事时只画角标（带条数）。
+  const mergedAttention = snapshot !== null && snapshot.status === "attention" && snapshot.attention > 0;
   return (
     <div className="flex min-w-0 items-center gap-2.5 px-2 text-sm" data-task-bar={snapshot ? "task" : "none"}>
       {snapshot ? (
@@ -30,7 +36,7 @@ export function CommandTaskBar() {
           <span className="min-w-0 truncate font-medium text-foreground" title={snapshot.title} data-task-bar-title>
             {snapshot.title}
           </span>
-          <TaskStatusBadge status={snapshot.status} />
+          {!mergedAttention && <TaskStatusBadge status={snapshot.status} />}
           {snapshot.running > 0 && (
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-task-bar-running={snapshot.running}>
               {t("commandCenter.taskBar.running", { n: snapshot.running })}
@@ -38,10 +44,12 @@ export function CommandTaskBar() {
           )}
           {snapshot.attention > 0 && (
             <span
-              className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-[11px] text-destructive"
+              className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-[11px] tabular-nums text-destructive"
               data-task-bar-attention={snapshot.attention}
+              data-task-bar-status={mergedAttention ? snapshot.status : undefined}
             >
               {t("commandCenter.taskBar.attention")}
+              {snapshot.attention > 1 ? ` ${snapshot.attention}` : ""}
             </span>
           )}
         </>

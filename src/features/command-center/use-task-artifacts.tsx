@@ -4,8 +4,11 @@
  *
  * 读的是「每个步骤会话里的工具调用」，算成产物列表在 `task-artifacts.ts`（规则只有会话页产物中心
  * 那一份）。换任务时上一次的结果不留给新任务。
+ *
+ * 一份读取两处用（`TaskArtifactsProvider`）：看板上的产物区，和右侧栏里的产物中心（会话页那一个面板，
+ * 用户 2026-12-04：「应该将会话的产物中心引进来进行使用，不要单独实现」）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCommandCenterArtifacts } from "./api";
 import { groupArtifacts, type ArtifactBatch } from "./task-artifacts";
 import type { StepToolCalls, TaskDetail } from "./types";
@@ -20,6 +23,8 @@ export interface TaskArtifactsState {
   error: string | null;
   reload: () => void;
 }
+
+const NO_ARTIFACTS: TaskArtifactsState = { groups: [], loading: false, error: null, reload: () => {} };
 
 export function useTaskArtifacts(detail: TaskDetail | null): TaskArtifactsState {
   const taskId = detail?.task.id ?? null;
@@ -69,4 +74,38 @@ export function useTaskArtifacts(detail: TaskDetail | null): TaskArtifactsState 
   );
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { groups, loading: loading && (result === null || result.taskId !== taskId), error, reload };
+}
+
+const TaskArtifactsContext = createContext<TaskArtifactsState>(NO_ARTIFACTS);
+
+/** 当前任务的产物读一次，给下面所有地方用（看板的产物区、右侧栏里的产物中心）。 */
+export function TaskArtifactsProvider({ detail, children }: { detail: TaskDetail | null; children: ReactNode }) {
+  const value = useTaskArtifacts(detail);
+  return <TaskArtifactsContext.Provider value={value}>{children}</TaskArtifactsContext.Provider>;
+}
+
+export function useTaskArtifactsContext(): TaskArtifactsState {
+  return useContext(TaskArtifactsContext);
+}
+
+/** 看板上这批产物归谁的记号（产物中心按它分开记预览和标签：换任务 = 换了一批产物）。 */
+export function taskArtifactOwner(taskId: string): string {
+  return `task:${taskId}`;
+}
+
+/** 右侧栏里的产物中心该列的文件：这个任务所有步骤的产物摊平（同一个文件只留一个，按产出先后）。 */
+export function taskArtifactFiles(groups: ArtifactBatch[]): string[] {
+  const seen = new Set<string>();
+  const files: string[] = [];
+  for (const group of groups) {
+    for (const entry of group.steps) {
+      for (const file of entry.files) {
+        const key = file.file.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        files.push(file.file);
+      }
+    }
+  }
+  return files;
 }

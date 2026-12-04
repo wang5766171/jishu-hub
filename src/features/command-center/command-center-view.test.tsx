@@ -33,12 +33,23 @@ describe("顶部任务条", () => {
     render(<CommandTaskBar />);
     expect(screen.getByText("给登录页加验证码")).toBeInTheDocument();
     expect(screen.getByText("2 步进行中")).toBeInTheDocument();
-    expect(screen.getAllByText("需要你处理")).toHaveLength(2); // 状态徽标 + 角标
+    // 任务状态就是「需要你处理」时，状态徽标和角标说的是同一件事：只出一次（带条数的角标）——
+    // 用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，这些优化下，不要重复显示」。
+    expect(screen.getAllByText("需要你处理")).toHaveLength(1);
     expect(document.querySelector("[data-task-bar-attention]")).toHaveAttribute("data-task-bar-attention", "1");
+    expect(document.querySelector("[data-task-bar-attention]")).toHaveAttribute("data-task-bar-status", "attention");
     act(() => setTaskBarSnapshot({ taskId: "t1", title: "给登录页加验证码", status: "active", running: 0, attention: 0 }));
     expect(screen.queryByText(/步进行中/)).toBeNull();
     expect(document.querySelector("[data-task-bar-attention]")).toBeNull();
     expect(screen.getAllByText("进行中")).toHaveLength(1);
+  });
+
+  it("任务在跑、另有要处理的事：状态徽标和角标各说各的，都出；事多了角标带条数", () => {
+    setTaskBarSnapshot({ taskId: "t1", title: "给登录页加验证码", status: "active", running: 1, attention: 3 });
+    render(<CommandTaskBar />);
+    expect(screen.getAllByText("进行中")).toHaveLength(1);
+    expect(screen.getAllByText(/需要你处理/)).toHaveLength(1);
+    expect(document.querySelector("[data-task-bar-attention]")).toHaveTextContent("需要你处理 3");
   });
 
   it("模式切换：点「会话」切过去；点「看板」切回来；不记在本机（进入任务默认看板）", () => {

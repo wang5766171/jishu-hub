@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
+import { TaskArtifactsProvider } from "../use-task-artifacts";
 import type { OpenSessionFn } from "./step-actions";
 import { CreateTaskForm } from "./create-task-form";
 import { InlineNotice } from "./inline-notice";
@@ -84,21 +85,23 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   const boardHub = !creating && selectedTaskId !== null && cc.detail !== null && viewMode === "board";
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {body}
-        {boardHub && (
-          <div className="pointer-events-none absolute inset-0 z-20" data-board-hub-layer="">
-            <div className={`pointer-events-auto absolute ${BOARD_HUB_POSITION_CLASS}`}>
-              <BoardHub />
+    <TaskArtifactsProvider detail={cc.detail}>
+      <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {body}
+          {boardHub && (
+            <div className="pointer-events-none absolute inset-0 z-20" data-board-hub-layer="">
+              <div className={`pointer-events-auto absolute ${BOARD_HUB_POSITION_CLASS}`}>
+                <BoardHub />
+              </div>
             </div>
-          </div>
-        )}
-      </main>
-      {/* 公共右侧栏的指挥台一侧：外壳贴窗口右缘（fixed），主区由 app 层顶开；
-          「需要你处理」有事时自动打开，看板插件从能力中心点开。新建表单打开时不摆「需要你处理」
-          （选中任务其实没被清掉，见 `right-sidebar.tsx` 的自动打开）。 */}
-      <CommandCenterRightSidebar onOpenSession={onOpenSession} />
-    </div>
+          )}
+        </main>
+        {/* 公共右侧栏的指挥台一侧：外壳贴窗口右缘（fixed），主区由 app 层顶开；
+            「需要你处理」有事时自动打开，看板插件从能力中心点开。新建表单打开时不摆「需要你处理」
+            （选中任务其实没被清掉，见 `right-sidebar.tsx` 的自动打开）。 */}
+        <CommandCenterRightSidebar onOpenSession={onOpenSession} />
+      </div>
+    </TaskArtifactsProvider>
   );
 }

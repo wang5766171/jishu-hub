@@ -1,23 +1,24 @@
 /**
  * 看板里的「产物」区块（v0.10.0 公司实测反馈轮第 13 条 → 用户装包后第二轮反馈：「产物合并进看板tab」）。
  *
- * 列在步骤区下面：按「批次 → 步骤 → 文件」排这个任务产出的文件（相对项目根的路径，悬停看全路径）；
- * 点一个文件，右边浮出一栏预览（`ArtifactPreview`：读取与动作走会话页产物中心同几个命令）；
+ * 列在步骤区下面：按「批次 → 步骤 → 文件」排这个任务产出的文件（相对项目根的路径，悬停看全路径）。
+ * 点一个文件，右侧栏里打开的是**会话页那一个产物中心**（标签栏 + 预览 + 刷新 / 打开文件夹 / 系统打开
+ * 都在那里，这里不另做一套——用户 2026-12-04：「任务指挥台看板中打开产物，现在看侧边栏是一个新的样式，
+ * 应该将会话的产物中心引进来进行使用，不要单独实现」）；标题旁的按钮打开产物中心看这个任务的全部产物；
  * 每行悬停有「打开文件夹」（资源管理器里定位到这个文件）。
  *
  * 哪些文件算产物、什么时候重读：`task-artifacts.ts` / `use-task-artifacts.ts`。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { File, FileCode2, FileText, FolderOpen, Image as ImageIcon, Loader2, RotateCw } from "lucide-react";
+import { File, FileCode2, FileText, FolderOpen, Image as ImageIcon, Loader2, PanelRightOpen, RotateCw } from "lucide-react";
 import type { ArtifactKind } from "@/features/session-kernel/plugins/builtin/artifact-preview";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { userFacingError } from "@/lib/user-facing-error";
-import { useCommandCenter } from "../use-command-center";
 import type { ArtifactBatch, ArtifactStep } from "../task-artifacts";
-import { useTaskArtifacts } from "../use-task-artifacts";
-import { ArtifactPreview } from "./artifact-preview";
+import { useTaskArtifactsContext } from "../use-task-artifacts";
 import { InlineNotice } from "./inline-notice";
+import { useBoardArtifactCenter } from "./right-sidebar";
 import { StepStatusBadge } from "./status-badge";
 
 const KIND_ICON: Record<ArtifactKind, typeof File> = {
@@ -26,6 +27,9 @@ const KIND_ICON: Record<ArtifactKind, typeof File> = {
   markdown: FileText,
   text: File,
 };
+
+const TOOL_BUTTON =
+  "rounded p-1 text-muted-foreground transition-fast hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 function StepFiles({ entry, onPick, onReveal }: {
   entry: ArtifactStep;
@@ -81,15 +85,11 @@ function StepFiles({ entry, onPick, onReveal }: {
 
 export function TaskArtifactsSection() {
   const { t } = useTranslation();
-  const cc = useCommandCenter();
-  const detail = cc.detail;
-  const taskId = detail?.task.id ?? null;
-  const { groups, loading, error, reload } = useTaskArtifacts(detail);
-  const [picked, setPicked] = useState<{ taskId: string; file: string } | null>(null);
+  const { groups, loading, error, reload } = useTaskArtifactsContext();
+  // 在右侧栏里打开会话页的产物中心（产物中心插件停用着时是 null）。
+  const openCenter = useBoardArtifactCenter();
   const [actionError, setActionError] = useState<string | null>(null);
   const total = groups.reduce((n, group) => n + group.steps.reduce((m, entry) => m + entry.files.length, 0), 0);
-  // 点过的才预览（换任务关掉）。
-  const preview = picked && picked.taskId === taskId ? picked.file : null;
 
   const reveal = (file: string) => {
     setActionError(null);
@@ -103,15 +103,29 @@ export function TaskArtifactsSection() {
         <span className="text-xs tabular-nums text-muted-foreground" data-artifact-count>
           {t("commandCenter.artifacts.count", { n: total })}
         </span>
-        <button
-          type="button"
-          title={t("commandCenter.artifacts.refresh")}
-          aria-label={t("commandCenter.artifacts.refresh")}
-          onClick={reload}
-          className="ml-auto rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <RotateCw className={"h-3.5 w-3.5" + (loading ? " animate-spin" : "")} />
-        </button>
+        <span className="ml-auto flex items-center gap-1">
+          {openCenter !== null && total > 0 && (
+            <button
+              type="button"
+              title={t("commandCenter.artifacts.openCenter")}
+              aria-label={t("commandCenter.artifacts.openCenter")}
+              onClick={() => openCenter(null)}
+              data-artifact-open-center=""
+              className={TOOL_BUTTON}
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            title={t("commandCenter.artifacts.refresh")}
+            aria-label={t("commandCenter.artifacts.refresh")}
+            onClick={reload}
+            className={TOOL_BUTTON}
+          >
+            <RotateCw className={"h-3.5 w-3.5" + (loading ? " animate-spin" : "")} />
+          </button>
+        </span>
       </div>
       {error !== null && (
         <InlineNotice tone="error">{error}</InlineNotice>
@@ -142,26 +156,24 @@ export function TaskArtifactsSection() {
               )}
               <ol className="flex flex-col gap-1.5 pl-2">
                 {group.steps.map((entry) => (
-                  <StepFiles key={entry.step.id} entry={entry} onPick={(file) => setPicked(taskId ? { taskId, file } : null)} onReveal={reveal} />
+                  <StepFiles
+                    key={entry.step.id}
+                    entry={entry}
+                    onPick={(file) => openCenter?.(file)}
+                    onReveal={reveal}
+                  />
                 ))}
               </ol>
             </li>
           ))}
         </ol>
       )}
-      {preview !== null && <ArtifactDrawer file={preview} onClose={() => setPicked(null)} />}
+      {/* 产物中心插件停用着：点文件没有预览，说清楚怎么开（每行上的「打开文件夹」照常能用）。 */}
+      {openCenter === null && total > 0 && (
+        <p className="text-xs text-muted-foreground" data-artifact-center-off>
+          {t("commandCenter.artifacts.centerOff")}
+        </p>
+      )}
     </section>
-  );
-}
-
-/** 右边浮出来的预览栏（盖在内容上面，不挤走看板）。 */
-function ArtifactDrawer({ file, onClose }: { file: string; onClose: () => void }) {
-  return (
-    <div
-      className="fixed bottom-4 right-4 top-14 z-40 flex w-[min(40rem,calc(100vw-3rem))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
-      data-artifact-drawer
-    >
-      <ArtifactPreview file={file} onClose={onClose} />
-    </div>
   );
 }

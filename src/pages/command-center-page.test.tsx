@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import {
+  makeBatch,
   makeDetail,
   makeStep,
   makeTask,
@@ -58,6 +59,10 @@ function renderPage(props: Partial<ComponentProps<typeof CommandCenterPage>> = {
   const utils = render(<CommandCenterPage onBack={onBack} onOpenSession={onOpenSession} {...props} />);
   return { onBack, onOpenSession, ...utils };
 }
+
+/** 详情页不再写一遍任务标题（标题栏的任务条里有，用户 2026-12-04：「很多重复信息显示，比如标题」）：等看板落到某个任务上。 */
+const boardOf = (taskId: string) =>
+  waitFor(() => expect(document.querySelector(`[data-task-view="board"][data-task-id="${taskId}"]`)).not.toBeNull());
 
 function allStatusesDetail() {
   const steps = STATUSES.map((status, index) =>
@@ -252,6 +257,8 @@ describe("CommandCenterPage", () => {
     expect(rowTwo.querySelector("[data-row-light]")).toBeNull();
 
     // 进页面时已经自动落在最近有动静的那个任务上（两个一样新 → 清单里靠前的 task-1）并读了它的详情；
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-1" }]));
+    expect(rowOne).toHaveAttribute("data-selected", "true");
     // 点第二行 → 选中它并读它的详情。
     fireEvent.click(rowTwo);
     await waitFor(() =>
@@ -347,7 +354,7 @@ describe("CommandCenterPage", () => {
     expect(within(panel).getByText("步骤 1 疑似卡住")).toBeInTheDocument();
   });
 
-  it("任务详情与步骤卡显示执行模型：定格了的详情写「执行者 · 模型」、步骤卡写「执行：执行者 · 模型」；某一步在会话里手动切过，显示实际用的那个（公司实测反馈轮第 7 条）", async () => {
+  it("任务详情与步骤卡显示执行模型：定格了的详情写「执行者 · 模型」；步骤卡只在实际用的和任务定格的不一样时写「执行：执行者 · 模型」——某一步在会话里手动切过，显示实际用的那个（公司实测反馈轮第 7 条）", async () => {
     const frozen = makeTask({ executor_provider: "zhipu", executor_model: "flash" });
     installBackend(invokeMock, {
       tasks: [frozen],
@@ -369,19 +376,62 @@ describe("CommandCenterPage", () => {
       },
     });
     const { container } = renderPage();
-    await screen.findByRole("heading", { name: "给登录页加验证码" });
+    await boardOf("task-1");
     const executorRow = await screen.findByText("Jishu Agent · 智谱 · flash");
     expect(executorRow).toHaveAttribute("data-task-executor-model");
-    expect(screen.getByText("执行：Jishu Agent · 智谱 · flash")).toHaveAttribute("data-step-model", "task-1-s1");
+    // 用的是任务定格的那一套（flash）：步骤卡不再各写一遍「执行：…」，任务设置里已经有（用户 2026-12-04：
+    // 「很多重复信息显示…不要重复显示」）。
+    expect(container.querySelector('[data-step-model="task-1-s1"]')).toBeNull();
     expect(screen.getByText("执行：Jishu Agent · 智谱 · glm-5.3")).toHaveAttribute("data-step-model", "task-1-s2");
     expect(screen.getByText("Jishu Agent · 智谱 · glm-5.3")).toBeInTheDocument();
     expect(container.querySelector("[data-step-model]")).not.toBeNull();
   });
 
+  it("同一件事不写两遍：详情里不再写任务标题；项目范围只有这一个项目时步骤卡不写「项目：」；最新一批不画状态徽标、前面的批次照画", async () => {
+    //（用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，这些优化下，不要重复显示」）
+    const scoped = makeTask({ project_scope: ["D:\\work\\jishu-hub"] });
+    installBackend(invokeMock, {
+      tasks: [scoped],
+      details: {
+        "task-1": makeDetail({
+          task: scoped,
+          steps: [
+            makeStep({ id: "task-1-s1", position: 1, batch_no: 1, status: "completed", session_id: null }),
+            makeStep({ id: "task-1-s2", position: 2, batch_no: 2, title: "接入登录页", status: "running", session_id: "sess-2" }),
+          ],
+          batches: [makeBatch({ status: "done" }), makeBatch({ no: 2, instruction: "补第二版", status: "active" })],
+        }),
+      },
+    });
+    renderPage({ focusTask: { taskId: "task-1", key: 1 } });
+    await boardOf("task-1");
+    const board = document.querySelector('[data-task-view="board"]') as HTMLElement;
+    // 标题在标题栏的任务条里；看板正文里没有第二遍。
+    expect(within(board).queryByText("给登录页加验证码")).toBeNull();
+    // 任务设置里已经写着这个项目：两张步骤卡不再各写一遍「项目：…」。
+    expect(within(board).getAllByTitle("D:\\work\\jishu-hub").length).toBe(1);
+    expect(within(board).queryByText(/^项目：/)).toBeNull();
+    // 最新一批（第 2 批）的状态和任务状态是同一个写点写出来的、永远一样：不画徽标；
+    // 前面的第 1 批是它当时的状态，和现在的任务状态不是一回事：照画。
+    expect(document.querySelector('[data-batch-toggle="2"]')!.textContent).not.toContain("进行中");
+    expect(document.querySelector('[data-batch-toggle="1"]')!.textContent).toContain("已完成");
+  });
+
+  it("步骤的项目和任务设置里写的不是同一件事（范围不限、或范围里有好几个项目）：步骤卡照写「项目：」", async () => {
+    const unlimited = makeTask({ project_scope: [] });
+    installBackend(invokeMock, {
+      tasks: [unlimited],
+      details: { "task-1": makeDetail({ task: unlimited, steps: [makeStep({ session_id: null })] }) },
+    });
+    renderPage({ focusTask: { taskId: "task-1", key: 1 } });
+    await boardOf("task-1");
+    expect(await screen.findByText(/^项目：/)).toBeInTheDocument();
+  });
+
   it("旧任务（没有定格执行模型）：详情写「跟随聊天页的激活模型」，步骤卡不出「执行：」这一行", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
     const { container } = renderPage();
-    await screen.findByRole("heading", { name: "给登录页加验证码" });
+    await boardOf("task-1");
     expect(await screen.findByText("Jishu Agent · 跟随聊天页的激活模型")).toHaveAttribute("data-task-executor-model");
     expect(container.querySelector("[data-step-model]")).toBeNull();
   });
@@ -410,7 +460,7 @@ describe("CommandCenterPage", () => {
       },
     });
     const { container } = renderPage();
-    await screen.findByRole("heading", { name: "给登录页加验证码" });
+    await boardOf("task-1");
     // 时间线里也有这句话，所以按处理卡上的那一行找。
     await waitFor(() =>
       expect(container.querySelector("[data-dispatcher-note]")).toHaveTextContent("受阻后分派者看过，认为需要你来决定"),
@@ -441,7 +491,7 @@ describe("CommandCenterPage", () => {
       details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2", title: "另一个任务" }) }) },
     });
     const { rerender } = renderPage({ focusTask: { taskId: "task-2", key: 1 } });
-    expect(await screen.findByRole("heading", { name: "另一个任务" })).toBeInTheDocument();
+    await boardOf("task-2");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }]);
 
     rerender(
@@ -451,7 +501,7 @@ describe("CommandCenterPage", () => {
         focusTask={{ taskId: "task-1", key: 2 }}
       />,
     );
-    expect(await screen.findByRole("heading", { name: "给登录页加验证码" })).toBeInTheDocument();
+    await boardOf("task-1");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }, { taskId: "task-1" }]);
   });
 

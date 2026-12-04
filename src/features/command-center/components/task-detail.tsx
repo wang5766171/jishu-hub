@@ -48,7 +48,6 @@ import { BatchGroupView } from "./batch-group";
 import { InlineNotice } from "./inline-notice";
 import { PlanConfirmPanel } from "./plan-confirm-panel";
 import type { OpenSessionFn } from "./step-actions";
-import { TaskStatusBadge } from "./status-badge";
 import { TierSelector } from "./tier-selector";
 import { LeadConversation } from "./lead-conversation";
 import { TaskArtifactsSection } from "./task-artifacts-section";
@@ -121,6 +120,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const groups = steps.length > 0 ? groupStepsByBatches(detail.batches, steps) : [];
   const pendingGroup = confirming ? groups[groups.length - 1] : undefined;
   const shownGroups = confirming ? groups.slice(0, -1) : groups;
+  // 最新一批的批次号（待确认方案时最新一批在「分派方案」面板里，步骤区列的都是前面的批次）。
+  const latestShownBatchNo = shownGroups.length > 0 ? shownGroups[shownGroups.length - 1].no : null;
   // 安排下一批：任务走完（已完成 / 需要处理 / 已取消）且已有方案；一批还没走完不叠下一批。
   const canAddBatch = !confirming && isSettledTask(task.status) && steps.length > 0;
   const liveCount = steps.filter((step) => isLiveStep(step.status)).length;
@@ -194,49 +195,39 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
     setViewMode("chat");
   };
 
-  const header = (
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-            <h2 className="break-words text-base font-semibold text-foreground">{task.title}</h2>
-            <TaskStatusBadge status={task.status} />
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {/* 待确认方案：表头不放操作，动作都在下面的「分派方案」里。 */}
-            {!confirming && !ended && (
-              <div className="flex items-center gap-2" data-task-actions="running">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  aria-expanded={replanOpen}
-                  onClick={() => setReplanOpen((open) => !open)}
-                >
-                  {t("commandCenter.detail.replan")}
-                </Button>
-                <TwoStepButton
-                  label={t("commandCenter.detail.cancelTask")}
-                  title={t("commandCenter.detail.cancelTaskHint")}
-                  onConfirm={() => void action.run("cancel", () => cc.cancelTask(task.id))}
-                  disabled={busy}
-                />
-              </div>
-            )}
-            {/* 已结束的任务只能删除（评审 S7 / R4 ③）。 */}
-            {ended && (
-              <div className="flex items-center gap-2" data-task-actions="ended">
-                <TwoStepButton
-                  label={t("commandCenter.detail.deleteTask")}
-                  title={t("commandCenter.detail.deleteTaskHint")}
-                  onConfirm={() => void action.run("delete", () => cc.deleteTask(task.id))}
-                  disabled={busy}
-                />
-              </div>
-            )}
-            {/* 看板的能力中心不在这里：它浮在主区右上角（`main.tsx`），和会话页的能力中心同一个位置
-                （装包后第五轮反馈「应该在右上角，和会话页面相同的位置」）。 */}
-          </div>
-        </header>
-  );
+  // 表头只留任务级动作。任务标题和任务状态已经在标题栏的任务条里（`task-bar.tsx`），这里不再写一遍
+  // （用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，这些优化下，不要重复显示」）。
+  // 待确认方案时表头没有动作（动作都在下面的「分派方案」里），整行不画。
+  const headerActions = !confirming && !ended ? (
+    <div className="flex items-center gap-2" data-task-actions="running">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        aria-expanded={replanOpen}
+        onClick={() => setReplanOpen((open) => !open)}
+      >
+        {t("commandCenter.detail.replan")}
+      </Button>
+      <TwoStepButton
+        label={t("commandCenter.detail.cancelTask")}
+        title={t("commandCenter.detail.cancelTaskHint")}
+        onConfirm={() => void action.run("cancel", () => cc.cancelTask(task.id))}
+        disabled={busy}
+      />
+    </div>
+  ) : ended ? (
+    // 已结束的任务只能删除（评审 S7 / R4 ③）。
+    <div className="flex items-center gap-2" data-task-actions="ended">
+      <TwoStepButton
+        label={t("commandCenter.detail.deleteTask")}
+        title={t("commandCenter.detail.deleteTaskHint")}
+        onConfirm={() => void action.run("delete", () => cc.deleteTask(task.id))}
+        disabled={busy}
+      />
+    </div>
+  ) : null;
+  const header = headerActions ? <header className="flex items-start justify-end">{headerActions}</header> : null;
 
   // 会话模式：这一栏就是常规会话页，原样铺满——不套看板那层「限宽居中 + 边距」的壳，表头也不另起
   // 一行（2026-12-01 公司实测：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块，用户：「应该和
@@ -357,6 +348,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         batch={batchOf(group)}
                         steps={group.steps}
                         executorAgentId={task.executor_agent_id}
+                        task={task}
+                        latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
                         open={!closedNos.has(group.no)}
                         onToggle={() => toggleBatch(group.no)}
@@ -369,7 +362,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
 
             {/*
               产物区（公司实测反馈轮第 13 条；装包后第二轮反馈「产物合并进看板tab」）：按批次列出这个任务
-              产出的文件，点开在右边预览。
+              产出的文件，点开在右侧栏里用会话页的产物中心预览（不另做一套）。
             */}
             {steps.length > 0 && (
               <section className={`flex flex-col gap-2 order-4 ${NARROW_ORDER_RESET}`} data-detail-artifacts>

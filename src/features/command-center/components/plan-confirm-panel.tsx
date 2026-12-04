@@ -66,7 +66,7 @@ export function PlanConfirmPanel({
       {steps.length > 0 && (
         <ol className="flex flex-col gap-2.5">
           {steps.map((step) => (
-            <StepCard key={step.id} step={step} executorAgentId={executorAgentId} locked />
+            <StepCard key={step.id} step={step} executorAgentId={executorAgentId} task={task} locked />
           ))}
         </ol>
       )}

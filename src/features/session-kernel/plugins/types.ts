@@ -130,6 +130,11 @@ export interface SessionKernelContext {
   streamState: PluginStreamState | null;
   /** 会话元信息。 */
   sessionMeta: PluginSessionMeta;
+  /** 宿主代给的产物文件（v0.10.0，用户：「应该将会话的产物中心引进来进行使用，不要单独实现」）：看板这类
+   *  没有会话的地方打开产物中心时，宿主把「这里该列哪些文件」交给它——最终位置的绝对路径，`owner` 是
+   *  这批产物归谁的记号（换记号 = 换了一批产物，预览与标签按它分开记）。会话页不给（undefined）：产物中心
+   *  自己从 messages 里认。宿主通用，内核不认识任务。 */
+  artifactFiles?: { owner: string; files: string[] } | null;
 
   // ── 命令 ──
   scrollToTurn(index: number): void;
