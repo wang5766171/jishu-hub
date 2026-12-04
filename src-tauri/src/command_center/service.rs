@@ -98,8 +98,9 @@ pub(super) struct Runtime {
     pub request_rx: mpsc::UnboundedReceiver<NewRequest>,
     /// 排定了自动重试的步骤（等待期间不重复处理）。
     pub retrying: HashSet<String>,
-    /// 启动恢复时重新排队的步骤（应用重启时它们还在执行，「重启后自动重试」开着）：发指令的
-    /// 那一刻取走——这一轮要带「上一轮被应用重启打断」的说明（`engine.rs` 的 `RESTART_NOTE`）。
+    /// 启动恢复时重新排队的步骤（应用重启时它们还在执行，「重启后自动重试」开着）：带这些步骤的那一轮
+    /// 要带「上一轮被应用重启打断」的说明（`engine.rs` 的 `RESTART_NOTE`）。标记在那一轮真的跑过之后才取走
+    /// （`handle_turn_end`）；步骤收场、被人停下、旧行被改写或封存时也一并清掉。
     pub restart_retries: HashSet<String>,
     /// 正在处理中（分派者调用或答复送达进行中）的请求 id。
     pub in_flight_requests: HashSet<String>,
@@ -120,10 +121,15 @@ pub(super) struct Runtime {
     pub continuations: HashMap<String, Continuation>,
     /// 最近一次记下的内部错误（诊断用；写入经 `record_error`，同时落日志）。
     pub last_tick_error: Option<String>,
+    /// 上一次记过日志的配置问题（`settings.rs` 读到的「哪里不对」+ 那时配置文件的修改时刻）。巡检每 2 秒
+    /// 读一次配置，同一个问题、文件没再动过就只在第一次出现时记；问题解决了清空，下次再出现会重新记
+    /// （判定见 `settings::note_problem`）。
+    pub settings_problem: Option<super::settings::NotedProblem>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
-/// 那一轮随进程一起没了，步骤按启动恢复的规矩标「已打断」等人处理。
+/// 那一轮随进程一起没了——步骤按启动恢复的规矩办（「重启后自动重试」开着就重新执行，否则标
+/// 「已打断」等人处理），这一句不再接着发。
 pub(super) struct Continuation {
     /// 发起打断时这一步的租约：回合收场时对不上，就不是那一轮的收场（人已经重试 / 推进过），不接着发。
     pub lease: Option<String>,
@@ -173,6 +179,7 @@ impl Default for Runtime {
             lead_turns: HashMap::new(),
             continuations: HashMap::new(),
             last_tick_error: None,
+            settings_problem: None,
         }
     }
 }
@@ -824,7 +831,8 @@ impl CommandCenterService {
     /// - 没处理完的执行者请求作废（它们随进程一起没了）：所在步骤重新排队的随步骤一起重来，
     ///   留给人的标「需你答复」以便在处理面板里看到；
     /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要处理」，等人重新分派；
-    /// - 停在「方案待确认」的任务照旧：它的步骤都还没开始，没有东西要恢复。
+    /// - 停在「方案待确认」的任务不动它的任务状态：它的步骤照上面处理，重新排队的要等人确认方案之后
+    ///   才会执行（巡检不推进这种任务的步骤，R1）。
     pub async fn recover(&self) -> Result<(), String> {
         let now = self.now();
         let auto_retry = self.settings().auto_retry_after_restart;
@@ -842,6 +850,12 @@ impl CommandCenterService {
     pub(super) fn take_restart_retry(&self, step_id: &str) -> bool {
         let mut rt = self.lock_rt();
         rt.restart_retries.remove(step_id)
+    }
+
+    /// 这一步是不是「应用重启时被打断、等着重新执行」。只看不取：取走用
+    /// [`Self::take_restart_retry`]（只对紧接着的那一轮生效）。
+    pub(super) fn is_restart_retry(&self, step_id: &str) -> bool {
+        self.lock_rt().restart_retries.contains(step_id)
     }
 
     /// 一次巡检。生产由 [`Self::start`] 的循环每 2 秒调一次；测试直接调。
@@ -881,9 +895,7 @@ impl CommandCenterService {
             .filter_map(|r| r.step_id)
             .collect();
 
-        // 停在「方案待确认」的任务（R1）：巡检不推进它们的步骤。设置每次巡检现读
-        // （插件中心里改了，下一轮就生效）。
-        let settings = self.settings();
+        // 停在「方案待确认」的任务（R1）：巡检不推进它们的步骤。
         let held = self
             .db(|s| s.task_ids_with_status(TaskStatus::Confirming))
             .await?;
@@ -892,6 +904,9 @@ impl CommandCenterService {
         if all.is_empty() {
             return Ok(());
         }
+        // 设置每次巡检现读（插件中心里改了，下一轮就生效）。放在上面那句之后：没有在跑的
+        // 步骤就不读配置文件。
+        let settings = self.settings();
         // 「打断并继续」的宽限期到了还没收场的，先按已收场处理（下面的纯计算才会看到它）。
         self.expire_interrupts(self.now());
         // 5. 纯计算：回合结束、看护、依赖、租约。

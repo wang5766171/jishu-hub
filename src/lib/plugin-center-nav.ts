@@ -40,7 +40,11 @@ export function takePendingPluginCenterTarget(): PluginCenterTarget | null {
 export function onPluginCenterOpen(handler: (target: PluginCenterTarget) => void): () => void {
   const listener = (e: Event) => {
     const target = (e as CustomEvent<PluginCenterTarget>).detail;
-    if (target?.id) handler(target);
+    if (!target?.id) return;
+    // 当场送到了：留存的那一份就不再待办，清掉——不然下次页面重新挂载（从别的页面切回来）会把
+    // 这件已经办过的事再办一遍（和 `app-nav` 同一条规矩）。
+    pending = null;
+    handler(target);
   };
   window.addEventListener(OPEN_EVENT, listener);
   return () => window.removeEventListener(OPEN_EVENT, listener);

@@ -62,7 +62,7 @@ mod recover;
 pub mod risk;
 mod schema;
 mod service;
-mod settings;
+pub(crate) mod settings;
 pub mod store;
 pub mod talk;
 mod task_state;
@@ -590,6 +590,9 @@ impl CommandCenterService {
         next.updated_at = now;
         let stored = next.clone();
         let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();
+        // 落库后要按 id 清「重启后重新执行」的标记；`delete`（被删的旧步骤 id）本身要交给下面那个
+        // 取所有权的闭包，先抄一份。
+        let deleted_ids: Vec<String> = delete.clone();
         let mut all_events = events;
         if next.status == TaskStatus::Confirming {
             all_events.push(NewEvent::new(
@@ -611,6 +614,11 @@ impl CommandCenterService {
             return Err(self.landing_refused(&id, "新方案").await);
         };
         self.emit_all(&written);
+        // 新方案不再保留的旧步骤行（已经结束的）：连同「重启后重新执行」的标记一起清掉，
+        // 免得之后恰好有个同 id 的步骤白白带着这个标记。还在执行中的那些走 `retire_step`，里面一并清。
+        for step_id in &deleted_ids {
+            self.take_restart_retry(step_id);
+        }
         // 先落盘再起副作用：新方案不再保留的执行中步骤，现在才中止。
         for step_id in &skipped_running {
             if let Some(key) = self.tracked_key_for_step(step_id) {
@@ -918,8 +926,8 @@ impl CommandCenterService {
     }
 
     /// 步骤被人停下（打断 / 跳过）之后：作废它名下未完结的请求，取消排定的自动
-    /// 重试，并停止追踪它的会话——除非 `keep_session`：S5 的延迟打断还要靠这条
-    /// 追踪把中止送到一个尚未开始的回合，等回合结束由巡检撤掉。
+    /// 重试和「重启后重新执行」的标记，并停止追踪它的会话——除非 `keep_session`：S5 的
+    /// 延迟打断还要靠这条追踪把中止送到一个尚未开始的回合，等回合结束由巡检撤掉。
     async fn retire_step(&self, step_id: &str, reason: &str, now: i64, keep_session: bool) {
         let closed = {
             let step_id = step_id.to_string();
@@ -932,6 +940,7 @@ impl CommandCenterService {
             self.untrack_step(step_id);
         }
         self.set_retrying(step_id, false);
+        self.take_restart_retry(step_id);
         self.forget_requests(&closed);
     }
 
@@ -946,7 +955,8 @@ impl CommandCenterService {
         }
     }
 
-    /// 任务结束：它的会话、等待中的分派者回音、排定的自动重试都不再归指挥台管。
+    /// 任务结束：它的会话、等待中的分派者回音、排定的自动重试、重启后重新执行的标记都不再
+    /// 归指挥台管。
     pub(super) fn forget_task(&self, task_id: &str, step_ids: &[String], request_ids: &[String]) {
         {
             let mut rt = self.lock_rt();
@@ -964,6 +974,7 @@ impl CommandCenterService {
             rt.pending_dispatch.remove(task_id);
             for step_id in step_ids {
                 rt.retrying.remove(step_id);
+                rt.restart_retries.remove(step_id);
             }
         }
         // 人在分派者会话里说话的那一轮还攥着发言权（`begin_lead_turn`）：它的归还只靠引擎看见

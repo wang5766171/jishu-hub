@@ -124,4 +124,37 @@ describe("useTaskArtifacts", () => {
     expect(result.current.groups).toEqual([]);
     expect(result.current.loading).toBe(false);
   });
+
+  it("看不到的地方不读（「会话」页签里没有看板产物区、右侧栏也没开产物中心）：回到看得到的地方才读；不读时点刷新也不读", async () => {
+    const detail = detailOf("task-1", 3);
+    const { result, rerender } = renderHook(({ active }: { active: boolean }) => useTaskArtifacts(detail, active), {
+      initialProps: { active: false },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS * 2);
+    });
+    expect(reads("task-1")).toBe(0);
+    expect(result.current.loading).toBe(false);
+    act(() => result.current.reload());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS * 2);
+    });
+    expect(reads("task-1")).toBe(0);
+
+    rerender({ active: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(reads("task-1")).toBe(1);
+    expect(result.current.groups[0].steps[0].files[0].name).toBe("task-1.md");
+
+    // 看不到的时候上一次的结果留着（列表不清空）；再看得到时重读一次（这期间时间线可能已经变了）。
+    rerender({ active: false });
+    expect(result.current.groups[0].steps[0].files[0].name).toBe("task-1.md");
+    rerender({ active: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS * 2);
+    });
+    expect(reads("task-1")).toBe(2);
+  });
 });

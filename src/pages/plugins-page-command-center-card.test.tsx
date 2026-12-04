@@ -136,6 +136,89 @@ describe("插件中心 ·「任务指挥台」卡（一页纸批注第 5 条）"
     expect(field("autoRunDefault").querySelector('[role="switch"]')).toHaveAttribute("aria-checked", "false");
     expect(field("autoRetryAfterRestart").querySelector('[role="switch"]')).toHaveAttribute("aria-checked", "true");
     expect(field("defaultTier").querySelector("select")).toHaveValue("full_auto");
+    // 这张卡没有任何挂载：不出空的「使用行为」段（评审修复：以前留一个空标题）。
+    expect(screen.queryByText("使用行为")).toBeNull();
+  });
+
+  it("数字项：敲越界的数 / 小数，交上去、存下去的是收回范围、落到整数的那个；离开输入框后显示的就是它（评审修复）", async () => {
+    await openSettings();
+    await waitFor(() => expect(numberInput("maxAutoHandles")).toHaveValue(10));
+    const input = numberInput("maxAutoHandles");
+    fireEvent.change(input, { target: { value: "10.5" } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue(11);
+    // 还在敲：框里就是敲的那一串；离开输入框才是交上去的那个（范围 0–100）。
+    fireEvent.change(input, { target: { value: "150" } });
+    expect(input).toHaveValue(150);
+    fireEvent.blur(input);
+    expect(input).toHaveValue(100);
+    // 清空不算数：沿用原来的值。
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue(100);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+    await waitFor(() => expect(callsOf("plugin_config_set")).toHaveLength(1));
+    expect(callsOf("plugin_config_set")[0][1]).toEqual({
+      pluginId: "session.command-center",
+      values: { maxAutoHandles: 100 },
+    });
+    // 存完输入框里显示的还是存下去的那个（不是敲进去的 150）。
+    expect(input).toHaveValue(100);
+  });
+
+  it("已存的值还没读到：先不摆表单（这时表单上只有默认值，改了存了会把别的已存项写回默认）；读到了才摆、带出已存的值", async () => {
+    setup();
+    let release!: (value: unknown) => void;
+    const base = invokeCommand.getMockImplementation()!;
+    invokeCommand.mockImplementation((cmd: string, ...args: unknown[]) =>
+      cmd === "plugin_config_get_all" ? new Promise((resolve) => { release = resolve; }) : base(cmd, ...args),
+    );
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    await screen.findByText("任务指挥台");
+    fireEvent.click(within(cardOf("任务指挥台")).getByRole("button", { name: "设置" }));
+    await waitFor(() => expect(document.querySelector("[data-plugin-config-loading]")).not.toBeNull());
+    expect(fieldsInForm()).toEqual([]);
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+
+    await act(async () => {
+      release({ "session.command-center": { stuckThresholdMinutes: 3, maxAutoHandles: 4 } });
+    });
+    await waitFor(() => expect(fieldsInForm()).toEqual(KEYS));
+    expect(numberInput("stuckThresholdMinutes")).toHaveValue(3);
+    expect(numberInput("maxAutoHandles")).toHaveValue(4);
+  });
+
+  it("以前存进去的 10.5：打开表单直接显示收正后的 11（读进来也收一遍，不用再存一次去纠正）", async () => {
+    await openSettings({ "session.command-center": { maxAutoHandles: 10.5 } });
+    await waitFor(() => expect(numberInput("maxAutoHandles")).toHaveValue(11));
+  });
+
+  it("读取已存的设置失败：不摆表单、写明失败原因，保存和「恢复默认」都不可点（免得把别的已存项写回默认）", async () => {
+    setup();
+    const base = invokeCommand.getMockImplementation()!;
+    invokeCommand.mockImplementation((cmd: string, ...args: unknown[]) =>
+      cmd === "plugin_config_get_all" ? Promise.reject(new Error("配置文件被占用")) : base(cmd, ...args),
+    );
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    await screen.findByText("任务指挥台");
+    fireEvent.click(within(cardOf("任务指挥台")).getByRole("button", { name: "设置" }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-plugin-config-loading]")?.textContent).toContain("配置文件被占用"),
+    );
+    expect(fieldsInForm()).toEqual([]);
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "恢复默认" })).toBeDisabled();
+    expect(invokeCommand.mock.calls.some(([cmd]) => cmd === "plugin_config_set")).toBe(false);
   });
 
   it("改两项保存 → 只发和默认值不一样的键；没改过的不发", async () => {

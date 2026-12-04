@@ -23,6 +23,7 @@ interface CloseRequestedPayload {
 interface QuitConfirmPayload {
   token?: string;
   items?: QuitConfirmRequest["items"];
+  stepsAutoResume?: boolean;
 }
 
 /** StrictMode 安全的事件订阅（与 app.tsx 的 desktop-notify-click 同款）。 */
@@ -66,7 +67,11 @@ export function WindowLifecycleGuard() {
   useAppEvent<QuitConfirmPayload | null>("quit-confirm-requested", (payload) => {
     if (!payload?.token) return;
     setQuitError(null);
-    setQuitRequest({ token: payload.token, items: payload.items ?? [] });
+    setQuitRequest({
+      token: payload.token,
+      items: payload.items ?? [],
+      stepsAutoResume: payload.stepsAutoResume === true,
+    });
   });
 
   const submitClose = async (choice: "tray" | "quit") => {
@@ -162,7 +167,11 @@ export function WindowLifecycleGuard() {
         <DialogContent showCloseButton={false} data-quit-dialog="">
           <DialogHeader>
             <DialogTitle>{t("window.quitTitle")}</DialogTitle>
-            <DialogDescription>{t("window.quitDesc")}</DialogDescription>
+            {/* 清单里的任务步骤下次启动会自动接着跑（指挥台「重启后自动重试」开着）时换一种说法：
+                默认那句说的是「不会自动接着跑」，对不上（v0.10.0 一页纸批注第 7 条）。 */}
+            <DialogDescription data-quit-desc="">
+              {t(quitRequest?.stepsAutoResume ? "window.quitDescStepsResume" : "window.quitDesc")}
+            </DialogDescription>
           </DialogHeader>
           <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-sm" data-quit-items="">
             {(quitRequest?.items ?? []).map((item, index) => (

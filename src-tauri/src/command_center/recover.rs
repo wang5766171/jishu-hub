@@ -3,13 +3,18 @@
 //! - 档案里还在「执行中」的步骤——进程已经不在了——按设置分两种：
 //!   - 「重启后自动重试」开着（默认；用户 2026-12-04：「改成自动重试」）：重新排队，下一轮巡检
 //!     接着原来的会话自动再执行一遍（发给执行者的指令带一句「上一轮被应用重启打断，先确认
-//!     做到哪了」，见 `engine.rs` 的 `RESTART_NOTE`）；
+//!     做到哪了」，见 `engine.rs` 的 `RESTART_NOTE`）；步骤还没有会话号的（重启发生在这一轮
+//!     刚发出、会话号还没记下来的时候）会开新会话、从头做（`RESTART_NOTE_NO_SESSION`）；
 //!   - 关着：标「已打断」并进入处理面板，等人推进或重试（原先的做法）；
 //! - 没处理完的执行者请求作废（它们随进程一起没了）：所在步骤重新排队的，请求作废后随步骤
 //!   一起重来；步骤留给人的，标「需你答复」以便在处理面板里看到；
-//! - 停在「分派中」的任务按步骤重算状态。停在「方案待确认」的任务不碰（它的步骤都还没开始）。
+//! - 停在「分派中」的任务按步骤重算状态。停在「方案待确认」的任务不动它的任务状态：它的
+//!   步骤照上面两条处理，巡检本来就不推进这种任务的步骤（R1），重新排队的要等任务确认后才执行
+//!   （时间线上写的是「已重新排队，等你确认方案后执行」，不说「已自动重新执行」）。
 //!
 //! 返回重新排队的步骤 id（引擎记下它们，发指令时才知道要带「被重启打断」的那句说明）。
+
+use std::collections::HashSet;
 
 use super::batches::task_status_of;
 use super::model::*;
@@ -22,8 +27,17 @@ pub(super) fn recover_in_store(
     auto_retry: bool,
 ) -> Result<Vec<String>, String> {
     let running = store.list_all_nonterminal_steps()?;
+    // 「方案待确认」的任务：巡检不推进它的步骤（R1），重新排队的步骤要等人确认了方案才会执行。
+    let confirming: HashSet<String> = store
+        .list_tasks()?
+        .into_iter()
+        .filter(|t| t.status == TaskStatus::Confirming)
+        .map(|t| t.id)
+        .collect();
     let mut events: Vec<NewEvent> = Vec::new();
     let mut requeued: Vec<String> = Vec::new();
+    // 重新排队、但要等方案确认后才执行的步骤（它们名下的请求作废时另有说法）。
+    let mut waiting: Vec<String> = Vec::new();
     for mut step in running
         .into_iter()
         .filter(|s| s.status == StepStatus::Running)
@@ -46,13 +60,32 @@ pub(super) fn recover_in_store(
             step.error = None;
             step.finished_at = None;
             requeued.push(step.id.clone());
+            let how = if step
+                .session_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                "（接着原来的会话，先确认做到哪了）"
+            } else {
+                "（原来的会话没记下来，从头执行）"
+            };
+            // 任务还停在「方案待确认」：这一步排回去了也不会自己开始，不能写「已自动重新执行」。
+            let waits_for_confirmation = confirming.contains(&step.task_id);
+            if waits_for_confirmation {
+                waiting.push(step.id.clone());
+            }
             events.push(NewEvent::new(
                 &step.task_id,
                 Some(&step.id),
                 "step_requeued",
                 format!(
-                    "{}：应用重启时步骤被中断，已自动重新执行（接着原来的会话，先确认做到哪了）",
-                    step.label()
+                    "{}：应用重启时步骤被中断，{}{how}",
+                    step.label(),
+                    if waits_for_confirmation {
+                        "已重新排队，等你确认方案后执行"
+                    } else {
+                        "已自动重新执行"
+                    }
                 ),
                 None,
                 now,
@@ -90,7 +123,10 @@ pub(super) fn recover_in_store(
             &task_id,
             step_id.as_deref(),
             "request_failed",
-            if again {
+            if again && step_id.as_deref().is_some_and(|id| waiting.iter().any(|w| w == id)) {
+                "应用重启时执行者的请求没能处理完，已作废；所在步骤已重新排队，等你确认方案后才会执行"
+                    .to_string()
+            } else if again {
                 "应用重启时执行者的请求没能处理完，已作废；所在步骤会自动重新执行，需要的话它会再问"
                     .to_string()
             } else {

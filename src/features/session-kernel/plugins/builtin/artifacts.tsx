@@ -145,17 +145,17 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
     return [...byFile.values()];
   }, [host, mainFiles, pathLedger]);
 
+  // 清单上的两句文案：宿主代给文件时由宿主说这批产物是谁的（内核不知道，也不写死「任务」）；宿主没给、
+  // 或者是会话页自己，用产物中心的说法。
+  const labels = host?.labels;
   return (
     <ArtifactsPanel
       candidates={candidates}
       ownerKey={host !== null ? host.owner : sessionId}
       resolvePath={resolvePath}
       closePanel={ctx.closePanel}
-      listLabel={t(host !== null ? "sessionPlugins.artifacts.taskFiles" : "sessionPlugins.artifacts.sessionFiles", "会话产出")}
-      emptyText={t(
-        host !== null ? "sessionPlugins.artifacts.noFilesTask" : "sessionPlugins.artifacts.noFiles",
-        "尚未检测到本会话的产物文件",
-      )}
+      listLabel={t(labels?.listKey ?? "sessionPlugins.artifacts.sessionFiles", labels?.listFallback ?? "会话产出")}
+      emptyText={t(labels?.emptyKey ?? "sessionPlugins.artifacts.noFiles", labels?.emptyFallback ?? "尚未检测到本会话的产物文件")}
     />
   );
 }

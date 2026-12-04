@@ -394,15 +394,17 @@ fn known_plugin_ids() -> HashSet<String> {
 /// 如 session.mermaid-render，用户在卡片上看到的是中文名）。优先级：
 /// 内置会话能力清单兜底名 → 市场精选目录标题 → 退回 id 本身。
 /// 需求15 深挖轮补充（04-R4）：核心引擎 jishu-self 映射正式产品名。
+/// 清单排在最前：核心引擎里的「任务指挥台」卡（`session.command-center`）登记在清单上，
+/// 名字用它的——「Jishu Agent」只是 jishu-self 这一个的名字。
 fn plugin_display_name(id: &str) -> String {
-    if CORE_PLUGIN_IDS.contains(&id) {
-        return "Jishu Agent".to_string();
-    }
     if let Some((_, name)) = builtin_session_plugin_specs()
         .iter()
         .find(|(pid, _)| *pid == id)
     {
         return (*name).to_string();
+    }
+    if CORE_PLUGIN_IDS.contains(&id) {
+        return "Jishu Agent".to_string();
     }
     // v0.10.0 需求6-B：随包单文件扩展的登记名。
     if let Some(ext) = crate::extension_deploy::bundled_extension(id) {
@@ -1696,6 +1698,8 @@ mod tests {
         );
         // 04-R4：核心引擎 → 正式产品名（非内部代号 jishu-self）
         assert_eq!(plugin_display_name("jishu-self"), "Jishu Agent");
+        // v0.10.0 一页纸批注第 5 条：任务指挥台的设置卡也是核心引擎，但名字是清单上登记的那个
+        assert_eq!(plugin_display_name("session.command-center"), "任务指挥台");
         // 未知 id → 原样退回（不猜测）
         assert_eq!(plugin_display_name("no-such-plugin"), "no-such-plugin");
         // v0.10.0 需求6-B：随包单文件扩展 → 登记名
@@ -1875,7 +1879,9 @@ mod tests {
                 .enabled,
             "描述符恒启用（前端据此不画开关）"
         );
-        assert!(set_plugin_enabled("session.command-center", false).is_err());
+        let err =
+            set_plugin_enabled("session.command-center", false).expect_err("指挥台设置卡不能关");
+        assert!(err.contains("任务指挥台"), "守卫提示要说对是哪张卡：{err}");
     }
 }
 

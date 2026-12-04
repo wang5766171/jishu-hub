@@ -26,7 +26,12 @@ export interface TaskArtifactsState {
 
 const NO_ARTIFACTS: TaskArtifactsState = { groups: [], loading: false, error: null, reload: () => {} };
 
-export function useTaskArtifacts(detail: TaskDetail | null): TaskArtifactsState {
+/**
+ * `active`：现在有没有地方看得到这批产物（看板上的产物区、右侧栏里的产物中心）。看不到就不读——
+ * 读一次要把每个步骤的会话都过一遍，而时间线每多一条都会重读；「会话」页签里两样都不显示。
+ * 不读的时候上一次的结果留着，等再看得到时重读。
+ */
+export function useTaskArtifacts(detail: TaskDetail | null, active = true): TaskArtifactsState {
   const taskId = detail?.task.id ?? null;
   const tick = detail?.events.length ?? 0;
   const [result, setResult] = useState<{ taskId: string; calls: StepToolCalls[] } | null>(null);
@@ -38,10 +43,7 @@ export function useTaskArtifacts(detail: TaskDetail | null): TaskArtifactsState 
   const lastTaskRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!taskId) {
-      setResult(null);
-      return;
-    }
+    if (!taskId || !active) return;
     let cancelled = false;
     const seq = ++seqRef.current;
     const delay = lastTaskRef.current === taskId ? RELOAD_DELAY_MS : 0;
@@ -65,8 +67,10 @@ export function useTaskArtifacts(detail: TaskDetail | null): TaskArtifactsState 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      // 请求还在路上就关掉了 / 换任务了：下面的 finally 不会走到「读完了」那一支，这里把「在读」收掉。
+      setLoading(false);
     };
-  }, [taskId, tick, nonce]);
+  }, [taskId, tick, nonce, active]);
 
   const groups = useMemo(
     () => (detail && result && result.taskId === detail.task.id ? groupArtifacts(detail, result.calls) : []),
@@ -78,9 +82,17 @@ export function useTaskArtifacts(detail: TaskDetail | null): TaskArtifactsState 
 
 const TaskArtifactsContext = createContext<TaskArtifactsState>(NO_ARTIFACTS);
 
-/** 当前任务的产物读一次，给下面所有地方用（看板的产物区、右侧栏里的产物中心）。 */
-export function TaskArtifactsProvider({ detail, children }: { detail: TaskDetail | null; children: ReactNode }) {
-  const value = useTaskArtifacts(detail);
+/** 当前任务的产物读一次，给下面所有地方用（看板的产物区、右侧栏里的产物中心）。`active` 见 [`useTaskArtifacts`]。 */
+export function TaskArtifactsProvider({
+  detail,
+  active = true,
+  children,
+}: {
+  detail: TaskDetail | null;
+  active?: boolean;
+  children: ReactNode;
+}) {
+  const value = useTaskArtifacts(detail, active);
   return <TaskArtifactsContext.Provider value={value}>{children}</TaskArtifactsContext.Provider>;
 }
 

@@ -118,19 +118,29 @@ function sameConfigs(a: AllPluginConfigs | null, b: AllPluginConfigs): boolean {
   });
 }
 
-/** 发起一次加载：结果到达即落缓存并通知（首载完成、失效重拉完成都走这里）。
- *  读失败按「没有用户配置」处理（走默认值）。内容没变不通知。 */
+/** 最近一次加载失败的原因（null = 没失败过，或者之后的加载成功了）。设置表单据此不摆出来。 */
+let loadError: string | null = null;
+
+const plainError = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** 发起一次加载：结果到达即落缓存并通知（首载完成、失效重拉完成都走这里）。内容没变不通知。
+ *  读失败：别的消费者照旧按「没有用户配置」用（走默认值），但把原因记下来——设置表单看到它就不摆出来：
+ *  这时表单上只有默认值，存一次会把该插件其余已存项写回默认。 */
 function startLoad(): Promise<AllPluginConfigs> {
   const seq = ++loadSeq;
   const p: Promise<AllPluginConfigs> = invokeCommand<AllPluginConfigs>("plugin_config_get_all")
-    .then((result) => (result ?? {}) as AllPluginConfigs)
+    .then((result) => ({ data: (result ?? {}) as AllPluginConfigs, error: null as string | null }))
     .catch((err) => {
       console.warn("plugin_config_get_all failed, using defaults:", err);
-      return {} as AllPluginConfigs;
+      return { data: {} as AllPluginConfigs, error: plainError(err) };
     })
-    .then((data) => {
+    .then(({ data, error }) => {
       if (loadPromise === p) loadPromise = null;
-      if (seq === loadSeq && !sameConfigs(cache, data)) commit(data);
+      if (seq === loadSeq) {
+        const changed = !sameConfigs(cache, data) || error !== loadError;
+        loadError = error;
+        if (changed) commit(data);
+      }
       return data;
     });
   loadPromise = p;
@@ -154,7 +164,8 @@ function snapshot(): AllPluginConfigs {
 }
 const EMPTY: AllPluginConfigs = {};
 
-/** 拉取/合并插件配置（defaults ⨯ 用户值）；空 schema 直接回 defaults。 */
+/** 拉取/合并插件配置（defaults ⨯ 用户值）；空 schema 直接回 defaults。数字项读进来就收成合法的值
+ *  （[`normalizeNumber`]）：以前存进去的 10.5、越界的数，表单里直接显示收正后的，不会再存一遍坏的。 */
 export function mergeConfig(
   schema: PluginConfigField[],
   user: PluginConfigValues | undefined,
@@ -163,7 +174,9 @@ export function mergeConfig(
   const flat = flattenSchema(schema);
   for (const field of flat) {
     const value = user?.[field.key];
-    out[field.key] = value === undefined ? field.default : value;
+    if (value === undefined) out[field.key] = field.default;
+    else if (field.type === "number" && typeof value === "number") out[field.key] = normalizeNumber(field, value);
+    else out[field.key] = value;
   }
   return out;
 }
@@ -197,11 +210,12 @@ export function cfgBool(values: PluginConfigValues, key: string, fallback: boole
 export function usePluginConfig(
   pluginId: string,
   schema: PluginConfigField[],
-): { values: PluginConfigValues; ready: boolean } {
+): { values: PluginConfigValues; ready: boolean; error: string | null } {
   const all = useSyncExternalStore(subscribe, snapshot);
   const user = all[pluginId];
   const values = useMemo(() => mergeConfig(schema, user), [schema, user]);
-  return { values, ready: cache != null };
+  // `error`：最近一次读取失败的原因（null = 没失败）。失败了 `ready` 照样是 true（值按默认值给别的消费者用）。
+  return { values, ready: cache != null, error: loadError };
 }
 
 /** 测试口：直写配置缓存（vitest 语境无 Tauri 后端）。pluginId 可指定
@@ -215,6 +229,7 @@ export function setPluginConfigForTest(user: PluginConfigValues, pluginId = "__t
 export function __resetConfigCacheForTest(): void {
   cache = null;
   loadPromise = null;
+  loadError = null;
   loadSeq += 1;
 }
 
@@ -223,7 +238,25 @@ export function getPluginConfig(pluginId: string, schema: PluginConfigField[]): 
   return mergeConfig(schema, cache?.[pluginId]);
 }
 
-/** 校验 + 只留与 default 的差异键（存储语义：显式改动才落盘）。 */
+export type NumberField = Extract<PluginConfigField, { type: "number" }>;
+
+/**
+ * 数字项的取值收回合法的样子：先收回范围，再落到步进上——整数项（step 1 或没写）落到整数，带 step 的
+ * 落在 step 的整倍数上（和 +/− 按钮走的一样）。存、读两头都过它：后端只按范围判断，指挥台那边对不是
+ * 整数的值整项拒收、回落默认——与其存进去被悄悄换掉，不如在界面上就显示存得下去的那个数。
+ * 不是有限的数 → 回默认值。
+ */
+export function normalizeNumber(field: NumberField, value: number): number {
+  if (!Number.isFinite(value)) return field.default;
+  const clamp = (n: number) => Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, n));
+  const step = field.step ?? 1;
+  if (!(step > 0)) return clamp(value);
+  const anchor = field.min ?? 0;
+  // 以范围下限为起点数步进；结果按 10 位小数收一遍，去掉 0.1 + 0.2 那类浮点尾数。
+  return clamp(Number((anchor + Math.round((clamp(value) - anchor) / step) * step).toFixed(10)));
+}
+
+/** 校验 + 只留与 default 的差异键（存储语义：显式改动才落盘）。数字项的值先经 [`normalizeNumber`]。 */
 export function diffAgainstDefaults(
   schema: PluginConfigField[],
   values: PluginConfigValues,
@@ -233,10 +266,10 @@ export function diffAgainstDefaults(
     const value = values[field.key];
     if (value === undefined) continue;
     if (field.type === "number") {
-      const num = Number(value);
-      if (Number.isNaN(num)) continue;
-      const clamped = Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, num));
-      if (clamped !== field.default) diff[field.key] = clamped;
+      // 不是有限的数（NaN / 空）→ 收不成合法值 → 不存。
+      const fixed = normalizeNumber(field, typeof value === "number" ? value : Number(value));
+      if (!Number.isFinite(typeof value === "number" ? value : Number(value))) continue;
+      if (fixed !== field.default) diff[field.key] = fixed;
       continue;
     }
     if (value !== field.default) diff[field.key] = value;

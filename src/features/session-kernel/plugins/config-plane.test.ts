@@ -8,6 +8,7 @@ import {
   flattenSchema,
   getPluginConfig,
   mergeConfig,
+  normalizeNumber,
   setPluginConfig,
   usePluginConfig,
 } from "./config-plane";
@@ -57,6 +58,24 @@ describe("config-plane", () => {
   it("diff drops invalid numbers instead of writing NaN", () => {
     const diff = diffAgainstDefaults(SCHEMA, { pngScale: Number.NaN });
     expect(diff).toEqual({});
+  });
+
+  it("数字项落到步进上再存：整数项存整数，带 step 的落在 step 的整倍数上；收完等于默认值就不存", () => {
+    const stepSchema: PluginConfigField[] = [
+      { key: "count", type: "number", label: "次数", default: 10, min: 0, max: 100 },
+      { key: "timeout", type: "number", label: "等待", default: 600, min: 60, max: 1800, step: 30 },
+    ];
+    expect(diffAgainstDefaults(stepSchema, { count: 10.5 })).toEqual({ count: 11 });
+    expect(diffAgainstDefaults(stepSchema, { count: 10.4 })).toEqual({});
+    expect(diffAgainstDefaults(stepSchema, { timeout: 615 })).toEqual({ timeout: 630 });
+    expect(diffAgainstDefaults(stepSchema, { timeout: 1780 })).toEqual({ timeout: 1770 });
+    expect(diffAgainstDefaults(stepSchema, { timeout: 900 })).toEqual({ timeout: 900 });
+    expect(normalizeNumber({ key: "k", type: "number", label: "K", default: 5, min: 60, max: 600 }, 6)).toBe(60);
+    expect(normalizeNumber({ key: "k", type: "number", label: "K", default: 5 }, Number.NaN)).toBe(5);
+    // 读进来也收一遍：以前存进去的 10.5 显示成 11；浮点尾数（0.1 + 0.2）归正。
+    expect(mergeConfig([{ key: "k", type: "number", label: "K", default: 5 }], { k: 10.5 }).k).toBe(11);
+    expect(mergeConfig([{ key: "k", type: "number", label: "K", default: 5 }], { k: "7" }).k).toBe("7");
+    expect(normalizeNumber({ key: "k", type: "number", label: "K", default: 0, step: 0.1 }, 0.30000000000000004)).toBe(0.3);
   });
 });
 
@@ -108,6 +127,22 @@ describe("config-plane · 缓存订阅（usePluginConfig）", () => {
     });
     expect(result.current.values.k).toBe(2);
     expect(invokeCommand).toHaveBeenCalledWith("plugin_config_get_all");
+  });
+
+  it("读取失败：值按默认给（别的消费者照常用），error 带出原因——设置表单据此不摆；之后读成功 error 清掉", async () => {
+    let fail = true;
+    invokeCommand.mockImplementation(() => (fail ? Promise.reject(new Error("配置文件被占用")) : Promise.resolve({ p: { k: 4 } })));
+    const { result } = renderHook(() => usePluginConfig("p", ONE));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.error).toBe("配置文件被占用");
+    expect(result.current.values.k).toBe(0);
+    const handler = await changeHandler();
+    fail = false;
+    await act(async () => {
+      handler({ payload: { pluginId: "p" } });
+    });
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.values.k).toBe(4);
   });
 
   it("重拉回来的内容没变：不通知（本进程保存后的那次广播不触发多余重渲染）", async () => {

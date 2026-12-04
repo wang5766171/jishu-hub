@@ -29,6 +29,7 @@ import { listSessionPlugins, useEnabledSessionPlugins } from "@/features/session
 import {
   dockPanelsOf,
   sidebarPanelsOf,
+  type ArtifactFilesLabels,
   type SessionKernelContext,
   type SessionPluginDescriptor,
 } from "@/features/session-kernel/plugins/types";
@@ -54,6 +55,14 @@ import type { OpenSessionFn } from "./step-actions";
 /** 「需要你处理」作为右侧栏住户的 id（不是插件）。 */
 export const ATTENTION_SIDEBAR_ID = "command-center.attention";
 
+/** 看板上交给产物中心的清单文案：这批产物是「任务」的（键在 `sessionPlugins.artifacts` 下；键没登记时显示原话）。 */
+const TASK_ARTIFACT_LABELS: ArtifactFilesLabels = {
+  listKey: "sessionPlugins.artifacts.taskFiles",
+  listFallback: "任务产出",
+  emptyKey: "sessionPlugins.artifacts.noFilesTask",
+  emptyFallback: "这个任务还没有产出文件",
+};
+
 /**
  * 看板右上角这一排（能力中心、设置）浮在主区的哪个位置：贴主区右上角，和任务详情第一行的操作按钮
  * （重新分派 / 取消任务，`task-detail.tsx`：看板根 `py-4`，按钮高 `h-8`）中心对齐——用户 2026-12-04：
@@ -63,6 +72,23 @@ export const ATTENTION_SIDEBAR_ID = "command-center.attention";
  * （不随内容滚动、不跟着内容列走）。真实像素对齐由场景包 FB-26 量。
  */
 export const BOARD_HUB_POSITION_CLASS = "right-2 top-4";
+
+/**
+ * 主区不够宽时，看板的内容列要让出能力中心这一排（评审修复）：这一排浮在主区右上角，内容列居中、
+ * 最宽 `max(820px, 70%)`——主区越窄，列的右缘离主区右缘越近，窄到一定程度就和详情第一行右端的
+ * 操作按钮（取消任务 / 删除任务）叠在一起（1440 宽的窗口开着右侧栏时实测叠上了）。
+ * 做法：主区（= 看板根这个容器）不到「820px + 34rem」时，内容列顶部多留 2.5rem，第一行落到这一排下面。
+ * 这个数是算出来的，并且跟着根字号走（设置里字号有 15 / 19 / 23 / 27px 几档，这一排的宽度全是 rem，
+ * 列的 820px 不随字号变）：
+ * - 列右缘到主区右缘的距离 = `(主区宽 − 列宽) / 2 + 1rem`，列宽 820px 时 = `(主区宽 − 820px) / 2 + 1rem`；
+ * - 要让开的是这一排的宽度 + 离右缘 0.5rem + 0.5rem 间隙：最宽是收起成的胶囊 11rem + 0.5rem 间距 +
+ *   两个按钮 4rem + 0.5rem 间距 = 16rem，加起来 17rem；
+ * - 即 `(主区宽 − 820px) / 2 ≥ 16rem` → 主区宽 ≥ 820px + 32rem，取 34rem 留一点余量
+ *  （15px 字号下是 1330px）。按最宽算、不按「有没有胶囊」分档：胶囊一出一收，内容不会上下跳。
+ * 让出的量 = 这一排的下沿（1rem + 2rem）+ 0.5rem 间隙 − 看板根自己的上内边距 1rem = 2.5rem。
+ * （列宽到 70% 那一档要主区 2733px 以上，那时列右缘离主区右缘 0.15 × 2733px ≈ 410px，远够。）
+ */
+export const BOARD_HUB_CLEAR_CLASS = "@max-[calc(820px_+_34rem)]:pt-10";
 
 /** 这排按钮共用的外观（30px 见方、和会话页能力中心按钮同款）。 */
 const BOARD_HUB_BUTTON_CLASS =
@@ -191,7 +217,12 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   const artifactFiles = useMemo(
     () =>
       taskId !== null
-        ? { owner: taskArtifactOwner(taskId), files: taskArtifactFiles(artifactGroups) }
+        ? {
+            owner: taskArtifactOwner(taskId),
+            files: taskArtifactFiles(artifactGroups),
+            // 清单上的两句由这边给：这批产物是任务的，产物中心自己不知道、也不写死。
+            labels: TASK_ARTIFACT_LABELS,
+          }
         : null,
     [taskId, artifactGroups],
   );

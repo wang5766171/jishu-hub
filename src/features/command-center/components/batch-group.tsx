@@ -24,9 +24,10 @@ export interface BatchGroupViewProps {
   /**
    * 是不是最新的一批。最新一批的状态和任务状态是同一个写点写出来的、永远一样，所以不再画状态徽标——
    * 标题栏的任务条上已经写着任务状态（用户 2026-12-04：「很多重复信息显示…不要重复显示」）。
-   * 前面的批次是它们还是最新批次时的状态，和现在的任务状态不是一回事，照画。
+   * 前面的批次是它们还是最新批次时的状态，和现在的任务状态不是一回事，照画。必填：由调用方按
+   * 「步骤区里哪一批算最新」给（待确认方案时步骤区列的都是前面的批次，见 `task-detail.tsx`）。
    */
-  latest?: boolean;
+  latest: boolean;
   onOpenSession?: OpenSessionFn;
   open: boolean;
   onToggle: () => void;
@@ -37,7 +38,7 @@ export function BatchGroupView({
   steps,
   executorAgentId,
   task = null,
-  latest = true,
+  latest,
   onOpenSession,
   open,
   onToggle,

@@ -5,7 +5,7 @@
  */
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { lastProgressOf, minutesSince } from "../labels";
+import { isSamePath, lastProgressOf, minutesSince } from "../labels";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useModelLabel } from "../use-model-label";
@@ -43,10 +43,10 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
     step.executor_model?.provider ?? null,
     step.executor_model?.model ?? null,
   );
-  // 和任务设置里写的是不是同一件事（按界面上显示出来的名字比）。只有「一样」才省，有一点不同就照写。
-  const singleScopeName =
-    task && task.project_scope.length === 1 ? (cc.projectLabel(task.project_scope[0]) ?? task.project_scope[0]) : null;
-  const sameAsTaskScope = singleScopeName !== null && (projectLabel ?? step.project_path) === singleScopeName;
+  // 和任务设置里写的是不是同一件事。项目按路径比（不看显示名：显示名只是给人看的，同名项目、大小写、
+  // 斜杠写法都会让名字和路径对不上）。只有「一样」才省，有一点不同就照写。
+  const singleScopePath = task && task.project_scope.length === 1 ? task.project_scope[0] : null;
+  const sameAsTaskScope = singleScopePath !== null && isSamePath(step.project_path, singleScopePath);
   const sameAsTaskExecutor =
     task !== null &&
     task.executor_agent_id !== null &&

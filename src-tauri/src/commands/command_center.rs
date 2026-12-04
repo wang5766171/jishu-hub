@@ -718,7 +718,7 @@ pub(crate) async fn command_center_skip_step(
     service.skip_step(&step_id).await.map(|_| ())
 }
 
-// ── 执行者请求 / 设置 / 侧边面板 ────────────────────────────────────────
+// ── 执行者请求 / 侧边面板 ──────────────────────────────────────────────
 
 #[tauri::command]
 pub(crate) async fn command_center_answer_request(

@@ -49,6 +49,19 @@ const RETRY_NOTE: &str = "上一次发送没有成功启动，这是一次自动
 pub(super) const RESTART_NOTE: &str =
     "上一轮执行被应用重启打断，这一轮是自动重试：接着这个会话做。\
 先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。";
+/// 同上，但步骤还没有会话号（重启发生在这一轮刚发出、会话号还没记下来的时候）：这一轮会开
+/// 新会话，执行者看不到上一轮——让它从头做，先看现场。
+pub(super) const RESTART_NOTE_NO_SESSION: &str =
+    "上一轮执行被应用重启打断，原来的会话接不上了，这一轮是自动重试：从头把本步骤做完。\
+先看一眼现场，已经落盘的部分不要重做。";
+
+/// 重启后重新执行的一轮带哪句说明：按步骤有没有会话号分（有的话接着那个会话做）。
+pub(super) fn restart_note(step: &Step) -> &'static str {
+    match step.session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(_) => RESTART_NOTE,
+        None => RESTART_NOTE_NO_SESSION,
+    }
+}
 
 /// 一轮对话结束时引擎取走的现场。
 #[derive(Debug, Clone)]
@@ -598,8 +611,11 @@ impl CommandCenterService {
             return; // 人已经动了这个步骤
         }
         // 启动恢复重新排队的步骤：这一轮带「被应用重启打断」的说明；其余按是不是自动重试。
-        let note = if self.take_restart_retry(&step.id) {
-            RESTART_NOTE
+        // 标记只看不取：取走是在这一轮「真的跑过」之后（`handle_turn_end`）——发出去了不算，这一轮没任何产出
+        // 就出错收场时引擎会按「没跑起来」自动重试，重试的那一轮还得带这句。
+        let restart_retry = self.is_restart_retry(&step.id);
+        let note = if restart_retry {
+            restart_note(&step)
         } else if retry {
             RETRY_NOTE
         } else {
@@ -785,6 +801,11 @@ impl CommandCenterService {
         };
         if step.status != StepStatus::Running || step.lease_token != lease {
             return; // 人在回合结束后、处理前动了这个步骤
+        }
+        // 重启后重新执行的那一轮真的跑过了（说过话或调过工具）：执行者已经看到「被重启打断」的那句，标记到
+        // 这里才取走。没有任何产出就收场的不算——引擎会按「没跑起来」自动重试，重试那一轮还带着这句。
+        if outcome.had_output {
+            self.take_restart_retry(&step.id);
         }
         // 分派者「打断并继续」：这一轮是按它的判断打断的（租约对得上），接着把它的话发出去。
         // 别的收场（自己跑完 / 出错 / 人打断的）顺手把没发出去的那句清掉。

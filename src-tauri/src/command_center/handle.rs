@@ -419,7 +419,7 @@ impl CommandCenterService {
                 let why = if max_handles == 0 {
                     "自动处置已关（指挥台设置里的次数是 0），出状况一律留给你处理".to_string()
                 } else {
-                    format!("已经自动处置过 {max_handles} 次，这次不再自动处置，留给你处理")
+                    format!("已经自动处置过 {counted} 次，这次不再自动处置，留给你处理")
                 };
                 let _ = self
                     .push_event(step_event(

@@ -15,7 +15,7 @@ import { CommandCenterPage } from "./command-center-page";
 import { installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import { resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
-import { BOARD_HUB_POSITION_CLASS } from "@/features/command-center/components/right-sidebar";
+import { BOARD_HUB_CLEAR_CLASS, BOARD_HUB_POSITION_CLASS } from "@/features/command-center/components/right-sidebar";
 import { resetSessionSidebarForTest } from "@/features/session-kernel/shell/session-sidebar";
 
 const { invokeMock, registry } = vi.hoisted(() => ({
@@ -115,6 +115,24 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     expect(read("features/command-center/components/task-detail.tsx")).toContain(
       'className="@container h-full overflow-y-auto py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board"',
     );
+  });
+
+  it("主区不够宽时，看板的内容列顶部让出能力中心那一排——不叠在详情第一行右端的操作按钮上（评审修复）", async () => {
+    const container = await openBoard();
+    const column = columnOf(container)!;
+    expect(column.className.split(/\s+/)).toContain(BOARD_HUB_CLEAR_CLASS);
+    // 让位的门槛跟着根字号走：列的 820px 不随字号变，这一排（胶囊 11rem + 间距 + 两个按钮）全是 rem。要让开的
+    // 是这一排最宽 16rem + 离右缘 0.5rem + 间隙 0.5rem = 17rem；列右缘到主区右缘是 (主区宽 − 820px) / 2 + 1rem，
+    // 所以主区宽 ≥ 820px + 32rem 才够，取 34rem 留余量（15px 字号下是 1330px）。
+    // pt-10（2.5rem）：这一排的下沿 1rem + 2rem，加 0.5rem 间隙，减看板根自己的上内边距 1rem。
+    expect(BOARD_HUB_CLEAR_CLASS).toBe("@max-[calc(820px_+_34rem)]:pt-10");
+    expect(BOARD_HUB_POSITION_CLASS).toBe("right-2 top-4");
+    // 源码守卫：胶囊的宽度上限、这一排按钮的高、看板根的上内边距，哪一个变了上面的数都要重算。
+    const read = (...p: string[]) => readFileSync(join(__dirname, "..", ...p), "utf-8");
+    expect(read("components/sidebar/right-sidebar.tsx")).toMatch(/max-w-44/);
+    expect(read("features/command-center/components/right-sidebar.tsx")).toMatch(/relative flex h-8 w-8 items-center/);
+    // 宽主区不让：会话页的列规则原样。
+    expect(column.className).toContain("mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4");
   });
 
   it("能力中心只在看板上画：切到会话页签没有（会话页有自己的），回看板又有；打开新建表单时没有", async () => {

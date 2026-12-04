@@ -25,7 +25,8 @@
  * 页面调整成一样的宽度，只是会话页面中间是会话区，看板页面中间是看板内容」）：居中、最宽
  * `max(820px, 70%)`、列内左右各 16——和消息列表 / 输入框用的是同一个变量（`--message-content-max-width`），
  * 两页的列左右缘对齐，换页签只有中间的内容变。能力中心不在这一页的表头里：它浮在主区右上角
- * （`main.tsx`，和会话页同一个屏幕位置）。
+ * （`components/main.tsx`）；主区不够宽时内容列顶部让出这一排（`BOARD_HUB_CLEAR_CLASS`），
+ * 不和详情第一行右端的操作按钮叠在一起。
  *
  * 批次（v0.10.0 任务批次（原「需求3」））：步骤按批次分组，每组一行可折叠的标题（只有一个批次也显示）。
  * 任务走完（已完成 / 需要处理 / 已取消）后，「步骤」区标题下面出现「安排下一批」的
@@ -46,6 +47,7 @@ import type { TaskBatch, Tier } from "../types";
 import { AddBatch } from "./add-batch";
 import { BatchGroupView } from "./batch-group";
 import { InlineNotice } from "./inline-notice";
+import { BOARD_HUB_CLEAR_CLASS } from "./right-sidebar";
 import { PlanConfirmPanel } from "./plan-confirm-panel";
 import type { OpenSessionFn } from "./step-actions";
 import { TierSelector } from "./tier-selector";
@@ -120,8 +122,14 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const groups = steps.length > 0 ? groupStepsByBatches(detail.batches, steps) : [];
   const pendingGroup = confirming ? groups[groups.length - 1] : undefined;
   const shownGroups = confirming ? groups.slice(0, -1) : groups;
-  // 最新一批的批次号（待确认方案时最新一批在「分派方案」面板里，步骤区列的都是前面的批次）。
-  const latestShownBatchNo = shownGroups.length > 0 ? shownGroups[shownGroups.length - 1].no : null;
+  // 步骤区里哪一批算「最新的一批」（最新一批不画状态徽标：标题栏的任务条上已经写着任务状态）。
+  // 待确认方案时最新一批在「分派方案」面板里，步骤区列的都是前面的批次——没有哪一批算最新：它们的
+  // 状态是它们还是最新批次时的，和现在的任务状态（待确认）不是一回事，徽标照画。
+  const latestShownBatchNo = confirming
+    ? null
+    : shownGroups.length > 0
+      ? shownGroups[shownGroups.length - 1].no
+      : null;
   // 安排下一批：任务走完（已完成 / 需要处理 / 已取消）且已有方案；一批还没走完不叠下一批。
   const canAddBatch = !confirming && isSettledTask(task.status) && steps.length > 0;
   const liveCount = steps.filter((step) => isLiveStep(step.status)).length;
@@ -248,8 +256,12 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
 
   return (
     <div className="@container h-full overflow-y-auto py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board">
-      {/* 内容列：和常规会话页的会话列同一条宽度规则（居中、最宽 max(820px, 70%)、列内左右各 16）。 */}
-      <div className="mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4" data-board-column="">
+        {/* 内容列：和常规会话页的会话列同一条宽度规则（居中、最宽 max(820px, 70%)、列内左右各 16）。
+            主区不够宽时顶部多留一条，让出浮在右上角的能力中心那一排（`BOARD_HUB_CLEAR_CLASS`）。 */}
+        <div
+          className={`mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4 ${BOARD_HUB_CLEAR_CLASS}`}
+          data-board-column=""
+        >
         {header}
 
         {!confirming && replanOpen && !ended && (

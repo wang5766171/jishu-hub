@@ -172,7 +172,21 @@ impl CommandCenterService {
                 return settings;
             }
         }
-        super::settings::load()
+        let loaded = super::settings::load_reported();
+        // 配置里有问题（读不出来 / 有坏值）只记一次：巡检每 2 秒读一次，同一个问题不该每轮刷一条日志。
+        // 问题解决了、或者换成了另一个，下次再出现会重新记（判定见 `settings::note_problem`）。
+        let fresh = {
+            let mut rt = self.lock_rt();
+            super::settings::note_problem(
+                &mut rt.settings_problem,
+                loaded.problem.as_deref(),
+                loaded.stamp,
+            )
+        };
+        if fresh {
+            log::warn!("[command-center] {}", loaded.problem.unwrap_or_default());
+        }
+        loaded.settings
     }
 
     /// 测试用：直接给一份设置（用例里拨卡住阈值、并行上限、自动处置次数）。越界报错、不换。

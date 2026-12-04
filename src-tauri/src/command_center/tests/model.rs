@@ -327,21 +327,8 @@ fn settings_validate_inclusive_bounds() {
     assert!(bad.validate().unwrap_err().contains("自动处置次数"));
 }
 
-#[test]
-fn settings_partial_json_falls_back_to_defaults() {
-    let parsed: CcSettings =
-        serde_json::from_str(r#"{"max_parallel_steps": 4, "stuck_threshold_secs": 120}"#).unwrap();
-    assert_eq!(parsed.max_parallel_steps, 4);
-    assert_eq!(parsed.stuck_threshold_secs, 120);
-    assert_eq!(parsed.dispatch_timeout_secs, 600);
-    // 已经去掉的「单轮时间上限」若还留在旧档案里，读出来时被忽略。
-    let stale: CcSettings = serde_json::from_str(r#"{"turn_timeout_secs": 900}"#).unwrap();
-    assert_eq!(stale, CcSettings::default());
-    assert_eq!(
-        serde_json::from_str::<CcSettings>("{}").unwrap(),
-        CcSettings::default()
-    );
-}
+// 设置的 JSON 读写（档案库 `settings` 表）随旧的设置命令一起删了（v0.10.0 一页纸批注第 5 条）：
+// 现在只从插件配置面读，那条读路的用例在 `settings.rs` 里。
 
 #[test]
 fn create_request_validation() {

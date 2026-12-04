@@ -123,6 +123,8 @@ describe("任务批次：详情的步骤区", () => {
     const secondToggle = groups[1]!.querySelector("[data-batch-toggle]") as HTMLElement;
     expect(within(secondToggle).getByText("这一批的要求：把上一批的两个文件合并成 all.txt")).toBeInTheDocument();
     expect(within(secondToggle).getByText("1 步")).toBeInTheDocument();
+    // 最新一批不画状态徽标：它的状态就是任务状态，标题栏的任务条上已经写着。
+    expect(within(secondToggle).queryByText("已完成")).toBeNull();
     expect(groups[1]!.querySelectorAll("li[data-step-id]").length).toBe(1);
     expect(groups[1]!.querySelector("li[data-step-id]")!.getAttribute("data-step-id")).toBe("task-1-b2-s1");
     // 步骤区标题旁的整体进度按全部步骤算。
@@ -225,10 +227,13 @@ describe("任务批次：详情的步骤区", () => {
     expect(within(panel).getByRole("heading", { level: 3 })).toHaveTextContent("第 2 批方案");
     expect(panel.querySelectorAll("li[data-step-id]").length).toBe(1);
     expect(panel.querySelector("li[data-step-id]")!.getAttribute("data-step-id")).toBe("task-1-b2-s1");
-    // 历史批次照旧列着。
+    // 历史批次照旧列着，而且带着它自己的状态徽标：它的状态（已完成）和任务现在的状态（待确认）不是
+    // 一回事，不算重复（评审修复：此前把它当成「最新一批」，徽标被藏掉了）。
     const history = container.querySelector('[data-detail-steps="history"]') as HTMLElement;
     expect(history).not.toBeNull();
     expect(history.querySelectorAll("li[data-step-id]").length).toBe(2);
+    const historyToggle = history.querySelector("[data-batch-toggle]") as HTMLElement;
+    expect(within(historyToggle).getByText("已完成")).toBeInTheDocument();
     expect(composer()).toBeNull();
   });
 

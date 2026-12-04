@@ -6,8 +6,10 @@
  * - 选中任务：任务详情；右侧是公共右侧栏（`right-sidebar.tsx`）：有需要你处理的事时
  *   「需要你处理」在那里打开，看板的能力中心点开的插件也在那里（v0.10.0 装包后第三轮反馈）。
  *
- * 看板的能力中心浮在主区右上角（装包后第五轮反馈，用户：「能力中心同理，应该在右上角，和会话页面相同的
- * 位置」）：是主区上面一层不随内容滚动的浮层，不跟着内容列走——和会话页的能力中心同一个屏幕位置。
+ * 看板的能力中心浮在主区右上角：是主区上面一层不随内容滚动的浮层，不跟着内容列走。装包后第五轮
+ * 反馈要的是「和会话页相同的位置」；2026-12-04 用户：「任务指挥台的能力中心位置没有贴右上角」——
+ * 现在贴主区右上角、和详情第一行的操作按钮同一行（位置见 `BOARD_HUB_POSITION_CLASS`）。主区不够宽
+ * 时看板的内容列顶部让出这一排（`BOARD_HUB_CLEAR_CLASS`），不和那些按钮叠在一起。
  * 只在看板上、选中了任务时画；「会话」页签里那套会话页有自己的能力中心。
  */
 import { useTranslation } from "react-i18next";
@@ -83,9 +85,12 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
 
   // 看板的能力中心：看板 + 选中了任务 + 详情读到了，才画（以前画在任务详情的表头里）。
   const boardHub = !creating && selectedTaskId !== null && cc.detail !== null && viewMode === "board";
+  // 产物的读取只在做看板时要（看板上的产物区）。「会话」页签里的产物中心是会话页自己那一层画的、列的是
+  // 分派者会话的产物，任务的产物在那里没人看；新建表单打开时看板不在。读一次要把每个步骤的会话都过一遍。
+  const artifactsWanted = viewMode === "board" && !creating;
 
   return (
-    <TaskArtifactsProvider detail={cc.detail}>
+    <TaskArtifactsProvider detail={cc.detail} active={artifactsWanted}>
       <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {body}

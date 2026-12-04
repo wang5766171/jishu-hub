@@ -21,9 +21,11 @@ import {
   diffAgainstDefaults,
   getPluginBehavior,
   mergeConfig,
+  normalizeNumber,
   setPluginBehavior,
   setPluginConfig,
   usePluginConfig,
+  type NumberField,
   type PluginBehaviorConfig,
   type PluginConfigField,
   type PluginConfigValues,
@@ -71,6 +73,71 @@ function captionOf(t: (key: string) => string, key: string | undefined, fallback
   return key ? t(key) : fallback;
 }
 
+/**
+ * 数字项的输入框（− / 框 / +）。敲的过程中框里显示的就是敲的那一串（清空重打、先打高位都留余地），
+ * 不往回改；敲出一个数就按 `normalizeNumber` 收成合法的数交上去（越界收回范围、落到步进上）。
+ * 失焦后显示交上去的那个：离开输入框时看到的就是存下去的数。空着不算数（沿用原来的值）。
+ */
+function NumberInput({
+  field,
+  value,
+  onChange,
+}: {
+  field: NumberField;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const { t } = useTranslation();
+  // 正在敲的那一串；没在敲（失焦后）是 null，显示交上去的数。
+  const [text, setText] = useState<string | null>(null);
+  const step = field.step ?? 1;
+  const buttonClass = "h-7 w-7 rounded-md border border-border/70 text-sm leading-none hover:bg-accent";
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        className={buttonClass}
+        onClick={() => {
+          setText(null);
+          onChange(normalizeNumber(field, value - step));
+        }}
+      >
+        −
+      </button>
+      <input
+        type="number"
+        aria-label={captionOf(t, field.labelKey, field.label)}
+        className="h-7 w-20 rounded-md border border-border/70 bg-transparent px-2 text-center text-sm tabular-nums outline-none focus:border-primary/60"
+        value={text ?? value}
+        min={field.min}
+        max={field.max}
+        step={step}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setText(raw);
+          if (raw.trim() !== "") onChange(normalizeNumber(field, Number(raw)));
+        }}
+        onBlur={() => setText(null)}
+      />
+      <button
+        type="button"
+        className={buttonClass}
+        onClick={() => {
+          setText(null);
+          onChange(normalizeNumber(field, value + step));
+        }}
+      >
+        +
+      </button>
+      {field.unit || field.unitKey ? (
+        <span className="text-xs text-muted-foreground">
+          {captionOf(t, field.unitKey, field.unit ?? "")}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 /** 字段控件（text-sm 级、宽松可点区；number 步进/select/text/开关）。 */
 function FieldControl({
   field,
@@ -87,43 +154,14 @@ function FieldControl({
       return (
         <Switch checked={Boolean(value)} onCheckedChange={(checked) => onChange(checked)} />
       );
-    case "number": {
-      const num = typeof value === "number" ? value : field.default;
-      const step = field.step ?? 1;
+    case "number":
       return (
-        <span className="inline-flex items-center gap-1.5">
-          <button
-            type="button"
-            className="h-7 w-7 rounded-md border border-border/70 text-sm leading-none hover:bg-accent"
-            onClick={() => onChange(Math.max(field.min ?? -Infinity, num - step))}
-          >
-            −
-          </button>
-          <input
-            type="number"
-            aria-label={captionOf(t, field.labelKey, field.label)}
-            className="h-7 w-20 rounded-md border border-border/70 bg-transparent px-2 text-center text-sm tabular-nums outline-none focus:border-primary/60"
-            value={num}
-            min={field.min}
-            max={field.max}
-            step={step}
-            onChange={(e) => onChange(Number(e.target.value))}
-          />
-          <button
-            type="button"
-            className="h-7 w-7 rounded-md border border-border/70 text-sm leading-none hover:bg-accent"
-            onClick={() => onChange(Math.min(field.max ?? Infinity, num + step))}
-          >
-            +
-          </button>
-          {field.unit || field.unitKey ? (
-            <span className="text-xs text-muted-foreground">
-              {captionOf(t, field.unitKey, field.unit ?? "")}
-            </span>
-          ) : null}
-        </span>
+        <NumberInput
+          field={field}
+          value={typeof value === "number" ? value : field.default}
+          onChange={onChange}
+        />
       );
-    }
     case "select":
       return (
         <select
@@ -606,7 +644,9 @@ export function PluginDetailModal({
   const configSchema = sessionDescriptor?.configSchema;
   // 配置缓存没就绪就先去读（打开插件中心之前不一定有谁读过配置——比如一启动就进指挥台点「设置」：
   // 读之前表单只能显示默认值，这时点保存会把别的已存项也写回默认）。读到了、或别处改了，带出已存的值。
-  const { values: savedValues, ready: savedReady } = usePluginConfig(plugin.id, configSchema ?? NO_SCHEMA);
+  const { values: savedValues, ready: savedReady, error: savedError } = usePluginConfig(plugin.id, configSchema ?? NO_SCHEMA);
+  // 已存的值还没读到、或者读取失败：都不摆表单。这时表单上只有默认值，改了、存了会把别的已存项写回默认。
+  const configBlocked = !savedReady || savedError !== null;
   // 批次3：使用行为段适用面——数据面挂载（面板/挂件）才呈现；面板类才有
   // 「默认归所/自动展开」两项（双维度：业务形态驱动行为段内容）。
   const usageMountKinds = new Set(sessionDescriptor?.mounts.map((m) => m.kind) ?? []);
@@ -664,13 +704,15 @@ export function PluginDetailModal({
   );
 
   const save = useCallback(async () => {
-    if (!configSchema) return;
+    if (!configSchema || configBlocked) return;
     setSaving(true);
     try {
       await setPluginConfig(plugin.id, configSchema, values);
       // 保存后同步本地快照——否则草稿清空后 effective 仍按打开时的旧值计算，
       // 表单显示会回退（后端与消费组件实际已生效新值；用户实测 30%→弹回 50%）。
-      setStored(values);
+      // 同步的是「存下去的那一份」（收回范围、落到步进之后的值）：直接存 `values` 的话，输入框里
+      // 敲的 10.5 / 越界的数会一直显示着，和实际生效的值对不上。
+      setStored(mergeConfig(configSchema, diffAgainstDefaults(configSchema, values)));
       setDraft(null);
       setError(null);
     } catch (e) {
@@ -678,10 +720,10 @@ export function PluginDetailModal({
     } finally {
       setSaving(false);
     }
-  }, [configSchema, plugin.id, values]);
+  }, [configSchema, plugin.id, values, configBlocked]);
 
   const resetDefaults = useCallback(async () => {
-    if (!configSchema) return;
+    if (!configSchema || configBlocked) return;
     setSaving(true);
     try {
       await setPluginConfig(plugin.id, configSchema, {});
@@ -693,7 +735,7 @@ export function PluginDetailModal({
     } finally {
       setSaving(false);
     }
-  }, [configSchema, plugin.id]);
+  }, [configSchema, plugin.id, configBlocked]);
 
   // 批次1 统一弹窗：Esc/遮罩关闭由 UniModal 承担（preventClose=dirty 同源）。
 
@@ -789,28 +831,41 @@ export function PluginDetailModal({
             <>
               {/* 批次3 双段结构：上半「实现配置段」（实现维度驱动：表单/无则缺省） */}
               {configSchema ? (
-                <>
-                  <h4 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {t("plugins.implSettingsTitle", "实现配置")}
-                  </h4>
-                  <SettingsForm
-                    schema={configSchema}
-                    values={values}
-                    onChange={(key, value) => setDraft((prev) => ({ ...(prev ?? effective), [key]: value }))}
-                  />
-                </>
+                !configBlocked ? (
+                  <>
+                    <h4 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      {t("plugins.implSettingsTitle", "实现配置")}
+                    </h4>
+                    <SettingsForm
+                      schema={configSchema}
+                      values={values}
+                      onChange={(key, value) => setDraft((prev) => ({ ...(prev ?? effective), [key]: value }))}
+                    />
+                  </>
+                ) : (
+                  // 已存的值还没读到、或者读取失败：这时表单上只有默认值，改了、存了会把别的已存项写回默认。
+                  // 不摆表单，失败时把原因写出来。
+                  <p className="text-xs text-muted-foreground" data-plugin-config-loading="">
+                    {savedError !== null
+                      ? t("plugins.configLoadFailed", { error: savedError })
+                      : t("plugins.configLoading", "正在读取已保存的设置…")}
+                  </p>
+                )
               ) : (
                 <p className="text-xs text-muted-foreground/70">
                   {t("plugins.noSchemaHint", "该插件无可调参数——仅支持使用行为设置。")}
                 </p>
               )}
-              {/* 下半「使用行为段」（业务维度驱动：按挂载臂拼装） */}
-              <BehaviorSection
-                faces={usageFaces}
-                behavior={behavior}
-                saving={behaviorSaving}
-                onChange={changeBehavior}
-              />
+              {/* 下半「使用行为段」（业务维度驱动：按挂载臂拼装）。一件挂载都没有的插件（比如只有配置面的
+                  核心引擎卡）不出这一段——不留一个空标题。 */}
+              {hasUsageFace ? (
+                <BehaviorSection
+                  faces={usageFaces}
+                  behavior={behavior}
+                  saving={behaviorSaving}
+                  onChange={changeBehavior}
+                />
+              ) : null}
               {error ? (
                 <div className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
                   {error}
@@ -889,7 +944,7 @@ export function PluginDetailModal({
             <button
               type="button"
               onClick={() => void resetDefaults()}
-              disabled={saving}
+              disabled={saving || configBlocked}
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -899,7 +954,7 @@ export function PluginDetailModal({
               <Button variant="outline" size="sm" onClick={() => setDraft(null)} disabled={!dirty || saving}>
                 {t("common.cancel", "取消")}
               </Button>
-              <Button size="sm" onClick={() => void save()} disabled={!dirty || saving}>
+              <Button size="sm" onClick={() => void save()} disabled={!dirty || saving || configBlocked}>
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 <span className="ml-1.5">{t("common.save", "保存")}</span>
               </Button>

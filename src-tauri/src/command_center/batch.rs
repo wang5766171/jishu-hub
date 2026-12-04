@@ -105,7 +105,9 @@ impl CommandCenterService {
         };
         self.emit_all(&begun.events);
         // 封存时还在执行的步骤：现在才中止它们的回合（落库前刚拉起的也在追踪表里）。
+        // 它们不会再被拉起，「重启后重新执行」的标记一并清掉。
         for step in &begun.sealed_steps {
+            self.take_restart_retry(&step.id);
             if let Some(key) = self.tracked_key_for_step(&step.id) {
                 self.mark_abort_requested(&key);
                 let _ = self.launcher.abort(key).await;

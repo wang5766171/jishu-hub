@@ -617,36 +617,30 @@ pub struct StepInfo {
 /// 这里**没有**「单轮执行时间上限」这一项，是有意的：引擎从不自行中止正在
 /// 执行的回合——打断与推进由人决定，卡住永远只是「疑似」，由看护标记并呈报
 /// （DEVELOP_READ §10.1）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CcSettings {
     /// 多少秒没有新进展标「疑似卡住」（默认 600，60..=3600）。
-    #[serde(default = "default_stuck_threshold")]
     pub stuck_threshold_secs: u64,
     /// 每个任务同时执行的步骤上限（默认 3，1..=8）。
-    #[serde(default = "default_max_parallel")]
     pub max_parallel_steps: u32,
     /// 等分派者回应的上限秒数（默认 600，60..=1800）。
-    #[serde(default = "default_dispatch_timeout")]
     pub dispatch_timeout_secs: u64,
     /// 一个步骤最多自动处置几次（含「继续等」；默认 10，0..=100）。0 = 不自动处置，
     /// 出状况直接留给人。用户 2026-12-04：「自动处置次数默认值调整到10，这个值也可以
     /// 通过配置更改」。
-    #[serde(default = "default_max_auto_handles")]
     pub max_auto_handles: u32,
     /// 新建任务时「自动执行」默认勾不勾（默认不勾）。按任务记的 `tasks.auto_run` 不变，
     /// 这一项只是表单打开时的初始值；界面没带 `auto_run` 时后端也拿它兜底。
-    #[serde(default)]
     pub auto_run_default: bool,
-    /// 新建任务时审批档位的初始值（默认全托管）。
-    #[serde(default = "default_tier")]
+    /// 新建任务时审批档位的初始值（默认全托管）。新建任务的请求里档位是必填项，
+    /// 后端不消费这一项；读配置时照常校验（坏值会被点名），卡上的值由新建任务表单直接读。
     pub default_tier: Tier,
     /// 应用重启后，被重启打断、还在「执行中」的步骤自动重新执行（默认开）。
     /// 用户 2026-12-04（一页纸第 7 条）：「改成自动重试」。
-    #[serde(default = "default_auto_retry_after_restart")]
     pub auto_retry_after_restart: bool,
     // 「方案先确认再执行」不再是一个全局设置（v0.10.0 公司实测反馈轮第 1 条：用户原话
     // 「不能在开始前确认，而且也不能直接影响所有任务」）——改按任务记在 `tasks.auto_run`。
-    // 旧档案库的设置里带着 `confirm_plan` 这一项时读出来直接忽略。
+    // 卡上没有这一项；配置里就算写了这一项也不读（不认识的键不理）。
 }
 
 fn default_stuck_threshold() -> u64 {
@@ -681,13 +675,13 @@ impl Default for CcSettings {
     }
 }
 
-/// 各项的取值范围：`settings.rs` 读配置时按它把越界的值钳回范围内。
+/// 各项的取值范围：`settings.rs` 读配置时按它判断，不在范围里的值按没设置处理（回落默认值）。
 impl CcSettings {
     pub const PARALLEL_RANGE: (u32, u32) = (1, 8);
     pub const DISPATCH_RANGE: (u64, u64) = (60, 1800);
     pub const AUTO_HANDLES_RANGE: (u32, u32) = (0, 100);
 
-    /// 卡住时间的范围（秒）：只给测试里直接塞设置的那条路校验用；正式路径读配置时是钳到范围内，不走这里。
+    /// 卡住时间的范围（秒）：只给测试里直接塞设置的那条路校验用；正式路径读配置时越界即回落默认值，不走这里。
     #[cfg(test)]
     pub const STUCK_RANGE: (u64, u64) = (60, 3600);
 

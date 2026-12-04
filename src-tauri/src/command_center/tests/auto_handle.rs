@@ -273,6 +273,44 @@ async fn each_step_is_handled_at_most_the_configured_number_of_times() {
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
 }
 
+/// 上限是事后调低的（比如处置过 3 次之后把卡里的数改成 2）：转人时说的是「已经处置过几次」的实数，
+/// 不是上限那个数。
+#[tokio::test]
+async fn giving_up_after_the_limit_was_lowered_reports_how_many_times_it_ran() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            max_auto_handles: 3,
+            ..confirm_off()
+        })
+        .unwrap();
+    h.launcher
+        .script_handle((0..3).map(|_| Some(INSTRUCT.to_string())).collect());
+    let (task, _, mut key) = h.start_single(Tier::FullAuto).await;
+    for round in 1..=3 {
+        let review = block_step(&h, &key).await;
+        h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+        until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+        until(|| h.handle_sends().len() == round).await;
+        h.settle().await;
+        key = h.step_key(&step_of(&h, &task)).await;
+        until(|| h.has_event(&format!("第 {round}/3 次自动处置"))).await;
+    }
+
+    h.svc
+        .set_settings(CcSettings {
+            max_auto_handles: 2,
+            ..confirm_off()
+        })
+        .unwrap();
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.has_event("已经自动处置过 3 次，这次不再自动处置，留给你处理")).await;
+    h.settle().await;
+    assert_eq!(h.handle_sends().len(), 3, "超了上限的那一次没有再请分派者");
+    assert_eq!(step_of(&h, &task).status, StepStatus::Blocked);
+}
+
 /// 用户 2026-12-04：「自动处置次数默认值调整到10」——不改设置时，第三次出状况照旧自动处置。
 #[tokio::test]
 async fn by_default_a_step_is_still_handled_the_third_time() {

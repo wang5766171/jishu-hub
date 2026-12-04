@@ -31,6 +31,11 @@ export interface RunningItem {
 export interface QuitConfirmRequest {
   token: string;
   items: RunningItem[];
+  /**
+   * 清单里有任务步骤、且指挥台「重启后自动重试」开着（v0.10.0 一页纸批注第 7 条）：这些步骤下次
+   * 启动会自动重新执行，弹窗按这个说。老后端不带这个字段 = 按原来的说法。
+   */
+  stepsAutoResume?: boolean;
 }
 
 /** 用户选了「仍然退出」：带上后端给的一次性令牌。 */

@@ -196,6 +196,9 @@ pub struct RunningStepBrief {
     pub project_path: String,
     /// 这一步正在用的会话号。
     pub session_id: Option<String>,
+    /// 所属任务停在「方案待确认」：重启后这一步只是排回队列、要等人确认方案才会执行
+    /// （巡检不推进这种任务的步骤），不算「会自动接着跑」。
+    pub held: bool,
 }
 
 /// 有回合在跑的会话（给人看的字段已经取好）。
@@ -246,6 +249,14 @@ pub fn merge_running_items(steps: &[RunningStepBrief], sessions: &[RunningSessio
     items
 }
 
+/// 退出弹窗按哪种说法说（纯函数）：清单里有执行中的步骤、且指挥台「重启后自动重试」开着
+/// （v0.10.0 一页纸批注第 7 条，默认开）→ 这些步骤下次启动会自动重新执行，弹窗不能说
+/// 「不会自动接着跑」。普通会话的回合重启后不接着跑，所以只有会话时不算；所属任务在等
+/// 方案确认的步骤也不算（重启后排回队列、等人确认，见 [`RunningStepBrief::held`]）。
+pub fn steps_auto_resume(steps: &[RunningStepBrief], auto_retry_after_restart: bool) -> bool {
+    auto_retry_after_restart && steps.iter().any(|step| !step.held)
+}
+
 static PENDING_QUIT: Mutex<Option<String>> = Mutex::new(None);
 static QUIT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -294,18 +305,24 @@ pub fn quit_now(app: &AppHandle) {
 /// 退出（唯一口子）。有正在执行的任务或有回合在跑的会话 → 发 `quit-confirm-requested`
 /// 让前端确认；没有 → 直接退。
 pub async fn request_quit(app: AppHandle) -> Result<(), String> {
-    let items = collect_running_items(&app).await;
+    let (items, steps) = collect_running_items(&app).await;
     if items.is_empty() {
         app.exit(0);
         return Ok(());
     }
     let token = begin_quit_confirmation();
+    // 清单里有任务步骤、且指挥台「重启后自动重试」开着：告诉前端按「下次启动会自动接着跑」说
+    // （默认文案说的是「不会接着跑」，对不上）。
+    let steps_auto_resume = steps_auto_resume(
+        &steps,
+        crate::command_center::settings::load().auto_retry_after_restart,
+    );
     // 确认弹窗在主窗口里：窗口缩在托盘 / 最小化时先把它叫到前台——不然从托盘点「退出」
     // 程序不退、屏幕上什么也不出现，像按钮坏了（收口批真实路径复现）。
     show_main_window(&app);
     if let Err(e) = app.emit(
         "quit-confirm-requested",
-        serde_json::json!({ "token": token, "items": items }),
+        serde_json::json!({ "token": token, "items": items, "stepsAutoResume": steps_auto_resume }),
     ) {
         // 送不到前端就没人能确认：宁可不退（窗口留着），也不在有任务在跑时悄悄退掉。
         log::error!("[window] 退出确认请求发不出去，这次退出取消: {e}");
@@ -347,8 +364,9 @@ fn session_title_of(
 }
 
 /// 汇总「正在执行」的清单：指挥台里执行中的步骤 + 有回合在跑的会话。
-/// 会话名要读会话记录，放阻塞线程池里做。
-async fn collect_running_items(app: &AppHandle) -> Vec<RunningItem> {
+/// 会话名要读会话记录，放阻塞线程池里做。返回（给前端的清单, 执行中的步骤）——后者用来
+/// 判断这些步骤重启后会不会自动接着跑（[`steps_auto_resume`]）。
+async fn collect_running_items(app: &AppHandle) -> (Vec<RunningItem>, Vec<RunningStepBrief>) {
     let sessions = crate::chat::running_turn_sessions(app);
     let registry: Option<std::sync::Arc<crate::agent::AgentRegistry>> = app
         .try_state::<Mutex<crate::AppState>>()
@@ -375,6 +393,7 @@ async fn collect_running_items(app: &AppHandle) -> Vec<RunningItem> {
             step_title: step.title,
             project_path: step.project_path,
             session_id: step.session_id,
+            held: task.status == crate::command_center::TaskStatus::Confirming,
         })
         .collect::<Vec<_>>();
     let briefs = tauri::async_runtime::spawn_blocking(move || {
@@ -399,7 +418,7 @@ async fn collect_running_items(app: &AppHandle) -> Vec<RunningItem> {
     })
     .await
     .unwrap_or_default();
-    merge_running_items(&steps, &briefs)
+    (merge_running_items(&steps, &briefs), steps)
 }
 
 #[cfg(test)]
@@ -444,12 +463,14 @@ mod tests {
                 step_title: "步骤 1 梳理现状".to_string(),
                 project_path: "D:/repo".to_string(),
                 session_id: Some("sess-step".to_string()),
+                held: false,
             },
             RunningStepBrief {
                 task_title: "写文档".to_string(),
                 step_title: "步骤 2".to_string(),
                 project_path: "D:/docs".to_string(),
                 session_id: None,
+                held: false,
             },
         ];
         let sessions = vec![
@@ -513,6 +534,37 @@ mod tests {
         assert_eq!(
             items.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(),
             vec![("session", "数到 600"), ("session", "01a2379b")],
+        );
+    }
+
+    /// 一页纸批注第 7 条：清单里有执行中的步骤、且指挥台「重启后自动重试」开着 → 弹窗按
+    /// 「任务步骤下次启动会自动接着跑」说；开关关着、或者清单里只有普通会话 → 还是原来的说法。
+    /// 所属任务在等方案确认的步骤不算：重启后只是排回队列、要等人确认方案才会执行。
+    #[test]
+    fn quit_dialog_switches_copy_only_when_task_steps_will_resume() {
+        let step = |held: bool| RunningStepBrief {
+            task_title: "重构登录".to_string(),
+            step_title: "步骤 1".to_string(),
+            project_path: String::new(),
+            session_id: None,
+            held,
+        };
+        assert!(steps_auto_resume(&[step(false)], true));
+        assert!(
+            !steps_auto_resume(&[step(false)], false),
+            "开关关着：不会自动接着跑"
+        );
+        assert!(
+            !steps_auto_resume(&[], true),
+            "只有普通会话：它们的回合重启后不接着跑"
+        );
+        assert!(
+            !steps_auto_resume(&[step(true)], true),
+            "任务在等方案确认：步骤重启后要等人，不会自己接着跑"
+        );
+        assert!(
+            steps_auto_resume(&[step(true), step(false)], true),
+            "还有一步所属的任务不在等确认：那一步会接着跑"
         );
     }
 }

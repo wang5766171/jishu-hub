@@ -465,6 +465,8 @@
     "behaviorRenderPending": "Renderer plugins have no usage behaviour to configure yet; the default-view and auto-render switches are not available yet.",
     "implSettingsTitle": "Implementation config",
     "noSchemaHint": "No tunable parameters — only usage behavior is available.",
+    "configLoading": "Loading saved settings…",
+    "configLoadFailed": "Couldn't load the saved settings, so editing is disabled for now (saving now would reset the other stored items): {{error}}",
     "implConfig": "Config-built",
     "sourceFilterLabel": "Source",
     "sourceAll": "All",
@@ -2392,6 +2394,7 @@
     },
     "quitTitle": "Tasks are still running. Quit anyway?",
     "quitDesc": "Quitting stops the following immediately; they won't resume on the next launch:",
+    "quitDescStepsResume": "Quitting stops the following immediately. Task steps in the list resume automatically on the next launch (you can turn this off on the Command Center card in Plugins); plain conversation turns do not:",
     "quitWait": "Keep waiting",
     "quitAnyway": "Quit anyway"
   }

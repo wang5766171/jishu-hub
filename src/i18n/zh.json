@@ -462,6 +462,8 @@
     "behaviorRenderPending": "渲染类插件暂无可设置的使用行为；默认视图与自动渲染开关暂不提供。",
     "implSettingsTitle": "实现配置",
     "noSchemaHint": "该插件无可调参数——仅支持使用行为设置。",
+    "configLoading": "正在读取已保存的设置…",
+    "configLoadFailed": "读取已保存的设置失败，暂时不能改（这时存会把别的已存项写回默认）：{{error}}",
     "implConfig": "配置实现",
     "sourceFilterLabel": "来源",
     "sourceAll": "全部",
@@ -2389,6 +2391,7 @@
     },
     "quitTitle": "还有任务在执行，确定要退出吗？",
     "quitDesc": "退出后下面这些会立刻中断，下次启动不会自动接着跑：",
+    "quitDescStepsResume": "退出后下面这些会立刻中断。其中的任务步骤下次启动会自动接着跑（可在插件中心「任务指挥台」卡里关掉）；普通会话的回合不会接着跑：",
     "quitWait": "继续等待",
     "quitAnyway": "仍然退出"
   }
