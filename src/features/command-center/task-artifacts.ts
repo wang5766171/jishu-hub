@@ -10,7 +10,7 @@
  * 再按「批次 → 步骤」归组。
  */
 import { extractArtifactPathsFromRawMessages, resolveAgainstProject } from "@/features/session-kernel/capabilities/sources/artifact-index";
-import { buildPathLedger, resolveLedgerPath, type PathLedger } from "@/features/session-kernel/plugins/builtin/artifacts-ledger";
+import { buildPathLedger, resolveLedgerPath } from "@/features/session-kernel/plugins/builtin/artifacts-ledger";
 import { artifactKind, type ArtifactKind } from "@/features/session-kernel/plugins/builtin/artifact-preview";
 import type { CommandCenterStep, StepToolCall, StepToolCalls, TaskDetail } from "./types";
 
@@ -55,38 +55,16 @@ function blocksOf(calls: StepToolCall[]): Array<{ type: string; name: string; in
 
 const ABSOLUTE = /^([a-zA-Z]:[\\/]|\\\\|\/)/;
 
-/**
- * 把台账里的位置都换成绝对路径。智能体常按项目根写相对路径（`write docs/a.md`、`mv docs/a.md
- * docs/b.md`），台账照原样记；而产物列表里的路径已经按项目根补全过，两边对不上，移动规则就追不到、
- * 「同名最后写入」的兜底还会把补全过的路径改写回相对的。所以先给相对的位置补上项目根，再换算。
- * （台账里的 norm 是小写的，项目根也按小写补；display 保留原大小写。）
- */
-export function absoluteLedger(ledger: PathLedger, projectPath: string): PathLedger {
-  const root = projectPath.replace(/\\/g, "/").replace(/\/+$/, "");
-  if (!root) return ledger;
-  const norm = (path: string) => (ABSOLUTE.test(path) ? path : `${root.toLowerCase()}/${path}`);
-  const display = (path: string) => (ABSOLUTE.test(path) ? path : `${root}/${path}`);
-  return {
-    moves: ledger.moves.map((rule) => ({
-      from: rule.from ? norm(rule.from) : rule.from,
-      to: rule.from ? norm(rule.to) : rule.to,
-      fromDisplay: rule.fromDisplay ? display(rule.fromDisplay) : rule.fromDisplay,
-      toDisplay: rule.toDisplay ? display(rule.toDisplay) : rule.toDisplay,
-    })),
-    lastWrites: new Map([...ledger.lastWrites].map(([key, value]) => [key, { path: norm(value.path), display: display(value.display) }])),
-    writesByFile: new Map([...ledger.writesByFile].map(([key, set]) => [key, new Set([...set].map(norm))])),
-  };
-}
-
 /** 一步会话里产出的文件（会话读不到 → 空）。 */
 export function filesOfStep(step: CommandCenterStep, calls: StepToolCalls): TaskArtifact[] {
   if (calls.error !== null) return [];
   const blocks = blocksOf(calls.calls);
-  const ledger = absoluteLedger(buildPathLedger([{ blocks }]), step.project_path);
+  // 台账带上项目根：智能体常按项目根写相对路径（write docs/a.md、mv docs/a.md docs/b.md），台账和
+  // 产物清单才在同一个位置口径上，移动规则追得到、也不会被「同名最后写入」改写回相对的。
+  const ledger = buildPathLedger([{ blocks }], step.project_path);
   const seen = new Set<string>();
   const out: TaskArtifact[] = [];
   for (const raw of extractArtifactPathsFromRawMessages([{ content: blocks }], step.project_path)) {
-    // 换算结果万一还是相对路径（台账兜底给了个相对的），同样按项目根补全。
     const moved = resolveLedgerPath(raw, ledger) ?? raw;
     const file = ABSOLUTE.test(moved) ? moved : resolveAgainstProject(moved, step.project_path);
     const key = file.toLowerCase();

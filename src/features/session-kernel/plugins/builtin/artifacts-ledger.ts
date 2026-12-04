@@ -5,7 +5,10 @@
  * resolveLedgerPath 换算到最终位置；台账从消息流现算（JSONL 回放含全部
  * 工具调用），零持久化、零文件系统遍历（用户裁决：操作是 agent 做的，
  * 从操作记录识别，而不是搜索）。输出保留原始大小写（显示层可用）。
+ * 给了项目根时，写入位置和移动规则的起止都按项目根补全（见 rooted）——会话页的产物中心
+ * 和任务看板都这么建台账；不带项目语境的用法（聚合器）不传，照原样记。
  */
+import { resolveAgainstProject } from "../../capabilities/sources/artifact-index";
 
 /** 前缀改写规则（目录或文件迁移）。from/to 为归一小写；*Display 保留原大小写。 */
 export interface MoveRule {
@@ -13,6 +16,15 @@ export interface MoveRule {
   to: string;
   fromDisplay: string;
   toDisplay: string;
+}
+
+/** 相对位置按项目根补全（正斜杠、保留原大小写）。和产物清单补相对路径是同一个算子：智能体按项目根写
+ * `docs/a.md`，清单里记的是 `C:/项目/docs/a.md`，台账也得记到这儿——两边同一个口径才对得上。
+ * （需求9：台账照原样记相对位置时，「同名最后写入」的兜底会把清单里补全过的路径改写回相对的，预览打不开。）
+ * 绝对路径、空串、没给项目根时原样返回。 */
+function rooted(path: string, projectPath: string | null): string {
+  if (!path || !projectPath) return path;
+  return resolveAgainstProject(path, projectPath).replace(/\\/g, "/");
 }
 
 export interface PathLedger {
@@ -79,9 +91,9 @@ function unquote(token: string): string {
   return t;
 }
 
-function makeRule(srcRaw: string, dstRaw: string): MoveRule {
-  const src = toForward(unquote(srcRaw));
-  const dst = toForward(unquote(dstRaw));
+function makeRule(srcRaw: string, dstRaw: string, projectPath: string | null): MoveRule {
+  const src = rooted(toForward(unquote(srcRaw)), projectPath);
+  const dst = rooted(toForward(unquote(dstRaw)), projectPath);
   return {
     from: normalizeWithMap(src).norm,
     to: normalizeWithMap(dst).norm,
@@ -91,7 +103,7 @@ function makeRule(srcRaw: string, dstRaw: string): MoveRule {
 }
 
 /** 解析移动命令 → 改写规则（识别 mv / git mv / Move-Item / mi；未识别返回空）。 */
-export function parseMoveCommand(command: string): MoveRule[] {
+export function parseMoveCommand(command: string, projectPath: string | null = null): MoveRule[] {
   const rules: MoveRule[] = [];
   for (const rawLine of command.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -102,14 +114,14 @@ export function parseMoveCommand(command: string): MoveRule[] {
     // `mkdir -p X && mv A B && ls -R`——按行只看首词 mkdir 整行跳过
     //（用户实测：mv 在 && 链中未被识别）。按 shell 分隔符拆段逐段识别。
     for (const segment of cmd.split(/&&|\|\||;|\|/)) {
-      rules.push(...parseSingleMoveCommand(segment));
+      rules.push(...parseSingleMoveCommand(segment, projectPath));
     }
   }
   return rules;
 }
 
 /** 单段命令的移动识别（mv / git mv / Move-Item）。 */
-function parseSingleMoveCommand(segment: string): MoveRule[] {
+function parseSingleMoveCommand(segment: string, projectPath: string | null): MoveRule[] {
   const rules: MoveRule[] = [];
   const cmd = segment.trim();
   if (!cmd) return rules;
@@ -127,22 +139,25 @@ function parseSingleMoveCommand(segment: string): MoveRule[] {
     // 跳过选项（-r/-Force/-- 等）。
     const paths = args.filter((a) => !a.startsWith("-"));
     if (paths.length === 2) {
-      rules.push(makeRule(paths[0], paths[1]));
+      rules.push(makeRule(paths[0], paths[1], projectPath));
     } else if (paths.length > 2) {
       // 多源入目录：mv a b c dir → a,b,c 全部改写到 dir 下。
       const dstDir = unquote(paths[paths.length - 1]);
       for (const src of paths.slice(0, -1)) {
-        const s = toForward(unquote(src));
-        const name = s.split("/").pop() ?? "";
-        rules.push(makeRule(src, `${dstDir}/${name}`));
+        const name = toForward(unquote(src)).split("/").pop() ?? "";
+        rules.push(makeRule(src, `${dstDir}/${name}`, projectPath));
       }
     }
   }
   return rules;
 }
 
-/** 从消息流构建台账（主会话 PluginMessage 与节点会话原始消息同构消费）。 */
-export function buildPathLedger(messages: Array<{ blocks?: ToolUseLike[]; content?: ToolUseLike[] }>): PathLedger {
+/** 从消息流构建台账（主会话 PluginMessage 与节点会话原始消息同构消费）。
+ * `projectPath`：会话的项目根——给了就把相对位置补全成绝对位置（与产物清单同口径）。 */
+export function buildPathLedger(
+  messages: Array<{ blocks?: ToolUseLike[]; content?: ToolUseLike[] }>,
+  projectPath: string | null = null,
+): PathLedger {
   const moves: MoveRule[] = [];
   const lastWrites = new Map<string, { path: string; display: string }>();
   const writesByFile = new Map<string, Set<string>>();
@@ -158,11 +173,11 @@ export function buildPathLedger(messages: Array<{ blocks?: ToolUseLike[]; conten
           : {};
       const command = typeof input.command === "string" ? input.command : "";
       if ((name === "bash" || name === "powershell") && command) {
-        moves.push(...parseMoveCommand(command));
+        moves.push(...parseMoveCommand(command, projectPath));
       }
       const isWriteTool = WRITE_TOOL_NAMES.has(name);
       if (isWriteTool && typeof input.path === "string" && input.path.trim()) {
-        const display = toForward(input.path);
+        const display = rooted(toForward(input.path), projectPath);
         const norm = normalizeWithMap(display).norm;
         const nameKey = display.split("/").pop()?.toLowerCase() ?? "";
         lastWrites.set(nameKey, { path: norm, display });

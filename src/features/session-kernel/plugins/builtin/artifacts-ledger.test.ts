@@ -2,6 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { buildPathLedger, parseMoveCommand, resolveLedgerPath } from "./artifacts-ledger";
 import type { PathLedger } from "./artifacts-ledger";
+import { extractSessionArtifacts } from "../../capabilities/sources/artifact-index";
+import type { PluginMessage } from "../types";
 
 const use = (name: string, input: Record<string, unknown>) => ({ type: "tool_use", name, input });
 
@@ -129,5 +131,52 @@ describe("同名跨目录碰撞（需求7）", () => {
     );
     // 需求7：原路径有写入记录（权威）→ 不得被同名 read 污染改写到 Obsidian
     expect(resolved).toBeNull();
+  });
+});
+
+// 需求9：台账和产物清单得用同一个「位置口径」。智能体常按项目根写相对路径（write docs/page.html）：清单里的
+// 路径已经按项目根补全，台账却照原样记——两边对不上，「同名最后写入」的兜底就把补全过的路径改写回相对的，
+// 预览打不开（实测：系统找不到指定的文件 os error 2）。
+describe("台账按项目根记位置（需求9）", () => {
+  const PROJECT = "C:\\Users\\me\\proj";
+  const toolUse = (text: string, input: Record<string, unknown>, id: string): PluginMessage => ({
+    role: "assistant",
+    blocks: [{ type: "tool_use", text, id, input }],
+  });
+  const writes = (paths: string[]): PluginMessage[] => [
+    {
+      role: "assistant",
+      blocks: paths.map((path, i) => ({ type: "tool_use", text: "write", id: `t${i}`, input: { path, content: "x" } })),
+    },
+  ];
+
+  it("相对路径写的文件：清单里的位置原样可用，不再被改写回相对路径", () => {
+    const messages = writes(["docs/page.html", "demo-01.txt"]);
+    const files = extractSessionArtifacts(messages, PROJECT);
+    const ledger = buildPathLedger(messages, PROJECT);
+    expect(files).toEqual(["C:/Users/me/proj/docs/page.html", "C:/Users/me/proj/demo-01.txt"]);
+    expect(ledger.lastWrites.get("page.html")).toEqual({
+      path: "c:/users/me/proj/docs/page.html",
+      display: "C:/Users/me/proj/docs/page.html",
+    });
+    expect(files.map((file) => resolveLedgerPath(file, ledger))).toEqual([null, null]);
+  });
+
+  it("相对路径的 mv 追得到最终位置：写 docs/page.html，再 mv 到 docs/other.html", () => {
+    const messages = [
+      ...writes(["docs/page.html"]),
+      toolUse("bash", { command: "mv docs/page.html docs/other.html" }, "b1"),
+    ];
+    const files = extractSessionArtifacts(messages, PROJECT);
+    const ledger = buildPathLedger(messages, PROJECT);
+    expect(files).toEqual(["C:/Users/me/proj/docs/page.html"]);
+    expect(resolveLedgerPath(files[0], ledger)).toBe("C:/Users/me/proj/docs/other.html");
+  });
+
+  it("绝对路径照旧；没给项目根时照原样记", () => {
+    const rooted = buildPathLedger(writes(["D:\\elsewhere\\a.txt"]), PROJECT);
+    expect(rooted.lastWrites.get("a.txt")).toEqual({ path: "d:/elsewhere/a.txt", display: "D:/elsewhere/a.txt" });
+    const bare = buildPathLedger(writes(["docs/page.html"]));
+    expect(bare.lastWrites.get("page.html")).toEqual({ path: "docs/page.html", display: "docs/page.html" });
   });
 });

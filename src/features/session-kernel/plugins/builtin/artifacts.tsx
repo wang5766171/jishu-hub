@@ -19,7 +19,7 @@
  * 看板上没有会话，指挥台把任务的产物经 `ctx.artifactFiles` 交进来（声明了 `taskBoard`），
  * 面板本体 `ArtifactsPanel` 只有这一份。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, File, FolderOpen, List, MoreHorizontal, RotateCw, SquareArrowOutUpRight, X } from "lucide-react";
@@ -114,10 +114,11 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
     () => extractSessionArtifacts(ctx.messages, projectPath),
     [ctx.messages, projectPath],
   );
-  // 修复20：路径台账（agent 操作推导的迁移/落位记录）。
+  // 修复20：路径台账（agent 操作推导的迁移/落位记录）。带上项目根：台账和上面的产物清单用同一个位置口径
+  //（需求9：不带的话，相对路径写的文件会被台账「改写」回相对位置，预览找不到文件）。
   const pathLedger = useMemo(
-    () => buildPathLedger(ctx.messages.map((m) => ({ blocks: m.blocks }))),
-    [ctx.messages],
+    () => buildPathLedger(ctx.messages.map((m) => ({ blocks: m.blocks })), projectPath),
+    [ctx.messages, projectPath],
   );
   const host = ctx.artifactFiles ?? null;
 
@@ -190,6 +191,23 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
 
   // 「会话产出」竖向列表（标签栏最左按钮 hover/点击展开）。
   const [listHovered, setListHovered] = useState(false);
+  // 需求9：清单浮层最多能有多高——从它弹出来的位置到面板下沿，留一点缝。两边都按实际量的算
+  //（不把标题栏高度写死），窗口大小变了重量一次；产物再多也是在浮层里滚，不会伸出面板够不着。
+  const panelRef = useRef<HTMLDivElement>(null);
+  const listAnchorRef = useRef<HTMLDivElement>(null);
+  const [listMaxHeight, setListMaxHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!listHovered) return;
+    const measure = () => {
+      const panel = panelRef.current?.getBoundingClientRect();
+      const anchor = listAnchorRef.current?.getBoundingClientRect();
+      if (!panel || !anchor) return;
+      setListMaxHeight(Math.max(Math.floor(panel.bottom - anchor.bottom - 8), 120));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [listHovered]);
   // 「...」更多菜单。
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -344,12 +362,12 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
   }, [actionError]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={panelRef} className="flex h-full min-h-0 flex-col">
       {/* 产物标签栏：最左「会话产出」按钮 hover 弹竖向列表（产物多/标签溢出
           时的完整入口），其右为文件标签（浏览器页签样式，横向滚动，点击
           切换、可关闭）。 */}
       <div className="flex h-9 shrink-0 items-stretch gap-0.5 border-b border-border/40 px-1 pt-1">
-        <div className="group relative flex items-stretch">
+        <div ref={listAnchorRef} className="group relative flex items-stretch">
           <button
             type="button"
             title={listLabel}
@@ -367,11 +385,13 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
           </button>
           {listHovered && (
             <div
-              className="absolute left-0 top-full z-20 w-60 rounded-lg border border-border/70 bg-popover/95 p-1 shadow-lg backdrop-blur"
+              data-artifact-list
+              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-border/70 bg-popover/95 p-1 shadow-lg backdrop-blur"
+              style={listMaxHeight === undefined ? undefined : { maxHeight: listMaxHeight }}
               onMouseEnter={() => setListHovered(true)}
               onMouseLeave={() => setListHovered(false)}
             >
-              <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+              <div className="shrink-0 px-2 py-1 text-[10px] font-medium text-muted-foreground">
                 {listLabel}
               </div>
               {candidates.length === 0 ? (
@@ -379,37 +399,39 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                   {emptyText}
                 </div>
               ) : (
-                candidates.map(({ file, source }) => {
-                  const name = file.split("/").pop() || (file.startsWith("http") ? file.replace(/^https?:\/\//, "").split("/")[0] : file);
-                  const active = file === current;
-                  return (
-                    <button
-                      key={file}
-                      type="button"
-                      title={file}
-                    onClick={() => {
-                      setPreviewFile(file, ownerKey);
-                      setListHovered(false);
-                    }}
-                      className={cn(
-                        "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors",
-                        active
-                          ? "bg-primary/15 font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                      )}
-                    >
-                      <File className="h-3 w-3 shrink-0 opacity-60" />
-                      <span className="min-w-0 flex-1 truncate">
-                        {name}
-                        {source ? (
-                          <span className="ml-1 text-[9px] font-normal text-muted-foreground/60">
-                            {source}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })
+                <div data-artifact-list-scroll className="mt-1 min-h-0 overflow-y-auto overscroll-contain">
+                  {candidates.map(({ file, source }) => {
+                    const name = file.split("/").pop() || (file.startsWith("http") ? file.replace(/^https?:\/\//, "").split("/")[0] : file);
+                    const active = file === current;
+                    return (
+                      <button
+                        key={file}
+                        type="button"
+                        title={file}
+                        onClick={() => {
+                          setPreviewFile(file, ownerKey);
+                          setListHovered(false);
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors",
+                          active
+                            ? "bg-primary/15 font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                        )}
+                      >
+                        <File className="h-3 w-3 shrink-0 opacity-60" />
+                        <span className="min-w-0 flex-1 truncate">
+                          {name}
+                          {source ? (
+                            <span className="ml-1 text-[9px] font-normal text-muted-foreground/60">
+                              {source}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}
