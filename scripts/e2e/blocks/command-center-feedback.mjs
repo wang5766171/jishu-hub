@@ -650,7 +650,7 @@ export const commandCenterFeedbackCases = [
     name: "选的执行模型定格到任务上：建完任务后在聊天页换掉全局激活模型，这个任务的步骤照旧用建任务时选的那个",
     feature: "执行模型定格（公司实测反馈轮第 3 / 4 / 7 条，CC-I2）",
     steps: "新建任务（不勾自动执行；执行者的「模型」选一项记下）→ 任务停在待确认方案 → 到聊天页的新对话里把模型换成另一项（全局激活模型）→ 回指挥台点「开始执行」→ 等任务完成 → 看详情、步骤卡、步骤会话里实际用的模型 → 把聊天页的模型换回去",
-    expect: "全局激活模型确实换了；详情里执行者一行 = 建任务时选的模型；每张步骤卡写「执行：执行者 · 模型」= 选的那个；步骤会话里每条助手回复用的模型 = 选的那个（读会话文件），没有切到后来换的那个；任务完成；最后全局激活模型调回",
+    expect: "全局激活模型确实换了；详情里执行者一行 = 建任务时选的模型；步骤卡上不再各写一遍「执行：…」（用的就是定格的这一套，任务设置里已经有）；步骤会话里每条助手回复用的模型 = 选的那个（读会话文件），没有切到后来换的那个；任务完成；最后全局激活模型调回",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -727,12 +727,11 @@ export const commandCenterFeedbackCases = [
         stepFacts.push(`${step.title}：${used.join("、") || "（没读到）"}`);
       }
 
-      // 界面：详情里执行者那一行、每张步骤卡的「执行：…」。
+      // 界面：详情里执行者那一行写着定格的模型；步骤卡上用的就是这一套，不再各写一遍「执行：…」（用户 2026-12-04：
+      // 「很多重复信息显示…不要重复显示」——只有某一步实际用的和任务定格的不一样时才有那一行）。
       await selectTask(ctx, task.id);
       await expect(taskDetail(ctx, task.id).locator("[data-task-executor-model]"), { timeout: 15000 }).toContainText(frozenLabel);
-      const cards = taskDetail(ctx, task.id).locator("[data-step-model]");
-      await expect(cards.first(), { timeout: 15000 }).toContainText(frozenLabel);
-      await expect(cards).toHaveCount(end.detail.steps.length, { timeout: 15000 });
+      await expect(taskDetail(ctx, task.id).locator("[data-step-model]"), { timeout: 15000 }).toHaveCount(0);
       await ctx.shot("FB9-任务完成后详情与步骤卡上的执行模型");
 
       // 还原：聊天页的模型换回去。
@@ -1209,10 +1208,10 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-14",
-    name: "产物在看板上：任务做完后，步骤区下面按批次 / 步骤列出它写过的文件，点一个右边浮出预览；打开文件夹不报错",
+    name: "产物在看板上：任务做完后，步骤区下面按批次 / 步骤列出它写过的文件，点一个在右侧栏里用会话页的产物中心打开；打开文件夹不报错",
     feature: "产物区块（公司实测反馈轮第 13 条 + 装包后第二轮反馈「产物合并进看板tab」）",
-    steps: "经界面建一个两步的任务（各写一个文件，全托管、自动执行）→ 等任务完成 → 在看板上找「产物」→ 点第二个文件 → 看预览 → 关掉 → 点「打开文件夹」",
-    expect: "看板步骤区下面有「产物 N 个文件」，按「第 1 批 → 步骤 → 文件」列出两个文件（相对路径）；点文件右边浮出预览栏并显示内容；能关掉；点「打开文件夹」页面上没有报错",
+    steps: "经界面建一个两步的任务（各写一个文件，全托管、自动执行）→ 等任务完成 → 在看板上找「产物」→ 点第二个文件 → 右侧栏里开了产物中心并显示内容 → 更多 → 打开文件夹 → 关掉最后一个标签",
+    expect: "看板步骤区下面有「产物 N 个文件」，按「第 1 批 → 步骤 → 文件」列出两个文件（相对路径）；点文件 = 右侧栏里打开会话页那一个产物中心（公共外壳、标题「产物中心」），显示这个文件的内容；指挥台自己那套预览抽屉没有了；关掉最后一个标签右侧栏收起；点「打开文件夹」页面上没有报错",
     needs: "model",
     timeoutMs: 900000,
     restore: ccRestore,
@@ -1246,18 +1245,21 @@ export const commandCenterFeedbackCases = [
       });
       if (order !== true) throw new Error("产物区没有排在步骤区后面");
       await ctx.shot("FB14-看板上的产物");
-      // 点第二个文件：右边浮出预览。
+      // 点第二个文件：右侧栏里打开的是会话页的产物中心（用户 2026-12-04：「应该将会话的产物中心引进来进行使用，不要单独实现」）。
       await second.click();
-      const drawer = page.locator("[data-artifact-drawer]");
-      await expect(drawer).toBeVisible({ timeout: 8000 });
-      await expect(drawer).toContainText(`world ${tag}`, { timeout: 20000 });
-      await ctx.shot("FB14-预览");
-      // 打开文件夹（资源管理器本身自动化断言不了；这里只看页面没有报错）。
-      await drawer.getByRole("button", { name: "打开文件夹" }).click();
+      const center = rightShell(ctx, "session.artifacts");
+      await expect(center).toBeVisible({ timeout: 8000 });
+      await expect(center).toContainText(`world ${tag}`, { timeout: 20000 });
+      await expect(page.locator("[data-artifact-drawer]")).toHaveCount(0);
+      await ctx.shot("FB14-产物中心");
+      // 「更多」→ 打开文件夹（资源管理器本身自动化断言不了；这里只看页面没有报错）。
+      await center.getByRole("button", { name: "更多" }).click();
+      await center.getByRole("button", { name: "打开文件夹" }).click();
       await ctx.app.sleep(1500);
-      await expect(ccPage(ctx).locator('[role="alert"]')).toHaveCount(0);
-      await drawer.getByRole("button", { name: "关闭预览" }).click();
-      await expect(drawer).toHaveCount(0, { timeout: 8000 });
+      await expect(page.locator('[role="alert"]')).toHaveCount(0);
+      // 关掉最后一个标签 = 产物中心收起。
+      await center.locator('button[title="关闭标签"]').last().click();
+      await expect(center).toHaveCount(0, { timeout: 8000 });
       return {
         任务: task.id.slice(0, 8),
         步骤: end.detail.steps.map((s) => `${s.position}.${s.title}:${s.status}`),
@@ -1269,15 +1271,28 @@ export const commandCenterFeedbackCases = [
     id: "FB-15",
     name: "进入任务默认看板；看板上有「产物」区块（没有文件时一句空态）",
     feature: "任务条 / 看板（装包后第二轮反馈「进入任务默认进入看板tab，现在进入了产物tab」「产物合并进看板tab」）",
-    steps: "进指挥台选一个任务 → 看右栏是看板 → 任务条上没有「产物」→ 看板上「产物」区块有「N 个文件」→ 切到会话再换一个任务 → 回到看板",
-    expect: "一进来就是看板；任务条只有看板 / 会话；产物区块写着「N 个文件」，没有文件时是一句空态；换任务后回到看板",
+    steps: "进指挥台选一个有步骤的任务 → 看右栏是看板 → 任务条上没有「产物」→ 看板上「产物」区块有「N 个文件」→ 切到会话再换一个任务 → 回到看板",
+    expect: "一进来就是看板；任务条只有看板 / 会话；有步骤的任务产物区块写着「N 个文件」，没有文件时是一句空态（没有步骤的任务不画产物区块，不算）；换任务后回到看板",
     needs: "none",
+    // 判别线：进来不是看板 / 任务条上还有「产物」/ 有步骤的任务没有产物区块 / 区块里不写「N 个文件」/ 没有文件却不是空态 / 换任务后停在会话 —— 会红
+    //（档案里没有带步骤的任务、或不足两个任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
       const tasks = await listTasks(ctx);
       if (tasks.length < 2) ctx.skip("档案里不足两个任务，没法换");
-      await selectTask(ctx, tasks[0].id);
+      // 产物区块只对有步骤的任务画（按属性挑，不认「排第一的就是」：档案里排第一的可能是刚取消、还没分出步骤的任务）。
+      let withSteps = null;
+      for (const t of tasks) {
+        const d = await ctx.app.invoke("command_center_get_task", { taskId: t.id }).catch(() => null);
+        if (d && d.steps.length > 0) {
+          withSteps = t;
+          break;
+        }
+      }
+      if (!withSteps) ctx.skip("档案里没有带步骤的任务：没有画产物区块的看板");
+      const other = tasks.find((t) => t.id !== withSteps.id);
+      await selectTask(ctx, withSteps.id);
       const bar = page.locator("[data-task-bar]");
       await expect(bar).toBeVisible({ timeout: 10000 });
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
@@ -1300,9 +1315,9 @@ export const commandCenterFeedbackCases = [
       // 切到会话，再换一个任务：回到看板。
       await bar.getByRole("tab", { name: "会话" }).click();
       await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 8000 });
-      await selectTask(ctx, tasks[1].id);
+      await selectTask(ctx, other.id);
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 10000 });
-      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "看板", 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到看板" };
+      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "看板", 任务: withSteps.id.slice(0, 8), 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到看板" };
     },
   },
   {
@@ -1507,7 +1522,7 @@ export const commandCenterFeedbackCases = [
     name: "看板能力中心 → 日志中心开在右侧栏；切会话页签不丢、不重复画；回得去「需要你处理」（不需要模型）",
     feature: "看板 / 能力中心 / 右侧栏（装包后第三轮反馈·补充，CC-Q3 看板一侧）",
     steps: "进指挥台 → 选任务 → 看板右上角能力中心 → 点「开发日志中心」→ 看右侧栏 → 切到会话页签 → 切回看板 → 能力中心 → 点「需要你处理」",
-    expect: "清单里有 session.dev-log；点开后外壳 data-command-center-sidebar=\"session.dev-log\"、标题「开发日志中心」；会话页签里还是它且只有一个外壳；回看板还在；有待处理的事时按钮报数、清单第一张卡回到「需要你处理」",
+    expect: "清单里有 session.dev-log；点开后外壳 data-command-center-sidebar=\"session.dev-log\"、标题「开发日志中心」；会话页签里还是它且只有一个外壳；回看板还在；按钮上不报「还有几件要处理」（标题栏的任务条已经报了）、清单第一张卡回到「需要你处理」",
     needs: "none",
     // 判别线：清单里没有日志中心 / 点开不在右侧栏（另起悬浮窗）/ 切到会话页签后被收掉或画了两遍 / 回看板没了 /
     // 开了插件之后「需要你处理」回不去（按钮不报数、清单里没有那张卡）—— 会红。
@@ -1559,8 +1574,8 @@ export const commandCenterFeedbackCases = [
       // 回得去「需要你处理」
       let attentionBack = "不需要（这个任务没有要处理的事）";
       if (attentionTaskId === picked) {
-        const pending = page.locator("[data-board-hub-pending]");
-        await expect(pending).toBeVisible({ timeout: 6000 });
+        // 按钮上不报「还有几件要处理」：标题栏的任务条已经报了，同一件事不在一处以上重复（用户 2026-12-04）。
+        await expect(page.locator("[data-board-hub-pending]")).toHaveCount(0);
         // 按钮现在代表日志中心：第一下收起为胶囊，第二下弹清单
         if (await page.locator("[data-right-sidebar]").count()) await page.locator("[data-board-hub-button]").click();
         await page.locator("[data-board-hub-button]").click();
@@ -1570,7 +1585,7 @@ export const commandCenterFeedbackCases = [
         await entry.click();
         await expect(rightShell(ctx, "attention")).toBeVisible({ timeout: 8000 });
         await expect(page.locator("[data-board-hub-pending]")).toHaveCount(0, { timeout: 6000 });
-        attentionBack = "按钮报数 → 清单第一张卡 → 回到「需要你处理」，报数消失";
+        attentionBack = "按钮不报数 → 清单第一张卡 → 回到「需要你处理」";
       }
       if (bad.length) throw new Error(bad.join("；"));
       return { 任务: picked.slice(0, 8), 清单: entries, 看板标题: title1, 会话页签外壳: inChat.kinds, 回看板外壳: backBoard.kinds, 回到需要你处理: attentionBack };
@@ -1740,13 +1755,13 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-26",
-    name: "看板页和会话页同一副版式：看板内容列与会话列左右缘对齐，能力中心在同一个位置（不需要模型）",
+    name: "看板页和会话页同一副版式：看板内容列与会话列左右缘对齐；能力中心贴看板右上角（不需要模型）",
     feature: "看板 / 会话页签 / 布局（装包后第五轮反馈，CC-S1 / CC-S2）",
     steps: "进指挥台 → 选一个有分派者会话的任务 → 收起右侧栏 → 量看板内容列和能力中心按钮 → 任务条点「会话」→ 量会话列和能力中心按钮 → 对比 → 回看板",
-    expect: "看板内容列的左右缘 = 会话页签里会话列的左右缘（差不过 1 像素）；看板的能力中心按钮与会话页的能力中心按钮右缘相同、上下位置相同；能力中心不在任务详情的表头里",
+    expect: "看板内容列的左右缘 = 会话页签里会话列的左右缘（差不过 1 像素）；看板的能力中心贴主区右上角（右缘离主区右缘 8 像素上下）、与看板第一行的操作按钮中心对齐；能力中心不在任务详情的表头里",
     needs: "none",
     // 判别线：看板列另有一套限宽（比会话列窄 / 宽）/ 左右缘对不上 / 能力中心还在详情表头里（跟着内容列走）/
-    // 两页按钮的右缘或上下位置对不上 —— 会红。档案里没有带分派者会话的任务时如实跳过（会话页签量不了）。
+    // 能力中心没贴右上角、或和看板第一行的操作按钮没对齐 —— 会红。档案里没有带分派者会话的任务时如实跳过（会话页签量不了）。
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
@@ -1789,13 +1804,19 @@ export const commandCenterFeedbackCases = [
         if (!near(board.column.right, ref.right)) bad.push(`右缘：看板列 ${board.column.right}，会话列 ${ref.right}`);
       }
       if (board.hubInHeader) bad.push("看板的能力中心还在任务详情的表头里（跟着内容列走）");
+      // 能力中心贴主区右上角（用户 2026-12-04：「任务指挥台的能力中心位置没有贴右上角」；此前按「和会话页相同的位置」
+      // 补了 44px 会话头的高度，结果比看板第一行低了一截）：右缘离主区右缘一个 right-2，中心高与看板第一行的操作按钮
+      //（重新分派 / 取消任务 / 删除任务）对齐。会话页的能力中心在 44px 的会话头下面，两边不再要求同高。
       let hub = "看板上没有能力中心按钮（没有支持看板的插件），这一半没量到";
-      if (board.hub && chat.hub) {
-        hub = `右缘 ${board.hub.right} / ${chat.hub.right}，中心高 ${board.hub.centerY} / ${chat.hub.centerY}`;
-        if (!near(board.hub.right, chat.hub.right)) bad.push(`能力中心右缘：看板 ${board.hub.right}，会话页 ${chat.hub.right}`);
-        if (!near(board.hub.centerY, chat.hub.centerY)) bad.push(`能力中心上下位置：看板 ${board.hub.centerY}，会话页 ${chat.hub.centerY}`);
-      } else if (board.hub && !chat.hub) {
-        bad.push("会话页里找不到能力中心按钮，量不了");
+      if (board.hub) {
+        const gap = Math.round((board.main.right - board.hub.right) * 100) / 100;
+        hub = `离主区右缘 ${gap} 像素，中心高 ${board.hub.centerY}` + (board.firstAction ? `，第一行操作按钮中心高 ${board.firstAction.centerY}` : "（这个任务第一行没有操作按钮）") + `；会话页的中心高 ${chat.hub ? chat.hub.centerY : "（没有）"}`;
+        if (gap < 6 || gap > 10) bad.push(`能力中心没有贴右上角：右缘离主区右缘 ${gap} 像素`);
+        if (board.firstAction) {
+          if (Math.abs(board.hub.centerY - board.firstAction.centerY) > 2) bad.push(`能力中心和看板第一行的操作按钮没对齐：${board.hub.centerY} / ${board.firstAction.centerY}`);
+        } else if (Math.abs(board.hub.top - board.main.top - 16) > 3) {
+          bad.push(`能力中心离主区顶边 ${Math.round(board.hub.top - board.main.top)} 像素（第一行没有操作按钮可比，应在 16 上下）`);
+        }
       }
       if (bad.length) throw new Error(bad.join("；"));
       return {
@@ -2012,6 +2033,8 @@ async function measureBoardColumn(ctx) {
         columnScrolled: inScrolledBox(column),
         hub: geoOf(document.querySelector("[data-board-hub-button]")),
         hubInHeader: document.querySelector('[data-task-view="board"] [data-board-hub]') !== null,
+        // 看板第一行的操作按钮（重新分派 / 取消任务；已结束的任务是删除任务）：能力中心和它中心对齐。
+        firstAction: geoOf(document.querySelector('[data-task-view="board"] [data-task-actions] button')),
       };
     },
     [geoOf.toString(), inScrolledBox.toString()],

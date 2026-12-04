@@ -56,7 +56,21 @@ async function must(ctx, cmd, args = {}) {
 }
 export const listTasks = (ctx) => must(ctx, "command_center_list_tasks");
 const getTask = (ctx, id) => must(ctx, "command_center_get_task", { taskId: id });
-const getSettings = (ctx) => must(ctx, "command_center_settings_get");
+// ── 指挥台的设置（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台这些可配置项都放到插件中心」）──
+// 在插件中心「任务指挥台」卡里：存的是插件配置（只存和默认不一样的键）；引擎每次用都现读。
+const CC_PLUGIN = "session.command-center";
+/** 卡的默认值（与前端 command-center-plugin.ts 的 configSchema 一致）。 */
+const CC_DEFAULTS = { stuckThresholdMinutes: 10, maxAutoHandles: 10, maxParallelSteps: 3, autoRunDefault: false, defaultTier: "full_auto", autoRetryAfterRestart: true, dispatchTimeoutSecs: 600 };
+/** 「任务指挥台」卡里已经存了的键（原样；没存过是空对象）。 */
+export const storedSettings = async (ctx) => (await must(ctx, "plugin_config_get_all"))?.[CC_PLUGIN] ?? {};
+/** 现在生效的设置 = 默认值 + 已存的。 */
+export const getSettings = async (ctx) => ({ ...CC_DEFAULTS, ...(await storedSettings(ctx)) });
+/** 两份已存的设置是不是同一回事（不看键的先后）。 */
+const sameSettings = (a, b) => {
+  const ka = Object.keys(a ?? {}).sort();
+  const kb = Object.keys(b ?? {}).sort();
+  return JSON.stringify(ka) === JSON.stringify(kb) && ka.every((k) => a[k] === b[k]);
+};
 export const timeline = (detail) => (detail?.events || []).map((e) => `${e.kind}: ${e.text}`).join(" | ").slice(0, 1600);
 const firstLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 220);
 /** 档位中文名 ↔ 取值。 */
@@ -76,7 +90,10 @@ export const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="$
 export const taskDetail = (ctx, id) => ccPage(ctx).locator(`main [data-task-id="${id}"]`);
 const stepCard = (ctx, stepId) => ccPage(ctx).locator(`li[data-step-id="${stepId}"]`);
 const attentionPanel = (ctx) => ccPage(ctx).locator('aside[aria-label="需要你处理"], aside[aria-label="Needs your attention"]');
-const settingsTrigger = (ctx) => ctx.page.locator('button[aria-label="指挥台设置"], button[aria-label="Command Center settings"]');
+/** 左栏的设置钮：点了直达插件中心「任务指挥台」卡的「设置」页（属性不随界面语言变）。 */
+const settingsTrigger = (ctx) => ccPage(ctx).locator('[data-sidebar-action="settings"]:visible');
+/** 看板右上角那一排里的设置钮（选中任务、详情读到了才画）。 */
+const boardSettingsTrigger = (ctx) => ccPage(ctx).locator("[data-board-settings-button]");
 /** 「分派方案」确认面板（任务停在「待确认方案」时出现）。 */
 const planPanel = (ctx, id) => ccPage(ctx).locator(`section[data-plan-confirm="${id}"]`);
 const runningActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="running"]');
@@ -200,11 +217,12 @@ export async function createTask(
   // 不让「上次选的」把执行者带到别的模型上。
   const executorPick = executorModel ?? (executorAgent === dispatcherAgent && model ? model.value : null);
   if (executorPick) await pickOption(ctx, "executor", "model", executorPick);
-  if (autoRun) {
+  // 「自动执行」默认勾不勾取「任务指挥台」卡的设置（一页纸批注第 5 条）：这里一律弄成用例要的样子。
+  {
     const box = ccPage(ctx).locator("input[data-create-auto-run]");
-    await expect(box).not.toBeChecked();
-    await box.check();
-    await expect(box).toBeChecked();
+    if (autoRun && !(await box.isChecked())) await box.check();
+    if (!autoRun && (await box.isChecked())) await box.uncheck();
+    await expect(box).toBeChecked({ checked: Boolean(autoRun) });
   }
   await ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ }).click();
   await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 20000 });
@@ -331,11 +349,11 @@ export async function ccRestore(ctx) {
     const orig = ctx.state.ccSettings;
     delete ctx.state.ccSettings;
     try {
-      const now = await getSettings(ctx);
-      if (now.stuck_threshold_secs !== orig.stuck_threshold_secs || now.max_parallel_steps !== orig.max_parallel_steps) {
-        await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps });
-        notes.push("指挥台设置已调回");
-      }
+      // 调回 = 把运行前存着的那份原样写回去（空对象 = 全是默认值），再读一遍核对。
+      await ctx.app.invoke("plugin_config_set", { pluginId: CC_PLUGIN, values: orig });
+      const now = await storedSettings(ctx);
+      if (!sameSettings(now, orig)) throw new Error(`读回的是 ${JSON.stringify(now)}，应为 ${JSON.stringify(orig)}`);
+      notes.push("指挥台设置已调回");
     } catch (e) {
       bad.push(`指挥台设置没调回：${firstLine(e)}`);
     }
@@ -371,29 +389,55 @@ export async function ccRestore(ctx) {
   return { 还原: notes.join("；") || "任务都已删除，没有要还原的" };
 }
 
-// ── 设置 ──
-async function openSettings(ctx) {
+// ── 设置：插件中心「任务指挥台」卡的「设置」页签（v0.10.0 一页纸批注第 5 条）──
+/**
+ * 打开指挥台的设置 = 插件中心「任务指挥台」卡的「设置」页签。默认走左栏的设置钮（没选任务时也在）；
+ * 给 `fromBoard` 走看板右上角那一排里的设置钮（选中任务、详情读到了才画）。返回详情弹窗。
+ */
+export async function openSettings(ctx, { fromBoard = false } = {}) {
   await openCommand(ctx);
-  await settingsTrigger(ctx).click();
-  const pop = ctx.page.locator('[data-slot="popover-content"]').filter({ hasText: /指挥台设置|Command Center settings/ });
-  await expect(pop).toBeVisible({ timeout: 6000 });
-  return pop;
+  const trigger = fromBoard ? boardSettingsTrigger(ctx) : settingsTrigger(ctx);
+  await expect(trigger, { timeout: 8000 }).toBeVisible();
+  await trigger.click();
+  const modal = ctx.page
+    .locator('[role="dialog"][aria-modal="true"]')
+    .filter({ has: ctx.page.locator('[data-config-field="stuckThresholdMinutes"]') });
+  await expect(modal).toBeVisible({ timeout: 8000 });
+  return modal;
 }
-/** 经设置浮层保存（stuck 按分钟、parallel 步数）。方案确认门按任务记（v0.10.0 公司实测反馈轮第 1 条），浮层里不再有它。 */
-async function setSettings(ctx, { stuck, parallel }) {
-  const pop = await openSettings(ctx);
-  await expect(pop.locator("#command-center-settings-stuck")).not.toHaveValue("", { timeout: 8000 }); // 等已存的设置填进输入框
-  if (stuck != null) await pop.locator("#command-center-settings-stuck").fill(String(stuck));
-  if (parallel != null) await pop.locator("#command-center-settings-parallel").fill(String(parallel));
-  await pop.getByRole("button", { name: /^(保存|Save)$/ }).click();
-  await expect(pop).toContainText(/已保存|Saved/, { timeout: 8000 });
+/**
+ * 在插件详情弹窗里点「保存」，等它真的保存完，再按 Esc 关掉弹窗、核对已经不在了。
+ * 「保存」钮一按下去就是禁用的（保存期间禁用），只看禁用会在保存还没结束时就去关弹窗——
+ * 那时表单还算「有未保存修改」，Esc 按设计关不掉。所以：禁用 → 转圈结束 → 「取消」也禁用
+ *（= 没有未保存的修改）→ Esc → 弹窗不在。
+ */
+export async function saveCardAndClose(ctx, modal) {
+  const save = modal.getByRole("button", { name: /^(保存|Save)$/ });
+  await save.click();
+  await expect(save, { timeout: 8000 }).toBeDisabled();
+  await expect(save.locator(".animate-spin"), { timeout: 8000 }).toHaveCount(0);
+  await expect(modal.getByRole("button", { name: /^(取消|Cancel)$/ }), { timeout: 8000 }).toBeDisabled();
   await ctx.page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0, { timeout: 5000 });
+}
+/**
+ * 经「任务指挥台」卡保存（stuck 按分钟、parallel 步数；不给的不动）。运行前存着的记进 ctx.state.ccSettings，
+ * ccRestore 原样调回。保存后读回生效的设置。
+ */
+export async function setCommandCenterSettings(ctx, { stuck, parallel } = {}) {
+  await saveSettingsForRestore(ctx);
+  const modal = await openSettings(ctx);
+  const box = (key) => modal.locator(`[data-config-field="${key}"] input`);
+  await expect(box("stuckThresholdMinutes"), { timeout: 8000 }).not.toHaveValue(""); // 等已存的值填进输入框
+  if (stuck != null) await box("stuckThresholdMinutes").fill(String(stuck));
+  if (parallel != null) await box("maxParallelSteps").fill(String(parallel));
+  await saveCardAndClose(ctx, modal);
   return getSettings(ctx);
 }
+const setSettings = setCommandCenterSettings;
 async function saveSettingsForRestore(ctx) {
-  const s = await getSettings(ctx);
-  ctx.state.ccSettings ??= { stuck_threshold_secs: s.stuck_threshold_secs, max_parallel_steps: s.max_parallel_steps };
-  return s;
+  ctx.state.ccSettings ??= await storedSettings(ctx);
+  return getSettings(ctx);
 }
 
 // ── 一次性项目（真实命令登记，要模型） ──
@@ -672,12 +716,14 @@ async function walkEnglish(ctx) {
   await grab(ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }), "取消");
   await ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 8000 });
-  const pop = await openSettings(ctx);
-  await grab(pop.getByRole("heading", { name: "Command Center settings", exact: true }), "设置");
-  await grab(pop.getByText("Possibly-stuck threshold", { exact: true }), "阈值");
-  await grab(pop.getByText("Parallel limit", { exact: true }), "并行");
-  await grab(pop.getByText("Confirm the dispatch plan before tasks start", { exact: true }), "方案确认门");
-  await grab(pop.getByRole("button", { name: "Save", exact: true }), "保存");
+  // 设置在插件中心「任务指挥台」卡的「设置」页签里（一页纸批注第 5 条）：从指挥台的设置钮直达。
+  const card = await openSettings(ctx);
+  await grab(card.getByText("Implementation config", { exact: true }), "设置");
+  await grab(card.getByText("Scheduling and watching", { exact: true }), "调度与看护");
+  await grab(card.getByText("How long without progress counts as “possibly stuck”", { exact: true }), "卡住时间");
+  await grab(card.getByText("Automatic handling attempts", { exact: true }), "自动处置次数");
+  await grab(card.getByText("Defaults for new tasks", { exact: true }), "新建任务的默认值");
+  await grab(card.getByRole("button", { name: "Save", exact: true }), "保存");
   await page.keyboard.press("Escape");
   // 刚重新进过指挥台时列表可能还在读取：等它读完再截，免得截到占位块。
   await expect(taskNav(ctx).locator("[data-task-list-loading]")).toHaveCount(0, { timeout: 10000 });
@@ -768,7 +814,14 @@ export const commandCenterCases = [
       const active0 = await must(ctx, "get_active", { agentId });
       const executors = (await readPickerOptions(ctx, "executor", "agent")).map((o) => o.label);
       const projects = await ctx.app.invoke("command_center_projects").catch(() => null);
-      const chips = await ccPage(ctx).locator('[role="group"][aria-label="项目范围"] button').allTextContents();
+      const chipLocator = () => ccPage(ctx).locator('[role="group"][aria-label="项目范围"] button');
+      const chips = await chipLocator().allTextContents();
+      // 项目超过 6 个时默认只画前 6 个，点「展开全部」才是全部（装包后第六轮反馈，`06` §二十三）。
+      let chipsExpanded = null;
+      if (Array.isArray(projects) && projects.length > 6) {
+        await ccPage(ctx).getByRole("button", { name: /^展开全部/ }).click();
+        chipsExpanded = await chipLocator().allTextContents();
+      }
       await ctx.shot("CC2-新建任务表单");
       await ccPage(ctx).getByRole("button", { name: "取消", exact: true }).click();
       await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 8000 });
@@ -776,16 +829,17 @@ export const commandCenterCases = [
       if (JSON.stringify(shown) !== JSON.stringify(picker)) throw new Error(`分派模型下拉的候选与聊天模型选择器（get_model_picker_options）不同源：界面 ${JSON.stringify(shown)}，命令 ${JSON.stringify(picker)}`);
       if (!executors.length) throw new Error("执行者的「智能体」里没有选项");
       if (JSON.stringify(active0) !== JSON.stringify(active1)) throw new Error(`打开表单后聊天用的默认模型被改写了：${JSON.stringify(active0)} → ${JSON.stringify(active1)}`);
-      if (Array.isArray(projects) && chips.length !== projects.length) throw new Error(`「项目范围」胶囊 ${chips.length} 个，项目清单 ${projects.length} 个`);
+      if (Array.isArray(projects) && chips.length !== Math.min(projects.length, 6)) throw new Error(`「项目范围」胶囊 ${chips.length} 个，项目清单 ${projects.length} 个（超过 6 个时默认只画前 6 个）`);
+      if (chipsExpanded !== null && chipsExpanded.length !== projects.length) throw new Error(`点了「展开全部」后「项目范围」胶囊 ${chipsExpanded.length} 个，项目清单 ${projects.length} 个`);
       if (!Array.isArray(projects)) ctx.warn("读不到 command_center_projects：项目范围胶囊数没有对账");
-      return { 分派智能体: agentId, 模型候选数: shown.length, 执行智能体: executors, 项目范围胶囊: chips.length };
+      return { 分派智能体: agentId, 模型候选数: shown.length, 执行智能体: executors, 项目范围胶囊: chipsExpanded ?? chips.length };
     },
   },
   {
     id: "CC-3",
     name: "英文态与零代号",
     feature: "i18n（英文走查 + 界面不出现内部代号）",
-    steps: "切英文 → 走查指挥台全部区域（列表分组 / 详情或空态 / 分派方案面板 / 新建表单 / 设置浮层）→ 切回中文 → 中文态整页文字查内部代号",
+    steps: "切英文 → 走查指挥台全部区域（列表分组 / 详情或空态 / 分派方案面板 / 新建表单 / 插件中心「任务指挥台」卡的设置页）→ 切回中文 → 中文态整页文字查内部代号",
     expect: "全英文；界面文字不出现 pi / RPC / lease / hub_invoke 等内部代号（旧引擎的名称也在扫描之列，在脚本里由碎片拼出）",
     needs: "none",
     restore: (ctx) => restoreChinese(ctx),
@@ -958,38 +1012,35 @@ export const commandCenterCases = [
   {
     id: "CC-7",
     name: "设置",
-    feature: "指挥台设置（疑似卡住阈值 / 并行上限）",
-    steps: "读原设置 → 设置浮层：阈值改 1 分钟、并行上限改 2 → 保存 → 读回 → 输越界值（阈值 0 / 61、并行 9 / 0）→ 保存 → 看页面内提示与读回 → 调回原值",
-    expect: "即时落库；越界被拒；浮层里只有这两项（方案确认门按任务记，不在这里）",
+    feature: "指挥台设置 = 插件中心「任务指挥台」卡的配置面（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台这些可配置项都放到插件中心」）",
+    steps: "读原设置 → 打开卡：七项都在（卡住时间 / 自动处置次数 / 同时执行步骤数 / 自动执行默认勾选 / 默认审批方式 / 重启自动重试 / 等分派者时间）→ 卡住改 1 分钟、并行改 2 → 保存 → 读回 → 越界（卡住 61 / 0、并行 9 / 0）保存 → 读回是钳到范围内的值 → 调回原值",
+    expect: "卡里恰好这七项；保存即时落库（只存和默认不一样的键）；越界值落库前钳到范围内（卡住 1~60 分钟、并行 1~8）；卡里没有「方案确认门」这类按任务记的项；调回后读回 = 运行前",
     needs: "none",
     restore: ccRestore,
-    // 判别线：保存后读回的设置没变 / 越界值被写进了设置 / 越界时页面内没有提示或提示不止一条 / 浮层里又冒出「先确认分派方案」的开关 —— 会红
+    // 判别线：卡里的项和清单对不上 / 保存后读回没变 / 越界值原样进了设置 / 调回后读回的不是运行前那份 —— 会红
     run: async (ctx) => {
       const orig = await saveSettingsForRestore(ctx);
-      const pop0 = await openSettings(ctx);
-      await expect(pop0.getByRole("switch")).toHaveCount(0);
-      await expect(pop0.getByText(/先确认分派方案|Confirm the dispatch plan/)).toHaveCount(0);
+      const card0 = await openSettings(ctx);
+      const keys = await card0.locator("[data-config-field]").evaluateAll((els) => els.map((el) => el.getAttribute("data-config-field")));
+      const expected = ["stuckThresholdMinutes", "maxAutoHandles", "maxParallelSteps", "autoRunDefault", "defaultTier", "autoRetryAfterRestart", "dispatchTimeoutSecs"];
+      if (JSON.stringify(keys) !== JSON.stringify(expected)) throw new Error(`卡里的设置项不对：${JSON.stringify(keys)}`);
+      await expect(card0.getByText(/先确认分派方案|Confirm the dispatch plan/)).toHaveCount(0);
+      await ctx.shot("CC7-任务指挥台卡的设置");
       await ctx.page.keyboard.press("Escape");
+
       const saved = await setSettings(ctx, { stuck: 1, parallel: 2 });
-      if (saved.stuck_threshold_secs !== 60 || saved.max_parallel_steps !== 2) throw new Error(`设置没有落库：${JSON.stringify(saved)}`);
-      const pop = await openSettings(ctx);
-      const stuckBox = pop.locator("#command-center-settings-stuck");
-      const parallelBox = pop.locator("#command-center-settings-parallel");
-      for (const [field, bad, message] of [["#command-center-settings-stuck", "0", "1 到 60 分钟"], ["#command-center-settings-stuck", "61", "1 到 60 分钟"], ["#command-center-settings-parallel", "9", "1 到 8"], ["#command-center-settings-parallel", "0", "1 到 8"]]) {
-        await stuckBox.fill("1"); // 另一项先填回合法值：只让这一项越界
-        await parallelBox.fill("2");
-        await pop.locator(field).fill(bad);
-        await pop.getByRole("button", { name: "保存", exact: true }).click();
-        await expect(pop.getByRole("alert").filter({ hasText: message })).toBeVisible({ timeout: 5000 });
-        await expect(pop.getByRole("alert")).toHaveCount(1);
-      }
-      const rejected = await getSettings(ctx);
-      await ctx.shot("CC7-越界被拒");
-      await ctx.page.keyboard.press("Escape");
-      if (rejected.stuck_threshold_secs !== 60 || rejected.max_parallel_steps !== 2) throw new Error(`越界值被写进了设置：${JSON.stringify(rejected)}`);
-      await setSettings(ctx, { stuck: Math.max(1, Math.round(orig.stuck_threshold_secs / 60)), parallel: orig.max_parallel_steps });
-      delete ctx.state.ccSettings;
-      return { 原设置: orig, 保存后: saved, 越界: "全部被拒，设置不变", 确认门开关: "浮层里没有（按任务记）" };
+      if (saved.stuckThresholdMinutes !== 1 || saved.maxParallelSteps !== 2) throw new Error(`设置没有落库：${JSON.stringify(saved)}`);
+      const stored = await storedSettings(ctx);
+      if (stored.stuckThresholdMinutes !== 1 || stored.maxParallelSteps !== 2) throw new Error(`存下来的不是改过的两项：${JSON.stringify(stored)}`);
+
+      // 越界：这套通用表单在保存时把数钳到范围内（不弹提示），读回是钳过的值。
+      await setSettings(ctx, { stuck: 61, parallel: 9 });
+      const high = await getSettings(ctx);
+      await setSettings(ctx, { stuck: 0, parallel: 0 });
+      const low = await getSettings(ctx);
+      if (high.stuckThresholdMinutes !== 60 || high.maxParallelSteps !== 8) throw new Error(`越界值没有被钳到上限：${JSON.stringify(high)}`);
+      if (low.stuckThresholdMinutes !== 1 || low.maxParallelSteps !== 1) throw new Error(`越界值没有被钳到下限：${JSON.stringify(low)}`);
+      return { 原设置: orig, 卡里的项: keys, 保存后: saved, 越界: `上限 ${high.stuckThresholdMinutes} 分钟 / ${high.maxParallelSteps} 步，下限 ${low.stuckThresholdMinutes} 分钟 / ${low.maxParallelSteps} 步`, 确认门开关: "卡里没有（按任务记）" };
     },
   },
   {
@@ -1802,7 +1853,7 @@ export const commandCenterBatchCases = [
     name: "步骤按批次分组显示",
     feature: "详情·步骤区（任务批次）",
     steps: "选一个不在待确认方案、且有步骤的任务 → 看步骤区的批次分组",
-    expect: "每一组有「第 N 批」标题、状态徽标、步数；组里的步骤卡片数 = 档案里这一批的步骤数；第 2 批起标题行上有这一批的要求；默认都展开（用户原话：「应该有一个批次的概念，任务可以多个批次的安排」）",
+    expect: "每一组有「第 N 批」标题、步数；前面的批次带状态徽标、最新一批不带（任务状态在标题栏的任务条上）；组里的步骤卡片数 = 档案里这一批的步骤数；第 2 批起标题行上有这一批的要求；默认都展开（用户原话：「应该有一个批次的概念，任务可以多个批次的安排」）",
     needs: "none",
     // 判别线：没有分组 / 分组与档案的批次对不上 / 组里的卡片数与档案对不上 / 标题行缺状态徽标或步数 / 要求没显示 / 默认是收起的 —— 会红（没有这样的任务时如实跳过）
     run: async (ctx) => {
@@ -1825,7 +1876,12 @@ export const commandCenterBatchCases = [
         const cards = await batchGroup(ctx, no).locator("li[data-step-id]").count();
         if (cards !== want) throw new Error(`第 ${no} 批组里的步骤卡片有 ${cards} 张，档案里是 ${want} 步`);
         if (!new RegExp(`第 ${no} 批`).test(heading)) throw new Error(`第 ${no} 批的标题行里没有批次名：「${heading}」`);
-        if (batch && !heading.includes(TASK_STATUS_ZH[batch.status])) throw new Error(`第 ${no} 批的标题行里没有状态「${TASK_STATUS_ZH[batch.status]}」：「${heading}」`);
+        // 最新一批的状态和任务状态是同一个写点写出来的、永远一样：标题行上不再画徽标（标题栏的任务条已经报了——
+        // 用户 2026-12-04：「很多重复信息显示…不要重复显示」）；前面的批次是它们当时的状态，照画。
+        const badges = await toggle.locator('[data-slot="badge"]').count();
+        const isLatest = no === nos[nos.length - 1];
+        if (batch && isLatest && badges !== 0) throw new Error(`最新一批（第 ${no} 批）的标题行上不该再画状态徽标：「${heading}」`);
+        if (batch && !isLatest && (badges !== 1 || !heading.includes(TASK_STATUS_ZH[batch.status]))) throw new Error(`第 ${no} 批的标题行里没有状态「${TASK_STATUS_ZH[batch.status]}」：「${heading}」`);
         if (!heading.includes(`${want} 步`)) throw new Error(`第 ${no} 批的标题行里步数不对：「${heading}」`);
         if (batch?.instruction && !heading.includes(batch.instruction.trim().slice(0, 10))) throw new Error(`第 ${no} 批的标题行里没有这一批的要求：「${heading}」`);
         groups.push({ 批次: no, 步骤: cards, 状态: batch ? batch.status : "(没有批次记录)" });
@@ -1860,8 +1916,11 @@ export const commandCenterBatchCases = [
       const running = await findTask(ctx, (task, detail) => !SETTLED.includes(task.status) && detail.steps.length > 0);
       if (running) {
         await selectTask(ctx, running.task.id);
-        // 详情的根节点带着 data-task-id，和里面的内容同一次提交画出来（待确认方案的任务步骤区在「分派方案」面板里，不另有步骤区）。
-        await expect(taskDetail(ctx, running.task.id).locator("header")).toBeVisible({ timeout: 10000 });
+        // 看板的根节点带着 data-task-id / data-task-status，和里面的内容同一次提交画出来（待确认方案的任务步骤区在
+        //「分派方案」面板里，不另有步骤区；看板正文里不再有标题那一行，表头只在有任务级动作时才画）。
+        const board = ccPage(ctx).locator(`[data-task-id="${running.task.id}"][data-task-view="board"]`);
+        await expect(board).toBeVisible({ timeout: 10000 });
+        await expect(board).toHaveAttribute("data-task-status", running.task.status);
         await expect(addBatchBox(ctx)).toHaveCount(0);
         seen.未走完有步骤 = `${running.task.status}：没有`;
       } else seen.未走完有步骤 = "档案里没有这样的任务，没测到";
@@ -1945,7 +2004,10 @@ export const commandCenterBatchCases = [
         ctx.skip("档案里没有有步骤、不在待确认方案的任务：没有可以看批次标题的详情");
       }
       await selectTask(ctx, picked.task.id);
-      const heading = ((await batchToggle(ctx, 1).textContent()) || "").replace(/\s+/g, " ");
+      // 标题行 =「Batch 1」+（不是最新一批时）状态徽标 + 步数。徽标和步数都直接跟在标题后面，整行拼起来读不出
+      // 标题到哪里为止，所以标题单独读第一段文字，整行留给中文扫描。
+      const headingText = ((await batchToggle(ctx, 1).textContent()) || "").replace(/\s+/g, " ");
+      const heading = ((await batchToggle(ctx, 1).locator("span").first().textContent()) || "").replace(/\s+/g, " ").trim();
       const composer = {};
       const settled = await findTask(ctx, (task, detail) => SETTLED.includes(task.status) && detail.steps.length > 0);
       if (settled) {
@@ -1956,10 +2018,10 @@ export const commandCenterBatchCases = [
         composer.占位 = await addBatchInput(ctx).getAttribute("placeholder");
         await ctx.shot("CB5-英文态");
       } else composer.说明 = "档案里没有走完且有步骤的任务，输入框这一半没测到";
-      const text = `${heading} ${Object.values(composer).join(" ")}`;
+      const text = `${headingText} ${Object.values(composer).join(" ")}`;
       await restoreChinese(ctx);
       const cjk = [...new Set(text.replace(/\(没有批次记录\)/g, "").match(/[\u4e00-\u9fff]+/g) || [])];
-      if (!/Batch 1(?![0-9])/.test(heading)) throw new Error(`英文态下第 1 批的标题不是「Batch 1」：「${heading}」`);
+      if (heading !== "Batch 1") throw new Error(`英文态下第 1 批的标题不是「Batch 1」：「${heading}」（整行「${headingText}」）`);
       if (cjk.length) throw new Error(`英文态下批次相关的文案里还有中文：${JSON.stringify(cjk)}`);
       if (composer.按钮 && composer.按钮 !== "Plan") throw new Error(`英文态下按钮不是「Plan」：「${composer.按钮}」`);
       return { 批次标题: heading, ...composer };
@@ -3071,9 +3133,8 @@ export const commandCenterCleanupCases = [
       walk(root, 1);
       ctx.state.ccTasks = [...new Set([...(ctx.state.ccTasks || []), ...swept])];
       ctx.state.ccProjects = [...new Set([...(ctx.state.ccProjects || []), ...dirs.map((rel) => ({ name: path.basename(rel), dir: path.join(root, rel) }))])];
-      const settings = await getSettings(ctx);
-      // 本轮开始时的设置（只读核对过）：阈值 10 分钟、并行 3；用例没登记运行前值时按它调回
-      if (!ctx.state.ccSettings && (settings.stuck_threshold_secs !== 600 || settings.max_parallel_steps !== 3)) ctx.state.ccSettings = { stuck_threshold_secs: 600, max_parallel_steps: 3 };
+      // 本轮开始时的设置（只读核对过）：全是默认值；用例没登记运行前值、「任务指挥台」卡里却存着别的 → 调回默认（存空）
+      if (!ctx.state.ccSettings && Object.keys(await storedSettings(ctx)).length > 0) ctx.state.ccSettings = {};
       // 访问权限档位：本轮没登记运行前档位却停在了别的档 → 调回「完全访问」（可用环境变量 JISHU_E2E_ACCESS_HOME 指定用户原来的档）
       const homeAccess = process.env.JISHU_E2E_ACCESS_HOME || "完全访问";
       if (!ctx.state.accessRestore && (await ctx.app.accessMode()).label !== homeAccess) {

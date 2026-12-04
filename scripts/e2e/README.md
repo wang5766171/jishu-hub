@@ -26,6 +26,8 @@ node scripts/e2e/run.mjs --suite memory-live    # 记忆与指令体系·对话�
 node scripts/e2e/run.mjs --suite command        # 任务指挥台（v0.10.0 需求2）：入口 / 新建表单 / 英文态 / 档位 / 设置 / 侧边面板 / 档案库位置
 node scripts/e2e/run.mjs --suite command-live   # 任务指挥台·真实路径：每块建一个真实任务让模型执行；要模型与已构建的 jishu-cli（花模型用量，每块 10~25 分钟）
 node scripts/e2e/run.mjs --suite full           # 全量（smoke + conversation + market）
+node scripts/e2e/run.mjs --suite notes          # 一页纸批注·界面：看板设置钮直达插件中心「任务指挥台」卡、新建任务默认值跟卡走、同一件事不写两遍、看板点产物开会话页的产物中心（不需要模型）
+node scripts/e2e/run.mjs --suite notes-live --keep   # 一页纸批注·真实路径：重启后自动重试被打断的步骤（要模型；ON-6a 与 ON-6b 之间要重启开发实例）
 
 # 不连应用也能跑的自测（改了驱动库或打包守卫之后先跑这两条）
 node scripts/e2e/selftest-lib.mjs               # 驱动库：附着校验、等回合的审批三态、用例租约

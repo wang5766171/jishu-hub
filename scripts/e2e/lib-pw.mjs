@@ -511,7 +511,9 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
       const cancel = dlg.getByRole("button", { name: /^取消/ });
       // 没有取消钮的弹层（套装详情等）点关闭钮——模态开着时背景按钮点不到，后续用例会全部落空
       const close = dlg.getByRole("button", { name: /^(Close|关闭)$/ });
-      if (await cancel.isVisible().catch(() => false)) await cancel.click();
+      // 「取消」钮禁用着（比如插件详情里没有可放弃的修改）就当没有它：点关闭钮，或按 Esc
+      const cancelUsable = (await cancel.isVisible().catch(() => false)) && (await cancel.isEnabled().catch(() => false));
+      if (cancelUsable) await cancel.click();
       else if (await close.first().isVisible().catch(() => false)) await close.first().click();
       else {
         await page.keyboard.press("Escape").catch(() => {});

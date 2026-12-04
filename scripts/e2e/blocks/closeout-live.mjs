@@ -26,7 +26,7 @@ import {
   createDisposableProject, findSessionFilesById, listSessions, openManage, settleWorkspace, sidebarRows, twoStep,
 } from "./common-v0100.mjs";
 import {
-  ccPage, ccRestore, createTask, ENDED, entryButton, enterStepSession, openCommand, selectTask, taskDetail,
+  ccPage, ccRestore, createTask, ENDED, entryButton, enterStepSession, openCommand, selectTask, setCommandCenterSettings, taskDetail,
   timeline, waitTask,
 } from "./command-center.mjs";
 import { buildWindow, buildWindowVisible, closeBuildWindow, withWindow } from "./v0100-experience.mjs";
@@ -330,21 +330,8 @@ async function waitStepRunning(ctx, taskId, budgetMs = 600000) {
   return { detail, step: detail.steps.find((s) => s.status === "running" && s.session_id) ?? null };
 }
 
-/** 经指挥台设置浮层把「疑似卡住」阈值改成 minutes 分钟。运行前的设置记进 ctx.state.ccSettings，ccRestore 调回。 */
-async function setStuckMinutes(ctx, minutes) {
-  const { app, page } = ctx;
-  const now = await app.invoke("command_center_settings_get");
-  ctx.state.ccSettings ??= { stuck_threshold_secs: now.stuck_threshold_secs, max_parallel_steps: now.max_parallel_steps };
-  await openCommand(ctx);
-  await page.locator('button[aria-label="指挥台设置"], button[aria-label="Command Center settings"]').click();
-  const pop = page.locator('[data-slot="popover-content"]').filter({ hasText: /指挥台设置|Command Center settings/ });
-  await expect(pop).toBeVisible({ timeout: 6000 });
-  await expect(pop.locator("#command-center-settings-stuck")).not.toHaveValue("", { timeout: 8000 });
-  await pop.locator("#command-center-settings-stuck").fill(String(minutes));
-  await pop.getByRole("button", { name: /^(保存|Save)$/ }).click();
-  await expect(pop).toContainText(/已保存|Saved/, { timeout: 8000 });
-  await page.keyboard.press("Escape");
-}
+/** 经插件中心「任务指挥台」卡把「疑似卡住」阈值改成 minutes 分钟。运行前的设置记进 ctx.state.ccSettings，ccRestore 调回。 */
+const setStuckMinutes = (ctx, minutes) => setCommandCenterSettings(ctx, { stuck: minutes });
 
 /** 等执行者真的在往外吐内容：停止钮亮着，且流式气泡的文字比上一次采样长了一段。 */
 async function waitOutputFlowing(ctx, budgetMs) {

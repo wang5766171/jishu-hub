@@ -52,6 +52,7 @@ import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCas
 import { requirement5Cases, requirement6Cases, requirement7Cases, requirement7PackCases } from "./blocks/v0100-experience.mjs";
 import { closeoutCases, closeoutModelCases } from "./blocks/closeout.mjs";
 import { closeoutLiveCases } from "./blocks/closeout-live.mjs";
+import { notesCases } from "./blocks/notes.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -139,6 +140,16 @@ export const SUITES = {
     name: "收口批·真实路径",
     desc: "v0.10.0 收口批需要模型或改真实环境的用例：删会话立即停引擎、关内置扩展 → 重启仍关 → 再开恢复（D17-A，6a 与 6b 之间要重启开发实例；做完恢复）、生成中打断 ≥5 次（T2）、「打断并继续」（C4）、任务思考等级回归、托盘态任务推进、有任务时从托盘退出弹窗。SK-CG-3 要环境变量 JISHU_E2E_DEV_LOG 指向开发实例的日志",
     cases: [...closeoutLiveCases, ...closeoutModelCases],
+  },
+  notes: {
+    name: "一页纸批注·界面",
+    desc: "v0.10.0 收口批之后的一页纸批注与 2026-12-04 的三条界面反馈（都不需要模型；只用档案里现成的任务，没有的如实跳过）：ON-1 看板右上角的设置钮直达插件中心「任务指挥台」卡的设置页（七项）；ON-2 新建任务的默认值跟着那张卡走（分派者 / 执行者都是内置智能体，默认审批方式与「自动执行」默认勾选取卡里的设置；用例里改两次卡里的设置、收起又放回「上次建任务选的」）；ON-3 同一件事不写两遍（任务标题 / 需要你处理 / 批次状态 / 步骤的项目与执行者）；ON-4 看板上点产物 = 右侧栏里打开会话页那一个产物中心。指挥台的设置本身（CC-7）在 command 场景包里，能力中心贴右上角（FB-26）在 command-feedback 里",
+    cases: notesCases.filter((c) => c.needs !== "model"),
+  },
+  "notes-live": {
+    name: "一页纸批注·真实路径",
+    desc: "v0.10.0 一页纸批注需要模型的一条，分两半：ON-6a 建一个步骤要跑约 3 分钟长命令的任务，等到它正在执行就停（要模型和已构建的 jishu-cli，目标是一次性项目）；然后重启开发实例；ON-6b 核对那一步被自动重新执行、接着原来的会话把任务做完（要模型）。必须带 --keep 跑（不带的话 ON-6a 收尾会把任务取消删掉）",
+    cases: notesCases.filter((c) => c.needs === "model"),
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
