@@ -1478,11 +1478,11 @@ async fn spawn_resume_session_process(
 /// 被 on_finish 移除）以「进程条目存在」等价判定。查无进程（含 fork 重键后
 /// 的旧 id）视为不在进行中。
 ///
-/// 问的是「有没有界面跟得上的回合」，不只是「进程在不在跑」：引擎私下问主智能体
-/// （出方案 / 复核 / 处置）的那一轮，事件门整批扣下不发界面，前端接上也等不到结束
-/// （收口批评审 R-B P1-1：「会话」页签在这时打开会接上一条永远不结束的流，输入框成了
-/// 停止键，点停止中止的还是引擎那一轮）。判据与事件门同源
-/// （`commands::command_center::ui_followable_turn` → `is_engine_turn`）。
+/// 问的是「有没有界面跟得上的回合」，不只是「进程在不在跑」：引擎私下问主智能体的复核 / 处置
+/// 那一轮，事件门整批扣下不发界面，前端接上也等不到结束（收口批评审 R-B P1-1：「会话」页签在这时
+/// 打开会接上一条永远不结束的流，输入框成了停止键，点停止中止的还是引擎那一轮）。出方案的那一轮
+/// 发思考与工具，接得上（v0.10.0 装包后第七轮反馈第 2 条）。判据与事件门同源
+/// （`commands::command_center::ui_followable_turn` → `engine_turn_view`）。
 #[tauri::command]
 pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
     let chat_state = app.state::<Mutex<ChatState>>();

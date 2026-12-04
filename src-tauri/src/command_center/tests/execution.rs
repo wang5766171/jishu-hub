@@ -123,6 +123,124 @@ async fn resolve(h: &Harness, task_id: &str, pending_key: &str, native_id: &str)
     );
 }
 
+/// 出事那一串里「说了一半的话」之后的部分（v0.10.0 装包后第七轮反馈第 5 条，公司机实测）：执行者的
+/// 引擎中途被外部结束。运行时在出错收场时，会把手里的键（新会话就是临时键）原样再报一遍
+/// `SessionResolved`——那不是解析结果。步骤的会话号要还是真实号，之后重新发起才接得回原来的会话。
+fn engine_death_events(key: &str) -> Vec<TapEvent> {
+    vec![
+        TapEvent::SessionResolved {
+            native_id: key.to_string(),
+        },
+        TapEvent::Error {
+            message: format!("智能体引擎意外退出（会话 {key}），请查看日志后重试。"),
+            recoverable: false,
+        },
+        TapEvent::TurnComplete {
+            end: TurnEnd::Error,
+        },
+    ]
+}
+
+/// 让 `key` 这一会话按「引擎中途被结束」收场（`said` 是出事前说过的话），等到步骤标了失败、
+/// 后台任务跑完，返回失败后的步骤。
+async fn die_mid_run(h: &Harness, task_id: &str, key: &str, said: &str) -> Step {
+    let mut events = vec![text_event(said)];
+    events.extend(engine_death_events(key));
+    let count = events.len();
+    let passed = h.push(key, events);
+    assert_eq!(passed.len(), count, "事件照常放行给界面");
+    h.tick_now().await;
+    let failed = h
+        .wait_step_status(task_id, "干活", StepStatus::Failed)
+        .await;
+    h.settle().await;
+    failed
+}
+
+#[tokio::test]
+async fn an_engine_death_mid_run_keeps_the_real_session_on_the_step() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    resolve(&h, &task.id, &key, "native-1").await;
+
+    let failed = die_mid_run(&h, &task.id, &key, "改到一半").await;
+    assert_eq!(
+        failed.session_id.as_deref(),
+        Some("native-1"),
+        "临时键不能盖掉步骤的会话号"
+    );
+}
+
+/// 同一条的后半：重试一个有会话的步骤——发回原来的会话，并说清上一轮没做完、接着做。
+#[tokio::test]
+async fn retrying_a_step_with_a_session_resumes_it_and_says_so() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    resolve(&h, &task.id, &key, "native-1").await;
+    assert!(
+        !h.executor_sends()[0].message.contains("上一轮执行没有做完"),
+        "第一次发起（新会话）不带这句"
+    );
+
+    let failed = die_mid_run(&h, &task.id, &key, "改到一半").await;
+    h.svc.retry_step(&failed.id).await.expect("重试");
+    until(|| h.executor_sends().len() == 2).await;
+    let again = h.executor_sends().pop().expect("重新执行的消息");
+    assert_eq!(
+        again.session_id.as_deref(),
+        Some("native-1"),
+        "发回原来的会话，不开新会话"
+    );
+    assert!(again.pending_key.is_none());
+    assert!(
+        again
+            .message
+            .contains("上一轮执行没有做完就停了，这一轮是重新执行：接着这个会话做"),
+        "{}",
+        again.message
+    );
+}
+
+/// 步骤还没有会话号就出了事：重试照旧开新会话，不说「接着这个会话做」。
+#[tokio::test]
+async fn retrying_a_step_without_a_session_starts_a_fresh_one() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 会话号还没记下来就有产出地出错收场：失败，但步骤没有会话号。
+    let failed = die_mid_run(&h, &task.id, &key, "刚开始").await;
+    assert_eq!(failed.session_id, None);
+
+    h.svc.retry_step(&failed.id).await.expect("重试");
+    until(|| h.executor_sends().len() == 2).await;
+    let again = h.executor_sends().pop().expect("重新执行的消息");
+    assert_eq!(again.session_id, None, "没有会话可接：开新会话");
+    assert!(again.pending_key.is_some());
+    assert!(
+        !again.message.contains("接着这个会话做"),
+        "{}",
+        again.message
+    );
+}
+
+/// 修复之前出过事的任务：步骤的会话号已经被写成了临时键。重新发起时不能拿临时键去续会话。
+#[tokio::test]
+async fn a_pending_key_stored_as_the_session_is_not_resumed() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let failed = die_mid_run(&h, &task.id, &key, "刚开始").await;
+    let step_id = step.id.clone();
+    h.svc
+        .db(move |s| s.set_step_session(&step_id, "pending-already-broken"))
+        .await
+        .unwrap();
+
+    h.svc.retry_step(&failed.id).await.expect("重试");
+    until(|| h.executor_sends().len() == 2).await;
+    let again = h.executor_sends().pop().expect("重新执行的消息");
+    assert_eq!(again.session_id, None, "临时键不是会话：开新会话");
+    assert!(again.pending_key.is_some());
+}
+
 #[tokio::test]
 async fn blocked_verdict_parks_the_step_for_a_human() {
     let h = Harness::new();

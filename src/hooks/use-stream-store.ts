@@ -114,6 +114,10 @@ export interface SessionStreamState {
    *  线到达时记下，终态标题（已压缩/已取消/失败）到达时清零；界面据此显示
    *  已用时间。不在压缩中为 null。 */
   compactionStartedAt: number | null;
+  /** v0.10.0 需求2 装包后第七轮反馈第 2 条：只在直播期间存在的分隔线（出方案轮次开头的「正在出方案…」）。
+   *  单独记、不进 `content`：`content` 的下标被 `steerSplits` / `interactionSplits` 引用着，多一块全偏一位
+   *  （人在出方案时补一句话，提交顺序就反了）。直播区画它，流一撤就没；回合提交时自然不留。 */
+  liveDivider: { phase: string; title: string } | null;
   /** v0.9.5 需求2 测试期修复（会话 01a0ed19 实证）：回合令牌——每次 start()
    *  铸造新值（模块级递增），push 逐字段重建时透传。停止幂等的判别依据：
    *  abortLocalCommitRef 记录「已本地提交的回合令牌」，同令牌（同回合）
@@ -166,6 +170,7 @@ function emptyState(
     autoRetry: null,
     retryFailed: null,
     compactionStartedAt: null,
+    liveDivider: null,
     turnToken: nextTurnToken++,
     extensionCommand: options.extensionCommand === true,
     committedUserMessage: options.committedUserMessage === true,
@@ -365,8 +370,12 @@ class StreamStore {
    *
    * 流一建立就是「已连上、在等下一个事件」：不显示「正在赶来」（那是这里刚发出一句话、等智能体
    * 连上时的说法）；用户消息早已落盘，回合结束时不重复提交（同自动发送暂存消息起的流）。
+   *
+   * `divider`：接上的是出方案轮次时那条「正在出方案」分隔线的标题。后端只在头一批事件里发一次这条
+   * 分隔线，页面晚一步才挂上来就错过了；接流时问过后端（`getPlanTurnTitle`），是就补上——它和直播里
+   * 收到的是同一个字段，回合一结束一样没了（见 live-only-dividers.ts）。
    */
-  attachRunning(sid: string): void {
+  attachRunning(sid: string, divider?: { title: string }): void {
     this.start(sid, null, [], { committedUserMessage: true });
     const key = this.canonical(sid);
     const prev = this.sessions.get(key);
@@ -376,8 +385,9 @@ class StreamStore {
       promptAccepted: true,
       sessionResolved: true,
       hasReceivedEvent: true,
+      liveDivider: divider ? { phase: PLAN_TURN_DIVIDER_PHASE, title: divider.title } : prev.liveDivider,
     });
-    devLog("store", "接上进行中的回合（打开会话时问过后端）", { id: sid });
+    devLog("store", "接上进行中的回合（打开会话时问过后端）", { id: sid, planTurn: divider !== undefined });
     this.scheduleFlush();
   }
 
@@ -403,7 +413,7 @@ class StreamStore {
     const key = this.canonical(sid);
     const prev = this.sessions.get(key) ?? emptyState(key, null);
 
-    let { content, text, thinking, error, tools, resolvedId, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt } = prev;
+    let { content, text, thinking, error, tools, resolvedId, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt, liveDivider } = prev;
     let { hasReceivedEvent: hasEvent, sessionResolved } = prev;
     const pendingToolIds = prev.pendingToolIds;
     const { abortKey, isStreaming, turnToken } = prev;
@@ -607,6 +617,10 @@ class StreamStore {
         steerSplits = [...steerSplits, 0];
         steerTexts = [...steerTexts, data.content];
       }
+    } else if (data.kind === "phase_divider" && isLiveOnlyDividerPhase(data.phase)) {
+      // 只在直播期间存在的分隔线（「正在出方案…」）：记在直播提示上，不进 content（见
+      // live-only-dividers.ts——content 的下标被引导 / 交互插入点引用着）。同一条重复到达只留最新。
+      liveDivider = { phase: data.phase, title: data.title };
     } else if (data.kind === "phase_divider") {
       // Phase transition divider — push as a content block so it renders
       // inline in the message stream at the position it occurred. setStatus
@@ -711,6 +725,7 @@ class StreamStore {
       autoRetry,
       retryFailed,
       compactionStartedAt,
+      liveDivider,
       turnToken,
       extensionCommand: prev.extensionCommand,
       committedUserMessage: prev.committedUserMessage,
@@ -890,6 +905,7 @@ class StreamStore {
 }
 
 import { devLog } from "@/lib/dev-log";
+import { isLiveOnlyDividerPhase, PLAN_TURN_DIVIDER_PHASE } from "@/features/chat-core/live-only-dividers";
 import { computeRetriedSuccessFlags } from "@/lib/retry-flag";
 
 export const streamStore = new StreamStore();

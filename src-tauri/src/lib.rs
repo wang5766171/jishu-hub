@@ -242,15 +242,35 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // v0.9.3 测试期：jishu-hub:// scheme（通知点击跳回的协议激活接收端）。
         .plugin(tauri_plugin_deep_link::init())
-        // 注册日志后端：pi_rpc_runtime 等模块的 log::info!/warn! 才会真正输出。
-        // dev 模式（npm run tauri dev）打印到终端，release 模式写入日志文件，
-        // 便于排查 Pi RPC 会话卡死等运行时问题（此前 tauri_plugin_log 虽在依赖里
-        // 但未注册，导致所有 log 调用被静默丢弃）。
-        .plugin(
-            tauri_plugin_log::Builder::default()
+        // 注册日志后端：pi_rpc_runtime 等模块的 log::info!/warn! 才会真正输出（此前 tauri_plugin_log
+        // 虽在依赖里但未注册，导致所有 log 调用被静默丢弃）。插件的默认去向是终端 + 日志文件两处都写
+        //（开发模式和安装版一样）：文件在 <本地应用数据>/com.jishu-hub.app/logs/。
+        .plugin({
+            use tauri_plugin_log::{Target, TargetKind};
+            let log = tauri_plugin_log::Builder::default()
                 .level(log::LevelFilter::Info)
-                .build(),
-        )
+                // 插件的默认值是单个文件上限 40KB、超了就把整个文件删掉重写（KeepOne）：跑一会儿旧日志
+                // 就没了，出了事再来看只剩最近几分钟（v0.10.0 需求2 装包后第七轮反馈第 5 条）。改成
+                // 单文件 4MB、最多留 5 份旧的（转存时按时间改名）；启动时只往后接着写，不清空。
+                .max_file_size(4_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
+                // 时间用本机时区（插件默认是世界时）：和会话文件、界面上的时间对得上，不用再换算。
+                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal);
+            // 开发实例（debug 构建）和安装版可以同时开着，插件的转存是「改名正在写的文件 + 按时间删旧件」：
+            // 两个实例追加同一个文件，一个转存，另一个的句柄就跟着改名走、之后的日志写进归档件，再被
+            // 清理删掉——日志悄悄没了。各写各的文件（`Jishu Hub-dev.log`），从根上不共用。
+            // 排障备注（插件的两个既有行为）：转存时某个旧件被别的程序占着删不掉，这次写失败、缓冲不清，
+            // 文件日志就停了（内存随日志量涨）；启动时活动件已到上限、转存又失败，会从 build() 报出来、
+            // 应用起不来。日志突然停了或起不来，先看 logs 目录里有没有被占着的旧件。
+            #[cfg(debug_assertions)]
+            let log = log.targets([
+                Target::new(TargetKind::Stdout),
+                Target::new(TargetKind::LogDir {
+                    file_name: Some("Jishu Hub-dev".into()),
+                }),
+            ]);
+            log.build()
+        })
         // v0.10.0 需求7：关闭窗口一律先拦下，再按设置分流到「托盘 / 退出 / 弹窗问」
         //（逻辑在 window_lifecycle；系统关机 / 注销不经过这里，不拦）。
         .on_window_event(|window, event| {
@@ -295,6 +315,9 @@ pub fn run() {
             // v0.9.1 需求13 测试期：重试默认固化（pi 未配置原生回退 3 次，
             // hub 默认 10 需落盘触达；幂等——已有任何显式值不覆盖）。
             agent::jishu_self::config::ensure_default_retry_settings();
+            // v0.10.0 需求6 装包后反馈第 4 条：全局默认思考档位退役——设置文件里还留着旧值的，启动时
+            // 落盘剔掉（幂等；不靠别的保存顺手带走）。
+            agent::jishu_self::config::ensure_retired_keys_gone();
             // v0.9.0 需求2：[pi_extension] 声明插件的 entry 部署/回收（幂等）。
             agent::pi_deploy::ensure_pi_extension_deployments();
             // v0.9.5 需求5：自研 request_user_input 扩展下线（能力由 npm 包
@@ -477,6 +500,8 @@ pub fn run() {
             commands::config::set_models_config,
             commands::config::get_active,
             commands::config::set_active,
+            commands::config::get_model_thinking_levels,
+            commands::config::set_model_thinking_level,
             commands::config::list_backups,
             commands::config::restore_backup,
             dialog_commands::export_config_dialog,
@@ -719,6 +744,7 @@ pub fn run() {
             commands::command_center::command_center_projects,
             commands::command_center::command_center_agents,
             commands::command_center::command_center_create_task,
+            commands::command_center::command_center_start_task_from_conversation,
             commands::command_center::command_center_list_tasks,
             commands::command_center::command_center_get_task,
             commands::command_center::command_center_cancel_task,
@@ -733,6 +759,8 @@ pub fn run() {
             commands::command_center::command_center_interrupt_step,
             commands::command_center::command_center_advance_step,
             commands::command_center::command_center_lead_session,
+            // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
+            commands::command_center::command_center_plan_turn_title,
             commands::command_center::command_center_artifacts,
             commands::command_center::command_center_retry_step,
             commands::command_center::command_center_skip_step,

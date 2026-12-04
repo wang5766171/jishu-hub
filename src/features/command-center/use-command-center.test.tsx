@@ -68,6 +68,31 @@ describe("useCommandCenterState", () => {
     expect(result.current.detailLoading).toBe(false);
   });
 
+  it("VW-G4 点过「新建任务」、之后又点了一个任务：那个任务从清单里没了时，照常改选到最近的任务", async () => {
+    const { result } = renderHook(() => useCommandCenterState({}));
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-1"));
+    act(() => {
+      result.current.startFromConversation();
+    });
+    expect(result.current.selectedTaskId).toBeNull();
+    act(() => {
+      result.current.selectTask("task-1");
+    });
+    await waitForListener();
+
+    // 清单里只剩 task-2（task-1 在别处被删了）：变更事件到了，重查。
+    const installed = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "command_center_list_tasks") {
+        return [makeTask({ id: "task-2", title: "另一个任务" })];
+      }
+      return installed(cmd, args);
+    });
+    emit({});
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
+  });
+
   it("变更事件去抖后重查：短时间内连发三条只重查一次", async () => {
     const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-1" }));
     await waitFor(() => expect(result.current.detail?.task.id).toBe("task-1"));
@@ -214,6 +239,85 @@ describe("useCommandCenterState", () => {
     ]);
     expect(result.current.selectedTaskId).toBe("task-new");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
+  });
+
+  it("在会话里发起任务：走自己的命令（不是新建任务那条），入参形状相同，成功后选中新任务（§二十七 ST-G2）", async () => {
+    installBackend(invokeMock, {
+      tasks: [],
+      startFromConversation: (input) => makeTask({ id: "task-new", title: input.goal, goal: input.goal, status: "pending" }),
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+
+    const input = {
+      goal: "给登录页加验证码",
+      acceptance: null,
+      projectScope: [],
+      tier: "full_auto" as const,
+      dispatcherAgentId: "jishu-self",
+      dispatcherProvider: "zhipu",
+      dispatcherModel: "glm-5.3",
+      executorAgentId: "jishu-self",
+      executorProvider: null,
+      executorModel: null,
+      autoRun: false,
+    };
+    await act(async () => {
+      await result.current.startTaskFromConversation(input);
+    });
+
+    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([input]);
+    expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
+    expect(result.current.selectedTaskId).toBe("task-new");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
+  });
+
+  it("在会话里发起任务失败：原样抛出，不选中任何任务", async () => {
+    installBackend(invokeMock, { fail: { command_center_start_task_from_conversation: "所选的项目范围里没有可用的项目" } });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+
+    await expect(
+      result.current.startTaskFromConversation({
+        goal: "给登录页加验证码",
+        acceptance: null,
+        projectScope: [],
+        tier: "full_auto",
+        dispatcherAgentId: "jishu-self",
+        dispatcherProvider: null,
+        dispatcherModel: null,
+        executorAgentId: "jishu-self",
+        executorProvider: null,
+        executorModel: null,
+        autoRun: false,
+      }),
+    ).rejects.toBe("所选的项目范围里没有可用的项目");
+    expect(result.current.selectedTaskId).toBeNull();
+  });
+
+  it("左栏「新建任务」：什么都不选、落回会话页签；之后任务清单再刷新（任何动作后的重查）也不把最近的任务选回来（§二十七 ST-G9）", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()] });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    // 进来先落在最近有动静的那个任务上。
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-1"));
+
+    act(() => result.current.startFromConversation());
+    expect(result.current.selectedTaskId).toBeNull();
+    expect(result.current.creating).toBe(false);
+
+    // 一个动作后的重查（清单换了新的一份数组）：默认落点不抢。
+    await act(async () => {
+      await result.current.setTier("task-1", "full_auto");
+    });
+    expect(result.current.selectedTaskId).toBeNull();
+
+    // 从发起框进表单再取消：还是什么都不选。
+    act(() => result.current.startCreating());
+    expect(result.current.creating).toBe(true);
+    expect(result.current.selectedTaskId).toBeNull();
+    act(() => result.current.closeCreating());
+    expect(result.current.selectedTaskId).toBeNull();
   });
 });
 

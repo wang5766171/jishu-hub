@@ -32,6 +32,7 @@ use tokio::sync::oneshot;
 use super::engine::{new_pending_key, plain_error};
 use super::model::*;
 use super::service::CommandCenterService;
+use super::service::PendingDispatch;
 
 /// 装箱的异步结果：成功值或一句说明失败原因的话。
 pub type BoxFut<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -377,6 +378,12 @@ impl Tracked {
                 }
             }
             TapEvent::SessionResolved { native_id } => {
+                // 临时号不是解析结果。引擎出错退出时，运行时会把手里的键（新会话就是临时键）原样
+                // 再报一遍 `SessionResolved`（给会话页收尾用的）。这里要是当真，步骤的会话号就会被
+                // 临时键盖掉，之后重试 / 推进都接不回原来的会话（v0.10.0 装包后第七轮反馈第 5 条）。
+                if crate::agent::command_config::is_transient_session_id(native_id) {
+                    return TurnSignal::None;
+                }
                 if self.native_id.as_deref() != Some(native_id.as_str()) {
                     self.native_id = Some(native_id.clone());
                     return TurnSignal::Resolved(native_id.clone());
@@ -550,7 +557,14 @@ impl CommandCenterService {
         let remaining = || Duration::from_millis(deadline.saturating_sub(self.now()).max(0) as u64);
         let (tx, rx) = oneshot::channel();
         // 先挂上回传通道再发起：回音早于发起返回也不会丢。
-        self.lock_rt().pending_dispatch.insert(task.id.clone(), tx);
+        self.lock_rt().pending_dispatch.insert(
+            task.id.clone(),
+            PendingDispatch {
+                tx,
+                kind: kind.to_string(),
+                announced: false,
+            },
+        );
         let known = self
             .dispatcher_session(&task.id)
             .or_else(|| task.dispatcher_session_id.clone());

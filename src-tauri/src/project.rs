@@ -464,6 +464,31 @@ pub fn add_project(path: &str) -> Option<Project> {
     build_project_from_path(path)
 }
 
+/// 登记一个目录成项目，结果带回来（任务指挥台的自动登记用，v0.10.0 需求2 装包后第七轮反馈第 3 条）。
+/// 和 [`add_project`] 的差别：写登记簿失败了如实报错（那边是吞掉的——扫列表时登记不上，下次再扫
+/// 就是；这边登记不上，步骤就没有地方跑，不能报「已登记」）；`unhide` 为假时不取消隐藏——用户藏起来
+/// 的项目，不因为分派者写了它就在左栏冒出来（hide 尊重语义见 [`ensure_default_workspace`]）。
+/// 返回（这次是不是新写进登记簿，项目）。
+pub fn register_project(path: &str, unhide: bool) -> Result<(bool, Project), String> {
+    if !Path::new(path).is_dir() {
+        return Err("目录不存在".to_string());
+    }
+    let encoded = encode_project_path(path);
+    if unhide {
+        crate::hub::unhide_project(&encoded).map_err(|e| format!("没能取消隐藏：{e}"))?;
+    }
+    let same_path =
+        |listed: &String| listed == path || (cfg!(windows) && listed.eq_ignore_ascii_case(path));
+    let already_listed = crate::hub::load_manual_projects()
+        .map(|paths| paths.iter().any(same_path))
+        .unwrap_or(false);
+    if !already_listed {
+        crate::hub::add_manual_project(path).map_err(|e| format!("没能写项目登记簿：{e}"))?;
+    }
+    let project = build_project_from_path(path).ok_or_else(|| "目录读不出项目信息".to_string())?;
+    Ok((!already_listed, project))
+}
+
 // --- v0.9.7 需求5：默认工作空间（~\.jishu-hub\JishuProjects，Q10 已裁决） ---
 
 /// 默认工作空间根目录：hub_home()/JishuProjects（不新增第三个显式目录）。

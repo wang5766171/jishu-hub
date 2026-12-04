@@ -386,12 +386,13 @@ fn spawn_pi_rpc_session_inner(
                 &pending_session_id,
                 json!({ "error": enriched_err, "exitCode": exit_code, "heal": heal_json }),
             );
+            let killed_suffix = externally_terminated_suffix(&exit_code);
             let events = vec![
                 NormalizedEvent::SessionResolved {
                     session_id: pending_session_id.clone(),
                 },
                 NormalizedEvent::Error {
-                    message: format!("{}{}", err, heal_suffix),
+                    message: format!("{}{}{}", err, heal_suffix, killed_suffix),
                     recoverable: false,
                 },
                 NormalizedEvent::TurnComplete {
@@ -2601,6 +2602,19 @@ fn flush_buf(emit: &AcpEventEmit, session_id: &str, buf: &mut Vec<NormalizedEven
     }
     emit(buf, session_id);
     buf.clear();
+}
+
+/// 退出码 -1 的界面补充说明（v0.10.0 需求2 装包后第七轮反馈第 5 条）。Windows 上进程被外部结束时
+/// 多半报这个码（PowerShell 的 `Stop-Process`、别的程序的强制结束）。引擎本身也是 node 进程：有会话
+/// 执行了「结束所有 node 进程」的命令，所有会话的引擎会被一起结束。不说清楚，用户只看得到
+/// 「意外退出」，不知道是自己那条命令干的。其它退出码不给说明。
+pub(crate) fn externally_terminated_suffix(exit_code: &str) -> &'static str {
+    if exit_code == "-1" {
+        "\n引擎进程是被外部结束的（退出码 -1）。常见原因：有会话执行了结束电脑上所有 node 进程\
+的命令（比如 Stop-Process -Name node）——引擎本身也是 node 进程，会被一起结束。"
+    } else {
+        ""
+    }
 }
 
 /// stderr 诊断摘录（2026-11-27 公司连接中断修复 A）：头 + 尾各 1.5KB。

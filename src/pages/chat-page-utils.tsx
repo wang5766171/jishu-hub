@@ -25,7 +25,7 @@ export function TerminalIcon(props: React.SVGProps<SVGSVGElement>) {
 
 export function buildAssistantContentFromStreamState(state: SessionStreamState | null | undefined): ContentBlock[] {
   if (!state) return [];
-  if (state.content.length > 0) return [...state.content];
+  if (state.content.length > 0) return state.content;
 
   const assistantContent: ContentBlock[] = [];
   if (state.thinking) assistantContent.push({ type: "thinking", thinking: state.thinking });

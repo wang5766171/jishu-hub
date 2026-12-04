@@ -18,7 +18,7 @@
  * （产物列在步骤区下面——装包后第二轮反馈「产物合并进看板tab」）；会话 = 主智能体的会话，就是常规会话页
  * （`LeadConversation`：藏起左栏、看分派者那条会话；装包后第二轮反馈「直接用常规会话的对话页面就行」），
  * 原样铺满这一栏——不另起表头（2026-12-01 公司实测反馈「和常规会话页面一模一样」）。
- * 在顶部任务条上切换；进入一个任务默认落在看板。
+ * 在顶部任务条上切换；进入一个任务默认落在会话（v0.10.0 装包后第七轮反馈）。
  * 原来只读的「分派者对话」折叠列表被会话模式取代。
  *
  * 看板的内容列与常规会话页的会话列同一条宽度规则（装包后第五轮反馈，用户：「任务指挥台看板的页面，和会话
@@ -33,7 +33,7 @@
  * 输入框——写一句这一批要做什么，带着前面所有批次的结果再安排一轮。待确认方案时，
  * 面板里只放这一批（最新批次）的新步骤，前面批次的步骤照旧列在下面。
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -104,11 +104,6 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
 
   const viewMode = useViewMode();
   const detail = cc.detail;
-  // 进入一个任务默认落在看板（用户装包后第二轮反馈：「进入任务默认进入看板tab」）：换了任务就回看板。
-  const detailTaskId = detail?.task.id ?? null;
-  useEffect(() => {
-    setViewMode("board");
-  }, [detailTaskId]);
   if (!detail) return null;
   const { task, steps, events } = detail;
 

@@ -6,9 +6,13 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
+import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
+afterEach(() => resetCenterViewForTests());
 import { closePickers, openPicker, pickerTrigger, pickerValue } from "@/features/command-center/__fixtures__/picker-helpers";
 import type { BackendData } from "@/features/command-center/__fixtures__/mock-backend";
 import {
@@ -48,6 +52,7 @@ async function openSelected(task: TaskListItem, detail: TaskDetail, extra: Backe
   const props: PageProps = { onBack: vi.fn(), onOpenSession, focusTask: { taskId: task.id, key: 1 } };
   installBackend(invokeMock, { ...extra, tasks: [task], details: { [task.id]: detail } });
   const view = render(<CommandCenterPage {...props} />);
+  await showBoard();
   await screen.findByText("执行智能体");
   return { ...view, onOpenSession, props };
 }
@@ -529,6 +534,7 @@ describe("R4 列表分组与删除任务", () => {
       },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     await screen.findByText("执行智能体");
     const readsBefore = argsOf(invokeMock, "command_center_get_task").length;
 
@@ -538,11 +544,11 @@ describe("R4 列表分组与删除任务", () => {
     expect(argsOf(invokeMock, "command_center_delete_task")).toEqual([{ taskId: "task-1" }]);
 
     // 列表里没有了；改选了相邻的那个任务；被删的任务没有被再读一次。
-    // 详情页不再写任务标题（标题栏的任务条里有）：看看板落在了哪个任务上。
+    // 详情页不再写任务标题（标题栏的任务条里有）：看详情落在了哪个任务上（删完换了任务，页签回到会话）。
     await waitFor(() =>
-      expect(document.querySelector('[data-task-view="board"][data-task-id="task-2"]')).not.toBeNull(),
+      expect(document.querySelector('[data-task-view="chat"][data-task-id="task-2"]')).not.toBeNull(),
     );
-    expect(document.querySelector('[data-task-view="board"][data-task-id="task-3"]')).toBeNull();
+    expect(document.querySelector('[data-task-id="task-3"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "做完的" })).toBeNull();
     const laterReads = argsOf(invokeMock, "command_center_get_task").slice(readsBefore);
     expect(laterReads.some((args) => args?.taskId === "task-1")).toBe(false);
@@ -556,6 +562,7 @@ describe("R4 列表分组与删除任务", () => {
     const done = makeTask({ id: "task-1", title: "做完的", status: "done" });
     installBackend(invokeMock, { tasks: [done], details: { "task-1": detailOf(done, []) } });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     await screen.findByText("执行智能体");
     fireEvent.click(screen.getByRole("button", { name: "删除任务" }));
     fireEvent.click(screen.getByRole("button", { name: CONFIRM }));
@@ -577,6 +584,7 @@ describe("R4 列表分组与删除任务", () => {
       fail: { command_center_delete_task: "TASK_NOT_FINISHED:任务还没结束（现在是「进行中」），结束后才能删除" },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     await screen.findByText("执行智能体");
     fireEvent.click(screen.getByRole("button", { name: "删除任务" }));
     fireEvent.click(screen.getByRole("button", { name: CONFIRM }));
@@ -688,7 +696,7 @@ describe("S3 新建任务空目标提交只出一个告警", () => {
   it("空目标提交：恰好一个 role=alert", async () => {
     installBackend(invokeMock, { tasks: [] });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     const start = screen.getByRole("button", { name: "开始任务" });
     await waitFor(() => expect(start).not.toBeDisabled());
@@ -710,7 +718,7 @@ describe("S3 新建任务空目标提交只出一个告警", () => {
       cmd === "command_center_agents" ? new Promise((resolve) => { releaseAgents = resolve; }) : impl(cmd, args),
     );
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     const goal = await screen.findByRole("textbox", { name: "要做成什么" });
 
     // 候选清单没到：开始任务不可点（那时还判不了有没有可用的智能体）。
@@ -762,7 +770,7 @@ describe("S6 不可用的智能体", () => {
   it("两组选择器都列出全部智能体：不可用的是禁用项、原因写在选项里，不再另起说明行；默认选可用的", async () => {
     installBackend(invokeMock, { tasks: [], agents });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitAgents();
 
@@ -796,7 +804,7 @@ describe("S6 不可用的智能体", () => {
   it("一个可用的都没有：选择器里只有禁用项，提交被拦", async () => {
     installBackend(invokeMock, { tasks: [], agents: agents.filter((agent) => !agent.usable) });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitFor(() => expect(pickerTrigger("dispatcher", "agent")).not.toBeDisabled());
     // 点开只有两项，都是禁用的（没有可选的）。
@@ -827,7 +835,7 @@ describe("S8 项目的显示名", () => {
   it("新建表单的项目范围用显示名区分同名项目，完整路径在 title 里", async () => {
     installBackend(invokeMock, { tasks: [], projects });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     const one = await screen.findByRole("button", { name: "test（work）" });
     const two = screen.getByRole("button", { name: "test（demo）" });
     expect(one).toHaveAttribute("title", "D:\\work\\test");

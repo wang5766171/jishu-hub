@@ -352,12 +352,16 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 公司实测反馈轮装包后第二轮：右栏「会话」页签用常规会话页看分派者的会话。
       "command_center_lead_session",
       "command_center_list_tasks",
+      // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
+      "command_center_plan_turn_title",
       "command_center_projects",
       "command_center_replan_task",
       "command_center_retry_step",
       "command_center_set_tier",
       "command_center_skip_step",
       "command_center_start_task",
+      // v0.10.0 需求2 装包后第七轮反馈第 1 条：在会话里直接发起任务（默认值建任务，主智能体先对验收标准）。
+      "command_center_start_task_from_conversation",
       "command_center_step_for_session",
     ]);
   });
@@ -369,14 +373,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
     }
   });
 
-  /** api.ts 里某个命令的入参名（对象字面量的键；`{ taskId }` 简写也算）。 */
-  function apiArgs(name: string): string[] {
-    const at = commandCenterApiTs.indexOf(`"${name}"`);
-    if (at < 0) throw new Error(`api.ts 没有调用 ${name}`);
-    const rest = commandCenterApiTs.slice(at + name.length + 2);
-    const open = rest.match(/^\s*,\s*\{/);
-    if (!open) return [];
-    const body = rest.slice(open[0].length);
+  /** 对象字面量的键（`{ taskId }` 简写也算）；字面量到第一个 `}` 为止。 */
+  function literalFields(body: string): string[] {
     const end = body.indexOf("}");
     return body
       .slice(0, end)
@@ -384,6 +382,25 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       .map((item) => item.trim())
       .filter((item) => item !== "")
       .map((item) => item.split(":")[0].trim());
+  }
+
+  /** api.ts 里某个命令的入参名（对象字面量的键；`{ taskId }` 简写也算）。入参经同文件的一个
+   * 函数拼出来时（两个入口共用一份），读那个函数返回的对象字面量。 */
+  function apiArgs(name: string): string[] {
+    const at = commandCenterApiTs.indexOf(`"${name}"`);
+    if (at < 0) throw new Error(`api.ts 没有调用 ${name}`);
+    const rest = commandCenterApiTs.slice(at + name.length + 2);
+    const viaHelper = rest.match(/^\s*,\s*(\w+)\(\w+\)/);
+    if (viaHelper) {
+      const fn = new RegExp(`function ${viaHelper[1]}\\([^)]*\\)\\s*\\{\\s*return\\s*\\{([\\s\\S]*?)\\n\\s*\\};`).exec(
+        commandCenterApiTs,
+      );
+      if (!fn) throw new Error(`api.ts 里找不到入参构造函数 ${viaHelper[1]} 的返回对象`);
+      return literalFields(fn[1]);
+    }
+    const open = rest.match(/^\s*,\s*\{/);
+    if (!open) return [];
+    return literalFields(rest.slice(open[0].length));
   }
 
   /** Rust 命令的业务形参名（去掉框架注入的 app / cc），转成 camelCase。 */
@@ -417,5 +434,16 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
     };
     expect(tsConst("command-center-action-note.tsx", "ACTION_NOTE_LANGUAGE")).toBe(rustConst("ACTION_BLOCK_LANGUAGE"));
     expect(tsConst("command-center-plan-card.tsx", "PLAN_CARD_LANGUAGE")).toBe(rustConst("PLAN_CARD_LANGUAGE"));
+  });
+
+  // 装包后第七轮反馈第 2 条：出方案轮次开头那条「正在出方案」分隔线只在直播期间存在——后端发它用的阶段名、
+  // 前端提交回合时按它去掉，两边各是一个常量。任何一边改了字，它就会作为一条消息留在列表里。
+  it("出方案轮次开头的分隔线阶段名：后端常量与前端「只在直播期间留」的集合逐字一致（task_plan）", () => {
+    const talkRs = readFileSync(join(repoRoot, "src-tauri", "src", "command_center", "talk.rs"), "utf-8");
+    const tsSrc = readFileSync(join(repoRoot, "src", "features", "chat-core", "live-only-dividers.ts"), "utf-8");
+    const rust = /const PLAN_TURN_PHASE: &str = "([^"]+)"/.exec(talkRs);
+    const ts = /export const PLAN_TURN_DIVIDER_PHASE = "([^"]+)"/.exec(tsSrc);
+    if (!rust || !ts) throw new Error("找不到分隔线阶段名常量");
+    expect(ts![1]).toBe(rust![1]);
   });
 });

@@ -3,9 +3,12 @@
  * 受阻 / 失败——每件一张卡，答复与动作发对应命令。
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
+afterEach(() => resetCenterViewForTests());
 import { makeDetail, makeRequest, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import type { RequestRecord, TaskDetail } from "@/features/command-center/types";
 
@@ -70,6 +73,7 @@ async function openWithDetail(detail: TaskDetail, extra: BackendData = {}) {
     details: { "task-1": detail },
   });
   render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+  await showBoard();
   return screen.findByRole("complementary", { name: "需要你处理" });
 }
 

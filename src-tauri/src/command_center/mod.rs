@@ -74,7 +74,7 @@ pub use artifacts::StepToolCalls;
 pub use batches::*;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
-pub use service::{CommandCenterService, LeadTurnStarted};
+pub use service::{CommandCenterService, EngineTurnView, LeadTurnStarted};
 pub use store::Store;
 
 use std::collections::HashMap;
@@ -91,12 +91,232 @@ use prompts::PlannedStep;
 /// 出方案最多请分派者 3 次。
 pub(crate) const MAX_PLAN_TRIES: u32 = 3;
 
+/// 清单里有没有这个项目（按归一化路径比：斜杠、大小写不同也算同一个）。整个任务层只有这一份。
+pub(super) fn known_project(projects: &[KnownProject], path: &str) -> bool {
+    let wanted = normalize_path(path);
+    projects.iter().any(|p| normalize_path(&p.path) == wanted)
+}
+
+/// 时间线事件：方案用到的目录登记成了项目。接入层按这个名字通知界面重读项目列表（`commands/command_center.rs`），
+/// 名字只写在这一处。
+pub(crate) const PROJECT_REGISTERED_EVENT: &str = "project_registered";
+
+/// 分派者写的一个目录能不能当项目用：必须是完整路径、而且本机真实存在。能的话给出它的规范路径
+/// （斜杠 / 大小写和登记簿里的一致）与目录名。只读文件系统、不写任何东西——校验方案时拿它试。
+/// 会碰文件系统，放阻塞线程池。
+pub(crate) fn existing_dir(raw: &str) -> Option<KnownProject> {
+    let path = std::path::Path::new(raw);
+    if !path.is_absolute() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(path).ok().filter(|p| p.is_dir())?;
+    let canonical =
+        crate::os_adapter::file_reveal::strip_verbatim_prefix(&canonical.to_string_lossy());
+    let name = std::path::Path::new(&canonical)
+        .file_name()?
+        .to_string_lossy()
+        .into_owned();
+    Some(KnownProject {
+        path: canonical,
+        name,
+    })
+}
+
+/// 把分派者写的一个目录真正登记成项目（登记的是规范路径）。不是完整路径、不存在、不是目录 → `Ok(None)`；
+/// 登记簿写不进去 → `Err`（调用方不能当作登记成功）。不取消隐藏。会写文件，放阻塞线程池。
+pub(crate) fn register_existing_dir(raw: &str) -> Result<Option<RegisteredDir>, String> {
+    let Some(entry) = existing_dir(raw) else {
+        return Ok(None);
+    };
+    crate::project::register_project(&entry.path, false)
+        .map_err(|e| format!("「{}」{e}", entry.name))?;
+    let hidden = crate::project::encode_project_path(&entry.path);
+    Ok(Some(RegisteredDir {
+        hidden: crate::hub::is_project_hidden(&hidden).unwrap_or(false),
+        entry,
+    }))
+}
+
+/// 登记下来的目录，和它在不在用户的隐藏清单里。
+#[derive(Debug)]
+pub(crate) struct RegisteredDir {
+    pub entry: KnownProject,
+    pub hidden: bool,
+}
+
 // ── 请分派者做事 ────────────────────────────────────────────────────────
 
 impl CommandCenterService {
+    /// 校验方案之前：方案里写了清单外的目录、任务没限定项目范围、而且那是本机真实存在的目录 → 先只在
+    /// **内存里的这份清单**上认它（规范路径 + 目录名），让方案过得了校验。这时什么都不登记：方案可能
+    /// 因为别的原因过不了、三次都没过、或任务在等方案时被取消——方案没被采用，就不动用户的登记簿。
+    /// 真正登记在方案落地之前（[`Self::register_new_projects`]）。
+    ///
+    /// （v0.10.0 装包后第七轮反馈第 3 条，用户裁决：「自动登记」——公司实测里为了用新目录，只能在每一步
+    /// 指令里写绝对路径。）限定了范围的任务不认清单外的目录（范围是用户划的线）；不是完整路径、或目录
+    /// 不存在 → 不认，照旧由方案校验打回。
+    async fn admit_new_projects(
+        &self,
+        task: &Task,
+        doc: &prompts::PlanDoc,
+        projects: &mut Vec<KnownProject>,
+    ) {
+        if !task.project_scope.is_empty() {
+            return;
+        }
+        for step in &doc.steps {
+            let raw = step.project.trim().to_string();
+            if raw.is_empty() || known_project(projects, &raw) {
+                continue;
+            }
+            let Ok(Some(entry)) = tokio::task::spawn_blocking(move || existing_dir(&raw)).await
+            else {
+                continue;
+            };
+            // 目录是真的，只是分派者的写法和清单里已有的差个大小写 / 斜杠。
+            if known_project(projects, &entry.path) {
+                continue;
+            }
+            projects.push(entry);
+        }
+    }
+
+    /// 方案过了校验、就要落地：把它用到的、任务清单里没有的目录真正登记成项目。登记不成（登记簿写不
+    /// 进去）就报错，这一版方案不落地——不能时间线写着「已登记」、重启后项目列表里却没有它。
+    /// 用户隐藏过的项目不取消隐藏：任务照常在它里面执行，左栏里不显示，时间线里写明。
+    /// 返回要记进任务可用项目清单的条目（之后的重新分派、安排下一批也认得）；没有要登记的就原样返回。
+    async fn register_new_projects(
+        &self,
+        task: &Task,
+        doc: &prompts::PlanDoc,
+        listed: &[KnownProject],
+    ) -> Result<Vec<KnownProject>, String> {
+        if !task.project_scope.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut wanted: Vec<String> = Vec::new();
+        for step in &doc.steps {
+            let raw = step.project.trim();
+            if !raw.is_empty() && !known_project(listed, raw) && !wanted.iter().any(|w| w == raw) {
+                wanted.push(raw.to_string());
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut fresh: Vec<KnownProject> = Vec::new();
+        let mut kept_hidden: Vec<String> = Vec::new();
+        for raw in wanted {
+            // 目录不存在 / 不是完整路径：校验那一关就过不了，走不到这里；真走到这里就当登记不成。
+            let missing = format!("「{}」不是本机存在的目录", raw.trim());
+            let registered = tokio::task::spawn_blocking(move || register_existing_dir(&raw))
+                .await
+                .map_err(|e| format!("登记项目时后台任务异常结束：{e}"))??;
+            let Some(registered) = registered else {
+                return Err(missing);
+            };
+            if registered.hidden {
+                kept_hidden.push(registered.entry.name.clone());
+            }
+            fresh.push(registered.entry);
+        }
+        // 记进任务的可用项目清单：之后的重新分派、安排下一批也认得它。
+        let task_id = task.id.clone();
+        let stored = fresh.clone();
+        self.db(move |s| s.add_known_projects(&task_id, &stored))
+            .await
+            .map_err(|e| format!("把自动登记的项目记进任务失败：{e}"))?;
+        if !kept_hidden.is_empty() {
+            let _ = self
+                .push_event(NewEvent::new(
+                    &task.id,
+                    None,
+                    "project_kept_hidden",
+                    format!(
+                        "方案用到的目录是隐藏着的项目：{}——任务照常在它里面执行，左栏里不显示它",
+                        kept_hidden.join("、")
+                    ),
+                    None,
+                    self.now(),
+                ))
+                .await;
+        }
+        // 时间线只写这次真正新登记的。
+        let names: Vec<&str> = fresh
+            .iter()
+            .filter(|p| !kept_hidden.iter().any(|h| h == &p.name))
+            .map(|p| p.name.as_str())
+            .collect();
+        if !names.is_empty() {
+            let _ = self
+                .push_event(NewEvent::new(
+                    &task.id,
+                    None,
+                    PROJECT_REGISTERED_EVENT,
+                    format!("方案用到的目录已登记成项目：{}", names.join("、")),
+                    None,
+                    self.now(),
+                ))
+                .await;
+        }
+        Ok(fresh)
+    }
+
     /// 新建任务：入库后立刻返回（状态「分派中」），拆步在后台进行；方案到达
     /// 或失败都会写时间线并经事件出口通知。
     pub async fn create_task(self: &Arc<Self>, req: CreateTaskRequest) -> Result<Task, String> {
+        let task = self
+            .insert_new_task(
+                req,
+                TaskStatus::Dispatching,
+                "任务已创建，正在请分派者拆分步骤".to_string(),
+            )
+            .await?;
+        let me = Arc::clone(self);
+        let id = task.id.clone();
+        self.spawn_job(async move {
+            let _ = me.run_dispatch(id, DispatchJob::Initial).await;
+        });
+        Ok(task)
+    }
+
+    /// 在会话里发起任务（v0.10.0 装包后第七轮反馈第 1 条，用户原话：「可以通过会话直接发起任务」；裁决：
+    /// 「是取默认值，只是现在任务发起有做什么和验收标准，如果用户的会话中提炼不出验收标准，agent需要问一下
+    /// 用户，用户可以让选择不填」）：任务以「待分派」建好（验收标准还没有），用户那句话直接发给主智能体——
+    /// 它是这条会话的第一句，人看得见、答话实时可见。主智能体和用户确认验收标准后带回动作块
+    /// （`talk::TalkAction::Plan`），引擎才记下验收标准、请它出方案（`talk::finish_lead_reply`）。
+    pub async fn start_task_from_conversation(
+        self: &Arc<Self>,
+        req: CreateTaskRequest,
+        message: &str,
+    ) -> Result<Task, String> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Err("先说说想完成什么".to_string());
+        }
+        let task = self
+            .insert_new_task(
+                req,
+                TaskStatus::Pending,
+                "任务已创建，主智能体正在和你确认验收标准".to_string(),
+            )
+            .await?;
+        let me = Arc::clone(self);
+        let id = task.id.clone();
+        let first = message.to_string();
+        self.spawn_job(async move {
+            me.open_lead_conversation(&id, &first).await;
+        });
+        Ok(task)
+    }
+
+    /// 把一个新任务写进档案库（`status`：一建好就是什么状态；时间线一句话后面带上审批档）。
+    async fn insert_new_task(
+        &self,
+        req: CreateTaskRequest,
+        status: TaskStatus,
+        created: String,
+    ) -> Result<Task, String> {
         req.validate()?;
         let now = self.now();
         let title = req.draft_title();
@@ -122,7 +342,7 @@ impl CommandCenterService {
                 .filter(|p| !p.is_empty())
                 .collect(),
             tier: req.tier,
-            status: TaskStatus::Dispatching,
+            status,
             dispatcher_agent_id: req.dispatcher_agent_id.trim().to_string(),
             dispatcher_provider: clean(&req.dispatcher_provider),
             dispatcher_model: clean(&req.dispatcher_model),
@@ -144,14 +364,10 @@ impl CommandCenterService {
             &task.id,
             None,
             "task_created",
-            format!(
-                "任务已创建，正在请分派者拆分步骤（审批档：{}）",
-                task.tier.label()
-            ),
+            format!("{created}（审批档：{}）", task.tier.label()),
             None,
             now,
         );
-        let id = task.id.clone();
         let stored = task.clone();
         let written = self
             .db(move |s| {
@@ -161,11 +377,59 @@ impl CommandCenterService {
             })
             .await?;
         self.emit_event(&written);
-        let me = Arc::clone(self);
-        self.spawn_job(async move {
-            let _ = me.run_dispatch(id, DispatchJob::Initial).await;
-        });
         Ok(task)
+    }
+
+    /// 在会话里发起的任务：把用户那句话发给主智能体（新会话）。和人在分派者会话里说话同样对待——
+    /// 附上任务现状块（这时它写的是「先和用户确认验收标准」），回放时这一块不给人看；主智能体答完
+    /// 引擎照 `talk::finish_lead_reply` 读它的动作块。没能发出去：任务留着，时间线写明原因。
+    pub(super) async fn open_lead_conversation(self: Arc<Self>, task_id: &str, message: &str) {
+        let wanted = task_id.to_string();
+        let Ok(task) = self.db(move |s| s.get_task(&wanted)).await else {
+            return;
+        };
+        let block = talk::talk_context_block(&task, &[]);
+        let key = engine::new_pending_key();
+        self.begin_lead_turn_new_session(&task.id, &key).await;
+        let sent = self
+            .launcher
+            .send(SendRequest {
+                agent_id: task.dispatcher_agent_id.clone(),
+                project_path: self.dispatcher_cwd.to_string_lossy().into_owned(),
+                session_id: None,
+                pending_key: Some(key.clone()),
+                message: format!("{message}\n\n{block}"),
+                provider: task.dispatcher_provider.clone(),
+                model: task.dispatcher_model.clone(),
+                keep_session_model: false,
+            })
+            .await;
+        match sent {
+            Ok(sent) => {
+                // 运行时没有用预分配的临时键、另起了一个会话号：改追踪它（回音按它来）。
+                if sent.session_key != key {
+                    self.drop_session(&key);
+                    self.track(&sent.session_key, &task.id, None, Role::Dispatcher, false);
+                }
+            }
+            Err(e) => {
+                self.drop_session(&key);
+                self.release_lead_turn(&task.id);
+                let _ = self
+                    .push_event(NewEvent::new(
+                        &task.id,
+                        None,
+                        "talk_failed",
+                        format!(
+                            "没能把这句话发给主智能体：{}。可以在看板里删除这个任务后重新发起",
+                            engine::plain_error(&e)
+                        ),
+                        None,
+                        self.now(),
+                    ))
+                    .await;
+            }
+        }
     }
 
     /// 重新分派：给一句话，分派者改写**最新批次**的方案（D2）。规则见 [`Self::apply_replan`]。
@@ -187,7 +451,9 @@ impl CommandCenterService {
             ));
         }
         if task.status == TaskStatus::Cancelled {
-            return Err("任务已取消，不能再重新分派；要在这个任务上继续做，请安排下一批".to_string());
+            return Err(
+                "任务已取消，不能再重新分派；要在这个任务上继续做，请安排下一批".to_string(),
+            );
         }
         let now = self.now();
         let seen = task.status;
@@ -241,16 +507,17 @@ impl CommandCenterService {
             })
             .await;
         let (task, context, all_steps, batches) = loaded?;
-        let projects: Vec<KnownProject> =
+        // 方案里写了清单外的目录时，校验前先在这份内存清单上认它（admit_new_projects），所以可变；真正登记
+        // 要等方案过了校验（register_new_projects），到那时按任务清单里原有的那份（`listed`）判断哪些是新目录。
+        let listed: Vec<KnownProject> =
             prompts::projects_in_scope(&context.known_projects, &task.project_scope)
                 .into_iter()
                 .cloned()
                 .collect();
+        let mut projects: Vec<KnownProject> = listed.clone();
+        // 任务限定了项目范围：清单是封闭的，清单外的目录不自动登记。
+        let projects_locked = !task.project_scope.is_empty();
         let default_executor = task.executor_agent_id.clone().unwrap_or_default();
-        let plan_context = prompts::PlanContext {
-            projects: &projects,
-            known_agents: &context.known_agents,
-        };
         // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却
         // 不能和任何批次的撞（任务批次）。
         let latest_no = all_steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
@@ -292,6 +559,7 @@ impl CommandCenterService {
                     &task.goal,
                     task.acceptance.as_deref(),
                     &projects,
+                    projects_locked,
                     &default_executor,
                     &context.known_agents,
                     corrective.as_deref(),
@@ -302,22 +570,22 @@ impl CommandCenterService {
                     text,
                     &current,
                     &projects,
+                    projects_locked,
                     &default_executor,
                     &context.known_agents,
                     corrective.as_deref(),
                 ),
-                DispatchJob::Batch { batch_no } => {
-                    batch_prompts::batch_prompt(
-                        &task.goal,
-                        task.acceptance.as_deref(),
-                        batch_instruction.as_deref().unwrap_or_default(),
-                        &prior.records(*batch_no),
-                        &projects,
-                        &default_executor,
-                        &context.known_agents,
-                        corrective.as_deref(),
-                    )
-                }
+                DispatchJob::Batch { batch_no } => batch_prompts::batch_prompt(
+                    &task.goal,
+                    task.acceptance.as_deref(),
+                    batch_instruction.as_deref().unwrap_or_default(),
+                    &prior.records(*batch_no),
+                    &projects,
+                    projects_locked,
+                    &default_executor,
+                    &context.known_agents,
+                    corrective.as_deref(),
+                ),
             };
             let failure = match self
                 .ask_dispatcher_holding(&permit, &task.id, kind, None, move |_, _| AskTurn {
@@ -331,10 +599,22 @@ impl CommandCenterService {
                     Some(e)
                 }
                 Ok(text) => {
-                    match prompts::parse_plan(&text)
-                        .ok_or_else(|| "输出里没有 JSON 对象".to_string())
-                        .and_then(|doc| prompts::validate_plan(&doc, &plan_context))
-                    {
+                    let checked = match prompts::parse_plan(&text) {
+                        Some(doc) => {
+                            // 方案里写了清单外的目录：本机真实存在的先只在内存清单上认它，再按（可能扩大了的）清单校验。
+                            self.admit_new_projects(&task, &doc, &mut projects).await;
+                            prompts::validate_plan(
+                                &doc,
+                                &prompts::PlanContext {
+                                    projects: &projects,
+                                    known_agents: &context.known_agents,
+                                    projects_locked,
+                                },
+                            )
+                        }
+                        None => Err("输出里没有 JSON 对象".to_string()),
+                    };
+                    match checked {
                         Ok(validated) => {
                             plan = Some((validated, text));
                             None
@@ -377,7 +657,10 @@ impl CommandCenterService {
                     self.batch_gave_up(&task, *batch_no, &last_error, attempts)
                         .await
                 }
-                _ => self.dispatch_gave_up(&task, &all_steps, &last_error, attempts).await,
+                _ => {
+                    self.dispatch_gave_up(&task, &all_steps, &last_error, attempts)
+                        .await
+                }
             }
             return Err(if last_error.is_empty() {
                 "没有拿到可执行的方案".to_string()
@@ -392,8 +675,30 @@ impl CommandCenterService {
             DispatchJob::Replan(text) => (latest_no, Some(text.trim().to_string()), true),
             DispatchJob::Batch { batch_no } => (*batch_no, batch_instruction.clone(), false),
         };
+        let parsed = prompts::parse_plan(&text);
+        // 方案就要落地：它用到的、清单外的目录这时才真正登记成项目。登记不成这一版方案不落地。
+        if let Some(doc) = &parsed {
+            if let Err(error) = self.register_new_projects(&task, doc, &listed).await {
+                let reason = format!("方案用到的目录没能登记成项目：{error}");
+                self.close_dispatch(
+                    &task,
+                    if all_steps.is_empty() {
+                        TaskStatus::Attention
+                    } else {
+                        task_status_of(&all_steps)
+                    },
+                    if all_steps.is_empty() {
+                        format!("{reason}。处理后可以重新分派")
+                    } else {
+                        format!("方案没有改动：{reason}")
+                    },
+                )
+                .await;
+                return Err(error);
+            }
+        }
         // 记录随方案在同一个事务里落地：界面一看到任务离开「分派中」就会重读会话，晚一步写的记录赶不上。
-        let record = prompts::parse_plan(&text).map(|doc| {
+        let record = parsed.map(|doc| {
             serde_json::json!({
                 "plan": doc,
                 "batch_no": batch_no,
@@ -403,11 +708,19 @@ impl CommandCenterService {
         });
         match job {
             DispatchJob::Initial => {
-                self.apply_initial_plan(task, &validated, &text, record.as_ref()).await
+                self.apply_initial_plan(task, &validated, &text, record.as_ref())
+                    .await
             }
             DispatchJob::Replan(_) => {
-                self.apply_replan(task, current, &all_steps, &all_ids, &validated, record.as_ref())
-                    .await
+                self.apply_replan(
+                    task,
+                    current,
+                    &all_steps,
+                    &all_ids,
+                    &validated,
+                    record.as_ref(),
+                )
+                .await
             }
             DispatchJob::Batch { batch_no } => {
                 self.apply_batch_plan(task, batch_no, &all_steps, &validated, record.as_ref())
@@ -419,29 +732,33 @@ impl CommandCenterService {
     /// 出方案失败收场：没有步骤的任务转「需要处理」；已有步骤的按步骤重算
     /// （原方案保持不变）。
     async fn dispatch_gave_up(&self, task: &Task, steps: &[Step], error: &str, tries: u32) {
-        let now = self.now();
-        let mut next = task.clone();
         let timed_out = error == DISPATCH_TIMEOUT_ERR;
         let advice = "。可以修改目标后重新分派，或换一个分派模型";
-        let text = if steps.is_empty() {
-            next.status = TaskStatus::Attention;
-            if timed_out {
+        if steps.is_empty() {
+            let text = if timed_out {
                 format!("等待分派者回应超时，任务需要处理{advice}")
             } else {
                 format!("连续 {tries} 次都没有拿到可执行的方案：{error}{advice}")
-            }
+            };
+            self.close_dispatch(task, TaskStatus::Attention, text).await;
         } else {
-            next.status = task_status_of(steps);
-            if timed_out {
+            let text = if timed_out {
                 "等待分派者回应超时，方案没有改动".to_string()
             } else {
                 format!("连续 {tries} 次都没能调整方案：{error}；原方案保持不变")
-            }
-        };
+            };
+            self.close_dispatch(task, task_status_of(steps), text).await;
+        }
+    }
+
+    /// 分派收场（出方案失败、方案登记不成项目都走这里）：写一条 `dispatch_gave_up`，任务转到 `status`。
+    /// 比较后再写（D1）：只有还在分派中的任务才转过去；等方案的这几分钟里被取消 / 删除的，什么都不写。
+    async fn close_dispatch(&self, task: &Task, status: TaskStatus, text: String) {
+        let now = self.now();
+        let mut next = task.clone();
+        next.status = status;
         next.updated_at = now;
         let event = NewEvent::new(&task.id, None, "dispatch_gave_up", text, None, now);
-        // 比较后再写（D1）：只有还在分派中的任务才转「需要处理」；等方案的这几分钟里
-        // 被取消 / 删除的，什么都不写。
         if let Ok(Some(written)) = self
             .db(move |s| s.transition_task(&next, &[TaskStatus::Dispatching], Some(&event)))
             .await

@@ -1,6 +1,8 @@
 /**
- * 会话里的方案卡片（v0.10.0 装包后第四轮反馈，用户：「方案应该在会话中直接渲染出来……用户可以在会话中
- * 直接确认方案没有问题，开始执行」）。对应用例 tests/06-测试清单.md §十九 CP-U2 ~ CP-U5。
+ * 会话里的方案卡片（v0.10.0 装包后第四轮反馈，用户：「方案应该在会话中直接渲染出来……用户可以在会话里
+ * 直接确认方案没有问题，开始执行」。对应用例 tests/06-测试清单.md §十九 CP-U2 ~ CP-U5；装包后第七轮
+ * 反馈第 7 条，用户：「这个任务经过多次调整，但是会话中的卡片应该和右上角的任务卡片一致才对」「不留
+ * 〔旧版〕」，对应用例 tests/06 §二十七 PC-G1 ~ PC-G3）。
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -8,31 +10,58 @@ import { CommandCenterContext, type CommandCenterState } from "../use-command-ce
 import { CommandCenterPlanCard, LeadTaskContext, parsePlanCard, planCardStateOf } from "./plan-card";
 import { commandCenterPlanCardPlugin, PLAN_CARD_LANGUAGE } from "@/features/session-kernel/plugins/builtin/command-center-plan-card";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
-import type { TaskStatus } from "../types";
-
-// 智能体显示名来自聊天页那份清单（useAgent）：卡片上不露智能体的内部标识（收口批评审 R-B P1-4）。
-const { agentState } = vi.hoisted(() => ({
-  agentState: { agents: [] as Array<{ id: string; display_name: string }> },
-}));
-vi.mock("@/agents", () => ({
-  useAgent: () => ({ chatAgentId: "jishu-self", agents: agentState.agents }),
-}));
+import { makeBatch, makeDetail, makeStep, makeTask } from "../__fixtures__/test-data";
+import type { CommandCenterStep, TaskStatus } from "../types";
 
 const plan = (steps: Array<[id: string, title: string, deps?: string[]]>) => ({ title: "登录功能", steps: steps.map(([id, title, deps = []]) => ({ id, title, instruction: `执行：${title}`, project: "D:\\work\\jishu-hub", depends_on: deps })) });
 
 const card = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ latest: true, batch_no: 1, reason: null, adjusted: false, plan: plan([["s1", "写接口"], ["s2", "写测试", ["s1"]]]), ...extra });
 
-function mount(code: string, { taskId = "task-1" as string | null, status = "confirming" as TaskStatus | null, startTask = vi.fn(async () => {}) } = {}) {
-  const state = { startTask, agents: [] } as unknown as CommandCenterState;
-  const view = render(
-    <CommandCenterContext.Provider value={state}>
-      <LeadTaskContext.Provider value={{ taskId, taskStatus: status }}>
-        <CommandCenterPlanCard code={code} />
+/** 任务当前的步骤（和代码块里那一版故意不一样：卡片要画的是这一份）。 */
+const liveSteps = (): CommandCenterStep[] => [
+  makeStep({ id: "task-1-s1", position: 1, title: "接口与测试", status: "completed", project_path: "D:\\work\\jishu-hub" }),
+  makeStep({ id: "task-1-s2", position: 2, title: "登录页", status: "running", attention: "stuck", suspected_stuck: true }),
+  makeStep({ id: "task-1-s3", position: 3, batch_no: 2, title: "收尾", status: "queued" }),
+];
+
+interface MountOptions {
+  taskId?: string | null;
+  status?: TaskStatus | null;
+  /** `null` = 指挥台的数据层里没有这个任务的详情。 */
+  steps?: CommandCenterStep[] | null;
+  startTask?: ReturnType<typeof vi.fn>;
+  latest?: boolean;
+}
+
+function mount(code: string, { taskId = "task-1", status = "confirming", steps = liveSteps(), startTask = vi.fn(async () => {}), latest = true }: MountOptions = {}) {
+  const state = {
+    startTask,
+    agents: [],
+    detail:
+      taskId !== null && steps !== null
+        ? makeDetail({
+            task: makeTask({ id: taskId, status: status ?? undefined }),
+            steps,
+            batches: [makeBatch(), makeBatch({ no: 2 })],
+          })
+        : null,
+  } as unknown as CommandCenterState;
+  const shownCode = latest ? code : JSON.stringify({ ...JSON.parse(code), latest: false });
+  const tree = (value: CommandCenterState, taskStatus: TaskStatus | null) => (
+    <CommandCenterContext.Provider value={value}>
+      <LeadTaskContext.Provider value={{ taskId, taskStatus: taskStatus }}>
+        <CommandCenterPlanCard code={shownCode} />
       </LeadTaskContext.Provider>
-    </CommandCenterContext.Provider>,
+    </CommandCenterContext.Provider>
   );
-  return { ...view, startTask };
+  const view = render(tree(state, status));
+  return {
+    ...view,
+    startTask,
+    rerenderWith: (nextSteps: CommandCenterStep[], nextStatus: TaskStatus | null = status) =>
+      view.rerender(tree({ ...state, detail: { ...state.detail!, steps: nextSteps } } as unknown as CommandCenterState, nextStatus)),
+  };
 }
 
 describe("方案卡片：数据与状态", () => {
@@ -47,55 +76,104 @@ describe("方案卡片：数据与状态", () => {
     expect(parsePlanCard(JSON.stringify({ plan: { steps: [{ bogus: 1 }] } }))?.plan.steps[0]).toMatchObject({ id: "", title: "", depends_on: [] });
   });
 
-  it("planCardStateOf：不是最新 → 被取代；最新的跟着任务状态走", () => {
-    expect(planCardStateOf({ latest: false }, "confirming")).toBe("superseded");
-    expect(planCardStateOf({ latest: false }, null)).toBe("superseded");
-    expect(planCardStateOf({ latest: true }, "confirming")).toBe("awaiting");
-    expect(planCardStateOf({ latest: true }, "dispatching")).toBe("adjusting");
-    expect(planCardStateOf({ latest: true }, "pending")).toBe("adjusting");
-    expect(planCardStateOf({ latest: true }, "active")).toBe("running");
-    expect(planCardStateOf({ latest: true }, "attention")).toBe("running");
-    expect(planCardStateOf({ latest: true }, "done")).toBe("done");
-    expect(planCardStateOf({ latest: true }, "cancelled")).toBe("cancelled");
+  it("planCardStateOf：跟着任务状态走", () => {
+    expect(planCardStateOf("confirming")).toBe("awaiting");
+    expect(planCardStateOf("dispatching")).toBe("adjusting");
+    expect(planCardStateOf("pending")).toBe("adjusting");
+    expect(planCardStateOf("active")).toBe("running");
+    expect(planCardStateOf("attention")).toBe("running");
+    expect(planCardStateOf("done")).toBe("done");
+    expect(planCardStateOf("cancelled")).toBe("cancelled");
+    expect(planCardStateOf(null)).toBe("adjusting");
   });
 });
 
 describe("方案卡片：画出来什么", () => {
-  it("CP-U2 待确认方案的最新一张：标题「分派方案」+ 步骤清单（项目、依赖）+「开始执行」，点了调用 startTask", () => {
-    const { startTask } = mount(card());
+  it("PC-G1 画的是任务当前的步骤：序号、标题、状态和右上角「任务」面板同一套说法；不是代码块里落地那一版", () => {
+    mount(card());
     const section = screen.getByRole("region", { name: "分派方案" });
     expect(section).toHaveAttribute("data-plan-card-latest", "true");
     expect(section).toHaveAttribute("data-plan-card-state", "awaiting");
-    expect(section).toHaveTextContent("写接口");
-    expect(section).toHaveTextContent("写测试");
-    expect(section).toHaveTextContent("jishu-hub");
-    expect(section).toHaveTextContent("等第 1 步");
+    // 和 step-session-panel 同一个写法：「步骤 N · 标题」+ 状态文字。
+    expect(section).toHaveTextContent("步骤 1 · 接口与测试");
+    expect(section).toHaveTextContent("已完成");
+    expect(section).toHaveTextContent("步骤 2 · 登录页");
+    expect(section).toHaveTextContent("进行中");
+    expect(section).toHaveTextContent("步骤 3 · 收尾");
+    expect(section).toHaveTextContent("排队中");
+    expect(section).toHaveTextContent("共 3 步");
+    // 代码块那一版里的步骤不出现：卡片不画快照。
+    expect(section).not.toHaveTextContent("写接口");
+    expect(section).not.toHaveTextContent("写测试");
+    expect(section).not.toHaveTextContent("步骤说明");
+  });
+
+  it("PC-G1 方案调整后（删一步、加一步）卡片跟着变——不用等会话重读", () => {
+    const { rerenderWith } = mount(card({ adjusted: true }));
+    expect(screen.getByRole("region", { name: "调整后的方案" })).toHaveTextContent("步骤 3 · 收尾");
+    rerenderWith(
+      [
+        liveSteps()[0]!,
+        makeStep({ id: "task-1-s9", position: 2, title: "补一份说明", status: "queued", attention: "none", suspected_stuck: false }),
+      ],
+      "confirming",
+    );
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    expect(section).toHaveTextContent("步骤 2 · 补一份说明");
     expect(section).toHaveTextContent("共 2 步");
+    expect(section).not.toHaveTextContent("收尾");
+  });
+
+  it("PC-G2 旧版方案不留卡片", () => {
+    const { container } = mount(card(), { latest: false });
+    expect(container.querySelector("[data-plan-card]")).toBeNull();
+  });
+
+  it("PC-G3 卡片有宽度上限、步骤多列（列数跟卡片自己的宽度走：窄一列、宽两三列）", () => {
+    mount(card());
+    const section = screen.getByRole("region", { name: "分派方案" });
+    expect(section.className.split(/\s+/)).toEqual(expect.arrayContaining(["max-w-5xl", "w-full", "@container"]));
+    const grid = section.querySelector("[data-plan-card-steps]") as HTMLElement;
+    expect(grid.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["grid", "grid-cols-1", "@3xl:grid-cols-2", "@4xl:grid-cols-3"]),
+    );
+  });
+
+  it("多个批次：批次之间有一行「第 N 批」（和「任务」面板同一个规矩）", () => {
+    mount(card({ batch_no: 2 }));
+    const section = screen.getByRole("region", { name: "第 2 批方案" });
+    const labels = [...section.querySelectorAll("[data-plan-card-batch]")].map((node) => [
+      node.getAttribute("data-plan-card-batch"),
+      node.textContent,
+    ]);
+    expect(labels).toEqual([
+      ["1", "第 1 批"],
+      ["2", "第 2 批"],
+    ]);
+  });
+
+  it("CP-U2 待确认方案：有「开始执行」，点了调用 startTask", () => {
+    const { startTask } = mount(card());
+    const section = screen.getByRole("region", { name: "分派方案" });
     const start = screen.getByRole("button", { name: "开始执行" });
     expect(section).toHaveTextContent("想调整就直接在下面说");
     fireEvent.click(start);
     expect(startTask).toHaveBeenCalledWith("task-1");
   });
 
-  it("CP-U3 被取代的卡片：标「已被后面的方案取代」，没有开始执行", () => {
-    mount(card({ latest: false }));
-    const section = screen.getByRole("region", { name: "分派方案" });
-    expect(section).toHaveAttribute("data-plan-card-state", "superseded");
-    expect(section).toHaveTextContent("已被后面的方案取代");
-    expect(screen.queryByRole("button", { name: "开始执行" })).toBeNull();
-  });
-
-  it("CP-U3 最新一张跟着任务状态：分派中 → 正在调整；进行中 → 已开始执行；已完成 / 已取消各写对应的话；都没有开始执行", () => {
-    const cases: Array<[TaskStatus, string]> = [
-      ["dispatching", "主智能体正在调整方案…"],
-      ["active", "已开始执行"],
-      ["attention", "已开始执行"],
-      ["done", "已执行完"],
-      ["cancelled", "已取消"],
+  it("CP-U3 跟着任务状态：分派中 → 正在调整；进行中 → 已开始执行；已完成 / 已取消各写对应的话；都没有开始执行", () => {
+    const cases: Array<[TaskStatus, string, string]> = [
+      ["dispatching", "adjusting", "主智能体正在调整方案…"],
+      ["active", "running", "已开始执行"],
+      ["attention", "running", "已开始执行"],
+      ["done", "done", "已执行完"],
+      ["cancelled", "cancelled", "已取消"],
     ];
-    for (const [status, text] of cases) {
+    for (const [status, state, text] of cases) {
       const view = mount(card(), { status });
-      expect(screen.getByRole("region", { name: "分派方案" })).toHaveTextContent(text);
+      const section = screen.getByRole("region", { name: "分派方案" });
+      expect(section).toHaveAttribute("data-plan-card-state", state);
+      expect(section).toHaveTextContent(text);
       expect(screen.queryByRole("button", { name: "开始执行" })).toBeNull();
       view.unmount();
     }
@@ -111,11 +189,11 @@ describe("方案卡片：画出来什么", () => {
   });
 
   it("不在任务里（没有任务号）：不画开始执行，也不报任务状态", () => {
-    mount(card(), { taskId: null, status: null });
+    mount(card(), { taskId: null, status: null, steps: null });
     const section = screen.getByRole("region", { name: "分派方案" });
     expect(screen.queryByRole("button", { name: "开始执行" })).toBeNull();
-    expect(section).not.toHaveTextContent("已被后面的方案取代");
     expect(section).not.toHaveTextContent("正在调整");
+    expect(section.querySelector("[data-plan-card-step]")).toBeNull();
   });
 
   it("代码认不出来：什么都不画", () => {
@@ -123,35 +201,11 @@ describe("方案卡片：画出来什么", () => {
     expect(container.querySelector("[data-plan-card]")).toBeNull();
   });
 
-  it("步骤指定的执行智能体显示的是名字，不是内部标识——收口批评审 R-B P1-4", () => {
-    agentState.agents = [{ id: "jishu-self", display_name: "Jishu Agent" }];
-    try {
-      const withAgent = JSON.stringify({
-        latest: false,
-        batch_no: 1,
-        reason: null,
-        adjusted: false,
-        plan: { title: null, steps: [{ id: "s1", title: "写接口", instruction: "", project: "", depends_on: [], agent: "jishu-self" }] },
-      });
-      mount(withAgent);
-      const section = screen.getByRole("region", { name: "分派方案" });
-      expect(section).toHaveTextContent("Jishu Agent");
-      expect(section).not.toHaveTextContent("jishu-self");
-    } finally {
-      agentState.agents = [];
-    }
-    // 查不到显示名：中性的占位，也不露内部标识
-    mount(JSON.stringify({ latest: false, plan: { steps: [{ id: "s1", title: "写接口", agent: "codex" }] } }));
-    const section = screen.getAllByRole("region")[1];
-    expect(section).not.toHaveTextContent("codex");
-  });
-
-  it("在指挥台页面之外渲染（没有指挥台的 Provider）：不抛错——合法内容照画、认不出来什么都不画——收口批二轮评审 P1-1", () => {
+  it("在指挥台页面之外渲染（没有指挥台的 Provider）：不抛错——收口批二轮评审 P1-1", () => {
     // 方案卡片是会话插件：普通会话里只要出现 ```jishu-plan 块就会渲染它，那时没有指挥台的 Provider
-    const outside = (code: string) => render(<CommandCenterPlanCard code={code} />);
-    expect(() => outside(card({ latest: false }))).not.toThrow();
+    expect(() => render(<CommandCenterPlanCard code={card()} />)).not.toThrow();
     expect(screen.getByRole("region", { name: "分派方案" })).toBeInTheDocument();
-    expect(() => outside("not a plan")).not.toThrow();
+    expect(() => render(<CommandCenterPlanCard code="not a plan" />)).not.toThrow();
   });
 });
 

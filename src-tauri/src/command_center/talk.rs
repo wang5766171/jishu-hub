@@ -17,9 +17,10 @@
 //!   创建一个新任务」：会话里说的「子任务」就是下一批，**不**另起新任务。
 //!
 //! 引擎自己问分派者的那些轮次（出方案 / 复核 / 处置 / 裁决）带 `<JISHU-LEAD-TURN>` 标记
-//! （[`super::launcher`] 加的），读会话时整轮不给人看（[`project_lead_engine_turns`]；装包后第四轮
-//! 起出方案轮次里落了地的方案换成方案卡片留在会话里），流式期间
-//! 事件门也不把它们发往界面——会话页里只留人和分派者的对话。
+//! （[`super::launcher`] 加的），读会话时整理过才给人看（[`project_lead_engine_turns`]）：
+//! 出方案的轮次留下思考过程与工具调用，落了地的方案换成方案卡片；其余轮次整轮不给
+//! 人看。流式期间同理（v0.10.0 装包后第七轮反馈第 2 条）：出方案的轮次思考与工具实时可见、
+//! 写给引擎的文字不发往界面，其余引擎轮次的事件一条都不发——会话页里只留人和分派者的对话。
 
 use std::sync::Arc;
 
@@ -39,6 +40,9 @@ pub enum TalkAction {
     Replan { instruction: String },
     /// 给当前任务安排下一批。
     AddBatch { instruction: String },
+    /// 任务还没有方案（用户在会话里发起的）：验收标准和用户确认过了，请引擎出方案。
+    /// acceptance 为空 = 用户选择不填（v0.10.0 装包后第七轮反馈第 1 条）。
+    Plan { acceptance: Option<String> },
 }
 
 /// 这个任务的分派者会话在哪儿（右栏「会话」页签用常规会话页打开它）。字段名用下划线（界面 `types.ts`）。
@@ -123,6 +127,20 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
          - 需要用户提供凭据、花钱、删数据、改项目外的内容：在给他看的话里问清楚，不带动作块。\n\
          - 不带动作块时不要输出代码块。\n",
     );
+    if task.status == TaskStatus::Pending {
+        // 在会话里发起的任务（v0.10.0 装包后第七轮反馈第 1 条，用户裁决：「如果用户的会话中提炼不出验收标准，
+        // agent 需要问一下用户，用户可以让选择不填」）：先和用户确认验收标准，才出方案。
+        out.push_str(
+            "\n【现在要做的事】这个任务是用户刚在会话里发起的，还没有方案；上面【目标】那句就是他说的话。\n\
+             1. 先用一两句话向他确认你理解的目标。\n\
+             2. 验收标准：能从目标里明确提炼出来的，直接写给他看；提炼不出来就问他一个问题——这一轮只问，\n\
+                不带动作块。用户可以说「不填」。\n\
+             3. 目标和验收标准都定了（或者用户说不填），在最后单独输出一个代码块，语言标记写 jishu-action，\n\
+                内容：{\"type\": \"plan\", \"acceptance\": \"验收标准\"}（用户不填时 acceptance 写空字符串）。\n\
+                引擎会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n\
+             - 这一步不要用 instruct / replan / add_batch。\n",
+        );
+    }
     out.push_str(crate::agent::internal_prompts::TASK_TALK_CLOSE);
     out
 }
@@ -218,6 +236,15 @@ fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
             }
             Some(TalkAction::Instruct { step, text })
         }
+        "plan" => {
+            let acceptance = value
+                .get("acceptance")
+                .and_then(|a| a.as_str())
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .map(str::to_string);
+            Some(TalkAction::Plan { acceptance })
+        }
         "replan" | "add_batch" => {
             let instruction = value.get("instruction")?.as_str()?.trim().to_string();
             if instruction.is_empty() {
@@ -239,12 +266,32 @@ pub(crate) const PLAN_ADOPTED_EVENT: &str = "plan_adopted";
 /// 方案卡片在会话里占的代码块语言：读会话时把落了地的方案换成一条只有这种代码块的助手消息，
 /// 会话插件（`session.command-center-plan-card`）把它画成卡片。
 pub(crate) const PLAN_CARD_LANGUAGE: &str = "jishu-plan";
-/// 出方案的引擎轮次（标记里的 kind）：只有这几轮里落了地的方案要给人看。
+/// 这是不是出方案的引擎轮次（标记 / 等回音记录里的 kind）：dispatch / replan / batch。
+pub(crate) fn is_plan_turn_kind(kind: &str) -> bool {
+    PLAN_TURN_KINDS.contains(&kind)
+}
+
+/// 出方案的引擎轮次（标记里的 kind）：这几轮的思考与工具给人看，落了地的方案换成方案卡片。
 const PLAN_TURN_KINDS: [&str; 3] = [
     DispatcherTurn::DISPATCH,
     DispatcherTurn::REPLAN,
     DispatcherTurn::BATCH,
 ];
+
+/// 出方案的轮次一开头发给界面的阶段分隔线（阶段名）。分派者不出思考、不调工具时，方案出来之前会话页
+/// 否则什么都没有（用户：「一开始分配阶段用户啥也看不到」）。它只在直播期间存在：前端把回合提交进
+/// 消息列表时去掉它（`chat-core/live-only-dividers.ts`，同一个字）。
+pub(crate) const PLAN_TURN_PHASE: &str = "task_plan";
+
+/// 那条分隔线的标题：出方案的几种轮次各一句；别的轮次的事件一条都不发界面，没有标题。
+pub(crate) fn plan_turn_title(kind: &str) -> Option<&'static str> {
+    match kind {
+        DispatcherTurn::DISPATCH => Some("正在出方案…"),
+        DispatcherTurn::REPLAN => Some("正在调整方案…"),
+        DispatcherTurn::BATCH => Some("正在安排下一批…"),
+        _ => None,
+    }
+}
 
 /// 方案落地时随方案一起写进时间线的那一笔（`plan_adopted`，`data` = 记录本身；`record` 为空就不写）。
 pub(crate) fn plan_record_event(task_id: &str, record: Option<&serde_json::Value>, now: i64) -> Option<NewEvent> {
@@ -252,6 +299,8 @@ pub(crate) fn plan_record_event(task_id: &str, record: Option<&serde_json::Value
 }
 
 /// 引擎轮次标记里的 kind（`<JISHU-LEAD-TURN kind="…">`）；不是引擎轮次 → `None`。
+/// 是不是引擎轮次只认标记前缀（`internal_prompts::engine_turn_rest`，和直播时「不交用户消息」同一个判法）；
+/// 标记后面没写 kind 的（人手打内部标记才会这样）也算引擎轮次、kind 记空串——回放和直播才一致：两边都不给人看。
 pub(crate) fn engine_turn_kind(message: &Message) -> Option<String> {
     if message.role != "user" {
         return None;
@@ -260,18 +309,21 @@ pub(crate) fn engine_turn_kind(message: &Message) -> Option<String> {
         let ContentBlock::Text { text, .. } = block else {
             return None;
         };
-        let rest = text
-            .trim_start()
-            .strip_prefix(crate::agent::internal_prompts::LEAD_TURN_OPEN)?
-            .trim_start();
-        // 真实写法是 `kind="dispatch"`；不带引号的写法（单测里有）也认。
-        let after = rest.strip_prefix("kind=")?.trim_start();
-        let kind = match after.strip_prefix('"') {
-            Some(quoted) => quoted.split_once('"')?.0,
-            None => after.split(|c: char| c.is_whitespace() || c == '<' || c == '>').next()?,
-        };
-        (!kind.is_empty()).then(|| kind.to_string())
+        let rest = crate::agent::internal_prompts::engine_turn_rest(text)?.trim_start();
+        Some(kind_after_marker(rest).unwrap_or_default())
     })
+}
+
+/// 标记之后 `kind=` 的值。真实写法是 `kind="dispatch"`；不带引号的写法（单测里有）也认；没写 → `None`。
+fn kind_after_marker(rest: &str) -> Option<String> {
+    let after = rest.strip_prefix("kind=")?.trim_start();
+    let kind = match after.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?.0,
+        None => after
+            .split(|c: char| c.is_whitespace() || c == '<' || c == '>')
+            .next()?,
+    };
+    (!kind.is_empty()).then(|| kind.to_string())
 }
 
 /// 这条用户消息里有没有给人看的文字（只有工具结果的那种没有）。
@@ -341,12 +393,15 @@ pub(crate) fn hide_lead_engine_turns(messages: Vec<Message>) -> Vec<Message> {
 }
 
 /// 读会话时把引擎问分派者的轮次整理成人该看的样子（装包后第四轮反馈，用户：「进入会话页签，也应该
-/// 能看到之前创建方案的历史会话记录。方案应该在会话中直接渲染出来」）：
+/// 能看到之前创建方案的历史会话记录。方案应该在会话中直接渲染出来」；第七轮反馈第 2 条，用户：
+/// 「一开始分配阶段用户啥也看不到，应该在会话页面直接流式输出」、第 7 条「会话中的卡片应该和右上角的
+/// 任务卡片一致」「不留〔旧版〕」）：
 /// - 引擎轮次从带标记的用户消息开始，直到下一条**人在说话**的用户消息（有文字的）为止；中间分派者调了
 ///   工具，用户侧会多一条只有工具结果、没有文字的消息——那不是人在说话，不算轮次结束；
-/// - 出方案的轮次（dispatch / replan / batch）：提示词、工具调用、没通过校验的尝试都不显示；分派者
-///   那一轮里**落了地的方案**（`plan_adopted` 记过的，按内容对上）换成一张方案卡片——一条只有
-///   ```jishu-plan 代码块的助手消息，内容是那条记录（最后落地的那个多一个 `latest: true`）；
+/// - 出方案的轮次（dispatch / replan / batch）：和流式期间同一个样子（事件门放行思考与工具、拦下文字）——
+///   思考过程、工具调用、工具结果照留；文字是写给引擎的方案（JSON 或没通过校验的尝试），不给人看；
+///   **最后一版落了地的方案**（`plan_adopted` 记过的，按内容对上）换成一张方案卡片——一条 ```jishu-plan
+///   代码块。旧版方案不留卡片（卡片画的是任务当前的步骤，留几张也是同一份内容）；
 /// - 其它引擎轮次（复核 / 裁决 / 转述 / 处置）：整轮不给人看；
 /// - 人和分派者的对话原样。
 ///
@@ -359,11 +414,25 @@ pub(crate) fn project_lead_engine_turns(
         .iter()
         .map(|entry| serde_json::from_value(entry["plan"].clone()).ok())
         .collect();
-    let latest = adopted.len().saturating_sub(1);
+    let latest_adopted = adopted.len().checked_sub(1);
+    let latest_plan = latest_adopted
+        .and_then(|index| recorded.get(index))
+        .and_then(|p| p.as_ref());
+    // 最新一版落了地的方案，最后一次出现在哪条分派者消息里——卡片画在这一条上。调整方案后分派者原样再输出
+    // 一遍时会有两条内容相同的消息：卡片只出一张，出在最后那一条上（按内容从头找会两条都对不上最后一版）。
+    let is_latest_plan = |text: &str| {
+        latest_plan.is_some_and(|doc| super::prompts::parse_plan(text).as_ref() == Some(doc))
+    };
+    let card_at = messages.iter().rposition(|message| {
+        message.role == "assistant"
+            && message.content.iter().any(
+                |block| matches!(block, ContentBlock::Text { text, .. } if is_latest_plan(text)),
+            )
+    });
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
     // 正在引擎轮次里：Some(标记里的 kind)。
     let mut turn: Option<String> = None;
-    for message in messages {
+    for (position, message) in messages.into_iter().enumerate() {
         if message.role == "user" {
             if let Some(kind) = engine_turn_kind(&message) {
                 turn = Some(kind);
@@ -376,35 +445,51 @@ pub(crate) fn project_lead_engine_turns(
             out.push(tidy_lead_reply(message));
             continue;
         };
-        if !PLAN_TURN_KINDS.contains(&kind) || message.role != "assistant" {
+        if !is_plan_turn_kind(kind) {
             continue;
         }
-        for block in &message.content {
+        if message.role != "assistant" {
+            // 出方案那一轮里分派者调了工具：工具结果这条照留，工具卡才是做完的样子。
+            out.push(message);
+            continue;
+        }
+        let Message {
+            content: blocks,
+            role,
+            timestamp,
+            unsent,
+        } = message;
+        let mut content: Vec<ContentBlock> = Vec::with_capacity(blocks.len());
+        for block in blocks {
             let ContentBlock::Text { text, .. } = block else {
+                content.push(block);
                 continue;
             };
-            let Some(doc) = super::prompts::parse_plan(text) else {
+            if !is_latest_plan(&text) || Some(position) != card_at {
                 continue;
-            };
-            let Some(index) = recorded.iter().position(|entry| entry.as_ref() == Some(&doc)) else {
-                continue;
-            };
-            let Some(mut card) = adopted.get(index).cloned() else {
+            }
+            let Some(mut card) = latest_adopted.and_then(|index| adopted.get(index).cloned())
+            else {
                 continue;
             };
             if let Some(fields) = card.as_object_mut() {
-                fields.insert("latest".into(), serde_json::Value::Bool(index == latest));
+                fields.insert("latest".into(), serde_json::Value::Bool(true));
             }
-            out.push(Message {
-                role: "assistant".to_string(),
-                content: vec![ContentBlock::Text {
-                    text: format!("```{PLAN_CARD_LANGUAGE}\n{card}\n```"),
-                    tool_ids: Vec::new(),
-                }],
-                timestamp: message.timestamp,
-                unsent: None,
+            content.push(ContentBlock::Text {
+                text: format!("```{PLAN_CARD_LANGUAGE}\n{card}\n```"),
+                tool_ids: Vec::new(),
             });
         }
+        // 这一轮只剩写给引擎的文字（没通过校验的尝试）：整条不出现。
+        if content.is_empty() {
+            continue;
+        }
+        out.push(Message {
+            role,
+            content,
+            timestamp,
+            unsent,
+        });
     }
     out
 }
@@ -535,6 +620,57 @@ impl CommandCenterService {
                                 .await;
                         }
                     });
+                }
+            }
+            TalkAction::Plan { acceptance } => {
+                // 只有还没有方案的任务能这样发起（v0.10.0 装包后第七轮反馈第 1 条）。
+                if task.status != TaskStatus::Pending || !steps.is_empty() {
+                    notes.push(
+                        "主智能体想为这个任务出方案，但它已经有方案了；要调整请在会话里说怎么改"
+                            .to_string(),
+                    );
+                } else {
+                    let now = self.now();
+                    let mut next = task.clone();
+                    // 验收标准 = 用户确认过的那一句；用户说不填就没有。
+                    next.acceptance = acceptance.clone().filter(|a| !a.trim().is_empty());
+                    next.status = TaskStatus::Dispatching;
+                    next.updated_at = now;
+                    let event = NewEvent::new(
+                        &next.id,
+                        None,
+                        "dispatch_requested",
+                        match &next.acceptance {
+                            Some(acceptance) => format!(
+                                "验收标准已确认，正在请分派者拆分步骤：{}",
+                                truncate_chars(acceptance.trim(), 300)
+                            ),
+                            None => "验收标准不填，正在请分派者拆分步骤".to_string(),
+                        },
+                        None,
+                        now,
+                    );
+                    let stored = next.clone();
+                    let written = self
+                        .db(move |s| {
+                            s.transition_task(&stored, &[TaskStatus::Pending], Some(&event))
+                        })
+                        .await;
+                    match written {
+                        Ok(Some(written)) => {
+                            self.emit_event(&written);
+                            let me = Arc::clone(&self);
+                            let id = task.id.clone();
+                            self.spawn_job(async move {
+                                let _ = me.run_dispatch(id, super::DispatchJob::Initial).await;
+                            });
+                        }
+                        Ok(None) => notes.push("任务的状态刚刚变了，这次没有出方案".to_string()),
+                        Err(e) => notes.push(format!(
+                            "没能记下验收标准：{}",
+                            truncate_chars(e.trim(), 200)
+                        )),
+                    }
                 }
             }
             TalkAction::AddBatch { instruction } => {

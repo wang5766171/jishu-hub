@@ -14,11 +14,12 @@
  * 人在里面打的字走常规发送入口；引擎在数据层做剩下的事（附任务现状、回合结束按动作块做事、把引擎
  * 自己问分派者的轮次藏起来）——见 `rust:command_center/talk.rs`。
  */
-import { useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
+import { Button } from "@/components/ui/button";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Project } from "@/types";
 import { getLeadSession } from "../api";
@@ -95,6 +96,11 @@ export function LeadConversation({
   }, [planSeq, loadedSeq]);
   const [info, setInfo] = useState<LeadSessionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 「不填验收标准」填进输入框的那句话：序号只增不减（填完就清掉内容；序号从 0 重数的话，会话页那头
+  // 认得出「这个序号填过了」，第二次点就不填了）。
+  const fillNonce = useRef(0);
+  const [composerFill, setComposerFill] = useState<{ nonce: number; text: string } | null>(null);
+  const composerFillDone = useCallback(() => setComposerFill(null), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,6 +197,21 @@ export function LeadConversation({
     <LeadTaskContext.Provider value={leadContext}>
     <AgentContext.Provider value={providerValue}>
       <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
+        {/* 任务还没有方案（用户在会话里发起的）：一个「不填验收标准」的快捷键——把这句话填进输入框，发不发送仍由人定
+            （v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：「用户可以让选择不填」）。浮在会话页上面，不占一行。 */}
+        {taskStatus === "pending" && (
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center">
+            <Button
+              variant="outline"
+              size="xs"
+              className="pointer-events-auto rounded-full bg-card shadow-xs"
+              onClick={() => setComposerFill({ nonce: ++fillNonce.current, text: t("commandCenter.start.skipAcceptanceText") })}
+              data-lead-skip-acceptance=""
+            >
+              {t("commandCenter.start.skipAcceptance")}
+            </Button>
+          </div>
+        )}
         <ChatPage
           key={`${session_id}#${loadedSeq}`}
           currentProject={project}
@@ -200,6 +221,8 @@ export function LeadConversation({
           sessionNames={sessionNames}
           refetchNames={NO_NAMES}
           onSwitchProject={NO_SWITCH}
+          composerFill={composerFill}
+          onComposerFillConsumed={composerFillDone}
         />
       </div>
     </AgentContext.Provider>

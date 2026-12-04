@@ -1,6 +1,6 @@
 
 import "@/i18n";
-import { attachRuntimeLogBridge, hydrateDevLogForced } from "@/lib/dev-log";
+import { attachRuntimeLogBridge, devLog, hydrateDevLogForced } from "@/lib/dev-log";
 import { startMarketUpdateSignal } from "@/lib/market-update-signal";
 import { attachWindowActivityTracking } from "@/features/session-kernel/window-activity";
 import { lazy, Suspense } from "react";
@@ -622,6 +622,21 @@ useEffect(() => {
   }, [chatAgentId, refetchProjects, refetchNames, refetchProjectMetas]);
 
   const currentProjectMeta = currentProject ? projectMetas?.[currentProject.encoded_name] : undefined;
+
+  // 任务指挥台在方案里自动登记了项目（v0.10.0 需求2 装包后第七轮反馈第 3 条）：项目列表变了，重读一次——
+  // 和在项目页点「添加项目」之后一样，不然新项目要等重启才出现在项目标签里。
+  useEffect(() => {
+    let cancelled = false;
+    let unlistenFn: (() => void) | null = null;
+    listen("projects-changed", () => {
+      if (cancelled) return;
+      refetchProjects().catch((e: unknown) => devLog("ipc", "[app] projects-changed: refetch failed", { error: String(e) }));
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenFn = fn;
+    });
+    return () => { cancelled = true; unlistenFn?.(); };
+  }, [refetchProjects]);
 
   // Floating window restore: switch agent/project and navigate to session
   const [navigateToSession, setNavigateToSession] = useState<string | null>(null);

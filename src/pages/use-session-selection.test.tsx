@@ -107,13 +107,13 @@ const open = async (h: ReturnType<typeof setup>, sessionId: string, options?: Se
 const msg = (role: "user" | "assistant", text: string): Message => ({ role, content: [{ type: "text", text }], timestamp: 1 });
 
 /** 让之后的读盘都挂起；settle 放回其中一次（按发起顺序从 0 数）——两次读可以乱序返回。
- *  只挂读盘（`get_session_messages`）：打开会话还会问后端「这一轮还在跑吗」，那一个照常立刻答「不在跑」。 */
+ *  只挂读盘（`get_session_messages`）：打开会话还会问后端「这一轮还在跑吗」「是不是出方案轮次」，那两个照常立刻答。 */
 function holdReads() {
   const resolvers: ((v: Message[]) => void)[] = [];
   invokeCommand.mockImplementation((cmd: string) =>
-    cmd === "chat_turn_active"
-      ? Promise.resolve(false)
-      : new Promise<Message[]>((r) => { resolvers.push(r); }),
+    cmd === "get_session_messages"
+      ? new Promise<Message[]>((r) => { resolvers.push(r); })
+      : Promise.resolve(cmd === "chat_turn_active" ? false : cmd === "command_center_plan_turn_title" ? null : []),
   );
   return {
     settle: async (index: number, messages: Message[]) => {
@@ -603,5 +603,50 @@ describe("useSessionSelection · 打开前端没跟着看的会话：问后端�
     });
     expect(streamStore.hasState("s2")).toBe(true);
     expect(turnActiveCalls().map(([, args]) => (args as { sessionId: string }).sessionId)).toEqual(["s1", "s2"]);
+  });
+
+  /** v0.10.0 需求2 装包后第七轮反馈第 2 条（评审修复）：出方案轮次开头那条「正在出方案」分隔线，后端只在
+   * 头一批事件里发一次；页面晚一步才挂上来（从看板发起的任务就是这样）已经错过了——接流时问一次补上。 */
+  const planTitleCalls = () =>
+    invokeCommand.mock.calls.filter(([cmd]) => cmd === "command_center_plan_turn_title");
+  const settleAttach = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+
+  it("ST-G13a 接上的是出方案轮次：流的开头补上「正在出方案」分隔线（回合一结束不画，见 streaming-message-live-divider 的 ST-G12i）", async () => {
+    const h = setup({ lensOn: null });
+    invokeCommand.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "chat_turn_active" ? true : cmd === "command_center_plan_turn_title" ? "正在出方案…" : [],
+      ),
+    );
+    await open(h, "s1");
+    await settleAttach();
+    expect(planTitleCalls()).toEqual([["command_center_plan_turn_title", { sessionId: "s1" }]]);
+    expect(streamStore.getState("s1")?.liveDivider).toEqual({ phase: "task_plan", title: "正在出方案…" });
+  });
+
+  it("ST-G13b 不是出方案轮次 / 这一问失败：照旧接流，不带分隔线", async () => {
+    const h = setup({ lensOn: null });
+    invokeCommand.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "chat_turn_active" ? true : cmd === "command_center_plan_turn_title" ? null : []),
+    );
+    await open(h, "s1");
+    await settleAttach();
+    expect(streamStore.getState("s1")?.isStreaming).toBe(true);
+    expect(streamStore.getState("s1")?.liveDivider ?? null).toBeNull();
+
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "command_center_plan_turn_title"
+        ? Promise.reject(new Error("指挥台没启动"))
+        : Promise.resolve(cmd === "chat_turn_active" ? true : []),
+    );
+    await open(h, "s2");
+    await settleAttach();
+    expect(streamStore.getState("s2")?.isStreaming).toBe(true);
+    expect(streamStore.getState("s2")?.liveDivider ?? null).toBeNull();
   });
 });

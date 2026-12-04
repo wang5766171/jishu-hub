@@ -6,10 +6,14 @@
  * 复现截图里的情形：指挥台候选清单里没有这个智能体，详情一度显示了「jishu-self ·
  * zhipu/glm-5.4」。
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
+import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
+afterEach(() => resetCenterViewForTests());
 import { makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
 import type { CommandCenterAgent, TaskListItem } from "@/features/command-center/types";
@@ -64,6 +68,7 @@ async function openTask(overrides: {
   const { container } = render(
     <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />,
   );
+  await showBoard("task-1");
   // 详情渲染出来的标志：中栏出现了「执行智能体」这一行（左栏现在按状态分组，标题不止一个）。
   await screen.findByText("执行智能体");
   return container;
@@ -157,7 +162,7 @@ describe("任务详情：分派模型 / 执行智能体写显示名，不写内�
       modelOptions: { "jishu-self": [GLM] },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

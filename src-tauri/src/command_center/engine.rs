@@ -54,10 +54,24 @@ pub(super) const RESTART_NOTE: &str =
 pub(super) const RESTART_NOTE_NO_SESSION: &str =
     "上一轮执行被应用重启打断，原来的会话接不上了，这一轮是自动重试：从头把本步骤做完。\
 先看一眼现场，已经落盘的部分不要重做。";
+/// 重试 / 重新执行一个已经有会话的步骤附的说明（v0.10.0 装包后第七轮反馈第 5 条：执行者的引擎
+/// 中途被结束，重试要接回原来的会话）。步骤有会话号又被重新发起，说明它上一轮在这个会话里
+/// 没做完——接着做，别从头来。
+const RESUME_NOTE: &str = "上一轮执行没有做完就停了，这一轮是重新执行：接着这个会话做。\
+先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。";
+
+/// 步骤接得上的会话号。空串不算；临时号（`pending-…`）也不算——那是新会话真实会话号到手前
+/// 追踪用的键，拿它当会话号去续，等于续一个不存在的会话。
+pub(super) fn resumable_session(step: &Step) -> Option<&str> {
+    step.session_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .filter(|s| !crate::agent::command_config::is_transient_session_id(s))
+}
 
 /// 重启后重新执行的一轮带哪句说明：按步骤有没有会话号分（有的话接着那个会话做）。
 pub(super) fn restart_note(step: &Step) -> &'static str {
-    match step.session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+    match resumable_session(step) {
         Some(_) => RESTART_NOTE,
         None => RESTART_NOTE_NO_SESSION,
     }
@@ -548,7 +562,7 @@ impl CommandCenterService {
         agent_id: &str,
         message: String,
     ) -> Result<(), String> {
-        let known = step.session_id.clone().filter(|s| !s.trim().is_empty());
+        let known = resumable_session(step).map(str::to_string);
         let fresh = known.is_none().then(new_pending_key);
         if let Some(key) = &known {
             self.track(key, &step.task_id, Some(&step.id), Role::Executor, true);
@@ -614,10 +628,13 @@ impl CommandCenterService {
         // 标记只看不取：取走是在这一轮「真的跑过」之后（`handle_turn_end`）——发出去了不算，这一轮没任何产出
         // 就出错收场时引擎会按「没跑起来」自动重试，重试的那一轮还得带这句。
         let restart_retry = self.is_restart_retry(&step.id);
+        // 已有会话的步骤被重新发起（人点了重试 / 改方案后重新执行）：接回原来的会话，并说清是接着做。
         let note = if restart_retry {
             restart_note(&step)
         } else if retry {
             RETRY_NOTE
+        } else if resumable_session(&step).is_some() {
+            RESUME_NOTE
         } else {
             ""
         };

@@ -85,14 +85,35 @@ pub(super) enum Work {
     },
 }
 
+/// 正在等分派者回音的一次调用。
+pub(super) struct PendingDispatch {
+    pub tx: oneshot::Sender<Result<String, String>>,
+    /// 这一轮是什么（DispatcherTurn 的 kind）。出方案的轮次（dispatch / replan / batch）思考与工具
+    /// 给人看，其余轮次整轮不给看（v0.10.0 装包后第七轮反馈第 2 条）。
+    pub kind: String,
+    /// 出方案轮次开头的那条「正在出方案」分隔线已经发过界面（[`CommandCenterService::take_plan_turn_announcement`]）。
+    pub announced: bool,
+}
+
+/// 这个会话上引擎正在问分派者的那一轮，界面上怎么对待。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineTurnView {
+    /// 不是引擎的轮次（人在说话，或没有轮次）：一切照常。
+    NotEngine,
+    /// 引擎的轮次，但不是出方案（复核 / 裁决 / 转述 / 处置）：事件一条都不发界面。
+    Hidden,
+    /// 出方案的轮次：思考、工具、回合起落发界面；写给引擎的文字不发。
+    PlanVisible,
+}
+
 /// 内存运行态。`on_events` 与各后台任务共用一把锁，锁内不做 IO。
 pub(super) struct Runtime {
     /// 键（临时键或发起时给的会话号）─▶ 在册会话。
     pub sessions: HashMap<String, Tracked>,
     /// 别名键 ─▶ `sessions` 里的键。
     pub aliases: HashMap<String, String>,
-    /// 正在等回音的分派者调用：任务 id ─▶ 回传通道。
-    pub pending_dispatch: HashMap<String, oneshot::Sender<Result<String, String>>>,
+    /// 正在等回音的分派者调用：任务 id ─▶ 回传通道 + 这一轮是什么。
+    pub pending_dispatch: HashMap<String, PendingDispatch>,
     pub work: VecDeque<Work>,
     pub request_tx: mpsc::UnboundedSender<NewRequest>,
     pub request_rx: mpsc::UnboundedReceiver<NewRequest>,
@@ -268,8 +289,8 @@ impl Runtime {
                 // 有人正等着这一轮的回音就交给它；没人等 = 是人在会话页里和分派者说话、它答完了
                 // （v0.10.0 公司实测反馈轮装包后第二轮）：先把这一轮拿着的发言权还回去（引擎的调用
                 // 可能正等着它），再留给巡检去看它有没有要让引擎做的事。
-                if let Some(tx) = self.pending_dispatch.remove(&task_id) {
-                    let _ = tx.send(reply);
+                if let Some(pending) = self.pending_dispatch.remove(&task_id) {
+                    let _ = pending.tx.send(reply);
                 } else {
                     self.lead_turns.remove(&task_id);
                     self.work.push_back(Work::LeadReplied { task_id, reply });
@@ -997,21 +1018,71 @@ impl CommandCenterService {
         Ok(())
     }
 
-    /// 这个会话是不是分派者的、而且引擎正等着它的回音（出方案 / 复核 / 处置进行中）。
-    /// 事件门据此把这一轮的事件留给引擎、不发往界面。
-    pub fn is_engine_turn(&self, session_key: &str) -> bool {
+    /// 这个会话上引擎是不是正在问分派者、这一轮界面上怎么对待（见 [`EngineTurnView`]）。事件门和
+    /// 界面接流（`chat::chat_turn_active`）同源：一条流发界面，界面就接得上；不发，就答「没有」。
+    pub fn engine_turn_view(&self, session_key: &str) -> EngineTurnView {
+        match self.asking_kind(session_key).as_deref() {
+            None => EngineTurnView::NotEngine,
+            Some(kind) if super::talk::is_plan_turn_kind(kind) => EngineTurnView::PlanVisible,
+            Some(_) => EngineTurnView::Hidden,
+        }
+    }
+
+    /// 这个会话上引擎正在问分派者的那一轮是哪一种（`DispatcherTurn` 的 kind）；不是分派者会话、
+    /// 或引擎没在问 → `None`。只读内存。
+    fn asking_kind(&self, session_key: &str) -> Option<String> {
         let rt = self.lock_rt();
         rt.canonical_key(session_key)
             .and_then(|key| rt.sessions.get(&key))
             .filter(|t| t.role == Role::Dispatcher)
-            .is_some_and(|t| rt.pending_dispatch.contains_key(&t.task_id))
+            .and_then(|t| rt.pending_dispatch.get(&t.task_id))
+            .map(|pending| pending.kind.clone())
+    }
+
+    /// 界面接上一个跑到一半的分派者会话时问：这一轮是给人看的出方案轮次的话，给出「正在出方案」分隔线的
+    /// 标题（`commands::command_center::command_center_plan_turn_title`，前端接流时自己把分隔线补上）。
+    /// 事件门只在头一批事件过门时发一次这条分隔线（[`Self::take_plan_turn_announcement`]）；页面晚一步才
+    /// 挂上来（真实会话号解析出来、前端轮询读到）就错过了——所以它得是一个接得上就问得到的状态，不是只发
+    /// 一次的事件。只读内存。
+    pub fn plan_turn_title(&self, session_key: &str) -> Option<&'static str> {
+        if self.engine_turn_view(session_key) != EngineTurnView::PlanVisible {
+            return None;
+        }
+        let kind = self.asking_kind(session_key)?;
+        super::talk::plan_turn_title(&kind)
     }
 
     /// 界面对账「这一轮还在跑吗」用的判据（`chat::chat_turn_active`）：进程表说在跑
-    /// （`process_running`），而且这一轮的事件发界面。引擎正问着分派者时答「没有」——事件门
+    /// （`process_running`），而且这一轮的事件发界面。引擎问分派者复核 / 处置时答「没有」——事件门
     /// 不发它的任何事件（连回合结束也不发），界面接上就是一条永远等不到结束的流。
     pub fn ui_followable_turn(&self, session_key: &str, process_running: bool) -> bool {
-        process_running && !self.is_engine_turn(session_key)
+        process_running && !matches!(self.engine_turn_view(session_key), EngineTurnView::Hidden)
+    }
+
+    /// 出方案的轮次头一批事件过门时调用（事件门）：返回要排在最前面发给界面的那条「正在出方案」
+    /// 阶段分隔线（[`super::talk::plan_turn_title`]），同一轮只给一次——标记跟着等回音的记录走，
+    /// 那一轮结束记录就撤了，下一轮自然重新给。不是出方案的轮次、或者已经给过 → `None`。
+    /// 必须立刻返回：只改内存。
+    pub fn take_plan_turn_announcement(
+        &self,
+        session_key: &str,
+    ) -> Option<crate::agent::normalized::NormalizedEvent> {
+        let mut rt = self.lock_rt();
+        let task_id = rt
+            .canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))
+            .filter(|t| t.role == Role::Dispatcher)
+            .map(|t| t.task_id.clone())?;
+        let pending = rt.pending_dispatch.get_mut(&task_id)?;
+        if !super::talk::is_plan_turn_kind(&pending.kind) || pending.announced {
+            return None;
+        }
+        let title = super::talk::plan_turn_title(&pending.kind)?;
+        pending.announced = true;
+        Some(crate::agent::normalized::NormalizedEvent::PhaseDivider {
+            phase: super::talk::PLAN_TURN_PHASE.to_string(),
+            title: title.to_string(),
+        })
     }
 
     /// 这个分派者会话的任务落过地的方案（`plan_adopted` 事件的 `data`，按先后）。读会话时据此把落了地
@@ -1054,6 +1125,16 @@ impl CommandCenterService {
             .lead_turns
             .insert(task_id.clone(), LeadTurn { permit });
         Some(LeadTurnStarted { task_id, block })
+    }
+
+    /// 在会话里发起任务的第一句（v0.10.0 装包后第七轮反馈第 1 条）：和人在分派者会话里说话同样对待——
+    /// 先登记追踪（新会话用临时键），并攥着这个任务的发言权直到主智能体答完。
+    pub(super) async fn begin_lead_turn_new_session(&self, task_id: &str, pending_key: &str) {
+        let permit = self.dispatcher_lock(task_id).lock_owned().await;
+        self.track(pending_key, task_id, None, Role::Dispatcher, false);
+        self.lock_rt()
+            .lead_turns
+            .insert(task_id.to_string(), LeadTurn { permit });
     }
 
     /// 人的那一轮没发出去：把这个任务的发言权还回去。

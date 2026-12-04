@@ -30,7 +30,7 @@ import {
 } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
 import { usePluginConfig } from "@/features/session-kernel/plugins/config-plane";
 import { useAgentLabel } from "../use-agent-label";
-import { isUsableAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
+import { isUsableAgent, pickDefaultAgent, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
 import { readLastSelection, writeLastSelection } from "../last-selection";
 import { useActionState } from "../use-action-state";
 import { useAgentModels } from "../use-agent-models";
@@ -103,22 +103,13 @@ export function CreateTaskForm({ onCreated, onCancel }: CreateTaskFormProps) {
 
   // 默认值（公司实测反馈轮第 3 条 + 一页纸批注第 6 条）：分派者、执行者都是 上次选的 → 内置智能体 →
   // 第一个可用的。不可用的智能体（只支持命令行方式 / 尚未安装）列在选择器里但禁用，名字后面写明原因（第 2 条）。
+  // 规则在 `pickDefaultAgent`（在会话里直接发起任务用的也是它）。
   const { agents } = cc;
   const usableAgents = agents.filter(isUsableAgent);
   useEffect(() => {
     if (usableAgents.length === 0) return;
-    const usable = (id: string | null): id is string =>
-      id !== null && usableAgents.some((agent) => agent.id === id);
-    // 默认值是内置智能体：候选清单带了 builtin 标志，这里只认标志（任务页不写死智能体的 id）。
-    const builtinAgentId = usableAgents.find((agent) => agent.builtin)?.id ?? null;
-    const pick = (previous: string | null, remembered: string | null | undefined) =>
-      usable(previous)
-        ? previous
-        : usable(remembered ?? null)
-          ? (remembered ?? null)
-          : (builtinAgentId ?? usableAgents[0]?.id ?? null);
-    setDispatcherAgentId((prev) => pick(prev, last?.dispatcher.agentId));
-    setExecutorAgentId((prev) => pick(prev, last?.executor.agentId));
+    setDispatcherAgentId((prev) => pickDefaultAgent(prev, last?.dispatcher.agentId, usableAgents));
+    setExecutorAgentId((prev) => pickDefaultAgent(prev, last?.executor.agentId, usableAgents));
   }, [agents, last]);
   const { candidatesReady } = cc;
   const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");

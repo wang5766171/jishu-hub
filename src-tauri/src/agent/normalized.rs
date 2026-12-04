@@ -280,7 +280,13 @@ impl NormalizedEvent {
 
     /// 一条用户消息里「用户看得到的那一段」成了事件；全是注入块（用户什么都没写）
     /// 时没有事件。剥离用的是回放的同一个函数，直播与刷新后看到的文字一致。
+    ///
+    /// 引擎问分派者的轮次（开头带 `<JISHU-LEAD-TURN` 标记）没有事件：这种消息回放时整轮不给人看，
+    /// 直播时也不该有「用户」气泡（v0.10.0 需求2 装包后第七轮反馈第 2 条，tests/06 §二十七 ST-G10）。
     pub fn user_message(text: &str) -> Option<NormalizedEvent> {
+        if crate::agent::internal_prompts::is_engine_turn(text) {
+            return None;
+        }
         let (visible, _) = crate::agent::internal_prompts::extract_tool_snapshot(text);
         (!visible.trim().is_empty()).then(|| NormalizedEvent::UserMessage { content: visible })
     }

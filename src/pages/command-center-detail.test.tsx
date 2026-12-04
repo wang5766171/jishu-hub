@@ -9,6 +9,8 @@ import { AgentContext } from "@/agents/AgentContext";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
 import { makeBatch, makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import type { CommandCenterStep, StepStatus, TaskDetail } from "@/features/command-center/types";
 import { resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
@@ -85,6 +87,7 @@ async function openDetail(steps: CommandCenterStep[], extra: BackendData = {}) {
   const { container } = render(
     <CommandCenterPage onBack={vi.fn()} onOpenSession={onOpenSession} focusTask={{ taskId: "task-1", key: 1 }} />,
   );
+  await showBoard("task-1");
   await waitFor(() => expect(container.querySelector("li[data-step-id]")).not.toBeNull());
   const card = (id: string) => {
     const el = container.querySelector(`li[data-step-id="${id}"]`);
@@ -324,6 +327,7 @@ describe("任务详情：任务级动作", () => {
       details: { "task-1": detailWith([makeStep({ status: "cancelled", session_id: null })], { status: "cancelled" }) },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     await screen.findByText(/给登录页加图形验证码\s+并补上测试/);
     expect(screen.queryByRole("button", { name: "取消任务" })).toBeNull();
     expect(screen.queryByRole("button", { name: "重新分派" })).toBeNull();
@@ -336,6 +340,7 @@ describe("任务详情：任务级动作", () => {
       details: { "task-1": makeDetail({ steps: [], task: makeTask({ status: "dispatching", total_steps: 0 }) }) },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     expect(await screen.findByText("分派者正在拆分步骤，方案出来后会立即执行。")).toBeInTheDocument();
   });
 });
@@ -378,14 +383,15 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
         <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />
       </AgentContext.Provider>,
     );
-    await waitFor(() => expect(document.querySelector('[data-task-view="board"]')).not.toBeNull());
+    // 进来默认就是会话：等任务的详情挂上来即可。
+    await waitFor(() => expect(document.querySelector("[data-task-view]")).not.toBeNull());
   }
 
   it("切到会话：问后端分派者会话在哪儿 → 常规会话页（藏左栏）看那条会话；智能体上下文 = 分派者，不是会话区的", async () => {
     await openWithAgents({ leadSessions: { "task-1": LEAD } });
-    expect(argsOf(invokeMock, "command_center_lead_session")).toEqual([]);
-    // 等详情挂上后的那几条效果落定（「进任务默认落在看板」也在其中）：人切页签总在它之后，这里也一样，
-    // 否则整批用例一起跑、机器慢的时候切过去又被它拨回看板。
+    // 进来就是会话页签：一挂上就问分派者会话在哪儿。
+    expect(argsOf(invokeMock, "command_center_lead_session")).toEqual([{ taskId: "task-1" }]);
+    // 等详情挂上后的那几条效果落定：人切页签总在它之后，这里也一样。
     await settle();
     act(() => setViewMode("chat"));
     const host = await screen.findByTestId("chat-page");
@@ -401,6 +407,7 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
   // 居中 + 边距」的壳，上面还叠着一行表头），用户：「应该和常规会话页面一模一样，感觉被……挤到了中间，导致变形了」。
   it("会话页原样铺满这一栏：会话页和主栏之间没有限宽 / 居中 / 边距的壳，上面也不另起表头", async () => {
     await openWithAgents({ leadSessions: { "task-1": LEAD } });
+    await showBoard("task-1");
     expect(document.querySelector('[data-task-view="board"] [data-task-actions="running"]')).not.toBeNull();
     act(() => setViewMode("chat"));
     const host = await screen.findByTestId("chat-page");
@@ -442,8 +449,8 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
         <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />
       </AgentContext.Provider>,
     );
-    // 等任务进来（进来那一刻落在看板），再切到会话。
-    await waitFor(() => expect(document.querySelector('[data-task-view="board"]')).not.toBeNull());
+    // 等任务进来（进来默认就是会话）。
+    await waitFor(() => expect(document.querySelector("[data-task-view]")).not.toBeNull());
     act(() => setViewMode("chat"));
     expect(await screen.findByText("方案还没出来，主智能体还没有自己的会话。")).toBeInTheDocument();
   });
@@ -458,9 +465,11 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
   // 的会话（可能是升级前建的任务）」，而且不再更新（只在进来那一刻读了一次），直到换任务或重进才变。
   it("刚建的任务：会话号还没出来时过一会儿再读，读到就挂上会话页；换任务后旧的补读不再干扰", async () => {
     let reads = 0;
-    await openWithAgents({ leadSessions: { "task-1": () => (reads++ === 0 ? { ...LEAD, session_id: null } : LEAD) } });
-    vi.useFakeTimers();
+    // 进来默认就是会话页签：第一次读（读到空）和 1.5 秒后的补读都发生在挂上之后——假计时器要在挂之前就装好
+    //（让它跟着真实时间走，等详情的轮询才不会被假计时器卡住）。
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      await openWithAgents({ leadSessions: { "task-1": () => (reads++ === 0 ? { ...LEAD, session_id: null } : LEAD) } });
       act(() => setViewMode("chat"));
       await act(async () => {
         await Promise.resolve();
@@ -566,7 +575,7 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
       ...extra,
     });
     const view = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-    await waitFor(() => expect(document.querySelector('[data-task-view="board"]')).not.toBeNull());
+    await showBoard("task-1");
     return view;
   }
 
@@ -664,6 +673,7 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
         : base(cmd, args),
     );
     const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     const section = (await waitFor(() => {
       const el = document.querySelector("[data-artifacts-section]");
       if (!el) throw new Error("no artifacts section");
@@ -698,6 +708,7 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
       artifacts: { "task-1": [calls("task-1-s1", [{ name: "read", input: { path: "a.ts" } }])] },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     expect(await screen.findByText("这个任务还没有产出文件。", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(document.querySelector("[data-artifact-file]")).toBeNull();
     const reads = () => argsOf(invokeMock, "command_center_artifacts").length;
@@ -707,20 +718,34 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     await waitFor(() => expect(reads()).toBe(before + 1));
   });
 
-  it("进入任务默认看板：切到会话后换一个任务，回到看板；模式不再记在本机", async () => {
-    await openBoard({
+  it("进入任务默认会话：切到看板后换一个任务，回到会话；模式不再记在本机", async () => {
+    installBackend(invokeMock, {
       tasks: [makeTask(), makeTask({ id: "task-2", title: "第二个任务" })],
       details: {
         "task-1": twoBatches(),
         "task-2": makeDetail({ task: makeTask({ id: "task-2", title: "第二个任务" }), steps: [makeStep({ id: "task-2-s1", task_id: "task-2", session_id: "sess-9" })] }),
       },
     });
-    expect(document.querySelector('[data-task-view="board"]')).not.toBeNull();
-    act(() => setViewMode("chat"));
-    expect(document.querySelector('[data-task-view="chat"]')).not.toBeNull();
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-1"][data-task-view="chat"]')).not.toBeNull());
+    await showBoard("task-1");
     expect(window.localStorage.getItem("jishu-hub.command-center.view.v1")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /第二个任务/ }));
-    await waitFor(() => expect(document.querySelector('[data-task-id="task-2"][data-task-view="board"]')).not.toBeNull());
-    expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-2"][data-task-view="chat"]')).not.toBeNull());
+    expect(document.querySelector('[data-task-view="board"]')).toBeNull();
+  });
+
+  it("在看板上点「新建任务」：落回会话页签的发起框；取消表单回到发起框；点回原来那个任务，还停在会话页签（同一个任务再挂上来不改动页签）", async () => {
+    await openBoard();
+    await openCreateFormUi();
+    await screen.findByRole("textbox", { name: "要做成什么" });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    // 取消表单：什么都不选，右栏是「直接说一句话发起任务」的发起框。
+    await waitFor(() => expect(document.querySelector("[data-command-center-start]")).not.toBeNull());
+    expect(document.querySelector("[data-task-view]")).toBeNull();
+    // 点回刚才那个任务：它再挂上来，页签停在会话（「新建任务」把页签切到了会话）。
+    fireEvent.click(screen.getByRole("button", { name: /给登录页加验证码/ }));
+    await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-1"]')).not.toBeNull());
+    expect(document.querySelector('[data-command-center-start]')).toBeNull();
   });
 });

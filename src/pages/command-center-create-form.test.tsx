@@ -3,9 +3,12 @@
  * 经真实页面操作（点「新建任务」打开表单），断言落在发给后端的命令与入参上。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
+import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
+afterEach(() => resetCenterViewForTests());
 import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
 import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleAgents, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
@@ -48,7 +51,7 @@ function backend(overrides: Parameters<typeof installBackend>[1] = {}) {
 
 async function openForm() {
   render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+  await openCreateFormUi();
   const goal = await screen.findByRole("textbox", { name: "要做成什么" });
   // 等两组默认的模型候选都到位再操作（否则提交时模型还没选上）。
   await waitFor(() => {
@@ -123,9 +126,20 @@ describe("新建任务表单", () => {
     expect(pickerValue("dispatcher", "model")).toBe("zhipu/glm-5.3");
     expect(pickerValue("executor", "agent")).toBe("jishu-self");
     expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3");
-    // 候选与聊天选模型同源：同一条命令、同一个入参（两组各读一次）。
-    expect(argsOf(invokeMock, "get_model_picker_options")).toEqual([{ agentId: "jishu-self" }, { agentId: "jishu-self" }]);
-    expect(argsOf(invokeMock, "get_active")).toEqual([{ agentId: "jishu-self" }, { agentId: "jishu-self" }]);
+    // 候选与聊天选模型同源：同一条命令、同一个入参（两组各读一次）。左栏「新建任务」先经过会话页签的发起框，
+    // 它取默认值时也读这两组——所以是发起框两组 + 表单两组。
+    expect(argsOf(invokeMock, "get_model_picker_options")).toEqual([
+      { agentId: "jishu-self" },
+      { agentId: "jishu-self" },
+      { agentId: "jishu-self" },
+      { agentId: "jishu-self" },
+    ]);
+    expect(argsOf(invokeMock, "get_active")).toEqual([
+      { agentId: "jishu-self" },
+      { agentId: "jishu-self" },
+      { agentId: "jishu-self" },
+      { agentId: "jishu-self" },
+    ]);
     expect(screen.getByText("不选 = 不限项目")).toBeInTheDocument();
   });
 
@@ -152,7 +166,7 @@ describe("新建任务表单", () => {
     // 聊天页当前选的是另一个智能体：以前分派者跟着它走，现在分派者、执行者都是内置的那个。
     agentState.chatAgentId = "claude_code";
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitFor(() => expect(pickerValue("executor", "agent")).toBe(builtin));
     expect(pickerValue("dispatcher", "agent")).toBe(builtin);
@@ -195,7 +209,7 @@ describe("新建任务表单", () => {
       },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitFor(() => {
       expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
@@ -228,7 +242,7 @@ describe("新建任务表单", () => {
     // 重新打开表单：不记上次的选择。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
     await settle();
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     expect(box()).not.toBeChecked();
     await settle();
@@ -262,9 +276,9 @@ describe("新建任务表单", () => {
     });
     // 表单收起，新任务被选中并读它的详情。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
-    // 详情页不再写一遍任务标题（标题栏的任务条里有）：看板落在新任务上就是选中了它。
+    // 详情页不再写一遍任务标题（标题栏的任务条里有）：详情落在新任务上（进来默认是会话页签）就是选中了它。
     await waitFor(() =>
-      expect(document.querySelector('[data-task-view="board"][data-task-id="task-new"]')).not.toBeNull(),
+      expect(document.querySelector('[data-task-view="chat"][data-task-id="task-new"]')).not.toBeNull(),
     );
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
   });
@@ -387,7 +401,7 @@ describe("新建任务表单", () => {
   it("智能体没有可选模型：显示「智能体默认模型」，分派的 provider / model 下发 null", async () => {
     backend({ modelOptions: { "jishu-self": [] } });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     // 触发件上直接写「智能体默认模型」、不可点。
     await waitFor(() => expect(pickerTrigger("dispatcher", "model")).toBeDisabled());
     expect(pickerTrigger("dispatcher", "model")).toHaveTextContent("智能体默认模型");
@@ -409,7 +423,7 @@ describe("新建任务表单", () => {
   it("没有可用的智能体：提交被页面内提示拦住", async () => {
     backend({ agents: [] });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     fillGoal("做点事");
     // 候选清单到了按钮才可点（没到之前判不了有没有可用的智能体）。
@@ -508,7 +522,7 @@ describe("新建任务表单", () => {
     await settle();
 
     // 再打开表单：带出上次那一组。
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitFor(() => {
       expect(pickerValue("dispatcher", "model")).toBe("zhipu/flash");
@@ -525,7 +539,7 @@ describe("新建任务表单", () => {
     // 上次选的执行智能体现在不在清单里了：执行者回到内置智能体；模型还在候选里，照样带出。
     backend({ modelOptions: { "jishu-self": sampleModelOptions() }, agents: [sampleAgents()[0]] });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+    await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
     await waitFor(() => expect(pickerValue("executor", "agent")).toBe("jishu-self"));
     await waitFor(() => expect(pickerValue("executor", "model")).toBe("zhipu/flash"));

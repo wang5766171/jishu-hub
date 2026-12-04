@@ -92,6 +92,7 @@ pub fn batch_prompt(
     instruction: &str,
     history: &[BatchRecord<'_>],
     projects: &[KnownProject],
+    projects_locked: bool,
     default_executor: &str,
     known_agents: &[String],
     corrective: Option<&str>,
@@ -115,8 +116,8 @@ pub fn batch_prompt(
 5. id 用 s1、s2、s3……本批内不能重复。depends_on 里只能写本批的 id，不能形成循环依赖。\n\
 6. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。\n\n",
     );
-    out.push_str("【可用项目】（每个步骤只能选其中一个，project 原样填写下面的路径）\n");
-    out.push_str(&projects_block(projects));
+    out.push_str(super::prompts::projects_heading(projects_locked));
+    out.push_str(&projects_block(projects, projects_locked));
     out.push_str("【执行智能体】\n");
     out.push_str(&agents_block(default_executor, known_agents));
     out.push_str(BATCH_PLAN_FORMAT);

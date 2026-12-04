@@ -238,9 +238,9 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   // 这个任务期间不再自己弹开；换一个任务重新算。没有要处理的事了 → 关掉。
   const collapsedByUserFor = useRef<string | null>(null);
   useEffect(() => {
-    // 新建任务表单打开期间选中任务没有被清掉（`startCreating` 只翻 creating，详情还在）：那时上一个任务的
-    // 「需要你处理」不摆出来——展开着的收掉，表单才有整幅宽度（装包后第五轮回归 CC-10 时量出来的：以前它
-    // 自动开着，表单被挤成一栏）；人收起成的胶囊不动，关掉表单还在。
+    // 新建表单打开期间不摆「需要你处理」：表单从会话页签的发起框进，打开时本来就没有选中的任务；万一还选着
+    //（表单打开只翻 creating），上一个任务的「需要你处理」也不摆——展开着的收掉，表单才有整幅宽度（装包后
+    // 第五轮回归 CC-10 时量出来的：以前它自动开着，表单被挤成一栏）；人收起成的胶囊不动，关掉表单还在。
     if (cc.creating) {
       if (sidebar.openId === ATTENTION_SIDEBAR_ID && collapsedByUserFor.current !== taskId) closeSessionSidebar();
       return;

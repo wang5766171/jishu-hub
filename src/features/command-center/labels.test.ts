@@ -10,6 +10,7 @@ import {
   modelDisplayLabel,
   modelOptionLabel,
   parseSuggestion,
+  pickDefaultAgent,
   projectNameOf,
   readRequestOptions,
   readRequestView,
@@ -253,5 +254,28 @@ describe("deriveAttentionItems：从详情算出需要你处理的清单", () =>
       Date.now(),
     );
     expect(items.map((item) => item.key)).toEqual(["request:r-f"]);
+  });
+});
+
+
+describe("pickDefaultAgent：在会话里发起任务时「取默认值」（v0.10.0 需求2 装包后第七轮反馈第 1 条，§二十七 ST-G7）", () => {
+  const agents = [
+    { id: "claude_code", builtin: false, label: "Claude Code", usable: true, unusable_reason: null },
+    { id: "jishu-self", builtin: true, label: "Jishu Agent", usable: true, unusable_reason: null },
+  ];
+
+  it("上次选的还在可用清单里 → 取上次选的；否则取内置智能体；没有内置的取第一个可用的", () => {
+    expect(pickDefaultAgent(null, "claude_code", agents)).toBe("claude_code");
+    expect(pickDefaultAgent(null, null, agents)).toBe("jishu-self");
+    expect(pickDefaultAgent(null, "gone", agents)).toBe("jishu-self");
+    expect(pickDefaultAgent(null, "claude_code", [agents[1]])).toBe("jishu-self");
+    expect(pickDefaultAgent(null, undefined, [{ ...agents[0], builtin: false }])).toBe("claude_code");
+    // 一个能用的都没有 → null（界面提示「还没有能用于任务的智能体」）。
+    expect(pickDefaultAgent(null, "claude_code", [])).toBeNull();
+  });
+
+  it("人已经选过（previous）以人为准，不被上次记的和内置的改掉", () => {
+    expect(pickDefaultAgent("claude_code", null, agents)).toBe("claude_code");
+    expect(pickDefaultAgent("claude_code", "jishu-self", agents)).toBe("claude_code");
   });
 });

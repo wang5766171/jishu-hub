@@ -1,8 +1,10 @@
 /**
  * 任务指挥台的右栏（v0.10.0 用户实测反馈轮）：标题、入口、列表、新建、设置都在左栏，
  * 这里只放「当前这一项的内容」——
- * - 新建中（`cc.creating`，与选中任务由同一个动作决定）：新建任务表单；
- * - 没选任务：还没有任务 → 引导 +「新建第一个任务」；有任务 → 提示从左侧选一个；
+ * - 新建中（`cc.creating`）：新建任务表单——从会话页签的发起框里的「填写表单新建」进；
+ * - 没选任务：「会话」页签里是一句话发起任务的输入框（`start-from-conversation.tsx`；左栏「新建任务」
+ *   也落到这里，v0.10.0 装包后第七轮反馈第 1 条）；看板页签里——
+ *   还没有任务 → 引导 +「新建第一个任务」；有任务 → 提示从左侧选一个；
  * - 选中任务：任务详情；右侧是公共右侧栏（`right-sidebar.tsx`）：有需要你处理的事时
  *   「需要你处理」在那里打开，看板的能力中心点开的插件也在那里（v0.10.0 装包后第三轮反馈）。
  *
@@ -24,18 +26,23 @@ import { CreateTaskForm } from "./create-task-form";
 import { InlineNotice } from "./inline-notice";
 import { BOARD_HUB_POSITION_CLASS, BoardHub, CommandCenterRightSidebar } from "./right-sidebar";
 import { TaskDetail } from "./task-detail";
+import { StartFromConversation } from "./start-from-conversation";
 
 export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessionFn }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const viewMode = useViewMode();
-  const { selectedTaskId, creating, startCreating, closeCreating } = cc;
+  const { selectedTaskId, creating, startFromConversation, closeCreating } = cc;
 
   let body;
   if (creating) {
     body = <CreateTaskForm onCreated={closeCreating} onCancel={closeCreating} />;
   } else if (selectedTaskId === null) {
-    if (cc.tasks.length === 0) {
+    if (viewMode === "chat") {
+      // 「会话」页签里没选任务：直接说一句话发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：
+      // 「可以通过会话直接发起任务」）。列表还没到之前不出，免得先闪一下输入框又跳走。
+      body = cc.listLoading ? <div /> : <StartFromConversation />;
+    } else if (cc.tasks.length === 0) {
       // 列表还没到之前不出引导（免得先闪一下「还没有任务」）。
       body = cc.listLoading ? (
         <div />
@@ -46,7 +53,7 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
           </div>
           <p className="text-sm text-foreground">{t("commandCenter.main.emptyTitle")}</p>
           <p className="max-w-xs text-center text-xs leading-relaxed">{t("commandCenter.main.emptyBody")}</p>
-          <Button size="sm" className="mt-1" onClick={startCreating}>
+          <Button size="sm" className="mt-1" onClick={startFromConversation}>
             <Plus className="h-3.5 w-3.5" />
             {t("commandCenter.main.emptyAction")}
           </Button>
@@ -104,7 +111,7 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
         </main>
         {/* 公共右侧栏的指挥台一侧：外壳贴窗口右缘（fixed），主区由 app 层顶开；
             「需要你处理」有事时自动打开，看板插件从能力中心点开。新建表单打开时不摆「需要你处理」
-            （选中任务其实没被清掉，见 `right-sidebar.tsx` 的自动打开）。 */}
+            （表单从发起框进、进时不选任务；见 `right-sidebar.tsx` 的自动打开）。 */}
         <CommandCenterRightSidebar onOpenSession={onOpenSession} />
       </div>
     </TaskArtifactsProvider>

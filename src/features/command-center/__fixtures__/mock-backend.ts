@@ -46,6 +46,8 @@ export interface BackendData {
   /** 让某些命令失败：命令名 → 报错的原话（字符串拒绝，同后端）。 */
   fail?: Record<string, string>;
   createTask?: (input: CreateTaskInput) => CommandCenterTask;
+  /** 在会话里直接发起任务之后做什么（默认：建一个「待分派」的新任务）。 */
+  startFromConversation?: (input: CreateTaskInput) => CommandCenterTask;
   startTask?: (taskId: string) => CommandCenterTask;
   /** 重新分派之后做什么（例如把任务改成「待确认方案」）。 */
   replanTask?: (taskId: string, instruction: string) => void;
@@ -138,6 +140,11 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         return data.createTask
           ? data.createTask(args as unknown as CreateTaskInput)
           : makeTask({ id: "task-new", title: String(args.goal).slice(0, 20), goal: String(args.goal) });
+      case "command_center_start_task_from_conversation":
+        // 需求2 装包后第七轮反馈第 1 条：会话里发起的任务先是「待分派」（主智能体在和用户确认验收标准）。
+        return data.startFromConversation
+          ? data.startFromConversation(args as unknown as CreateTaskInput)
+          : makeTask({ id: "task-new", title: String(args.goal).slice(0, 20), goal: String(args.goal), status: "pending" });
       default:
         // 动作类命令（取消 / 打断 / 推进 / …）默认成功。
         return null;

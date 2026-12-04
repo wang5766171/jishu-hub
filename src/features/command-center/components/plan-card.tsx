@@ -4,23 +4,26 @@
  * 会话中直接确认方案没有问题，开始执行」）。
  *
  * 它是会话插件 `session.command-center-plan-card` 的内容件（内核里只放描述符）：接管代码块语言
- * `jishu-plan`。这种代码块不是模型写的——读分派者会话时，引擎把落了地的每一版方案换成一条只有这种
- * 代码块的助手消息（`rust:command_center/talk.rs` `project_lead_engine_turns`），内容是落地时记下的
- * 那一笔（`plan_adopted` 事件的 data）：
+ * `jishu-plan`。这种代码块不是模型写的——读分派者会话时，引擎把**最后一版落了地的方案**换成一条只有
+ * 这种代码块的助手消息（`rust:command_center/talk.rs` `project_lead_engine_turns`），内容是落地时
+ * 记下的那一笔（`plan_adopted` 事件的 data）：`{ latest, batch_no, reason, adjusted, plan }`。
  *
- *   { latest, batch_no, reason, adjusted, plan: { title, steps: [{ id, title, instruction, project, depends_on, agent }] } }
+ * 卡片上画的步骤不取代码块里那一版，取**任务当前的步骤**（v0.10.0 装包后第七轮反馈第 7 条，用户：
+ * 「这个任务经过多次调整，但是会话中的卡片应该和右上角的任务卡片一致才对」）：和右上角「任务」面板
+ * 同一份数据、同一套序号和状态说法（`step-session-panel.tsx`），方案每调整一次、步骤每走一步，
+ * 卡片跟着变。旧版方案不留卡片（用户：「不留」）——卡片画的是当前步骤，留几张也是同一份内容。
  *
- * 于是主智能体出的每一版方案都按先后留在会话里；最新一张卡片（`latest`）跟着任务状态走：待确认方案时
- * 卡上有「开始执行」，在会话里就能确认。
+ * 待确认方案时卡上有「开始执行」，在会话里就能确认。
  */
 import { createContext, useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquareMore } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CommandCenterContext } from "../use-command-center";
-import { useAgentLabel } from "../use-agent-label";
-import type { CommandCenterTask } from "../types";
+import type { CommandCenterStep, CommandCenterTask } from "../types";
+import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
+import { AttentionBadge } from "./status-badge";
 
 /** 分派者那条会话属于哪个任务、任务现在什么状态（`LeadConversation` 给；不在那里面时为空）。 */
 export interface LeadTaskContextValue {
@@ -39,7 +42,7 @@ interface PlanStep {
   agent?: string | null;
 }
 
-/** 代码块里的那份数据（见文件头）。 */
+/** 代码块里的那份数据（见文件头）。`plan` 是落地那一版的快照，卡片不拿它画步骤，只认得出它是方案。 */
 export interface PlanCardData {
   latest: boolean;
   batch_no: number;
@@ -48,8 +51,8 @@ export interface PlanCardData {
   plan: { title: string | null; steps: PlanStep[] };
 }
 
-/** 卡片的状态：由「是不是最新」和任务状态定。 */
-export type PlanCardState = "superseded" | "awaiting" | "adjusting" | "running" | "done" | "cancelled";
+/** 卡片的状态：跟着任务状态走（只有最新一版方案有卡片）。 */
+export type PlanCardState = "awaiting" | "adjusting" | "running" | "done" | "cancelled";
 
 export function parsePlanCard(code: string): PlanCardData | null {
   let raw: unknown;
@@ -85,14 +88,10 @@ export function parsePlanCard(code: string): PlanCardData | null {
 }
 
 /** 卡片该显示成什么状态（纯计算，单测直接测它）。 */
-export function planCardStateOf(data: Pick<PlanCardData, "latest">, taskStatus: CommandCenterTask["status"] | null): PlanCardState {
-  if (!data.latest) return "superseded";
+export function planCardStateOf(taskStatus: CommandCenterTask["status"] | null): PlanCardState {
   switch (taskStatus) {
     case "confirming":
       return "awaiting";
-    case "pending":
-    case "dispatching":
-      return "adjusting";
     case "active":
     case "attention":
       return "running";
@@ -112,27 +111,29 @@ const basename = (path: string) => {
 
 /** 方案卡片内容件：代码块语言 `jishu-plan`。 */
 export function CommandCenterPlanCard({ code }: { code: string }) {
+  const data = useMemo(() => parsePlanCard(code), [code]);
+  // 旧版方案不留卡片（读会话时引擎只留最后一版；这里再挡一道）。
+  if (!data?.latest) return null;
+  return <PlanCardBody data={data} />;
+}
+
+function PlanCardBody({ data }: { data: PlanCardData }) {
   const { t } = useTranslation();
   const cc = useContext(CommandCenterContext);
   const { taskId, taskStatus } = useContext(LeadTaskContext);
   const action = useActionState();
-  // 方案里的 agent 是智能体 id：给人看的是显示名（指挥台别处都这么做，这里此前漏了）
-  const agentLabelOf = useAgentLabel();
-  const data = useMemo(() => parsePlanCard(code), [code]);
-  if (!data) return null;
-
+  // 步骤取任务当前的（指挥台的数据层；任务每有变化它就更新），不取代码块里落地那一版的快照。
+  const steps: readonly CommandCenterStep[] | null =
+    cc !== null && cc.detail !== null && cc.detail.task.id === taskId ? cc.detail.steps : null;
   // 不在任何任务里（没给任务号）：不报任务状态，也不给「开始执行」。
-  const state = taskId !== null ? planCardStateOf(data, taskStatus) : null;
+  const state = taskId !== null ? planCardStateOf(taskStatus) : null;
   const busy = action.pending !== null;
-  const { steps } = data.plan;
-  const indexOf = new Map(steps.map((step, i) => [step.id, i + 1]));
   const title = data.adjusted
     ? t("commandCenter.planCard.adjustedTitle")
     : data.batch_no > 1
       ? t("commandCenter.batch.planTitle", { no: data.batch_no })
       : t("commandCenter.plan.title");
   const stateText: Record<PlanCardState, string | null> = {
-    superseded: t("commandCenter.planCard.superseded"),
     adjusting: t("commandCenter.planCard.adjusting"),
     running: t("commandCenter.planCard.running"),
     done: t("commandCenter.planCard.done"),
@@ -140,59 +141,72 @@ export function CommandCenterPlanCard({ code }: { code: string }) {
     awaiting: null,
   };
   const canStart = state === "awaiting" && cc !== null && taskId !== null;
+  // 和右上角「任务」面板同一个规矩：安排过多个批次时，批次之间有一行「第 N 批」。
+  const multiBatch = new Set((steps ?? []).map((step) => step.batch_no)).size > 1;
 
   return (
     <section
       aria-label={title}
       data-plan-card=""
-      data-plan-card-latest={data.latest ? "true" : "false"}
+      data-plan-card-latest="true"
       data-plan-card-state={state ?? "none"}
-      className="my-1 flex w-full flex-col gap-2 rounded-xl border border-primary/40 bg-card p-3 text-left"
+      className="my-1 flex w-full max-w-5xl flex-col gap-2 rounded-xl border border-primary/40 bg-card p-3 text-left @container"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
           <MessageSquareMore className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           {title}
         </h4>
-        <span className="text-xs text-muted-foreground">{t("commandCenter.plan.summaryCount", { n: steps.length })}</span>
+        {/* 拿不到任务详情时（这张卡片出现在指挥台之外）不写「加载中」——那是永远等不到的状态，宁可不写步数。 */}
+        {steps !== null && (
+          <span className="text-xs text-muted-foreground">{t("commandCenter.plan.summaryCount", { n: steps.length })}</span>
+        )}
       </div>
-      {/* 不重复「按你的要求」：人自己那句就在卡片上面；分派者写的调整要求是一大段，抄进来只是噪声。 */}
-      <ol className="flex flex-col gap-1.5">
-        {steps.map((step, index) => (
-          <li key={`${step.id}-${index}`} className="rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5">
-            <div className="flex items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-xs tabular-nums text-muted-foreground">{index + 1}.</span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-foreground">{step.title}</p>
-                <p className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                  {step.project && <span title={step.project}>{basename(step.project)}</span>}
-                  {step.depends_on.length > 0 && (
-                    <span>
-                      {t("commandCenter.planCard.depends", {
-                        n: step.depends_on
-                          .map((id) => indexOf.get(id))
-                          .filter((n): n is number => n !== undefined)
-                          .join("、"),
-                      })}
-                    </span>
-                  )}
-                  {step.agent && <span>{agentLabelOf(step.agent) ?? t("commandCenter.unknown.agent")}</span>}
-                </p>
-                {step.instruction && (
-                  <details className="mt-1 text-xs text-muted-foreground">
-                    <summary className="cursor-pointer select-none hover:text-foreground">{t("commandCenter.planCard.stepDetail")}</summary>
-                    <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed text-foreground/90">{step.instruction}</p>
-                  </details>
-                )}
-              </div>
-            </div>
-          </li>
-        ))}
-      </ol>
+      {/* 窄卡片 + 多列（用户：「太丑了，优化下，应该窄一些，有效区域占比大一些，可以多列展示」）。列数跟卡片自己的宽度走
+         （容器查询，和新建表单同一个写法）：右侧栏打开把卡片挤窄时列数跟着减。 */}
+      <div className="grid grid-cols-1 gap-1.5 @3xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
+        {(steps ?? []).flatMap((step, index, all) => [
+          ...(multiBatch && (index === 0 || all[index - 1].batch_no !== step.batch_no)
+            ? [
+                <p
+                  key={`batch-${step.batch_no}`}
+                  className="col-span-full text-[11px] font-medium text-muted-foreground"
+                  data-plan-card-batch={step.batch_no}
+                >
+                  {t("commandCenter.batch.named", { no: step.batch_no })}
+                </p>,
+              ]
+            : []),
+          <div
+            key={step.id}
+            className="min-w-0 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5"
+            data-plan-card-step={step.id}
+            data-step-status={step.status}
+          >
+            <p className="truncate text-sm text-foreground" title={step.title}>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {t("commandCenter.step.position", { n: step.position })} ·
+              </span>{" "}
+              {step.title}
+            </p>
+            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
+              {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
+              <span className="truncate" title={step.project_path}>
+                {basename(step.project_path)}
+              </span>
+            </p>
+          </div>,
+        ])}
+      </div>
       {state !== null && stateText[state] !== null && <p className="text-xs text-muted-foreground">{stateText[state]}</p>}
       {canStart && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy || steps.length === 0} onClick={() => void action.run("start", () => cc.startTask(taskId))}>
+          <Button
+            size="sm"
+            disabled={busy || steps === null || steps.length === 0}
+            onClick={() => void action.run("start", () => cc.startTask(taskId))}
+          >
             {t("commandCenter.plan.start")}
           </Button>
           <span className="text-xs text-muted-foreground">{t("commandCenter.planCard.startHint")}</span>

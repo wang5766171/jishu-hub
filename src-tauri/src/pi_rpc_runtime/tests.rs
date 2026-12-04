@@ -3600,10 +3600,13 @@ fn clear_health_fixture() {
 }
 
 /// 跑一个握手期死掉的假引擎会话，收尾后返回 (错误消息, devLog 捕获)。
-async fn run_dying_session(
-    stderr_lines: &[String],
-) -> (Vec<String>, Captured) {
-    let child = spawn_broken_engine(stderr_lines, 1).await;
+async fn run_dying_session(stderr_lines: &[String]) -> (Vec<String>, Captured) {
+    run_dying_session_as(stderr_lines, 1).await
+}
+
+/// 同上，退出码由调用方定（-1 = 被外部结束）。
+async fn run_dying_session_as(stderr_lines: &[String], exit_code: i32) -> (Vec<String>, Captured) {
+    let child = spawn_broken_engine(stderr_lines, exit_code).await;
     let errors: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let errors_clone = errors.clone();
@@ -3706,6 +3709,54 @@ async fn startup_extension_failure_heals_and_reports() {
     );
     assert!(pkgs.iter().any(|p| p.contains("pi-lens")), "其他注册不动");
     clear_health_fixture();
+}
+
+/// v0.10.0 需求2 装包后第七轮反馈第 5 条（EX-G3）：退出码 -1 = 进程被外部结束 → 界面多说一句
+/// 原因和常见来源；其它退出码、取不到退出码，都不多说。
+#[test]
+fn only_the_externally_terminated_exit_code_gets_an_explanation() {
+    let hint = super::externally_terminated_suffix("-1");
+    assert!(hint.contains("被外部结束"), "{hint}");
+    assert!(hint.contains("node 进程"), "点名常见来源：{hint}");
+    for other in ["1", "0", "2", "仍在运行/未知", "1073741515"] {
+        assert_eq!(super::externally_terminated_suffix(other), "", "{other}");
+    }
+}
+
+/// 同上（EX-G4）：启动期间被外部结束的引擎，界面消息 = 原主文案 + 这句说明；不带 stderr 原文。
+#[tokio::test]
+async fn an_engine_killed_by_an_external_command_is_explained_to_the_user() {
+    if tokio::process::Command::new("node")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .map(|s| s.success())
+        .unwrap_or(false)
+        == false
+    {
+        eprintln!("node 不可用，跳过");
+        return;
+    }
+    let (msgs, seen) = run_dying_session_as(&["some noise".to_string()], -1).await;
+    let msg = msgs.last().expect("应有错误事件");
+    assert!(
+        msg.starts_with("智能体引擎在启动期间意外退出"),
+        "原中文主文案保留: {msg}"
+    );
+    assert!(msg.contains("被外部结束"), "带外部结束的说明: {msg}");
+    assert!(
+        msg.contains("Stop-Process -Name node"),
+        "点名常见来源: {msg}"
+    );
+    assert!(!msg.contains("some noise"), "不带 stderr 原文: {msg}");
+    let logs = seen.lock().unwrap().clone();
+    let err_log = logs
+        .iter()
+        .find(|(k, _)| k == "error|连接循环退出（异常——Error+TurnComplete 已发前端）")
+        .expect("devLog 有错误条目");
+    assert_eq!(err_log.1["exitCode"], "-1", "退出码入 devLog");
 }
 
 /// CH-U9：握手期退出但 stderr 无装载失败签名 → 不治理（注册表原样、消息
@@ -3825,6 +3876,9 @@ fn user_message_is_reported_when_pi_persists_it() {
 // ── v0.10.0 需求8 装包后反馈（CF-9，见需求8 tests/06 §四）──
 
 /// CF-9：在跑的 pi 进程登记——有会话在跑时给出拒绝安装的原因，注销后不再拒绝。
+/// 断言按「登记表里有没有这两个 pid」「原因里的数 = 登记表里的数」写，不写死「一共 2 个 / 0 个」：登记表
+/// 是进程级的，别的用例起过的假引擎可能还没走到注销那一步（连接循环退出是异步的，锁已经放了），写死
+/// 总数会偶发红（2026-12-05 实测一次：单独跑过、整套跑偶发）。
 #[test]
 fn live_pi_sessions_block_runtime_install_with_reason() {
     let _guard = crate::agent::manifest::env_test_lock()
@@ -3833,13 +3887,34 @@ fn live_pi_sessions_block_runtime_install_with_reason() {
     super::register_live_pi_process(4_000_000);
     super::register_live_pi_process(4_000_001);
     super::register_live_pi_process(4_000_001); // 重复登记不重复计数
-    assert_eq!(super::live_pi_process_count(), 2);
+    let pids = super::live_pids().clone();
+    assert_eq!(
+        pids.iter().filter(|p| **p == 4_000_000).count(),
+        1,
+        "登记上了：{pids:?}"
+    );
+    assert_eq!(
+        pids.iter().filter(|p| **p == 4_000_001).count(),
+        1,
+        "重复登记不重复计数：{pids:?}"
+    );
     let reason = super::live_pi_session_block_reason().unwrap();
-    assert!(reason.contains("2 个"), "原因应写明会话数: {reason}");
+    assert!(
+        reason.contains(&format!("有 {} 个智能体会话正在运行", pids.len())),
+        "原因里写明的会话数 = 登记表里的数：{reason}"
+    );
 
     super::unregister_live_pi_process(4_000_000);
     super::unregister_live_pi_process(4_000_001);
     super::unregister_live_pi_process(4_000_001);
-    assert_eq!(super::live_pi_process_count(), 0);
-    assert!(super::live_pi_session_block_reason().is_none());
+    let left = super::live_pids().clone();
+    assert!(
+        left.iter().all(|p| *p != 4_000_000 && *p != 4_000_001),
+        "注销后登记表里没有它们：{left:?}"
+    );
+    assert_eq!(
+        super::live_pi_session_block_reason().is_some(),
+        !left.is_empty(),
+        "登记表空了就不拒绝安装；不空（别的用例留下的引擎）就照实说"
+    );
 }

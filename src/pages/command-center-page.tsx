@@ -13,6 +13,7 @@ import {
   CommandCenterProvider,
   useCommandCenter,
 } from "@/features/command-center/use-command-center";
+import { leaveCenterView } from "@/features/command-center/command-center-view";
 import { CommandCenterSidebar } from "@/features/command-center/components/task-sidebar";
 import type { OpenSessionFn } from "@/features/command-center/components/step-actions";
 import { CommandCenterMain } from "@/features/command-center/components/main";
@@ -27,6 +28,8 @@ export interface CommandCenterPageProps {
 }
 
 export function CommandCenterPage({ onBack, onOpenSession, focusTask = null }: CommandCenterPageProps) {
+  // 页面每次进入重新挂载：卸载 = 这次打开结束，页签和「进过哪个任务」清掉，下次进来从会话页签开始。
+  useEffect(() => leaveCenterView, []);
   return (
     <CommandCenterProvider initialTaskId={focusTask?.taskId ?? null}>
       <CommandCenterView onBack={onBack} onOpenSession={onOpenSession} focusTask={focusTask} />
@@ -45,7 +48,7 @@ function CommandCenterView({
 }) {
   const cc = useCommandCenter();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const { selectTask, startCreating } = cc;
+  const { selectTask, startFromConversation } = cc;
 
   // 从别处带着任务 id 过来（侧边任务面板的「返回指挥台」）：选中那个任务。
   const focusTaskId = focusTask?.taskId ?? null;
@@ -58,12 +61,14 @@ function CommandCenterView({
 
   // 新建表单开没开记在数据层（cc.creating）：和「选中哪个任务」由同一个动作决定，
   // 点列表里任何一个任务（包括刚才那个）都会收起表单。
+  // 左栏「新建任务」先给会话页签的发起框（v0.10.0 需求2 装包后第七轮反馈第 1 条：可以通过会话直接发起任务）；
+  // 表单从发起框里的「填写表单新建」进。
   return (
     <div className="flex h-full min-h-0" data-page="command-center">
       <CommandCenterSidebar
         collapsed={sidebarCollapsed}
         onCollapsedChange={setSidebarCollapsed}
-        onNewTask={startCreating}
+        onNewTask={startFromConversation}
         onOpenSessions={onBack}
       />
       <CommandCenterMain onOpenSession={onOpenSession} />

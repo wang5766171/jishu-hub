@@ -257,7 +257,7 @@ async fn invalid_plan_is_corrected_twice_then_the_task_needs_attention() {
     let h = Harness::new();
     let task = h.create(Tier::FullAuto).await;
     let bad = plan(&[("s1", "写接口", "D:/elsewhere", &[])]);
-    let reason = "步骤「s1」的项目「D:/elsewhere」不在可用项目清单里";
+    let reason = "步骤「s1」的项目「D:/elsewhere」不在可用项目清单里，也不是本机存在的目录：请从清单里选，或填一个真实存在的目录的完整路径";
 
     h.dispatcher_reply(1, &bad).await;
     assert!(h.has_event(&format!("第 1 次没有拿到可执行的方案：{reason}，正在重试")));
@@ -439,4 +439,294 @@ async fn yield_a_few() {
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
+}
+
+// ── v0.10.0 装包后第七轮反馈第 3 条：没登记过的目录自动登记成项目（tests/06 §二十七 PR-G1 ~ PR-G3；
+//    评审修复轮补 PR-G5 ~ PR-G7）──
+//
+// 用户裁决原话：「3、自动登记」。公司实测：为了在一个新目录里做项目，只能在每一步指令里写绝对路径。
+//
+// 分两步：校验方案之前只在内存清单上认这个目录（方案没被采用就不动登记簿）；方案过了校验、就要落地时
+// 才真正登记，登记不成这一版方案不落地。
+
+/// 一个本机真实存在、但没登记成项目的目录；返回它写成正斜杠的路径（分派者常这么写）。
+fn fresh_dir(name: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    let raw = path.to_string_lossy().replace('\\', "/");
+    (dir, raw)
+}
+
+/// 把项目登记簿（manual_projects.json）和隐藏清单换到临时目录里：这几个用例会往里登记，不能写进开发机
+/// 真实的 `~/.jishu-hub`。调用方持有共享的测试锁（同一进程里改这个目录的测试串行）。
+fn isolated_registry() -> (tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
+    let guard = crate::agent::manifest::env_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    crate::hub::set_state_dir_for_test(Some(dir.path().to_path_buf()));
+    (dir, guard)
+}
+
+/// 登记簿里有没有这个目录。
+fn registry_has(raw: &str) -> bool {
+    crate::hub::load_manual_projects()
+        .unwrap()
+        .iter()
+        .any(|p| normalize_path(p) == normalize_path(raw))
+}
+
+#[tokio::test]
+async fn a_real_directory_that_is_not_a_project_yet_is_registered_and_the_plan_passes() {
+    let (_state, _guard) = isolated_registry();
+    let (_keep, raw) = fresh_dir("new-ai");
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    // 提示词里说明了可以写清单外的目录。
+    h.await_dispatcher(1).await;
+    assert!(h.dispatcher_prompts()[0].contains("本机真实存在的目录会自动登记成项目"));
+    h.dispatcher_reply(1, &plan(&[("s1", "在新目录里搭骨架", &raw, &[])]))
+        .await;
+    until(|| h.steps(&task.id).len() == 1).await;
+    let steps = h.steps(&task.id);
+    assert_eq!(steps.len(), 1, "方案通过，不用在指令里写绝对路径");
+    assert!(h.has_event("方案用到的目录已登记成项目：new-ai"));
+    // 步骤的项目是登记下来的规范路径（反斜杠、真实大小写），不是分派者写的写法。
+    assert_ne!(steps[0].project_path, raw);
+    assert_eq!(normalize_path(&steps[0].project_path), normalize_path(&raw));
+    // 真的进了项目登记簿——项目列表从它读。只断言时间线那一句和任务自己的清单，登记这一步被拿掉也照样绿。
+    assert!(registry_has(&raw), "登记簿里有这个目录");
+    // 记进了任务的可用项目清单：之后的重新分派、安排下一批也认得它。
+    let context = h.store.load_task_context(&task.id).unwrap();
+    assert!(
+        context
+            .known_projects
+            .iter()
+            .any(|p| normalize_path(&p.path) == normalize_path(&raw)),
+        "任务的可用项目清单里有它"
+    );
+    // 登记不碰隐藏清单。
+    assert!(!crate::hub::load_hidden_set()
+        .contains(&crate::project::encode_project_path(&steps[0].project_path)));
+    crate::hub::set_state_dir_for_test(None);
+}
+
+#[tokio::test]
+async fn a_directory_that_does_not_exist_is_still_rejected_and_nothing_is_registered() {
+    let (_state, _guard) = isolated_registry();
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let bad = plan(&[("s1", "写接口", "Z:/no/such/dir-9f3a", &[])]);
+    h.dispatcher_reply(1, &bad).await;
+    assert!(h.has_event("不在可用项目清单里，也不是本机存在的目录"));
+    assert!(!h.has_event("已登记成项目"), "目录不存在：不登记");
+    let context = h.store.load_task_context(&task.id).unwrap();
+    assert!(
+        context
+            .known_projects
+            .iter()
+            .all(|p| !p.path.contains("dir-9f3a")),
+        "清单没变"
+    );
+    assert!(
+        crate::hub::load_manual_projects().unwrap().is_empty(),
+        "登记簿没动"
+    );
+    h.dispatcher_reply(2, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    assert_eq!(h.steps(&task.id).len(), 1, "换成清单里的项目就通过");
+    crate::hub::set_state_dir_for_test(None);
+}
+
+#[tokio::test]
+async fn a_task_with_a_project_scope_does_not_register_directories_outside_it() {
+    let (_state, _guard) = isolated_registry();
+    let (_keep, raw) = fresh_dir("outside-scope");
+    let h = Harness::new();
+    let mut req = request(Tier::FullAuto);
+    req.project_scope = vec![PROJECT_A.to_string()];
+    h.create_with(req).await;
+    // 限定了范围：提示词说只能从清单里选，不说可以写别的目录。
+    h.await_dispatcher(1).await;
+    let prompt = h.dispatcher_prompts()[0].clone();
+    assert!(prompt.contains("这个任务限定了项目范围"));
+    assert!(!prompt.contains("会自动登记成项目"));
+    let bad = plan(&[("s1", "写接口", &raw, &[])]);
+    h.dispatcher_reply(1, &bad).await;
+    assert!(h.has_event("不在可用项目清单里"), "范围外的目录照旧打回");
+    assert!(
+        h.has_event("限定了项目范围"),
+        "打回的话要点明这个任务限定了项目范围，不让它去填别的目录"
+    );
+    assert!(!h.has_event("已登记成项目"), "限定了范围就不登记");
+    assert!(!registry_has(&raw), "登记簿没动");
+    crate::hub::set_state_dir_for_test(None);
+}
+
+/// 方案用到了一个真实的新目录，却因为别的原因没过校验：方案没被采用，登记簿不能动。
+#[tokio::test]
+async fn a_plan_that_fails_validation_for_another_reason_registers_nothing() {
+    let (_state, _guard) = isolated_registry();
+    let (_keep, raw) = fresh_dir("not-yet");
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatcher_reply(1, &plan(&[("s1", "写接口", &raw, &["s9"])]))
+        .await;
+    assert!(
+        h.has_event("依赖的步骤「s9」不存在"),
+        "目录是真的，方案却因为依赖不存在被打回"
+    );
+    assert!(!h.has_event("已登记成项目"));
+    assert!(!registry_has(&raw), "方案没被采用：登记簿不动");
+    let context = h.store.load_task_context(&task.id).unwrap();
+    assert!(
+        context
+            .known_projects
+            .iter()
+            .all(|p| normalize_path(&p.path) != normalize_path(&raw)),
+        "任务的清单也没动"
+    );
+    // 分派者换成清单里的项目重出：通过，这时也没有登记任何东西。
+    h.dispatcher_reply(2, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    until(|| h.steps(&task.id).len() == 1).await;
+    assert!(!h.has_event("已登记成项目"));
+    assert!(!registry_has(&raw));
+    crate::hub::set_state_dir_for_test(None);
+}
+
+/// 登记簿写不进去：这一版方案不落地，时间线不写「已登记」，任务转「需要处理」。
+#[tokio::test]
+async fn when_the_registry_cannot_be_written_the_plan_does_not_land_and_nothing_claims_it_did() {
+    let (state, _guard) = isolated_registry();
+    let (_keep, raw) = fresh_dir("unwritable");
+    // 占住登记簿的位置：读写都会失败。
+    std::fs::create_dir_all(state.path().join("manual_projects.json")).unwrap();
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatcher_reply(1, &plan(&[("s1", "写接口", &raw, &[])]))
+        .await;
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    assert!(h.steps(&task.id).is_empty(), "登记不成：方案不落地");
+    assert!(h.has_event("方案用到的目录没能登记成项目"));
+    assert!(h.has_event("没能写项目登记簿"), "原因要写出来");
+    assert!(!h.has_event("已登记成项目"));
+    let context = h.store.load_task_context(&task.id).unwrap();
+    assert!(
+        context
+            .known_projects
+            .iter()
+            .all(|p| normalize_path(&p.path) != normalize_path(&raw)),
+        "任务的清单没动"
+    );
+    crate::hub::set_state_dir_for_test(None);
+}
+
+/// 用户隐藏过的项目：分派者写了它，任务照常用，但不替用户取消隐藏，时间线写明。
+#[tokio::test]
+async fn a_hidden_project_stays_hidden_when_a_plan_uses_it() {
+    let (_state, _guard) = isolated_registry();
+    let (_keep, raw) = fresh_dir("hidden-one");
+    let canonical = crate::command_center::existing_dir(&raw).unwrap().path;
+    crate::hub::add_manual_project(&canonical).unwrap();
+    let encoded = crate::project::encode_project_path(&canonical);
+    crate::hub::hide_project(&encoded).unwrap();
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatcher_reply(1, &plan(&[("s1", "写接口", &raw, &[])]))
+        .await;
+    until(|| h.steps(&task.id).len() == 1).await;
+    assert_eq!(h.steps(&task.id).len(), 1, "隐藏着的项目任务照常能用");
+    assert!(
+        crate::hub::is_project_hidden(&encoded).unwrap(),
+        "不替用户取消隐藏"
+    );
+    assert!(h.has_event("方案用到的目录是隐藏着的项目：hidden-one"));
+    assert!(!h.has_event("已登记成项目"), "它早就在登记簿里：不报新登记");
+    crate::hub::set_state_dir_for_test(None);
+}
+
+#[test]
+fn registering_a_directory_needs_an_absolute_path_to_an_existing_directory() {
+    let (state, _guard) = isolated_registry();
+    let (keep, raw) = fresh_dir("reg-check");
+    let registered =
+        crate::command_center::register_existing_dir(&raw).expect("真实存在的目录登记得了");
+    let registered = registered.expect("目录是真的");
+    assert_eq!(registered.entry.name, "reg-check");
+    assert_eq!(normalize_path(&registered.entry.path), normalize_path(&raw));
+    assert!(!registered.hidden);
+    assert!(registry_has(&raw), "真的写进了登记簿");
+    // 同一个目录再登记一次还是它（幂等）。
+    assert!(crate::command_center::register_existing_dir(&raw)
+        .unwrap()
+        .is_some());
+    // 相对路径：哪怕当前目录下有这个目录也不登记。
+    assert!(crate::command_center::register_existing_dir("src")
+        .unwrap()
+        .is_none());
+    // 不存在 / 是文件不是目录。
+    assert!(
+        crate::command_center::register_existing_dir("Z:/no/such/dir-c27e")
+            .unwrap()
+            .is_none()
+    );
+    let file = keep.path().join("a-file.txt");
+    std::fs::write(&file, "x").unwrap();
+    assert!(
+        crate::command_center::register_existing_dir(&file.to_string_lossy())
+            .unwrap()
+            .is_none()
+    );
+    // 登记簿的位置被一个目录占住（读写都会失败）：报错，不当作登记成功。
+    let registry = state.path().join("manual_projects.json");
+    std::fs::remove_file(&registry).unwrap();
+    std::fs::create_dir_all(&registry).unwrap();
+    let error = crate::command_center::register_existing_dir(&raw).unwrap_err();
+    assert!(error.contains("reg-check"), "错误里带目录名：{error}");
+    assert!(error.contains("登记簿"), "{error}");
+    crate::hub::set_state_dir_for_test(None);
+}
+
+/// 任务层不认识界面框架：`command_center/` 的非测试源码里不出现 `tauri::`（阻塞 IO 用 tokio 的阻塞线程池，
+/// DEVELOP_READ §10「任务层核心不得依赖界面框架类型」）。
+#[test]
+fn the_task_layer_never_names_the_ui_framework() {
+    fn offenders_in(path: &std::path::Path, out: &mut Vec<String>) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut in_test_module = false;
+        for (n, line) in text.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("#[cfg(test)]") {
+                in_test_module = true;
+            }
+            if in_test_module && trimmed.starts_with("mod ") {
+                break;
+            }
+            if !in_test_module && line.contains("tauri::") && !trimmed.starts_with("//") {
+                out.push(format!("{}:{}", path.display(), n + 1));
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/command_center");
+    let mut offenders: Vec<String> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(current) = stack.pop() {
+        for entry in std::fs::read_dir(&current).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                // `tests/` 是测试代码，另算。
+                if path.file_name().is_some_and(|n| n != "tests") {
+                    stack.push(path);
+                }
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                offenders_in(&path, &mut offenders);
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "任务层里出现了界面框架的调用：{offenders:?}"
+    );
 }

@@ -6,6 +6,7 @@ import { fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { showBoard } from "@/features/command-center/__fixtures__/show-board";
 import { makeBatch, makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import { getViewMode, resetCenterViewForTests } from "@/features/command-center/command-center-view";
 import type { TaskStatus } from "@/features/command-center/types";
@@ -33,7 +34,7 @@ async function openDetail(status: TaskStatus) {
   });
   installBackend(invokeMock, { tasks: [makeTask(detail.task)], details: { "task-1": detail } });
   const view = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-  await waitFor(() => expect(document.querySelector('[data-task-id="task-1"]')).not.toBeNull());
+  await showBoard("task-1");
   await waitFor(() => expect(document.querySelector("section[data-plan-confirm], [data-detail-steps]")).not.toBeNull());
   return view;
 }

@@ -48,8 +48,8 @@ use crate::agent::normalized::{
 };
 use crate::chat;
 use crate::command_center::{
-    normalize_path, BoxFut, CommandCenterService, InteractionValue, SendRequest, SendResult,
-    TapEvent, TapOption, TurnEnd, TurnLauncher,
+    normalize_path, BoxFut, CommandCenterService, EngineTurnView, InteractionValue, SendRequest,
+    SendResult, TapEvent, TapOption, TurnEnd, TurnLauncher,
 };
 use crate::AppState;
 
@@ -770,11 +770,24 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             .iter()
             .map(|event| to_tap(event, &memo, session_key))
             .collect();
-        // 引擎正问着分派者（出方案 / 复核 / 处置）：这一轮是引擎和分派者之间的事，不给人看——
-        // 事件照常交给引擎（它等着回音），但不发往界面。人在会话页里和分派者说话的轮次照常放行
-        // （v0.10.0 公司实测反馈轮装包后第二轮反馈）。要在交给引擎**之前**判：引擎收到回合结束
-        // 就把「在等回音」撤了。
-        let engine_turn = svc.is_engine_turn(session_key);
+        // 引擎正问着分派者（出方案 / 复核 / 处置）：复核 / 处置那一轮是引擎和分派者之间的事，不给人看——
+        // 事件照常交给引擎（它等着回音），但不发往界面；出方案那一轮发思考与工具、只扣文字（见下）。
+        // 人在会话页里和分派者说话的轮次照常放行（v0.10.0 公司实测反馈轮装包后第二轮反馈）。
+        // 要在交给引擎**之前**判：引擎收到回合结束就把「在等回音」撤了。
+        let engine_view = svc.engine_turn_view(session_key);
+        // 出方案的轮次头一批事件（收场的那一批不算）：最前面给界面加一条「正在出方案」的阶段分隔线。
+        // 分派者不出思考、不调工具时，方案出来之前会话页上什么都没有。分隔线只在直播期间存在——
+        // 前端把回合提交进消息列表时会去掉它。
+        let announcement = match engine_view {
+            EngineTurnView::PlanVisible
+                if !events
+                    .iter()
+                    .any(|event| matches!(event, NormalizedEvent::TurnComplete { .. })) =>
+            {
+                svc.take_plan_turn_announcement(session_key)
+            }
+            _ => None,
+        };
         let kept = svc.on_events(session_key, taps.clone());
         // 引擎只可能摘掉两类请求事件，放行的顺序不变：对回原事件的序号，发往
         // 界面的仍是运行时产出的那一份（不经序列化往返）。
@@ -791,7 +804,26 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             }
             out
         };
-        let out = if engine_turn { Vec::new() } else { out };
+        // v0.10.0 装包后第七轮反馈第 2 条（用户：「一开始分配阶段用户啥也看不到，应该在会话页面直接
+        // 流式输出」）：出方案的轮次，思考、工具、回合起落照常发界面；文字是写给引擎的方案（JSON），
+        // 不发——方案落了地会以卡片出现在会话里。其余引擎轮次一条都不发。
+        let out = match engine_view {
+            EngineTurnView::NotEngine => out,
+            EngineTurnView::Hidden => Vec::new(),
+            EngineTurnView::PlanVisible => out
+                .into_iter()
+                .filter(|event| {
+                    !matches!(
+                        event,
+                        NormalizedEvent::TextDelta { .. } | NormalizedEvent::Message { .. }
+                    )
+                })
+                .collect(),
+        };
+        let mut out = out;
+        if let Some(event) = announcement {
+            out.insert(0, event);
+        }
         for event in events {
             match event {
                 // 新会话首次解析：之前用的临时键，现在有了真实会话号。
@@ -1236,9 +1268,9 @@ mod tests {
                         r#"{{"title": "干活", "steps": [{{"id": "s1", "title": "干活", "instruction": "做", "project": "{PROJECT}", "depends_on": []}}]}}"#
                     );
                     let kept = gate(&[text(&plan), complete()], &pending);
-                    // 引擎问分派者的那一轮不发给界面（v0.10.0 公司实测反馈轮装包后第二轮：
-                    // 会话页里只留人和分派者的对话）；引擎自己照常收到回音（方案落地见下面的断言）。
-                    assert!(kept.is_empty(), "引擎轮次不发往界面：{:?}", kinds(&kept));
+                    // 出方案的那一轮：写给引擎的文字（方案）不发给界面，回合结束照发（v0.10.0 装包后
+                    // 第七轮反馈第 2 条）；引擎自己照常收到回音（方案落地见下面的断言）。
+                    assert_eq!(kinds(&kept), vec!["turn_complete"], "只留回合结束");
                 } else {
                     let events = vec![
                         tool_start("c1"),

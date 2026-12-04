@@ -74,6 +74,7 @@ fn ctx() -> prompts::PlanContext<'static> {
         known_agents: Box::leak(
             vec![EXECUTOR.to_string(), "other-agent".to_string()].into_boxed_slice(),
         ),
+        projects_locked: false,
     }
 }
 
@@ -135,6 +136,23 @@ fn validate_plan_rejects_bad_plans() {
     assert!(check("{}").contains("没有任何步骤"));
     assert!(check(&plan_text(&[("s1", "D:/elsewhere", &[])])).contains("不在可用项目清单里"));
     assert!(check(&plan_text(&[("s1", "", &[])])).contains("不在可用项目清单里"));
+    // 限定了项目范围的任务：打回的话不能让分派者去「填一个真实存在的目录」——那条路在这个任务上走不通，
+    // 会把它剩下的两次机会引到同一个死胡同（tests/06 §二十八 PR-G4）。
+    let base = ctx();
+    let locked = prompts::PlanContext {
+        projects: base.projects,
+        known_agents: base.known_agents,
+        projects_locked: true,
+    };
+    let parsed = prompts::parse_plan(&plan_text(&[("s1", "D:/elsewhere", &[])])).unwrap();
+    let reason = prompts::validate_plan(&parsed, &locked).unwrap_err();
+    assert!(reason.contains("限定了项目范围"), "{reason}");
+    assert!(!reason.contains("填一个真实存在的目录"), "{reason}");
+    let reason = prompts::validate_plan(&parsed, &ctx()).unwrap_err();
+    assert!(
+        reason.contains("填一个真实存在的目录"),
+        "没限定范围的任务照旧提示可以填目录：{reason}"
+    );
     assert!(check(&plan_text(&[
         ("s1", PROJECT_A, &[]),
         ("s1", PROJECT_B, &[])
@@ -352,6 +370,7 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
         &req.goal,
         req.acceptance.as_deref(),
         &projects,
+        false,
         EXECUTOR,
         &req.known_agents,
         Some("步骤「s2」的项目不在清单里"),
@@ -529,6 +548,7 @@ fn replan_prompt_shows_the_current_plan() {
         "测试不用写了",
         &[done, queued],
         &projects,
+        false,
         EXECUTOR,
         &[EXECUTOR.to_string()],
         None,

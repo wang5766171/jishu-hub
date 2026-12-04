@@ -218,14 +218,23 @@ pub fn set_state_dir_for_test(dir: Option<PathBuf>) {
     *STATE_DIR_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
-fn state_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    #[cfg(test)]
-    if let Some(dir) = STATE_DIR_FOR_TEST
+/// 测试用的隔离目录（见 [`set_state_dir_for_test`]）：随用户走的几个小 JSON（state.json、
+/// hidden_projects.json、manual_projects.json）在测试里都落在这里，不碰开发机真实的 `~/.jishu-hub`。
+#[cfg(test)]
+fn isolated_state_dir() -> Option<PathBuf> {
+    let dir = STATE_DIR_FOR_TEST
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    {
-        std::fs::create_dir_all(&dir)?;
+        .clone();
+    if let Some(dir) = &dir {
+        std::fs::create_dir_all(dir).ok()?;
+    }
+    dir
+}
+
+fn state_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(test)]
+    if let Some(dir) = isolated_state_dir() {
         return Ok(dir.join("state.json"));
     }
     Ok(hub_dir()?.join("state.json"))
@@ -454,12 +463,7 @@ pub struct HiddenProjects {
 fn hidden_projects_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
     // 测试与 state.json 共用同一个隔离目录（见 state_path 的说明）。
     #[cfg(test)]
-    if let Some(dir) = STATE_DIR_FOR_TEST
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    {
-        std::fs::create_dir_all(&dir)?;
+    if let Some(dir) = isolated_state_dir() {
         return Ok(dir.join("hidden_projects.json"));
     }
     Ok(hub_dir()?.join("hidden_projects.json"))
@@ -522,6 +526,12 @@ pub struct ManualProjects {
 }
 
 fn manual_projects_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    // 测试与 state.json 共用同一个隔离目录（见 set_state_dir_for_test 的说明）——登记簿也是随用户走的数据，
+    // 测试往里写就是往开发机真实的项目清单里写。
+    #[cfg(test)]
+    if let Some(dir) = isolated_state_dir() {
+        return Ok(dir.join("manual_projects.json"));
+    }
     Ok(hub_dir()?.join("manual_projects.json"))
 }
 

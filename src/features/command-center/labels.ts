@@ -81,6 +81,24 @@ export function isUsableAgent(agent: Pick<CommandCenterAgent, "usable">): boolea
   return agent.usable !== false;
 }
 
+/**
+ * 分派者 / 执行者的默认智能体：之前选的 → 上次建任务选的 → 内置智能体 → 第一个可用的（公司实测反馈轮
+ * 第 3 条 + 一页纸批注第 6 条）。`usableAgents` 只列能用的。新建任务表单和「在会话里直接发起任务」
+ * 用的是同一条规则（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户裁决：「是取默认值」）。
+ */
+export function pickDefaultAgent(
+  previous: string | null,
+  remembered: string | null | undefined,
+  usableAgents: CommandCenterAgent[],
+): string | null {
+  const usable = (id: string | null): id is string => id !== null && usableAgents.some((agent) => agent.id === id);
+  // 默认值是内置智能体：候选清单带了 builtin 标志，这里只认标志（任务页不写死智能体的 id）。
+  const builtinAgentId = usableAgents.find((agent) => agent.builtin)?.id ?? null;
+  if (usable(previous)) return previous;
+  if (usable(remembered ?? null)) return remembered ?? null;
+  return builtinAgentId ?? usableAgents[0]?.id ?? null;
+}
+
 /** 不可用的原因 → 下拉选项里跟在名字后面那半句的文案键（评审 S6 的原因说明；v0.10.0 公司
  * 实测反馈轮第 2 条：说明行去掉，原因写进选项——打开下拉就能看到装没装）。 */
 export const UNUSABLE_OPTION_KEY: Record<UnusableReason, string> = {

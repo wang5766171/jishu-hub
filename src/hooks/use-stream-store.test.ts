@@ -11,6 +11,37 @@ function chunk(data: StreamChunk["data"]): StreamChunk {
   };
 }
 
+describe("streamStore live-only divider", () => {
+  it("keeps the plan-turn divider off the content array so steer indexes stay true", () => {
+    const sessionId = "session-live-divider";
+    streamStore.drop(sessionId);
+
+    const divider = {
+      ...chunk({ kind: "phase_divider", phase: "task_plan", title: "正在出方案…" }),
+      session_id: sessionId,
+    } satisfies StreamChunk;
+    expect(streamStore.pushTracked(sessionId, divider)).toBe(true);
+    expect(streamStore.getState(sessionId)?.liveDivider).toEqual({ phase: "task_plan", title: "正在出方案…" });
+    expect(streamStore.getState(sessionId)?.content).toEqual([]);
+    // 同一条重复到达：只留最新，内容数组还是空的。
+    streamStore.pushTracked(sessionId, {
+      ...chunk({ kind: "phase_divider", phase: "task_plan", title: "正在调整方案…" }),
+      session_id: sessionId,
+    });
+    expect(streamStore.getState(sessionId)?.liveDivider?.title).toBe("正在调整方案…");
+    expect(streamStore.getState(sessionId)?.content).toEqual([]);
+
+    // 人在这一刻补一句话：内容数组还是空的，引导记在位置 0（不是被分隔线顶出来的 1）。
+    streamStore.pushTracked(sessionId, {
+      ...chunk({ kind: "steer_injected", content: "顺便把注册页也改了" }),
+      session_id: sessionId,
+    });
+    expect(streamStore.getState(sessionId)?.steerSplits).toEqual([0]);
+
+    streamStore.drop(sessionId);
+  });
+});
+
 describe("streamStore interaction requests", () => {
   it("records extension UI interaction responses at the request position", () => {
     streamStore.drop("session-interaction");

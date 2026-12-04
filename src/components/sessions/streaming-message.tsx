@@ -67,6 +67,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   const retryFailed = state?.retryFailed ?? null;
   const toolUses = state?.tools ?? [];
   const content = state?.content ?? [];
+  const liveDivider = state?.liveDivider ?? null;
   const steerSplits = state?.steerSplits ?? [];
   const steerTexts = state?.steerTexts ?? [];
   const interactionSplits = state?.interactionSplits ?? [];
@@ -87,7 +88,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   // ⑥ 回复生成中（正文输出）→ 处理中
   const hasRunningTool = toolUses.some((tool) => tool.output === undefined);
   const phaseLabel = (() => {
-    const hasAnyContent = displayText.length > 0 || thinkingText.length > 0 || toolUses.length > 0 || content.length > 0;
+    const hasAnyContent = displayText.length > 0 || thinkingText.length > 0 || toolUses.length > 0 || content.length > 0 || liveDivider !== null;
     if (!hasAnyContent) {
       // v0.9.4 需求12 测试期修复（用户实测切模型卡②）：③「思考中」的权威
       // 信号 = session_resolved（连接建立）；send IPC 返回过早（spawn 中）。
@@ -152,7 +153,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   useEffect(() => {
     if (isComplete) return;
     scrollToBottom();
-  }, [displayText, thinkingText, errorText, toolUses.length, content.length, interactionTextKey, scrollToBottom, isComplete]);
+  }, [displayText, thinkingText, errorText, toolUses.length, content.length, interactionTextKey, liveDivider?.title, scrollToBottom, isComplete]);
 
   // Map streaming tool calls to the same card model used by persisted messages.
   const streamToolCalls: ToolCall[] = toolUses
@@ -338,6 +339,12 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
               : null
           }
         />
+      )}
+
+      {/* 只在直播期间存在的分隔线（「正在出方案…」）：不在内容数组里（那个数组的下标被引导 / 交互插入点
+          引用着），画在直播区最上面；流一撤就没。 */}
+      {liveDivider && !isComplete && (
+        <PhaseDividerWithRenderers phase={liveDivider.phase} title={liveDivider.title} />
       )}
 
       {/* Assistant streaming response — one bubble per segment, with an inline

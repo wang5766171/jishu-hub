@@ -267,6 +267,18 @@ fn strip_lead_turn_marker(text: &str) -> String {
     prefix
 }
 
+/// 引擎轮次标记之后的部分（这条用户消息不是引擎问分派者的轮次 → `None`）。
+/// 认标记的地方只有这一个：读会话时整轮不给人看（`command_center/talk.rs` 的 `engine_turn_kind`）、
+/// 直播时不交用户消息（`NormalizedEvent::user_message`）都从这里判。
+pub fn engine_turn_rest(text: &str) -> Option<&str> {
+    text.trim_start().strip_prefix(LEAD_TURN_OPEN)
+}
+
+/// 这条用户消息是不是引擎问分派者的轮次（开头带 `<JISHU-LEAD-TURN` 标记）。
+pub fn is_engine_turn(text: &str) -> bool {
+    engine_turn_rest(text).is_some()
+}
+
 /// 回放派生（v0.9.0 需求3 方案 C）：剥全部注入块 + 从工具块 `## <id> — <desc>`
 /// 头提取本条消息的工具 id 快照。注入块随 compose 后 prompt 持久化进各家原生
 /// JSONL，是每条消息工具快照的唯一保真来源。无工具块时其余注入块照剥。

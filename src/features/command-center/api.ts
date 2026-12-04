@@ -51,8 +51,9 @@ export function listCommandCenterTasks(): Promise<TaskListItem[]> {
   return invokeCommand<TaskListItem[]>("command_center_list_tasks");
 }
 
-export function createCommandCenterTask(input: CreateTaskInput): Promise<CommandCenterTask> {
-  return invokeCommand<CommandCenterTask>("command_center_create_task", {
+/** 新建任务的入参形状（两个入口共用）。 */
+function createTaskArgs(input: CreateTaskInput) {
+  return {
     goal: input.goal,
     acceptance: input.acceptance,
     projectScope: input.projectScope,
@@ -64,7 +65,16 @@ export function createCommandCenterTask(input: CreateTaskInput): Promise<Command
     executorProvider: input.executorProvider,
     executorModel: input.executorModel,
     autoRun: input.autoRun,
-  });
+  };
+}
+
+export function createCommandCenterTask(input: CreateTaskInput): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_create_task", createTaskArgs(input));
+}
+
+/** 在会话里直接发起任务：入参和新建任务一样，goal 是用户说的那一句（v0.10.0 需求2 装包后第七轮反馈第 1 条）。 */
+export function startCommandCenterTaskFromConversation(input: CreateTaskInput): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_start_task_from_conversation", createTaskArgs(input));
 }
 
 export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {
@@ -75,6 +85,13 @@ export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {
  * 用常规会话页看它）。 */
 export function getLeadSession(taskId: string): Promise<LeadSessionInfo> {
   return invokeCommand<LeadSessionInfo>("command_center_lead_session", { taskId });
+}
+
+/** 接上一个跑到一半的分派者会话时问：这一轮是给人看的出方案轮次吗；是就回那条「正在出方案」分隔线的标题，
+ * 不是回空（v0.10.0 需求2 装包后第七轮反馈第 2 条）。后端只在头一批事件里发一次这条分隔线，页面晚一步挂上
+ * 来就错过了，所以接流时自己问一次补上。 */
+export function getPlanTurnTitle(sessionId: string): Promise<string | null> {
+  return invokeCommand<string | null>("command_center_plan_turn_title", { sessionId });
 }
 
 /** 这个任务各步骤会话里的工具调用（产物页签，v0.10.0 公司实测反馈轮第 13 条）。 */

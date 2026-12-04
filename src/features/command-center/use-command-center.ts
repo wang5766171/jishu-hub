@@ -15,7 +15,7 @@ import { createContext, createElement, useCallback, useContext, useEffect, useRe
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
 import { rememberViewedTask } from "@/lib/command-center-nav";
-import { setTaskBarSnapshot } from "./command-center-view";
+import { enterTask, setTaskBarSnapshot, setViewMode } from "./command-center-view";
 import {
   addCommandCenterBatch,
   answerCommandCenterRequest,
@@ -28,6 +28,7 @@ import {
   getCommandCenterAttentionCount,
   getCommandCenterTask,
   getCommandCenterStepForSession,
+  startCommandCenterTaskFromConversation,
   interruptCommandCenterStep,
   listCommandCenterTasks,
   replanCommandCenterTask,
@@ -75,16 +76,20 @@ export interface CommandCenterState {
   /** 选中一个任务：同时收起新建表单（包括点的还是原来那个任务）。 */
   selectTask(taskId: string | null): void;
   /**
-   * 新建任务表单是否打开。「正在看什么」只有这一处决定：表单打开 = 正在看「新建」，
-   * 此时选中任务**不变**（取消后回到它，详情缓存不清）；点任何任务行都回到那个任务。
+   * 新建任务表单是否打开。「正在看什么」只有这一处决定：表单打开 = 正在看「新建」，此时不选任务
+   * （取消后回到发起框，详情缓存不清）；点任何任务行都收起表单、落到那个任务。
    * v0.10.0 公司实测反馈第 5 条：此前表单开关是页面自己的状态、靠「选中值变化」的副作用
    * 收起——点「新建任务」没动选中，再点原来那个任务选中值也没变，表单就收不起来了。
+   * v0.10.0 需求2 装包后第七轮反馈第 1 条起：表单从会话页签的发起框进（左栏「新建任务」先给发起框、
+   * 什么都不选），所以打开表单时通常没有选中的任务，取消后回到发起框。
    */
   creating: boolean;
-  /** 打开新建任务表单（左栏「新建任务」、空态里的「新建第一个任务」）。 */
+  /** 打开新建任务表单（发起框里的「填写表单新建」）。 */
   startCreating(): void;
   /** 收起新建任务表单（取消）；不改选中。 */
   closeCreating(): void;
+  /** 左栏「新建任务」：什么都不选、落回会话页签——那里是「直接说一句话发起任务」的发起框。 */
+  startFromConversation(): void;
   /** 选中任务的详情；没选或还在读第一份时为 null。 */
   detail: TaskDetail | null;
   detailLoading: boolean;
@@ -92,6 +97,8 @@ export interface CommandCenterState {
 
   // ── 动作（失败时抛出）──
   createTask(input: CreateTaskInput): Promise<CommandCenterTask>;
+  /** 在会话里直接发起任务：goal 是用户说的那一句，按新建任务的默认值建任务（v0.10.0 装包后第七轮反馈第 1 条）。 */
+  startTaskFromConversation(input: CreateTaskInput): Promise<CommandCenterTask>;
   /** 确认分派方案，之后才开始执行。 */
   startTask(taskId: string): Promise<void>;
   cancelTask(taskId: string): Promise<void>;
@@ -160,6 +167,9 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   // 新建表单开没开的同步读法：默认落点要等任务清单到了才定，那时得知道人是不是已经点了「新建」。
   const creatingRef = useRef(creating);
   creatingRef.current = creating;
+  // 人点了「新建任务」= 明确要「什么都不选」（会话页签里是「直接说一句话发起任务」的发起框）：默认落点那条
+  // 效果不再把最近的任务选回来。只在这次打开里有效（页面重挂就归零）。
+  const stayUnselectedRef = useRef(false);
   const [detailBox, setDetailBox] = useState<DetailBox | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -265,11 +275,30 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     // 是人选的这个，不会把它盖回「最近有动静的那个」。
     selectedRef.current = taskId;
     setSelectedTaskId(taskId);
+    if (taskId !== null) {
+      // 进入 / 换了一个任务：落回会话页签（v0.10.0 装包后第七轮反馈：「默认改为进入会话tab」）。在选中
+      // 的这一刻就定，不等详情——等人点完任务再看板、详情才到的话，页签会被拨回去。
+      enterTask(taskId);
+      // 人选了任务：「什么都不选」的状态结束，之后默认落点照常管事。
+      stayUnselectedRef.current = false;
+    }
     // 看过哪个任务记下来（这次运行内）：下次从左栏进指挥台、没有需要你处理的任务时落回它。
     rememberViewedTask(taskId);
   }, []);
   const startCreating = useCallback(() => setCreating(true), []);
   const closeCreating = useCallback(() => setCreating(false), []);
+  /**
+   * 左栏「新建任务」（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：「进入任务控制台，默认改为进入会话tab，
+   * 可以通过会话直接发起任务」）：先给「直接说一句话发起任务」的发起框——会话页签、不选任务；要手填项目范围、
+   * 换智能体的，从发起框下面的「填写表单新建」进表单。「上次看过哪个任务」不动（下次进来的落点还要用它）。
+   */
+  const startFromConversation = useCallback(() => {
+    setCreating(false);
+    stayUnselectedRef.current = true;
+    selectedRef.current = null;
+    setSelectedTaskId(null);
+    setViewMode("chat");
+  }, []);
 
   // ── 顶部任务条要的一行摘要（v0.10.0 公司实测反馈轮第 8 条）：唯一写点在这里 ──
   useEffect(() => {
@@ -289,6 +318,14 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     );
   }, [tasks, selectedTaskId, creating]);
 
+  // 带着任务进来的（侧边任务面板的「返回指挥台」）：一挂上就落在它的会话页签（不是经 `showTask` 选中的）。
+  const initialTaskId = options.initialTaskId ?? null;
+  useEffect(() => {
+    if (initialTaskId !== null) enterTask(initialTaskId);
+    // 只在挂载时定这一次；之后换任务都经 `showTask`。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ── 默认落点（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）──
   // 没带着任务进来：任务清单到了就落在最近有动静的那个任务上，不用再手点一下列表。
   // 带着任务进来的照旧落它——除非清单里已经没有它（比如被删了），那就同样落到最近的，
@@ -297,6 +334,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   useEffect(() => {
     if (listLoading || listError !== null) return;
     if (creatingRef.current) return;
+    // 人点了「新建任务」：什么都不选，留给发起框。
+    if (stayUnselectedRef.current) return;
     const selected = selectedRef.current;
     if (selected !== null && tasks.some((task) => task.id === selected)) {
       rememberViewedTask(selected);
@@ -308,6 +347,14 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
 
   const createTask = useCallback(async (input: CreateTaskInput) => {
     const task = await createCommandCenterTask(input);
+    showTask(task.id);
+    await refreshTasks();
+    return task;
+  }, [refreshTasks, showTask]);
+
+  const startTaskFromConversation = useCallback(async (input: CreateTaskInput) => {
+    const task = await startCommandCenterTaskFromConversation(input);
+    // 建完就落在这个任务的会话上：主智能体正在回答那句话。
     showTask(task.id);
     await refreshTasks();
     return task;
@@ -334,10 +381,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     const before = tasksRef.current;
     const wasSelected = selectedRef.current === taskId;
     const next = wasSelected ? pickNeighborTask(before, taskId) : null;
-    if (wasSelected) {
-      selectedRef.current = next?.id ?? null;
-      setSelectedTaskId(next?.id ?? null);
-    }
+    // 改选也走 `showTask`：换了一个任务就落回它的会话页签，和点列表换任务是同一条规矩。
+    if (wasSelected) showTask(next?.id ?? null);
     // 在途的详情读取作废，被删任务的详情立刻从屏幕上拿掉。
     detailRunRef.current += 1;
     setDetailLoading(false);
@@ -346,7 +391,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     setTasks(before.filter((task) => task.id !== taskId));
     // 只重查列表：变更事件随后带被删任务的 id 到达时，选中的已是别的任务（或没有），不会去读它。
     await refreshTasks();
-  }, [refreshTasks]);
+  }, [refreshTasks, showTask]);
 
   const replanTask = useCallback(async (taskId: string, instruction: string) => {
     await replanCommandCenterTask(taskId, instruction);
@@ -405,10 +450,12 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     creating,
     startCreating,
     closeCreating,
+    startFromConversation,
     detail: detailBox && detailBox.taskId === selectedTaskId ? detailBox.data : null,
     detailLoading,
     detailError,
     createTask,
+    startTaskFromConversation,
     startTask,
     cancelTask,
     deleteTask,

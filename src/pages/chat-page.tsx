@@ -110,6 +110,7 @@ import { useModelPicker } from "@/features/chat-core/use-model-picker";
 import { useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
+import { useComposerFill } from "@/features/chat-core/use-composer-fill";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
 import { useMessageSearch } from "@/features/chat-core/use-message-search";
@@ -152,6 +153,8 @@ export function ChatPage({
   onProjectLeaveSession,
   onOpenCommandCenter,
   hideSidebar = false,
+  composerFill = null,
+  onComposerFillConsumed,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -178,6 +181,11 @@ export function ChatPage({
   /** v0.10.0 公司实测反馈轮装包后第二轮：嵌在指挥台右栏「会话」页签里时不画左栏（指挥台自己有
    * 左栏）；对话区原样——和会话区没有任何区别，插件都在。 */
   hideSidebar?: boolean;
+  /** 外部要往输入框里填一句话（v0.10.0 需求2 装包后第七轮反馈第 1 条：指挥台「不填验收标准」）：
+   *  nonce 变一次填一次。填进去的是草稿，发送仍由人来按。 */
+  composerFill?: { nonce: number; text: string } | null;
+  /** composerFill 填完的回调（外部清掉它：会话页重挂时防重的记号归零，外部不清就会再填一遍）。 */
+  onComposerFillConsumed?: () => void;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -1226,6 +1234,10 @@ export function ChatPage({
     }, 200);
     onPluginCreateLaunchConsumed?.();
   }, [pluginCreateLaunch, handleNewSession, t, onPluginCreateLaunchConsumed]);
+
+  // 外部往输入框里填一句话（「不填验收标准」）：规则和重试在 useComposerFill 里（同一个序号只填一次、输入框没挂出来
+  // 隔几拍再填、已有草稿不盖）。填完告诉外部——外部清掉它，不然会话页重挂（新方案落地）时会再填一遍。
+  useComposerFill(chatInputRef, composerFill, onComposerFillConsumed);
 
   // v0.8.0 需求5：刷新会话（右键菜单与会话头部按钮统一入口，作用于指定
   // 会话）。反馈三层：refreshingSessionId 驱动头部按钮/被刷新行的旋转动画、

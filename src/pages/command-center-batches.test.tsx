@@ -4,9 +4,12 @@
  * 对应清单：docs/v0.10.0/需求3-任务批次（多批次共享上下文）/tests/06-测试清单.md 的 BF 系列。
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
+import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
+afterEach(() => resetCenterViewForTests());
 import { makeBatch, makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import { attentionScopeSteps, deriveAttentionItems } from "@/features/command-center/attention-items";
 import { groupStepsByBatches, isSettledTask, stripCommandCenterErrorPrefix } from "@/features/command-center/labels";
@@ -60,7 +63,7 @@ async function openDetail(detail: TaskDetail, extra: BackendData = {}) {
   const { container, unmount } = render(
     <CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />,
   );
-  await waitFor(() => expect(container.querySelector('[data-task-id="task-1"]')).not.toBeNull());
+  await showBoard("task-1");
   return { container, data, unmount };
 }
 

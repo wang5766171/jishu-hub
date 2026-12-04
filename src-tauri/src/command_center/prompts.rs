@@ -47,13 +47,29 @@ pub fn projects_in_scope<'a>(
         .collect()
 }
 
-pub(super) fn projects_block(projects: &[KnownProject]) -> String {
+/// 任务限定项目范围时清单是封闭的；没限定时，清单外的目录写完整路径也行（见 `projects_block`）。
+pub(super) fn projects_heading(locked: bool) -> &'static str {
+    if locked {
+        "【可用项目】（这个任务限定了项目范围：每个步骤只能选下面其中一个，project 原样填写路径）\n"
+    } else {
+        "【可用项目】（每个步骤选其中一个，project 原样填写下面的路径；清单里没有要用的目录时，可以直接填那个\
+目录的完整路径）\n"
+    }
+}
+
+/// 「可用项目」清单。没限定范围时末尾说明：清单外的目录写完整路径也行，本机真实存在的目录会自动登记
+/// 成项目（v0.10.0 装包后第七轮反馈第 3 条，用户裁决：「自动登记」）。限定了范围（`locked`）的任务不登记，
+/// 也就不说这句。
+pub(super) fn projects_block(projects: &[KnownProject], locked: bool) -> String {
     if projects.is_empty() {
         return "（没有可用的项目）".to_string();
     }
     let mut out = String::new();
     for p in projects {
         out.push_str(&format!("{} — {}\n", p.name, p.path));
+    }
+    if !locked {
+        out.push_str("（清单里没有要用的目录时，可以直接填那个目录的完整路径：本机真实存在的目录会自动登记成项目）\n");
     }
     out
 }
@@ -108,6 +124,7 @@ pub fn dispatch_prompt(
     goal: &str,
     acceptance: Option<&str>,
     projects: &[KnownProject],
+    projects_locked: bool,
     default_executor: &str,
     known_agents: &[String],
     corrective: Option<&str>,
@@ -118,8 +135,8 @@ pub fn dispatch_prompt(
     out.push_str(JSON_ONLY);
     out.push_str("\n\n");
     out.push_str(&goal_block(goal, acceptance));
-    out.push_str("【可用项目】（每个步骤只能选其中一个，project 原样填写下面的路径）\n");
-    out.push_str(&projects_block(projects));
+    out.push_str(projects_heading(projects_locked));
+    out.push_str(&projects_block(projects, projects_locked));
     out.push_str("【执行智能体】\n");
     out.push_str(&agents_block(default_executor, known_agents));
     out.push_str(
@@ -143,6 +160,7 @@ pub fn replan_prompt(
     instruction: &str,
     current: &[Step],
     known_projects: &[KnownProject],
+    projects_locked: bool,
     default_executor: &str,
     known_agents: &[String],
     corrective: Option<&str>,
@@ -181,8 +199,8 @@ pub fn replan_prompt(
 4. 输出的是调整后的完整方案：每一个还应该留在任务里的步骤都要写出来。\n\
 5. id 不能重复；depends_on 只能引用输出里存在的 id，不能形成循环依赖。\n\n",
     );
-    out.push_str("【可用项目】（每个步骤只能选其中一个，project 原样填写下面的路径）\n");
-    out.push_str(&projects_block(known_projects));
+    out.push_str(projects_heading(projects_locked));
+    out.push_str(&projects_block(known_projects, projects_locked));
     out.push_str("【执行智能体】\n");
     out.push_str(&agents_block(default_executor, known_agents));
     out.push_str(PLAN_FORMAT);
@@ -789,6 +807,8 @@ pub fn parse_step_marker(text: &str) -> Option<StepMarker> {
 pub struct PlanContext<'a> {
     pub projects: &'a [KnownProject],
     pub known_agents: &'a [String],
+    /// 任务限定了项目范围：清单是封闭的，打回时不能让分派者去填别的目录。
+    pub projects_locked: bool,
 }
 
 /// 校验通过的一个步骤（`id` / `depends_on` 仍是方案里的 id）。
@@ -846,10 +866,14 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
             .iter()
             .find(|p| normalize_path(&p.path) == wanted)
             .ok_or_else(|| {
-                format!(
-                    "步骤「{id}」的项目「{}」不在可用项目清单里",
-                    step.project.trim()
-                )
+                let name = step.project.trim();
+                if ctx.projects_locked {
+                    format!("步骤「{id}」的项目「{name}」不在可用项目清单里：这个任务限定了项目范围，请从清单里选")
+                } else {
+                    format!(
+                        "步骤「{id}」的项目「{name}」不在可用项目清单里，也不是本机存在的目录：请从清单里选，或填一个真实存在的目录的完整路径"
+                    )
+                }
             })?;
         let mut deps = Vec::new();
         for dep in &step.depends_on {

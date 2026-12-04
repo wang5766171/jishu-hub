@@ -80,6 +80,35 @@ impl Store {
         Ok(written > 0)
     }
 
+    /// 往任务的可用项目清单里加几项（方案里自动登记的目录，见 register_new_projects）：已有的（按归一化
+    /// 路径比）不重复加；只动这一列。任务不在了报「没有找到」。
+    pub fn add_known_projects(&self, task_id: &str, extra: &[KnownProject]) -> Result<(), String> {
+        let conn = self.connect()?;
+        let current: String = conn
+            .query_row(
+                "SELECT known_projects FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .map_err(db_err)?;
+        let mut projects: Vec<KnownProject> = if current.trim().is_empty() {
+            Vec::new()
+        } else {
+            super::store::from_json(&current)?
+        };
+        for item in extra {
+            if !super::known_project(&projects, &item.path) {
+                projects.push(item.clone());
+            }
+        }
+        conn.execute(
+            "UPDATE tasks SET known_projects = ?2 WHERE id = ?1",
+            params![task_id, super::store::to_json(&projects)],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
     /// 记下分派者会话的真实会话号：只动这一列。任务不在了返回 `false`。
     pub fn set_task_dispatcher_session(
         &self,

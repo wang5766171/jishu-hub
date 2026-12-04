@@ -8,8 +8,9 @@ use crate::agent::internal_prompts::{LEAD_TURN_CLOSE, LEAD_TURN_OPEN, TASK_TALK_
 use crate::agent::normalized::NormalizedEvent;
 use crate::command_center::model::*;
 use crate::command_center::talk::{
-    hide_lead_engine_turns, parse_lead_action, project_lead_engine_turns, read_lead_action,
-    talk_context_block, tidy_action_fence, LeadAction, TalkAction, PLAN_CARD_LANGUAGE,
+    engine_turn_kind, hide_lead_engine_turns, parse_lead_action, project_lead_engine_turns,
+    read_lead_action, talk_context_block, tidy_action_fence, LeadAction, TalkAction,
+    PLAN_CARD_LANGUAGE,
 };
 use crate::command_center::CommandCenterService;
 use crate::session::{ContentBlock, Message};
@@ -303,60 +304,273 @@ fn parse_lead_action_tolerates_the_old_json_reply_and_refuses_incomplete_actions
     );
 }
 
+/// 执行者说做完了，等巡检把这一轮交给分派者复核；返回这次复核是分派者的第几次调用。
+async fn finish_turn(h: &Harness, key: &str, text: &str) -> usize {
+    // 序号要在巡检之前取：巡检返回前复核可能已经发出了调用。
+    let n = h.dispatcher_calls() + 1;
+    h.push(key, vec![text_event(text), complete_event()]);
+    h.tick_now().await;
+    n
+}
+
 #[tokio::test]
-async fn the_gate_keeps_engine_turns_away_from_the_gui_and_passes_human_turns() {
+async fn the_gate_shows_the_plan_turn_without_its_text_and_keeps_other_engine_turns_hidden() {
     use crate::commands::command_center_launcher::{command_center_gate, Memo};
     let h = Harness::new();
     let task = h.create(Tier::FullAuto).await;
     h.await_dispatcher(1).await;
     let lead = h.dispatcher_key(1).await;
+    // 分派者的会话号解析出来：之后复核那一轮发回同一条会话。（分派者那一轮还没答：只巡检一次、不等后台任务。）
+    h.push(
+        &lead,
+        vec![TapEvent::SessionResolved {
+            native_id: LEAD_REAL.to_string(),
+        }],
+    );
+    h.tick_now().await;
+    assert!(h.svc.is_tracked(LEAD_REAL), "真实会话号也认得");
     let gate = command_center_gate(h.svc.clone(), Memo::default());
-    // 用思考增量探门：它不进分派者这一轮的回答文本（探完引擎照常能收到干净的方案）。
-    let text = NormalizedEvent::Thinking {
+    let thinking = NormalizedEvent::Thinking {
         delta: "想想".into(),
     };
-    // 引擎正等着出方案的回音：这一轮的事件不发给界面。
-    assert!(
-        gate(std::slice::from_ref(&text), &lead).is_empty(),
-        "引擎轮次不发往界面"
+    // 方案文字过门：增量、整条都不发给界面，回合结束照发；引擎照常收到方案（步骤入库）。
+    let plan_json = plan(&[("s1", "干活", PROJECT_A, &[])]);
+    let text_delta = NormalizedEvent::TextDelta {
+        delta: plan_json.clone(),
+    };
+    let whole = NormalizedEvent::Message {
+        content: vec![crate::agent::normalized::ContentBlock::Text {
+            text: plan_json.clone(),
+        }],
+    };
+    let complete = NormalizedEvent::TurnComplete {
+        reason: crate::agent::normalized::TurnEndReason::Complete,
+        usage: None,
+    };
+    let kept = gate(&[text_delta, whole, complete], &lead);
+    assert_eq!(
+        kept.iter()
+            .map(NormalizedEvent::event_type)
+            .collect::<Vec<_>>(),
+        vec!["turn_complete"],
+        "方案文字不发往界面，只留回合结束"
     );
-    // 引擎收到方案、方案落地（经事件出口喂回去；真实运行时里那一轮同样过门，界面同样看不到）。
-    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
-        .await;
+    // 真实运行时里那一轮同样过门：引擎收到文字，方案落地；巡检一次让步骤发起。
+    until(|| h.steps(&task.id).len() == 1).await;
     h.tick().await;
-    assert_eq!(h.steps(&task.id).len(), 1, "引擎收到了方案");
+
     // 人在会话页里说话的轮次：照常放行。
     assert_eq!(
-        gate(std::slice::from_ref(&text), &lead).len(),
+        gate(std::slice::from_ref(&thinking), &lead).len(),
         1,
-        "人的轮次照常放行"
+        "人的轮次文字照常放行"
     );
     // 不是分派者会话：零成本放行。
-    assert_eq!(gate(&[text], "someone-elses-session").len(), 1);
+    assert_eq!(gate(&[thinking.clone()], "someone-elses-session").len(), 1);
+
+    // 复核那一轮：引擎和分派者之间的事，一条都不发（连思考也不发）。
+    let step = h.step(&task.id, "干活");
+    let key = h.step_key(&step).await;
+    finish_turn(&h, &key, "写完了\nSTEP_RESULT: done").await;
+    h.await_dispatcher(2).await;
+    assert!(
+        matches!(
+            h.svc.engine_turn_view(&lead),
+            crate::command_center::EngineTurnView::Hidden
+        ),
+        "复核进行中：这一轮藏着"
+    );
+    assert!(
+        gate(std::slice::from_ref(&thinking), &lead).is_empty(),
+        "复核轮次不发往界面"
+    );
+    h.dispatcher_reply(2, DONE).await;
+    h.settle().await;
 }
 
-/// 收口批评审 R-B P1-1：事件门扣着的那一轮，界面对账（`chat_turn_active`）要答「没有」——
-/// 否则「会话」页签在这时打开会接上一条永远等不到结束的流。判据与门同源。
+/// 收口批评审 R-B P1-1：事件门扣着的那一轮（复核 / 处置），界面对账（`chat_turn_active`）要答「没有」——
+/// 否则「会话」页签在这时打开会接上一条永远等不到结束的流。出方案的轮次事件发界面，要答「在跑」，
+/// 界面才接得上（v0.10.0 装包后第七轮反馈第 2 条）。判据与门同源。
 #[tokio::test]
 async fn a_turn_the_gate_keeps_from_the_gui_is_not_reported_as_running() {
     let h = Harness::new();
     let task = h.create(Tier::FullAuto).await;
     h.await_dispatcher(1).await;
     let lead = h.dispatcher_key(1).await;
-    // 引擎正等着出方案的回音：进程表说在跑，可这一轮的事件不发界面——界面跟不上。
-    assert!(
-        !h.svc.ui_followable_turn(&lead, true),
-        "引擎轮次不答「在跑」"
+    // 分派者的会话号解析出来：之后复核那一轮发回同一条会话。（分派者那一轮还没答：只巡检一次、不等后台任务。）
+    h.push(
+        &lead,
+        vec![TapEvent::SessionResolved {
+            native_id: LEAD_REAL.to_string(),
+        }],
     );
+    h.tick_now().await;
+    assert!(h.svc.is_tracked(LEAD_REAL), "真实会话号也认得");
+    assert!(
+        h.svc.ui_followable_turn(&lead, true),
+        "出方案那一轮的事件发界面：答「在跑」，界面接得上"
+    );
+    assert!(!h.svc.ui_followable_turn(&lead, false), "进程没在跑就不算");
     // 不是分派者会话：进程表说什么就是什么。
     assert!(h.svc.ui_followable_turn("someone-elses-session", true));
     assert!(!h.svc.ui_followable_turn("someone-elses-session", false));
-    // 引擎收到方案、这一轮结束：之后分派者会话上有回合就都是人的，界面跟得上。
+    // 方案落地、步骤做完：引擎请分派者复核——这一轮的事件不发界面，界面跟不上，答「没有」。
     h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     h.tick().await;
+    let step = h.step(&task.id, "干活");
+    let key = h.step_key(&step).await;
+    finish_turn(&h, &key, "写完了\nSTEP_RESULT: done").await;
+    h.await_dispatcher(2).await;
+    assert!(
+        !h.svc.ui_followable_turn(&lead, true),
+        "复核轮次不答「在跑」"
+    );
+    h.dispatcher_reply(2, DONE).await;
+    h.settle().await;
+    // 复核结束：之后分派者会话上有回合就都是人的，界面跟得上。
     assert!(h.svc.ui_followable_turn(&lead, true));
     assert!(!h.svc.ui_followable_turn(&lead, false));
+}
+
+/// ST-G10（tests/06 §二十七）：引擎问分派者的那条提示词，直播时不出现在界面上。运行时在「用户消息进了
+/// 会话」时交界面一条用户消息（直播区的气泡以它为准）；引擎轮次的提示词没有用户看得见的部分——回放时
+/// 整轮不给人看，直播是同一个样子。此前它带着标记后的正文整段交了界面，出方案期间会话里多出一个
+/// 「用户」气泡，里面是写给分派者的说明。
+#[test]
+fn the_engine_turn_prompt_is_never_a_user_message_for_the_gui() {
+    use crate::agent::internal_prompts::{TASK_TALK_CLOSE, TASK_TALK_OPEN};
+    // 和发起时同一个写法（`launcher.rs` 的 ask_dispatcher_holding）。
+    let prompt = format!(
+        "{LEAD} kind=\"dispatch\"{CLOSE}\n【目标】\n给登录页加验证码\n请拆成步骤……",
+        LEAD = LEAD_TURN_OPEN,
+        CLOSE = LEAD_TURN_CLOSE,
+    );
+    let as_message = |text: String| Message {
+        role: "user".into(),
+        content: vec![ContentBlock::Text {
+            text,
+            tool_ids: Vec::new(),
+        }],
+        timestamp: None,
+        unsent: None,
+    };
+    assert_eq!(
+        engine_turn_kind(&as_message(prompt.clone())).as_deref(),
+        Some("dispatch"),
+        "回放时认得出这是引擎轮次"
+    );
+    assert!(
+        NormalizedEvent::user_message(&prompt).is_none(),
+        "引擎轮次的提示词不交界面：没有用户气泡"
+    );
+    // 人说的话（后面带着任务现状块）照常交界面，气泡里只有人打的那句。
+    let mine = format!(
+        "把登录页加上验证码\n\n{OPEN}【任务现状】还没有方案{CLOSE}",
+        OPEN = TASK_TALK_OPEN,
+        CLOSE = TASK_TALK_CLOSE,
+    );
+    match NormalizedEvent::user_message(&mine) {
+        Some(NormalizedEvent::UserMessage { content }) => {
+            assert_eq!(content.trim(), "把登录页加上验证码");
+        }
+        other => panic!("人说的话应该交界面，得到 {other:?}"),
+    }
+}
+
+/// ST-G11（tests/06 §二十七；用户：「一开始分配阶段用户啥也看不到，应该在会话页面直接流式输出」）：
+/// 出方案的轮次一开头，界面先收到一条「正在出方案」的阶段分隔线——分派者不出思考、不调工具时，会话页
+/// 在方案出来之前也有东西看。同一轮只给一次；不是出方案的轮次没有；新一轮（调整方案）再给一次，
+/// 标题跟着轮次种类走。
+#[tokio::test]
+async fn the_plan_turn_opens_with_a_working_divider_once_per_turn() {
+    use crate::commands::command_center_launcher::{command_center_gate, Memo};
+    let h = Harness::new();
+    // 不勾「自动执行」：方案出来停在「方案待确认」，调整方案是这一状态下的常规动作。
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.await_dispatcher(1).await;
+    let lead = h.dispatcher_key(1).await;
+    let gate = command_center_gate(h.svc.clone(), Memo::default());
+    let thinking = NormalizedEvent::Thinking {
+        delta: "想想".into(),
+    };
+    let divider = |events: &[NormalizedEvent]| -> Option<(String, String)> {
+        events.iter().find_map(|event| match event {
+            NormalizedEvent::PhaseDivider { phase, title } => Some((phase.clone(), title.clone())),
+            _ => None,
+        })
+    };
+    // 这一批只有一条思考：出方案的轮次一开头，最前面多一条分隔线。
+    let first = gate(std::slice::from_ref(&thinking), &lead);
+    assert_eq!(
+        divider(&first),
+        Some(("task_plan".into(), "正在出方案…".into()))
+    );
+    assert_eq!(
+        first
+            .iter()
+            .map(NormalizedEvent::event_type)
+            .collect::<Vec<_>>(),
+        vec!["phase_divider", "thinking"],
+        "分隔线在最前面，后面照常是这一批的事件"
+    );
+    // 同一轮后面的批次：不重复。
+    let again = gate(std::slice::from_ref(&thinking), &lead);
+    assert!(divider(&again).is_none(), "同一轮只给一次");
+    assert_eq!(again.len(), 1);
+
+    // 方案落地（停在「方案待确认」）：之后这一批不是出方案的轮次。
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    let between = gate(std::slice::from_ref(&thinking), &lead);
+    assert!(divider(&between).is_none(), "不是出方案的轮次没有分隔线");
+    assert_eq!(between.len(), 1);
+
+    // 调整方案也是出方案的轮次：再给一次，标题是这一轮的说法。
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let replanning =
+        tokio::spawn(async move { me.replan_task(&task_id, "再加一步写测试").await });
+    h.await_dispatcher(2).await;
+    let replan = gate(&[thinking.clone()], &lead);
+    assert_eq!(
+        divider(&replan),
+        Some(("task_plan".into(), "正在调整方案…".into()))
+    );
+    assert!(replan.ends_with(&[thinking]), "思考照常跟着");
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    replanning.await.unwrap().unwrap();
+    assert_eq!(h.steps(&task.id).len(), 2, "调整后的方案落地");
+}
+
+/// 标题跟着轮次种类走；别的种类（复核 / 处置 / 不认识的）没有标题——它们本来就不发界面。
+#[test]
+fn the_working_divider_title_follows_the_turn_kind() {
+    use crate::command_center::talk::{plan_turn_title, PLAN_TURN_PHASE};
+    assert_eq!(PLAN_TURN_PHASE, "task_plan");
+    assert_eq!(
+        plan_turn_title(DispatcherTurn::DISPATCH),
+        Some("正在出方案…")
+    );
+    assert_eq!(
+        plan_turn_title(DispatcherTurn::REPLAN),
+        Some("正在调整方案…")
+    );
+    assert_eq!(
+        plan_turn_title(DispatcherTurn::BATCH),
+        Some("正在安排下一批…")
+    );
+    assert_eq!(plan_turn_title(DispatcherTurn::REVIEW), None);
+    assert_eq!(plan_turn_title(DispatcherTurn::HANDLE), None);
+    assert_eq!(plan_turn_title("something-else"), None);
 }
 
 // ── 装包后第二轮补修：发言权（真实模型补测抓到的回归——引擎第二次请分派者复核卡满一次超时） ──
@@ -601,18 +815,63 @@ fn adopted_of(plan_text: &str, reason: Option<&str>) -> serde_json::Value {
 }
 
 #[test]
-fn adopted_plans_become_cards_and_everything_else_in_engine_turns_stays_hidden() {
+fn the_latest_plan_becomes_the_card_and_plan_turns_keep_their_thinking_and_tools() {
+    use crate::agent::internal_prompts::LEAD_TURN_CLOSE;
+    use crate::agent::internal_prompts::LEAD_TURN_OPEN;
     let first = plan(&[("s1", "干活", PROJECT_A, &[])]);
     let second = plan(&[("s1", "登录页", PROJECT_A, &[]), ("s2", "收尾", PROJECT_A, &["s1"])]);
     let rejected = r#"{"title": "x", "steps": [{"id": "s1", "title": "没通过校验", "instruction": "x", "project": "不存在"}]}"#;
     let adopted = vec![adopted_of(&first, None), adopted_of(&second, Some("先只做登录页"))];
+    let message = |role: &str, content: Vec<ContentBlock>| Message {
+        role: role.into(),
+        content,
+        timestamp: None,
+        unsent: None,
+    };
+    let text_block = |text: &str| ContentBlock::Text {
+        text: text.into(),
+        tool_ids: Vec::new(),
+    };
+    let marked = |kind: &str| {
+        text_block(&format!(
+            "{LEAD_TURN_OPEN} kind=\"{kind}\"{LEAD_TURN_CLOSE}\n你是任务分派者……"
+        ))
+    };
     let messages = vec![
         text_of("给登录页加验证码", "user"),
-        text_of(&format!("{}你是任务分派者……", marker("dispatch")), "user"),
-        text_of(rejected, "assistant"),
-        text_of(&format!("{}上一次的输出有问题……", marker("dispatch")), "user"),
-        text_of("", "user"),
-        text_of(&first, "assistant"),
+        // 第一次出方案：没通过校验的尝试 → 引擎带着纠正说明又问了一次 → 落地第一版。
+        message("user", vec![marked("dispatch")]),
+        message(
+            "assistant",
+            vec![
+                ContentBlock::Thinking {
+                    thinking: "先看看项目".into(),
+                },
+                text_block(rejected),
+            ],
+        ),
+        message("user", vec![marked("dispatch")]),
+        message(
+            "assistant",
+            vec![
+                ContentBlock::ToolUse {
+                    id: "call-1".into(),
+                    name: "read".into(),
+                    input: serde_json::json!({ "path": "README.md" }),
+                    view: None,
+                },
+                text_block(&first),
+            ],
+        ),
+        message(
+            "user",
+            vec![ContentBlock::ToolResult {
+                tool_use_id: "call-1".into(),
+                content: serde_json::json!("README"),
+                is_error: false,
+                details: None,
+            }],
+        ),
         text_of("现在到哪了？", "user"),
         text_of("在第 1 步。", "assistant"),
         text_of(&format!("{}复核一下", marker("review")), "user"),
@@ -620,43 +879,69 @@ fn adopted_plans_become_cards_and_everything_else_in_engine_turns_stays_hidden()
         text_of("先只做登录页", "user"),
         text_of("好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```", "assistant"),
         text_of(&format!("{}任务已经开始执行，用户要求你调整方案", marker("replan")), "user"),
-        text_of(&second, "assistant"),
+        message(
+            "assistant",
+            vec![
+                ContentBlock::Thinking {
+                    thinking: "改一下".into(),
+                },
+                text_block(&second),
+            ],
+        ),
     ];
     let shown = project_lead_engine_turns(messages, &adopted);
-    let texts: Vec<&str> = shown
-        .iter()
-        .map(|m| match &m.content[0] {
-            ContentBlock::Text { text, .. } => text.as_str(),
-            _ => "",
-        })
-        .collect();
     assert_eq!(
         shown.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
-        vec!["user", "assistant", "user", "assistant", "user", "assistant", "assistant"],
-        "目标、方案卡片、人问、答、人要求调整、主智能体的话、新方案卡片"
+        vec![
+            "user", "assistant", "assistant", "user", "user", "assistant", "user", "assistant", "assistant"
+        ],
+        "目标、出方案那一轮（思考 → 工具调用 → 工具结果）、人问、答、人要求调整、主智能体的话、新方案卡片"
     );
-    assert_eq!(texts[0], "给登录页加验证码");
-    let card = |i: usize| serde_json::from_str::<serde_json::Value>(
-        texts[i].trim_start_matches(&format!("```{PLAN_CARD_LANGUAGE}\n")).trim_end_matches("\n```"),
+    let texts = |m: &Message| -> Vec<String> {
+        m.content
+            .iter()
+            .map(|b| match b {
+                ContentBlock::Text { text, .. } => text.clone(),
+                ContentBlock::Thinking { thinking } => format!("[思考]{thinking}"),
+                ContentBlock::ToolUse { name, .. } => format!("[工具]{name}"),
+                ContentBlock::ToolResult { content, .. } => format!("[结果]{content}"),
+                _ => "[其它]".to_string(),
+            })
+            .collect()
+    };
+    assert_eq!(texts(&shown[0]), vec!["给登录页加验证码"]);
+    // 没通过校验的那条回复：思考留着，写给引擎的文字不留。
+    assert_eq!(texts(&shown[1]), vec!["[思考]先看看项目"]);
+    // 落地第一版的那条：工具调用留着，旧版方案的文字不留、也不留卡片（用户裁决：旧版不留）。
+    assert_eq!(texts(&shown[2]), vec!["[工具]read"]);
+    assert_eq!(texts(&shown[3]), vec!["[结果]\"README\""]);
+    assert_eq!(texts(&shown[4]), vec!["现在到哪了？"]);
+    assert_eq!(texts(&shown[5]), vec!["在第 1 步。"]);
+    assert_eq!(texts(&shown[6]), vec!["先只做登录页"]);
+    assert!(matches!(
+        &shown[7].content[0],
+        ContentBlock::Text { text, .. } if text == "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```"
+    ));
+    let last = texts(&shown[8]);
+    assert_eq!(last.len(), 2, "思考 + 卡片：{last:?}");
+    assert_eq!(last[0], "[思考]改一下");
+    let card = serde_json::from_str::<serde_json::Value>(
+        last[1]
+            .trim_start_matches(&format!("```{PLAN_CARD_LANGUAGE}\n"))
+            .trim_end_matches("\n```"),
     )
     .unwrap();
-    assert!(texts[1].starts_with(&format!("```{PLAN_CARD_LANGUAGE}\n")), "{}", texts[1]);
-    let first_card = card(1);
-    assert_eq!(first_card["latest"], false);
-    assert_eq!(first_card["plan"]["steps"].as_array().unwrap().len(), 1);
-    assert_eq!(first_card["plan"]["steps"][0]["title"], "干活");
-    assert_eq!(texts[2], "现在到哪了？");
-    assert_eq!(texts[3], "在第 1 步。");
-    assert_eq!(texts[4], "先只做登录页");
-    assert!(texts[5].starts_with("好。"), "人和分派者的对话原样：{}", texts[5]);
-    let second_card = card(6);
-    assert_eq!(second_card["latest"], true);
-    assert_eq!(second_card["adjusted"], true);
-    assert_eq!(second_card["reason"], "先只做登录页");
-    assert_eq!(second_card["plan"]["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(card["latest"], true);
+    assert_eq!(card["adjusted"], true);
+    assert_eq!(card["reason"], "先只做登录页");
+    assert_eq!(card["plan"]["steps"].as_array().unwrap().len(), 2);
     assert!(
         !shown.iter().any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("没通过校验") || text.contains("任务分派者") || text.contains("做得不错")))),
         "没通过校验的尝试、引擎的提示词、复核轮次都不给人看"
+    );
+    assert!(
+        !shown.iter().any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("\"title\"") && !text.starts_with("```")))),
+        "方案 JSON 原文不给人看"
     );
 }
 
@@ -679,6 +964,51 @@ fn without_records_the_lead_session_reads_as_before() {
         shown.len(),
         "老入口 = 没有记录时的样子"
     );
+}
+
+/// 调整方案后分派者原样再输出一遍：两条 `plan_adopted` 的方案内容相同。卡片照出，而且只出一张、出在最后
+/// 那一条上。（按内容从头找记录，两条消息都对不上「最后一版」：一张卡片都不出，任务停在「方案待确认」，
+/// 会话里却没有「开始执行」。）
+#[test]
+fn the_same_plan_output_twice_still_gets_exactly_one_card_on_the_last_one() {
+    let same = plan(&[("s1", "登录页", PROJECT_A, &[])]);
+    let adopted = vec![adopted_of(&same, None), adopted_of(&same, Some("原样再来一遍"))];
+    let messages = vec![
+        text_of(&format!("{}你是任务分派者", marker("dispatch")), "user"),
+        text_of(&same, "assistant"),
+        text_of("原样再来一遍", "user"),
+        text_of(&format!("{}调整方案", marker("replan")), "user"),
+        text_of(&same, "assistant"),
+    ];
+    let shown = project_lead_engine_turns(messages, &adopted);
+    let texts = |m: &Message| -> Vec<String> {
+        m.content
+            .iter()
+            .map(|b| match b {
+                ContentBlock::Text { text, .. } => text.clone(),
+                _ => "[其它]".to_string(),
+            })
+            .collect()
+    };
+    assert_eq!(shown.len(), 2, "人的话 + 一张卡片：{:?}", shown.iter().map(texts).collect::<Vec<_>>());
+    assert_eq!(texts(&shown[0]), vec!["原样再来一遍"]);
+    let card_text = texts(&shown[1]);
+    let card = card_text[0].as_str();
+    assert!(card.starts_with(&format!("```{PLAN_CARD_LANGUAGE}\n")), "{card}");
+    assert!(card.contains("\"reason\":\"原样再来一遍\""), "卡片是最后那一条：{card}");
+}
+
+/// 是不是引擎轮次，回放和直播同一个判法（只认标记前缀）：人手打的内部标记没带 kind，两边都不给人看。
+#[test]
+fn a_marker_without_a_kind_is_an_engine_turn_on_replay_too() {
+    use crate::agent::internal_prompts::{is_engine_turn, LEAD_TURN_CLOSE, LEAD_TURN_OPEN};
+    let prompt = format!("{LEAD_TURN_OPEN}{LEAD_TURN_CLOSE}\n你是任务分派者……");
+    assert!(is_engine_turn(&prompt), "直播：只认标记前缀，不交用户消息");
+    let shown = project_lead_engine_turns(
+        vec![text_of(&prompt, "user"), text_of("内部回答", "assistant")],
+        &[],
+    );
+    assert!(shown.is_empty(), "回放：同一个判法——整轮不给人看");
 }
 
 #[test]
@@ -780,4 +1110,207 @@ async fn a_malformed_action_block_is_noted_instead_of_being_dropped() {
     human_turn(&h, &lead, "好的。\n\n```jishu-action\n{\"type\": \"replan\"}\n```").await;
     assert!(h.has_event("它写的动作块认不出来，没有执行"));
     assert!(!h.has_event("分派者按你的意思调整方案"), "写坏的动作块不能被执行");
+}
+
+// ── v0.10.0 装包后第七轮反馈第 1 条：在会话里直接发起任务（tests/06 §二十七 CT-G1 ~ CT-G6）──
+//
+// 用户原话：「可以通过会话直接发起任务」；裁决：「是取默认值，只是现在任务发起有做什么和验收标准，如果用户
+// 的会话中提炼不出验收标准，agent需要问一下用户，用户可以让选择不填，这样填写的内容和看板是一致的」。
+
+const FIRST_WORDS: &str = "给登录页加验证码";
+const PLAN_ACTION: &str = "好的。验收标准：登录必须先过验证码。\n\n```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"登录必须先过验证码\"}\n```";
+
+async fn start_from_conversation(h: &Harness) -> (Task, String) {
+    // 界面把用户那句话同时当目标（goal）和会话里的第一句（message）传进来。
+    let mut req = gated_request(Tier::FullAuto);
+    req.goal = FIRST_WORDS.to_string();
+    req.acceptance = None;
+    let task = h
+        .svc
+        .start_task_from_conversation(req, FIRST_WORDS)
+        .await
+        .expect("在会话里发起");
+    let key = h.dispatcher_key(1).await;
+    // 会话建好、真实会话号解析出来（真实运行时里会话一建好就发 SessionResolved）。
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: LEAD_REAL.to_string(),
+        }],
+    );
+    h.tick_now().await;
+    assert!(h.svc.is_tracked(LEAD_REAL), "真实会话号也认得");
+    (task, key)
+}
+
+#[tokio::test]
+async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_session() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    // 任务建好了，但还没出方案：等主智能体和用户确认验收标准。
+    assert_eq!(task.status, TaskStatus::Pending);
+    assert_eq!(task.goal, FIRST_WORDS);
+    assert_eq!(task.acceptance, None);
+    assert!(h.has_event("任务已创建，主智能体正在和你确认验收标准"));
+    assert!(key.starts_with("pending-"), "主智能体的会话是新开的：{key}");
+    let send = h.dispatcher_send(1);
+    assert_eq!(send.agent_id, DISPATCHER);
+    assert!(send.session_id.is_none());
+    // 那句话就是会话里的第一句（人看得见），后面附上「先确认验收标准」的说明（回放时剥掉）。
+    assert!(send.message.starts_with(FIRST_WORDS), "{}", send.message);
+    assert!(send.message.contains(TASK_TALK_OPEN));
+    assert!(send.message.contains("【现在要做的事】"));
+    assert!(send.message.contains("用户可以说「不填」"));
+    // 这一轮是人和主智能体的对话，不是引擎问它：事件照常发界面。
+    assert!(h.svc.ui_followable_turn(&key, true));
+    // 只有这一轮在跑：引擎没有去请它出方案。
+    assert_eq!(h.dispatcher_calls(), 1);
+}
+
+#[tokio::test]
+async fn when_the_lead_only_asks_the_task_waits_for_the_users_answer() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    h.push(
+        &key,
+        vec![
+            text_event("我想确认一下：怎样才算登录页做好了？要有图形验证码还是短信验证码？"),
+            complete_event(),
+        ],
+    );
+    h.tick().await;
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Pending,
+        "还在等用户回答"
+    );
+    assert!(!h.has_event("验收标准已确认"), "没有动作块：不出方案");
+    assert_eq!(h.dispatcher_calls(), 1, "引擎没去请它出方案");
+    // 用户接着回答时附的说明里仍然是「先确认验收标准」这一套。
+    let (_, block) = h
+        .svc
+        .lead_talk_block(LEAD_REAL)
+        .await
+        .expect("分派者会话有说明块");
+    assert!(block.contains("【现在要做的事】"));
+}
+
+#[tokio::test]
+async fn a_plan_action_records_the_acceptance_and_asks_for_the_plan() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    h.push(&key, vec![text_event(PLAN_ACTION), complete_event()]);
+    h.tick_now().await;
+    // 验收标准记在任务上（和看板上是同一份），任务转「分派中」。
+    let moved = h.task(&task.id);
+    assert_eq!(moved.status, TaskStatus::Dispatching);
+    assert_eq!(moved.acceptance.as_deref(), Some("登录必须先过验证码"));
+    assert!(h.has_event("验收标准已确认，正在请分派者拆分步骤：登录必须先过验证码"));
+    // 引擎接着请主智能体出方案：这一轮是引擎问它，出的方案带上刚记下的验收标准。
+    h.await_dispatcher(2).await;
+    let prompt = h.dispatcher_prompts()[1].clone();
+    assert!(prompt.contains("登录必须先过验证码"), "{prompt}");
+    h.dispatcher_reply(2, &plan(&[("s1", "登录页加验证码", PROJECT_A, &[])]))
+        .await;
+    let landed = h.task(&task.id);
+    assert_eq!(h.steps(&task.id).len(), 1, "方案落地");
+    assert_eq!(
+        landed.status,
+        TaskStatus::Confirming,
+        "没勾自动执行：等人确认"
+    );
+    assert_eq!(
+        landed.acceptance.as_deref(),
+        Some("登录必须先过验证码"),
+        "出方案不把验收标准冲掉"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_acceptance_means_the_user_chose_to_leave_it_blank() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    h.push(
+        &key,
+        vec![
+            text_event("好，验收标准不填。\n\n```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n```"),
+            complete_event(),
+        ],
+    );
+    h.tick_now().await;
+    let moved = h.task(&task.id);
+    assert_eq!(moved.status, TaskStatus::Dispatching);
+    assert_eq!(moved.acceptance, None, "不填就是没有");
+    assert!(h.has_event("验收标准不填，正在请分派者拆分步骤"));
+    h.await_dispatcher(2).await;
+    assert_eq!(h.dispatcher_calls(), 2, "照样出方案");
+}
+
+#[tokio::test]
+async fn when_the_first_words_cannot_be_sent_the_task_stays_and_says_why() {
+    let h = Harness::new();
+    h.launcher.fail_send(1, "Agent not found: ghost");
+    let task = h
+        .svc
+        .start_task_from_conversation(gated_request(Tier::FullAuto), FIRST_WORDS)
+        .await
+        .expect("任务建得出来");
+    h.wait_event("没能把这句话发给主智能体").await;
+    h.settle().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Pending);
+    assert!(h.has_event("没能把这句话发给主智能体：Agent not found: ghost"));
+    assert_eq!(h.dispatcher_calls(), 1, "只试了一次，不反复打扰");
+    // 发言权还回去了（没发出去也把这一轮收掉）：之后引擎请分派者做事不会卡在一块拿不到的牌子上。
+    assert!(
+        !h.svc.lock_rt().lead_turns.contains_key(&task.id),
+        "发言权已还回去"
+    );
+    assert!(
+        h.svc.dispatcher_session(&task.id).is_none(),
+        "那条没建起来的会话不再归指挥台管"
+    );
+}
+
+#[test]
+fn the_plan_action_is_read_with_or_without_an_acceptance() {
+    assert_eq!(
+        parse_lead_action(PLAN_ACTION),
+        Some(TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into())
+        })
+    );
+    assert_eq!(
+        parse_lead_action("```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"  \"}\n```"),
+        Some(TalkAction::Plan { acceptance: None })
+    );
+    assert_eq!(
+        parse_lead_action("```jishu-action\n{\"type\": \"plan\"}\n```"),
+        Some(TalkAction::Plan { acceptance: None })
+    );
+}
+
+#[tokio::test]
+async fn a_plan_action_on_a_task_that_already_has_a_plan_does_nothing_and_says_so() {
+    let h = Harness::new();
+    let (task, _, _) = h.start_single(Tier::FullAuto).await;
+    let before = h.task(&task.id);
+    human_turn(&h, &h.dispatcher_key(1).await, PLAN_ACTION).await;
+    assert!(h.has_event("主智能体想为这个任务出方案，但它已经有方案了；要调整请在会话里说怎么改"));
+    let after = h.task(&task.id);
+    assert_eq!(after.status, before.status, "任务没动");
+    assert_eq!(after.acceptance, before.acceptance, "验收标准没被改");
+}
+
+#[test]
+fn the_conversation_start_instructions_are_only_attached_while_the_task_has_no_plan() {
+    let mut task = sample_task("t-start", TaskStatus::Pending);
+    let pending = crate::command_center::talk::talk_context_block(&task, &[]);
+    assert!(pending.contains("【现在要做的事】"));
+    task.status = TaskStatus::Active;
+    let planned = crate::command_center::talk::talk_context_block(&task, &[]);
+    assert!(
+        !planned.contains("【现在要做的事】"),
+        "已有方案的任务不带这段"
+    );
+    assert!(planned.contains("{\"type\": \"replan\""));
 }

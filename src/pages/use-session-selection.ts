@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { streamStore } from "@/hooks/use-stream-store";
+import { getPlanTurnTitle } from "@/features/command-center/api";
 import {
   getCachedSessionMessages,
   setCachedSessionMessages,
@@ -251,16 +252,23 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
    * - 答回来之前这一轮已经结束了（那时没有流，终结者进不了流）：不接——接上的是一条等不到结束的流
    *   （收口批评审 R-B P1-1；靠流式状态里记的「回合结束」次数对号）；
    * - 查询失败按「不在跑」处理：页面照旧，它的下一个事件到达时流会自己起来（`pushTracked`）。
-   * 引擎私下问主智能体（出方案 / 复核 / 处置）的那一轮事件不发界面，后端答「不在跑」——这里接不上，
-   * 也不该接。
+   * 引擎私下问主智能体（复核 / 处置）的那一轮事件不发界面，后端答「不在跑」——这里接不上，
+   * 也不该接。出方案的那一轮发界面、接得上：它开头那条「正在出方案」分隔线后端只在头一批事件里发一次，
+   * 页面这时才挂上来已经错过了——所以接流的同时问一次「这一轮是不是出方案」，是就把分隔线补上
+   * （v0.10.0 需求2 装包后第七轮反馈第 2 条：从看板发起的任务，分派者不出思考、不调工具时，方案出来
+   * 之前会话里什么都没有）。这一问失败不影响接流。
    */
   const attachRunningTurn = (sessionId: string) => {
     if (streamStore.hasState(sessionId)) return;
     const asked = streamStore.turnEndSerial(sessionId);
-    void invokeCommand<boolean>("chat_turn_active", { sessionId })
-      .then((active) => {
+    void Promise.all([
+      invokeCommand<boolean>("chat_turn_active", { sessionId }),
+      getPlanTurnTitle(sessionId).catch(() => null),
+    ])
+      .then(([active, planTitle]) => {
         if (active && !streamStore.hasState(sessionId) && streamStore.turnEndSerial(sessionId) === asked) {
-          streamStore.attachRunning(sessionId);
+          const divider = typeof planTitle === "string" && planTitle !== "" ? { title: planTitle } : undefined;
+          streamStore.attachRunning(sessionId, divider);
         }
       })
       .catch(() => {});

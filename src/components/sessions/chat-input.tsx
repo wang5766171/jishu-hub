@@ -260,11 +260,14 @@ function isInsideProject(filePath: string, projectPath: string): boolean {
 /** v0.9.1 需求3 #1：ChatInput 命令句柄——focus 沿用原 textarea 转发语义；
  * restoreTexts 供 chat-page 在收到 steer_queue_cleared（停止清队）时把被清空
  * 的排队文本追加回草稿，不打字丢失。setText（需求9 #8）为替换语义——
- * 预填场景（创建插件/流水线）用：旧草稿+新预填追加会累积两份。 */
+ * 预填场景（创建插件/流水线）用：旧草稿+新预填追加会累积两份。
+ * isEmpty（v0.10.0 需求2 装包后第七轮反馈第 1 条）：输入框里现在是空的——外部往输入框
+ * 里填一句话之前先问它，人正在写的草稿不被盖掉。 */
 export interface ChatInputHandle {
   focus: () => void;
   restoreTexts: (texts: string[]) => void;
   setText: (text: string) => void;
+  isEmpty: () => boolean;
 }
 
 const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput({
@@ -846,6 +849,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           scrollInputCaretIntoView();
         });
       },
+      isEmpty: () => messageRef.current.trim().length === 0,
     }),
     [onDraftChange, scrollInputCaretIntoView],
   );

@@ -1,5 +1,5 @@
 /**
- * 顶部任务条与「看板 / 会话」模式（v0.10.0 公司实测反馈轮第 6、8 条）。
+ * 顶部任务条与「看板 / 会话」模式（v0.10.0 公司实测反馈轮第 6、8 条；装包后第七轮反馈：默认会话）。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,11 +20,12 @@ describe("顶部任务条", () => {
   });
   afterEach(() => resetCenterViewForTests());
 
-  it("没选任务：只写「任务指挥台」和看板 / 会话两项", () => {
+  it("没选任务：只写「任务指挥台」和看板 / 会话两项；默认选中「会话」", () => {
     render(<CommandTaskBar />);
     expect(screen.getByText("任务指挥台")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "false");
+    expect(getViewMode()).toBe("chat");
+    expect(screen.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "false");
     expect(document.querySelector("[data-task-bar-title]")).toBeNull();
   });
 
@@ -52,14 +53,15 @@ describe("顶部任务条", () => {
     expect(document.querySelector("[data-task-bar-attention]")).toHaveTextContent("需要你处理 3");
   });
 
-  it("模式切换：点「会话」切过去；点「看板」切回来；不记在本机（进入任务默认看板）", () => {
+  it("模式切换：进来默认「会话」；点「看板」切过去；点「会话」切回来；不记在本机", () => {
     render(<CommandTaskBar />);
-    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
     expect(getViewMode()).toBe("chat");
-    expect(window.localStorage.getItem(MODE_KEY)).toBeNull();
-    expect(screen.getByRole("tab", { name: "会话" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "看板" }));
     expect(getViewMode()).toBe("board");
+    expect(window.localStorage.getItem(MODE_KEY)).toBeNull();
+    expect(screen.getByRole("tab", { name: "看板" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(getViewMode()).toBe("chat");
     expect(window.localStorage.getItem(MODE_KEY)).toBeNull();
     // 以前记在本机存储里的「产物」不再认：启动时清掉，模式只有看板 / 会话。
     expect(screen.queryByRole("tab", { name: "产物" })).toBeNull();

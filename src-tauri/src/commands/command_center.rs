@@ -54,8 +54,8 @@ fn registry_of(app: &AppHandle) -> Result<Arc<crate::agent::AgentRegistry>, Stri
 }
 
 /// 界面对账「这一轮还在跑吗」（`chat::chat_turn_active`）：进程表说在跑（`process_running`）时，
-/// 再看这一轮的事件发不发界面——引擎正问着分派者（出方案 / 复核 / 处置）的那一轮事件门整批扣下，
-/// 前端接不上，答「没有」。判据与事件门同源（`CommandCenterService::is_engine_turn`）。
+/// 再看这一轮的事件发不发界面——复核 / 处置那种引擎轮次事件门整批扣下，前端接不上，答「没有」；
+/// 出方案那一轮发思考与工具，答「在」。判据与事件门同源（`CommandCenterService::engine_turn_view`）。
 /// 服务没启动（档案库打不开）时没有引擎轮次，按进程表答。
 pub(crate) fn ui_followable_turn(
     app: &AppHandle,
@@ -69,6 +69,20 @@ pub(crate) fn ui_followable_turn(
         Some(service) => service.ui_followable_turn(session_key, process_running),
         None => process_running,
     }
+}
+
+/// 界面接上一个跑到一半的分派者会话时问：这一轮是给人看的出方案轮次吗；是就回那条「正在出方案」分隔线的
+/// 标题，不是回空。事件门只在头一批事件过门时发一次分隔线，页面晚一步挂上来就错过了——所以接流时自己问一次补上。
+/// 判据与事件门同源（`CommandCenterService::plan_turn_title`）。
+#[tauri::command]
+pub(crate) async fn command_center_plan_turn_title(
+    app: AppHandle,
+    session_id: String,
+) -> Option<String> {
+    app.try_state::<CommandCenterState>()
+        .and_then(|state| state.service.clone())
+        .and_then(|service| service.plan_turn_title(&session_id))
+        .map(str::to_string)
 }
 
 async fn blocking<T: Send + 'static>(
@@ -96,6 +110,11 @@ pub(crate) fn setup(app: &AppHandle) {
     let launcher = Arc::new(HubLauncher::new(app.clone()));
     let emit_app = app.clone();
     let emit: Arc<dyn Fn(&TaskEvent) + Send + Sync> = Arc::new(move |event: &TaskEvent| {
+        // 方案里自动登记了项目（v0.10.0 需求2 装包后第七轮反馈第 3 条）：项目列表变了，单独告诉界面
+        // 重读——指挥台的变更事件只带任务号，界面分不清是不是项目列表的事。
+        if event.kind == crate::command_center::PROJECT_REGISTERED_EVENT {
+            let _ = emit_app.emit("projects-changed", ());
+        }
         let _ = emit_app.emit(
             "command-center-event",
             serde_json::json!({ "task_id": event.task_id }),
@@ -414,10 +433,12 @@ impl From<AnswerDto> for AnswerValue {
     }
 }
 
-#[tauri::command]
-pub(crate) async fn command_center_create_task(
-    app: AppHandle,
-    cc: tauri::State<'_, CommandCenterState>,
+/// 新建任务的入参，按建任务那一刻的候选校验一遍、拼成引擎的请求。表单新建和「在会话里直接发起」共用
+///（后者是 v0.10.0 需求2 装包后第七轮反馈第 1 条，用户裁决：「是取默认值」）。
+#[allow(clippy::too_many_arguments)]
+async fn build_create_request(
+    app: &AppHandle,
+    cc: &CommandCenterState,
     goal: String,
     acceptance: Option<String>,
     project_scope: Vec<String>,
@@ -426,17 +447,14 @@ pub(crate) async fn command_center_create_task(
     dispatcher_provider: Option<String>,
     dispatcher_model: Option<String>,
     executor_agent_id: Option<String>,
-    // 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）。不传 = 跟随全局激活模型。
     executor_provider: Option<String>,
     executor_model: Option<String>,
-    // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 按指挥台设置里的默认值
-    // （插件中心「任务指挥台」卡，一页纸批注第 5 条「是否默认直接执行」）。
     auto_run: Option<bool>,
-) -> Result<Task, String> {
-    let service = service(&cc)?;
+) -> Result<CreateTaskRequest, String> {
+    let service = service(cc)?;
     let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
     // 候选现取：建任务那一刻可用什么，就按什么校验分派者的方案。
-    let (projects, agents) = candidates(&app).await?;
+    let (projects, agents) = candidates(app).await?;
     if projects.is_empty() {
         return Err("没有可用的项目：请先在项目列表里添加（或取消隐藏）一个项目".to_string());
     }
@@ -480,29 +498,107 @@ pub(crate) async fn command_center_create_task(
             }
         }
     }
-    service
-        .create_task(CreateTaskRequest {
-            goal,
-            acceptance,
-            project_scope,
-            tier,
-            dispatcher_agent_id,
-            dispatcher_provider,
-            dispatcher_model,
-            executor_agent_id,
-            executor_provider,
-            executor_model,
-            auto_run: auto_run.unwrap_or_else(|| service.settings().auto_run_default),
-            known_projects: projects
-                .into_iter()
-                .map(|project| KnownProject {
-                    path: project.path,
-                    name: project.name,
-                })
-                .collect(),
-            known_agents,
-        })
-        .await
+    Ok(CreateTaskRequest {
+        goal,
+        acceptance,
+        project_scope,
+        tier,
+        dispatcher_agent_id,
+        dispatcher_provider,
+        dispatcher_model,
+        executor_agent_id,
+        executor_provider,
+        executor_model,
+        auto_run: auto_run.unwrap_or_else(|| service.settings().auto_run_default),
+        known_projects: projects
+            .into_iter()
+            .map(|project| KnownProject {
+                path: project.path,
+                name: project.name,
+            })
+            .collect(),
+        known_agents,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_create_task(
+    app: AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    goal: String,
+    acceptance: Option<String>,
+    project_scope: Vec<String>,
+    tier: String,
+    dispatcher_agent_id: String,
+    dispatcher_provider: Option<String>,
+    dispatcher_model: Option<String>,
+    executor_agent_id: Option<String>,
+    // 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）。不传 = 跟随全局激活模型。
+    executor_provider: Option<String>,
+    executor_model: Option<String>,
+    // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 按指挥台设置里的默认值
+    // （插件中心「任务指挥台」卡，一页纸批注第 5 条「是否默认直接执行」）。
+    auto_run: Option<bool>,
+) -> Result<Task, String> {
+    let service = service(&cc)?;
+    let request = build_create_request(
+        &app,
+        &cc,
+        goal,
+        acceptance,
+        project_scope,
+        tier,
+        dispatcher_agent_id,
+        dispatcher_provider,
+        dispatcher_model,
+        executor_agent_id,
+        executor_provider,
+        executor_model,
+        auto_run,
+    )
+    .await?;
+    service.create_task(request).await
+}
+
+/// 在会话里直接发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：「可以通过会话直接发起任务」）。
+/// 入参和新建任务表单一样（界面按表单的默认值给），goal 就是用户说的那一句；任务建好后那句话直接发给
+/// 主智能体，由它和用户确认验收标准再出方案（用户：「如果用户的会话中提炼不出验收标准，agent需要问
+/// 一下用户，用户可以让选择不填」）。
+#[tauri::command]
+pub(crate) async fn command_center_start_task_from_conversation(
+    app: AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    goal: String,
+    acceptance: Option<String>,
+    project_scope: Vec<String>,
+    tier: String,
+    dispatcher_agent_id: String,
+    dispatcher_provider: Option<String>,
+    dispatcher_model: Option<String>,
+    executor_agent_id: Option<String>,
+    executor_provider: Option<String>,
+    executor_model: Option<String>,
+    auto_run: Option<bool>,
+) -> Result<Task, String> {
+    let service = service(&cc)?;
+    let request = build_create_request(
+        &app,
+        &cc,
+        goal,
+        acceptance,
+        project_scope,
+        tier,
+        dispatcher_agent_id,
+        dispatcher_provider,
+        dispatcher_model,
+        executor_agent_id,
+        executor_provider,
+        executor_model,
+        auto_run,
+    )
+    .await?;
+    let first = request.goal.clone();
+    service.start_task_from_conversation(request, &first).await
 }
 
 #[tauri::command]
