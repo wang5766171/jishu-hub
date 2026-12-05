@@ -1510,13 +1510,17 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
 /// v0.10.0 需求2 装包后反馈：主智能体（分派者）的会话不是人的聊天会话，打了标的条目不给——
 /// 标题栏的状态灯、固定标签的「最近会话」都不看它。退出确认的清单（[`running_turn_sessions`]）
 /// 照旧列全，不减。
+///
+/// 必须是异步命令（v0.10.0 终审 Z-P1-3）：界面每 3 秒调它一次，同步命令在界面线程上跑，查档案库
+/// 那一步（认哪些会话打了标）在档案库文件被别的程序占住时要等上几秒，整扇窗口跟着卡。查档案库
+/// 交给后台线程（[`crate::commands::command_center::lead_session_ids_off_thread`]）。
 #[tauri::command]
-pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
+pub async fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
     let rows = running_turn_sessions(&app);
-    let lead = app
-        .try_state::<crate::commands::command_center::CommandCenterState>()
-        .map(|cc| crate::commands::command_center::lead_session_ids(&cc))
-        .unwrap_or_default();
+    let lead = match app.try_state::<crate::commands::command_center::CommandCenterState>() {
+        Some(cc) => crate::commands::command_center::lead_session_ids_off_thread(&cc).await,
+        None => Default::default(),
+    };
     without_lead_active_sessions(rows, &lead)
         .into_iter()
         .filter(|session| !session.project_encoded.is_empty())
@@ -2284,5 +2288,34 @@ mod tests {
         assert_eq!(ids, ["plain-a", "plain-b"]);
         let none = std::collections::HashSet::new();
         assert_eq!(without_lead_active_sessions(rows, &none).len(), 3);
+    }
+
+    /// v0.10.0 终审 Z-P1-3：界面每 3 秒调一次「哪些会话在跑」。它不能是同步命令（同步命令在界面线程上
+    /// 跑），查档案库那一步必须在后台线程上——档案库文件被别的程序占住时一次要等好几秒，同步的话整扇
+    /// 窗口跟着卡（装包实测，需求2 `tests/test-log.md` N18）。
+    #[test]
+    fn the_title_bar_poll_never_waits_for_the_archive_on_the_ui_thread() {
+        // 工作区里的换行可以是 CRLF：按 LF 找。
+        let chat = include_str!("chat.rs").replace("\r\n", "\n");
+        let command = chat
+            .split("pub async fn chat_active_sessions(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("chat_active_sessions 得是异步命令");
+        assert!(
+            command.contains("lead_session_ids_off_thread("),
+            "查档案库要交给后台线程"
+        );
+        assert!(
+            !command.contains("lead_session_ids(&"),
+            "不能在命令本体里直接查档案库"
+        );
+        let commands = include_str!("commands/command_center.rs").replace("\r\n", "\n");
+        let helper = commands
+            .split("pub(crate) async fn lead_session_ids_off_thread(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("找到放到后台线程去的那个查询");
+        assert!(helper.contains("blocking("), "查询在阻塞线程池上跑");
     }
 }
