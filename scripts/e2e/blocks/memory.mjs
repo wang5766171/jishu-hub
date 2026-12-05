@@ -17,7 +17,8 @@
  * - 一次性项目（MG-9、MG-15、MG-18、MM-8）：项目层的记忆 / 指令文件会留在项目目录里，不能写进用户真实的项目。
  *   临时目录用真实命令 `jishu-cli chat send` 登记（占模型用量；见 common-v0100.mjs），所以这几块 needs: "model"。
  * - 导入 / 导出（MG-8）的路径选择是系统原生的文件对话框（WebView2 之外的 Win32 窗口）：用 user32 消息代填路径并确认
- *  （nativeDialog，先用一次性的另存为 / 打开对话框试过）；驱动不了就取消并如实跳过。不清空用户的记忆来测「覆盖」：
+ *  （nativeDialog，先用一次性的另存为 / 打开对话框试过）；驱动不了就取消并如实跳过。选目录对话框（lead-visibility LV-D2）也走它。
+ *   不清空用户的记忆来测「覆盖」：
  *   用「导出后新增的记忆被覆盖导入抹掉、导出前改掉的设置被还原」来证。
  */
 import fs from "node:fs";
@@ -392,7 +393,11 @@ async function rightClickMenu(ctx, pickOpts, itemSelector) {
   throw new Error(`右键菜单里的「${itemSelector}」右键了 3 次都没点成`);
 }
 
-// ── 系统原生文件对话框（仅 MG-8）：user32 消息代填路径并确认 ──
+// ── 系统原生文件对话框（MG-8 的另存为 / 打开；LV-D2 的选目录）：user32 消息代填路径并确认 ──
+// 两种对话框的控件不一样（2026-12-05 用临时脚本对着对话框逐个子窗口量过）：
+//  - 文件对话框的「文件名」编辑框控件号是 1001（或 1148），往对话框投「确定」命令（WM_COMMAND，号 1）就关；
+//  - 选目录对话框的「文件夹:」编辑框控件号是 1152，光投「确定」命令对话框不动，要把路径填进去之后按它自己的那个
+//    「选择文件夹」按钮（控件号 1 的 Button，投 BM_CLICK）才关、应用才拿到目录。
 const NATIVE_DRIVER = String.raw`
 $ErrorActionPreference = 'Stop'
 $src = @"
@@ -430,6 +435,15 @@ public static class JishuE2eNative {
     }, IntPtr.Zero);
     return found;
   }
+  // 任意 id 的可见子窗口（选目录对话框的「文件夹:」编辑框控件号和文件名框不一样时的兜底）
+  public static IntPtr FindVisibleChild(IntPtr parent, string cls) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(parent, (h, l) => {
+      if (ClassName(h) == cls && IsWindowVisible(h)) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
 }
 "@
 Add-Type -TypeDefinition $src
@@ -447,17 +461,26 @@ while ($dlg -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
 if ($dlg -eq [IntPtr]::Zero) { Write-Output 'NODIALOG'; exit 0 }
 $name = $N::Text($dlg)
 $edit = [IntPtr]::Zero
+# folder = 选目录对话框（编辑框是 1152，或者按控件号没找到、按「第一个可见的编辑框」找到的）
+$kind = 'file'
 $deadline2 = (Get-Date).AddSeconds(5)
 while ($edit -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline2) {
   $edit = $N::FindChild($dlg, 'Edit', 1001)
   if ($edit -eq [IntPtr]::Zero) { $edit = $N::FindChild($dlg, 'Edit', 1148) }
+  if ($edit -eq [IntPtr]::Zero) { $edit = $N::FindChild($dlg, 'Edit', 1152); if ($edit -ne [IntPtr]::Zero) { $kind = 'folder' } }
+  if ($edit -eq [IntPtr]::Zero) { $edit = $N::FindVisibleChild($dlg, 'Edit'); if ($edit -ne [IntPtr]::Zero) { $kind = 'folder' } }
   if ($edit -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 200 }
 }
 if ($act -eq 'confirm') {
   if ($edit -eq [IntPtr]::Zero) { [void]$N::PostMessage($dlg, 0x0111, [IntPtr]2, [IntPtr]::Zero); Write-Output "NOEDIT|$name"; exit 0 }
   [void]$N::SetText($edit, 0x000C, [IntPtr]::Zero, $value)
   Start-Sleep -Milliseconds 300
-  [void]$N::PostMessage($dlg, 0x0111, [IntPtr]1, $N::FindChild($dlg, 'Button', 1))
+  $ok = $N::FindChild($dlg, 'Button', 1)
+  if ($kind -eq 'folder' -and $ok -ne [IntPtr]::Zero) {
+    [void]$N::PostMessage($ok, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+  } else {
+    [void]$N::PostMessage($dlg, 0x0111, [IntPtr]1, $ok)
+  }
 } else {
   [void]$N::PostMessage($dlg, 0x0111, [IntPtr]2, $N::FindChild($dlg, 'Button', 2))
 }
@@ -485,10 +508,11 @@ async function appPid(ctx) {
   }
   return ids.length ? Number(ids[0]) : null;
 }
-/** 等系统文件对话框出现，把 value 填进「文件名」并确认（或取消）。返回 { ok, detail }；驱动不了不抛错。 */
-async function nativeDialog(ctx, { value, act = "confirm" }) {
+/** 等系统文件对话框（文件名框 / 选目录对话框的「文件夹:」框）出现，把 value 填进去并确认（或取消）。返回 { ok, detail }；驱动不了不抛错。 */
+export async function nativeDialog(ctx, { value, act = "confirm", pid: givenPid = null }) {
   if (process.platform !== "win32") return { ok: false, detail: "系统原生文件对话框只在 Windows 上驱动" };
-  const pid = await appPid(ctx);
+  // 调用方指明了宿主进程号就用它的（同一台机器上装着开发实例和安装版两个「Jishu Hub」窗口时，按标题分不出是哪一个）。
+  const pid = givenPid ?? (await appPid(ctx));
   if (!pid) return { ok: false, detail: "找不到应用进程号（CDP 进程表与窗口标题都没对上）" };
   let out;
   try {

@@ -59,9 +59,9 @@ import {
   WIDE_VIEWPORT,
 } from "./command-center.mjs";
 
-const getTask = (ctx, id) => ctx.app.invoke("command_center_get_task", { taskId: id });
+export const getTask = (ctx, id) => ctx.app.invoke("command_center_get_task", { taskId: id });
 /** 会话页签里那条常规会话页（主智能体的会话）。 */
-const leadConv = (ctx) => ccPage(ctx).locator("[data-lead-conversation]");
+export const leadConv = (ctx) => ccPage(ctx).locator("[data-lead-conversation]");
 /** 发起页右下角的模型菜单（常规会话页的那一个）：触发件的 title 是当前模型，选项的 title 是「服务商/模型名」。 */
 const starterModelTrigger = (ctx) => starter(ctx).locator("[data-model-trigger]");
 const starterModelMenu = (ctx) => starter(ctx).locator("[data-model-menu]");
@@ -95,7 +95,7 @@ async function enterCommandViaSidebar(ctx) {
  * `stopAtQuestion`：主智能体向人提问（输入框上方出现「等待您的选择」的卡）时也算等到——那一轮停在问题上，不等它说完。
  * 没等到就抛错。
  */
-async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能体的回答", stopAtQuestion = false } = {}) {
+export async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能体的回答", stopAtQuestion = false } = {}) {
   const conv = leadConv(ctx);
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
@@ -379,7 +379,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
  * 在会话里一句话发起任务（真人路径：左栏「新建任务」→ 新会话页的输入框里打字 → 回车）。返回新任务。
  * 打字之前先把发起页的分派模型换成 flash（测试一律用 flash）；刚建完顺手核对会话上方没有飘着的按钮。
  */
-async function startFromConversation(ctx, goal) {
+export async function startFromConversation(ctx, goal) {
   await openCommand(ctx);
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await newTaskButton(ctx).click();
@@ -446,7 +446,7 @@ async function checkCardAgainstBoard(ctx, detail) {
 }
 
 /** 收尾：测试建的任务不结束的经界面取消；设置调回。 */
-async function finishTask(ctx, taskId) {
+export async function finishTask(ctx, taskId) {
   const current = (await getTask(ctx, taskId)).task.status;
   if (!ENDED.includes(current)) await cancelTaskGui(ctx, taskId);
   return current;

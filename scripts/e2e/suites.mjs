@@ -55,6 +55,7 @@ import { closeoutLiveCases } from "./blocks/closeout-live.mjs";
 import { notesCases } from "./blocks/notes.mjs";
 import { seventhFeedbackCases } from "./blocks/seventh-feedback.mjs";
 import { eighthFeedbackCases } from "./blocks/eighth-feedback.mjs";
+import { leadVisibilityCases } from "./blocks/lead-visibility.mjs";
 import { artifactScrollCases } from "./blocks/artifact-scroll.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
@@ -173,6 +174,11 @@ export const SUITES = {
     name: "装包后第八轮反馈·真实路径",
     desc: "v0.10.0 装包后第八轮反馈需要模型的一条（flash；测试建的任务、一次性项目留着，带 --keep 跑；要已构建的 jishu-cli）：EF-4 发起页上选的分派模型 / 审批方式 / 项目范围（一次性项目；有别的已安装智能体时还有分派者）都进了建任务入参；「+」挂一个技能（有「扩展」分组再挂一个扩展）发起，落在新任务的会话页签上，主智能体会话的第一句里带着它、任务标题和目标里不带、第一条用户气泡里画着它（建完就读、随即取消任务）。会把「自动执行」默认临时改成不勾；发起页上换的分派模型 / 智能体建完任务会被产品记成「上次选的」，收尾写回运行前的值",
     cases: eighthFeedbackCases.filter((c) => c.needs === "model"),
+  },
+  "lead-visibility": {
+    name: "主智能体的会话不进常规会话区",
+    desc: "v0.10.0 需求2 装包后反馈（用户：「任务主会话，在常规会话中也能看到……常规会话区不应该能看到才对」；裁决「只能给会话ID打标记」）：LV-D1 发起一个任务、等主智能体回话，项目清单里没有主智能体的工作目录、默认读的会话清单里没有主智能体的会话（点名要才有），项目页搜不到它的卡片，任务区的「会话」页签照旧；LV-D2 把主智能体的工作目录「打开目录」添加成项目（系统的选目录对话框由 user32 代填），进去左栏里只有普通会话（主智能体的会话一条不列），开一条普通会话后项目页清单里有它、左栏和普通会话清单各多 1 条，搜普通会话自己的话命中、搜主智能体的话 0 命中（聊天模型临时换成 flash，收尾写回）。一律 flash；测试建的任务、会话、添加的项目留着（带 --keep 跑），两条都能重复跑。**hub 目录应当是隔离的**（跑在真实 hub 目录上时 LV-D2 会在真实的主智能体工作目录里留一条测试会话，这个目录从此作为项目出现在项目页里）；隔离目录别放在系统临时目录下（扫描规则是「临时目录不算项目」，LV-D2 后半会误报）；装着开发实例和安装版两个窗口时按程序路径认实例（环境变量 JISHU_HUB_EXE，否则仓库 target 目录下的那个）",
+    cases: leadVisibilityCases,
   },
   "artifact-scroll": {
     name: "需求9·产物中心滚动",
