@@ -139,6 +139,11 @@ export const starter = (ctx) => ccPage(ctx).locator("[data-command-center-start]
 export const starterInput = (ctx) => starter(ctx).locator("textarea").first();
 /** 「会话」页签的外壳（选中任务后才有）：校验落点用——落点必须是这个任务的会话页签。 */
 export const chatView = (ctx, id) => ccPage(ctx).locator(`[data-task-view="chat"][data-task-id="${id}"]`);
+/** 看板页签的外壳（选中任务后才有）：校验落点用——落点必须是这个任务的看板页签。 */
+export const boardView = (ctx, id) => ccPage(ctx).locator(`main [data-task-view="board"][data-task-id="${id}"]`);
+/** 会话页「任务」面板上进这个任务看板的图标钮（原「返回指挥台」文字按钮，2026-12-05 晚改；中英都认——名字来自 aria-label）。 */
+export const boardLink = (ctx) =>
+  ctx.page.locator('[data-panel="command-center-step"]').getByRole("button", { name: /^(进入任务看板|Open Task Board)$/ });
 /** 够宽的窗口（量宽度上限、宽屏下的版式用）。用完调回 DEFAULT_VIEWPORT。 */
 export const WIDE_VIEWPORT = { width: 2400, height: 900 };
 /**
@@ -564,12 +569,11 @@ export async function enterStepSession(ctx, step) {
   await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(step.session_id.slice(0, 8));
   return ctx.app.sessionHeader();
 }
-/** 从步骤会话回到指挥台（侧边任务面板的「返回指挥台」）。 */
+/** 从任务的会话经面板回指挥台：点面板上的「进入任务看板」（落在这个任务的看板上）；面板收起了就从左栏入口进。 */
 async function backToCommandCenterViaPanel(ctx, taskId) {
-  const panel = ctx.page.locator('[data-panel="command-center-step"]');
-  const back = panel.getByRole("button", { name: /^(返回指挥台|Back to the Command Center)$/ });
+  const link = boardLink(ctx);
   // 面板收起了（如刚点了停止）就退一步从左栏入口回指挥台
-  if (await back.isVisible().catch(() => false)) await back.click();
+  if (await link.isVisible().catch(() => false)) await link.click();
   else await entryButton(ctx).click();
   await expect(ccPage(ctx)).toBeVisible({ timeout: 15000 });
   await expect(taskDetail(ctx, taskId)).toBeVisible({ timeout: 15000 });
@@ -1021,11 +1025,11 @@ export const commandCenterCases = [
     id: "CC-5",
     name: "侧边任务面板只对步骤会话出现",
     feature: "会话插件挂载（停靠面板）",
-    steps: "打开一个普通会话看有没有任务面板 → 若有带会话的步骤：从步骤卡片「进入会话」，看面板（任务名 / 本步骤 / 全部步骤状态 / 返回指挥台）→ 点「返回指挥台」看落点",
-    expect: "普通会话无面板；步骤会话有面板（任务名 / 本步骤 / 全部步骤状态 / 返回指挥台）",
+    steps: "打开一个普通会话看有没有任务面板 → 若有带会话的步骤：从步骤卡片「进入会话」，看面板（任务名 / 本步骤 / 全部步骤状态 / 进看板的图标钮）→ 点图标钮看落点",
+    expect: "普通会话无面板；步骤会话有面板（任务名 / 本步骤 / 全部步骤状态 / 进看板的图标钮）；点了落在这个任务的看板",
     needs: "none",
     timeoutMs: 300000,
-    // 判别线：普通会话上出现了任务面板 / 步骤会话上没有面板或缺任务名、本步骤、全部步骤、返回指挥台 / 点「返回指挥台」没回到那个任务 —— 会红（没有步骤会话时后半如实标「未核对」）
+    // 判别线：普通会话上出现了任务面板 / 步骤会话上没有面板或缺任务名、本步骤、全部步骤、进看板的图标钮 / 点了没落在那个任务的看板 —— 会红（没有步骤会话时后半如实标「未核对」）
     run: async (ctx) => {
       const { page } = ctx;
       const panel = page.locator('[data-panel="command-center-step"]');
@@ -1076,10 +1080,12 @@ export const commandCenterCases = [
       const shown = await panel.locator("section").filter({ has: page.locator("h4", { hasText: /^(全部步骤|All steps)$/ }) }).locator("ul > li").count();
       await ctx.shot("CC5-步骤会话");
       if (shown !== detail.steps.length) throw new Error(`面板「全部步骤」列了 ${shown} 步，任务实际 ${detail.steps.length} 步`);
-      await panel.getByRole("button", { name: "返回指挥台", exact: true }).click();
+      // 点进看板的图标钮：落在这个任务的看板上（不是会话页签）。
+      await boardLink(ctx).click();
       await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
-      await expect(taskDetail(ctx, taskId)).toBeVisible({ timeout: 10000 });
-      return { 普通会话: "没有面板", 步骤会话: `面板 ${shown} 步`, 返回指挥台: `落在任务 ${taskId.slice(0, 6)}` };
+      await expect(boardView(ctx, taskId)).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("点了面板上的看板图标落在会话页签——应当落在看板");
+      return { 普通会话: "没有面板", 步骤会话: `面板 ${shown} 步`, 进入任务看板: `落在任务 ${taskId.slice(0, 6)} 的看板` };
     },
   },
   {
@@ -1470,8 +1476,8 @@ export const commandCenterCases = [
         if (normal[key] === null || inStep[key] === null) throw new Error(`没量到 ${key} 的位置`);
         if (Math.abs(normal[key] - inStep[key]) > 6) throw new Error(`${key} 的中心偏了：普通会话 ${normal[key]}，步骤会话 ${inStep[key]}`);
       }
-      // 收尾：面板收起、回指挥台。
-      await page.locator('[data-panel="command-center-step"]').getByRole("button", { name: /^(返回指挥台|Back to the Command Center)$/ }).click().catch(() => {});
+      // 收尾：经面板上的看板图标钮回指挥台。
+      await boardLink(ctx).click().catch(() => {});
       await expect(ccPage(ctx)).toBeVisible({ timeout: 15000 });
       return { 基准: normal, 步骤会话: inStep, 面板: inStep.panelSlot };
     },
@@ -1794,6 +1800,95 @@ export const commandCenterCases = [
       await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 10000 });
       if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("再进指挥台停在看板——默认应在会话");
       return { 点之前: "会话", 看板上换任务后: "还在看板", 再进来: "会话" };
+    },
+  },
+  {
+    id: "CC-17",
+    name: "任务面板上的看板入口：方形图标钮、悬停提示、点了落在这个任务的看板",
+    feature: "任务面板 → 指挥台（装包后补充调整，2026-12-05 晚）",
+    steps: "进一个步骤会话（面板随之打开）→ 看面板右上角的钮：方形、只有图标、悬停提示是「进入任务看板」→ 点它 → 点「会话」页签进这个任务的主会话、开面板，再看一次、再点一次",
+    expect: "钮是方形图标钮、没有文字；悬停提示是「进入任务看板」（读钮的 title 属性——气泡是系统画的，页面截图里拍不到）；点了进指挥台、右栏是这个任务的看板、不是会话页签；主会话里的面板点了落点一样；面板里不再有「返回指挥台」（用户：「呈现效果就是一个看板指挥部效果的图标，鼠标放上显示进入任务看板。点击后进入任务看板页面」）",
+    needs: "none",
+    timeoutMs: 240000,
+    // 判别线：钮上有文字 / 钮里没有图标 / 不是方形 / title 不是这句 / 点了落在会话页签 —— 会红（档案里没有会话还在的任务时如实跳过；会话被删过的任务挑的时候跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const link = boardLink(ctx);
+      /** 看一眼这个钮：尺寸、有没有文字、有没有图标、title。 */
+      const readLink = () =>
+        link.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+            text: (el.textContent || "").trim(),
+            svg: el.querySelectorAll("svg").length,
+            title: el.getAttribute("title") || "",
+          };
+        });
+      const checkLink = async (tag) => {
+        await expect(link).toBeVisible({ timeout: 20000 });
+        await link.hover();
+        // 系统的悬停提示要停一下才出来；拍一张留档（气泡是系统画的，页面截图里不一定有）。
+        await ctx.app.sleep(1500);
+        const seen = await readLink();
+        await ctx.shot(`CC17-${tag}-悬停`);
+        if (seen.text) throw new Error(`${tag}：面板右上角的钮上有文字「${seen.text}」——应当只有图标`);
+        if (!seen.svg) throw new Error(`${tag}：面板右上角的钮里没有图标`);
+        if (seen.w !== seen.h) throw new Error(`${tag}：面板右上角的钮不是方形：${seen.w}×${seen.h}`);
+        if (seen.w > 36) throw new Error(`${tag}：面板右上角的钮太大：${seen.w}×${seen.h}`);
+        if (!/^(进入任务看板|Open Task Board)$/.test(seen.title)) throw new Error(`${tag}：悬停提示是「${seen.title}」，应当是「进入任务看板」`);
+        const old = await page.locator('[data-panel="command-center-step"]').getByRole("button", { name: /^(返回指挥台|Back to Command Center)$/ });
+        if (await old.count()) throw new Error(`${tag}：面板里还有「返回指挥台」按钮`);
+        return `${seen.w}×${seen.h}，悬停提示「${seen.title}」`;
+      };
+      /** 点它，校验落点：指挥台、右栏是这个任务的看板、会话页签不在。 */
+      const clickAndLand = async (taskId) => {
+        await link.click();
+        await expect(ccPage(ctx)).toBeVisible({ timeout: 15000 });
+        await expect(boardView(ctx, taskId)).toBeVisible({ timeout: 15000 });
+        if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("点了「进入任务看板」落在会话页签——应当落在看板");
+      };
+      // 找一个既有主会话、又有带会话号步骤的任务，且这些会话的落盘还在（会话被删过的任务打开不了）：两种会话形态里的面板各看一次。
+      let picked = null;
+      const dropped = [];
+      for (const task of await listTasks(ctx)) {
+        const detail = await getTask(ctx, task.id);
+        const step = (detail.steps || []).find((s) => s.session_id);
+        if (!step || !detail.task.dispatcher_session_id) continue;
+        if (!readSessionUsers(step.session_id, 0, []) || !readSessionUsers(detail.task.dispatcher_session_id, 0, [])) {
+          dropped.push(task.id.slice(0, 6));
+          continue;
+        }
+        picked = { task, detail, step };
+        break;
+      }
+      if (!picked) {
+        ctx.skip(
+          dropped.length
+            ? `档案里有带会话的任务（${dropped.length} 个），但它们的会话落盘已经不在（被删过）：面板上的看板入口没有核对——先跑 command-live 的 CC-16`
+            : "档案里没有既有主会话、又有带会话号步骤的任务：面板上的看板入口没有核对——先跑 command-live 的 CC-16",
+        );
+      }
+      // 步骤会话里的面板。
+      await enterStepSession(ctx, picked.step);
+      await expect(page.locator('[data-panel-id="session.command-center-step"]')).toBeVisible({ timeout: 20000 });
+      const inStep = await checkLink("步骤会话");
+      await clickAndLand(picked.task.id);
+      await ctx.shot("CC17-步骤会话点了落在看板");
+      // 主会话里的面板：会话页签就是主会话（指挥台页面开着，再点一次 = 页面已开着时的一次新请求）。
+      await showChat(ctx);
+      await expect(chatView(ctx, picked.task.id)).toBeVisible({ timeout: 20000 });
+      await expect(ccPage(ctx).locator("[data-lead-conversation]")).toBeVisible({ timeout: 30000 });
+      if (!(await page.locator('[data-panel-id="session.command-center-step"]').count())) {
+        await page.locator('button[aria-label="能力中心"]').first().click();
+        await page.locator(".w-60 button[title='任务']").first().click();
+      }
+      await expect(page.locator('[data-panel-id="session.command-center-step"] [data-panel-role="lead"]')).toHaveCount(1);
+      const inLead = await checkLink("主会话");
+      await clickAndLand(picked.task.id);
+      await ctx.shot("CC17-主会话点了落在看板");
+      return { 任务: picked.task.id.slice(0, 6), 步骤会话: inStep, 主会话: inLead, 落点: "这个任务的看板", 跳过的任务: dropped.length };
     },
   },
 ];
@@ -2301,7 +2396,7 @@ export const commandCenterBatchCases = [
     id: "CB-6",
     name: "会话里的任务面板按批次分段",
     feature: "会话「任务」面板（任务批次）",
-    steps: "找一个安排过多个批次、且某一步带会话号的任务（没有就跳过）→ 从指挥台点这一步的「进入会话」→ 看「全部步骤」→ 点「返回指挥台」",
+    steps: "找一个安排过多个批次、且某一步带会话号的任务（没有就跳过）→ 从指挥台点这一步的「进入会话」→ 看「全部步骤」→ 点「进入任务看板」",
     expect: "批次之间有「第 N 批」分段；步骤序号与档案里的显示序号一致（不是行号）",
     needs: "none",
     // 判别线：没有分段 / 步骤序号与档案对不上 —— 会红
@@ -2480,8 +2575,8 @@ export const commandCenterModelCases = [
     id: "CC-16",
     name: "步骤一开始执行，看板上的「进入会话」随即出现；同一个任务上走一遍方案卡片点一步、主会话面板",
     feature: "看板步骤卡 × 方案卡片 × 任务面板（装包后第九轮反馈）",
-    steps: "经表单建一个只跑一条约 3 分钟命令的任务（flash、全托管）→ 开始执行 → 盯着看板上转「进行中」的那一步：它转「进行中」的时刻、档案里记下它会话号的时刻、「进入会话」出现的时刻 → 回主会话在方案卡片上点这一步 → 在步骤会话里看「任务」面板 → 回主会话开「任务」面板 → 经界面取消任务",
-    expect: "会话号一记进档案，「进入会话」随即出现（5 秒内），不用点别的、不用等这一步做完（用户：「步骤变成执行中，状态会变成执行中，但是进入会话的按钮没有实时出现」）；卡片点得进这一步的会话；步骤会话的面板只有当前任务；主会话的面板认得出任务、没有「本步骤」",
+    steps: "经表单建一个只跑一条约 3 分钟命令的任务（flash、全托管）→ 开始执行 → 盯着看板上转「进行中」的那一步：它转「进行中」的时刻、档案里记下它会话号的时刻、「进入会话」出现的时刻 → 回主会话在方案卡片上点这一步 → 在步骤会话里看「任务」面板 → 点面板上的「进入任务看板」（落在看板）→ 点「会话」页签回主会话开「任务」面板 → 经界面取消任务",
+    expect: "会话号一记进档案，「进入会话」随即出现（5 秒内），不用点别的、不用等这一步做完（用户：「步骤变成执行中，状态会变成执行中，但是进入会话的按钮没有实时出现」）；卡片点得进这一步的会话；步骤会话的面板只有当前任务、上面的看板图标钮点了落在看板；主会话的面板认得出任务、没有「本步骤」",
     needs: "model",
     timeoutMs: 600000,
     // 判别线：档案里会话号已经有了 5 秒以上，看板上的「进入会话」还不出现 —— 会红
@@ -2547,8 +2642,14 @@ export const commandCenterModelCases = [
       await expect(panel.locator('[data-panel-role="step"]')).toHaveCount(1);
       await expect(panel.locator("[data-panel-other-tasks]")).toHaveCount(0);
       await ctx.shot("CC16-步骤会话面板");
-      // 主会话里的面板：经面板「返回指挥台」落在主会话 → 能力中心点「任务」→ 认得出任务、没有「本步骤」。
-      await panel.getByRole("button", { name: /^(返回指挥台|Back to the Command Center)$/ }).click();
+      // 步骤会话里的面板上有进看板的图标钮：点了落在这个任务的看板 → 点「会话」页签回到主会话 →
+      // 能力中心点「任务」→ 认得出任务、没有「本步骤」。
+      await expect(boardLink(ctx)).toHaveAttribute("title", /^(进入任务看板|Open Task Board)$/);
+      await boardLink(ctx).click();
+      await expect(boardView(ctx, task.id)).toBeVisible({ timeout: 20000 });
+      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("步骤会话的面板上点了「进入任务看板」落在会话页签——应当落在看板");
+      await ctx.shot("CC16-面板点了落在看板");
+      await showChat(ctx);
       await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
       if (!(await panel.count())) {
         await ctx.page.locator('button[aria-label="能力中心"]').first().click();
