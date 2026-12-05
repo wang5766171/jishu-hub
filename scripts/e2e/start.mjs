@@ -9,6 +9,7 @@
  *   node scripts/e2e/start.mjs --port 9222          调试口（默认 9222）
  *   node scripts/e2e/start.mjs --stop               关闭**本脚本启动的**那个实例（测完再按平时方式打开，即无调试口）
  *   node scripts/e2e/start.mjs --stop --force       近 20 秒有会话文件在写也关（默认这种情况会拒绝）
+ *   node scripts/e2e/start.mjs --dead-bridge-shim   让这次启动的实例里 Claude Code 走「命令行方式」（见文件末尾的说明）
  *   node scripts/e2e/start.mjs --help               只打印用法，不启动应用
  *
  * 应用路径查找顺序：--exe > 环境变量 JISHU_HUB_EXE > 候选里修改时间最新的一个
@@ -39,12 +40,14 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 /** 本脚本启动的实例记录（进程号 / 路径 / 端口）。results/ 已 gitignore。 */
 const STATE_FILE = path.join(HERE, "results", ".started.json");
-const KNOWN_ARGS = new Set(["exe", "restart", "port", "stop", "force", "timeout", "help", "h"]);
+const KNOWN_ARGS = new Set(["exe", "restart", "port", "stop", "force", "timeout", "dead-bridge-shim", "help", "h"]);
 
-const USAGE = `用法：node scripts/e2e/start.mjs [--exe <路径>] [--port 9222] [--restart] [--timeout 90000]   带调试口启动应用
+const USAGE = `用法：node scripts/e2e/start.mjs [--exe <路径>] [--port 9222] [--restart] [--timeout 90000] [--dead-bridge-shim]   带调试口启动应用
        node scripts/e2e/start.mjs --stop [--force]                                                关闭本脚本启动的那个实例
        node scripts/e2e/start.mjs --help                                                          只打印用法
 应用路径：--exe > 环境变量 JISHU_HUB_EXE > 候选里修改时间最新的一个（仓库构建 / 注册表登记的安装目录 / 常见安装目录）。
+--dead-bridge-shim：让这次启动的实例里 Claude Code 走「命令行方式」——放一个「快捷方式还在、要运行的程序文件不在了」的
+       桥接程序快捷方式，排到 PATH 最前面（只影响这次启动的实例，--stop 时清掉）。claude-transport 场景包里命令行方式的用例要在这样启动的实例上跑。
 退出码：0 就绪 / 已关闭；1 启动失败；2 参数或路径问题；3 应用在运行且没开调试口（加 --restart）、有会话正在写入、或调试口上不是 jishu-hub；4 非 Windows。`;
 
 function parseArgs(argv) {
@@ -79,6 +82,63 @@ export function mergeWebviewArgs(existing, port) {
 export function jishuTarget(list) {
   return (Array.isArray(list) ? list : []).find((t) => t?.type === "page" && isJishuPageUrl(t?.url)) ?? null;
 }
+
+// ── 「桥接程序坏了」的假快捷方式（--dead-bridge-shim） ──
+// Claude Code 默认经桥接程序（claude-agent-acp）启动；桥接程序不在时改走「命令行方式」（每轮单起一个 claude 进程）。
+// v0.10.0 需求11 / 需求12 的缺陷都只在命令行方式下出现，自动化要能造出这种方式：不去动用户真的装着的桥接程序，
+// 而是往这次启动的实例的 PATH 最前面放一个 npm 那种 .cmd 快捷方式——快捷方式在，它要运行的脚本文件不在。
+// 产品找桥接程序（where）先找到它，核对出它跑不起来，就按「没装」处理。
+/** 假快捷方式所在的目录（results/ 已 gitignore）。 */
+const DEAD_SHIM_DIR = path.join(HERE, "results", ".dead-bridge-shim");
+const DEAD_SHIM_FILE = "claude-agent-acp.cmd";
+/** 快捷方式要运行的脚本（相对快捷方式所在目录）——npm 装这个包时留下的路径。 */
+export const DEAD_SHIM_TARGET = String.raw`node_modules\@agentclientprotocol\claude-agent-acp\dist\index.js`;
+
+/** 假快捷方式的内容：与 npm 全局装包留下的 .cmd 同一个样子（只少了同目录下真正的那份 node_modules）。 */
+export function deadBridgeShimText() {
+  return [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    "",
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+    "",
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${DEAD_SHIM_TARGET}" %*`,
+    "",
+  ].join("\r\n");
+}
+
+/**
+ * 按产品读这种快捷方式的方式读一遍：**最后一个** `"%dp0%\…"` 引用指向的脚本（相对快捷方式所在目录），认不出返回 null。
+ * 产品拿它核对那个脚本在不在——不在就按没装处理。这里只给离线自测用（保证造出来的假快捷方式确实是产品认得出的那一种）。
+ */
+export function shimTargetRelativeTo(text) {
+  const LEAD = '"%dp0%\\';
+  const at = String(text).lastIndexOf(LEAD);
+  if (at < 0) return null;
+  return text.slice(at + LEAD.length).split('"')[0].trim();
+}
+
+/** 把 dir 排到 PATH 最前面；其余条目原样保留（与 dir 是同一个目录的去掉）。PATH 没有时就只有 dir。 */
+export function withDirFirstOnPath(pathEnv, dir) {
+  const norm = (p) => p.replace(/[\\/]+$/, "").toLowerCase();
+  const rest = String(pathEnv ?? "")
+    .split(";")
+    .filter((p) => p.trim() && norm(p) !== norm(dir));
+  return [dir, ...rest].join(";");
+}
+
+const dropDeadShim = () => fs.rmSync(DEAD_SHIM_DIR, { recursive: true, force: true });
 
 const cdpJson = async (port, route) => {
   try {
@@ -176,11 +236,13 @@ async function stopStarted(args) {
         ? `没有本脚本启动的实例记录。当前有 ${others.length} 个 jishu-hub 进程在运行，但不是本脚本启动的——不动它们；要关你自己的实例请在界面里退出。`
         : "没有本脚本启动的实例，应用也未在运行。",
     );
+    dropDeadShim();
     return 0;
   }
   const mine = others.find((p) => p.pid === rec.pid);
   if (!mine) {
     fs.rmSync(STATE_FILE, { force: true });
+    dropDeadShim();
     console.log(
       `本脚本启动的实例（PID ${rec.pid}）已经不在了，不需要关闭。${others.length ? `当前有 ${others.length} 个别的 jishu-hub 进程在运行——不是本脚本启动的，不动它们。` : ""}`,
     );
@@ -215,6 +277,8 @@ async function stopStarted(args) {
     ).catch(() => {});
   }
   fs.rmSync(STATE_FILE, { force: true });
+  // 带着 --dead-bridge-shim 启动的那一次：假快捷方式一并清掉（实例还在跑的情况下上面已经拒绝了，走不到这里）
+  dropDeadShim();
   console.log(
     gone
       ? `已关闭本脚本启动的实例（PID ${mine.pid}，${mine.exe}）及其子进程。`
@@ -248,6 +312,15 @@ async function main() {
 
   if (args.stop) return stopStarted(args);
 
+  // --dead-bridge-shim：造好假快捷方式（启动时排到 PATH 最前面）。不带这个参数时把上一次留下的清掉——但带着它启动的
+  // 那个实例还在（记录还在）时不动：它每一轮都靠这个文件才走命令行方式。
+  const deadShim = Boolean(args["dead-bridge-shim"]);
+  if (deadShim) {
+    dropDeadShim();
+    fs.mkdirSync(DEAD_SHIM_DIR, { recursive: true });
+    fs.writeFileSync(path.join(DEAD_SHIM_DIR, DEAD_SHIM_FILE), deadBridgeShimText());
+  } else if (!readStarted()?.deadBridgeShim) dropDeadShim();
+
   // 用户已有的 WebView2 参数不覆盖：调试口参数追加在后面；用户自己已经带了调试口就以他的为准
   const webview = mergeWebviewArgs(process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, port);
   if (webview.kept) {
@@ -268,6 +341,8 @@ async function main() {
       );
       return 3;
     }
+    if (!(await readStarted())?.deadBridgeShim) dropDeadShim();
+    if (deadShim) console.log("调试口上已经在跑的那个实例不是带 --dead-bridge-shim 启动的：这次放进去的假快捷方式已清掉，没有生效。先 --stop 再带 --dead-bridge-shim 启动。");
     console.log(`调试口已就绪：http://127.0.0.1:${webview.port}（调试口上是 jishu-hub：${target.title || ""} ${target.url || ""}）`);
     return 0;
   }
@@ -310,15 +385,23 @@ async function main() {
   const mtime = fs.statSync(exe).mtime.toLocaleString("zh-CN", { hour12: false });
   console.log(`启动：${exe}（构建于 ${mtime}）`);
 
+  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webview.value };
+  if (deadShim) {
+    // Windows 的环境变量名不分大小写：先把各种写法的 PATH 都清掉，再放排好序的那一份（两份并存时哪一份生效看先后）
+    for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+    env.PATH = withDirFirstOnPath(process.env.PATH ?? process.env.Path, DEAD_SHIM_DIR);
+    console.log(`已带 --dead-bridge-shim：PATH 最前面是 ${DEAD_SHIM_DIR}（${DEAD_SHIM_FILE} 指向的脚本不在）——这个实例里 Claude Code 走命令行方式。`);
+  }
+
   const child = spawn(exe, [], {
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webview.value },
+    env,
   });
   child.unref();
   // 记下「这是本脚本启动的」——--stop 只关这一个。单实例：应用已经在运行时这个子进程会把焦点交给它然后退出，
   // 这种情况记下的进程号很快就不在了，--stop 会如实说「已经不在了」、不去动别人的实例。
-  writeStarted({ pid: child.pid, exe, port: webview.port, startedAt: new Date().toISOString() });
+  writeStarted({ pid: child.pid, exe, port: webview.port, startedAt: new Date().toISOString(), deadBridgeShim: deadShim });
 
   const deadline = Date.now() + Number(args.timeout || 90000);
   // 调试口通了还不够：要等调试口上出现 jishu-hub 的页面（浏览器进程先起来，页面要晚一点才导航到应用地址）
@@ -339,7 +422,8 @@ async function main() {
   return 1;
 }
 
-// 直接执行（node scripts/e2e/start.mjs …）才运行；被 import 时只导出纯函数（mergeWebviewArgs / jishuTarget）供自测。
+// 直接执行（node scripts/e2e/start.mjs …）才运行；被 import 时只导出纯函数（mergeWebviewArgs / jishuTarget /
+// deadBridgeShimText / shimTargetRelativeTo / withDirFirstOnPath）供自测。
 const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
 if (invokedAsScript) {
   main().then(

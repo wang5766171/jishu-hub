@@ -12,6 +12,7 @@
  *   旧的默认值 true（自动放行）不再被接受；「始终允许」任何情况下都不点；
  * - 用例租约 forCase：超时（expire）后正在进行的轮询等待下一轮退出、之后的驱动调用立即抛错，新用例照常可用；
  *   用例视图里的 waitSessionResolved 不传参数时「是否还活着」放对参数位置（T13）。
+ * - start.mjs 的 --dead-bridge-shim：造出来的假快捷方式是产品认得出的那一种（T14，不连应用；其中 T14e 真跑一次 where）。
  *
  * 这是「框架默认不放行」这条缺陷（评审 R2-9）的判别力对照：把 lib-pw.mjs 里 waitTurn 的默认值临时改回
  * 自动放行，T4 / T10 必红。实机上的对应用例是 approval 场景包的 AP-1 / AP-2 / AP-3。
@@ -231,6 +232,52 @@ app = (await settle(open({ log: () => {} }))).v;
   const plain = await settle(app.waitSessionResolved(300));
   const ms1 = Date.now() - t1;
   check("T13b 超时时长照常生效（300 毫秒后报会话 id 未解析）", !plain.ok && /300ms 内未解析/.test(plain.message) && ms1 >= 300, `${ms1}ms ${brief(plain)}`);
+}
+// T14 start.mjs --dead-bridge-shim 造的假快捷方式：要是产品认得出的那一种「快捷方式在、要运行的脚本不在」
+//（产品读法：最后一个 `"%dp0%\…"` 引用 = 要运行的脚本，核对它在不在；找桥接程序 = where 的输出里第一个 .cmd）
+{
+  const { deadBridgeShimText, shimTargetRelativeTo, withDirFirstOnPath, DEAD_SHIM_TARGET } = await import("./start.mjs");
+  const text = deadBridgeShimText();
+  const target = shimTargetRelativeTo(text);
+  check("T14 假快捷方式按产品的读法读得出要运行的脚本，且就是 npm 装包留下的那个", target === DEAD_SHIM_TARGET && /^node_modules\\@agentclientprotocol\\claude-agent-acp\\/.test(String(target)), String(target));
+  const refs = text.match(/"%dp0%\\/g) || [];
+  check("T14b 快捷方式里有两处 %dp0% 引用（先 node.exe、后脚本）——读最后一处才对", refs.length === 2 && text.indexOf('"%dp0%\\node.exe"') < text.lastIndexOf('"%dp0%\\') && text.trimEnd().endsWith('%*'));
+  const merged = withDirFirstOnPath("C:\\a;D:\\b", "D:\\x");
+  check("T14c PATH 合并：目录排最前，其余原样保留", merged === "D:\\x;C:\\a;D:\\b", merged);
+  const deduped = withDirFirstOnPath("C:\\A\\;d:\\x;", "D:\\x");
+  check(
+    "T14d PATH 合并：同一个目录的别的写法（大小写不同）不再重复，别的条目原样保留（末尾斜杠、末尾空项）；PATH 没有时只有它",
+    deduped === "D:\\x;C:\\A\\" && withDirFirstOnPath(undefined, "D:\\x") === "D:\\x",
+    deduped,
+  );
+  if (process.platform === "win32") {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { execFile } = await import("node:child_process");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jishu-e2e-deadshim-"));
+    try {
+      const shim = path.join(dir, "claude-agent-acp.cmd");
+      fs.writeFileSync(shim, text);
+      const where = () =>
+        new Promise((resolve) => {
+          // 与启动时同一个办法：各种写法的 PATH 先清掉，再放排好序的那一份
+          const env = { ...process.env };
+          for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+          env.PATH = withDirFirstOnPath(process.env.PATH ?? process.env.Path, dir);
+          execFile("where", ["claude-agent-acp"], { env, encoding: "utf8", windowsHide: true }, (err, stdout) =>
+            resolve(err && typeof err.code !== "number" ? [] : String(stdout).split(/\r?\n/).map((l) => l.trim()).filter(Boolean)),
+          );
+        });
+      const lines = await where();
+      // 产品取 where 输出里第一个 .cmd：必须是刚写的那一个（排在真装着的桥接程序前面）
+      const firstCmd = lines.find((l) => /\.cmd$/i.test(l)) ?? "";
+      check("T14e 带着 PATH 前置的目录跑 where：第一个 .cmd 是假快捷方式（在真装着的那个前面）", firstCmd.toLowerCase() === shim.toLowerCase(), `${firstCmd}｜共 ${lines.length} 行`);
+      check("T14f 假快捷方式要运行的脚本确实不在（产品据此按「没装」处理）", !fs.existsSync(path.join(dir, target)));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 const failed = results.filter((ok) => !ok).length;

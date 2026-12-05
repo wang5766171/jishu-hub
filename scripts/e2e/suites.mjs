@@ -34,6 +34,9 @@
  *                第八批（2026-12-01 装包后第三轮反馈·补充）——FB-21 / FB-22 / FB-23 / FB-24（都不需要模型：
  *                「需要你处理」是公共右侧栏、收起为胶囊；看板能力中心开日志中心；会话页产物中心 / 日志中心、会话头没有记忆按钮）
  *                第九批（2026-12-02）——FB-25（要模型：调整方案与方案卡片）/ FB-26（不需要模型：看板列 = 会话列、能力中心同位）
+ *   claude-transport v0.10.0 需求11 / 需求12——Claude Code 两种启动方式（桥接 / 命令行）下的发消息与按停止；要 Claude Code 已装、
+ *                它自己配置里的模型可用。平时启动的实例跑桥接方式的两条，用 start.mjs --dead-bridge-shim 启动的实例跑命令行方式的四条；
+ *                CT-7 是 Jishu Agent 停止的回归（要模型，一律 flash）
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -58,6 +61,7 @@ import { eighthFeedbackCases } from "./blocks/eighth-feedback.mjs";
 import { leadVisibilityCases } from "./blocks/lead-visibility.mjs";
 import { leadStartHygieneCases } from "./blocks/lead-start-hygiene.mjs";
 import { artifactScrollCases } from "./blocks/artifact-scroll.mjs";
+import { claudeTransportCases } from "./blocks/claude-transport.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -190,6 +194,11 @@ export const SUITES = {
     name: "需求9·产物中心滚动",
     desc: "v0.10.0 需求9 产物中心：产物很多时下方的看不到、没法滚动。CM-1 要模型（flash）：真实会话里写 40 个文本文件和长 txt / 长 Markdown / HTML，再打开产物中心把清单滚到底、点最后一项、把长文本预览滚到底（目标是一次性项目，用真实命令登记，要已构建的 jishu-cli；测试建的会话和项目留着，带 --keep 跑）。CG-1 ~ CG-4 / CG-6 / CG-7 不需要模型：在 CM-1 留下的会话（或以前跑 CM-1 留下的）上量文件清单浮层、预览正文（长文本 / 长 Markdown / HTML 内部）、标签条横向滚动、窗口 600px 高；CG-6 会临时改视口尺寸（用例内调回）。CG-5（看板上的产物中心）没有产物很多的任务时如实跳过",
     cases: artifactScrollCases,
+  },
+  "claude-transport": {
+    name: "Claude Code 两种启动方式",
+    desc: "v0.10.0 需求11 / 需求12：Claude Code 经桥接程序启动、和桥接程序不在时改走的命令行方式，下发消息与按停止（要 Claude Code 已装、它自己配置里的模型可用；测试建的会话留在当前项目里）。实例按平时的办法启动时跑桥接方式的两条：CT-1 新对话发一句带双引号、百分号、竖线这些符号的话，回答原样带回；CT-2 第二轮按停止，回合停下、停完还能接着聊。实例用 node scripts/e2e/start.mjs --dead-bridge-shim 启动时跑命令行方式的四条：CT-3 新对话发同一句话，回答原样带回；CT-4 续聊的第二轮，回答原样带回；CT-5 第二轮按停止，回合 40 秒内收场、这一轮起的进程结束、停完还能接着聊；CT-6 第一轮按停止（被停下来的那一轮气泡末尾有一行「Process exited without a completion event」，拿它当凭据）。CT-7 是 Jishu Agent 的回归（第二轮按停止、停完接着聊）。对不上当前启动方式的那几条如实跳过、写明怎么换方式。会临时改输入区的当前智能体（CT-7 另把聊天模型换成 flash），每条用例的收尾钩子调回",
+    cases: claudeTransportCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
