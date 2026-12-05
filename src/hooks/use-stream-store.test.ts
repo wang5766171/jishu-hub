@@ -518,3 +518,48 @@ describe("v0.10.0（2026-12-01 公司实测）：接上进行中的回合——�
     streamStore.drop(SID);
   });
 });
+
+// v0.10.0 需求12：命令行方式第二轮起按停止停不了——停止时报的是第一轮的临时号。
+describe("streamStore 停止时要报的号（abortKey）", () => {
+  const PENDING = "pending-1796490261056";
+  const REAL = "14ac27de-8503-454d-ad98-f87467ee8d32";
+
+  it("第一轮：报的就是这一轮发出去的临时号", () => {
+    streamStore.drop(PENDING);
+    streamStore.drop(REAL);
+    streamStore.start(PENDING, "第一句");
+    expect(streamStore.getState(PENDING)?.abortKey).toBe(PENDING);
+    streamStore.drop(PENDING);
+  });
+
+  it("第二轮起：会话解析成真实号之后，报的是这一轮传进来的真实号；状态仍归在同一个规范键下", () => {
+    streamStore.drop(PENDING);
+    streamStore.drop(REAL);
+    // 第一轮以临时号发出，后端解析出真实号：管线把真实号挂成别名
+    streamStore.start(PENDING, "第一句");
+    streamStore.alias(PENDING, REAL);
+    streamStore.push(PENDING, { ...chunk({ kind: "text_delta", delta: "收到" }), session_id: REAL });
+    streamStore.end(PENDING);
+    // 第二轮：输入框传进来的是真实号（这一轮也以真实号发给后端）
+    streamStore.start(REAL, "第二句");
+    expect(streamStore.getState(REAL)?.abortKey).toBe(REAL);
+    // 状态还是同一条：按临时号读和按真实号读到的是同一个对象，真实号上发来的事件进这条流
+    expect(streamStore.getState(PENDING)).toBe(streamStore.getState(REAL));
+    streamStore.push(REAL, { ...chunk({ kind: "text_delta", delta: "收到啦" }), session_id: REAL });
+    expect(streamStore.getState(PENDING)?.text).toBe("收到啦");
+    // 回合结束再来一轮：还是这一轮传进来的号
+    streamStore.end(REAL);
+    streamStore.start(REAL, "第三句");
+    expect(streamStore.getState(REAL)?.abortKey).toBe(REAL);
+    streamStore.drop(PENDING);
+  });
+
+  it("重来一遍：第一轮仍在进行时按临时号读到的还是临时号（别名不改写进行中那一轮的号）", () => {
+    streamStore.drop(PENDING);
+    streamStore.drop(REAL);
+    streamStore.start(PENDING, "第一句");
+    streamStore.alias(PENDING, REAL);
+    expect(streamStore.getState(REAL)?.abortKey).toBe(PENDING);
+    streamStore.drop(PENDING);
+  });
+});

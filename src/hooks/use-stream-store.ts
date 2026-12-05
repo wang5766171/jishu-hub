@@ -49,8 +49,11 @@ export interface InteractionSplit {
  * by the *canonical* session id (the id we used when we first started the
  * stream — usually `pending-<pid>` until a real id is known).
  *
- * `abortKey` is always the original id we sent to the backend, so callers can
- * stop the stream regardless of how the id was later resolved.
+ * `abortKey` is the id this turn was sent to the backend under (the id passed
+ * to `start` for this turn), so callers can stop the stream regardless of how
+ * the state is keyed. It is NOT always the canonical id: a session whose first
+ * turn went out under `pending-…` sends its later turns under the real id, and
+ * the backend registers each turn's process under the id that turn carried.
  */
 export interface SessionStreamState {
   chunks: StreamChunk[];
@@ -284,7 +287,10 @@ class StreamStore {
     const key = this.canonical(canonicalId);
     // Reset the state for a new turn, even if the key already exists
     // (e.g. second message in the same session).
-    this.sessions.set(key, emptyState(key, pendingUserMessage, pendingToolIds, options));
+    // 状态归在规范键下，但停止时要报的号记**这一轮传进来的号**：它就是这一轮发给后端的 sessionId，
+    // 后端按它登记这一轮的进程。命令行方式每轮单起一个进程、第二轮起请求里带的是真实会话号——
+    // 记最初的临时号就对不上，后端答「这个会话号下没有活着的进程」（v0.10.0 需求12）。
+    this.sessions.set(key, emptyState(canonicalId, pendingUserMessage, pendingToolIds, options));
     this.scheduleFlush();
   }
 
