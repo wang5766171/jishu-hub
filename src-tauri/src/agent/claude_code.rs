@@ -311,6 +311,10 @@ fn note_broken_bridge_once(shim: &std::path::Path) {
 /// 问「桥接程序装了没」的那条答复也说装了。快捷方式里写着它要跑的脚本（`"%dp0%\node_modules\…\index.js"`，
 /// `%dp0%` 是快捷方式所在的目录）——认得出这个格式就核对那个文件在不在。
 ///
+/// 只看**最后一个** `"%dp0%\…"`：npm 的快捷方式里这样的引用有两处，前面那个是「自己旁边有没有
+/// node.exe」——有就用它、没有就用 PATH 上的 node，不在是正常的（装包验证时在这里误判过一次：正常的
+/// 安装被报成没装）；最后一处才是要运行的脚本。
+///
 /// 只拦「确定坏了」的：认不出格式（别的安装器生成的、不是 `.cmd`、读不了、不是 Windows）一律不拦，
 /// 照旧算装了。
 fn bridge_shim_is_intact(shim: &std::path::Path) -> bool {
@@ -319,8 +323,9 @@ fn bridge_shim_is_intact(shim: &std::path::Path) -> bool {
         const LEAD: &str = "\"%dp0%\\";
         if shim.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd")) {
             if let Ok(text) = std::fs::read_to_string(shim) {
-                let targets: Vec<String> = text
-                    .match_indices(LEAD)
+                let target = text
+                    .rmatch_indices(LEAD)
+                    .next()
                     .map(|(at, _)| {
                         text[at + LEAD.len()..]
                             .split('"')
@@ -329,11 +334,10 @@ fn bridge_shim_is_intact(shim: &std::path::Path) -> bool {
                             .trim()
                             .to_string()
                     })
-                    .filter(|relative| !relative.is_empty())
-                    .collect();
-                if !targets.is_empty() {
+                    .filter(|relative| !relative.is_empty());
+                if let Some(relative) = target {
                     if let Some(dir) = shim.parent() {
-                        return targets.iter().all(|relative| dir.join(relative).is_file());
+                        return dir.join(relative).is_file();
                     }
                 }
             }
@@ -1208,11 +1212,17 @@ mod tests {
     fn a_leftover_launcher_shim_whose_program_is_gone_counts_as_not_installed() {
         let dir = tempfile::tempdir().expect("临时目录");
         let shim = dir.path().join("claude-agent-acp.cmd");
-        // npm 生成快捷方式的写法：要跑的脚本写在 `%dp0%`（快捷方式所在目录）下面。
+        // npm 生成快捷方式的写法（照真实的抄）：先看自己旁边有没有 node.exe——有就用、没有用 PATH 上的，
+        // 所以这一行引的 node.exe 不在是正常的；要运行的脚本写在最后一行，在 `%dp0%`（快捷方式所在目录）下面。
         std::fs::write(
             &shim,
             "@ECHO off\n\
              SETLOCAL\n\
+             IF EXIST \"%dp0%\\node.exe\" (\n\
+               SET \"_prog=%dp0%\\node.exe\"\n\
+             ) ELSE (\n\
+               SET \"_prog=node\"\n\
+             )\n\
              endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@agentclientprotocol\\claude-agent-acp\\dist\\index.js\" %*\n",
         )
         .expect("写下快捷方式");
@@ -1229,7 +1239,10 @@ mod tests {
             .join("index.js");
         std::fs::create_dir_all(script.parent().unwrap()).expect("建包目录");
         std::fs::write(&script, "").expect("写下脚本");
-        assert!(super::bridge_shim_is_intact(&shim), "脚本文件在：装了");
+        assert!(
+            super::bridge_shim_is_intact(&shim),
+            "脚本文件在就是装了——旁边没有 node.exe 不算坏（它用 PATH 上的）"
+        );
 
         // 认不出格式的（不是 npm 生成的、不是 .cmd、文件不在）：不拦，照旧算装了。
         let other = dir.path().join("other-launcher.cmd");
