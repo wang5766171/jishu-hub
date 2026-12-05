@@ -48,6 +48,9 @@ import {
 
 /** 像真人那样：进指挥台 → 点左栏「新建任务」→ 落在会话页签的新会话页（常规会话页那一屏）。 */
 async function openStartPage(ctx) {
+  // 包上冷启动的头几十秒，顶部挂着「正在初始化智能体引擎…」，这时斜杠命令清单还是空的（面板写「没有匹配的命令」）。
+  // 等横幅没了再操作；开发实例上、已经初始化好的实例上没有这条横幅，直接过（12-05 包上冒烟 EF-1 头一轮败在这里）。
+  await ctx.app.gone("正在初始化智能体引擎", 120000);
   await openCommand(ctx);
   await newTaskButton(ctx).click();
   await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
@@ -57,7 +60,7 @@ async function openStartPage(ctx) {
 /** 读斜杠命令面板里的命令：名字和来源（内建命令没有来源；动态命令是 prompt / skill / extension）。先由调用方在输入框里打了「/」。 */
 async function readSlashPanel(scope) {
   const items = scope.locator("button[data-slash-name]").filter({ visible: true });
-  await expect(items.first()).toBeVisible({ timeout: 5000 });
+  await expect(items.first()).toBeVisible({ timeout: 15000 });
   return items.evaluateAll((els) =>
     els.map((e) => ({ name: e.getAttribute("data-slash-name"), source: e.getAttribute("data-slash-source") || "local" })),
   );

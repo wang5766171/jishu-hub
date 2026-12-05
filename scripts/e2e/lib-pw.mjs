@@ -479,10 +479,14 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   /** 工作区是否可见输入框。 */
   const onWorkspace = () => composer().isVisible().catch(() => false);
   const backToWorkspace = async () => {
-    if (await onWorkspace()) return;
-    // 指挥台页（v0.10.0 用户实测反馈轮起）：左栏的「会话工作区」入口代替了「返回工作区」按钮
+    // 指挥台页（v0.10.0 用户实测反馈轮起）：左栏的「会话工作区」入口代替了「返回工作区」按钮。
+    // 先认这一页、再看输入框：指挥台默认落「会话」页签，那上面就是常规会话页（有输入框）——按输入框判会把
+    // 指挥台当成工作区、留在这页不走（12-05 包上冒烟：feedback8 跑完接着跑 smoke，D4 在指挥台页上找不到「新对话」）。
     const sessionsEntry = page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
-    if (await sessionsEntry.isVisible().catch(() => false)) await sessionsEntry.first().click({ timeout: 5000 });
+    if (await sessionsEntry.isVisible().catch(() => false)) {
+      await sessionsEntry.first().click({ timeout: 5000 });
+      await expect(page.locator('[data-page="command-center"]')).toBeHidden({ timeout: 8000 });
+    } else if (await onWorkspace()) return;
     else await click("返回工作区");
     await expect(composer()).toBeVisible();
   };
