@@ -17,15 +17,15 @@ import zh from "@/i18n/zh.json";
 import en from "@/i18n/en.json";
 
 const { mounts } = vi.hoisted(() => ({
-  mounts: [] as Array<{ key: string | null }>,
+  mounts: [] as Array<{ key: string | null; includeLeadSessions?: boolean }>,
 }));
 
 vi.mock("@/pages/chat-page", () => ({
   // 会话页只留记号：这里看的是「外面挂了什么」。真会话页里没有任何「外面塞进输入框」的入口。
-  ChatPage: () => {
+  ChatPage: (props: { includeLeadSessions?: boolean }) => {
     // 挂了一次就记一笔（重挂 = 重读消息）。key 是 React 内部的，测试里从 props 拿不到：用挂载次数判。
     useEffect(() => {
-      mounts.push({ key: null });
+      mounts.push({ key: null, includeLeadSessions: props.includeLeadSessions });
     }, []);
     return (
       <div data-chat-page="">
@@ -120,6 +120,12 @@ describe("会话页签", () => {
         "commandCenter.start.title",
       ]);
     }
+  });
+
+  it("LV-F1 这一页点名要看主智能体的会话（它在档案库里打着标，常规会话区不列）——会话页收到 includeLeadSessions", async () => {
+    mount("task-1", "active");
+    await waitFor(() => expect(mounts.length).toBe(1));
+    expect(mounts[0].includeLeadSessions).toBe(true);
   });
 
   it("时间线里多了一笔方案记录（新方案落地）→ 会话页重挂一次（重读消息，新卡片才出现）；只换状态、多别的事件不重挂", async () => {

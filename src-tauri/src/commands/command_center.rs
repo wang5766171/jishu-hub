@@ -85,6 +85,30 @@ pub(crate) async fn command_center_plan_turn_title(
         .map(str::to_string)
 }
 
+/// 一次性补标（v0.10.0 需求2 装包后反馈，`00` §二十四）：档案库升到带标记表的那一版之后，第一次启动
+/// 时把主智能体工作目录里**这一刻已有**的会话文件都按会话号打上「主智能体会话」的标记——打标机制上线
+/// 之前那里面的会话都是主智能体的（任务删了、或那时没记会话号，档案库里对不上）。只做一次，以后人在
+/// 这个目录里新建的普通会话不会被标（见 `Store::backfill_lead_marks_once`）。
+/// 这里只认内置智能体的会话文件；别的智能体当主智能体时它的会话在它自己的库里，升库那一步按任务记的
+/// 会话号补。
+/// 失败只记日志：补不上只是旧会话没被藏起来，不该拦着指挥台启动。
+fn backfill_lead_marks_once(service: &Arc<CommandCenterService>) {
+    let Ok(session_dir) = crate::agent::jishu_self::pi_session::pi_session_dir(
+        &service.lead_workspace().project_path,
+    ) else {
+        return;
+    };
+    let ids = crate::agent::jishu_self::pi_session::session_file_ids(&session_dir);
+    let count = ids.len();
+    match service.backfill_lead_marks_once(ids, crate::util::now_ms()) {
+        Ok(marked) if marked > 0 => log::info!(
+            "[startup] 主智能体的旧会话补上了标记：{marked} 条（目录里共 {count} 个会话文件）"
+        ),
+        Ok(_) => {}
+        Err(error) => log::warn!("[startup] 给主智能体的旧会话补标记失败：{error}"),
+    }
+}
+
 async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -120,10 +144,11 @@ pub(crate) fn setup(app: &AppHandle) {
             serde_json::json!({ "task_id": event.task_id }),
         );
     });
-    match crate::command_center::Store::open(hub_home.join("command-center.db")) {
+    match crate::command_center::Store::open(crate::command_center::schema::db_path(&hub_home)) {
         Ok(store) => {
             let service =
                 CommandCenterService::new(store, launcher.clone(), emit, dispatcher_cwd.clone());
+            backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),
                 launcher.memo(),
@@ -800,6 +825,12 @@ pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
 /// 某条会话是不是某个任务的分派者会话（`get_session_messages` 据此把引擎问它的轮次藏起来）。
 pub(crate) fn is_lead_session(cc: &CommandCenterState, session_id: &str) -> bool {
     service(cc).map(|s| s.is_lead_session(session_id)).unwrap_or(false)
+}
+
+/// 打了「主智能体会话」标记的会话号（v0.10.0 需求2 装包后反馈，`00` §二十四）：常规会话列表、
+/// 标题栏的状态灯据此不列它们。指挥台没起来 → 空集（照旧全列）。
+pub(crate) fn lead_session_ids(cc: &CommandCenterState) -> std::collections::HashSet<String> {
+    service(cc).map(|s| s.lead_session_ids()).unwrap_or_default()
 }
 
 /// 分派者会话里落过地的方案记录（读会话时把落了地的方案换成方案卡片）。不是分派者会话 → 空。

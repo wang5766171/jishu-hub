@@ -1101,13 +1101,59 @@ impl CommandCenterService {
             .collect()
     }
 
-    /// 某条会话是不是某个任务的分派者会话（读会话时据此把引擎问它的轮次藏起来）。
+    /// 某条会话是不是主智能体（分派者）的会话：档案库里打着标、任务是记着它的，或者这一刻
+    /// 指挥台正追踪着它（真实会话号刚解析出来、标记还没落库）。读会话时据此把引擎问它的轮次藏起来。
     pub fn is_lead_session(&self, session_id: &str) -> bool {
         self.store
             .task_by_lead_session(session_id)
             .ok()
             .flatten()
             .is_some()
+            || self.is_marked_lead_session(session_id)
+    }
+
+    /// 打了「主智能体会话」标记的会话号（v0.10.0 需求2 装包后反馈，`00` §二十四）：档案库里记下的，
+    /// 加上这一刻指挥台追踪着的主智能体会话——后者的标记要等事件异步落库，列表不能等它。
+    /// 常规会话列表、标题栏的状态灯据此不列它们。执行者的会话不在里面。
+    pub fn lead_session_ids(&self) -> std::collections::HashSet<String> {
+        let mut ids = self.store.lead_session_ids().unwrap_or_default();
+        for key in self.tracked_lead_session_keys() {
+            ids.insert(key);
+        }
+        ids
+    }
+
+    /// 这条会话打没打标，或者正被追踪成主智能体的会话。
+    pub fn is_marked_lead_session(&self, session_id: &str) -> bool {
+        self.store
+            .is_marked_lead_session(session_id)
+            .unwrap_or(false)
+            || self
+                .tracked_lead_session_keys()
+                .iter()
+                .any(|key| key == session_id)
+    }
+
+    /// 一次性补标（见 [`Store::backfill_lead_marks_once`]）：`session_ids` 是主智能体工作目录里这一刻
+    /// 已有的会话号。返回这次新打标的个数。
+    pub fn backfill_lead_marks_once<I>(&self, session_ids: I, now: i64) -> Result<usize, String>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        self.store.backfill_lead_marks_once(session_ids, now)
+    }
+
+    /// 此刻追踪着的、已经是真实会话号的主智能体会话号。
+    fn tracked_lead_session_keys(&self) -> Vec<String> {
+        self.lock_rt()
+            .sessions
+            .iter()
+            .filter(|(key, tracked)| {
+                tracked.role == Role::Dispatcher
+                    && !crate::agent::command_config::is_transient_session_id(key)
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// 人要在分派者会话里说话（`send_message` 入口调用，v0.10.0 公司实测反馈轮装包后第二轮）：

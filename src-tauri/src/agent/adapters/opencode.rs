@@ -127,10 +127,16 @@ fn parse_project_list(raw: &str) -> Result<Vec<crate::project::Project>, String>
 
 fn scan_projects_from_db() -> Result<Vec<crate::project::Project>, String> {
     let db_path = opencode_db_path()?;
-    scan_projects_from_db_path(&db_path)
+    scan_projects_from_db_path(&db_path, &crate::project::marked_lead_sessions())
 }
 
-fn scan_projects_from_db_path(db_path: &Path) -> Result<Vec<crate::project::Project>, String> {
+/// Open Code 的库按目录数会话。打了标的主智能体会话不算（`lead`，v0.10.0 需求2 装包后反馈——主智能体用
+/// Open Code 跑任务时，会话记在 Open Code 自己的库里；不认标记的话，主智能体的工作目录会作为一个项目
+/// 出现在常规会话区的项目页上）：会话数、最后活跃时间只看没打标的；一个目录里全是打了标的 → 不算项目。
+fn scan_projects_from_db_path(
+    db_path: &Path,
+    lead: &crate::project::LeadMarks,
+) -> Result<Vec<crate::project::Project>, String> {
     if !db_path.is_file() {
         return Ok(Vec::new());
     }
@@ -143,10 +149,9 @@ fn scan_projects_from_db_path(db_path: &Path) -> Result<Vec<crate::project::Proj
 
     let mut stmt = conn
         .prepare(
-            "SELECT directory, COUNT(*), MAX(COALESCE(time_updated, time_created)) \
+            "SELECT directory, id, COALESCE(time_updated, time_created) \
              FROM session \
-             WHERE directory IS NOT NULL AND directory != '' \
-             GROUP BY directory",
+             WHERE directory IS NOT NULL AND directory != ''",
         )
         .map_err(|e| e.to_string())?;
 
@@ -154,7 +159,7 @@ fn scan_projects_from_db_path(db_path: &Path) -> Result<Vec<crate::project::Proj
         .query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
+                row.get::<_, String>(1)?,
                 row.get::<_, Option<i64>>(2)?,
             ))
         })
@@ -162,14 +167,17 @@ fn scan_projects_from_db_path(db_path: &Path) -> Result<Vec<crate::project::Proj
 
     let mut grouped: HashMap<String, (String, usize, Option<i64>)> = HashMap::new();
     for row in rows {
-        let (directory, session_count, timestamp) = row.map_err(|e| e.to_string())?;
+        let (directory, id, timestamp) = row.map_err(|e| e.to_string())?;
+        if lead.contains(&id) {
+            continue;
+        }
         if !PathBuf::from(&directory).is_dir() {
             continue;
         }
 
         let key = path_key(&directory);
         let item = grouped.entry(key).or_insert((directory, 0, None));
-        item.1 += session_count.max(0) as usize;
+        item.1 += 1;
         if timestamp > item.2 {
             item.2 = timestamp;
         }
@@ -1688,20 +1696,41 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO session (id, directory, time_created, time_updated) VALUES (?1, ?2, ?3, ?4)",
-            (&"ses_2", &root.to_string_lossy(), &1779924225000_i64, &1779924226000_i64),
+            (&"ses_2", &root.to_string_lossy(), &1779924225000_i64, &1779927825000_i64),
+        )
+        .unwrap();
+        // v0.10.0 需求2 装包后反馈：另一个目录里只有一条打了标的主智能体会话
+        let lead_root = db_dir.join("opencode-lead-root");
+        std::fs::create_dir_all(&lead_root).unwrap();
+        conn.execute(
+            "INSERT INTO session (id, directory, time_created, time_updated) VALUES (?1, ?2, ?3, ?4)",
+            (&"ses_lead", &lead_root.to_string_lossy(), &1779924227000_i64, &1779924228000_i64),
         )
         .unwrap();
         drop(conn);
 
-        let projects = scan_projects_from_db_path(&db_path).unwrap();
+        let projects = scan_projects_from_db_path(&db_path, &std::collections::HashSet::new()).unwrap();
 
-        assert_eq!(projects.len(), 1);
-        assert_eq!(projects[0].path, root);
-        assert_eq!(projects[0].session_count, 2);
-        assert_eq!(projects[0].agent_ids, vec!["opencode".to_string()]);
-        assert!(projects[0].last_active.is_some());
+        assert_eq!(projects.len(), 2);
+        let by_path = |path: &Path| projects.iter().find(|p| p.path == path).cloned().unwrap();
+        let root_project = by_path(&root);
+        assert_eq!(root_project.session_count, 2);
+        assert_eq!(root_project.agent_ids, vec!["opencode".to_string()]);
+        assert!(root_project.last_active.is_some());
 
-        let _ = std::fs::remove_dir_all(&projects[0].path);
+        // 打了标的主智能体会话不算：全是它的目录不进项目清单；混着的目录只数没打标的，最后活跃时间也只看它们
+        let lead_only = scan_projects_from_db_path(&db_path, &std::collections::HashSet::from(["ses_lead".to_string()])).unwrap();
+        assert_eq!(lead_only.len(), 1, "只有主智能体会话的目录不算项目");
+        assert_eq!(lead_only[0].path, root);
+        let mixed = scan_projects_from_db_path(&db_path, &std::collections::HashSet::from(["ses_lead".to_string(), "ses_2".to_string()])).unwrap();
+        assert_eq!(mixed.len(), 1);
+        assert_eq!(mixed[0].session_count, 1, "会话数只算没打标的");
+        assert_eq!(mixed[0].last_active, format_millis_local(1779924225000), "最后活跃时间取没打标的那条的");
+        assert_ne!(mixed[0].last_active, format_millis_local(1779927825000), "没跟着被打标的那条走");
+
+        for project in [root_project, by_path(&lead_root)] {
+            let _ = std::fs::remove_dir_all(&project.path);
+        }
         let _ = std::fs::remove_dir_all(db_dir);
     }
 

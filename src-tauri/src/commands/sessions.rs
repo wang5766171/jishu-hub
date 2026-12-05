@@ -160,8 +160,12 @@ pub(crate) fn strip_user_injected_blocks(messages: &mut [session::Message]) {
 #[tauri::command]
 pub(crate) async fn list_sessions(
     state: tauri::State<'_, Mutex<AppState>>,
+    cc: tauri::State<'_, crate::commands::command_center::CommandCenterState>,
     agent_id: String,
     encoded_name: String,
+    // v0.10.0 需求2 装包后反馈：只有任务指挥台里看主智能体会话的那一页传 `true`（它要看的就是
+    // 打了标的会话）。不传 = 常规会话区：打了标的会话不列。
+    include_lead: Option<bool>,
 ) -> Result<Vec<session::Session>, String> {
     let mut sessions = {
         let s = state
@@ -171,10 +175,30 @@ pub(crate) async fn list_sessions(
             .require_agent(&agent_id)?
             .list_sessions(&encoded_name)?
     };
+    if !include_lead.unwrap_or(false) {
+        // 主智能体（分派者）的会话按会话号在档案库里打着标，不是常规会话——哪家的智能体、在哪个
+        // 目录都一样，认标记（`00` §二十四，用户裁决：「只能给会话ID打标记」）。
+        let lead = crate::commands::command_center::lead_session_ids(&cc);
+        sessions = without_lead_sessions(sessions, &lead);
+    }
     for session in &mut sessions {
         strip_user_injected_blocks(&mut session.messages);
     }
     Ok(sessions)
+}
+
+/// 去掉打了标的会话（没有标记时原样返回，不白复制一遍）。
+pub(crate) fn without_lead_sessions(
+    sessions: Vec<session::Session>,
+    lead: &std::collections::HashSet<String>,
+) -> Vec<session::Session> {
+    if lead.is_empty() {
+        return sessions;
+    }
+    sessions
+        .into_iter()
+        .filter(|session| !lead.contains(&session.id))
+        .collect()
 }
 
 #[tauri::command]
@@ -1046,6 +1070,42 @@ mod tests {
         assert_eq!(interactions.len(), 1);
         assert_eq!(interactions[0]["request_id"], "0_1");
         assert_eq!(interactions[0]["prompt"], "Why did the hair stay dry?");
+    }
+
+    /// v0.10.0 需求2 装包后反馈（`00` §二十四）：常规会话列表去掉打了标的会话；没有标记时原样返回。
+    #[test]
+    fn the_regular_session_list_leaves_out_marked_lead_sessions() {
+        use super::without_lead_sessions;
+        let row = |id: &str| session::Session {
+            id: id.to_string(),
+            path: std::path::PathBuf::new(),
+            messages: Vec::new(),
+            started_at: None,
+            display_name: None,
+            last_active: None,
+            project_path: None,
+            agent_id: None,
+        };
+        let sessions = vec![row("plain-a"), row("lead-1"), row("plain-b"), row("lead-2")];
+
+        let lead: std::collections::HashSet<String> =
+            ["lead-1", "lead-2"].into_iter().map(String::from).collect();
+        let ids: Vec<String> = without_lead_sessions(sessions.clone(), &lead)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, ["plain-a", "plain-b"], "打了标的去掉，顺序不变");
+
+        let none = std::collections::HashSet::new();
+        let ids: Vec<String> = without_lead_sessions(sessions, &none)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["plain-a", "lead-1", "plain-b", "lead-2"],
+            "没有标记时原样返回"
+        );
     }
 }
 

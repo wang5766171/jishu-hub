@@ -95,6 +95,7 @@ import {
 import { AgentSwitcher, useAgent } from "@/agents";
 import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
+import { sessionListArgs } from "./session-list-args";
 import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
 import { useChatScroll } from "./use-chat-scroll";
 import { commitEnterSession, useSearchLens, type SearchLensInput } from "./use-search-lens";
@@ -156,6 +157,7 @@ export function ChatPage({
   onOpenCommandCenter,
   hideSidebar = false,
   startAdapter,
+  includeLeadSessions = false,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -186,6 +188,9 @@ export function ChatPage({
    *  「直接用如图3所示的新会话页面……相当于图3页面进行适配」）。给了它，新会话那一屏的标题、发送去向、「+」右边
    *  的胶囊、底行、模型选择都按它来；其余（输入框、「+」、推荐条）照常规。 */
   startAdapter?: StartComposerAdapter;
+  /** 这一页连打了标的主智能体会话一起要（v0.10.0 需求2 装包后反馈：主智能体的会话按会话号在档案库里
+   *  打着标，常规会话区不列；只有任务指挥台里看主智能体会话的那一页点名要）。只影响会话清单这一处数据。 */
+  includeLeadSessions?: boolean;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -491,7 +496,7 @@ export function ChatPage({
   const [listRefreshKey, setListRefreshKey] = useState(0);
   const { data: sessions, loading: sessionsLoading, setData: setSessions, refetch: refetchSessions } = useInvoke<Session[]>(
     projectId && activeId ? "list_sessions" : "",
-    projectId && activeId ? { agentId: activeId, encodedName: projectId } : undefined,
+    projectId && activeId ? sessionListArgs(activeId, projectId, includeLeadSessions) : undefined,
     activeId + "_" + listRefreshKey,
     // 需求9 补充2 续：切标签（args 变化）保留旧列表直至新列表到达——
     // 侧栏不闪空窗（失败时仍清空防误导，见 useInvoke keepStale）。

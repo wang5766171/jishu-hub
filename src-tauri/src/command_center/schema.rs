@@ -3,19 +3,22 @@
 //! 版本记在 `PRAGMA user_version`。v1 建表；v2（v0.10.0 评审修复轮）给请求表
 //! 原地加三列；v3（v0.10.0 任务批次（原「需求3」））加批次表、给步骤表原地加批次号，存量
 //! 任务各自回填成第 1 批；v4（v0.10.0 公司实测反馈轮第 1 条）给任务表原地加「自动执行」
-//! 一列（按任务记「方案出来直接开始、不再确认」）。以后加版本时在 [`MIGRATION_STEPS`] 上补一步
-//! 原地迁移——不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。
-//! 每一级迁移是一个事务（语句和版本号同生同灭），做到一半失败不留半截。
+//! 一列（按任务记「方案出来直接开始、不再确认」）；v5 给任务表加定格的执行模型；v6（v0.10.0 需求2
+//! 装包后反馈）加主智能体会话的标记表。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
+//! 不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。每一级迁移是一个事务
+//! （语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -98,6 +101,20 @@ ALTER TABLE tasks ADD COLUMN executor_provider TEXT;
 ALTER TABLE tasks ADD COLUMN executor_model TEXT;
 ";
 
+/// v5 → v6（v0.10.0 需求2 装包后反馈，`00` §二十四）：主智能体会话的标记表——按**会话号**记
+/// 「这条会话是某个任务里主智能体的会话」，常规会话区据此不列它（不看它在哪个目录：主智能体的
+/// 工作目录里照样能有人的普通会话）。存量任务里记了会话号的，原样补进标记表；没记会话号的旧任务
+/// 不在这一步里猜（它们的会话由启动时的一次性补标处理，见 `Store::backfill_lead_marks_once`）。
+/// 标记不随任务删：删任务不删会话文件，标记就得跟着会话文件留下来。
+const MIGRATE_V5_TO_V6: &str = "
+CREATE TABLE IF NOT EXISTS lead_sessions (
+    session_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, marked_at INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO lead_sessions (session_id, task_id, marked_at)
+    SELECT dispatcher_session_id, id, updated_at FROM tasks
+    WHERE dispatcher_session_id IS NOT NULL AND dispatcher_session_id != '';
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -135,7 +152,7 @@ impl Store {
     }
 
     /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
-    /// v5 给任务表加定格的执行模型。以后
+    /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填。以后
     /// 加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
     ///
@@ -164,7 +181,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 5] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 6] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -174,7 +191,39 @@ const MIGRATION_STEPS: [(i64, &str, &str); 5] = [
     (4, MIGRATE_V3_TO_V4, "升级任务档案库到 v4 失败"),
     // v4 → v5（v0.10.0 公司实测反馈轮第 3 / 4 / 7 条）：任务表原地加定格的执行模型。
     (5, MIGRATE_V4_TO_V5, "升级任务档案库到 v5 失败"),
+    // v6（v0.10.0 需求2 装包后反馈）：主智能体会话的标记表，存量任务的会话号回填。
+    (6, MIGRATE_V5_TO_V6, "升级任务档案库到 v6 失败"),
 ];
+
+/// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。
+pub fn db_path(hub_home: &Path) -> PathBuf {
+    hub_home.join("command-center.db")
+}
+
+/// 只读打开档案库，读出全部打了标的会话号（主智能体会话）。给拿不到指挥台运行态的地方用——
+/// 项目扫描在注册表里跑、没有应用状态。只读：不迁移、不建文件、不改一个字节；库不在、
+/// 表还没有（库比当前程序旧）、打不开 → 空集（这一回扫描就当没有打了标的会话，列表那一层
+/// 还会再按运行态滤一遍）。
+pub(crate) fn marked_lead_sessions_on_disk(db_path: &Path) -> HashSet<String> {
+    if !db_path.is_file() {
+        return HashSet::new();
+    }
+    let read = || -> rusqlite::Result<HashSet<String>> {
+        let conn = Connection::open_with_flags(
+            db_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        let mut stmt = conn.prepare("SELECT session_id FROM lead_sessions")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = HashSet::new();
+        for row in rows {
+            out.insert(row?);
+        }
+        Ok(out)
+    };
+    read().unwrap_or_default()
+}
 
 /// 一级迁移：语句和版本号写在同一个事务里。先拿写锁（IMMEDIATE），免得做到一半才发现别人在写。
 fn apply_migration_step(conn: &Connection, target: i64, sql: &str) -> rusqlite::Result<()> {

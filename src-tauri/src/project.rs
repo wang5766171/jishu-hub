@@ -1,8 +1,58 @@
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 fn serialize_pathbuf<S: serde::Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&path.to_string_lossy())
+}
+
+/// 档案库里打着「主智能体会话」标记的会话号（`command_center::schema::lead_sessions`）。各智能体数项目里的
+/// 会话时共用这一份：打了标的不算项目里的会话——主智能体（任务分派者）的会话只在任务区看，不进常规会话区
+///（v0.10.0 需求2 装包后反馈；用户裁决「只能给会话ID打标记」，不按目录认：主智能体的工作目录里照样能有
+/// 人的普通会话）。只读打开档案库：库不在、或者还是旧版本没有这张表，就是空集。
+pub(crate) type LeadMarks = HashSet<String>;
+
+pub(crate) fn marked_lead_sessions() -> LeadMarks {
+    crate::command_center::schema::marked_lead_sessions_on_disk(&crate::command_center::schema::db_path(
+        &crate::agent::manifest::hub_home(),
+    ))
+}
+
+/// 目录里的会话文件（只看 `.jsonl`），按文件名排序。
+pub(crate) fn jsonl_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|path| {
+                    path.extension()
+                        .map(|ext| ext == "jsonl")
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// 一个会话文件是不是打了标的主智能体会话：文件名里带着标记表里的会话号（Claude Code 的会话文件名就是
+/// 会话号；Codex 的是 `rollout-<时间>-<会话号>.jsonl`，会话号是其中一段——按「文件名里有这个号」认，
+/// 会话号是 UUID 这种长串，不会误中）。
+pub(crate) fn file_is_marked_lead(path: &Path, lead: &LeadMarks) -> bool {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return false;
+    };
+    lead.iter().any(|id| !id.is_empty() && name.contains(id.as_str()))
+}
+
+/// 目录里算数的会话（去掉打了标的主智能体会话）。
+pub(crate) fn regular_files(dir: &Path, lead: &LeadMarks) -> Vec<PathBuf> {
+    jsonl_files(dir)
+        .into_iter()
+        .filter(|path| !file_is_marked_lead(path, lead))
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,6 +84,8 @@ pub fn scan_projects() -> Vec<Project> {
 
     // v0.7.2 需求 1 / M4.1：一次性加载隐藏集合，避免每个项目重读 hidden_projects.json
     let hidden = crate::hub::load_hidden_set();
+    // v0.10.0 需求2 装包后反馈：打了标的主智能体会话不算项目里的会话（一次读出来，下面各处共用）
+    let lead = marked_lead_sessions();
 
     let mut projects = Vec::new();
     let mut seen_encoded = std::collections::HashSet::new();
@@ -46,7 +98,7 @@ pub fn scan_projects() -> Vec<Project> {
                 if hidden.contains(&encoded_name) {
                     continue;
                 }
-                if let Some(project) = parse_project(&projects_dir, &encoded_name) {
+                if let Some(project) = parse_project(&projects_dir, &encoded_name, &lead) {
                     seen_encoded.insert(project.encoded_name.clone());
                     projects.push(project);
                 }
@@ -64,7 +116,7 @@ pub fn scan_projects() -> Vec<Project> {
             if hidden.contains(&encoded) {
                 continue;
             }
-            if let Some(project) = build_project_from_path(path) {
+            if let Some(project) = build_project_from_path(path, &lead) {
                 seen_encoded.insert(project.encoded_name.clone());
                 projects.push(project);
             }
@@ -83,7 +135,7 @@ pub fn scan_projects() -> Vec<Project> {
                 for sec in secs {
                     let sec_dir = projects_dir.join(sec);
                     if sec_dir.exists() {
-                        primary_project.session_count += count_sessions(&sec_dir);
+                        primary_project.session_count += count_sessions(&sec_dir, &lead);
                     }
                 }
             }
@@ -226,7 +278,7 @@ pub fn project_from_agent_path(
 }
 
 /// Build a Project from a filesystem path (for manually added projects)
-fn build_project_from_path(path: &str) -> Option<Project> {
+fn build_project_from_path(path: &str, lead: &LeadMarks) -> Option<Project> {
     let project_path = std::path::Path::new(path);
     if !project_path.is_dir() {
         return None;
@@ -240,13 +292,13 @@ fn build_project_from_path(path: &str) -> Option<Project> {
     let initialized = claude_project_dir.is_dir();
 
     let session_count = if initialized {
-        count_sessions(&claude_project_dir)
+        count_sessions(&claude_project_dir, lead)
     } else {
         0
     };
 
     let last_active = if initialized {
-        get_last_active(&claude_project_dir)
+        last_active_among(&regular_files(&claude_project_dir, lead))
     } else {
         None
     };
@@ -263,9 +315,22 @@ fn build_project_from_path(path: &str) -> Option<Project> {
     })
 }
 
-fn parse_project(projects_dir: &Path, encoded_name: &str) -> Option<Project> {
+/// `~/.claude/projects/<编码名>` 这一个项目。目录里有会话文件、但全是打了标的主智能体会话 → `None`
+///（这个目录不算项目，v0.10.0 需求2 装包后反馈）；一个会话文件都没有的目录照旧算（打开过就有记录目录）。
+/// 会话数、最后活跃时间都只看没打标的那些。
+fn parse_project(projects_dir: &Path, encoded_name: &str, lead: &LeadMarks) -> Option<Project> {
     let project_dir = projects_dir.join(encoded_name);
     if !project_dir.is_dir() {
+        return None;
+    }
+
+    let all = jsonl_files(&project_dir);
+    let regular: Vec<PathBuf> = all
+        .iter()
+        .filter(|path| !file_is_marked_lead(path, lead))
+        .cloned()
+        .collect();
+    if !all.is_empty() && regular.is_empty() {
         return None;
     }
 
@@ -276,8 +341,8 @@ fn parse_project(projects_dir: &Path, encoded_name: &str) -> Option<Project> {
         .to_string_lossy()
         .to_string();
 
-    let session_count = count_sessions(&project_dir);
-    let last_active = get_last_active(&project_dir);
+    let session_count = regular.len();
+    let last_active = last_active_among(&regular);
     let has_claude_md = Path::new(&decoded_path)
         .join(".claude")
         .join("CLAUDE.md")
@@ -461,7 +526,7 @@ pub fn add_project(path: &str) -> Option<Project> {
     // Persist as manual project
     let _ = crate::hub::add_manual_project(path);
 
-    build_project_from_path(path)
+    build_project_from_path(path, &marked_lead_sessions())
 }
 
 /// 登记一个目录成项目，结果带回来（任务指挥台的自动登记用，v0.10.0 需求2 装包后第七轮反馈第 3 条）。
@@ -485,7 +550,8 @@ pub fn register_project(path: &str, unhide: bool) -> Result<(bool, Project), Str
     if !already_listed {
         crate::hub::add_manual_project(path).map_err(|e| format!("没能写项目登记簿：{e}"))?;
     }
-    let project = build_project_from_path(path).ok_or_else(|| "目录读不出项目信息".to_string())?;
+    let project = build_project_from_path(path, &marked_lead_sessions())
+        .ok_or_else(|| "目录读不出项目信息".to_string())?;
     Ok((!already_listed, project))
 }
 
@@ -548,7 +614,8 @@ pub fn ensure_default_workspace() -> Result<Project, String> {
         }
     }
 
-    build_project_from_path(&root_str).ok_or_else(|| "build default workspace project".to_string())
+    build_project_from_path(&root_str, &marked_lead_sessions())
+        .ok_or_else(|| "build default workspace project".to_string())
 }
 
 /// project_root 兜底换算统一入口（E2）：空/空白 → 默认空间目录；否则原样。
@@ -583,39 +650,24 @@ pub fn ensure_session_workspace(project_root: &Path, session_id: &str) -> Option
     Some(dir)
 }
 
-fn count_sessions(dir: &Path) -> usize {
-    std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok())
-                .filter(|e| {
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "jsonl")
-                        .unwrap_or(false)
-                })
-                .count()
-        })
-        .unwrap_or(0)
+/// 目录里算数的会话数（去掉打了标的主智能体会话）。
+fn count_sessions(dir: &Path, lead: &LeadMarks) -> usize {
+    regular_files(dir, lead).len()
 }
 
-/// 目录内最新 `.jsonl` 的修改时间，格式 `YYYY-MM-DD HH:mm`（本地时间）。
+/// 目录内最新的会话文件的修改时间，格式 `YYYY-MM-DD HH:mm`（本地时间）。
 ///
 /// 项目「最后活跃时间」的唯一出处——各智能体的项目扫描都用它。此前内置
 /// 智能体自带一份同功能实现，输出的是 UTC 的 `2026-11-24T13:49:56`：界面上
 /// 与其他智能体的项目格式不一、时间差 8 小时，跨智能体合并时按字符串比
 /// 先后也会错。
-pub(crate) fn get_last_active(dir: &Path) -> Option<String> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .map(|ext| ext == "jsonl")
-                .unwrap_or(false)
-        })
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
+///
+/// 调用方给哪些会话文件算数（各智能体的项目扫描都会跳过打了标的主智能体会话），
+/// 在它们里面取最新的修改时间。一个文件都没有 → `None`。
+pub(crate) fn last_active_among(files: &[PathBuf]) -> Option<String> {
+    files
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok()?.modified().ok())
         .max()
         .map(|t| {
             let datetime: chrono::DateTime<chrono::Local> = t.into();
@@ -830,18 +882,104 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
 
         // 目录里没有会话文件 → 没有最后活跃时间
-        assert_eq!(get_last_active(&tmp), None);
+        assert_eq!(last_active_among(&jsonl_files(&tmp)), None);
 
         let file = tmp.join("2026-01-01T00-00-00_01a00000-0000-7000-8000-000000000000.jsonl");
         fs::write(&file, "{}").unwrap();
 
-        let got = get_last_active(&tmp).expect("有会话文件就该有最后活跃时间");
+        let got = last_active_among(&jsonl_files(&tmp)).expect("有会话文件就该有最后活跃时间");
         // 与该文件实际修改时间的本地显示一致：`YYYY-MM-DD HH:mm`，不带 T、不带秒、不是 UTC
         let modified: chrono::DateTime<chrono::Local> =
             fs::metadata(&file).unwrap().modified().unwrap().into();
         assert_eq!(got, modified.format("%Y-%m-%d %H:%M").to_string());
         assert_eq!(got.len(), 16);
         assert!(!got.contains('T'));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// v0.10.0 需求2 装包后反馈：只看给定文件里的最新修改时间（内置智能体的项目扫描会跳过打了标的
+    /// 主智能体会话）；一个文件都没有 → `None`。
+    #[test]
+    fn last_active_among_only_looks_at_the_given_files() {
+        use std::time::{Duration, SystemTime};
+        let tmp = std::env::temp_dir().join("jishu-test-last-active-among");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let last_group = |day: u32| format!("00000000000{day:02}");
+        let name = |day: u32| tmp.join(format!("2026-01-{day:02}T00-00-00_00000000-0000-7000-8000-{}.jsonl", last_group(day)));
+        let (older, newer, skipped) = (name(1), name(2), name(3));
+        for path in [&older, &newer, &skipped] {
+            fs::write(path, "{}").unwrap();
+        }
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_225_600); // 2026-01-01 00:00:00 UTC
+        let stamp = |path: &Path, plus_days: u64| {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(base + Duration::from_secs(plus_days * 86_400))
+                .unwrap();
+        };
+        stamp(&older, 0);
+        stamp(&newer, 1);
+        stamp(&skipped, 2);
+        let shown = |path: &Path| {
+            let t: chrono::DateTime<chrono::Local> =
+                fs::metadata(path).unwrap().modified().unwrap().into();
+            t.format("%Y-%m-%d %H:%M").to_string()
+        };
+
+        assert_eq!(
+            last_active_among(&[older.clone(), newer.clone()]),
+            Some(shown(&newer)),
+            "只看给的两个文件，取新的那个"
+        );
+        assert_eq!(
+            last_active_among(&regular_files(&tmp, &HashSet::new())),
+            Some(shown(&skipped)),
+            "整目录看仍是第三个"
+        );
+        assert_eq!(
+            last_active_among(&regular_files(&tmp, &HashSet::from([last_group(3)]))),
+            Some(shown(&newer)),
+            "文件名里带着打了标的会话号的那个文件不看"
+        );
+        assert_eq!(last_active_among(&[]), None);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// v0.10.0 需求2 装包后反馈：Claude Code 这边的项目扫描——打了标的主智能体会话不算数；目录里有会话文件
+    /// 但全是打了标的 → 这个目录不算项目；一个会话文件都没有的目录照旧算（打开过就有记录目录）。
+    /// 判别线：去掉「全是打了标的就不算」→ 第一个断言红；会话数把打了标的也算进去 → 第二个断言红。
+    #[test]
+    fn claude_project_scan_leaves_out_marked_lead_sessions() {
+        let tmp = std::env::temp_dir().join("jishu-test-claude-lead-marks");
+        let _ = fs::remove_dir_all(&tmp);
+        let only_lead = tmp.join("D--only-lead");
+        let mixed = tmp.join("D--mixed");
+        let no_sessions = tmp.join("D--no-sessions");
+        for dir in [&only_lead, &mixed, &no_sessions] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let marked_id = "0199aaaa-0000-7000-8000-000000000001";
+        let ordinary_id = "0199bbbb-0000-7000-8000-000000000002";
+        fs::write(only_lead.join(format!("{marked_id}.jsonl")), "{}").unwrap();
+        fs::write(mixed.join(format!("{marked_id}.jsonl")), "{}").unwrap();
+        fs::write(mixed.join(format!("{ordinary_id}.jsonl")), "{}").unwrap();
+        let lead = HashSet::from([marked_id.to_string()]);
+
+        assert!(
+            parse_project(&tmp, "D--only-lead", &lead).is_none(),
+            "目录里有会话文件、但全是打了标的主智能体会话 → 不算项目"
+        );
+        let project = parse_project(&tmp, "D--mixed", &lead).expect("有普通会话的目录照常是项目");
+        assert_eq!(project.session_count, 1, "会话数只算没打标的");
+        assert!(project.last_active.is_some());
+        let empty = parse_project(&tmp, "D--no-sessions", &lead).expect("没有会话文件的记录目录照旧算");
+        assert_eq!(empty.session_count, 0);
+        assert_eq!(empty.last_active, None);
 
         let _ = fs::remove_dir_all(&tmp);
     }

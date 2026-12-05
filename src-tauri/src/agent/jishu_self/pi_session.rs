@@ -1117,6 +1117,12 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
         return Vec::new();
     }
 
+    // v0.10.0 需求2 装包后反馈（`00` §二十四）：主智能体（分派者）的会话按**会话号**在档案库里打着标，
+    // 不算项目里的会话——数会话、看最后活跃时间都跳过它；一个目录里全是这种会话，就不算项目。
+    // 不按目录认：主智能体的工作目录里照样能有人的普通会话，那种目录照常是项目。
+    let lead = crate::project::marked_lead_sessions();
+    let keep = |path: &Path| !lead.contains(&session_id_of_session_file(path));
+
     let mut projects = Vec::new();
     let mut seen_paths = std::collections::HashSet::new();
 
@@ -1131,8 +1137,13 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
             continue;
         }
 
+        // 目录里没有普通会话（空的，或者全是打了标的主智能体会话）：不算项目。
+        let Some(files) = project_files_in(&dir, &keep) else {
+            continue;
+        };
+
         // Read cwd from first JSONL session header — avoids encoding ambiguity
-        let project_path = match read_cwd_from_session_dir(&dir) {
+        let project_path = match read_cwd_from_files(&files) {
             Some(p) => p,
             None => continue,
         };
@@ -1155,9 +1166,9 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
             continue;
         }
 
-        let session_count = count_pi_sessions_in_dir(&dir);
+        let session_count = files.len();
         // 与其他智能体同一出处、同一格式（本地时间 `YYYY-MM-DD HH:mm`）
-        let last_active = crate::project::get_last_active(&dir);
+        let last_active = crate::project::last_active_among(&files);
 
         if let Some(project) = crate::project::project_from_agent_path(
             &project_path,
@@ -1173,56 +1184,78 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
     projects
 }
 
-/// v0.9.6 需求3：判定一个 cwd 是否「非项目路径」（扫描时过滤）。
-/// 当前确定的非项目来源有两处：
-/// - 系统临时目录——pi-subagents 模型探测 probe 的一次性 pi 子进程
-///   cwd=os.tmpdir()，产生 sessions/--…Temp---- 目录；
-/// - `<hub_home>/command-center/`（v0.10.0 需求2）——任务指挥台分派者的隐藏会话
-///   工作目录。它是任务档案的一部分，不是用户项目，不进项目列表与会话列表。
-/// 保守白名单式：只过滤这两处前缀，worktree 等真实工作目录不过滤（用户
-/// 可能在其中主动工作，误伤代价高于收益）。
+/// v0.9.6 需求3：判定一个 cwd 是否「非项目路径」（扫描时过滤）——系统临时目录：pi-subagents
+/// 模型探测 probe 的一次性 pi 子进程 cwd=os.tmpdir()，产生 sessions/--…Temp---- 目录。
+/// 保守白名单式：只过滤这一处前缀，worktree 等真实工作目录不过滤（用户可能在其中主动工作，
+/// 误伤代价高于收益）。任务指挥台主智能体的工作目录**不在这里过滤**——它的会话按会话号打标
+///（`command_center` 的标记表），目录里有人的普通会话时照常是项目。
 fn is_non_project_cwd(cwd: &Path) -> bool {
-    is_non_project_cwd_in(
-        cwd,
-        &std::env::temp_dir(),
-        &crate::agent::manifest::hub_home(),
-    )
+    cwd.starts_with(std::env::temp_dir())
 }
 
-/// [`is_non_project_cwd`] 的纯函数核心：两个根目录（临时目录、hub 数据目录）
-/// 注入，单测不必碰环境变量。
-fn is_non_project_cwd_in(cwd: &Path, temp: &Path, hub_home: &Path) -> bool {
-    cwd.starts_with(temp) || is_under_dir(cwd, &hub_home.join("command-center"))
+/// 会话文件名里的会话号。pi 的文件名是 `<时间戳>_<会话号>.jsonl`，会话号里没有下划线；
+/// 不带时间戳前缀的写法（`<会话号>.jsonl`）整个文件名就是会话号。
+pub(crate) fn session_id_of_session_file(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_default();
+    stem.rsplit('_').next().unwrap_or(&stem).to_string()
 }
 
-/// `cwd` 是否就是 `dir` 或在它之下。按路径段比（`command-center-other` 这类同
-/// 前缀的兄弟目录不算），斜杠两种写法都认，Windows 下不分大小写。
-fn is_under_dir(cwd: &Path, dir: &Path) -> bool {
-    fn fold(path: &Path) -> String {
-        let text = path.to_string_lossy().replace('\\', "/");
-        let text = text.trim_end_matches('/');
-        if cfg!(windows) {
-            text.to_lowercase()
-        } else {
-            text.to_string()
-        }
-    }
-    let dir = fold(dir);
-    let cwd = fold(cwd);
-    cwd == dir || cwd.starts_with(&format!("{dir}/"))
+/// 一个会话目录里的全部会话号（按文件名排序：文件名以时间戳开头，所以也是按建的先后）。
+/// 给指挥台启动时的一次性补标用。
+pub(crate) fn session_file_ids(dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .map(|ext| ext == "jsonl")
+                        .unwrap_or(false)
+                })
+                .map(|path| session_id_of_session_file(&path))
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
-/// Read the `cwd` field from the first JSONL session header in a directory.
-fn read_cwd_from_session_dir(dir: &Path) -> Option<String> {
-    for entry in fs::read_dir(dir).ok()? {
-        let path = entry.ok()?.path();
-        if path.extension().map(|ext| ext == "jsonl").unwrap_or(false) {
-            if let Some(cwd) = read_cwd_from_jsonl(&path) {
-                return Some(cwd);
-            }
-        }
-    }
-    None
+/// 目录里算数的会话文件（只看 `.jsonl`，`keep` 为假的跳过），按文件名排序。
+fn regular_session_files(dir: &Path, keep: &impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .map(|ext| ext == "jsonl")
+                        .unwrap_or(false)
+                })
+                .filter(|path| keep(path))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// 目录里算数的会话文件；一个都没有（目录是空的，或者全是打了标的主智能体会话）→ `None`，
+/// 这个目录不算项目。
+fn project_files_in(dir: &Path, keep: &impl Fn(&Path) -> bool) -> Option<Vec<PathBuf>> {
+    let files = regular_session_files(dir, keep);
+    (!files.is_empty()).then_some(files)
+}
+
+/// Read the `cwd` field from the first JSONL session header among `files` that has one.
+fn read_cwd_from_files(files: &[PathBuf]) -> Option<String> {
+    files.iter().find_map(|path| read_cwd_from_jsonl(path))
 }
 
 /// Extract `cwd` from the `{"type":"session","cwd":"..."}` header line.
@@ -1241,22 +1274,6 @@ fn read_cwd_from_jsonl(path: &Path) -> Option<String> {
         }
     }
     None
-}
-
-fn count_pi_sessions_in_dir(dir: &Path) -> usize {
-    fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok())
-                .filter(|e| {
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "jsonl")
-                        .unwrap_or(false)
-                })
-                .count()
-        })
-        .unwrap_or(0)
 }
 
 fn file_modified_utc(path: &Path) -> Option<DateTime<Utc>> {
@@ -1933,39 +1950,87 @@ mod non_project_cwd_tests {
         assert!(!is_non_project_cwd(&PathBuf::from("D:/work/Temp-projects")));
     }
 
-    /// v0.10.0 需求2：任务指挥台分派者的工作目录
-    /// （`<hub_home>/command-center/dispatcher`）不是项目——它的会话目录不该出现在
-    /// 项目列表里。默认工作空间（`<hub_home>/JishuProjects`）与同前缀的兄弟目录
-    /// 不受影响。两个根目录显式注入：测试里 hub 数据目录本身也在临时目录下，
-    /// 走环境变量的话临时目录那条规则会盖住这里要验的规则。
+    /// v0.10.0 需求2 装包后反馈（`00` §二十四）：主智能体的工作目录不再按目录过滤——测试里的 hub 数据
+    /// 目录在临时目录下，换一个不在临时目录下的写法来验「只看会话号、不看目录」。
     #[test]
-    fn command_center_cwd_is_filtered() {
-        use super::is_non_project_cwd_in;
-        use std::path::Path;
-        let temp = Path::new(r"D:\scratch-temp");
-        let hub = Path::new(r"D:\hub-home\.jishu-hub");
-        let command_center = hub.join("command-center");
-        let non_project = |cwd: &Path| is_non_project_cwd_in(cwd, temp, hub);
-        assert!(non_project(&command_center));
-        assert!(non_project(&command_center.join("dispatcher")));
-        assert!(!non_project(&hub));
-        assert!(!non_project(&hub.join("JishuProjects")));
-        assert!(!non_project(&hub.join("command-center-other")));
-        assert!(!non_project(&hub.join("command")));
-        // 正斜杠写法、大小写漂移（Windows）同样认得。
-        let forward = PathBuf::from(
-            command_center
-                .join("dispatcher")
-                .to_string_lossy()
-                .replace('\\', "/"),
+    fn the_lead_working_directory_is_not_filtered_by_path() {
+        let lead_dir = PathBuf::from(r"D:\hub-home\.jishu-hub\command-center\dispatcher");
+        assert!(!is_non_project_cwd(&lead_dir));
+    }
+}
+
+/// 主智能体的会话按会话号打标之后，项目扫描只数没打标的会话（v0.10.0 需求2 装包后反馈，`00` §二十四）。
+#[cfg(test)]
+mod lead_mark_scan_tests {
+    use super::{project_files_in, regular_session_files, session_file_ids, session_id_of_session_file};
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    fn touch(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, "{\"type\":\"session\",\"cwd\":\"D:/proj\"}\n").unwrap();
+        path
+    }
+
+    #[test]
+    fn the_session_id_is_the_part_after_the_timestamp() {
+        let id = |name: &str| session_id_of_session_file(&PathBuf::from(name));
+        assert_eq!(
+            id("2026-12-05T00-33-25-067Z_01a2439e-b84b-71ad.jsonl"),
+            "01a2439e-b84b-71ad"
         );
-        assert!(non_project(&forward));
-        #[cfg(windows)]
-        assert!(non_project(&PathBuf::from(
-            forward.to_string_lossy().to_uppercase()
-        )));
-        // 临时目录那条规则照旧。
-        assert!(non_project(&temp.join("subagent-probe")));
-        assert!(!non_project(&Path::new(r"D:\scratch-temporary")));
+        // 不带时间戳前缀的写法：整个文件名就是会话号。
+        assert_eq!(id("01a2439e-b84b-71ad.jsonl"), "01a2439e-b84b-71ad");
+    }
+
+    /// 一个目录三个会话文件（两个打了标、一个没有）：算数的只有没打标的那个。
+    #[test]
+    fn the_project_scan_counts_only_sessions_that_are_not_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let lead_a = touch(dir.path(), "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl");
+        let lead_b = touch(dir.path(), "2026-12-05T00-34-00-000Z_aaaaaaaa-0000-7000-8000-000000000002.jsonl");
+        let plain = touch(dir.path(), "2026-12-05T00-35-00-000Z_bbbbbbbb-0000-7000-8000-000000000001.jsonl");
+        std::fs::write(dir.path().join("notes.txt"), "not a session").unwrap();
+
+        let marked: HashSet<String> = [
+            "aaaaaaaa-0000-7000-8000-000000000001",
+            "aaaaaaaa-0000-7000-8000-000000000002",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let keep = |path: &Path| !marked.contains(&session_id_of_session_file(path));
+
+        let files = project_files_in(dir.path(), &keep).expect("有一条普通会话，算项目");
+        assert_eq!(files, vec![plain.clone()], "数量只数没打标的；别的扩展名不算");
+        let all = regular_session_files(dir.path(), &|_| true);
+        assert_eq!(all.len(), 3, "不看标记时三个会话文件都在（原始清单不受影响）");
+        assert!(all.contains(&lead_a) && all.contains(&lead_b));
+    }
+
+    /// 目录里全是打了标的会话：不算项目（项目列表里不出现）。
+    #[test]
+    fn a_directory_with_only_marked_lead_sessions_is_not_a_project() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl");
+        touch(dir.path(), "2026-12-05T00-34-00-000Z_aaaaaaaa-0000-7000-8000-000000000002.jsonl");
+        let keep = |_: &Path| false;
+        assert!(project_files_in(dir.path(), &keep).is_none());
+    }
+
+    /// 一次性补标要的清单：目录里全部会话号，按文件名排序，别的文件不算。
+    #[test]
+    fn session_file_ids_lists_every_session_id_in_creation_order() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "2026-12-05T00-34-00-000Z_bbbbbbbb-0000-7000-8000-000000000002.jsonl");
+        touch(dir.path(), "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl");
+        std::fs::write(dir.path().join("readme.md"), "x").unwrap();
+        assert_eq!(
+            session_file_ids(dir.path()),
+            vec![
+                "aaaaaaaa-0000-7000-8000-000000000001".to_string(),
+                "bbbbbbbb-0000-7000-8000-000000000002".to_string(),
+            ]
+        );
     }
 }

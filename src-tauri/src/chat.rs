@@ -1507,11 +1507,32 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
 /// 条目以「进程存在」等价——回合结束即被 on_finish 移除）。[`chat_turn_active`]
 /// 在这之上还多一层「引擎私下问主智能体的轮次不答在跑」，这里不多这一层。
 /// 无项目归属的条目（project_encoded 空）跳过——不参与标签聚合。
+/// v0.10.0 需求2 装包后反馈：主智能体（分派者）的会话不是人的聊天会话，打了标的条目不给——
+/// 标题栏的状态灯、固定标签的「最近会话」都不看它。退出确认的清单（[`running_turn_sessions`]）
+/// 照旧列全，不减。
 #[tauri::command]
 pub fn chat_active_sessions(app: AppHandle) -> Vec<ActiveChatSession> {
-    running_turn_sessions(&app)
+    let rows = running_turn_sessions(&app);
+    let lead = app
+        .try_state::<crate::commands::command_center::CommandCenterState>()
+        .map(|cc| crate::commands::command_center::lead_session_ids(&cc))
+        .unwrap_or_default();
+    without_lead_active_sessions(rows, &lead)
         .into_iter()
         .filter(|session| !session.project_encoded.is_empty())
+        .collect()
+}
+
+/// [`chat_active_sessions`] 里去掉打了标的会话（没有标记时原样返回）。
+pub(crate) fn without_lead_active_sessions(
+    rows: Vec<ActiveChatSession>,
+    lead: &std::collections::HashSet<String>,
+) -> Vec<ActiveChatSession> {
+    if lead.is_empty() {
+        return rows;
+    }
+    rows.into_iter()
+        .filter(|row| !lead.contains(&row.session_id))
         .collect()
 }
 
@@ -2243,5 +2264,25 @@ mod tests {
         let j2: serde_json::Value = serde_json::from_str(kept_lines[3]).unwrap();
         assert_eq!(j1["parentId"], "b", "首条回补链到保留区末条");
         assert_eq!(j2["parentId"], "t1", "次条回补链到前一条回补行");
+    }
+
+    /// v0.10.0 需求2 装包后反馈（`00` §二十四）：标题栏的状态灯不看打了标的主智能体会话；没有标记时原样返回。
+    #[test]
+    fn title_bar_lights_ignore_marked_lead_sessions() {
+        let row = |session_id: &str| ActiveChatSession {
+            session_id: session_id.to_string(),
+            agent_id: "jishu-self".to_string(),
+            project_encoded: "enc".to_string(),
+        };
+        let rows = vec![row("plain-a"), row("lead-1"), row("plain-b")];
+        let lead: std::collections::HashSet<String> =
+            ["lead-1"].into_iter().map(String::from).collect();
+        let ids: Vec<String> = without_lead_active_sessions(rows.clone(), &lead)
+            .into_iter()
+            .map(|r| r.session_id)
+            .collect();
+        assert_eq!(ids, ["plain-a", "plain-b"]);
+        let none = std::collections::HashSet::new();
+        assert_eq!(without_lead_active_sessions(rows, &none).len(), 3);
     }
 }

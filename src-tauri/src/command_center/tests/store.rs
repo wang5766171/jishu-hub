@@ -22,6 +22,8 @@ fn open_creates_schema_and_stamps_version() {
         "requests",
         "settings",
         "dispatcher_turns",
+        "batches",
+        "lead_sessions",
     ] {
         let n: i64 = conn
             .query_row(
@@ -835,4 +837,199 @@ fn deleting_a_task_removes_only_its_own_rows() {
     assert_eq!(store.list_dispatcher_turns("t2").unwrap().len(), 1);
     // 不存在的任务：删了也没事。
     store.delete_task("nope").unwrap();
+}
+
+// ── 主智能体会话的标记（v0.10.0 需求2 装包后反馈，`00` §二十四）────────────────────
+//
+// 常规会话区只认这个标记：按会话号记、不看目录；跟任务行分开存，删任务不删它。
+
+/// 标记和「记下真实会话号」是同一笔；删任务、换会话号都不丢；任务已经不在了，晚到的会话号照样打标。
+#[test]
+fn a_lead_session_mark_is_written_with_the_session_id_and_outlives_the_task() {
+    let (store, path, _dir) = temp_db();
+    store
+        .insert_task(&sample_task("t1", TaskStatus::Active), &TaskContext::default())
+        .unwrap();
+    assert!(!store.is_marked_lead_session("lead-1").unwrap());
+    assert!(
+        store.set_task_dispatcher_session("t1", "lead-1").unwrap(),
+        "任务在，列写上了"
+    );
+    assert!(
+        store.is_marked_lead_session("lead-1").unwrap(),
+        "标记和会话号同一笔写"
+    );
+    assert_eq!(
+        store.get_task("t1").unwrap().dispatcher_session_id.as_deref(),
+        Some("lead-1")
+    );
+
+    // 编辑重发换了会话号：新号打上标，旧号的标记还在（两个会话文件都在）。
+    assert!(store.set_task_dispatcher_session("t1", "lead-1b").unwrap());
+    assert!(store.is_marked_lead_session("lead-1").unwrap());
+    assert!(store.is_marked_lead_session("lead-1b").unwrap());
+
+    // 删任务：任务行带走，标记留下。
+    store.delete_task("t1").unwrap();
+    assert!(store.get_task("t1").is_err());
+    assert!(
+        store.is_marked_lead_session("lead-1").unwrap(),
+        "删任务不删标记——会话文件还在"
+    );
+    assert!(store.is_marked_lead_session("lead-1b").unwrap());
+
+    // 任务已经不在了，晚到的真实会话号：列写不上，标记照样打。
+    assert!(
+        !store.set_task_dispatcher_session("t1", "lead-1c").unwrap(),
+        "任务不在，列没写上"
+    );
+    assert!(store.is_marked_lead_session("lead-1c").unwrap());
+
+    // 空会话号不是一条会话，不打标；重复打标不出第二行。
+    store.set_task_dispatcher_session("t9", "  ").unwrap();
+    assert!(!store.is_marked_lead_session("").unwrap());
+    assert!(!store.is_marked_lead_session("  ").unwrap());
+    store.set_task_dispatcher_session("t9", "lead-1").unwrap();
+    assert_eq!(
+        store.lead_session_ids().unwrap(),
+        ["lead-1", "lead-1b", "lead-1c"]
+            .into_iter()
+            .map(String::from)
+            .collect::<std::collections::HashSet<_>>()
+    );
+    let conn = Connection::open(&path).unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM lead_sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 3);
+}
+
+/// 升级到带标记表的这一版：存量任务里记了会话号的原样进标记表；没记的不猜；再开一次不多不少。
+#[test]
+fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cc.db");
+    {
+        let store = Store::open(&path).unwrap();
+        for id in ["t1", "t2"] {
+            store
+                .insert_task(&sample_task(id, TaskStatus::Done), &TaskContext::default())
+                .unwrap();
+        }
+        store.set_task_dispatcher_session("t1", "lead-1").unwrap();
+        // 退回 v5 的样子：没有标记表。
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE lead_sessions; PRAGMA user_version = 5;")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert!(
+        store.is_marked_lead_session("lead-1").unwrap(),
+        "存量任务记着的会话号补上了"
+    );
+    let ids = store.lead_session_ids().unwrap();
+    assert_eq!(
+        ids,
+        ["lead-1"].into_iter().map(String::from).collect::<std::collections::HashSet<_>>(),
+        "没记会话号的 t2 不猜"
+    );
+    assert_eq!(
+        store.get_task("t1").unwrap().dispatcher_session_id.as_deref(),
+        Some("lead-1"),
+        "任务行原样"
+    );
+    let version: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    drop(store);
+    let again = Store::open(&path).unwrap();
+    assert_eq!(again.lead_session_ids().unwrap().len(), 1, "再开一次不多不少");
+}
+
+/// 一次性补标：目录里已有的会话号全部打标；只做一次——之后目录里新出现的普通会话不会被标上。
+#[test]
+fn lead_sessions_that_predate_the_marks_are_marked_once() {
+    let (store, _, _dir) = temp_db();
+    let legacy = ["old-a", "old-b", "old-c"].map(String::from);
+    assert_eq!(store.backfill_lead_marks_once(legacy, now()).unwrap(), 3);
+    for id in ["old-a", "old-b", "old-c"] {
+        assert!(store.is_marked_lead_session(id).unwrap(), "{id}");
+    }
+    // 第二次启动：目录里多了一条人的普通会话，不标；旧的也不重复写。
+    let again = ["old-a", "old-b", "old-c", "plain-new"].map(String::from);
+    assert_eq!(store.backfill_lead_marks_once(again, now()).unwrap(), 0);
+    assert!(!store.is_marked_lead_session("plain-new").unwrap());
+    assert_eq!(store.lead_session_ids().unwrap().len(), 3);
+}
+
+/// 项目扫描那一侧只读读标记：不改档案库（不迁移、不动文件）；库不在、表还没有 → 空集，也不顺手建出东西来。
+#[test]
+fn reading_lead_marks_for_the_scan_never_writes_to_the_archive() {
+    use crate::command_center::schema::marked_lead_sessions_on_disk;
+    let (_store, path, dir) = temp_db();
+    _store.set_task_dispatcher_session("t1", "lead-1").unwrap();
+    _store.set_task_dispatcher_session("t1", "lead-2").unwrap();
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let ids = marked_lead_sessions_on_disk(&path);
+    assert_eq!(
+        ids,
+        ["lead-1", "lead-2"]
+            .into_iter()
+            .map(String::from)
+            .collect::<std::collections::HashSet<_>>()
+    );
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before,
+        "只读：档案库文件没动"
+    );
+
+    // 库不在：空集，不建文件。
+    let missing = dir.path().join("nope").join("cc.db");
+    assert!(marked_lead_sessions_on_disk(&missing).is_empty());
+    assert!(!missing.exists());
+
+    // 旧库（还没有标记表）：空集，不报错，也不去迁移它。
+    let old = dir.path().join("old.db");
+    {
+        let conn = Connection::open(&old).unwrap();
+        conn.execute_batch("CREATE TABLE tasks (id TEXT); PRAGMA user_version = 5;")
+            .unwrap();
+    }
+    let old_before = std::fs::metadata(&old).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert!(marked_lead_sessions_on_disk(&old).is_empty());
+    assert_eq!(std::fs::metadata(&old).unwrap().modified().unwrap(), old_before);
+    let version: i64 = Connection::open(&old)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 5, "没被顺手升级");
+}
+
+/// 标记还没落库的那一小段：指挥台追踪着的主智能体会话同样算；执行者的会话、临时号不算。
+#[test]
+fn lead_session_ids_cover_both_the_archive_and_what_the_engine_is_tracking() {
+    use super::support::Harness;
+    use crate::command_center::Role;
+    let h = Harness::new();
+    h.store.set_task_dispatcher_session("t-done", "lead-stored").unwrap();
+    h.svc.track("lead-inflight", "t1", None, Role::Dispatcher, false);
+    h.svc.track("pending-7b0c", "t1", None, Role::Dispatcher, false);
+    h.svc
+        .track("step-session", "t1", Some("t1-s1"), Role::Executor, false);
+
+    let ids = h.svc.lead_session_ids();
+    assert!(ids.contains("lead-stored"), "档案库里记下的在");
+    assert!(ids.contains("lead-inflight"), "追踪着、还没落库的在");
+    assert!(!ids.contains("pending-7b0c"), "临时号不是一条会话");
+    assert!(!ids.contains("step-session"), "执行者的会话不是主智能体的会话");
+    assert!(h.svc.is_lead_session("lead-inflight"));
+    assert!(h.svc.is_lead_session("lead-stored"));
+    assert!(!h.svc.is_lead_session("step-session"));
+    assert!(!h.svc.is_lead_session("never-seen"));
 }

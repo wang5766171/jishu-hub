@@ -60,7 +60,8 @@ pub mod prompts;
 mod queries;
 mod recover;
 pub mod risk;
-mod schema;
+// 项目扫描（内置智能体那一侧）要只读地读标记，命令层的启动要档案库的路径：对 crate 内开放。
+pub(crate) mod schema;
 mod service;
 pub(crate) mod settings;
 pub mod store;

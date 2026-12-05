@@ -17,14 +17,19 @@ export const START_SEND_NAME = "发送";
  *  `error` 是替身替它接下的提交失败（真会话页是弹窗提示，见输入框的真渲染用例）。 */
 export const startAdapterProbe: { current: StartComposerAdapter | null; error: unknown } = { current: null, error: null };
 
-/** 页面级用例里 `@/pages/chat-page` 的替身：给了发起适配就是发起页，没给就是普通会话页（只留记号）。 */
-export function ChatPageStub({
-  navigateToSession,
-  startAdapter,
-}: {
+/** 最近一次画出来的会话页替身拿到的全部 props：用例核对「外面给了什么」（例如没给 `includeLeadSessions`）。 */
+export const chatPageStubProps: { current: Record<string, unknown> | null } = { current: null };
+
+type StubProps = {
   navigateToSession?: string | null;
   startAdapter?: StartComposerAdapter;
-}) {
+  [key: string]: unknown;
+};
+
+/** 页面级用例里 `@/pages/chat-page` 的替身：给了发起适配就是发起页，没给就是普通会话页（只留记号）。 */
+export function ChatPageStub(props: StubProps) {
+  const { navigateToSession, startAdapter } = props;
+  chatPageStubProps.current = props;
   if (!startAdapter) return <div data-testid="chat-page" data-session={navigateToSession} />;
   startAdapterProbe.current = startAdapter;
   return <StartPageStub adapter={startAdapter} />;

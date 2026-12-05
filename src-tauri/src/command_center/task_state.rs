@@ -109,20 +109,93 @@ impl Store {
         Ok(())
     }
 
-    /// 记下分派者会话的真实会话号：只动这一列。任务不在了返回 `false`。
+    /// 记下分派者会话的真实会话号：只动 `dispatcher_session_id` 这一列，并给这条会话打上
+    /// 「主智能体会话」的标记（`lead_sessions` 表，按**会话号**记，同一个事务）。任务不在了返回 `false`——
+    /// 标记照样打：会话文件还在，它就还是主智能体的会话（v0.10.0 需求2 装包后反馈，`00` §二十四：
+    /// 常规会话区只认这个标记；主智能体的工作目录里照样能有人的普通会话，所以不按目录认）。
+    /// 编辑重发换了会话号就再给新号打一个——标记跟着会话文件走。
     pub fn set_task_dispatcher_session(
         &self,
         task_id: &str,
         session_key: &str,
     ) -> Result<bool, String> {
         let conn = self.connect()?;
-        let written = conn
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let written = tx
             .execute(
                 "UPDATE tasks SET dispatcher_session_id = ?2 WHERE id = ?1",
                 params![task_id, session_key],
             )
             .map_err(db_err)?;
+        insert_lead_mark(&tx, task_id, session_key, crate::util::now_ms())?;
+        tx.commit().map_err(db_err)?;
         Ok(written > 0)
+    }
+
+    /// 打了标的全部会话号。
+    pub fn lead_session_ids(&self) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT session_id FROM lead_sessions")
+            .map_err(db_err)?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(db_err)?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            out.insert(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
+    /// 这条会话打没打标。
+    pub fn is_marked_lead_session(&self, session_id: &str) -> Result<bool, String> {
+        let conn = self.connect()?;
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM lead_sessions WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// 一次性补标（档案库升到带标记表的那一版之后，第一次启动时做）：`session_ids` 是主智能体
+    /// 工作目录里这一刻已有的会话文件对应的会话号，全部打上标记。打标机制上线之前，那里面的会话
+    /// 都是主智能体的会话（任务删了、或那时没记会话号，在档案库里对不上）。
+    ///
+    /// **只做一次**，做没做过记在档案库里（`settings` 表的一个键，和标记同一个事务）：以后人在这个
+    /// 目录里新建的普通会话不经过这里，不会被标上。返回这次新打标的个数。
+    pub fn backfill_lead_marks_once<I>(&self, session_ids: I, now: i64) -> Result<usize, String>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        const FLAG: &str = "lead_marks_backfilled";
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let done: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key = ?1",
+                params![FLAG],
+                |row| row.get(0),
+            )
+            .map_err(db_err)?;
+        if done > 0 {
+            return Ok(0);
+        }
+        let mut marked = 0;
+        for session_id in session_ids {
+            if session_id.trim().is_empty() {
+                continue;
+            }
+            marked += insert_lead_mark(&tx, "", &session_id, now)?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, '1')",
+            params![FLAG],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(marked)
     }
 
     /// 取消任务，一个事务里做完：未到终态的步骤转「已取消」、未完结的请求作废、
@@ -303,6 +376,25 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
 pub(super) fn immediate(conn: &Connection) -> Result<rusqlite::Transaction<'_>, String> {
     rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
         .map_err(db_err)
+}
+
+/// 给会话号打上「主智能体会话」的标记（已经在标记表里的不动）。返回这次是不是新写了一行。
+/// 空会话号不打（还没有真实会话号的时候不是一条会话）。
+fn insert_lead_mark(
+    conn: &Connection,
+    task_id: &str,
+    session_id: &str,
+    now: i64,
+) -> Result<usize, String> {
+    let session_id = session_id.trim();
+    if session_id.is_empty() {
+        return Ok(0);
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO lead_sessions (session_id, task_id, marked_at) VALUES (?1, ?2, ?3)",
+        params![session_id, task_id, now],
+    )
+    .map_err(db_err)
 }
 
 /// 还能接时间线的任务状态：除了「已取消」。已完成的任务要接——最后一步完成的

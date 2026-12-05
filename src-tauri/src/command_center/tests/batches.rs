@@ -130,7 +130,7 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 5, "当前程序支持的是 v5");
+    assert_eq!(SCHEMA_VERSION, 6, "当前程序支持的是 v6");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();

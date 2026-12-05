@@ -15,7 +15,7 @@ import { CommandCenterPage } from "./command-center-page";
 import { AgentContext } from "@/agents/AgentContext";
 import type { AgentStatus } from "@/agents/types";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
-import { START_INPUT_NAME, START_SEND_NAME, startAdapterProbe } from "@/features/command-center/__fixtures__/start-page-stub";
+import { START_INPUT_NAME, START_SEND_NAME, chatPageStubProps, startAdapterProbe } from "@/features/command-center/__fixtures__/start-page-stub";
 import { getViewMode, resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
@@ -165,6 +165,12 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     // 会话页是按「新会话」那一屏挂的：没有左栏、不打开任何会话。候选到齐后外面说「可以发了」。
     await waitFor(() => expect(startAdapterProbe.current?.ready).toBe(true));
     expect(startAdapterProbe.current!.heading).toBe("想完成什么？直接说");
+  });
+
+  it("LV-F1 发起页不点名要看主智能体的会话：会话页没收到 includeLeadSessions（和常规会话页一样，后端默认不列打了标的会话）", async () => {
+    renderPage();
+    await ready();
+    expect(chatPageStubProps.current).not.toHaveProperty("includeLeadSessions");
   });
 
   it("ST-G2 回车发送：按新建任务的默认值建任务，那句话是任务目标、也原样发给主智能体（验收标准不带）；发完落到新任务的会话上", async () => {

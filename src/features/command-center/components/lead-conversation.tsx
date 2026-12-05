@@ -196,6 +196,8 @@ export function LeadConversation({
           currentProject={project}
           hideSidebar
           navigateToSession={session_id}
+          // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
+          includeLeadSessions
           onRefresh={NO_REFRESH}
           sessionNames={sessionNames}
           refetchNames={NO_NAMES}

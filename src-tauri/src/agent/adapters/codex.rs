@@ -723,8 +723,12 @@ impl TerminalAdapter for CodexAdapter {
 /// 遍历 ~/.codex/sessions 下的 rollout-*.jsonl，按首行 payload.cwd 统计
 /// 每个项目根的会话数与最近修改时间（v0.7.4：纯 CLI 用户无 electron roots
 /// 与 session_index，rollout 是唯一可靠来源）。
+/// `~/.codex/sessions/**/rollout-*.jsonl` 按首行的 cwd 归到各项目名下，记（会话数，最新修改时间）。
+/// 文件名里带着打了标的主智能体会话号的不数（`lead`，v0.10.0 需求2 装包后反馈：主智能体用 Codex 跑任务时
+/// 会话落在这里，不认标记的话主智能体的工作目录会作为一个项目出现在常规会话区的项目页上）。
 fn rollout_stats_from_dir(
     sessions_dir: &std::path::Path,
+    lead: &crate::project::LeadMarks,
 ) -> std::collections::HashMap<String, (usize, Option<std::time::SystemTime>)> {
     use std::collections::HashMap;
     let mut stats: HashMap<String, (usize, Option<std::time::SystemTime>)> = HashMap::new();
@@ -737,6 +741,9 @@ fn rollout_stats_from_dir(
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
+                continue;
+            }
+            if crate::project::file_is_marked_lead(&path, lead) {
                 continue;
             }
             let name = path
@@ -800,7 +807,8 @@ impl ProjectAdapter for CodexAdapter {
                 }
             }
         }
-        let rollout_stats = rollout_stats_from_dir(&home.join(".codex").join("sessions"));
+        let lead = crate::project::marked_lead_sessions();
+        let rollout_stats = rollout_stats_from_dir(&home.join(".codex").join("sessions"), &lead);
         for cwd in rollout_stats.keys() {
             if !roots.iter().any(|r| r == cwd) {
                 roots.push(cwd.clone());
@@ -808,7 +816,7 @@ impl ProjectAdapter for CodexAdapter {
         }
 
         let mut projects = Vec::new();
-        let session_counts = self.session_counts_by_cwd();
+        let session_counts = self.session_counts_by_cwd(&lead);
         for path_str in roots {
             let path = std::path::Path::new(&path_str);
             if !path.exists() {
@@ -941,9 +949,12 @@ impl CodexAdapter {
     /// Count sessions per project cwd in a single pass over the global index,
     /// avoiding an O(projects × sessions) rescan (the previous per-project
     /// counter re-read the whole index and reopened every rollout file).
-    fn session_counts_by_cwd(&self) -> std::collections::HashMap<String, usize> {
+    fn session_counts_by_cwd(&self, lead: &crate::project::LeadMarks) -> std::collections::HashMap<String, usize> {
         let mut counts = std::collections::HashMap::new();
         for session in self.list_sessions_all_internal().unwrap_or_default() {
+            if lead.contains(&session.id) {
+                continue;
+            }
             if let Some(cwd) = session.project_path {
                 *counts.entry(cwd).or_insert(0) += 1;
             }
@@ -1559,11 +1570,25 @@ mod tests {
         )
         .unwrap();
         std::fs::write(day.join("notes.txt"), "not a rollout").unwrap();
+        // v0.10.0 需求2 装包后反馈：一条打了标的主智能体会话（文件名 `rollout-<时间>-<会话号>.jsonl`，会话号在标记表里）
+        let lead_id = "0199aaaa-1111-2222-3333-444444444444";
+        std::fs::write(
+            day.join(format!("rollout-2026-08-17T13-00-00-{lead_id}.jsonl")),
+            meta("E:/JishuTest"),
+        )
+        .unwrap();
 
-        let stats = super::rollout_stats_from_dir(&dir.join("sessions"));
+        let stats = super::rollout_stats_from_dir(&dir.join("sessions"), &Default::default());
         assert_eq!(stats.len(), 2, "one entry per distinct cwd");
-        assert_eq!(stats["E:/JishuTest"].0, 2);
+        assert_eq!(stats["E:/JishuTest"].0, 3);
         assert!(stats["E:/JishuTest"].1.is_some(), "mtime captured");
+        assert_eq!(stats["D:/Other"].0, 1);
+
+        let stats = super::rollout_stats_from_dir(
+            &dir.join("sessions"),
+            &std::collections::HashSet::from([lead_id.to_string()]),
+        );
+        assert_eq!(stats["E:/JishuTest"].0, 2, "打了标的主智能体会话不数");
         assert_eq!(stats["D:/Other"].0, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
