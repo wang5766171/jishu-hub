@@ -591,6 +591,42 @@ describe("CommandCenterPage", () => {
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-2" }, { taskId: "task-1" }]);
   });
 
+  it("PT-F10 带着任务和「看板」进指挥台：不用点页签，直接落在那个任务的看板；页面开着时再来一次也回看板；不带「看板」的请求仍是会话页签（装包后补充调整，用户：「点击后进入任务看板页面」）", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask(), makeTask({ id: "task-2", title: "另一个任务" })],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2", title: "另一个任务" }) }) },
+    });
+    // 刚进页面（在任务面板上点了「进入任务看板」）：右栏直接是这个任务的看板，会话页签不在。
+    const { rerender, unmount } = renderPage({ focusTask: { taskId: "task-2", key: 1, view: "board" } });
+    await waitFor(() =>
+      expect(document.querySelector('[data-task-id="task-2"][data-task-view="board"]')).not.toBeNull(),
+    );
+    expect(getViewMode()).toBe("board");
+    expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
+
+    // 人切到了会话页签，又去面板上点了一次「进入任务看板」（页面还开着，是一次新的请求）：回到看板。
+    act(() => setViewMode("chat"));
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-2"][data-task-view="chat"]')).not.toBeNull());
+    rerender(
+      <CommandCenterPage
+        onBack={vi.fn()}
+        onOpenSession={vi.fn()}
+        focusTask={{ taskId: "task-2", key: 2, view: "board" }}
+      />,
+    );
+    await waitFor(() =>
+      expect(document.querySelector('[data-task-id="task-2"][data-task-view="board"]')).not.toBeNull(),
+    );
+    expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
+
+    // 不带「看板」的请求（左栏入口、空态里的「打开指挥台」）：落点照旧，是会话页签。
+    unmount();
+    renderPage({ focusTask: { taskId: "task-1", key: 3 } });
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-1"][data-task-view="chat"]')).not.toBeNull());
+    expect(getViewMode()).toBe("chat");
+    expect(document.querySelector('[data-task-view="board"]')).toBeNull();
+  });
+
   it("任务详情分块：要做成什么 / 验收标准在主体；设置（项目范围 / 审批方式 / 分派模型 / 执行智能体）收在同一块，动态跟在它后面", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
     const { container } = renderPage({ focusTask: { taskId: "task-1", key: 1 } });

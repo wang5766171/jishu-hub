@@ -14,10 +14,11 @@ import {
   CommandCenterProvider,
   useCommandCenter,
 } from "@/features/command-center/use-command-center";
-import { leaveCenterView } from "@/features/command-center/command-center-view";
+import { leaveCenterView, setViewMode } from "@/features/command-center/command-center-view";
 import { CommandCenterSidebar } from "@/features/command-center/components/task-sidebar";
 import type { OpenSessionFn } from "@/features/command-center/components/step-actions";
 import { CommandCenterMain } from "@/features/command-center/components/main";
+import type { CommandCenterFocus } from "@/lib/command-center-nav";
 
 export interface CommandCenterPageProps {
   /** 去「会话工作区」（左栏的「会话工作区」入口）。 */
@@ -25,7 +26,7 @@ export interface CommandCenterPageProps {
   /** 进入某个步骤的会话：App 负责解析 / 添加项目、换到会话页、打开会话。 */
   onOpenSession: OpenSessionFn;
   /** 最近一次打开指挥台的请求（带 key：同一个任务连点两次也重新聚焦）；taskId 为空 = 保持当前选中。 */
-  focusTask?: { taskId: string | null; key: number } | null;
+  focusTask?: CommandCenterFocus | null;
 }
 
 export function CommandCenterPage({ onBack, onOpenSession, focusTask = null }: CommandCenterPageProps) {
@@ -45,17 +46,20 @@ function CommandCenterView({
 }: {
   onBack: () => void;
   onOpenSession: OpenSessionFn;
-  focusTask?: { taskId: string | null; key: number } | null;
+  focusTask?: CommandCenterFocus | null;
 }) {
   const cc = useCommandCenter();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { selectTask, startFromConversation } = cc;
 
-  // 从别处带着任务 id 过来（侧边任务面板的「返回指挥台」）：选中那个任务。
+  // 从别处带着任务 id 过来（任务面板的「进入任务看板」）：选中那个任务。请求里说了停在哪个页签就停在
+  // 哪个（面板那个入口落看板）；没说的（左栏入口、空态「打开指挥台」）仍是默认的会话页签。
   const focusTaskId = focusTask?.taskId ?? null;
   const focusKey = focusTask?.key ?? 0;
+  const focusView = focusTask?.view ?? null;
   useEffect(() => {
     if (focusTaskId !== null) selectTask(focusTaskId);
+    if (focusView === "board") setViewMode("board");
     // 只在导航请求变化时跑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey]);

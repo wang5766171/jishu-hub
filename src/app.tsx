@@ -54,7 +54,7 @@ import { onManageNav, openManagePage } from "@/lib/app-nav";
 // v0.10.0 需求2：任务指挥台——与项目、常规会话并列的顶级区域。入口在会话侧栏（带字、带角标；
 // v0.10.0 用户实测反馈轮裁决：标题栏不再设单独的入口）；会话页的侧边任务面板经同一导航事件
 // 跳回指挥台（可带要聚焦的任务）。
-import { onCommandCenterNav, onStepSessionNav } from "@/lib/command-center-nav";
+import { type CommandCenterFocus, onCommandCenterNav, onStepSessionNav } from "@/lib/command-center-nav";
 import { openCommandCenterAtAttention } from "@/features/command-center/attention-jump";
 import { useOpenStepSession } from "@/features/command-center/use-open-step-session";
 // v0.10.0 评审 R4-bis ②：「上次打开的项目」唯一的写入点——只在人自己挑项目的地方调。
@@ -452,11 +452,15 @@ function AppContent() {
   // 批次5（v0.9.5 需求1 GUI 改造）：会话区入口（能力中心/挂件右键）→
   // 管理页导航事件（tab 消费在 manage-page 内）。
   useEffect(() => onManageNav(() => setCurrentPage("manage")), []);
-  // v0.10.0 需求2：任务指挥台的导航请求（标题栏入口 / 侧边任务面板「返回指挥台」），
-  // 可带要聚焦的任务；key 变化 = 一次新的请求（同一个任务连点两次也重新聚焦）。
-  const [commandFocus, setCommandFocus] = useState<{ taskId: string | null; key: number } | null>(null);
+  // v0.10.0 需求2：任务指挥台的导航请求（左栏入口 / 会话页任务面板的「进入任务看板」「打开指挥台」），
+  // 可带要聚焦的任务、和进去之后停在的页签；key 变化 = 一次新的请求（同一个任务连点两次也重新聚焦）。
+  const [commandFocus, setCommandFocus] = useState<CommandCenterFocus | null>(null);
   useEffect(() => onCommandCenterNav((detail) => {
-    setCommandFocus((prev) => ({ taskId: detail.taskId ?? null, key: (prev?.key ?? 0) + 1 }));
+    setCommandFocus((prev) => ({
+      taskId: detail.taskId ?? null,
+      view: detail.view ?? null,
+      key: (prev?.key ?? 0) + 1,
+    }));
     setCurrentPage("command");
   }), []);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);

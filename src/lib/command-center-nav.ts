@@ -4,16 +4,30 @@
  * 与 app-nav 同款的事件模式：发送方只管 dispatch，App 订阅后执行。页面状态在
  * 顶层、发送方嵌套很深，props 透传成本高，所以走窗口事件。
  *
- * - 去指挥台：左栏入口、会话页任务面板的「返回指挥台」/「打开指挥台」、侧边任务面板；
+ * - 去指挥台：左栏入口、会话页任务面板的「进入任务看板」/「打开指挥台」、侧边任务面板；
+ *   进去之后停在哪个页签由请求自己带（面板的「进入任务看板」带「看板」；其余不带 = 默认的会话页签）；
  * - 进某个步骤的会话：会话页任务面板里点某个步骤（含跨项目、跨任务）。切项目、
  *   换页、打开会话由 App 经指挥台「进入会话」的那一条路完成（v0.10.0 装包实测反馈轮）。
  *
  * 任务指挥台是与项目、常规会话并列的顶级区域：进入它不需要先选项目。
  */
 
+/** 进指挥台之后停在哪个页签。 */
+export type CommandCenterViewHint = "board" | "chat";
+
 export interface CommandCenterNavDetail {
   /** 要聚焦的任务（可空 = 保持上次的选中）。 */
   taskId?: string;
+  /** 进去之后停在哪个页签（可空 = 默认的「会话」页签）。 */
+  view?: CommandCenterViewHint;
+}
+
+/** App 记下的最近一次「去指挥台」请求：聚焦的任务、停在的页签；key 每次请求加一（同一个任务连点两次也重新聚焦）。 */
+export interface CommandCenterFocus {
+  taskId: string | null;
+  /** 进去之后停在的页签（空 = 默认的「会话」页签）。 */
+  view?: CommandCenterViewHint | null;
+  key: number;
 }
 
 /** 要进入的步骤会话：步骤所在项目、会话号、该步骤的智能体（可空 = 用当前的）。 */
@@ -26,9 +40,14 @@ export interface StepSessionNavDetail {
 const NAV_COMMAND_CENTER_EVENT = "jishu:navigate-command-center";
 const NAV_STEP_SESSION_EVENT = "jishu:open-step-session";
 
-/** 请求跳转到任务指挥台（可带要聚焦的任务）。 */
-export function openCommandCenter(taskId?: string): void {
-  const detail: CommandCenterNavDetail = taskId ? { taskId } : {};
+/**
+ * 请求跳转到任务指挥台（可带要聚焦的任务、和进去之后停在的页签）。
+ * 什么都不带 = 保持上次的选中、默认的页签（detail 是空对象，订阅方按老样子读）。
+ */
+export function openCommandCenter(taskId?: string, view?: CommandCenterViewHint): void {
+  const detail: CommandCenterNavDetail = {};
+  if (taskId) detail.taskId = taskId;
+  if (view) detail.view = view;
   window.dispatchEvent(new CustomEvent<CommandCenterNavDetail>(NAV_COMMAND_CENTER_EVENT, { detail }));
 }
 

@@ -2327,7 +2327,7 @@
       "title": "Task",
       "currentStep": "This step",
       "allSteps": "All steps",
-      "back": "Back to Command Center",
+      "openBoard": "Open Task Board",
       "openCommandCenter": "Open Command Center",
       "emptyTitle": "This conversation is not a task step",
       "emptyHint": "Open a step from the Command Center and this panel shows that task and step.",

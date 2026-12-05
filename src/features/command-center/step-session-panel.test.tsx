@@ -4,6 +4,8 @@
  * 用户原话（2026-11-29 晚）：「非任务会话，打开会一闪而逝，应该是有一个空态的展示，而不是一闪而逝」。
  * 用户原话（2026-12-05 下午，`00` §二十五）：「任务步骤面板，去除其他任务的情况显示，只显示当前任务的情况。
  * 兼容两种会话形态显示，主会话和步骤会话均能识别到当前任务情况」。
+ * 用户原话（2026-12-05 晚，`00` §二十六）：「改成进入任务看板，呈现效果就是一个看板指挥部效果的图标，
+ * 鼠标放上显示进入任务看板。点击后进入任务看板页面」。
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +66,8 @@ describe("任务导航面板内容件", () => {
     expect(await screen.findByText("这个会话不是任务的步骤")).toBeInTheDocument();
     expect(screen.getByText(/在指挥台里点某个步骤的「进入会话」/)).toBeInTheDocument();
     expect(container.querySelector('[data-panel="command-center-step"][data-panel-state="empty"]')).not.toBeNull();
+    // 空态里没有任务可看：没有进看板的入口，进指挥台只有「打开指挥台」那一个钮。
+    expect(screen.queryByRole("button", { name: "进入任务看板" })).toBeNull();
     await flush();
     expect(ctx.closePanel).not.toHaveBeenCalled();
     expect(argsOf(invokeMock, "command_center_step_for_session")).toEqual([{ sessionId: "sess-plain" }]);
@@ -104,7 +108,7 @@ describe("任务导航面板内容件", () => {
     expect(argsOf(invokeMock, "command_center_lead_task_for_session")).toEqual([]);
   });
 
-  it("PT-F1 步骤会话：任务名、本步骤（标题 + 状态）、全部步骤的状态、「返回指挥台」；没有别的任务，也不读全部任务", async () => {
+  it("PT-F1 步骤会话：任务名、本步骤（标题 + 状态）、全部步骤的状态、右上角的看板图标钮；没有别的任务，也不读全部任务", async () => {
     installBackend(invokeMock, {
       ...anotherTaskInTheArchive(),
       stepForSession: {
@@ -148,16 +152,26 @@ describe("任务导航面板内容件", () => {
       container.querySelector('[data-panel="command-center-step"][data-panel-state="task"][data-panel-role="step"][data-panel-task="task-1"]'),
     ).not.toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    // 右上角进看板的入口：图标钮——里面只有图标没有文字，悬停提示（title）和读屏名字都是「进入任务看板」；
+    // 原先的文字按钮「返回指挥台」不在了。
+    const boardLink = screen.getByRole("button", { name: "进入任务看板" });
+    expect(boardLink).toHaveAttribute("title", "进入任务看板");
+    expect(boardLink).toHaveAttribute("data-panel-board-link");
+    expect(boardLink.querySelector("svg")).not.toBeNull();
+    expect(boardLink.textContent).toBe("");
+    expect(screen.queryByRole("button", { name: "返回指挥台" })).toBeNull();
+    expect(screen.queryByText("进入任务看板")).toBeNull();
   });
 
-  it("「返回指挥台」带着任务 id 发导航事件；订阅方收到", async () => {
+  it("PT-F9 点面板上的看板图标：导航请求带任务号和「看板」；步骤会话里点了是 { taskId, view: \"board\" }", async () => {
     installBackend(invokeMock, { stepForSession: { "sess-step": makeStepInfo() } });
     const seen: CommandCenterNavDetail[] = [];
     const off = onCommandCenterNav((detail) => seen.push(detail));
     render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
-    fireEvent.click(await screen.findByRole("button", { name: "返回指挥台" }));
+    fireEvent.click(await screen.findByRole("button", { name: "进入任务看板" }));
 
-    expect(seen).toEqual([{ taskId: "task-1" }]);
+    expect(seen).toEqual([{ taskId: "task-1", view: "board" }]);
     off();
   });
 
@@ -207,7 +221,7 @@ describe("任务导航面板内容件", () => {
     off();
   });
 
-  it("PT-F3 主会话里打开：任务名 + 全部步骤，没有「本步骤」；带会话号的行点了进它的会话，「返回指挥台」带着任务", async () => {
+  it("PT-F3 主会话里打开：任务名 + 全部步骤，没有「本步骤」；带会话号的行点了进它的会话，看板图标钮带着任务和「看板」", async () => {
     installBackend(invokeMock, {
       ...anotherTaskInTheArchive(),
       stepForSession: { "sess-lead": null },
@@ -237,8 +251,12 @@ describe("任务导航面板内容件", () => {
     expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-1", agentId: null }]);
     expect(within(list).queryByRole("button", { name: /步骤 2/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "返回指挥台" }));
-    expect(nav).toEqual([{ taskId: "task-1" }]);
+    // 主会话里的面板也有同一个进看板的图标钮（PT-F9 的另一半）。
+    const boardLink = screen.getByRole("button", { name: "进入任务看板" });
+    expect(boardLink).toHaveAttribute("title", "进入任务看板");
+    expect(boardLink.textContent).toBe("");
+    fireEvent.click(boardLink);
+    expect(nav).toEqual([{ taskId: "task-1", view: "board" }]);
     off();
     offNav();
   });

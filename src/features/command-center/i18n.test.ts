@@ -87,7 +87,7 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.attention.approve": "同意",
   "commandCenter.attention.deny": "不同意",
   "commandCenter.attention.answer": "答复",
-  "commandCenter.stepSessionPanel.back": "返回指挥台",
+  "commandCenter.stepSessionPanel.openBoard": "进入任务看板",
   "commandCenter.timeline.title": "动态",
   // 任务状态
   "commandCenter.status.task.pending": "待分派",

@@ -11,6 +11,9 @@
  *   一闪而逝，应该是有一个空态的展示」）；
  * - 只显示当前任务，不列别的任务（用户：「去除其他任务的情况显示，只显示当前任务的情况」）——
  *   所以面板只需要读它所在会话的那一份结论；
+ * - 右上角是进这个任务看板的图标按钮（用户：「改成进入任务看板，呈现效果就是一个看板指挥部效果的图标，
+ *   鼠标放上显示进入任务看板。点击后进入任务看板页面」）：两种会话形态里都有；换页由 App 做（经导航
+ *   事件），请求里带上「落在看板」；
  * - 从任务的会话切到普通会话时仍自动收起：面板是因为那个任务才出现的，缘由没了就收（面板外壳
  *   由宿主画，插件只能从里面收）；
  * - 数据直接取指挥台的查询命令；任务层每次变更后重查（状态跟着走）。
@@ -19,6 +22,7 @@
  * 守卫扫描，不得出现旧任务实现的任何标识符。
  */
 import { useEffect, useRef } from "react";
+import { SquareKanban } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { openCommandCenter, openStepSession } from "@/lib/command-center-nav";
@@ -129,8 +133,17 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
         <h3 className="min-w-0 break-words text-sm font-semibold text-foreground" title={info.task_title}>
           {info.task_title}
         </h3>
-        <Button variant="outline" size="xs" className="shrink-0" onClick={() => openCommandCenter(info.task_id)}>
-          {t("commandCenter.stepSessionPanel.back")}
+        {/* 进这个任务的看板：图标钮，悬停提示与读屏名字同一个文案。 */}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="-mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+          title={t("commandCenter.stepSessionPanel.openBoard")}
+          aria-label={t("commandCenter.stepSessionPanel.openBoard")}
+          data-panel-board-link
+          onClick={() => openCommandCenter(info.task_id, "board")}
+        >
+          <SquareKanban className="size-4" aria-hidden />
         </Button>
       </div>
 

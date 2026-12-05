@@ -2324,7 +2324,7 @@
       "title": "任务",
       "currentStep": "本步骤",
       "allSteps": "全部步骤",
-      "back": "返回指挥台",
+      "openBoard": "进入任务看板",
       "openCommandCenter": "打开指挥台",
       "emptyTitle": "这个会话不是任务的步骤",
       "emptyHint": "在指挥台里点某个步骤的「进入会话」，这里会显示那个任务和这一步的进展。",
