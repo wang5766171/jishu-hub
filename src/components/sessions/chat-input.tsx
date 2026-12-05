@@ -1460,14 +1460,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       draftBeforeHistoryRef.current = "";
 
       // 附件说明块之前的那一段（点名的技能 `@[…]` 已摘掉）——发送改道时它当任务目标，附件说明不进去。
+      // 只挂了附件、一个字没写时它就是空串：外面按「先写一句要做什么」拦住（和只点技能没打字同一条规矩）；
+      // 没正文时补的那句占位话「请查看这些文件」只在这句原话里，不当任务目标（二轮评审 R2-A P2-4）。
       let plainText = composed.plain;
       if (allowFiles && files.length > 0) {
         const allFileLines = await saveInputFiles(files);
         if (!fullMessage) {
           fullMessage = t("projects.defaultFileMessage");
-          // 发起任务时这句占位话不当任务目标：只挂了附件、一个字没写，外面按「先写一句要做什么」拦住
-          // （和只点技能没打字同一条规矩；不然任务目标成了「请查看这些文件」，二轮评审 R2-A P2-4）。
-          plainText = onSubmitMessage ? "" : fullMessage;
         }
         if (allFileLines.length > 0) {
           const fileListStr = allFileLines.join("\n");

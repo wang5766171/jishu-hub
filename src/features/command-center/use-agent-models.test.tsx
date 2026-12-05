@@ -68,6 +68,46 @@ describe("useAgentModels：选哪一项", () => {
     expect(result.current.chosen).toBeNull();
   });
 
+  it("读候选失败是临时的：人亲手选的那一项不清，切回来读成了还找得回（三轮评审 R3：清掉的话这次失败会把人选的弄丢）", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    let broken = true;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (broken && cmd === "get_model_picker_options" && args?.agentId === "b") throw new Error("读不到候选");
+      return base(cmd, args);
+    });
+    const { result, rerender } = renderHook(({ agent }: { agent: string }) => useAgentModels(agent), {
+      initialProps: { agent: "a" },
+    });
+    await waitFor(() => expect(result.current.value).toBe("p/a1"));
+    act(() => result.current.setValue("p/a2"));
+    rerender({ agent: "b" });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.options).toEqual([]);
+    expect(result.current.value).toBe("");
+    expect(result.current.chosen, "读失败不清人选的").toBe("p/a2");
+
+    broken = false;
+    rerender({ agent: "a" });
+    await waitFor(() => expect(result.current.value).toBe("p/a2"));
+    expect(result.current.chosen).toBe("p/a2");
+  });
+
+  it("暂时没有智能体（选择被清空）也不清人选的：再选回原来的智能体，人选的模型还在", async () => {
+    const { result, rerender } = renderHook(({ agent }: { agent: string | null }) => useAgentModels(agent), {
+      initialProps: { agent: "a" as string | null },
+    });
+    await waitFor(() => expect(result.current.value).toBe("p/a1"));
+    act(() => result.current.setValue("p/a2"));
+    rerender({ agent: null });
+    await waitFor(() => expect(result.current.value).toBe(""));
+    expect(result.current.options).toEqual([]);
+    expect(result.current.chosen, "没有智能体不清人选的").toBe("p/a2");
+
+    rerender({ agent: "a" });
+    await waitFor(() => expect(result.current.value).toBe("p/a2"));
+    expect(result.current.chosen).toBe("p/a2");
+  });
+
   it("按规则算出来的默认值不算「选过」：换了智能体就按新智能体重新算，哪怕原来的那一项也在新候选里", async () => {
     const { result, rerender } = renderHook(({ agent }: { agent: string }) => useAgentModels(agent), {
       initialProps: { agent: "a" },

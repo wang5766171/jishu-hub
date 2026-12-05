@@ -52,7 +52,7 @@ export function useAgentModels(agentId: string | null, initial = ""): AgentModel
     if (!agentId) {
       setOptions([]);
       setValueState("");
-      setChosen(null);
+      // 人亲手选的那一项不清（同下面读失败）：没有智能体只是暂时的，再选回原来的智能体读成了还要把它找回来。
       setLoading(false);
       return;
     }
@@ -90,7 +90,7 @@ export function useAgentModels(agentId: string | null, initial = ""): AgentModel
         devLog("ipc", "[command-center] model options failed", { error: String(e) });
         setOptions([]);
         setValueState("");
-        setChosen(null);
+        // 人亲手选的那一项不清：读失败是临时的，切回来读成了还要把它找回来（三轮评审 R3）。
       })
       .finally(() => {
         if (run === runRef.current) setLoading(false);

@@ -429,6 +429,8 @@
       "instruct": "Lead agent's decision: step {{step}} — {{text}}",
       "replan": "Lead agent's decision: adjust the plan — {{instruction}}",
       "addBatch": "Lead agent's decision: schedule the next batch — {{instruction}}",
+      "plan": "Lead agent's decision: acceptance criteria — {{acceptance}}",
+      "planBlank": "Lead agent's decision: skip the acceptance criteria and go straight to the plan",
       "unknown": "The lead agent attached a decision"
     }
   },
@@ -2305,7 +2307,7 @@
     },
     "actionNote": {
       "name": "Lead agent's decisions",
-      "description": "Lead agent's decisions: the lead agent's instructions to the working agents (how to do a step, adjust the plan, plan the next batch) appear as one line in the conversation"
+      "description": "Lead agent's decisions: the lead agent's instructions to the engine (how to do a step, adjust the plan, plan the next batch, set the acceptance criteria) appear as one line in the conversation"
     },
     "batch": {
       "named": "Batch {{no}}",

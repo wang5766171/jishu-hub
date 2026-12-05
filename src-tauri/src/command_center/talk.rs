@@ -143,6 +143,9 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
         // 验收标准……提炼不出来就问 → 都定了再输出动作块」，模型照着走成了连问两次（确认方案、确认执行）。
         // 只写「只问一次」不够：实测（12-05，flash）人选了「不填」之后，它接着又问「骨架用哪种技术栈」——
         // 所以第 3 条把「没说的细节」排除在提问理由之外，第 5 条写明答完不再问第二个问题。
+        // 还不够：同一天复测 SF-4c（人让它「先问清楚再出方案」），它问完「想做什么」又问了一张「验收标准
+        // 怎么定」——把两次问算成了两件事。所以写明一轮里只许一张提问卡、问过一次就算用掉了；写了还是红
+        // （连跑两遍），第 4 条末尾把这个场景直接写出来：那也是同一张卡，选项写成一套套完整做法。
         out.push_str(
             "\n【现在要做的事】这个任务是用户刚在会话里发起的，还没有方案。上面【任务目标】是他这句话的正文，\n\
              这句话就是任务的来由（他这句话里可能还带着附件、点名的技能或扩展）。\n\
@@ -153,10 +156,14 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
                 引擎会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n\
              3. 他的话里没说到的细节（用什么技术、放在哪个目录这类）不算「看不出」：按最常见的做法定，\n\
                 在给他看的话里写明你的假设，不要为这些问他。\n\
-             4. 只有实在看不出「要做什么、做成什么样算完」、不问就会做偏时才问：只问一次，选项里必须有一项是\n\
+             4. 只有实在看不出「要做什么、做成什么样算完」、不问就会做偏时才问：只问一次。\n\
+                整个这一轮只许一张提问卡，要做什么、做成什么样算完一次问全；选项里必须有一项是\n\
                 「不填验收标准，直接出方案」；这一轮只问，不带动作块。\n\
-             5. 他回答之后不再确认、也不再问第二个问题（还有没定的细节照第 3 条自己定）：直接按第 2 条输出动作块，\n\
-                他给了标准就用他的，选了不填时 acceptance 写空字符串（你打算按什么口径做，在给他看的话里写明）。\n\
+                他让你「先问清楚再出方案」的，也是这一张卡：问想做什么时把每个选项写成一套完整做法\n\
+                （做成什么样算完写在选项里），照样带「不填验收标准，直接出方案」；他选完不再问，直接出方案。\n\
+             5. 他回答之后不再确认、也不再问第二个问题：那一次已经用掉了，不管刚才问的是什么，验收标准\n\
+                都由你定（照第 3 条）。直接按第 2 条输出动作块，他给了标准就用他的；选了不填时 acceptance 写空字符串\n\
+                （你打算按什么口径做，在给他看的话里写明）。\n\
              - 这一步不要用 instruct / replan / add_batch。\n",
         );
     }
@@ -224,6 +231,13 @@ pub(crate) fn read_lead_action(text: &str) -> LeadAction {
 /// 它必须在所有围栏的外面——围栏里包着的（别的语言标记、或者围栏没收尾）是在举例说明格式，不是给引擎的。
 /// 认不出是动作（键不对、缺字段）就不算，也不报「写坏了」：没有围栏，说不准它是不是想交给引擎。
 fn trailing_bare_action(text: &str) -> Option<TalkAction> {
+    let object = &text[trailing_bare_action_range(text)?];
+    let value = serde_json::from_str::<serde_json::Value>(object).ok()?;
+    parse_action_value(&value)
+}
+
+/// [`trailing_bare_action`] 认的那一段在原文里的位置（读会话时给界面补围栏也按它找）。
+fn trailing_bare_action_range(text: &str) -> Option<std::ops::Range<usize>> {
     let trimmed = text.trim_end();
     if !trimmed.ends_with('}') {
         return None;
@@ -235,18 +249,17 @@ fn trailing_bare_action(text: &str) -> Option<TalkAction> {
             break;
         }
         let candidate = &text[start..];
-        if let Some(object) = super::prompts::extract_json_object(candidate) {
-            let outside_fences = count_fence_runs(&text[..start]) % 2 == 0;
-            let is_last = candidate[object.len()..].trim().is_empty();
-            if outside_fences && is_last {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(object) {
-                    if let Some(action) = parse_action_value(&value) {
-                        return Some(action);
-                    }
-                }
-            }
+        let Some(object) = super::prompts::extract_json_object(candidate) else {
+            from = start + 1;
+            continue;
+        };
+        // 先看它是不是结尾（几乎每个都不是），是的话再数它前面的围栏。
+        let is_last = candidate[object.len()..].trim().is_empty();
+        if !is_last || count_fence_runs(&text[..start]) % 2 == 1 {
+            from = start + 1;
+            continue;
         }
-        from = start + 1;
+        return Some(start..start + object.len());
     }
     None
 }
@@ -453,6 +466,24 @@ pub(crate) fn tidy_action_fence(text: &str) -> String {
                 out.push_str("\n```");
                 rest = "";
             }
+        }
+    }
+    // 结尾那段没加代码块的动作，引擎认得出（[`trailing_bare_action`]）：读会话时给它补上围栏，界面才画得出
+    // 那颗小条——不然任务往下走了，会话句尾还摊着一段原始 JSON。
+    if let Some(range) = trailing_bare_action_range(&out) {
+        if serde_json::from_str::<serde_json::Value>(&out[range.clone()])
+            .ok()
+            .and_then(|value| parse_action_value(&value))
+            .is_some()
+        {
+            let mut wrapped = String::with_capacity(out.len() + 32);
+            wrapped.push_str(out[..range.start].trim_end());
+            wrapped.push_str("\n\n```");
+            wrapped.push_str(ACTION_BLOCK_LANGUAGE);
+            wrapped.push('\n');
+            wrapped.push_str(&out[range]);
+            wrapped.push_str("\n```");
+            return wrapped;
         }
     }
     out

@@ -2,9 +2,10 @@
  * 输入框的「发送改道」——`onSubmitMessage`（v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台的发起页 = 常规新会话页 +
  * 发起适配，用户：「+号的功能保留，发起任务也可以添加一些技能、扩展等」）。真输入框渲染，看的是：
  * 交给外面的那句话由哪几段组成、什么时候不发、失败时原文在不在。
- * 用例：需求2 tests/06-测试清单.md §二十九 EC-G6a ~ EC-G6p（原 §二十七 ST-G3「Shift+回车 / 只有空白」两项搬到这里；
+ * 用例：需求2 tests/06-测试清单.md §二十九 EC-G6a ~ EC-G6r（原 §二十七 ST-G3「Shift+回车 / 只有空白」两项搬到这里；
  * i ~ k 是首轮评审 B / C 之后补的：在途防重、只点技能没写字、手输这页不提供的扩展命令；o / p 是二轮评审 R2-A
- * 之后补的：带附件时上传期间再按不建第二个、只挂附件没写字）。
+ * 之后补的：带附件时上传期间再按不建第二个、只挂附件没写字；q / r 是三轮评审 R3 之后补的：附件没存上时闸放开、
+ * 只挂附件被拦下后附件还在）。
  */
 import type { ComponentProps } from "react";
 import i18n from "@/i18n";
@@ -106,6 +107,16 @@ async function toolsReady() {
   await waitFor(() => expect(invokeCommand.mock.calls.some(([cmd]) => cmd === "session_tool_list")).toBe(true));
   await settle();
   await settle();
+}
+
+/** 往输入框上拖一张图，等缩略图出现（标签显示在它下方的小输入框里；这份用例是英文界面：Image 1）。 */
+async function attachImage() {
+  const panel = document.querySelector(".border-input") as HTMLElement | null;
+  if (!panel) throw new Error("input panel not rendered");
+  const event = createEvent.drop(panel);
+  Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
+  fireEvent(panel, event);
+  await waitFor(() => expect(screen.getByDisplayValue("Image 1")).toBeInTheDocument());
 }
 
 describe("输入框的发送改道（onSubmitMessage）", () => {
@@ -323,8 +334,8 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     expect(streamStore.start).not.toHaveBeenCalled();
   });
 
-  it("EC-G6g 发送前钩子说「它处理了」：不交给外面，输入框照旧清空", async () => {
-    const onBeforeSend = vi.fn(async () => true);
+  it("EC-G6g 发送前钩子说「它处理了」：不交给外面，输入框照旧清空；在途的闸也放开——接着写一句还能发", async () => {
+    const onBeforeSend = vi.fn(async (sent: string) => sent === "给登录页加验证码");
     const { onSubmitMessage } = mount({ onBeforeSend });
     type("给登录页加验证码");
     pressEnter();
@@ -332,6 +343,72 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     expect(onBeforeSend).toHaveBeenCalledWith("给登录页加验证码");
     expect(onSubmitMessage).not.toHaveBeenCalled();
     expect(sendCalls()).toHaveLength(0);
+
+    type("再来一句");
+    await waitFor(() => expect(sendButton()).not.toBeDisabled());
+    pressEnter();
+    await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
+    expect(onSubmitMessage.mock.calls[0][0]).toBe("再来一句");
+  });
+
+  it("EC-G6q 带附件、文件没存上：原因交给页面提示，字和附件都还在输入框里，发送钮恢复可点，没交给外面；再发一次能成", async () => {
+    let saveFails = true;
+    invokeCommand.mockImplementation((cmd: string) => {
+      if (cmd === "session_tool_list") return Promise.resolve(TOOLS);
+      if (cmd === "list_project_files") return Promise.resolve([]);
+      if (cmd === "save_session_files") {
+        return saveFails
+          ? Promise.reject("附件没有存上")
+          : Promise.resolve([{ label: "Image 1", batch_id: "b-1", index: 1, path: "D:\\hub\\uploads\\shot.png" }]);
+      }
+      if (cmd === "send_message") return Promise.resolve({ session_id: "s1", process_id: 7 });
+      return Promise.resolve({});
+    });
+    const saveCalls = () => invokeCommand.mock.calls.filter(([cmd]) => cmd === "save_session_files");
+    const { onSubmitMessage, onSendFailed } = mount();
+    type("给登录页加验证码");
+    await attachImage();
+
+    pressEnter();
+    await waitFor(() => expect(onSendFailed).toHaveBeenCalledWith("附件没有存上"));
+    expect(onSubmitMessage).not.toHaveBeenCalled();
+    expect(sendCalls()).toHaveLength(0);
+    expect(streamStore.start).not.toHaveBeenCalled();
+    expect(textbox().value).toBe("给登录页加验证码");
+    expect(screen.getByDisplayValue("Image 1")).toBeInTheDocument();
+    await waitFor(() => expect(sendButton()).not.toBeDisabled());
+
+    // 闸放开了（没走到汇集点就失败的那一次由 handleSend 自己放开）：再按回车照常发。
+    saveFails = false;
+    pressEnter();
+    await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
+    expect(saveCalls()).toHaveLength(2);
+    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "给登录页加验证码", toolIds: [] });
+    expect(String(onSubmitMessage.mock.calls[0][0])).toContain("Image 1（批次 b-1）: D:\\hub\\uploads\\shot.png");
+    await waitFor(() => expect(textbox().value).toBe(""));
+  });
+
+  it("EC-G6r 只挂了附件、一个字没写，外面按「先写一句要做什么」拦下：原因交给页面提示，附件还在，没走普通发送；补上字再发，附件跟着这句一起走", async () => {
+    const { onSubmitMessage, onSendFailed } = mount();
+    onSubmitMessage.mockRejectedValueOnce("先写一句要做什么，再发起任务。");
+    await attachImage();
+
+    pressEnter();
+    await waitFor(() => expect(onSendFailed).toHaveBeenCalledWith("先写一句要做什么，再发起任务。"));
+    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "", toolIds: [] });
+    expect(sendCalls()).toHaveLength(0);
+    expect(streamStore.start).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Image 1")).toBeInTheDocument();
+    await waitFor(() => expect(sendButton()).not.toBeDisabled());
+
+    type("给登录页加验证码");
+    pressEnter();
+    await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(2));
+    const [message, details] = onSubmitMessage.mock.calls[1] as [string, SubmitDetails];
+    expect(details.text).toBe("给登录页加验证码");
+    expect(message.startsWith("给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->")).toBe(true);
+    expect(message).toContain("Image 1（批次 b-1）: D:\\hub\\uploads\\shot.png");
+    await waitFor(() => expect(textbox().value).toBe(""));
   });
 
   it("EC-G6h 「+」右边的胶囊：外面给了图标就用它的（这页选的是审批方式，不是工具权限的钥匙）", async () => {

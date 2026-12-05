@@ -1087,7 +1087,8 @@ fn an_action_block_fenced_with_more_than_three_backticks_still_counts() {
         read_lead_action(four),
         LeadAction::Action(TalkAction::Plan { acceptance: None })
     );
-    // 开头三个、收尾四个，后面还有话和第二个动作块：收尾整串吃掉，最后一个动作块照旧算数。
+    // 开头三个、收尾四个，后面还有话和第二个动作块：最后一个动作块照旧算数（这条在 HEAD 的写法下也是绿的，留作护栏；
+    // 「收尾整串吃掉、多出来的反引号不留在句子里」由下面 tidy 那条钉着——三轮评审 R3）。
     let mixed = "好。\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n````\n再改一下：\n```jishu-action\n{\"type\": \"instruct\", \"step\": \"2\", \"text\": \"用示例配置\"}\n```";
     assert_eq!(
         read_lead_action(mixed),
@@ -1114,6 +1115,21 @@ fn an_action_block_fenced_with_more_than_three_backticks_still_counts() {
         LeadAction::Action(TalkAction::Replan {
             instruction: "先只做登录页".into(),
         })
+    );
+    // 开头四个收尾三个、五个反引号、Windows 换行、围栏前面有缩进（三轮评审 R3：这几种以前只推演过、没有用例）。
+    let plan = LeadAction::Action(TalkAction::Plan { acceptance: None });
+    assert_eq!(read_lead_action("````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n```"), plan);
+    assert_eq!(read_lead_action("`````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n`````"), plan);
+    let replan = LeadAction::Action(TalkAction::Replan {
+        instruction: "先只做登录页".into(),
+    });
+    assert_eq!(
+        read_lead_action("好。\r\n```jishu-action\r\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\r\n```\r\n"),
+        replan
+    );
+    assert_eq!(
+        read_lead_action("好。\n   ```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n   ```"),
+        replan
     );
 }
 
@@ -1154,6 +1170,12 @@ fn a_bare_action_json_at_the_end_of_the_reply_still_counts() {
     // 末尾的 JSON 不是动作：不认，也不当成写坏（没有围栏，说不准它是不是想交给引擎）。
     assert_eq!(read_lead_action("任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}"), LeadAction::None);
     assert_eq!(read_lead_action("{\"type\": \"replan\"}"), LeadAction::None);
+    // 没写 acceptance 的 plan 动作 = 不填（acceptance 本来就可以不写，和围栏写法同一个口径；三轮评审 R3：
+    // 以前只钉了 replan 缺必填项的那一半）。
+    assert_eq!(
+        read_lead_action("好，不填。\n{\"type\": \"plan\"}"),
+        LeadAction::Action(TalkAction::Plan { acceptance: None })
+    );
 }
 
 #[tokio::test]
@@ -1198,6 +1220,15 @@ fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
     // 正文里提到语言标记、前面没有围栏：原样。
     let mention = "正文里提到 jishu-action 这个语言标记，不是围栏。";
     assert_eq!(tidy_action_fence(mention), mention);
+    // 结尾没加代码块的动作（引擎认得出）：读会话时补上围栏，界面才画得出那颗小条（三轮评审 R3）。
+    let bare = "任务目标很明确。\n{\"type\": \"plan\", \"acceptance\": \"\"}";
+    assert_eq!(
+        tidy_action_fence(bare),
+        "任务目标很明确。\n\n```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n```"
+    );
+    // 结尾的 JSON 不是动作：不补。
+    let notAction = "任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}";
+    assert_eq!(tidy_action_fence(notAction), notAction);
     // 读会话：人的那一轮里分派者的回答被理整齐，人自己那句不动。
     let messages = vec![
         text_of("把方案改成两步", "user"),
@@ -1502,6 +1533,14 @@ fn unsaid_details_are_not_a_reason_to_ask_and_the_lead_never_asks_a_second_time(
     assert!(start.contains("写明你的假设"));
     assert!(start.contains("不要为这些问他"));
     assert!(start.contains("也不再问第二个问题"), "答完不再问第二个问题");
+    // 实测（12-05，flash，SF-4c 一轮红一轮绿）：人让它「先问清楚再出方案」，它问完「想做什么」又问了一张
+    // 「验收标准怎么定」——把两次问算成了两件事。写明一轮里只许一张提问卡、问过一次就算用掉了。
+    assert!(start.contains("整个这一轮只许一张提问卡"), "一轮最多一张提问卡：{start}");
+    assert!(start.contains("一次问全"), "要做什么、做成什么样算完并成一次问：{start}");
+    assert!(start.contains("那一次已经用掉了"), "问过一次就不再问，不管刚才问的是什么：{start}");
+    // 同一天改了两版还是红（三轮）：人让它「先问清楚再出方案」时，它问完「想做什么」必定再问一张验收标准。
+    // 第三版把这个场景直接写进规则：也是那一张卡，选项写成一套套完整做法，照样带「不填」。
+    assert!(start.contains("他让你「先问清楚再出方案」的，也是这一张卡"), "先问清楚也只占一张卡：{start}");
 }
 
 // ── v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页是常规会话页的输入框（tests/06 §二十九 EC-G9 / EC-G10）──
