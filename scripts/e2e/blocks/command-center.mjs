@@ -1715,28 +1715,29 @@ export const commandCenterCases = [
     id: "CC-14",
     name: "方案卡片点一步进它的会话",
     feature: "方案卡片（装包后第九轮反馈）",
-    steps: "进一个带方案卡片记录（方案卡片功能上线之后落的方案）、且已有步骤会话的任务（落在会话页签）→ 会话里找到方案卡片 → 点一个带会话号的步骤",
+    steps: "进一个落过方案记录、且已有步骤会话的任务（落在会话页签）→ 会话里找到方案卡片 → 点一个带会话号的步骤",
     expect: "带会话号的步骤点得进去：会话切到那一步（会话头的短号对上）；还没有会话号的步骤不是按钮（用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）",
     needs: "none",
     timeoutMs: 180000,
     // 判别线：带会话号的步骤不是按钮 / 点了没切会话 / 没会话号的步骤是按钮 —— 会红（档案里没有这样的任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
-      // 候选：方案卡片功能上线之后落过方案（`plan_adopted` 带着那一笔记录、是最新一版）、且已有步骤会话的任务，
-      // 新的在前。更早的任务没有卡片（主会话是空的），不当候选。
+      // 候选：落过方案（时间线里有 `plan_adopted`）、且已有步骤会话的任务，新的在前。
+      // 「哪一版是最新」是读会话时算出来的，事件数据里不带这个标记（真实档案里 43 条 `plan_adopted` 没有一条带）——
+      // 所以这里不按标记筛，下面挨个打开看卡片画没画出来。更早的任务主会话是空的，画不出卡片，试下一个。
       const candidates = [];
       for (const task of await listTasks(ctx)) {
         const detail = await getTask(ctx, task.id);
-        const hasCard = (detail.events || []).some((e) => e.kind === "plan_adopted" && e.data?.latest === true);
+        const hasCard = (detail.events || []).some((e) => e.kind === "plan_adopted");
         if (hasCard && detail.steps.some((s) => s.session_id)) candidates.push({ task, detail });
       }
-      if (!candidates.length) ctx.skip("档案里没有带方案卡片、且已有步骤会话的任务");
+      if (!candidates.length) ctx.skip("档案里没有落过方案、且已有步骤会话的任务");
       candidates.sort((a, b) => (b.task.updated_at ?? 0) - (a.task.updated_at ?? 0));
       await openCommand(ctx);
-      // 挨个打开看卡片画没画出来（最多 4 个）。
+      // 挨个打开看卡片画没画出来（最多 6 个）。
       let picked = null;
       let tried = 0;
-      for (const candidate of candidates.slice(0, 4)) {
+      for (const candidate of candidates.slice(0, 6)) {
         tried += 1;
         await taskRow(ctx, candidate.task.id).click();
         await expect(ccPage(ctx).locator("[data-lead-conversation], [data-lead-no-session]")).toBeVisible({ timeout: 30000 });
