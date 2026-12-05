@@ -293,6 +293,19 @@ export interface StepInfo {
   steps: StepBrief[];
 }
 
+/**
+ * 主智能体（分派者）的会话属于哪个任务（会话页侧边任务面板用）。主会话不是某一步：
+ * 没有「本步骤」，只有任务和它的全部步骤。
+ */
+export interface LeadInfo {
+  task_id: string;
+  task_title: string;
+  steps: StepBrief[];
+}
+
+/** 会话页侧边任务面板拿到的结论：步骤会话 → `StepInfo`，主会话 → `LeadInfo`；都不是 → null。 */
+export type SessionTaskInfo = StepInfo | LeadInfo;
+
 /** 用户在处理面板里对「执行者询问」的答复（命令入参）。 */
 export type AnswerValue =
   | { kind: "approve" }

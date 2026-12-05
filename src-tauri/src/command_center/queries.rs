@@ -127,6 +127,40 @@ impl CommandCenterService {
         }))
     }
 
+    /// 某个会话是不是某个任务的主会话（分派者的会话；侧边任务面板用）。按会话号认，三处查：
+    /// 这一刻指挥台正追踪着的主会话（真实会话号刚解析出来、还没落库）、任务记着的主会话号、
+    /// 档案里的「主智能体会话」标记（编辑重发换了会话号之后，旧会话号只在标记里）。
+    /// 任务已经不在了、或者这条会话不是任何任务的主会话 → `None`。执行者的会话归
+    /// [`Self::step_for_session`] 管。
+    pub fn lead_task_for_session(&self, session_id: &str) -> Result<Option<LeadInfo>, String> {
+        let from_memory = {
+            let rt = self.lock_rt();
+            rt.canonical_key(session_id)
+                .and_then(|k| rt.sessions.get(&k))
+                .filter(|t| t.role == Role::Dispatcher)
+                .map(|t| t.task_id.clone())
+        };
+        let found = match from_memory {
+            Some(task_id) => Some(task_id),
+            None => match self.store.task_by_lead_session(session_id)? {
+                Some(task) => Some(task.id),
+                None => self.store.task_id_of_lead_mark(session_id)?,
+            },
+        };
+        let Some(task_id) = found else {
+            return Ok(None);
+        };
+        let Ok(task) = self.store.get_task(&task_id) else {
+            return Ok(None);
+        };
+        let steps = self.store.list_steps(&task.id)?;
+        Ok(Some(LeadInfo {
+            task_id: task.id,
+            task_title: task.title,
+            steps: steps.iter().map(StepBrief::from).collect(),
+        }))
+    }
+
     /// 改审批档。只对之后到达的执行者请求生效（已在处理的请求按到达时的档位走完）。
     pub fn set_tier(&self, task_id: &str, tier: Tier) -> Result<Task, String> {
         let task = self.store.get_task(task_id)?;

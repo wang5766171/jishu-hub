@@ -772,6 +772,7 @@ pub fn run() {
             commands::command_center::command_center_skip_step,
             commands::command_center::command_center_answer_request,
             commands::command_center::command_center_step_for_session,
+            commands::command_center::command_center_lead_task_for_session,
             commands::command_center::command_center_attention_count,
         ])
         // v0.9.7 需求12：带 RunEvent 回调运行——Exit 时杀光预连接池进程

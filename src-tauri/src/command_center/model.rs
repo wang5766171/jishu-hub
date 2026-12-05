@@ -607,6 +607,15 @@ pub struct StepInfo {
     pub steps: Vec<StepBrief>,
 }
 
+/// 主智能体（分派者）的会话属于哪个任务（会话页侧边任务面板用；v0.10.0 需求2 装包后第九轮反馈）。
+/// 主会话不是某一步：没有「本步骤」，只有任务和它的全部步骤。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeadInfo {
+    pub task_id: String,
+    pub task_title: String,
+    pub steps: Vec<StepBrief>,
+}
+
 /// 指挥台设置。
 ///
 /// 权威来源只有一处：插件配置面——插件中心「核心引擎」里的「任务指挥台」卡（v0.10.0

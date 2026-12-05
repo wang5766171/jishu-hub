@@ -4,6 +4,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  isStepInfo,
   pickMostRecentTask,
   pickNeighborTask,
   useCommandCenterState,
@@ -13,8 +14,8 @@ import { lastViewedTask, rememberViewedTask } from "@/lib/command-center-nav";
 import { getTaskBarSnapshot, getViewMode, resetCenterViewForTests, setViewMode } from "./command-center-view";
 import { COMMAND_CENTER_EVENT } from "./use-command-center-events";
 import { argsOf, installBackend } from "./__fixtures__/mock-backend";
-import { makeDetail, makeStepInfo, makeTask } from "./__fixtures__/test-data";
-import type { TaskDetail } from "./types";
+import { makeDetail, makeLeadInfo, makeStepInfo, makeTask } from "./__fixtures__/test-data";
+import type { LeadInfo, TaskDetail } from "./types";
 
 const { invokeMock, eventMock } = vi.hoisted(() => {
   const handlers = new Map<string, (event: { payload: unknown }) => void>();
@@ -372,6 +373,10 @@ describe("useCommandCenterState", () => {
 });
 
 describe("useCommandCenterStepForSession", () => {
+  /** 结论里这一步的状态；主会话的结论 / 还没有结论 → null。 */
+  const stepStatusOf = (info: ReturnType<typeof useCommandCenterStepForSession>["info"]) =>
+    info !== null && isStepInfo(info) ? info.step_status : null;
+
   it("会话属于某个步骤 → 给出全貌；普通会话 → null；没有会话 → 不查询且为 null", async () => {
     installBackend(invokeMock, { stepForSession: { "sess-step": makeStepInfo() } });
     const { result, rerender } = renderHook(
@@ -384,6 +389,8 @@ describe("useCommandCenterStepForSession", () => {
     rerender({ sessionId: "sess-step" });
     await waitFor(() => expect(result.current.info?.task_title).toBe("给登录页加验证码"));
     expect(result.current.loading).toBe(false);
+    // 是某一步就不用再问主会话（装包后第九轮反馈：两种会话形态都认，但步骤会话只问一次）。
+    expect(argsOf(invokeMock, "command_center_lead_task_for_session")).toEqual([]);
 
     rerender({ sessionId: "sess-plain" });
     await waitFor(() => expect(result.current.info).toBeNull());
@@ -391,6 +398,59 @@ describe("useCommandCenterStepForSession", () => {
       { sessionId: "sess-step" },
       { sessionId: "sess-plain" },
     ]);
+    // 不是任何一步，才问是不是主会话。
+    expect(argsOf(invokeMock, "command_center_lead_task_for_session")).toEqual([{ sessionId: "sess-plain" }]);
+  });
+
+  it("PT-F4 主会话（分派者的会话）：不是任何一步，但认得出任务（用户：「主会话和步骤会话均能识别到当前任务情况」）", async () => {
+    installBackend(invokeMock, {
+      stepForSession: { "sess-lead": null },
+      leadTaskForSession: { "sess-lead": makeLeadInfo({ task_title: "重构设置页" }) },
+    });
+    const { result } = renderHook(() => useCommandCenterStepForSession("sess-lead"));
+    await waitFor(() => expect(result.current.info?.task_title).toBe("重构设置页"));
+    expect(isStepInfo(result.current.info!)).toBe(false);
+    expect(result.current.info?.steps.map((step) => step.id)).toEqual(["task-1-s1", "task-1-s2"]);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("PT-F4 主会话的答复还在路上时换到了别的会话：旧答复不写进来", async () => {
+    let answerLead: ((info: LeadInfo) => void) | null = null;
+    installBackend(invokeMock);
+    const base = invokeMock.getMockImplementation()!;
+    let firstAsk = true;
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd !== "command_center_lead_task_for_session") return base(cmd, args);
+      // 只有主会话那一次问悬着；之后别的会话的问照常立刻回「不是」。
+      if (!firstAsk) return Promise.resolve(null);
+      firstAsk = false;
+      return new Promise<LeadInfo>((resolve) => {
+        answerLead = resolve;
+      });
+    });
+    const { result, rerender } = renderHook(
+      ({ sessionId }: { sessionId: string | null }) => useCommandCenterStepForSession(sessionId),
+      { initialProps: { sessionId: "sess-lead" } as { sessionId: string | null } },
+    );
+    await waitFor(() => expect(answerLead).not.toBeNull());
+    expect(result.current.loading).toBe(true);
+
+    // 人切到了一个普通会话：结论是「不属于任务」。
+    rerender({ sessionId: "sess-plain" });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.info).toBeNull();
+
+    // 这时主会话那一问才回来：不许把任务写到普通会话头上。
+    await act(async () => {
+      answerLead!(makeLeadInfo());
+      await Promise.resolve();
+    });
+    expect(result.current.info).toBeNull();
+    // 旧答复也没有被留下来顶数：马上切回主会话，先按「还没读到」等新的一份（新的一份这次回「不是」）。
+    rerender({ sessionId: "sess-lead" });
+    expect(result.current.loading).toBe(true);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.info).toBeNull();
   });
 
   it("查询失败按「不属于任何步骤」处理：不抛出、不打扰会话", async () => {
@@ -404,6 +464,17 @@ describe("useCommandCenterStepForSession", () => {
     expect(result.current.info).toBeNull();
   });
 
+  it("主会话那一问失败：按普通会话处理，不抛出", async () => {
+    installBackend(invokeMock);
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "command_center_lead_task_for_session" ? Promise.reject(new Error("boom")) : base(cmd, args),
+    );
+    const { result } = renderHook(() => useCommandCenterStepForSession("sess-lead"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.info).toBeNull();
+  });
+
   it("任务层变更后重查（步骤状态跟着走）", async () => {
     let current = makeStepInfo({ step_status: "running" });
     installBackend(invokeMock);
@@ -412,14 +483,34 @@ describe("useCommandCenterStepForSession", () => {
       cmd === "command_center_step_for_session" ? Promise.resolve(current) : base(cmd, args),
     );
     const { result } = renderHook(() => useCommandCenterStepForSession("sess-step"));
-    await waitFor(() => expect(result.current.info?.step_status).toBe("running"));
+    await waitFor(() => expect(stepStatusOf(result.current.info)).toBe("running"));
     await waitForListener();
 
     current = makeStepInfo({ step_status: "completed" });
     const before = argsOf(invokeMock, "command_center_step_for_session").length;
     emit({ task_id: "task-1" });
-    await waitFor(() => expect(result.current.info?.step_status).toBe("completed"));
+    await waitFor(() => expect(stepStatusOf(result.current.info)).toBe("completed"));
     expect(argsOf(invokeMock, "command_center_step_for_session").length).toBe(before + 1);
+  });
+
+  it("主会话里任务层变更后也重查（步骤状态跟着走）", async () => {
+    let current = makeLeadInfo();
+    installBackend(invokeMock);
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "command_center_lead_task_for_session" ? Promise.resolve(current) : base(cmd, args),
+    );
+    const { result } = renderHook(() => useCommandCenterStepForSession("sess-lead"));
+    await waitFor(() => expect(result.current.info?.task_title).toBe("给登录页加验证码"));
+    await waitForListener();
+
+    current = makeLeadInfo({
+      steps: [{ ...makeLeadInfo().steps[0], status: "completed" }, makeLeadInfo().steps[1]],
+    });
+    const before = argsOf(invokeMock, "command_center_lead_task_for_session").length;
+    emit({ task_id: "task-1" });
+    await waitFor(() => expect(result.current.info?.steps[0].status).toBe("completed"));
+    expect(argsOf(invokeMock, "command_center_lead_task_for_session").length).toBe(before + 1);
   });
 });
 

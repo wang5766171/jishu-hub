@@ -17,6 +17,7 @@ import type {
   CommandCenterProject,
   CommandCenterTask,
   CreateTaskInput,
+  LeadInfo,
   LeadSessionInfo,
   LeadWorkspace,
   StepInfo,
@@ -170,9 +171,14 @@ export function answerCommandCenterRequest(requestId: string, answer: AnswerValu
 
 // ── 会话页侧边任务面板 ────────────────────────────────────────────────
 
-/** 某个会话属于哪个步骤；不属于任何步骤（普通会话）时为 null。 */
+/** 某个会话属于哪个步骤；不属于任何步骤时为 null（是不是任务的主会话另问 `getCommandCenterLeadTaskForSession`）。 */
 export function getCommandCenterStepForSession(sessionId: string): Promise<StepInfo | null> {
   return invokeCommand<StepInfo | null>("command_center_step_for_session", { sessionId });
+}
+
+/** 某个会话是不是某个任务的主会话（分派者的会话）；不是 → null。 */
+export function getCommandCenterLeadTaskForSession(sessionId: string): Promise<LeadInfo | null> {
+  return invokeCommand<LeadInfo | null>("command_center_lead_task_for_session", { sessionId });
 }
 
 /** 需要你处理的任务数。 */

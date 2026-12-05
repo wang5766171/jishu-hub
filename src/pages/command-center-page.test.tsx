@@ -10,7 +10,7 @@ import { argsOf, installBackend } from "@/features/command-center/__fixtures__/m
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
 import { showBoardWithoutTask } from "@/features/command-center/__fixtures__/open-create-form";
 import { START_INPUT_NAME } from "@/features/command-center/__fixtures__/start-page-stub";
-import { getViewMode, resetCenterViewForTests } from "@/features/command-center/command-center-view";
+import { getViewMode, resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 afterEach(() => resetCenterViewForTests());
 import {
   makeBatch,
@@ -211,20 +211,36 @@ describe("CommandCenterPage", () => {
     expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
   });
 
-  it("进入指挥台默认在「会话」页签；换了任务才落回会话（装包后第七轮反馈第 1 条，用户：「进入任务控制台，默认改为进入会话tab」）", async () => {
+  it("PT-F7 / PT-F8 进入指挥台默认在「会话」页签；进去之后换任务不动页签——在看板上换，停在看板（装包后第九轮反馈，用户：「我在看板，点击任务列表，就进入看板，现在在看板点击列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask(), makeTask({ id: "task-2", title: "重构设置页", goal: "把设置页重构成两栏" })],
       details: { "task-1": makeDetail(), "task-2": makeDetail({ task: makeTask({ id: "task-2" }), steps: [] }) },
     });
-    renderPage();
-    // 没带任务进入：最近有动静的那个任务自动被选中——这时还在默认的「会话」页签上。
+    const { unmount } = renderPage();
+    // 没带任务进入：最近有动静的那个任务自动被选中——这时还在默认的「会话」页签上（第七轮反馈第 1 条不变）。
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"]')).not.toBeNull());
     expect(getViewMode()).toBe("chat");
-    // 人在看板上换到另一个任务：落回会话页签。
+    // 人在看板上换到另一个任务：还停在看板，看板换成那个任务（以前这里会跳回会话）。
     await showBoard();
     fireEvent.click(screen.getByRole("button", { name: /重构设置页/ }));
-    await waitFor(() => expect(getViewMode()).toBe("chat"));
-    await waitFor(() => expect(document.querySelector('[data-task-id="task-2"][data-task-view="chat"]')).not.toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector('[data-task-id="task-2"][data-task-view="board"]')).not.toBeNull(),
+    );
+    expect(getViewMode()).toBe("board");
+    expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
+    // 在会话页签上换任务：也还在会话页签。
+    act(() => setViewMode("chat"));
+    fireEvent.click(screen.getByRole("button", { name: /给登录页加验证码/ }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-task-id="task-1"][data-task-view="chat"]')).not.toBeNull(),
+    );
+    expect(getViewMode()).toBe("chat");
+    // 离开再进来（从会话区切到任务指挥台）：默认又是「会话」。
+    await showBoard();
+    unmount();
+    renderPage();
+    await waitFor(() => expect(document.querySelector('[data-task-view="chat"]')).not.toBeNull());
+    expect(getViewMode()).toBe("chat");
   });
 
   it("左栏任务列表：分组标题条可折叠；搜索按标题 / 目标 / 涉及空间过滤，没有匹配时提示", async () => {

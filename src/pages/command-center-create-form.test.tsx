@@ -283,9 +283,10 @@ describe("新建任务表单", () => {
     });
     // 表单收起，新任务被选中并读它的详情。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
-    // 详情页不再写一遍任务标题（标题栏的任务条里有）：详情落在新任务上（进来默认是会话页签）就是选中了它。
+    // 详情页不再写一遍任务标题（标题栏的任务条里有）：详情落在新任务上就是选中了它。表单在「看板」页签里，
+    // 建完还停在看板（装包后第九轮反馈：选任务不动页签）。
     await waitFor(() =>
-      expect(document.querySelector('[data-task-view="chat"][data-task-id="task-new"]')).not.toBeNull(),
+      expect(document.querySelector('[data-task-view="board"][data-task-id="task-new"]')).not.toBeNull(),
     );
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
   });

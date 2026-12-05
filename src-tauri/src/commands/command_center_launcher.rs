@@ -1358,6 +1358,7 @@ mod tests {
             store,
             launcher.clone(),
             Arc::new(|_event: &TaskEvent| {}),
+            Arc::new(|_task_id: &str| {}),
             dir.path().to_path_buf(),
         );
         let memo = Memo::default();
@@ -1434,6 +1435,7 @@ mod tests {
             store,
             launcher.clone(),
             Arc::new(|_event: &TaskEvent| {}),
+            Arc::new(|_task_id: &str| {}),
             dir.path().to_path_buf(),
         );
         let memo = Memo::default();

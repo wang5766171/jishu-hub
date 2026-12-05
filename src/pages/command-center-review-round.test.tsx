@@ -549,9 +549,10 @@ describe("R4 列表分组与删除任务", () => {
     expect(argsOf(invokeMock, "command_center_delete_task")).toEqual([{ taskId: "task-1" }]);
 
     // 列表里没有了；改选了相邻的那个任务；被删的任务没有被再读一次。
-    // 详情页不再写任务标题（标题栏的任务条里有）：看详情落在了哪个任务上（删完换了任务，页签回到会话）。
+    // 详情页不再写任务标题（标题栏的任务条里有）：看详情落在了哪个任务上（删完换了任务；装包后第九轮反馈起
+    // 选任务不动页签，所以还停在看板上）。
     await waitFor(() =>
-      expect(document.querySelector('[data-task-view="chat"][data-task-id="task-2"]')).not.toBeNull(),
+      expect(document.querySelector('[data-task-view="board"][data-task-id="task-2"]')).not.toBeNull(),
     );
     expect(document.querySelector('[data-task-id="task-3"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "做完的" })).toBeNull();

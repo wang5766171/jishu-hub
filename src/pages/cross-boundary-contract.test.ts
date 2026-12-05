@@ -152,6 +152,8 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     ["TaskDetail", "TaskDetail"],
     ["DispatcherTurn", "DispatcherTurn"],
     ["StepInfo", "StepInfo"],
+    // 主会话问「属于哪个任务」的答复（侧边任务面板，v0.10.0 需求2 装包后第九轮反馈）。
+    ["LeadInfo", "LeadInfo"],
     // 侧边面板按步骤的执行者会话号打开别的步骤：简要清单的字段界面全都读到。
     ["StepBrief", "StepBrief"],
     // v0.10.0 评审轮：步骤与请求记录改成整份对齐（含租约 / 会话键这些界面不读的内部字段），
@@ -351,6 +353,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_interrupt_step",
       // v0.10.0 公司实测反馈轮装包后第二轮：右栏「会话」页签用常规会话页看分派者的会话。
       "command_center_lead_session",
+      // v0.10.0 需求2 装包后第九轮反馈：会话页「任务」面板认得出任务的主会话（先问属于哪一步，不是再问这里）。
+      "command_center_lead_task_for_session",
       // v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页就是常规会话页，任务还没建时问分派者的会话在哪个目录。
       "command_center_lead_workspace",
       "command_center_list_tasks",

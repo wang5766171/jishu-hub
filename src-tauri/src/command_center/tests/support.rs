@@ -546,8 +546,17 @@ pub struct Harness {
     pub svc: Arc<CommandCenterService>,
     /// 经事件出口发出的全部时间线条目。
     pub events: Arc<Mutex<Vec<TaskEvent>>>,
+    /// 经变更出口通知界面的记录（不写时间线的变更：会话号落库），按发出顺序。
+    pub changed: Arc<Mutex<Vec<ChangeNotice>>>,
     /// 最近一次新建任务的拆步是分派者的第几次调用。
     dispatch_index: Mutex<usize>,
+}
+
+/// 一次「这个任务有变化」的通知：任务号 + 通知那一刻这个任务里已经记下会话号的步骤（步骤号, 会话号）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeNotice {
+    pub task_id: String,
+    pub bound: Vec<(String, String)>,
 }
 
 impl Harness {
@@ -584,10 +593,29 @@ impl Harness {
                     .push(ev.clone())
             })
         };
+        let changed: Arc<Mutex<Vec<ChangeNotice>>> = Arc::default();
+        let changed_out = {
+            let changed = Arc::clone(&changed);
+            let store = store.clone();
+            Arc::new(move |task_id: &str| {
+                // 通知那一刻档案里这个任务的哪些步骤已经记下了会话号（核对「先落库、后通知」）。
+                let bound = store
+                    .list_steps(task_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|step| step.session_id.clone().map(|id| (step.id, id)))
+                    .collect();
+                changed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(ChangeNotice { task_id: task_id.to_string(), bound });
+            })
+        };
         let svc = CommandCenterService::with_timer(
             store.clone(),
             launcher.clone(),
             emit,
+            changed_out,
             std::path::PathBuf::from(DISPATCHER_CWD),
             clock.clock_fn(),
             clock.timer(),
@@ -622,6 +650,7 @@ impl Harness {
             clock,
             svc,
             events,
+            changed,
             dispatch_index: Mutex::new(0),
         }
     }
@@ -668,6 +697,14 @@ impl Harness {
     /// 发出过某种事件没有（按 `kind`，不是按文字）。
     pub fn has_kind(&self, kind: &str) -> bool {
         self.kinds().iter().any(|k| k == kind)
+    }
+
+    /// 经变更出口通知过界面的记录，按发出顺序。
+    pub fn notices(&self) -> Vec<ChangeNotice> {
+        self.changed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 等到时间线里出现含这句话的事件。

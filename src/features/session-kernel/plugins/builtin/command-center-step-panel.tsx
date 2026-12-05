@@ -1,9 +1,10 @@
 /**
- * 侧边任务面板（v0.10.0 需求2）——步骤会话右缘的任务面板，会话插件的内置条目。
+ * 侧边任务面板（v0.10.0 需求2）——任务会话右上角的任务面板，会话插件的内置条目。
  *
- * 只在「该会话属于某个任务步骤」时才有内容；普通会话里内容件返回空并把面板
- * 收起（面板外壳由宿主画，插件只能从里面收）。任务名、本步骤与全部步骤的
- * 状态、返回指挥台都在内容件里；数据直接取指挥台的查询命令。
+ * 任务的两种会话形态都有内容：步骤会话里是任务名、本步骤与全部步骤；主会话（分派者的会话）
+ * 里是任务名与全部步骤（v0.10.0 需求2 装包后第九轮反馈）。普通会话里显示空态、不收起；
+ * 从任务的会话切到普通会话时收起（面板外壳由宿主画，插件只能从里面收）。「返回指挥台」、
+ * 点一步进它的会话都在内容件里；数据直接取指挥台的查询命令。
  *
  * 内容件与数据钩子在 features/command-center（共享组件层，同上下文水位环、
  * 产物中心的先例：内核这里只放描述符）。零内核改动：新增这一个内置条目即可。
@@ -19,10 +20,10 @@ export const commandCenterStepPanelPlugin: SessionPluginDescriptor = {
   displayNameKey: "commandCenter.stepSessionPanel.name",
   displayNameFallback: "任务步骤面板",
   descriptionKey: "commandCenter.stepSessionPanel.description",
-  descriptionFallback: "任务面板：在步骤会话里显示任务名、本步骤与全部步骤；在任何会话里都能打开，直接切到各任务步骤的会话",
+  descriptionFallback: "任务面板：在任务的主会话里显示任务名与全部步骤，在步骤会话里另有本步骤；在任何会话里都能打开，直接切到各步骤的会话",
   contractVersion: SESSION_PLUGIN_CONTRACT_VERSION,
   source: "builtin",
-  permissions: ["invoke:command-center.step-for-session"],
+  permissions: ["invoke:command-center.step-for-session", "invoke:command-center.lead-task-for-session"],
   icon: "git-branch",
   mounts: [
     {

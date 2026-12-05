@@ -726,7 +726,7 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     await waitFor(() => expect(reads()).toBe(before + 1));
   });
 
-  it("进入任务默认会话：切到看板后换一个任务，回到会话；模式不再记在本机", async () => {
+  it("进入任务默认会话：切到看板后换一个任务，还停在看板（装包后第九轮反馈）；模式不再记在本机", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask(), makeTask({ id: "task-2", title: "第二个任务" })],
       details: {
@@ -739,8 +739,8 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     await showBoard("task-1");
     expect(window.localStorage.getItem("jishu-hub.command-center.view.v1")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /第二个任务/ }));
-    await waitFor(() => expect(document.querySelector('[data-task-id="task-2"][data-task-view="chat"]')).not.toBeNull());
-    expect(document.querySelector('[data-task-view="board"]')).toBeNull();
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-2"][data-task-view="board"]')).not.toBeNull());
+    expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
   });
 
   it("在看板上点「新建任务」：落回会话页签的发起框；取消表单回到发起框；点回原来那个任务，还停在会话页签（同一个任务再挂上来不改动页签）", async () => {

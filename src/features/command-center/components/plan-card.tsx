@@ -13,12 +13,14 @@
  * 同一份数据、同一套序号和状态说法（`step-session-panel.tsx`），方案每调整一次、步骤每走一步，
  * 卡片跟着变。旧版方案不留卡片（用户：「不留」）——卡片画的是当前步骤，留几张也是同一份内容。
  *
- * 待确认方案时卡上有「开始执行」，在会话里就能确认。
+ * 待确认方案时卡上有「开始执行」，在会话里就能确认。已经有会话的步骤点一下就进它的会话
+ * （v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）。
  */
 import { createContext, useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquareMore } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { openStepSession } from "@/lib/command-center-nav";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
@@ -125,6 +127,9 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
   // 步骤取任务当前的（指挥台的数据层；任务每有变化它就更新），不取代码块里落地那一版的快照。
   const steps: readonly CommandCenterStep[] | null =
     cc !== null && cc.detail !== null && cc.detail.task.id === taskId ? cc.detail.steps : null;
+  // 点一步进它的会话时，步骤没单独指定智能体就用任务的执行智能体（和看板「进入会话」同一个规矩）。
+  const executorAgentId =
+    cc !== null && cc.detail !== null && cc.detail.task.id === taskId ? cc.detail.task.executor_agent_id : null;
   // 不在任何任务里（没给任务号）：不报任务状态，也不给「开始执行」。
   const state = taskId !== null ? planCardStateOf(taskStatus) : null;
   const busy = action.pending !== null;
@@ -165,39 +170,70 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
       {/* 窄卡片 + 多列（用户：「太丑了，优化下，应该窄一些，有效区域占比大一些，可以多列展示」）。列数跟卡片自己的宽度走
          （容器查询，和新建表单同一个写法）：右侧栏打开把卡片挤窄时列数跟着减。 */}
       <div className="grid grid-cols-1 gap-1.5 @3xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
-        {(steps ?? []).flatMap((step, index, all) => [
-          ...(multiBatch && (index === 0 || all[index - 1].batch_no !== step.batch_no)
-            ? [
-                <p
-                  key={`batch-${step.batch_no}`}
-                  className="col-span-full text-[11px] font-medium text-muted-foreground"
-                  data-plan-card-batch={step.batch_no}
-                >
-                  {t("commandCenter.batch.named", { no: step.batch_no })}
-                </p>,
-              ]
-            : []),
-          <div
-            key={step.id}
-            className="min-w-0 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5"
-            data-plan-card-step={step.id}
-            data-step-status={step.status}
-          >
-            <p className="truncate text-sm text-foreground" title={step.title}>
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {t("commandCenter.step.position", { n: step.position })} ·
-              </span>{" "}
-              {step.title}
-            </p>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
-              {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
-              <span className="truncate" title={step.project_path}>
-                {basename(step.project_path)}
-              </span>
-            </p>
-          </div>,
-        ])}
+        {(steps ?? []).flatMap((step, index, all) => {
+          const startsBatch = index === 0 || all[index - 1].batch_no !== step.batch_no;
+          const lines = (
+            <>
+              <p className="truncate text-sm text-foreground" title={step.title}>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {t("commandCenter.step.position", { n: step.position })} ·
+                </span>{" "}
+                {step.title}
+              </p>
+              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
+                {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
+                <span className="truncate" title={step.project_path}>
+                  {basename(step.project_path)}
+                </span>
+              </p>
+            </>
+          );
+          return [
+            ...(multiBatch && startsBatch
+              ? [
+                  <p
+                    key={`batch-${step.batch_no}`}
+                    className="col-span-full text-[11px] font-medium text-muted-foreground"
+                    data-plan-card-batch={step.batch_no}
+                  >
+                    {t("commandCenter.batch.named", { no: step.batch_no })}
+                  </p>,
+                ]
+              : []),
+            step.session_id ? (
+              // 这一步已经有会话了：点一下就进它的会话（v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片……支持
+              // 点击快速进入步骤会话」）。和会话页「任务」面板点一步同一条路：经导航事件交给 App，卡片自己不切项目。
+              <button
+                key={step.id}
+                type="button"
+                className="min-w-0 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5 text-left transition-fast hover:border-primary/50 hover:bg-accent/40"
+                title={t("commandCenter.step.enterSession")}
+                data-plan-card-step={step.id}
+                data-plan-card-step-link=""
+                data-step-status={step.status}
+                onClick={() =>
+                  openStepSession({
+                    projectPath: step.project_path,
+                    sessionId: step.session_id ?? "",
+                    agentId: step.agent_id ?? executorAgentId,
+                  })
+                }
+              >
+                {lines}
+              </button>
+            ) : (
+              <div
+                key={step.id}
+                className="min-w-0 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5"
+                data-plan-card-step={step.id}
+                data-step-status={step.status}
+              >
+                {lines}
+              </div>
+            ),
+          ];
+        })}
       </div>
       {state !== null && stateText[state] !== null && <p className="text-xs text-muted-foreground">{stateText[state]}</p>}
       {canStart && (

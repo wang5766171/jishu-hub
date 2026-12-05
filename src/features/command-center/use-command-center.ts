@@ -15,7 +15,7 @@ import { createContext, createElement, useCallback, useContext, useEffect, useRe
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
 import { rememberViewedTask } from "@/lib/command-center-nav";
-import { enterTask, setTaskBarSnapshot, setViewMode } from "./command-center-view";
+import { setTaskBarSnapshot, setViewMode } from "./command-center-view";
 import {
   addCommandCenterBatch,
   answerCommandCenterRequest,
@@ -26,6 +26,7 @@ import {
   fetchCommandCenterAgents,
   fetchCommandCenterProjects,
   getCommandCenterAttentionCount,
+  getCommandCenterLeadTaskForSession,
   getCommandCenterTask,
   getCommandCenterStepForSession,
   startCommandCenterTaskFromConversation,
@@ -45,6 +46,7 @@ import type {
   CommandCenterProject,
   CommandCenterTask,
   CreateTaskInput,
+  SessionTaskInfo,
   StepInfo,
   TaskDetail,
   TaskListItem,
@@ -272,10 +274,10 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     // 是人选的这个，不会把它盖回「最近有动静的那个」。
     selectedRef.current = taskId;
     setSelectedTaskId(taskId);
+    // 选任务不动页签（v0.10.0 需求2 装包后第九轮反馈，用户：「我在看板，点击任务列表，就进入看板，
+    // 现在在看板点击列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）：默认落会话
+    // 只在进入指挥台那一刻（`leaveCenterView` 每次离开时复位页签）。
     if (taskId !== null) {
-      // 进入 / 换了一个任务：落回会话页签（v0.10.0 装包后第七轮反馈：「默认改为进入会话tab」）。在选中
-      // 的这一刻就定，不等详情——等人点完任务再看板、详情才到的话，页签会被拨回去。
-      enterTask(taskId);
       // 人选了任务：「什么都不选」的状态结束，之后默认落点照常管事。
       stayUnselectedRef.current = false;
     }
@@ -313,14 +315,6 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
         : null,
     );
   }, [tasks, selectedTaskId]);
-
-  // 带着任务进来的（侧边任务面板的「返回指挥台」）：一挂上就落在它的会话页签（不是经 `showTask` 选中的）。
-  const initialTaskId = options.initialTaskId ?? null;
-  useEffect(() => {
-    if (initialTaskId !== null) enterTask(initialTaskId);
-    // 只在挂载时定这一次；之后换任务都经 `showTask`。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // ── 默认落点（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）──
   // 没带着任务进来：任务清单到了就落在最近有动静的那个任务上，不用再手点一下列表。
@@ -490,15 +484,17 @@ export function useCommandCenter(): CommandCenterState {
 // ── 侧边任务面板 / 标题栏角标用的小钩子 ────────────────────────────────
 
 /**
- * 某个会话属于哪个步骤；换会话或任务层有变更时重查。不属于任何步骤时 info 为 null。
+ * 某个会话属于任务的哪一部分；换会话或任务层有变更时重查。两种会话形态都认（v0.10.0 需求2 装包后
+ * 第九轮反馈，用户：「主会话和步骤会话均能识别到当前任务情况」）：步骤会话 → `StepInfo`（有「本步骤」），
+ * 主会话（分派者的会话）→ `LeadInfo`（只有任务和全部步骤）；都不属于时 info 为 null。
  * `loading`：当前会话还没有结论（第一次读取在途）——必须从首帧起就成立，
  * 否则内容件会把「还没读到」误当成「普通会话」而把面板收起。
  */
 export function useCommandCenterStepForSession(sessionId: string | null): {
-  info: StepInfo | null;
+  info: SessionTaskInfo | null;
   loading: boolean;
 } {
-  const [box, setBox] = useState<{ sessionId: string; info: StepInfo | null } | null>(null);
+  const [box, setBox] = useState<{ sessionId: string; info: SessionTaskInfo | null } | null>(null);
   const runRef = useRef(0);
 
   const load = useCallback(async (id: string | null) => {
@@ -508,7 +504,10 @@ export function useCommandCenterStepForSession(sessionId: string | null): {
       return;
     }
     try {
-      const info = await getCommandCenterStepForSession(id);
+      const step = await getCommandCenterStepForSession(id);
+      if (run !== runRef.current) return;
+      // 不是任何一步，再问是不是某个任务的主会话；两问都空才是普通会话。
+      const info: SessionTaskInfo | null = step ?? (await getCommandCenterLeadTaskForSession(id));
       if (run !== runRef.current) return;
       setBox({ sessionId: id, info });
     } catch (e) {
@@ -532,6 +531,11 @@ export function useCommandCenterStepForSession(sessionId: string | null): {
     info: box && sessionId !== null && box.sessionId === sessionId ? box.info : null,
     loading: sessionId !== null && box?.sessionId !== sessionId,
   };
+}
+
+/** 这份结论是不是「某个步骤的会话」——主会话的结论里没有 `step_id`。 */
+export function isStepInfo(info: SessionTaskInfo): info is StepInfo {
+  return "step_id" in info;
 }
 
 /** 需要你处理的任务数（标题栏入口的角标）；任务层有变更时重查。 */

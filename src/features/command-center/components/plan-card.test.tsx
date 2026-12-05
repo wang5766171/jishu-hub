@@ -10,6 +10,8 @@ import { CommandCenterContext, type CommandCenterState } from "../use-command-ce
 import { CommandCenterPlanCard, LeadTaskContext, parsePlanCard, planCardStateOf } from "./plan-card";
 import { commandCenterPlanCardPlugin, PLAN_CARD_LANGUAGE } from "@/features/session-kernel/plugins/builtin/command-center-plan-card";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
+import { onStepSessionNav } from "@/lib/command-center-nav";
+import type { StepSessionNavDetail } from "@/lib/command-center-nav";
 import { makeBatch, makeDetail, makeStep, makeTask } from "../__fixtures__/test-data";
 import type { CommandCenterStep, TaskStatus } from "../types";
 
@@ -206,6 +208,40 @@ describe("方案卡片：画出来什么", () => {
     expect(() => render(<CommandCenterPlanCard code={card()} />)).not.toThrow();
     expect(screen.getByRole("region", { name: "分派方案" })).toBeInTheDocument();
     expect(() => render(<CommandCenterPlanCard code="not a plan" />)).not.toThrow();
+  });
+});
+
+describe("方案卡片：点一步进它的会话（v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）", () => {
+  it("PT-F6 带会话号的步骤是按钮，点了发「进入步骤会话」（带步骤所在项目、会话号、执行智能体）；没有会话号的步骤不是按钮", () => {
+    const seen: StepSessionNavDetail[] = [];
+    const off = onStepSessionNav((detail) => seen.push(detail));
+    mount(card(), {
+      status: "active",
+      steps: [
+        makeStep({ id: "task-1-s1", position: 1, title: "接口与测试", status: "completed", session_id: "sess-1", project_path: "D:\\work\\alpha" }),
+        makeStep({ id: "task-1-s2", position: 2, title: "登录页", status: "running", session_id: "sess-2", agent_id: "claude_code" }),
+        makeStep({ id: "task-1-s3", position: 3, title: "收尾", status: "queued", session_id: null }),
+      ],
+    });
+    const section = screen.getByRole("region", { name: "分派方案" });
+    const first = section.querySelector('[data-plan-card-step="task-1-s1"]');
+    expect(first?.tagName).toBe("BUTTON");
+    expect(first).toHaveAttribute("data-plan-card-step-link");
+    expect(first).toHaveAttribute("title", "进入会话");
+    fireEvent.click(first!);
+    fireEvent.click(section.querySelector('[data-plan-card-step="task-1-s2"]')!);
+    // 步骤没单独指定智能体 → 任务的执行智能体（夹具里是 jishu-self）；单独指定了就用它自己的。
+    expect(seen).toEqual([
+      { projectPath: "D:\\work\\alpha", sessionId: "sess-1", agentId: "jishu-self" },
+      { projectPath: "D:\\work\\jishu-hub", sessionId: "sess-2", agentId: "claude_code" },
+    ]);
+    // 还没有会话的步骤：照旧只是一块文字，点了没反应。
+    const pending = section.querySelector('[data-plan-card-step="task-1-s3"]');
+    expect(pending?.tagName).toBe("DIV");
+    expect(pending).not.toHaveAttribute("data-plan-card-step-link");
+    fireEvent.click(pending!);
+    expect(seen).toHaveLength(2);
+    off();
   });
 });
 

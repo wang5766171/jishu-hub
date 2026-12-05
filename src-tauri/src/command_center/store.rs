@@ -270,14 +270,31 @@ impl Store {
         self.steps_where("status = 'running'", params![])
     }
 
-    pub fn set_step_session(&self, step_id: &str, session_id: &str) -> Result<(), String> {
+    /// 记下步骤执行者的真实会话号。只在这一列原本不是它时才写：返回有没有写——没写就是
+    /// 会话号早记下了（同一个号又报了一次），调用方不必再告诉界面。
+    pub fn set_step_session(&self, step_id: &str, session_id: &str) -> Result<bool, String> {
         let conn = self.connect()?;
-        conn.execute(
-            "UPDATE steps SET session_id = ?2 WHERE id = ?1",
-            params![step_id, session_id],
-        )
-        .map_err(db_err)?;
-        Ok(())
+        let written = conn
+            .execute(
+                "UPDATE steps SET session_id = ?2 WHERE id = ?1 AND session_id IS NOT ?2",
+                params![step_id, session_id],
+            )
+            .map_err(db_err)?;
+        Ok(written > 0)
+    }
+
+    /// 这条会话作为主智能体（分派者）的会话打着标时，标的是哪个任务；没打标 → None。
+    /// 标记跟会话文件走（编辑重发换了会话号，新旧两个号都指着同一个任务）。
+    pub fn task_id_of_lead_mark(&self, session_id: &str) -> Result<Option<String>, String> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT task_id FROM lead_sessions WHERE session_id = ?1 LIMIT 1")
+            .map_err(db_err)?;
+        let found = stmt
+            .query_row(params![session_id], |row| row.get::<_, String>(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(found)
     }
 
     /// 按真实会话号找步骤。

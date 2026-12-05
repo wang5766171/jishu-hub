@@ -1,9 +1,11 @@
 /**
- * 指挥台的「看板 / 会话 / 产物」模式与顶部任务条要显示的东西（v0.10.0 公司实测反馈轮第 6、8、13 条）。
+ * 指挥台的「看板 / 会话」模式与顶部任务条要显示的东西（v0.10.0 公司实测反馈轮第 6、8、13 条）。
  *
  * - 模式只在这次打开里有效、不落本机存储：进入指挥台默认落在「会话」（v0.10.0 装包后第七轮反馈：「进入
- *   任务控制台，默认改为进入会话tab，可以通过会话直接发起任务」；此前默认看板）。页面卸载时
- *   `leaveCenterView` 把这次打开的记录清掉（`CommandCenterPage` 每次进入重新挂载）。
+ *   任务控制台，默认改为进入会话tab，可以通过会话直接发起任务」；此前默认看板）。进去之后点哪个任务都
+ *   不动页签（v0.10.0 需求2 装包后第九轮反馈，用户：「我在看板，点击任务列表，就进入看板，现在在看板点击
+ *   列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）。页面卸载时 `leaveCenterView`
+ *   把页签复位（`CommandCenterPage` 每次进入重新挂载）。
  * - 任务条画在标题栏里（App 渲染），拿不到指挥台页面的数据层；所以由数据层把「当前任务的一行摘要」
  *   镜像到这里——唯一写点是 `use-command-center`，任务条只读。
  *
@@ -36,8 +38,6 @@ try {
 
 let mode: CenterViewMode = "chat";
 let snapshot: TaskBarSnapshot | null = null;
-/** 这次打开里进入过的任务。换了一个任务才回会话；同一个任务再选一次（比如在列表里再点同一行）不动当前页签。 */
-let enteredTask: string | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
 
@@ -60,20 +60,11 @@ export function setViewMode(next: CenterViewMode): void {
   emit();
 }
 
-/** 进入 / 换了一个任务：落回会话（在选中任务的那一刻调用，不等详情）。没选任务（`null`）不动页签。 */
-export function enterTask(taskId: string): void {
-  if (taskId === enteredTask) return;
-  enteredTask = taskId;
-  setViewMode("chat");
-}
-
 /**
- * 离开指挥台（页面卸载）：这次打开到此为止——「进过哪个任务」不再记，页签回到默认的会话。
- * 不清的话，下次进来默认还落在同一个任务上，「进任务落会话」会被当成「同一个任务、不用动」跳过，
- * 人上次离开前停在哪个页签就一直是哪个页签。
+ * 离开指挥台（页面卸载）：页签回到默认的会话。不复位的话，下次进来还停在上次离开前的页签，
+ * 「进入指挥台默认落会话」就不成立了。
  */
 export function leaveCenterView(): void {
-  enteredTask = null;
   mode = "chat";
   emit();
 }
@@ -107,10 +98,9 @@ export function useTaskBarSnapshot(): TaskBarSnapshot | null {
   return useSyncExternalStore(subscribe, getTaskBarSnapshot, getTaskBarSnapshot);
 }
 
-/** 测试复位：回到默认（会话）、清掉镜像和「进入过哪个任务」。 */
+/** 测试复位：回到默认（会话）、清掉镜像。 */
 export function resetCenterViewForTests(): void {
   mode = "chat";
   snapshot = null;
-  enteredTask = null;
   emit();
 }

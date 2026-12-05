@@ -12,6 +12,7 @@ import type {
   CommandCenterTask,
   CreateTaskInput,
   DispatcherTurn,
+  LeadInfo,
   StepInfo,
   StepToolCalls,
   TaskDetail,
@@ -44,6 +45,8 @@ export interface BackendData {
   leadWorkspace?: LeadWorkspace;
   /** 按会话 id 的「属于哪个步骤」。 */
   stepForSession?: Record<string, StepInfo | null>;
+  /** 按会话 id 的「是不是某个任务的主会话」（面板先问属于哪一步，不是任何一步才问这里）。 */
+  leadTaskForSession?: Record<string, LeadInfo | null>;
   attentionCount?: number;
   /** 「需要你处理的任务」id（入口跳转用）。 */
   attentionTasks?: string[];
@@ -106,6 +109,8 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         return data.activeModels?.[String(args.agentId)] ?? { provider: "zhipu", model: "glm-5.3" };
       case "command_center_step_for_session":
         return data.stepForSession?.[String(args.sessionId)] ?? null;
+      case "command_center_lead_task_for_session":
+        return data.leadTaskForSession?.[String(args.sessionId)] ?? null;
       case "command_center_attention_count":
         return data.attentionCount ?? 0;
       case "command_center_attention_tasks":

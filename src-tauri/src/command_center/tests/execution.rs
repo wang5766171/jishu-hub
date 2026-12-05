@@ -984,6 +984,141 @@ async fn session_resolution_is_remembered_for_both_roles() {
     assert_eq!(h.dispatcher_calls(), 3, "没有再调分派者");
 }
 
+/// 步骤的会话号落库之后要告诉界面「这个任务有变化」（v0.10.0 需求2 装包后第九轮反馈，用户：
+/// 「步骤变成执行中，状态会变成执行中，但是进入会话的按钮没有实时出现」）：步骤卡上的「进入会话」
+/// 靠会话号画，而这一步不写时间线——不通知的话要等这个任务下一次写时间线才出现。
+#[tokio::test]
+async fn a_bound_step_session_tells_the_ui_its_task_changed() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    assert!(
+        h.notices().is_empty(),
+        "步骤转「执行中」写的是时间线，不走这个出口"
+    );
+
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".into(),
+        }],
+    );
+    assert!(h.notices().is_empty(), "事件门里只记下要落库：通知留给巡检");
+    h.tick().await;
+
+    // 先落库、后通知：通知那一刻会话号已经读得到；带的是这个任务号。
+    assert_eq!(
+        h.notices(),
+        vec![ChangeNotice {
+            task_id: task.id.clone(),
+            bound: vec![(step.id.clone(), "native-1".to_string())],
+        }]
+    );
+}
+
+/// 同一个会话号又写了一遍：库不用动，界面也不用再通知。
+#[tokio::test]
+async fn the_same_session_bound_again_does_not_tell_the_ui_twice() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".into(),
+        }],
+    );
+    h.tick().await;
+    assert_eq!(h.notices().len(), 1);
+
+    let step_id = step.id.clone();
+    let written = h
+        .svc
+        .db(move |s| s.set_step_session(&step_id, "native-1"))
+        .await
+        .unwrap();
+    assert!(!written, "会话号没变：没写");
+    assert_eq!(
+        h.step(&task.id, "干活").session_id.as_deref(),
+        Some("native-1"),
+        "原来的号还在"
+    );
+    assert_eq!(h.notices().len(), 1, "没有第二次通知");
+}
+
+/// 主会话（分派者的会话）认得出属于哪个任务（v0.10.0 需求2 装包后第九轮反馈，用户：「主会话和步骤
+/// 会话均能识别到当前任务情况」）：给的是任务 + 全部步骤，没有「本步骤」。按会话号认：这一刻追踪着
+/// 但还没落库的号、任务记着的号、标记表里的旧号（换了会话号之后）都行；执行者的会话不是任何任务的
+/// 主会话。
+#[tokio::test]
+async fn a_lead_session_is_recognized_as_its_task() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let dispatcher_key = h.launcher.key_of_send(1).unwrap();
+
+    // 主会话不是任何一步；追踪里认得出它属于这个任务。
+    assert!(
+        h.svc.step_for_session(&dispatcher_key).unwrap().is_none(),
+        "主会话不属于任何一步"
+    );
+    let info = h
+        .svc
+        .lead_task_for_session(&dispatcher_key)
+        .unwrap()
+        .expect("追踪着的主会话认得出");
+    assert_eq!(info.task_id, task.id);
+    assert_eq!(info.task_title, "登录功能");
+    assert!(
+        info.steps.iter().any(|brief| brief.id == step.id),
+        "任务的全部步骤在"
+    );
+
+    // 真实会话号解析出来、落库之后：按它也认得出。
+    h.push(
+        &dispatcher_key,
+        vec![TapEvent::SessionResolved {
+            native_id: "disp-1".into(),
+        }],
+    );
+    h.tick().await;
+    assert_eq!(
+        h.svc
+            .lead_task_for_session("disp-1")
+            .unwrap()
+            .map(|info| info.task_id),
+        Some(task.id.clone()),
+        "任务记着的主会话号认得出"
+    );
+
+    // 重启之后内存里没有追踪：按档案认。
+    let h = h.reopen();
+    assert_eq!(
+        h.svc
+            .lead_task_for_session("disp-1")
+            .unwrap()
+            .map(|info| info.task_id),
+        Some(task.id.clone()),
+        "落了库的主会话号认得出"
+    );
+    // 换了会话号：旧号只在标记里，照样认得出。
+    assert!(h.store.set_task_dispatcher_session(&task.id, "disp-2").unwrap());
+    for session in ["disp-1", "disp-2"] {
+        assert_eq!(
+            h.svc
+                .lead_task_for_session(session)
+                .unwrap()
+                .map(|info| info.task_id),
+            Some(task.id.clone()),
+            "会话 {session} 认得出"
+        );
+    }
+    // 打了标、任务却已经不在了：认不出。
+    assert!(!h.store.set_task_dispatcher_session("no-such-task", "lead-x").unwrap());
+    assert!(h.svc.lead_task_for_session("lead-x").unwrap().is_none());
+
+    // 执行者的会话不是任何任务的主会话；无关会话也不是。
+    assert!(h.svc.lead_task_for_session(&key).unwrap().is_none());
+    assert!(h.svc.lead_task_for_session("someone-else").unwrap().is_none());
+}
+
 #[tokio::test]
 async fn caretaker_marks_stuck_then_clears_on_progress() {
     let h = Harness::new();

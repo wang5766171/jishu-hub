@@ -6,6 +6,7 @@ import type {
   CommandCenterProject,
   CommandCenterStep,
   DispatcherTurn,
+  LeadInfo,
   ProgressSnippet,
   RequestRecord,
   StepInfo,
@@ -179,6 +180,14 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
       suspected_stuck: false,
     },
   ],
+  ...overrides,
+});
+
+/** 主会话（分派者的会话）问「属于哪个任务」的答复：任务 + 全部步骤，没有「本步骤」。 */
+export const makeLeadInfo = (overrides: Partial<LeadInfo> = {}): LeadInfo => ({
+  task_id: "task-1",
+  task_title: "给登录页加验证码",
+  steps: makeStepInfo().steps,
   ...overrides,
 });
 

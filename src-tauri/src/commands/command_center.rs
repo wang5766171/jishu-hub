@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::command_center::{
-    AnswerValue, CommandCenterService, CreateTaskRequest, KnownProject,
+    AnswerValue, CommandCenterService, CreateTaskRequest, KnownProject, LeadInfo,
     Step, StepInfo, StepToolCalls, Task, TaskDetail, TaskEvent, TaskListItem, Tier,
 };
 use crate::command_center::artifacts::collect_step_calls;
@@ -58,6 +58,14 @@ fn registry_of(app: &AppHandle) -> Result<Arc<crate::agent::AgentRegistry>, Stri
 pub(crate) fn service_of(app: &AppHandle) -> Option<Arc<CommandCenterService>> {
     app.try_state::<CommandCenterState>()
         .and_then(|state| state.service.clone())
+}
+
+/// 告诉界面「这个任务有变化，重读」（写了时间线的变更和不写时间线的变更都走这里）。
+fn notify_changed(app: &AppHandle, task_id: &str) {
+    let _ = app.emit(
+        "command-center-event",
+        serde_json::json!({ "task_id": task_id }),
+    );
 }
 
 /// 界面对账「这一轮还在跑吗」（`chat::chat_turn_active`）：进程表说在跑（`process_running`）时，
@@ -146,15 +154,21 @@ pub(crate) fn setup(app: &AppHandle) {
         if event.kind == crate::command_center::PROJECT_REGISTERED_EVENT {
             let _ = emit_app.emit("projects-changed", ());
         }
-        let _ = emit_app.emit(
-            "command-center-event",
-            serde_json::json!({ "task_id": event.task_id }),
-        );
+        notify_changed(&emit_app, &event.task_id);
     });
+    // 不写时间线的变更（步骤 / 分派者的会话号落库）：发的是同一个界面事件。
+    let changed_app = app.clone();
+    let changed: Arc<dyn Fn(&str) + Send + Sync> =
+        Arc::new(move |task_id: &str| notify_changed(&changed_app, task_id));
     match crate::command_center::Store::open(crate::command_center::schema::db_path(&hub_home)) {
         Ok(store) => {
-            let service =
-                CommandCenterService::new(store, launcher.clone(), emit, dispatcher_cwd.clone());
+            let service = CommandCenterService::new(
+                store,
+                launcher.clone(),
+                emit,
+                changed,
+                dispatcher_cwd.clone(),
+            );
             backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),
@@ -884,6 +898,17 @@ pub(crate) async fn command_center_step_for_session(
 ) -> Result<Option<StepInfo>, String> {
     let service = service(&cc)?;
     blocking(move || service.step_for_session(&session_id)).await
+}
+
+/// 某个会话是不是某个任务的主会话（分派者的会话）；是 → 那个任务和它的全部步骤。
+/// 会话页侧边任务面板用：先问会话属于哪一步，不是任何一步再问这里。
+#[tauri::command]
+pub(crate) async fn command_center_lead_task_for_session(
+    cc: tauri::State<'_, CommandCenterState>,
+    session_id: String,
+) -> Result<Option<LeadInfo>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.lead_task_for_session(&session_id)).await
 }
 
 #[tauri::command]

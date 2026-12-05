@@ -2323,7 +2323,7 @@
     },
     "stepSessionPanel": {
       "name": "Task step panel",
-      "description": "Task panel: shows the task name, this step and all steps in a step session; opens in any session and jumps straight to any task's step sessions",
+      "description": "Task panel: shows the task name and all steps in the task's main conversation, plus this step in a step conversation; opens in any conversation and jumps straight to any step's conversation",
       "title": "Task",
       "currentStep": "This step",
       "allSteps": "All steps",
@@ -2331,9 +2331,6 @@
       "openCommandCenter": "Open Command Center",
       "emptyTitle": "This conversation is not a task step",
       "emptyHint": "Open a step from the Command Center and this panel shows that task and step.",
-      "otherTasks": "Other tasks",
-      "tasksWithSessions": "Tasks with step conversations",
-      "tasksWithSessionsHint": "Click a step to open its conversation",
       "noSessionYet": "This step has no conversation yet"
     },
     "taskBar": {

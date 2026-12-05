@@ -1,8 +1,9 @@
 /**
- * 任务导航面板（v0.10.0 需求2；装包实测反馈后改版）与两个导航事件。
+ * 任务导航面板（v0.10.0 需求2；装包实测反馈后改版；装包后第九轮反馈只显示当前任务、主会话也认得出）。
  *
- * 用户原话（2026-11-29 晚）：「非任务会话，打开会一闪而逝，应该是有一个空态的展示，而不是一闪而逝」
- * 「这个弹窗，应该支持直接切换到不同任务的会话，而不是只显示出列表」。
+ * 用户原话（2026-11-29 晚）：「非任务会话，打开会一闪而逝，应该是有一个空态的展示，而不是一闪而逝」。
+ * 用户原话（2026-12-05 下午，`00` §二十五）：「任务步骤面板，去除其他任务的情况显示，只显示当前任务的情况。
+ * 兼容两种会话形态显示，主会话和步骤会话均能识别到当前任务情况」。
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +13,7 @@ import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { onCommandCenterNav, onStepSessionNav, rememberViewedTask } from "@/lib/command-center-nav";
 import type { CommandCenterNavDetail, StepSessionNavDetail } from "@/lib/command-center-nav";
 import { argsOf, installBackend } from "./__fixtures__/mock-backend";
-import { makeDetail, makeStep, makeStepInfo, makeTask } from "./__fixtures__/test-data";
+import { makeDetail, makeLeadInfo, makeStep, makeStepInfo, makeTask } from "./__fixtures__/test-data";
 import type { SessionKernelContext } from "@/features/session-kernel/plugins/types";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -36,15 +37,21 @@ function makeCtx(sessionId: string | null, projectPath = "D:\\work\\jishu-hub") 
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-/** 另一个任务：两步，第一步有会话、第二步还没有。 */
-function otherTaskDetail() {
-  return makeDetail({
-    task: makeTask({ id: "task-2", title: "另一个任务", executor_agent_id: "claude_code", total_steps: 2 }),
-    steps: [
-      makeStep({ id: "task-2-s1", task_id: "task-2", position: 1, title: "画界面", session_id: "sess-9" }),
-      makeStep({ id: "task-2-s2", task_id: "task-2", position: 2, title: "写接口", status: "queued", session_id: null }),
-    ],
-  });
+/** 档案里另有一个带步骤会话的任务（第一、二步都有会话）：面板不该把它列出来。 */
+function anotherTaskInTheArchive() {
+  return {
+    tasks: [makeTask(), makeTask({ id: "task-2", title: "另一个任务", executor_agent_id: "claude_code", total_steps: 2 })],
+    details: {
+      "task-1": makeDetail(),
+      "task-2": makeDetail({
+        task: makeTask({ id: "task-2", title: "另一个任务", executor_agent_id: "claude_code", total_steps: 2 }),
+        steps: [
+          makeStep({ id: "task-2-s1", task_id: "task-2", position: 1, title: "画界面", session_id: "sess-9" }),
+          makeStep({ id: "task-2-s2", task_id: "task-2", position: 2, title: "写接口", session_id: "sess-10" }),
+        ],
+      }),
+    },
+  };
 }
 
 describe("任务导航面板内容件", () => {
@@ -60,6 +67,7 @@ describe("任务导航面板内容件", () => {
     await flush();
     expect(ctx.closePanel).not.toHaveBeenCalled();
     expect(argsOf(invokeMock, "command_center_step_for_session")).toEqual([{ sessionId: "sess-plain" }]);
+    expect(argsOf(invokeMock, "command_center_lead_task_for_session")).toEqual([{ sessionId: "sess-plain" }]);
   });
 
   it("空态里的「打开指挥台」与左栏入口同一个落点：需要你处理的 → 上次看过的 → 不带任务（公司实测反馈轮第 11 条）", async () => {
@@ -73,14 +81,17 @@ describe("任务导航面板内容件", () => {
     rememberViewedTask(null);
   });
 
-  it("空态里没有带步骤会话的任务：不出这一块（标题、「下面是…」的指路都不出，公司实测反馈轮第 12 条）", async () => {
+  it("PT-F2 空态里不列任务：档案里有带步骤会话的任务也不列，也不去读任务清单（用户：「去除其他任务的情况显示，只显示当前任务的情况」）", async () => {
+    installBackend(invokeMock, anotherTaskInTheArchive());
     const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-plain")} />);
     expect(await screen.findByText("这个会话不是任务的步骤")).toBeInTheDocument();
-    // 读完清单之前先出加载态；读完发现没有 → 整块消失。
-    await waitFor(() => expect(container.querySelector("[data-panel-other-tasks]")).toBeNull());
+    await flush();
+    expect(screen.queryByText("另一个任务")).toBeNull();
+    expect(screen.queryByText("给登录页加验证码")).toBeNull();
     expect(screen.queryByText("带步骤会话的任务")).toBeNull();
-    expect(screen.queryByText("还没有带步骤会话的任务")).toBeNull();
-    expect(screen.queryByText(/下面是带步骤会话的任务/)).toBeNull();
+    expect(container.querySelector("[data-panel-other-tasks]")).toBeNull();
+    expect(argsOf(invokeMock, "command_center_list_tasks")).toEqual([]);
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
   });
 
   it("还没选中会话（新对话）：不渲染，也不下结论（不收起面板）", async () => {
@@ -90,10 +101,12 @@ describe("任务导航面板内容件", () => {
     expect(container).toBeEmptyDOMElement();
     expect(ctx.closePanel).not.toHaveBeenCalled();
     expect(argsOf(invokeMock, "command_center_step_for_session")).toEqual([]);
+    expect(argsOf(invokeMock, "command_center_lead_task_for_session")).toEqual([]);
   });
 
-  it("步骤会话：任务名、本步骤（标题 + 状态）、全部步骤的状态、「返回指挥台」", async () => {
+  it("PT-F1 步骤会话：任务名、本步骤（标题 + 状态）、全部步骤的状态、「返回指挥台」；没有别的任务，也不读全部任务", async () => {
     installBackend(invokeMock, {
+      ...anotherTaskInTheArchive(),
       stepForSession: {
         "sess-step": makeStepInfo({
           attention: "stuck",
@@ -120,9 +133,20 @@ describe("任务导航面板内容件", () => {
     // 注意标记。
     expect(screen.getAllByText("疑似卡住").length).toBeGreaterThan(0);
     expect(screen.getByText("受阻")).toBeInTheDocument();
+    // 只显示当前任务：档案里另一个任务不出现，也不为它读清单。
+    await flush();
+    expect(screen.queryByText("另一个任务")).toBeNull();
+    expect(screen.queryByText("画界面")).toBeNull();
+    expect(screen.queryByText("其他任务")).toBeNull();
+    expect(container.querySelector("[data-panel-other-tasks]")).toBeNull();
+    expect(argsOf(invokeMock, "command_center_list_tasks")).toEqual([]);
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+    expect(argsOf(invokeMock, "command_center_lead_task_for_session")).toEqual([]);
 
     expect(ctx.closePanel).not.toHaveBeenCalled();
-    expect(container.querySelector('[data-panel="command-center-step"][data-panel-state="task"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-panel="command-center-step"][data-panel-state="task"][data-panel-role="step"][data-panel-task="task-1"]'),
+    ).not.toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -149,7 +173,7 @@ describe("任务导航面板内容件", () => {
     expect(screen.queryByText("给登录页加验证码")).toBeNull();
   });
 
-  it("点一步就进它的会话：带会话号的步骤都能点——包括在别的项目里的；没有会话号的不能点（用户：「应该支持直接切换到不同任务的会话，而不是只显示出列表」）", async () => {
+  it("点一步就进它的会话：带会话号的步骤都能点——包括在别的项目里的；没有会话号的不能点", async () => {
     const info = makeStepInfo({
       steps: [
         makeStepInfo().steps[0],
@@ -168,91 +192,67 @@ describe("任务导航面板内容件", () => {
     render(<CommandCenterStepPanelBody ctx={ctx} />);
     await screen.findByText("给登录页加验证码");
 
-    const list = within(screen.getByRole("list"));
-    fireEvent.click(list.getByRole("button", { name: /步骤 2 · 接入登录页/ }));
-    fireEvent.click(list.getByRole("button", { name: /步骤 3 · 别的项目/ }));
+    const list = screen.getByRole("list");
+    fireEvent.click(within(list).getByRole("button", { name: /步骤 2 · 接入登录页/ }));
+    fireEvent.click(within(list).getByRole("button", { name: /步骤 3 · 别的项目/ }));
     expect(seen).toEqual([
       { projectPath: "D:\\work\\jishu-hub", sessionId: "sess-2", agentId: null },
       { projectPath: "D:\\work\\other", sessionId: "sess-3", agentId: null },
     ]);
-    expect(list.queryByRole("button", { name: /步骤 4/ })).toBeNull();
+    expect(within(list).queryByRole("button", { name: /步骤 4/ })).toBeNull();
     // 本步骤（当前会话）自己也列成了可点的行，但这里没有点它
-    expect(list.getByRole("button", { name: /步骤 1 · 写验证码组件/ })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: /步骤 1 · 写验证码组件/ })).toBeInTheDocument();
     // 不再走会话上下文的切换命令（那条路切不了项目）。
     expect(ctx.switchSession).not.toHaveBeenCalled();
     off();
   });
 
-  it("「其他任务」：列出带步骤会话的其他任务；点开它、点一步，进那一步的会话（带上那个任务的执行智能体）；当前任务和没有步骤会话的任务不列", async () => {
+  it("PT-F3 主会话里打开：任务名 + 全部步骤，没有「本步骤」；带会话号的行点了进它的会话，「返回指挥台」带着任务", async () => {
     installBackend(invokeMock, {
-      stepForSession: { "sess-step": makeStepInfo() },
-      tasks: [
-        makeTask(),
-        makeTask({ id: "task-2", title: "另一个任务", total_steps: 2 }),
-        makeTask({ id: "task-3", title: "还没开始的", status: "active", total_steps: 1 }),
-      ],
-      details: {
-        "task-1": makeDetail(),
-        "task-2": otherTaskDetail(),
-        "task-3": makeDetail({ task: makeTask({ id: "task-3", total_steps: 1 }), steps: [makeStep({ id: "task-3-s1", task_id: "task-3", session_id: null })] }),
-      },
+      ...anotherTaskInTheArchive(),
+      stepForSession: { "sess-lead": null },
+      leadTaskForSession: { "sess-lead": makeLeadInfo() },
     });
     const seen: StepSessionNavDetail[] = [];
     const off = onStepSessionNav((detail) => seen.push(detail));
-    render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
-    await screen.findByText("给登录页加验证码");
+    const nav: CommandCenterNavDetail[] = [];
+    const offNav = onCommandCenterNav((detail) => nav.push(detail));
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-lead")} />);
 
-    const others = (await screen.findByText("另一个任务")).closest('[data-panel-other-tasks="task-1"]') as HTMLElement;
-    expect(others).not.toBeNull();
-    // 没有步骤会话的任务不列；当前任务不列在「其他任务」里。
-    expect(within(others).queryByText("还没开始的")).toBeNull();
-    expect(within(others).queryByText("给登录页加验证码")).toBeNull();
-
-    // 点开那个任务：只列带会话的步骤（列了就能点）；没有会话的步骤不列。
-    const entry = within(others).getByText("另一个任务").closest("details") as HTMLElement;
-    expect(entry).not.toBeNull();
-    fireEvent.click(within(entry).getByText("另一个任务"));
-    fireEvent.click(within(entry).getByRole("button", { name: /步骤 1 · 画界面/ }));
-    expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-9", agentId: "claude_code" }]);
-    expect(within(entry).queryByText(/步骤 2/)).toBeNull();
-    off();
-  });
-
-  it("步骤会话里没有别的带步骤会话的任务：「其他任务」整块不显示（用户：「这个需要明确下是做什么的，为何还有这个内容」）", async () => {
-    installBackend(invokeMock, {
-      stepForSession: { "sess-step": makeStepInfo() },
-      tasks: [makeTask()],
-      details: { "task-1": makeDetail() },
-    });
-    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
-    await screen.findByText("给登录页加验证码");
-    await waitFor(() => expect(container.querySelector("[data-panel-other-tasks]")).toBeNull());
-    expect(screen.queryByText("其他任务")).toBeNull();
-    expect(screen.queryByText("还没有带步骤会话的任务")).toBeNull();
-    // 任务自己那两块照常在。
-    expect(screen.getByText("本步骤")).toBeInTheDocument();
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
     expect(screen.getByText("全部步骤")).toBeInTheDocument();
+    expect(screen.queryByText("本步骤")).toBeNull();
+    expect(screen.queryByText("写验证码组件")).toBeNull();
+    expect(
+      container.querySelector('[data-panel="command-center-step"][data-panel-state="lead"][data-panel-role="lead"][data-panel-task="task-1"]'),
+    ).not.toBeNull();
+    // 同样只显示当前任务，不读清单。
+    await flush();
+    expect(screen.queryByText("另一个任务")).toBeNull();
+    expect(argsOf(invokeMock, "command_center_list_tasks")).toEqual([]);
+
+    // 点一步：进它的会话。
+    const list = screen.getByRole("list");
+    fireEvent.click(within(list).getByRole("button", { name: /步骤 1 · 写验证码组件/ }));
+    expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-1", agentId: null }]);
+    expect(within(list).queryByRole("button", { name: /步骤 2/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "返回指挥台" }));
+    expect(nav).toEqual([{ taskId: "task-1" }]);
+    off();
+    offNav();
   });
 
-  it("空态里也列出带步骤会话的任务：标题下指路「点一步就能进它的会话」；点一步进它的会话", async () => {
-    installBackend(invokeMock, {
-      tasks: [makeTask({ id: "task-2", title: "另一个任务", total_steps: 2 })],
-      details: { "task-2": otherTaskDetail() },
-    });
-    const seen: StepSessionNavDetail[] = [];
-    const off = onStepSessionNav((detail) => seen.push(detail));
-    render(<CommandCenterStepPanelBody ctx={makeCtx("sess-plain")} />);
+  it("PT-F5 从主会话切到普通会话：面板收起", async () => {
+    installBackend(invokeMock, { stepForSession: { "sess-lead": null }, leadTaskForSession: { "sess-lead": makeLeadInfo() } });
+    const ctxLead = makeCtx("sess-lead");
+    const { rerender } = render(<CommandCenterStepPanelBody ctx={ctxLead} />);
+    await screen.findByText("给登录页加验证码");
+    expect(ctxLead.closePanel).not.toHaveBeenCalled();
 
-    const section = (await screen.findByText("另一个任务")).closest('[data-panel-other-tasks="all"]') as HTMLElement;
-    expect(within(section).getByText("带步骤会话的任务")).toBeInTheDocument();
-    expect(within(section).getByText("点一步就能进它的会话")).toBeInTheDocument();
-    // 指路只在真的有这样的任务时出（没有的时候整块不出）。
-    expect(within(section).queryByText("还没有带步骤会话的任务")).toBeNull();
-    const entry = within(section).getByText("另一个任务").closest("details") as HTMLElement;
-    fireEvent.click(within(section).getByText("另一个任务"));
-    fireEvent.click(within(entry).getByRole("button", { name: /步骤 1 · 画界面/ }));
-    expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-9", agentId: "claude_code" }]);
-    off();
+    const ctxPlain = makeCtx("sess-plain");
+    rerender(<CommandCenterStepPanelBody ctx={ctxPlain} />);
+    await waitFor(() => expect(ctxPlain.closePanel).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -263,5 +263,11 @@ describe("任务导航面板的插件条目", () => {
     expect(registered?.source).toBe("builtin");
     expect(registered?.mounts).toHaveLength(1);
     expect(registered?.mounts[0]?.kind).toBe("dock-panel");
+  });
+
+  it("PT-F3 插件清单里的说明写上了主会话（用户：「主会话和步骤会话均能识别到当前任务情况」）", () => {
+    const { descriptionKey, descriptionFallback } = commandCenterStepPanelPlugin;
+    expect(descriptionFallback).toContain("主会话");
+    expect(descriptionKey).toBe("commandCenter.stepSessionPanel.description");
   });
 });

@@ -351,6 +351,11 @@ pub struct CommandCenterService {
     pub(super) launcher: Arc<dyn TurnLauncher>,
     /// 事件出口：每写一条时间线就调一次（Tauri 层在这里发 `command-center-event`）。
     pub(super) emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+    /// 变更出口（不写时间线的那种变更）：步骤 / 分派者的会话号落库之后调一次，带任务号。
+    /// Tauri 层发的还是 `command-center-event`——界面只认「这个任务有变化，重读」。
+    /// 不发的话，界面上靠会话号画的东西（步骤卡上的「进入会话」）要等这个任务下一次
+    /// 写时间线才出现（v0.10.0 需求2 装包后第九轮反馈）。
+    changed: Arc<dyn Fn(&str) + Send + Sync>,
     rt: Mutex<Runtime>,
     tick_lock: tokio::sync::Mutex<()>,
     pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -375,12 +380,14 @@ impl CommandCenterService {
         store: Store,
         launcher: Arc<dyn TurnLauncher>,
         emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+        changed: Arc<dyn Fn(&str) + Send + Sync>,
         dispatcher_cwd: PathBuf,
     ) -> Arc<Self> {
         Self::build(
             store,
             launcher,
             emit,
+            changed,
             dispatcher_cwd,
             Arc::new(system_now_ms),
             Arc::new(TokioTimer),
@@ -393,17 +400,19 @@ impl CommandCenterService {
         store: Store,
         launcher: Arc<dyn TurnLauncher>,
         emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+        changed: Arc<dyn Fn(&str) + Send + Sync>,
         dispatcher_cwd: PathBuf,
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
         timer: Arc<dyn Timer + Send + Sync>,
     ) -> Arc<Self> {
-        Self::build(store, launcher, emit, dispatcher_cwd, clock, timer)
+        Self::build(store, launcher, emit, changed, dispatcher_cwd, clock, timer)
     }
 
     fn build(
         store: Store,
         launcher: Arc<dyn TurnLauncher>,
         emit: Arc<dyn Fn(&TaskEvent) + Send + Sync>,
+        changed: Arc<dyn Fn(&str) + Send + Sync>,
         dispatcher_cwd: PathBuf,
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
         timer: Arc<dyn Timer + Send + Sync>,
@@ -412,6 +421,7 @@ impl CommandCenterService {
             store,
             launcher,
             emit,
+            changed,
             rt: Mutex::new(Runtime::default()),
             tick_lock: tokio::sync::Mutex::new(()),
             clock,
@@ -449,6 +459,11 @@ impl CommandCenterService {
 
     pub(super) fn emit_event(&self, ev: &TaskEvent) {
         (self.emit)(ev);
+    }
+
+    /// 任务有变化、但没写时间线（会话号落库）：告诉界面重读这个任务。
+    pub(super) fn task_changed(&self, task_id: &str) {
+        (self.changed)(task_id);
     }
 
     /// 起一个后台任务。不在异步运行时里时什么都不做（不 panic），把原因记下来
@@ -1003,22 +1018,36 @@ impl CommandCenterService {
             }
         }
         if !aliases.is_empty() {
-            self.db(move |s| {
-                for (key, task_id, step_id) in aliases {
-                    match step_id {
-                        Some(step_id) => {
-                            let _ = s.set_step_session(&step_id, &key);
-                        }
-                        // 只动会话号这一列（D1）：这是从事件异步落盘的，整行覆盖会把
-                        // 这期间的状态变化（取消）写回去。
-                        None => {
-                            let _ = s.set_task_dispatcher_session(&task_id, &key);
+            // 落了库的（任务号）：先落库、后通知——界面收到通知去重读时，会话号已经读得到。
+            let changed = self
+                .db(move |s| {
+                    let mut changed = Vec::new();
+                    for (key, task_id, step_id) in aliases {
+                        match step_id {
+                            Some(step_id) => {
+                                if s.set_step_session(&step_id, &key).unwrap_or(false) {
+                                    changed.push(task_id);
+                                }
+                            }
+                            // 只动会话号这一列（D1）：这是从事件异步落盘的，整行覆盖会把
+                            // 这期间的状态变化（取消）写回去。
+                            None => {
+                                if s.set_task_dispatcher_session(&task_id, &key).unwrap_or(false) {
+                                    changed.push(task_id);
+                                }
+                            }
                         }
                     }
+                    Ok(changed)
+                })
+                .await?;
+            // 一轮里同一个任务落了几个会话号（几个步骤同时解析出来）只通知一次。
+            let mut told = HashSet::new();
+            for task_id in &changed {
+                if told.insert(task_id.as_str()) {
+                    self.task_changed(task_id);
                 }
-                Ok(())
-            })
-            .await?;
+            }
         }
         for key in aborts {
             self.mark_abort_requested(&key);
