@@ -1,0 +1,63 @@
+/**
+ * jishu-lead-action —— 任务指挥台的主智能体「交动作」的工具（v0.10.0 需求2，装包后产物中心里多出
+ * `…/command-center/dispatcher/nul` 的处置；用户 2026-12-05 选定「给它一个交动作的工具」）。
+ *
+ * 来由：以前主智能体要让引擎做事，是在回复的最后写一个 ```jishu-action 代码块。带着工具的模型会把
+ * 「输出一个代码块，语言标记写 jishu-action」执行成调用写文件的工具——把动作 JSON 写进名叫
+ * `jishu-action` / `nul` 的文件，或者往 `nul` 写一个占位内容（12-05 实测旧说明 46 次里 8 次；改了说明
+ * 仍有约 3%）。它想用工具交，就给它一个对的工具：调用 `jishu_action`，动作经 hub_invoke 桥交给引擎
+ * （`rust:pi_rpc_runtime/hub_invoke.rs` 的 `lead_action`），不再要求它在回复里写代码块。
+ *
+ * 只在 hub 打了标记的进程里注册（环境变量 JISHU_LEAD_ACTION_TOOL=1，`rust:agent_runtime::hub_context_envs`
+ * 只给主智能体工作目录里的会话带）。别的进程里本文件什么都不做——它部署在智能体扩展目录里，所有会话
+ * 都会加载，包括还开着的旧版本应用的新会话；旧版的 hub 没有 lead_action 这个命令，不能让它的主智能体
+ * 看到一个调不通的工具。是不是这个任务的主智能体会话、动作认不认得，由 hub 按会话号查，这里不判。
+ */
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+/** 工具名（`rust:command_center/talk.rs` 的 `LEAD_ACTION_TOOL`、读会话时的投影、测试都认它）。 */
+export const LEAD_ACTION_TOOL = "jishu_action";
+
+/** hub 给主智能体工作目录里的会话打的标记（`rust:agent_runtime::hub_context_envs`）。 */
+export const LEAD_ACTION_TOOL_ENV = "JISHU_LEAD_ACTION_TOOL";
+
+export default function leadActionExtension(pi: ExtensionAPI): void {
+  if (process.env[LEAD_ACTION_TOOL_ENV] !== "1") return;
+  pi.registerTool({
+    name: LEAD_ACTION_TOOL,
+    label: "交给引擎的动作",
+    description:
+      "把一件事交给任务引擎去做（任务指挥台的主智能体专用）。先用普通文字把你的判断写给用户看，再用这个工具交动作；" +
+      "不要把动作写进文件，也不要在回复里输出 jishu-action 代码块。一次调用交一个动作：" +
+      "plan（任务还没有方案时：定下验收标准、请引擎出方案；用户选了「不填」时 acceptance 给空字符串）、" +
+      "instruct（给某一步补一句话，step 写步骤序号或方案里的步骤 id）、" +
+      "replan（调整还没开始的步骤、增删步骤、改依赖）、add_batch（给当前任务安排下一批）。",
+    parameters: Type.Object({
+      // type 不设必填：只带 acceptance 就是 plan、只带 step 和 text 就是 instruct，hub 那边会补上类型
+      //（`rust:command_center/talk.rs` 的 normalize_lead_tool_action）。12-05 实机 12 次里 1 次它漏了 type，
+      // 必填时参数校验直接把它挡回去、它得再交一遍。
+      type: Type.Optional(Type.String({ description: "动作类型：plan / instruct / replan / add_batch 之一（只带 acceptance 或只带 step 和 text 时可以不写；replan 和 add_batch 要写明）" })),
+      acceptance: Type.Optional(Type.String({ description: "plan：你定的验收标准（用户选了「不填」就给空字符串）" })),
+      step: Type.Optional(Type.String({ description: "instruct：步骤序号，或方案里的步骤 id" })),
+      text: Type.Optional(Type.String({ description: "instruct：给这一步执行者补的一句话" })),
+      instruction: Type.Optional(Type.String({ description: "replan / add_batch：怎么调整还没开始的步骤 / 这一批要做什么" })),
+    }),
+    // 执行签名同 plugin-invoke（第 5 个参数是扩展上下文，带 ui 与 sessionManager）。
+    execute: async (_toolCallId, args, _signal, _onUpdate, ctx) => {
+      const payload = JSON.stringify({
+        command: "lead_action",
+        params: { session_id: ctx.sessionManager.getSessionId(), action: args ?? {} },
+      });
+      let text: string;
+      try {
+        const raw = await ctx.ui.select(`\x00hub_invoke:${payload}`, ["\x00ok"]);
+        const parsed = JSON.parse(String(raw)) as { success?: boolean; data?: { message?: string }; error?: string };
+        text = parsed?.success === true ? (parsed.data?.message ?? "已交给引擎。") : `没有交上：${parsed?.error ?? "引擎没有回应"}`;
+      } catch (error) {
+        text = `没有交上：${error instanceof Error ? error.message : String(error)}`;
+      }
+      return { content: [{ type: "text" as const, text }] };
+    },
+  });
+}

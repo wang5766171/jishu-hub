@@ -53,6 +53,13 @@ fn registry_of(app: &AppHandle) -> Result<Arc<crate::agent::AgentRegistry>, Stri
     Ok(s.registry.clone())
 }
 
+/// 指挥台服务（没起来 → `None`）。给不带 `State` 的调用方用：pi 扩展经 hub_invoke 桥交上来的
+/// 主智能体动作（`pi_rpc_runtime::hub_invoke` 的 `lead_action`）要从应用句柄拿服务。
+pub(crate) fn service_of(app: &AppHandle) -> Option<Arc<CommandCenterService>> {
+    app.try_state::<CommandCenterState>()
+        .and_then(|state| state.service.clone())
+}
+
 /// 界面对账「这一轮还在跑吗」（`chat::chat_turn_active`）：进程表说在跑（`process_running`）时，
 /// 再看这一轮的事件发不发界面——复核 / 处置那种引擎轮次事件门整批扣下，前端接不上，答「没有」；
 /// 出方案那一轮发思考与工具，答「在」。判据与事件门同源（`CommandCenterService::engine_turn_view`）。

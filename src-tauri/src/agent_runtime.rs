@@ -42,7 +42,7 @@ pub fn hub_context_envs(
     project_path: &str,
     session_id: Option<&str>,
 ) -> Vec<(String, String)> {
-    let envs = vec![
+    let mut envs = vec![
         ("JISHU_AGENT_ID".to_string(), agent_id.to_string()),
         ("JISHU_PROJECT_PATH".to_string(), project_path.to_string()),
         (
@@ -56,7 +56,31 @@ pub fn hub_context_envs(
                 .to_string(),
         ),
     ];
+    // v0.10.0 需求2 装包后：主智能体工作目录里的会话带「交动作」工具——随包扩展 jishu-lead-action.ts 只在
+    // 带了这个标记的进程里注册 jishu_action。不带标记的进程里那个扩展文件什么都不做：开发实例会把文件部署进
+    // 同一个智能体目录，还开着的旧版本应用的新会话也加载它——不能让旧版的主智能体看到一个它那边调不通的工具。
+    if is_lead_workspace(project_path) {
+        envs.push(("JISHU_LEAD_ACTION_TOOL".to_string(), "1".to_string()));
+    }
     envs
+}
+
+/// 这个目录是不是主智能体（分派者）的工作目录（`<hub 目录>/command-center/dispatcher`，和
+/// `commands::command_center` 建服务时是同一个式子）。大小写、斜杠方向、结尾的斜杠不算差别。
+pub fn is_lead_workspace(project_path: &str) -> bool {
+    let lead = crate::agent::manifest::hub_home()
+        .join("command-center")
+        .join("dispatcher");
+    fn norm(path: &std::path::Path) -> String {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let trimmed = text.trim_end_matches('/');
+        if cfg!(windows) {
+            trimmed.to_lowercase()
+        } else {
+            trimmed.to_string()
+        }
+    }
+    norm(std::path::Path::new(project_path)) == norm(&lead)
 }
 
 pub struct RuntimeStdinBridge {
@@ -1213,6 +1237,45 @@ mod tests {
             super::transport_for_agent(&registry, "jishu-self").unwrap(),
             TransportSurface::PiRpc
         );
+    }
+
+    /// v0.10.0 需求2 装包后：只有主智能体工作目录里的会话带「交动作」工具的标记（随包扩展
+    /// jishu-lead-action.ts 见到它才注册 jishu_action）。别的目录一律不带——它进了进程签名，
+    /// 多带一个变量，池里预连的进程就对不上。原有的四个变量不受影响。
+    #[test]
+    fn only_the_lead_workspace_gets_the_lead_action_tool_marker() {
+        let _guard = crate::agent::manifest::env_test_lock().lock().unwrap();
+        let lead = crate::agent::manifest::hub_home()
+            .join("command-center")
+            .join("dispatcher");
+        let lead = lead.to_string_lossy().to_string();
+        let marked = |path: &str| {
+            super::hub_context_envs("jishu-self", path, Some("s1"))
+                .iter()
+                .any(|(key, value)| key == "JISHU_LEAD_ACTION_TOOL" && value == "1")
+        };
+        assert!(marked(&lead), "{lead}");
+        // 结尾多一个斜杠、分隔符换向，还是同一个目录。
+        assert!(marked(&format!("{lead}/")), "结尾斜杠");
+        assert!(marked(&lead.replace('\\', "/")), "分隔符换向");
+        #[cfg(windows)]
+        assert!(marked(&lead.to_uppercase()), "大小写");
+        for other in [
+            format!("{lead}-other"),
+            format!("{lead}{}sessions", std::path::MAIN_SEPARATOR),
+            "D:/p".to_string(),
+            String::new(),
+        ] {
+            assert!(!marked(&other), "不该带标记：{other}");
+            assert!(!super::is_lead_workspace(&other), "不该认成主智能体目录：{other}");
+        }
+        let envs = super::hub_context_envs("jishu-self", &lead, Some("s1"));
+        let keys: Vec<&str> = envs.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["JISHU_AGENT_ID", "JISHU_PROJECT_PATH", "JISHU_SESSION_ID", "JISHU_HUB_HOME", "JISHU_LEAD_ACTION_TOOL"]
+        );
+        assert_eq!(super::hub_context_envs("jishu-self", "D:/p", None).len(), 4);
     }
 
     #[tokio::test]

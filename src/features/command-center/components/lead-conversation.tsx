@@ -14,7 +14,7 @@
  * 人在里面打的字走常规发送入口；引擎在数据层做剩下的事（附任务现状、回合结束按动作块做事、把引擎
  * 自己问分派者的轮次藏起来）——见 `rust:command_center/talk.rs`。
  */
-import { useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
@@ -59,6 +59,30 @@ export function lastPlanRecordSeq(detail: { task: { id: string }; events: Array<
   return last;
 }
 
+/**
+ * 引擎照着主智能体这一轮的回复做了事的时间线记录：验收标准记下、开始出方案 / 给某一步补了话 / 调整方案 /
+ * 安排下一批 / 想做没做成 / 这一轮没正常结束（`rust:command_center/talk.rs` 的 `finish_lead_reply`）。
+ * 这些记录多了一笔 = 这条会话要重读一次：主智能体经 jishu_action 工具交动作时，那次调用是**读出来**才画成
+ * 「主智能体的决定」，直播里它是一张收在「已工作」里的工具卡——不重读，人要等重新进会话才看得到小条
+ * （新方案落地本来就会重读；补一句话这种不出新方案的动作，以前就一直看不到）。
+ */
+const HAND_IN_KINDS: ReadonlySet<string> = new Set([
+  "dispatch_requested",
+  "step_talk_instructed",
+  "talk_replan_requested",
+  "talk_batch_requested",
+  "talk_action_failed",
+  "talk_failed",
+]);
+
+/** 这个任务的时间线里最后一笔「引擎照主智能体的回复做了事」的序号（没有 → 0）。 */
+export function lastHandInSeq(detail: { task: { id: string }; events: Array<{ seq: number; kind: string }> } | null | undefined, taskId: string): number {
+  if (!detail || detail.task.id !== taskId) return 0;
+  let last = 0;
+  for (const event of detail.events) if (HAND_IN_KINDS.has(event.kind) && event.seq > last) last = event.seq;
+  return last;
+}
+
 // 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
 // 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑，刚选中的会话立刻被清掉。
 const NO_REFRESH = async () => 0;
@@ -93,6 +117,29 @@ export function LeadConversation({
     if (sessionIdRef.current) deleteCachedSessionMessages(sessionIdRef.current);
     setLoadedSeq(planSeq);
   }, [planSeq, loadedSeq]);
+  // 主智能体交了动作、引擎照着做了（见 lastHandInSeq）：这条会话就地重读一次——不重挂（不闪、不跳位置），
+  // 办法是会话页挂上来时登记的。这个任务的第一份详情只用来对齐起点：打开旧任务时不重读。
+  const reloadRef = useRef<((sessionId: string | null) => void) | null>(null);
+  const registerReload = useCallback((reload: (sessionId: string | null) => void) => {
+    reloadRef.current = reload;
+  }, []);
+  const handInSeq = lastHandInSeq(cc?.detail, taskId);
+  const [seenHandInSeq, setSeenHandInSeq] = useState(0);
+  const handInArmedRef = useRef(false);
+  useEffect(() => {
+    handInArmedRef.current = false;
+  }, [taskId]);
+  useEffect(() => {
+    if (cc?.detail?.task.id !== taskId) return;
+    if (!handInArmedRef.current) {
+      handInArmedRef.current = true;
+      setSeenHandInSeq(handInSeq);
+      return;
+    }
+    if (handInSeq === seenHandInSeq) return;
+    setSeenHandInSeq(handInSeq);
+    reloadRef.current?.(sessionIdRef.current);
+  }, [taskId, handInSeq, seenHandInSeq]);
   const [info, setInfo] = useState<LeadSessionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -198,6 +245,7 @@ export function LeadConversation({
           navigateToSession={session_id}
           // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
           includeLeadSessions
+          onRegisterReload={registerReload}
           onRefresh={NO_REFRESH}
           sessionNames={sessionNames}
           refetchNames={NO_NAMES}

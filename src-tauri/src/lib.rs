@@ -335,6 +335,8 @@ pub fn run() {
             // v0.9.5 需求1 6b：plugin-invoke 扩展部署 + agent-tools 物化
             //（方向四：agent 按需调用插件动作）。
             extension_deploy::ensure_plugin_invoke_extension();
+            // v0.10.0 需求2 装包后：主智能体「交动作」的工具扩展（jishu_action）。
+            extension_deploy::ensure_lead_action_extension();
             // v0.9.5 需求5：自研 dispatch_subagent 扩展下线（能力由 npm 包
             // pi-subagents 的 subagent 承接，前台流式工具卡不变）+ pi-subagents
             // 运行时配置（asyncByDefault:false）+ packages 注册与插件启停对齐。

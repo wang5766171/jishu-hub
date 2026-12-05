@@ -158,6 +158,7 @@ export function ChatPage({
   hideSidebar = false,
   startAdapter,
   includeLeadSessions = false,
+  onRegisterReload,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -191,6 +192,10 @@ export function ChatPage({
   /** 这一页连打了标的主智能体会话一起要（v0.10.0 需求2 装包后反馈：主智能体的会话按会话号在档案库里
    *  打着标，常规会话区不列；只有任务指挥台里看主智能体会话的那一页点名要）。只影响会话清单这一处数据。 */
   includeLeadSessions?: boolean;
+  /** 把「就地重读这条会话的消息」的办法交给外面的壳（v0.10.0 需求2：主智能体交动作改走工具——它交了动作、
+   *  这一轮结束之后，读出来那次调用才画成「主智能体的决定」，直播时是一张工具卡，所以要重读一次）。不重挂、
+   *  不闪：先清缓存，再读磁盘上的最新一份替换。壳给的回调必须是稳定的引用（同上面几个回调）。 */
+  onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -1102,6 +1107,18 @@ export function ChatPage({
       cancelled = true;
     };
   }, []);
+
+  // v0.10.0 需求2：外面的壳要在某一刻让这条会话就地重读一次消息（见 onRegisterReload 的说明）。登记出去的
+  // 办法只做两步：清掉这条会话的消息缓存、按「要求重读」读磁盘上的最新一份（手头的先显示、读回来再替换）。
+  // 没有会话号（壳还没读到）就什么都不做。
+  useEffect(() => {
+    if (!onRegisterReload) return;
+    onRegisterReload((sessionId) => {
+      if (!sessionId) return;
+      deleteCachedSessionMessages(sessionId);
+      void reloadSessionMessagesRef.current(sessionId, null, true);
+    });
+  }, [onRegisterReload]);
 
   // Listen for cross-page session open requests
   useEffect(() => {

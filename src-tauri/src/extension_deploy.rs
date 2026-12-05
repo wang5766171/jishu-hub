@@ -24,6 +24,9 @@ const SESSION_CONTEXT_EXTENSION_TS: &str =
 const HTML_PREVIEW_EXTENSION_TS: &str = include_str!("../resources/extensions/html-preview.ts");
 /// v0.9.5 需求1（原需求26）6b：通用 plugin-invoke 扩展（agent-tool 动态注册）。
 const PLUGIN_INVOKE_EXTENSION_TS: &str = include_str!("../resources/extensions/plugin-invoke.ts");
+/// v0.10.0 需求2 装包后（产物中心里多出 `…/dispatcher/nul`）：主智能体「交动作」的工具扩展
+/// （jishu_action；只在主智能体工作目录的会话里注册）。
+const LEAD_ACTION_EXTENSION_TS: &str = include_str!("../resources/extensions/jishu-lead-action.ts");
 
 pub(crate) fn jishu_agent_dir() -> Result<PathBuf, String> {
     crate::agent::jishu_self::paths::agent_dir().map_err(|e| e.to_string())
@@ -105,7 +108,7 @@ pub(crate) struct BundledExtension {
     pub source: &'static str,
 }
 
-pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 5] = [
+pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 6] = [
     BundledExtension {
         id: "hub-ext.tool-approval",
         display_name: "工具审批",
@@ -142,6 +145,16 @@ pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 5] = [
         description: "让智能体能调用插件提供的工具（关了以后插件工具都调不到）",
         rel_path: "extensions/plugin-invoke.ts",
         source: PLUGIN_INVOKE_EXTENSION_TS,
+    },
+    // v0.10.0 需求2 装包后：主智能体交动作的工具。关了以后主智能体回到「在回复最后写动作块」的老写法
+    //（说明按开没开着选措辞，见 `command_center::talk::talk_context_block`）。工具本身只在 hub 给主智能体
+    // 工作目录里的会话打了标记的进程里注册（JISHU_LEAD_ACTION_TOOL，见 `agent_runtime::hub_context_envs`）。
+    BundledExtension {
+        id: "hub-ext.lead-action",
+        display_name: "主智能体交动作",
+        description: "任务指挥台的主智能体把要做的事交给引擎的工具（关了以后，主智能体在回复里直接写出要交给引擎的事）",
+        rel_path: "extensions/jishu-lead-action.ts",
+        source: LEAD_ACTION_EXTENSION_TS,
     },
 ];
 
@@ -548,6 +561,15 @@ pub fn ensure_html_preview_extension() {
     warn_if_unsynced("html-preview", sync_bundled_extension("html-preview"));
 }
 
+/// v0.10.0 需求2 装包后：主智能体「交动作」的工具扩展（`jishu_action`）。只在主智能体工作目录的
+/// 会话里注册（扩展自己按环境变量认）；用户关了就不补，主智能体回到在回复里写动作块的老写法。
+pub fn ensure_lead_action_extension() {
+    warn_if_unsynced(
+        "hub-ext.lead-action",
+        sync_bundled_extension("hub-ext.lead-action"),
+    );
+}
+
 /// v0.9.5 需求1（原需求26）6b：通用 plugin-invoke 扩展部署（幂等）——读取
 /// hub 物化的 agent-tools.json 动态注册 agent 工具（扩展文件静态，声明数据
 /// 运行时读；启停联动经 materialize_agent_tools 刷新物化面）。
@@ -732,7 +754,8 @@ mod tests {
             assert!(!ext.description.trim().is_empty());
         }
         assert!(bundled_extension("html-preview").is_some());
-        assert_eq!(own_bundled_extension_ids().count(), 4);
+        assert_eq!(own_bundled_extension_ids().count(), 5);
+        assert!(bundled_extension("hub-ext.lead-action").is_some());
         assert!(bundled_extension("hub-ext.nope").is_none());
     }
 

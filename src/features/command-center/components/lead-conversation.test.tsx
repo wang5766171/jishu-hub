@@ -3,29 +3,37 @@
  * 跳过来时光标落到输入框。对应用例 tests/06-测试清单.md §十九 CP-U6。
  * 以及装包后第八轮反馈第 1 条（用户：「会话上面飘着的不填验收标准是做什么用的，先给我说为何这样加，然后去掉」）：
  * §二十九 EA-G1 ~ EA-G3——那个按钮和为它加的「往输入框里填一句话」通道都没有了。
+ * 以及 2026-12-05 主智能体交动作改走工具之后：引擎照它这一轮的回复做了事（时间线上多了一笔这类记录）→ 这条
+ * 会话就地重读一次（交动作的那次调用是读出来才画成「主智能体的决定」，直播里是一张工具卡）。
  */
 import { useEffect } from "react";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import type { TaskStatus } from "../types";
-import { LeadConversation, focusLeadComposer, lastPlanRecordSeq } from "./lead-conversation";
+import { LeadConversation, focusLeadComposer, lastHandInSeq, lastPlanRecordSeq } from "./lead-conversation";
 import { hasCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
 import zh from "@/i18n/zh.json";
 import en from "@/i18n/en.json";
 
-const { mounts } = vi.hoisted(() => ({
+const { mounts, reloads } = vi.hoisted(() => ({
   mounts: [] as Array<{ key: string | null; includeLeadSessions?: boolean }>,
+  // 会话页登记进来的「就地重读」被调用时的会话号（一次一个）。
+  reloads: [] as Array<string | null>,
 }));
 
 vi.mock("@/pages/chat-page", () => ({
   // 会话页只留记号：这里看的是「外面挂了什么」。真会话页里没有任何「外面塞进输入框」的入口。
-  ChatPage: (props: { includeLeadSessions?: boolean }) => {
+  ChatPage: (props: { includeLeadSessions?: boolean; onRegisterReload?: (reload: (sessionId: string | null) => void) => void }) => {
     // 挂了一次就记一笔（重挂 = 重读消息）。key 是 React 内部的，测试里从 props 拿不到：用挂载次数判。
     useEffect(() => {
       mounts.push({ key: null, includeLeadSessions: props.includeLeadSessions });
+      // 真会话页挂上来时把自己「就地重读」的办法登记给壳；这里登记的只记下会话号。
+      props.onRegisterReload?.((sessionId) => {
+        reloads.push(sessionId);
+      });
     }, []);
     return (
       <div data-chat-page="">
@@ -38,24 +46,27 @@ vi.mock("../api", () => ({
   getLeadSession: async (taskId: string) => ({ task_id: taskId, session_id: "sess-lead", project_path: "", project_encoded: "", agent_id: "jishu-self" }),
 }));
 
-function stateOf(taskId: string, status: TaskStatus, planSeqs: number[] = []): CommandCenterState {
-  const events: Array<{ seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string }> = planSeqs.map((seq) => ({ seq, kind: "plan_adopted", text: "", data: {}, step_id: null, at: 0, task_id: taskId }));
+type TimelineEvent = { seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string };
+
+function stateOf(taskId: string, status: TaskStatus, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = []): CommandCenterState {
+  const events: TimelineEvent[] = planSeqs.map((seq) => ({ seq, kind: "plan_adopted", text: "", data: {}, step_id: null, at: 0, task_id: taskId }));
   // 中间夹着别的种类，确认只认方案记录
   events.splice(Math.min(1, events.length), 0, { seq: 999, kind: "step_started", text: "", data: null, step_id: null, at: 0, task_id: taskId });
+  events.push(...handIns.map((event) => ({ ...event, text: "", data: null, step_id: null, at: 0, task_id: taskId })));
   return { detail: { task: { id: taskId, status }, steps: [], events, open_requests: [], batches: [] } } as unknown as CommandCenterState;
 }
 
-function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: number[] = []) {
+function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = []) {
   const view = render(
-    <CommandCenterContext.Provider value={stateOf(taskId, status, planSeqs)}>
+    <CommandCenterContext.Provider value={stateOf(taskId, status, planSeqs, handIns)}>
       <LeadConversation taskId={taskId} taskTitle="T" hasPlan focusNonce={focusNonce} />
     </CommandCenterContext.Provider>,
   );
   return {
     ...view,
-    rerenderWith: (next: { status: TaskStatus; planSeqs?: number[] }) =>
+    rerenderWith: (next: { status: TaskStatus; planSeqs?: number[]; handIns?: Array<{ seq: number; kind: string }> }) =>
       view.rerender(
-        <CommandCenterContext.Provider value={stateOf(taskId, next.status, next.planSeqs ?? planSeqs)}>
+        <CommandCenterContext.Provider value={stateOf(taskId, next.status, next.planSeqs ?? planSeqs, next.handIns ?? handIns)}>
           <LeadConversation taskId={taskId} taskTitle="T" hasPlan focusNonce={focusNonce} />
         </CommandCenterContext.Provider>,
       ),
@@ -65,6 +76,7 @@ function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: num
 describe("会话页签", () => {
   beforeEach(() => {
     mounts.length = 0;
+    reloads.length = 0;
   });
 
   const rootTextarea = () => document.querySelector("[data-chat-page] textarea") as HTMLTextAreaElement | null;
@@ -157,6 +169,48 @@ describe("会话页签", () => {
     expect(lastPlanRecordSeq(null, "task-1")).toBe(0);
     expect(lastPlanRecordSeq({ task: { id: "other" }, events: [{ seq: 3, kind: "plan_adopted" }] }, "task-1")).toBe(0);
     expect(lastPlanRecordSeq({ task: { id: "task-1" }, events: [{ seq: 3, kind: "plan_adopted" }, { seq: 9, kind: "step_started" }, { seq: 7, kind: "plan_adopted" }] }, "task-1")).toBe(7);
+  });
+
+  it("lastHandInSeq：只认「引擎照主智能体的回复做了事」那几种记录，取最后一笔；详情不是这个任务 / 没有详情 → 0", () => {
+    expect(lastHandInSeq(null, "task-1")).toBe(0);
+    expect(lastHandInSeq({ task: { id: "other" }, events: [{ seq: 3, kind: "dispatch_requested" }] }, "task-1")).toBe(0);
+    for (const kind of ["dispatch_requested", "step_talk_instructed", "talk_replan_requested", "talk_batch_requested", "talk_action_failed", "talk_failed"]) {
+      expect(lastHandInSeq({ task: { id: "task-1" }, events: [{ seq: 3, kind: "step_started" }, { seq: 8, kind }] }, "task-1"), kind).toBe(8);
+    }
+    expect(lastHandInSeq({ task: { id: "task-1" }, events: [{ seq: 3, kind: "plan_adopted" }, { seq: 9, kind: "step_started" }, { seq: 7, kind: "step_talk_instructed" }] }, "task-1")).toBe(7);
+  });
+
+  it("时间线里多了一笔「引擎照主智能体的回复做了事」→ 这条会话就地重读一次（会话页不重挂）；只换状态、多别的事件不重读", async () => {
+    const view = mount("task-1", "pending");
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await act(async () => {});
+    view.rerenderWith({ status: "dispatching" });
+    view.rerenderWith({ status: "pending", handIns: [{ seq: 4, kind: "step_started" }] });
+    expect(reloads, "状态变了、多的是别的事件：不重读").toEqual([]);
+    view.rerenderWith({ status: "dispatching", handIns: [{ seq: 4, kind: "step_started" }, { seq: 9, kind: "dispatch_requested" }] });
+    expect(reloads, "重读的是这条会话").toEqual(["sess-lead"]);
+    expect(mounts.length, "就地重读：会话页没有重挂").toBe(1);
+    view.rerenderWith({ status: "active", handIns: [{ seq: 4, kind: "step_started" }, { seq: 9, kind: "dispatch_requested" }] });
+    expect(reloads.length, "没有新的记录不重读").toBe(1);
+    view.rerenderWith({ status: "active", handIns: [{ seq: 9, kind: "dispatch_requested" }, { seq: 15, kind: "talk_action_failed" }] });
+    expect(reloads.length, "又多一笔（想做没做成）再重读一次").toBe(2);
+  });
+
+  it("会话页已经挂上、详情才到：第一份详情里本来就有这类记录也不重读（只用来对齐起点）；之后再多一笔才重读", async () => {
+    // 新建的任务就是这样：先挂上会话页，任务的详情稍后才到。
+    const shell = (state: CommandCenterState) => (
+      <CommandCenterContext.Provider value={state}>
+        <LeadConversation taskId="task-1" taskTitle="T" hasPlan />
+      </CommandCenterContext.Provider>
+    );
+    const view = render(shell({ detail: null } as unknown as CommandCenterState));
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await act(async () => {});
+    view.rerender(shell(stateOf("task-1", "dispatching", [], [{ seq: 5, kind: "dispatch_requested" }])));
+    expect(reloads, "第一份详情不触发重读").toEqual([]);
+    view.rerender(shell(stateOf("task-1", "active", [], [{ seq: 5, kind: "dispatch_requested" }, { seq: 9, kind: "step_talk_instructed" }])));
+    expect(reloads, "之后多了一笔才重读").toEqual(["sess-lead"]);
+    expect(mounts.length).toBe(1);
   });
 
   it("focusNonce 变了 → 光标落到输入框（会话号读到之后）", async () => {

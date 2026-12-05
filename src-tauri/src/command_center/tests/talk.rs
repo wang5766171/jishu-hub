@@ -1663,3 +1663,398 @@ async fn the_lead_workspace_is_the_directory_the_lead_session_info_reports() {
     h.await_dispatcher(1).await;
     assert_eq!(h.dispatcher_send(1).project_path, workspace.project_path);
 }
+
+// ── v0.10.0 需求2 装包后：主智能体经 jishu_action 工具交动作（`00` §24.6，用户选定「给它一个交动作的工具」）──
+//
+// 来由：产物中心里多出 `…/dispatcher/nul`（`00` §二十三）。动作块写在回复里时，模型会把「输出一个代码块」
+// 执行成写文件——说明改了仍有约 3%（`18`）。现在内置智能体当主智能体时动作走工具：这里钉说明按「工具有没有」
+// 选措辞、工具交来的动作怎么认、回合结束优先用它、读会话时那次调用画成「主智能体的决定」。
+// 实机（工具真的被调用、引擎照它做事、界面画得出来）由场景包 lead-start-hygiene 验（`tests/06` §三十二）。
+
+#[test]
+fn the_talk_block_tells_the_builtin_lead_to_hand_actions_in_through_the_tool() {
+    use crate::command_center::talk::{LeadHandoff, talk_context_block_with};
+    let task = sample_task("t-tool", TaskStatus::Pending);
+    let block = talk_context_block_with(&task, &[], LeadHandoff::Tool);
+    let how = block.find("【怎么回答】").unwrap();
+    let how = &block[how..block.find("【现在要做的事】").unwrap()];
+    assert!(how.contains("调用 jishu_action 工具交给他"), "{how}");
+    assert!(how.contains("要交给引擎的只走这个工具：不写进文件，也不在回复里写 jishu-action 代码块"), "{how}");
+    // 工具在的时候不再教它代码块怎么写（那句「输出一个代码块」正是被它执行成写文件的那句）。
+    assert!(!how.contains("三个反引号"), "{how}");
+    assert!(!how.contains("写上动作块"), "{how}");
+    assert!(how.contains("不交动作时不要输出代码块"), "{how}");
+    let start = &block[block.find("【现在要做的事】").unwrap()..];
+    assert!(start.contains("这一轮就交出方案"), "{start}");
+    assert!(start.contains("写给他看的话之后，调用 jishu_action 工具，参数："), "{start}");
+    assert!(start.contains("{\"type\": \"plan\", \"acceptance\": \"你定的验收标准\"}"), "{start}");
+    assert!(start.contains("一次 jishu_action 调用"), "人答完之后剩下的输出：{start}");
+    assert!(!start.contains("动作块文字"), "{start}");
+    assert!(!start.contains("下面"), "{start}");
+    // 没变的那些仍然在（只问一次、带「不填」、不再问第二个问题）。
+    for pinned in ["才问：只问一次", "「不填验收标准，直接出方案」", "也不再问第二个问题", "整个这一轮只许一张提问卡"] {
+        assert!(start.contains(pinned), "{pinned}：{start}");
+    }
+}
+
+#[test]
+fn the_text_wording_never_mentions_the_tool_and_the_wording_follows_the_task() {
+    use crate::command_center::talk::LeadHandoff;
+    let mut task = sample_task("t-text", TaskStatus::Pending);
+    let block = crate::command_center::talk::talk_context_block_with(&task, &[], LeadHandoff::Text);
+    assert!(!block.contains("jishu_action"), "没有这个工具的智能体不该被告知去调它：{block}");
+    assert!(block.contains("单独一行写三个反引号加"), "老写法原样：{block}");
+    // 别的智能体当主智能体：没有这个工具（它是内置智能体那边的扩展注册的），不管扩展开没开。
+    task.dispatcher_agent_id = "opencode".into();
+    assert_eq!(crate::command_center::talk::lead_handoff(&task), LeadHandoff::Text);
+    assert!(!talk_context_block(&task, &[]).contains("jishu_action"));
+    // 内置智能体：看用户有没有关这个扩展。
+    task.dispatcher_agent_id = crate::agent::JISHU_SELF_AGENT_ID.into();
+    let enabled = crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action");
+    assert_eq!(
+        crate::command_center::talk::lead_handoff(&task),
+        if enabled { LeadHandoff::Tool } else { LeadHandoff::Text }
+    );
+    assert_eq!(talk_context_block(&task, &[]).contains("jishu_action"), enabled);
+}
+
+#[test]
+fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a_hint() {
+    use crate::command_center::talk::{describe_lead_action, parse_lead_tool_action};
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"})).unwrap(),
+        TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) }
+    );
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "plan", "acceptance": ""})).unwrap(),
+        TalkAction::Plan { acceptance: None }
+    );
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "instruct", "step": 2, "text": "用示例配置"})).unwrap(),
+        TalkAction::Instruct { step: "2".into(), text: "用示例配置".into() }
+    );
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "replan", "instruction": "去掉依赖"})).unwrap(),
+        TalkAction::Replan { instruction: "去掉依赖".into() }
+    );
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "add_batch", "instruction": "写文档"})).unwrap(),
+        TalkAction::AddBatch { instruction: "写文档".into() }
+    );
+    // 漏写类型、但带的字段只对得上一种动作：补上（12-05 实机 12 次里 1 次只给了 acceptance，参数校验没过、
+    // 它又交了一遍才成功）。
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"acceptance": "登录必须先过验证码"})).unwrap(),
+        TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) }
+    );
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "", "acceptance": ""})).unwrap(),
+        TalkAction::Plan { acceptance: None }
+    );
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"step": 2, "text": "用示例配置"})).unwrap(),
+        TalkAction::Instruct { step: "2".into(), text: "用示例配置".into() }
+    );
+    // 验收标准写成一组条目：并成一段，每条一行。
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"acceptance": ["登录必须先过验证码", " 连续错 5 次锁 10 分钟", ""]})).unwrap(),
+        TalkAction::Plan { acceptance: Some("登录必须先过验证码\n连续错 5 次锁 10 分钟".into()) }
+    );
+    for bad in [
+        serde_json::json!({"type": "nope"}),
+        serde_json::json!({"type": "instruct", "step": "2"}),
+        serde_json::json!({"type": "replan"}),
+        serde_json::json!("plan"),
+        serde_json::json!(null),
+        // 类型留空、字段又对不上唯一一种：不猜。
+        serde_json::json!({"acceptance": "x", "instruction": "y"}),
+        serde_json::json!({"step": "2", "text": "用示例配置", "instruction": "y"}),
+        serde_json::json!({}),
+    ] {
+        let err = parse_lead_tool_action(&bad).unwrap_err();
+        assert!(err.contains("动作认不出来") && err.contains("instruct 带 step 和 text"), "{err}");
+    }
+    // 只带 instruction 的分不清是调整方案还是安排下一批：让它写明。
+    let err = parse_lead_tool_action(&serde_json::json!({"instruction": "去掉依赖"})).unwrap_err();
+    assert!(err.contains("动作认不出来") && err.contains("必须写明是 replan 还是 add_batch"), "{err}");
+    // 回执只说交上了什么。
+    assert!(describe_lead_action(&TalkAction::Plan { acceptance: None }).starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED));
+    assert!(describe_lead_action(&TalkAction::Instruct { step: "2".into(), text: "补一句".into() }).contains("第 2 步"));
+}
+
+fn handed_call(id: &str, input: serde_json::Value) -> ContentBlock {
+    ContentBlock::ToolUse { id: id.to_string(), name: "jishu_action".to_string(), input, view: None }
+}
+
+/// 引擎收下那次调用的结果条。
+fn tool_result(id: &str) -> ContentBlock {
+    result_of(id, "已交给引擎：验收标准记下了")
+}
+
+/// 工具结果条。形状照会话落盘：内容是一段一段的 `{type:"text", text}`（也认直接就是一串的）。
+fn result_of(id: &str, text: &str) -> ContentBlock {
+    ContentBlock::ToolResult {
+        tool_use_id: id.to_string(),
+        content: serde_json::json!([{ "type": "text", "text": text }]),
+        is_error: false,
+        details: None,
+    }
+}
+
+fn blocks_message(role: &str, content: Vec<ContentBlock>) -> Message {
+    Message { role: role.to_string(), content, timestamp: None, unsent: None }
+}
+
+fn only_text(message: &Message) -> &str {
+    match &message.content[0] {
+        ContentBlock::Text { text, .. } => text,
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_tool_call_that_handed_in_an_action_is_read_as_the_decision_note() {
+    let messages = vec![
+        text_of("给登录页加验证码", "user"),
+        text_of("好的，验收标准：登录必须先过验证码。", "assistant"),
+        blocks_message("assistant", vec![handed_call("c1", serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))]),
+        blocks_message("user", vec![tool_result("c1")]),
+        text_of("接下来会出方案。", "assistant"),
+    ];
+    let shown = hide_lead_engine_turns(messages);
+    assert_eq!(shown.len(), 3, "工具结果那条收走：{shown:?}");
+    // 小条并进了写给他看的那条话的末尾——和它把动作块写在回复最后是一个样子。
+    assert_eq!(shown[1].content.len(), 1);
+    let merged = only_text(&shown[1]);
+    assert!(merged.starts_with("好的，验收标准：登录必须先过验证码。\n\n```jishu-action\n"), "{merged:?}");
+    assert!(merged.contains("\"type\": \"plan\"") && merged.contains("登录必须先过验证码") && merged.trim_end().ends_with("```"), "{merged:?}");
+    assert_eq!(only_text(&shown[2]), "接下来会出方案。");
+    assert!(
+        shown.iter().all(|m| m.content.iter().all(|b| !matches!(b, ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. }))),
+        "没有留下工具卡或结果条"
+    );
+    // 这颗小条和回复里写的动作块读出来是同一种东西：引擎两边都认得。
+    assert_eq!(
+        parse_lead_action(merged),
+        Some(TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) })
+    );
+}
+
+#[test]
+fn a_tool_call_with_a_thinking_block_keeps_its_own_message_and_other_tools_are_untouched() {
+    let messages = vec![
+        text_of("给第 2 步补一句话", "user"),
+        text_of("我先看一眼。", "assistant"),
+        blocks_message(
+            "assistant",
+            vec![
+                ContentBlock::Thinking { thinking: "想一想".into() },
+                ContentBlock::ToolUse { id: "b1".into(), name: "bash".into(), input: serde_json::json!({"command": "ls"}), view: None },
+            ],
+        ),
+        blocks_message(
+            "user",
+            vec![ContentBlock::ToolResult { tool_use_id: "b1".into(), content: serde_json::json!("a.txt"), is_error: false, details: None }],
+        ),
+        blocks_message(
+            "assistant",
+            vec![
+                ContentBlock::Thinking { thinking: "想好了".into() },
+                handed_call("c2", serde_json::json!({"type": "instruct", "step": "2", "text": "用示例配置"})),
+            ],
+        ),
+        blocks_message("user", vec![tool_result("c2")]),
+    ];
+    let shown = hide_lead_engine_turns(messages);
+    // 用户的话、第一段话、bash 的卡、bash 的结果条、带思考的那条（调用换成了小条）；jishu_action 的结果条收走。
+    assert_eq!(shown.len(), 5, "{shown:?}");
+    assert!(matches!(shown[2].content[1], ContentBlock::ToolUse { ref name, .. } if name == "bash"));
+    assert!(matches!(shown[3].content[0], ContentBlock::ToolResult { ref tool_use_id, .. } if tool_use_id == "b1"));
+    assert!(matches!(shown[4].content[0], ContentBlock::Thinking { .. }));
+    assert!(only_text_of(&shown[4].content[1]).starts_with("```jishu-action\n"), "带思考的消息不并进上一条");
+    assert_eq!(parse_lead_action(only_text_of(&shown[4].content[1])), Some(TalkAction::Instruct { step: "2".into(), text: "用示例配置".into() }));
+}
+
+fn only_text_of(block: &ContentBlock) -> &str {
+    match block {
+        ContentBlock::Text { text, .. } => text,
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_tool_call_the_engine_did_not_accept_stays_a_tool_card() {
+    // 三种没收下：动作认不出；参数像个动作、可会话不是主智能体的（按回执认，不按参数像不像认）；参数校验就没过。
+    for (id, input, receipt) in [
+        ("c9", serde_json::json!({"type": "nope"}), "没有交上：动作认不出来，没有交上。参数是一个对象，type 只能是……"),
+        (
+            "c8",
+            serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}),
+            "没有交上：这个会话不是任务的主智能体会话，动作没有交上",
+        ),
+        ("c7", serde_json::json!({"acceptance": "登录必须先过验证码"}), "Validation failed for tool \"jishu_action\":\n  - type: missing"),
+    ] {
+        let messages = vec![
+            text_of("给登录页加验证码", "user"),
+            text_of("好的。", "assistant"),
+            blocks_message("assistant", vec![handed_call(id, input)]),
+            blocks_message("user", vec![result_of(id, receipt)]),
+        ];
+        let shown = hide_lead_engine_turns(messages);
+        assert_eq!(shown.len(), 4, "{id}：引擎没收下的那次调用原样留着，让人看得到：{shown:?}");
+        assert!(
+            shown[2].content.iter().any(|b| matches!(b, ContentBlock::ToolUse { ref name, .. } if name == "jishu_action")),
+            "{id}：工具卡还在"
+        );
+        assert!(
+            shown[3].content.iter().any(|b| matches!(b, ContentBlock::ToolResult { ref tool_use_id, .. } if tool_use_id == id)),
+            "{id}：没交上的那句回执还在"
+        );
+        assert!(
+            !shown.iter().any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("jishu-action")))),
+            "{id}：没收下的调用不能画成「主智能体的决定」"
+        );
+    }
+}
+
+#[test]
+fn a_refused_call_followed_by_an_accepted_one_leaves_the_card_and_adds_the_note() {
+    // 12-05 实机见到的样子：第一次参数校验没过，它说一句「重交一次」再交——第一次的卡留着，第二次画成小条。
+    let loose = serde_json::json!({"type": "nope", "acceptance": "单文件网页"});
+    let sound = serde_json::json!({"type": "plan", "acceptance": "单文件网页"});
+    let refused = result_of("c5", "没有交上：动作认不出来，没有交上。参数是一个对象……");
+    let messages = vec![
+        text_of("做个自己的小工具", "user"),
+        text_of("收到，口径由我定。", "assistant"),
+        blocks_message("assistant", vec![handed_call("c5", loose)]),
+        blocks_message("user", vec![refused]),
+        text_of("参数漏了个字段，重交一次：", "assistant"),
+        blocks_message("assistant", vec![handed_call("c6", sound)]),
+        blocks_message("user", vec![tool_result("c6")]),
+    ];
+    let shown = hide_lead_engine_turns(messages);
+    // 用户的话、「收到…」、没交上的那张卡、它那句没交上的回执、「重交一次」后面跟着小条。
+    assert_eq!(shown.len(), 5, "{shown:?}");
+    assert!(matches!(shown[2].content[0], ContentBlock::ToolUse { .. }), "{shown:?}");
+    assert!(matches!(shown[3].content[0], ContentBlock::ToolResult { .. }), "{shown:?}");
+    let merged = only_text(&shown[4]);
+    assert!(merged.starts_with("参数漏了个字段，重交一次：\n\n```jishu-action\n"), "{merged:?}");
+    assert!(merged.contains("\"type\": \"plan\"") && merged.contains("单文件网页"), "{merged:?}");
+}
+
+#[test]
+fn an_accepted_call_that_left_out_the_type_is_read_as_the_decision_note() {
+    let messages = vec![
+        text_of("给登录页加验证码", "user"),
+        text_of("好的。", "assistant"),
+        blocks_message("assistant", vec![handed_call("c3", serde_json::json!({"acceptance": "登录必须先过验证码"}))]),
+        blocks_message("user", vec![tool_result("c3")]),
+    ];
+    let shown = hide_lead_engine_turns(messages);
+    assert_eq!(shown.len(), 2, "收下了的那次画成小条、结果条收走：{shown:?}");
+    let merged = only_text(&shown[1]);
+    assert!(
+        merged.contains("\"type\": \"plan\"") && merged.contains("登录必须先过验证码"),
+        "小条里的动作是补过类型的，和引擎记下的一致：{merged:?}"
+    );
+    assert_eq!(
+        parse_lead_action(merged),
+        Some(TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) })
+    );
+}
+
+#[tokio::test]
+async fn an_action_handed_in_through_the_tool_moves_the_task_on_even_without_a_block_in_the_reply() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    let receipt = h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
+        .expect("交上了");
+    assert!(receipt.starts_with("已交给引擎"), "{receipt}");
+    // 写给他看的话里没有动作块。
+    h.push(&key, vec![text_event("好的。验收标准：登录必须先过验证码。"), complete_event()]);
+    h.tick_now().await;
+    let moved = h.task(&task.id);
+    assert_eq!(moved.status, TaskStatus::Dispatching, "经工具交的动作照样让任务往下走");
+    assert_eq!(moved.acceptance.as_deref(), Some("登录必须先过验证码"));
+    assert!(h.has_event("验收标准已定，正在请分派者拆分步骤：登录必须先过验证码"));
+    h.await_dispatcher(2).await;
+    assert!(h.dispatcher_prompts()[1].contains("登录必须先过验证码"));
+    h.dispatcher_reply(2, &plan(&[("s1", "登录页加验证码", PROJECT_A, &[])]))
+        .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    // 交过的动作只管这一轮：下一轮它只说了话，任务不动。
+    h.svc
+        .begin_lead_turn(LEAD_REAL)
+        .await
+        .expect("还是分派者会话");
+    human_turn(&h, &key, "方案出来我再看。").await;
+    assert_eq!(h.dispatcher_calls(), 2, "没有再交动作，引擎不再动");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "任务没动");
+}
+
+#[tokio::test]
+async fn an_action_the_engine_already_acknowledged_is_carried_out_even_if_the_turn_is_stopped_afterwards() {
+    use crate::command_center::model::{TapEvent, TurnEnd};
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    let stopped = || vec![text_event("好的。"), TapEvent::TurnComplete { end: TurnEnd::Aborted }];
+    let noted = || h.texts().iter().filter(|t| t.contains("分派者这一轮没有正常结束")).count();
+    // 没交动作就被停止：老样子——任务不动，记一笔「这一轮没有正常结束」。
+    h.push(&key, stopped());
+    h.tick_now().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Pending, "没交动作的任务不动");
+    assert_eq!(noted(), 1);
+    // 经工具交了动作（引擎回过「已交给引擎」）、然后这一轮被停止：动作照做，那一笔照记。
+    let _ = h.svc.begin_lead_turn(LEAD_REAL).await.expect("还是分派者会话");
+    h.svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
+        .expect("交上了");
+    h.push(&key, stopped());
+    h.tick_now().await;
+    let moved = h.task(&task.id);
+    assert_eq!(moved.status, TaskStatus::Dispatching, "回过「已交给引擎」的动作不因为这一轮被停止就不算");
+    assert_eq!(moved.acceptance.as_deref(), Some("登录必须先过验证码"));
+    assert!(h.has_event("验收标准已定，正在请分派者拆分步骤：登录必须先过验证码"));
+    assert_eq!(noted(), 2, "这一轮没正常结束照旧记一笔");
+}
+
+#[tokio::test]
+async fn the_last_tool_action_of_the_turn_is_the_one_used() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    for acceptance in ["第一条", "第二条"] {
+        h.svc
+            .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": acceptance}))
+            .expect("交上了");
+    }
+    // 回复里另写了一个动作块（老习惯）：以工具交来的为准。
+    h.push(&key, vec![text_event(PLAN_ACTION), complete_event()]);
+    h.tick_now().await;
+    assert_eq!(h.task(&task.id).acceptance.as_deref(), Some("第二条"));
+}
+
+#[tokio::test]
+async fn a_tool_action_from_a_session_that_is_not_the_lead_is_refused_with_a_reason() {
+    let h = Harness::new();
+    let plan = serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"});
+    // 不在追踪的会话（人在主智能体工作目录里开的普通会话、或还没发起任务）。
+    let err = h.svc.record_lead_tool_action("01a22e2e-stray-4c6d-9f10-bbbbbbbbbbbb", plan.clone()).unwrap_err();
+    assert!(err.contains("不是任务的主智能体会话"), "{err}");
+    // 执行者的会话。
+    let (task, _, _) = h.start_single(Tier::FullAuto).await;
+    let step = h.steps(&task.id)[0].clone();
+    let key = h.step_key(&step).await;
+    let err = h.svc.record_lead_tool_action(&key, plan.clone()).unwrap_err();
+    assert!(err.contains("不是主智能体"), "{err}");
+    // 动作认不出：给它一句它好改的话，什么都没记下。
+    let (task, key) = start_from_conversation(&h).await;
+    let err = h.svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "instruct", "step": "2"}))
+        .unwrap_err();
+    assert!(err.contains("动作认不出来") && err.contains("instruct 带 step 和 text"), "{err}");
+    h.push(&key, vec![text_event("好的。"), complete_event()]);
+    h.tick_now().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Pending, "没交上动作：任务不动");
+}

@@ -69,8 +69,38 @@ pub struct LeadWorkspace {
 /// 回答里引擎认的动作块的语言标记。
 pub(crate) const ACTION_BLOCK_LANGUAGE: &str = "jishu-action";
 
+/// 主智能体用来交动作的工具名（随包扩展 `jishu-lead-action.ts` 注册；v0.10.0 需求2 装包后，`00` §24.6）。
+pub(crate) const LEAD_ACTION_TOOL: &str = "jishu_action";
+
+/// 主智能体怎么把动作交给引擎。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeadHandoff {
+    /// 调用 [`LEAD_ACTION_TOOL`] 工具：内置智能体当主智能体、且随包扩展开着。
+    Tool,
+    /// 在回复的最后写 ```jishu-action 代码块：别的智能体当主智能体（工具是内置智能体那边的扩展注册的），
+    /// 或用户关了这个扩展。
+    Text,
+}
+
+/// 这个任务的主智能体用哪种方式交动作（见 [`LeadHandoff`]）。
+pub(crate) fn lead_handoff(task: &Task) -> LeadHandoff {
+    if task.dispatcher_agent_id == crate::agent::JISHU_SELF_AGENT_ID
+        && crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action")
+    {
+        LeadHandoff::Tool
+    } else {
+        LeadHandoff::Text
+    }
+}
+
 /// 给用户消息带的说明块：任务现状 + 能做的三件事 + 回答格式。界面上看不见（回放时剥掉）。
+/// 动作怎么交按 [`lead_handoff`] 选措辞。
 pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
+    talk_context_block_with(task, steps, lead_handoff(task))
+}
+
+/// [`talk_context_block`] 的本体：动作怎么交由调用方指定（两种措辞的单测都要钉）。
+pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: LeadHandoff) -> String {
     let mut out = String::new();
     out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
     out.push_str(
@@ -128,8 +158,26 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
     // 50 次里 8 次：直接发起 24 次里 3 次、先问后答 18 次里 5 次；产物中心因此多出一个并不存在的文件）。
     // 它每次都另外把动作块当文字输出了，写文件是多做的一步。所以这里说清动作块是什么、引擎从哪儿读：
     // 它是回复文字的最后几行，引擎读的是回复文字、不读文件，交它不创建文件、也不调用工具。
-    out.push_str(
-        "\n【怎么回答】先用用户的语言、用普通文字写给他看的话（简短说清你的判断；只是商量、问进度、\n\
+    // v0.10.0 需求2 装包后（用户 2026-12-05 选定「给它一个交动作的工具」，`00` §24.6）：内置智能体当主智能体时
+    // 动作走 jishu_action 工具——它想用工具交就让它用对的工具，不再要求它在回复里写代码块。别的智能体当主智能体、
+    // 或用户关了这个扩展时，仍是回复最后写动作块的老写法（引擎两种都认）。
+    match handoff {
+        LeadHandoff::Tool => out.push_str(
+         "\n【怎么回答】先用用户的语言、用普通文字写给他看的话（简短说清你的判断；只是商量、问进度、\n\
+         要你解释时就只有这段话）。如果你要引擎替你做一件事，调用 jishu_action 工具交给他：参数是一个动作，三选一：\n\
+         {\"type\": \"instruct\", \"step\": 2, \"text\": \"给这一步的执行者补的一句话\"}（给某一步补话，等于替用户点了「推进」）\n\
+         {\"type\": \"replan\", \"instruction\": \"怎么调整还没开始的步骤、依赖怎么改\"}（调整方案，照旧过校验与确认）\n\
+         {\"type\": \"add_batch\", \"instruction\": \"这一批要做什么\"}（给当前任务安排下一批）\n\
+         要交给引擎的只走这个工具：不写进文件，也不在回复里写 jishu-action 代码块。\n\
+         【规则】\n\
+         - 用户想给正在做或已经停下的某一步交代一句：instruct，step 写这一步的序号。\n\
+         - 用户想改还没开始的步骤、增删步骤、改依赖：replan（任务已完成或已取消时不能调整方案，在给他看的话里说明）。\n\
+         - 用户说「新开一个子任务」「再加一批」「接着做下一批」：add_batch——在这个任务里加一批，不要另起新任务。\n\
+         - 需要用户提供凭据、花钱、删数据、改项目外的内容：在给他看的话里问清楚，不交动作。\n\
+         - 不交动作时不要输出代码块。\n"
+        ),
+        LeadHandoff::Text => out.push_str(
+         "\n【怎么回答】先用用户的语言、用普通文字写给他看的话（简短说清你的判断；只是商量、问进度、\n\
          要你解释时就只有这段话）。如果你要引擎替你做一件事，在这条回复的最后写上动作块。\n\
          动作块和你写给他的话一样，是直接写在回复里的文字，不是文件：引擎读的就是你这条回复的文字，\n\
          不读文件，所以交动作不创建文件、也不调用工具。写法：回复的最后单独一行写三个反引号加\n\
@@ -142,8 +190,9 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
          - 用户想改还没开始的步骤、增删步骤、改依赖：replan（任务已完成或已取消时不能调整方案，在给他看的话里说明）。\n\
          - 用户说「新开一个子任务」「再加一批」「接着做下一批」：add_batch——在这个任务里加一批，不要另起新任务。\n\
          - 需要用户提供凭据、花钱、删数据、改项目外的内容：在给他看的话里问清楚，不带动作块。\n\
-         - 不带动作块时不要输出代码块。\n",
-    );
+         - 不带动作块时不要输出代码块。\n"
+        ),
+    }
     if task.status == TaskStatus::Pending {
         // 在会话里发起的任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户裁决：「如果用户的会话中提炼不出验收标准，
         // agent 需要问一下用户，用户可以让选择不填」；第八轮反馈第 2 条，用户：「光启动就问了我两次一样的问题，一次是
@@ -159,23 +208,46 @@ pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
             "\n【现在要做的事】这个任务是用户刚在会话里发起的，还没有方案。上面【任务目标】是他这句话的正文，\n\
              这句话就是任务的来由（他这句话里可能还带着附件、点名的技能或扩展）。\n\
              1. 验收标准由你来定：能从他的话里提炼出来的，就用几条简短的标准写给他看。不用先问他确认，\n\
-                也不要问「可以开始了吗」「是否确认」这类问题——事项明确的任务直接往下走。\n\
-             2. 定得下来：这一轮就交出方案。写给他看的话之后，在同一条回复的最后写上动作块（写法见\n\
+                也不要问「可以开始了吗」「是否确认」这类问题——事项明确的任务直接往下走。\n"
+        );
+        out.push_str(match handoff {
+            LeadHandoff::Tool => 
+             "2. 定得下来：这一轮就交出方案。写给他看的话之后，调用 jishu_action 工具，参数：\n\
+                {\"type\": \"plan\", \"acceptance\": \"你定的验收标准\"}。\n\
+                引擎会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n"
+,
+            LeadHandoff::Text => 
+             "2. 定得下来：这一轮就交出方案。写给他看的话之后，在同一条回复的最后写上动作块（写法见\n\
                 【怎么回答】：它是直接写在回复里的文字，交它不创建文件、也不调用工具），内容：\n\
                 {\"type\": \"plan\", \"acceptance\": \"你定的验收标准\"}。\n\
-                引擎从这条回复的文字里读到它，会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n\
-             3. 他的话里没说到的细节（用什么技术、放在哪个目录这类）不算「看不出」：按最常见的做法定，\n\
+                引擎从这条回复的文字里读到它，会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n"
+,
+        });
+        out.push_str(
+             "3. 他的话里没说到的细节（用什么技术、放在哪个目录这类）不算「看不出」：按最常见的做法定，\n\
                 在给他看的话里写明你的假设，不要为这些问他。\n\
              4. 只有实在看不出「要做什么、做成什么样算完」、不问就会做偏时才问：只问一次。\n\
                 整个这一轮只许一张提问卡，要做什么、做成什么样算完一次问全；选项里必须有一项是\n\
                 「不填验收标准，直接出方案」；这一轮只问，不带动作块。\n\
                 他让你「先问清楚再出方案」的，也是这一张卡：问想做什么时把每个选项写成一套完整做法\n\
-                （做成什么样算完写在选项里），照样带「不填验收标准，直接出方案」；他选完不再问，直接出方案。\n\
-             5. 他回答之后不再确认、也不再问第二个问题：那一次已经用掉了，不管刚才问的是什么，验收标准\n\
+                （做成什么样算完写在选项里），照样带「不填验收标准，直接出方案」；他选完不再问，直接出方案。\n"
+        );
+        out.push_str(match handoff {
+            LeadHandoff::Tool => 
+             "5. 他回答之后不再确认、也不再问第二个问题：那一次已经用掉了，不管刚才问的是什么，验收标准\n\
+                都由你定（照第 3 条）。直接按第 2 条交方案动作：他答完之后，这一轮你剩下的输出只有写给\n\
+                他看的话和一次 jishu_action 调用。他给了标准就用他的；选了不填时 acceptance 写空字符串\n\
+                （你打算按什么口径做，在给他看的话里写明）。\n"
+,
+            LeadHandoff::Text => 
+             "5. 他回答之后不再确认、也不再问第二个问题：那一次已经用掉了，不管刚才问的是什么，验收标准\n\
                 都由你定（照第 3 条）。直接按第 2 条交方案动作：他答完之后，这一轮你剩下的输出只有写给\n\
                 他看的话和回复最后的动作块文字，交它不调用工具。他给了标准就用他的；选了不填时 acceptance 写空字符串\n\
-                （你打算按什么口径做，在给他看的话里写明）。\n\
-             - 这一步不要用 instruct / replan / add_batch。\n",
+                （你打算按什么口径做，在给他看的话里写明）。\n"
+,
+        });
+        out.push_str(
+             "- 这一步不要用 instruct / replan / add_batch。\n"
         );
     }
     out.push_str(crate::agent::internal_prompts::TASK_TALK_CLOSE);
@@ -191,6 +263,89 @@ pub(crate) enum LeadAction {
     Action(TalkAction),
     /// 有动作块，但里面的 JSON 认不出（写了却执行不了——要明说，不能一声不响）。
     Malformed,
+}
+
+/// 工具交来动作后回给它的回执的开头（[`describe_lead_action`]）。读会话时只把**引擎收下了**的那次调用画成小条——
+/// 按这个开头认，不按「参数像不像一个动作」认：引擎没收下的（会话不对、动作认不出、参数校验没过）留着工具卡，
+/// 不然一次没交上的调用看上去和交上了一样。
+pub(crate) const LEAD_ACTION_ACCEPTED: &str = "已交给引擎";
+
+/// 分派者经 `jishu_action` 工具交来的动作（v0.10.0 需求2 装包后，`00` §24.6）：参数就是动作块里那个 JSON 对象。
+/// 认不出时回它一句它好改的话（工具结果原样给它看）——引擎这边什么都不做，不算「写坏了」。
+pub(crate) fn parse_lead_tool_action(value: &serde_json::Value) -> Result<TalkAction, String> {
+    parse_action_value(&normalize_lead_tool_action(value)).ok_or_else(|| {
+        "动作认不出来，没有交上。参数是一个对象，type 只能是 plan / instruct / replan / add_batch 之一：\
+         plan 带 acceptance（用户选了「不填」就给空字符串）；instruct 带 step 和 text；\
+         replan、add_batch 带 instruction（只带 instruction 的必须写明是 replan 还是 add_batch）。"
+            .to_string()
+    })
+}
+
+/// 工具交来的动作先理一下，再按回复里动作块的老规矩去认（[`parse_action_value`]）。改的是拷贝，不动传进来的值。
+/// - **没写类型、但带的字段只对得上一种动作时把类型补上**：只带 acceptance 是 plan，只带 step 和 text 是 instruct。
+///   带 instruction 的有两种可能（replan / add_batch），补不了——留给认动作那一步回原因。12-05 实机 12 次里
+///   1 次：模型只给了 acceptance、漏了 type，工具参数校验没过，它又交了一遍才成功。能看出来的就别让它跑第二趟。
+/// - **验收标准写成一组条目时并成一段**（每条一行）。
+///
+/// 读会话画小条时理的是同一份拷贝，所以小条里的动作和引擎记下的一致。
+pub(crate) fn normalize_lead_tool_action(value: &serde_json::Value) -> serde_json::Value {
+    let mut action = value.clone();
+    let Some(object) = action.as_object_mut() else {
+        return action;
+    };
+    let present = |object: &serde_json::Map<String, serde_json::Value>, key: &str| {
+        object.get(key).is_some_and(|field| !field.is_null())
+    };
+    let blank_type = match object.get("type") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::String(kind)) => kind.trim().is_empty(),
+        Some(_) => false,
+    };
+    if blank_type {
+        object.remove("type");
+        let shape = (
+            present(object, "acceptance"),
+            present(object, "step"),
+            present(object, "text"),
+            present(object, "instruction"),
+        );
+        let inferred = match shape {
+            (true, false, false, false) => Some("plan"),
+            (false, true, true, false) => Some("instruct"),
+            _ => None,
+        };
+        if let Some(kind) = inferred {
+            object.insert("type".to_string(), serde_json::json!(kind));
+        }
+    }
+    let joined = match object.get("acceptance") {
+        Some(serde_json::Value::Array(items)) => Some(
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        _ => None,
+    };
+    if let Some(joined) = joined {
+        object.insert("acceptance".to_string(), serde_json::json!(joined));
+    }
+    action
+}
+
+/// 工具交来动作后回给它的回执（「已交给引擎」）。只说交上了什么，不说引擎会怎么执行。
+pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
+    match action {
+        TalkAction::Plan { .. } => format!("{LEAD_ACTION_ACCEPTED}：验收标准记下了，接下来会请你出方案（那是另外一轮）。"),
+        TalkAction::Instruct { step, .. } => {
+            return format!("{LEAD_ACTION_ACCEPTED}：给第 {step} 步补了一句话。")
+        }
+        TalkAction::Replan { .. } => format!("{LEAD_ACTION_ACCEPTED}：调整方案（照旧过校验与确认）。"),
+        TalkAction::AddBatch { .. } => format!("{LEAD_ACTION_ACCEPTED}：给当前任务安排下一批（照旧过确认）。"),
+    }
 }
 
 /// 从分派者的回答里认出它想让引擎做的事：最后一个 ```jishu-action 代码块；没有的话，整段就是
@@ -430,22 +585,143 @@ fn has_visible_text(message: &Message) -> bool {
 
 /// 分派者回答人的那一轮：把动作块的围栏理整齐（只动 ```jishu-action 这一种）——引擎认得出没另起一行、
 /// 没收尾的动作块（[`read_lead_action`]），界面上的「主智能体的决定」也要画得出来，不然会话里是一大段原文。
-fn tidy_lead_reply(message: Message) -> Message {
-    if message.role != "assistant" {
-        return message;
+///
+/// 它经 [`LEAD_ACTION_TOOL`] 工具交来的动作（v0.10.0 需求2 装包后）画成同一颗小条：那次调用换成一个
+/// ```jishu-action 代码块（内容就是调用参数理过之后的样子）——工具卡原样留着只是一段参数 JSON。
+/// `handed` 是引擎收下了的调用号（[`accepted_lead_tool_calls`]，在这之前整体认好的）：只有这些调用换小条，
+/// 它们的结果那条消息在这里一并收走。引擎没收下的调用不动（参数校验没过、会话不对、动作认不出——留着工具卡
+/// 让人看得到）。
+/// 返回 `None` = 这条消息收空了，整条不出。
+fn tidy_lead_reply(
+    message: Message,
+    handed: &std::collections::HashSet<String>,
+) -> Option<Message> {
+    match message.role.as_str() {
+        "assistant" => {
+            let mut content: Vec<ContentBlock> = Vec::with_capacity(message.content.len());
+            for block in message.content {
+                match block {
+                    ContentBlock::ToolUse { id, name, input, .. }
+                        if name == LEAD_ACTION_TOOL && handed.contains(&id) =>
+                    {
+                        let action = normalize_lead_tool_action(&input);
+                        content.push(ContentBlock::Text {
+                            text: format!(
+                                "```{ACTION_BLOCK_LANGUAGE}\n{}\n```",
+                                serde_json::to_string_pretty(&action).unwrap_or_default()
+                            ),
+                            tool_ids: Vec::new(),
+                        });
+                    }
+                    ContentBlock::Text { text, tool_ids } => content.push(ContentBlock::Text {
+                        text: tidy_action_fence(&text),
+                        tool_ids,
+                    }),
+                    other => content.push(other),
+                }
+            }
+            let empty = content.is_empty();
+            Some(Message { content, ..message }).filter(|_| !empty)
+        }
+        "user" => {
+            // 只收走经工具交的那几次调用的结果条；这条消息收空了就整条不出。
+            let content = message
+                .content
+                .into_iter()
+                .filter(|block| {
+                    !matches!(block, ContentBlock::ToolResult { tool_use_id, .. } if handed.contains(tool_use_id))
+                })
+                .collect::<Vec<_>>();
+            let empty = content.is_empty();
+            Some(Message { content, ..message }).filter(|_| !empty)
+        }
+        _ => Some(message),
     }
-    let content = message
-        .content
-        .into_iter()
-        .map(|block| match block {
-            ContentBlock::Text { text, tool_ids } => ContentBlock::Text {
-                text: tidy_action_fence(&text),
-                tool_ids,
-            },
-            other => other,
+}
+
+/// 引擎收下了的 `jishu_action` 调用号：回执以 [`LEAD_ACTION_ACCEPTED`] 开头的那几次。调用和它的回执隔着一条消息，
+/// 所以先整体认一遍再读。按回执认、不按参数认——参数看着像个动作、引擎却没收下（会话不对 / 参数校验没过）的
+/// 那次不在里面，读出来还是一张工具卡。
+fn accepted_lead_tool_calls(messages: &[Message]) -> std::collections::HashSet<String> {
+    let calls: std::collections::HashSet<&str> = messages
+        .iter()
+        .filter(|message| message.role == "assistant")
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::ToolUse { id, name, .. } if name == LEAD_ACTION_TOOL => Some(id.as_str()),
+            _ => None,
         })
         .collect();
-    Message { content, ..message }
+    messages
+        .iter()
+        .filter(|message| message.role == "user")
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult { tool_use_id, content, .. }
+                if calls.contains(tool_use_id.as_str()) =>
+            {
+                tool_result_text(content)
+                    .starts_with(LEAD_ACTION_ACCEPTED)
+                    .then(|| tool_use_id.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 工具结果里的文字：会话落盘里是一段一段的 `{type:"text", text}`，也认直接就是一串的。
+fn tool_result_text(content: &serde_json::Value) -> String {
+    match content {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(|text| text.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        serde_json::Value::Object(_) => content
+            .get("text")
+            .and_then(|text| text.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 经工具交的那次动作读出来是一条只有动作块的消息：并到上一条分派者消息的末尾——和它把动作块写在
+/// 回复最后是一个样子。上一条不是分派者的、或没有文字可并，就自己占一条。并上了返回 `true`。
+fn merge_action_note(out: &mut [Message], message: &mut Message) -> bool {
+    if message.role != "assistant" || message.content.len() != 1 {
+        return false;
+    }
+    let is_note = matches!(
+        &message.content[0],
+        ContentBlock::Text { text, .. } if text.starts_with(&format!("```{ACTION_BLOCK_LANGUAGE}\n"))
+    );
+    if !is_note {
+        return false;
+    }
+    let note = match &mut message.content[0] {
+        ContentBlock::Text { text, .. } => std::mem::take(text),
+        _ => return false,
+    };
+    let Some(prev) = out.last_mut() else {
+        return false;
+    };
+    if prev.role != "assistant" {
+        return false;
+    }
+    prev.content
+        .iter_mut()
+        .rev()
+        .find_map(|block| match block {
+            ContentBlock::Text { text, .. } => {
+                text.push_str("\n\n");
+                text.push_str(&note);
+                Some(())
+            }
+            _ => None,
+        })
+        .is_some()
 }
 
 /// 动作块（```jishu-action）的围栏没另起一行就另起一行；没有收尾就补一个（写到结尾就停了）。其余文字原样。
@@ -567,6 +843,8 @@ pub(crate) fn project_lead_engine_turns(
             )
     });
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
+    // 引擎收下了的 jishu_action 调用号：它们的结果条不给人看，调用本身画成小条（没被收下的调用两张都照留）。
+    let handed = accepted_lead_tool_calls(&messages);
     // 正在引擎轮次里：Some(标记里的 kind)。
     let mut turn: Option<String> = None;
     for (position, message) in messages.into_iter().enumerate() {
@@ -579,7 +857,12 @@ pub(crate) fn project_lead_engine_turns(
             }
         }
         let Some(kind) = turn.as_deref() else {
-            out.push(tidy_lead_reply(message));
+            let Some(mut message) = tidy_lead_reply(message, &handed) else {
+                continue;
+            };
+            if !merge_action_note(&mut out, &mut message) {
+                out.push(message);
+            }
             continue;
         };
         if !is_plan_turn_kind(kind) {
@@ -634,10 +917,13 @@ pub(crate) fn project_lead_engine_turns(
 impl CommandCenterService {
     /// 人在会话页里和分派者说完一句、分派者这一轮结束了：看它有没有要让引擎做的事，有就做。
     /// 回答本身留在会话里给人看（不走时间线）；这里只把「引擎替它做了什么」记进时间线。
+    /// 动作先看它这一轮经 `jishu_action` 工具交来的（`tool_action`，v0.10.0 需求2 装包后）；没调用工具的，
+    /// 再看回复文字里的动作块（别的智能体当主智能体、或用户关了那个扩展）。
     pub(super) async fn finish_lead_reply(
         self: Arc<Self>,
         task_id: &str,
         reply: Result<String, String>,
+        tool_action: Option<TalkAction>,
     ) {
         let now = self.now();
         let text = match reply {
@@ -656,26 +942,34 @@ impl CommandCenterService {
                         now,
                     ))
                     .await;
-                return;
+                if tool_action.is_none() {
+                    return;
+                }
+                // 这一轮没正常结束（比如人在它交完动作之后按了停止）：它经工具交来的动作，引擎在它调用的时候
+                // 已经回过「已交给引擎」——回过了就不能不算。说的话那部分不要了，动作照做。
+                String::new()
             }
         };
-        let action = match read_lead_action(&text) {
-            LeadAction::Action(action) => action,
-            LeadAction::None => return,
-            LeadAction::Malformed => {
-                // 它想替人做一件事，可动作块写坏了：一声不响会让人以为已经做了——明说。
-                let _ = self
-                    .push_event(NewEvent::new(
-                        task_id,
-                        None,
-                        "talk_action_failed",
-                        "分派者想让引擎替你做一件事，但它写的动作块认不出来，没有执行；可以换个说法再说一次".to_string(),
-                        None,
-                        now,
-                    ))
-                    .await;
-                return;
-            }
+        let action = match tool_action {
+            Some(action) => action,
+            None => match read_lead_action(&text) {
+                LeadAction::Action(action) => action,
+                LeadAction::None => return,
+                LeadAction::Malformed => {
+                    // 它想替人做一件事，可动作块写坏了：一声不响会让人以为已经做了——明说。
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            task_id,
+                            None,
+                            "talk_action_failed",
+                            "分派者想让引擎替你做一件事，但它写的动作块认不出来，没有执行；可以换个说法再说一次".to_string(),
+                            None,
+                            now,
+                        ))
+                        .await;
+                    return;
+                }
+            },
         };
         // 动作按回答之后的最新状态做（它想话的这一轮里，步骤可能又往前走了）。
         let wanted = task_id.to_string();

@@ -1745,14 +1745,20 @@ mod tests {
         // 核心引擎与未知 id 仍拒绝
         assert!(set_plugin_enabled("jishu-self", false).is_err());
         assert!(set_plugin_enabled("hub-ext.nope", false).is_err());
-        // 描述符：四件自己的卡（html-preview 复用已有插件的卡），系统件、可关、核心引擎类目
+        // 描述符：五件自己的卡（html-preview 复用已有插件的卡），系统件、可关、核心引擎类目
         let disabled: HashSet<String> = ["hub-ext.batch-guard".to_string()].into_iter().collect();
         let descriptors = bundled_extension_descriptors(&disabled);
         let mut ids: Vec<&str> = descriptors.iter().map(|d| d.id.as_str()).collect();
         ids.sort();
         assert_eq!(
             ids,
-            ["hub-ext.batch-guard", "hub-ext.plugin-invoke", "hub-ext.session-context", "hub-ext.tool-approval"]
+            [
+                "hub-ext.batch-guard",
+                "hub-ext.lead-action",
+                "hub-ext.plugin-invoke",
+                "hub-ext.session-context",
+                "hub-ext.tool-approval"
+            ]
         );
         for d in &descriptors {
             assert!(d.system && !d.core && d.has_pi_extension);

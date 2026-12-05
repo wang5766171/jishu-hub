@@ -264,6 +264,9 @@ pub(super) struct Tracked {
     pub native_id: Option<String>,
     /// 新会话的临时键（真实会话号到手前用它追踪）。
     pub pending_key: Option<String>,
+    /// 人在说话的这一轮里，分派者经 `jishu_action` 工具交来的动作（v0.10.0 需求2 装包后，`00` §24.6）：
+    /// 回合结束时随回复一起交给 `finish_lead_reply`；同一轮里交多次以最后一次为准。
+    pub tool_action: Option<super::talk::TalkAction>,
 }
 
 /// 一个事件被记进回合追踪后，交给运行态的信号。
@@ -286,6 +289,7 @@ impl Tracked {
             turn: TurnTracker::fresh(now),
             native_id: None,
             pending_key: None,
+            tool_action: None,
         }
     }
 

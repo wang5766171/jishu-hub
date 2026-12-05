@@ -82,6 +82,8 @@ pub(super) enum Work {
     LeadReplied {
         task_id: String,
         reply: Result<String, String>,
+        /// 这一轮里它经 `jishu_action` 工具交来的动作（没有就是 `None`，看回复文字里的动作块）。
+        tool_action: Option<super::talk::TalkAction>,
     },
 }
 
@@ -291,9 +293,21 @@ impl Runtime {
                 // 可能正等着它），再留给巡检去看它有没有要让引擎做的事。
                 if let Some(pending) = self.pending_dispatch.remove(&task_id) {
                     let _ = pending.tx.send(reply);
+                    // 引擎自己问它的轮次用不上动作（回答是整段 JSON）；工具交来的随手清掉，别留给下一轮。
+                    if let Some(tracked) = self.sessions.get_mut(canonical) {
+                        tracked.tool_action = None;
+                    }
                 } else {
                     self.lead_turns.remove(&task_id);
-                    self.work.push_back(Work::LeadReplied { task_id, reply });
+                    let tool_action = self
+                        .sessions
+                        .get_mut(canonical)
+                        .and_then(|tracked| tracked.tool_action.take());
+                    self.work.push_back(Work::LeadReplied {
+                        task_id,
+                        reply,
+                        tool_action,
+                    });
                     wake = true;
                 }
             }
@@ -981,7 +995,11 @@ impl CommandCenterService {
                 } => aliases.push((key, task_id, step_id)),
                 Work::AbortTurn { key } => aborts.push(key),
                 Work::UserMessageOnUntracked { key } => user_messages.push(key),
-                Work::LeadReplied { task_id, reply } => lead_replies.push((task_id, reply)),
+                Work::LeadReplied {
+                    task_id,
+                    reply,
+                    tool_action,
+                } => lead_replies.push((task_id, reply, tool_action)),
             }
         }
         if !aliases.is_empty() {
@@ -1012,10 +1030,37 @@ impl CommandCenterService {
                 self.record_error(format!("处理会话里的新消息失败：{e}"));
             }
         }
-        for (task_id, reply) in lead_replies {
-            self.clone().finish_lead_reply(&task_id, reply).await;
+        for (task_id, reply, tool_action) in lead_replies {
+            self.clone()
+                .finish_lead_reply(&task_id, reply, tool_action)
+                .await;
         }
         Ok(())
+    }
+
+    /// 分派者经 `jishu_action` 工具交来一个动作（随包扩展 `jishu-lead-action.ts` → hub_invoke 桥的 `lead_action`；
+    /// v0.10.0 需求2 装包后，`00` §24.6）。按**会话号**认：不是在追踪的分派者会话 → 说明原因（工具结果原样
+    /// 回给它）；动作认不出 → 给它一句它好改的话。记在这个会话上，这一轮结束时随回复一起交给
+    /// [`Self::finish_lead_reply`]；同一轮里交多次以最后一次为准。返回给它的回执。
+    pub fn record_lead_tool_action(
+        &self,
+        session_id: &str,
+        action: serde_json::Value,
+    ) -> Result<String, String> {
+        let parsed = crate::command_center::talk::parse_lead_tool_action(&action)?;
+        let mut rt = self.lock_rt();
+        let key = rt.canonical_key(session_id).ok_or_else(|| {
+            "这个会话不是任务的主智能体会话：jishu_action 只在任务指挥台里主智能体（分派者）的会话中有用".to_string()
+        })?;
+        let tracked = rt
+            .sessions
+            .get_mut(&key)
+            .ok_or_else(|| "这个会话不是任务的主智能体会话".to_string())?;
+        if tracked.role != Role::Dispatcher {
+            return Err("这个会话不是主智能体（分派者）的会话，动作没有交上".to_string());
+        }
+        tracked.tool_action = Some(parsed.clone());
+        Ok(crate::command_center::talk::describe_lead_action(&parsed))
     }
 
     /// 这个会话上引擎是不是正在问分派者、这一轮界面上怎么对待（见 [`EngineTurnView`]）。事件门和
@@ -1167,6 +1212,14 @@ impl CommandCenterService {
         let (task_id, block) = self.lead_talk_block(session_id).await?;
         let permit = self.dispatcher_lock(&task_id).lock_owned().await;
         self.track(session_id, &task_id, None, Role::Dispatcher, true);
+        // 新的一轮从零开始：上一轮要是留下过经工具交来的动作（没走到回合结束），不带到这一轮。
+        {
+            let mut rt = self.lock_rt();
+            let key = rt.canonical_key(session_id);
+            if let Some(tracked) = key.as_deref().and_then(|key| rt.sessions.get_mut(key)) {
+                tracked.tool_action = None;
+            }
+        }
         self.lock_rt()
             .lead_turns
             .insert(task_id.clone(), LeadTurn { permit });
