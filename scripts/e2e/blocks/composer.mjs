@@ -114,6 +114,14 @@ export const composerCases = [
       const running = await app.invoke("chat_active_sessions").catch(() => []);
       if (Array.isArray(running) && running.length) ctx.skip(`有 ${running.length} 个会话的回合还在进行——切档会重启引擎进程、打断它们；等它们结束再跑`);
       const before = await app.readToolMode();
+      // 这条用例只核对「Hub 工具模式」这一类提供方的后端值（readToolMode 对别的提供方按设计返回
+      // undefined）。当前智能体的档位存在它自己的设置里时（claude-code / codex 的项目设置、agent
+      // 配置）不在这一条里测——切档之前就跳过，不动它的档位。
+      if (before.provider !== "hub_tool_mode") {
+        ctx.skip(
+          `当前智能体（${before.agentId ?? "读不到"}）的权限档位由「${before.provider ?? "无提供方"}」管理，这条用例只核对 Hub 工具模式——切回 Jishu Agent 再跑`,
+        );
+      }
       const options = await app.accessModeOptions();
       const initial = access.label;
       // 原先写死「只读 ↔ 完全访问」：另一档从菜单里挑（先挑这两档，都不在就挑任意一个别的档）
