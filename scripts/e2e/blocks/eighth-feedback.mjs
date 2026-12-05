@@ -82,10 +82,12 @@ async function measureFooterRow(root) {
       const r = el.getBoundingClientRect();
       return {
         item: el.getAttribute("data-composer-footer-item") || el.getAttribute("aria-label") || el.tagName.toLowerCase(),
-        left: r.left, right: r.right, top: r.top, width: r.width,
+        left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width,
       };
     });
-    const sameRowNeighbours = (a, b) => Math.abs(b.top - a.top) < 2 && b.left >= a.right - 1;
+    // 同一行上：左右紧挨着，并且上下有重叠。不按「顶边差不到 2px」判——两样东西高度不一样、在这一行里居中，顶边本来
+    // 就不齐（项目组 22.5px、切换器 26.25px，差 1.875px，只赢一点点），字号档一调大就会误判成折行（三轮评审 R3）。
+    const sameRowNeighbours = (a, b) => b.left >= a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
     // 只量同一行上紧挨着的两项（折行了的不算）。
     const gaps = [];
     for (let i = 1; i < items.length; i++) {
@@ -556,7 +558,7 @@ export const eighthFeedbackCases = [
         return name ? { token: `@[${name}]`, name } : null;
       };
       const skill = await attachFirstOf("skill", "Skill");
-      const extension = skill ? await attachFirstOf("extension", "扩展") : null;
+      const extension = skill ? await attachFirstOf("extension", "扩展|Extensions?") : null;
       // 没挂成的时候「+」菜单还开着：收起来（这类自绘菜单不认 Esc，用驱动库的收弹层）。
       if (await ctx.app.plusMenu().isVisible().catch(() => false)) await ctx.app.dismiss();
       if (!skill) ctx.warn("这台机器上「+」里没有可挂的技能：「挂技能发起」这半没测（页面上选的四样照常验）");

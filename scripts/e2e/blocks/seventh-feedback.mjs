@@ -491,11 +491,12 @@ function askPathCase({ id, label, name, steps, expect, prefix, goalFor, choose, 
         await ctx.shot(`${id}-主智能体没问-${tag}`);
         const current = await getTask(ctx, task.id);
         await finishTask(ctx, task.id);
-        ctx.skip(`主智能体没问、直接出了方案（${timeline(current).slice(0, 200)}）——「问一次」这条路没走到`);
+        ctx.skip(`主智能体没有用提问卡问——「问一次」这条路没走到；时间线：${timeline(current).slice(0, 200)}`);
       }
       const problems = [...path.problems];
       const stored = path.watched.detail.task.acceptance || "";
-      const extra = check({ shown: path.shown, stored, pickedSkip: path.picked.pickedSkip });
+      // `ctx` 一起交给 check：有的条目要记一笔提示（ctx.warn）——三轮评审 R3 P1：SF-4c 的 check 里用了 ctx，这里没传。
+      const extra = check({ shown: path.shown, stored, pickedSkip: path.picked.pickedSkip, ctx });
       if (extra) problems.push(extra);
       if (!problems.length) await checkCardAgainstBoard(ctx, path.watched.detail);
       // 有问题：先把出问题时的会话拍下来，再收尾（收尾会把界面切到看板，运行器的「失败现场」拍到的就不是这里了）。
@@ -550,7 +551,7 @@ const askPathCases = [
     expect: "主智能体问了一次（问的是想做什么，不是验收标准）；人选了一个做法之后不再追问（没有第二张提问卡）、直接出方案；任务里记着它自己定的验收标准；出方案期间没有多出用户没打的气泡、不露内部内容；卡片 = 看板步骤；任务停在待确认方案",
     goalFor: (name, tag) => `我想给项目「${name}」做点东西，具体要做什么还没想好——先问清楚我的想法，再出方案。（e2e ${tag}）`,
     choose: (options) => ({ index: firstRealOptionIndex(options), pickedSkip: false }),
-    check: ({ shown, stored }) => {
+    check: ({ shown, stored, ctx }) => {
       const problems = [];
       // 问的应是「想做什么」这一类，不是验收标准。问法很多，不能靠几个词卡死（二轮评审 R2-B P1-4：06:10 那轮它问的
       // 「你想对项目做哪个方向的事？选定后我会据此定验收标准……」是对的，只因为后半句提到「验收标准」被判成了错）。
@@ -828,7 +829,7 @@ export const seventhFeedbackCases = [
         await ctx.shot(`SF4-主智能体没问-${tag}`);
         const current = await getTask(ctx, task.id);
         await finishTask(ctx, task.id);
-        ctx.skip(`主智能体没问、自己定了标准直接出方案（${timeline(current).slice(0, 200)}）——「问一次、选项带不填」这条路没走到（话里明说要它问的 SF-4b / SF-4c 覆盖那一段）`);
+        ctx.skip(`主智能体没有用提问卡问——「问一次、选项带不填」这条路没走到（话里明说要它问的 SF-4b / SF-4c 覆盖那一段）；时间线：${timeline(current).slice(0, 200)}`);
       }
       await ctx.shot(`SF4-主智能体问了一次-${tag}`);
       const shown = await readQuestion(ctx);

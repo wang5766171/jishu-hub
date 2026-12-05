@@ -22,6 +22,10 @@ const assistant = (text: string): Message => ({ role: "assistant", timestamp: nu
 /** 205 轮对话：每轮用户消息含关键词、助手回复不含。搜索态命中行 = 205 条用户行。 */
 const LONG: Message[] = Array.from({ length: 205 }, (_, i) => [user(`关键词 第 ${i} 问`), assistant(`第 ${i} 个回复`)]).flat();
 
+// 画 200 多行的三条用例：单跑 1 秒上下，全量跑（十几个工作线程抢 CPU）时曾超过默认的 5 秒超时——
+// 2026-12-05 一天里全量跑 6 次红了 3 次，单跑、只跑本目录都是绿的。只给够时间，断言不变。
+const HEAVY = 20_000;
+
 const rowsIn = (container: HTMLElement) => container.querySelectorAll("[data-message-index]").length;
 
 beforeAll(async () => {
@@ -54,7 +58,7 @@ describe("命中行有上限", () => {
     expect(screen.queryByRole("button", { name: /显示更多/ })).toBeNull();
     expect(api.highlights.get("jishu-search-match")!.ranges).toHaveLength(204);
     expect(api.highlights.get("jishu-search-current")!.ranges).toHaveLength(1);
-  });
+  }, HEAVY);
 
   it("上限生效时计数只数显示出来的行——V2-U4", () => {
     const onSearchStatusChange = vi.fn();
@@ -68,7 +72,7 @@ describe("命中行有上限", () => {
     // 点「显示更多」：新增的命中接在后面，原来正看的第 200 处不动（二轮评审 R3 P2-9：修前跳回第 1 处）
     fireEvent.click(screen.getByRole("button", { name: /显示更多/ }));
     expect(onSearchStatusChange).toHaveBeenLastCalledWith({ current: 200, total: 205 });
-  });
+  }, HEAVY);
 
   it("换一个搜索词后上限回到默认——V2-U5", () => {
     const view = render(<MessageView messages={LONG} sessionId="s1" flat searchQuery="关键词" />);
@@ -78,7 +82,7 @@ describe("命中行有上限", () => {
     expect(rowsIn(view.container)).toBe(111);
     view.rerender(<MessageView messages={LONG} sessionId="s1" flat searchQuery="关键词" />);
     expect(rowsIn(view.container)).toBe(200);
-  });
+  }, HEAVY);
 
   it("没到上限的会话与原先完全一致：全部命中行都显示，没有「显示更多」", () => {
     const messages = [user("关键词 一"), assistant("回复"), user("关键词 二"), assistant("回复"), user("关键词 三")];
