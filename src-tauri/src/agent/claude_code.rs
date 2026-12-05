@@ -278,13 +278,70 @@ impl AgentManifest for ClaudeCodeAgent {
     }
 }
 
-/// Resolve the `claude-agent-acp` bridge binary path if present (None when
-/// absent). Shared by the transport probe and the env-check status check so
-/// they agree on exactly what "installed" means.
+/// Resolve the `claude-agent-acp` bridge binary path if present **and runnable** (None when
+/// absent, or when only a dead launcher shim is left). Shared by the transport probe and
+/// the env-check status check so they agree on exactly what "installed" means.
 fn probe_claude_acp_bridge() -> Option<std::path::PathBuf> {
     let candidates = super::discovery::default_candidates_for("claude-agent-acp");
     let cands: Vec<&str> = candidates.iter().map(|s| s.as_str()).collect();
-    super::discovery::probe_binary_sync("claude-agent-acp", &cands)
+    let path = super::discovery::probe_binary_sync("claude-agent-acp", &cands)?;
+    if bridge_shim_is_intact(&path) {
+        return Some(path);
+    }
+    note_broken_bridge_once(&path);
+    None
+}
+
+/// 启动快捷方式还在、要运行的程序文件却不在了：记一次日志（每次启动只记一条——这个探针每次发话都会跑）。
+fn note_broken_bridge_once(shim: &std::path::Path) {
+    static NOTED: std::sync::Once = std::sync::Once::new();
+    NOTED.call_once(|| {
+        log::warn!(
+            "[claude-code] 桥接程序的启动快捷方式还在，但它要运行的程序文件不在了（{}）：按未安装处理，\
+             Claude Code 改用命令行方式启动；重新安装 @agentclientprotocol/claude-agent-acp 可以恢复",
+            shim.display()
+        );
+    });
+}
+
+/// 启动快捷方式要跑的程序文件还在不在（v0.10.0 终审 Z-P1-9）。
+///
+/// npm 全局包在 Windows 上留下的是 `.cmd` 快捷方式；包目录被删了，快捷方式不会跟着消失。只看
+/// 「命令找不找得到」会把一个跑不起来的桥接程序当成装了：启动时收一串原始报错，也不退回命令行方式，
+/// 问「桥接程序装了没」的那条答复也说装了。快捷方式里写着它要跑的脚本（`"%dp0%\node_modules\…\index.js"`，
+/// `%dp0%` 是快捷方式所在的目录）——认得出这个格式就核对那个文件在不在。
+///
+/// 只拦「确定坏了」的：认不出格式（别的安装器生成的、不是 `.cmd`、读不了、不是 Windows）一律不拦，
+/// 照旧算装了。
+fn bridge_shim_is_intact(shim: &std::path::Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        const LEAD: &str = "\"%dp0%\\";
+        if shim.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd")) {
+            if let Ok(text) = std::fs::read_to_string(shim) {
+                let targets: Vec<String> = text
+                    .match_indices(LEAD)
+                    .map(|(at, _)| {
+                        text[at + LEAD.len()..]
+                            .split('"')
+                            .next()
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string()
+                    })
+                    .filter(|relative| !relative.is_empty())
+                    .collect();
+                if !targets.is_empty() {
+                    if let Some(dir) = shim.parent() {
+                        return targets.iter().all(|relative| dir.join(relative).is_file());
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = shim;
+    true
 }
 
 /// Whether the `claude-agent-acp` bridge binary is resolvable on PATH. This
@@ -568,11 +625,43 @@ impl crate::agent::config_roles::TransportBridgeDependency for ClaudeCodeAgent {
     }
 }
 
+/// Claude Code 给项目建的文件夹叫什么（v0.10.0 终审 Z-NEW-1）。
+///
+/// 它把项目路径里**所有**不是字母、数字的字符都换成横线；hub 的项目编码
+/// （[`crate::project::encode_project_path`]）只换斜杠、冒号和空格，点、括号这些原样留着。路径里没有这类
+/// 字符时两个名字一样；有就不一样——hub 拿自己的编码去找 Claude 的文件夹，找不到，会话读不出来（实测：
+/// 路径里带点的目录下 Claude Code 的会话，侧栏「常规会话 (0)」、打开是空白；任务指挥台的默认空间
+/// `…\.jishu-hub\JishuProjects` 正是这样一个目录）。
+///
+/// 从 hub 的编码推 Claude 的名字：把剩下的非字母数字都换成横线（两家对斜杠、`:\`、空格的输出相同，
+/// 所以推出来的就是 Claude 的名字）。拿不准的按文件夹在不在定：推出来的在就用它；不在、而按 hub 编码
+/// 命名的文件夹在（Claude Code 哪天换了规则），就用那个；都不在返回推出来的那个（调用方照旧报找不到）。
+fn claude_project_dir(projects_dir: &std::path::Path, encoded_name: &str) -> std::path::PathBuf {
+    let claude_name = claude_project_dir_name(encoded_name);
+    let claude_dir = projects_dir.join(&claude_name);
+    if claude_dir.exists() || claude_name == encoded_name {
+        return claude_dir;
+    }
+    let as_encoded = projects_dir.join(encoded_name);
+    if as_encoded.exists() {
+        return as_encoded;
+    }
+    claude_dir
+}
+
+/// [`claude_project_dir`] 里的那一步换算：非字母数字的字符一律换成横线。
+fn claude_project_dir_name(encoded_name: &str) -> String {
+    encoded_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
 impl SessionAdapter for ClaudeCodeAgent {
     fn list_sessions(&self, encoded_name: &str) -> Result<Vec<crate::session::Session>, String> {
         let home = dirs::home_dir().ok_or("Cannot find home directory")?;
         let projects_dir = home.join(".claude").join("projects");
-        let project_dir = projects_dir.join(encoded_name);
+        let project_dir = claude_project_dir(&projects_dir, encoded_name);
         if !project_dir.exists() {
             return Err(format!("Project directory not found: {}", encoded_name));
         }
@@ -584,7 +673,7 @@ impl SessionAdapter for ClaudeCodeAgent {
 
         if let Ok(secondaries) = crate::hub::get_merged_secondaries(encoded_name) {
             for sec in secondaries {
-                let sec_dir = projects_dir.join(&sec);
+                let sec_dir = claude_project_dir(&projects_dir, &sec);
                 if sec_dir.exists() {
                     let mut sec_sessions = crate::session::list_sessions_with_filter(
                         &sec_dir,
@@ -610,11 +699,8 @@ impl SessionAdapter for ClaudeCodeAgent {
             return Err(format!("Invalid session id: {session_id}"));
         }
         let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-        let path = home
-            .join(".claude")
-            .join("projects")
-            .join(encoded_name)
-            .join(format!("{session_id}.jsonl"));
+        let projects_dir = home.join(".claude").join("projects");
+        let path = claude_project_dir(&projects_dir, encoded_name).join(format!("{session_id}.jsonl"));
         if !path.is_file() {
             return Err(format!("Session file not found: {session_id}"));
         }
@@ -627,13 +713,11 @@ impl SessionAdapter for ClaudeCodeAgent {
         encoded_name: &str,
     ) -> Result<Vec<crate::session::Message>, String> {
         let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-        let session_path = home
-            .join(".claude")
-            .join("projects")
-            .join(encoded_name)
-            .join(format!("{}.jsonl", session_id));
+        let projects_dir = home.join(".claude").join("projects");
+        let session_path =
+            claude_project_dir(&projects_dir, encoded_name).join(format!("{}.jsonl", session_id));
         if !session_path.exists() {
-            return Err(format!("Session file not found: {}", session_id));
+            return Err(format!("Session file not found: {session_id}"));
         }
         crate::session::load_session_with_filter(&session_path, is_claude_internal_jsonl_record)
             .map(|s| s.messages)
@@ -1115,5 +1199,88 @@ mod tests {
             .expect("bridge status should resolve");
         assert_eq!(status["name"], serde_json::json!("claude-agent-acp"));
         assert!(status["installed"].is_boolean());
+    }
+
+    /// v0.10.0 终审 Z-P1-9：包目录被删、只剩 npm 的启动快捷方式时，桥接程序算没装——「装了」得是真的
+    /// 跑得起来。认不出快捷方式的格式时不拦。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_leftover_launcher_shim_whose_program_is_gone_counts_as_not_installed() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let shim = dir.path().join("claude-agent-acp.cmd");
+        // npm 生成快捷方式的写法：要跑的脚本写在 `%dp0%`（快捷方式所在目录）下面。
+        std::fs::write(
+            &shim,
+            "@ECHO off\n\
+             SETLOCAL\n\
+             endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@agentclientprotocol\\claude-agent-acp\\dist\\index.js\" %*\n",
+        )
+        .expect("写下快捷方式");
+        assert!(
+            !super::bridge_shim_is_intact(&shim),
+            "脚本文件不在：这个快捷方式跑不起来"
+        );
+        let script = dir
+            .path()
+            .join("node_modules")
+            .join("@agentclientprotocol")
+            .join("claude-agent-acp")
+            .join("dist")
+            .join("index.js");
+        std::fs::create_dir_all(script.parent().unwrap()).expect("建包目录");
+        std::fs::write(&script, "").expect("写下脚本");
+        assert!(super::bridge_shim_is_intact(&shim), "脚本文件在：装了");
+
+        // 认不出格式的（不是 npm 生成的、不是 .cmd、文件不在）：不拦，照旧算装了。
+        let other = dir.path().join("other-launcher.cmd");
+        std::fs::write(&other, "@ECHO off\r\nnode something.js %*\r\n").expect("写下别的快捷方式");
+        assert!(super::bridge_shim_is_intact(&other));
+        assert!(super::bridge_shim_is_intact(&dir.path().join("claude-agent-acp")));
+        assert!(super::bridge_shim_is_intact(&dir.path().join("missing.cmd")));
+    }
+
+    /// v0.10.0 终审 Z-NEW-1：读 Claude Code 的会话要去它自己命名的文件夹——路径里非字母数字的字符它全换成
+    /// 横线，hub 的编码留着点、括号这些。从 hub 的编码推；拿不准的按文件夹在不在定。
+    #[test]
+    fn the_claude_project_folder_follows_claude_codes_own_naming() {
+        use super::{claude_project_dir, claude_project_dir_name};
+        assert_eq!(claude_project_dir_name("C--Users-u-.config-demo"), "C--Users-u--config-demo");
+        assert_eq!(claude_project_dir_name("D--My Codes-app(1)"), "D--My-Codes-app-1-");
+        // 路径里没有这类字符：两个名字一样。
+        assert_eq!(claude_project_dir_name("D--MyCodes-jishu-hub"), "D--MyCodes-jishu-hub");
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::create_dir(dir.path().join("C--Users-u--config-demo")).expect("建 Claude 的文件夹");
+        // Claude 的文件夹在（hub 编码的那个不在）：用它。
+        assert_eq!(
+            claude_project_dir(dir.path(), "C--Users-u-.config-demo"),
+            dir.path().join("C--Users-u--config-demo")
+        );
+        // 两个都不在：返回推出来的那个，调用方照旧报「找不到」。
+        assert_eq!(
+            claude_project_dir(dir.path(), "D--none-x.y"),
+            dir.path().join("D--none-x-y")
+        );
+        // 按 hub 编码命名的文件夹在、推出来的不在（规则和已知的不同）：用那个在的。
+        std::fs::create_dir(dir.path().join("E--other-a.b")).expect("建另一个文件夹");
+        assert_eq!(
+            claude_project_dir(dir.path(), "E--other-a.b"),
+            dir.path().join("E--other-a.b")
+        );
+    }
+
+    /// 终审 Z-P1-9 的接线：探针说「装了」之前得先看快捷方式跑不跑得起来——只认命令在不在，就是这次出的事。
+    #[test]
+    fn the_bridge_probe_checks_the_launcher_before_saying_installed() {
+        let source = include_str!("claude_code.rs").replace("\r\n", "\n");
+        let probe = source
+            .split("fn probe_claude_acp_bridge()")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("找到桥接程序的探针");
+        assert!(
+            probe.contains("if bridge_shim_is_intact(&path)"),
+            "探针要先核对快捷方式：{probe}"
+        );
     }
 }
