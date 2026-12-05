@@ -356,6 +356,352 @@ fn claude_acp_bridge_available() -> bool {
     probe_claude_acp_bridge().is_some()
 }
 
+/// 命令行方式的一轮：`claude -p <消息> --output-format stream-json --verbose --include-partial-messages`
+/// `--resume <会话号>`（续聊时）。
+///
+/// Windows 上要经过 `cmd /C claude …`，消息在命令行参数里。cmd 只认它自己的引号规则——消息里的双引号、
+/// 百分号、`& | < > ^ ( )` 不处理，会被它当成引号边界、变量名、管道和重定向（v0.10.0 终审包上验证发现：
+/// 随消息拼进去的推荐说明块带双引号和竖线，命令行方式每一轮都发不出去）。所以消息用 [`cmd_escape::quote`]
+/// 按 cmd 的规则写，再经 `raw_arg` 原样放进命令行（不套 Rust 自己的引号规则）；`/V:OFF` 关掉延迟扩展，
+/// `!` 不被当成变量。参数本身不变——claude 认这些参数（`claude --help` 列着，实跑退出码 0）。
+///
+/// `batch_shim`：`cmd /C claude` 在这个目录下启动的是不是批处理快捷方式（.bat / .cmd）。是的话快捷方式里
+/// `%*` 那一行还会把参数再解析一遍，要多做一层转义。
+fn build_claude_chat_command(
+    req: ChatRequest,
+    batch_shim: impl Fn(&str, &std::path::Path) -> bool,
+) -> tokio::process::Command {
+    let message = req.message.replace('\r', "").replace('\n', "\\n");
+
+    #[cfg(target_os = "windows")]
+    {
+        let through_batch_shim = batch_shim("claude", std::path::Path::new(&req.project_path));
+        let mut cmd = tokio::process::Command::new("cmd");
+        cmd.arg("/V:OFF").arg("/C").arg("claude").arg("-p");
+        cmd.raw_arg(cmd_escape::quote(&message, through_batch_shim));
+        cmd.arg("--output-format")
+            .arg("stream-json")
+            .arg("--verbose")
+            .arg("--include-partial-messages");
+        if let Some(ref sid) = req.session_id {
+            cmd.arg("--resume").arg(sid);
+        }
+        cmd.current_dir(&req.project_path);
+        crate::process_command::tokio_no_window(&mut cmd);
+        cmd
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = batch_shim;
+        let mut args: Vec<String> = vec![
+            "-p".into(),
+            message,
+            "--output-format".into(),
+            "stream-json".into(),
+            "--verbose".into(),
+            "--include-partial-messages".into(),
+        ];
+        if let Some(ref sid) = req.session_id {
+            args.push("--resume".into());
+            args.push(sid.clone());
+        }
+        let mut cmd = tokio::process::Command::new("claude");
+        cmd.args(&args).current_dir(&req.project_path);
+        cmd
+    }
+}
+
+/// Windows 上命令行方式的消息要经过 `cmd /C claude -p <消息> …`：这里管「怎么写，cmd 才会把它原样送到」。
+/// 规则是拿小程序把它实际收到的命令行打出来逐字对出来的（16 组样本两种安装方式全一致）。
+#[cfg(target_os = "windows")]
+mod cmd_escape {
+    use std::path::Path;
+
+    /// cmd 在引号外当成命令分隔符、管道、重定向、转义符、括号块的字符。
+    const CMD_SPECIALS: [char; 7] = ['&', '|', '<', '>', '^', '(', ')'];
+
+    /// 把一段文字写成「经过 cmd 仍逐字不变」的参数。
+    ///
+    /// 文字按双引号、百分号切成若干段，每段用双引号包住——段里除了引号和百分号全是字面量
+    /// （`& | < > ^ ( )`、空格都不用管；`!` 配合命令上的 `/V:OFF`）。
+    /// - 双引号写成 `\^"`：对 cmd 是被 `^` 转义的引号，不改变它「在不在引号里」；对目标程序是 `\"`。
+    /// - 百分号写成 `^%`：两个百分号之间隔着引号，cmd 不会把中间的文字当变量名展开。
+    /// - 段后面紧跟着一个引号，所以段末尾的反斜杠要加倍（目标程序按 Windows 规则解析引号前的反斜杠）。
+    ///
+    /// `batch_shim`：目标是不是批处理快捷方式（npm 装出来的 `.cmd`）。快捷方式里 `%*` 那一行会把参数
+    /// 再解析一遍，那一遍的引号开关和第一遍差一位——消息里出现过奇数个双引号之后的那些段，对它是「在引号外」。
+    /// 这些段里的 cmd 特殊字符前面补一个 `^`（第一遍在引号里，`^` 是字面量；第二遍在引号外，正好被它吃掉）。
+    pub fn quote(text: &str, batch_shim: bool) -> String {
+        fn push_run(out: &mut String, run: &str, exposed: bool) {
+            out.push('"');
+            for c in run.chars() {
+                if exposed && CMD_SPECIALS.contains(&c) {
+                    out.push('^');
+                }
+                out.push(c);
+            }
+            let trailing = run.chars().rev().take_while(|c| *c == '\\').count();
+            out.push_str(&"\\".repeat(trailing));
+            out.push('"');
+        }
+
+        let mut out = String::with_capacity(text.len() + 8);
+        let mut run = String::new();
+        let mut quotes_before = 0usize;
+        for c in text.chars() {
+            match c {
+                '"' | '%' => {
+                    push_run(&mut out, &run, batch_shim && quotes_before % 2 == 1);
+                    run.clear();
+                    if c == '"' {
+                        out.push_str("\\^\"");
+                        quotes_before += 1;
+                    } else {
+                        out.push_str("^%");
+                    }
+                }
+                _ => run.push(c),
+            }
+        }
+        push_run(&mut out, &run, batch_shim && quotes_before % 2 == 1);
+        out
+    }
+
+    /// `cmd /C <程序>` 在这个目录下启动的是不是批处理快捷方式（.bat / .cmd）。
+    pub fn launches_batch_shim(program: &str, cwd: &Path) -> bool {
+        classify(
+            program,
+            cwd,
+            &std::env::var("PATH").unwrap_or_default(),
+            &std::env::var("PATHEXT").unwrap_or_default(),
+        )
+    }
+
+    /// 照 cmd 的查找顺序问 where：当前目录 → PATH 逐个目录，每个目录里按 PATHEXT 的顺序。
+    /// 第一个带 PATHEXT 扩展名的结果就是 cmd 会启动的文件。
+    fn classify(program: &str, cwd: &Path, path_env: &str, pathext_env: &str) -> bool {
+        let pathext = if pathext_env.trim().is_empty() {
+            ".COM;.EXE;.BAT;.CMD".to_string()
+        } else {
+            pathext_env.to_string()
+        };
+        let extensions: Vec<String> = pathext
+            .split(';')
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!(".{}", s.trim().trim_start_matches('.').to_ascii_uppercase()))
+            .collect();
+        let mut command = std::process::Command::new("where");
+        command
+            .arg(program)
+            .env("PATH", path_env)
+            .env("PATHEXT", pathext)
+            .current_dir(cwd);
+        crate::process_command::std_no_window(&mut command);
+        let Ok(output) = command.output() else {
+            return false;
+        };
+        if !output.status.success() {
+            return false;
+        }
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let Some(ext) = Path::new(line.trim())
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_uppercase())
+            else {
+                continue;
+            };
+            if !extensions.iter().any(|e| e == &format!(".{ext}")) {
+                continue;
+            }
+            return ext == "BAT" || ext == "CMD";
+        }
+        false
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::agent::ChatRequest;
+
+        fn temp_dir(tag: &str) -> std::path::PathBuf {
+            let dir = std::env::temp_dir().join(format!("jishu-cmd-escape-{}-{}", tag, std::process::id()));
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            dir
+        }
+
+        fn path_with_first(dir: &Path) -> String {
+            format!("{};{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+        }
+
+        /// 经真实的 cmd 把消息送到一个会回显参数的程序（exe 这一层用 echo，快捷方式那一层用只回显参数的 .cmd），
+        /// 返回它收到的文字。回显走控制台代码页，样本只用 ASCII。
+        fn received_through_cmd(batch: bool, text: &str) -> String {
+            use std::os::windows::process::CommandExt;
+            let mut command = std::process::Command::new("cmd");
+            command.arg("/V:OFF").arg("/C");
+            if batch {
+                let dir = temp_dir("echo");
+                std::fs::write(dir.join("shim.cmd"), b"@echo %*\r\n").expect("shim");
+                command.current_dir(&dir).arg("shim.cmd");
+            } else {
+                command.arg("echo");
+            }
+            command.arg("-p").raw_arg(quote(text, batch));
+            let out = command.output().expect("cmd runs");
+            let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+            if batch {
+                let _ = std::fs::remove_dir_all(command.get_current_dir().expect("cwd").to_path_buf());
+            }
+            text
+        }
+
+        /// 目标程序收到的命令行文字：和 [`quote`] 同样的分段，只是不带插进去的转义符——收到的和它一样，
+        /// 说明插进去的 `^` 全被 cmd（和快捷方式那一层）吃掉了、消息里自带的 `^` 都还在。
+        fn received_form(text: &str) -> String {
+            fn push_run(out: &mut String, run: &str) {
+                out.push('"');
+                out.push_str(run);
+                let trailing = run.chars().rev().take_while(|c| *c == '\\').count();
+                out.extend(std::iter::repeat('\\').take(trailing));
+                out.push('"');
+            }
+            let mut out = String::new();
+            let mut run = String::new();
+            for c in text.chars() {
+                match c {
+                    '"' => {
+                        push_run(&mut out, &run);
+                        run.clear();
+                        out.push_str("\\\"");
+                    }
+                    '%' => {
+                        push_run(&mut out, &run);
+                        run.clear();
+                        out.push('%');
+                    }
+                    _ => run.push(c),
+                }
+            }
+            push_run(&mut out, &run);
+            out
+        }
+
+        #[test]
+        fn a_plain_message_is_just_quoted() {
+            assert_eq!(quote("不要调用任何工具，只回复两个字", false), "\"不要调用任何工具，只回复两个字\"");
+            assert_eq!(quote("", true), "\"\"");
+        }
+
+        #[test]
+        fn a_double_quote_is_hidden_from_cmd_and_left_for_the_program() {
+            assert_eq!(quote("a\"b", false), "\"a\"\\^\"\"b\"");
+            assert_eq!(quote("甲\"乙\"丙", false), "\"甲\"\\^\"\"乙\"\\^\"\"丙\"");
+        }
+
+        #[test]
+        fn a_percent_sign_is_not_taken_as_a_variable_name() {
+            assert_eq!(quote("%PATH%", false), "\"\"^%\"PATH\"^%\"\"");
+            assert_eq!(quote("100%", false), "\"100\"^%\"\"");
+        }
+
+        #[test]
+        fn a_backslash_before_the_closing_quote_is_doubled() {
+            assert_eq!(quote("C:\\dir\\", false), "\"C:\\dir\\\\\"");
+            assert_eq!(quote("a\\\"b", false), "\"a\\\\\"\\^\"\"b\"");
+        }
+
+        #[test]
+        fn through_a_batch_shim_the_stretches_after_an_odd_number_of_quotes_carry_carets() {
+            assert_eq!(quote("甲\"乙 & 丙", true), "\"甲\"\\^\"\"乙 ^& 丙\"");
+            assert_eq!(quote("甲\"乙\"丙 & 丁", true), "\"甲\"\\^\"\"乙\"\\^\"\"丙 & 丁\"");
+            assert_eq!(quote("乙 & 丙", true), "\"乙 & 丙\"");
+        }
+
+        #[test]
+        fn cmd_hands_the_message_to_an_exe_unchanged() {
+            for text in [
+                "plain message",
+                "say \"hi\" there",
+                "%PATH% and %cd% and 100%",
+                "a & b | c < d > e ^ f (g)",
+                "back\\slash\\ \\\\\"q\"",
+            ] {
+                assert_eq!(
+                    received_through_cmd(false, text),
+                    format!("-p {}", received_form(text)),
+                    "sample: {text:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn cmd_hands_the_message_through_a_batch_shim_unchanged() {
+            for text in [
+                "plain message",
+                "say \"hi\" there",
+                "%PATH% and %cd% and 100%",
+                "a\"b & c | d < e > f ^ g (h)",
+                "a\"b\"c & d | e",
+                "back\\slash\\ \\\\\"q\"",
+            ] {
+                assert_eq!(
+                    received_through_cmd(true, text),
+                    format!("-p {}", received_form(text)),
+                    "sample: {text:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_launch_check_follows_cmds_search_order() {
+            let dir = temp_dir("launch");
+            for sub in ["batch", "exe", "none"] {
+                std::fs::create_dir_all(dir.join(sub)).expect("sub dir");
+            }
+            std::fs::write(dir.join("batch").join("claude.cmd"), b"@echo off\r\n").expect("shim");
+            std::fs::write(dir.join("exe").join("claude.exe"), b"").expect("exe");
+            let none = dir.join("none");
+            let path = |first: &Path| path_with_first(first);
+            assert!(classify("claude", &none, &path(&dir.join("batch")), ""));
+            assert!(!classify("claude", &none, &path(&dir.join("exe")), ""));
+            // PATH 的先后说了算：exe 的目录排在前面的，cmd 启动的是 exe
+            assert!(!classify(
+                "claude",
+                &none,
+                &format!("{};{};{}", dir.join("exe").display(), dir.join("batch").display(), std::env::var("PATH").unwrap_or_default()),
+                "",
+            ));
+            // 当前目录优先于 PATH
+            assert!(classify("claude", &dir.join("batch"), &path(&dir.join("exe")), ""));
+            assert!(!classify("no-such-program-xyz", &none, &path(&dir.join("batch")), ""));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_chat_command_hands_the_whole_message_and_every_flag_to_the_program() {
+            let dir = temp_dir("chat");
+            std::fs::write(dir.join("claude.cmd"), b"@echo %*\r\n").expect("shim");
+            let req = ChatRequest {
+                project_path: dir.to_string_lossy().to_string(),
+                session_id: Some("sid-1".to_string()),
+                message: "say \"hi %PATH% & (x)\nline 2".to_string(),
+                model_override: None,
+            };
+            let mut cmd = super::super::build_claude_chat_command(req, |_, _| true);
+            cmd.env("PATH", path_with_first(&dir));
+            let out = cmd.into_std().output().expect("cmd runs");
+            let got = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+            let expected = format!(
+                "-p {} --output-format stream-json --verbose --include-partial-messages --resume sid-1",
+                received_form("say \"hi %PATH% & (x)\\nline 2")
+            );
+            assert_eq!(got, expected, "stderr: {}", String::from_utf8_lossy(&out.stderr));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
 /// Install the `claude-agent-acp` bridge globally via npm. The published npm
 /// package is `@agentclientprotocol/claude-agent-acp`; its `bin` field exposes
 /// the `claude-agent-acp` command the probe above looks for (verified against
@@ -441,38 +787,10 @@ impl TransportAdapter for ClaudeCodeAgent {
     }
 
     fn build_chat_command(&self, req: ChatRequest) -> tokio::process::Command {
-        let escaped_message = req.message.replace('\r', "").replace('\n', "\\n");
-
-        let mut args: Vec<String> = vec![
-            "-p".into(),
-            escaped_message,
-            "--output-format".into(),
-            "stream-json".into(),
-            "--verbose".into(),
-            "--include-partial-messages".into(),
-        ];
-
-        if let Some(ref sid) = req.session_id {
-            args.push("--resume".into());
-            args.push(sid.clone());
-        }
-
         #[cfg(target_os = "windows")]
-        {
-            let mut full_args = vec!["/C".to_string(), "claude".to_string()];
-            full_args.extend(args);
-            let mut cmd = tokio::process::Command::new("cmd");
-            cmd.args(&full_args).current_dir(&req.project_path);
-            crate::process_command::tokio_no_window(&mut cmd);
-            cmd
-        }
-
+        return build_claude_chat_command(req, cmd_escape::launches_batch_shim);
         #[cfg(not(target_os = "windows"))]
-        {
-            let mut cmd = tokio::process::Command::new("claude");
-            cmd.args(&args).current_dir(&req.project_path);
-            cmd
-        }
+        build_claude_chat_command(req, |_, _| false)
     }
 
     fn abort_chat_sequence(&self) -> Option<&'static [u8]> {
