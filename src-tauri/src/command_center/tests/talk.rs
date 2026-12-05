@@ -1543,6 +1543,45 @@ fn unsaid_details_are_not_a_reason_to_ask_and_the_lead_never_asks_a_second_time(
     assert!(start.contains("他让你「先问清楚再出方案」的，也是这一张卡"), "先问清楚也只占一张卡：{start}");
 }
 
+// ── v0.10.0 需求2 装包后产物中心里多出 …/command-center/dispatcher/nul（tests/06 §三十一 LH-1 ~ LH-3）──
+//
+// 用户原话：「我想查的是为何他会写一个nul，能不能解决，而不是不让他有写的权限」。原因：说明里写的是
+// 「在最后单独输出一个代码块，语言标记写 jishu-action，内容：{…}」，模型把它执行成了调用写文件的工具
+// （12-05 实测 50 次里 8 次）。主智能体的写权限不动，改的是说明：动作块是回复文字，不是文件。
+// 提示词只能钉文字——它照不照做由要模型的界面用例 LH-1 / LH-2 / LH-3 验。
+
+#[test]
+fn the_action_block_is_described_as_reply_text_not_as_a_file_or_a_tool_call() {
+    let task = sample_task("t-start", TaskStatus::Pending);
+    let block = talk_context_block(&task, &[]);
+    // 旧写法整段都没有了：通用说明和起手规则第 2 条都改了（只改一处，另一处还是「输出一个代码块」）。
+    assert!(
+        !block.contains("单独输出一个代码块"),
+        "「输出一个代码块」会被执行成写文件：{block}"
+    );
+    // 动作块是什么、引擎从哪儿读：回复文字，不是文件，不用工具。
+    let how = block.find("【怎么回答】").unwrap();
+    let how = &block[how..block.find("【现在要做的事】").unwrap()];
+    assert!(how.contains("是直接写在回复里的文字，不是文件"), "{how}");
+    assert!(how.contains("引擎读的就是你这条回复的文字"), "{how}");
+    assert!(how.contains("交动作不创建文件、也不调用工具"), "{how}");
+    assert!(
+        how.contains("单独一行写三个反引号加\njishu-action"),
+        "写法照旧写明（围栏 + 语言标记 + JSON）：{how}"
+    );
+    // 起手规则第 2 条指向同一种写法。
+    let start = block.find("【现在要做的事】").unwrap();
+    let start = &block[start..];
+    assert!(start.contains("在同一条回复的最后写上动作块（写法见"), "{start}");
+    assert!(
+        start.contains("【怎么回答】：它是直接写在回复里的文字，交它不创建文件、也不调用工具）"),
+        "{start}"
+    );
+    // 先问后答那一下（实测乱写最多：18 次里 5 次）：人答完之后剩下的输出只有话和动作块文字。
+    assert!(start.contains("直接按第 2 条交方案动作：他答完之后，这一轮你剩下的输出只有写给"), "{start}");
+    assert!(start.contains("他看的话和回复最后的动作块文字，交它不调用工具"), "{start}");
+}
+
 // ── v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页是常规会话页的输入框（tests/06 §二十九 EC-G9 / EC-G10）──
 
 #[test]
