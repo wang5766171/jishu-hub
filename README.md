@@ -60,16 +60,19 @@ Engage in rich multimodal conversations. Send images and files effortlessly; mul
 </p>
 Switch smoothly between CLI agents (Claude Code, OpenAI Codex, Open Code, and more) via the plugin architecture. Run multiple sessions in parallel across projects without context interference — and pop any session into a floating window to watch its output live.
 
-### Task Command Center & Memory
-Hand a goal to the task command center: pick a dispatcher model, and it breaks the goal into steps — each with its own project and executor — while executors work in ordinary sessions, so a single task can span projects. Three approval tiers (full auto, smart review, manual review) decide who answers an executor's questions; when a step looks stuck it is reported to you, and you decide whether to interrupt or advance it. Once a batch has run, plan the next batch on top of what already happened.
-Long-term memory lives as Markdown files in a global layer and a per-project layer. Conversations automatically carry each layer's overview, and agents read the details on demand; you can also write personalized instructions that every agent follows on every turn.
+### Task Command Center
 <p align="center">
   <img src="./screenshots/任务指挥台.png" alt="Task Command Center" width="100%" />
 </p>
+Hand a goal to the task command center: describe it in one sentence in the “Chat” tab (that page is the regular new-conversation page — the agent and model you pick there act as the dispatcher) or fill in the form in the “Board” tab. The dispatcher breaks the goal into steps, each with its own project and executor. The plan stays in the conversation as a card: click “Adjust plan” to say what to change, or start executing right away. Steps run in ordinary sessions; once a step has started, click “Open session” to watch or chip in.
+The “Chat” tab is your conversation with the dispatcher — the planning process, the plan card, and its decisions all live here. The “Board” tab is the whole task at a glance: every step's status, artifacts grouped by batch, and the task's settings and activity. When something needs your decision, “Needs your attention” opens on the right and collapses into a capsule in the corner.
+
+### Memory & Instructions
 <p align="center">
-  <img src="./screenshots/个性化指令.png" alt="Personalized instructions" width="49%" />
-  <img src="./screenshots/记忆与进化.png" alt="Memory" width="49%" />
+  <img src="./screenshots/个性化指令.png" alt="Personal instructions" width="49%" />
+  <img src="./screenshots/记忆与进化.png" alt="Memory & Evolution" width="49%" />
 </p>
+Memory comes in a global layer and a per-project layer, both plain Markdown files. Every conversation starts with the table of contents of each layer, and agents read the details on demand. You can also write personal instructions that every agent follows on every turn. The management page's “Personal Instructions” and “Memory & Evolution” pages are where you browse, edit, search, import, export, and decide when memory is brought into a conversation.
 
 ### Plugin Market & Scene Guidance
 <p align="center">
@@ -114,15 +117,25 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - Empty-session scene suggestions: recommended tools per scene, injected with one click
 - Cross-process plugin state sync: change state via CLI, sync in the GUI with one click
 
-### Task Command Center & Memory (v0.10.0)
-- Task command center: an independent top-level area alongside projects and sessions; the steps of one task can land in different projects
-- A dispatcher model of your choosing breaks the goal into steps and reviews the results; executors work in ordinary sessions, with a task panel beside each step session
-- Three approval tiers — full auto / smart review / manual review — chosen per task and changeable at any time
-- Caretaking reports suspected-stuck steps; you interrupt, advance, or retry
-- Task batches: once a batch has run, plan the next batch on top of what already happened — new steps carry the earlier context; a cancelled task can be continued this way too
-- Long-term memory: Markdown files in a global layer and a per-project layer, with each layer's overview injected into conversations; the management page covers editing, search, import, and export
-- Personalized instructions: global instructions apply on every turn (with version history and rollback); project instruction files can be viewed and edited in the UI
-- Session pinning: pin important passages into the conversation's memory so they survive long dialogs
+### Task Command Center (v0.10.0)
+- A top-level area alongside projects and sessions, entered from the session sidebar; the steps of one task can land in different projects
+- Start a task with one sentence in the “Chat” tab — the dispatcher derives the acceptance criteria and proposes a plan right away (it only asks when it cannot tell what the goal is, and asks once) — or fill in the form in the “Board” tab; execution can start as soon as the plan is ready
+- The plan stays in the conversation as a card: click “Adjust plan” to say what to change; the latest plan can be started directly, and steps on the card open their sessions
+- Executors work in ordinary sessions, the same path as a hand-typed conversation (streaming, stop, memory injection); a “Task” panel in each step session and in the dispatcher's conversation lists the task's steps, jumps to any of them, and opens the task's board from the icon in its top-right corner
+- Three approval tiers, chosen per task and changeable at any time: fully delegated (no questions — ordinary actions are allowed straight away, high-risk ones still come to you), auto review (executors may ask; the dispatcher decides), manual review (the dispatcher brings it to you)
+- Watching over steps: a step with no progress for a while is marked “Possibly stuck” and reported — the system never interrupts on its own. A troubled step is first handled by the dispatcher (up to a set number of times); you can interrupt, advance, retry, or have the dispatcher re-dispatch. Crashed steps are retried automatically, and after an app restart interrupted steps resume on their own
+- “Needs your attention”: executors' questions and blocked or stuck steps gather in a right-hand sidebar that collapses into a capsule
+- Task batches: once a batch has run, plan the next batch on top of what already happened — dispatcher and executors both carry the earlier results; a cancelled task can be continued this way too
+- Artifacts: the files a task wrote, grouped by batch, previewed on the right
+- Command-center settings live on the “Command Center” card in the plugin center's “Core” tab: how long without progress counts as stuck, automatic handling, retry after restart, and defaults for new tasks
+
+### Memory & Instructions (v0.10.0)
+- Two layers of Markdown memory: a global layer (`~/.jishu-hub/memory/`) and a project layer that travels with the project (`<project>/.jishu-hub/memory/`); each layer has an overview as its table of contents, one file per topic for details
+- Brought in automatically: the first message of every session carries the table of contents, for every agent; the built-in agent also gets it again once the context crosses a threshold and after compaction — timing and threshold are configurable
+- “Memory & Evolution” in the management page: switch between the global and project layers to browse and edit, with search, import/export, and an injection log
+- Personal instructions: a single-page editor for global instructions carried on every turn, with a master switch; every save keeps a history version you can roll back to
+- Conversation memory (pinning): select text or right-click a message and choose “Pin to chat memory” — it is carried in full with every later message, in that session only; open the floating panel from the Capability Hub to edit, add, remove, or convert a pin into project memory
+- Project instructions: the “Project instructions” tab of the project page lists each agent's instruction files (`AGENTS.md`, `CLAUDE.md`, …) for viewing and editing; saving creates the file if it does not exist
 - `jishu-cli memo`: read and write layered memory from the command line, for scripts and agents
 
 ### Session Page, Switches & Window (v0.10.0)
