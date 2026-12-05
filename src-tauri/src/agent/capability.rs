@@ -45,6 +45,11 @@ bitflags::bitflags! {
         /// 里按智能体名字判断「是否记账」的硬分支（DEVELOP_READ §4 能力位、§5.2）。无落盘
         /// 回执的通道（ACP）不声明——记账会永假「未送达」。
         const PERSISTED_RECEIPT = 1 << 36;
+        /// 这家智能体的运行时在主智能体（分派者）的工作目录里带 `jishu_action` 工具（随包扩展
+        /// `hub-ext.lead-action` 只在 pi 运行时里注册）。任务指挥台据此决定跟主智能体说「调工具交动作」
+        /// 还是「在回复末尾写动作块」——问能力位，不按智能体身份判断（v0.10.0 终审 Z-P1-7，
+        /// DEVELOP_READ §4）。仅 pi 通道声明。
+        const LEAD_ACTION_TOOL = 1 << 37;
 
         const CONFIG_GLOBAL        = 1 << 40;
         const CONFIG_PROJECT       = 1 << 41;

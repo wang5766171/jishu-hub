@@ -734,6 +734,31 @@ mod tests {
         }
     }
 
+    /// v0.10.0 终审 Z-P1-7：主智能体交动作走工具还是走文字块，按**能力位**定——只有运行时里会注册
+    /// `jishu_action` 的通道（pi）声明；别的智能体当主智能体时在回复末尾写动作块。
+    #[test]
+    fn lead_action_tool_capability_declared_only_by_pi_channel() {
+        let registry = AgentRegistry::new();
+        assert!(
+            registry
+                .require_agent("jishu-self")
+                .unwrap()
+                .capabilities()
+                .contains(AgentCapabilities::LEAD_ACTION_TOOL),
+            "pi 通道应声明交动作的工具"
+        );
+        for id in ["claude-code", "codex", "opencode"] {
+            assert!(
+                !registry
+                    .require_agent(id)
+                    .unwrap()
+                    .capabilities()
+                    .contains(AgentCapabilities::LEAD_ACTION_TOOL),
+                "{id} 的运行时不注册这个工具，不应声明"
+            );
+        }
+    }
+
     #[test]
     fn agent_status_serializes_capabilities_as_decimal_string() {
         let status = AgentStatus {

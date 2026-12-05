@@ -82,8 +82,8 @@ pub(super) enum Work {
     LeadReplied {
         task_id: String,
         reply: Result<String, String>,
-        /// 这一轮里它经 `jishu_action` 工具交来的动作（没有就是 `None`，看回复文字里的动作块）。
-        tool_action: Option<super::talk::TalkAction>,
+        /// 这一轮里它经 `jishu_action` 工具交来的动作，按调用先后（没有就是空的，看回复文字里的动作块）。
+        tool_actions: Vec<super::talk::TalkAction>,
     },
 }
 
@@ -293,20 +293,22 @@ impl Runtime {
                 // 可能正等着它），再留给巡检去看它有没有要让引擎做的事。
                 if let Some(pending) = self.pending_dispatch.remove(&task_id) {
                     let _ = pending.tx.send(reply);
-                    // 引擎自己问它的轮次用不上动作（回答是整段 JSON）；工具交来的随手清掉，别留给下一轮。
+                    // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
+                    // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
                     if let Some(tracked) = self.sessions.get_mut(canonical) {
-                        tracked.tool_action = None;
+                        tracked.tool_actions.clear();
                     }
                 } else {
                     self.lead_turns.remove(&task_id);
-                    let tool_action = self
+                    let tool_actions = self
                         .sessions
                         .get_mut(canonical)
-                        .and_then(|tracked| tracked.tool_action.take());
+                        .map(|tracked| std::mem::take(&mut tracked.tool_actions))
+                        .unwrap_or_default();
                     self.work.push_back(Work::LeadReplied {
                         task_id,
                         reply,
-                        tool_action,
+                        tool_actions,
                     });
                     wake = true;
                 }
@@ -345,6 +347,11 @@ impl Absorbed {
     }
 }
 
+/// 「这家智能体当主智能体（分派者）时，它的会话带不带 `jishu_action` 工具」的判定：收智能体号、答带不带。
+/// 由接入层交给引擎（[`CommandCenterService::set_lead_action_tool_probe`]：问能力位和随包扩展开没开），
+/// 引擎自己不认识任何一家智能体（v0.10.0 终审 Z-P1-7）。
+pub type LeadActionToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// 指挥台服务。构造出来就是 `Arc`：后台任务各自持有一份。
 pub struct CommandCenterService {
     pub(super) store: Store,
@@ -362,6 +369,10 @@ pub struct CommandCenterService {
     /// 等待（超时、退避）用的计时器；与 `clock` 配套（测试里一起换成假的）。
     pub(super) timer: Arc<dyn Timer + Send + Sync>,
     pub(super) dispatcher_cwd: PathBuf,
+    /// 「这家智能体当主智能体时，它的会话带不带 `jishu_action` 工具」——接入层建服务之后告诉引擎
+    /// （[`Self::set_lead_action_tool_probe`]：能力位 + 随包扩展开没开）。引擎自己不认识任何一家智能体
+    /// （v0.10.0 终审 Z-P1-7）；没告诉过 = 都不带，主智能体一律在回复末尾写动作块。
+    lead_action_tool: Mutex<LeadActionToolProbe>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     jobs: Arc<AtomicUsize>,
@@ -427,6 +438,7 @@ impl CommandCenterService {
             clock,
             timer,
             dispatcher_cwd,
+            lead_action_tool: Mutex::new(Arc::new(|_| false)),
             wake: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
             #[cfg(test)]
@@ -443,6 +455,21 @@ impl CommandCenterService {
     /// 运行态锁。中毒也照常取出里面的东西（不向用户报错）。
     pub(super) fn lock_rt(&self) -> MutexGuard<'_, Runtime> {
         self.rt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 告诉引擎「哪家智能体当主智能体时会带 `jishu_action` 工具」（接入层在服务建好之后调用，v0.10.0
+    /// 终审 Z-P1-7）：`probe` 收智能体号、答带不带。引擎据此选跟主智能体说的措辞
+    /// （[`Self::lead_handoff`]），自己不按身份认任何一家智能体。
+    pub fn set_lead_action_tool_probe(&self, probe: LeadActionToolProbe) {
+        *self
+            .lead_action_tool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = probe;
+    }
+
+    /// 接入层给的那条判定的副本（可以带进 `'static` 的闭包；见 [`Self::lead_talk_block`]）。
+    fn lead_action_tool_probe(&self) -> LeadActionToolProbe {
+        Arc::clone(&self.lead_action_tool.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// 阻塞 IO 放进阻塞线程池。
@@ -1013,8 +1040,8 @@ impl CommandCenterService {
                 Work::LeadReplied {
                     task_id,
                     reply,
-                    tool_action,
-                } => lead_replies.push((task_id, reply, tool_action)),
+                    tool_actions,
+                } => lead_replies.push((task_id, reply, tool_actions)),
             }
         }
         if !aliases.is_empty() {
@@ -1059,9 +1086,9 @@ impl CommandCenterService {
                 self.record_error(format!("处理会话里的新消息失败：{e}"));
             }
         }
-        for (task_id, reply, tool_action) in lead_replies {
+        for (task_id, reply, tool_actions) in lead_replies {
             self.clone()
-                .finish_lead_reply(&task_id, reply, tool_action)
+                .finish_lead_reply(&task_id, reply, tool_actions)
                 .await;
         }
         Ok(())
@@ -1070,7 +1097,15 @@ impl CommandCenterService {
     /// 分派者经 `jishu_action` 工具交来一个动作（随包扩展 `jishu-lead-action.ts` → hub_invoke 桥的 `lead_action`；
     /// v0.10.0 需求2 装包后，`00` §24.6）。按**会话号**认：不是在追踪的分派者会话 → 说明原因（工具结果原样
     /// 回给它）；动作认不出 → 给它一句它好改的话。记在这个会话上，这一轮结束时随回复一起交给
-    /// [`Self::finish_lead_reply`]；同一轮里交多次以最后一次为准。返回给它的回执。
+    /// [`Self::finish_lead_reply`] 逐个执行。返回给它的回执。
+    ///
+    /// 回「已交给引擎」得是真的（v0.10.0 终审 Z-P1-5）：这个动作回合结束时有人来取，只在**人在和它说话的那一轮**
+    /// （[`Runtime::lead_turns`] 里有这个任务）。引擎自己问它的轮次（出方案 / 复核 / 处置，回答是整段 JSON）
+    /// 里调了这个工具，以前照收照回执、回合一结束就被清掉——回了「已交给引擎」却什么都没做。现在认出
+    /// 「引擎正在问它」就回绝并告诉它这一轮该怎么答，什么都不记；没有人在和它说话的那一轮同理。
+    ///
+    /// 同一轮里交多次（用户一句话要两件事）：按调用先后逐个执行（v0.10.0 终审 Z-P1-6，以前只做最后一个）。
+    /// `plan` 例外——它只对「还没有方案」的任务有意义，同一轮里交两次只能是改了主意，以后一次为准。
     pub fn record_lead_tool_action(
         &self,
         session_id: &str,
@@ -1081,15 +1116,42 @@ impl CommandCenterService {
         let key = rt.canonical_key(session_id).ok_or_else(|| {
             "这个会话不是任务的主智能体会话：jishu_action 只在任务指挥台里主智能体（分派者）的会话中有用".to_string()
         })?;
+        let task_id = rt
+            .sessions
+            .get(&key)
+            .filter(|tracked| tracked.role == Role::Dispatcher)
+            .map(|tracked| tracked.task_id.clone())
+            .ok_or_else(|| "这个会话不是主智能体（分派者）的会话，动作没有交上".to_string())?;
+        if rt.pending_dispatch.contains_key(&task_id) {
+            return Err(
+                "引擎正在问你：这一轮直接按本轮要求的格式回答，不要调用 jishu_action（它只在人和你商量时用），动作没有交上"
+                    .to_string(),
+            );
+        }
+        if !rt.lead_turns.contains_key(&task_id) {
+            return Err(
+                "现在没有人在和你商量，动作没有交上：jishu_action 只在人在会话里和你说话的那一轮有用".to_string(),
+            );
+        }
         let tracked = rt
             .sessions
             .get_mut(&key)
-            .ok_or_else(|| "这个会话不是任务的主智能体会话".to_string())?;
-        if tracked.role != Role::Dispatcher {
-            return Err("这个会话不是主智能体（分派者）的会话，动作没有交上".to_string());
+            .ok_or_else(|| "这个会话不是主智能体（分派者）的会话，动作没有交上".to_string())?;
+        let mut receipt = crate::command_center::talk::describe_lead_action(&parsed);
+        if matches!(parsed, super::talk::TalkAction::Plan { .. }) {
+            let replaced = tracked
+                .tool_actions
+                .iter()
+                .any(|earlier| matches!(earlier, super::talk::TalkAction::Plan { .. }));
+            tracked
+                .tool_actions
+                .retain(|earlier| !matches!(earlier, super::talk::TalkAction::Plan { .. }));
+            if replaced {
+                receipt.push_str("（这一轮之前交的验收标准作废，以这次为准）");
+            }
         }
-        tracked.tool_action = Some(parsed.clone());
-        Ok(crate::command_center::talk::describe_lead_action(&parsed))
+        tracked.tool_actions.push(parsed);
+        Ok(receipt)
     }
 
     /// 这个会话上引擎是不是正在问分派者、这一轮界面上怎么对待（见 [`EngineTurnView`]）。事件门和
@@ -1246,7 +1308,7 @@ impl CommandCenterService {
             let mut rt = self.lock_rt();
             let key = rt.canonical_key(session_id);
             if let Some(tracked) = key.as_deref().and_then(|key| rt.sessions.get_mut(key)) {
-                tracked.tool_action = None;
+                tracked.tool_actions.clear();
             }
         }
         self.lock_rt()
@@ -1273,14 +1335,17 @@ impl CommandCenterService {
     /// 人往分派者会话里发话：要附在消息后面的说明块（不是分派者会话 → `None`）。
     pub async fn lead_talk_block(&self, session_id: &str) -> Option<(String, String)> {
         let wanted = session_id.to_string();
+        let has_tool = self.lead_action_tool_probe();
         self.db(move |s| -> Result<Option<(String, String)>, String> {
             let Some(task) = s.task_by_lead_session(&wanted)? else {
                 return Ok(None);
             };
             let steps = s.list_steps(&task.id)?;
+            let handoff =
+                crate::command_center::talk::lead_handoff(&task, &|agent_id: &str| has_tool(agent_id));
             Ok(Some((
                 task.id.clone(),
-                crate::command_center::talk::talk_context_block(&task, &steps),
+                crate::command_center::talk::talk_context_block_with(&task, &steps, handoff),
             )))
         })
         .await

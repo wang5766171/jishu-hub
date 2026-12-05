@@ -132,6 +132,27 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("后台操作异常结束：{e}"))?
 }
 
+/// 这家智能体当主智能体（分派者）时，它的会话带不带 `jishu_action` 工具（v0.10.0 终审 Z-P1-7）：问**能力位**
+/// （运行时里会注册这个工具的通道才声明，见 `AgentCapabilities::LEAD_ACTION_TOOL`）和随包扩展开没开。
+/// 引擎自己不认识任何一家智能体，这一点由接入层告诉它（`CommandCenterService::set_lead_action_tool_probe`）。
+/// 注册表每次现取：插件重载会换一份，不能攥着建服务时那一份。
+fn lead_action_tool_probe(
+    app: AppHandle,
+) -> impl Fn(&str) -> bool + Send + Sync {
+    move |agent_id: &str| {
+        crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action")
+            && registry_of(&app)
+                .ok()
+                .and_then(|registry| {
+                    registry
+                        .require_agent(agent_id)
+                        .ok()
+                        .map(|agent| agent.capabilities().contains(crate::agent::AgentCapabilities::LEAD_ACTION_TOOL))
+                })
+                .unwrap_or(false)
+    }
+}
+
 /// 启动任务指挥台。在 `.setup` 里调用一次，且要在 `AppState` 与会话进程表登记
 /// 之后（适配器按需现取它们）。
 ///
@@ -139,7 +160,8 @@ async fn blocking<T: Send + 'static>(
 /// 留空，命令返回一句说明。
 pub(crate) fn setup(app: &AppHandle) {
     let hub_home = crate::agent::manifest::hub_home();
-    let dispatcher_cwd = hub_home.join("command-center").join("dispatcher");
+    // 目录的式子只写在运行时层那一处（终审 Z-P1-7）；这里只负责建出来。
+    let dispatcher_cwd = crate::agent_runtime::lead_workspace_dir();
     if let Err(error) = std::fs::create_dir_all(&dispatcher_cwd) {
         log::warn!(
             "[startup] 没能创建分派者的工作目录 {}：{error}",
@@ -169,6 +191,7 @@ pub(crate) fn setup(app: &AppHandle) {
                 changed,
                 dispatcher_cwd.clone(),
             );
+            service.set_lead_action_tool_probe(Arc::new(lead_action_tool_probe(app.clone())));
             backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),
@@ -852,6 +875,16 @@ pub(crate) fn is_lead_session(cc: &CommandCenterState, session_id: &str) -> bool
 /// 标题栏的状态灯据此不列它们。指挥台没起来 → 空集（照旧全列）。
 pub(crate) fn lead_session_ids(cc: &CommandCenterState) -> std::collections::HashSet<String> {
     service(cc).map(|s| s.lead_session_ids()).unwrap_or_default()
+}
+
+/// 同 [`lead_session_ids`]，只是放到后台线程去问。给界面线程上定期调用的命令用（标题栏每 3 秒问一次
+/// 「哪些会话在跑」，v0.10.0 终审 Z-P1-3）：档案库文件被别的程序占着时这一问要等上几秒，放在界面
+/// 线程上整扇窗口跟着卡。
+pub(crate) async fn lead_session_ids_off_thread(cc: &CommandCenterState) -> std::collections::HashSet<String> {
+    match service(cc) {
+        Ok(service) => blocking(move || Ok(service.lead_session_ids())).await.unwrap_or_default(),
+        Err(_) => Default::default(),
+    }
 }
 
 /// 分派者会话里落过地的方案记录（读会话时把落了地的方案换成方案卡片）。不是分派者会话 → 空。

@@ -5,7 +5,7 @@
 
 **改话术的流程**：改文件 + 版本号 +1 + 此处追加一行变更记录。
 注入标记对（`<JISHU-TOOL-PLUGINS>` / `<JISHU-MCP-HINT>` / `<JISHU-IMAGE-DISPATCH>` / `<JISHU-EXEC-CONTRACT>` /
-`<JISHU-EQUIP-CATALOG>` / `<JISHU-SESSION-PINNED>` / `<JISHU-MEMORY-GUIDE>`，v0.9.5 起统一大写横线规范）不随话术版本变化——回放剥离按标记匹配，全部
+`<JISHU-EQUIP-CATALOG>` / `<JISHU-SESSION-PINNED>` / `<JISHU-MEMORY-GUIDE>` / `<JISHU-TASK-TALK>`，v0.9.5 起统一大写横线规范）不随话术版本变化——回放剥离按标记匹配，全部
 历史版本一并剥净，无需为旧版本保留剥离分支。
 
 ## 台账
@@ -60,6 +60,18 @@
   回放剥离链。同批修正「无记忆只有指令」形态：此前只留说明行、丢掉使用规则，
   「可按上述规则创建」没有指代对象；现改为 小节标题 → 说明行 → 使用规则五条
   （第 1 条去掉只对概览成立的片段、两个根都给）→ 用户指令。
+- 2026-12-05 任务指挥台「和主智能体商量」话术 v1 全量建立（v0.10.0 终审
+  Z-P1-8）：人在常规会话页里和分派者（主智能体）说话时，用户消息后面附一段
+  说明块（标记 `<JISHU-TASK-TALK>`，v0.10.0 公司实测反馈轮引入）。它的措辞
+  原先内联在 `command_center/talk.rs` 里，没登记也没台账（本版改了两次、这里
+  零记录）。按话术文件化纪律（DEVELOP_READ §7.5）迁入本目录，**内容逐字不变**：
+  task-talk-opening（第一句）、task-talk-how-to-answer / task-talk-how-to-answer-tool
+  （【怎么回答】两种措辞：回复最后写动作块 / 调用 jishu_action 工具）、
+  task-talk-start（任务还没有方案时的起手规则，第 2、5 条留两个占位符）、
+  task-talk-plan-step-text / -tool（第 2 条）、task-talk-asked-text / -tool
+  （第 5 条）。两种措辞 × 三种任务状态渲染出来的整块各留一份对照
+  （`command_center/tests/fixtures/task-talk/`），拼回去一字不差有用例守。
+  两种措辞由接入层判定（这家智能体的运行时带不带工具），不随任务变。
 
 ## 各话术占位符
 
@@ -76,6 +88,14 @@
 | memory-guide-resend | 1 | （无） | memory_inject::render_memory_guide（补发形态的块首状态行） |
 | session-pinned-resend | 1 | （无） | memory_inject::render_session_pinned（补发形态的块首状态行） |
 | memory-guide-empty-note | 1 | （无） | memory_inject::render_memory_guide（「无记忆只有指令」形态的说明行） |
+| task-talk-opening | 1 | （无） | command_center::talk::talk_context_block_with（说明块第一句） |
+| task-talk-how-to-answer | 1 | （无） | 同上（【怎么回答】：回复最后写动作块） |
+| task-talk-how-to-answer-tool | 1 | （无） | 同上（【怎么回答】：调用 jishu_action 工具） |
+| task-talk-start | 1 | `{{plan_step}}`、`{{after_answer_step}}` | 同上（任务还没有方案时的起手规则；两个占位符填下面四条之一，按交动作的措辞选） |
+| task-talk-plan-step-text | 1 | （无） | 同上（起手规则第 2 条：写动作块） |
+| task-talk-plan-step-tool | 1 | （无） | 同上（起手规则第 2 条：调工具） |
+| task-talk-asked-text | 1 | （无） | 同上（起手规则第 5 条：写动作块） |
+| task-talk-asked-tool | 1 | （无） | 同上（起手规则第 5 条：调工具） |
 
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
 > 用户数据，不入本台账。

@@ -65,12 +65,18 @@ pub fn hub_context_envs(
     envs
 }
 
-/// 这个目录是不是主智能体（分派者）的工作目录（`<hub 目录>/command-center/dispatcher`，和
-/// `commands::command_center` 建服务时是同一个式子）。大小写、斜杠方向、结尾的斜杠不算差别。
-pub fn is_lead_workspace(project_path: &str) -> bool {
-    let lead = crate::agent::manifest::hub_home()
+/// 主智能体（分派者）的工作目录：`<hub 目录>/command-center/dispatcher`。这一条式子只写在这里（v0.10.0
+/// 终审 Z-P1-7）——建目录的地方（`commands::command_center::setup`，上层）和认目录的地方
+/// （[`is_lead_workspace`]）都问这里，两边不会各写一遍写岔。
+pub fn lead_workspace_dir() -> std::path::PathBuf {
+    crate::agent::manifest::hub_home()
         .join("command-center")
-        .join("dispatcher");
+        .join("dispatcher")
+}
+
+/// 这个目录是不是主智能体（分派者）的工作目录（[`lead_workspace_dir`]）。大小写、斜杠方向、结尾的
+/// 斜杠不算差别。
+pub fn is_lead_workspace(project_path: &str) -> bool {
     fn norm(path: &std::path::Path) -> String {
         let text = path.to_string_lossy().replace('\\', "/");
         let trimmed = text.trim_end_matches('/');
@@ -80,7 +86,7 @@ pub fn is_lead_workspace(project_path: &str) -> bool {
             trimmed.to_string()
         }
     }
-    norm(std::path::Path::new(project_path)) == norm(&lead)
+    norm(std::path::Path::new(project_path)) == norm(&lead_workspace_dir())
 }
 
 pub struct RuntimeStdinBridge {
@@ -1245,10 +1251,7 @@ mod tests {
     #[test]
     fn only_the_lead_workspace_gets_the_lead_action_tool_marker() {
         let _guard = crate::agent::manifest::env_test_lock().lock().unwrap();
-        let lead = crate::agent::manifest::hub_home()
-            .join("command-center")
-            .join("dispatcher");
-        let lead = lead.to_string_lossy().to_string();
+        let lead = super::lead_workspace_dir().to_string_lossy().to_string();
         let marked = |path: &str| {
             super::hub_context_envs("jishu-self", path, Some("s1"))
                 .iter()

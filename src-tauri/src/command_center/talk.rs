@@ -30,6 +30,7 @@ use super::engine::step_event;
 use super::model::*;
 use super::service::CommandCenterService;
 use crate::session::{ContentBlock, Message};
+use crate::agent::internal_prompts;
 
 /// 分派者想让引擎做的一件事。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,18 +76,20 @@ pub(crate) const LEAD_ACTION_TOOL: &str = "jishu_action";
 /// 主智能体怎么把动作交给引擎。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LeadHandoff {
-    /// 调用 [`LEAD_ACTION_TOOL`] 工具：内置智能体当主智能体、且随包扩展开着。
+    /// 调用 [`LEAD_ACTION_TOOL`] 工具：这家智能体的运行时在主智能体工作目录里带这个工具（能力位
+    /// `LEAD_ACTION_TOOL`），且随包扩展开着——接入层判定后告诉引擎。
     Tool,
-    /// 在回复的最后写 ```jishu-action 代码块：别的智能体当主智能体（工具是内置智能体那边的扩展注册的），
-    /// 或用户关了这个扩展。
+    /// 在回复的最后写 ```jishu-action 代码块：这家智能体的运行时不带这个工具（工具是 pi 那边的扩展
+    /// 注册的），或用户关了这个扩展。
     Text,
 }
 
-/// 这个任务的主智能体用哪种方式交动作（见 [`LeadHandoff`]）。
-pub(crate) fn lead_handoff(task: &Task) -> LeadHandoff {
-    if task.dispatcher_agent_id == crate::agent::JISHU_SELF_AGENT_ID
-        && crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action")
-    {
+/// 这个任务的主智能体用哪种方式交动作（见 [`LeadHandoff`]）：`has_tool` 答「这家智能体的运行时带不带
+/// `jishu_action`」——接入层交给引擎的判定（能力位 + 随包扩展开没开，
+/// [`CommandCenterService::lead_handoff`]）。引擎不按身份认任何一家智能体（v0.10.0 终审 Z-P1-7，
+/// DEVELOP_READ §4「只问能力位不问身份」）。
+pub(crate) fn lead_handoff(task: &Task, has_tool: &dyn Fn(&str) -> bool) -> LeadHandoff {
+    if has_tool(&task.dispatcher_agent_id) {
         LeadHandoff::Tool
     } else {
         LeadHandoff::Text
@@ -94,18 +97,17 @@ pub(crate) fn lead_handoff(task: &Task) -> LeadHandoff {
 }
 
 /// 给用户消息带的说明块：任务现状 + 能做的三件事 + 回答格式。界面上看不见（回放时剥掉）。
-/// 动作怎么交按 [`lead_handoff`] 选措辞。
+/// 这里是**不带工具**的措辞（没有接入层判定时的样子）；带不带工具由引擎按接入层的判定选
+/// （[`CommandCenterService::lead_handoff`] → [`talk_context_block_with`]）。
 pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
-    talk_context_block_with(task, steps, lead_handoff(task))
+    talk_context_block_with(task, steps, LeadHandoff::Text)
 }
 
 /// [`talk_context_block`] 的本体：动作怎么交由调用方指定（两种措辞的单测都要钉）。
 pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: LeadHandoff) -> String {
     let mut out = String::new();
     out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
-    out.push_str(
-        "\n你现在在和人商量下面这个任务（分派者是你，执行者是别人；你不执行任何步骤）。\n",
-    );
+    out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_OPENING));
     out.push_str(&super::prompts::goal_block(
         &task.goal,
         task.acceptance.as_deref(),
@@ -151,111 +153,53 @@ pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: Lead
         }
         out.push('\n');
     }
-    // 动作块怎么交（v0.10.0 需求2 装包后产物中心里多出 `…/dispatcher/nul`，用户：「我想查的是为何他会写一个
-    // nul，能不能解决，而不是不让他有写的权限」）：以前写的是「在最后单独输出一个代码块，语言标记写
-    // jishu-action，内容：{…}」，模型把它执行成了调用写文件的工具——把动作块 JSON 当文件内容写进名叫
-    // `jishu-action` / `nul` 的文件，或者在写给用户看的话和动作块之间往 `nul` 写一个占位内容（12-05 实测
-    // 50 次里 8 次：直接发起 24 次里 3 次、先问后答 18 次里 5 次；产物中心因此多出一个并不存在的文件）。
-    // 它每次都另外把动作块当文字输出了，写文件是多做的一步。所以这里说清动作块是什么、引擎从哪儿读：
-    // 它是回复文字的最后几行，引擎读的是回复文字、不读文件，交它不创建文件、也不调用工具。
-    // v0.10.0 需求2 装包后（用户 2026-12-05 选定「给它一个交动作的工具」，`00` §24.6）：内置智能体当主智能体时
-    // 动作走 jishu_action 工具——它想用工具交就让它用对的工具，不再要求它在回复里写代码块。别的智能体当主智能体、
-    // 或用户关了这个扩展时，仍是回复最后写动作块的老写法（引擎两种都认）。
-    match handoff {
-        LeadHandoff::Tool => out.push_str(
-         "\n【怎么回答】先用用户的语言、用普通文字写给他看的话（简短说清你的判断；只是商量、问进度、\n\
-         要你解释时就只有这段话）。如果你要引擎替你做一件事，调用 jishu_action 工具交给他：参数是一个动作，三选一：\n\
-         {\"type\": \"instruct\", \"step\": 2, \"text\": \"给这一步的执行者补的一句话\"}（给某一步补话，等于替用户点了「推进」）\n\
-         {\"type\": \"replan\", \"instruction\": \"怎么调整还没开始的步骤、依赖怎么改\"}（调整方案，照旧过校验与确认）\n\
-         {\"type\": \"add_batch\", \"instruction\": \"这一批要做什么\"}（给当前任务安排下一批）\n\
-         要交给引擎的只走这个工具：不写进文件，也不在回复里写 jishu-action 代码块。\n\
-         【规则】\n\
-         - 用户想给正在做或已经停下的某一步交代一句：instruct，step 写这一步的序号。\n\
-         - 用户想改还没开始的步骤、增删步骤、改依赖：replan（任务已完成或已取消时不能调整方案，在给他看的话里说明）。\n\
-         - 用户说「新开一个子任务」「再加一批」「接着做下一批」：add_batch——在这个任务里加一批，不要另起新任务。\n\
-         - 需要用户提供凭据、花钱、删数据、改项目外的内容：在给他看的话里问清楚，不交动作。\n\
-         - 不交动作时不要输出代码块。\n"
-        ),
-        LeadHandoff::Text => out.push_str(
-         "\n【怎么回答】先用用户的语言、用普通文字写给他看的话（简短说清你的判断；只是商量、问进度、\n\
-         要你解释时就只有这段话）。如果你要引擎替你做一件事，在这条回复的最后写上动作块。\n\
-         动作块和你写给他的话一样，是直接写在回复里的文字，不是文件：引擎读的就是你这条回复的文字，\n\
-         不读文件，所以交动作不创建文件、也不调用工具。写法：回复的最后单独一行写三个反引号加\n\
-         jishu-action，下一行是一个 JSON 对象，再单独一行三个反引号收尾。JSON 对象三选一：\n\
-         {\"type\": \"instruct\", \"step\": 2, \"text\": \"给这一步的执行者补的一句话\"}（给某一步补话，等于替用户点了「推进」）\n\
-         {\"type\": \"replan\", \"instruction\": \"怎么调整还没开始的步骤、依赖怎么改\"}（调整方案，照旧过校验与确认）\n\
-         {\"type\": \"add_batch\", \"instruction\": \"这一批要做什么\"}（给当前任务安排下一批）\n\
-         【规则】\n\
-         - 用户想给正在做或已经停下的某一步交代一句：instruct，step 写这一步的序号。\n\
-         - 用户想改还没开始的步骤、增删步骤、改依赖：replan（任务已完成或已取消时不能调整方案，在给他看的话里说明）。\n\
-         - 用户说「新开一个子任务」「再加一批」「接着做下一批」：add_batch——在这个任务里加一批，不要另起新任务。\n\
-         - 需要用户提供凭据、花钱、删数据、改项目外的内容：在给他看的话里问清楚，不带动作块。\n\
-         - 不带动作块时不要输出代码块。\n"
-        ),
-    }
+    // 措辞都在话术文件里（终审 Z-P1-8：`resources/prompts/task-talk-*.md`，登记见 `internal_prompts`）；
+    // 这里只做拼装。任务目标、任务现状、步骤清单按档案算，上面已经写完。
+    //
+    // 【怎么回答】：动作怎么交有两种措辞。动作块曾经被模型执行成写文件（装包后产物中心里多出
+    // `…/dispatcher/nul`，用户：「我想查的是为何他会写一个 nul，能不能解决，而不是不让他有写的权限」），
+    // 所以两种措辞都说清动作是回复文字、引擎不读文件；带工具的那家（用户 2026-12-05 选定「给它一个交动作
+    // 的工具」，`00` §24.6）走 jishu_action 工具，不再要求它在回复里写代码块。
+    let how = match handoff {
+        LeadHandoff::Tool => &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL,
+        LeadHandoff::Text => &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER,
+    };
+    out.push_str(&talk_part(how));
     if task.status == TaskStatus::Pending {
-        // 在会话里发起的任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户裁决：「如果用户的会话中提炼不出验收标准，
-        // agent 需要问一下用户，用户可以让选择不填」；第八轮反馈第 2 条，用户：「光启动就问了我两次一样的问题，一次是
-        // 确认方案，一次是确认执行……不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」）。
-        // 默认的路是「自己定、当轮就交出方案」；问是例外，只许问一次。以前这里写的是「先确认你理解的目标 →
-        // 验收标准……提炼不出来就问 → 都定了再输出动作块」，模型照着走成了连问两次（确认方案、确认执行）。
-        // 只写「只问一次」不够：实测（12-05，flash）人选了「不填」之后，它接着又问「骨架用哪种技术栈」——
-        // 所以第 3 条把「没说的细节」排除在提问理由之外，第 5 条写明答完不再问第二个问题。
-        // 还不够：同一天复测 SF-4c（人让它「先问清楚再出方案」），它问完「想做什么」又问了一张「验收标准
-        // 怎么定」——把两次问算成了两件事。所以写明一轮里只许一张提问卡、问过一次就算用掉了；写了还是红
-        // （连跑两遍），第 4 条末尾把这个场景直接写出来：那也是同一张卡，选项写成一套套完整做法。
+        // 在会话里发起的任务（v0.10.0 需求2 装包后第七轮反馈第 1 条、第八轮反馈第 2 条）：还没有方案时的
+        // 起手规则。第 2、5 条随交动作的措辞变，从话术文件里取出来填进模板。
+        let (plan_step, after_answer) = match handoff {
+            LeadHandoff::Tool => (
+                &internal_prompts::PROMPT_TASK_TALK_PLAN_STEP_TOOL,
+                &internal_prompts::PROMPT_TASK_TALK_ASKED_TOOL,
+            ),
+            LeadHandoff::Text => (
+                &internal_prompts::PROMPT_TASK_TALK_PLAN_STEP,
+                &internal_prompts::PROMPT_TASK_TALK_ASKED,
+            ),
+        };
+        let start = talk_part(&internal_prompts::PROMPT_TASK_TALK_START);
         out.push_str(
-            "\n【现在要做的事】这个任务是用户刚在会话里发起的，还没有方案。上面【任务目标】是他这句话的正文，\n\
-             这句话就是任务的来由（他这句话里可能还带着附件、点名的技能或扩展）。\n\
-             1. 验收标准由你来定：能从他的话里提炼出来的，就用几条简短的标准写给他看。不用先问他确认，\n\
-                也不要问「可以开始了吗」「是否确认」这类问题——事项明确的任务直接往下走。\n"
-        );
-        out.push_str(match handoff {
-            LeadHandoff::Tool => 
-             "2. 定得下来：这一轮就交出方案。写给他看的话之后，调用 jishu_action 工具，参数：\n\
-                {\"type\": \"plan\", \"acceptance\": \"你定的验收标准\"}。\n\
-                引擎会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n"
-,
-            LeadHandoff::Text => 
-             "2. 定得下来：这一轮就交出方案。写给他看的话之后，在同一条回复的最后写上动作块（写法见\n\
-                【怎么回答】：它是直接写在回复里的文字，交它不创建文件、也不调用工具），内容：\n\
-                {\"type\": \"plan\", \"acceptance\": \"你定的验收标准\"}。\n\
-                引擎从这条回复的文字里读到它，会记下验收标准、再请你出方案；出方案是另外一轮，按那一轮给的格式输出。\n"
-,
-        });
-        out.push_str(
-             "3. 他的话里没说到的细节（用什么技术、放在哪个目录这类）不算「看不出」：按最常见的做法定，\n\
-                在给他看的话里写明你的假设，不要为这些问他。\n\
-             4. 只有实在看不出「要做什么、做成什么样算完」、不问就会做偏时才问：只问一次。\n\
-                整个这一轮只许一张提问卡，要做什么、做成什么样算完一次问全；选项里必须有一项是\n\
-                「不填验收标准，直接出方案」；这一轮只问，不带动作块。\n\
-                他让你「先问清楚再出方案」的，也是这一张卡：问想做什么时把每个选项写成一套完整做法\n\
-                （做成什么样算完写在选项里），照样带「不填验收标准，直接出方案」；他选完不再问，直接出方案。\n"
-        );
-        out.push_str(match handoff {
-            LeadHandoff::Tool => 
-             "5. 他回答之后不再确认、也不再问第二个问题：那一次已经用掉了，不管刚才问的是什么，验收标准\n\
-                都由你定（照第 3 条）。直接按第 2 条交方案动作：他答完之后，这一轮你剩下的输出只有写给\n\
-                他看的话和一次 jishu_action 调用。他给了标准就用他的；选了不填时 acceptance 写空字符串\n\
-                （你打算按什么口径做，在给他看的话里写明）。\n"
-,
-            LeadHandoff::Text => 
-             "5. 他回答之后不再确认、也不再问第二个问题：那一次已经用掉了，不管刚才问的是什么，验收标准\n\
-                都由你定（照第 3 条）。直接按第 2 条交方案动作：他答完之后，这一轮你剩下的输出只有写给\n\
-                他看的话和回复最后的动作块文字，交它不调用工具。他给了标准就用他的；选了不填时 acceptance 写空字符串\n\
-                （你打算按什么口径做，在给他看的话里写明）。\n"
-,
-        });
-        out.push_str(
-             "- 这一步不要用 instruct / replan / add_batch。\n"
+            &start
+                .replace("{{plan_step}}\n", &talk_part(plan_step))
+                .replace("{{after_answer_step}}\n", &talk_part(after_answer)),
         );
     }
     out.push_str(crate::agent::internal_prompts::TASK_TALK_CLOSE);
     out
 }
 
-/// 分派者回答里的动作块读出来是什么。
+/// 说明块里的一段话术：从话术文件读（登记在 [`crate::agent::internal_prompts`]），补上结尾的换行
+/// （话术正文读出来时去掉了尾随空白；说明块里每一段都以一个换行收尾）。
+fn talk_part(prompt: &internal_prompts::VersionedPrompt) -> String {
+    let body = internal_prompts::prompt_body(prompt.id)
+        .unwrap_or_else(|| panic!("话术没有登记：{}", prompt.id));
+    format!("{body}\n")
+}
+
+/// 分派者回答里的动作块读出来是什么（单数读法，测试钉格式用；引擎执行看 [`read_lead_actions`]）。
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) enum LeadAction {
     /// 回答里没有动作块：只是说话。
     None,
@@ -348,8 +292,7 @@ pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
     }
 }
 
-/// 从分派者的回答里认出它想让引擎做的事：最后一个 ```jishu-action 代码块；没有的话，整段就是
-/// 一个带 action 的 JSON 对象也算（老会话里它可能还按旧格式答）。都不是 → [`LeadAction::None`]。
+/// 回答里的动作块逐个读出来（按出现先后）：认得出的 `Ok`，认不出的 `Err`。没有动作块 → 空。
 ///
 /// 围栏没收尾也算（装包后第四轮反馈实测：flash 回答到结尾常常不写收尾的 ```，正文停在 `"}`——
 /// 只认成对围栏时这个动作块就被当成没有，引擎什么也不做，人在会话里说了怎么改、方案却不动）。
@@ -357,11 +300,8 @@ pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
 /// 围栏是三个**或更多**反引号（装包后第八轮反馈复测：flash 的一句回答里带着行内代码，动作块围成了
 /// 四个——只认三个时语言标记前多出一个反引号、对不上，动作块被当成没有；界面上那颗「主智能体的决定」
 /// 照画，任务却停在待出方案）。
-///
-/// 一行围栏都没写、把动作 JSON 直接贴在话的后面也算（同一天复测 SF-3：只认「回答的结尾就是它」的那一个，
-/// 见 [`trailing_bare_action`]）。
-pub(crate) fn read_lead_action(text: &str) -> LeadAction {
-    let mut block: Option<Result<TalkAction, ()>> = None;
+fn read_action_blocks(text: &str) -> Vec<Result<TalkAction, ()>> {
+    let mut blocks: Vec<Result<TalkAction, ()>> = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find("```") {
         let open = fence_run_len(&rest[start..]);
@@ -378,11 +318,20 @@ pub(crate) fn read_lead_action(text: &str) -> LeadAction {
             None => (body.trim(), ""),
         };
         if lang.trim() == ACTION_BLOCK_LANGUAGE {
-            block = Some(parse_action_doc(body).ok_or(()));
+            blocks.push(parse_action_doc(body).ok_or(()));
         }
         rest = tail;
     }
-    match block {
+    blocks
+}
+
+/// 从分派者的回答里认出它想让引擎做的事：**只看最后一个** ```jishu-action 代码块；没有的话，整段就是
+/// 一个带 action 的 JSON 对象也算（老会话里它可能还按旧格式答）。都不是 → [`LeadAction::None`]。
+///（引擎执行用的是 [`read_lead_actions`]，一轮里的几个都算；这个单数读法留给测试钉格式。围栏怎么认、
+/// 一行围栏都没写把动作 JSON 直接贴在话的后面，都见 [`read_action_blocks`] 和 [`trailing_bare_action`]。）
+#[cfg(test)]
+pub(crate) fn read_lead_action(text: &str) -> LeadAction {
+    match read_action_blocks(text).pop() {
         Some(Ok(action)) => LeadAction::Action(action),
         Some(Err(())) => LeadAction::Malformed,
         None => match parse_legacy_action(text).or_else(|| trailing_bare_action(text)) {
@@ -390,6 +339,33 @@ pub(crate) fn read_lead_action(text: &str) -> LeadAction {
             None => LeadAction::None,
         },
     }
+}
+
+/// 一轮里它想让引擎做的所有事（回合结束时引擎逐个执行，v0.10.0 终审 Z-P1-6：用户一句话要两件事，它就写
+/// 两个块）：回复文字里的动作块按出现先后。一行围栏都没写、把动作 JSON 直接贴在话的后面，或整段就是老格式
+/// 的 JSON——那只有一件。
+pub(crate) struct LeadActions {
+    pub actions: Vec<TalkAction>,
+    /// 写了动作块、里面的 JSON 认不出的个数：那几件做不了，要明说。
+    pub unreadable: usize,
+}
+
+pub(crate) fn read_lead_actions(text: &str) -> LeadActions {
+    let blocks = read_action_blocks(text);
+    let mut actions = Vec::new();
+    let mut unreadable = 0;
+    for block in &blocks {
+        match block {
+            Ok(action) => actions.push(action.clone()),
+            Err(()) => unreadable += 1,
+        }
+    }
+    if blocks.is_empty() {
+        if let Some(action) = parse_legacy_action(text).or_else(|| trailing_bare_action(text)) {
+            actions.push(action);
+        }
+    }
+    LeadActions { actions, unreadable }
 }
 
 /// 回答的**结尾**是一段没加代码块的动作 JSON（装包后第八轮反馈复测 SF-3：flash 有一次把动作直接贴在话的
@@ -917,13 +893,17 @@ pub(crate) fn project_lead_engine_turns(
 impl CommandCenterService {
     /// 人在会话页里和分派者说完一句、分派者这一轮结束了：看它有没有要让引擎做的事，有就做。
     /// 回答本身留在会话里给人看（不走时间线）；这里只把「引擎替它做了什么」记进时间线。
-    /// 动作先看它这一轮经 `jishu_action` 工具交来的（`tool_action`，v0.10.0 需求2 装包后）；没调用工具的，
-    /// 再看回复文字里的动作块（别的智能体当主智能体、或用户关了那个扩展）。
+    /// 动作先看它这一轮经 `jishu_action` 工具交来的（按调用先后）；没调用工具的，再看回复文字里的动作块
+    /// （别的智能体当主智能体、或用户关了那个扩展），按出现先后。
+    ///
+    /// 一轮里交了几件就逐个做（v0.10.0 终审 Z-P1-6：用户一句话要两件事，它交两次；以前只做最后一件，
+    /// 前一件也回了「已交给引擎」却没做）。同一个动作交了两遍只做一遍；几个 plan 以后一个为准
+    /// （[`settle_lead_actions`]）。写了动作块却认不出的那几件做不了——明说，认得出的照做。
     pub(super) async fn finish_lead_reply(
         self: Arc<Self>,
         task_id: &str,
         reply: Result<String, String>,
-        tool_action: Option<TalkAction>,
+        tool_actions: Vec<TalkAction>,
     ) {
         let now = self.now();
         let text = match reply {
@@ -942,7 +922,7 @@ impl CommandCenterService {
                         now,
                     ))
                     .await;
-                if tool_action.is_none() {
+                if tool_actions.is_empty() {
                     return;
                 }
                 // 这一轮没正常结束（比如人在它交完动作之后按了停止）：它经工具交来的动作，引擎在它调用的时候
@@ -950,28 +930,49 @@ impl CommandCenterService {
                 String::new()
             }
         };
-        let action = match tool_action {
-            Some(action) => action,
-            None => match read_lead_action(&text) {
-                LeadAction::Action(action) => action,
-                LeadAction::None => return,
-                LeadAction::Malformed => {
-                    // 它想替人做一件事，可动作块写坏了：一声不响会让人以为已经做了——明说。
-                    let _ = self
-                        .push_event(NewEvent::new(
-                            task_id,
-                            None,
-                            "talk_action_failed",
-                            "分派者想让引擎替你做一件事，但它写的动作块认不出来，没有执行；可以换个说法再说一次".to_string(),
-                            None,
-                            now,
-                        ))
-                        .await;
-                    return;
-                }
-            },
+        let (actions, unreadable) = if tool_actions.is_empty() {
+            let read = read_lead_actions(&text);
+            (read.actions, read.unreadable)
+        } else {
+            // 调用过工具的轮次只认工具：回复里另写的动作块是老习惯，多半是同一件事。
+            (tool_actions, 0)
         };
-        // 动作按回答之后的最新状态做（它想话的这一轮里，步骤可能又往前走了）。
+        let actions = settle_lead_actions(actions);
+        if actions.is_empty() && unreadable == 0 {
+            return;
+        }
+        let mut notes: Vec<String> = Vec::new();
+        if unreadable > 0 {
+            notes.push(if actions.is_empty() {
+                "分派者想让引擎替你做一件事，但它写的动作块认不出来，没有执行；可以换个说法再说一次".to_string()
+            } else {
+                format!(
+                    "分派者想让引擎替你做的事里，有 {unreadable} 件它写的动作块认不出来，没有执行；可以换个说法再说一次"
+                )
+            });
+        }
+        for action in &actions {
+            notes.extend(self.clone().apply_lead_action(task_id, action).await);
+        }
+        for note in notes {
+            let _ = self
+                .push_event(NewEvent::new(
+                    task_id,
+                    None,
+                    "talk_action_failed",
+                    note,
+                    None,
+                    self.now(),
+                ))
+                .await;
+        }
+    }
+
+    /// 执行分派者交来的一件事（[`Self::finish_lead_reply`]，一轮里交了几个就挨个调用）：时间线上记「引擎替它
+    /// 做了什么」。做不了的把原因返回给调用方记进时间线，不一声不响。
+    async fn apply_lead_action(self: Arc<Self>, task_id: &str, action: &TalkAction) -> Vec<String> {
+        let now = self.now();
+        // 每一件都按做它之前的最新状态做（前一件可能刚改了任务）。
         let wanted = task_id.to_string();
         let latest = self
             .db(move |s| s.get_task_with_steps(&wanted))
@@ -980,10 +981,10 @@ impl CommandCenterService {
             .flatten();
         let Some((task, steps)) = latest else {
             // 回答期间任务被删了：没什么可做的。
-            return;
+            return Vec::new();
         };
         let mut notes: Vec<String> = Vec::new();
-        match &action {
+        match action {
             TalkAction::Instruct { step, text } => {
                 let target = steps.iter().find(|s| {
                     s.id == *step
@@ -1140,19 +1141,23 @@ impl CommandCenterService {
                 });
             }
         }
-        for note in notes {
-            let _ = self
-                .push_event(NewEvent::new(
-                    task_id,
-                    None,
-                    "talk_action_failed",
-                    note,
-                    None,
-                    self.now(),
-                ))
-                .await;
+        notes
+    }
+}
+
+/// 一轮里要执行的动作清单（[`CommandCenterService::finish_lead_reply`]）：同一个动作交了两遍只做一遍；
+/// 几个 plan 以后一个为准——它只对「还没有方案」的任务有意义，交两次只能是改了主意。
+pub(crate) fn settle_lead_actions(actions: Vec<TalkAction>) -> Vec<TalkAction> {
+    let mut out: Vec<TalkAction> = Vec::new();
+    for action in actions {
+        if matches!(action, TalkAction::Plan { .. }) {
+            out.retain(|kept| !matches!(kept, TalkAction::Plan { .. }));
+        }
+        if !out.contains(&action) {
+            out.push(action);
         }
     }
+    out
 }
 
 #[cfg(test)]

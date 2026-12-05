@@ -1698,24 +1698,50 @@ fn the_talk_block_tells_the_builtin_lead_to_hand_actions_in_through_the_tool() {
 }
 
 #[test]
-fn the_text_wording_never_mentions_the_tool_and_the_wording_follows_the_task() {
-    use crate::command_center::talk::LeadHandoff;
+fn the_handoff_follows_what_the_host_says_not_who_the_agent_is() {
+    use crate::command_center::talk::{lead_handoff, talk_context_block, talk_context_block_with, LeadHandoff};
     let mut task = sample_task("t-text", TaskStatus::Pending);
-    let block = crate::command_center::talk::talk_context_block_with(&task, &[], LeadHandoff::Text);
+    let block = talk_context_block_with(&task, &[], LeadHandoff::Text);
     assert!(!block.contains("jishu_action"), "没有这个工具的智能体不该被告知去调它：{block}");
     assert!(block.contains("单独一行写三个反引号加"), "老写法原样：{block}");
-    // 别的智能体当主智能体：没有这个工具（它是内置智能体那边的扩展注册的），不管扩展开没开。
+    // 引擎按接入层的判定选措辞（终审 Z-P1-7：问「带不带工具」，不按智能体身份认）。
+    let handoff = |task: &Task, tool_agents: &[&str]| {
+        lead_handoff(task, &|agent_id: &str| tool_agents.contains(&agent_id))
+    };
     task.dispatcher_agent_id = "opencode".into();
-    assert_eq!(crate::command_center::talk::lead_handoff(&task), LeadHandoff::Text);
-    assert!(!talk_context_block(&task, &[]).contains("jishu_action"));
-    // 内置智能体：看用户有没有关这个扩展。
+    assert_eq!(handoff(&task, &["jishu-self"]), LeadHandoff::Text);
+    assert_eq!(handoff(&task, &["opencode"]), LeadHandoff::Tool, "别家智能体的运行时要是带了工具，照工具说");
     task.dispatcher_agent_id = crate::agent::JISHU_SELF_AGENT_ID.into();
-    let enabled = crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action");
-    assert_eq!(
-        crate::command_center::talk::lead_handoff(&task),
-        if enabled { LeadHandoff::Tool } else { LeadHandoff::Text }
-    );
-    assert_eq!(talk_context_block(&task, &[]).contains("jishu_action"), enabled);
+    assert_eq!(handoff(&task, &[]), LeadHandoff::Text, "内置智能体也不是天生带：关了扩展就不带");
+    assert_eq!(handoff(&task, &["jishu-self"]), LeadHandoff::Tool);
+    // 没有接入层判定的那个入口 = 不带工具的措辞。
+    assert!(!talk_context_block(&task, &[]).contains("jishu_action"));
+}
+
+/// 引擎给主智能体说话用的说明块：带不带工具由接入层告诉它（`set_lead_action_tool_probe`，终审 Z-P1-7）
+/// ——没告诉过一律是写动作块的措辞，不看这家智能体是谁。
+#[tokio::test]
+async fn the_engine_asks_the_host_whether_the_lead_has_the_tool() {
+    let h = Harness::new();
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    let lead = h.dispatcher_key(1).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    async fn block_of(h: &Harness) -> String {
+        h.svc
+            .begin_lead_turn(LEAD_REAL)
+            .await
+            .expect("分派者会话")
+            .block
+    }
+    let plain = block_of(&h).await;
+    assert!(!plain.contains("jishu_action"), "没告诉过：写动作块的措辞：{plain}");
+    assert!(plain.contains("单独一行写三个反引号加"));
+    h.svc.release_lead_turn(&task.id);
+    // 接入层说「这家带」：同一个任务、同一个智能体，换成调工具的措辞。
+    h.svc
+        .set_lead_action_tool_probe(Arc::new(|agent_id| agent_id == DISPATCHER));
+    let tooled = block_of(&h).await;
+    assert!(tooled.contains("jishu_action"), "{tooled}");
 }
 
 #[test]
@@ -2024,15 +2050,161 @@ async fn an_action_the_engine_already_acknowledged_is_carried_out_even_if_the_tu
 async fn the_last_tool_action_of_the_turn_is_the_one_used() {
     let h = Harness::new();
     let (task, key) = start_from_conversation(&h).await;
+    let mut receipts = Vec::new();
     for acceptance in ["第一条", "第二条"] {
-        h.svc
-            .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": acceptance}))
-            .expect("交上了");
+        receipts.push(
+            h.svc
+                .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": acceptance}))
+                .expect("交上了"),
+        );
     }
+    // 同一轮里第二次交 plan 只能是改了主意：以后一次为准，回执里说明前一次作废。
+    assert!(receipts[0].starts_with("已交给引擎") && !receipts[0].contains("作废"), "{}", receipts[0]);
+    assert!(receipts[1].contains("以这次为准"), "{}", receipts[1]);
     // 回复里另写了一个动作块（老习惯）：以工具交来的为准。
     h.push(&key, vec![text_event(PLAN_ACTION), complete_event()]);
     h.tick_now().await;
     assert_eq!(h.task(&task.id).acceptance.as_deref(), Some("第二条"));
+    h.await_dispatcher(2).await;
+    assert_eq!(h.dispatcher_calls(), 2, "两个 plan 并成一个：出方案只请一次");
+    assert!(h.dispatcher_prompts()[1].contains("第二条") && !h.dispatcher_prompts()[1].contains("第一条"));
+    // 并成一个之后没有「已经有方案了」那种做不了的记录。
+    assert!(!h.texts().iter().any(|t| t.contains("它已经有方案了")), "{}", h.texts().join(" | "));
+}
+
+// ── v0.10.0 终审 Z-P1-5 / Z-P1-6：回「已交给引擎」得是真的 ──
+
+/** 两步同时在执行的任务（互不依赖）；返回分派者的会话键。 */
+async fn start_two(h: &Harness) -> String {
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "甲", PROJECT_A, &[]), ("s2", "乙", PROJECT_A, &[])])).await;
+    h.tick().await;
+    assert_eq!(h.steps(&task.id).len(), 2);
+    for title in ["甲", "乙"] {
+        let step = h.step(&task.id, title);
+        assert_eq!(step.status, StepStatus::Running);
+        h.step_key(&step).await;
+    }
+    h.dispatcher_key(1).await
+}
+
+#[tokio::test]
+async fn a_tool_action_in_a_turn_the_engine_asked_for_is_refused_and_leaves_nothing_behind() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    // 人在会话里发起：这一轮经工具交了 plan，引擎接着请它出方案——那是引擎问它的轮次。
+    h.svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
+        .expect("交上了");
+    h.push(&key, vec![text_event("好的。"), complete_event()]);
+    h.tick_now().await;
+    h.await_dispatcher(2).await;
+    // 它不按本轮格式回答，反倒又调了工具：回绝、告诉它这一轮该怎么答，什么都不记。
+    let err = h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "instruct", "step": "1", "text": "快点"}))
+        .expect_err("引擎正在问它的轮次里不能收");
+    assert!(err.contains("引擎正在问你") && err.contains("不要调用 jishu_action") && err.contains("没有交上"), "{err}");
+    {
+        let rt = h.svc.lock_rt();
+        let tracked = rt.canonical_key(LEAD_REAL).and_then(|k| rt.sessions.get(&k)).expect("分派者会话在册");
+        assert!(tracked.tool_actions.is_empty(), "被回绝的调用不能留在册上");
+    }
+    // 它照格式回答了：任务走到「方案待确认」，没有多出来的一句补话。
+    h.dispatcher_reply(2, &plan(&[("s1", "登录页加验证码", PROJECT_A, &[])])).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    assert!(h.launcher.steers().is_empty());
+    assert!(!h.texts().iter().any(|t| t.contains("补了一句话")), "{}", h.texts().join(" | "));
+}
+
+#[tokio::test]
+async fn a_tool_action_when_nobody_is_talking_to_the_lead_is_refused() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    // 这一轮它只说话：回合结束，人在和它说话的那一轮就完了。
+    human_turn(&h, &key, "方案出来我再看。").await;
+    assert!(!h.svc.lock_rt().lead_turns.contains_key(&task.id));
+    // 之后才调工具（没有人在和它说话，引擎也没在问它）：交不上，回它原因，什么都不记。
+    let err = h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
+        .expect_err("没人在和它说话时不能收");
+    assert!(err.contains("没有人在和你商量") && err.contains("没有交上"), "{err}");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Pending, "任务不动");
+}
+
+#[tokio::test]
+async fn two_actions_handed_in_through_the_tool_in_one_turn_are_both_carried_out() {
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    // 用户一句话要两件事：它交了两次。
+    for (step, text) in [("1", "直接用示例配置"), ("2", "日志写进临时目录")] {
+        let receipt = h
+            .svc
+            .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "instruct", "step": step, "text": text}))
+            .expect("交上了");
+        assert!(receipt.starts_with("已交给引擎"), "{receipt}");
+    }
+    h.push(LEAD_REAL, vec![text_event("好的，两件事都交代了。"), complete_event()]);
+    h.tick_now().await;
+    let steers = h.launcher.steers();
+    assert_eq!(steers.len(), 2, "回过两次「已交给引擎」，两件都要做：{steers:?}");
+    assert!(steers[0].1.contains("直接用示例配置"), "{}", steers[0].1);
+    assert!(steers[1].1.contains("日志写进临时目录"), "{}", steers[1].1);
+    assert!(h.has_event("步骤 1「甲」分派者按你的意思补了一句话：直接用示例配置"));
+    assert!(h.has_event("步骤 2「乙」分派者按你的意思补了一句话：日志写进临时目录"));
+}
+
+#[tokio::test]
+async fn two_action_blocks_in_one_reply_are_both_carried_out() {
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    human_turn(
+        &h,
+        &lead,
+        "好的，两件事都交代了。\n\n```jishu-action\n{\"type\": \"instruct\", \"step\": 1, \"text\": \"直接用示例配置\"}\n```\n\
+         ```jishu-action\n{\"type\": \"instruct\", \"step\": 2, \"text\": \"日志写进临时目录\"}\n```",
+    )
+    .await;
+    let steers = h.launcher.steers();
+    assert_eq!(steers.len(), 2, "两个动作块都要做：{steers:?}");
+}
+
+#[tokio::test]
+async fn the_same_action_handed_in_twice_is_carried_out_once() {
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    for _ in 0..2 {
+        h.svc
+            .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "instruct", "step": "1", "text": "直接用示例配置"}))
+            .expect("交上了");
+    }
+    h.push(LEAD_REAL, vec![text_event("好的。"), complete_event()]);
+    h.tick_now().await;
+    assert_eq!(h.launcher.steers().len(), 1, "同一句话交两遍，执行者只收一次");
+}
+
+#[tokio::test]
+async fn a_reply_with_one_readable_and_one_unreadable_block_does_the_readable_one_and_says_so() {
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    human_turn(
+        &h,
+        &lead,
+        "好的。\n\n```jishu-action\n{\"type\": \"instruct\", \"step\": 1, \"text\": \"直接用示例配置\"}\n```\n\
+         ```jishu-action\n{\"type\": \"instruct\", \"step\": 2}\n```",
+    )
+    .await;
+    assert_eq!(h.launcher.steers().len(), 1, "认得出的那件照做");
+    assert!(
+        h.texts().iter().any(|t| t.contains("有 1 件它写的动作块认不出来，没有执行")),
+        "{}",
+        h.texts().join(" | ")
+    );
 }
 
 #[tokio::test]
@@ -2057,4 +2229,69 @@ async fn a_tool_action_from_a_session_that_is_not_the_lead_is_refused_with_a_rea
     h.push(&key, vec![text_event("好的。"), complete_event()]);
     h.tick_now().await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Pending, "没交上动作：任务不动");
+}
+
+// ── 终审 Z-P1-8：说明块的话术搬进话术文件（resources/prompts/task-talk-*.md）前后，渲染出来的字一字不差 ──
+//
+// 对照是搬之前——话术还内联在代码里的时候——渲染出来的整块：两种措辞 × 三种任务状态，共六份。
+// 以后改了措辞：改话术文件 + 版本号 +1 + 台账追加一行，再把这里的对照换成新的整块。
+
+/// 说明块的几种任务状态：还没有方案（没有验收标准）、执行中（三步各一种状态、带验收标准）、已完成。
+fn talk_block_cases() -> Vec<(&'static str, Task, Vec<Step>)> {
+    let mut pending = sample_task("t-start", TaskStatus::Pending);
+    pending.acceptance = None;
+    let mut active = sample_task("t-active", TaskStatus::Active);
+    active.acceptance = Some("登录接口有测试".into());
+    let steps = vec![
+        sample_step("t-active-s1", "t-active", StepStatus::Running),
+        sample_step("t-active-s2", "t-active", StepStatus::Completed),
+        sample_step("t-active-s3", "t-active", StepStatus::Queued),
+    ];
+    vec![
+        ("pending", pending, Vec::new()),
+        ("active", active, steps.clone()),
+        ("done", sample_task("t-done", TaskStatus::Done), steps),
+    ]
+}
+
+#[test]
+fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_files() {
+    use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
+    let exported: [(&str, &str, LeadHandoff); 6] = [
+        ("pending", include_str!("fixtures/task-talk/pending-text.txt"), LeadHandoff::Text),
+        ("pending", include_str!("fixtures/task-talk/pending-tool.txt"), LeadHandoff::Tool),
+        ("active", include_str!("fixtures/task-talk/active-text.txt"), LeadHandoff::Text),
+        ("active", include_str!("fixtures/task-talk/active-tool.txt"), LeadHandoff::Tool),
+        ("done", include_str!("fixtures/task-talk/done-text.txt"), LeadHandoff::Text),
+        ("done", include_str!("fixtures/task-talk/done-tool.txt"), LeadHandoff::Tool),
+    ];
+    let cases = talk_block_cases();
+    for (state, expected, handoff) in exported {
+        // 对照文件检出时换行可能是 CRLF：按 LF 比。
+        let expected = expected.replace("\r\n", "\n");
+        let (_, task, steps) = cases
+            .iter()
+            .find(|(name, _, _)| *name == state)
+            .expect("对照的任务状态");
+        assert_eq!(
+            talk_context_block_with(task, steps, handoff),
+            expected,
+            "{state} · {handoff:?}"
+        );
+    }
+}
+
+/// 两种措辞只差在「动作怎么交」和起手规则的第 2、5 条；任务目标、任务现状、步骤清单是代码按档案算的，
+/// 不随措辞变。
+#[test]
+fn the_two_wordings_differ_only_where_the_handoff_is_explained() {
+    use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
+    for (state, task, steps) in talk_block_cases() {
+        let text = talk_context_block_with(&task, &steps, LeadHandoff::Text);
+        let tool = talk_context_block_with(&task, &steps, LeadHandoff::Tool);
+        let head = |block: &str| block[..block.find("\n【怎么回答】").unwrap()].to_string();
+        assert_eq!(head(&text), head(&tool), "{state}：说明块前半段两种措辞相同");
+        assert!(tool.contains("调用 jishu_action 工具"), "{state}");
+        assert!(!text.contains("jishu_action"), "{state}");
+    }
 }

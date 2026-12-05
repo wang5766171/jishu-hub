@@ -901,6 +901,9 @@ impl AgentManifest for JishuSelfAgent {
             // 声明）。
             | AgentCapabilities::APPROVAL_REQUEST
             | AgentCapabilities::PRE_EXECUTION_INTERCEPTION
+            // v0.10.0 终审 Z-P1-7：主智能体工作目录里的会话带 `jishu_action` 工具（随包扩展
+            // hub-ext.lead-action 只在 pi 运行时里注册）；指挥台按能力位问，不按身份认。
+            | AgentCapabilities::LEAD_ACTION_TOOL
     }
 
     fn is_builtin(&self) -> bool {

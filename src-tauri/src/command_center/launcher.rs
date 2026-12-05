@@ -265,8 +265,10 @@ pub(super) struct Tracked {
     /// 新会话的临时键（真实会话号到手前用它追踪）。
     pub pending_key: Option<String>,
     /// 人在说话的这一轮里，分派者经 `jishu_action` 工具交来的动作（v0.10.0 需求2 装包后，`00` §24.6）：
-    /// 回合结束时随回复一起交给 `finish_lead_reply`；同一轮里交多次以最后一次为准。
-    pub tool_action: Option<super::talk::TalkAction>,
+    /// 按调用先后记，回合结束时逐个交给 `finish_lead_reply` 执行（用户一句话要两件事它就交两次；
+    /// v0.10.0 终审 Z-P1-6：以前只留最后一个，前面的也回了「已交给引擎」却没做）。plan 同一轮里只留最后一个
+    /// （见 [`CommandCenterService::record_lead_tool_action`]）。
+    pub tool_actions: Vec<super::talk::TalkAction>,
 }
 
 /// 一个事件被记进回合追踪后，交给运行态的信号。
@@ -289,7 +291,7 @@ impl Tracked {
             turn: TurnTracker::fresh(now),
             native_id: None,
             pending_key: None,
-            tool_action: None,
+            tool_actions: Vec::new(),
         }
     }
 

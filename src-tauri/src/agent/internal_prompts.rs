@@ -183,6 +183,73 @@ pub const PROMPT_MEMORY_GUIDE_EMPTY_NOTE: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/memory-guide-empty-note.md"),
 };
 
+// ---- 任务指挥台：人和主智能体（分派者）商量时附在用户消息后面的说明块（`<JISHU-TASK-TALK>`）----
+//
+// v0.10.0 终审 Z-P1-8：这些话术原内联在 `command_center/talk.rs` 里、没登记也没台账，本批改了它两次
+// 台账零记录。按话术文件化纪律（DEVELOP_READ §7.5）迁入本目录，内容逐字不变（两种措辞 × 三种任务状态
+// 渲染出来的整块各有一份对照，见 `command_center/tests/fixtures/task-talk/`）。拼装方是
+// `command_center::talk::talk_context_block_with`：任务目标、任务现状、步骤清单是代码按档案算的，
+// 这里只管措辞。动作怎么交有两种措辞（调 jishu_action 工具 / 回复最后写动作块），由接入层的判定选。
+
+/// 说明块的第一句（告诉分派者它现在的身份：只分派、不执行）。无占位符。
+pub const PROMPT_TASK_TALK_OPENING: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-opening",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-opening.md"),
+};
+
+/// 【怎么回答】——动作写在回复最后的措辞（这家智能体的运行时不带 jishu_action 工具，或用户关了
+/// 那个扩展）。无占位符。
+pub const PROMPT_TASK_TALK_HOW_TO_ANSWER: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-how-to-answer",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-how-to-answer.md"),
+};
+
+/// 【怎么回答】——调用 jishu_action 工具交动作的措辞。无占位符。
+pub const PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-how-to-answer-tool",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-how-to-answer-tool.md"),
+};
+
+/// 【现在要做的事】——任务还没有方案、用户刚在会话里发起时的起手规则（只问一次、没说的细节自己定、
+/// 当轮交出方案）。占位符 `{{plan_step}}`（第 2 条，按交动作的措辞二选一）、`{{after_answer_step}}`
+/// （第 5 条，同上）由 `command_center::talk::talk_context_block_with` 填。
+pub const PROMPT_TASK_TALK_START: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-start",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-start.md"),
+};
+
+/// 起手规则第 2 条（定得下来就当轮交出方案）——回复最后写动作块的措辞。无占位符。
+pub const PROMPT_TASK_TALK_PLAN_STEP: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-plan-step-text",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-plan-step-text.md"),
+};
+
+/// 起手规则第 2 条——调用 jishu_action 工具的措辞。无占位符。
+pub const PROMPT_TASK_TALK_PLAN_STEP_TOOL: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-plan-step-tool",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-plan-step-tool.md"),
+};
+
+/// 起手规则第 5 条（人答完不再问第二个）——回复最后写动作块的措辞。无占位符。
+pub const PROMPT_TASK_TALK_ASKED: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-asked-text",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-asked-text.md"),
+};
+
+/// 起手规则第 5 条——调用 jishu_action 工具的措辞。无占位符。
+pub const PROMPT_TASK_TALK_ASKED_TOOL: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-asked-tool",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-asked-tool.md"),
+};
+
 /// 登记在册的全部内部提示词。启动时的版本锚点日志、登记健全性测试、台账
 /// 对账都从这里取——新增话术只改这一处。
 ///
@@ -200,6 +267,15 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_MEMORY_GUIDE_RESEND,
         &PROMPT_SESSION_PINNED_RESEND,
         &PROMPT_MEMORY_GUIDE_EMPTY_NOTE,
+        // 任务指挥台：人和主智能体商量时的说明块（v0.10.0 终审 Z-P1-8 迁入）。
+        &PROMPT_TASK_TALK_OPENING,
+        &PROMPT_TASK_TALK_HOW_TO_ANSWER,
+        &PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL,
+        &PROMPT_TASK_TALK_START,
+        &PROMPT_TASK_TALK_PLAN_STEP,
+        &PROMPT_TASK_TALK_PLAN_STEP_TOOL,
+        &PROMPT_TASK_TALK_ASKED,
+        &PROMPT_TASK_TALK_ASKED_TOOL,
     ]
 }
 
