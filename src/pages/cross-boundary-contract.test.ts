@@ -206,7 +206,10 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
       fields: ["risk", "escalated_reason", "dispatcher_reason"],
     },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["auto_run"] },
-    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id", "position", "batch_no"] },
+    // 终审 Z-P1-4：面板点一步要带上这一步的执行智能体（步骤自己记的，或任务定格的那家）。
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id", "position", "batch_no", "agent_id"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepInfo", ts: "StepInfo", fields: ["executor_agent_id"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "LeadInfo", ts: "LeadInfo", fields: ["executor_agent_id"] },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskDetail", ts: "TaskDetail", fields: ["batches"] },
     { file: commandCenterBatchesRs, fileLabel: "batches.rs", struct: "Batch", ts: "TaskBatch", fields: ["task_id", "no", "instruction", "status", "created_at"] },
     { file: commandCenterCommandsRs, fileLabel: "commands/command_center.rs", struct: "CommandCenterProject", ts: "CommandCenterProject", fields: ["display_name"] },

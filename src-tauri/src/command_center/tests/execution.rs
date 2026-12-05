@@ -1119,6 +1119,39 @@ async fn a_lead_session_is_recognized_as_its_task() {
     assert!(h.svc.lead_task_for_session("someone-else").unwrap().is_none());
 }
 
+/// 侧边任务面板打开某一步要带上执行智能体（v0.10.0 终审 Z-P1-4）：步骤简报带这一步自己的执行者，
+/// 答复里带任务定格的那家——步骤没记执行者（旧步骤）时界面用它。
+#[tokio::test]
+async fn step_briefs_carry_the_executing_agent_and_the_answer_carries_the_task_default() {
+    let h = Harness::new();
+    let (_task, mut step, key) = h.start_single(Tier::FullAuto).await;
+    assert_eq!(step.agent_id, None, "方案里没指定执行者：这一步自己不记");
+    let step_info = h.svc.step_for_session(&key).unwrap().expect("步骤会话");
+    assert_eq!(step_info.executor_agent_id.as_deref(), Some(EXECUTOR), "任务定格的执行智能体");
+    assert_eq!(step_info.steps[0].agent_id, None);
+
+    // 这一步自己记了执行者（和任务定格的不是同一家）：简报带它自己的。
+    step.agent_id = Some("claude-code".into());
+    h.store.update_step(&step).expect("记下步骤的执行者");
+    let briefs = h
+        .svc
+        .step_for_session(&key)
+        .unwrap()
+        .expect("步骤会话")
+        .steps;
+    assert_eq!(briefs[0].agent_id.as_deref(), Some("claude-code"));
+
+    // 主会话里的面板读到的是同一份规则。
+    let dispatcher_key = h.launcher.key_of_send(1).unwrap();
+    let lead_info = h
+        .svc
+        .lead_task_for_session(&dispatcher_key)
+        .unwrap()
+        .expect("主会话认得出");
+    assert_eq!(lead_info.executor_agent_id.as_deref(), Some(EXECUTOR));
+    assert_eq!(lead_info.steps[0].agent_id.as_deref(), Some("claude-code"));
+}
+
 #[tokio::test]
 async fn caretaker_marks_stuck_then_clears_on_progress() {
     let h = Harness::new();

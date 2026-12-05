@@ -189,6 +189,8 @@ describe("任务导航面板内容件", () => {
 
   it("点一步就进它的会话：带会话号的步骤都能点——包括在别的项目里的；没有会话号的不能点", async () => {
     const info = makeStepInfo({
+      // 任务没有定格执行智能体、步骤也没记：进去时不带智能体（按会话区当前的那家）。
+      executor_agent_id: null,
       steps: [
         makeStepInfo().steps[0],
         // 另一个步骤已有执行者会话：从这里可以点开
@@ -221,6 +223,33 @@ describe("任务导航面板内容件", () => {
     off();
   });
 
+  it("PT-F10 点一步带上这一步的执行智能体：步骤自己记了用它；没记的用任务定格的那家（终审 Z-P1-4）", async () => {
+    // 执行者是别家智能体时，不带智能体进去 = 按会话区当前的那家去读，读出来是一段空会话。
+    const info = makeStepInfo({
+      executor_agent_id: "jishu-self",
+      steps: [
+        // 这一步记了自己的执行者：以它为准（哪怕和任务定格的不是同一家）。
+        { ...makeStepInfo().steps[0], session_id: "sess-1", agent_id: "claude-code" },
+        // 旧步骤没记执行者：用任务定格的那家，和看板「进入会话」、方案卡片同一条规则。
+        { ...makeStepInfo().steps[1], status: "running", session_id: "sess-2", agent_id: null },
+      ],
+    });
+    installBackend(invokeMock, { stepForSession: { "sess-step": info } });
+    const seen: StepSessionNavDetail[] = [];
+    const off = onStepSessionNav((detail) => seen.push(detail));
+    render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
+    await screen.findByText("给登录页加验证码");
+
+    const list = screen.getByRole("list");
+    fireEvent.click(within(list).getByRole("button", { name: /步骤 1 · 写验证码组件/ }));
+    fireEvent.click(within(list).getByRole("button", { name: /步骤 2 · 接入登录页/ }));
+    expect(seen).toEqual([
+      { projectPath: "D:\\work\\jishu-hub", sessionId: "sess-1", agentId: "claude-code" },
+      { projectPath: "D:\\work\\jishu-hub", sessionId: "sess-2", agentId: "jishu-self" },
+    ]);
+    off();
+  });
+
   it("PT-F3 主会话里打开：任务名 + 全部步骤，没有「本步骤」；带会话号的行点了进它的会话，看板图标钮带着任务和「看板」", async () => {
     installBackend(invokeMock, {
       ...anotherTaskInTheArchive(),
@@ -245,10 +274,10 @@ describe("任务导航面板内容件", () => {
     expect(screen.queryByText("另一个任务")).toBeNull();
     expect(argsOf(invokeMock, "command_center_list_tasks")).toEqual([]);
 
-    // 点一步：进它的会话。
+    // 点一步：进它的会话，带上任务定格的执行智能体（主会话里的面板同一条规则）。
     const list = screen.getByRole("list");
     fireEvent.click(within(list).getByRole("button", { name: /步骤 1 · 写验证码组件/ }));
-    expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-1", agentId: null }]);
+    expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-1", agentId: "jishu-self" }]);
     expect(within(list).queryByRole("button", { name: /步骤 2/ })).toBeNull();
 
     // 主会话里的面板也有同一个进看板的图标钮（PT-F9 的另一半）。

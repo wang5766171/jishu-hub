@@ -156,7 +156,7 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
 
       <section className="flex flex-col gap-1.5">
         <h4 className="text-[11px] font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
-        <StepList steps={info.steps} activeId={step?.step_id ?? null} />
+        <StepList steps={info.steps} activeId={step?.step_id ?? null} executorAgentId={info.executor_agent_id} />
       </section>
     </div>
   );
@@ -167,7 +167,16 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
  * 任务安排过多个批次时，批次之间有一行「第 N 批」分段（任务批次）。`activeId`：当前所在的步骤
  * （主会话里没有，传 null）。
  */
-function StepList({ steps, activeId }: { steps: StepBrief[]; activeId: string | null }) {
+function StepList({
+  steps,
+  activeId,
+  executorAgentId,
+}: {
+  steps: StepBrief[];
+  activeId: string | null;
+  /** 任务定格的执行智能体：步骤自己没记执行者时用它。 */
+  executorAgentId: string | null;
+}) {
   const { t } = useTranslation();
   const multiBatch = new Set(steps.map((brief) => brief.batch_no)).size > 1;
   return (
@@ -188,8 +197,15 @@ function StepList({ steps, activeId }: { steps: StepBrief[]; activeId: string | 
                 status={brief.status}
                 attention={brief.attention}
                 active={brief.id === activeId}
+                // 带上这一步的执行智能体（v0.10.0 终审 Z-P1-4）：步骤自己没记的用任务定格的那家，和看板
+                // 「进入会话」、方案卡片同一条规则。不带的话按会话区当前的那家去读，别家智能体执行的步骤
+                // 读出来是一段空会话。
                 onOpen={() =>
-                  openStepSession({ projectPath: brief.project_path, sessionId: brief.session_id ?? "", agentId: null })
+                  openStepSession({
+                    projectPath: brief.project_path,
+                    sessionId: brief.session_id ?? "",
+                    agentId: brief.agent_id ?? executorAgentId ?? null,
+                  })
                 }
               />
             ) : (

@@ -123,6 +123,7 @@ impl CommandCenterService {
             attention: step.attention,
             project_path: step.project_path,
             session_id: step.session_id,
+            executor_agent_id: task.executor_agent_id,
             steps: steps.iter().map(StepBrief::from).collect(),
         }))
     }
@@ -157,6 +158,7 @@ impl CommandCenterService {
         Ok(Some(LeadInfo {
             task_id: task.id,
             task_title: task.title,
+            executor_agent_id: task.executor_agent_id,
             steps: steps.iter().map(StepBrief::from).collect(),
         }))
     }
@@ -246,6 +248,7 @@ impl From<&Step> for StepBrief {
             attention: step.attention,
             project_path: step.project_path.clone(),
             session_id: step.session_id.clone(),
+            agent_id: step.agent_id.clone(),
             suspected_stuck: step.suspected_stuck,
         }
     }

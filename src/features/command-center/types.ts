@@ -277,6 +277,8 @@ export interface StepBrief {
   project_path: string;
   /** 这个步骤的执行者会话号（还没解析出来时为 null）：侧边面板据此打开别的步骤。 */
   session_id: string | null;
+  /** 这一步由哪家智能体执行（没有记的旧步骤为 null）：打开它的会话要带上，否则按会话区当前的那家去读、读出来是空的。 */
+  agent_id: string | null;
   suspected_stuck: boolean;
 }
 
@@ -290,6 +292,8 @@ export interface StepInfo {
   attention: Attention;
   project_path: string;
   session_id: string | null;
+  /** 任务定格的执行智能体：步骤自己没记执行者时用它（和看板「进入会话」同一条规则）。 */
+  executor_agent_id: string | null;
   steps: StepBrief[];
 }
 
@@ -300,6 +304,8 @@ export interface StepInfo {
 export interface LeadInfo {
   task_id: string;
   task_title: string;
+  /** 任务定格的执行智能体：步骤自己没记执行者时用它（和看板「进入会话」同一条规则）。 */
+  executor_agent_id: string | null;
   steps: StepBrief[];
 }
 

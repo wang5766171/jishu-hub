@@ -590,6 +590,9 @@ pub struct StepBrief {
     pub project_path: String,
     /// 这个步骤的执行者会话号（还没解析出来时为空）：侧边面板据此打开别的步骤。
     pub session_id: Option<String>,
+    /// 这一步由哪家智能体执行（旧步骤没记 → 空）：侧边面板打开它的会话时要带上，不带会按会话区
+    /// 当前的那家去读（v0.10.0 终审 Z-P1-4）。
+    pub agent_id: Option<String>,
     pub suspected_stuck: bool,
 }
 
@@ -604,6 +607,8 @@ pub struct StepInfo {
     pub attention: Attention,
     pub project_path: String,
     pub session_id: Option<String>,
+    /// 任务定格的执行智能体：步骤自己没记执行者时用它打开会话（和看板「进入会话」同一条规则）。
+    pub executor_agent_id: Option<String>,
     pub steps: Vec<StepBrief>,
 }
 
@@ -613,6 +618,8 @@ pub struct StepInfo {
 pub struct LeadInfo {
     pub task_id: String,
     pub task_title: String,
+    /// 任务定格的执行智能体：步骤自己没记执行者时用它打开会话（和看板「进入会话」同一条规则）。
+    pub executor_agent_id: Option<String>,
     pub steps: Vec<StepBrief>,
 }
 

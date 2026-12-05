@@ -154,6 +154,7 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
   attention: "none",
   project_path: "D:\\work\\jishu-hub",
   session_id: "sess-1",
+  executor_agent_id: "jishu-self",
   steps: [
     {
       id: "task-1-s1",
@@ -165,6 +166,7 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
       project_path: "D:\\work\\jishu-hub",
       // 当前这个步骤的执行者会话
       session_id: "sess-1",
+      agent_id: null,
       suspected_stuck: false,
     },
     {
@@ -177,6 +179,7 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
       project_path: "D:\\work\\jishu-hub",
       // 还没轮到它，执行者会话尚未解析出来
       session_id: null,
+      agent_id: null,
       suspected_stuck: false,
     },
   ],
@@ -187,6 +190,7 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
 export const makeLeadInfo = (overrides: Partial<LeadInfo> = {}): LeadInfo => ({
   task_id: "task-1",
   task_title: "给登录页加验证码",
+  executor_agent_id: "jishu-self",
   steps: makeStepInfo().steps,
   ...overrides,
 });
