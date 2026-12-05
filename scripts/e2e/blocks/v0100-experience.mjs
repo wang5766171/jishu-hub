@@ -695,8 +695,8 @@ export const requirement6Cases = [
     id: "R6-CG3",
     name: "插件中心「核心引擎」页签：随包扩展有开关、Jishu Agent 没有",
     feature: "扩展可关闭",
-    steps: "进插件中心 → 核心引擎页签 → 找四张随包扩展的卡 → 找 Jishu Agent 的卡",
-    expect: "工具审批 / 批量守卫 / 会话上下文 / 插件工具调用 各有开关；没有卸载 / 编辑入口；Jishu Agent 没有开关",
+    steps: "进插件中心 → 核心引擎页签 → 找五张随包扩展的卡 → 找 Jishu Agent 的卡",
+    expect: "工具审批 / 批量守卫 / 会话上下文 / 插件工具调用 / 主智能体交动作 各有开关；没有卸载 / 编辑入口；Jishu Agent 没有开关",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -709,7 +709,8 @@ export const requirement6Cases = [
           .getByText(name, { exact: true })
           .first()
           .locator("xpath=ancestor::*[contains(@class,'rounded-lg')][1]");
-      for (const name of ["工具审批", "批量守卫", "会话上下文", "插件工具调用"]) {
+      // 第五张「主智能体交动作」是 2026-12-05 加的（需求2：主智能体交动作改走工具）；关了它主智能体回到在回复里写动作块。
+      for (const name of ["工具审批", "批量守卫", "会话上下文", "插件工具调用", "主智能体交动作"]) {
         const card = cardOf(name);
         await expect(card, `「${name}」的卡`).toBeVisible({ timeout: 10000 });
         await expect(card.getByRole("switch"), `「${name}」的开关`).toHaveCount(1);

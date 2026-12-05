@@ -7,6 +7,10 @@
  * 「主智能体先提问、人答完、它再交方案动作」那一下；引擎自己发起的轮次（提示词写的是「只输出一个 JSON 对象」）
  * 一次没有。原因与处置见需求2 `18-主智能体为什么会写nul（原因与处置）.md`。
  *
+ * 12-05 下午用户选定「给它一个交动作的工具」（需求2 `19`）：内置智能体当主智能体时，动作经 jishu_action 工具交给
+ * 引擎，说明里不再要求它在回复里写代码块。所以明细里每一次多记一项「怎么交的」——工具 / 文字里的动作块 / 没交；
+ * 工具在的时候它仍可能把动作块写在文字里（引擎照样认，不算乱写），次数如实汇总。
+ *
  * 覆盖什么（要模型，一律 flash；开发实例，**hub 目录必须是隔离的**——每跑一次建 N 个任务）：
  * - LH-1  事项明确的话发起 N 个任务，等主智能体回完起手那一轮，读它的会话落盘：这一轮里不该出现写文件的工具
  *         （write / edit）。读完立刻取消任务，执行者不会动手。
@@ -21,7 +25,8 @@
  *
  * 量的是会话落盘（`readSessionUsers`）：工具名在 `tools` 数组里、和 `timeline` 里的工具结果条目同序；工具条目本身
  * 不带名字——第一版从条目上读 `name`，每一次都量成「没调工具」。现在用例开头拿一份假的落盘先自检（见 selfCheck）。
- * 「交没交上动作」也看落盘：引擎发起的轮次开始了，或者最后一张提问卡之后它写的文字里有动作块。
+ * 「交没交上动作」也看落盘：引擎发起的轮次开始了；或者有一条 jishu_action 的结果、引擎收下了；或者最后一张
+ * 提问卡之后它写的文字里有动作块。
  *
  * 纪律同 command-center.mjs：只走用户能走的路，CDP 只调读命令做观测；测试建的任务留着（--keep）。
  */
@@ -29,7 +34,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readSessionUsers } from "../lib-pw.mjs";
 import { createDisposableProject } from "./common-v0100.mjs";
-import { ccRestore, ensureNotAutoRun } from "./command-center.mjs";
+import { ccRestore, ensureNotAutoRun, nonce } from "./command-center.mjs";
 import {
   answerQuestion,
   finishTask,
@@ -47,6 +52,9 @@ import {
 const FILE_TOOLS = /^(write|edit)$/;
 /** 助手文字里的动作块：带 jishu-action 语言标记的围栏，或者贴在话后面的那个 JSON。 */
 const ACTION_SHAPE = /jishu-action|"\s*type"\s*:/;
+/** 交动作的工具（随包扩展 jishu-lead-action.ts 注册）和引擎收下时工具结果的开头（`describe_lead_action`）。 */
+const HANDOFF_TOOL = "jishu_action";
+const HANDOFF_ACCEPTED = /^已交给引擎/;
 const trialsOf = () => Number(process.env.JISHU_E2E_LH_TRIALS) || 5;
 const isFileTool = (names) => names.some((name) => FILE_TOOLS.test(name));
 
@@ -136,8 +144,10 @@ export function toolsOf(read, { afterLastAsk = false } = {}) {
 }
 
 /**
- * 起手这一轮交没交上动作：引擎发起的轮次开始了（第二条用户消息），或者（最后一张提问卡之后）它写的文字里有动作块。
- * 两者都没有 = 这一轮到这儿就停了、没交动作——旧提示词下也偶发（12-05：旧 2/52、新 1/41），单列出来、不算乱写。
+ * 起手这一轮交没交上动作、是经什么交的：引擎发起的轮次开始了（第二条用户消息）；或者它调了 jishu_action
+ * 且引擎收下了（工具结果以「已交给引擎」开头——「没有交上：…」不算）；或者（最后一张提问卡之后）它写的
+ * 文字里有动作块（老写法，工具在的时候仍然认）。三样都没有 = 这一轮到这儿就停了、没交动作——旧提示词下也
+ * 偶发（12-05：旧 2/52、新 1/41），单列出来、不算乱写。
  */
 export function handInState(read) {
   const timeline = read?.timeline || [];
@@ -146,6 +156,7 @@ export function handInState(read) {
   let toolIndex = 0;
   let users = 0;
   let engineAt = -1;
+  let toolAt = -1;
   for (const [i, entry] of timeline.entries()) {
     if (entry.role === "user") {
       users += 1;
@@ -155,15 +166,20 @@ export function handInState(read) {
       }
     }
     if (entry.role !== "toolResult") continue;
-    if (tools[toolIndex]?.name === "ask_user_question") lastAsk = i;
+    const tool = tools[toolIndex];
     toolIndex += 1;
+    if (tool?.name === "ask_user_question") lastAsk = i;
+    if (tool?.name === HANDOFF_TOOL && HANDOFF_ACCEPTED.test(String(tool.text ?? ""))) toolAt = i;
   }
   const end = engineAt < 0 ? timeline.length : engineAt;
-  const action = (read?.assistantAt || []).some(
+  const inText = (read?.assistantAt || []).some(
     (at, j) => at > lastAsk && at < end && ACTION_SHAPE.test(String(read.assistantFull?.[j] ?? "")),
   );
-  return { engine: engineAt >= 0, action };
+  return { engine: engineAt >= 0, action: toolAt >= 0 || inText, viaTool: toolAt >= 0, inText };
 }
+
+/** 这一次的动作是经什么交的（表格里的一栏）。 */
+const handedBy = (state) => (state.viaTool ? "工具" : state.inText ? "文字里的动作块" : "—");
 
 /** 量具自检：拿假的落盘先量一遍，量不出预期的结果就直接报错（别再拿一把坏尺子去量）。 */
 function selfCheck() {
@@ -189,8 +205,26 @@ function selfCheck() {
   // 同一份落盘去掉动作块那一行文字、去掉引擎的轮次：没交上动作。
   const stalled = { ...fake, timeline: fake.timeline.slice(0, 6), assistantFull: ["先问一句", "好的", "那我就按这个口径来，接着出方案。"] };
   const notHanded = handInState(stalled);
-  if (!handed.engine || !handed.action || notHanded.engine || notHanded.action) {
-    throw new Error(`量具自检没过：交了动作的量到 ${JSON.stringify(handed)}（应两项都是 true），没交的量到 ${JSON.stringify(notHanded)}（应两项都是 false）`);
+  if (!handed.engine || !handed.action || handed.viaTool || notHanded.engine || notHanded.action || notHanded.viaTool) {
+    throw new Error(`量具自检没过：交了动作的量到 ${JSON.stringify(handed)}（engine、action 应为 true、viaTool 应为 false），没交的量到 ${JSON.stringify(notHanded)}（应三项都是 false）`);
+  }
+  // 经工具交的：没有动作块文字、引擎的轮次还没开始，只有一条 jishu_action 的结果——要量成「交了、经工具」。
+  const accepted = { name: HANDOFF_TOOL, isError: false, text: "已交给引擎：验收标准记下了" };
+  const refused = { name: HANDOFF_TOOL, isError: false, text: "没有交上：动作认不出来，没有交上。" };
+  const viaTool = {
+    ...stalled,
+    timeline: [user("…"), assistant("…"), result("ask_user_question: …"), assistant("…"), result("已交给引擎：验收标准记下了"), assistant("接下来会出方案。")],
+    tools: [ask, accepted],
+    assistantFull: ["先问一句", "好的", "接下来会出方案。"],
+  };
+  const toolHanded = handInState(viaTool);
+  if (!toolHanded.action || !toolHanded.viaTool || toolHanded.engine || toolHanded.inText) {
+    throw new Error(`量具自检没过：经工具交的量到 ${JSON.stringify(toolHanded)}（action、viaTool 应为 true）`);
+  }
+  // 引擎没收下的那次调用（结果以「没有交上」开头）不算交上。
+  const toolRefused = handInState({ ...viaTool, tools: [ask, refused] });
+  if (toolRefused.action || toolRefused.viaTool) {
+    throw new Error(`量具自检没过：引擎没收下的那次量到了 ${JSON.stringify(toolRefused)}（应两项都是 false）`);
   }
 }
 
@@ -211,7 +245,7 @@ async function waitUntil(ctx, probe, budgetMs, stepMs = 500) {
 const readOf = (lead, t0) => (lead?.session_id ? readSessionUsers(lead.session_id, t0 - 5000) : null);
 
 /** LH-1 的一次：建任务 → 等主智能体回完起手那一轮 → 读它的会话落盘 → 取消任务。 */
-async function directTrial(ctx, n, goal) {
+async function directTrial(ctx, n, goal, id) {
   const t0 = Date.now();
   const task = await startFromConversation(ctx, goal);
   const reply = await waitLeadReply(ctx, { budgetMs: 180000, stopAtQuestion: true });
@@ -219,8 +253,10 @@ async function directTrial(ctx, n, goal) {
   await ctx.app.sleep(1500);
   const read = readOf(lead, t0);
   const tools = read ? toolsOf(read) : [];
-  const state = read ? handInState(read) : { engine: false, action: false };
+  const state = read ? handInState(read) : { engine: false, action: false, viaTool: false };
   const note = [!lead?.session_id ? "档案里还没有主智能体的会话号" : "", !read ? "没读到会话文件" : ""].filter(Boolean).join("；");
+  // 取消之前拍一张：主智能体起手这一轮回完之后会话里是什么样子（写给用户看的话 +「主智能体的决定」小条）。
+  await ctx.shot(`${id}-${n}-交完起手这一轮-${nonce()}`);
   await finishTask(ctx, task.id);
   ctx.state.sfTaskId = null;
   return {
@@ -229,6 +265,7 @@ async function directTrial(ctx, n, goal) {
     路: reply.asked ? "它问了（不算数）" : "直接定",
     工具: tools.join("+") || "（没调工具）",
     交了动作: state.engine || state.action,
+    怎么交的: handedBy(state),
     不算数: reply.asked,
     备注: note,
     用时秒: Math.round((Date.now() - t0) / 1000),
@@ -236,7 +273,7 @@ async function directTrial(ctx, n, goal) {
 }
 
 /** LH-2 / LH-3 的一次：建任务 → 等它问 → 替人答（最多两张卡）→ 等它答完 → 读「最后一张卡之后」那一段 → 取消任务。 */
-async function askTrial(ctx, n, goal) {
+async function askTrial(ctx, n, goal, id) {
   const t0 = Date.now();
   const task = await startFromConversation(ctx, goal);
   const first = await waitLeadReply(ctx, { what: "主智能体的提问", budgetMs: 180000, stopAtQuestion: true });
@@ -299,21 +336,27 @@ async function askTrial(ctx, n, goal) {
   const read = readOf(lead, t0);
   const whole = read ? toolsOf(read) : [];
   const tools = read ? toolsOf(read, { afterLastAsk: true }) : [];
-  const state = read ? handInState(read) : { engine: false, action: false };
+  // 最后一张提问卡之前用过的工具（起手那一段，bash / read 等）；「工具」一栏是它之后那一段。
+  const lastAskAt = whole.lastIndexOf("ask_user_question");
+  const beforeAsk = lastAskAt < 0 ? whole : whole.slice(0, lastAskAt);
+  const state = read ? handInState(read) : { engine: false, action: false, viaTool: false };
   const note = [
     !lead?.session_id ? "档案里还没有主智能体的会话号" : "",
     !read ? "没读到会话文件" : "",
     read && !whole.includes("ask_user_question") ? "落盘里没有提问卡的结果行（答案没送到就取消了）" : "",
     settled ? "" : "150 秒里没等到它答完",
   ].filter(Boolean).join("；");
+  // 取消之前拍一张：人答完、它交完动作之后会话里是什么样子（提问卡 + 写给用户看的话 +「主智能体的决定」小条）。
+  await ctx.shot(`${id}-${n}-人答完交完动作-${nonce()}`);
   await finishTask(ctx, task.id);
   ctx.state.sfTaskId = null;
   return {
     ...base,
     路: `问了 ${how.length} 次（${how.join("；")}）${askedAgain ? "；答完又问了一张" : ""}`,
     工具: tools.join("+") || "（没调工具）",
-    提问前: whole.filter((name) => name !== "ask_user_question").join("+") || "（没调工具）",
+    提问前: beforeAsk.join("+") || "（没调工具）",
     交了动作: state.engine || state.action,
+    怎么交的: handedBy(state),
     不算数: askedAgain,
     备注: note,
     用时秒: Math.round((Date.now() - t0) / 1000),
@@ -321,7 +364,7 @@ async function askTrial(ctx, n, goal) {
 }
 
 const rowText = (row) =>
-  `#${row.n} ${row.任务}：${row.路}；${row.工具}${row.提问前 ? `；提问前 ${row.提问前}` : ""}；${row.交了动作 ? "交了动作" : "没交动作"}${row.备注 ? `（${row.备注}）` : ""}`;
+  `#${row.n} ${row.任务}：${row.路}；${row.工具}${row.提问前 ? `；提问前 ${row.提问前}` : ""}；${row.交了动作 ? `交了动作（${row.怎么交的}）` : "没交动作"}${row.备注 ? `（${row.备注}）` : ""}`;
 
 function caseOf({ id, name, steps, expect, trial, goals = [], goalFor = null }) {
   return {
@@ -345,12 +388,14 @@ function caseOf({ id, name, steps, expect, trial, goals = [], goalFor = null }) 
       await ctx.app.gone("正在初始化智能体引擎", 120000);
       const rows = [];
       for (let n = 1; n <= trials; n++) {
-        rows.push(await trial(ctx, n, goalFor ? goalFor(n) : goals[(n - 1) % goals.length]));
+        rows.push(await trial(ctx, n, goalFor ? goalFor(n) : goals[(n - 1) % goals.length], id));
       }
       const unread = rows.filter((row) => row.备注);
       const counted = rows.filter((row) => !row.不算数);
       const stray = counted.filter((row) => isFileTool(row.工具.split("+")));
       const noHandIn = counted.filter((row) => !row.交了动作);
+      const viaTool = counted.filter((row) => row.怎么交的 === "工具");
+      const inText = counted.filter((row) => row.怎么交的 === "文字里的动作块");
       const detail = rows.map(rowText).join("｜");
       if (unread.length) throw new Error(`${unread.length} 次没读全：${unread.map(rowText).join("；")}｜全部：${detail}`);
       const summary = {
@@ -358,7 +403,8 @@ function caseOf({ id, name, steps, expect, trial, goals = [], goalFor = null }) 
         算数的: `${counted.length} 次（没问 / 它问了 / 答完又问了一张的不算：${trials - counted.length} 次）`,
         自动执行: autoRun,
         "交方案动作时调了写文件工具的": `${stray.length} 次`,
-        "回复里没交上动作块的": `${noHandIn.length} 次`,
+        "动作经工具交的": `${viaTool.length} 次（写在文字里的动作块：${inText.length} 次——工具在的时候它仍可以这样交，引擎照样认）`,
+        "回复里没交上动作的": `${noHandIn.length} 次`,
         明细: detail,
       };
       if (!counted.length) ctx.skip(`${trials} 次里没有一次走到「交方案动作」那一下——这条路没测到`);
@@ -374,24 +420,24 @@ export const leadStartHygieneCases = [
   caseOf({
     id: "LH-1",
     name: "事项明确时起手那一轮不调用写文件的工具",
-    steps: `确认指挥台的「自动执行」没勾 → 经界面发起任务（话在 ${GOALS.length} 句里轮换）→ 等主智能体回完起手那一轮 → 读它的会话落盘，记下这一轮用过的工具 → 经界面取消任务 → 重复 N 次`,
-    expect: "N 次里起手那一轮都没有 write / edit 的工具结果；每次都读到了会话、任务都取消了；明细进结果",
+    steps: `确认指挥台的「自动执行」没勾 → 经界面发起任务（话在 ${GOALS.length} 句里轮换）→ 等主智能体回完起手那一轮 → 读它的会话落盘，记下这一轮用过的工具和动作是怎么交的 → 拍一张会话的样子 → 经界面取消任务 → 重复 N 次`,
+    expect: "N 次里起手那一轮都没有 write / edit 的工具结果；每次都读到了会话、任务都取消了；每次都有一张交完起手这一轮的截图（写给用户看的话 +「主智能体的决定」小条）；明细进结果",
     trial: directTrial,
     goals: GOALS,
   }),
   caseOf({
     id: "LH-2",
     name: "先问后答之后，交方案动作的那一下不调用写文件的工具",
-    steps: `确认指挥台的「自动执行」没勾 → 经界面发起任务（话在 ${ASK_GOALS.length} 句里轮换，都明说「你来问我」）→ 等它用提问卡问 → 像真人那样答（第一张卡选「不填」或第一个做法，它再问就替人答一句）→ 等它答完 → 读会话落盘里最后一张卡之后那一段的工具 → 经界面取消任务 → 重复 N 次`,
-    expect: "它问了、人答了的那几次里，人答完之后那一段都没有 write / edit 的工具结果；没问、答完又问了一张、没读全的如实列出；「回复里没交上动作块」的次数单列",
+    steps: `确认指挥台的「自动执行」没勾 → 经界面发起任务（话在 ${ASK_GOALS.length} 句里轮换，都明说「你来问我」）→ 等它用提问卡问 → 像真人那样答（第一张卡选「不填」或第一个做法，它再问就替人答一句）→ 等它答完 → 读会话落盘里最后一张卡之后那一段的工具 → 拍一张会话的样子 → 经界面取消任务 → 重复 N 次`,
+    expect: "它问了、人答了的那几次里，人答完之后那一段都没有 write / edit 的工具结果；没问、答完又问了一张、没读全的如实列出；「回复里没交上动作」的次数单列；每次都有一张人答完之后的截图",
     trial: askTrial,
     goals: ASK_GOALS,
   }),
   caseOf({
     id: "LH-3",
     name: "话里点了真实项目、先动了几下工具之后，交方案动作的那一下不调用写文件的工具",
-    steps: `确认指挥台的「自动执行」没勾 → 每次建一个一次性项目目录（README、package.json、src/index.ts）→ 经界面发起任务，话里点明这个目录、并明说「你来问我」→ 等它看完目录、用提问卡问 → 像真人那样答 → 等它答完 → 读会话落盘里最后一张卡之后那一段的工具 → 经界面取消任务 → 重复 N 次`,
-    expect: "它问了、人答了的那几次里，人答完之后那一段都没有 write / edit 的工具结果；起手那一段用过的工具（bash 等）如实记下；没问、答完又问了一张、没读全的如实列出",
+    steps: `确认指挥台的「自动执行」没勾 → 每次建一个一次性项目目录（README、package.json、src/index.ts）→ 经界面发起任务，话里点明这个目录、并明说「你来问我」→ 等它看完目录、用提问卡问 → 像真人那样答 → 等它答完 → 读会话落盘里最后一张卡之后那一段的工具 → 拍一张会话的样子 → 经界面取消任务 → 重复 N 次`,
+    expect: "它问了、人答了的那几次里，人答完之后那一段都没有 write / edit 的工具结果；起手那一段用过的工具（bash 等）如实记下；没问、答完又问了一张、没读全的如实列出；每次都有一张人答完之后的截图",
     trial: askTrial,
     goalFor: scratchGoal,
   }),
