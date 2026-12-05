@@ -1179,12 +1179,12 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-13",
-    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条；进任务默认在会话，切换后右栏随之换；换一个任务回到会话；会话工作区的标题栏照旧",
-    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第七轮反馈第 1 条「进入任务控制台，默认改为进入会话tab」）",
+    name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条；进指挥台默认在会话，切换后右栏随之换；看板上换一个任务停在看板；会话工作区的标题栏照旧",
+    feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第七轮反馈第 1 条「进入任务控制台，默认改为进入会话tab」+ 装包后第九轮反馈「我在看板，点击任务列表，就进入看板，现在在看板点击列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）",
     steps: "进指挥台点一个任务 → 读任务条 → 看右栏是会话 → 点「看板」→ 看右栏 → 换一个任务 → 看模式 → 回会话工作区看标题栏",
-    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；进入任务默认在会话：右栏是常规会话页（主智能体的会话，有输入框）不是看板；点「看板」后右栏是看板；换一个任务后回到会话；会话工作区的标题栏没有任务条",
+    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；进入任务默认在会话：右栏是常规会话页（主智能体的会话，有输入框）不是看板；点「看板」后右栏是看板；看板上换一个任务后还在看板（第九轮反馈起；原判「回到会话」作废）；会话工作区的标题栏没有任务条",
     needs: "none",
-    // 判别线：进任务停在看板 / 任务条上多一项 / 看板切不过去 / 换任务后还停在看板 —— 会红（档案里不足两个任务时如实跳过）
+    // 判别线：进任务停在看板 / 任务条上多一项 / 看板切不过去 / 看板上换任务跳回了会话 —— 会红（档案里不足两个任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
@@ -1213,15 +1213,15 @@ export const commandCenterFeedbackCases = [
       await ctx.shot("FB13-进入任务默认会话");
       await bar.getByRole("tab", { name: "看板" }).click();
       await expect(ccPage(ctx).locator('[data-task-view="board"]')).toBeVisible({ timeout: 8000 });
-      // 换一个任务：回到会话。
+      // 换一个任务：还在看板上，看板换成它（装包后第九轮反馈：点任务不动页签）。
       await taskRow(ctx, tasks[1].id).click();
-      await expect(ccPage(ctx).locator(`main [data-task-id="${tasks[1].id}"][data-task-view="chat"]`)).toBeVisible({ timeout: 10000 });
-      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("换任务后还停在看板——应回到会话");
-      await ctx.shot("FB13-换任务回到会话");
+      await expect(ccPage(ctx).locator(`main [data-task-id="${tasks[1].id}"][data-task-view="board"]`)).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("在看板上换任务跳回了会话——应停在看板");
+      await ctx.shot("FB13-看板上换任务停在看板");
       await settleWorkspace(ctx);
       await expect(page.locator("[data-task-bar]")).toHaveCount(0, { timeout: 10000 });
       return {
-        任务条: { 任务名: title, 两项: names, 进入任务: "会话", 点看板后: "看板", 换任务后: "回到会话" },
+        任务条: { 任务名: title, 两项: names, 进入任务: "会话", 点看板后: "看板", 看板上换任务后: "还在看板" },
         回会话工作区后任务条: "没有了",
       };
     },
@@ -1289,12 +1289,12 @@ export const commandCenterFeedbackCases = [
   },
   {
     id: "FB-15",
-    name: "进入任务默认在会话；看板上有「产物」区块（没有文件时一句空态）",
-    feature: "任务条 / 看板（装包后第七轮反馈第 1 条「默认改为进入会话tab」+ 第二轮「产物合并进看板tab」）",
-    steps: "进指挥台点一个有步骤的任务 → 看右栏是会话 → 任务条上没有「产物」→ 点「看板」→ 看板上「产物」区块有「N 个文件」→ 切到会话再换一个任务 → 回到会话",
-    expect: "一进来是会话；任务条只有看板 / 会话；看板上产物区块写着「N 个文件」，没有文件时是一句空态（没有步骤的任务不画产物区块，不算）；换任务后回到会话",
+    name: "进入任务默认在会话；看板上有「产物」区块（没有文件时一句空态）；看板上换任务停在看板",
+    feature: "任务条 / 看板（装包后第七轮反馈第 1 条「默认改为进入会话tab」+ 第二轮「产物合并进看板tab」+ 第九轮「我在看板，点击任务列表，就进入看板」）",
+    steps: "进指挥台点一个有步骤的任务 → 看右栏是会话 → 任务条上没有「产物」→ 点「看板」→ 看板上「产物」区块有「N 个文件」→ 换一个任务 → 还在看板",
+    expect: "一进来是会话；任务条只有看板 / 会话；看板上产物区块写着「N 个文件」，没有文件时是一句空态（没有步骤的任务不画产物区块，不算）；看板上换任务后还在看板（第九轮反馈起；原判「回到会话」作废）",
     needs: "none",
-    // 判别线：进来不是会话 / 任务条上还有「产物」/ 看板上没有产物区块 / 区块里不写「N 个文件」/ 没有文件却不是空态 / 换任务后停在看板
+    // 判别线：进来不是会话 / 任务条上还有「产物」/ 看板上没有产物区块 / 区块里不写「N 个文件」/ 没有文件却不是空态 / 看板上换任务跳回了会话
     // —— 会红（档案里没有带步骤的任务、或不足两个任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
@@ -1335,11 +1335,11 @@ export const commandCenterFeedbackCases = [
       if (files === 0 && empty !== 1 && unreadable === 0) throw new Error("没有文件却不是空态（也没有「读不到会话」的说明）");
       if (files > 0 && empty !== 0) throw new Error("有文件却显示了空态");
       await ctx.shot(files > 0 ? "FB15-看板上的产物" : "FB15-产物空态");
-      // 换一个任务（刚才在看板上）：回到会话。
+      // 换一个任务（刚才在看板上）：还在看板（装包后第九轮反馈：点任务不动页签）。
       await taskRow(ctx, other.id).click();
-      await expect(ccPage(ctx).locator(`main [data-task-id="${other.id}"][data-task-view="chat"]`)).toBeVisible({ timeout: 10000 });
-      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("换任务后还停在看板——应回到会话");
-      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "会话", 任务: withSteps.id.slice(0, 8), 第一个任务的产物: count, 空态: empty === 1, 换任务后: "回到会话" };
+      await expect(ccPage(ctx).locator(`main [data-task-id="${other.id}"][data-task-view="board"]`)).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("在看板上换任务跳回了会话——应停在看板");
+      return { 任务条两项: (await bar.getByRole("tab").allTextContents()).map((s) => s.trim()), 进入任务: "会话", 任务: withSteps.id.slice(0, 8), 第一个任务的产物: count, 空态: empty === 1, 看板上换任务后: "还在看板" };
     },
   },
   {

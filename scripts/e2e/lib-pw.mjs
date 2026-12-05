@@ -435,6 +435,9 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     const rows = sidebar().getByRole("button", {
       name: title ? new RegExp("^" + escapeRegExp(title) + "\\s") : new RegExp(escapeRegExp(keyword)),
     });
+    // 刚切项目 / 刚进页面时侧栏清单可能还没画出来（读命令已经有数据、界面还是 0 条）：先等一等再数，
+    // 不然会把「还没画」当成「没有这个会话」。
+    await rows.first().waitFor({ state: "attached", timeout }).catch(() => {});
     const n = await rows.count();
     if (!n) throw new Error(`侧栏未找到会话「${key}」`);
     if (title && n > 1) throw new Error(`侧栏有 ${n} 个以「${title}」开头的会话行——请用更精确的标题`);

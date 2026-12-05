@@ -1555,13 +1555,13 @@ export const commandCenterCases = [
   },
   {
     id: "CC-11",
-    name: "普通会话里打开任务面板：显示空态并停留",
+    name: "普通会话里打开任务面板：显示空态并停留，不列任务",
     feature: "任务面板（右上角悬浮窗）的空态",
-    steps: "进一个不属于任务步骤的普通会话 → 点右上角能力中心 → 点「任务」→ 连续 2 秒看面板在不在、写的是什么",
-    expect: "面板出现后一直在，写「这个会话不是任务的步骤」、说明、「打开指挥台」和带步骤会话的任务；不一闪而逝（用户原话：「非任务会话，打开会一闪而逝，应该是有一个空态的展示」）",
+    steps: "进一个不属于任务的普通会话 → 点右上角能力中心 → 点「任务」→ 连续 2 秒看面板在不在、写的是什么",
+    expect: "面板出现后一直在，写「这个会话不是任务的步骤」、说明、「打开指挥台」；不列任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」）；不一闪而逝（用户原话：「非任务会话，打开会一闪而逝，应该是有一个空态的展示」）",
     needs: "none",
     timeoutMs: 120000,
-    // 判别线：面板点开后 2 秒内消失 / 没有空态文案 / 把面板收起 —— 会红（当前项目没有普通会话时如实跳过）
+    // 判别线：面板点开后 2 秒内消失 / 没有空态文案 / 把面板收起 / 空态里列了任务 —— 会红（当前项目没有普通会话时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       const panel = page.locator('[data-panel-id="session.command-center-step"]');
@@ -1605,19 +1605,21 @@ export const commandCenterCases = [
       await ctx.shot("CC11-普通会话空态");
       await expect(panel).toBeVisible();
       if (log.some((e) => e.ev === "removed")) throw new Error(`面板点开后又消失了（一闪而逝）：${JSON.stringify(log)}`);
-      const listed = await panel.locator('[data-panel-other-tasks] details').evaluateAll((els) => els.map((e) => e.getAttribute("data-task-nav")));
-      return { 会话: ordinary.id.slice(0, 8), 打开方式: alreadyOpen ? "切到普通会话时面板已开着、停在空态" : "从能力中心点开", 面板: "出现后一直在", 出现于毫秒: log.find((e) => e.ev === "added")?.at ?? null, 带步骤会话的任务数: listed.length };
+      // 只显示当前任务（装包后第九轮反馈）：普通会话的空态里不列任何任务。
+      const listed = await panel.locator("[data-panel-other-tasks], [data-panel-step-list], [data-task-nav]").count();
+      if (listed !== 0) throw new Error(`普通会话的空态里还列着任务（${listed} 处）——只应显示当前任务`);
+      return { 会话: ordinary.id.slice(0, 8), 打开方式: alreadyOpen ? "切到普通会话时面板已开着、停在空态" : "从能力中心点开", 面板: "出现后一直在", 出现于毫秒: log.find((e) => e.ev === "added")?.at ?? null, 任务清单: 0 };
     },
   },
   {
     id: "CC-12",
-    name: "任务面板里直接切换步骤会话（跨项目 / 跨任务）",
+    name: "任务面板里切到同一任务的另一步（跨项目）；面板里只有当前任务",
     feature: "任务面板的导航",
-    steps: "从指挥台进一个任务步骤的会话 → 在面板里点同一任务里在别的项目的另一步 → 看项目和会话是否切过去 → 展开「其他任务」点另一个任务的一步 → 再看",
-    expect: "带会话号的步骤都能点进去，跨项目、跨任务都直接切到那一步的会话，面板随之显示新任务（用户原话：「应该支持直接切换到不同任务的会话，而不是只显示出列表」）",
+    steps: "从指挥台进一个任务步骤的会话 → 在面板里点同一任务里在别的项目的另一步 → 看项目和会话是否切过去 → 看面板里有没有别的任务",
+    expect: "带会话号的步骤都能点进去，跨项目直接切到那一步的会话，面板随之显示这一步；面板里只有当前任务、没有别的任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」；原「其他任务」那一半作废）",
     needs: "none",
     timeoutMs: 180000,
-    // 判别线：点了步骤会话没切 / 切了项目没跟着切 / 「其他任务」里点不进去 —— 会红（前提不够的那一半如实标「未核对」）
+    // 判别线：点了步骤会话没切 / 切了项目没跟着切 / 面板里出现了别的任务 —— 会红（前提不够的那一半如实标「未核对」）
     run: async (ctx) => {
       const { page } = ctx;
       const panel = page.locator('[data-panel-id="session.command-center-step"]');
@@ -1629,7 +1631,7 @@ export const commandCenterCases = [
         if (steps.length > 0) withSessions.push({ task, steps });
       }
       if (!withSessions.length) ctx.skip("档案里没有带会话的步骤：没有可切换的步骤会话");
-      const [first, second] = withSessions;
+      const [first] = withSessions;
       await selectTask(ctx, first.task.id);
       await stepCard(ctx, first.steps[0].id).getByRole("button", { name: /^(进入会话|Open session)$/ }).click();
       await expect(panel).toBeVisible({ timeout: 20000 });
@@ -1644,24 +1646,161 @@ export const commandCenterCases = [
         crossProject = `切到了另一步的会话（${other.session_id.slice(0, 6)}）`;
       }
       await ctx.shot("CC12-面板");
-      // 跨任务：「其他任务」里点另一个任务的一步。
-      let crossTask = "只有一个任务带步骤会话：跨任务那一半未核对";
-      if (second) {
-        const entry = panel.locator(`[data-panel-other-tasks] details[data-task-nav="${second.task.id}"]`);
-        await expect(entry).toBeVisible({ timeout: 10000 });
-        await entry.locator("summary").click();
-        await ctx.shot("CC12-展开其他任务");
-        await entry.locator("li button").first().click();
-        await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(second.steps[0].session_id.slice(0, 8));
-        await expect(panel).toContainText(second.task.title.slice(0, 8));
-        crossTask = `切到了「${second.task.title.slice(0, 12)}」的步骤会话`;
-      } else ctx.warn(crossTask);
-      return { 起点: first.task.title.slice(0, 12), 跨项目: crossProject, 跨任务: crossTask };
+      // 只显示当前任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」）：
+      // 别的任务（带步骤会话的也一样）不在面板里。标题前 8 个字和当前任务一样的不拿来对照（分不清是谁的）。
+      const shown = (await panel.innerText()) || "";
+      const others = withSessions.slice(1).filter(({ task }) => task.title.slice(0, 8) !== first.task.title.slice(0, 8));
+      if (others.length) {
+        for (const { task } of others) {
+          if (shown.includes(task.title.slice(0, 8))) throw new Error(`任务面板里出现了别的任务「${task.title.slice(0, 16)}」——只应显示当前任务`);
+        }
+      }
+      if ((await panel.locator("[data-panel-other-tasks]").count()) !== 0) throw new Error("任务面板里还有「其他任务」这一块");
+      const othersNote = others.length ? `面板里没有别的任务（对照 ${others.length} 个）` : "没有标题不同的别的任务可对照";
+      if (!others.length) ctx.warn(othersNote);
+      return { 起点: first.task.title.slice(0, 12), 跨项目: crossProject, 别的任务: othersNote };
+    },
+  },
+  {
+    id: "CC-13",
+    name: "主会话里打开「任务」面板：任务名 + 全部步骤，没有「本步骤」",
+    feature: "任务面板 × 主会话（装包后第九轮反馈）",
+    steps: "进指挥台 → 点一个带步骤会话的任务（落在会话页签，就是主会话）→ 能力中心点「任务」→ 看面板 → 点一个带会话号的步骤",
+    expect: "面板写这个任务的任务名和全部步骤、没有「本步骤」、没有别的任务；点一步进了那一步的会话，面板随之显示「本步骤」（用户：「主会话和步骤会话均能识别到当前任务情况」）",
+    needs: "none",
+    timeoutMs: 180000,
+    // 判别线：主会话里面板是空态 / 有「本步骤」/ 点一步没切会话 —— 会红（档案里没有既有主会话、又有带会话号步骤的任务时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      const panel = page.locator('[data-panel-id="session.command-center-step"]');
+      let picked = null;
+      for (const task of await listTasks(ctx)) {
+        const detail = await getTask(ctx, task.id);
+        if (!detail.task.dispatcher_session_id) continue;
+        const step = (detail.steps || []).find((s) => s.session_id);
+        if (step) {
+          picked = { task, detail, step };
+          break;
+        }
+      }
+      if (!picked) ctx.skip("档案里没有既有主会话、又有带会话号步骤的任务");
+      await openCommand(ctx);
+      // 像真人那样直接点左栏的一行：进来默认在「会话」页签，就是主会话。
+      await taskRow(ctx, picked.task.id).click();
+      await expect(chatView(ctx, picked.task.id)).toBeVisible({ timeout: 20000 });
+      await expect(ccPage(ctx).locator("[data-lead-conversation]")).toBeVisible({ timeout: 30000 });
+      // 校验落点：会话头就是这条主会话。
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 30000 }).toBe(picked.detail.task.dispatcher_session_id.slice(0, 8));
+      if (!(await panel.count())) {
+        await page.locator('button[aria-label="能力中心"]').first().click();
+        await page.locator(".w-60 button[title='任务']").first().click();
+      }
+      await expect(panel).toBeVisible({ timeout: 10000 });
+      await expect(panel.locator('[data-panel-role="lead"]')).toHaveCount(1);
+      await expect(panel).toContainText(picked.task.title.slice(0, 8));
+      await expect(panel.getByText(/^(本步骤|This step)$/)).toHaveCount(0);
+      await expect(panel.locator("[data-panel-step-list] li")).toHaveCount(picked.detail.steps.length);
+      await expect(panel.locator("[data-panel-other-tasks]")).toHaveCount(0);
+      await ctx.shot("CC13-主会话面板");
+      // 点第一个带会话号的步骤：进它的会话，面板换成步骤会话的样子。
+      await panel.locator("[data-panel-step-list] button").first().click();
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(picked.step.session_id.slice(0, 8));
+      await expect(panel.locator('[data-panel-role="step"]')).toHaveCount(1);
+      await expect(panel.getByText(/^(本步骤|This step)$/)).toHaveCount(1);
+      await ctx.shot("CC13-点一步进了步骤会话");
+      return { 任务: picked.task.title.slice(0, 12), 步骤数: picked.detail.steps.length, 点的步骤: picked.step.title.slice(0, 16) };
+    },
+  },
+  {
+    id: "CC-14",
+    name: "方案卡片点一步进它的会话",
+    feature: "方案卡片（装包后第九轮反馈）",
+    steps: "进一个带方案卡片记录（方案卡片功能上线之后落的方案）、且已有步骤会话的任务（落在会话页签）→ 会话里找到方案卡片 → 点一个带会话号的步骤",
+    expect: "带会话号的步骤点得进去：会话切到那一步（会话头的短号对上）；还没有会话号的步骤不是按钮（用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）",
+    needs: "none",
+    timeoutMs: 180000,
+    // 判别线：带会话号的步骤不是按钮 / 点了没切会话 / 没会话号的步骤是按钮 —— 会红（档案里没有这样的任务时如实跳过）
+    run: async (ctx) => {
+      const { page } = ctx;
+      // 候选：方案卡片功能上线之后落过方案（`plan_adopted` 带着那一笔记录、是最新一版）、且已有步骤会话的任务，
+      // 新的在前。更早的任务没有卡片（主会话是空的），不当候选。
+      const candidates = [];
+      for (const task of await listTasks(ctx)) {
+        const detail = await getTask(ctx, task.id);
+        const hasCard = (detail.events || []).some((e) => e.kind === "plan_adopted" && e.data?.latest === true);
+        if (hasCard && detail.steps.some((s) => s.session_id)) candidates.push({ task, detail });
+      }
+      if (!candidates.length) ctx.skip("档案里没有带方案卡片、且已有步骤会话的任务");
+      candidates.sort((a, b) => (b.task.updated_at ?? 0) - (a.task.updated_at ?? 0));
+      await openCommand(ctx);
+      // 挨个打开看卡片画没画出来（最多 4 个）。
+      let picked = null;
+      let tried = 0;
+      for (const candidate of candidates.slice(0, 4)) {
+        tried += 1;
+        await taskRow(ctx, candidate.task.id).click();
+        await expect(ccPage(ctx).locator("[data-lead-conversation], [data-lead-no-session]")).toBeVisible({ timeout: 30000 });
+        const found = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+        const ok = await found.first().waitFor({ state: "attached", timeout: 8000 }).then(() => true).catch(() => false);
+        if (ok) {
+          picked = candidate;
+          break;
+        }
+      }
+      if (!picked) ctx.skip(`挨个打开了 ${tried} 个带方案卡片记录的任务，主会话里都没有画出卡片`);
+      const card = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      await expect(card).toHaveCount(1);
+      // 卡片上可点的 = 档案里带会话号的步骤；没有会话号的步骤照旧只是一块文字。
+      const linked = await card.locator("[data-plan-card-step-link]").evaluateAll((els) => els.map((el) => el.getAttribute("data-plan-card-step")));
+      const wantLinked = picked.detail.steps.filter((s) => s.session_id).map((s) => s.id);
+      if (JSON.stringify([...linked].sort()) !== JSON.stringify([...wantLinked].sort())) {
+        throw new Error(`卡片里可点的步骤 ${JSON.stringify(linked)} 与档案里带会话号的步骤 ${JSON.stringify(wantLinked)} 对不上`);
+      }
+      const plain = await card.locator("[data-plan-card-step]:not([data-plan-card-step-link])").count();
+      if (plain !== picked.detail.steps.length - wantLinked.length) {
+        throw new Error(`卡片里不可点的步骤有 ${plain} 块，档案里没有会话号的步骤是 ${picked.detail.steps.length - wantLinked.length} 个`);
+      }
+      await ctx.shot("CC14-方案卡片");
+      const target = picked.detail.steps.find((s) => s.id === linked[0]);
+      await card.locator(`[data-plan-card-step-link][data-plan-card-step="${target.id}"]`).click();
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(target.session_id.slice(0, 8));
+      await ctx.shot("CC14-点卡片的一步进了会话");
+      return { 任务: picked.task.title.slice(0, 12), 可点的步骤: linked.length, 不可点的步骤: plain, 点的步骤: target.title.slice(0, 16) };
+    },
+  },
+  {
+    id: "CC-15",
+    name: "看板上点列表不跳会话；再进指挥台默认会话",
+    feature: "看板 / 会话页签（装包后第九轮反馈）",
+    steps: "进指挥台（默认会话）→ 切到看板 → 点左栏另一行 → 回会话工作区 → 再进指挥台",
+    expect: "看板上点另一行：还在看板，看板换成那个任务；再进来默认在「会话」（用户：「我在看板，点击任务列表，就进入看板，现在在看板点击列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）",
+    needs: "none",
+    timeoutMs: 120000,
+    // 判别线：看板上点列表跳到会话 / 看板没换成点的任务 / 再进来不在会话 —— 会红（档案里不足两个任务时如实跳过）
+    run: async (ctx) => {
+      const tasks = await listTasks(ctx);
+      if (tasks.length < 2) ctx.skip("档案里不足两个任务");
+      await openCommand(ctx);
+      await taskRow(ctx, tasks[0].id).click();
+      await expect(chatView(ctx, tasks[0].id)).toBeVisible({ timeout: 20000 });
+      await showBoard(ctx);
+      await taskRow(ctx, tasks[1].id).click();
+      await expect(ccPage(ctx).locator(`main [data-task-id="${tasks[1].id}"][data-task-view="board"]`)).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="chat"]').count()) !== 0) throw new Error("在看板上点列表跳到了会话——应停在看板");
+      await ctx.shot("CC15-看板上换任务");
+      // 离开再进来：又是「进入指挥台」，默认落在会话。
+      await openCommand(ctx);
+      await expect(ccPage(ctx).locator('[data-task-view="chat"]')).toBeVisible({ timeout: 10000 });
+      if ((await ccPage(ctx).locator('[data-task-view="board"]').count()) !== 0) throw new Error("再进指挥台停在看板——默认应在会话");
+      return { 点之前: "会话", 看板上换任务后: "还在看板", 再进来: "会话" };
     },
   },
 ];
 
-/** 打开一个不属于任务步骤的普通会话（当前项目里找；没有就经管理页进默认空间再找）。找不到返回 null。 */
+/**
+ * 打开一个不属于任务的普通会话（当前项目里找；没有就经管理页进默认空间再找）。找不到返回 null。
+ * 普通会话 = 不是任务的步骤、也不是任务的主会话（两问都是空）。
+ */
 async function openOrdinarySession(ctx) {
   // 驱动按标题前缀找会话行、前缀撞车会拒绝：只挑标题前缀独一无二的（回归用例每跑一轮留一条同前缀的会话）。
   const pick = async () => {
@@ -1669,19 +1808,34 @@ async function openOrdinarySession(ctx) {
     const prefixOf = (session) => (session.display_name || session.id.slice(0, 8)).slice(0, 14);
     const unique = sessions.filter((a) => sessions.filter((b) => prefixOf(b) === prefixOf(a)).length === 1);
     for (const session of unique) {
-      const info = await ctx.app.invoke("command_center_step_for_session", { sessionId: session.id }).catch(() => undefined);
-      if (info === null) return session;
+      const step = await ctx.app.invoke("command_center_step_for_session", { sessionId: session.id }).catch(() => undefined);
+      if (step !== null) continue;
+      const lead = await ctx.app.invoke("command_center_lead_task_for_session", { sessionId: session.id }).catch(() => "读不到");
+      if (lead === null) return session;
     }
     return null;
   };
+  const open = (session) =>
+    ctx.app
+      .openSession({ title: session.display_name || session.id.slice(0, 8), timeout: 4000 })
+      .then(() => true, () => false);
   await settleWorkspace(ctx);
   let found = await pick();
-  if (!found) {
+  let opened = found ? await open(found) : false;
+  if (!opened) {
     await enterProjectViaCard(ctx, "默认空间");
     found = await pick();
+    opened = found ? await open(found) : false;
   }
-  if (!found) return null;
-  await ctx.app.openSession({ title: found.display_name || found.id.slice(0, 8) });
+  // 隔离的开发实例（JISHU_HUB_HOME 指到别处）里有两张同名的「默认空间」卡：真实目录的那张有会话、隔离目录的那张是空的。
+  // 按名字进到的是空的那张时，按真实目录再进一次。
+  const realHome = path.join(os.homedir(), ".jishu-hub");
+  if (!opened && found && path.resolve(hubHome()) !== path.resolve(realHome)) {
+    await enterProjectViaCard(ctx, "默认空间", { dir: path.join(realHome, "JishuProjects") });
+    found = await pick();
+    opened = found ? await open(found) : false;
+  }
+  if (!opened) return null;
   await expect(ctx.page.locator('[class*="--message-content-max-width"]').first()).toBeVisible({ timeout: 15000 });
   return found;
 }
@@ -2321,6 +2475,102 @@ export const commandCenterBatchModelCases = [
 ];
 
 export const commandCenterModelCases = [
+  {
+    id: "CC-16",
+    name: "步骤一开始执行，看板上的「进入会话」随即出现；同一个任务上走一遍方案卡片点一步、主会话面板",
+    feature: "看板步骤卡 × 方案卡片 × 任务面板（装包后第九轮反馈）",
+    steps: "经表单建一个只跑一条约 3 分钟命令的任务（flash、全托管）→ 开始执行 → 盯着看板上转「进行中」的那一步：它转「进行中」的时刻、档案里记下它会话号的时刻、「进入会话」出现的时刻 → 回主会话在方案卡片上点这一步 → 在步骤会话里看「任务」面板 → 回主会话开「任务」面板 → 经界面取消任务",
+    expect: "会话号一记进档案，「进入会话」随即出现（5 秒内），不用点别的、不用等这一步做完（用户：「步骤变成执行中，状态会变成执行中，但是进入会话的按钮没有实时出现」）；卡片点得进这一步的会话；步骤会话的面板只有当前任务；主会话的面板认得出任务、没有「本步骤」",
+    needs: "model",
+    timeoutMs: 600000,
+    // 判别线：档案里会话号已经有了 5 秒以上，看板上的「进入会话」还不出现 —— 会红
+    run: async (ctx) => {
+      const [p] = await prepareProjects(ctx, "e2e-cc16-");
+      const task = await createTask(ctx, { goal: LONG_GOAL(p, ""), acceptance: "命令完整跑完", scope: [p.name], tier: "全托管", start: true });
+      // 开始执行之后方案里的步骤就在了。
+      const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status !== "confirming", { budgetMs: 30000, stepMs: 500 });
+      if (planned.timedOut || planned.detail.steps.length === 0) throw new Error(`点了「开始执行」之后没有步骤：${timeline(planned.detail)}`);
+      await showBoard(ctx);
+      // 看板上转「进行中」的那一步的卡：状态 + 有没有「进入会话」。每 0.4 秒读一次，三个时刻各记第一次看到的。
+      const readCard = () =>
+        ccPage(ctx).evaluate((root) => {
+          const card = root.querySelector('li[data-step-id][data-step-status="running"]');
+          if (!card) return null;
+          return {
+            id: card.getAttribute("data-step-id"),
+            enter: [...card.querySelectorAll("button")].some((b) => /^(进入会话|Open session)$/.test((b.textContent || "").trim())),
+          };
+        });
+      const t0 = Date.now();
+      let runningAt = null;
+      let boundAt = null;
+      let buttonAt = null;
+      let stepId = null;
+      while (Date.now() - t0 < 180000 && (runningAt === null || boundAt === null || buttonAt === null)) {
+        if (runningAt === null || buttonAt === null) {
+          const card = await readCard();
+          if (card) {
+            stepId ??= card.id;
+            if (runningAt === null) runningAt = Date.now() - t0;
+            if (buttonAt === null && card.enter) buttonAt = Date.now() - t0;
+          }
+        }
+        if (boundAt === null) {
+          const d = await getTask(ctx, task.id).catch(() => null);
+          if (d && d.steps.some((s) => s.session_id)) boundAt = Date.now() - t0;
+        }
+        if (runningAt === null || boundAt === null || buttonAt === null) await ctx.app.sleep(400);
+      }
+      await ctx.shot("CC16-进入会话出现");
+      const final = await getTask(ctx, task.id);
+      if (runningAt === null) throw new Error(`3 分钟内看板上没有步骤转「进行中」：${timeline(final)}`);
+      if (boundAt === null) throw new Error(`步骤转「进行中」之后 3 分钟档案里还没有记下会话号：${timeline(final)}`);
+      if (buttonAt === null) throw new Error(`档案里第 ${boundAt} 毫秒就记下了会话号，看板上到第 ${Date.now() - t0} 毫秒还没有「进入会话」——没有实时出现`);
+      const lag = buttonAt - boundAt;
+      if (lag > 5000) throw new Error(`档案里记下会话号之后 ${lag} 毫秒「进入会话」才出现（应在 5 秒内）`);
+      const step = final.steps.find((s) => s.id === stepId) ?? final.steps[0];
+      // 方案卡片点一步进它的会话：回指挥台 → 这个任务的会话页签 → 卡片上点这一步。
+      await openCommand(ctx);
+      await taskRow(ctx, task.id).click();
+      await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
+      const card = ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      await expect(card).toHaveCount(1, { timeout: 30000 });
+      const link = card.locator(`[data-plan-card-step-link][data-plan-card-step="${step.id}"]`);
+      await expect(link).toHaveCount(1);
+      await ctx.shot("CC16-方案卡片");
+      await link.click();
+      await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(step.session_id.slice(0, 8));
+      // 步骤会话里的「任务」面板：只有当前任务。
+      const panel = ctx.page.locator('[data-panel-id="session.command-center-step"]');
+      await expect(panel).toBeVisible({ timeout: 20000 });
+      await expect(panel.locator('[data-panel-role="step"]')).toHaveCount(1);
+      await expect(panel.locator("[data-panel-other-tasks]")).toHaveCount(0);
+      await ctx.shot("CC16-步骤会话面板");
+      // 主会话里的面板：经面板「返回指挥台」落在主会话 → 能力中心点「任务」→ 认得出任务、没有「本步骤」。
+      await panel.getByRole("button", { name: /^(返回指挥台|Back to the Command Center)$/ }).click();
+      await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
+      if (!(await panel.count())) {
+        await ctx.page.locator('button[aria-label="能力中心"]').first().click();
+        await ctx.page.locator(".w-60 button[title='任务']").first().click();
+      }
+      await expect(panel.locator('[data-panel-role="lead"]')).toHaveCount(1);
+      await expect(panel.getByText(/^(本步骤|This step)$/)).toHaveCount(0);
+      await ctx.shot("CC16-主会话面板");
+      await cancelTaskGui(ctx, task.id);
+      return {
+        任务: task.id.slice(0, 8),
+        步骤: `${step.position}.${step.title.slice(0, 16)}`,
+        "转「进行中」于毫秒": runningAt,
+        "档案记下会话号于毫秒": boundAt,
+        "「进入会话」出现于毫秒": buttonAt,
+        "记下之后多久出现毫秒": lag,
+        方案卡片点一步: "进了这一步的会话",
+        步骤会话面板: "只有当前任务",
+        主会话面板: "认得出任务、没有「本步骤」",
+        收尾: "经界面取消任务（长命令随之停下）",
+      };
+    },
+  },
   {
     id: "CM-1",
     name: "单项目任务",
