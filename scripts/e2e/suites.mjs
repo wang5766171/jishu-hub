@@ -56,6 +56,7 @@ import { notesCases } from "./blocks/notes.mjs";
 import { seventhFeedbackCases } from "./blocks/seventh-feedback.mjs";
 import { eighthFeedbackCases } from "./blocks/eighth-feedback.mjs";
 import { leadVisibilityCases } from "./blocks/lead-visibility.mjs";
+import { leadStartHygieneCases } from "./blocks/lead-start-hygiene.mjs";
 import { artifactScrollCases } from "./blocks/artifact-scroll.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
@@ -179,6 +180,11 @@ export const SUITES = {
     name: "主智能体的会话不进常规会话区",
     desc: "v0.10.0 需求2 装包后反馈（用户：「任务主会话，在常规会话中也能看到……常规会话区不应该能看到才对」；裁决「只能给会话ID打标记」）：LV-D1 发起一个任务、等主智能体回话，项目清单里没有主智能体的工作目录、默认读的会话清单里没有主智能体的会话（点名要才有），项目页搜不到它的卡片，任务区的「会话」页签照旧；LV-D2 把主智能体的工作目录「打开目录」添加成项目（系统的选目录对话框由 user32 代填），进去左栏里只有普通会话（主智能体的会话一条不列），开一条普通会话后项目页清单里有它、左栏和普通会话清单各多 1 条，搜普通会话自己的话命中、搜主智能体的话 0 命中（聊天模型临时换成 flash，收尾写回）。一律 flash；测试建的任务、会话、添加的项目留着（带 --keep 跑），两条都能重复跑。**hub 目录应当是隔离的**（跑在真实 hub 目录上时 LV-D2 会在真实的主智能体工作目录里留一条测试会话，这个目录从此作为项目出现在项目页里）；隔离目录别放在系统临时目录下（扫描规则是「临时目录不算项目」，LV-D2 后半会误报）；装着开发实例和安装版两个窗口时按程序路径认实例（环境变量 JISHU_HUB_EXE，否则仓库 target 目录下的那个）",
     cases: leadVisibilityCases,
+  },
+  "lead-start-hygiene": {
+    name: "主智能体起手那一轮不乱动工具",
+    desc: "装 08:13 的包之后产物中心里多出 …/command-center/dispatcher/nul（用户：「我想查的是为何他会写一个nul，能不能解决，而不是不让他有写的权限」）：LH-1 经界面发起 N 个任务（环境变量 JISHU_E2E_LH_TRIALS，默认 5），每个等主智能体回完起手那一轮、读它的会话落盘，这一轮里不该有 write / edit 的工具结果；读完立刻取消任务，执行者不会动手。LH-2 / LH-3 是「它先用提问卡问、人答完、它再交方案动作」那一下（LH-3 的话里另点了一个真实存在的一次性项目目录）：人答完之后那一段不该有 write / edit 的工具结果；它没问的那次不算数。工具名是从会话落盘的 tools 数组里读的（timeline 的工具结果条目上没有名字），用例开头先拿一份假落盘自检。要模型，一律 flash；测试建的任务留着（带 --keep 跑）；**hub 目录必须是隔离的**。改提示词前后各跑一轮、N 大一点，就是对照实验",
+    cases: leadStartHygieneCases,
   },
   "artifact-scroll": {
     name: "需求9·产物中心滚动",

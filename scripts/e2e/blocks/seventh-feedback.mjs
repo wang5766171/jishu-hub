@@ -66,10 +66,10 @@ export const leadConv = (ctx) => ccPage(ctx).locator("[data-lead-conversation]")
 const starterModelTrigger = (ctx) => starter(ctx).locator("[data-model-trigger]");
 const starterModelMenu = (ctx) => starter(ctx).locator("[data-model-menu]");
 /** 主智能体向人提问时输入框上方那张卡（等待您的选择）：容器的 aria-labelledby 是 `interaction-<请求号>`（一张卡一个号）。 */
-const questionCards = (conv) => conv.locator('[aria-labelledby^="interaction-"]');
+export const questionCards = (conv) => conv.locator('[aria-labelledby^="interaction-"]');
 /** 出方案轮次开头那条「正在出方案」分隔线（只在直播期间存在）。 */
-const planDivider = (ctx) => ctx.page.locator('[data-phase="task_plan"]');
-const stopButton = (conv) => conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+export const planDivider = (ctx) => ctx.page.locator('[data-phase="task_plan"]');
+export const stopButton = (conv) => conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
 const userBubbles = (conv) => conv.locator('[data-user-message="true"]');
 
 /** 思考档位选择器当前显示的文字。 */
@@ -121,7 +121,7 @@ export async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能�
  * 读第一张提问卡：它的问题（按 aria-labelledby 指的那一个标题元素读）、它自己的请求号（aria-labelledby 的值，一张卡一个）、
  * 全部选项文字。选项文字不带前面的字母序号（「B不填验收标准，直接出方案」读成「不填验收标准，直接出方案」）。
  */
-async function readQuestion(ctx) {
+export async function readQuestion(ctx) {
   const card = questionCards(leadConv(ctx)).first();
   await expect(card).toBeVisible({ timeout: 10000 });
   const cardId = (await card.getAttribute("aria-labelledby")) || "";
@@ -141,7 +141,7 @@ async function readQuestion(ctx) {
 }
 
 /** 「不填…」那一项的下标（认「不填」两个字）；没有 → -1。 */
-const skipOptionIndex = (options) => options.findIndex((text) => /不填/.test(text));
+export const skipOptionIndex = (options) => options.findIndex((text) => /不填/.test(text));
 
 /** 「其他 / 补充」那一项的下标；没有 → -1。 */
 const otherOptionIndex = (options) => options.findIndex((text) => /^(其他|Other)/.test(text));
@@ -150,14 +150,14 @@ const otherOptionIndex = (options) => options.findIndex((text) => /^(其他|Othe
  * 一个「具体的做法」的选项的下标：不是「其他 / 补充」、不是「不填」、也不是「我来描述」（那一项的意思是人等会儿自己打字，
  * 选了它主智能体就停下来等——12-05 实测）；没有 → -1。
  */
-const firstRealOptionIndex = (options) =>
+export const firstRealOptionIndex = (options) =>
   options.findIndex((text) => !/^(其他|Other)|不填|我来描述|自己描述|自己写|稍后|稍候/.test(text));
 
 /**
  * 像真人那样回答主智能体的提问卡：`index` 点第几项；`customText` 走「其他 / 补充」自己写一句（卡上没有自己写的入口时
  * 退而选第一个具体的做法，返回里写明）。最后点「提交选择」。返回这张卡的问题、选项、是怎么答的。
  */
-async function answerQuestion(ctx, { index = -1, customText = null } = {}) {
+export async function answerQuestion(ctx, { index = -1, customText = null } = {}) {
   const card = questionCards(leadConv(ctx)).first();
   const { prompt, options, cardId } = await readQuestion(ctx);
   const optionButtons = card.locator("button[aria-pressed]");
