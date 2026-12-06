@@ -94,4 +94,49 @@ describe("插件市场 · npm 兜底卡的「卸载」按钮（需求6 §十 / E
     // 两张卡都没发过卸载命令（没人点）
     expect(invokeCommand.mock.calls.filter(([c]) => c === "pi_package_uninstall_online")).toHaveLength(0);
   });
+
+  it("EF-12 扩展生态顶部的目录卡：内置包（含非 required 的 pi-lens）不出「卸载」，带「系统内置」；市场 pi 包照旧有", async () => {
+    invokeCommand.mockImplementation((cmd: string) => {
+      switch (cmd) {
+        case "plugin_list":
+          // 目录卡的已装判定按插件清单（curated:<插件id>）
+          return Promise.resolve({
+            plugins: [
+              { id: "pi-lens", display_name: "写后诊断", description: "d", kind: "tool", core: false, enabled: true, system: false, has_mcp: false, has_skill: false, category: "custom" },
+              { id: "market-pkg-x", display_name: "市场件", description: "d", kind: "tool", core: false, enabled: true, system: false, has_mcp: false, has_skill: false, category: "custom" },
+            ],
+            manifest_errors: [],
+          });
+        case "market_list_curated":
+          // curated 里没有这两个 id → required 判不上（pi-lens 正是这种：非 required 却在内置集）
+          return Promise.resolve([]);
+        case "pi_package_catalog":
+          return Promise.resolve([
+            { plugin_id: "pi-lens", name: "pi-lens", source: "npm:pi-lens@4.3.0", version: "4.3.0", description: "写后诊断", installed: true, builtin: true },
+            { plugin_id: "market-pkg-x", name: "market-pkg-x", source: "npm:market-pkg-x@1.0.0", version: "1.0.0", description: "市场件", installed: true, builtin: false },
+          ]);
+        case "pi_package_installed_sources":
+          return Promise.resolve(["npm:pi-lens@4.3.0", "npm:market-pkg-x@1.0.0"]);
+        case "piindex_search":
+          return Promise.resolve([]);
+        default:
+          return Promise.resolve({});
+      }
+    });
+    render(<PluginMarketPanel onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /扩展生态/ }));
+
+    await screen.findAllByText("已安装");
+    const builtinCard = cardOf("curated:pi-lens");
+    const marketCard = cardOf("curated:market-pkg-x");
+    expect(builtinCard).toBeTruthy();
+    expect(marketCard).toBeTruthy();
+    // 修前：目录卡按 curated 的 required 判，pi-lens 非 required → 出「卸载」，
+    // 点了走 market_uninstall（那个入口原先没有内置名单拦）→ 真能卸掉
+    expect(within(builtinCard).queryByRole("button", { name: "卸载" })).toBeNull();
+    expect(within(builtinCard).getByText("系统内置")).toBeTruthy();
+    expect(within(marketCard).getByRole("button", { name: "卸载" })).toBeTruthy();
+    expect(within(marketCard).queryByText("系统内置")).toBeNull();
+    expect(invokeCommand.mock.calls.filter(([c]) => c === "market_uninstall")).toHaveLength(0);
+  });
 });

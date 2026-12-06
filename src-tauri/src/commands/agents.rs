@@ -1811,6 +1811,11 @@ pub(crate) struct PiPackageEntry {
     pub version: String,
     pub description: String,
     pub installed: bool,
+    /// 是否内置 pi 扩展包（PI_PACKAGE_PLUGIN_MAP 全集）。界面据此不出「卸载」
+    /// ——内置包不可卸载（v0.10.0 用户装包反馈：curated 的 required 是另一张
+    /// 名单，pi-lens 非 required 却在内置集，市场目录卡曾因此给出能点且点了
+    /// 真能卸掉的「卸载」）。
+    pub builtin: bool,
 }
 
 #[tauri::command]
@@ -1841,6 +1846,7 @@ pub(crate) fn pi_package_catalog() -> Result<Vec<PiPackageEntry>, String> {
             version,
             description: describe(pkg).to_string(),
             installed: base.join(pkg).is_dir(),
+            builtin: true,
         });
     }
     Ok(out)

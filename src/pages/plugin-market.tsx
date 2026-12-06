@@ -77,6 +77,8 @@ interface PiPackageEntry {
   version: string;
   description: string;
   installed: boolean;
+  /** 是否内置 pi 扩展包（后端按 PI_PACKAGE_PLUGIN_MAP 全集判）——内置的不可卸载。 */
+  builtin: boolean;
 }
 
 interface SkillhubEntry {
@@ -1314,6 +1316,10 @@ export function PluginMarketPanel({
           {extensions.map((pkg) => {
             const state = installedStateOf(`curated:${pkg.plugin_id}`);
             const required = state === "installed" && curated.find((c) => c.id === pkg.plugin_id)?.required;
+            // v0.10.0 用户装包反馈收口：内置 pi 扩展包（后端按 PI_PACKAGE_PLUGIN_MAP
+            // 全集判，含非 required 的 pi-lens）不可卸载——目录卡此前按 curated 的
+            // required 判，pi-lens 漏了过去，出的「卸载」还真能卸掉。
+            const builtin = state === "installed" && !!pkg.builtin;
             return (
               <div
                 key={pkg.plugin_id}
@@ -1333,7 +1339,7 @@ export function PluginMarketPanel({
                   <span className="flex-1" />
                   {state === "unknown" ? (
                     <InstalledUnknownTag label={t("market.installedUnknown", "状态未知")} />
-                  ) : required ? (
+                  ) : builtin || required ? (
                     <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-muted-foreground">
                       {t("market.requiredBadge", "系统内置")}
                     </Badge>

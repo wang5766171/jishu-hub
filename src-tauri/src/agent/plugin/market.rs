@@ -228,6 +228,15 @@ pub async fn market_uninstall(id: &str) -> Result<String, String> {
     if e.required {
         return Err(format!("{id} 为系统内置插件，不可卸载"));
     }
+    // v0.10.0（用户装包反馈收口）：内置 pi 扩展包的启停闸门插件同样不可卸载。
+    // curated 的 required 与 PI_PACKAGE_PLUGIN_MAP 全集是两张名单——pi-lens
+    // 非 required 却在内置集，此前从这里漏了过去（pi_package_uninstall_online
+    // 的卸载守卫拦得住，这个入口没拦）。同一个规则，两个卸载入口都要拦。
+    if super::is_pi_package_plugin(id) {
+        return Err(format!(
+            "{id} 为系统内置/必装扩展不可卸载（要彻底不装载，在插件中心把它关掉）"
+        ));
+    }
     match e.kind.as_str() {
         "composed" | "composed-theme" => {
             let dir = composed::composed_plugins_dir().join(id);
@@ -303,6 +312,23 @@ mod tests {
             file.entries.iter().filter(|e| e.required).count() >= 1,
             "required 默认安装集不能为空"
         );
+    }
+
+    /// v0.10.0 用户装包反馈：内置 pi 扩展包（含非 required 的 pi-lens）不可经
+    /// 插件市场卸载——与 pi_package_uninstall_online 的卸载守卫同一条规则，
+    /// 两个入口都要拦。守卫在任何落盘动作之前，测试无需隔离环境。
+    #[tokio::test]
+    async fn market_uninstall_rejects_builtin_pi_package_gates() {
+        // pi-lens：curated 里非 required，但在 PI_PACKAGE_PLUGIN_MAP 全集里。
+        let err = market_uninstall("pi-lens")
+            .await
+            .expect_err("内置扩展包的闸门插件必须拒绝卸载");
+        assert!(err.contains("不可卸载"), "got: {err}");
+        // required 的闸门件同样拦（先撞 required 那条，也是拒绝）。
+        assert!(market_uninstall("pi-web-access").await.is_err());
+        // 判据是 id 在内置闸门名单里，不是「恰好叫 pi-lens」。
+        assert!(super::is_pi_package_plugin("pi-lens"));
+        assert!(!super::is_pi_package_plugin("html-preview"));
     }
 
     /// 评审 P2：结构守卫——正常负载过、多未知字段拒、required 拼错拒。
