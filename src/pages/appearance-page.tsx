@@ -15,6 +15,7 @@ import { Check, Plus, Trash2 } from "lucide-react";
 import { SectionTitle } from "@/components/ui/section-title";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
 import { CloseBehaviorSetting } from "@/features/window-lifecycle/close-behavior-setting";
+import { AmbientLightSetting } from "@/features/ambient-light/ambient-light-setting";
 import { useTranslation } from "react-i18next";
 
 // 三张系统卡的名字和标题栏的主题菜单用同一组键（theme.*）：同一个东西两处不叫两个名字。
@@ -143,6 +144,9 @@ export function AppearancePage() {
           </div>
         )}
       </div>
+
+      {/* v0.10.1 需求1 A4-3：氛围光开关——会话内容区背景里两团慢慢漂的淡光，默认关。 */}
+      <AmbientLightSetting />
 
       {/* v0.10.0 需求7：「窗口」组——关闭窗口时（托盘 / 退出 / 每次问）。
           v0.10.1 信息架构重审前先放在外观页（代定，可否决）。 */}

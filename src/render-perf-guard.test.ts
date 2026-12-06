@@ -17,7 +17,14 @@ import { join, relative, sep } from "node:path";
 const srcRoot = join(__dirname);
 
 /** 确实需要常驻 will-change 的：键是相对 `src/` 的路径，值是登记的写法（须原样出现）和理由。 */
-const WILL_CHANGE_OK: Record<string, Array<{ code: string; reason: string }>> = {};
+const WILL_CHANGE_OK: Record<string, Array<{ code: string; reason: string }>> = {
+  "index.css": [
+    {
+      code: "will-change: transform;",
+      reason: "氛围光的两个光斑：开着时它们逐帧位移，各占一个合成层；这层只在开关开着时才渲染，关着就没有这个元素",
+    },
+  ],
+};
 
 /** 唯一允许出现 backdrop-filter 的地方：样式表里令牌的定义和那个工具类。 */
 const BACKDROP_CSS_OK = "index.css";

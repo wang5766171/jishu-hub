@@ -99,6 +99,18 @@ pub(crate) fn set_scene_suggest_dismissed(value: bool) -> Result<(), String> {
     hub::set_scene_suggest_dismissed(value)
 }
 
+// v0.10.1 需求1 A4-3：氛围光开关（外观页；state.json 持久化，默认关）。
+#[tauri::command]
+pub(crate) fn get_ambient_light() -> Result<bool, String> {
+    Ok(hub::get_ambient_light())
+}
+
+#[tauri::command]
+pub(crate) fn set_ambient_light(value: bool) -> Result<bool, String> {
+    hub::set_ambient_light(value)?;
+    Ok(hub::get_ambient_light())
+}
+
 #[tauri::command]
 pub(crate) fn load_font_sizes() -> Result<(Option<String>, Option<String>), String> {
     hub::load_font_sizes().map_err(|e| e.to_string())

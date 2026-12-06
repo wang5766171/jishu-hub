@@ -1339,7 +1339,9 @@
     "myColors": "我的配色",
     "addColor": "新增配色",
     "noCustomColors": "还没有自定义配色",
-    "createFirstColor": "创建第一个配色"
+    "createFirstColor": "创建第一个配色",
+    "ambientLight": "氛围光",
+    "ambientLightHint": "会话内容区的背景里有两团很淡的光在慢慢漂。喜欢画面安安静静的就关着。"
   },
   "fileViewer": {
     "openFile": "打开文件",

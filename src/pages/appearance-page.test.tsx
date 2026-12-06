@@ -34,9 +34,10 @@ describe("外观设置页的版式", () => {
   });
   afterEach(cleanup);
 
-  it("「系统配色」「我的配色」「窗口」是二级标题（h3、16 像素、加粗），比正文（14 像素）大；页面标题更大一级（h2、18 像素）", async () => {
+  it("「系统配色」「我的配色」「氛围光」「窗口」是二级标题（h3、16 像素、加粗），比正文（14 像素）大；页面标题更大一级（h2、18 像素）", async () => {
     const { container } = render(<AppearancePage />);
-    const sectionTitles = ["系统配色", "我的配色", "窗口"].map((name) => screen.getByRole("heading", { level: 3, name }));
+    // v0.10.1 需求1 A4-3：多了一组「氛围光」（开关），和另外三组同一个二级标题件
+    const sectionTitles = ["系统配色", "我的配色", "氛围光", "窗口"].map((name) => screen.getByRole("heading", { level: 3, name }));
     for (const title of sectionTitles) {
       expect(classOf(title)).toMatch(/\btext-base\b/);
       expect(classOf(title)).toMatch(/\bfont-semibold\b/);
@@ -49,9 +50,9 @@ describe("外观设置页的版式", () => {
     expect(classOf(screen.getByRole("button", { name: /暗色/ }).querySelector("span") as Element)).toMatch(/\btext-sm\b/);
     expect(classOf(screen.getByText("关闭窗口时"))).toMatch(/\btext-sm\b/);
     expect(classOf(screen.getByText("选择你喜欢的界面配色，或创建自己的配色方案。"))).toMatch(/\btext-xs\b/);
-    // 三组依次是：系统配色 → 我的配色 → 窗口（标题按这个顺序出现）
+    // 四组依次是：系统配色 → 我的配色 → 氛围光 → 窗口（标题按这个顺序出现）
     const ordered = Array.from(container.querySelectorAll("h3")).map((node) => node.textContent);
-    expect(ordered).toEqual(["系统配色", "我的配色", "窗口"]);
+    expect(ordered).toEqual(["系统配色", "我的配色", "氛围光", "窗口"]);
   });
 
   it("分组之间的间距是 40 像素（space-y-10），不再是 24 像素；「新增配色」按钮和「我的配色」标题同一行", () => {

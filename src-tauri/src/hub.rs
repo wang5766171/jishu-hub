@@ -115,6 +115,11 @@ pub struct AppState {
     /// 持久；引导重选场景时重置）。None/Some(false) = 未关闭。
     #[serde(default)]
     pub scene_suggest_dismissed: Option<bool>,
+    /// v0.10.1 需求1 A4-3：氛围光（会话内容区背景里两团很淡、慢慢漂的光）。
+    /// 它是偏好不是必需——暗色下搭配不当会糊成灰雾，开着还常驻两个合成层——
+    /// 所以 None / Some(false) = 关（默认），Some(true) = 开。
+    #[serde(default)]
+    pub ambient_light: Option<bool>,
     // ── v0.9.8 需求5（合并版）：装备推荐配置（六键；None = 默认开/1/含第三方）──
     #[serde(default)]
     pub equip_recommend_enabled: Option<bool>,
@@ -354,6 +359,19 @@ pub fn get_scene_suggest_dismissed() -> bool {
 /// 场景建议条关闭标志持久化（引导重选场景时前端重置为 false）。
 pub fn set_scene_suggest_dismissed(value: bool) -> Result<(), String> {
     update_state(|state| state.scene_suggest_dismissed = Some(value)).map_err(|e| e.to_string())
+}
+
+/// v0.10.1 需求1 A4-3：氛围光开没开。没设置过、或状态文件读不出来，都按关算
+///（读不出来时不拿默认值写回去——只在内存里按关处理）。
+pub fn get_ambient_light() -> bool {
+    load_state()
+        .map(|s| s.ambient_light == Some(true))
+        .unwrap_or(false)
+}
+
+/// 氛围光开关持久化（外观页的开关；读不出来就报错，不拿默认值顶替着写回去）。
+pub fn set_ambient_light(value: bool) -> Result<(), String> {
+    update_state(|state| state.ambient_light = Some(value)).map_err(|e| e.to_string())
 }
 
 /// 整份写回。只在 [`update_state`] 的锁内调用——单独调用会把别的写入者刚写的

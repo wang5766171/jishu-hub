@@ -1,0 +1,105 @@
+/**
+ * 氛围光（v0.10.1 需求1 A4-3；设计 §3.5.1 ③「氛围背景」）。
+ *
+ * 会话内容区的背景里两团很淡的光，慢慢漂——让画面「是活的」。**默认关**：它是偏好不是必需，
+ * 暗色下搭配不当会糊成灰雾；关着时这一层整个不渲染，合成层也就跟着回收。
+ *
+ * 性能上的三条纪律（设计 §3.5.2；守卫在 src/features/ambient-light/ambient-light.test.tsx）：
+ * - 「模糊」写进渐变的色标里（预烘焙），元素自己不带 filter——两个带 blur 的光斑加漂浮动画，基准里 8 轮全部掉帧；
+ * - 漂浮只动 transform，走合成器，不重排、不重绘。两个光斑 26 秒 / 34 秒来回（比值 13:17，442 秒才同时回到起点，
+ *   实际上不会出现同步呼吸）；
+ * - will-change 只挂在这两个光斑上，而这层只在开着时才渲染。
+ *
+ * 开没开是一个小小的外部仓库（useSyncExternalStore）：内容区的层（chat-page）和外观页的开关各订阅各的，
+ * 不用在 app.tsx 里再套一层 Provider。后端还没返回的时候按「关」画。
+ */
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { userFacingError } from "@/lib/user-facing-error";
+import { getAmbientLight, setAmbientLight } from "./api";
+
+export interface AmbientLightSnapshot {
+  /** 开没开（后端还没返回的时候是关）。 */
+  enabled: boolean;
+  /** 设置读回来了没有：读回来之前外观页画占位，不画成一个确定的「关着」。 */
+  status: "loading" | "ready" | "error";
+  /** 最近一次没存上 / 没读出来的原因（给人看的那一句）。 */
+  error: string | null;
+}
+
+let snapshot: AmbientLightSnapshot = { enabled: false, status: "loading", error: null };
+const listeners = new Set<() => void>();
+let inFlight: Promise<void> | null = null;
+
+function emit(next: Partial<AmbientLightSnapshot>) {
+  snapshot = { ...snapshot, ...next };
+  for (const listener of listeners) listener();
+}
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+const getSnapshot = () => snapshot;
+
+/** 读设置。谁先用谁触发；读着的时候重复调用共用同一次，读到了以后不再重复读（没读到才允许再试）。 */
+export function loadAmbientLight(): Promise<void> {
+  if (inFlight) return inFlight;
+  inFlight = getAmbientLight()
+    .then((enabled) => {
+      emit({ enabled, status: "ready", error: null });
+    })
+    .catch((err) => {
+      inFlight = null;
+      emit({ status: "error", error: userFacingError(err) });
+    });
+  return inFlight;
+}
+
+/** 开 / 关。先按新的画，存下来了就以存下来的值为准；没存上就退回去，把原因留给开关那一行显示。 */
+export async function changeAmbientLight(next: boolean): Promise<void> {
+  const previous = snapshot.enabled;
+  emit({ enabled: next, error: null });
+  try {
+    emit({ enabled: await setAmbientLight(next), status: "ready" });
+  } catch (err) {
+    emit({ enabled: previous, error: userFacingError(err) });
+    throw err;
+  }
+}
+
+export function useAmbientLight(): AmbientLightSnapshot {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** 系统开了「减少动效」：氛围层不画（样式表里还有一条同样的规则，双保险）。 */
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setReduced(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
+/** 会话内容区的氛围层：挂在内容区最前面、所有东西的后面。宿主要自成一层叠放上下文（chat-page 里加了 isolate），
+ *  这样它压在宿主自己的底色上面、又不会被宿主的底色盖住。 */
+export function AmbientLightLayer() {
+  const { enabled } = useAmbientLight();
+  const reducedMotion = usePrefersReducedMotion();
+  useEffect(() => {
+    void loadAmbientLight();
+  }, []);
+  if (!enabled || reducedMotion) return null;
+  return (
+    <div data-ambient-light="" aria-hidden="true">
+      <span data-ambient-blob="a" />
+      <span data-ambient-blob="b" />
+    </div>
+  );
+}

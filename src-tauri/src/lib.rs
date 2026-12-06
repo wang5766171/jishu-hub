@@ -529,6 +529,9 @@ pub fn run() {
             commands::settings::set_onboarding_scenes,
             commands::settings::get_scene_suggest_dismissed,
             commands::settings::set_scene_suggest_dismissed,
+            // v0.10.1 需求1 A4-3：氛围光开关（外观页）。
+            commands::settings::get_ambient_light,
+            commands::settings::set_ambient_light,
             commands::settings::load_font_sizes,
             commands::settings::save_font_sizes,
             // v0.10.0 需求7：关闭窗口 / 托盘 / 退出。

@@ -62,6 +62,9 @@ const NEW_TOKENS = [
   "--glow-focus",
   "--glow-hover",
   "--glow-press",
+  /* 氛围光斑（v0.10.1 需求1 A4-3）：值是预烘焙的径向渐变，规则 [data-ambient-blob] 里用 */
+  "--ambient-blob-a",
+  "--ambient-blob-b",
   "--shadow-stroke",
   "--shadow-lift",
   "--shadow-panel",

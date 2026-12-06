@@ -118,6 +118,7 @@ import { ModelPickerMenu } from "@/components/sessions/model-picker-menu";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
 import { useMessageSearch } from "@/features/chat-core/use-message-search";
+import { AmbientLightLayer } from "@/features/ambient-light/ambient-light";
 import { ThinkingLevelSelect } from "@/components/sessions/thinking-level-select";
 import {
   applyEditResendRollback,
@@ -1972,7 +1973,10 @@ export function ChatPage({
               </div>
             )}
               {/* Messages */}
-              <div className="relative flex-1 min-h-0">
+              {/* isolate：让内容区自成一层叠放上下文——氛围光那一层（排在最前、所有内容后面）靠它压在
+                  内容区自己的底色上面。v0.10.1 需求1 A4-3。 */}
+              <div className="relative isolate flex-1 min-h-0">
+                <AmbientLightLayer />
                 {/* v0.9.2 需求1：停靠面板宿主（五槽位/浮动/快捷图标）——通用容器，
                     无已显示面板时零渲染。 */}
                 <SessionPanelLayer ctx={sessionKernelCtx} />

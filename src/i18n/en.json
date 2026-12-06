@@ -1342,7 +1342,9 @@
     "myColors": "My color schemes",
     "addColor": "New color scheme",
     "noCustomColors": "No custom color schemes yet",
-    "createFirstColor": "Create the first one"
+    "createFirstColor": "Create the first one",
+    "ambientLight": "Ambient light",
+    "ambientLightHint": "Two faint glows drift slowly behind the conversation. Leave it off if you prefer a still backdrop."
   },
   "fileViewer": {
     "openFile": "Open file",

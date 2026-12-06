@@ -115,8 +115,21 @@ select option {
   --static-accent-598-a10: hsl(217.2 91.2% 59.8% / 0.10);
   --static-accent-598-a12: hsl(217.2 91.2% 59.8% / 0.12);
   --static-accent-brand: #2f80ed;
+  /* 氛围光斑用的几档（v0.10.1 需求1 A4-3）：亮色是浅蓝 + 青，暗色是强调蓝 + 状态绿。
+     「模糊」写进这三档色标里（预烘焙），光斑元素自己不带滤镜。 */
+  --static-ambient-sky-870-100-a08: hsl(222 100% 87% / 0.08);
+  --static-ambient-sky-870-100-a28: hsl(222 100% 87% / 0.28);
+  --static-ambient-sky-870-100-a55: hsl(222 100% 87% / 0.55);
+  --static-ambient-cyan-860-90-a08: hsl(190 90% 86% / 0.08);
+  --static-ambient-cyan-860-90-a28: hsl(190 90% 86% / 0.28);
+  --static-ambient-cyan-860-90-a55: hsl(190 90% 86% / 0.55);
+  --static-accent-530-a04: hsl(221 83% 53% / 0.04);
+  --static-accent-530-a20: hsl(221 83% 53% / 0.20);
 
   --static-state-success-450: hsl(142 71% 45%);
+  --static-state-success-450-a02: hsl(142 71% 45% / 0.02);
+  --static-state-success-450-a06: hsl(142 71% 45% / 0.06);
+  --static-state-success-450-a12: hsl(142 71% 45% / 0.12);
   --static-state-success-550: hsl(142 71% 55%);
   --static-state-error-602: hsl(0 84.2% 60.2%);
   --static-state-error-600: hsl(0 84% 60%);
@@ -276,6 +289,9 @@ select option {
   --glow-focus: 0 0 0 3px var(--static-accent-530-a12), 0 0 20px var(--static-accent-530-a10);
   --glow-hover: 0 0 0 3px var(--static-accent-530-a06);
   --glow-press: inset 0 1px 2px var(--static-veil-black-10);
+  /* 氛围光斑（设计 §3.5.1 ③）：模糊写进渐变的色标里，元素自己不带滤镜；规则见下面「氛围光」一段 */
+  --ambient-blob-a: radial-gradient(circle, var(--static-ambient-sky-870-100-a55) 0%, var(--static-ambient-sky-870-100-a28) 28%, var(--static-ambient-sky-870-100-a08) 52%, transparent 70%);
+  --ambient-blob-b: radial-gradient(circle, var(--static-ambient-cyan-860-90-a55) 0%, var(--static-ambient-cyan-860-90-a28) 28%, var(--static-ambient-cyan-860-90-a08) 52%, transparent 70%);
 }
 
 /* ───── 上面这组令牌在 Tailwind 里的工具类名 ─────
@@ -316,6 +332,59 @@ select option {
 @utility backdrop-menu {
   -webkit-backdrop-filter: var(--menu-backdrop);
   backdrop-filter: var(--menu-backdrop);
+}
+
+/* ───── 氛围光（v0.10.1 需求1 A4-3；设计 §3.5.1 ③）───── */
+/* 这一层和两个光斑只在开关开着时才渲染（src/features/ambient-light/ambient-light.tsx），关着时没有合成层。 */
+/* - 光斑的「模糊」是渐变里预烘焙的色标，元素自己不带滤镜； */
+/* - 漂浮只动 transform（走合成器，不重排、不重绘）：26 秒 / 34 秒来回，慢到几乎察觉不到； */
+/* - will-change 只挂在这两个光斑上（渲染护栏 src/render-perf-guard.test.ts 里登记过）； */
+/* - 宿主自成一层叠放上下文（chat-page 的内容区加了 isolate）：这层排在宿主自己的底色上面、所有内容下面。 */
+/* - 上下两头渐隐：页头和输入区的外层是不透明的底，光斑要是画到它们边上会被切出一条直边（真机上看过）。 */
+[data-ambient-light] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 48px, #000 140px, #000 calc(100% - 380px), transparent calc(100% - 150px));
+  mask-image: linear-gradient(to bottom, transparent 48px, #000 140px, #000 calc(100% - 380px), transparent calc(100% - 150px));
+}
+[data-ambient-blob] {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+}
+[data-ambient-blob="a"] {
+  left: calc(60% - 32vmax);
+  top: calc(12% - 32vmax);
+  width: 64vmax;
+  height: 64vmax;
+  background: var(--ambient-blob-a);
+  animation: ambient-drift-a 26s var(--ease) infinite alternate;
+}
+[data-ambient-blob="b"] {
+  left: calc(94% - 29vmax);
+  top: calc(94% - 29vmax);
+  width: 58vmax;
+  height: 58vmax;
+  background: var(--ambient-blob-b);
+  animation: ambient-drift-b 34s var(--ease) infinite alternate;
+}
+@keyframes ambient-drift-a {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(7vmax, 5vmax, 0); }
+}
+@keyframes ambient-drift-b {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-6vmax, -4vmax, 0); }
+}
+/* 系统开了「减少动效」：这一层干脆不画（组件里也判了，这里是双保险） */
+@media (prefers-reduced-motion: reduce) {
+  [data-ambient-light] {
+    display: none;
+  }
 }
 
 /* hairline：1px 实线描边一律走 --hairline-width（src/lib/hairline.ts 按屏幕缩放把它取整成
@@ -609,6 +678,9 @@ select option {
   --elevation-soft: var(--elevation-stroke), 0 4px 16px var(--static-veil-black-20), 0 0 24px var(--static-veil-black-12);
   --glow-focus: 0 0 0 3px var(--static-accent-598-a12), 0 0 20px var(--static-accent-598-a10);
   --glow-hover: 0 0 0 3px var(--static-accent-598-a06);
+  /* 氛围光斑在暗色下：透明度降到 20% / 12%，换成强调蓝 + 状态绿（亮色的浅蓝在暗底上会糊成灰雾）。 */
+  --ambient-blob-a: radial-gradient(circle, var(--static-accent-530-a20) 0%, var(--static-accent-530-a10) 28%, var(--static-accent-530-a04) 52%, transparent 70%);
+  --ambient-blob-b: radial-gradient(circle, var(--static-state-success-450-a12) 0%, var(--static-state-success-450-a06) 28%, var(--static-state-success-450-a02) 52%, transparent 70%);
 
   --icon-search: var(--static-palette-blue-400);
   --icon-action: var(--static-palette-blue-400);

@@ -22,6 +22,17 @@ fn on_disk_tool_mode(agent_id: &str) -> Option<String> {
 }
 
 #[test]
+fn ambient_light_defaults_to_off_and_round_trips() {
+    let (_dir, _guard) = isolated();
+    // 没设置过 = 关：氛围光是偏好不是必需（见 AppState::ambient_light）
+    assert!(!get_ambient_light());
+    set_ambient_light(true).unwrap();
+    assert!(get_ambient_light());
+    set_ambient_light(false).unwrap();
+    assert!(!get_ambient_light());
+}
+
+#[test]
 fn concurrent_writers_do_not_lose_each_others_updates() {
     let (_dir, _guard) = isolated();
     set_onboarded(true).unwrap();
@@ -103,6 +114,7 @@ fn a_state_file_that_cannot_be_read_is_never_overwritten_with_defaults() {
     assert!(set_onboarded(true).is_err());
     assert!(set_onboarding_scenes(vec!["a".into()]).is_err());
     assert!(set_scene_suggest_dismissed(true).is_err());
+    assert!(set_ambient_light(true).is_err());
     assert!(set_equip_recommend_config(None, Some(false), None, None, None, None).is_err());
     assert!(save_agent_auto_compaction("jishu-self", true).is_err());
     assert_eq!(
