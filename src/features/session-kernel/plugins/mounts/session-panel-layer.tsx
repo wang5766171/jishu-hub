@@ -584,7 +584,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
               key={panel.id}
               type="button"
               title={`${t("sessionPanels.expandAction", "展开")}${panel.title}`}
-              className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-border/70 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
+              className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
               onClick={() => showPanel(panel.id, "capsule")}
             >
               {Capsule ? <Capsule ctx={ctx} /> : (
@@ -622,7 +622,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             }
           }}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-lg border border-border/60 bg-background/90 shadow-sm backdrop-blur transition-colors",
+            "flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-blur transition-colors",
             activePluginId
               ? "border-primary/40 bg-primary/10 text-primary"
               : "text-muted-foreground hover:text-foreground",
@@ -633,7 +633,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
 
         {hubOpen && (
           <div
-            className="absolute right-0 top-10 w-60 rounded-xl border border-border/70 bg-popover/95 p-3 shadow-lg backdrop-blur"
+            className="absolute right-0 top-10 w-60 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur"
             data-session-hub-list=""
           >
             <div className="mb-1 text-[9px] font-medium text-muted-foreground">
@@ -663,7 +663,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
                       "flex h-14 flex-col items-center justify-center gap-1 rounded-lg border px-0.5 transition-colors",
                       isActive
                         ? "border-primary/40 bg-primary/10 text-primary"
-                        : "border-border/40 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                        : "border-l1 text-muted-foreground hover:bg-hover hover:text-foreground",
                     )}
                   >
                     <Icon className="h-3.5 w-3.5" />
@@ -674,7 +674,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             </div>
             {/* 批次5：底部管理入口（管理面唯一开关口径的导航闭环；十九轮：跳转
                 目标修复——chat→manage 条件挂载时序下 tab 落默认页，见 app-nav）。 */}
-            <div className="mt-2.5 flex items-center justify-between border-t border-border/50 pt-2">
+            <div className="mt-2.5 flex items-center justify-between border-t border-l1 pt-2">
               <span className="text-[9px] text-muted-foreground/60">
                 {panels.length + sidebarEntries.length} {t("sessionPanels.hub.panelCount", "面板")}
               </span>
@@ -818,12 +818,12 @@ function PanelFrame({
     panel.slot === "float"
       ? "pointer-events-auto absolute flex flex-col rounded-xl border border-border bg-[var(--color-layer-2)] shadow-2xl ring-1 ring-black/10 backdrop-blur" /* 需求13 三轮：边缘区分度（实边框+ring+双层阴影，zcode 参考） */
       : panel.slot === "left"
-        ? "pointer-events-auto absolute bottom-0 left-0 top-0 flex flex-col border-r border-border/60 bg-[var(--color-layer-2)]/95 backdrop-blur"
+        ? "pointer-events-auto absolute bottom-0 left-0 top-0 flex flex-col border-r border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur"
         : panel.slot === "right"
-          ? "pointer-events-auto absolute bottom-0 right-0 top-0 flex flex-col border-l border-border/60 bg-[var(--color-layer-2)]/95 backdrop-blur"
+          ? "pointer-events-auto absolute bottom-0 right-0 top-0 flex flex-col border-l border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur"
           : panel.slot === "top"
-            ? "pointer-events-auto absolute left-0 right-0 top-0 flex max-h-56 flex-col border-b border-border/60 bg-[var(--color-layer-2)]/95 backdrop-blur"
-            : "pointer-events-auto absolute bottom-0 left-0 right-0 flex max-h-56 flex-col border-t border-border/60 bg-[var(--color-layer-2)]/95 backdrop-blur";
+            ? "pointer-events-auto absolute left-0 right-0 top-0 flex max-h-56 flex-col border-b border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur"
+            : "pointer-events-auto absolute bottom-0 left-0 right-0 flex max-h-56 flex-col border-t border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur";
   const frameStyle: React.CSSProperties =
     panel.slot === "float"
       ? panel.floatRect
@@ -856,7 +856,7 @@ function PanelFrame({
   return (
     <div className={frameClass} style={frameStyle} data-panel-id={panel.id} data-panel-slot={panel.slot}>
       <div
-        className="flex h-9 shrink-0 cursor-grab items-center gap-2 rounded-t-xl border-b border-border/40 px-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]" /* 需求13：标题栏阴影分割 */
+        className="flex h-9 shrink-0 cursor-grab items-center gap-2 rounded-t-xl border-b border-l1 px-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]" /* 需求13：标题栏阴影分割 */
         draggable={panel.slot !== "float"}
         onDragStart={(e) => {
           e.dataTransfer.setData(PANEL_DRAG_MIME, panel.id);
@@ -879,7 +879,7 @@ function PanelFrame({
           <button
             type="button"
             title={t("sessionPanels.collapse", "收起为胶囊")}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground"
             onClick={onHide}
           >
             <Minimize2 className="h-3.5 w-3.5" />

@@ -76,7 +76,7 @@ export function ModelCombobox({
         />
         <button
           type="button"
-          className="inline-flex h-9 items-center rounded-r-md border border-l-0 border-input px-2 text-muted-foreground hover:bg-muted/50"
+          className="inline-flex h-9 items-center rounded-r-md border border-l-0 border-input px-2 text-muted-foreground hover:bg-hover"
           onClick={() => {
             setQuery(null);
             setOpen((v) => !v);
@@ -96,7 +96,7 @@ export function ModelCombobox({
                   "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs",
                   o.value === value
                     ? "bg-primary/10 text-primary"
-                    : "hover:bg-muted",
+                    : "hover:bg-hover",
                 )}
                 onClick={() => {
                   onChange(o.value);

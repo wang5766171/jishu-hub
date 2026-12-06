@@ -61,8 +61,8 @@ export function ThinkingLevelSelect({
         title={t("sessions.thinkingLevel.hint")}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "inline-flex h-7 items-center gap-1 rounded-md text-xs text-muted-foreground transition-fast hover:bg-accent/30 hover:text-foreground",
-          open && "bg-accent/30 text-foreground",
+          "inline-flex h-7 items-center gap-1 rounded-md text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+          open && "bg-active text-foreground",
           current === null && "opacity-70",
         )}
       >
@@ -80,7 +80,7 @@ export function ThinkingLevelSelect({
               type="button"
               className={cn(
                 "flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs",
-                level === current ? "bg-primary/10 text-primary" : "hover:bg-accent/50",
+                level === current ? "bg-primary/10 text-primary" : "hover:bg-hover",
               )}
               onClick={() => {
                 onChange(level);

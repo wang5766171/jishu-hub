@@ -31,7 +31,7 @@ export interface GitBranchBadgeProps {
 }
 
 const itemClass =
-  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent";
+  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent";
 
 type Busy = null | "switch" | "create" | "pull";
 
@@ -118,7 +118,7 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
           type="button"
           data-git-branch=""
           title={t("gitBranch.badgeTitle", { name: info.current })}
-          className="flex h-8 max-w-56 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground transition-fast hover:bg-accent/40 hover:text-foreground"
+          className="flex h-8 max-w-56 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
         >
           <GitBranchIcon className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate @max-[559px]:hidden">

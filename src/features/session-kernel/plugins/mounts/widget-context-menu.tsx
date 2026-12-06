@@ -66,7 +66,7 @@ export function useWidgetContextMenu(): WidgetContextMenu {
   const node = menu
     ? createPortal(
         <div
-          className="fixed z-[90] w-44 rounded-lg border border-border/70 bg-popover/95 p-1 shadow-lg backdrop-blur"
+          className="fixed z-[90] w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-blur"
           style={{
             left: Math.min(menu.x, window.innerWidth - 190),
             top: Math.min(menu.y, window.innerHeight - 96),
@@ -77,7 +77,7 @@ export function useWidgetContextMenu(): WidgetContextMenu {
           <button
             type="button"
             onClick={() => void disable()}
-            className="w-full rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 transition-colors hover:bg-accent"
+            className="w-full rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 transition-colors hover:bg-hover"
           >
             {i18n.t("plugins.disablePlugin", { defaultValue: "" })}
           </button>
@@ -87,7 +87,7 @@ export function useWidgetContextMenu(): WidgetContextMenu {
               close();
               openManagePage("plugins");
             }}
-            className="w-full rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 transition-colors hover:bg-accent"
+            className="w-full rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 transition-colors hover:bg-hover"
           >
             {i18n.t("plugins.openInCenter", { defaultValue: "" })}
           </button>

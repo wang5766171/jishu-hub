@@ -142,7 +142,7 @@ export function ProjectMetaEditor({ encodedName, meta, allTags, onUpdate }: Proj
               <button
                 key={tag}
                 type="button"
-                className="inline-flex items-center px-1.5 py-0.5 text-xs border border-dashed rounded hover:bg-accent transition-colors"
+                className="inline-flex items-center px-1.5 py-0.5 text-xs border border-dashed rounded hover:bg-hover transition-colors"
                 onClick={() => { setTags([...tags, tag]); setTagInput(""); }}
               >
                 + {tag}

@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 
 /** 标题栏式小图标钮（动作行、收起态的展开钮）。 */
 export const SIDEBAR_ICON_BUTTON_CLASS =
-  "shrink-0 h-7 w-7 flex items-center justify-center rounded-lg hover:bg-accent/50 transition-fast text-muted-foreground hover:text-foreground";
+  "shrink-0 h-7 w-7 flex items-center justify-center rounded-lg hover:bg-hover transition-fast text-muted-foreground hover:text-foreground";
 
 const HEADER_BLOCK_STYLE: CSSProperties = { background: "var(--color-layer-1)" };
 
@@ -73,7 +73,7 @@ export function SidebarTitleRow({
   badgeTitle?: string;
 }) {
   return (
-    <div data-sidebar-title-row className="flex items-center gap-2 px-3 h-10 border-b border-border/20">
+    <div data-sidebar-title-row className="flex items-center gap-2 px-3 h-10 border-b border-l1">
       {icon}
       <span
         className={cn(
@@ -124,7 +124,7 @@ export function SidebarPrimaryAction({
       title={title}
       className={cn(
         "flex-1 flex items-center gap-2.5 h-8 pl-2 pr-2 rounded-lg transition-fast text-sm text-foreground",
-        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-accent",
+        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-hover",
       )}
     >
       {icon}
@@ -186,7 +186,7 @@ export function SidebarEntryButton({
       data-command-center-entry={entry === "command-center" ? "sidebar" : undefined}
       onClick={onClick}
       title={title}
-      className="flex h-8 w-full items-center gap-2.5 rounded-lg pl-2 pr-2 text-sm transition-fast text-foreground/80 hover:bg-accent hover:text-foreground"
+      className="flex h-8 w-full items-center gap-2.5 rounded-lg pl-2 pr-2 text-sm transition-fast text-foreground/80 hover:bg-hover hover:text-foreground"
     >
       {icon}
       <span className="min-w-0 flex-1 truncate text-left leading-none pt-[1px] pb-[2px]">{label}</span>
@@ -222,7 +222,7 @@ export function SidebarSearchBox({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="h-full pl-8 pr-7 !text-sm !leading-none shadow-none rounded-lg border-border/40 truncate"
+          className="h-full pl-8 pr-7 !text-sm !leading-none shadow-none rounded-lg border-l1 truncate"
         />
         {value && (
           <button
@@ -267,12 +267,12 @@ export function SidebarGroupHeader({
       onClick={onToggle}
       className={cn(
         "flex h-8 w-full items-center gap-2 bg-[var(--color-layer-1)] px-3 text-[11px] font-medium text-muted-foreground",
-        topLine ? "border-y border-border/20" : "border-b border-border/20",
+        topLine ? "border-y border-l1" : "border-b border-l1",
       )}
     >
       <span className="pl-2">{label}</span>
       <span className="tabular-nums">({count})</span>
-      <span className="ml-2 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-accent hover:text-foreground">
+      <span className="ml-2 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-hover hover:text-foreground">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
       </span>
     </button>
@@ -334,10 +334,10 @@ export function SidebarListRow({
       {...rest}
       onClick={onClick}
       className={cn(
-        "flex flex-col w-full items-start pl-5 pr-2 py-2 text-xs transition-fast border-b border-border/10",
+        "flex flex-col w-full items-start pl-5 pr-2 py-2 text-xs transition-fast border-b border-l1",
         selected
           ? "bg-primary/10 text-foreground font-medium"
-          : "text-muted-foreground hover:bg-accent/30 hover:text-foreground",
+          : "text-muted-foreground hover:bg-hover hover:text-foreground",
       )}
     >
       <div className="flex items-center gap-3 w-full">
@@ -383,7 +383,7 @@ export function SidebarCollapsedRail({
       style={HEADER_BLOCK_STYLE}
       aria-hidden={hidden || undefined}
     >
-      <div className="flex items-center justify-center h-10 border-b border-border/20" title={iconTitle}>
+      <div className="flex items-center justify-center h-10 border-b border-l1" title={iconTitle}>
         {icon}
       </div>
       <div className="flex items-center justify-center h-11 pt-2 pb-1">
@@ -417,7 +417,7 @@ export function SidebarRailActionButton({
       title={title}
       className={cn(
         "h-8 w-8 flex items-center justify-center rounded-lg transition-fast",
-        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-accent",
+        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-hover",
       )}
     >
       {children}

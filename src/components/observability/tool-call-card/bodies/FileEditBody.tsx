@@ -35,11 +35,11 @@ export const FileReadBody = memo(function FileReadBody({
       {diff ? (
         <InlineDiff diff={diff} />
       ) : readable ? (
-        <pre className="max-h-56 overflow-auto whitespace-pre rounded-[6px] border border-border/45 bg-[var(--tool-card-code-bg)] p-2.5 font-mono text-[0.95em]">
+        <pre className="max-h-56 overflow-auto whitespace-pre rounded-[6px] border border-l2 bg-[var(--tool-card-code-bg)] p-2.5 font-mono text-[0.95em]">
           {readable.length > 2400 ? `${readable.slice(0, 2400)}\n... (truncated)` : readable}
         </pre>
       ) : output ? (
-        <pre className="max-h-48 overflow-auto whitespace-pre rounded-[6px] border border-border/45 bg-[var(--tool-card-code-bg)] p-2.5 font-mono text-[0.95em]">
+        <pre className="max-h-48 overflow-auto whitespace-pre rounded-[6px] border border-l2 bg-[var(--tool-card-code-bg)] p-2.5 font-mono text-[0.95em]">
           {output.length > 2000 ? `${output.slice(0, 2000)}\n... (truncated)` : output}
         </pre>
       ) : null}
@@ -89,8 +89,8 @@ function computeWordHighlights(rows: DiffRow[]): (DiffToken[] | null)[] {
 function InlineDiff({ diff }: { diff: DiffPreview }) {
   const wordHighlights = useMemo(() => computeWordHighlights(diff.rows), [diff.rows]);
   return (
-    <div className="overflow-hidden rounded-[6px] border border-border/50 bg-background/45">
-      <div className="flex items-center gap-2 border-b border-border/40 bg-[var(--tool-card-header-bg)] px-2.5 py-1.5">
+    <div className="overflow-hidden rounded-[6px] border border-l2 bg-background/45">
+      <div className="flex items-center gap-2 border-b border-l1 bg-[var(--tool-card-header-bg)] px-2.5 py-1.5">
         <FileText className="h-3.5 w-3.5 text-[var(--icon-action)]" />
         <span className="min-w-0 flex-1 truncate font-sans text-[0.95em] font-medium">{diff.fileName}</span>
         <span className="font-sans text-[0.95em] font-semibold text-green-600">+{diff.added}</span>
@@ -116,10 +116,10 @@ function DiffLine({ row, tokens }: { row: DiffRow; tokens?: DiffToken[] | null }
         row.kind === "remove" && "bg-[var(--diff-removed)] text-[var(--diff-removed-fg)]",
       )}
     >
-      <span className="select-none border-r border-border/20 px-2 py-0.5 text-right text-muted-foreground/65">
+      <span className="select-none border-r border-l1 px-2 py-0.5 text-right text-muted-foreground/65">
         {row.oldLine ?? ""}
       </span>
-      <span className="select-none border-r border-border/20 px-2 py-0.5 text-right text-muted-foreground/65">
+      <span className="select-none border-r border-l1 px-2 py-0.5 text-right text-muted-foreground/65">
         {row.newLine ?? ""}
       </span>
       <span className="whitespace-pre px-2 py-0.5">

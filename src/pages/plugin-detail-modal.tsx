@@ -91,7 +91,7 @@ function NumberInput({
   // 正在敲的那一串；没在敲（失焦后）是 null，显示交上去的数。
   const [text, setText] = useState<string | null>(null);
   const step = field.step ?? 1;
-  const buttonClass = "h-7 w-7 rounded-md border border-border/70 text-sm leading-none hover:bg-accent";
+  const buttonClass = "h-7 w-7 rounded-md border border-l2 text-sm leading-none hover:bg-hover";
   return (
     <span className="inline-flex items-center gap-1.5">
       <button
@@ -107,7 +107,7 @@ function NumberInput({
       <input
         type="number"
         aria-label={captionOf(t, field.labelKey, field.label)}
-        className="h-7 w-20 rounded-md border border-border/70 bg-transparent px-2 text-center text-sm tabular-nums outline-none focus:border-primary/60"
+        className="h-7 w-20 rounded-md border border-l2 bg-transparent px-2 text-center text-sm tabular-nums outline-none focus:border-primary/60"
         value={text ?? value}
         min={field.min}
         max={field.max}
@@ -165,7 +165,7 @@ function FieldControl({
     case "select":
       return (
         <select
-          className="h-8 rounded-md border border-border/70 bg-transparent px-2 text-sm outline-none focus:border-primary/60"
+          className="h-8 rounded-md border border-l2 bg-transparent px-2 text-sm outline-none focus:border-primary/60"
           value={String(value ?? field.default)}
           onChange={(e) => onChange(e.target.value)}
           aria-label={captionOf(t, field.labelKey, field.label)}
@@ -182,7 +182,7 @@ function FieldControl({
         <input
           type="text"
           aria-label={captionOf(t, field.labelKey, field.label)}
-          className="h-8 w-64 rounded-md border border-border/70 bg-transparent px-2.5 text-sm outline-none focus:border-primary/60"
+          className="h-8 w-64 rounded-md border border-l2 bg-transparent px-2.5 text-sm outline-none focus:border-primary/60"
           placeholder={field.placeholder}
           maxLength={field.maxLength}
           value={String(value ?? field.default)}
@@ -192,7 +192,7 @@ function FieldControl({
     case "textarea":
       return (
         <textarea
-          className="w-full rounded-md border border-border/70 bg-transparent p-2 text-sm outline-none focus:border-primary/60"
+          className="w-full rounded-md border border-l2 bg-transparent p-2 text-sm outline-none focus:border-primary/60"
           rows={field.rows ?? 3}
           value={String(value ?? field.default)}
           onChange={(e) => onChange(e.target.value)}
@@ -219,7 +219,7 @@ function SettingsForm({
       ? t(field.descriptionKey)
       : field.description;
   return (
-    <div className="divide-y divide-border/40">
+    <div className="divide-y divide-l1">
       {schema.map((field, index) =>
         field.type === "section" ? (
           <section key={`sec-${index}`} className="py-3">
@@ -230,7 +230,7 @@ function SettingsForm({
               <div
                 key={leaf.key}
                 data-config-field={leaf.key}
-                className="flex items-center justify-between gap-6 border-b border-border/20 py-3 last:border-0"
+                className="flex items-center justify-between gap-6 border-b border-l1 py-3 last:border-0"
               >
                 <div className="min-w-0">
                   <div className="text-sm text-foreground/90">{labelOf(leaf)}</div>
@@ -311,7 +311,7 @@ function ShortcutCapture({
       }}
       className={cn(
         "h-7 w-36 rounded-md border px-2 text-center font-mono text-[11px] outline-none",
-        armed ? "border-primary/60 bg-primary/5" : "border-border/70 bg-transparent",
+        armed ? "border-primary/60 bg-primary/5" : "border-l2 bg-transparent",
       )}
     />
   );
@@ -330,7 +330,7 @@ function BehaviorSection({
 }) {
   const { t } = useTranslation();
   const selectCls =
-    "h-7 rounded-md border border-border/70 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
+    "h-7 rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
   return (
     <section className="mt-5">
       <h4 className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -340,7 +340,7 @@ function BehaviorSection({
       <p className="mb-1 text-[11px] text-muted-foreground/70">
         {t("plugins.behaviorHint", "插件在会话区的呈现方式——选择即保存，即时生效。")}
       </p>
-      <div className="divide-y divide-border/40">
+      <div className="divide-y divide-l1">
         {faces.panel ? (
           <>
             <div className="flex items-center justify-between gap-6 py-3">
@@ -588,10 +588,10 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
                   value={draftToml ?? tomlFile.content}
                   onChange={(e) => setDraftToml(e.target.value)}
                   spellCheck={false}
-                  className="h-56 w-full resize-y rounded-md border border-border/60 bg-background p-2.5 font-mono text-xs leading-relaxed outline-none focus:border-primary/50"
+                  className="h-56 w-full resize-y rounded-md border border-l2 bg-background p-2.5 font-mono text-xs leading-relaxed outline-none focus:border-primary/50"
                 />
               ) : (
-                <pre className="max-h-72 overflow-auto rounded-md border border-border/40 bg-muted/30 p-2.5 font-mono text-xs leading-relaxed">
+                <pre className="max-h-72 overflow-auto rounded-md border border-l1 bg-muted/30 p-2.5 font-mono text-xs leading-relaxed">
                   {tomlFile.content}
                 </pre>
               )}
@@ -750,7 +750,7 @@ export function PluginDetailModal({
     <UniModal open onClose={onClose} preventClose={dirty} size="xl" fixedHeight label={plugin.display_name}>
       {/* 头部：大图标 + 名称/徽章 + id/版本；右侧启停语义提示（启停开关在
           列表卡片上，模态内不重复——保持单一操作位）。 */}
-        <div className="flex shrink-0 items-start gap-4 border-b border-border/50 px-6 py-4">
+        <div className="flex shrink-0 items-start gap-4 border-b border-l1 px-6 py-4">
           {plugin.kind === "builtin" ? (
             <AgentLogo agentId={plugin.id} size={44} />
           ) : (
@@ -785,7 +785,7 @@ export function PluginDetailModal({
             type="button"
             title={dirty ? t("plugins.detailDirtyHint", "有未保存修改") : t("common.close", "关闭")}
             onClick={() => !dirty && onClose()}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             <X className="h-5 w-5" />
           </button>
@@ -794,7 +794,7 @@ export function PluginDetailModal({
         {/* tab 行（批次3：有配置面或有使用面均有设置页签——双段结构；
             需求14 M4：非内置件加「源码」页签——G9 全类型可看/可编辑）。 */}
         {configSchema || hasUsageFace || plugin.kind !== "builtin" ? (
-          <div className="flex shrink-0 items-center gap-1 border-b border-border/40 px-6">
+          <div className="flex shrink-0 items-center gap-1 border-b border-l1 px-6">
             {(["info", "settings", "source"] as const)
               .filter((key) =>
                 key === "settings" ? Boolean(configSchema || hasUsageFace)
@@ -882,7 +882,7 @@ export function PluginDetailModal({
                   </h4>
                   <ol className="space-y-1.5">
                     {pipelineStages.map((stage, index) => (
-                      <li key={stage.key} className="flex items-start gap-2 rounded-lg border border-border/50 px-3 py-2">
+                      <li key={stage.key} className="flex items-start gap-2 rounded-lg border border-l2 px-3 py-2">
                         <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary tabular-nums">{index + 1}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -940,7 +940,7 @@ export function PluginDetailModal({
 
         {/* 粘底保存栏（设置页且有改动） */}
         {configSchema && tab === "settings" ? (
-          <div className="flex shrink-0 items-center justify-between border-t border-border/50 px-6 py-3">
+          <div className="flex shrink-0 items-center justify-between border-t border-l1 px-6 py-3">
             <button
               type="button"
               onClick={() => void resetDefaults()}

@@ -986,7 +986,7 @@ function ProviderDetailPanel({
   };
 
   return (
-    <div className="space-y-3 rounded-md border border-border/40 bg-muted/20 p-4">
+    <div className="space-y-3 rounded-md border border-l1 bg-muted/20 p-4">
       {/* 头部：名称 + 当前使用徽标 + 删除 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -1146,7 +1146,7 @@ function ProviderDetailPanel({
 
       {/* 模型列表。v0.9.2 需求9：探测列表（落库持久）与已配置列表合并——
           探测出的未配置模型以弱化样式呈现（点击直接添加为该渠道模型并激活）。 */}
-      <div className="space-y-1.5 border-t border-border/40 pt-3">
+      <div className="space-y-1.5 border-t border-l1 pt-3">
         <div className="flex items-center justify-between">
           <Label className="text-[10px] text-muted-foreground/80">
             {t("config.models")} ({mergedModels.length})
@@ -1211,8 +1211,8 @@ function ProviderDetailPanel({
                     isCurrent
                       ? "border-primary/60 bg-primary/10"
                       : probeOnly
-                        ? "border-dashed border-border/50 opacity-80"
-                        : "border-border/30",
+                        ? "border-dashed border-l2 opacity-80"
+                        : "border-l1",
                   )}
                 >
                   <div className="flex items-center gap-2">

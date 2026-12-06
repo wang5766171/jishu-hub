@@ -18,7 +18,7 @@ export const ShellExecBody = memo(function ShellExecBody({ input, output, error 
   return (
     <div className="text-[0.95em] space-y-2">
       {/* 操作区：完整命令，可换行不截断 */}
-      <div className="rounded-[6px] border border-border/40 bg-[var(--tool-card-code-bg)] px-2.5 py-2">
+      <div className="rounded-[6px] border border-l1 bg-[var(--tool-card-code-bg)] px-2.5 py-2">
         <div className="flex items-start gap-2">
           <span className="shrink-0 font-mono text-muted-foreground select-none">$</span>
           <code className="font-mono text-[var(--color-foreground)] break-all whitespace-pre-wrap">{command}</code>
@@ -31,7 +31,7 @@ export const ShellExecBody = memo(function ShellExecBody({ input, output, error 
       </div>
       {/* 结果区：控制台输出（保留行结构；error 红色；超长尾窗） */}
       {hasResult && (
-        <div className="rounded-[6px] border border-border/40 bg-[var(--tool-card-code-bg)] overflow-hidden">
+        <div className="rounded-[6px] border border-l1 bg-[var(--tool-card-code-bg)] overflow-hidden">
           <div className="px-2.5 pt-1.5 text-[0.78em] font-medium text-muted-foreground flex items-center gap-1.5">
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--icon-success)]" />
             {t("sessions.toolOutputTitle", "执行结果")}

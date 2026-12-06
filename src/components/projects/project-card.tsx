@@ -113,7 +113,7 @@ export function ProjectCard({
             {visibleAgents.map((agent) => (
               <span
                 key={agent.id}
-                className="inline-flex max-w-[8rem] items-center rounded-full border border-border/60 bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                className="inline-flex max-w-[8rem] items-center rounded-full border border-l2 bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground"
                 title={agent.label}
               >
                 <span className="truncate">{agent.label}</span>
@@ -126,7 +126,7 @@ export function ProjectCard({
                   event.stopPropagation();
                   setAgentsExpanded((expanded) => !expanded);
                 }}
-                className="inline-flex items-center rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                className="inline-flex items-center rounded-full border border-l2 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 title={t("projects.viewAllAgents")}
               >
                 {agentsExpanded ? t("projects.collapseAgents") : `+${projectAgents.length - 2}`}
@@ -136,7 +136,7 @@ export function ProjectCard({
         ) : (
           <div className="mt-2 flex flex-wrap items-center gap-1">
             <span
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-border/60 bg-muted/30 px-1.5 py-0.5 text-[10px] italic text-muted-foreground/80"
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-l2 bg-muted/30 px-1.5 py-0.5 text-[10px] italic text-muted-foreground/80"
               title={t("projects.untrackedHint")}
             >
               <CircleSlash className="h-2.5 w-2.5" />
@@ -176,7 +176,7 @@ export function ProjectCard({
           {!managementMode && (
             <div className="relative" ref={menuRef}>
               <button
-                className="h-6 w-6 flex items-center justify-center rounded hover:bg-accent/50 transition-fast"
+                className="h-6 w-6 flex items-center justify-center rounded hover:bg-hover transition-fast"
                 aria-label={t("projects.moreActions")}
                 title={t("projects.moreActions")}
                 aria-haspopup="menu"
@@ -188,7 +188,7 @@ export function ProjectCard({
               {menuOpen && (
                 <div className="absolute right-0 bottom-full mb-1 w-28 rounded-lg border border-border bg-card shadow-lg z-20 overflow-hidden">
                   <button
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-accent/50 transition-fast"
+                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-hover transition-fast"
                     onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onClick(); }}
                   >
                     <PencilIcon className="h-3 w-3" />
@@ -197,14 +197,14 @@ export function ProjectCard({
                   {/* v0.10.0 需求1：项目记忆入口——打开项目详情并直接落到记忆页签
                       （请求经 project-section-nav 带给详情面板）。 */}
                   <button
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-accent/50 transition-fast"
+                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-hover transition-fast"
                     onClick={(e) => { e.stopPropagation(); setMenuOpen(false); requestProjectSection(project.encoded_name, "memory"); onClick(); }}
                   >
                     <Brain className="h-3 w-3" />
                     {t("memory.projectTitle")}
                   </button>
                   <button
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-accent/50 transition-fast"
+                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-hover transition-fast"
                     onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onEnterChat?.(); }}
                   >
                     <MessageSquareText className="h-3 w-3" />

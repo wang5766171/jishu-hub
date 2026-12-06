@@ -100,7 +100,7 @@ export function ActiveModelCard({
 
   const surfaceClass = cn(
     "flex w-full items-center gap-3 rounded-xl border bg-card px-4 py-3.5 text-left shadow-xs",
-    current ? "border-primary/40" : "border-dashed border-border/50",
+    current ? "border-primary/40" : "border-dashed border-l2",
   );
 
   if (readOnly) {
@@ -162,7 +162,7 @@ export function ActiveModelCard({
                   type="button"
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
-                    active ? "bg-primary/10 text-primary" : "hover:bg-accent/50",
+                    active ? "bg-primary/10 text-primary" : "hover:bg-hover",
                   )}
                   onClick={() => {
                     onSelect?.(o.value);

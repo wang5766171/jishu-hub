@@ -89,7 +89,7 @@ export function InstallGuideCard({
           type="button"
           onClick={() => setLeaving(true)}
           title={t("common.close", "关闭")}
-          className="rounded-md p-0.5 text-muted-foreground/70 transition-fast hover:bg-accent/60 hover:text-foreground"
+          className="rounded-md p-0.5 text-muted-foreground/70 transition-fast hover:bg-hover hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>

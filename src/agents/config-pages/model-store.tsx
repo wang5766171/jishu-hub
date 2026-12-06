@@ -235,7 +235,7 @@ function AdvancedSettingsBlock({
 
   return (
     <div className="space-y-6">
-      <div className="space-y-2.5 rounded-md border border-border/40 bg-muted/20 p-3">
+      <div className="space-y-2.5 rounded-md border border-l1 bg-muted/20 p-3">
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium">{t("config.envVarsTitle")}</span>
           <Button

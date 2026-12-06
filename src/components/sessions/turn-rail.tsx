@@ -123,7 +123,7 @@ export function TurnRail({ turns, activeIndex, onJump }: TurnRailProps) {
       </div>
       {hovered && (
         <div
-          className="pointer-events-none absolute left-6 z-20 w-72 max-w-[calc(100vw-5rem)] -translate-y-1/2 rounded-lg border border-border/60 bg-popover/95 px-3 py-2.5 text-left shadow-lg backdrop-blur"
+          className="pointer-events-none absolute left-6 z-20 w-72 max-w-[calc(100vw-5rem)] -translate-y-1/2 rounded-lg border border-l3 bg-popover/95 px-3 py-2.5 text-left shadow-lg backdrop-blur"
           style={{ top: hovered.top + 4 }}
         >
           <div className="text-[10px] font-medium text-muted-foreground/70">

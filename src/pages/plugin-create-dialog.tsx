@@ -558,7 +558,7 @@ export function PluginCreateDialog({
                       "flex flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors",
                       pluginType === tp.key
                         ? "border-primary bg-primary/5 text-primary"
-                        : "border-border/60 hover:border-primary/40 text-foreground",
+                        : "border-l2 hover:border-primary/40 text-foreground",
                       isEdit && "opacity-60 cursor-not-allowed",
                     )}
                   >
@@ -582,7 +582,7 @@ export function PluginCreateDialog({
 
             {/* 3a-2：能力段多选引导（创建模式）——先勾段后自动选型 */}
             {!isEdit && (
-              <div className="rounded-lg border border-dashed border-border/70 bg-muted/10 px-3 py-2.5">
+              <div className="rounded-lg border border-dashed border-l2 bg-muted/10 px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                   <span className="font-medium text-foreground/80">想组合多种能力？勾选要包含的段：</span>
                   {([
@@ -590,7 +590,7 @@ export function PluginCreateDialog({
                     ["MCP 工具（服务）", segMcp, setSegMcp],
                     ["Skill 知识（文件）", segSkill, setSegSkill],
                   ] as const).map(([text, on, set]) => (
-                    <label key={text} className="flex cursor-pointer items-center gap-1 rounded-md border border-border/60 px-2 py-1 hover:border-primary/40">
+                    <label key={text} className="flex cursor-pointer items-center gap-1 rounded-md border border-l2 px-2 py-1 hover:border-primary/40">
                       <input
                         type="checkbox"
                         checked={on}
@@ -636,7 +636,7 @@ export function PluginCreateDialog({
                         "flex flex-col items-center gap-1.5 rounded-md border p-3 text-xs transition-colors",
                         templateKey === tp.key
                           ? "border-primary bg-primary/5 text-primary"
-                          : "border-border/60 hover:border-primary/40",
+                          : "border-l2 hover:border-primary/40",
                       )}
                     >
                       {tp.icon}
@@ -650,7 +650,7 @@ export function PluginCreateDialog({
                       setBatchJson("");
                       setBatchOpen(true);
                     }}
-                    className="flex flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-border/70 p-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-l2 p-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
                   >
                     <FileJson className="h-4 w-4" />
                     <span className="text-center leading-tight">{tr("plugins.mcpBatchImport", "JSON 批量导入")}</span>
@@ -740,7 +740,7 @@ export function PluginCreateDialog({
                                         applySkillImport(src);
                                         setSkillSourcesOpen(false);
                                       }}
-                                      className="flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-fast hover:bg-accent/60"
+                                      className="flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-fast hover:bg-hover"
                                     >
                                       <span className="flex items-center gap-1.5 text-xs text-foreground">
                                         <span className="truncate font-medium">{src.name}</span>
@@ -833,7 +833,7 @@ export function PluginCreateDialog({
             {/* 自定义插件（需求19 第八轮·声明式能力插件）：核心 = 管理面板声明
              *（面板标题 + 只读命令项，hub 渲染执行——零代码零脚本）。 */}
             {pluginType === "custom" && (
-              <div className="rounded-md border border-border/50 p-3 space-y-3">
+              <div className="rounded-md border border-l2 p-3 space-y-3">
                 <p className="text-xs font-medium">{tr("plugins.panelSectionTitle", "管理面板声明")}</p>
                 <Labeled labelKey="plugins.fPanelTitle" fallback="面板标题 *">
                   <Input
@@ -902,7 +902,7 @@ export function PluginCreateDialog({
             {/* 自定义插件附加声明（折叠，可选）：用法注入 [tool]——教会 agent
              * 面板命令的用法。 */}
             {pluginType === "custom" && (
-              <details className="rounded-md border border-border/50 p-3">
+              <details className="rounded-md border border-l2 p-3">
                 <summary className="cursor-pointer select-none text-xs font-medium">
                   {tr("plugins.customExtraSection", "附加声明（可选）：用法注入")}
                 </summary>
@@ -912,7 +912,7 @@ export function PluginCreateDialog({
 
             {/* CLI 类型核心分组：工具能力声明（会话注入的用法说明）。 */}
             {pluginType === "cli" && (
-              <div className="rounded-md border border-border/50 p-3 space-y-3">
+              <div className="rounded-md border border-l2 p-3 space-y-3">
                 <p className="text-xs font-medium">{tr("plugins.toolSection", "工具能力声明")}</p>
                 {toolDeclareFields}
               </div>
@@ -922,11 +922,11 @@ export function PluginCreateDialog({
              * 解析器未启用且非编辑 → 提示锁定）。 */}
             {pluginType === "mcp" &&
               (mcpLocked ? (
-                <div className="rounded-md border border-dashed border-border/70 bg-muted/20 p-3 text-xs text-muted-foreground">
+                <div className="rounded-md border border-dashed border-l2 bg-muted/20 p-3 text-xs text-muted-foreground">
                   {tr("plugins.mcpResolverDisabled", "需先启用「MCP 解析器」插件后才能添加 MCP 工具")}
                 </div>
               ) : (
-                <div className="rounded-md border border-border/50 p-3 space-y-3">
+                <div className="rounded-md border border-l2 p-3 space-y-3">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-medium">{tr("plugins.mcpSection", "MCP server 声明")}</p>
                     <div className="flex gap-1">
@@ -939,7 +939,7 @@ export function PluginCreateDialog({
                             "rounded-full border px-2.5 py-0.5 text-[10px] transition-colors",
                             form.mcpMode === mode
                               ? "border-primary bg-primary/5 text-primary"
-                              : "border-border/60 text-muted-foreground",
+                              : "border-l2 text-muted-foreground",
                           )}
                         >
                           {mode === "form"
@@ -963,7 +963,7 @@ export function PluginCreateDialog({
                               "rounded-full border px-2.5 py-0.5 text-[10px] transition-colors",
                               form.mcpTransport === tp
                                 ? "border-primary bg-primary/5 text-primary"
-                                : "border-border/60 text-muted-foreground",
+                                : "border-l2 text-muted-foreground",
                             )}
                           >
                             {tp === "stdio"
@@ -1060,11 +1060,11 @@ export function PluginCreateDialog({
              * 多条/带名 → [[skill]] 数组（部署名 <插件id>__<name>）。 */}
             {pluginType === "skill" &&
               (skillLocked ? (
-                <div className="rounded-md border border-dashed border-border/70 bg-muted/20 p-3 text-xs text-muted-foreground">
+                <div className="rounded-md border border-dashed border-l2 bg-muted/20 p-3 text-xs text-muted-foreground">
                   {tr("plugins.skillResolverDisabled", "需先启用「Skill 解析器」插件后才能添加 Skill 工具")}
                 </div>
               ) : (
-                <div className="rounded-md border border-border/50 p-3 space-y-3">
+                <div className="rounded-md border border-l2 p-3 space-y-3">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-medium">{tr("plugins.skillSection", "Skill 声明")}</p>
                     <Button
@@ -1093,7 +1093,7 @@ export function PluginCreateDialog({
                       </div>
                       <button
                         type="button"
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-hover hover:text-foreground"
                         onClick={() => setSkillFolder(null)}
                       >
                         {tr("plugins.skillFolderExit", "改用纯文本")}
@@ -1106,7 +1106,7 @@ export function PluginCreateDialog({
                     </p>
                   )}
                   {form.skillEntries.map((entry, idx) => (
-                    <div key={idx} className="space-y-2 rounded-md border border-border/40 p-2.5">
+                    <div key={idx} className="space-y-2 rounded-md border border-l1 p-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-muted-foreground">
                           {tr("plugins.skillEntryLabel", "Skill")} #{idx + 1}
@@ -1184,7 +1184,7 @@ export function PluginCreateDialog({
              * 检测并入总控监控是后续路线；MCP 编辑时 probe 段值经表单状态
              * 原样保留提交）。 */}
             {pluginType !== "mcp" && (
-<div className="rounded-md border border-border/50 p-3 space-y-3">
+<div className="rounded-md border border-l2 p-3 space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-medium">{tr("plugins.probeSection", "安装探测")}{
                 pluginType === "cli" ? (
@@ -1231,7 +1231,7 @@ export function PluginCreateDialog({
 
             {/* 传输（仅智能体插件——工具插件无 transport 段，schema 互斥） */}
             {!isTool && (
-            <div className="rounded-md border border-border/50 p-3 space-y-3">
+            <div className="rounded-md border border-l2 p-3 space-y-3">
               <div className="flex items-center gap-2">
                 <p className="text-xs font-medium">{tr("plugins.transportSection", "传输方式")}</p>
                 {(["cli", "acp"] as const).map((kind) => (
@@ -1243,7 +1243,7 @@ export function PluginCreateDialog({
                       "rounded-full border px-2.5 py-0.5 text-[10px] transition-colors",
                       form.transportKind === kind
                         ? "border-primary bg-primary/5 text-primary"
-                        : "border-border/60 text-muted-foreground",
+                        : "border-l2 text-muted-foreground",
                     )}
                   >
                     {kind === "cli" ? "CLI 进程" : "ACP 协议"}
@@ -1313,7 +1313,7 @@ export function PluginCreateDialog({
             {/* 配置与会话（仅智能体插件——工具插件 schema 禁止 config/session 段） */}
             {!isTool && (
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-md border border-border/50 p-3 space-y-3">
+              <div className="rounded-md border border-l2 p-3 space-y-3">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-medium">{tr("plugins.configSection", "配置文件")}</p>
                   <Switch
@@ -1351,7 +1351,7 @@ export function PluginCreateDialog({
                             "rounded-full border px-2.5 py-0.5 text-[10px] font-mono",
                             form.configFormat === fmt
                               ? "border-primary bg-primary/5 text-primary"
-                              : "border-border/60 text-muted-foreground",
+                              : "border-l2 text-muted-foreground",
                           )}
                         >
                           {fmt}
@@ -1361,7 +1361,7 @@ export function PluginCreateDialog({
                   </>
                 )}
               </div>
-              <div className="rounded-md border border-border/50 p-3 space-y-3">
+              <div className="rounded-md border border-l2 p-3 space-y-3">
                 <p className="text-xs font-medium">{tr("plugins.sessionSection", "会话存储")}</p>
                 <div className="flex gap-2">
                   {(["hub", "none"] as const).map((store) => (
@@ -1373,7 +1373,7 @@ export function PluginCreateDialog({
                         "rounded-full border px-2.5 py-0.5 text-[10px]",
                         form.sessionStore === store
                           ? "border-primary bg-primary/5 text-primary"
-                          : "border-border/60 text-muted-foreground",
+                          : "border-l2 text-muted-foreground",
                       )}
                     >
                       {store === "hub"

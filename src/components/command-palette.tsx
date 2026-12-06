@@ -91,7 +91,7 @@ export function CommandPalette({ sessionId }: { sessionId: string | null }) {
         className="w-[min(520px,92vw)] overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 border-b border-border/50 px-3.5 py-2.5">
+        <div className="flex items-center gap-2 border-b border-l1 px-3.5 py-2.5">
           <Search className="h-4 w-4 text-muted-foreground" />
           <input
             ref={inputRef}
@@ -104,7 +104,7 @@ export function CommandPalette({ sessionId }: { sessionId: string | null }) {
             placeholder={i18n.t("commandPalette.searchPlaceholder", { defaultValue: "" })}
             className="h-6 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
           />
-          <kbd className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">Esc</kbd>
+          <kbd className="rounded border border-l2 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">Esc</kbd>
         </div>
         <div className="max-h-72 overflow-y-auto py-1">
           {filtered.length === 0 && (
@@ -120,7 +120,7 @@ export function CommandPalette({ sessionId }: { sessionId: string | null }) {
               onClick={() => void run(it)}
               className={
                 "flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs " +
-                (i === index ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/50")
+                (i === index ? "bg-active text-foreground" : "text-foreground/80 hover:bg-hover")
               }
             >
               {it.kind === "panel" ? (

@@ -1772,7 +1772,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       {sceneSuggest && (sceneSuggest.installItems.length > 0 || sceneSuggest.mountItems.length > 0) && (
         <div
           data-scene-suggest={sceneSuggest.origin}
-          className="relative mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
+          className="relative mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-l2 bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
           <span>{t("sessions.equipSuggestTitle", "推荐插件")}</span>
@@ -1799,7 +1799,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               data-mount-suggest={item.id}
               title={t("sessions.equipSuggestMountHint", "点击使用")}
               onClick={() => insertToolToken(item.title)}
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-border/70 bg-background/70 px-2.5 py-0.5 text-foreground/75 transition-fast hover:border-primary/50 hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-l2 bg-background/70 px-2.5 py-0.5 text-foreground/75 transition-fast hover:border-primary/50 hover:text-foreground"
             >
               <Plus className="h-2.5 w-2.5 shrink-0 text-muted-foreground" />
               {item.title}
@@ -1809,7 +1809,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             type="button"
             onClick={handleDismissSceneSuggest}
             title={t("sessions.sceneSuggestDismiss")}
-            className="ml-auto rounded-md p-0.5 text-muted-foreground/70 transition-fast hover:bg-accent/60 hover:text-foreground"
+            className="ml-auto rounded-md p-0.5 text-muted-foreground/70 transition-fast hover:bg-hover hover:text-foreground"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1817,7 +1817,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           {suggestPopover && (
             <div
               data-equip-popover={suggestPopover.ref}
-              className="absolute left-3 top-full z-30 mt-1 w-72 rounded-lg border border-border/70 bg-popover p-3 text-xs shadow-lg"
+              className="absolute left-3 top-full z-30 mt-1 w-72 rounded-lg border border-l3 bg-popover p-3 text-xs shadow-lg"
             >
               <div className="flex items-center gap-1.5">
                 <span className="font-medium text-foreground">{suggestPopover.title}</span>
@@ -1836,7 +1836,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               <div className="mt-2 flex justify-end gap-1.5">
                 <button
                   type="button"
-                  className="rounded-md border border-border/60 px-2 py-1 text-[10px] hover:bg-accent/50"
+                  className="rounded-md border border-l2 px-2 py-1 text-[10px] hover:bg-hover"
                   onClick={() => {
                     setSuggestError(null);
                     setSuggestPopover(null);
@@ -1930,8 +1930,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     className={cn(
                       "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-fast",
                       i === Math.min(suggestIndex, slashItems.length - 1)
-                        ? "bg-accent/70 text-foreground"
-                        : "text-muted-foreground hover:bg-accent/40",
+                        ? "bg-active text-foreground"
+                        : "text-muted-foreground hover:bg-hover",
                     )}
                   >
                     <Command className="h-3.5 w-3.5 shrink-0 text-[var(--icon-action)]" />
@@ -1955,8 +1955,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-fast",
                     i === Math.min(suggestIndex, fileItems.length - 1)
-                      ? "bg-accent/70 text-foreground"
-                      : "text-muted-foreground hover:bg-accent/40",
+                      ? "bg-active text-foreground"
+                      : "text-muted-foreground hover:bg-hover",
                   )}
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />
@@ -2066,7 +2066,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                       handleFileSelect();
                     }}
                     disabled={disabled || sending || isStreaming || !allowFiles}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Paperclip className="h-4 w-4 text-[var(--icon-action)]" />
                     <span>{t("sessions.attachFile")}</span>
@@ -2110,7 +2110,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                         data-tool-category={tool.category ?? "cli"}
                         data-tool-name={tool.display_name}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-45",
+                          "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45",
                           indent && "pl-4",
                         )}
                       >
@@ -2120,7 +2120,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     );
                     return (
                     hasSelectableTools && (
-                    <div className="my-1 border-t border-border/60 pt-1">
+                    <div className="my-1 border-t border-l1 pt-1">
                       {readonlyMode && (
                       <p className="px-2 pb-1 text-[10px] leading-snug text-muted-foreground/80">
                         {t("sessions.readonlyToolNote", "只读模式不加载插件动作类工具")}
@@ -2136,7 +2136,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                             type="button"
                             aria-expanded={toolSubmenu === "mcp"}
                             onClick={() => setToolSubmenu((cur) => (cur === "mcp" ? null : "mcp"))}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-hover"
                           >
                             <Server className="h-4 w-4 shrink-0 text-[var(--icon-action)]" />
                             <span className="flex-1">{t("sessions.mcpSection", "MCP 服务")}</span>
@@ -2151,7 +2151,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                             type="button"
                             aria-expanded={toolSubmenu === "skill"}
                             onClick={() => setToolSubmenu((cur) => (cur === "skill" ? null : "skill"))}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-hover"
                           >
                             <Sparkles className="h-4 w-4 shrink-0 text-[var(--icon-theme)]" />
                             <span className="flex-1">{t("sessions.skillSection", "Skill")}</span>
@@ -2166,7 +2166,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                             type="button"
                             aria-expanded={toolSubmenu === "extension"}
                             onClick={() => setToolSubmenu((cur) => (cur === "extension" ? null : "extension"))}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-hover"
                           >
                             <Package className="h-4 w-4 shrink-0 text-[var(--icon-config)]" />
                             <span className="flex-1">{t("sessions.extensionSection", "扩展")}</span>
@@ -2181,7 +2181,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                             type="button"
                             aria-expanded={toolSubmenu === "agent-tool"}
                             onClick={() => setToolSubmenu((cur) => (cur === "agent-tool" ? null : "agent-tool"))}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-accent/60"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground transition-fast hover:bg-hover"
                           >
                             <Wrench className="h-4 w-4 shrink-0 text-[var(--icon-action)]" />
                             <span className="flex-1">{t("sessions.agentToolSection", "插件工具")}</span>
@@ -2220,7 +2220,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     disabled={disabled || sending || isStreaming || accessModeStatus === "loading"}
                     title={accessModeTitle ?? t("sessions.accessMode")}
                     className={cn(
-                      "flex h-8 items-center gap-1.5 rounded-full border border-border/50 bg-background/80 px-2.5 text-xs text-muted-foreground transition-fast hover:bg-accent/45 hover:text-foreground",
+                      "flex h-8 items-center gap-1.5 rounded-full border border-l2 bg-background/80 px-2.5 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
                       accessModeReadOnly && "cursor-default hover:bg-background/80 hover:text-muted-foreground",
                     )}
                   >
@@ -2239,8 +2239,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                             onAccessModeChange?.(option.value);
                           }}
                           className={cn(
-                            "flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-fast hover:bg-accent/60",
-                            option.value === accessModeValue ? "bg-accent/30" : "",
+                            "flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-fast hover:bg-hover",
+                            option.value === accessModeValue ? "bg-active" : "",
                           )}
                         >
                           <div className="min-w-0 flex-1">

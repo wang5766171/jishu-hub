@@ -166,7 +166,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
 
   if (phase === "limited") {
     return (
-      <div className="my-1 rounded-[8px] border border-border/40 bg-[var(--tool-card-bg)] px-3 py-2 text-xs text-muted-foreground" data-equip-recommend="limited" data-no-search="">
+      <div className="my-1 rounded-[8px] border border-l1 bg-[var(--tool-card-bg)] px-3 py-2 text-xs text-muted-foreground" data-equip-recommend="limited" data-no-search="">
         {t("equip.recommendAlreadyDone", "本次会话已推荐过插件，可到插件市场查看更多")}
       </div>
     );
@@ -196,7 +196,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           return (
             <label
               key={row.ref}
-              className={cn("flex items-start gap-2 rounded-lg border px-2.5 py-2", st?.state === "ok" ? "border-border/40 opacity-70" : "border-border/60")}
+              className={cn("flex items-start gap-2 rounded-lg border px-2.5 py-2", st?.state === "ok" ? "border-l1 opacity-70" : "border-l2")}
             >
               <input
                 type="checkbox"
@@ -265,7 +265,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           </p>
         )}
       </div>
-      <div className="flex items-center justify-between gap-2 border-t border-border/40 px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-t border-l1 px-3 py-2">
         {done ? (
           <span className="text-xs text-muted-foreground">
             {skipped.length > 0
@@ -286,7 +286,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           {runner.running ? (
             <button
               type="button"
-              className="rounded-md border border-border/60 px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+              className="rounded-md border border-l2 px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
               onClick={() => runner.cancel()}
             >
               {t("equip.cancelRemaining", "取消剩余项")}
@@ -295,7 +295,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
             failed.length > 0 && (
               <button
                 type="button"
-                className="rounded-md border border-border/60 px-2 py-1 text-[10px] hover:bg-accent/50"
+                className="rounded-md border border-l2 px-2 py-1 text-[10px] hover:bg-hover"
                 onClick={() => runner.retryFailed()}
               >
                 {t("equip.retryFailed", "重试失败项")}

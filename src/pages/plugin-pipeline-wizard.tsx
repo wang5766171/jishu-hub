@@ -127,7 +127,7 @@ export function PluginPipelineWizard({
 
   if (!open) return null;
   const label = "mb-1 block text-[11px] font-medium text-muted-foreground";
-  const inputCls = "h-7 w-full rounded-md border border-border/70 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
+  const inputCls = "h-7 w-full rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
 
   const patch = (i: number, next: Partial<StageDraft>): void => {
     setStages((prev) => prev.map((s, j) => (j === i ? { ...s, ...next } : s)));
@@ -183,7 +183,7 @@ export function PluginPipelineWizard({
             </div>
             <div className="space-y-1.5">
               {stages.map((stage, i) => (
-                <div key={i} className="rounded-lg border border-border/70">
+                <div key={i} className="rounded-lg border border-l2">
                   <div className="flex items-center gap-2 px-3 py-2">
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border text-[10px] text-muted-foreground">
                       {i + 1}
@@ -201,10 +201,10 @@ export function PluginPipelineWizard({
                         {stage.gate ? t("plugins.wiz.stageGate", " · 需确认") : ""}
                       </span>
                     </button>
-                    <button type="button" title={t("plugins.wiz.moveUp", "上移")} onClick={() => move(i, -1)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+                    <button type="button" title={t("plugins.wiz.moveUp", "上移")} onClick={() => move(i, -1)} className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground">
                       <ArrowUp className="h-3 w-3" />
                     </button>
-                    <button type="button" title={t("plugins.wiz.moveDown", "下移")} onClick={() => move(i, 1)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+                    <button type="button" title={t("plugins.wiz.moveDown", "下移")} onClick={() => move(i, 1)} className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground">
                       <ArrowDown className="h-3 w-3" />
                     </button>
                     <button
@@ -217,7 +217,7 @@ export function PluginPipelineWizard({
                     </button>
                   </div>
                   {expanded === i && (
-                    <div className="space-y-2 border-t border-border/50 bg-muted/10 px-3 py-2.5">
+                    <div className="space-y-2 border-t border-l1 bg-muted/10 px-3 py-2.5">
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <span className={label}>{t("plugins.wiz.stageName", "阶段名")}</span>
@@ -250,7 +250,7 @@ export function PluginPipelineWizard({
                       <div>
                         <span className={label}>{t("plugins.wiz.promptLabel", "提示词")}{stage.template !== "custom" ? t("plugins.wiz.promptAppendNote", "（追加在模板基座上）") : t("plugins.wiz.promptRequired", " *")}</span>
                         <textarea
-                          className="min-h-16 w-full rounded-md border border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary/60"
+                          className="min-h-16 w-full rounded-md border border-l2 bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary/60"
                           value={stage.prompt}
                           onChange={(e) => patch(i, { prompt: e.target.value })}
                           placeholder={stage.template === "custom" ? t("plugins.wiz.promptPlaceholderCustom", "该阶段的指令（必填）") : t("plugins.wiz.promptPlaceholderTemplate", "对模板提示词的补充（可选）")}
@@ -277,7 +277,7 @@ export function PluginPipelineWizard({
             <pre className="max-h-36 overflow-auto font-mono text-[10px] leading-relaxed text-foreground/80">{buildToml()}</pre>
           </div>
         </div>
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/50 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-l1 px-5 py-3">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("common.cancel", "取消")}</Button>
           <Button size="sm" onClick={() => void save()} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

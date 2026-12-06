@@ -178,7 +178,7 @@ export function CodexProvidersBlock({
 
         {customFormOpen ? (
           /* 添加自定义渠道表单（v0.7.6 需求3：与预置渠道右栏同构 + 地址输入）。 */
-          <div className="space-y-3 rounded-md border border-border/40 bg-muted/20 p-4">
+          <div className="space-y-3 rounded-md border border-l1 bg-muted/20 p-4">
             <div className="text-sm font-medium">{t("config.channelAddCustom")}</div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {t("config.codexCustomChannelHint")}
@@ -201,7 +201,7 @@ export function CodexProvidersBlock({
           /* 官方直连视图：提示 + 认证卡 + 模型列表（模型候选 =
              CODEX_DIRECT_MODELS + 直连态自定义记忆）。 */
           <div className="space-y-3">
-            <div className="rounded-md border border-border/40 bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+            <div className="rounded-md border border-l1 bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
               {t("config.codexDirectHint")}
             </div>
             {agentId && (
@@ -389,7 +389,7 @@ function CodexChannelModels({
   void tick;
 
   return (
-    <div className="space-y-1.5 rounded-md border border-border/40 bg-muted/20 p-4">
+    <div className="space-y-1.5 rounded-md border border-l1 bg-muted/20 p-4">
       <div className="flex items-center justify-between">
         <Label className="text-[10px] text-muted-foreground/80">
           {t("config.models")} ({all.length})
@@ -408,7 +408,7 @@ function CodexChannelModels({
                 key={mid}
                 className={
                   "flex items-center gap-2 rounded border px-2 py-1.5 " +
-                  (isCurrent ? "border-primary/60 bg-primary/10" : "border-border/30")
+                  (isCurrent ? "border-primary/60 bg-primary/10" : "border-l1")
                 }
               >
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{mid}</span>

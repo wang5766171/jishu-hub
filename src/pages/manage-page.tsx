@@ -185,7 +185,7 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
     <div className="flex h-full">
       {/* Left: grouped menu sidebar（v0.7.4 R4：加宽分组菜单） */}
       <div
-        className="flex w-52 shrink-0 flex-col border-r border-border/30 py-4"
+        className="flex w-52 shrink-0 flex-col border-r border-l1 py-4"
         style={{ background: "var(--color-layer-1)" }}
       >
         <div className="px-3">
@@ -214,8 +214,8 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
                   className={cn(
                     "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-fast",
                     activeTab === id
-                      ? "bg-accent text-accent-foreground font-medium"
-                      : "text-muted-foreground hover:bg-accent/30 hover:text-foreground",
+                      ? "bg-active text-foreground font-medium"
+                      : "text-muted-foreground hover:bg-hover hover:text-foreground",
                   )}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -231,7 +231,7 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
             const newLang = i18n.language.startsWith('zh') ? 'en' : 'zh';
             i18n.changeLanguage(newLang);
           }}
-          className="mx-3 flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-fast text-muted-foreground hover:bg-accent/30 hover:text-foreground"
+          className="mx-3 flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
           title={i18n.language.startsWith('zh') ? "Switch to English" : "切换到中文"}
         >
           <Globe className="h-4 w-4 shrink-0" />

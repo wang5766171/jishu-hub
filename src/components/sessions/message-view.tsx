@@ -300,7 +300,7 @@ const ThinkingBlock = memo(function ThinkingBlock({ block }: { block: ContentBlo
 
   return (
     <details
-      className="rounded-[6px] border border-border/40 bg-[var(--message-thinking-bg)] px-2.5 py-1.5 text-xs text-muted-foreground"
+      className="rounded-[6px] border border-l1 bg-[var(--message-thinking-bg)] px-2.5 py-1.5 text-xs text-muted-foreground"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer select-none hover:text-foreground">
@@ -506,7 +506,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       onClick={handleCopy}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
       title={t("sessions.copy")}
     >
       {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -950,7 +950,7 @@ function UserBubbleImpl({
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-hover"
                 >
                   {t("common.cancel", "取消")}
                 </button>
@@ -1056,7 +1056,7 @@ function UserBubbleImpl({
               e.stopPropagation();
               onDismissUnsent(msg);
             }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-destructive hover:bg-muted transition-colors"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-destructive hover:bg-hover transition-colors"
               title={t("sessions.unsentDismiss", "删除这条未送达消息")}
             >
               <Trash2 className="h-3 w-3" />
@@ -1076,7 +1076,7 @@ function UserBubbleImpl({
                 setDraftToolIds(hasKnownToolToken(displayText || copyText, toolNames) ? [] : toolIds);
                 setEditing(true);
               }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
               title={t("sessions.editLastMessage", "编辑并重发")}
             >
               <Pencil className="h-3 w-3" />
@@ -1633,7 +1633,7 @@ export const MessageView = memo(function MessageView({
               type="button"
               data-search-more={item.hidden}
               onClick={showMoreHits}
-              className="mx-auto block rounded-full border border-border/60 bg-muted/50 px-4 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+              className="mx-auto block rounded-full border border-l2 bg-muted/50 px-4 py-1.5 text-xs text-muted-foreground hover:bg-hover"
             >
               {t("sessions.searchMoreHits", { count: item.hidden })}
             </button>
@@ -1647,7 +1647,7 @@ export const MessageView = memo(function MessageView({
             key="load-earlier"
             type="button"
             onClick={() => setWindowRows((n) => n + RENDER_WINDOW_ROWS * 2)}
-            className="mx-auto block rounded-full border border-border/60 bg-muted/50 px-4 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+            className="mx-auto block rounded-full border border-l2 bg-muted/50 px-4 py-1.5 text-xs text-muted-foreground hover:bg-hover"
           >
             {t("sessions.loadEarlier", "加载更早的消息（剩余 {{count}} 行）", { count: hiddenCount })}
           </button>
@@ -1671,7 +1671,7 @@ export const MessageView = memo(function MessageView({
             data-search-empty=""
             className="pointer-events-none sticky top-2 z-10 flex h-0 items-start justify-center"
           >
-            <span className="rounded-full border border-border/60 bg-background/90 px-3 py-1 text-xs text-muted-foreground">
+            <span className="rounded-full border border-l2 bg-background/90 px-3 py-1 text-xs text-muted-foreground">
               {t("sessions.searchNoMatch", { query: renderingQuery })}
             </span>
           </div>

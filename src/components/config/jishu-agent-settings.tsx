@@ -206,7 +206,7 @@ export function JishuAgentSettingsBlock({
       )}
 
       {/* 上下文压缩 */}
-      <div className="space-y-2.5 rounded-md border border-border/40 bg-muted/20 p-3">
+      <div className="space-y-2.5 rounded-md border border-l1 bg-muted/20 p-3">
         <div className="flex items-center justify-between gap-3">
           <Label className="inline-flex items-center gap-0.5">
             {t("config.compactionTitle")}
@@ -289,7 +289,7 @@ export function JishuAgentSettingsBlock({
       </div>
 
       {/* 初始工具集 */}
-      <div className="space-y-2.5 rounded-md border border-border/40 bg-muted/20 p-3">
+      <div className="space-y-2.5 rounded-md border border-l1 bg-muted/20 p-3">
         <div className="flex items-center justify-between gap-3">
           <Label className="inline-flex items-center gap-0.5">
             {t("config.defaultToolsTitle")}
@@ -364,7 +364,7 @@ export function JishuAgentSettingsBlock({
       </div>
 
       {/* 请求重试 */}
-      <div className="space-y-2.5 rounded-md border border-border/40 bg-muted/20 p-3">
+      <div className="space-y-2.5 rounded-md border border-l1 bg-muted/20 p-3">
         <div className="flex items-center justify-between gap-3">
           <Label className="inline-flex items-center gap-0.5">
             {t("config.retryTitle")}

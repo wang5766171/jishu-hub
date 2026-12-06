@@ -197,7 +197,7 @@ function MountFaces({ pluginId, primary }: { pluginId: string; primary: FormValu
         return (
           <span
             key={k}
-            className="inline-flex items-center gap-0.5 rounded-full border border-border/50 bg-muted/40 px-1.5 py-px text-[9px] text-muted-foreground/80"
+            className="inline-flex items-center gap-0.5 rounded-full border border-l2 bg-muted/40 px-1.5 py-px text-[9px] text-muted-foreground/80"
           >
             <Icon className="h-2.5 w-2.5" />
             {label}
@@ -381,7 +381,7 @@ const IMPL_BADGE: Record<ImplKind, { key: string; fallback: string; cls: string 
  * 来源筛选排在实现后面。 */
 type SourceValue = "builtin" | "custom" | "market";
 const SOURCE_BADGE: Record<SourceValue, { key: string; fallback: string; cls: string }> = {
-  builtin: { key: "plugins.identityBuiltin", fallback: "内置", cls: "border-border/60 text-muted-foreground" },
+  builtin: { key: "plugins.identityBuiltin", fallback: "内置", cls: "border-l2 text-muted-foreground" },
   custom: { key: "plugins.identityCustom", fallback: "自建", cls: "border-emerald-500/40 text-emerald-600" },
   market: { key: "plugins.identityMarket", fallback: "市场安装", cls: "border-primary/40 text-primary" },
 };
@@ -980,7 +980,7 @@ export function PluginsPage({
             key={plugin.id}
             data-plugin-card={plugin.id}
             className={cn(
-              "flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3 transition-colors hover:border-border",
+              "flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3 transition-colors hover:border-border",
               spotlightId === plugin.id && "ring-2 ring-primary animate-pulse"
             )}
           >
@@ -1061,7 +1061,7 @@ export function PluginsPage({
               {(() => {
                 const f = FORM_BADGE[formOf(plugin)];
                 return (
-                  <Badge variant="outline" className="border-border/60 px-1 py-0 text-[9px] text-muted-foreground">
+                  <Badge variant="outline" className="border-l2 px-1 py-0 text-[9px] text-muted-foreground">
                     {tr(f.key, f.fallback)}
                   </Badge>
                 );
@@ -1506,7 +1506,7 @@ export function PluginsPage({
         refreshExtGui();
       })();
       return (
-        <div key={src} className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3">
+        <div key={src} className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3">
           <div className="flex items-center gap-2">
             <Package className="h-4 w-4 shrink-0 text-primary/70" />
             <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" title={pkg}>{pkg}</span>
@@ -1854,7 +1854,7 @@ export function PluginsPage({
       </div>
 
       {/* v0.9.7 需求3 C2：插件中心二级页签——已安装（原管理面）| 插件市场。 */}
-      <div className="flex items-center gap-1.5 border-b border-border/40 pb-2">
+      <div className="flex items-center gap-1.5 border-b border-l1 pb-2">
         <button
           type="button"
           onClick={() => setView("installed")}
@@ -1862,7 +1862,7 @@ export function PluginsPage({
             "rounded-full px-3 py-1 text-xs font-medium transition-colors",
             view === "installed"
               ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
           )}
         >
           {tr("market.tabInstalled", "已安装")}
@@ -1874,7 +1874,7 @@ export function PluginsPage({
             "rounded-full px-3 py-1 text-xs font-medium transition-colors",
             view === "market"
               ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
           )}
         >
           {tr("market.tabMarket", "插件市场")}
@@ -1969,7 +1969,7 @@ export function PluginsPage({
 
       {/* v0.9.3 需求11：分类横向 tab（胶囊形态）——业务 tab（Y 轴：在哪用）
           × 实现筛选（X 轴：怎么造）双视角（批次2）+ 需求14 搜索框（G8）。 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-l1 pb-3">
         <div className="flex flex-wrap items-center gap-1.5">
         {PLUGIN_CATEGORIES.map((cat) => {
           const items = cat.key === "extension"
@@ -1985,7 +1985,7 @@ export function PluginsPage({
                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                 active
                   ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  : "text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
             >
               {tr(cat.labelKey, cat.fallback)}
@@ -2020,7 +2020,7 @@ export function PluginsPage({
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     implFilter === k
                       ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-border/60 text-muted-foreground hover:text-foreground",
+                      : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {k === "all" ? tr("plugins.implAll", "全部") : tr(IMPL_BADGE[k].key, IMPL_BADGE[k].fallback)}
@@ -2044,7 +2044,7 @@ export function PluginsPage({
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     sourceFilter === k
                       ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-border/60 text-muted-foreground hover:text-foreground",
+                      : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {k === "all" ? tr("plugins.sourceAll", "全部") : tr(SOURCE_BADGE[k].key, SOURCE_BADGE[k].fallback)}
@@ -2067,7 +2067,7 @@ export function PluginsPage({
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     formFilter === k
                       ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-border/60 text-muted-foreground hover:text-foreground",
+                      : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {k === "all" ? tr("plugins.formAll", "全部") : tr(FORM_BADGE[k].key, FORM_BADGE[k].fallback)}
@@ -2277,7 +2277,7 @@ export function PluginsPage({
           </DialogHeader>
           <div className="max-h-[60vh] space-y-3 overflow-y-auto">
             {(panelTarget?.panel?.items ?? []).map((item, index) => (
-              <div key={index} className="rounded-md border border-border/60 p-2">
+              <div key={index} className="rounded-md border border-l2 p-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium truncate">{item.label}</span>
                   <Button
@@ -2343,7 +2343,7 @@ function DevLogCard() {
   };
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3 transition-colors hover:border-border">
+    <div className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3 transition-colors hover:border-border">
       <div className="flex items-center gap-2">
         <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md bg-muted/50 text-muted-foreground">
           <BugIcon className="h-4 w-4" />
@@ -2376,7 +2376,7 @@ function DevLogCard() {
         <Badge variant="outline" className={cn("px-1 py-0 text-[9px]", IDENTITY_BADGE.core.cls)}>
           {t("plugins.coreBadge", "核心引擎")}
         </Badge>
-        <Badge variant="outline" className="border-border/60 px-1 py-0 text-[9px] text-muted-foreground">
+        <Badge variant="outline" className="border-l2 px-1 py-0 text-[9px] text-muted-foreground">
           {t("plugins.formSidebarPanel", "侧边栏面板")}
         </Badge>
         <span className="text-[10px] text-muted-foreground">

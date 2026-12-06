@@ -68,7 +68,7 @@ function PartialOutputBlock({ text }: { text: string }) {
       </div>
       <pre
         ref={preRef}
-        className="font-mono text-[0.92em] bg-[var(--tool-card-code-bg)] border border-border/45 rounded-[6px] p-2.5 overflow-x-auto max-h-56 overflow-y-auto whitespace-pre-wrap break-all"
+        className="font-mono text-[0.92em] bg-[var(--tool-card-code-bg)] border border-l2 rounded-[6px] p-2.5 overflow-x-auto max-h-56 overflow-y-auto whitespace-pre-wrap break-all"
       >{display}</pre>
     </div>
   );
@@ -270,7 +270,7 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
       </button>
 
       {expanded && (
-        <div data-call-body="" className="border-t border-border/40 px-3 py-2">
+        <div data-call-body="" className="border-t border-l1 px-3 py-2">
           <ToolCallCardBody call={call} />
         </div>
       )}

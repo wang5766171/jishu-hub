@@ -139,7 +139,7 @@ export function RecommendPage() {
           return (
             <div
               key={row.key}
-              className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5"
+              className="flex items-center justify-between gap-3 rounded-lg border border-l2 px-3 py-2.5"
             >
               <div className="min-w-0">
                 <div className="text-xs font-medium text-foreground">{t(row.labelKey, row.labelFallback)}</div>
@@ -171,7 +171,7 @@ export function RecommendPage() {
         })}
 
         {/* 每会话推荐上限（1~5）。 */}
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-l2 px-3 py-2.5">
           <div className="min-w-0">
             <div className="text-xs font-medium text-foreground">{t("equip.cfgLimit", "每个会话的推荐次数")}</div>
             <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
@@ -182,7 +182,7 @@ export function RecommendPage() {
             value={limit}
             disabled={saving || !config.enabled || !config.session_card}
             onChange={(e) => void saveLimit(Number(e.target.value))}
-            className="h-7 shrink-0 rounded-md border border-border/60 bg-background px-1.5 text-xs outline-none focus:border-primary/50 disabled:opacity-50"
+            className="h-7 shrink-0 rounded-md border border-l2 bg-background px-1.5 text-xs outline-none focus:border-primary/50 disabled:opacity-50"
           >
             {[1, 2, 3, 4, 5].map((n) => (
               <option key={n} value={n}>
@@ -193,7 +193,7 @@ export function RecommendPage() {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-border/40 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-l1 px-3 py-2.5">
         <div className="min-w-0 text-[11px] text-muted-foreground">
           {resetDone
             ? t("equip.cfgResetDone", "已重置")

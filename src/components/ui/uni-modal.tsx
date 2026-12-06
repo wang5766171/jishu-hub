@@ -111,7 +111,7 @@ export function UniModalHeader({
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center justify-between border-b border-border/50 px-5 py-3.5",
+        "flex shrink-0 items-center justify-between border-b border-l1 px-5 py-3.5",
         className,
       )}
     >
@@ -129,7 +129,7 @@ export function UniModalHeader({
           aria-label="关闭"
           onClick={onClose}
           disabled={closeDisabled}
-          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
         >
           <X className="h-4 w-4" />
         </button>

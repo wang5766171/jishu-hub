@@ -29,7 +29,7 @@ const KIND_ICON: Record<ArtifactKind, typeof File> = {
 };
 
 const TOOL_BUTTON =
-  "rounded p-1 text-muted-foreground transition-fast hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+  "rounded p-1 text-muted-foreground transition-fast hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 function StepFiles({ entry, onPick, onReveal }: {
   entry: ArtifactStep;
@@ -60,7 +60,7 @@ function StepFiles({ entry, onPick, onReveal }: {
                 onClick={() => onPick(file.file)}
                 title={file.file}
                 data-artifact-file={file.file}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-fast hover:bg-accent/50 hover:text-foreground"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
               >
                 <Glyph className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{file.rel}</span>
@@ -71,7 +71,7 @@ function StepFiles({ entry, onPick, onReveal }: {
                 aria-label={t("commandCenter.artifacts.openFolder")}
                 onClick={() => onReveal(file.file)}
                 data-artifact-reveal={file.file}
-                className="rounded p-1 text-muted-foreground opacity-0 transition-fast hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                className="rounded p-1 text-muted-foreground opacity-0 transition-fast hover:bg-hover hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
               </button>

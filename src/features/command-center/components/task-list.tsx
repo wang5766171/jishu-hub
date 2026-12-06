@@ -111,7 +111,7 @@ export function TaskList({ query = "" }: { query?: string }) {
   const groups = groupTasks(visible);
 
   return (
-    <nav aria-label={t("commandCenter.list.title")} className="border-t border-border/20" data-task-list>
+    <nav aria-label={t("commandCenter.list.title")} className="border-t border-l1" data-task-list>
       {listError !== null && (
         <InlineNotice tone="error" className="mx-3 my-2">
           {t("commandCenter.list.loadFailed")}：{listError}
@@ -121,7 +121,7 @@ export function TaskList({ query = "" }: { query?: string }) {
         // 占位画成任务行的样子（标题条 + 下面一行短条），不画成几块黑疙瘩。
         <div className="px-5 py-2" aria-label={t("commandCenter.loading")} aria-busy="true" data-task-list-loading>
           {[0, 1, 2].map((index) => (
-            <div key={index} className="flex flex-col gap-2 border-b border-border/10 py-3 pl-6">
+            <div key={index} className="flex flex-col gap-2 border-b border-l1 py-3 pl-6">
               <Skeleton className="h-3 w-2/3" />
               <Skeleton className="h-2 w-2/5" />
             </div>

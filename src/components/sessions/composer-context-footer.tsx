@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 export function ComposerContextFooter({ children }: { children: ReactNode }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/40 bg-muted/45 px-4 py-2.5 text-xs text-muted-foreground"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-l1 bg-muted/45 px-4 py-2.5 text-xs text-muted-foreground"
       data-composer-footer=""
     >
       {children}
@@ -23,7 +23,7 @@ export function ComposerContextFooter({ children }: { children: ReactNode }) {
 
 /** 这一行里触发钮（切换 / 展开）的样式：小圆钮。 */
 export const COMPOSER_FOOTER_TRIGGER_CLASS =
-  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-fast hover:bg-accent/45 hover:text-foreground";
+  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-fast hover:bg-hover hover:text-foreground";
 
 /**
  * 这一行里的一个选择器：图标 + 当前值 + 触发钮。`item` 是它的名字（`data-composer-footer-item`），测试与场景包

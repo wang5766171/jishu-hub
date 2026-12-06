@@ -33,7 +33,7 @@ function releasePointer(el: HTMLElement, pointerId: number) {
 }
 
 /** 标题行的高与左右内边距——与会话页会话头一致（chat-page 的 `h-[44px] px-5`）。 */
-export const RIGHT_SIDEBAR_HEADER_CLASS = "flex h-[44px] shrink-0 items-center gap-2 border-b border-border/30 px-5";
+export const RIGHT_SIDEBAR_HEADER_CLASS = "flex h-[44px] shrink-0 items-center gap-2 border-b border-l1 px-5";
 
 export interface RightSidebarProps {
   /** 标题（已翻译）；同时作为无障碍名称。 */
@@ -148,7 +148,7 @@ export function RightSidebar({
           aria-label={collapseLabel ?? t("sessionPanels.hide", "收起面板")}
           onClick={onCollapse}
           data-right-sidebar-collapse=""
-          className="-mr-2 rounded p-1.5 text-muted-foreground transition-fast hover:bg-accent hover:text-foreground"
+          className="-mr-2 rounded p-1.5 text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
         >
           <PanelRightClose className="h-4 w-4" />
         </button>
@@ -181,7 +181,7 @@ export function RightSidebarCapsule({
       title={`${t("sessionPanels.expandAction", "展开")}${title}`}
       data-right-sidebar-capsule={title}
       onClick={onClick}
-      className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-border/70 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
+      className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
     >
       {icon ?? <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       <span className="truncate text-[11px] font-medium text-foreground/90">{title}</span>

@@ -85,7 +85,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
         <button
           type="button"
           onClick={() => void refresh()}
-          className="ml-auto rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="ml-auto rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground"
           title={t("sessionPlugins.usage.refresh", "刷新")}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
@@ -157,7 +157,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                     ? "bg-muted text-muted-foreground"
                     : "bg-muted/60 text-muted-foreground/60";
                   return (
-                    <div key={row.session_id} className="flex items-center gap-1.5 rounded px-1.5 py-1 hover:bg-accent/50">
+                    <div key={row.session_id} className="flex items-center gap-1.5 rounded px-1.5 py-1 hover:bg-hover">
                       <span className={cn("shrink-0 rounded px-1 text-[9px] leading-4", kindCls)}>{kindLabel}</span>
                       <span
                         className="min-w-0 flex-1 truncate text-foreground/80"
@@ -187,7 +187,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md border border-border/50 px-2 py-1.5">
+    <div className="rounded-md border border-l2 px-2 py-1.5">
       <div className="text-[10px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{value}</div>
     </div>

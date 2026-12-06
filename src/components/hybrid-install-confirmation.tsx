@@ -189,7 +189,7 @@ export function HybridInstallConfirmation() {
                   </div>
                 ) : null}
                 {(p.assets ?? []).length > 0 ? (
-                  <div className="rounded-md border border-border/40 bg-muted/30 px-2 py-1.5 font-mono text-[10px] leading-relaxed">
+                  <div className="rounded-md border border-l1 bg-muted/30 px-2 py-1.5 font-mono text-[10px] leading-relaxed">
                     {(p.assets ?? []).map((a) => (
                       <div key={a.name} className="flex justify-between gap-2">
                         <span className="break-all text-foreground/70">{a.name}</span>
@@ -202,7 +202,7 @@ export function HybridInstallConfirmation() {
                 ) : null}
                 <div className="font-mono text-[10px] break-all text-muted-foreground/60">{p.dir}</div>
               </div>
-              <div className="mt-3 rounded-md border border-border/40 bg-muted/30 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              <div className="mt-3 rounded-md border border-l1 bg-muted/30 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
                 {t("hybridConfirm.notice")}
               </div>
               <div className="mt-4 flex gap-2">
@@ -219,7 +219,7 @@ export function HybridInstallConfirmation() {
                   type="button"
                   disabled={busyId === p.id}
                   onClick={() => void confirm(p.id, false)}
-                  className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-hover disabled:opacity-50"
                 >
                   <X className="h-3.5 w-3.5" />
                   {t("hybridConfirm.later")}
@@ -326,7 +326,7 @@ export function CliPluginChangeCard() {
             type="button"
             disabled={syncing}
             onClick={() => setChanges([])}
-            className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent disabled:opacity-50"
+            className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-hover disabled:opacity-50"
           >
             {t("cliChange.later", "暂不同步")}
           </button>

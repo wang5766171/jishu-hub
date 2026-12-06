@@ -75,7 +75,7 @@ export function MemoryEvolvePage({ projects = null, projectMetas = null }: Memor
             onClick={() => setTab(candidate)}
             className={
               "rounded px-3 py-1 text-xs transition-fast " +
-              (tab === candidate ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")
+              (tab === candidate ? "bg-active text-foreground" : "text-muted-foreground hover:text-foreground")
             }
           >
             {t(candidate === "global" ? "memory.tabGlobal" : "memory.tabProject")}

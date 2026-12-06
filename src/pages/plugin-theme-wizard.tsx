@@ -106,7 +106,7 @@ function ColorRow({ label, value, onChange }: { label: string; value: string; on
   return (
     <label className="flex items-center gap-2 py-1">
       <input type="color" value={value} onChange={(e) => onChange(e.target.value)}
-        className="h-6 w-8 shrink-0 cursor-pointer rounded border border-border/60 bg-transparent" />
+        className="h-6 w-8 shrink-0 cursor-pointer rounded border border-l2 bg-transparent" />
       <span className="w-28 shrink-0 text-xs text-foreground/80">{label}</span>
       <code className="ml-auto font-mono text-[10px] text-muted-foreground">{value}</code>
     </label>
@@ -219,12 +219,12 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
               <div className="flex-1 min-w-[140px]">
                 <label className="text-xs text-muted-foreground">主题名称 *</label>
                 <input value={cfg.name} onChange={(e) => setCfg((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="如：森林绿" className="mt-1 w-full rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-sm" />
+                  placeholder="如：森林绿" className="mt-1 w-full rounded-md border border-l2 bg-background px-2.5 py-1.5 text-sm" />
               </div>
               <div className="flex gap-1">
                 {(["dark","light"] as const).map((b) => (
                   <button key={b} type="button" onClick={() => setCfg((p) => ({ ...p, base: b }))}
-                    className={cn("rounded-md border px-3 py-1.5 text-xs", cfg.base === b ? "border-primary bg-primary/10 text-primary" : "border-border/60 text-muted-foreground")}>
+                    className={cn("rounded-md border px-3 py-1.5 text-xs", cfg.base === b ? "border-primary bg-primary/10 text-primary" : "border-l2 text-muted-foreground")}>
                     {b === "dark" ? "暗色基座" : "浅色基座"}
                   </button>
                 ))}
@@ -233,7 +233,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
             <div className="flex flex-wrap gap-1.5">
               {PRESETS.map((p) => (
                 <button key={p.name} type="button" onClick={() => applyPreset(p)}
-                  className="flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-xs hover:border-primary/50">
+                  className="flex items-center gap-1 rounded-md border border-l2 px-2 py-1 text-xs hover:border-primary/50">
                   <span className="flex h-3.5 w-8 overflow-hidden rounded-sm">
                     {[p.colors.background, p.colors.layer1, p.colors.primary].map((col, i) => (
                       <span key={i} className="flex-1" style={{ backgroundColor: col }} />
@@ -245,7 +245,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
             </div>
 
             {/* Tab 切换 */}
-            <div className="flex gap-1 border-b border-border/40 pb-2">
+            <div className="flex gap-1 border-b border-l1 pb-2">
               {([
                 { k: "colors", icon: Palette, label: "颜色" },
                 { k: "bg", icon: Image, label: "背景图" },
@@ -261,7 +261,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {/* 左：编辑区 */}
-              <div className="rounded-lg border border-border/40 p-3 min-h-[280px]">
+              <div className="rounded-lg border border-l1 p-3 min-h-[280px]">
                 {tab === "colors" && (
                   <div className="space-y-2">
                     {COLOR_GROUPS.map((g) => (
@@ -289,7 +289,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                           <div className="mt-1 flex gap-1">
                             {(["cover","contain","repeat"] as const).map((f) => (
                               <button key={f} type="button" onClick={() => setCfg((p) => ({ ...p, bgFit: f }))}
-                                className={cn("rounded border px-2 py-1 text-xs", cfg.bgFit === f ? "border-primary text-primary" : "border-border/60 text-muted-foreground")}>
+                                className={cn("rounded border px-2 py-1 text-xs", cfg.bgFit === f ? "border-primary text-primary" : "border-l2 text-muted-foreground")}>
                                 {f === "cover" ? "铺满" : f === "contain" ? "适应" : "平铺"}
                               </button>
                             ))}
@@ -304,7 +304,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                       </div>
                     ) : (
                       <button type="button" onClick={pickImage}
-                        className="flex h-28 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-border/50 text-muted-foreground hover:border-primary/50">
+                        className="flex h-28 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-l2 text-muted-foreground hover:border-primary/50">
                         <Upload className="h-6 w-6" />
                         <span className="text-xs">点击上传背景图片</span>
                         <span className="text-[10px] text-muted-foreground/50">支持 jpg/png/webp</span>
@@ -330,13 +330,13 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                     <div className="text-xs text-muted-foreground">高级：直接写 CSS 追加到主题（选择器已限定 `[data-jishu-theme="{id}"]` 内）</div>
                     <textarea value={cfg.customCss} onChange={(e) => setCfg((p) => ({ ...p, customCss: e.target.value }))}
                       placeholder={`/* 例：给消息气泡加圆角 */\n[data-jishu-theme="${id}"] .message-bubble {\n  border-radius: 16px;\n}`}
-                      rows={10} className="w-full rounded-md border border-border/60 bg-background p-2 font-mono text-xs" />
+                      rows={10} className="w-full rounded-md border border-l2 bg-background p-2 font-mono text-xs" />
                   </div>
                 )}
               </div>
 
               {/* 右：实时预览 */}
-              <div className="rounded-lg border border-border/40 p-3 overflow-hidden relative"
+              <div className="rounded-lg border border-l1 p-3 overflow-hidden relative"
                 style={{ backgroundColor: c.background, backgroundImage: cfg.bgImage ? `linear-gradient(rgba(0,0,0,${1-cfg.bgOpacity}),rgba(0,0,0,${1-cfg.bgOpacity})),url(${cfg.bgImage.dataUrl})` : undefined, backgroundSize: cfg.bgFit === "repeat" ? "auto" : cfg.bgFit, backgroundPosition: "center" }}>
                 <div className="mb-2 text-xs font-semibold" style={{ color: c.foreground, fontSize: `${cfg.fontSize}px` }}>实时预览</div>
                 <div className="mb-2 rounded-md p-2" style={{ backgroundColor: c.layer0, border: `1px solid ${c.border}` }}>

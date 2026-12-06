@@ -24,7 +24,7 @@ const SYSTEM_THEMES: Array<{ key: BuiltinTheme; label: string; swatch: string[] 
 
 function Swatch({ colors }: { colors: string[] }) {
   return (
-    <div className="flex h-8 w-full overflow-hidden rounded-md border border-border/40">
+    <div className="flex h-8 w-full overflow-hidden rounded-md border border-l1">
       {colors.map((c, i) => (<span key={i} className="flex-1" style={{ backgroundColor: c }} />))}
     </div>
   );
@@ -79,7 +79,7 @@ export function AppearancePage() {
             return (
               <button key={meta.key} type="button" onClick={() => setTheme(meta.key)}
                 className={cn("rounded-lg border p-3 text-left transition-colors",
-                  active ? "border-primary" : "border-border/50 hover:border-border")}>
+                  active ? "border-primary" : "border-l2 hover:border-border")}>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-sm font-medium">{meta.label}</span>
                   {active && <Check className="h-3.5 w-3.5 text-primary" />}
@@ -109,7 +109,7 @@ export function AppearancePage() {
               return (
                 <div key={p.id}
                   className={cn("group relative rounded-lg border p-3 text-left transition-colors",
-                    active ? "border-primary" : "border-border/50 hover:border-border")}>
+                    active ? "border-primary" : "border-l2 hover:border-border")}>
                   <button type="button" onClick={() => setTheme(p.id)} className="w-full text-left">
                     <div className="mb-1.5 flex items-center justify-between">
                       <span className="truncate text-sm font-medium">{p.displayNameFallback}</span>
@@ -130,7 +130,7 @@ export function AppearancePage() {
             })}
           </div>
         ) : (
-          <div className="rounded-lg border border-dashed border-border/40 p-6 text-center">
+          <div className="rounded-lg border border-dashed border-l1 p-6 text-center">
             <p className="text-xs text-muted-foreground">还没有自定义配色</p>
             <button type="button" onClick={() => setWizardOpen(true)}
               className="mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground mx-auto">

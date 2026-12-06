@@ -355,7 +355,7 @@ function CustomChannelPanel({
   };
 
   return (
-    <div className="space-y-3 rounded-md border border-border/40 bg-muted/20 p-4">
+    <div className="space-y-3 rounded-md border border-l1 bg-muted/20 p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold">{str(provider.name) || id}</span>
@@ -448,7 +448,7 @@ function CustomChannelPanel({
       </div>
 
       {/* 模型列表（行内编辑 + 设为当前） */}
-      <div className="space-y-1.5 border-t border-border/40 pt-3">
+      <div className="space-y-1.5 border-t border-l1 pt-3">
         <Label className="text-[10px] text-muted-foreground/80">
           {t("config.models")} ({modelEntries.length})
         </Label>
@@ -463,7 +463,7 @@ function CustomChannelPanel({
                   key={mid}
                   className={cn(
                     "flex items-center gap-2 rounded border px-2 py-1.5",
-                    isCurrent ? "border-primary/60 bg-primary/10" : "border-border/30",
+                    isCurrent ? "border-primary/60 bg-primary/10" : "border-l1",
                   )}
                 >
                   <div className="min-w-0 flex-1">
@@ -536,7 +536,7 @@ function AddProviderForm({
   const valid = id && !existingIds.includes(id);
 
   return (
-    <div className="space-y-3 rounded-md border border-border/40 bg-muted/20 p-4">
+    <div className="space-y-3 rounded-md border border-l1 bg-muted/20 p-4">
       <div className="text-sm font-medium">{t("config.channelAddCustom")}</div>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {t("config.customProvidersHint")}

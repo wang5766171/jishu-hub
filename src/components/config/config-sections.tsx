@@ -387,7 +387,7 @@ export function ConfigModelsZone({
           /* v0.9.2 需求9：官方直连 = 提示 + 认证卡 + 官方模型列表（首查 +
               刷新按钮）；「添加模型」入口与「前往高级设置」跳转去除。 */
           <div className="space-y-3">
-            <div className="rounded-md border border-border/40 bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+            <div className="rounded-md border border-l1 bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
               {t("config.connectDirectHint")}
             </div>
             {agentId && (
@@ -396,7 +396,7 @@ export function ConfigModelsZone({
                 hintKey="config.officialAuthHintClaude"
               />
             )}
-            <div className="space-y-1.5 rounded-md border border-border/40 bg-muted/20 p-4">
+            <div className="space-y-1.5 rounded-md border border-l1 bg-muted/20 p-4">
               <div className="flex items-center justify-between">
                 <Label className="text-[10px] text-muted-foreground/80">
                   {t("config.models")}
@@ -430,7 +430,7 @@ export function ConfigModelsZone({
                         "flex items-center gap-2 rounded border px-2 py-1.5",
                         config.model === mid
                           ? "border-primary/60 bg-primary/10"
-                          : "border-border/30",
+                          : "border-l1",
                       )}
                     >
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">{mid}</span>
@@ -761,7 +761,7 @@ export function ConfigAdvancedZone({
       <AdvancedBlock title={t("config.envVars")} help={t("config.fieldMapEnv")}>
         {/* 需求4 B1：claude 思考预算快捷入口（env.MAX_THINKING_TOKENS）。 */}
         {surface?.supports_thinking_budget && !(config.env ?? {})["MAX_THINKING_TOKENS"] && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-dashed border-border/50 px-3 py-2">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-dashed border-l2 px-3 py-2">
             <div className="min-w-0">
               <p className="text-xs font-medium">{t("config.thinkingBudgetTitle")}</p>
               <p className="text-[10px] leading-relaxed text-muted-foreground/70">

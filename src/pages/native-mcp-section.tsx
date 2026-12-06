@@ -106,7 +106,7 @@ export function NativeMcpSection() {
   };
 
   return (
-    <div className="col-span-full rounded-lg border border-border/60 bg-card/40 p-3">
+    <div className="col-span-full rounded-lg border border-l2 bg-card/40 p-3">
       <div className="mb-2 flex items-center gap-2">
         <Server className="h-4 w-4 text-muted-foreground" />
         <span className="text-sm font-medium">{tr("nativeMcp.title", "原生 MCP 服务")}</span>
@@ -138,7 +138,7 @@ export function NativeMcpSection() {
           {entries.map((e) => {
             const st = STATUS_STYLE[e.status];
             return (
-              <div key={e.name} className="flex items-center gap-2.5 rounded-md border border-border/40 px-2.5 py-1.5">
+              <div key={e.name} className="flex items-center gap-2.5 rounded-md border border-l1 px-2.5 py-1.5">
                 <Switch
                   checked={e.enabled}
                   disabled={busyName === e.name}

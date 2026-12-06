@@ -135,7 +135,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
         </Button>
       </section>
 
-      <section className="flex flex-col gap-1.5 border-t border-border/60 pt-2" data-memory-pins>
+      <section className="flex flex-col gap-1.5 border-t border-l1 pt-2" data-memory-pins>
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-xs font-medium">
             <Pin className="h-3.5 w-3.5" aria-hidden />

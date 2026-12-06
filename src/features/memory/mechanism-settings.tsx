@@ -214,7 +214,7 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
               </div>
               <p className="mt-1 text-xs text-muted-foreground">{t("memory.thresholdTradeoff")}</p>
             </div>
-            <div className="rounded-md border border-border/60 p-3">
+            <div className="rounded-md border border-l2 p-3">
               <div className="text-xs text-muted-foreground">{t("memory.compactionThreshold")}</div>
               <div className="text-lg font-medium">{AUTO_COMPACTION_PERCENT}%</div>
               <p className="text-[11px] text-muted-foreground">{t("memory.compactionThresholdHint")}</p>
@@ -281,11 +281,11 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="shrink-0 rounded-lg border border-border/60"
+      className="shrink-0 rounded-lg border border-l2"
       data-memory-mechanism=""
     >
       <CollapsibleTrigger asChild>
-        <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-foreground transition-fast hover:bg-accent/30">
+        <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-foreground transition-fast hover:bg-hover">
           <span className="flex items-center gap-2">
             <Settings2 className="h-4 w-4 text-muted-foreground" />
             {t("memory.mechanism")}
@@ -293,7 +293,7 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
           <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")} />
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="max-h-[46vh] overflow-y-auto border-t border-border/60 px-4 py-3">
+      <CollapsibleContent className="max-h-[46vh] overflow-y-auto border-t border-l1 px-4 py-3">
         {body}
       </CollapsibleContent>
     </Collapsible>
@@ -305,7 +305,7 @@ function InjectLogRow({ record }: { record: InjectLogEntry }) {
   const { t } = useTranslation();
   const water = record.water_percent !== null && record.water_percent !== undefined && record.water_source !== "unavailable";
   return (
-    <li className="rounded-md border border-border/60 px-3 py-2 text-xs" data-memory-inject-row="">
+    <li className="rounded-md border border-l2 px-3 py-2 text-xs" data-memory-inject-row="">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>{formatDateTime(record.at)}</span>
         <span aria-hidden="true" className="text-muted-foreground">·</span>

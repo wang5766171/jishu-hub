@@ -218,7 +218,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
                   <div className="mt-1 flex flex-wrap gap-1">
                     {(project.agent_ids ?? []).length > 0 ? (
                       (project.agent_ids ?? []).map((id) => (
-                        <span key={id} className="rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-xs">
+                        <span key={id} className="rounded-full border border-l2 bg-muted/60 px-2 py-0.5 text-xs">
                           {agentNames[id] || id}
                         </span>
                       ))
@@ -298,13 +298,13 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
                     modelOptions={modelOptions}
                   />
                 ) : (
-                  <p className="rounded-md border border-dashed border-border/40 px-4 py-8 text-center text-sm text-muted-foreground">
+                  <p className="rounded-md border border-dashed border-l1 px-4 py-8 text-center text-sm text-muted-foreground">
                     {settingsSurface.reason ?? t("projects.projectSettingsUnsupported")}
                   </p>
                 )}
               </>
             ) : (
-              <p className="rounded-md border border-dashed border-border/40 px-4 py-8 text-center text-sm text-muted-foreground">
+              <p className="rounded-md border border-dashed border-l1 px-4 py-8 text-center text-sm text-muted-foreground">
                 {t("projects.noRecognizedAgents", "尚未有智能体识别到该项目")}
               </p>
             )}

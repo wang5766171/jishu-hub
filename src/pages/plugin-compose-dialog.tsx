@@ -206,7 +206,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
   };
 
   const label = "mb-1 block text-[11px] font-medium text-muted-foreground";
-  const input = "h-7 w-full rounded-md border border-border/70 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
+  const input = "h-7 w-full rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
 
   // 批次1 统一弹窗：外壳收敛 UniModal（z-80/遮罩/Esc），表单与创建链不变。
   // alert 确认弹窗（useConfirmDialog 契约：dialogNode 须渲染，否则 alert() 永不落定）。
@@ -379,7 +379,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, key: e.target.value } : f)))} />
                 <Input className="h-6 flex-1 text-[11px]" placeholder="显示名" value={field.label}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, label: e.target.value } : f)))} />
-                <select className="h-6 rounded-md border border-border/70 bg-transparent px-1 text-[11px]" value={field.type}
+                <select className="h-6 rounded-md border border-l2 bg-transparent px-1 text-[11px]" value={field.type}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, type: e.target.value as FieldType } : f)))}>
                   <option value="switch">开关</option>
                   <option value="number">数字</option>
@@ -400,7 +400,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
             </>
           )}
         </div>
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/50 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-l1 px-5 py-3">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("common.cancel", "取消")}</Button>
           <Button size="sm" onClick={() => void save()} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

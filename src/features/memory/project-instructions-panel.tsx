@@ -69,7 +69,7 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
 
   if (!agentId) {
     return (
-      <p className="rounded-md border border-dashed border-border/60 px-4 py-6 text-center text-xs text-muted-foreground">
+      <p className="rounded-md border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
         {t("memory.projectInstructionsNoAgent")}
       </p>
     );
@@ -104,7 +104,7 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
       </div>
 
       {files && files.length === 0 ? (
-        <p className="rounded-md border border-dashed border-border/60 px-4 py-6 text-center text-xs text-muted-foreground">
+        <p className="rounded-md border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
           {t("memory.projectInstructionsEmpty")}
         </p>
       ) : (
@@ -121,7 +121,7 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
                 onClick={() => setSelectedLabel(file.label)}
                 className={cn(
                   "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-fast",
-                  file.label === selectedLabel ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+                  file.label === selectedLabel ? "bg-active text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground",
                 )}
               >
                 <FileText className="h-3 w-3" />

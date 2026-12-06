@@ -202,7 +202,7 @@ export function SelectionContextMenu() {
                   void navigator.clipboard.writeText(menu.text);
                   setMenu(null);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-hover"
               >
                 {i18n.t("contextMenu.copyWithPreview", { text: menu.text.length > 12 ? menu.text.slice(0, 12) + "…" : menu.text, defaultValue: "" })}
               </button>
@@ -213,7 +213,7 @@ export function SelectionContextMenu() {
                   key={`${entry.pluginId}:${entry.actionType}`}
                   type="button"
                   onClick={() => void runAction(entry, menu.text)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-hover"
                 >
                   <span className="text-muted-foreground">{i18n.t("contextMenu.sendToPlugin", { defaultValue: "" })}</span>
                   <span className="font-medium">{entry.pluginName}</span>

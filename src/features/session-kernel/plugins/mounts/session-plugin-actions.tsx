@@ -78,7 +78,7 @@ export function SessionPluginActions({
             title={label}
             aria-label={label}
             onClick={() => void runAction(action, pluginId, label)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-accent hover:text-foreground"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
           >
             {Icon ? <Icon className="h-4 w-4" /> : null}
           </button>

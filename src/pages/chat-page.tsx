@@ -1911,7 +1911,7 @@ export function ChatPage({
           <>
             {/* Session header */}
             {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
-              <div className="flex items-center justify-between px-5 h-[44px] border-b border-border/30" style={{ background: "var(--color-layer-1)" }}>
+              <div className="flex items-center justify-between px-5 h-[44px] border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-medium text-sm truncate">{displayName}</span>
                   <span className="text-[11px] text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
@@ -1953,7 +1953,7 @@ export function ChatPage({
                 </div>
               </div>
             ) : (
-              <div className="px-5 h-[44px] flex items-center border-b border-border/30" style={{ background: "var(--color-layer-1)" }}>
+              <div className="px-5 h-[44px] flex items-center border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <span className="font-medium text-sm text-muted-foreground">{t("sessions.newChat")}</span>
               </div>
             )}
@@ -2125,7 +2125,7 @@ export function ChatPage({
             ) : isAwayFromBottom ? (
               <button
                 onClick={handleScrollToBottom}
-                className="absolute -top-10 left-1/2 -translate-x-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-border/40 bg-background/80 text-muted-foreground shadow-sm backdrop-blur-sm transition-all hover:bg-accent hover:text-foreground hover:border-border/60 hover:shadow-md opacity-60 hover:opacity-100"
+                className="absolute -top-10 left-1/2 -translate-x-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-blur-sm transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100"
                 title={t("sessions.scrollToBottom", "滚动到底部")}
               >
                 <ChevronDown className="h-4 w-4" strokeWidth={2.5} />
@@ -2158,7 +2158,7 @@ export function ChatPage({
               onSlashCommandUnavailable={handleSlashCommandUnavailable}
               onSendFailed={handleSendFailed}
               containerClassName={showStartComposer ? "mx-auto w-full max-w-[var(--message-content-max-width)] px-0 pb-0 pt-0" : undefined}
-              panelClassName={showStartComposer ? "rounded-[22px] border-border/70 bg-card/98 shadow-[0_18px_48px_rgba(0,0,0,0.10)]" : undefined}
+              panelClassName={showStartComposer ? "rounded-[22px] border-l2 bg-card/98 shadow-[0_18px_48px_rgba(0,0,0,0.10)]" : undefined}
               contextFooter={startComposerFooter}
               // 「+」右边的胶囊：发起适配给了就是它的（指挥台的发起页在这里选审批方式），常规是工具权限。
               accessModeLabel={startAdapter?.chip.label ?? accessModeLabel}
@@ -2464,7 +2464,7 @@ export function ChatPage({
             <DialogTitle>{t("sessions.permissionTitle")}</DialogTitle>
             <DialogDescription>{t(approvalDescKey)}</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-72 overflow-auto rounded-md border border-border/60 bg-muted/50 p-3 text-xs whitespace-pre-wrap break-all">
+          <pre className="max-h-72 overflow-auto rounded-md border border-l2 bg-muted/50 p-3 text-xs whitespace-pre-wrap break-all">
             {JSON.stringify(activeApproval?.payload ?? {}, null, 2)}
           </pre>
           <DialogFooter className="flex-wrap gap-2 sm:flex-nowrap">

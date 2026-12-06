@@ -52,7 +52,7 @@ export function OfficialAuthCard({
   const isCodexLogin = auth.login_command.startsWith("codex");
 
   return (
-    <div className="space-y-2 rounded-md border border-border/40 bg-muted/20 p-3">
+    <div className="space-y-2 rounded-md border border-l1 bg-muted/20 p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="text-xs font-medium text-muted-foreground">
           {t("config.officialAuthTitle")}

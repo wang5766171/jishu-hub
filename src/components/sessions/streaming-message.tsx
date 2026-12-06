@@ -611,7 +611,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-hover"
                 >
                   {t("common.cancel", "取消")}
                 </button>
@@ -657,7 +657,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
               setDraftToolIds(hasKnownToolToken(stripped, toolNames) ? [] : toolIds);
               setEditing(true);
             }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
             title={t("sessions.editLastMessage", "编辑并重发（清空此消息后的回复）")}
           >
             <Pencil className="h-3 w-3" />

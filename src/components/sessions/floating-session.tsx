@@ -138,7 +138,7 @@ export function FloatingSessionView() {
   }, [sessionId, acceptsSession]);
 
   return (
-    <div className="flex flex-col h-screen w-screen select-none overflow-hidden bg-background border border-border/50 rounded-lg">
+    <div className="flex flex-col h-screen w-screen select-none overflow-hidden bg-background border border-l2 rounded-lg">
       {/* Draggable title bar */}
       <div
         onMouseDown={handleDrag}
@@ -175,7 +175,7 @@ export function FloatingSessionView() {
       {/* Agent row: status indicator + agent display name */}
       <div
         onMouseDown={handleDrag}
-        className="flex items-center gap-2 px-3 h-6 shrink-0 border-b border-border/30 cursor-move"
+        className="flex items-center gap-2 px-3 h-6 shrink-0 border-b border-l1 cursor-move"
         style={{ background: "var(--color-layer-1, var(--color-card))" }}
       >
         <span className="flex h-3 w-3 shrink-0 items-center justify-center">

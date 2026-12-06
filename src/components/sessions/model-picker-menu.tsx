@@ -39,8 +39,8 @@ export function ModelPickerMenu({
         data-model-trigger=""
         onClick={() => onOpenChange(!open)}
         className={cn(
-          "inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md text-xs font-mono text-muted-foreground transition-fast hover:bg-accent/30 hover:text-foreground",
-          open && "bg-accent/30 text-foreground",
+          "inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md text-xs font-mono text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+          open && "bg-active text-foreground",
         )}
       >
         <Cpu className="hidden h-3.5 w-3.5 @max-[559px]:inline-flex" />
@@ -69,7 +69,7 @@ export function ModelPickerMenu({
                   onSelect(option.value);
                 }}
                 className={cn(
-                  "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-mono transition-fast hover:bg-accent/60",
+                  "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-mono transition-fast hover:bg-hover",
                   selected ? "font-medium text-foreground" : "text-muted-foreground",
                 )}
               >

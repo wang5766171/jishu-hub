@@ -87,7 +87,7 @@ export function EmbeddedToolPills({
       {toolIds.map((id) => (
         <span
           key={id}
-          className="inline-flex max-w-[10rem] items-center gap-1 rounded-md border border-border/70 bg-muted/70 px-1.5 py-0.5 align-baseline text-xs text-foreground"
+          className="inline-flex max-w-[10rem] items-center gap-1 rounded-md border border-l2 bg-muted/70 px-1.5 py-0.5 align-baseline text-xs text-foreground"
           title={id}
         >
           {pillIcon(toolCats?.[id])}
@@ -145,7 +145,7 @@ export function EmbeddedToolPill({ name, kind }: { name: string; kind?: string }
       {/* 等宽占位：与 textarea 中的 `@[name]` 文本等宽（同字体继承）。只是排版用的
           一份拷贝，不参与搜索——页面上的原始文本由下面看得见的那份给出。 */}
       <span className="invisible whitespace-pre" data-no-search="">@[{name}]</span>
-      <span className="absolute inset-y-0 left-0 inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted px-1.5 text-xs leading-none text-foreground">
+      <span className="absolute inset-y-0 left-0 inline-flex items-center gap-1 rounded-md border border-l2 bg-muted px-1.5 text-xs leading-none text-foreground">
         {pillIcon(kind)}
         <PillLabel name={name} />
       </span>

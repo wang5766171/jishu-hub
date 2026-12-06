@@ -79,7 +79,7 @@ export async function pinText(
   }
 }
 
-const ITEM_CLASS = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50";
+const ITEM_CLASS = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50";
 
 /** 「钉入对话记忆」——选中文本右键菜单里的一项（钉选中的部分）。 */
 export function PinSelectionItem({ text, onDone }: { text: string; onDone?: () => void }) {

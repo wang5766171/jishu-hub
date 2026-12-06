@@ -127,7 +127,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
             <>
               <div className="space-y-4">
                 {agent.id === "jishu-self" ? (
-                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-accent/5 transition-colors space-y-3">
+                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-500">
@@ -164,7 +164,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                     </Button>
                   </div>
                 ) : (
-                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-accent/5 transition-colors space-y-3">
+                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-md bg-red-500/10 text-red-500">
@@ -194,7 +194,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
 
                 {/* Native Method */}
                 {agent.native_install_command && agent.id !== "jishu-self" && (
-                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-accent/5 transition-colors space-y-3">
+                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-500">

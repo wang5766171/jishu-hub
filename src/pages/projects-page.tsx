@@ -198,11 +198,11 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t("projects.search")}
-                className="h-9 rounded-[10px] border-border/70 bg-background/80 pl-8 text-sm shadow-sm"
+                className="h-9 rounded-[10px] border-l2 bg-background/80 pl-8 text-sm shadow-sm"
               />
             </div>
             {filterAgents.length > 0 && (
-              <div className="flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-[10px] border border-border/70 bg-muted/35 p-1 shadow-sm">
+              <div className="flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-[10px] border border-l2 bg-muted/35 p-1 shadow-sm">
                 <button
                   onClick={() => setSelectedAgent("all")}
                   className={`inline-flex h-7 items-center rounded-[7px] px-3 text-xs font-medium transition-colors ${
@@ -241,7 +241,7 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
                     className={`inline-flex h-7 items-center rounded-[7px] px-2.5 text-xs font-medium transition-colors ${
                       selectedTag === tag
                         ? "bg-primary text-primary-foreground"
-                        : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        : "bg-muted/60 text-muted-foreground hover:bg-hover hover:text-foreground"
                     }`}
                   >
                     {tag}
@@ -307,7 +307,7 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
       {/* v0.10.0 收口批 C2：被移除（隐藏）的项目从这里找回。 */}
       {Array.isArray(hiddenProjects) && hiddenProjects.length > 0 && (
         <div
-          className="mt-6 rounded-[10px] border border-border/70 bg-muted/25"
+          className="mt-6 rounded-[10px] border border-l2 bg-muted/25"
           data-testid="hidden-projects-section"
         >
           <button
@@ -320,7 +320,7 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
             {t("projects.hiddenSection", { count: hiddenProjects.length })}
           </button>
           {hiddenOpen && (
-            <ul className="space-y-1 border-t border-border/60 px-4 py-2">
+            <ul className="space-y-1 border-t border-l1 px-4 py-2">
               <li className="pb-1 text-[11px] text-muted-foreground">{t("projects.hiddenSectionHint")}</li>
               {hiddenProjects.map((hidden) => (
                 <li key={hidden.encoded_name} className="flex items-center justify-between gap-3 py-1">

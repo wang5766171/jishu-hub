@@ -103,7 +103,7 @@ export function IconPicker({
         <button
           type="button"
           disabled={disabled}
-          className="flex h-8 w-full items-center gap-2 rounded-md border border-input bg-background px-2.5 text-xs text-left transition-colors hover:bg-accent/45 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 w-full items-center gap-2 rounded-md border border-input bg-background px-2.5 text-xs text-left transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Current className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="font-mono">{value || "bot"}</span>
@@ -125,7 +125,7 @@ export function IconPicker({
                 "flex h-9 w-9 items-center justify-center rounded-md border transition-colors",
                 value === key
                   ? "border-primary bg-primary/10 text-primary"
-                  : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-accent/50 hover:text-foreground",
+                  : "border-transparent text-muted-foreground hover:border-l3 hover:bg-hover hover:text-foreground",
               )}
             >
               <Icon className="h-4 w-4" />

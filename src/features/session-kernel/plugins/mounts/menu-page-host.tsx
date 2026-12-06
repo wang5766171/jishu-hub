@@ -45,11 +45,11 @@ export function MenuPageHost({ ctx }: { ctx: SessionKernelContext }) {
   return (
     <div
       data-menu-page={openId}
-      className="absolute inset-0 z-30 flex min-h-0 flex-col rounded-lg border border-border/60 bg-background shadow-lg"
+      className="absolute inset-0 z-30 flex min-h-0 flex-col rounded-lg border border-l2 bg-background shadow-lg"
     >
       {/* 页头：标题 + 关闭（与停靠面板头同风格；无停靠/拖拽语义——页面是
           整页容器，位置固定）。 */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-3">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-l1 px-3">
         <span className="truncate text-[13px] font-medium text-foreground">{title}</span>
         <button
           type="button"
@@ -58,7 +58,7 @@ export function MenuPageHost({ ctx }: { ctx: SessionKernelContext }) {
           onClick={() => setOpenId(null)}
           className={cn(
             "flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors",
-            "hover:bg-accent hover:text-foreground",
+            "hover:bg-hover hover:text-foreground",
           )}
         >
           <X className="h-3.5 w-3.5" />

@@ -150,7 +150,7 @@ function HtmlZoomOverlay({ code, onClose }: { code: string; onClose: () => void 
           }}
         >
           <div className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
-            <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 px-2">
+            <div className="flex h-9 shrink-0 items-center gap-1 border-b border-l1 px-2">
               <span className="text-xs font-medium text-foreground">
                 {t("sessionPlugins.htmlRender.zoomTitle", "HTML 放大")}
               </span>
@@ -158,18 +158,18 @@ function HtmlZoomOverlay({ code, onClose }: { code: string; onClose: () => void 
                 type="button"
                 title={t("sessionPlugins.htmlRender.openExternal", "在新窗口打开（系统浏览器）")}
                 onClick={openExternal}
-                className="ml-3 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground"
+                className="ml-3 rounded p-1 text-muted-foreground outline-none hover:bg-hover hover:text-foreground"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
               </button>
-              <span className="ml-auto select-none rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground/70">
+              <span className="ml-auto select-none rounded border border-l2 px-1.5 py-0.5 text-[10px] text-muted-foreground/70">
                 {t("sessionPlugins.htmlRender.escHint", "ESC 关闭")}
               </span>
               <button
                 type="button"
                 title={t("sessionPlugins.htmlRender.close", "关闭")}
                 onClick={onClose}
-                className="ml-1.5 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground"
+                className="ml-1.5 rounded p-1 text-muted-foreground outline-none hover:bg-hover hover:text-foreground"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -208,8 +208,8 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
   }, [code]);
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-border/60">
-      <div className="flex items-center gap-1 border-b border-border/40 bg-muted/40 px-2 py-1">
+    <div className="my-2 overflow-hidden rounded-lg border border-l2">
+      <div className="flex items-center gap-1 border-b border-l1 bg-muted/40 px-2 py-1">
         <span className="text-[10px] font-medium text-muted-foreground">
           {t("sessionPlugins.htmlRender.cardTitle", "HTML 渲染")}
         </span>
@@ -221,7 +221,7 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
             title={mode === "preview" ? t("sessionPlugins.htmlRender.source", "源码") : t("sessionPlugins.htmlRender.preview", "预览")}
             onClick={() => setMode((m) => (m === "preview" ? "source" : "preview"))}
             className={cn(
-              "rounded p-1 outline-none hover:bg-accent",
+              "rounded p-1 outline-none hover:bg-hover",
               mode === "preview" ? "text-foreground" : "text-muted-foreground",
             )}
           >
@@ -232,7 +232,7 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
             title={t("sessionPlugins.htmlRender.expand", "放大（宽版阅读器）")}
             disabled={mode !== "preview"}
             onClick={() => setExpanded(true)}
-            className="rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="rounded p-1 text-muted-foreground outline-none hover:bg-hover hover:text-foreground disabled:opacity-40"
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
@@ -240,7 +240,7 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
             type="button"
             title={t("sessionPlugins.htmlRender.openExternal", "在新窗口打开（系统浏览器）")}
             onClick={openExternal}
-            className="rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground"
+            className="rounded p-1 text-muted-foreground outline-none hover:bg-hover hover:text-foreground"
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </button>

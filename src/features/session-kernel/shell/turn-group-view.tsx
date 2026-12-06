@@ -50,7 +50,7 @@ export const TurnGroupView = memo(function TurnGroupView({
     <div className="space-y-2">
       {hasWork && (
         <div
-          className="overflow-hidden rounded-[8px] border border-border/40 bg-[var(--tool-card-bg)]"
+          className="overflow-hidden rounded-[8px] border border-l1 bg-[var(--tool-card-bg)]"
           data-turn-work
         >
           <button
@@ -58,7 +58,7 @@ export const TurnGroupView = memo(function TurnGroupView({
             onClick={() => setWorkOpen(!workOpen)}
             aria-expanded={workOpen}
             data-turn-work-toggle=""
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-accent/40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-hover"
           >
             <Hammer className="h-3.5 w-3.5 shrink-0" />
             <span className="font-medium">{i18n.t("turnGroup.workedCount", { count: segments.workCount, defaultValue: "" })}</span>
@@ -71,7 +71,7 @@ export const TurnGroupView = memo(function TurnGroupView({
             </span>
           </button>
           {workOpen && (
-            <div className="space-y-3 border-t border-border/30 p-2">
+            <div className="space-y-3 border-t border-l1 p-2">
               {/* 用户裁决（实测 21:58）：展开直接平铺工具卡与思考（卡自带
                   分类标识——图标+中文名），不加中间分组层（层级简化对齐 zcode）。 */}
               {renderWorkItems(segments.workItems)}
@@ -97,13 +97,13 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
   const [open, setOpen] = useState(false);
   return (
     <div
-      className="overflow-hidden rounded-[8px] border border-border/40 bg-accent/20"
+      className="overflow-hidden rounded-[8px] border border-l1 bg-accent/20"
       data-turn-file-changes
     >
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-accent/40"
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-hover"
       >
         <FileDiff className="h-3.5 w-3.5 shrink-0" />
         <span className="font-medium">{i18n.t("turnGroup.fileChangesSummary", { summary: fileChangesSummary(changes), defaultValue: "" })}</span>
@@ -112,7 +112,7 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
         </span>
       </button>
       {open && (
-        <ul className="space-y-0.5 border-t border-border/30 px-3 py-2">
+        <ul className="space-y-0.5 border-t border-l1 px-3 py-2">
           {changes.map((c) => (
             <li key={`${c.op}:${c.path}`} className="flex items-center gap-2 text-[11px]">
               <span

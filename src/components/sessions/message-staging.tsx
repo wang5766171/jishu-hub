@@ -115,7 +115,7 @@ export function MessageStaging({
                 <button
                   type="button"
                   onClick={() => setEditingId(null)}
-                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-hover"
                 >
                   {t("common.cancel")}
                 </button>
@@ -162,7 +162,7 @@ export function MessageStaging({
                   type="button"
                   onClick={() => startEdit(msg)}
                   title={t("common.edit")}
-                  className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground"
                 >
                   <Edit3 className="size-3" />
                 </button>
@@ -170,7 +170,7 @@ export function MessageStaging({
                   type="button"
                   onClick={() => onDelete(msg.id)}
                   title={t("common.delete")}
-                  className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
+                  className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-destructive"
                 >
                   <Trash2 className="size-3" />
                 </button>

@@ -43,7 +43,7 @@ function HoverCardPrimitive({ payload, options }: RendererComponentProps<SourceP
         <span className="tabular-nums">{stats.total}{stats.errors > 0 ? `/${stats.errors}` : ""}</span>
       </div>
       {hovered ? (
-        <div className="absolute left-0 top-5 z-30 w-48 rounded-lg border border-border/70 bg-popover/95 p-2 shadow-lg backdrop-blur">
+        <div className="absolute left-0 top-5 z-30 w-48 rounded-lg border border-l3 bg-popover/95 p-2 shadow-lg backdrop-blur">
           <div className="mb-1 text-[10px] font-medium text-foreground">{title}</div>
           <div className="flex justify-between text-[10px] text-muted-foreground">
             <span>{t("sessionPlugins.toolStats.total", "调用总数")}</span>
@@ -55,7 +55,7 @@ function HoverCardPrimitive({ payload, options }: RendererComponentProps<SourceP
               <span className="tabular-nums text-amber-600 dark:text-amber-400">{stats.errors}（{errorRatio}%）</span>
             </div>
           ) : null}
-          <div className="mt-1 border-t border-border/50 pt-1">
+          <div className="mt-1 border-t border-l1 pt-1">
             {stats.byName.slice(0, topN).map((item) => (
               <div key={item.name} className="flex justify-between text-[10px] text-muted-foreground">
                 <span className="truncate">{item.name}</span>
@@ -97,7 +97,7 @@ function ListPrimitive({ payload }: RendererComponentProps<SourcePayload>) {
             onClick={() => jump?.(index)}
             className={cn(
               "mb-1 flex w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors",
-              active ? "bg-accent/60" : "hover:bg-accent/40",
+              active ? "bg-active" : "hover:bg-hover",
             )}
           >
             <MessageSquareText className={cn("mt-0.5 h-3 w-3 shrink-0", active ? "text-primary" : "text-muted-foreground/60")} />
@@ -175,7 +175,7 @@ rendererRegistry.register({ key: "render.turn-rail", component: TurnRailPrimitiv
 function MonoTextPrimitive({ payload }: RendererComponentProps<SourcePayload>) {
   const code = payload.kind === "code-block" ? payload.code : JSON.stringify(payload, null, 2);
   return (
-    <pre className="my-2 overflow-auto rounded-lg border border-border/60 p-2 text-xs leading-relaxed">
+    <pre className="my-2 overflow-auto rounded-lg border border-l2 p-2 text-xs leading-relaxed">
       <code>{code}</code>
     </pre>
   );
@@ -210,16 +210,16 @@ function ToolResultTablePrimitive({ payload }: RendererComponentProps<SourcePayl
   }
   const heads = (parsed.columns ?? []).map(String);
   return (
-    <div className="max-h-64 overflow-auto rounded-md border border-border/45">
+    <div className="max-h-64 overflow-auto rounded-md border border-l2">
       <table className="w-full border-collapse text-left font-mono text-[11px]">
         <thead className="sticky top-0 bg-[var(--tool-card-code-bg)]">
-          <tr>{heads.map((h, i) => <th key={i} className="border-b border-border/50 px-2 py-1 font-medium">{h}</th>)}</tr>
+          <tr>{heads.map((h, i) => <th key={i} className="border-b border-l1 px-2 py-1 font-medium">{h}</th>)}</tr>
         </thead>
         <tbody>
           {(parsed.rows ?? []).slice(0, 100).map((row, r) => (
             <tr key={r} className="odd:bg-muted/20">
               {heads.map((_, c) => (
-                <td key={c} className="border-b border-border/25 px-2 py-1 align-top text-foreground/75">
+                <td key={c} className="border-b border-l1 px-2 py-1 align-top text-foreground/75">
                   {row?.[c] === null || row?.[c] === undefined ? "" : typeof row?.[c] === "object" ? JSON.stringify(row[c]) : String(row[c])}
                 </td>
               ))}
@@ -237,7 +237,7 @@ function ToolResultImagePrimitive({ payload }: RendererComponentProps<SourcePayl
   const raw = (p.output ?? "").trim();
   const url = raw.startsWith("data:") ? raw : raw.startsWith("<svg") ? `data:image/svg+xml;utf8,${encodeURIComponent(raw)}` : `data:image/png;base64,${raw.replace(/\s+/g, "")}`;
   return (
-    <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-border/45 bg-white p-2">
+    <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 bg-white p-2">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={url} alt={t("sessionPlugins.toolResult.imageAlt", "工具图片输出")} className="max-h-60 max-w-full" />
     </div>

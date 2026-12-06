@@ -164,7 +164,7 @@ export function PluginHybridWizard({
 
   if (!open) return null;
   const label = "mb-1 block text-[11px] font-medium text-muted-foreground";
-  const inputCls = "h-7 w-full rounded-md border border-border/70 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
+  const inputCls = "h-7 w-full rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
 
   // 批次1 统一弹窗：外壳收敛 UniModal（z-80/遮罩/Esc），编辑器/预览链不变。
   return (
@@ -216,7 +216,7 @@ export function PluginHybridWizard({
                 </button>
               </div>
               {showApiRef && (
-                <div className="mb-2 rounded-md border border-border/40 bg-muted/20 px-3 py-2 font-mono text-[10px] leading-relaxed text-muted-foreground">
+                <div className="mb-2 rounded-md border border-l1 bg-muted/20 px-3 py-2 font-mono text-[10px] leading-relaxed text-muted-foreground">
                   <div><span className="text-foreground/80">api.</span>h(tag, props, ...children) · useState · useEffect · useMemo · useRef · useCallback · t(key, fallback) · cn(...cls)</div>
                   <div><span className="text-foreground/80">props.</span>{t("plugins.wiz.apiPropsLine", "")}</div>
                   <div><span className="text-foreground/80">{t("plugins.wiz.apiRegisterLabel", "")}.</span>JishuPlugin.register("{id}", {"{"} version: 1, component (api) =&gt; (props) =&gt; vnode {"}"})</div>
@@ -249,7 +249,7 @@ export function PluginHybridWizard({
             <pre className="max-h-28 overflow-auto font-mono text-[10px] leading-relaxed text-foreground/80">{buildToml()}</pre>
           </div>
         </div>
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/50 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-l1 px-5 py-3">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("common.cancel", "取消")}</Button>
           <Button size="sm" onClick={() => void save()} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

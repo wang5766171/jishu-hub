@@ -55,7 +55,7 @@ function StepRow({
   return (
     <button
       type="button"
-      className={cn(ROW_CLASS, "hover:bg-accent/50", active && "bg-accent")}
+      className={cn(ROW_CLASS, "hover:bg-hover", active && "bg-active")}
       title={t("commandCenter.step.enterSession")}
       onClick={onOpen}
     >

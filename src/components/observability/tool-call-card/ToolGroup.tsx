@@ -48,7 +48,7 @@ export const ToolGroup = memo(function ToolGroup({ calls, defaultExpanded }: Too
       </button>
 
       {expanded && (
-        <div className="space-y-1.5 border-t border-border/40 p-2">
+        <div className="space-y-1.5 border-t border-l1 p-2">
           {calls.map((call) => (
             <ToolCallCard key={call.id} call={call} />
           ))}

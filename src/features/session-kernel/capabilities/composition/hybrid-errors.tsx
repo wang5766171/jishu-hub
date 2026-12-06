@@ -88,7 +88,7 @@ export function HybridErrorNotification() {
             <button
               type="button"
               onClick={() => clearHybridLoadError(err.pluginId)}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground"
               title="关闭"
             >
               <X className="h-3.5 w-3.5" />

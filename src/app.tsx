@@ -87,7 +87,7 @@ function LoadingOverlay({ label }: { label?: string }) {
           <img src={src} alt="" className="absolute inset-2 h-10 w-10 rounded-lg" />
         </div>
         {label && (
-          <div className="rounded-full border border-border/60 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-sm">
+          <div className="rounded-full border border-l2 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-sm">
             {label}
           </div>
         )}
@@ -246,7 +246,7 @@ function TitleBar({
 
   return (
     <div
-      className="flex h-11 items-center border-b border-border/30 select-none"
+      className="flex h-11 items-center border-b border-l1 select-none"
       style={{ background: "var(--color-layer-0)", WebkitAppRegion: "drag" } as React.CSSProperties}
     >
       {updateReady && (
@@ -260,7 +260,7 @@ function TitleBar({
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setUpdateReady(null)}
-                className="h-8 px-3 rounded-md text-xs text-muted-foreground hover:bg-accent/50 transition-fast"
+                className="h-8 px-3 rounded-md text-xs text-muted-foreground hover:bg-hover transition-fast"
               >
                 {t("about.later")}
               </button>
@@ -294,8 +294,8 @@ function TitleBar({
             "h-7 px-3 rounded-md flex items-center gap-1.5 text-xs transition-fast",
             disabled && "pointer-events-none opacity-50",
             currentPage === "manage"
-              ? "bg-accent/80 text-accent-foreground font-medium shadow-sm"
-              : "text-muted-foreground hover:bg-accent/30 hover:text-foreground"
+              ? "bg-active text-foreground font-medium shadow-sm"
+              : "text-muted-foreground hover:bg-hover hover:text-foreground"
           )}
         >
           <Settings className="h-3.5 w-3.5 text-[var(--icon-config)]" />
@@ -303,7 +303,7 @@ function TitleBar({
         </button>
         <button
           onClick={cycleTheme}
-          className="h-7 px-3 rounded-md flex items-center gap-1.5 text-xs transition-fast text-muted-foreground hover:bg-accent/30 hover:text-foreground"
+          className="h-7 px-3 rounded-md flex items-center gap-1.5 text-xs transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
           title={t("nav.appearanceSettings", "外观设置")}
         >
           <Palette className="h-3.5 w-3.5 text-[var(--icon-theme)]" />
@@ -341,8 +341,8 @@ function TitleBar({
             onClick={() => setAboutOpen(!aboutOpen)}
             onMouseLeave={aboutOpen ? scheduleAboutClose : undefined}
             className={cn(
-              "h-7 w-7 rounded-md flex items-center justify-center text-xs transition-fast text-muted-foreground hover:bg-accent/30 hover:text-foreground",
-              aboutOpen && "bg-accent/30 text-foreground"
+              "h-7 w-7 rounded-md flex items-center justify-center text-xs transition-fast text-muted-foreground hover:bg-hover hover:text-foreground",
+              aboutOpen && "bg-active text-foreground"
             )}
             title={t("about.title")}
           >
@@ -357,7 +357,7 @@ function TitleBar({
               <div
                 onClick={handleCheckUpdate}
                 title={t("about.checkUpdate")}
-                className="flex items-center gap-2 mb-2 -mx-1 px-1 py-0.5 rounded-md cursor-pointer hover:bg-accent/40 transition-fast"
+                className="flex items-center gap-2 mb-2 -mx-1 px-1 py-0.5 rounded-md cursor-pointer hover:bg-hover transition-fast"
               >
                 <img src={logo} alt="" className="h-6 w-6 rounded" />
                 <span className="text-sm font-semibold">Jishu Hub</span>
@@ -384,14 +384,14 @@ function TitleBar({
               <div className="flex flex-col gap-1.5 mt-3">
                 <button
                   onClick={() => invokeCommand("open_url", { url: "https://github.com/wang5766171/jishu-hub" }).catch(console.error)}
-                  className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-fast w-full"
+                  className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-hover hover:text-foreground transition-fast w-full"
                 >
                   <Github className="h-3.5 w-3.5 text-[var(--icon-config)]" />
                   <span>GitHub</span>
                 </button>
                 <button
                   onClick={() => invokeCommand("open_url", { url: "https://gitee.com/wangzwa/jishu-hub" }).catch(console.error)}
-                  className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-fast w-full"
+                  className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-hover hover:text-foreground transition-fast w-full"
                 >
                   <Gitee className="h-3.5 w-3.5 text-[var(--icon-about)]" />
                   <span>Gitee</span>
@@ -404,7 +404,7 @@ function TitleBar({
           onClick={handleToggle}
           className={cn(
             "h-7 w-7 self-center rounded-md flex items-center justify-center text-xs transition-fast",
-            pinned ? "text-primary" : "text-muted-foreground hover:bg-accent/30 hover:text-foreground"
+            pinned ? "text-primary" : "text-muted-foreground hover:bg-hover hover:text-foreground"
           )}
           title={pinned ? "取消置顶" : "置顶窗口"}
         >
@@ -413,7 +413,7 @@ function TitleBar({
         <button
           type="button"
           onClick={minimizeWindow}
-          className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-accent/50 hover:text-foreground"
+          className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
           title="Minimize"
           aria-label="Minimize"
         >
@@ -422,7 +422,7 @@ function TitleBar({
         <button
           type="button"
           onClick={toggleMaximizeWindow}
-          className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-accent/50 hover:text-foreground"
+          className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
           title={maximized ? "Restore" : "Maximize"}
           aria-label={maximized ? "Restore" : "Maximize"}
         >
@@ -909,7 +909,7 @@ useEffect(() => {
               />}
         </Suspense>
       </ViewerPushRow>
-        <div className="h-6 flex items-center px-4 text-[10px] text-muted-foreground/50 border-t border-border/30">
+        <div className="h-6 flex items-center px-4 text-[10px] text-muted-foreground/50 border-t border-l1">
           <span>{projects?.length ?? 0} projects</span>
         </div>
         {blockingLoading && <LoadingOverlay />}

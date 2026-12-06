@@ -148,7 +148,7 @@ export function ModelThinkingDefaultSelect({
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value || null)}
         aria-label={t("config.modelDefaultThinkingAria", { model: modelId })}
-        className="h-5 rounded border border-border/60 bg-background px-1 text-[10px] text-foreground"
+        className="h-5 rounded border border-l2 bg-background px-1 text-[10px] text-foreground"
       >
         <option value="">{t("sessions.thinkingLevel.unset")}</option>
         {supported.map((lvl) => (

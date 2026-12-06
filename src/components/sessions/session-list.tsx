@@ -43,8 +43,8 @@ export function SessionList({ sessions, sessionNames, selectedId, onSelect, sear
               className={cn(
                 "flex w-full items-center justify-between rounded-md px-3 py-2 text-sm transition-colors",
                 selectedId === session.id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50"
+                  ? "bg-active text-foreground"
+                  : "text-muted-foreground hover:bg-hover"
               )}
             >
               <div className="grid grid-cols-[1.25rem_1fr] gap-x-2 min-w-0">
@@ -83,7 +83,7 @@ export function SessionList({ sessions, sessionNames, selectedId, onSelect, sear
                     <span
                       role="button"
                       tabIndex={0}
-                      className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-accent/70 cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-hover cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
                         onResumeSession(session.id, session.path);

@@ -366,7 +366,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
       {/* 产物标签栏：最左「会话产出」按钮 hover 弹竖向列表（产物多/标签溢出
           时的完整入口），其右为文件标签（浏览器页签样式，横向滚动，点击
           切换、可关闭）。 */}
-      <div className="flex h-9 shrink-0 items-stretch gap-0.5 border-b border-border/40 px-1 pt-1">
+      <div className="flex h-9 shrink-0 items-stretch gap-0.5 border-b border-l1 px-1 pt-1">
         <div ref={listAnchorRef} className="group relative flex items-stretch">
           <button
             type="button"
@@ -374,7 +374,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
             className={cn(
               "flex w-8 shrink-0 items-center justify-center rounded-t-md border-x border-t transition-colors",
               listHovered
-                ? "border-border/60 bg-muted/60 text-foreground"
+                ? "border-l2 bg-muted/60 text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
             onMouseEnter={() => setListHovered(true)}
@@ -386,7 +386,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
           {listHovered && (
             <div
               data-artifact-list
-              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-border/70 bg-popover/95 p-1 shadow-lg backdrop-blur"
+              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-blur"
               style={listMaxHeight === undefined ? undefined : { maxHeight: listMaxHeight }}
               onMouseEnter={() => setListHovered(true)}
               onMouseLeave={() => setListHovered(false)}
@@ -416,7 +416,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                           "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors",
                           active
                             ? "bg-primary/15 font-medium text-foreground"
-                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                            : "text-muted-foreground hover:bg-hover hover:text-foreground",
                         )}
                       >
                         <File className="h-3 w-3 shrink-0 opacity-60" />
@@ -452,8 +452,8 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                   className={cn(
                     "group/tab flex max-w-44 shrink-0 items-stretch rounded-t-md border-x border-t transition-colors",
                     active
-                      ? "border-border/60 bg-muted/60 font-medium text-foreground"
-                      : "border-transparent text-muted-foreground/80 hover:bg-accent/40 hover:text-foreground",
+                      ? "border-l2 bg-muted/60 font-medium text-foreground"
+                      : "border-transparent text-muted-foreground/80 hover:bg-hover hover:text-foreground",
                   )}
                 >
                   <button
@@ -469,7 +469,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                     type="button"
                     title={t("sessionPlugins.artifacts.closeTab", "关闭标签")}
                     onClick={() => closeTab(file)}
-                    className="flex w-5 items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/tab:opacity-100"
+                    className="flex w-5 items-center justify-center rounded text-muted-foreground/50 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/tab:opacity-100"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -481,7 +481,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
       </div>
       {/* 渲染区：按类型分流 */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-border/40 px-2.5 py-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-l1 px-2.5 py-1.5">
           <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={current ?? undefined}>
             {current ?? t("sessionPlugins.artifacts.empty", "暂无预览")}
           </span>
@@ -490,7 +490,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
             title={t("sessionPlugins.artifacts.refresh", "刷新（智能体覆写文件后重读）")}
             disabled={!current}
             onClick={refresh}
-            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-40"
           >
             <RotateCw className={cn("h-3.5 w-3.5", (spinning || loading) && "animate-spin")} />
           </button>
@@ -502,8 +502,8 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
               disabled={!current}
               onClick={() => setMenuOpen((v) => !v)}
               className={cn(
-                "rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40",
-                menuOpen && "bg-accent text-foreground",
+                "rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-40",
+                menuOpen && "bg-active text-foreground",
               )}
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
@@ -511,11 +511,11 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
             {menuOpen && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-border/70 bg-popover/95 p-1 shadow-lg backdrop-blur">
+                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-blur">
                   <button
                     type="button"
                     onClick={openInFolder}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     {t("sessionPlugins.artifacts.revealFolder", "打开文件夹")}
@@ -523,7 +523,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                   <button
                     type="button"
                     onClick={openInSystem}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
                   >
                     <SquareArrowOutUpRight className="h-3.5 w-3.5" />
                     {t("sessionPlugins.artifacts.openInSystem", "使用系统默认应用打开")}
@@ -557,7 +557,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                     type="button"
                     title={t("sessionPlugins.artifacts.closeTab", "关闭")}
                     onClick={() => setActionError(null)}
-                    className="ml-1 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="ml-1 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

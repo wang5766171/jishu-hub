@@ -155,7 +155,7 @@ export function MemoryList(props: MemoryListProps) {
       </div>
 
       <div
-        className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-md border border-border/60"
+        className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-md border border-l2"
         role="listbox"
         aria-label={t("memory.listLabel")}
       >
@@ -191,7 +191,7 @@ function MemoryListRow({ entry, snippet, selected, dirty, t, onSelect, onCleanup
         title={stale ? t("memory.staleRowHint") : undefined}
         className={cn(
           "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left transition-fast",
-          selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/40",
+          selected ? "bg-active text-foreground" : "hover:bg-hover",
           stale && "opacity-60",
         )}
       >
@@ -257,7 +257,7 @@ export function NewMemoryRow({ selected, dirty, onSelect }: { selected: boolean;
         onClick={onSelect}
         className={cn(
           "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left transition-fast",
-          selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/40",
+          selected ? "bg-active text-foreground" : "hover:bg-hover",
         )}
       >
         <span className="flex h-3 w-3 shrink-0 items-center justify-center" aria-hidden="true">

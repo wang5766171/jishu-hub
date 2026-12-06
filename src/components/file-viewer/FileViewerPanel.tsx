@@ -201,7 +201,7 @@ export function FileViewerProvider({ children, projectPath }: { children: ReactN
           }
         >
 
-          <div className="flex items-center gap-1 border-b border-border/30 px-3 pt-2">
+          <div className="flex items-center gap-1 border-b border-l1 px-3 pt-2">
             <TabButton active={tab === "preview"} onClick={() => setTab("preview")} icon={<FileText className="h-3.5 w-3.5" />}>
               {t("fileViewer.preview", "预览")}
             </TabButton>
@@ -268,7 +268,7 @@ function TabButton({
         "inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-sm transition-fast",
         active
           ? "border-b-2 border-foreground bg-muted text-foreground"
-          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+          : "text-muted-foreground hover:bg-hover hover:text-foreground",
       )}
     >
       {icon}
@@ -284,7 +284,7 @@ function TextPreview({ content, truncated }: { content: string; truncated: boole
     <div className="font-mono text-[var(--font-size-prose)]">
       {lines.map((line, index) => (
         <div key={index} className="grid grid-cols-[3.5rem_minmax(0,1fr)]">
-          <span className="select-none border-r border-border/35 px-3 py-0.5 text-right text-muted-foreground/70">
+          <span className="select-none border-r border-l1 px-3 py-0.5 text-right text-muted-foreground/70">
             {index + 1}
           </span>
           {/* v0.8.0 需求4 补充：长行随面板宽度换行（行号按逻辑行对齐），
@@ -293,7 +293,7 @@ function TextPreview({ content, truncated }: { content: string; truncated: boole
         </div>
       ))}
       {truncated && (
-        <div className="border-t border-border/40 px-3 py-2 text-sm text-muted-foreground">
+        <div className="border-t border-l1 px-3 py-2 text-sm text-muted-foreground">
           {t("fileViewer.truncated", "内容过长，已截断显示。")}
         </div>
       )}
@@ -338,7 +338,7 @@ function MarkdownPreview({ content, truncated }: { content: string; truncated: b
         </ReactMarkdown>
       </div>
       {truncated && (
-        <div className="mt-2 border-t border-border/40 pt-2 text-sm text-muted-foreground">
+        <div className="mt-2 border-t border-l1 pt-2 text-sm text-muted-foreground">
           {t("fileViewer.truncated", "内容过长，已截断显示。")}
         </div>
       )}
@@ -369,10 +369,10 @@ function DiffLine({ row }: { row: DiffRow }) {
         row.kind === "remove" && "bg-[var(--diff-removed)] text-[var(--diff-removed-fg)]",
       )}
     >
-      <span className="select-none border-r border-border/25 px-2 py-0.5 text-right text-muted-foreground/70">
+      <span className="select-none border-r border-l1 px-2 py-0.5 text-right text-muted-foreground/70">
         {row.oldLine ?? ""}
       </span>
-      <span className="select-none border-r border-border/25 px-2 py-0.5 text-right text-muted-foreground/70">
+      <span className="select-none border-r border-l1 px-2 py-0.5 text-right text-muted-foreground/70">
         {row.newLine ?? ""}
       </span>
       <span className="whitespace-pre-wrap break-words px-3 py-0.5">

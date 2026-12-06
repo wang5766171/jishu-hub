@@ -112,7 +112,7 @@ export function PiExtensionImportCard() {
             <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{current.path}</div>
 
             {/* 静态发现的能力（7b 两栏之一） */}
-            <div className="mt-3 rounded-md border border-border/40 bg-muted/20 px-3 py-2 text-[11px] leading-relaxed">
+            <div className="mt-3 rounded-md border border-l1 bg-muted/20 px-3 py-2 text-[11px] leading-relaxed">
               <div className="font-medium text-foreground/80">{i18n.t("extImport.capabilities", { defaultValue: "" })}</div>
               <div className="mt-1 space-y-0.5 text-muted-foreground">
                 {current.summary.tools.length > 0 && <div>{i18n.t("extImport.tools", { list: current.summary.tools.join("、"), defaultValue: "" })}</div>}
@@ -153,7 +153,7 @@ export function PiExtensionImportCard() {
                       "rounded-md border px-2 py-0.5 font-mono text-[10px] " +
                       (d.file_name === current.file_name
                         ? "border-primary/60 bg-primary/5 text-foreground"
-                        : "border-border/60 text-muted-foreground hover:text-foreground")
+                        : "border-l2 text-muted-foreground hover:text-foreground")
                     }
                   >
                     <Eye className="mr-1 inline h-3 w-3" />

@@ -23,7 +23,7 @@ interface MemoryPanelProps {
 export function MemoryScopeNote() {
   const { t } = useTranslation();
   return (
-    <p className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground" data-memory-scope-note>
+    <p className="rounded-md border border-l2 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground" data-memory-scope-note>
       {t("memory.scopeNote")}
     </p>
   );

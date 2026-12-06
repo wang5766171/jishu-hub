@@ -221,7 +221,7 @@ export function PluginCreateEntry({
           </div>
           <div className="mt-2 flex items-center gap-2">
             <input
-              className="h-8 flex-1 rounded-md border border-border/70 bg-transparent px-2.5 text-xs outline-none focus:border-primary/60"
+              className="h-8 flex-1 rounded-md border border-l2 bg-transparent px-2.5 text-xs outline-none focus:border-primary/60"
               value={describeText}
               onChange={(e) => setDescribeText(e.target.value)}
               onKeyDown={(e) => {
@@ -269,7 +269,7 @@ export function PluginCreateEntry({
                     onOpenChange(false);
                     onChoose({ kind: w.kind } as CreateEntryChoice);
                   }}
-                  className="flex flex-col items-start rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40"
+                  className="flex flex-col items-start rounded-lg border border-l2 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40"
                 >
                   <span className="text-xs font-medium text-foreground">{t(w.labelKey, w.labelFallback)}</span>
                   <span className="text-[10px] text-muted-foreground">{t(w.descKey, w.descFallback)}</span>

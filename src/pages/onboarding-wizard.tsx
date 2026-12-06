@@ -114,7 +114,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
                     ? "border-primary bg-primary text-primary-foreground"
                     : step === n
                       ? "border-primary text-primary"
-                      : "border-border/60",
+                      : "border-l2",
                   n < step && "cursor-pointer hover:opacity-80",
                 )}
                 title={n < step ? t("onboarding.backToStep", "回到第 {{n}} 步", { n }) : undefined}
@@ -419,7 +419,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
     // false，未检测先显「未安装」（用户实测 #7「不具备」观感），先显检测中。
     const checking = env === null;
     return (
-      <div key={id} className="flex items-center gap-3 rounded-lg border border-border/60 px-3 py-2.5">
+      <div key={id} className="flex items-center gap-3 rounded-lg border border-l2 px-3 py-2.5">
         {checking ? (
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary/70" />
         ) : ok ? (
@@ -502,7 +502,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
       </div>
 
       {/* 引擎卡 */}
-      <div className="flex w-full items-center gap-3 rounded-lg border border-border/60 px-3 py-2.5">
+      <div className="flex w-full items-center gap-3 rounded-lg border border-l2 px-3 py-2.5">
         {failed ? (
           <X className="h-4 w-4 shrink-0 text-destructive" />
         ) : status?.state === "ready" ? (
@@ -619,7 +619,7 @@ function SceneStep({ onNext, onSkip }: { onNext: (scenes?: string[]) => void; on
                 "flex flex-col items-center gap-2 rounded-xl border p-4 transition-colors",
                 active
                   ? "border-primary bg-primary/5"
-                  : "border-border/60 bg-muted/20 hover:border-primary/40",
+                  : "border-l2 bg-muted/20 hover:border-primary/40",
               )}
             >
               <Icon className={cn("h-6 w-6", active ? "text-primary" : "text-primary/70")} />
@@ -975,7 +975,7 @@ function RecommendStep({
       <div>
         <div className="mb-2 text-sm font-medium text-muted-foreground">{t("onboarding.recSkills", "技能")}</div>
         {skillError ? (
-          <div className="flex items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 rounded-md border border-l2 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             {t("onboarding.skillOffline", "技能市场暂不可用（网络）——可稍后在插件市场安装")}
             <Button variant="outline" size="sm" className="ml-auto h-6 px-2 text-[10px]" onClick={() => void load()}>
               {t("onboarding.retry", "重试")}
@@ -1150,7 +1150,7 @@ function RecommendRow({
       data-row-installed={installed || state === "already" ? "" : undefined}
       className={cn(
         "flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
-        isChecked ? "border-primary/50 bg-primary/5" : "border-border/50 hover:border-primary/30",
+        isChecked ? "border-primary/50 bg-primary/5" : "border-l2 hover:border-primary/30",
         (disabled || installed) && "cursor-default opacity-90",
       )}
     >

@@ -12,12 +12,12 @@ import { sniffContentType } from "./output-sniff";
 function JsonTable({ columns, rows }: { columns: unknown[]; rows: unknown[][] }): React.JSX.Element {
   const heads = columns.map((c) => String(c));
   return (
-    <div className="max-h-64 overflow-auto rounded-md border border-border/45">
+    <div className="max-h-64 overflow-auto rounded-md border border-l2">
       <table className="w-full border-collapse text-left font-mono text-[11px]">
         <thead className="sticky top-0 bg-[var(--tool-card-code-bg)]">
           <tr>
             {heads.map((h, i) => (
-              <th key={i} className="border-b border-border/50 px-2 py-1 font-medium text-foreground/80">{h}</th>
+              <th key={i} className="border-b border-l1 px-2 py-1 font-medium text-foreground/80">{h}</th>
             ))}
           </tr>
         </thead>
@@ -25,7 +25,7 @@ function JsonTable({ columns, rows }: { columns: unknown[]; rows: unknown[][] })
           {rows.slice(0, 100).map((row, r) => (
             <tr key={r} className="odd:bg-muted/20">
               {heads.map((_, c) => (
-                <td key={c} className="border-b border-border/25 px-2 py-1 align-top text-foreground/75">
+                <td key={c} className="border-b border-l1 px-2 py-1 align-top text-foreground/75">
                   {formatCell(row?.[c])}
                 </td>
               ))}
@@ -53,7 +53,7 @@ export const SniffedOutput = memo(function SniffedOutput({ output }: { output: s
     case "svg": {
       const url = `data:image/svg+xml;utf8,${encodeURIComponent(output)}`;
       return (
-        <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-border/45 bg-white p-2">
+        <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 bg-white p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={url} alt={i18n.t("tools.svgOutput", { defaultValue: "SVG" })} className="max-h-60 max-w-full" />
         </div>
@@ -62,7 +62,7 @@ export const SniffedOutput = memo(function SniffedOutput({ output }: { output: s
     case "image-data": {
       const url = output.trim().startsWith("data:") ? output.trim() : `data:image/png;base64,${output.replace(/\s+/g, "")}`;
       return (
-        <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-border/45 p-2">
+        <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={url} alt={i18n.t("tools.imageOutput", { defaultValue: "Image" })} className="max-h-60 max-w-full" />
         </div>
@@ -74,7 +74,7 @@ export const SniffedOutput = memo(function SniffedOutput({ output }: { output: s
           title={i18n.t("tools.htmlOutput", { defaultValue: "HTML" })}
           srcDoc={output}
           sandbox=""
-          className="h-56 w-full rounded-md border border-border/45 bg-white"
+          className="h-56 w-full rounded-md border border-l2 bg-white"
         />
       );
     case "table-json": {
@@ -87,7 +87,7 @@ export const SniffedOutput = memo(function SniffedOutput({ output }: { output: s
     }
     case "markdown":
       return (
-        <div className="max-h-64 overflow-auto rounded-md border border-border/45 bg-[var(--tool-card-code-bg)] px-3 py-2 text-xs leading-relaxed [&_code]:font-mono [&_pre]:overflow-x-auto">
+        <div className="max-h-64 overflow-auto rounded-md border border-l2 bg-[var(--tool-card-code-bg)] px-3 py-2 text-xs leading-relaxed [&_code]:font-mono [&_pre]:overflow-x-auto">
           <Markdown>{output}</Markdown>
         </div>
       );

@@ -200,7 +200,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 概要头：进度 + 子代理并行指示。 */}
-      <div className="flex items-center gap-2 border-b border-border/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-2 border-b border-l1 px-3 py-1.5 text-[11px] text-muted-foreground">
         <span className="font-mono">
           {completed.length}/{visible.length}
         </span>
@@ -218,7 +218,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
         {historicalBatches.map((batch, i) => {
           const allDone = batch.every((t) => t.status === "completed");
           return (
-            <details key={`batch-${i}`} className="group border-b border-border/30 px-2 py-1">
+            <details key={`batch-${i}`} className="group border-b border-l1 px-2 py-1">
               <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[10px] text-muted-foreground">
                 <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
                 {tr("sessionPlugins.todoBoard.batchDone", "已完成批次 · {{n}} 条").replace("{{n}}", String(batch.length))}

@@ -40,7 +40,7 @@ export function AgentSelect({
         onClick={() => setOpen((v) => !v)}
         className={cn(
           "inline-flex h-8 max-w-[180px] items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs transition-fast",
-          "hover:bg-accent/30",
+          "hover:bg-hover",
           open && "ring-1 ring-ring",
           (disabled || agents.length === 0) && "opacity-50",
         )}
@@ -62,7 +62,7 @@ export function AgentSelect({
                 "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-fast",
                 agent.id === value
                   ? "bg-primary/10 text-primary"
-                  : "hover:bg-accent/50",
+                  : "hover:bg-hover",
               )}
               onClick={() => {
                 onChange(agent.id);

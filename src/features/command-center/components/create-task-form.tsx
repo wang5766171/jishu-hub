@@ -327,7 +327,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
                     "h-7 max-w-[9rem] truncate rounded-full border px-3 py-1 text-xs transition-fast",
                     on
                       ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border text-foreground hover:bg-accent/50",
+                      : "border-border text-foreground hover:bg-hover",
                   )}
                 >
                   {project.display_name || project.name}

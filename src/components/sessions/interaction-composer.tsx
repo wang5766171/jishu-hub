@@ -94,13 +94,13 @@ export function InteractionComposer({
   return (
     <div
       className={cn(
-        "border-b border-border/55 bg-muted/45",
+        "border-b border-l1 bg-muted/45",
         "w-full px-3 py-3",
       )}
       aria-labelledby={`interaction-${request.requestId}`}
     >
       <div className="mb-2.5 flex items-start gap-2.5">
-        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background/75 text-[var(--icon-action)] shadow-xs">
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-l2 bg-background/75 text-[var(--icon-action)] shadow-xs">
           <ListChecks className="h-4 w-4" />
         </span>
         <div className="min-w-0">
@@ -131,7 +131,7 @@ export function InteractionComposer({
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                 selected
                   ? "border-primary/55 bg-primary/10 text-foreground shadow-xs"
-                  : "border-border/65 bg-background/65 text-foreground hover:border-primary/35 hover:bg-accent/45",
+                  : "border-l2 bg-background/65 text-foreground hover:border-primary/35 hover:bg-hover",
               )}
             >
               <span
@@ -175,7 +175,7 @@ export function InteractionComposer({
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               customSelected
                 ? "border-primary/55 bg-primary/10 text-foreground shadow-xs"
-                : "border-border/65 bg-background/65 text-foreground hover:border-primary/35 hover:bg-accent/45",
+                : "border-l2 bg-background/65 text-foreground hover:border-primary/35 hover:bg-hover",
             )}
           >
             <span

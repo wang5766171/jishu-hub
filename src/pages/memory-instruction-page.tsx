@@ -295,14 +295,14 @@ export function MemoryInstructionPage() {
             className="min-h-[16rem] w-full flex-1 resize-none bg-transparent p-4 text-sm leading-relaxed text-foreground outline-none transition-[box-shadow] placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/30"
           />
           {draft.trim() === "" ? (
-            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-3" data-testid="memory-instruction-examples">
+            <div className="flex flex-wrap items-center gap-2 border-t border-l1 px-4 py-3" data-testid="memory-instruction-examples">
               <span className="text-xs text-muted-foreground">{t("memory.examplesLabel")}</span>
               {EXAMPLES.map((example) => (
                 <button
                   key={example.labelKey}
                   type="button"
                   onClick={() => insertExample(t(example.textKey))}
-                  className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground transition-fast hover:bg-accent"
+                  className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground transition-fast hover:bg-hover"
                 >
                   {t(example.labelKey)}
                 </button>

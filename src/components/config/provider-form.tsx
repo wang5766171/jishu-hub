@@ -395,7 +395,7 @@ export function ProviderForm({
   });
 
   return (
-    <div className="rounded-md border border-border/40 bg-muted/30 p-4 space-y-4">
+    <div className="rounded-md border border-l1 bg-muted/30 p-4 space-y-4">
       <div className="text-sm font-medium">
         {isEdit
           ? `${t("config.editProvider")}: ${existingName}`
@@ -422,7 +422,7 @@ export function ProviderForm({
                     "rounded-md border px-3 py-2.5 text-left transition-colors",
                     active
                       ? "border-primary/60 bg-primary/10"
-                      : "border-border/40 hover:border-border bg-background/40",
+                      : "border-l1 hover:border-border bg-background/40",
                   )}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -544,7 +544,7 @@ export function ProviderForm({
             )}
           </div>
           {!hasKey ? (
-            <p className="rounded-md border border-dashed border-border/50 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground/70">
+            <p className="rounded-md border border-dashed border-l2 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground/70">
               {t("config.probeNoKey")}
             </p>
           ) : probing && probedModels === null ? (
@@ -565,7 +565,7 @@ export function ProviderForm({
                       "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors",
                       active
                         ? "border-primary/60 bg-primary/10 text-primary"
-                        : "border-border/40 text-muted-foreground hover:border-border",
+                        : "border-l1 text-muted-foreground hover:border-border",
                     )}
                   >
                     {active && <Check className="h-3 w-3" />}
@@ -587,7 +587,7 @@ export function ProviderForm({
                     "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
                     active
                       ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-border/40 text-muted-foreground hover:border-border",
+                      : "border-l1 text-muted-foreground hover:border-border",
                   )}
                 >
                   {active && <Check className="h-3 w-3" />}

@@ -56,7 +56,7 @@ export function ModeCards({
               "rounded-md border p-3 text-left transition-colors",
               isActive
                 ? "border-primary/60 bg-primary/10"
-                : "border-border/40 hover:border-border bg-background/40",
+                : "border-l1 hover:border-border bg-background/40",
             )}
           >
             <div className="flex items-center gap-2">

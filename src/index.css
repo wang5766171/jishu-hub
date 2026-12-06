@@ -235,6 +235,59 @@ select option {
   --dur-ambient: 600ms;
 }
 
+/* ───── 上面这组令牌在 Tailwind 里的工具类名 ─────
+   border-l1..l4 / bg-hover / bg-active / bg-fill / bg-fill-hover。
+   用 inline：工具类里直接写令牌本身（var(--border-l2)），不经 :root 的中转变量——
+   将来主题在子树上改写这些令牌（插件主题的 data-jishu-theme）也能生效。 */
+@theme inline {
+  --color-l1: var(--border-l1);
+  --color-l2: var(--border-l2);
+  --color-l3: var(--border-l3);
+  --color-l4: var(--border-l4);
+  --color-hover: var(--interactive-bg-hover);
+  --color-active: var(--interactive-bg-active);
+  --color-fill: var(--control-fill);
+  --color-fill-hover: var(--control-fill-hover);
+}
+
+/* hairline：1px 实线描边一律走 --hairline-width（src/lib/hairline.ts 按屏幕缩放把它取整成
+   刚好 1 个设备像素：100% 下仍是 1px，125% 是 0.8px，200% 是 0.5px）。
+   - 写在 utilities 层里、排在 @import 之后：同类同特异性时它排在 Tailwind 自己的
+     .border { border-width: 1px } 后面，所以赢。顺序由 src/ui-tokens.test.ts 编译后核对。
+   - :where() 让这条规则的特异性停在 (0,1,0)：带变体的宽度类（如手风琴的 last:border-b-0，
+     特异性 (0,2,0)）仍然压得过它。
+   - 整圈 border 的规则用属性选择器把「同一元素上另有单边宽度类」的情况整个跳过
+     （border border-b-0 这种常见写法），交给 Tailwind 原样处理。
+   - 虚线 / 点线不参与（细于 1px 会断）。 */
+@layer utilities {
+  .border:where(:not(.border-dashed, .border-dotted, .border-0,
+      [class*="border-t-0"], [class*="border-r-0"], [class*="border-b-0"], [class*="border-l-0"],
+      [class*="border-t-2"], [class*="border-r-2"], [class*="border-b-2"], [class*="border-l-2"],
+      [class*="border-t-4"], [class*="border-r-4"], [class*="border-b-4"], [class*="border-l-4"],
+      [class*="border-t-8"], [class*="border-r-8"], [class*="border-b-8"], [class*="border-l-8"],
+      [class*="border-t-["], [class*="border-r-["], [class*="border-b-["], [class*="border-l-["])) {
+    border-width: var(--hairline-width);
+  }
+  .border-x:where(:not(.border-dashed, .border-dotted, .border-x-dashed, .border-x-dotted, .border-x-0)) {
+    border-inline-width: var(--hairline-width);
+  }
+  .border-y:where(:not(.border-dashed, .border-dotted, .border-y-dashed, .border-y-dotted, .border-y-0)) {
+    border-block-width: var(--hairline-width);
+  }
+  .border-t:where(:not(.border-dashed, .border-t-dashed, .border-t-0)) {
+    border-top-width: var(--hairline-width);
+  }
+  .border-b:where(:not(.border-dashed, .border-b-dashed, .border-b-0)) {
+    border-bottom-width: var(--hairline-width);
+  }
+  .border-l:where(:not(.border-dashed, .border-l-dashed, .border-l-0)) {
+    border-left-width: var(--hairline-width);
+  }
+  .border-r:where(:not(.border-dashed, .border-r-dashed, .border-r-0)) {
+    border-right-width: var(--hairline-width);
+  }
+}
+
 /* ───── 第二层 · alias + 几何（浅色默认值）───── */
 @theme {
   /* macOS HIG Design Tokens */

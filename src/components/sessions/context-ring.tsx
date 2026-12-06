@@ -119,7 +119,7 @@ export const ContextRing = memo(function ContextRing({
         aria-expanded={open}
         title={title}
         className={cn(
-          "inline-flex h-6 w-6 items-center justify-center rounded-full transition-fast hover:bg-accent/45",
+          "inline-flex h-6 w-6 items-center justify-center rounded-full transition-fast hover:bg-hover",
           tone,
         )}
       >
@@ -154,7 +154,7 @@ export const ContextRing = memo(function ContextRing({
             })}
           </div>
           {(usage.inputTokens > 0 || usage.outputTokens > 0 || usage.totalCost > 0) && (
-            <div className="mt-1.5 space-y-0.5 border-t border-border/40 pt-1.5 tabular-nums text-muted-foreground">
+            <div className="mt-1.5 space-y-0.5 border-t border-l1 pt-1.5 tabular-nums text-muted-foreground">
               {/* 不展示累计输入/输出（用户裁决）：任何累计口径都不符合直觉
                   （输入侧见 usage_segment 注释；输出绝对值随场景差异大）。
                   保留水位、构成占比、缓存命中率与压缩次数；明细见 SQLite。 */}
@@ -192,26 +192,26 @@ export const ContextRing = memo(function ContextRing({
                 const cached = usage.cacheRead + usage.cacheWrite;
                 const total = usage.inputTokens + usage.outputTokens + cached;
                 return (
-                  <div className="mt-1 flex items-center justify-between border-t border-border/30 pt-1">
+                  <div className="mt-1 flex items-center justify-between border-t border-l1 pt-1">
                     <span>{t("sessions.usageCacheHit")}</span>
                     <span>{`${Math.round((cached / total) * 100)}%`}</span>
                   </div>
                 );
               })()}
               {usage.compactions > 0 && (
-                <div className="mt-1 border-t border-border/30 pt-1 text-muted-foreground/80">
+                <div className="mt-1 border-t border-l1 pt-1 text-muted-foreground/80">
                   {t("sessions.usageCompactions", { count: String(usage.compactions) })}
                 </div>
               )}
             </div>
           )}
           {compact && (
-            <div className="mt-1.5 space-y-1.5 border-t border-border/40 pt-1.5">
+            <div className="mt-1.5 space-y-1.5 border-t border-l1 pt-1.5">
               <button
                 type="button"
                 disabled={compact.compacting}
                 onClick={compact.onCompact}
-                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border/60 px-2 py-1.5 text-[11px] transition-fast hover:bg-accent/40 disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-l2 px-2 py-1.5 text-[11px] transition-fast hover:bg-hover disabled:opacity-60"
               >
                 {compact.compacting ? (
                   <Loader2 className="h-3 w-3 animate-spin" />

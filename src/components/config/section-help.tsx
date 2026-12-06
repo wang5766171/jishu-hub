@@ -10,7 +10,7 @@ export function SectionHelp({ content }: SectionHelpProps) {
     <Popover>
       <PopoverTrigger asChild>
         <button
-          className="inline-flex items-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors ml-1 -mt-0.5"
+          className="inline-flex items-center text-muted-foreground hover:text-foreground hover:bg-hover transition-colors ml-1 -mt-0.5"
           onClick={(e) => e.stopPropagation()}
         >
           <HelpCircle className="h-3.5 w-3.5" />

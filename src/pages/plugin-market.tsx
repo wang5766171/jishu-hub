@@ -263,14 +263,14 @@ export function MarketSearchBox({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={`h-7 ${width} rounded-md border border-border/60 bg-background pl-7 pr-6 text-xs outline-none placeholder:text-muted-foreground/50 focus:border-primary/50`}
+        className={`h-7 ${width} rounded-md border border-l2 bg-background pl-7 pr-6 text-xs outline-none placeholder:text-muted-foreground/50 focus:border-primary/50`}
       />
       {value.trim() && (
         <button
           type="button"
           aria-label={t("market.clearSearch", "清除搜索")}
           title={t("market.clearSearch", "清除搜索")}
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:bg-accent/60 hover:text-foreground"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:bg-hover hover:text-foreground"
           onClick={() => onChange("")}
         >
           <X className="h-3 w-3" />
@@ -314,7 +314,7 @@ function MarketPager({
         <select
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
-          className="h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs outline-none focus:border-primary/50"
+          className="h-7 rounded-md border border-l2 bg-background px-1.5 text-xs outline-none focus:border-primary/50"
         >
           {PAGE_SIZE_OPTIONS.map((n) => (
             <option key={n} value={n}>
@@ -976,7 +976,7 @@ export function PluginMarketPanel({
   return (
     <div className="flex flex-col gap-3">
       {/* 三源页签 + 场景筛选（精选/技能市场有效） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-l1 pb-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {sources.map((s) => (
             <button
@@ -990,7 +990,7 @@ export function PluginMarketPanel({
                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                 source === s.key
                   ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  : "text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
             >
               <s.icon className="h-3 w-3" />
@@ -1087,7 +1087,7 @@ export function PluginMarketPanel({
                 "shrink-0 rounded-lg border px-3 py-1.5 text-left transition-colors",
                 scene === b.scene
                   ? "border-primary/60 bg-primary/10"
-                  : "border-border/60 hover:border-primary/40",
+                  : "border-l2 hover:border-primary/40",
               )}
             >
               <div className="text-xs font-medium text-foreground">{b.title}</div>
@@ -1117,7 +1117,7 @@ export function PluginMarketPanel({
                     "rounded-full border px-2 py-0.5 transition-colors",
                     scene === s.id
                       ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-border/60 text-muted-foreground hover:border-primary/40",
+                      : "border-l2 text-muted-foreground hover:border-primary/40",
                   )}
                 >
                   {s.label}
@@ -1135,7 +1135,7 @@ export function PluginMarketPanel({
                     "rounded-full border px-2 py-0.5 transition-colors",
                     extCategory === c
                       ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-border/60 text-muted-foreground hover:border-primary/40",
+                      : "border-l2 text-muted-foreground hover:border-primary/40",
                   )}
                 >
                   {c === "all" ? t("market.sceneAll", "全部") : c}
@@ -1196,7 +1196,7 @@ export function PluginMarketPanel({
           <button
             type="button"
             aria-label={t("market.catalogUpdatedDismiss", "关闭")}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground"
             onClick={() => setCatalogUpdated(false)}
           >
             <X className="h-3.5 w-3.5" />
@@ -1227,7 +1227,7 @@ export function PluginMarketPanel({
             return (
               <div
                 key={entry.id}
-                className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3"
+                className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3"
                 data-market-card={`curated:${entry.id}`}
                 data-installed-state={state}
               >
@@ -1323,7 +1323,7 @@ export function PluginMarketPanel({
             return (
               <div
                 key={pkg.plugin_id}
-                className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3"
+                className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3"
                 data-market-card={`curated:${pkg.plugin_id}`}
                 data-installed-state={state}
               >
@@ -1443,7 +1443,7 @@ export function PluginMarketPanel({
                   return (
                     <div
                       key={entry.name + (entry.github_url ?? "")}
-                      className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3"
+                      className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3"
                       data-market-card={`pi:${source}`}
                       data-installed-state={state}
                     >
@@ -1707,7 +1707,7 @@ export function PluginMarketPanel({
               return (
                 <div
                   key={pkg.name}
-                  className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3"
+                  className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3"
                   data-market-card={`pi:npm:${pkg.name}`}
                   data-installed-state={state}
                 >
@@ -1827,7 +1827,7 @@ export function PluginMarketPanel({
               return (
                 <div
                   key={skill.slug}
-                  className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3"
+                  className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3"
                   data-market-card={`skillhub:${skill.slug}`}
                   data-installed-state={state}
                 >
@@ -2085,8 +2085,8 @@ export function PluginMarketPanel({
                     // 需求15-F6：已装项与不可用项同权重化——勾选框虽 disabled
                     // 但形态与未装一致，用户会困惑「已装为何还能勾」。
                     info.unavailable || info.installed
-                      ? "border-border/40 opacity-55"
-                      : "border-border/60",
+                      ? "border-l1 opacity-55"
+                      : "border-l2",
                   )}
                 >
                   <input

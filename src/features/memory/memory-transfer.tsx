@@ -99,7 +99,7 @@ export function ImportPanel({ path, preview, onCancel, onApply, onDone }: Import
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border/60">
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-l2">
         <table className="w-full text-xs">
           <thead className="sticky top-0 bg-background text-left text-muted-foreground">
             <tr>
@@ -117,7 +117,7 @@ export function ImportPanel({ path, preview, onCancel, onApply, onDone }: Import
                 <td colSpan={4} className="px-3 py-6 text-center text-muted-foreground">{t("memory.importNoFiles")}</td>
               </tr>
             ) : preview.files.map((row) => (
-              <tr key={conflictKey(row)} className="border-t border-border/40" data-memory-import-row={conflictKey(row)}>
+              <tr key={conflictKey(row)} className="border-t border-l1" data-memory-import-row={conflictKey(row)}>
                 <td className="px-3 py-2 align-top text-muted-foreground">{scopeLabel(row.scope ?? "global", t)}</td>
                 <td className="px-3 py-2 align-top font-medium">
                   {row.file}

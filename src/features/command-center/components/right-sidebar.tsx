@@ -92,7 +92,7 @@ export const BOARD_HUB_CLEAR_CLASS = "@max-[calc(820px_+_34rem)]:pt-10";
 
 /** 这排按钮共用的外观（30px 见方、和会话页能力中心按钮同款）。 */
 const BOARD_HUB_BUTTON_CLASS =
-  "relative flex h-8 w-8 items-center justify-center rounded-lg border border-border/60 bg-background/90 shadow-sm backdrop-blur transition-colors text-muted-foreground hover:text-foreground";
+  "relative flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-blur transition-colors text-muted-foreground hover:text-foreground";
 
 /** 能在看板上打开的会话插件：描述符声明了 `taskBoard` 且已启用。 */
 export function boardPluginsOf(enabled: Set<string>): SessionPluginDescriptor[] {
@@ -412,7 +412,7 @@ export function BoardHub() {
         </button>
       )}
       {open && (
-        <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-border/70 bg-popover/95 p-3 shadow-lg backdrop-blur">
+        <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur">
           <div className="mb-1 text-[9px] font-medium text-muted-foreground">
             {t("sessionPanels.hub.title", "能力中心")}
           </div>
@@ -430,7 +430,7 @@ export function BoardHub() {
                 "flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
                 attentionOpen
                   ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-border/40 text-foreground hover:bg-accent/50",
+                  : "border-l1 text-foreground hover:bg-hover",
               )}
             >
               <Bell className="h-3.5 w-3.5 shrink-0" />
@@ -464,7 +464,7 @@ export function BoardHub() {
                         "flex h-14 flex-col items-center justify-center gap-1 rounded-lg border px-0.5 transition-colors",
                         isActive
                           ? "border-primary/40 bg-primary/10 text-primary"
-                          : "border-border/40 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                          : "border-l1 text-muted-foreground hover:bg-hover hover:text-foreground",
                       )}
                     >
                       <Icon className="h-3.5 w-3.5" />

@@ -87,7 +87,7 @@ export function ModelForm({
   });
 
   return (
-    <div className="rounded-md border border-border/40 bg-muted/30 p-4 space-y-4">
+    <div className="rounded-md border border-l1 bg-muted/30 p-4 space-y-4">
       <div className="flex items-center justify-between">
         <div className="text-sm font-medium">
           {existingModel
@@ -232,7 +232,7 @@ export function ModelForm({
       {/* A7：模型档位声明——预设自动带入；自定义模型由用户勾选。
           会话页选择器按此列表渲染，选到不支持的档位时 Pi 就近收敛回传。 */}
       {value.reasoning && (
-        <div className="space-y-1.5 rounded-md border border-border/40 bg-muted/20 p-3">
+        <div className="space-y-1.5 rounded-md border border-l1 bg-muted/20 p-3">
           <Label>{t("config.thinkingLevelsLabel")}</Label>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
             {THINKING_LEVEL_ALL.map((lvl) => (

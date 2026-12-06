@@ -213,18 +213,18 @@ export function ChatSidebar(props: ChatSidebarProps) {
         {/* Search */}
         <SidebarSearchBox value={searchQuery} onChange={setSearchQuery} placeholder={t("sessions.searchAll")}>
           {showMessageSearchControls && (
-            <div className="absolute left-[calc(100%+0.42rem)] top-1/2 z-30 flex h-[2.55rem] -translate-y-1/2 overflow-hidden rounded-[12px] border border-border/50 bg-background/95 shadow-[0_0.45rem_1.25rem_rgba(0,0,0,0.16)] backdrop-blur">
+            <div className="absolute left-[calc(100%+0.42rem)] top-1/2 z-30 flex h-[2.55rem] -translate-y-1/2 overflow-hidden rounded-[12px] border border-l2 bg-background/95 shadow-[0_0.45rem_1.25rem_rgba(0,0,0,0.16)] backdrop-blur">
               <span className="flex min-w-[2.85rem] items-center justify-center px-[0.65rem] text-[0.7rem] font-medium tabular-nums text-muted-foreground leading-none">
                 {messageSearchLabel}
               </span>
-              <div className="flex h-full w-[1.55rem] flex-col border-l border-border/40">
+              <div className="flex h-full w-[1.55rem] flex-col border-l border-l1">
                 <Button
                   variant="ghost"
                   size="icon-xs"
                   disabled={messageSearchTotal === 0}
                   onClick={() => requestMessageSearchNavigation(-1)}
                   title={t("sessions.previousMatch")}
-                  className="h-1/2 w-full rounded-none px-0 hover:bg-accent/70 disabled:opacity-30"
+                  className="h-1/2 w-full rounded-none px-0 hover:bg-hover disabled:opacity-30"
                 >
                   <ChevronUp className="size-[0.85rem]" strokeWidth={3} />
                 </Button>
@@ -234,7 +234,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
                   disabled={messageSearchTotal === 0}
                   onClick={() => requestMessageSearchNavigation(1)}
                   title={t("sessions.nextMatch")}
-                  className="h-1/2 w-full rounded-none border-t border-border/30 px-0 hover:bg-accent/70 disabled:opacity-30"
+                  className="h-1/2 w-full rounded-none border-t border-l1 px-0 hover:bg-hover disabled:opacity-30"
                 >
                   <ChevronDown className="size-[0.85rem]" strokeWidth={3} />
                 </Button>
@@ -443,7 +443,7 @@ function MenuPluginEntries({
             // 同款几何——修前 pl-4+h-7+图标 3，图标起点缩进一截不齐）。
             "flex h-8 w-full items-center gap-2.5 rounded-lg pl-2 pr-2 text-xs transition-fast",
             enabled
-              ? "text-foreground/80 hover:bg-accent"
+              ? "text-foreground/80 hover:bg-hover"
               : "opacity-40 cursor-not-allowed"
           )}
           title={e.hasPage ? `${e.label}${t("plugins.menuOpenPage", "（打开页面）")}` : e.label}

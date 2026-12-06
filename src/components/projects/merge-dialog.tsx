@@ -52,7 +52,7 @@ export function MergeDialog({ open, onOpenChange, selectedProjects, projectNames
               {selectedProjects.map((encoded) => (
                 <label
                   key={encoded}
-                  className="flex items-center gap-3 rounded-md border px-3 py-2 cursor-pointer hover:bg-accent/50 transition-colors"
+                  className="flex items-center gap-3 rounded-md border px-3 py-2 cursor-pointer hover:bg-hover transition-colors"
                 >
                   <input
                     type="radio"

@@ -63,8 +63,8 @@ export const AgentSwitcher = memo(function AgentSwitcher({
           if (!open) refreshHealth({ silent: true });
         }}
         className={cn(
-          "relative flex h-7 items-center gap-1.5 rounded-md transition-fast hover:bg-accent/30",
-          open && "bg-accent/30"
+          "relative flex h-7 items-center gap-1.5 rounded-md transition-fast hover:bg-hover",
+          open && "bg-active"
         )}
         title={active.display_name}
         aria-label={active.display_name}
@@ -97,7 +97,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
               </div>
             )}
           </div>
-          <div className="mt-3 border-t border-border/40 pt-2">
+          <div className="mt-3 border-t border-l1 pt-2">
             {agents.map((agent) => (
               <button
                 key={agent.id}
@@ -116,7 +116,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
                   setOpen(false);
                 }}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-fast hover:bg-accent/40",
+                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-fast hover:bg-hover",
                   agent.id === value && "font-medium"
                 )}
               >

@@ -108,9 +108,9 @@ describe("访问权限入口（D5）", () => {
     expect(button).toHaveAttribute("data-access-mode-status", "ready");
 
     fireEvent.click(button);
-    // 当前档高亮（bg-accent/30）；别的档不高亮。
-    expect(option("写文件、执行命令等每次都需确认").className).toContain("bg-accent/30");
-    expect(option("仅允许读取和搜索，禁止写入").className).not.toContain("bg-accent/30");
+    // 当前档高亮（bg-active）；别的档不高亮。
+    expect(option("写文件、执行命令等每次都需确认").className).toContain("bg-active");
+    expect(option("仅允许读取和搜索，禁止写入").className).not.toContain("bg-active");
     await act(async () => {
       await Promise.resolve();
     });

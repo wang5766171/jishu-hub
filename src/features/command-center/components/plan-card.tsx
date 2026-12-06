@@ -207,7 +207,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
               <button
                 key={step.id}
                 type="button"
-                className="min-w-0 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5 text-left transition-fast hover:border-primary/50 hover:bg-accent/40"
+                className="min-w-0 rounded-lg border border-l2 bg-background/60 px-2.5 py-1.5 text-left transition-fast hover:border-primary/50 hover:bg-hover"
                 title={t("commandCenter.step.enterSession")}
                 data-plan-card-step={step.id}
                 data-plan-card-step-link=""
@@ -225,7 +225,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
             ) : (
               <div
                 key={step.id}
-                className="min-w-0 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5"
+                className="min-w-0 rounded-lg border border-l2 bg-background/60 px-2.5 py-1.5"
                 data-plan-card-step={step.id}
                 data-step-status={step.status}
               >

@@ -58,7 +58,7 @@ export function ChannelSidebar({
       <span className="block text-xs font-medium text-muted-foreground">
         {t("config.colChannels")}
       </span>
-      <div className="space-y-1 rounded-lg border border-border/40 p-1.5">
+      <div className="space-y-1 rounded-lg border border-l1 p-1.5">
         {loading ? (
           <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin" /> {t("common.loading")}
@@ -73,7 +73,7 @@ export function ChannelSidebar({
                   "group/channel flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-fast",
                   directSelected
                     ? "border border-primary/60 bg-primary/10 font-medium text-primary ring-1 ring-primary/30"
-                    : "border border-transparent text-muted-foreground hover:bg-accent/30 hover:text-foreground",
+                    : "border border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
                 )}
               >
                 <Zap
@@ -104,7 +104,7 @@ export function ChannelSidebar({
                       "group/channel flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-fast",
                       isSelected
                         ? "border border-primary/60 bg-primary/10 font-medium text-primary ring-1 ring-primary/30"
-                        : "border border-transparent text-muted-foreground hover:bg-accent/30 hover:text-foreground",
+                        : "border border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
                     )}
                   >
                     <span
@@ -147,7 +147,7 @@ export function ChannelSidebar({
         <button
           type="button"
           onClick={onAddCustom}
-          className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-border/60 px-2 py-1.5 text-xs text-muted-foreground transition-fast hover:border-primary/50 hover:text-foreground"
+          className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-l2 px-2 py-1.5 text-xs text-muted-foreground transition-fast hover:border-primary/50 hover:text-foreground"
         >
           <Plus className="h-3 w-3" />
           {t("config.channelAddCustom")}

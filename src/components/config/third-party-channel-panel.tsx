@@ -324,7 +324,7 @@ export function ThirdPartyChannelPanel({
     "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm";
 
   return (
-    <div className="space-y-3 rounded-md border border-border/40 bg-muted/20 p-4">
+    <div className="space-y-3 rounded-md border border-l1 bg-muted/20 p-4">
       {/* 头部：标题 + 启用/激活徽标 */}
       <div className="flex items-center justify-between gap-2">
         <div className="truncate text-sm font-semibold">{title}</div>
@@ -430,7 +430,7 @@ export function ThirdPartyChannelPanel({
       )}
 
       {/* 模型列表（与 jishu ProviderDetailPanel 同构） */}
-      <div className="space-y-1.5 border-t border-border/40 pt-3">
+      <div className="space-y-1.5 border-t border-l1 pt-3">
         <div className="flex items-center justify-between">
           <Label className="text-[10px] text-muted-foreground/80">
             {t("config.models")} ({rows.length})
@@ -490,8 +490,8 @@ export function ThirdPartyChannelPanel({
                       isCurrent
                         ? "border-primary/60 bg-primary/10"
                         : probeOnly
-                          ? "border-dashed border-border/50 opacity-80"
-                          : "border-border/30",
+                          ? "border-dashed border-l2 opacity-80"
+                          : "border-l1",
                     )}
                   >
                     <div className="flex items-center gap-2">

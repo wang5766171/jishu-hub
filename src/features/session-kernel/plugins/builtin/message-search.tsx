@@ -41,7 +41,7 @@ function SearchPanelBody({ ctx }: { ctx: SessionKernelContext }) {
           value={query}
           onChange={(e) => doSearch(e.target.value)}
           placeholder={t("sessionPlugins.search.placeholder", "搜索消息…")}
-          className="min-w-0 flex-1 rounded-md border border-border/50 bg-background px-2 py-1 text-xs outline-none focus:border-primary/40"
+          className="min-w-0 flex-1 rounded-md border border-l2 bg-background px-2 py-1 text-xs outline-none focus:border-primary/40"
         />
         {matches.length > 0 && (
           <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -53,14 +53,14 @@ function SearchPanelBody({ ctx }: { ctx: SessionKernelContext }) {
             <button
               type="button"
               onClick={() => jump(current - 1)}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent"
+              className="rounded p-0.5 text-muted-foreground hover:bg-hover"
             >
               <ChevronUp className="h-3 w-3" />
             </button>
             <button
               type="button"
               onClick={() => jump(current + 1)}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent"
+              className="rounded p-0.5 text-muted-foreground hover:bg-hover"
             >
               <ChevronDown className="h-3 w-3" />
             </button>
@@ -76,7 +76,7 @@ function SearchPanelBody({ ctx }: { ctx: SessionKernelContext }) {
               onClick={() => jump(i)}
               className={cn(
                 "mb-1 block w-full rounded-md px-2 py-1.5 text-left transition-colors",
-                i === current ? "bg-primary/10" : "hover:bg-accent/50",
+                i === current ? "bg-primary/10" : "hover:bg-hover",
               )}
             >
               <div className="text-[10px] text-muted-foreground">

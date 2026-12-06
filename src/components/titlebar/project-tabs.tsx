@@ -123,7 +123,7 @@ export function ProjectTabs({
             <button
               type="button"
               onClick={onCloseCurrentProject}
-              className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-fast hover:bg-accent hover:opacity-100"
+              className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-fast hover:bg-hover hover:opacity-100"
               title={t("titlebar.closeProject", "关闭当前项目")}
               aria-label={t("titlebar.closeProject", "关闭当前项目")}
             >
@@ -152,8 +152,8 @@ export function ProjectTabs({
             className={cn(
               "group relative flex h-8 max-w-44 min-w-0 shrink cursor-pointer items-center gap-1.5 self-end rounded-t-md px-3 text-xs transition-fast",
               light === "running"
-                ? "bg-accent/30 text-foreground"
-                : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+                ? "bg-active text-foreground"
+                : "text-muted-foreground hover:bg-hover hover:text-foreground",
             )}
             title={project!.path}
             onClick={() => {
@@ -185,7 +185,7 @@ export function ProjectTabs({
                 e.stopPropagation();
                 tabs.unpinProject(enc);
               }}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-accent hover:text-foreground"
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-hover hover:text-foreground"
               title={t("titlebar.closeTab", "关闭标签")}
               aria-label={t("titlebar.closeTab", "关闭标签")}
             >

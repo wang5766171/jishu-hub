@@ -104,7 +104,7 @@ export function AgentStatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground/80",
+        "inline-flex items-center gap-1.5 rounded-full border border-l2 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground/80",
       )}
     >
       <span

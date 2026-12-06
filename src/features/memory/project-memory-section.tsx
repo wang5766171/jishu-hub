@@ -97,7 +97,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
       {counts === null && paths.length > 0 ? (
         <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
       ) : withMemory.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border/60 p-8 text-center text-sm text-muted-foreground" data-memory-project-empty>
+        <div className="rounded-lg border border-dashed border-l2 p-8 text-center text-sm text-muted-foreground" data-memory-project-empty>
           <p>{t("memory.projectListEmpty")}</p>
           <p className="mt-1 text-xs">{t("memory.projectListEmptyHint")}</p>
         </div>
@@ -110,7 +110,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
                 onClick={() => setSelected(project.path)}
                 title={project.path}
                 data-memory-project-row={project.path}
-                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-fast hover:bg-accent/50"
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-fast hover:bg-hover"
               >
                 <span className="min-w-0 flex-1 truncate">{displayName(project)}</span>
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{t("memory.projectEntryCount", { count })}</span>

@@ -13,7 +13,7 @@ function HtmlBlockRenderer({ payload }: RendererComponentProps<SourcePayload>) {
   const code = payload.kind === "code-block" ? payload.code : "";
   if (!isRenderableHtmlBlock(code)) {
     return (
-      <pre className="my-2 overflow-auto rounded-lg border border-border/60 p-2 text-xs leading-relaxed">
+      <pre className="my-2 overflow-auto rounded-lg border border-l2 p-2 text-xs leading-relaxed">
         <code>{code}</code>
       </pre>
     );

@@ -73,7 +73,7 @@ export function CommandTaskBar() {
             onClick={() => setViewMode(candidate)}
             className={cn(
               "rounded px-2.5 py-1 text-xs transition-fast",
-              mode === candidate ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
+              mode === candidate ? "bg-active text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {t(MODE_LABEL_KEY[candidate])}

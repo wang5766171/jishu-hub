@@ -187,7 +187,7 @@ export function MemoryManager({
     );
   } else {
     editor = (
-      <div className="flex h-full items-center justify-center rounded-md border border-dashed border-border/60 p-8 text-center">
+      <div className="flex h-full items-center justify-center rounded-md border border-dashed border-l2 p-8 text-center">
         <div>
           <Brain className="mx-auto h-8 w-8 text-muted-foreground" />
           <p className="mt-3 text-sm text-foreground">{t("memory.selectPrompt")}</p>

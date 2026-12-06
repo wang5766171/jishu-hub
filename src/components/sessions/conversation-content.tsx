@@ -39,7 +39,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="mt-2 rounded-[6px] border border-border/40 bg-[var(--message-thinking-bg)] px-2.5 py-1.5 text-xs text-muted-foreground"
+      className="mt-2 rounded-[6px] border border-l1 bg-[var(--message-thinking-bg)] px-2.5 py-1.5 text-xs text-muted-foreground"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer select-none hover:text-foreground">

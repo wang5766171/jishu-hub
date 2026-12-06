@@ -34,7 +34,7 @@ export interface NewTabButtonProps {
 }
 
 const itemClass =
-  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-accent/40";
+  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-hover";
 
 export function NewTabButton({
   projects,
@@ -102,7 +102,7 @@ export function NewTabButton({
             // 固定标签 32 像素高（文字中心离底边 16）、当前标签 36 像素高（文字中心离底边 18）。按钮自己 24 像素高，
             // 贴底边再留 5 像素：中心离底边 17，正落在两种标签的文字中心之间（各差 1 像素）。
             // 以前是 self-center——按整条标题栏的高度居中，比标签文字高出一截。
-            className="mb-[5px] flex h-6 w-6 shrink-0 items-center justify-center self-end rounded-md text-muted-foreground transition-fast hover:bg-accent/40 hover:text-foreground"
+            className="mb-[5px] flex h-6 w-6 shrink-0 items-center justify-center self-end rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={2.3} />
           </button>

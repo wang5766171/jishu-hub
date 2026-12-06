@@ -35,6 +35,16 @@ const NEW_TOKENS = [
   "--interactive-bg-active",
   "--control-fill",
   "--control-fill-hover",
+  /* 上面几项在 Tailwind 里的工具类名（border-l1..l4 / bg-hover / bg-active / bg-fill），
+     经 @theme inline 直接指向令牌本身 */
+  "--color-l1",
+  "--color-l2",
+  "--color-l3",
+  "--color-l4",
+  "--color-hover",
+  "--color-active",
+  "--color-fill",
+  "--color-fill-hover",
   "--color-caption",
   "--control-h-sm",
   "--control-h-md",

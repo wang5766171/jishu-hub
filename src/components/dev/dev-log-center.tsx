@@ -83,7 +83,7 @@ export const DevLogPanel = memo(function DevLogPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col" data-dev-log-panel="">
       {/* 工具栏（标题由公共右侧栏的标题行给，这里不重复写） */}
-      <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
+      <div className="flex items-center gap-2 border-b border-l1 px-3 py-2">
         <span
           className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground"
           title={t("devLog.title", { defaultValue: "开发日志中心" })}
@@ -99,8 +99,8 @@ export const DevLogPanel = memo(function DevLogPanel() {
               className={cn(
                 "rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
                 enabled.has(c)
-                  ? cn("border-border/60 bg-muted/40", CATEGORY_COLOR[c])
-                  : "border-border/30 text-muted-foreground/40",
+                  ? cn("border-l2 bg-muted/40", CATEGORY_COLOR[c])
+                  : "border-l1 text-muted-foreground/40",
               )}
             >
               {c}
@@ -112,7 +112,7 @@ export const DevLogPanel = memo(function DevLogPanel() {
             type="button"
             title={autoScroll ? t("devLog.pauseScroll") : t("devLog.resumeScroll")}
             onClick={() => setAutoScroll((v) => !v)}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             {autoScroll ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           </button>
@@ -120,14 +120,14 @@ export const DevLogPanel = memo(function DevLogPanel() {
             type="button"
             title={t("devLog.clear")}
             onClick={() => clearDevLogs()}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             <Eraser className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={copyAll}
-            className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+            className="inline-flex items-center gap-1 rounded-md border border-l2 bg-muted/40 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-hover"
           >
             <Copy className="h-3 w-3" />
             {copied ? t("devLog.copied", { defaultValue: "已复制" }) : t("devLog.copy", { defaultValue: "复制日志" })}
