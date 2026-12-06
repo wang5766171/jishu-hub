@@ -372,6 +372,12 @@ select option {
   background: var(--ambient-blob-b);
   animation: ambient-drift-b 34s var(--ease) infinite alternate;
 }
+/* 内容区滚动的时候光斑停下来（组件在滚动时给这一层加 data-ambient-paused，停下一会儿再摘掉）。 */
+/* 真机上量出来的（v0.10.1 需求1 A4-4）：漂浮动画和滚动同时进行，滚一遍稳定掉 3 帧；动画暂停着滚，一帧不掉。 */
+/* 光斑的大小、多少、带不带 will-change、有没有遮罩都不改变这个结果——要避开的就是「动着的动画 + 滚动」这个组合。 */
+[data-ambient-light][data-ambient-paused] [data-ambient-blob] {
+  animation-play-state: paused;
+}
 @keyframes ambient-drift-a {
   from { transform: translate3d(0, 0, 0); }
   to { transform: translate3d(7vmax, 5vmax, 0); }

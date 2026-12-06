@@ -108,6 +108,58 @@ describe("氛围光 · 行为", () => {
     expect(container.querySelector("[data-ambient-light]")).toBeNull();
   });
 
+  it("内容区滚动时光斑停下来；最后一次滚动之后一会儿再接着漂（v0.10.1 A4-4：动着的动画 + 滚动会掉帧）", async () => {
+    api.getAmbientLight.mockResolvedValue(true);
+    const { container, unmount } = render(
+      <div data-host="">
+        <ambient.AmbientLightLayer />
+        <div data-scroller />
+      </div>,
+    );
+    await waitFor(() => expect(container.querySelector("[data-ambient-light]")).not.toBeNull());
+    const layer = container.querySelector("[data-ambient-light]") as HTMLElement;
+    const scroller = container.querySelector("[data-scroller]") as HTMLElement;
+    expect(layer.hasAttribute("data-ambient-paused")).toBe(false);
+
+    // 层画出来之后再接管 window.setTimeout（「停多久再接着漂」靠它）；时间由手写的队列说了算
+    let seq = 0;
+    let now = 0;
+    const timers = new Map<number, { at: number; fn: () => void }>();
+    vi.spyOn(window, "setTimeout").mockImplementation(((fn: () => void, ms = 0) => {
+      timers.set(++seq, { at: now + ms, fn });
+      return seq;
+    }) as unknown as typeof window.setTimeout);
+    vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
+      if (id !== undefined) timers.delete(id);
+    }) as unknown as typeof window.clearTimeout);
+    const elapse = (ms: number) => {
+      now += ms;
+      for (const [id, timer] of [...timers]) {
+        if (timer.at > now) continue;
+        timers.delete(id);
+        act(() => timer.fn());
+      }
+    };
+    // 滚动事件不冒泡：从里面的滚动容器上派发，靠宿主的捕获监听接到
+    const scroll = () => act(() => { scroller.dispatchEvent(new Event("scroll")); });
+
+    scroll();
+    expect(layer.hasAttribute("data-ambient-paused"), "一滚就停").toBe(true);
+    elapse(150);
+    expect(layer.hasAttribute("data-ambient-paused"), "停了 150 毫秒还没到点，继续停").toBe(true);
+    scroll();
+    elapse(150);
+    expect(layer.hasAttribute("data-ambient-paused"), "又滚了一下，重新计时：这才过了 150 毫秒").toBe(true);
+    elapse(150);
+    expect(layer.hasAttribute("data-ambient-paused"), "最后一次滚动之后过了 300 毫秒，接着漂").toBe(false);
+
+    // 滚动着的时候卸载：排着的定时器要清掉，监听要摘掉
+    scroll();
+    expect(timers.size, "滚动之后排着一个「接着漂」的定时").toBe(1);
+    unmount();
+    expect(timers.size, "卸载后不留定时器").toBe(0);
+  });
+
   it("外观页那一行：读回来之前是占位，不画成一个确定的「关着」；读出来才是开关", async () => {
     let resolve!: (value: boolean) => void;
     api.getAmbientLight.mockReturnValue(
@@ -170,6 +222,11 @@ describe("氛围光 · 纪律（读源码和样式表）", () => {
     expect(css).toMatch(/animation: ambient-drift-b 34s var\(--ease\) infinite alternate;/);
     const carriers = rules.filter((rule) => /will-change\s*:/.test(rule.body)).map((rule) => rule.selector);
     expect(carriers).toEqual(['[data-ambient-blob]']);
+  });
+
+  it("滚动时光斑停下来：样式表里有这条规则（动着的动画 + 滚动会掉帧，真机上量出来的）", () => {
+    // 样式表去注释之后的样子：选择器三层嵌套写在一个块里
+    expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).toMatch(/\[data-ambient-light\]\[data-ambient-paused\] \[data-ambient-blob\]\s*\{\s*animation-play-state:\s*paused;\s*\}/);
   });
 
   it("排在宿主底色上面、所有内容后面：层是 z-index -1，宿主自成叠放上下文；上下两头渐隐", () => {

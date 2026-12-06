@@ -4,18 +4,24 @@
  * 会话内容区的背景里两团很淡的光，慢慢漂——让画面「是活的」。**默认关**：它是偏好不是必需，
  * 暗色下搭配不当会糊成灰雾；关着时这一层整个不渲染，合成层也就跟着回收。
  *
- * 性能上的三条纪律（设计 §3.5.2；守卫在 src/features/ambient-light/ambient-light.test.tsx）：
+ * 性能上的四条纪律（设计 §3.5.2；守卫在 src/features/ambient-light/ambient-light.test.tsx）：
  * - 「模糊」写进渐变的色标里（预烘焙），元素自己不带 filter——两个带 blur 的光斑加漂浮动画，基准里 8 轮全部掉帧；
  * - 漂浮只动 transform，走合成器，不重排、不重绘。两个光斑 26 秒 / 34 秒来回（比值 13:17，442 秒才同时回到起点，
  *   实际上不会出现同步呼吸）；
- * - will-change 只挂在这两个光斑上，而这层只在开着时才渲染。
+ * - will-change 只挂在这两个光斑上，而这层只在开着时才渲染；
+ * - **内容区滚动的时候光斑停下来，停了再接着漂**（真机上量出来的，v0.10.1 A4-4）：漂浮动画和滚动同时进行时，
+ *   滚一遍稳定掉 3 帧；动画暂停着滚，一帧不掉。光斑的大小、多少、带不带 will-change、有没有遮罩都不改变这个结果——
+ *   花的就是「动着的动画 + 滚动」这个组合本身。漂得本来就很慢，滚动这一两秒里停着看不出来。
  *
  * 开没开是一个小小的外部仓库（useSyncExternalStore）：内容区的层（chat-page）和外观页的开关各订阅各的，
  * 不用在 app.tsx 里再套一层 Provider。后端还没返回的时候按「关」画。
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { userFacingError } from "@/lib/user-facing-error";
 import { getAmbientLight, setAmbientLight } from "./api";
+
+/** 最后一次滚动之后过这么久，光斑接着漂。 */
+export const DRIFT_RESUME_MS = 240;
 
 export interface AmbientLightSnapshot {
   /** 开没开（后端还没返回的时候是关）。 */
@@ -92,12 +98,32 @@ function usePrefersReducedMotion(): boolean {
 export function AmbientLightLayer() {
   const { enabled } = useAmbientLight();
   const reducedMotion = usePrefersReducedMotion();
+  const layerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void loadAmbientLight();
   }, []);
+  // 内容区里任何地方在滚动（消息区、停靠的面板、代码块……）就让光斑停下来，最后一次滚动之后一会儿再接着漂。
+  // 直接改这一层的属性，不经 React 状态：滚动事件每帧都有，不该让它带着重渲染。
+  // 滚动事件不冒泡，所以在宿主上用捕获阶段听。
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    const host = layer.parentElement ?? layer;
+    let resumeAt = 0;
+    const pause = () => {
+      layer.setAttribute("data-ambient-paused", "");
+      window.clearTimeout(resumeAt);
+      resumeAt = window.setTimeout(() => layer.removeAttribute("data-ambient-paused"), DRIFT_RESUME_MS);
+    };
+    host.addEventListener("scroll", pause, { capture: true, passive: true });
+    return () => {
+      host.removeEventListener("scroll", pause, { capture: true });
+      window.clearTimeout(resumeAt);
+    };
+  }, [enabled, reducedMotion]);
   if (!enabled || reducedMotion) return null;
   return (
-    <div data-ambient-light="" aria-hidden="true">
+    <div ref={layerRef} data-ambient-light="" aria-hidden="true">
       <span data-ambient-blob="a" />
       <span data-ambient-blob="b" />
     </div>
