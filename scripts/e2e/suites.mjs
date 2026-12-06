@@ -37,6 +37,9 @@
  *   claude-transport v0.10.0 需求11 / 需求12——Claude Code 两种启动方式（桥接 / 命令行）下的发消息与按停止；要 Claude Code 已装、
  *                它自己配置里的模型可用。平时启动的实例跑桥接方式的两条，用 start.mjs --dead-bridge-shim 启动的实例跑命令行方式的四条；
  *                CT-7 是 Jishu Agent 停止的回归（要模型，一律 flash）
+ *   v0100-extpkg v0.10.0 需求6 §六 / 需求13（装包后反馈）——扩展包页签的开关（R6-EG1a 只读；R6-EG1b 真的关一个再打开）、
+ *                扩展更新后仍显示可更新（R13-UG1 联网：内置包「卸载更新」→「更新」）。后两条改真实环境、用例里原路恢复并核对，
+ *                所以不并进 full，点名才跑
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -53,6 +56,7 @@ import { commandCenterFeedbackCases } from "./blocks/command-center-feedback.mjs
 import { memoryCleanupCases, memoryCliCases, memoryGuiCases, memoryModelCases } from "./blocks/memory.mjs";
 import { commandCenterBatchCases, commandCenterBatchModelCases, commandCenterCases, commandCenterCleanupCases, commandCenterModelCases, commandCenterReviewCases, commandCenterReviewModelCases } from "./blocks/command-center.mjs";
 import { requirement5Cases, requirement6Cases, requirement7Cases, requirement7PackCases } from "./blocks/v0100-experience.mjs";
+import { extensionPackageCases } from "./blocks/extension-packages.mjs";
 import { closeoutCases, closeoutModelCases } from "./blocks/closeout.mjs";
 import { closeoutLiveCases } from "./blocks/closeout-live.mjs";
 import { notesCases } from "./blocks/notes.mjs";
@@ -139,6 +143,11 @@ export const SUITES = {
     name: "需求7·直启冒烟",
     desc: "v0.10.0 需求7 要真实构建的五条：装包后直启正式构建再跑（WEBVIEW2_USER_DATA_FOLDER=<仓库外的临时目录> node scripts/e2e/start.mjs --exe src-tauri/target/release/jishu-hub.exe）。按顺序跑、后一条接着前一条的状态：首次关闭选托盘并记住 → 缩在托盘时再启动一次把窗口叫回来（单实例）→ 记住生效直接进托盘 → 设置「直接退出」后回合在跑时点关闭走退出确认（要模型，新对话发一条数数的慢消息）→ 不勾「记住」点「直接退出」程序退出。最后一条跑完应用就退出了；托盘图标上的单击、托盘菜单留给人手点。开发实例上第二条跳过",
     cases: requirement7PackCases,
+  },
+  "v0100-extpkg": {
+    name: "扩展包开关与更新状态",
+    desc: "v0.10.0 需求6 §六 / 需求13（2026-12-06 装包后反馈的两处修复），开发实例或直启的正式构建上跑：R6-EG1a 扩展包页签每张卡有开关、开关与登记簿一致（只读）；R6-EG1b 真的关一个扩展包（有启停闸门的优先）→ 卡还在、开关是关、带「已禁用」→ 离开再进仍是关 → 打开恢复；R13-UG1 联网：内置扩展包「卸载更新」后卡上立刻是「可更新」→ 点「更新」后立刻是「最新」。后两条改真实环境（引擎设置里的扩展注册、登记簿、启停闸门，UG1 还有实装目录），做完核对「结束 = 开始」，中途失败 / 超时 / 中断由还原动作恢复并再核对一次；UG1 只做能原路走回来的那种（实装版本 ≠ 内置版本且实装的就是最新版），「卸载更新」弹出「能力重叠」确认卡时取消并如实跳过",
+    cases: extensionPackageCases,
   },
   closeout: {
     name: "收口批·界面",
