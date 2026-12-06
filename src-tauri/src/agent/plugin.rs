@@ -263,6 +263,8 @@ pub fn plan_packages_sync_with(
 }
 
 /// [`plan_packages_sync_with`] 的无实装信息版本（实装目录读不到的口径：回落钉定版本）。
+/// 只有测试用：生产路径一律带着实装版本走 [`plan_packages_sync_with`]（经 `planned_packages`）。
+#[cfg(test)]
 pub fn plan_packages_sync(existing: &[String], enabled_packages: &[(&str, bool)]) -> Vec<String> {
     plan_packages_sync_with(existing, enabled_packages, &|_| None)
 }
