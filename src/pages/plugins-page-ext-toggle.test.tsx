@@ -282,6 +282,69 @@ describe("插件中心 · 扩展包卡有开关（需求6 §九）", () => {
       expect(within(cardOf("pkg-a")).getByRole("switch", { hidden: true })).toHaveAttribute("aria-checked", "false"),
     );
   });
+
+  it("EF-9 关着的卡不出「检查更新」「更新」「卸载更新」：开关和卡都在", async () => {
+    setup({
+      pins: PINS,
+      sources: [],
+      registry: [ledgerEntry("pkg-x", "disabled")],
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    const card = cardOf("pkg-x");
+    // 修前这些钮都在：关着的包没有注册，「更新」点了后端什么都不做；
+    // 「卸载更新」会把它按内置版本重新装回去并重新注册——卡上写着关着，引擎却在装载
+    expect(within(card).queryByRole("button", { name: "检查更新" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "更新" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "卸载更新" })).toBeNull();
+    expect(within(card).getByRole("switch")).toHaveAttribute("aria-checked", "false");
+    expect(within(card).getByText("已禁用")).toBeTruthy();
+    expect(callsOf("extension_check_update")).toHaveLength(0);
+  });
+
+  it("EF-9b 检查过更新（卡上显示可更新）之后把包关掉：箭头和更新类按钮跟着收起", async () => {
+    let stopped = false;
+    setup({
+      onCommand: (cmd) => {
+        if (cmd === "pi_package_set_enabled") {
+          stopped = true;
+          return undefined;
+        }
+        if (cmd === "extension_check_update") return { package: "pkg-x", installed: "1.0.0", latest: "2.0.0", has_update: true };
+        return undefined;
+      },
+      sources: () => (stopped ? [] : ["npm:pkg-x@1.0.0"]),
+      registry: () => [ledgerEntry("pkg-x", stopped ? "disabled" : "active")],
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "检查更新" }));
+    await screen.findByText("→ v2.0.0");
+    await click(toggleOf("pkg-x"));
+    await waitFor(() => expect(toggleOf("pkg-x")).toHaveAttribute("aria-checked", "false"));
+    expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
+    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "更新" })).toBeNull();
+    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "检查更新" })).toBeNull();
+    expect(within(cardOf("pkg-x")).getByText("v1.0.0")).toBeTruthy();
+    // 顶上的「全部更新」也不为关着的卡出现（修前：卡上的箭头没了，顶上还挂着「全部更新」）
+    expect(screen.queryByRole("button", { name: "全部更新" })).toBeNull();
+  });
+
+  it("EF-9c 关着的包哪怕留着旧的更新态：卡上不显示，顶上也不出「全部更新」", async () => {
+    setup({
+      sources: [],
+      registry: [ledgerEntry("pkg-x", "disabled")],
+      onCommand: (cmd) =>
+        cmd === "extension_check_updates" ? [{ package: "pkg-x", installed: "1.0.0", latest: "2.0.0", has_update: true }] : undefined,
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    // 顶上的「检查更新」是批量检查，替身给它一个含关着的包的结果
+    await click(screen.getAllByRole("button", { name: "检查更新" })[0]);
+    await waitFor(() => expect(callsOf("extension_check_updates")).toHaveLength(1));
+    expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
+    expect(screen.queryByRole("button", { name: "全部更新" })).toBeNull();
+  });
 });
 
 describe("插件中心 · 扩展包更新 / 卸载更新后的状态（需求13）", () => {

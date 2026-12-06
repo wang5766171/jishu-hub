@@ -1615,11 +1615,14 @@ export function PluginsPage({
             );
           })()}
           <div className="mt-auto flex flex-wrap items-center gap-1 pt-0.5 text-[10px] text-muted-foreground/70">
-            {upd?.has_update ? (
-              <span className="shrink-0 text-amber-600">→ v{upd.latest}</span>
-            ) : upd ? (
-              <span>{tr("market.upToDate", "最新")}</span>
-            ) : null}
+            {/* 关着的卡不显示更新态、也不出更新类动作（EF-9）：关着的包没有注册，「更新」点了后端
+                什么都不做；「卸载更新」会把它按内置版本重新装回去并重新注册——卡上写着关着，引擎却在装载。 */}
+            {extOn &&
+              (upd?.has_update ? (
+                <span className="shrink-0 text-amber-600">→ v{upd.latest}</span>
+              ) : upd ? (
+                <span>{tr("market.upToDate", "最新")}</span>
+              ) : null)}
             <span className="flex-1" />
             {meta && (
               <Button
@@ -1633,7 +1636,7 @@ export function PluginsPage({
                 <Info className="h-3 w-3" />
               </Button>
             )}
-            {upd?.has_update && (
+            {extOn && upd?.has_update && (
               <Button
                 size="sm"
                 className="h-6 px-2 text-[10px]"
@@ -1644,64 +1647,69 @@ export function PluginsPage({
                 <span className="ml-0.5">{tr("market.updateOne", "更新")}</span>
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[10px]"
-              disabled={busyCard || checkingUpdates}
-              onClick={checkOne}
-            >
-              {busyCard || checkingUpdates ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-              <span className="ml-0.5">{tr("market.checkUpdate", "检查更新")}</span>
-            </Button>
+            {extOn && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[10px]"
+                disabled={busyCard || checkingUpdates}
+                onClick={checkOne}
+              >
+                {busyCard || checkingUpdates ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                <span className="ml-0.5">{tr("market.checkUpdate", "检查更新")}</span>
+              </Button>
+            )}
             {/* 垃圾桶统一（十五轮裁决；十七轮⑦文案分流）：内置件=卸载更新
-                （还原钉版原生版本），市场件=卸载——悬停提示各自如实。 */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6 shrink-0 text-destructive hover:text-destructive"
-              disabled={busyCard}
-              aria-label={pin ? tr("plugins.uninstallUpdate", "卸载更新") : tr("plugins.remove", "卸载")}
-              title={pin ? tr("plugins.uninstallUpdate", "卸载更新") : tr("plugins.remove", "卸载")}
-              onClick={() => {
-                if (pin) {
-                  // 二轮评审 P2-2a：还原钉版 =「已装的件按指定版本重装」，走统一出口的
-                  // 重装入口——与安装同一个结果判读：撞名弹确认卡，取消不算成功。
-                  // 修前直接调安装命令、返回值被丢掉：撞名时后端回滚并返回待确认，
-                  // 界面当成功、不报错，卡上版本也没变。
-                  // 不走 installRef：件本来就在已装清单里，「已装就不装」会把还原拦下。
-                  withPkgBusy(async () => {
-                    const result = await reinstallRef(`pi:${pin.source}`, undefined, (display: string, conflicts: PiConflictView[]) =>
-                      askConflictDialog(confirmDialog, t, display, conflicts),
-                    );
-                    // 取消 = 什么都没发生，不刷新
-                    if (result.kind !== "declined") await refreshAfterAction();
-                  });
-                  return;
-                }
-                // 需求4 D4-8b④（R2-T5 实测抓到的缺口收口）：卸载被适配件
-                // 使用的扩展前先确认（界面将停用）——与市场已装卡同款。
-                void (async () => {
-                  const entry = extGui.get(`npm:${pkg}`);
-                  if (entry && entry.adapters.length > 0) {
-                    const ok = await confirmDialog({
-                      title: tr("plugins.remove", "卸载"),
-                      description: t("market.uninstallExtDepsWarn", {
-                        defaultValue: "该扩展被 {{n}} 个界面插件使用：{{names}}——卸载后这些界面将停用",
-                        n: entry.adapters.length,
-                        names: entry.adapters.map((a) => a.plugin_id).join("、"),
-                      }),
-                      confirmText: tr("plugins.remove", "卸载"),
-                      variant: "destructive",
+                （还原钉版原生版本），市场件=卸载——悬停提示各自如实。内置件关着的时候
+                不出这个钮（见上）。 */}
+            {(extOn || !pin) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-destructive hover:text-destructive"
+                disabled={busyCard}
+                aria-label={pin ? tr("plugins.uninstallUpdate", "卸载更新") : tr("plugins.remove", "卸载")}
+                title={pin ? tr("plugins.uninstallUpdate", "卸载更新") : tr("plugins.remove", "卸载")}
+                onClick={() => {
+                  if (pin) {
+                    // 二轮评审 P2-2a：还原钉版 =「已装的件按指定版本重装」，走统一出口的
+                    // 重装入口——与安装同一个结果判读：撞名弹确认卡，取消不算成功。
+                    // 修前直接调安装命令、返回值被丢掉：撞名时后端回滚并返回待确认，
+                    // 界面当成功、不报错，卡上版本也没变。
+                    // 不走 installRef：件本来就在已装清单里，「已装就不装」会把还原拦下。
+                    withPkgBusy(async () => {
+                      const result = await reinstallRef(`pi:${pin.source}`, undefined, (display: string, conflicts: PiConflictView[]) =>
+                        askConflictDialog(confirmDialog, t, display, conflicts),
+                      );
+                      // 取消 = 什么都没发生，不刷新
+                      if (result.kind !== "declined") await refreshAfterAction();
                     });
-                    if (!ok) return;
+                    return;
                   }
-                  void runPkg(() => invokeCommand("pi_package_uninstall_online", { source: pkg }));
-                })();
-              }}
-            >
-              <Trash2 className="h-3 w-3" />
-            </Button>
+                  // 需求4 D4-8b④（R2-T5 实测抓到的缺口收口）：卸载被适配件
+                  // 使用的扩展前先确认（界面将停用）——与市场已装卡同款。
+                  void (async () => {
+                    const entry = extGui.get(`npm:${pkg}`);
+                    if (entry && entry.adapters.length > 0) {
+                      const ok = await confirmDialog({
+                        title: tr("plugins.remove", "卸载"),
+                        description: t("market.uninstallExtDepsWarn", {
+                          defaultValue: "该扩展被 {{n}} 个界面插件使用：{{names}}——卸载后这些界面将停用",
+                          n: entry.adapters.length,
+                          names: entry.adapters.map((a) => a.plugin_id).join("、"),
+                        }),
+                        confirmText: tr("plugins.remove", "卸载"),
+                        variant: "destructive",
+                      });
+                      if (!ok) return;
+                    }
+                    void runPkg(() => invokeCommand("pi_package_uninstall_online", { source: pkg }));
+                  })();
+                }}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            )}
           </div>
         </div>
       );
@@ -2085,9 +2093,10 @@ export function PluginsPage({
               : 0;
         if (updatableCount === 0) return null;
         const isSkillTab = activeTab === "skill";
+        // 扩展包只算开着的：关着的卡不显示更新态，顶上的「全部更新」也不为它出现
         const anyUpdate = isSkillTab
           ? !!skillUpdates?.some((u) => u.has_update)
-          : !!extUpdates?.some((u) => u.has_update);
+          : !!extUpdates?.some((u) => u.has_update && extGui.get(`npm:${u.package}`)?.state !== "disabled");
         const batchRunning = isSkillTab ? batchUpdates.skillRunning : batchUpdates.extensionRunning;
         const showUpdateAll = anyUpdate || batchRunning;
         return (
