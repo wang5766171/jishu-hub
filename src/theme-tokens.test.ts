@@ -50,6 +50,8 @@ const NEW_TOKENS = [
   "--text-2xs",
   /* 浮层材质的毛玻璃（v0.10.1 需求1 A4）：值不是颜色，经工具类 backdrop-menu 使用 */
   "--menu-backdrop",
+  /* 弹窗面的底（v0.10.1 需求1 A4-1 补修）：值是两层纯色渐变，经 bg-[image:var(--surface-panel)] 使用 */
+  "--surface-panel",
   "--color-caption",
   "--control-h-sm",
   "--control-h-md",

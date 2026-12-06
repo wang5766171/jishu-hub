@@ -152,14 +152,15 @@ export function HybridInstallConfirmation() {
   if (pending.length === 0) return null;
 
   // 批次1：统一弹窗外壳（不可关闭——安全阀语义，preventClose 固定）；
-  // 卡片本身为安全警示形态，中和 UniModal 卡底色（透明壳）。
+  // 卡片本身为安全警示形态，中和 UniModal 卡底色（透明壳）——外框不要「弹窗面的底」
+  //（bg-[image:none]，守卫 src/modal-surface.test.ts 登记过），卡片自己各带一层底。
   return (
     <UniModal
       open
       onClose={() => undefined}
       preventClose
       label={t("hybridConfirm.label")}
-      className="w-auto max-w-none border-0 bg-transparent shadow-none"
+      className="w-auto max-w-none border-0 bg-transparent shadow-none bg-[image:none]"
     >
       <div className="flex max-w-[96vw] items-center justify-center gap-4 overflow-x-auto p-2">
       {pending.map((p) => (
@@ -167,8 +168,8 @@ export function HybridInstallConfirmation() {
           key={p.id}
           className={
             (p.bridges ?? []).length > 0
-              ? "w-[min(480px,92vw)] shrink-0 rounded-xl border border-red-500/60 bg-background p-5 shadow-2xl"
-              : "w-[min(480px,92vw)] shrink-0 rounded-xl border border-amber-500/40 bg-background p-5 shadow-2xl"
+              ? "w-[min(480px,92vw)] shrink-0 rounded-xl border border-red-500/60 bg-[image:var(--surface-panel)] p-5 shadow-2xl"
+              : "w-[min(480px,92vw)] shrink-0 rounded-xl border border-amber-500/40 bg-[image:var(--surface-panel)] p-5 shadow-2xl"
           }
         >
           <div className="flex items-start gap-3">

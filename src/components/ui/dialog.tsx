@@ -38,8 +38,9 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       className={cn(
         // 遮罩只压暗、不模糊（v0.10.1 需求1 A4：遮罩的职责是压暗，模糊整屏是纯成本）。
-        // v0.9.6 需求10 曾在这里加过 backdrop-blur-sm，为的是背景图外观下弹窗和下层文字叠在一起不好读；
-        // 现在靠 50% 的压暗和弹窗自己的不透明面把两层分开。
+        // v0.9.6 需求10 曾在这里加过 backdrop-blur-sm，为的是背景图外观下弹窗和下层文字叠在一起不好读——
+        // 根子在那种配色下全局底色是透明的，弹窗的面挡不住下层。现在由下面的内容面用「弹窗面的底」
+        //（--surface-panel）自己不透明（A4-1 补修，守卫 src/modal-surface.test.ts），遮罩不再管这件事。
         "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
         className
       )}
@@ -62,7 +63,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
+          "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-[image:var(--surface-panel)] p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
           className
         )}
         {...props}

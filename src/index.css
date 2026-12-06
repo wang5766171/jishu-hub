@@ -238,6 +238,13 @@ select option {
      只有浮层（菜单 / 气泡卡 / 悬浮面板 / 浮在内容上的小钮）可用；遮罩不模糊——
      遮罩的职责是压暗，模糊整屏是纯成本。数值对齐参考设计（blur 40px + 提饱和 150%）。 */
   --menu-backdrop: blur(40px) saturate(150%);
+
+  /* 弹窗面的底（v0.10.1 需求1 A4-1 补修）：两层纯色叠着——上层是全局底色，下层是「弹窗」那一层的颜色。
+     普通配色下全局底色不透明，下层看不见，和只用全局底色一模一样；主题向导做的背景图配色会把全局底色
+     调成透明（好让背景图透出来），这时下层把弹窗面垫成不透明的。遮罩去模糊之前，透明的是靠遮罩的模糊
+     和下层内容分开的（v0.9.6 需求10）；遮罩只压暗之后，得由弹窗自己的面来分开。
+     用法：bg-[image:var(--surface-panel)]（守卫 src/modal-surface.test.ts）。 */
+  --surface-panel: linear-gradient(var(--color-background), var(--color-background)), linear-gradient(var(--color-layer-3), var(--color-layer-3));
 }
 
 /* ───── 上面这组令牌在 Tailwind 里的工具类名 ─────

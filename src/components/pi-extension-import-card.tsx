@@ -102,7 +102,7 @@ export function PiExtensionImportCard() {
 
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 ">
-      <div className="w-[min(520px,92vw)] rounded-xl border border-amber-500/40 bg-background p-5 shadow-2xl">
+      <div className="w-[min(520px,92vw)] rounded-xl border border-amber-500/40 bg-[image:var(--surface-panel)] p-5 shadow-2xl">
         <div className="flex items-start gap-3">
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
           <div className="min-w-0 flex-1">

@@ -88,7 +88,7 @@ export function CommandPalette({ sessionId }: { sessionId: string | null }) {
   return createPortal(
     <div className="fixed inset-0 z-[95] flex items-start justify-center bg-black/30 pt-[18vh] " onClick={() => setOpen(false)}>
       <div
-        className="w-[min(520px,92vw)] overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+        className="w-[min(520px,92vw)] overflow-hidden rounded-xl border border-border bg-[image:var(--surface-panel)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-l1 px-3.5 py-2.5">

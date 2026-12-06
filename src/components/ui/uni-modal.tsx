@@ -6,7 +6,8 @@
  * Esc/遮罩点击关闭、尺寸与头部结构不一致（v3 设计「统一弹窗优化」）。
  *
  * 收敛约定（对应 05 留档 GUI 改造）：
- * - 层级统一 z-[80]；遮罩 bg-black/50，只压暗、不模糊（v0.10.1 需求1 A4）
+ * - 层级统一 z-[80]；遮罩 bg-black/50，只压暗、不模糊（v0.10.1 需求1 A4）；
+ *   面板用「弹窗面的底」（--surface-panel）——背景图配色下全局底色是透明的，面板得自己不透明（A4-1 补修）
  * - Esc 关闭 + 遮罩点击关闭；preventClose=true 时均不关（脏表单保护）
  * - 尺寸档 sm/md/lg/xl（宽度）；fixedHeight 限高（详情类限高滚动），
  *   默认 max-h 内容自适应
@@ -75,7 +76,7 @@ export function UniModal({
       />
       <div
         className={cn(
-          "relative flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl",
+          "relative flex flex-col overflow-hidden rounded-xl border border-border bg-[image:var(--surface-panel)] shadow-2xl",
           fixedHeight ? "h-[min(80vh,760px)]" : "max-h-[min(86vh,800px)]",
           SIZES[size],
           className,

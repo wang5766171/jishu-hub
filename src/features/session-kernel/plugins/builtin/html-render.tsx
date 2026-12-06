@@ -149,7 +149,7 @@ function HtmlZoomOverlay({ code, onClose }: { code: string; onClose: () => void 
             if (e.target === e.currentTarget) onClose();
           }}
         >
-          <div className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
+          <div className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-[image:var(--surface-panel)] shadow-2xl">
             <div className="flex h-9 shrink-0 items-center gap-1 border-b border-l1 px-2">
               <span className="text-xs font-medium text-foreground">
                 {t("sessionPlugins.htmlRender.zoomTitle", "HTML 放大")}
