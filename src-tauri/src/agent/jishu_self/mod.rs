@@ -672,6 +672,7 @@ impl JishuSelfAgent {
     /// 同口径（node_modules 目录名含 scoped 包的 @scope/ 层级）且**校验版本**：
     /// pi resolve 对「已注册但版本不匹配」的包判 needsInstall，PI_OFFLINE 下
     /// 静默跳过 → 扩展整个不装载——故装了旧版本也必须重装到钉定版本。
+    /// v0.10.0 需求13：装了比钉定版本新的（用户手动更新过）不动，只重装旧的。
     ///
     /// v0.9.8 评审修复轮 R2：装成了哪些、哪些失败了，分开放进返回值。此前
     /// 有任一个包失败就整体返回 Err，装成了的那几个包的信息随之丢失，调用方
@@ -733,21 +734,129 @@ pub struct PiExtensionsInstallOutcome {
     pub failed: Vec<String>,
 }
 
-/// 池里这个内置包是不是已经在钉定版本上。经 parse_npm_source 取钉定版本
-///（第三轮评审修复：rsplit 对 scoped 无版本源会解出 "scope/pkg" 当版本——
-/// 此处消费钉定源恒带版本，换 helper 防未来加无版本源时引爆同款）。
+/// 池里某个包实际装着的版本（`<池根>/<包目录>/package.json` 的 `version`）；
+/// 目录不在或清单读不出来 → None。
+fn package_version_in(root: &std::path::Path, dir_name: &str) -> Option<String> {
+    std::fs::read_to_string(root.join(dir_name).join("package.json"))
+        .ok()
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .and_then(|p| {
+            p.get("version")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
+}
+
+/// 池里某个包实际装着的版本。注册对齐、检查更新以它为准——引擎配置里登记的
+/// 版本号只是安装当时的快照，会陈旧（v0.10.0 需求13）。
+pub(crate) fn installed_package_version(pkg_dir: &str) -> Option<String> {
+    let base = pi_config_dir()?;
+    package_version_in(
+        std::path::Path::new(&base)
+            .join("npm")
+            .join("node_modules")
+            .as_path(),
+        pkg_dir,
+    )
+}
+
+/// 池里这个内置包要不要重装：实装版本**不低于**钉定版本就不用动。经
+/// parse_npm_source 取钉定版本（第三轮评审修复：rsplit 对 scoped 无版本源会解出
+/// "scope/pkg" 当版本——此处消费钉定源恒带版本，换 helper 防未来加无版本源时
+/// 引爆同款）。
+///
+/// v0.10.0 需求13：修前要求完全相等——内置包手动更新后（实装比钉定版本新），
+/// 每次启动自愈都把它重装回钉定版本，手动更新留不住。装着比钉定版本新的是用户
+/// 自己更新的结果，不动；比钉定版本旧的（或读不出版本）照旧重装到钉定版本。
 fn builtin_package_up_to_date(root: &std::path::Path, dir_name: &str, source: &str) -> bool {
     let pinned_ver = parse_npm_source(source).1;
-    root.join(dir_name).exists()
-        && std::fs::read_to_string(root.join(dir_name).join("package.json"))
-            .ok()
-            .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
-            .and_then(|p| {
-                p.get("version")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-            })
-            .is_some_and(|v| v == pinned_ver)
+    package_version_in(root, dir_name).is_some_and(|v| version_at_least(&v, &pinned_ver))
+}
+
+/// 实装版本是否「不低于」钉定版本：按 `.` 分段逐段数值比较（段缺失补 0，第一处
+/// 不同定大小）。任一段不是数字（预发布后缀之类）比不出大小，只认完全相等。
+fn version_at_least(installed: &str, pinned: &str) -> bool {
+    let nums = |s: &str| -> Option<Vec<u64>> {
+        s.trim()
+            .split('.')
+            .map(|seg| seg.parse::<u64>().ok())
+            .collect()
+    };
+    match (nums(installed), nums(pinned)) {
+        (Some(a), Some(b)) => {
+            let len = a.len().max(b.len());
+            (0..len)
+                .map(|i| {
+                    (
+                        a.get(i).copied().unwrap_or(0),
+                        b.get(i).copied().unwrap_or(0),
+                    )
+                })
+                .find(|(x, y)| x != y)
+                .is_none_or(|(x, y)| x > y)
+        }
+        _ => installed.trim() == pinned.trim(),
+    }
+}
+
+#[cfg(test)]
+mod builtin_version_tests {
+    use super::*;
+
+    /// v0.10.0 需求13：手动更新过的内置包（实装比钉定版本新）启动自愈不动它；
+    /// 没装、装着旧版、读不出版本的照旧重装。
+    #[test]
+    fn self_heal_keeps_a_manually_updated_builtin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |version: &str| {
+            std::fs::create_dir_all(root.join("pi-lens")).unwrap();
+            std::fs::write(
+                root.join("pi-lens").join("package.json"),
+                format!(r#"{{"version":"{version}"}}"#),
+            )
+            .unwrap();
+        };
+        let source = "npm:pi-lens@4.3.0";
+        assert!(
+            !builtin_package_up_to_date(root, "pi-lens", source),
+            "没装 → 重装"
+        );
+        write("4.2.0");
+        assert!(
+            !builtin_package_up_to_date(root, "pi-lens", source),
+            "装着旧版 → 重装"
+        );
+        write("4.3.0");
+        assert!(
+            builtin_package_up_to_date(root, "pi-lens", source),
+            "钉定版本 → 不动"
+        );
+        write("4.5.3");
+        assert!(
+            builtin_package_up_to_date(root, "pi-lens", source),
+            "手动更新过 → 不动"
+        );
+        write("not-a-version");
+        assert!(
+            !builtin_package_up_to_date(root, "pi-lens", source),
+            "读不出版本 → 重装"
+        );
+    }
+
+    #[test]
+    fn version_at_least_compares_numeric_segments() {
+        assert!(version_at_least("4.5.3", "4.3.0"));
+        assert!(version_at_least("4.3", "4.3.0"), "段缺失补 0");
+        assert!(version_at_least("5.0.0", "4.99.0"), "第一段大的更大");
+        assert!(!version_at_least("4.2.0", "4.3.0"));
+        assert!(!version_at_least("4.5.3", "5.0.0"));
+        assert!(
+            !version_at_least("4.6.0-beta.1", "4.3.0"),
+            "比不出大小只认相等"
+        );
+        assert!(version_at_least("4.6.0-beta.1", "4.6.0-beta.1"));
+    }
 }
 
 /// 逐包结果汇总（纯函数）：装成的进 `installed`、失败的进 `failed`。

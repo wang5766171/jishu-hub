@@ -549,28 +549,46 @@ fn batch_report(results: Vec<(String, Result<String, String>)>) -> BatchUpdateRe
     BatchUpdateReport { updated, failed }
 }
 
-/// 检测更新：settings.json 钉定版本 vs npm latest（并发）。
+/// 单个包的更新状态（纯函数）。`installed_in_pool` 是**实际装着的版本**——登记串
+/// 上的版本只是安装当时的快照，会陈旧；实装目录读不到时才用登记串上的。
+///
+/// v0.10.0 需求13（2026-12-06 用户装包反馈）：修前拿登记串上的版本比。内置包手动
+/// 更新后登记被改回钉定版本（实装 4.5.3、登记 4.3.0），于是永远报「可更新」，
+/// 卡上的版本号却已经是 4.5.3。
+fn update_status(
+    package: &str,
+    installed_in_pool: Option<String>,
+    registered: &str,
+    latest: &str,
+) -> ExtensionUpdateStatus {
+    let installed = installed_in_pool.unwrap_or_else(|| registered.to_string());
+    ExtensionUpdateStatus {
+        package: package.to_string(),
+        has_update: version_ne(latest, &installed),
+        latest: latest.to_string(),
+        installed,
+    }
+}
+
+/// 检测更新：实装版本（读不到时用登记版本）vs npm latest（并发）。
 pub async fn extension_check_updates() -> Result<Vec<ExtensionUpdateStatus>, String> {
     let packages = read_packages()?;
     let futures: Vec<_> = packages
         .iter()
         .filter_map(|entry| {
             let (pkg, ver) = split_package(entry)?;
+            let installed_in_pool = super::jishu_self::installed_package_version(pkg);
             Some(async move {
                 match npm_latest(pkg).await {
-                    Ok(latest) => ExtensionUpdateStatus {
-                        package: pkg.to_string(),
-                        installed: ver.to_string(),
-                        has_update: version_ne(&latest, &ver),
-                        latest,
-                    },
+                    Ok(latest) => update_status(pkg, installed_in_pool, ver, &latest),
                     Err(e) => {
                         log::warn!("[piindex] {e}");
+                        let installed = installed_in_pool.unwrap_or_else(|| ver.to_string());
                         ExtensionUpdateStatus {
                             package: pkg.to_string(),
-                            installed: ver.to_string(),
+                            latest: installed.clone(),
+                            installed,
                             has_update: false,
-                            latest: ver.to_string(),
                         }
                     }
                 }
@@ -698,12 +716,12 @@ pub async fn extension_check_update(package: &str) -> Result<ExtensionUpdateStat
         .ok_or_else(|| format!("未安装: {package}"))?;
     let (pkg, ver) = split_package(entry).unwrap();
     let latest = npm_latest(pkg).await?;
-    Ok(ExtensionUpdateStatus {
-        package: pkg.to_string(),
-        installed: ver.to_string(),
-        has_update: version_ne(&latest, &ver),
-        latest,
-    })
+    Ok(update_status(
+        pkg,
+        super::jishu_self::installed_package_version(pkg),
+        ver,
+        &latest,
+    ))
 }
 
 /// 单技能检测更新（已安装页卡片独立检查）。
@@ -932,6 +950,27 @@ mod tests {
         assert!(version_ne("1.0.0-beta", "1.0.0"));
         assert!(version_ne("abc", "abd"));
         assert!(!version_ne("abc", "abc"));
+    }
+
+    /// v0.10.0 需求13（UU-1 ~ UU-3）：检查更新按实际装着的版本比；登记串上的旧
+    /// 版本号不作数（内置包手动更新后登记被改回钉定版本的现场）。
+    #[test]
+    fn update_status_goes_by_the_version_actually_installed() {
+        // 实装已是最新、登记还是旧版本号 → 不报可更新，installed 报实装版本。
+        let s = update_status("pi-lens", Some("4.5.3".to_string()), "4.3.0", "4.5.3");
+        assert!(!s.has_update, "实装已是最新，不报可更新");
+        assert_eq!(s.installed, "4.5.3");
+        assert_eq!(s.latest, "4.5.3");
+        // 实装是旧版：照常报。
+        let s = update_status("pi-lens", Some("4.3.0".to_string()), "4.5.3", "4.5.3");
+        assert!(s.has_update, "实装是旧版，报可更新");
+        assert_eq!(s.installed, "4.3.0");
+        // 实装目录读不到：回落登记串上的版本。
+        let s = update_status("pi-lens", None, "4.3.0", "4.5.3");
+        assert!(s.has_update);
+        assert_eq!(s.installed, "4.3.0");
+        let s = update_status("pi-lens", None, "4.5.3", "4.5.3");
+        assert!(!s.has_update);
     }
 
     /// 评审 P2：批量更新报告——updated/failed 双列如实分装、保序、

@@ -169,7 +169,8 @@ pub fn is_system_plugin(id: &str) -> bool {
 /// `--tools` 白名单只藏工具不卸载扩展（pi-lens 的 tool_result 事件钩子在
 /// 「禁用但包仍注册」时依旧运行自动诊断），故启停须同步 settings.json
 /// `packages` 数组：禁用 → 摘除该包全部条目（下轮 spawn 生效）；启用 →
-/// 确保钉定源条目在（真源 jishu_self::pinned_source_for_package）。
+/// 确保条目在、版本与实装一致（钉定源取自 jishu_self::pinned_source_for_package；
+/// v0.10.0 需求13 起目标跟实装版本走，见 [`pinned_registration`]）。
 pub const PI_PACKAGE_PLUGIN_MAP: &[(&str, &str)] = &[
     // v0.9.5 需求11（pi 1.1.0）：mcp-adapter 已退役（pi 原生 MCP client 落地，
     // adapter 的 /mcp 命令压制 builtin:mcp）——映射移除，残留清理见
@@ -210,21 +211,48 @@ fn package_entry_matches(entry: &str, name: &str) -> bool {
     entry == format!("npm:{name}") || entry.starts_with(&format!("npm:{name}@"))
 }
 
-/// 纯函数：按插件启停计算 packages 数组目标形态（启用 → 归一化为钉定
-/// 源条目——已装盘面被安装器钉版本，条目版本若不归一会致 pi 判
-/// needsInstall 离线跳过不装载；禁用 → 摘该包全部条目；其余用户条目
-/// 原样保留）。
-pub fn plan_packages_sync(existing: &[String], enabled_packages: &[(&str, bool)]) -> Vec<String> {
+/// 启用的内置包在注册表里应有的那一条；没有钉定源的包返回 None（它们的条目
+/// 原样保留）。有钉定源的包才归一，目标是**实际装着的那一版**，实装目录读不到
+///（没装 / 读不了）才回落钉定版本。
+///
+/// v0.10.0 需求13（2026-12-06 用户装包反馈）：修前一律归一到钉定版本。内置包手动
+/// 更新后（实装 4.5.3、登记 4.5.3），之后任何一次插件启停触发的对齐都把登记改回
+/// 4.3.0——登记与实装不一致，检查更新按登记比就永远报「可更新」。条目版本要和实装
+/// 一致引擎才不重装，所以目标跟着实装走。
+pub(crate) fn pinned_registration(
+    name: &str,
+    installed: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let pinned = super::jishu_self::JishuSelfAgent::pinned_source_for_package(name)?;
+    let version = installed(name)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    Some(match version {
+        Some(version) => {
+            let name_part = pinned.rsplit_once('@').map_or(pinned, |(head, _)| head);
+            format!("{name_part}@{version}")
+        }
+        None => pinned.to_string(),
+    })
+}
+
+/// 纯函数：按插件启停计算 packages 数组目标形态（启用 → 归一化为一条与实装
+/// 一致的条目——条目版本若与实装不归一会致 pi 判 needsInstall 离线跳过不装载；
+/// 禁用 → 摘该包全部条目；其余用户条目原样保留）。`installed` 给出包目录实际
+/// 装着的版本，读不到返回 None。
+pub fn plan_packages_sync_with(
+    existing: &[String],
+    enabled_packages: &[(&str, bool)],
+    installed: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
     let mut out: Vec<String> = existing.to_vec();
     for (name, enabled) in enabled_packages {
         if *enabled {
-            let pinned = super::jishu_self::JishuSelfAgent::pinned_source_for_package(name);
-            let has_pinned = pinned.is_some_and(|src| out.iter().any(|v| v == src));
-            if !has_pinned {
-                if let Some(pinned_src) = pinned {
-                    // 保留无关条目，摘该包旧变体，补钉定源（追加在末尾）。
+            if let Some(target) = pinned_registration(name, installed) {
+                if !out.iter().any(|v| *v == target) {
+                    // 保留无关条目，摘该包旧变体，补目标条目（追加在末尾）。
                     out.retain(|v| !package_entry_matches(v, name));
-                    out.push(pinned_src.to_string());
+                    out.push(target);
                 }
             }
         } else {
@@ -232,6 +260,11 @@ pub fn plan_packages_sync(existing: &[String], enabled_packages: &[(&str, bool)]
         }
     }
     out
+}
+
+/// [`plan_packages_sync_with`] 的无实装信息版本（实装目录读不到的口径：回落钉定版本）。
+pub fn plan_packages_sync(existing: &[String], enabled_packages: &[(&str, bool)]) -> Vec<String> {
+    plan_packages_sync_with(existing, enabled_packages, &|_| None)
 }
 
 /// pi-package 插件 → (包名, 启用) 表。评审 P1-7：启用判据 = 不在 disabled
@@ -299,7 +332,7 @@ pub fn sync_pi_packages_with_plugins() {
 pub(crate) fn planned_packages(existing: &[String]) -> Vec<String> {
     let disabled = load_plugin_config().disabled;
     let enabled_packages = pi_package_enabled_states(&super::manifest::manifest_dir(), &disabled);
-    plan_packages_sync(existing, &enabled_packages)
+    plan_packages_sync_with(existing, &enabled_packages, &super::jishu_self::installed_package_version)
 }
 
 /// MCP 解析器启用态（注入门控，mcp_inject::sync_hub_mcp_entries）：
@@ -1599,6 +1632,55 @@ mod tests {
         ];
         let plan3 = plan_packages_sync(&scoped, &[("@juicesharp/rpiv-todo", false)]);
         assert_eq!(plan3, vec!["npm:@juicesharp/other".to_string()]);
+    }
+
+    /// v0.10.0 需求13：内置包手动更新后（实装 4.5.3），对齐把登记落到实装版本，
+    /// 不再改回钉定版本；再跑一遍不变。
+    #[test]
+    fn plan_packages_sync_keeps_a_manually_updated_builtin_at_the_installed_version() {
+        let existing = vec![
+            "npm:pi-lens@4.3.0".to_string(),
+            "npm:pi-web-access@0.32.0".to_string(),
+            "npm:other-package".to_string(),
+        ];
+        let enabled = [("pi-lens", true), ("pi-web-access", true)];
+        let installed = |name: &str| (name == "pi-lens").then(|| "4.5.3".to_string());
+        let once = plan_packages_sync_with(&existing, &enabled, &installed);
+        assert_eq!(
+            once,
+            vec![
+                "npm:pi-web-access@0.32.0".to_string(),
+                "npm:other-package".to_string(),
+                "npm:pi-lens@4.5.3".to_string(),
+            ]
+        );
+        assert_eq!(
+            plan_packages_sync_with(&once, &enabled, &installed),
+            once,
+            "幂等"
+        );
+        // 登记已是实装版本（刚更新完、引擎写回的那一条）：不动。
+        let fresh = vec!["npm:pi-lens@4.5.3".to_string()];
+        assert_eq!(
+            plan_packages_sync_with(&fresh, &[("pi-lens", true)], &installed),
+            fresh
+        );
+    }
+
+    /// 实装读不到（没装 / 读不了）：仍归一到钉定版本；scoped 包只换版本段。
+    #[test]
+    fn plan_packages_sync_falls_back_to_the_pinned_version_when_nothing_is_installed() {
+        let stale = vec!["npm:pi-lens@4.5.3".to_string()];
+        assert_eq!(
+            plan_packages_sync_with(&stale, &[("pi-lens", true)], &|_| None),
+            vec!["npm:pi-lens@4.3.0".to_string()]
+        );
+        let scoped = vec!["npm:@juicesharp/rpiv-todo@2.9.0".to_string()];
+        let newer = |name: &str| (name == "@juicesharp/rpiv-todo").then(|| "2.12.0".to_string());
+        assert_eq!(
+            plan_packages_sync_with(&scoped, &[("@juicesharp/rpiv-todo", true)], &newer),
+            vec!["npm:@juicesharp/rpiv-todo@2.12.0".to_string()]
+        );
     }
 
     #[test]
