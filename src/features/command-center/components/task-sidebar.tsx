@@ -89,7 +89,7 @@ export function CommandCenterSidebar({
           >
             <Settings className="h-3.5 w-3.5" />
           </SidebarIconButton>
-          <SidebarIconButton onClick={() => onCollapsedChange(true)}>
+          <SidebarIconButton title={t("nav.collapseSidebar")} onClick={() => onCollapsedChange(true)}>
             <PanelLeftClose className="h-3.5 w-3.5" />
           </SidebarIconButton>
         </SidebarActionsRow>

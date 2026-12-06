@@ -143,10 +143,10 @@ export function CommandsPage() {
                     <Play className="mr-1 h-3 w-3" />
                     {runningKey === cmd.id ? t("commands.running") : t("commands.run")}
                   </Button>
-                  <Button variant="ghost" size="icon-xs" onClick={() => handleEdit(cmd)}>
+                  <Button variant="ghost" size="icon-xs" title={t("common.edit")} aria-label={t("common.edit")} onClick={() => handleEdit(cmd)}>
                     <Pencil className="h-3 w-3" />
                   </Button>
-                  <Button variant="ghost" size="icon-xs" onClick={() => handleDelete(cmd.id)}>
+                  <Button variant="ghost" size="icon-xs" title={t("common.delete")} aria-label={t("common.delete")} onClick={() => handleDelete(cmd.id)}>
                     <Trash2 className="h-3 w-3" />
                   </Button>
                 </div>

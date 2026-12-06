@@ -1024,7 +1024,7 @@ export function PluginMarketPanel({
               <span className="ml-0.5">{t("market.reload", "重新加载")}</span>
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+          <Button variant="outline" size="sm" title={t("config.refresh")} aria-label={t("config.refresh")} onClick={() => void load()} disabled={loading}>
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </Button>
         </div>

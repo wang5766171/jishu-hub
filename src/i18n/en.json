@@ -22,7 +22,10 @@
     "enabled": "Enabled",
     "notFound": "Not found",
     "listSeparator": ", ",
-    "retry": "Retry"
+    "retry": "Retry",
+    "help": "Help",
+    "previous": "Previous",
+    "next": "Next"
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -42,7 +45,10 @@
   "nav": {
     "config": "Manage",
     "appearance": "Appearance",
-    "appearanceSettings": "Appearance settings"
+    "appearanceSettings": "Appearance settings",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar",
+    "clearSearch": "Clear search"
   },
   "titlebar": {
     "closeProject": "Close current project",

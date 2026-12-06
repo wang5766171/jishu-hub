@@ -190,7 +190,7 @@ export function PluginCreateEntry({
               {t("plugins.entryHintV2", "点选分类，AI 帮你把插件做出来（跳到会话继续）；也可以直接输入描述")}
             </div>
           </div>
-          <button type="button" onClick={() => onOpenChange(false)} className="text-muted-foreground hover:text-foreground">
+          <button type="button" title={t("common.close")} aria-label={t("common.close")} onClick={() => onOpenChange(false)} className="text-muted-foreground hover:text-foreground">
             <X className="h-4 w-4" />
           </button>
         </div>

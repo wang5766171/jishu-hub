@@ -613,6 +613,8 @@ export function ConfigBehaviorZone({ config, onChange }: ConfigZoneProps) {
               <Button
                 variant="ghost"
                 size="icon-xs"
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
                 onClick={() => {
                   const allow = [...(config.permissions?.allow ?? [])];
                   allow.splice(idx, 1);
@@ -654,6 +656,8 @@ export function ConfigBehaviorZone({ config, onChange }: ConfigZoneProps) {
               <Button
                 variant="ghost"
                 size="icon-xs"
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
                 onClick={() => {
                   const deny = [...(config.permissions?.deny ?? [])];
                   deny.splice(idx, 1);
@@ -810,7 +814,7 @@ export function ConfigAdvancedZone({
                   {t("config.envLockedModelHint")}
                 </span>
               ) : (
-                <Button variant="ghost" size="icon-xs" onClick={() => handleEnvDelete(key)}>
+                <Button variant="ghost" size="icon-xs" title={t("common.delete")} aria-label={t("common.delete")} onClick={() => handleEnvDelete(key)}>
                   <Trash2 className="h-3 w-3" />
                 </Button>
               )}
@@ -850,6 +854,8 @@ export function ConfigAdvancedZone({
                 <Button
                   variant="ghost"
                   size="icon-xs"
+                  title={t("common.delete")}
+                  aria-label={t("common.delete")}
                   onClick={() => {
                     const plugins = { ...(config.enabledPlugins || {}) };
                     delete plugins[plugin];

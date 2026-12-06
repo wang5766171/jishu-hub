@@ -164,6 +164,9 @@ export function FloatingSessionView() {
           <Maximize2 className="h-2.5 w-2.5" />
         </button>
         <button
+          type="button"
+          title={t("common.close")}
+          aria-label={t("common.close")}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => { getCurrentWindow().destroy(); }}
           className="h-4 w-4 flex items-center justify-center rounded-full opacity-60 hover:opacity-100 hover:bg-muted-foreground/20 transition-all ml-1"

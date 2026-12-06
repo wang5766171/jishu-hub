@@ -52,6 +52,8 @@ function SearchPanelBody({ ctx }: { ctx: SessionKernelContext }) {
           <div className="flex shrink-0 items-center">
             <button
               type="button"
+              title={t("common.previous")}
+              aria-label={t("common.previous")}
               onClick={() => jump(current - 1)}
               className="rounded p-0.5 text-muted-foreground hover:bg-hover"
             >
@@ -59,6 +61,8 @@ function SearchPanelBody({ ctx }: { ctx: SessionKernelContext }) {
             </button>
             <button
               type="button"
+              title={t("common.next")}
+              aria-label={t("common.next")}
               onClick={() => jump(current + 1)}
               className="rounded p-0.5 text-muted-foreground hover:bg-hover"
             >

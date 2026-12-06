@@ -285,6 +285,8 @@ export function ProjectSettingsForm({
                 size="icon"
                 variant="ghost"
                 className="h-6 w-6 shrink-0"
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
                 onClick={() => {
                   const list = [...(settings.permissions?.allow ?? [])];
                   list.splice(i, 1);
@@ -313,6 +315,8 @@ export function ProjectSettingsForm({
               variant="outline"
               className="h-8 shrink-0"
               disabled={!newAllow.trim()}
+              title={t("common.add")}
+              aria-label={t("common.add")}
               onClick={() => {
                 if (newAllow.trim()) {
                   updatePermissions({ allow: [...(settings.permissions?.allow ?? []), newAllow.trim()] });
@@ -339,6 +343,8 @@ export function ProjectSettingsForm({
                 size="icon"
                 variant="ghost"
                 className="h-6 w-6 shrink-0"
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
                 onClick={() => {
                   const list = [...(settings.permissions?.deny ?? [])];
                   list.splice(i, 1);
@@ -367,6 +373,8 @@ export function ProjectSettingsForm({
               variant="outline"
               className="h-8 shrink-0"
               disabled={!newDeny.trim()}
+              title={t("common.add")}
+              aria-label={t("common.add")}
               onClick={() => {
                 if (newDeny.trim()) {
                   updatePermissions({ deny: [...(settings.permissions?.deny ?? []), newDeny.trim()] });
@@ -402,6 +410,8 @@ export function ProjectSettingsForm({
                           size="icon"
                           variant="ghost"
                           className="h-5 w-5 shrink-0"
+                          title={t("common.delete")}
+                          aria-label={t("common.delete")}
                           onClick={() => {
                             const hooks = { ...settings.hooks! };
                             const list = [...(hooks[event] ?? [])];
@@ -452,6 +462,8 @@ export function ProjectSettingsForm({
                 size="icon"
                 variant="ghost"
                 className="h-6 w-6 shrink-0"
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
                 onClick={() => {
                   const env = { ...settings.env! };
                   delete env[key];
@@ -480,6 +492,8 @@ export function ProjectSettingsForm({
               variant="outline"
               className="h-8 shrink-0"
               disabled={!newEnvKey.trim()}
+              title={t("common.add")}
+              aria-label={t("common.add")}
               onClick={() => {
                 if (newEnvKey.trim()) {
                   update({ env: { ...settings.env, [newEnvKey.trim()]: "" } });

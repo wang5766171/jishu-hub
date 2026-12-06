@@ -202,7 +202,7 @@ function TemplateCard({ name, description, config, createdAt, isSystem, onApply,
           )}
         </div>
         {onDelete && (
-          <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={onDelete}>
+          <Button variant="ghost" size="icon-xs" className="shrink-0" title={t("common.delete")} aria-label={t("common.delete")} onClick={onDelete}>
             <Trash2 className="h-3 w-3" />
           </Button>
         )}
@@ -229,7 +229,7 @@ function TemplateCard({ name, description, config, createdAt, isSystem, onApply,
           </Button>
         )}
         {onDelete && (
-          <Button variant="ghost" size="sm" onClick={onDelete}>
+          <Button variant="ghost" size="sm" title={t("common.delete")} aria-label={t("common.delete")} onClick={onDelete}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         )}

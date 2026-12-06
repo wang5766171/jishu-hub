@@ -387,7 +387,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                 </select>
                 <Input className="h-6 w-20 text-2xs" placeholder="默认" value={field.def}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, def: e.target.value } : f)))} />
-                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setConfigFields((p) => p.filter((_, j) => j !== i))}>
+                <Button variant="ghost" size="icon" className="h-6 w-6" title={t("common.delete")} aria-label={t("common.delete")} onClick={() => setConfigFields((p) => p.filter((_, j) => j !== i))}>
                   <Trash2 className="h-3 w-3" />
                 </Button>
               </div>

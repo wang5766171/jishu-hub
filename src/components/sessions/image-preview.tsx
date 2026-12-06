@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 
 interface AttachedImage {
@@ -14,6 +15,7 @@ interface ImagePreviewProps {
 }
 
 export function ImagePreview({ images, onLabelChange, onRemove }: ImagePreviewProps) {
+  const { t } = useTranslation();
   if (images.length === 0) return null;
 
   return (
@@ -26,6 +28,9 @@ export function ImagePreview({ images, onLabelChange, onRemove }: ImagePreviewPr
             className="w-20 h-20 object-cover rounded border"
           />
           <button
+            type="button"
+            title={t("common.delete")}
+            aria-label={t("common.delete")}
             onClick={() => onRemove(img.id)}
             className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
           >

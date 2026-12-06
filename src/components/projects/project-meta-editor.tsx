@@ -132,7 +132,7 @@ export function ProjectMetaEditor({ encodedName, meta, allTags, onUpdate }: Proj
         </div>
         <div className="flex gap-1">
           <Input value={tagInput} onChange={e => setTagInput(e.target.value)} placeholder={t("projectConfig.tagInputPlaceholder")} className="h-7 text-xs" onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addTag(); }}} />
-          <Button variant="outline" size="icon-xs" onClick={addTag}>
+          <Button variant="outline" size="icon-xs" title={t("common.add")} aria-label={t("common.add")} onClick={addTag}>
             <Plus className="h-3 w-3" />
           </Button>
         </div>

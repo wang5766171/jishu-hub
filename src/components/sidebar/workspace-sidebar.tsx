@@ -9,6 +9,7 @@
  * 只管外观与几何，不含业务状态。这里的类名原先写在 chat-sidebar.tsx 里，逐字搬过来。
  */
 import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, PanelLeftOpen, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -214,6 +215,7 @@ export function SidebarSearchBox({
   placeholder: string;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="px-3 h-10 pb-2">
       <div className="relative h-8">
@@ -226,6 +228,9 @@ export function SidebarSearchBox({
         />
         {value && (
           <button
+            type="button"
+            title={t("nav.clearSearch")}
+            aria-label={t("nav.clearSearch")}
             onClick={() => {
               onChange("");
             }}
@@ -377,6 +382,7 @@ export function SidebarCollapsedRail({
   onExpand: () => void;
   action: ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={cn("flex flex-col", hidden && "hidden")}
@@ -387,7 +393,7 @@ export function SidebarCollapsedRail({
         {icon}
       </div>
       <div className="flex items-center justify-center h-11 pt-2 pb-1">
-        <button onClick={onExpand} className={SIDEBAR_ICON_BUTTON_CLASS}>
+        <button type="button" title={t("nav.expandSidebar")} aria-label={t("nav.expandSidebar")} onClick={onExpand} className={SIDEBAR_ICON_BUTTON_CLASS}>
           <PanelLeftOpen className="h-4 w-4" />
         </button>
       </div>

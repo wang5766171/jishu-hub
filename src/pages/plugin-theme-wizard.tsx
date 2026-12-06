@@ -4,6 +4,7 @@
  * 字号调节、自定义 CSS 高级区。实时预览 + 一键保存安装。
  */
 import { useState, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { UniModal } from "@/components/ui/uni-modal";
 import { Button } from "@/components/ui/button";
 import { invokeCommand } from "@/hooks/use-invoke";
@@ -122,6 +123,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
   const [done, setDone] = useState(false);
   const [tab, setTab] = useState<"colors" | "bg" | "font" | "css">("colors");
   const fileRef = useRef<HTMLInputElement>(null);
+  const { t } = useTranslation();
 
   const id = useMemo(() => {
     const slug = slugify(cfg.name || "my-theme", "my-theme").replace(/[^a-zA-Z0-9-]/g, "");
@@ -282,7 +284,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                         <div className="flex items-center gap-2">
                           <img src={cfg.bgImage.dataUrl} className="h-16 w-24 rounded object-cover" alt="" />
                           <div className="flex-1 text-xs text-muted-foreground">{cfg.bgImage.name}</div>
-                          <Button variant="outline" size="icon" className="h-7 w-7" onClick={() => setCfg((p) => ({ ...p, bgImage: null }))}><Trash2 className="h-3.5 w-3.5" /></Button>
+                          <Button variant="outline" size="icon" className="h-7 w-7" title={t("common.delete")} aria-label={t("common.delete")} onClick={() => setCfg((p) => ({ ...p, bgImage: null }))}><Trash2 className="h-3.5 w-3.5" /></Button>
                         </div>
                         <div>
                           <div className="text-xs text-muted-foreground">显示方式</div>

@@ -761,6 +761,8 @@ export function ProviderForm({
                         variant="ghost"
                         size="sm"
                         className="h-7 px-2 text-red-400"
+                        title={t("common.delete")}
+                        aria-label={t("common.delete")}
                         onClick={() => removeHeader(i)}
                       >
                         <X className="h-3 w-3" />

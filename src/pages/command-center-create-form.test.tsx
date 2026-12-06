@@ -313,7 +313,9 @@ describe("新建任务表单", () => {
     // 外层 fieldset 也叫「项目范围」（legend），按锚点取里面那一排胶囊
     const group = () => document.querySelector("[data-create-scope]") as HTMLElement;
     const chips = () => within(group()).getAllByRole("button");
-    const toggle = () => screen.getByRole("button", { name: /展开全部|收起/ });
+    // 折叠钮也按锚点取：它自己的名字是「展开全部 / 收起」，但按名字在整页找会撞上任务侧栏的
+    // 「收起侧栏」钮（那个钮 v0.10.1 起有了名字）——查整页里「名字像的」本来就不是这个表单的东西
+    const toggle = () => document.querySelector("[data-create-scope-toggle]") as HTMLElement;
 
     // 收着：只画前 6 个，多出来的不在页面上（高度有上限、不出滚动条）
     expect(chips().map((chip) => chip.textContent)).toEqual(["项目00", "项目01", "项目02", "项目03", "项目04", "项目05"]);
@@ -346,7 +348,7 @@ describe("新建任务表单", () => {
 
   it("项目不超过 6 个：没有展开按钮，全部列出，不限高", async () => {
     await openForm();
-    expect(screen.queryByRole("button", { name: /展开全部|收起/ })).toBeNull();
+    expect(document.querySelector("[data-create-scope-toggle]")).toBeNull();
     const group = document.querySelector("[data-create-scope]") as HTMLElement;
     expect(within(group).getAllByRole("button").map((chip) => chip.textContent)).toEqual(["alpha", "beta"]);
     expect(group.className).not.toMatch(/max-h-/);

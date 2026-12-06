@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { X, FileText, Link } from "lucide-react";
 import { ImageViewer } from "./image-viewer";
 
@@ -19,6 +20,7 @@ interface FilePreviewProps {
 
 export function FilePreview({ files, onLabelChange, onRemove }: FilePreviewProps) {
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const { t } = useTranslation();
 
   if (files.length === 0) return null;
 
@@ -52,6 +54,9 @@ export function FilePreview({ files, onLabelChange, onRemove }: FilePreviewProps
               </div>
             )}
             <button
+              type="button"
+              title={t("common.delete")}
+              aria-label={t("common.delete")}
               onClick={() => onRemove(file.id)}
               className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
             >
