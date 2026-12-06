@@ -6,6 +6,7 @@ import { installHairline } from "@/lib/hairline";
 import { attachWindowActivityTracking } from "@/features/session-kernel/window-activity";
 import { lazy, Suspense } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { MigrationOverlay } from "@/components/migration-overlay";
 import { useTranslation } from "react-i18next";
 import { Copy, Minus, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
@@ -164,16 +165,8 @@ function TitleBar({
     return () => { unlisten?.(); if (timer) clearTimeout(timer); };
   }, []);
 
-  useEffect(() => {
-    if (!aboutOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (aboutOpen && aboutRef.current && !aboutRef.current.contains(e.target as Node)) {
-        setAboutOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [aboutOpen]);
+  // 「关于」弹层：点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
+  useDismiss(aboutRef, aboutOpen, () => setAboutOpen(false));
 
   const handleToggle = async () => {
     try {

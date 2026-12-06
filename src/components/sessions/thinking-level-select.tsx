@@ -3,8 +3,9 @@
 // 按会话记（use-session-thinking-level）：会话内事件回传的生效值 → 后端读回的
 // （没生效的选择 / 会话记录里最后一次变更）→ 「默认」。切换只作用于当前会话。
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { Brain, Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -37,14 +38,8 @@ export function ThinkingLevelSelect({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [open]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
+  useDismiss(rootRef, open, () => setOpen(false));
 
   if (levels.length === 0) return null;
   // 值可能来自会话记录（上一个模型的档位）而不在当前模型支持列表——

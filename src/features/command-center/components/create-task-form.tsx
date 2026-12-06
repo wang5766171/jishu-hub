@@ -27,6 +27,7 @@ import { useTranslation } from "react-i18next";
 import { AgentLogo } from "@/agents/AgentLogo";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { cn } from "@/lib/utils";
 import {
   COMMAND_CENTER_PLUGIN_ID,
@@ -76,6 +77,11 @@ export interface CreateTaskFormProps {
 export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
+  // 按 Esc = 点「取消」（v0.10.1 需求1 A2-2：浮层和表单一律 Esc 可关）。这张表单渲染着就是开着的，
+  // 所以 open 恒为 true。不要「点外面关」：填了一半的表单，点到外面就没了太伤人。
+  // 表单里的下拉（Radix）自己处理 Esc 时会 preventDefault，钩子见状让路——开着下拉按 Esc 只关下拉。
+  const rootRef = useRef<HTMLDivElement>(null);
+  useDismiss(rootRef, true, onCancel, { outside: false });
   // 下拉里写智能体的名字，不写内部标识（与聊天页智能体切换器同一来源）。
   const agentLabelOf = useAgentLabel();
   const action = useActionState();
@@ -233,7 +239,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
   };
 
   return (
-    <div className="@container h-full overflow-y-auto px-5 py-4">
+    <div ref={rootRef} className="@container h-full overflow-y-auto px-5 py-4">
       <form onSubmit={handleSubmit} noValidate className="mx-auto flex max-w-[96rem] flex-col gap-5">
         <h2 className="text-base font-semibold text-foreground">{t("commandCenter.create.title")}</h2>
         {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}

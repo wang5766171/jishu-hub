@@ -13,6 +13,7 @@
 // 薄壳）不再强拆；后续触碰本文件的新需求仍应先评估能否在钩子层承接。
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { buildHubCapabilities } from "@/features/session-kernel/plugins/hub-capabilities";
 import {
   streamStore,
@@ -296,14 +297,8 @@ export function ChatPage({
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef<HTMLSpanElement>(null);
 
-  useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
-      if (modelMenuRef.current?.contains(event.target as Node)) return;
-      setModelMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, []);
+  // 模型选择菜单：点外面关、按 Esc 关（v0.10.1 需求1 A2-2——原来只挂了「点外面」的监听）
+  useDismiss(modelMenuRef, modelMenuOpen, () => setModelMenuOpen(false));
 
   const messageAreaRef = useRef<HTMLDivElement>(null);
   // v0.9.1 需求5：当前阅读位置所在轮次（scroll-spy），驱动左缘横杠导航轨

@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect, memo } from "react";
+import { useState, useRef, memo } from "react";
 import { useAgent } from "./AgentContext";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { cn } from "@/lib/utils";
 import { InstallAgentDialog } from "./InstallAgentDialog";
 import { AgentLogo } from "./AgentLogo";
@@ -40,15 +41,8 @@ export const AgentSwitcher = memo(function AgentSwitcher({
 
   const active = agents.find((a) => a.id === value) ?? null;
 
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    if (open) document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）。留在下面的提前返回之前。
+  useDismiss(ref, open, () => setOpen(false));
 
   if (!active) return null;
   const activeInstalled = active.health.installed;

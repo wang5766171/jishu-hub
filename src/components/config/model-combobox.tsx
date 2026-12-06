@@ -2,8 +2,9 @@
 // 推荐目录 + 当前值置顶 + 自由输入兜底——解决旧 select 硬编码 3 项、
 // 新模型选不到的问题（01 分析 C1/C2）。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -31,14 +32,8 @@ export function ModelCombobox({
   const [query, setQuery] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [open]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
+  useDismiss(rootRef, open, () => setOpen(false));
 
   // 当前值不在目录时置顶显示，避免"选了但看不见"
   const withCurrent = useMemo(() => {

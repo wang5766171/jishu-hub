@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Minimize2 } from "lucide-react";
 import { useSessionUsage } from "@/lib/session-usage";
 import { useInvoke } from "@/hooks/use-invoke";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { HelpHint } from "@/components/ui/help-hint";
 import { cn } from "@/lib/utils";
 
@@ -86,14 +87,8 @@ export const ContextRing = memo(function ContextRing({
       ? Math.floor((usage.contextWindowTotal * thresholdPercent) / 100)
       : null;
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）。留在下面两个提前返回之前。
+  useDismiss(rootRef, open, () => setOpen(false));
 
   if (!sessionId || !usage) return null;
   if (usage.contextRemaining == null || !usage.contextWindowTotal) return null;

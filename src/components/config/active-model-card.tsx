@@ -4,8 +4,9 @@
 // v0.9.2 需求9 补丁二十九：readOnly 形态——只读展示当前模型（无下拉
 // 箭头、不可点开），供渠道内行级激活的页面使用（jishu）。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { Box, Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -48,14 +49,8 @@ export function ActiveModelCard({
   const [custom, setCustom] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
+  useDismiss(rootRef, open, () => setOpen(false));
 
   const filtered = useMemo(() => {
     const q = custom.trim().toLowerCase();

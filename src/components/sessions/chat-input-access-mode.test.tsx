@@ -132,4 +132,37 @@ describe("访问权限入口（D5）", () => {
       await Promise.resolve();
     });
   });
+
+  // v0.10.1 需求1 A2-2：浮层一律 Esc 可关。走查 UI-P1-5：这两个菜单原来只有「点外面」一种关法。
+  it("权限菜单开着时按 Esc：菜单关", async () => {
+    const { trigger } = mount();
+    fireEvent.click(trigger());
+    expect(screen.getByText("仅允许读取和搜索，禁止写入")).toBeInTheDocument();
+    // 真人是在页面里按的：从 body 上派发，事件经过 document 再到 window
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByText("仅允许读取和搜索，禁止写入")).toBeNull();
+    await act(async () => {
+      await Promise.resolve();
+    });
+  });
+
+  it("「+」菜单开着时按 Esc：菜单关", async () => {
+    mount();
+    fireEvent.click(screen.getByTitle("添加上下文"));
+    expect(screen.getByText("输入素材")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByText("输入素材")).toBeNull();
+    await act(async () => {
+      await Promise.resolve();
+    });
+  });
+
+  it("菜单没开着时按 Esc：不出事（输入区照常在）", async () => {
+    mount();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByTitle("添加上下文")).toBeInTheDocument();
+    await act(async () => {
+      await Promise.resolve();
+    });
+  });
 });

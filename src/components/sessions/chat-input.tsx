@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect, useMemo, forwardRef, useImper
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { streamStore, useIsSessionStreaming } from "@/hooks/use-stream-store";
 import { Button } from "@/components/ui/button";
 import {
@@ -941,15 +942,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     setActiveSessionId(null);
   }, [sessionId]);
 
-  useEffect(() => {
-    const handler = (event: MouseEvent) => {
-      if (toolbarRef.current?.contains(event.target as Node)) return;
-      setToolMenuOpen(false);
-      setAccessMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
+  // 「+」菜单和权限菜单：点到工具条外面关、按 Esc 关（v0.10.1 需求1 A2-2：浮层一律 Esc 可关——
+  // 原来只挂了「点外面」的监听，按 Esc 没反应）。两个面板都画在 toolbarRef 里面。
+  useDismiss(toolbarRef, toolMenuOpen, () => setToolMenuOpen(false));
+  useDismiss(toolbarRef, accessMenuOpen, () => setAccessMenuOpen(false));
 
   const placeholder = placeholderOverride ?? (
     files.length === 0

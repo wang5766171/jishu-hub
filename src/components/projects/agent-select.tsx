@@ -1,7 +1,8 @@
 // v0.7.4 R17 迭代二：项目编辑头部的智能体下拉（带图标，样式对齐模型设置页
 // 的卡片式下拉）。选项 = 识别当前项目的智能体（project.agent_ids）。
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AgentLogo } from "@/agents";
@@ -21,14 +22,8 @@ export function AgentSelect({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [open]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
+  useDismiss(rootRef, open, () => setOpen(false));
 
   const current = agents.find((a) => a.id === value) ?? null;
 

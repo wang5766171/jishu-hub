@@ -455,6 +455,37 @@ describe("新建任务表单", () => {
     expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
   });
 
+  it("按 Esc 收起表单（等于点「取消」），不发请求（v0.10.1 需求1 A2-2：浮层和表单一律 Esc 可关）", async () => {
+    await openForm();
+    // 真人是在聚焦的输入框上按 Esc、再冒泡上去的——从输入框上派发
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "要做成什么" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
+  });
+
+  it("点到表单外面不收起：填了一半的表单，点到外面就没了太伤人（只留 Esc）", async () => {
+    await openForm();
+    fireEvent.mouseDown(document.body);
+    expect(screen.getByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+  });
+
+  it("表单里的下拉开着时按 Esc：只关下拉，表单不动；再按一次才收起表单", async () => {
+    await openForm();
+    const options = openPicker("dispatcher", "agent");
+    expect(options.length).toBeGreaterThan(0);
+
+    // 下拉开着：这一次 Esc 归下拉
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await settle();
+    expect(options[0]).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+
+    // 下拉关了：这一次才归表单
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "要做成什么" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
+  });
+
   it("创建失败：错误显示在表单里（不弹窗）", async () => {
     backend({
       createTask: () => {

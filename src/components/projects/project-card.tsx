@@ -2,7 +2,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash, Brain } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { requestProjectSection } from "@/features/memory/project-section-nav";
 import type { Project, ProjectMeta } from "@/types";
 
@@ -39,17 +40,8 @@ export function ProjectCard({
   const [agentsExpanded, setAgentsExpanded] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Close menu on outside click
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [menuOpen]);
+  // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
+  useDismiss(menuRef, menuOpen, () => setMenuOpen(false));
 
   const handleCardClick = () => {
     if (managementMode) return;
