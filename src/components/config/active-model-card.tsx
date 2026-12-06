@@ -76,14 +76,14 @@ export function ActiveModelCard({
         <Box className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] uppercase tracking-wider text-muted-foreground/70">
+        <span className="block text-2xs uppercase tracking-wider text-muted-foreground/70">
           {t("config.currentModel")}
         </span>
         {current ? (
           <span className="flex items-baseline gap-2">
             <span className="truncate text-sm font-semibold">{current.label}</span>
             {current.hint && (
-              <span className="truncate font-mono text-[11px] text-muted-foreground">
+              <span className="truncate font-mono text-2xs text-muted-foreground">
                 {current.hint}
               </span>
             )}
@@ -172,7 +172,7 @@ export function ActiveModelCard({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{o.label}</span>
                     {o.hint && (
-                      <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                      <span className="block truncate font-mono text-2xs text-muted-foreground">
                         {o.hint}
                       </span>
                     )}

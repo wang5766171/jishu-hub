@@ -114,7 +114,7 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
       {open && (
         <ul className="space-y-0.5 border-t border-l1 px-3 py-2">
           {changes.map((c) => (
-            <li key={`${c.op}:${c.path}`} className="flex items-center gap-2 text-[11px]">
+            <li key={`${c.op}:${c.path}`} className="flex items-center gap-2 text-2xs">
               <span
                 className={cn(
                   "shrink-0 rounded px-1 py-0.5",

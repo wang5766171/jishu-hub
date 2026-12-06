@@ -180,7 +180,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
                 </span>{" "}
                 {step.title}
               </p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <p className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
                 <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
                 {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
                 <span className="truncate" title={step.project_path}>
@@ -194,7 +194,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
               ? [
                   <p
                     key={`batch-${step.batch_no}`}
-                    className="col-span-full text-[11px] font-medium text-muted-foreground"
+                    className="col-span-full text-2xs font-medium text-muted-foreground"
                     data-plan-card-batch={step.batch_no}
                   >
                     {t("commandCenter.batch.named", { no: step.batch_no })}

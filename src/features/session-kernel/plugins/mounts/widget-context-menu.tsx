@@ -73,7 +73,7 @@ export function useWidgetContextMenu(): WidgetContextMenu {
           }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="truncate px-2 py-1 text-[10px] text-muted-foreground">{menu.name}</div>
+          <div className="truncate px-2 py-1 text-2xs text-muted-foreground">{menu.name}</div>
           <button
             type="button"
             onClick={() => void disable()}

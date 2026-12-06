@@ -212,7 +212,7 @@ interface BundleItemInfo {
 /** 已装态不明（台账读不到）：不显示成「未安装」，也不出安装 / 卸载入口。 */
 function InstalledUnknownTag({ label }: { label: string }) {
   return (
-    <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" data-installed-unknown="">
+    <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground" data-installed-unknown="">
       <CircleDashed className="h-3 w-3" />
       {label}
     </span>
@@ -956,7 +956,7 @@ export function PluginMarketPanel({
             ? t("market.installedUnreadable", "暂时无法判断哪些插件已安装")
             : t("market.installedStale", "没能刷新已安装清单，显示的是上一次的结果")}
         </span>
-        <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void load()}>
+        <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" onClick={() => void load()}>
           {t("market.retry", "重试")}
         </Button>
       </div>
@@ -1003,7 +1003,7 @@ export function PluginMarketPanel({
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-[10px]"
+              className="h-6 px-2 text-2xs"
               disabled={reloading}
               onClick={() =>
                 void (async () => {
@@ -1034,7 +1034,7 @@ export function PluginMarketPanel({
           组合卡；否则入门套装横滑（curated bundles 段，首启同款数据源）。 */}
       {source === "curated" && (recommendZone || bundles.length > 0) && (
         <div className="flex items-stretch gap-2 overflow-x-auto pb-0.5" data-bundle-row="">
-          <span className="shrink-0 self-center text-[10px] text-muted-foreground">
+          <span className="shrink-0 self-center text-2xs text-muted-foreground">
             {t("market.bundleSection", "插件推荐")}
           </span>
           {recommendZone && (
@@ -1059,11 +1059,11 @@ export function PluginMarketPanel({
             >
               <div className="text-xs font-medium text-foreground">
                 {t("market.recommendForYou", "为你推荐")}
-                <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                <span className="ml-1 text-2xs font-normal text-muted-foreground">
                   {recommendZone.items.length} {t("market.bundleItems", { defaultValue: "{{n}} 项", n: "" })}
                 </span>
               </div>
-              <div className="max-w-64 truncate text-[10px] text-muted-foreground">
+              <div className="max-w-64 truncate text-2xs text-muted-foreground">
                 {recommendZone.byWorkspace
                   ? t("market.recommendByProject", { defaultValue: "项目特征：{{basis}}", basis: recommendZone.basis })
                   : recommendZone.profileKeywords.length > 0
@@ -1091,7 +1091,7 @@ export function PluginMarketPanel({
               )}
             >
               <div className="text-xs font-medium text-foreground">{b.title}</div>
-              <div className="text-[10px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 {t("market.bundleItems", { defaultValue: "{{n}} 项", n: b.items.length })} · {b.description}
               </div>
             </button>
@@ -1103,7 +1103,7 @@ export function PluginMarketPanel({
           最右、结构各页签恒定）：场景筛选（精选/技能）或分类筛选（扩展）；
           搜索三源统一——精选本地过滤 / 扩展在线库过滤 / 技能市场检索。 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+        <div className="flex flex-wrap items-center gap-1 text-2xs">
           {source !== "extensions"
             ? sceneTabs.map((s) => (
                 <button
@@ -1177,7 +1177,7 @@ export function PluginMarketPanel({
           <Button
             size="sm"
             variant="outline"
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-2xs"
             onClick={() => {
               setCatalogUpdated(false);
               // 更新的是扩展在线库的目录：在扩展生态页签就地刷新；在别的页签
@@ -1207,7 +1207,7 @@ export function PluginMarketPanel({
       {error && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
           {source === "skills" ? t("market.skillNetworkError", "技能市场暂时不可用（网络）") : error}
-          <Button variant="outline" size="sm" className="ml-3 h-6 px-2 text-[10px]" onClick={() => void load()}>
+          <Button variant="outline" size="sm" className="ml-3 h-6 px-2 text-2xs" onClick={() => void load()}>
             {t("market.retry", "重试")}
           </Button>
         </div>
@@ -1234,17 +1234,17 @@ export function PluginMarketPanel({
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{entry.title}</span>
                   {entry.required && (
-                    <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px] text-muted-foreground">
+                    <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-2xs text-muted-foreground">
                       {t("market.requiredBadge", "系统内置")}
                     </Badge>
                   )}
                 </div>
-                <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground" title={entry.description}>
+                <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground" title={entry.description}>
                   {entry.description}
                 </p>
                 <div className="mt-auto flex items-center gap-1 pt-1">
                   {entry.scenes.length > 0 && (
-                    <span className="text-[10px] text-muted-foreground/70">
+                    <span className="text-2xs text-muted-foreground/70">
                       {entry.scenes.map((s) => t(`scenes.${s}`, s)).join(" · ")}
                     </span>
                   )}
@@ -1254,14 +1254,14 @@ export function PluginMarketPanel({
                     <InstalledUnknownTag label={t("market.installedUnknown", "状态未知")} />
                   ) : entry.required ? (
                     state === "installed" ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                         <Check className="h-3 w-3" />
                         {t("market.installed", "已安装")}
                       </span>
                     ) : null
                   ) : state === "installed" ? (
                     <>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                         <Check className="h-3 w-3" />
                         {t("market.installed", "已安装")}
                       </span>
@@ -1280,7 +1280,7 @@ export function PluginMarketPanel({
                   ) : (
                     <Button
                       size="sm"
-                      className="h-6 px-2 text-[10px]"
+                      className="h-6 px-2 text-2xs"
                       disabled={busyIds.has(entry.id)}
                       onClick={() => void act(entry.id, "install")}
                     >
@@ -1332,20 +1332,20 @@ export function PluginMarketPanel({
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={pkg.name}>
                     {pkg.name}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">v{pkg.version}</span>
+                  <span className="shrink-0 font-mono text-2xs text-muted-foreground/70">v{pkg.version}</span>
                 </div>
-                <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{pkg.description}</p>
+                <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground">{pkg.description}</p>
                 <div className="mt-auto flex items-center gap-1 pt-1">
                   <span className="flex-1" />
                   {state === "unknown" ? (
                     <InstalledUnknownTag label={t("market.installedUnknown", "状态未知")} />
                   ) : builtin || required ? (
-                    <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-muted-foreground">
+                    <Badge variant="outline" className="px-1.5 py-0 text-2xs text-muted-foreground">
                       {t("market.requiredBadge", "系统内置")}
                     </Badge>
                   ) : state === "installed" ? (
                     <>
-                      <span className="text-[10px] text-muted-foreground">{t("market.installed", "已安装")}</span>
+                      <span className="text-2xs text-muted-foreground">{t("market.installed", "已安装")}</span>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -1361,7 +1361,7 @@ export function PluginMarketPanel({
                   ) : (
                     <Button
                       size="sm"
-                      className="h-6 px-2 text-[10px]"
+                      className="h-6 px-2 text-2xs"
                       disabled={busyIds.has(pkg.plugin_id)}
                       onClick={() => void act(pkg.plugin_id, "install")}
                     >
@@ -1450,10 +1450,10 @@ export function PluginMarketPanel({
                       <div className="flex items-center gap-2">
                         <Package className="h-4 w-4 shrink-0 text-primary/70" />
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={entry.name}>{entry.name}</span>
-                        <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">{entry.category}</span>
+                        <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground">{entry.category}</span>
                       </div>
-                      <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground" title={entry.description}>{entry.description || "-"}</p>
-                      <div className="mt-auto flex items-center gap-1 pt-1 text-[10px] text-muted-foreground/70">
+                      <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground" title={entry.description}>{entry.description || "-"}</p>
+                      <div className="mt-auto flex items-center gap-1 pt-1 text-2xs text-muted-foreground/70">
                         {/* 评审 P1-11 修复：悬浮提示直出中文改 t()。 */}
                         {entry.stars != null && (
                           <span className="inline-flex items-center gap-0.5" title={t("market.githubStars", "GitHub Star 数")}>
@@ -1472,7 +1472,7 @@ export function PluginMarketPanel({
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-6 px-1.5 text-[10px] text-muted-foreground"
+                          className="h-6 px-1.5 text-2xs text-muted-foreground"
                           aria-label={t("market.detail", "详情")}
                           title={t("market.detail", "详情")}
                           onClick={() => setExtDetailEntry(entry)}
@@ -1508,7 +1508,7 @@ export function PluginMarketPanel({
                                       name: pkgDirOf(overrideEntry.replaced_by),
                                     });
                             return (
-                              <span className="max-w-32 truncate text-[10px] text-amber-600/90" title={hint}>
+                              <span className="max-w-32 truncate text-2xs text-amber-600/90" title={hint}>
                                 {badge}
                               </span>
                             );
@@ -1525,14 +1525,14 @@ export function PluginMarketPanel({
                                   buildGuiAdaptDraft(t, { title: entry.display, packageName: packageKeyOf(source) }),
                                 );
                               return (
-                                <span className="flex items-center gap-1 text-[9px] text-muted-foreground/80">
+                                <span className="flex items-center gap-1 text-2xs text-muted-foreground/80">
                                   <span>{t("market.extGuiLabel", "界面")}</span>
                                   {entry.adapters.length > 0 ? (
                                     <>
                                       <span className="max-w-[160px] truncate underline decoration-dotted" title={entry.adapters.map((a) => a.plugin_id).join(t("common.listSeparator", "、"))}>
                                         {entry.adapters.map((a) => a.plugin_id).join(t("common.listSeparator", "、"))}
                                       </span>
-                                      <Button variant="outline" size="sm" className="h-4 px-1.5 text-[9px]" onClick={launch}>
+                                      <Button variant="outline" size="sm" className="h-4 px-1.5 text-2xs" onClick={launch}>
                                         {t("market.addAdaptAction", "新增适配")}
                                       </Button>
                                     </>
@@ -1557,7 +1557,7 @@ export function PluginMarketPanel({
                                       </button>
                                     </span>
                                   ) : (
-                                    <Button variant="outline" size="sm" className="h-4 px-1.5 text-[9px]" onClick={launch}>
+                                    <Button variant="outline" size="sm" className="h-4 px-1.5 text-2xs" onClick={launch}>
                                       {t("market.adaptAction", "适配")}
                                     </Button>
                                   )}
@@ -1619,7 +1619,7 @@ export function PluginMarketPanel({
                         ) : state === "missing" && (
                           <Button
                             size="sm"
-                            className="h-6 px-2 text-[10px]"
+                            className="h-6 px-2 text-2xs"
                             disabled={busyIds.has(source)}
                             onClick={() =>
                               void (async () => {
@@ -1716,12 +1716,12 @@ export function PluginMarketPanel({
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={pkg.name}>
                       {pkg.name}
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">v{pkg.version}</span>
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground/70">v{pkg.version}</span>
                   </div>
-                  <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground" title={pkg.description}>
+                  <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground" title={pkg.description}>
                     {pkg.description || "-"}
                   </p>
-                  <div className="mt-auto flex items-center gap-1 pt-1 text-[10px] text-muted-foreground/70">
+                  <div className="mt-auto flex items-center gap-1 pt-1 text-2xs text-muted-foreground/70">
                     {pkg.publisher && <span>@{pkg.publisher}</span>}
                     {pkg.date && <span>{pkg.date}</span>}
                     <span className="flex-1" />
@@ -1762,7 +1762,7 @@ export function PluginMarketPanel({
                     ) : (
                       <Button
                         size="sm"
-                        className="h-6 px-2 text-[10px]"
+                        className="h-6 px-2 text-2xs"
                         disabled={busyIds.has(pkg.name)}
                         onClick={() =>
                           void (async () => {
@@ -1842,10 +1842,10 @@ export function PluginMarketPanel({
                       </span>
                     )}
                   </div>
-                  <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground" title={skill.description}>
+                  <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground" title={skill.description}>
                     {skill.description}
                   </p>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground/80">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground/80">
                     <span className="font-mono">{skill.slug}</span>
                     {skill.version && <span>v{skill.version}</span>}
                     {skill.score != null && (
@@ -1863,7 +1863,7 @@ export function PluginMarketPanel({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-1.5 text-[10px] text-muted-foreground"
+                      className="h-6 px-1.5 text-2xs text-muted-foreground"
                       onClick={() => void openSkillDetail(skill.slug)}
                       aria-label={t("market.detail", "详情")}
                       title={t("market.detail", "详情")}
@@ -1874,7 +1874,7 @@ export function PluginMarketPanel({
                       <InstalledUnknownTag label={t("market.installedUnknown", "状态未知")} />
                     ) : state === "installed" ? (
                       <>
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-2xs text-muted-foreground">
                           {t("market.installed")}
                           {installedVersion ? ` v${installedVersion}` : ""}
                         </span>
@@ -1893,7 +1893,7 @@ export function PluginMarketPanel({
                     ) : (
                       <Button
                         size="sm"
-                        className="h-6 px-2 text-[10px]"
+                        className="h-6 px-2 text-2xs"
                         disabled={busyIds.has(skill.slug)}
                         onClick={() => void installSkill(skill)}
                       >
@@ -1935,7 +1935,7 @@ export function PluginMarketPanel({
               </DialogHeader>
               <div className="space-y-3 text-sm">
                 <p className="leading-relaxed text-muted-foreground">{extDetailEntry.description || "-"}</p>
-                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <div className="flex flex-wrap gap-1.5 text-2xs">
                   {extDetailEntry.kind_label && (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{extDetailEntry.kind_label}</span>
                   )}
@@ -1998,7 +1998,7 @@ export function PluginMarketPanel({
               </DialogHeader>
               <div className="space-y-3 text-sm">
                 <p className="leading-relaxed text-muted-foreground">{skillDetail.description || "-"}</p>
-                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <div className="flex flex-wrap gap-1.5 text-2xs">
                   {skillDetail.category && (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{skillDetail.category}</span>
                   )}
@@ -2057,7 +2057,7 @@ export function PluginMarketPanel({
           <p className="-mt-1 text-xs text-muted-foreground">{bundleOpen?.description}</p>
           {/* 五修④：含技能项时的安全说明行（与单品安装披露口径对齐）。 */}
           {bundleOpen?.items.some((i) => i.ref.startsWith("skillhub:")) && (
-            <p className="text-[10px] text-muted-foreground/80">
+            <p className="text-2xs text-muted-foreground/80">
               {t("equip.skillSafetyNote", "技能项将安装到本地技能目录，安装时会校验完整性与路径安全")}
             </p>
           )}
@@ -2065,7 +2065,7 @@ export function PluginMarketPanel({
           {installedUnknown && renderInstalledNotice("dialog")}
           {/* 别的套装发起的那一轮还在途：这一批等它落定才能装。 */}
           {bundleRunning && !runShown && (
-            <p className="text-[10px] text-muted-foreground" data-bundle-busy-another="">
+            <p className="text-2xs text-muted-foreground" data-bundle-busy-another="">
               {t("market.bundleBusyAnother", "还有别的安装正在进行，完成后才能安装这一批")}
             </p>
           )}
@@ -2091,7 +2091,7 @@ export function PluginMarketPanel({
                 >
                   <input
                     type="checkbox"
-                    className="h-3.5 w-3.5 accent-[var(--primary)]"
+                    className="h-3.5 w-3.5 accent-primary"
                     // 已装态不明的行不显示成勾着的（修前必备项恒显示为勾）。
                     checked={(item.required || checked) && !info.unknown}
                     disabled={
@@ -2110,11 +2110,11 @@ export function PluginMarketPanel({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-xs text-foreground">{info.title}</span>
-                      <span className="shrink-0 font-mono text-[9px] text-amber-500">
+                      <span className="shrink-0 font-mono text-2xs text-amber-500">
                         {"★".repeat(Math.max(1, Math.min(5, info.stars)))}
                       </span>
                     </span>
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       {info.kindName}
                       {item.required ? ` · ${t("market.bundleRequired", "必备")}` : ""}
                       {info.installed ? ` · ${t("market.installed", "已安装")}` : ""}
@@ -2124,13 +2124,13 @@ export function PluginMarketPanel({
                       {runState === "skipped" ? ` · ${t("market.bundleSkipped", "未安装")}` : ""}
                     </span>
                     {runState === "confirm" && (
-                      <span className="mt-0.5 block text-[10px] text-amber-600">
+                      <span className="mt-0.5 block text-2xs text-amber-600">
                         {t("market.bundleConfirm", "需确认")}
                       </span>
                     )}
                     {/* 五修③：失败原因可见（行内展开，前 200 字符）。 */}
                     {runState === "fail" && st?.error && (
-                      <span className="mt-0.5 block max-h-16 overflow-y-auto break-all font-mono text-[9px] text-destructive/80">
+                      <span className="mt-0.5 block max-h-16 overflow-y-auto break-all font-mono text-2xs text-destructive/80">
                         {st.error.slice(0, 200)}
                       </span>
                     )}
@@ -2183,7 +2183,7 @@ export function PluginMarketPanel({
                     runShown && statuses.some((s) => s.state === "pending") ? (
                       /* 五修①：真取消——剩余项不再发起，进行中单项任其完成。只在
                           还有没轮到的行时才出现（关掉再打开时剩余项已经取消过了）。 */
-                      <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => bundleRunner.cancel()}>
+                      <Button size="sm" variant="outline" className="h-7 px-2 text-2xs" onClick={() => bundleRunner.cancel()}>
                         {t("equip.cancelRemaining", "取消剩余项")}
                       </Button>
                     ) : null
@@ -2191,7 +2191,7 @@ export function PluginMarketPanel({
                     <>
                       {/* 五修②：重试保历史（成功 ✓ 保留，仅失败项重置）。 */}
                       {failed.length > 0 && (
-                        <Button size="sm" className="h-6 px-2 text-[10px]" onClick={() => bundleRunner.retryFailed()}>
+                        <Button size="sm" className="h-6 px-2 text-2xs" onClick={() => bundleRunner.retryFailed()}>
                           {t("market.bundleRetryFailed", "重试失败项")}
                         </Button>
                       )}

@@ -70,14 +70,14 @@ export function ModeCards({
               )}
               <span className="text-xs font-medium">{t(mode.labelKey)}</span>
               {mode.recommended && (
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                   {t("config.permCard.recommended")}
                 </span>
               )}
               {isActive && <Check className="ml-auto h-3.5 w-3.5 text-primary" />}
             </div>
             {mode.descKey && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground">
                 {t(mode.descKey)}
               </p>
             )}

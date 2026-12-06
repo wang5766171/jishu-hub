@@ -307,7 +307,7 @@ const ThinkingBlock = memo(function ThinkingBlock({ block }: { block: ContentBlo
         {t("sessions.showThinking")}
       </summary>
       {open && (
-        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">
+        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-2xs">
           {block.thinking}
         </pre>
       )}
@@ -445,7 +445,7 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
         <div className="relative">
           <span
             data-no-search=""
-            className="pointer-events-none absolute -top-0.5 right-1 z-10 rounded bg-background/70 px-1 text-[9px] leading-4 text-muted-foreground/50"
+            className="pointer-events-none absolute -top-0.5 right-1 z-10 rounded bg-background/70 px-1 text-2xs leading-4 text-muted-foreground/50"
             title={t("sessions.renderedByPlugin", { name: label, id: source.pluginId })}
           >
             ⚙ {label}
@@ -506,7 +506,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       onClick={handleCopy}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-2xs text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
       title={t("sessions.copy")}
     >
       {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -821,7 +821,7 @@ function AssistantBubbleImpl({
   return (
     <div className="w-full">
       <div className="max-w-full min-w-0 flex flex-col">
-        <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+        <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.assistant")}</span>
         </div>
         {/* v0.9.5 需求4 P2：三段式——已工作折叠 + 正文 + 文件改动概览。 */}
@@ -904,12 +904,12 @@ function UserBubbleImpl({
   return (
     <div className="w-full flex justify-end">
       <div className="max-w-[88%] min-w-0 flex flex-col items-end">
-        <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+        <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
           {onDismissUnsent && (
             // v0.9.8 需求2：pending 未落盘并入的「未送达」标识——客观描述
             // 功能状态，不交代过程。
-            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] font-medium text-amber-600 dark:text-amber-400">
+            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-2xs font-medium text-amber-600 dark:text-amber-400">
               {t("sessions.unsentBadge", "未送达")}
             </span>
           )}
@@ -1056,7 +1056,7 @@ function UserBubbleImpl({
               e.stopPropagation();
               onDismissUnsent(msg);
             }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-destructive hover:bg-hover transition-colors"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-2xs text-muted-foreground hover:text-destructive hover:bg-hover transition-colors"
               title={t("sessions.unsentDismiss", "删除这条未送达消息")}
             >
               <Trash2 className="h-3 w-3" />
@@ -1076,7 +1076,7 @@ function UserBubbleImpl({
                 setDraftToolIds(hasKnownToolToken(displayText || copyText, toolNames) ? [] : toolIds);
                 setEditing(true);
               }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-2xs text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
               title={t("sessions.editLastMessage", "编辑并重发")}
             >
               <Pencil className="h-3 w-3" />
@@ -1617,7 +1617,7 @@ export const MessageView = memo(function MessageView({
             <div
               key={`gap-${item.before}`}
               data-search-gap={item.count}
-              className="flex items-center gap-3 px-2 text-[11px] text-muted-foreground"
+              className="flex items-center gap-3 px-2 text-2xs text-muted-foreground"
             >
               <span className="h-px flex-1 bg-border/60" />
               {t(GAP_LABEL_KEYS[item.position], { count: item.count })}

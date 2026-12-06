@@ -140,7 +140,7 @@ export function ModelThinkingDefaultSelect({
   const storedUnsupported = value !== undefined && !supported.includes(value);
   return (
     <label
-      className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground"
+      className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground"
       data-model-thinking-default={modelId}
     >
       {t("config.modelDefaultThinking")}
@@ -148,7 +148,7 @@ export function ModelThinkingDefaultSelect({
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value || null)}
         aria-label={t("config.modelDefaultThinkingAria", { model: modelId })}
-        className="h-5 rounded border border-l2 bg-background px-1 text-[10px] text-foreground"
+        className="h-5 rounded border border-l2 bg-background px-1 text-2xs text-foreground"
       >
         <option value="">{t("sessions.thinkingLevel.unset")}</option>
         {supported.map((lvl) => (

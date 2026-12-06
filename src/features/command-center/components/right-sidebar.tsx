@@ -413,7 +413,7 @@ export function BoardHub() {
       )}
       {open && (
         <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur">
-          <div className="mb-1 text-[9px] font-medium text-muted-foreground">
+          <div className="mb-1 text-2xs font-medium text-muted-foreground">
             {t("sessionPanels.hub.title", "能力中心")}
           </div>
           {/* 右侧栏现在被别的面板占着（或收起着）：有待处理的事时第一张卡回到它 */}
@@ -434,15 +434,15 @@ export function BoardHub() {
               )}
             >
               <Bell className="h-3.5 w-3.5 shrink-0" />
-              <span className="flex-1 text-[11px] font-medium">{attentionTitle}</span>
-              <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold tabular-nums text-primary">
+              <span className="flex-1 text-2xs font-medium">{attentionTitle}</span>
+              <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary">
                 {attentionCount}
               </span>
             </button>
           )}
           {boardPlugins.length > 0 && (
             <>
-              <div className="mb-1 mt-1.5 text-[9px] text-muted-foreground/70">
+              <div className="mb-1 mt-1.5 text-2xs text-muted-foreground/70">
                 {t("sessionPanels.hub.groupPanels", "面板 · 点击调度")}
               </div>
               <div className="grid grid-cols-4 gap-1.5" data-board-hub-list="">
@@ -468,7 +468,7 @@ export function BoardHub() {
                       )}
                     >
                       <Icon className="h-3.5 w-3.5" />
-                      <span className="whitespace-nowrap text-[9px] font-medium leading-tight">
+                      <span className="whitespace-nowrap text-2xs font-medium leading-tight">
                         {title.length > 4 ? title.slice(0, 4) : title}
                       </span>
                     </button>

@@ -215,7 +215,7 @@ export function MemoryInstructionPage() {
                       {history.map((version, index) => (
                         <li key={`${version.saved_at}:${index}`} className="flex items-start gap-2" data-memory-history={index}>
                           <div className="min-w-0 flex-1">
-                            <div className="text-[11px] text-muted-foreground">
+                            <div className="text-2xs text-muted-foreground">
                               {formatDateTime(version.saved_at)}
                               <span aria-hidden="true"> · </span>
                               {t("memory.charsCount", { count: version.chars })}
@@ -236,7 +236,7 @@ export function MemoryInstructionPage() {
                     </ul>
                   )}
                   {history.length > 0 && dirty ? (
-                    <p className="mt-2 text-[11px] text-muted-foreground">{t("memory.rollbackBlocked")}</p>
+                    <p className="mt-2 text-2xs text-muted-foreground">{t("memory.rollbackBlocked")}</p>
                   ) : null}
                 </div>
               </CollapsibleContent>
@@ -319,7 +319,7 @@ export function MemoryInstructionPage() {
             : t("memory.instructionInfoOff", { chars })}
         </span>
         <div className="flex items-center gap-2">
-          <span className="text-[11px]">{t("memory.saveShortcutHint")}</span>
+          <span className="text-2xs">{t("memory.saveShortcutHint")}</span>
           <Button variant="outline" size="sm" onClick={() => void handleCopy()} disabled={loading}>
             {t("memory.copy")}
           </Button>

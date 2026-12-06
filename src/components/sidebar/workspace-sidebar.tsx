@@ -86,7 +86,7 @@ export function SidebarTitleRow({
       </span>
       {badge && (
         <span
-          className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground"
+          className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-2xs leading-none text-muted-foreground"
           title={badgeTitle}
         >
           {badge}
@@ -193,7 +193,7 @@ export function SidebarEntryButton({
       {count > 0 && (
         <span
           data-attention-count={count}
-          className="shrink-0 rounded-full bg-destructive px-1.5 text-[10px] font-medium leading-4 text-white tabular-nums"
+          className="shrink-0 rounded-full bg-destructive px-1.5 text-2xs font-medium leading-4 text-white tabular-nums"
         >
           {count > 99 ? "99+" : count}
         </span>
@@ -266,7 +266,7 @@ export function SidebarGroupHeader({
       aria-expanded={open}
       onClick={onToggle}
       className={cn(
-        "flex h-8 w-full items-center gap-2 bg-[var(--color-layer-1)] px-3 text-[11px] font-medium text-muted-foreground",
+        "flex h-8 w-full items-center gap-2 bg-[var(--color-layer-1)] px-3 text-2xs font-medium text-muted-foreground",
         topLine ? "border-y border-l1" : "border-b border-l1",
       )}
     >
@@ -351,7 +351,7 @@ export function SidebarListRow({
         <div className="mt-1.5 pl-6 w-full text-left">
           <p
             className={cn(
-              "text-[10px] text-muted-foreground/70 leading-tight break-all",
+              "text-2xs text-muted-foreground/70 leading-tight break-all",
               secondLineLines === 2 ? "line-clamp-2" : "truncate",
             )}
           >

@@ -208,7 +208,7 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
                 onChange={(e) => setThreshold(Number(e.target.value))}
                 className="w-full accent-primary disabled:opacity-50"
               />
-              <div className="flex justify-between text-[11px] text-muted-foreground">
+              <div className="flex justify-between text-2xs text-muted-foreground">
                 <span>10%</span>
                 <span>70%</span>
               </div>
@@ -217,7 +217,7 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
             <div className="rounded-md border border-l2 p-3">
               <div className="text-xs text-muted-foreground">{t("memory.compactionThreshold")}</div>
               <div className="text-lg font-medium">{AUTO_COMPACTION_PERCENT}%</div>
-              <p className="text-[11px] text-muted-foreground">{t("memory.compactionThresholdHint")}</p>
+              <p className="text-2xs text-muted-foreground">{t("memory.compactionThresholdHint")}</p>
             </div>
           </div>
         </div>
@@ -243,7 +243,7 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
             />
             <span className="text-xs text-muted-foreground">{t("memory.tokenUnit")}</span>
           </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">{t("memory.pinnedBudgetHint")}</p>
+          <p className="mt-1 text-2xs text-muted-foreground">{t("memory.pinnedBudgetHint")}</p>
         </div>
 
         <Collapsible

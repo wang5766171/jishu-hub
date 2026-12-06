@@ -189,7 +189,7 @@ export function HybridInstallConfirmation() {
                   </div>
                 ) : null}
                 {(p.assets ?? []).length > 0 ? (
-                  <div className="rounded-md border border-l1 bg-muted/30 px-2 py-1.5 font-mono text-[10px] leading-relaxed">
+                  <div className="rounded-md border border-l1 bg-muted/30 px-2 py-1.5 font-mono text-2xs leading-relaxed">
                     {(p.assets ?? []).map((a) => (
                       <div key={a.name} className="flex justify-between gap-2">
                         <span className="break-all text-foreground/70">{a.name}</span>
@@ -200,9 +200,9 @@ export function HybridInstallConfirmation() {
                     ))}
                   </div>
                 ) : null}
-                <div className="font-mono text-[10px] break-all text-muted-foreground/60">{p.dir}</div>
+                <div className="font-mono text-2xs break-all text-muted-foreground/60">{p.dir}</div>
               </div>
-              <div className="mt-3 rounded-md border border-l1 bg-muted/30 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              <div className="mt-3 rounded-md border border-l1 bg-muted/30 px-3 py-2 text-2xs leading-relaxed text-muted-foreground">
                 {t("hybridConfirm.notice")}
               </div>
               <div className="mt-4 flex gap-2">

@@ -126,7 +126,7 @@ export function PluginPipelineWizard({
   };
 
   if (!open) return null;
-  const label = "mb-1 block text-[11px] font-medium text-muted-foreground";
+  const label = "mb-1 block text-2xs font-medium text-muted-foreground";
   const inputCls = "h-7 w-full rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
 
   const patch = (i: number, next: Partial<StageDraft>): void => {
@@ -150,7 +150,7 @@ export function PluginPipelineWizard({
       <UniModalHeader
         title={t("plugins.wiz.pipelineTitle", "流水线向导（阶段编排）")}
         subtitle={t("plugins.wiz.pipelineSubtitle", "编排多阶段工作流——阶段优先用内置模板（讨论/规划/执行/评审），自定义阶段写提示词与门禁")}
-        trailing={<span className="font-mono text-[10px] text-muted-foreground/70">{id}</span>}
+        trailing={<span className="font-mono text-2xs text-muted-foreground/70">{id}</span>}
         onClose={() => onOpenChange(false)}
       />
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
@@ -167,11 +167,11 @@ export function PluginPipelineWizard({
 
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-muted-foreground">{t("plugins.wiz.stageListTitle", { count: stages.length, defaultValue: "" })}</span>
+              <span className="text-2xs font-medium text-muted-foreground">{t("plugins.wiz.stageListTitle", { count: stages.length, defaultValue: "" })}</span>
               <Button
                 variant="outline"
                 size="sm"
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-2xs"
                 onClick={() => {
                   setStages((prev) => [...prev, newStage()]);
                   setExpanded(stages.length);
@@ -185,7 +185,7 @@ export function PluginPipelineWizard({
               {stages.map((stage, i) => (
                 <div key={i} className="rounded-lg border border-l2">
                   <div className="flex items-center gap-2 px-3 py-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border text-[10px] text-muted-foreground">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border text-2xs text-muted-foreground">
                       {i + 1}
                     </span>
                     <button
@@ -196,7 +196,7 @@ export function PluginPipelineWizard({
                       <span className="text-xs font-medium">
                         {stage.name.trim() || (stage.template !== "custom" ? STAGE_TEMPLATES[stage.template].name : t("plugins.wiz.stageUnnamed", "（未命名）"))}
                       </span>
-                      <span className="ml-2 text-[10px] text-muted-foreground">
+                      <span className="ml-2 text-2xs text-muted-foreground">
                         {stage.template !== "custom" ? t("plugins.wiz.stageTemplate", { tpl: stage.template, defaultValue: "" }) : t("plugins.wiz.stageCustom", "自定义")}
                         {stage.gate ? t("plugins.wiz.stageGate", " · 需确认") : ""}
                       </span>
@@ -243,7 +243,7 @@ export function PluginPipelineWizard({
                         </div>
                       </div>
                       {stage.template !== "custom" && (
-                        <div className="text-[10px] leading-relaxed text-muted-foreground">
+                        <div className="text-2xs leading-relaxed text-muted-foreground">
                           {STAGE_TEMPLATES[stage.template].description}
                         </div>
                       )}
@@ -256,7 +256,7 @@ export function PluginPipelineWizard({
                           placeholder={stage.template === "custom" ? t("plugins.wiz.promptPlaceholderCustom", "该阶段的指令（必填）") : t("plugins.wiz.promptPlaceholderTemplate", "对模板提示词的补充（可选）")}
                         />
                       </div>
-                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <label className="flex cursor-pointer items-center gap-1.5 text-2xs text-muted-foreground">
                         <input
                           type="checkbox"
                           checked={stage.gate}
@@ -273,8 +273,8 @@ export function PluginPipelineWizard({
           </div>
 
           <div className="rounded-lg bg-muted/40 p-2.5">
-            <div className="mb-1 text-[10px] font-medium text-muted-foreground">{t("plugins.wiz.previewTitle", "生成预览（plugin.toml——流水线清单无需 source/render）")}</div>
-            <pre className="max-h-36 overflow-auto font-mono text-[10px] leading-relaxed text-foreground/80">{buildToml()}</pre>
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">{t("plugins.wiz.previewTitle", "生成预览（plugin.toml——流水线清单无需 source/render）")}</div>
+            <pre className="max-h-36 overflow-auto font-mono text-2xs leading-relaxed text-foreground/80">{buildToml()}</pre>
           </div>
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-l1 px-5 py-3">

@@ -216,7 +216,7 @@ export function JishuAgentSettingsBlock({
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-[11px] text-muted-foreground"
+              className="h-6 px-2 text-2xs text-muted-foreground"
               onClick={() => setCompaction(null)}
             >
               <RotateCcw className="mr-1 h-3 w-3" />
@@ -299,7 +299,7 @@ export function JishuAgentSettingsBlock({
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-[11px] text-muted-foreground"
+              className="h-6 px-2 text-2xs text-muted-foreground"
               onClick={() => setTools(null)}
             >
               <RotateCcw className="mr-1 h-3 w-3" />
@@ -347,14 +347,14 @@ export function JishuAgentSettingsBlock({
             aria-label={t("config.codemode", "代码模式（实验）")}
           />
           <span className="font-medium">{t("config.codemode", "代码模式（实验）")}</span>
-          <span className="text-[10px] text-muted-foreground/80">
+          <span className="text-2xs text-muted-foreground/80">
             {t(
               "config.codemodeHint",
               "模型可在沙箱内写脚本并行编排工具（quickjs 隔离，无网络与文件系统访问）；对全体新会话生效",
             )}
           </span>
         </div>
-        <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+        <p className="text-2xs leading-relaxed text-muted-foreground/70">
           {toolPreset === "readonly"
             ? t("config.toolPresetReadonlyHint")
             : toolPreset === "all"
@@ -374,7 +374,7 @@ export function JishuAgentSettingsBlock({
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-[11px] text-muted-foreground"
+              className="h-6 px-2 text-2xs text-muted-foreground"
               onClick={() => setRetry(null)}
             >
               <RotateCcw className="mr-1 h-3 w-3" />
@@ -431,7 +431,7 @@ export function JishuAgentSettingsBlock({
             />
           </div>
         </div>
-        <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+        <p className="text-2xs leading-relaxed text-muted-foreground/70">
           {t("config.retryDefaultHint")}
         </p>
       </div>

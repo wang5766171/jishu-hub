@@ -252,7 +252,7 @@ export function MemoryManager({
             onCleanup={(entry) => void handleCleanup(entry)}
             onCreate={startCreate}
           />
-          <p className="mt-2 text-[11px] text-muted-foreground" data-testid="memory-count">
+          <p className="mt-2 text-2xs text-muted-foreground" data-testid="memory-count">
             {staleCount > 0
               ? t("memory.countLineWithStale", { count: entries.length - staleCount, stale: staleCount })
               : t("memory.countLine", { count: entries.length })}

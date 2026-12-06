@@ -107,7 +107,7 @@ export function ModelCombobox({
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate font-mono">{o.value}</span>
                   {o.label && o.label !== o.value && (
-                    <span className="truncate text-[10px] text-muted-foreground">
+                    <span className="truncate text-2xs text-muted-foreground">
                       {o.label}
                     </span>
                   )}

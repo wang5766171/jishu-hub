@@ -110,7 +110,7 @@ export function NativeMcpSection() {
       <div className="mb-2 flex items-center gap-2">
         <Server className="h-4 w-4 text-muted-foreground" />
         <span className="text-sm font-medium">{tr("nativeMcp.title", "原生 MCP 服务")}</span>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-2xs text-muted-foreground">
           {tr("nativeMcp.subtitle", "jishu 直连的 MCP server（智能体原生支持）；与下方聚合插件互补")}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
@@ -147,17 +147,17 @@ export function NativeMcpSection() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-xs font-medium">{e.name}</span>
-                    <span className="rounded bg-muted px-1 py-0.5 text-[9px] font-mono uppercase text-muted-foreground">
+                    <span className="rounded bg-muted px-1 py-0.5 text-2xs font-mono uppercase text-muted-foreground">
                       {e.transport}
                     </span>
-                    <span className={`text-[10px] font-medium ${st.cls}`}>{tr(st.key, st.fallback)}</span>
+                    <span className={`text-2xs font-medium ${st.cls}`}>{tr(st.key, st.fallback)}</span>
                     {e.needs_oauth && (
-                      <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                      <span className="text-2xs text-amber-600 dark:text-amber-400">
                         {tr("nativeMcp.oauthHint", "OAuth：终端执行 jishu mcp login ")}{e.name}
                       </span>
                     )}
                   </div>
-                  <p className="truncate text-[10px] text-muted-foreground" title={e.endpoint}>
+                  <p className="truncate text-2xs text-muted-foreground" title={e.endpoint}>
                     {e.description || e.endpoint}
                   </p>
                 </div>

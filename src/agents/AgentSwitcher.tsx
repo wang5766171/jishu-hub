@@ -87,12 +87,12 @@ export const AgentSwitcher = memo(function AgentSwitcher({
             <div className="flex items-center gap-2">
               <AgentLogo agentId={active.id} size={18} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{active.display_name}</span>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 {activeInstalled ? t("env.ready") : t("env.notInstalled")}
               </span>
             </div>
             {active.health.error && (
-              <div className="mt-1 line-clamp-2 pl-6 text-[11px] text-amber-500">
+              <div className="mt-1 line-clamp-2 pl-6 text-2xs text-amber-500">
                 {active.health.error}
               </div>
             )}

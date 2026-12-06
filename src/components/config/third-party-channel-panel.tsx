@@ -329,7 +329,7 @@ export function ThirdPartyChannelPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="truncate text-sm font-semibold">{title}</div>
         {isActive ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary">
             <Check className="h-3 w-3" />
             {t("config.channelActive")}
           </span>
@@ -408,23 +408,23 @@ export function ThirdPartyChannelPanel({
             </Button>
           </div>
           {keyMissing ? (
-            <p className="text-[10px] text-red-500">{t("config.keyRequired")}</p>
+            <p className="text-2xs text-red-500">{t("config.keyRequired")}</p>
           ) : fields.savedApiKey && !apiKey.trim() ? (
-            <p className="text-[10px] text-muted-foreground/70">
+            <p className="text-2xs text-muted-foreground/70">
               {t("config.channelKeySaved")}
               {fields.savedApiKey.length > 8 ? `：••••${fields.savedApiKey.slice(-4)}` : ""}
             </p>
           ) : !apiKey.trim() ? (
-            <p className="text-[10px] text-muted-foreground/60">{t("config.probeNoKey")}</p>
+            <p className="text-2xs text-muted-foreground/60">{t("config.probeNoKey")}</p>
           ) : null}
           {unsupported && (
-            <p className="text-[10px] text-muted-foreground/60">{t("config.probeUnsupported")}</p>
+            <p className="text-2xs text-muted-foreground/60">{t("config.probeUnsupported")}</p>
           )}
         </div>
       </div>
 
       {dirty && (
-        <p className="text-right text-[10px] text-muted-foreground/70">
+        <p className="text-right text-2xs text-muted-foreground/70">
           {t("config.channelDirtyHint")}
         </p>
       )}
@@ -432,7 +432,7 @@ export function ThirdPartyChannelPanel({
       {/* 模型列表（与 jishu ProviderDetailPanel 同构） */}
       <div className="space-y-1.5 border-t border-l1 pt-3">
         <div className="flex items-center justify-between">
-          <Label className="text-[10px] text-muted-foreground/80">
+          <Label className="text-2xs text-muted-foreground/80">
             {t("config.models")} ({rows.length})
           </Label>
           <div className="flex items-center gap-1.5">
@@ -471,7 +471,7 @@ export function ThirdPartyChannelPanel({
         {renderInlineForm("add")}
 
         {rows.length === 0 && !inlineAddOpen ? (
-          <p className="px-1 text-[10px] text-muted-foreground/70">
+          <p className="px-1 text-2xs text-muted-foreground/70">
             {keyReady
               ? probing
                 ? t("common.loading")
@@ -497,7 +497,7 @@ export function ThirdPartyChannelPanel({
                     <div className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">{m.id}</span>
                       {m.contextWindow ? (
-                        <span className="text-[10px] text-muted-foreground/70">
+                        <span className="text-2xs text-muted-foreground/70">
                           {m.contextWindow >= 1000
                             ? `${Math.round(m.contextWindow / 1000)}K ctx`
                             : `${m.contextWindow} ctx`}
@@ -561,7 +561,7 @@ export function ThirdPartyChannelPanel({
                     {testResults[m.id] && (
                       <div
                         className={cn(
-                          "break-all rounded px-2 py-1 font-mono text-[10px]",
+                          "break-all rounded px-2 py-1 font-mono text-2xs",
                           testResults[m.id].ok
                             ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                             : "bg-red-500/10 text-red-400",

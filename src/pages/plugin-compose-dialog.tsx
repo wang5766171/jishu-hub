@@ -205,7 +205,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
     setStep("detail");
   };
 
-  const label = "mb-1 block text-[11px] font-medium text-muted-foreground";
+  const label = "mb-1 block text-2xs font-medium text-muted-foreground";
   const input = "h-7 w-full rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
 
   // 批次1 统一弹窗：外壳收敛 UniModal（z-80/遮罩/Esc），表单与创建链不变。
@@ -216,7 +216,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
       <UniModalHeader
         title="新建组合插件"
         subtitle="选内容源与渲染组件，零代码生成插件（TOML 组合清单）"
-        trailing={<span className="font-mono text-[10px] text-muted-foreground/70">{id}</span>}
+        trailing={<span className="font-mono text-2xs text-muted-foreground/70">{id}</span>}
         onClose={() => onOpenChange(false)}
       />
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
@@ -237,7 +237,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                 ))}
               </div>
               <div className="rounded-lg border border-dashed border-border p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
                   <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
                   不确定？描述你想要的功能，我来推荐类型
                 </div>
@@ -253,7 +253,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                   const isComposed = rec.intent === "data-panel" || rec.intent === "notify" || rec.intent === "content-render" || rec.intent === "navigation";
                   return (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
-                      <div className="min-w-0 text-[11px]">
+                      <div className="min-w-0 text-2xs">
                         <span className="font-medium text-foreground">{intentLabel(rec.intent)}</span>
                         <span className="ml-1.5 text-muted-foreground">{rec.reason}</span>
                         {!isComposed && (
@@ -264,7 +264,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                         <button
                           type="button"
                           onClick={() => applyPreset(rec.intent)}
-                          className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                          className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground hover:bg-primary/90"
                         >
                           按此创建
                         </button>
@@ -277,7 +277,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
           ) : (
             <>
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-2 text-2xs text-muted-foreground">
               <button
                 type="button"
                 onClick={() => setStep("intent")}
@@ -307,7 +307,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                   <option key={st.value} value={st.value}>{st.label}</option>
                 ))}
               </select>
-              <div className="mt-0.5 text-[10px] text-muted-foreground/70">{SOURCE_TYPES.find((st) => st.value === sourceType)?.hint}</div>
+              <div className="mt-0.5 text-2xs text-muted-foreground/70">{SOURCE_TYPES.find((st) => st.value === sourceType)?.hint}</div>
             </div>
             {sourceType === "code-block" ? (
               <div>
@@ -369,23 +369,23 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
           <div>
             <div className="flex items-center justify-between">
               <span className={label}>配置项（可选）</span>
-              <Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px]" onClick={() => setConfigFields((p) => [...p, { key: "", label: "", type: "switch", def: "" }])}>
+              <Button variant="outline" size="sm" className="h-6 px-1.5 text-2xs" onClick={() => setConfigFields((p) => [...p, { key: "", label: "", type: "switch", def: "" }])}>
                 <Plus className="h-3 w-3" /> 添加
               </Button>
             </div>
             {configFields.map((field, i) => (
               <div key={i} className="mt-1 flex items-center gap-1.5">
-                <Input className="h-6 flex-1 text-[11px]" placeholder="键（camelCase）" value={field.key}
+                <Input className="h-6 flex-1 text-2xs" placeholder="键（camelCase）" value={field.key}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, key: e.target.value } : f)))} />
-                <Input className="h-6 flex-1 text-[11px]" placeholder="显示名" value={field.label}
+                <Input className="h-6 flex-1 text-2xs" placeholder="显示名" value={field.label}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, label: e.target.value } : f)))} />
-                <select className="h-6 rounded-md border border-l2 bg-transparent px-1 text-[11px]" value={field.type}
+                <select className="h-6 rounded-md border border-l2 bg-transparent px-1 text-2xs" value={field.type}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, type: e.target.value as FieldType } : f)))}>
                   <option value="switch">开关</option>
                   <option value="number">数字</option>
                   <option value="text">文本</option>
                 </select>
-                <Input className="h-6 w-20 text-[11px]" placeholder="默认" value={field.def}
+                <Input className="h-6 w-20 text-2xs" placeholder="默认" value={field.def}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, def: e.target.value } : f)))} />
                 <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setConfigFields((p) => p.filter((_, j) => j !== i))}>
                   <Trash2 className="h-3 w-3" />
@@ -394,8 +394,8 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
             ))}
           </div>
           <div className="rounded-lg bg-muted/40 p-2.5">
-            <div className="mb-1 text-[10px] font-medium text-muted-foreground">生成预览（plugin.toml）</div>
-            <pre className="max-h-36 overflow-auto font-mono text-[10px] leading-relaxed text-foreground/80">{buildToml()}</pre>
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">生成预览（plugin.toml）</div>
+            <pre className="max-h-36 overflow-auto font-mono text-2xs leading-relaxed text-foreground/80">{buildToml()}</pre>
           </div>
             </>
           )}

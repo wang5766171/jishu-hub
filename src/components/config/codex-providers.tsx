@@ -391,13 +391,13 @@ function CodexChannelModels({
   return (
     <div className="space-y-1.5 rounded-md border border-l1 bg-muted/20 p-4">
       <div className="flex items-center justify-between">
-        <Label className="text-[10px] text-muted-foreground/80">
+        <Label className="text-2xs text-muted-foreground/80">
           {t("config.models")} ({all.length})
         </Label>
         {headerExtra}
       </div>
       {all.length === 0 ? (
-        <p className="px-1 text-[10px] text-muted-foreground/70">{t("config.noModelsHint")}</p>
+        <p className="px-1 text-2xs text-muted-foreground/70">{t("config.noModelsHint")}</p>
       ) : (
         <ul className="space-y-1">
           {all.map((mid) => {
@@ -455,7 +455,7 @@ function CodexChannelModels({
               {t("config.addModel")}
             </Button>
           </div>
-          <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+          <p className="text-2xs leading-relaxed text-muted-foreground/70">
             {t("config.codexCustomModelHint")}
           </p>
         </>

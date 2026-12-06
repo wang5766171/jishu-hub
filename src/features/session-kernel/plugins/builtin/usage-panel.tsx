@@ -103,7 +103,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
           </div>
           {data.daily.length > 0 && (
             <div>
-              <div className="mb-1 text-[10px] font-medium text-muted-foreground">
+              <div className="mb-1 text-2xs font-medium text-muted-foreground">
                 {t("sessionPlugins.usage.last7days", "近 7 日 Token")}
               </div>
               <div className="flex h-16 items-end gap-1">
@@ -113,14 +113,14 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                       className="w-full rounded-sm bg-primary/50"
                       style={{ height: `${Math.max(3, ((d.input_tokens + d.output_tokens) / maxDaily) * 52)}px` }}
                     />
-                    <span className="text-[8px] text-muted-foreground/60">{d.day.slice(5)}</span>
+                    <span className="text-2xs text-muted-foreground/60">{d.day.slice(5)}</span>
                   </div>
                 ))}
               </div>
               {/* v0.9.3 需求7：按日成本曲线（记账值或套餐计价；悬停明细）。 */}
               {showCost && (
                 <div className="mt-2">
-                  <div className="mb-1 text-[10px] font-medium text-muted-foreground">
+                  <div className="mb-1 text-2xs font-medium text-muted-foreground">
                     {t("sessionPlugins.usage.last7daysCost", "近 7 日成本")}
                   </div>
                   <div className="flex h-12 items-end gap-1">
@@ -134,7 +134,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                           className="w-full rounded-sm bg-amber-500/60 dark:bg-amber-400/50"
                           style={{ height: `${Math.max(d.cost > 0 ? 3 : 1, (d.cost / maxDailyCost) * 36)}px` }}
                         />
-                        <span className="text-[8px] text-muted-foreground/60">{d.day.slice(5)}</span>
+                        <span className="text-2xs text-muted-foreground/60">{d.day.slice(5)}</span>
                       </div>
                     ))}
                   </div>
@@ -144,7 +144,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
           )}
           {data.top_sessions.length > 0 && (
             <div>
-              <div className="mb-1 text-[10px] font-medium text-muted-foreground">
+              <div className="mb-1 text-2xs font-medium text-muted-foreground">
                 {t("sessionPlugins.usage.topSessions", "用量排行")}
               </div>
               <div className="space-y-0.5">
@@ -158,7 +158,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                     : "bg-muted/60 text-muted-foreground/60";
                   return (
                     <div key={row.session_id} className="flex items-center gap-1.5 rounded px-1.5 py-1 hover:bg-hover">
-                      <span className={cn("shrink-0 rounded px-1 text-[9px] leading-4", kindCls)}>{kindLabel}</span>
+                      <span className={cn("shrink-0 rounded px-1 text-2xs leading-4", kindCls)}>{kindLabel}</span>
                       <span
                         className="min-w-0 flex-1 truncate text-foreground/80"
                         title={info ? `${info.title}（${row.session_id}）` : row.session_id}
@@ -188,7 +188,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border border-l2 px-2 py-1.5">
-      <div className="text-[10px] text-muted-foreground">{label}</div>
+      <div className="text-2xs text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{value}</div>
     </div>
   );

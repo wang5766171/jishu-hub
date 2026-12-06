@@ -63,7 +63,7 @@ export function ArtifactPreviewBody({ file, reloadKey, isUrl, loaded, loading, e
           <div className="text-xs text-muted-foreground">
             {t("sessionPlugins.artifacts.unsupported", "该文件暂不支持预览（可经「...」用系统默认应用打开）")}
           </div>
-          <div className="max-w-full truncate text-[10px] text-muted-foreground/60" title={error}>
+          <div className="max-w-full truncate text-2xs text-muted-foreground/60" title={error}>
             {error}
           </div>
         </div>
@@ -106,7 +106,7 @@ export function ArtifactPreviewBody({ file, reloadKey, isUrl, loaded, loading, e
         </div>
       )}
       {error && loaded ? (
-        <div className="shrink-0 border-t border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[10px] text-amber-600 dark:text-amber-400">
+        <div className="shrink-0 border-t border-amber-500/30 bg-amber-500/10 px-3 py-1 text-2xs text-amber-600 dark:text-amber-400">
           {error}
         </div>
       ) : null}

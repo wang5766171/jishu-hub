@@ -84,7 +84,7 @@ function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: b
         trailing={
           <span
             className={cn(
-              "text-[0.65em] shrink-0 tabular-nums",
+              "text-2xs shrink-0 tabular-nums",
               selected ? "text-accent-foreground/40" : "text-muted-foreground/40",
             )}
           >

@@ -122,7 +122,7 @@ export function ImportPanel({ path, preview, onCancel, onApply, onDone }: Import
                 <td className="px-3 py-2 align-top font-medium">
                   {row.file}
                   {row.conflict ? (
-                    <Badge variant="outline" className="ml-1.5 h-4 px-1.5 text-[10px]">{t("memory.conflict")}</Badge>
+                    <Badge variant="outline" className="ml-1.5 h-4 px-1.5 text-2xs">{t("memory.conflict")}</Badge>
                   ) : null}
                 </td>
                 <td className="max-w-[18rem] px-3 py-2 align-top text-muted-foreground">
@@ -184,7 +184,7 @@ export function ImportPanel({ path, preview, onCancel, onApply, onDone }: Import
           />
           <span>{t("memory.modeMerge")}</span>
         </label>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-2xs text-muted-foreground">
           {mode === "overwrite" ? t("memory.modeOverwriteHint") : t("memory.modeMergeHint")}
         </span>
       </fieldset>

@@ -334,7 +334,7 @@ export function MemoryEditor({ layer, entry, injectLog, onSaved, onDeleted }: Me
       </div>
 
       {!isNew && entry ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
           <span>{t(tierLabelKey(entry.meta?.tier))}</span>
           <span aria-hidden="true">·</span>
           <span>{t("memory.metaHits", { count: entry.meta?.hit_count ?? 0 })}</span>

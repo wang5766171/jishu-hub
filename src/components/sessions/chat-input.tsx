@@ -1788,7 +1788,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               }}
               className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-background/70 px-2.5 py-0.5 text-foreground/85 transition-fast hover:border-primary/60 hover:text-foreground"
             >
-              <span className="font-mono text-[9px] text-amber-500">{"★".repeat(Math.max(1, Math.min(5, item.stars)))}</span>
+              <span className="font-mono text-2xs text-amber-500">{"★".repeat(Math.max(1, Math.min(5, item.stars)))}</span>
               {item.title}
             </button>
           ))}
@@ -1821,22 +1821,22 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             >
               <div className="flex items-center gap-1.5">
                 <span className="font-medium text-foreground">{suggestPopover.title}</span>
-                <span className="font-mono text-[10px] text-amber-500">{"★".repeat(Math.max(1, Math.min(5, suggestPopover.stars)))}</span>
+                <span className="font-mono text-2xs text-amber-500">{"★".repeat(Math.max(1, Math.min(5, suggestPopover.stars)))}</span>
               </div>
               {suggestPopover.description && (
-                <p className="mt-1 line-clamp-3 text-[11px] leading-snug text-muted-foreground">
+                <p className="mt-1 line-clamp-3 text-2xs leading-snug text-muted-foreground">
                   {suggestPopover.description}
                 </p>
               )}
               {suggestError && (
-                <p role="alert" data-equip-suggest-error="" className="mt-1 break-all text-[11px] leading-snug text-destructive">
+                <p role="alert" data-equip-suggest-error="" className="mt-1 break-all text-2xs leading-snug text-destructive">
                   {suggestError}
                 </p>
               )}
               <div className="mt-2 flex justify-end gap-1.5">
                 <button
                   type="button"
-                  className="rounded-md border border-l2 px-2 py-1 text-[10px] hover:bg-hover"
+                  className="rounded-md border border-l2 px-2 py-1 text-2xs hover:bg-hover"
                   onClick={() => {
                     setSuggestError(null);
                     setSuggestPopover(null);
@@ -1847,7 +1847,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 <button
                   type="button"
                   disabled={suggestInstalling}
-                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[10px] font-medium text-primary-foreground disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground disabled:opacity-50"
                   onClick={() => void handleSuggestInstall(suggestPopover)}
                 >
                   {suggestInstalling ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
@@ -2055,7 +2055,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 <div className="absolute bottom-[calc(100%+0.45rem)] left-0 z-[80] w-44 rounded-xl border border-border bg-popover p-1.5 shadow-xl">
                   {/* v0.9.8 需求7：+ 菜单按「输入素材 / 能力挂载」两类归组
                       （信息架构分层，历史平铺混合菜单收敛为两级）。 */}
-                  <div className="px-2.5 pb-1 pt-0.5 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground/70">
+                  <div className="px-2.5 pb-1 pt-0.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground/70">
                     {t("sessions.menuGroupInput", "输入素材")}
                   </div>
                   <button
@@ -2122,11 +2122,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     hasSelectableTools && (
                     <div className="my-1 border-t border-l1 pt-1">
                       {readonlyMode && (
-                      <p className="px-2 pb-1 text-[10px] leading-snug text-muted-foreground/80">
+                      <p className="px-2 pb-1 text-2xs leading-snug text-muted-foreground/80">
                         {t("sessions.readonlyToolNote", "只读模式不加载插件动作类工具")}
                       </p>
                     )}
-                    <div className="px-2.5 pb-1 pt-0.5 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground/70">
+                    <div className="px-2.5 pb-1 pt-0.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground/70">
                         {t("sessions.menuGroupAbility", "能力挂载")}
                       </div>
                       {cliTools.length > 0 && cliTools.map((tool) => renderToolButton(tool, Blocks, "text-[var(--icon-config)]"))}
@@ -2194,7 +2194,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                           形态被设计过滤）时给一行占位说明——否则组内只剩
                           Skill 一项，用户无从得知为什么没有别的。 */}
                       {cliTools.length === 0 && mcpTools.length === 0 && extensionTools.length === 0 && (
-                        <div className="px-2.5 pb-1 pt-0.5 text-[0.7rem] leading-relaxed text-muted-foreground/60">
+                        <div className="px-2.5 pb-1 pt-0.5 text-2xs leading-relaxed text-muted-foreground/60">
                           {t("sessions.abilityEmptyHint", "暂无可挂载的插件工具，可在插件市场安装")}
                         </div>
                       )}
@@ -2248,7 +2248,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                               <span>{option.label}</span>
                             </div>
                             {option.description && (
-                              <div className="mt-0.5 text-[10px] leading-tight text-muted-foreground/70">
+                              <div className="mt-0.5 text-2xs leading-tight text-muted-foreground/70">
                                 {option.description}
                               </div>
                             )}

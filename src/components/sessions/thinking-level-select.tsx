@@ -91,7 +91,7 @@ export function ThinkingLevelSelect({
               {level === current && <Check className="h-3 w-3" />}
             </button>
           ))}
-          <p className="px-2 py-1 text-[10px] leading-snug text-muted-foreground/70">
+          <p className="px-2 py-1 text-2xs leading-snug text-muted-foreground/70">
             {t("sessions.thinkingLevel.clampHint")}
           </p>
         </div>

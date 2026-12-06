@@ -992,10 +992,10 @@ function ProviderDetailPanel({
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold">{displayName || name}</span>
           {displayName && displayName !== name && (
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">({name})</span>
+            <span className="shrink-0 font-mono text-2xs text-muted-foreground">({name})</span>
           )}
           {provider.authHeader && (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
               {t("config.authHeaderBadge")}
             </span>
           )}
@@ -1003,7 +1003,7 @@ function ProviderDetailPanel({
         {/* 补丁十四（用户裁决）：启用按钮/当前使用徽章移到右侧（原删除按钮位）；
             渠道级删除按钮移除——激活=当前使用，切换即换，删除无意义。 */}
         {isActive ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary">
             <Check className="h-3 w-3" />
             {t("config.channelActive")}
           </span>
@@ -1110,21 +1110,21 @@ function ProviderDetailPanel({
             aria-hidden
           />
           {keyMissing ? (
-            <p className="text-[10px] text-red-500">{t("config.keyRequired")}</p>
+            <p className="text-2xs text-red-500">{t("config.keyRequired")}</p>
           ) : savedKey && !apiKey.trim() ? (
-            <p className="text-[10px] text-muted-foreground/70">
+            <p className="text-2xs text-muted-foreground/70">
               {t("config.channelKeySaved")}
               {savedKey.length > 8 ? `：••••${savedKey.slice(-4)}` : ""}
             </p>
           ) : null}
           {probeState === "unsupported" && (
-            <p className="text-[10px] text-muted-foreground/60">{t("config.probeUnsupported")}</p>
+            <p className="text-2xs text-muted-foreground/60">{t("config.probeUnsupported")}</p>
           )}
           {probeState === "failed" && (
-            <p className="text-[10px] text-amber-500">{t("config.probeFailed")}</p>
+            <p className="text-2xs text-amber-500">{t("config.probeFailed")}</p>
           )}
           {!savedKey && !apiKey.trim() && probeState !== "unsupported" && (
-            <p className="text-[10px] text-muted-foreground/60">{t("config.probeNoKey")}</p>
+            <p className="text-2xs text-muted-foreground/60">{t("config.probeNoKey")}</p>
           )}
         </div>
       </div>
@@ -1132,14 +1132,14 @@ function ProviderDetailPanel({
       <div className="flex items-center justify-between rounded-md border px-3 py-2.5">
         <div className="space-y-0.5">
           <Label className="text-xs">{t("config.authHeader")}</Label>
-          <p className="text-[10px] text-muted-foreground">{t("config.authHeaderHint")}</p>
+          <p className="text-2xs text-muted-foreground">{t("config.authHeaderHint")}</p>
         </div>
         <Switch checked={authHeader} onCheckedChange={setAuthHeader} />
       </div>
 
       {/* 需求16 续三：保存统一在页面右上角页头（registerSave 上抛）。 */}
       {dirty && (
-        <p className="text-right text-[10px] text-muted-foreground/70">
+        <p className="text-right text-2xs text-muted-foreground/70">
           {t("config.channelDirtyHint")}
         </p>
       )}
@@ -1148,7 +1148,7 @@ function ProviderDetailPanel({
           探测出的未配置模型以弱化样式呈现（点击直接添加为该渠道模型并激活）。 */}
       <div className="space-y-1.5 border-t border-l1 pt-3">
         <div className="flex items-center justify-between">
-          <Label className="text-[10px] text-muted-foreground/80">
+          <Label className="text-2xs text-muted-foreground/80">
             {t("config.models")} ({mergedModels.length})
           </Label>
           <div className="flex items-center gap-1.5">
@@ -1184,14 +1184,14 @@ function ProviderDetailPanel({
         </div>
         {thinking.defaults !== null &&
           mergedModels.some((entry) => !entry.probeOnly && entry.model.reasoning) && (
-            <p className="px-1 text-[10px] leading-relaxed text-muted-foreground/70">
+            <p className="px-1 text-2xs leading-relaxed text-muted-foreground/70">
               {t("config.modelDefaultThinkingHint")}
             </p>
           )}
 
         {renderInlineForm("add")}
         {mergedModels.length === 0 && !inlineAddOpen ? (
-          <p className="px-1 text-[10px] text-muted-foreground/70">
+          <p className="px-1 text-2xs text-muted-foreground/70">
             {savedKeyInitial
               ? t("config.noModelsHint")
               : t("config.probeNoKey")}
@@ -1220,21 +1220,21 @@ function ProviderDetailPanel({
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-mono text-xs truncate">{m.id}</span>
                         {m.contextWindow && (
-                          <span className="text-[10px] text-muted-foreground/70">
+                          <span className="text-2xs text-muted-foreground/70">
                             {m.contextWindow >= 1000
                               ? `${Math.round(m.contextWindow / 1000)}K ctx`
                               : `${m.contextWindow} ctx`}
                           </span>
                         )}
                         {m.maxTokens && (
-                          <span className="text-[10px] text-muted-foreground/70">
+                          <span className="text-2xs text-muted-foreground/70">
                             {m.maxTokens >= 1000
                               ? `${Math.round(m.maxTokens / 1000)}K out`
                               : `${m.maxTokens} out`}
                           </span>
                         )}
                         {m.reasoning && (
-                          <span className="text-[10px] px-1 rounded bg-muted text-muted-foreground">
+                          <span className="text-2xs px-1 rounded bg-muted text-muted-foreground">
                             {t("config.reasoning")}
                           </span>
                         )}
@@ -1251,7 +1251,7 @@ function ProviderDetailPanel({
                         )}
                       </div>
                       {m.baseUrl && (
-                        <div className="text-[10px] text-muted-foreground/60 font-mono truncate">
+                        <div className="text-2xs text-muted-foreground/60 font-mono truncate">
                           {m.baseUrl}
                         </div>
                       )}
@@ -1355,7 +1355,7 @@ function ProviderDetailPanel({
                   {testResults[m.id] && (
                     <div
                       className={cn(
-                        "rounded px-2 py-1 text-[10px] font-mono break-all",
+                        "rounded px-2 py-1 text-2xs font-mono break-all",
                         testResults[m.id].ok
                           ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                           : "bg-red-500/10 text-red-400",
@@ -1374,7 +1374,7 @@ function ProviderDetailPanel({
           </ul>
         )}
         {thinking.loadError !== null && (
-          <p className="px-1 text-[10px] text-destructive" data-model-thinking-load-error>
+          <p className="px-1 text-2xs text-destructive" data-model-thinking-load-error>
             {t("config.modelDefaultThinkingLoadFailed", { reason: thinking.loadError })}{" "}
             <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={thinking.retry}>
               {t("common.retry")}
@@ -1382,7 +1382,7 @@ function ProviderDetailPanel({
           </p>
         )}
         {thinking.error !== null && (
-          <p className="px-1 text-[10px] text-destructive" data-model-thinking-error>
+          <p className="px-1 text-2xs text-destructive" data-model-thinking-error>
             {t("config.modelDefaultThinkingSaveFailedDetail", { reason: thinking.error })}
           </p>
         )}

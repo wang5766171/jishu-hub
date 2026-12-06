@@ -368,7 +368,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
           return (
             <div key={`interaction-${i}`} className="w-full">
               <div className="max-w-full min-w-0 flex flex-col">
-                <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+                <div className="flex items-center gap-2 mb-0.5 text-2xs">
                   <span className="font-medium text-muted-foreground">{t("sessions.assistant")}</span>
                 </div>
                 <div className="rounded-xl bg-[var(--message-assistant-bg)] text-[var(--message-assistant-fg)] px-3 py-2 overflow-hidden min-w-0 max-w-full">
@@ -396,7 +396,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
           <Fragment key={`asst-seg-${i}`}>
             <div className="w-full">
               <div className="max-w-full min-w-0 flex flex-col">
-                <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+                <div className="flex items-center gap-2 mb-0.5 text-2xs">
                   <span className="font-medium text-muted-foreground">{t("sessions.assistant")}</span>
                 </div>
                 {showThinking ? (
@@ -567,7 +567,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
   return (
     <div className="w-full flex justify-end" data-user-message="true">
       <div className="max-w-[88%] min-w-0 flex flex-col items-end">
-        <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+        <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
         </div>
         <div
@@ -595,7 +595,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
                 />
               )}
               {imageOnlyEdit && (
-                <p className="text-[10px] leading-tight opacity-70">
+                <p className="text-2xs leading-tight opacity-70">
                   {t("sessions.imageOnlyEditHint", "补充文字重发将不再携带原图片，需要图片请重新上传")}
                 </p>
               )}
@@ -657,7 +657,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
               setDraftToolIds(hasKnownToolToken(stripped, toolNames) ? [] : toolIds);
               setEditing(true);
             }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-2xs text-muted-foreground hover:text-foreground hover:bg-hover transition-colors"
             title={t("sessions.editLastMessage", "编辑并重发（清空此消息后的回复）")}
           >
             <Pencil className="h-3 w-3" />
@@ -677,7 +677,7 @@ function UserBubble({ text, guided }: { text: string; guided?: boolean }) {
   return (
     <div className="w-full flex justify-end" data-user-message="true">
       <div className="max-w-[88%] min-w-0 flex flex-col items-end">
-        <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+        <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
           {guided ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 dark:text-amber-500">

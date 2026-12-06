@@ -89,7 +89,7 @@ export function ChannelSidebar({
               </button>
             )}
             {channels.length === 0 && !directLabel ? (
-              <p className="px-2 py-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+              <p className="px-2 py-3 text-center text-2xs leading-relaxed text-muted-foreground/70">
                 {emptyHint ?? t("config.noProviders")}
               </p>
             ) : (
@@ -116,7 +116,8 @@ export function ChannelSidebar({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{channel.label}</span>
                       {channel.sub && (
-                        <span className="block truncate font-mono text-[10px] text-muted-foreground/70">
+                        /* 地址一行放不下会截成省略号：全文放 title 悬停可见 */
+                        <span className="block truncate font-mono text-2xs text-muted-foreground/70" title={channel.sub}>
                           {channel.sub}
                         </span>
                       )}

@@ -25,7 +25,7 @@ export function RuleQuickAdd({
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[10px] text-muted-foreground/80">
+      <span className="text-2xs text-muted-foreground/80">
         {t("config.rule.quickAdd")}
       </span>
       {QUICK_RULES.map((rule) => {
@@ -37,7 +37,7 @@ export function RuleQuickAdd({
             size="sm"
             variant={exists ? "ghost" : "outline"}
             disabled={exists}
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-2xs"
             onClick={() => onAdd(rule.pattern)}
             title={rule.pattern}
           >

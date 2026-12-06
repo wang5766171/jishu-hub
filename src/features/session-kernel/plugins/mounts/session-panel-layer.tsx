@@ -590,7 +590,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
               {Capsule ? <Capsule ctx={ctx} /> : (
                 <>
                   <FallbackIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate text-[11px] font-medium text-foreground/90">{panel.title}</span>
+                  <span className="truncate text-2xs font-medium text-foreground/90">{panel.title}</span>
                 </>
               )}
             </button>
@@ -636,13 +636,13 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             className="absolute right-0 top-10 w-60 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur"
             data-session-hub-list=""
           >
-            <div className="mb-1 text-[9px] font-medium text-muted-foreground">
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">
               {t("sessionPanels.hub.title", "能力中心")}
             </div>
             {/* 十九轮裁决（2026-11-15）：常驻挂件「点击定位」组删除（无需此
                 功能）——能力中心只展示有面板的插件；面板卡点击调度不变。
                 名称最多显示四个字，超出悬浮显示全称（title）。 */}
-            <div className="mb-1 text-[9px] text-muted-foreground/70">
+            <div className="mb-1 text-2xs text-muted-foreground/70">
               {t("sessionPanels.hub.groupPanels", "面板 · 点击调度")}
             </div>
             <div className="grid grid-cols-4 gap-1.5">
@@ -667,7 +667,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
                     )}
                   >
                     <Icon className="h-3.5 w-3.5" />
-                    <span className="text-[9px] font-medium leading-tight whitespace-nowrap">{entry.title.length > 4 ? entry.title.slice(0, 4) : entry.title}</span>
+                    <span className="text-2xs font-medium leading-tight whitespace-nowrap">{entry.title.length > 4 ? entry.title.slice(0, 4) : entry.title}</span>
                   </button>
                 );
               })}
@@ -675,12 +675,12 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             {/* 批次5：底部管理入口（管理面唯一开关口径的导航闭环；十九轮：跳转
                 目标修复——chat→manage 条件挂载时序下 tab 落默认页，见 app-nav）。 */}
             <div className="mt-2.5 flex items-center justify-between border-t border-l1 pt-2">
-              <span className="text-[9px] text-muted-foreground/60">
+              <span className="text-2xs text-muted-foreground/60">
                 {panels.length + sidebarEntries.length} {t("sessionPanels.hub.panelCount", "面板")}
               </span>
               <button
                 type="button"
-                className="text-[10px] text-primary/90 transition-colors hover:text-primary"
+                className="text-2xs text-primary/90 transition-colors hover:text-primary"
                 onClick={() => {
                   setHubOpen(false);
                   openManagePage("plugins");

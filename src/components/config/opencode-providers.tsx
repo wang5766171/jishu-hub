@@ -359,9 +359,9 @@ function CustomChannelPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold">{str(provider.name) || id}</span>
-          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">({id})</span>
+          <span className="shrink-0 font-mono text-2xs text-muted-foreground">({id})</span>
           {active && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary">
               <Check className="h-3 w-3" />
               {t("config.channelActive")}
             </span>
@@ -449,11 +449,11 @@ function CustomChannelPanel({
 
       {/* 模型列表（行内编辑 + 设为当前） */}
       <div className="space-y-1.5 border-t border-l1 pt-3">
-        <Label className="text-[10px] text-muted-foreground/80">
+        <Label className="text-2xs text-muted-foreground/80">
           {t("config.models")} ({modelEntries.length})
         </Label>
         {modelEntries.length === 0 ? (
-          <p className="px-1 text-[10px] text-muted-foreground/70">{t("config.noModelsHint")}</p>
+          <p className="px-1 text-2xs text-muted-foreground/70">{t("config.noModelsHint")}</p>
         ) : (
           <ul className="space-y-1">
             {modelEntries.map(([mid, m]) => {
@@ -472,7 +472,7 @@ function CustomChannelPanel({
                       value={str(asObj(m).name)}
                       onChange={(e) => setModelField(mid, { name: e.target.value })}
                       placeholder={mid}
-                      className="mt-0.5 w-full bg-transparent text-[11px] text-muted-foreground outline-none"
+                      className="mt-0.5 w-full bg-transparent text-2xs text-muted-foreground outline-none"
                     />
                   </div>
                   <Button
@@ -511,7 +511,7 @@ function CustomChannelPanel({
             {t("config.addModel")}
           </Button>
         </div>
-        <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+        <p className="text-2xs leading-relaxed text-muted-foreground/70">
           {t("config.customProvidersHint")}
         </p>
       </div>

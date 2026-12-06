@@ -126,7 +126,7 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
               >
                 <FileText className="h-3 w-3" />
                 {file.label}
-                <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                <Badge variant="outline" className="h-4 px-1.5 text-2xs">
                   {file.exists ? t("memory.instructionFileExists") : t("memory.instructionFileMissing")}
                 </Badge>
               </button>
@@ -258,7 +258,7 @@ function ProjectInstructionEditor({ agentId, projectPath, file, onSaved }: Proje
       </div>
       <div className="flex items-center gap-2">
         {dirty && !file.exists ? (
-          <span className="text-[11px] text-muted-foreground" data-testid="project-instruction-create-hint">{t("memory.saveCreatesHint")}</span>
+          <span className="text-2xs text-muted-foreground" data-testid="project-instruction-create-hint">{t("memory.saveCreatesHint")}</span>
         ) : null}
         {dirty ? (
           <Button

@@ -34,7 +34,7 @@ export function ImagePreview({ images, onLabelChange, onRemove }: ImagePreviewPr
           <input
             value={img.label}
             onChange={(e) => onLabelChange(img.id, e.target.value)}
-            className="w-full text-[10px] text-center mt-0.5 border rounded px-0.5 py-0"
+            className="w-full text-2xs text-center mt-0.5 border rounded px-0.5 py-0"
           />
         </div>
       ))}

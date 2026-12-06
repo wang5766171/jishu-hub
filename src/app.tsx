@@ -327,7 +327,7 @@ function TitleBar({
           易误操作；dev 下右上角常驻徽标 + 窗口标题后缀，生产构建零变化。 */}
       {import.meta.env.DEV && (
         <span
-          className="mr-2 flex h-5 shrink-0 items-center self-center rounded bg-amber-500 px-1.5 text-[10px] font-bold tracking-widest text-black shadow-sm"
+          className="mr-2 flex h-5 shrink-0 items-center self-center rounded bg-amber-500 px-1.5 text-2xs font-bold tracking-widest text-black shadow-sm"
           style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
           title="DEV 开发模式窗口"
         >
@@ -361,10 +361,10 @@ function TitleBar({
               >
                 <img src={logo} alt="" className="h-6 w-6 rounded" />
                 <span className="text-sm font-semibold">Jishu Hub</span>
-                {version && <span className="text-[0.7em] text-muted-foreground font-mono">v{version}</span>}
+                {version && <span className="text-2xs text-muted-foreground font-mono">v{version}</span>}
               </div>
               {(updateChecking || updateResult) && (
-                <div className="-mt-1 mb-1 text-[11px]">
+                <div className="-mt-1 mb-1 text-2xs">
                   {updateChecking ? (
                     <span className="text-muted-foreground">{t("about.checking")}</span>
                   ) : updateResult?.error ? (
@@ -909,7 +909,7 @@ useEffect(() => {
               />}
         </Suspense>
       </ViewerPushRow>
-        <div className="h-6 flex items-center px-4 text-[10px] text-muted-foreground/50 border-t border-l1">
+        <div className="h-6 flex items-center px-4 text-2xs text-muted-foreground/50 border-t border-l1">
           <span>{projects?.length ?? 0} projects</span>
         </div>
         {blockingLoading && <LoadingOverlay />}

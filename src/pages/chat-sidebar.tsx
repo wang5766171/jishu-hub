@@ -214,7 +214,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
         <SidebarSearchBox value={searchQuery} onChange={setSearchQuery} placeholder={t("sessions.searchAll")}>
           {showMessageSearchControls && (
             <div className="absolute left-[calc(100%+0.42rem)] top-1/2 z-30 flex h-[2.55rem] -translate-y-1/2 overflow-hidden rounded-[12px] border border-l2 bg-background/95 shadow-[0_0.45rem_1.25rem_rgba(0,0,0,0.16)] backdrop-blur">
-              <span className="flex min-w-[2.85rem] items-center justify-center px-[0.65rem] text-[0.7rem] font-medium tabular-nums text-muted-foreground leading-none">
+              <span className="flex min-w-[2.85rem] items-center justify-center px-[0.65rem] text-2xs font-medium tabular-nums text-muted-foreground leading-none">
                 {messageSearchLabel}
               </span>
               <div className="flex h-full w-[1.55rem] flex-col border-l border-l1">
@@ -319,12 +319,12 @@ export function ChatSidebar(props: ChatSidebarProps) {
                   title={name}
                   trailing={
                     searchHit ? (
-                      <span className="shrink-0 rounded-full bg-primary/20 text-primary px-1.5 py-0.5 text-[9px] font-medium leading-none">
+                      <span className="shrink-0 rounded-full bg-primary/20 text-primary px-1.5 py-0.5 text-2xs font-medium leading-none">
                         {searchHit.matchCount}
                       </span>
                     ) : timeStr ? (
                       <span className={cn(
-                        "text-[0.65em] shrink-0 tabular-nums",
+                        "text-2xs shrink-0 tabular-nums",
                         isActive ? "text-accent-foreground/40" : "text-muted-foreground/40"
                       )}>{timeStr}</span>
                     ) : null

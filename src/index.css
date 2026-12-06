@@ -250,6 +250,14 @@ select option {
   --color-fill-hover: var(--control-fill-hover);
 }
 
+/* 字号下限这一档的工具类名：text-2xs（时间戳、徽标、小标签这一档，比 text-xs 再小一档）。
+   不能叫 text-caption——Tailwind 里 text-* 先查颜色再查字号，--color-caption 已经占了这个名字。
+   只定字号、不定行高——和原来写 text-[11px] 的行为一样，换过来版式不动；
+   行高需要时在元素上另外写 leading-*。 */
+@theme inline {
+  --text-2xs: var(--font-size-caption);
+}
+
 /* hairline：1px 实线描边一律走 --hairline-width（src/lib/hairline.ts 按屏幕缩放把它取整成
    刚好 1 个设备像素：100% 下仍是 1px，125% 是 0.8px，200% 是 0.5px）。
    - 写在 utilities 层里、排在 @import 之后：同类同特异性时它排在 Tailwind 自己的

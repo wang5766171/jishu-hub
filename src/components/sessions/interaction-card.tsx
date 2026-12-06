@@ -93,7 +93,7 @@ export const InteractionCard = memo(function InteractionCard({
           {t("sessions.interactionDefault", { defaultValue: "Ask user" })}
         </span>
         {renderSource && (
-          <span className="inline-flex shrink-0 items-center rounded-full bg-muted/70 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center rounded-full bg-muted/70 px-2 py-0.5 text-2xs font-medium text-muted-foreground">
             {renderSource}
           </span>
         )}
@@ -147,7 +147,7 @@ export const InteractionCard = memo(function InteractionCard({
                             {/* 需求9 #6：模型按工具英文指令写入的 "(Recommended)"
                                 已在净化层剥除，此处渲染本地化「推荐」徽标。 */}
                             {"recommended" in opt && opt.recommended && (
-                              <span className="ml-1.5 inline-block rounded border border-primary/40 bg-primary/[0.08] px-1 py-px text-[10px] font-normal text-primary/90 align-middle">
+                              <span className="ml-1.5 inline-block rounded border border-primary/40 bg-primary/[0.08] px-1 py-px text-2xs font-normal text-primary/90 align-middle">
                                 {t("sessions.interactionRecommended", "推荐")}
                               </span>
                             )}

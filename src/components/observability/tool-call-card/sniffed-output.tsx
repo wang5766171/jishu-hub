@@ -13,7 +13,7 @@ function JsonTable({ columns, rows }: { columns: unknown[]; rows: unknown[][] })
   const heads = columns.map((c) => String(c));
   return (
     <div className="max-h-64 overflow-auto rounded-md border border-l2">
-      <table className="w-full border-collapse text-left font-mono text-[11px]">
+      <table className="w-full border-collapse text-left font-mono text-2xs">
         <thead className="sticky top-0 bg-[var(--tool-card-code-bg)]">
           <tr>
             {heads.map((h, i) => (
@@ -34,7 +34,7 @@ function JsonTable({ columns, rows }: { columns: unknown[]; rows: unknown[][] })
         </tbody>
       </table>
       {rows.length > 100 && (
-        <div className="px-2 py-1 text-[10px] text-muted-foreground">{i18n.t("tools.rowsTruncated", { count: rows.length, defaultValue: "" })}</div>
+        <div className="px-2 py-1 text-2xs text-muted-foreground">{i18n.t("tools.rowsTruncated", { count: rows.length, defaultValue: "" })}</div>
       )}
     </div>
   );

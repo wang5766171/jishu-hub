@@ -104,7 +104,7 @@ export function CommandPalette({ sessionId }: { sessionId: string | null }) {
             placeholder={i18n.t("commandPalette.searchPlaceholder", { defaultValue: "" })}
             className="h-6 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
           />
-          <kbd className="rounded border border-l2 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">Esc</kbd>
+          <kbd className="rounded border border-l2 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">Esc</kbd>
         </div>
         <div className="max-h-72 overflow-y-auto py-1">
           {filtered.length === 0 && (
@@ -129,8 +129,8 @@ export function CommandPalette({ sessionId }: { sessionId: string | null }) {
                 <Zap className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               )}
               <span className="font-medium">{it.name}</span>
-              <span className="truncate font-mono text-[10px] text-muted-foreground/60">{it.pluginId}</span>
-              <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+              <span className="truncate font-mono text-2xs text-muted-foreground/60">{it.pluginId}</span>
+              <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
                 {it.kind === "panel" ? i18n.t("commandPalette.openPanel", { defaultValue: "" }) : it.actionLabel}
               </span>
             </button>

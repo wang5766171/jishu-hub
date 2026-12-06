@@ -1,8 +1,8 @@
 /**
- * 界面令牌的使用纪律（v0.10.1 需求1 A1-4；测试清单 B01-CU-1 的「字面色」一半）。
+ * 界面令牌的使用纪律（v0.10.1 需求1 A1-4 / A1-3；测试清单 B01-CU-1）。
  *
- * 样式表里的令牌分了层、描边与悬停态归了档以后，组件里不许再出现旧的散写法。
- * 这里守四件事：
+ * 样式表里的令牌分了层、描边与悬停态归了档、字号有了下限以后，组件里不许再出现旧的散写法。
+ * 这里守五件事：
  *
  * 1. 旧写法不回潮——`border-border/60` 这种带透明度的描边、`hover:bg-accent` 这类悬停底色、
  *    类名里的字面色，命中 0。
@@ -13,6 +13,8 @@
  * 4. hairline 规则编译后确实排在 Tailwind 自己的 `.border { border-width: 1px }` 后面、
  *    特异性没被抬高；`hover:` 确实包在 `(hover: hover)` 里；描边 / 交互态的工具类
  *    直接指向令牌本身（主题在子树上改写也能生效）。
+ * 5. 字号不小于下限（`--font-size-caption`）：类名里不写更小的 `text-[Npx]`、内联 fontSize
+ *    也不写更小的数；任意值字号只出现在登记过的地方；类名里引用的变量都真实存在。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -73,6 +75,50 @@ const FORBIDDEN: { name: string; whatToDo: string; re: RegExp }[] = [
 const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|hsla?\(|rgba?\(/;
 const ARBITRARY_COLOR_CLASS =
   /(?<![\w-])((?:[a-z-]+:)*)(bg|text|border|from|to|via|outline|fill|stroke|ring|divide|caret|decoration)-\[([^\]"`\s]*)\]/g;
+
+const INDEX_CSS = readFileSync(join(SRC, "index.css"), "utf8");
+/** 字号下限（index.css：--font-size-caption），单位 px。 */
+const CAPTION_PX = Number.parseFloat(/--font-size-caption:\s*([\d.]+)px/.exec(INDEX_CSS)?.[1] ?? "");
+
+/** 任意值字号：text-[11px]、text-[0.95em]……（变体前缀照常允许）。只认「数字 + 单位」——
+ *  text-[var(--icon-action)] 这种是文字颜色，不算字号。 */
+const ARBITRARY_SIZE = /(?<![\w-])((?:[a-z-]+:)*)text-\[(\d+(?:\.\d+)?(?:px|rem|em|pt|%))\](?![\w-])/g;
+
+/** 还允许写任意值字号的地方，以及允许写成什么。登记的是「文件 → 允许的写法」：
+ *  - 工具卡与输入区脚注里的 em 相对字号：跟着正文字号缩放，是另一条通道，等消息区重刷时处理；
+ *  - 12 / 13px：不低于下限，换成 text-xs / text-sm 会连带行高一起变，等对应的面重刷时处理；
+ *  - 新对话欢迎语的大字：字号阶里还没有对应的一档。 */
+const ARBITRARY_SIZE_OK: Record<string, string[]> = {
+  "components/observability/tool-call-card/ToolCallCard.tsx": ["0.82em", "0.92em", "1em", "0.73em", "0.95em", "0.78em", "0.9em"],
+  "components/observability/tool-call-card/ToolGroup.tsx": ["1em", "0.95em", "0.82em"],
+  "components/observability/tool-call-card/bodies/FileEditBody.tsx": ["0.95em"],
+  "components/observability/tool-call-card/bodies/OtherBody.tsx": ["0.95em", "0.85em"],
+  "components/observability/tool-call-card/bodies/SearchBody.tsx": ["0.95em"],
+  "components/observability/tool-call-card/bodies/ShellExecBody.tsx": ["0.95em", "0.85em", "0.78em"],
+  "components/observability/tool-call-card/status-badge.tsx": ["0.73em"],
+  "components/sessions/composer-context-footer.tsx": ["0.92em"],
+  "components/sessions/conversation-content.tsx": ["12px"],
+  "components/sessions/turn-rail.tsx": ["13px"],
+  "features/memory/session-pinned-page.tsx": ["13px"],
+  "features/session-kernel/plugins/mounts/menu-page-host.tsx": ["13px"],
+  "pages/plugin-create-entry.tsx": ["13px"],
+  "pages/plugin-market.tsx": ["13px"],
+  "pages/plugins-page.tsx": ["13px"],
+  "pages/chat-page.tsx": ["2rem"],
+};
+
+/** 内联样式里的数字字号（React 里数字就是 px）。 */
+const INLINE_FONT_SIZE = /fontSize"?\s*:\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?(?![\w.])/g;
+
+/** 类名任意值里引用的变量：-[var(--name)]。 */
+const CLASS_VAR_REF = /-\[var\((--[A-Za-z0-9_-]+)(?:,[^\]]*)?\)\]/g;
+
+/** 不在 index.css 里、由第三方组件或运行时脚本写进去的变量。 */
+const RUNTIME_CSS_VARS: Record<string, string> = {
+  "--radix-popover-trigger-width": "Radix 浮层组件在运行时写到触发器上",
+  "--jishu-panel-dock-left": "会话面板停靠时由脚本写入（session-panel-layer.tsx）",
+  "--jishu-panel-dock-right": "会话面板停靠时由脚本写入（session-panel-layer.tsx）",
+};
 
 /** 还允许直接写 bg-accent 的地方——都是中性填充，不是「选中」：
  *  智能体切换面板顶部的色块、侧栏计数徽标底、骨架屏底色、带主色描边的档位开关片、回合组的淡底。 */
@@ -140,6 +186,51 @@ describe("界面令牌的使用纪律（src/ 下的类名）", () => {
     expect(offenders, "颜色只能来自令牌；要新颜色先在 index.css 的原料层加一个").toEqual([]);
   });
 
+  it("字号不小于下限：类名里没有 text-[Npx] N 小于下限，内联 fontSize 也没有更小的数", () => {
+    expect(CAPTION_PX, "index.css 里没找到 --font-size-caption").toBeGreaterThanOrEqual(11);
+    const offenders: string[] = [];
+    for (const l of LINES) {
+      for (const m of l.text.matchAll(ARBITRARY_SIZE)) {
+        const px = /^(\d+(?:\.\d+)?)px$/.exec(m[2]);
+        if (px && Number.parseFloat(px[1]) < CAPTION_PX) offenders.push(`${rel(l.file)}:${l.no}  ${m[0]}`);
+      }
+      for (const m of l.text.matchAll(INLINE_FONT_SIZE)) {
+        if (Number.parseFloat(m[1]) < CAPTION_PX) offenders.push(`${rel(l.file)}:${l.no}  ${m[0]}`);
+      }
+    }
+    expect(offenders, `小于 ${CAPTION_PX}px 的字换成 text-2xs（= --font-size-caption）`).toEqual([]);
+  });
+
+  it("任意值字号（text-[…]）只出现在登记过的地方，写法与登记的一致", () => {
+    const seen = new Map(Object.keys(ARBITRARY_SIZE_OK).map((f) => [f, 0]));
+    const offenders: string[] = [];
+    for (const l of LINES) {
+      for (const m of l.text.matchAll(ARBITRARY_SIZE)) {
+        const fileRel = rel(l.file);
+        const allowed = ARBITRARY_SIZE_OK[fileRel];
+        if (allowed?.includes(m[2])) seen.set(fileRel, (seen.get(fileRel) ?? 0) + 1);
+        else offenders.push(`${fileRel}:${l.no}  ${m[1]}text-[${m[2]}]`);
+      }
+    }
+    expect(offenders, "字号走字号阶：下限这一档是 text-2xs，其余用 text-xs / text-sm …；确实要留就登记到 ARBITRARY_SIZE_OK").toEqual([]);
+    const stale = [...seen].filter(([, n]) => n === 0).map(([f]) => f);
+    expect(stale, "这些登记项已经不用任意值字号了，从 ARBITRARY_SIZE_OK 里删掉").toEqual([]);
+  });
+
+  it("类名的任意值里引用的变量都真实存在（index.css 里有定义，或是登记过的运行时变量）", () => {
+    const offenders: string[] = [];
+    for (const l of LINES) {
+      for (const m of l.text.matchAll(CLASS_VAR_REF)) {
+        const name = String(m[1]);
+        const defined = new RegExp(`^\\s*${name}\\s*:`, "m").test(INDEX_CSS);
+        if (!defined && !(name in RUNTIME_CSS_VARS)) offenders.push(`${rel(l.file)}:${l.no}  ${m[0]}`);
+      }
+    }
+    expect(offenders, "变量名写错了就取不到值、整条声明失效（例如 --primary 应为 --color-primary）").toEqual([]);
+    const unused = Object.keys(RUNTIME_CSS_VARS).filter((name) => !LINES.some((l) => l.text.includes(`var(${name}`)));
+    expect(unused, "这些运行时变量已经没有地方引用了，从 RUNTIME_CSS_VARS 里删掉").toEqual([]);
+  });
+
   it("选中 / 展开 / 当前项用 bg-active，直接写 bg-accent 的只有登记过的中性填充", () => {
     const seen = new Map(STATIC_ACCENT_OK.map((f) => [f, 0]));
     const offenders: string[] = [];
@@ -181,6 +272,8 @@ describe("hairline 与描边 / 交互态工具类（编译 index.css 后核对�
     "bg-hover",
     "hover:bg-hover",
     "bg-active",
+    "text-2xs",
+    "text-caption",
   ]);
 
   it("hairline 规则排在 Tailwind 自己的 .border 之后，特异性停在 (0,1,0)", async () => {
@@ -221,5 +314,16 @@ describe("hairline 与描边 / 交互态工具类（编译 index.css 后核对�
     expect(ruleOf(out, "\n  .border-l2 {")).toContain("border-color: var(--border-l2)");
     expect(ruleOf(out, "\n  .bg-hover {")).toContain("background-color: var(--interactive-bg-hover)");
     expect(ruleOf(out, "\n  .bg-active {")).toContain("background-color: var(--interactive-bg-active)");
+  });
+
+  it("text-2xs 只定字号、直接指向下限令牌，不定行高", async () => {
+    const out = await css;
+    const rule = ruleOf(out, "\n  .text-2xs {");
+    expect(rule, "没生成 text-2xs").not.toBe("");
+    expect(rule).toContain("font-size: var(--font-size-caption)");
+    // 带上行高会把原来写 text-[11px] 的地方的版式顶动
+    expect(rule).not.toContain("line-height");
+    // text-* 先查颜色再查字号：--color-caption 占着 text-caption 这个名字，不能再拿它当字号类
+    expect(ruleOf(out, "\n  .text-caption {")).toContain("color: var(--color-caption)");
   });
 });

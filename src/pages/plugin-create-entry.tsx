@@ -208,7 +208,7 @@ export function PluginCreateEntry({
                 <c.icon className="h-4.5 w-4.5 text-primary" />
               </div>
               <span className="text-[13px] font-medium text-foreground">{t(c.titleKey, c.titleFallback)}</span>
-              <span className="text-[11px] leading-snug text-muted-foreground">{t(c.descKey, c.descFallback)}</span>
+              <span className="text-2xs leading-snug text-muted-foreground">{t(c.descKey, c.descFallback)}</span>
             </button>
           ))}
         </div>
@@ -253,7 +253,7 @@ export function PluginCreateEntry({
           <button
             type="button"
             onClick={() => setManualOpen((v) => !v)}
-            className="text-[11px] text-muted-foreground/70 underline decoration-dotted underline-offset-2 hover:text-foreground"
+            className="text-2xs text-muted-foreground/70 underline decoration-dotted underline-offset-2 hover:text-foreground"
           >
             {manualOpen
               ? t("plugins.entryManualCollapse", "收起手动向导")
@@ -272,7 +272,7 @@ export function PluginCreateEntry({
                   className="flex flex-col items-start rounded-lg border border-l2 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40"
                 >
                   <span className="text-xs font-medium text-foreground">{t(w.labelKey, w.labelFallback)}</span>
-                  <span className="text-[10px] text-muted-foreground">{t(w.descKey, w.descFallback)}</span>
+                  <span className="text-2xs text-muted-foreground">{t(w.descKey, w.descFallback)}</span>
                 </button>
               ))}
             </div>

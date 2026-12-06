@@ -45,7 +45,7 @@ export const OtherBody = memo(function OtherBody({ input, output, details, kind,
         <>
           <SniffedOutput output={output} />
           <details className="group">
-            <summary className="cursor-pointer select-none text-[10px] text-muted-foreground/70 hover:text-foreground">
+            <summary className="cursor-pointer select-none text-2xs text-muted-foreground/70 hover:text-foreground">
               {i18n.t("tools.rawOutput", { defaultValue: "Raw output" })}
             </summary>
             <pre className="mt-1 font-mono text-[0.95em] bg-[var(--tool-card-code-bg)] border border-l2 rounded-[6px] p-2.5 overflow-x-auto max-h-48 overflow-y-auto whitespace-pre">

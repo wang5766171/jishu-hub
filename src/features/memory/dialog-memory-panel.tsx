@@ -94,13 +94,13 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
             {t("memory.dialogPanelLibrary")}
           </span>
           {counts && (
-            <span className="text-[11px] text-muted-foreground" data-memory-library-counts>
+            <span className="text-2xs text-muted-foreground" data-memory-library-counts>
               {t("memory.dialogPanelCounts", { global: counts.global, project: counts.project })}
             </span>
           )}
         </div>
         {recent.writes.length > 0 && (
-          <p className="rounded-md bg-primary/10 px-2 py-1 text-[11px] leading-relaxed text-foreground" data-memory-just-written-list>
+          <p className="rounded-md bg-primary/10 px-2 py-1 text-2xs leading-relaxed text-foreground" data-memory-just-written-list>
             {writtenFiles.length > 0
               ? t("memory.dialogPanelJustWrittenList", { n: recent.writes.length, files: writtenFiles.join("、") })
               : t("memory.dialogPanelJustWrittenListNoName", { n: recent.writes.length })}
@@ -115,17 +115,17 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
             {heads.map((head) => (
               <li key={`${head.scope}:${head.entry.file}`} className="rounded-md bg-muted/40 px-2 py-1.5" data-memory-head={head.entry.file}>
                 <div className="flex items-center gap-1.5 text-xs">
-                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                  <span className="shrink-0 text-2xs text-muted-foreground">
                     {head.scope === "project" ? t("memory.scopeProject") : t("memory.scopeGlobal")}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-medium">{head.entry.file}</span>
                   {justWritten.has(baseName(head.entry.file)) && (
-                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary" data-memory-just-written>
+                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs text-primary" data-memory-just-written>
                       {t("memory.dialogPanelJustWritten")}
                     </span>
                   )}
                 </div>
-                {head.entry.summary ? <p className="truncate text-[11px] text-muted-foreground">{head.entry.summary}</p> : null}
+                {head.entry.summary ? <p className="truncate text-2xs text-muted-foreground">{head.entry.summary}</p> : null}
               </li>
             ))}
           </ul>
@@ -140,7 +140,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
           <span className="flex items-center gap-1.5 text-xs font-medium">
             <Pin className="h-3.5 w-3.5" aria-hidden />
             {t("memory.dialogPanelPins")}
-            {pins ? <span className="text-[11px] font-normal text-muted-foreground">{t("memory.dialogPanelPinCount", { count: items.length })}</span> : null}
+            {pins ? <span className="text-2xs font-normal text-muted-foreground">{t("memory.dialogPanelPinCount", { count: items.length })}</span> : null}
           </span>
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={requestPinnedPageOpen} data-memory-open-pinned>
             <FolderOpen className="mr-1 h-3 w-3" aria-hidden />
@@ -160,12 +160,12 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
                 <div className="flex items-center gap-1.5 text-xs">
                   <span className="min-w-0 flex-1 truncate font-medium">{item.summary || t("memory.dialogPanelNoSummary")}</span>
                   {recent.addedPinId === item.id && (
-                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary" data-memory-just-pinned>
+                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs text-primary" data-memory-just-pinned>
                       {t("memory.dialogPanelJustPinned")}
                     </span>
                   )}
                 </div>
-                <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{item.content}</p>
+                <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground">{item.content}</p>
               </li>
             ))}
           </ul>

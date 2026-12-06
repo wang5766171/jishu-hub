@@ -45,6 +45,9 @@ const NEW_TOKENS = [
   "--color-active",
   "--color-fill",
   "--color-fill-hover",
+  /* 字号下限这一档的工具类名 text-2xs（同样经 @theme inline 指向令牌本身；不能叫 text-caption——
+     Tailwind 里 text-* 先查颜色，--color-caption 占着那个名字） */
+  "--text-2xs",
   "--color-caption",
   "--control-h-sm",
   "--control-h-md",

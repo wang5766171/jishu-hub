@@ -182,23 +182,23 @@ function MermaidZoomOverlay({
               className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground">
               <Minus className="h-3.5 w-3.5" />
             </button>
-            <span className="w-11 select-none text-center text-[11px] tabular-nums text-muted-foreground">{Math.round(scale * 100)}%</span>
+            <span className="w-11 select-none text-center text-2xs tabular-nums text-muted-foreground">{Math.round(scale * 100)}%</span>
             <button type="button" title={t("sessionPlugins.mermaidRender.zoomIn", "放大")} onClick={zoomBtn("in")}
               className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground">
               <Plus className="h-3.5 w-3.5" />
             </button>
             <button type="button" title={t("sessionPlugins.mermaidRender.fitWidth", "适配屏幕")} onClick={fitContain}
-              className="ml-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-hover hover:text-foreground">
+              className="ml-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-hover hover:text-foreground">
               {t("sessionPlugins.mermaidRender.fitWidth", "适配")}
             </button>
           </div>
           <div className="ml-3 flex items-center gap-0.5">
             <button type="button" title={t("sessionPlugins.mermaidRender.exportPng", "导出 PNG")} onClick={() => onExport("png")}
-              className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-hover hover:text-foreground">PNG</button>
+              className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-hover hover:text-foreground">PNG</button>
             <button type="button" title={t("sessionPlugins.mermaidRender.exportSvg", "导出 SVG")} onClick={() => onExport("svg")}
-              className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-hover hover:text-foreground">SVG</button>
+              className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-hover hover:text-foreground">SVG</button>
           </div>
-          <span className="ml-auto select-none rounded border border-l2 px-1.5 py-0.5 text-[10px] text-muted-foreground/70">
+          <span className="ml-auto select-none rounded border border-l2 px-1.5 py-0.5 text-2xs text-muted-foreground/70">
             {t("sessionPlugins.mermaidRender.escHint", "ESC 关闭")}
           </span>
           <button type="button" title={t("sessionPlugins.mermaidRender.close", "关闭")} onClick={onClose}
@@ -300,7 +300,7 @@ function MermaidDiagram({ payload, options, actions }: RendererComponentProps<So
     return (
       <div className="my-2 overflow-hidden rounded-lg border border-red-500/40">
         <div ref={renderHostRef} aria-hidden className="pointer-events-none absolute -left-[9999px] top-0 invisible" />
-        <div className="flex items-start gap-1.5 border-b border-red-500/30 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-600 dark:text-red-300">
+        <div className="flex items-start gap-1.5 border-b border-red-500/30 bg-red-500/10 px-2 py-1.5 text-2xs text-red-600 dark:text-red-300">
           <div className="min-w-0">
             <div className="font-medium">{t("sessionPlugins.mermaidRender.syntaxError", "Mermaid 语法错误")}</div>
             <div className="break-all opacity-80">{errorMsg}</div>
@@ -322,7 +322,7 @@ function MermaidDiagram({ payload, options, actions }: RendererComponentProps<So
               key={action.key}
               type="button"
               onClick={() => void action.run()}
-              className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-hover hover:text-foreground"
+              className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-hover hover:text-foreground"
             >
               {action.label}
             </button>
@@ -333,7 +333,7 @@ function MermaidDiagram({ payload, options, actions }: RendererComponentProps<So
             onClick={() => setMode((m) => (m === "diagram" ? "source" : "diagram"))}
             className={cn("rounded p-1 outline-none hover:bg-hover", mode === "diagram" ? "text-foreground" : "text-muted-foreground")}
           >
-            <span className="text-[10px]">{mode === "diagram" ? "⌗" : "◱"}</span>
+            <span className="text-2xs">{mode === "diagram" ? "⌗" : "◱"}</span>
           </button>
         </div>
       </div>
@@ -360,7 +360,7 @@ function MermaidDiagram({ payload, options, actions }: RendererComponentProps<So
         </div>
       )}
       {exportError ? (
-        <div className="border-t border-red-500/30 bg-red-500/10 px-2 py-1 text-[10px] text-red-600 dark:text-red-300">
+        <div className="border-t border-red-500/30 bg-red-500/10 px-2 py-1 text-2xs text-red-600 dark:text-red-300">
           {t("sessionPlugins.mermaidRender.exportFailed", "导出失败")}：{exportError}
         </div>
       ) : null}

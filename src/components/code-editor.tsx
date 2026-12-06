@@ -138,11 +138,11 @@ function DefaultErrorPanel({
 }) {
   if (syntax.length === 0 && contract.length === 0) {
     return (
-      <div className="px-1 text-[11px] text-emerald-600">{i18n.t("codeEditor.syntaxOk", { defaultValue: "" })}</div>
+      <div className="px-1 text-2xs text-emerald-600">{i18n.t("codeEditor.syntaxOk", { defaultValue: "" })}</div>
     );
   }
   return (
-    <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-md border border-l1 bg-muted/20 px-2 py-1.5 font-mono text-[11px]">
+    <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-md border border-l1 bg-muted/20 px-2 py-1.5 font-mono text-2xs">
       {syntax.map((s, i) => (
         <div key={`s${i}`} className="text-destructive">
           {i18n.t("codeEditor.errorAt", { line: s.line, col: s.col, message: s.message, defaultValue: "" })}

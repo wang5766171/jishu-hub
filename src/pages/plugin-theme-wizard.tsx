@@ -108,7 +108,7 @@ function ColorRow({ label, value, onChange }: { label: string; value: string; on
       <input type="color" value={value} onChange={(e) => onChange(e.target.value)}
         className="h-6 w-8 shrink-0 cursor-pointer rounded border border-l2 bg-transparent" />
       <span className="w-28 shrink-0 text-xs text-foreground/80">{label}</span>
-      <code className="ml-auto font-mono text-[10px] text-muted-foreground">{value}</code>
+      <code className="ml-auto font-mono text-2xs text-muted-foreground">{value}</code>
     </label>
   );
 }
@@ -266,7 +266,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                   <div className="space-y-2">
                     {COLOR_GROUPS.map((g) => (
                       <div key={g.title}>
-                        <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{g.title}</div>
+                        <div className="mb-0.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{g.title}</div>
                         {g.fields.map((f) => (
                           <ColorRow key={f.key} label={f.label} value={c[f.key]} onChange={(v) => set(f.key, v)} />
                         ))}
@@ -307,7 +307,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                         className="flex h-28 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-l2 text-muted-foreground hover:border-primary/50">
                         <Upload className="h-6 w-6" />
                         <span className="text-xs">点击上传背景图片</span>
-                        <span className="text-[10px] text-muted-foreground/50">支持 jpg/png/webp</span>
+                        <span className="text-2xs text-muted-foreground/50">支持 jpg/png/webp</span>
                       </button>
                     )}
                   </div>
@@ -319,7 +319,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                       <input type="range" min="12" max="18" step="1" value={cfg.fontSize}
                         onChange={(e) => setCfg((p) => ({ ...p, fontSize: Number(e.target.value) }))}
                         className="mt-2 w-full" />
-                      <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
+                      <div className="mt-1 flex justify-between text-2xs text-muted-foreground">
                         <span>12px 小</span><span>14px 默认</span><span>18px 大</span>
                       </div>
                     </div>
@@ -362,7 +362,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
 
             {error && <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</div>}
             <div className="flex items-center justify-between">
-              <code className="text-[10px] text-muted-foreground/50">{id}</code>
+              <code className="text-2xs text-muted-foreground/50">{id}</code>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>取消</Button>
                 <Button size="sm" disabled={saving || !cfg.name.trim()} onClick={() => void save()}>

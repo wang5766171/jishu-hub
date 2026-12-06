@@ -46,7 +46,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
         {t("sessions.showThinking")}
       </summary>
       {open && (
-        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">
+        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-2xs">
           {thinking}
         </pre>
       )}

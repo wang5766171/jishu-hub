@@ -172,15 +172,15 @@ export const ContextRing = memo(function ContextRing({
                       <span>{t("sessions.usageEstGroup")}</span>
                       <HelpHint content={t("sessions.usageEstHelp")} />
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground/70">
+                    <div className="flex items-center justify-between text-2xs text-muted-foreground/70">
                       <span>{t("sessions.usageEstMessage")}</span>
                       <span>{pct(usage.estText)}</span>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground/70">
+                    <div className="flex items-center justify-between text-2xs text-muted-foreground/70">
                       <span>{t("sessions.usageEstThinking")}</span>
                       <span>{pct(usage.estThinking)}</span>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground/70">
+                    <div className="flex items-center justify-between text-2xs text-muted-foreground/70">
                       <span>{t("sessions.usageEstTool")}</span>
                       <span>{pct(estTool)}</span>
                     </div>
@@ -211,7 +211,7 @@ export const ContextRing = memo(function ContextRing({
                 type="button"
                 disabled={compact.compacting}
                 onClick={compact.onCompact}
-                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-l2 px-2 py-1.5 text-[11px] transition-fast hover:bg-hover disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-l2 px-2 py-1.5 text-2xs transition-fast hover:bg-hover disabled:opacity-60"
               >
                 {compact.compacting ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -222,7 +222,7 @@ export const ContextRing = memo(function ContextRing({
                   ? t("sessions.compactRunning")
                   : t("sessions.compactNow")}
               </button>
-              <label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
+              <label className="flex cursor-pointer items-center justify-between text-2xs text-muted-foreground">
                 <span>{t("sessions.autoCompaction")}</span>
                 <input
                   type="checkbox"
@@ -232,7 +232,7 @@ export const ContextRing = memo(function ContextRing({
                 />
               </label>
               {compactionTriggerTokens !== null && (
-                <p className="text-[10px] leading-tight text-muted-foreground/70 tabular-nums">
+                <p className="text-2xs leading-tight text-muted-foreground/70 tabular-nums">
                   {t("sessions.usageCompactionBudget", {
                     tokens: formatTokens(compactionTriggerTokens),
                     percent: String(thresholdPercent),
@@ -244,7 +244,7 @@ export const ContextRing = memo(function ContextRing({
                   )}
                 </p>
               )}
-              <p className="text-[10px] leading-tight text-muted-foreground/60">
+              <p className="text-2xs leading-tight text-muted-foreground/60">
                 {t("sessions.compactHint")}
               </p>
             </div>

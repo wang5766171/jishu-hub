@@ -321,12 +321,12 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
           </button>
           {hiddenOpen && (
             <ul className="space-y-1 border-t border-l1 px-4 py-2">
-              <li className="pb-1 text-[11px] text-muted-foreground">{t("projects.hiddenSectionHint")}</li>
+              <li className="pb-1 text-2xs text-muted-foreground">{t("projects.hiddenSectionHint")}</li>
               {hiddenProjects.map((hidden) => (
                 <li key={hidden.encoded_name} className="flex items-center justify-between gap-3 py-1">
                   <div className="min-w-0">
                     <div className="truncate text-sm">{hidden.name}</div>
-                    <div className="truncate text-[11px] text-muted-foreground" title={hidden.path}>{hidden.path}</div>
+                    <div className="truncate text-2xs text-muted-foreground" title={hidden.path}>{hidden.path}</div>
                   </div>
                   <Button
                     variant="outline"

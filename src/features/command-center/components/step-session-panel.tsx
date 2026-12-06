@@ -149,13 +149,13 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
 
       {step !== null && (
         <section className="flex flex-col gap-1.5">
-          <h4 className="text-[11px] font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.currentStep")}</h4>
+          <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.currentStep")}</h4>
           <CurrentStep info={step} />
         </section>
       )}
 
       <section className="flex flex-col gap-1.5">
-        <h4 className="text-[11px] font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
+        <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
         <StepList steps={info.steps} activeId={step?.step_id ?? null} executorAgentId={info.executor_agent_id} />
       </section>
     </div>
@@ -187,7 +187,7 @@ function StepList({
         return (
           <li key={brief.id} className="flex flex-col gap-0.5">
             {multiBatch && startsBatch && (
-              <p className="px-2 pt-1 text-[11px] font-medium text-muted-foreground" data-panel-batch={brief.batch_no}>
+              <p className="px-2 pt-1 text-2xs font-medium text-muted-foreground" data-panel-batch={brief.batch_no}>
                 {t("commandCenter.batch.named", { no: brief.batch_no })}
               </p>
             )}

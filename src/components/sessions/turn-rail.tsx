@@ -126,13 +126,13 @@ export function TurnRail({ turns, activeIndex, onJump }: TurnRailProps) {
           className="pointer-events-none absolute left-6 z-20 w-72 max-w-[calc(100vw-5rem)] -translate-y-1/2 rounded-lg border border-l3 bg-popover/95 px-3 py-2.5 text-left shadow-lg backdrop-blur"
           style={{ top: hovered.top + 4 }}
         >
-          <div className="text-[10px] font-medium text-muted-foreground/70">
+          <div className="text-2xs font-medium text-muted-foreground/70">
             {t("sessions.turnRail.question")}
           </div>
           <div className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-[13px] font-medium leading-snug text-foreground">
             {turns[hovered.index]?.question || t("sessions.turnRail.empty")}
           </div>
-          <div className="mt-2 text-[10px] font-medium text-muted-foreground/70">
+          <div className="mt-2 text-2xs font-medium text-muted-foreground/70">
             {t("sessions.turnRail.answer")}
           </div>
           <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-snug text-muted-foreground">

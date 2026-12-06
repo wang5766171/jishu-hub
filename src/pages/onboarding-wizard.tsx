@@ -431,7 +431,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
           <div className="flex items-center gap-1.5 text-sm">
             <span className="font-medium">{labels[id]}</span>
             {optional && (
-              <span className="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
+              <span className="rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground">
                 {t("onboarding.rtOptional", "可选")}
               </span>
             )}
@@ -631,7 +631,7 @@ function SceneStep({ onNext, onSkip }: { onNext: (scenes?: string[]) => void; on
       {/* 需求15-F8：零选中时「下一步」置灰无解释——出口其实在左下（自定义
           跳过），但用户不知道为什么不能继续（首跑自动化即卡于此）。 */}
       {selected.size === 0 && (
-        <div className="pb-1.5 text-center text-[11px] text-muted-foreground">
+        <div className="pb-1.5 text-center text-2xs text-muted-foreground">
           {t(
             "onboarding.scenePickHint",
             "选择至少一个场景继续，或点左下「自定义（跳过推荐）」",
@@ -910,7 +910,7 @@ function RecommendStep({
           <span className="flex-1">
             {t("onboarding.installedUnknown", "暂时无法判断哪些已经安装，没有默认勾选；已安装的不会重复安装")}
           </span>
-          <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={() => void load()}>
+          <Button variant="outline" size="sm" className="h-6 px-2 text-2xs" onClick={() => void load()}>
             {t("onboarding.retry", "重试")}
           </Button>
         </div>
@@ -977,7 +977,7 @@ function RecommendStep({
         {skillError ? (
           <div className="flex items-center gap-2 rounded-md border border-l2 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             {t("onboarding.skillOffline", "技能市场暂不可用（网络）——可稍后在插件市场安装")}
-            <Button variant="outline" size="sm" className="ml-auto h-6 px-2 text-[10px]" onClick={() => void load()}>
+            <Button variant="outline" size="sm" className="ml-auto h-6 px-2 text-2xs" onClick={() => void load()}>
               {t("onboarding.retry", "重试")}
             </Button>
           </div>
@@ -1159,15 +1159,15 @@ function RecommendRow({
         checked={isChecked}
         onChange={onToggle}
         disabled={disabled || installed}
-        className="mt-0.5 h-3.5 w-3.5 accent-[var(--primary)]"
+        className="mt-0.5 h-3.5 w-3.5 accent-primary"
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm font-medium">
           <span className="truncate">{title}</span>
-          {meta && <span className="shrink-0 text-[11px] text-amber-600">{meta}</span>}
+          {meta && <span className="shrink-0 text-2xs text-amber-600">{meta}</span>}
           {/* 已装的件如实标出：不是这次装的，也不会再装一遍。 */}
           {installed && (
-            <span className="shrink-0 text-[11px] text-muted-foreground" data-row-installed-mark="">
+            <span className="shrink-0 text-2xs text-muted-foreground" data-row-installed-mark="">
               {t("market.installed", "已安装")}
             </span>
           )}
@@ -1180,12 +1180,12 @@ function RecommendRow({
       {state === "installing" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
       {state === "done" && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
       {state === "already" && (
-        <span className="shrink-0 text-[11px] text-muted-foreground" data-row-installed-mark="">
+        <span className="shrink-0 text-2xs text-muted-foreground" data-row-installed-mark="">
           {t("market.installed", "已安装")}
         </span>
       )}
       {state === "skipped" && (
-        <span className="shrink-0 text-[11px] text-muted-foreground">{t("equip.installSkipped", "未安装")}</span>
+        <span className="shrink-0 text-2xs text-muted-foreground">{t("equip.installSkipped", "未安装")}</span>
       )}
       {state === "failed" && <X className="h-3.5 w-3.5 shrink-0 text-destructive" />}
     </label>

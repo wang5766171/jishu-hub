@@ -612,14 +612,14 @@ function FillAndApplyDialog({ open, onOpenChange, template, onApply }: {
                       {selectedPreset.apiKeyUrl && (
                         <button
                           type="button"
-                          className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                          className="text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
                           onClick={() => invokeCommand("open_url", { url: selectedPreset.apiKeyUrl }).catch(console.error)}
                         >
                           {t("config.presetGetKey")}
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    <p className="text-2xs leading-relaxed text-muted-foreground">
                       {t("config.templateModelStoreHint")}
                     </p>
                   </div>
@@ -679,7 +679,7 @@ function FillAndApplyDialog({ open, onOpenChange, template, onApply }: {
                     </div>
                   );
                 })}
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <p className="text-2xs leading-relaxed text-muted-foreground">
                   {t("config.templateProvidersHint")}
                 </p>
               </div>
@@ -712,7 +712,7 @@ function FillAndApplyDialog({ open, onOpenChange, template, onApply }: {
                     placeholder="https://api.example.com/v1"
                     className="h-8"
                   />
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  <p className="text-2xs leading-relaxed text-muted-foreground">
                     {t("config.proxyResponsesHint")}
                   </p>
                 </div>

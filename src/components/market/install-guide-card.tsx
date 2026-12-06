@@ -77,7 +77,7 @@ export function InstallGuideCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate text-sm font-medium text-foreground">{info.title}</span>
-            <span className="rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground">
+            <span className="rounded bg-muted px-1.5 py-px text-2xs text-muted-foreground">
               {t(badge.key, badge.fallback)}
             </span>
           </div>

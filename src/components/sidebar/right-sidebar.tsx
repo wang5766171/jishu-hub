@@ -135,7 +135,7 @@ export function RightSidebar({
         </span>
         {badge != null && (
           <span
-            className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+            className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground"
             data-right-sidebar-badge={badge}
           >
             {badge}
@@ -184,10 +184,10 @@ export function RightSidebarCapsule({
       className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
     >
       {icon ?? <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-      <span className="truncate text-[11px] font-medium text-foreground/90">{title}</span>
+      <span className="truncate text-2xs font-medium text-foreground/90">{title}</span>
       {badge != null && (
         <span
-          className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold tabular-nums text-primary"
+          className="shrink-0 rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary"
           data-right-sidebar-capsule-badge={badge}
         >
           {badge}

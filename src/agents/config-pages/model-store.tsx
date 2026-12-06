@@ -241,7 +241,7 @@ function AdvancedSettingsBlock({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 px-2.5 text-[11px]"
+            className="h-7 px-2.5 text-2xs"
             disabled={!envDirty || envSaving || invalidLine !== null}
             onClick={() => void handleSaveEnv()}
           >
@@ -258,15 +258,15 @@ function AdvancedSettingsBlock({
           className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
         />
         {invalidLine !== null ? (
-          <p className="text-[11px] text-destructive">
+          <p className="text-2xs text-destructive">
             {t("config.envVarsInvalidLine", { line: invalidLine })}
           </p>
         ) : (
-          <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+          <p className="text-2xs leading-relaxed text-muted-foreground/70">
             {t("config.envVarsHelp")}
           </p>
         )}
-        {envError && <p className="text-[11px] text-destructive">{envError}</p>}
+        {envError && <p className="text-2xs text-destructive">{envError}</p>}
       </div>
 
       <div className="space-y-2.5">

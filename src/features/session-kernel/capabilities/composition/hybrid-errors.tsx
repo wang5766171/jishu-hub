@@ -81,7 +81,7 @@ export function HybridErrorNotification() {
               <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 {err.message}
               </div>
-              <div className="mt-2 font-mono text-[10px] text-muted-foreground/50">
+              <div className="mt-2 font-mono text-2xs text-muted-foreground/50">
                 {err.pluginId}
               </div>
             </div>

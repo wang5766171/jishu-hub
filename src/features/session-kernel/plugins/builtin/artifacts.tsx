@@ -391,11 +391,11 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
               onMouseEnter={() => setListHovered(true)}
               onMouseLeave={() => setListHovered(false)}
             >
-              <div className="shrink-0 px-2 py-1 text-[10px] font-medium text-muted-foreground">
+              <div className="shrink-0 px-2 py-1 text-2xs font-medium text-muted-foreground">
                 {listLabel}
               </div>
               {candidates.length === 0 ? (
-                <div className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground/60">
+                <div className="px-2 py-1.5 text-2xs leading-relaxed text-muted-foreground/60">
                   {emptyText}
                 </div>
               ) : (
@@ -413,7 +413,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                           setListHovered(false);
                         }}
                         className={cn(
-                          "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors",
+                          "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-2xs transition-colors",
                           active
                             ? "bg-primary/15 font-medium text-foreground"
                             : "text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -423,7 +423,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                         <span className="min-w-0 flex-1 truncate">
                           {name}
                           {source ? (
-                            <span className="ml-1 text-[9px] font-normal text-muted-foreground/60">
+                            <span className="ml-1 text-2xs font-normal text-muted-foreground/60">
                               {source}
                             </span>
                           ) : null}
@@ -439,7 +439,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
         {/* 文件标签（横向滚动；产物少时即全部，多时配合左端列表） */}
         <div className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
           {openTabs.length === 0 ? (
-            <span className="flex items-center px-2 text-[11px] text-muted-foreground/50">
+            <span className="flex items-center px-2 text-2xs text-muted-foreground/50">
               {emptyText}
             </span>
           ) : (
@@ -460,7 +460,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                     type="button"
                     title={file}
                     onClick={() => setPreviewFile(file, ownerKey)}
-                    className="flex min-w-0 items-center gap-1.5 py-1 pl-2.5 pr-1 text-[11px]"
+                    className="flex min-w-0 items-center gap-1.5 py-1 pl-2.5 pr-1 text-2xs"
                   >
                     <File className="h-3 w-3 shrink-0 opacity-60" />
                     <span className="min-w-0 truncate">{name}</span>
@@ -482,7 +482,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
       {/* 渲染区：按类型分流 */}
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center gap-1.5 border-b border-l1 px-2.5 py-1.5">
-          <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={current ?? undefined}>
+          <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground" title={current ?? undefined}>
             {current ?? t("sessionPlugins.artifacts.empty", "暂无预览")}
           </span>
           <button
@@ -515,7 +515,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                   <button
                     type="button"
                     onClick={openInFolder}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-2xs text-muted-foreground hover:bg-hover hover:text-foreground"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     {t("sessionPlugins.artifacts.revealFolder", "打开文件夹")}
@@ -523,7 +523,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
                   <button
                     type="button"
                     onClick={openInSystem}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-2xs text-muted-foreground hover:bg-hover hover:text-foreground"
                   >
                     <SquareArrowOutUpRight className="h-3.5 w-3.5" />
                     {t("sessionPlugins.artifacts.openInSystem", "使用系统默认应用打开")}

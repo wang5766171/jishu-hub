@@ -310,7 +310,7 @@ function ShortcutCapture({
         onChange(parts.join("+"));
       }}
       className={cn(
-        "h-7 w-36 rounded-md border px-2 text-center font-mono text-[11px] outline-none",
+        "h-7 w-36 rounded-md border px-2 text-center font-mono text-2xs outline-none",
         armed ? "border-primary/60 bg-primary/5" : "border-l2 bg-transparent",
       )}
     />
@@ -337,7 +337,7 @@ function BehaviorSection({
         {t("plugins.behaviorTitle", "使用行为")}
         {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
       </h4>
-      <p className="mb-1 text-[11px] text-muted-foreground/70">
+      <p className="mb-1 text-2xs text-muted-foreground/70">
         {t("plugins.behaviorHint", "插件在会话区的呈现方式——选择即保存，即时生效。")}
       </p>
       <div className="divide-y divide-l1">
@@ -444,7 +444,7 @@ function BehaviorSection({
           </div>
         ) : null}
         {faces.render ? (
-          <p className="py-2 text-[10.5px] text-muted-foreground/60">
+          <p className="py-2 text-2xs text-muted-foreground/60">
             {t("plugins.behaviorRenderPending", "渲染类插件暂无可设置的使用行为；默认视图与自动渲染开关暂不提供。")}
           </p>
         ) : null}
@@ -545,7 +545,7 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 px-2 text-[11px]"
+            className="h-7 px-2 text-2xs"
             onClick={() => {
               void invokeCommand("reveal_in_file_manager", { path: tomlFile.path }).catch(() => undefined);
             }}
@@ -555,14 +555,14 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
           </Button>
         ) : null}
         {editable ? (
-          <Button size="sm" className="h-7 px-2 text-[11px]" disabled={!dirty || saving} onClick={() => void save()}>
+          <Button size="sm" className="h-7 px-2 text-2xs" disabled={!dirty || saving} onClick={() => void save()}>
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             <span className="ml-1">{tr("common.save", "保存")}</span>
           </Button>
         ) : null}
       </div>
       {editable && jsFile ? (
-        <p className="text-[11px] text-amber-600">
+        <p className="text-2xs text-amber-600">
           {tr("plugins.sourceHybridNote", "含代码组件：保存后将回到「待确认安装」状态，需确认后生效（安全阀）。")}
         </p>
       ) : null}
@@ -580,8 +580,8 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
           {tomlFile ? (
             <div>
               <div className="mb-1 flex items-baseline justify-between gap-2">
-                <span className="font-mono text-[10px] font-medium text-foreground/70">plugin.toml</span>
-                <span className="truncate font-mono text-[10px] text-muted-foreground/50">{tomlFile.path}</span>
+                <span className="font-mono text-2xs font-medium text-foreground/70">plugin.toml</span>
+                <span className="truncate font-mono text-2xs text-muted-foreground/50">{tomlFile.path}</span>
               </div>
               {editable ? (
                 <textarea
@@ -604,8 +604,8 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
           {jsFile ? (
             <div>
               <div className="mb-1 flex items-baseline justify-between gap-2">
-                <span className="font-mono text-[10px] font-medium text-foreground/70">component.js</span>
-                <span className="truncate font-mono text-[10px] text-muted-foreground/50">{jsFile.path}</span>
+                <span className="font-mono text-2xs font-medium text-foreground/70">component.js</span>
+                <span className="truncate font-mono text-2xs text-muted-foreground/50">{jsFile.path}</span>
               </div>
               <CodeEditor
                 value={draftJs ?? jsFile.content}
@@ -759,19 +759,19 @@ export function PluginDetailModal({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-lg font-semibold">{plugin.display_name}</span>
-              {plugin.core ? <Badge className="px-1.5 py-0 text-[10px]">{t("plugins.coreBadge", "核心引擎")}</Badge> : null}
+              {plugin.core ? <Badge className="px-1.5 py-0 text-2xs">{t("plugins.coreBadge", "核心引擎")}</Badge> : null}
               {plugin.system ? (
-                <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                <Badge variant="outline" className="px-1.5 py-0 text-2xs">
                   {t("plugins.systemBadge", "系统")}
                 </Badge>
               ) : null}
               {plugin.has_mcp ? (
-                <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                <Badge variant="outline" className="px-1.5 py-0 text-2xs">
                   {t("plugins.mcpBadge", "MCP 工具")}
                 </Badge>
               ) : null}
               {!plugin.enabled && !plugin.core ? (
-                <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-muted-foreground">
+                <Badge variant="outline" className="px-1.5 py-0 text-2xs text-muted-foreground">
                   {t("plugins.disabledBadge", "已禁用")}
                 </Badge>
               ) : null}
@@ -883,20 +883,20 @@ export function PluginDetailModal({
                   <ol className="space-y-1.5">
                     {pipelineStages.map((stage, index) => (
                       <li key={stage.key} className="flex items-start gap-2 rounded-lg border border-l2 px-3 py-2">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary tabular-nums">{index + 1}</span>
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-2xs font-semibold text-primary tabular-nums">{index + 1}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-medium">{stage.name}</span>
                             {stage.template ? (
-                              <Badge variant="outline" className="px-1.5 py-0 text-[9px]">核心能力复用</Badge>
+                              <Badge variant="outline" className="px-1.5 py-0 text-2xs">核心能力复用</Badge>
                             ) : null}
                             {stage.gate === "confirm" ? (
-                              <Badge variant="secondary" className="px-1.5 py-0 text-[9px]">门禁确认</Badge>
+                              <Badge variant="secondary" className="px-1.5 py-0 text-2xs">门禁确认</Badge>
                             ) : null}
                           </div>
                           {stage.prompt ? <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground/80">{stage.prompt}</p> : null}
-                          {stage.skills.length ? <p className="mt-0.5 font-mono text-[10px] text-muted-foreground/60">skills: {stage.skills.join(", ")}</p> : null}
-                          {stage.tools.length ? <p className="font-mono text-[10px] text-muted-foreground/60">tools: {stage.tools.join(", ")}</p> : null}
+                          {stage.skills.length ? <p className="mt-0.5 font-mono text-2xs text-muted-foreground/60">skills: {stage.skills.join(", ")}</p> : null}
+                          {stage.tools.length ? <p className="font-mono text-2xs text-muted-foreground/60">tools: {stage.tools.join(", ")}</p> : null}
                         </div>
                       </li>
                     ))}
@@ -911,7 +911,7 @@ export function PluginDetailModal({
                     </h4>
                     <div className="flex flex-wrap gap-1.5">
                       {sessionDescriptor.mounts.map((mount, i) => (
-                        <Badge key={i} variant="outline" className="px-2 py-0.5 font-mono text-[10px]">
+                        <Badge key={i} variant="outline" className="px-2 py-0.5 font-mono text-2xs">
                           {mount.kind}
                         </Badge>
                       ))}
@@ -923,7 +923,7 @@ export function PluginDetailModal({
                     </h4>
                     <div className="flex flex-wrap gap-1.5">
                       {sessionDescriptor.permissions.map((perm) => (
-                        <Badge key={perm} variant="secondary" className="px-2 py-0.5 font-mono text-[10px]">
+                        <Badge key={perm} variant="secondary" className="px-2 py-0.5 font-mono text-2xs">
                           {perm}
                         </Badge>
                       ))}

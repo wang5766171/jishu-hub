@@ -143,7 +143,7 @@ export function RecommendPage() {
             >
               <div className="min-w-0">
                 <div className="text-xs font-medium text-foreground">{t(row.labelKey, row.labelFallback)}</div>
-                <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
                   {t(row.descKey, row.descFallback)}
                 </div>
               </div>
@@ -174,7 +174,7 @@ export function RecommendPage() {
         <div className="flex items-center justify-between gap-3 rounded-lg border border-l2 px-3 py-2.5">
           <div className="min-w-0">
             <div className="text-xs font-medium text-foreground">{t("equip.cfgLimit", "每个会话的推荐次数")}</div>
-            <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+            <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
               {t("equip.cfgLimitDesc", "同一会话内最多出现几次推荐")}
             </div>
           </div>
@@ -194,12 +194,12 @@ export function RecommendPage() {
       </div>
 
       <div className="flex items-center justify-between gap-3 rounded-lg border border-l1 px-3 py-2.5">
-        <div className="min-w-0 text-[11px] text-muted-foreground">
+        <div className="min-w-0 text-2xs text-muted-foreground">
           {resetDone
             ? t("equip.cfgResetDone", "已重置")
             : t("equip.cfgResetDesc", "清除「推荐过未安装」的记录，并恢复被关闭的输入框建议")}
         </div>
-        <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-[11px]" onClick={() => void resetMemory()}>
+        <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-2xs" onClick={() => void resetMemory()}>
           <RotateCcw className="h-3 w-3" />
           {t("equip.cfgReset", "重置推荐记忆")}
         </Button>

@@ -32,7 +32,7 @@ export function HelpHint({
       <PopoverContent
         side="top"
         align="start"
-        className="z-[200] w-72 p-2.5 text-[11px] leading-relaxed"
+        className="z-[200] w-72 p-2.5 text-2xs leading-relaxed"
       >
         {content}
       </PopoverContent>

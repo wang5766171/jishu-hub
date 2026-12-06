@@ -69,7 +69,7 @@ interface CreateProps {
 }
 
 function FieldHelp({ children }: { children: React.ReactNode }) {
-  return <p className="text-[11px] leading-snug text-muted-foreground mt-1">{children}</p>;
+  return <p className="text-2xs leading-snug text-muted-foreground mt-1">{children}</p>;
 }
 
 function Labeled({
@@ -566,10 +566,10 @@ export function PluginCreateDialog({
                       {tp.icon}
                       <span className="text-xs font-medium">{tr(tp.nameKey, tp.nameFallback)}</span>
                     </span>
-                    <Badge variant="outline" className="px-1.5 text-[9px] leading-4 text-muted-foreground">
+                    <Badge variant="outline" className="px-1.5 text-2xs leading-4 text-muted-foreground">
                       {tr(tp.formKey, tp.formFallback)}
                     </Badge>
-                    <span className="text-[10px] leading-snug text-muted-foreground">
+                    <span className="text-2xs leading-snug text-muted-foreground">
                       {tr(tp.descKey, tp.descFallback)}
                     </span>
                   </button>
@@ -583,7 +583,7 @@ export function PluginCreateDialog({
             {/* 3a-2：能力段多选引导（创建模式）——先勾段后自动选型 */}
             {!isEdit && (
               <div className="rounded-lg border border-dashed border-l2 bg-muted/10 px-3 py-2.5">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
                   <span className="font-medium text-foreground/80">想组合多种能力？勾选要包含的段：</span>
                   {([
                     ["CLI 工具（命令）", segCli, setSegCli],
@@ -611,11 +611,11 @@ export function PluginCreateDialog({
                         pickType("custom");
                       }
                     }}
-                    className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+                    className="rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
                   >
                     按此选型
                   </button>
-                  <span className="text-[10px] text-muted-foreground/60">
+                  <span className="text-2xs text-muted-foreground/60">
                     智能体扩展（pi_extension 配置段）创建期无表单——保存后在详情页 TOML 编辑添加
                   </span>
                 </div>
@@ -660,10 +660,10 @@ export function PluginCreateDialog({
               {/* 模版 TOML 参考行 + 取消/创建（编辑区右上角）。 */}
               <div className="mt-2 flex items-start justify-between gap-2">
                 <details className="group min-w-0 flex-1">
-                  <summary className="text-[11px] text-muted-foreground cursor-pointer select-none">
+                  <summary className="text-2xs text-muted-foreground cursor-pointer select-none">
                     {tr("plugins.viewToml", "查看模版 TOML（manifest 格式参考）")}
                   </summary>
-                  <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted/60 p-3 text-[10px] leading-relaxed">
+                  <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted/60 p-3 text-2xs leading-relaxed">
                     {template.toml}
                   </pre>
                 </details>
@@ -689,7 +689,7 @@ export function PluginCreateDialog({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 px-2 text-[11px]"
+                          className="h-7 px-2 text-2xs"
                           onClick={() => void openSkillSources()}
                         >
                           <Sparkles className="h-3 w-3" />
@@ -698,7 +698,7 @@ export function PluginCreateDialog({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 px-2 text-[11px]"
+                          className="h-7 px-2 text-2xs"
                           onClick={() => void importSkillFromFile()}
                         >
                           <FileJson className="h-3 w-3" />
@@ -707,7 +707,7 @@ export function PluginCreateDialog({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 px-2 text-[11px]"
+                          className="h-7 px-2 text-2xs"
                           onClick={() => void importSkillFromFolder()}
                         >
                           <FolderOpen className="h-3 w-3" />
@@ -744,16 +744,16 @@ export function PluginCreateDialog({
                                     >
                                       <span className="flex items-center gap-1.5 text-xs text-foreground">
                                         <span className="truncate font-medium">{src.name}</span>
-                                        <Badge variant="outline" className="px-1 text-[9px] text-muted-foreground">
+                                        <Badge variant="outline" className="px-1 text-2xs text-muted-foreground">
                                           {src.agent}
                                         </Badge>
                                         {src.asset_count > 0 && (
-                                          <Badge variant="outline" className="px-1 text-[9px] text-amber-600 border-amber-500/50">
+                                          <Badge variant="outline" className="px-1 text-2xs text-amber-600 border-amber-500/50">
                                             {tr("plugins.skillAssetBadge", "含")} {src.asset_count} {tr("plugins.skillAssetUnit", "附件")}
                                           </Badge>
                                         )}
                                       </span>
-                                      <span className="line-clamp-2 text-[10px] leading-snug text-muted-foreground">
+                                      <span className="line-clamp-2 text-2xs leading-snug text-muted-foreground">
                                         {src.description || src.path}
                                       </span>
                                     </button>
@@ -936,7 +936,7 @@ export function PluginCreateDialog({
                           type="button"
                           onClick={() => switchMcpMode(mode)}
                           className={cn(
-                            "rounded-full border px-2.5 py-0.5 text-[10px] transition-colors",
+                            "rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
                             form.mcpMode === mode
                               ? "border-primary bg-primary/5 text-primary"
                               : "border-l2 text-muted-foreground",
@@ -960,7 +960,7 @@ export function PluginCreateDialog({
                             type="button"
                             onClick={() => patch({ mcpTransport: tp })}
                             className={cn(
-                              "rounded-full border px-2.5 py-0.5 text-[10px] transition-colors",
+                              "rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
                               form.mcpTransport === tp
                                 ? "border-primary bg-primary/5 text-primary"
                                 : "border-l2 text-muted-foreground",
@@ -1046,7 +1046,7 @@ export function PluginCreateDialog({
                         className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono"
                       />
                       {mcpJsonError ? (
-                        <p className="text-[11px] leading-snug text-destructive">{mcpJsonError}</p>
+                        <p className="text-2xs leading-snug text-destructive">{mcpJsonError}</p>
                       ) : (
                         <FieldHelp>{tr("plugins.hMcpJson", "")}</FieldHelp>
                       )}
@@ -1071,7 +1071,7 @@ export function PluginCreateDialog({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-7 px-2 text-[11px]"
+                      className="h-7 px-2 text-2xs"
                       onClick={() =>
                         patch({ skillEntries: [...form.skillEntries, { name: "", description: "", body: "" }] })
                       }
@@ -1081,19 +1081,19 @@ export function PluginCreateDialog({
                     </Button>
                   </div>
                   {skillFolder && (
-                    <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] leading-relaxed">
+                    <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-2xs leading-relaxed">
                       <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                       <div className="min-w-0 flex-1">
                         {tr("plugins.skillFolderNotice", "文件夹模式：将以目录形式创建插件，整目录携带")}{" "}
                         <span className="font-semibold">{skillFolder.assets}</span>{" "}
                         {tr("plugins.skillFolderNotice2", "个附属文件（references/scripts 等）；SKILL.md 按下方表单渲染。分发到各智能体时附件一并落地。")}
-                        <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground" title={skillFolder.dir}>
+                        <div className="mt-0.5 truncate font-mono text-2xs text-muted-foreground" title={skillFolder.dir}>
                           {skillFolder.dir}
                         </div>
                       </div>
                       <button
                         type="button"
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-hover hover:text-foreground"
+                        className="shrink-0 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-hover hover:text-foreground"
                         onClick={() => setSkillFolder(null)}
                       >
                         {tr("plugins.skillFolderExit", "改用纯文本")}
@@ -1101,14 +1101,14 @@ export function PluginCreateDialog({
                     </div>
                   )}
                   {form.skillEntries.length === 0 && (
-                    <p className="text-[11px] text-muted-foreground/70">
+                    <p className="text-2xs text-muted-foreground/70">
                       {tr("plugins.skillEntriesEmpty", "尚未声明 skill——点「添加 skill」或从已有 SKILL.md 导入。")}
                     </p>
                   )}
                   {form.skillEntries.map((entry, idx) => (
                     <div key={idx} className="space-y-2 rounded-md border border-l1 p-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-muted-foreground">
+                        <span className="text-2xs font-medium text-muted-foreground">
                           {tr("plugins.skillEntryLabel", "Skill")} #{idx + 1}
                         </span>
                         <Button
@@ -1188,7 +1188,7 @@ export function PluginCreateDialog({
               <div className="flex items-center justify-between">
                 <p className="text-xs font-medium">{tr("plugins.probeSection", "安装探测")}{
                 pluginType === "cli" ? (
-                  <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">{tr("plugins.probeToolHint", "（检测工具命令是否已安装，影响注入块的「状态」行）")}</span>
+                  <span className="ml-1.5 text-2xs font-normal text-muted-foreground">{tr("plugins.probeToolHint", "（检测工具命令是否已安装，影响注入块的「状态」行）")}</span>
                 ) : null
               }</p>
                 <Switch
@@ -1240,7 +1240,7 @@ export function PluginCreateDialog({
                     type="button"
                     onClick={() => patch({ transportKind: kind })}
                     className={cn(
-                      "rounded-full border px-2.5 py-0.5 text-[10px] transition-colors",
+                      "rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
                       form.transportKind === kind
                         ? "border-primary bg-primary/5 text-primary"
                         : "border-l2 text-muted-foreground",
@@ -1348,7 +1348,7 @@ export function PluginCreateDialog({
                           type="button"
                           onClick={() => patch({ configFormat: fmt })}
                           className={cn(
-                            "rounded-full border px-2.5 py-0.5 text-[10px] font-mono",
+                            "rounded-full border px-2.5 py-0.5 text-2xs font-mono",
                             form.configFormat === fmt
                               ? "border-primary bg-primary/5 text-primary"
                               : "border-l2 text-muted-foreground",
@@ -1370,7 +1370,7 @@ export function PluginCreateDialog({
                       type="button"
                       onClick={() => patch({ sessionStore: store })}
                       className={cn(
-                        "rounded-full border px-2.5 py-0.5 text-[10px]",
+                        "rounded-full border px-2.5 py-0.5 text-2xs",
                         form.sessionStore === store
                           ? "border-primary bg-primary/5 text-primary"
                           : "border-l2 text-muted-foreground",
@@ -1412,7 +1412,7 @@ export function PluginCreateDialog({
           {/* 底部固定：仅 schema 徽标（取消/创建均已上移编辑区右上角）。 */}
           <DialogFooter className="shrink-0">
             <div className="flex items-center gap-2 mr-auto">
-              <Badge variant="secondary" className="text-[10px] gap-1">
+              <Badge variant="secondary" className="text-2xs gap-1">
                 <Bot className="h-3 w-3" />
                 {tr("plugins.schemaVersion", "schema v1")}
               </Badge>
@@ -1440,14 +1440,14 @@ export function PluginCreateDialog({
           />
           {batchParsed ? (
             batchParsed.ok ? (
-              <p className="text-[11px] leading-snug text-muted-foreground">
+              <p className="text-2xs leading-snug text-muted-foreground">
                 {tr("plugins.mcpBatchDetected", "识别到")} {batchParsed.servers.length} 个：{batchParsed.servers.map((x) => x.name).join("、")}
               </p>
             ) : (
-              <p className="text-[11px] leading-snug text-destructive">{batchParsed.error}</p>
+              <p className="text-2xs leading-snug text-destructive">{batchParsed.error}</p>
             )
           ) : (
-            <p className="text-[11px] leading-snug text-muted-foreground">
+            <p className="text-2xs leading-snug text-muted-foreground">
               {tr("plugins.mcpBatchHint", "任一条目非法将整体报错，不会部分导入。")}
             </p>
           )}

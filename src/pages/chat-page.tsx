@@ -1914,7 +1914,7 @@ export function ChatPage({
               <div className="flex items-center justify-between px-5 h-[44px] border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-medium text-sm truncate">{displayName}</span>
-                  <span className="text-[11px] text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
+                  <span className="text-2xs text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <Button
@@ -2076,7 +2076,7 @@ export function ChatPage({
                           data-user-message="true"
                         >
                           <div className="max-w-[88%] min-w-0 flex flex-col items-end">
-                            <div className="flex items-center gap-2 mb-0.5 text-[11px]">
+                            <div className="flex items-center gap-2 mb-0.5 text-2xs">
                               <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 dark:text-amber-500">
                                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />

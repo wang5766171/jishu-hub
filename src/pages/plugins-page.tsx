@@ -197,7 +197,7 @@ function MountFaces({ pluginId, primary }: { pluginId: string; primary: FormValu
         return (
           <span
             key={k}
-            className="inline-flex items-center gap-0.5 rounded-full border border-l2 bg-muted/40 px-1.5 py-px text-[9px] text-muted-foreground/80"
+            className="inline-flex items-center gap-0.5 rounded-full border border-l2 bg-muted/40 px-1.5 py-px text-2xs text-muted-foreground/80"
           >
             <Icon className="h-2.5 w-2.5" />
             {label}
@@ -1002,7 +1002,7 @@ export function PluginsPage({
                   : plugin.display_name}
               </span>
               {plugin.core ? (
-                <span className="text-[10px] text-muted-foreground/60">—</span>
+                <span className="text-2xs text-muted-foreground/60">—</span>
               ) : (
                 <Switch
                   checked={plugin.enabled}
@@ -1015,14 +1015,14 @@ export function PluginsPage({
             {/* 徽章行：状态收敛（禁用显眼、其余轻量；核心引擎类目内不再重复徽章）。 */}
             <div className="flex min-h-[16px] flex-wrap items-center gap-1">
               {!plugin.enabled && !plugin.core && (
-                <Badge variant="outline" className="px-1 py-0 text-[9px] text-muted-foreground">
+                <Badge variant="outline" className="px-1 py-0 text-2xs text-muted-foreground">
                   {tr("plugins.disabledBadge", "已禁用")}
                 </Badge>
               )}
               {/* 需求14 M4（G8 状态统一）：待确认安装一等徽标（红色角标引导——
                   卡片直达确认动作，不必等 app 级模态轮询弹出）。 */}
               {pendingIds.has(plugin.id) && (
-                <Badge variant="outline" className="border-amber-500/50 px-1 py-0 text-[9px] text-amber-600">
+                <Badge variant="outline" className="border-amber-500/50 px-1 py-0 text-2xs text-amber-600">
                   {tr("plugins.pendingBadge", "待确认")}
                 </Badge>
               )}
@@ -1033,7 +1033,7 @@ export function PluginsPage({
               {identityOf(plugin, !!skillLedger[plugin.id]) === "core" && (() => {
                 const identity = IDENTITY_BADGE.core;
                 return (
-                  <Badge variant="outline" className={cn("px-1 py-0 text-[9px]", identity.cls)}>
+                  <Badge variant="outline" className={cn("px-1 py-0 text-2xs", identity.cls)}>
                     {tr(identity.key, identity.fallback)}
                   </Badge>
                 );
@@ -1041,7 +1041,7 @@ export function PluginsPage({
               {(() => {
                 const src = SOURCE_BADGE[sourceOf(plugin, !!skillLedger[plugin.id])];
                 return (
-                  <Badge variant="outline" className={cn("px-1 py-0 text-[9px]", src.cls)}>
+                  <Badge variant="outline" className={cn("px-1 py-0 text-2xs", src.cls)}>
                     {tr(src.key, src.fallback)}
                   </Badge>
                 );
@@ -1053,7 +1053,7 @@ export function PluginsPage({
                 if (!impl) return null;
                 const b = IMPL_BADGE[impl];
                 return (
-                  <Badge variant="outline" className={cn("px-1 py-0 text-[9px]", b.cls)}>
+                  <Badge variant="outline" className={cn("px-1 py-0 text-2xs", b.cls)}>
                     {tr(b.key, b.fallback)}
                   </Badge>
                 );
@@ -1061,19 +1061,19 @@ export function PluginsPage({
               {(() => {
                 const f = FORM_BADGE[formOf(plugin)];
                 return (
-                  <Badge variant="outline" className="border-l2 px-1 py-0 text-[9px] text-muted-foreground">
+                  <Badge variant="outline" className="border-l2 px-1 py-0 text-2xs text-muted-foreground">
                     {tr(f.key, f.fallback)}
                   </Badge>
                 );
               })()}
               {plugin.has_mcp && (
-                <Badge variant="outline" className="px-1 py-0 text-[9px]">
+                <Badge variant="outline" className="px-1 py-0 text-2xs">
                   {tr("plugins.mcpBadge", "MCP")}
                 </Badge>
               )}
               {plugin.has_mcp && mcpHealth[plugin.id] && (
                 <span
-                  className="inline-flex items-center gap-1 text-[9px] text-muted-foreground"
+                  className="inline-flex items-center gap-1 text-2xs text-muted-foreground"
                   title={mcpHealth[plugin.id].error ?? undefined}
                 >
                   <span
@@ -1094,7 +1094,7 @@ export function PluginsPage({
                 const stopped = deps.filter((d) => d.state === "disabled" || d.state === "missing");
                 if (stopped.length === 0) return null;
                 return (
-                  <Badge variant="outline" className="border-amber-500/50 px-1 py-0 text-[9px] text-amber-600">
+                  <Badge variant="outline" className="border-amber-500/50 px-1 py-0 text-2xs text-amber-600">
                     {!plugin.enabled
                       ? tr("market.cascadeDisabledTag", "因数据来源停用而停用")
                       : tr("market.manualOverrideWarn", "数据来源已停用（当前为手动启用）")}
@@ -1109,7 +1109,7 @@ export function PluginsPage({
               const deps = pluginDeps.get(plugin.id);
               if (!deps || deps.length === 0) return null;
               return (
-                <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground/80">
+                <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground/80">
                   <span className="shrink-0">{tr("market.basedOnLabel", "基于")}</span>
                   {deps.map((d) => (
                     <button
@@ -1133,40 +1133,48 @@ export function PluginsPage({
             })()}
             {/* 说明（v0.9.3 需求11 用户裁决：中文说明取代 id/版本显示；编码与
              * 版本等运维信息收进 title 悬停）。来源链：session → i18n →
-             * Rust description（[tool]/[skill] 首句或内置对照表）→ 类型兜底。 */}
-            <div
-              className="line-clamp-2 min-h-[26px] text-[10px] leading-[13px] text-muted-foreground/80"
-              title={[
-                plugin.id,
-                plugin.version ? `v${plugin.version}` : "",
-                installed != null
-                  ? installed
-                    ? `${tr("plugins.installed", "已安装")}${cliVersion ? ` v${cliVersion}` : ""}`
-                    : tr("plugins.notInstalled", "未安装")
-                  : "",
-                plugin.source_path ?? "",
-                !installed && status?.install_hint ? status.install_hint : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            >
-              {plugin.kind === "session"
-                ? tr(`sessionPlugins.${plugin.id.replace("session.", "")}.description`, plugin.display_name)
-                : plugin.description
-                  ? generalizeEngineCodename(plugin.description)
-                  : tr(
-                      plugin.kind === "builtin"
-                        ? "plugins.descFallbackBuiltin"
-                        : plugin.kind === "manifest"
-                          ? "plugins.descFallbackManifest"
-                          : "plugins.descFallbackTool",
-                      plugin.kind === "builtin"
-                        ? "内置智能体适配器"
-                        : plugin.kind === "manifest"
-                          ? "manifest 声明的自定义智能体"
-                          : "自定义能力插件",
-                    )}
-            </div>
+             * Rust description（[tool]/[skill] 首句或内置对照表）→ 类型兜底。
+             * 说明只显示两行；被截断时全文在 title 里（v0.10.1 字号下限提到 11px 后更容易截断）。 */}
+            {(() => {
+              const description =
+                plugin.kind === "session"
+                  ? tr(`sessionPlugins.${plugin.id.replace("session.", "")}.description`, plugin.display_name)
+                  : plugin.description
+                    ? generalizeEngineCodename(plugin.description)
+                    : tr(
+                        plugin.kind === "builtin"
+                          ? "plugins.descFallbackBuiltin"
+                          : plugin.kind === "manifest"
+                            ? "plugins.descFallbackManifest"
+                            : "plugins.descFallbackTool",
+                        plugin.kind === "builtin"
+                          ? "内置智能体适配器"
+                          : plugin.kind === "manifest"
+                            ? "manifest 声明的自定义智能体"
+                            : "自定义能力插件",
+                      );
+              return (
+                <div
+                  className="line-clamp-2 min-h-[26px] text-2xs leading-[13px] text-muted-foreground/80"
+                  title={[
+                    description,
+                    plugin.id,
+                    plugin.version ? `v${plugin.version}` : "",
+                    installed != null
+                      ? installed
+                        ? `${tr("plugins.installed", "已安装")}${cliVersion ? ` v${cliVersion}` : ""}`
+                        : tr("plugins.notInstalled", "未安装")
+                      : "",
+                    plugin.source_path ?? "",
+                    !installed && status?.install_hint ? status.install_hint : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                >
+                  {description}
+                </div>
+              );
+            })()}
             {/* 动作行：安装 / 面板 / 详情 / 编辑 / 卸载 / 加载中。v0.9.3
                 需求12 返工：详情（全插件）与设置编辑（有配置面的会话插件）
                 图标钮直达模态。 */}
@@ -1176,7 +1184,7 @@ export function PluginsPage({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-6 px-1.5 text-[10px]"
+                  className="h-6 px-1.5 text-2xs"
                   disabled={busy || installing}
                   onClick={() => handleInstall(plugin, status)}
                 >
@@ -1188,7 +1196,7 @@ export function PluginsPage({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-6 px-1.5 text-[10px]"
+                  className="h-6 px-1.5 text-2xs"
                   onClick={() => {
                     setPanelTarget(plugin);
                     setPanelOutputs({});
@@ -1211,7 +1219,7 @@ export function PluginsPage({
                     {upd?.has_update && (
                       <Button
                         size="sm"
-                        className="h-6 px-2 text-[10px]"
+                        className="h-6 px-2 text-2xs"
                         disabled={busyCard}
                         onClick={() =>
                           void (async () => {
@@ -1244,7 +1252,7 @@ export function PluginsPage({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-2 text-[10px]"
+                      className="h-6 px-2 text-2xs"
                       disabled={busyCard || checkingUpdates}
                       onClick={() =>
                         void (async () => {
@@ -1511,15 +1519,15 @@ export function PluginsPage({
             <Package className="h-4 w-4 shrink-0 text-primary/70" />
             <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" title={pkg}>{pkg}</span>
             {pin ? (
-              <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[9px]">{tr("plugins.identityBuiltin", "内置")}</Badge>
+              <Badge variant="secondary" className="shrink-0 px-1 py-0 text-2xs">{tr("plugins.identityBuiltin", "内置")}</Badge>
             ) : (
-              <Badge variant="outline" className="shrink-0 border-primary/40 px-1 py-0 text-[9px] text-primary">
+              <Badge variant="outline" className="shrink-0 border-primary/40 px-1 py-0 text-2xs text-primary">
                 {tr("plugins.badgeMarket", "市场安装")}
               </Badge>
             )}
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{ver ? `v${ver}` : ""}</span>
+            <span className="shrink-0 font-mono text-2xs text-muted-foreground">{ver ? `v${ver}` : ""}</span>
             {!extOn && (
-              <Badge variant="outline" className="shrink-0 px-1 py-0 text-[9px] text-muted-foreground">
+              <Badge variant="outline" className="shrink-0 px-1 py-0 text-2xs text-muted-foreground">
                 {tr("plugins.disabledBadge", "已禁用")}
               </Badge>
             )}
@@ -1543,7 +1551,7 @@ export function PluginsPage({
             )}
           </div>
           {meta?.description ? (
-            <p className="line-clamp-2 min-h-[26px] text-[10px] leading-[13px] text-muted-foreground/80" title={meta.description}>
+            <p className="line-clamp-2 min-h-[26px] text-2xs leading-[13px] text-muted-foreground/80" title={meta.description}>
               {meta.description}
             </p>
           ) : (
@@ -1556,7 +1564,7 @@ export function PluginsPage({
             const launch = () =>
               onLaunchDescribe?.(buildGuiAdaptDraft(t, { title: entry.display, packageName: `npm:${pkg}` }));
             return (
-              <div className="flex min-h-[18px] flex-wrap items-center gap-1 text-[10px] text-muted-foreground/80">
+              <div className="flex min-h-[18px] flex-wrap items-center gap-1 text-2xs text-muted-foreground/80">
                 <span className="shrink-0">{tr("market.extGuiLabel", "界面")}</span>
                 {entry.adapters.length > 0 ? (
                   <>
@@ -1574,7 +1582,7 @@ export function PluginsPage({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-4 px-1.5 text-[9px]"
+                      className="h-4 px-1.5 text-2xs"
                       onClick={launch}
                     >
                       {tr("market.addAdaptAction", "新增适配")}
@@ -1606,7 +1614,7 @@ export function PluginsPage({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-4 px-1.5 text-[9px]"
+                      className="h-4 px-1.5 text-2xs"
                       onClick={launch}
                     >
                       {tr("market.adaptAction", "适配")}
@@ -1616,7 +1624,7 @@ export function PluginsPage({
               </div>
             );
           })()}
-          <div className="mt-auto flex flex-wrap items-center gap-1 pt-0.5 text-[10px] text-muted-foreground/70">
+          <div className="mt-auto flex flex-wrap items-center gap-1 pt-0.5 text-2xs text-muted-foreground/70">
             {/* 关着的卡不显示更新态、也不出更新类动作（EF-9）：关着的包没有注册，「更新」点了后端
                 什么都不做；「卸载更新」会把它按内置版本重新装回去并重新注册——卡上写着关着，引擎却在装载。 */}
             {extOn &&
@@ -1641,7 +1649,7 @@ export function PluginsPage({
             {extOn && upd?.has_update && (
               <Button
                 size="sm"
-                className="h-6 px-2 text-[10px]"
+                className="h-6 px-2 text-2xs"
                 disabled={busyCard}
                 onClick={() => runPkg(() => invokeCommand("extension_update", { packages: [pkg] }))}
               >
@@ -1653,7 +1661,7 @@ export function PluginsPage({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-[10px]"
+                className="h-6 px-2 text-2xs"
                 disabled={busyCard || checkingUpdates}
                 onClick={checkOne}
               >
@@ -1737,7 +1745,7 @@ export function PluginsPage({
               <div className="space-y-3 text-sm">
                 <p className="leading-relaxed text-muted-foreground">{extDetailMeta.description || "-"}</p>
                 {extDetailMeta.category && (
-                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <div className="flex flex-wrap gap-1.5 text-2xs">
                     <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{extDetailMeta.category}</span>
                   </div>
                 )}
@@ -1822,7 +1830,7 @@ export function PluginsPage({
           <p className="text-xs text-muted-foreground mt-1">{tr("plugins.desc", "")}</p>
           {/* v0.9.0 需求11/12 终版裁决：页外零 MCP 入口——MCP/skills 等一切能力
               经插件机制统一管控（创建走「新建插件」；四家注入由启停/启动自动同步）。 */}
-          <p className="text-[11px] text-muted-foreground/70 mt-0.5">
+          <p className="text-2xs text-muted-foreground/70 mt-0.5">
             {tr("plugins.unifiedNote", "MCP、skills、面板等能力统一通过插件机制管理")}
           </p>
         </div>
@@ -1916,7 +1924,7 @@ export function PluginsPage({
           <div className="flex items-center gap-2 text-sm font-medium text-amber-600">
             <ShieldAlert className="h-4 w-4" />
             {tr("plugins.pendingSectionTitle", "待确认安装")}
-            <Badge variant="outline" className="border-amber-500/50 px-1.5 py-0 text-[10px] text-amber-600">
+            <Badge variant="outline" className="border-amber-500/50 px-1.5 py-0 text-2xs text-amber-600">
               {pendingInstalls.length}
             </Badge>
           </div>
@@ -1924,7 +1932,7 @@ export function PluginsPage({
             {pendingInstalls.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                 <span className="font-medium text-foreground">{p.name}</span>
-                <span className="font-mono text-[10px] text-muted-foreground/70">{p.id}</span>
+                <span className="font-mono text-2xs text-muted-foreground/70">{p.id}</span>
                 <span className="text-muted-foreground">
                   {p.mount} · {(p.assets ?? []).length > 0
                     ? `${(p.assets ?? []).length} ${tr("plugins.pendingAssetUnit", "个文件")}`
@@ -1934,7 +1942,7 @@ export function PluginsPage({
                 <span className="flex-1" />
                 <Button
                   size="sm"
-                  className="h-6 px-2 text-[10px]"
+                  className="h-6 px-2 text-2xs"
                   onClick={() => void (async () => {
                     try {
                       await invokeCommand("plugin_set_enabled", { pluginId: p.id, enabled: true });
@@ -1949,7 +1957,7 @@ export function PluginsPage({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-6 px-2 text-[10px]"
+                  className="h-6 px-2 text-2xs"
                   onClick={() => void (async () => {
                     try {
                       await invokeCommand("plugin_set_enabled", { pluginId: p.id, enabled: false });
@@ -1990,7 +1998,7 @@ export function PluginsPage({
             >
               {tr(cat.labelKey, cat.fallback)}
               {/* 读不到、也从没读到过：计数是「不明」，不显示成 0（二轮评审 P2-1）。 */}
-              <span className={cn("text-[10px] tabular-nums", active ? "opacity-80" : "opacity-50")}>
+              <span className={cn("text-2xs tabular-nums", active ? "opacity-80" : "opacity-50")}>
                 {cat.key === "extension" && extInstalledUnreadable && items.length === 0 ? "–" : items.length}
               </span>
             </button>
@@ -2005,7 +2013,7 @@ export function PluginsPage({
         {/* 筛选维度分组（十二轮样式优化；十七轮小组不折行；十八轮四组：
             实现（配置/混合——code 无产出件不放 chip，内置/市场安装移来源组）
             → 来源（内置/自建/市场安装，新增组排实现后）→ 形态（九类+两兜底）。 */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-2xs">
           <div className="flex items-center gap-1.5">
             <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
               {tr("plugins.implFilterLabel", "实现")}
@@ -2289,11 +2297,11 @@ export function PluginsPage({
                     {panelRunning === index ? tr("plugins.panelRunning", "执行中…") : tr("plugins.panelRun", "执行")}
                   </Button>
                 </div>
-                <p className="mt-1 truncate text-[11px] text-muted-foreground" title={item.command}>
+                <p className="mt-1 truncate text-2xs text-muted-foreground" title={item.command}>
                   <code>{item.command}</code>
                 </p>
                 {panelOutputs[index] && (
-                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted/60 p-2 text-[11px]">
+                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted/60 p-2 text-2xs">
                     {panelOutputs[index]}
                   </pre>
                 )}
@@ -2373,17 +2381,21 @@ function DevLogCard() {
       {/* 徽章行（十七轮样式对齐；二十轮用户裁决：日志中心归侧边栏面板
           形态——加形态徽章，参与形态筛选联动）。 */}
       <div className="flex min-h-[16px] flex-wrap items-center gap-1">
-        <Badge variant="outline" className={cn("px-1 py-0 text-[9px]", IDENTITY_BADGE.core.cls)}>
+        <Badge variant="outline" className={cn("px-1 py-0 text-2xs", IDENTITY_BADGE.core.cls)}>
           {t("plugins.coreBadge", "核心引擎")}
         </Badge>
-        <Badge variant="outline" className="border-l2 px-1 py-0 text-[9px] text-muted-foreground">
+        <Badge variant="outline" className="border-l2 px-1 py-0 text-2xs text-muted-foreground">
           {t("plugins.formSidebarPanel", "侧边栏面板")}
         </Badge>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-2xs text-muted-foreground">
           {t("plugins.devLogKind", { defaultValue: "调试能力" })}
         </span>
       </div>
-      <p className="line-clamp-2 min-h-[26px] text-[10px] leading-[13px] text-muted-foreground/80">
+      {/* 说明只显示两行，被截断时全文在 title 里 */}
+      <p
+        className="line-clamp-2 min-h-[26px] text-2xs leading-[13px] text-muted-foreground/80"
+        title={t("plugins.devLogDesc", { defaultValue: "开启后显示会话区日志中心入口（含生产构建），全流程会话流转/时序日志可复制导出，便于问题排查。默认关闭。" })}
+      >
         {t("plugins.devLogDesc", { defaultValue: "开启后显示会话区日志中心入口（含生产构建），全流程会话流转/时序日志可复制导出，便于问题排查。默认关闭。" })}
       </p>
       {alertNode}

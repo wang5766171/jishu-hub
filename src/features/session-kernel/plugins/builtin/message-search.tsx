@@ -79,10 +79,10 @@ function SearchPanelBody({ ctx }: { ctx: SessionKernelContext }) {
                 i === current ? "bg-primary/10" : "hover:bg-hover",
               )}
             >
-              <div className="text-[10px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 {t("sessionPlugins.search.messageIndex", "消息")} {match.messageIndex + 1}
               </div>
-              <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-foreground/80">
+              <div className="mt-0.5 line-clamp-2 text-2xs leading-snug text-foreground/80">
                 {match.excerpt}
               </div>
             </button>

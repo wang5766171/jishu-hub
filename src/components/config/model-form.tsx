@@ -93,7 +93,7 @@ export function ModelForm({
           {existingModel
             ? `${t("config.editModel")}: ${existingModel.id}`
             : t("config.addModel")}
-          <span className="ml-2 text-[10px] text-muted-foreground font-mono">
+          <span className="ml-2 text-2xs text-muted-foreground font-mono">
             {providerName}
           </span>
         </div>
@@ -138,7 +138,7 @@ export function ModelForm({
             </option>
           ))}
         </select>
-        <p className="text-[10px] text-muted-foreground/70">
+        <p className="text-2xs text-muted-foreground/70">
           {t("config.modelTemplateHint")}
         </p>
       </div>
@@ -256,7 +256,7 @@ export function ModelForm({
               </label>
             ))}
           </div>
-          <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+          <p className="text-2xs leading-relaxed text-muted-foreground/70">
             {t("config.thinkingLevelsHint")}
           </p>
         </div>

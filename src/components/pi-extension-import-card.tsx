@@ -109,10 +109,10 @@ export function PiExtensionImportCard() {
             <div className="text-sm font-semibold text-foreground">
               {discovered.length > 1 ? i18n.t("extImport.foundMany", { count: discovered.length, defaultValue: "" }) : i18n.t("extImport.foundOne", { defaultValue: "" })}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{current.path}</div>
+            <div className="mt-0.5 font-mono text-2xs text-muted-foreground">{current.path}</div>
 
             {/* 静态发现的能力（7b 两栏之一） */}
-            <div className="mt-3 rounded-md border border-l1 bg-muted/20 px-3 py-2 text-[11px] leading-relaxed">
+            <div className="mt-3 rounded-md border border-l1 bg-muted/20 px-3 py-2 text-2xs leading-relaxed">
               <div className="font-medium text-foreground/80">{i18n.t("extImport.capabilities", { defaultValue: "" })}</div>
               <div className="mt-1 space-y-0.5 text-muted-foreground">
                 {current.summary.tools.length > 0 && <div>{i18n.t("extImport.tools", { list: current.summary.tools.join("、"), defaultValue: "" })}</div>}
@@ -124,7 +124,7 @@ export function PiExtensionImportCard() {
               </div>
             </div>
             {/* 未发现的潜在风险（两栏之二） */}
-            <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed">
+            <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-2xs leading-relaxed">
               <div className="font-medium text-amber-600">{i18n.t("extImport.risks", { defaultValue: "" })}</div>
               {current.summary.file_ops && <div>{i18n.t("extImport.riskFileOps", { defaultValue: "" })}</div>}
               {current.summary.network && <div>{i18n.t("extImport.riskNetwork", { defaultValue: "" })}</div>}
@@ -133,11 +133,11 @@ export function PiExtensionImportCard() {
                 <div className="text-muted-foreground">{i18n.t("extImport.noRisksFound", { defaultValue: "" })}</div>
               )}
               <div className="mt-1 font-medium text-destructive">{notes?.arbitraryCodeWarning}</div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground/70">{notes?.knownBypassSurface}</div>
+              <div className="mt-0.5 text-2xs text-muted-foreground/70">{notes?.knownBypassSurface}</div>
             </div>
 
             {scanError && (
-              <div className="mt-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
+              <div className="mt-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
                 {scanError}
               </div>
             )}
@@ -150,7 +150,7 @@ export function PiExtensionImportCard() {
                     type="button"
                     onClick={() => setDetail(d)}
                     className={
-                      "rounded-md border px-2 py-0.5 font-mono text-[10px] " +
+                      "rounded-md border px-2 py-0.5 font-mono text-2xs " +
                       (d.file_name === current.file_name
                         ? "border-primary/60 bg-primary/5 text-foreground"
                         : "border-l2 text-muted-foreground hover:text-foreground")
@@ -194,7 +194,7 @@ export function PiExtensionImportCard() {
             </div>
           </div>
         </div>
-        <button type="button" onClick={() => void refresh()} className="mt-3 flex items-center gap-1 text-[10px] text-muted-foreground/60 hover:text-foreground">
+        <button type="button" onClick={() => void refresh()} className="mt-3 flex items-center gap-1 text-2xs text-muted-foreground/60 hover:text-foreground">
           <FileCode2 className="h-3 w-3" />
           {i18n.t("extImport.rescan", { defaultValue: "" })}
         </button>

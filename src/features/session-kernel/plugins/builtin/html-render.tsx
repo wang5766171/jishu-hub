@@ -162,7 +162,7 @@ function HtmlZoomOverlay({ code, onClose }: { code: string; onClose: () => void 
               >
                 <ExternalLink className="h-3.5 w-3.5" />
               </button>
-              <span className="ml-auto select-none rounded border border-l2 px-1.5 py-0.5 text-[10px] text-muted-foreground/70">
+              <span className="ml-auto select-none rounded border border-l2 px-1.5 py-0.5 text-2xs text-muted-foreground/70">
                 {t("sessionPlugins.htmlRender.escHint", "ESC 关闭")}
               </span>
               <button
@@ -210,7 +210,7 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
   return (
     <div className="my-2 overflow-hidden rounded-lg border border-l2">
       <div className="flex items-center gap-1 border-b border-l1 bg-muted/40 px-2 py-1">
-        <span className="text-[10px] font-medium text-muted-foreground">
+        <span className="text-2xs font-medium text-muted-foreground">
           {t("sessionPlugins.htmlRender.cardTitle", "HTML 渲染")}
         </span>
         <div className="ml-auto flex items-center gap-0.5">

@@ -138,7 +138,7 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
             className="h-7 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
         </div>
-        <div className="px-3 pb-1 pt-2 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground/70">
+        <div className="px-3 pb-1 pt-2 text-2xs font-medium uppercase tracking-wide text-muted-foreground/70">
           {t("gitBranch.local")}
         </div>
         <div data-git-branch-list="" className="max-h-64 overflow-y-auto p-1">

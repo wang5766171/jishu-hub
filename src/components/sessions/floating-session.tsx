@@ -151,7 +151,7 @@ export function FloatingSessionView() {
         <span className="text-xs font-medium truncate flex-1" title={sessionName}>{sessionName}</span>
         {/* 需求2（v0.9.4）：dev 下悬浮窗标题栏同步展示徽标（与主窗同款）。 */}
         {import.meta.env.DEV && (
-          <span className="shrink-0 rounded bg-amber-500 px-1 py-px text-[9px] font-bold tracking-widest text-black">
+          <span className="shrink-0 rounded bg-amber-500 px-1 py-px text-2xs font-bold tracking-widest text-black">
             DEV
           </span>
         )}
@@ -182,7 +182,7 @@ export function FloatingSessionView() {
           <StatusIndicator status={status} />
         </span>
         <span
-          className="text-[11px] text-muted-foreground truncate"
+          className="text-2xs text-muted-foreground truncate"
           title={agentName}
         >
           {agentName}
@@ -203,7 +203,7 @@ export function FloatingSessionView() {
               </div>
             )}
             {lastText && (
-              <p className="text-[11px] text-muted-foreground truncate leading-tight">{lastText}</p>
+              <p className="text-2xs text-muted-foreground truncate leading-tight">{lastText}</p>
             )}
             {!toolName && !lastText && (
               <div className="flex items-center gap-1.5">

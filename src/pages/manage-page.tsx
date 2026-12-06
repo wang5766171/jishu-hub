@@ -204,7 +204,7 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
         <nav className="mt-4 flex-1 space-y-5 overflow-y-auto px-3">
           {menuGroups.map((group) => (
             <div key={group.titleKey} className="space-y-1">
-              <div className="px-2 pb-0.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
+              <div className="px-2 pb-0.5 text-2xs font-medium tracking-wide text-muted-foreground/70">
                 {tr(group.titleKey, group.titleFallback)}
               </div>
               {group.items.map(({ id, icon: Icon, labelKey, fallback }) => (

@@ -88,7 +88,7 @@ export function ProjectCard({
       )}
       {mergedCount != null && mergedCount > 0 && (
         <div className="absolute top-2 right-2 z-10">
-          <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] bg-primary/10 text-primary rounded">
+          <span className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-primary/10 text-primary rounded">
             {t("projects.mergedCount", { count: mergedCount })}
           </span>
         </div>
@@ -113,7 +113,7 @@ export function ProjectCard({
             {visibleAgents.map((agent) => (
               <span
                 key={agent.id}
-                className="inline-flex max-w-[8rem] items-center rounded-full border border-l2 bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                className="inline-flex max-w-[8rem] items-center rounded-full border border-l2 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground"
                 title={agent.label}
               >
                 <span className="truncate">{agent.label}</span>
@@ -126,7 +126,7 @@ export function ProjectCard({
                   event.stopPropagation();
                   setAgentsExpanded((expanded) => !expanded);
                 }}
-                className="inline-flex items-center rounded-full border border-l2 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="inline-flex items-center rounded-full border border-l2 px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 title={t("projects.viewAllAgents")}
               >
                 {agentsExpanded ? t("projects.collapseAgents") : `+${projectAgents.length - 2}`}
@@ -136,7 +136,7 @@ export function ProjectCard({
         ) : (
           <div className="mt-2 flex flex-wrap items-center gap-1">
             <span
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-l2 bg-muted/30 px-1.5 py-0.5 text-[10px] italic text-muted-foreground/80"
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-l2 bg-muted/30 px-1.5 py-0.5 text-2xs italic text-muted-foreground/80"
               title={t("projects.untrackedHint")}
             >
               <CircleSlash className="h-2.5 w-2.5" />
@@ -152,14 +152,14 @@ export function ProjectCard({
             {meta.tags.slice(0, 2).map(tag => (
               <span
                 key={tag}
-                className="inline-flex items-center px-1.5 py-0.5 text-[10px] bg-secondary text-secondary-foreground rounded cursor-pointer hover:bg-primary/20 hover:text-primary transition-colors"
+                className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-secondary text-secondary-foreground rounded cursor-pointer hover:bg-primary/20 hover:text-primary transition-colors"
                 onClick={(e) => { e.stopPropagation(); onTagClick?.(tag); }}
               >
                 {tag}
               </span>
             ))}
             {meta.tags.length > 2 && (
-              <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] bg-muted text-muted-foreground rounded">
+              <span className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-muted text-muted-foreground rounded">
                 +{meta.tags.length - 2}
               </span>
             )}

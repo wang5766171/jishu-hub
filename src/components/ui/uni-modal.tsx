@@ -118,7 +118,7 @@ export function UniModalHeader({
       <div className="min-w-0">
         <div className="text-sm font-semibold">{title}</div>
         {subtitle ? (
-          <div className="mt-0.5 text-[11px] text-muted-foreground">{subtitle}</div>
+          <div className="mt-0.5 text-2xs text-muted-foreground">{subtitle}</div>
         ) : null}
       </div>
       <div className="flex items-center gap-2">

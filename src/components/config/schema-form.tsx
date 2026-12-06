@@ -135,7 +135,7 @@ const StringListField = memo(function StringListField({
   return (
     <div className="space-y-1">
       <label className="text-xs font-medium text-foreground">{field.label}</label>
-      {field.hint && <p className="text-[10px] text-muted-foreground">{field.hint}</p>}
+      {field.hint && <p className="text-2xs text-muted-foreground">{field.hint}</p>}
       <div className="space-y-1">
         {items.map((item, i) => (
           <div key={i} className="flex items-center gap-1">
@@ -159,7 +159,7 @@ const StringListField = memo(function StringListField({
         ))}
         <button
           onClick={() => onChange([...items, ""])}
-          className="text-[10px] text-muted-foreground hover:text-foreground"
+          className="text-2xs text-muted-foreground hover:text-foreground"
         >
           + Add
         </button>
@@ -218,7 +218,7 @@ const KvListField = memo(function KvListField({
         ))}
         <button
           onClick={() => onChange({ ...(value as Record<string, string> ?? {}), "": "" })}
-          className="text-[10px] text-muted-foreground hover:text-foreground"
+          className="text-2xs text-muted-foreground hover:text-foreground"
         >
           + Add
         </button>
@@ -291,7 +291,7 @@ export const SchemaForm = memo(function SchemaForm({
           <div>
             <h3 className="text-sm font-semibold text-foreground">{section.title}</h3>
             {section.description && (
-              <p className="text-[11px] text-muted-foreground mt-0.5">{section.description}</p>
+              <p className="text-2xs text-muted-foreground mt-0.5">{section.description}</p>
             )}
           </div>
           <div className="space-y-3 pl-1">

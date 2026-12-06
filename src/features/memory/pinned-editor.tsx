@@ -210,7 +210,7 @@ export function PinnedEditor({ sessionId, item, projectPath, singleOverLimit, on
       </div>
 
       {!isNew && item ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
           <span>{t("memory.pinnedAt", { time: formatShortDateTime(item.added_at) })}</span>
           <span aria-hidden="true">·</span>
           <span>{t(originLabelKey(item.origin))}</span>

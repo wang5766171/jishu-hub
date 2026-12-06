@@ -163,7 +163,7 @@ export function PluginHybridWizard({
   };
 
   if (!open) return null;
-  const label = "mb-1 block text-[11px] font-medium text-muted-foreground";
+  const label = "mb-1 block text-2xs font-medium text-muted-foreground";
   const inputCls = "h-7 w-full rounded-md border border-l2 bg-transparent px-2 text-xs outline-none focus:border-primary/60";
 
   // 批次1 统一弹窗：外壳收敛 UniModal（z-80/遮罩/Esc），编辑器/预览链不变。
@@ -174,7 +174,7 @@ export function PluginHybridWizard({
       <UniModalHeader
         title={t("plugins.wiz.hybridTitle", "混合插件向导") + "（TOML + component.js）"}
         subtitle={t("plugins.wiz.hybridSubtitle", "")}
-        trailing={<span className="font-mono text-[10px] text-muted-foreground/70">{id}</span>}
+        trailing={<span className="font-mono text-2xs text-muted-foreground/70">{id}</span>}
         onClose={() => onOpenChange(false)}
       />
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
@@ -190,7 +190,7 @@ export function PluginHybridWizard({
                   <option key={s.value} value={s.value}>{t(s.labelKey, "")}</option>
                 ))}
               </select>
-              <div className="mt-0.5 text-[10px] text-muted-foreground/70">{t(SOURCE_TYPES.find((s) => s.value === sourceType)?.hintKey ?? "", "")}</div>
+              <div className="mt-0.5 text-2xs text-muted-foreground/70">{t(SOURCE_TYPES.find((s) => s.value === sourceType)?.hintKey ?? "", "")}</div>
             </div>
             <div>
               <span className={label}>{t("plugins.wiz.mountLabel", "挂载（@file: 限定数据面）")}</span>
@@ -205,18 +205,18 @@ export function PluginHybridWizard({
           <div className="mt-4 grid grid-cols-[1fr_340px] gap-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-medium text-muted-foreground">{t("plugins.wiz.codeSection", "")}</span>
+                <span className="text-2xs font-medium text-muted-foreground">{t("plugins.wiz.codeSection", "")}</span>
                 <button
                   type="button"
                   onClick={() => setShowApiRef((v) => !v)}
-                  className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                  className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-foreground"
                 >
                   <BookOpen className="h-3 w-3" />
                   {t("plugins.wiz.apiRef", "API 参考")}
                 </button>
               </div>
               {showApiRef && (
-                <div className="mb-2 rounded-md border border-l1 bg-muted/20 px-3 py-2 font-mono text-[10px] leading-relaxed text-muted-foreground">
+                <div className="mb-2 rounded-md border border-l1 bg-muted/20 px-3 py-2 font-mono text-2xs leading-relaxed text-muted-foreground">
                   <div><span className="text-foreground/80">api.</span>h(tag, props, ...children) · useState · useEffect · useMemo · useRef · useCallback · t(key, fallback) · cn(...cls)</div>
                   <div><span className="text-foreground/80">props.</span>{t("plugins.wiz.apiPropsLine", "")}</div>
                   <div><span className="text-foreground/80">{t("plugins.wiz.apiRegisterLabel", "")}.</span>JishuPlugin.register("{id}", {"{"} version: 1, component (api) =&gt; (props) =&gt; vnode {"}"})</div>
@@ -234,7 +234,7 @@ export function PluginHybridWizard({
               />
             </div>
             <div>
-              <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">{t("plugins.wiz.livePreview", "")}</div>
+              <div className="mb-1.5 text-2xs font-medium text-muted-foreground">{t("plugins.wiz.livePreview", "")}</div>
               <HybridPreviewPanel
                 source={effectiveCode}
                 pluginId={id}
@@ -245,8 +245,8 @@ export function PluginHybridWizard({
           </div>
 
           <div className="mt-3 rounded-lg bg-muted/40 p-2.5">
-            <div className="mb-1 text-[10px] font-medium text-muted-foreground">{t("plugins.wiz.tomlPreview", { id })}</div>
-            <pre className="max-h-28 overflow-auto font-mono text-[10px] leading-relaxed text-foreground/80">{buildToml()}</pre>
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">{t("plugins.wiz.tomlPreview", { id })}</div>
+            <pre className="max-h-28 overflow-auto font-mono text-2xs leading-relaxed text-foreground/80">{buildToml()}</pre>
           </div>
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-l1 px-5 py-3">

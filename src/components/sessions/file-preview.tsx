@@ -46,7 +46,7 @@ export function FilePreview({ files, onLabelChange, onRemove }: FilePreviewProps
                 ) : (
                   <FileText className="h-6 w-6 text-muted-foreground" />
                 )}
-                <span className="text-[9px] text-muted-foreground text-center leading-tight line-clamp-2 w-full">
+                <span className="text-2xs text-muted-foreground text-center leading-tight line-clamp-2 w-full">
                   {file.filename}
                 </span>
               </div>
@@ -60,7 +60,7 @@ export function FilePreview({ files, onLabelChange, onRemove }: FilePreviewProps
             <input
               value={file.label}
               onChange={(e) => onLabelChange(file.id, e.target.value)}
-              className="w-full text-[10px] text-center mt-0.5 border rounded px-0.5 py-0"
+              className="w-full text-2xs text-center mt-0.5 border rounded px-0.5 py-0"
             />
           </div>
           );

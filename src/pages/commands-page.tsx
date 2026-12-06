@@ -78,7 +78,7 @@ export function CommandsPage() {
           <h2 className="text-xl font-semibold">{t("commands.title")}</h2>
           <AgentSwitcher value={activeId} onChange={setManageAgent}>
             {active && (
-              <span className="text-[11px] font-medium text-muted-foreground">{active.display_name}</span>
+              <span className="text-2xs font-medium text-muted-foreground">{active.display_name}</span>
             )}
           </AgentSwitcher>
         </div>

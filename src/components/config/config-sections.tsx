@@ -398,7 +398,7 @@ export function ConfigModelsZone({
             )}
             <div className="space-y-1.5 rounded-md border border-l1 bg-muted/20 p-4">
               <div className="flex items-center justify-between">
-                <Label className="text-[10px] text-muted-foreground/80">
+                <Label className="text-2xs text-muted-foreground/80">
                   {t("config.models")}
                   {codexDirectLoading ? " …" : ""}
                 </Label>
@@ -418,7 +418,7 @@ export function ConfigModelsZone({
                 </Button>
               </div>
               {codexDirectModels.length === 0 ? (
-                <p className="px-1 text-[10px] text-muted-foreground/70">
+                <p className="px-1 text-2xs text-muted-foreground/70">
                   {t("config.noModelsHint")}
                 </p>
               ) : (
@@ -764,7 +764,7 @@ export function ConfigAdvancedZone({
           <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-dashed border-l2 px-3 py-2">
             <div className="min-w-0">
               <p className="text-xs font-medium">{t("config.thinkingBudgetTitle")}</p>
-              <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+              <p className="text-2xs leading-relaxed text-muted-foreground/70">
                 {t("config.thinkingBudgetHint")}
               </p>
             </div>
@@ -804,7 +804,7 @@ export function ConfigAdvancedZone({
               />
               {locked ? (
                 <span
-                  className="shrink-0 whitespace-nowrap text-[10px] text-muted-foreground/70"
+                  className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground/70"
                   title={t("config.envLockedModelHint")}
                 >
                   {t("config.envLockedModelHint")}
@@ -886,7 +886,7 @@ export function ConfigAdvancedZone({
                 </option>
               ))}
             </select>
-            <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+            <p className="text-2xs leading-relaxed text-muted-foreground/70">
               {t("config.reasoningEffortHint")}
             </p>
           </div>

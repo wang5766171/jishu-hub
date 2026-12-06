@@ -83,7 +83,7 @@ export function AdvancedBlock({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/70">
+      <div className="flex items-center gap-0.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground/70">
         {title}
         {help && <SectionHelp content={help} />}
       </div>
@@ -104,7 +104,7 @@ export function AgentStatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border border-l2 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground/80",
+        "inline-flex items-center gap-1.5 rounded-full border border-l2 bg-muted/40 px-2 py-0.5 text-2xs text-foreground/80",
       )}
     >
       <span

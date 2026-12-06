@@ -161,7 +161,7 @@ export function MemoryList(props: MemoryListProps) {
       >
         {body}
       </div>
-      {searching ? <p className="mt-1 text-[11px] text-muted-foreground">{t("memory.searchingContent")}</p> : null}
+      {searching ? <p className="mt-1 text-2xs text-muted-foreground">{t("memory.searchingContent")}</p> : null}
     </div>
   );
 }
@@ -199,7 +199,7 @@ function MemoryListRow({ entry, snippet, selected, dirty, t, onSelect, onCleanup
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className="truncate text-sm font-medium">{entry.file}</span>
-            <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+            <Badge variant="outline" className="h-4 px-1.5 text-2xs">
               {stale ? t("memory.stale") : t(tierLabelKey(entry.meta?.tier))}
             </Badge>
             {dirty ? (
@@ -214,7 +214,7 @@ function MemoryListRow({ entry, snippet, selected, dirty, t, onSelect, onCleanup
             {stale ? t("memory.staleRowHint") : (snippet ?? entry.summary)}
           </span>
         </span>
-        <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">
+        <span className="shrink-0 pt-0.5 text-2xs text-muted-foreground">
           {formatRelativeTime(entry.meta?.updated_at, t)}
         </span>
       </button>

@@ -117,7 +117,7 @@ function TodoCapsule({ ctx }: { ctx: SessionKernelContext }) {
   return (
     <>
       <ListTodo className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-[11px] font-medium text-foreground/90">
+      <span className="truncate text-2xs font-medium text-foreground/90">
         {visible.length > 0
           ? `${done}/${visible.length}`
           : t("sessionPlugins.todoBoard.title", "待办")}
@@ -200,7 +200,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 概要头：进度 + 子代理并行指示。 */}
-      <div className="flex items-center gap-2 border-b border-l1 px-3 py-1.5 text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-2 border-b border-l1 px-3 py-1.5 text-2xs text-muted-foreground">
         <span className="font-mono">
           {completed.length}/{visible.length}
         </span>
@@ -219,7 +219,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
           const allDone = batch.every((t) => t.status === "completed");
           return (
             <details key={`batch-${i}`} className="group border-b border-l1 px-2 py-1">
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[10px] text-muted-foreground">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 text-2xs text-muted-foreground">
                 <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
                 {tr("sessionPlugins.todoBoard.batchDone", "已完成批次 · {{n}} 条").replace("{{n}}", String(batch.length))}
               </summary>
@@ -230,7 +230,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
           );
         })}
         {state.batches.length > 1 && (
-          <div className="px-3 pb-1 pt-2 text-[10px] font-medium text-foreground/80">
+          <div className="px-3 pb-1 pt-2 text-2xs font-medium text-foreground/80">
             {tr("sessionPlugins.todoBoard.batchCurrent", "当前批次")}
           </div>
         )}

@@ -43,7 +43,7 @@ export function ConfigPage({
           switcherSlot={
             <AgentSwitcher value={activeId} onChange={setManageAgent}>
               {active && (
-                <span className="text-[11px] font-medium text-muted-foreground">{active.display_name}</span>
+                <span className="text-2xs font-medium text-muted-foreground">{active.display_name}</span>
               )}
             </AgentSwitcher>
           }

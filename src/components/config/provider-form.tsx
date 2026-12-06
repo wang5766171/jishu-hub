@@ -430,7 +430,7 @@ export function ProviderForm({
                     {active && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
                   </div>
                   {p.models.length > 0 && (
-                    <div className="mt-0.5 text-[10px] text-muted-foreground truncate">
+                    <div className="mt-0.5 text-2xs text-muted-foreground truncate">
                       {p.models.map((m) => m.displayName).join(" · ")}
                     </div>
                   )}
@@ -480,7 +480,7 @@ export function ProviderForm({
               </option>
             ))}
           </select>
-          <p className="text-[10px] text-muted-foreground/70">
+          <p className="text-2xs text-muted-foreground/70">
             {t("config.presetApiHint")}
           </p>
         </div>
@@ -495,7 +495,7 @@ export function ProviderForm({
               <button
                 type="button"
                 onClick={() => void invokeCommand("open_url", { url: preset.apiKeyUrl })}
-                className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
               >
                 {t("config.presetGetKey")}
                 <ExternalLink className="h-3 w-3" />
@@ -513,7 +513,7 @@ export function ProviderForm({
             placeholder="sk-…"
             autoComplete="off"
           />
-          <p className="text-[10px] text-muted-foreground/70">{t("config.apiKeyHint")}</p>
+          <p className="text-2xs text-muted-foreground/70">{t("config.apiKeyHint")}</p>
         </div>
       )}
 
@@ -529,7 +529,7 @@ export function ProviderForm({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-2xs"
                 disabled={probing}
                 onClick={() => void refreshProbe()}
                 title={t("config.refreshModels")}
@@ -544,11 +544,11 @@ export function ProviderForm({
             )}
           </div>
           {!hasKey ? (
-            <p className="rounded-md border border-dashed border-l2 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground/70">
+            <p className="rounded-md border border-dashed border-l2 px-3 py-2.5 text-2xs leading-relaxed text-muted-foreground/70">
               {t("config.probeNoKey")}
             </p>
           ) : probing && probedModels === null ? (
-            <div className="flex items-center gap-2 px-1 py-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-2 px-1 py-2 text-2xs text-muted-foreground">
               <Loader2 className="h-3 w-3 animate-spin" />
               {t("common.loading")}
             </div>
@@ -562,7 +562,7 @@ export function ProviderForm({
                     type="button"
                     onClick={() => toggleModel(id)}
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors",
+                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors",
                       active
                         ? "border-primary/60 bg-primary/10 text-primary"
                         : "border-l1 text-muted-foreground hover:border-border",
@@ -584,7 +584,7 @@ export function ProviderForm({
                   type="button"
                   onClick={() => toggleModel(m.id)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-2xs transition-colors",
                     active
                       ? "border-primary/60 bg-primary/10 text-primary"
                       : "border-l1 text-muted-foreground hover:border-border",
@@ -599,7 +599,7 @@ export function ProviderForm({
             {inlineModels.map((m) => (
               <span
                 key={m.id}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/60 bg-primary/10 px-2.5 py-1 font-mono text-[11px] text-primary"
+                className="inline-flex items-center gap-1 rounded-full border border-primary/60 bg-primary/10 px-2.5 py-1 font-mono text-2xs text-primary"
               >
                 {m.id}
                 <button
@@ -643,7 +643,7 @@ export function ProviderForm({
               )}
               {t("config.testConnection")}
             </Button>
-            <span className="text-[10px] text-muted-foreground/70">
+            <span className="text-2xs text-muted-foreground/70">
               {t("config.testConnectionHint")}
             </span>
           </div>
@@ -694,7 +694,7 @@ export function ProviderForm({
                       <button
                         type="button"
                         onClick={() => void invokeCommand("open_url", { url: preset.apiKeyUrl })}
-                        className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                        className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
                       >
                         {t("config.presetGetKey")}
                         <ExternalLink className="h-3 w-3" />
@@ -709,7 +709,7 @@ export function ProviderForm({
                     placeholder="sk-…"
                     autoComplete="off"
                   />
-                  <p className="text-[10px] text-muted-foreground/70">
+                  <p className="text-2xs text-muted-foreground/70">
                     {t("config.apiKeyHint")}
                   </p>
                 </div>
@@ -738,7 +738,7 @@ export function ProviderForm({
                 </Button>
               </div>
               {headers.length === 0 ? (
-                <p className="text-[10px] text-muted-foreground/70">
+                <p className="text-2xs text-muted-foreground/70">
                   {t("config.noCustomHeaders")}
                 </p>
               ) : (
@@ -784,7 +784,7 @@ export function ProviderForm({
                     placeholder='{ "supportsDeveloperRole": true }'
                     spellCheck={false}
                   />
-                  <p className="mt-1 text-[10px] text-muted-foreground/70">
+                  <p className="mt-1 text-2xs text-muted-foreground/70">
                     {t("config.compatHint")}
                   </p>
                 </AccordionContent>
@@ -801,7 +801,7 @@ export function ProviderForm({
                     placeholder='{ "glm-5.1": { "maxTokens": 16384 } }'
                     spellCheck={false}
                   />
-                  <p className="mt-1 text-[10px] text-muted-foreground/70">
+                  <p className="mt-1 text-2xs text-muted-foreground/70">
                     {t("config.modelOverridesHint")}
                   </p>
                 </AccordionContent>

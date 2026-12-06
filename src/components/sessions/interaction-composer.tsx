@@ -104,7 +104,7 @@ export function InteractionComposer({
           <ListChecks className="h-4 w-4" />
         </span>
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+          <p className="text-2xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
             {t("sessions.interactionPending")}
           </p>
           <p
@@ -136,7 +136,7 @@ export function InteractionComposer({
             >
               <span
                 className={cn(
-                  "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold",
+                  "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-2xs font-bold",
                   selected
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-muted/70 text-muted-foreground",
@@ -150,7 +150,7 @@ export function InteractionComposer({
                   {/* 需求9 #6：剥除模型按工具英文指令写入的 "(Recommended)"，
                       渲染本地化「推荐」徽标（净化层置 recommended 标志）。 */}
                   {option.recommended && (
-                    <span className="ml-1.5 inline-block rounded border border-primary/40 bg-primary/[0.08] px-1 py-px text-[10px] font-normal text-primary/90 align-middle">
+                    <span className="ml-1.5 inline-block rounded border border-primary/40 bg-primary/[0.08] px-1 py-px text-2xs font-normal text-primary/90 align-middle">
                       {t("sessions.interactionRecommended", "推荐")}
                     </span>
                   )}
@@ -180,7 +180,7 @@ export function InteractionComposer({
           >
             <span
               className={cn(
-                "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold",
+                "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-2xs font-bold",
                 customSelected
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-muted/70 text-muted-foreground",

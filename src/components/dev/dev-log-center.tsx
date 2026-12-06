@@ -97,7 +97,7 @@ export const DevLogPanel = memo(function DevLogPanel() {
               type="button"
               onClick={() => toggleCategory(c)}
               className={cn(
-                "rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                "rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
                 enabled.has(c)
                   ? cn("border-l2 bg-muted/40", CATEGORY_COLOR[c])
                   : "border-l1 text-muted-foreground/40",
@@ -127,7 +127,7 @@ export const DevLogPanel = memo(function DevLogPanel() {
           <button
             type="button"
             onClick={copyAll}
-            className="inline-flex items-center gap-1 rounded-md border border-l2 bg-muted/40 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-hover"
+            className="inline-flex items-center gap-1 rounded-md border border-l2 bg-muted/40 px-2 py-1 text-2xs font-medium text-foreground hover:bg-hover"
           >
             <Copy className="h-3 w-3" />
             {copied ? t("devLog.copied", { defaultValue: "已复制" }) : t("devLog.copy", { defaultValue: "复制日志" })}
@@ -135,7 +135,7 @@ export const DevLogPanel = memo(function DevLogPanel() {
         </div>
       </div>
       {/* 日志列表 */}
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-5">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-2xs leading-5">
         {filtered.length === 0 && (
           <div className="py-8 text-center text-muted-foreground">
             {t("devLog.empty", { defaultValue: "暂无日志（操作会话后产生）" })}

@@ -21,7 +21,7 @@ export function CompactionElapsed({ startedAt }: { startedAt: number }) {
   }, []);
   const { minutes, seconds } = splitElapsed((now - startedAt) / 1000);
   return (
-    <div className="flex justify-center text-[11px] text-muted-foreground tabular-nums">
+    <div className="flex justify-center text-2xs text-muted-foreground tabular-nums">
       {minutes > 0
         ? t("sessions.compactElapsedMinSec", { m: String(minutes), s: String(seconds).padStart(2, "0") })
         : t("sessions.compactElapsedSec", { s: String(seconds) })}

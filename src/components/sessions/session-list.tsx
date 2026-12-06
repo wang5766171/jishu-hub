@@ -57,7 +57,7 @@ export function SessionList({ sessions, sessionNames, selectedId, onSelect, sear
                     )}
                   </div>
                   {session.last_active && (
-                    <div className="text-[11px] text-muted-foreground/70 leading-tight text-left">
+                    <div className="text-2xs text-muted-foreground/70 leading-tight text-left">
                       {new Date(session.last_active).toLocaleString()}
                     </div>
                   )}

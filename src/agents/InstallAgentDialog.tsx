@@ -136,12 +136,12 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                         <span className="font-medium">通过本地 Node 环境运行安装</span>
                       </div>
                       {nodeInstalled === false && (
-                        <span className="text-[10px] bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" /> 需要 Node.js
                         </span>
                       )}
                       {nodeTooOld && (
-                        <span className="text-[10px] bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" /> Node 版本过低
                         </span>
                       )}
@@ -151,7 +151,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                         当前 v{nodeVersion}，Jishu Agent 需要 Node.js ≥ v{MIN_NODE_VERSION}，请升级 Node.js 后重试。
                       </p>
                     )}
-                    <code className="block text-[11px] font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
+                    <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
                       npm install && npm run build
                     </code>
                     <Button 
@@ -173,12 +173,12 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                         <span className="font-medium">通过 NPM 安装</span>
                       </div>
                       {nodeInstalled === false && (
-                        <span className="text-[10px] bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" /> 需要 Node.js
                         </span>
                       )}
                     </div>
-                    <code className="block text-[11px] font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
+                    <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
                       {agent.install_hint}
                     </code>
                     <Button 
@@ -203,12 +203,12 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                         <span className="font-medium">通过 {nativePkgName} 安装</span>
                       </div>
                       {nativePkgExists === false && (
-                        <span className="text-[10px] bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" /> 需要 {nativePkgName}
                         </span>
                       )}
                     </div>
-                    <code className="block text-[11px] font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
+                    <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
                       {agent.native_install_command}
                     </code>
                     <Button 

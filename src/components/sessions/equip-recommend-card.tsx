@@ -37,7 +37,7 @@ export const EquipSessionContext = createContext<string | null>(null);
 /** ★ 星级渲染（设计内定：卡上可见，兼排序权重）。 */
 function Stars({ n }: { n: number }) {
   return (
-    <span className="shrink-0 font-mono text-[10px] text-amber-500" title={`${n}/5`}>
+    <span className="shrink-0 font-mono text-2xs text-amber-500" title={`${n}/5`}>
       {"★".repeat(Math.max(1, Math.min(5, n)))}
       <span className="text-muted-foreground/30">{"★".repeat(5 - Math.max(1, Math.min(5, n)))}</span>
     </span>
@@ -200,7 +200,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
             >
               <input
                 type="checkbox"
-                className="mt-0.5 h-3.5 w-3.5 accent-[var(--primary)]"
+                className="mt-0.5 h-3.5 w-3.5 accent-primary"
                 checked={isChecked}
                 disabled={runner.running || st?.state === "ok"}
                 onChange={(e) =>
@@ -216,18 +216,18 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-xs font-medium text-foreground">{row.entry.title}</span>
                   <Stars n={row.entry.stars} />
-                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                  <span className="shrink-0 text-2xs text-muted-foreground">
                     {kindNameOf(row.ref, row.entry.kind, t)}
                   </span>
                 </span>
                 {row.reason && (
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{row.reason}</span>
+                  <span className="mt-0.5 block text-2xs leading-snug text-muted-foreground">{row.reason}</span>
                 )}
                 {st?.state === "fail" && (
                   <span className="mt-0.5 block">
                     <button
                       type="button"
-                      className="text-[10px] text-destructive underline-offset-2 hover:underline"
+                      className="text-2xs text-destructive underline-offset-2 hover:underline"
                       onClick={(e) => {
                         e.preventDefault();
                         setExpandedFail(expandedFail === row.ref ? null : row.ref);
@@ -236,7 +236,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                       {t("equip.installFailedWhy", "安装失败，查看原因")}
                     </button>
                     {expandedFail === row.ref && (
-                      <span className="mt-0.5 block max-h-24 overflow-y-auto break-all font-mono text-[10px] text-destructive/80">
+                      <span className="mt-0.5 block max-h-24 overflow-y-auto break-all font-mono text-2xs text-destructive/80">
                         {(st.error ?? "").slice(0, 200)}
                       </span>
                     )}
@@ -244,10 +244,10 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                 )}
                 {/* 未安装：取消剩余项时没轮到，或撞名确认时取消——不是失败。 */}
                 {st?.state === "skipped" && (
-                  <span className="mt-0.5 block text-[10px] text-muted-foreground">{t("equip.installSkipped", "未安装")}</span>
+                  <span className="mt-0.5 block text-2xs text-muted-foreground">{t("equip.installSkipped", "未安装")}</span>
                 )}
                 {st?.state === "confirm" && (
-                  <span className="mt-0.5 block text-[10px] text-amber-600">{t("equip.installConfirm", "需确认")}</span>
+                  <span className="mt-0.5 block text-2xs text-amber-600">{t("equip.installConfirm", "需确认")}</span>
                 )}
               </span>
               {st?.state === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
@@ -260,7 +260,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
         })}
         {/* ④：含技能项时的安全说明行（与单品安装披露口径对齐）。 */}
         {runner.hasSkill && !done && (
-          <p className="px-0.5 text-[10px] text-muted-foreground/80">
+          <p className="px-0.5 text-2xs text-muted-foreground/80">
             {t("equip.skillSafetyNote", "技能项将安装到本地技能目录，安装时会校验完整性与路径安全")}
           </p>
         )}
@@ -278,7 +278,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
               : t("equip.installDone", { defaultValue: "安装完成：成功 {{ok}} 项、失败 {{fail}} 项", ok: okCount, fail: failed.length })}
           </span>
         ) : (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             {t("equip.recommendHint", "取消勾选可跳过不需要的插件")}
           </span>
         )}
@@ -286,7 +286,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           {runner.running ? (
             <button
               type="button"
-              className="rounded-md border border-l2 px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+              className="rounded-md border border-l2 px-2 py-1 text-2xs text-muted-foreground hover:text-foreground"
               onClick={() => runner.cancel()}
             >
               {t("equip.cancelRemaining", "取消剩余项")}
@@ -295,7 +295,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
             failed.length > 0 && (
               <button
                 type="button"
-                className="rounded-md border border-l2 px-2 py-1 text-[10px] hover:bg-hover"
+                className="rounded-md border border-l2 px-2 py-1 text-2xs hover:bg-hover"
                 onClick={() => runner.retryFailed()}
               >
                 {t("equip.retryFailed", "重试失败项")}
@@ -306,7 +306,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           {!runner.running && pendingRefs.length > 0 && (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground disabled:opacity-50"
               onClick={() => {
                 const items = rows.filter((r) => pendingRefs.includes(r.ref)).map((r) => ({ ref: r.ref, meta: metaFor(r) }));
                 if (items.length > 0) runner.run(items);

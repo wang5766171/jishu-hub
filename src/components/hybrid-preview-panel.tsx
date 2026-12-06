@@ -131,7 +131,7 @@ export function HybridPreviewPanel({
         </div>
       )}
       {error && (
-        <div className="space-y-1 p-2 font-mono text-[11px] leading-relaxed text-destructive">
+        <div className="space-y-1 p-2 font-mono text-2xs leading-relaxed text-destructive">
           <div className="font-semibold">{i18n.t("hybridPreview.failed", { defaultValue: "" })}</div>
           <div className="whitespace-pre-wrap">{error}</div>
         </div>
