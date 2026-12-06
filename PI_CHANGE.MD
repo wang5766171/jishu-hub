@@ -159,7 +159,7 @@
 
 1. **RPC 协议零改动**：`packages/coding-agent/src/modes/rpc/` 整个目录在两个 tag 之间没有任何差异（含 `rpc-types.ts`、`json-event.ts`）；`agent-session.ts` 里的事件类型名清单两个 tag 一致（去重排序后的摘要相同）。hub 的对接代码不用动，也没有动。
 2. **不兼容变更三条，hub 一条都没踩到**：`getShellConfig()`（Windows 上 Git Bash 的命令改走环境变量 `SHELL_COMMAND_ENV_VAR`）——主仓、随包扩展里零调用；`SessionManager.open(path)` 不带 `sessionDir` 的落盘目录变了——主仓里只有一处注释提到这个名字，不经这个入口；`openrouter-images` 改名——主仓零引用。
-3. **cross-spawn 7.1.2（安全更新 GHSA-ghv9-86vm-4v8m）**：Windows 上 MCP 的 `command` 里带参数（如 `"npx -y foo"`）以后当成一个整体命令、会失败（Linux 上本来就这样），参数要放 `args`。核了 hub 的添加入口：原生 MCP 页、「新建插件」里的 MCP 表单都是 command、args 分开填；hub 自己的条目是 `{ "command": <jishu-cli 路径>, "args": ["mcp", "serve"] }`；用户机器上现有的 `mcp.json` 只有 hub 这一条。**没有为了它改代码**——表单占位文字本来就写的是分开填；手写的 `mcp.json` 里如果有把参数写在 command 里的，升级后会在 hub 的 MCP 页显示连接失败（探活走 `jishu mcp list`），改法是把参数挪到 `args`。
+3. **cross-spawn 7.1.2（安全更新 GHSA-ghv9-86vm-4v8m）**：Windows 上 MCP 的 `command` 里带参数（如 `"npx -y foo"`）以后当成一个整体命令、会失败（Linux 上本来就这样），参数要放 `args`。核了 hub 的添加入口：原生 MCP 页、「新建插件」里的 MCP 表单都是 command、args 分开填；hub 自己的条目是 `{ "command": <jishu-cli 路径>, "args": ["mcp", "serve"] }`；用户机器上现有的 `mcp.json` 只有 hub 这一条。**没有为了它改代码**——表单占位文字本来就写的是分开填；手写的 `mcp.json` 里如果有把参数写在 command 里的，升级后会在 hub 的 MCP 页显示连接失败（探活走 `jishu mcp list`），改法是把参数挪到 `args`。**机制在新运行时上实测过**（需求7 的 `cross-spawn-check.mjs`，用运行时包里的 cross-spawn 7.1.2 起一个一闪就退的 node）：command 里嵌参数、args 为空 → `ENOENT`；command、args 分开 → 成功；**带引号的路径（`"…\node.exe"`）→ 成功**，所以带空格的路径加引号写进 command 是可以的。
 4. **`minimatch` 11.0.9**（三个安全更新）：超大的通配模式不再慢慢编译 / 撑大内存。与 hub 无交互。
 5. **MCP 2026-07-28（无状态修订）**：pi 仍先发 `initialize`，现有服务器照旧；只有拒绝 `initialize` 的服务器才改说新修订。hub 的 MCP 条目不受影响。
 6. **新能力 `pi.appendUsage()`**：扩展可以上报会话消息里没有的用量（比如子代理的），页脚成本和会话统计会算进去。hub 的用量 / 保温花费统计以后可以用它把子代理的花费记上——留给需求1 的 C 部分评估，这次没动。
