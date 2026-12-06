@@ -37,10 +37,10 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        // v0.9.6 需求10：+ backdrop-blur-sm——对齐 UniModal 基准遮罩
-        //（bg-black/50 backdrop-blur-sm）。背景图外观下层级面透明，弹窗与下层
-        // 文字重叠不可读（用户实测：智能体工具创建指引弹窗）；模糊化统一保障。
-        "fixed inset-0 z-50 bg-black/50 backdrop-blur-sm data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
+        // 遮罩只压暗、不模糊（v0.10.1 需求1 A4：遮罩的职责是压暗，模糊整屏是纯成本）。
+        // v0.9.6 需求10 曾在这里加过 backdrop-blur-sm，为的是背景图外观下弹窗和下层文字叠在一起不好读；
+        // 现在靠 50% 的压暗和弹窗自己的不透明面把两层分开。
+        "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
         className
       )}
       {...props}

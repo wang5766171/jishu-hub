@@ -98,7 +98,7 @@ export function MigrationOverlay() {
   if (!progress) return null;
   // 进度条：顶部弱化横条（不打断——多数迁移亚秒级完成自然消失）。
   return (
-    <div className="fixed inset-x-0 top-0 z-[999] flex items-center justify-center gap-2 bg-primary/10 px-4 py-1.5 text-xs text-foreground backdrop-blur">
+    <div className="fixed inset-x-0 top-0 z-[999] flex items-center justify-center gap-2 bg-primary/10 px-4 py-1.5 text-xs text-foreground backdrop-menu">
       <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
       <span>
         {t("market.migrationProgress", {

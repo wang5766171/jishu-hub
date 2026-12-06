@@ -66,7 +66,7 @@ export function useWidgetContextMenu(): WidgetContextMenu {
   const node = menu
     ? createPortal(
         <div
-          className="fixed z-[90] w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-blur"
+          className="fixed z-[90] w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-menu"
           style={{
             left: Math.min(menu.x, window.innerWidth - 190),
             top: Math.min(menu.y, window.innerHeight - 96),

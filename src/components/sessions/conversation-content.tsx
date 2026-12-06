@@ -118,7 +118,7 @@ export function PhaseDivider({ phase, title }: { phase: string; title: string })
   return (
     <div className="flex items-center justify-center gap-4 py-6" data-phase={phase}>
       <div className="h-[2px] flex-1 bg-gradient-to-r from-transparent via-border/70 to-border/40" />
-      <div className={`flex items-center gap-2 rounded-full border px-4 py-1.5 ${theme.bg} ${theme.border} ${theme.shadow} backdrop-blur-sm transition-all hover:scale-105 duration-200`}>
+      <div className={`flex items-center gap-2 rounded-full border px-4 py-1.5 ${theme.bg} ${theme.border} ${theme.shadow}`}>
         <span className="relative flex h-2 w-2">
           <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${theme.dot}`} />
           <span className={`relative inline-flex rounded-full h-2 w-2 ${theme.dot}`} />

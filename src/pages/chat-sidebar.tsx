@@ -213,7 +213,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
         {/* Search */}
         <SidebarSearchBox value={searchQuery} onChange={setSearchQuery} placeholder={t("sessions.searchAll")}>
           {showMessageSearchControls && (
-            <div className="absolute left-[calc(100%+0.42rem)] top-1/2 z-30 flex h-[2.55rem] -translate-y-1/2 overflow-hidden rounded-[12px] border border-l2 bg-background/95 shadow-[0_0.45rem_1.25rem_rgba(0,0,0,0.16)] backdrop-blur">
+            <div className="absolute left-[calc(100%+0.42rem)] top-1/2 z-30 flex h-[2.55rem] -translate-y-1/2 overflow-hidden rounded-[12px] border border-l2 bg-background/95 shadow-[0_0.45rem_1.25rem_rgba(0,0,0,0.16)] backdrop-menu">
               <span className="flex min-w-[2.85rem] items-center justify-center px-[0.65rem] text-2xs font-medium tabular-nums text-muted-foreground leading-none">
                 {messageSearchLabel}
               </span>

@@ -6,7 +6,7 @@
  * Esc/遮罩点击关闭、尺寸与头部结构不一致（v3 设计「统一弹窗优化」）。
  *
  * 收敛约定（对应 05 留档 GUI 改造）：
- * - 层级统一 z-[80]；遮罩 bg-black/50 + backdrop-blur-sm
+ * - 层级统一 z-[80]；遮罩 bg-black/50，只压暗、不模糊（v0.10.1 需求1 A4）
  * - Esc 关闭 + 遮罩点击关闭；preventClose=true 时均不关（脏表单保护）
  * - 尺寸档 sm/md/lg/xl（宽度）；fixedHeight 限高（详情类限高滚动），
  *   默认 max-h 内容自适应
@@ -68,7 +68,7 @@ export function UniModal({
       aria-label={label}
     >
       <div
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/50"
         onClick={() => {
           if (!preventClose) onClose();
         }}

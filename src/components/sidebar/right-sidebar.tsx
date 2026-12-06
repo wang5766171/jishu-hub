@@ -181,7 +181,7 @@ export function RightSidebarCapsule({
       title={`${t("sessionPanels.expandAction", "展开")}${title}`}
       data-right-sidebar-capsule={title}
       onClick={onClick}
-      className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
+      className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-menu transition-colors hover:border-primary/50"
     >
       {icon ?? <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       <span className="truncate text-2xs font-medium text-foreground/90">{title}</span>

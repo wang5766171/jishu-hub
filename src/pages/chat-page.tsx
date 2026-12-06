@@ -2139,7 +2139,7 @@ export function ChatPage({
             ) : isAwayFromBottom ? (
               <button
                 onClick={handleScrollToBottom}
-                className="absolute -top-10 left-1/2 -translate-x-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-blur-sm transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100"
+                className="absolute -top-10 left-1/2 -translate-x-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-menu transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100"
                 title={t("sessions.scrollToBottom", "滚动到底部")}
               >
                 <ChevronDown className="h-4 w-4" strokeWidth={2.5} />

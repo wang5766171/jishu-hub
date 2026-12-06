@@ -43,7 +43,7 @@ function HoverCardPrimitive({ payload, options }: RendererComponentProps<SourceP
         <span className="tabular-nums">{stats.total}{stats.errors > 0 ? `/${stats.errors}` : ""}</span>
       </div>
       {hovered ? (
-        <div className="absolute left-0 top-5 z-30 w-48 rounded-lg border border-l3 bg-popover/95 p-2 shadow-lg backdrop-blur">
+        <div className="absolute left-0 top-5 z-30 w-48 rounded-lg border border-l3 bg-popover/95 p-2 shadow-lg backdrop-menu">
           <div className="mb-1 text-2xs font-medium text-foreground">{title}</div>
           <div className="flex justify-between text-2xs text-muted-foreground">
             <span>{t("sessionPlugins.toolStats.total", "调用总数")}</span>

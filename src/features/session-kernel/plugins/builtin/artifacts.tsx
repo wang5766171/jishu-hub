@@ -386,7 +386,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
           {listHovered && (
             <div
               data-artifact-list
-              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-blur"
+              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-menu"
               style={listMaxHeight === undefined ? undefined : { maxHeight: listMaxHeight }}
               onMouseEnter={() => setListHovered(true)}
               onMouseLeave={() => setListHovered(false)}
@@ -511,7 +511,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
             {menuOpen && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-blur">
+                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-menu">
                   <button
                     type="button"
                     onClick={openInFolder}
@@ -544,7 +544,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
               >
                 <div
                   role="alert"
-                  className="pointer-events-auto flex max-w-xl items-start gap-2 rounded-lg border border-red-500/50 bg-popover/95 px-3 py-2 shadow-xl backdrop-blur"
+                  className="pointer-events-auto flex max-w-xl items-start gap-2 rounded-lg border border-red-500/50 bg-popover/95 px-3 py-2 shadow-xl backdrop-menu"
                 >
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
                   <div className="min-w-0 text-xs">

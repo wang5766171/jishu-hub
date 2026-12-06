@@ -586,7 +586,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
               key={panel.id}
               type="button"
               title={`${t("sessionPanels.expandAction", "展开")}${panel.title}`}
-              className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-blur transition-colors hover:border-primary/50"
+              className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-menu transition-colors hover:border-primary/50"
               onClick={() => showPanel(panel.id, "capsule")}
             >
               {Capsule ? <Capsule ctx={ctx} /> : (
@@ -624,7 +624,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             }
           }}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-blur transition-colors",
+            "flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-menu transition-colors",
             activePluginId
               ? "border-primary/40 bg-primary/10 text-primary"
               : "text-muted-foreground hover:text-foreground",
@@ -775,14 +775,14 @@ function PanelFrame({
   const Body = panel.Component;
   const frameClass =
     panel.slot === "float"
-      ? "pointer-events-auto absolute flex flex-col rounded-xl border border-border bg-[var(--color-layer-2)] shadow-2xl ring-1 ring-black/10 backdrop-blur" /* 需求13 三轮：边缘区分度（实边框+ring+双层阴影，zcode 参考） */
+      ? "pointer-events-auto absolute flex flex-col rounded-xl border border-border bg-[var(--color-layer-2)] shadow-2xl ring-1 ring-black/10 backdrop-menu" /* 需求13 三轮：边缘区分度（实边框+ring+双层阴影，zcode 参考） */
       : panel.slot === "left"
-        ? "pointer-events-auto absolute bottom-0 left-0 top-0 flex flex-col border-r border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur"
+        ? "pointer-events-auto absolute bottom-0 left-0 top-0 flex flex-col border-r border-l2 bg-[var(--color-layer-2)]/95 backdrop-menu"
         : panel.slot === "right"
-          ? "pointer-events-auto absolute bottom-0 right-0 top-0 flex flex-col border-l border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur"
+          ? "pointer-events-auto absolute bottom-0 right-0 top-0 flex flex-col border-l border-l2 bg-[var(--color-layer-2)]/95 backdrop-menu"
           : panel.slot === "top"
-            ? "pointer-events-auto absolute left-0 right-0 top-0 flex max-h-56 flex-col border-b border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur"
-            : "pointer-events-auto absolute bottom-0 left-0 right-0 flex max-h-56 flex-col border-t border-l2 bg-[var(--color-layer-2)]/95 backdrop-blur";
+            ? "pointer-events-auto absolute left-0 right-0 top-0 flex max-h-56 flex-col border-b border-l2 bg-[var(--color-layer-2)]/95 backdrop-menu"
+            : "pointer-events-auto absolute bottom-0 left-0 right-0 flex max-h-56 flex-col border-t border-l2 bg-[var(--color-layer-2)]/95 backdrop-menu";
   const frameStyle: React.CSSProperties =
     panel.slot === "float"
       ? panel.floatRect

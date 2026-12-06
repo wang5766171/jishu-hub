@@ -233,6 +233,11 @@ select option {
   --dur: 200ms;
   --dur-slow: 300ms;
   --dur-ambient: 600ms;
+
+  /* 浮层材质的毛玻璃：全应用只此一处定义，经工具类 backdrop-menu 使用（v0.10.1 需求1 A4）。
+     只有浮层（菜单 / 气泡卡 / 悬浮面板 / 浮在内容上的小钮）可用；遮罩不模糊——
+     遮罩的职责是压暗，模糊整屏是纯成本。数值对齐参考设计（blur 40px + 提饱和 150%）。 */
+  --menu-backdrop: blur(40px) saturate(150%);
 }
 
 /* ───── 上面这组令牌在 Tailwind 里的工具类名 ─────
@@ -256,6 +261,13 @@ select option {
    行高需要时在元素上另外写 leading-*。 */
 @theme inline {
   --text-2xs: var(--font-size-caption);
+}
+
+/* 毛玻璃只走这一个工具类（值在 --menu-backdrop 里）。写成 Tailwind 的自定义工具类，
+   变体（hover: 这类）照样能用。不写 backdrop-blur-* 的字面量——护栏 src/render-perf-guard.test.ts 不许。 */
+@utility backdrop-menu {
+  -webkit-backdrop-filter: var(--menu-backdrop);
+  backdrop-filter: var(--menu-backdrop);
 }
 
 /* hairline：1px 实线描边一律走 --hairline-width（src/lib/hairline.ts 按屏幕缩放把它取整成

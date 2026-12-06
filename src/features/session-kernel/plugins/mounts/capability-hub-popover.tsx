@@ -63,7 +63,7 @@ export function CapabilityHubPopover({ entries, onPick, onClose, lead, anchor }:
 
   return (
     <div
-      className="absolute right-0 top-10 z-30 w-72 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur"
+      className="absolute right-0 top-10 z-30 w-72 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-menu"
       {...{ [`data-${anchor}-list`]: "" }}
     >
       <div className="mb-1 text-2xs font-medium text-muted-foreground">

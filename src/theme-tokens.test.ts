@@ -48,6 +48,8 @@ const NEW_TOKENS = [
   /* 字号下限这一档的工具类名 text-2xs（同样经 @theme inline 指向令牌本身；不能叫 text-caption——
      Tailwind 里 text-* 先查颜色，--color-caption 占着那个名字） */
   "--text-2xs",
+  /* 浮层材质的毛玻璃（v0.10.1 需求1 A4）：值不是颜色，经工具类 backdrop-menu 使用 */
+  "--menu-backdrop",
   "--color-caption",
   "--control-h-sm",
   "--control-h-md",

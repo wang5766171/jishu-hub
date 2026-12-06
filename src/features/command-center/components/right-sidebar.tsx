@@ -93,7 +93,7 @@ export const BOARD_HUB_CLEAR_CLASS = "@max-[calc(820px_+_34rem)]:pt-10";
 
 /** 这排按钮共用的外观（30px 见方、和会话页能力中心按钮同款）。 */
 const BOARD_HUB_BUTTON_CLASS =
-  "relative flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-blur transition-colors text-muted-foreground hover:text-foreground";
+  "relative flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-menu transition-colors text-muted-foreground hover:text-foreground";
 
 /** 能在看板上打开的会话插件：描述符声明了 `taskBoard` 且已启用。 */
 export function boardPluginsOf(enabled: Set<string>): SessionPluginDescriptor[] {
