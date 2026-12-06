@@ -302,6 +302,22 @@ const IDENTITY_BADGE: Record<"core", { key: string; fallback: string; cls: strin
   core: { key: "plugins.identityCore", fallback: "核心引擎", cls: "border-primary/40 bg-primary/10 text-primary" },
 };
 
+/**
+ * 会话插件卡片上的名字与说明各用哪个翻译键（v0.10.1 需求1 A2-3）。描述符上写了的键优先——
+ * 内置件的名字键不全在 `sessionPlugins.*` 下面（对话记忆在 memory.*、指挥台的几张在 commandCenter.*）。
+ * 以前一律拿 id 拼，拼不出来的 9 张在英文界面下名字和说明都是中文。
+ * 描述符没给键的（人自己写的组合插件）仍按 id 拼一个去试；说明的兜底也先取描述符上写的。
+ */
+function sessionTextKeysOf(p: PluginDescriptor): { name: string; description: string; fallbackDescription: string } {
+  const d = p.kind === "session" ? listSessionPlugins().find((x) => x.id === p.id) : undefined;
+  const derived = `sessionPlugins.${p.id.replace("session.", "")}`;
+  return {
+    name: d?.displayNameKey || `${derived}.name`,
+    description: d?.descriptionKey || `${derived}.description`,
+    fallbackDescription: d?.descriptionFallback || p.description || p.display_name,
+  };
+}
+
 /** 形态九类 + 主题/无 UI 两兜底（v0.9.7 需求3 十六轮用户裁决：**形态 =
  * 九类挂载位粒度**，十/十一轮的五值合并口径作废——标题栏动作、输入框尾
  * 挂件等是独立形态，不得并入「会话」「悬浮窗」大桶）。枚举单一真源见
@@ -975,6 +991,8 @@ export function PluginsPage({
     // 系统件和随包补充表里的件不给「编辑文件 / 卸载」：清单每次启动都补回来，卸载还会顺手清掉
     // 停用标记（收口批 评审 R-D P1-4）。
     const canRemove = !plugin.system && !HUB_SHIPPED_EXTRA.has(plugin.id);
+    const textKeys = sessionTextKeysOf(plugin);
+    const cardName = plugin.kind === "session" ? tr(textKeys.name, plugin.display_name) : plugin.display_name;
         return (
           <div
             key={plugin.id}
@@ -991,15 +1009,8 @@ export function PluginsPage({
               ) : (
                 <PluginIcon icon={plugin.icon} size={26} />
               )}
-              <span
-                className="min-w-0 flex-1 truncate text-[13px] font-medium"
-                title={plugin.kind === "session"
-                  ? tr(`sessionPlugins.${plugin.id.replace("session.", "")}.name`, plugin.display_name)
-                  : plugin.display_name}
-              >
-                {plugin.kind === "session"
-                  ? tr(`sessionPlugins.${plugin.id.replace("session.", "")}.name`, plugin.display_name)
-                  : plugin.display_name}
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={cardName}>
+                {cardName}
               </span>
               {plugin.core ? (
                 <span className="text-2xs text-muted-foreground/60">—</span>
@@ -1138,7 +1149,7 @@ export function PluginsPage({
             {(() => {
               const description =
                 plugin.kind === "session"
-                  ? tr(`sessionPlugins.${plugin.id.replace("session.", "")}.description`, plugin.display_name)
+                  ? tr(textKeys.description, textKeys.fallbackDescription)
                   : plugin.description
                     ? generalizeEngineCodename(plugin.description)
                     : tr(
@@ -2356,13 +2367,15 @@ function DevLogCard() {
         <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md bg-muted/50 text-muted-foreground">
           <BugIcon className="h-4 w-4" />
         </div>
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+        <span id="plugins-dev-log-card-name" className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
           {t("plugins.devLogName", { defaultValue: "开发日志中心" })}
         </span>
+        {/* 开关的名字就是这张卡的名字（读屏读得出它管的是哪一项） */}
         <button
           type="button"
           role="switch"
           aria-checked={forced === true}
+          aria-labelledby="plugins-dev-log-card-name"
           disabled={forced === null || busy}
           onClick={() => void toggle()}
           className={

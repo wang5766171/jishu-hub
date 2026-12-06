@@ -114,9 +114,29 @@ const basename = (path: string) => {
 /** 方案卡片内容件：代码块语言 `jishu-plan`。 */
 export function CommandCenterPlanCard({ code }: { code: string }) {
   const data = useMemo(() => parsePlanCard(code), [code]);
+  // 读不出来：不画一个只有角标的空壳。写明读不出来，原文收在下面、展开能看（走查「状态缺失」：以前什么都不画，
+  // 代码块被这个渲染件接管了又不回落成普通代码块，内容就看不见了）。
+  if (!data) return <PlanCardUnreadable code={code} />;
   // 旧版方案不留卡片（读会话时引擎只留最后一版；这里再挡一道）。
-  if (!data?.latest) return null;
+  if (!data.latest) return null;
   return <PlanCardBody data={data} />;
+}
+
+function PlanCardUnreadable({ code }: { code: string }) {
+  const { t } = useTranslation();
+  return (
+    <div data-plan-card-broken="" className="rounded-lg border border-l2 p-3 text-xs">
+      <p className="text-muted-foreground">{t("commandCenter.planCard.broken")}</p>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-muted-foreground transition-fast hover:text-foreground">
+          {t("commandCenter.planCard.raw")}
+        </summary>
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/40 p-2 font-mono text-2xs leading-relaxed">
+          {code}
+        </pre>
+      </details>
+    </div>
+  );
 }
 
 function PlanCardBody({ data }: { data: PlanCardData }) {

@@ -27,9 +27,26 @@ export interface UseModelPicker {
   /** 当前激活模型的档位（从 options 派生；无激活/无声明回退默认集）。 */
   thinkingLevels: string[];
   reasoning: boolean;
+  /**
+   * 这一次读清单的结果（v0.10.1 需求1 A2-3）：`loading` 还没回；`ready` 回了（清单可能是空的）；
+   * `error` 没读出来。清单是空的有三种来历，以前页面只看「清单空不空」就把它们都当成「一个都没配」，
+   * 于是每次新挂一页、后端还没回的那一小会儿，模型那个位置先画成橙色的「前往配置」，读完才换掉。
+   */
+  status: ModelPickerStatus;
   labelFor(value: string): string;
   select(value: string): Promise<void>;
   refresh(): Promise<void>;
+}
+
+export type ModelPickerStatus = "loading" | "ready" | "error";
+
+/** 模型那个位置该画什么（纯计算）：清单有内容就是菜单；没内容时只有「读出来了」才等于「一个都没配」。 */
+export type ModelControlState = "menu" | "configure" | "pending" | "failed";
+export function modelControlStateOf(options: readonly unknown[], status: ModelPickerStatus): ModelControlState {
+  if (options.length > 0) return "menu";
+  if (status === "loading") return "pending";
+  if (status === "error") return "failed";
+  return "configure";
 }
 
 const DEFAULT_LEVELS = ["off", "minimal", "low", "medium", "high"];
@@ -44,14 +61,17 @@ export function useModelPicker(
   const [activeValue, setActiveValue] = useState<string | null>(null);
   // 会话锁定模型（null=未锁定，跟随全局）。切会话时刷新显示。
   const [sessionModel, setSessionModel] = useState<string | null>(null);
+  const [status, setStatus] = useState<ModelPickerStatus>("loading");
 
   const refresh = useCallback(async () => {
     if (!enabled || !agentId) {
       setOptions([]);
       setActiveValue(null);
       setSessionModel(null);
+      setStatus("ready");
       return;
     }
+    setStatus("loading");
     try {
       const [opts, act, sess] = await Promise.all([
         invokeCommand<ModelPickerOption[]>("get_model_picker_options", { agentId }),
@@ -65,7 +85,10 @@ export function useModelPicker(
       setOptions(opts);
       setActiveValue(act ? `${act.provider}/${act.model}` : null);
       setSessionModel(sess ? `${sess[0]}/${sess[1]}` : null);
+      setStatus("ready");
     } catch (e) {
+      // 没读出来：上一次读到的清单原样留着（有比没有强），只是标明这一回没读到。
+      setStatus("error");
       console.warn("Model picker refresh failed:", e);
     }
   }, [enabled, agentId, sessionKey]);
@@ -126,6 +149,7 @@ export function useModelPicker(
   return {
     options,
     activeValue: shownValue,
+    status,
     thinkingLevels: activeOption?.thinking_levels?.length
       ? activeOption.thinking_levels
       : DEFAULT_LEVELS,

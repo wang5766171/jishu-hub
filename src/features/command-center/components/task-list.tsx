@@ -48,13 +48,17 @@ function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: b
   const involves = involvesLabel(task.project_paths, cc.projectLabel, t);
   const light = taskLight(task);
   const needsAttention = light === "attention";
+  // 第二行由哪几段拼成。画出来用下面的 JSX，悬浮全文用这几段拼成的字符串——两处必须一样。
+  const statusText = t(TASK_STATUS_LABEL_KEY[task.status]);
+  const batchesText = task.batch_count > 1 ? t("commandCenter.list.batches", { count: task.batch_count }) : null;
+  const secondLineParts = [statusText, batchesText, involves].filter((part): part is string => part !== null);
   const secondLine: ReactNode = (
     <>
-      <span data-task-status={task.status}>{t(TASK_STATUS_LABEL_KEY[task.status])}</span>
-      {task.batch_count > 1 && (
+      <span data-task-status={task.status}>{statusText}</span>
+      {batchesText !== null && (
         <>
           <span> · </span>
-          <span data-task-batches={task.id}>{t("commandCenter.list.batches", { count: task.batch_count })}</span>
+          <span data-task-batches={task.id}>{batchesText}</span>
         </>
       )}
       {involves !== null && (
@@ -80,7 +84,8 @@ function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: b
           />
         }
         title={task.title}
-        titleAttr={task.goal}
+        // 标题被截断时悬浮要能看到完整的标题；要做成什么行上不显示，也放在这里（第二行）。
+        titleAttr={`${task.title}\n${task.goal}`}
         trailing={
           <span
             className={cn(
@@ -92,6 +97,7 @@ function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: b
           </span>
         }
         secondLine={secondLine}
+        secondLineTitle={secondLineParts.join(" · ")}
       />
     </li>
   );

@@ -198,8 +198,24 @@ describe("方案卡片：画出来什么", () => {
     expect(section.querySelector("[data-plan-card-step]")).toBeNull();
   });
 
-  it("代码认不出来：什么都不画", () => {
-    const { container } = mount("not a plan");
+  it("代码认不出来：画出失败态——一句说明 + 可展开的原文，不是只有一个角标的空壳（v0.10.1 需求1 A2-3）", () => {
+    const { container } = mount("这不是一份方案");
+    const broken = container.querySelector("[data-plan-card-broken]") as HTMLElement;
+    expect(broken).not.toBeNull();
+    expect(broken).toHaveTextContent("这张方案卡片的内容读不出来");
+    // 原文默认收着，展开才看；收着的时候内容也在页面里
+    const details = broken.querySelector("details") as HTMLDetailsElement;
+    expect(details).not.toHaveAttribute("open");
+    expect(details.querySelector("summary")?.textContent).toBe("查看原文");
+    expect(details.querySelector("pre")?.textContent).toBe("这不是一份方案");
+    expect(container.querySelector("[data-plan-card]")).toBeNull();
+  });
+
+  it("内容是 JSON 但没有步骤列表：也是失败态", () => {
+    const code = JSON.stringify({ latest: true, batch_no: 1, plan: { title: "没有步骤" } });
+    const { container } = mount(code);
+    expect(container.querySelector("[data-plan-card-broken]")).not.toBeNull();
+    expect(container.querySelector("[data-plan-card-broken] pre")?.textContent).toBe(code);
     expect(container.querySelector("[data-plan-card]")).toBeNull();
   });
 

@@ -312,6 +312,7 @@ export function SidebarRowLight({
  * 列表行：第一行 = 行首灯槽 + 标题 + 右侧小字（时间 / 进度）；可选第二行小字
  * （搜索命中预览 / 任务的状态与涉及空间）。选中态与悬停态只在这里定。
  * `secondLineLines`：1 = 单行超出隐藏；2 = 最多两行（搜索命中预览）。
+ * `secondLineTitle`：第二行被截断时的悬浮全文（任务行给；会话行的搜索预览不给）。
  * 其余属性（右键菜单触发器的、data-* 锚点、aria-*）原样落到按钮上。
  */
 export function SidebarListRow({
@@ -323,6 +324,7 @@ export function SidebarListRow({
   trailing,
   secondLine,
   secondLineLines = 1,
+  secondLineTitle,
   ...rest
 }: Omit<ComponentPropsWithoutRef<"button">, "title" | "onClick" | "className" | "children"> & {
   selected: boolean;
@@ -333,6 +335,7 @@ export function SidebarListRow({
   trailing?: ReactNode;
   secondLine?: ReactNode;
   secondLineLines?: 1 | 2;
+  secondLineTitle?: string;
 }) {
   return (
     <button
@@ -355,6 +358,7 @@ export function SidebarListRow({
       {secondLine != null && (
         <div className="mt-1.5 pl-6 w-full text-left">
           <p
+            title={secondLineTitle}
             className={cn(
               "text-2xs text-muted-foreground/70 leading-tight break-all",
               secondLineLines === 2 ? "line-clamp-2" : "truncate",

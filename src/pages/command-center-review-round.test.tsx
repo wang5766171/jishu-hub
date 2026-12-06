@@ -671,6 +671,46 @@ describe("R4-bis 任务行的项目一行", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   });
+
+  it("标题和第二行被截断时，悬浮提示给全称；行上显示的字不变（v0.10.1 需求1 A2-3）", async () => {
+    const T = 1_764_400_000_000;
+    const longTitle = "把登录页的表单校验补上，并且把注册页的也一起改成同一套规则，别漏掉忘记密码那一页";
+    installBackend(invokeMock, {
+      projects,
+      details: {},
+      tasks: [
+        makeTask({
+          id: "long",
+          title: longTitle,
+          goal: "三个页面的表单校验用同一套规则",
+          status: "active",
+          created_at: T + 3,
+          batch_count: 2,
+          completed_steps: 1,
+          total_steps: 3,
+          project_paths: ["D:\\work\\alpha", "D:\\work\\beta"],
+        }),
+      ],
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    const nav = await screen.findByRole("navigation", { name: "任务列表" });
+    // 先等这一行画出来，再找行里的东西（机器忙的时候行比导航条晚到）
+    await waitFor(() => expect(nav.querySelector('[data-task-id="long"]')).not.toBeNull(), { timeout: 4000 });
+    const row = nav.querySelector('[data-task-id="long"]') as HTMLElement;
+    await waitFor(() => expect(row.querySelector("[data-task-involves]")).not.toBeNull(), { timeout: 4000 });
+
+    // 标题：完整的标题在前、要做成什么在后
+    const title = row.querySelector("span.truncate") as HTMLElement;
+    expect(title).toHaveTextContent(longTitle);
+    expect(title.getAttribute("title")).toBe(`${longTitle}\n三个页面的表单校验用同一套规则`);
+    // 第二行：悬浮提示就是这一行的全文
+    const second = row.querySelector("[data-task-involves]")!.closest("p") as HTMLElement;
+    expect(second.textContent).toBe("进行中 · 2 个批次 · 涉及：alpha、beta（work）");
+    expect(second.getAttribute("title")).toBe("进行中 · 2 个批次 · 涉及：alpha、beta（work）");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  });
 });
 
 describe("S2 步骤卡片上的「查看指令」", () => {

@@ -182,4 +182,21 @@ describe("任务指挥台文案：zh / en 双覆盖", () => {
     expect(existsSync(join(FEATURE_DIR, "i18n.fragment.en.json"))).toBe(false);
     expect(existsSync(join(FEATURE_DIR, "test-i18n.ts"))).toBe(false);
   });
+
+  it("英文里带步骤数的四句话：数量是 1 的时候不写成复数（v0.10.1 需求1 A2-3，走查 UI-P1-7）", () => {
+    const keys = ["commandCenter.batch.stepCount", "commandCenter.plan.summaryCount", "commandCenter.plan.summary", "commandCenter.batch.hintLive"];
+    for (const key of keys) {
+      const text = dig(en, key);
+      expect(typeof text, key).toBe("string");
+      const one = (text as string).replace(/\{\{count\}\}/g, "1").replace(/\{\{n\}\}/g, "1");
+      // 「1 steps」「1 … are」这两种写法都不许出现
+      expect(one, key).not.toMatch(/\b1 steps\b/);
+      expect(one, key).not.toMatch(/\b1\b[^]*?\bare\b/);
+    }
+    // 中文不分单复数，这四句不动
+    expect(dig(zh, "commandCenter.batch.stepCount")).toBe("{{count}} 步");
+    expect(dig(zh, "commandCenter.plan.summaryCount")).toBe("共 {{n}} 步");
+    expect(dig(zh, "commandCenter.plan.summary")).toBe("共 {{n}} 步，确认后才会开始执行");
+    expect(dig(zh, "commandCenter.batch.hintLive")).toBe("当前批次还有 {{count}} 步没结束，安排下一批会先停下它们");
+  });
 });

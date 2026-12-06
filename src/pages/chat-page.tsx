@@ -108,7 +108,7 @@ import { getSessionDraft, setSessionDraft } from "@/lib/input-history";
 import { getSessionUsage, setSessionUsage } from "@/lib/session-usage";
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
 import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/embedded-tools";
-import { useModelPicker } from "@/features/chat-core/use-model-picker";
+import { modelControlStateOf, useModelPicker } from "@/features/chat-core/use-model-picker";
 import { useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
@@ -1716,6 +1716,12 @@ export function ChatPage({
   const activeModelLabel = pickerValue
     ? labelForModel(pickerValue)
     : (t("sessions.activeModel") || "Pick model");
+  // 模型那个位置该画什么。发起页的清单由发起表单喂，没内容时写它给的那句话；常规按「清单 + 读的状态」定。
+  const modelControl = startAdapter
+    ? pickerOptions.length > 0
+      ? "menu"
+      : "start-empty"
+    : modelControlStateOf(pickerOptions, modelPicker.status);
   // 模型选择器+水位圆环（v0.7.3 需求2 收尾）：移至发送按钮左侧同一行（trailingControls）。
   const modelTrailingControls = (
     supportsModelPicker ? (
@@ -1730,30 +1736,9 @@ export function ChatPage({
               v0.9.3 需求8：水位环迁移为 session.context-ring 插件（composer-
               trailing 挂载点，插件页可停用）。 */}
           <SessionComposerTrailing ctx={sessionKernelCtx} />
-          {pickerOptions.length === 0 ? (
-            startAdapter ? (
-              /* 发起页没有一个模型可选：写一句外面给的话（常规那颗「前往配置」钮在指挥台里没有可去的地方）。 */
-              <span
-                className="inline-flex h-7 items-center px-2 text-xs text-muted-foreground"
-                title={startAdapter.model.emptyText ?? undefined}
-                data-start-composer-model-empty=""
-              >
-                {startAdapter.model.emptyText ?? ""}
-              </span>
-            ) : (
-            /* v0.9.2 需求10：黄色提示文案改为「前往配置」按钮——点击直达
-               管理页模型设置并定位当前会话智能体（App 层切 manageAgent）。 */
-            <button
-              type="button"
-              onClick={() => onNavigateAgentModels?.()}
-              title={t("sessions.modelNotConfigured")}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-500 transition-fast hover:bg-amber-500/20"
-            >
-              <Cpu className="h-3 w-3" />
-              {t("sessions.goModelConfig")}
-            </button>
-            )
-          ) : (
+          {/* 清单没内容时有三种来历，长得不能一样（v0.10.1 需求1 A2-3）：还在读 / 没读出来 / 确实一个都没配。
+              以前只看「清单空不空」，新挂一页、后端还没回的那一小会儿先画成橙色的「前往配置」，读完才换掉。 */}
+          {modelControl === "menu" ? (
             <ModelPickerMenu
               options={pickerOptions}
               value={pickerValue}
@@ -1765,6 +1750,40 @@ export function ChatPage({
                 void pickModel(value);
               }}
             />
+          ) : startAdapter ? (
+            /* 发起页没有一个模型可选：写一句外面给的话（常规那颗「前往配置」钮在指挥台里没有可去的地方）。 */
+            <span
+              className="inline-flex h-7 items-center px-2 text-xs text-muted-foreground"
+              title={startAdapter.model.emptyText ?? undefined}
+              data-start-composer-model-empty=""
+            >
+              {startAdapter.model.emptyText ?? ""}
+            </span>
+          ) : modelControl === "configure" ? (
+            /* v0.9.2 需求10：「确实一个模型都没配」才画它——点击直达管理页模型设置并定位当前会话智能体（App 层切 manageAgent）。 */
+            <button
+              type="button"
+              onClick={() => onNavigateAgentModels?.()}
+              title={t("sessions.modelNotConfigured")}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-500 transition-fast hover:bg-amber-500/20"
+            >
+              <Cpu className="h-3 w-3" />
+              {t("sessions.goModelConfig")}
+            </button>
+          ) : (
+            /* 还在读：灰着的占位，和模型菜单钮一样高，读完换成它。没读出来：同一副样子，但能点着重读。 */
+            <button
+              type="button"
+              data-model-pending=""
+              data-model-pending-state={modelControl}
+              disabled={modelControl !== "failed"}
+              onClick={modelControl === "failed" ? () => void modelPicker.refresh() : undefined}
+              title={modelControl === "failed" ? t("sessions.modelLoadFailed") : undefined}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground/60 transition-fast enabled:hover:bg-hover enabled:hover:text-foreground"
+            >
+              <Cpu className="h-3 w-3" />
+              {t("sessions.activeModel")}
+            </button>
           )}
           {/* 思考强度居模型右侧（v0.8.0 需求4 补充用户定序）。发起适配不给思考档位：那一次发起没有「会话」可以记它。 */}
           {!startAdapter && (

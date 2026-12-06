@@ -1,15 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
-import { useModelPicker } from "./use-model-picker";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { modelControlStateOf, useModelPicker } from "./use-model-picker";
 
 // mock invokeCommand：options 返回聚合形态，get_active 返回当前模型
 const calls: string[] = [];
 // P2-10 测试开关：set_active 可注入失败（乐观回滚断言用）。
 const failSetActive = { active: false };
+// 读清单这一次的结果：ok（两条）/ empty（一条都没有）/ fail（报错）/ hold（先不回，等放行——「后端还没回」）。
+const pickup = vi.hoisted(() => ({ mode: "ok" as "ok" | "empty" | "fail" | "hold", release: null as null | (() => void) }));
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: async (cmd: string, args: Record<string, unknown>) => {
     calls.push(cmd);
     if (cmd === "get_model_picker_options") {
+      if (pickup.mode === "empty") return [];
+      if (pickup.mode === "fail") throw new Error("model list boom");
+      if (pickup.mode === "hold") {
+        await new Promise<void>((resolve) => {
+          pickup.release = resolve;
+        });
+      }
       return [
         {
           value: "zhipu/glm-5.3",
@@ -87,5 +96,71 @@ describe("use-model-picker（v0.8.0 需求3）", () => {
     await result.current.select("zhipu/flash");
     await waitFor(() => expect(result.current.activeValue).toBe("zhipu/glm-5.3"));
     failSetActive.active = false;
+  });
+});
+
+describe("读清单的三种状态：还在读 / 读出来了 / 没读出来（v0.10.1 需求1 A2-3）", () => {
+  // 每条用例自己复位：后面别读到「先不回」
+  const settle = () => {
+    pickup.release?.();
+    pickup.release = null;
+    pickup.mode = "ok";
+  };
+
+  it("后端还没回：状态是「还在读」，清单是空的——空清单不等于一个都没配", async () => {
+    pickup.mode = "hold";
+    const { result, unmount } = renderHook(() => useModelPicker("jishu-self", true));
+    expect(result.current.status).toBe("loading");
+    expect(result.current.options).toEqual([]);
+    await waitFor(() => expect(pickup.release).toBeTruthy());
+    act(() => settle());
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.options).toHaveLength(2);
+    unmount();
+  });
+
+  it("读出来确实一条都没有：「读出来了」+ 空清单", async () => {
+    pickup.mode = "empty";
+    const { result } = renderHook(() => useModelPicker("jishu-self", true));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.options).toEqual([]);
+    pickup.mode = "ok";
+  });
+
+  it("没读出来：「没读出来」；再读一次成功了就变回「读出来了」", async () => {
+    pickup.mode = "fail";
+    const { result } = renderHook(() => useModelPicker("jishu-self", true));
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    pickup.mode = "ok";
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.status).toBe("ready");
+    expect(result.current.options).toHaveLength(2);
+  });
+
+  it("上一次读到的清单，这一次没读出来：清单留着不动", async () => {
+    const { result } = renderHook(() => useModelPicker("jishu-self", true));
+    await waitFor(() => expect(result.current.options).toHaveLength(2));
+    pickup.mode = "fail";
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.status).toBe("error");
+    expect(result.current.options).toHaveLength(2);
+    pickup.mode = "ok";
+  });
+
+  it("禁用时不去读，状态算「读出来了」（没有东西在等）", async () => {
+    const { result } = renderHook(() => useModelPicker("codex", false));
+    expect(result.current.status).toBe("ready");
+  });
+
+  it("页面该画什么（纯计算）：有清单就是菜单；没清单时只有「读出来了」才画「前往配置」", () => {
+    expect(modelControlStateOf([1, 2], "loading")).toBe("menu");
+    expect(modelControlStateOf([1], "error")).toBe("menu");
+    expect(modelControlStateOf([], "loading")).toBe("pending");
+    expect(modelControlStateOf([], "error")).toBe("failed");
+    expect(modelControlStateOf([], "ready")).toBe("configure");
   });
 });
