@@ -166,6 +166,14 @@ function installedSourceMatchesPiindex(src: string, entry: PiindexEntry): boolea
   return false;
 }
 
+/** catalog 源串的包目录名（`npm:pkg@ver` / `npm:@scope/pkg@ver` → pkg）——npm 兜底卡
+ *  判「这是不是内置包」用，口径与 Pi Index 卡的 installedSourceMatchesPiindex 一致。 */
+function catalogPackageDir(src: string): string {
+  const rest = src.replace(/^npm:/, "");
+  const at = rest.lastIndexOf("@");
+  return at > 0 ? rest.slice(0, at) : rest;
+}
+
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
 
 /** 已装集还没读到时用的空集 / 空台账（保持引用稳定）。 */
@@ -1685,6 +1693,11 @@ export function PluginMarketPanel({
           <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
             {online.slice(0, 12).map((pkg) => {
               const state = installedStateOf(`pi:npm:${pkg.name}`);
+              // 评审需求16 同款口径（v0.10.0 用户第三轮装包反馈补到这里）：npm 兜底卡里
+              // 内置包也不出「卸载」——后端本来就会拒绝（系统内置/必装扩展不可卸载），
+              // 出一个点了只报错的按钮，还和已装页、Pi Index 卡两边的口径都不一样。
+              const builtin =
+                state === "installed" && extensions.some((e) => catalogPackageDir(e.source) === pkg.name);
               return (
                 <div
                   key={pkg.name}
@@ -1711,30 +1724,34 @@ export function PluginMarketPanel({
                     ) : state === "installed" ? (
                       <>
                         <span className="text-muted-foreground">{t("market.installed")}</span>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 text-destructive hover:text-destructive"
-                          disabled={busyIds.has(pkg.name)}
-                          aria-label={t("market.uninstall", "卸载")}
-                          title={t("market.uninstall", "卸载")}
-                          onClick={() =>
-                            void (async () => {
-                              setActionError(null);
-                              setBusyIds((prev) => new Set(prev).add(pkg.name));
-                              try {
-                                await invokeCommand<string>("pi_package_uninstall_online", { source: "npm:" + pkg.name });
-                                await load();
-                              } catch (e) {
-                                setActionError(userFacingError(e));
-                              } finally {
-                                setBusyIds((prev) => { const next = new Set(prev); next.delete(pkg.name); return next; });
-                              }
-                            })()
-                          }
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
+                        {/* 内置包不出「卸载」：要彻底不装载去插件中心关掉它（开关），要回到
+                            内置版本用「卸载更新」——两边口径与已装页一致（见上面的 builtin）。 */}
+                        {!builtin && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 text-destructive hover:text-destructive"
+                            disabled={busyIds.has(pkg.name)}
+                            aria-label={t("market.uninstall", "卸载")}
+                            title={t("market.uninstall", "卸载")}
+                            onClick={() =>
+                              void (async () => {
+                                setActionError(null);
+                                setBusyIds((prev) => new Set(prev).add(pkg.name));
+                                try {
+                                  await invokeCommand<string>("pi_package_uninstall_online", { source: "npm:" + pkg.name });
+                                  await load();
+                                } catch (e) {
+                                  setActionError(userFacingError(e));
+                                } finally {
+                                  setBusyIds((prev) => { const next = new Set(prev); next.delete(pkg.name); return next; });
+                                }
+                              })()
+                            }
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        )}
                       </>
                     ) : (
                       <Button
