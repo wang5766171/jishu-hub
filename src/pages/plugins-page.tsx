@@ -1444,19 +1444,17 @@ export function PluginsPage({
       const extOn = entry?.state !== "disabled";
       const stoppedBy = (entry?.replaced_by ?? "").trim();
       const replacedByOther = !extOn && stoppedBy !== "" && !stoppedBy.startsWith("runtime:");
-      /** 这张卡上的动作收尾：重读已装源（读不到时保留原清单并标出失败）、
-       *  这一张卡的更新态、实装版本。 */
+      /** 这张卡上的动作收尾：重读已装源（读不到时保留原清单并标出失败）、实装版本；
+       *  旧的更新态只清不补。 */
       const refreshAfterAction = async () => {
-        // 动作已经做完：先把这张卡旧的更新态清掉再复查——复查失败或拿回旧结果时，
-        // 卡上不会继续挂着「可更新」（v0.10.0 需求13）。
+        // 动作做完：清掉这张卡旧的更新态，把清单和实装版本读新——卡上显示的就是当前
+        // 版本，**不自动检查更新**（v0.10.0 需求13 用户裁决：「我又没点检查更新，不需要
+        // 自动检查更新，卸载完成后只需要显示当前的版本就行了，我需要更新的话自己点检查
+        // 更新就是了」）。修前这里会自动复查一次，复查拿回旧结果就一直挂着「可更新」。
         setExtUpdates((prev) => (prev ? prev.filter((u) => u.package !== pkg) : prev));
         const sources = await fetchInstalledExtensionSources();
         setExtInstalledUnreadable(sources === null);
         if (sources) setExtInstalled(sources);
-        // 十五轮：动作后单查消解该卡更新态（更新按钮不残留，回到最新/新箭头）。
-        await invokeCommand<ExtensionUpdateStatus>("extension_check_update", { package: pkg })
-          .then(mergeExtUpdate)
-          .catch(() => null);
         // 十七轮⑧：实装版本同步刷新（安装/更新/还原后版本随之变化）。
         const versions = await invokeCommand<Record<string, string>>("pi_package_installed_versions").catch(() => ({}) as Record<string, string>);
         setExtVersions(versions ?? {});
@@ -1525,20 +1523,24 @@ export function PluginsPage({
                 {tr("plugins.disabledBadge", "已禁用")}
               </Badge>
             )}
-            <Switch
-              checked={extOn}
-              disabled={busyCard || replacedByOther}
-              onCheckedChange={(checked) => void toggleExt(checked)}
-              aria-label={tr("plugins.toggle", "启用/禁用")}
-              title={
-                replacedByOther
-                  ? t("market.overrideHint", {
-                      defaultValue: "已停用：被 {{name}} 替代（卸载该扩展时自动恢复）",
-                      name: packageKeyOf(stoppedBy).replace(/^npm:/, ""),
-                    })
-                  : undefined
-              }
-            />
+            {/* 开关只给 npm 包：后端的启停走登记簿与启停闸门，git 源不在那套体系里，
+                给了也只是个点了没反应的开关（评审 F4）。 */}
+            {m && (
+              <Switch
+                checked={extOn}
+                disabled={busyCard || replacedByOther}
+                onCheckedChange={(checked) => void toggleExt(checked)}
+                aria-label={tr("plugins.toggle", "启用/禁用")}
+                title={
+                  replacedByOther
+                    ? t("market.overrideHint", {
+                        defaultValue: "已停用：被 {{name}} 替代（卸载该扩展时自动恢复）",
+                        name: packageKeyOf(stoppedBy).replace(/^npm:/, ""),
+                      })
+                    : undefined
+                }
+              />
+            )}
           </div>
           {meta?.description ? (
             <p className="line-clamp-2 min-h-[26px] text-[10px] leading-[13px] text-muted-foreground/80" title={meta.description}>
@@ -1661,8 +1663,10 @@ export function PluginsPage({
             )}
             {/* 垃圾桶统一（十五轮裁决；十七轮⑦文案分流）：内置件=卸载更新
                 （还原钉版原生版本），市场件=卸载——悬停提示各自如实。内置件关着的时候
-                不出这个钮（见上）。 */}
-            {(extOn || !pin) && (
+                不出这个钮（见上）；实装已经是内置版本时也不出——已经卸载过更新了，
+                再点等于原样重装一遍（v0.10.0 需求13 用户裁决：「已经卸载了更新，卸载
+                更新的按钮就不应该显示了」）。 */}
+            {extOn && (!pin || ver !== pin.version) && (
               <Button
                 variant="ghost"
                 size="icon"

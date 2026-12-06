@@ -9,7 +9,7 @@
  * docs/v0.10.0/需求13-扩展更新后仍显示可更新/tests/06-测试清单.md（UF-*）。
  * 页面用真实的 AgentProvider 渲染（非 Tauri 环境下它不发起任何调用），后端命令走替身。
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
@@ -262,10 +262,10 @@ describe("插件中心 · 扩展包卡有开关（需求6 §九）", () => {
       sources: () => (stopped ? [] : ["npm:pkg-a@1.0.0"]),
       registry: () => [ledgerEntry("pkg-a", stopped ? "disabled" : "active")],
       onCommand: (cmd) => {
-        // 账已经记了（登记簿是停用），错出在后面
+        // 账已经记了（登记簿是停用），错出在后面——用这个命令真能报出来的错（写 pi 设置失败）
         if (cmd === "pi_package_set_enabled") {
           stopped = true;
-          return Promise.reject("[x] 随包扩展没对齐（EACCES）");
+          return Promise.reject("[x] pi settings 损坏: expected value at line 1（EACCES）");
         }
         return undefined;
       },
@@ -274,7 +274,7 @@ describe("插件中心 · 扩展包卡有开关（需求6 §九）", () => {
     await click(toggleOf("pkg-a"));
     const title = await screen.findByText("操作失败");
     const dialog = title.closest('[role="dialog"]') as HTMLElement;
-    expect(dialog.textContent).toContain("没对齐");
+    expect(dialog.textContent).toContain("损坏");
     expect(dialog.textContent).not.toContain("EACCES");
     expect(dialog.textContent).not.toContain("[x]");
     // 失败弹窗还开着：它外面的内容对按角色的查询是隐藏的，这里连隐藏的一起查
@@ -345,11 +345,19 @@ describe("插件中心 · 扩展包卡有开关（需求6 §九）", () => {
     expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
     expect(screen.queryByRole("button", { name: "全部更新" })).toBeNull();
   });
+
+  it("EF-10 git 源的卡没有开关（启停只支持 npm 包，别给一个点了没反应的开关）", async () => {
+    setup({ sources: ["git:github.com/owner/repo"] });
+    await openExtensionTab();
+    await screen.findByText("git:github.com/owner/repo");
+    expect(within(cardOf("git:github.com/owner/repo")).queryByRole("switch")).toBeNull();
+    // 市场卸载的入口照旧在（git 源走的卸载，不是卸载更新）
+    expect(within(cardOf("git:github.com/owner/repo")).getByRole("button", { name: "卸载" })).toBeTruthy();
+  });
 });
 
 describe("插件中心 · 扩展包更新 / 卸载更新后的状态（需求13）", () => {
   const STATUS_OLD = { package: "pkg-x", installed: "1.0.0", latest: "2.0.0", has_update: true };
-  const STATUS_NEW = { package: "pkg-x", installed: "2.0.0", latest: "2.0.0", has_update: false };
 
   /** 打开页签并点卡上的「检查更新」，让卡先显示「可更新」。 */
   const showUpdatable = async () => {
@@ -359,12 +367,16 @@ describe("插件中心 · 扩展包更新 / 卸载更新后的状态（需求13�
     await screen.findByText("→ v2.0.0");
   };
 
-  it("UF-1 手动更新完成：卡上不再显示可更新，版本号换成新的", async () => {
+  it("UF-1 手动更新完成：卡上显示新版本，不自动检查更新，不残留「可更新」", async () => {
     let updated = false;
     setup({
       sources: () => [`npm:pkg-x@${updated ? "2.0.0" : "1.0.0"}`],
       onCommand: (cmd) => {
-        if (cmd === "extension_check_update") return updated ? STATUS_NEW : STATUS_OLD;
+        // 更新之后再收到检查请求就是产品自动查了（用户裁决：动作做完不自动检查）——直接报错，让断言抓到
+        if (cmd === "extension_check_update") {
+          if (updated) return Promise.reject("不该自动检查更新");
+          return STATUS_OLD;
+        }
         if (cmd === "extension_update") {
           updated = true;
           return { updated: ["pkg-x"], failed: [] };
@@ -375,46 +387,24 @@ describe("插件中心 · 扩展包更新 / 卸载更新后的状态（需求13�
     });
     await showUpdatable();
     expect(within(cardOf("pkg-x")).getByText("v1.0.0")).toBeTruthy();
-    expect(within(cardOf("pkg-x")).getByRole("button", { name: "更新" })).toBeTruthy();
     await click(within(cardOf("pkg-x")).getByRole("button", { name: "更新" }));
     await waitFor(() => expect(within(cardOf("pkg-x")).getByText("v2.0.0")).toBeTruthy());
-    // 复查结果并回来之后（显示「最新」）：更新钮和箭头都不在了
-    await screen.findByText("最新");
+    // 修前：更新做完自动复查一次，拿回旧结果就一直挂着「可更新」
     expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
     expect(within(cardOf("pkg-x")).queryByRole("button", { name: "更新" })).toBeNull();
-  });
-
-  it("UF-2 复查失败：也不显示旧的「可更新」，不弹错", async () => {
-    let checks = 0;
-    setup({
-      sources: () => [`npm:pkg-x@${checks > 1 ? "2.0.0" : "1.0.0"}`],
-      onCommand: (cmd) => {
-        if (cmd === "extension_check_update") {
-          checks += 1;
-          return checks === 1 ? Promise.resolve(STATUS_OLD) : Promise.reject("npm registry 不可达");
-        }
-        if (cmd === "extension_update") return { updated: ["pkg-x"], failed: [] };
-        if (cmd === "pi_package_installed_versions") return checks > 1 ? { "pkg-x": "2.0.0" } : { "pkg-x": "1.0.0" };
-        return undefined;
-      },
-    });
-    await showUpdatable();
-    await click(within(cardOf("pkg-x")).getByRole("button", { name: "更新" }));
-    await waitFor(() => expect(within(cardOf("pkg-x")).getByText("v2.0.0")).toBeTruthy());
-    expect(callsOf("extension_check_update")).toHaveLength(2);
-    // 修前：复查失败时旧的「可更新」原样留着
-    expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
-    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "更新" })).toBeNull();
+    // 全程只有我自己点的那一次「检查更新」；不自动检查也就不会有「最新」
+    expect(callsOf("extension_check_update")).toHaveLength(1);
+    expect(screen.queryByText("最新")).toBeNull();
     expect(screen.queryByText("操作失败")).toBeNull();
   });
 
-  it("UF-3 卸载更新完成：版本回到内置版本，照实显示可更新", async () => {
+  it("UF-2 卸载更新完成：版本回到内置版本，不自动检查更新，「卸载更新」按钮不再显示", async () => {
     let reverted = false;
     setup({
       pins: PINS,
       sources: () => [`npm:pkg-x@${reverted ? "1.0.0" : "2.0.0"}`],
       onCommand: (cmd) => {
-        if (cmd === "extension_check_update") return reverted ? STATUS_OLD : STATUS_NEW;
+        if (cmd === "extension_check_update") return Promise.reject("不该自动检查更新");
         if (cmd === "pi_package_install_online") {
           reverted = true;
           return { status: "installed" };
@@ -425,12 +415,28 @@ describe("插件中心 · 扩展包更新 / 卸载更新后的状态（需求13�
     });
     await openExtensionTab();
     await screen.findByText("pkg-x");
-    await click(within(cardOf("pkg-x")).getByRole("button", { name: "检查更新" }));
-    await screen.findByText("最新");
+    expect(within(cardOf("pkg-x")).getByRole("button", { name: "卸载更新" })).toBeTruthy();
     await click(within(cardOf("pkg-x")).getByRole("button", { name: "卸载更新" }));
-    await screen.findByText("→ v2.0.0");
-    expect(within(cardOf("pkg-x")).getByText("v1.0.0")).toBeTruthy();
-    expect(within(cardOf("pkg-x")).getByRole("button", { name: "更新" })).toBeTruthy();
+    // 修前：做完自动复查，卡上挂着「→ v2.0.0」和「更新」钮；「卸载更新」也一直显示
+    await waitFor(() => expect(within(cardOf("pkg-x")).getByText("v1.0.0")).toBeTruthy());
+    expect(callsOf("extension_check_update")).toHaveLength(0);
+    expect(within(cardOf("pkg-x")).queryByText(/→ v|最新/)).toBeNull();
+    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "更新" })).toBeNull();
+    // 用户裁决：已经卸载了更新，这个按钮就不应该显示
+    await waitFor(() => expect(within(cardOf("pkg-x")).queryByRole("button", { name: "卸载更新" })).toBeNull());
+  });
+
+  it("UF-3 实装就是内置版本时一开始就不显示「卸载更新」；实装 ≠ 内置版本时显示", async () => {
+    setup({ pins: PINS, sources: ["npm:pkg-x@1.0.0"] });
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "卸载更新" })).toBeNull();
+    setup({ pins: PINS, sources: ["npm:pkg-x@2.0.0"] });
+    // 同一渲染里换成装着新版本的清单（重新 setup + 重新打开页签）
+    cleanup();
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    expect(within(cardOf("pkg-x")).getByRole("button", { name: "卸载更新" })).toBeTruthy();
   });
 
   it("UF-4 卸载更新被取消：不重读、不复查", async () => {
