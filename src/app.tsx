@@ -2,6 +2,7 @@
 import "@/i18n";
 import { attachRuntimeLogBridge, devLog, hydrateDevLogForced } from "@/lib/dev-log";
 import { startMarketUpdateSignal } from "@/lib/market-update-signal";
+import { installHairline } from "@/lib/hairline";
 import { attachWindowActivityTracking } from "@/features/session-kernel/window-activity";
 import { lazy, Suspense } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
@@ -494,12 +495,15 @@ function AppContent() {
     // 副作用订阅会错过启动预拉取事件）。
     startMarketUpdateSignal();
     const detachActivity = attachWindowActivityTracking();
+    // v0.10.1 需求1 A1-2：hairline 描边宽度按屏幕缩放取整（写 --hairline-width）。
+    const detachHairline = installHairline();
     let unlistenRuntime: (() => void) | null = null;
     void attachRuntimeLogBridge().then((fn) => {
       unlistenRuntime = fn;
     });
     return () => {
       detachActivity();
+      detachHairline();
       unlistenRuntime?.();
     };
   }, []);
