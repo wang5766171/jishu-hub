@@ -201,6 +201,99 @@ pub(crate) fn forget_disabled(pkg_dir: &str) -> Result<(), String> {
     crate::agent::extensions_db::forget_extension(&format!("npm:{pkg_dir}"))
 }
 
+/// 把一个注册串加回引擎配置的 `packages`（已在就不重复）。停用 / 恢复之外的补登记
+/// 用：没有停用记录可恢复的包（例如经闸门卡关掉的）从界面上重新打开时。
+pub(crate) fn register_source(source: &str) -> Result<(), String> {
+    mutate_packages(|_| true, vec![source.to_string()])
+}
+
+/// 启用守卫：登记簿里它若「被替代而停用」且替代者仍注册着 → 拒绝，指明先卸载
+/// 替代者（卸载时自动恢复）。用户关的（没有替代者）和装载失败自动停用的
+///（`runtime:` 开头）没有替代者，不受这条约束。
+fn ensure_not_replaced(pkg_key: &str, display: &str) -> Result<(), String> {
+    let Some(entry) = crate::agent::extensions_db::disabled_entry_by_pkg(pkg_key)? else {
+        return Ok(());
+    };
+    let replacer = entry.replaced_by.trim();
+    if replacer.is_empty() || replacer.starts_with("runtime:") {
+        return Ok(());
+    }
+    let key_of = |source: &str| {
+        crate::agent::extensions_db::pkg_key_of(source).unwrap_or_else(|| source.to_string())
+    };
+    let replacer_key = key_of(replacer);
+    let replacer_live = registered_packages()
+        .iter()
+        .any(|source| key_of(source) == replacer_key);
+    if replacer_live {
+        let replacer_name = crate::agent::extensions_db::display_of_pkg(&replacer_key)
+            .unwrap_or_else(|| replacer_key.trim_start_matches("npm:").to_string());
+        return Err(format!(
+            "扩展「{display}」已被「{replacer_name}」替代而停用，两者同时启用会因工具重名无法启动。如需启用，请先在扩展生态中卸载「{replacer_name}」"
+        ));
+    }
+    Ok(())
+}
+
+/// 用户在界面上关 / 开一个扩展包（v0.10.0 需求6 补修：已安装页「扩展包」页签的
+/// 卡此前没有开关）。与冲突治理、运行期坏件治理走同一对函数：
+/// - 关：登记簿记停用、**没有替代者** + 级联停用依赖它的界面插件与启停闸门 +
+///   从引擎配置注销（文件保留）；
+/// - 开：被别的扩展替代而停用、替代者还注册着的，拒绝；其余注册回来 + 级联精确
+///   反启。没有停用记录可恢复的（例如是经闸门卡关掉的），有闸门的走闸门入口
+///   （带同一道守卫），再把源注册回去——登记的版本与注册对齐同一口径。
+/// 幂等：已经是目标状态就什么都不做。注册对齐、登记簿对账与广播由调用方收尾。
+pub(crate) fn set_user_enabled(package: &str, enabled: bool) -> Result<(), String> {
+    let pkg_dir = package.trim().trim_start_matches("npm:").to_string();
+    if pkg_dir.is_empty() {
+        return Err("没有指定扩展包".to_string());
+    }
+    let pkg_key = format!("npm:{pkg_dir}");
+    let registered = || {
+        registered_packages()
+            .iter()
+            .any(|s| package_dir_of(s).as_deref() == Some(pkg_dir.as_str()))
+    };
+    let stopped = crate::agent::extensions_db::disabled_entry_by_pkg(&pkg_key)?;
+    let display = stopped
+        .as_ref()
+        .map(|e| e.display.clone())
+        .or_else(|| super::builtin_pi_display_name_of(&pkg_dir))
+        .unwrap_or_else(|| pkg_dir.clone());
+
+    if !enabled {
+        if !registered() {
+            return Ok(()); // 已经是关着的，或者根本没装
+        }
+        let source = registered_source_of(&pkg_dir)
+            .or_else(|| stopped.as_ref().map(|e| e.source.clone()))
+            .unwrap_or_else(|| pkg_key.clone());
+        disable_extension(&source, &display, "")?;
+        return Ok(());
+    }
+
+    ensure_not_replaced(&pkg_key, &display)?;
+    let (entry, _restored) = enable_extension(&pkg_dir)?;
+    if registered() {
+        return Ok(());
+    }
+    if let Some(gate) = crate::agent::plugin::pi_package_plugin_id(&pkg_dir) {
+        crate::agent::plugin::set_plugin_enabled(gate, true)?;
+    }
+    let source = entry
+        .as_ref()
+        .map(|e| e.source.clone())
+        .or_else(|| stopped.as_ref().map(|e| e.source.clone()))
+        .or_else(|| {
+            crate::agent::plugin::pinned_registration(
+                &pkg_dir,
+                &crate::agent::jishu_self::installed_package_version,
+            )
+        })
+        .unwrap_or_else(|| pkg_key.clone());
+    register_source(&source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +318,205 @@ mod tests {
             Some("@scope/pkg")
         );
         assert_eq!(package_dir_of("git:github.com/a/b"), None);
+    }
+
+    /// 界面上关 / 开扩展包的测试夹具（hub home + 登记簿 + pi settings 三重隔离）。
+    /// `gate_toml` 给出要物化的启停闸门插件 id（没有闸门的包传 None）。
+    fn user_toggle_fixture(
+        dir: &std::path::Path,
+        packages: &str,
+        gate_toml: Option<&str>,
+    ) -> PathBuf {
+        std::env::set_var("JISHU_HUB_HOME", dir);
+        std::env::set_var("JISHU_EXTENSIONS_DB", dir.join("ext.db"));
+        let pi_settings = dir.join("pi-settings.json");
+        std::fs::write(&pi_settings, format!(r#"{{"packages": [{packages}]}}"#)).unwrap();
+        std::env::set_var("JISHU_PI_SETTINGS", &pi_settings);
+        if let Some(id) = gate_toml {
+            crate::agent::plugin::market::materialize_agent_toml(id).unwrap();
+        }
+        crate::agent::extensions_db::ensure_schema().unwrap();
+        pi_settings
+    }
+
+    fn gate_disabled(id: &str) -> bool {
+        crate::agent::plugin::load_plugin_config()
+            .disabled
+            .iter()
+            .any(|x| x == id)
+    }
+
+    fn pkg_registered(pkg_dir: &str) -> bool {
+        registered_packages()
+            .iter()
+            .any(|s| package_dir_of(s).as_deref() == Some(pkg_dir))
+    }
+
+    /// v0.10.0 需求6 补修（EU-2 ~ EU-4、EU-7）：界面上关 / 开一个内置扩展包——
+    /// 关：注销 + 启停闸门停用 + 登记簿记停用（没有替代者），注册对齐不补回；
+    /// 开：注册回来 + 闸门恢复；重复关 / 开是空操作。
+    #[test]
+    fn user_toggle_unregisters_closes_the_gate_then_restores() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        user_toggle_fixture(
+            tmp.path(),
+            r#""npm:pi-lens@4.3.0", "npm:pi-web-access@0.32.0""#,
+            Some("pi-lens"),
+        );
+
+        set_user_enabled("pi-lens", false).unwrap();
+        assert!(!pkg_registered("pi-lens"), "注册已移除");
+        assert!(
+            registered_packages()
+                .iter()
+                .any(|p| p == "npm:pi-web-access@0.32.0"),
+            "别的包不动"
+        );
+        assert!(gate_disabled("pi-lens"), "启停闸门停用");
+        let entry = crate::agent::extensions_db::registry_list()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.pkg_key == "npm:pi-lens")
+            .expect("登记簿在册");
+        assert_eq!(entry.state, "disabled");
+        assert!(
+            entry.replaced_by.as_deref().unwrap_or("").is_empty(),
+            "没有替代者"
+        );
+        let synced = crate::agent::plugin::planned_packages(&registered_packages());
+        assert!(
+            !synced.iter().any(|p| p.contains("pi-lens")),
+            "对齐不补回：{synced:?}"
+        );
+        set_user_enabled("pi-lens", false).unwrap();
+        assert!(!pkg_registered("pi-lens"), "再关一次是空操作");
+
+        set_user_enabled("pi-lens", true).unwrap();
+        assert!(
+            registered_packages()
+                .iter()
+                .any(|p| p == "npm:pi-lens@4.3.0"),
+            "注册回来：{:?}",
+            registered_packages()
+        );
+        assert!(!gate_disabled("pi-lens"), "闸门恢复");
+        assert!(load_overrides().is_empty(), "登记簿不再记停用");
+        set_user_enabled("pi-lens", true).unwrap();
+        assert_eq!(
+            registered_packages()
+                .iter()
+                .filter(|p| p.contains("pi-lens"))
+                .count(),
+            1,
+            "不重复登记"
+        );
+
+        clear_conflict_fixture();
+    }
+
+    /// v0.10.0 需求6 补修（EU-5）：没有启停闸门的包（市场装的）也能关 / 开。
+    #[test]
+    fn user_toggle_works_for_a_package_without_a_gate() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        user_toggle_fixture(tmp.path(), r#""npm:pi-smart-fetch@0.3.23""#, None);
+
+        set_user_enabled("pi-smart-fetch", false).unwrap();
+        assert!(registered_packages().is_empty(), "不注册");
+        let overrides = load_overrides();
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].source, "npm:pi-smart-fetch@0.3.23");
+        assert!(overrides[0].replaced_by.is_empty(), "没有替代者");
+
+        set_user_enabled("pi-smart-fetch", true).unwrap();
+        assert_eq!(
+            registered_packages(),
+            vec!["npm:pi-smart-fetch@0.3.23".to_string()],
+            "注册回来"
+        );
+        assert!(load_overrides().is_empty());
+
+        clear_conflict_fixture();
+    }
+
+    /// v0.10.0 需求6 补修（EU-6）：被别的扩展替代而停用的包，替代者还注册着时不能
+    /// 从界面打开（工具重名起不来）；替代者卸载之后就能。
+    #[test]
+    fn user_enable_is_refused_while_the_replacer_is_still_registered() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let pi_settings = conflict_fixture(tmp.path());
+        disable_extension(
+            "npm:pi-web-access@0.32.0",
+            "联网搜索",
+            "npm:@juicesharp/rpiv-web-tools@1.0.0",
+        )
+        .unwrap();
+
+        let err = set_user_enabled("pi-web-access", true).expect_err("替代者还在，不得启用");
+        assert!(err.contains("替代") && err.contains("卸载"), "{err}");
+        assert!(
+            !pkg_registered("pi-web-access"),
+            "注册不变：{:?}",
+            registered_packages()
+        );
+        assert!(web_access_gate_disabled());
+
+        // 替代者被卸载（注册表里没了它）→ 过期的替代关系不拦人。
+        std::fs::write(&pi_settings, r#"{"packages": []}"#).unwrap();
+        set_user_enabled("pi-web-access", true).unwrap();
+        assert!(
+            registered_packages()
+                .iter()
+                .any(|p| p == "npm:pi-web-access@0.32.0"),
+            "替代者卸载后可以打开：{:?}",
+            registered_packages()
+        );
+        assert!(!web_access_gate_disabled());
+
+        clear_conflict_fixture();
+    }
+
+    /// 经闸门卡关掉的包（登记簿没有停用行、注册表里没有它）也能从界面打开。
+    #[test]
+    fn user_enable_registers_a_package_that_was_closed_by_its_gate_card() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let pi_settings =
+            user_toggle_fixture(tmp.path(), r#""npm:pi-lens@4.3.0""#, Some("pi-lens"));
+        // 闸门卡上关掉 → 注册对齐把它从注册表摘掉（生产里由同步写盘，这里按对齐结果写）。
+        crate::agent::plugin::set_plugin_enabled("pi-lens", false).unwrap();
+        let synced = crate::agent::plugin::planned_packages(&registered_packages());
+        std::fs::write(
+            &pi_settings,
+            serde_json::json!({ "packages": synced }).to_string(),
+        )
+        .unwrap();
+        assert!(registered_packages().is_empty());
+        assert!(
+            crate::agent::extensions_db::disabled_entry_by_pkg("npm:pi-lens")
+                .unwrap()
+                .is_none()
+        );
+
+        set_user_enabled("pi-lens", true).unwrap();
+        assert!(
+            pkg_registered("pi-lens"),
+            "注册回来：{:?}",
+            registered_packages()
+        );
+        assert!(!gate_disabled("pi-lens"));
+
+        clear_conflict_fixture();
     }
 
     /// 停用/恢复闭环（hub home + pi settings + extensions.db 三重隔离）：

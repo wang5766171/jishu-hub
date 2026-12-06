@@ -652,6 +652,8 @@ pub fn run() {
             commands::agents::pi_package_install_confirmed,
             commands::agents::pi_package_uninstall_online,
             commands::agents::pi_extension_overrides_list,
+            // v0.10.0 需求6 补修：扩展包卡上的开关。
+            commands::agents::pi_package_set_enabled,
             // 需求4 D4-8/D4-8b：扩展统一登记簿（界面/基于行、判定落档）。
             commands::agents::extension_registry_list,
             commands::agents::plugin_extension_deps,

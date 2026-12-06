@@ -2098,6 +2098,29 @@ pub(crate) fn pi_package_installed_sources() -> Result<Vec<String>, String> {
     parse_registered_packages(std::fs::read_to_string(agent_dir.join("settings.json")))
 }
 
+/// v0.10.0 需求6 补修：已安装页「扩展包」页签卡上的开关。
+/// 关 = 登记簿记停用（没有替代者）+ 级联停用依赖它的界面插件与启停闸门 + 从引擎
+/// 配置注销（文件保留）；开 = 被替代而停用的拒绝，其余注册回来 + 级联精确反启。
+/// 收尾与插件开关走同一条通道（注册对齐、登记簿对账、广播、预连接池联动）。
+#[tauri::command]
+pub(crate) fn pi_package_set_enabled(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Mutex<AppState>>,
+    package: String,
+    enabled: bool,
+) -> Result<(), String> {
+    agent::jishu_self::pi_registry::set_user_enabled(&package, enabled)?;
+    let _ = rebuild_registry(&app, &state);
+    let _ = with_app_state(&state, |s| {
+        crate::preconnect::on_settings_changed(&s.registry)
+    });
+    log::info!(
+        "[pi-registry] extension package {package} {} by user",
+        if enabled { "enabled" } else { "disabled" }
+    );
+    Ok(())
+}
+
 /// settings.json 的读取结果 → 已注册的在线包源。读失败、不是合法 JSON →
 /// Err；文件在但没有 `packages` 键（或不是数组）→ 空清单——这才是「一个都
 /// 没装」。非字符串项跳过。

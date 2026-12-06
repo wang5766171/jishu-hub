@@ -1,0 +1,390 @@
+/**
+ * v0.10.0 需求6 §九 / 需求13：插件中心「扩展包」页签的卡（页面级）。
+ *
+ * 需求6 §九  用户装包反馈「在扩展包里如图所示，没有关闭按钮」——卡上加开关，关掉的包留在清单里。
+ * 需求13    用户装包反馈「更新完了页面还显示可更新，重新进入插件中心才显示正确」——动作做完
+ *           先清掉这张卡的旧更新态再复查。
+ *
+ * 用例编号对应 docs/v0.10.0/需求6-开关与设置作用域/tests/06-测试清单.md §六（EF-*）与
+ * docs/v0.10.0/需求13-扩展更新后仍显示可更新/tests/06-测试清单.md（UF-*）。
+ * 页面用真实的 AgentProvider 渲染（非 Tauri 环境下它不发起任何调用），后端命令走替身。
+ */
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeCommand = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/use-invoke", () => ({ invokeCommand }));
+
+const listenMock = vi.hoisted(() => vi.fn<(event: string, handler: (e: unknown) => void) => Promise<() => void>>());
+listenMock.mockResolvedValue(() => () => {});
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (...args: Parameters<typeof listenMock>) => listenMock(...args),
+}));
+
+import { AgentProvider } from "@/agents";
+import { PluginsPage } from "./plugins-page";
+
+/** 登记簿里的一个扩展条目（extension_registry_list 元素的形状）。 */
+const ledgerEntry = (pkg: string, state: string, extra: Record<string, unknown> = {}) => ({
+  source: `npm:${pkg}@1.0.0`,
+  pkg_key: `npm:${pkg}`,
+  display: pkg,
+  builtin: false,
+  state,
+  replaced_by: null,
+  gui_verdict: "noneeded",
+  verdict_note: null,
+  adapters: [],
+  ...extra,
+});
+
+/** 依赖某个扩展的界面插件（plugin_list 元素的最小形状）。 */
+const UI_PLUGIN = {
+  id: "usage-ring",
+  display_name: "用量环",
+  description: "界面",
+  kind: "tool",
+  core: false,
+  enabled: true,
+  system: false,
+  has_mcp: false,
+  has_skill: false,
+  category: "custom",
+};
+
+/** 后端检出工具撞名时的返回：已回滚、实际没装，等用户决断。 */
+const CONFLICT = {
+  status: "conflict",
+  conflicts: [
+    { tool: "web_search", opponent_source: "npm:pi-web-access@0.32.0", opponent_display: "联网搜索", opponent_builtin: true },
+  ],
+};
+/** 内置件的钉版快照：装的是 2.0.0，要还原到 1.0.0。 */
+const PINS = [{ source: "npm:pkg-x@1.0.0", package: "pkg-x", version: "1.0.0" }];
+
+/** 后端替身：onCommand 优先；sources / registry 可以给一个函数，每次调用重新取（动作之后会变）。 */
+function setup(opts: {
+  sources?: unknown[] | (() => unknown[]);
+  pins?: unknown[];
+  registry?: unknown[] | (() => unknown[]);
+  plugins?: unknown[];
+  onCommand?: (cmd: string, args: Record<string, unknown>) => unknown;
+}) {
+  const now = (v: unknown[] | (() => unknown[])) => (typeof v === "function" ? (v as () => unknown[])() : v);
+  invokeCommand.mockReset();
+  invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {
+    const custom = opts.onCommand?.(cmd, args);
+    if (custom !== undefined) return custom instanceof Promise ? custom : Promise.resolve(custom);
+    switch (cmd) {
+      case "plugin_list":
+        return Promise.resolve({ plugins: opts.plugins ?? [], manifest_errors: [] });
+      case "mcp_plugin_health":
+        return Promise.resolve({ available: false, plugins: [] });
+      case "pi_package_installed_sources":
+        return Promise.resolve(now(opts.sources ?? []));
+      case "pi_package_installed_versions":
+        return Promise.resolve({});
+      case "pi_package_builtin_pins":
+        return Promise.resolve(opts.pins ?? []);
+      case "skillhub_installed":
+        return Promise.resolve({});
+      case "piindex_search":
+        return Promise.resolve([]);
+      case "extension_registry_list":
+        return Promise.resolve(now(opts.registry ?? []));
+      case "plugin_extension_deps":
+      case "plugin_confirm_pending":
+        return Promise.resolve([]);
+      default:
+        return Promise.resolve({});
+    }
+  });
+}
+
+const callsOf = (cmd: string) => invokeCommand.mock.calls.filter(([c]) => c === cmd);
+/** 这张扩展卡（卡名那一格带 title=包名）。 */
+const cardOf = (pkg: string) => screen.getByTitle(pkg).closest("[class*='rounded']") as HTMLElement;
+const toggleOf = (pkg: string) => within(cardOf(pkg)).getByRole("switch") as HTMLElement;
+const click = async (el: HTMLElement) => {
+  await act(async () => {
+    fireEvent.click(el);
+  });
+};
+
+/** 渲染插件中心并切到「扩展包」页签；返回页签按钮（计数跟着变）。 */
+const openExtensionTab = async () => {
+  render(
+    <AgentProvider>
+      <PluginsPage />
+    </AgentProvider>,
+  );
+  const tab = (await screen.findAllByText(/^扩展包/))[0] as HTMLElement;
+  await click(tab);
+  return tab;
+};
+
+beforeEach(() => {
+  listenMock.mockReset();
+  listenMock.mockResolvedValue(() => () => {});
+  window.localStorage.removeItem("plugins-center-tab");
+});
+
+describe("插件中心 · 扩展包卡有开关（需求6 §九）", () => {
+  it("EF-1 注册着的包开关是开；登记簿里停用的包也留在清单里：开关是关、带「已禁用」，页签计数含它", async () => {
+    setup({
+      sources: ["npm:pkg-a@1.0.0"],
+      registry: [ledgerEntry("pkg-a", "active"), ledgerEntry("pkg-b", "disabled")],
+    });
+    const tab = await openExtensionTab();
+    await screen.findByText("pkg-b");
+    // 修前：扩展包卡没有开关；停用的包不在引擎配置的注册清单里，整张卡都不出现
+    expect(toggleOf("pkg-a")).toHaveAttribute("aria-checked", "true");
+    expect(toggleOf("pkg-b")).toHaveAttribute("aria-checked", "false");
+    expect(within(cardOf("pkg-b")).getByText("已禁用")).toBeTruthy();
+    expect(within(cardOf("pkg-a")).queryByText("已禁用")).toBeNull();
+    expect(tab.textContent).toBe("扩展包2");
+  });
+
+  it("EF-1b 同一个包两边都有（引擎配置里注册着、登记簿记着停用）：只出一张卡，按停用显示", async () => {
+    setup({
+      sources: ["npm:pkg-a@1.0.0"],
+      registry: [ledgerEntry("pkg-a", "disabled")],
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-a");
+    expect(screen.getAllByTitle("pkg-a")).toHaveLength(1);
+    expect(toggleOf("pkg-a")).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("EF-2 点开关：发 pi_package_set_enabled（包名 + 要不要启用），做完重读插件清单与登记簿", async () => {
+    setup({
+      sources: ["npm:pkg-a@1.0.0"],
+      registry: [ledgerEntry("pkg-a", "active")],
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-a");
+    const listsBefore = callsOf("plugin_list").length;
+    const ledgerBefore = callsOf("extension_registry_list").length;
+    await click(toggleOf("pkg-a"));
+    await waitFor(() => expect(callsOf("pi_package_set_enabled")).toHaveLength(1));
+    expect(callsOf("pi_package_set_enabled")[0][1]).toEqual({ package: "pkg-a", enabled: false });
+    // 开关先不翻面：登记簿还没变，它显示的还是开
+    expect(toggleOf("pkg-a")).toHaveAttribute("aria-checked", "true");
+    // 做完重读：闸门卡（插件清单）和依赖它的界面（登记簿）跟着变
+    await waitFor(() => expect(callsOf("plugin_list").length).toBeGreaterThan(listsBefore));
+    await waitFor(() => expect(callsOf("extension_registry_list").length).toBeGreaterThan(ledgerBefore));
+  });
+
+  it("EF-3 有界面插件依赖它：先弹确认说清后果；取消 → 不发命令、开关不动", async () => {
+    setup({
+      sources: ["npm:pkg-a@1.0.0"],
+      registry: [
+        ledgerEntry("pkg-a", "active", {
+          adapters: [{ plugin_id: "usage-ring", enabled: true, cascade_disabled: false }],
+        }),
+      ],
+      plugins: [UI_PLUGIN],
+    });
+    await openExtensionTab();
+    await click(toggleOf("pkg-a"));
+    await screen.findByText("关闭「pkg-a」？");
+    const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("用量环");
+    expect(dialog.textContent).toContain("1 个界面插件");
+    expect(callsOf("pi_package_set_enabled")).toHaveLength(0);
+    await click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByText("关闭「pkg-a」？")).toBeNull());
+    expect(callsOf("pi_package_set_enabled")).toHaveLength(0);
+    expect(toggleOf("pkg-a")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("EF-3b 有界面插件依赖它：确认「仍然关闭」→ 发命令", async () => {
+    setup({
+      sources: ["npm:pkg-a@1.0.0"],
+      registry: [
+        ledgerEntry("pkg-a", "active", {
+          adapters: [{ plugin_id: "usage-ring", enabled: true, cascade_disabled: false }],
+        }),
+      ],
+      plugins: [UI_PLUGIN],
+    });
+    await openExtensionTab();
+    await click(toggleOf("pkg-a"));
+    await screen.findByText("关闭「pkg-a」？");
+    await click(screen.getByRole("button", { name: "仍然关闭" }));
+    await waitFor(() => expect(callsOf("pi_package_set_enabled")).toHaveLength(1));
+    expect(callsOf("pi_package_set_enabled")[0][1]).toEqual({ package: "pkg-a", enabled: false });
+  });
+
+  it("EF-4 没有界面插件依赖它：不弹确认，直接发命令（打开同理，不带确认）", async () => {
+    let stopped = false;
+    setup({
+      sources: () => (stopped ? [] : ["npm:pkg-a@1.0.0"]),
+      registry: () => [ledgerEntry("pkg-a", stopped ? "disabled" : "active")],
+      onCommand: (cmd) => {
+        if (cmd === "pi_package_set_enabled") stopped = true;
+        return undefined;
+      },
+    });
+    await openExtensionTab();
+    await click(toggleOf("pkg-a"));
+    await waitFor(() => expect(callsOf("pi_package_set_enabled")).toHaveLength(1));
+    expect(screen.queryByText(/关闭「/)).toBeNull();
+
+    // 关掉之后：卡还在，开关显示关；再点一下是打开
+    await waitFor(() => expect(toggleOf("pkg-a")).toHaveAttribute("aria-checked", "false"));
+    expect(within(cardOf("pkg-a")).getByText("已禁用")).toBeTruthy();
+    await click(toggleOf("pkg-a"));
+    await waitFor(() => expect(callsOf("pi_package_set_enabled")).toHaveLength(2));
+    expect(callsOf("pi_package_set_enabled")[1][1]).toEqual({ package: "pkg-a", enabled: true });
+    expect(screen.queryByText(/关闭「/)).toBeNull();
+  });
+
+  it("EF-5 被别的扩展替代而停用的卡：开关是关、不可点，提示先卸载替代者", async () => {
+    setup({
+      sources: [],
+      registry: [ledgerEntry("pkg-b", "disabled", { replaced_by: "npm:replacer-x@1.0.0" })],
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-b");
+    const toggle = toggleOf("pkg-b");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).toBeDisabled();
+    expect(toggle.getAttribute("title")).toContain("replacer-x");
+    expect(toggle.getAttribute("title")).toContain("替代");
+    await click(toggle);
+    expect(callsOf("pi_package_set_enabled")).toHaveLength(0);
+  });
+
+  it("EF-6 命令失败：弹「操作失败」带原因；清单重读成真实状态", async () => {
+    let stopped = false;
+    setup({
+      sources: () => (stopped ? [] : ["npm:pkg-a@1.0.0"]),
+      registry: () => [ledgerEntry("pkg-a", stopped ? "disabled" : "active")],
+      onCommand: (cmd) => {
+        // 账已经记了（登记簿是停用），错出在后面
+        if (cmd === "pi_package_set_enabled") {
+          stopped = true;
+          return Promise.reject("[x] 随包扩展没对齐（EACCES）");
+        }
+        return undefined;
+      },
+    });
+    await openExtensionTab();
+    await click(toggleOf("pkg-a"));
+    const title = await screen.findByText("操作失败");
+    const dialog = title.closest('[role="dialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("没对齐");
+    expect(dialog.textContent).not.toContain("EACCES");
+    expect(dialog.textContent).not.toContain("[x]");
+    // 失败弹窗还开着：它外面的内容对按角色的查询是隐藏的，这里连隐藏的一起查
+    await waitFor(() =>
+      expect(within(cardOf("pkg-a")).getByRole("switch", { hidden: true })).toHaveAttribute("aria-checked", "false"),
+    );
+  });
+});
+
+describe("插件中心 · 扩展包更新 / 卸载更新后的状态（需求13）", () => {
+  const STATUS_OLD = { package: "pkg-x", installed: "1.0.0", latest: "2.0.0", has_update: true };
+  const STATUS_NEW = { package: "pkg-x", installed: "2.0.0", latest: "2.0.0", has_update: false };
+
+  /** 打开页签并点卡上的「检查更新」，让卡先显示「可更新」。 */
+  const showUpdatable = async () => {
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "检查更新" }));
+    await screen.findByText("→ v2.0.0");
+  };
+
+  it("UF-1 手动更新完成：卡上不再显示可更新，版本号换成新的", async () => {
+    let updated = false;
+    setup({
+      sources: () => [`npm:pkg-x@${updated ? "2.0.0" : "1.0.0"}`],
+      onCommand: (cmd) => {
+        if (cmd === "extension_check_update") return updated ? STATUS_NEW : STATUS_OLD;
+        if (cmd === "extension_update") {
+          updated = true;
+          return { updated: ["pkg-x"], failed: [] };
+        }
+        if (cmd === "pi_package_installed_versions") return updated ? { "pkg-x": "2.0.0" } : { "pkg-x": "1.0.0" };
+        return undefined;
+      },
+    });
+    await showUpdatable();
+    expect(within(cardOf("pkg-x")).getByText("v1.0.0")).toBeTruthy();
+    expect(within(cardOf("pkg-x")).getByRole("button", { name: "更新" })).toBeTruthy();
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "更新" }));
+    await waitFor(() => expect(within(cardOf("pkg-x")).getByText("v2.0.0")).toBeTruthy());
+    // 复查结果并回来之后（显示「最新」）：更新钮和箭头都不在了
+    await screen.findByText("最新");
+    expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
+    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "更新" })).toBeNull();
+  });
+
+  it("UF-2 复查失败：也不显示旧的「可更新」，不弹错", async () => {
+    let checks = 0;
+    setup({
+      sources: () => [`npm:pkg-x@${checks > 1 ? "2.0.0" : "1.0.0"}`],
+      onCommand: (cmd) => {
+        if (cmd === "extension_check_update") {
+          checks += 1;
+          return checks === 1 ? Promise.resolve(STATUS_OLD) : Promise.reject("npm registry 不可达");
+        }
+        if (cmd === "extension_update") return { updated: ["pkg-x"], failed: [] };
+        if (cmd === "pi_package_installed_versions") return checks > 1 ? { "pkg-x": "2.0.0" } : { "pkg-x": "1.0.0" };
+        return undefined;
+      },
+    });
+    await showUpdatable();
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "更新" }));
+    await waitFor(() => expect(within(cardOf("pkg-x")).getByText("v2.0.0")).toBeTruthy());
+    expect(callsOf("extension_check_update")).toHaveLength(2);
+    // 修前：复查失败时旧的「可更新」原样留着
+    expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
+    expect(within(cardOf("pkg-x")).queryByRole("button", { name: "更新" })).toBeNull();
+    expect(screen.queryByText("操作失败")).toBeNull();
+  });
+
+  it("UF-3 卸载更新完成：版本回到内置版本，照实显示可更新", async () => {
+    let reverted = false;
+    setup({
+      pins: PINS,
+      sources: () => [`npm:pkg-x@${reverted ? "1.0.0" : "2.0.0"}`],
+      onCommand: (cmd) => {
+        if (cmd === "extension_check_update") return reverted ? STATUS_OLD : STATUS_NEW;
+        if (cmd === "pi_package_install_online") {
+          reverted = true;
+          return { status: "installed" };
+        }
+        if (cmd === "pi_package_installed_versions") return reverted ? { "pkg-x": "1.0.0" } : { "pkg-x": "2.0.0" };
+        return undefined;
+      },
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "检查更新" }));
+    await screen.findByText("最新");
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "卸载更新" }));
+    await screen.findByText("→ v2.0.0");
+    expect(within(cardOf("pkg-x")).getByText("v1.0.0")).toBeTruthy();
+    expect(within(cardOf("pkg-x")).getByRole("button", { name: "更新" })).toBeTruthy();
+  });
+
+  it("UF-4 卸载更新被取消：不重读、不复查", async () => {
+    setup({
+      pins: PINS,
+      sources: ["npm:pkg-x@2.0.0"],
+      onCommand: (cmd) => (cmd === "pi_package_install_online" ? CONFLICT : undefined),
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-x");
+    const readsBefore = callsOf("pi_package_installed_sources").length;
+    await click(within(cardOf("pkg-x")).getByRole("button", { name: "卸载更新" }));
+    const title = await screen.findByText("能力重叠：pkg-x");
+    await click(within(title.closest('[role="dialog"]') as HTMLElement).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByText("能力重叠：pkg-x")).toBeNull());
+    expect(callsOf("pi_package_installed_sources")).toHaveLength(readsBefore);
+    expect(callsOf("extension_check_update")).toHaveLength(0);
+    expect(within(cardOf("pkg-x")).getByText("v2.0.0")).toBeTruthy();
+  });
+});

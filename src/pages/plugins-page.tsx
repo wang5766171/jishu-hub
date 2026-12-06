@@ -33,7 +33,7 @@ import { buildGuiAdaptDraft } from "@/components/market/gui-adapt-draft";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { isPluginForm, PLUGIN_FORM_VALUES, type PluginForm } from "./plugin-wizard-utils";
 import { composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
-import { fetchInstalledExtensionSources, fetchInstalledSkillLedger } from "@/features/equipment/installed";
+import { fetchInstalledExtensionSources, fetchInstalledSkillLedger, packageKeyOf } from "@/features/equipment/installed";
 // 二轮评审 R3（P2-2a）：「卸载更新 / 还原钉版」走统一出口的重装入口与撞名确认卡。
 import { askConflictDialog, reinstallRef, type PiConflictView } from "@/features/equipment/install";
 import { userFacingError } from "@/lib/user-facing-error";
@@ -531,6 +531,24 @@ export function PluginsPage({
     })();
   }, []);
   useEffect(() => { refreshExtGui(); }, [refreshExtGui]);
+  // v0.10.0 需求6 补修：扩展包页签的清单 = 引擎配置里注册着的 ∪ 登记簿里记着「已停用」的。
+  // 关掉的包要留在清单里（开关显示关），否则一关就没地方再打开。按包去重：注册着的
+  // 条目在前、优先。登记簿比清单晚到时，关着的卡在它到了之后出现。
+  const extSources = useMemo(() => {
+    const out = [...extInstalled];
+    const listed = new Set(extInstalled.map(packageKeyOf));
+    for (const entry of extGui.values()) {
+      if (entry.state !== "disabled" || !entry.source.startsWith("npm:")) continue;
+      if (listed.has(entry.pkg_key)) continue;
+      out.push(entry.source);
+    }
+    return out;
+  }, [extInstalled, extGui]);
+  /** 依赖某个扩展的界面插件，在提示里怎么称呼：有登记名用登记名，没有就用它的 id。 */
+  const adapterNameOf = useCallback(
+    (id: string) => result?.plugins.find((p) => p.id === id)?.display_name ?? id,
+    [result],
+  );
   /** 适配件名点击 → 跳到该插件所在分类 tab 并聚光（复用 spotlight 事件）。 */
   const jumpToPlugin = useCallback((id: string) => {
     const hit = result?.plugins.find((p) => p.id === id);
@@ -1400,7 +1418,7 @@ export function PluginsPage({
   /** v0.9.7 需求3（2026-11-14 裁决）：扩展包 tab 卡片——pi 生态件（npm/git）
    * 统一呈现：内置钉版件带「内置」徽章，支持更新与**还原原生版本**（钉版
    * 快照=hub 分发时版本）；市场安装件支持更新与卸载。说明来自 piindex。 */
-  const renderExtCards = (sources: string[] = extInstalled) => {
+  const renderExtCards = (sources: string[] = extSources) => {
     if (sources.length === 0) {
       return (
         <p className="col-span-full py-8 text-center text-sm text-muted-foreground">
@@ -1420,9 +1438,18 @@ export function PluginsPage({
       const meta = piindexMeta?.find((e) => e.npm_package === pkg);
       const upd = extUpdates?.find((u) => u.package === pkg);
       const busyCard = updateBusy === pkg || batchUpdates.extensionRunning;
+      /** 这张卡的开关态（v0.10.0 需求6 补修）：登记簿说停用才是关。被别的扩展替代而
+       *  停用的（替代者还在）不能从这里打开——开关留着但不可点，提示先卸载替代者。 */
+      const entry = extGui.get(`npm:${pkg}`);
+      const extOn = entry?.state !== "disabled";
+      const stoppedBy = (entry?.replaced_by ?? "").trim();
+      const replacedByOther = !extOn && stoppedBy !== "" && !stoppedBy.startsWith("runtime:");
       /** 这张卡上的动作收尾：重读已装源（读不到时保留原清单并标出失败）、
        *  这一张卡的更新态、实装版本。 */
       const refreshAfterAction = async () => {
+        // 动作已经做完：先把这张卡旧的更新态清掉再复查——复查失败或拿回旧结果时，
+        // 卡上不会继续挂着「可更新」（v0.10.0 需求13）。
+        setExtUpdates((prev) => (prev ? prev.filter((u) => u.package !== pkg) : prev));
         const sources = await fetchInstalledExtensionSources();
         setExtInstalledUnreadable(sources === null);
         if (sources) setExtInstalled(sources);
@@ -1457,6 +1484,29 @@ export function PluginsPage({
           () => invokeCommand<ExtensionUpdateStatus>("extension_check_update", { package: pkg }).then(mergeExtUpdate),
           false,
         );
+      /** 卡上的开关（v0.10.0 需求6 补修）：有界面插件依赖它时先把后果说清；关 / 开都
+       *  走后端同一个开关，做完重读清单、登记簿与插件清单（闸门卡、依赖它的界面跟着变）。
+       *  开关不先翻面——显示的一直是登记簿里的真实状态，失败时弹原因、显示不会走样。 */
+      const toggleExt = (checked: boolean) => void (async () => {
+        if (!checked) {
+          const dependents = (entry?.adapters ?? []).filter((a) => a.enabled).map((a) => a.plugin_id);
+          if (dependents.length > 0) {
+            const ok = await confirmDialog({
+              title: t("plugins.disableRiskTitle", { name: pkg }),
+              description: t("plugins.disableExtDepsWarn", {
+                defaultValue: "该扩展被 {{n}} 个界面插件使用：{{names}}——关掉后这些界面也会停用，重新打开时一并恢复",
+                n: dependents.length,
+                names: dependents.map(adapterNameOf).join("、"),
+              }),
+              confirmText: t("plugins.disableRiskConfirm"),
+            });
+            if (!ok) return;
+          }
+        }
+        await runPkg(() => invokeCommand("pi_package_set_enabled", { package: pkg, enabled: checked }), false);
+        await refresh();
+        refreshExtGui();
+      })();
       return (
         <div key={src} className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background p-3">
           <div className="flex items-center gap-2">
@@ -1470,6 +1520,25 @@ export function PluginsPage({
               </Badge>
             )}
             <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{ver ? `v${ver}` : ""}</span>
+            {!extOn && (
+              <Badge variant="outline" className="shrink-0 px-1 py-0 text-[9px] text-muted-foreground">
+                {tr("plugins.disabledBadge", "已禁用")}
+              </Badge>
+            )}
+            <Switch
+              checked={extOn}
+              disabled={busyCard || replacedByOther}
+              onCheckedChange={(checked) => void toggleExt(checked)}
+              aria-label={tr("plugins.toggle", "启用/禁用")}
+              title={
+                replacedByOther
+                  ? t("market.overrideHint", {
+                      defaultValue: "已停用：被 {{name}} 替代（卸载该扩展时自动恢复）",
+                      name: packageKeyOf(stoppedBy).replace(/^npm:/, ""),
+                    })
+                  : undefined
+              }
+            />
           </div>
           {meta?.description ? (
             <p className="line-clamp-2 min-h-[26px] text-[10px] leading-[13px] text-muted-foreground/80" title={meta.description}>
@@ -1481,7 +1550,6 @@ export function PluginsPage({
           {/* 需求4 D4-8b：界面行（登记簿驱动，四态；空态守卫=无记录不露行）。
               适配/新增适配=D4-6 持久入口（与市场引导卡同一预填草稿链）。 */}
           {(() => {
-            const entry = extGui.get(`npm:${pkg}`);
             if (!entry || entry.state === "disabled") return null;
             const launch = () =>
               onLaunchDescribe?.(buildGuiAdaptDraft(t, { title: entry.display, packageName: `npm:${pkg}` }));
@@ -1893,7 +1961,7 @@ export function PluginsPage({
         <div className="flex flex-wrap items-center gap-1.5">
         {PLUGIN_CATEGORIES.map((cat) => {
           const items = cat.key === "extension"
-            ? extInstalled
+            ? extSources
             : (result?.plugins ?? []).filter((x) => categoryOf(x) === cat.key);
           const active = activeTab === cat.key;
           return (
@@ -2013,7 +2081,7 @@ export function PluginsPage({
           activeTab === "skill"
             ? (result?.plugins ?? []).filter((p) => skillLedger[p.id]).length
             : activeTab === "extension"
-              ? extInstalled.length
+              ? extSources.length
               : 0;
         if (updatableCount === 0) return null;
         const isSkillTab = activeTab === "skill";
@@ -2152,9 +2220,9 @@ export function PluginsPage({
           };
           const extDimsOk = implFilter === "all" && formFilter === "all";
           const visibleExts = search.trim()
-            ? (extDimsOk ? extInstalled.filter((src) => matchesExtSearch(src) && (sourceFilter === "all" || extSourceOf(src) === sourceFilter)) : [])
+            ? (extDimsOk ? extSources.filter((src) => matchesExtSearch(src) && (sourceFilter === "all" || extSourceOf(src) === sourceFilter)) : [])
             : activeTab === "extension" && extDimsOk
-              ? extInstalled.filter((src) => sourceFilter === "all" || extSourceOf(src) === sourceFilter)
+              ? extSources.filter((src) => sourceFilter === "all" || extSourceOf(src) === sourceFilter)
               : [];
           // 已装扩展清单读不到的提示：跟扩展卡同一个出场条件，但不看清单长度——
           // 读不到、从没读到过时清单是空的，修前就是这时落了「暂无插件」

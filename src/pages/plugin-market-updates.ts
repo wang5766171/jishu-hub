@@ -158,3 +158,13 @@ export function startSkillUpdateAll(): void {
 export function updatesPending(): boolean {
   return state.extensionRunning || state.skillRunning;
 }
+
+/** 扩展「已停用」是哪一种（市场已装卡据此换一套说明）。看登记簿的 replaced_by：
+ *  空的 = 用户在插件中心关掉的（v0.10.0 需求6 补修）；`runtime:` 开头 = 装载失败
+ *  自动停用；其余 = 被那个扩展替代。 */
+export type ExtensionStopKind = "replaced" | "runtime" | "manual";
+export function stopKindOf(replacedBy: string | null | undefined): ExtensionStopKind {
+  const raw = (replacedBy ?? "").trim();
+  if (raw === "") return "manual";
+  return raw.startsWith("runtime:") ? "runtime" : "replaced";
+}

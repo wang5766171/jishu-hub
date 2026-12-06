@@ -47,6 +47,7 @@ import {
 } from "@/features/equipment/installed";
 import { askConflictDialog, extensionDisplayName, installRef, type PiConflictView } from "@/features/equipment/install";
 import { setMarketOpen } from "@/lib/market-update-signal";
+import { stopKindOf } from "./plugin-market-updates";
 
 interface MarketEntry {
   id: string;
@@ -1471,19 +1472,27 @@ export function PluginMarketPanel({
                             「装载失败自动停用」（无替代者），换一套文案。 */}
                         {overrideEntry &&
                           (() => {
-                            const runtimeStop = (overrideEntry.replaced_by ?? "").startsWith("runtime:");
-                            const badge = runtimeStop
-                              ? t("market.runtimeDisableBadge", "已停用·装载失败自动停用")
-                              : t("market.overrideBadge", {
-                                  defaultValue: "已停用·被 {{name}} 替代",
-                                  name: pkgDirOf(overrideEntry.replaced_by),
-                                });
-                            const hint = runtimeStop
-                              ? t("market.runtimeDisableHint", "已停用：该扩展装载失败，已自动停用（更新或修复后可在详情中重新启用）")
-                              : t("market.overrideHint", {
-                                  defaultValue: "已停用：被 {{name}} 替代（卸载该扩展时自动恢复）",
-                                  name: pkgDirOf(overrideEntry.replaced_by),
-                                });
+                            // v0.10.0 需求6 补修：没有替代者的停用是用户在插件中心关掉的，
+                            // 换一套说明（原因的判定见 stopKindOf）。
+                            const stopKind = stopKindOf(overrideEntry.replaced_by);
+                            const badge =
+                              stopKind === "runtime"
+                                ? t("market.runtimeDisableBadge", "已停用·装载失败自动停用")
+                                : stopKind === "manual"
+                                  ? t("market.manualDisableBadge", "已停用")
+                                  : t("market.overrideBadge", {
+                                      defaultValue: "已停用·被 {{name}} 替代",
+                                      name: pkgDirOf(overrideEntry.replaced_by),
+                                    });
+                            const hint =
+                              stopKind === "runtime"
+                                ? t("market.runtimeDisableHint", "已停用：该扩展装载失败，已自动停用（更新或修复后可在详情中重新启用）")
+                                : stopKind === "manual"
+                                  ? t("market.manualDisableHint", "已停用：已在插件中心关掉，可在那里重新打开")
+                                  : t("market.overrideHint", {
+                                      defaultValue: "已停用：被 {{name}} 替代（卸载该扩展时自动恢复）",
+                                      name: pkgDirOf(overrideEntry.replaced_by),
+                                    });
                             return (
                               <span className="max-w-32 truncate text-[10px] text-amber-600/90" title={hint}>
                                 {badge}
