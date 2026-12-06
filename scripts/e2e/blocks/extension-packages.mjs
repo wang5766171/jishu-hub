@@ -174,9 +174,25 @@ async function waitVersion(page, card, version, timeoutMs) {
 
 const shownVersion = async (card) => (await versionText(card).textContent().catch(() => "(读不到)"))?.trim() ?? "(读不到)";
 
-/** 卡上的动作忙不忙看「卸载更新 / 卸载」那个钮（在的时候）：忙的时候它是灰的。 */
-const waitCardIdle = (card, name) =>
-  expect(card.getByRole("button", { name }), "卡上的动作应已做完").toBeEnabled({ timeout: 30000 });
+/** 卡上的动作做完没有：「卸载更新 / 卸载」那个钮忙的时候是灰的；做完后在（可点）或整个收起（已是内置版本，
+ *  按用户裁决收起按钮）都算完。调用前版本号已经变到目标值（动作做完界面重读之后才会变），这里只是等忙态撤掉——
+ *  「收起也算完」不能反过来说「按钮没回来也对」，那由各自后面 toHaveCount 的断言管。 */
+async function waitCardSettled(card, name, timeoutMs = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const btn = card.getByRole("button", { name });
+    if ((await btn.count()) === 0) return;
+    let enabled = false;
+    try {
+      enabled = await btn.first().isEnabled();
+    } catch {
+      // 按钮刚好在重渲染间隙被撤掉，下一轮再看
+    }
+    if (enabled) return;
+    await sleep(400);
+  }
+  throw new Error(`卡上的动作 ${timeoutMs}ms 内没做完（按钮一直灰着）`);
+}
 
 /** 还原动作要用的东西：用例中断时留着包名和开始时的状态，用例自己核对通过后清掉。 */
 let held = null;
@@ -384,7 +400,7 @@ export const extensionPackageCases = [
         ctx.skip(`「卸载更新」弹出「能力重叠」确认卡，没点继续（继续会停用别的扩展）：${text.slice(0, 120)}`);
       }
       if (a === "timeout") throw new Error(`「卸载更新」5 分钟内没做完：卡上的版本是「${await shownVersion(card)}」，应为 v${pin}`);
-      await waitCardIdle(card, /^(卸载更新|卸载)$/);
+      await waitCardSettled(card, /^(卸载更新|卸载)$/);
       // 做完只显示当前版本：不自动检查更新（没有箭头、没有「最新」、没有「更新」钮），「卸载更新」收起
       await expect
         .poll(() => markerOf(card), { message: "卸载更新做完，卡上不该有任何更新态（不自动检查更新）", timeout: 15000 })
@@ -411,7 +427,7 @@ export const extensionPackageCases = [
         throw new Error("点「更新」弹出了确认卡（更新不该撞名），已取消");
       }
       if (b === "timeout") throw new Error(`「更新」5 分钟内没做完：卡上的版本是「${await shownVersion(card)}」，应为 v${target}`);
-      await waitCardIdle(card, /^(卸载更新|卸载)$/);
+      await waitCardSettled(card, /^(卸载更新|卸载)$/);
       // 做完同样不自动复查
       await expect
         .poll(() => markerOf(card), { message: "更新做完，卡上不该有任何更新态（不自动复查）", timeout: 15000 })
