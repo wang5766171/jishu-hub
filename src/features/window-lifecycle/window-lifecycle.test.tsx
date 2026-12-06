@@ -136,6 +136,31 @@ describe("设置项「关闭窗口时」（需求7）", () => {
     expect(await screen.findByText("设置文件写入失败")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "每次问我" })).toHaveProperty("checked", true);
   });
+
+  it("读回来之前不画三个没选中的单选钮；读失败了才画出来并写明原因（v0.10.1 需求1 A2-3）", async () => {
+    let release!: (value: string) => void;
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "window_close_behavior_get" ? new Promise<string>((resolve) => { release = resolve; }) : Promise.resolve(null),
+    );
+    const first = render(<CloseBehaviorSetting />);
+    // 后端还没回：标题和说明在，单选钮不画——画了就是「三个都没选中」，看着像没设置过
+    expect(screen.getByRole("heading", { level: 3, name: "窗口" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(document.querySelector("[data-close-behavior-loading]")).not.toBeNull();
+    await act(async () => {
+      release("tray");
+    });
+    expect(await screen.findByRole("radio", { name: "最小化到托盘" })).toHaveProperty("checked", true);
+    expect(document.querySelector("[data-close-behavior-loading]")).toBeNull();
+    first.unmount();
+
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "window_close_behavior_get" ? Promise.reject(new Error("设置文件读不出来")) : Promise.resolve(null),
+    );
+    render(<CloseBehaviorSetting />);
+    expect(await screen.findByText("设置文件读不出来")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "每次问我" })).toBeTruthy();
+  });
 });
 
 describe("退出保护弹窗（需求7）", () => {

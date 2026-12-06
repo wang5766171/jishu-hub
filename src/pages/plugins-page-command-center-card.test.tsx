@@ -120,6 +120,16 @@ describe("插件中心 ·「任务指挥台」卡（一页纸批注第 5 条）"
     expect(within(card).queryByRole("button", { name: /卸载|编辑|删除/ })).toBeNull();
   });
 
+  it("「开发日志中心」那张卡上的开关有名字：就是卡的名字（v0.10.1 需求1 A2-3）", async () => {
+    setup();
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    expect(await screen.findByRole("switch", { name: "开发日志中心" })).toBeInTheDocument();
+  });
+
   it("点「设置」→ 详情直接落在「设置」页签：七项都在（不多不少）、默认值对、文案是中文", async () => {
     await openSettings();
     // 只多不少：没有清单之外的项混进来。

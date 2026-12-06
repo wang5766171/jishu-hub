@@ -142,15 +142,17 @@ export function RecommendPage() {
               className="flex items-center justify-between gap-3 rounded-lg border border-l2 px-3 py-2.5"
             >
               <div className="min-w-0">
-                <div className="text-xs font-medium text-foreground">{t(row.labelKey, row.labelFallback)}</div>
+                <div id={`equip-toggle-${row.key}`} className="text-xs font-medium text-foreground">{t(row.labelKey, row.labelFallback)}</div>
                 <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
                   {t(row.descKey, row.descFallback)}
                 </div>
               </div>
+              {/* 开关的名字就是左边这一行的标题（读屏读得出它管的是哪一项） */}
               <button
                 type="button"
                 role="switch"
                 aria-checked={value}
+                aria-labelledby={`equip-toggle-${row.key}`}
                 disabled={disabled}
                 onClick={() => void toggle(row.key)}
                 className={cn(

@@ -138,21 +138,23 @@ function NumberInput({
   );
 }
 
-/** 字段控件（text-sm 级、宽松可点区；number 步进/select/text/开关）。 */
+/** 字段控件（text-sm 级、宽松可点区；number 步进/select/text/开关）。`labelId`：左边那个字段标题的 id，开关靠它有名字。 */
 function FieldControl({
   field,
   value,
   onChange,
+  labelId,
 }: {
   field: LeafField;
   value: PluginConfigValues[string] | undefined;
   onChange: (value: string | number | boolean) => void;
+  labelId?: string;
 }) {
   const { t } = useTranslation();
   switch (field.type) {
     case "switch":
       return (
-        <Switch checked={Boolean(value)} onCheckedChange={(checked) => onChange(checked)} />
+        <Switch checked={Boolean(value)} onCheckedChange={(checked) => onChange(checked)} aria-labelledby={labelId} />
       );
     case "number":
       return (
@@ -233,13 +235,13 @@ function SettingsForm({
                 className="flex items-center justify-between gap-6 border-b border-l1 py-3 last:border-0"
               >
                 <div className="min-w-0">
-                  <div className="text-sm text-foreground/90">{labelOf(leaf)}</div>
+                  <div id={`config-field-label-${leaf.key}`} className="text-sm text-foreground/90">{labelOf(leaf)}</div>
                   {descriptionOf(leaf) ? (
                     <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">{descriptionOf(leaf)}</div>
                   ) : null}
                 </div>
                 <div className="shrink-0">
-                  <FieldControl field={leaf} value={values[leaf.key]} onChange={(v) => onChange(leaf.key, v)} />
+                  <FieldControl field={leaf} value={values[leaf.key]} onChange={(v) => onChange(leaf.key, v)} labelId={`config-field-label-${leaf.key}`} />
                 </div>
               </div>
             ))}
@@ -251,13 +253,13 @@ function SettingsForm({
             className="flex items-center justify-between gap-6 py-3.5"
           >
             <div className="min-w-0">
-              <div className="text-sm text-foreground/90">{labelOf(field)}</div>
+              <div id={`config-field-label-${field.key}`} className="text-sm text-foreground/90">{labelOf(field)}</div>
               {descriptionOf(field) ? (
                 <div className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground/80">{descriptionOf(field)}</div>
               ) : null}
             </div>
             <div className="shrink-0">
-              <FieldControl field={field} value={values[field.key]} onChange={(v) => onChange(field.key, v)} />
+              <FieldControl field={field} value={values[field.key]} onChange={(v) => onChange(field.key, v)} labelId={`config-field-label-${field.key}`} />
             </div>
           </div>
         ),

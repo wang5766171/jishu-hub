@@ -841,9 +841,10 @@ export function ConfigAdvancedZone({
         <div className="space-y-2 pt-1">
           {Object.entries(config.enabledPlugins || {}).map(([plugin, enabled]) => (
             <div key={plugin} className="flex items-center justify-between rounded-md border px-3 py-2">
-              <code className="text-xs font-mono">{plugin}</code>
+              <code id={`enabled-plugin-${plugin}`} className="text-xs font-mono">{plugin}</code>
               <div className="flex items-center gap-2">
                 <Switch
+                  aria-labelledby={`enabled-plugin-${plugin}`}
                   checked={enabled}
                   onCheckedChange={(checked) => {
                     const plugins = { ...(config.enabledPlugins || {}) };

@@ -143,6 +143,59 @@ export function findUnnamedButtons(text: string, relPath: string): Array<{ where
   return out;
 }
 
+/**
+ * 开关也要有名字（v0.10.1 需求1 A2-3）：读屏软件对一颗没有名字的开关只会读「开关，已打开」，
+ * 不知道它管的是哪一项。要查的写法：手写的开关按钮（`<button role="switch">`）和共用的开关组件
+ * （`<Switch>`，里面就是一颗 role="switch" 的按钮）。名字可以是 `aria-label` / `aria-labelledby`
+ * （写了空串或 undefined 也算没有），或者按钮里自己的文字。别的控件（复选、单选、页签、选项）不在这条里。
+ */
+export function findUnnamedSwitches(text: string, relPath: string): Array<{ where: string; line: number; code: string }> {
+  const file = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out: Array<{ where: string; line: number; code: string }> = [];
+  const lineOf = (node: ts.Node) => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+  const visit = (node: ts.Node): void => {
+    const opening = ts.isJsxOpeningElement(node) ? node : ts.isJsxSelfClosingElement(node) ? node : null;
+    if (opening) {
+      const tag = opening.tagName.getText(file);
+      let isSwitch = tag === "Switch";
+      let named = false;
+      let spread = false;
+      for (const attr of opening.attributes.properties) {
+        if (ts.isJsxSpreadAttribute(attr)) {
+          spread = true;
+          continue;
+        }
+        const name = attr.name.getText(file);
+        if (name === "role" && tag === "button" && attr.initializer && ts.isStringLiteral(attr.initializer) && attr.initializer.text === "switch") {
+          isSwitch = true;
+          continue;
+        }
+        if (!["aria-label", "aria-labelledby"].includes(name)) continue;
+        const init = attr.initializer;
+        named = !(init && ts.isJsxExpression(init) && isBlank(init.expression)) && !(init && ts.isStringLiteral(init) && init.text.trim() === "");
+      }
+      if (isSwitch && !named && !spread) {
+        let hasText = false;
+        if (ts.isJsxElement(opening.parent)) {
+          const scan = (child: ts.Node): void => {
+            if (ts.isJsxText(child) && child.text.trim() !== "") hasText = true;
+            else if (ts.isJsxExpression(child) && ts.isJsxElement(child.parent) && rendersText(child.expression)) hasText = true;
+            if (!hasText) ts.forEachChild(child, scan);
+          };
+          scan(opening.parent);
+        }
+        if (!hasText) {
+          const line = lineOf(opening);
+          out.push({ where: `${relPath.split(sep).join("/")}:${line}`, line, code: text.split(/\r?\n/)[line - 1].trim() });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
+
 describe("图标按钮必带名字（v0.10.1 需求1 A2-2）", () => {
   const rel = (full: string) => relative(srcRoot, full).split(sep).join("/");
   const files = sourceFiles(srcRoot);
@@ -209,5 +262,48 @@ describe("图标按钮必带名字（v0.10.1 需求1 A2-2）", () => {
     expect(findUnnamedButtons('<SidebarIconButton onClick={collapse}>\n  <PanelLeftClose className="h-4 w-4" />\n</SidebarIconButton>', "x.tsx")).toHaveLength(1);
     expect(findUnnamedButtons('<SidebarIconButton title="收起侧栏" onClick={collapse}>\n  <PanelLeftClose className="h-4 w-4" />\n</SidebarIconButton>', "x.tsx")).toHaveLength(0);
     expect(findUnnamedButtons('<button type="button" role="switch" aria-checked={on} onClick={toggle} className="h-5 w-9" />', "x.tsx")).toHaveLength(0);
+  });
+});
+
+describe("开关有读屏名字（v0.10.1 需求1 A2-3）", () => {
+  const rel = (full: string) => relative(srcRoot, full).split(sep).join("/");
+  const files = sourceFiles(srcRoot);
+  const hits: Array<{ file: string; where: string; line: number; code: string }> = [];
+  for (const full of files) {
+    for (const hit of findUnnamedSwitches(readFileSync(full, "utf8"), rel(full))) {
+      hits.push({ file: rel(full), ...hit });
+    }
+  }
+  const offenders = hits.filter((h) => h.code !== "__spread__");
+
+  it("src/ 下的 .tsx 确实被扫到了", () => {
+    expect(files.length).toBeGreaterThan(100);
+  });
+
+  it("没有名字的开关：0 处", () => {
+    expect(offenders.map((h) => `${h.where}  ${h.code.slice(0, 90)}`)).toEqual([]);
+  });
+
+  it("守卫自检：每种写法都认得，不是空转", () => {
+    const bad = [
+      '<button type="button" role="switch" aria-checked={on} onClick={toggle} className="h-5 w-9"><span /></button>',
+      '<button type="button" role="switch" aria-checked={on} aria-label="" onClick={toggle} />',
+      '<button type="button" role="switch" aria-checked={on} aria-label={undefined} onClick={toggle} />',
+      '<Switch checked={on} onCheckedChange={set} />',
+      '<Switch checked={on} onCheckedChange={set}>\n  <span className="thumb" />\n</Switch>',
+    ];
+    for (const code of bad) expect(findUnnamedSwitches(code, "x.tsx"), code).toHaveLength(1);
+    const good = [
+      '<button type="button" role="switch" aria-checked={on} aria-label="启用" onClick={toggle} />',
+      '<button type="button" role="switch" aria-checked={on} aria-labelledby="row-name" onClick={toggle} />',
+      '<button type="button" role="switch" aria-checked={on} aria-label={on ? "已开" : "已关"} onClick={toggle} />',
+      '<Switch checked={on} onCheckedChange={set} aria-label="启用" />',
+      '<Switch checked={on} onCheckedChange={set} aria-labelledby="x" />',
+      '<Switch checked={on} onCheckedChange={set}>\n  {label}\n</Switch>',
+      // 别的控件不在这条里；不是开关的按钮归图标按钮那一条
+      '<button type="button" role="checkbox" aria-checked={on} onClick={toggle} />',
+      '<div role="switch" aria-checked={on} onClick={toggle} />',
+    ];
+    for (const code of good) expect(findUnnamedSwitches(code, "x.tsx"), code).toHaveLength(0);
   });
 });
