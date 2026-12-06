@@ -1856,9 +1856,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           )}
         </div>
       )}
+      {/* v0.10.1 需求1 A4-3：描边画进立体三件套（shadow-soft，不占布局）；聚焦时不换描边颜色、不加白圈，
+          叠一圈很淡的光晕——读作「亮起来了」而不是「变颜色了」。键盘操作的焦点框仍由各控件自己画。
+          data-composer-panel：输入区这一块的落点标记（拖附件的用例靠它找，不再靠描边的类名）。 */}
       <div
+        data-composer-panel=""
         className={cn(
-          "relative flex flex-col overflow-visible rounded-2xl border border-input bg-card shadow-sm focus-within:ring-1 focus-within:ring-ring focus-within:border-ring transition-shadow",
+          "relative flex flex-col overflow-visible rounded-2xl bg-card shadow-soft focus-within:shadow-[var(--elevation-soft),var(--glow-focus)] transition-shadow",
           panelClassName,
         )}
         onDrop={handleDrop}

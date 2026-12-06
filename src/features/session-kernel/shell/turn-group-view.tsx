@@ -50,7 +50,7 @@ export const TurnGroupView = memo(function TurnGroupView({
     <div className="space-y-2">
       {hasWork && (
         <div
-          className="overflow-hidden rounded-[8px] border border-l1 bg-[var(--tool-card-bg)]"
+          className="overflow-hidden rounded-[8px] border border-l1 bg-[var(--tool-card-bg)] shadow-lift"
           data-turn-work
         >
           <button
@@ -97,7 +97,7 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
   const [open, setOpen] = useState(false);
   return (
     <div
-      className="overflow-hidden rounded-[8px] border border-l1 bg-accent/20"
+      className="overflow-hidden rounded-[8px] border border-l1 bg-accent/20 shadow-lift"
       data-turn-file-changes
     >
       <button

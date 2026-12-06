@@ -107,6 +107,13 @@ select option {
 :root {
   --static-accent-530: hsl(221 83% 53%);
   --static-accent-598: hsl(217.2 91.2% 59.8%);
+  /* 强调色的光晕只许很淡（设计 §3.5.1：聚焦 ≤ 10%、悬停 6%）——所以原料直接带不透明度 */
+  --static-accent-530-a06: hsl(221 83% 53% / 0.06);
+  --static-accent-530-a10: hsl(221 83% 53% / 0.10);
+  --static-accent-530-a12: hsl(221 83% 53% / 0.12);
+  --static-accent-598-a06: hsl(217.2 91.2% 59.8% / 0.06);
+  --static-accent-598-a10: hsl(217.2 91.2% 59.8% / 0.10);
+  --static-accent-598-a12: hsl(217.2 91.2% 59.8% / 0.12);
   --static-accent-brand: #2f80ed;
 
   --static-state-success-450: hsl(142 71% 45%);
@@ -177,6 +184,12 @@ select option {
   --static-veil-black-10: rgb(0 0 0 / 0.10);
   --static-veil-black-12: rgb(0 0 0 / 0.12);
   --static-veil-black-16: rgb(0 0 0 / 0.16);
+  /* 光效用的几档（v0.10.1 需求1 A4-3）：浅色下柔光 2%~5%，暗色下 12%~30% */
+  --static-veil-black-2: rgb(0 0 0 / 0.02);
+  --static-veil-black-3: rgb(0 0 0 / 0.03);
+  --static-veil-black-5: rgb(0 0 0 / 0.05);
+  --static-veil-black-20: rgb(0 0 0 / 0.20);
+  --static-veil-black-30: rgb(0 0 0 / 0.30);
   --static-veil-white-4: rgb(255 255 255 / 0.04);
   --static-veil-white-6: rgb(255 255 255 / 0.06);
   --static-veil-white-8: rgb(255 255 255 / 0.08);
@@ -245,6 +258,24 @@ select option {
      和下层内容分开的（v0.9.6 需求10）；遮罩只压暗之后，得由弹窗自己的面来分开。
      用法：bg-[image:var(--surface-panel)]（守卫 src/modal-surface.test.ts）。 */
   --surface-panel: linear-gradient(var(--color-background), var(--color-background)), linear-gradient(var(--color-layer-3), var(--color-layer-3));
+
+  /* 光效（v0.10.1 需求1 A4-3；设计 §3.5.1）。三类，纪律不同：
+     ① 立体三件套——静止不动，可大面积用。hairline 描边画进 box-shadow（不占布局、hover / 聚焦时描边和柔光
+        可以一起过渡，不会因为 border 宽度变化抖 1px），再叠两层很淡的柔光（--elevation-light）。
+        暗色下柔光在暗底上看不出来，分离感主要由描边承担，阴影只用来压住下层内容——见映射表 · dark。
+        四档：stroke 只描边 / lift 只柔光（自己带状态色描边的卡片用）/ panel 卡片、输入框、按钮 /
+        prominent 浮层、聚焦态 / soft 输入区这种大容器（更扩散、更淡，大面板边缘不出硬边）。
+     ② 瞬态高光——只在交互那一刻出现，不常驻、不循环。聚焦 / 悬停是「极淡强调色 + 大模糊半径」的光晕，
+        读作「亮起来了」而不是「变颜色了」；按压是内阴影。光晕透明度 ≤ 10%，只许挂在聚焦 / 悬停变体上
+        （守卫 src/light-effect.test.ts）。 */
+  --elevation-stroke: 0 0 0 var(--hairline-width) var(--border-l3);
+  --elevation-light: 0 3px 8px var(--static-veil-black-3), 0 0 16px var(--static-veil-black-2);
+  --elevation-panel: var(--elevation-stroke), var(--elevation-light);
+  --elevation-prominent: var(--elevation-stroke), 0 3px 8px var(--static-veil-black-4), 0 0 20px var(--static-veil-black-5);
+  --elevation-soft: var(--elevation-stroke), 0 4px 16px var(--static-veil-black-3), 0 0 24px var(--static-veil-black-3);
+  --glow-focus: 0 0 0 3px var(--static-accent-530-a12), 0 0 20px var(--static-accent-530-a10);
+  --glow-hover: 0 0 0 3px var(--static-accent-530-a06);
+  --glow-press: inset 0 1px 2px var(--static-veil-black-10);
 }
 
 /* ───── 上面这组令牌在 Tailwind 里的工具类名 ─────
@@ -268,6 +299,16 @@ select option {
    行高需要时在元素上另外写 leading-*。 */
 @theme inline {
   --text-2xs: var(--font-size-caption);
+}
+
+/* 光效令牌在 Tailwind 里的工具类名：shadow-stroke / shadow-lift / shadow-panel / shadow-prominent / shadow-soft。
+   同样用 inline：工具类里直接写令牌本身，暗色映射表改了令牌取值就跟着变。 */
+@theme inline {
+  --shadow-stroke: var(--elevation-stroke);
+  --shadow-lift: var(--elevation-light);
+  --shadow-panel: var(--elevation-panel);
+  --shadow-prominent: var(--elevation-prominent);
+  --shadow-soft: var(--elevation-soft);
 }
 
 /* 毛玻璃只走这一个工具类（值在 --menu-backdrop 里）。写成 Tailwind 的自定义工具类，
@@ -560,6 +601,14 @@ select option {
   --color-layer-2: var(--static-neutral-140-60);
   --color-layer-3: var(--static-neutral-170-60);
   --color-layer-4: var(--static-neutral-100-60);
+
+  /* 光效在暗色下的取值（设计 §3.5.1）：描边跟着 --border-l3 变成白系；柔光在暗底上很弱，
+     分离感主要由描边承担，阴影加大到 12%~30%、只用来压住下层内容。光晕用亮一档的强调蓝。 */
+  --elevation-light: 0 3px 8px var(--static-veil-black-20), 0 0 16px var(--static-veil-black-12);
+  --elevation-prominent: var(--elevation-stroke), 0 3px 8px var(--static-veil-black-30), 0 0 20px var(--static-veil-black-20);
+  --elevation-soft: var(--elevation-stroke), 0 4px 16px var(--static-veil-black-20), 0 0 24px var(--static-veil-black-12);
+  --glow-focus: 0 0 0 3px var(--static-accent-598-a12), 0 0 20px var(--static-accent-598-a10);
+  --glow-hover: 0 0 0 3px var(--static-accent-598-a06);
 
   --icon-search: var(--static-palette-blue-400);
   --icon-action: var(--static-palette-blue-400);

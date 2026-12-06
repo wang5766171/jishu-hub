@@ -186,7 +186,7 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
     <div
       style={{ fontSize: "var(--font-size-prose)" }}
       className={cn(
-        "overflow-hidden rounded-[8px] border bg-[var(--tool-card-bg)] text-[1em] shadow-sm transition-colors",
+        "overflow-hidden rounded-[8px] border bg-[var(--tool-card-bg)] text-[1em] shadow-lift transition-colors",
         statusBorder[call.status],
       )}
     >

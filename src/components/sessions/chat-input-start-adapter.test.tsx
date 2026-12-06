@@ -111,7 +111,7 @@ async function toolsReady() {
 
 /** 往输入框上拖一张图，等缩略图出现（标签显示在它下方的小输入框里；这份用例是英文界面：Image 1）。 */
 async function attachImage() {
-  const panel = document.querySelector(".border-input") as HTMLElement | null;
+  const panel = document.querySelector("[data-composer-panel]") as HTMLElement | null;
   if (!panel) throw new Error("input panel not rendered");
   const event = createEvent.drop(panel);
   Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
@@ -186,7 +186,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
   it("EC-G6e 带附件：任务目标取附件说明之前的那一段；整句里附件说明在最后", async () => {
     const { onSubmitMessage } = mount();
     type("给登录页加验证码");
-    const panel = document.querySelector(".border-input") as HTMLElement | null;
+    const panel = document.querySelector("[data-composer-panel]") as HTMLElement | null;
     if (!panel) throw new Error("input panel not rendered");
     const event = createEvent.drop(panel);
     Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
@@ -248,7 +248,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     const saveCalls = () => invokeCommand.mock.calls.filter(([cmd]) => cmd === "save_session_files");
     const { onSubmitMessage } = mount();
     type("给登录页加验证码");
-    const panel = document.querySelector(".border-input") as HTMLElement | null;
+    const panel = document.querySelector("[data-composer-panel]") as HTMLElement | null;
     if (!panel) throw new Error("input panel not rendered");
     const event = createEvent.drop(panel);
     Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
@@ -277,7 +277,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
 
   it("EC-G6p 只挂了附件、一个字没写：交给外面的任务目标是空的（外面按「先写一句要做什么」拦住，见 EC-G6l）；整句里是附件说明", async () => {
     const { onSubmitMessage } = mount();
-    const panel = document.querySelector(".border-input") as HTMLElement | null;
+    const panel = document.querySelector("[data-composer-panel]") as HTMLElement | null;
     if (!panel) throw new Error("input panel not rendered");
     const event = createEvent.drop(panel);
     Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });

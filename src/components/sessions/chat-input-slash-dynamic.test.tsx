@@ -224,7 +224,7 @@ describe("ChatInput 斜杠命令面板（需求7 补充 + 补充轮）", () => {
 
 /** 给输入面板拖进一个附件（jsdom 没有 DataTransfer，事件对象上手工挂）。 */
 async function attachByDrop(name = "shot.png") {
-  const panel = document.querySelector(".border-input") as HTMLElement | null;
+  const panel = document.querySelector("[data-composer-panel]") as HTMLElement | null;
   if (!panel) throw new Error("input panel not rendered");
   const event = createEvent.drop(panel);
   Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], name, { type: "image/png" })] } });

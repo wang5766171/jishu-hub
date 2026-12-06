@@ -52,6 +52,21 @@ const NEW_TOKENS = [
   "--menu-backdrop",
   /* 弹窗面的底（v0.10.1 需求1 A4-1 补修）：值是两层纯色渐变，经 bg-[image:var(--surface-panel)] 使用 */
   "--surface-panel",
+  /* 光效（v0.10.1 需求1 A4-3）：立体三件套与瞬态高光，值是投影；
+     --shadow-* 是它们在 Tailwind 里的工具类名（shadow-stroke / lift / panel / prominent / soft） */
+  "--elevation-stroke",
+  "--elevation-light",
+  "--elevation-panel",
+  "--elevation-prominent",
+  "--elevation-soft",
+  "--glow-focus",
+  "--glow-hover",
+  "--glow-press",
+  "--shadow-stroke",
+  "--shadow-lift",
+  "--shadow-panel",
+  "--shadow-prominent",
+  "--shadow-soft",
   "--color-caption",
   "--control-h-sm",
   "--control-h-md",
