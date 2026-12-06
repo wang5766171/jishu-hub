@@ -61,11 +61,15 @@ Engage in rich multimodal conversations. Send images and files effortlessly; mul
 Switch smoothly between CLI agents (Claude Code, OpenAI Codex, Open Code, and more) via the plugin architecture. Run multiple sessions in parallel across projects without context interference — and pop any session into a floating window to watch its output live.
 
 ### Task Command Center
-<p align="center">
-  <img src="./screenshots/任务指挥台.png" alt="Task Command Center" width="100%" />
-</p>
 Hand a goal to the task command center: describe it in one sentence in the “Chat” tab (that page is the regular new-conversation page — the agent and model you pick there act as the dispatcher) or fill in the form in the “Board” tab. The dispatcher breaks the goal into steps, each with its own project and executor. The plan stays in the conversation as a card: click “Adjust plan” to say what to change, or start executing right away. Steps run in ordinary sessions; once a step has started, click “Open session” to watch or chip in.
-The “Chat” tab is your conversation with the dispatcher — the planning process, the plan card, and its decisions all live here. The “Board” tab is the whole task at a glance: every step's status, artifacts grouped by batch, and the task's settings and activity. When something needs your decision, “Needs your attention” opens on the right and collapses into a capsule in the corner.
+<p align="center">
+  <img src="./screenshots/任务指挥台-会话.png" alt="Task Command Center · Chat tab" width="100%" />
+</p>
+The “Chat” tab is your conversation with the dispatcher — the planning process, the plan card, and its decisions all live here.
+<p align="center">
+  <img src="./screenshots/任务指挥台.png" alt="Task Command Center · Board tab" width="100%" />
+</p>
+The “Board” tab is the whole task at a glance: every step's status, artifacts grouped by batch, and the task's settings and activity. When something needs your decision, “Needs your attention” opens on the right and collapses into a capsule in the corner.
 
 ### Memory & Instructions
 <p align="center">
