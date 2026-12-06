@@ -511,6 +511,33 @@ describe("新建任务表单", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("CU-33 操作失败是三段式，字段旁的短提示照旧一行红字（v0.10.1 需求1 A3-1）", async () => {
+    backend({
+      createTask: () => {
+        throw "[scope_empty]所选的项目范围里没有可用的项目";
+      },
+    });
+    await openForm();
+    fillGoal("做点事");
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+
+    const notice = (await screen.findByRole("alert")) as HTMLElement;
+    expect(notice).toHaveAttribute("data-error-notice");
+    expect(notice.querySelector('[data-error-part="what"]')).toHaveTextContent("没能建成这个任务");
+    expect(notice.querySelector('[data-error-part="why"]')).toHaveTextContent("所选的项目范围里没有可用的项目");
+    expect(notice.querySelector('[data-error-part="how"]')?.textContent).toMatch(/开始任务/);
+    // 机器前缀洗掉了：原话留在技术信息里，默认收起
+    expect(notice.querySelector('[data-error-part="details"]')).not.toHaveAttribute("open");
+    expect(notice.querySelector("[data-error-details-text]")).toHaveTextContent("[scope_empty]所选的项目范围里没有可用的项目");
+
+    // 字段没填：照旧是一行红字，不是三段式
+    fireEvent.change(screen.getByRole("textbox", { name: "要做成什么" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    const hint = await screen.findByText("请填写要做成什么");
+    expect(hint).toHaveClass("text-destructive");
+    expect(hint.closest("[data-error-notice]")).toBeNull();
+  });
+
   it("分派者、执行者各一组「智能体 + 模型」：各有角色名和一句说明、不是浏览器原生下拉；不能选的智能体带原因且不可点（公司实测反馈轮第 3 条）", async () => {
     backend({
       agents: [

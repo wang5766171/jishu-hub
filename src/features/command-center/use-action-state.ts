@@ -14,6 +14,8 @@ export interface UseActionState {
   pending: string | null;
   /** 最近一次失败给用户看的话；开始下一个动作或成功后清空。 */
   error: string | null;
+  /** 同一次失败的原话（去掉给程序认的前缀之前）。界面上的「错误三段式」把它收在技术信息里（v0.10.1 需求1 A3-1）。 */
+  rawError: string | null;
   /** 跑一个会失败的动作：失败不抛出，转成 `error`；返回是否成功。`key` 标识是哪个动作。 */
   run(key: string, action: () => Promise<void>): Promise<boolean>;
   clearError(): void;
@@ -22,6 +24,7 @@ export interface UseActionState {
 export function useActionState(): UseActionState {
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rawError, setRawError] = useState<string | null>(null);
   // 动作序号：前一个动作晚到的失败 / 收尾不覆盖后来开始的那一个。
   const seqRef = useRef(0);
 
@@ -29,20 +32,27 @@ export function useActionState(): UseActionState {
     const seq = ++seqRef.current;
     setPending(key);
     setError(null);
+    setRawError(null);
     try {
       await action();
       return true;
     } catch (e) {
       devLog("ipc", `[command-center] action failed: ${key}`, { error: String(e) });
       // 后端带的前缀（如 `TASK_NOT_CONFIRMABLE:`）是给程序认的，不给人看：去掉后只留人话。
-      if (seq === seqRef.current) setError(userFacingError(stripCommandCenterErrorPrefix(e)));
+      if (seq === seqRef.current) {
+        setError(userFacingError(stripCommandCenterErrorPrefix(e)));
+        setRawError(String(e));
+      }
       return false;
     } finally {
       if (seq === seqRef.current) setPending(null);
     }
   }, []);
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => {
+    setError(null);
+    setRawError(null);
+  }, []);
 
-  return { pending, error, run, clearError };
+  return { pending, error, rawError, run, clearError };
 }

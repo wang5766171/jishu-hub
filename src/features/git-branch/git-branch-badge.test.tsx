@@ -102,6 +102,48 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     expect(badge()).toHaveTextContent("feature/one");
     expect(menu()).not.toBeNull();
     expect(repo.calls.filter((c) => c[0] === "git_branch_switch")).toHaveLength(2);
+    // v0.10.1 需求1 A3-1：是三段式——第一句是做了什么，为什么 / 怎么办是人话，git 原话默认收在技术信息里
+    const box = menu()!.querySelector("[data-git-branch-error]") as HTMLElement;
+    expect(box.querySelector('[data-error-part="what"]')).toHaveTextContent("切换分支失败");
+    expect(box.querySelector('[data-error-part="why"]')).toHaveTextContent("有改了还没提交的文件");
+    expect(box.querySelector('[data-error-part="how"]')?.textContent).toMatch(/提交或暂存/);
+    expect(box.querySelector('[data-error-part="details"]')).not.toHaveAttribute("open");
+    expect(box.querySelector("[data-error-details-text]")).toHaveTextContent("would be overwritten by checkout");
+  });
+
+  it("CU-32 失败是三段式：认得出的 git 原话有两句人话、原话收在技术信息里；认不出的只有第一句和原话（v0.10.1 需求1 A3-1）", async () => {
+    const repo = fakeRepo(info("main", ["main"]));
+    vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+      repo.calls.push([command, args]);
+      if (command === "git_branch_info") return repo.info;
+      if (command === "git_branch_create") throw new Error("新建分支失败：fatal: a branch 'dup' already exists");
+      if (command === "git_branch_pull") throw new Error("拉取更新失败：fatal: some brand new git message");
+      throw new Error("unexpected command " + command);
+    });
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+
+    // ① 新建一个已经存在的分支名
+    fireEvent.click(menu()!.querySelector("[data-git-branch-new]")!);
+    const input = (await waitFor(() => menu()!.querySelector("[data-git-branch-name]"))) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "dup" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(menu()!.querySelector('[data-error-part="why"]')).toHaveTextContent("已经有一支分支"));
+    const box = menu()!.querySelector("[data-git-branch-error]") as HTMLElement;
+    expect(box.querySelector('[data-error-part="what"]')).toHaveTextContent("新建分支失败");
+    expect(box.querySelector('[data-error-part="how"]')?.textContent).toMatch(/换一个名字/);
+    expect(box.querySelector('[data-error-part="details"]')).not.toHaveAttribute("open");
+    expect(box.querySelector("[data-error-details-text]")).toHaveTextContent("fatal: a branch 'dup' already exists");
+    expect(badge()).toHaveTextContent("main");
+    expect(menu()).not.toBeNull();
+
+    // ② 认不出的：只有第一句和原话
+    fireEvent.click(menu()!.querySelector("[data-git-branch-pull]")!);
+    await waitFor(() => expect(menu()!.querySelector('[data-error-part="what"]')).toHaveTextContent("拉取更新失败"));
+    expect(menu()!.querySelector('[data-error-part="why"]')).toBeNull();
+    expect(menu()!.querySelector("[data-error-details-text]")).toHaveTextContent("fatal: some brand new git message");
   });
 
   it("CU-9d 搜索按名字过滤；新建分支：空名不发，填了名字 → 创建并切过去、徽标变、清单里有它", async () => {
@@ -229,6 +271,8 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     fireEvent.click(branchItem("dev")!);
     await waitFor(() => expect(menu()!.querySelector("[data-git-branch-error]")).toHaveTextContent("回合进行中"));
     expect(menu()!.querySelector("[data-git-branch-error]")).not.toHaveTextContent("[turn_running]");
+    // 这一句是「现在不能做」的说明，不是失败：不画成三段式（v0.10.1 需求1 A3-1）
+    expect(menu()!.querySelector("[data-git-branch-error] [data-error-part]")).toBeNull();
     expect(badge()).toHaveTextContent("main");
     expect(menu()).not.toBeNull();
   });

@@ -105,12 +105,16 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
 
   const title = doc.createElement("h1");
   title.id = "fatal-error-title";
+  title.setAttribute("data-error-part", "title");
   title.textContent = i18n.t("errorBoundary.title");
   title.style.cssText = "margin: 0; order: var(--fatal-title-order, 0); font-size: var(--fatal-title-size, 18px); font-weight: 600";
 
   // key 都直接写 i18n.t("…")：i18n 覆盖守卫只认这种字面量调用，经参数传 key 它扫不到（二轮评审 P1-1）
-  const paragraph = (text: string) => {
+  // `data-error-part`：和「错误三段式」组件（components/ui/error-notice.tsx）用同一套段名，两边是同款
+  //（对照用例在 error-notice.test.tsx）。这一页是界面崩了以后画的，挂不了组件，只能各画各的。
+  const paragraph = (text: string, part: string) => {
     const p = doc.createElement("p");
+    p.setAttribute("data-error-part", part);
     p.textContent = text;
     p.style.cssText =
       "max-width: 520px; margin: 0; font-size: var(--fatal-text-size, inherit); color: var(--color-muted-foreground, #737373)";
@@ -120,6 +124,7 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
   const button = doc.createElement("button");
   button.type = "button";
   button.setAttribute("data-frontend-error-reload", "");
+  button.setAttribute("data-error-part", "action");
   button.textContent = i18n.t("errorBoundary.reload");
   button.style.cssText = [
     "order: var(--fatal-action-order, 0)",
@@ -135,11 +140,13 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
   button.addEventListener("click", reload);
 
   const details = doc.createElement("details");
+  details.setAttribute("data-error-part", "details");
   details.style.cssText = "max-width: 560px; width: 100%; margin-top: 8px; text-align: left; font-size: 12px";
   const summary = doc.createElement("summary");
   summary.textContent = i18n.t("errorBoundary.fatalDetails");
   summary.style.cssText = "cursor: pointer; user-select: none; color: var(--color-muted-foreground, #737373)";
   const pre = doc.createElement("pre");
+  pre.setAttribute("data-error-details-text", "");
   const lines = [detail.message];
   if (detail.location) lines.push(detail.location);
   if (detail.stack) lines.push("", detail.stack);
@@ -162,10 +169,10 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
     style,
     drag,
     title,
-    paragraph(i18n.t("errorBoundary.fatalWhat")),
-    paragraph(i18n.t("errorBoundary.fatalWhy")),
+    paragraph(i18n.t("errorBoundary.fatalWhat"), "what"),
+    paragraph(i18n.t("errorBoundary.fatalWhy"), "why"),
     button,
-    paragraph(i18n.t("errorBoundary.fatalHow")),
+    paragraph(i18n.t("errorBoundary.fatalHow"), "how"),
     details,
   );
   return page;

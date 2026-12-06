@@ -17,7 +17,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, GitBranch as GitBranchIcon, Loader2, Plus, RefreshCw, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ErrorNotice } from "@/components/ui/error-notice";
 import { userFacingError } from "@/lib/user-facing-error";
+import { explainGitFailure } from "./git-failure";
 import { refreshGitBranch, useGitBranch } from "./use-git-branch";
 
 /** 后端执行前的闸挡下来的错误前缀（Rust `TURN_RUNNING_PREFIX`）：这个项目里有回合在跑。 */
@@ -43,7 +45,8 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** 最近一次失败：刚才在做的是哪一件事 + 给人看的那句（回合进行中的那句说明也放这里）。 */
+  const [error, setError] = useState<{ kind: Exclude<Busy, null>; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // 浮层打开时重新问一次 git（用户可能刚在终端 / 别的工具里切过）；关掉时收掉上一次的提示和输入
@@ -66,6 +69,11 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
   // 「我正看着的这个会话」，同一个项目里别的会话在跑时照样能切。
   const projectBusy = (info?.running_turns ?? 0) > 0;
   const locked = turnActive || projectBusy || busy !== null;
+  // 失败拆成几段（v0.10.1 需求1 A3-1）：git 留了原话的画成三段式，本来就是一句话的照旧一行。
+  // 第一句按「刚才在做的事」用界面语言说——后端那句里的「新建分支失败」是中文，英文界面下不拿它当标题。
+  const failure = error !== null ? explainGitFailure(error.text, t) : null;
+  const failureWhat =
+    error !== null && failure !== null && failure.details !== null ? t(`gitBranch.failWhat.${error.kind}`) : null;
 
   const close = () => {
     setOpen(false);
@@ -83,10 +91,10 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
       if (raw.startsWith(TURN_RUNNING_PREFIX)) {
         // 点下去那一刻才开始的回合：后端执行前的闸挡下来，按界面语言说同一件事；
         // 闸挡下来说明本项目里有回合在跑、只是界面还不知道——按真值重读，徽标跟着置灰
-        setError(t("gitBranch.busyTurn"));
+        setError({ kind, text: t("gitBranch.busyTurn") });
         if (projectPath) void refreshGitBranch(projectPath);
       } else {
-        setError(userFacingError(err));
+        setError({ kind, text: userFacingError(err) });
       }
     } finally {
       setBusy(null);
@@ -223,20 +231,25 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
         </div>
         {(error || notice || readError || turnActive || projectBusy) && (
           <div className="space-y-1 border-t border-border px-3 py-2 text-xs">
-            {error && (
-              <p data-git-branch-error="" className="whitespace-pre-wrap break-words text-destructive">
-                {error}
-              </p>
-            )}
+            {error &&
+              // v0.10.1 需求1 A3-1：git 留了原话的失败画成三段式（第一句翻成人话，原话收在技术信息里）；
+              // 本来就是一句话的（回合进行中、超时、只有退出码）照旧一行。
+              (failureWhat !== null && failure !== null ? (
+                <div data-git-branch-error="">
+                  <ErrorNotice compact what={failureWhat} why={failure.why} how={failure.how} details={failure.details} />
+                </div>
+              ) : (
+                <p data-git-branch-error="" className="whitespace-pre-wrap break-words text-destructive">
+                  {error.text}
+                </p>
+              ))}
             {notice && (
               <p data-git-branch-notice="" className="break-words text-muted-foreground">
                 {notice}
               </p>
             )}
             {readError && (
-              <p className="break-words text-destructive">
-                {t("gitBranch.readFailed")}：{userFacingError(readError)}
-              </p>
+              <ErrorNotice compact what={t("gitBranch.readFailed")} why={userFacingError(readError)} />
             )}
             {(turnActive || projectBusy) && <p className="text-muted-foreground">{t("gitBranch.busyTurn")}</p>}
           </div>

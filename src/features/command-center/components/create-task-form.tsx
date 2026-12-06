@@ -26,6 +26,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentLogo } from "@/agents/AgentLogo";
 import { Button } from "@/components/ui/button";
+import { ErrorNotice } from "@/components/ui/error-notice";
 import { Label } from "@/components/ui/label";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { cn } from "@/lib/utils";
@@ -242,7 +243,17 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
     <div ref={rootRef} className="@container h-full overflow-y-auto px-5 py-4">
       <form onSubmit={handleSubmit} noValidate className="mx-auto flex max-w-[96rem] flex-col gap-5">
         <h2 className="text-base font-semibold text-foreground">{t("commandCenter.create.title")}</h2>
-        {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
+        {action.error !== null && (
+          /* v0.10.1 需求1 A3-1：点了「开始任务」但没建成，用「错误三段式」——出了什么事 / 后端说的原因 / 怎么办。
+             字段没填那类一句话说完的提示照旧在字段旁边一行红字。原话和给人看的那句不一样时（洗掉了给程序认的
+             前缀），原话收在技术信息里。 */
+          <ErrorNotice
+            what={t("commandCenter.create.failed")}
+            why={action.error}
+            how={t("commandCenter.create.failedHow")}
+            details={action.rawError !== null && action.rawError !== action.error ? action.rawError : null}
+          />
+        )}
 
         {/* 两栏：左栏填目标与验收标准、按钮紧跟在下面；右栏选范围 / 审批方式 / 分派者 / 执行者。容器不够宽时一栏：
             左右两栏这层「拆开」（display: contents），各块靠 order 排成原先的先后（按钮最后）。 */}

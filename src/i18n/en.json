@@ -35,7 +35,8 @@
     "fatalWhat": "The interface hit an unexpected error, and this page replaced the window.",
     "fatalWhy": "Most likely a defect in this version. Agents keep running in the background; reloading usually brings the interface back.",
     "fatalHow": "If this page comes back after reloading, expand the technical details below and post them to the project's issues (Gitee\u00a0/\u00a0GitHub).",
-    "fatalDetails": "Technical details (for troubleshooting)"
+    "fatalDetails": "Technical details (for troubleshooting)",
+    "how": "Click “Retry” — that usually brings it back. If not, reload the interface. If this page comes back after reloading, expand the technical details and post them to the project's issues."
   },
   "time": {
     "justNow": "just now",
@@ -2245,6 +2246,8 @@
       "goal": "What to get done",
       "goalPlaceholder": "Describe what should be done. Multiple lines are fine.",
       "goalRequired": "Describe what to get done first",
+      "failed": "The task couldn't be created",
+      "failedHow": "Click “Start task” again later. If it still fails, expand the technical details and post them to the project's issues.",
       "autoRun": "Start right away once the plan is ready",
       "acceptance": "Acceptance criteria",
       "acceptancePlaceholder": "What counts as done (optional)",
@@ -2407,7 +2410,58 @@
     "namePlaceholder": "Branch name, e.g. feature/xxx",
     "create": "Create & switch",
     "busyTurn": "Turn in progress (any session in this project, including background tasks) — switching, creating and pulling are paused",
-    "readFailed": "Could not read branch info"
+    "readFailed": "Could not read branch info",
+    "failWhat": {
+      "switch": "Couldn't switch branch",
+      "create": "Couldn't create the branch",
+      "pull": "Couldn't pull updates"
+    },
+    "fail": {
+      "exists": {
+        "why": "A branch with this name already exists.",
+        "how": "Pick another name, or switch to it first."
+      },
+      "invalidName": {
+        "why": "git doesn't accept this name: branch names can't contain spaces or some special characters.",
+        "how": "Pick another name, e.g. feature/xxx."
+      },
+      "dirtyTree": {
+        "why": "Some files have uncommitted changes that would be overwritten by switching.",
+        "how": "Commit or stash those changes first, then switch."
+      },
+      "noUpstream": {
+        "why": "The current branch has no upstream, so there's nowhere to pull from.",
+        "how": "Set an upstream branch first, then pull."
+      },
+      "diverged": {
+        "why": "Local and remote each have new commits, and git doesn't know which to keep.",
+        "how": "Decide how to reconcile in a terminal (git pull --rebase or --no-rebase)."
+      },
+      "unmerged": {
+        "why": "There are unresolved merge conflicts.",
+        "how": "Resolve those conflicts first, then pull."
+      },
+      "auth": {
+        "why": "Access was denied: the sign-in is wrong or this machine isn't signed in.",
+        "how": "Check the git sign-in on this machine."
+      },
+      "network": {
+        "why": "Can't reach the remote: the network is down or the repository address is wrong.",
+        "how": "Check the network and the repository address, then try again."
+      },
+      "locked": {
+        "why": "Another git operation is still running.",
+        "how": "Wait for it to finish, then try again."
+      },
+      "notRepo": {
+        "why": "This folder isn't a git repository.",
+        "how": "Check that the project folder is the right one."
+      },
+      "notFound": {
+        "why": "No commit or branch goes by that name.",
+        "how": "Check the name for typos."
+      }
+    }
   },
   "window": {
     "closeTitle": "Close Jishu Hub?",
