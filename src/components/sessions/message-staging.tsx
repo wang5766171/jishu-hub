@@ -13,6 +13,7 @@ import { useRef, useState } from "react";
 import { Edit3, GripVertical, Send, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { InlineImages } from "@/components/sessions/inline-image";
 
 const STEER_NL = String.fromCharCode(10);
@@ -112,21 +113,13 @@ export function MessageStaging({
                 className="w-full resize-none rounded-md border border-input bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
               />
               <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEditingId(null)}
-                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-hover"
-                >
+                {/* 次级按钮（取消）和主按钮（确认）用同一套组件：v0.10.1 需求1 A2-3 */}
+                <Button type="button" variant="outline" size="xs" onClick={() => setEditingId(null)}>
                   {t("common.cancel")}
-                </button>
-                <button
-                  type="button"
-                  onClick={confirmEdit}
-                  disabled={!editText.trim()}
-                  className="rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground disabled:opacity-40"
-                >
+                </Button>
+                <Button type="button" size="xs" onClick={confirmEdit} disabled={!editText.trim()}>
                   {t("common.confirm")}
-                </button>
+                </Button>
               </div>
             </div>
           ) : (

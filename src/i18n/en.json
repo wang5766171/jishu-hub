@@ -25,7 +25,8 @@
     "retry": "Retry",
     "help": "Help",
     "previous": "Previous",
-    "next": "Next"
+    "next": "Next",
+    "imagePreview": "Image preview"
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -58,7 +59,13 @@
     "newTab": "New tab",
     "searchProjects": "Search projects",
     "noMatchingProjects": "No matching projects",
-    "openNewDirectory": "Open a folder"
+    "openNewDirectory": "Open a folder",
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "pinWindow": "Always on top",
+    "unpinWindow": "Stop always on top",
+    "devWindow": "DEV build window"
 
   },
   "manage": {
@@ -327,6 +334,7 @@
     "projectPath": "Project Path",
     "modelNotConfigured": "No model configured — click to configure",
     "goModelConfig": "Configure",
+    "modelLoadFailed": "Couldn't load the model list — click to try again",
     "float": "Floating Window",
     "floatingIdle": "Waiting for task...",
     "floatingComplete": "Task completed",
@@ -689,6 +697,9 @@
       "idTaken": "Plugin {{id}} already exists",
       "idTakenDesc": "A plugin with this name is installed. Choose another name (or remove the old one in the plugin center first).",
       "hybridTitle": "Hybrid plugin wizard",
+      "hybridWindowTitle": "Hybrid plugin wizard (TOML + component.js)",
+      "themeWindowTitle": "Custom theme",
+      "composedDialogTitle": "New composed plugin",
       "hybridFallbackName": "Hybrid plugin",
       "nameRequired": "Please fill in the plugin name",
       "registerMissing": "Code is missing the JishuPlugin.register call",
@@ -1323,7 +1334,14 @@
   "theme": {
     "light": "Light",
     "colorful": "Colorful",
-    "dark": "Dark"
+    "dark": "Dark",
+    "deleteColor": "Delete this color scheme",
+    "pageDesc": "Pick the interface colors you like, or create your own color scheme.",
+    "systemColors": "System colors",
+    "myColors": "My color schemes",
+    "addColor": "New color scheme",
+    "noCustomColors": "No custom color schemes yet",
+    "createFirstColor": "Create the first one"
   },
   "fileViewer": {
     "openFile": "Open file",
@@ -1830,7 +1848,7 @@
     "add": "Add",
     "addFirst": "Add the first memory",
     "addManually": "＋ Add manually",
-    "backToSession": "← Back to chat",
+    "backToSession": "Back to chat",
     "badgeCount": "{{count}} in total",
     "badgeEmpty": "No memories yet",
     "badgeMemory": "Memory",
@@ -2298,8 +2316,8 @@
     },
         "plan": {
       "title": "Dispatch plan",
-      "summary": "{{n}} steps in total. Nothing runs until you confirm",
-      "summaryCount": "{{n}} steps",
+      "summary": "Total steps: {{n}}. Nothing runs until you confirm",
+      "summaryCount": "Total steps: {{n}}",
       "start": "Start",
       "adjust": "Adjust plan",
       "adjustHint": "Tell the lead agent what to change in the conversation; the revised plan comes back here for confirmation"
@@ -2312,7 +2330,9 @@
       "running": "Execution started",
       "done": "Execution finished",
       "cancelled": "Cancelled",
-      "startHint": "To change anything, just say so below"
+      "startHint": "To change anything, just say so below",
+      "broken": "This plan card's content couldn't be read",
+      "raw": "Show original text"
     },
     "actionNote": {
       "name": "Lead agent's decisions",
@@ -2321,13 +2341,13 @@
     "batch": {
       "named": "Batch {{no}}",
       "instruction": "Request for this batch: {{text}}",
-      "stepCount": "{{count}} steps",
+      "stepCount": "Steps: {{count}}",
       "noSteps": "The dispatcher is planning the steps for this batch",
       "add": "Plan the next batch",
       "placeholder": "Describe what the next batch should do; it continues from the earlier results",
       "send": "Plan",
       "empty": "Describe what this batch should do",
-      "hintLive": "{{count}} steps in the current batch are still unfinished and will be stopped first",
+      "hintLive": "Steps still unfinished in the current batch: {{count}} — planning the next batch stops them first",
       "planTitle": "Batch {{no}} plan"
     },
     "stepSessionPanel": {

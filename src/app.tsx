@@ -322,7 +322,7 @@ function TitleBar({
         <span
           className="mr-2 flex h-5 shrink-0 items-center self-center rounded bg-amber-500 px-1.5 text-2xs font-bold tracking-widest text-black shadow-sm"
           style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          title="DEV 开发模式窗口"
+          title={t("titlebar.devWindow")}
         >
           DEV
         </span>
@@ -399,7 +399,7 @@ function TitleBar({
             "h-7 w-7 self-center rounded-md flex items-center justify-center text-xs transition-fast",
             pinned ? "text-primary" : "text-muted-foreground hover:bg-hover hover:text-foreground"
           )}
-          title={pinned ? "取消置顶" : "置顶窗口"}
+          title={t(pinned ? "titlebar.unpinWindow" : "titlebar.pinWindow")}
         >
           {pinned ? <PinOff className="h-3.5 w-3.5 text-[var(--icon-pin)]" /> : <Pin className="h-3.5 w-3.5 text-[var(--icon-pin)]" />}
         </button>
@@ -407,8 +407,8 @@ function TitleBar({
           type="button"
           onClick={minimizeWindow}
           className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
-          title="Minimize"
-          aria-label="Minimize"
+          title={t("titlebar.minimize")}
+          aria-label={t("titlebar.minimize")}
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
@@ -416,8 +416,8 @@ function TitleBar({
           type="button"
           onClick={toggleMaximizeWindow}
           className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
-          title={maximized ? "Restore" : "Maximize"}
-          aria-label={maximized ? "Restore" : "Maximize"}
+          title={t(maximized ? "titlebar.restore" : "titlebar.maximize")}
+          aria-label={t(maximized ? "titlebar.restore" : "titlebar.maximize")}
         >
           {maximized ? <Copy className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
         </button>
@@ -425,8 +425,8 @@ function TitleBar({
           type="button"
           onClick={closeWindow}
           className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-red-500 hover:text-white"
-          title="Close"
-          aria-label="Close"
+          title={t("common.close")}
+          aria-label={t("common.close")}
         >
           <X className="h-4 w-4" />
         </button>

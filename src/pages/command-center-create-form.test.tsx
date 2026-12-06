@@ -448,10 +448,20 @@ describe("新建任务表单", () => {
     });
   });
 
-  it("「取消」收起表单，不发请求", async () => {
+  it("「取消」收起表单、草稿不要了，不发请求", async () => {
     await openForm();
-    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fillGoal("做到一半的事");
+    await settle();
+    expect(readCreateTaskDraft()).toMatchObject({ goal: "做到一半的事" });
+    // v0.10.1 需求1 A2-3：「取消」是描边的次级按钮，和同一行的「开始任务」同高同字号
+    const cancel = screen.getByRole("button", { name: "取消" });
+    expect(cancel).toHaveAttribute("data-variant", "outline");
+    const start = screen.getByRole("button", { name: "开始任务" });
+    expect(start).toHaveAttribute("data-variant", "default");
+    expect(cancel).toHaveAttribute("data-size", start.getAttribute("data-size"));
+    fireEvent.click(cancel);
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
+    expect(readCreateTaskDraft()).toBeNull();
     expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
   });
 

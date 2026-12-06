@@ -388,6 +388,23 @@ describe("MemoryEvolvePage", () => {
     await waitFor(() => expect(document.querySelector("[data-memory-import-panel]")).toBeNull());
   });
 
+  it("导入面板的「取消」是描边按钮；点了关面板、不导入（v0.10.1 需求1 A2-3）", async () => {
+    render(<MemoryEvolvePage />);
+    await screen.findByRole("option", { name: /用户画像\.md/ });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    const panel = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-memory-import-panel]");
+      if (!found) throw new Error("导入面板没有出现");
+      return found;
+    });
+    const cancel = within(panel).getByRole("button", { name: "取消" });
+    expect(cancel).toHaveAttribute("data-variant", "outline");
+
+    fireEvent.click(cancel);
+    await waitFor(() => expect(document.querySelector("[data-memory-import-panel]")).toBeNull());
+    expect(backend.callCount("memory_import_apply")).toBe(0);
+  });
+
   it("合并导入：冲突逐条选择保留现有 / 使用导入", async () => {
     render(<MemoryEvolvePage />);
     await screen.findByRole("option", { name: /用户画像\.md/ });

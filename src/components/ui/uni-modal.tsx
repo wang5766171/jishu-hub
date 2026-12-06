@@ -15,6 +15,7 @@
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 const SIZES = {
@@ -108,6 +109,7 @@ export function UniModalHeader({
   closeDisabled,
   className,
 }: UniModalHeaderProps) {
+  const { t } = useTranslation();
   return (
     <div
       className={cn(
@@ -125,8 +127,8 @@ export function UniModalHeader({
         {trailing}
         <button
           type="button"
-          title={closeDisabled ? "有未保存修改" : "关闭"}
-          aria-label="关闭"
+          title={closeDisabled ? t("plugins.detailDirtyHint") : t("common.close")}
+          aria-label={t("common.close")}
           onClick={onClose}
           disabled={closeDisabled}
           className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"

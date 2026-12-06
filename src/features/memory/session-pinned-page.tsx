@@ -8,7 +8,7 @@
  * 右侧编辑区在 ./pinned-editor（PinnedEditor）。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Pin as PinIcon } from "lucide-react";
+import { ArrowLeft, Pin as PinIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -192,14 +192,17 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
   return (
     <div className="absolute inset-0 z-30 flex min-h-0 flex-col rounded-lg border border-l2 bg-background shadow-lg" data-session-pinned-page={sessionId}>
       <header className="flex h-9 shrink-0 items-center gap-3 border-b border-l1 px-3">
-        <button
+        {/* 「返回会话」是次级按钮，箭头是图标——和「返回工作区」「返回重选」同一种（v0.10.1 需求1 A2-3）。 */}
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
           onClick={onBack}
           title={t("memory.backToSession")}
-          className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
         >
+          <ArrowLeft />
           {t("memory.backToSession")}
-        </button>
+        </Button>
         <h2 className="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-medium text-foreground">
           {t("memory.pinnedTitle")}
           <span className="text-muted-foreground" data-testid="pin-count">({view?.count ?? 0})</span>

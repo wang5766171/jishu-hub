@@ -94,7 +94,7 @@ export function ImportPanel({ path, preview, onCancel, onApply, onDone }: Import
             {preview.files.length === 0 ? <Badge variant="outline">{t("memory.importNoFiles")}</Badge> : null}
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={onCancel} disabled={applying}>
+        <Button variant="outline" size="sm" onClick={onCancel} disabled={applying}>
           {t("common.cancel")}
         </Button>
       </div>

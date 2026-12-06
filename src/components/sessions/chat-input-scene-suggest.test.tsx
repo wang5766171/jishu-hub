@@ -155,6 +155,33 @@ describe("ChatInput 装备建议条（v0.9.8 需求5 合并版）", () => {
     expect(screen.queryByRole("button", { name: /视频生成助手/ })).not.toBeInTheDocument();
   });
 
+  it("U1c: 浮卡里的「取消」是描边小按钮、「安装」是主按钮；点「取消」关浮卡、不装（v0.10.1 需求1 A2-3）", async () => {
+    fixtures();
+    renderInput();
+    await waitFor(() => {
+      expect(screen.getByText("推荐插件")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /视频生成助手/ }));
+    const popover = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-equip-popover]");
+      if (!found) throw new Error("浮卡没有出现");
+      return found;
+    });
+    const cancel = within(popover).getByRole("button", { name: "取消" });
+    const install = within(popover).getByRole("button", { name: "安装" });
+    expect(cancel).toHaveAttribute("data-variant", "outline");
+    expect(cancel).toHaveAttribute("data-size", "xs");
+    expect(install).toHaveAttribute("data-variant", "default");
+    expect(install).toHaveAttribute("data-size", "xs");
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(document.querySelector("[data-equip-popover]")).toBeFalsy();
+    });
+    expect(invokeCommand).not.toHaveBeenCalledWith("market_install", expect.anything());
+  });
+
   it("U2: 已关闭 / 配置关（总开关·input_bar 链路）不出现", async () => {
     // a) 用户点过 ×
     fixtures({ dismissed: true });

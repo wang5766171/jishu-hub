@@ -7,7 +7,7 @@
  * 用真的 streamStore（这组用例不依赖它的替身）。
  */
 import i18n from "@/i18n";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
 import type { MutableRefObject } from "react";
@@ -140,5 +140,26 @@ describe("评审修复轮 R2：待发送区里排队的上下文压缩", () => {
     const card = screen.getByText("你好").closest(".flex.items-start") as HTMLElement;
     expect(within(card).getAllByRole("button")).toHaveLength(2);
     expect(within(card).queryByRole("button", { name: /引导|发送/ })).toBeNull();
+  });
+
+  it("排队消息的编辑行：「取消」是描边小按钮、「确认」是主按钮；点「取消」退出编辑、内容不变（v0.10.1 需求1 A2-3）", () => {
+    const { api } = mount(SID);
+    act(() => {
+      api.current.stage(SID, entry("st-1", "排队里的这句话"));
+    });
+    const cardOf = () => screen.getByText("排队里的这句话").closest(".flex.items-start") as HTMLElement;
+    fireEvent.click(within(cardOf()).getByTitle("编辑"));
+
+    const editing = screen.getByRole("button", { name: "确认" }).parentElement as HTMLElement;
+    const cancel = within(editing).getByRole("button", { name: "取消" });
+    const confirm = within(editing).getByRole("button", { name: "确认" });
+    expect(cancel).toHaveAttribute("data-variant", "outline");
+    expect(cancel).toHaveAttribute("data-size", "xs");
+    expect(confirm).toHaveAttribute("data-variant", "default");
+    expect(confirm).toHaveAttribute("data-size", "xs");
+
+    fireEvent.click(cancel);
+    expect(screen.queryByRole("button", { name: "确认" })).toBeNull();
+    expect(within(cardOf()).getByText("排队里的这句话")).toBeInTheDocument();
   });
 });

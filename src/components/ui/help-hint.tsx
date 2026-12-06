@@ -1,5 +1,6 @@
 import { HelpCircle } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,12 +15,13 @@ export function HelpHint({
   content: string;
   className?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label="help"
+          aria-label={t("common.help")}
           onClick={(e) => e.stopPropagation()}
           className={cn(
             "ml-0.5 inline-flex items-center text-muted-foreground/60 transition-colors hover:text-foreground",

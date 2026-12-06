@@ -205,7 +205,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
   const c = cfg.colors;
 
   return (
-    <UniModal open={open} onClose={() => onOpenChange(false)} className="w-[min(900px,96vw)] max-h-[90vh]" label="自定义主题">
+    <UniModal open={open} onClose={() => onOpenChange(false)} className="w-[min(900px,96vw)] max-h-[90vh]" label={t("plugins.wiz.themeWindowTitle")}>
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {done ? (
           <div className="flex flex-col items-center gap-4 py-10">

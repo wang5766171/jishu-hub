@@ -25,7 +25,8 @@
     "retry": "重试",
     "help": "帮助",
     "previous": "上一个",
-    "next": "下一个"
+    "next": "下一个",
+    "imagePreview": "图片预览"
   },
   "errorBoundary": {
     "title": "界面出了点问题",
@@ -58,7 +59,13 @@
     "newTab": "新标签",
     "searchProjects": "搜索项目",
     "noMatchingProjects": "没有匹配的项目",
-    "openNewDirectory": "打开新目录"
+    "openNewDirectory": "打开新目录",
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "还原",
+    "pinWindow": "置顶窗口",
+    "unpinWindow": "取消置顶",
+    "devWindow": "DEV 开发模式窗口"
 
   },
   "manage": {
@@ -324,6 +331,7 @@
     "projectPath": "项目路径",
     "modelNotConfigured": "未配置模型，点击前往配置",
     "goModelConfig": "前往配置",
+    "modelLoadFailed": "模型列表没读出来，点一下重试",
     "float": "悬浮窗口",
     "floatingIdle": "等待任务...",
     "floatingComplete": "任务已完成",
@@ -686,6 +694,9 @@
       "idTaken": "插件 {{id}} 已存在",
       "idTakenDesc": "同名插件已安装，请换个名称（或先在插件中心删除旧插件）。",
       "hybridTitle": "混合插件向导",
+      "hybridWindowTitle": "混合插件向导（TOML + component.js）",
+      "themeWindowTitle": "自定义主题",
+      "composedDialogTitle": "新建组合插件",
       "hybridFallbackName": "混合插件",
       "nameRequired": "请填写插件名称",
       "registerMissing": "代码缺少 JishuPlugin.register 注册调用",
@@ -1319,8 +1330,15 @@
   },
   "theme": {
     "light": "浅色",
-    "colorful": "色彩",
-    "dark": "暗色"
+    "colorful": "彩色",
+    "dark": "暗色",
+    "deleteColor": "删除此配色",
+    "pageDesc": "选择你喜欢的界面配色，或创建自己的配色方案。",
+    "systemColors": "系统配色",
+    "myColors": "我的配色",
+    "addColor": "新增配色",
+    "noCustomColors": "还没有自定义配色",
+    "createFirstColor": "创建第一个配色"
   },
   "fileViewer": {
     "openFile": "打开文件",
@@ -1827,7 +1845,7 @@
     "add": "添加",
     "addFirst": "添加第一条记忆",
     "addManually": "＋手动添加",
-    "backToSession": "← 返回会话",
+    "backToSession": "返回会话",
     "badgeCount": "共 {{count}} 条",
     "badgeEmpty": "还没有任何记忆",
     "badgeMemory": "记忆",
@@ -2309,7 +2327,9 @@
       "running": "已开始执行",
       "done": "已执行完",
       "cancelled": "已取消",
-      "startHint": "想调整就直接在下面说"
+      "startHint": "想调整就直接在下面说",
+      "broken": "这张方案卡片的内容读不出来",
+      "raw": "查看原文"
     },
     "actionNote": {
       "name": "主智能体的决定",

@@ -263,7 +263,7 @@ async function openPinnedPage(ctx) {
 /** 当前会话的完整会话号：开一下钉住页面读出来再关掉。 */
 async function pinnedId(ctx) {
   const fullId = await openPinnedPage(ctx);
-  await pinnedPage(ctx).getByRole("button", { name: "← 返回会话", exact: true }).click();
+  await pinnedPage(ctx).getByRole("button", { name: "返回会话", exact: true }).click();
   await expect(pinnedPage(ctx)).toHaveCount(0, { timeout: 6000 });
   return fullId;
 }
@@ -1508,7 +1508,7 @@ const mgBlocks2 = [
     id: "MG-13",
     name: "钉住页面全链",
     feature: "会话钉住页面（清单 / 编辑 / 手动添加 / 移除 / 转为项目记忆 / 返回会话）",
-    steps: "点 📌 进入 → 手动添加两条 → 编辑一条保存 → 移除一条（两段式）→「转为项目记忆」→ 对账项目记忆目录与钉住清单 →「← 返回会话」",
+    steps: "点 📌 进入 → 手动添加两条 → 编辑一条保存 → 移除一条（两段式）→「转为项目记忆」→ 对账项目记忆目录与钉住清单 →「返回会话」",
     expect: "清单与操作结果一致；转项目记忆后项目记忆目录出现文件 + 概览行、钉住条目移除；返回后是会话消息流",
     needs: "none",
     timeoutMs: 300000,
@@ -1591,7 +1591,7 @@ const mgBlocks2 = [
       if (!row || row.summary !== second.summary || !fs.readFileSync(path.join(memDir, converted), "utf8").includes("端口 48080")) throw new Error(`项目记忆的文件 / 概览行不对：${JSON.stringify(row)}`);
       await expect(pg.locator("[data-pin-row]")).toHaveCount(pins0);
       // 返回会话
-      await pg.getByRole("button", { name: "← 返回会话", exact: true }).click();
+      await pg.getByRole("button", { name: "返回会话", exact: true }).click();
       await expect(pinnedPage(ctx)).toHaveCount(0, { timeout: 6000 });
       await expect(messageRows(ctx).first()).toBeVisible();
       return { 清单: `${pins0} → ${pins0 + 2} → ${pins0 + 1} → ${pins0}`, 改过的摘要: `e2e改过的摘要${n}`, 转成: converted, 项目记忆概览行: row };
@@ -1742,7 +1742,7 @@ const mgBlocks2 = [
       const found = await openSessionWithMessages(ctx, 1);
       if (found) {
         await openPinnedPage(ctx);
-        await pinnedPage(ctx).getByRole("button", { name: "← 返回会话", exact: true }).click();
+        await pinnedPage(ctx).getByRole("button", { name: "返回会话", exact: true }).click();
       } else ctx.warn("当前项目没有会话：钉住页面的走查没有做（其余新页面已走查）");
       const seen = Object.entries(ctx.state.memModal || {}).filter(([id]) => /^MG-\d+$/.test(id));
       const bad = seen.filter(([, d]) => d && (d.confirm || d.alert || d.prompt || d.dialog));
@@ -1795,7 +1795,7 @@ const mgBlocks2 = [
       await pg.getByLabel("内容", { exact: true }).fill(`e2e删除${n}：这条钉住会随会话删除一起消失`);
       await pg.getByRole("button", { name: "保存", exact: true }).click();
       await expect(pg.locator('[data-testid="pin-notice"]')).toContainText("已钉入", { timeout: 8000 });
-      await pg.getByRole("button", { name: "← 返回会话", exact: true }).click();
+      await pg.getByRole("button", { name: "返回会话", exact: true }).click();
       const all = JSON.parse(fs.readFileSync(PINNED_FILE, "utf8"));
       const others = JSON.stringify(Object.fromEntries(Object.entries(all).filter(([k]) => k !== fullId)));
       if (!all[fullId]?.length) throw new Error("钉入后 session-pinned.json 里没有这个会话的键");
@@ -2056,7 +2056,7 @@ const mmBlocks = [
       await pg.getByLabel("内容", { exact: true }).fill(pinnedText);
       await pg.getByRole("button", { name: "保存", exact: true }).click();
       await expect(pg.locator('[data-testid="pin-notice"]')).toContainText("已钉入", { timeout: 8000 });
-      await pg.getByRole("button", { name: "← 返回会话", exact: true }).click();
+      await pg.getByRole("button", { name: "返回会话", exact: true }).click();
       await sendMore(ctx, `E2E记忆${n}戊二 我刚钉住的部署端口是多少？只回复端口。`);
       const truth = await ctx.truth(ctx.since, [pinnedText]);
       const index = truth.rawUsers.findIndex((r) => r.includes(`E2E记忆${n}戊二`));

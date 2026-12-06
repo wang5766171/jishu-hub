@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 export interface HybridLoadError {
   /** 插件 id。 */
@@ -63,6 +64,7 @@ export function clearHybridLoadErrorOnSuccess(pluginId: string): void {
 
 export function HybridErrorNotification() {
   const errors = useSyncExternalStore(subscribe, getSnapshot, () => [] as HybridLoadError[]);
+  const { t } = useTranslation();
   if (errors.length === 0) return null;
 
   return createPortal(
@@ -89,7 +91,7 @@ export function HybridErrorNotification() {
               type="button"
               onClick={() => clearHybridLoadError(err.pluginId)}
               className="shrink-0 rounded p-1 text-muted-foreground hover:bg-hover hover:text-foreground"
-              title="关闭"
+              title={t("common.close")}
             >
               <X className="h-3.5 w-3.5" />
             </button>

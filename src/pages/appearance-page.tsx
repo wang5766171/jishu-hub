@@ -15,11 +15,13 @@ import { Check, Plus, Trash2 } from "lucide-react";
 import { SectionTitle } from "@/components/ui/section-title";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
 import { CloseBehaviorSetting } from "@/features/window-lifecycle/close-behavior-setting";
+import { useTranslation } from "react-i18next";
 
-const SYSTEM_THEMES: Array<{ key: BuiltinTheme; label: string; swatch: string[] }> = [
-  { key: "light", label: "浅色", swatch: ["#ffffff", "#f4f4f5", "#3f3f46"] },
-  { key: "colorful", label: "彩色", swatch: ["#fdf4ff", "#f0abfc", "#7c3aed"] },
-  { key: "dark", label: "暗色", swatch: ["#0b1220", "#1e293b", "#e2e8f0"] },
+// 三张系统卡的名字和标题栏的主题菜单用同一组键（theme.*）：同一个东西两处不叫两个名字。
+const SYSTEM_THEMES: Array<{ key: BuiltinTheme; labelKey: string; swatch: string[] }> = [
+  { key: "light", labelKey: "theme.light", swatch: ["#ffffff", "#f4f4f5", "#3f3f46"] },
+  { key: "colorful", labelKey: "theme.colorful", swatch: ["#fdf4ff", "#f0abfc", "#7c3aed"] },
+  { key: "dark", labelKey: "theme.dark", swatch: ["#0b1220", "#1e293b", "#e2e8f0"] },
 ];
 
 function Swatch({ colors }: { colors: string[] }) {
@@ -32,6 +34,7 @@ function Swatch({ colors }: { colors: string[] }) {
 
 export function AppearancePage() {
   const { theme, setTheme } = useTheme();
+  const { t } = useTranslation();
   useSyncExternalStore(subscribeComposed, composedVersion, () => 0);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -66,13 +69,13 @@ export function AppearancePage() {
     <div className="space-y-10 p-6">
       <div>
         {/* 页面标题比二级标题再大一档（18 对 16 像素） */}
-        <h2 className="text-lg font-semibold">外观</h2>
-        <p className="mt-1 text-xs text-muted-foreground">选择你喜欢的界面配色，或创建自己的配色方案。</p>
+        <h2 className="text-lg font-semibold">{t("manage.menuAppearance")}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{t("theme.pageDesc")}</p>
       </div>
 
       {/* 系统配色 */}
       <div>
-        <SectionTitle>系统配色</SectionTitle>
+        <SectionTitle>{t("theme.systemColors")}</SectionTitle>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(160px,1fr))]">
           {SYSTEM_THEMES.map((meta) => {
             const active = theme === meta.key;
@@ -81,7 +84,7 @@ export function AppearancePage() {
                 className={cn("rounded-lg border p-3 text-left transition-colors",
                   active ? "border-primary" : "border-l2 hover:border-border")}>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-sm font-medium">{meta.label}</span>
+                  <span className="text-sm font-medium">{t(meta.labelKey)}</span>
                   {active && <Check className="h-3.5 w-3.5 text-primary" />}
                 </div>
                 <Swatch colors={meta.swatch} />
@@ -94,11 +97,11 @@ export function AppearancePage() {
       {/* 我的配色 */}
       <div>
         <div className="mb-3 flex items-center justify-between">
-          <SectionTitle className="mb-0">我的配色</SectionTitle>
+          <SectionTitle className="mb-0">{t("theme.myColors")}</SectionTitle>
           <button type="button" onClick={() => setWizardOpen(true)}
             className="flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs text-primary hover:bg-primary/10">
             <Plus className="h-3.5 w-3.5" />
-            新增配色
+            {t("theme.addColor")}
           </button>
         </div>
         {myThemes.length > 0 ? (
@@ -121,7 +124,7 @@ export function AppearancePage() {
                   {!p.id.includes("midnight") && (
                     <button type="button" onClick={() => void deleteTheme(p.id)}
                       className="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground/0 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover:text-muted-foreground/50"
-                      title="删除此配色">
+                      title={t("theme.deleteColor")}>
                       <Trash2 className="h-3 w-3" />
                     </button>
                   )}
@@ -131,11 +134,11 @@ export function AppearancePage() {
           </div>
         ) : (
           <div className="rounded-lg border border-dashed border-l1 p-6 text-center">
-            <p className="text-xs text-muted-foreground">还没有自定义配色</p>
+            <p className="text-xs text-muted-foreground">{t("theme.noCustomColors")}</p>
             <button type="button" onClick={() => setWizardOpen(true)}
               className="mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground mx-auto">
               <Plus className="h-3.5 w-3.5" />
-              创建第一个配色
+              {t("theme.createFirstColor")}
             </button>
           </div>
         )}

@@ -1830,25 +1830,27 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 </p>
               )}
               <div className="mt-2 flex justify-end gap-1.5">
-                <button
+                {/* 次级按钮（取消）和主按钮（安装）用同一套组件：v0.10.1 需求1 A2-3 */}
+                <Button
                   type="button"
-                  className="rounded-md border border-l2 px-2 py-1 text-2xs hover:bg-hover"
+                  variant="outline"
+                  size="xs"
                   onClick={() => {
                     setSuggestError(null);
                     setSuggestPopover(null);
                   }}
                 >
                   {t("common.cancel", "取消")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="xs"
                   disabled={suggestInstalling}
-                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground disabled:opacity-50"
                   onClick={() => void handleSuggestInstall(suggestPopover)}
                 >
                   {suggestInstalling ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
                   {t("market.install", "安装")}
-                </button>
+                </Button>
               </div>
             </div>
           )}

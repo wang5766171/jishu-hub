@@ -329,6 +329,18 @@ describe("任务详情：任务级动作", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "调整要求" })).toBeNull());
   });
 
+  it("重新分派表单的「取消」是描边按钮；点了收起、不发请求（v0.10.1 需求1 A2-3）", async () => {
+    await openDetail([makeStep()]);
+    fireEvent.click(screen.getByRole("button", { name: "重新分派" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "调整要求" }), { target: { value: "先只做登录页" } });
+    const cancel = screen.getByRole("button", { name: "取消" });
+    expect(cancel).toHaveAttribute("data-variant", "outline");
+
+    fireEvent.click(cancel);
+    expect(screen.queryByRole("textbox", { name: "调整要求" })).toBeNull();
+    expect(argsOf(invokeMock, "command_center_replan_task")).toEqual([]);
+  });
+
   it("已取消的任务：没有重新分派 / 取消任务，审批档不可改", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask({ status: "cancelled" })],

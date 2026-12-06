@@ -64,4 +64,25 @@ describe("外观设置页的版式", () => {
     expect(within(row).getByRole("button", { name: /新增配色/ })).toBeInTheDocument();
     expect(classOf(row)).toMatch(/\bitems-center\b/);
   });
+
+  it("英文界面下这一页没有汉字；三张系统卡的名字和标题栏的主题菜单用同一个词（v0.10.1 需求1 A2-3）", async () => {
+    const { default: i18n } = await import("@/i18n");
+    await i18n.changeLanguage("en");
+    try {
+      const { container } = render(<AppearancePage />);
+      // 等「关闭窗口时」读回来（它读完才画单选钮）
+      await screen.findByRole("radio", { name: /ask/i });
+      const text = container.textContent ?? "";
+      expect(text).not.toMatch(/[\u3400-\u9fff]/);
+      expect(screen.getByRole("heading", { level: 2, name: "Appearance" })).toBeInTheDocument();
+      for (const name of ["Light", "Colorful", "Dark"]) {
+        expect(screen.getByRole("button", { name })).toBeInTheDocument();
+        // 和标题栏主题菜单同一个键
+        expect(i18n.t(`theme.${name.toLowerCase()}`)).toBe(name);
+      }
+      expect(screen.getByRole("button", { name: /color scheme/i })).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
+  });
 });

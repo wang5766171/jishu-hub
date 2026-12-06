@@ -28,7 +28,7 @@ const REQUIRED_ZH: Record<string, string> = {
   "memory.addManually": "＋手动添加",
   "memory.remove": "移除",
   "memory.toProject": "转为项目记忆",
-  "memory.backToSession": "← 返回会话",
+  "memory.backToSession": "返回会话",
   "memory.manageAll": "管理全部",
   // 右键菜单项
   "memory.pinSelection": "钉入对话记忆",

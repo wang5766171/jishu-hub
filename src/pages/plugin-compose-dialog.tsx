@@ -212,9 +212,9 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
   // alert 确认弹窗（useConfirmDialog 契约：dialogNode 须渲染，否则 alert() 永不落定）。
   return (
     <>
-    <UniModal open onClose={() => onOpenChange(false)} size="lg" label="新建组合插件">
+    <UniModal open onClose={() => onOpenChange(false)} size="lg" label={t("plugins.wiz.composedDialogTitle")}>
       <UniModalHeader
-        title="新建组合插件"
+        title={t("plugins.wiz.composedDialogTitle")}
         subtitle="选内容源与渲染组件，零代码生成插件（TOML 组合清单）"
         trailing={<span className="font-mono text-2xs text-muted-foreground/70">{id}</span>}
         onClose={() => onOpenChange(false)}
@@ -278,14 +278,10 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
             <>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-              <button
-                type="button"
-                onClick={() => setStep("intent")}
-                className="flex items-center gap-1 rounded-md border border-border px-2 py-1 hover:text-foreground"
-              >
-                <ArrowLeft className="h-3 w-3" />
+              <Button type="button" variant="outline" size="sm" className="text-foreground" onClick={() => setStep("intent")}>
+                <ArrowLeft />
                 返回重选
-              </button>
+              </Button>
               {chosenIntent && <span>功能定位：<span className="text-foreground">{intentLabel(chosenIntent)}</span>（下方为推荐组合，可微调）</span>}
             </div>
           </div>

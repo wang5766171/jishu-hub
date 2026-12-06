@@ -4,6 +4,7 @@
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
 import { SessionPinnedPage } from "./session-pinned-page";
 import { clearAllDrafts } from "./drafts";
 import { MemoryBackend, makePinnedItem } from "./__fixtures__/memory-backend";
@@ -43,7 +44,7 @@ describe("SessionPinnedPage", () => {
     onBack.mockReset();
   });
 
-  it("渲染清单（摘要）、条数与预算行；「← 返回会话」回到会话；本页没有任何持久记忆", async () => {
+  it("渲染清单（摘要）、条数与预算行；「返回会话」是描边按钮、箭头是图标，点了回到会话；本页没有任何持久记忆", async () => {
     render(<SessionPinnedPage sessionId="s1" projectPath="/p" onBack={onBack} />);
     expect(await screen.findByRole("option", { name: /API 重试策略结论/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /端口是 48080/ })).toBeInTheDocument();
@@ -52,9 +53,28 @@ describe("SessionPinnedPage", () => {
     expect(backend.lastCall("memory_pin_list")).toEqual({ sessionId: "s1" });
     expect(backend.callCount("memory_list")).toBe(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "← 返回会话" }));
+    // v0.10.1 需求1 A2-3：和弹窗底栏的「取消」是同一种次级按钮；箭头不再是文字里的「←」
+    const back = screen.getByRole("button", { name: "返回会话" });
+    expect(back).toHaveAttribute("data-variant", "outline");
+    expect(back.querySelector("svg")).not.toBeNull();
+    expect(back).toHaveTextContent(/^返回会话$/);
+    expect(back).toHaveAttribute("title", "返回会话");
+
+    fireEvent.click(back);
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(document.querySelector("[role='dialog']")).toBeNull();
+  });
+
+  it("英文界面下同一个按钮叫 Back to chat", async () => {
+    await i18n.changeLanguage("en");
+    try {
+      render(<SessionPinnedPage sessionId="s1" projectPath="/p" onBack={onBack} />);
+      const back = await screen.findByRole("button", { name: "Back to chat" });
+      expect(back).toHaveAttribute("data-variant", "outline");
+      expect(back.textContent).toBe("Back to chat");
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
   });
 
   it("没有钉住内容时给空态说明", async () => {

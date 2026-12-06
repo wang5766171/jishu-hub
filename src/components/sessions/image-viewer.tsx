@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 interface ImageViewerProps {
@@ -28,6 +29,7 @@ interface ImageViewerProps {
  * 单图预览；多图切换、缩放/平移等能力按需后续扩展。
  */
 export function ImageViewer({ src, onClose, alt }: ImageViewerProps) {
+  const { t } = useTranslation();
   // ESC 关闭
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -61,7 +63,7 @@ export function ImageViewer({ src, onClose, alt }: ImageViewerProps) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={alt ?? "image preview"}
+        aria-label={alt ?? t("common.imagePreview")}
         onClick={handleBackdropClick}
         className={cn(
           "fixed inset-0 z-[100] flex items-center justify-center",
@@ -76,7 +78,7 @@ export function ImageViewer({ src, onClose, alt }: ImageViewerProps) {
             e.stopPropagation();
             onClose();
           }}
-          aria-label="close"
+          aria-label={t("common.close")}
           className="absolute top-4 right-4 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
         >
           <X className="h-5 w-5" />

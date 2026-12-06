@@ -7,6 +7,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy, Pencil, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { ContentBlock, Message } from "@/types";
 import { InlineImages, stripImagePrompt } from "./inline-image";
 import { blockSearchText, countMatches, searchRegExp, userVisibleText } from "@/lib/session-search-text";
@@ -947,21 +948,18 @@ function UserBubbleImpl({
                 className="w-full resize-none rounded-md bg-transparent px-1 py-0.5 font-[inherit] text-[inherit] leading-normal outline-none focus:ring-1 focus:ring-primary/60"
               />
               <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEditing(false)}
-                  className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-hover"
-                >
+                {/* 次级按钮（取消）和主按钮（重发）用同一套组件：v0.10.1 需求1 A2-3 */}
+                <Button type="button" variant="outline" size="xs" onClick={() => setEditing(false)}>
                   {t("common.cancel", "取消")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="xs"
                   disabled={!draft.trim()}
                   onClick={() => { const text = draft.trim(); setEditing(false); if (text) onEditSubmit?.(text, draftToolIds.length > 0 ? draftToolIds : scanToolIdsFromText(text, toolNames)); }}
-                  className="rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground disabled:opacity-40"
                 >
                   {t("sessions.editResend", "重发")}
-                </button>
+                </Button>
               </div>
             </div>
           ) : (

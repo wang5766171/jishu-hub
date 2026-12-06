@@ -179,7 +179,7 @@ export async function settleWorkspace(ctx) {
   const { app, page } = ctx;
   await app.cancelResidualDialog().catch(() => {});
   const pinned = page.locator("[data-session-pinned-page]");
-  if (await pinned.count()) await pinned.getByRole("button", { name: "← 返回会话", exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+  if (await pinned.count()) await pinned.getByRole("button", { name: "返回会话", exact: true }).first().click({ timeout: 3000 }).catch(() => {});
   const sessions = sessionWorkspaceEntry(page);
   if (await sessions.isVisible().catch(() => false)) await sessions.first().click({ timeout: 5000 }).catch(() => {});
   const back = backToWorkspaceButton(page);

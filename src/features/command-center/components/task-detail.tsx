@@ -274,7 +274,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               onConfirm={submitReplan}
               disabled={busy}
             />
-            <Button variant="ghost" size="sm" disabled={busy} onClick={closeReplan}>
+            <Button variant="outline" size="sm" disabled={busy} onClick={closeReplan}>
               {t("common.cancel")}
             </Button>
           </div>

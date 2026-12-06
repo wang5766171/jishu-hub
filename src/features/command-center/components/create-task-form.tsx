@@ -294,7 +294,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
             disabled={busy}
             onClick={() => {

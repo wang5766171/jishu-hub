@@ -103,8 +103,8 @@ export function ModelForm({
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="sm"
-              variant="ghost"
-              className="h-7 text-xs text-muted-foreground"
+              variant="outline"
+              className="h-7 text-xs"
               onClick={onCancel}
             >
               {t("common.cancel")}

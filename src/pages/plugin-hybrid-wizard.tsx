@@ -172,7 +172,7 @@ export function PluginHybridWizard({
     <>
     <UniModal open={open} onClose={() => onOpenChange(false)} className="w-[min(1020px,96vw)]" label={t("plugins.wiz.hybridTitle", "混合插件向导")}>
       <UniModalHeader
-        title={t("plugins.wiz.hybridTitle", "混合插件向导") + "（TOML + component.js）"}
+        title={t("plugins.wiz.hybridWindowTitle")}
         subtitle={t("plugins.wiz.hybridSubtitle", "")}
         trailing={<span className="font-mono text-2xs text-muted-foreground/70">{id}</span>}
         onClose={() => onOpenChange(false)}

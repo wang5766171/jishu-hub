@@ -73,7 +73,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
               关闭
             </Button>
           </DialogFooter>
@@ -234,7 +234,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
 
         {!success && (
           <DialogFooter>
-            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={!!installing}>
+            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={!!installing}>
               取消
             </Button>
           </DialogFooter>
