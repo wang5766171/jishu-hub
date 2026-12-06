@@ -114,6 +114,29 @@ describe("会话页的右侧栏：产物中心走公共外壳", () => {
     expect(screen.getByTitle("悬浮件")).toBeInTheDocument();
   });
 
+  it("清单开着按 Esc 关；点外部照旧关（v0.10.1 需求1 A2-1）", () => {
+    mountBoth();
+    fireEvent.click(screen.getByRole("button", { name: "能力中心" }));
+    expect(document.querySelector("[data-session-hub-list]")).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector("[data-session-hub-list]")).toBeNull();
+    // 关了以后再按 Esc 不出事；再点按钮还能开
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "能力中心" }));
+    expect(document.querySelector("[data-session-hub-list]")).not.toBeNull();
+    fireEvent.pointerDown(document.body);
+    expect(document.querySelector("[data-session-hub-list]")).toBeNull();
+  });
+
+  it("清单里的名字 = 点开以后右侧栏标题行上的名字（都取面板标题，v0.10.1 需求1 A2-1）", async () => {
+    mountBoth();
+    fireEvent.click(screen.getByRole("button", { name: "能力中心" }));
+    expect(screen.getByTitle("产物中心")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("产物中心"));
+    await waitFor(() => expect(shell()).not.toBeNull());
+    expect(shell()?.querySelector("[data-right-sidebar-title]")).toHaveTextContent("产物中心");
+  });
+
   it("别处登记的住户（任务指挥台的「需要你处理」）收起时，胶囊也画在能力中心旁：图标 + 标题 + 条数；点它展开", () => {
     openSessionSidebar({
       id: "command-center.attention",

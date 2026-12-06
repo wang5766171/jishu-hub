@@ -26,6 +26,7 @@ import { buildOverlayPluginContext } from "@/features/session-kernel/plugins/hub
 import { devLog } from "@/lib/dev-log";
 import { ARTIFACTS_PLUGIN_ID, previewArtifact } from "@/features/session-kernel/plugins/builtin/artifacts";
 import { listSessionPlugins, useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
+import { CapabilityHubPopover } from "@/features/session-kernel/plugins/mounts/capability-hub-popover";
 import {
   dockPanelsOf,
   sidebarPanelsOf,
@@ -110,14 +111,21 @@ export function attentionOccupantOf(count: number) {
   };
 }
 
-function boardOccupantOf(plugin: SessionPluginDescriptor) {
+/**
+ * 看板上这个插件的面板叫什么：先取面板自己的标题，没有再取插件名。点开以后右侧栏标题行上显示的
+ * 就是它，能力中心清单里的条目也用它（v0.10.1 需求1 A2-1：同一个产物中心，清单里叫
+ * Artifact Center、点开以后标题栏叫 Artifacts——两处现在是同一个取法，和会话页的能力中心一致）。
+ */
+function boardPanelName(plugin: SessionPluginDescriptor) {
   const mount = sidebarPanelsOf(plugin)[0] ?? dockPanelsOf(plugin)[0];
   return {
-    id: plugin.id,
     titleKey: mount?.titleKey || plugin.displayNameKey,
     titleFallback: mount?.titleFallback || plugin.displayNameFallback,
-    icon: plugin.icon,
   };
+}
+
+function boardOccupantOf(plugin: SessionPluginDescriptor) {
+  return { id: plugin.id, ...boardPanelName(plugin), icon: plugin.icon };
 }
 
 /**
@@ -319,9 +327,10 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   if (!mount) return null;
   const Body = mount.Component;
   const Icon = plugin.icon ? resolvePluginIcon(plugin.icon) : null;
+  const name = boardPanelName(plugin);
   return (
     <RightSidebar
-      title={t(mount.titleKey || plugin.displayNameKey, mount.titleFallback || plugin.displayNameFallback)}
+      title={t(name.titleKey, name.titleFallback)}
       icon={Icon ? <Icon className="h-4 w-4" /> : undefined}
       width={sidebar.effectiveWidth ?? "50vw"}
       onResize={(px) => setSessionSidebarUserWidth(clampSidebarWidth(px, window.innerWidth))}
@@ -339,6 +348,8 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
  * - 设置：直达插件中心「任务指挥台」卡的设置（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台看板增加设置
  *   按钮，点击之后跳转到插件中心进行设置」）；
  * - 能力中心：收起中的右侧栏住户在这里显示胶囊；按钮弹出能在看板上打开的插件清单，点开一个 = 在右侧栏打开。
+ *   清单与会话页的能力中心是同一份（`session-kernel/plugins/mounts/capability-hub-popover.tsx`，
+ *   v0.10.1 需求1 A2-1）；这里只给出「哪些插件能在看板上开」和清单顶上那张「需要你处理」卡。
  *   按钮上不再报「还有几件要处理」——旁边的胶囊和标题栏的任务条已经报了，同一件事不在一处以上重复
  *   （用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，这些优化下，不要重复显示」）。
  * 画在主区右上角的浮层里（`main.tsx`，位置见 `BOARD_HUB_POSITION_CLASS`），不在任务详情的表头里。
@@ -349,6 +360,7 @@ export function BoardHub() {
   const sidebar = useSessionSidebar();
   const attentionCount = useAttentionCount();
   const [open, setOpen] = useState(false);
+  const closeHub = useCallback(() => setOpen(false), []);
   const hubRef = useRef<HTMLDivElement>(null);
   const boardPlugins = useMemo(() => boardPluginsOf(enabled), [enabled]);
 
@@ -412,72 +424,50 @@ export function BoardHub() {
         </button>
       )}
       {open && (
-        <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur">
-          <div className="mb-1 text-2xs font-medium text-muted-foreground">
-            {t("sessionPanels.hub.title", "能力中心")}
-          </div>
-          {/* 右侧栏现在被别的面板占着（或收起着）：有待处理的事时第一张卡回到它 */}
-          {attentionCount > 0 && (
-            <button
-              type="button"
-              title={attentionTitle}
-              data-board-hub-attention-entry=""
-              onClick={() => {
-                openSessionSidebar(attentionOccupantOf(attentionCount));
-                setOpen(false);
-              }}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
-                attentionOpen
-                  ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-l1 text-foreground hover:bg-hover",
-              )}
-            >
-              <Bell className="h-3.5 w-3.5 shrink-0" />
-              <span className="flex-1 text-2xs font-medium">{attentionTitle}</span>
-              <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary">
-                {attentionCount}
-              </span>
-            </button>
-          )}
-          {boardPlugins.length > 0 && (
-            <>
-              <div className="mb-1 mt-1.5 text-2xs text-muted-foreground/70">
-                {t("sessionPanels.hub.groupPanels", "面板 · 点击调度")}
-              </div>
-              <div className="grid grid-cols-4 gap-1.5" data-board-hub-list="">
-                {boardPlugins.map((plugin) => {
-                  const title = t(plugin.displayNameKey, plugin.displayNameFallback);
-                  const Icon = plugin.icon ? resolvePluginIcon(plugin.icon) : LayoutGrid;
-                  const isActive = activePlugin?.id === plugin.id;
-                  return (
-                    <button
-                      key={plugin.id}
-                      type="button"
-                      title={title}
-                      data-board-hub-entry={plugin.id}
-                      onClick={() => {
-                        openSessionSidebar(boardOccupantOf(plugin));
-                        setOpen(false);
-                      }}
-                      className={cn(
-                        "flex h-14 flex-col items-center justify-center gap-1 rounded-lg border px-0.5 transition-colors",
-                        isActive
-                          ? "border-primary/40 bg-primary/10 text-primary"
-                          : "border-l1 text-muted-foreground hover:bg-hover hover:text-foreground",
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="whitespace-nowrap text-2xs font-medium leading-tight">
-                        {title.length > 4 ? title.slice(0, 4) : title}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
+        <CapabilityHubPopover
+          anchor="board-hub"
+          entries={boardPlugins.map((plugin) => {
+            const Icon = plugin.icon ? resolvePluginIcon(plugin.icon) : LayoutGrid;
+            const name = boardPanelName(plugin);
+            return {
+              id: plugin.id,
+              title: t(name.titleKey, name.titleFallback),
+              icon: <Icon className="h-3.5 w-3.5" />,
+              active: activePlugin?.id === plugin.id,
+            };
+          })}
+          onPick={(id) => {
+            const plugin = boardPlugins.find((p) => p.id === id);
+            if (plugin) openSessionSidebar(boardOccupantOf(plugin));
+          }}
+          onClose={closeHub}
+          /* 右侧栏现在被别的面板占着（或收起着）：有待处理的事时第一张卡回到它 */
+          lead={
+            attentionCount > 0 ? (
+              <button
+                type="button"
+                title={attentionTitle}
+                data-board-hub-attention-entry=""
+                onClick={() => {
+                  openSessionSidebar(attentionOccupantOf(attentionCount));
+                  setOpen(false);
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
+                  attentionOpen
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-l1 text-foreground hover:bg-hover",
+                )}
+              >
+                <Bell className="h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1 text-2xs font-medium">{attentionTitle}</span>
+                <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary">
+                  {attentionCount}
+                </span>
+              </button>
+            ) : undefined
+          }
+        />
       )}
     </div>
   );

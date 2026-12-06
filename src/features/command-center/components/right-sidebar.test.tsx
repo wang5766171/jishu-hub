@@ -395,6 +395,128 @@ describe("看板的能力中心：声明了「支持任务看板」的插件开�
     expect(getSessionSidebarState().collapsed).toBe(false);
   });
 
+  it("v0.10.1 需求1 A2-1：清单开着按 Esc 关；关了以后再按不出事", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector("[data-board-hub-list]")).not.toBeNull());
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(document.querySelector("[data-board-hub-list]")).toBeNull());
+    fireEvent.keyDown(window, { key: "Escape" });
+    // 再点按钮还能开
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector("[data-board-hub-list]")).not.toBeNull());
+  });
+
+  it("v0.10.1 需求1 A2-1：清单里的名字 = 点开以后右侧栏标题行上的名字——取面板标题，不是插件名", async () => {
+    // 插件名与面板标题不同的：像产物中心（英文界面清单里曾叫 Artifact Center、标题行叫 Artifacts）
+    registry.plugins.push({
+      id: "test.named",
+      displayNameKey: "",
+      displayNameFallback: "产物中心（插件名）",
+      descriptionKey: "",
+      descriptionFallback: "",
+      source: "builtin",
+      taskBoard: true,
+      mounts: [
+        {
+          kind: "sidebar-panel",
+          titleKey: "",
+          titleFallback: "产物",
+          Component: () => <div data-testid="named-panel">内容</div>,
+        },
+      ],
+    } as unknown as SessionPluginDescriptor);
+    registry.enabled = new Set(["test.board", "test.session-only", "test.named"]);
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    const entry = await waitFor(() => {
+      const node = document.querySelector('[data-board-hub-entry="test.named"]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(entry).toHaveAttribute("title", "产物");
+    expect(entry.textContent).toBe("产物");
+    fireEvent.click(entry);
+    await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.named"));
+    await waitFor(() => expect(boardAside()?.querySelector("[data-right-sidebar-title]")).toHaveTextContent(/^产物$/));
+    expect(boardAside()?.querySelector("[data-right-sidebar-title]")).not.toHaveTextContent("插件名");
+  });
+
+  it("v0.10.1 需求1 A2-1：英文界面——条目名是整个名字（不切成四个字母），清单上的字都是英文；名字取面板标题", async () => {
+    await i18n.changeLanguage("en");
+    registry.plugins.push(
+      {
+        id: "test.log",
+        displayNameKey: "",
+        displayNameFallback: "Dev Log Center",
+        descriptionKey: "",
+        descriptionFallback: "",
+        source: "builtin",
+        taskBoard: true,
+        mounts: [
+          {
+            kind: "sidebar-panel",
+            titleKey: "",
+            titleFallback: "Dev Log Center",
+            Component: () => <div data-testid="log-panel">logs</div>,
+          },
+        ],
+      } as unknown as SessionPluginDescriptor,
+      // 产物中心那一对真实的键：英文里插件名是 Artifact Center、面板标题是 Artifacts。
+      {
+        id: "test.artifacts",
+        displayNameKey: "sessionPlugins.artifacts.name",
+        displayNameFallback: "产物中心",
+        descriptionKey: "",
+        descriptionFallback: "",
+        source: "builtin",
+        taskBoard: true,
+        mounts: [
+          {
+            kind: "sidebar-panel",
+            titleKey: "sessionPlugins.artifacts.panelTitle",
+            titleFallback: "产物中心",
+            Component: () => <div data-testid="artifacts-panel">artifacts</div>,
+          },
+        ],
+      } as unknown as SessionPluginDescriptor,
+    );
+    registry.enabled = new Set(["test.board", "test.session-only", "test.log", "test.artifacts"]);
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
+    mount("task-1");
+    await waitFor(() => expect(cc?.detail).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-board-hub-button]") as HTMLElement);
+    const entry = await waitFor(() => {
+      const node = document.querySelector('[data-board-hub-entry="test.log"]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(entry.textContent).toBe("Dev Log Center");
+    const list = document.querySelector("[data-board-hub-list]") as HTMLElement;
+    expect(list.textContent).toContain("Capability Hub");
+    expect(list.textContent).toContain("Panels · click to toggle");
+    // 清单里是三个：看板面板 + Dev Log Center + Artifacts（只在会话里的那个不进看板的清单）
+    expect(document.querySelectorAll("[data-board-hub-list] [data-board-hub-entry]")).toHaveLength(3);
+    expect(list.textContent).toContain("3 panels");
+    // 清单自己的字都是英文（条目名跟着插件走，这里不查）
+    for (const chinese of ["能力中心", "点击调度", "管理插件"]) {
+      expect(list.textContent).not.toContain(chinese);
+    }
+
+    // 清单里的名字和点开以后标题行上的名字是同一个：都是面板标题（Artifacts），不是插件名（Artifact Center）
+    const artifacts = document.querySelector('[data-board-hub-entry="test.artifacts"]') as HTMLElement;
+    expect(artifacts).toHaveAttribute("title", "Artifacts");
+    expect(artifacts.textContent).toBe("Artifacts");
+    fireEvent.click(artifacts);
+    await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.artifacts"));
+    await waitFor(() => expect(boardAside()?.querySelector("[data-right-sidebar-title]")).toHaveTextContent(/^Artifacts$/));
+    expect(document.querySelector("[data-board-hub-list]")).toBeNull();
+  });
+
   it("CU-Q13b 看板上开了插件之后，「需要你处理」还有路回去：清单第一张卡回到它；按钮上不重复报数", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask({ attention_steps: 1 })],

@@ -1,5 +1,9 @@
 import { describe, expect, it, beforeAll } from "vitest";
-import { buildComposedDescriptor } from "./engine";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import zh from "@/i18n/zh.json";
+import en from "@/i18n/en.json";
+import { buildComposedDescriptor, SHIPPED_COMPOSED_NAME_KEYS } from "./engine";
 import { rendererRegistry } from "../renderers/registry";
 import { validateManifest, type SessionComposedManifest } from "../types";
 import type { PipelineDeclaration } from "../pipeline/contracts";
@@ -210,5 +214,72 @@ describe("需求14 M2：主题描述符透传（app-theme 无会话挂载臂）"
     const desc = buildComposedDescriptor(manifest);
     expect(desc.theme).toMatchObject({ css: "@file:theme.css", base: "dark", preview: ["#111", "#eee"] });
     expect(desc.mounts).toEqual([]);
+  });
+});
+
+// ── v0.10.1 需求1 A2-1：随包的组合插件带名字键（能力中心在英文界面有英文名）──
+
+const composedDir = join(__dirname, "..", "..", "..", "..", "..", "src-tauri", "resources", "composed-plugins");
+
+/** 随包的组合清单里，会在能力中心里出现的那几种（有面板挂载的）：文件、id、清单里的名字。 */
+function shippedPanelManifests(): Array<{ file: string; id: string; name: string }> {
+  const out: Array<{ file: string; id: string; name: string }> = [];
+  for (const file of readdirSync(composedDir).filter((f) => f.endsWith(".toml")).sort()) {
+    const text = readFileSync(join(composedDir, file), "utf8");
+    if (!/^mount\s*=\s*"(dock-panel|sidebar-panel)"/m.test(text)) continue;
+    out.push({
+      file,
+      id: /^id\s*=\s*"([^"]+)"/m.exec(text)?.[1] ?? "",
+      name: /^name\s*=\s*"([^"]+)"/m.exec(text)?.[1] ?? "",
+    });
+  }
+  return out;
+}
+
+function lookup(lang: unknown, key: string): unknown {
+  return key.split(".").reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], lang);
+}
+
+describe("v0.10.1 需求1 A2-1：随包的组合插件带名字键（英文界面有英文名）", () => {
+  it("登记过的组合插件：描述符和面板挂载的名字走翻译键；清单里的名字仍是缺省值", () => {
+    const outline = buildComposedDescriptor({
+      plugin: { id: "session.outline", name: "会话大纲" },
+      kind: "session-composed",
+      source: { type: "turns" },
+      render: { component: "render.list", mount: "dock-panel" },
+    });
+    expect(outline.displayNameKey).toBe("sessionPlugins.outline.name");
+    expect(outline.displayNameFallback).toBe("会话大纲");
+    expect(outline.mounts[0]).toMatchObject({ titleKey: "sessionPlugins.outline.name", titleFallback: "会话大纲" });
+    // 英文界面：按这个键取到的是英文名
+    expect(lookup(en, (outline.mounts[0] as { titleKey: string }).titleKey)).toBe("Session outline");
+  });
+
+  it("没登记的组合插件（用户自己装的）照旧：没有键，名字只用清单里的", () => {
+    expect(buildComposedDescriptor(baseManifest()).displayNameKey).toBe("");
+  });
+
+  it("守卫自检不是空转：随包的组合清单确实被扫到了", () => {
+    const shipped = shippedPanelManifests();
+    expect(shipped.length).toBeGreaterThan(0);
+    expect(shipped.map((m) => m.id)).toEqual(expect.arrayContaining(["session.outline", "session.tool-stats"]));
+  });
+
+  it("随包的每个带面板的组合清单都登记了名字键；两种语言都有；中文的值 = 清单里的名字，英文的不是中文", () => {
+    for (const { file, id, name } of shippedPanelManifests()) {
+      const key = SHIPPED_COMPOSED_NAME_KEYS[id];
+      expect(key, `${file}（${id}）没有登记名字键：英文界面会显示清单里的中文`).toBeTypeOf("string");
+      expect(lookup(zh, key), `${key} 的中文`).toBe(name);
+      const english = lookup(en, key);
+      expect(english, `${key} 的英文`).toBeTypeOf("string");
+      expect(english).not.toBe(name);
+    }
+  });
+
+  it("登记表里没有多余的键（登记了却不存在这样的随包清单的，要删掉）", () => {
+    const shippedIds = new Set(shippedPanelManifests().map((m) => m.id));
+    for (const id of Object.keys(SHIPPED_COMPOSED_NAME_KEYS)) {
+      expect(shippedIds.has(id), `${id} 登记了名字键，但随包清单里没有它`).toBe(true);
+    }
   });
 });

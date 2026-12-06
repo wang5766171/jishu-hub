@@ -45,6 +45,17 @@ export function configDeclsToSchema(decls: ComposedConfigFieldDecl[] | undefined
   return [...loose, ...sections];
 }
 
+/**
+ * 随包发的组合插件的名字键。组合清单里的 `[plugin] name` 只有一种语言；这两个的名字和翻译在应用的
+ * i18n 文件里（sessionPlugins.*），描述符带上键，英文界面才有英文名（v0.10.1 需求1 A2-1：能力中心
+ * 里「会话大纲」「工具统计」在英文界面仍是中文）。没登记的组合插件（用户自己装的）照旧只用清单里的名字。
+ * engine.test.tsx 守着：随包的每个组合清单都登记了，两种语言都有这个键。
+ */
+export const SHIPPED_COMPOSED_NAME_KEYS: Record<string, string> = {
+  "session.outline": "sessionPlugins.outline.name",
+  "session.tool-stats": "sessionPlugins.toolStats.name",
+};
+
 /** 动作条装配：声明 + 当前配置 → 可点动作引用。 */
 function buildActions(
   manifest: SessionComposedManifest,
@@ -177,6 +188,8 @@ export function buildComposedDescriptor(
   hybrid?: { component: ComponentType<RendererComponentProps> },
 ): SessionPluginDescriptor {
   const id = manifest.plugin.id;
+  // 名字键：随包的组合插件有翻译键（见 SHIPPED_COMPOSED_NAME_KEYS），其余只有清单里的名字。
+  const nameKey = SHIPPED_COMPOSED_NAME_KEYS[id] ?? "";
   // C4：pipeline 臂——编排定义类声明，校验走流水线契约，描述符透出
   //（详情模态消费）；无 pipeline 时跳过。
   if (manifest.pipeline) {
@@ -360,7 +373,7 @@ export function buildComposedDescriptor(
       }).autoOpenOn;
       mounts.push({
         kind: "dock-panel",
-        titleKey: "",
+        titleKey: nameKey,
         titleFallback: manifest.plugin.name,
         defaultSlot,
         ...(declaredAutoOpen?.tool
@@ -373,7 +386,7 @@ export function buildComposedDescriptor(
       // 外壳会拿到空 key（v0.10.0 装包后第三轮反馈顺带修）。
       mounts.push({
         kind: "sidebar-panel",
-        titleKey: "",
+        titleKey: nameKey,
         titleFallback: manifest.plugin.name,
         ...mountBase,
       } as SessionPluginDescriptor["mounts"][number]);
@@ -382,7 +395,7 @@ export function buildComposedDescriptor(
       // 侧栏「新对话」下方，MenuPageHost 整页渲染）。
       mounts.push({
         kind: "menu",
-        titleKey: "",
+        titleKey: nameKey,
         titleFallback: manifest.plugin.name,
         ...mountBase,
       } as SessionPluginDescriptor["mounts"][number]);
@@ -404,7 +417,7 @@ export function buildComposedDescriptor(
 
   return {
     id,
-    displayNameKey: "",
+    displayNameKey: nameKey,
     displayNameFallback: manifest.plugin.name,
     descriptionKey: "",
     descriptionFallback: manifest.plugin.description ?? "",

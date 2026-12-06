@@ -25,13 +25,13 @@ import {
   type SidebarOccupant,
 } from "../../shell/session-sidebar";
 import { usePanelActivation, consumePanelActivation } from "../../shell/panel-activation";
-import { openManagePage } from "@/lib/app-nav";
 import { resolvePluginIcon } from "@/components/ui/icon-picker";
 import { RightSidebarCapsule } from "@/components/sidebar/right-sidebar";
 import { useAllPluginBehaviors, type PluginBehaviorConfig } from "../config-plane";
 import { listSessionPlugins, useEnabledSessionPlugins } from "../registry";
 import { dockPanelsOf, sidebarPanelsOf } from "../types";
 import type { SessionKernelContext, SessionPluginDescriptor } from "../types";
+import { CapabilityHubPopover } from "./capability-hub-popover";
 
 /**
  * 停靠面板宿主（v0.9.2 需求1）：五槽位 + 拖拽 + 浮动窗口。
@@ -42,7 +42,8 @@ import type { SessionKernelContext, SessionPluginDescriptor } from "../types";
  * - 能力中心按钮点击顺序：**有面板展开 → 收起该面板（图标复位 LayoutGrid）**；
  *   无面板展开 → 弹出能力列表（再点关闭列表）。此前无论何种状态都弹列表，
  *   导致"选了面板后再点图标"无法收起面板（用户 2026-09-11 反馈）
- * - 面板卡片：图标在上、名称在下（用量看板/搜索看板）
+ * - 面板卡片：图标在上、名称在下（用量看板/搜索看板）；清单本身与任务看板共用一份
+ *   （`capability-hub-popover.tsx`：名字怎么显示、按 Esc 关清单都在那里）
  * - 点击面板外自动折叠当前面板 + 关闭能力列表（非最大化窗口限定面板折叠）
  * - 快捷键框架（描述符 shortcut 字段，暂无默认绑定）
  */
@@ -120,6 +121,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   const [layout, setLayout] = useState<SessionLayoutState>(() => loadLayout());
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [hubOpen, setHubOpen] = useState(false);
+  const closeHub = useCallback(() => setHubOpen(false), []);
   const layerRef = useRef<HTMLDivElement>(null);
   const hubRef = useRef<HTMLDivElement>(null);
   // v0.9.5 需求12（2026-10-10 改版）：最近展开的面板 id——进入全屏时自动
@@ -631,65 +633,22 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
           <ActiveIcon className="h-4 w-4" />
         </button>
 
+        {/* v0.10.1 需求1 A2-1：清单与任务看板的能力中心是同一份（capability-hub-popover）。 */}
         {hubOpen && (
-          <div
-            className="absolute right-0 top-10 w-60 rounded-xl border border-l3 bg-popover/95 p-3 shadow-lg backdrop-blur"
-            data-session-hub-list=""
-          >
-            <div className="mb-1 text-2xs font-medium text-muted-foreground">
-              {t("sessionPanels.hub.title", "能力中心")}
-            </div>
-            {/* 十九轮裁决（2026-11-15）：常驻挂件「点击定位」组删除（无需此
-                功能）——能力中心只展示有面板的插件；面板卡点击调度不变。
-                名称最多显示四个字，超出悬浮显示全称（title）。 */}
-            <div className="mb-1 text-2xs text-muted-foreground/70">
-              {t("sessionPanels.hub.groupPanels", "面板 · 点击调度")}
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {[...panels, ...sidebarEntries].map((entry) => {
-                const Icon = pluginIconOf(entry.id);
-                const isActive = !("hidden" in entry) ? sidebarOpenId === entry.id : !(entry as { hidden: boolean }).hidden;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    title={entry.title}
-                    data-session-hub-entry={entry.id}
-                    onClick={() => {
-                      activatePanel(entry.id);
-                      setHubOpen(false);
-                    }}
-                    className={cn(
-                      "flex h-14 flex-col items-center justify-center gap-1 rounded-lg border px-0.5 transition-colors",
-                      isActive
-                        ? "border-primary/40 bg-primary/10 text-primary"
-                        : "border-l1 text-muted-foreground hover:bg-hover hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span className="text-2xs font-medium leading-tight whitespace-nowrap">{entry.title.length > 4 ? entry.title.slice(0, 4) : entry.title}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {/* 批次5：底部管理入口（管理面唯一开关口径的导航闭环；十九轮：跳转
-                目标修复——chat→manage 条件挂载时序下 tab 落默认页，见 app-nav）。 */}
-            <div className="mt-2.5 flex items-center justify-between border-t border-l1 pt-2">
-              <span className="text-2xs text-muted-foreground/60">
-                {panels.length + sidebarEntries.length} {t("sessionPanels.hub.panelCount", "面板")}
-              </span>
-              <button
-                type="button"
-                className="text-2xs text-primary/90 transition-colors hover:text-primary"
-                onClick={() => {
-                  setHubOpen(false);
-                  openManagePage("plugins");
-                }}
-              >
-                {t("sessionPanels.hub.manage", "管理插件…")} →
-              </button>
-            </div>
-          </div>
+          <CapabilityHubPopover
+            anchor="session-hub"
+            entries={[...panels, ...sidebarEntries].map((entry) => {
+              const Icon = pluginIconOf(entry.id);
+              return {
+                id: entry.id,
+                title: entry.title,
+                icon: <Icon className="h-3.5 w-3.5" />,
+                active: "hidden" in entry ? !entry.hidden : sidebarOpenId === entry.id,
+              };
+            })}
+            onPick={activatePanel}
+            onClose={closeHub}
+          />
         )}
       </div>
 
