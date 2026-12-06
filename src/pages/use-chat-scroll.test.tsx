@@ -62,7 +62,7 @@ function manualTimers(clock: { now: number }) {
   };
 }
 
-function mount() {
+function mount(beforeRender?: (el: HTMLDivElement, size: { scrollHeight: number; clientHeight: number }) => void) {
   const el = document.createElement("div");
   const size = { scrollHeight: 1000, clientHeight: 500 };
   Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => size.scrollHeight });
@@ -84,6 +84,7 @@ function mount() {
     return frames.length;
   });
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  beforeRender?.(el, size);
   const view = renderHook(
     (props: { messages: Message[]; selectedSession: string }) =>
       useChatScroll({
@@ -600,5 +601,190 @@ describe("useChatScroll · 恢复位置：内容过了一会儿才长出来（v0
     h.size.scrollHeight = 1000;
     runFrames();
     expect(h.el.scrollTop).toBe(280);
+  });
+});
+
+// ── v0.10.1 需求1 A4：滚动时找「当前轮次」────────────────────────────────
+// 滚动的每一帧都要回答「视口顶及以上的最后一轮是第几轮」（横杠导航轨的高亮）。
+// 以前每帧都把主会话列表整个找一遍、把每一行的位置都读一遍，行越多越慢；
+// 现在行清单只在行增减时重新找，帧里从后往前找、碰到第一条就停。下面的用例把
+//「结果不变」和「做的事变少」两件事都钉住。
+/** 搭一个主会话列表：count 轮，每轮一条用户行（带轮次序号，从 firstIndex 数起）后面跟一条助手行。
+ *  jsdom 不排版：容器的顶当作 0；行的纵坐标按「列表顶 200 + 第几轮 × 300 − 滚动位置」现算
+ *  （滚动位置从 scrollSource 读——列表可以先搭在别处、再整块放进滚动容器），
+ *  并数一共被读了几次位置。列表底下再留 200：滚到底时最后一行也在视口顶以上。 */
+const LIST_TOP = 200;
+const ROW_HEIGHT = 300;
+function plantTurnRows(parent: HTMLDivElement, count: number, firstIndex = 0, scrollSource?: HTMLDivElement) {
+  const scope = document.createElement("div");
+  scope.setAttribute("data-turn-scope", "main");
+  const list = document.createElement("div");
+  scope.appendChild(list);
+  parent.appendChild(scope);
+  parent.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+  const scrolled = scrollSource ?? parent;
+  const reads = { count: 0 };
+  const rows = new Map<number, HTMLElement>();
+  const assistants: HTMLElement[] = [];
+  const makeRow = (index: number) => {
+    const row = document.createElement("div");
+    row.setAttribute("data-turn-index", String(index));
+    row.getBoundingClientRect = () => {
+      reads.count++;
+      const top = LIST_TOP + (index - firstIndex) * ROW_HEIGHT - scrolled.scrollTop;
+      return { top, bottom: top + ROW_HEIGHT, height: ROW_HEIGHT, width: 600, left: 0, right: 600, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    rows.set(index, row);
+    return row;
+  };
+  for (let i = 0; i < count; i++) {
+    list.appendChild(makeRow(firstIndex + i));
+    const assistant = document.createElement("div");
+    assistants.push(assistant);
+    list.appendChild(assistant);
+  }
+  return { scope, list, reads, rows, makeRow, assistants };
+}
+
+/** 挂上滚动系统并搭好轮次行；可滚动的高度跟着列表走；行在挂载前就在页面上。 */
+function mountTurns(count: number, firstIndex = 0, scrollTop = 0) {
+  let planted!: ReturnType<typeof plantTurnRows>;
+  const h = mount((el, size) => {
+    planted = plantTurnRows(el, count, firstIndex);
+    size.scrollHeight = LIST_TOP + count * ROW_HEIGHT + 200;
+    el.scrollTop = scrollTop;
+  });
+  return { ...h, ...planted, firstIndex };
+}
+
+/** 滚到某个位置并跑完这一帧。 */
+async function scrollTo(h: { el: HTMLDivElement }, top: number) {
+  await act(async () => {
+    h.el.scrollTop = top;
+    h.el.dispatchEvent(new Event("scroll"));
+  });
+  await act(async () => {
+    runFrames();
+  });
+}
+
+/** 原公式（逐行全算）：视口顶及以上的最后一轮。 */
+function expectedTurn(h: ReturnType<typeof mountTurns>, indexes: number[] = [...h.rows.keys()]) {
+  let active = 0;
+  for (const index of indexes) {
+    if (LIST_TOP + (index - h.firstIndex) * ROW_HEIGHT - h.el.scrollTop < 1) active = Math.max(active, index);
+  }
+  return active;
+}
+
+describe("useChatScroll · 滚动时找「当前轮次」（v0.10.1 需求1 A4）", () => {
+  it("滚到各个位置：点亮的是视口顶及以上的最后一轮——与逐行全算的一致", async () => {
+    const h = mountTurns(12);
+    const max = h.el.scrollHeight - h.el.clientHeight;
+    for (let top = 0; top <= max; top += 137) {
+      await scrollTo(h, top);
+      expect(h.result.current.activeTurnIndex, `滚动位置 ${top}`).toBe(expectedTurn(h));
+    }
+    await scrollTo(h, max);
+    expect(h.result.current.activeTurnIndex).toBe(11);
+  });
+
+  it("边界：行顶压着容器顶（不到 1 像素）算到了顶；正好 1 像素不算", async () => {
+    const h = mountTurns(3, 5); // 序号从 5 数起：没算到顶时是 0，看得出区别
+    await scrollTo(h, LIST_TOP + 0.5); // 行顶在容器顶以上 0.5 像素
+    expect(h.result.current.activeTurnIndex).toBe(5);
+    await scrollTo(h, LIST_TOP - 0.5); // 行顶压着容器顶，还差 0.5 像素才到
+    expect(h.result.current.activeTurnIndex).toBe(5);
+    await scrollTo(h, LIST_TOP - 1); // 正好 1 像素
+    expect(h.result.current.activeTurnIndex).toBe(0);
+  });
+
+  it("主会话列表之外的轮次行不参与（任务投影 / 流式气泡）", async () => {
+    const h = mountTurns(4);
+    const outside = h.makeRow(99);
+    outside.getBoundingClientRect = () => ({ top: -50 }) as DOMRect;
+    h.el.appendChild(outside);
+    await scrollTo(h, LIST_TOP + 2 * ROW_HEIGHT + 10);
+    expect(h.result.current.activeTurnIndex).toBe(2);
+  });
+
+  it("滚到底跑一帧：不再找行，只读最后一行的位置", async () => {
+    const h = mountTurns(60);
+    const findRows = vi.spyOn(h.el, "querySelectorAll");
+    await scrollTo(h, h.el.scrollHeight - h.el.clientHeight);
+    findRows.mockClear();
+    h.reads.count = 0;
+    await scrollTo(h, h.el.scrollTop - 0.5); // 离底不到 1 像素，再跑一帧
+    const finds = findRows.mock.calls.filter(([selector]) => String(selector).includes("data-turn-index")).length;
+    expect(finds, "这一帧里找轮次行的次数").toBe(0);
+    expect(h.reads.count, "这一帧里读行位置的次数").toBe(1);
+    expect(h.result.current.activeTurnIndex).toBe(59);
+  });
+
+  it("一帧读位置的次数 = 视口顶以下的行数 + 命中的那一行——不再全部读一遍", async () => {
+    const h = mountTurns(40);
+    const max = h.el.scrollHeight - h.el.clientHeight;
+    for (let top = 0; top <= max; top += 2777) {
+      await scrollTo(h, top);
+      h.reads.count = 0;
+      await scrollTo(h, top); // 同一位置再跑一帧
+      const below = [...h.rows.keys()].filter((index) => LIST_TOP + index * ROW_HEIGHT - h.el.scrollTop >= 1).length;
+      expect(h.reads.count, `滚动位置 ${top}`).toBe(below + (below < 40 ? 1 : 0));
+    }
+  });
+
+  it("搜索态折行（消息没变）：下一帧按剩下的行算", async () => {
+    const h = mountTurns(20);
+    await scrollTo(h, 0);
+    for (const [index, row] of h.rows) if (index % 5 !== 0) row.remove();
+    await act(async () => {}); // 让页面把「行少了」报给滚动系统
+    await scrollTo(h, LIST_TOP + 16 * ROW_HEIGHT);
+    expect(h.result.current.activeTurnIndex).toBe(15);
+  });
+
+  it("往上面加了行（加载更早，消息没变）：下一帧认得新行", async () => {
+    const h = mountTurns(10, 10); // 只渲染了第 10～19 轮
+    await scrollTo(h, 0);
+    const anchor = h.rows.get(10);
+    if (!anchor) throw new Error("没搭出第 10 轮的行");
+    for (let index = 0; index <= 9; index++) h.list.insertBefore(h.makeRow(index), anchor);
+    await act(async () => {});
+    await scrollTo(h, 100);
+    expect(h.result.current.activeTurnIndex).toBe(9);
+  });
+
+  it("行在挂载前就在页面上：第一帧就按它们算", async () => {
+    const h = mountTurns(8, 0, LIST_TOP + 3 * ROW_HEIGHT + 40);
+    await act(async () => {
+      runFrames();
+    });
+    expect(h.result.current.activeTurnIndex).toBe(3);
+  });
+
+  it("流式输出往气泡里加加减减（消息没变）：不算行增减，不重新找行", async () => {
+    const h = mountTurns(6);
+    const findRows = vi.spyOn(h.el, "querySelectorAll");
+    await scrollTo(h, 0);
+    findRows.mockClear();
+    const bubble = h.assistants[0];
+    const span = document.createElement("span");
+    bubble.appendChild(span);
+    span.remove();
+    await act(async () => {});
+    await scrollTo(h, LIST_TOP + ROW_HEIGHT);
+    const finds = findRows.mock.calls.filter(([selector]) => String(selector).includes("data-turn-index")).length;
+    expect(finds, "这一帧里找轮次行的次数").toBe(0);
+    expect(h.result.current.activeTurnIndex).toBe(1);
+  });
+
+  it("列表连壳被整块换掉（消息没变）：下一帧按新列表算", async () => {
+    const h = mountTurns(6);
+    await scrollTo(h, 0);
+    const holder = document.createElement("div"); // 新的一块先在滚动容器外面搭好：第 40～43 轮
+    const fresh = plantTurnRows(holder, 4, 40, h.el);
+    h.scope.replaceWith(fresh.scope); // 连壳一起换进去：页面上看到的是「少了一整块、多了一整块」
+    await act(async () => {});
+    await scrollTo(h, LIST_TOP + 2 * ROW_HEIGHT);
+    expect(h.result.current.activeTurnIndex).toBe(42);
   });
 });

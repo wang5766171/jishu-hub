@@ -43,6 +43,13 @@ const RESTORE_RETRY_MS = 3000;
 /** 遮蔽保险：武装之后这么久还没有等到明确的解除点（读取一直不回来、没有谁负责定位），
  * 就不再遮着——内容上屏，退回没有遮蔽时的行为。 */
 const ARM_INSURANCE_MS = 800;
+/** 主会话列表里带轮次序号的行——横杠导航轨的活动轮次靠它们算（v0.10.1 需求1 A4）。 */
+const TURN_ROW_SELECTOR = '[data-turn-scope="main"] [data-turn-index]';
+
+/** 页面上增减的这一块里有没有轮次行：它自己就是，或者里面包着。 */
+function holdsTurnRow(node: Node): boolean {
+  return node instanceof Element && (node.hasAttribute("data-turn-index") || node.querySelector("[data-turn-index]") !== null);
+}
 
 /**
  * 滚动指令——「打开后视图停在哪」只由它决定。写入方只有打开函数
@@ -326,8 +333,9 @@ export function useChatScroll({
   // 轮次摘要（每轮用户问题 + agent 前几句回答）——横杠导航轨的数据源。
   const turnSummaries = useMemo(() => buildTurnSummaries(sessionMessages), [sessionMessages]);
 
-  // 滚动事件（rAF 节流）：离底判定 + 活动轮次计算（全消息 DOM 遍历是滚动
-  // 卡顿主因之一，节流后每帧至多一次）。
+  // 滚动事件（rAF 节流）：离底判定 + 活动轮次计算（turn-rail 高亮数据源）。
+  // v0.10.1 需求1 A4：活动轮次不再在帧里找行——行清单只在页面上的行增减时重新收集
+  //（见 effect 里的 rowsObserver），帧里只读必要的那几行的位置。
   // 需求9 补充3 回归修复（2026-11-11 用户实测「往上滚又弹回来」）：贴底
   // 跟随自 200ms interval 收紧为 rAF 逐帧后，与 scroll 事件的 rAF 回调**同
   // 帧竞争**——用户向上滚 <100px 时离底判定尚未置位，跟随每帧先拉回底部，
@@ -337,6 +345,21 @@ export function useChatScroll({
     const el = messageAreaRef.current;
     if (!el) return;
     let scrollTicking = false;
+    // v0.10.1 需求1 A4：活动轮次要读位置的行，收集一次就记着；只有页面上的行增减了才重新收集。
+    // 增减不一定经消息变化（搜索态折行、「加载更早」扩窗都是列表自己的事），所以盯着页面本身——
+    // 增减的那一块里有轮次行才算数，流式输出往气泡里加加减减的那些不触发重新收集。
+    let turnRows: HTMLElement[] = [];
+    let turnRowsStale = true;
+    const rowsObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        const changed = Array.from(record.addedNodes).concat(Array.from(record.removedNodes));
+        if (changed.some(holdsTurnRow)) {
+          turnRowsStale = true;
+          return;
+        }
+      }
+    });
+    rowsObserver.observe(el, { childList: true, subtree: true });
     const releaseFollow = () => {
       if (bottomFollowRef.current) {
         devLog("session", "贴底跟随解除（用户滚轮/触摸向上）", {});
@@ -395,14 +418,21 @@ export function useChatScroll({
       // 活动轮次 = 视口顶及以上最后一条用户消息的轮次。边界含容差 +1px
       //（平滑滚动的亚像素偏移）；作用域限定主会话列表（data-turn-scope=
       // "main"）：任务投影/流式气泡/追问占位不参与计数，与横杠列表同序。
+      // 行在页面上是按轮次先后排的（buildSessionRows 顺次编号）：从后往前找，
+      // 碰到第一条已经到视口顶的就是它，前面的不用再读。
+      if (turnRowsStale) {
+        turnRows = Array.from(el2.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR));
+        turnRowsStale = false;
+      }
       const containerTop = el2.getBoundingClientRect().top;
       let active = 0;
-      el2.querySelectorAll<HTMLElement>('[data-turn-scope="main"] [data-turn-index]').forEach((message) => {
-        if (message.getBoundingClientRect().top < containerTop + 1) {
-          const idx = Number(message.dataset.turnIndex);
-          if (!Number.isNaN(idx)) active = Math.max(active, idx);
-        }
-      });
+      for (let i = turnRows.length - 1; i >= 0; i--) {
+        if (turnRows[i].getBoundingClientRect().top >= containerTop + 1) continue;
+        const idx = Number(turnRows[i].dataset.turnIndex);
+        if (Number.isNaN(idx)) continue;
+        active = idx;
+        break;
+      }
       setActiveTurnIndex(active);
     };
     onScroll();
@@ -412,6 +442,7 @@ export function useChatScroll({
     el.addEventListener("touchend", onTouchEnd, { passive: true });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
     return () => {
+      rowsObserver.disconnect();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchmove", onTouchMove);
@@ -431,7 +462,7 @@ export function useChatScroll({
       userScrollAtRef.current = performance.now();
       setActiveTurnIndex(index);
       const findTarget = () =>
-        Array.from(el.querySelectorAll<HTMLElement>('[data-turn-scope="main"] [data-turn-index]')).find(
+        Array.from(el.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR)).find(
           (message) => Number(message.dataset.turnIndex) === index,
         );
       // 目标轮次的用户问题顶对齐视口；其后内容不足以撑满视口时滚到最底部。
