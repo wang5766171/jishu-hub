@@ -7,12 +7,14 @@
  * 拨回并读回（成败、超时、被中断都会执行）。要在会话里量的几块，当前项目一个标题唯一的会话都没有时
  * 如实跳过。UL-9 会故意让页面抛一个异常，页面错误记录里因此多一条。
  *
- * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏。
+ * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏、
+ * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp } from "../lib-pw.mjs";
-import { listPlusProjects, manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
+import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, listPlusProjects, manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
+import { ccSessionsEntry, openCommand, showBoard } from "./command-center.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -961,6 +963,192 @@ export const v0101UiCases = [
 
       if (bad.length) throw new Error(bad.join("；"));
       return facts;
+    },
+  },
+  {
+    id: "UL-17",
+    name: "看板：切到没有产物的任务时，产物中心不收起",
+    feature: "任务指挥台 · 看板 · 产物中心（B1-4）",
+    steps: "进指挥台的看板 → 在左栏逐个点任务，找一个有产物的和一个没有产物的（最多看 30 个）→ 在有产物的任务上点「打开产物中心」→ 点到没产物的任务上 → 点回有产物的任务 → 关掉最后一个标签（右侧栏随之收掉）→ 回会话工作区",
+    expect: "产物中心开着的时候切到没产物的任务：右侧栏还在（没收成胶囊）、标题还是产物中心、里面是一句空态；切回去列的还是这个任务的产物；关掉最后一个标签右侧栏收掉",
+    needs: "none",
+    restore: async (ctx) => {
+      // 回会话工作区；产物中心要是还开着，整页重载收掉（空态下它没有可点的关闭钮）
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+      let note = "产物中心没开着";
+      if (await ctx.page.locator("[data-right-sidebar]").count()) {
+        await ctx.page.reload({ waitUntil: "domcontentloaded" });
+        await ctx.page.locator(".chat-sidebar").waitFor({ state: "visible", timeout: 60000 });
+        note = "整页重载，收掉了开着的右侧栏";
+      }
+      return note;
+    },
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      await showBoard(ctx);
+      const nav = page.locator('[data-page="command-center"] nav[aria-label="任务列表"]');
+      await page.locator('[data-page="command-center"] [data-task-list-loading]').waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+      const ids = await nav.locator("button[data-task-id]").evaluateAll((els) => els.map((el) => el.getAttribute("data-task-id")));
+      /** 点一个任务、等它的看板画出来、等产物区读完，返回它有几个产物文件、有没有「打开产物中心」的入口。 */
+      /** 等产物区落定再读：刚切过去有一帧还是「0 个文件、也没在读」，读早了会把有产物的当成没产物。
+       *  连续两次读到同一个数、且这期间没在读，才算落定。 */
+      const pick = async (id) => {
+        await nav.locator(`button[data-task-id="${id}"]`).click();
+        await page.locator(`main [data-task-view="board"][data-task-id="${id}"]`).waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+        // 「有几个产物」读标题旁的计数，不数列表里的行：读不出来的文件（内容损坏、被挪走了）在列表里另画，
+        //  数行会把它当成「没有产物」，可产物中心里照样列着它。没产物 = 计数是 0 且画着空态。
+        const read = () =>
+          page.evaluate(() => {
+            const section = document.querySelector("main [data-artifacts-section]");
+            const count = Number((section?.querySelector("[data-artifact-count]")?.textContent || "").replace(/[^\d]/g, ""));
+            return {
+              files: Number.isFinite(count) ? count : 0,
+              empty: !!section?.querySelector("[data-artifact-empty]"),
+              openCenter: !!section?.querySelector("[data-artifact-open-center]"),
+              loading: !!document.querySelector("main [data-artifact-loading], main [data-artifact-center-off]"),
+            };
+          });
+        let last = await read();
+        let same = 0;
+        for (let i = 0; i < 24; i++) {
+          await ctx.app.sleep(250);
+          const now = await read();
+          same = now.files === last.files && now.openCenter === last.openCenter && !now.loading ? same + 1 : 0;
+          last = now;
+          if (same >= 1) break;
+        }
+        return last;
+      };
+      let withArtifacts = null;
+      let without = null;
+      let scanned = 0;
+      for (const id of ids.slice(0, 30)) {
+        const fact = await pick(id);
+        scanned++;
+        if (!withArtifacts && fact.files > 0 && fact.openCenter) withArtifacts = id;
+        if (!without && fact.files === 0 && fact.empty) without = id;
+        if (withArtifacts && without) break;
+      }
+      if (!withArtifacts) ctx.skip(`看了 ${scanned} 个任务，没有带产物（且有「打开产物中心」入口）的——这条没量到`);
+      if (!without) ctx.skip(`看了 ${scanned} 个任务，每个都有产物，找不到「没产物的任务」——这条没量到`);
+      const bad = [];
+
+      await pick(withArtifacts);
+      await page.locator("main [data-artifacts-section] [data-artifact-open-center]").first().click();
+      await page.locator("[data-right-sidebar]").first().waitFor({ state: "visible", timeout: 8000 });
+      await ctx.app.sleep(1000);
+      const opened = await artifactCenter(page);
+      if (!opened.open || opened.tabs === 0) bad.push(`点「打开产物中心」之后右侧栏没列出产物：${JSON.stringify(opened)}`);
+      await ctx.shot("UL-17-看板-产物中心开着");
+
+      await pick(without);
+      await ctx.app.sleep(500);
+      const switched = await artifactCenter(page);
+      if (!switched.open || switched.collapsed || switched.capsule) bad.push(`切到没产物的任务后产物中心被收掉了：${JSON.stringify(switched)}`);
+      else if (switched.tabs !== 0 || !switched.emptyText) bad.push(`切到没产物的任务后产物中心里不是一句空态：${JSON.stringify(switched)}`);
+      await ctx.shot("UL-17-看板-切到没产物的任务");
+
+      await pick(withArtifacts);
+      await ctx.app.sleep(600);
+      const back = await artifactCenter(page);
+      if (!back.open || back.tabs === 0) bad.push(`切回有产物的任务后产物中心没有列它的产物：${JSON.stringify(back)}`);
+      // 关掉最后一个标签 = 收掉右侧栏（照旧）
+      const closeNote = await closeArtifactCenter(ctx);
+      const closed = await artifactCenter(page);
+      if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 看了几个任务: scanned, 打开后: opened, 切到没产物的任务: switched, 切回来: back, 关掉: closeNote };
+    },
+  },
+  {
+    id: "UL-18",
+    name: "会话页：人点开的产物中心，切会话不收起（切到新对话照旧收掉）",
+    feature: "会话页 · 产物中心（B1-4）",
+    steps: "（设了 JISHU_UI_ARTIFACT_PROJECT 时先经「+」切到那个项目）→ 打开第一个会话 → 从能力中心点开产物中心 → 逐个切会话，找一个有产物的和一个没产物的（最多看 10 个）→ 切到没产物的会话 → 点「新对话」→ 回到有产物的会话、从能力中心点开 → 关掉最后一个标签（右侧栏随之收掉）",
+    expect: "切到没产物的会话：右侧栏还在（没收成胶囊）、里面是一句空态；切回有产物的会话列的还是它的产物。点「新对话」：右侧栏收掉、不留胶囊——新对话页没有画右侧栏的宿主，这是原有行为；关掉最后一个标签右侧栏收掉",
+    needs: "none",
+    restore: async (ctx) => {
+      const note = await restoreTabsAfterPlus(ctx);
+      if (await ctx.page.locator("[data-right-sidebar]").count()) {
+        await ctx.page.reload({ waitUntil: "domcontentloaded" });
+        await ctx.page.locator(".chat-sidebar").waitFor({ state: "visible", timeout: 60000 });
+        return `${note}；整页重载，收掉了开着的右侧栏`;
+      }
+      return note;
+    },
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const wanted = process.env.JISHU_UI_ARTIFACT_PROJECT;
+      if (wanted && (await ctx.app.currentProjectName()) !== wanted) await openProjectViaPlus(ctx, wanted);
+      const openFromHub = () => openArtifactCenterFromHub(ctx);
+      const titles = await waitSessionTitles(ctx, 20);
+      // 只看标题在侧栏里独一无二的会话（重名的会话行按标题点不开）
+      const unique = titles.filter((t) => titles.indexOf(t) === titles.lastIndexOf(t));
+      let withArtifacts = null;
+      let without = null;
+      const scanned = [];
+      for (const title of unique.slice(0, 10)) {
+        await ctx.app.openSession({ title });
+        if (!(await page.locator("[data-right-sidebar]").count())) await openFromHub();
+        await ctx.app.sleep(700);
+        const state = await artifactCenter(page);
+        scanned.push({ title, open: state.open, tabs: state.tabs });
+        if (state.open && state.tabs > 0 && !withArtifacts) withArtifacts = title;
+        if (state.open && state.tabs === 0 && !without) without = title;
+        if (withArtifacts && without) break;
+      }
+      if (!withArtifacts) ctx.skip(`看了 ${scanned.length} 个会话，产物中心里都没有文件——可以设 JISHU_UI_ARTIFACT_PROJECT=<项目名> 指一个有产物的项目；这条没量到`);
+      const bad = [];
+
+      await ctx.app.openSession({ title: withArtifacts });
+      await ctx.app.sleep(900);
+      if (!(await page.locator("[data-right-sidebar]").count())) await openFromHub();
+      const start = await artifactCenter(page);
+      if (!start.open || start.tabs === 0) bad.push(`有产物的会话上产物中心没开着、没列出文件：${JSON.stringify(start)}`);
+      await ctx.shot("UL-18-会话页-产物中心开着");
+
+      let switched = null;
+      if (without) {
+        await ctx.app.openSession({ title: without });
+        await ctx.app.sleep(700);
+        switched = await artifactCenter(page);
+        if (!switched.open || switched.collapsed || switched.capsule) bad.push(`切到没产物的会话后产物中心被收掉了：${JSON.stringify(switched)}`);
+        else if (switched.tabs !== 0 || !switched.emptyText) bad.push(`切到没产物的会话后产物中心里不是一句空态：${JSON.stringify(switched)}`);
+        await ctx.shot("UL-18-会话页-切到没产物的会话");
+        if (!switched.open) {
+          // 修前的行为：切到没产物的会话面板自己收了。回到有产物的会话重新点开，接着往下量
+          await ctx.app.openSession({ title: withArtifacts });
+          await openFromHub();
+        }
+      }
+      // 切回有产物的会话：列的还是它的产物
+      await ctx.app.openSession({ title: withArtifacts });
+      await ctx.app.sleep(900);
+      const back = await artifactCenter(page);
+      if (!back.open || back.tabs === 0) bad.push(`切回有产物的会话后产物中心没有列它的产物：${JSON.stringify(back)}`);
+
+      // 点「新对话」：原有行为是收掉——新对话页不渲染右侧栏的宿主，留着就是一条空白的让位（修复22）
+      await page.getByRole("button", { name: /^(新对话|New chat)$/ }).first().click();
+      await page.locator("textarea").first().waitFor({ state: "visible", timeout: 10000 });
+      await ctx.app.sleep(800);
+      const fresh = await artifactCenter(page);
+      if (fresh.open || fresh.capsule) bad.push(`点「新对话」后右侧栏还在（新对话页没有画它的宿主，应整个收掉、也不留胶囊）：${JSON.stringify(fresh)}`);
+
+      // 回到会话：面板是关着的，从能力中心点开，再关掉最后一个标签（右侧栏随之收掉）
+      await ctx.app.openSession({ title: withArtifacts });
+      await ctx.app.sleep(900);
+      const reopened = await artifactCenter(page);
+      if (reopened.open) bad.push(`点「新对话」收掉之后，回到会话产物中心自己又开了：${JSON.stringify(reopened)}`);
+      await openFromHub();
+      const user = await artifactCenter(page);
+      if (!user.open || user.tabs === 0) bad.push(`回到会话从能力中心点开后，产物中心没有列出文件：${JSON.stringify(user)}`);
+      const closeNote = await closeArtifactCenter(ctx);
+      const closed = await artifactCenter(page);
+      if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 看过的会话: scanned, 有产物的: withArtifacts, 没产物的: without, 开始: start, 切到没产物的会话: switched, 切回来: back, 新对话: fresh, 重新点开: user, 关掉: closeNote };
     },
   },
 ];

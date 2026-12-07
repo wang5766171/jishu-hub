@@ -388,6 +388,56 @@ export async function pinnedTabs(ctx) {
     })),
   );
 }
+/**
+ * 会话页：从能力中心点开产物中心（人点开的那条路）。右侧栏正开着别的时候，点能力中心按钮的第一下是
+ * 「收起为胶囊」、第二下才弹清单——所以点到清单出现为止。
+ */
+export async function openArtifactCenterFromHub(ctx) {
+  const { page } = ctx;
+  for (let i = 0; i < 3 && !(await page.locator("[data-session-hub-list]").count()); i++) {
+    await page.locator("[data-session-hub-button]").click();
+    await ctx.app.sleep(700);
+  }
+  await page.locator('[data-session-hub-entry="session.artifacts"]').click();
+  await page.locator("[data-right-sidebar]").first().waitFor({ state: "visible", timeout: 8000 });
+  await ctx.app.sleep(900);
+}
+
+/** 右侧栏里产物中心的样子：开着没、收成胶囊没、标题、有几个文件标签（名字在 title 里）、空态那句话。 */
+export async function artifactCenter(page) {
+  return page.evaluate(() => {
+    const bar = document.querySelector("[data-right-sidebar]");
+    const capsule = document.querySelector("[data-right-sidebar-capsule]");
+    const fileTitles = [...(bar?.querySelectorAll("[data-artifact-tabs] button[title]") ?? [])]
+      .map((b) => b.getAttribute("title") || "")
+      .filter((t) => /[/\\]/.test(t) || /^https?:/.test(t));
+    // 收起 = 外壳不画、只剩右上角的胶囊（标题栏上那个「收起」钮一直都在，不能拿它判断）
+    return {
+      open: !!bar,
+      collapsed: !!capsule && !bar,
+      capsule: !!capsule,
+      title: bar?.querySelector("[data-right-sidebar-title]")?.textContent?.trim() ?? null,
+      tabs: fileTitles.length,
+      tabNames: fileTitles.slice(0, 4),
+      emptyText: bar?.querySelector("[data-artifact-empty]")?.textContent?.trim() ?? null,
+    };
+  });
+}
+
+/** 关掉产物中心：逐个关文件标签，最后一个关掉时右侧栏自己收掉。没有标签可关（空态）时如实返回。 */
+export async function closeArtifactCenter(ctx) {
+  const { page } = ctx;
+  let closed = 0;
+  for (let i = 0; i < 8; i++) {
+    const close = page.locator('[data-right-sidebar] [data-artifact-tabs] button[title="关闭标签"], [data-right-sidebar] [data-artifact-tabs] button[title="Close tab"]').first();
+    if (!(await close.count())) break;
+    await close.click({ force: true, timeout: 4000 }).catch(() => {});
+    closed++;
+    await ctx.app.sleep(350);
+  }
+  return closed ? `关掉了 ${closed} 个文件标签` : "没有文件标签可关";
+}
+
 /** 标题栏「+」清单里的项目（名字 + 路径）：点开、读清单、按 Esc 收掉，不选。 */
 export async function listPlusProjects(ctx) {
   const { page } = ctx;

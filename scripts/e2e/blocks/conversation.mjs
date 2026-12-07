@@ -7,6 +7,7 @@
  *（ctx.truth），界面计数会被侧栏与流式气泡污染。
  */
 import { expect } from "../lib-pw.mjs";
+import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub } from "./common-v0100.mjs";
 
 /**
  * 给输入框挂一个附件：真人路径（系统剪贴板放文件 + Ctrl+V）优先；走不成时回落到合成粘贴事件
@@ -278,6 +279,115 @@ export const conversationCases = [
       const first = truth?.users[0] ?? "";
       if (!first.includes(`@[${picked}]`)) throw new Error("落盘首条消息未保留 @[名] 字样: " + JSON.stringify(truth?.users));
       return { 挂载: picked, 经子菜单: viaSubmenu, 回合ms: turn.ms, 落盘首条: first.slice(0, 60) };
+    },
+  },
+  {
+    id: "C6",
+    name: "智能体自己弹开的产物中心，切会话就收；人点开的切会话不收（要模型：preview_html）",
+    feature: "会话页 · 产物中心（v0.10.1 需求1 B1-4）",
+    steps: "新对话 → 让智能体写一个 html 文件并用 preview_html 预览它 → 等回合结束 → 右侧栏应是它自己弹开的产物中心 → 点「新对话」→ 右侧栏应收掉 → 回到那个会话，从能力中心点开产物中心 → 切到别的会话 → 不应收 → 点「新对话」→ 应收掉 → 回到会话关掉最后一个标签",
+    expect: "智能体自己弹开的（preview_html）：切到新对话就收，不把自动弹开的侧栏带进新会话；人从能力中心点开的：切到别的会话不收（给一句空态）；谁点开的，切到新对话都收——新对话页没有画右侧栏的宿主。测试会话和它写的那个 html 文件留在当前项目里",
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      const nonce = Date.now().toString(36);
+      await startTurn(
+        ctx,
+        `e2e-preview-${nonce}：请在当前项目目录新建一个同名 .html 文件（内容一行字），然后调用 preview_html 工具预览它。只做这两件事，不要预览别的文件。`,
+      );
+      await finishTurn(ctx, { turnBudget: 180000 });
+      const bad = [];
+      // 预览请求可能晚于最后一行文字才到：等右侧栏自己弹开
+      let auto = null;
+      for (let i = 0; i < 16; i++) {
+        auto = await artifactCenter(page);
+        if (auto.open) break;
+        await app.sleep(500);
+      }
+      if (!auto?.open) ctx.skip(`智能体这一轮没有用 preview_html（右侧栏没有自己弹开）——这条没量到；会话标题以 e2e-preview-${nonce} 开头，留在当前项目里`);
+      const facts = { 自己弹开: auto };
+      if (auto.tabs === 0) bad.push(`自己弹开的产物中心里没有文件标签：${JSON.stringify(auto)}`);
+      await ctx.shot("C6-自己弹开的产物中心");
+      // 这个会话的标题是模型起的（重跑会重名），不能按标题找：记下会话头的短号，回去时点侧栏最新的一行再核对短号
+      for (let i = 0; i < 20 && !(await app.sessionHeader()); i++) await app.sleep(300);
+      const head = await app.sessionHeader();
+      if (!head) throw new Error("回合结束后会话头还没有短号，回不到这个会话");
+      facts.会话 = head;
+      /** 点侧栏前几行，点到会话头的短号对上为止（刚看过的会话可能被顶到最前面，不能只点第一行）。 */
+      const backToTestSession = async () => {
+        const landed = () =>
+          page.evaluate(
+            (want) =>
+              [...document.querySelectorAll("span.font-mono")].some((e) => {
+                const r = e.getBoundingClientRect();
+                return r.top >= 0 && r.top < 90 && r.left > 230 && (e.textContent || "").trim() === want;
+              }),
+            head.id,
+          );
+        for (let i = 0; i < 6; i++) {
+          if (await landed()) break;
+          await app.sidebar().locator("button.flex-col.items-start").nth(i).click();
+          await app.sleep(500);
+        }
+        await page.waitForFunction(
+          (want) =>
+            [...document.querySelectorAll("span.font-mono")].some((e) => {
+              const r = e.getBoundingClientRect();
+              return r.top >= 0 && r.top < 90 && r.left > 230 && (e.textContent || "").trim() === want;
+            }),
+          head.id,
+          { timeout: 5000 },
+        );
+        await app.sleep(600);
+      };
+
+      /** 点左栏「新对话」回到新会话页，等输入框出来。 */
+      const toNewConversation = async () => {
+        await page.getByRole("button", { name: /^(新对话|New chat)$/ }).first().click();
+        await page.locator("textarea").first().waitFor({ state: "visible", timeout: 10000 });
+        await app.sleep(800);
+      };
+      // ① 自己弹开的：切到新对话要收（修复22）
+      await toNewConversation();
+      const afterAuto = await artifactCenter(page);
+      facts.自己弹开的切到新对话 = afterAuto;
+      if (afterAuto.open || afterAuto.capsule) bad.push(`智能体自己弹开的产物中心，切到新对话后还在：${JSON.stringify(afterAuto)}`);
+
+      // ② 人从能力中心点开的：切到别的会话不收（会话 → 会话）；点「新对话」照旧收掉——
+      //    新对话页不渲染右侧栏的宿主，留着就是一条空白的让位（修复22）
+      await backToTestSession();
+      await openArtifactCenterFromHub(ctx);
+      const user = await artifactCenter(page);
+      facts.人点开 = user;
+      if (!user.open || user.tabs === 0) bad.push(`回到会话从能力中心点开后，产物中心没有列出文件：${JSON.stringify(user)}`);
+      const others = (await app.listSessionTitles(8)).filter((t, i, all) => t !== head.title && all.indexOf(t) === all.lastIndexOf(t));
+      if (others[0]) {
+        await app.openSession({ title: others[0] });
+        await app.sleep(800);
+        const afterSwitch = await artifactCenter(page);
+        facts.人点开的切到别的会话 = afterSwitch;
+        if (!afterSwitch.open || afterSwitch.collapsed || afterSwitch.capsule) bad.push(`人点开的产物中心，切到别的会话被收掉了：${JSON.stringify(afterSwitch)}`);
+        await ctx.shot("C6-人点开的切到别的会话");
+      } else {
+        ctx.warn("侧栏里没有别的标题独一无二的会话：「人点开的切会话不收」这一步没量到");
+      }
+      await backToTestSession();
+      await app.sleep(600);
+      // 修前的行为是切会话就自己收了：那样的话回到会话面板是关着的，重新点开再往下量
+      if (!(await page.locator("[data-right-sidebar]").count())) await openArtifactCenterFromHub(ctx);
+      await toNewConversation();
+      const afterUser = await artifactCenter(page);
+      facts.人点开的切到新对话 = afterUser;
+      if (afterUser.open || afterUser.capsule) bad.push(`点「新对话」后右侧栏还在（新对话页没有画它的宿主，应整个收掉、也不留胶囊）：${JSON.stringify(afterUser)}`);
+
+      // 回到会话，关掉最后一个标签（右侧栏随之收掉）
+      await backToTestSession();
+      await openArtifactCenterFromHub(ctx);
+      await app.sleep(600);
+      facts.关掉 = await closeArtifactCenter(ctx);
+      const closed = await artifactCenter(page);
+      if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return facts;
     },
   },
 ];
