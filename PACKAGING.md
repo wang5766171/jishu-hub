@@ -58,6 +58,20 @@ node scripts/e2e/check-not-bundled.mjs --selftest
 
 ---
 
+## 2.2 打完包的核对
+
+`npm run build` 成功只说明流水线走完了；交付之前再跑一遍核对，任何一项不过就退出码 1：
+
+```bash
+node scripts/check-installer.mjs --build-log <构建日志> --must-contain "<这一版新增的前端文字>" --exe-must-contain "<新命令名 / 新引擎版本号>" --exe-must-not-contain "<不该再出现的旧版本号>"
+```
+
+它只读文件、不启动应用，一共七项：安装包在（路径 / 大小 / 时间）；安装包和主程序里写的版本号；没有产品源码比产物新（前端源码对 `dist/assets/*.js`，Rust 源码和运行时包对主程序）；`--must-contain` 的文字在前端包里找得到，`--exe-must-contain` / `--exe-must-not-contain` 在主程序里找得到 / 找不到；构建日志里有「打包守卫自测通过」和运行时包冒烟通过、`exit=0`，并列出 Rust 的 warning 行；安装包的 SHA-256；仓库里的运行时包和进包的那份逐字节一致，解压冒烟再跑一遍。不给 `--build-log` 时构建日志那一项如实跳过；`--json <路径>` 把结果写成文件。
+
+两点经验：构建之后只提交了测试基建（`scripts/`）的包不用重打，记录里写明包的源码时点即可；命令名在主程序里不一定以完整字面出现（v0.10.1 这次 `set_ambient_light` 找得到、`get_ambient_light` 找不到），`--exe-must-contain` 挑一定找得到的那种——新引擎的版本号、界面文案、日志里的文字。
+
+---
+
 ## 3. 打包流水线：单一依赖真相
 
 `third_party/pi/packages/coding-agent/build-bundle.mjs` 输出 `dist/runtime-deps.json`，记录所有需运行时提供（未打进 bundle）的非 `@earendil-works` 依赖（v0.85.0 起 esbuild 打包本体由上游 `scripts/build-coding-agent-bundle.mjs` 承担，本文件只保留清单生成这一 fork 独有步骤）。
