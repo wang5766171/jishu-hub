@@ -68,7 +68,7 @@ node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本
 | `run.mjs` | 运行入口 |
 | `compare-structure.mjs` | 比对两轮结构快照（场景包 `structure` 的输出）：同名 HTML 逐字节比，弹窗每次打开现编的 id 抹平后比；`--report <文件>` 把结果写成 markdown 表。全部一致退出码 0，有不一致或缺镜头 1 |
 | `start.mjs` | 带调试口启动应用 / 关闭自己启动的那个实例；`--dead-bridge-shim` 让这次启动的实例里 Claude Code 走命令行方式 |
-| `style-preview.mjs` | 风格对照截图：同一屏先拍「现状」，再把一份覆盖样式注进页面拍「覆盖后」；可以按配色名逐个切（走外观页的主题卡），拍完切回运行前的配色并读回。不改源码和设置 |
+| `style-preview.mjs` | 风格对照截图：先拍「现状」，再把一份覆盖样式注进页面拍「覆盖后」；可以按配色名逐个切（走外观页的主题卡），也可以按页面拍（`--page session / chat / board / plugins / memory / appearance`，不给就只拍会话页）；拍的时候把会动的动画定住（氛围光斑、呼吸、旋转），前后两张才逐像素可比。拍完切回运行前的配色并读回、回会话工作区。不改源码和设置。改代码前拍一轮、改完再拍一轮，就是改前改后对照 |
 | `open-project.mjs` | 经标题栏「+」把一个还没打开的项目加成标签（按项目名或路径找；对不上 / 对上多个就报错列出候选，不猜）。隔离的浏览器配置下应用只开着一个项目时，冒烟的 I1 / I3 前提不成立——先 `node scripts/e2e/open-project.mjs <项目名>` 开一个有会话的项目，再 `run.mjs --suite smoke --only I1,I3` 补跑 |
 | `check-not-bundled.mjs` | 打包守卫：确认这些测试文件没进安装包 |
 | `selftest-lib.mjs` | 驱动库的离线自测（不连应用，用假的页面对象）：附着校验、等回合的审批三态、用例租约 |
