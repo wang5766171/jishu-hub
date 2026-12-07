@@ -237,9 +237,12 @@ export function StartFromConversation() {
     footer: (
       <ComposerContextFooter>
         <ScopePicker value={scope} onChange={setScope} />
-        <AgentSwitcher value={dispatcherAgentId} onChange={setDispatcherAgentId} dropUp>
-          {scoped.chatAgent && <span className="truncate">{scoped.chatAgent.display_name}</span>}
-        </AgentSwitcher>
+        {/* 这一行不换行：分派者的名字太长时在这里省略 */}
+        <div className="min-w-0 max-w-[55%]">
+          <AgentSwitcher value={dispatcherAgentId} onChange={setDispatcherAgentId} dropUp>
+            {scoped.chatAgent && <span className="truncate">{scoped.chatAgent.display_name}</span>}
+          </AgentSwitcher>
+        </div>
       </ComposerContextFooter>
     ),
     chip: {

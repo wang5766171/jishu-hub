@@ -7,6 +7,7 @@
  */
 import { ChevronDown, Cpu } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { COMPOSER_CHIP_HEIGHT_CLASS, COMPOSER_CHIP_ICON_ONLY_CLASS } from "./composer-chip";
 
 export function ModelPickerMenu({
   options,
@@ -39,15 +40,18 @@ export function ModelPickerMenu({
         data-model-trigger=""
         onClick={() => onOpenChange(!open)}
         className={cn(
-          "inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md text-xs font-mono text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+          "inline-flex max-w-[11rem] items-center gap-1.5 rounded-md text-xs font-mono text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+          COMPOSER_CHIP_HEIGHT_CLASS,
+          COMPOSER_CHIP_ICON_ONLY_CLASS,
           open && "bg-active text-foreground",
         )}
       >
         <Cpu className="hidden h-3.5 w-3.5 @max-[559px]:inline-flex" />
         <span className="min-w-0 truncate @max-[559px]:hidden">{label}</span>
+        {/* 窄容器下只剩图标：箭头也收掉，胶囊才是正方 */}
         <ChevronDown
           className={cn(
-            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform @max-[559px]:hidden",
             open && "rotate-180",
           )}
         />

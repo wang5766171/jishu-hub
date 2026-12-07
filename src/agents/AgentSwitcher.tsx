@@ -48,7 +48,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
   const activeInstalled = active.health.installed;
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative min-w-0 max-w-full">
       <button
         onClick={() => {
           // v0.7.2：当前 agent 未安装也必须能打开下拉（否则无法切换到其它 agent，
@@ -57,7 +57,8 @@ export const AgentSwitcher = memo(function AgentSwitcher({
           if (!open) refreshHealth({ silent: true });
         }}
         className={cn(
-          "relative flex h-7 items-center gap-1.5 rounded-md transition-fast hover:bg-hover",
+          // 28px 高，和输入区工具条上的胶囊一档（B2-3）；名字可以被压出省略号，窄的时候不把所在的那一行撑开
+          "relative flex h-(--control-h-sm) min-w-0 max-w-full items-center gap-1.5 rounded-md transition-fast hover:bg-hover",
           open && "bg-active"
         )}
         title={active.display_name}

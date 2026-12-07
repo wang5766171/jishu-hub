@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { Brain, Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { COMPOSER_CHIP_HEIGHT_CLASS, COMPOSER_CHIP_ICON_ONLY_CLASS } from "./composer-chip";
 
 const LEVEL_LABEL_KEYS: Record<string, string> = {
   off: "sessions.thinkingLevel.off",
@@ -56,16 +57,18 @@ export function ThinkingLevelSelect({
         title={t("sessions.thinkingLevel.hint")}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "inline-flex h-7 items-center gap-1 rounded-md text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+          "inline-flex items-center gap-1 rounded-md text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+          COMPOSER_CHIP_HEIGHT_CLASS,
+          COMPOSER_CHIP_ICON_ONLY_CLASS,
           open && "bg-active text-foreground",
           current === null && "opacity-70",
         )}
       >
         <Brain className="h-3.5 w-3.5" />
         {/* v0.8.0 需求4 补充：窄容器（输入行 <560px）下隐藏文字标签，仅留
-            脑图标 + 下拉箭头；@container 由 ChatInput 底部行声明。 */}
+            脑图标；@container 由 ChatInput 底部行声明。 */}
         <span className="@max-[559px]:hidden">{current ? thinkingLevelLabel(t, current) : t("sessions.thinkingLevel.unset")}</span>
-        <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
+        <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform @max-[559px]:hidden", open && "rotate-180")} />
       </button>
       {open && (
         <div className="absolute bottom-full right-0 mb-1 z-50 w-40 rounded-lg border border-border bg-popover p-1 shadow-lg">

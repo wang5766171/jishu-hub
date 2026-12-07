@@ -21,6 +21,7 @@ import type { SessionSendContext } from "@/features/session-kernel/kernel/steer-
 import type { StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
 // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（只在 git 项目出现；一行挂载，实现在 features/git-branch）。
 import { GitBranchBadge } from "@/features/git-branch/git-branch-badge";
+import { COMPOSER_CHIP_HEIGHT_CLASS, COMPOSER_CHIP_ICON_ONLY_CLASS } from "./composer-chip";
 import {
   findExtensionSlashCommand,
   findLocalSlashCommand,
@@ -1856,13 +1857,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           )}
         </div>
       )}
-      {/* v0.10.1 需求1 A4-3：描边画进立体三件套（shadow-soft，不占布局）；聚焦时不换描边颜色、不加白圈，
+      {/* v0.10.1 需求1 A4-3：描边画进立体三件套；聚焦时不换描边颜色、不加白圈，
           叠一圈很淡的光晕——读作「亮起来了」而不是「变颜色了」。键盘操作的焦点框仍由各控件自己画。
+          B2-3（紧凑工作台）：18px 圆角，面是「抬起的面板」那一档（hairline 描边 + 很淡的投影），聚焦时叠光晕。
           data-composer-panel：输入区这一块的落点标记（拖附件的用例靠它找，不再靠描边的类名）。 */}
       <div
         data-composer-panel=""
         className={cn(
-          "relative flex flex-col overflow-visible rounded-2xl bg-card shadow-soft focus-within:shadow-[var(--elevation-soft),var(--glow-focus)] transition-shadow",
+          "relative flex flex-col overflow-visible rounded-xl bg-card shadow-panel focus-within:shadow-[var(--elevation-panel),var(--glow-focus)] transition-shadow",
           panelClassName,
         )}
         onDrop={handleDrop}
@@ -2034,15 +2036,18 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
 
         {/* v0.8.0 需求4 补充：底部两侧允许换行 + min-w-0——右侧预览顶开
             聊天区收窄时，模式/权限/模型等 chips 折行而不是溢出输入框。
-            行上声明 @container：行宽 <560px 时各 chip 切换为图标展示。 */}
-        <div className="@container flex items-end justify-between gap-2 pl-2 pr-2.5 pb-2 pt-0">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            <div ref={toolbarRef} className="relative flex min-w-0 flex-wrap items-center gap-1">
+            外面这一层只声明 @container（容器查询只对它的后代生效，声明的那一个自己查不了自己——B2-3 踩过）：
+            行宽 <560px 时各 chip 切换为图标展示、收成正方，里面这一行的间距也收紧，输入区被右侧栏挤到
+            225px 宽时整行还排得下。 */}
+        <div className="@container">
+        <div className="flex items-end justify-between gap-2 pl-2 pr-2.5 pb-2 pt-0 @max-[559px]:gap-0.5 @max-[559px]:px-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1 @max-[559px]:gap-px">
+            <div ref={toolbarRef} className="relative flex min-w-0 flex-wrap items-center gap-1 @max-[559px]:gap-px">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
+                className={cn("w-(--control-h-sm) rounded-md text-muted-foreground hover:text-foreground", COMPOSER_CHIP_HEIGHT_CLASS)}
                 onClick={() => {
                   setToolMenuOpen((open) => !open);
                   setAccessMenuOpen(false);
@@ -2222,13 +2227,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                     disabled={disabled || sending || isStreaming || accessModeStatus === "loading"}
                     title={accessModeTitle ?? t("sessions.accessMode")}
                     className={cn(
-                      "flex h-8 items-center gap-1.5 rounded-full border border-l2 bg-background/80 px-2.5 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+                      "flex items-center gap-1.5 rounded-md border border-l3 bg-background/80 px-2 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+                      COMPOSER_CHIP_HEIGHT_CLASS,
+                      COMPOSER_CHIP_ICON_ONLY_CLASS,
                       accessModeReadOnly && "cursor-default hover:bg-background/80 hover:text-muted-foreground",
                     )}
                   >
                     {accessModeIcon ?? <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />}
                     <span className="max-w-[8rem] truncate @max-[559px]:hidden">{accessModeLabel}</span>
-                    {!accessModeReadOnly && <ChevronDown className="h-3 w-3" />}
+                    {!accessModeReadOnly && <ChevronDown className="h-3 w-3 @max-[559px]:hidden" />}
                   </button>
                   {accessMenuOpen && !accessModeReadOnly && accessModeStatus !== "loading" && (
                     <div className="absolute bottom-[calc(100%+0.45rem)] left-0 z-[80] w-60 rounded-xl border border-border bg-popover p-1.5 shadow-xl">
@@ -2267,16 +2274,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             </div>
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 @max-[559px]:gap-1">
             {trailingControls ? (
-              <span className="mr-2.5 inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5">{trailingControls}</span>
+              <span className="mr-2.5 inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5 @max-[559px]:mr-0.5 @max-[559px]:gap-0.5">{trailingControls}</span>
             ) : null}
             {isStreaming && !(message.trim() || files.length > 0) ? (
               <Button
                 type="button"
                 variant="destructive"
                 size="icon-sm"
-                className="h-8 w-8 rounded-full"
+                className={cn("w-(--control-h-sm) rounded-md", COMPOSER_CHIP_HEIGHT_CLASS)}
                 onClick={handleAbort}
                 aria-label={t("sessions.stop")}
                 title={t("sessions.stop")}
@@ -2289,11 +2296,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 // 外面还没准备好接（sendDisabled）时，哪怕有内容也按「发不了」的样子画。
                 variant={canSend ? "default" : "secondary"}
                 size="icon-sm"
-                className={`h-8 w-8 rounded-full transition-colors transition-shadow ${
+                className={cn(
+                  "w-(--control-h-sm) rounded-md transition-colors transition-shadow",
+                  COMPOSER_CHIP_HEIGHT_CLASS,
                   canSend
                     ? "bg-[var(--icon-send-bg)] text-[var(--icon-send-fg)] shadow-sm hover:opacity-90"
-                    : "text-muted-foreground opacity-50"
-                }`}
+                    : "text-muted-foreground opacity-50",
+                )}
                 style={canSend ? { backgroundColor: 'var(--icon-send-bg)', color: 'var(--icon-send-fg)' } : undefined}
                 onClick={handleSend}
                 disabled={disabled || !canSend}
@@ -2304,6 +2313,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               </Button>
             )}
           </div>
+        </div>
         </div>
         {contextFooter}
       </div>

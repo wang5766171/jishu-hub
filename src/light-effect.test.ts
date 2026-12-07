@@ -59,9 +59,10 @@ const within = (nums: number[], low: number, high: number) => nums.length > 0 &&
  *  片段里不要写字号和强调色底——那两样另有守卫（src/ui-tokens.test.ts），它会扫到本文件。 */
 const CONSUMERS: Array<{ file: string; anchor: string; mustHave: string[]; atLeast?: number }> = [
   {
+    // v0.10.1 需求1 B2-3（紧凑工作台）：输入区的面是「抬起的面板」那一档——hairline 描边 + 很淡的投影，聚焦时叠光晕
     file: "components/sessions/chat-input.tsx",
-    anchor: "rounded-2xl bg-card shadow-soft",
-    mustHave: ["shadow-soft", "focus-within:shadow-[var(--elevation-soft),var(--glow-focus)]", "transition-shadow"],
+    anchor: "rounded-xl bg-card shadow-panel",
+    mustHave: ["shadow-panel", "focus-within:shadow-[var(--elevation-panel),var(--glow-focus)]", "transition-shadow"],
   },
   { file: "components/observability/tool-call-card/ToolCallCard.tsx", anchor: "rounded-[8px] border bg-[var(--tool-card-bg)]", mustHave: ["shadow-lift"] },
   { file: "components/observability/tool-call-card/ToolGroup.tsx", anchor: "rounded-[8px] border bg-[var(--tool-card-bg)]", mustHave: ["shadow-lift"] },
@@ -136,7 +137,7 @@ describe("光效守卫（v0.10.1 需求1 A4-3）", () => {
         expect(DEFAULT_SHADOW.test(line), `${file}：这一行不许再写默认投影`).toBe(false);
       }
     }
-    const composerLine = read("components/sessions/chat-input.tsx").split(/\r?\n/).find((l) => l.includes("rounded-2xl bg-card shadow-soft")) ?? "";
+    const composerLine = read("components/sessions/chat-input.tsx").split(/\r?\n/).find((l) => l.includes("rounded-xl bg-card shadow-panel")) ?? "";
     expect(/focus-within:(?:ring|border)/.test(composerLine), "聚焦不许换描边颜色或加白圈").toBe(false);
     expect(composerLine).toContain("var(--glow-focus)");
     expect(read("components/ui/button.tsx")).not.toMatch(/\bshadow-xs\b/);

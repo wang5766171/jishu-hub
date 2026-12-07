@@ -1828,12 +1828,14 @@ export function ChatPage({
         <SessionComposerTrailing ctx={sessionKernelCtx} />
       )}
       {/* v0.7.0 需求一：原静态智能体展示位改为可切换（AgentSwitcher 受控）。
-          新会话可切换（切换 = 新建会话）。 */}
-      <AgentSwitcher value={activeId} onChange={setChatAgent} dropUp>
-        {active && (
-          <span className="truncate">{active.display_name}</span>
-        )}
-      </AgentSwitcher>
+          新会话可切换（切换 = 新建会话）。外面包一层限宽：这一行不换行，名字太长时在这里省略。 */}
+      <div className="min-w-0 max-w-[55%]">
+        <AgentSwitcher value={activeId} onChange={setChatAgent} dropUp>
+          {active && (
+            <span className="truncate">{active.display_name}</span>
+          )}
+        </AgentSwitcher>
+      </div>
     </ComposerContextFooter>
   ) : null;
 

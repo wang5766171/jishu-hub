@@ -17,6 +17,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, GitBranch as GitBranchIcon, Loader2, Plus, RefreshCw, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { COMPOSER_CHIP_HEIGHT_CLASS, COMPOSER_CHIP_ICON_ONLY_CLASS } from "@/components/sessions/composer-chip";
+import { cn } from "@/lib/utils";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { userFacingError } from "@/lib/user-facing-error";
 import { explainGitFailure } from "./git-failure";
@@ -126,7 +128,11 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
           type="button"
           data-git-branch=""
           title={t("gitBranch.badgeTitle", { name: info.current })}
-          className="flex h-8 max-w-56 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+          className={cn(
+            "flex max-w-56 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+            COMPOSER_CHIP_HEIGHT_CLASS,
+            COMPOSER_CHIP_ICON_ONLY_CLASS,
+          )}
         >
           <GitBranchIcon className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate @max-[559px]:hidden">

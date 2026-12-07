@@ -9,11 +9,11 @@
  */
 import type { ReactNode } from "react";
 
-/** 这一行。 */
+/** 这一行。不换行（v0.10.1 需求1 B2-3）：窄的时候两组各自省略，输入区被右侧栏挤到 225px 宽也只占一行。 */
 export function ComposerContextFooter({ children }: { children: ReactNode }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-l1 bg-muted/45 px-4 py-2.5 text-xs text-muted-foreground"
+      className="flex flex-nowrap items-center gap-x-4 border-t border-l1 bg-muted/45 px-4 py-1.5 text-xs text-muted-foreground"
       data-composer-footer=""
     >
       {children}
