@@ -14,7 +14,7 @@
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp } from "../lib-pw.mjs";
-import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, listPlusProjects, manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
+import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew } from "./command-center.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
@@ -1375,6 +1375,190 @@ export const v0101UiCases = [
         "看板 1440": { 任务设置卡: strip(wide.settingsCard), 审批档选中: strip(wide.tierChecked), 审批档未选: strip(wide.tierUnchecked), 步骤卡: strip(wide.stepCard), 批次标题行高: wide.batchRow?.h, 产物文件行高: wide.artifactRow?.h, 动态框: wide.timeline ? { 描边: wide.timeline.borderW, 底色透明度: wide.timeline.bgA } : null, 输入框高: wide.input?.h, 按钮高: wide.button?.h },
         新建表单: form,
         选项行: optionRow,
+      };
+    },
+  },
+  {
+    id: "UL-20",
+    name: "记忆：搜索框的占位放得下且有悬浮全称；列表框、页签、编辑卡、钉住页按令牌（卡片 14px、控件 32px、钉住页自带不透明的面）",
+    feature: "管理页「记忆与进化」「个性化指令」、会话里的钉住页（B3-1，紧凑工作台；走查 UI-P2-2）",
+    steps: "管理 → 记忆与进化：量搜索框（占位文字放不放得下、悬浮提示）、两个筛选、列表框、页签；视口压到 800 再量一遍 → 个性化指令：量编辑卡 → 切英文读一次搜索框的悬浮提示，切回中文 →（当前项目有标题唯一的会话时）进会话 → 能力中心 → 对话记忆 → 打开钉住页：量标题行、面、列表框 → 返回会话",
+    expect: "中文界面下搜索框的占位文字完整放得下、悬浮提示就是占位文字；搜索框和筛选高 32px；列表框 14px 圆角 + hairline 默认描边（透明度 10%）+ 不透明的卡片面；页签容器 14px 圆角 + 默认描边；列表是空的时候空态文案还是「让 AI 记住你：添加第一条记忆」；英文界面下占位可能放不下（英文比中文长），但悬浮提示是完整的英文；个性化指令的编辑卡 14px 圆角 + 默认描边；钉住页标题行 36px、面是自己的不透明底（不是只写全局底色）、列表框是卡片",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
+      await restoreChinese(ctx);
+      await settleWorkspace(ctx);
+      return "视口、界面语言、页面都放回；没有建任何东西";
+    },
+    // 判别线：占位被截 / 悬浮提示和占位对不上 / 控件不是 32px / 列表框不是卡片（10px 圆角、透明底）/ 页签还是实色旧描边 /
+    // 空态文案被改 / 钉住页只写全局底色（背景图配色下透出底下的消息）—— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      const bad = [];
+      const near = (value, want, tolerance, label) => {
+        if (Math.abs(value - want) > tolerance) bad.push(`${label}：${value}（应约 ${want}）`);
+      };
+      /** 记忆列表那一栏：搜索框（按输入框的字体量占位文字的宽，和扣掉内边距后的可用宽比）、筛选、列表框、页签。 */
+      const measureMemory = () =>
+        page.evaluate(() => {
+          const alpha = (color) => {
+            const slash = /\/\s*([\d.]+)\s*\)/.exec(color);
+            if (slash) return +slash[1];
+            const rgb = /rgba?\(([^)]+)\)/.exec(color);
+            if (rgb) {
+              const parts = rgb[1].split(/[ ,/]+/).filter(Boolean);
+              return parts.length === 4 ? +parts[3] : 1;
+            }
+            return 1;
+          };
+          const look = (el) => {
+            if (!el) return null;
+            const cs = getComputedStyle(el);
+            return { h: +el.getBoundingClientRect().height.toFixed(1), radius: parseFloat(cs.borderTopLeftRadius), borderA: alpha(cs.borderTopColor), bgA: alpha(cs.backgroundColor) };
+          };
+          const input = document.querySelector('[data-memory-list] input[type="search"]');
+          let search = null;
+          if (input) {
+            const cs = getComputedStyle(input);
+            const canvas = document.createElement("canvas").getContext("2d");
+            canvas.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+            const textW = canvas.measureText(input.placeholder).width;
+            const available = input.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            search = { placeholder: input.placeholder, title: input.getAttribute("title"), ...look(input), fits: textW <= available, textW: +textW.toFixed(1), available: +available.toFixed(1) };
+          }
+          const listBox = document.querySelector('[data-memory-list] [role="listbox"]');
+          return {
+            search,
+            selects: [...document.querySelectorAll("[data-memory-list] select")].map(look),
+            listBox: look(listBox),
+            tabs: look(document.querySelector("[data-memory-evolve-tabs]")),
+            rows: document.querySelectorAll("[data-memory-row]").length,
+            emptyText: listBox ? (listBox.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) : "",
+          };
+        });
+      const openMemoryPage = async () => {
+        await openManage(ctx);
+        await manageMenu(page).getByRole("button", { name: /^(记忆与进化|Memory)/ }).click();
+        await page.locator("[data-memory-evolve-page]").waitFor({ state: "visible", timeout: 20000 });
+        await page.locator("[data-memory-list]").waitFor({ state: "visible", timeout: 15000 });
+        await ctx.app.sleep(800);
+      };
+      const isZh = (m) => Boolean(m.search && /[\u4e00-\u9fff]/.test(m.search.placeholder));
+      /** 跟界面语言无关的那几条；`requireFit` = 占位文字必须放得下（中文要求；英文比中文长，只要求悬浮提示完整）。 */
+      const checkMemory = (m, label, requireFit) => {
+        if (!m.search) {
+          bad.push(`${label}：没找到记忆列表的搜索框`);
+          return;
+        }
+        if (m.search.title !== m.search.placeholder) bad.push(`${label}：搜索框的悬浮提示「${m.search.title}」和占位文字「${m.search.placeholder}」不一致`);
+        if (requireFit && !m.search.fits) bad.push(`${label}：搜索框的占位文字被截断了（要 ${m.search.textW}px，只有 ${m.search.available}px）`);
+        near(m.search.h, 32, 0.6, `${label}：搜索框高`);
+        if (m.selects.length !== 2) bad.push(`${label}：筛选下拉 ${m.selects.length} 个（应 2 个）`);
+        for (const s of m.selects) near(s.h, 32, 0.6, `${label}：筛选下拉高`);
+        if (!m.listBox) bad.push(`${label}：没找到列表框`);
+        else {
+          near(m.listBox.radius, 14, 0.6, `${label}：列表框圆角`);
+          near(m.listBox.borderA, 0.1, 0.015, `${label}：列表框描边透明度`);
+          if (m.listBox.bgA !== 1) bad.push(`${label}：列表框的底不是不透明的卡片面（透明度 ${m.listBox.bgA}）`);
+        }
+        if (m.tabs) {
+          near(m.tabs.radius, 14, 0.6, `${label}：页签容器圆角`);
+          near(m.tabs.borderA, 0.1, 0.015, `${label}：页签容器描边透明度`);
+        }
+        // 空态的写法是走查认可的样板（空态都有下一步）：改了就不对了
+        if (m.rows === 0 && !/^(让 AI 记住你：添加第一条记忆|Let the AI remember you)/.test(m.emptyText)) bad.push(`${label}：空态文案变了：「${m.emptyText}」`);
+      };
+
+      await openMemoryPage();
+      const wide = await measureMemory();
+      checkMemory(wide, "记忆与进化", isZh(wide));
+      await ctx.shot("UL20-记忆与进化");
+
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: 800, height: viewport.height });
+      await ctx.app.sleep(700);
+      const narrow = await measureMemory();
+      checkMemory(narrow, "800 宽", isZh(narrow));
+      await ctx.shot("UL20-记忆与进化-800");
+      await ctx.app.setViewport(viewport);
+      await ctx.app.sleep(400);
+
+      // 个性化指令：编辑区是一张卡
+      await manageMenu(page).getByRole("button", { name: /^(个性化指令|Personal)/ }).click();
+      await page.locator("main textarea, textarea").first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+      await ctx.app.sleep(600);
+      const instruction = await page.evaluate(() => {
+        const card = document.querySelector("textarea")?.parentElement;
+        if (!card) return null;
+        const cs = getComputedStyle(card);
+        const rgb = /rgba?\(([^)]+)\)/.exec(cs.borderTopColor);
+        const parts = rgb ? rgb[1].split(/[ ,/]+/).filter(Boolean) : [];
+        return { radius: parseFloat(cs.borderTopLeftRadius), borderA: parts.length === 4 ? +parts[3] : 1 };
+      });
+      if (instruction) {
+        near(instruction.radius, 14, 0.6, "个性化指令：编辑卡圆角");
+        near(instruction.borderA, 0.1, 0.015, "个性化指令：编辑卡描边透明度");
+      } else ctx.warn("个性化指令页上没找到编辑区：编辑卡没量到");
+      await ctx.shot("UL20-个性化指令");
+
+      // 英文：占位比中文长，不要求放得下；悬浮提示必须是完整的英文
+      await switchToEnglish(ctx);
+      await manageMenu(page).getByRole("button", { name: /^Memory/ }).click();
+      await page.locator("[data-memory-list]").waitFor({ state: "visible", timeout: 20000 });
+      await ctx.app.sleep(800);
+      const english = await measureMemory();
+      if (isZh(english)) {
+        await restoreChinese(ctx);
+        ctx.skip("切英文没有成功：英文那一半没量到");
+      }
+      checkMemory(english, "英文界面", false);
+      await ctx.shot("UL20-记忆与进化-英文");
+      await restoreChinese(ctx);
+
+      // 钉住页：盖在消息区上，要自带不透明的面
+      await settleWorkspace(ctx);
+      const titles = await waitSessionTitles(ctx, 30);
+      const title = titles.find((t) => titles.indexOf(t) === titles.lastIndexOf(t));
+      let pinned = null;
+      if (title) {
+        await ctx.app.openSession({ title });
+        await ctx.app.sleep(1500);
+        await openFromSessionHub(ctx, "session.dialog-memory");
+        await page.locator("[data-memory-open-pinned]").click();
+        await page.locator("[data-session-pinned-page]").waitFor({ state: "visible", timeout: 10000 });
+        await ctx.app.sleep(1000);
+        pinned = await page.evaluate(() => {
+          const root = document.querySelector("[data-session-pinned-page]");
+          const cs = getComputedStyle(root);
+          const header = root.querySelector("header");
+          const listBox = root.querySelector('[role="listbox"]');
+          const lb = listBox ? getComputedStyle(listBox) : null;
+          return {
+            // 面走的是 background-image（两层纯色叠底）；只写全局底色的页这里会是 none
+            ownSurface: cs.backgroundImage.trim().startsWith("linear-gradient"),
+            headerH: header ? +header.getBoundingClientRect().height.toFixed(1) : null,
+            listBoxRadius: lb ? parseFloat(lb.borderTopLeftRadius) : null,
+          };
+        });
+        if (!pinned.ownSurface) bad.push("钉住页没有自带不透明的面（背景图配色下会透出底下的消息）");
+        if (pinned.headerH !== null) near(pinned.headerH, 36, 0.6, "钉住页标题行高");
+        if (pinned.listBoxRadius !== null) near(pinned.listBoxRadius, 14, 0.6, "钉住页列表框圆角");
+        await ctx.shot("UL20-钉住页");
+        await page.locator("[data-session-pinned-page]").getByRole("button", { name: /返回会话|Back to chat/ }).first().click().catch(() => {});
+      } else ctx.warn("当前项目没有标题唯一的会话：钉住页没量到");
+
+      if (bad.length) throw new Error(bad.join("；"));
+      const strip = (m) => (m ? { 高: m.h, 圆角: m.radius, 描边透明度: m.borderA, 底色透明度: m.bgA } : null);
+      return {
+        搜索框: wide.search ? { 占位: wide.search.placeholder, 悬浮提示: wide.search.title, 高: wide.search.h, 占位文字宽: wide.search.textW, 可用宽: wide.search.available, 放得下: wide.search.fits } : null,
+        筛选下拉高: wide.selects.map((s) => s.h),
+        列表框: strip(wide.listBox),
+        页签容器: strip(wide.tabs),
+        "800 宽搜索框放得下": narrow.search?.fits ?? null,
+        个性化指令编辑卡: instruction,
+        英文搜索框: english.search ? { 占位: english.search.placeholder, 悬浮提示完整: english.search.title === english.search.placeholder, 放得下: english.search.fits } : null,
+        钉住页: pinned,
       };
     },
   },
