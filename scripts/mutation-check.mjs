@@ -87,9 +87,15 @@ for (const m of spec.mutations) {
       out = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
     }
     const text = stripAnsi(out);
-    red = [...new Set([...text.matchAll(/^\s*×\s+(\S+)/gm)].map((x) => x[1]))].sort();
+    // 用例名整行收（名字里带空格的，以前只收到第一个词，「应当红在哪」就永远对不上——2026-12-08 修）；
+    // 另收一遍 FAIL 行里的名字。
+    const names = [...text.matchAll(/^\s*×\s+(.+?)\s*(?:\d+(?:\.\d+)?ms)?\s*$/gm)].map((x) => x[1]);
+    for (const f of text.matchAll(/^\s*FAIL\s+.*?>\s+(.+?)\s*$/gm)) names.push(f[1]);
+    red = [...new Set(names)].sort();
     const summary = text.split("\n").find((l) => /Tests\s/.test(l) && /(failed|passed|skipped)/.test(l))?.trim() ?? "";
-    const hit = m.expectRed.every((id) => red.includes(id));
+    // 比的时候去掉空白；「应当红在哪」写编号、或只写名字的开头，都算对上
+    const squash = (s) => s.replace(/\s+/g, "");
+    const hit = m.expectRed.every((id) => red.some((name) => squash(name).startsWith(squash(id))));
     rows.push({ name: m.name, expect: m.expectRed, red, verdict: hit ? "红了" : red.length === 0 ? `没红！！一条红的都没有（${summary || "没有统计行"}——先怀疑变异把语法写坏了）` : `没红！！该红的没红（${summary}）` });
   } catch (e) {
     error = String(e?.message || e);
