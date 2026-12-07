@@ -430,7 +430,11 @@ impl AgentRegistry {
 
     /// List all agents with health and capability status (platform API)
     pub fn list_agent_statuses(&self) -> Vec<AgentStatus> {
-        let health_cache = self.health_cache.lock().unwrap_or_else(|e| e.into_inner());
+        // 健康缓存拷一份就把锁放掉（2026-12-08）：下面逐个智能体做的检查里，桥接程序那一项要起子进程问版本
+        //（Node 启动平时就要大半秒，机器忙时十几秒）。原先攥着这把锁做，期间别的线程读健康缓存只能干等——
+        // `plugin_list` 是同步命令、跑在主线程上，它一等整个窗口就卡住（实测进指挥台读候选时卡 3～16 秒）。
+        let health_cache: HashMap<String, AgentHealth> =
+            self.health_cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.agents
             .values()
             .map(|a| {
@@ -807,6 +811,53 @@ mod tests {
         );
         // v0.7.4 需求3 M1：builtin 序列化为布尔（缺省 false，旧状态兼容）。
         assert_eq!(value["builtin"], serde_json::Value::Bool(false));
+    }
+
+    /// 2026-12-08：拼状态清单时逐个智能体做的检查里，有一项要起子进程问桥接程序的版本（平时大半秒，
+    /// 机器忙时十几秒）。清单在拼的时候健康缓存必须能被别的线程拿到——`plugin_list` 是同步命令、跑在
+    /// 主线程上，它等这把锁就是整个窗口卡住。
+    ///
+    /// 做法是回归守卫：另一个线程进清单函数，这边从它进去 20 毫秒后开始、每 5 毫秒试拿一次锁，数有几回
+    /// 拿不到。攥着锁拼清单（老的写法）回回拿不到——红；新写法只在开头拷贝时碰一下锁，一回也拿不到不了。
+    /// 清单拼得太快（比如这台机器上桥接程序没装、检查不花时间）时采不到样，这条用例等于没量（打印一句、不判红）。
+    #[test]
+    fn health_cache_is_not_held_while_statuses_are_being_listed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let registry = Arc::new(AgentRegistry::new());
+        let cache = registry.health_cache.clone();
+        let entered = Arc::new(AtomicBool::new(false));
+        let entered_in = Arc::clone(&entered);
+        let worker = {
+            let registry = Arc::clone(&registry);
+            std::thread::spawn(move || {
+                entered_in.store(true, Ordering::SeqCst);
+                registry.list_agent_statuses()
+            })
+        };
+        while !entered.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // 给它 20 毫秒：进到函数里、做完开头那一下拷贝
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let started = std::time::Instant::now();
+        let (mut sampled, mut busy) = (0usize, 0usize);
+        while !worker.is_finished() && started.elapsed() < std::time::Duration::from_secs(30) {
+            sampled += 1;
+            if cache.try_lock().is_err() {
+                busy += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let statuses = worker.join().expect("拼清单的线程不该 panic");
+        assert!(!statuses.is_empty());
+        if sampled >= 20 {
+            assert_eq!(
+                busy, 0,
+                "清单开始 20 毫秒以后还有 {busy}/{sampled} 次拿不到健康缓存的锁：锁被攥着了"
+            );
+        } else {
+            eprintln!("这条用例这次没量到（清单拼得太快，只采到 {sampled} 个样）");
+        }
     }
 
     #[test]

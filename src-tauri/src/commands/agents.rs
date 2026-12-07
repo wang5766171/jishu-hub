@@ -16,13 +16,16 @@ pub(crate) fn list_agents(
 }
 
 #[tauri::command]
-pub(crate) fn agent_list_statuses(
+pub(crate) async fn agent_list_statuses(
     state: tauri::State<'_, Mutex<AppState>>,
 ) -> Result<Vec<agent::AgentStatus>, String> {
-    let s = state
-        .lock()
-        .map_err(|_| "App state lock poisoned".to_string())?;
-    Ok(s.registry.list_agent_statuses())
+    // 2026-12-08：脱锁取登记簿，拼状态清单放到阻塞线程池里做（同 `agent_refresh_health`）。
+    // 它原是同步命令——同步命令跑在主线程上，而清单里桥接程序那一项要起子进程问版本（平时 0.8 秒，
+    // 机器忙时十几秒）；攥着应用状态锁在主线程上做，期间整个窗口和所有要这把锁的命令都得等。
+    let registry = with_app_state(&state, |s| s.registry.clone())?;
+    tauri::async_runtime::spawn_blocking(move || registry.list_agent_statuses())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// manifest 加载失败清单（v0.8.1 需求1 M2）：环境检测页渲染警示条，
@@ -2613,6 +2616,26 @@ mod install_ledger_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-08：拼状态清单里有要起子进程的检查（桥接程序的版本）。同步命令跑在主线程上，攥着应用状态锁
+    /// 在主线程里拼清单，期间整个窗口和所有要这把锁的命令都得等（实测进指挥台读候选时卡 3～16 秒）。
+    /// 源码守卫：命令是 `async`、先脱锁取登记簿、清单放到阻塞线程池里拼（同 `agent_refresh_health`）。
+    /// 找的几句都拼出来（不写成整句字面量）——这个文件连着这段测试一起读，整句写在这儿会被它自己匹配上
+    ///（第一版就是这样：把命令改回同步，用例照样过）。
+    #[test]
+    fn listing_statuses_runs_off_the_main_thread_without_the_app_state_lock() {
+        let src = include_str!("agents.rs");
+        let signature = ["pub(crate) async fn agent_", "list_statuses("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("agent_list_statuses 必须是 async 命令——同步命令跑在主线程上");
+        let body = head.split("\n}\n").next().expect("找到命令体");
+        let unlock_first = ["with_app_state(&state, |s| s.registry", ".clone())"].concat();
+        let off_thread = ["spawn_blocking(move || registry.list_agent_", "statuses())"].concat();
+        assert!(body.contains(&unlock_first), "要先脱锁取登记簿：{body}");
+        assert!(body.contains(&off_thread), "清单要放到阻塞线程池里拼：{body}");
+    }
 
     fn tool(id: &str, display_name: &str) -> SessionToolInfo {
         SessionToolInfo {
