@@ -1018,6 +1018,21 @@ select option {
 .chat-sidebar [data-sidebar-list]::-webkit-scrollbar-thumb {
   background: var(--sidebar-scrollbar);
 }
+
+/* 项目标签条的两头渐隐（v0.10.1 需求1 B2-5）：哪一头还藏着标签，哪一头的 1rem 渐到透明。
+   用遮罩而不是盖一层底色——当前标签有自己的底色，盖颜色会在它上面留一道边 */
+[data-tab-overflow="left"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 1rem);
+  mask-image: linear-gradient(to right, transparent, black 1rem);
+}
+[data-tab-overflow="right"] {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 1rem), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 1rem), transparent);
+}
+[data-tab-overflow="both"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
+  mask-image: linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
+}
 .transition-fast {
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
 }

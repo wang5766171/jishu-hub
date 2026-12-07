@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pin, X } from "lucide-react";
 import type { Project } from "@/types";
@@ -15,6 +15,11 @@ import type { ProjectTabsState, TabLight } from "./use-project-tabs";
  * - 顺序固定 + 拖拽（补充③，2026-11-03）：标签按 pins 顺序渲染（当前项目
  *   不强制首位——多标签场景位置不跳动；当前项目未固定时排末尾）；固定
  *   标签可按住拖拽调整位置（reorderPins 持久化）。
+ * - 最小可读宽度与横向滚动（v0.10.1 需求1 B2-5，走查 UI-P2-7「标签多时只剩
+ *   『jish…』」）：标签不再被挤成一个字——最窄 7.5rem（够放 4 个汉字），放不下时
+ *   标签条横向滚：滚轮在标签条上横着滚、当前标签换了自己滚进视野、藏着标签的
+ *   那一头渐隐；被挤出视野的标签亮着灯时，那一头点一个点（灯是「那边有事」的
+ *   唯一线索，不能跟着标签一起看不见）。悬浮提示写全称 + 路径。
  * - 状态与数据由 useProjectTabs（父组件）供给；本组件纯渲染 + 拖拽交互。
  */
 
@@ -40,6 +45,64 @@ const LIGHT_CLASS: Record<TabLight, string> = {
   failed: "bg-red-500",
 };
 
+/** 状态灯谁更要紧：挤出视野的标签有好几个亮着时，那一头只点一个点，点最要紧的。 */
+const LIGHT_RANK: Record<TabLight, number> = { done: 0, running: 1, failed: 2 };
+
+/** 标签条两头的情况：还藏没藏着标签、藏着的里面最要紧的一盏灯。 */
+export interface TabStripEdges {
+  left: boolean;
+  right: boolean;
+  lightLeft: TabLight | null;
+  lightRight: TabLight | null;
+}
+
+const NO_EDGES: TabStripEdges = { left: false, right: false, lightLeft: null, lightRight: null };
+
+/**
+ * 按标签条的滚动位置和每个标签的位置算两头的情况（纯计算）。
+ * 「藏着」指整个在视野外面；露出半截的不算。
+ */
+export function stripEdgesOf(
+  strip: { scrollLeft: number; clientWidth: number; scrollWidth: number },
+  tabs: Array<{ left: number; width: number; light: TabLight | undefined }>,
+): TabStripEdges {
+  const viewLeft = strip.scrollLeft;
+  const viewRight = strip.scrollLeft + strip.clientWidth;
+  let lightLeft: TabLight | null = null;
+  let lightRight: TabLight | null = null;
+  for (const tab of tabs) {
+    if (tab.left + tab.width <= viewLeft + 0.5) {
+      if (tab.light && (!lightLeft || LIGHT_RANK[tab.light] > LIGHT_RANK[lightLeft])) lightLeft = tab.light;
+    } else if (tab.left >= viewRight - 0.5) {
+      if (tab.light && (!lightRight || LIGHT_RANK[tab.light] > LIGHT_RANK[lightRight])) lightRight = tab.light;
+    }
+  }
+  return {
+    left: strip.scrollLeft > 0.5,
+    right: viewRight < strip.scrollWidth - 0.5,
+    lightLeft,
+    lightRight,
+  };
+}
+
+const sameEdges = (a: TabStripEdges, b: TabStripEdges) =>
+  a.left === b.left && a.right === b.right && a.lightLeft === b.lightLeft && a.lightRight === b.lightRight;
+
+/** 两头的点：挤出视野的标签的灯（进行中的那一个照旧呼吸）。 */
+function EdgeLight({ side, light }: { side: "left" | "right"; light: TabLight }) {
+  return (
+    <span
+      data-tab-edge-light={side}
+      className={cn(
+        "pointer-events-none absolute top-3 h-1.5 w-1.5 rounded-full",
+        side === "left" ? "left-0.5" : "right-2",
+        LIGHT_CLASS[light],
+        light === "running" && "animate-pulse",
+      )}
+    />
+  );
+}
+
 export function ProjectTabs({
   currentProject,
   projects,
@@ -51,6 +114,9 @@ export function ProjectTabs({
 }: ProjectTabsProps) {
   const { t } = useTranslation();
   const dragEnc = useRef<string | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const currentRef = useRef<HTMLDivElement | null>(null);
+  const [edges, setEdges] = useState<TabStripEdges>(NO_EDGES);
 
   // ── 显示序（补充③）：pins 顺序为准（当前项目在其中按其固定位置渲染，
   // 未固定过的当前项目排末尾）——切换项目时标签位置不跳动。 ──
@@ -83,126 +149,207 @@ export function ProjectTabs({
   }
   const visible = orderedEntries.filter(e => e.project);
 
+  // ── 横向滚动（B2-5）：标签条放不下时自己滚 ──
+  /** 量两头：还藏没藏着标签、藏着的里面有没有亮着的灯。 */
+  const syncEdges = useCallback(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const slots = [...strip.querySelectorAll<HTMLElement>("[data-project-tab]")].map(el => ({
+      left: el.offsetLeft,
+      width: el.offsetWidth,
+      light: el.dataset.light as TabLight | undefined,
+    }));
+    const next = stripEdgesOf(strip, slots);
+    setEdges(prev => (sameEdges(prev, next) ? prev : next));
+  }, []);
+  /** 把当前标签滚进视野。 */
+  const revealCurrent = useCallback(() => {
+    const strip = stripRef.current;
+    const tab = currentRef.current;
+    if (!strip || !tab) return;
+    const left = tab.offsetLeft;
+    const right = left + tab.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+  }, []);
+
+  // 滚动、窗口变宽变窄、标签多了少了、灯亮了灭了，两头都要重量
+  const lightsKey = visible.map(e => e.light ?? "-").join(",");
+  const tabCountRef = useRef(0);
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    // 标签变多了要把当前标签再滚进视野一次：经「+」打开项目时，上一个项目是晚一步才固定成标签的，
+    // 它插进来会把排在末尾的当前标签顶出视野。变少了不滚——人正滚到左边关标签，跳回去会打断。
+    if (visible.length > tabCountRef.current) revealCurrent();
+    tabCountRef.current = visible.length;
+    syncEdges();
+    strip.addEventListener("scroll", syncEdges, { passive: true });
+    const observers: ResizeObserver[] = [];
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(syncEdges);
+      observer.observe(strip);
+      for (const tab of strip.querySelectorAll("[data-project-tab]")) observer.observe(tab);
+      observers.push(observer);
+    }
+    return () => {
+      strip.removeEventListener("scroll", syncEdges);
+      for (const observer of observers) observer.disconnect();
+    };
+  }, [syncEdges, visible.length, lightsKey, revealCurrent]);
+  // 当前标签换了：滚到看得见它（经「+」打开的项目排在最末尾，不滚的话看不到自己刚打开的那个）
+  useLayoutEffect(() => {
+    revealCurrent();
+    syncEdges();
+  }, [currentProject?.encoded_name, revealCurrent, syncEdges]);
+
   if (visible.length === 0) return null;
+
+  const overflowKind =
+    edges.left && edges.right ? "both" : edges.left ? "left" : edges.right ? "right" : undefined;
+
+  const onWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const strip = stripRef.current;
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+    // 竖着滚的滚轮在标签条上当作横向滚（触控板自带的横向滚动本来就走得通）
+    const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    strip.scrollLeft += delta;
+  };
 
   // 补充⑧修复（2026-11-04）：根不再 flex-1 占满——按内容宽度收缩，右侧
   // 剩余区域留给外层 drag 拖拽区（占满导致窗口无法拖动，用户实测 BUG）。
+  // B2-5 起外面多一层只负责定位两头的点；滚动的是里面那一层。
   return (
     <div
-      className="flex h-full w-fit min-w-0 max-w-full items-end gap-0.5 overflow-x-auto pr-2"
-      style={{ WebkitAppRegion: "no-drag", scrollbarWidth: "none" } as React.CSSProperties}
+      className="relative flex h-full w-fit min-w-0 max-w-full items-end"
+      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
     >
-      {visible.map(({ enc, project, isCurrent, light, last }) =>
-        isCurrent ? (
-          // ── 当前项目标签（带关闭操作；不可拖拽——不在 pins 序中） ──
-          <div
-            key={enc}
-            className={cn(
-              "group relative flex h-9 max-w-56 min-w-0 shrink items-center gap-1.5 rounded-t-md border border-b-0 px-3",
-              inactive
-                ? // 需求15-F4：管理页占用时去白底（高亮≠正在查看）
-                  "border-transparent text-muted-foreground"
-                : "bg-[var(--color-layer-1)] text-foreground",
-            )}
-            title={project!.path}
-          >
-            {/* 补充⑨：当前标签灯——蓝(呼吸)=本会话进行中；绿/红不会出现
-                （正在查看不产生未读）；空闲无点占位保留（宽度不变）。 */}
-            <span className="flex h-2 w-2 shrink-0 items-center justify-center">
-              {light && (
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    LIGHT_CLASS[light],
-                    light === "running" && "animate-pulse",
-                  )}
-                />
+      <div
+        ref={stripRef}
+        data-tab-strip=""
+        data-tab-overflow={overflowKind}
+        onWheel={onWheel}
+        className="relative flex h-full min-w-0 items-end gap-0.5 overflow-x-auto pr-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {visible.map(({ enc, project, isCurrent, light, last }) =>
+          isCurrent ? (
+            // ── 当前项目标签（带关闭操作；不可拖拽——不在 pins 序中） ──
+            <div
+              ref={currentRef}
+              key={enc}
+              data-project-tab=""
+              data-light={light}
+              className={cn(
+                "group relative flex h-9 max-w-56 min-w-30 shrink items-center gap-1.5 rounded-t-md border border-b-0 px-3",
+                inactive
+                  ? // 需求15-F4：管理页占用时去白底（高亮≠正在查看）
+                    "border-transparent text-muted-foreground"
+                  : "bg-[var(--color-layer-1)] text-foreground",
               )}
-            </span>
-            <span className="truncate text-xs font-medium">{displayName(project)}</span>
-            <button
-              type="button"
-              onClick={onCloseCurrentProject}
-              className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-fast hover:bg-hover hover:opacity-100"
-              title={t("titlebar.closeProject", "关闭当前项目")}
-              aria-label={t("titlebar.closeProject", "关闭当前项目")}
+              title={`${displayName(project)}\n${project!.path}`}
             >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-        ) : (
-          // ── 固定标签（可拖拽重排；状态灯；hover 解除固定） ──
-          <div
-            key={enc}
-            draggable
-            onDragStart={e => {
-              dragEnc.current = enc;
-              // jsdom（vitest）的合成 DragEvent 无 dataTransfer——可选链防
-              // unhandled error（真浏览器恒有，此处仅测试环境卫生）。
-              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-            }}
-            onDragOver={e => e.preventDefault()}
-            onDrop={e => {
-              e.preventDefault();
-              if (dragEnc.current && dragEnc.current !== enc) {
-                tabs.reorderPins(dragEnc.current, enc);
-              }
-              dragEnc.current = null;
-            }}
-            className={cn(
-              "group relative flex h-8 max-w-44 min-w-0 shrink cursor-pointer items-center gap-1.5 self-end rounded-t-md px-3 text-xs transition-fast",
-              light === "running"
-                ? "bg-active text-foreground"
-                : "text-muted-foreground hover:bg-hover hover:text-foreground",
-            )}
-            title={project!.path}
-            onClick={() => {
-              // 补充⑨：查看=已读——清该项目绿/红未读（running 蓝保留）。
-              tabs.clearLight(enc);
-              onSwitchToProject(project!, last?.sessionId ?? null, last?.agentId ?? null);
-            }}
-          >
-            {/* 状态灯（补充⑨）：蓝(呼吸)=进行中 / 绿=完成未读 / 红=失败未读
-                ——未读在查看（点击切换）后消失；空闲无点但占位保留（标签宽度
-                不随有无点变化）。 */}
-            <span className="flex h-2 w-2 shrink-0 items-center justify-center">
-              {light && (
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    LIGHT_CLASS[light],
-                    light === "running" && "animate-pulse",
-                  )}
-                />
-              )}
-            </span>
-            <span className="truncate">{displayName(project)}</span>
-            {/* 关闭标签=取消固定（用户裁决 2026-11-03：出现即默认固定，无需独立
-                固定/解除按钮——关闭即取消；hover 显示，点击不冒泡到切换）。 */}
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                tabs.unpinProject(enc);
+              {/* 补充⑨：当前标签灯——蓝(呼吸)=本会话进行中；绿/红不会出现
+                  （正在查看不产生未读）；空闲无点占位保留（宽度不变）。 */}
+              <span className="flex h-2 w-2 shrink-0 items-center justify-center">
+                {light && (
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      LIGHT_CLASS[light],
+                      light === "running" && "animate-pulse",
+                    )}
+                  />
+                )}
+              </span>
+              <span className="truncate text-xs font-medium">{displayName(project)}</span>
+              <button
+                type="button"
+                onClick={onCloseCurrentProject}
+                className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-fast hover:bg-hover hover:opacity-100"
+                title={t("titlebar.closeProject", "关闭当前项目")}
+                aria-label={t("titlebar.closeProject", "关闭当前项目")}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            // ── 固定标签（可拖拽重排；状态灯；hover 解除固定） ──
+            <div
+              key={enc}
+              draggable
+              data-project-tab=""
+              data-light={light}
+              onDragStart={e => {
+                dragEnc.current = enc;
+                // jsdom（vitest）的合成 DragEvent 无 dataTransfer——可选链防
+                // unhandled error（真浏览器恒有，此处仅测试环境卫生）。
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
               }}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-hover hover:text-foreground"
-              title={t("titlebar.closeTab", "关闭标签")}
-              aria-label={t("titlebar.closeTab", "关闭标签")}
+              onDragOver={e => e.preventDefault()}
+              onDrop={e => {
+                e.preventDefault();
+                if (dragEnc.current && dragEnc.current !== enc) {
+                  tabs.reorderPins(dragEnc.current, enc);
+                }
+                dragEnc.current = null;
+              }}
+              className={cn(
+                "group relative flex h-8 max-w-44 min-w-30 shrink cursor-pointer items-center gap-1.5 self-end rounded-t-md px-3 text-xs transition-fast",
+                light === "running"
+                  ? "bg-active text-foreground"
+                  : "text-muted-foreground hover:bg-hover hover:text-foreground",
+              )}
+              title={`${displayName(project)}\n${project!.path}`}
+              onClick={() => {
+                // 补充⑨：查看=已读——清该项目绿/红未读（running 蓝保留）。
+                tabs.clearLight(enc);
+                onSwitchToProject(project!, last?.sessionId ?? null, last?.agentId ?? null);
+              }}
             >
-              <X className="h-3 w-3" />
-            </button>
+              {/* 状态灯（补充⑨）：蓝(呼吸)=进行中 / 绿=完成未读 / 红=失败未读
+                  ——未读在查看（点击切换）后消失；空闲无点但占位保留（标签宽度
+                  不随有无点变化）。 */}
+              <span className="flex h-2 w-2 shrink-0 items-center justify-center">
+                {light && (
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      LIGHT_CLASS[light],
+                      light === "running" && "animate-pulse",
+                    )}
+                  />
+                )}
+              </span>
+              <span className="truncate">{displayName(project)}</span>
+              {/* 关闭标签=取消固定（用户裁决 2026-11-03：出现即默认固定，无需独立
+                  固定/解除按钮——关闭即取消；hover 显示，点击不冒泡到切换）。 */}
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  tabs.unpinProject(enc);
+                }}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-hover hover:text-foreground"
+                title={t("titlebar.closeTab", "关闭标签")}
+                aria-label={t("titlebar.closeTab", "关闭标签")}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ),
+        )}
+        {/* 无当前项目（管理页）但存在固定标签时的视觉锚 */}
+        {visible.some(e => !e.isCurrent) && !currentProject && (
+          <div
+            className="flex items-center gap-1 self-center pl-1 text-muted-foreground/60"
+            title={t("titlebar.pinnedHint", "已固定的项目")}
+          >
+            <Pin className="h-3 w-3" />
           </div>
-        ),
-      )}
-      {/* 无当前项目（管理页）但存在固定标签时的视觉锚 */}
-      {visible.some(e => !e.isCurrent) && !currentProject && (
-        <div
-          className="flex items-center gap-1 self-center pl-1 text-muted-foreground/60"
-          title={t("titlebar.pinnedHint", "已固定的项目")}
-        >
-          <Pin className="h-3 w-3" />
-        </div>
-      )}
+        )}
+      </div>
+      {edges.lightLeft && <EdgeLight side="left" light={edges.lightLeft} />}
+      {edges.lightRight && <EdgeLight side="right" light={edges.lightRight} />}
     </div>
   );
 }

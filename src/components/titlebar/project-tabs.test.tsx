@@ -3,8 +3,10 @@
  * 覆盖：空态不渲染 / 当前项目标签（名+关闭钮）/ 固定标签渲染与灯色 /
  * 点击切换回调（最近会话+agentId）/ 解除固定不冒泡 / 已删项目过滤。
  */
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Project } from "@/types";
 import type { ProjectTabsState, TabLight } from "./use-project-tabs";
 
@@ -195,5 +197,170 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
       />,
     );
     expect(screen.queryAllByText("jishu-hub").length).toBe(1); // 仅当前 tab
+  });
+});
+
+/**
+ * v0.10.1 需求1 B2-5（走查 UI-P2-7：标签多时只剩「jish…」「默…」）。
+ * 标签有了最小可读宽度，放不下时标签条横向滚：滚轮在标签条上横着滚、当前标签换了自己滚进视野、
+ * 两头渐隐提示后面还有、被挤出视野的标签亮着灯时那一头点一个点。jsdom 没有布局，位置一律由用例摆。
+ */
+describe("v0.10.1 需求1 B2-5：标签栏最小可读宽度与横向滚动", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const tabOf = (name: string) => screen.getByText(name).closest("[data-project-tab]") as HTMLElement;
+  const strip = () => document.querySelector("[data-tab-strip]") as HTMLElement;
+
+  /** 给标签条和各个标签摆位置：标签按名字取左沿（像素），宽都是 120；标签条的可视宽 / 内容宽写死。
+   *  左沿是现读的——渲染之间改 offsets，标签就「挪了」。 */
+  function place(offsets: Record<string, number>, view: { clientWidth: number; scrollWidth: number }) {
+    vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+      return offsets[this.querySelector("span.truncate")?.textContent ?? ""] ?? 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
+    Object.defineProperty(strip(), "clientWidth", { configurable: true, get: () => view.clientWidth });
+    Object.defineProperty(strip(), "scrollWidth", { configurable: true, get: () => view.scrollWidth });
+  }
+  const scrollStrip = () => act(() => { strip().dispatchEvent(new Event("scroll")); });
+  /** 那一头的点的类名；没有点就让用例红在「应当有一个点」上。 */
+  const edgeLightClass = (side: "left" | "right") => {
+    const el = document.querySelector(`[data-tab-edge-light="${side}"]`);
+    expect(el, `${side} 那一头应当有一个点`).not.toBeNull();
+    return (el as HTMLElement).className;
+  };
+
+  it("当前标签和固定标签都有最小可读宽度（7.5rem）；悬浮提示写全称和路径", () => {
+    render(
+      <ProjectTabs projectMetas={{ "enc-b": { custom_name: "默认空间" } }} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]}
+        tabs={makeTabs({ pins: ["enc-b"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    for (const name of ["jishu-hub", "默认空间"]) {
+      expect(tabOf(name).className.split(/\s+/), name).toContain("min-w-30");
+    }
+    expect(tabOf("jishu-hub").getAttribute("title")).toBe(`jishu-hub\nD:/jishu-hub`);
+    // 自定义名字优先于目录名
+    expect(tabOf("默认空间").getAttribute("title")).toBe("默认空间\nD:/other-work");
+  });
+
+  it("在标签条上竖着滚滚轮 = 横向滚；放得下的时候滚了也不动", () => {
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]}
+        tabs={makeTabs({ pins: ["enc-b"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    place({}, { clientWidth: 400, scrollWidth: 400 });
+    fireEvent.wheel(strip(), { deltaY: 120 });
+    expect(strip().scrollLeft).toBe(0);
+    place({}, { clientWidth: 400, scrollWidth: 1000 });
+    fireEvent.wheel(strip(), { deltaY: 120 });
+    expect(strip().scrollLeft).toBe(120);
+    fireEvent.wheel(strip(), { deltaX: -50, deltaY: 0 });
+    expect(strip().scrollLeft).toBe(70);
+  });
+
+  it("当前标签换到视野外面的那一个时，标签条自己滚到看得见它", () => {
+    const tabs = makeTabs({ pins: ["enc-b", "enc-c"] });
+    const view = render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B, proj("third", "enc-c")]}
+        tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    place({ "jishu-hub": 0, "other-work": 300, third: 900 }, { clientWidth: 400, scrollWidth: 1100 });
+    // 排在最后面的 third 成了当前项目：右沿 1020 超出视野（0 ~ 400）→ 滚到 620 让它整个露出来
+    view.rerender(
+      <ProjectTabs projectMetas={null} currentProject={proj("third", "enc-c")} projects={[PROJECT_A, PROJECT_B, proj("third", "enc-c")]}
+        tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(strip().scrollLeft).toBe(620);
+    // 再换回最前面的那一个：它的左沿在视野左边外面 → 滚回去
+    view.rerender(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B, proj("third", "enc-c")]}
+        tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(strip().scrollLeft).toBe(0);
+  });
+
+  it("标签变多时把当前标签再滚进视野（上一个项目晚一步固定下来，会把它顶出视野）；标签变少时不滚", () => {
+    const C = proj("third", "enc-c");
+    // third 是当前项目、没固定，排在固定标签后面
+    const view = render(
+      <ProjectTabs projectMetas={null} currentProject={C} projects={[PROJECT_A, PROJECT_B, C]}
+        tabs={makeTabs({ pins: ["enc-b"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    const offsets = { "other-work": 120, third: 280 };
+    place(offsets, { clientWidth: 400, scrollWidth: 600 });
+    expect(strip().scrollLeft).toBe(0);
+    // 离开的那个项目晚一步固定下来，插在 third 前面：third 被顶到 900
+    offsets["other-work"] = 300;
+    offsets.third = 900;
+    view.rerender(
+      <ProjectTabs projectMetas={null} currentProject={C} projects={[PROJECT_A, PROJECT_B, C]}
+        tabs={makeTabs({ pins: ["enc-a", "enc-b"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(strip().scrollLeft).toBe(620);
+    // 标签变少：不动（人可能正滚到左边关标签）
+    strip().scrollLeft = 0;
+    view.rerender(
+      <ProjectTabs projectMetas={null} currentProject={C} projects={[PROJECT_A, PROJECT_B, C]}
+        tabs={makeTabs({ pins: ["enc-b"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(strip().scrollLeft).toBe(0);
+  });
+
+  it("两头渐隐：往左藏着标签时左边渐隐，往右藏着时右边渐隐，两头都藏着时两头都渐隐；没藏着时没有", () => {
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]}
+        tabs={makeTabs({ pins: ["enc-b"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    place({}, { clientWidth: 400, scrollWidth: 1000 });
+    scrollStrip();
+    expect(strip().getAttribute("data-tab-overflow")).toBe("right");
+    strip().scrollLeft = 300;
+    scrollStrip();
+    expect(strip().getAttribute("data-tab-overflow")).toBe("both");
+    strip().scrollLeft = 600;
+    scrollStrip();
+    expect(strip().getAttribute("data-tab-overflow")).toBe("left");
+    place({}, { clientWidth: 400, scrollWidth: 400 });
+    // jsdom 不会把滚动位置压回范围里（真浏览器里内容缩到放得下时自然回到 0），这里自己摆回去
+    strip().scrollLeft = 0;
+    scrollStrip();
+    expect(strip().getAttribute("data-tab-overflow")).toBeNull();
+    // 样式表里三种取值各有自己的遮罩（jsdom 量不出渐隐，这里只认规则在）
+    const css = fs.readFileSync(path.resolve(__dirname, "../../index.css"), "utf8");
+    for (const kind of ["left", "right", "both"]) {
+      const rule = css.split("\n").findIndex((line) => line === `[data-tab-overflow="${kind}"] {`);
+      expect(rule, kind).toBeGreaterThan(-1);
+      expect(css.split("\n").slice(rule, rule + 4).join("\n")).toMatch(/mask-image: linear-gradient\(/);
+    }
+  });
+
+  it("被挤出视野的标签亮着灯：那一头点一个点，几个都亮时点最要紧的（失败 > 进行中 > 完成）；看得见的不点", () => {
+    const C = proj("third", "enc-c");
+    const D = proj("fourth", "enc-d");
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B, C, D]}
+        tabs={makeTabs({ pins: ["enc-b", "enc-c", "enc-d"], lights: { "enc-b": "failed", "enc-c": "running", "enc-d": "done" } })}
+        onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    // 标签各占 120：jishu-hub 0~120、other-work（失败）300~420、third（进行中）600~720、fourth（完成）900~1020
+    place({ "jishu-hub": 0, "other-work": 300, third: 600, fourth: 900 }, { clientWidth: 400, scrollWidth: 1100 });
+    scrollStrip();
+    // 视野 0~400：左外头没有标签；右外头有 third（进行中）和 fourth（完成）→ 点「进行中」
+    expect(document.querySelector('[data-tab-edge-light="left"]')).toBeNull();
+    expect(edgeLightClass("right")).toContain("bg-blue-500");
+
+    strip().scrollLeft = 430;
+    scrollStrip();
+    // 视野 430~830：左外头有 other-work（失败）；third 露着（它的灯不点）；右外头 fourth（完成）
+    expect(edgeLightClass("left")).toContain("bg-red-500");
+    expect(edgeLightClass("right")).toContain("bg-emerald-500");
+
+    strip().scrollLeft = 750;
+    scrollStrip();
+    // 视野 750~1150：左外头 other-work（失败）、third（进行中）→ 点「失败」；fourth 露着 → 右边不点
+    expect(edgeLightClass("left")).toContain("bg-red-500");
+    expect(document.querySelector('[data-tab-edge-light="right"]')).toBeNull();
   });
 });
