@@ -273,6 +273,8 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
     expect(tabButton(/^扩展包/).textContent).toBe("扩展包–");
     await click(tabButton(/^扩展包/));
     expect(screen.getByText(LOADING)).toBeTruthy();
+    // 「正在读取」在的时候不下「暂无插件」的结论（变异对照查出来漏了这一句）
+    expect(screen.queryByText("暂无插件")).toBeNull();
     await held.release();
     await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包0"));
     expect(screen.queryByText(LOADING)).toBeNull();
@@ -320,13 +322,17 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
     // 修前：清单没到的时候卡片区落「暂无插件」
     await waitFor(() => expect(screen.getByText("正在读取插件清单…")).toBeTruthy());
     expect(screen.queryByText("暂无插件")).toBeNull();
-    // 别的页签也一样：清单没到，计数是「–」不是 0（扩展包页签也还没读到，同样「–」）；只写这一行，不叠两行「正在读取」
+    // 别的页签也一样：清单没到，计数是「–」不是 0（扩展包页签也还没读到，同样「–」）
     for (const re of [/^核心引擎/, /^技能/, /^MCP/, /^扩展包/, /^自定义与外观/]) expect(tabButton(re).textContent).toMatch(/–$/);
+    // 停到「扩展包」页签时（这一页自己那一行「正在读取」的出场条件是成立的）只写「正在读取插件清单…」这一行：
+    // 不叠「正在读取已安装的扩展…」，也不下「暂无插件」的结论（变异对照查出来：只停在核心引擎页签量不到这一条）
+    await click(tabButton(/^扩展包/));
+    expect(screen.getByText("正在读取插件清单…")).toBeTruthy();
     expect(document.querySelectorAll("[data-ext-list-loading]")).toHaveLength(0);
+    expect(screen.queryByText("暂无插件")).toBeNull();
     await act(async () => {
       release();
     });
-    await waitFor(() => expect(cardIds()).toEqual(["p-core"]));
-    expect(screen.queryByText("正在读取插件清单…")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("正在读取插件清单…")).toBeNull());
   });
 });
