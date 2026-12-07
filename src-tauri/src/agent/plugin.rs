@@ -38,9 +38,9 @@ pub use composed::{
     validate_composed_guards, PendingAssetInfo, PendingHybridPlugin,
 };
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +110,44 @@ pub struct PluginDescriptor {
     /// v0.9.7 需求3（2026-11-14 标签裁决）：[info].form 形态显式声明
     ///（session/sidebar/floating/none）。None = 未声明，前端按挂载位推导。
     pub form: Option<String>,
+    /// 随包件的名字与说明的其它语言（v0.10.1 需求1 B4-1）：语言代码 → 文字。
+    /// 界面语言对得上就用这里的，对不上用上面的字。第三方件和自己建的件是 None。
+    /// 出清单时按 id 从 [`first_party_i18n`] 挂上，构造描述符的地方不用管。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub i18n: Option<BTreeMap<String, LocalizedPluginText>>,
+}
+
+/// 一件随包件在某种语言下的名字与说明（v0.10.1 需求1 B4-1）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalizedPluginText {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// 随包件的名字与说明的其它语言（按插件 id）。数据在
+/// `resources/plugins/first-party-i18n.json`：内置智能体的说明、随包单文件扩展、
+/// 核心工具件的中文写在各自的对照表或清单里，英文集中记在那一份文件里。
+/// 不给 plugin.toml 加字段——旧版本应用遇到不认识的字段会拒收整张清单。
+pub fn first_party_i18n(id: &str) -> Option<BTreeMap<String, LocalizedPluginText>> {
+    first_party_i18n_table().get(id).cloned()
+}
+
+/// 整张随包件多语言表（单测拿它逐条核对）。
+pub(crate) fn first_party_i18n_table(
+) -> &'static BTreeMap<String, BTreeMap<String, LocalizedPluginText>> {
+    static TABLE: OnceLock<BTreeMap<String, BTreeMap<String, LocalizedPluginText>>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../resources/plugins/first-party-i18n.json"))
+            .expect("first-party-i18n.json must parse")
+    })
+}
+
+/// 给描述符挂上随包件的其它语言（清单出口处调用；没有登记的件原样返回）。
+pub(crate) fn attach_first_party_i18n(descriptor: &mut PluginDescriptor) {
+    descriptor.i18n = first_party_i18n(&descriptor.id);
 }
 
 /// [panel] 声明的 UI 投影（v0.9.0 需求8）。
@@ -597,6 +635,7 @@ pub fn session_plugin_descriptors(disabled: &HashSet<String>) -> Vec<PluginDescr
             has_pipeline: false,
             category: None,
             form: None,
+            i18n: None,
         })
         .collect()
 }
@@ -627,6 +666,7 @@ pub fn bundled_extension_descriptors(disabled: &HashSet<String>) -> Vec<PluginDe
             has_pipeline: false,
             category: Some("core".to_string()),
             form: None,
+            i18n: None,
         })
         .collect()
 }
@@ -1130,6 +1170,7 @@ pub fn assemble(
             has_pipeline: false,
             category: None,
             form: None,
+            i18n: None,
         });
     }
 
@@ -1181,6 +1222,7 @@ pub fn assemble(
             has_pipeline: false,
             category: file.info.category.clone(),
             form: file.info.form.clone(),
+            i18n: None,
         });
     }
 
@@ -1263,6 +1305,7 @@ pub fn tool_descriptor(plugin: &super::tool_plugin::ToolPlugin) -> PluginDescrip
         has_pipeline: false,
         category: plugin.file.info.category.clone(),
         form: plugin.file.info.form.clone(),
+        i18n: first_party_i18n(&plugin.file.info.id),
     }
 }
 
@@ -1766,6 +1809,55 @@ mod tests {
         // 落盘可读回
         assert_eq!(load_plugin_config().disabled.len(), 0);
         std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// v0.10.1 需求1 B4-1：随包件的英文名字与说明——表里每一条都对着一件真实存在的
+    /// 随包件（内置智能体 / 随包单文件扩展 / 系统插件），英文不空、不含汉字；
+    /// 内置智能体和随包扩展在这两类的真实描述符上核对「出清单时挂上了英文」。
+    #[test]
+    fn first_party_i18n_table_covers_real_plugins_with_english() {
+        let has_cjk = |s: &str| s.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
+
+        let mut known: HashSet<String> = SYSTEM_PLUGIN_IDS.iter().map(|s| s.to_string()).collect();
+        known.extend(crate::extension_deploy::BUNDLED_EXTENSIONS.iter().map(|e| e.id.to_string()));
+        for (factory, _) in builtin_plugin_specs() {
+            known.insert(factory().info().id);
+        }
+
+        let table = first_party_i18n_table();
+        assert!(table.len() >= 14, "随包件多语言表只有 {} 条", table.len());
+        for (id, langs) in table {
+            assert!(known.contains(id), "first-party-i18n.json 里的「{id}」不是随包件（件被删了，或 id 写错了）");
+            let en = langs.get("en").unwrap_or_else(|| panic!("「{id}」没有英文"));
+            let name = en.display_name.as_deref().unwrap_or("");
+            let description = en.description.as_deref().unwrap_or("");
+            assert!(!description.is_empty() && !has_cjk(description), "「{id}」的英文说明是「{description}」");
+            assert!(!has_cjk(name), "「{id}」的英文名字是「{name}」");
+        }
+
+        // 出清单那一步（AgentRegistry::list_plugins）给随包件挂上英文：拿真实清单逐件核对。
+        // 核心工具件不在这份清单里（它们走 tool_descriptor，要在磁盘上有清单文件），由界面用例 UL-10 核对。
+        let listed = super::super::AgentRegistry::new().list_plugins();
+        let mut expected: Vec<String> =
+            builtin_plugin_specs().iter().map(|(factory, _)| factory().info().id).collect();
+        expected.extend(
+            crate::extension_deploy::own_bundled_extension_ids().map(str::to_string),
+        );
+        for id in expected {
+            let d = listed.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("清单里没有「{id}」"));
+            let en = d.i18n.as_ref().and_then(|m| m.get("en")).unwrap_or_else(|| panic!("「{id}」出清单时没挂上英文"));
+            assert!(!en.description.as_deref().unwrap_or("").is_empty(), "「{id}」的英文说明是空的");
+        }
+    }
+
+    /// 没有多语言文字的件，清单里不出现 `i18n` 这个键（老前端、命令行照旧读得懂）。
+    #[test]
+    fn plugin_descriptor_omits_i18n_when_absent() {
+        let listed = super::super::AgentRegistry::new().list_plugins();
+        let with = listed.iter().find(|d| d.i18n.is_some()).expect("清单里一件带英文的都没有");
+        assert!(serde_json::to_value(with).unwrap().get("i18n").is_some_and(|v| v.get("en").is_some()));
+        let bare = listed.iter().find(|d| d.i18n.is_none()).expect("清单里一件不带英文的都没有");
+        assert!(serde_json::to_value(bare).unwrap().get("i18n").is_none());
     }
 
     /// 需求15-F5：守卫提示人话化——显示名解析（内置清单兜底名 → 市场目录

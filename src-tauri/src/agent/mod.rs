@@ -393,6 +393,7 @@ impl AgentRegistry {
                         descriptor.version = health.version.clone();
                     }
                 }
+                plugin::attach_first_party_i18n(&mut descriptor);
                 descriptor
             })
             .collect()

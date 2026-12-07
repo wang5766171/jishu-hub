@@ -868,6 +868,7 @@ pub fn composed_session_plugin_specs(disabled: &HashSet<String>) -> Vec<PluginDe
                 // v0.9.7 需求3：组合家族 [plugin].form 形态声明（与 A 家族
                 // [info].form 同语义；未声明前端按挂载位推导）。
                 form: get_str("form"),
+                i18n: None,
             }
         })
         .collect()

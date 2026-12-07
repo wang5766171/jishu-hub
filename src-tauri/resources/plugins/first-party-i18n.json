@@ -1,0 +1,82 @@
+{
+  "jishu-self": {
+    "en": {
+      "description": "Built-in agent running on the app's own engine; can act as the lead agent or as an executor in the Command Center"
+    }
+  },
+  "claude-code": {
+    "en": {
+      "description": "Claude Code adapter (drives the official CLI through the ACP channel)"
+    }
+  },
+  "codex": {
+    "en": {
+      "description": "Codex adapter (drives the official CLI through the app-server protocol)"
+    }
+  },
+  "opencode": {
+    "en": {
+      "description": "OpenCode adapter (third-party open-source coding agent)"
+    }
+  },
+  "hub-ext.tool-approval": {
+    "en": {
+      "display_name": "Tool approval",
+      "description": "Asks you to confirm each tool call before the agent runs it (safety; turn off to stop the per-call prompts)"
+    }
+  },
+  "hub-ext.batch-guard": {
+    "en": {
+      "display_name": "Batch guard",
+      "description": "Steps in when a turn runs very many tool calls, to limit the damage (safety)"
+    }
+  },
+  "hub-ext.session-context": {
+    "en": {
+      "display_name": "Session context",
+      "description": "Tells the agent the current session ID and the artifact reference format on every turn"
+    }
+  },
+  "hub-ext.plugin-invoke": {
+    "en": {
+      "display_name": "Plugin tool calls",
+      "description": "Lets the agent call the tools provided by plugins (when off, plugin tools cannot be called)"
+    }
+  },
+  "hub-ext.lead-action": {
+    "en": {
+      "display_name": "Lead agent handoff",
+      "description": "The lead agent's tool for handing actions to the engine in the Command Center (when off, the lead agent writes the actions in its reply instead)"
+    }
+  },
+  "jishu-cli-guide": {
+    "en": {
+      "display_name": "jishu CLI guide",
+      "description": "Guide to the jishu-cli command line: registering and managing plugins, MCP servers and skills, and checking hub status"
+    }
+  },
+  "mcp-create-tool": {
+    "en": {
+      "display_name": "MCP creation tool",
+      "description": "Guide to registering an MCP server (stdio / HTTP / SSE) in jishu hub so every agent can use it"
+    }
+  },
+  "skill-create-tool": {
+    "en": {
+      "display_name": "Skill creation tool",
+      "description": "Guide to registering a SKILL.md capability in jishu hub and distributing it to every agent's skill directory"
+    }
+  },
+  "mcp-resolver": {
+    "en": {
+      "display_name": "MCP resolver",
+      "description": "Management panel for the aggregated MCP service: servers, plugins and their status"
+    }
+  },
+  "skill-resolver": {
+    "en": {
+      "display_name": "Skill resolver",
+      "description": "Management panel for the skill distribution service: what is registered and where it is deployed"
+    }
+  }
+}

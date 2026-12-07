@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import { cn } from "@/lib/utils";
 import { AlertCircle, Download, ExternalLink, Loader2, Pencil, Plus, RefreshCw, ShieldAlert, Trash2 , Bug as BugIcon, Package } from "lucide-react";
 import type { AgentStatus } from "@/agents/types";
@@ -90,6 +91,9 @@ interface PluginDescriptor {
   /** v0.9.7 需求3（2026-11-14 标签裁决）：[info].form 形态显式声明
    *（session/sidebar/floating/none）；未声明按挂载位推导兜底。 */
   form?: string | null;
+  /** v0.10.1 需求1 B4-1：随包件名字与说明的其它语言（语言代码 → 文字）。
+   * 界面语言对得上就用这里的；第三方件和自己建的件没有这个字段。 */
+  i18n?: Record<string, { display_name?: string; description?: string }> | null;
 }
 
 interface PluginListResult {
@@ -316,6 +320,29 @@ function sessionTextKeysOf(p: PluginDescriptor): { name: string; description: st
     description: d?.descriptionKey || `${derived}.description`,
     fallbackDescription: d?.descriptionFallback || p.description || p.display_name,
   };
+}
+
+/**
+ * 随包件在当前界面语言下的名字与说明（v0.10.1 需求1 B4-1）。后端清单里带 `i18n` 的件按语言取：
+ * 先找完全一样的语言代码（en-US），再找同一种语言的（en）；都没有就用清单原来的字。
+ * 会话插件的文字走前端翻译表（上面的 sessionTextKeysOf），不在这里。
+ */
+export function localizedPluginText(p: PluginDescriptor): { displayName?: string; description?: string } {
+  const language = (i18n.language ?? "").toLowerCase();
+  const hit = p.i18n?.[language] ?? p.i18n?.[language.split("-")[0]];
+  return { displayName: hit?.display_name || undefined, description: hit?.description || undefined };
+}
+
+/**
+ * 一件插件在界面上的名字（卡片、弹窗标题、依赖提示里都用它，叫法一致）：会话插件走翻译表；
+ * 其余先取随包件当前语言的文字，没有就用清单原来的字。
+ */
+export function pluginDisplayName(p: PluginDescriptor, t: (key: string) => string): string {
+  if (p.kind === "session") {
+    const key = sessionTextKeysOf(p).name;
+    return t(key) === key ? p.display_name : t(key);
+  }
+  return localizedPluginText(p).displayName ?? p.display_name;
 }
 
 /** 形态九类 + 主题/无 UI 两兜底（v0.9.7 需求3 十六轮用户裁决：**形态 =
@@ -562,8 +589,11 @@ export function PluginsPage({
   }, [extInstalled, extGui]);
   /** 依赖某个扩展的界面插件，在提示里怎么称呼：有登记名用登记名，没有就用它的 id。 */
   const adapterNameOf = useCallback(
-    (id: string) => result?.plugins.find((p) => p.id === id)?.display_name ?? id,
-    [result],
+    (id: string) => {
+      const found = result?.plugins.find((p) => p.id === id);
+      return found ? pluginDisplayName(found, t) : id;
+    },
+    [result, t],
   );
   /** 适配件名点击 → 跳到该插件所在分类 tab 并聚光（复用 spotlight 事件）。 */
   const jumpToPlugin = useCallback((id: string) => {
@@ -685,7 +715,7 @@ export function PluginsPage({
       void withBusy(plugin.id, async () => {
         if (!enabled && RISKY_PLUGIN_IDS.has(plugin.id)) {
           const ok = await confirmDialog({
-            title: t("plugins.disableRiskTitle", { name: plugin.display_name }),
+            title: t("plugins.disableRiskTitle", { name: pluginDisplayName(plugin, t) }),
             description: t(
               `plugins.disableRisk_${plugin.id.replace(/[.-]/g, "_")}`,
               t("plugins.disableRiskGeneric"),
@@ -723,7 +753,7 @@ export function PluginsPage({
               })
             : "";
         const ok = await confirmDialog({
-          title: t("plugins.removeTitle", { name: plugin.display_name }),
+          title: t("plugins.removeTitle", { name: pluginDisplayName(plugin, t) }),
           description: t("plugins.removeDesc") + depsNote,
           confirmText: t("plugins.removeConfirm"),
           variant: "destructive",
@@ -792,7 +822,7 @@ export function PluginsPage({
               title: t("env.elevationTitle"),
               description: t("env.elevationDesc", {
                 defaultValue: "安装「{{name}}」需要管理员权限，授权窗口（UAC）中点击「是」完成。",
-                name: plugin.display_name,
+                name: pluginDisplayName(plugin, t),
               }),
               confirmText: t("env.elevationConfirm"),
               cancelText: t("common.cancel", "取消"),
@@ -945,7 +975,17 @@ export function PluginsPage({
           m.kind === "block-renderer" && "languages" in m ? (m.languages as string[]) : [],
         )
       : [];
-    return [p.id, p.display_name, p.description ?? "", p.source_path ?? "", ...langs]
+    // 两种语言都搜得到：清单原来的字 + 随包件当前语言的字
+    const localized = p.kind === "session" ? {} : localizedPluginText(p);
+    return [
+      p.id,
+      p.display_name,
+      p.description ?? "",
+      localized.displayName ?? "",
+      localized.description ?? "",
+      p.source_path ?? "",
+      ...langs,
+    ]
       .join(" ")
       .toLowerCase()
       .includes(q);
@@ -992,7 +1032,8 @@ export function PluginsPage({
     // 停用标记（收口批 评审 R-D P1-4）。
     const canRemove = !plugin.system && !HUB_SHIPPED_EXTRA.has(plugin.id);
     const textKeys = sessionTextKeysOf(plugin);
-    const cardName = plugin.kind === "session" ? tr(textKeys.name, plugin.display_name) : plugin.display_name;
+    const localized = plugin.kind === "session" ? {} : localizedPluginText(plugin);
+    const cardName = pluginDisplayName(plugin, t);
         return (
           <div
             key={plugin.id}
@@ -1150,9 +1191,11 @@ export function PluginsPage({
               const description =
                 plugin.kind === "session"
                   ? tr(textKeys.description, textKeys.fallbackDescription)
-                  : plugin.description
-                    ? generalizeEngineCodename(plugin.description)
-                    : tr(
+                  : localized.description
+                    ? localized.description
+                    : plugin.description
+                      ? generalizeEngineCodename(plugin.description)
+                      : tr(
                         plugin.kind === "builtin"
                           ? "plugins.descFallbackBuiltin"
                           : plugin.kind === "manifest"
@@ -1378,7 +1421,7 @@ export function PluginsPage({
                       // 已删插件信息）。
                       void (async () => {
                         const ok = await confirmDialog({
-                          title: t("plugins.removeTitle", { name: plugin.display_name }),
+                          title: t("plugins.removeTitle", { name: pluginDisplayName(plugin, t) }),
                           description: t("plugins.removeDesc"),
                           confirmText: t("plugins.removeConfirm"),
                           variant: "destructive",
