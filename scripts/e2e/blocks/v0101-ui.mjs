@@ -14,9 +14,9 @@
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
-import { escapeRegExp } from "../lib-pw.mjs";
+import { escapeRegExp, expect } from "../lib-pw.mjs";
 import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
-import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew } from "./command-center.mjs";
+import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, startPage } from "./command-center.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -1921,6 +1921,143 @@ export const v0101UiCases = [
         指挥台: { 左区右缘: command.left.right, 侧栏右缘: command.sidebar.right },
         管理页: { 左区右缘: manage.left.right, 左栏右缘: manage.manageNav.right, 左区底色: manage.left.bg, 左栏底色: manage.manageNav.bg },
         拖拽区: expanded.regions,
+      };
+    },
+  },
+  {
+    id: "UL-23",
+    name: "新对话页的空态是一套：最上面是品牌区（标记 + 一句话），下面照旧是场景推荐条和输入区；指挥台的发起页也是这一块",
+    feature: "会话页 · 新对话空态（B2-7，空态合并）",
+    steps: "回会话工作区 → 侧栏「新对话」→ 读根字号 → 量标记（2.5rem 见方——根字号 15px 时 37.5px、图片加载成功、和标题同一条中线、底边到标题顶 1rem）、标题里带着当前项目名、标记和标题栏左上角是同一张图、标题下面是推荐条（有推荐项时）和输入框 → 截图 → 视口压到 800 宽再量一遍 → 切英文、再进一次新对话读标题 → 进指挥台点左栏「新建任务」，量发起页上的同一个标记 → 收尾恢复视口、切回中文、回会话工作区",
+    expect: "标记 2.5rem 见方（跟着全局字号走）、图片加载成功、水平居中于标题、与标题间距 1rem；标题里是当前项目名；标题下面是推荐条（当前项目有推荐项时）和输入框；800 宽下不变、输入框底边在视口里；英文下标题是英文、带着项目名；指挥台发起页有同一个标记、尺寸相同",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
+      await restoreChinese(ctx);
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+      return "恢复视口、切回中文、回会话工作区";
+    },
+    // 判别线：没有标记 / 标记不是 40 / 标记和标题不同轴或间距不是 16 / 标题不在推荐条和输入框上方 / 800 宽下输入框被挤出视口 /
+    // 英文标题不是英文 / 发起页没有标记 —— 会红。推荐条当前项目没有推荐项时如实记一句，不算失败。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const bad = [];
+      const round = (n) => Math.round(n * 10) / 10;
+      const near = (value, want, label) => {
+        if (Math.abs(value - want) > 0.6) bad.push(`${label}：${round(value)}（应约 ${round(want)}）`);
+      };
+      /** 等标记的图片加载完（最多 5 秒）；加载不出来时下面的断言会红，这里只是别量早了。 */
+      const waitMarkLoaded = () =>
+        page
+          .waitForFunction(() => {
+            const m = document.querySelector("[data-start-composer-mark]");
+            return Boolean(m && m.complete && m.naturalWidth > 0);
+          }, null, { timeout: 5000 })
+          .catch(() => {});
+      /** 量空态这一块：标记、标题、推荐条、输入框。发起页在指挥台里，常规新对话页在会话区——两处都从品牌区往上找它的容器。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const brand = document.querySelector("[data-start-composer-brand]");
+          const root = document.querySelector("[data-command-center-start]") ?? brand?.parentElement ?? null;
+          if (!root) return null;
+          const rect = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, cx: (r.left + r.right) / 2 };
+          };
+          const mark = root.querySelector("[data-start-composer-mark]");
+          const heading = root.querySelector("[data-start-composer-heading]");
+          const input = root.querySelector("textarea");
+          const strip = root.querySelector("[data-scene-suggest]");
+          const path = (img) => (img ? new URL(img.currentSrc || img.src).pathname : "");
+          return {
+            mark: rect(mark),
+            markLoaded: mark ? mark.complete && mark.naturalWidth > 0 : false,
+            markPath: path(mark),
+            titlebarLogoPath: path(document.querySelector("[data-titlebar] img")),
+            heading: rect(heading),
+            headingText: (heading?.textContent || "").trim(),
+            strip: strip ? { top: strip.getBoundingClientRect().top, items: strip.querySelectorAll("button").length } : null,
+            input: rect(input),
+            viewportH: window.innerHeight,
+            // 根字号：标记的边长和间距是按 rem 定的（2.5rem / 1rem，跟着全局字号走），这台机器的根字号是 15px——换算过来是 37.5 / 15
+            rootFont: parseFloat(getComputedStyle(document.documentElement).fontSize),
+          };
+        });
+      const check = (m, label) => {
+        if (!m) {
+          bad.push(`${label}：没找到空态这一块`);
+          return null;
+        }
+        // 标记不在就是没有品牌区——直接判红，不当成「没量到」
+        if (!m.mark || !m.heading || !m.input) {
+          bad.push(`${label}：品牌区不全（标记在=${Boolean(m.mark)}、标题在=${Boolean(m.heading)}、输入框在=${Boolean(m.input)}）`);
+          return m;
+        }
+        near(m.mark.w, m.rootFont * 2.5, `${label}：标记宽`);
+        near(m.mark.h, m.rootFont * 2.5, `${label}：标记高`);
+        if (!m.markLoaded) bad.push(`${label}：标记的图片没有加载成功`);
+        near(m.mark.cx, m.heading.cx, `${label}：标记相对标题的水平中线`);
+        near(m.heading.y - m.mark.bottom, m.rootFont, `${label}：标记底边到标题顶`);
+        if (m.heading.bottom > m.input.y) bad.push(`${label}：标题不在输入框上方`);
+        if (m.strip && m.heading.bottom > m.strip.top) bad.push(`${label}：推荐条不在标题下面`);
+        if (m.input.bottom > m.viewportH) bad.push(`${label}：输入框底边 ${round(m.input.bottom)} 超出视口高 ${m.viewportH}`);
+        return m;
+      };
+
+      await settleWorkspace(ctx);
+      await ctx.app.click("新对话");
+      await expect(page.locator("[data-start-composer-heading]")).toBeVisible({ timeout: 10000 });
+      await waitMarkLoaded();
+      await page.waitForTimeout(400);
+      const wide = check(await measure(), "1440 宽");
+      if (wide?.heading) {
+        const name = /^我们应该在 (.+?) 中构建什么？$/.exec(wide.headingText)?.[1];
+        if (!name) bad.push(`1440 宽：标题是「${wide.headingText}」，不是「我们应该在 X 中构建什么？」`);
+        if (wide.markPath !== wide.titlebarLogoPath) bad.push(`1440 宽：标记用的图（${wide.markPath}）和标题栏左上角的（${wide.titlebarLogoPath}）不是同一张`);
+        if (!wide.strip) ctx.warn("当前项目没有推荐项：推荐条还在不在这一条没量到");
+        else if (wide.strip.items === 0) bad.push("1440 宽：推荐条里一个按钮都没有");
+      }
+      await ctx.shot("UL23-新对话页-1440");
+
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: 800, height: viewport.height });
+      await page.waitForTimeout(600);
+      check(await measure(), "800 宽");
+      await ctx.shot("UL23-新对话页-800");
+      await ctx.app.setViewport(viewport);
+      await page.waitForTimeout(400);
+
+      await switchToEnglish(ctx);
+      await settleWorkspace(ctx);
+      await ctx.app.sidebar().getByRole("button", { name: /^New [Cc]hat$/ }).first().click();
+      await expect(page.locator("[data-start-composer-heading]")).toBeVisible({ timeout: 10000 });
+      await waitMarkLoaded();
+      await page.waitForTimeout(400);
+      const en = check(await measure(), "英文");
+      if (en && !/^What should we build in .+\?$/.test(en.headingText)) bad.push(`英文：标题是「${en.headingText}」`);
+      await ctx.shot("UL23-新对话页-英文");
+      await restoreChinese(ctx);
+
+      // 指挥台的发起页：像真人那样进指挥台 → 点左栏「新建任务」
+      await openCommand(ctx);
+      await newTaskButton(ctx).click();
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
+      await waitMarkLoaded();
+      await page.waitForTimeout(400);
+      const start = check(await measure(), "指挥台发起页");
+      if (start?.mark && wide?.mark) near(start.mark.w, wide.mark.w, "指挥台发起页的标记宽对常规新对话页");
+      await ctx.shot("UL23-指挥台发起页");
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        根字号: wide ? round(wide.rootFont) : null,
+        标记: wide ? { 宽: round(wide.mark.w), 高: round(wide.mark.h), 到标题: round(wide.heading.y - wide.mark.bottom), 图: wide.markPath } : null,
+        标题: wide?.headingText,
+        推荐条: wide ? (wide.strip ? `${wide.strip.items} 个按钮` : "当前项目没有推荐项") : null,
+        英文标题: en?.headingText,
+        指挥台发起页: start ? { 标记宽: round(start.mark.w), 标题: start.headingText } : null,
       };
     },
   },
