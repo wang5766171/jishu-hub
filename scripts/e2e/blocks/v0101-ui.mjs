@@ -10,6 +10,7 @@
  * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏、
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
  * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
+ * UL-22 标题栏窗框融合：一排 40px、没有底线，左区和页面左栏同宽同底同一条右缘线、跟着侧栏一起收起，标签条落在内容的底色上，拖拽区纪律还在。
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
@@ -66,6 +67,41 @@ async function openASession(ctx) {
   const titles = await waitSessionTitles(ctx, 30);
   const title = titles.find((t) => titles.indexOf(t) === titles.lastIndexOf(t));
   return title ? ctx.app.openSession({ title }) : null;
+}
+
+/**
+ * 打开一个「消息区在滚」的会话并校验落点。B2-3 补的「输入区和消息列同宽」只有在滚的会话里才分得出修没修
+ * （不在滚时没有滚动条，修没修都相等——2026-12-08 收起修复重跑，样本碰巧不在滚，宽度那一条就没红）。
+ * 样本按属性挑：逐个打开标题唯一的会话，等消息画出来、隔一会儿连拍两次「在滚且高度不变」才算；
+ * 都不在滚返回 null（调用方退回第一个会话并如实记「没量到」）。
+ */
+async function openScrollingSession(ctx, maxTry = 12) {
+  const { page } = ctx;
+  await settleWorkspace(ctx);
+  const titles = await waitSessionTitles(ctx, 30);
+  const unique = titles.filter((t, i, a) => a.indexOf(t) === a.lastIndexOf(t));
+  /** 消息区的滚动容器在不在滚；连拍两次（隔 700ms）高度一样才算数——刚打开时消息还在往里画。 */
+  const scrollingStably = async () => {
+    const once = () =>
+      page.evaluate(() => {
+        const column = document.querySelector(".message-stream > div.mx-auto");
+        let scroller = column ? column.parentElement : null;
+        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+        return scroller ? { on: scroller.scrollHeight > scroller.clientHeight, h: scroller.scrollHeight } : { on: false, h: 0 };
+      });
+    const a = await once();
+    if (!a.on) return false;
+    await new Promise((r) => setTimeout(r, 700));
+    const b = await once();
+    return b.on && b.h === a.h;
+  };
+  for (const title of unique.slice(0, maxTry)) {
+    const head = await ctx.app.openSession({ title }).catch(() => null);
+    if (!head) continue;
+    await page.locator(".message-stream > div.mx-auto").first().waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    if (await scrollingStably()) return head;
+  }
+  return null;
 }
 
 /** 右键刚打开的会话那一行 →「重命名」，等弹窗出来；没有可用会话时返回 null。 */
@@ -560,12 +596,17 @@ export const v0101UiCases = [
     id: "UL-13",
     name: "输入区：和消息列同宽，窄的时候工具条不折行",
     feature: "输入区（B2-3，紧凑工作台）",
-    steps: "打开一个会话 → 量输入区和消息列的宽、输入区的圆角、工具条上钮的高度和圆角 → 把视口压到 800 宽量一遍 → 经能力中心打开产物中心（右侧栏展开）再量：工具条几行、底下那一行几行、输入区多高 → 关右侧栏、视口恢复",
-    expect: "输入区和消息列的内容区一样宽；输入区圆角 18px；工具条上的钮都是 28px 高、圆角 10px；800 宽时工具条一行；800 宽 + 右侧栏展开时工具条不超过两行、底下那一行一行、输入区高度不超过 170px",
+    steps: "打开一个消息区在滚的会话（当前项目没有这样的会话时打开第一个会话，并如实记「在滚的状态没量到」）→ 量输入区和消息列的宽、滚动条占的宽、输入区外壳右边让的宽、输入区的圆角、工具条上钮的高度和圆角 → 把视口压到 800 宽量一遍 → 经能力中心打开产物中心（右侧栏展开）再量：工具条几行、底下那一行几行、输入区多高 → 关右侧栏、视口恢复",
+    expect: "输入区和消息列的内容区一样宽（在滚的会话里也一样）；消息区的滚动容器常留着滚动条的位置，输入区外壳右边让出的宽 = 滚动条占的宽；输入区圆角 18px；工具条上的钮都是 28px 高、圆角 10px；800 宽时工具条一行；800 宽 + 右侧栏展开时工具条不超过两行、底下那一行一行、输入区高度不超过 170px",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
-      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      // 样本按属性挑（B2-3 补）：同宽那一条只有在滚的会话里才分得出修没修。找不到在滚的就退回第一个会话，并在结果里记明。
+      const scrollHead = await openScrollingSession(ctx);
+      if (!scrollHead) {
+        if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+        ctx.warn("当前项目没有消息区在滚的会话（看了前 12 个标题唯一的会话）：在滚的状态下输入区和消息列同宽这一条没量到");
+      }
       const bad = [];
       /** 量输入区。行数按「中心点」数：同一行的成员中心点相差不到 1 像素，相邻两行至少隔 28 像素。 */
       const measure = () =>
@@ -585,11 +626,21 @@ export const v0101UiCases = [
             return centers.filter((y, i) => i === 0 || y - centers[i - 1] > 10).length;
           };
           const isRing = (b) => /上下文/.test(b.getAttribute("aria-label") || "");
+          // 消息区的滚动容器（往上第一个 overflow 是 auto / scroll 的祖先；消息列在它里面）：它的滚动条占多宽、
+          // 输入区外壳（往上第二层，relative shrink-0 那个）右边让了多少（B2-3 补：两边要一样，输入区和消息列才同宽）
+          let scroller = column ? column.parentElement : null;
+          while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+          const scs = scroller ? getComputedStyle(scroller) : null;
+          const composerShell = panel.parentElement?.parentElement ?? null;
           return {
             面板宽: Math.round(r.width * 10) / 10,
             面板高: Math.round(r.height * 10) / 10,
             消息列内容宽: Math.round(columnInner * 10) / 10,
             圆角: getComputedStyle(panel).borderRadius,
+            滚动条占宽: scroller ? scroller.offsetWidth - scroller.clientWidth : null,
+            滚动容器常留滚动条位: scs ? scs.scrollbarGutter : null,
+            输入区外壳右边让了: composerShell ? Math.round(parseFloat(getComputedStyle(composerShell).marginRight) * 10) / 10 : null,
+            消息区在滚: scroller ? scroller.scrollHeight > scroller.clientHeight : null,
             工具条行数: rowsOf(chips),
             钮: chips.filter((b) => !isRing(b)).map((b) => ({ 名: (b.getAttribute("aria-label") || b.getAttribute("title") || "").slice(0, 14), 高: Math.round(b.getBoundingClientRect().height * 10) / 10, 宽: Math.round(b.getBoundingClientRect().width * 10) / 10, 圆角: getComputedStyle(b).borderRadius, 文字宽: Math.round(b.querySelector("span:not(.sr-only)")?.getBoundingClientRect().width ?? 0) })),
             脚注行数: footer ? rowsOf(footerItems) : 0,
@@ -609,7 +660,11 @@ export const v0101UiCases = [
       };
 
       const wide = await measure();
-      if (Math.abs(wide.面板宽 - wide.消息列内容宽) > 1) bad.push(`输入区宽 ${wide.面板宽}px，消息列内容区宽 ${wide.消息列内容宽}px（应一样）`);
+      // B2-3 补：以前只在「消息区没在滚」的会话里相等——一滚动，经典滚动条占掉的宽度让消息列的「70%」变小（差 4.2px）。
+      // 现在滚动容器常留着滚动条的位置、输入区外壳右边让出同样的宽度，在不在滚都该相等。
+      if (Math.abs(wide.面板宽 - wide.消息列内容宽) > 1) bad.push(`输入区宽 ${wide.面板宽}px，消息列内容区宽 ${wide.消息列内容宽}px（应一样；滚动条占 ${wide.滚动条占宽}px、输入区外壳右边让了 ${wide.输入区外壳右边让了}px、消息区${wide.消息区在滚 ? "在" : "没在"}滚）`);
+      if (wide.滚动容器常留滚动条位 !== "stable") bad.push(`消息区滚动容器没有常留滚动条的位置（scrollbar-gutter: ${wide.滚动容器常留滚动条位}）`);
+      if (wide.滚动条占宽 !== null && Math.abs(wide.滚动条占宽 - wide.输入区外壳右边让了) > 0.6) bad.push(`输入区外壳右边让了 ${wide.输入区外壳右边让了}px，滚动条占 ${wide.滚动条占宽}px（应一样）`);
       if (wide.圆角 !== "18px") bad.push(`输入区圆角 ${wide.圆角}（应 18px）`);
       check(wide, "1440 宽", { maxToolbarRows: 1, maxFooterRows: 1 });
       await ctx.shot("UL-13-输入区-1440");
@@ -639,7 +694,7 @@ export const v0101UiCases = [
       await page.locator(".chat-sidebar").waitFor({ state: "visible", timeout: 60000 });
       await ctx.app.sleep(800);
       if (bad.length) throw new Error(bad.join("；"));
-      return { "1440": wide, "800": { 面板宽: narrow.面板宽, 工具条高: narrow.工具条高 }, "800加右侧栏": squeezed };
+      return { 样本: scrollHead ? "消息区在滚的会话" : "没找到在滚的会话，量的是不在滚的", "1440": wide, "800": { 面板宽: narrow.面板宽, 工具条高: narrow.工具条高 }, "800加右侧栏": squeezed };
     },
   },
   {
@@ -709,6 +764,10 @@ export const v0101UiCases = [
       if (facts.work) {
         await page.locator("[data-turn-work-toggle]").first().click();
         await ctx.app.sleep(500);
+        // 量之前把鼠标挪开：点完「已工作」，展开的第一张工具卡的表头正好落在鼠标底下，量到的是悬停底色（2026-12-08 踩过：
+        // 换了一个会话当样本就红在「表头铺了底色 rgba(38, 49, 72, 0.06)」，挪开鼠标就是透明的）
+        await page.mouse.move(1, 1);
+        await ctx.app.sleep(300);
         const inner = await page.evaluate(() => {
           const dot = document.querySelector("[data-turn-work] [data-tool-status-dot]");
           if (!dot) return null;
@@ -1192,15 +1251,22 @@ export const v0101UiCases = [
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
-      await showBoard(ctx);
       const nav = page.locator('[data-page="command-center"] nav[aria-label="任务列表"], [data-page="command-center"] nav[aria-label="Tasks"]');
-      await page.locator('[data-page="command-center"] [data-task-list-loading]').waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+      // 先等任务清单读到（20 秒）再切页签（2026-12-08 改）：openCommand 只等到外壳和清单这个 <nav> 可见，刚进指挥台那一下清单还是空的，
+      // 紧接着点「看板」整包里三次红在这里（失败现场：左栏一个任务都没有、内容区空白）
+      await page.locator('[data-page="command-center"] [data-task-list-loading]').waitFor({ state: "detached", timeout: 20000 }).catch(() => {});
+      await nav.locator("button[data-task-id]").first().waitFor({ state: "attached", timeout: 20000 }).catch(() => {});
+      await showBoard(ctx);
       const ids = await nav.locator("button[data-task-id]").evaluateAll((els) => els.map((el) => ({ id: el.getAttribute("data-task-id"), len: (el.textContent || "").trim().length })));
       if (!ids.length) ctx.skip("档案里一个任务都没有——这条没量到");
       ids.sort((a, b) => b.len - a.len);
       const picked = ids[0].id;
       await nav.locator(`button[data-task-id="${picked}"]`).click();
-      await page.locator(`main [data-task-view="board"][data-task-id="${picked}"]`).waitFor({ state: "visible", timeout: 10000 });
+      // 点了任务落在「会话」页签（装包后第七轮反馈第 1 条）；等详情读出来再切回看板，两步都给 20 秒（和 selectTask 同一口径）：
+      // 刚起的实例上第一次打开这条任务的会话要十来秒（输入区还在「读取中」），原来写死 10 秒 / 8 秒会红
+      await page.locator(`main [data-task-id="${picked}"]`).waitFor({ state: "visible", timeout: 20000 });
+      await page.locator("[data-task-bar]").getByRole("tab", { name: /^(看板|Board)$/ }).click();
+      await page.locator(`main [data-task-view="board"][data-task-id="${picked}"]`).waitFor({ state: "visible", timeout: 20000 });
       await ctx.app.sleep(1200);
 
       const bad = [];
@@ -1437,12 +1503,25 @@ export const v0101UiCases = [
             emptyText: listBox ? (listBox.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) : "",
           };
         });
+      /** 等清单读到再量（2026-12-08 跑回归时拍早了）：读出来之前列表框是一片空白——既没有行、也没有空态那句话，
+       *  整页刚重载时最长空了 2.5 秒；切完语言重新进来也一样。等到「有行」或「有字」为止。 */
+      const waitMemorySettled = async () => {
+        await page.locator("[data-memory-list]").waitFor({ state: "visible", timeout: 20000 });
+        await page.waitForFunction(
+          () => {
+            const box = document.querySelector('[data-memory-list] [role="listbox"]');
+            return !!box && ((box.textContent || "").trim().length > 0 || document.querySelectorAll("[data-memory-row]").length > 0);
+          },
+          null,
+          { timeout: 20000 },
+        );
+        await ctx.app.sleep(300);
+      };
       const openMemoryPage = async () => {
         await openManage(ctx);
         await manageMenu(page).getByRole("button", { name: /^(记忆与进化|Memory)/ }).click();
         await page.locator("[data-memory-evolve-page]").waitFor({ state: "visible", timeout: 20000 });
-        await page.locator("[data-memory-list]").waitFor({ state: "visible", timeout: 15000 });
-        await ctx.app.sleep(800);
+        await waitMemorySettled();
       };
       const isZh = (m) => Boolean(m.search && /[\u4e00-\u9fff]/.test(m.search.placeholder));
       /** 跟界面语言无关的那几条；`requireFit` = 占位文字必须放得下（中文要求；英文比中文长，只要求悬浮提示完整）。 */
@@ -1505,8 +1584,7 @@ export const v0101UiCases = [
       // 英文：占位比中文长，不要求放得下；悬浮提示必须是完整的英文
       await switchToEnglish(ctx);
       await manageMenu(page).getByRole("button", { name: /^Memory/ }).click();
-      await page.locator("[data-memory-list]").waitFor({ state: "visible", timeout: 20000 });
-      await ctx.app.sleep(800);
+      await waitMemorySettled();
       const english = await measureMemory();
       if (isZh(english)) {
         await restoreChinese(ctx);
@@ -1685,6 +1763,164 @@ export const v0101UiCases = [
         "1440": { 右栏宽: wide.asideW, 动作行高: wide.toolbarH, 筛选片行数: wide.chipRows, 筛选片高: wide.chipH, 小钮高: wide.iconButtonH },
         胶囊高: capsuleH,
         "800": { 右栏宽: narrow.asideW, 动作行高: narrow.toolbarH, 筛选片行数: narrow.chipRows, 筛选片块高: narrow.filtersH, 正文宽: narrow.bodyWidths },
+      };
+    },
+  },
+  {
+    id: "UL-22",
+    name: "标题栏窗框融合：一排 40px、没有底线；左区和页面左栏同宽、同底、同一条右缘线，收起时跟着收；标签条落在内容的底色上；拖拽区纪律还在",
+    feature: "标题栏（B2-2，紧凑工作台；HDS §3.4；评审 S1）",
+    steps: "会话工作区量标题栏：一排的高、有没有底线、底色；左区的右缘和底色，和下面侧栏的右缘 / 紧挨着的那一块比；首个项目标签的左沿、每个标签和「+」是不是贴着这一排的底边；拖拽区属性（哪些地方能拖、按钮是不是都在不让拖的那一层里）。点「收起侧栏」等停稳：左区的宽、底色、里面还剩什么。点「展开侧栏」等停稳：回到展开的样子。进指挥台量左区和侧栏右缘；进管理页量左区和左栏的右缘、底色",
+    expect: "标题栏 40px、没有底线、底色 = 页面底色；展开时左区右缘 = 侧栏右缘、底色 = 侧栏紧挨着的那一块（头部块）；收起后左区宽 = 图标栏宽、底色 = 侧栏的底、里面只剩「外观」一枚小钮；首个标签的左沿 = 左区右缘；每个标签的底边 = 这一排的底边，「+」的底边比一排的底边高 5px；拖拽区：一排、左区、标签区空白能拖，按钮没有一个落在能拖的那一层里；指挥台和管理页的左区同样和左栏对齐",
+    needs: "none",
+    // 判别线：一排还是 41px 或还有底线 / 左区比侧栏宽或窄、底色对不上 / 收起后左区没收或按钮没了 / 标签或「+」浮起来 / 拖拽区属性丢了 —— 会红。
+    // 左区只认 data-titlebar-left（这次新加的结构）；找不到直接判红，不当成「没量到」。
+    restore: async (ctx) => {
+      const stage = await ctx.page.locator(".chat-sidebar").first().getAttribute("data-sidebar-stage").catch(() => null);
+      if (stage && stage !== "expanded") {
+        await ctx.page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click().catch(() => {});
+        await ctx.app.sleep(900);
+      }
+      await settleWorkspace(ctx);
+      return "侧栏展开、回会话工作区";
+    },
+    run: async (ctx) => {
+      const { page } = ctx;
+      const bad = [];
+      const near = (value, want, tolerance, label) => {
+        if (Math.abs(value - want) > tolerance) bad.push(`${label}：${value}（应约 ${want}）`);
+      };
+      /** 此刻标题栏和它周围的样子（数字都取两位小数）。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const num = (v) => +Number(v).toFixed(2);
+          const rect = (el) => {
+            if (!el) return null;
+            const b = el.getBoundingClientRect();
+            return { x: num(b.x), y: num(b.y), w: num(b.width), h: num(b.height), right: num(b.right), bottom: num(b.bottom) };
+          };
+          const cs = (el) => getComputedStyle(el);
+          const bar = document.querySelector("[data-titlebar]");
+          const left = document.querySelector("[data-titlebar-left]");
+          const sidebar = document.querySelector(".chat-sidebar");
+          // 页面底色：拿一个临时元素把「全局底色」那个令牌解析出来（比在页面上找一块空白的底更稳）
+          const probe = document.createElement("div");
+          probe.style.background = "var(--color-background)";
+          document.body.appendChild(probe);
+          const pageBg = cs(probe).backgroundColor;
+          probe.remove();
+          const manageNav = document.querySelector(".w-52.border-r");
+          // 左区里此刻看得见的按钮（藏起来的两组按透明度 / 宽度筛掉）：名字取悬浮提示，没有就取文字
+          const leftButtons = left
+            ? [...left.querySelectorAll("button")]
+                .filter((b) => b.getBoundingClientRect().width > 0)
+                .filter((b) => {
+                  const layer = b.closest("[data-titlebar-left-full], [data-titlebar-left-compact]") ?? b;
+                  return cs(layer).display !== "none" && +cs(layer).opacity > 0.5;
+                })
+                .map((b) => b.getAttribute("title") || b.textContent.trim())
+            : [];
+          // 拖拽区：从按钮往上找，碰到的第一个声明决定它在不在能拖的那一层里
+          const buttonsInDrag = bar
+            ? [...bar.querySelectorAll("button")].filter((b) => {
+                for (let n = b; n && bar.contains(n); n = n.parentElement) {
+                  const region = cs(n).webkitAppRegion;
+                  if (region === "no-drag") return false;
+                  if (region === "drag") return true;
+                }
+                return true;
+              }).length
+            : -1;
+          return {
+            bar: bar ? { ...rect(bar), bg: cs(bar).backgroundColor, borderBottom: cs(bar).borderBottomWidth } : null,
+            left: left ? { ...rect(left), bg: cs(left).backgroundColor, borderRightW: cs(left).borderRightWidth, borderBottom: cs(left).borderBottomWidth } : null,
+            leftButtons,
+            pageBg,
+            sidebar: sidebar
+              ? { ...rect(sidebar), stage: sidebar.getAttribute("data-sidebar-stage"), bg: cs(sidebar).backgroundColor, headerBg: cs(sidebar.querySelector(":scope > [data-sidebar-fold]") ?? sidebar).backgroundColor }
+              : null,
+            manageNav: manageNav ? { ...rect(manageNav), bg: cs(manageNav).backgroundColor } : null,
+            tabs: [...document.querySelectorAll("[data-tab-strip] > [data-project-tab]")].map((el) => rect(el)),
+            newTab: rect(document.querySelector("[data-tab-new]")),
+            regions: bar
+              ? { bar: cs(bar).webkitAppRegion, left: left ? cs(left).webkitAppRegion : null, tabZone: bar.children[1] ? cs(bar.children[1]).webkitAppRegion : null, buttonsInDrag }
+              : null,
+          };
+        });
+      /** 三个工作区共用的一段核对：一排的高和底线、底色、左区对左栏、拖拽区。 */
+      const checkCommon = (m, label, anchor) => {
+        if (!m.bar || !m.left) throw new Error(`${label}：没找到标题栏或它的左区（data-titlebar / data-titlebar-left）——结构变了，这条用例要跟着改`);
+        near(m.bar.h, 40, 0.6, `${label}：标题栏一排的高`);
+        if (parseFloat(m.bar.borderBottom) !== 0) bad.push(`${label}：标题栏还有底线（${m.bar.borderBottom}）`);
+        if (m.bar.bg !== m.pageBg) bad.push(`${label}：标题栏的底色 ${m.bar.bg} 不是页面底色 ${m.pageBg}`);
+        if (parseFloat(m.left.borderBottom) !== 0) bad.push(`${label}：左区和它下面那一块之间还有横线`);
+        if (!anchor) throw new Error(`${label}：没找到页面左栏——左区没有东西可对`);
+        near(m.left.right, anchor.right, 0.6, `${label}：左区右缘对左栏右缘`);
+        if (parseFloat(m.left.borderRightW) === 0) bad.push(`${label}：左区右缘没有线`);
+        if (m.regions.bar !== "drag" || m.regions.left !== "drag") bad.push(`${label}：标题栏或左区的拖拽区属性丢了（${JSON.stringify(m.regions)}）`);
+        if (m.regions.buttonsInDrag !== 0) bad.push(`${label}：${m.regions.buttonsInDrag} 个按钮落在能拖动窗口的那一层里`);
+      };
+
+      await settleWorkspace(ctx);
+      await page.waitForTimeout(600);
+      const expanded = await measure();
+      checkCommon(expanded, "展开", expanded.sidebar);
+      if (expanded.regions.tabZone !== "drag") bad.push(`标签区的空白不能拖动窗口了（${expanded.regions.tabZone}）`);
+      if (expanded.left.bg !== expanded.sidebar.headerBg) bad.push(`展开时左区的底色 ${expanded.left.bg} 不是侧栏紧挨着的那一块 ${expanded.sidebar.headerBg}`);
+      if (expanded.leftButtons.join("、") !== "管理、外观设置") bad.push(`展开时左区里是「${expanded.leftButtons.join("、")}」（应是 管理、外观设置）`);
+      if (expanded.tabs.length === 0) throw new Error("标题栏里没有项目标签——标签这一半没量到");
+      near(expanded.tabs[0].x, expanded.left.right, 0.6, "首个项目标签的左沿对左区右缘");
+      for (const t of expanded.tabs) near(t.bottom, expanded.bar.bottom, 0.6, "标签贴着这一排的底边");
+      if (!expanded.newTab) throw new Error("标题栏里没有「+」——这一半没量到");
+      near(expanded.newTab.bottom, expanded.bar.bottom - 5, 0.8, "「+」贴着这一排的底边");
+      await ctx.shot("UL22-会话工作区-展开");
+
+      await page.locator('button[title="收起侧栏"]').first().click();
+      await page.waitForFunction(() => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === "collapsed", null, { timeout: 8000 });
+      await page.waitForTimeout(600);
+      const collapsed = await measure();
+      checkCommon(collapsed, "收起", collapsed.sidebar);
+      near(collapsed.left.w, collapsed.sidebar.w, 0.6, "收起后左区宽对图标栏宽");
+      if (collapsed.left.bg !== collapsed.sidebar.bg) bad.push(`收起后左区的底色 ${collapsed.left.bg} 不是侧栏的底 ${collapsed.sidebar.bg}`);
+      if (collapsed.leftButtons.join("、") !== "外观设置") bad.push(`收起后左区里是「${collapsed.leftButtons.join("、")}」（应只剩 外观设置）`);
+      if (collapsed.tabs.length && collapsed.sidebar.stage === "collapsed") near(collapsed.tabs[0].x, collapsed.left.right, 0.6, "收起后首个标签的左沿对左区右缘");
+      await ctx.shot("UL22-会话工作区-收起");
+
+      await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click();
+      await page.waitForFunction(() => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === "expanded", null, { timeout: 8000 });
+      await page.waitForTimeout(600);
+      const again = await measure();
+      near(again.left.right, expanded.left.right, 0.6, "展开回来后左区右缘");
+      if (again.left.bg !== expanded.left.bg) bad.push(`展开回来后左区的底色 ${again.left.bg} 和原来 ${expanded.left.bg} 不一样`);
+      if (again.leftButtons.join("、") !== "管理、外观设置") bad.push(`展开回来后左区里是「${again.leftButtons.join("、")}」`);
+
+      // 指挥台：任务侧栏
+      await page.locator('[data-workspace-entry="command-center"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
+      await page.waitForTimeout(1500);
+      const command = await measure();
+      checkCommon(command, "指挥台", command.sidebar);
+      await ctx.shot("UL22-指挥台");
+      await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "hidden", timeout: 15000 }).catch(() => {});
+
+      // 管理页：左边是分组菜单那一栏
+      await openManage(ctx);
+      await page.waitForTimeout(1200);
+      const manage = await measure();
+      checkCommon(manage, "管理页", manage.manageNav);
+      if (manage.left.bg !== manage.manageNav.bg) bad.push(`管理页左区的底色 ${manage.left.bg} 不是左栏的底 ${manage.manageNav.bg}`);
+      if (manage.leftButtons.join("、") !== "管理、外观设置") bad.push(`管理页左区里是「${manage.leftButtons.join("、")}」`);
+      await ctx.shot("UL22-管理页");
+
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        "一排": { 高: expanded.bar.h, 底色: expanded.bar.bg, 页面底色: expanded.pageBg },
+        展开时: { 左区宽: expanded.left.w, 侧栏右缘: expanded.sidebar.right, 左区底色: expanded.left.bg, 侧栏头部块底色: expanded.sidebar.headerBg, 首个标签左沿: expanded.tabs[0].x, 标签数: expanded.tabs.length, "标签底边 / 一排底边": `${expanded.tabs[0].bottom} / ${expanded.bar.bottom}`, "「+」底边": expanded.newTab.bottom },
+        收起后: { 左区宽: collapsed.left.w, 图标栏宽: collapsed.sidebar.w, 左区底色: collapsed.left.bg, 侧栏底色: collapsed.sidebar.bg, 左区里: collapsed.leftButtons },
+        指挥台: { 左区右缘: command.left.right, 侧栏右缘: command.sidebar.right },
+        管理页: { 左区右缘: manage.left.right, 左栏右缘: manage.manageNav.right, 左区底色: manage.left.bg, 左栏底色: manage.manageNav.bg },
+        拖拽区: expanded.regions,
       };
     },
   },
