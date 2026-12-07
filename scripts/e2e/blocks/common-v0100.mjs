@@ -389,17 +389,24 @@ export async function pinnedTabs(ctx) {
   );
 }
 /**
- * 会话页：从能力中心点开产物中心（人点开的那条路）。右侧栏正开着别的时候，点能力中心按钮的第一下是
- * 「收起为胶囊」、第二下才弹清单——所以点到清单出现为止。
+ * 会话页：从能力中心点开某个会话插件的卡片（人点开的那条路）。右侧栏正开着别的时候，点能力中心按钮的
+ * 第一下是「收起为胶囊」、第二下才弹清单——所以点到清单出现为止。
+ * v0.10.1 需求1 A2-1 起清单和任务看板的能力中心是同一份组件：认卡片靠 `data-session-hub-entry`（原先按
+ * `.w-60 button[title=…]` 找的旧清单已经不在了）。
  */
-export async function openArtifactCenterFromHub(ctx) {
+export async function openFromSessionHub(ctx, pluginId) {
   const { page } = ctx;
   for (let i = 0; i < 3 && !(await page.locator("[data-session-hub-list]").count()); i++) {
-    await page.locator("[data-session-hub-button]").click();
+    await page.locator("[data-session-hub-button]").first().click();
     await ctx.app.sleep(700);
   }
-  await page.locator('[data-session-hub-entry="session.artifacts"]').click();
-  await page.locator("[data-right-sidebar]").first().waitFor({ state: "visible", timeout: 8000 });
+  await page.locator(`[data-session-hub-entry="${pluginId}"]`).first().click();
+}
+
+/** 会话页：从能力中心点开产物中心，等右侧栏展开。 */
+export async function openArtifactCenterFromHub(ctx) {
+  await openFromSessionHub(ctx, "session.artifacts");
+  await ctx.page.locator("[data-right-sidebar]").first().waitFor({ state: "visible", timeout: 8000 });
   await ctx.app.sleep(900);
 }
 

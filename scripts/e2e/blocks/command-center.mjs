@@ -28,7 +28,7 @@ import { expect, readSessionUsers } from "../lib-pw.mjs";
 import { Skip, restoreAccessMode } from "../kit.mjs";
 import {
   cliAvailable, CLI_SKIP, createDisposableProject, deleteOwnSession, enterProjectViaCard, findSessionFilesById, hubHome, listSessions, normPath, openManage,
-  registerDisposableProject, removeDisposableProject, restoreChinese, settleWorkspace, switchToEnglish, twoStep as twoStepButton,
+  openFromSessionHub, registerDisposableProject, removeDisposableProject, restoreChinese, settleWorkspace, switchToEnglish, twoStep as twoStepButton,
   waitSessionTitles,
 } from "./common-v0100.mjs";
 
@@ -103,7 +103,9 @@ export async function openCommand(ctx) {
   if (await ccSessionsEntry(ctx).isVisible().catch(() => false)) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
   await settleWorkspace(ctx);
   if (!(await ccPage(ctx).count())) await entryButton(ctx).click();
-  await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+  // 进指挥台要先把整页画出来：开发实例上实测 3~5 秒（点入口后的页面渲染，不是那条读命令），
+  // 原先 10 秒的上限时灵时不灵（FB-1 的收尾、CC-3 的后半段都贴过线）。放到 20 秒。
+  await expect(ccPage(ctx)).toBeVisible({ timeout: 20000 });
   await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
 }
 /** 切到看板页签（中英都认）；已经在看板上就不点。 */
@@ -1600,9 +1602,8 @@ export const commandCenterCases = [
       const alreadyOpen = (await panel.count()) > 0;
       if (!alreadyOpen) {
         await expect(panel).toHaveCount(0, { timeout: 10000 });
-        await page.locator('button[aria-label="能力中心"]').click();
-        // 能力中心按钮在面板处于胶囊态时悬停提示也是「任务」：只认清单（w-60 那块）里的卡片。
-        await page.locator(".w-60 button[title='任务']").click();
+        // 能力中心按钮在面板处于胶囊态时悬停提示也是「任务」：只认清单里的卡片（按卡片的标记找）。
+        await openFromSessionHub(ctx, "session.command-center-step");
       }
       await expect(panel).toBeVisible({ timeout: 8000 });
       await expect(panel).toContainText(/这个会话不是任务的步骤|This conversation is not a task step/);
@@ -1699,8 +1700,7 @@ export const commandCenterCases = [
       // 校验落点：会话头就是这条主会话。
       await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 30000 }).toBe(picked.detail.task.dispatcher_session_id.slice(0, 8));
       if (!(await panel.count())) {
-        await page.locator('button[aria-label="能力中心"]').first().click();
-        await page.locator(".w-60 button[title='任务']").first().click();
+        await openFromSessionHub(ctx, "session.command-center-step");
       }
       await expect(panel).toBeVisible({ timeout: 10000 });
       await expect(panel.locator('[data-panel-role="lead"]')).toHaveCount(1);
@@ -1882,8 +1882,7 @@ export const commandCenterCases = [
       await expect(chatView(ctx, picked.task.id)).toBeVisible({ timeout: 20000 });
       await expect(ccPage(ctx).locator("[data-lead-conversation]")).toBeVisible({ timeout: 30000 });
       if (!(await page.locator('[data-panel-id="session.command-center-step"]').count())) {
-        await page.locator('button[aria-label="能力中心"]').first().click();
-        await page.locator(".w-60 button[title='任务']").first().click();
+        await openFromSessionHub(ctx, "session.command-center-step");
       }
       await expect(page.locator('[data-panel-id="session.command-center-step"] [data-panel-role="lead"]')).toHaveCount(1);
       const inLead = await checkLink("主会话");
@@ -2653,8 +2652,7 @@ export const commandCenterModelCases = [
       await showChat(ctx);
       await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
       if (!(await panel.count())) {
-        await ctx.page.locator('button[aria-label="能力中心"]').first().click();
-        await ctx.page.locator(".w-60 button[title='任务']").first().click();
+        await openFromSessionHub(ctx, "session.command-center-step");
       }
       await expect(panel.locator('[data-panel-role="lead"]')).toHaveCount(1);
       await expect(panel.getByText(/^(本步骤|This step)$/)).toHaveCount(0);

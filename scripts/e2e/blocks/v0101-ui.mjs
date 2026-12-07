@@ -9,12 +9,13 @@
  *
  * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏、
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
+ * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp } from "../lib-pw.mjs";
 import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, listPlusProjects, manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
-import { ccSessionsEntry, openCommand, showBoard } from "./command-center.mjs";
+import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew } from "./command-center.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -1174,6 +1175,207 @@ export const v0101UiCases = [
       if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
       if (bad.length) throw new Error(bad.join("；"));
       return { 看过的会话: scanned, 有产物的: withArtifacts, 没产物的: without, 开始: start, 切到没产物的会话: switched, 空态里关: emptyCloseNote, 切回来: back, 新对话: fresh, 重新点开: user, 关掉: closeNote };
+    },
+  },
+  {
+    id: "UL-19",
+    name: "指挥台：任务条徽标完整，看板和新建表单按令牌（卡片 14px、hairline 描边、中性选中态、32px 行）",
+    feature: "任务指挥台 · 任务条 / 看板 / 新建任务表单（B1-1、B1-5，紧凑工作台）",
+    steps: "进指挥台看板 → 选标题最长的任务 → 量任务条（标题、状态徽标、切换钮的宽和截断）和看板上的卡片 / 单选卡 / 行 → 视口压到 800 再量一遍 → 左栏「新建任务」→「看板」页签的表单：量角色卡、审批档，展开一个选择器量选项行 → 取消表单 → 回会话工作区",
+    expect: "任务条：状态徽标永远不截断，标题在放得下时完整、放不下时才截断；看板和表单：一级卡片 14px 圆角 + hairline 默认描边（透明度 10%）；审批档选中的是中性选中底（10%）+ 最强一档描边（16%），未选的是默认描边；动态框不描边、用填充；批次标题行和产物文件行 32px；输入框和旁边的小按钮同高",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+      return "回会话工作区";
+    },
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      await showBoard(ctx);
+      const nav = page.locator('[data-page="command-center"] nav[aria-label="任务列表"], [data-page="command-center"] nav[aria-label="Tasks"]');
+      await page.locator('[data-page="command-center"] [data-task-list-loading]').waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+      const ids = await nav.locator("button[data-task-id]").evaluateAll((els) => els.map((el) => ({ id: el.getAttribute("data-task-id"), len: (el.textContent || "").trim().length })));
+      if (!ids.length) ctx.skip("档案里一个任务都没有——这条没量到");
+      ids.sort((a, b) => b.len - a.len);
+      const picked = ids[0].id;
+      await nav.locator(`button[data-task-id="${picked}"]`).click();
+      await page.locator(`main [data-task-view="board"][data-task-id="${picked}"]`).waitFor({ state: "visible", timeout: 10000 });
+      await ctx.app.sleep(1200);
+
+      const bad = [];
+      /** 颜色里的不透明度：`rgba(…, 0.1)` 取第四个，`oklab(… / 0.4)` 取斜杠后面的；不透明算 1。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const alpha = (color) => {
+            const slash = /\/\s*([\d.]+)\s*\)/.exec(color);
+            if (slash) return +slash[1];
+            const rgb = /rgba?\(([^)]+)\)/.exec(color);
+            if (rgb) {
+              const parts = rgb[1].split(/[ ,/]+/).filter(Boolean);
+              return parts.length === 4 ? +parts[3] : 1;
+            }
+            return 1;
+          };
+          const look = (el) => {
+            if (!el) return null;
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return {
+              h: +r.height.toFixed(1),
+              w: +r.width.toFixed(1),
+              radius: parseFloat(cs.borderTopLeftRadius),
+              borderW: parseFloat(cs.borderTopWidth),
+              borderA: alpha(cs.borderTopColor),
+              bgA: alpha(cs.backgroundColor),
+              text: (el.textContent || "").trim().slice(0, 40),
+              clipped: el.scrollWidth > el.clientWidth + 1,
+            };
+          };
+          const bar = document.querySelector("[data-task-bar]");
+          return {
+            viewport: window.innerWidth,
+            // 任务条 = 标题 + 状态徽标（+ 进行中的步骤数 / 角标）+ 页签切换
+            taskBar: bar
+              ? {
+                  children: [...bar.children].map((el) => ({ ...look(el), kind: el.hasAttribute("data-task-bar-title") ? "title" : el.hasAttribute("data-task-bar-modes") ? "modes" : el.hasAttribute("data-task-bar-attention") ? "attention" : el.hasAttribute("data-task-bar-running") ? "running" : "status" })),
+                }
+              : null,
+            settingsCard: look(document.querySelector("[data-task-settings] > div")),
+            tierChecked: look(document.querySelector('[data-tier][aria-checked="true"]')),
+            tierUnchecked: look(document.querySelector('[data-tier][aria-checked="false"]')),
+            stepCard: look(document.querySelector("main li[data-step-id]")),
+            timeline: look(document.querySelector('[data-task-settings] ~ section [role="log"]')),
+            batchRow: look(document.querySelector("[data-batch-toggle]")),
+            artifactRow: look(document.querySelector("main [data-artifact-file]")),
+            input: look(document.querySelector("[data-add-batch-input]")),
+            button: look(document.querySelector("[data-add-batch-submit]")),
+            selectedTaskRow: look(document.querySelector('nav[aria-label="任务列表"] button[data-task-id][aria-current], nav[aria-label="任务列表"] button[data-task-id].bg-active')),
+          };
+        });
+      const near = (value, want, tolerance, label) => {
+        if (Math.abs(value - want) > tolerance) bad.push(`${label}：${value}（应约 ${want}）`);
+      };
+      /** 看板上跟宽度无关的那几条。 */
+      const checkBoard = (m, label) => {
+        if (!m.taskBar) bad.push(`${label}：没找到标题栏的任务条`);
+        for (const part of m.taskBar?.children ?? []) {
+          if (part.kind === "title") continue;
+          if (part.clipped) bad.push(`${label}：任务条上的「${part.text}」被截断了`);
+        }
+        const title = m.taskBar?.children.find((c) => c.kind === "title");
+        if (m.viewport >= 1400 && title?.clipped) bad.push(`${label}：这么宽标题还被截断`);
+        if (m.settingsCard) {
+          near(m.settingsCard.radius, 14, 0.6, `${label}：任务设置卡圆角`);
+          if (m.settingsCard.borderW > 1.01) bad.push(`${label}：任务设置卡描边 ${m.settingsCard.borderW}px（应是 hairline）`);
+          near(m.settingsCard.borderA, 0.1, 0.015, `${label}：任务设置卡描边透明度`);
+        }
+        if (m.tierChecked) {
+          near(m.tierChecked.borderA, 0.16, 0.015, `${label}：审批档选中的描边透明度`);
+          near(m.tierChecked.bgA, 0.1, 0.015, `${label}：审批档选中的底色透明度`);
+        }
+        if (m.tierUnchecked) {
+          near(m.tierUnchecked.borderA, 0.1, 0.015, `${label}：审批档未选的描边透明度`);
+          if (m.tierUnchecked.bgA !== 0) bad.push(`${label}：审批档未选的铺了底色`);
+        }
+        if (m.stepCard) {
+          near(m.stepCard.radius, 14, 0.6, `${label}：步骤卡圆角`);
+          near(m.stepCard.borderA, 0.1, 0.015, `${label}：步骤卡描边透明度`);
+        }
+        if (m.timeline && m.timeline.borderW > 0) bad.push(`${label}：动态框还描着边`);
+        for (const [key, name] of [["batchRow", "批次标题行"], ["artifactRow", "产物文件行"]]) {
+          if (m[key] && m[key].h < 31.5) bad.push(`${label}：${name}高 ${m[key].h}px（应不低于 32）`);
+          if (m[key]) near(m[key].radius, 10, 0.6, `${label}：${name}圆角`);
+        }
+        if (m.input && m.button && Math.abs(m.input.h - m.button.h) > 0.6) bad.push(`${label}：输入框 ${m.input.h}px 和旁边的按钮 ${m.button.h}px 不同高`);
+        if (m.selectedTaskRow) near(m.selectedTaskRow.bgA, 0.1, 0.015, `${label}：选中的任务行底色透明度`);
+      };
+
+      const wide = await measure();
+      checkBoard(wide, "1440 宽");
+      await ctx.shot("UL-19-看板-1440");
+
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: 800, height: viewport.height });
+      await ctx.app.sleep(800);
+      const narrow = await measure();
+      checkBoard(narrow, "800 宽");
+      await ctx.shot("UL-19-看板-800");
+      await ctx.app.setViewport(viewport);
+      await ctx.app.sleep(400);
+
+      // 新建任务表单（看板页签、没选任务）
+      await newTaskButton(ctx).click();
+      await ctx.app.sleep(800);
+      await showBoardOfNew(ctx);
+      // 智能体 / 模型清单是异步读的：读到之前选择器都是灰的。等第一个能点的选择器出现（或者到时间为止）
+      const picker = page.locator('[data-page="command-center"] [data-picker]:not([disabled])').first();
+      await picker.waitFor({ state: "attached", timeout: 12000 }).catch(() => {});
+      await ctx.app.sleep(600);
+      const form = await page.evaluate(() => {
+        const alpha = (color) => {
+          const slash = /\/\s*([\d.]+)\s*\)/.exec(color);
+          if (slash) return +slash[1];
+          const rgb = /rgba?\(([^)]+)\)/.exec(color);
+          if (rgb) {
+            const parts = rgb[1].split(/[ ,/]+/).filter(Boolean);
+            return parts.length === 4 ? +parts[3] : 1;
+          }
+          return 1;
+        };
+        const look = (el) => {
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return { radius: parseFloat(cs.borderTopLeftRadius), borderA: alpha(cs.borderTopColor), bgA: alpha(cs.backgroundColor) };
+        };
+        return {
+          dispatcher: look(document.querySelector('[data-role-picker="dispatcher"]')),
+          executor: look(document.querySelector('[data-role-picker="executor"]')),
+          tierChecked: look(document.querySelector('[data-tier][aria-checked="true"]')),
+        };
+      });
+      if (form.executor) {
+        near(form.executor.radius, 14, 0.6, "新建表单：执行者卡圆角");
+        near(form.executor.borderA, 0.1, 0.015, "新建表单：执行者卡描边透明度");
+      }
+      if (form.dispatcher) near(form.dispatcher.radius, 14, 0.6, "新建表单：分派者卡圆角");
+      if (form.tierChecked) near(form.tierChecked.bgA, 0.1, 0.015, "新建表单：审批档选中的底色透明度");
+      await ctx.shot("UL-19-新建任务表单");
+      // 展开一个能点的选择器：选项行 32px
+      let optionRow = null;
+      if (await picker.count()) {
+        await picker.click();
+        await page.locator('[role="option"]').first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+        await ctx.app.sleep(400);
+        optionRow = await page.evaluate(() => {
+          const el = document.querySelector('[role="option"]');
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return { h: +el.getBoundingClientRect().height.toFixed(1), radius: parseFloat(cs.borderTopLeftRadius) };
+        });
+        if (!optionRow) ctx.warn("选择器点开以后没有选项（清单还在读）：选项行没量到");
+        else {
+          if (optionRow.h < 31.5) bad.push(`选择器的选项行高 ${optionRow.h}px（应不低于 32）`);
+          near(optionRow.radius, 10, 0.6, "选择器的选项行圆角");
+        }
+        await ctx.shot("UL-19-选择器展开");
+        await page.keyboard.press("Escape");
+        await ctx.app.sleep(300);
+      } else {
+        ctx.warn("新建表单上没有能点的选择器：选项行没量到");
+      }
+      // 取消表单 = 回「会话」页签的新会话页（还是「新建」，什么都不选）
+      await page.getByRole("button", { name: /^(取消|Cancel)$/ }).first().click().catch(() => {});
+
+      if (bad.length) throw new Error(bad.join("；"));
+      const strip = (m) => (m ? { 高: m.h, 宽: m.w, 圆角: m.radius, 描边透明度: m.borderA, 底色透明度: m.bgA } : null);
+      return {
+        "任务条 1440": wide.taskBar?.children.map((c) => ({ 哪一块: c.kind, 文字: c.text, 宽: c.w, 截断: c.clipped })),
+        "任务条 800": narrow.taskBar?.children.map((c) => ({ 哪一块: c.kind, 文字: c.text, 宽: c.w, 截断: c.clipped })),
+        "看板 1440": { 任务设置卡: strip(wide.settingsCard), 审批档选中: strip(wide.tierChecked), 审批档未选: strip(wide.tierUnchecked), 步骤卡: strip(wide.stepCard), 批次标题行高: wide.batchRow?.h, 产物文件行高: wide.artifactRow?.h, 动态框: wide.timeline ? { 描边: wide.timeline.borderW, 底色透明度: wide.timeline.bgA } : null, 输入框高: wide.input?.h, 按钮高: wide.button?.h },
+        新建表单: form,
+        选项行: optionRow,
+      };
     },
   },
 ];

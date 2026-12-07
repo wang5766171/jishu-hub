@@ -390,4 +390,54 @@ export const conversationCases = [
       return facts;
     },
   },
+  {
+    id: "C7",
+    name: "读不出来的方案卡：写明读不出来、原文默认收起可展开，不画空壳（要模型）",
+    feature: "会话页 · 方案卡片（v0.10.1 需求1 B1-3）",
+    steps: "新对话 → 让模型原样输出一个语言标注是 jishu-plan、内容不是方案的代码块 → 等回合结束 → 消息里应是一张失败的方案卡：一句说明 + 默认收起的原文 → 点开原文看得到 → 回到新对话",
+    expect: "卡片写明这张方案卡读不出来；原文默认收起、点开能看到那句话；卡片上没有任何操作钮（不是只有角标的空壳）。测试会话留在当前项目里",
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      const line = `这不是一份方案-${Date.now().toString(36)}，读不出来。`;
+      await startTurn(
+        ctx,
+        `请只输出一个代码块，前后不要有任何其他文字。代码块的语言标注写 jishu-plan，代码块的内容原样写这一行：${line}`,
+      );
+      await finishTurn(ctx, { turnBudget: 120000 });
+      const broken = page.locator("[data-plan-card-broken]").last();
+      if (!(await broken.count())) ctx.skip("模型没有按要求输出带 jishu-plan 标注的代码块——这条没量到；测试会话留在当前项目里");
+      const bad = [];
+      const before = await broken.evaluate((el) => {
+        const details = el.querySelector("details");
+        const pre = el.querySelector("pre");
+        return {
+          说明: (el.querySelector("p")?.textContent || "").trim(),
+          原文标题: (el.querySelector("summary")?.textContent || "").trim(),
+          默认收起: details ? !details.open : null,
+          原文在卡片里: !!pre && (pre.textContent || "").includes("这不是一份方案"),
+          操作钮数: el.querySelectorAll("button").length,
+          // 同一条消息里除了这张卡，不该再有另一张「正常」的方案卡
+          正常方案卡: document.querySelectorAll("[data-plan-card]").length,
+        };
+      });
+      if (!before.说明) bad.push("失败态里没有说明文字");
+      if (before.默认收起 !== true) bad.push(`原文没有默认收起（details.open = ${before.默认收起}）`);
+      if (!before.原文在卡片里) bad.push("卡片里找不到原文");
+      if (before.操作钮数 > 0) bad.push(`失败态里有 ${before.操作钮数} 个操作钮（不该有）`);
+      if (before.正常方案卡 > 0) bad.push("读不出来的内容还画了一张正常的方案卡");
+      await ctx.shot("C7-方案卡失败态");
+      // 点开原文
+      await broken.locator("summary").click();
+      await app.sleep(300);
+      const after = await broken.evaluate((el) => {
+        const pre = el.querySelector("pre");
+        const r = pre?.getBoundingClientRect();
+        return { 展开: !!el.querySelector("details")?.open, 原文看得见: !!r && r.height > 0 && getComputedStyle(pre).visibility !== "hidden" };
+      });
+      if (!after.展开 || !after.原文看得见) bad.push(`点开原文以后没看到原文：${JSON.stringify(after)}`);
+      await ctx.shot("C7-方案卡失败态-原文展开");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 点开前: before, 点开后: after };
+    },
+  },
 ];
