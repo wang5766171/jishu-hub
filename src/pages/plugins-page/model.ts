@@ -49,6 +49,16 @@ export interface PluginDescriptor {
   i18n?: Record<string, { display_name?: string; description?: string }> | null;
 }
 
+/** piindex 目录里的一条（名称 / 说明 / npm 包名 / 安装命令 / 详情地址 / 分类）。 */
+export interface PiindexMeta {
+  name: string;
+  description: string;
+  npm_package: string | null;
+  install_command: string;
+  detail_url: string | null;
+  category: string;
+}
+
 export interface PluginListResult {
   plugins: PluginDescriptor[];
   manifest_errors: [string, string][];

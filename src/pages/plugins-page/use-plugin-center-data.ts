@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
-import { type ExtGuiDep, type ExtGuiEntry, type PluginListResult } from "./model";
+import { type ExtGuiDep, type ExtGuiEntry, type PiindexMeta, type PluginListResult } from "./model";
 import { fetchInstalledExtensionSources, fetchInstalledSkillLedger, packageKeyOf } from "@/features/equipment/installed";
 
 export function usePluginCenterData() {
@@ -30,10 +30,7 @@ export function usePluginCenterData() {
   // 技能台账读不到（台账文件读不了或不是合法 JSON）：保留上一次读到的，技能页签里
   // 标出读取失败——后端读失败会报错，不再吞成「一个都没装」。
   const [skillLedgerUnreadable, setSkillLedgerUnreadable] = useState(false);
-  const [piindexMeta, setPiindexMeta] = useState<Array<{
-    name: string; description: string; npm_package: string | null; install_command: string;
-    detail_url: string | null; category: string;
-  }> | null>(null);
+  const [piindexMeta, setPiindexMeta] = useState<PiindexMeta[] | null>(null);
 
   // ── 需求4 D4-8b（v0.9.8）：扩展统一登记簿消费面 ──
   // 扩展条目「界面」行（adapters 反查）+ 适配件「基于」行 + 级联停用呈现。

@@ -103,10 +103,10 @@ const ARBITRARY_SIZE_OK: Record<string, string[]> = {
   "features/session-kernel/plugins/mounts/menu-page-host.tsx": ["13px"],
   "pages/plugin-create-entry.tsx": ["13px"],
   "pages/plugin-market.tsx": ["13px"],
-  "pages/plugins-page.tsx": ["13px"],
-  // v0.10.1 需求1 B4-2：开发日志中心卡、插件卡从 plugins-page.tsx 拆到了 plugins-page/ 目录（那两处 13px 原样搬过去的）
+  // v0.10.1 需求1 B4-2：开发日志中心卡、插件卡、扩展包卡从 plugins-page.tsx 拆到了 plugins-page/ 目录（那几处 13px 原样搬过去的）
   "pages/plugins-page/dev-log-card.tsx": ["13px"],
   "pages/plugins-page/plugin-card.tsx": ["13px"],
+  "pages/plugins-page/ext-cards.tsx": ["13px"],
   "pages/chat-page.tsx": ["2rem"],
 };
 
