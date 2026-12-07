@@ -49,7 +49,7 @@ import { restoreAccessMode } from "../kit.mjs";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
   ENDED, LONG_COMMAND, LONG_GOAL, cancelTaskGui, ccPage, ccRestore, ccSessionsEntry, clearFormDraftViaCancel, createTask, entryButton, enterStepSession,
-  listTasks, newTaskButton, nonce, openCommand, openCreateForm, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
+  listTasks, newTaskButton, nonce, openCommand, openCreateForm, createFormReady, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
   selectTask, showBoard, showBoardOfNew, startPage, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
 
@@ -557,7 +557,7 @@ export const commandCenterFeedbackCases = [
       await expect(ccPage(ctx)).toHaveCount(0, { timeout: 10000 });
       await settleWorkspace(ctx);
       await entryButton(ctx).click();
-      await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+      await expect(ccPage(ctx)).toBeVisible({ timeout: 20000 });
       let viaAttention = null;
       let viaViewed = null;
       if (attention.length) {
@@ -581,7 +581,7 @@ export const commandCenterFeedbackCases = [
           await settleWorkspace(ctx);
         }
         await entryButton(ctx).click();
-        await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+        await expect(ccPage(ctx)).toBeVisible({ timeout: 20000 });
         // 「最近有动静」以进页面那一刻的清单为准：有任务在后台跑的话它的 updated_at 会一直往前走，
         // 所以进来前、落定后各读一次清单，落的是这两次里最新的那一个都算对。
         const latestOf = (rows) => rows.reduce((a, b) => ((b.updated_at ?? 0) > (a.updated_at ?? 0) ? b : a));
@@ -1868,6 +1868,7 @@ export const commandCenterFeedbackCases = [
     // 判别线：项目很多时胶囊一行行往下堆（高度 > 96）/ 没有展开按钮 / 展开后不是全部 / 收起后看不到刚选的 —— 会红。
     run: async (ctx) => {
       await openCreateForm(ctx);
+      await createFormReady(ctx);
       const scope = ctx.page.locator("[data-create-scope]");
       await expect(scope).toBeVisible({ timeout: 10000 });
       const read = () =>
@@ -2171,7 +2172,8 @@ async function enterCommandViaSidebar(ctx) {
   if (await ccPage(ctx).count()) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
   await settleWorkspace(ctx);
   await entryButton(ctx).click();
-  await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
+  // 等页面出现和 openCommand 同一口径给 20 秒（开发实例上页面渲染要 2～5 秒，刚起实例或跑久了更慢；读命令本身只要几十毫秒）
+  await expect(ccPage(ctx)).toBeVisible({ timeout: 20000 });
 }
 
 /**

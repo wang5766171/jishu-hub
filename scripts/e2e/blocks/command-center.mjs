@@ -170,6 +170,14 @@ export async function openCreateForm(ctx) {
   await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
   await showBoardOfNew(ctx);
 }
+/**
+ * 等新建任务表单「可以提交」：项目、智能体、两组模型候选都读完了。表单一出来这几样还在读，「开始任务」是灰的
+ *（开发实例上量过：表单出来后 2～8 秒才可点）。要在表单上点「开始任务」的用例先过这一道——不然量的是「读得快不快」，
+ * 不是用例要验的事。
+ */
+export async function createFormReady(ctx) {
+  await expect(ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ })).toBeEnabled({ timeout: 20000 });
+}
 /** 新建表单里某一组选择器的触发件（v0.10.0 公司实测反馈轮第 3 条：分派者 / 执行者 × 智能体 / 模型，按钮 + 弹层）。 */
 export const pickerTrigger = (ctx, role, kind) => ccPage(ctx).locator(`[data-role-picker="${role}"] [data-picker="${role}-${kind}"]`);
 /** 像真人那样读某一组的候选：点开弹层、逐项读值 / 文字 / 能不能选，再按 Esc 关掉。这一组没有候选时返回空数组。 */
@@ -455,10 +463,11 @@ export async function openSettings(ctx, { fromBoard = false } = {}) {
   const trigger = fromBoard ? boardSettingsTrigger(ctx) : settingsTrigger(ctx);
   await expect(trigger, { timeout: 8000 }).toBeVisible();
   await trigger.click();
+  // 弹窗里的设置项要等插件清单读到才有：开发实例上清单慢的时候 8 秒不够，和 openCommand 同一口径给 20 秒。
   const modal = ctx.page
     .locator('[role="dialog"][aria-modal="true"]')
     .filter({ has: ctx.page.locator('[data-config-field="stuckThresholdMinutes"]') });
-  await expect(modal).toBeVisible({ timeout: 8000 });
+  await expect(modal).toBeVisible({ timeout: 20000 });
   return modal;
 }
 /**
@@ -484,7 +493,7 @@ export async function setCommandCenterSettings(ctx, { stuck, parallel } = {}) {
   await saveSettingsForRestore(ctx);
   const modal = await openSettings(ctx);
   const box = (key) => modal.locator(`[data-config-field="${key}"] input`);
-  await expect(box("stuckThresholdMinutes"), { timeout: 8000 }).not.toHaveValue(""); // 等已存的值填进输入框
+  await expect(box("stuckThresholdMinutes"), { timeout: 20000 }).not.toHaveValue(""); // 等已存的值填进输入框
   if (stuck != null) await box("stuckThresholdMinutes").fill(String(stuck));
   if (parallel != null) await box("maxParallelSteps").fill(String(parallel));
   await saveCardAndClose(ctx, modal);
@@ -906,6 +915,7 @@ export const commandCenterCases = [
       const { page } = ctx;
       const before = await listTasks(ctx);
       await openCreateForm(ctx);
+      await createFormReady(ctx);
       await ccPage(ctx).getByRole("button", { name: "开始任务", exact: true }).click();
       await expect(ccPage(ctx).getByRole("alert").first()).toContainText("请填写要做成什么", { timeout: 5000 });
       await expect(page.locator("#command-center-create-goal")).toHaveAttribute("aria-invalid", "true");
@@ -1489,7 +1499,7 @@ export const commandCenterCases = [
     id: "CC-10",
     name: "任务详情用上宽度（两栏）",
     feature: "任务详情的排布",
-    steps: "打开一个有步骤的任务详情 → 量「要做成什么」块、设置卡、步骤区的位置与整页高度 → 把视口收窄再量 → 恢复视口",
+    steps: "打开一个有步骤的任务详情 → 量「要做成什么」块、设置卡、步骤区的位置 → 步骤不超过 3 个的任务逐个打开、等产物读完、量整页高度 → 把视口收窄再量 → 恢复视口",
     expect: "内容区够宽时：左栏是主体（要做成什么、步骤），右栏是设置与动态，左右并排；步骤不超过 3 个时整页不用滚动。内容区不到 1024px 时退回一栏，顺序为 要做成什么 → 设置 → 步骤（用户原话：「两侧空白太多，内容都靠下滑」）",
     needs: "none",
     // 判别线：宽屏下设置卡没有和主体并排（又回到一列）/ 步骤不多却要滚动 / 窄屏下没有退回一栏 —— 会红（档案里没有带步骤的任务时如实跳过）
@@ -1499,7 +1509,19 @@ export const commandCenterCases = [
       const tasks = (await listTasks(ctx)).filter((t) => t.total_steps > 0);
       if (!tasks.length) ctx.skip("档案里没有带步骤的任务：详情页排布的前提不成立");
       const target = tasks[0];
+      // 产物清单是异步读的（读完之前写着「正在读各步骤的会话…」，那一段页面短一截）：等它落定再量。
+      // 不然同一个任务量早了不用滚、量晚了要滚——2026-12-07 做前后对照时两次都栽在这上面。读不完（上限 15 秒）也照量。
+      const awaitArtifacts = async () => {
+        for (let waited = 0; waited < 15000; waited += 250) {
+          const reading = await page.evaluate(() =>
+            /正在读/.test(document.querySelector('[data-page="command-center"] main [data-task-id] [data-artifacts-section]')?.textContent || ""),
+          );
+          if (!reading) break;
+          await page.waitForTimeout(250);
+        }
+      };
       await selectTask(ctx, target.id);
+      await awaitArtifacts();
       const measure = () =>
         page.evaluate(() => {
           const root = document.querySelector('[data-page="command-center"] main [data-task-id]');
@@ -1523,12 +1545,28 @@ export const commandCenterCases = [
       const wide = await measure();
       await ctx.shot("CC10-详情-宽");
       if (!wide.info || !wide.settings) throw new Error("没量到详情页的块（要做成什么 / 设置）");
+      const scrolled = [];
       if (wide.mainWidth < 1024) ctx.warn(`当前视口下内容区只有 ${wide.mainWidth}px（不足 1024px），两栏那一半没有核对`);
       else {
         if (wide.settings.left < wide.info.right) throw new Error(`宽屏下设置卡没有和主体并排：主体右沿 ${wide.info.right}，设置卡左沿 ${wide.settings.left}`);
         if (wide.timeline && wide.timeline.left < wide.settings.left - 2) throw new Error("宽屏下动态没有留在右栏");
-        if (target.total_steps <= 3 && wide.scrollHeight > wide.clientHeight + 8) throw new Error(`步骤只有 ${target.total_steps} 个，整页却要滚动（内容 ${wide.scrollHeight}px，可视 ${wide.clientHeight}px）`);
+        // 「步骤不超过 3 个时整页不用滚动」对每一个这样的任务都要成立，不能只看列表里第一个
+        //（2026-12-07：只看第一个的时候，排第一的换成一个没产物的任务，这条就从红变绿了）。逐个打开量，哪个要滚都记下来。
+        const offenders = [];
+        for (const t of tasks.filter((item) => item.total_steps <= 3)) {
+          await selectTask(ctx, t.id);
+          await awaitArtifacts();
+          await ctx.app.sleep(500);
+          const m = await measure();
+          const name = String(t.title ?? t.id).slice(0, 20);
+          scrolled.push(`「${name}」${m.scrollHeight}/${m.clientHeight}`);
+          if (m.scrollHeight > m.clientHeight + 8) offenders.push(`「${name}」步骤 ${t.total_steps} 个，内容 ${m.scrollHeight}px，可视 ${m.clientHeight}px`);
+        }
+        await ctx.shot("CC10-短任务逐个量");
+        if (offenders.length) throw new Error(`步骤不超过 3 个的任务里有 ${offenders.length} 个整页要滚动：${offenders.join("；")}`);
       }
+      // 回到第一个任务再量收窄的那一半
+      await selectTask(ctx, target.id);
       // 收窄：内容区不足 1024px → 一栏。
       await page.setViewportSize({ width: Math.max(900, base.width - 290), height: base.height });
       await ctx.app.sleep(700);
@@ -1559,7 +1597,7 @@ export const commandCenterCases = [
         if (form.gap === null || form.gap < 0 || form.gap > 32) throw new Error(`两栏表单里「开始任务」离验收标准输入框 ${form.gap}px（应紧跟在下面）`);
         if (form.leftDelta !== 0) throw new Error(`「开始任务」和输入框左沿没对齐，差 ${form.leftDelta}px`);
       }
-      return { 宽屏: { 内容区: wide.mainWidth, 主体: wide.info, 设置卡: wide.settings, 整页滚动: wide.scrollHeight > wide.clientHeight + 8 }, 窄屏: { 内容区: narrow.mainWidth, 主体: narrow.info, 设置卡: narrow.settings }, 新建表单: form };
+      return { 宽屏: { 内容区: wide.mainWidth, 主体: wide.info, 设置卡: wide.settings, 整页滚动: wide.scrollHeight > wide.clientHeight + 8 }, 短任务逐个: scrolled, 窄屏: { 内容区: narrow.mainWidth, 主体: narrow.info, 设置卡: narrow.settings }, 新建表单: form };
     },
   },
   {
@@ -1979,6 +2017,7 @@ export const commandCenterReviewCases = [
     run: async (ctx) => {
       const before = (await listTasks(ctx)).length;
       await openCreateForm(ctx);
+      await createFormReady(ctx);
       await ccPage(ctx).getByRole("button", { name: "开始任务", exact: true }).click();
       const alerts = ccPage(ctx).getByRole("alert");
       await expect(alerts.first()).toContainText("请填写要做成什么", { timeout: 5000 });
