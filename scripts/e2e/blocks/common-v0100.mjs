@@ -424,9 +424,18 @@ export async function artifactCenter(page) {
   });
 }
 
-/** 关掉产物中心：逐个关文件标签，最后一个关掉时右侧栏自己收掉。没有标签可关（空态）时如实返回。 */
+/**
+ * 关掉产物中心：空态里点「关闭产物中心」；有文件标签时逐个关，最后一个关掉时右侧栏自己收掉。
+ * 返回一句话说明是怎么关的。
+ */
 export async function closeArtifactCenter(ctx) {
   const { page } = ctx;
+  const emptyClose = page.locator("[data-right-sidebar] [data-artifact-close]").first();
+  if (await emptyClose.count()) {
+    await emptyClose.click({ timeout: 4000 });
+    await ctx.app.sleep(400);
+    return "空态里的「关闭产物中心」";
+  }
   let closed = 0;
   for (let i = 0; i < 8; i++) {
     const close = page.locator('[data-right-sidebar] [data-artifact-tabs] button[title="关闭标签"], [data-right-sidebar] [data-artifact-tabs] button[title="Close tab"]').first();

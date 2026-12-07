@@ -969,8 +969,8 @@ export const v0101UiCases = [
     id: "UL-17",
     name: "看板：切到没有产物的任务时，产物中心不收起",
     feature: "任务指挥台 · 看板 · 产物中心（B1-4）",
-    steps: "进指挥台的看板 → 在左栏逐个点任务，找一个有产物的和一个没有产物的（最多看 30 个）→ 在有产物的任务上点「打开产物中心」→ 点到没产物的任务上 → 点回有产物的任务 → 关掉最后一个标签（右侧栏随之收掉）→ 回会话工作区",
-    expect: "产物中心开着的时候切到没产物的任务：右侧栏还在（没收成胶囊）、标题还是产物中心、里面是一句空态；切回去列的还是这个任务的产物；关掉最后一个标签右侧栏收掉",
+    steps: "进指挥台的看板 → 在左栏逐个点任务，找一个有产物的和一个没有产物的（最多看 30 个）→ 在有产物的任务上点「打开产物中心」→ 点到没产物的任务上 → 点回有产物的任务 → 再点到没产物的任务、点空态里的「关闭产物中心」→ 回有产物的任务重新打开 → 关掉最后一个文件标签（右侧栏随之收掉）→ 回会话工作区",
+    expect: "产物中心开着的时候切到没产物的任务：右侧栏还在（没收成胶囊）、标题还是产物中心、里面是一句空态和「关闭产物中心」；切回去列的还是这个任务的产物；空态里点「关闭产物中心」右侧栏收掉；关掉最后一个文件标签右侧栏收掉",
     needs: "none",
     restore: async (ctx) => {
       // 回会话工作区；产物中心要是还开着，整页重载收掉（空态下它没有可点的关闭钮）
@@ -1049,24 +1049,39 @@ export const v0101UiCases = [
       else if (switched.tabs !== 0 || !switched.emptyText) bad.push(`切到没产物的任务后产物中心里不是一句空态：${JSON.stringify(switched)}`);
       await ctx.shot("UL-17-看板-切到没产物的任务");
 
+      // 面板一直开着切回去：列的还是这个任务的产物
       await pick(withArtifacts);
       await ctx.app.sleep(600);
       const back = await artifactCenter(page);
       if (!back.open || back.tabs === 0) bad.push(`切回有产物的任务后产物中心没有列它的产物：${JSON.stringify(back)}`);
-      // 关掉最后一个标签 = 收掉右侧栏（照旧）
+
+      // 再切到没产物的任务：空态里的「关闭产物中心」是出口（空态下没有文件标签可关）
+      await pick(without);
+      await ctx.app.sleep(500);
+      const emptyCloseNote = await closeArtifactCenter(ctx);
+      const afterEmptyClose = await artifactCenter(page);
+      if (afterEmptyClose.open || afterEmptyClose.capsule) bad.push(`空态里点了「关闭产物中心」，右侧栏还在：${JSON.stringify(afterEmptyClose)}`);
+
+      await pick(withArtifacts);
+      await page.locator("main [data-artifacts-section] [data-artifact-open-center]").first().click();
+      await page.locator("[data-right-sidebar]").first().waitFor({ state: "visible", timeout: 8000 });
+      await ctx.app.sleep(900);
+      const reopened = await artifactCenter(page);
+      if (!reopened.open || reopened.tabs === 0) bad.push(`关掉以后在有产物的任务上重新打开，产物中心没有列出产物：${JSON.stringify(reopened)}`);
+      // 关掉最后一个文件标签 = 收掉右侧栏（照旧）
       const closeNote = await closeArtifactCenter(ctx);
       const closed = await artifactCenter(page);
       if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
       if (bad.length) throw new Error(bad.join("；"));
-      return { 看了几个任务: scanned, 打开后: opened, 切到没产物的任务: switched, 切回来: back, 关掉: closeNote };
+      return { 看了几个任务: scanned, 打开后: opened, 切到没产物的任务: switched, 切回来: back, 空态里关: emptyCloseNote, 重新打开: reopened, 关掉: closeNote };
     },
   },
   {
     id: "UL-18",
     name: "会话页：人点开的产物中心，切会话不收起（切到新对话照旧收掉）",
     feature: "会话页 · 产物中心（B1-4）",
-    steps: "（设了 JISHU_UI_ARTIFACT_PROJECT 时先经「+」切到那个项目）→ 打开第一个会话 → 从能力中心点开产物中心 → 逐个切会话，找一个有产物的和一个没产物的（最多看 10 个）→ 切到没产物的会话 → 点「新对话」→ 回到有产物的会话、从能力中心点开 → 关掉最后一个标签（右侧栏随之收掉）",
-    expect: "切到没产物的会话：右侧栏还在（没收成胶囊）、里面是一句空态；切回有产物的会话列的还是它的产物。点「新对话」：右侧栏收掉、不留胶囊——新对话页没有画右侧栏的宿主，这是原有行为；关掉最后一个标签右侧栏收掉",
+    steps: "（设了 JISHU_UI_ARTIFACT_PROJECT 时先经「+」切到那个项目）→ 打开第一个会话 → 从能力中心点开产物中心 → 逐个切会话，找一个有产物的和一个没产物的（最多看 10 个）→ 切到没产物的会话 → 点空态里的「关闭产物中心」→ 回到有产物的会话、从能力中心点开 → 点「新对话」→ 回到会话从能力中心点开 → 关掉最后一个文件标签（右侧栏随之收掉）",
+    expect: "切到没产物的会话：右侧栏还在（没收成胶囊）、里面是一句空态；空态里点「关闭产物中心」右侧栏收掉；切回有产物的会话列的还是它的产物。点「新对话」：右侧栏收掉、不留胶囊——新对话页没有画右侧栏的宿主，这是原有行为；关掉最后一个文件标签右侧栏收掉",
     needs: "none",
     restore: async (ctx) => {
       const note = await restoreTabsAfterPlus(ctx);
@@ -1110,6 +1125,8 @@ export const v0101UiCases = [
       await ctx.shot("UL-18-会话页-产物中心开着");
 
       let switched = null;
+      let emptyCloseNote = null;
+      let back = null;
       if (without) {
         await ctx.app.openSession({ title: without });
         await ctx.app.sleep(700);
@@ -1121,12 +1138,20 @@ export const v0101UiCases = [
           // 修前的行为：切到没产物的会话面板自己收了。回到有产物的会话重新点开，接着往下量
           await ctx.app.openSession({ title: withArtifacts });
           await openFromHub();
+        } else {
+          // 空态里的「关闭产物中心」是出口（空态下没有文件标签可关）
+          emptyCloseNote = await closeArtifactCenter(ctx);
+          const afterEmptyClose = await artifactCenter(page);
+          if (afterEmptyClose.open || afterEmptyClose.capsule) bad.push(`空态里点了「关闭产物中心」，右侧栏还在：${JSON.stringify(afterEmptyClose)}`);
         }
+      } else {
+        ctx.warn("侧栏里没有没产物的会话：切会话不收、空态里的关闭钮这两步没量到");
       }
-      // 切回有产物的会话：列的还是它的产物
+      // 切回有产物的会话：面板要是还开着，列的还是它的产物；关掉了就从能力中心点开
       await ctx.app.openSession({ title: withArtifacts });
       await ctx.app.sleep(900);
-      const back = await artifactCenter(page);
+      if (!(await page.locator("[data-right-sidebar]").count())) await openFromHub();
+      back = await artifactCenter(page);
       if (!back.open || back.tabs === 0) bad.push(`切回有产物的会话后产物中心没有列它的产物：${JSON.stringify(back)}`);
 
       // 点「新对话」：原有行为是收掉——新对话页不渲染右侧栏的宿主，留着就是一条空白的让位（修复22）
@@ -1148,7 +1173,7 @@ export const v0101UiCases = [
       const closed = await artifactCenter(page);
       if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
       if (bad.length) throw new Error(bad.join("；"));
-      return { 看过的会话: scanned, 有产物的: withArtifacts, 没产物的: without, 开始: start, 切到没产物的会话: switched, 切回来: back, 新对话: fresh, 重新点开: user, 关掉: closeNote };
+      return { 看过的会话: scanned, 有产物的: withArtifacts, 没产物的: without, 开始: start, 切到没产物的会话: switched, 空态里关: emptyCloseNote, 切回来: back, 新对话: fresh, 重新点开: user, 关掉: closeNote };
     },
   },
 ];
