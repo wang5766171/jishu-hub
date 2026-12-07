@@ -3,11 +3,10 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { NativeMcpSection } from "./native-mcp-section";
 import { useAgent } from "@/agents";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { AlertCircle, ExternalLink, Loader2, Plus, RefreshCw, ShieldAlert, Package } from "lucide-react";
+import { AlertCircle, ExternalLink, Loader2, Plus, RefreshCw, Package } from "lucide-react";
 import { PluginCreateDialog } from "./plugin-create-dialog";
 import { PluginDetailModal, type DrawerPluginInfo } from "./plugin-detail-modal";
 import { PluginComposeDialog } from "./plugin-compose-dialog";
@@ -34,7 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, SourceValue } from "./plugins-page/model";
+import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, PendingInstall, SourceValue } from "./plugins-page/model";
 import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
 import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
@@ -42,6 +41,8 @@ import { renderPluginCard } from "./plugins-page/plugin-card";
 import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
 import { renderUpdateBar } from "./plugins-page/update-bar";
 import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
+import { renderPendingInstalls } from "./plugins-page/pending-installs";
+import { renderExtUnreadable, renderSkillUnreadable } from "./plugins-page/tab-notices";
 import { DevLogCard } from "./plugins-page/dev-log-card";
 export { localizedPluginText, pluginDisplayName } from "./plugins-page/model";
 
@@ -210,17 +211,13 @@ export function PluginsPage({
   const marketDot = useSyncExternalStore(subscribeMarketUpdate, isMarketUpdated, () => false);
   // 需求14 M4（R7）：待确认安装页内一等分区（app 级确认模态保留——本区
   // 是「插件中心能自己发现」的补充入口，轮询同一 plugin_confirm_pending）。
-  const [pendingInstalls, setPendingInstalls] = useState<Array<{
-    id: string; name: string; mount: string; dir: string;
-    assets?: Array<{ name: string; size: number; sha8: string }>;
-    takeover?: string | null;
-  }>>([]);
+  const [pendingInstalls, setPendingInstalls] = useState<PendingInstall[]>([]);
   useEffect(() => {
     let alive = true;
     const poll = async () => {
       try {
         const list = await invokeCommand<unknown>("plugin_confirm_pending");
-        if (alive) setPendingInstalls((list as typeof pendingInstalls) ?? []);
+        if (alive) setPendingInstalls((list as PendingInstall[]) ?? []);
       } catch {
         /* 后端无待确认项或命令失败——静默 */
       }
@@ -343,38 +340,6 @@ export function PluginsPage({
       alertDialog, confirmDialog, setActiveTab, setSearch, setCreateOpen, setEditPluginId,
       setDetailTab, setDetailTarget, setPanelTarget, setPanelOutputs, setUpdateBusy,
     });
-
-  /** 已装扩展清单读不到的提示——页签级，独立于清单长度（二轮评审 P2-1）。
-   *  修前写在 renderExtCards 里：第一次加载就失败时清单是空的，那个函数根本
-   *  不被调用，页签落「暂无插件」；之前读到过时又是提示把卡片整个换掉、页签
-   *  计数却还是上一次的数量。现在提示归提示、卡片归卡片。 */
-  const renderExtUnreadable = () => (
-    <div
-      role="alert"
-      data-ext-list-unreadable=""
-      className="col-span-full flex flex-wrap items-center justify-center gap-2 py-4 text-sm text-muted-foreground"
-    >
-      <span>{tr("plugins.extListUnreadable", "已安装的扩展清单读取失败")}</span>
-      <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => void refresh()}>
-        {tr("plugins.extListRetry", "重试")}
-      </Button>
-    </div>
-  );
-
-  /** 技能台账读不到的提示（技能页签级）。后端读不了或解析不了台账文件会报错，
-   *  这里不再把它吞成「一个技能都没装」——卡上的已装与可更新状态在那一刻不下结论。 */
-  const renderSkillUnreadable = () => (
-    <div
-      role="alert"
-      data-skill-ledger-unreadable=""
-      className="col-span-full flex flex-wrap items-center justify-center gap-2 py-4 text-sm text-muted-foreground"
-    >
-      <span>{tr("plugins.skillLedgerUnreadable", "已安装技能的清单读取失败")}</span>
-      <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => void refresh()}>
-        {tr("plugins.extListRetry", "重试")}
-      </Button>
-    </div>
-  );
 
   /** v0.9.7 需求3（2026-11-14 裁决）：扩展包 tab 卡片——pi 生态件（npm/git）
    * 统一呈现：内置钉版件带「内置」徽章，支持更新与**还原原生版本**（钉版
@@ -577,63 +542,8 @@ export function PluginsPage({
         </div>
       )}
 
-      {/* 需求14 M4（R7）：待确认安装页内一等分区——红色角标引导，动作直达
-          （与 app 级确认模态共存：模态轮询兜底跨页发现，本区管「在这里看清」）。 */}
-      {pendingInstalls.length > 0 && (
-        <div className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3">
-          <div className="flex items-center gap-2 text-sm font-medium text-amber-600">
-            <ShieldAlert className="h-4 w-4" />
-            {tr("plugins.pendingSectionTitle", "待确认安装")}
-            <Badge variant="outline" className="border-amber-500/50 px-1.5 py-0 text-2xs text-amber-600">
-              {pendingInstalls.length}
-            </Badge>
-          </div>
-          <ul className="mt-2 space-y-1.5">
-            {pendingInstalls.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <span className="font-medium text-foreground">{p.name}</span>
-                <span className="font-mono text-2xs text-muted-foreground/70">{p.id}</span>
-                <span className="text-muted-foreground">
-                  {p.mount} · {(p.assets ?? []).length > 0
-                    ? `${(p.assets ?? []).length} ${tr("plugins.pendingAssetUnit", "个文件")}`
-                    : tr("plugins.pendingNoAssets", "纯清单")}
-                </span>
-                {p.takeover ? <span className="text-amber-600">{p.takeover}</span> : null}
-                <span className="flex-1" />
-                <Button
-                  size="sm"
-                  className="h-6 px-2 text-2xs"
-                  onClick={() => void (async () => {
-                    try {
-                      await invokeCommand("plugin_set_enabled", { pluginId: p.id, enabled: true });
-                      await refresh();
-                    } catch (e) {
-                      void alertDialog({ title: tr("plugins.actionFailed", "操作失败"), description: String(e) });
-                    }
-                  })()}
-                >
-                  {tr("plugins.pendingEnable", "启用")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 px-2 text-2xs"
-                  onClick={() => void (async () => {
-                    try {
-                      await invokeCommand("plugin_set_enabled", { pluginId: p.id, enabled: false });
-                      await refresh();
-                    } catch (e) {
-                      void alertDialog({ title: tr("plugins.actionFailed", "操作失败"), description: String(e) });
-                    }
-                  })()}
-                >
-                  {tr("plugins.pendingDismiss", "暂不")}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {/* 「待确认安装」分区在 pending-installs.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
+      {renderPendingInstalls({ pendingInstalls, tr, refresh, alertDialog })}
 
       {/* 分类页签、三组筛选片和搜索框在 filter-toolbar.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
       {renderFilterToolbar({
@@ -706,8 +616,8 @@ export function PluginsPage({
           return (
             <>
         {visibleExts.length > 0 && renderExtCards(visibleExts)}
-        {extUnreadableShown && renderExtUnreadable()}
-        {skillLedgerUnreadable && extDimsOk && !search.trim() && activeTab === "skill" && renderSkillUnreadable()}
+        {extUnreadableShown && renderExtUnreadable({ tr, refresh })}
+        {skillLedgerUnreadable && extDimsOk && !search.trim() && activeTab === "skill" && renderSkillUnreadable({ tr, refresh })}
         {visiblePlugins.map((x) => renderCard(x))}
         {visiblePlugins.length === 0 && visibleExts.length === 0 && !extUnreadableShown && (
           <p className="col-span-full py-10 text-center text-sm text-muted-foreground">

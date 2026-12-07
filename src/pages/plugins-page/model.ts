@@ -59,6 +59,16 @@ export interface PiindexMeta {
   category: string;
 }
 
+/** 装好了、还没确认的件（plugin_confirm_pending 的一条）：名字、挂载位、所在目录、带的文件、接管说明。 */
+export interface PendingInstall {
+  id: string;
+  name: string;
+  mount: string;
+  dir: string;
+  assets?: Array<{ name: string; size: number; sha8: string }>;
+  takeover?: string | null;
+}
+
 export interface PluginListResult {
   plugins: PluginDescriptor[];
   manifest_errors: [string, string][];
