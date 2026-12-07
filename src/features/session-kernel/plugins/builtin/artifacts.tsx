@@ -446,8 +446,20 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
         {/* 文件标签（横向滚动；产物少时即全部，多时配合左端列表） */}
         <div data-artifact-tabs className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
           {openTabs.length === 0 ? (
-            <span data-artifact-empty className="flex items-center px-2 text-2xs text-muted-foreground/50">
+            <span data-artifact-empty className="flex items-center gap-1.5 px-2 text-2xs text-muted-foreground/50">
               {emptyText}
+              {/* v0.10.1 需求1 B1-4：人点开的产物中心换到没有产物的归属时不再自己收，这里得有个出口
+                  （空态下没有文件标签可关，原先只能收起成胶囊） */}
+              <button
+                type="button"
+                data-artifact-close=""
+                onClick={closePanel}
+                title={t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
+                aria-label={t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
+                className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+              >
+                {t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
+              </button>
             </span>
           ) : (
             openTabs.map((file) => {

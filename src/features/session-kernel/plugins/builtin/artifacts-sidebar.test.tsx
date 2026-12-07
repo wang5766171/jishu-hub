@@ -88,6 +88,19 @@ describe("ArtifactsSidebar 会话切换收起", () => {
     expect(container.textContent).toContain("尚未检测到本会话的产物文件");
   });
 
+  it("v0.10.1 需求1 B1-4：空态里有一个「关闭」钮，点了面板自己收（人点开的面板不再自动收，得给个出口）", async () => {
+    openedByUser();
+    const closeSpy = vi.fn();
+    // 用一个别的会话号：上一条用例给 session-A 留下的预览还在（模块级状态），同号的话面板会直接开出那个标签、不是空态
+    const { container } = render(<ArtifactsSidebar ctx={{ ...makeCtx("session-empty"), closePanel: closeSpy } as SessionKernelContext} />);
+    await act(async () => {});
+    const close = container.querySelector("[data-artifact-empty] button") as HTMLButtonElement | null;
+    expect(close, "空态里要有「关闭」钮").not.toBeNull();
+    expect(close!.textContent).toContain("关闭产物中心");
+    fireEvent.click(close!);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("v0.10.1 需求1 B1-4：看板上（任务把产物交进来）切到没有产物的任务不收起，切回去标签归位这一批产物", async () => {
     const closeSpy = vi.fn();
     const ofTask = (owner: string, files: string[]): SessionKernelContext =>

@@ -1517,6 +1517,7 @@
       "refresh": "刷新（智能体覆写文件后重读）",
       "truncated": "文件超过 512KB，预览已截断",
       "closeTab": "关闭标签",
+      "closePanel": "关闭产物中心",
       "more": "更多",
       "revealFolder": "打开文件夹",
       "openInSystem": "使用系统默认应用打开",

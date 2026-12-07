@@ -1520,6 +1520,7 @@
       "refresh": "Refresh (re-read after the agent overwrites the file)",
       "truncated": "File exceeds 512KB; preview truncated",
       "closeTab": "Close tab",
+      "closePanel": "Close Artifact Center",
       "more": "More",
       "revealFolder": "Reveal in folder",
       "openInSystem": "Open with system default app",
