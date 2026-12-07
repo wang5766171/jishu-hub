@@ -17,6 +17,8 @@
  *   node scripts/e2e/run.mjs --suite command                任务指挥台：入口 / 新建表单 / 英文态 / 档位 / 设置 / 侧边面板 / 档案库位置（CC-8 回归要模型）
  *   node scripts/e2e/run.mjs --suite command-live           任务指挥台·真实路径：每块建一个真实任务让模型执行（需要模型与已构建的 jishu-cli；占模型用量，每块 10~25 分钟）
  *   node scripts/e2e/run.mjs --suite full                   全量
+ *   node scripts/e2e/run.mjs --suite structure              结构快照：纯重构（只搬位置、不改行为）的前后对照——重构前、重构后各跑一轮到不同目录，
+ *                                                          再用 node scripts/e2e/compare-structure.mjs <前> <后> 逐字节比对
  *   可选：--project <项目名>   在指定项目里跑（默认：应用当前所在项目）
  *         --out <目录>        结果输出目录（默认 scripts/e2e/results/<时间戳>/，已 gitignore；已存在会告警）
  *         --only I1,I3        只跑指定编号（还原类用例始终执行）
