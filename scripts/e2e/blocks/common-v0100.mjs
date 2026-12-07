@@ -388,6 +388,19 @@ export async function pinnedTabs(ctx) {
     })),
   );
 }
+/** 标题栏「+」清单里的项目（名字 + 路径）：点开、读清单、按 Esc 收掉，不选。 */
+export async function listPlusProjects(ctx) {
+  const { page } = ctx;
+  await page.locator("[data-tab-new]").first().click();
+  const menu = page.locator("[data-tab-new-menu]").first();
+  await menu.waitFor({ state: "visible", timeout: 8000 });
+  const listed = await menu.locator("[data-tab-new-project]").evaluateAll((els) =>
+    els.map((el) => ({ name: (el.firstElementChild?.textContent || "").trim(), dir: el.getAttribute("title") || "" })),
+  );
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
+  return listed;
+}
 /**
  * 经标题栏「+」切到一个项目（和用户点是同一条路）：按名字全等找，找不到再按路径的结尾找。
  * run.mjs 的 --project 只在已经打开的标签之间切，没打开的项目要走这里。

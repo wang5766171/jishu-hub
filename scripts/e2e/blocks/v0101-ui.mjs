@@ -7,12 +7,12 @@
  * 拨回并读回（成败、超时、被中断都会执行）。要在会话里量的几块，当前项目一个标题唯一的会话都没有时
  * 如实跳过。UL-9 会故意让页面抛一个异常，页面错误记录里因此多一条。
  *
- * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层。
+ * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏。
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp } from "../lib-pw.mjs";
-import { manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
+import { listPlusProjects, manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -827,6 +827,138 @@ export const v0101UiCases = [
       }
       await page.keyboard.press("Escape");
       await page.locator("[data-git-branch-menu]").first().waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+      if (bad.length) throw new Error(bad.join("；"));
+      return facts;
+    },
+  },
+  {
+    id: "UL-16",
+    name: "标签栏：标签不窄于可读宽度，放不下时横向滚",
+    feature: "标题栏 · 项目标签栏（B2-5）",
+    steps: "读运行前的标签 → 经「+」逐个加项目标签，加到标签条放不下为止 → 量每个标签的宽、名字露出几个字、悬浮提示 → 在标签条上滚滚轮，量滚动位置和哪一头渐隐 → 再经「+」打开一个项目，量当前标签在不在视野里 → 视口压到 800 宽再量一遍标签宽 → 关掉这一趟加的标签、切回原来的项目",
+    expect: "每个标签都不窄于 7.5rem（约 112px）；名字放不下时也至少留 4 个字；悬浮提示写全称和路径；放不下时滚滚轮标签条横着滚、藏着标签的那一头渐隐；经「+」新打开的当前标签整个在视野里",
+    needs: "none",
+    restore: restoreTabsAfterPlus,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const bad = [];
+      /** 标签条和每个标签：宽、名字的宽、截没截断、悬浮提示、在不在视野里。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const strip = document.querySelector("[data-tab-strip]");
+          const box = strip.getBoundingClientRect();
+          const style = getComputedStyle(strip);
+          const tabs = [...strip.querySelectorAll("[data-project-tab]")].map((el) => {
+            const label = el.querySelector("span.truncate");
+            const r = el.getBoundingClientRect();
+            return {
+              text: label.textContent,
+              w: +r.width.toFixed(1),
+              labelW: +label.getBoundingClientRect().width.toFixed(1),
+              truncated: label.scrollWidth > label.clientWidth,
+              title: el.getAttribute("title"),
+              current: !el.hasAttribute("draggable"),
+              inView: r.left >= box.left - 0.5 && r.right <= box.right + 0.5,
+            };
+          });
+          return {
+            viewport: [window.innerWidth, window.innerHeight],
+            stripW: strip.clientWidth,
+            scrollW: strip.scrollWidth,
+            scrollLeft: +strip.scrollLeft.toFixed(1),
+            overflowing: strip.scrollWidth > strip.clientWidth + 1,
+            fade: strip.getAttribute("data-tab-overflow"),
+            mask: style.maskImage || style.webkitMaskImage,
+            tabs,
+          };
+        });
+      // 最小可读宽度按根字号算（7.5rem）；一个汉字按标签的字号算
+      const units = await page.evaluate(() => {
+        const label = document.querySelector("[data-tab-strip] span.truncate");
+        return { rem: parseFloat(getComputedStyle(document.documentElement).fontSize), char: label ? parseFloat(getComputedStyle(label).fontSize) : 12 };
+      });
+      const minWidth = 7.5 * units.rem;
+      const check = (m, label) => {
+        if (!m.tabs.length) bad.push(`${label}：标签条上一个标签都没有`);
+        for (const tab of m.tabs) {
+          if (tab.w < minWidth - 0.6) bad.push(`${label}：「${tab.text}」宽 ${tab.w}px（应不低于 ${minWidth.toFixed(1)}）`);
+          if (tab.truncated && tab.labelW < 4 * units.char - 0.6) bad.push(`${label}：「${tab.text}」被截断后名字只剩 ${tab.labelW}px（不够 4 个字）`);
+          if (!tab.title || !tab.title.startsWith(tab.text + "\n")) bad.push(`${label}：「${tab.text}」的悬浮提示是「${tab.title}」（应以全称开头，第二行是路径）`);
+        }
+      };
+
+      const before = await measure();
+      check(before, "运行前");
+      const facts = { 运行前: { 标签数: before.tabs.length, 条带宽: before.stripW, 内容宽: before.scrollW, 最窄: Math.min(...before.tabs.map((t) => t.w)) } };
+      if (!before.overflowing) {
+        // 还放得下：滚滚轮不该动
+        const box = await page.locator("[data-tab-strip]").first().boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.wheel(0, 120);
+        await ctx.app.sleep(300);
+        if ((await measure()).scrollLeft !== 0) bad.push("标签条放得下，滚滚轮却动了");
+      }
+
+      // 经「+」逐个加项目标签，加到放不下为止（最多 12 个；项目不够就如实说）。
+      // 哪些已经开着按路径认（标签的悬浮提示第二行就是路径）。
+      const norm = (dir) => String(dir).replaceAll("\\", "/").toLowerCase().replace(/\/+$/, "");
+      const openDirs = new Set(before.tabs.map((t) => norm((t.title || "").split("\n")[1] ?? "")));
+      let full = before;
+      const addedNames = [];
+      for (let i = 0; i < 12 && !full.overflowing; i++) {
+        const fresh = (await listPlusProjects(ctx)).find((item) => item.dir && !openDirs.has(norm(item.dir)));
+        if (!fresh) break;
+        const opened = await openProjectViaPlus(ctx, fresh.name);
+        openDirs.add(norm(opened.dir));
+        addedNames.push(opened.name);
+        full = await measure();
+      }
+      facts.加标签 = { 加了几个: addedNames.length, 名字: addedNames };
+      check(full, "加到放不下");
+      await ctx.shot("UL-16-标签栏-放不下");
+
+      if (!full.overflowing) {
+        ctx.warn(`「+」清单里的项目不够多（这一趟加了 ${addedNames.length} 个），标签条始终放得下：横向滚动那几步没量到`);
+      } else {
+        // 刚经「+」打开的项目排在最末尾：标签条自己滚到看得见它，左边藏着标签 → 左边渐隐
+        //（只滚到看得见当前标签为止，末尾那 7.5px 留白可能还没滚到头，所以右边也可能标着渐隐）
+        const current = full.tabs.find((t) => t.current);
+        if (current && !current.inView) bad.push("经「+」新打开的当前标签没有整个露在视野里");
+        if (!(full.scrollLeft > 0)) bad.push(`标签条放不下，却停在最左边（滚动位置 ${full.scrollLeft}）`);
+        if (full.fade !== "left" && full.fade !== "both") bad.push(`左边藏着标签，渐隐标的是「${full.fade}」（应 left 或 both）`);
+        if (!/linear-gradient/.test(full.mask)) bad.push(`标签条没有渐隐遮罩（读到「${full.mask}」）`);
+        facts.放不下 = { 标签数: full.tabs.length, 条带宽: full.stripW, 内容宽: full.scrollW, 滚动位置: full.scrollLeft, 渐隐: full.fade, 最窄: Math.min(...full.tabs.map((t) => t.w)), 最窄的名字: full.tabs.reduce((a, b) => (a.w < b.w ? a : b)).text };
+
+        // 在标签条上滚滚轮：往左滚回去，再往右滚一段
+        const box = await page.locator("[data-tab-strip]").first().boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.wheel(0, -10000);
+        await ctx.app.sleep(500);
+        const left = await measure();
+        if (Math.abs(left.scrollLeft) > 1) bad.push(`滚轮往左滚到底后停在 ${left.scrollLeft}（应 0）`);
+        if (left.fade !== "right") bad.push(`右边藏着标签，渐隐标的是「${left.fade}」（应 right）`);
+        check(left, "滚到最左边");
+        await page.mouse.wheel(0, 200);
+        await ctx.app.sleep(500);
+        const mid = await measure();
+        if (mid.scrollLeft <= left.scrollLeft + 1) bad.push(`在标签条上滚滚轮，滚动位置没变（${left.scrollLeft} → ${mid.scrollLeft}）`);
+        check(mid, "滚轮滚过之后");
+        facts.滚轮 = { 到底: left.scrollLeft, 渐隐: left.fade, 往回滚: mid.scrollLeft, 渐隐之后: mid.fade };
+        await ctx.shot("UL-16-标签栏-滚轮之后");
+      }
+
+      // 窄窗口：标签多时最容易挤成「j…」，压到 800 宽再量一遍
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: 800, height: viewport.height });
+      await ctx.app.sleep(700);
+      const narrow = await measure();
+      check(narrow, "800 宽");
+      facts["800宽"] = { 标签数: narrow.tabs.length, 条带宽: narrow.stripW, 内容宽: narrow.scrollW, 最窄: Math.min(...narrow.tabs.map((t) => t.w)), 渐隐: narrow.fade };
+      await ctx.shot("UL-16-标签栏-800宽");
+      await ctx.app.setViewport(viewport);
+      await ctx.app.sleep(400);
+
       if (bad.length) throw new Error(bad.join("；"));
       return facts;
     },
