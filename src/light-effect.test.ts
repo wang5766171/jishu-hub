@@ -64,10 +64,9 @@ const CONSUMERS: Array<{ file: string; anchor: string; mustHave: string[]; atLea
     anchor: "rounded-xl bg-card shadow-panel",
     mustHave: ["shadow-panel", "focus-within:shadow-[var(--elevation-panel),var(--glow-focus)]", "transition-shadow"],
   },
-  { file: "components/observability/tool-call-card/ToolCallCard.tsx", anchor: "rounded-[8px] border bg-[var(--tool-card-bg)]", mustHave: ["shadow-lift"] },
-  { file: "components/observability/tool-call-card/ToolGroup.tsx", anchor: "rounded-[8px] border bg-[var(--tool-card-bg)]", mustHave: ["shadow-lift"] },
-  { file: "features/session-kernel/shell/turn-group-view.tsx", anchor: "rounded-[8px] border border-l1 bg-", mustHave: ["shadow-lift"], atLeast: 2 },
   { file: "components/ui/button.tsx", anchor: "border border-l2 bg-background shadow-lift", mustHave: ["shadow-lift"] },
+  // 工具卡（ToolCallCard / ToolGroup / 回合组的「已工作」）原先在这里登记 shadow-lift；v0.10.1 需求1 B2-4
+  // 按紧凑工作台改成「hairline 描边、不铺投影」，登记撤掉，下面另有一条守着它们不许再把投影加回来。
 ];
 /** Tailwind 默认的投影档位（接了令牌的行里不许再出现）。 */
 const DEFAULT_SHADOW = /\bshadow-(?:xs|sm|md|lg|xl|2xl)\b/;

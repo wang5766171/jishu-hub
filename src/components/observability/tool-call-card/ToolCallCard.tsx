@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type { ToolCall } from "./types";
 import { StatusBadge } from "./status-badge";
+import { ToolStatusDot } from "./status-dot";
 import { KindIcon, kindLabel } from "./kind-icon";
 import { FileReadBody } from "./bodies/FileEditBody";
 import { ShellExecBody } from "./bodies/ShellExecBody";
@@ -108,7 +109,7 @@ const statusBorder: Record<ToolCall["status"], string> = {
   pending: "border-dashed border-muted-foreground/35",
   running: "border-solid border-[var(--tool-card-border)]",
   success: "border-solid border-[var(--tool-card-border)]",
-  error: "border-solid border-[var(--tool-error)] ring-1 ring-[var(--tool-error)]/30",
+  error: "border-solid border-[var(--tool-error)]",
   aborted: "border-solid border-muted-foreground/25 opacity-70",
 };
 
@@ -186,16 +187,18 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
     <div
       style={{ fontSize: "var(--font-size-prose)" }}
       className={cn(
-        "overflow-hidden rounded-[8px] border bg-[var(--tool-card-bg)] text-[1em] shadow-lift transition-colors",
+        // v0.10.1 需求1 B2-4：圆角与输入 / 卡片一档，hairline 描边，不铺投影；失败时描边用错误色
+        "overflow-hidden rounded-lg border bg-[var(--tool-card-bg)] text-[1em] transition-colors",
         statusBorder[call.status],
       )}
     >
       <button
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 bg-[var(--tool-card-header-bg)] px-3 py-2 text-left hover:bg-[var(--color-accent)]/45 transition-fast"
+        className="w-full min-h-(--row-h) flex items-center gap-2 px-3 py-1 text-left hover:bg-hover transition-fast"
       >
+        <ToolStatusDot status={call.status} />
         <KindIcon kind={call.kind} />
-        <span className="text-[0.73em] font-semibold text-muted-foreground uppercase tracking-wide">
+        <span className="text-2xs font-semibold text-muted-foreground uppercase tracking-wide">
           {headerLabel}
         </span>
         <span
@@ -226,7 +229,7 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
                 setCommandExpanded(!commandExpanded);
               }
             }}
-            className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[0.78em] text-muted-foreground hover:bg-[var(--color-accent)] hover:text-foreground"
+            className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             {commandExpanded ? t("tools.commandCollapse") : commandToggleLabel}
           </span>
@@ -253,7 +256,7 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
                 openViewer({ kind: diff ? "diff" : "file", path, diff });
               }
             }}
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-[var(--color-accent)] hover:text-foreground"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             <FileSearch className="h-3.5 w-3.5" />
           </span>

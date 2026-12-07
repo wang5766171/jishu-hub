@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ToolCallCard } from "./ToolCallCard";
+import { ToolStatusDot, overallStatus } from "./status-dot";
 import type { ToolCall } from "./types";
 
 interface ToolGroupProps {
@@ -22,18 +23,18 @@ export const ToolGroup = memo(function ToolGroup({ calls, defaultExpanded }: Too
     <div
       style={{ fontSize: "var(--font-size-prose)" }}
       className={cn(
-        "overflow-hidden rounded-[8px] border bg-[var(--tool-card-bg)] text-[1em] shadow-lift transition-colors",
-        hasError
-          ? "border-[var(--tool-error)] ring-1 ring-[var(--tool-error)]/30"
-          : "border-[var(--tool-card-border)]",
+        // v0.10.1 需求1 B2-4：圆角与输入 / 卡片一档、不铺投影；有失败时描边用错误色
+        "overflow-hidden rounded-lg border bg-[var(--tool-card-bg)] text-[1em] transition-colors",
+        hasError ? "border-[var(--tool-error)]" : "border-[var(--tool-card-border)]",
       )}
     >
       <button
         onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
         data-tool-group-toggle=""
-        className="w-full flex items-center gap-2 bg-[var(--tool-card-header-bg)] px-3 py-2 text-left hover:bg-[var(--color-accent)]/45 transition-fast"
+        className="w-full min-h-(--row-h) flex items-center gap-2 px-3 py-1 text-left hover:bg-hover transition-fast"
       >
+        <ToolStatusDot status={overallStatus(calls.map((c) => c.status))} />
         <span className="text-[0.95em] font-semibold text-[var(--color-foreground)] truncate">
           {summary}
         </span>
@@ -48,7 +49,7 @@ export const ToolGroup = memo(function ToolGroup({ calls, defaultExpanded }: Too
       </button>
 
       {expanded && (
-        <div className="space-y-1.5 border-t border-l1 p-2">
+        <div className="space-y-1 border-t border-l1 p-2">
           {calls.map((call) => (
             <ToolCallCard key={call.id} call={call} />
           ))}

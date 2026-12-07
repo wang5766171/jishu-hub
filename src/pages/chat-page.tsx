@@ -114,6 +114,7 @@ import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
 import { ComposerContextFooter, ComposerFooterItem, COMPOSER_FOOTER_TRIGGER_CLASS } from "@/components/sessions/composer-context-footer";
+import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "@/components/sessions/user-bubble";
 import { ModelPickerMenu } from "@/components/sessions/model-picker-menu";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
@@ -2083,7 +2084,7 @@ export function ChatPage({
                   }));
                 if (visible.length === 0) return null;
                 return (
-                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-2 px-4 py-1">
+                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-1">
                     {visible.map((msg, i) => {
                       const textBlock = msg.content.find((c) => c.type === "text");
                       const text = textBlock?.text ?? "";
@@ -2095,7 +2096,7 @@ export function ChatPage({
                           className="w-full flex justify-end"
                           data-user-message="true"
                         >
-                          <div className="max-w-[88%] min-w-0 flex flex-col items-end">
+                          <div className={USER_BUBBLE_WRAP_CLASS}>
                             <div className="flex items-center gap-2 mb-0.5 text-2xs">
                               <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 dark:text-amber-500">
@@ -2104,7 +2105,7 @@ export function ChatPage({
                               </span>
                             </div>
                             <div
-                              className="rounded-xl px-3 py-2 bg-[var(--message-user-bg)] text-[var(--message-user-fg)] overflow-hidden min-w-0 max-w-full"
+                              className={`${USER_BUBBLE_CLASS} overflow-hidden min-w-0 max-w-full`}
                               style={{ fontSize: "var(--font-size-prose)" }}
                             >
                               <InlineImages text={attachmentsText} />

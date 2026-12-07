@@ -13,6 +13,7 @@ import type { RenderItem } from "@/components/sessions/message-view";
 import { fileChangesSummary, type FileChangeEntry } from "@/features/session-kernel/view-model/build-turn-segments";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
+import { ToolStatusDot, overallStatus } from "@/components/observability/tool-call-card/status-dot";
 
 export interface TurnGroupViewProps {
   /** 重组后的三段。 */
@@ -47,10 +48,11 @@ export const TurnGroupView = memo(function TurnGroupView({
   }, [segments]);
 
   return (
-    <div className="space-y-2">
+    // v0.10.1 需求1 B2-4（紧凑工作台）：过程行和正文之间 12px；展开后过程行之间 4px（见下面那一行）
+    <div className="space-y-(--space-3)">
       {hasWork && (
         <div
-          className="overflow-hidden rounded-[8px] border border-l1 bg-[var(--tool-card-bg)] shadow-lift"
+          className="overflow-hidden rounded-lg border border-l2 bg-[var(--tool-card-bg)]"
           data-turn-work
         >
           <button
@@ -58,8 +60,10 @@ export const TurnGroupView = memo(function TurnGroupView({
             onClick={() => setWorkOpen(!workOpen)}
             aria-expanded={workOpen}
             data-turn-work-toggle=""
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-hover"
+            className="flex min-h-(--row-h) w-full items-center gap-2 px-3 py-1 text-left text-2xs text-muted-foreground transition-fast hover:bg-hover"
           >
+            {/* 表头 32px、说明字字号；状态色只上在这个点上——有失败的工具就是红的 */}
+            <ToolStatusDot status={workStatus(segments.workItems)} />
             <Hammer className="h-3.5 w-3.5 shrink-0" />
             <span className="font-medium">{i18n.t("turnGroup.workedCount", { count: segments.workCount, defaultValue: "" })}</span>
             <span className="ml-auto shrink-0">
@@ -71,7 +75,7 @@ export const TurnGroupView = memo(function TurnGroupView({
             </span>
           </button>
           {workOpen && (
-            <div className="space-y-3 border-t border-l1 p-2">
+            <div className="space-y-1 border-t border-l1 p-2">
               {/* 用户裁决（实测 21:58）：展开直接平铺工具卡与思考（卡自带
                   分类标识——图标+中文名），不加中间分组层（层级简化对齐 zcode）。 */}
               {renderWorkItems(segments.workItems)}
@@ -87,6 +91,13 @@ export const TurnGroupView = memo(function TurnGroupView({
   );
 });
 
+/** 「已工作」那一行的状态点：把里面所有工具调用的状态合起来算；没有工具调用（只有思考 / 交互）算完成。 */
+function workStatus(items: RenderItem[]): Parameters<typeof ToolStatusDot>[0]["status"] {
+  return overallStatus(
+    items.flatMap((item) => (item.kind === "tool-group" ? item.calls.map((call) => call.status) : [])),
+  );
+}
+
 // 三轮评审 P1-6：操作徽标走 i18n（按需解析，语言切换即生效）。
 function opLabel(op: FileChangeEntry["op"]): string {
   const key = op === "edit" ? "opEdit" : op === "write" ? "opWrite" : "opDelete";
@@ -97,13 +108,13 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
   const [open, setOpen] = useState(false);
   return (
     <div
-      className="overflow-hidden rounded-[8px] border border-l1 bg-accent/20 shadow-lift"
+      className="overflow-hidden rounded-lg border border-l2 bg-fill"
       data-turn-file-changes
     >
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground transition-fast hover:bg-hover"
+        className="flex min-h-(--row-h) w-full items-center gap-2 px-3 py-1 text-left text-2xs text-muted-foreground transition-fast hover:bg-hover"
       >
         <FileDiff className="h-3.5 w-3.5 shrink-0" />
         <span className="font-medium">{i18n.t("turnGroup.fileChangesSummary", { summary: fileChangesSummary(changes), defaultValue: "" })}</span>

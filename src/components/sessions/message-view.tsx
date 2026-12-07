@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
+import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "@/components/sessions/user-bubble";
 import { devLog } from "@/lib/dev-log";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
@@ -904,7 +905,7 @@ function UserBubbleImpl({
 
   return (
     <div className="w-full flex justify-end">
-      <div className="max-w-[88%] min-w-0 flex flex-col items-end">
+      <div className={USER_BUBBLE_WRAP_CLASS}>
         <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
           {onDismissUnsent && (
@@ -918,7 +919,7 @@ function UserBubbleImpl({
         <div
           ref={bubbleRef}
           style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-          className="min-w-0 max-w-full space-y-1.5 rounded-xl px-3 py-2 bg-[var(--message-user-bg)] text-[var(--message-user-fg)]"
+          className={cn("min-w-0 max-w-full space-y-1.5", USER_BUBBLE_CLASS)}
         >
           {editing ? (
             // 需求13：原位编辑（zcode 式）——textarea 预填原话，Enter 提交
@@ -1674,7 +1675,7 @@ export const MessageView = memo(function MessageView({
             </span>
           </div>
         )}
-        <div ref={listRef} className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-2 px-4 py-3">
+        <div ref={listRef} className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3">
           {listChildren}
         </div>
       </div>

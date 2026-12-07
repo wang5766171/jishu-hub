@@ -12,6 +12,7 @@ import { EmbeddedToolPills, UserTextWithPills, hasKnownToolToken, scanToolIdsFro
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
 import { jishuUrlTransform } from "@/lib/markdown-url";
 import { ArtifactLink } from "./artifact-link";
+import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "./user-bubble";
 import { ToolGroup } from "@/components/observability/tool-call-card";
 import { resolveToolKind } from "@/components/observability/tool-call-card/types";
 import type { ToolCall } from "@/components/observability/tool-call-card";
@@ -325,7 +326,10 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   }, [interactionPartKey]);
 
   return (
-    <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-2 px-4 py-3">
+    // v0.10.1 需求1 B2-4：这里不加入场动画。真实模型实测：发送后这一块一轮里会挂载两三次（会话号解析前后
+    // 换 key 等），样式表里的 message-appear 挂上去一轮要滑入两下；按原话和时刻认「第二次挂载」也认不准。现状本来
+    // 就没有消息入场动画，维持不加（见批次测试/问题 的观察）。
+    <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3">
       {/* User message bubble。扩展命令不留用户气泡（与 TUI 一致：命令执行完就回到
           输入提示）——修前执行期间先出一个带编辑入口的气泡、结束后整条消失。 */}
       {resolvedUserMessage && !state?.extensionCommand && (
@@ -567,7 +571,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
   const imageOnlyEdit = !stripped && text.includes("JISHU_HUB_IMAGES");
   return (
     <div className="w-full flex justify-end" data-user-message="true">
-      <div className="max-w-[88%] min-w-0 flex flex-col items-end">
+      <div className={USER_BUBBLE_WRAP_CLASS}>
         <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
         </div>
@@ -575,7 +579,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
           ref={bubbleRef}
           // 正文字号跟回放的用户气泡同源（字号设置对两边一样生效）
           style={{ fontSize: "var(--font-size-prose)", ...(editing && editWidth ? { width: Math.max(editWidth, 260) } : {}) }}
-          className="rounded-xl px-3 py-2 bg-[var(--message-user-bg)] text-[var(--message-user-fg)] whitespace-pre-wrap break-all overflow-hidden min-w-0 max-w-full"
+          className={`${USER_BUBBLE_CLASS} whitespace-pre-wrap break-all overflow-hidden min-w-0 max-w-full`}
         >
           {editing ? (
             <div className="flex flex-col gap-2" onKeyDown={(e) => {
@@ -674,7 +678,7 @@ function UserBubble({ text, guided }: { text: string; guided?: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="w-full flex justify-end" data-user-message="true">
-      <div className="max-w-[88%] min-w-0 flex flex-col items-end">
+      <div className={USER_BUBBLE_WRAP_CLASS}>
         <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
           {guided ? (
@@ -685,7 +689,7 @@ function UserBubble({ text, guided }: { text: string; guided?: boolean }) {
           ) : null}
         </div>
         <div
-          className="rounded-xl px-3 py-2 bg-[var(--message-user-bg)] text-[var(--message-user-fg)] whitespace-pre-wrap break-all overflow-hidden min-w-0 max-w-full"
+          className={`${USER_BUBBLE_CLASS} whitespace-pre-wrap break-all overflow-hidden min-w-0 max-w-full`}
           style={{ fontSize: "var(--font-size-prose)" }}
         >
           <InlineImages text={text} />

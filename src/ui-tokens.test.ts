@@ -85,17 +85,17 @@ const CAPTION_PX = Number.parseFloat(/--font-size-caption:\s*([\d.]+)px/.exec(IN
 const ARBITRARY_SIZE = /(?<![\w-])((?:[a-z-]+:)*)text-\[(\d+(?:\.\d+)?(?:px|rem|em|pt|%))\](?![\w-])/g;
 
 /** 还允许写任意值字号的地方，以及允许写成什么。登记的是「文件 → 允许的写法」：
- *  - 工具卡与输入区脚注里的 em 相对字号：跟着正文字号缩放，是另一条通道，等消息区重刷时处理；
+ *  - 工具卡与输入区脚注里的 em 相对字号：跟着正文字号缩放，是另一条通道。低于下限的三档
+ *    （0.73 / 0.78em）在需求1 B2-4 刷消息区时换成了 text-2xs，这里只剩不低于下限的；
  *  - 12 / 13px：不低于下限，换成 text-xs / text-sm 会连带行高一起变，等对应的面重刷时处理；
  *  - 新对话欢迎语的大字：字号阶里还没有对应的一档。 */
 const ARBITRARY_SIZE_OK: Record<string, string[]> = {
-  "components/observability/tool-call-card/ToolCallCard.tsx": ["0.82em", "0.92em", "1em", "0.73em", "0.95em", "0.78em", "0.9em"],
+  "components/observability/tool-call-card/ToolCallCard.tsx": ["0.82em", "0.92em", "1em", "0.95em", "0.9em"],
   "components/observability/tool-call-card/ToolGroup.tsx": ["1em", "0.95em", "0.82em"],
   "components/observability/tool-call-card/bodies/FileEditBody.tsx": ["0.95em"],
   "components/observability/tool-call-card/bodies/OtherBody.tsx": ["0.95em", "0.85em"],
   "components/observability/tool-call-card/bodies/SearchBody.tsx": ["0.95em"],
-  "components/observability/tool-call-card/bodies/ShellExecBody.tsx": ["0.95em", "0.85em", "0.78em"],
-  "components/observability/tool-call-card/status-badge.tsx": ["0.73em"],
+  "components/observability/tool-call-card/bodies/ShellExecBody.tsx": ["0.95em", "0.85em"],
   "components/sessions/composer-context-footer.tsx": ["0.92em"],
   "components/sessions/conversation-content.tsx": ["12px"],
   "components/sessions/turn-rail.tsx": ["13px"],
@@ -121,13 +121,13 @@ const RUNTIME_CSS_VARS: Record<string, string> = {
 };
 
 /** 还允许直接写 bg-accent 的地方——都是中性填充，不是「选中」：
- *  智能体切换面板顶部的色块、侧栏计数徽标底、骨架屏底色、带主色描边的档位开关片、回合组的淡底。 */
+ *  智能体切换面板顶部的色块、侧栏计数徽标底、骨架屏底色、带主色描边的档位开关片。
+ *  （回合组「文件改动」卡的淡底原先是 bg-accent/20，需求1 B2-4 换成了 bg-fill。） */
 const STATIC_ACCENT_OK = [
   "agents/AgentSwitcher.tsx",
   "components/sidebar/workspace-sidebar.tsx",
   "components/ui/skeleton.tsx",
   "features/command-center/components/tier-selector.tsx",
-  "features/session-kernel/shell/turn-group-view.tsx",
 ];
 
 /** 一行里的各个字符串字面量（"…" 与 `…`，只看同一行内的）。 */

@@ -115,6 +115,8 @@ select option {
   --static-accent-598-a10: hsl(217.2 91.2% 59.8% / 0.10);
   --static-accent-598-a12: hsl(217.2 91.2% 59.8% / 0.12);
   --static-accent-brand: #2f80ed;
+  /* 用户气泡的淡底（v0.10.1 需求1 B2-4）：品牌蓝 12%，彩色配色用 */
+  --static-accent-brand-a12: rgb(47 128 237 / 0.12);
   /* 氛围光斑用的几档（v0.10.1 需求1 A4-3）：亮色是浅蓝 + 青，暗色是强调蓝 + 状态绿。
      「模糊」写进这三档色标里（预烘焙），光斑元素自己不带滤镜。 */
   --static-ambient-sky-870-100-a08: hsl(222 100% 87% / 0.08);
@@ -174,6 +176,8 @@ select option {
   --static-tint-sky-970: hsl(210 35% 97%);
   --static-tint-sky-960: hsl(210 35% 96%);
   --static-tint-sky-860: hsl(210 25% 86%);
+  /* 用户气泡在暗色下的底（v0.10.1 需求1 B2-4）：偏蓝的深灰，和暗色面同族 */
+  --static-tint-bluish-850: hsl(215 25% 22%);
 
   --static-palette-blue-400: #60a5fa;
   --static-palette-blue-500: #3b82f6;
@@ -596,7 +600,9 @@ select option {
   --tool-bg-other: var(--static-neutral-960-50);
 
   /* Conversation surfaces */
-  --message-user-bg: var(--static-neutral-920-50);
+  /* 用户气泡（v0.10.1 需求1 B2-4）：从灰块 / 实色强调底改成强调色的淡底 + 正文字色——「这是你说的」靠淡底和右对齐
+     表达，不再整块压深。主题向导和主题插件照旧可以改这两个变量。 */
+  --message-user-bg: var(--static-accent-530-a06);
   --message-user-fg: var(--color-foreground);
   --message-assistant-bg: transparent;
   --message-assistant-fg: var(--color-foreground);
@@ -638,8 +644,8 @@ select option {
   --icon-send-fg: var(--static-gray-1000);
   --floating-indicator: var(--static-palette-emerald-500);
 
-  --message-user-bg: var(--static-accent-brand);
-  --message-user-fg: var(--static-gray-1000);
+  --message-user-bg: var(--static-accent-brand-a12);
+  --message-user-fg: var(--color-foreground);
   --message-thinking-bg: var(--static-tint-sky-970-a90);
   --tool-card-header-bg: var(--static-tint-sky-970);
   --tool-card-border: var(--static-tint-sky-860);
@@ -706,7 +712,7 @@ select option {
   --icon-success: var(--static-palette-emerald-400);
   --floating-indicator: var(--static-palette-blue-400);
 
-  --message-user-bg: var(--static-neutral-200-50);
+  --message-user-bg: var(--static-tint-bluish-850);
   --message-thinking-bg: var(--static-neutral-150-50-a85);
   --tool-card-bg: var(--static-neutral-120-60);
   --tool-card-header-bg: var(--static-neutral-150-50);
