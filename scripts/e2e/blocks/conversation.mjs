@@ -99,6 +99,56 @@ export const conversationCases = [
     },
   },
   {
+    id: "C5",
+    name: "一轮里消息区不播入场动画（流式那一块会挂载多次，加了会重播）",
+    feature: "消息区入场动画（v0.10.1 需求1 B2-4）",
+    steps: "新对话 → 在页面里挂监听：消息区的入场动画启动了几次、流式那一块被挂载了几次 → 发一句、等回合结束 → 再发一句、再等 → 读数；最后看回放的消息行有没有带着入场动画",
+    expect: "两轮里消息区的入场动画一次都不启动；回放的消息行没有入场动画。（流式那一块一轮里会挂载两三次，所以现状不加入场动画——要加，先让这条用例量到的挂载次数变成 1）",
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      if (ctx.state.modelOk === false) ctx.skip("模型不可用（本轮已判定：发送后回合未启动）");
+      /** 开一个新对话、挂上监听、发一句并等回合结束。返回累计读数：入场动画启动了几次、带那个类的元素挂了几次。 */
+      const turnWithCounter = async (text) => {
+        await beginConversation(ctx);
+        await page.evaluate(() => {
+          window.__entry = { starts: 0, mounts: 0 };
+          document.addEventListener("animationstart", (event) => {
+            if (event.target instanceof Element && event.target.closest('[data-turn-scope="main"], .message-stream') && getComputedStyle(event.target).animationName !== "none") window.__entry.starts++;
+          }, true);
+          // 新对话页还没有「消息区」那个范围标记（发完第一句、会话解析出来才有）：监听挂在整个页面上
+          new MutationObserver((records) => {
+            for (const record of records) {
+              for (const node of record.addedNodes) {
+                if (node instanceof Element && node.classList.contains("message-appear")) window.__entry.mounts++;
+              }
+            }
+          }).observe(document.body, { childList: true, subtree: true });
+        });
+        await app.send(text);
+        const started = await page.locator('button[title="停止"]').first().waitFor({ state: "visible", timeout: 15000 }).then(() => true, () => false);
+        if (!started) {
+          ctx.state.modelOk = false;
+          ctx.skip("模型不可用：发送后 15 秒内回合未启动（请检查模型配置 / 网络）");
+        }
+        ctx.state.modelOk = true;
+        await finishTurn(ctx);
+        return page.evaluate(() => ({ ...window.__entry }));
+      };
+      await turnWithCounter("请只回复两个字：收到");
+      const second = await turnWithCounter("再回复两个字：好的");
+      const bad = [];
+      // 监听是每轮重挂的、读数各自从 0 起
+      if (second.starts !== 0) bad.push(`第二轮里消息区的动画启动了 ${second.starts} 次（现状不加入场动画，应 0 次）`);
+      if (second.mounts !== 0) bad.push(`第二轮里带 message-appear 的元素挂了 ${second.mounts} 次（应 0）`);
+      const replayAnimated = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-turn-scope="main"] .message-stream > div > [data-message-index]')].filter((el) => getComputedStyle(el).animationName !== "none").length,
+      );
+      if (replayAnimated) bad.push(`回放的消息行有 ${replayAnimated} 行带着入场动画`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 第二轮: second };
+    },
+  },
+  {
     id: "I2",
     name: "拖拽调序生效",
     feature: "流式中暂存消息的拖拽排序（A7 R2「合成 DragEvent 未生效」）",

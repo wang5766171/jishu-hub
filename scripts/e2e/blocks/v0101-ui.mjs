@@ -342,6 +342,8 @@ export const v0101UiCases = [
             sidebar: box(sidebar),
             scroller: box(scroller),
             scrollerPadding: getComputedStyle(scroller).paddingLeft,
+            // 列表能滚时右边那条 6px 的滚动条占着位置：行的右边离侧栏就多出这一段
+            scrollbar: scroller.offsetWidth - scroller.clientWidth,
             rows: rows.slice(0, 3).map(box),
             rowCount: rows.length,
             header: { ...box(header), cls: header.className },
@@ -359,7 +361,7 @@ export const v0101UiCases = [
       for (const [i, row] of g1.rows.entries()) {
         if (!near(row.h, 32, 1)) bad.push(`第 ${i + 1} 个会话行高 ${row.h.toFixed(1)}px（应为 32）`);
         if (!near(row.x - g1.sidebar.x - g1.sidebar.bl, 3, 0.6)) bad.push(`第 ${i + 1} 个会话行左边离侧栏 ${((row.x - g1.sidebar.x - g1.sidebar.bl)).toFixed(1)}px（应为 3）`);
-        if (!near(sidebarInnerRight - (row.x + row.w), 3, 0.6)) bad.push(`第 ${i + 1} 个会话行右边离侧栏 ${(sidebarInnerRight - row.x - row.w).toFixed(1)}px（应为 3）`);
+        if (!near(sidebarInnerRight - (row.x + row.w), 3 + g1.scrollbar, 0.6)) bad.push(`第 ${i + 1} 个会话行右边离侧栏 ${(sidebarInnerRight - row.x - row.w).toFixed(1)}px（应为 3${g1.scrollbar ? ` + 滚动条 ${g1.scrollbar}` : ""}）`);
         if (!near(parseFloat(row.radius), 10, 0.6)) bad.push(`第 ${i + 1} 个会话行圆角 ${row.radius}（应为 10px）`);
         if (row.bb !== "0px") bad.push(`第 ${i + 1} 个会话行还有底边线 ${row.bb}`);
       }
@@ -633,4 +635,104 @@ export const v0101UiCases = [
       return { "1440": wide, "800": { 面板宽: narrow.面板宽, 工具条高: narrow.工具条高 }, "800加右侧栏": squeezed };
     },
   },
+  {
+    id: "UL-14",
+    name: "消息区与工具卡：气泡淡底、工具卡不铺投影带状态点、间距分级",
+    feature: "消息区 / 工具卡（B2-4，紧凑工作台）",
+    steps: "打开一个带用户气泡的会话 → 量气泡：圆角、内边距、底色是不是淡底、字色；量消息行之间的间距 → 找「已工作」那一行：圆角、有没有投影、表头多高、有没有状态点、表头铺没铺底色 → 展开它，量里面的工具卡 → 回放的消息行没有入场动画",
+    expect: "气泡 18px 圆角、上下 10px / 左右 16px、底色是带透明度的淡底（不是实色）、字是正文字色；消息行之间 12px；工具卡 14px 圆角、没有投影、表头不低于 32px、不铺底色、最前面有状态点；回放的消息行没有入场动画",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      // 刚重载过页面时消息行要过一会儿才画出来：先等气泡，别把「还没画」当成「没有」
+      await page.locator('[data-user-message] [class*="message-user-bg"]').first().waitFor({ state: "attached", timeout: 15000 }).catch(() => {});
+      await ctx.app.sleep(400);
+      const bad = [];
+      const px = (value) => parseFloat(value);
+      const facts = await page.evaluate(() => {
+        const bubble = document.querySelector('[data-user-message] [class*="message-user-bg"]');
+        // 消息行 = 列表容器（.message-stream 下面那一层）的直接子元素；第一遍选择器少写了一层，量到 0 行还不报错
+        const rows = [...document.querySelectorAll('[data-turn-scope="main"] .message-stream > div > [data-message-index]')];
+        const work = document.querySelector("[data-turn-work]");
+        const workHeader = work?.querySelector("[data-turn-work-toggle]");
+        const card = (el) => {
+          const cs = getComputedStyle(el);
+          return { radius: cs.borderRadius, shadow: cs.boxShadow, border: cs.borderTopWidth + " " + cs.borderTopStyle };
+        };
+        const header = (el) => {
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return { h: el.getBoundingClientRect().height, bg: cs.backgroundColor, fontSize: cs.fontSize, dot: el.querySelector("[data-tool-status-dot]")?.getAttribute("data-tool-status-dot") ?? null };
+        };
+        return {
+          bubble: bubble
+            ? { ...card(bubble), padding: getComputedStyle(bubble).padding, bg: getComputedStyle(bubble).backgroundColor, fg: getComputedStyle(bubble).color, wrapMax: getComputedStyle(bubble.parentElement).maxWidth, wrapRatio: +(bubble.parentElement.getBoundingClientRect().width / bubble.parentElement.parentElement.getBoundingClientRect().width).toFixed(3) }
+            : null,
+          rowGaps: rows.slice(1).map((row, i) => +(row.getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom).toFixed(1)),
+          // 正文字色按解析后的颜色比（令牌原文是 hsl，气泡上读到的是 rgb）
+          foreground: getComputedStyle(document.body).color,
+          work: work ? { ...card(work), header: header(workHeader) } : null,
+          animated: rows.filter((el) => getComputedStyle(el).animationName !== "none").length,
+        };
+      });
+      if (!facts.bubble) ctx.skip("这个会话里没有用户气泡");
+      if (facts.bubble.radius !== "18px") bad.push(`气泡圆角 ${facts.bubble.radius}（应 18px）`);
+      const pad = facts.bubble.padding.split(" ").map(px);
+      if (Math.abs(pad[0] - 9.4) > 0.6 || Math.abs(pad[1] - 15) > 0.6) bad.push(`气泡内边距 ${facts.bubble.padding}（应约 9.4px 15px）`);
+      if (facts.bubble.shadow !== "none") bad.push(`气泡带投影 ${facts.bubble.shadow}`);
+      const alpha = /rgba?\(([^)]+)\)/.exec(facts.bubble.bg)?.[1]?.split(/[ ,/]+/).map(Number) ?? [];
+      if (!(alpha.length === 4 ? alpha[3] < 0.2 : false)) bad.push(`气泡底色 ${facts.bubble.bg}（应是带透明度的淡底）`);
+      if (facts.bubble.fg !== facts.foreground) bad.push(`气泡字色 ${facts.bubble.fg}，正文字色 ${facts.foreground}（应一样）`);
+      if (facts.bubble.wrapMax !== "70%") bad.push(`气泡限宽 ${facts.bubble.wrapMax}（应 70%）`);
+      if (facts.rowGaps.length < 1) bad.push("这个会话只有一行消息，间距和入场动画这两条没量到——换一个多轮的会话");
+      for (const gap of facts.rowGaps) if (Math.abs(gap - 12) > 0.6) bad.push(`消息行之间 ${gap}px（应 12）`);
+      if (facts.animated) bad.push(`回放的消息行有 ${facts.animated} 行带着入场动画`);
+      if (!facts.work) {
+        ctx.warn("这个会话里没有「已工作」那一行，工具卡这一段没量到");
+      } else {
+        if (facts.work.radius !== "14px") bad.push(`「已工作」圆角 ${facts.work.radius}（应 14px）`);
+        if (facts.work.shadow !== "none") bad.push(`「已工作」带投影 ${facts.work.shadow}`);
+        if (facts.work.header.h < 31.5) bad.push(`「已工作」表头高 ${facts.work.header.h.toFixed(1)}px（应不低于 32）`);
+        if (facts.work.header.bg !== "rgba(0, 0, 0, 0)") bad.push(`「已工作」表头铺了底色 ${facts.work.header.bg}`);
+        if (!facts.work.header.dot) bad.push("「已工作」表头没有状态点");
+      }
+      await ctx.shot("UL-14-消息区");
+      // 展开看里面的工具卡
+      if (facts.work) {
+        await page.locator("[data-turn-work-toggle]").first().click();
+        await ctx.app.sleep(500);
+        const inner = await page.evaluate(() => {
+          const dot = document.querySelector("[data-turn-work] [data-tool-status-dot]");
+          if (!dot) return null;
+          const head = dot.closest("button");
+          const cardEl = head.parentElement;
+          const cs = getComputedStyle(cardEl);
+          const list = head.parentElement.parentElement;
+          const cards = [...list.children].filter((el) => el.querySelector("[data-tool-status-dot]"));
+          const gaps = cards.slice(1).map((el, i) => +(el.getBoundingClientRect().top - cards[i].getBoundingClientRect().bottom).toFixed(1));
+          return { radius: cs.borderRadius, shadow: cs.boxShadow, headerH: head.getBoundingClientRect().height, headerBg: getComputedStyle(head).backgroundColor, dots: [...list.querySelectorAll("[data-tool-status-dot]")].map((d) => d.getAttribute("data-tool-status-dot")), gaps, fontSize: getComputedStyle(dot.nextElementSibling ?? dot).fontSize };
+        });
+        if (!inner) {
+          ctx.warn("展开「已工作」后里面没有带状态点的工具卡");
+        } else {
+          facts.inner = inner;
+          if (inner.radius !== "14px") bad.push(`工具卡圆角 ${inner.radius}（应 14px）`);
+          if (inner.shadow !== "none") bad.push(`工具卡带投影 ${inner.shadow}`);
+          if (inner.headerH < 31.5) bad.push(`工具卡表头高 ${inner.headerH.toFixed(1)}px（应不低于 32）`);
+          if (inner.headerBg !== "rgba(0, 0, 0, 0)") bad.push(`工具卡表头铺了底色 ${inner.headerBg}`);
+          for (const gap of inner.gaps) if (Math.abs(gap - 3.75) > 0.6) bad.push(`展开的过程行之间 ${gap}px（应约 4）`);
+          if (pxSafe(inner.fontSize) < 10.9) bad.push(`工具卡表头里有 ${inner.fontSize} 的字（低于 11px）`);
+        }
+        await ctx.shot("UL-14-工具卡展开");
+      }
+      if (bad.length) throw new Error(bad.join("；"));
+      return facts;
+    },
+  },
 ];
+
+function pxSafe(value) {
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : 99;
+}
