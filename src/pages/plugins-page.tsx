@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { AlertCircle, Download, ExternalLink, Loader2, Plus, RefreshCw, ShieldAlert, Package } from "lucide-react";
+import { AlertCircle, ExternalLink, Loader2, Plus, RefreshCw, ShieldAlert, Package } from "lucide-react";
 import { PluginCreateDialog } from "./plugin-create-dialog";
 import { PluginDetailModal, type DrawerPluginInfo } from "./plugin-detail-modal";
 import { PluginComposeDialog } from "./plugin-compose-dialog";
@@ -21,14 +21,13 @@ import { PluginThemeWizard } from "./plugin-theme-wizard";
 import { PluginCreateEntry } from "./plugin-create-entry";
 // v0.9.7 需求3 C2：插件市场面板（精选/扩展生态/技能市场三源一套交互）。
 import { PluginMarketPanel } from "./plugin-market";
-import { marketUpdateFailures, startExtensionUpdateAll, startSkillUpdateAll, updatesPending, useMarketUpdates, type ExtensionUpdateStatus, type SkillUpdateStatus } from "./plugin-market-updates";
+import { useMarketUpdates, type ExtensionUpdateStatus, type SkillUpdateStatus } from "./plugin-market-updates";
 import { MarketSearchBox } from "./plugin-market";
 import { isMarketUpdated, subscribeMarketUpdate } from "@/lib/market-update-signal";
 import { onPluginCenterOpen, takePendingPluginCenterTarget, type PluginCenterTarget } from "@/lib/plugin-center-nav";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { PLUGIN_FORM_VALUES } from "./plugin-wizard-utils";
 import { composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
-import { fetchInstalledSkillLedger } from "@/features/equipment/installed";
 import { FileCode2 } from "lucide-react";
 import {
   Dialog,
@@ -43,6 +42,7 @@ import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
 import { renderPluginCard } from "./plugins-page/plugin-card";
 import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
+import { renderUpdateBar } from "./plugins-page/update-bar";
 import { DevLogCard } from "./plugins-page/dev-log-card";
 export { localizedPluginText, pluginDisplayName } from "./plugins-page/model";
 
@@ -757,108 +757,12 @@ export function PluginsPage({
           tab 范围——仅技能/扩展包 tab 有更新语义；当前 tab 无可更新内容
           （无市场件/无包）不显示检查更新；全部更新仅在检出新版或批量进行
           中出现。 */}
-      {(() => {
-        const updatableCount =
-          activeTab === "skill"
-            ? (result?.plugins ?? []).filter((p) => skillLedger[p.id]).length
-            : activeTab === "extension"
-              ? extSources.length
-              : 0;
-        if (updatableCount === 0) return null;
-        const isSkillTab = activeTab === "skill";
-        // 扩展包只算开着的：关着的卡不显示更新态，顶上的「全部更新」也不为它出现
-        const anyUpdate = isSkillTab
-          ? !!skillUpdates?.some((u) => u.has_update)
-          : !!extUpdates?.some((u) => u.has_update && extGui.get(`npm:${u.package}`)?.state !== "disabled");
-        const batchRunning = isSkillTab ? batchUpdates.skillRunning : batchUpdates.extensionRunning;
-        const showUpdateAll = anyUpdate || batchRunning;
-        return (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-2.5 text-xs"
-              disabled={checkingUpdates || batchRunning}
-              onClick={() =>
-                void (async () => {
-                  setCheckingUpdates(true);
-                  try {
-                    if (isSkillTab) {
-                      const skill = await invokeCommand<SkillUpdateStatus[]>("skillhub_check_updates").catch(() => null);
-                      setSkillUpdates(skill);
-                    } else {
-                      const ext = await invokeCommand<ExtensionUpdateStatus[]>("extension_check_updates").catch(() => null);
-                      setExtUpdates(ext);
-                    }
-                  } finally {
-                    setCheckingUpdates(false);
-                  }
-                })()
-              }
-            >
-              {checkingUpdates ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              <span className="ml-1">{tr("market.checkUpdates", "检查更新")}</span>
-            </Button>
-            {showUpdateAll && (
-              <Button
-                size="sm"
-                className="h-7 px-2.5 text-xs"
-                disabled={batchRunning}
-                onClick={() => {
-                  if (isSkillTab) startSkillUpdateAll();
-                  else startExtensionUpdateAll();
-                  // 批量完成后刷新本页数据（全局 store 离开不打断）。
-                  void (async () => {
-                    while (updatesPending()) await new Promise((r) => setTimeout(r, 800));
-                    try {
-                      if (isSkillTab) {
-                        const [skillsLatest, ledger] = await Promise.all([
-                          invokeCommand<SkillUpdateStatus[]>("skillhub_check_updates").catch(() => null),
-                          fetchInstalledSkillLedger(),
-                        ]);
-                        if (skillsLatest) setSkillUpdates(skillsLatest);
-                        setSkillLedgerUnreadable(ledger === null);
-                        if (ledger) setSkillLedger(ledger);
-                      } else {
-                        // 已装扩展清单不在这里重读：紧接着的 refresh() 会按「读不到
-                        // 保留原清单并标出失败」的口径重读一遍。
-                        const [latest, versions] = await Promise.all([
-                          invokeCommand<ExtensionUpdateStatus[]>("extension_check_updates").catch(() => null),
-                          // 十七轮⑧：批量更新后实装版本同步刷新。
-                          invokeCommand<Record<string, string>>("pi_package_installed_versions").catch(() => ({}) as Record<string, string>),
-                        ]);
-                        setExtVersions(versions ?? {});
-                        if (latest) setExtUpdates(latest);
-                      }
-                      await refresh();
-                      // 批量失败项如实呈现（评审修复轮关切：failed 不能无前端消费）。
-                      const failures = marketUpdateFailures();
-                      if (failures.length > 0) {
-                        void alertDialog({
-                          title: tr("env.updateFailed", "更新失败"),
-                          description: tr("market.updateFailedItems", "以下项更新失败：{{names}}").replace(
-                            "{{names}}",
-                            failures.join("、"),
-                          ),
-                        });
-                      }
-                    } catch { /* 完成刷新失败静默 */ }
-                  })();
-                }}
-              >
-                {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                <span className="ml-1">
-                  {batchRunning
-                    ? tr("market.updatingProgress", "更新中 {{d}}/{{n}}")
-                        .replace("{{d}}", String(isSkillTab ? batchUpdates.skillDone : batchUpdates.extensionDone))
-                        .replace("{{n}}", String(isSkillTab ? batchUpdates.skillTotal : batchUpdates.extensionTotal))
-                    : tr("market.updateAll", "全部更新")}
-                </span>
-              </Button>
-            )}
-          </div>
-        );
-      })()}
+      {/* 更新检查条在 update-bar.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
+      {renderUpdateBar({
+        tr, alertDialog, activeTab, result, skillLedger, extSources, extGui, skillUpdates, extUpdates,
+        batchUpdates, checkingUpdates, refresh, setCheckingUpdates, setSkillUpdates, setExtUpdates,
+        setExtVersions, setSkillLedger, setSkillLedgerUnreadable,
+      })}
 
       {/* 卡片网格：自适应列数铺满区域（v0.9.3 需求11，minmax 卡宽 ~230px）；
           批次2：叠加实现维度过滤；需求14 M4（G8）：搜索非空时跨分类展示
