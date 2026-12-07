@@ -40,6 +40,8 @@
  *   v0100-extpkg v0.10.0 需求6 §六 / 需求13（装包后反馈）——扩展包页签的开关（R6-EG1a 只读；R6-EG1b 真的关一个再打开）、
  *                扩展更新后仍显示可更新（R13-UG1 联网：内置包「卸载更新」→「更新」）。后两条改真实环境、用例里原路恢复并核对，
  *                所以不并进 full，点名才跑
+ *   v0101-ui    v0.10.1 需求1 A 部分的界面层——氛围光开关 / 氛围层 / 滚动暂停 / 拨回关（UL-2 ~ UL-4 拨真实设置，
+ *                收尾拨回）、弹窗与命令面板不透明的面、输入区聚焦光晕、全局兜底页三段式；不需要模型与网络
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -66,6 +68,7 @@ import { leadVisibilityCases } from "./blocks/lead-visibility.mjs";
 import { leadStartHygieneCases } from "./blocks/lead-start-hygiene.mjs";
 import { artifactScrollCases } from "./blocks/artifact-scroll.mjs";
 import { claudeTransportCases } from "./blocks/claude-transport.mjs";
+import { v0101UiCases } from "./blocks/v0101-ui.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -208,6 +211,11 @@ export const SUITES = {
     name: "Claude Code 两种启动方式",
     desc: "v0.10.0 需求11 / 需求12：Claude Code 经桥接程序启动、和桥接程序不在时改走的命令行方式，下发消息与按停止（要 Claude Code 已装、它自己配置里的模型可用；测试建的会话留在当前项目里）。实例按平时的办法启动时跑桥接方式的两条：CT-1 新对话发一句带双引号、百分号、竖线这些符号的话，回答原样带回；CT-2 第二轮按停止，回合停下、停完还能接着聊。实例用 node scripts/e2e/start.mjs --dead-bridge-shim 启动时跑命令行方式的四条：CT-3 新对话发同一句话，回答原样带回；CT-4 续聊的第二轮，回答原样带回；CT-5 第二轮按停止，回合 40 秒内收场、这一轮起的进程结束、停完还能接着聊；CT-6 第一轮按停止（被停下来的那一轮气泡末尾有一行「Process exited without a completion event」，拿它当凭据）。CT-7 是 Jishu Agent 的回归（第二轮按停止、停完接着聊）。对不上当前启动方式的那几条如实跳过、写明怎么换方式。会临时改输入区的当前智能体（CT-7 另把聊天模型换成 flash），每条用例的收尾钩子调回",
     cases: claudeTransportCases,
+  },
+  "v0101-ui": {
+    name: "需求1·界面规范与质感",
+    desc: "v0.10.1 需求1 A 部分的界面层（不需要模型与网络；开发实例或直启的正式构建上都能跑）：UL-1 外观页的「氛围光」一组、UL-2 拨开后会话页出现氛围层（两个光斑、没有滤镜）、UL-3 内容区滚动时光斑停下来、停下之后接着漂、UL-4 拨回关后氛围层消失、UL-5 重命名弹窗的面自己带不透明的底、UL-6 弹窗里的「取消」是描边按钮、UL-7 输入区聚焦时叠一圈光晕、UL-8 命令面板的面自己带不透明的底、UL-9 全局兜底页是三段式且重新加载能恢复。UL-2 ~ UL-4 会拨真实设置里的氛围光开关，各块收尾拨回运行前的状态并读回；要在会话里量的几块，当前项目一个标题唯一的会话都没有时如实跳过；系统开着「减少动画」时氛围光那三块跳过；UL-9 会故意让页面抛一个异常再重新加载（页面错误记录里多一条）",
+    cases: v0101UiCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
