@@ -313,4 +313,224 @@ export const v0101UiCases = [
       return { 卡片数: cards.length };
     },
   },
+  {
+    id: "UL-11",
+    name: "侧栏行系统：32px 行、色块缩进、重按钮、安静滚动条、底部渐隐",
+    feature: "会话页 / 指挥台的左栏（B2-1，紧凑工作台）",
+    steps: "打开一个会话 → 量侧栏：会话行的高、左右缩进、圆角、有没有分隔线；分组标题有没有底色和边线；「新对话」的高、圆角、投影；小图标钮的尺寸 → 鼠标进列表前后再进列表，读滚动条拇指的颜色 → 把窗口压矮让列表能滚，看底部渐隐在不在、滚到底还在不在 → 窗口恢复",
+    expect: "会话行高 32px、左右各缩进 3px、圆角 10px、没有分隔线；分组标题是说明字（没有底色和边线）；「新对话」38px 高、12px 圆角、有投影；小图标钮 28px 正方；滚动条拇指平时透明、指针进列表后有颜色、离开半秒后淡走；列表还能往下滚时底部有渐隐，滚到底没有",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      await ctx.app.sleep(400); // 刚点过的那一行底色还在过渡，等它停
+      const box = (el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return { x: r.x, y: r.y, w: r.width, h: r.height, radius: cs.borderRadius, bt: cs.borderTopWidth, bb: cs.borderBottomWidth, bl: parseFloat(cs.borderLeftWidth), br: parseFloat(cs.borderRightWidth), bg: cs.backgroundColor, shadow: cs.boxShadow };
+        };
+      const read = () =>
+        page.evaluate((boxSource) => {
+          const box = new Function("el", `return (${boxSource})(el)`);
+          const sidebar = document.querySelector(".chat-sidebar");
+          const rows = [...sidebar.querySelectorAll("[data-sidebar-list] button.flex-col.items-start")];
+          const header = sidebar.querySelector("[data-sidebar-group]");
+          const primary = sidebar.querySelector("[data-sidebar-title-row] + div > button:first-child");
+          const icons = [...sidebar.querySelectorAll("[data-sidebar-title-row] + div > button:not(:first-child)")];
+          const scroller = sidebar.querySelector("[data-sidebar-list]");
+          return {
+            sidebar: box(sidebar),
+            scroller: box(scroller),
+            scrollerPadding: getComputedStyle(scroller).paddingLeft,
+            rows: rows.slice(0, 3).map(box),
+            rowCount: rows.length,
+            header: { ...box(header), cls: header.className },
+            primary: box(primary),
+            icons: icons.map(box),
+            thumb: getComputedStyle(scroller, "::-webkit-scrollbar-thumb").backgroundColor,
+          };
+        }, box.toString());
+      const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
+      const bad = [];
+      const g1 = await read();
+      if (!g1.rowCount) ctx.skip("当前项目侧栏里一个会话行都没有");
+      // 右边的缩进从内容区量：侧栏自己还有一条右边线
+      const sidebarInnerRight = g1.sidebar.x + g1.sidebar.w - g1.sidebar.br;
+      for (const [i, row] of g1.rows.entries()) {
+        if (!near(row.h, 32, 1)) bad.push(`第 ${i + 1} 个会话行高 ${row.h.toFixed(1)}px（应为 32）`);
+        if (!near(row.x - g1.sidebar.x - g1.sidebar.bl, 3, 0.6)) bad.push(`第 ${i + 1} 个会话行左边离侧栏 ${((row.x - g1.sidebar.x - g1.sidebar.bl)).toFixed(1)}px（应为 3）`);
+        if (!near(sidebarInnerRight - (row.x + row.w), 3, 0.6)) bad.push(`第 ${i + 1} 个会话行右边离侧栏 ${(sidebarInnerRight - row.x - row.w).toFixed(1)}px（应为 3）`);
+        if (!near(parseFloat(row.radius), 10, 0.6)) bad.push(`第 ${i + 1} 个会话行圆角 ${row.radius}（应为 10px）`);
+        if (row.bb !== "0px") bad.push(`第 ${i + 1} 个会话行还有底边线 ${row.bb}`);
+      }
+      if (g1.header.bg !== "rgba(0, 0, 0, 0)" || g1.header.bt !== "0px" || g1.header.bb !== "0px") bad.push(`分组标题还有底色或边线（${g1.header.bg} / ${g1.header.bt} / ${g1.header.bb}）`);
+      if (!near(g1.primary.h, 38, 1)) bad.push(`「新对话」高 ${g1.primary.h.toFixed(1)}px（应为 38）`);
+      if (!near(parseFloat(g1.primary.radius), 12, 0.6)) bad.push(`「新对话」圆角 ${g1.primary.radius}（应为 12px）`);
+      if (g1.primary.shadow === "none") bad.push("「新对话」没有投影");
+      for (const icon of g1.icons) {
+        if (!near(icon.w, 28, 1) || !near(icon.h, 28, 1)) bad.push(`小图标钮 ${icon.w.toFixed(1)}×${icon.h.toFixed(1)}px（应为 28×28）`);
+      }
+      await ctx.shot("UL-11-侧栏行系统");
+
+      // 安静滚动条：先把指针挪到消息区（刚才点会话行，指针还停在列表上）→ 拇指淡走 → 进列表有颜色 → 离开半秒后淡走
+      const list = page.locator(".chat-sidebar [data-sidebar-list]");
+      const thumbNow = () => page.evaluate(() => getComputedStyle(document.querySelector(".chat-sidebar [data-sidebar-list]"), "::-webkit-scrollbar-thumb").backgroundColor);
+      await page.mouse.move(g1.sidebar.x + g1.sidebar.w + 300, 300);
+      await ctx.app.sleep(1100);
+      const idleThumb = await thumbNow();
+      if (idleThumb !== "rgba(0, 0, 0, 0)") bad.push(`指针不在列表上时滚动条拇指是「${idleThumb}」（应透明）`);
+      await list.hover({ position: { x: 60, y: 40 } });
+      await ctx.app.sleep(500);
+      const hoverThumb = await thumbNow();
+      if (hoverThumb === "rgba(0, 0, 0, 0)") bad.push("指针进了列表，滚动条拇指还是透明的");
+      await page.mouse.move(g1.sidebar.x + g1.sidebar.w + 300, 300);
+      await ctx.app.sleep(1100);
+      const leftThumb = await thumbNow();
+      if (leftThumb !== "rgba(0, 0, 0, 0)") bad.push(`指针离开一秒多，滚动条拇指还是「${leftThumb}」（应淡走）`);
+
+      // 底部渐隐：把窗口压矮让列表能滚（视口由驱动的调试口会话模拟，尺寸从页面里读；改也走驱动的同一个会话，截图才对得上）
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: viewport.width, height: 420 });
+      await ctx.app.sleep(600);
+      const fadeWhenScrollable = await page.locator("[data-sidebar-list-fade]").count();
+      if (fadeWhenScrollable !== 1) bad.push(`列表能滚时底部渐隐 ${fadeWhenScrollable} 个（应为 1）`);
+      await ctx.shot("UL-11-底部渐隐");
+      await page.evaluate(() => {
+        const scroller = document.querySelector(".chat-sidebar [data-sidebar-list]");
+        scroller.scrollTop = scroller.scrollHeight;
+      });
+      await ctx.app.sleep(500);
+      const fadeAtBottom = await page.locator("[data-sidebar-list-fade]").count();
+      if (fadeAtBottom !== 0) bad.push(`滚到底后底部渐隐还有 ${fadeAtBottom} 个（应为 0）`);
+      await ctx.app.setViewport(viewport);
+      await ctx.app.sleep(400);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 会话行数: g1.rowCount, 行: g1.rows[0], 新对话: g1.primary, 拇指: { 平时: idleThumb, 悬停: hoverThumb, 离开后: leftThumb } };
+    },
+  },
+  {
+    id: "UL-12",
+    name: "侧栏折叠：先淡出再滑动，收起后是带五个钮的图标栏",
+    feature: "会话页 / 指挥台的左栏折叠（B2-1，紧凑工作台）",
+    steps: "打开一个会话 → 在页面里挂一个逐帧采样器 → 点「收起侧栏」→ 看采样：内容先变淡、宽度后变、图标栏最后才出现 → 量收起后的侧栏和图标栏的五个钮 → 点图标栏上的「搜索」：侧栏展开、搜索框拿到焦点 → 再收起、点「展开侧栏」→ 到指挥台把收起 / 展开再做一遍",
+    expect: "淡出开始到宽度开始变不少于 60 毫秒；图标栏在宽度滑到头之后才出现；收起后侧栏宽 56px、图标栏五个钮（展开 / 新对话 / 任务指挥台 / 搜索 / 管理）都有名字、都是 32px 正方；点「搜索」展开后焦点在搜索框；指挥台那边的图标栏是「展开 / 新建任务 / 会话工作区 / 搜索 / 指挥台设置」",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      const bad = [];
+      const sidebar = page.locator(".chat-sidebar");
+      const startSampler = () =>
+        page.evaluate(() => {
+          const el = document.querySelector(".chat-sidebar");
+          const content = el.querySelector(":scope > [data-sidebar-fold]");
+          const rail = el.querySelector(":scope > [data-sidebar-rail]");
+          const samples = [];
+          const t0 = performance.now();
+          const tick = () => {
+            samples.push({
+              t: Math.round(performance.now() - t0),
+              stage: el.getAttribute("data-sidebar-stage"),
+              w: Math.round(el.getBoundingClientRect().width * 10) / 10,
+              c: Math.round(parseFloat(getComputedStyle(content).opacity) * 100),
+              r: Math.round(parseFloat(getComputedStyle(rail).opacity) * 100),
+            });
+            window.__foldRaf = requestAnimationFrame(tick);
+          };
+          window.__fold = samples;
+          window.__foldRaf = requestAnimationFrame(tick);
+        });
+      const stopSampler = () =>
+        page.evaluate(() => {
+          cancelAnimationFrame(window.__foldRaf);
+          return window.__fold;
+        });
+      /** 收起或展开一次，返回逐帧采样。 */
+      const foldOnce = async (clickSelector, wantStage) => {
+        await startSampler();
+        await page.locator(clickSelector).first().click();
+        await page.waitForFunction((want) => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === want, wantStage, { timeout: 5000 });
+        await ctx.app.sleep(350); // 最后一段淡入走完
+        return stopSampler();
+      };
+      /**
+       * 读一遍逐帧采样。收起：内容先淡出，宽度才开始变，图标栏在宽度滑到头之后才出现；
+       * 展开：图标栏先淡出，宽度才开始变，内容在宽度滑到头之后才出现。
+       */
+      const judge = (samples, label, direction) => {
+        const widths = samples.map((s) => s.w);
+        const startW = widths[0];
+        const endW = direction === "collapse" ? Math.min(...widths) : Math.max(...widths);
+        const firstOf = (test) => samples.find(test)?.t;
+        const fadeStart = firstOf((s) => (direction === "collapse" ? s.c : s.r) < 100);
+        const slideStart = firstOf((s) => Math.abs(s.w - startW) > 0.5);
+        const slideEnd = firstOf((s) => Math.abs(s.w - endW) <= 0.5);
+        const otherShown = firstOf((s) => (direction === "collapse" ? s.r : s.c) > 0 && s.t > (fadeStart ?? 0) + 20);
+        if (fadeStart === undefined) bad.push(`${label}：没看到先淡出的那一段`);
+        if (slideStart === undefined) bad.push(`${label}：宽度没有滑动`);
+        if (fadeStart !== undefined && slideStart !== undefined && slideStart - fadeStart < 60)
+          bad.push(`${label}：宽度在淡出开始后 ${slideStart - fadeStart} 毫秒就动了（应先淡出约 100 毫秒）`);
+        if (slideEnd !== undefined && otherShown !== undefined && otherShown < slideEnd)
+          bad.push(`${label}：另一边在宽度滑到头之前就出现了（${otherShown} 毫秒，滑到头是 ${slideEnd} 毫秒）`);
+        return { 起始宽: startW, 停在宽: endW, 淡出开始: fadeStart, 开始滑: slideStart, 滑到头: slideEnd, 另一边出现: otherShown, 帧数: samples.length };
+      };
+
+      // 收起
+      const collapse = await foldOnce('button[title="收起侧栏"]', "collapsed");
+      const collapseFacts = judge(collapse, "收起", "collapse");
+      const rail = page.locator(".chat-sidebar [data-sidebar-rail]");
+      const railBox = await rail.evaluate((el) => ({
+        w: el.parentElement.getBoundingClientRect().width,
+        buttons: [...el.querySelectorAll("button")].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { title: b.getAttribute("title"), w: r.width, h: r.height, x: r.x };
+        }),
+      }));
+      if (Math.abs(railBox.w - 56.25) > 1) bad.push(`收起后侧栏宽 ${railBox.w.toFixed(1)}px（应约 56）`);
+      const wantTitles = ["展开侧栏", "新对话", "任务指挥台", "搜索会话", "管理"];
+      const gotTitles = railBox.buttons.map((b) => b.title);
+      if (gotTitles.join("|") !== wantTitles.join("|")) bad.push(`图标栏的钮是「${gotTitles.join("、")}」（应为「${wantTitles.join("、")}」）`);
+      for (const b of railBox.buttons) {
+        if (Math.abs(b.w - 32) > 1 || Math.abs(b.h - 32) > 1) bad.push(`「${b.title}」是 ${b.w.toFixed(1)}×${b.h.toFixed(1)}px（应 32×32）`);
+      }
+      await ctx.shot("UL-12-图标栏");
+
+      // 图标栏上的「搜索」：展开，焦点落在搜索框
+      await rail.locator('button[title="搜索会话"]').click();
+      await page.waitForFunction(() => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === "expanded", null, { timeout: 5000 });
+      await ctx.app.sleep(350);
+      const focused = await page.evaluate(() => ({
+        placeholder: document.activeElement?.getAttribute("placeholder") ?? document.activeElement?.tagName,
+        w: document.querySelector(".chat-sidebar").getBoundingClientRect().width,
+      }));
+      if (!String(focused.placeholder).includes("搜索")) bad.push(`点「搜索」展开后焦点在「${focused.placeholder}」（应在搜索框）`);
+      if (Math.abs(focused.w - 225) > 1) bad.push(`展开后侧栏宽 ${focused.w.toFixed(1)}px（应约 225）`);
+
+      // 再收起、点「展开侧栏」
+      await foldOnce('button[title="收起侧栏"]', "collapsed");
+      const expand = await foldOnce('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]', "expanded");
+      const expandFacts = judge(expand, "展开", "expand");
+
+      // 指挥台那边的图标栏
+      await page.locator('[data-workspace-entry="command-center"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
+      await ctx.app.sleep(1500);
+      await foldOnce('button[title="收起侧栏"]', "collapsed");
+      const taskRail = await page.locator(".chat-sidebar [data-sidebar-rail]").evaluate((el) => ({
+        w: el.parentElement.getBoundingClientRect().width,
+        titles: [...el.querySelectorAll("button")].map((b) => b.getAttribute("title")),
+      }));
+      const wantTaskTitles = ["展开侧栏", "新建任务", "会话工作区", "搜索会话", "指挥台设置"];
+      if (taskRail.titles.join("|") !== wantTaskTitles.join("|")) bad.push(`指挥台的图标栏是「${taskRail.titles.join("、")}」（应为「${wantTaskTitles.join("、")}」）`);
+      if (Math.abs(taskRail.w - 56.25) > 1) bad.push(`指挥台收起后侧栏宽 ${taskRail.w.toFixed(1)}px（应约 56）`);
+      await ctx.shot("UL-12-图标栏-指挥台");
+      await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').click();
+      await page.waitForFunction(() => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === "expanded", null, { timeout: 5000 });
+      // 回会话工作区
+      await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click().catch(() => {});
+
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 收起: collapseFacts, 展开: expandFacts, 图标栏: railBox, 指挥台图标栏: taskRail, 点搜索后: focused };
+    },
+  },
 ];
