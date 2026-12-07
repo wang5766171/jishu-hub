@@ -169,7 +169,7 @@
 ### 对 jishu-hub v0.10.1 需求的影响
 
 - 需求1 / 2 / 4 / 5 / 6 都不依赖上游改动的面。主仓配套：`PI_AGENT_VERSION`、`.gitmodules` 分支、子模块指针、本文档 §1.4 的两行。
-- **安装版运行时未被改动**：合并前后 `~/.jishu-agent/agent-runtime.json` 都记 `1.7.0-15`，`packages` / `node_modules` / `bin` 的日期没变。这次全程没有起开发实例；新运行时要等下一次打包安装才落到用户机器。
+- **安装版运行时未被改动**：合并前后 `~/.jishu-agent/agent-runtime.json` 都记 `1.7.0-15`，`packages` / `node_modules` / `bin` 的日期没变。这次全程没有起开发实例；新运行时要等下一次打包安装才落到用户机器。（同日打包冒烟时，新包第一次启动已把它升到 `1.8.0-15`，见下面验证第 11 条。）
 
 ### 验证（2026-12-07，全部在本机）
 
@@ -186,7 +186,8 @@
     - 先证明隔离生效：临时目录里放一个假提供方，`--list-models` 列得出。
     - RPC：`get_state` 返回 11 个字段、`get_commands` 27 条、`set_auto_compaction {thresholdPercent: 35}` 和 `{enabled: false}` 都 success，隔离目录 `settings.json` 落盘 `{"compaction": {"thresholdPercent": 35, "enabled": false}}`（自研热推在 1.8.0 的产物里生效），关 stdin 退出码 0。
     - **真实模型一轮**（zhipu / glm-5.3-flash，凭据为临时副本、用完整个临时目录已删并核对）：临时扩展注册工具 `pick_options`，执行时调 `ctx.ui.multiSelect("选几项", ["甲","乙","丙","丁"])`；模型调用工具 → RPC 发出 `extension_ui_request {method: "multiSelect", title, options}` → 回 `"甲\n丙"` → 工具结果「甲,丙」→ 最终回复「已调用 pick_options 工具，返回的原话是：**甲，丙**」；事件序列 `agent_start → turn_start → … → tool_execution_start → extension_ui_request → tool_execution_end → … → agent_end → agent_settled`，`prompt` 响应 `{disposition: "started"}`，退出码 0，stderr 空。**自研 multiSelect 在 1.8.0 上端到端可用。**
-11. **没做的：开发实例界面冒烟。** 原因同 1.7.0 那次第 8 条：改了 `PI_AGENT_VERSION` 之后开发实例一启动就会把新运行时装进真实的 `~/.jishu-agent`。这次直接没起。界面冒烟留到装新包之后做。也没有和 v1.10.0（旧引擎）用同一把尺子做行为对比。
+11. **没做的：开发实例界面冒烟。** 原因同 1.7.0 那次第 8 条：改了 `PI_AGENT_VERSION` 之后开发实例一启动就会把新运行时装进真实的 `~/.jishu-agent`。这次直接没起。也没有和 v1.7.0（旧引擎）用同一把尺子做行为对比。
+    - **同日补做（测试包，08:23:56，源码 `c5fffd19`）**：用户原话「打个安装包，我直接安装v0.10.1版本，就不存在冲突了」之后，直接启动正式构建（不安装，隔离的浏览器配置，用完已删）。第一次启动把 `1.8.0-15` 装进真实 `~/.jishu-agent`——08:25:24 启动，每 3 秒读一次 `agent-runtime.json`，第 9 次（约 27 秒）读到 `1.8.0-15`；管理页各页签显示「Jishu Agent 已安装 · 1.8.0-15」、安装引导页「智能体引擎 正常 · v1.8.0-15」。界面冒烟两次相加 14 / 14；真实模型一轮（`conversation --only C1`，当前模型）回车发送、回合 6 秒、回复「收到」。**从这一步起用户机器上的真实引擎目录是 `1.8.0-15`。** 记录在 `docs/v0.10.1/打包记录/2026-12-07-01/`。用户自己安装这个包之后的首启还没看（引擎目录已是 1.8.0-15，装完第一次启动不会再装一遍）。
 
 ## 2026-12-03 | 合并上游 v1.7.0（release_v1.7.0-15）——jishu-hub v0.10.0 需求8
 
