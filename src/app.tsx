@@ -239,6 +239,7 @@ function TitleBar({
 
   return (
     <div
+      data-titlebar=""
       className="flex h-11 items-center border-b border-l1 select-none"
       style={{ background: "var(--color-layer-0)", WebkitAppRegion: "drag" } as React.CSSProperties}
     >
@@ -274,6 +275,7 @@ function TitleBar({
       {/* 补充⑧修复：左区容器回归 drag（logo 与按钮后空白可拖动窗口），按钮
           由内层 no-drag 包裹（drag 区上的点击元素必须显式 no-drag）。 */}
       <div
+        data-titlebar-left=""
         className="flex h-full w-[240px] shrink-0 items-center gap-1 pl-3"
         onDoubleClick={toggleMaximizeWindow}
       >
