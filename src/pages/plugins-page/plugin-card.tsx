@@ -503,4 +503,3 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
           </div>
         );
 }
-
