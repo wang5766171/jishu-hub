@@ -84,8 +84,11 @@ describe("标题栏窗框融合", () => {
     expect(appRegion(compact)).toBeUndefined();
 
     const css = read("index.css");
-    // 宽度和侧栏一起滑；侧栏那一块面：同底、同一条右缘线
-    expect(css).toMatch(/\[data-titlebar-left\]\s*\{[^}]*transition:\s*width var\(--dur-slow\) var\(--ease\)/);
+    // 宽度和侧栏一起滑；侧栏那一块面：同底、同一条右缘线。
+    // 滑动那条规则要求「行首就是 [data-titlebar-left] {，里面的 transition 以 width … var(--ease); 收尾」：
+    // 以前只写「{ 后面有 transition: width …」，被下面侧栏面那条规则（同一句后面还跟着底色的过渡）顶替着过了——
+    // 把它改成 transition: none，用例照样绿（2026-12-08 变异对照查出来的）。
+    expect(css).toMatch(/^\[data-titlebar-left\]\s*\{[^}]*transition:\s*width var\(--dur-slow\) var\(--ease\);\s*\}/m);
     expect(css).toMatch(/:root\[data-left-col-surface="sidebar"\] \[data-titlebar-left\]\s*\{[^}]*background:\s*var\(--color-layer-2\)/);
     // 展开着时紧挨着左区的是侧栏头部块（面板面），所以那时同的是那一块的面
     expect(css).toMatch(/:root\[data-left-col-surface="sidebar"\]\[data-left-col-stage="expanded"\] \[data-titlebar-left\]\s*\{\s*background:\s*var\(--color-layer-1\)/);
