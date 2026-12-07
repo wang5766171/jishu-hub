@@ -6,15 +6,18 @@
  *
  * 1. 这一步是纯重构——三个主题下，每个既有变量解析出的值与改造前
  *    （v0.10.0 发版代码 f28d1afb）逐个相同。基线在 `theme-tokens.baseline.json`。
- *    基线重生成过一次（v0.10.1 需求1 B2-4，用户气泡换归属色淡底）：有意改掉的只有四个值——
+ *    基线重生成过两次，都是有意改颜色。第一次（需求1 B2-4，用户气泡换归属色淡底）有意改掉的只有四个值——
  *    `--message-user-bg` 三个主题各一个（浅色 灰 → 强调色 6%，彩色 实色品牌蓝 → 品牌 12%，暗色 深灰 → 偏蓝深灰）、
- *    彩色下 `--message-user-fg`（白 → 正文字色）。那之后新增的令牌也都进了基线。
+ *    彩色下 `--message-user-fg`（白 → 正文字色）。第二次（需求1 D8 丙，原料层的中性色换成蓝灰阶）凡是映射到中性色的
+ *    变量都动了，但在用的每个灰前后相差不超过 ΔE 2——逐令牌比前后差多少：
+ *    `node scripts/compare-theme-token-baselines.mjs <改之前的提交> --worktree`。那之后新增的令牌也都进了基线。
  * 2. 分层纪律——颜色字面值只出现在 `--static-*` 上；原料只在 index.css 里被引用。
  * 3. 没有悬空引用、没有循环引用；新增的变量只有原料和登记过的新令牌。
  * 4. 旧任务画布变量不再回来（测试清单 B01-CU-2）。
  *
  * 要故意改某个颜色的值：改原料或映射，同时重生成基线
- * （`node scripts/gen-theme-token-baseline.mjs <提交号>`），并在批次里留截图对照。
+ * （`node scripts/gen-theme-token-baseline.mjs --worktree`），并在批次里留截图对照；
+ * 改动面大的时候（比如换一整列原料）先用 `scripts/compare-theme-token-baselines.mjs` 逐令牌看差了多少。
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";

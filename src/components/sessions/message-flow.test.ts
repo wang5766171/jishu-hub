@@ -49,9 +49,9 @@ describe("用户气泡", () => {
     expect(css).toMatch(/--message-user-bg: var\(--static-accent-530-a06\);\r?\n\s*--message-user-fg: var\(--color-foreground\);/);
     expect(css).toMatch(/--message-user-bg: var\(--static-accent-brand-a12\);\r?\n\s*--message-user-fg: var\(--color-foreground\);/);
     expect(css).toMatch(/--message-user-bg: var\(--static-tint-bluish-850\);/);
-    // 实色品牌蓝和两块灰色不再当气泡底
+    // 实色品牌蓝和灰色不再当气泡底（灰阶换过名字，这条不认具体档号：映射到任何一档中性色都算）
     expect(css).not.toMatch(/--message-user-bg: var\(--static-accent-brand\);/);
-    expect(css).not.toMatch(/--message-user-bg: var\(--static-neutral-(920|200)-50\);/);
+    expect(css).not.toMatch(/--message-user-bg: var\(--static-neutral-/);
   });
 });
 

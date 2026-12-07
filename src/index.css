@@ -46,15 +46,15 @@ select option {
  * 第一层 static —— 原料。主题间共享的原始色值，全文件只有这里出现颜色字面值。
  *   只有下面的映射表可以引用它，组件不得直接消费 `--static-*`。
  *   颜色命名 = `--static-<族>-<明度‰>-<饱和度‰>[-a<不透明度‰>]`：
- *   `neutral-100-60` = hsl(240 6% 10%)。族：neutral 色相 240 的蓝灰（hub 自家灰阶）/
- *   gray 纯灰 / coolgray 色相 220 / accent 强调色 / state 状态色 / tool 工具徽标底色 /
- *   diff 差异色 / tint 淡彩底 / palette 色环（深浅两档，沿 Tailwind 的叫法）。
+ *   `coolgray-910-130` = hsl(220 13% 91%)。中性色按档号命名（`--static-neutral-<档>[-a<不透明度%>]`，
+ *   档号越大越深，见下面「蓝灰阶」那段）。族：neutral 蓝灰阶 / gray 纯灰 / coolgray 色相 220 / accent 强调色 /
+ *   state 状态色 / tool 工具徽标底色 / diff 差异色 / tint 淡彩底 / palette 色环（深浅两档，沿 Tailwind 的叫法）。
  * 第二层 alias —— 语义。「主文字该用什么颜色」「默认描边多宽」，组件消费这一层。
  * 第三层 specific —— 场景。某类组件专用：消息气泡、工具卡、工具徽标底色。
  *
  * 主题（浅色默认 / colorful / dark）只改「原料 → 语义」的映射，不碰原料。
- * 这一步是纯重构：三个主题下每个变量解析出的色值与改造前逐个相同，
- * 守卫在 src/theme-tokens.test.ts（改这里前先读它）。
+ * 令牌这一层刚建起来时是纯重构（三个主题下每个变量解析出的色值与改造前逐个相同）；
+ * 之后有意改过颜色的几处都记在 src/theme-tokens.test.ts 的文件头，基线随之重生成（改这里前先读它）。
  * ═══════════════════════════════════════════════════════════════════════ */
 
 /* ───── 第一层 · static：中性色 ───── */
@@ -64,42 +64,41 @@ select option {
   --static-gray-980: hsl(0 0% 98%);
   --static-gray-950: hsl(0 0% 95%);
 
-  --static-neutral-39-100: hsl(240 10% 3.9%);
-  --static-neutral-70-60: hsl(240 6% 7%);
-  --static-neutral-90-60: hsl(240 6% 9%);
-  --static-neutral-100-59: hsl(240 5.9% 10%);
-  --static-neutral-100-60: hsl(240 6% 10%);
-  --static-neutral-110-60: hsl(240 6% 11%);
-  --static-neutral-120-60: hsl(240 6% 12%);
-  --static-neutral-130-60: hsl(240 6% 13%);
-  --static-neutral-140-60: hsl(240 6% 14%);
-  --static-neutral-150-50: hsl(240 5% 15%);
-  --static-neutral-150-50-a85: hsl(240 5% 15% / 0.85);
-  --static-neutral-170-60: hsl(240 6% 17%);
-  --static-neutral-180-50: hsl(240 5% 18%);
-  --static-neutral-200-50: hsl(240 5% 20%);
-  --static-neutral-220-50: hsl(240 5% 22%);
-  --static-neutral-250-50: hsl(240 5% 25%);
-  --static-neutral-261-53: hsl(240 5.3% 26.1%);
-  --static-neutral-450-50: hsl(240 5% 45%);
-  --static-neutral-461-38: hsl(240 3.8% 46.1%);
-  --static-neutral-500-50: hsl(240 5% 50%);
-  --static-neutral-550-50: hsl(240 5% 55%);
-  --static-neutral-650-50: hsl(240 5% 65%);
-  --static-neutral-860-60: hsl(240 6% 86%);
-  --static-neutral-900-59: hsl(240 5.9% 90%);
-  --static-neutral-900-60: hsl(240 6% 90%);
-  --static-neutral-900-40-a50: hsl(240 4% 90% / 0.5);
-  --static-neutral-920-50: hsl(240 5% 92%);
-  --static-neutral-930-60: hsl(240 6% 93%);
-  --static-neutral-950-50: hsl(240 5% 95%);
-  --static-neutral-959-48: hsl(240 4.8% 95.9%);
-  --static-neutral-960-40: hsl(240 4% 96%);
-  --static-neutral-960-40-a70: hsl(240 4% 96% / 0.7);
-  --static-neutral-960-50: hsl(240 5% 96%);
-  --static-neutral-960-50-a75: hsl(240 5% 96% / 0.75);
-  --static-neutral-970-50: hsl(240 5% 97%);
-  --static-neutral-980-40: hsl(240 4% 98%);
+  /* 蓝灰阶（v0.10.1 需求1 D8 丙，替掉原来的 hub 自家灰阶）。档号越大越深，0 是白。
+     明度阶梯沿用设计演示页（hds-视觉演示.html）的 --st-neutral：演示页中段太粗，按现在界面在用的地方补了 7 档
+     （250 / 450 / 525 / 575 / 625 / 775 / 825）。中段的色度从演示页的值往原来的灰挪了一点——演示页中段的色相离原来的灰
+     太远，原样换过去次要文字、状态灰、边框会看得出变化；挪多少由「在用的每个灰前后相差不超过 ΔE 2」倒推。
+     和演示页原值不同的档，行尾注着演示页的原值。带不透明度的跟着同档的颜色走。
+     守卫在 src/theme-neutral-scale.test.ts；逐令牌比改前改后差多少：scripts/compare-theme-token-baselines.mjs。 */
+  --static-neutral-0: #ffffff;
+  --static-neutral-50: #fafbfc;
+  --static-neutral-75: #f5f7f9;
+  --static-neutral-75-a70: rgb(245 247 249 / 0.70);
+  --static-neutral-75-a75: rgb(245 247 249 / 0.75);
+  --static-neutral-100: #eef1f4;
+  --static-neutral-150: #e7ebee;
+  --static-neutral-200: #dfe2e6;   /* 演示页 #dde2e8 */
+  --static-neutral-200-a50: rgb(223 226 230 / 0.50);
+  --static-neutral-250: #d6dae0;
+  --static-neutral-300: #cfd3da;   /* 演示页 #cdd4dc */
+  --static-neutral-400: #acb0b9;   /* 演示页 #a9b1ba */
+  --static-neutral-450: #9da1aa;
+  --static-neutral-500: #8e919b;   /* 演示页 #8a929b */
+  --static-neutral-525: #868993;
+  --static-neutral-575: #787b86;
+  --static-neutral-600: #71747d;   /* 演示页 #6d757e */
+  --static-neutral-625: #696b75;
+  --static-neutral-700: #4e525a;   /* 演示页 #4d525a */
+  --static-neutral-750: #3a3e45;
+  --static-neutral-775: #33363c;
+  --static-neutral-800: #2b2e33;
+  --static-neutral-825: #27292d;
+  --static-neutral-850: #232529;
+  --static-neutral-850-a85: rgb(35 37 41 / 0.85);
+  --static-neutral-875: #1c1e21;
+  --static-neutral-900: #17181b;
+  --static-neutral-950: #101114;
+  --static-neutral-1000: #0a0b0d;
   --static-coolgray-910-130: hsl(220 13% 91%);
 }
 
@@ -453,34 +452,34 @@ select option {
   --radius: 10px;
 
   --color-background: var(--static-gray-980);
-  --color-foreground: var(--static-neutral-39-100);
+  --color-foreground: var(--static-neutral-1000);
   --color-card: var(--static-gray-1000);
-  --color-card-foreground: var(--static-neutral-39-100);
+  --color-card-foreground: var(--static-neutral-1000);
   --color-popover: var(--static-gray-1000);
-  --color-popover-foreground: var(--static-neutral-39-100);
-  --color-primary: var(--static-neutral-100-59);
+  --color-popover-foreground: var(--static-neutral-1000);
+  --color-primary: var(--static-neutral-900);
   --color-primary-foreground: var(--static-gray-980);
-  --color-secondary: var(--static-neutral-959-48);
-  --color-secondary-foreground: var(--static-neutral-100-59);
-  --color-muted: var(--static-neutral-959-48);
-  --color-muted-foreground: var(--static-neutral-461-38);
-  --color-accent: var(--static-neutral-959-48);
-  --color-accent-foreground: var(--static-neutral-100-59);
+  --color-secondary: var(--static-neutral-75);
+  --color-secondary-foreground: var(--static-neutral-900);
+  --color-muted: var(--static-neutral-75);
+  --color-muted-foreground: var(--static-neutral-600);
+  --color-accent: var(--static-neutral-75);
+  --color-accent-foreground: var(--static-neutral-900);
   --color-destructive: var(--static-state-error-602);
   --color-destructive-foreground: var(--static-gray-980);
-  --color-border: var(--static-neutral-900-59);
-  --color-input: var(--static-neutral-900-59);
-  --color-ring: var(--static-neutral-100-59);
+  --color-border: var(--static-neutral-200);
+  --color-input: var(--static-neutral-200);
+  --color-ring: var(--static-neutral-900);
   --color-sidebar-background: var(--static-gray-980);
-  --color-sidebar-foreground: var(--static-neutral-261-53);
-  --color-sidebar-primary: var(--static-neutral-100-59);
+  --color-sidebar-foreground: var(--static-neutral-750);
+  --color-sidebar-primary: var(--static-neutral-900);
   --color-sidebar-primary-foreground: var(--static-gray-980);
-  --color-sidebar-accent: var(--static-neutral-959-48);
-  --color-sidebar-accent-foreground: var(--static-neutral-100-59);
+  --color-sidebar-accent: var(--static-neutral-75);
+  --color-sidebar-accent-foreground: var(--static-neutral-900);
   --color-sidebar-border: var(--static-coolgray-910-130);
   --color-sidebar-ring: var(--static-accent-598);
   /* 第三级文字（时间戳、徽标）。接入消费方之前先与次要文字同色。 */
-  --color-caption: var(--static-neutral-461-38);
+  --color-caption: var(--static-neutral-600);
 }
 
 @keyframes breathing {
@@ -531,16 +530,16 @@ select option {
 /* ───── 第二层 · alias：层级底色 / 材料（浅色默认值）───── */
 @theme {
   /* Material backgrounds — Z-axis layer hierarchy (darker = lower) */
-  --color-layer-0: var(--static-neutral-900-60);   /* sidebar base — deepest */
-  --color-layer-1: var(--static-neutral-930-60);   /* sidebar search bar */
-  --color-layer-2: var(--static-neutral-960-40);   /* chat header bar */
-  --color-layer-3: var(--static-neutral-980-40);   /* message search bar */
+  --color-layer-0: var(--static-neutral-200);   /* sidebar base — deepest */
+  --color-layer-1: var(--static-neutral-150);   /* sidebar search bar */
+  --color-layer-2: var(--static-neutral-75);   /* chat header bar */
+  --color-layer-3: var(--static-neutral-50);   /* message search bar */
   --color-layer-4: var(--static-gray-1000);        /* message content — topmost */
 
   /* Material backgrounds */
-  --color-material-sidebar: var(--static-neutral-960-40-a70);
+  --color-material-sidebar: var(--static-neutral-75-a70);
   --color-material-panel: var(--static-gray-1000-a80);
-  --color-material-hover: var(--static-neutral-900-40-a50);
+  --color-material-hover: var(--static-neutral-200-a50);
 
   /* Transition tokens */
   --transition-fast: 150ms ease-out;
@@ -572,14 +571,14 @@ select option {
   --icon-success: var(--static-state-success-450);
   --icon-send-bg: var(--color-primary);
   --icon-send-fg: var(--color-primary-foreground);
-  --floating-indicator: var(--static-neutral-100-59);
+  --floating-indicator: var(--static-neutral-900);
 
   /* Tool state colors */
-  --tool-pending: var(--static-neutral-650-50);
+  --tool-pending: var(--static-neutral-450);
   --tool-running: var(--static-state-running-600);
   --tool-success: var(--static-state-success-450);
   --tool-error: var(--static-state-error-600);
-  --tool-aborted: var(--static-neutral-500-50);
+  --tool-aborted: var(--static-neutral-575);
 
   /* Node run status colors (light: grayscale — distinguished by icon shape only) */
   --node-status-running: var(--color-muted-foreground);
@@ -599,7 +598,7 @@ select option {
   --tool-bg-web: var(--static-tool-web-950);
   --tool-bg-think: var(--static-tool-think-960);
   --tool-bg-subtask: var(--static-tool-subtask-950);
-  --tool-bg-other: var(--static-neutral-960-50);
+  --tool-bg-other: var(--static-neutral-75);
 
   /* Conversation surfaces */
   /* 用户气泡（v0.10.1 需求1 B2-4）：从灰块 / 实色强调底改成强调色的淡底 + 正文字色——「这是你说的」靠淡底和右对齐
@@ -608,16 +607,16 @@ select option {
   --message-user-fg: var(--color-foreground);
   --message-assistant-bg: transparent;
   --message-assistant-fg: var(--color-foreground);
-  --message-thinking-bg: var(--static-neutral-960-50-a75);
+  --message-thinking-bg: var(--static-neutral-75-a75);
   /* v0.9.1 需求4：会话内容列自适应——宽窗口（最大化）占第二栏 70%（mx-auto
      居中即两侧各 15%），初始/窄窗口 820px 保底（观感零回退），更窄沿用
      w-full 收缩。输入框高度在 chat-input.tsx 按同基准（820px）等比伸缩，
      保持初始宽高比。 */
   --message-content-max-width: max(820px, 70%);
   --tool-card-bg: var(--static-gray-1000);
-  --tool-card-header-bg: var(--static-neutral-970-50);
-  --tool-card-border: var(--static-neutral-860-60);
-  --tool-card-code-bg: var(--static-neutral-950-50);
+  --tool-card-header-bg: var(--static-neutral-75);
+  --tool-card-border: var(--static-neutral-250);
+  --tool-card-code-bg: var(--static-neutral-100);
 
   /* Diff colors */
   --diff-added: var(--static-diff-added-920);
@@ -659,37 +658,37 @@ select option {
   --node-status-failed: var(--static-state-error-600);
   --node-status-approval: var(--static-state-warning-500);
   --node-status-retry: var(--static-state-retry-530);
-  --node-status-skipped: var(--static-neutral-500-50);
+  --node-status-skipped: var(--static-neutral-575);
 }
 
 /* ───── 映射表 · dark 主题（同一批原料，换成暗的那几档）───── */
 [data-theme="dark"] {
-  --color-background: var(--static-neutral-100-60);
+  --color-background: var(--static-neutral-900);
   --color-foreground: var(--static-gray-950);
-  --color-card: var(--static-neutral-130-60);
+  --color-card: var(--static-neutral-875);
   --color-card-foreground: var(--static-gray-950);
-  --color-popover: var(--static-neutral-130-60);
+  --color-popover: var(--static-neutral-875);
   --color-popover-foreground: var(--static-gray-950);
   --color-primary: var(--static-gray-950);
-  --color-primary-foreground: var(--static-neutral-100-60);
-  --color-secondary: var(--static-neutral-180-50);
+  --color-primary-foreground: var(--static-neutral-900);
+  --color-secondary: var(--static-neutral-800);
   --color-secondary-foreground: var(--static-gray-950);
-  --color-muted: var(--static-neutral-180-50);
-  --color-muted-foreground: var(--static-neutral-650-50);
-  --color-accent: var(--static-neutral-180-50);
+  --color-muted: var(--static-neutral-800);
+  --color-muted-foreground: var(--static-neutral-450);
+  --color-accent: var(--static-neutral-800);
   --color-accent-foreground: var(--static-gray-950);
   --color-destructive: var(--static-state-error-550);
   --color-destructive-foreground: var(--static-gray-980);
-  --color-border: var(--static-neutral-220-50);
-  --color-input: var(--static-neutral-220-50);
-  --color-ring: var(--static-neutral-650-50);
-  --color-caption: var(--static-neutral-650-50);
+  --color-border: var(--static-neutral-775);
+  --color-input: var(--static-neutral-775);
+  --color-ring: var(--static-neutral-450);
+  --color-caption: var(--static-neutral-450);
 
-  --color-layer-0: var(--static-neutral-70-60);
-  --color-layer-1: var(--static-neutral-110-60);
-  --color-layer-2: var(--static-neutral-140-60);
-  --color-layer-3: var(--static-neutral-170-60);
-  --color-layer-4: var(--static-neutral-100-60);
+  --color-layer-0: var(--static-neutral-950);
+  --color-layer-1: var(--static-neutral-900);
+  --color-layer-2: var(--static-neutral-850);
+  --color-layer-3: var(--static-neutral-825);
+  --color-layer-4: var(--static-neutral-900);
 
   /* 光效在暗色下的取值（设计 §3.5.1）：描边跟着 --border-l3 变成白系；柔光在暗底上很弱，
      分离感主要由描边承担，阴影加大到 12%~30%、只用来压住下层内容。光晕用亮一档的强调蓝。 */
@@ -715,18 +714,18 @@ select option {
   --floating-indicator: var(--static-palette-blue-400);
 
   --message-user-bg: var(--static-tint-bluish-850);
-  --message-thinking-bg: var(--static-neutral-150-50-a85);
-  --tool-card-bg: var(--static-neutral-120-60);
-  --tool-card-header-bg: var(--static-neutral-150-50);
-  --tool-card-border: var(--static-neutral-250-50);
-  --tool-card-code-bg: var(--static-neutral-90-60);
+  --message-thinking-bg: var(--static-neutral-850-a85);
+  --tool-card-bg: var(--static-neutral-875);
+  --tool-card-header-bg: var(--static-neutral-850);
+  --tool-card-border: var(--static-neutral-750);
+  --tool-card-code-bg: var(--static-neutral-900);
 
   /* Tool state colors (dark) */
-  --tool-pending: var(--static-neutral-550-50);
+  --tool-pending: var(--static-neutral-525);
   --tool-running: var(--static-state-running-650);
   --tool-success: var(--static-state-success-550);
   --tool-error: var(--static-state-error-650);
-  --tool-aborted: var(--static-neutral-450-50);
+  --tool-aborted: var(--static-neutral-625);
 
   /* Node run status colors (dark) */
   --node-status-running: var(--static-state-running-650);
@@ -734,7 +733,7 @@ select option {
   --node-status-failed: var(--static-state-error-650);
   --node-status-approval: var(--static-state-warning-550);
   --node-status-retry: var(--static-state-retry-580);
-  --node-status-skipped: var(--static-neutral-450-50);
+  --node-status-skipped: var(--static-neutral-625);
 
   --tool-bg-file-read: var(--static-tool-read-180);
   --tool-bg-file-edit: var(--static-tool-edit-160);
@@ -745,7 +744,7 @@ select option {
   --tool-bg-web: var(--static-tool-web-180);
   --tool-bg-think: var(--static-tool-think-180);
   --tool-bg-subtask: var(--static-tool-subtask-180);
-  --tool-bg-other: var(--static-neutral-150-50);
+  --tool-bg-other: var(--static-neutral-850);
 
   --diff-added: var(--static-diff-added-180);
   --diff-added-fg: var(--static-diff-added-fg-750);
