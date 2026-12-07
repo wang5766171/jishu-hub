@@ -112,7 +112,7 @@ export function RightSidebar({
       aria-label={title}
       data-right-sidebar=""
       {...data}
-      className="fixed bottom-6 right-0 top-11 z-40 flex flex-col border-l border-border bg-[var(--color-card)] shadow-lg"
+      className="fixed bottom-6 right-0 top-11 z-40 flex flex-col border-l border-l2 bg-[var(--color-card)] shadow-panel"
       style={{ width }}
     >
       {onResize && (
@@ -135,7 +135,7 @@ export function RightSidebar({
         </span>
         {badge != null && (
           <span
-            className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground"
+            className="shrink-0 rounded-full bg-fill px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground"
             data-right-sidebar-badge={badge}
           >
             {badge}
@@ -181,7 +181,7 @@ export function RightSidebarCapsule({
       title={`${t("sessionPanels.expandAction", "展开")}${title}`}
       data-right-sidebar-capsule={title}
       onClick={onClick}
-      className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-menu transition-colors hover:border-primary/50"
+      className="flex h-(--control-h-sm) max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-prominent backdrop-menu transition-colors hover:border-primary/50"
     >
       {icon ?? <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       <span className="truncate text-2xs font-medium text-foreground/90">{title}</span>

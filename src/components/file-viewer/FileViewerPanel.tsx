@@ -267,7 +267,7 @@ function TabButton({
       className={cn(
         "inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-sm transition-fast",
         active
-          ? "border-b-2 border-foreground bg-muted text-foreground"
+          ? "border-b-2 border-foreground bg-active text-foreground"
           : "text-muted-foreground hover:bg-hover hover:text-foreground",
       )}
     >

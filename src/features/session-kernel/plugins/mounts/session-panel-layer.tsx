@@ -587,7 +587,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
               key={panel.id}
               type="button"
               title={`${t("sessionPanels.expandAction", "展开")}${panel.title}`}
-              className="flex h-8 max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-md backdrop-menu transition-colors hover:border-primary/50"
+              className="flex h-(--control-h-sm) max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-prominent backdrop-menu transition-colors hover:border-primary/50"
               onClick={() => showPanel(panel.id, "capsule")}
             >
               {Capsule ? <Capsule ctx={ctx} /> : (
@@ -776,7 +776,7 @@ function PanelFrame({
   const Body = panel.Component;
   const frameClass =
     panel.slot === "float"
-      ? "pointer-events-auto absolute flex flex-col rounded-xl border border-border bg-[var(--color-layer-2)] shadow-2xl ring-1 ring-black/10 backdrop-menu" /* 需求13 三轮：边缘区分度（实边框+ring+双层阴影，zcode 参考） */
+      ? "pointer-events-auto absolute flex flex-col rounded-xl border border-l3 bg-[var(--color-layer-2)] shadow-soft backdrop-menu" /* 需求13 三轮要的是「边缘分得清」：原来是实边框 + 写死的一圈 ring + 默认的大投影，v0.10.1 换成光效令牌的「柔光」那一档（自带 hairline 描边） */
       : panel.slot === "left"
         ? "pointer-events-auto absolute bottom-0 left-0 top-0 flex flex-col border-r border-l2 bg-[var(--color-layer-2)]/95 backdrop-menu"
         : panel.slot === "right"
@@ -816,7 +816,7 @@ function PanelFrame({
   return (
     <div className={frameClass} style={frameStyle} data-panel-id={panel.id} data-panel-slot={panel.slot}>
       <div
-        className="flex h-9 shrink-0 cursor-grab items-center gap-2 rounded-t-xl border-b border-l1 px-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]" /* 需求13：标题栏阴影分割 */
+        className="flex min-h-(--control-h-lg) shrink-0 cursor-grab items-center gap-2 rounded-t-xl border-b border-l1 px-2.5" /* 需求13：标题栏和内容分得开——只留 hairline 分隔线（原来另有一道写死的阴影） */
         draggable={panel.slot !== "float"}
         onDragStart={(e) => {
           e.dataTransfer.setData(PANEL_DRAG_MIME, panel.id);

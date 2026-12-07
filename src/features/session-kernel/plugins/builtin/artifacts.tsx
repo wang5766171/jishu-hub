@@ -373,7 +373,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
       {/* 产物标签栏：最左「会话产出」按钮 hover 弹竖向列表（产物多/标签溢出
           时的完整入口），其右为文件标签（浏览器页签样式，横向滚动，点击
           切换、可关闭）。 */}
-      <div className="flex h-9 shrink-0 items-stretch gap-0.5 border-b border-l1 px-1 pt-1">
+      <div className="flex min-h-(--row-h) shrink-0 items-stretch gap-0.5 border-b border-l1 px-1 pt-1">
         <div ref={listAnchorRef} className="group relative flex items-stretch">
           <button
             type="button"
@@ -381,7 +381,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
             className={cn(
               "flex w-8 shrink-0 items-center justify-center rounded-t-md border-x border-t transition-colors",
               listHovered
-                ? "border-l2 bg-muted/60 text-foreground"
+                ? "border-l2 bg-active text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
             onMouseEnter={() => setListHovered(true)}
@@ -393,7 +393,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
           {listHovered && (
             <div
               data-artifact-list
-              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-menu"
+              className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-l3 bg-popover/95 p-1 shadow-prominent backdrop-menu"
               style={listMaxHeight === undefined ? undefined : { maxHeight: listMaxHeight }}
               onMouseEnter={() => setListHovered(true)}
               onMouseLeave={() => setListHovered(false)}
@@ -422,7 +422,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
                         className={cn(
                           "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-2xs transition-colors",
                           active
-                            ? "bg-primary/15 font-medium text-foreground"
+                            ? "bg-active font-medium text-foreground"
                             : "text-muted-foreground hover:bg-hover hover:text-foreground",
                         )}
                       >
@@ -471,7 +471,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
                   className={cn(
                     "group/tab flex max-w-44 shrink-0 items-stretch rounded-t-md border-x border-t transition-colors",
                     active
-                      ? "border-l2 bg-muted/60 font-medium text-foreground"
+                      ? "border-l2 bg-active font-medium text-foreground"
                       : "border-transparent text-muted-foreground/80 hover:bg-hover hover:text-foreground",
                   )}
                 >
@@ -530,7 +530,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
             {menuOpen && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-lg backdrop-menu">
+                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-prominent backdrop-menu">
                   <button
                     type="button"
                     onClick={openInFolder}
@@ -563,7 +563,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
               >
                 <div
                   role="alert"
-                  className="pointer-events-auto flex max-w-xl items-start gap-2 rounded-lg border border-red-500/50 bg-popover/95 px-3 py-2 shadow-xl backdrop-menu"
+                  className="pointer-events-auto flex max-w-xl items-start gap-2 rounded-lg border border-destructive/50 bg-popover/95 px-3 py-2 shadow-prominent backdrop-menu"
                 >
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
                   <div className="min-w-0 text-xs">

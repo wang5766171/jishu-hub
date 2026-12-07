@@ -82,37 +82,22 @@ export const DevLogPanel = memo(function DevLogPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-dev-log-panel="">
-      {/* 工具栏（标题由公共右侧栏的标题行给，这里不重复写） */}
-      <div className="flex items-center gap-2 border-b border-l1 px-3 py-2">
+      {/* 工具栏分两块（标题由公共右侧栏的标题行给，这里不重复写）：上面一横排是计数和动作，下面一块是筛选片。
+          v0.10.1 需求1 B5-1（走查 UI-P2-5）：以前三个挤在同一个横排里，右栏窄的时候（800 宽窗口右栏只有
+          320px）筛选片只剩一百来像素、折成六七行；分两块之后筛选片整行可用，最多两行。 */}
+      <div className="flex items-center gap-2 border-b border-l1 px-3 py-1.5" data-dev-log-toolbar="">
         <span
           className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground"
           title={t("devLog.title", { defaultValue: "开发日志中心" })}
         >
           {filtered.length}/{entries.length}
         </span>
-        <div className="ml-2 flex flex-wrap items-center gap-1">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => toggleCategory(c)}
-              className={cn(
-                "rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
-                enabled.has(c)
-                  ? cn("border-l2 bg-muted/40", CATEGORY_COLOR[c])
-                  : "border-l1 text-muted-foreground/40",
-              )}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             title={autoScroll ? t("devLog.pauseScroll") : t("devLog.resumeScroll")}
             onClick={() => setAutoScroll((v) => !v)}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-hover hover:text-foreground"
+            className="flex h-(--control-h-sm) w-(--control-h-sm) items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
           >
             {autoScroll ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           </button>
@@ -120,19 +105,37 @@ export const DevLogPanel = memo(function DevLogPanel() {
             type="button"
             title={t("devLog.clear")}
             onClick={() => clearDevLogs()}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-hover hover:text-foreground"
+            className="flex h-(--control-h-sm) w-(--control-h-sm) items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
           >
             <Eraser className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={copyAll}
-            className="inline-flex items-center gap-1 rounded-md border border-l2 bg-muted/40 px-2 py-1 text-2xs font-medium text-foreground hover:bg-hover"
+            className="inline-flex h-(--control-h-sm) items-center gap-1 rounded-md border border-l2 bg-fill px-2.5 text-2xs font-medium text-foreground transition-fast hover:bg-hover"
           >
             <Copy className="h-3 w-3" />
             {copied ? t("devLog.copied", { defaultValue: "已复制" }) : t("devLog.copy", { defaultValue: "复制日志" })}
           </button>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1 border-b border-l1 px-3 py-1.5" data-dev-log-filters="">
+        {CATEGORIES.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => toggleCategory(c)}
+            aria-pressed={enabled.has(c)}
+            className={cn(
+              "inline-flex h-(--control-h-sm) items-center rounded-full border px-2 text-2xs font-medium transition-colors",
+              enabled.has(c)
+                ? cn("border-l2 bg-fill", CATEGORY_COLOR[c])
+                : "border-l1 text-muted-foreground/40 hover:text-muted-foreground",
+            )}
+          >
+            {c}
+          </button>
+        ))}
       </div>
       {/* 日志列表 */}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-2xs leading-5">
@@ -142,14 +145,18 @@ export const DevLogPanel = memo(function DevLogPanel() {
           </div>
         )}
         {filtered.map((e) => (
-          <div key={e.seq} className="flex items-baseline gap-2 whitespace-pre-wrap break-all">
+          <div key={e.seq} className="flex flex-wrap items-baseline gap-x-2" data-dev-log-entry={e.seq}>
             <span className="shrink-0 text-muted-foreground/60">#{e.seq}</span>
-            <span className="shrink-0 text-muted-foreground/70">+{(e.ts - t0)}ms</span>
+            <span className="shrink-0 text-muted-foreground/70">+{e.ts - t0}ms</span>
             <span className={cn("shrink-0 font-semibold", CATEGORY_COLOR[e.category])}>[{e.category}]</span>
-            <span className="text-foreground/90">{e.message}</span>
-            {e.data !== undefined && (
-              <span className="text-muted-foreground/70">{JSON.stringify(e.data)}</span>
-            )}
+            {/* 正文和数据是一个整体：放得下就接在分类后面；右栏窄的时候自己起一行、占满整行
+                （以前挤在分类后面只剩十来个字宽，再逐字折）。按词折，不把单词从中间掰断。 */}
+            <span className="min-w-[14rem] flex-1 whitespace-pre-wrap break-words" data-dev-log-body="">
+              <span className="text-foreground/90">{e.message}</span>
+              {e.data !== undefined && (
+                <span className="text-muted-foreground/70">{JSON.stringify(e.data)}</span>
+              )}
+            </span>
           </div>
         ))}
       </div>
