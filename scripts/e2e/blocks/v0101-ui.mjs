@@ -8,7 +8,7 @@
  * 如实跳过。UL-9 会故意让页面抛一个异常，页面错误记录里因此多一条。
  */
 import { escapeRegExp } from "../lib-pw.mjs";
-import { settleWorkspace, waitSessionTitles } from "./common-v0100.mjs";
+import { manageMenu, restoreChinese, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -279,6 +279,38 @@ export const v0101UiCases = [
       await ctx.page.locator("[data-frontend-error-reload]").click();
       await ctx.app.composer().first().waitFor({ state: "visible", timeout: 30000 });
       return { 段: parts.join("、") };
+    },
+  },
+  {
+    id: "UL-10",
+    name: "插件中心「核心引擎」在英文界面下没有中文",
+    feature: "插件中心 · 核心引擎卡片（B4-1）",
+    steps: "切到英文 → 管理页「Plugins」→「Core engines」页签 → 逐张读卡片的名字和说明 → 切回中文",
+    expect: "每张卡都有名字和说明，都不含汉字",
+    needs: "none",
+    restore: restoreChinese,
+    run: async (ctx) => {
+      await switchToEnglish(ctx);
+      await manageMenu(ctx.page).getByRole("button", { name: /^Plugins/ }).click();
+      await ctx.page.locator("[data-plugin-card]").first().waitFor({ state: "visible", timeout: 20000 });
+      await ctx.page.getByRole("button", { name: /^Core engines/ }).click();
+      await ctx.app.sleep(600);
+      const cards = await ctx.page.evaluate(() =>
+        [...document.querySelectorAll("[data-plugin-card]")].map((card) => ({
+          id: card.getAttribute("data-plugin-card"),
+          name: card.querySelector("span.truncate")?.textContent ?? "",
+          description: card.querySelector(".line-clamp-2")?.textContent ?? "",
+        })),
+      );
+      if (!cards.length) ctx.skip("核心引擎页签上一张卡都没有");
+      const cjk = /[\u3400-\u9fff]/;
+      const offenders = cards.flatMap((c) => [
+        ...(c.name.trim() === "" || cjk.test(c.name) ? [`${c.id}：名字「${c.name}」`] : []),
+        ...(c.description.trim() === "" || cjk.test(c.description) ? [`${c.id}：说明「${c.description.slice(0, 40)}」`] : []),
+      ]);
+      await ctx.shot("UL-10-核心引擎-英文");
+      if (offenders.length) throw new Error(`核心引擎页签 ${cards.length} 张卡里 ${offenders.length} 处不合：${offenders.join("；")}`);
+      return { 卡片数: cards.length };
     },
   },
 ];
