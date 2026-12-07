@@ -20,8 +20,10 @@
  *   可选：--project <项目名>   在指定项目里跑（默认：应用当前所在项目）
  *         --out <目录>        结果输出目录（默认 scripts/e2e/results/<时间戳>/，已 gitignore；已存在会告警）
  *         --only I1,I3        只跑指定编号（还原类用例始终执行）
- *         --keep              测完不清理：还原类用例不跑，各块收尾只调回设置与访问档位，测试建的任务 / 会话 /
- *                            一次性项目全部保留（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）
+ *         --cleanup           测完清理：各块收尾取消并删除自己建的任务 / 会话 / 一次性项目（清道夫式的还原用例仍要点名才跑）。
+ *                            **默认不清理**——v0.10.0 用户实测反馈轮裁决「那你下次测试不要清理了」。这条规矩原先靠
+ *                            「记得带 --keep」，之后又漏过三次（2026-12-05 删了 62 个测试任务；12-07 两遍漏带），
+ *                            所以默认值翻过来；`--keep` 仍然认，写了等于没写。
  *         --list              列出场景包里的用例
  *         --checklist         输出四字段用例清单（markdown，可直接落 06-测试清单.md）
  *         --no-lang-switch    界面不是中文时不自动切换（默认：临时切中文，结束后还原并读回）
@@ -121,7 +123,7 @@ const SUITE_NOTES = {
   command: [
     "v0.10.0 评审修复轮：CC-4 / CC-6 / CR-9 / CR-10 / CR-11 没有现成任务时会经界面建一个只读的占位任务——方案确认门默认开着，任务停在「待确认方案」；用例结束经界面取消并「删除任务」（档案库里不留测试任务）",
     "CC-4 / CC-6 没有现成任务时会经界面建一个任务：分派要模型，没有模型它停在「需要你处理」——用例结束经界面取消（任务行留着，状态「已取消」）",
-    "带 --keep 时（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）：上面说的收尾删除与移除一次性项目都不做——测试建的任务（取消后留着）、回归会话、一次性项目全部留在机器上，由用户自己决定删不删；只调回设置与访问权限档位",
+    "默认（不带 --cleanup，v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）：上面说的收尾删除与移除一次性项目都不做——测试建的任务（取消后留着）、回归会话、一次性项目全部留在机器上，由用户自己决定删不删；只调回设置与访问权限档位",
     "CC-7 会改指挥台设置（阈值 1 分钟、并行 2）并调回原值；CC-3 切英文走查后切回中文",
     "CC-1 会选中任务列表里的任务（打开任务详情，不改任何东西）",
   ],
@@ -139,7 +141,7 @@ const SUITE_NOTES = {
   ],
   "v0100-exp-live": [
     "**占模型用量**：R5-CG7 在一次性目录里建 git 仓库、用真实命令 jishu-cli 把项目登记进列表（占一点模型用量）；R6-CM1 新建两个会话各发一条很短的消息；R7-CG3 新建一个会话发一条数数的慢消息（约 120 行）。会话都留在当前项目里",
-    "R5-CG7 带 --keep 时一次性项目留着；R7-CG3 请求退出后点「继续等待」，程序不退",
+    "R5-CG7 一次性项目默认留着（要删得写 --cleanup）；R7-CG3 请求退出后点「继续等待」，程序不退",
   ],
   "v0100-pack": [
     "v0.10.0 需求7 要真实构建的五条：装包后直启 target\\release 的那个再跑（隔离的 WebView2 用户目录）；按顺序跑、后一条接着前一条的状态，开发实例上 R7-CP2 跳过",
@@ -154,7 +156,7 @@ const SUITE_NOTES = {
     "**占模型用量**（一律 flash）：SF-3、SF-4、SF-4b、SF-4c 各经一句话发起建一个任务（主智能体先定验收标准——问了的话等用户答，再出方案，每个约 2~4 分钟；SF-4 的话很含糊，主智能体常花好几分钟翻文件，等它第一句回答最多 8 分钟）；SF-6 经表单建一个任务（出方案中途切到会话页签）；SF-5 经表单建一个任务（分派者把没登记的目录登记成项目）；TL-D1 发三句很短的消息（量基线、选「高」之后、选回「默认」之后）",
     "**会临时改设置**：SF-3 / SF-4 / SF-4b / SF-4c / SF-5 / SF-6 把插件中心「任务指挥台」卡的「自动执行」默认改成不勾（方案出来停在待确认，省模型），restore 钩子调回并读回核对；TL-D1 把当前激活模型的默认思考选成「高」、测完选回「默认」，restore 钩子兜底",
     "**「上次选的」会被写回**：发起页上测试换过的分派模型 / 智能体，建完任务会被产品记成「上次选的」（本机存储里 `jishu-hub.command-center.last-selection.v1`）；restore 钩子把这一个键写回运行前的值并读回核对",
-    "测试建的任务、会话、一次性项目（e2e-sf3-* / e2e-sf4*-*）都留着（--keep）；任务没结束的经界面取消。SF-5 被测的行为就是「把一个没登记的目录登记成项目」：**真实的项目清单里会多一个临时目录**（系统临时目录下的 jishu-sf5-*）；不带 --keep 时收尾删目录，登记着的项目条目不会自动移除",
+    "测试建的任务、会话、一次性项目（e2e-sf3-* / e2e-sf4*-*）都留着（默认；要删得写 --cleanup）；任务没结束的经界面取消。SF-5 被测的行为就是「把一个没登记的目录登记成项目」：**真实的项目清单里会多一个临时目录**（系统临时目录下的 jishu-sf5-*）；写了 --cleanup 时收尾删目录，登记着的项目条目不会自动移除",
     "发起页的分派模型候选里没有 flash 时 SF-3 / SF-4 / SF-4b / SF-4c 如实跳过；SF-4 话很含糊、主智能体不问时如实跳过（不算通过）；TL-D1 在当前激活模型不是 flash、或它原本实际生效的档位就是「高」时如实跳过",
   ],
   "feedback8": [
@@ -166,7 +168,7 @@ const SUITE_NOTES = {
     "**占模型用量**（flash）：EF-4 在发起页上选分派模型 / 审批方式 / 项目范围（有别的已安装智能体时还有分派者）、「+」挂技能发起一个任务，读完成员取消——主智能体这一轮约 1 分钟",
     "**会临时改设置**：EF-4 把插件中心「任务指挥台」卡的「自动执行」默认改成不勾，restore 钩子调回并读回核对",
     "**「上次选的」会被写回**：EF-4 在发起页换的分派模型 / 智能体建完任务会被产品记成「上次选的」；restore 钩子把本机存储里那一个键写回运行前的值并读回核对",
-    "测试建的任务和一次性项目（e2e-ef4-*，真实命令登记进项目清单，要已构建的 jishu-cli）留着（--keep）；没有 jishu-cli、发起页模型候选里没有 flash、或没有可用的模型时如实跳过",
+    "测试建的任务和一次性项目（e2e-ef4-*，真实命令登记进项目清单，要已构建的 jishu-cli）留着（默认；要删得写 --cleanup）；没有 jishu-cli、发起页模型候选里没有 flash、或没有可用的模型时如实跳过",
   ],
   "claude-transport": [
     "**占模型用量**：每块新建测试会话并发 1~3 条消息（CT-2 / CT-5 / CT-6 / CT-7 各有一条要写 8000 字的慢消息，按停止的那几轮停在几百字）；Claude Code 用的是它自己配置里的模型，CT-7 用 flash。测试会话留在当前项目里",
@@ -176,7 +178,7 @@ const SUITE_NOTES = {
   ],
   "artifact-scroll": [
     "需求9 产物中心：CM-1 要模型（flash）——真实会话里一个一个写 40 个 demo 文件和 3 个长文档（约 2~4 分钟；期间可能碰到模型接口限流，引擎会自己重试）；CG-1 ~ CG-4 / CG-6 / CG-7 不需要模型，在 CM-1 留下的会话上量",
-    "CG-6 会把视口临时调成 1440×600（restore 钩子调回）；CG-5 没有产物不少于 40 个的任务，如实跳过；带 --keep 时一次性项目 e2e-art-* 和会话留着",
+    "CG-6 会把视口临时调成 1440×600（restore 钩子调回）；CG-5 没有产物不少于 40 个的任务，如实跳过；一次性项目 e2e-art-* 和会话默认留着（要删得写 --cleanup）",
   ],
 };
 const stampOf = (d) =>
@@ -184,7 +186,7 @@ const stampOf = (d) =>
     d.getMinutes(),
   ).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
 
-function selectedCases(suite, only, keep = false) {
+function selectedCases(suite, only, keep = true) {
   let cases = suite.cases;
   if (only) {
     const ids = String(only)
@@ -196,7 +198,7 @@ function selectedCases(suite, only, keep = false) {
     if (missing.length) console.error(`未找到用例：${missing.join(", ")}`);
     cases = picked;
   }
-  // --keep：还原类用例一个都不跑（测试建的任务、会话、项目留给用户看）
+  // 不清理（默认）：还原类用例一个都不跑（测试建的任务、会话、项目留给用户看）
   if (keep) return cases.filter((c) => !c.cleanup);
   // 还原类用例始终保留（否则 --only P1 装上的扩展没人卸）。「清道夫」式的还原（explicitOnly）除外：
   // 它收走的不只是本轮建的东西，还有档案库里以前留下的测试数据——只能点名跑。
@@ -301,9 +303,16 @@ async function main() {
     console.error(`未知场景包「${suiteName}」。\n${USAGE}`);
     return 2;
   }
-  const cases = selectedCases(suite, args.only, Boolean(args.keep));
+  // 默认不清理测试数据（用户 2026-11-29 裁决「那你下次测试不要清理了」）；只有显式写 --cleanup 才清理。
+  // `--keep` 是老写法，仍然认。
+  const keep = !(args.cleanup === true || args.cleanup === "1" || args.cleanup === "true");
+  const cases = selectedCases(suite, args.only, keep);
   if (!cases.length) return 2;
-  if (args.keep) console.log("本轮带 --keep：测试建的任务、会话、一次性项目跑完都保留，不清理。");
+  if (!keep) {
+    console.log("本轮带 --cleanup：各块收尾会取消并删除自己建的任务 / 会话 / 一次性项目（清道夫式的还原用例仍要点名才跑）。");
+  } else if (args.keep) {
+    console.log("本轮 --keep：现在默认就是保留测试数据，这个开关不用再写。");
+  }
   if (args.list) {
     printList(suiteName, suite, cases);
     return 0;
@@ -357,7 +366,7 @@ async function main() {
     expect,
     state,
     cfg: { suite: suiteName, out, project: null },
-    keepData: Boolean(args.keep), // --keep：各块的收尾钩子据此跳过「取消并删除自己建的任务」那一段，只调回设置
+    keepData: keep, // 默认保留（--cleanup 才清理）：各块的收尾钩子据此跳过「取消并删除自己建的任务」那一段，只调回设置
     shot: async (name) => app.shot(path.join(out, "screenshots", `${name}.png`)),
     fixture: (name) => ensureDemoPng(path.join(out, "fixtures", name)), // 演示图运行时现画（仓库忽略全部 png，不入库）
     // 会话落盘真值；needles 是要在整段文字里找的词（返回值里的 found）

@@ -1554,7 +1554,10 @@ export const commandCenterFeedbackCases = [
       if (!(await devLogOn(ctx))) ctx.skip("日志中心没开（正式构建里要在设置里打开「强制开启」才进能力中心）");
       const attentionTaskId = await pickAttentionTask(ctx);
       const tasks = await listTasks(ctx);
-      const picked = attentionTaskId ?? tasks[0]?.id;
+      // 样本按属性挑、不看列表先后：没有「需要你处理」的任务时，挑一个已经出了方案的（它才有分派者会话，下面会话页签
+      // 那一步才等得到）。列表第一个可能是别的用例刚建的占位任务（已取消、0 步骤，会话页签是「方案还没出来」）。
+      const planned = tasks.find((t) => t.total_steps > 0);
+      const picked = attentionTaskId ?? planned?.id ?? tasks[0]?.id;
       if (!picked) ctx.skip("档案里没有任务");
       await selectTask(ctx, picked);
       await expect(page.locator("[data-board-hub-button]")).toBeVisible({ timeout: 10000 });

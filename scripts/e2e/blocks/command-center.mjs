@@ -155,7 +155,8 @@ export const WIDE_VIEWPORT = { width: 2400, height: 900 };
 export async function selectTask(ctx, id) {
   await openCommand(ctx);
   await taskRow(ctx, id).click();
-  await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 10000 });
+  // 等 20 秒：和 openCommand 同一口径——开发实例上刚进指挥台那一下详情要 2 秒多，慢的时候更久
+  await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 20000 });
   await showBoard(ctx);
 }
 /** 指挥台的两段式按钮：第一下只变成「再点一次确认」，第二下才执行（约 4 秒内）。 */
