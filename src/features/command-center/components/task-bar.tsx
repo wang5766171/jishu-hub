@@ -57,7 +57,7 @@ export function CommandTaskBar() {
         <span className="text-muted-foreground">{t("commandCenter.taskBar.noTask")}</span>
       )}
       <div
-        className="ml-auto flex shrink-0 items-center rounded-md border border-border p-0.5"
+        className="ml-auto flex shrink-0 items-center rounded-md border border-l2 p-0.5"
         role="tablist"
         aria-label={t("commandCenter.taskBar.mode")}
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}

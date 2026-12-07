@@ -60,7 +60,7 @@ function StepFiles({ entry, onPick, onReveal }: {
                 onClick={() => onPick(file.file)}
                 title={file.file}
                 data-artifact-file={file.file}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+                className="flex min-h-(--row-h) min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
               >
                 <Glyph className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{file.rel}</span>

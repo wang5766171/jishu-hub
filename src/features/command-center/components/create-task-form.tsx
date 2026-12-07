@@ -341,10 +341,10 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
                   title={project.path}
                   onClick={() => toggleScope(project.path)}
                   className={cn(
-                    "h-7 max-w-[9rem] truncate rounded-full border px-3 py-1 text-xs transition-fast",
+                    "h-(--control-h-sm) max-w-[9rem] truncate rounded-full border px-3 text-xs transition-fast",
                     on
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border text-foreground hover:bg-hover",
+                      ? "border-l4 bg-active font-medium text-foreground"
+                      : "border-l2 text-foreground hover:bg-hover",
                   )}
                 >
                   {project.display_name || project.name}

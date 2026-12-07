@@ -39,7 +39,7 @@ export function Timeline({ events, className }: { events: TaskEvent[]; className
         onScroll={onScroll}
         role="log"
         aria-label={t("commandCenter.timeline.title")}
-        className="max-h-64 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3"
+        className="max-h-64 overflow-y-auto rounded-lg bg-fill p-3"
       >
         {ordered.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("commandCenter.timeline.empty")}</p>

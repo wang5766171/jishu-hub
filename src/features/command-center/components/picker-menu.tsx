@@ -103,7 +103,7 @@ export function PickerMenu({
                   setOpen(false);
                 }}
                 className={cn(
-                  "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                  "flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-2.5 text-left text-xs transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
                   mono && "font-mono",
                   selected ? "font-medium text-foreground" : "text-muted-foreground",
                 )}

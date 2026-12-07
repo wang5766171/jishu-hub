@@ -220,7 +220,7 @@ function StepList({
 
 function CurrentStep({ info }: { info: StepInfo }) {
   return (
-    <div className="flex flex-col gap-1 rounded-lg border border-border bg-card p-2">
+    <div className="flex flex-col gap-1 rounded-lg border border-l2 bg-card p-2">
       <span className="break-words text-sm font-medium text-foreground">{info.step_title}</span>
       <span className="flex flex-wrap items-center gap-1.5">
         <StepStatusBadge status={info.step_status} />

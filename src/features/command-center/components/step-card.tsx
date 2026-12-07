@@ -62,7 +62,7 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
 
   return (
     <li
-      className="rounded-xl border border-border bg-card p-3"
+      className="rounded-lg border border-l2 bg-card p-3"
       data-step-id={step.id}
       data-step-status={step.status}
     >
@@ -105,7 +105,7 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
         <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
           {t("commandCenter.step.viewInstruction")}
         </summary>
-        <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 text-xs leading-relaxed text-foreground/90">
+        <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-fill p-2 text-xs leading-relaxed text-foreground/90">
           {step.instruction}
         </p>
       </details>

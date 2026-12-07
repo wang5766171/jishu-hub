@@ -59,7 +59,7 @@ function AttentionStepCard({
 
   return (
     <li
-      className="rounded-xl border border-border p-3"
+      className="rounded-lg border border-l2 bg-card p-3"
       data-attention-step-id={step.id}
       data-attention-kind={step.attention}
     >
@@ -88,7 +88,7 @@ function AttentionStepCard({
         </p>
       )}
       {dispatcherNote !== null && (
-        <p className="mt-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs leading-snug text-foreground/90" data-dispatcher-note={step.id}>
+        <p className="mt-2 rounded-md bg-fill px-2 py-1.5 text-xs leading-snug text-foreground/90" data-dispatcher-note={step.id}>
           <span className="font-medium text-muted-foreground">{t("commandCenter.attention.dispatcherNote")}：</span>
           {dispatcherNote}
         </p>
@@ -121,7 +121,7 @@ function RawRequestDetails({ request }: { request: RequestRecord }) {
       <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
         {t("commandCenter.attention.viewRawRequest")}
       </summary>
-      <div className="mt-1 rounded-md bg-muted/50 p-2 text-xs leading-relaxed text-foreground/90">
+      <div className="mt-1 rounded-md bg-fill p-2 text-xs leading-relaxed text-foreground/90">
         {request.kind === "approval" ? (
           <p className="whitespace-pre-wrap break-words">
             {raw.tool && raw.summary
@@ -182,7 +182,7 @@ function RequestCard({ item }: { item: AttentionRequestItem }) {
 
   return (
     <li
-      className="rounded-xl border border-destructive/40 p-3"
+      className="rounded-lg border border-destructive/40 bg-card p-3"
       data-request-id={request.id}
       data-request-state={request.state}
       data-request-risk={request.risk}

@@ -65,6 +65,17 @@ const CONSUMERS: Array<{ file: string; anchor: string; mustHave: string[]; atLea
     mustHave: ["shadow-panel", "focus-within:shadow-[var(--elevation-panel),var(--glow-focus)]", "transition-shadow"],
   },
   { file: "components/ui/button.tsx", anchor: "border border-l2 bg-background shadow-lift", mustHave: ["shadow-lift"] },
+  {
+    // v0.10.1 需求1 B1-5：能力中心的小钮（会话页一枚、看板一枚，同款）——浮在内容区上的小钮用最轻的柔光
+    file: "features/session-kernel/plugins/mounts/session-panel-layer.tsx",
+    anchor: "rounded-lg border border-l2 bg-background/90 shadow-lift backdrop-menu",
+    mustHave: ["shadow-lift"],
+  },
+  {
+    file: "features/command-center/components/right-sidebar.tsx",
+    anchor: "rounded-lg border border-l2 bg-background/90 shadow-lift backdrop-menu",
+    mustHave: ["shadow-lift"],
+  },
   // 工具卡（ToolCallCard / ToolGroup / 回合组的「已工作」）原先在这里登记 shadow-lift；v0.10.1 需求1 B2-4
   // 按紧凑工作台改成「hairline 描边、不铺投影」，登记撤掉，下面另有一条守着它们不许再把投影加回来。
 ];

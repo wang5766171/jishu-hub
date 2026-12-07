@@ -57,7 +57,7 @@ export function BatchGroupView({
         aria-expanded={open}
         onClick={onToggle}
         data-batch-toggle={batch.no}
-        className="group flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="group flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <ChevronDown
           aria-hidden

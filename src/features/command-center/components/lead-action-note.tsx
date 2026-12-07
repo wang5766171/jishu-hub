@@ -48,7 +48,7 @@ export function LeadActionNote({ code }: { code: string }) {
               : t("sessions.leadAction.planBlank")
             : t("sessions.leadAction.unknown");
   return (
-    <p className="my-1 rounded-md border border-l2 bg-muted/40 px-2 py-1 text-xs text-muted-foreground" data-lead-action={type || "unknown"} data-lead-action-raw={rawType || undefined}>
+    <p className="my-1 rounded-md bg-fill px-2 py-1 text-xs text-muted-foreground" data-lead-action={type || "unknown"} data-lead-action-raw={rawType || undefined}>
       {line}
     </p>
   );

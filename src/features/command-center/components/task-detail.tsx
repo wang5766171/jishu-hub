@@ -254,7 +254,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
         {/* 内容列：和常规会话页的会话列同一条宽度规则（居中、最宽 max(820px, 70%)、列内左右各 16）。
             主区不够宽时顶部多留一条，让出浮在右上角的能力中心那一排（`BOARD_HUB_CLEAR_CLASS`）。 */}
         <div
-          className={`mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4 ${BOARD_HUB_CLEAR_CLASS}`}
+          className={`mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-4 px-4 ${BOARD_HUB_CLEAR_CLASS}`}
           data-board-column=""
         >
         {header}
@@ -286,10 +286,10 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
           它的几块各自成为网格项，靠 order 排出原先的先后。
         */}
         <div
-          className="grid grid-cols-1 gap-5 @5xl:grid-cols-[minmax(0,1fr)_22rem]"
+          className="grid grid-cols-1 gap-4 @5xl:grid-cols-[minmax(0,1fr)_22rem]"
           data-detail-layout="task-detail"
         >
-          <div className="contents @5xl:order-none @5xl:flex @5xl:min-w-0 @5xl:flex-col @5xl:gap-5">
+          <div className="contents @5xl:order-none @5xl:flex @5xl:min-w-0 @5xl:flex-col @5xl:gap-4">
             {confirming && (
               <PlanConfirmPanel
                 task={task}
@@ -381,21 +381,21 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
           </div>
 
           {/* 右栏：这一任务的设置与动态。窄容器时设置块排到「要做成什么」后面、动态排在最后。 */}
-          <div className="contents @5xl:order-none @5xl:flex @5xl:min-w-0 @5xl:flex-col @5xl:gap-5 @5xl:col-start-2 @5xl:row-start-1">
+          <div className="contents @5xl:order-none @5xl:flex @5xl:min-w-0 @5xl:flex-col @5xl:gap-4 @5xl:col-start-2 @5xl:row-start-1">
           <aside
             className={`order-2 @5xl:order-none`}
             aria-label={t("commandCenter.detail.settings")}
             data-task-settings
           >
-            <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
+            <div className="flex flex-col gap-4 rounded-lg border border-l2 bg-card p-4">
               <div>
                 <h3 className="text-xs font-medium text-muted-foreground">{t("commandCenter.detail.projectScope")}</h3>
                 <div className="mt-1.5 flex flex-wrap gap-1.5 text-sm text-foreground">
                   {scopeNames.length === 0 ? (
-                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs">{t("commandCenter.detail.scopeUnlimited")}</span>
+                    <span className="rounded-md bg-fill px-2 py-0.5 text-xs">{t("commandCenter.detail.scopeUnlimited")}</span>
                   ) : (
                     scopeNames.map(({ path, name }) => (
-                      <span key={path} className="rounded-md bg-muted px-2 py-0.5 text-xs" title={path}>
+                      <span key={path} className="rounded-md bg-fill px-2 py-0.5 text-xs" title={path}>
                         {name}
                       </span>
                     ))

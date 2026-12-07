@@ -136,8 +136,8 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     const read = (...p: string[]) => readFileSync(join(__dirname, "..", ...p), "utf-8");
     expect(read("components/sidebar/right-sidebar.tsx")).toMatch(/max-w-44/);
     expect(read("features/command-center/components/right-sidebar.tsx")).toMatch(/relative flex h-8 w-8 items-center/);
-    // 宽主区不让：会话页的列规则原样。
-    expect(column.className).toContain("mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-5 px-4");
+    // 宽主区不让：会话页的列规则原样（区块间距是看板自己的，v0.10.1 起走间距刻度上的 16px）。
+    expect(column.className).toContain("mx-auto flex w-full max-w-[var(--message-content-max-width)] flex-col gap-4 px-4");
   });
 
   it("能力中心只在看板上画：切到会话页签没有（会话页有自己的），回看板又有；新会话页与新建表单上都没有", async () => {

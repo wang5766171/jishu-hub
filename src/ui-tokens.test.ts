@@ -127,7 +127,6 @@ const STATIC_ACCENT_OK = [
   "agents/AgentSwitcher.tsx",
   "components/sidebar/workspace-sidebar.tsx",
   "components/ui/skeleton.tsx",
-  "features/command-center/components/tier-selector.tsx",
 ];
 
 /** 一行里的各个字符串字面量（"…" 与 `…`，只看同一行内的）。 */

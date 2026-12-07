@@ -52,7 +52,7 @@ export function PlanConfirmPanel({
       aria-label={title}
       data-plan-confirm={task.id}
       data-plan-batch={batchNo}
-      className={cn("flex flex-col gap-3 rounded-xl border border-primary/40 bg-card p-4", className)}
+      className={cn("flex flex-col gap-3 rounded-lg border border-primary/40 bg-card p-4", className)}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-foreground">{title}</h3>

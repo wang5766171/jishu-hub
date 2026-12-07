@@ -131,7 +131,7 @@ function PlanCardUnreadable({ code }: { code: string }) {
         <summary className="cursor-pointer text-muted-foreground transition-fast hover:text-foreground">
           {t("commandCenter.planCard.raw")}
         </summary>
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/40 p-2 font-mono text-2xs leading-relaxed">
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-fill p-2 font-mono text-2xs leading-relaxed">
           {code}
         </pre>
       </details>
@@ -175,7 +175,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
       data-plan-card=""
       data-plan-card-latest="true"
       data-plan-card-state={state ?? "none"}
-      className="my-1 flex w-full max-w-5xl flex-col gap-2 rounded-xl border border-primary/40 bg-card p-3 text-left @container"
+      className="my-1 flex w-full max-w-5xl flex-col gap-2 rounded-lg border border-primary/40 bg-card p-3 text-left @container"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">

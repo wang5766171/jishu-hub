@@ -76,7 +76,7 @@ export function TierSelector({ value, onChange, label, disabled = false, stacked
             className={cn(
               "flex min-w-0 rounded-lg border px-3 py-2 text-left transition-fast",
               stacked ? "items-start gap-2.5" : "flex-col gap-0.5",
-              checked ? "border-primary bg-accent" : "border-border hover:bg-hover",
+              checked ? "border-l4 bg-active" : "border-l2 hover:bg-hover",
               disabled && "opacity-60",
             )}
           >

@@ -625,7 +625,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
             }
           }}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-sm backdrop-menu transition-colors",
+            "flex h-8 w-8 items-center justify-center rounded-lg border border-l2 bg-background/90 shadow-lift backdrop-menu transition-colors",
             activePluginId
               ? "border-primary/40 bg-primary/10 text-primary"
               : "text-muted-foreground hover:text-foreground",
