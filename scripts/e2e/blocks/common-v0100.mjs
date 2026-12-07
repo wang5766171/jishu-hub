@@ -379,6 +379,72 @@ export async function closeProjectTab(ctx, name) {
   if (n) throw new Error(`还有 ${n} 个同名标签没关掉`);
   return true;
 }
+/** 标题栏标签条上现有的固定标签：名字 + 路径（title 里带着路径）。 */
+export async function pinnedTabs(ctx) {
+  return ctx.page.evaluate(() =>
+    [...document.querySelectorAll("div[draggable][title]")].map((el) => ({
+      name: (el.querySelector("span.truncate")?.textContent || "").trim(),
+      title: el.getAttribute("title") || "",
+    })),
+  );
+}
+/**
+ * 经标题栏「+」切到一个项目（和用户点是同一条路）：按名字全等找，找不到再按路径的结尾找。
+ * run.mjs 的 --project 只在已经打开的标签之间切，没打开的项目要走这里。
+ * 第一次调时记下运行前的标签（ctx.state.tabsBeforePlus）；收尾用 restoreTabsAfterPlus 恢复。
+ */
+export async function openProjectViaPlus(ctx, wanted) {
+  const { page } = ctx;
+  const slash = (s) => s.replaceAll("\\", "/").toLowerCase();
+  if (!ctx.state.tabsBeforePlus) {
+    ctx.state.tabsBeforePlus = { fromName: await ctx.app.currentProjectName(), pinned: await pinnedTabs(ctx), added: [] };
+  }
+  await page.locator("[data-tab-new]").first().click();
+  const menu = page.locator("[data-tab-new-menu]").first();
+  await menu.waitFor({ state: "visible", timeout: 8000 });
+  const items = menu.locator("[data-tab-new-project]");
+  // 每一项 = 项目名（第一个 span）+ 路径（第二个 span，title 里也是它）
+  const listed = await items.evaluateAll((els) =>
+    els.map((el, at) => ({ at, name: (el.firstElementChild?.textContent || "").trim(), dir: el.getAttribute("title") || "" })),
+  );
+  const hit = listed.find((item) => item.name === wanted) ?? listed.find((item) => slash(item.dir).endsWith(slash(wanted)));
+  if (!hit) {
+    await ctx.app.page.keyboard.press("Escape").catch(() => {});
+    throw new Error(`「+」菜单里没有项目「${wanted}」（共 ${listed.length} 项）`);
+  }
+  const wasPinned = ctx.state.tabsBeforePlus.pinned.some((tab) => slash(tab.title).endsWith(slash(hit.dir)));
+  await items.nth(hit.at).click();
+  await menu.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
+  await waitSessionTitles(ctx, 30);
+  const landed = await ctx.app.currentProjectName();
+  if (landed !== hit.name) throw new Error(`落点不对：点了「+」里的「${hit.name}」，标题栏当前项目却是「${landed}」`);
+  if (!wasPinned) ctx.state.tabsBeforePlus.added.push({ name: hit.name, dir: hit.dir });
+  return { name: hit.name, dir: hit.dir, wasPinned };
+}
+/**
+ * openProjectViaPlus 的收尾：切回原来的当前项目，这一趟新加成标签的关掉（原先就固定着的不动）。
+ * 登记在用例的 restore 上——成败、超时、被中断都会执行。
+ */
+export async function restoreTabsAfterPlus(ctx) {
+  const saved = ctx.state.tabsBeforePlus;
+  if (!saved) return "不需要（没经「+」切过项目）";
+  const { page } = ctx;
+  if ((await ctx.app.currentProjectName()) !== saved.fromName) {
+    const back = page
+      .locator("div[draggable][title]")
+      .filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(saved.fromName) + "$") }) })
+      .first();
+    if (!(await back.count())) throw new Error(`找不到原来的项目「${saved.fromName}」的标签，收不回去`);
+    await back.click();
+    await waitSessionTitles(ctx, 30);
+  }
+  const landed = await ctx.app.currentProjectName();
+  if (landed !== saved.fromName) throw new Error(`标签没收回去：当前项目是「${landed}」，应是「${saved.fromName}」`);
+  const closed = [];
+  for (const item of saved.added) if (await closeProjectTab(ctx, item.name)) closed.push(item.name);
+  saved.added = [];
+  return `当前项目「${landed}」；关掉这一趟加的标签：${closed.length ? closed.join("、") : "无"}`;
+}
 /**
  * 收尾：一次性项目从产品里消失、临时目录删掉。任何一步失败都如实抛出。
  * 项目的清单来自会话记录：登记时发的那条会话就是它的全部依据——经界面删掉这条会话，项目自己就从清单里消失，

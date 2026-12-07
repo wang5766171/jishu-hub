@@ -6,9 +6,13 @@
  * 氛围光是真实设置：用例动开关之前把运行前的值记进 ctx.state.ambientRestore，各块的 restore 钩子
  * 拨回并读回（成败、超时、被中断都会执行）。要在会话里量的几块，当前项目一个标题唯一的会话都没有时
  * 如实跳过。UL-9 会故意让页面抛一个异常，页面错误记录里因此多一条。
+ *
+ * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层。
+ * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
+ * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp } from "../lib-pw.mjs";
-import { manageMenu, restoreChinese, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
+import { manageMenu, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -726,6 +730,103 @@ export const v0101UiCases = [
         }
         await ctx.shot("UL-14-工具卡展开");
       }
+      if (bad.length) throw new Error(bad.join("；"));
+      return facts;
+    },
+  },
+  {
+    id: "UL-15",
+    name: "git 分支浮层：打开时不露半行，滚到底头一行也对齐",
+    feature: "会话页 · git 分支浮层（B2-6）",
+    steps: "（当前项目不是 git 仓库时，经「+」切到 JISHU_UI_GIT_PROJECT 指定的项目）→ 打开一个会话 → 点输入区上的分支徽标 → 量清单：滚动位置、有没有只露半截的行 → 在清单上滚滚轮到底再量 → 输一个筛完还多于一屏的搜索词，看清单回没回到顶部 → 关掉浮层、切回原来的项目",
+    expect: "打开时滚动位置是 0、没有哪一行只露半截；滚到底时头一行正好贴着清单上沿；搜索后清单回到顶部",
+    needs: "none",
+    restore: restoreTabsAfterPlus,
+    run: async (ctx) => {
+      const { page } = ctx;
+      // 分支徽标只在 git 仓库的项目里出现：当前项目没有，就去环境变量指定的那个项目
+      await settleWorkspace(ctx);
+      if (!(await page.locator("[data-git-branch]").count())) {
+        const wanted = process.env.JISHU_UI_GIT_PROJECT;
+        if (!wanted) ctx.skip("当前项目不是 git 仓库（输入区上没有分支徽标）；可以设 JISHU_UI_GIT_PROJECT=<项目名> 指定一个 git 项目");
+        await openProjectViaPlus(ctx, wanted);
+      }
+      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      await page.locator("[data-git-branch]").first().click();
+      await page.locator("[data-git-branch-list]").first().waitFor({ state: "visible", timeout: 8000 });
+      await ctx.app.sleep(500);
+      const bad = [];
+      /** 清单的滚动位置、整行几个、与可视区有交集却只露了一截的行。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const list = document.querySelector("[data-git-branch-list]");
+          const box = list.getBoundingClientRect();
+          const rows = [...list.querySelectorAll("[data-git-branch-item]")];
+          const spans = rows.map((row, index) => {
+            const r = row.getBoundingClientRect();
+            return { index, top: r.top - box.top, bottom: r.bottom - box.top, h: r.height };
+          });
+          const whole = spans.filter((v) => v.top >= -0.5 && v.bottom <= box.height + 0.5).length;
+          const partial = spans
+            .filter((v) => v.bottom > 0.5 && v.top < box.height - 0.5 && (v.top < -0.5 || v.bottom > box.height + 0.5))
+            .map((v) => ({ 第几行: v.index + 1, 露出: +(Math.min(v.bottom, box.height) - Math.max(v.top, 0)).toFixed(1) }));
+          return {
+            scrollTop: +list.scrollTop.toFixed(1),
+            maxScroll: +(list.scrollHeight - list.clientHeight).toFixed(1),
+            clientHeight: list.clientHeight,
+            rowH: +(spans[0]?.h ?? 0).toFixed(2),
+            rows: rows.length,
+            whole,
+            partial,
+          };
+        });
+      const noPartial = (m, label) => {
+        for (const p of m.partial) bad.push(`${label}：第 ${p.第几行} 行只露出 ${p.露出}px（行高 ${m.rowH}）`);
+      };
+      const opened = await measure();
+      if (opened.scrollTop !== 0) bad.push(`刚打开时清单已经滚到 ${opened.scrollTop}px（应是 0）`);
+      noPartial(opened, "刚打开");
+      await ctx.shot("UL-15-git浮层-打开");
+      const facts = { 打开: opened };
+      if (opened.maxScroll < 1) {
+        ctx.warn(`这个项目只有 ${opened.rows} 条本地分支，不到一屏：滚到底、搜索那两步没量到`);
+      } else {
+        // 在清单上滚滚轮到底（和用户找靠后的分支是同一个动作）
+        const box = await page.locator("[data-git-branch-list]").first().boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.wheel(0, 10000);
+        await ctx.app.sleep(600);
+        const bottom = await measure();
+        if (Math.abs(bottom.scrollTop - opened.maxScroll) > 1) bad.push(`滚轮到底后停在 ${bottom.scrollTop}px（应到 ${opened.maxScroll}px）`);
+        noPartial(bottom, "滚到底");
+        facts.滚到底 = bottom;
+        await ctx.shot("UL-15-git浮层-滚到底");
+        // 搜索词取最长的、筛完还比一屏多的公共前缀：筛完仍要溢出，才量得出「回没回到顶部」
+        const perScreen = Math.floor(opened.clientHeight / opened.rowH);
+        const prefix = await page.evaluate((need) => {
+          const names = [...document.querySelectorAll("[data-git-branch-item]")].map((el) => (el.getAttribute("data-git-branch-item") || "").toLowerCase());
+          const first = names[0] ?? "";
+          let best = null;
+          for (let len = 1; len <= first.length; len++) {
+            const head = first.slice(0, len);
+            if (names.filter((n) => n.includes(head)).length > need) best = head;
+            else break;
+          }
+          return best;
+        }, perScreen);
+        if (!prefix) ctx.warn("找不到一个筛完还多于一屏的搜索词：搜索那一步没量到");
+        else {
+          await page.locator("[data-git-branch-search]").first().fill(prefix);
+          await ctx.app.sleep(400);
+          const searched = await measure();
+          if (searched.scrollTop !== 0) bad.push(`在清单里滚到底之后搜索，清单停在 ${searched.scrollTop}px（应回到顶部）`);
+          noPartial(searched, "搜索之后");
+          facts.搜索 = { 搜索词: prefix, ...searched };
+          await page.locator("[data-git-branch-search]").first().fill("");
+        }
+      }
+      await page.keyboard.press("Escape");
+      await page.locator("[data-git-branch-menu]").first().waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
       if (bad.length) throw new Error(bad.join("；"));
       return facts;
     },
