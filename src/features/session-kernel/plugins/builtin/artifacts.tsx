@@ -29,6 +29,7 @@ import { buildPathLedger, resolveLedgerPath } from "./artifacts-ledger";
 import { cn } from "@/lib/utils";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
+import { useSessionSidebar } from "../../shell/session-sidebar";
 
 // ── 插件私有状态（当前预览文件；event-hook 写入，面板读取）──
 
@@ -149,10 +150,13 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   // 清单上的两句文案：宿主代给文件时由宿主说这批产物是谁的（内核不知道，也不写死「任务」）；宿主没给、
   // 或者是会话页自己，用产物中心的说法。
   const labels = host?.labels;
+  // 这个面板是不是插件自己弹开的（preview_html 的自动预览）：右侧栏的壳层记着。看板上一直是人点开的。
+  const requested = useSessionSidebar().requested;
   return (
     <ArtifactsPanel
       candidates={candidates}
       ownerKey={host !== null ? host.owner : sessionId}
+      autoOpened={requested}
       resolvePath={resolvePath}
       closePanel={ctx.closePanel}
       listLabel={t(labels?.listKey ?? "sessionPlugins.artifacts.sessionFiles", labels?.listFallback ?? "会话产出")}
@@ -166,6 +170,8 @@ interface ArtifactsPanelProps {
   candidates: ArtifactCandidate[];
   /** 这批产物归谁（会话号，或看板上「哪个任务」）：预览与标签按归属分开记，换归属就归位。 */
   ownerKey: string | null;
+  /** 这个面板是插件自己弹开的（不是人点开的）：只有这种才在换到没有产物的归属时自己收起。 */
+  autoOpened: boolean;
   /** 读文件 / 打开文件之前把记录里的位置换成最终落位。 */
   resolvePath: (file: string) => string;
   /** 关掉自己所在的面板（关掉最后一个标签时）。 */
@@ -181,7 +187,7 @@ interface ArtifactsPanelProps {
  * 现在看侧边栏是一个新的样式，应该将会话的产物中心引进来进行使用，不要单独实现」）——
  * 标签栏、预览、刷新、打开文件夹 / 系统打开都只有这一份。
  */
-export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, listLabel, emptyText }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, closePanel, listLabel, emptyText }: ArtifactsPanelProps) {
   const { t } = useTranslation();
   const preview = useSyncExternalStore(subscribePreview, getPreviewSnapshot);
 
@@ -216,8 +222,9 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
   const [openTabs, setOpenTabs] = useState<string[]>(() => (current ? [current] : []));
 
   // v0.9.3 测试期修复（跨会话泄漏 + 空会话可开面板）：换了归属（切会话 / 看板上换任务）→ 标签栏
-  // 归位这一批产物；这一批没有任何产物与预览时收起侧栏（A 会话 preview_html 自动
-  // 展开的侧栏不跟进新会话）。**首挂载跳过**（ref 初值 = 当前归属）：空会话
+  // 归位这一批产物；**插件自己弹开的**侧栏（A 会话 preview_html 自动展开的）不跟进新归属——这一批没有任何
+  // 产物与预览时收起。人自己点开的不收（v0.10.1 需求1 B1-4）：看板上切到没产物的任务、会话页切到别的会话，
+  // 产物中心留着给一句空态，要关人自己关。**首挂载跳过**（ref 初值 = 当前归属）：空会话
   // 里用户主动点开产物中心是正常操作，不能挂载即收起——否则面板表现为
   // 「点了没反应」（开着瞬间被关）。
   const prevOwnerRef = useRef<string | null>(ownerKey);
@@ -226,7 +233,7 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
     prevOwnerRef.current = ownerKey;
     if (!switched) return;
     setOpenTabs(current ? [current] : []);
-    if (!current && candidates.length === 0) {
+    if (autoOpened && !current && candidates.length === 0) {
       closePanel();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -437,9 +444,9 @@ export function ArtifactsPanel({ candidates, ownerKey, resolvePath, closePanel, 
           )}
         </div>
         {/* 文件标签（横向滚动；产物少时即全部，多时配合左端列表） */}
-        <div className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
+        <div data-artifact-tabs className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
           {openTabs.length === 0 ? (
-            <span className="flex items-center px-2 text-2xs text-muted-foreground/50">
+            <span data-artifact-empty className="flex items-center px-2 text-2xs text-muted-foreground/50">
               {emptyText}
             </span>
           ) : (

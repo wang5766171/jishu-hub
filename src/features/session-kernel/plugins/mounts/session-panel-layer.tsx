@@ -475,7 +475,8 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       }
       if (isSidebarPlugin(activation.pluginId)) {
         hideAllDockPanels();
-        openSessionSidebar(sidebarOccupantOf(activation.pluginId));
+        // 插件自己请求弹开的（preview_html 的自动预览之类）：记下来，面板换归属时才知道该不该自己收
+        openSessionSidebar(sidebarOccupantOf(activation.pluginId), { requested: true });
       } else {
         closeSessionSidebar();
         showPanel(activation.pluginId);
@@ -498,7 +499,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     if (pluginId) {
       if (isSidebarPlugin(pluginId)) {
         hideAllDockPanels();
-        openSessionSidebar(sidebarOccupantOf(pluginId));
+        openSessionSidebar(sidebarOccupantOf(pluginId), { requested: true });
       } else {
         closeSessionSidebar();
         showPanel(pluginId);

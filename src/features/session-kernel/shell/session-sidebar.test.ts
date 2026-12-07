@@ -87,4 +87,20 @@ describe("右侧栏壳层状态", () => {
     toggleSessionSidebar(attention);
     expect(getSessionSidebarState().collapsed).toBe(false);
   });
+
+  it("面板是谁弹开的记在状态里（v0.10.1 需求1 B1-4）：插件请求展开的记「自己弹开的」；收起 / 展开不变；人再点开同一个面板改回「人打开的」；关闭清掉", () => {
+    openSessionSidebar(attention, { requested: true });
+    expect(getSessionSidebarState().requested).toBe(true);
+    collapseSessionSidebar();
+    expandSessionSidebar();
+    expect(getSessionSidebarState().requested).toBe(true);
+    // 同一个住户正开着，人又从能力中心点了一次：算人打开的
+    openSessionSidebar(attention);
+    expect(getSessionSidebarState().requested).toBe(false);
+    openSessionSidebar(attention, { requested: true });
+    closeSessionSidebar();
+    expect(getSessionSidebarState().requested).toBe(false);
+    openSessionSidebar(attention);
+    expect(getSessionSidebarState().requested).toBe(false);
+  });
 });

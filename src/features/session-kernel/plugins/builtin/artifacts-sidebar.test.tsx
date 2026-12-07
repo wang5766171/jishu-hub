@@ -1,14 +1,22 @@
-/** 修复22：会话切换（含切到新对话）收起产物侧栏——真实组件渲染测试。
- * 用户实测：A 会话 HTML 预览后点「新对话」，右半空白占位（侧栏 openId 未清）。 */
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+/** 修复22：智能体自己弹开的产物侧栏，切会话（含切到新对话）时收起——真实组件渲染测试。
+ * 用户实测：A 会话 HTML 预览后点「新对话」，右半空白占位（侧栏 openId 未清）。
+ * v0.10.1 需求1 B1-4 起分「谁弹开的」：只有插件自己弹开的才在这里收，人点开的不收（见下面一组）。 */
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactsSidebar } from "./artifacts";
 import { ArtifactPreviewBody } from "./artifact-preview";
 import type { PluginMessage, SessionKernelContext } from "../types";
 import * as panelActivation from "../../shell/panel-activation";
+import { openSessionSidebar, resetSessionSidebarForTest } from "../../shell/session-sidebar";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+
+const artifactsOccupant = { id: "session.artifacts", titleKey: "sessionPlugins.artifacts.panelTitle", titleFallback: "产物中心" };
+/** 智能体调 preview_html 时面板是自己弹开的（插件请求展开）。 */
+const openedByPlugin = () => openSessionSidebar(artifactsOccupant, { requested: true });
+/** 人从能力中心点开的。 */
+const openedByUser = () => openSessionSidebar(artifactsOccupant);
 
 function makeCtx(sessionId: string | null): SessionKernelContext {
   return {
@@ -27,12 +35,26 @@ function makeCtx(sessionId: string | null): SessionKernelContext {
   } as unknown as SessionKernelContext;
 }
 
+const writes = (paths: string[]): PluginMessage[] => [
+  {
+    role: "assistant",
+    blocks: paths.map((path, i) => ({ type: "tool_use", text: "write", id: `t${i}`, input: { path, content: "x" } })),
+  },
+];
+
 describe("ArtifactsSidebar 会话切换收起", () => {
+  beforeEach(() => {
+    resetSessionSidebarForTest();
+    invokeMock.mockReset().mockResolvedValue({ content: "x", truncated: false, size: 1 });
+  });
   afterEach(() => {
     vi.restoreAllMocks();
+    cleanup();
+    resetSessionSidebarForTest();
   });
 
   it("A 会话切到新对话（sessionId → null）时收起面板", async () => {
+    openedByPlugin();
     const closeSpy = vi.fn();
     const spy = vi
       .spyOn(panelActivation, "requestPanelClose")
@@ -48,6 +70,40 @@ describe("ArtifactsSidebar 会话切换收起", () => {
     expect(closeSpy).toHaveBeenCalled();
     expect(spy).not.toHaveBeenCalled(); // ctx.closePanel 由壳层接线，此处直调 mock
   });
+
+  it("v0.10.1 需求1 B1-4：人自己点开的产物中心，切到没有产物的会话不收起，给一句空态（面板自己不收）", async () => {
+    openedByUser();
+    const closeSpy = vi.fn();
+    const { rerender, container } = render(<ArtifactsSidebar ctx={{ ...makeCtx("session-A"), messages: writes(["docs/a.html"]), closePanel: closeSpy } as SessionKernelContext} />);
+    await act(async () => {});
+    rerender(<ArtifactsSidebar ctx={{ ...makeCtx("session-B"), closePanel: closeSpy } as SessionKernelContext} />);
+    await act(async () => {});
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("尚未检测到本会话的产物文件");
+    // 归属换成「新对话」面板自己也不收。真机上点「新对话」时它还是会消失，但那是页面那一层的事：
+    // 新对话页不渲染右侧栏的宿主，没人能画就收掉（session-sidebar-layer 的收尾），不留空白的让位。
+    rerender(<ArtifactsSidebar ctx={{ ...makeCtx(null), closePanel: closeSpy } as SessionKernelContext} />);
+    await act(async () => {});
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("尚未检测到本会话的产物文件");
+  });
+
+  it("v0.10.1 需求1 B1-4：看板上（任务把产物交进来）切到没有产物的任务不收起，切回去标签归位这一批产物", async () => {
+    const closeSpy = vi.fn();
+    const ofTask = (owner: string, files: string[]): SessionKernelContext =>
+      ({ ...makeCtx(null), artifactFiles: { owner, files, labels: null }, closePanel: closeSpy }) as unknown as SessionKernelContext;
+    const { rerender, container } = render(<ArtifactsSidebar ctx={ofTask("task-a", ["D:/p/fix-a.txt"])} />);
+    await act(async () => {});
+    expect(container.textContent).toContain("fix-a.txt");
+    rerender(<ArtifactsSidebar ctx={ofTask("task-b", [])} />);
+    await act(async () => {});
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("fix-a.txt");
+    rerender(<ArtifactsSidebar ctx={ofTask("task-c", ["D:/p/fix-c.txt"])} />);
+    await act(async () => {});
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("fix-c.txt");
+  });
 });
 
 // 需求9（2026-12-04 装包后第七轮反馈第 6 条：「产物中心，当产物很多的时候，下方的看不到，无法滚动」）。
@@ -55,17 +111,12 @@ describe("ArtifactsSidebar 会话切换收起", () => {
 describe("ArtifactsSidebar 产物很多时（需求9）", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    cleanup();
   });
 
-  const writes = (paths: string[]): PluginMessage[] => [
-    {
-      role: "assistant",
-      blocks: paths.map((path, i) => ({ type: "tool_use", text: "write", id: `t${i}`, input: { path, content: "x" } })),
-    },
-  ];
+  const demos = Array.from({ length: 40 }, (_, i) => `demo-${String(i + 1).padStart(2, "0")}.txt`);
   const ctxWith = (messages: PluginMessage[]): SessionKernelContext =>
     ({ ...makeCtx("session-A"), messages }) as unknown as SessionKernelContext;
-  const demos = Array.from({ length: 40 }, (_, i) => `demo-${String(i + 1).padStart(2, "0")}.txt`);
   const listButton = (container: HTMLElement) =>
     container.querySelector('button[title="会话产出"]') as HTMLButtonElement | null;
 

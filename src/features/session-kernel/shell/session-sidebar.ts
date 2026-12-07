@@ -50,6 +50,12 @@ export interface SessionSidebarState {
   userWidth: number | null;
   /** 实际生效宽度（px；ViewerPushRow 测量回填，面板/margin 共用）。收起时为 0。 */
   effectiveWidth: number | null;
+  /**
+   * 这个住户是插件自己请求弹开的（ctx.openPanel，如 preview_html 的自动预览；「每个新会话自动展开」也算），
+   * 不是人点开的。面板换归属时据此决定收不收：自己弹开的，新归属没有内容就收（修复22）；人点开的不收
+   * （v0.10.1 需求1 B1-4）。人再点开同一个面板就改回 false。
+   */
+  requested: boolean;
 }
 
 let state: SessionSidebarState = {
@@ -58,6 +64,7 @@ let state: SessionSidebarState = {
   collapsed: false,
   userWidth: loadUserWidth(),
   effectiveWidth: null,
+  requested: false,
 };
 const listeners = new Set<() => void>();
 
@@ -66,15 +73,20 @@ function set(next: Partial<SessionSidebarState>): void {
   for (const fn of listeners) fn();
 }
 
-/** 打开一个住户（同一个住户再打开 = 从胶囊展开）。 */
-export function openSessionSidebar(occupant: SidebarOccupant): void {
-  if (state.openId === occupant.id && !state.collapsed && state.occupant === occupant) return;
-  set({ openId: occupant.id, occupant, collapsed: false });
+/** 打开一个住户（同一个住户再打开 = 从胶囊展开）。`requested`：是插件自己请求弹开的。 */
+export function openSessionSidebar(occupant: SidebarOccupant, options: { requested?: boolean } = {}): void {
+  const requested = options.requested === true;
+  if (state.openId === occupant.id && !state.collapsed && state.occupant === occupant) {
+    // 已经开着：只更正「是谁弹开的」——上一刻是自己弹开的，人又点了一次就算人打开的
+    if (state.requested !== requested) set({ requested });
+    return;
+  }
+  set({ openId: occupant.id, occupant, collapsed: false, requested });
 }
 
 export function closeSessionSidebar(): void {
   if (state.openId === null) return;
-  set({ openId: null, occupant: null, collapsed: false });
+  set({ openId: null, occupant: null, collapsed: false, requested: false });
 }
 
 /** 收起为胶囊（住户保留）。没有住户或已收起时什么都不做。 */
@@ -175,5 +187,5 @@ export function useSessionSidebar(): SessionSidebarState {
 /** 测试用：清空状态（模块级单例，用例之间不串）。 */
 export function resetSessionSidebarForTest(): void {
   renderers.clear();
-  set({ openId: null, occupant: null, collapsed: false, effectiveWidth: null });
+  set({ openId: null, occupant: null, collapsed: false, effectiveWidth: null, requested: false });
 }
