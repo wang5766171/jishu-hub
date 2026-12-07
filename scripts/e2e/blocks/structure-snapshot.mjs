@@ -17,7 +17,7 @@
  * 不逐字节相同——由比对脚本抹平后再比。
  *
  * 这个场景包里的用例自己只判「每个镜头都拍到了、内容不为空、连拍两次一样」；重构前后是否一致由比对脚本判。
- * 要给别的页面加镜头：在 PAGES 里照「插件中心」的写法加一项（open = 怎么进到这个页面并等数据读完，
+ * 要给别的页面加镜头：在 structurePages 里照「插件中心」「应用外壳」的写法加一项（open = 怎么进到这个页面并等数据读完，
  * walk = 怎么一步一步走、走到哪一步拍哪个镜头），用例表自动跟着多一条。
  */
 import fs from "node:fs";
@@ -148,6 +148,41 @@ export const structurePages = [
 
       // 页签选择会被记住：回到第一个页签，不给后面的人留下意外
       await tab(PLUGIN_TABS[0][1]).click();
+    },
+  },
+  {
+    id: "shell",
+    name: "应用外壳（标题栏）",
+    minViews: 4,
+    steps: "会话工作区（侧栏展开）拍标题栏 → 点「收起侧栏」、等停稳再拍 → 点图标栏的「展开侧栏」展开回去 → 进指挥台拍标题栏（任务条）→ 回会话工作区 → 管理页拍标题栏",
+    expect: "拍到的镜头不少于 4 个，每个内容不为空、隔一会儿连拍两次一样。重构前后各跑一轮逐字节比对——标题栏的结构（左区、标签条、窗口键）和拖拽区属性都在快照里，搬动它们时用得上",
+    open: async (ctx) => {
+      await settleWorkspace(ctx);
+      return null;
+    },
+    walk: async (ctx, _handle, capture) => {
+      const { page } = ctx;
+      const bar = page.locator("[data-titlebar]").first();
+      /** 等侧栏折叠走到停稳的那一步。 */
+      const waitStage = (stage) =>
+        page.waitForFunction((want) => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === want, stage, { timeout: 8000 });
+      await bar.waitFor({ state: "visible", timeout: 10000 });
+      await capture("会话工作区-侧栏展开", bar);
+      await page.locator('button[title="收起侧栏"]').first().click();
+      await waitStage("collapsed");
+      await page.waitForTimeout(500);
+      await capture("会话工作区-侧栏收起", bar);
+      await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click();
+      await waitStage("expanded");
+      await page.waitForTimeout(500);
+      await page.locator('[data-workspace-entry="command-center"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
+      await page.waitForTimeout(1500);
+      await capture("指挥台", bar);
+      await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "hidden", timeout: 15000 }).catch(() => {});
+      await openManage(ctx);
+      await capture("管理页", bar);
     },
   },
 ];
