@@ -16,7 +16,7 @@ import { fetchInstalledExtensionSources, packageKeyOf } from "@/features/equipme
 import { askConflictDialog, type PiConflictView, reinstallRef } from "@/features/equipment/install";
 import { userFacingError } from "@/lib/user-facing-error";
 import { type useMarketUpdates, type ExtensionUpdateStatus } from "../plugin-market-updates";
-import { type ExtGuiEntry, type PiindexMeta, NPM_SOURCE_RE } from "./model";
+import { type ExtDetailMeta, type ExtGuiEntry, type PiindexMeta, NPM_SOURCE_RE } from "./model";
 
 /** 扩展包卡的渲染要用到的页面状态、动作和设置函数。 */
 export interface ExtCardsDeps {
@@ -38,7 +38,7 @@ export interface ExtCardsDeps {
   mergeExtUpdate: (status: ExtensionUpdateStatus) => void;
   refresh: () => Promise<void>;
   refreshExtGui: () => void;
-  setExtDetailMeta: Dispatch<SetStateAction<{ name: string; description: string; detail_url: string | null; category: string } | null>>;
+  setExtDetailMeta: Dispatch<SetStateAction<ExtDetailMeta | null>>;
   setExtInstalled: Dispatch<SetStateAction<string[]>>;
   setExtInstalledUnreadable: Dispatch<SetStateAction<boolean>>;
   setExtUpdates: Dispatch<SetStateAction<ExtensionUpdateStatus[] | null>>;

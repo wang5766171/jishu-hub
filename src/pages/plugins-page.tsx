@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { AlertCircle, ExternalLink, Loader2, Plus, RefreshCw, Package } from "lucide-react";
+import { AlertCircle, Loader2, Plus, RefreshCw } from "lucide-react";
 import { PluginCreateDialog } from "./plugin-create-dialog";
 import { PluginDetailModal, type DrawerPluginInfo } from "./plugin-detail-modal";
 import { PluginComposeDialog } from "./plugin-compose-dialog";
@@ -26,14 +26,7 @@ import { onPluginCenterOpen, takePendingPluginCenterTarget, type PluginCenterTar
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { FileCode2 } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, PendingInstall, SourceValue } from "./plugins-page/model";
+import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, PendingInstall, ExtDetailMeta, SourceValue } from "./plugins-page/model";
 import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
 import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
@@ -43,6 +36,8 @@ import { renderUpdateBar } from "./plugins-page/update-bar";
 import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
 import { renderPendingInstalls } from "./plugins-page/pending-installs";
 import { renderExtUnreadable, renderSkillUnreadable } from "./plugins-page/tab-notices";
+import { renderExtDetailDialog } from "./plugins-page/ext-detail-dialog";
+import { renderPluginPanelDialog, usePluginPanel } from "./plugins-page/plugin-panel";
 import { DevLogCard } from "./plugins-page/dev-log-card";
 export { localizedPluginText, pluginDisplayName } from "./plugins-page/model";
 
@@ -80,8 +75,6 @@ export function PluginsPage({
   const [createOpen, setCreateOpen] = useState(false);
   // 编辑模式目标（GUI 反馈：新增插件无法编辑）：manifest 插件可改表单覆盖写回。
   const [editPluginId, setEditPluginId] = useState<string | null>(null);
-  // v0.9.0 需求8：声明式面板 Dialog 状态。
-  const [panelTarget, setPanelTarget] = useState<PluginDescriptor | null>(null);
   // v0.9.3 需求12 P1（交互返工）：卡片显式按钮进入详情/编辑模态
   //（用户裁决：不点卡片弹出；编辑按钮直落设置 tab）。
   const [detailTarget, setDetailTarget] = useState<PluginDescriptor | null>(null);
@@ -98,26 +91,8 @@ export function PluginsPage({
   // 需求14 补齐：主题向导。
   const [themeWizardOpen, setThemeWizardOpen] = useState(false);
   const [detailTab, setDetailTab] = useState<"info" | "settings" | "source">("info");
-  const [panelOutputs, setPanelOutputs] = useState<Record<number, string>>({});
-  const [panelRunning, setPanelRunning] = useState<number | null>(null);
-  const runPanelItem = useCallback(async (pluginId: string, index: number) => {
-    setPanelRunning(index);
-    setPanelOutputs((prev) => ({ ...prev, [index]: "…" }));
-    try {
-      const r = await invokeCommand<{ label: string; output: string; ok: boolean }>(
-        "plugin_panel_run",
-        { pluginId, itemIndex: index },
-      );
-      setPanelOutputs((prev) => ({
-        ...prev,
-        [index]: `${r.output.trim() || "(无输出)"}${r.ok ? "" : "\n[退出码非零]"}`,
-      }));
-    } catch (err) {
-      setPanelOutputs((prev) => ({ ...prev, [index]: `执行失败：${err}` }));
-    } finally {
-      setPanelRunning(null);
-    }
-  }, []);
+  // 声明式面板（弹窗开着的是哪件 / 每条的输出 / 正在执行哪一条 / 执行函数）在 plugin-panel.tsx 的 usePluginPanel 里。
+  const panel = usePluginPanel();
 
   const [extUpdates, setExtUpdates] = useState<ExtensionUpdateStatus[] | null>(null);
   const [skillUpdates, setSkillUpdates] = useState<SkillUpdateStatus[] | null>(null);
@@ -160,9 +135,7 @@ export function PluginsPage({
         ? prev.map((u) => (u.slug === status.slug ? status : u))
         : [...(prev ?? []), status],
     );
-  const [extDetailMeta, setExtDetailMeta] = useState<{
-    name: string; description: string; detail_url: string | null; category: string;
-  } | null>(null);
+  const [extDetailMeta, setExtDetailMeta] = useState<ExtDetailMeta | null>(null);
 
 
   // 需求25：混合插件加载失败自动回滚 → plugins-changed 广播 → 插件中心
@@ -338,7 +311,8 @@ export function PluginsPage({
       batchUpdates, skillUpdates, checkingUpdates, updateBusy, implOfCard,
       handleToggle, handleRemove, handleInstall, withBusy, mergeSkillUpdate, refresh,
       alertDialog, confirmDialog, setActiveTab, setSearch, setCreateOpen, setEditPluginId,
-      setDetailTab, setDetailTarget, setPanelTarget, setPanelOutputs, setUpdateBusy,
+      setDetailTab, setDetailTarget, setPanelTarget: panel.setPanelTarget, setPanelOutputs: panel.setPanelOutputs,
+      setUpdateBusy,
     });
 
   /** v0.9.7 需求3（2026-11-14 裁决）：扩展包 tab 卡片——pi 生态件（npm/git）
@@ -356,40 +330,8 @@ export function PluginsPage({
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6">
       {dialogNode}
-      {/* v0.9.7 需求3：扩展包详情弹窗（已装卡叹号——说明+查看来源）。 */}
-      <Dialog open={!!extDetailMeta} onOpenChange={(open) => !open && setExtDetailMeta(null)}>
-        <DialogContent className="max-w-md">
-          {extDetailMeta ? (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-start gap-2">
-                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-primary/70" />
-                  <span className="min-w-0 break-all">{extDetailMeta.name}</span>
-                </DialogTitle>
-              </DialogHeader>
-              <div className="space-y-3 text-sm">
-                <p className="leading-relaxed text-muted-foreground">{extDetailMeta.description || "-"}</p>
-                {extDetailMeta.category && (
-                  <div className="flex flex-wrap gap-1.5 text-2xs">
-                    <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{extDetailMeta.category}</span>
-                  </div>
-                )}
-                {extDetailMeta.detail_url && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => void invokeCommand("open_url", { url: extDetailMeta.detail_url })}
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    <span className="ml-1">{tr("market.viewSource", "查看来源")}</span>
-                  </Button>
-                )}
-              </div>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      {/* 扩展包详情弹窗在 ext-detail-dialog.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
+      {renderExtDetailDialog({ extDetailMeta, setExtDetailMeta, tr })}
       <PluginComposeDialog open={composeOpen} onOpenChange={setComposeOpen} onCreated={refresh} />
       <PluginHybridWizard open={hybridOpen} onOpenChange={setHybridOpen} onCreated={refresh} presetMount={hybridPresetMount} />
       <PluginPipelineWizard open={pipelineOpen} onOpenChange={setPipelineOpen} onCreated={refresh} />
@@ -637,42 +579,8 @@ export function PluginsPage({
       </p>
       </>)}
 
-      {/* v0.9.0 需求8：声明式面板（list 只读模板）——逐项执行声明命令并展示输出。 */}
-      <Dialog open={!!panelTarget} onOpenChange={(open) => { if (!open) setPanelTarget(null); }}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{panelTarget?.panel?.title ?? panelTarget?.display_name}</DialogTitle>
-            <DialogDescription>
-              {tr("plugins.panelDescription", "插件声明的只读命令面板，点击执行查看输出。")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="max-h-[60vh] space-y-3 overflow-y-auto">
-            {(panelTarget?.panel?.items ?? []).map((item, index) => (
-              <div key={index} className="rounded-md border border-l2 p-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium truncate">{item.label}</span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={panelRunning !== null}
-                    onClick={() => runPanelItem(panelTarget!.id, index)}
-                  >
-                    {panelRunning === index ? tr("plugins.panelRunning", "执行中…") : tr("plugins.panelRun", "执行")}
-                  </Button>
-                </div>
-                <p className="mt-1 truncate text-2xs text-muted-foreground" title={item.command}>
-                  <code>{item.command}</code>
-                </p>
-                {panelOutputs[index] && (
-                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted/60 p-2 text-2xs">
-                    {panelOutputs[index]}
-                  </pre>
-                )}
-              </div>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* 声明式面板弹窗在 plugin-panel.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
+      {renderPluginPanelDialog({ tr, panel })}
     </div>
   );
 }

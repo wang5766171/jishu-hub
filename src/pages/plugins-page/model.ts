@@ -60,6 +60,14 @@ export interface PiindexMeta {
 }
 
 /** 装好了、还没确认的件（plugin_confirm_pending 的一条）：名字、挂载位、所在目录、带的文件、接管说明。 */
+/** 扩展包详情弹窗要显示的那一条（piindex 目录里的一条去掉安装命令）。 */
+export interface ExtDetailMeta {
+  name: string;
+  description: string;
+  detail_url: string | null;
+  category: string;
+}
+
 export interface PendingInstall {
   id: string;
   name: string;
