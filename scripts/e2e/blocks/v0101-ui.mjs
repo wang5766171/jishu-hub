@@ -1562,6 +1562,132 @@ export const v0101UiCases = [
       };
     },
   },
+  {
+    id: "UL-21",
+    name: "日志中心窄宽不折行：800 宽 + 右栏展开时筛选片最多两行、日志正文占得到整行；外壳、胶囊、小钮按令牌",
+    feature: "公共右栏 / 日志中心（B5-1，紧凑工作台；走查 UI-P2-5）",
+    steps: "进会话 → 能力中心 → 日志中心 → 1440 宽量：外壳标题行和描边、动作行的高、筛选片的行数和高、小钮的高；点「收起」量胶囊的高，点胶囊展开；视口压到 800 再量：筛选片行数、每条日志正文的宽；恢复视口，整页重载把右栏收掉",
+    expect: "外壳标题行 44px、左描边透明度 10%；动作行不超过 45px；筛选片和小钮高 28px；1440 宽筛选片一行；800 宽筛选片不超过两行，有日志的时候每条正文不低于 200px 宽（不再挤在分类后面只剩十来个字）；收起后的胶囊 28px 高",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
+      // 右侧栏要是还开着，整页重载收掉（和 UL-17 / UL-18 同一个做法）
+      await ctx.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await ctx.app.sleep(2500);
+      await settleWorkspace(ctx);
+      return "视口恢复、右侧栏收掉、回会话工作区";
+    },
+    // 判别线：筛选片折到三行以上 / 日志正文挤在分类后面很窄 / 外壳还是实色旧描边 / 胶囊、小钮不是 28px —— 会红。
+    // 只在开发构建上跑得过（日志中心要开发日志可用；正式构建里没开「强制开启」时如实跳过）。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const bad = [];
+      const near = (value, want, tolerance, label) => {
+        if (Math.abs(value - want) > tolerance) bad.push(`${label}：${value}（应约 ${want}）`);
+      };
+      /** 日志中心此刻的样子：外壳、动作行、筛选片（按每片的上沿算行数）、前几条日志的正文。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const alpha = (color) => {
+            const slash = /\/\s*([\d.]+)\s*\)/.exec(color);
+            if (slash) return +slash[1];
+            const rgb = /rgba?\(([^)]+)\)/.exec(color);
+            if (rgb) {
+              const parts = rgb[1].split(/[ ,/]+/).filter(Boolean);
+              return parts.length === 4 ? +parts[3] : 1;
+            }
+            return 1;
+          };
+          const h = (el) => (el ? +el.getBoundingClientRect().height.toFixed(1) : null);
+          const aside = document.querySelector("[data-right-sidebar]");
+          const panel = document.querySelector("[data-dev-log-panel]");
+          if (!aside || !panel) return null;
+          const acs = getComputedStyle(aside);
+          // 外壳的第一个孩子是拖拽条（有调整宽度的回调时才有），标题行是带 data-right-sidebar-title 的那一行的父级
+          const title = aside.querySelector("[data-right-sidebar-title]");
+          const toolbar = panel.querySelector("[data-dev-log-toolbar]");
+          const filters = panel.querySelector("[data-dev-log-filters]");
+          // 筛选片按长相找（圆角的切换钮），不靠标记：标记没了（有人把两块又并回一个横排）下面会直接判红，行数照样量得到
+          const chips = [...panel.querySelectorAll("button.rounded-full")];
+          const chipRows = [...new Set(chips.map((c) => Math.round(c.getBoundingClientRect().top)))].length;
+          const bodyWidths = [...panel.querySelectorAll("[data-dev-log-body]")].slice(0, 8).map((b) => +b.getBoundingClientRect().width.toFixed(1));
+          const entries = [...panel.querySelectorAll("button.rounded-full")].length ? [...panel.lastElementChild.children] : [];
+          return {
+            asideW: +aside.getBoundingClientRect().width.toFixed(1),
+            headerH: title ? +title.parentElement.getBoundingClientRect().height.toFixed(1) : null,
+            asideBorderA: alpha(acs.borderLeftColor),
+            toolbarH: h(toolbar),
+            hasToolbar: toolbar !== null,
+            hasFilters: filters !== null,
+            filtersH: h(filters),
+            chipRows,
+            chipH: chips.length ? +chips[0].getBoundingClientRect().height.toFixed(1) : null,
+            chipCount: chips.length,
+            iconButtonH: toolbar ? h(toolbar.querySelector("button:not(.border)")) : null,
+            entryCount: entries.length,
+            bodyWidths,
+          };
+        });
+
+      await settleWorkspace(ctx);
+      const titles = await waitSessionTitles(ctx, 30);
+      const title = titles.find((t) => titles.indexOf(t) === titles.lastIndexOf(t));
+      if (!title) ctx.skip("当前项目没有标题唯一的会话：日志中心没量到");
+      await ctx.app.openSession({ title });
+      await ctx.app.sleep(1500);
+      await openFromSessionHub(ctx, "session.dev-log");
+      await page.locator("[data-dev-log-panel]").waitFor({ state: "visible", timeout: 15000 });
+      await ctx.app.sleep(1000);
+
+      const wide = await measure();
+      near(wide.asideBorderA, 0.1, 0.015, "外壳左描边透明度");
+      if (wide.headerH !== null) near(wide.headerH, 44, 0.6, "外壳标题行高");
+      // 两块都在：计数和动作一横排、筛选片自己一块（并回一个横排就是走查 UI-P2-5 的老样子）
+      if (!wide.hasToolbar) bad.push("日志中心的计数和动作没有自己的一横排（工具栏的结构变了）");
+      if (!wide.hasFilters) bad.push("日志中心的筛选片没有自己的一块（又和计数、按钮挤回同一个横排了）");
+      if (wide.toolbarH !== null && wide.toolbarH > 45) bad.push(`动作行高 ${wide.toolbarH}px（应不超过 45）`);
+      if (wide.chipCount !== 10) bad.push(`筛选片 ${wide.chipCount} 个（应 10 个）`);
+      else near(wide.chipH, 28, 0.6, "筛选片高");
+      if (wide.iconButtonH !== null) near(wide.iconButtonH, 28, 0.6, "小钮高");
+      if (wide.chipRows > 1) bad.push(`${Math.round(wide.asideW)}px 宽的右栏里筛选片折成 ${wide.chipRows} 行（应一行）`);
+      await ctx.shot("UL21-日志中心-1440");
+
+      // 收起成胶囊再展开
+      await page.locator("[data-right-sidebar-collapse]").first().click();
+      const capsule = page.locator("[data-right-sidebar-capsule]").first();
+      await capsule.waitFor({ state: "visible", timeout: 8000 });
+      const capsuleH = await capsule.evaluate((el) => +el.getBoundingClientRect().height.toFixed(1));
+      near(capsuleH, 28, 0.6, "收起后的胶囊高");
+      await ctx.shot("UL21-收起成胶囊");
+      await capsule.click();
+      await page.locator("[data-dev-log-panel]").waitFor({ state: "visible", timeout: 10000 });
+      await ctx.app.sleep(600);
+
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: 800, height: viewport.height });
+      await ctx.app.sleep(900);
+      const narrow = await measure();
+      if (narrow.chipRows > 2) bad.push(`800 宽（右栏 ${narrow.asideW}px）筛选片折成 ${narrow.chipRows} 行（应不超过两行）`);
+      if (narrow.toolbarH !== null && narrow.toolbarH > 45) bad.push(`800 宽动作行高 ${narrow.toolbarH}px（应不超过 45）`);
+      if (narrow.bodyWidths.length === 0) {
+        // 有日志却没有「正文」标记 = 正文不再是一个能整体换行的单元（老样子：挤在分类后面逐字折）
+        if (narrow.entryCount > 0) bad.push(`800 宽有 ${narrow.entryCount} 条日志，可正文不是一个整体（${narrow.bodyWidths.length} 处正文标记）`);
+        else ctx.warn("日志中心里一条日志都没有：正文的宽没量到（刚启动的实例会这样，操作几下再跑）");
+      } else {
+        const narrowest = Math.min(...narrow.bodyWidths);
+        if (narrowest < 200) bad.push(`800 宽日志正文最窄只有 ${narrowest}px（应不低于 200）`);
+      }
+      await ctx.shot("UL21-日志中心-800");
+
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        "外壳": { 标题行高: wide.headerH, 左描边透明度: wide.asideBorderA },
+        "1440": { 右栏宽: wide.asideW, 动作行高: wide.toolbarH, 筛选片行数: wide.chipRows, 筛选片高: wide.chipH, 小钮高: wide.iconButtonH },
+        胶囊高: capsuleH,
+        "800": { 右栏宽: narrow.asideW, 动作行高: narrow.toolbarH, 筛选片行数: narrow.chipRows, 筛选片块高: narrow.filtersH, 正文宽: narrow.bodyWidths },
+      };
+    },
+  },
 ];
 
 function pxSafe(value) {
