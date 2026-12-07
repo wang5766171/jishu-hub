@@ -104,6 +104,8 @@ const ARBITRARY_SIZE_OK: Record<string, string[]> = {
   "pages/plugin-create-entry.tsx": ["13px"],
   "pages/plugin-market.tsx": ["13px"],
   "pages/plugins-page.tsx": ["13px"],
+  // v0.10.1 需求1 B4-2：开发日志中心卡从 plugins-page.tsx 拆到了 plugins-page/ 目录（那处 13px 原样搬过去的）
+  "pages/plugins-page/dev-log-card.tsx": ["13px"],
   "pages/chat-page.tsx": ["2rem"],
 };
 
