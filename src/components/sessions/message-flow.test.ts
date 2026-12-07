@@ -45,8 +45,9 @@ describe("用户气泡", () => {
 
   it("内置配色的气泡底是强调色的淡底、字是正文字色（浅色 6% / 彩色 12% / 暗色偏蓝深灰）", () => {
     const css = read("index.css");
-    expect(css).toMatch(/--message-user-bg: var\(--static-accent-530-a06\);\n\s*--message-user-fg: var\(--color-foreground\);/);
-    expect(css).toMatch(/--message-user-bg: var\(--static-accent-brand-a12\);\n\s*--message-user-fg: var\(--color-foreground\);/);
+    // 工作区的行尾 LF / CRLF 都有（autocrlf），换行处两种都认
+    expect(css).toMatch(/--message-user-bg: var\(--static-accent-530-a06\);\r?\n\s*--message-user-fg: var\(--color-foreground\);/);
+    expect(css).toMatch(/--message-user-bg: var\(--static-accent-brand-a12\);\r?\n\s*--message-user-fg: var\(--color-foreground\);/);
     expect(css).toMatch(/--message-user-bg: var\(--static-tint-bluish-850\);/);
     // 实色品牌蓝和两块灰色不再当气泡底
     expect(css).not.toMatch(/--message-user-bg: var\(--static-accent-brand\);/);
