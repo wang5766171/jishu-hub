@@ -92,8 +92,10 @@ describe("ProjectInstructionsPanel", () => {
     expect(agentsTab).toHaveTextContent("已存在");
     expect(screen.getByRole("tab", { name: "CLAUDE.md" })).toHaveTextContent("未创建");
     expect(backend.lastCall("project_instruction_list")).toEqual({ agentId: "agent-a", projectPath: "/p" });
-    expect(backend.lastCall("project_instruction_read")).toEqual({ agentId: "agent-a", projectPath: "/p", label: "AGENTS.md" });
+    // 读取正文是状态更新以后的副作用里发出的：先等正文画出来，再看后端被调过什么
+    //（原来这里同步断言，机器慢的全量跑里偶发没过——2026-12-06、12-07 两次）
     expect(await screen.findByDisplayValue("回答用中文。")).toBeInTheDocument();
+    expect(backend.lastCall("project_instruction_read")).toEqual({ agentId: "agent-a", projectPath: "/p", label: "AGENTS.md" });
   });
 
   it("编辑保存：project_instruction_write 带智能体 / 项目 / 标签与正文", async () => {
