@@ -53,7 +53,8 @@ async function openStartPage(ctx) {
   await ctx.app.gone("正在初始化智能体引擎", 120000);
   await openCommand(ctx);
   await newTaskButton(ctx).click();
-  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  // 发起页给 20 秒（2026-12-08 改）：分派者的工作目录没读到之前那一屏是一片空白，开发实例上实测 0.3～13.5 秒不等
+  await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
   await expect(starterInput(ctx)).toBeEditable({ timeout: 15000 });
 }
 
@@ -284,6 +285,9 @@ export const eighthFeedbackCases = [
       await ctx.page.locator("#command-center-create-goal").fill(goal);
       await ctx.page.locator("#command-center-create-acceptance").fill("能按月筛选、能导出 CSV");
       const scopeChip = ccPage(ctx).locator("[data-create-scope] button[title]").first();
+      // 项目清单读到之前「项目范围」里一个项目都没有（那一行写着「读取中…」）：表单出来后还要 0～9 秒、机器忙时十秒以上
+      //（2026-12-08 开发实例上量过 4 轮，另有一轮等了 10 秒没等到）。先等到有项目可点再点。
+      await expect(scopeChip).toBeVisible({ timeout: 20000 });
       await scopeChip.click();
       await expect(scopeChip).toHaveAttribute("aria-pressed", "true");
       await ccPage(ctx).getByRole("radio", { name: "人工审核" }).click();
@@ -301,7 +305,7 @@ export const eighthFeedbackCases = [
       await ctx.shot("EF2-再切回看板-表单内容还在");
 
       await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
-      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
       await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0);
       // 取消后再进表单是干净的；没有选中任何任务；没有建出任务。
       await showBoardOfNew(ctx);

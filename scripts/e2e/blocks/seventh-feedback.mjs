@@ -603,7 +603,8 @@ export const seventhFeedbackCases = [
       await ctx.shot("SF1-进指挥台默认会话页签");
 
       await newTaskButton(ctx).click();
-      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      // 等发起页给 20 秒（2026-12-08 改）：分派者的工作目录没读到之前那一屏是一片空白，实测 0.3～13.5 秒不等，8 秒不够
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
       if (await ccPage(ctx).locator("[data-task-view]").count()) throw new Error("点了「新建任务」，页面还选中着一个任务");
       // 是常规新会话页那一屏：标题、输入框、发送钮都在；没有另画的入口。
       await expect(startPage(ctx)).toHaveText(/想完成什么/);
@@ -614,7 +615,7 @@ export const seventhFeedbackCases = [
       await showBoardOfNew(ctx);
       await ctx.shot("SF1-切到看板页签是新建表单");
       await ccPage(ctx).locator('[data-create-layout="create-task"]').getByRole("button", { name: /^(取消|Cancel)$/ }).click();
-      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
       if ((await listTasks(ctx)).length !== tasks.length) throw new Error("进出一趟表单，任务列表里多了任务");
 
       if (!tasks.length) ctx.skip("档案里没有任务：点任务回去这一步没法做（前面几步已核对）");

@@ -108,33 +108,35 @@ export async function openCommand(ctx) {
   await expect(ccPage(ctx)).toBeVisible({ timeout: 20000 });
   await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
 }
-/** 切到看板页签（中英都认）；已经在看板上就不点。 */
+/** 切到看板页签（中英都认）；已经在看板上就不点。给 20 秒（2026-12-08 改）：刚进指挥台那一下清单和目录还没到，
+ *  8 秒在整包里贴过线（UL-19 三次红在这里）。 */
 export async function showBoard(ctx) {
   const board = ccPage(ctx).locator('[data-task-view="board"]');
   if (await board.count()) return;
   await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: /^(看板|Board)$/ }).click();
-  await expect(board).toBeVisible({ timeout: 8000 });
+  await expect(board).toBeVisible({ timeout: 20000 });
 }
 /** 切到「会话」页签（中英都认）；已经在会话上就不点。 */
 export async function showChat(ctx) {
   const chat = ccPage(ctx).locator('[data-task-view="chat"]');
   if (await chat.count()) return;
   await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: /^(会话|Chat)$/ }).click();
-  await expect(chat).toBeVisible({ timeout: 8000 });
+  await expect(chat).toBeVisible({ timeout: 20000 });
 }
 /**
  * 没选任务时「会话」页签里那一屏：常规新会话页（发起页，v0.10.0 需求2 装包后第八轮反馈第 3 条——用户：「直接用
  * 如图3所示的新会话页面不就行了吗，相当于图3页面进行适配」）。标题在，就说明那一屏挂出来了。
  */
 export const startPage = (ctx) => ccPage(ctx).locator("[data-command-center-start] [data-start-composer-heading]");
-/** 没选任务时切页签（第八轮反馈第 4 条：两个页签各是「新建」的一副样子）——没有任务视图可等，等的是那一副样子。 */
+/** 没选任务时切页签（第八轮反馈第 4 条：两个页签各是「新建」的一副样子）——没有任务视图可等，等的是那一副样子。
+ *  都给 20 秒（2026-12-08 改）：发起页要等分派者的工作目录读到，实测 0.3～13.5 秒不等，原来 8 秒不够。 */
 export async function showBoardOfNew(ctx) {
   await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: /^(看板|Board)$/ }).click();
-  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
+  await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 20000 });
 }
 export async function showChatOfNew(ctx) {
   await ctx.page.locator("[data-task-bar]").getByRole("tab", { name: /^(会话|Chat)$/ }).click();
-  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
 }
 /** 发起页的根（常规新会话页那一屏）：里面就是常规输入框（textarea、「+」、模型菜单、底行）。 */
 export const starter = (ctx) => ccPage(ctx).locator("[data-command-center-start]");
@@ -167,8 +169,8 @@ export async function openCreateForm(ctx) {
   await openCommand(ctx);
   await newTaskButton(ctx).click();
   // 左栏「新建任务」什么都不选、落回会话页签——那里是常规新会话页（发起页，装包后第七轮反馈第 1 条）；表单在
-  // 「看板」页签里：没选任务时切过去就是（第八轮反馈第 4 条）。
-  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+  // 「看板」页签里：没选任务时切过去就是（第八轮反馈第 4 条）。发起页同样给 20 秒（理由见 showChatOfNew）。
+  await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
   await showBoardOfNew(ctx);
 }
 /**
@@ -458,11 +460,15 @@ export async function ccRestore(ctx) {
 /**
  * 打开指挥台的设置 = 插件中心「任务指挥台」卡的「设置」页签。默认走左栏的设置钮（没选任务时也在）；
  * 给 `fromBoard` 走看板右上角那一排里的设置钮（选中任务、详情读到了才画）。返回详情弹窗。
+ *
+ * 已经在指挥台里就不重进（2026-12-08 修）：重进会落回默认的「会话」页签（装包后第七轮反馈第 1 条起），
+ * 停在看板上的调用方（notes 的 ON-1：先 selectTask 落到看板）就找不到看板那一排的设置钮了——
+ * 从 SF-1 的产品改动起 ON-1 一直红着。从别的页来的（管理页、会话工作区）才走 openCommand。
  */
 export async function openSettings(ctx, { fromBoard = false } = {}) {
-  await openCommand(ctx);
+  if (!(await ccPage(ctx).count())) await openCommand(ctx);
   const trigger = fromBoard ? boardSettingsTrigger(ctx) : settingsTrigger(ctx);
-  await expect(trigger, { timeout: 8000 }).toBeVisible();
+  await expect(trigger).toBeVisible({ timeout: 8000 });
   await trigger.click();
   // 弹窗里的设置项要等插件清单读到才有：开发实例上清单慢的时候 8 秒不够，和 openCommand 同一口径给 20 秒。
   const modal = ctx.page
