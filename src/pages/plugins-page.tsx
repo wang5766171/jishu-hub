@@ -8,7 +8,6 @@ import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { AlertCircle, Download, ExternalLink, Loader2, Plus, RefreshCw, ShieldAlert, Package } from "lucide-react";
-import type { AgentStatus } from "@/agents/types";
 import { PluginCreateDialog } from "./plugin-create-dialog";
 import { PluginDetailModal, type DrawerPluginInfo } from "./plugin-detail-modal";
 import { PluginComposeDialog } from "./plugin-compose-dialog";
@@ -39,8 +38,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, SourceValue } from "./plugins-page/model";
-import { NPM_SOURCE_RE, RISKY_PLUGIN_IDS, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, FORM_BADGE, IMPL_BADGE, SOURCE_BADGE, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
+import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, FORM_BADGE, IMPL_BADGE, SOURCE_BADGE, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
 import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
+import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
 import { renderPluginCard } from "./plugins-page/plugin-card";
 import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
 import { DevLogCard } from "./plugins-page/dev-log-card";
@@ -67,14 +67,16 @@ export function PluginsPage({
   // v0.9.3 需求13：组合清单异步装载完成后重算卡片（⚙ 设置钮/描述依赖前端描述符）。
   useSyncExternalStore(subscribeComposed, composedVersion, () => 0);
   const { agents, refreshHealth } = useAgent();
-  // 数据面（清单 / 健康 / 已装扩展 / 技能台账 / 登记簿）在 usePluginCenterData 里；下面只留动作、筛选和渲染。
+  // 数据面（清单 / 健康 / 已装扩展 / 技能台账 / 登记簿）在 usePluginCenterData 里；下面只留筛选和渲染。
   const {
     result, loading, setLoading, mcpHealth, setExtInstalled, extInstalledUnreadable, setExtInstalledUnreadable,
     extVersions, setExtVersions, extPins, skillLedger, setSkillLedger, skillLedgerUnreadable, setSkillLedgerUnreadable,
     piindexMeta, extGui, pluginDeps, refresh, refreshExtGui, extSources,
   } = usePluginCenterData();
-  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
-  const [installingIds, setInstallingIds] = useState<Set<string>>(new Set());
+  // 动作层（开关 / 卸载 / 导入扩展 / 重新加载 / 安装）在 usePluginCenterActions 里（B4-2 拆出来的，只搬位置）。
+  const {
+    busyIds, installingIds, withBusy, handleToggle, handleRemove, handleImportExtension, handleReload, handleInstall,
+  } = usePluginCenterActions({ t, alertDialog, confirmDialog, refresh, refreshExtGui, setLoading, refreshHealth, pluginDeps });
   const [createOpen, setCreateOpen] = useState(false);
   // 编辑模式目标（GUI 反馈：新增插件无法编辑）：manifest 插件可改表单覆盖写回。
   const [editPluginId, setEditPluginId] = useState<string | null>(null);
@@ -165,171 +167,6 @@ export function PluginsPage({
 
   // 需求25：混合插件加载失败自动回滚 → plugins-changed 广播 → 插件中心
 
-  const withBusy = useCallback(
-    async (id: string, action: () => Promise<void>) => {
-      setBusyIds((prev) => new Set(prev).add(id));
-      try {
-        await action();
-        await refresh();
-      } catch (err) {
-        void alertDialog({ title: t("plugins.actionFailed"), description: String(err) });
-      } finally {
-        setBusyIds((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-      }
-    },
-    [alertDialog, refresh, t],
-  );
-
-  // v0.10.0 需求6-B：内置扩展可关了（只有核心引擎不可关）。关掉下面这些件
-  // 影响大——关闭前弹一次确认把后果说清楚：安全类（工具审批 / 批量守卫）、
-  // 两个总闸（MCP / 技能）、别的能力依赖它的两件（插件工具调用 / 会话上下文）。
-  const handleToggle = useCallback(
-    (plugin: PluginDescriptor, enabled: boolean) => {
-      void withBusy(plugin.id, async () => {
-        if (!enabled && RISKY_PLUGIN_IDS.has(plugin.id)) {
-          const ok = await confirmDialog({
-            title: t("plugins.disableRiskTitle", { name: pluginDisplayName(plugin, t) }),
-            description: t(
-              `plugins.disableRisk_${plugin.id.replace(/[.-]/g, "_")}`,
-              t("plugins.disableRiskGeneric"),
-            ),
-            confirmText: t("plugins.disableRiskConfirm"),
-          });
-          if (!ok) return;
-        }
-        try {
-          await invokeCommand("plugin_set_enabled", {
-            pluginId: plugin.id,
-            enabled,
-          });
-        } catch (err) {
-          // 开关已经记下、只是随包扩展部署到智能体目录的文件没对齐（删不掉 / 写不上）：后端把原因报上来。
-          // 先把清单刷成真实状态（开关显示已记下的那一侧），再把原因给人看——withBusy 出错时不刷新。
-          await refresh();
-          throw err;
-        }
-      });
-    },
-    [withBusy, confirmDialog, t],
-  );
-
-  const handleRemove = useCallback(
-    (plugin: PluginDescriptor) => {
-      void (async () => {
-        // 需求4 D4-8b：适配插件卸载提示——告知其呈现的扩展将失去此界面。
-        const deps = pluginDeps.get(plugin.id);
-        const depsNote =
-          deps && deps.length > 0
-            ? "\n" + t("market.uninstallAdapterWarn", {
-                defaultValue: "该插件为「{{ext}}」提供界面——卸载后该扩展失去此界面（扩展本体不受影响）",
-                ext: deps.map((d) => d.display).join("、"),
-              })
-            : "";
-        const ok = await confirmDialog({
-          title: t("plugins.removeTitle", { name: pluginDisplayName(plugin, t) }),
-          description: t("plugins.removeDesc") + depsNote,
-          confirmText: t("plugins.removeConfirm"),
-          variant: "destructive",
-        });
-        if (!ok) return;
-        await withBusy(plugin.id, async () => {
-          await invokeCommand("plugin_remove", { pluginId: plugin.id });
-        });
-        refreshExtGui();
-      })();
-    },
-    [confirmDialog, pluginDeps, refreshExtGui, t, withBusy],
-  );
-
-  /** 7c 层二：导入扩展（文件选择 → 摘要确认 → 复制，默认不启用——
-   * 启用经发现卡「启用」动作）。 */
-  const handleImportExtension = async (): Promise<void> => {
-    try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const picked = await open({
-        multiple: false,
-        filters: [{ name: "智能体扩展", extensions: ["ts"] }],
-      });
-      if (typeof picked !== "string" || !picked) return;
-      const target = await invokeCommand<string>("pi_extension_import", { path: picked });
-      await alertDialog({
-        title: "扩展已导入（默认不启用）",
-        description: target + " —— 启用请重启或稍后经「发现新扩展」提示卡点「启用」（注册 settings.json 后下次会话生效）。",
-      });
-    } catch (err) {
-      await alertDialog({ title: "导入失败", description: String(err) });
-    }
-  };
-
-  const handleReload = useCallback(async () => {
-    setLoading(true);
-    try {
-      await invokeCommand("plugin_reload");
-      await refresh();
-    } catch (err) {
-      console.error("Failed to reload plugins:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [refresh]);
-
-  /** 需求5：安装（精简版 env-check 流程——提权询问 + install_agent_command）。 */
-  const handleInstall = useCallback(
-    (plugin: PluginDescriptor, status: AgentStatus) => {
-      const command = status.native_install_command || status.install_hint;
-      if (!command) return;
-      void (async () => {
-        setInstallingIds((prev) => new Set(prev).add(plugin.id));
-        try {
-          let needsElevation = false;
-          try {
-            needsElevation = await invokeCommand<boolean>(
-              "install_command_needs_elevation",
-              { command },
-            );
-          } catch {
-            // 查询失败不阻断：按无需提权继续，由安装命令自身给出结果。
-          }
-          if (needsElevation) {
-            const agreed = await confirmDialog({
-              title: t("env.elevationTitle"),
-              description: t("env.elevationDesc", {
-                defaultValue: "安装「{{name}}」需要管理员权限，授权窗口（UAC）中点击「是」完成。",
-                name: pluginDisplayName(plugin, t),
-              }),
-              confirmText: t("env.elevationConfirm"),
-              cancelText: t("common.cancel", "取消"),
-            });
-            if (!agreed) return;
-          }
-          const installResult = await invokeCommand<string>("install_agent_command", {
-            command,
-          });
-          if (installResult && !installResult.includes("[PATH_ADDED]")) {
-            void alertDialog({ title: t("env.installSuccess", "安装成功"), description: installResult });
-          }
-          await refreshHealth();
-          await refresh();
-        } catch (err) {
-          void alertDialog({
-            title: t("env.installFailed", "安装失败"),
-            description: String(err),
-          });
-        } finally {
-          setInstallingIds((prev) => {
-            const next = new Set(prev);
-            next.delete(plugin.id);
-            return next;
-          });
-        }
-      })();
-    },
-    [alertDialog, confirmDialog, refresh, refreshHealth, t],
-  );
 
   const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
 
