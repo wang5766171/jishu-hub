@@ -13,7 +13,7 @@
  * - 数据在模块级按项目共享（use-git-branch.ts）：同一个项目的几个标签一起变。
  * - 参考图里的「Worktree」这次没做（见需求 02「实施补充」）。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, GitBranch as GitBranchIcon, Loader2, Plus, RefreshCw, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -67,6 +67,11 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
   const q = query.trim().toLowerCase();
   const branches = useMemo(() => info?.branches ?? [], [info]);
   const shown = q ? branches.filter((branch) => branch.name.toLowerCase().includes(q)) : branches;
+  const listRef = useRef<HTMLDivElement>(null);
+  // v0.10.1 需求1 B2-6：搜索词一变清单回到顶部。在清单里滚下去之后再搜，留在原处的话过滤后的头一行会被切掉一截。
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [q]);
   // 本项目里有回合在跑（任何会话，含指挥台在后台跑的步骤会话）。收口批评审 R-C P1-2：此前只看
   // 「我正看着的这个会话」，同一个项目里别的会话在跑时照样能切。
   const projectBusy = (info?.running_turns ?? 0) > 0;
@@ -155,7 +160,11 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
         <div className="px-3 pb-1 pt-2 text-2xs font-medium uppercase tracking-wide text-muted-foreground/70">
           {t("gitBranch.local")}
         </div>
-        <div data-git-branch-list="" className="max-h-64 overflow-y-auto p-1">
+        {/* 清单的可视高度取整数行（v0.10.1 需求1 B2-6）：一行 = text-sm 的行高 1.25rem + 上下 py-1.5 = 2rem，
+            可视高度 = 清单的上内边距 + 8 行。溢出的时候下内边距在内容的最后、不占窗口，所以这里只算上内边距；
+            这样打开时恰好 8 整行，滚到底时头一行正好贴着上沿、下内边距垫在最后一行下面，两头都不露半截。
+            行的高矮改了这里要跟着改（git-branch-badge.test.tsx 里有一条按类名算的守卫）。 */}
+        <div ref={listRef} data-git-branch-list="" className="max-h-[16.25rem] overflow-y-auto p-1">
           {shown.length === 0 ? (
             <p className="px-2 py-3 text-xs text-muted-foreground">{t("gitBranch.noMatch")}</p>
           ) : (

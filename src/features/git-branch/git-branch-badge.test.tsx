@@ -3,6 +3,8 @@
  * 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到当前项目是git项目才出现」
  * 对应用例 tests/06-测试清单.md CU-9（界面上的真实路径是 CG-5 ~ CG-7）。
  */
+import fs from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeCommand } from "@/hooks/use-invoke";
@@ -343,5 +345,54 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/repo" }));
     await act(async () => {});
     expect(badge()).toBeNull();
+  });
+});
+
+/**
+ * v0.10.1 需求1 B2-6（走查 UI-P2-4）：git 浮层打开时不露半行。
+ * 走查原话是「打开时自动滚到当前分支、顶上露半行空白」——实测这个浮层从来不滚（代码里也没有滚动定位），
+ * 真实存在的是两处：清单的可视高度不是行高的整数倍，最下面那一行被切掉一小条贴着底栏；
+ * 在清单里滚下去之后再搜索，留在原处的话过滤后的头一行会被切掉一截。
+ */
+describe("git 分支浮层的清单不露半行（v0.10.1 需求1 B2-6）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetGitBranchStoreForTest();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  const SOURCE = fs.readFileSync(path.resolve(__dirname, "git-branch-badge.tsx"), "utf8");
+  /** Tailwind 的间距刻度：1 = 0.25rem（`py-1.5` → 0.375；`p-1` → 0.25）。 */
+  const spacing = (classes: string, prefix: string) => {
+    const hit = classes.split(/\s+/).find((cls) => cls.startsWith(prefix));
+    expect(hit, `「${classes}」里要有 ${prefix}…`).toBeTruthy();
+    return Number(hit!.slice(prefix.length)) * 0.25;
+  };
+
+  it("清单的可视高度 = 整数行 × 行高 + 清单的上内边距（行的高矮变了这里必须跟着变）", () => {
+    const item = /const itemClass =\s*"([^"]+)"/.exec(SOURCE)![1];
+    const list = /data-git-branch-list="" className="([^"]+)"/.exec(SOURCE)![1];
+    // 一行 = text-sm 的行高（1.25rem，项目没有改它）+ 上下内边距
+    expect(item.split(/\s+/)).toContain("text-sm");
+    const row = 1.25 + 2 * spacing(item, "py-");
+    // 只加上内边距：清单溢出时下内边距在内容的最后，不占窗口（多算它，下一行就会露出同样宽的一条）
+    const total = row * 8 + spacing(list, "p-");
+    expect(list.split(/\s+/)).toContain(`max-h-[${total}rem]`);
+    expect(list.split(/\s+/)).toContain("overflow-y-auto");
+  });
+
+  it("在清单里滚下去之后再搜索，清单回到顶部", async () => {
+    fakeRepo(info("main", ["main", ...Array.from({ length: 12 }, (_, i) => `feature/${i}`)]));
+    render(<GitBranchBadge projectPath="D:/repo" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+    fireEvent.click(badge()!);
+    await waitFor(() => expect(menu()).not.toBeNull());
+    const list = menu()!.querySelector("[data-git-branch-list]") as HTMLElement;
+    // jsdom 不排版：滚到哪就记到哪，正好拿来摆位置
+    list.scrollTop = 90;
+    fireEvent.change(menu()!.querySelector("[data-git-branch-search]")!, { target: { value: "feature/1" } });
+    await waitFor(() => expect(list.scrollTop).toBe(0));
   });
 });
