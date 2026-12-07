@@ -26,6 +26,7 @@ import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
+import { cssTimeToMs } from "@/lib/css-time";
 
 /**
  * 标题栏式小图标钮（动作行、收起态的展开钮）：28px 正方（小一档控件的高度），圆角与行一致（HDS §3.4）。
@@ -56,11 +57,14 @@ interface SidebarFold {
 const SidebarFoldContext = createContext<SidebarFold>({ stage: "expanded", wantSearchFocus: () => {}, takeSearchFocus: () => false });
 const useSidebarFold = () => useContext(SidebarFoldContext);
 
-/** 从样式表里读一个时长令牌（毫秒）；读不到（比如测试环境没加载样式）用兜底值，和过渡用同一份令牌。 */
+/**
+ * 从样式表里读一个时长令牌（毫秒）；读不到（比如测试环境没加载样式）用兜底值，和过渡用同一份令牌。
+ * 读法走 cssTimeToMs：正式构建会把 `100ms` 压缩成 `.1s`，拿 parseFloat 读会得到 0.1（2026-12-08 在正式包上查出来的）。
+ */
 function motionMs(token: string, fallback: number): number {
   if (typeof window === "undefined") return fallback;
-  const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
-  return Number.isFinite(ms) && ms > 0 ? ms : fallback;
+  const ms = cssTimeToMs(getComputedStyle(document.documentElement).getPropertyValue(token));
+  return ms !== null && ms > 0 ? ms : fallback;
 }
 
 /**

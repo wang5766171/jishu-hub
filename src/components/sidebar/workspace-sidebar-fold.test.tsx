@@ -170,6 +170,42 @@ describe("折叠的两阶段动画", () => {
     expect(stageOf(root())).toBe("collapsed");
     expect(railOf(root()).getAttribute("data-fold")).toBe("shown");
   });
+
+  it("时长令牌写成 .1s / .3s（正式构建压缩后的写法）也按 100 / 300 毫秒算——2026-12-08 在正式包上查出来的", () => {
+    // 开发实例的样式不压缩，令牌是「100ms」，parseFloat 读出来正好是 100；压缩器把它写成「.1s」，
+    // parseFloat 只读到 0.1——两个计时器立刻就响。开发实例上一切都对，正式包里内容淡出和宽度滑动
+    // 同时开始、图标栏 40 毫秒就出来（场景包 v0101-ui 的 UL-12 在包上稳定红，在开发实例上稳定绿）。
+    const original = window.getComputedStyle.bind(window);
+    const minified: Record<string, string> = { "--dur-fast": ".1s", "--dur-slow": ".3s" };
+    const spy = vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = original(el, pseudo);
+      if (el !== document.documentElement) return style;
+      return new Proxy(style, {
+        get: (target, prop) => {
+          if (prop === "getPropertyValue") return (name: string) => minified[name] ?? target.getPropertyValue(name);
+          const value = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
+    try {
+      const { root, rerenderWith } = renderSessionSidebar({});
+      act(() => { rerenderWith({ sidebarCollapsed: true }); });
+      expect(stageOf(root())).toBe("collapsing");
+      tick(50);
+      // 修前：淡出计时器 0.1 毫秒就响，这里宽度已经换成图标栏的了
+      expect(widthOf(root())).toBe("展开宽");
+      tick(50);
+      expect(widthOf(root())).toBe("图标栏宽");
+      tick(300);
+      expect(stageOf(root())).toBe("collapsing"); // 修前：0.3 + 40 毫秒就算到位，图标栏早就出来了
+      tick(40);
+      expect(stageOf(root())).toBe("collapsed");
+      expect(railOf(root()).getAttribute("data-fold")).toBe("shown");
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("图标栏", () => {
