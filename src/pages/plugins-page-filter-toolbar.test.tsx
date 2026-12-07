@@ -209,3 +209,124 @@ describe("插件中心 · 搜索", () => {
     expect(cardIds()).toHaveLength(0);
   });
 });
+
+/**
+ * v0.10.1 需求1 D9 丙（第 2 条）：已装扩展清单还没读到的那一会儿，扩展包页签不像「一个扩展包都没装」。
+ * 清单那一轮读取里最慢的是「读实装版本」（要跑 npm），读到之前页签计数是 0、卡片区落「暂无插件」。
+ */
+describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
+  const LOADING = "正在读取已安装的扩展…";
+
+  /** 让「读实装版本」先不回来（清单那一轮要等它）；放行之后再来的一轮直接回来。 */
+  function holdVersions(sources: string[]) {
+    const base = invokeCommand.getMockImplementation()!;
+    let open = false;
+    let gates: Array<(v: Record<string, string>) => void> = [];
+    invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {
+      if (cmd === "pi_package_installed_versions") {
+        return open ? Promise.resolve({}) : new Promise<Record<string, string>>((resolve) => gates.push(resolve));
+      }
+      if (cmd === "pi_package_installed_sources") return Promise.resolve(sources);
+      return base(cmd, args);
+    });
+    return {
+      /** 下一轮重新挡住（模拟「之前读到过、这一轮还在读」）。 */
+      arm: () => { open = false; gates = []; },
+      release: async () => {
+        open = true;
+        await act(async () => { gates.splice(0).forEach((resolve) => resolve({})); });
+      },
+    };
+  }
+  /** 渲染插件中心，等插件清单那一轮到了（核心引擎页签的卡画出来）；这时已装扩展清单那一轮还挡着。 */
+  const openPageWhileHeld = async () => {
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    await waitFor(() => expect(cardIds()).toEqual(["p-core"]));
+  };
+
+  it("FT-12 清单还没读到：扩展包页签的计数写「–」不写 0；卡片区写「正在读取」不下「暂无插件」的结论；读到之后是数量和卡片", async () => {
+    setup();
+    const held = holdVersions(["npm:pkg-x@1.0.0", "npm:pkg-y@2.0.0"]);
+    await openPageWhileHeld();
+    // 修前：计数是 0，像是在说「一个扩展包都没装」
+    expect(tabButton(/^扩展包/).textContent).toBe("扩展包–");
+    expect(tabButton(/^核心引擎/).textContent).toBe("核心引擎1");
+    await click(tabButton(/^扩展包/));
+    // 修前：卡片区落「暂无插件」
+    expect(screen.queryByText("暂无插件")).toBeNull();
+    expect(screen.getByText(LOADING)).toBeTruthy();
+    await held.release();
+    await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包2"));
+    expect(screen.queryByText(LOADING)).toBeNull();
+    await screen.findByText("pkg-x");
+    expect(screen.getByText("pkg-y")).toBeTruthy();
+  });
+
+  it("FT-13 读完了、确实一个都没装：计数是 0，卡片区写「暂无插件」——「还没读到」和「确实没有」分得开", async () => {
+    setup();
+    const held = holdVersions([]);
+    await openPageWhileHeld();
+    expect(tabButton(/^扩展包/).textContent).toBe("扩展包–");
+    await click(tabButton(/^扩展包/));
+    expect(screen.getByText(LOADING)).toBeTruthy();
+    await held.release();
+    await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包0"));
+    expect(screen.queryByText(LOADING)).toBeNull();
+    expect(screen.getByText("暂无插件")).toBeTruthy();
+  });
+
+  it("FT-14 之前读到过、这一轮重读还没回来：页签计数和卡片都是上一次的，不闪回「–」和「正在读取」", async () => {
+    setup();
+    const held = holdVersions(["npm:pkg-x@1.0.0", "npm:pkg-y@2.0.0"]);
+    await openPageWhileHeld();
+    await held.release();
+    await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包2"));
+    await click(tabButton(/^扩展包/));
+    await screen.findByText("pkg-x");
+    // 插件变更事件触发重读，这一轮先不回来
+    held.arm();
+    await waitFor(() => expect(listenMock.mock.calls.some(([event]) => event === "plugins-changed")).toBe(true));
+    const onChanged = listenMock.mock.calls.find(([event]) => event === "plugins-changed")![1];
+    await act(async () => {
+      onChanged({});
+    });
+    expect(tabButton(/^扩展包/).textContent).toBe("扩展包2");
+    expect(screen.queryByText(LOADING)).toBeNull();
+    expect(screen.getByText("pkg-x")).toBeTruthy();
+    await held.release();
+    await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包2"));
+  });
+
+  it("FT-15 插件清单本身还没读到（进页面那一下）：卡片区写「正在读取插件清单…」，不写「暂无插件」", async () => {
+    setup();
+    const base = invokeCommand.getMockImplementation()!;
+    let release!: () => void;
+    invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) =>
+      cmd === "plugin_list"
+        ? new Promise((resolve) => {
+            release = () => resolve({ plugins: ALL, manifest_errors: [] });
+          })
+        : base(cmd, args),
+    );
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    // 修前：清单没到的时候卡片区落「暂无插件」
+    await waitFor(() => expect(screen.getByText("正在读取插件清单…")).toBeTruthy());
+    expect(screen.queryByText("暂无插件")).toBeNull();
+    // 别的页签也一样：清单没到，计数是「–」不是 0（扩展包页签也还没读到，同样「–」）；只写这一行，不叠两行「正在读取」
+    for (const re of [/^核心引擎/, /^技能/, /^MCP/, /^扩展包/, /^自定义与外观/]) expect(tabButton(re).textContent).toMatch(/–$/);
+    expect(document.querySelectorAll("[data-ext-list-loading]")).toHaveLength(0);
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(cardIds()).toEqual(["p-core"]));
+    expect(screen.queryByText("正在读取插件清单…")).toBeNull();
+  });
+});

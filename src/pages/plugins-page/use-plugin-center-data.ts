@@ -22,6 +22,10 @@ export function usePluginCenterData() {
   // 已装扩展清单读不到（扩展设置文件读不到或不是合法 JSON）：清单保留上一次读到的，
   // 页签里标出读取失败——「读不到」不等于「一个都没装」。
   const [extInstalledUnreadable, setExtInstalledUnreadable] = useState(false);
+  // 已装扩展清单读到过没有（v0.10.1 需求1 D9 丙）：进页面后头一两秒，那一轮读取还没回来（最慢的是读实装版本，
+  // 要跑 npm）——读回来之前清单是空的，页签计数和卡片区都不下「一个都没装」的结论。之后重读时它一直是 true，
+  // 显示的是上一次读到的。
+  const [extInstalledLoaded, setExtInstalledLoaded] = useState(false);
   // 十七轮⑧：已装扩展实装版本（node_modules package.json——浮动安装/更新
   // 后的真实版本；settings 源串 @version 是意图快照会陈旧/缺失）。
   const [extVersions, setExtVersions] = useState<Record<string, string>>({});
@@ -104,6 +108,7 @@ export function usePluginCenterData() {
     setSkillLedgerUnreadable(ledger === null);
     if (ledger) setSkillLedger(ledger);
     setPiindexMeta(piindex ?? []);
+    setExtInstalledLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -137,6 +142,7 @@ export function usePluginCenterData() {
     setExtInstalled,
     extInstalledUnreadable,
     setExtInstalledUnreadable,
+    extInstalledLoaded,
     extVersions,
     setExtVersions,
     extPins,

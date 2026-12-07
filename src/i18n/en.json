@@ -766,6 +766,8 @@
     "extEmpty": "No extensions yet — install from Market → Extensions",
     "extListUnreadable": "Couldn't read the list of installed extensions",
     "extListRetry": "Retry",
+    "extListLoading": "Reading installed extensions…",
+    "listLoading": "Reading the plugin list…",
     "skillLedgerUnreadable": "Couldn't read the list of installed skills",
     "catSkill": "Skills",
     "identityCore": "Core",

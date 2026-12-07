@@ -35,7 +35,7 @@ import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
 import { renderUpdateBar } from "./plugins-page/update-bar";
 import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
 import { renderPendingInstalls } from "./plugins-page/pending-installs";
-import { renderExtUnreadable, renderSkillUnreadable } from "./plugins-page/tab-notices";
+import { renderExtLoading, renderExtUnreadable, renderSkillUnreadable } from "./plugins-page/tab-notices";
 import { renderExtDetailDialog } from "./plugins-page/ext-detail-dialog";
 import { renderPluginPanelDialog, usePluginPanel } from "./plugins-page/plugin-panel";
 import { DevLogCard } from "./plugins-page/dev-log-card";
@@ -65,6 +65,7 @@ export function PluginsPage({
   // 数据面（清单 / 健康 / 已装扩展 / 技能台账 / 登记簿）在 usePluginCenterData 里；下面只留筛选和渲染。
   const {
     result, loading, setLoading, mcpHealth, setExtInstalled, extInstalledUnreadable, setExtInstalledUnreadable,
+    extInstalledLoaded,
     extVersions, setExtVersions, extPins, skillLedger, setSkillLedger, skillLedgerUnreadable, setSkillLedgerUnreadable,
     piindexMeta, extGui, pluginDeps, refresh, refreshExtGui, extSources,
   } = usePluginCenterData();
@@ -489,7 +490,7 @@ export function PluginsPage({
 
       {/* 分类页签、三组筛选片和搜索框在 filter-toolbar.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
       {renderFilterToolbar({
-        tr, result, extSources, extInstalledUnreadable, activeTab, switchTab,
+        tr, result, extSources, extInstalledUnreadable, extInstalledLoaded, activeTab, switchTab,
         implFilter, setImplFilter, sourceFilter, setSourceFilter, formFilter, setFormFilter, search, setSearch,
       })}
 
@@ -555,13 +556,25 @@ export function PluginsPage({
           //（二轮评审 P2-1）。读不到时「暂无插件」不下结论：那是「不明」，不是「没有」。
           const extUnreadableShown =
             extInstalledUnreadable && extDimsOk && (!!search.trim() || activeTab === "extension");
+          // 已装扩展清单还没读到（插件清单已经到了、那一轮里最慢的读取还没回来）：和上面那条提示同一个出场条件。
+          // 这时候搜索和扩展包页签都没法下结论——空着不写「暂无插件」「无匹配插件」，写「正在读取」（v0.10.1 需求1 D9 丙）。
+          // 插件清单本身还没到的那一下（下一行）只写「正在读取插件清单…」，不叠两行。
+          const extLoadingShown =
+            !!result && !extInstalledLoaded && extDimsOk && (!!search.trim() || activeTab === "extension");
           return (
             <>
         {visibleExts.length > 0 && renderExtCards(visibleExts)}
         {extUnreadableShown && renderExtUnreadable({ tr, refresh })}
+        {extLoadingShown && renderExtLoading({ tr })}
         {skillLedgerUnreadable && extDimsOk && !search.trim() && activeTab === "skill" && renderSkillUnreadable({ tr, refresh })}
         {visiblePlugins.map((x) => renderCard(x))}
-        {visiblePlugins.length === 0 && visibleExts.length === 0 && !extUnreadableShown && (
+        {/* 插件清单本身还没读到（进页面那一下，plugin_list 还没回来）：哪个页签都还没法下结论（同上，D9 丙落地时一并改）。 */}
+        {!result && (
+          <p data-plugin-list-loading="" className="col-span-full py-10 text-center text-sm text-muted-foreground">
+            {tr("plugins.listLoading", "正在读取插件清单…")}
+          </p>
+        )}
+        {result && visiblePlugins.length === 0 && visibleExts.length === 0 && !extUnreadableShown && !extLoadingShown && (
           <p className="col-span-full py-10 text-center text-sm text-muted-foreground">
             {search.trim()
               ? tr("plugins.searchEmpty", "无匹配插件")

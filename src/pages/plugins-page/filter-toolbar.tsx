@@ -26,6 +26,8 @@ export interface FilterToolbarDeps {
   extSources: string[];
   /** 已装扩展清单读不到、也从没读到过时，扩展包页签的计数写「–」而不是 0。 */
   extInstalledUnreadable: boolean;
+  /** 已装扩展清单读到过没有：还没读到时扩展包页签的计数同样写「–」（v0.10.1 需求1 D9 丙）。 */
+  extInstalledLoaded: boolean;
   activeTab: PluginCategory;
   switchTab: (key: PluginCategory) => void;
   implFilter: ImplKind | "all";
@@ -40,7 +42,7 @@ export interface FilterToolbarDeps {
 
 export function renderFilterToolbar(deps: FilterToolbarDeps) {
   const {
-    tr, result, extSources, extInstalledUnreadable, activeTab, switchTab,
+    tr, result, extSources, extInstalledUnreadable, extInstalledLoaded, activeTab, switchTab,
     implFilter, setImplFilter, sourceFilter, setSourceFilter, formFilter, setFormFilter, search, setSearch,
   } = deps;
   return (
@@ -53,6 +55,8 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
           const items = cat.key === "extension"
             ? extSources
             : (result?.plugins ?? []).filter((x) => categoryOf(x) === cat.key);
+          // 这个页签的清单读到了没有：扩展包看已装扩展清单（那一轮里最慢的读取），其余四个看插件清单本身
+          const notYetRead = cat.key === "extension" ? !extInstalledLoaded : !result;
           const active = activeTab === cat.key;
           return (
             <button
@@ -67,9 +71,14 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
               )}
             >
               {tr(cat.labelKey, cat.fallback)}
-              {/* 读不到、也从没读到过：计数是「不明」，不显示成 0（二轮评审 P2-1）。 */}
-              <span className={cn("text-2xs tabular-nums", active ? "opacity-80" : "opacity-50")}>
-                {cat.key === "extension" && extInstalledUnreadable && items.length === 0 ? "–" : items.length}
+              {/* 读不到、或还没读到：计数是「不明」，写「–」不写 0（读不到：二轮评审 P2-1；还没读到：v0.10.1 需求1 D9 丙）。
+                  读到了清单是空的，那才是真的一件都没有，显示 0。 */}
+              <span data-tab-count={cat.key} className={cn("text-2xs tabular-nums", active ? "opacity-80" : "opacity-50")}>
+                {cat.key === "extension" && items.length === 0 && extInstalledUnreadable
+                  ? "–"
+                  : notYetRead
+                    ? "–"
+                    : items.length}
               </span>
             </button>
           );

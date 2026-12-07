@@ -763,6 +763,8 @@
     "extEmpty": "暂无扩展包——可在插件市场「扩展生态」安装",
     "extListUnreadable": "已安装的扩展清单读取失败",
     "extListRetry": "重试",
+    "extListLoading": "正在读取已安装的扩展…",
+    "listLoading": "正在读取插件清单…",
     "skillLedgerUnreadable": "已安装技能的清单读取失败",
     "catSkill": "技能",
     "identityCore": "核心引擎",
