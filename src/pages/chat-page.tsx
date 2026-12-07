@@ -26,6 +26,7 @@ import { devLog } from "@/lib/dev-log";
 import { useSyncExternalStore } from "react";
 import { MessageView } from "@/components/sessions/message-view";
 import { SessionArtifactContext } from "@/components/sessions/artifact-link";
+import { StartComposerBrand } from "@/components/sessions/start-composer-brand";
 import { SessionPanelLayer } from "@/features/session-kernel/plugins/mounts/session-panel-layer";
 import { MenuPageHost } from "@/features/session-kernel/plugins/mounts/menu-page-host";
 import { SessionSidebarLayer } from "@/features/session-kernel/plugins/mounts/session-sidebar-layer";
@@ -2141,12 +2142,7 @@ export function ChatPage({
               "relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"
           }>
             {showStartComposer ? (
-              <h1
-                className="mb-14 w-full max-w-[var(--message-content-max-width)] text-center text-[2rem] font-medium leading-tight tracking-normal text-foreground"
-                data-start-composer-heading=""
-              >
-                {startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })}
-              </h1>
+              <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
             ) : isAwayFromBottom ? (
               <button
                 onClick={handleScrollToBottom}

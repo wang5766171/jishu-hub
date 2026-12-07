@@ -98,6 +98,8 @@ const ARBITRARY_SIZE_OK: Record<string, string[]> = {
   "components/observability/tool-call-card/bodies/ShellExecBody.tsx": ["0.95em", "0.85em"],
   "components/sessions/composer-context-footer.tsx": ["0.92em"],
   "components/sessions/conversation-content.tsx": ["12px"],
+  // v0.10.1 需求1 B2-7：新对话欢迎语的大字（2rem）从 chat-page.tsx 原样搬进了空态的品牌区组件
+  "components/sessions/start-composer-brand.tsx": ["2rem"],
   "components/sessions/turn-rail.tsx": ["13px"],
   "features/memory/session-pinned-page.tsx": ["13px"],
   "features/session-kernel/plugins/mounts/menu-page-host.tsx": ["13px"],
@@ -107,7 +109,6 @@ const ARBITRARY_SIZE_OK: Record<string, string[]> = {
   "pages/plugins-page/dev-log-card.tsx": ["13px"],
   "pages/plugins-page/plugin-card.tsx": ["13px"],
   "pages/plugins-page/ext-cards.tsx": ["13px"],
-  "pages/chat-page.tsx": ["2rem"],
 };
 
 /** 内联样式里的数字字号（React 里数字就是 px）。 */
