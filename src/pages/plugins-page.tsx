@@ -22,11 +22,9 @@ import { PluginCreateEntry } from "./plugin-create-entry";
 // v0.9.7 需求3 C2：插件市场面板（精选/扩展生态/技能市场三源一套交互）。
 import { PluginMarketPanel } from "./plugin-market";
 import { useMarketUpdates, type ExtensionUpdateStatus, type SkillUpdateStatus } from "./plugin-market-updates";
-import { MarketSearchBox } from "./plugin-market";
 import { isMarketUpdated, subscribeMarketUpdate } from "@/lib/market-update-signal";
 import { onPluginCenterOpen, takePendingPluginCenterTarget, type PluginCenterTarget } from "@/lib/plugin-center-nav";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
-import { PLUGIN_FORM_VALUES } from "./plugin-wizard-utils";
 import { composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { FileCode2 } from "lucide-react";
 import {
@@ -37,12 +35,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, SourceValue } from "./plugins-page/model";
-import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, FORM_BADGE, IMPL_BADGE, SOURCE_BADGE, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
+import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
 import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
 import { renderPluginCard } from "./plugins-page/plugin-card";
 import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
 import { renderUpdateBar } from "./plugins-page/update-bar";
+import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
 import { DevLogCard } from "./plugins-page/dev-log-card";
 export { localizedPluginText, pluginDisplayName } from "./plugins-page/model";
 
@@ -636,122 +635,11 @@ export function PluginsPage({
         </div>
       )}
 
-      {/* v0.9.3 需求11：分类横向 tab（胶囊形态）——业务 tab（Y 轴：在哪用）
-          × 实现筛选（X 轴：怎么造）双视角（批次2）+ 需求14 搜索框（G8）。 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-l1 pb-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-        {PLUGIN_CATEGORIES.map((cat) => {
-          const items = cat.key === "extension"
-            ? extSources
-            : (result?.plugins ?? []).filter((x) => categoryOf(x) === cat.key);
-          const active = activeTab === cat.key;
-          return (
-            <button
-              key={cat.key}
-              type="button"
-              onClick={() => switchTab(cat.key)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                active
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-hover hover:text-foreground",
-              )}
-            >
-              {tr(cat.labelKey, cat.fallback)}
-              {/* 读不到、也从没读到过：计数是「不明」，不显示成 0（二轮评审 P2-1）。 */}
-              <span className={cn("text-2xs tabular-nums", active ? "opacity-80" : "opacity-50")}>
-                {cat.key === "extension" && extInstalledUnreadable && items.length === 0 ? "–" : items.length}
-              </span>
-            </button>
-          );
-        })}
-        </div>
-      </div>
-
-      {/* 工具行（十四轮 UI 统一）：筛选 chips 在左、搜索框恒最右（跨分类
-          搜索——非空时网格展示全库命中，忽略 tab）。 */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        {/* 筛选维度分组（十二轮样式优化；十七轮小组不折行；十八轮四组：
-            实现（配置/混合——code 无产出件不放 chip，内置/市场安装移来源组）
-            → 来源（内置/自建/市场安装，新增组排实现后）→ 形态（九类+两兜底）。 */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-2xs">
-          <div className="flex items-center gap-1.5">
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-              {tr("plugins.implFilterLabel", "实现")}
-            </span>
-            <div className="flex items-center gap-1">
-              {(["all", "config", "combo"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setImplFilter(k)}
-                  className={cn(
-                    "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
-                    implFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-l2 text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {k === "all" ? tr("plugins.implAll", "全部") : tr(IMPL_BADGE[k].key, IMPL_BADGE[k].fallback)}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="h-3.5 w-px bg-border/70" />
-          {/* 十八轮新增：来源筛选（内置/自建/市场安装）——排在实现后面。 */}
-          <div className="flex items-center gap-1.5">
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-              {tr("plugins.sourceFilterLabel", "来源")}
-            </span>
-            <div className="flex items-center gap-1">
-              {(["all", "builtin", "custom", "market"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setSourceFilter(k)}
-                  className={cn(
-                    "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
-                    sourceFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-l2 text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {k === "all" ? tr("plugins.sourceAll", "全部") : tr(SOURCE_BADGE[k].key, SOURCE_BADGE[k].fallback)}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="h-3.5 w-px bg-border/70" />
-          <div className="flex items-center gap-1.5">
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-              {tr("plugins.formFilterLabel", "形态")}
-            </span>
-            <div className="flex items-center gap-1">
-              {(["all", ...PLUGIN_FORM_VALUES] as Array<"all" | FormValue>).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setFormFilter(k)}
-                  className={cn(
-                    "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
-                    formFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary"
-                      : "border-l2 text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {k === "all" ? tr("plugins.formAll", "全部") : tr(FORM_BADGE[k].key, FORM_BADGE[k].fallback)}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {/* 搜索框：工具行恒最右（十四轮统一；十五轮一键清除）。 */}
-        <MarketSearchBox
-          value={search}
-          onChange={setSearch}
-          placeholder={tr("plugins.searchPlaceholder", "搜索 id/名称/描述/语言…")}
-        />
-      </div>
+      {/* 分类页签、三组筛选片和搜索框在 filter-toolbar.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
+      {renderFilterToolbar({
+        tr, result, extSources, extInstalledUnreadable, activeTab, switchTab,
+        implFilter, setImplFilter, sourceFilter, setSourceFilter, formFilter, setFormFilter, search, setSearch,
+      })}
 
       {/* v0.9.7 需求3 已装页优化二版（2026-11-14 裁决）：更新检查按当前
           tab 范围——仅技能/扩展包 tab 有更新语义；当前 tab 无可更新内容
