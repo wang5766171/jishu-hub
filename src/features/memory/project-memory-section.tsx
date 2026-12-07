@@ -110,7 +110,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
                 onClick={() => setSelected(project.path)}
                 title={project.path}
                 data-memory-project-row={project.path}
-                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-fast hover:bg-hover"
+                className="flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-fast hover:bg-hover"
               >
                 <span className="min-w-0 flex-1 truncate">{displayName(project)}</span>
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{t("memory.projectEntryCount", { count })}</span>

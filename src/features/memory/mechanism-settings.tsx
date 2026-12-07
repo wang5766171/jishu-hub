@@ -239,7 +239,7 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
                   void commitBudget();
                 }
               }}
-              className="h-8 w-28 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring"
+              className="h-(--control-h-md) w-28 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring"
             />
             <span className="text-xs text-muted-foreground">{t("memory.tokenUnit")}</span>
           </div>

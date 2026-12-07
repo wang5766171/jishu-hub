@@ -178,7 +178,7 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
     );
   } else {
     editor = (
-      <div className="flex h-full items-center justify-center rounded-md border border-dashed border-l2 p-8 text-center">
+      <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-l2 p-8 text-center">
         <div>
           <PinIcon className="mx-auto h-8 w-8 text-muted-foreground" />
           <p className="mt-3 text-sm text-foreground">{t("memory.pinSelectPrompt")}</p>
@@ -190,8 +190,9 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
   const dirtyIds = new Set(items.filter((item) => isDraftDirty(pinDraftKey(sessionId, item.id))).map((item) => item.id));
 
   return (
-    <div className="absolute inset-0 z-30 flex min-h-0 flex-col rounded-lg border border-l2 bg-background shadow-lg" data-session-pinned-page={sessionId}>
-      <header className="flex h-9 shrink-0 items-center gap-3 border-b border-l1 px-3">
+    // 面自己带不透明的底（v0.10.1 需求1 B3-1）：盖在消息区上，背景图配色下全局底色是透明的——只写全局底色会透出底下的消息
+    <div className="absolute inset-0 z-30 flex min-h-0 flex-col rounded-lg border border-l2 bg-[image:var(--surface-panel)] shadow-prominent" data-session-pinned-page={sessionId}>
+      <header className="flex min-h-(--control-h-lg) shrink-0 items-center gap-3 border-b border-l1 px-3">
         {/* 「返回会话」是次级按钮，箭头是图标——和「返回工作区」「返回重选」同一种（v0.10.1 需求1 A2-3）。 */}
         <Button
           type="button"
@@ -225,7 +226,7 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
 
       <div className="flex min-h-0 flex-1 gap-3 p-3">
         <aside className="flex w-56 shrink-0 flex-col min-h-0">
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-l2" role="listbox" aria-label={t("memory.pinnedTitle")}>
+          <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-l2 bg-card" role="listbox" aria-label={t("memory.pinnedTitle")}>
             {status === "loading" && !view ? (
               <div className="space-y-2 p-2">
                 <Skeleton className="h-10 w-full" />
@@ -296,8 +297,10 @@ function PinRow({ id, title, time, selected, dirty, onSelect }: {
         aria-selected={selected}
         data-pin-row={id}
         onClick={onSelect}
+        // 摘要会截断：悬浮提示给完整摘要（v0.10.1 需求1 B3-1，截断处补全称）
+        title={title}
         className={cn(
-          "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left transition-fast",
+          "flex min-h-(--row-h) w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left transition-fast",
           selected ? "bg-active text-foreground" : "hover:bg-hover",
         )}
       >

@@ -63,7 +63,7 @@ export interface MemoryListProps {
   onCreate: () => void;
 }
 
-const SELECT_CLASS = "h-8 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus-visible:border-ring";
+const SELECT_CLASS = "h-(--control-h-md) min-w-0 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus-visible:border-ring";
 
 export function MemoryList(props: MemoryListProps) {
   const { t } = useTranslation();
@@ -119,8 +119,11 @@ export function MemoryList(props: MemoryListProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-memory-list="">
-      <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
+      {/* 窄的时候（管理页这一栏只有 19rem）搜索框独占一行、两个筛选放到下一行——占位文字才放得下
+          （v0.10.1 需求1 B3-1，走查 UI-P2-2：以前三个挤一行，占位被截成「搜索文件名、调…」）；
+          宽到 27rem 以上再并回一行。 */}
+      <div className="@container flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[13.5rem] flex-1 @min-[27rem]:min-w-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             type="search"
@@ -128,34 +131,38 @@ export function MemoryList(props: MemoryListProps) {
             onChange={(e) => onQueryChange(e.target.value)}
             aria-label={t("memory.search")}
             placeholder={t("memory.searchPlaceholder")}
-            className="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-sm outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            // 占位放不下时鼠标一放看得到全称（英文比中文长，更宽的栏里也会截）
+            title={t("memory.searchPlaceholder")}
+            className="h-(--control-h-md) w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-sm outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           />
         </div>
-        <select
-          value={tagFilter}
-          onChange={(e) => onTagFilterChange(e.target.value)}
-          aria-label={t("memory.tagFilter")}
-          className={SELECT_CLASS}
-        >
-          <option value="">{t("memory.filterAll")}</option>
-          {tags.map((tag) => (
-            <option key={tag} value={tag}>{tag}</option>
-          ))}
-        </select>
-        <select
-          value={statusFilter}
-          onChange={(e) => onStatusFilterChange(e.target.value as StatusFilter)}
-          aria-label={t("memory.statusFilter")}
-          className={SELECT_CLASS}
-        >
-          {STATUS_FILTERS.map((filter) => (
-            <option key={filter} value={filter}>{t(statusFilterLabelKey(filter))}</option>
-          ))}
-        </select>
+        <div className="flex min-w-0 items-center gap-2">
+          <select
+            value={tagFilter}
+            onChange={(e) => onTagFilterChange(e.target.value)}
+            aria-label={t("memory.tagFilter")}
+            className={cn(SELECT_CLASS, "flex-1")}
+          >
+            <option value="">{t("memory.filterAll")}</option>
+            {tags.map((tag) => (
+              <option key={tag} value={tag}>{tag}</option>
+            ))}
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => onStatusFilterChange(e.target.value as StatusFilter)}
+            aria-label={t("memory.statusFilter")}
+            className={cn(SELECT_CLASS, "flex-1")}
+          >
+            {STATUS_FILTERS.map((filter) => (
+              <option key={filter} value={filter}>{t(statusFilterLabelKey(filter))}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div
-        className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-md border border-l2"
+        className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-lg border border-l2 bg-card"
         role="listbox"
         aria-label={t("memory.listLabel")}
       >
@@ -188,9 +195,10 @@ function MemoryListRow({ entry, snippet, selected, dirty, t, onSelect, onCleanup
         onClick={onSelect}
         // 失效行没有文件可读，不进编辑区——它唯一的操作是行尾的「清理」。
         disabled={stale}
-        title={stale ? t("memory.staleRowHint") : undefined}
+        // 文件名和摘要都会截断：悬浮提示给完整的两行（v0.10.1 需求1 B3-1，截断处补全称）
+        title={stale ? t("memory.staleRowHint") : `${entry.file}\n${snippet ?? entry.summary}`}
         className={cn(
-          "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left transition-fast",
+          "flex min-h-(--row-h) min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left transition-fast",
           selected ? "bg-active text-foreground" : "hover:bg-hover",
           stale && "opacity-60",
         )}
@@ -256,7 +264,7 @@ export function NewMemoryRow({ selected, dirty, onSelect }: { selected: boolean;
         data-memory-row={NEW_ENTRY_KEY}
         onClick={onSelect}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left transition-fast",
+          "flex min-h-(--row-h) w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left transition-fast",
           selected ? "bg-active text-foreground" : "hover:bg-hover",
         )}
       >

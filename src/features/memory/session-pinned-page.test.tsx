@@ -48,6 +48,8 @@ describe("SessionPinnedPage", () => {
     render(<SessionPinnedPage sessionId="s1" projectPath="/p" onBack={onBack} />);
     expect(await screen.findByRole("option", { name: /API 重试策略结论/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /端口是 48080/ })).toBeInTheDocument();
+    // v0.10.1 需求1 B3-1：摘要被截断时悬浮提示给完整摘要
+    expect(screen.getByRole("option", { name: /API 重试策略结论/ })).toHaveAttribute("title", "API 重试策略结论");
     expect(screen.getByTestId("pin-count")).toHaveTextContent("(2)");
     expect(screen.getByTestId("pin-budget")).toHaveTextContent("4000");
     expect(backend.lastCall("memory_pin_list")).toEqual({ sessionId: "s1" });

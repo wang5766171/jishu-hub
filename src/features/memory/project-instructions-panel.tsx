@@ -69,7 +69,7 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
 
   if (!agentId) {
     return (
-      <p className="rounded-md border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
+      <p className="rounded-lg border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
         {t("memory.projectInstructionsNoAgent")}
       </p>
     );
@@ -104,7 +104,7 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
       </div>
 
       {files && files.length === 0 ? (
-        <p className="rounded-md border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
+        <p className="rounded-lg border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
           {t("memory.projectInstructionsEmpty")}
         </p>
       ) : (

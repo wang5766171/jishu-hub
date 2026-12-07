@@ -151,6 +151,9 @@ describe("悬浮窗内容", () => {
     expect(screen.getByText("项目")).toBeInTheDocument();
     expect(screen.getByText("口令在配置中心")).toBeInTheDocument();
     expect(screen.getByText("不要把口令写进代码")).toBeInTheDocument();
+    // v0.10.1 需求1 B3-1：文件名、摘要、钉住内容都会截断，悬浮提示给完整的
+    expect(document.querySelector('[data-memory-head="用户画像.md"]')).toHaveAttribute("title", "用户画像.md\n关于用户画像.md的摘要");
+    expect(document.querySelector("[data-memory-pin='p1']")).toHaveAttribute("title", "口令在配置中心\n不要把口令写进代码");
 
     // 「进入记忆菜单」：请求落到当前项目、打开管理页的记忆页、收起面板。
     fireEvent.click(screen.getByRole("button", { name: "进入记忆菜单" }));

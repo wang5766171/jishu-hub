@@ -60,11 +60,11 @@ export function clearPinNotice(): void {
 }
 
 const KIND_CLASS: Record<PinNoticeKind, string> = {
-  pinned: "border-border bg-foreground text-background",
-  copied: "border-border bg-foreground text-background",
-  duplicate: "border-border bg-muted text-foreground",
-  empty: "border-border bg-muted text-foreground",
-  transient: "border-border bg-muted text-foreground",
+  pinned: "border-l2 bg-[image:var(--surface-panel)] text-foreground",
+  copied: "border-l2 bg-[image:var(--surface-panel)] text-foreground",
+  duplicate: "border-l2 bg-[image:var(--surface-panel)] text-foreground",
+  empty: "border-l2 bg-[image:var(--surface-panel)] text-foreground",
+  transient: "border-l2 bg-[image:var(--surface-panel)] text-foreground",
   failed: "border-destructive/40 bg-destructive/10 text-foreground",
 };
 
@@ -93,7 +93,7 @@ export function PinNoticeHost() {
       role="status"
       data-pin-notice={notice.kind}
       className={cn(
-        "fixed bottom-16 left-1/2 z-[95] -translate-x-1/2 animate-in fade-in-0 zoom-in-95 rounded-full border px-3 py-1.5 text-xs shadow-md",
+        "fixed bottom-16 left-1/2 z-[95] -translate-x-1/2 animate-in fade-in-0 zoom-in-95 rounded-full border px-3 py-1.5 text-xs shadow-prominent",
         KIND_CLASS[notice.kind],
       )}
     >

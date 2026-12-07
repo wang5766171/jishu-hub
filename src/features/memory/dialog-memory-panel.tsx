@@ -100,7 +100,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
           )}
         </div>
         {recent.writes.length > 0 && (
-          <p className="rounded-md bg-primary/10 px-2 py-1 text-2xs leading-relaxed text-foreground" data-memory-just-written-list>
+          <p className="rounded-md bg-fill px-2 py-1 text-2xs leading-relaxed text-foreground" data-memory-just-written-list>
             {writtenFiles.length > 0
               ? t("memory.dialogPanelJustWrittenList", { n: recent.writes.length, files: writtenFiles.join("、") })
               : t("memory.dialogPanelJustWrittenListNoName", { n: recent.writes.length })}
@@ -113,7 +113,13 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
         ) : (
           <ul className="flex flex-col gap-1">
             {heads.map((head) => (
-              <li key={`${head.scope}:${head.entry.file}`} className="rounded-md bg-muted/40 px-2 py-1.5" data-memory-head={head.entry.file}>
+              <li
+                key={`${head.scope}:${head.entry.file}`}
+                className="rounded-md bg-fill px-2 py-1.5"
+                data-memory-head={head.entry.file}
+                // 文件名和摘要都会截断：悬浮提示给完整的两行（v0.10.1 需求1 B3-1，截断处补全称）
+                title={`${head.entry.file}\n${head.entry.summary ?? ""}`}
+              >
                 <div className="flex items-center gap-1.5 text-xs">
                   <span className="shrink-0 text-2xs text-muted-foreground">
                     {head.scope === "project" ? t("memory.scopeProject") : t("memory.scopeGlobal")}
@@ -142,7 +148,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
             {t("memory.dialogPanelPins")}
             {pins ? <span className="text-2xs font-normal text-muted-foreground">{t("memory.dialogPanelPinCount", { count: items.length })}</span> : null}
           </span>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={requestPinnedPageOpen} data-memory-open-pinned>
+          <Button variant="ghost" size="sm" onClick={requestPinnedPageOpen} data-memory-open-pinned>
             <FolderOpen className="mr-1 h-3 w-3" aria-hidden />
             {t("memory.dialogPanelManagePins")}
           </Button>
@@ -156,7 +162,13 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
         ) : (
           <ul className="flex flex-col gap-1">
             {items.map((item) => (
-              <li key={item.id} className="rounded-md bg-muted/40 px-2 py-1.5" data-memory-pin={item.id}>
+              <li
+                key={item.id}
+                className="rounded-md bg-fill px-2 py-1.5"
+                data-memory-pin={item.id}
+                // 摘要截断、正文只露两行：悬浮提示给完整的（v0.10.1 需求1 B3-1，截断处补全称）
+                title={item.summary ? `${item.summary}\n${item.content}` : item.content}
+              >
                 <div className="flex items-center gap-1.5 text-xs">
                   <span className="min-w-0 flex-1 truncate font-medium">{item.summary || t("memory.dialogPanelNoSummary")}</span>
                   {recent.addedPinId === item.id && (

@@ -99,9 +99,9 @@ export function ImportPanel({ path, preview, onCancel, onApply, onDone }: Import
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-l2">
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-l2 bg-card">
         <table className="w-full text-xs">
-          <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+          <thead className="sticky top-0 bg-card text-left text-muted-foreground">
             <tr>
               <th className="px-3 py-2 font-medium">{t("memory.colScope")}</th>
               <th className="px-3 py-2 font-medium">{t("memory.colFile")}</th>

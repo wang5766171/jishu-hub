@@ -61,7 +61,7 @@ export function MemoryEvolvePage({ projects = null, projectMetas = null }: Memor
   return (
     <div className="flex h-full min-h-0 flex-col" data-memory-evolve-page>
       <div
-        className="mb-3 inline-flex w-fit rounded-md border border-border p-0.5"
+        className="mb-3 inline-flex w-fit rounded-lg border border-l2 bg-fill p-0.5"
         role="tablist"
         aria-label={t("memory.evolveTabs")}
         data-memory-evolve-tabs
@@ -74,7 +74,7 @@ export function MemoryEvolvePage({ projects = null, projectMetas = null }: Memor
             aria-selected={tab === candidate}
             onClick={() => setTab(candidate)}
             className={
-              "rounded px-3 py-1 text-xs transition-fast " +
+              "flex min-h-(--control-h-sm) items-center rounded-md px-3 text-xs transition-fast " +
               (tab === candidate ? "bg-active text-foreground" : "text-muted-foreground hover:text-foreground")
             }
           >

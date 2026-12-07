@@ -207,7 +207,7 @@ export function MemoryInstructionPage() {
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <div className="absolute right-0 top-full z-20 mt-1 w-80 rounded-md border border-border bg-card p-3 shadow-md" data-testid="memory-history-panel">
+                <div className="absolute right-0 top-full z-20 mt-1 w-80 rounded-lg border border-l2 bg-[image:var(--surface-panel)] p-3 shadow-prominent" data-testid="memory-history-panel">
                   {history.length === 0 ? (
                     <p className="text-xs text-muted-foreground">{t("memory.historyEmpty")}</p>
                   ) : (
@@ -283,7 +283,7 @@ export function MemoryInstructionPage() {
       {loading ? (
         <Skeleton className="min-h-[18rem] flex-1" />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-l2 bg-card">
           <textarea
             value={draft}
             onChange={(e) => edit(e.target.value)}
@@ -302,7 +302,7 @@ export function MemoryInstructionPage() {
                   key={example.labelKey}
                   type="button"
                   onClick={() => insertExample(t(example.textKey))}
-                  className="rounded-full border border-border px-2.5 py-1 text-xs text-foreground transition-fast hover:bg-hover"
+                  className="rounded-full border border-l2 px-2.5 py-1 text-xs text-foreground transition-fast hover:bg-hover"
                 >
                   {t(example.labelKey)}
                 </button>
