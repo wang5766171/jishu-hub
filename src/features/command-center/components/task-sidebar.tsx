@@ -28,8 +28,10 @@ import {
   SidebarEntryButton,
   SidebarHeaderBlock,
   SidebarIconButton,
+  SidebarListPanel,
   SidebarPrimaryAction,
   SidebarRailActionButton,
+  SidebarRailSearchButton,
   SidebarSearchBox,
   SidebarTitleRow,
   WorkspaceSidebarRoot,
@@ -58,7 +60,7 @@ export function CommandCenterSidebar({
   const iconAction = "h-3.5 w-3.5 shrink-0 text-[var(--icon-action)]";
   return (
     <WorkspaceSidebarRoot collapsed={collapsed} mode="tasks">
-      <SidebarHeaderBlock hidden={collapsed}>
+      <SidebarHeaderBlock>
         {/* 名称行：任务不属于任何空间——不写空间名，用徽标说明这份列表的范围。
             这里用短名（英文 Tasks）：名称行还要放徽标，全名在英文下放不下会被截断。 */}
         <SidebarTitleRow
@@ -111,22 +113,27 @@ export function CommandCenterSidebar({
         />
       </SidebarHeaderBlock>
 
+      {/* 收起态的图标栏：展开（任务指挥台图标）/ 新建任务 / 会话工作区 / 搜索 / 指挥台设置 */}
       <SidebarCollapsedRail
-        hidden={!collapsed}
         icon={<ClipboardList className="h-4 w-4 text-[var(--icon-action)]" />}
-        iconTitle={t("commandCenter.title")}
         onExpand={() => onCollapsedChange(false)}
-        action={
-          <SidebarRailActionButton dataAttr="new-task" title={t("commandCenter.newTask")} onClick={onNewTask}>
-            <Plus className="h-4 w-4 text-[var(--icon-action)]" />
-          </SidebarRailActionButton>
-        }
-      />
+      >
+        <SidebarRailActionButton dataAttr="new-task" title={t("commandCenter.newTask")} onClick={onNewTask}>
+          <Plus className="h-4 w-4 text-[var(--icon-action)]" />
+        </SidebarRailActionButton>
+        <SidebarRailActionButton title={t("commandCenter.sessionWorkspace")} onClick={onOpenSessions}>
+          <MessagesSquare className="h-4 w-4" />
+        </SidebarRailActionButton>
+        <SidebarRailSearchButton onExpand={() => onCollapsedChange(false)} />
+        <SidebarRailActionButton dataAttr="settings" title={t("commandCenter.settings.title")} onClick={openCommandCenterSettings}>
+          <Settings className="h-4 w-4" />
+        </SidebarRailActionButton>
+      </SidebarCollapsedRail>
 
       {/* 列表区：会话列表的位置，放任务列表。 */}
-      <div className={cn("flex-1 min-h-0 overflow-y-auto", collapsed && "hidden")} data-sidebar-list>
+      <SidebarListPanel>
         <TaskList query={query} />
-      </div>
+      </SidebarListPanel>
 
       {/* Collapsed: empty body */}
       <div className={cn("flex-1", !collapsed && "hidden")} />

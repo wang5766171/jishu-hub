@@ -8,19 +8,68 @@
  *
  * 只管外观与几何，不含业务状态。这里的类名原先写在 chat-sidebar.tsx 里，逐字搬过来。
  */
-import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, PanelLeftOpen, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 
-/** 标题栏式小图标钮（动作行、收起态的展开钮）。 */
+/**
+ * 标题栏式小图标钮（动作行、收起态的展开钮）：28px 正方（小一档控件的高度），圆角与行一致（HDS §3.4）。
+ */
 export const SIDEBAR_ICON_BUTTON_CLASS =
-  "shrink-0 h-7 w-7 flex items-center justify-center rounded-lg hover:bg-hover transition-fast text-muted-foreground hover:text-foreground";
+  "shrink-0 h-(--control-h-sm) w-(--control-h-sm) flex items-center justify-center rounded-md hover:bg-hover transition-fast text-muted-foreground hover:text-foreground";
+
+/** 收起态图标栏里的图标钮：32px 正方（与列表里的行同高），圆角与行一致。 */
+const SIDEBAR_RAIL_BUTTON_CLASS =
+  "h-(--control-h-md) w-(--control-h-md) flex items-center justify-center rounded-md transition-fast text-muted-foreground";
 
 const HEADER_BLOCK_STYLE: CSSProperties = { background: "var(--color-layer-1)" };
 
-/** 侧栏根：展开 240px、收起 56px；`chat-sidebar` 类带着底色、右边线与投影。 */
+/**
+ * 折叠动画走到哪一步（v0.10.1 需求1 B2-1，HDS §3.5 两阶段动效）：
+ * expanded / collapsed 是停稳的两个状态；collapsing / expanding 是过渡中的两个——
+ * 这两步里展开态的内容和图标栏都是透明的，只有宽度在第二阶段滑动。
+ */
+export type SidebarFoldStage = "expanded" | "collapsing" | "collapsed" | "expanding";
+
+interface SidebarFold {
+  stage: SidebarFoldStage;
+  /** 图标栏上的「搜索」用：记住「展开以后要让搜索框拿到焦点」。 */
+  wantSearchFocus: () => void;
+  takeSearchFocus: () => boolean;
+}
+
+const SidebarFoldContext = createContext<SidebarFold>({ stage: "expanded", wantSearchFocus: () => {}, takeSearchFocus: () => false });
+const useSidebarFold = () => useContext(SidebarFoldContext);
+
+/** 从样式表里读一个时长令牌（毫秒）；读不到（比如测试环境没加载样式）用兜底值，和过渡用同一份令牌。 */
+function motionMs(token: string, fallback: number): number {
+  if (typeof window === "undefined") return fallback;
+  const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
+  return Number.isFinite(ms) && ms > 0 ? ms : fallback;
+}
+
+/**
+ * 侧栏根：展开 225px、收起 56px（都随全局字号走）；`chat-sidebar` 类带着底色、右边线、投影和宽度的过渡。
+ *
+ * 折叠与展开分两步走，各部分什么时候显示由这里掌握、经上下文告诉头部块 / 列表 / 图标栏：
+ *   收起：内容淡出 → 宽度滑到图标栏的宽度 → 图标栏淡入；
+ *   展开：图标栏淡出 → 宽度滑回 → 内容淡入。
+ * 目标在过渡中途反过来，就从现在这一步接着走（宽度过渡自己会反向）。系统开着「减少动画」时不做过渡、直接到位。
+ */
 export function WorkspaceSidebarRoot({
   collapsed,
   mode,
@@ -31,23 +80,67 @@ export function WorkspaceSidebarRoot({
   mode: "sessions" | "tasks";
   children: ReactNode;
 }) {
+  const [stage, setStage] = useState<SidebarFoldStage>(collapsed ? "collapsed" : "expanded");
+  /** 宽度是不是图标栏的宽度：淡出结束才变，滑动结束才算到位。 */
+  const [slim, setSlim] = useState(collapsed);
+  const searchFocusWanted = useRef(false);
+
+  // 目标一变，从现在停的那一步出发进入过渡
+  useEffect(() => {
+    setStage((now) => {
+      if (now === (collapsed ? "collapsed" : "expanded")) return now;
+      return collapsed ? "collapsing" : "expanding";
+    });
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (stage !== "collapsing" && stage !== "expanding") return;
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const fade = reduced ? 0 : motionMs("--dur-fast", 100);
+    const slide = reduced ? 0 : motionMs("--dur-slow", 300);
+    let settle = 0;
+    const begin = window.setTimeout(() => {
+      setSlim(stage === "collapsing");
+      // 滑动结束后多等一帧再算到位，免得最后一下的下一次变化把这段的过渡打断
+      settle = window.setTimeout(() => setStage(stage === "collapsing" ? "collapsed" : "expanded"), slide + 40);
+    }, fade);
+    return () => {
+      window.clearTimeout(begin);
+      window.clearTimeout(settle);
+    };
+  }, [stage]);
+
+  const wantSearchFocus = useCallback(() => {
+    searchFocusWanted.current = true;
+  }, []);
+  const takeSearchFocus = useCallback(() => {
+    const wanted = searchFocusWanted.current;
+    searchFocusWanted.current = false;
+    return wanted;
+  }, []);
+  const fold = useMemo<SidebarFold>(() => ({ stage, wantSearchFocus, takeSearchFocus }), [stage, wantSearchFocus, takeSearchFocus]);
   return (
-    <div
-      data-sidebar-mode={mode}
-      className={cn("chat-sidebar flex flex-col shrink-0", collapsed ? "w-14" : "w-60")}
-    >
-      {children}
-    </div>
+    <SidebarFoldContext.Provider value={fold}>
+      <div
+        data-sidebar-mode={mode}
+        data-sidebar-stage={stage}
+        className={cn("chat-sidebar flex flex-col shrink-0", slim ? "w-(--sidebar-rail-width)" : "w-(--sidebar-width)")}
+      >
+        {children}
+      </div>
+    </SidebarFoldContext.Provider>
   );
 }
 
 /**
  * 展开态的头部块（名称行、动作行、入口、搜索都在里面，同一层底色）。
- * 收起时只是藏起来、不卸载——同时对辅助技术隐藏（样式生效前它也不该被读到）。
+ * 收起时只是藏起来、不卸载；过渡中与收起后对辅助技术隐藏、不可聚焦（停稳在展开态才活）。
  */
-export function SidebarHeaderBlock({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+export function SidebarHeaderBlock({ children }: { children: ReactNode }) {
+  const { stage } = useSidebarFold();
+  const live = stage === "expanded";
   return (
-    <div className={cn("flex flex-col", hidden && "hidden")} style={HEADER_BLOCK_STYLE} aria-hidden={hidden || undefined}>
+    <div data-sidebar-fold={stage} inert={!live} aria-hidden={!live || undefined} className="flex flex-col" style={HEADER_BLOCK_STYLE}>
       {children}
     </div>
   );
@@ -97,12 +190,19 @@ export function SidebarTitleRow({
   );
 }
 
-/** 动作行：一个撑满的主动作（新对话 / 新建任务）加几个小图标钮。 */
+/**
+ * 动作行：一个撑满的主动作（新对话 / 新建任务）加几个小图标钮；高度跟着主动作走。
+ * 左右留白和下面的入口行一样多 3px 缩进（样式在 index.css 的侧栏一节）——「新对话」和「任务指挥台」
+ * 两行的图标、文字左沿才对得齐（v0.10.0 用户实测反馈轮的裁决）。
+ */
 export function SidebarActionsRow({ children }: { children: ReactNode }) {
-  return <div className="flex items-center gap-1.5 px-3 h-11 pt-2 pb-1">{children}</div>;
+  return <div data-sidebar-actions="" className="flex items-center gap-1.5 py-1">{children}</div>;
 }
 
-/** 动作行的主动作：图标 14px + 14px 文字，与同栏的入口行同一套几何。 */
+/**
+ * 动作行的主动作：侧栏唯一的重按钮（HDS §3.4）——38px 高、12px 圆角、抬起的面上加一圈 hairline 描边；
+ * 图标 14px + 14px 文字加粗。
+ */
 export function SidebarPrimaryAction({
   icon,
   label,
@@ -124,8 +224,9 @@ export function SidebarPrimaryAction({
       onClick={disabled ? undefined : onClick}
       title={title}
       className={cn(
-        "flex-1 flex items-center gap-2.5 h-8 pl-2 pr-2 rounded-lg transition-fast text-sm text-foreground",
-        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-hover",
+        "flex-1 flex items-center gap-2.5 h-(--sidebar-primary-h) pl-2.5 pr-2 rounded-(--sidebar-primary-radius)",
+        "bg-layer-4 shadow-panel transition-fast text-sm font-medium text-foreground",
+        disabled ? "opacity-40 cursor-not-allowed" : "hover:shadow-prominent",
       )}
     >
       {icon}
@@ -153,14 +254,14 @@ export function SidebarIconButton({
   );
 }
 
-/** 入口块：紧挨动作行下方。 */
+/** 入口块：紧挨动作行下方。左右留白比别的行多 3px 缩进（样式在 index.css 的侧栏一节），和列表里的行左边对齐。 */
 export function SidebarEntriesBlock({ children }: { children: ReactNode }) {
-  return <div className="px-3">{children}</div>;
+  return <div data-sidebar-entries="">{children}</div>;
 }
 
 /**
  * 带字的入口行：去另一个工作区（会话模式的「任务指挥台」、任务模式的「会话工作区」）。
- * 字号 14px，与上方主动作一致。右侧可带一个数字角标。
+ * 和列表里的行同一个行系统（32px、圆角 10px）；字号 14px，与上方主动作一致。右侧可带一个数字角标。
  */
 export function SidebarEntryButton({
   entry,
@@ -187,7 +288,7 @@ export function SidebarEntryButton({
       data-command-center-entry={entry === "command-center" ? "sidebar" : undefined}
       onClick={onClick}
       title={title}
-      className="flex h-8 w-full items-center gap-2.5 rounded-lg pl-2 pr-2 text-sm transition-fast text-foreground/80 hover:bg-hover hover:text-foreground"
+      className="flex h-(--row-h) w-full items-center gap-2.5 rounded-md pl-2.5 pr-2 text-sm transition-fast text-foreground/80 hover:bg-hover hover:text-foreground"
     >
       {icon}
       <span className="min-w-0 flex-1 truncate text-left leading-none pt-[1px] pb-[2px]">{label}</span>
@@ -203,7 +304,10 @@ export function SidebarEntryButton({
   );
 }
 
-/** 搜索行：放大镜 + 输入框 + 右侧清除钮；`children` 是叠在输入框上的附加控件。 */
+/**
+ * 搜索行：放大镜 + 输入框 + 右侧清除钮；`children` 是叠在输入框上的附加控件。
+ * 图标栏上的「搜索」会把侧栏展开，展开停稳后输入框拿到焦点（见 SidebarRailSearchButton）。
+ */
 export function SidebarSearchBox({
   value,
   onChange,
@@ -216,15 +320,21 @@ export function SidebarSearchBox({
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const fold = useSidebarFold();
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (fold.stage === "expanded" && fold.takeSearchFocus()) inputRef.current?.focus();
+  }, [fold]);
   return (
-    <div className="px-3 h-10 pb-2">
-      <div className="relative h-8">
+    <div className="px-3 pt-0.5 pb-2">
+      <div className="relative h-(--row-h)">
         <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--icon-search)]" />
         <Input
+          ref={inputRef}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="h-full pl-8 pr-7 !text-sm !leading-none shadow-none rounded-lg border-l1 truncate"
+          className="h-full pl-8 pr-7 !text-sm !leading-none shadow-none rounded-lg border-l3 truncate"
         />
         {value && (
           <button
@@ -246,22 +356,20 @@ export function SidebarSearchBox({
 }
 
 /**
- * 列表的分组标题条（「常规会话 (3)」 / 「进行中 (2)」）：整宽、上下细线、11px。
- * 多个分组上下相邻时，中间那条线只留一条（`topLine` 为假 = 不画上边线）。
+ * 列表的分组标题（「常规会话 (3)」 / 「进行中 (2)」）：一行 11px 的说明字，不是色带、不带上下线
+ *（v0.10.1 需求1 B2-1：行与行之间不再画分隔线，靠色块缩进和留白分组）。左边和列表里的行对齐。
  */
 export function SidebarGroupHeader({
   label,
   count,
   open,
   onToggle,
-  topLine = true,
   dataAttr,
 }: {
   label: string;
   count: number;
   open: boolean;
   onToggle: () => void;
-  topLine?: boolean;
   dataAttr?: string;
 }) {
   return (
@@ -270,14 +378,11 @@ export function SidebarGroupHeader({
       data-sidebar-group={dataAttr}
       aria-expanded={open}
       onClick={onToggle}
-      className={cn(
-        "flex h-8 w-full items-center gap-2 bg-[var(--color-layer-1)] px-3 text-2xs font-medium text-muted-foreground",
-        topLine ? "border-y border-l1" : "border-b border-l1",
-      )}
+      className="flex w-full items-center gap-1.5 pl-3 pr-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground"
     >
-      <span className="pl-2">{label}</span>
+      <span>{label}</span>
       <span className="tabular-nums">({count})</span>
-      <span className="ml-2 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-hover hover:text-foreground">
+      <span className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-hover hover:text-foreground">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
       </span>
     </button>
@@ -309,8 +414,10 @@ export function SidebarRowLight({
 }
 
 /**
- * 列表行：第一行 = 行首灯槽 + 标题 + 右侧小字（时间 / 进度）；可选第二行小字
- * （搜索命中预览 / 任务的状态与涉及空间）。选中态与悬停态只在这里定。
+ * 列表行（HDS §3.4 的行系统）：第一行 = 行首灯槽 + 标题 + 右侧小字（时间 / 进度），整行 32px；
+ * 可选第二行小字（搜索命中预览 / 任务的状态与涉及空间），这时高度随内容走、下限 32px。
+ * 行不画分隔线；悬停与选中的色块圆角 10px，左右各缩进 3px（缩进在列表容器上，见 index.css 的侧栏一节）。
+ * 选中态与悬停态只在这里定。
  * `secondLineLines`：1 = 单行超出隐藏；2 = 最多两行（搜索命中预览）。
  * `secondLineTitle`：第二行被截断时的悬浮全文（任务行给；会话行的搜索预览不给）。
  * 其余属性（右键菜单触发器的、data-* 锚点、aria-*）原样落到按钮上。
@@ -342,9 +449,11 @@ export function SidebarListRow({
       {...rest}
       onClick={onClick}
       className={cn(
-        "flex flex-col w-full items-start pl-5 pr-2 py-2 text-xs transition-fast border-b border-l1",
+        // items-start 留着：界面自动化靠「flex-col items-start」这一组类名认会话行；竖直居中靠 justify-center
+        "flex flex-col w-full items-start justify-center pl-2.5 pr-1.5 rounded-md text-xs transition-fast",
+        secondLine != null ? "min-h-(--row-h) py-1.5" : "h-(--row-h)",
         selected
-          ? "bg-primary/10 text-foreground font-medium"
+          ? "bg-active text-foreground font-medium"
           : "text-muted-foreground hover:bg-hover hover:text-foreground",
       )}
     >
@@ -372,41 +481,96 @@ export function SidebarListRow({
   );
 }
 
-/** 收起态（56px 窄条）：图标行、展开钮、主动作的图标钮。与展开态的头部块互斥显示、都不卸载。 */
-export function SidebarCollapsedRail({
-  hidden,
-  icon,
-  iconTitle,
-  onExpand,
-  action,
-}: {
-  hidden: boolean;
-  icon: ReactNode;
-  iconTitle?: string;
-  onExpand: () => void;
-  action: ReactNode;
-}) {
-  const { t } = useTranslation();
+/**
+ * 列表区（v0.10.1 需求1 B2-1）：滚动的容器 + 底部渐隐。还能往下滚时，列表最下面 24px 渐隐到侧栏底色，
+ * 滚到底就收起。量的是三个滚动位置读数（scrollTop / clientHeight / scrollHeight），结果没变就不重画；
+ * 滚动事件本来就一帧最多一次，尺寸变化由 ResizeObserver 补一次，内容增减在每次重画后量。
+ * 安静滚动条与行色块的左右缩进在 index.css 的侧栏一节。
+ */
+export function SidebarListPanel({ children }: { children: ReactNode }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const { stage } = useSidebarFold();
+  const live = stage === "expanded";
+  const [fade, setFade] = useState(false);
+  /** 还能往下滚 1 像素以上才画渐隐（贴着底时没有被盖住的内容）；收起后不画。 */
+  const measure = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    setFade(live && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1);
+  }, [live]);
+  // 每次重画后量一遍：行数变了、分组收起了，滚动高度跟着变，滚动事件和尺寸监听都不会响
+  useLayoutEffect(measure);
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, [measure]);
   return (
-    <div
-      className={cn("flex flex-col", hidden && "hidden")}
-      style={HEADER_BLOCK_STYLE}
-      aria-hidden={hidden || undefined}
-    >
-      <div className="flex items-center justify-center h-10 border-b border-l1" title={iconTitle}>
-        {icon}
+    <div data-sidebar-fold={stage} inert={!live} aria-hidden={!live || undefined} className="relative flex-1 min-h-0">
+      <div ref={scrollerRef} data-sidebar-list="" className="h-full overflow-y-auto">
+        {children}
       </div>
-      <div className="flex items-center justify-center h-11 pt-2 pb-1">
-        <button type="button" title={t("nav.expandSidebar")} aria-label={t("nav.expandSidebar")} onClick={onExpand} className={SIDEBAR_ICON_BUTTON_CLASS}>
-          <PanelLeftOpen className="h-4 w-4" />
-        </button>
-      </div>
-      <div className="flex items-center justify-center h-10 pb-2">{action}</div>
+      {fade && (
+        <div
+          data-sidebar-list-fade=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-6"
+        />
+      )}
     </div>
   );
 }
 
-/** 收起态里主动作的图标钮（新对话 / 新建任务）。 */
+/**
+ * 收起态的图标栏（56px；v0.10.1 需求1 B2-1）：最上面是「展开侧栏」——用这一栏的身份图标（会话模式是空间、
+ * 任务模式是任务指挥台），下面一列是调用方给的图标钮（新对话 / 新建任务、去另一个工作区、搜索、设置）。
+ * 与展开态的头部块互斥显示、都不卸载；只在停稳在收起态时才对辅助技术可见、可点。
+ */
+export function SidebarCollapsedRail({
+  icon,
+  onExpand,
+  children,
+}: {
+  icon: ReactNode;
+  onExpand: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { stage } = useSidebarFold();
+  const fold = stage === "expanded" ? "hidden" : stage === "collapsed" ? "shown" : "faded";
+  const live = stage === "collapsed";
+  return (
+    <div
+      data-sidebar-rail=""
+      data-fold={fold}
+      inert={!live}
+      aria-hidden={!live || undefined}
+      className="flex flex-col"
+      style={HEADER_BLOCK_STYLE}
+    >
+      <div className="flex h-10 items-center justify-center border-b border-l1">
+        <button
+          type="button"
+          title={t("nav.expandSidebar")}
+          aria-label={t("nav.expandSidebar")}
+          onClick={onExpand}
+          className={cn(SIDEBAR_RAIL_BUTTON_CLASS, "hover:bg-hover hover:text-foreground")}
+        >
+          {icon}
+        </button>
+      </div>
+      <div className="flex flex-col items-center gap-1.5 py-2">{children}</div>
+    </div>
+  );
+}
+
+/** 图标栏里的一个图标钮：32px 正方；每个都必须带名字（title 兼作读屏名字）。 */
 export function SidebarRailActionButton({
   title,
   onClick,
@@ -426,11 +590,30 @@ export function SidebarRailActionButton({
       onClick={disabled ? undefined : onClick}
       title={title}
       className={cn(
-        "h-8 w-8 flex items-center justify-center rounded-lg transition-fast",
-        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-hover",
+        SIDEBAR_RAIL_BUTTON_CLASS,
+        disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-hover hover:text-foreground",
       )}
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * 图标栏上的「搜索」：点了把侧栏展开，展开停稳后搜索框拿到焦点（由 SidebarSearchBox 落实）。
+ */
+export function SidebarRailSearchButton({ onExpand }: { onExpand: () => void }) {
+  const { t } = useTranslation();
+  const { wantSearchFocus } = useSidebarFold();
+  return (
+    <SidebarRailActionButton
+      title={t("nav.railSearch")}
+      onClick={() => {
+        wantSearchFocus();
+        onExpand();
+      }}
+    >
+      <Search className="h-4 w-4" />
+    </SidebarRailActionButton>
   );
 }

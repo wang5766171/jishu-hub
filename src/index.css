@@ -242,6 +242,12 @@ select option {
   --control-h-lg: 36px;
   --row-h: 32px;
   --sidebar-paint-inset: 3px;
+  /* 侧栏的两套宽度：展开 / 折叠成 56px 图标栏（随全局字号走，所以用 rem） */
+  --sidebar-width: 15rem;
+  --sidebar-rail-width: 3.75rem;
+  /* 侧栏的主按钮：「新对话 / 新建任务」是侧栏唯一的重按钮，比常规控件高一档、圆角在 md 与 lg 之间 */
+  --sidebar-primary-h: 38px;
+  --sidebar-primary-radius: 12px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -948,6 +954,63 @@ select option {
   box-shadow: 1px 0 0 0 var(--color-border), 4px 0 8px -2px rgba(0, 0, 0, 0.06);
   position: relative;
   z-index: 11;
+  /* 折叠 / 展开时宽度滑动（两阶段动画的第二阶段；什么时候改宽度由骨架掌握） */
+  transition: width var(--dur-slow) var(--ease);
+}
+
+/* 折叠的两阶段动画（v0.10.1 需求1 B2-1，HDS §3.5）：先内容淡出 → 宽度滑动 → 图标栏淡入；展开反过来。
+   展开态的内容（头部块、列表）和收起态的图标栏各处在哪个阶段，由骨架写成 data 属性，这里只认属性。 */
+.chat-sidebar [data-sidebar-fold],
+.chat-sidebar [data-sidebar-rail] {
+  transition: opacity var(--dur-fast) linear;
+}
+.chat-sidebar [data-sidebar-fold="collapsing"],
+.chat-sidebar [data-sidebar-fold="expanding"],
+.chat-sidebar [data-sidebar-rail][data-fold="faded"] {
+  opacity: 0;
+}
+.chat-sidebar [data-sidebar-fold="collapsed"],
+.chat-sidebar [data-sidebar-rail][data-fold="hidden"] {
+  display: none;
+}
+
+/* 侧栏行系统（v0.10.1 需求1 B2-1，HDS §3.4）：行的色块左右各缩进 3px，悬停色块不顶满边缘；
+   入口行与列表的左边对齐（12px 让位 + 3px 缩进） */
+.chat-sidebar [data-sidebar-list] {
+  padding-inline: var(--sidebar-paint-inset);
+}
+/* 动作行与入口行：12px 让位 + 3px 缩进，两行的图标与文字左沿对齐 */
+.chat-sidebar [data-sidebar-actions],
+.chat-sidebar [data-sidebar-entries] {
+  padding-inline: calc(0.75rem + var(--sidebar-paint-inset));
+}
+/* 列表底部的渐隐：还能往下滚时盖在最后 24px 上，渐到侧栏底色 */
+.chat-sidebar [data-sidebar-list-fade] {
+  background: linear-gradient(to bottom, transparent, var(--color-layer-2));
+}
+
+/* 侧栏的安静滚动条：平时透明，指针进了列表才浮出来，离开半秒后淡走（HDS §1.8）。
+   颜色记在一个注册过的自定义属性上，改它才能过渡——直接改 ::-webkit-scrollbar-thumb 的底色是瞬变的 */
+@property --sidebar-scrollbar {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+.chat-sidebar [data-sidebar-list] {
+  --sidebar-scrollbar: transparent;
+  transition: --sidebar-scrollbar var(--dur) linear 500ms;
+}
+@media (hover: hover) {
+  .chat-sidebar [data-sidebar-list]:hover {
+    --sidebar-scrollbar: var(--border-l3);
+    transition-delay: 0ms;
+  }
+  .chat-sidebar [data-sidebar-list]:hover::-webkit-scrollbar-thumb:hover {
+    background: var(--border-l4);
+  }
+}
+.chat-sidebar [data-sidebar-list]::-webkit-scrollbar-thumb {
+  background: var(--sidebar-scrollbar);
 }
 .transition-fast {
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);

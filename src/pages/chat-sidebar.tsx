@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   FolderOpen,
   GitBranch,
   LogIn,
@@ -17,6 +18,7 @@ import {
   Pencil,
   PictureInPicture2,
   RotateCw,
+  Settings,
   SquarePen,
   Trash2,
 } from "lucide-react";
@@ -39,14 +41,17 @@ import {
   SidebarGroupHeader,
   SidebarHeaderBlock,
   SidebarIconButton,
+  SidebarListPanel,
   SidebarListRow,
   SidebarPrimaryAction,
   SidebarRailActionButton,
+  SidebarRailSearchButton,
   SidebarRowLight,
   SidebarSearchBox,
   SidebarTitleRow,
   WorkspaceSidebarRoot,
 } from "@/components/sidebar/workspace-sidebar";
+import { openManagePage } from "@/lib/app-nav";
 import { useSessionUnread } from "@/features/session-kernel/session-unread";
 import { useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { requestMenuPage } from "@/features/session-kernel/shell/menu-page";
@@ -170,7 +175,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
   }, [projectPathForBadge]);
   return (
     <WorkspaceSidebarRoot collapsed={sidebarCollapsed} mode="sessions">
-      <SidebarHeaderBlock hidden={sidebarCollapsed}>
+      <SidebarHeaderBlock>
         {/* Project card */}
         {/* v0.7.3 需求2：项目切换移至输入区 footer（目录旁左右箭头），左上角仅展示项目名 */}
         <SidebarTitleRow
@@ -244,29 +249,35 @@ export function ChatSidebar(props: ChatSidebarProps) {
         </SidebarSearchBox>
       </SidebarHeaderBlock>
 
-      {/* Collapsed sidebar header */}
+      {/* 收起态的图标栏：展开（空间图标）/ 新对话 / 任务指挥台 / 搜索 / 管理 */}
       <SidebarCollapsedRail
-        hidden={!sidebarCollapsed}
         icon={
           <FolderOpen
             className={cn("h-4 w-4", currentProject ? "text-[var(--icon-folder)]" : "text-muted-foreground/40")}
           />
         }
-        iconTitle={currentProject?.name ?? t("sessions.noProject")}
         onExpand={() => setSidebarCollapsed(false)}
-        action={
-          <SidebarRailActionButton
-            onClick={handleNewSession}
-            disabled={!projectId}
-            title={projectId ? t("sessions.newSession") : t("sessions.selectProject")}
-          >
-            <SquarePen className="h-4 w-4 text-[var(--icon-action)]" />
+      >
+        <SidebarRailActionButton
+          onClick={handleNewSession}
+          disabled={!projectId}
+          title={projectId ? t("sessions.newSession") : t("sessions.selectProject")}
+        >
+          <SquarePen className="h-4 w-4 text-[var(--icon-action)]" />
+        </SidebarRailActionButton>
+        {onOpenCommandCenter && (
+          <SidebarRailActionButton title={t("commandCenter.title")} onClick={onOpenCommandCenter}>
+            <ClipboardList className="h-4 w-4" />
           </SidebarRailActionButton>
-        }
-      />
+        )}
+        <SidebarRailSearchButton onExpand={() => setSidebarCollapsed(false)} />
+        <SidebarRailActionButton title={t("nav.config")} onClick={() => openManagePage()}>
+          <Settings className="h-4 w-4" />
+        </SidebarRailActionButton>
+      </SidebarCollapsedRail>
 
       {/* Session list: expanded */}
-      <div className={cn("flex-1 overflow-y-auto", sidebarCollapsed && "hidden")} data-sidebar-list>
+      <SidebarListPanel>
         <SidebarGroupHeader
           dataAttr="sessions"
           label={t("sessions.regularConversations")}
@@ -382,7 +393,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
             </ContextMenu>
           );
         })}
-      </div>
+      </SidebarListPanel>
 
       {/* Collapsed: empty body */}
       <div className={cn("flex-1", !sidebarCollapsed && "hidden")} />
@@ -439,9 +450,8 @@ function MenuPluginEntries({
             onLaunch(e.prompt);
           }}
           className={cn(
-            // 二十一轮补修：图标与上方「新对话」按钮对齐（pl-2/gap-2.5/h-8/图标 3.5
-            // 同款几何——修前 pl-4+h-7+图标 3，图标起点缩进一截不齐）。
-            "flex h-8 w-full items-center gap-2.5 rounded-lg pl-2 pr-2 text-xs transition-fast",
+            // 与上方「新对话」按钮、列表里的行同一套几何（32px 行、圆角 10px、图标 3.5）。
+            "flex h-(--row-h) w-full items-center gap-2.5 rounded-md pl-2.5 pr-2 text-xs transition-fast",
             enabled
               ? "text-foreground/80 hover:bg-hover"
               : "opacity-40 cursor-not-allowed"

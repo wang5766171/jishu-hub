@@ -117,17 +117,18 @@ export function TaskList({ query = "" }: { query?: string }) {
   const groups = groupTasks(visible);
 
   return (
-    <nav aria-label={t("commandCenter.list.title")} className="border-t border-l1" data-task-list>
+    <nav aria-label={t("commandCenter.list.title")} data-task-list>
       {listError !== null && (
         <InlineNotice tone="error" className="mx-3 my-2">
           {t("commandCenter.list.loadFailed")}：{listError}
         </InlineNotice>
       )}
       {listLoading && tasks.length === 0 ? (
-        // 占位画成任务行的样子（标题条 + 下面一行短条），不画成几块黑疙瘩。
-        <div className="px-5 py-2" aria-label={t("commandCenter.loading")} aria-busy="true" data-task-list-loading>
+        // 占位画成任务行的样子（标题条 + 下面一行短条），不画成几块黑疙瘩；
+        // 左边和任务行的标题对齐，行与行之间靠留白分开。
+        <div className="px-2.5 py-2" aria-label={t("commandCenter.loading")} aria-busy="true" data-task-list-loading>
           {[0, 1, 2].map((index) => (
-            <div key={index} className="flex flex-col gap-2 border-b border-l1 py-3 pl-6">
+            <div key={index} className="flex flex-col gap-2 py-1.5 pl-6">
               <Skeleton className="h-3 w-2/3" />
               <Skeleton className="h-2 w-2/5" />
             </div>
@@ -142,10 +143,8 @@ export function TaskList({ query = "" }: { query?: string }) {
           const open = !closedGroups.has(group);
           return (
             <section key={group} aria-label={t(TASK_GROUP_LABEL_KEY[group])} data-task-group={group}>
-              {/* 顶线由列表容器画；上一组最后一行（或上一条标题）自带底线——相邻处不留双线。 */}
               <SidebarGroupHeader
                 dataAttr={group}
-                topLine={false}
                 label={t(TASK_GROUP_LABEL_KEY[group])}
                 count={groupTasksInGroup.length}
                 open={open}

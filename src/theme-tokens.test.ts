@@ -89,6 +89,12 @@ const NEW_TOKENS = [
   "--dur",
   "--dur-slow",
   "--dur-ambient",
+  /* 侧栏（v0.10.1 需求1 B2-1，消费方在 components/sidebar）：展开与图标栏两套宽度（随全局字号走，所以是 rem）、
+     侧栏唯一那个重按钮的高与圆角；值是长度 */
+  "--sidebar-width",
+  "--sidebar-rail-width",
+  "--sidebar-primary-h",
+  "--sidebar-primary-radius",
 ];
 
 const COLOR_LITERAL = /(^|[\s,(])(hsla?|hwb|lab|lch|oklab|oklch|rgba?|color|color-mix)\(|#[0-9a-f]{3,8}\b/i;
