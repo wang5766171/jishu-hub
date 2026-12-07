@@ -2004,9 +2004,11 @@ export function ChatPage({
                 {/* v0.9.8 需求15-F3：dock 面板避让——面板层（SessionPanelLayer）
                     把左/右缘停靠占用宽度写在父容器 CSS 变量上，消息列据此收缩，
                     长消息不再钻到面板底下；无 dock 面板时变量为 0 零影响。 */}
+                {/* v0.10.1 需求1 B2-3 补：滚动条的位置常留着（scrollbar-gutter: stable）——消息列按 70% 算最大宽度，
+                    底数要扣掉滚动条；输入区在外面，右边让出同样的宽度（见下面输入区外壳），两边才同宽。 */}
                 <div
                   ref={messageAreaRef}
-                  className="h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)] pr-[var(--jishu-panel-dock-right,0px)]"
+                  className="h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)] pr-[var(--jishu-panel-dock-right,0px)] [scrollbar-gutter:stable]"
                 >
                 {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
                   // v0.9.1 需求5：data-turn-scope="main" 圈定主会话列表——横杠
@@ -2132,9 +2134,11 @@ export function ChatPage({
             Layout adapts via conditional
             sibling elements + className — ChatInput itself never moves. */}
         {projectId && (
-          <div className={showStartComposer
+          <div
+            className={showStartComposer
             ? "flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
-            : "relative shrink-0"
+            : // B2-3 补：右边让出消息区滚动条占的那一条（--classic-scrollbar-w，悬浮滚动条的机器上是 0），输入区和消息列同宽
+              "relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"
           }>
             {showStartComposer ? (
               <h1

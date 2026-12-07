@@ -121,6 +121,7 @@ const RUNTIME_CSS_VARS: Record<string, string> = {
   "--radix-popover-trigger-width": "Radix 浮层组件在运行时写到触发器上",
   "--jishu-panel-dock-left": "会话面板停靠时由脚本写入（session-panel-layer.tsx）",
   "--jishu-panel-dock-right": "会话面板停靠时由脚本写入（session-panel-layer.tsx）",
+  "--classic-scrollbar-w": "启动时量出来写在根元素上（经典滚动条占多宽，lib/scroll-metrics.ts）",
 };
 
 /** 还允许直接写 bg-accent 的地方——都是中性填充，不是「选中」：

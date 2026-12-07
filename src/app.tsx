@@ -3,6 +3,7 @@ import "@/i18n";
 import { attachRuntimeLogBridge, devLog, hydrateDevLogForced } from "@/lib/dev-log";
 import { startMarketUpdateSignal } from "@/lib/market-update-signal";
 import { installHairline } from "@/lib/hairline";
+import { installScrollMetrics } from "@/lib/scroll-metrics";
 import { attachWindowActivityTracking } from "@/features/session-kernel/window-activity";
 import { lazy, Suspense } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
@@ -138,6 +139,8 @@ function AppContent() {
     const detachActivity = attachWindowActivityTracking();
     // v0.10.1 需求1 A1-2：hairline 描边宽度按屏幕缩放取整（写 --hairline-width）。
     const detachHairline = installHairline();
+    // v0.10.1 需求1 B2-3 补：经典滚动条在这个环境里占多宽（写 --classic-scrollbar-w，消息区和输入区靠它同宽）。
+    installScrollMetrics();
     let unlistenRuntime: (() => void) | null = null;
     void attachRuntimeLogBridge().then((fn) => {
       unlistenRuntime = fn;
