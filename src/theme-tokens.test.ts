@@ -98,6 +98,8 @@ const NEW_TOKENS = [
   "--sidebar-rail-width",
   "--sidebar-primary-h",
   "--sidebar-primary-radius",
+  /* 标题栏一排的高（v0.10.1 需求1 B2-2 窗框融合，消费方在 components/titlebar）：经 h-(--titlebar-h) 使用；值是长度 */
+  "--titlebar-h",
 ];
 
 const COLOR_LITERAL = /(^|[\s,(])(hsla?|hwb|lab|lch|oklab|oklch|rgba?|color|color-mix)\(|#[0-9a-f]{3,8}\b/i;

@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
+import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
 
 /**
  * 标题栏式小图标钮（动作行、收起态的展开钮）：28px 正方（小一档控件的高度），圆角与行一致（HDS §3.4）。
@@ -119,6 +120,8 @@ export function WorkspaceSidebarRoot({
     return wanted;
   }, []);
   const fold = useMemo<SidebarFold>(() => ({ stage, wantSearchFocus, takeSearchFocus }), [stage, wantSearchFocus, takeSearchFocus]);
+  // 窗框融合（v0.10.1 需求1 B2-2）：告诉标题栏「我多宽、折叠到哪一步」，它的左区跟着同宽、同一步调
+  useTitlebarLeftColumn({ width: slim ? "var(--sidebar-rail-width)" : "var(--sidebar-width)", surface: "sidebar", stage });
   return (
     <SidebarFoldContext.Provider value={fold}>
       <div

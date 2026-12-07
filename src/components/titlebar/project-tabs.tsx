@@ -244,7 +244,8 @@ export function ProjectTabs({
                 inactive
                   ? // 需求15-F4：管理页占用时去白底（高亮≠正在查看）
                     "border-transparent text-muted-foreground"
-                  : "bg-[var(--color-layer-1)] text-foreground",
+                  : // v0.10.1 需求1 B2-2（窗框融合）：标签条落在和内容同一个底色的那一排上，当前标签是抬起的卡
+                    "bg-card text-foreground",
               )}
               title={`${displayName(project)}\n${project!.path}`}
             >

@@ -30,6 +30,7 @@ import {
   ScrollText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
 // 批次5（v0.9.5 需求1 GUI 改造）：会话区 → 管理页导航事件。
 import type { AgentConfigSection, ManageTab, Project, ProjectMeta } from "@/types";
 import { consumePendingManageNav, onManageNav } from "@/lib/app-nav";
@@ -127,6 +128,8 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
   const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState<ManageTab>("projects");
   const prevNavRef = useRef(0);
+  // 窗框融合（v0.10.1 需求1 B2-2）：左边那一栏多宽，标题栏的左区就多宽、同底——和下面那个 w-52 是同一个宽度
+  useTitlebarLeftColumn({ width: "13rem", surface: "panel", stage: "expanded" });
 
   // 批次5（v0.9.5 需求1 GUI 改造）：会话区入口导航事件（能力中心「管理
   // 插件…」/挂件右键「在插件中心设置」）→ 切到目标 tab。
@@ -183,7 +186,7 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
 
   return (
     <div className="flex h-full">
-      {/* Left: grouped menu sidebar（v0.7.4 R4：加宽分组菜单） */}
+      {/* Left: grouped menu sidebar（v0.7.4 R4：加宽分组菜单）。宽度 w-52 = 13rem，和上面报给标题栏的是同一个数 */}
       <div
         className="flex w-52 shrink-0 flex-col border-r border-l1 py-4"
         style={{ background: "var(--color-layer-1)" }}

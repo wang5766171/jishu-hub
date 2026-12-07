@@ -168,11 +168,13 @@ export function TitleBar({
       : { icon: Palette, labelKey: "theme.pluginTheme", fallback: "主题插件" };
   void themeMeta; // 保留类型引用供未来恢复显示
 
+  // v0.10.1 需求1 B2-2（窗框融合，HDS §3.4）：不再是独立的一条深色横条——一排 40px、没有底线、底色是内容的底；
+  // 左边那一块跟着页面左栏同宽同底（宽度是左栏报上来的，见 left-column.ts），标签条落在内容的底色上。
   return (
     <div
       data-titlebar=""
-      className="flex h-11 items-center border-b border-l1 select-none"
-      style={{ background: "var(--color-layer-0)", WebkitAppRegion: "drag" } as React.CSSProperties}
+      className="flex h-(--titlebar-h) items-center bg-background select-none"
+      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
       {updateReady && (
         <div
@@ -199,17 +201,21 @@ export function TitleBar({
           </div>
         </div>
       )}
-      {/* v0.9.6 需求4 补充①：左区 240px 内含 pl-3（根去 pl）——tab 区精确始于侧栏线 240px——首个
-          项目标签与侧栏分界线对齐；按钮精简为 管理/外观（字体并入外观页——
-          v0.9.5 主题自定义器已含字号滑杆）。 */}
+      {/* v0.9.6 需求4 补充①：按钮精简为 管理/外观（字体并入外观页——v0.9.5 主题自定义器已含字号滑杆）；
+          首个项目标签要与侧栏分界线对齐——标签区紧跟左区，左区多宽标签区就从哪开始。 */}
       {/* v0.10.0 用户实测反馈轮：这里不设任务指挥台的入口——任务入口只在左栏（带字、带角标）。 */}
       {/* 补充⑧修复：左区容器回归 drag（logo 与按钮后空白可拖动窗口），按钮
           由内层 no-drag 包裹（drag 区上的点击元素必须显式 no-drag）。 */}
+      {/* v0.10.1 需求1 B2-2（窗框融合）：左区和页面左栏是同一块面板——宽度读左栏报上来的值
+          （--titlebar-left-w，见 left-column.ts；没有左栏的页面按内容宽），底色、右缘线和折叠的步调在样式表里
+          （认根元素上的 data-left-col-*）。收起后这里只剩「外观」一枚小钮：管理在图标栏里，外观原来只有这一个入口。 */}
       <div
         data-titlebar-left=""
-        className="flex h-full w-[240px] shrink-0 items-center gap-1 pl-3"
+        className="relative flex h-full shrink-0 items-center overflow-hidden border-r border-l1"
+        style={{ width: "var(--titlebar-left-w, max-content)", WebkitAppRegion: "drag" } as React.CSSProperties}
         onDoubleClick={toggleMaximizeWindow}
       >
+        <div data-titlebar-left-full="" className="flex min-w-0 items-center gap-1 pl-3">
         <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-6 w-6 shrink-0 rounded-md shadow-sm" />
         <div className="flex items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
         <button
@@ -236,6 +242,21 @@ export function TitleBar({
           {/* 评审 P1-11 修复：直出中文改 t()（英文界面曾仍显中文）。 */}
           <span>{t("nav.appearance", "外观")}</span>
         </button>
+        </div>
+        </div>
+        {/* 收起态的内容：样式表只在停稳的收起态显示它（过渡中和展开态都不显示）。
+            只有按钮自己不让拖——这一层铺满左区，它要是声明了不让拖，小钮两边各十几像素的空白就拖不动窗口了 */}
+        <div data-titlebar-left-compact="" className="absolute inset-0 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={cycleTheme}
+            className="flex h-(--control-h-sm) w-(--control-h-sm) items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+            title={t("nav.appearanceSettings", "外观设置")}
+            aria-label={t("nav.appearanceSettings", "外观设置")}
+          >
+            <Palette className="h-3.5 w-3.5 text-[var(--icon-theme)]" />
+          </button>
         </div>
       </div>
       {/* 补充⑧修复：中间容器显式 drag——tab 区（no-drag）按内容收缩后，

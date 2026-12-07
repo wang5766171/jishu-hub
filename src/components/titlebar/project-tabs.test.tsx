@@ -70,7 +70,8 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
       <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A]} tabs={makeTabs()} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} inactive />,
     );
     const tabInactive = screen.getByText("jishu-hub").closest("div");
-    expect(tabInactive?.className).not.toContain("bg-[var(--color-layer-1)]");
+    // v0.10.1 需求1 B2-2（窗框融合）：当前标签是抬起的卡（卡片的底），不再用层级面 layer-1
+    expect(tabInactive?.className).not.toContain("bg-card");
     expect(tabInactive?.className).toContain("text-muted-foreground");
     unmount();
 
@@ -78,7 +79,7 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
       <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A]} tabs={makeTabs()} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
     );
     const tabActive = screen.getByText("jishu-hub").closest("div");
-    expect(tabActive?.className).toContain("bg-[var(--color-layer-1)]");
+    expect(tabActive?.className).toContain("bg-card");
   });
 
   it("固定标签：渲染项目名；点击带最近会话+agentId 回调并清灯", () => {
@@ -329,10 +330,12 @@ describe("v0.10.1 需求1 B2-5：标签栏最小可读宽度与横向滚动", ()
     expect(strip().getAttribute("data-tab-overflow")).toBeNull();
     // 样式表里三种取值各有自己的遮罩（jsdom 量不出渐隐，这里只认规则在）
     const css = fs.readFileSync(path.resolve(__dirname, "../../index.css"), "utf8");
+    // 工作区的行尾 LF / CRLF 都有（autocrlf），按行切时两种都认
+    const cssLines = css.split(/\r?\n/);
     for (const kind of ["left", "right", "both"]) {
-      const rule = css.split("\n").findIndex((line) => line === `[data-tab-overflow="${kind}"] {`);
+      const rule = cssLines.findIndex((line) => line === `[data-tab-overflow="${kind}"] {`);
       expect(rule, kind).toBeGreaterThan(-1);
-      expect(css.split("\n").slice(rule, rule + 4).join("\n")).toMatch(/mask-image: linear-gradient\(/);
+      expect(cssLines.slice(rule, rule + 4).join("\n")).toMatch(/mask-image: linear-gradient\(/);
     }
   });
 

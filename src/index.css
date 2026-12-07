@@ -252,6 +252,8 @@ select option {
   /* 侧栏的主按钮：「新对话 / 新建任务」是侧栏唯一的重按钮，比常规控件高一档、圆角在 md 与 lg 之间 */
   --sidebar-primary-h: 38px;
   --sidebar-primary-radius: 12px;
+  /* 标题栏一排的高（v0.10.1 需求1 B2-2 窗框融合）：设计定 40px——是左栏顶上那一行，不是独立的横条 */
+  --titlebar-h: 40px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -962,6 +964,44 @@ select option {
   z-index: 11;
   /* 折叠 / 展开时宽度滑动（两阶段动画的第二阶段；什么时候改宽度由骨架掌握） */
   transition: width var(--dur-slow) var(--ease);
+}
+
+/* 窗框融合（v0.10.1 需求1 B2-2，HDS §3.4）：标题栏左边那一块和页面左栏是同一块面板——同宽、同底、
+   同一条右缘线，折叠时和侧栏同一步调。左栏把「多宽 / 哪一块面 / 折叠到哪一步」写在根元素上
+   （components/titlebar/left-column.ts），这里只认根元素上的属性；标题栏左区自己带 data-titlebar-left。 */
+[data-titlebar-left] {
+  /* 宽度和侧栏一起滑（什么时候改宽度由侧栏骨架掌握，和它同一个时刻） */
+  transition: width var(--dur-slow) var(--ease);
+}
+:root[data-left-col-surface="sidebar"] [data-titlebar-left] {
+  /* 和上面 .chat-sidebar 同底、同一条右缘线和柔光——改那边时这里一起改 */
+  background: var(--color-layer-2);
+  border-right-color: var(--color-border);
+  box-shadow: 1px 0 0 0 var(--color-border), 4px 0 8px -2px rgba(0, 0, 0, 0.06);
+  /* 底色跟着下面的那一块换：展开着时紧挨着的是侧栏头部块（淡入淡出用的是这一档时长） */
+  transition: width var(--dur-slow) var(--ease), background-color var(--dur-fast) linear;
+}
+/* 展开着的时候紧挨着左区的是侧栏的头部块（面板面）；收起后、过渡中是图标栏那一块（侧栏的底） */
+:root[data-left-col-surface="sidebar"][data-left-col-stage="expanded"] [data-titlebar-left] {
+  background: var(--color-layer-1);
+}
+:root[data-left-col-surface="panel"] [data-titlebar-left] {
+  /* 管理页的左栏是面板面 */
+  background: var(--color-layer-1);
+}
+[data-titlebar-left-full] {
+  transition: opacity var(--dur-fast) linear;
+}
+/* 展开态的内容（标志 + 管理 / 外观）只在停稳的展开态显示；过渡中和收起后藏起来，和侧栏内容同一步调 */
+:root[data-left-col-stage="collapsing"] [data-titlebar-left-full],
+:root[data-left-col-stage="collapsed"] [data-titlebar-left-full],
+:root[data-left-col-stage="expanding"] [data-titlebar-left-full] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* 收起态只剩一枚「外观」小钮（管理在图标栏里），停稳在收起态才出现 */
+:root:not([data-left-col-stage="collapsed"]) [data-titlebar-left-compact] {
+  display: none;
 }
 
 /* 折叠的两阶段动画（v0.10.1 需求1 B2-1，HDS §3.5）：先内容淡出 → 宽度滑动 → 图标栏淡入；展开反过来。
