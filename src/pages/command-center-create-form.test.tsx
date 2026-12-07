@@ -734,3 +734,65 @@ describe("新建任务表单", () => {
     }
   });
 });
+
+// v0.10.1 需求1：每个面都要过「加载中」镜头。这张表单刚打开的那几秒里项目、智能体、模型候选还在读——
+// 读到之前不能把「还没读到」画成结果（真机上量过：开发实例上表单出来后 2～8 秒「开始任务」才可点）。
+describe("新建任务表单：候选还在读的时候", () => {
+  beforeEach(() => {
+    agentState.chatAgentId = "jishu-self";
+    window.localStorage.clear();
+    backend();
+  });
+
+  /** 让「项目清单」「智能体清单」两条命令先不回，调返回的 release() 才回——模拟刚打开应用、清单还在读。 */
+  function holdCandidates(): () => void {
+    const inner = invokeMock.getMockImplementation() as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "command_center_projects" || cmd === "command_center_agents" ? gate.then(() => inner(cmd, args)) : inner(cmd, args),
+    );
+    return release;
+  }
+
+  const scopeField = () => document.querySelector("[data-create-scope]")?.closest("fieldset") as HTMLElement;
+
+  it("项目范围和两组选择器写「读取中…」，不把「还没读到」画成「没有可选的项目」「智能体默认模型」；读到之后才按真实情况显示", async () => {
+    const release = holdCandidates();
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    await openCreateFormUi();
+    // 应当红在哪（改动之前）：项目范围下面写的是「没有可选的项目，将按不限项目创建」；智能体选择器是「智能体智能体」、模型选择器是「模型智能体默认模型」。
+    expect(within(scopeField()).getByText("读取中…")).toBeInTheDocument();
+    expect(scopeField()).not.toHaveTextContent("没有可选的项目");
+    for (const role of ["dispatcher", "executor"] as const) {
+      expect(pickerTrigger(role, "agent")).toHaveTextContent(/^智能体读取中…$/);
+      expect(pickerTrigger(role, "model")).toHaveTextContent(/^模型读取中…$/);
+      expect(pickerTrigger(role, "agent")).toBeDisabled();
+      expect(pickerTrigger(role, "model")).toBeDisabled();
+    }
+    expect(screen.getByRole("button", { name: "开始任务" })).toBeDisabled();
+
+    // 清单到了：按真实情况显示，占位话一个不剩。
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "开始任务" })).not.toBeDisabled());
+    expect(scopeField().querySelectorAll('[role="group"] button').length).toBeGreaterThan(0);
+    expect(scopeField()).toHaveTextContent("不选 = 不限项目");
+    expect(scopeField()).not.toHaveTextContent("读取中…");
+    expect(pickerValue("dispatcher", "agent")).toBe("jishu-self");
+    expect(pickerValue("dispatcher", "model")).toBe("zhipu/glm-5.3");
+    expect(pickerValue("executor", "model")).toBe("zhipu/glm-5.3");
+  });
+
+  it("清单读到了、确实一个项目都没有：才写「没有可选的项目」", async () => {
+    backend({ projects: [] });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+    await openCreateFormUi();
+    await waitFor(() => expect(screen.getByRole("button", { name: "开始任务" })).not.toBeDisabled());
+    expect(scopeField()).toHaveTextContent("没有可选的项目，将按不限项目创建");
+    expect(scopeField()).not.toHaveTextContent("读取中…");
+  });
+});

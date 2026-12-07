@@ -90,10 +90,11 @@ describe("指挥台按令牌重刷的纪律（v0.10.1 需求1 B1-5）", () => {
     for (const [file, needle] of rows) expect(read(file), `${file}：${needle.slice(0, 40)}`).toContain(needle);
   });
 
-  it("看板各区块之间用间距刻度上的 16px（gap-4），不用刻度外的 20px", () => {
-    const detail = read("components/task-detail.tsx");
-    expect(detail).not.toMatch(/gap-5/);
-    expect(detail.split("gap-4").length - 1).toBeGreaterThanOrEqual(4);
+  it("各面区块之间用间距刻度上的 16px（gap-4），不用刻度外的 20px", () => {
+    // 设计的间距档位只有 4 / 8 / 12 / 16 / 24：gap-5（20px）不在档位上。看板和新建任务表单都按 16px。
+    expect(LINES.filter((l) => /\bgap-5\b/.test(l.text)).map((l) => `${l.file}:${l.no}`)).toEqual([]);
+    expect(read("components/task-detail.tsx").split("gap-4").length - 1).toBeGreaterThanOrEqual(4);
+    expect(read("components/create-task-form.tsx").split("gap-4").length - 1).toBeGreaterThanOrEqual(3);
   });
 
   it("一级卡片 14px 圆角 + hairline 默认描边：任务设置卡、步骤卡、需要你处理的卡、步骤会话面板", () => {

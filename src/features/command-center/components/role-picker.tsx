@@ -19,6 +19,10 @@ export interface RolePickerProps {
   agentCaption: string;
   modelCaption: string;
   modelDefaultText: string;
+  /** 候选清单（项目 / 智能体）还没读到。这时两组选择器写 `loadingText`，不拿「智能体」「智能体默认模型」冒充结果。 */
+  loading?: boolean;
+  /** 读取中的占位话。 */
+  loadingText: string;
   agentId: string | null;
   agentOptions: PickerOption[];
   agentsDisabled: boolean;
@@ -33,6 +37,8 @@ export function RolePicker({
   agentCaption,
   modelCaption,
   modelDefaultText,
+  loading = false,
+  loadingText,
   agentId,
   agentOptions,
   agentsDisabled,
@@ -74,7 +80,7 @@ export function RolePicker({
         options={agentOptions}
         onChange={(value) => onAgentChange(value || null)}
         disabled={agentsDisabled}
-        emptyText={agentCaption}
+        emptyText={loading ? loadingText : agentCaption}
       />
       <PickerMenu
         picker={`${role}-model`}
@@ -83,7 +89,8 @@ export function RolePicker({
         options={models.options.map((option) => ({ value: option.value, label: option.label }))}
         onChange={models.setValue}
         disabled={models.loading}
-        emptyText={modelDefaultText}
+        // 智能体还没出来（候选清单在读）、或者换了智能体模型候选在重读：都是「读取中…」；读完了没有可选模型才是「智能体默认模型」。
+        emptyText={loading || models.loading ? loadingText : modelDefaultText}
         mono
       />
     </div>

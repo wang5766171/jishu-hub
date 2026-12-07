@@ -241,7 +241,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
 
   return (
     <div ref={rootRef} className="@container h-full overflow-y-auto px-5 py-4">
-      <form onSubmit={handleSubmit} noValidate className="mx-auto flex max-w-[96rem] flex-col gap-5">
+      <form onSubmit={handleSubmit} noValidate className="mx-auto flex max-w-[96rem] flex-col gap-4">
         <h2 className="text-base font-semibold text-foreground">{t("commandCenter.create.title")}</h2>
         {action.error !== null && (
           /* v0.10.1 需求1 A3-1：点了「开始任务」但没建成，用「错误三段式」——出了什么事 / 后端说的原因 / 怎么办。
@@ -258,7 +258,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
         {/* 两栏：左栏填目标与验收标准、按钮紧跟在下面；右栏选范围 / 审批方式 / 分派者 / 执行者。容器不够宽时一栏：
             左右两栏这层「拆开」（display: contents），各块靠 order 排成原先的先后（按钮最后）。 */}
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 @4xl:grid-cols-[minmax(0,1fr)_22rem]" data-create-layout="create-task">
-        <div className="contents @4xl:order-none @4xl:flex @4xl:min-w-0 @4xl:flex-col @4xl:gap-5 @4xl:col-start-1">
+        <div className="contents @4xl:order-none @4xl:flex @4xl:min-w-0 @4xl:flex-col @4xl:gap-4 @4xl:col-start-1">
         <div className="flex flex-col gap-1.5 order-1 @4xl:order-none">
           <Label htmlFor="command-center-create-goal">{t("commandCenter.create.goal")}</Label>
           <textarea
@@ -319,7 +319,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
         </div>
         </div>
 
-        <div className="contents @4xl:order-none @4xl:flex @4xl:min-w-0 @4xl:flex-col @4xl:gap-5 @4xl:col-start-2 @4xl:row-start-1">
+        <div className="contents @4xl:order-none @4xl:flex @4xl:min-w-0 @4xl:flex-col @4xl:gap-4 @4xl:col-start-2 @4xl:row-start-1">
         <fieldset className="flex flex-col gap-1.5 order-3 @4xl:order-none">
           <legend className="mb-1.5 text-sm font-medium text-foreground">{t("commandCenter.create.scope")}</legend>
           <div
@@ -353,7 +353,12 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
             })}
           </div>
           <p className="text-xs text-muted-foreground">
-            {cc.projects.length === 0 ? t("commandCenter.create.scopeEmpty") : t("commandCenter.create.scopeHint")}
+            {/* 候选还在读：写「读取中…」。读到之前项目清单是空的，按「空」画就成了「没有可选的项目」——人一看以为不能选项目。 */}
+            {!candidatesReady
+              ? t("commandCenter.loading")
+              : cc.projects.length === 0
+                ? t("commandCenter.create.scopeEmpty")
+                : t("commandCenter.create.scopeHint")}
             {scopeFoldable && (
               <button
                 type="button"
@@ -387,6 +392,8 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
             agentCaption={t("commandCenter.create.picker.agent")}
             modelCaption={t("commandCenter.create.picker.model")}
             modelDefaultText={t("commandCenter.create.modelDefault")}
+            loading={!candidatesReady}
+            loadingText={t("commandCenter.loading")}
             agentId={dispatcherAgentId}
             agentOptions={agentOptions}
             agentsDisabled={agents.length === 0}
@@ -406,6 +413,8 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
             agentCaption={t("commandCenter.create.picker.agent")}
             modelCaption={t("commandCenter.create.picker.model")}
             modelDefaultText={t("commandCenter.create.modelDefault")}
+            loading={!candidatesReady}
+            loadingText={t("commandCenter.loading")}
             agentId={executorAgentId}
             agentOptions={agentOptions}
             agentsDisabled={agents.length === 0}
