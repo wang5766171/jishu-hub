@@ -388,24 +388,38 @@ export const v0101UiCases = [
       const leftThumb = await thumbNow();
       if (leftThumb !== "rgba(0, 0, 0, 0)") bad.push(`指针离开一秒多，滚动条拇指还是「${leftThumb}」（应淡走）`);
 
-      // 底部渐隐：把窗口压矮让列表能滚（视口由驱动的调试口会话模拟，尺寸从页面里读；改也走驱动的同一个会话，截图才对得上）
+      // 底部渐隐：把窗口压矮让列表能滚。压多矮看当前项目有多少会话——会话少的项目要压得很矮才滚得动，
+      // 压到 240px 高还滚不动就如实说这一段没量到（视口由驱动的调试口会话模拟，改也走驱动的同一个会话，截图才对得上）
       const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-      await ctx.app.setViewport({ width: viewport.width, height: 420 });
-      await ctx.app.sleep(600);
-      const fadeWhenScrollable = await page.locator("[data-sidebar-list-fade]").count();
-      if (fadeWhenScrollable !== 1) bad.push(`列表能滚时底部渐隐 ${fadeWhenScrollable} 个（应为 1）`);
-      await ctx.shot("UL-11-底部渐隐");
-      await page.evaluate(() => {
-        const scroller = document.querySelector(".chat-sidebar [data-sidebar-list]");
-        scroller.scrollTop = scroller.scrollHeight;
-      });
-      await ctx.app.sleep(500);
-      const fadeAtBottom = await page.locator("[data-sidebar-list-fade]").count();
-      if (fadeAtBottom !== 0) bad.push(`滚到底后底部渐隐还有 ${fadeAtBottom} 个（应为 0）`);
+      const scrollable = () => list.evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+      let short = null;
+      for (const height of [420, 340, 280, 240]) {
+        await ctx.app.setViewport({ width: viewport.width, height });
+        await ctx.app.sleep(600);
+        if (await scrollable()) {
+          short = height;
+          break;
+        }
+      }
+      let fadeFacts = null;
+      if (short === null) {
+        ctx.warn("当前项目会话太少，窗口压到 240px 高列表也滚不动：底部渐隐这一段没量到");
+      } else {
+        const fadeWhenScrollable = await page.locator("[data-sidebar-list-fade]").count();
+        if (fadeWhenScrollable !== 1) bad.push(`列表能滚时底部渐隐 ${fadeWhenScrollable} 个（应为 1）`);
+        await ctx.shot("UL-11-底部渐隐");
+        await list.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        await ctx.app.sleep(500);
+        const fadeAtBottom = await page.locator("[data-sidebar-list-fade]").count();
+        if (fadeAtBottom !== 0) bad.push(`滚到底后底部渐隐还有 ${fadeAtBottom} 个（应为 0）`);
+        fadeFacts = { 窗口高压到: short, 能滚时: fadeWhenScrollable, 滚到底: fadeAtBottom };
+      }
       await ctx.app.setViewport(viewport);
       await ctx.app.sleep(400);
       if (bad.length) throw new Error(bad.join("；"));
-      return { 会话行数: g1.rowCount, 行: g1.rows[0], 新对话: g1.primary, 拇指: { 平时: idleThumb, 悬停: hoverThumb, 离开后: leftThumb } };
+      return { 会话行数: g1.rowCount, 行: g1.rows[0], 新对话: g1.primary, 拇指: { 平时: idleThumb, 悬停: hoverThumb, 离开后: leftThumb }, 底部渐隐: fadeFacts };
     },
   },
   {
@@ -531,6 +545,92 @@ export const v0101UiCases = [
 
       if (bad.length) throw new Error(bad.join("；"));
       return { 收起: collapseFacts, 展开: expandFacts, 图标栏: railBox, 指挥台图标栏: taskRail, 点搜索后: focused };
+    },
+  },
+  {
+    id: "UL-13",
+    name: "输入区：和消息列同宽，窄的时候工具条不折行",
+    feature: "输入区（B2-3，紧凑工作台）",
+    steps: "打开一个会话 → 量输入区和消息列的宽、输入区的圆角、工具条上钮的高度和圆角 → 把视口压到 800 宽量一遍 → 经能力中心打开产物中心（右侧栏展开）再量：工具条几行、底下那一行几行、输入区多高 → 关右侧栏、视口恢复",
+    expect: "输入区和消息列的内容区一样宽；输入区圆角 18px；工具条上的钮都是 28px 高、圆角 10px；800 宽时工具条一行；800 宽 + 右侧栏展开时工具条不超过两行、底下那一行一行、输入区高度不超过 170px",
+    needs: "none",
+    run: async (ctx) => {
+      const { page } = ctx;
+      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      const bad = [];
+      /** 量输入区。行数按「中心点」数：同一行的成员中心点相差不到 1 像素，相邻两行至少隔 28 像素。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const panel = document.querySelector("[data-composer-panel]");
+          const r = panel.getBoundingClientRect();
+          const column = document.querySelector(".message-stream > div.mx-auto");
+          // 消息列内容区 = 那一列的宽减去它自己的左右内边距
+          const cs = column ? getComputedStyle(column) : null;
+          const columnInner = column ? column.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) : 0;
+          const toolbar = panel.querySelector(":scope > div:nth-of-type(2) > div");
+          const chips = [...toolbar.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().width > 0);
+          const footer = panel.querySelector("[data-composer-footer]");
+          const footerItems = footer ? [...footer.querySelectorAll("button, [data-composer-footer-item]")].filter((el) => el.getBoundingClientRect().width > 0) : [];
+          const rowsOf = (els) => {
+            const centers = els.map((el) => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; }).sort((a, b) => a - b);
+            return centers.filter((y, i) => i === 0 || y - centers[i - 1] > 10).length;
+          };
+          const isRing = (b) => /上下文/.test(b.getAttribute("aria-label") || "");
+          return {
+            面板宽: Math.round(r.width * 10) / 10,
+            面板高: Math.round(r.height * 10) / 10,
+            消息列内容宽: Math.round(columnInner * 10) / 10,
+            圆角: getComputedStyle(panel).borderRadius,
+            工具条行数: rowsOf(chips),
+            钮: chips.filter((b) => !isRing(b)).map((b) => ({ 名: (b.getAttribute("aria-label") || b.getAttribute("title") || "").slice(0, 14), 高: Math.round(b.getBoundingClientRect().height * 10) / 10, 宽: Math.round(b.getBoundingClientRect().width * 10) / 10, 圆角: getComputedStyle(b).borderRadius, 文字宽: Math.round(b.querySelector("span:not(.sr-only)")?.getBoundingClientRect().width ?? 0) })),
+            脚注行数: footer ? rowsOf(footerItems) : 0,
+            右侧栏: Math.round(document.querySelector("[data-right-sidebar]")?.getBoundingClientRect().width ?? 0),
+          };
+        });
+      /** 高度和圆角什么时候都查；宽度只在「只剩图标」时查（文字藏起来了就该是正方）。 */
+      const check = (m, label, { maxToolbarRows, maxFooterRows, maxHeight = 0 }) => {
+        for (const chip of m.钮) {
+          if (Math.abs(chip.高 - 28) > 0.6) bad.push(`${label}：「${chip.名}」高 ${chip.高}px（应 28）`);
+          if (Math.abs(parseFloat(chip.圆角) - 10) > 0.6) bad.push(`${label}：「${chip.名}」圆角 ${chip.圆角}（应 10px）`);
+          if (chip.文字宽 === 0 && Math.abs(chip.宽 - 28) > 0.6) bad.push(`${label}：「${chip.名}」只剩图标时宽 ${chip.宽}px（应 28）`);
+        }
+        if (m.工具条行数 > maxToolbarRows) bad.push(`${label}：工具条 ${m.工具条行数} 行（应不超过 ${maxToolbarRows}）`);
+        if (m.脚注行数 > maxFooterRows) bad.push(`${label}：底下那一行 ${m.脚注行数} 行（应不超过 ${maxFooterRows}）`);
+        if (maxHeight && m.面板高 > maxHeight) bad.push(`${label}：输入区高 ${m.面板高}px（超过 ${maxHeight}）`);
+      };
+
+      const wide = await measure();
+      if (Math.abs(wide.面板宽 - wide.消息列内容宽) > 1) bad.push(`输入区宽 ${wide.面板宽}px，消息列内容区宽 ${wide.消息列内容宽}px（应一样）`);
+      if (wide.圆角 !== "18px") bad.push(`输入区圆角 ${wide.圆角}（应 18px）`);
+      check(wide, "1440 宽", { maxToolbarRows: 1, maxFooterRows: 1 });
+      await ctx.shot("UL-13-输入区-1440");
+
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      await ctx.app.setViewport({ width: 800, height: viewport.height });
+      await ctx.app.sleep(700);
+      const narrow = await measure();
+      check(narrow, "800 宽", { maxToolbarRows: 1, maxFooterRows: 1 });
+
+      // 右侧栏展开：能力中心 → 产物中心
+      for (let i = 0; i < 3 && !(await page.locator("[data-session-hub-list]").count()); i++) {
+        await page.locator("[data-session-hub-button]").click();
+        await ctx.app.sleep(700);
+      }
+      await page.locator('[data-session-hub-entry="session.artifacts"]').click();
+      await ctx.app.sleep(1500);
+      const squeezed = await measure();
+      check(squeezed, "800 宽 + 右侧栏", { maxToolbarRows: 2, maxFooterRows: 1, maxHeight: 170 });
+      if (squeezed.右侧栏 === 0) bad.push("右侧栏没有打开，这一段等于没测");
+      await ctx.shot("UL-13-输入区-800加右侧栏");
+
+      // 收：视口恢复，整页重载把右侧栏收掉（点能力中心里的那一项关不掉它，只能收起成胶囊；胶囊会压着
+      // 右上角的能力中心按钮，留给后面的用例会点不着）。右侧栏开着的样子不落盘，重载后就是干净的会话页。
+      await ctx.app.setViewport(viewport);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator(".chat-sidebar").waitFor({ state: "visible", timeout: 60000 });
+      await ctx.app.sleep(800);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { "1440": wide, "800": { 面板宽: narrow.面板宽, 工具条高: narrow.工具条高 }, "800加右侧栏": squeezed };
     },
   },
 ];
