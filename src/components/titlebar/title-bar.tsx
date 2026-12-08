@@ -217,13 +217,15 @@ export function TitleBar({
       >
         <div data-titlebar-left-full="" className="flex min-w-0 items-center gap-1 pl-3">
         <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-6 w-6 shrink-0 rounded-md shadow-sm" />
-        <div className="flex items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+        {/* 左区和左栏同宽之后，英文的「Appearance」比中文长、放不下（v0.10.0 时左区 240px 刚好放得下）：
+            「管理」不缩，「外观」的字在自己那一格里省略——图标和悬浮提示还在，不在容器边上硬裁 */}
+        <div className="flex min-w-0 items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
         <button
           // v0.10.0 需求2：各入口只去自己的页面（原先在会话页 / 管理页之间来回切换——
           // 指挥台页上点「管理」必须能到管理页）。
           onClick={disabled ? undefined : () => onNavigate("manage")}
           className={cn(
-            "h-7 px-3 rounded-md flex items-center gap-1.5 text-xs transition-fast",
+            "h-7 px-3 rounded-md flex shrink-0 items-center gap-1.5 text-xs transition-fast",
             disabled && "pointer-events-none opacity-50",
             currentPage === "manage"
               ? "bg-active text-foreground font-medium shadow-sm"
@@ -235,12 +237,12 @@ export function TitleBar({
         </button>
         <button
           onClick={cycleTheme}
-          className="h-7 px-3 rounded-md flex items-center gap-1.5 text-xs transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
+          className="h-7 px-3 rounded-md flex min-w-0 items-center gap-1.5 text-xs transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
           title={t("nav.appearanceSettings", "外观设置")}
         >
-          <Palette className="h-3.5 w-3.5 text-[var(--icon-theme)]" />
+          <Palette className="h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
           {/* 评审 P1-11 修复：直出中文改 t()（英文界面曾仍显中文）。 */}
-          <span>{t("nav.appearance", "外观")}</span>
+          <span className="truncate">{t("nav.appearance", "外观")}</span>
         </button>
         </div>
         </div>

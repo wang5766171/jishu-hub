@@ -117,4 +117,19 @@ describe("标题栏窗框融合", () => {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
   });
+
+  it("TB-8 左区放不下两个字标签时省的是「外观」的字（图标和悬浮提示还在），「管理」不缩，不在容器边上硬裁", () => {
+    renderBar();
+    const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
+    const manage = within(full).getByRole("button", { name: "管理" });
+    const appearance = within(full).getByRole("button", { name: "外观" });
+    // 左区和左栏同宽（225px）之后英文的「Appearance」放不下（v0.10.0 时左区 240px 刚好放得下）——
+    // 字在自己那一格里省略、图标和悬浮提示还在；「管理」不跟着缩。真机上英文下量左区不出横向溢出：场景包 lenses 的 LS-6。
+    expect(manage.className).toMatch(/\bshrink-0\b/);
+    expect(appearance.className).toMatch(/\bmin-w-0\b/);
+    expect(within(appearance).getByText("外观").className).toMatch(/\btruncate\b/);
+    expect(appearance.getAttribute("title")).toBe("外观设置");
+    // 不让拖的那一层也要能缩，否则字是在容器边上被硬裁掉的（连按钮的圆角一起）
+    expect(appearance.parentElement?.className).toMatch(/\bmin-w-0\b/);
+  });
 });
