@@ -198,6 +198,8 @@ export function MemoryManager({
   }
 
   const staleCount = entries.filter(isStaleEntry).length;
+  // 「还不知道有几条」（第一次读到之前）和「确实一条都没有」要分开：读到之前计数不写 0。
+  const countKnown = status !== "loading" || entries.length > 0;
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
@@ -252,10 +254,17 @@ export function MemoryManager({
             onCleanup={(entry) => void handleCleanup(entry)}
             onCreate={startCreate}
           />
-          <p className="mt-2 text-2xs text-muted-foreground" data-testid="memory-count">
-            {staleCount > 0
-              ? t("memory.countLineWithStale", { count: entries.length - staleCount, stale: staleCount })
-              : t("memory.countLine", { count: entries.length })}
+          {/* 清单还没读到过：计数写「–」，不下「一条都没有」的结论（D10 乙，同 D9 丙的规矩）。重读时旧清单还在，照旧显示真实数量。 */}
+          <p
+            className="mt-2 text-2xs text-muted-foreground"
+            data-testid="memory-count"
+            aria-busy={!countKnown}
+          >
+            {!countKnown
+              ? "–"
+              : staleCount > 0
+                ? t("memory.countLineWithStale", { count: entries.length - staleCount, stale: staleCount })
+                : t("memory.countLine", { count: entries.length })}
           </p>
         </aside>
 

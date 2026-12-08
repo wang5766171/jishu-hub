@@ -23,6 +23,7 @@ import { AgentContext } from "@/agents/AgentContext";
 import { AgentSwitcher } from "@/agents/AgentSwitcher";
 import { CapabilitySet } from "@/agents/types";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
 import { COMPOSER_FOOTER_TRIGGER_CLASS, ComposerContextFooter, ComposerFooterItem } from "@/components/sessions/composer-context-footer";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Project } from "@/types";
@@ -220,9 +221,27 @@ export function StartFromConversation() {
 
   if (workspace === null) {
     // 目录还没读到（或者读不到）：不挂会话页——没有目录它会画成「请选择项目」，闪一下又换掉。
+    // 读到之前画占位、说一声在读（D10 乙）：真机上这一段量到过零点几秒到十几秒，空着像点了没反应。
+    const loading = workspaceError === null;
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6" data-command-center-start="">
+      <div
+        className="flex flex-1 flex-col items-center justify-center gap-3 p-6"
+        data-command-center-start=""
+        data-start-loading={loading ? "true" : undefined}
+        aria-busy={loading ? true : undefined}
+      >
         {workspaceError !== null && <InlineNotice tone="error">{workspaceError}</InlineNotice>}
+        {loading && (
+          <>
+            {/* 轮廓照读到之后那一屏：上面一行标题，下面一块输入框 */}
+            <div aria-hidden="true" className="flex w-full max-w-3xl flex-col items-center gap-4">
+              <Skeleton className="h-6 w-48" />
+              <Skeleton className="h-28 w-full rounded-xl" />
+            </div>
+            {/* output 自带「状态」的读屏角色：读到目录之前读屏软件也听得到这一句 */}
+            <output className="text-2xs text-muted-foreground">{t("commandCenter.loading")}</output>
+          </>
+        )}
       </div>
     );
   }

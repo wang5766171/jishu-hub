@@ -66,6 +66,28 @@ describe("MemoryEvolvePage", () => {
     expect(screen.queryByLabelText("文件名")).toBeNull();
   });
 
+  it("清单还没读回来：计数写「–」，不写「共 0 条」；读到之后才是真实数量（D10 乙）", async () => {
+    // 让「读清单」那一步悬着：读回来之前列表框里是占位条，底下的计数不许先下「一条都没有」的结论
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const result = await base(command, args);
+      if (command === "memory_list") await gate;
+      return result;
+    });
+    render(<MemoryEvolvePage />);
+    const count = screen.getByTestId("memory-count");
+    expect(count).toHaveTextContent("–");
+    expect(count).not.toHaveTextContent("共 0 条");
+    expect(count).toHaveAttribute("aria-busy", "true");
+    release();
+    await waitFor(() => expect(screen.getByTestId("memory-count")).toHaveTextContent("共 2 条"));
+    expect(screen.getByTestId("memory-count")).toHaveAttribute("aria-busy", "false");
+  });
+
   it("对账发现不在清单里的记忆：自动补行并给轻提示", async () => {
     backend.seedEntry("新文件.md", "正文", { missing_row: true });
     render(<MemoryEvolvePage />);

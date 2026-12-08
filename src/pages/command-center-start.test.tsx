@@ -167,6 +167,36 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     expect(startAdapterProbe.current!.heading).toBe("想完成什么？直接说");
   });
 
+  it("D10 乙 分派者的工作目录还没读到：发起页画占位、说一声在读，不是一片空白；读到之后换成会话页", async () => {
+    // 让「问后端要工作目录」那一步悬着
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const result = await base(cmd, args);
+      if (cmd === "command_center_lead_workspace") await gate;
+      return result;
+    });
+    renderPage();
+    const placeholder = await waitFor(() => {
+      const el = document.querySelector("[data-command-center-start][data-start-loading='true']");
+      if (!el) throw new Error("目录还没读到，却没有占位");
+      return el as HTMLElement;
+    });
+    expect(placeholder).toHaveAttribute("aria-busy", "true");
+    expect(placeholder).toHaveTextContent("读取中…");
+    // 占位画的是「标题 + 输入框」的轮廓，和读到之后那一屏大致对得上，不至于跳一下
+    expect(placeholder.querySelectorAll(".animate-pulse").length).toBeGreaterThanOrEqual(2);
+    // 目录没到之前不挂会话页（没有目录它会画成「请选择项目」，闪一下又换掉）
+    expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
+    release();
+    await ready();
+    expect(document.querySelector("[data-start-loading]")).toBeNull();
+    expect(screen.getByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
+  });
+
   it("LV-F1 发起页不点名要看主智能体的会话：会话页没收到 includeLeadSessions（和常规会话页一样，后端默认不列打了标的会话）", async () => {
     renderPage();
     await ready();

@@ -18,8 +18,8 @@
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
 import { formatMoney } from "../../lib/money.mjs";
-import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
-import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage } from "./command-center.mjs";
+import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
+import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage, starterInput } from "./command-center.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -2504,6 +2504,142 @@ export const v0101UiCases = [
         选成: pick,
         落盘: after.cacheWarming,
         重载后回显: echoed,
+      };
+    },
+  },
+  {
+    id: "UL-28",
+    name: "两处「还没读到」不下结论：记忆页的计数写「–」、指挥台发起页画占位（D10 乙）",
+    feature: "管理页「记忆与进化」底下的计数行；指挥台的发起页（需求1 D10 乙）",
+    steps: "在页面上挂一个观察器（逐次改动记下某一处出现过的每一版文字，不靠轮询）→ 管理 → 记忆与进化：清单读到之前计数行写「–」、不写「共 0 条」，读到之后是真实数量 → 回会话工作区 → 重新挂观察器 → 进指挥台：分派者的工作目录读到之前，发起页有占位、写着「读取中…」、没有输入框，读到之后换成会话页 → 回会话工作区",
+    expect: "记忆页：加载中那一行出现过、文字是「–」、从没写过「共 0 条」；最后是带数字的计数。发起页：占位出现过、带「读取中…」和至少两块占位条、占位期间输入框是 0 个；最后输入框在、占位没了",
+    needs: "none",
+    restore: async (ctx) => {
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+      await settleWorkspace(ctx).catch(() => {});
+      return "回会话工作区；没有建任何东西";
+    },
+    // 判别线：记忆页读回来之前计数行写的是「共 0 条」、或者读出来之前那一行根本没出现——
+    // 发起页目录读到之前没有占位、占位里没有「读取中…」、占位期间就挂了输入框——会红。
+    // 两段都只有毫秒到几百毫秒，所以靠观察器逐次改动记，不靠轮询（轮询会漏）。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const WATCH = "__ul28Watch";
+      /** 从现在起盯着 selector：记它出现过的每一版文字（去重）、带 aria-busy 那一段出现过的每一版文字、占位条和输入框最多几个、带 busy 的时候输入框最多几个。 */
+      const watch = (selector) =>
+        page.evaluate(
+          ({ key, sel }) => {
+            window[key] = window[key] || {};
+            const state = { texts: [], busyTexts: [], pulsesMax: 0, busySeen: false, textBoxesWhileBusy: 0, busyFrom: null, busyTo: null };
+            window[key][sel] = state;
+            const sample = () => {
+              const el = document.querySelector(sel);
+              if (!el) return;
+              const text = (el.textContent || "").trim();
+              if (!state.texts.includes(text)) state.texts.push(text);
+              state.pulsesMax = Math.max(state.pulsesMax, el.querySelectorAll(".animate-pulse").length);
+              if (el.getAttribute("aria-busy") === "true") {
+                state.busySeen = true;
+                if (!state.busyTexts.includes(text)) state.busyTexts.push(text);
+                state.textBoxesWhileBusy = Math.max(state.textBoxesWhileBusy, el.querySelectorAll("textarea, input").length);
+                // 「加载中」那一段的墙上时间（毫秒）：连拍按它挑帧
+                const now = performance.timeOrigin + performance.now();
+                if (state.busyFrom === null) state.busyFrom = now;
+                state.busyTo = now;
+              }
+            };
+            const observer = new MutationObserver(sample);
+            observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+            window[key][`${sel}:observer`] = observer;
+            sample();
+          },
+          { key: WATCH, sel: selector },
+        );
+      const unwatch = (selector) =>
+        page.evaluate(
+          ({ key, sel }) => {
+            (window[key]?.[`${sel}:observer`])?.disconnect?.();
+            return window[key]?.[sel] ?? null;
+          },
+          { key: WATCH, sel: selector },
+        );
+
+      // ── 记忆页的计数行 ──
+      const countSelector = '[data-testid="memory-count"]';
+      await watch(countSelector);
+      await openManage(ctx);
+      // 「读清单」那一次请求拖慢 4 秒（只拖、不改应答），给「计数还是 –」那一屏截一张；拦不到就不截，不影响判定。
+      await withSlowCommand(ctx, /memory_list/, 4000, async () => {
+        await manageMenu(page).getByRole("button", { name: /^(记忆与进化|Memory)/ }).click();
+        await page
+          .locator('[data-testid="memory-count"][aria-busy="true"]')
+          .waitFor({ state: "visible", timeout: 4000 })
+          .then(() => ctx.shot("UL28-记忆页-清单还没读到"))
+          .catch(() => {});
+      });
+      await waitUntil(
+        async () => /\d/.test((await page.locator(countSelector).textContent()) ?? ""),
+        "记忆页的计数读到（带数字）",
+        20000,
+      );
+      await page.waitForTimeout(300);
+      const count = await unwatch(countSelector);
+      const finalCount = ((await page.locator(countSelector).textContent()) ?? "").trim();
+      // 加载中那一段出现过的每一版文字都只能是「–」。读到之后写「共 0 条」是对的（这份记忆真的是空的），
+      // 所以只判「加载中写没写结论」，不判「出现过共 0 条」。
+      if (!count?.busySeen || (count.busyTexts ?? []).length === 0) {
+        throw new Error(`记忆页清单读到之前，计数行没有过「加载中」那一段（出现过的文字：${JSON.stringify(count?.texts)}）`);
+      }
+      const concludedWhileLoading = (count.busyTexts ?? []).filter((text) => text !== "–");
+      if (concludedWhileLoading.length > 0) {
+        throw new Error(`记忆页清单还没读到，计数行就写了结论：${JSON.stringify(concludedWhileLoading)}`);
+      }
+      if (count.texts[0] !== "–") {
+        throw new Error(`记忆页计数行第一次出现的文字不是「–」（出现过的文字：${JSON.stringify(count.texts)}）`);
+      }
+      await ctx.shot("UL28-记忆页-计数读到");
+
+      // ── 指挥台的发起页 ──
+      await settleWorkspace(ctx);
+      const startSelector = "[data-command-center-start]";
+      await watch(startSelector);
+      await openCommand(ctx);
+      if (!(await startPage(ctx).isVisible().catch(() => false))) {
+        // 进来时落在哪里不固定（上次选中的任务会被记着）：发起页已经在就直接看它（观察器是进来之前挂的），
+        // 否则像真人那样点左栏「新建任务」——发起页这时是重新挂上的，正好经过「目录还没读到」那一段。
+        // 这一段只有几十到几百毫秒，截不到。为了让它停在屏幕上给人看一眼：把「问后端要工作目录」那一次请求
+        // 拖慢 4 秒（只拖、不改应答），像真人一样点「新建任务」，截一张「目录还没读到」。拦不到就不截，不影响判定。
+        await withSlowCommand(ctx, /lead_workspace/, 4000, async () => {
+          await newTaskButton(ctx).click();
+          await page
+            .locator("[data-command-center-start][data-start-loading='true']")
+            .waitFor({ state: "visible", timeout: 4000 })
+            .then(() => ctx.shot("UL28-指挥台发起页-目录还没读到"))
+            .catch(() => {});
+        });
+      }
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
+      await page.waitForTimeout(600);
+      const start = await unwatch(startSelector);
+      const startTexts = start?.texts ?? [];
+      if (!start?.busySeen) throw new Error("进指挥台时发起页没有画过占位（没有带 aria-busy 的那一段）");
+      if (!startTexts.some((text) => /读取中|Loading/.test(text))) {
+        throw new Error(`发起页目录读到之前没有写「读取中…」（出现过的文字：${JSON.stringify(startTexts.map((t) => t.slice(0, 40)))}）`);
+      }
+      if ((start.pulsesMax ?? 0) < 2) throw new Error(`发起页的占位条只有 ${start.pulsesMax} 块（该有标题和输入框两块）`);
+      if (start.textBoxesWhileBusy > 0) throw new Error(`发起页还在读目录的时候就挂了 ${start.textBoxesWhileBusy} 个输入框`);
+      if (await page.locator("[data-start-loading]").count()) throw new Error("目录读到之后占位还在");
+      await expect(starterInput(ctx)).toBeVisible({ timeout: 15000 });
+      await ctx.shot("UL28-指挥台发起页-目录读到");
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+      await settleWorkspace(ctx).catch(() => {});
+
+      return {
+        记忆页计数行出现过的文字: count.texts,
+        加载中出现过的文字: count.busyTexts,
+        记忆页最后的计数: finalCount,
+        发起页占位条: start.pulsesMax,
+        发起页占位期间输入框: start.textBoxesWhileBusy,
       };
     },
   },

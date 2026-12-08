@@ -192,6 +192,28 @@ export async function openManage(ctx) {
   await ctx.app.navClick(manageButton(ctx.page), { sig: "返回工作区" });
 }
 export const manageMenu = (page) => page.locator("nav.space-y-5");
+
+/**
+ * 让某一条后端请求晚到 ms 毫秒，期间跑 action（v0.10.1 需求1，D10 乙时加的）。**只拖、不改应答**——后端照常回答，
+ * 只是页面晚一点拿到，像机器忙、后端慢的那一下。用来给「还没读到」的那一屏截图 / 量尺寸：这类画面平时只存在
+ * 几十到几百毫秒，等不到截图就过去了。pattern 是命令名或正则（按请求的地址匹配）。
+ *
+ * 为什么不用「把页面的脚本调慢 + 连拍」：页面调慢时合成器不出新帧，连拍到的还是调慢之前的画面（试过三遍都是旧的）。
+ * 拦不到这条请求（不走页面能拦的网络层）时等于没拖，action 照常跑；拦到了 action 结束后一定撤掉。
+ */
+export async function withSlowCommand(ctx, pattern, ms, action) {
+  const { page } = ctx;
+  const handler = async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await route.continue().catch(() => {});
+  };
+  await page.route(pattern, handler).catch(() => {});
+  try {
+    return await action();
+  } finally {
+    await page.unroute(pattern, handler).catch(() => {});
+  }
+}
 /**
  * 点「项目管理」页的「刷新项目」：应用的项目清单是启动时取的，命令行登记的一次性项目要点它才进清单
  *（真实用户也是这么看到新目录的）。
