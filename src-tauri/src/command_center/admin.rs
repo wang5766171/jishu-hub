@@ -97,6 +97,13 @@ impl CommandCenterService {
         self.store.attention_task_ids()
     }
 
+    /// 「需要处理」的任务标题，最近的在前（托盘悬停提示用；和 [`Self::attention_count`] 数的是同一批）。
+    pub fn attention_titles(&self) -> Result<Vec<String>, String> {
+        self.store
+            .list_tasks_with_status(TaskStatus::Attention)
+            .map(|tasks| tasks.into_iter().map(|task| task.title).collect())
+    }
+
     /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（任务批次）。
     pub fn task_list_items(&self) -> Result<Vec<TaskListItem>, String> {
         let tasks = self.store.list_tasks()?;

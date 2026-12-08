@@ -227,6 +227,39 @@ fn list_tasks_is_newest_first_and_counts_by_status() {
     assert_eq!(store.count_tasks_with_status(TaskStatus::Done).unwrap(), 0);
 }
 
+/// 托盘悬停提示要的是「需要你处理」的任务标题，最近的在前，别的状态不进来（v0.10.1 需求1 C-5）。
+#[test]
+fn list_tasks_with_status_gives_whole_rows_newest_updated_first() {
+    let (store, _, _dir) = temp_db();
+    for (i, status, updated) in [
+        (1, TaskStatus::Attention, 3000),
+        (2, TaskStatus::Done, 9000),
+        (3, TaskStatus::Attention, 5000),
+    ] {
+        let mut task = sample_task(&format!("t{i}"), status);
+        task.title = format!("标题 {i}");
+        task.updated_at = updated;
+        store.insert_task(&task, &TaskContext::default()).unwrap();
+    }
+    let listed = store.list_tasks_with_status(TaskStatus::Attention).unwrap();
+    assert_eq!(
+        listed.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
+        vec!["标题 3", "标题 1"],
+        "最近更新的在前；已完成的那个更新得更晚也不算"
+    );
+    assert_eq!(
+        listed,
+        vec![store.get_task("t3").unwrap(), store.get_task("t1").unwrap()],
+        "要的是整行"
+    );
+    assert_eq!(
+        listed.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+        store.task_ids_with_status(TaskStatus::Attention).unwrap(),
+        "和角标点进去的顺序一致"
+    );
+    assert!(store.list_tasks_with_status(TaskStatus::Cancelled).unwrap().is_empty());
+}
+
 #[test]
 fn step_roundtrip_full_row() {
     let (store, _, _dir) = temp_db();

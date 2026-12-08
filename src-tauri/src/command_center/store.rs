@@ -156,6 +156,17 @@ impl Store {
         Ok(n.max(0) as usize)
     }
 
+    /// 处在某个状态的任务整行，最近更新的在前（托盘悬停提示要标题；顺序同 [`Self::task_ids_with_status`]）。
+    pub fn list_tasks_with_status(&self, status: TaskStatus) -> Result<Vec<Task>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE status = ?1 ORDER BY updated_at DESC, id"),
+            params![status.as_str()],
+            row_task,
+        )
+    }
+
     /// 建任务时解析好的项目与智能体清单。
     pub fn load_task_context(&self, task_id: &str) -> Result<TaskContext, String> {
         let conn = self.connect()?;

@@ -8,6 +8,8 @@
 //!   前端调 `resolve_close_request(choice, remember)`。
 //! - 托盘只在第一次隐藏时创建（启动不常驻）：左键单击唤起窗口，菜单「显示主窗口 / 退出」；
 //!   菜单文字跟着界面语言（界面语言一变，`commands::settings::save_language` 调 [`refresh_tray_labels`]）。
+//! - 有「需要你处理」的任务时，托盘提示写条数和标题、图标右下角加红点（v0.10.1 需求1 C-5：
+//!   窗口缩在托盘里也看得到有事；指挥台每有变化重算一遍）。
 //! - 退出只有一个口子 [`request_quit`]（窗口 × 且设置为退出 / 托盘菜单 / 弹窗里的「直接退出」都走它）：
 //!   有正在执行的任务（指挥台里执行中的步骤）或有回合在跑的会话 → 先把主窗口叫到前台，再发
 //!   `quit-confirm-requested` 带清单和一次性令牌，前端确认后调 `confirm_quit(token)`；没有 → 直接退。
@@ -122,16 +124,18 @@ static TRAY_MENU_ITEMS: std::sync::OnceLock<(
     tauri::menu::MenuItem<tauri::Wry>,
 )> = std::sync::OnceLock::new();
 
-/// 界面语言变了：托盘菜单的两项换成新文字。托盘还没建就什么都不做——建的时候按当时的语言取。
-pub fn refresh_tray_labels() {
+/// 界面语言变了：托盘菜单的两项换成新文字，托盘提示重算一遍。托盘还没建就什么都不做——
+/// 建的时候按当时的语言取。
+pub fn refresh_tray_labels(app: &AppHandle) {
     if let Some((show, quit)) = TRAY_MENU_ITEMS.get() {
         let (show_label, quit_label) = tray_labels();
         let _ = show.set_text(show_label);
         let _ = quit.set_text(quit_label);
     }
+    request_tray_attention_refresh(app);
 }
 
-/// 建托盘（已有就什么都不做）。
+/// 建托盘（已有就什么都不做）。建好之后按「需要你处理」的任务写悬停提示（建的时候还不知道有事没事）。
 pub fn ensure_tray(app: &AppHandle) -> Result<(), String> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -172,7 +176,306 @@ pub fn ensure_tray(app: &AppHandle) -> Result<(), String> {
         })
         .build(app)
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    request_tray_attention_refresh(app);
+    Ok(())
+}
+
+// ── 托盘上的「需要你处理」提示（v0.10.1 需求1 C-5）──
+//
+// 左栏入口的角标数的是指挥台里「需要你处理」的任务；窗口缩进托盘以后那个角标看不见了。
+// 这里把同一批任务带到托盘上：悬停提示三行（应用名 / 条数 / 标题，最近的在前），
+// 有事时图标右下角多一个红点——不悬停也看得出有事。16 像素的图标里数字读不清，条数写在提示里。
+// 托盘建着才管；指挥台每有变化、界面语言变了都重算一遍，和上次一样就不动托盘。
+
+/// 托盘悬停提示的第一行；没有要处理的事时只有它。
+const TRAY_TITLE: &str = "Jishu Hub";
+
+/// Windows 给托盘悬停提示留的位置：128 个 UTF-16 单元，含结尾的 0。托盘库原样抄 128 个、
+/// 不补 0——文案自己截在 127 以内。
+const TRAY_TIP_MAX_UNITS: usize = 127;
+
+/// 红点用主题里的错误色（`--static-state-error-602`，和标题栏「需要你处理」角标同色）；外圈一道白描边，
+/// 深色浅色任务栏上都和图标隔得开。
+const ATTENTION_DOT: [u8; 3] = [239, 68, 68];
+const ATTENTION_RING: [u8; 3] = [255, 255, 255];
+
+/// 托盘悬停提示（纯函数）：没有要处理的 → 应用名；有 → 应用名 / 条数 / 标题（最近的在前）。
+pub fn tray_tooltip(lang_en: bool, titles: &[String]) -> String {
+    if titles.is_empty() {
+        return TRAY_TITLE.to_string();
+    }
+    let n = titles.len();
+    let head = if lang_en {
+        format!(
+            "{TRAY_TITLE}\n{n} need{} your attention\n",
+            if n == 1 { "s" } else { "" }
+        )
+    } else {
+        format!("{TRAY_TITLE}\n{n} 项需要你处理\n")
+    };
+    let separator = if lang_en { ", " } else { "、" };
+    let names: Vec<String> = titles.iter().map(|t| single_line(t)).collect();
+    let budget = TRAY_TIP_MAX_UNITS - utf16_len(&head);
+    format!("{head}{}", truncate_utf16(&names.join(separator), budget))
+}
+
+/// 悬停提示里标题只占一行：换行、制表符这类控制字符压成一个空格。
+fn single_line(text: &str) -> String {
+    text.split(char::is_control)
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
+}
+
+/// 按 UTF-16 单元截到 `budget` 以内（含省略号），只在字的边界上截。
+fn truncate_utf16(text: &str, budget: usize) -> String {
+    if utf16_len(text) <= budget {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        if used + ch.len_utf16() + 1 > budget {
+            break;
+        }
+        out.push(ch);
+        used += ch.len_utf16();
+    }
+    out.push('…');
+    out
+}
+
+/// 托盘现在显示的：悬停提示 + 图标上有没有红点。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayShown {
+    pub tooltip: String,
+    pub dot: bool,
+}
+
+impl TrayShown {
+    pub fn for_attention(lang_en: bool, titles: &[String]) -> Self {
+        Self {
+            tooltip: tray_tooltip(lang_en, titles),
+            dot: !titles.is_empty(),
+        }
+    }
+}
+
+/// 这次要不要动托盘（纯函数）：和上次显示的一样 → `None`。
+pub fn tray_change(shown: Option<&TrayShown>, next: &TrayShown) -> Option<TrayShown> {
+    (shown != Some(next)).then(|| next.clone())
+}
+
+/// 图标要不要换（纯函数）：建托盘时放的本来就是原图，所以第一次没有红点不用换；之后红点有无变了才换。
+pub fn tray_icon_swap(shown: Option<&TrayShown>, next: &TrayShown) -> bool {
+    shown.map_or(next.dot, |shown| shown.dot != next.dot)
+}
+
+/// 有要处理的事时托盘图标右下角多一个红点；没有 → 原图。
+pub fn tray_icon_with_attention(
+    base: &tauri::image::Image<'_>,
+    attention: bool,
+) -> tauri::image::Image<'static> {
+    let mut rgba = base.rgba().to_vec();
+    if attention {
+        paint_attention_dot(&mut rgba, base.width(), base.height());
+    }
+    tauri::image::Image::new_owned(rgba, base.width(), base.height())
+}
+
+fn paint_attention_dot(rgba: &mut [u8], width: u32, height: u32) {
+    let size = width.min(height) as f32;
+    // 32 的图标：红点半径 6、描边 1、离边 1。比例按边长定，换一张更大更小的应用图标也说得过去。
+    let radius = (size * 0.19).round().max(2.0);
+    let ring = (size / 32.0).max(1.0);
+    let outer = radius + ring;
+    let (cx, cy) = (width as f32 - outer - 1.0, height as f32 - outer - 1.0);
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let distance = (dx * dx + dy * dy).sqrt();
+            let ring_coverage = (outer - distance + 0.5).clamp(0.0, 1.0);
+            if ring_coverage <= 0.0 {
+                continue;
+            }
+            let at = ((y * width + x) * 4) as usize;
+            let pixel = [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]];
+            let with_ring = blend_over(pixel, ATTENTION_RING, ring_coverage);
+            let fill_coverage = (radius - distance + 0.5).clamp(0.0, 1.0);
+            let painted = if fill_coverage > 0.0 {
+                blend_over(with_ring, ATTENTION_DOT, fill_coverage)
+            } else {
+                with_ring
+            };
+            rgba[at..at + 4].copy_from_slice(&painted);
+        }
+    }
+}
+
+/// 直通 alpha 的「画上去」：`coverage` 是这一笔在这个像素上的覆盖比例（笔本身不透明）。
+fn blend_over(dst: [u8; 4], src: [u8; 3], coverage: f32) -> [u8; 4] {
+    let dst_alpha = dst[3] as f32 / 255.0;
+    let rest = dst_alpha * (1.0 - coverage);
+    let alpha = coverage + rest;
+    let channel = |src: u8, dst: u8| -> u8 {
+        if alpha > 0.0 {
+            ((src as f32 * coverage + dst as f32 * rest) / alpha).round() as u8
+        } else {
+            0
+        }
+    };
+    [
+        channel(src[0], dst[0]),
+        channel(src[1], dst[1]),
+        channel(src[2], dst[2]),
+        (alpha * 255.0).round() as u8,
+    ]
+}
+
+/// 刷新托盘提示的轮次闸：同一时刻只刷一轮；刷新期间又来了请求，做完补一轮就够。
+#[derive(Default)]
+struct RefreshGate {
+    running: bool,
+    pending: bool,
+}
+
+impl RefreshGate {
+    /// 这次刷新要不要我来做；已经有人在刷 → 记一笔，返回 false。
+    fn claim(&mut self) -> bool {
+        if self.running {
+            self.pending = true;
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    /// 一轮做完：期间有人要过 → 还得再来一轮（true）；否则交还（false）。
+    fn finish(&mut self) -> bool {
+        if self.pending {
+            self.pending = false;
+            true
+        } else {
+            self.running = false;
+            false
+        }
+    }
+}
+
+/// 托盘现在显示的那一份（写过之后才有）。
+static TRAY_SHOWN: Mutex<Option<TrayShown>> = Mutex::new(None);
+static TRAY_REFRESH: Mutex<RefreshGate> = Mutex::new(RefreshGate {
+    running: false,
+    pending: false,
+});
+/// 带红点的图标：按应用图标画一次，之后复用（None = 应用图标缺失）。
+static TRAY_ICON_DOTTED: std::sync::OnceLock<Option<tauri::image::Image<'static>>> =
+    std::sync::OnceLock::new();
+
+fn lock_tray<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 托盘建着的话，按「需要你处理」的任务改悬停提示和图标上的红点。托盘没建就什么都不做。
+/// 读档案放在阻塞线程池里，主线程不等；刷新期间又来了请求，做完再补一轮。
+pub fn request_tray_attention_refresh(app: &AppHandle) {
+    if app.tray_by_id(TRAY_ID).is_none() {
+        return;
+    }
+    if !lock_tray(&TRAY_REFRESH).claim() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            refresh_tray_attention(&app).await;
+            if !lock_tray(&TRAY_REFRESH).finish() {
+                break;
+            }
+        }
+    });
+}
+
+/// 刷一轮。读不到档案就不动托盘（宁可留着上一份提示，也不把有事说成没事）。
+async fn refresh_tray_attention(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let titles = match crate::commands::command_center::attention_titles_for_tray(app).await {
+        Ok(titles) => titles,
+        Err(e) => {
+            log::warn!("[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}");
+            return;
+        }
+    };
+    let lang_en = hub::load_language().ok().flatten().as_deref() == Some("en");
+    let next = TrayShown::for_attention(lang_en, &titles);
+    let (update, swap) = {
+        let shown = lock_tray(&TRAY_SHOWN);
+        (
+            tray_change(shown.as_ref(), &next),
+            tray_icon_swap(shown.as_ref(), &next),
+        )
+    };
+    let Some(update) = update else {
+        return;
+    };
+    let tooltip_ok = tray
+        .set_tooltip(Some(update.tooltip.clone()))
+        .map_err(|e| log::warn!("[tray] 悬停提示没写上去：{e}"))
+        .is_ok();
+    let icon_ok = if !swap {
+        true
+    } else {
+        let icon = if update.dot {
+            dotted_tray_icon(app)
+        } else {
+            app.default_window_icon().cloned()
+        };
+        icon.map(|icon| {
+            tray.set_icon(Some(icon))
+                .map_err(|e| log::warn!("[tray] 图标没换上去：{e}"))
+                .is_ok()
+        })
+        .unwrap_or_else(|| {
+            log::warn!("[tray] 没有应用图标，托盘图标换不了");
+            false
+        })
+    };
+    if tooltip_ok && icon_ok {
+        // 写成了才记「已经显示过这一份」：没写成的不记，下次有变化再来一遍
+        *lock_tray(&TRAY_SHOWN) = Some(next);
+        log::info!(
+            "[tray] 悬停提示改成 {:?}（图标{}红点）",
+            update.tooltip,
+            if update.dot { "带" } else { "不带" }
+        );
+    } else {
+        log::warn!(
+            "[tray] 托盘没改全，这次不算显示过：提示 {}、图标 {}",
+            if tooltip_ok { "写上了" } else { "没写上" },
+            if icon_ok { "换上了" } else { "没换上" }
+        );
+    }
+}
+
+fn dotted_tray_icon(app: &AppHandle) -> Option<tauri::image::Image<'static>> {
+    TRAY_ICON_DOTTED
+        .get_or_init(|| {
+            let base = app.default_window_icon()?;
+            Some(tray_icon_with_attention(base, true))
+        })
+        .clone()
 }
 
 // ── 退出保护 ──
@@ -219,8 +522,14 @@ fn short_session_id(session_id: &str) -> String {
 /// 步骤自己的会话不重复列（那一条回合就是这个步骤在跑）；同一个会话也只列一次——
 /// 新会话的第一回合里进程表有临时号和真实号两条（[`crate::chat::running_turn_sessions`]
 /// 都报成真实会话号），不合并的话弹窗里这一行会出现两遍。
-pub fn merge_running_items(steps: &[RunningStepBrief], sessions: &[RunningSessionBrief]) -> Vec<RunningItem> {
-    let step_sessions: Vec<&str> = steps.iter().filter_map(|step| step.session_id.as_deref()).collect();
+pub fn merge_running_items(
+    steps: &[RunningStepBrief],
+    sessions: &[RunningSessionBrief],
+) -> Vec<RunningItem> {
+    let step_sessions: Vec<&str> = steps
+        .iter()
+        .filter_map(|step| step.session_id.as_deref())
+        .collect();
     let mut items: Vec<RunningItem> = steps
         .iter()
         .map(|step| RunningItem {
@@ -261,7 +570,9 @@ static PENDING_QUIT: Mutex<Option<String>> = Mutex::new(None);
 static QUIT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn pending_quit<T>(f: impl FnOnce(&mut Option<String>) -> T) -> T {
-    let mut guard = PENDING_QUIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = PENDING_QUIT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(&mut guard)
 }
 
@@ -441,7 +752,9 @@ mod tests {
 
     #[test]
     fn quit_token_is_one_shot_and_must_match() {
-        let _serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let token = begin_quit_confirmation();
         assert!(!token.is_empty());
         // 错的令牌不放行，这次请求还在
@@ -532,7 +845,10 @@ mod tests {
             ],
         );
         assert_eq!(
-            items.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(),
+            items
+                .iter()
+                .map(|item| (item.kind, item.title.as_str()))
+                .collect::<Vec<_>>(),
             vec![("session", "数到 600"), ("session", "01a2379b")],
         );
     }
@@ -566,5 +882,324 @@ mod tests {
             steps_auto_resume(&[step(true), step(false)], true),
             "还有一步所属的任务不在等确认：那一步会接着跑"
         );
+    }
+
+    // ── 托盘上的「需要你处理」提示（v0.10.1 需求1 C-5）──
+
+    fn titles(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn tray_tooltip_is_just_the_app_name_when_nothing_waits() {
+        assert_eq!(tray_tooltip(false, &[]), "Jishu Hub");
+        assert_eq!(tray_tooltip(true, &[]), "Jishu Hub");
+    }
+
+    /// 三行：应用名 / 条数 / 标题（最近的在前）。条数和左栏入口的角标同一个口径。
+    #[test]
+    fn tray_tooltip_counts_and_names_what_waits() {
+        assert_eq!(
+            tray_tooltip(false, &titles(&["修登录页"])),
+            "Jishu Hub\n1 项需要你处理\n修登录页"
+        );
+        assert_eq!(
+            tray_tooltip(false, &titles(&["修登录页", "写周报", "整理仓库"])),
+            "Jishu Hub\n3 项需要你处理\n修登录页、写周报、整理仓库"
+        );
+    }
+
+    /// 英文界面下托盘也说英文，用的还是界面上「需要你处理」的那个词面。
+    #[test]
+    fn tray_tooltip_speaks_english_in_the_english_interface() {
+        assert_eq!(
+            tray_tooltip(true, &titles(&["Fix the login page"])),
+            "Jishu Hub\n1 needs your attention\nFix the login page"
+        );
+        assert_eq!(
+            tray_tooltip(true, &titles(&["Fix the login page", "Write the report"])),
+            "Jishu Hub\n2 need your attention\nFix the login page, Write the report"
+        );
+    }
+
+    /// Windows 只给悬停提示 128 个位置（含结尾的 0），托盘库不替我们截断：标题再长，条数要留全，
+    /// 结尾用省略号收住；不把一个字劈成两半，放得下的字放满。
+    #[test]
+    fn tray_tooltip_stays_inside_what_windows_shows() {
+        let units = |s: &str| s.chars().map(char::len_utf16).sum::<usize>();
+        let long = "很".repeat(200);
+        let tip = tray_tooltip(false, &titles(&[&long, "第二个"]));
+        assert!(units(&tip) <= TRAY_TIP_MAX_UNITS, "超了：{}", units(&tip));
+        assert!(tip.ends_with('…'), "截断处要有省略号：{tip:?}");
+        assert!(
+            tip.starts_with("Jishu Hub\n2 项需要你处理\n很"),
+            "条数不能被截掉：{tip:?}"
+        );
+        // 只有 emoji（每个占两个位置）的标题：截断后每个字符还是完整的，而且放满了
+        let emoji = "😀".repeat(100);
+        let tip = tray_tooltip(false, &titles(&[&emoji]));
+        let body = tip.strip_suffix('…').expect("这么长的标题该被截");
+        assert!(
+            units(body) + 1 <= TRAY_TIP_MAX_UNITS,
+            "超了：{}",
+            units(&tip)
+        );
+        assert!(
+            units(&format!("{body}😀…")) > TRAY_TIP_MAX_UNITS,
+            "还能再放一个字却没放"
+        );
+        assert!(body.ends_with('😀'), "把一个字劈成了两半：{body:?}");
+    }
+
+    /// 悬停提示固定三行：标题里的换行、制表符压成空格，不让标题自己另起一行；两头的空格去掉。
+    #[test]
+    fn tray_tooltip_keeps_each_part_on_its_own_line() {
+        assert_eq!(
+            tray_tooltip(false, &titles(&["第一行\r\n第二行\t缩进"])),
+            "Jishu Hub\n1 项需要你处理\n第一行 第二行 缩进"
+        );
+        assert_eq!(
+            tray_tooltip(false, &titles(&["  第一行 \r\n\r\n 第二行  "])),
+            "Jishu Hub\n1 项需要你处理\n第一行 第二行"
+        );
+    }
+
+    /// 显示过的那一份和这次一样就不动托盘；条数变了、都处理完了、换了界面语言才再写。
+    #[test]
+    fn tray_is_left_alone_when_nothing_changed() {
+        let busy = TrayShown::for_attention(false, &titles(&["修登录页"]));
+        assert_eq!(
+            busy,
+            TrayShown {
+                tooltip: "Jishu Hub\n1 项需要你处理\n修登录页".to_string(),
+                dot: true,
+            }
+        );
+        // 刚建出来：总是要写一遍
+        assert_eq!(tray_change(None, &busy), Some(busy.clone()));
+        // 没变：不动
+        assert_eq!(tray_change(Some(&busy), &busy), None);
+        // 都处理完了：提示回到应用名、红点收掉
+        let calm = TrayShown::for_attention(false, &[]);
+        assert_eq!(
+            calm,
+            TrayShown {
+                tooltip: "Jishu Hub".to_string(),
+                dot: false,
+            }
+        );
+        assert_eq!(tray_change(Some(&busy), &calm), Some(calm.clone()));
+        // 又多了一件：提示要改（条数和多出来的那个标题都写对）
+        let busier = TrayShown::for_attention(false, &titles(&["修登录页", "写周报"]));
+        assert_eq!(
+            busier.tooltip,
+            "Jishu Hub\n2 项需要你处理\n修登录页、写周报"
+        );
+        assert_eq!(tray_change(Some(&busy), &busier), Some(busier));
+        // 换了界面语言、条数没变：提示也要改
+        let english = TrayShown::for_attention(true, &titles(&["修登录页"]));
+        assert_eq!(
+            english.tooltip,
+            "Jishu Hub\n1 needs your attention\n修登录页"
+        );
+        assert_eq!(tray_change(Some(&busy), &english), Some(english));
+    }
+
+    /// 图标只在「红点出现 / 红点收掉」时换：条数变了、语言换了都不用动图标。
+    #[test]
+    fn tray_icon_swaps_only_when_the_dot_appears_or_leaves() {
+        let calm = TrayShown::for_attention(false, &[]);
+        let busy = TrayShown::for_attention(false, &titles(&["修登录页"]));
+        let busier = TrayShown::for_attention(false, &titles(&["修登录页", "写周报"]));
+        let english = TrayShown::for_attention(true, &titles(&["修登录页"]));
+        assert!(
+            !tray_icon_swap(None, &calm),
+            "刚建出来、没有要处理的：建托盘时放的本来就是原图"
+        );
+        assert!(
+            tray_icon_swap(None, &busy),
+            "刚建出来就有要处理的：换成带红点的"
+        );
+        assert!(!tray_icon_swap(Some(&busy), &busier), "条数变了、红点还在");
+        assert!(!tray_icon_swap(Some(&busy), &english), "语言换了、红点还在");
+        assert!(tray_icon_swap(Some(&busy), &calm), "都处理完了：换回原图");
+        assert!(tray_icon_swap(Some(&calm), &busy), "又有事了：换上红点");
+    }
+
+    /// 事件成串来的时候一轮刷新只读一次档案；刷新期间又来了，做完补一轮就够（补完不再滚雪球）。
+    #[test]
+    fn tray_refresh_gate_coalesces_a_burst_into_one_extra_round() {
+        let mut gate = RefreshGate::default();
+        assert!(gate.claim(), "没人在刷新：我来");
+        assert!(!gate.claim(), "正在刷新：记一笔");
+        assert!(!gate.claim(), "又来一笔：还是只记一笔");
+        assert!(gate.finish(), "期间被要过：补一轮");
+        assert!(!gate.finish(), "补的这一轮没人再要：交还");
+        assert!(gate.claim(), "交还之后接得上");
+        assert!(!gate.finish(), "中间没人要：直接交还");
+        assert!(gate.claim(), "上一次交还干净了");
+        assert!(!gate.finish());
+        assert!(gate.claim(), "重复交还之后也接得上");
+    }
+
+    fn solid(w: u32, h: u32, rgba: [u8; 4]) -> tauri::image::Image<'static> {
+        tauri::image::Image::new_owned(rgba.repeat((w * h) as usize), w, h)
+    }
+
+    #[test]
+    fn tray_icon_is_the_original_when_nothing_waits() {
+        let base = solid(32, 32, [10, 20, 30, 255]);
+        let out = tray_icon_with_attention(&base, false);
+        assert_eq!(out.rgba(), base.rgba());
+        assert_eq!((out.width(), out.height()), (32, 32));
+    }
+
+    /// 红点画在右下角：圆心纯红、是个圆、外面一圈浅色描边、不贴图标边；左上四分之三一个像素都不动。
+    #[test]
+    fn tray_icon_gets_one_red_dot_in_the_bottom_right_corner() {
+        let base = [10u8, 20, 30, 255];
+        let out = tray_icon_with_attention(&solid(32, 32, base), true);
+        assert_eq!((out.width(), out.height()), (32, 32));
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            out.rgba()[y * 128 + x * 4..y * 128 + x * 4 + 4]
+                .try_into()
+                .unwrap()
+        };
+        let red = [239u8, 68, 68, 255];
+        assert_eq!(px(23, 23), red, "圆心要纯红");
+        assert_eq!(px(24, 24), red, "圆心要纯红");
+        // 左上四分之三（图标的花纹都在那儿）
+        for y in 0..16 {
+            for x in 0..32 {
+                assert_eq!(px(x, y), base, "({x},{y}) 不该被动");
+            }
+        }
+        for y in 16..32 {
+            for x in 0..16 {
+                assert_eq!(px(x, y), base, "({x},{y}) 不该被动");
+            }
+        }
+        // 圆的：过圆心那一行、那一列纯红的像素一样多；斜方向上够不到那么远（方的就够得到）
+        let run = (0..32).filter(|&x| px(x, 23) == red).count();
+        let column = (0..32).filter(|&y| px(23, y) == red).count();
+        assert_eq!(run, column, "一行 {run}、一列 {column}");
+        assert!(
+            (9..=13).contains(&run),
+            "红点在 32 的图标里直径 11 左右：{run}"
+        );
+        assert_ne!(px(28, 28), red, "斜方向 4.5 个像素外不该还是纯红");
+        // 被动过的像素都在右下角那一块里，而且不贴边
+        let mut touched = Vec::new();
+        for y in 0..32 {
+            for x in 0..32 {
+                if px(x, y) != base {
+                    touched.push((x, y));
+                }
+            }
+        }
+        assert!(
+            touched.iter().all(|&(x, y)| x >= 16 && y >= 16),
+            "动到左上去了：{touched:?}"
+        );
+        assert!(
+            touched.iter().all(|&(x, y)| x < 31 && y < 31),
+            "贴到图标边上了：{touched:?}"
+        );
+        assert!(
+            touched.len() >= 100,
+            "红点连描边要看得见：{}",
+            touched.len()
+        );
+        // 红点外圈是浅色描边，把它和图标底色隔开
+        let ring: Vec<[u8; 4]> = touched
+            .iter()
+            .filter(|&&p| px(p.0, p.1) != red)
+            .map(|&p| px(p.0, p.1))
+            .collect();
+        assert!(
+            ring.iter().any(|c| c[0] > 200 && c[1] > 200 && c[2] > 200),
+            "描边要是浅色：{ring:?}"
+        );
+    }
+
+    /// 红点跟着图标边长放大缩小：应用图标换成 16 或 64 的，圆心和「离圆心半个半径」的地方都还是纯红；
+    /// 再往外（描边之外）不再是红——半径写大了这一条红。
+    #[test]
+    fn tray_dot_scales_with_the_icon() {
+        for (size, red, not_red) in [
+            (16usize, [(11usize, 11usize), (9, 11)], [(11, 5)]),
+            (64, [(48, 49), (38, 49)], [(31, 49)]),
+        ] {
+            let out =
+                tray_icon_with_attention(&solid(size as u32, size as u32, [10, 20, 30, 255]), true);
+            let px = |x: usize, y: usize| -> [u8; 4] {
+                out.rgba()[(y * size + x) * 4..(y * size + x) * 4 + 4]
+                    .try_into()
+                    .unwrap()
+            };
+            for (x, y) in red {
+                assert_eq!(
+                    px(x, y),
+                    [239, 68, 68, 255],
+                    "{size} 的图标：({x},{y}) 该是纯红"
+                );
+            }
+            for (x, y) in not_red {
+                assert_ne!(
+                    px(x, y),
+                    [239, 68, 68, 255],
+                    "{size} 的图标：({x},{y}) 该在红点之外"
+                );
+                assert_eq!(
+                    px(x, y),
+                    [10, 20, 30, 255],
+                    "{size} 的图标：({x},{y}) 不该被动"
+                );
+            }
+        }
+    }
+
+    /// 图标圆角外头是透明的：红点压上去，半透明的边颜色还是红、不是发黑（直通 alpha 的混合）。
+    #[test]
+    fn tray_dot_keeps_its_colour_over_transparent_pixels() {
+        assert_eq!(
+            blend_over([0, 0, 0, 0], [239, 68, 68], 0.5),
+            [239, 68, 68, 128]
+        );
+        assert_eq!(
+            blend_over([10, 20, 30, 255], [239, 68, 68], 0.5),
+            [125, 44, 49, 255]
+        );
+        assert_eq!(
+            blend_over([10, 20, 30, 255], [239, 68, 68], 1.0),
+            [239, 68, 68, 255]
+        );
+        assert_eq!(
+            blend_over([10, 20, 30, 255], [239, 68, 68], 0.0),
+            [10, 20, 30, 255]
+        );
+    }
+
+    /// 仓库里那份托盘库（`third_party/tray-icon`：发布版 0.23.1 加四行）在 Windows 上调系统接口时填了结构体大小。
+    /// 发布版没填，系统就按最老的那版结构读——托盘提示到 64 个字符被硬截（2026-12-09 真机上量到的）。
+    /// 四处都得填（换图标 / 改提示 / 建图标 / 删图标），少一处就红。来历见 `third_party/tray-icon/PATCH.md`。
+    #[test]
+    fn vendored_tray_icon_sets_the_struct_size_on_windows() {
+        const SOURCE: &str =
+            include_str!("../../third_party/tray-icon/src/platform_impl/windows/mod.rs");
+        let source = SOURCE.replace("\r\n", "\n");
+        let literals: Vec<&str> = source.split("NOTIFYICONDATAW {").skip(1).collect();
+        assert_eq!(
+            literals.len(),
+            4,
+            "发布版 0.23.1 里有四处构造 NOTIFYICONDATAW"
+        );
+        for literal in literals {
+            let head: String = literal.chars().take(160).collect();
+            assert!(
+                head.contains("cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,"),
+                "这一处没填 cbSize：{head:?}"
+            );
+        }
     }
 }

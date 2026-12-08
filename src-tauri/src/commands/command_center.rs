@@ -61,11 +61,23 @@ pub(crate) fn service_of(app: &AppHandle) -> Option<Arc<CommandCenterService>> {
 }
 
 /// 告诉界面「这个任务有变化，重读」（写了时间线的变更和不写时间线的变更都走这里）。
+/// 窗口缩在托盘时，「需要你处理」的条数也跟着走到托盘提示上（v0.10.1 需求1 C-5）。
 fn notify_changed(app: &AppHandle, task_id: &str) {
     let _ = app.emit(
         "command-center-event",
         serde_json::json!({ "task_id": task_id }),
     );
+    crate::window_lifecycle::request_tray_attention_refresh(app);
+}
+
+/// v0.10.1 需求1 C-5：托盘悬停提示要的「需要你处理」的任务标题（最近的在前）。
+/// 读不出来就报错——调用方留着上一份提示不动。
+pub(crate) async fn attention_titles_for_tray(app: &AppHandle) -> Result<Vec<String>, String> {
+    let cc = app
+        .try_state::<CommandCenterState>()
+        .ok_or_else(|| "任务指挥台还没有启动".to_string())?;
+    let service = service(&cc)?;
+    blocking(move || service.attention_titles()).await
 }
 
 /// 界面对账「这一轮还在跑吗」（`chat::chat_turn_active`）：进程表说在跑（`process_running`）时，

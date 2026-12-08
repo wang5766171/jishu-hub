@@ -82,6 +82,33 @@ async fn cancel_task_aborts_running_steps_and_voids_requests() {
     assert!(h.svc.cancel_task("no-such-task").await.is_err());
 }
 
+/// 托盘悬停提示要的是「需要你处理」的任务标题，最近的在前，条数和角标同一个口径（v0.10.1 需求1 C-5）。
+#[test]
+fn attention_titles_are_what_the_attention_count_counts_newest_first() {
+    let h = Harness::new();
+    for (i, status, updated) in [
+        (1, TaskStatus::Attention, BASE_MS + 10),
+        (2, TaskStatus::Active, BASE_MS + 90),
+        (3, TaskStatus::Attention, BASE_MS + 50),
+        (4, TaskStatus::Done, BASE_MS + 70),
+    ] {
+        let mut task = sample_task(&format!("t{i}"), status);
+        task.title = format!("标题 {i}");
+        task.updated_at = updated;
+        h.store
+            .insert_task(&task, &TaskContext::default())
+            .unwrap();
+    }
+    let titles = h.svc.attention_titles().unwrap();
+    assert_eq!(
+        titles,
+        vec!["标题 3".to_string(), "标题 1".to_string()],
+        "只要「需要你处理」的，最近更新的在前"
+    );
+    assert_eq!(titles.len(), h.svc.attention_count().unwrap());
+    assert_eq!(h.svc.attention_tasks().unwrap(), vec!["t3", "t1"]);
+}
+
 /// 一页纸批注第 7 条（用户 2026-12-04：「改成自动重试」）：应用重启时还在执行的步骤自动重新
 /// 执行——重新排队，下一轮巡检接着**原来的会话**发指令，指令里带「被重启打断、先确认做到哪了」。
 #[tokio::test]
