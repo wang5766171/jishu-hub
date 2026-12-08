@@ -63,7 +63,8 @@ export interface MemoryListProps {
   onCreate: () => void;
 }
 
-const SELECT_CLASS = "h-(--control-h-md) min-w-0 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus-visible:border-ring";
+// 聚焦时和共用输入框、上面那个搜索框同一个写法（描边换成 ring + 3px 的一圈）：原来只换描边颜色，键盘 Tab 到的时候看不出停在了哪
+const SELECT_CLASS = "h-(--control-h-md) min-w-0 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 export function MemoryList(props: MemoryListProps) {
   const { t } = useTranslation();

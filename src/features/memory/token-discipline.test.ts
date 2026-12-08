@@ -1,7 +1,7 @@
 /**
  * 记忆这一面按令牌重刷的纪律（v0.10.1 需求1 B3-1，风格「紧凑工作台」）。
  *
- * 扫 src/features/memory 下非测试的 .tsx 和两个页面（记忆与进化、个性化指令），守八件事：
+ * 扫 src/features/memory 下非测试的 .tsx 和两个页面（记忆与进化、个性化指令），守九件事：
  * 1. 描边走四档令牌（border-l1..l4），不再用旧的 border-border；
  * 2. 填充走 bg-fill（内嵌说明块 / 条目块），不再用旧的 bg-muted；
  * 3. Tailwind 默认的投影一处不留——浮层用光效令牌；
@@ -9,7 +9,8 @@
  * 5. 列表框是卡片：14px 圆角 + hairline 默认描边 + 卡片面；
  * 6. 搜索框带悬浮提示，提示就是完整的占位文字（占位被截断时鼠标一放看得到全称）；
  * 7. 钉住页自己带不透明的面（背景图配色下不透出底下的消息）；
- * 8. 写死的高度（h-6 ~ h-10）只许出现在登记过的地方（图标和骨架块的尺寸，不是控件）。
+ * 8. 写死的高度（h-6 ~ h-10）只许出现在登记过的地方（图标和骨架块的尺寸，不是控件）；
+ * 9. 两个筛选用的下拉和搜索框的聚焦写法一致（描边换 ring + 3px 的一圈）。
  * jsdom 没有布局，真实像素由场景包 `v0101-ui` 的 UL-20 在开发实例上量。
  */
 import fs from "node:fs";
@@ -132,5 +133,14 @@ describe("记忆这一面按令牌重刷的纪律（v0.10.1 需求1 B3-1）", ()
     expect(offenders).toEqual([]);
     const unused = [...seen.entries()].filter(([, n]) => n === 0).map(([k]) => k).join("；");
     expect([...seen.values()].every((n) => n > 0), `登记了却没再出现：${unused}`).toBe(true);
+  });
+
+  it("两个筛选用的下拉和搜索框的聚焦写法一致：描边换成 ring 之外再叠一圈 3px 的 ring（键盘 Tab 到的时候有看得见的焦点框）", () => {
+    const list = fs.readFileSync(path.resolve(ROOT, "memory-list.tsx"), "utf8");
+    const select = /const SELECT_CLASS = "([^"]+)"/.exec(list)?.[1] ?? "";
+    // 共用输入框和这里的搜索框都是这三句一起写；8 镜头的键盘镜头查出来下拉只换了描边颜色、没有那一圈
+    for (const cls of ["focus-visible:border-ring", "focus-visible:ring-[3px]", "focus-visible:ring-ring/50", "transition-[color,box-shadow]"]) {
+      expect(select, `筛选下拉缺 ${cls}`).toContain(cls);
+    }
   });
 });
