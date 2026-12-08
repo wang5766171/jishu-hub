@@ -113,6 +113,7 @@ export const ContextRing = memo(function ContextRing({
         aria-haspopup="dialog"
         aria-expanded={open}
         title={title}
+        data-context-ring=""
         className={cn(
           "inline-flex h-6 w-6 items-center justify-center rounded-full transition-fast hover:bg-hover",
           tone,
