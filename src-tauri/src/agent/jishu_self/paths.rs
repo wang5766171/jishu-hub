@@ -37,6 +37,23 @@ pub(super) fn standard_global_mcp_path() -> Result<PathBuf, Box<dyn std::error::
     Ok(home()?.join(".config").join("mcp").join("mcp.json"))
 }
 
+/// 写文件之前过的一道闸门（正式构建里什么都不做）：测试换上了临时 home 的时候，要写的路径必须落在它里面。
+/// 落在别处说明隔离被绕开了（比如变异检查把某个取路径的函数改成直接问系统 home）——这时接着写，写的就是
+/// 用户真实的文件。2026-12-09 出过一次：闸门只在一条用例里有，同一次运行里别的用例把真实的
+/// `~/.config/mcp/mcp.json` 写空了。所以挪到这里：凡是按 home 定位、会写用户目录的地方，取到路径先过它。
+pub(crate) fn assert_write_stays_in_test_home(path: &Path) {
+    #[cfg(test)]
+    if let Some(home) = test_home() {
+        assert!(
+            path.starts_with(&home),
+            "测试换上了临时 home，却要往它外面写（{}）——隔离被绕开了，停在写之前",
+            path.display()
+        );
+    }
+    #[cfg(not(test))]
+    let _ = path;
+}
+
 /// 测试隔离（v0.10.1 需求1 C-4 测试期引入）：测试期间把 home 换成一次性临时目录，只对本线程有效，
 /// 守卫离开作用域时还原。**会写用户目录的函数（settings.json / models.json / mcp.json / backups /
 /// `~/.config/mcp/mcp.json`），在测试里调用时必须套上它**——不隔离的话，「不碰用户的文件」全靠被测
@@ -140,4 +157,24 @@ pub(crate) fn mcp_json_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
 /// settings.json/models.json 自动备份目录。
 pub(crate) fn backups_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(agent_dir()?.join("backups"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 写之前的闸门：没换临时 home 时什么都不管（有的用例本来就直接在真实目录上跑，那是它们自己的事）；
+    /// 换了之后，落在它里面的放行，落在它外面的在写之前就红。
+    #[test]
+    fn writes_outside_the_temp_home_are_refused_before_they_happen() {
+        assert_write_stays_in_test_home(Path::new("Z:/nowhere/x.json"));
+        let home = use_temp_home_for_test();
+        assert_write_stays_in_test_home(&home.path().join(".jishu-agent").join("agent").join("settings.json"));
+        let outside = std::env::temp_dir().join("definitely-outside").join("settings.json");
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_write_stays_in_test_home(&outside);
+        }))
+        .is_err();
+        assert!(refused, "要往临时 home 外面写的没有被拦住");
+    }
 }

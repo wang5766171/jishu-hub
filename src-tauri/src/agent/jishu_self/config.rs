@@ -124,6 +124,7 @@ fn upsert_standard_global_mcp(
     entry: Option<&crate::config::McpServerConfig>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let path = super::paths::standard_global_mcp_path()?;
+    super::paths::assert_write_stays_in_test_home(&path);
     let mut root: serde_json::Value = if path.exists() {
         serde_json::from_str(&std::fs::read_to_string(&path)?)
             .unwrap_or_else(|_| serde_json::json!({"mcpServers": {}}))
@@ -157,6 +158,7 @@ pub fn sync_mcp_json(config: &JishuConfig) -> Result<(), Box<dyn std::error::Err
     upsert_standard_global_mcp(hub_entry.as_ref())?;
 
     let mcp_path = super::paths::mcp_json_path()?;
+    super::paths::assert_write_stays_in_test_home(&mcp_path);
 
     let mut root: serde_json::Value = if mcp_path.exists() {
         std::fs::read_to_string(&mcp_path)?
@@ -563,6 +565,7 @@ fn write_config_patch(
         super::session_notices::validate_notices_settings(notices)?;
     }
     let path = jishu_config_path()?;
+    super::paths::assert_write_stays_in_test_home(&path);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -596,6 +599,7 @@ pub fn backup_jishu_config() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let dir = jishu_dir()?;
     std::fs::create_dir_all(&dir)?;
     let backup_dir = jishu_backup_dir()?;
+    super::paths::assert_write_stays_in_test_home(&backup_dir);
     std::fs::create_dir_all(&backup_dir)?;
     let src = jishu_config_path()?;
     let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
@@ -693,6 +697,7 @@ pub(super) fn retire_in_raw(content: &str) -> Result<String, Box<dyn std::error:
 fn write_whole_jishu_config(content: &str) -> Result<(), Box<dyn std::error::Error>> {
     let content = retire_in_raw(content)?;
     let dst = jishu_config_path()?;
+    super::paths::assert_write_stays_in_test_home(&dst);
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -728,6 +733,7 @@ pub fn restore_jishu_backup(backup_path: &str) -> Result<(), Box<dyn std::error:
         let parsed: crate::agent::jishu_self::pi_models_config::PiModelsConfig =
             serde_json::from_str(&content)?;
         let dst = crate::agent::jishu_self::pi_models_config::default_models_path()?;
+        super::paths::assert_write_stays_in_test_home(&dst);
         let json = serde_json::to_string_pretty(&parsed)?;
         crate::util::atomic_write(&dst, format!("{json}\n").as_bytes())?;
         return Ok(());
