@@ -11,6 +11,7 @@
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
  * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
  * UL-22 标题栏窗框融合：一排 40px、没有底线，左区和页面左栏同宽同底同一条右缘线、跟着侧栏一起收起，标签条落在内容的底色上，拖拽区纪律还在。
+ * C 决策信息常驻：UL-24 上下文水位环默认装、窄宽下还在、指挥台会话页签同款；UL-25 用量看板的保温花费单列、和账对得上。
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
@@ -2065,8 +2066,8 @@ export const v0101UiCases = [
     id: "UL-24",
     name: "上下文水位环默认装、窄宽下还在、指挥台的会话页签里是同一个（C-1）",
     feature: "会话页 · 输入区尾部 / 上下文水位环（需求1 C-1）",
-    steps: "读后端：水位环插件是启用的、当前项目里有带水位数据的会话（没有就如实跳过）→ 打开那个会话，量水位环（在、可见、约 24px、提示是「上下文已用 N%」）→ 打开日志中心、视口压到 800 再量 → 整页重载、进指挥台选第一个任务切到「会话」页签再量 → 收尾恢复视口、整页重载收掉右侧栏、回会话工作区",
-    expect: "会话页 1440 和 800 + 右栏展开时水位环都在、可见、尺寸相同（约 24px），提示是「上下文已用 N%」；指挥台会话页签里那个任务的会话有水位数据时同一个环也在",
+    steps: "读后端：水位环插件是启用的、当前项目里有带水位数据的会话（没有就如实跳过）→ 打开那个会话，量水位环（在、可见、约 24px、提示是「上下文已用 N%」），点开看详情、按 Esc 收起 → 打开日志中心、视口压到 800 再量 → 整页重载、进指挥台选第一个任务切到「会话」页签再量 → 收尾恢复视口、整页重载收掉右侧栏、回会话工作区",
+    expect: "会话页 1440 和 800 + 右栏展开时水位环都在、可见、尺寸相同（约 24px），提示是「上下文已用 N%」；点开有详情（已用多少 / 共多少）；指挥台会话页签里那个任务的会话有水位数据时同一个环也在",
     needs: "none",
     restore: async (ctx) => {
       await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
@@ -2122,6 +2123,19 @@ export const v0101UiCases = [
       check(wide, "会话页 1440");
       await ctx.shot("UL24-会话页-1440");
 
+      // 点开有详情（测试清单 B01-CG-16）：弹层里写着已用多少 / 共多少；按 Esc 收起
+      const ringButton = page
+        .locator('button[data-context-ring], button[aria-haspopup="dialog"][title^="上下文已用"]')
+        .first();
+      await ringButton.click();
+      const detail = page.getByText(/已用 [\d.]+[kM]? \/ [\d.]+[kM]? tokens/);
+      await detail.waitFor({ state: "visible", timeout: 5000 });
+      const detailText = (await detail.first().textContent())?.trim() ?? "";
+      await ctx.shot("UL24-会话页-点开详情");
+      await page.keyboard.press("Escape");
+      await ctx.app.sleep(500);
+      if (await detail.count()) throw new Error("按 Esc 之后水位环的详情没收起");
+
       await openFromSessionHub(ctx, "session.dev-log");
       const hasLog = await page.locator("[data-dev-log-panel]").waitFor({ state: "visible", timeout: 8000 }).then(() => true).catch(() => false);
       let narrow = null;
@@ -2160,8 +2174,73 @@ export const v0101UiCases = [
       return {
         样本: `「${title.slice(0, 24)}」`,
         "会话页 1440": wide,
+        "点开详情": detailText,
         "800 + 日志中心": narrow,
         "指挥台会话页签": inCommand ?? "那个任务的会话没有水位数据，没量到",
+      };
+    },
+  },
+  {
+    id: "UL-25",
+    name: "用量看板：保温花费单列，和账对得上（C-2）",
+    feature: "会话页 · 能力中心 → 用量看板 / 用量账（需求1 C-2）",
+    steps: "只读问后端要总览（保温几笔、多少钱、累计成本多少）→ 打开当前项目里一个标题唯一的会话 → 能力中心点「用量看板」→ 等总览读出来 → 对照：账里没有保温就没有「保温花费」那一格；有就那一格写着同样的金额和次数 → 整页重载收掉面板、回会话工作区",
+    expect: "后端的总览带保温各列（老账本打开时补了那张表）；账里没有保温时看板不出现那一格；有保温时那一格的金额和次数与总览一致",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await ctx.app.sleep(2500);
+      await settleWorkspace(ctx);
+      return "整页重载收掉面板、回会话工作区";
+    },
+    // 判别线：后端总览里没有保温各列（记账没接上）/ 账里有保温而看板没有那一格 / 账里没有而看板有 / 金额或次数对不上 —— 会红。
+    // 渠道不支持保温的机器上账里是 0 笔：这里量到的是「没有就不显示」那一半；「有就单列」那一半由用量看板的单测（UP-1）守，
+    // 记账那一段由「真引擎事件流过一遍记账」的 Rust 测试守（夹具是 engine-probe.mjs 录的）。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const overview = await ctx.app.invoke("usage_overview");
+      const totals = overview?.totals;
+      if (!totals || typeof totals.warm_count !== "number" || typeof totals.warm_cost !== "number") {
+        throw new Error("后端的用量总览里没有保温各列——保温记账没接上");
+      }
+      /** 保温花费的写法，和引擎自己的提示一致（也是面板用的规则）：美元、最多六位小数、去掉末尾的 0（至少留三位）。 */
+      const warmMoney = (cost) => `$${cost.toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1")}`;
+      await settleWorkspace(ctx);
+      const opened = await openASession(ctx);
+      if (!opened) ctx.skip("当前项目一个标题唯一的会话都没有——用量看板要有打开的会话才进得去");
+      await openFromSessionHub(ctx, "session.usage");
+      await page.getByText("用量总览", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+      // 总览读到之后才有「会话数」那一格
+      await page.getByText("会话数", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+      /** 写着某个标签的那一格里的全部文字（按长相找，不认标记）。 */
+      const tileText = async (label) =>
+        (await page.getByText(label, { exact: true }).locator("xpath=ancestor::div[contains(@class,'rounded-md')][1]").first().textContent()) ?? "";
+      const warmLabels = await page.getByText("保温花费", { exact: true }).count();
+      const marked = await page.locator("[data-usage-warm]").count();
+      if (warmLabels !== marked) throw new Error(`「保温花费」那一格：按文字找到 ${warmLabels} 处、按标记找到 ${marked} 处——对不上`);
+      let shown = null;
+      if (totals.warm_count > 0) {
+        if (warmLabels !== 1) throw new Error(`账里有 ${totals.warm_count} 笔保温，看板上却没有「保温花费」那一格`);
+        const text = (await tileText("保温花费")).trim();
+        const wantCost = warmMoney(totals.warm_cost);
+        if (!text.includes(wantCost)) throw new Error(`「保温花费」那一格写的是「${text}」，账里是 ${wantCost}`);
+        if (!text.includes(`保温 ${totals.warm_count} 次`)) throw new Error(`「保温花费」那一格写的是「${text}」，账里是 ${totals.warm_count} 次`);
+        shown = text;
+      } else if (warmLabels) {
+        throw new Error("账里一笔保温都没有，看板上却有「保温花费」那一格");
+      }
+      // 累计成本那一格还是回合的数
+      if ((await page.getByText("累计成本", { exact: true }).count()) === 1) {
+        const costText = (await tileText("累计成本")).trim();
+        if (!costText.includes(`¥${totals.total_cost.toFixed(2)}`)) {
+          throw new Error(`「累计成本」那一格写的是「${costText}」，账里回合成本是 ${totals.total_cost.toFixed(2)}`);
+        }
+      }
+      await ctx.shot("UL25-用量看板");
+      return {
+        样本: `「${opened.title.slice(0, 24)}」`,
+        账: { 保温笔数: totals.warm_count, 保温花费: totals.warm_cost, 累计成本: totals.total_cost },
+        看板: { 保温那一格: shown ?? "账里没有保温，不出现" },
       };
     },
   },
