@@ -25,8 +25,9 @@ jobs:
           node-version: 24
           cache: 'npm'
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      # 和 ci.yml 钉同一个版本：本地、Windows CI、macOS 打包是同一个编译器。
+      - name: Install Rust (pinned to the version used locally)
+        uses: dtolnay/rust-toolchain@1.96.0
         with:
           targets: x86_64-apple-darwin, aarch64-apple-darwin
 
