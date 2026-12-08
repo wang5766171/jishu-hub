@@ -361,8 +361,9 @@ async function waitOutputFlowing(ctx, budgetMs) {
  * 调用之后核对窗口真的可见了，没可见就抛错：此前只打印一句 shown，窗口其实没回来也报「成功」
  * （run.mjs 以 windowsHide 启动 PowerShell，这个进程的第一次 ShowWindow 会被启动参数顶掉——
  * 所以先空调一次，再真调；收口批 SK-CM-3 第一次跑就是这样「叫回来了」却一直不可见）。
+ * 导出给 v0.10.1 的托盘场景包（blocks/tray.mjs）用。
  */
-const showBuildWindow = async (ctx, hwnd) => {
+export const showBuildWindow = async (ctx, hwnd) => {
   const out = await withWindow(
     ctx,
     hwnd,
@@ -377,7 +378,7 @@ public class W2 { [DllImport("user32.dll")] public static extern bool ShowWindow
 };
 
 /** 像用户点 × 一样把窗口缩进托盘：首次关闭弹窗里不勾「记住」、选「最小化到托盘」（不改用户的设置）。 */
-async function hideToTray(ctx, hwnd) {
+export async function hideToTray(ctx, hwnd) {
   const { page } = ctx;
   await closeBuildWindow(ctx, hwnd);
   const dialog = page.locator("[data-close-dialog]");
