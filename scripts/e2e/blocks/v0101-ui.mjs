@@ -11,11 +11,13 @@
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
  * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
  * UL-22 标题栏窗框融合：一排 40px、没有底线，左区和页面左栏同宽同底同一条右缘线、跟着侧栏一起收起，标签条落在内容的底色上，拖拽区纪律还在。
- * C 决策信息常驻：UL-24 上下文水位环默认装、窄宽下还在、指挥台会话页签同款；UL-25 用量看板的保温花费单列、和账对得上。
+ * C 决策信息常驻：UL-24 上下文水位环默认装、窄宽下还在、指挥台会话页签同款；UL-25 用量看板的保温花费单列、和账对得上；
+ * UL-26 回合花销挂件默认装、和账对得上、没有价格信息时不冒充 0。
  * UL-15 的分支徽标只在 git 仓库的项目里出现：当前项目没有时经「+」切到环境变量 JISHU_UI_GIT_PROJECT
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
+import { formatMoney } from "../../lib/money.mjs";
 import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage } from "./command-center.mjs";
 
@@ -2184,14 +2186,23 @@ export const v0101UiCases = [
     id: "UL-25",
     name: "用量看板：保温花费单列，和账对得上（C-2）",
     feature: "会话页 · 能力中心 → 用量看板 / 用量账（需求1 C-2）",
-    steps: "只读问后端要总览（保温几笔、多少钱、累计成本多少）→ 打开当前项目里一个标题唯一的会话 → 能力中心点「用量看板」→ 等总览读出来 → 对照：账里没有保温就没有「保温花费」那一格；有就那一格写着同样的金额和次数 → 整页重载收掉面板、回会话工作区",
+    steps: "只读问后端要总览（保温几笔、多少钱、累计成本多少）→ 打开当前项目里一个标题唯一的会话 → 能力中心点「用量看板」→ 等总览读出来 → 对照：账里没有保温就没有「保温花费」那一格；有就那一格写着同样的金额和次数 → 收尾把看板收起为胶囊、回会话工作区",
     expect: "后端的总览带保温各列（老账本打开时补了那张表）；账里没有保温时看板不出现那一格；有保温时那一格的金额和次数与总览一致",
     needs: "none",
+    // 面板的开合是记着的，整页重载收不掉它（第一版写的就是重载——面板一直开着，被 UL-26 的截图拍到了）。
+    // 产品里面板用完的常态就是「收起为胶囊」，收尾照这个来。
     restore: async (ctx) => {
-      await ctx.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-      await ctx.app.sleep(2500);
+      const panel = ctx.page.locator('[data-panel-id="session.usage"]');
+      if (await panel.count()) {
+        await panel
+          .locator('button[title="收起为胶囊"], button[title="Collapse to capsule"]')
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => {});
+        await ctx.app.sleep(400);
+      }
       await settleWorkspace(ctx);
-      return "整页重载收掉面板、回会话工作区";
+      return "用量看板收起为胶囊（面板用完的常态）、回会话工作区";
     },
     // 判别线：后端总览里没有保温各列（记账没接上）/ 账里有保温而看板没有那一格 / 账里没有而看板有 / 金额或次数对不上 —— 会红。
     // 渠道不支持保温的机器上账里是 0 笔：这里量到的是「没有就不显示」那一半；「有就单列」那一半由用量看板的单测（UP-1）守，
@@ -2203,8 +2214,6 @@ export const v0101UiCases = [
       if (!totals || typeof totals.warm_count !== "number" || typeof totals.warm_cost !== "number") {
         throw new Error("后端的用量总览里没有保温各列——保温记账没接上");
       }
-      /** 保温花费的写法，和引擎自己的提示一致（也是面板用的规则）：美元、最多六位小数、去掉末尾的 0（至少留三位）。 */
-      const warmMoney = (cost) => `$${cost.toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1")}`;
       await settleWorkspace(ctx);
       const opened = await openASession(ctx);
       if (!opened) ctx.skip("当前项目一个标题唯一的会话都没有——用量看板要有打开的会话才进得去");
@@ -2222,7 +2231,7 @@ export const v0101UiCases = [
       if (totals.warm_count > 0) {
         if (warmLabels !== 1) throw new Error(`账里有 ${totals.warm_count} 笔保温，看板上却没有「保温花费」那一格`);
         const text = (await tileText("保温花费")).trim();
-        const wantCost = warmMoney(totals.warm_cost);
+        const wantCost = formatMoney("$", totals.warm_cost);
         if (!text.includes(wantCost)) throw new Error(`「保温花费」那一格写的是「${text}」，账里是 ${wantCost}`);
         if (!text.includes(`保温 ${totals.warm_count} 次`)) throw new Error(`「保温花费」那一格写的是「${text}」，账里是 ${totals.warm_count} 次`);
         shown = text;
@@ -2241,6 +2250,148 @@ export const v0101UiCases = [
         样本: `「${opened.title.slice(0, 24)}」`,
         账: { 保温笔数: totals.warm_count, 保温花费: totals.warm_cost, 累计成本: totals.total_cost },
         看板: { 保温那一格: shown ?? "账里没有保温，不出现" },
+      };
+    },
+  },
+  {
+    id: "UL-26",
+    name: "回合花销挂件默认装，和账对得上；没有价格信息时不冒充 0（C-3）",
+    feature: "会话页 · 输入区尾部 / 回合花销挂件（需求1 C-3）",
+    steps: "读后端：回合花销插件是启用的 → 挑一个标题唯一、后端记着用量的会话（有价格信息的优先），打开它 → 只读问这个会话的用量（本轮、累计、保温）→ 对照输入区那一行：有价格信息 → 挂件在，本轮金额、保温那一段和账一样，落在水位环左边、和环同一行；一点价格信息都没有 → 挂件不在 → 挂件在的时候：打开日志中心、视口压到 800 再量（文字收成图标，还在那一行上）→ 收尾恢复视口、整页重载、回会话工作区",
+    expect: "插件默认启用；有价格信息时挂件写的数和账对得上、在水位环左边、和环同一行；800 + 右栏时文字收成图标不折行；没有价格信息时挂件不出现、不写 0",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
+      await ctx.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await ctx.app.sleep(2500);
+      await settleWorkspace(ctx);
+      return "视口恢复、整页重载收掉面板、回会话工作区";
+    },
+    // 判别线：插件清单里没有它（后端没登记）/ 被启用着却画不出来 / 金额或保温那一段和账对不上 / 跑到水位环右边或另一行 /
+    // 没有价格信息却画了一个 0 / 800 + 右栏时文字没收起 —— 会红。
+    // 引擎没报价格的模型（比如免费的 flash）记下来是 0：那是「不知道价格」，挂件不画——
+    // 想看挂件长什么样，要配套餐价格（~/.jishu-hub/usage-pricing.json）或换有价格的模型。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const plugins = await ctx.app.invoke("plugin_list").catch(() => null);
+      const widget = (plugins?.plugins ?? []).find((p) => p.id === "session.turn-cost");
+      if (!widget) throw new Error("插件清单里没有「回合花销」——后端的内置清单没登记");
+      if (!widget.enabled) ctx.skip("「回合花销」在这台机器上被停用了——默认装的前提不成立");
+      const sessions = await listSessions(ctx);
+      if (!sessions.length) ctx.skip("当前项目一个会话都没有——挂件要有对话过的会话才有账可对");
+      const titles = await ctx.app.listSessionTitles(60);
+      // 样本按属性挑：标题唯一、后端记着用量；有价格信息（累计大于 0 或有保温）的优先
+      let sample = null;
+      let usage = null;
+      for (const s of sessions) {
+        const title = s.display_name || s.id.slice(0, 8);
+        if (titles.filter((t) => t === title).length !== 1) continue;
+        // 只读：这个会话在账本里的一行
+        const u = await ctx.app.invoke("get_session_usage", { sessionId: s.id }).catch(() => null);
+        if (!u || typeof u.turn_cost !== "number") continue;
+        if (!sample) {
+          sample = s;
+          usage = u;
+        }
+        if (u.total_cost > 0 || u.warm_count > 0) {
+          sample = s;
+          usage = u;
+          break;
+        }
+      }
+      if (!sample) ctx.skip("当前项目里没有「标题唯一、而且后端记着用量」的会话");
+      const title = sample.display_name || sample.id.slice(0, 8);
+      const hasPrice = usage.total_cost > 0 || usage.warm_count > 0;
+      const wantParts = [];
+      if (usage.total_cost > 0) wantParts.push(`本轮 ${formatMoney("¥", usage.turn_cost)}`);
+      if (usage.warm_count > 0) wantParts.push(`保温 ${formatMoney("$", usage.warm_cost)}`);
+      /** 挂件此刻的样子。按长相找（悬浮提示的开头），不认新标记——标记不在而提示在，照样量得到。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const marked = document.querySelector("[data-turn-cost]");
+          const byLook =
+            marked ??
+            [...document.querySelectorAll("span[title]")].find((x) =>
+              /^(本轮花费 |这场对话没有记到回合花费)/.test(x.getAttribute("title") ?? ""),
+            );
+          if (!byLook) return null;
+          const r = byLook.getBoundingClientRect();
+          const ring = document.querySelector("button[data-context-ring]");
+          const rr = ring ? ring.getBoundingClientRect() : null;
+          const parts = [...byLook.querySelectorAll("[data-turn-cost-part]")].map((el) => ({
+            text: el.textContent ?? "",
+            shown: getComputedStyle(el).display !== "none",
+          }));
+          const icon = byLook.querySelector("svg");
+          return {
+            text: byLook.textContent ?? "",
+            title: byLook.getAttribute("title") ?? "",
+            visible: r.width > 0 && r.height > 0,
+            midY: Math.round(r.top + r.height / 2),
+            left: Math.round(r.left),
+            ring: rr ? { midY: Math.round(rr.top + rr.height / 2), left: Math.round(rr.left) } : null,
+            parts,
+            iconShown: icon ? getComputedStyle(icon).display !== "none" : null,
+          };
+        });
+
+      await settleWorkspace(ctx);
+      await ctx.app.openSession({ title });
+      await ctx.app.sleep(1500);
+      const wide = await measure();
+      if (!hasPrice) {
+        if (wide) {
+          throw new Error(`这个会话一点价格信息都没有（累计 0、没有保温），输入区那一行却画了挂件：「${wide.text}」——不该冒充 0`);
+        }
+      } else {
+        if (!wide) {
+          throw new Error(
+            `账里这个会话有价格信息（本轮 ${usage.turn_cost}、累计 ${usage.total_cost}、保温 ${usage.warm_count} 笔），输入区那一行却没找到回合花销挂件`,
+          );
+        }
+        const shownParts = wide.parts.filter((p) => p.shown).map((p) => p.text);
+        if (JSON.stringify(shownParts) !== JSON.stringify(wantParts)) {
+          throw new Error(`挂件写的是 ${JSON.stringify(shownParts)}，账里是 ${JSON.stringify(wantParts)}`);
+        }
+        if (!wide.visible) throw new Error("回合花销挂件不可见");
+        if (wide.ring) {
+          if (wide.left >= wide.ring.left) throw new Error("回合花销挂件跑到了水位环右边——该在环的左边");
+          if (Math.abs(wide.midY - wide.ring.midY) > 4) {
+            throw new Error(`回合花销挂件（中线 ${wide.midY}）和水位环（中线 ${wide.ring.midY}）不在同一行`);
+          }
+        }
+      }
+      await ctx.shot("UL26-会话页-1440");
+
+      let narrow = null;
+      if (wide) {
+        await openFromSessionHub(ctx, "session.dev-log");
+        const hasLog = await page.locator("[data-dev-log-panel]").waitFor({ state: "visible", timeout: 8000 }).then(() => true).catch(() => false);
+        if (hasLog) {
+          const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+          await ctx.app.setViewport({ width: 800, height: viewport.height });
+          await ctx.app.sleep(900);
+          narrow = await measure();
+          if (!narrow || !narrow.visible) throw new Error("800 + 日志中心时回合花销挂件不见了");
+          if (narrow.parts.some((p) => p.shown)) throw new Error("800 + 日志中心时挂件的文字没收起（该只剩图标）");
+          if (narrow.iconShown !== true) throw new Error("800 + 日志中心时挂件的图标没显示");
+          if (narrow.ring && narrow.left >= narrow.ring.left) throw new Error("800 + 日志中心时挂件跑到了水位环右边");
+          await ctx.shot("UL26-会话页-800-日志中心");
+          await ctx.app.setViewport(viewport);
+        } else ctx.warn("日志中心在这台机器上打不开：800 + 右栏那一处没量到");
+      }
+
+      return {
+        样本: `「${title.slice(0, 24)}」`,
+        账: { 本轮: usage.turn_cost, 累计: usage.total_cost, 保温笔数: usage.warm_count, 保温花费: usage.warm_cost },
+        挂件: wide
+          ? {
+              文字: wide.parts.map((p) => p.text),
+              在水位环左边: wide.ring ? wide.left < wide.ring.left : "这个会话没有水位环，没量",
+              悬停提示: wide.title,
+            }
+          : "一点价格信息都没有，不出现",
+        "800 + 日志中心": narrow ? { 文字收起: true, 图标在: narrow.iconShown } : "没量到",
       };
     },
   },
