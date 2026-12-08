@@ -61,6 +61,11 @@ const switchesIn = (config) => Object.fromEntries(NOTICE_KEYS.map((key) => [key,
 /** 两个对象按排好序的键比（不看键的先后）。 */
 const sameSwitches = (a, b) => NOTICE_KEYS.every((key) => a?.[key] === b?.[key]);
 const lastLine = (page, pattern) => page.getByText(pattern).last();
+/** 把一样东西滚到消息区中间、等一拍再截图——打开会话时视图停在开头，长会话看不到底下那几行。 */
+async function lookAt(page, locator) {
+  await locator.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(400);
+}
 
 /**
  * 会话落盘里的用量（只读，和 lib-pw 的「落盘真值」同一个找法：按会话号找最新的那份 jsonl）。
@@ -275,6 +280,8 @@ export const noticeCases = [
         if (missText !== miss.text) throw new Error(`缓存未命中那一行写的是「${missText}」，按落盘的用量该是「${miss.text}」`);
         await expect(lastLine(page, NOTICE_LINES.missZh)).toHaveAttribute("data-notice", "cache_miss");
       }
+      // 截图给人看：有那一行就滚到它，没有就滚到第二轮的回复
+      await lookAt(page, miss.shown ? lastLine(page, NOTICE_LINES.missZh) : page.getByText("好的").last());
       await ctx.shot(miss.shown ? "NT1-第二轮回复下面的缓存未命中" : "NT1-第二轮回复（这一轮没有未命中）");
 
       // 手动压缩：分隔线正下方那一行，token 数和落盘的用量对得上
@@ -312,6 +319,9 @@ export const noticeCases = [
       if (!placement.followsDivider) throw new Error("压缩花费那一行没有排在「上下文已压缩」分隔线后面");
       if (placement.clippedPx > 2) throw new Error(`压缩花费那一行有 ${placement.clippedPx} 像素露不出全貌（消息区没有跟到底）`);
       await ctx.shot("NT1-压缩后-分隔线下面");
+      // 再滚到中间拍一张：贴底时最底下那一行被输入区上方的渐隐盖着，截图里看着发虚
+      await lookAt(page, line);
+      await ctx.shot("NT1-压缩后-居中看");
 
       // 重开会话（读会话文件）：两行还在，写的和直播时一样
       await reloadIntoSession(ctx, { shortId: grown.shortId, keyword: grown.nonce });
@@ -323,6 +333,7 @@ export const noticeCases = [
         const missReopened = (await lastLine(page, NOTICE_LINES.missZh).textContent()).trim();
         if (missReopened !== missText) throw new Error(`重开会话后缓存未命中那一行是「${missReopened}」，直播时是「${missText}」`);
       }
+      await lookAt(page, lastLine(page, NOTICE_LINES.compactZh));
       await ctx.shot("NT1-重开会话");
 
       // 英文界面：两行说英文
@@ -334,6 +345,7 @@ export const noticeCases = [
         await expect(lastLine(page, NOTICE_LINES.missEn)).toBeVisible({ timeout: 20000 });
       }
       const missEnglish = miss.shown ? (await lastLine(page, NOTICE_LINES.missEn).textContent()).trim() : "(这一轮没有未命中)";
+      await lookAt(page, lastLine(page, NOTICE_LINES.compactEn));
       await ctx.shot("NT1-英文");
       await restoreChinese(ctx);
 
@@ -346,6 +358,7 @@ export const noticeCases = [
       await ctx.app.sleep(1500);
       const leftAfterOff = (await page.getByText(NOTICE_LINES.compactZh).count()) + (await page.getByText(NOTICE_LINES.missZh).count());
       if (leftAfterOff) throw new Error(`关掉两个提示开关之后重开会话，会话里还有 ${leftAfterOff} 行提示`);
+      await lookAt(page, page.getByText("上下文已压缩").last());
       await ctx.shot("NT1-关掉开关后重开");
 
       // 再打开、重开会话：以前的提示回来（开关只管画不画）
@@ -353,6 +366,7 @@ export const noticeCases = [
       await reloadIntoSession(ctx, { shortId: grown.shortId, keyword: grown.nonce });
       await expect(lastLine(page, NOTICE_LINES.compactZh)).toBeVisible({ timeout: 20000 });
       if (miss.shown) await expect(lastLine(page, NOTICE_LINES.missZh)).toBeVisible({ timeout: 20000 });
+      await lookAt(page, lastLine(page, NOTICE_LINES.compactZh));
       await ctx.shot("NT1-再打开后重开");
       await settleWorkspace(ctx);
 
