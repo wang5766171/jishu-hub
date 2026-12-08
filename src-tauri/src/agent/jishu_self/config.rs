@@ -123,8 +123,7 @@ fn upsert_hub_entry_in_root(
 fn upsert_standard_global_mcp(
     entry: Option<&crate::config::McpServerConfig>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-    let path = home.join(".config").join("mcp").join("mcp.json");
+    let path = super::paths::standard_global_mcp_path()?;
     let mut root: serde_json::Value = if path.exists() {
         serde_json::from_str(&std::fs::read_to_string(&path)?)
             .unwrap_or_else(|_| serde_json::json!({"mcpServers": {}}))
@@ -817,8 +816,8 @@ mod tests {
         assert_eq!(not_object, json!([]));
     }
 
-    /// 实际生效的保温模式：存了合法值用它，否则 hub 默认；键级保存能写进合法值、null 删键回到默认；
-    /// 不合法的值在落盘前被拦住（这时还没有碰任何文件）。
+    /// 实际生效的保温模式：存了合法值用它，否则 hub 默认；键级补丁能写进合法值、null 删键。
+    ///（真落盘的那一段在 [`cache_warming_saving_touches_the_file_only_for_valid_values`]。）
     #[test]
     fn cache_warming_effective_value_and_saving() {
         use serde_json::json;
@@ -837,11 +836,101 @@ mod tests {
         assert_eq!(merged["retry"]["maxRetries"], json!(3), "别的键不动");
         let merged = merge_config_patch(Some(obj(json!({"cacheWarming": "off"}))), &obj(json!({"cacheWarming": null})), false);
         assert!(merged.get("cacheWarming").is_none(), "null = 删键，回到 hub 默认");
+    }
 
+    /// 真落盘的那一段：不合法的保温模式在碰任何文件之前被拦住，说清能填什么、收到的是什么；合法值落盘；
+    /// null 删键。
+    ///
+    /// **整段在一次性临时 home 里跑**（[`super::super::paths::use_temp_home_for_test`]）。2026-12-08 这条
+    /// 断言原来直接调在真实目录上，「不碰用户的文件」全靠校验是对的——变异检查把校验故意拿掉之后，
+    /// 它把 `cacheWarming: "sometimes"` 写进了用户真实的设置文件。现在先过闸门再写：隔离没盖到的地方
+    /// 一律在写之前红。
+    #[test]
+    fn cache_warming_saving_touches_the_file_only_for_valid_values() {
+        use serde_json::json;
+        // 真实的文件：先记下原样，最后核一字未动（比对只报「变了」，不打印内容）
+        let real_settings = super::jishu_config_path().unwrap();
+        let real_mcp = super::super::paths::standard_global_mcp_path().unwrap();
+        let real_before = (
+            std::fs::read(&real_settings).ok(),
+            std::fs::read(&real_mcp).ok(),
+        );
+
+        let home = super::super::paths::use_temp_home_for_test();
+        let temp_home = home.path().to_path_buf();
+        // 闸门 1：这份文件里不许直接问系统 home（直接问的那一处测试盖不到，写的就是真实文件）
+        let direct_home_lookups = include_str!("config.rs")
+            .matches(&["dirs", "home_dir("].join("::"))
+            .count();
+        assert_eq!(direct_home_lookups, 0, "这份文件里有地方直接问系统 home——改成从 paths 取");
+        // 闸门 2：每一条会写的路径都落在临时 home 里
+        let agent_dir = temp_home.join(".jishu-agent").join("agent");
+        assert_eq!(
+            super::jishu_config_path().unwrap(),
+            agent_dir.join("settings.json"),
+            "测试用的临时 home 没有生效"
+        );
+        assert_eq!(
+            super::jishu_backup_dir().unwrap(),
+            agent_dir.join("backups"),
+            "备份目录没有跟着临时 home 走"
+        );
+        assert_eq!(
+            super::super::paths::mcp_json_path().unwrap(),
+            agent_dir.join("mcp.json"),
+            "agent 目录下的 mcp.json 没有跟着临时 home 走"
+        );
+        assert_eq!(
+            super::super::paths::standard_global_mcp_path().unwrap(),
+            temp_home.join(".config").join("mcp").join("mcp.json"),
+            "user-global 的 mcp.json 没有跟着临时 home 走"
+        );
+        let on_disk = || -> serde_json::Value {
+            std::fs::read_to_string(super::jishu_config_path().unwrap())
+                .expect("设置文件这时已经落盘")
+                .parse()
+                .unwrap()
+        };
+
+        // 不合法的值：拦住；这时任何文件都还没碰
         let err = super::write_config_patch(&json!({"cacheWarming": "sometimes"}), false)
             .expect_err("不合法的保温模式要拦住");
         assert!(err.to_string().contains("off / streaming / idle"), "要说清能填什么：{err}");
         assert!(err.to_string().contains("sometimes"), "要指明收到的是什么：{err}");
+        assert!(
+            !super::jishu_config_path().unwrap().exists(),
+            "被拦住时不能留下文件"
+        );
+        assert!(
+            !super::jishu_backup_dir().unwrap().exists(),
+            "被拦住时不能动备份目录"
+        );
+
+        // 合法的值：落盘，同一次补丁里的别的键照旧写进去
+        super::write_config_patch(
+            &json!({"retry": {"maxRetries": 3}, "cacheWarming": "idle"}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(on_disk()["cacheWarming"], json!("idle"));
+        assert_eq!(on_disk()["retry"]["maxRetries"], json!(3));
+
+        // null = 删键：回到 hub 默认，别的键不动
+        super::write_config_patch(&json!({"cacheWarming": null}), false).unwrap();
+        let saved = on_disk();
+        assert!(saved.get("cacheWarming").is_none(), "null = 删键");
+        assert_eq!(saved["retry"]["maxRetries"], json!(3), "别的键不动");
+        assert_eq!(super::effective_cache_warming_in(&saved), "streaming");
+
+        // 真实的文件一字未动
+        let real_after = (
+            std::fs::read(&real_settings).ok(),
+            std::fs::read(&real_mcp).ok(),
+        );
+        assert!(
+            real_after == real_before,
+            "真实的设置文件在测试期间变了：要么这条测试没隔离干净，要么恰好有别的进程在写它"
+        );
     }
 
     #[test]

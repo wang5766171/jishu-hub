@@ -8,7 +8,7 @@
  *   - 工作区里的文件是 CRLF 也认（规格里照样按 LF 写，脚本自己换）。
  *
  * 用法（仓库根目录；开发实例要先停掉——它占着构建目录）：
- *   node scripts/mutation-check-rust.mjs <规格文件.mjs> [--report <文件>] [--only 0,3]
+ *   node scripts/mutation-check-rust.mjs <规格文件.mjs> [--report <文件>] [--only 0,3] [--no-watch]
  *
  * 规格是一个 .mjs，默认导出（和 mutation-check.mjs 同形）：
  *   export default {
@@ -24,10 +24,17 @@
  * 变异必须是合法代码：编不过不算红（会如实报「编不过」）。
  * 跑的时候不要动别的 Rust 文件——别处的编译错误会被算到变异头上，这一轮的结果就不能算了。
  *
- * --report 把结果写成一份 markdown 表。退出码：0 = 每个变异都让该红的用例红了；1 = 有变异没红 / 规格对不上；2 = 用法不对 / 基线不绿 / 还原失败。
+ * 看门（2026-12-08 加）：变异是故意把代码写坏——哪条测试没隔离、真的去写用户目录，写坏之后写的就是用户的真实
+ * 文件（这天有一条测试把不合法的保温模式写进了真实的 settings.json）。所以开工时给用户那几份配置文件记指纹
+ * （agent 目录下的 settings.json / models.json / mcp.json 和 ~/.config/mcp/mcp.json），基线和每个变异跑完各比一次：
+ * 变了就停下来大声报、这一轮的结果不算。--no-watch 关掉（明知有别的程序正在写它们的时候用）。
+ *
+ * --report 把结果写成一份 markdown 表。退出码：0 = 每个变异都让该红的用例红了；1 = 有变异没红 / 规格对不上；2 = 用法不对 / 基线不绿 / 还原失败 / 用户的真实文件被测试动了。
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -37,12 +44,15 @@ const TAURI = path.join(ROOT, "src-tauri");
 
 const args = process.argv.slice(2);
 const reportAt = args.includes("--report") ? args[args.indexOf("--report") + 1] : undefined;
+const watchOff = args.includes("--no-watch");
 const only = args.includes("--only")
   ? new Set((args[args.indexOf("--only") + 1] ?? "").split(",").filter(Boolean).map(Number))
   : null;
-const positional = args.filter((arg, i) => !arg.startsWith("--") && !["--report", "--only"].includes(args[i - 1]));
+const positional = args.filter(
+  (arg, i) => !arg.startsWith("--") && !["--report", "--only"].includes(args[i - 1]),
+);
 if (positional.length !== 1 || (args.includes("--report") && !reportAt)) {
-  console.error("用法：node scripts/mutation-check-rust.mjs <规格文件.mjs> [--report <文件>] [--only 0,3]");
+  console.error("用法：node scripts/mutation-check-rust.mjs <规格文件.mjs> [--report <文件>] [--only 0,3] [--no-watch]");
   process.exit(2);
 }
 
@@ -115,8 +125,71 @@ if (baseline.compileError || baseline.failed.length || baseline.ran === 0) {
 }
 console.log(`    ${baseline.summaries.join(" | ")}`);
 
+/** 用户真实的配置文件（和 src-tauri/src/agent/jishu_self/paths.rs 同一个定位）：只记指纹，内容不读出来。 */
+const USER_FILES = (() => {
+  const agentRoot = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".jishu-agent");
+  return [
+    ["agent/settings.json", path.join(agentRoot, "agent", "settings.json")],
+    ["agent/models.json", path.join(agentRoot, "agent", "models.json")],
+    ["agent/mcp.json", path.join(agentRoot, "agent", "mcp.json")],
+    ["~/.config/mcp/mcp.json", path.join(os.homedir(), ".config", "mcp", "mcp.json")],
+  ];
+})();
+function fingerprint(file) {
+  try {
+    return `${fs.statSync(file).size}:${createHash("sha256").update(fs.readFileSync(file)).digest("hex")}`;
+  } catch {
+    return "<不存在>";
+  }
+}
+const fingerprintsAtStart = watchOff
+  ? null
+  : new Map(USER_FILES.map(([label, file]) => [label, fingerprint(file)]));
+/** 刚跑完的这一遍有没有动用户的真实文件：动了的话返回是哪几份。 */
+function touchedUserFiles() {
+  if (!fingerprintsAtStart) return [];
+  return USER_FILES.filter(([label, file]) => fingerprint(file) !== fingerprintsAtStart.get(label)).map(
+    ([label]) => label,
+  );
+}
+
+const touchedByBaseline = touchedUserFiles();
+if (touchedByBaseline.length) {
+  console.error(
+    `！！基线这一遍就动了用户的真实文件：${touchedByBaseline.join("、")}——先把它恢复，再查是哪条测试没隔离`,
+  );
+  process.exit(2);
+}
+if (fingerprintsAtStart) {
+  console.log(`    看门：给 ${USER_FILES.length} 份用户配置文件记了指纹，跑的过程中变了会停下来报`);
+}
+
 const squash = (s) => String(s).replace(/\s+/g, "");
 const rows = [];
+function writeReport() {
+  if (!reportAt) return;
+  const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  const bad = rows.filter((r) => r.verdict !== "红了");
+  const lines = [
+    `| 变异 | 应当红在哪 | 实际红的 | 结果 |`,
+    `|---|---|---|---|`,
+    ...rows.map(
+      (r) =>
+        `| ${cell(r.name)} | ${cell(r.expect.join("、"))} | ${cell(r.red.join("、") || "无")} | ${r.verdict === "红了" ? "红了" : `**${cell(r.verdict)}**`} |`,
+    ),
+    ``,
+    bad.length ? `**有 ${bad.length} 个变异没对上**（共 ${rows.length} 个）。` : `**${rows.length} 个变异全部让该红的用例红了。**`,
+    ``,
+    `- 被写坏的文件：\`${spec.target}\``,
+    `- 跑的用例：${filters.map((f) => `\`cargo test --lib ${f}\``).join("、")}`,
+    `- 基线：${baseline.summaries.join("；")}`,
+    `- 跑的时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
+  ];
+  fs.mkdirSync(path.dirname(path.resolve(reportAt)), { recursive: true });
+  fs.writeFileSync(reportAt, lines.join("\n") + "\n");
+  console.log(`报告：${path.resolve(reportAt)}`);
+}
+
 let index = -1;
 for (const m of spec.mutations) {
   index += 1;
@@ -145,6 +218,20 @@ for (const m of spec.mutations) {
     console.error(`还原后 ${spec.target} 和开工时不一字节一样——停下来，先把它恢复`);
     process.exit(2);
   }
+  const touched = touchedUserFiles();
+  if (touched.length) {
+    rows.push({
+      name: m.name,
+      expect: m.expectRed,
+      red: result.failed,
+      verdict: `**测试动了用户的真实文件：${touched.join("、")}**（先把它恢复，再查是哪条测试没隔离）`,
+    });
+    writeReport();
+    console.error(
+      `！！变异「${m.name}」跑的过程中，用户的真实文件被动了：${touched.join("、")}——停下来，不往下做。先恢复文件`,
+    );
+    process.exit(2);
+  }
   const hit = m.expectRed.every((suffix) => result.failed.some((name) => squash(name).endsWith(squash(suffix))));
   const verdict = result.compileError
     ? `编不过（不算红）：${result.errors.join(" / ") || "看 cargo 输出"}`
@@ -159,25 +246,5 @@ for (const m of spec.mutations) {
 
 const bad = rows.filter((r) => r.verdict !== "红了");
 console.log(bad.length ? `有 ${bad.length} 个变异没对上（共 ${rows.length} 个）` : `全部变异都对上了（共 ${rows.length} 个）`);
-if (reportAt) {
-  const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
-  const lines = [
-    `| 变异 | 应当红在哪 | 实际红的 | 结果 |`,
-    `|---|---|---|---|`,
-    ...rows.map(
-      (r) =>
-        `| ${cell(r.name)} | ${cell(r.expect.join("、"))} | ${cell(r.red.join("、") || "无")} | ${r.verdict === "红了" ? "红了" : `**${cell(r.verdict)}**`} |`,
-    ),
-    ``,
-    bad.length ? `**有 ${bad.length} 个变异没对上**（共 ${rows.length} 个）。` : `**${rows.length} 个变异全部让该红的用例红了。**`,
-    ``,
-    `- 被写坏的文件：\`${spec.target}\``,
-    `- 跑的用例：${filters.map((f) => `\`cargo test --lib ${f}\``).join("、")}`,
-    `- 基线：${baseline.summaries.join("；")}`,
-    `- 跑的时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
-  ];
-  fs.mkdirSync(path.dirname(path.resolve(reportAt)), { recursive: true });
-  fs.writeFileSync(reportAt, lines.join("\n") + "\n");
-  console.log(`报告：${path.resolve(reportAt)}`);
-}
+writeReport();
 process.exit(bad.length ? 1 : 0);

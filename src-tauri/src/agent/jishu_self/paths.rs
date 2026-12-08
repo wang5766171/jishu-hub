@@ -22,8 +22,70 @@ pub(crate) fn agent_dir_for_home(home: &Path) -> PathBuf {
     agent_root_for_home(home).join("agent")
 }
 
-fn home() -> Result<PathBuf, Box<dyn std::error::Error>> {
+/// home 的唯一出口：测试里先看有没有换上临时 home（见 [`use_temp_home_for_test`]）。
+/// 按 home 定位的路径都要从这里取，别处直接问系统的话测试盖不到。
+pub(super) fn home() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(test)]
+    if let Some(home) = test_home() {
+        return Ok(home);
+    }
     dirs::home_dir().ok_or("Cannot find home directory".into())
+}
+
+/// user-global standard MCP 配置（`~/.config/mcp/mcp.json`）：不在 agent 目录下，按 home 定位。
+pub(super) fn standard_global_mcp_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(home()?.join(".config").join("mcp").join("mcp.json"))
+}
+
+/// 测试隔离（v0.10.1 需求1 C-4 测试期引入）：测试期间把 home 换成一次性临时目录，只对本线程有效，
+/// 守卫离开作用域时还原。**会写用户目录的函数（settings.json / models.json / mcp.json / backups /
+/// `~/.config/mcp/mcp.json`），在测试里调用时必须套上它**——不隔离的话，「不碰用户的文件」全靠被测
+/// 代码是对的：代码被改坏时（变异检查就是故意改坏）测试写的就是用户真实的设置文件。
+#[cfg(test)]
+pub(crate) fn use_temp_home_for_test() -> TestHome {
+    TestHome::new()
+}
+
+#[cfg(test)]
+pub(crate) struct TestHome {
+    _dir: tempfile::TempDir,
+    previous: Option<PathBuf>,
+}
+
+#[cfg(test)]
+impl TestHome {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let previous = TEST_HOME.with(|cell| cell.borrow_mut().replace(home));
+        TestHome {
+            _dir: dir,
+            previous,
+        }
+    }
+
+    /// 这次换上的 home。
+    pub(crate) fn path(&self) -> &Path {
+        self._dir.path()
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestHome {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TEST_HOME.with(|cell| *cell.borrow_mut() = previous);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn test_home() -> Option<PathBuf> {
+    TEST_HOME.with(|cell| cell.borrow().clone())
 }
 
 pub(crate) fn agent_root() -> Result<PathBuf, Box<dyn std::error::Error>> {

@@ -504,6 +504,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - 测试计数与基线对账：增减说不清就查清再提交。长命令走管道必须取真实退出码。
 - 新写或补写的用例要确认它真管事：把被测代码故意写坏，看该红的用例红不红——`node scripts/mutation-check.mjs <规格文件.mjs>`（「应当红在哪」在跑之前就写进规格；规格怎么写见脚本头部）。变异必须是合法代码：写坏了语法是整个文件加载失败，一条红的都抓不到，不算红。
 - Rust 单测同样要做变异检查——`node scripts/mutation-check-rust.mjs <规格文件.mjs>`（规格写法相同，`test` 写 `cargo test --lib` 的过滤串；被写坏的文件可以有在途改动，还原用的是内存里的原件；先原样跑一遍当基线；要先停掉开发实例）。跑的时候不要动别的 Rust 文件：别处的编译错误会被算到变异头上。
+- **会写用户目录的函数，在测试里必须隔离**（`src-tauri` 里用 `agent::jishu_self::paths::use_temp_home_for_test()` 把 home 换成一次性临时目录，并且写之前先断言每一条会写的路径都落在临时目录里）。「不碰用户的文件」不能靠被测代码是对的——变异检查就是故意把它改坏，2026-12-08 有一条没隔离的测试因此把不合法的保温模式写进了真实的 `settings.json`。按 home 定位的路径一律从 `paths` 取（含 `~/.config/mcp/mcp.json`），别处直接问 `dirs::home_dir()` 的话测试盖不到。变异检查工具另带看门：用户那几份配置文件在跑的过程中变了就停下来报（`--no-watch` 关掉）。
 - CI（`.github/workflows/ci.yml`）只跑前端类型检查、前端测试与 Rust **库**测试（`cargo test --lib`）：`src-tauri/tests/` 下的集成与守卫测试、端到端、打包守卫都不在 CI，需本地执行。
 
 ### 12.2 架构守卫（测试即 linter）
