@@ -97,6 +97,10 @@ describe("noticeLine · English", () => {
     expect(line({ kind: "reasoning_drop", tokens: 1, provider: "OpenAI", noun: ["reasoning item", "reasoning items"] })).toBe(
       "OpenAI dropped 1 reasoning item",
     );
+    // Anthropic 的叫 thinking block——不跟着 OpenAI 的词走
+    expect(line({ kind: "reasoning_drop", tokens: 1, provider: "Anthropic", noun: ["thinking block", "thinking blocks"] })).toBe(
+      "Anthropic dropped 1 thinking block",
+    );
   });
 });
 

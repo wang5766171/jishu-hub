@@ -574,25 +574,28 @@ describe("streamStore session notices（v0.10.1 需求1 D11 甲）", () => {
     session_id: SID,
   });
 
-  it("提示接在流的内容后面；连着的两次保温合成一条（钱累加）、注解不一样的不合；别的类各占一行", () => {
+  it("提示接在流的内容后面；连着的两次保温合成一条（钱累加）、注解不一样的不合、别的类不合；各类各占一行", () => {
     streamStore.drop(SID);
     streamStore.start(SID, "你好");
     streamStore.push(SID, chunk({ kind: "text_delta", delta: "回复" }));
     streamStore.push(SID, notice({ kind: "cache_warming", cost: 0.05 }));
     streamStore.push(SID, notice({ kind: "cache_warming", cost: 0.05 }));
-    streamStore.push(SID, notice({ kind: "cache_warming", cost: 1, note: "other" }));
+    // 保温之后紧跟另一类（注解一样都是「没有」）：不往保温上合
     streamStore.push(
       SID,
       notice({ kind: "cache_miss", tokens: 50_000, cost: 4.95, idle_ms: 1_215, model_changed: false }),
     );
+    streamStore.push(SID, notice({ kind: "cache_warming", cost: 1, note: "other" }));
+    streamStore.push(SID, notice({ kind: "cache_warming", cost: 0.05 }));
     expect(streamStore.getState(SID)?.content).toEqual([
       { type: "text", text: "回复" },
       { type: "notice", notice: { kind: "cache_warming", cost: 0.1 } },
-      { type: "notice", notice: { kind: "cache_warming", cost: 1, note: "other" } },
       {
         type: "notice",
         notice: { kind: "cache_miss", tokens: 50_000, cost: 4.95, idle_ms: 1_215, model_changed: false },
       },
+      { type: "notice", notice: { kind: "cache_warming", cost: 1, note: "other" } },
+      { type: "notice", notice: { kind: "cache_warming", cost: 0.05 } },
     ]);
     // 提示之后再来正文：另起一块，不往提示上接
     streamStore.push(SID, chunk({ kind: "text_delta", delta: "继续" }));
