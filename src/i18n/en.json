@@ -385,6 +385,12 @@
     "usageEstThinking": "Thinking",
     "usageEstTool": "Tools",
     "usageCompactions": "Compacted {{count}} times",
+    "turnCostThisTurn": "This turn {{cost}}",
+    "turnCostWarm": "Warming {{cost}}",
+    "turnCostTitle": "This turn cost {{turn}} (warming excluded); session total {{total}}. ",
+    "turnCostNoTurnCost": "No turn cost recorded for this conversation (the engine reports no price for this model). ",
+    "turnCostWarmSummary": "Cache warming {{cost}} ({{count}} times, at list price, counted separately). ",
+    "turnCostNoWarm": "No cache warming cost.",
     "usageEstMessage": "Messages",
     "usageEstHelp": "Composition of generated content (estimated): messages = prose text; thinking = reasoning; tools (incl. MCP) = tool-call arguments.",
     "usageCacheHit": "Avg. cache hit rate",
@@ -1467,6 +1473,10 @@
       "placeholder": "Search messages…",
       "noResults": "No matches",
       "messageIndex": "Msg"
+    },
+    "turnCost": {
+      "name": "Turn Cost",
+      "description": "Shows what the latest turn cost beside the input box; cache warming cost is listed separately, and nothing shows when there is no price info"
     },
     "contextRing": {
       "name": "Context Watermark Ring",

@@ -346,6 +346,8 @@ fn add_hybrid(dir_path: &str, ctx: &ExecutionContext) -> Result<(), CliError> {
     // 评审 P1-19：组合件三段守卫（菜单 ≤5 / agent-tool 名唯一 / 语言接管
     // 互斥）在写盘前过闸——与 save_composed_manifest 同源守卫（抽取版），
     // 失败给中文错误（fail loud，exit 2），不产生半装目录。
+    // v0.10.1 需求1 C-3：和内置会话插件重名的也在这时拦（装了也会被内置的挡住）。
+    agent::plugin::reject_builtin_session_id_collision(&id).map_err(CliError::InvalidArg)?;
     agent::plugin::validate_composed_guards(&id, &value).map_err(CliError::InvalidArg)?;
     // 确认卡展示元数据（name/mount 兜底同 composed_session_plugin_specs）。
     let name = value

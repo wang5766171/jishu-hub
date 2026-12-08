@@ -28,6 +28,7 @@ function row(over: Partial<SessionUsage> = {}): SessionUsage {
     updatedAt: 1,
     warmCost: 0,
     warmCount: 0,
+    turnCost: 0,
     ...over,
   };
 }
@@ -71,8 +72,6 @@ describe("session-usage 缓存层（v0.8.0 需求10：SQLite 权威、前端只�
       input_tokens: 100,
       output_tokens: 50,
       total_cost: 0.01,
-      warm_input: 196_000,
-      warm_output: 22,
       warm_cost: 0.0082,
       warm_count: 2,
     });
@@ -87,5 +86,13 @@ describe("session-usage 缓存层（v0.8.0 需求10：SQLite 权威、前端只�
     expect(usage.warmCost).toBe(0);
     expect(usage.warmCount).toBe(0);
     expect(usage.totalCost).toBe(0);
+  });
+
+  // v0.10.1 需求1 C-3：本轮花费单独一个字段
+  it("SU-3 本轮花费各走各的字段：turnCost 是本轮，totalCost 还是整场对话的累计", () => {
+    const usage = sessionUsageFromRow({ total_cost: 0.05, turn_cost: 0.012 });
+    expect(usage.turnCost).toBeCloseTo(0.012);
+    expect(usage.totalCost).toBeCloseTo(0.05);
+    expect(sessionUsageFromRow({ total_cost: 0.05 }).turnCost).toBe(0);
   });
 });

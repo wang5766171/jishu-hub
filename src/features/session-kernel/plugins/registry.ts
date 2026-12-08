@@ -16,6 +16,9 @@ import "@/features/session-kernel/capabilities/actions";
 import { composedPlugins, composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { artifactsPlugin } from "./builtin/artifacts";
 import { streamStatusPlugin } from "./builtin/stream-status";
+// v0.10.1 需求1 C-3：回合花销排在水位环前面——同一行里它落在环的左边，
+//「水位环 | 模型 | 思考档」这个用户定过的次序不变。
+import { turnCostPlugin } from "./builtin/turn-cost";
 import { contextRingPlugin } from "./builtin/context-ring";
 import { todoBoardPlugin } from "./builtin/todo-board";
 import { agentPreconnectPlugin } from "./builtin/agent-preconnect";
@@ -45,6 +48,7 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   messageSearchPlugin,
   artifactsPlugin,
   streamStatusPlugin,
+  turnCostPlugin,
   contextRingPlugin,
   // v0.9.5 需求12：待办看板（右上角悬浮列表，rpiv-todo 快照可视化）——
   // 注意它**不进后端 builtin_session_plugin_specs**（无独立管理条目）：

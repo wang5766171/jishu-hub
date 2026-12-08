@@ -172,9 +172,13 @@ JishuPlugin.register("session.menu-data-page", {
 
 ### 模板 3：混合式（会话侧，TOML + component.js）
 
+> 内置已经有「回合花销」挂件（`session.turn-cost`：读用量账本，默认装，用户不用自己装）。
+> **id 和内置会话插件同名的自制件会被内置的挡住**（内置登记优先），照不出你写的东西——
+> 这个模板当示例用 `-demo` 后缀；用户只是想看花销的话，告诉他用内置的就行，不用再写一个。
+
 ```toml
 [plugin]
-id = "session.turn-cost"
+id = "session.turn-cost-demo"
 name = "轮次花销"
 description = "每轮结束在输入框旁显示本轮花销"
 kind = "session-composed"
@@ -191,7 +195,7 @@ mount = "composer-trailing"
 `component.js`（同目录）：
 
 ```js
-JishuPlugin.register("session.turn-cost", {
+JishuPlugin.register("session.turn-cost-demo", {
   version: 1,
   component: (api) => (props) => {
     const turns = props.payload.turns ?? [];

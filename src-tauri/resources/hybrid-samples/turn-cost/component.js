@@ -1,11 +1,15 @@
-// 回合花销（需求25 P3 验收件样例）：turns 源 × composer-trailing 挂载 ×
+// 回合花销样例（需求25 P3 验收件样例）：turns 源 × composer-trailing 挂载 ×
 // @file: 混合代码组件。API v1 契约：无 import、无 JSX，元素经 h() 构造，
 // 尾调 JishuPlugin.register(插件id, { version, component })。
+//
+// v0.10.1 需求1 C-3：这个样例的能力已经做成内置插件「回合花销」（session.turn-cost，
+// 读用量账本，默认装）。样例留着当「混合插件怎么写」的示例，id 改成带 -demo 后缀——
+// 和内置会话插件同名的自制件会被内置的挡住（内置登记优先）。
 //
 // 口径说明：turns 源 payload（{kind:"turns", turns, activeIndex}）暂不含
 // token 用量数据——当前以轮次口径代替（「¥ 第 N/M 轮」）；后续接入 usage
 // 数据面后，改为真实花销口径「输入 X tok · 输出 Y tok」（见下方 TODO 处）。
-JishuPlugin.register("session.turn-cost", {
+JishuPlugin.register("session.turn-cost-demo", {
   version: 1,
   component: function (api) {
     var h = api.h;

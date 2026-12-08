@@ -38,6 +38,7 @@ const usage = (over: Partial<SessionUsage>): SessionUsage => ({
   updatedAt: 1,
   warmCost: 0,
   warmCount: 0,
+  turnCost: 0,
   ...over,
 });
 /** 已用 pct%：总量 100 万。 */

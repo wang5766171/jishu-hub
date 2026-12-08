@@ -382,6 +382,12 @@
     "usageEstThinking": "思考",
     "usageEstTool": "工具",
     "usageCompactions": "已压缩 {{count}} 次",
+    "turnCostThisTurn": "本轮 {{cost}}",
+    "turnCostWarm": "保温 {{cost}}",
+    "turnCostTitle": "本轮花费 {{turn}}（不含保温）；本场对话累计 {{total}}。",
+    "turnCostNoTurnCost": "这场对话没有记到回合花费（引擎没有报这个模型的价格）。",
+    "turnCostWarmSummary": "保温 {{cost}}（{{count}} 次，按模型价目、另计）。",
+    "turnCostNoWarm": "没有保温花费。",
     "usageEstMessage": "消息",
     "usageEstHelp": "按生成内容（估算）的构成占比：消息=正文文本；思考=推理过程；工具（含 MCP）=工具调用参数。",
     "usageCacheHit": "平均缓存命中率",
@@ -1464,6 +1470,10 @@
       "placeholder": "搜索消息…",
       "noResults": "无匹配结果",
       "messageIndex": "消息"
+    },
+    "turnCost": {
+      "name": "回合花销",
+      "description": "输入框旁常驻本轮花了多少钱；保温花费另列一段，没有价格信息时不显示"
     },
     "contextRing": {
       "name": "上下文水位环",

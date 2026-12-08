@@ -108,6 +108,14 @@ pub struct SessionUsageRow {
     pub warm_cache_write: u64,
     pub warm_cost: f64,
     pub warm_count: u64,
+    /// 本轮花费（v0.10.1 需求1 C-3）：最近这一轮（你发一句到它答完）的生成分段成本，
+    /// 是 total_cost 的一部分。回合花销挂件显示的就是它。
+    pub turn_cost: f64,
+    /// 本轮的输入 / 输出量（套套餐价格要用，不交给前端）。
+    #[serde(skip)]
+    pub turn_input: u64,
+    #[serde(skip)]
+    pub turn_output: u64,
 }
 
 struct UsageStore {
@@ -522,11 +530,14 @@ fn read_on(conn: &Connection, session_id: &str) -> Result<SessionUsageRow, rusql
                 warm_cache_write: 0,
                 warm_cost: 0.0,
                 warm_count: 0,
+                turn_cost: 0.0,
+                turn_input: 0,
+                turn_output: 0,
             })
         },
     )
     // 保温各列另外汇总（v0.10.1 需求1 C-2）：不在 session_usage 里，不动回合口径。
-    // 会话行查不到时不走这里（上面已经是 QueryReturnedNoRows）。
+    // 会话行查不到时不走这里（上面已经是 QueryReturnedNoRows）。本轮花费同理（C-3）。
     .and_then(|mut row| {
         let (count, input, output, cache_read, cache_write, cost) =
             warm_totals_on(conn, session_id)?;
@@ -536,8 +547,60 @@ fn read_on(conn: &Connection, session_id: &str) -> Result<SessionUsageRow, rusql
         row.warm_cache_read = cache_read;
         row.warm_cache_write = cache_write;
         row.warm_cost = cost;
+        let (turn_cost, turn_input, turn_output) = turn_usage_on(conn, session_id)?;
+        row.turn_cost = turn_cost;
+        row.turn_input = turn_input;
+        row.turn_output = turn_output;
         Ok(row)
     })
+}
+
+/// 最近这一轮的回合用量（v0.10.1 需求1 C-3）：上一次「回合收尾」之后的全部生成分段
+///（含收尾的那一段）。回合收尾 = 停止原因不是工具循环（toolUse）的分段，被打断的那一轮也算；
+/// 压缩摘要的开销（compaction_summary）不是你在对话里花的，既不算进来、也不切断这一轮。
+/// 一轮都还没有就是 0。
+fn turn_usage_on(conn: &Connection, session_id: &str) -> Result<(f64, u64, u64), rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, stop_reason FROM usage_segment WHERE session_id = ?1 ORDER BY id DESC",
+    )?;
+    let newest_first = stmt
+        .query_map([session_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let boundary = turn_boundary(&newest_first);
+    conn.query_row(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0)
+         FROM usage_segment
+         WHERE session_id = ?1 AND stop_reason <> 'compaction_summary' AND id > ?2",
+        rusqlite::params![session_id, boundary],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+}
+
+/// 最近这一轮从哪一段之后算（纯函数，抽出供单测）。入参是某个会话的分段，**从新到旧**。
+/// 返回本轮起点那一段的 id（不含它）；0 = 从头算。
+/// - 最近一段是收尾段：这一轮就是最近一轮，起点 = 上一个收尾段；
+/// - 最近一段是工具循环段：这一轮还在进行，起点 = 最近那个收尾段。
+fn turn_boundary(newest_first: &[(i64, String)]) -> i64 {
+    let mut finals_to_pass = 0usize;
+    for (id, stop_reason) in newest_first {
+        if stop_reason == "compaction_summary" {
+            continue;
+        }
+        let is_final = stop_reason != "toolUse";
+        if finals_to_pass == 0 {
+            // 最近一段生成分段：决定要路过几个收尾段
+            finals_to_pass = if is_final { 2 } else { 1 };
+        }
+        if is_final {
+            finals_to_pass -= 1;
+            if finals_to_pass == 0 {
+                return *id;
+            }
+        }
+    }
+    0
 }
 
 /// 读取会话累计用量（无记录返回全零行）。
@@ -778,6 +841,24 @@ pub fn get(session_id: &str) -> Result<SessionUsageRow, String> {
         // 老口径：miss/读失败一律全零行（chat/mcp_server 历史调用方依赖）。
         Err(_) => Ok(SessionUsageRow::default()),
     }
+}
+
+/// 界面上按会话看的用量（`get_session_usage` 命令，v0.10.1 需求1 C-3）：
+/// 读会话行，金额套套餐价格（配了的话）——和用量看板同一条规矩，两处对同一个会话显示同一个数。
+pub fn get_for_display(session_id: &str) -> Result<SessionUsageRow, String> {
+    let mut row = get(session_id)?;
+    apply_session_pricing(load_pricing_config().as_ref(), &mut row);
+    Ok(row)
+}
+
+/// 按会话看的金额套套餐价格（纯函数，抽出供单测）：本轮和累计按套餐价重算；
+/// 保温那一列不动（道理见 apply_pricing）。没配套餐价格时一个数都不动。
+fn apply_session_pricing(pricing: Option<&UsagePricingConfig>, row: &mut SessionUsageRow) {
+    let Some(pricing) = pricing else {
+        return;
+    };
+    row.total_cost = compute_pricing_cost(pricing, row.input_tokens, row.output_tokens);
+    row.turn_cost = compute_pricing_cost(pricing, row.turn_input, row.turn_output);
 }
 
 /// 第四轮评审 P2：无记录语义——get 对 miss 返回全零行（chat/mcp_server
@@ -1232,5 +1313,133 @@ mod tests {
         assert!((totals.total_cost - 2.0012).abs() < 1e-9);
         assert!((totals.warm_cost - 0.0402).abs() < 1e-9);
         assert_eq!(totals.warm_count, 2);
+    }
+
+    /// 带自定义停止原因和成本的生成分段（回合花销的用例用）。
+    fn seg_cost(stop: &str, cost: f64) -> SegmentUsage {
+        SegmentUsage {
+            stop_reason: stop.into(),
+            total_cost: cost,
+            ..seg(1000, 100)
+        }
+    }
+
+    /// v0.10.1 需求1 C-3：本轮花费只算最近这一轮——上一次回合收尾之后的全部生成分段
+    ///（含收尾的那一段）。一轮 = 你发一句到它答完：中间的工具循环段（toolUse）都算这一轮；
+    /// 被打断的那一轮也算一轮。压缩摘要的开销不是你在对话里花的，既不算进本轮、也不切断本轮。
+    #[test]
+    fn turn_cost_covers_only_the_latest_turn() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        // 第一轮：工具循环 + 收尾
+        record_segment_on(&conn, "jishu-self", "s1", &seg_cost("toolUse", 0.01)).unwrap();
+        record_segment_on(&conn, "jishu-self", "s1", &seg_cost("stop", 0.03)).unwrap();
+        assert!((read_on(&conn, "s1").unwrap().turn_cost - 0.04).abs() < 1e-9);
+
+        // 中间压缩了一次：摘要的开销不该算成本轮，也不该把本轮清掉
+        record_compaction_on(
+            &conn,
+            "jishu-self",
+            "s1",
+            &CompactionRecord {
+                summary_cost: 0.5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let row = read_on(&conn, "s1").unwrap();
+        assert!((row.turn_cost - 0.04).abs() < 1e-9, "压缩摘要不算本轮花销");
+        assert!((row.total_cost - 0.54).abs() < 1e-9, "累计里照旧有它");
+
+        // 第二轮进行中（只有工具段）：本轮只算这一轮已经花掉的
+        record_segment_on(&conn, "jishu-self", "s1", &seg_cost("toolUse", 0.05)).unwrap();
+        assert!((read_on(&conn, "s1").unwrap().turn_cost - 0.05).abs() < 1e-9);
+        // 第二轮收尾
+        record_segment_on(&conn, "jishu-self", "s1", &seg_cost("stop", 0.07)).unwrap();
+        let row = read_on(&conn, "s1").unwrap();
+        assert!((row.turn_cost - 0.12).abs() < 1e-9);
+        assert!((row.total_cost - 0.66).abs() < 1e-9);
+
+        // 第三轮被打断：也是一轮
+        record_segment_on(&conn, "jishu-self", "s1", &seg_cost("aborted", 0.09)).unwrap();
+        let row = read_on(&conn, "s1").unwrap();
+        assert!((row.turn_cost - 0.09).abs() < 1e-9);
+        assert!((row.total_cost - 0.75).abs() < 1e-9);
+    }
+
+    /// 本轮起点怎么找（纯函数）：最近一段是收尾段 → 起点是上一个收尾段；这一轮还在进行 → 起点是最近那个收尾段；
+    /// 还没有收尾过 → 从头；压缩摘要的行当它不存在（哪怕它排在最前面）。
+    #[test]
+    fn turn_boundary_picks_the_start_of_the_latest_turn() {
+        let rows = |pairs: &[(i64, &str)]| {
+            pairs
+                .iter()
+                .map(|(id, stop)| (*id, stop.to_string()))
+                .collect::<Vec<_>>()
+        };
+        // 从新到旧：收尾(id 30) | 工具(20) | 收尾(10) —— 最近一轮是 20~30，起点是 10
+        assert_eq!(turn_boundary(&rows(&[(30, "stop"), (20, "toolUse"), (10, "stop")])), 10);
+        // 这一轮在进行：工具(30) | 收尾(20) | 工具(10) —— 本轮是 30 往后，起点是 20
+        assert_eq!(turn_boundary(&rows(&[(30, "toolUse"), (20, "stop"), (10, "toolUse")])), 20);
+        // 只有过了一轮：从头
+        assert_eq!(turn_boundary(&rows(&[(30, "aborted"), (20, "toolUse")])), 0);
+        // 第一轮还没收尾：从头
+        assert_eq!(turn_boundary(&rows(&[(30, "toolUse"), (20, "toolUse")])), 0);
+        // 最近一段是压缩摘要：当它不存在——最近一轮是 20~30，起点是 10
+        assert_eq!(
+            turn_boundary(&rows(&[(40, "compaction_summary"), (30, "stop"), (20, "toolUse"), (10, "stop")])),
+            10
+        );
+        // 压缩摘要插在两轮之间：这一轮在进行（工具 40），起点是收尾 30
+        assert_eq!(
+            turn_boundary(&rows(&[(40, "toolUse"), (35, "compaction_summary"), (30, "stop"), (20, "toolUse")])),
+            30
+        );
+        // 一段都没有
+        assert_eq!(turn_boundary(&[]), 0);
+    }
+
+    /// 界面上按会话看的金额也套套餐价格——和用量看板同一条规矩（C-3）：
+    /// 本轮和累计按套餐价重算，保温那一列不动。
+    #[test]
+    fn display_pricing_follows_the_same_tariff_as_the_overview() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        let mut first = SegmentUsage {
+            input_tokens: 1000,
+            output_tokens: 100,
+            ..seg_cost("stop", 99.0)
+        };
+        first.context_remaining = None;
+        record_segment_on(&conn, "jishu-self", "s1", &first).unwrap();
+        let mut second = SegmentUsage {
+            input_tokens: 3000,
+            output_tokens: 500,
+            ..seg_cost("stop", 99.0)
+        };
+        second.context_remaining = None;
+        record_segment_on(&conn, "jishu-self", "s1", &second).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", &warm(0, 1, 0.0201)).unwrap();
+
+        let mut row = read_on(&conn, "s1").unwrap();
+        assert!((row.turn_cost - 99.0).abs() < 1e-9);
+        let pricing = UsagePricingConfig {
+            input_per_mtok: 4.0,
+            output_per_mtok: 16.0,
+        };
+        apply_session_pricing(Some(&pricing), &mut row);
+
+        // 本轮 = 第二轮：3000 入 × 4 + 500 出 × 16（每百万）
+        assert!((row.turn_cost - 0.020).abs() < 1e-9);
+        // 累计 = 两轮：(1000 + 3000) × 4 + (100 + 500) × 16
+        assert!((row.total_cost - 0.0256).abs() < 1e-9);
+        // 保温照引擎报的数
+        assert!((row.warm_cost - 0.0201).abs() < 1e-9);
+
+        // 没配套餐价格：一个数都不动
+        let mut plain = read_on(&conn, "s1").unwrap();
+        apply_session_pricing(None, &mut plain);
+        assert!((plain.turn_cost - 99.0).abs() < 1e-9);
+        assert!((plain.total_cost - 198.0).abs() < 1e-9);
     }
 }

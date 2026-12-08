@@ -1,6 +1,6 @@
 [plugin]
-id = "session.turn-cost"
-name = "回合花销"
+id = "session.turn-cost-demo"
+name = "回合花销（样例）"
 kind = "session-composed"
 
 [source]

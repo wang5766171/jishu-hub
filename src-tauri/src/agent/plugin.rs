@@ -34,8 +34,8 @@ pub use composed::{
     composed_pipeline_by_id, composed_plugins_dir, composed_session_manifests,
     composed_session_plugin_specs, delete_composed_plugin, ensure_builtin_composed_manifests,
     is_builtin_composed, materialize_builtin_composed, pending_confirm_extras,
-    pending_confirm_list, resolve_pipeline_stages, save_composed_manifest,
-    validate_composed_guards, PendingAssetInfo, PendingHybridPlugin,
+    pending_confirm_list, reject_builtin_session_id_collision, resolve_pipeline_stages,
+    save_composed_manifest, validate_composed_guards, PendingAssetInfo, PendingHybridPlugin,
 };
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -518,6 +518,9 @@ pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)]
         // v0.9.3 需求8：上下文水位环——自 chat-page 内置渲染迁移为插件
         //（composer-trailing 挂载点首插件，ctx 压缩命令面）。
         ("session.context-ring", "上下文水位环"),
+        // v0.10.1 需求1 C-3：回合花销——混合插件的样例（hybrid-samples/turn-cost）转正成内置件：
+        // 输入区尾部常驻本轮花了多少钱，保温另起一段；数据取用量账本（usage_store）。
+        ("session.turn-cost", "回合花销"),
         // v0.9.7 需求12：jishu agent 预连接池——无挂载的「引擎级」会话插件
         //（开关=池总闸、配置面 maxPool=池深）；实现全在 Rust（preconnect.rs），
         // 前端描述符仅承担管理面（开关/配置/详情），mounts 为空。
@@ -540,6 +543,30 @@ pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)]
         //（`command_center/settings.rs`）。不登记的话启用集里没有它，插件页不出这张卡。
         ("session.command-center", "任务指挥台"),
     ]
+}
+
+/// 这个 id 是不是内置会话插件。
+pub fn is_builtin_session_plugin(id: &str) -> bool {
+    builtin_session_plugin_specs()
+        .iter()
+        .any(|(builtin, _)| *builtin == id)
+}
+
+/// 交给前端装配的组合清单（v0.10.1 需求1 C-3「同装去重」，纯函数）：**自制的**组合件和内置会话插件
+/// 同 id 时不交出去——与插件清单同一条规矩（`AgentRegistry::new`：内置登记优先保留）。
+/// 不滤的话，前端的装载器会把那份同名的代码也装进来：同一个挂件画两遍；
+/// 它要是装失败了，还会按 id 把内置的那一份一起停用。
+///
+/// 随包的组合件（如 `session.mermaid-render`：描述符由组合清单承载、启停登记在内置清单上，
+/// 两边同 id 是既有设计）必须照交。第一版没留这个口子，把 mermaid 渲染也滤掉了——
+/// 是在真机上数「交给前端几项」时发现的（应当只少 1 项，实际少了 2 项）。
+pub fn composed_manifests_for_frontend(
+    items: Vec<(String, serde_json::Value)>,
+) -> Vec<(String, serde_json::Value)> {
+    items
+        .into_iter()
+        .filter(|(id, _)| is_builtin_composed(id) || !is_builtin_session_plugin(id))
+        .collect()
 }
 
 /// pi 扩展工具兜底集（v0.9.2 需求7 fail-safe）：清单聚合结果为空时回落，
@@ -2064,6 +2091,46 @@ mod tests {
         let err =
             set_plugin_enabled("session.command-center", false).expect_err("指挥台设置卡不能关");
         assert!(err.contains("任务指挥台"), "守卫提示要说对是哪张卡：{err}");
+    }
+
+    /// v0.10.1 需求1 C-3：回合花销登记成内置会话插件，默认启用（不在禁用集里就是启用）。
+    #[test]
+    fn turn_cost_is_a_builtin_session_plugin_enabled_by_default() {
+        assert!(is_builtin_session_plugin("session.turn-cost"));
+        let descriptors = session_plugin_descriptors(&Default::default());
+        let card = descriptors
+            .iter()
+            .find(|d| d.id == "session.turn-cost")
+            .expect("回合花销登记在内置清单上");
+        assert!(card.enabled, "默认装");
+        assert_eq!(card.display_name, "回合花销");
+    }
+
+    /// C-3「同装去重」：装着同名的样例（session.turn-cost）时，交给前端的组合清单里没有它
+    ///（内置的那一份算数）；别的组合件照旧交出去。随包的组合件（session.mermaid-render）两边同 id
+    /// 是既有设计，必须照交——第一版把它也滤掉了，mermaid 渲染跟着没了。
+    #[test]
+    fn composed_manifests_for_the_frontend_skip_builtin_session_ids() {
+        let items = vec![
+            (
+                "session.turn-cost".to_string(),
+                serde_json::json!({"plugin": {"id": "session.turn-cost"}}),
+            ),
+            (
+                "session.my-widget".to_string(),
+                serde_json::json!({"plugin": {"id": "session.my-widget"}}),
+            ),
+            ("session.context-ring".to_string(), serde_json::json!({})),
+            ("session.mermaid-render".to_string(), serde_json::json!({})),
+        ];
+        let ids: Vec<String> = composed_manifests_for_frontend(items)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["session.my-widget".to_string(), "session.mermaid-render".to_string()]
+        );
     }
 }
 

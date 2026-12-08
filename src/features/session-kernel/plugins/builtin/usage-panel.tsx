@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatMoney } from "@/lib/money";
 import { HelpHint } from "@/components/ui/help-hint";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
@@ -65,12 +66,9 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-/**
- * 保温花费的写法，和引擎自己那句提示一致（「Cache warmed: $0.0201」）：
- * 美元、最多六位小数、去掉末尾的 0（至少留三位）。保温一笔通常只有几厘钱，两位小数会看成 0。
- */
+/** 保温花费的写法（美元，规则见 `lib/money.ts`）。 */
 export function formatWarmCost(cost: number): string {
-  return `$${cost.toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1")}`;
+  return formatMoney("$", cost);
 }
 
 function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {

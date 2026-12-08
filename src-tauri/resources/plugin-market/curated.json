@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "comment": "v0.9.7 需求3 C2-①/C3/C4 单一真源：默认安装集（required=19；2026-11-14 实测对齐时为 20，v0.10.0 任务看板随现有任务实现清除后减一）+ 市场精选 + 场景推荐。场景 id 与前端 src/lib/plugin-scenes.ts 共用（programming/office/education/video/data/content）。名单依据 docs/v0.9.7/插件清单-待决策.md §2（用户 2026-11-08 勾选定案）。v0.9.8 需求5（合并版）：tags=能力标签、stars=星级（5=hub 自产 / 4=官方钉版实测通过）——装备档案的官方固化层；bundles 段职责=首启入门套装（粗场景兜底，细分场景由 agent 运行时自适应组套）。",
+    "comment": "v0.9.7 需求3 C2-①/C3/C4 单一真源：默认安装集（required=19；2026-11-14 实测对齐时为 20，v0.10.0 任务看板随现有任务实现清除后减一）+ 市场精选 + 场景推荐。场景 id 与前端 src/lib/plugin-scenes.ts 共用（programming/office/education/video/data/content）。名单依据 docs/v0.9.7/插件清单-待决策.md §2（用户 2026-11-08 勾选定案）。v0.9.8 需求5（合并版）：tags=能力标签、stars=星级（5=hub 自产 / 4=官方钉版实测通过）——装备档案的官方固化层；bundles 段职责=首启入门套装（粗场景兜底，细分场景由 agent 运行时自适应组套）。v0.10.1 需求1 C-3：混合插件样例「回合花销」转正成内置件（session.turn-cost，builtin-ts），按需求默认装，required=20。",
     "scenes": ["programming", "office", "education", "video", "data", "content", "custom"]
   },
   "entries": [
@@ -19,6 +19,7 @@
     { "id": "session.search", "kind": "builtin-ts", "title": "消息搜索", "description": "搜索当前会话消息并跳转定位", "category": "session", "scenes": [], "usage_hint": "搜一下刚才聊到部署的那段对话", "required": true, "tags": ["消息搜索", "查找对话"], "stars": 5 },
     { "id": "session.export", "kind": "builtin-ts", "title": "会话导出", "description": "当前会话一键导出为 Markdown 文件", "category": "session", "scenes": [], "usage_hint": "把这次会话导出成 Markdown 文件", "required": true, "tags": ["导出会话", "导出Markdown"], "stars": 5 },
     { "id": "session.context-ring", "kind": "builtin-ts", "title": "上下文水位环", "description": "模型选择器旁的上下文水位指示，可点开看详情与控制压缩", "category": "session", "scenes": [], "usage_hint": "点模型旁的水位环，看看上下文占用情况", "required": true, "tags": ["上下文占用", "上下文压缩"], "stars": 5 },
+    { "id": "session.turn-cost", "kind": "builtin-ts", "title": "回合花销", "description": "输入框旁常驻本轮花了多少钱，保温花费另列一段", "category": "session", "scenes": [], "usage_hint": "想知道这一轮花了多少钱，看输入框旁的回合花销", "required": true, "tags": ["花费", "成本"], "stars": 5 },
     { "id": "session.stream-status", "kind": "builtin-ts", "title": "流式状态挂件", "description": "输入行的生成活动指示（流式/重试/错误，空闲时不可见）", "category": "session", "scenes": [], "usage_hint": "发送后留意输入行的生成状态指示", "required": true, "tags": ["生成状态", "流式指示"], "stars": 5 },
     { "id": "session.mermaid-render", "kind": "composed", "title": "Mermaid 图表渲染", "description": "流程图/时序图等代码块渲染为图形，可缩放、导出 PNG/SVG", "category": "render", "scenes": [], "usage_hint": "画一张这个流程的时序图给我看", "required": true, "tags": ["流程图", "图表渲染", "时序图"], "stars": 5 },
     { "id": "session.html-render", "kind": "composed", "title": "HTML 实时渲染", "description": "消息中的 HTML（完整文档与卡片片段）按内容高度直接渲染", "category": "render", "scenes": [], "usage_hint": "把这个卡片用 HTML 直接渲染出来", "required": true, "tags": ["HTML渲染", "卡片渲染"], "stars": 5 },

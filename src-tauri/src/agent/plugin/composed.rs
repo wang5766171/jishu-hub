@@ -74,6 +74,21 @@ pub fn is_builtin_composed(id: &str) -> bool {
         || BUILTIN_THEME_PLUGINS.iter().any(|(bid, _, _)| *bid == id)
 }
 
+/// 装 / 另存自制组合件时拦住「和内置会话插件重名」（v0.10.1 需求1 C-3「同装去重」的另一半）。
+///
+/// 同 id 的自制件交给前端装配时内置登记优先（见 `composed_manifests_for_frontend`），用户写的内容
+/// 不会出现——在装的那一下就说清楚（fail loud），别让人装完找不到。
+/// 随包的组合件（内置组合件）和内置 TS 清单同 id 是既有设计，不受此限。
+/// **只在安装 / 另存时查**：启用链不走这里——机器上还留着旧的同名样例时，内置那一件的开关要照常能拨。
+pub fn reject_builtin_session_id_collision(id: &str) -> Result<(), String> {
+    if !is_builtin_composed(id) && super::is_builtin_session_plugin(id) {
+        return Err(format!(
+            "id「{id}」和内置插件重名——装了也会按内置的算，你写的内容不会出现。请换一个 id（比如在后面加 -demo）"
+        ));
+    }
+    Ok(())
+}
+
 /// 需求14 M2/P5 批2：内置主题插件（官方示范——「内置 = 注册表默认条目」
 /// 的主题形态样例；内置三档基座保留在 index.css，K9 启动闪烁风险见 05 §12）。
 /// 三元组 = (id, plugin.toml, theme.css)——部署时两文件成对落盘。
@@ -674,6 +689,7 @@ pub fn save_composed_manifest(id: &str, toml: &str) -> Result<(), String> {
     if id.trim().is_empty() || !id.starts_with("session.") {
         return Err("组合插件 id 须以 session. 开头".to_string());
     }
+    reject_builtin_session_id_collision(id)?;
     // v0.9.7 需求3 C3.2：覆盖拒绝仅对 curated required 内置件保留；
     // 非必需内置件（如午夜蓝主题）允许被用户另存覆盖（市场可还原）。
     if is_builtin_composed(id) && market::is_required_plugin(id) {
@@ -881,6 +897,39 @@ mod tests {
 
     fn lock_env() -> std::sync::MutexGuard<'static, ()> {
         env_test_lock().lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// v0.10.1 需求1 C-3「同装去重」：装 / 另存时拦住和内置会话插件重名的 id——
+    /// 同名的自制件装了也会被内置的挡住，在装的那一下就说清楚。
+    /// 随包的组合件（和内置 TS 清单同 id 是既有设计）和普通 id 不受影响。
+    #[test]
+    fn builtin_session_id_collision_is_rejected_at_install_time() {
+        let err = reject_builtin_session_id_collision("session.turn-cost")
+            .expect_err("和内置的回合花销重名，装的时候要拦住");
+        assert!(err.contains("重名"), "要说清是重名：{err}");
+        assert!(err.contains("session.turn-cost"), "要指明是哪个 id：{err}");
+        assert!(err.contains("换一个 id"), "要告诉怎么办：{err}");
+        reject_builtin_session_id_collision("session.context-ring").expect_err("别的内置件同样拦");
+        reject_builtin_session_id_collision("session.mermaid-render")
+            .expect("随包的组合件和内置 TS 清单同 id 是既有设计，不拦");
+        reject_builtin_session_id_collision("session.turn-cost-demo").expect("普通 id 不拦");
+    }
+
+    /// v0.10.1 需求1 C-3「同装去重」不能伤到自己人：随包的每一个组合件都要照交给前端。
+    /// 它们的描述符由组合清单承载、启停登记在内置 TS 清单上，两边同 id 是既有设计，不是「同装」。
+    ///（第一版的去重没留这个口子，session.mermaid-render 被滤掉了。）
+    #[test]
+    fn every_bundled_composed_plugin_is_still_handed_to_the_frontend() {
+        let mut ids: Vec<&str> = BUILTIN_COMPOSED_MANIFESTS.iter().map(|(id, _)| *id).collect();
+        ids.extend(BUILTIN_THEME_PLUGINS.iter().map(|(id, _, _)| *id));
+        assert!(ids.len() >= 8, "随包组合件的数量级不对：{}", ids.len());
+        for id in ids {
+            let kept = super::super::composed_manifests_for_frontend(vec![(
+                id.to_string(),
+                serde_json::json!({}),
+            )]);
+            assert_eq!(kept.len(), 1, "随包的组合件 {id} 被去重滤掉了");
+        }
     }
 
     fn code_block_toml(id: &str, languages: &[&str]) -> String {

@@ -920,9 +920,11 @@ pub(crate) fn composed_plugin_delete(
 /// v0.9.3 需求13 C1：组合式清单扫描（toml→JSON，前端组合引擎装配）。
 /// 形状契约：`[{ id, manifest }]` 对象数组（元组会序列化成 `[id, manifest]`
 /// 数组——前端 loader 形状不匹配致组合清单全军覆没，测试期用户实测踩坑）。
+/// v0.10.1 需求1 C-3「同装去重」：和内置会话插件同 id 的已装件不交出去（内置登记优先，
+/// 与插件清单同一条规矩）。
 #[tauri::command]
 pub(crate) fn composed_plugin_manifests() -> Result<Vec<serde_json::Value>, String> {
-    Ok(agent::plugin::composed_session_manifests()
+    Ok(agent::plugin::composed_manifests_for_frontend(agent::plugin::composed_session_manifests())
         .into_iter()
         .map(|(id, manifest)| serde_json::json!({ "id": id, "manifest": manifest }))
         .collect())
