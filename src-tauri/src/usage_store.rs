@@ -10,6 +10,9 @@
 //! - `usage_segment`：每个生成分段一行（精确 usage + 内容块归因估算）。
 //! - `usage_compaction`：每次压缩一行——压缩前后规模（pi 上报）、数据定位
 //!   （first_kept_entry_id 保留边界条目）、生成摘要的调用开销。
+//! - `usage_warm`：保温（cache_warm）用量一笔一行（v0.10.1 需求1 C-2）。
+//!   **不并进 session_usage / usage_segment**——回合成本、分段数照旧不含它，
+//!   读的时候另外汇总成保温各列；老库打开时补建这张表，历史条目不回填。
 //!
 //! 归因口径：in/out/cache/cost 为 API 上报的**精确值**；思考/文本/工具/
 //! 工具结果为对消息内容块的**估算值**（≈2.5 字符/token 中英混合粗估，仅供
@@ -60,6 +63,25 @@ pub struct CompactionRecord {
     pub est_summary: u64,
 }
 
+/// 保温用量（v0.10.1 需求1 C-2）：pi 为了让提示缓存不过期，在空闲 / 流式输出时
+/// 另外发的调用。pi 把它写进会话落盘的用量条目（`type: "usage"`，`kind: "cache_warm"`），
+/// 经 `entry_appended` 事件报过来。**单独一类，不并进回合成本**；历史条目不回填。
+#[derive(Debug, Clone, Default)]
+pub struct WarmUsage {
+    /// pi 的用量类别（现在是 `cache_warm`；别的类别照样单列记着）。
+    pub kind: String,
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub total_tokens: u64,
+    pub total_cost: f64,
+    /// pi 在条目上带的说明（比如「extension override」）。
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct SessionUsageRow {
     pub input_tokens: u64,
@@ -79,6 +101,13 @@ pub struct SessionUsageRow {
     pub segments: u64,
     pub compactions: u64,
     pub updated_at: i64,
+    /// 保温花费（C-2）：单独一列，不包含在上面的回合用量和 total_cost 里。
+    pub warm_input: u64,
+    pub warm_output: u64,
+    pub warm_cache_read: u64,
+    pub warm_cache_write: u64,
+    pub warm_cost: f64,
+    pub warm_count: u64,
 }
 
 struct UsageStore {
@@ -106,7 +135,8 @@ fn init_conn(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
             "DROP TABLE IF EXISTS session_usage;
              DROP TABLE IF EXISTS usage_segment;
-             DROP TABLE IF EXISTS usage_compaction;",
+             DROP TABLE IF EXISTS usage_compaction;
+             DROP TABLE IF EXISTS usage_warm;",
         )
         .map_err(|e| e.to_string())?;
     }
@@ -171,6 +201,24 @@ fn init_conn(conn: &Connection) -> Result<(), String> {
         );
         CREATE INDEX IF NOT EXISTS idx_usage_compaction_session
             ON usage_compaction(session_id, id);
+        CREATE TABLE IF NOT EXISTS usage_warm (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            agent_id   TEXT NOT NULL DEFAULT '',
+            ts INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT '',
+            provider TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cache_read INTEGER NOT NULL DEFAULT 0,
+            cache_write INTEGER NOT NULL DEFAULT 0,
+            total_tokens INTEGER NOT NULL DEFAULT 0,
+            cost REAL NOT NULL DEFAULT 0,
+            note TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_usage_warm_session
+            ON usage_warm(session_id, id);
         PRAGMA user_version = 2;",
     )
     .map_err(|e| e.to_string())?;
@@ -372,6 +420,72 @@ fn record_compaction_on(
     .map_err(|e| e.to_string())
 }
 
+/// 记一笔保温用量（v0.10.1 需求1 C-2）：只进 usage_warm 明细，**不动 session_usage**
+/// ——回合成本、回合分段数都不含它；读的时候另外汇总成保温各列。best-effort。
+pub fn record_warm(agent_id: &str, session_id: &str, warm: &WarmUsage) {
+    if let Ok(s) = store() {
+        if let Ok(conn) = s.conn.lock() {
+            let _ = record_warm_on(&conn, agent_id, session_id, warm);
+        }
+    }
+}
+
+fn record_warm_on(
+    conn: &Connection,
+    agent_id: &str,
+    session_id: &str,
+    warm: &WarmUsage,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO usage_warm
+            (session_id, agent_id, ts, kind, provider, model, input_tokens, output_tokens,
+             cache_read, cache_write, total_tokens, cost, note)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        rusqlite::params![
+            session_id,
+            agent_id,
+            now_secs(),
+            warm.kind,
+            warm.provider,
+            warm.model,
+            warm.input_tokens,
+            warm.output_tokens,
+            warm.cache_read,
+            warm.cache_write,
+            warm.total_tokens,
+            warm.total_cost,
+            warm.note,
+        ],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 一个会话的保温汇总（usage_warm 里没有行就是全 0）。
+fn warm_totals_on(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<(u64, u64, u64, u64, u64, f64), rusqlite::Error> {
+    conn.query_row(
+        "SELECT COUNT(*),
+                COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+                COALESCE(SUM(cache_read), 0), COALESCE(SUM(cache_write), 0),
+                COALESCE(SUM(cost), 0.0)
+         FROM usage_warm WHERE session_id = ?1",
+        [session_id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
+    )
+}
+
 /// 第五轮评审 P2-5：错误类型还原为 rusqlite::Error——调用方按需折叠
 /// （get 折一切为全零行老口径；get_optional 仅折叠 QueryReturnedNoRows，
 /// 其余上抛），不再在此提前 String 化丢失错误类别。
@@ -402,9 +516,28 @@ fn read_on(conn: &Connection, session_id: &str) -> Result<SessionUsageRow, rusql
                 segments: row.get(14)?,
                 compactions: row.get(15)?,
                 updated_at: row.get(16)?,
+                warm_input: 0,
+                warm_output: 0,
+                warm_cache_read: 0,
+                warm_cache_write: 0,
+                warm_cost: 0.0,
+                warm_count: 0,
             })
         },
     )
+    // 保温各列另外汇总（v0.10.1 需求1 C-2）：不在 session_usage 里，不动回合口径。
+    // 会话行查不到时不走这里（上面已经是 QueryReturnedNoRows）。
+    .and_then(|mut row| {
+        let (count, input, output, cache_read, cache_write, cost) =
+            warm_totals_on(conn, session_id)?;
+        row.warm_count = count;
+        row.warm_input = input;
+        row.warm_output = output;
+        row.warm_cache_read = cache_read;
+        row.warm_cache_write = cache_write;
+        row.warm_cost = cost;
+        Ok(row)
+    })
 }
 
 /// 读取会话累计用量（无记录返回全零行）。
@@ -418,13 +551,18 @@ pub struct UsageOverview {
     pub pricing_applied: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct UsageTotals {
     pub sessions: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// 回合成本（不含保温）。
     pub total_cost: f64,
     pub tool_calls: u64,
+    /// 保温花费（v0.10.1 需求1 C-2）：单列，不并进 total_cost；是 pi 按模型价目报上来的数，
+    /// 不套套餐价格（套餐价里没有缓存读取的价，保温的量几乎全在缓存读取上，套上去会算成 0）。
+    pub warm_cost: f64,
+    pub warm_count: u64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -435,6 +573,8 @@ pub struct UsageSessionSummary {
     pub output_tokens: u64,
     pub total_cost: f64,
     pub updated_at: i64,
+    /// 保温花费（C-2）：单列，不并进 total_cost，不套套餐价格。
+    pub warm_cost: f64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -445,6 +585,8 @@ pub struct UsageDailySummary {
     pub output_tokens: u64,
     /// v0.9.3 需求7：当日成本（记账值或套餐计价覆盖）。
     pub cost: f64,
+    /// 当日保温花费（C-2）：单列、不套套餐价格；只有保温、没有回合的日子也出一行（回合各列是 0）。
+    pub warm_cost: f64,
 }
 
 /// 套餐价格配置（v0.9.2 测试期，用户裁决：金额支持配置，不配置则隐藏）。
@@ -474,13 +616,14 @@ pub fn compute_pricing_cost(
         + output_tokens as f64 / 1_000_000.0 * pricing.output_per_mtok
 }
 
-pub fn overview() -> Result<UsageOverview, String> {
-    let pricing = load_pricing_config();
-    let store = store()?;
-    let conn = store.conn.lock().map_err(|e| e.to_string())?;
+/// 累计（抽出供单测：overview 走全局文件库不可测）。回合与保温各查各的表，
+/// 保温各列单列、不并进 total_cost（v0.10.1 需求1 C-2）。
+fn totals_on(conn: &Connection) -> Result<UsageTotals, String> {
     let mut totals = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),              COALESCE(SUM(total_cost),0), COALESCE(SUM(tool_calls),0) FROM session_usage",
+            "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+                    COALESCE(SUM(total_cost),0), COALESCE(SUM(tool_calls),0)
+             FROM session_usage",
             [],
             |row| {
                 Ok(UsageTotals {
@@ -489,21 +632,37 @@ pub fn overview() -> Result<UsageOverview, String> {
                     output_tokens: row.get(2)?,
                     total_cost: row.get(3)?,
                     tool_calls: row.get(4)?,
+                    ..Default::default()
                 })
             },
         )
         .optional()
         .map_err(|e| e.to_string())?
-        .unwrap_or(UsageTotals {
-            sessions: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            total_cost: 0.0,
-            tool_calls: 0,
-        });
+        .unwrap_or_default();
+    let (warm_cost, warm_count): (f64, u64) = conn
+        .query_row(
+            "SELECT COALESCE(SUM(cost),0), COUNT(*) FROM usage_warm",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    totals.warm_cost = warm_cost;
+    totals.warm_count = warm_count;
+    Ok(totals)
+}
+
+pub fn overview() -> Result<UsageOverview, String> {
+    let pricing = load_pricing_config();
+    let store = store()?;
+    let conn = store.conn.lock().map_err(|e| e.to_string())?;
+    let mut totals = totals_on(&conn)?;
     let mut stmt = conn
         .prepare(
-            "SELECT session_id, agent_id, input_tokens, output_tokens, total_cost, updated_at              FROM session_usage ORDER BY total_cost DESC LIMIT 10",
+            "SELECT s.session_id, s.agent_id, s.input_tokens, s.output_tokens, s.total_cost, s.updated_at,
+                    COALESCE((SELECT SUM(cost) FROM usage_warm w WHERE w.session_id = s.session_id), 0)
+             FROM session_usage s
+             ORDER BY s.total_cost DESC
+             LIMIT 10",
         )
         .map_err(|e| e.to_string())?;
     let mut top_sessions = stmt
@@ -515,6 +674,7 @@ pub fn overview() -> Result<UsageOverview, String> {
                 output_tokens: row.get(3)?,
                 total_cost: row.get(4)?,
                 updated_at: row.get(5)?,
+                warm_cost: row.get(6)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -532,14 +692,7 @@ pub fn overview() -> Result<UsageOverview, String> {
     // 套餐价格优先：配置存在则按 token 计价覆盖金额字段
     let pricing_applied = pricing.is_some();
     if let Some(pricing) = &pricing {
-        totals.total_cost =
-            compute_pricing_cost(pricing, totals.input_tokens, totals.output_tokens);
-        for row in top_sessions.iter_mut() {
-            row.total_cost = compute_pricing_cost(pricing, row.input_tokens, row.output_tokens);
-        }
-        for row in daily.iter_mut() {
-            row.cost = compute_pricing_cost(pricing, row.input_tokens, row.output_tokens);
-        }
+        apply_pricing(pricing, &mut totals, &mut top_sessions, &mut daily);
     }
 
     Ok(UsageOverview {
@@ -550,26 +703,71 @@ pub fn overview() -> Result<UsageOverview, String> {
     })
 }
 
-/// 按日聚合（v0.9.3 需求7）：token 与 cost（segment.ts 为秒级时间戳）。
-/// 抽出为独立函数供单测（overview 走全局文件库不可测）。
+/// 套餐计价（纯函数，抽出供单测）：回合的金额字段按 token 计价覆盖。
+/// **保温那一列不动**（v0.10.1 需求1 C-2）：套餐价只有输入 / 输出两档，没有缓存读取的价，
+/// 而保温请求是「原样重发 + 输出 1 个 token」、量几乎全在缓存读取上——套套餐价会把它算成 0。
+fn apply_pricing(
+    pricing: &UsagePricingConfig,
+    totals: &mut UsageTotals,
+    top_sessions: &mut [UsageSessionSummary],
+    daily: &mut [UsageDailySummary],
+) {
+    totals.total_cost = compute_pricing_cost(pricing, totals.input_tokens, totals.output_tokens);
+    for row in top_sessions.iter_mut() {
+        row.total_cost = compute_pricing_cost(pricing, row.input_tokens, row.output_tokens);
+    }
+    for row in daily.iter_mut() {
+        row.cost = compute_pricing_cost(pricing, row.input_tokens, row.output_tokens);
+    }
+}
+
 fn daily_summary_on(conn: &Connection, since_secs: i64) -> Result<Vec<UsageDailySummary>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT date(ts, 'unixepoch'), SUM(input_tokens), SUM(output_tokens), COALESCE(SUM(cost), 0) FROM usage_segment WHERE ts >= ?1 GROUP BY 1 ORDER BY 1",
         )
         .map_err(|e| e.to_string())?;
-    let rows = stmt
+    let mut rows: Vec<UsageDailySummary> = stmt
         .query_map([since_secs], |row| {
             Ok(UsageDailySummary {
                 day: row.get::<_, String>(0)?,
                 input_tokens: row.get::<_, Option<u64>>(1)?.unwrap_or(0),
                 output_tokens: row.get::<_, Option<u64>>(2)?.unwrap_or(0),
                 cost: row.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
+                warm_cost: 0.0,
             })
         })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())
+    // 保温按天并进来（v0.10.1 需求1 C-2）：和回合同一天的并到同一行（回合各列不动），
+    // 只有保温、没有回合的日子补一行。
+    let mut warm_stmt = conn
+        .prepare(
+            "SELECT date(ts, 'unixepoch'), COALESCE(SUM(cost), 0) FROM usage_warm WHERE ts >= ?1 GROUP BY 1 ORDER BY 1",
+        )
+        .map_err(|e| e.to_string())?;
+    let warm_rows: Vec<(String, f64)> = warm_stmt
+        .query_map([since_secs], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    for (day, warm_cost) in warm_rows {
+        match rows.iter_mut().find(|r| r.day == day) {
+            Some(row) => row.warm_cost = warm_cost,
+            None => rows.push(UsageDailySummary {
+                day,
+                input_tokens: 0,
+                output_tokens: 0,
+                cost: 0.0,
+                warm_cost,
+            }),
+        }
+    }
+    rows.sort_by(|a, b| a.day.cmp(&b.day));
+    Ok(rows)
 }
 
 pub fn get(session_id: &str) -> Result<SessionUsageRow, String> {
@@ -836,5 +1034,203 @@ mod tests {
 
         // 窗口外不聚合：since 晚于次日 → 只剩空。
         assert!(daily_summary_on(&conn, base + day + 1).unwrap().is_empty());
+    }
+
+    fn warm(input: u64, output: u64, cost: f64) -> WarmUsage {
+        WarmUsage {
+            kind: "cache_warm".into(),
+            provider: "zhipu".into(),
+            model: "glm-5.3-flash".into(),
+            input_tokens: input,
+            output_tokens: output,
+            total_tokens: input + output,
+            total_cost: cost,
+            ..Default::default()
+        }
+    }
+
+    /// v0.10.1 需求1 C-2：保温（cache_warm）花费单独一类——回合成本、回合分段数都不动；
+    /// 会话行、按日汇总、累计里保温单列。回合和保温混着来（回合、保温、回合、保温）。
+    #[test]
+    fn warm_usage_is_recorded_apart_from_turn_cost() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        record_segment_on(&conn, "jishu-self", "s1", &seg(100, 50)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", &warm(98_000, 12, 0.0042)).unwrap();
+        record_segment_on(&conn, "jishu-self", "s1", &seg(200, 30)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", &warm(98_000, 10, 0.0040)).unwrap();
+
+        let row = read_on(&conn, "s1").unwrap();
+        assert_eq!(row.input_tokens, 300);
+        assert_eq!(row.output_tokens, 80);
+        assert!((row.total_cost - 0.02).abs() < 1e-9);
+        assert_eq!(row.segments, 2, "回合分段数不因保温变多");
+        assert_eq!(row.warm_count, 2);
+        assert_eq!(row.warm_input, 196_000);
+        assert_eq!(row.warm_output, 22);
+        assert!((row.warm_cost - 0.0082).abs() < 1e-9);
+
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_segment WHERE session_id='s1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2, "保温不往回合分段里写");
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_warm WHERE session_id='s1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2);
+
+        // 没有保温的会话：保温各列是 0（不是读不出来）
+        record_segment_on(&conn, "jishu-self", "s2", &seg(1, 1)).unwrap();
+        let plain = read_on(&conn, "s2").unwrap();
+        assert_eq!(plain.warm_count, 0);
+        assert_eq!(plain.warm_cost, 0.0);
+
+        let daily = daily_summary_on(&conn, 0).unwrap();
+        assert_eq!(daily.len(), 1);
+        assert!((daily[0].cost - 0.03).abs() < 1e-9, "回合成本只有三个回合分段");
+        assert!((daily[0].warm_cost - 0.0082).abs() < 1e-9);
+
+        let totals = totals_on(&conn).unwrap();
+        assert!((totals.total_cost - 0.03).abs() < 1e-9);
+        assert!((totals.warm_cost - 0.0082).abs() < 1e-9);
+        assert_eq!(totals.warm_count, 2);
+    }
+
+    /// 只有保温、没有回合分段的那些天也出现在按日汇总里（保温那一列有数、回合那一列是 0）。
+    #[test]
+    fn daily_summary_lists_days_that_only_have_warm_usage() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO usage_warm (session_id, agent_id, ts, kind, input_tokens, cost)
+             VALUES ('s1', 'jishu-self', 1700000000, 'cache_warm', 1000, 0.5)",
+            [],
+        )
+        .unwrap();
+        let daily = daily_summary_on(&conn, 0).unwrap();
+        assert_eq!(daily.len(), 1);
+        assert_eq!(daily[0].day, "2023-11-14");
+        assert_eq!(daily[0].input_tokens, 0);
+        assert!((daily[0].cost - 0.0).abs() < 1e-9);
+        assert!((daily[0].warm_cost - 0.5).abs() < 1e-9);
+    }
+
+    /// 老库（v2，没有 usage_warm 表）打开时补上这张表：旧数据不动、历史条目不回填。
+    #[test]
+    fn warm_table_is_added_to_an_existing_v2_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        record_segment_on(&conn, "jishu-self", "legacy", &seg(100, 50)).unwrap();
+        conn.execute_batch("DROP TABLE usage_warm; PRAGMA user_version = 2;")
+            .unwrap();
+
+        init_conn(&conn).unwrap();
+
+        let row = read_on(&conn, "legacy").unwrap();
+        assert_eq!(row.input_tokens, 100, "老数据没被动");
+        assert_eq!(row.warm_count, 0, "历史条目不回填：老会话的保温就是 0");
+        record_warm_on(&conn, "jishu-self", "legacy", &warm(10, 1, 0.001)).unwrap();
+        let row = read_on(&conn, "legacy").unwrap();
+        assert_eq!(row.warm_count, 1);
+    }
+
+    /// 配了套餐价格时：回合按套餐价重算，**保温那一列不动**——套餐价只有输入 / 输出两档，
+    /// 而保温请求的量几乎全在缓存读取上（真引擎样本：输入 0、输出 1、缓存读取 20000），套上去会算成 0。
+    #[test]
+    fn pricing_leaves_warm_cost_as_reported() {
+        let pricing = UsagePricingConfig {
+            input_per_mtok: 4.0,
+            output_per_mtok: 16.0,
+        };
+        let mut totals = UsageTotals {
+            input_tokens: 1_000_000,
+            output_tokens: 250_000,
+            total_cost: 99.0,
+            warm_cost: 0.0402,
+            warm_count: 2,
+            ..Default::default()
+        };
+        let mut top = vec![UsageSessionSummary {
+            session_id: "s1".into(),
+            agent_id: "jishu-self".into(),
+            input_tokens: 500_000,
+            output_tokens: 0,
+            total_cost: 99.0,
+            updated_at: 0,
+            warm_cost: 0.0201,
+        }];
+        let mut daily = vec![UsageDailySummary {
+            day: "2026-12-08".into(),
+            input_tokens: 0,
+            output_tokens: 0,
+            cost: 99.0,
+            warm_cost: 0.0201,
+        }];
+
+        apply_pricing(&pricing, &mut totals, &mut top, &mut daily);
+
+        assert!((totals.total_cost - 8.0).abs() < 1e-9);
+        assert!((top[0].total_cost - 2.0).abs() < 1e-9);
+        assert!((daily[0].cost - 0.0).abs() < 1e-9);
+        assert!((totals.warm_cost - 0.0402).abs() < 1e-9);
+        assert!((top[0].warm_cost - 0.0201).abs() < 1e-9);
+        assert!((daily[0].warm_cost - 0.0201).abs() < 1e-9);
+        assert_eq!(totals.warm_count, 2);
+    }
+
+    /// 真引擎录下来的整条事件流过一遍记账。夹具是 `scripts/e2e/blocks/engine-probe.mjs --scenario warm`
+    /// 录的（隔离目录起真的 `pi --mode rpc`：一个回合、两次保温，中间夹着消息落盘等别的事件）。
+    /// 连接循环走的就是 book_pi_usage，这里把它交下来的账落进库：回合分段 1 行、保温 2 行，各是各的。
+    #[test]
+    fn real_engine_stream_books_warm_apart_from_turn_segments() {
+        use crate::pi_rpc_runtime::{book_pi_usage, UsageBooking};
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        let mut booked = Vec::new();
+        for line in include_str!("pi_rpc_runtime/fixtures/pi-rpc-cache-warm.jsonl")
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+        {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+            book_pi_usage(event_type, &event, Some(200_000), |booking| {
+                booked.push(match booking {
+                    UsageBooking::Segment(segment) => {
+                        record_segment_on(&conn, "jishu-self", "s-real", &segment).unwrap();
+                        "segment"
+                    }
+                    UsageBooking::Warm(warm) => {
+                        record_warm_on(&conn, "jishu-self", "s-real", &warm).unwrap();
+                        "warm"
+                    }
+                });
+            });
+        }
+        assert_eq!(booked, vec!["segment", "warm", "warm"]);
+
+        let row = read_on(&conn, "s-real").unwrap();
+        assert_eq!(row.segments, 1);
+        assert_eq!(row.input_tokens, 20_000);
+        assert_eq!(row.output_tokens, 12);
+        assert!((row.total_cost - 2.0012).abs() < 1e-9);
+        assert_eq!(row.warm_count, 2);
+        // 保温请求是「原样重发 + 输出上限 1 个 token」：量全在缓存读取上，输入是 0
+        assert_eq!(row.warm_input, 0);
+        assert_eq!(row.warm_output, 2);
+        assert_eq!(row.warm_cache_read, 40_000);
+        assert!((row.warm_cost - 0.0402).abs() < 1e-9);
+
+        let totals = totals_on(&conn).unwrap();
+        assert!((totals.total_cost - 2.0012).abs() < 1e-9);
+        assert!((totals.warm_cost - 0.0402).abs() < 1e-9);
+        assert_eq!(totals.warm_count, 2);
     }
 }

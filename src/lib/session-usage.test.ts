@@ -4,6 +4,7 @@ import {
   clearSessionUsage,
   resetAllSessionUsageForTest,
   getSessionUsageSnapshotForTest,
+  sessionUsageFromRow,
   type SessionUsage,
 } from "./session-usage";
 
@@ -25,6 +26,8 @@ function row(over: Partial<SessionUsage> = {}): SessionUsage {
     segments: 0,
     compactions: 0,
     updatedAt: 1,
+    warmCost: 0,
+    warmCount: 0,
     ...over,
   };
 }
@@ -60,5 +63,29 @@ describe("session-usage 缓存层（v0.8.0 需求10：SQLite 权威、前端只�
     clearSessionUsage("a");
     expect(getSessionUsageSnapshotForTest("a")).toBeNull();
     expect(getSessionUsageSnapshotForTest("b")!.inputTokens).toBe(2);
+  });
+
+  // v0.10.1 需求1 C-2：保温花费单独一类
+  it("SU-1 后端整行转缓存行：保温花费和次数各走各的字段，不并进 totalCost", () => {
+    const usage = sessionUsageFromRow({
+      input_tokens: 100,
+      output_tokens: 50,
+      total_cost: 0.01,
+      warm_input: 196_000,
+      warm_output: 22,
+      warm_cost: 0.0082,
+      warm_count: 2,
+    });
+    expect(usage.inputTokens).toBe(100);
+    expect(usage.totalCost).toBe(0.01);
+    expect(usage.warmCost).toBeCloseTo(0.0082);
+    expect(usage.warmCount).toBe(2);
+  });
+
+  it("SU-2 后端的行里没有保温字段（没记过、或老版本后端）：按 0 算，不是 undefined", () => {
+    const usage = sessionUsageFromRow({ input_tokens: 3, output_tokens: 4 });
+    expect(usage.warmCost).toBe(0);
+    expect(usage.warmCount).toBe(0);
+    expect(usage.totalCost).toBe(0);
   });
 });

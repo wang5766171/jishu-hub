@@ -1451,7 +1451,11 @@
       "topSessions": "会话排行（按成本）",
       "kindSession": "会话",
       "kindUnknown": "其他项目",
-      "last7daysCost": "近 7 日成本"
+      "last7daysCost": "近 7 日成本",
+      "warmCost": "保温花费",
+      "warmCount": "保温 {{count}} 次",
+      "warmCostOf": "保温 {{cost}}",
+      "warmHelp": "模型闲着的时候，软件会定时发一个很小的请求，让它下次不必重读整段对话。这里是这类请求的花费，按模型价目记（美元）、不套套餐价格，单独记，不算进累计成本。"
     },
     "search": {
       "name": "消息搜索",

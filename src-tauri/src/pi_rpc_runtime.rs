@@ -41,7 +41,8 @@ pub(crate) use approval::{route_tool_approval, tool_approval_event};
 pub(crate) use hub_invoke::{answer_hub_invoke, handle_hub_invoke, HUB_APP_HANDLE};
 #[allow(unused_imports)]
 pub(crate) use normalize::{
-    normalize_pi_agent_event, pi_compaction_record, pi_segment_usage, pi_turn_usage,
+    book_pi_usage, normalize_pi_agent_event, pi_compaction_record, pi_segment_usage,
+    pi_turn_usage, pi_warm_usage, UsageBooking,
 };
 #[allow(unused_imports)]
 pub(crate) use prompts::{
@@ -1940,15 +1941,17 @@ async fn pi_rpc_connection_loop(
                         // 的生成量（长文分段写文件场景尤甚），故在分段级记账；
                         // 同时按消息内容块归因（思考/文本/内置工具/MCP/工具结果，
                         // 估算口径见 usage_store）。
-                        if event_type == "turn_end" {
-                            if let Some(seg) = pi_segment_usage(&msg, context_window) {
-                                crate::usage_store::record_segment(
-                                    &agent_id,
-                                    &session_id,
-                                    &seg,
-                                );
+                        // v0.10.1 需求1 C-2：保温（cache_warm）用量另外记一类，不并进
+                        // 回合分段——回合成本、分段数都不含它。哪类事件记哪本账
+                        // 在 book_pi_usage 里（能单测）；这里只管落到 SQLite。
+                        book_pi_usage(event_type, &msg, context_window, |booking| match booking {
+                            UsageBooking::Segment(seg) => {
+                                crate::usage_store::record_segment(&agent_id, &session_id, &seg)
                             }
-                        }
+                            UsageBooking::Warm(warm) => {
+                                crate::usage_store::record_warm(&agent_id, &session_id, &warm)
+                            }
+                        });
 
                         // v0.9.6 需求6 F3：pi 在 message_end(role=user) 时把用户
                         // 消息 append 落盘（agent-session appendMessage）——这是

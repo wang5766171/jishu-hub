@@ -29,6 +29,59 @@ export interface SessionUsage {
   segments: number;
   compactions: number;
   updatedAt: number;
+  /**
+   * 保温花费（v0.10.1 需求1 C-2）：模型闲着 / 流式输出期间，为了让上一轮的缓存不过期而
+   * 另外发的请求的花费。**单独一类，不包含在 totalCost 里**；warmCount 是这类请求的次数。
+   * 没记过（或老版本后端）就是 0。
+   */
+  warmCost: number;
+  warmCount: number;
+}
+
+/** Hub 那边一行用量（`get_session_usage` 命令的返回；字段名是后端的蛇形命名）。 */
+export interface SessionUsageRowFromHub {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read?: number;
+  cache_write?: number;
+  total_cost?: number;
+  context_remaining?: number | null;
+  context_window_total?: number | null;
+  est_thinking?: number;
+  est_text?: number;
+  est_builtin_tool?: number;
+  est_mcp_tool?: number;
+  est_tool_results?: number;
+  tool_calls?: number;
+  segments?: number;
+  compactions?: number;
+  updated_at?: number;
+  warm_cost?: number;
+  warm_count?: number;
+}
+
+/** Hub 整行 → 缓存行。缺的字段按 0 / null 算（没记过的会话、老版本后端）。 */
+export function sessionUsageFromRow(row: SessionUsageRowFromHub): SessionUsage {
+  return {
+    inputTokens: row.input_tokens ?? 0,
+    outputTokens: row.output_tokens ?? 0,
+    cacheRead: row.cache_read ?? 0,
+    cacheWrite: row.cache_write ?? 0,
+    totalCost: row.total_cost ?? 0,
+    contextRemaining: row.context_remaining ?? null,
+    contextWindowTotal: row.context_window_total ?? null,
+    estThinking: row.est_thinking ?? 0,
+    estText: row.est_text ?? 0,
+    estBuiltinTool: row.est_builtin_tool ?? 0,
+    estMcpTool: row.est_mcp_tool ?? 0,
+    estToolResults: row.est_tool_results ?? 0,
+    toolCalls: row.tool_calls ?? 0,
+    segments: row.segments ?? 0,
+    compactions: row.compactions ?? 0,
+    updatedAt: row.updated_at ?? 0,
+    warmCost: row.warm_cost ?? 0,
+    warmCount: row.warm_count ?? 0,
+  };
 }
 
 const store = new Map<string, SessionUsage>();

@@ -3918,3 +3918,102 @@ fn live_pi_sessions_block_runtime_install_with_reason() {
         "登记表空了就不拒绝安装；不空（别的用例留下的引擎）就照实说"
     );
 }
+
+/// v0.10.1 需求1 C-2：pi 的保温（cache_warm）用量走 `entry_appended` 里的用量条目，
+/// 和回合用量（turn_end）是两条路——要认得出来，单独记一类，不混进回合成本。
+///
+/// 样本取自真引擎：`scripts/e2e/blocks/engine-probe.mjs --scenario warm` 录到的第一条
+///（数字照抄，只换了名字）。保温请求是把上一条请求原样重发、输出上限 1 个 token，
+/// 所以量几乎全在缓存读取上，输入是 0——这正是它不能并进回合成本、也不能按输入 token 计价的原因。
+#[test]
+fn pi_warm_usage_reads_cache_warm_entry_appended() {
+    let event = serde_json::json!({
+        "type": "entry_appended",
+        "entry": {
+            "type": "usage",
+            "id": "00a7e8e4",
+            "parentId": "e61f0c3f",
+            "timestamp": "2026-12-08T01:55:11.017Z",
+            "kind": "cache_warm",
+            "provider": "zhipu",
+            "model": "glm-5.3-flash",
+            "usage": {
+                "input": 0, "output": 1, "cacheRead": 20000, "cacheWrite": 0, "reasoning": 0,
+                "totalTokens": 20001,
+                "cost": {"input": 0, "output": 0.0001, "cacheRead": 0.02, "cacheWrite": 0,
+                         "total": 0.0201, "totalFromProvider": false}
+            }
+        }
+    });
+    let warm = super::pi_warm_usage(&event).expect("cache_warm 条目应认出来");
+    assert_eq!(warm.kind, "cache_warm");
+    assert_eq!(warm.provider, "zhipu");
+    assert_eq!(warm.model, "glm-5.3-flash");
+    assert_eq!(warm.input_tokens, 0);
+    assert_eq!(warm.output_tokens, 1);
+    // 缓存读取 / 写入单列，不并进输入
+    assert_eq!(warm.cache_read, 20_000);
+    assert_eq!(warm.cache_write, 0);
+    assert_eq!(warm.total_tokens, 20_001);
+    assert!((warm.total_cost - 0.0201).abs() < 1e-9);
+    assert_eq!(warm.note, None);
+
+    // 条目上带的说明（extension override）原样留着
+    let mut with_note = event.clone();
+    with_note["entry"]["note"] = serde_json::json!("extension override");
+    assert_eq!(
+        super::pi_warm_usage(&with_note).unwrap().note.as_deref(),
+        Some("extension override")
+    );
+
+    // 别的条目（消息落盘、模型切换、压缩——压缩条目也带用量，但那是压缩摘要的开销，
+    // 已经随 compaction_end 记过了）、回合事件、没有用量数字的条目都不是这一类
+    for other in [
+        serde_json::json!({"type": "entry_appended", "entry": {"type": "model_change", "provider": "a", "modelId": "b"}}),
+        serde_json::json!({"type": "entry_appended", "entry": {"type": "message", "message": {"role": "user"}}}),
+        serde_json::json!({"type": "entry_appended", "entry": {"type": "compaction", "summary": "s", "usage": {"input": 500, "output": 100, "cost": {"total": 0.01}}}}),
+        serde_json::json!({"type": "turn_end", "message": {"usage": {"input": 1, "output": 2}}}),
+        serde_json::json!({"type": "entry_appended", "entry": {"type": "usage", "kind": "cache_warm", "provider": "a", "model": "b"}}),
+        serde_json::json!({"type": "entry_appended", "entry": {"type": "usage", "kind": "cache_warm", "provider": "a", "model": "b", "usage": {}}}),
+    ] {
+        assert!(super::pi_warm_usage(&other).is_none(), "{other}");
+    }
+}
+
+/// 哪类事件记哪本账（v0.10.1 需求1 C-2）：回合分段和保温各记各的，顺序照事件来；
+/// 同一份用量挂在别的事件类型上不记。
+#[test]
+fn book_pi_usage_books_turn_segments_and_warm_apart() {
+    use super::UsageBooking;
+    let turn = |input: u64, stop: &str| {
+        serde_json::json!({"message": {"role": "assistant", "stopReason": stop, "content": [],
+            "usage": {"input": input, "output": 5, "cost": {"total": 0.01}}}})
+    };
+    let warm = serde_json::json!({"entry": {"type": "usage", "kind": "cache_warm", "provider": "p", "model": "m",
+        "usage": {"input": 0, "output": 1, "cacheRead": 20000, "cost": {"total": 0.0201}}}});
+    let message = serde_json::json!({"entry": {"type": "message", "message": {"role": "user"}}});
+
+    let mut booked = Vec::new();
+    for (event_type, event) in [
+        ("turn_end", turn(1000, "toolUse")),
+        ("entry_appended", warm.clone()),
+        ("entry_appended", message),
+        ("message_end", warm.clone()),
+        ("turn_end", turn(2000, "stop")),
+    ] {
+        super::book_pi_usage(event_type, &event, Some(200_000), |booking| {
+            booked.push(match booking {
+                UsageBooking::Segment(seg) => ("segment", seg.input_tokens, seg.total_cost),
+                UsageBooking::Warm(warm) => ("warm", warm.cache_read, warm.total_cost),
+            });
+        });
+    }
+    assert_eq!(
+        booked,
+        vec![
+            ("segment", 1000, 0.01),
+            ("warm", 20000, 0.0201),
+            ("segment", 2000, 0.01),
+        ]
+    );
+}

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type HTMLAttributes } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { HelpHint } from "@/components/ui/help-hint";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
 
@@ -10,14 +11,23 @@ import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
  * 用量成本面板（v0.9.2 需求1 M4，用户圈定首期 #26）——数据源 usage.db
  * （权威记账在 Rust turn_end 侧），面板只读展示：总览 / 会话排行 / 近 7 日
  * token 趋势。首个纯数据型 dock-panel（无任务依赖）。
+ *
+ * 保温花费单列（v0.10.1 需求1 C-2）：保温是另一类请求，金额不并进累计成本——
+ * 总览里单独一格（记过保温才出现），按日成本与会话排行的悬停明细里也单列。
+ * 保温那一列是引擎按模型价目报上来的数（美元，写法和引擎自己的提示一致），不套套餐价格：
+ * 套餐价只有输入 / 输出两档，而保温请求的量几乎全在缓存读取上，套上去会算成 0。
  */
 
 interface UsageTotals {
   sessions: number;
   input_tokens: number;
   output_tokens: number;
+  /** 回合成本（不含保温）。 */
   total_cost: number;
   tool_calls: number;
+  /** 保温（v0.10.1 需求1 C-2）：单列，不并进 total_cost。 */
+  warm_cost: number;
+  warm_count: number;
 }
 
 interface UsageSessionRow {
@@ -27,6 +37,8 @@ interface UsageSessionRow {
   output_tokens: number;
   total_cost: number;
   updated_at: number;
+  /** 保温花费（C-2）：单列。 */
+  warm_cost: number;
 }
 
 interface UsageDailyRow {
@@ -35,6 +47,8 @@ interface UsageDailyRow {
   output_tokens: number;
   /** v0.9.3 需求7：当日成本（记账值或套餐计价覆盖）。 */
   cost: number;
+  /** 当日保温花费（C-2）：单列；只有保温、没有回合的日子回合各列是 0。 */
+  warm_cost: number;
 }
 
 interface UsageOverview {
@@ -49,6 +63,14 @@ function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
+}
+
+/**
+ * 保温花费的写法，和引擎自己那句提示一致（「Cache warmed: $0.0201」）：
+ * 美元、最多六位小数、去掉末尾的 0（至少留三位）。保温一笔通常只有几厘钱，两位小数会看成 0。
+ */
+export function formatWarmCost(cost: number): string {
+  return `$${cost.toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1")}`;
 }
 
 function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
@@ -75,6 +97,10 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
   const maxDailyCost = Math.max(...(data?.daily.map((d) => d.cost) ?? [0]), 0.0001);
   // 金额显隐：配置了套餐价格、或记账成本非 0 才显示
   const showCost = Boolean(data?.pricing_applied) || (data?.totals.total_cost ?? 0) > 0;
+  // 保温那一格：记过保温才出现（不显示无意义的 0）
+  const showWarm = (data?.totals.warm_count ?? 0) > 0;
+  const warmOf = (cost: number) =>
+    cost > 0 ? ` · ${t("sessionPlugins.usage.warmCostOf", { cost: formatWarmCost(cost) })}` : "";
 
   return (
     <div className="flex h-full min-h-0 flex-col text-xs">
@@ -100,6 +126,16 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
             ) : null}
             <Stat label={t("sessionPlugins.usage.sessions", "会话数")} value={String(data.totals.sessions)} />
             <Stat label={t("sessionPlugins.usage.toolCalls", "工具调用")} value={formatTokens(data.totals.tool_calls)} />
+            {showWarm && (
+              <Stat
+                data-usage-warm=""
+                className="col-span-2"
+                label={t("sessionPlugins.usage.warmCost", "保温花费")}
+                hint={t("sessionPlugins.usage.warmHelp", "")}
+                value={formatWarmCost(data.totals.warm_cost)}
+                sub={t("sessionPlugins.usage.warmCount", { count: data.totals.warm_count })}
+              />
+            )}
           </div>
           {data.daily.length > 0 && (
             <div>
@@ -128,7 +164,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                       <div
                         key={d.day}
                         className="flex flex-1 flex-col items-center gap-0.5"
-                        title={`${d.day}: ¥${d.cost.toFixed(4)}`}
+                        title={`${d.day}: ¥${d.cost.toFixed(4)}${warmOf(d.warm_cost)}`}
                       >
                         <div
                           className="w-full rounded-sm bg-amber-500/60 dark:bg-amber-400/50"
@@ -161,7 +197,10 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                       <span className={cn("shrink-0 rounded px-1 text-2xs leading-4", kindCls)}>{kindLabel}</span>
                       <span
                         className="min-w-0 flex-1 truncate text-foreground/80"
-                        title={info ? `${info.title}（${row.session_id}）` : row.session_id}
+                        title={
+                          (info ? `${info.title}（${row.session_id}）` : row.session_id) +
+                          warmOf(row.warm_cost)
+                        }
                       >
                         {info?.title ?? row.session_id.slice(0, 14) + "…"}
                       </span>
@@ -185,11 +224,32 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  hint,
+  sub,
+  className,
+  ...rest
+}: {
+  label: string;
+  value: string;
+  /** 标签旁的问号提示。 */
+  hint?: string;
+  /** 金额后面跟着的一句小字（比如次数）。 */
+  sub?: string;
+  className?: string;
+} & HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className="rounded-md border border-l2 px-2 py-1.5">
-      <div className="text-2xs text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{value}</div>
+    <div {...rest} className={cn("rounded-md border border-l2 px-2 py-1.5", className)}>
+      <div className="flex items-center text-2xs text-muted-foreground">
+        <span>{label}</span>
+        {hint && <HelpHint content={hint} />}
+      </div>
+      <div className="mt-0.5 flex items-baseline gap-1.5 text-sm font-semibold tabular-nums text-foreground">
+        <span>{value}</span>
+        {sub && <span className="text-2xs font-normal text-muted-foreground">{sub}</span>}
+      </div>
     </div>
   );
 }

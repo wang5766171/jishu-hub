@@ -1896,6 +1896,28 @@ mod tests {
         ));
     }
 
+    /// v0.10.1 需求1 C-2：pi 的保温会在会话落盘里追加「用量」条目（`type: "usage"`，
+    /// `kind: "cache_warm"`）。读历史时跳过它们——不多出消息、不挡住后面的消息。
+    /// 条目形状照真引擎录的样本（`scripts/e2e/blocks/engine-probe.mjs --scenario warm` 的会话落盘）。
+    #[test]
+    fn cache_warm_usage_entries_are_skipped_when_reading_history() {
+        let jsonl = r#"{"type":"session","id":"01a25359-3143-76ef-bc28-15909a628861","cwd":"<probe>/workspace","timestamp":"2026-12-08T01:51:23.972Z"}
+{"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-12-08T01:51:24.000Z","provider":"probe","modelId":"probe-1"}
+{"type":"message","id":"u1","parentId":"m1","timestamp":"2026-12-08T01:51:24.100Z","message":{"role":"user","content":[{"type":"text","text":"你好"}]}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-08T01:51:24.300Z","message":{"role":"assistant","content":[{"type":"text","text":"你好，这是一段固定的回答。"}]}}
+{"type":"usage","id":"00a7e8e4","parentId":"a1","timestamp":"2026-12-08T01:51:34.301Z","kind":"cache_warm","provider":"probe","model":"probe-1","usage":{"input":0,"output":1,"cacheRead":20000,"cacheWrite":0,"reasoning":0,"totalTokens":20001,"cost":{"input":0,"output":0.0001,"cacheRead":0.02,"cacheWrite":0,"total":0.0201,"totalFromProvider":false}}}
+{"type":"usage","id":"752eddb4","parentId":"00a7e8e4","timestamp":"2026-12-08T01:51:44.302Z","kind":"cache_warm","provider":"probe","model":"probe-1","usage":{"input":0,"output":1,"cacheRead":20000,"cacheWrite":0,"reasoning":0,"totalTokens":20001,"cost":{"input":0,"output":0.0001,"cacheRead":0.02,"cacheWrite":0,"total":0.0201,"totalFromProvider":false}}}
+{"type":"message","id":"u2","parentId":"752eddb4","timestamp":"2026-12-08T01:52:00.000Z","message":{"role":"user","content":[{"type":"text","text":"再说一句"}]}}
+"#;
+        let session = parse_pi_session_jsonl(Path::new("test.jsonl"), jsonl).expect("parse");
+        let texts: Vec<String> = session
+            .messages
+            .iter()
+            .map(|message| first_text(message).unwrap_or_default())
+            .collect();
+        assert_eq!(texts, vec!["你好", "你好，这是一段固定的回答。", "再说一句"]);
+    }
+
     #[test]
     fn parses_real_pi_session_jsonl_fixture() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

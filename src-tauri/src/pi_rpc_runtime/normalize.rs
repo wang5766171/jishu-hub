@@ -184,6 +184,99 @@ pub(crate) fn pi_compaction_record(
     }
 }
 
+/// v0.10.1 需求1 C-2：从 pi 的 `entry_appended` 里认出保温用量条目。
+///
+/// pi 为了让提示缓存不过期，会另外发调用，并以 `appendUsage` 往会话落盘里写一条
+/// `type: "usage"` 的条目（现在只有 cache_warmer 用它，kind 是 `cache_warm`）。
+/// 别的条目（消息、换模型…）、回合事件、没有带用量数字的用量条目都不是这一类。
+/// 用量数字按 pi 上报的原值取，缓存读取/写入单列——保温的输入大头通常落在缓存读取上。
+pub(crate) fn pi_warm_usage(
+    event: &serde_json::Value,
+) -> Option<crate::usage_store::WarmUsage> {
+    let entry = event.get("entry")?;
+    if entry.get("type").and_then(|v| v.as_str()) != Some("usage") {
+        return None;
+    }
+    let usage = entry.get("usage")?;
+    let num = |key: &str| usage.get(key).and_then(|v| v.as_f64()).map(|v| v as u64);
+    let input = num("input");
+    let output = num("output");
+    let cache_read = num("cacheRead");
+    let cache_write = num("cacheWrite");
+    let total_tokens = num("totalTokens");
+    let total_cost = usage
+        .get("cost")
+        .and_then(|c| c.get("total"))
+        .and_then(|v| v.as_f64());
+    // 一个用量数字都没有就不记（记一行全 0 没有意义）
+    if input.is_none()
+        && output.is_none()
+        && total_tokens.is_none()
+        && total_cost.is_none()
+        && cache_read.is_none()
+        && cache_write.is_none()
+    {
+        return None;
+    }
+    Some(crate::usage_store::WarmUsage {
+        kind: entry
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        provider: entry
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        model: entry
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        input_tokens: input.unwrap_or(0),
+        output_tokens: output.unwrap_or(0),
+        cache_read: cache_read.unwrap_or(0),
+        cache_write: cache_write.unwrap_or(0),
+        total_tokens: total_tokens.unwrap_or(0),
+        total_cost: total_cost.unwrap_or(0.0),
+        note: entry
+            .get("note")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    })
+}
+
+/// 一个 pi 事件要记的账（v0.10.1 需求1 C-2 抽出）。连接循环里只管把账交下去，
+/// 「哪类事件记哪本账」这段判断留在这里——能单测。
+#[derive(Debug)]
+pub(crate) enum UsageBooking {
+    /// 回合分段（turn_end 带用量的那一下）
+    Segment(crate::usage_store::SegmentUsage),
+    /// 保温（entry_appended 里的用量条目）
+    Warm(crate::usage_store::WarmUsage),
+}
+
+/// 按 pi 事件的类型决定记哪本账：turn_end → 回合分段；entry_appended 里的用量条目 → 保温。
+/// 一个事件最多记一笔；别的事件不记。
+pub(crate) fn book_pi_usage(
+    event_type: &str,
+    event: &serde_json::Value,
+    context_window: Option<u64>,
+    mut record: impl FnMut(UsageBooking),
+) {
+    if event_type == "turn_end" {
+        if let Some(segment) = pi_segment_usage(event, context_window) {
+            record(UsageBooking::Segment(segment));
+        }
+    } else if event_type == "entry_appended" {
+        if let Some(warm) = pi_warm_usage(event) {
+            record(UsageBooking::Warm(warm));
+        }
+    }
+}
+
 /// 估算口径：≈2.5 字符/token（中英混合粗估，构成对比用，非计费值）。
 fn est_block_tokens(value: Option<&serde_json::Value>) -> u64 {
     let text = match value {

@@ -1454,7 +1454,11 @@
       "topSessions": "Top sessions (by cost)",
       "kindSession": "Session",
       "kindUnknown": "Other",
-      "last7daysCost": "Last 7 days cost"
+      "last7daysCost": "Last 7 days cost",
+      "warmCost": "Cache warming cost",
+      "warmCount": "Warmed {{count}} times",
+      "warmCostOf": "Warming {{cost}}",
+      "warmHelp": "While the model is idle, a tiny request is sent now and then so it doesn't have to re-read the whole conversation next time. This is what those requests cost, at the model's listed prices (USD) rather than your plan price; it is tracked separately and not included in the total cost."
     },
     "search": {
       "name": "Message Search",

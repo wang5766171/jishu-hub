@@ -106,7 +106,12 @@ import { clearUnread, useUnreadClearedOnView } from "@/features/session-kernel/s
 import { userFacingError } from "@/lib/user-facing-error";
 import { NEW_SESSION_PLACEHOLDER } from "@/features/session-kernel/session-placeholder";
 import { getSessionDraft, setSessionDraft } from "@/lib/input-history";
-import { getSessionUsage, setSessionUsage } from "@/lib/session-usage";
+import {
+  getSessionUsage,
+  sessionUsageFromRow,
+  setSessionUsage,
+  type SessionUsageRowFromHub,
+} from "@/lib/session-usage";
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
 import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/embedded-tools";
 import { modelControlStateOf, useModelPicker } from "@/features/chat-core/use-model-picker";
@@ -1028,43 +1033,9 @@ export function ChatPage({
   // v0.8.0 需求10：从 Hub SQLite（get_session_usage）拉取会话累计用量写入
   // 前端缓存。回合结束与会话打开两个时机调用；失败静默（保留旧缓存）。
   const refreshSessionUsage = (sessionId: string) => {
-    invokeCommand<{
-      input_tokens: number;
-      output_tokens: number;
-      cache_read: number;
-      cache_write: number;
-      total_cost: number;
-      context_remaining: number | null;
-      context_window_total: number | null;
-      est_thinking: number;
-      est_text: number;
-      est_builtin_tool: number;
-      est_mcp_tool: number;
-      est_tool_results: number;
-      tool_calls: number;
-      segments: number;
-      compactions: number;
-      updated_at: number;
-    }>("get_session_usage", { sessionId })
+    invokeCommand<SessionUsageRowFromHub>("get_session_usage", { sessionId })
       .then((row) => {
-        setSessionUsage(sessionId, {
-          inputTokens: row.input_tokens ?? 0,
-          outputTokens: row.output_tokens ?? 0,
-          cacheRead: row.cache_read ?? 0,
-          cacheWrite: row.cache_write ?? 0,
-          totalCost: row.total_cost ?? 0,
-          contextRemaining: row.context_remaining ?? null,
-          contextWindowTotal: row.context_window_total ?? null,
-          estThinking: row.est_thinking ?? 0,
-          estText: row.est_text ?? 0,
-          estBuiltinTool: row.est_builtin_tool ?? 0,
-          estMcpTool: row.est_mcp_tool ?? 0,
-          estToolResults: row.est_tool_results ?? 0,
-          toolCalls: row.tool_calls ?? 0,
-          segments: row.segments ?? 0,
-          compactions: row.compactions ?? 0,
-          updatedAt: row.updated_at ?? 0,
-        });
+        setSessionUsage(sessionId, sessionUsageFromRow(row));
       })
       .catch(() => {});
   };
