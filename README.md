@@ -229,7 +229,7 @@ Contributions are welcome! Whether it's code, bug reports, or feature suggestion
 
 | Tool | Min Version | Purpose |
 |------|-------------|---------|
-| [Node.js](https://nodejs.org/) | 22.19+ / 24+ | Frontend build, tests & bundled engine packaging |
+| [Node.js](https://nodejs.org/) | 24+ | Frontend build, tests & bundled engine packaging |
 | [Rust](https://rustup.rs/) | 1.89+ | Backend compile (the minimum required by the dependencies locked in `Cargo.lock`) |
 | [Git](https://git-scm.com/) | Latest | Cloning the repository with its submodules |
 | [VS Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/) | Latest | Windows C++ toolchain |

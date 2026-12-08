@@ -229,7 +229,7 @@ AI 编程智能体正在快速演进 —— Claude Code、OpenAI Codex、Open Co
 
 | 软件 | 最低版本 | 用途 |
 |------|----------|------|
-| [Node.js](https://nodejs.org/) | 22.19+ / 24+ | 前端构建、测试与内置引擎打包 |
+| [Node.js](https://nodejs.org/) | 24+ | 前端构建、测试与内置引擎打包 |
 | [Rust](https://rustup.rs/) | 1.89+ | 后端编译（以 `Cargo.lock` 锁定的依赖要求的最低版本为准） |
 | [Git](https://git-scm.com/) | 最新 | 连同子模块克隆仓库 |
 | [VS Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/) | 最新 | Windows C++ 工具链 |
