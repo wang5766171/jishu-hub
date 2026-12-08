@@ -557,6 +557,11 @@ fn write_config_patch(
             .into());
         }
     }
+    // v0.10.1 需求1 D11 甲：四类提示的开关（`notices`）只认「对象、四个键各是布尔」——写坏了引擎读
+    // 设置会出错。同样在落盘之前拦住；null = 删除，照旧放行。
+    if let Some(notices) = patch.get(super::session_notices::NOTICES_SETTING_KEY) {
+        super::session_notices::validate_notices_settings(notices)?;
+    }
     let path = jishu_config_path()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -921,6 +926,63 @@ mod tests {
         assert!(saved.get("cacheWarming").is_none(), "null = 删键");
         assert_eq!(saved["retry"]["maxRetries"], json!(3), "别的键不动");
         assert_eq!(super::effective_cache_warming_in(&saved), "streaming");
+
+        // 真实的文件一字未动
+        let real_after = (
+            std::fs::read(&real_settings).ok(),
+            std::fs::read(&real_mcp).ok(),
+        );
+        assert!(
+            real_after == real_before,
+            "真实的设置文件在测试期间变了：要么这条测试没隔离干净，要么恰好有别的进程在写它"
+        );
+    }
+
+    /// v0.10.1 需求1 D11 甲：四类提示的开关（`notices`）只认「对象、四个键各是布尔」——写坏了引擎读设置
+    /// 会出错。和保温模式一样在落盘之前拦住；隔离、闸门、核对真实文件都和上一条同一个做法。
+    #[test]
+    fn notice_switches_are_validated_before_touching_the_file() {
+        use crate::agent::jishu_self::session_notices::{notice_switches_now, NoticeSwitches};
+        use serde_json::json;
+        let real_settings = super::jishu_config_path().unwrap();
+        let real_mcp = super::super::paths::standard_global_mcp_path().unwrap();
+        let real_before = (
+            std::fs::read(&real_settings).ok(),
+            std::fs::read(&real_mcp).ok(),
+        );
+        let home = super::super::paths::use_temp_home_for_test();
+        super::super::paths::assert_writes_stay_in_temp_home(home.path());
+
+        // 不合法的值：拦住，这时任何文件都还没碰
+        for bad in [
+            json!({"notices": "yes"}),
+            json!({"notices": {"cacheMisses": "yes"}}),
+            json!({"notices": {"reasoningDrops": 1}}),
+        ] {
+            let err = super::write_config_patch(&bad, false).expect_err("不合法的开关要拦住");
+            assert!(err.to_string().contains("notices"), "要说清是哪一组：{err}");
+            assert!(!super::jishu_config_path().unwrap().exists(), "被拦住时不能留下文件");
+            assert!(!super::jishu_backup_dir().unwrap().exists(), "被拦住时不能动备份目录");
+        }
+
+        // 合法的值：落盘，读回来只有开着的开着
+        super::write_config_patch(
+            &json!({"notices": {"cacheMisses": true, "cacheWarming": false, "compactionCosts": true, "reasoningDrops": false}}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            notice_switches_now(),
+            NoticeSwitches {
+                cache_misses: true,
+                compaction_costs: true,
+                ..NoticeSwitches::default()
+            }
+        );
+
+        // null = 删键：回到全关
+        super::write_config_patch(&json!({"notices": null}), false).unwrap();
+        assert_eq!(notice_switches_now(), NoticeSwitches::default());
 
         // 真实的文件一字未动
         let real_after = (

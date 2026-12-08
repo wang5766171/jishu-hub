@@ -83,6 +83,13 @@ pub enum ContentBlock {
     },
     #[serde(rename = "phase_divider")]
     PhaseDivider { phase: String, title: String },
+    /// v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失），
+    /// 挂在它所属的那条消息上。不是引擎存的——直播时按引擎事件算出来，重开会话时从会话文件里
+    /// 重新算一遍，两处是同一段判定（`agent::jishu_self::session_notices`）。
+    #[serde(rename = "notice")]
+    Notice {
+        notice: crate::agent::jishu_self::session_notices::SessionNotice,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

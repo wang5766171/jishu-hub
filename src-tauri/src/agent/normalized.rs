@@ -214,6 +214,12 @@ pub enum NormalizedEvent {
         phase: String,
         title: String,
     },
+    /// v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失），
+    /// 接在它所属的内容后面：助手回复之后、压缩分隔线之后、保温条目到达时。判定在
+    /// `agent::jishu_self::session_notices`，和重开会话时读会话文件是同一段；开关关着的类不发。
+    Notice {
+        notice: crate::agent::jishu_self::session_notices::SessionNotice,
+    },
     /// v0.8.0 需求10：上下文压缩状态（pi compaction_start / compaction_end）。
     /// active=true 进行中（GUI 在会话区显示「压缩中」指示）；false 结束——
     /// 归一化层随同下发 phase_divider(compaction) 在内容流中呈现分隔线。
@@ -272,6 +278,7 @@ impl NormalizedEvent {
             NormalizedEvent::SubAgentDispatch { .. } => "sub_agent_dispatch",
             NormalizedEvent::Raw { .. } => "raw",
             NormalizedEvent::PhaseDivider { .. } => "phase_divider",
+            NormalizedEvent::Notice { .. } => "notice",
             NormalizedEvent::CompactionStatus { .. } => "compaction_status",
             NormalizedEvent::SteerQueueCleared { .. } => "steer_queue_cleared",
             NormalizedEvent::AutoRetryStatus { .. } => "auto_retry_status",

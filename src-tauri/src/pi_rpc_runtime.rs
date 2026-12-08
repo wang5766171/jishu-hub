@@ -42,7 +42,7 @@ pub(crate) use hub_invoke::{answer_hub_invoke, handle_hub_invoke, HUB_APP_HANDLE
 #[allow(unused_imports)]
 pub(crate) use normalize::{
     book_pi_usage, normalize_pi_agent_event, pi_compaction_record, pi_segment_usage,
-    pi_turn_usage, pi_warm_usage, UsageBooking,
+    pi_turn_usage, pi_warm_usage, with_notice_events, UsageBooking,
 };
 #[allow(unused_imports)]
 pub(crate) use prompts::{
@@ -645,6 +645,11 @@ async fn pi_rpc_connection_loop(
         let mut guard = acp_session_id.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(session_id.clone());
     }
+    // v0.10.1 需求1 D11 甲：四类提示的跟踪器。开播前先把这场会话文件从头走一遍——重开会话之后的第一条
+    // 回复也判得了未命中（引擎的终端界面每次也是从整个会话算）。之后按引擎事件往前推；判定和重开会话时
+    // 读会话文件是同一段（session_notices）。
+    let mut notice_tracker =
+        crate::agent::jishu_self::session_notices::tracker_at_end_of_session(&session_id);
     // v0.9.5 四轮评审 P2-1（B2 收尾）：resolve（pending 幂等 id → pi 真实
     // id）时迁移挂起应答键——登记（chat.rs respond 传 resolve 后的 id）与
     // 消费（循环内 session_id）都用真实 id；不迁移则退出清扫的 pending 键
@@ -1752,6 +1757,8 @@ async fn pi_rpc_connection_loop(
                                                         migrate_auto_answer_key(&session_id, new_id);
                                                     }
                                                     session_id = new_id.to_string();
+                                                    // 换了一场会话：四类提示的跟踪器也从新会话的文件接上
+                                                    notice_tracker = crate::agent::jishu_self::session_notices::tracker_at_end_of_session(new_id);
                                                     {
                                                         let mut guard = acp_session_id
                                                             .lock()
@@ -1933,6 +1940,25 @@ async fn pi_rpc_connection_loop(
                             .and_then(|v| v.as_str())
                             .unwrap_or_default();
                         let events = normalize_pi_agent_event(&msg, context_window, &mut steer_texts);
+                        // v0.10.1 需求1 D11 甲：四类提示（缓存未命中 / 推理丢失跟在助手回复后，压缩花费
+                        // 跟在分隔线后，保温花费随保温条目到）。判定照引擎的规则在这里算，和重开会话时读
+                        // 会话文件是同一段；开关开着的才发（有提示才去读设置）。
+                        let events = {
+                            let notices = crate::agent::jishu_self::session_notices::notices_from_pi_event(
+                                event_type,
+                                &msg,
+                                &mut notice_tracker,
+                            );
+                            if notices.is_empty() {
+                                events
+                            } else {
+                                with_notice_events(
+                                    events,
+                                    notices,
+                                    crate::agent::jishu_self::session_notices::notice_switches_now(),
+                                )
+                            }
+                        };
 
                         // v0.8.0 需求10：回合用量按【分段】入 SQLite（记录类
                         // 数据优先 SQLite 的开发原则）。pi 的 turn_end 每个生成

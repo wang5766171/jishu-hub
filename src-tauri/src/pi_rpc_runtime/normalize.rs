@@ -277,6 +277,32 @@ pub(crate) fn book_pi_usage(
     }
 }
 
+/// v0.10.1 需求1 D11 甲：一条引擎事件的归一化结果，加上这次得出的四类提示事件（开关开着的才发）。
+/// 压缩结束时归一化的结果是「终态分隔线 + 压缩结束状态」：提示排在两者之间——状态一到，界面上这条
+/// 纯压缩的流就收了，排在它后面收不到；压缩花费正好画在分隔线下面，和重开会话时读出来的一样。
+pub(crate) fn with_notice_events(
+    mut events: Vec<crate::agent::normalized::NormalizedEvent>,
+    notices: Vec<crate::agent::jishu_self::session_notices::SessionNotice>,
+    switches: crate::agent::jishu_self::session_notices::NoticeSwitches,
+) -> Vec<crate::agent::normalized::NormalizedEvent> {
+    let mut notices = crate::agent::jishu_self::session_notices::notice_events(notices, switches);
+    if notices.is_empty() {
+        return events;
+    }
+    match events
+        .iter()
+        .position(|event| matches!(event, crate::agent::normalized::NormalizedEvent::CompactionStatus { active: false, .. }))
+    {
+        Some(at) => {
+            for (offset, notice) in notices.drain(..).enumerate() {
+                events.insert(at + offset, notice);
+            }
+        }
+        None => events.append(&mut notices),
+    }
+    events
+}
+
 /// 估算口径：≈2.5 字符/token（中英混合粗估，构成对比用，非计费值）。
 fn est_block_tokens(value: Option<&serde_json::Value>) -> u64 {
     let text = match value {

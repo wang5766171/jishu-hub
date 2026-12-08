@@ -88,6 +88,33 @@ fn test_home() -> Option<PathBuf> {
     TEST_HOME.with(|cell| cell.borrow().clone())
 }
 
+/// 测试里换上临时 home 之后、动任何设置文件之前过的一道闸门：会被写的几份文件都在临时 home 里，
+/// 不在就在写之前红（隔离没盖到的地方，写下去的就是用户真实的文件）。
+#[cfg(test)]
+pub(crate) fn assert_writes_stay_in_temp_home(temp_home: &Path) {
+    let agent_dir = agent_dir_for_home(temp_home);
+    assert_eq!(
+        settings_path().unwrap(),
+        agent_dir.join("settings.json"),
+        "测试用的临时 home 没有生效"
+    );
+    assert_eq!(
+        backups_dir().unwrap(),
+        agent_dir.join("backups"),
+        "备份目录没有跟着临时 home 走"
+    );
+    assert_eq!(
+        mcp_json_path().unwrap(),
+        agent_dir.join("mcp.json"),
+        "agent 目录下的 mcp.json 没有跟着临时 home 走"
+    );
+    assert_eq!(
+        standard_global_mcp_path().unwrap(),
+        temp_home.join(".config").join("mcp").join("mcp.json"),
+        "user-global 的 mcp.json 没有跟着临时 home 走"
+    );
+}
+
 pub(crate) fn agent_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(agent_root_for_home(&home()?))
 }

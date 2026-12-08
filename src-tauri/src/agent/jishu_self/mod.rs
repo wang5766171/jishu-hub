@@ -14,6 +14,7 @@ pub(crate) mod slash_commands;
 // 需求18（v0.9.8）：TUI jishu 命令生命周期（启动自愈 shim）。
 pub(crate) mod shim;
 mod probe;
+pub(crate) mod session_notices;
 pub(crate) mod session_title;
 
 use crate::agent::capability::AgentCapabilities;

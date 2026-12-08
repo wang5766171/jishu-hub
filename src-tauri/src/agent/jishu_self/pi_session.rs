@@ -207,6 +207,14 @@ pub(crate) fn session_messages_with_pending(
             unsent: Some(true),
         });
     }
+    // v0.10.1 需求1 D11 甲：四类提示的开关只管画不画——判定读文件时已经算完（缓存的也是带提示的），
+    // 这里按现在的开关筛。没有提示的消息不白读设置文件。
+    if crate::agent::jishu_self::session_notices::has_notices(&messages) {
+        crate::agent::jishu_self::session_notices::retain_enabled_notices(
+            &mut messages,
+            crate::agent::jishu_self::session_notices::notice_switches_now(),
+        );
+    }
     messages
 }
 
@@ -797,6 +805,9 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
     let mut messages = Vec::new();
     // v0.9.1 需求14 测试期：连续 error 分隔线折叠状态（与 pi_message_positions 同步）。
     let mut last_message_was_error = false;
+    // v0.10.1 需求1 D11 甲：四类提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失）。条目读一遍，
+    // 和直播是同一段判定（session_notices）；得出的提示挂在它所属的消息上，不另占消息的位置。
+    let mut notices = crate::agent::jishu_self::session_notices::NoticeTracker::default();
 
     for line in content.lines().filter(|line| !line.trim().is_empty()) {
         let value: serde_json::Value = serde_json::from_str(line).ok()?;
@@ -824,7 +835,10 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                     .get("timestamp")
                     .and_then(|v| v.as_str())
                     .and_then(parse_rfc3339_millis);
-                if let Some(message) = parse_pi_message(value.get("message")?, entry_timestamp) {
+                // 这条回复上的提示（缓存未命中 / 推理丢失）先算出来：判定对每个条目都要往前走，
+                // 提示只挂到进了消息列表的那条上。
+                let mut attached = notices.observe_entry(&value);
+                if let Some(mut message) = parse_pi_message(value.get("message")?, entry_timestamp) {
                     if display_name.is_none() && message.role == "user" {
                         // 统一剥离链（internal_prompts）剥注入块后取摘要；
                         // 剥离后为空（纯系统提示词）则跳过，display_name 继续
@@ -842,6 +856,9 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                         // 折叠丢弃：不计入消息数组。
                     } else {
                         last_message_was_error = is_err;
+                        for notice in attached.drain(..) {
+                            crate::agent::jishu_self::session_notices::append_notice(&mut message.content, notice);
+                        }
                         messages.push(message);
                     }
                 }
@@ -849,20 +866,34 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
             // v0.8.0 需求10：compaction 条目 → 上下文压缩分隔线（实时链由
             // pi_rpc_runtime 的 compaction_end 下发同款 phase_divider，此处
             // 保证重载后仍可见；摘要正文暂不展示）。
+            // v0.10.1 需求1 D11 甲：压缩花了多少（引擎带了用量才有）跟在分隔线后面。
             Some("compaction") => {
                 let entry_timestamp = value
                     .get("timestamp")
                     .and_then(|v| v.as_str())
                     .and_then(parse_rfc3339_millis);
+                let mut content = vec![crate::session::ContentBlock::PhaseDivider {
+                    phase: "compaction".to_string(),
+                    title: "上下文已压缩".to_string(),
+                }];
+                if let Some(notice) = notices.observe_entry(&value).into_iter().next() {
+                    content.push(crate::session::ContentBlock::Notice { notice });
+                }
                 messages.push(crate::session::Message {
                     role: "assistant".to_string(),
-                    content: vec![crate::session::ContentBlock::PhaseDivider {
-                        phase: "compaction".to_string(),
-                        title: "上下文已压缩".to_string(),
-                    }],
+                    content,
                     timestamp: entry_timestamp,
                     unsent: None,
                 });
+            }
+            // v0.10.1 需求1 D11 甲：保温条目——保温花费挂在它前面最近的一条助手消息后面
+            //（连着的几次合成一条）；前面还没有助手消息的没地方挂，丢掉。
+            Some("usage") => {
+                for notice in notices.observe_entry(&value) {
+                    if let Some(message) = messages.iter_mut().rev().find(|message| message.role == "assistant") {
+                        crate::agent::jishu_self::session_notices::append_notice(&mut message.content, notice);
+                    }
+                }
             }
             Some("session_info") => {
                 display_name = value
@@ -1286,6 +1317,7 @@ fn file_modified_utc(path: &Path) -> Option<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::jishu_self::session_notices::NoticeKind;
     use crate::session::ContentBlock;
     use serde_json::json;
     use std::fs;
@@ -1953,6 +1985,103 @@ mod tests {
                 .join("sessions")
                 .join("--D--My Codes-app--")
         );
+    }
+
+    // —— v0.10.1 需求1 D11 甲：四类提示挂进历史消息（真样本的来历见 session_notices 的测试）——
+
+    /// 一条消息上的提示：类、token 数、钱（百万分之一取整）。
+    fn notice_outlines(message: &crate::session::Message) -> Vec<(NoticeKind, Option<u64>, Option<i64>)> {
+        message
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Notice { notice } => Some((
+                    notice.kind,
+                    notice.tokens,
+                    notice.cost.map(|cost| (cost * 1e6).round() as i64),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 真引擎录下来的会话文件：读出来后提示挂在它所属的消息上，顺序和直播一个样。
+    #[test]
+    fn real_session_file_attaches_notices_to_their_messages() {
+        let session =
+            parse_pi_session_jsonl(Path::new("notices.jsonl"), include_str!("fixtures/notices-pi-session.jsonl"))
+                .expect("parse");
+        let messages = &session.messages;
+        // 提示是挂在消息上的块，不另占位置：用户 5 条、助手 5 条、压缩分隔线 1 条，和没有提示时一个样
+        assert_eq!(messages.len(), 11);
+        assert_eq!(
+            messages.iter().map(|message| message.role.as_str()).collect::<Vec<_>>(),
+            ["user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "assistant", "user", "assistant"]
+        );
+        // 第一轮回复下面：两次连着的保温合成一条（0.0501 × 2）
+        assert_eq!(notice_outlines(&messages[1]), vec![(NoticeKind::CacheWarming, None, Some(100_200))]);
+        // 第二轮全命中：没有，块数也不多
+        assert_eq!(messages[3].content.len(), 1);
+        // 第三轮：缓存未命中，同一个模型
+        assert_eq!(notice_outlines(&messages[5]), vec![(NoticeKind::CacheMiss, Some(50_000), Some(4_950_000))]);
+        assert!(matches!(&messages[5].content[1], ContentBlock::Notice { notice } if notice.model_changed == Some(false)));
+        // 换了模型之后的那一轮：切换模型后的未命中
+        assert!(matches!(&messages[7].content[1], ContentBlock::Notice { notice } if notice.model_changed == Some(true)));
+        // 压缩：分隔线在前，花费跟在后面
+        assert!(matches!(&messages[8].content[0], ContentBlock::PhaseDivider { phase, .. } if phase == "compaction"));
+        assert_eq!(notice_outlines(&messages[8]), vec![(NoticeKind::CompactionCost, Some(40_024), Some(4_002_400))]);
+        // 压缩之后那一轮不算未命中，后面跟着一次保温
+        assert_eq!(notice_outlines(&messages[10]), vec![(NoticeKind::CacheWarming, None, Some(50_100))]);
+    }
+
+    /// 保温条目的去处：前面还没有助手消息的，没地方挂，丢掉；前面隔着一条用户消息的，挂到更早的那条
+    /// 助手回复后面，不挂到用户消息上。
+    #[test]
+    fn a_warm_entry_goes_to_the_nearest_assistant_message_before_it() {
+        let jsonl = r#"{"type":"session","id":"s1","cwd":"C:\\demo","timestamp":"2026-12-09T00:00:00.000Z"}
+{"type":"usage","id":"u0","timestamp":"2026-12-09T00:00:01.000Z","kind":"cache_warm","provider":"p","model":"m","usage":{"input":0,"cacheRead":50000,"cacheWrite":0,"output":1,"cost":{"cacheRead":0.05,"total":0.0501}}}
+{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"第一问"}]}}
+{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"第一答"}],"usage":{"input":0,"cacheRead":50000,"cacheWrite":0,"output":3,"cost":{"cacheRead":0.05,"total":0.0503}},"stopReason":"stop","timestamp":1000}}
+{"type":"message","id":"m2","message":{"role":"user","content":[{"type":"text","text":"第二问"}]}}
+{"type":"usage","id":"u1","timestamp":"2026-12-09T00:00:05.000Z","kind":"cache_warm","provider":"p","model":"m","usage":{"input":0,"cacheRead":50000,"cacheWrite":0,"output":1,"cost":{"cacheRead":0.05,"total":0.0501}}}
+{"type":"message","id":"a2","message":{"role":"assistant","content":[{"type":"text","text":"第二答"}],"usage":{"input":0,"cacheRead":50000,"cacheWrite":0,"output":3,"cost":{"cacheRead":0.05,"total":0.0503}},"stopReason":"stop","timestamp":6000}}
+"#;
+        let session = parse_pi_session_jsonl(Path::new("x.jsonl"), &jsonl).expect("parse");
+        assert_eq!(session.messages.len(), 4);
+        assert_eq!(
+            session.messages.iter().map(notice_outlines).collect::<Vec<_>>(),
+            vec![
+                // 第一条保温（u0）前面一条助手消息都没有：丢了
+                vec![],
+                vec![(NoticeKind::CacheWarming, None, Some(50_100))],
+                vec![],
+                // 保温刚刷新过缓存、第二答全命中：没有未命中
+                vec![],
+            ]
+        );
+    }
+
+    /// 开关只管画不画：判定在读文件时已经算完，按现在的开关筛——关着的类不进消息。
+    #[test]
+    fn loaded_messages_only_carry_notices_that_are_switched_on() {
+        let home = super::super::paths::use_temp_home_for_test();
+        super::super::paths::assert_writes_stay_in_temp_home(home.path());
+        let session =
+            parse_pi_session_jsonl(Path::new("notices.jsonl"), include_str!("fixtures/notices-pi-session.jsonl"))
+                .expect("parse");
+        // 设置里没写开关（默认全关）：一条提示都不带
+        let off = session_messages_with_pending("s", Path::new("d11-off.jsonl"), session.clone());
+        assert_eq!(off.len(), 11);
+        assert!(off.iter().all(|message| notice_outlines(message).is_empty()));
+        // 只开「缓存未命中」和「压缩花费」
+        super::super::config::save_jishu_config(&json!({
+            "notices": { "cacheMisses": true, "cacheWarming": false, "compactionCosts": true, "reasoningDrops": false }
+        }))
+        .unwrap();
+        let on = session_messages_with_pending("s", Path::new("d11-on.jsonl"), session);
+        assert_eq!(on.len(), 11);
+        let kinds: Vec<_> = on.iter().flat_map(notice_outlines).map(|(kind, _, _)| kind).collect();
+        assert_eq!(kinds, [NoticeKind::CacheMiss, NoticeKind::CacheMiss, NoticeKind::CompactionCost]);
     }
 }
 

@@ -4017,3 +4017,68 @@ fn book_pi_usage_books_turn_segments_and_warm_apart() {
         ]
     );
 }
+
+/// v0.10.1 需求1 D11 甲：四类提示的事件排在哪（真引擎录的事件流，夹具在 session_notices 那边）。
+/// 压缩的提示跟在终态分隔线后面、「压缩结束」状态之前——状态一到，这条纯压缩的流就收了，排在它后面
+/// 界面收不到；别的提示排在这条事件的归一化结果后面；开关关着的类不发。
+#[test]
+fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
+    use crate::agent::jishu_self::session_notices::{notices_from_pi_event, NoticeSwitches, NoticeTracker};
+    let events: Vec<serde_json::Value> = include_str!("../agent/jishu_self/fixtures/notices-pi-events.jsonl")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    // 整条事件流按连接循环的喂法走一遍，记下：每个提示事件出现在第几条引擎事件上、压缩结束那一条出来的顺序
+    let walk = |switches: NoticeSwitches| {
+        let mut tracker = NoticeTracker::default();
+        let mut steers = Vec::new();
+        let mut notice_at = Vec::new();
+        let mut after_compaction_end = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            let event_type = event["type"].as_str().unwrap();
+            let notices = notices_from_pi_event(event_type, event, &mut tracker);
+            let normalized = normalize_pi_agent_event(event, Some(200_000), &mut steers);
+            let kinds: Vec<&str> = super::with_notice_events(normalized, notices, switches)
+                .iter()
+                .map(|item| item.event_type())
+                .collect();
+            if event_type == "compaction_end" {
+                after_compaction_end = kinds.clone();
+            }
+            if kinds.iter().any(|kind| *kind == "notice") {
+                notice_at.push(index);
+            }
+        }
+        (notice_at, after_compaction_end)
+    };
+    let all_on = NoticeSwitches {
+        cache_misses: true,
+        cache_warming: true,
+        compaction_costs: true,
+        reasoning_drops: true,
+    };
+    let (notice_at, after_compaction_end) = walk(all_on);
+    // 两次保温、第三轮回复、换模型后那一轮回复、压缩、最后一次保温
+    assert_eq!(notice_at, [14, 15, 36, 48, 53, 66]);
+    assert_eq!(after_compaction_end, ["phase_divider", "notice", "compaction_status"]);
+    // 只开压缩花费：只剩压缩那一处
+    let (notice_at, after_compaction_end) = walk(NoticeSwitches {
+        compaction_costs: true,
+        ..NoticeSwitches::default()
+    });
+    assert_eq!(notice_at, [53]);
+    assert_eq!(after_compaction_end, ["phase_divider", "notice", "compaction_status"]);
+    // 只开保温：压缩结束那一条出来的还是原来两样
+    let (notice_at, after_compaction_end) = walk(NoticeSwitches {
+        cache_warming: true,
+        ..NoticeSwitches::default()
+    });
+    assert_eq!(notice_at, [14, 15, 66]);
+    assert_eq!(after_compaction_end, ["phase_divider", "compaction_status"]);
+    // 全关（默认）：一条都不发
+    assert_eq!(
+        walk(NoticeSwitches::default()),
+        (Vec::<usize>::new(), vec!["phase_divider", "compaction_status"])
+    );
+}
