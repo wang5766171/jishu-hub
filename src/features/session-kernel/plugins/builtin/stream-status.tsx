@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { retryWaitSeconds } from "@/lib/retry-reason";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type {
   PluginStreamState,
@@ -25,16 +26,21 @@ function StreamStatusIndicator({ ctx }: { ctx: SessionKernelContext }) {
   if (!state || (!state.isStreaming && !state.retry && !state.error)) return null;
 
   const chars = state.text.length;
+  // v0.10.1 需求1 C-6：重试中写明多久以后重试（引擎这次要等的秒数；没有就不写这一段）
+  const waitSeconds = state.retry ? retryWaitSeconds(state.retry.delayMs) : null;
+  const retryTitle = state.retry
+    ? [
+        `${t("sessionPlugins.streamStatus.retrying", "重试")} ${state.retry.attempt}/${state.retry.max}`,
+        state.retry.reason,
+        waitSeconds === null ? "" : t("sessionPlugins.streamStatus.retryingIn", { seconds: waitSeconds }),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1.5"
-      title={
-        state.error
-          ? state.error
-          : state.retry
-            ? `${t("sessionPlugins.streamStatus.retrying", "重试")} ${state.retry.attempt}/${state.retry.max}${state.retry.reason ? ` · ${state.retry.reason}` : ""}`
-            : `${t("sessionPlugins.streamStatus.streaming", "生成中")} · ${chars}`
-      }
+      title={state.error ? state.error : state.retry ? retryTitle : `${t("sessionPlugins.streamStatus.streaming", "生成中")} · ${chars}`}
     >
       {state.isStreaming && (
         <span className="h-2 w-2 animate-pulse rounded-full bg-primary/80" />

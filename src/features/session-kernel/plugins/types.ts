@@ -79,8 +79,9 @@ export interface PluginStreamState {
   isStreaming: boolean;
   /** 流式文本（累积）。 */
   text: string;
-  /** 当前重试状态（null = 无重试）。 */
-  retry: { attempt: number; max: number; reason: string } | null;
+  /** 当前重试状态（null = 无重试）。v0.10.1 需求1 C-6：delayMs = 引擎这次要等多久
+   * （毫秒；没有 / 0 = 不写秒数）。 */
+  retry: { attempt: number; max: number; reason: string; delayMs?: number | null } | null;
   /** 错误信息（null = 无）。 */
   error: string | null;
   /** steer 注入文本列表。 */

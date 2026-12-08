@@ -418,6 +418,8 @@
     "insertTool": "插入",
     "turnFailedBubble": "本轮对话失败（{{reason}}），请检查模型与账号配置后重试",
     "autoRetryInProgress": "第 {{attempt}}/{{max}} 次自动重试中",
+    "autoRetryScheduled": "{{seconds}} 秒后自动重试（第 {{attempt}}/{{max}} 次）",
+    "autoRetrySeparator": "，",
     "autoRetryExhausted": "自动重试 {{attempt}} 次后仍失败：{{error}}",
     "retryReasonNetwork": "网络无法连接",
     "retryReasonDns": "域名解析失败",
@@ -1512,7 +1514,8 @@
       "name": "流式状态挂件",
       "description": "会话右缘的生成活动指示（流式/重试/错误，空闲时不可见）",
       "streaming": "生成中",
-      "retrying": "重试"
+      "retrying": "重试",
+      "retryingIn": "{{seconds}} 秒后重试"
     },
     "command-center": {
       "name": "任务指挥台",

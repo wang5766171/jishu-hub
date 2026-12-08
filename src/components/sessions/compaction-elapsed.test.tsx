@@ -109,7 +109,8 @@ describe("压缩用时（v0.9.8 需求7 补充轮）", () => {
     }));
     const retrying = render(<StreamingMessage sessionId={SID} />);
     expect(retrying.container.textContent).toContain("2/3");
-    expect(retrying.container.textContent).toContain("自动重试中");
+    // v0.10.1 需求1 C-6：横幅写明多久以后重试（引擎在事件里报的 delayMs），不再写「自动重试中」
+    expect(retrying.container.textContent).toContain("4 秒后自动重试（第 2/3 次）");
     expect(retrying.container.textContent).toMatch(/已用时 \d+ 秒/);
     retrying.unmount();
 
@@ -124,7 +125,7 @@ describe("压缩用时（v0.9.8 需求7 补充轮）", () => {
       success: false,
     }));
     const cleared = render(<StreamingMessage sessionId={SID} />);
-    expect(cleared.container.textContent).not.toContain("自动重试中");
+    expect(cleared.container.textContent).not.toContain("自动重试");
     expect(cleared.container.textContent).not.toContain("仍失败");
   });
 });

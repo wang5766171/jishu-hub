@@ -421,6 +421,8 @@
     "insertTool": "Insert",
     "turnFailedBubble": "This turn failed ({{reason}}). Check model and account settings, then retry.",
     "autoRetryInProgress": "Auto-retrying (attempt {{attempt}}/{{max}})",
+    "autoRetryScheduled": "retrying in {{seconds}}s (attempt {{attempt}}/{{max}})",
+    "autoRetrySeparator": " — ",
     "autoRetryExhausted": "Failed after {{attempt}} auto-retries: {{error}}",
     "retryReasonNetwork": "Network unreachable",
     "retryReasonDns": "DNS resolution failed",
@@ -1515,7 +1517,8 @@
       "name": "Stream Status Widget",
       "description": "Generation activity indicator on session right rail (streaming/retry/error)",
       "streaming": "Streaming",
-      "retrying": "Retrying"
+      "retrying": "Retrying",
+      "retryingIn": "retrying in {{seconds}}s"
     },
     "command-center": {
       "name": "Command Center",

@@ -339,6 +339,56 @@ describe("v0.9.8 需求9-①：auto_retry 成功结束翻转失败卡（重试�
   });
 });
 
+describe("v0.10.1 需求1 C-6：重试要等多久留在流状态里（横幅和状态点靠它写秒数）", () => {
+  const SID = "session-retry-delay";
+  const start = (attempt: number, delay_ms: number) =>
+    chunk({
+      kind: "auto_retry_status",
+      active: true,
+      attempt,
+      max_attempts: 10,
+      delay_ms,
+      error_message: '429: {"code":"1302","message":"并发数过高"}',
+      success: false,
+    });
+
+  it("auto_retry_status 的 delay_ms 原样留在 autoRetry.delayMs；后一次覆盖前一次", () => {
+    streamStore.drop(SID);
+    streamStore.start(SID, "run");
+    streamStore.push(SID, start(1, 2000));
+    expect(streamStore.getState(SID)!.autoRetry?.delayMs).toBe(2000);
+    streamStore.push(SID, start(2, 4000));
+    expect(streamStore.getState(SID)!.autoRetry).toMatchObject({ attempt: 2, maxAttempts: 10, delayMs: 4000 });
+  });
+
+  it("重试结束（成功或耗尽）autoRetry 清空", () => {
+    streamStore.drop(SID);
+    streamStore.start(SID, "run");
+    streamStore.push(SID, start(1, 2000));
+    streamStore.push(
+      SID,
+      chunk({ kind: "auto_retry_status", active: false, attempt: 1, max_attempts: 10, delay_ms: 0, error_message: "", success: true }),
+    );
+    expect(streamStore.getState(SID)!.autoRetry).toBeNull();
+    streamStore.push(SID, start(2, 4000));
+    streamStore.push(
+      SID,
+      chunk({
+        kind: "auto_retry_status",
+        active: false,
+        attempt: 10,
+        max_attempts: 10,
+        delay_ms: 0,
+        error_message: "",
+        success: false,
+        final_error: "429: still limited",
+      }),
+    );
+    expect(streamStore.getState(SID)!.autoRetry).toBeNull();
+    expect(streamStore.getState(SID)!.retryFailed).toMatchObject({ attempt: 10, finalError: "429: still limited" });
+  });
+});
+
 describe("v0.9.8 需求19-B：drop 保留 alias（pi 死亡终局事件必达）", () => {
   it("首次停止 drop 后 alias 保留——pi 死亡 turn_complete(Error) 按注册键（pending）可达重建流", () => {
     const pendingId = "pending-req19-abort";

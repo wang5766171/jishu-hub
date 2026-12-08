@@ -104,6 +104,7 @@ import { commitEnterSession, useSearchLens, type SearchLensInput } from "./use-s
 import { clearUnread, useUnreadClearedOnView } from "@/features/session-kernel/session-unread";
 // 给用户看的报错：去掉机器前缀与括号里的英文原文（原话仍进控制台与日志）
 import { userFacingError } from "@/lib/user-facing-error";
+import { retryDotState } from "@/lib/retry-reason";
 import { NEW_SESSION_PLACEHOLDER } from "@/features/session-kernel/session-placeholder";
 import { getSessionDraft, setSessionDraft } from "@/lib/input-history";
 import {
@@ -1394,17 +1395,13 @@ export function ChatPage({
     return {
       isStreaming: currentStream.isStreaming,
       text: currentStream.text ?? "",
-      retry: currentStream.autoRetry
-        ? {
-            attempt: currentStream.autoRetry.attempt,
-            max: currentStream.autoRetry.maxAttempts,
-            reason: currentStream.autoRetry.errorMessage,
-          }
-        : null,
+      // v0.9.1 需求14 + v0.10.1 需求1 C-6：状态点的悬停提示 = 重试 第几次 · 原因分类 · 多久后重试（拼法在 retryDotState）
+      retry: currentStream.autoRetry ? retryDotState(currentStream.autoRetry, t) : null,
       error: currentStream.error || null,
       steerTexts: currentStream.steerTexts ?? [],
     };
-  }, [currentStream]);
+    // t 也在依赖里：换了界面语言，重试提示里的原因分类要跟着换
+  }, [currentStream, t]);
 
   // v0.9.2 底座增强：会话元信息（agent/模型/思考档/上下文占用）。
   const ctxSessionMeta = useMemo(

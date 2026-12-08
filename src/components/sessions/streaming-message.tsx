@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useCallback, memo, useRef, useState } from "react";
 import { Loader2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { classifyRetryError } from "@/lib/retry-reason";
+import { retryLine } from "@/lib/retry-reason";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -472,11 +472,8 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                           <div className="flex items-center gap-2 rounded-[6px] border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-500">
                             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                             <span title={autoRetry.errorMessage || undefined}>
-                              {autoRetry.errorMessage ? `${t(classifyRetryError(autoRetry.errorMessage))}，` : ""}
-                              {t("sessions.autoRetryInProgress", {
-                                attempt: autoRetry.attempt,
-                                max: autoRetry.maxAttempts,
-                              })}
+                              {/* v0.9.1 需求14 + v0.10.1 需求1 C-6：原因分类、多久以后自动重试、第几次（一句话在 retryLine 里拼） */}
+                              {retryLine(autoRetry, t)}
                             </span>
                           </div>
                         )}

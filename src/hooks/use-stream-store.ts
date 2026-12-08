@@ -108,8 +108,14 @@ export interface SessionStreamState {
    */
   interactionSplits: InteractionSplit[];
   /** v0.9.1 需求14：自动重试进行态（pi auto_retry_start）——「第 N/M 次
-   * 重试中（原因）」；重试成功（end success）清除。 */
-  autoRetry: { attempt: number; maxAttempts: number; errorMessage: string } | null;
+   * 重试中（原因）」；重试成功（end success）清除。
+   * v0.10.1 需求1 C-6：多留一份 delayMs——引擎这次要等多久，横幅和状态点据此写「N 秒后重试」。 */
+  autoRetry: {
+    attempt: number;
+    maxAttempts: number;
+    errorMessage: string;
+    delayMs: number;
+  } | null;
   /** v0.9.1 需求14：重试耗尽的最终失败（end success=false + finalError）——
    * 保留至下一轮开始（emptyState 重置），页面显性展示最终失败原因。 */
   retryFailed: { attempt: number; finalError: string } | null;
@@ -465,7 +471,13 @@ class StreamStore {
       // wire 字段为 snake_case（NormalizedEvent 仅 variant 名 snake 化，
       // 字段原样序列化——对齐 approval_request 等既有约定）。
       if (data.active) {
-        autoRetry = { attempt: data.attempt, maxAttempts: data.max_attempts, errorMessage: data.error_message };
+        // v0.10.1 需求1 C-6：delay_ms 一起留下（引擎这次要等多久；没有就当 0，界面退回原来的说法）
+        autoRetry = {
+          attempt: data.attempt,
+          maxAttempts: data.max_attempts,
+          errorMessage: data.error_message,
+          delayMs: typeof data.delay_ms === "number" ? data.delay_ms : 0,
+        };
         retryFailed = null;
       } else {
         autoRetry = null;
