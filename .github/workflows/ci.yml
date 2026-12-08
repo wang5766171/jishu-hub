@@ -34,6 +34,11 @@ jobs:
       - name: Type-check frontend
         run: node ./node_modules/typescript/bin/tsc -p tsconfig.app.json --noEmit --incremental false
 
+      # v0.10.1 需求8：前端静态检查。先只报告、不阻断——存量按批修（基线记在版本目录的需求8 下）。
+      - name: Lint frontend (report only)
+        run: npm run lint
+        continue-on-error: true
+
       - name: Run frontend tests
         run: npm run test:run
 

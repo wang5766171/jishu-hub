@@ -27,7 +27,9 @@
     "tauri": "tauri",
     "test": "vitest",
     "test:run": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "lint": "oxlint",
+    "lint:summary": "node ./scripts/lint-summary.mjs"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "6.2.5",
@@ -71,6 +73,8 @@
     "concurrently": "^10.0.3",
     "jsdom": "^29.1.1",
     "kill-port": "^2.0.1",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "playwright": "1.65.1",
     "typescript": "~5.7.2",
     "vite": "^6.3.0",
