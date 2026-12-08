@@ -2667,3 +2667,6 @@ function pxSafe(value) {
   const n = parseFloat(value);
   return Number.isFinite(n) ? n : 99;
 }
+
+// 给别的场景包用的几块：进行为页、读当前智能体、等一个条件成立（v0.10.1 D11 甲的 notices 场景包从这里拿）。
+export { manageAgentIdOf, openBehaviorPageOfJishu, waitUntil };

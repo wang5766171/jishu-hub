@@ -1003,3 +1003,6 @@ export const compactCases = [
     },
   },
 ];
+
+// 给别的场景包用的几块：v0.10.1 D11 甲的 notices 场景包从这里拿「把会话养到可压缩」「发起压缩」「等压缩结束」。
+export { divider, growCompactableSession, startCompaction, waitCompactionDone };

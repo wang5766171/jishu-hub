@@ -42,6 +42,8 @@
  *                所以不并进 full，点名才跑
  *   v0101-ui    v0.10.1 需求1 的界面层（A 部分，加 B 部分的标题栏 / 指挥台 / 记忆 / 日志中心）——氛围光开关 / 氛围层 / 滚动暂停 / 拨回关（UL-2 ~ UL-4 拨真实设置，
  *                收尾拨回）、弹窗与命令面板不透明的面、输入区聚焦光晕、全局兜底页三段式、标题栏窗框融合（UL-22）；不需要模型与网络
+ *   notices     v0.10.1 需求1 D11 甲——会话里的四类提示（要模型：新会话发两条各约 9 万字符的消息，第二轮缓存没命中、
+ *                再手动压缩；真的改一次行为页的两个开关再改回去，设置文件按原样写回；跑的时候别改仓库里的文件）
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -71,6 +73,7 @@ import { claudeTransportCases } from "./blocks/claude-transport.mjs";
 import { v0101UiCases } from "./blocks/v0101-ui.mjs";
 import { structureCases } from "./blocks/structure-snapshot.mjs";
 import { lensCases } from "./blocks/lenses.mjs";
+import { noticeCases } from "./blocks/notices.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -228,6 +231,11 @@ export const SUITES = {
     name: "8 镜头",
     desc: "需求1 验收口径第 4 条「五个面各过 8 镜头；800 宽 + 右栏展开不破版；英文态零中文」：每个面一条用例，能走真实路径走到的镜头就拍下来，走不到的如实写「没拍到：为什么」。用例自己只判三件能量的事——800 宽 + 右栏展开时不出横向滚动条、东西不被挤出视口；Tab 走一遍每一站都有名字、有看得见的焦点框；英文态界面自己的文字里没有汉字。其余镜头是拍给人看的，截图文件名「LS<编号>-<面>-<镜头>」。三个配色的默认态截图用 scripts/e2e/style-preview.mjs。会临时改视口（restore 钩子调回）、临时切英文（收尾切回中文并读回）、故意让页面抛一个异常再点「重新加载界面」恢复、整页重载把右侧栏收掉；不建任何东西；不需要模型与网络",
     cases: lensCases,
+  },
+  notices: {
+    name: "需求1·四类提示",
+    desc: "v0.10.1 需求1 D11 甲：会话里的四类提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失）。NT-1 走两条在这台机器上走得出来的真实路径：行为页打开「缓存未命中时提示」「显示压缩花费」、页头保存落盘（notices 四个键一起写、别的键不动）→ 新会话发两条各约 9 万字符的接口清单（占模型用量；测试会话留在项目里）→ 第二轮回复下面一行缓存未命中（该不该有、写多少 token 是从会话落盘的用量里按引擎的规则现算的，渠道这一轮命中了缓存就如实记「没有」）→ /compact → 「上下文已压缩」分隔线下面一行压缩花费（token 数和落盘的用量对得上）→ 整页重载回到会话还在 → 英文界面下是英文 → 关掉开关重开就没了、再打开又回来。flash 没有价格，提示里不带钱。会真的改设置再改回去（收尾把设置文件按运行前的原样逐字节写回并读回核对）、临时切英文（收尾切回中文）、当前聊天模型不是 flash 时换成 flash（收尾调回）。保温花费、推理丢失两类在这台机器的渠道上走不出来，靠真引擎录的夹具在后端用例里走。**跑的时候别改仓库里的文件**（开发实例的 Vite 会整页重载，用例就断了）",
+    cases: noticeCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
