@@ -318,3 +318,99 @@ describe("JishuAgentSettingsBlock 缓存保温（C-4）", () => {
     expect(host).toContain('agentConfig ? "ready" : agentConfigError ? "failed" : "loading"');
   });
 });
+
+/** v0.10.1 需求1 D11 甲：「缓存保温」卡下面的四个提示开关（pi 设置里的 notices.*）。默认都关（和引擎
+ *  一样）；没碰过的不写这个键；勾了哪个原样落盘（四个键一起写，没勾的是 false）；存的值不是布尔的
+ *  按没勾显示；读出来之前不画。 */
+describe("JishuAgentSettingsBlock 花费与损失提示（D11 甲）", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("en");
+  });
+  beforeEach(() => {
+    invokeCommandMock.mockClear();
+    setUserAgent(JSDOM_UA);
+    vi.resetModules();
+  });
+
+  const KEYS = ["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"] as const;
+  const box = (key: (typeof KEYS)[number]) => document.getElementById(`jishu-notice-${key}`) as HTMLInputElement;
+  async function renderAndSave(agentConfig: Record<string, unknown>, beforeSave?: () => void) {
+    const registered: Array<() => Promise<void> | void> = [];
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    render(
+      <JishuAgentSettingsBlock
+        agentConfig={agentConfig}
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={(fn) => registered.push(fn)}
+      />,
+    );
+    beforeSave?.();
+    // 改别的卡（工具预设）触发保存
+    fireEvent.change(document.getElementById("jishu-tool-preset") as HTMLSelectElement, {
+      target: { value: "custom" },
+    });
+    await registered[registered.length - 1]!();
+    const save = invokeCommandMock.mock.calls.find((call) => call[0] === "save_config");
+    expect(save).toBeDefined();
+    return (save![1] as { config: Record<string, unknown> }).config;
+  }
+
+  it("NS-1 没设过时四个都不勾、各有名字；别的卡保存时不顺手写这个键", async () => {
+    const config = await renderAndSave({}, () => {
+      for (const key of KEYS) expect(box(key).checked).toBe(false);
+      expect(screen.getByLabelText("Cache miss notices")).toBe(box("cacheMisses"));
+      expect(screen.getByLabelText("Show warming cost")).toBe(box("cacheWarming"));
+      expect(screen.getByLabelText("Show compaction cost")).toBe(box("compactionCosts"));
+      expect(screen.getByLabelText("Reasoning drop notices")).toBe(box("reasoningDrops"));
+      // 四个开关排在「缓存保温」这张卡里
+      expect(document.querySelector("[data-cache-warming]")?.contains(box("cacheMisses"))).toBe(true);
+    });
+    expect(Object.prototype.hasOwnProperty.call(config, "notices")).toBe(false);
+  });
+
+  it("NS-2 勾了的落盘：四个键一起写，没勾的是 false", async () => {
+    const config = await renderAndSave({ notices: { cacheMisses: true } }, () => {
+      expect(box("cacheMisses").checked).toBe(true);
+      fireEvent.click(box("compactionCosts"));
+    });
+    expect(config.notices).toEqual({ cacheMisses: true, cacheWarming: false, compactionCosts: true, reasoningDrops: false });
+  });
+
+  it("NS-3 存的值不是布尔时按没勾显示；不碰它就不写这个键", async () => {
+    const config = await renderAndSave({ notices: { cacheMisses: "yes", compactionCosts: 1 } }, () => {
+      expect(box("cacheMisses").checked).toBe(false);
+      expect(box("compactionCosts").checked).toBe(false);
+    });
+    expect(config.notices).toBeUndefined();
+  });
+
+  it("NS-4 勾了又取消、回到存着的样时不写这个键", async () => {
+    const config = await renderAndSave({}, () => {
+      fireEvent.click(box("cacheWarming"));
+      fireEvent.click(box("cacheWarming"));
+    });
+    expect(Object.prototype.hasOwnProperty.call(config, "notices")).toBe(false);
+  });
+
+  it("NS-5 读出来之前不画；读出来之后显示存着的值", async () => {
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    const { rerender } = render(
+      <JishuAgentSettingsBlock agentConfig={null} configState="loading" onSaved={() => {}} onSaveStateChange={() => {}} registerSave={() => {}} />,
+    );
+    expect(document.getElementById("jishu-notice-cacheMisses")).toBeNull();
+    rerender(
+      <JishuAgentSettingsBlock
+        agentConfig={{ notices: { cacheMisses: true, reasoningDrops: true } }}
+        configState="ready"
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={() => {}}
+      />,
+    );
+    expect(box("cacheMisses").checked).toBe(true);
+    expect(box("cacheWarming").checked).toBe(false);
+    expect(box("compactionCosts").checked).toBe(false);
+    expect(box("reasoningDrops").checked).toBe(true);
+  });
+});

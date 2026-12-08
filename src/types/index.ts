@@ -108,7 +108,32 @@ export type ContentBlock =
       selected_options?: string[];
       origin?: string;
     }
-  | { type: "phase_divider"; phase: string; title: string };
+  | { type: "phase_divider"; phase: string; title: string }
+  | { type: "notice"; notice: SessionNotice };
+
+/** v0.10.1 需求1 D11 甲：会话里的一行「花费 / 损失」提示（后端 SessionNotice 的镜像）。
+ *  字段按类取用：缓存未命中带 tokens / cost / idle_ms / model_changed；保温花费带 cost（和引擎给的
+ *  注解 note）；压缩花费带 tokens / cost；推理丢失带 provider / tokens / noun / reasons。 */
+export type NoticeKind = "cache_miss" | "cache_warming" | "compaction_cost" | "reasoning_drop";
+export interface SessionNotice {
+  kind: NoticeKind;
+  /** 缓存未命中：重新计费的 token 数；压缩花费：计费的 token 数；推理丢失：丢了几块。 */
+  tokens?: number;
+  /** 美元（引擎按模型价目报的数）。 */
+  cost?: number;
+  /** 缓存未命中：离上一条请求多久（毫秒）。 */
+  idle_ms?: number;
+  /** 缓存未命中：这一条是不是换了模型。 */
+  model_changed?: boolean;
+  /** 推理丢失：提供商的名字（引擎的叫法）。 */
+  provider?: string;
+  /** 推理丢失：丢的是什么——[单数, 复数]，引擎给的英文词。 */
+  noun?: [string, string];
+  /** 保温花费：引擎给这次保温的注解。 */
+  note?: string;
+  /** 推理丢失：原因，引擎给的原文。 */
+  reasons?: string[];
+}
 
 export interface Session {
   id: string;
@@ -369,6 +394,8 @@ export type NormalizedEvent =
   | { kind: "sub_agent_event"; run_id: string; step_id: string; sub_event: NormalizedEvent }
   | { kind: "raw"; agent: string; raw: unknown }
   | { kind: "phase_divider"; phase: string; title: string }
+  /** v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示——接在流的内容后面（没有正在进行的流时不起流）。 */
+  | { kind: "notice"; notice: SessionNotice }
   | { kind: "compaction_status"; active: boolean; reason: string }
   /** v0.9.1 需求14：pi 主轮自动重试状态——active=true 第 attempt/maxAttempts
    * 次重试中（errorMessage 本次失败原因）；active=false 重试结束（success

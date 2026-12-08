@@ -11,6 +11,9 @@
 //  - cacheWarming：缓存保温模式 off / streaming / idle（v0.10.1 需求1 C-4）。Pi 自己默认 idle
 //    （空闲也保温），hub 默认 streaming（只在生成时）；没设过时这里显示 hub 的默认，
 //    别的卡保存时不顺手写这个键——启动时后端只在键缺失时写一次默认。
+//  - notices：四类提示的开关 {cacheMisses, cacheWarming, compactionCosts, reasoningDrops}（v0.10.1 需求1
+//    D11 甲）。Pi 设置里管它自己终端界面提示的同名字段，hub 的会话里照同一套判定显示；默认全关，
+//    没碰过不写这个键，动了就四个键一起写（后端整组替换）。
 // 存着的设置没读出来之前不画可改的控件（v0.10.1 需求1 C-4 真机上出过的事）：这张页保存时是
 // 「三个键全量提交、没改的写原值」——数据还没到就按「什么都没设」画着，这时改任何一处再保存，
 // 存着的「重试」「初始工具集」就被当成没设过冲掉了。读着的时候只说在读，读失败了说出来并给重试。
@@ -77,6 +80,30 @@ export function cacheWarmingModeIn(agentConfig: Record<string, unknown> | null):
     : null;
 }
 
+/** 四类提示的开关（v0.10.1 需求1 D11 甲）：Pi 设置里的 `notices.*`，键名和后端、引擎一致。
+ *  缓存未命中 / 保温花费 / 压缩花费 / 推理丢失各管各的。 */
+export type NoticeSwitches = {
+  cacheMisses: boolean;
+  cacheWarming: boolean;
+  compactionCosts: boolean;
+  reasoningDrops: boolean;
+};
+
+/** 存着的开关：没设、不是对象的、不是布尔的都当关（引擎默认也全关）。 */
+export function noticesIn(agentConfig: Record<string, unknown> | null): NoticeSwitches {
+  const stored = agentConfig?.notices;
+  const flag = (key: keyof NoticeSwitches) =>
+    typeof stored === "object" && stored !== null && typeof (stored as Record<string, unknown>)[key] === "boolean"
+      ? ((stored as Record<string, unknown>)[key] as boolean)
+      : false;
+  return {
+    cacheMisses: flag("cacheMisses"),
+    cacheWarming: flag("cacheWarming"),
+    compactionCosts: flag("compactionCosts"),
+    reasoningDrops: flag("reasoningDrops"),
+  };
+}
+
 /** 存着的设置读到了没有：在读 / 读到了 / 没读出来。没读到之前不画可改的控件（见文件头）。 */
 export type ConfigReadState = "loading" | "ready" | "failed";
 
@@ -134,12 +161,14 @@ export function JishuAgentSettingsBlock({
   const savedTools = (agentConfig?.defaultTools ?? null) as string[] | null;
   const savedRetry = (agentConfig?.retry ?? null) as Retry | null;
   const savedWarming = cacheWarmingModeIn(agentConfig);
+  const savedNotices = noticesIn(agentConfig);
 
   const [compaction, setCompaction] = useState<Compaction | null>(savedCompaction);
   const [tools, setTools] = useState<string[] | null>(savedTools);
   const [toolPreset, setToolPreset] = useState<ToolPresetType>(deriveToolPreset(savedTools));
   const [retry, setRetry] = useState<Retry | null>(savedRetry);
   const [warming, setWarming] = useState<CacheWarmingMode>(savedWarming ?? DEFAULT_CACHE_WARMING);
+  const [notices, setNotices] = useState<NoticeSwitches>(savedNotices);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,6 +178,7 @@ export function JishuAgentSettingsBlock({
     setToolPreset(deriveToolPreset(savedTools));
     setRetry(savedRetry);
     setWarming(savedWarming ?? DEFAULT_CACHE_WARMING);
+    setNotices(savedNotices);
     // saved* 由 agentConfig 派生，依赖收敛到它即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentConfig]);
@@ -167,12 +197,15 @@ export function JishuAgentSettingsBlock({
   // v0.10.1 需求1 C-4：保温模式和人选的不一样才算改过——没设过时界面显示的就是 hub 的默认，
   // 不碰它就不写这个键（启动时后端只在键缺失时写一次默认，这里不重复写）。
   const warmingChanged = warming !== (savedWarming ?? DEFAULT_CACHE_WARMING);
+  // v0.10.1 需求1 D11 甲：四个提示开关和存着的不一样才算改过——没碰过就不写这个键（引擎默认全关）。
+  const noticesChanged = !jsonEq(notices, savedNotices);
 
   const dirty =
     !jsonEq(compaction, savedCompaction) ||
     !jsonEq(toolsPayload, savedToolsNormalized) ||
     !jsonEq(retry, savedRetry) ||
-    warmingChanged;
+    warmingChanged ||
+    noticesChanged;
 
   const save = async () => {
     if (!dirty || saving) return;
@@ -188,6 +221,8 @@ export function JishuAgentSettingsBlock({
             defaultTools: toolsPayload,
             retry: retry ?? null,
             ...(warmingChanged ? { cacheWarming: warming } : {}),
+            // 四个键一起写：后端是整组替换，只带一个会把别的冲掉
+            ...(noticesChanged ? { notices } : {}),
           },
         });
       onSaved();
@@ -394,6 +429,34 @@ export function JishuAgentSettingsBlock({
             }[warming]
           }
         </p>
+        {/* v0.10.1 需求1 D11 甲：四类提示的开关——默认都关（和引擎一样）；没碰过的不写这个键 */}
+        <div className="space-y-1.5 border-t border-l1 pt-2.5" data-session-notices="">
+          <Label className="inline-flex items-center gap-0.5">
+            {t("config.sessionNoticesTitle")}
+            <SectionHelp content={t("config.sessionNoticesHelp")} />
+          </Label>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+            {(
+              [
+                ["cacheMisses", t("config.noticeCacheMisses")],
+                ["cacheWarming", t("config.noticeCacheWarming")],
+                ["compactionCosts", t("config.noticeCompactionCosts")],
+                ["reasoningDrops", t("config.noticeReasoningDrops")],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="inline-flex items-center gap-1.5">
+                <input
+                  id={`jishu-notice-${key}`}
+                  type="checkbox"
+                  className="h-3 w-3"
+                  checked={notices[key]}
+                  onChange={(e) => setNotices({ ...notices, [key]: e.target.checked })}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* 初始工具集 */}

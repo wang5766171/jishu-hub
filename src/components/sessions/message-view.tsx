@@ -26,6 +26,7 @@ import { InteractionBlockWithRenderers as InteractionBlock } from "./interaction
 import type { InteractionCardItem } from "./interaction-card";
 import { isInteractionToolName, looksLikeInteractionToolInput } from "@/lib/interaction-tools";
 import { PhaseDivider } from "./conversation-content";
+import { SessionNoticeLine } from "./session-notice-line";
 // v0.9.8 需求5（合并版）：装备推荐块——助手文本中的 <JISHU-EQUIP-RECOMMEND>
 // 块渲染为可安装推荐卡（直播/回放同链路：块留在消息文本里）。
 import {
@@ -544,6 +545,9 @@ function renderBlock(
       return <LoggedInteractionBlock block={block} />;
     case "phase_divider":
       return <PhaseDividerBlockWithRenderers phase={block.phase} title={block.title} />;
+    // v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示——读会话文件时挂在哪条消息上就画在哪条下面
+    case "notice":
+      return <SessionNoticeLine notice={block.notice} />;
     default:
       return null;
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { streamStore } from "./use-stream-store";
-import type { StreamChunk } from "@/types";
+import type { SessionNotice, StreamChunk } from "@/types";
 
 function chunk(data: StreamChunk["data"]): StreamChunk {
   return {
@@ -561,5 +561,61 @@ describe("streamStore 停止时要报的号（abortKey）", () => {
     streamStore.alias(PENDING, REAL);
     expect(streamStore.getState(REAL)?.abortKey).toBe(PENDING);
     streamStore.drop(PENDING);
+  });
+});
+
+/** v0.10.1 需求1 D11 甲：四类提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失）在直播流里怎么落。
+ *  数字是真引擎录下来的那几次（探针 notices 场景）。 */
+describe("streamStore session notices（v0.10.1 需求1 D11 甲）", () => {
+  const SID = "session-notices";
+  const notice = (notice: SessionNotice): StreamChunk => ({ ...chunk({ kind: "notice", notice }), session_id: SID });
+  const divider = (title: string): StreamChunk => ({
+    ...chunk({ kind: "phase_divider", phase: "compaction", title }),
+    session_id: SID,
+  });
+
+  it("提示接在流的内容后面；连着的两次保温合成一条（钱累加）、注解不一样的不合；别的类各占一行", () => {
+    streamStore.drop(SID);
+    streamStore.start(SID, "你好");
+    streamStore.push(SID, chunk({ kind: "text_delta", delta: "回复" }));
+    streamStore.push(SID, notice({ kind: "cache_warming", cost: 0.05 }));
+    streamStore.push(SID, notice({ kind: "cache_warming", cost: 0.05 }));
+    streamStore.push(SID, notice({ kind: "cache_warming", cost: 1, note: "other" }));
+    streamStore.push(
+      SID,
+      notice({ kind: "cache_miss", tokens: 50_000, cost: 4.95, idle_ms: 1_215, model_changed: false }),
+    );
+    expect(streamStore.getState(SID)?.content).toEqual([
+      { type: "text", text: "回复" },
+      { type: "notice", notice: { kind: "cache_warming", cost: 0.1 } },
+      { type: "notice", notice: { kind: "cache_warming", cost: 1, note: "other" } },
+      {
+        type: "notice",
+        notice: { kind: "cache_miss", tokens: 50_000, cost: 4.95, idle_ms: 1_215, model_changed: false },
+      },
+    ]);
+    // 提示之后再来正文：另起一块，不往提示上接
+    streamStore.push(SID, chunk({ kind: "text_delta", delta: "继续" }));
+    const after = streamStore.getState(SID)?.content ?? [];
+    expect(after[after.length - 1]).toEqual({ type: "text", text: "继续" });
+    streamStore.drop(SID);
+  });
+
+  it("压缩：分隔线换成「已压缩」之后，花费跟在分隔线后面", () => {
+    streamStore.drop(SID);
+    streamStore.pushTracked(SID, divider("上下文压缩中…"));
+    streamStore.push(SID, divider("上下文已压缩"));
+    streamStore.push(SID, notice({ kind: "compaction_cost", tokens: 40_024, cost: 4.0024 }));
+    expect(streamStore.getState(SID)?.content).toEqual([
+      { type: "phase_divider", phase: "compaction", title: "上下文已压缩" },
+      { type: "notice", notice: { kind: "compaction_cost", tokens: 40_024, cost: 4.0024 } },
+    ]);
+    streamStore.drop(SID);
+  });
+
+  it("没有正在进行的流时提示不起流（空闲时的保温提示留给重开会话时读会话文件）", () => {
+    streamStore.drop(SID);
+    expect(streamStore.pushTracked(SID, notice({ kind: "cache_warming", cost: 0.0501 }))).toBe(false);
+    expect(streamStore.getState(SID)).toBeNull();
   });
 });

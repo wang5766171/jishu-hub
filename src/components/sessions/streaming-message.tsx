@@ -22,6 +22,7 @@ import { devLog } from "@/lib/dev-log";
 import { dedupeInteractionItems, isInteractionToolName, isInteractionToolUseBlock } from "@/lib/interaction-tools";
 import { PhaseDivider, ThinkingBlock } from "./conversation-content";
 import { CompactionElapsed } from "./compaction-elapsed";
+import { SessionNoticeLine } from "./session-notice-line";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS_COMPLETE = [rehypeHighlight];
@@ -460,6 +461,10 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                                 {elapsed !== null && <CompactionElapsed startedAt={elapsed} />}
                               </Fragment>
                             );
+                          }
+                          // v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示
+                          if (item.block.type === "notice") {
+                            return <SessionNoticeLine key={`notice-${i}-${idx}`} notice={item.block.notice} />;
                           }
                           return null;
                         })}

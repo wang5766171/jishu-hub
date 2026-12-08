@@ -2,6 +2,7 @@ import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Minimize2 } from "lucide-react";
 import { useSessionUsage } from "@/lib/session-usage";
+import { formatTokens } from "@/lib/format-tokens";
 import { useInvoke } from "@/hooks/use-invoke";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { HelpHint } from "@/components/ui/help-hint";
@@ -23,12 +24,6 @@ export interface ContextRingCompactControls {
   /** Hub 偏好；null = 跟随 agent 默认（未配置） */
   autoCompaction: boolean | null;
   onAutoCompactionChange: (enabled: boolean) => void;
-}
-
-function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
-  if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
-  return String(value);
 }
 
 export const ContextRing = memo(function ContextRing({

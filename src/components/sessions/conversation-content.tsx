@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { InteractionCard } from "./interaction-card";
 import type { InteractionCardItem } from "./interaction-card";
+import { SessionNoticeLine } from "./session-notice-line";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeHighlight];
@@ -75,6 +76,9 @@ export function renderContentBlock(block: ContentBlock): React.ReactNode {
       );
     case "phase_divider":
       return <PhaseDivider phase={block.phase} title={block.title} />;
+    // v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示
+    case "notice":
+      return <SessionNoticeLine notice={block.notice} />;
     default:
       return null;
   }

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { ContentBlock, StreamChunk } from "@/types";
+import type { ContentBlock, SessionNotice, StreamChunk } from "@/types";
 
 type Listener = () => void;
 
@@ -707,6 +707,10 @@ class StreamStore {
           error = inner.message;
         }
       }
+    } else if (data.kind === "notice") {
+      // v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示接在流的内容后面；连着的两次保温合成一条。
+      // 它自己不起流（见 canStartContinuationStream）：空闲时的保温提示到不了这里，重开会话时读会话文件才有。
+      content = appendNotice(content, data.notice);
     }
     // sub_agent_dispatch — stored in chunks only
 
@@ -948,6 +952,26 @@ function freezeLastBlock(content: ContentBlock[]): ContentBlock[] {
     next[next.length - 1] = { ...last, frozen: true };
   }
   return next;
+}
+
+/** v0.10.1 需求1 D11 甲：一行提示接到内容末尾。上一块就是保温提示、注解也一样时合成一条（钱累加）——
+ *  和重开会话时读会话文件是同一条规矩（引擎的终端界面也这么排）。 */
+function appendNotice(content: ContentBlock[], notice: SessionNotice): ContentBlock[] {
+  const last = content[content.length - 1];
+  if (
+    last?.type === "notice"
+    && last.notice.kind === "cache_warming"
+    && notice.kind === "cache_warming"
+    && last.notice.note === notice.note
+  ) {
+    const next = [...content];
+    next[next.length - 1] = {
+      ...last,
+      notice: { ...last.notice, cost: (last.notice.cost ?? 0) + (notice.cost ?? 0) },
+    };
+    return next;
+  }
+  return [...content, { type: "notice", notice }];
 }
 
 export function useSessionStream(sid: string | null | undefined): SessionStreamState | null {
