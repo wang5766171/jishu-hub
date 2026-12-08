@@ -207,10 +207,16 @@ function measureLastLine(selector) {
   };
 }
 
-/** 这一行要整个露得出全貌：没被消息区下沿切、也没被哪一层格子裁；被裁了就报出是哪一层。 */
-function assertWholeLine(placement, what) {
-  if (placement.clippedPx > 2) throw new Error(`${what}那一行有 ${placement.clippedPx} 像素露不出全貌（消息区没有跟到底）`);
+/** 这一行没被哪一层 overflow 是 hidden / clip 的格子裁到；被裁了就报出是哪一层。 */
+function assertNotClipped(placement, what) {
+  if (!placement.found) throw new Error(`页面上找不到${what}那一行`);
   if (placement.clippedBy) throw new Error(`${what}那一行被裁掉了：${placement.clippedBy}`);
+}
+
+/** 这一行要整个露得出全貌：没被消息区下沿切、也没被哪一层格子裁（贴着底看的那一下用）。 */
+function assertWholeLine(placement, what) {
+  assertNotClipped(placement, what);
+  if (placement.clippedPx > 2) throw new Error(`${what}那一行有 ${placement.clippedPx} 像素露不出全貌（消息区没有跟到底）`);
 }
 
 export const noticeCases = [
@@ -320,8 +326,9 @@ export const noticeCases = [
         if (missText !== miss.text) throw new Error(`缓存未命中那一行写的是「${missText}」，按落盘的用量该是「${miss.text}」`);
         await expect(lastLine(page, NOTICE_LINES.missZh)).toHaveAttribute("data-notice", "cache_miss");
       }
-      // 截图给人看：有那一行就滚到它，没有就滚到第二轮的回复
+      // 截图给人看：有那一行就滚到它，没有就滚到第二轮的回复；滚进来之后量一下有没有被格子裁到
       await lookAt(page, miss.shown ? lastLine(page, NOTICE_LINES.missZh) : page.getByText("好的").last());
+      if (miss.shown) assertNotClipped(await page.evaluate(measureLastLine, '[data-notice="cache_miss"]'), "缓存未命中");
       await ctx.shot(miss.shown ? "NT1-第二轮回复下面的缓存未命中" : "NT1-第二轮回复（这一轮没有未命中）");
 
       // 手动压缩：分隔线正下方那一行，token 数和落盘的用量对得上
@@ -360,13 +367,18 @@ export const noticeCases = [
         const missReopened = (await lastLine(page, NOTICE_LINES.missZh).textContent()).trim();
         if (missReopened !== missText) throw new Error(`重开会话后缓存未命中那一行是「${missReopened}」，直播时是「${missText}」`);
       }
-      await ctx.shot("NT1-重开会话");
-      // 回放这条路上两行也要整个露得出全貌（每块包在 overflow-hidden 的格子里，是这里裁的）
-      await page.waitForTimeout(400);
-      assertWholeLine(await page.evaluate(measureLastLine, '[data-notice="compaction_cost"]'), "重开后压缩花费");
-      if (miss.shown) assertWholeLine(await page.evaluate(measureLastLine, '[data-notice="cache_miss"]'), "重开后缓存未命中");
+      // 回放这条路上两行也要整个露得出全貌（每块包在 overflow-hidden 的格子里，裁就裁在这里）：
+      // 打开会话时视图停在开头，先把它滚进来再量；这里只看有没有被哪一层格子裁到
       await lookAt(page, lastLine(page, NOTICE_LINES.compactZh));
-      await ctx.shot("NT1-重开会话-居中看");
+      await page.waitForTimeout(300);
+      assertNotClipped(await page.evaluate(measureLastLine, '[data-notice="compaction_cost"]'), "重开后压缩花费");
+      if (miss.shown) {
+        await lookAt(page, lastLine(page, NOTICE_LINES.missZh));
+        await page.waitForTimeout(300);
+        assertNotClipped(await page.evaluate(measureLastLine, '[data-notice="cache_miss"]'), "重开后缓存未命中");
+      }
+      await lookAt(page, lastLine(page, NOTICE_LINES.compactZh));
+      await ctx.shot("NT1-重开会话");
 
       // 英文界面：两行说英文
       await switchToEnglish(ctx);
