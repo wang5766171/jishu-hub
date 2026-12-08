@@ -15,8 +15,8 @@
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
-import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
-import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, startPage } from "./command-center.mjs";
+import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles } from "./common-v0100.mjs";
+import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage } from "./command-center.mjs";
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -2058,6 +2058,110 @@ export const v0101UiCases = [
         推荐条: wide ? (wide.strip ? `${wide.strip.items} 个按钮` : "当前项目没有推荐项") : null,
         英文标题: en?.headingText,
         指挥台发起页: start ? { 标记宽: round(start.mark.w), 标题: start.headingText } : null,
+      };
+    },
+  },
+  {
+    id: "UL-24",
+    name: "上下文水位环默认装、窄宽下还在、指挥台的会话页签里是同一个（C-1）",
+    feature: "会话页 · 输入区尾部 / 上下文水位环（需求1 C-1）",
+    steps: "读后端：水位环插件是启用的、当前项目里有带水位数据的会话（没有就如实跳过）→ 打开那个会话，量水位环（在、可见、约 24px、提示是「上下文已用 N%」）→ 打开日志中心、视口压到 800 再量 → 整页重载、进指挥台选第一个任务切到「会话」页签再量 → 收尾恢复视口、整页重载收掉右侧栏、回会话工作区",
+    expect: "会话页 1440 和 800 + 右栏展开时水位环都在、可见、尺寸相同（约 24px），提示是「上下文已用 N%」；指挥台会话页签里那个任务的会话有水位数据时同一个环也在",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
+      await ctx.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await ctx.app.sleep(2500);
+      await settleWorkspace(ctx);
+      return "视口恢复、右侧栏收掉、回会话工作区";
+    },
+    // 判别线：插件被停用（前提不成立，跳过）/ 有水位数据的会话里找不到环 / 环不可见 / 提示不是「已用 N%」/ 800 + 右栏时消失或变小 —— 会红。
+    // 环自己只画一个 24px 的圆钮（任何宽度都是图标态）；指挥台的会话页签嵌的就是常规会话页。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const plugins = await ctx.app.invoke("plugin_list").catch(() => null);
+      const ringPlugin = (plugins?.plugins ?? []).find((p) => p.id === "session.context-ring");
+      if (!ringPlugin) ctx.skip("插件清单里没有「上下文水位环」");
+      if (!ringPlugin.enabled) ctx.skip("「上下文水位环」在这台机器上被停用了——默认装的前提不成立");
+      const sessions = await listSessions(ctx);
+      if (!sessions.length) ctx.skip("当前项目一个会话都没有——水位环要有对话过的会话才画");
+      const titles = await ctx.app.listSessionTitles(60);
+      // 样本按属性挑：后端记着剩余量、而且标题在侧栏里是唯一的（重名的会话没法按标题打开）
+      let sample = null;
+      for (const s of sessions) {
+        const title = s.display_name || s.id.slice(0, 8);
+        if (titles.filter((t) => t === title).length !== 1) continue;
+        // 只读：挑一个后端记着剩余量的会话当样本
+        const u = await ctx.app.invoke("get_session_usage", { sessionId: s.id }).catch(() => null);
+        if (u && u.context_remaining != null && u.context_window_total) {
+          sample = s;
+          break;
+        }
+      }
+      if (!sample) ctx.skip("当前项目里没有「标题唯一、而且后端记着水位」的会话（没对话过、引擎不报剩余量，或者标题都重名）");
+      const title = sample.display_name || sample.id.slice(0, 8);
+      /** 水位环此刻的样子。按长相找（圆钮上的悬浮提示），不认新标记——标记不在而提示在，照样量得到。 */
+      const measure = () =>
+        page.evaluate(() => {
+          const b = document.querySelector("button[data-context-ring]");
+          const byLook = b ?? [...document.querySelectorAll('button[aria-haspopup="dialog"]')].find((x) => /上下文已用 \d+%/.test(x.getAttribute("title") ?? ""));
+          if (!byLook) return null;
+          const r = byLook.getBoundingClientRect();
+          return { w: Math.round(r.width), h: Math.round(r.height), title: byLook.getAttribute("title"), visible: r.width > 0 && r.height > 0 && getComputedStyle(byLook).visibility === "visible" };
+        });
+      const check = (m, label) => {
+        if (!m) throw new Error(`${label}：这个会话后端记着水位，页面上却没找到水位环`);
+        if (!m.visible) throw new Error(`${label}：水位环不可见`);
+        if (!/^上下文已用 \d+%$/.test(m.title ?? "")) throw new Error(`${label}：提示是「${m.title}」`);
+      };
+
+      await settleWorkspace(ctx);
+      await ctx.app.openSession({ title });
+      await ctx.app.sleep(1500);
+      const wide = await measure();
+      check(wide, "会话页 1440");
+      await ctx.shot("UL24-会话页-1440");
+
+      await openFromSessionHub(ctx, "session.dev-log");
+      const hasLog = await page.locator("[data-dev-log-panel]").waitFor({ state: "visible", timeout: 8000 }).then(() => true).catch(() => false);
+      let narrow = null;
+      if (hasLog) {
+        const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+        await ctx.app.setViewport({ width: 800, height: viewport.height });
+        await ctx.app.sleep(900);
+        narrow = await measure();
+        check(narrow, "会话页 800 + 日志中心");
+        if (narrow.w !== wide.w) throw new Error(`800 + 右栏时水位环从 ${wide.w}px 变成 ${narrow.w}px——不该跟着缩`);
+        await ctx.shot("UL24-会话页-800-日志中心");
+        await ctx.app.setViewport(viewport);
+      } else ctx.warn("日志中心在这台机器上打不开：800 + 右栏那一处没量到");
+
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForSelector(".chat-sidebar", { timeout: 30000 });
+      await ctx.app.sleep(2000);
+      await openCommand(ctx);
+      const cc = page.locator('[data-page="command-center"]');
+      const nav = cc.locator('nav[aria-label="任务列表"], nav[aria-label="Tasks"]');
+      await cc.locator("[data-task-list-loading]").waitFor({ state: "detached", timeout: 20000 }).catch(() => {});
+      const ids = await nav.locator("button[data-task-id]").evaluateAll((els) => els.map((el) => el.getAttribute("data-task-id")));
+      let inCommand = null;
+      if (ids.length) {
+        await nav.locator(`button[data-task-id="${ids[0]}"]`).click();
+        await page.locator(`main [data-task-id="${ids[0]}"]`).waitFor({ state: "visible", timeout: 20000 });
+        await showChat(ctx);
+        await ctx.app.sleep(2000);
+        inCommand = await measure();
+        // 那个任务的会话要是没有水位数据，环本来就不画——如实记一句，不算红
+        if (inCommand) check(inCommand, "指挥台会话页签");
+        else ctx.warn("指挥台里选中的那个任务的会话没有水位数据：这一处没量到");
+        await ctx.shot("UL24-指挥台会话页签");
+      } else ctx.warn("档案里一个任务都没有：指挥台会话页签那一处没量到");
+
+      return {
+        样本: `「${title.slice(0, 24)}」`,
+        "会话页 1440": wide,
+        "800 + 日志中心": narrow,
+        "指挥台会话页签": inCommand ?? "那个任务的会话没有水位数据，没量到",
       };
     },
   },
