@@ -70,6 +70,7 @@ import { artifactScrollCases } from "./blocks/artifact-scroll.mjs";
 import { claudeTransportCases } from "./blocks/claude-transport.mjs";
 import { v0101UiCases } from "./blocks/v0101-ui.mjs";
 import { structureCases } from "./blocks/structure-snapshot.mjs";
+import { lensCases } from "./blocks/lenses.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -222,6 +223,11 @@ export const SUITES = {
     name: "结构快照（纯重构前后对照）",
     desc: "纯重构（只搬位置、不改行为）的前后对照，不判功能、只留证：SN-1 插件中心 12 个镜头的页面结构（五个分类页签、搜索态、卡片「设置」弹窗、三个筛选组各一个激活态、「面板」弹窗、扩展包「详情」弹窗）；SN-2 应用外壳 4 个镜头（标题栏：会话工作区侧栏展开 / 收起、指挥台、管理页）。每个镜头隔一会儿连拍两次、一样才存，落在输出目录的「结构快照/」下。重构前、重构后各跑一轮，再用 node scripts/e2e/compare-structure.mjs <前一轮目录> <后一轮目录> 逐字节比对（弹窗每次打开现编的 id 抹平后比）——不一致就是搬变了。用例自己只判镜头拍齐了、都稳定；不需要模型与网络",
     cases: structureCases,
+  },
+  "lenses": {
+    name: "8 镜头",
+    desc: "需求1 验收口径第 4 条「五个面各过 8 镜头；800 宽 + 右栏展开不破版；英文态零中文」：每个面一条用例，能走真实路径走到的镜头就拍下来，走不到的如实写「没拍到：为什么」。用例自己只判三件能量的事——800 宽 + 右栏展开时不出横向滚动条、东西不被挤出视口；Tab 走一遍每一站都有名字、有看得见的焦点框；英文态界面自己的文字里没有汉字。其余镜头是拍给人看的，截图文件名「LS<编号>-<面>-<镜头>」。三个配色的默认态截图用 scripts/e2e/style-preview.mjs。会临时改视口（restore 钩子调回）、临时切英文（收尾切回中文并读回）、故意让页面抛一个异常再点「重新加载界面」恢复、整页重载把右侧栏收掉；不建任何东西；不需要模型与网络",
+    cases: lensCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含评审修复、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
