@@ -214,6 +214,8 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
                 <button
                   key={id}
                   onClick={() => setActiveTab(id)}
+                  // 这一栏宽度固定，英文的菜单名放不下会带省略号——鼠标放上去看得到全称
+                  title={tr(labelKey, fallback)}
                   className={cn(
                     "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-fast",
                     activeTab === id
