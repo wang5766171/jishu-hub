@@ -130,6 +130,31 @@ describe("v0.9.4 需求13：手动压缩流终结", () => {
     expect(getCachedSessionMessages("s1")).toBeNull();
   });
 
+  it("纯压缩流：分隔线后面的压缩花费那一行跟着分隔线一起提交（v0.10.1 需求1 D11 甲）", () => {
+    emit(dividerChunk("上下文压缩中…"));
+    // 压缩结束这一下引擎事件带出三样：终态分隔线、压缩花费（排在分隔线之后、状态之前）、压缩结束状态
+    emit([
+      dividerChunk("上下文已压缩"),
+      {
+        agent_id: "jishu-self",
+        session_id: "s1",
+        data: { kind: "notice", notice: { kind: "compaction_cost", tokens: 25981 } },
+      },
+      { agent_id: "jishu-self", session_id: "s1", data: { kind: "compaction_status", active: false, reason: "manual" } },
+    ]);
+    expect(streamStore.getState("s1")).toBeNull();
+    // 提交的和回放读会话文件一个样：分隔线在前、提示在后（只提交分隔线的话，压缩花费这一行当次看不到）
+    expect(setCachedSessionMessages).toHaveBeenCalledWith("s1", [
+      expect.objectContaining({
+        role: "assistant",
+        content: [
+          expect.objectContaining({ type: "phase_divider", phase: "compaction", title: "上下文已压缩" }),
+          expect.objectContaining({ type: "notice", notice: expect.objectContaining({ kind: "compaction_cost", tokens: 25981 }) }),
+        ],
+      }),
+    ]);
+  });
+
   it("混合流（压缩期间用户发消息）：status(false) 不 drop——等 turn_complete 收尾", () => {
     // 用户消息先起流（真实回合），随后压缩 divider 到达（同一流内追加）
     streamStore.start("s1", "用户问题");

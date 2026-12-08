@@ -414,15 +414,25 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               && st0.steerTexts.length === 0 && !st0.error
             ) {
               const finalKey = st0.resolvedId ?? cid;
-              const divider = [...st0.content]
-                .reverse()
-                .find((b) => b.type === "phase_divider" && b.phase === "compaction");
+              let dividerAt = -1;
+              for (let i = st0.content.length - 1; i >= 0; i--) {
+                const block = st0.content[i];
+                if (block.type === "phase_divider" && block.phase === "compaction") {
+                  dividerAt = i;
+                  break;
+                }
+              }
+              const divider = dividerAt >= 0 ? st0.content[dividerAt] : undefined;
               if (divider) {
                 const base = getCachedSessionMessages(finalKey)
                   ?? getCachedSessionMessages(cid) ?? [];
+                // v0.10.1 需求1 D11 甲：分隔线后面的提示行（压缩花费）跟着分隔线一起提交——回放读会话
+                // 文件时也是这一条消息（分隔线在前、提示在后）。只提交分隔线的话，压缩花费当次看不到、
+                // 重开会话才出来（2026-12-09 真机上看到的）。
+                const notices = st0.content.slice(dividerAt + 1).filter((b) => b.type === "notice");
                 const updated = [...base, {
                   role: "assistant" as const,
-                  content: [divider],
+                  content: [divider, ...notices],
                   timestamp: Date.now(),
                 }];
                 setCachedSessionMessages(finalKey, updated);
