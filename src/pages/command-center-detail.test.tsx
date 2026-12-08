@@ -42,8 +42,9 @@ vi.mock("@/pages/chat-page", async () => {
       navigateToSession?: string | null;
       startAdapter?: import("@/features/chat-core/start-composer-adapter").StartComposerAdapter;
     }) => {
-      if (props.startAdapter) return <StartPageStub adapter={props.startAdapter} />;
+      // Hook 放在提前返回之前（下面有「带着发起适配就只画发起页」的分支）
       const agent = useContext(AgentContext);
+      if (props.startAdapter) return <StartPageStub adapter={props.startAdapter} />;
       return (
         <div
           data-testid="chat-page"

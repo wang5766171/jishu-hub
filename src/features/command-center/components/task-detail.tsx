@@ -101,6 +101,9 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const tierSeqRef = useRef(0);
   // 收起了哪些批次：按任务记（换任务从头算），默认都展开。
   const [closedBatches, setClosedBatches] = useState<ClosedBatches>(NO_CLOSED);
+  // 「调整方案」：切到会话页签，并让那一页把光标落到输入框（nonce 变一次聚焦一次）。
+  // Hook 一律放在上面那道提前返回之前：同一个挂载着的实例里「详情从没有到有」不许让 Hook 数目变。
+  const [chatFocusNonce, setChatFocusNonce] = useState(0);
 
   const viewMode = useViewMode();
   const detail = cc.detail;
@@ -191,8 +194,6 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const submitBatch = (instruction: string) =>
     action.run("add-batch", () => cc.addBatch(task.id, instruction));
 
-  // 「调整方案」：切到会话页签，并让那一页把光标落到输入框（nonce 变一次聚焦一次）。
-  const [chatFocusNonce, setChatFocusNonce] = useState(0);
   const adjustPlan = () => {
     setChatFocusNonce((n) => n + 1);
     setViewMode("chat");

@@ -22,11 +22,15 @@ type Handle = { select: (next: string | null) => void };
  */
 function mount({ withRule }: { withRule: boolean }): Handle {
   let select: Handle["select"] = () => {};
+  // Hook 不能条件调用：规则那一半交给子组件，要不要挂它在挂载那一刻就定了。
+  function RuleProbe({ selected }: { selected: string | null }) {
+    useUnreadClearedOnView(selected);
+    return null;
+  }
   function Probe() {
     const [selected, setSelected] = useState<string | null>(null);
-    if (withRule) useUnreadClearedOnView(selected);
     select = setSelected;
-    return null;
+    return withRule ? <RuleProbe selected={selected} /> : null;
   }
   render(<Probe />);
   return {
