@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { backToWorkspaceButton, pickChatModel, restoreChinese, settleWorkspace, switchToEnglish } from "./common-v0100.mjs";
-import { divider, growCompactableSession, startCompaction, waitCompactionDone } from "./compact.mjs";
+import { growCompactableSession, startCompaction, waitCompactionDone } from "./compact.mjs";
 import { reloadIntoSession } from "./fix-round.mjs";
 import { manageAgentIdOf, openBehaviorPageOfJishu, waitUntil } from "./v0101-ui.mjs";
 
@@ -289,9 +289,28 @@ export const noticeCases = [
       const lineText = (await line.textContent()).trim();
       if (lineText !== compactWant) throw new Error(`压缩那一行写的是「${lineText}」，按落盘的用量该是「${compactWant}」`);
       await expect(line).toHaveAttribute("data-notice", "compaction_cost");
-      const [dividerHandle, lineHandle] = [await divider(page).elementHandle(), await line.elementHandle()];
-      const followsDivider = await page.evaluate((a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), dividerHandle, lineHandle);
-      if (!followsDivider) throw new Error("压缩花费那一行没有排在「上下文已压缩」分隔线后面");
+      // 位置在页面里量：那一行排在最后一条压缩分隔线之后，并且整个露在消息区的可视范围里——
+      // 提交之后这一条比流里高出一行，贴着底看的人要跟着到底，不然只露出半截（真机上看到过）
+      await page.waitForTimeout(600);
+      const placement = await page.evaluate(() => {
+        const dividers = document.querySelectorAll('[data-phase="compaction"]');
+        const lastDivider = dividers[dividers.length - 1];
+        const lines = document.querySelectorAll('[data-notice="compaction_cost"]');
+        const lastLine = lines[lines.length - 1];
+        if (!lastDivider || !lastLine) return { found: false };
+        let scroller = lastLine.parentElement;
+        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+        const lineBox = lastLine.getBoundingClientRect();
+        const viewBox = scroller ? scroller.getBoundingClientRect() : null;
+        return {
+          found: true,
+          followsDivider: Boolean(lastDivider.compareDocumentPosition(lastLine) & Node.DOCUMENT_POSITION_FOLLOWING),
+          clippedPx: viewBox ? Math.max(0, Math.round(lineBox.bottom - viewBox.bottom)) : 0,
+        };
+      });
+      if (!placement.found) throw new Error("页面上找不到压缩分隔线或压缩花费那一行");
+      if (!placement.followsDivider) throw new Error("压缩花费那一行没有排在「上下文已压缩」分隔线后面");
+      if (placement.clippedPx > 2) throw new Error(`压缩花费那一行有 ${placement.clippedPx} 像素露不出全貌（消息区没有跟到底）`);
       await ctx.shot("NT1-压缩后-分隔线下面");
 
       // 重开会话（读会话文件）：两行还在，写的和直播时一样

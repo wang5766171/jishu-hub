@@ -443,6 +443,18 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                 const viewed = deps.selectedSessionRef.current;
                 if (viewed === cid || viewed === finalKey) {
                   deps.setSessionMessages(updated);
+                  // v0.10.1 需求1 D11 甲：带提示行的这一条比流里高出一行，贴着底看的人要跟着到底，
+                  // 不然压缩花费那一行只露出半截（和回合收尾那一段同一个做法；上翻的人不动）。
+                  if (notices.length > 0 && !deps.isAwayFromBottomRef.current) {
+                    requestAnimationFrame(() => {
+                      requestAnimationFrame(() => {
+                        const currentViewed = deps.selectedSessionRef.current;
+                        if (currentViewed !== cid && currentViewed !== finalKey) return;
+                        const scrollEl = deps.messageAreaRef.current;
+                        if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+                      });
+                    });
+                  }
                 }
               }
               streamStore.drop(finalKey);

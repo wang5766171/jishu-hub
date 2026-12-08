@@ -155,6 +155,46 @@ describe("v0.9.4 需求13：手动压缩流终结", () => {
     ]);
   });
 
+  it("压缩花费让这一条比流里高出一行：贴着底看的人跟着到底，上翻的人不动（v0.10.1 需求1 D11 甲）", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    const area = { scrollTop: 120, scrollHeight: 900 };
+    (deps.messageAreaRef as MutableRefObject<HTMLDivElement | null>).current = area as unknown as HTMLDivElement;
+    const flushFrames = () => {
+      while (frames.length) frames.shift()?.(0);
+    };
+    try {
+      emit(dividerChunk("上下文压缩中…"));
+      emit([
+        dividerChunk("上下文已压缩"),
+        { agent_id: "jishu-self", session_id: "s1", data: { kind: "notice", notice: { kind: "compaction_cost", tokens: 25981 } } },
+        { agent_id: "jishu-self", session_id: "s1", data: { kind: "compaction_status", active: false, reason: "manual" } },
+      ]);
+      flushFrames();
+      flushFrames();
+      expect(area.scrollTop).toBe(900);
+
+      // 上翻的人：视图留在原地（流已终结，位置不变）
+      area.scrollTop = 300;
+      streamStore.drop("s1");
+      deps.isAwayFromBottomRef.current = true;
+      emit(dividerChunk("上下文压缩中…"));
+      emit([
+        dividerChunk("上下文已压缩"),
+        { agent_id: "jishu-self", session_id: "s1", data: { kind: "notice", notice: { kind: "compaction_cost", tokens: 100 } } },
+        { agent_id: "jishu-self", session_id: "s1", data: { kind: "compaction_status", active: false, reason: "manual" } },
+      ]);
+      flushFrames();
+      flushFrames();
+      expect(area.scrollTop).toBe(300);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("混合流（压缩期间用户发消息）：status(false) 不 drop——等 turn_complete 收尾", () => {
     // 用户消息先起流（真实回合），随后压缩 divider 到达（同一流内追加）
     streamStore.start("s1", "用户问题");
