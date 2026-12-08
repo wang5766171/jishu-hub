@@ -78,6 +78,8 @@ export interface ChatSidebarProps {
   searchResults: SessionSearchResult[];
   // 会话列表
   displaySessions: Session[];
+  /** 会话清单读到过没有（第一次读到之前是「还没读到」：分组标题的计数写「–」）。缺省当读到了。 */
+  sessionsLoaded?: boolean;
   sessionNames: Record<string, string> | null;
   selectedSession: string | null;
   streamingSessionIds: readonly string[];
@@ -124,6 +126,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
     requestMessageSearchNavigation,
     searchResults,
     displaySessions,
+    sessionsLoaded = true,
     sessionNames,
     selectedSession,
     streamingSessionIds,
@@ -281,7 +284,8 @@ export function ChatSidebar(props: ChatSidebarProps) {
         <SidebarGroupHeader
           dataAttr="sessions"
           label={t("sessions.regularConversations")}
-          count={displaySessions.length}
+          // 清单还没读到（从管理页回来的那一下）括号里写「–」，不写 0
+          count={sessionsLoaded ? displaySessions.length : null}
           open={regularSessionsOpen}
           onToggle={() => setRegularSessionsOpen((open) => !open)}
         />

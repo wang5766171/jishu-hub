@@ -5,8 +5,11 @@
  * 侧栏里与这条用例无关的重模块（未读、插件注册表、页面请求）全部替身，只留列表与菜单。
  */
 import i18n from "@/i18n";
-import { fireEvent, render, screen } from "@testing-library/react";
+import fs from "node:fs";
+import path from "node:path";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
 
 import { ChatSidebar } from "./chat-sidebar";
 import { catalogStub } from "@/components/sessions/__stubs__/tool-catalog";
@@ -42,7 +45,10 @@ const hit = (sessionId: string): SessionSearchResult => ({
 
 const noop = () => {};
 
-function mount({ query = "", results = [] as SessionSearchResult[] } = {}) {
+/** extra：这一条用例要换掉的属性（比如 displaySessions / sessionsLoaded），写在最后、盖掉前面的。 */
+function mount(
+  { query = "", results = [] as SessionSearchResult[], ...extra }: Partial<ComponentProps<typeof ChatSidebar>> & { query?: string; results?: SessionSearchResult[] } = {},
+) {
   const handleSelectSession = vi.fn();
   const onEnterSession = vi.fn();
   const setSearchQuery = vi.fn();
@@ -81,6 +87,7 @@ function mount({ query = "", results = [] as SessionSearchResult[] } = {}) {
       handleDeleteSession={noop}
       handleRefreshSession={noop}
       setRenameOpen={noop}
+      {...extra}
     />,
   );
   return { handleSelectSession, onEnterSession, setSearchQuery };
@@ -174,5 +181,28 @@ describe("会话侧栏 · 工具目录", () => {
     mount();
     expect(catalogStub.ensured).toHaveLength(1);
     expect(catalogStub.ensured[0]).toBeNull();
+  });
+});
+
+/** 分组标题的文字：「常规会话(12)」，计数在括号里。 */
+const groupHeader = () => (document.querySelector('[data-sidebar-group="sessions"]') as HTMLElement).textContent;
+
+describe("会话侧栏 · 会话清单还没读到的那一下（8 镜头的加载镜头查出来的；同 D9 丙的规矩：不下「一个会话都没有」的结论）", () => {
+  it("清单还没读到：分组标题的计数写「–」，不写 0（从管理页点「返回工作区」回来的那一下，曾经写着「常规会话 (0)」）", () => {
+    mount({ displaySessions: [], sessionsLoaded: false });
+    expect(groupHeader()).toBe("常规会话(–)");
+  });
+
+  it("读到之后是真实数量；确实一个会话都没有才是 0", () => {
+    mount({ displaySessions: [], sessionsLoaded: true });
+    expect(groupHeader()).toBe("常规会话(0)");
+    cleanup();
+    mount();
+    expect(groupHeader()).toBe("常规会话(2)");
+  });
+
+  it("会话页把「清单读到了没有」告诉侧栏：清单第一次读到之前是「还没读到」（源码守卫）", () => {
+    const source = fs.readFileSync(path.resolve(__dirname, "chat-page.tsx"), "utf8");
+    expect(source).toContain("sessionsLoaded={sessions !== null}");
   });
 });

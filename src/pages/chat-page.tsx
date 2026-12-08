@@ -1860,6 +1860,8 @@ export function ChatPage({
         requestMessageSearchNavigation={requestMessageSearchNavigation}
         searchResults={searchResults}
         displaySessions={displaySessions}
+        // 清单第一次读到之前（刚挂上、切了项目）是「还没读到」：侧栏分组标题的计数写「–」，不写 0
+        sessionsLoaded={sessions !== null}
         sessionNames={sessionNames}
         selectedSession={selectedSession}
         streamingSessionIds={streamingSessionIds}

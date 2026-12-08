@@ -341,6 +341,8 @@ export function SidebarSearchBox({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
+          // 占位放不下时（英文比中文长）鼠标放上去看得到全称
+          title={placeholder}
           className="h-full pl-8 pr-7 !text-sm !leading-none shadow-none rounded-lg border-l3 truncate"
         />
         {value && (
@@ -365,6 +367,7 @@ export function SidebarSearchBox({
 /**
  * 列表的分组标题（「常规会话 (3)」 / 「进行中 (2)」）：一行 11px 的说明字，不是色带、不带上下线
  *（v0.10.1 需求1 B2-1：行与行之间不再画分隔线，靠色块缩进和留白分组）。左边和列表里的行对齐。
+ * count 给 null 表示「清单还没读到」：括号里写「–」，不写 0（同 D9 丙的规矩——没读到不下「一个都没有」的结论）。
  */
 export function SidebarGroupHeader({
   label,
@@ -374,7 +377,7 @@ export function SidebarGroupHeader({
   dataAttr,
 }: {
   label: string;
-  count: number;
+  count: number | null;
   open: boolean;
   onToggle: () => void;
   dataAttr?: string;
@@ -388,7 +391,7 @@ export function SidebarGroupHeader({
       className="flex w-full items-center gap-1.5 pl-3 pr-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground"
     >
       <span>{label}</span>
-      <span className="tabular-nums">({count})</span>
+      <span className="tabular-nums">({count ?? "–"})</span>
       <span className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-hover hover:text-foreground">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
       </span>
