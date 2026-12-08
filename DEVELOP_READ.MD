@@ -503,6 +503,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - 渲染真实组件的测试必须替身 Tauri 事件与 IPC 模块（组件挂载即监听事件，测试环境没有 Tauri 桥）；替身集中在 `src/test-setup.ts`。
 - 测试计数与基线对账：增减说不清就查清再提交。长命令走管道必须取真实退出码。
 - 新写或补写的用例要确认它真管事：把被测代码故意写坏，看该红的用例红不红——`node scripts/mutation-check.mjs <规格文件.mjs>`（「应当红在哪」在跑之前就写进规格；规格怎么写见脚本头部）。变异必须是合法代码：写坏了语法是整个文件加载失败，一条红的都抓不到，不算红。
+- Rust 单测同样要做变异检查——`node scripts/mutation-check-rust.mjs <规格文件.mjs>`（规格写法相同，`test` 写 `cargo test --lib` 的过滤串；被写坏的文件可以有在途改动，还原用的是内存里的原件；先原样跑一遍当基线；要先停掉开发实例）。跑的时候不要动别的 Rust 文件：别处的编译错误会被算到变异头上。
 - CI（`.github/workflows/ci.yml`）只跑前端类型检查、前端测试与 Rust **库**测试（`cargo test --lib`）：`src-tauri/tests/` 下的集成与守卫测试、端到端、打包守卫都不在 CI，需本地执行。
 
 ### 12.2 架构守卫（测试即 linter）
