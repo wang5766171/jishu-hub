@@ -1227,8 +1227,8 @@ fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
         "任务目标很明确。\n\n```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n```"
     );
     // 结尾的 JSON 不是动作：不补。
-    let notAction = "任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}";
-    assert_eq!(tidy_action_fence(notAction), notAction);
+    let not_action = "任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}";
+    assert_eq!(tidy_action_fence(not_action), not_action);
     // 读会话：人的那一轮里分派者的回答被理整齐，人自己那句不动。
     let messages = vec![
         text_of("把方案改成两步", "user"),
