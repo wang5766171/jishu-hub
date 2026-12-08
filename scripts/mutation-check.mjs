@@ -4,7 +4,8 @@
  *
  * 用例是不是真在管事，光看它绿不行——要把代码写坏，看它红。这个脚本把这件事做成固定套路：
  * 每个变异都走「先确认被写坏的文件相对 HEAD 是干净的 → 写坏（必须正好对上 times 处）→ 跑用例 →
- * git checkout 还原 → 再确认干净」。哪个变异没让「应当红在哪」里的用例变红，如实报出来，不替它圆。
+ * 用开工时读进内存的原件还原（不走 git checkout：git 偶尔起不来会把写坏的文件留在工作区，checkout 还会把
+ * LF 换成 CRLF）→ 再确认干净」。哪个变异没让「应当红在哪」里的用例变红，如实报出来，不替它圆。
  *
  * 用法（仓库根目录）：
  *   node scripts/mutation-check.mjs <规格文件.mjs> [--report <文件>]
@@ -56,7 +57,7 @@ if (!spec.target || tests.length === 0 || !Array.isArray(spec.mutations) || spec
 }
 const clean = () => git("status", "--porcelain", "--", spec.target).trim() === "";
 if (!clean()) {
-  console.error(`${spec.target} 有在途改动：先提交或收好再跑（脚本会用 git checkout 还原这个文件）`);
+  console.error(`${spec.target} 有在途改动：先提交或收好再跑（脚本会把它写坏、跑完还原成开工时的样子）`);
   process.exit(2);
 }
 
@@ -101,15 +102,25 @@ for (const m of spec.mutations) {
     error = String(e?.message || e);
     rows.push({ name: m.name, expect: m.expectRed, red, verdict: `跑不起来：${error}` });
   } finally {
+    // 用开工时读进内存的原件还原（逐字节回到跑之前的样子）——不走 git checkout：
+    // ① git 偶尔起不来（2026-12-08 跑到一半 git 进程初始化失败，checkout 没还原成，被写坏的文件留在了工作区）；
+    // ② checkout 会把工作区里的 LF 文件换成 CRLF，跑完 git status 报一片假改动。
     try {
-      git("checkout", "--", spec.target);
+      fs.writeFileSync(spec.target, original);
     } catch {
-      /* 还原失败时下面「不干净」会报出来 */
+      /* 写不回去时下面「不干净」会报出来 */
     }
   }
   const r = rows.at(-1);
   console.log(`${m.name}\n    应当红在 ${JSON.stringify(r.expect)} → 实际红的：${r.red.length ? r.red.join("、") : "无"} → ${r.verdict}`);
-  if (!clean()) {
+  // 还原之后必须和 HEAD 一个样（开工时就要求干净，所以拿 git status 核对仍然成立）
+  let cleanNow = false;
+  try {
+    cleanNow = clean() && fs.readFileSync(spec.target).equals(original);
+  } catch {
+    cleanNow = fs.readFileSync(spec.target).equals(original);
+  }
+  if (!cleanNow) {
     console.error(`还原后 ${spec.target} 不干净——停下来，先把它恢复成 HEAD 的样子`);
     process.exit(2);
   }
