@@ -36,11 +36,13 @@ export function ModelStoreConfigPage({
   // v0.7.0 需求一：管理作用域 agent_id（load_config / export/import / save_config 必填）。
   const agentId = activeAgent?.id ?? "";
 
-  const { data: agentConfig, refetch: refetchAgentConfig } = useInvoke<Record<string, unknown>>(
-    agentId ? "load_config" : "",
-    agentId ? { agentId } : undefined,
-    agentRefreshKey,
-  );
+  const { data: agentConfig, error: agentConfigError, refetch: refetchAgentConfig } = useInvoke<
+    Record<string, unknown>
+  >(agentId ? "load_config" : "", agentId ? { agentId } : undefined, agentRefreshKey);
+  // v0.10.1 需求1 C-4：存着的设置读到了没有。读着 / 没读出来时行为页不画可改的控件——
+  // 那张页保存是「三个键全量提交、没改的写原值」，数据没到就改一处再保存会把存着的值冲掉
+  //（真机上出过：重试设置被删、初始工具集被换成全集）。有数据就算读到了：保存后的重读不把它闪回「在读」。
+  const agentConfigState = agentConfig ? "ready" : agentConfigError ? "failed" : "loading";
 
   const supportsMcp = configSurface.kind === "model_store" && configSurface.supports_mcp;
   // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度——智能体在配置面上声明了才出（按声明渲染，不靠调用后看报不报错）。
@@ -125,6 +127,8 @@ export function ModelStoreConfigPage({
       {configTab === "behavior" && (
         <JishuAgentSettingsBlock
           agentConfig={agentConfig ?? null}
+          configState={agentConfigState}
+          onRetry={() => void refetchAgentConfig()}
           onSaved={refetchAgentConfig}
           onSaveStateChange={setBehaviorSaveState}
           registerSave={registerBehaviorSave}

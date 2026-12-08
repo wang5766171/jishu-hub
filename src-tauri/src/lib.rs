@@ -317,6 +317,9 @@ pub fn run() {
             // v0.9.1 需求13 测试期：重试默认固化（pi 未配置原生回退 3 次，
             // hub 默认 10 需落盘触达；幂等——已有任何显式值不覆盖）。
             agent::jishu_self::config::ensure_default_retry_settings();
+            // v0.10.1 需求1 C-4：保温默认固化——pi 自己默认空闲也保温（idle），hub 默认收成
+            // 只在生成时保温（streaming）；只在键缺失时写，用户选过的值不碰。
+            agent::jishu_self::config::ensure_default_cache_warming();
             // v0.10.0 需求6 装包后反馈第 4 条：全局默认思考档位退役——设置文件里还留着旧值的，启动时
             // 落盘剔掉（幂等；不靠别的保存顺手带走）。
             agent::jishu_self::config::ensure_retired_keys_gone();

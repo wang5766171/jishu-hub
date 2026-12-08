@@ -9,7 +9,7 @@
  * 模块级 PI_TOOL_CATALOG 在 import 时求值，Windows 用例须先改写
  * navigator.userAgent 再 vi.resetModules + 动态 import。 */
 import i18n from "@/i18n";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toolCatalogFor } from "./jishu-agent-settings";
@@ -153,5 +153,168 @@ describe("JishuAgentSettingsBlock powershell 开关", () => {
     expect(save).toBeDefined();
     const config = (save![1] as { config: Record<string, unknown> }).config;
     expect(Object.keys(config).sort()).toEqual(["compaction", "defaultTools", "retry"]);
+  });
+});
+
+/** v0.10.1 需求1 C-4：行为页的「缓存保温」卡——保温模式三选一（pi 设置里的 cacheWarming）。
+ *  没设过时显示 hub 的默认（只在生成时）；别的卡保存时不顺手写这个键；选了哪个就原样落盘；
+ *  存的是不认识的值时按默认显示、不去动它。 */
+describe("JishuAgentSettingsBlock 缓存保温（C-4）", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("en");
+  });
+  beforeEach(() => {
+    invokeCommandMock.mockClear();
+    setUserAgent(JSDOM_UA);
+    vi.resetModules();
+  });
+
+  const warmingSelect = () => document.getElementById("jishu-cache-warming") as HTMLSelectElement;
+  async function renderAndSave(agentConfig: Record<string, unknown>, beforeSave?: () => void) {
+    const registered: Array<() => void> = [];
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    render(
+      <JishuAgentSettingsBlock
+        agentConfig={agentConfig}
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={(fn) => registered.push(fn)}
+      />,
+    );
+    beforeSave?.();
+    // 改别的卡（工具预设）触发保存
+    fireEvent.change(document.getElementById("jishu-tool-preset") as HTMLSelectElement, {
+      target: { value: "custom" },
+    });
+    await registered[registered.length - 1]!();
+    const save = invokeCommandMock.mock.calls.find((call) => call[0] === "save_config");
+    expect(save).toBeDefined();
+    return (save![1] as { config: Record<string, unknown> }).config;
+  }
+
+  it("CW-1 没设过时显示 hub 的默认「只在生成时」；别的卡保存时不顺手写这个键", async () => {
+    const config = await renderAndSave({});
+    expect(warmingSelect().value).toBe("streaming");
+    expect(Object.prototype.hasOwnProperty.call(config, "cacheWarming")).toBe(false);
+  });
+
+  it("CW-2 选了哪个就原样落盘；「恢复默认」回到 hub 的默认，也照样落盘", async () => {
+    const config = await renderAndSave({ cacheWarming: "off" }, () => {
+      expect(warmingSelect().value).toBe("off");
+      fireEvent.change(warmingSelect(), { target: { value: "idle" } });
+    });
+    expect(config.cacheWarming).toBe("idle");
+    invokeCommandMock.mockClear();
+    vi.resetModules();
+    cleanup();
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    const registered: Array<() => void> = [];
+    render(
+      <JishuAgentSettingsBlock
+        agentConfig={{ cacheWarming: "off" }}
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={(fn) => registered.push(fn)}
+      />,
+    );
+    const card = document.querySelector("[data-cache-warming]") as HTMLElement;
+    const reset = within(card).getByRole("button", { name: "Reset to default" });
+    fireEvent.click(reset);
+    expect(warmingSelect().value).toBe("streaming");
+    await registered[registered.length - 1]!();
+    const save = invokeCommandMock.mock.calls.find((call) => call[0] === "save_config");
+    expect((save![1] as { config: Record<string, unknown> }).config.cacheWarming).toBe("streaming");
+  });
+
+  it("CW-3 存的是不认识的值：按默认显示，保存时不去动它", async () => {
+    const config = await renderAndSave({ cacheWarming: "sometimes" });
+    expect(warmingSelect().value).toBe("streaming");
+    expect(Object.prototype.hasOwnProperty.call(config, "cacheWarming")).toBe(false);
+  });
+
+  it("CW-4 三个选项都在、各有名字", async () => {
+    await renderBlock({});
+    const options = Array.from(warmingSelect().options).map((o) => o.value);
+    expect(options).toEqual(["off", "streaming", "idle"]);
+  });
+
+  /** 真机上出过的事（2026-12-08）：设置还没读出来的时候这张页就按「什么都没设」画着，这时改一下保温模式再点保存，
+   *  页面把「重试」当成没设过写了个 null、把「初始工具集」写成了全集——存着的值被冲掉了。 */
+  async function renderUnloaded(extra: Record<string, unknown> = {}) {
+    const registered: Array<() => void> = [];
+    const states: Array<{ dirty: boolean; saving: boolean }> = [];
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    render(
+      <JishuAgentSettingsBlock
+        agentConfig={null}
+        onSaved={() => {}}
+        onSaveStateChange={(state) => states.push(state)}
+        registerSave={(fn) => registered.push(fn)}
+        {...extra}
+      />,
+    );
+    return { registered, states };
+  }
+
+  it("CW-5 设置还没读出来：不画可改的控件（只说在读），登记的保存按下去什么都不做", async () => {
+    const { registered, states } = await renderUnloaded();
+    expect(screen.getByText("Loading...")).toBeTruthy();
+    expect(document.getElementById("jishu-cache-warming")).toBeNull();
+    expect(document.getElementById("jishu-tool-preset")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(registered.length).toBeGreaterThan(0);
+    await registered[registered.length - 1]!();
+    expect(invokeCommandMock).not.toHaveBeenCalled();
+    expect(states.length).toBeGreaterThan(0);
+    expect(states.every((state) => state.dirty === false)).toBe(true);
+  });
+
+  it("CW-6 设置没读出来（读失败了）：说出来、给一个重试钮，照样不画可改的控件", async () => {
+    const onRetry = vi.fn();
+    const { registered } = await renderUnloaded({ configState: "failed", onRetry });
+    expect(screen.getByText("Failed to load configuration")).toBeTruthy();
+    expect(document.getElementById("jishu-cache-warming")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    await registered[registered.length - 1]!();
+    expect(invokeCommandMock).not.toHaveBeenCalled();
+  });
+
+  it("CW-7 读出来之后控件才出现，并且显示的是存着的值", async () => {
+    const { JishuAgentSettingsBlock } = await import("./jishu-agent-settings");
+    const { rerender } = render(
+      <JishuAgentSettingsBlock
+        agentConfig={null}
+        configState="loading"
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={() => {}}
+      />,
+    );
+    expect(document.getElementById("jishu-cache-warming")).toBeNull();
+    rerender(
+      <JishuAgentSettingsBlock
+        agentConfig={{ cacheWarming: "idle", retry: { maxRetries: 7 }, defaultTools: ["read"] }}
+        configState="ready"
+        onSaved={() => {}}
+        onSaveStateChange={() => {}}
+        registerSave={() => {}}
+      />,
+    );
+    expect(warmingSelect().value).toBe("idle");
+    expect((document.getElementById("jishu-tool-preset") as HTMLSelectElement).value).toBe("custom");
+    // 「最大重试次数」那个输入框（它的标签没有和输入框关联，按占位文字找）
+    expect((document.querySelector('input[placeholder="10"]') as HTMLInputElement).value).toBe("7");
+  });
+
+  it("CW-8 宿主页把「读到了没有」和重试交给行为页（源码守卫：少传一个，读失败时就只剩一句永远的在读）", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const host = readFileSync(join(__dirname, "..", "..", "agents", "config-pages", "model-store.tsx"), "utf-8");
+    const block = host.slice(host.indexOf("<JishuAgentSettingsBlock"));
+    expect(block.slice(0, 400)).toContain("configState={agentConfigState}");
+    expect(block.slice(0, 400)).toContain("onRetry={() => void refetchAgentConfig()}");
+    // 有数据就算读到了（保存后的重读不把页面闪回「在读」），没数据才分失败 / 在读
+    expect(host).toContain('agentConfig ? "ready" : agentConfigError ? "failed" : "loading"');
   });
 });

@@ -8,6 +8,12 @@
 //    defaultTools 的前端预设（默认=自定义勾选；只读/全部=固定工具集），
 //    落盘始终是这一个 Pi 原生字段——Pi 无 permission/bypassPermissions 配置
 //  - retry：{enabled, maxRetries, baseDelayMs} 模型请求重试
+//  - cacheWarming：缓存保温模式 off / streaming / idle（v0.10.1 需求1 C-4）。Pi 自己默认 idle
+//    （空闲也保温），hub 默认 streaming（只在生成时）；没设过时这里显示 hub 的默认，
+//    别的卡保存时不顺手写这个键——启动时后端只在键缺失时写一次默认。
+// 存着的设置没读出来之前不画可改的控件（v0.10.1 需求1 C-4 真机上出过的事）：这张页保存时是
+// 「三个键全量提交、没改的写原值」——数据还没到就按「什么都没设」画着，这时改任何一处再保存，
+// 存着的「重试」「初始工具集」就被当成没设过冲掉了。读着的时候只说在读，读失败了说出来并给重试。
 // 历史死字段（permissions/temperature/maxTokens/thinkingEnabled/skipDangerous/
 // verbose/maxTurns）Pi 不读取，不恢复；会话页的工具模式（完整/只读）是 Hub
 // 侧会话时能力（spawn --tools 覆盖 defaultTools），与本页互不冲突。
@@ -56,6 +62,24 @@ type Compaction = { enabled?: boolean; thresholdPercent?: number; keepRecentToke
 /** Pi RetrySettings 的可编辑子集；null = 未配置（用 Pi 默认）。 */
 type Retry = { enabled?: boolean; maxRetries?: number; baseDelayMs?: number };
 
+/** 保温模式的三个取值（Pi 设置里的 `cacheWarming`）。 */
+const CACHE_WARMING_MODES = ["off", "streaming", "idle"] as const;
+type CacheWarmingMode = (typeof CACHE_WARMING_MODES)[number];
+/** hub 的默认保温模式（和后端 `DEFAULT_CACHE_WARMING` 一致）：Pi 自己的默认是 idle（空闲也保温），
+ *  hub 的会话进程常驻、空闲时真会保温花钱，所以默认收成「只在生成时」。 */
+const DEFAULT_CACHE_WARMING: CacheWarmingMode = "streaming";
+
+/** 设置里存的保温模式：没设、或者不是三个合法值之一 → null（界面按 hub 的默认显示，不去动那个值）。 */
+export function cacheWarmingModeIn(agentConfig: Record<string, unknown> | null): CacheWarmingMode | null {
+  const value = agentConfig?.cacheWarming;
+  return typeof value === "string" && (CACHE_WARMING_MODES as readonly string[]).includes(value)
+    ? (value as CacheWarmingMode)
+    : null;
+}
+
+/** 存着的设置读到了没有：在读 / 读到了 / 没读出来。没读到之前不画可改的控件（见文件头）。 */
+export type ConfigReadState = "loading" | "ready" | "failed";
+
 const jsonEq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** 数字输入 → 子字段：空串 = 不写该子键（沿用 Pi 默认）。 */
@@ -67,6 +91,10 @@ const numField = (raw: string): number | undefined => {
 const sameToolSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && b.every((x) => a.includes(x));
 
+/** 保温模式下拉：高度、圆角、焦点圈和记忆页的筛选下拉走同一套令牌（`--control-h-md`）。 */
+const WARMING_SELECT_CLASS =
+  "flex h-(--control-h-md) w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
 /** 从落盘的 defaultTools 反推预设类型（v0.9.1 需求13：null → 全部）。 */
 const deriveToolPreset = (tools: string[] | null): ToolPresetType => {
   if (!tools || sameToolSet(tools, PI_ALL_TOOLS)) return "all";
@@ -76,11 +104,17 @@ const deriveToolPreset = (tools: string[] | null): ToolPresetType => {
 
 export function JishuAgentSettingsBlock({
   agentConfig,
+  configState,
+  onRetry,
   onSaved,
   onSaveStateChange,
   registerSave,
 }: {
   agentConfig: Record<string, unknown> | null;
+  /** 存着的设置读到了没有。不给时按「有数据就是读到了」算。 */
+  configState?: ConfigReadState;
+  /** 没读出来时点「重试」做的事（重读一遍）。 */
+  onRetry?: () => void;
   onSaved: () => void;
   /** v0.8.0 需求9 收尾：向宿主页头上报保存可用态（按钮渲染在 ConfigPageShell
       的 actionsSlot，与大标题同行）。 */
@@ -92,14 +126,20 @@ export function JishuAgentSettingsBlock({
   const { manageAgentId } = useAgent();
   const agentId = manageAgentId ?? "";
 
+  const readState: ConfigReadState = configState ?? (agentConfig ? "ready" : "loading");
+  // 没读到存着的设置之前不画可改的控件（见文件头）——画不出来，也就没有可保存的改动
+  const ready = readState === "ready" && agentConfig !== null;
+
   const savedCompaction = (agentConfig?.compaction ?? null) as Compaction | null;
   const savedTools = (agentConfig?.defaultTools ?? null) as string[] | null;
   const savedRetry = (agentConfig?.retry ?? null) as Retry | null;
+  const savedWarming = cacheWarmingModeIn(agentConfig);
 
   const [compaction, setCompaction] = useState<Compaction | null>(savedCompaction);
   const [tools, setTools] = useState<string[] | null>(savedTools);
   const [toolPreset, setToolPreset] = useState<ToolPresetType>(deriveToolPreset(savedTools));
   const [retry, setRetry] = useState<Retry | null>(savedRetry);
+  const [warming, setWarming] = useState<CacheWarmingMode>(savedWarming ?? DEFAULT_CACHE_WARMING);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -108,6 +148,7 @@ export function JishuAgentSettingsBlock({
     setTools(savedTools);
     setToolPreset(deriveToolPreset(savedTools));
     setRetry(savedRetry);
+    setWarming(savedWarming ?? DEFAULT_CACHE_WARMING);
     // saved* 由 agentConfig 派生，依赖收敛到它即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentConfig]);
@@ -123,10 +164,15 @@ export function JishuAgentSettingsBlock({
         : tools;
   const savedToolsNormalized = savedTools ?? [...PI_ALL_TOOLS];
 
+  // v0.10.1 需求1 C-4：保温模式和人选的不一样才算改过——没设过时界面显示的就是 hub 的默认，
+  // 不碰它就不写这个键（启动时后端只在键缺失时写一次默认，这里不重复写）。
+  const warmingChanged = warming !== (savedWarming ?? DEFAULT_CACHE_WARMING);
+
   const dirty =
     !jsonEq(compaction, savedCompaction) ||
     !jsonEq(toolsPayload, savedToolsNormalized) ||
-    !jsonEq(retry, savedRetry);
+    !jsonEq(retry, savedRetry) ||
+    warmingChanged;
 
   const save = async () => {
     if (!dirty || saving) return;
@@ -141,6 +187,7 @@ export function JishuAgentSettingsBlock({
             compaction: compaction ?? null,
             defaultTools: toolsPayload,
             retry: retry ?? null,
+            ...(warmingChanged ? { cacheWarming: warming } : {}),
           },
         });
       onSaved();
@@ -196,6 +243,25 @@ export function JishuAgentSettingsBlock({
     //（重新装载时 deriveToolPreset 对非已知集合也判 custom）。
     if (on && toolPreset === "all") setToolPreset("custom");
   };
+
+  // 存着的设置没读到之前：只说在读（或说出来、给重试），不画可改的控件
+  if (!ready) {
+    return readState === "failed" ? (
+      <div data-config-read="failed" className="flex flex-col items-center gap-2 py-10 text-sm text-muted-foreground">
+        <span>{t("config.loadFailed")}</span>
+        {onRetry && (
+          <Button variant="outline" size="sm" className="h-7 px-2.5 text-2xs" onClick={onRetry}>
+            <RotateCcw className="mr-1 h-3 w-3" />
+            {t("common.retry")}
+          </Button>
+        )}
+      </div>
+    ) : (
+      <div data-config-read="loading" className="py-10 text-center text-sm text-muted-foreground">
+        {t("common.loading")}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -286,6 +352,48 @@ export function JishuAgentSettingsBlock({
             />
           </div>
         </div>
+      </div>
+
+      {/* 缓存保温（v0.10.1 需求1 C-4）：三选一；没设过时显示的是 hub 的默认，不碰就不写这个键 */}
+      <div className="space-y-2.5 rounded-md border border-l1 bg-muted/20 p-3" data-cache-warming="">
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="jishu-cache-warming" className="inline-flex items-center gap-0.5">
+            {t("config.cacheWarmingTitle")}
+            <SectionHelp content={t("config.cacheWarmingHelp")} />
+          </Label>
+          {warming !== DEFAULT_CACHE_WARMING && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-2xs text-muted-foreground"
+              onClick={() => setWarming(DEFAULT_CACHE_WARMING)}
+            >
+              <RotateCcw className="mr-1 h-3 w-3" />
+              {t("config.resetToDefault")}
+            </Button>
+          )}
+        </div>
+        <div className="space-y-1.5 sm:max-w-[280px]">
+          <select
+            id="jishu-cache-warming"
+            value={warming}
+            onChange={(e) => setWarming(e.target.value as CacheWarmingMode)}
+            className={WARMING_SELECT_CLASS}
+          >
+            <option value="off">{t("config.cacheWarmingOff")}</option>
+            <option value="streaming">{t("config.cacheWarmingStreaming")}</option>
+            <option value="idle">{t("config.cacheWarmingIdle")}</option>
+          </select>
+        </div>
+        <p className="text-2xs leading-relaxed text-muted-foreground/70">
+          {
+            {
+              off: t("config.cacheWarmingHint_off"),
+              streaming: t("config.cacheWarmingHint_streaming"),
+              idle: t("config.cacheWarmingHint_idle"),
+            }[warming]
+          }
+        </p>
       </div>
 
       {/* 初始工具集 */}

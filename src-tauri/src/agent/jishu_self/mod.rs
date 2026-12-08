@@ -1218,6 +1218,23 @@ mod tests {
         );
     }
 
+    /// v0.10.1 需求1 C-4：保温模式要进进程启动签名——Pi 启动时把它读进 cache warmer、之后不重读，
+    /// 不进签名的话改完模式下已经起着的会话和预热进程还按旧模式保温。撤掉签名里的这一段，这条会红。
+    #[test]
+    fn cache_warming_is_part_of_the_process_signature() {
+        let off = serde_json::json!({"cacheWarming": "off"});
+        let idle = serde_json::json!({"cacheWarming": "idle"});
+        let unset = serde_json::json!({});
+        let odd = serde_json::json!({"cacheWarming": "sometimes"});
+        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext", "");
+        assert!(tag(&off).ends_with(";cacheWarming=off"), "{}", tag(&off));
+        assert_ne!(tag(&off), tag(&idle), "改了模式，签名就变");
+        assert!(tag(&unset).ends_with(";cacheWarming=streaming"), "没设过：按 hub 默认");
+        assert!(tag(&odd).ends_with(";cacheWarming=streaming"), "不认识的值：按 hub 默认");
+        assert!(config_tag_text(None, "ext", "").ends_with(";cacheWarming=streaming"));
+        assert!(tag(&off).contains("toolApproval=smart;bundledExt=ext;thinking=;"), "旧的那几段照旧");
+    }
+
     /// 档位校验是唯一一道闸（Pi 读设置不做校验）：不认识的档位在写任何东西之前就被拦下。
     #[test]
     fn a_thinking_level_the_agent_does_not_know_is_refused() {
@@ -1507,24 +1524,10 @@ impl ConfigAdapter for JishuSelfAgent {
     /// smart 生效。readonly 档改的是命令行（工具白名单），不靠这里。
     fn process_config_tag(&self) -> Option<String> {
         let cfg = config::load_jishu_config().ok();
-        let approval = cfg
-            .as_ref()
-            .and_then(|c| c.get("toolApproval"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
-            .unwrap_or_else(|| "smart".to_string());
-        // v0.10.0 收口批评审 P0：随包扩展的启用集同样是「启动时固定、不在命令行上」的
-        // 配置——写进签名，关 / 开之后旧进程（含预热池里的）在下次发送时按漂移回收
-        // 重拉，开关才真的落到引擎上；只是删部署文件的话，已经起着的进程里扩展还在。
-        // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考档位也是——Pi 启动时按它定这一
-        // 进程的档位，之后不重读；不进签名的话，改完档位下一个新会话接管到的还是按旧档位
-        // 起好的预热进程。这张表不在通用配置视图里（预设、模版不搬它），要从设置文件本身读。
-        let thinking =
-            thinking_signature_segment(&config::load_model_thinking_levels().unwrap_or_default());
-        Some(format!(
-            "toolApproval={approval};bundledExt={};thinking={}",
-            crate::extension_deploy::bundled_extension_state_tag(),
-            thinking
+        Some(config_tag_text(
+            cfg.as_ref(),
+            &crate::extension_deploy::bundled_extension_state_tag(),
+            &thinking_signature_segment(&config::load_model_thinking_levels().unwrap_or_default()),
         ))
     }
 
@@ -1710,6 +1713,28 @@ pub(super) fn thinking_signature_segment(
         .collect();
     parts.sort();
     parts.join(",")
+}
+
+/// 进程启动签名里「不在命令行上、Pi 启动时读进去就不重读」的那一段配置（纯函数，`process_config_tag` 的芯）：
+/// 审批档、随包扩展的启用集、按模型的默认思考档位、保温模式。
+/// - 随包扩展（v0.10.0 收口批评审 P0）：关 / 开之后旧进程（含预热池里的）要在下次发送时按漂移回收重拉。
+/// - 按模型的默认思考档位（v0.10.0 需求6 装包后反馈第 4 条）：理由见上一个函数。
+/// - 保温模式（v0.10.1 需求1 C-4）：Pi 启动时从设置里读进 cache warmer、之后不重读；不进签名的话，
+///   改完模式下已经起着的会话和预热进程还按旧模式保温。
+static NO_CONFIG: serde_json::Value = serde_json::Value::Null;
+
+pub(super) fn config_tag_text(
+    cfg: Option<&serde_json::Value>,
+    bundled_ext: &str,
+    thinking: &str,
+) -> String {
+    let cfg = cfg.unwrap_or(&NO_CONFIG);
+    let approval = cfg
+        .get("toolApproval")
+        .and_then(|v| v.as_str())
+        .unwrap_or("smart");
+    let warming = config::effective_cache_warming_in(cfg);
+    format!("toolApproval={approval};bundledExt={bundled_ext};thinking={thinking};cacheWarming={warming}")
 }
 
 /// 设一个模型的默认思考档位之前的校验（纯函数）：档位只认这个智能体声明的那几档——写了别的值，Pi 读设置

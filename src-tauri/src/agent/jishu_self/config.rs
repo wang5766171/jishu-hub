@@ -305,6 +305,50 @@ fn ensure_default_retry_in_value(v: &mut serde_json::Value) -> bool {
     }
 }
 
+/// 保温模式的三个取值（pi 设置里的 `cacheWarming`）。
+pub const CACHE_WARMING_MODES: [&str; 3] = ["off", "streaming", "idle"];
+const CACHE_WARMING_KEY: &str = "cacheWarming";
+/// hub 的默认保温模式（v0.10.1 需求1 C-4）。pi 自己的默认是 `idle`（空闲也保温）——hub 的会话进程
+/// 常驻，空闲时会真的保温花钱，所以 hub 这边默认收成「只在生成时保温」。用户选过的值不碰。
+const DEFAULT_CACHE_WARMING: &str = "streaming";
+
+/// 设置里存的保温模式：没设、或者不是三个合法值之一 → None。
+pub(super) fn stored_cache_warming_in(value: &serde_json::Value) -> Option<&'static str> {
+    let mode = value.get(CACHE_WARMING_KEY)?.as_str()?;
+    CACHE_WARMING_MODES.iter().copied().find(|m| *m == mode)
+}
+
+/// 实际生效的保温模式：存了合法值用它，否则 hub 的默认。进程启动签名也按它算。
+pub(super) fn effective_cache_warming_in(value: &serde_json::Value) -> &'static str {
+    stored_cache_warming_in(value).unwrap_or(DEFAULT_CACHE_WARMING)
+}
+
+/// 启动时幂等调用（v0.10.1 需求1 C-4）：`cacheWarming` 键缺失 → 写入 hub 的默认。
+/// **只在键缺失时写**：用户已经选过的值（包括不认识的值）都不覆盖。
+pub fn ensure_default_cache_warming() {
+    let Ok(mut v) = load_jishu_config() else {
+        return;
+    };
+    if ensure_default_cache_warming_in_value(&mut v) {
+        let _ = save_jishu_config(&v);
+    }
+}
+
+/// 纯函数（测试注入）：返回是否发生写入。
+fn ensure_default_cache_warming_in_value(v: &mut serde_json::Value) -> bool {
+    let Some(obj) = v.as_object_mut() else {
+        return false;
+    };
+    if obj.contains_key(CACHE_WARMING_KEY) {
+        return false;
+    }
+    obj.insert(
+        CACHE_WARMING_KEY.to_string(),
+        serde_json::json!(DEFAULT_CACHE_WARMING),
+    );
+    true
+}
+
 /// 设置文件本身的内容，没做任何剔除（文件不存在 = 空对象）。通用配置视图、按模型的默认思考档位、
 /// 进程启动签名都从它出发。
 fn read_jishu_config_file() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
@@ -502,6 +546,18 @@ fn write_config_patch(
     let patch = config
         .as_object()
         .ok_or("config must be a JSON object for key-level patching")?;
+    // v0.10.1 需求1 C-4：保温模式只认 pi 的三个值。写错值 pi 会退回它自己的默认（idle），
+    // 和界面上选的对不上——在落盘之前拦住（这一步在任何读写之前，不留半截文件）。
+    // null = 删除该键（恢复 hub 默认），照旧放行。
+    if let Some(mode) = patch.get(CACHE_WARMING_KEY) {
+        if !mode.is_null() && stored_cache_warming_in(config).is_none() {
+            return Err(format!(
+                "保温模式只能是 {}（收到的是 {mode}）",
+                CACHE_WARMING_MODES.join(" / ")
+            )
+            .into());
+        }
+    }
     let path = jishu_config_path()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -731,6 +787,61 @@ mod tests {
         assert_eq!(v3["retry"]["maxRetries"], json!(5));
         // 幂等：再次运行无写入。
         assert!(!super::ensure_default_retry_in_value(&mut v2));
+    }
+
+    /// v0.10.1 需求1 C-4：保温默认固化——**只在键缺失时写** hub 的默认，已有的值（哪怕是不认识的值）不碰；幂等。
+    #[test]
+    fn cache_warming_default_is_written_only_when_the_key_is_missing() {
+        use serde_json::json;
+        // 没设过 → 写入 streaming，别的键不动
+        let mut v = json!({"retry": {"maxRetries": 10}});
+        assert!(super::ensure_default_cache_warming_in_value(&mut v));
+        assert_eq!(v["cacheWarming"], json!("streaming"));
+        assert_eq!(v["retry"]["maxRetries"], json!(10));
+        // 幂等
+        assert!(!super::ensure_default_cache_warming_in_value(&mut v));
+        // 用户自己选过 off / idle → 不动
+        for mode in ["off", "idle"] {
+            let mut chosen = json!({"cacheWarming": mode});
+            assert!(!super::ensure_default_cache_warming_in_value(&mut chosen));
+            assert_eq!(chosen["cacheWarming"], json!(mode));
+        }
+        // 存的是一个不认识的值 → 不覆盖（它不是「缺失」）；实际生效按 hub 默认
+        let mut odd = json!({"cacheWarming": "sometimes"});
+        assert!(!super::ensure_default_cache_warming_in_value(&mut odd));
+        assert_eq!(odd["cacheWarming"], json!("sometimes"));
+        assert_eq!(super::effective_cache_warming_in(&odd), "streaming");
+        // 顶层不是对象 → 不动
+        let mut not_object = json!([]);
+        assert!(!super::ensure_default_cache_warming_in_value(&mut not_object));
+        assert_eq!(not_object, json!([]));
+    }
+
+    /// 实际生效的保温模式：存了合法值用它，否则 hub 默认；键级保存能写进合法值、null 删键回到默认；
+    /// 不合法的值在落盘前被拦住（这时还没有碰任何文件）。
+    #[test]
+    fn cache_warming_effective_value_and_saving() {
+        use serde_json::json;
+        let effective = super::effective_cache_warming_in;
+        assert_eq!(effective(&json!({})), "streaming");
+        assert_eq!(effective(&json!({"cacheWarming": "off"})), "off");
+        assert_eq!(effective(&json!({"cacheWarming": "streaming"})), "streaming");
+        assert_eq!(effective(&json!({"cacheWarming": "idle"})), "idle");
+        assert_eq!(effective(&json!({"cacheWarming": true})), "streaming");
+        assert_eq!(effective(&json!({"cacheWarming": "IDLE"})), "streaming");
+
+        let obj = |v: serde_json::Value| v.as_object().cloned().unwrap();
+        let existing = json!({"cacheWarming": "off", "retry": {"maxRetries": 3}});
+        let merged = merge_config_patch(Some(obj(existing)), &obj(json!({"cacheWarming": "idle"})), false);
+        assert_eq!(merged["cacheWarming"], json!("idle"));
+        assert_eq!(merged["retry"]["maxRetries"], json!(3), "别的键不动");
+        let merged = merge_config_patch(Some(obj(json!({"cacheWarming": "off"}))), &obj(json!({"cacheWarming": null})), false);
+        assert!(merged.get("cacheWarming").is_none(), "null = 删键，回到 hub 默认");
+
+        let err = super::write_config_patch(&json!({"cacheWarming": "sometimes"}), false)
+            .expect_err("不合法的保温模式要拦住");
+        assert!(err.to_string().contains("off / streaming / idle"), "要说清能填什么：{err}");
+        assert!(err.to_string().contains("sometimes"), "要指明收到的是什么：{err}");
     }
 
     #[test]
