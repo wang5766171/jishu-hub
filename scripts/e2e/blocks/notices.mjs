@@ -173,6 +173,46 @@ async function openSessionByKeyword(ctx, { shortId, keyword }) {
   if (!head || head.id !== shortId) throw new Error(`侧栏搜「${keyword}」没能回到会话 ${shortId}（会话头：${JSON.stringify(head)}；候选 ${count} 行）`);
 }
 
+/**
+ * 在页面里量最后一条提示行（按 data-notice 选）：排不排在最后一条压缩分隔线之后、离消息区下沿被切掉多少、
+ * 有没有被哪一层 overflow 是 hidden / clip 的祖先裁到。给 page.evaluate 用，所以不引用外面的东西。
+ */
+function measureLastLine(selector) {
+  const lines = document.querySelectorAll(selector);
+  const lastLine = lines[lines.length - 1];
+  if (!lastLine) return { found: false };
+  const dividers = document.querySelectorAll('[data-phase="compaction"]');
+  const lastDivider = dividers[dividers.length - 1];
+  let scroller = lastLine.parentElement;
+  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  const lineBox = lastLine.getBoundingClientRect();
+  const viewBox = scroller ? scroller.getBoundingClientRect() : null;
+  let clippedBy = "";
+  for (let node = lastLine.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const clips = /(hidden|clip)/.test(style.overflowY) || /(hidden|clip)/.test(style.overflowX);
+    const box = node.getBoundingClientRect();
+    if (clips && (lineBox.bottom > box.bottom + 1 || lineBox.top < box.top - 1)) {
+      const names = String(node.className || "").split(/\s+/).filter(Boolean).slice(0, 3).join(".");
+      clippedBy = `${node.tagName.toLowerCase()}${names ? "." + names : ""}（行 ${Math.round(lineBox.top)}~${Math.round(lineBox.bottom)}，格子 ${Math.round(box.top)}~${Math.round(box.bottom)}）`;
+      break;
+    }
+    if (node === scroller) break;
+  }
+  return {
+    found: true,
+    followsDivider: Boolean(lastDivider && (lastDivider.compareDocumentPosition(lastLine) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    clippedPx: viewBox ? Math.max(0, Math.round(lineBox.bottom - viewBox.bottom)) : 0,
+    clippedBy,
+  };
+}
+
+/** 这一行要整个露得出全貌：没被消息区下沿切、也没被哪一层格子裁；被裁了就报出是哪一层。 */
+function assertWholeLine(placement, what) {
+  if (placement.clippedPx > 2) throw new Error(`${what}那一行有 ${placement.clippedPx} 像素露不出全貌（消息区没有跟到底）`);
+  if (placement.clippedBy) throw new Error(`${what}那一行被裁掉了：${placement.clippedBy}`);
+}
+
 export const noticeCases = [
   {
     id: "NT-1",
@@ -296,28 +336,15 @@ export const noticeCases = [
       const lineText = (await line.textContent()).trim();
       if (lineText !== compactWant) throw new Error(`压缩那一行写的是「${lineText}」，按落盘的用量该是「${compactWant}」`);
       await expect(line).toHaveAttribute("data-notice", "compaction_cost");
-      // 位置在页面里量：那一行排在最后一条压缩分隔线之后，并且整个露在消息区的可视范围里——
-      // 提交之后这一条比流里高出一行，贴着底看的人要跟着到底，不然只露出半截（真机上看到过）
+      // 位置在页面里量：那一行排在最后一条压缩分隔线之后，并且整个露得出全貌——
+      // ① 提交之后这一条比流里高出一行，贴着底看的人要跟着到底（不然被消息区的下沿切掉半截）；
+      // ② 它的每一层 overflow 是 hidden / clip 的祖先都要把它整个装在里面（回放时每块包在一个
+      //    overflow-hidden 的格子里——负边距会裁掉半截。两件都是真机上看到的）
       await page.waitForTimeout(600);
-      const placement = await page.evaluate(() => {
-        const dividers = document.querySelectorAll('[data-phase="compaction"]');
-        const lastDivider = dividers[dividers.length - 1];
-        const lines = document.querySelectorAll('[data-notice="compaction_cost"]');
-        const lastLine = lines[lines.length - 1];
-        if (!lastDivider || !lastLine) return { found: false };
-        let scroller = lastLine.parentElement;
-        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-        const lineBox = lastLine.getBoundingClientRect();
-        const viewBox = scroller ? scroller.getBoundingClientRect() : null;
-        return {
-          found: true,
-          followsDivider: Boolean(lastDivider.compareDocumentPosition(lastLine) & Node.DOCUMENT_POSITION_FOLLOWING),
-          clippedPx: viewBox ? Math.max(0, Math.round(lineBox.bottom - viewBox.bottom)) : 0,
-        };
-      });
+      const placement = await page.evaluate(measureLastLine, '[data-notice="compaction_cost"]');
       if (!placement.found) throw new Error("页面上找不到压缩分隔线或压缩花费那一行");
       if (!placement.followsDivider) throw new Error("压缩花费那一行没有排在「上下文已压缩」分隔线后面");
-      if (placement.clippedPx > 2) throw new Error(`压缩花费那一行有 ${placement.clippedPx} 像素露不出全貌（消息区没有跟到底）`);
+      assertWholeLine(placement, "压缩花费");
       await ctx.shot("NT1-压缩后-分隔线下面");
       // 再滚到中间拍一张：贴底时最底下那一行被输入区上方的渐隐盖着，截图里看着发虚
       await lookAt(page, line);
@@ -333,8 +360,13 @@ export const noticeCases = [
         const missReopened = (await lastLine(page, NOTICE_LINES.missZh).textContent()).trim();
         if (missReopened !== missText) throw new Error(`重开会话后缓存未命中那一行是「${missReopened}」，直播时是「${missText}」`);
       }
-      await lookAt(page, lastLine(page, NOTICE_LINES.compactZh));
       await ctx.shot("NT1-重开会话");
+      // 回放这条路上两行也要整个露得出全貌（每块包在 overflow-hidden 的格子里，是这里裁的）
+      await page.waitForTimeout(400);
+      assertWholeLine(await page.evaluate(measureLastLine, '[data-notice="compaction_cost"]'), "重开后压缩花费");
+      if (miss.shown) assertWholeLine(await page.evaluate(measureLastLine, '[data-notice="cache_miss"]'), "重开后缓存未命中");
+      await lookAt(page, lastLine(page, NOTICE_LINES.compactZh));
+      await ctx.shot("NT1-重开会话-居中看");
 
       // 英文界面：两行说英文
       await switchToEnglish(ctx);

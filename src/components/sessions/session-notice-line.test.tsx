@@ -96,6 +96,13 @@ describe("四类提示在会话里怎么画（v0.10.1 需求1 D11 甲）", () =>
     cleanup();
   });
 
+  it("不用负边距往分隔线那边凑（回放时每一块包在 overflow-hidden 的格子里，负边距会裁掉半截）", () => {
+    render(<MessageView messages={REPLAY as never} sessionId="s1" flat />);
+    const cost = screen.getByText("压缩：计费 40.0k 个 token（约 $4.00）");
+    expect(cost.className).not.toMatch(/(?:^|\s)-m[tlbrxy]?-/);
+    cleanup();
+  });
+
   it("任务面板那套渲染（renderContentBlock）画的也是这一行", () => {
     const { container } = render(
       <>
