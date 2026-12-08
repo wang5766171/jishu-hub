@@ -21,6 +21,7 @@
  * find 按原样匹配（含缩进）；文件是 CRLF 时规格里照样按 LF 写，脚本自己换。times 是 find 应当出现的次数
  * （默认 1；对不上就不写、直接报「规格对不上」——说明代码已经变了，这份规格过期了）。
  * 「应当红在哪」要在跑之前写出来：变异之后才去挑哪些红的算数，等于没定判别线。
+ * expectRed 写用例编号，或者用例名的开头 / 结尾（去空白后按前缀或后缀对；和 mutation-check-rust.mjs 同一个规矩）。
  *
  * 变异必须是合法代码：写坏了语法（少个括号、JSX 没闭合）整个文件加载失败，统计里只剩「N passed」、
  * 一条红的都没有——那不算红。哪条用例编号都抓不到时，先怀疑变异本身。
@@ -94,9 +95,14 @@ for (const m of spec.mutations) {
     for (const f of text.matchAll(/^\s*FAIL\s+.*?>\s+(.+?)\s*$/gm)) names.push(f[1]);
     red = [...new Set(names)].sort();
     const summary = text.split("\n").find((l) => /Tests\s/.test(l) && /(failed|passed|skipped)/.test(l))?.trim() ?? "";
-    // 比的时候去掉空白；「应当红在哪」写编号、或只写名字的开头，都算对上
+    // 比的时候去掉空白；「应当红在哪」写编号、或只写名字的开头 / 结尾，都算对上
+    //（和 mutation-check-rust.mjs 一样认结尾：用例名是「前提：做什么；读到之后怎样」这种写法时，结尾才是这段独有的）
     const squash = (s) => s.replace(/\s+/g, "");
-    const hit = m.expectRed.every((id) => red.some((name) => squash(name).startsWith(squash(id))));
+    const hit = m.expectRed.every((id) => red.some((name) => {
+      const got = squash(name);
+      const want = squash(id);
+      return got.startsWith(want) || got.endsWith(want);
+    }));
     rows.push({ name: m.name, expect: m.expectRed, red, verdict: hit ? "红了" : red.length === 0 ? `没红！！一条红的都没有（${summary || "没有统计行"}——先怀疑变异把语法写坏了）` : `没红！！该红的没红（${summary}）` });
   } catch (e) {
     error = String(e?.message || e);
