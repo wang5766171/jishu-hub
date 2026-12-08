@@ -1180,26 +1180,8 @@ mod tests {
         );
     }
 
-    /// 仓库里那份托盘库（`third_party/tray-icon`：发布版 0.23.1 加四行）在 Windows 上调系统接口时填了结构体大小。
-    /// 发布版没填，系统就按最老的那版结构读——托盘提示到 64 个字符被硬截（2026-12-09 真机上量到的）。
-    /// 四处都得填（换图标 / 改提示 / 建图标 / 删图标），少一处就红。来历见 `third_party/tray-icon/PATCH.md`。
-    #[test]
-    fn vendored_tray_icon_sets_the_struct_size_on_windows() {
-        const SOURCE: &str =
-            include_str!("../../third_party/tray-icon/src/platform_impl/windows/mod.rs");
-        let source = SOURCE.replace("\r\n", "\n");
-        let literals: Vec<&str> = source.split("NOTIFYICONDATAW {").skip(1).collect();
-        assert_eq!(
-            literals.len(),
-            4,
-            "发布版 0.23.1 里有四处构造 NOTIFYICONDATAW"
-        );
-        for literal in literals {
-            let head: String = literal.chars().take(160).collect();
-            assert!(
-                head.contains("cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,"),
-                "这一处没填 cbSize：{head:?}"
-            );
-        }
-    }
+    // 这里有过一条守卫用例（vendored_tray_icon_sets_the_struct_size_on_windows）：盯着临时放在仓库里的那份
+    // tray-icon 0.23.1 补丁——它没填结构体大小 cbSize，Windows 上托盘提示到 64 个字符被硬截。Tauri 升到
+    // 2.13（D13 甲）之后用的是修好的托盘库，补丁和这条用例一起撤了。提示完不完整现在由场景包 `tray`
+    // 在真机上读「真正弹出来的提示」来验。
 }
