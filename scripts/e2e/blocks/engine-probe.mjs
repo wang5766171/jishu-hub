@@ -157,6 +157,21 @@ export const SCENARIOS = {
     holdMs: 5000,
     answer: noticesAnswer({ 1: 45_000 }),
   },
+  "rate-limit": {
+    summary:
+      "限流 / 重试可见：前两笔真实请求回 429（响应体照智谱的样子、带 retry-after），第三笔正常——录引擎报上来的 auto_retry_start（第几次、等多久、失败原因的原话）和它一共发了几笔请求",
+    model: WARM_MODEL,
+    settings: { cacheWarming: "off" },
+    holdMs: 14000,
+    answer: (request) =>
+      request.turnIndex <= 2
+        ? {
+            status: 429,
+            headers: { "retry-after": "7" },
+            body: { error: { code: "1302", message: "您的API请求并发数过高，请降低并发，或联系客服增加限额。" } },
+          }
+        : { content: "第四笔才答上", outputTokens: 8, promptTokens: 12, cachedTokens: 0 },
+  },
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -220,6 +235,15 @@ export async function startFakeModelServer({ port = 0, answer } = {}) {
       };
       requests.push(request);
       const reply = answer ? answer(request) : { outputTokens: 1, promptTokens: 1, cachedTokens: 0 };
+      // 出错应答（限流场景）：answer 返回 { status, headers?, body? } 就原样回一个非 2xx 的 JSON，
+      // 看引擎是自己悄悄重试、还是把这次失败报上来（auto_retry_start）
+      if (reply && reply.status) {
+        request.answeredStatus = reply.status;
+        res.writeHead(reply.status, { "Content-Type": "application/json", ...reply.headers });
+        res.end(JSON.stringify(reply.body ?? { error: { message: "rate limited" } }));
+        request.endedAtMs = Date.now();
+        return;
+      }
       const outputTokens = reply.outputTokens;
       const promptTokens = reply.promptTokens;
       const usage = {
