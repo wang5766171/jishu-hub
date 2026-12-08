@@ -118,6 +118,50 @@ async function openRenameDialog(ctx) {
   return dialog;
 }
 
+/** 等一个条件成立（每 300 毫秒问一次）；超时抛错。 */
+async function waitUntil(check, what, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await check()) return;
+    if (Date.now() > deadline) throw new Error(`等「${what}」超时（${timeoutMs} 毫秒）`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
+/**
+ * 管理页 → 智能体设置 → 行为与权限，等 Jishu 智能体那一页画出来（有「缓存保温」那张卡）。
+ * 这一页选的不是 Jishu 智能体时经切换器切过去。返回管理页当前选中的智能体 id。
+ */
+async function openBehaviorPageOfJishu(ctx) {
+  const { page } = ctx;
+  await openManage(ctx);
+  await manageMenu(page).locator('button[title="行为与权限"]').first().click();
+  await page.locator("#jishu-cache-warming, [data-agent-switcher]").first().waitFor({ state: "visible", timeout: 15000 });
+  if (!(await page.locator("[data-cache-warming]").count())) {
+    const option = page
+      .locator('[data-agent-switcher-option="jishu-self"], [data-agent-switcher-option="jishu"]')
+      .first();
+    if (!(await option.count()) && !(await page.locator("[data-agent-switcher]").count())) {
+      ctx.skip("这一页没有智能体切换器，进不到 Jishu 智能体的行为页");
+    }
+    await page.locator("[data-agent-switcher]").first().click();
+    await option.waitFor({ state: "visible", timeout: 5000 });
+    await option.click();
+  }
+  await page.locator("[data-cache-warming]").waitFor({ state: "visible", timeout: 15000 });
+  if (await page.locator("[data-config-read]").count()) {
+    throw new Error("行为页还停在「在读 / 没读出来」的状态——存着的设置没读到就不该画出可改的控件");
+  }
+  return manageAgentIdOf(ctx);
+}
+
+/** 管理页当前选中的智能体 id（字符串）。 */
+async function manageAgentIdOf(ctx) {
+  const value = await ctx.page.locator("[data-agent-switcher]").first().getAttribute("data-agent-switcher");
+  if (typeof value !== "string" || !value) throw new Error("管理页上读不到当前选中的智能体");
+  return value;
+}
+
 /** 面板自己带的底：computed backgroundImage 以 linear-gradient 开头（两层纯色叠底，不靠可能透明的全局底色）。 */
 const ownSurface = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundImage.slice(0, 60));
 const needsSurface = (name, bg) => {
@@ -2395,7 +2439,93 @@ export const v0101UiCases = [
       };
     },
   },
+  {
+    id: "UL-27",
+    name: "行为页的「缓存保温」三选一：选了就落盘，重载后回显一致（C-4）",
+    feature: "管理页 → 智能体设置 → 行为与权限 / 缓存保温（需求1 C-4）",
+    steps: "只读问后端现在的保温模式和整份设置 → 管理页 → 行为与权限 → 找到「缓存保温」那张卡，下拉选中的要和后端一致（没设过时显示 hub 的默认「只在生成时」）→ 选另一个 → 页头「保存」能点了 → 点保存 → 只读问后端：落盘的就是选的那个，别的键一个没动 → 整页重载、再进这一页 → 下拉还是刚才选的 → 收尾选回原来的那一个并保存、回会话工作区",
+    expect: "下拉和后端一致；选了哪个落盘的就是哪个（off / streaming / idle 之一）；别的键不动；重载后回显一致",
+    needs: "none",
+    restore: async (ctx) => {
+      const want = ctx.state.cacheWarmingRestore;
+      delete ctx.state.cacheWarmingRestore;
+      if (want === undefined) return "不需要（没改成）";
+      try {
+        await chooseWarmingAndSave(ctx, want);
+        return `保温模式选回「${want}」`;
+      } catch (error) {
+        return `保温模式想选回「${want}」没成：${String(error?.message ?? error)}`;
+      } finally {
+        await settleWorkspace(ctx).catch(() => {});
+      }
+    },
+    // 判别线：这一页找不到那张卡 / 下拉和后端对不上 / 选了保存不了 / 落盘的不是选的那个 / 别的键动了 / 重载后回显变了 —— 会红。
+    // 这条用例会真的改设置（保温模式）再改回去：收尾在 restore 里，成败都会执行。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const agentId = await openBehaviorPageOfJishu(ctx);
+      const warmingSelect = () => page.locator("#jishu-cache-warming");
+      const options = await warmingSelect().locator("option").evaluateAll((els) => els.map((el) => el.value));
+      if (JSON.stringify(options) !== JSON.stringify(["off", "streaming", "idle"])) {
+        throw new Error(`下拉里的选项是 ${JSON.stringify(options)}——该是 off / streaming / idle`);
+      }
+      /** 只读：后端这一份设置。 */
+      const configNow = async () => ctx.app.invoke("load_config", { agentId });
+      const before = await configNow();
+      const beforeMode = typeof before?.cacheWarming === "string" ? before.cacheWarming : null;
+      const shown = await warmingSelect().inputValue();
+      const wantShown = beforeMode === "off" || beforeMode === "idle" ? beforeMode : "streaming";
+      if (shown !== wantShown) {
+        throw new Error(`后端存的保温模式是「${beforeMode ?? "（没设）"}」，下拉选中的却是「${shown}」`);
+      }
+      const pick = wantShown === "off" ? "idle" : "off";
+      await chooseWarmingAndSave(ctx, pick);
+      ctx.state.cacheWarmingRestore = wantShown;
+
+      const after = await configNow();
+      const rest = (config) => {
+        const copy = { ...config };
+        delete copy.cacheWarming;
+        return JSON.stringify(copy);
+      };
+      if (rest(after) !== rest(before)) throw new Error("保存保温模式时别的设置也动了");
+      await ctx.shot("UL27-行为页-缓存保温");
+
+      // 整页重载再进这一页：回显
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await ctx.app.sleep(2500);
+      await openBehaviorPageOfJishu(ctx);
+      const echoed = await warmingSelect().inputValue();
+      if (echoed !== pick) throw new Error(`重载后下拉选中的是「${echoed}」，刚才保存的是「${pick}」`);
+      ctx.state.cacheWarmingRestore = wantShown;
+      return {
+        智能体: agentId,
+        原来的模式: beforeMode ?? "没设过（显示 hub 默认「只在生成时」）",
+        选成: pick,
+        落盘: after.cacheWarming,
+        重载后回显: echoed,
+      };
+    },
+  },
 ];
+
+/** 行为页上把「缓存保温」选成 mode 并点页头「保存」，等后端落盘、页面重读（下拉显示的就是 mode）。 */
+async function chooseWarmingAndSave(ctx, mode) {
+  const { page } = ctx;
+  await openBehaviorPageOfJishu(ctx);
+  const agentId = await manageAgentIdOf(ctx);
+  await page.locator("#jishu-cache-warming").selectOption(mode);
+  const save = page.getByRole("button", { name: "保存", exact: true }).first();
+  await waitUntil(async () => save.isEnabled(), `页头「保存」能点（选了 ${mode} 之后）`, 8000);
+  await save.click();
+  await waitUntil(
+    async () =>
+      (await ctx.app.invoke("load_config", { agentId }))?.cacheWarming === mode &&
+      (await page.locator("#jishu-cache-warming").inputValue()) === mode,
+    `保温模式「${mode}」落盘并且页面重读到`,
+    15000,
+  );
+}
 
 function pxSafe(value) {
   const n = parseFloat(value);
