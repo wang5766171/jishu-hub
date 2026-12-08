@@ -26,17 +26,18 @@
  *
  * 看门（2026-12-08 加）：变异是故意把代码写坏——哪条测试没隔离、真的去写用户目录，写坏之后写的就是用户的真实
  * 文件（这天有一条测试把不合法的保温模式写进了真实的 settings.json）。所以开工时给用户那几份配置文件记指纹
- * （agent 目录下的 settings.json / models.json / mcp.json 和 ~/.config/mcp/mcp.json），基线和每个变异跑完各比一次：
- * 变了就停下来大声报、这一轮的结果不算。--no-watch 关掉（明知有别的程序正在写它们的时候用）。
+ * （修改时间 + 内容；agent 目录下的 settings.json / models.json / mcp.json 和 ~/.config/mcp/mcp.json），基线和每个
+ * 变异跑完各比一次：被重写了（哪怕内容没变）就停下来大声报、这一轮的结果不算。
+ * 现在就知道的一种情况：`test` 的过滤串如果带进了拼智能体状态清单的用例（`agent::tests`），那几条会原样重写
+ * 两份 mcp.json——那种规格要加 --no-watch（或先把那几条用例隔离掉）。--no-watch 关掉整个看门。
  *
  * --report 把结果写成一份 markdown 表。退出码：0 = 每个变异都让该红的用例红了；1 = 有变异没红 / 规格对不上；2 = 用法不对 / 基线不绿 / 还原失败 / 用户的真实文件被测试动了。
  */
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { snapshotUserFiles, touchedUserFiles as libTouched, describeTouched, USER_FILES } from "./lib/user-files.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -115,6 +116,14 @@ function runAll() {
   return { failed: [...new Set(failed)].sort(), summaries, compileError, errors, ran };
 }
 
+/** 开工时的指纹（清单和算法在 scripts/lib/user-files.mjs）；--no-watch 时是 null（不看）。
+ *  必须在跑基线**之前**取：基线那一遍自己就可能是写用户文件的那一遍。 */
+const fingerprintsAtStart = watchOff ? null : snapshotUserFiles();
+/** 刚跑完的这一遍有没有动用户的真实文件：动了的话是哪几份、内容变没变（原样重写一遍也算动）。 */
+function touchedUserFiles() {
+  return fingerprintsAtStart ? libTouched(fingerprintsAtStart) : [];
+}
+
 // ── 基线：不改代码先跑一遍 ──
 console.log(`基线：cargo test --lib ${filters.join(" / ")}（${spec.target} 原样）`);
 const baseline = runAll();
@@ -125,43 +134,15 @@ if (baseline.compileError || baseline.failed.length || baseline.ran === 0) {
 }
 console.log(`    ${baseline.summaries.join(" | ")}`);
 
-/** 用户真实的配置文件（和 src-tauri/src/agent/jishu_self/paths.rs 同一个定位）：只记指纹，内容不读出来。 */
-const USER_FILES = (() => {
-  const agentRoot = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".jishu-agent");
-  return [
-    ["agent/settings.json", path.join(agentRoot, "agent", "settings.json")],
-    ["agent/models.json", path.join(agentRoot, "agent", "models.json")],
-    ["agent/mcp.json", path.join(agentRoot, "agent", "mcp.json")],
-    ["~/.config/mcp/mcp.json", path.join(os.homedir(), ".config", "mcp", "mcp.json")],
-  ];
-})();
-function fingerprint(file) {
-  try {
-    return `${fs.statSync(file).size}:${createHash("sha256").update(fs.readFileSync(file)).digest("hex")}`;
-  } catch {
-    return "<不存在>";
-  }
-}
-const fingerprintsAtStart = watchOff
-  ? null
-  : new Map(USER_FILES.map(([label, file]) => [label, fingerprint(file)]));
-/** 刚跑完的这一遍有没有动用户的真实文件：动了的话返回是哪几份。 */
-function touchedUserFiles() {
-  if (!fingerprintsAtStart) return [];
-  return USER_FILES.filter(([label, file]) => fingerprint(file) !== fingerprintsAtStart.get(label)).map(
-    ([label]) => label,
-  );
-}
-
 const touchedByBaseline = touchedUserFiles();
 if (touchedByBaseline.length) {
-  console.error(
-    `！！基线这一遍就动了用户的真实文件：${touchedByBaseline.join("、")}——先把它恢复，再查是哪条测试没隔离`,
-  );
+  console.error(`！！基线这一遍就动了用户的真实文件：${describeTouched(touchedByBaseline)}`);
+  console.error("   这一轮不往下做。内容变了的话先把文件恢复；是哪条测试没隔离，用 node scripts/find-user-file-writers.mjs 查。");
+  console.error("   明知有这种用例、仍要跑这份规格的话加 --no-watch。");
   process.exit(2);
 }
 if (fingerprintsAtStart) {
-  console.log(`    看门：给 ${USER_FILES.length} 份用户配置文件记了指纹，跑的过程中变了会停下来报`);
+  console.log(`    看门：给 ${USER_FILES.length} 份用户配置文件记了指纹（修改时间 + 内容），跑的过程中被动了会停下来报`);
 }
 
 const squash = (s) => String(s).replace(/\s+/g, "");
@@ -224,11 +205,11 @@ for (const m of spec.mutations) {
       name: m.name,
       expect: m.expectRed,
       red: result.failed,
-      verdict: `**测试动了用户的真实文件：${touched.join("、")}**（先把它恢复，再查是哪条测试没隔离）`,
+      verdict: `**测试动了用户的真实文件：${describeTouched(touched)}**（先把它恢复，再查是哪条测试没隔离）`,
     });
     writeReport();
     console.error(
-      `！！变异「${m.name}」跑的过程中，用户的真实文件被动了：${touched.join("、")}——停下来，不往下做。先恢复文件`,
+      `！！变异「${m.name}」跑的过程中，用户的真实文件被动了：${describeTouched(touched)}——停下来，不往下做。先恢复文件`,
     );
     process.exit(2);
   }

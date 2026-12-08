@@ -504,7 +504,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - 测试计数与基线对账：增减说不清就查清再提交。长命令走管道必须取真实退出码。
 - 新写或补写的用例要确认它真管事：把被测代码故意写坏，看该红的用例红不红——`node scripts/mutation-check.mjs <规格文件.mjs>`（「应当红在哪」在跑之前就写进规格；规格怎么写见脚本头部）。变异必须是合法代码：写坏了语法是整个文件加载失败，一条红的都抓不到，不算红。
 - Rust 单测同样要做变异检查——`node scripts/mutation-check-rust.mjs <规格文件.mjs>`（规格写法相同，`test` 写 `cargo test --lib` 的过滤串；被写坏的文件可以有在途改动，还原用的是内存里的原件；先原样跑一遍当基线；要先停掉开发实例）。跑的时候不要动别的 Rust 文件：别处的编译错误会被算到变异头上。
-- **会写用户目录的函数，在测试里必须隔离**（`src-tauri` 里用 `agent::jishu_self::paths::use_temp_home_for_test()` 把 home 换成一次性临时目录，并且写之前先断言每一条会写的路径都落在临时目录里）。「不碰用户的文件」不能靠被测代码是对的——变异检查就是故意把它改坏，2026-12-08 有一条没隔离的测试因此把不合法的保温模式写进了真实的 `settings.json`。按 home 定位的路径一律从 `paths` 取（含 `~/.config/mcp/mcp.json`），别处直接问 `dirs::home_dir()` 的话测试盖不到。变异检查工具另带看门：用户那几份配置文件在跑的过程中变了就停下来报（`--no-watch` 关掉）。
+- **会写用户目录的函数，在测试里必须隔离**（`src-tauri` 里用 `agent::jishu_self::paths::use_temp_home_for_test()` 把 home 换成一次性临时目录，并且写之前先断言每一条会写的路径都落在临时目录里）。「不碰用户的文件」不能靠被测代码是对的——变异检查就是故意把它改坏，2026-12-08 有一条没隔离的测试因此把不合法的保温模式写进了真实的 `settings.json`。按 home 定位的路径一律从 `paths` 取（含 `~/.config/mcp/mcp.json`），别处直接问 `dirs::home_dir()` 的话测试盖不到。变异检查工具另带看门：用户那几份配置文件在跑的过程中被重写了就停下来报（`--no-watch` 关掉）。想查是哪条测试在动用户的文件：`node scripts/find-user-file-writers.mjs`（单线程跑全部库测试、逐条盯；开发实例要先停掉）。
+- **静态检查**（v0.10.1 需求8 起）：`npm run lint` 直接看；每个批次收尾时跑 `npm run lint:summary -- --budget 936`——报出的总数不许超过预算（预算 = 上一次记下的基线，在版本目录的需求8 下；存量按批修，修掉了就把预算调小）。
+- **底座同口径基线**（升级依赖、换工具链的前后各记一次）：`node scripts/base-baseline.mjs --out <目录>` 一次跑完两条类型检查、前端测试、Rust 库检查与库测试（可选静态检查），条数、告警数、耗时写成 JSON 和摘要。开发实例要先停掉。
 - CI（`.github/workflows/ci.yml`）只跑前端类型检查、前端测试与 Rust **库**测试（`cargo test --lib`）：`src-tauri/tests/` 下的集成与守卫测试、端到端、打包守卫都不在 CI，需本地执行。
 
 ### 12.2 架构守卫（测试即 linter）
