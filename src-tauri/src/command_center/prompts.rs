@@ -889,7 +889,8 @@ pub struct PlanContext<'a> {
 pub struct PlannedStep {
     pub id: String,
     pub title: String,
-    pub instruction: String,    /// 清单里的规范路径。
+    pub instruction: String,
+    /// 清单里的规范路径。
     pub project_path: String,
     pub depends_on: Vec<String>,
     /// 不在可用清单里的智能体一律回落为 `None`（= 默认执行智能体）。

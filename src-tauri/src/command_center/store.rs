@@ -372,6 +372,7 @@ impl Store {
     ///
     /// 「比较后再写」（D1）：只有任务**此刻**还在分派中才落地。等分派者回话的这
     /// 几分钟里任务被取消 / 删除了，就什么都不写，返回 `Ok(None)`——方案作废。
+    /// 改写方案不走这里：它的行要按步骤此刻的样子现算，见 [`Store::apply_replan`]（`task_state.rs`）。
     pub fn apply_plan(
         &self,
         task: &Task,
@@ -385,21 +386,7 @@ impl Store {
         if !task_in_state(&tx, &task.id, &[TaskStatus::Dispatching])? {
             return Ok(None);
         }
-        for id in delete {
-            tx.execute("DELETE FROM steps WHERE id = ?1", params![id])
-                .map_err(db_err)?;
-        }
-        for step in insert {
-            insert_step_row(&tx, step)?;
-        }
-        for step in update {
-            update_step_row(&tx, step, None)?;
-        }
-        update_task_row(&tx, task)?;
-        let mut written = Vec::with_capacity(events.len());
-        for ev in events {
-            written.push(insert_event_row(&tx, ev)?);
-        }
+        let written = write_plan_rows(&tx, task, insert, delete, update, events)?;
         tx.commit().map_err(db_err)?;
         Ok(Some(written))
     }
@@ -720,6 +707,34 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         // v7 之前的库没有这一列（迁移时补上、默认统一）；读出怪值也按统一，不让一个坏值拖垮指挥台。
         executor_mode: ExecutorMode::parse_or_default(&row.get::<_, String>(21)?),
     })
+}
+
+/// 方案落地的事务里真正写库的那一段（[`Store::apply_plan`] 和改写方案的 [`Store::apply_replan`] 共用）：
+/// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、写任务行、追加时间线。返回写下的时间线。
+pub(super) fn write_plan_rows(
+    conn: &Connection,
+    task: &Task,
+    insert: &[Step],
+    delete: &[String],
+    update: &[Step],
+    events: &[NewEvent],
+) -> Result<Vec<TaskEvent>, String> {
+    for id in delete {
+        conn.execute("DELETE FROM steps WHERE id = ?1", params![id])
+            .map_err(db_err)?;
+    }
+    for step in insert {
+        insert_step_row(conn, step)?;
+    }
+    for step in update {
+        update_step_row(conn, step, None)?;
+    }
+    update_task_row(conn, task)?;
+    let mut written = Vec::with_capacity(events.len());
+    for ev in events {
+        written.push(insert_event_row(conn, ev)?);
+    }
+    Ok(written)
 }
 
 fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {

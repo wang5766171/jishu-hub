@@ -1,9 +1,10 @@
 //! 方案落地的纯计算：方案里的步骤怎么变成步骤行、改写方案时怎么并进现有
 //! 步骤、步骤不再执行时怎么作废它名下的请求。
 //!
-//! 这些函数不碰运行态、不发起副作用，落库由 `mod.rs` 的 `apply_initial_plan` /
+//! 这些函数不碰运行态、不发起副作用，落库由 `dispatch.rs` 的 `apply_initial_plan` /
 //! `apply_replan` 与 `batch.rs` 的 `apply_batch_plan` 在一个事务里做。单独成文件只是
-//! 为了让 `mod.rs` 不越过千行。
+//! 为了让 `mod.rs` 不越过千行。改写方案那一条（[`replan_landing`]）连「并方案」本身也放在落地的
+//! 那个事务里做：按步骤**此刻**的行算，不按出方案之前的快照。
 //!
 //! 批次（v0.10.0 任务批次（原「需求3」））：新步骤只会落进正在安排的那一批（`steps_from_plan` 显式接收
 //! 批次号）；第 2 批起步骤 id 带批次前缀；序号跨批次连续。
@@ -280,6 +281,173 @@ pub(super) fn merge_replan(
         skipped,
         skipped_running,
         events,
+    }
+}
+
+/// 改写方案落地的全部结果（[`replan_landing`]）：事务里要写的几份，和落库之后要做副作用的那几份。
+pub(super) struct ReplanLanding {
+    /// 落库后的任务行。
+    pub stored: Task,
+    /// 新插入的步骤（新增 + 改写）。
+    pub insert: Vec<Step>,
+    /// 删除的旧行。
+    pub delete: Vec<String>,
+    /// 整行覆盖的旧行：标为跳过的、换执行者重做后的。
+    pub overwritten: Vec<Step>,
+    /// 和方案在同一个事务里落地的全部时间线。
+    pub events: Vec<NewEvent>,
+    /// 换执行者重做的步骤：(落库前的旧行, 重做后的新行)。
+    pub redone: Vec<(Step, Step)>,
+    /// 被标跳过时仍在执行的步骤（落库之后要先中止）。
+    pub skipped_running: Vec<String>,
+    /// 被标为跳过的步骤 id。
+    pub skipped_ids: Vec<String>,
+}
+
+/// 改写方案落地（v0.10.1 需求4 评审修复，D-P2-15）：按步骤**此刻**的样子并方案，算出任务状态、要写的行
+/// 和时间线。规则见 `CommandCenterService::apply_replan`。`steps` 是这个任务此刻的全部步骤（在落地的
+/// 事务里读出来的，不是出方案之前的那份快照）；`agent_name` 把智能体号换成给人看的名字（时间线用）。
+pub(super) fn replan_landing(
+    task: &Task,
+    steps: &[Step],
+    plan: &[PlannedStep],
+    record: Option<&serde_json::Value>,
+    now: i64,
+    agent_name: &dyn Fn(&str) -> String,
+) -> ReplanLanding {
+    // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却不能和任何批次的撞
+    // （任务批次）。序号接在任务里最大的序号后面（批次之后序号跨批次连续）。
+    let latest_no = steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
+    let existing: Vec<Step> = steps
+        .iter()
+        .filter(|s| s.batch_no == latest_no)
+        .cloned()
+        .collect();
+    let all_ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let next_position = steps.iter().map(|s| s.position).max().unwrap_or(0) + 1;
+    let ReplanMerge {
+        insert,
+        delete,
+        skipped,
+        skipped_running,
+        events,
+        executor_changes,
+        redone,
+    } = merge_replan(&task.id, &existing, plan, &all_ids, next_position, now);
+    let mut final_steps: Vec<Step> = existing
+        .iter()
+        .filter(|e| !delete.contains(&e.id) && !skipped.iter().any(|s| s.id == e.id))
+        // 换执行者重做的步骤（v0.10.1 需求6 H14）：行还是这一行，按重做后的样子算。
+        .map(|e| {
+            redone
+                .iter()
+                .find(|(before, _)| before.id == e.id)
+                .map(|(_, after)| after.clone())
+                .unwrap_or_else(|| e.clone())
+        })
+        .collect();
+    final_steps.extend(skipped.iter().cloned());
+    final_steps.extend(insert.iter().cloned());
+    final_steps.sort_by_key(|s| s.position);
+    let mut next = task.clone();
+    next.plan_summary = Some(plan_summary(&final_steps));
+    // R1：新方案里还有没开始的步骤，就再过一次确认门（任务勾了「自动执行」的不再确认）；
+    // 已经在跑的照常跑。
+    let queued = final_steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Queued)
+        .count();
+    // R1 里的「勾了自动执行」：分步指定的任务不算勾（一律先确认，逐步选执行者）。
+    next.status = super::confirm::status_after_plan(
+        !super::executor_mode::runs_automatically(&next),
+        &final_steps,
+        true,
+    );
+    next.updated_at = now;
+    let mut all_events = events;
+    // 已经开始执行（含出方案那几分钟里刚起跑的）、已经停下或做完又没标 redo 的步骤原样保留：新方案里对它们
+    // 写了改动的，没有采用——明说，不静默。
+    let unchanged: Vec<String> = plan
+        .iter()
+        .filter_map(|p| {
+            let e = existing
+                .iter()
+                .find(|e| plan_id_of(e, &task.id) == Some(p.id.as_str()))?;
+            let kept = !matches!(e.status, StepStatus::Queued | StepStatus::Ready)
+                && !(e.status == StepStatus::Completed && p.redo);
+            let changed = e.title != p.title
+                || e.instruction != p.instruction
+                || e.project_path != p.project_path
+                || p.agent_id
+                    .as_deref()
+                    .is_some_and(|agent| Some(agent) != e.agent_id.as_deref());
+            (kept && changed).then(|| e.label())
+        })
+        .collect();
+    if !unchanged.is_empty() {
+        all_events.push(NewEvent::new(
+            &task.id,
+            None,
+            "replan_changes_dropped",
+            format!(
+                "这些步骤已经在执行或已经停下，新方案里对它们的改动没有采用：{}",
+                unchanged.join("、")
+            ),
+            None,
+            now,
+        ));
+    }
+    if next.status == TaskStatus::Confirming {
+        all_events.push(NewEvent::new(
+            &next.id,
+            None,
+            super::confirm::AWAITING_CONFIRMATION,
+            super::confirm::awaiting_confirmation_text(queued, true),
+            None,
+            now,
+        ));
+    }
+    all_events.extend(super::talk::plan_record_event(&next.id, record, now));
+    // 主智能体按用户的要求改了哪一步的执行者：各记一条时间线（v0.10.1 需求4 S9），和方案在同一个
+    // 事务里落地。「改之前的」取的是这一步此刻的执行者——出方案期间人在面板上改过，就从改过的那个算起。
+    for (step, before) in &executor_changes {
+        let text = super::step_agent::executor_change_text(
+            step,
+            before.as_deref(),
+            step.agent_id.as_deref(),
+            &next,
+            agent_name,
+            true,
+        );
+        let data = serde_json::json!({
+            "step_id": step.id,
+            "agent_id": step.agent_id,
+        });
+        all_events.push(NewEvent::new(
+            &step.task_id,
+            Some(&step.id),
+            super::step_agent::STEP_AGENT_CHANGED_EVENT,
+            text,
+            Some(data),
+            now,
+        ));
+    }
+    // 重做的旧行整行覆盖成重做后的样子（和标为跳过的旧行走同一个入口）。
+    let overwritten: Vec<Step> = skipped
+        .iter()
+        .cloned()
+        .chain(redone.iter().map(|(_, after)| after.clone()))
+        .collect();
+    let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();
+    ReplanLanding {
+        stored: next,
+        insert,
+        delete,
+        overwritten,
+        events: all_events,
+        redone,
+        skipped_running,
+        skipped_ids,
     }
 }
 

@@ -299,6 +299,75 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
     assert!(h.texts().iter().any(|text| text.contains("1 步换执行者重做")));
 }
 
+/// 看板上手快，前后点了两个执行者（v0.10.1 需求4 评审修复，D-P2-8）：只有一次算数。以前检查在事务外、
+/// 写入是拿着读出来的旧行整行覆盖，后到的那个照样写得进去——时间线多一条、交接多登记一次，步骤真正的
+/// 执行者和时间线对不上。
+#[tokio::test]
+async fn two_redos_at_once_only_one_of_them_counts() {
+    let h = Harness::new();
+    let (sessions, _dir, store) = install(&h);
+    let (task, _step, key_a) = h.start_single(Tier::FullAuto).await;
+    resolve(&h, &task.id, "干活", &key_a, "native-a").await;
+    put(
+        &sessions,
+        EXECUTOR,
+        "native-a",
+        vec![msg("user", "执行：干活"), msg("assistant", "做完了")],
+    );
+    let n = finish_turn(&h, &key_a, "做完了
+STEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+
+    let me = h.svc.clone();
+    let (id_b, id_c) = (done.id.clone(), done.id.clone());
+    let to_b = tokio::spawn({
+        let me = me.clone();
+        async move { me.redo_step(&id_b, B, "").await }
+    });
+    let to_c = tokio::spawn(async move { me.redo_step(&id_c, C, "").await });
+    let (first, second) = (to_b.await.unwrap(), to_c.await.unwrap());
+    // 一次成了；另一次被挡下，说清楚这一步此刻怎么了。
+    let winner = match (&first, &second) {
+        (Ok(_), Err(refused)) => {
+            assert!(refused.contains("干活"), "{refused}");
+            B
+        }
+        (Err(refused), Ok(_)) => {
+            assert!(refused.contains("干活"), "{refused}");
+            C
+        }
+        _ => panic!("两次重做只能成一次：{first:?} / {second:?}"),
+    };
+
+    // 时间线只有一条「改由谁重做」，交接只登记一次（A 那一段收尾 + 赢家那一段）。
+    let lines = h
+        .texts()
+        .iter()
+        .filter(|text| text.contains("改由「"))
+        .count();
+    assert_eq!(lines, 1, "{}", h.texts().join(" | "));
+    let history = store.for_step(&done.id).unwrap().expect("聚合会话");
+    assert_eq!(history.segments.len(), 2, "只登记一次交接");
+    assert_eq!(history.segments[1].agent_id, winner);
+    // 真正起跑的是赢的那一个（换人重做之后自己会巡检一次；输了的那个正好攥着巡检的锁时这一轮会被跳过，
+    // 所以这里再巡检一次，不靠碰运气）。
+    h.tick().await;
+    assert_eq!(h.executor_sends().len(), 2, "只为赢家发了一份重做指令");
+    assert_eq!(h.executor_sends()[1].agent_id, winner);
+    let now = h.step(&task.id, "干活");
+    assert!(
+        matches!(now.status, StepStatus::Queued | StepStatus::Running | StepStatus::Completed),
+        "{:?}",
+        now.status
+    );
+    assert_eq!(now.agent_id.as_deref(), Some(winner));
+    assert_eq!(h.svc.last_tick_error(), None);
+    // A 的会话没被碰。
+    assert_eq!(count(&sessions, EXECUTOR, "native-a"), 2);
+}
+
 fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
     PlannedStep {
         id: id.to_string(),

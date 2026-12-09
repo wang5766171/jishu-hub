@@ -234,6 +234,8 @@ impl CommandCenterService {
             return Err(self.landing_refused(&id, "这次分派").await);
         };
         self.emit_event(&written);
+        // 主智能体上一轮没答完的那一轮还在跑的话（上一次调整方案超时留下的），按人这次的决定先停下。
+        self.supersede_stale_plan_turn(&task.id).await;
         let id = task.id.clone();
         self.clone()
             .run_dispatch(id, DispatchJob::Replan(instruction.to_string()))

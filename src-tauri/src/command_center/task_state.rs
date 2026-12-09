@@ -17,10 +17,12 @@
 use rusqlite::{params, Connection};
 
 use super::model::*;
+use super::plan_build::ReplanLanding;
 use super::store::Store;
 use super::store::{
     db_err, insert_event_row, query_all, query_one, row_request, row_step, row_task, to_json,
-    update_request_row, update_step_row, OPEN_REQUEST_STATES, REQUEST_COLS, STEP_COLS, TASK_COLS,
+    update_request_row, update_step_row, write_plan_rows, OPEN_REQUEST_STATES, REQUEST_COLS,
+    STEP_COLS, TASK_COLS,
 };
 
 /// 一次取消落库的结果。
@@ -65,6 +67,42 @@ impl Store {
         let written = event.map(|ev| insert_event_row(&tx, ev)).transpose()?;
         tx.commit().map_err(db_err)?;
         Ok(written)
+    }
+
+    /// 改写方案落地（v0.10.1 需求4 评审修复，D-P2-15）：**一个事务里**读步骤此刻的行 → 按它并方案
+    /// （`compute`，纯计算）→ 写库。
+    ///
+    /// 和任务行同一个规矩（见本文件头）：落库那一刻步骤此刻的样子才是准的。出方案要几分钟，手里那份步骤快照
+    /// 到这时可能已经旧了——人改过某一步的执行者、某一步刚起跑。以前并方案是拿快照先算好、到这里整行写回，
+    /// 人在出方案期间改的执行者就被旧值盖掉了。现在并方案放在拿到写锁之后、对着此刻的行做，算完紧接着写。
+    /// 比较后再写（D1）：任务此刻还在分派中才落地。
+    pub(super) fn apply_replan(
+        &self,
+        task_id: &str,
+        compute: impl FnOnce(&[Step]) -> Result<ReplanLanding, String>,
+    ) -> Result<Option<(ReplanLanding, Vec<TaskEvent>)>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        if !task_in_state(&tx, task_id, &[TaskStatus::Dispatching])? {
+            return Ok(None);
+        }
+        let steps = query_all(
+            &tx,
+            &format!("SELECT {STEP_COLS} FROM steps WHERE task_id = ?1 ORDER BY position"),
+            params![task_id],
+            row_step,
+        )?;
+        let landing = compute(&steps)?;
+        let written = write_plan_rows(
+            &tx,
+            &landing.stored,
+            &landing.insert,
+            &landing.delete,
+            &landing.overwritten,
+            &landing.events,
+        )?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some((landing, written)))
     }
 
     /// 改审批档：只动这一列，碰不到状态。任务不在了 / 已取消返回 `false`。

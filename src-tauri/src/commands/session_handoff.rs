@@ -278,6 +278,10 @@ pub(crate) async fn session_handoff_for_step(
 /// 看板上「换执行者重做」（H13）：在步骤会话上切到另一个执行者，引擎接着发出重做指令
 /// （那一条发给新执行者时带着内部提示词：任务目标、这一步的指令、不满意之处、上一位执行者的
 /// 回答摘要、记录文件路径）。只对已结束的步骤；`reason` 是用户不满意的地方（可不写）。
+///
+/// 要换成的执行者按**此刻的候选**校验能不能用于任务（v0.10.1 需求4 评审修复，D-P2-7：和建任务、改某一步
+/// 的执行者同一个来源）。界面上的置灰只是提示，后端不靠它——没装的、事件不经过指挥台的智能体，指挥台看不到
+/// 它哪一步做完，不能交给它重做。引擎不认识任何一家智能体，这一层校验只在命令层做。
 #[tauri::command]
 pub(crate) async fn session_handoff_redo_step(
     app: AppHandle,
@@ -289,6 +293,25 @@ pub(crate) async fn session_handoff_redo_step(
     let target = agent_id.trim().to_string();
     if wanted.is_empty() || target.is_empty() {
         return Err("没有指定步骤或要换成的执行者".to_string());
+    }
+    let agents =
+        crate::commands::command_center::command_center_agents(app.clone()).await?;
+    match agents.iter().find(|agent| agent.id == target) {
+        Some(agent) if agent.usable => {}
+        Some(agent) => {
+            let why = match agent.unusable_reason.as_deref() {
+                Some(crate::commands::command_center::UNUSABLE_NOT_INSTALLED) => "还没有安装",
+                _ => "它的事件不经过指挥台，任务没法知道它哪一步做完了",
+            };
+            return Err(format!(
+                "这个智能体现在不能用于任务（{why}），不能换它重做这一步"
+            ));
+        }
+        None => {
+            return Err(
+                "这个智能体现在不能用于任务（不在可用列表里），不能换它重做这一步".to_string(),
+            )
+        }
     }
     cc_service(&app)?
         .redo_step(&wanted, &target, reason.as_deref().unwrap_or_default())

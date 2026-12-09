@@ -89,6 +89,8 @@ pub(super) enum Work {
 
 /// 正在等分派者回音的一次调用。
 pub(super) struct PendingDispatch {
+    /// 这次提问的号（[`Runtime::next_ask_seq`]）：这一轮的收场只认这个号的那一份记录（[`Runtime::absorb`]）。
+    pub seq: u64,
     pub tx: oneshot::Sender<Result<String, String>>,
     /// 这一轮是什么（DispatcherTurn 的 kind）。出方案的轮次（dispatch / replan / batch）思考与工具
     /// 给人看，其余轮次整轮不给看（v0.10.0 装包后第七轮反馈第 2 条）。
@@ -121,6 +123,9 @@ pub(super) struct Runtime {
     pub aliases: HashMap<String, String>,
     /// 正在等回音的分派者调用：任务 id ─▶ 回传通道 + 这一轮是什么。
     pub pending_dispatch: HashMap<String, PendingDispatch>,
+    /// 「问分派者」的号，一次提问一个、只增不减：这次提问装上的追踪和它挂上的等待记录各记一份，
+    /// 回合结束按号相认。
+    pub next_ask_seq: u64,
     pub work: VecDeque<Work>,
     pub request_tx: mpsc::UnboundedSender<NewRequest>,
     pub request_rx: mpsc::UnboundedReceiver<NewRequest>,
@@ -194,6 +199,7 @@ impl Default for Runtime {
             sessions: HashMap::new(),
             aliases: HashMap::new(),
             pending_dispatch: HashMap::new(),
+            next_ask_seq: 0,
             work: VecDeque::new(),
             request_tx,
             request_rx,
@@ -254,6 +260,7 @@ impl Runtime {
                 return Absorbed {
                     ev: Some(ev),
                     wake: true,
+                    settled: false,
                 };
             }
             return match NewRequest::take(ev, arriving, &step_id) {
@@ -263,12 +270,14 @@ impl Runtime {
                     Absorbed {
                         ev: None,
                         wake: true,
+                        settled: false,
                     }
                 }
                 // `take` 只对这两类事件返回 `None`，而外层已经筛过，走不到这里。
                 None => Absorbed {
                     ev: None,
                     wake: false,
+                    settled: false,
                 },
             };
         }
@@ -282,33 +291,71 @@ impl Runtime {
                 key: canonical.to_string(),
             });
         }
-        let (signal, task_id, step_id) = {
+        let (signal, task_id, step_id, asked_by) = {
             let Some(tracked) = self.sessions.get_mut(canonical) else {
                 return Absorbed::pass(ev);
             };
             let signal = tracked.absorb_turn(&ev, now);
-            (signal, tracked.task_id.clone(), tracked.step_id.clone())
+            (
+                signal,
+                tracked.task_id.clone(),
+                tracked.step_id.clone(),
+                tracked.ask,
+            )
         };
         let mut wake = abort_now;
+        let mut settled = false;
         match signal {
             TurnSignal::None => {}
             TurnSignal::DispatcherDone(reply) => {
-                // 有人正等着这一轮的回音就交给它；没人等 = 是人在会话页里和分派者说话、它答完了
-                // （v0.10.0 公司实测反馈轮装包后第二轮）：先把这一轮拿着的发言权还回去（引擎的调用
-                // 可能正等着它），再留给巡检去看它有没有要让引擎做的事。
-                //
-                // 引擎已经超时、不再等的那一轮（`timed_out`）到这时才结束：回音没人收，丢掉；超时之后
-                // 人要是已经在这一轮里说了话，按人的那一轮收尾（还发言权、看它有没有要引擎做的事），
-                // 不能把人的这一轮当成那一次已作废的提问吞掉。
-                if let Some(pending) = self.pending_dispatch.remove(&task_id) {
-                    if !pending.timed_out {
-                        let _ = pending.tx.send(reply.clone());
-                        // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
-                        // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
-                        if let Some(tracked) = self.sessions.get_mut(canonical) {
-                            tracked.tool_actions.clear();
+                settled = true;
+                // 这一轮是哪一次提问发起的，就只有那一次提问的等待记录归它收（按号相认，不看「此刻追踪的
+                // 是哪一轮」——v0.10.1 需求4 评审修复：上一轮迟到的收场落在换过的追踪上，取走的是新一轮的
+                // 记录）。等着回音的记录：有人正等着这一轮的回音就交给它；引擎已经超时、不再等的那一轮到这时
+                // 才结束：回音没人收，丢掉；超时之后人要是已经在这一轮里说了话，按人的那一轮收尾（还发言权、
+                // 看它有没有要引擎做的事），不能把人的这一轮当成那一次已作废的提问吞掉。
+                let own = asked_by.is_some_and(|seq| {
+                    self.pending_dispatch
+                        .get(&task_id)
+                        .is_some_and(|pending| pending.seq == seq)
+                });
+                let pending = own
+                    .then(|| self.pending_dispatch.remove(&task_id))
+                    .flatten();
+                match pending {
+                    Some(pending) => {
+                        if !pending.timed_out {
+                            let _ = pending.tx.send(reply.clone());
+                            // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
+                            // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
+                            if let Some(tracked) = self.sessions.get_mut(canonical) {
+                                tracked.tool_actions.clear();
+                            }
+                        } else if self.lead_turns.remove(&task_id).is_some() {
+                            let tool_actions = self
+                                .sessions
+                                .get_mut(canonical)
+                                .map(|tracked| std::mem::take(&mut tracked.tool_actions))
+                                .unwrap_or_default();
+                            self.work.push_back(Work::LeadReplied {
+                                task_id,
+                                reply,
+                                tool_actions,
+                            });
+                            wake = true;
                         }
-                    } else if self.lead_turns.remove(&task_id).is_some() {
+                    }
+                    None => {
+                        // 不是任何一次等着回音的提问自己的那一轮（人在说话的那一轮，或者迟到的旧一轮）：别人正在等
+                        // 的记录不动它；引擎已经不等的那一份随手撤掉——它等的就是这个会话上一轮收场。
+                        if self
+                            .pending_dispatch
+                            .get(&task_id)
+                            .is_some_and(|pending| pending.timed_out)
+                        {
+                            self.pending_dispatch.remove(&task_id);
+                        }
+                        self.lead_turns.remove(&task_id);
                         let tool_actions = self
                             .sessions
                             .get_mut(canonical)
@@ -321,19 +368,6 @@ impl Runtime {
                         });
                         wake = true;
                     }
-                } else {
-                    self.lead_turns.remove(&task_id);
-                    let tool_actions = self
-                        .sessions
-                        .get_mut(canonical)
-                        .map(|tracked| std::mem::take(&mut tracked.tool_actions))
-                        .unwrap_or_default();
-                    self.work.push_back(Work::LeadReplied {
-                        task_id,
-                        reply,
-                        tool_actions,
-                    });
-                    wake = true;
                 }
             }
             TurnSignal::Resolved(native_id) => {
@@ -349,7 +383,11 @@ impl Runtime {
                 wake = true;
             }
         }
-        Absorbed { ev: Some(ev), wake }
+        Absorbed {
+            ev: Some(ev),
+            wake,
+            settled,
+        }
     }
 }
 
@@ -359,6 +397,8 @@ struct Absorbed {
     ev: Option<TapEvent>,
     /// 需要巡检立刻跟进。
     wake: bool,
+    /// 分派者会话上的一轮收场了（等它收场的提问靠这个立刻继续，见 `launcher.rs` 的 `await_dispatcher_idle`）。
+    settled: bool,
 }
 
 impl Absorbed {
@@ -366,6 +406,7 @@ impl Absorbed {
         Absorbed {
             ev: Some(ev),
             wake: false,
+            settled: false,
         }
     }
 }
@@ -410,6 +451,8 @@ pub struct CommandCenterService {
     pub(super) agent_labels: Mutex<AgentLabelProbe>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
+    /// 分派者会话上一轮收场了：等上一轮收场的提问（`launcher.rs` 的 `await_dispatcher_idle`）靠它立刻继续。
+    pub(super) turn_settled: Notify,
     jobs: Arc<AtomicUsize>,
     /// 测试用：设置不经插件配置面，直接给一份（见 `queries.rs` 的 `settings` / `set_settings`）。
     #[cfg(test)]
@@ -477,6 +520,7 @@ impl CommandCenterService {
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
             agent_labels: Mutex::new(Arc::new(|_| None)),
             wake: Notify::new(),
+            turn_settled: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
             #[cfg(test)]
             settings_override: Mutex::new(None),
@@ -551,6 +595,22 @@ impl CommandCenterService {
         self.jobs.load(Ordering::SeqCst)
     }
 
+    /// 测试用：这个任务此刻等着回音的那一次提问——它的号、是不是引擎已经不等的了；没有在等的 → `None`。
+    #[cfg(test)]
+    pub fn waiting_ask(&self, task_id: &str) -> Option<(u64, bool)> {
+        let rt = self.lock_rt();
+        rt.pending_dispatch
+            .get(task_id)
+            .map(|pending| (pending.seq, pending.timed_out))
+    }
+
+    /// 测试用：引擎到这一刻一共发出过几个「问分派者」的号（一次提问一个；上一轮没收场、根本没发出去的
+    /// 那些不占号）。
+    #[cfg(test)]
+    pub fn asks_ever(&self) -> u64 {
+        self.lock_rt().next_ask_seq
+    }
+
     /// 最近一次记下的内部错误（测试断言「引擎没报错」用）。生产环境里错误在
     /// 记下的同时就写进了日志（[`Self::record_error`]）。
     #[cfg(test)]
@@ -594,6 +654,20 @@ impl CommandCenterService {
         role: Role,
         native: bool,
     ) {
+        self.track_ask(key, task_id, step_id, role, native, None);
+    }
+
+    /// 同 [`Self::track`]；`ask` 是这一次「问分派者」的号（[`Runtime::next_ask_seq`]）：这一条追踪就是
+    /// 那次提问装上的，它的收场只认那次提问的等待记录。别的来路（人在说话、只是登记待用）传 `None`。
+    pub(super) fn track_ask(
+        &self,
+        key: &str,
+        task_id: &str,
+        step_id: Option<&str>,
+        role: Role,
+        native: bool,
+        ask: Option<u64>,
+    ) {
         let now = self.now();
         let mut rt = self.lock_rt();
         if let Some(step_id) = step_id.filter(|_| role == Role::Executor) {
@@ -618,6 +692,7 @@ impl CommandCenterService {
         entry.step_id = step_id.map(str::to_string);
         entry.role = role;
         entry.turn = turn;
+        entry.ask = ask;
         if native {
             entry.native_id = Some(key.to_string());
             entry.pending_key = None;
@@ -885,6 +960,7 @@ impl CommandCenterService {
     pub fn on_events(&self, session_key: &str, events: Vec<TapEvent>) -> Vec<TapEvent> {
         let mut out = Vec::with_capacity(events.len());
         let mut wake = false;
+        let mut settled = false;
         {
             let mut rt = self.lock_rt();
             let Some(canonical) = rt.canonical_key(session_key) else {
@@ -895,11 +971,15 @@ impl CommandCenterService {
             for ev in events {
                 let absorbed = rt.absorb(&canonical, session_key, ev, now);
                 wake |= absorbed.wake;
+                settled |= absorbed.settled;
                 out.extend(absorbed.ev);
             }
         }
         if wake {
             self.wake.notify_one();
+        }
+        if settled {
+            self.turn_settled.notify_waiters();
         }
         out
     }

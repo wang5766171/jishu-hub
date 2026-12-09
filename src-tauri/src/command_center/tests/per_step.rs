@@ -598,6 +598,149 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
     assert!(text.contains("【执行者方式】这个任务按步骤指定执行者"));
 }
 
+/// 调整方案那一轮进行中，人在面板上改了某一步的执行者：方案落地时以库里此刻的为准，不被出方案之前的那份
+/// 快照盖回去（v0.10.1 需求4 评审修复，D-P2-15）。以前落地是拿快照算好「沿用原指定」再整行写回，人改的
+/// 那一笔被旧值盖掉，时间线上「改为 X」却还留着。
+#[tokio::test]
+async fn an_executor_changed_while_the_lead_was_replanning_survives_the_landing() {
+    let h = Harness::new();
+    h.svc.set_agent_label_probe(Arc::new(|id: &str| {
+        Some(match id {
+            EXECUTOR => "Jishu Agent".to_string(),
+            OTHER => "Claude Code".to_string(),
+            _ => "Codex".to_string(),
+        })
+    }));
+    let task = gated_per_step(&h).await;
+    let s2 = h.step(&task.id, "写测试");
+    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+
+    // 主智能体在想新方案：引擎手里是它出方案之前读的那份步骤（「写测试」= codex）……
+    let replan = spawn_replan(&h, &task.id, "第 1 步的标题改一下");
+    h.await_dispatcher(2).await;
+    // ……这期间人把「写测试」改成 Claude Code。
+    h.svc.set_step_agent(&s2.id, Some(OTHER)).await.unwrap();
+    // 新方案里 s2 没写执行者：沿用——沿用的是人最后改的那个，不是快照里的 codex。
+    h.dispatcher_reply(
+        2,
+        &plan_with(&[
+            ("s1", "干活改", PROJECT_A, &[], ""),
+            ("s2", "写测试", PROJECT_A, &["s1"], ""),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+    h.settle().await;
+    let landed = h.step(&task.id, "写测试");
+    assert_eq!(landed.agent_id.as_deref(), Some(OTHER), "人改的执行者没被方案盖回去");
+    assert_eq!(h.step(&task.id, "干活改").agent_id, None);
+    // 时间线：人改的那一笔在；落地没有再多记一笔。
+    let texts = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)
+        .iter()
+        .map(|event| event.text.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts[1].contains("由 Codex 改为 Claude Code"), "{texts:?}");
+
+    // 再调整，出方案期间人又把它改回内置智能体；新方案里写了 codex：以新方案为准，「由谁改」从人最后
+    // 改的那个算起（不是快照里的 Claude Code）。
+    let replan = spawn_replan(&h, &task.id, "第 2 步换成 codex");
+    h.await_dispatcher(3).await;
+    let s2 = h.step(&task.id, "写测试");
+    h.svc.set_step_agent(&s2.id, Some(EXECUTOR)).await.unwrap();
+    h.dispatcher_reply(
+        3,
+        &plan_with(&[
+            ("s1", "干活改", PROJECT_A, &[], ""),
+            ("s2", "写测试", PROJECT_A, &["s1"], CODEX),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "写测试").agent_id.as_deref(), Some(CODEX), "新方案写了别的，以新方案为准");
+    let events = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
+    assert_eq!(events.len(), 4, "{:?}", events.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        events[3].text,
+        format!(
+            "{}的执行者由 Jishu Agent 改为 Codex（主智能体按你的要求改的）",
+            h.step(&task.id, "写测试").label()
+        )
+    );
+}
+
+/// 调整方案那一轮进行中，某一步刚起跑（等并行名额的步骤这时排上了）：落地时按它此刻的状态算。执行中的步骤
+/// 原样保留，不会被当成「还没开始」删掉重插（那会留下一个没人管的执行回合、步骤再做一遍）；新方案里对它
+/// 的改动没有采用，时间线上明说。
+#[tokio::test]
+async fn a_step_that_started_while_the_lead_was_replanning_is_kept_as_it_runs() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            max_parallel_steps: 2,
+            ..CcSettings::default()
+        })
+        .unwrap();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s0", "长活", PROJECT_A, &[]),
+            ("s1", "另一件", PROJECT_A, &[]),
+            ("s2", "排队中", PROJECT_A, &[]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "长活").status, StepStatus::Running);
+    assert_eq!(h.step(&task.id, "另一件").status, StepStatus::Running);
+    let waiting = h.step(&task.id, "排队中");
+    assert_eq!(waiting.status, StepStatus::Ready, "名额满了，等着");
+    assert_eq!(h.executor_sends().len(), 2);
+
+    // 主智能体按它看到的样子（「排队中」还没开始）想新方案……
+    let replan = spawn_replan(&h, &task.id, "第三步的标题改一下");
+    h.await_dispatcher(2).await;
+    // ……这期间人打断了「长活」：空出一个名额，「排队中」起跑了。
+    let s0 = h.step(&task.id, "长活");
+    h.svc.interrupt_step(&s0.id).await.unwrap();
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "排队中").status, StepStatus::Running);
+    assert_eq!(h.executor_sends().len(), 3);
+
+    // 方案到了：第三步被改写（主智能体以为它还没开始）。
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s0", "长活", PROJECT_A, &[]),
+            ("s1", "另一件", PROJECT_A, &[]),
+            ("s2", "排队中改", PROJECT_A, &[]),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+    h.settle().await;
+    // 「排队中」还在跑：还是原来那一行，标题没被换掉，也没有再为它发一份指令。
+    let running = h
+        .steps(&task.id)
+        .into_iter()
+        .find(|step| step.id == waiting.id)
+        .expect("执行中的步骤还在，没被删掉重插");
+    assert_eq!(
+        (running.status, running.title.as_str()),
+        (StepStatus::Running, "排队中")
+    );
+    assert_eq!(h.executor_sends().len(), 3, "没有第二份指令");
+    assert_eq!(h.steps(&task.id).len(), 3);
+    assert!(
+        h.has_event("这些步骤已经在执行或已经停下，新方案里对它们的改动没有采用"),
+        "{}",
+        h.texts().join(" | ")
+    );
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
 // ── 侧边面板 / 方案卡片的数据 ────────────────────────────────────────────
 
 /// 右上角「任务」面板要知道这个任务是不是分步指定（统一的不显示执行者）。
@@ -791,7 +934,10 @@ async fn after_a_timeout_the_stale_plan_turn_stays_off_the_gui_until_it_ends() {
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
-/// 超时之后人重试：上一轮还没停，就按人的这个决定先把它停下，再重新出方案。
+/// 超时之后人重试：上一轮还没停，就按人的这个决定先把它停下；它收场之后才发新一轮、重新出方案。
+///
+/// 评审 D 的 P1-1 指出这条以前从头到尾没推上一轮的收场——迟到的收场落在换过的追踪上会出什么事，由下一条
+/// （`retrying_after_a_timeout_is_not_undone_by_the_stale_turns_late_end`）盯着。
 #[tokio::test]
 async fn retrying_after_a_timeout_stops_the_stale_turn_first() {
     let h = Harness::new();
@@ -807,14 +953,533 @@ async fn retrying_after_a_timeout_stops_the_stale_turn_first() {
     let me = h.svc.clone();
     let task_id = task.id.clone();
     let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    until(|| h.launcher.aborts() == vec![key.clone()]).await;
+    h.wait_event("先把它停下").await;
+    // 上一轮收场（被中止）之后，新一轮才发得出去。
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
     h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     retry.await.unwrap().unwrap();
     h.settle().await;
-    assert_eq!(h.launcher.aborts(), vec![key.clone()], "上一轮被停下");
-    assert!(h.has_event("先停下上一轮没等到结果的出方案"));
+    assert_eq!(h.launcher.aborts(), vec![key.clone()], "上一轮被停下，只停这一回");
     assert_eq!(h.steps(&task.id).len(), 1, "新的一轮出了方案");
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("你点了停止") && !texts.contains("被引擎中止"), "{texts}");
+}
+
+/// 时间往前走 `ms` 毫秒：先让引擎把手上的事做完（它可能正要登记一个「等到几点」），再拨时钟，再让它把
+/// 被叫醒之后的事做完。
+async fn time_passes(h: &Harness, ms: i64) {
+    let_the_engine_catch_up().await;
+    h.clock.advance(ms);
+    let_the_engine_catch_up().await;
+}
+
+/// 上一轮被要求停下之后一直不收场：等一个宽限期就不再等，这一轮没有发出去。任务回到「需要你处理」，
+/// 时间线上写明原因、不写成「你点了停止」；重试的调用带着一句说明回来，不卡死。之后那一轮收了场，
+/// 人再点一次重试就照常出方案。
+#[tokio::test]
+async fn a_stale_turn_that_never_settles_means_no_new_turn_and_the_task_goes_back_to_attention() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let key = h.dispatcher_key(1).await;
+    h.push(&key, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    until(|| h.launcher.aborts() == vec![key.clone()]).await;
+    // 中止送出去了，可那一轮一直不收场：宽限期（15 秒）过了，引擎不再等。
+    for _ in 0..3 {
+        if retry.is_finished() {
+            break;
+        }
+        time_passes(&h, 16_000).await;
+    }
+    assert!(retry.is_finished(), "上一轮不收场，重试不能一直挂着");
+    let refused = retry.await.unwrap().unwrap_err();
+    assert!(refused.contains("上一轮还没停下来"), "{refused}");
+    h.settle().await;
+    assert_eq!(h.dispatcher_calls(), 1, "这一轮没有发出去");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    assert!(h.steps(&task.id).is_empty());
+    assert!(
+        h.has_event("分派者上一轮还没停下来，这次没有重新出方案。可以重试、调整方案或取消任务"),
+        "{}",
+        h.texts().join(" | ")
+    );
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("你点了停止") && !texts.contains("正在重试"), "{texts}");
+    assert_eq!(h.svc.attention_count().unwrap(), 1);
+
+    // 那一轮后来收场了（比如人在会话里点了停止）：记录撤掉，人再点一次重试就照常出方案。
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    assert_eq!(h.svc.waiting_ask(&task.id), None, "没人等的记录不留在引擎里");
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    retry.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.steps(&task.id).len(), 1);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert_eq!(h.launcher.aborts().len(), 1, "上一轮早已收场：这一次不用再停什么");
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
+/// 超时之后人在主智能体的会话里说了话、那一轮还在跑：这时点重试，引擎停的只能是**它自己问的、已经不等了的**
+/// 那一轮——人正说到一半的这一轮不碰，新的出方案排在它后面。以前「停上一轮」只看「这个任务的主智能体会话上
+/// 有没有一轮在跑」，人的那一轮也会被它停下。
+#[tokio::test]
+async fn retrying_never_stops_a_turn_the_person_is_having_with_the_lead() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let pending = h.dispatcher_key(1).await;
+    let lead = "01a22e2e-lead-4c6d-9f10-aaaaaaaaaaaa";
+    // 分派者的会话解析成真实会话号（档案里记下的就是它，人在里面说话按它认）。出方案那一轮还在等回音，
+    // 这里只巡检、不等后台任务。
+    h.push(
+        &pending,
+        vec![TapEvent::SessionResolved {
+            native_id: lead.to_string(),
+        }],
+    );
+    h.tick_now().await;
+    h.push(lead, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+
+    // 超时之后人在会话里说了一句话：这一轮从按下发送起拿着发言权。
+    h.svc.begin_lead_turn(lead).await.expect("分派者会话");
+    h.push(lead, vec![TapEvent::Thinking]);
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    let_the_engine_catch_up().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
+    assert!(h.launcher.aborts().is_empty(), "人正在和主智能体说话：重试不停人这一轮");
+    assert_eq!(h.dispatcher_calls(), 1, "新的出方案排在人这一轮后面");
+    assert!(!retry.is_finished());
+
+    // 人这一轮答完了：新的出方案这才发出去。
+    h.push(lead, vec![text_event("好的，我知道了"), complete_event()]);
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    retry.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.steps(&task.id).len(), 1, "新的出方案照常进行");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert!(h.launcher.aborts().is_empty(), "自始至终没停过任何一轮");
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("先把它停下") && !texts.contains("你点了停止"), "{texts}");
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
+// ── 发起本身超过了时限（评审 D 的 P2-16）─────────────────────────────────
+
+/// 发起本身超过了这一轮的时限（引擎进程迟迟起不来），过了时限它才发起去：照「超时那一轮还在跑」对待——
+/// 它余下的文字不发给界面，直到它收场。以前「连发起都没返回」的超时一律撤记录，那一轮随后发起去了，
+/// 文字就以普通回答的样子流进会话。
+#[tokio::test]
+async fn a_turn_that_launches_only_after_the_deadline_is_kept_off_the_gui_until_it_ends() {
+    let h = Harness::new();
+    h.launcher.hold_send(1);
+    let task = h.create(Tier::FullAuto).await;
+    let_the_engine_catch_up().await;
+    // 时限到了，发起还没返回：不把它一撤了之，再等一小会儿。
+    time_passes(&h, 600_000).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching, "宽限期内还没放弃这一轮");
+    time_passes(&h, 10_000).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
+
+    // 这时它发起去了：这一轮确实在跑。
+    let key = h.launcher.key_of_send(1).expect("发起时用的键");
+    h.launcher.release_send(1, Ok(()));
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+    assert!(h.has_event("等待分派者回应超时，任务需要处理"));
+    assert_eq!(h.svc.waiting_ask(&task.id), Some((1, true)), "等回音的记录留着（已超时）");
+    assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::PlanVisible);
+
+    // 它余下的文字不发给界面（经接入层的事件门）；收场之后会话回到普通对话、记录撤掉。
+    {
+        use crate::agent::normalized::{NormalizedEvent, TurnEndReason};
+        use crate::commands::command_center_launcher::{command_center_gate, Memo};
+        let gate = command_center_gate(h.svc.clone(), Memo::default());
+        let types = |events: Vec<NormalizedEvent>| {
+            events
+                .iter()
+                .map(NormalizedEvent::event_type)
+                .collect::<Vec<_>>()
+        };
+        let text = |delta: &str| NormalizedEvent::TextDelta {
+            delta: delta.to_string(),
+        };
+        assert!(
+            !types(gate(&[text("过了时限才流出来的方案")], &key)).contains(&"text_delta"),
+            "文字扣下"
+        );
+        assert_eq!(
+            types(gate(
+                &[NormalizedEvent::TurnComplete {
+                    reason: TurnEndReason::Complete,
+                    usage: None,
+                }],
+                &key
+            )),
+            vec!["turn_complete"],
+            "回合结束照发"
+        );
+        assert_eq!(types(gate(&[text("后来的对话")], &key)), vec!["text_delta"], "收场之后文字照发");
+    }
+    assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::NotEngine);
+    assert_eq!(h.svc.waiting_ask(&task.id), None);
+    h.tick().await;
+    h.settle().await;
+    assert!(h.steps(&task.id).is_empty(), "迟到的文字不会被当成方案");
+    assert!(!h.has_kind("talk_failed"), "超时那一轮的结束不算人的那一轮收场");
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
+/// 发起在宽限期内以失败告终：这一轮不存在，会话不按出方案轮次对待；出方案循环照常再试一次。
+#[tokio::test]
+async fn a_launch_that_fails_inside_the_grace_leaves_the_session_untouched() {
+    let h = Harness::new();
+    h.launcher.hold_send(1);
+    let task = h.create(Tier::FullAuto).await;
+    let_the_engine_catch_up().await;
+    time_passes(&h, 600_000).await;
+    let key = h.launcher.key_of_send(1).expect("发起时用的键");
+    h.launcher.release_send(1, Err("引擎起不来".to_string()));
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    h.settle().await;
+    assert_eq!(h.steps(&task.id).len(), 1, "第 2 次照常出方案");
+    assert!(h.has_event("无法联系分派者：引擎起不来"));
+    assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::NotEngine);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+}
+
+/// 发起到宽限期过了还没返回：说不准这一轮在不在——按没能发起收场（超时那一条路），等待记录和追踪都撤掉，
+/// 不留一条会把后来的提问搅乱的追踪。它要是再晚些真发起去了，就是一个指挥台不管的回合（文字照发给界面：
+/// 这是这条路上留着的口子，见修复报告）。
+#[tokio::test]
+async fn a_launch_that_never_returns_gives_up_after_the_grace() {
+    let h = Harness::new();
+    h.launcher.hold_send(1);
+    let task = h.create(Tier::FullAuto).await;
+    let_the_engine_catch_up().await;
+    time_passes(&h, 600_000).await;
+    time_passes(&h, 16_000).await;
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+    assert_eq!(h.dispatcher_calls(), 1, "超时不重试");
+    assert!(h.has_event("等待分派者回应超时，任务需要处理"));
+    let key = h.launcher.key_of_send(1).expect("发起时用的键");
+    assert_eq!(h.svc.waiting_ask(&task.id), None);
+    assert!(!h.svc.is_tracked(&key), "说不准在不在的那一轮：追踪不留");
+    assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::NotEngine);
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
+/// 真实时间里给后台的落库留出时间：引擎里不等时钟的那些步骤（读档案、写档案）都做完。
+/// 引擎自己的等待走假时钟，这里不拨它——拨了就分不清「引擎在等」和「引擎做完了」。
+async fn let_the_engine_catch_up() {
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+}
+
+/// 超时之后人重试，上一轮迟到的收场不能算到新一轮头上（v0.10.1 评审修复，D-P1-1）。
+///
+/// 事件先后照真机上会出的那一种摆：中止送出去之后，上一轮的「回合结束（被中止）」隔一会儿才到。
+/// 以前新一轮不等它就发出去了，这个会话的回合追踪整个换成新的，迟到的收场落在新的追踪上——被判成
+/// 「人点了停止」，新一轮的等待记录被它取走，任务又回到「需要你处理」，新一轮没人管。
+#[tokio::test]
+async fn retrying_after_a_timeout_is_not_undone_by_the_stale_turns_late_end() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let key = h.dispatcher_key(1).await;
+    // 那一轮已经出了声：对运行时来说它确实在跑。
+    h.push(&key, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    // 人点了重试：上一轮被停下……
+    until(|| h.launcher.aborts() == vec![key.clone()]).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
+    // ……可它的收场还没到。这段时间里新一轮不许发出去（引擎一个会话同一时刻只跑一轮）。
+    let_the_engine_catch_up().await;
+    assert_eq!(
+        h.dispatcher_calls(),
+        1,
+        "上一轮还没收场，新一轮不该发出去",
+    );
+    // 界面上照旧按「出方案超时」对待这个会话：它余下的文字不会以普通回答的样子流进会话。
+    assert_eq!(h.svc.plan_turn_title(&key), Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）"));
+
+    // 上一轮迟到的收场（被中止）这时才到。
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    // 新一轮这才发出去；分派者照常给出方案。
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    let retried = retry.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.dispatcher_calls(), 2);
+    assert_eq!(h.steps(&task.id).len(), 1, "新一轮照常出方案");
+    assert_eq!(h.steps(&task.id)[0].title, "干活");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert_eq!(retried.status, TaskStatus::Active);
+    assert_eq!(h.svc.attention_count().unwrap(), 0);
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("你点了停止"), "人点的是重试，不是停止：{texts}");
+    assert!(!texts.contains("被引擎中止"), "迟到的收场不写成一次失败：{texts}");
+    // 时间线上「没拿到方案」只有最初超时的那一次；重试之后没有再添一笔。
+    assert_eq!(
+        h.texts().iter().filter(|text| text.contains("没有拿到可执行的方案")).count(),
+        1,
+        "{texts}"
+    );
+    assert!(h.has_event("先把它停下"), "引擎替人停了一轮，时间线上要让人知道：{texts}");
+    assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::NotEngine, "新一轮答完，会话回到普通对话");
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
+/// 两个重试挤在一起：只有一个走得下去。后到的那个不停任何一轮（以前它可能把先到的那个**新一轮**停掉），
+/// 也不用重试收场的名义再写一笔；任务只回到「分派中」一次。
+#[tokio::test]
+async fn two_retries_at_once_only_let_one_through() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let key = h.dispatcher_key(1).await;
+    h.push(&key, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let first = tokio::spawn({
+        let me = me.clone();
+        let task_id = task_id.clone();
+        async move { me.retry_plan(&task_id).await }
+    });
+    let second = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    // 赢了的那个停下上一轮，然后等它收场；输了的那个到这儿就回去了。
+    until(|| h.launcher.aborts().len() == 1).await;
+    let_the_engine_catch_up().await;
+    assert_eq!(h.launcher.aborts(), vec![key.clone()], "只停上一轮这一次");
+    assert_eq!(h.dispatcher_calls(), 1, "上一轮没收场，谁也不发新一轮");
+    assert_eq!(h.svc.asks_ever(), 1, "引擎到这会儿只发过一个号：最初那一轮");
+    assert_eq!(
+        h.svc.waiting_ask(&task.id),
+        Some((1, true)),
+        "等回音的记录还是最初那一轮的（已经超时），输了的那个没往里放东西"
+    );
+    // 输了的那个已经带着一句话回去了；赢了的那个还在等上一轮收场（谁赢不一定）。
+    let (winner, loser) = if first.is_finished() { (second, first) } else { (first, second) };
+    assert!(!winner.is_finished(), "赢了的那个在等上一轮收场");
+    let refused = loser.await.unwrap().unwrap_err();
+    assert!(refused.contains("正在出方案"), "输了的那个说清楚为什么没动：{refused}");
+    assert_eq!(
+        h.kinds().iter().filter(|kind| *kind == "plan_retry_requested").count(),
+        1,
+        "只记一次重试",
+    );
+
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    assert_eq!(h.dispatcher_key(2).await, key, "接着同一条会话问");
+    assert_eq!(h.svc.waiting_ask(&task.id), Some((2, false)), "等回音的记录里只有赢家那一次的号");
+    assert_eq!(h.svc.asks_ever(), 2, "引擎一共发过两个号：最初那一轮 + 赢家的新一轮");
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    let won = winner.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.svc.waiting_ask(&task.id), None, "答完了，记录撤掉");
+    assert_eq!(h.steps(&task.id).len(), 1);
+    assert_eq!(won.status, TaskStatus::Active);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert_eq!(h.dispatcher_calls(), 2, "只发出一轮新的");
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("你点了停止") && !texts.contains("被引擎中止"), "{texts}");
+}
+
+/// 超时之后人在卡上点「调整方案」（走重新分派）：和重试同样对待——先停上一轮，等它收场，再问。迟到的
+/// 收场不会把这次调整打成「你点了停止，方案没有改动」。
+#[tokio::test]
+async fn adjusting_the_plan_after_a_timeout_waits_for_the_stale_turn_too() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let key = h.dispatcher_key(1).await;
+    h.push(&key, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.task(&task.id).status == TaskStatus::Attention).await;
+    h.settle().await;
+
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let replan = tokio::spawn(async move { me.replan_task(&task_id, "第一步先写测试").await });
+    until(|| h.launcher.aborts() == vec![key.clone()]).await;
+    let_the_engine_catch_up().await;
+    assert_eq!(h.dispatcher_calls(), 1, "上一轮没收场，这次调整不发出去");
+    assert!(h.has_kind("replan_requested"));
+
+    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    assert_eq!(h.dispatcher_key(2).await, key);
+    h.dispatcher_reply(2, &plan(&[("s1", "写测试", PROJECT_A, &[])])).await;
+    replan.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.steps(&task.id).len(), 1, "按调整后的要求出了方案");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("你点了停止") && !texts.contains("方案没有改动"), "{texts}");
+}
+
+/// 安排下一批时超时了（时间线上写着「可以再安排一次」）：再安排同样先停上一轮、等它收场，迟到的收场
+/// 不会把这一批打成「你点了停止」。
+#[tokio::test]
+async fn arranging_the_next_batch_again_after_a_timeout_waits_for_the_stale_turn_too() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 主智能体那条会话的键（`key` 是执行者的）。
+    let lead = h.dispatcher_key(1).await;
+    // 做完这一步，任务走完。
+    h.push(&key, vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    h.dispatcher_reply(2, r#"{"verdict": "done", "note": "做完了"}"#).await;
+    until(|| h.task(&task.id).status == TaskStatus::Done).await;
+
+    // 安排下一批：出方案超时，这一批撤掉。
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let batch = tokio::spawn(async move { me.add_batch(&task_id, "再写个文档").await });
+    assert_eq!(h.dispatcher_key(3).await, lead);
+    h.push(&lead, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.has_event("等待分派者回应超时，第 2 批没有安排成功")).await;
+    assert!(batch.await.unwrap().unwrap_err().contains("超时"));
+    h.settle().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+
+    // 再安排一次：先停上一轮，等它收场。
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let batch = tokio::spawn(async move { me.add_batch(&task_id, "再写个文档").await });
+    until(|| h.launcher.aborts() == vec![lead.clone()]).await;
+    let_the_engine_catch_up().await;
+    assert_eq!(h.dispatcher_calls(), 3, "上一轮没收场，这一批的方案不发出去");
+    h.push(&lead, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.dispatcher_reply(4, &plan(&[("s3", "写文档", PROJECT_A, &[])])).await;
+    batch.await.unwrap().unwrap();
+    h.settle().await;
+    assert_eq!(h.steps(&task.id).len(), 2, "第二批安排上了");
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("你点了停止") && !texts.contains("没有安排成功。你"), "{texts}");
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
+/// 引擎自己再问的时候上一轮还活着（两个步骤并行，一步的复核超时了，另一步这时做完）：引擎不替人停它，
+/// 只等它收场；等到了再问。上一步迟到的复核结论不会被当成这一步的。
+#[tokio::test]
+async fn a_review_asked_while_an_earlier_ask_is_still_running_waits_for_it_and_never_stops_it() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[("s1", "干活", PROJECT_A, &[]), ("s2", "写测试", PROJECT_A, &[])]),
+    )
+    .await;
+    h.tick().await;
+    let s1 = h.step(&task.id, "干活");
+    let k1 = h.step_key(&s1).await;
+    let s2 = h.step(&task.id, "写测试");
+    let k2 = h.step_key(&s2).await;
+
+    // 「干活」做完：请分派者复核（第 2 次问它）。
+    h.push(&k1, vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    let review = h.dispatcher_key(2).await;
+    h.push(&review, vec![TapEvent::Thinking]);
+    // 复核超时：引擎不等了，按执行者自己的说明判定；可主智能体那一轮还在跑。
+    h.clock.advance_secs(600);
+    until(|| h.has_kind("review_fallback")).await;
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+
+    // 「写测试」这时也做完：它的复核要问主智能体，可上一轮还在跑——不发、只等，也不替人停它。
+    h.push(&k2, vec![text_event("测试写完了\nSTEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    let_the_engine_catch_up().await;
+    assert_eq!(h.dispatcher_calls(), 2, "上一轮没收场，这一步的复核不发出去");
+    assert!(h.launcher.aborts().is_empty(), "引擎自己从不中止分派者的回合");
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Running, "复核没出来之前这一步不收场");
+
+    // 上一轮这时收场，带着给「干活」的迟到的结论——不许当成「写测试」的复核结论。
+    h.push(
+        &review,
+        vec![
+            text_event(r#"{"verdict": "rework", "note": "给干活这一步的"}"#),
+            complete_event(),
+        ],
+    );
+    assert_eq!(h.dispatcher_key(3).await, review, "等到了才问");
+    assert!(
+        h.dispatcher_prompts()[2].contains("写测试"),
+        "这一次问的是「写测试」的复核",
+    );
+    h.dispatcher_reply(3, r#"{"verdict": "done", "note": "测试写得不错"}"#).await;
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Completed, "按写给测试的那条结论收场");
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed, "迟到的结论改不了已经收场的那一步");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    let texts = h.texts().join(" | ");
+    assert!(!texts.contains("给干活这一步的"), "迟到的结论谁也不采纳：{texts}");
+}
+
+/// 引擎自己再问的时候上一轮一直不收场：最多等这一问自己的时间，过了照「复核没完成」收场（按执行者
+/// 自己的结论），不卡死，也不替人停它。
+#[tokio::test]
+async fn a_review_waits_no_longer_than_its_own_time_for_the_stale_turn() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[("s1", "干活", PROJECT_A, &[]), ("s2", "写测试", PROJECT_A, &[])]),
+    )
+    .await;
+    h.tick().await;
+    let s1 = h.step(&task.id, "干活");
+    let k1 = h.step_key(&s1).await;
+    let s2 = h.step(&task.id, "写测试");
+    let k2 = h.step_key(&s2).await;
+    h.push(&k1, vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    let review = h.dispatcher_key(2).await;
+    h.push(&review, vec![TapEvent::Thinking]);
+    h.clock.advance_secs(600);
+    until(|| h.has_kind("review_fallback")).await;
+    h.settle().await;
+
+    // 第二步做完，它的复核排在后面等上一轮；上一轮一直不收场。
+    h.push(&k2, vec![text_event("测试写完了\nSTEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    let_the_engine_catch_up().await;
+    assert_eq!(h.dispatcher_calls(), 2);
+    time_passes(&h, 601_000).await;
+    h.settle().await;
+    assert_eq!(h.dispatcher_calls(), 2, "上一轮始终没收场：这一问没有发出去");
+    assert!(h.launcher.aborts().is_empty(), "引擎不替人停它");
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Completed, "复核没完成，按执行者自己的结论收场");
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    assert!(
+        h.has_event("分派者复核没有完成（分派者上一轮还没停下来，这一轮没有发出去）"),
+        "{}",
+        h.texts().join(" | ")
+    );
+    assert_eq!(h.svc.last_tick_error(), None);
 }
 
 /// 出方案时人在重试之间看到的说法带着「第 k / 3 次」。

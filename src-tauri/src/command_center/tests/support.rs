@@ -145,6 +145,15 @@ struct FakeState {
     on_sends: Vec<Arc<dyn Fn(&SendRequest) + Send + Sync>>,
     /// 给「处置」那一轮排好的回话（按先后取；`None` = 这一次先不答，留给用例自己回）。
     handle_replies: std::collections::VecDeque<Option<String>>,
+    /// 被扣住的几次 `send`（从 1 数）：放行之前它一直不返回。
+    held_sends: std::collections::HashMap<usize, Arc<HeldSend>>,
+}
+
+/// 被扣住的一次发起：`release_send` 之前它一直不返回（模拟引擎进程迟迟起不来、发起本身超过了时限）。
+struct HeldSend {
+    release: tokio::sync::Notify,
+    /// 放行时的结果；还没放行 = `None`。
+    outcome: Mutex<Option<Result<(), String>>>,
 }
 
 /// 处置提示词的开头（`handle.rs` 的 `handle_prompt`）。测试助手靠它把「处置」那一轮和别的
@@ -304,6 +313,35 @@ impl FakeLauncher {
             .push((n, message.to_string()));
     }
 
+    /// 扣住第 n 次 `send`（从 1 数）：调用照常记下，可它一直不返回，直到 [`Self::release_send`]。
+    pub fn hold_send(&self, n: usize) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_sends
+            .entry(n)
+            .or_insert_with(|| {
+                Arc::new(HeldSend {
+                    release: tokio::sync::Notify::new(),
+                    outcome: Mutex::new(None),
+                })
+            });
+    }
+
+    /// 放开被扣住的第 n 次 `send`：它按 `outcome` 返回（`Ok` = 这时才发起去）。
+    pub fn release_send(&self, n: usize, outcome: Result<(), String>) {
+        let held = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_sends
+            .remove(&n);
+        if let Some(held) = held {
+            *held.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+            held.release.notify_one();
+        }
+    }
+
     /// 之后所有答复执行者请求的调用都失败。
     pub fn fail_resolve(&self, message: &str) {
         self.fail_slot(Slot::Resolve, message);
@@ -341,7 +379,7 @@ impl FakeLauncher {
 
 impl TurnLauncher for FakeLauncher {
     fn send(&self, req: SendRequest) -> BoxFut<SendResult> {
-        let (key, hooks) = {
+        let (key, hooks, held) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let n = state.keys.len() + 1;
             state.calls.push(Call::Send(req.clone()));
@@ -359,13 +397,27 @@ impl TurnLauncher for FakeLauncher {
                     format!("pending-{}", state.next_pending)
                 });
             state.keys.push(key.clone());
-            (key, state.on_sends.clone())
+            let held = state.held_sends.get(&n).cloned();
+            (key, state.on_sends.clone(), held)
         };
         // 钩子在锁外执行（钩子里会去动引擎的运行态）。
         for hook in &hooks {
             hook(&req);
         }
-        Box::pin(async move { Ok(SendResult { session_key: key }) })
+        Box::pin(async move {
+            if let Some(held) = held {
+                held.release.notified().await;
+                let outcome = held
+                    .outcome
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(Err(err)) = outcome {
+                    return Err(err);
+                }
+            }
+            Ok(SendResult { session_key: key })
+        })
     }
 
     fn steer(&self, session_key: String, message: String) -> BoxFut<()> {

@@ -21,9 +21,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use rusqlite::params;
+
 use super::engine::executor_agent;
 use super::model::*;
 use super::service::CommandCenterService;
+use super::store::{
+    db_err, query_one, row_step, row_task, update_step_row, Store, STEP_COLS, TASK_COLS,
+};
+use super::task_state::immediate;
 use crate::session::Message;
 use crate::session_handoff::{
     self,
@@ -120,20 +126,29 @@ impl CommandCenterService {
     /// 只对已结束的步骤；正在执行的先停（`STEP_NOT_SETTLED:`）；换的是现在的执行者不算
     /// （`SAME_EXECUTOR:`）。步骤回到排队中：尝试次数、返工轮数、会话号、产出摘要、错误一并清掉，
     /// 依赖都完成了下一轮巡检就起跑。每次都写时间线（`step_redo_switched`）。
+    ///
+    /// 能不能换、换了写成什么样，在**同一个事务里对着此刻的行**算（[`Store::redo_step_row`]，
+    /// v0.10.1 需求4 评审修复 D-P2-8）：以前先在事务外读一行、检查完、再拿锁整行覆盖——两次重做挤在一起
+    /// （或重做和别的操作挤在一起）时，后到的按读出来的旧行写，时间线多一条、交接多登记一次。
+    /// 这家智能体现在能不能给任务用，引擎不认识，由命令层按此刻的候选校验（DEVELOP_READ §10）。
     pub async fn redo_step(self: &Arc<Self>, step_id: &str, to_agent: &str, reason: &str) -> Result<Step, String> {
-        let wanted = step_id.to_string();
-        let (step, task) = self.db(move |s| s.get_step_with_task(&wanted)).await?;
-        check_redo(&step, &task, to_agent)?;
         let now = self.now();
-        let stored = redone_row(&step, Some(to_agent), now);
+        let to_agent = to_agent.trim().to_string();
         // 步骤落库到交接登记完之间不让巡检推进：否则这一步可能带着一个没登记交接的临时键就起跑了。
         let _hold_tick = self.tick_lock.lock().await;
-        self.db(move |s| s.update_step(&stored)).await?;
+        let wanted = step_id.to_string();
+        let target = to_agent.clone();
+        let redone = self
+            .db(move |s| s.redo_step_row(&wanted, &target, now))
+            .await?;
+        let Some((task, step)) = redone else {
+            return Err("没有找到这个步骤".to_string());
+        };
         // 上一轮留下的请求作废、排定的重试清掉、它的会话不再归指挥台管。
         self.retire_step(&step.id, "这一步换执行者重做，请求作废", now, false)
             .await;
-        let history = self.prepare_step_handoff(&step, &task, to_agent, reason).await;
-        let event = self.redo_event(&task, &step, to_agent, reason, "你把", history.as_ref().ok().and_then(|history| history.as_ref()), now);
+        let history = self.prepare_step_handoff(&step, &task, &to_agent, reason).await;
+        let event = self.redo_event(&task, &step, &to_agent, reason, "你把", history.as_ref().ok().and_then(|history| history.as_ref()), now);
         let _ = self.push_event(event).await;
         drop(_hold_tick);
         self.tick().await;
@@ -268,6 +283,42 @@ impl CommandCenterService {
             })),
             now,
         )
+    }
+}
+
+impl Store {
+    /// 换执行者重做的检查和写入在同一个事务里做：读出这一步和它的任务**此刻**的行，照它们检查
+    /// （[`check_redo`]）、照它们写（[`redone_row`]）。返回 (任务, 落库前的旧行——交接和那一笔时间线要用它)；
+    /// 这一步不在了 → `Ok(None)`；不能换 → `Err`（带着它此刻的状态）。
+    pub(super) fn redo_step_row(
+        &self,
+        step_id: &str,
+        to_agent: &str,
+        now: i64,
+    ) -> Result<Option<(Task, Step)>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let Some(step) = query_one(
+            &tx,
+            &format!("SELECT {STEP_COLS} FROM steps WHERE id = ?1"),
+            params![step_id],
+            row_step,
+        )?
+        else {
+            return Ok(None);
+        };
+        let task = query_one(
+            &tx,
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),
+            params![step.task_id],
+            row_task,
+        )?
+        .ok_or_else(|| "没有找到这个步骤所属的任务".to_string())?;
+        check_redo(&step, &task, to_agent)?;
+        let stored = redone_row(&step, Some(to_agent), now);
+        update_step_row(&tx, &stored, None)?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some((task, step)))
     }
 }
 

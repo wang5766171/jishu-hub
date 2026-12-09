@@ -260,6 +260,9 @@ pub(super) struct Tracked {
     pub step_id: Option<String>,
     pub role: Role,
     pub turn: TurnTracker,
+    /// 这一条追踪是哪一次「问分派者」装的（[`Runtime::next_ask_seq`] 发的号）；人在说话的那一轮、只是登记
+    /// 待用的追踪 → `None`。回合结束按这个号认自己的等待记录（[`Runtime::absorb`），不看「此刻追踪的是哪一轮」。
+    pub ask: Option<u64>,
     /// 真实会话号（`SessionResolved` 之后才有）。
     pub native_id: Option<String>,
     /// 新会话的临时键（真实会话号到手前用它追踪）。
@@ -289,6 +292,7 @@ impl Tracked {
             step_id: step_id.map(str::to_string),
             role,
             turn: TurnTracker::fresh(now),
+            ask: None,
             native_id: None,
             pending_key: None,
             tool_actions: Vec::new(),
@@ -508,6 +512,27 @@ pub(super) const DISPATCH_STOPPED_ERR: &str = "分派者这一轮没有正常结
 /// 和人点的停止分开写：它不该被当成「人点了停止」。
 pub(super) const DISPATCH_ABORTED_BY_ENGINE_ERR: &str = "分派者这一轮被引擎中止";
 
+/// 这个任务的分派者会话上，上一轮到这一轮的时间用完还没收场，这一轮没有发出去（见
+/// [`CommandCenterService::ask_dispatcher_holding`] 里的「顺序」）。
+pub(super) const DISPATCH_BUSY_ERR: &str = "分派者上一轮还没停下来，这一轮没有发出去";
+
+/// 上一轮已经被要求停下（人要重新出方案）之后，最多等这么久让它收场；过了还没停，新一轮就不发。
+/// 和执行者那头的「打断并继续」宽限期（`service.rs` 的 `INTERRUPT_GRACE_MS`）同一个数：中止送出去以后
+/// 这么久还不收场，就是不会自己收场了。
+pub(super) const STALE_TURN_GRACE: Duration = Duration::from_millis(15_000);
+
+/// 发起本身超过了这一轮的时限之后，最多再等这么久看它到底发起去了没有（`ask_dispatcher_holding`）。
+pub(super) const LAUNCH_GRACE: Duration = Duration::from_millis(15_000);
+
+/// 等上一轮收场时多久再看一次。收场时会立刻被叫醒，这个间隔只是叫醒丢了时的兜底。
+const SETTLE_POLL: Duration = Duration::from_millis(200);
+
+/// 分派者会话上还在跑的那一轮：有没有人已经要求它停下（人要重新出方案，`plan_turn.rs`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LiveTurn {
+    pub abort_requested: bool,
+}
+
 /// 一轮分派者调用发出去的东西。
 pub(super) struct AskTurn {
     /// 发给模型的全文。
@@ -545,6 +570,9 @@ impl CommandCenterService {
 
     /// 调用方已经拿着这个任务的发言权（[`Self::dispatcher_permit`]）时的那一轮；锁由调用方
     /// 攥着，这里不再拿。
+    ///
+    /// 引擎问分派者的每一条路都从这里出去：**上一轮没收场就不发这一轮**（等，等不到就报
+    /// [`DISPATCH_BUSY_ERR`]，什么都没发）。谁要重新出方案、要停下上一轮，由那条路自己先做（`plan_turn.rs`）。
     pub(super) async fn ask_dispatcher_holding<F>(
         &self,
         permit: &tokio::sync::OwnedMutexGuard<()>,
@@ -570,6 +598,33 @@ impl CommandCenterService {
             return Err("任务已被删除，不再请分派者".to_string());
         };
         let timeout_ms = (settings.dispatch_timeout_secs as i64) * 1000;
+        let deadline = started.saturating_add(timeout_ms);
+        let remaining = || Duration::from_millis(deadline.saturating_sub(self.now()).max(0) as u64);
+        // 顺序：这个会话上一轮还没收场，就不发新一轮（v0.10.1 需求4 评审修复）。引擎一个会话同一时刻只跑
+        // 一轮；上一次提问超时之后那一轮还在跑，这时把新一轮发出去，运行时收不了，而这边已经把追踪换成了
+        // 新一轮的——上一轮迟到的收场就落在新的追踪上，被当成新一轮的收场（取走新一轮的等待记录）。
+        // 等它收场，最多用掉这一轮自己的时间；已经被要求停下的（人要重新出方案）只等一个宽限期。
+        // 等不到就不发：作为一次没问成报给调用方，等待记录、追踪都还没动。
+        let waited = self.await_dispatcher_idle(&task.id, remaining()).await;
+        let Some(waited) = waited else {
+            return Err(DISPATCH_BUSY_ERR.to_string());
+        };
+        // 等过一会儿：等的这段时间里人可能取消 / 删了这个任务（D1）、改过它的步骤。按此刻的样子重新读一遍，
+        // 再往下走——提示词也照此刻的样子写，不拿等之前的那份。
+        let (task, steps) = if waited {
+            let again = self
+                .db({
+                    let task_id = task.id.clone();
+                    move |s| s.get_task_with_steps(&task_id)
+                })
+                .await?;
+            match again {
+                Some(loaded) => loaded,
+                None => return Err("任务已被删除，不再请分派者".to_string()),
+            }
+        } else {
+            (task, steps)
+        };
         if task.status == TaskStatus::Cancelled {
             return Err("任务已取消，不再请分派者".to_string());
         }
@@ -577,33 +632,38 @@ impl CommandCenterService {
             prompt,
             recorded_prompt,
         } = prepare(&task, &steps);
-        let deadline = started.saturating_add(timeout_ms);
-        let remaining = || Duration::from_millis(deadline.saturating_sub(self.now()).max(0) as u64);
         let (tx, rx) = oneshot::channel();
-        // 先挂上回传通道再发起：回音早于发起返回也不会丢。
-        self.lock_rt().pending_dispatch.insert(
-            task.id.clone(),
-            PendingDispatch {
-                tx,
-                kind: kind.to_string(),
-                announced: false,
-                timed_out: false,
-                retitled: false,
-            },
-        );
+        // 先挂上回传通道再发起：回音早于发起返回也不会丢。`seq` 是这次提问的身份：这一轮的收场只认这一份记录。
+        let seq = {
+            let mut rt = self.lock_rt();
+            rt.next_ask_seq += 1;
+            let seq = rt.next_ask_seq;
+            rt.pending_dispatch.insert(
+                task.id.clone(),
+                PendingDispatch {
+                    seq,
+                    tx,
+                    kind: kind.to_string(),
+                    announced: false,
+                    timed_out: false,
+                    retitled: false,
+                },
+            );
+            seq
+        };
         let known = self
             .dispatcher_session(&task.id)
             .or_else(|| task.dispatcher_session_id.clone());
         if let Some(key) = &known {
-            self.track(key, &task.id, None, Role::Dispatcher, true);
+            self.track_ask(key, &task.id, None, Role::Dispatcher, true, Some(seq));
         }
         // 新会话：临时键先定下并登记，再发起——这一轮的事件（哪怕是一整段回复）
         // 可能早于「发起」返回就到达，键必须先于事件存在。
         let fresh = known.is_none().then(new_pending_key);
         if let Some(key) = &fresh {
-            self.track(key, &task.id, None, Role::Dispatcher, false);
+            self.track_ask(key, &task.id, None, Role::Dispatcher, false, Some(seq));
         }
-        let send = self.launcher.send(SendRequest {
+        let mut send = self.launcher.send(SendRequest {
             agent_id: task.dispatcher_agent_id.clone(),
             project_path: self.lead_workspace().project_path,
             session_id: known.clone(),
@@ -618,43 +678,78 @@ impl CommandCenterService {
             model: task.dispatcher_model.clone(),
             keep_session_model: false,
         });
+        // 发起也归这一轮的时限管。到点还没返回，不把它丢下了事：说不准这句话已经交给运行时了——
+        // 再等一小会儿（[`LAUNCH_GRACE`]），按它**真实的结果**办（见下面「没能发起」「这一轮真的发起去了」）。
+        let mut launch_deadline = Arc::clone(&self.timer).sleep(remaining());
+        let launched = std::future::poll_fn(|cx| {
+            // 两边同时就绪时取结果：迟到的成功也比超时有用。
+            if let std::task::Poll::Ready(sent) = send.as_mut().poll(cx) {
+                return std::task::Poll::Ready(Some(sent));
+            }
+            if launch_deadline.as_mut().poll(cx).is_ready() {
+                return std::task::Poll::Ready(None);
+            }
+            std::task::Poll::Pending
+        })
+        .await;
+        let launched = match launched {
+            Some(sent) => Some(sent),
+            None => match with_timeout(&self.timer, LAUNCH_GRACE, send).await {
+                Err(TimedOut) => None,
+                Ok(sent) => Some(sent),
+            },
+        };
         // 这一轮有没有真的发起去（发起返回了成功）：决定超时之后等回音的记录留不留（见下）。
         let mut turn_launched = false;
-        let outcome: Result<String, String> =
-            match with_timeout(&self.timer, remaining(), send).await {
-                Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
-                Ok(Err(e)) => {
-                    // 没能发起：这一轮不存在，撤掉预登记的键（那一轮若还在跑，
-                    // 之后的事件原样放行，不归指挥台管）。
+        let outcome: Result<String, String> = match launched {
+            // 发起到最后都没返回（时限 + 宽限期都过了）：说不准这一轮在不在。等待记录撤掉，追踪也撤掉——
+            // 留着的话，它要是后来真发起去了，下一位提问换上的追踪会被它的事件当成自己的收场。它后来的
+            // 事件原样放行，不归指挥台管（和「没能发起」同一待遇）。
+            None => {
+                if let Some(key) = fresh.as_ref().or(known.as_ref()) {
+                    self.drop_tracked(key);
+                }
+                Err(DISPATCH_TIMEOUT_ERR.to_string())
+            }
+            Some(Err(e)) => {
+                // 没能发起：这一轮不存在，撤掉预登记的键（那一轮若还在跑，
+                // 之后的事件原样放行，不归指挥台管）。
+                if let Some(key) = &fresh {
+                    self.drop_session(key);
+                }
+                Err(format!("无法联系分派者：{}", plain_error(&e)))
+            }
+            Some(Ok(sent)) => {
+                // 这一轮真的发起去了（哪怕是过了时限才发起去的）：此后超时，它还在跑。
+                turn_launched = true;
+                let pre_assigned = known.as_deref() == Some(sent.session_key.as_str())
+                    || fresh.as_deref() == Some(sent.session_key.as_str());
+                if !pre_assigned {
+                    // 运行时没有用预分配的键、另起了一个会话：改追踪它。
                     if let Some(key) = &fresh {
                         self.drop_session(key);
                     }
-                    Err(format!("无法联系分派者：{}", plain_error(&e)))
-                }
-                Ok(Ok(sent)) => {
-                    // 这一轮真的发起去了：此后超时，它还在跑。
-                    turn_launched = true;
-                    let pre_assigned = known.as_deref() == Some(sent.session_key.as_str())
-                        || fresh.as_deref() == Some(sent.session_key.as_str());
-                    if !pre_assigned {
-                        // 运行时没有用预分配的键、另起了一个会话：改追踪它。
-                        if let Some(key) = &fresh {
-                            self.drop_session(key);
-                        }
-                        // 发起期间任务被取消 / 删除（它的追踪已撤）：不再给一个关上的任务
-                        // 登记追踪，否则留下一条没人收的追踪。
-                        if self.task_open(&task.id).await {
-                            self.track(&sent.session_key, &task.id, None, Role::Dispatcher, false);
-                        }
-                    }
-                    match with_timeout(&self.timer, remaining(), rx).await {
-                        Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
-                        Ok(Err(_)) => Err("没能等到分派者的回音".to_string()),
-                        Ok(Ok(Err(e))) => Err(e),
-                        Ok(Ok(Ok(text))) => Ok(text),
+                    // 发起期间任务被取消 / 删除（它的追踪已撤）：不再给一个关上的任务
+                    // 登记追踪，否则留下一条没人收的追踪。
+                    if self.task_open(&task.id).await {
+                        self.track_ask(
+                            &sent.session_key,
+                            &task.id,
+                            None,
+                            Role::Dispatcher,
+                            false,
+                            Some(seq),
+                        );
                     }
                 }
-            };
+                match with_timeout(&self.timer, remaining(), rx).await {
+                    Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
+                    Ok(Err(_)) => Err("没能等到分派者的回音".to_string()),
+                    Ok(Ok(Err(e))) => Err(e),
+                    Ok(Ok(Ok(text))) => Ok(text),
+                }
+            }
+        };
         {
             let mut rt = self.lock_rt();
             let abandoned = turn_launched
@@ -663,8 +758,8 @@ impl CommandCenterService {
                 // 超时：这一轮还在跑，引擎不等它了。等回音的记录留到它自己结束（标成已超时）——事件门
                 // 据此照「出方案轮次」对待这个会话，它余下的文字不发给界面（v0.10.1 需求4 L3：以前记录
                 // 一撤，之后的文字就以普通回答的样子流进会话页）。回传通道没人等了，那一轮结束时的回音丢掉。
-                // 连发起都没返回的超时不算：说不准那一轮在不在，记录照旧撤掉（留着会把人和分派者的
-                // 对话也当成出方案轮次拦掉）。
+                // 过了时限才发起去的也算在内（v0.10.1 需求4 评审修复 D-P2-16：以前「连发起都没返回」
+                // 的超时一律撤记录，那一轮随后发起去了，文字就以普通回答的样子流进会话）。
                 if let Some(pending) = rt.pending_dispatch.get_mut(&task.id) {
                     pending.timed_out = true;
                 }
@@ -686,6 +781,70 @@ impl CommandCenterService {
             .db(move |s| s.add_dispatcher_turn(&task_id, &turn))
             .await;
         outcome
+    }
+
+    /// 这个任务的分派者会话上还在跑的那一轮：上一次提问超时留下的，或者人正说到一半的。还没出过声的不算
+    /// （指令还在路上，或者根本没能发起——说不准在不在）。只读内存。
+    fn live_dispatcher_turn(&self, task_id: &str) -> Option<LiveTurn> {
+        self.lock_rt()
+            .sessions
+            .iter()
+            .find(|(_, t)| {
+                t.role == Role::Dispatcher
+                    && t.task_id == task_id
+                    && t.step_id.is_none()
+                    && t.turn.active
+                    && t.turn.end.is_none()
+                    && t.turn_has_started()
+            })
+            .map(|(_, t)| LiveTurn {
+                abort_requested: t.turn.abort_requested,
+            })
+    }
+
+    /// 等这个任务的分派者会话上还在跑的那一轮收场，最多 `limit` 这么久；已经被要求停下的只等一个宽限期
+    /// （[`STALE_TURN_GRACE`]）。收场了返回 `true`（等过就是 `true`，没等过是 `false`），没等到返回 `None`。
+    /// 这里只等、不停：引擎自己从不中止分派者的回合，停下上一轮是人要重新出方案时的决定（`plan_turn.rs`）。
+    async fn await_dispatcher_idle(&self, task_id: &str, limit: Duration) -> Option<bool> {
+        let mut until = self.now().saturating_add(limit.as_millis() as i64);
+        let mut waited = false;
+        loop {
+            let live = self.live_dispatcher_turn(task_id);
+            let Some(live) = live else {
+                return Some(waited);
+            };
+            if live.abort_requested {
+                until = until.min(
+                    self.now()
+                        .saturating_add(STALE_TURN_GRACE.as_millis() as i64),
+                );
+            }
+            let now = self.now();
+            if now >= until {
+                return None;
+            }
+            waited = true;
+            let slice = Duration::from_millis((until - now) as u64).min(SETTLE_POLL);
+            // 一有回合收场就会被叫醒（`turn_settled`）。先登记再复查：登记到复查之间收场了也不会睡过头。
+            let settled = self.turn_settled.notified();
+            tokio::pin!(settled);
+            if settled.as_mut().enable() {
+                continue;
+            }
+            if self.live_dispatcher_turn(task_id).is_none() {
+                return Some(waited);
+            }
+            // 等到点（或者被叫醒）再看一眼。
+            let _ = with_timeout(&self.timer, slice, settled).await;
+        }
+    }
+
+    /// 撤掉一个会话的追踪：`key` 是它在册的键，或者只是它的别名。
+    fn drop_tracked(&self, key: &str) {
+        let canonical = self.lock_rt().canonical_key(key);
+        if let Some(canonical) = canonical {
+            self.drop_session(&canonical);
+        }
     }
 
     /// 任务还在、而且没被取消。

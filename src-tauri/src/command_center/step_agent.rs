@@ -36,18 +36,16 @@ impl CommandCenterService {
             .unwrap_or_else(|e| e.into_inner()) = probe;
     }
 
-    /// 这家智能体的显示名；接入层没告诉过、或叫不出 → `None`。**不要在攥着运行态锁时调**
-    /// （接入层的判定要去取应用状态）。
-    pub(super) fn agent_label(&self, agent_id: &str) -> Option<String> {
-        let probe = Arc::clone(&self.agent_labels.lock().unwrap_or_else(|e| e.into_inner()));
-        probe(agent_id)
+    /// 接入层给的那条判定（这家智能体叫什么，叫不出给 `None`）的副本。判定要去取应用状态：
+    /// **不要在攥着运行态锁时调**。（可以带进 `'static` 的闭包；落地的阻塞线程里写时间线要用，见
+    /// [`agent_name_with`]）。
+    pub(super) fn agent_label_probe(&self) -> AgentLabelProbe {
+        Arc::clone(&self.agent_labels.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// 时间线上写执行者用的名字：显示名，叫不出写「未知智能体」。
     pub(super) fn agent_name(&self, agent_id: &str) -> String {
-        self.agent_label(agent_id)
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| UNKNOWN_AGENT.to_string())
+        agent_name_with(&*self.agent_label_probe(), agent_id)
     }
 
     /// 改某一步的执行者（v0.10.1 需求4 S3）。`agent_id` 为空 = 改回任务的默认执行者。
@@ -117,32 +115,17 @@ impl CommandCenterService {
         self.push_event(event).await?;
         Ok(next)
     }
+}
 
-    /// 调整方案落地时，主智能体改了哪一步的执行者：那一笔时间线（和方案在同一个事务里落地，S9）。
-    /// `before` 是这一步原先的执行者；空 = 原先是默认。`task` 是方案落地之后任务的样子（取它的默认执行者）。
-    pub(super) fn executor_change_event(
-        &self,
-        step: &Step,
-        before: Option<&str>,
-        task: &Task,
-        now: i64,
-    ) -> NewEvent {
-        let text = executor_change_text(step, before, step.agent_id.as_deref(), task, |id| {
-            self.agent_name(id)
-        }, true);
-        let data = serde_json::json!({
-            "step_id": step.id,
-            "agent_id": step.agent_id,
-        });
-        NewEvent::new(
-            &step.task_id,
-            Some(&step.id),
-            STEP_AGENT_CHANGED_EVENT,
-            text,
-            Some(data),
-            now,
-        )
-    }
+/// 时间线上写执行者用的名字（[`CommandCenterService::agent_name`] 的本源）：显示名，叫不出写「未知智能体」。
+/// 方案落地的那一笔在落地的阻塞线程里写，那里只有判定的副本、没有服务，所以单独成函数。
+pub(super) fn agent_name_with(
+    probe: &(dyn Fn(&str) -> Option<String> + Send + Sync),
+    agent_id: &str,
+) -> String {
+    probe(agent_id)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| UNKNOWN_AGENT.to_string())
 }
 
 impl Store {

@@ -1,19 +1,24 @@
-//! 请分派者出方案：重试循环（带着纠正说明重出，最多 [`MAX_PLAN_TRIES`] 次；超时和人点停止都不重试）、
-//! 没拿到方案时怎么收场、方案怎么落库（新任务拆步 / 改写方案怎么并）。这几段是一个整体，整块搬过来、不按行数切开。
+//! 请分派者出方案：重试循环（带着纠正说明重出，最多 [`MAX_PLAN_TRIES`] 次；超时、人点停止、上一轮还没收场
+//! 都不重试）、没拿到方案时怎么收场、方案怎么落库（新任务拆步 / 改写方案怎么并）。这几段是一个整体，整块搬过来、
+//! 不按行数切开。
 //!
-//! v0.10.1 需求4 L5：从 `mod.rs` 拆出，只搬位置、不改逻辑。
+//! v0.10.1 需求4 L5：从 `mod.rs` 拆出。拆的时候只搬位置；此后本版往里加了三样——出方案超时的收场、
+//! 出方案时人点停止的收场（L3 / L4，`dispatch_gave_up` / `dispatch_stopped`）、换执行者重做的落地
+//! （需求6，`apply_replan` 里标了 `redone` 的那几段），以及评审修复里「上一轮还没收场就不发新一轮」的收场
+//! （`DISPATCH_BUSY_ERR`）。
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::batch::DispatchJob;
 use super::executor_mode::runs_automatically;
-use super::launcher::{AskTurn, DISPATCH_STOPPED_ERR, DISPATCH_TIMEOUT_ERR};
+use super::launcher::{AskTurn, DISPATCH_BUSY_ERR, DISPATCH_STOPPED_ERR, DISPATCH_TIMEOUT_ERR};
 use super::model::*;
 use super::plan_build::{
-    allocate_step_id, merge_replan, plan_summary, steps_from_plan, ReplanMerge,
+    allocate_step_id, plan_summary, replan_landing, steps_from_plan, ReplanLanding,
 };
 use super::prompts::PlannedStep;
+use super::step_agent::agent_name_with;
 use super::{batch, batch_prompts, confirm, prompts, talk, CommandCenterService};
 use crate::command_center::task_status_of;
 
@@ -22,7 +27,8 @@ pub(crate) const MAX_PLAN_TRIES: u32 = 3;
 
 impl CommandCenterService {
     /// 请分派者出方案并落地。三种来路（[`DispatchJob`]）共用同一个重试循环：方案无效时
-    /// 带着纠正说明重出，最多 [`MAX_PLAN_TRIES`] 次；超时不重试（那一轮还在跑）。
+    /// 带着纠正说明重出，最多 [`MAX_PLAN_TRIES`] 次；超时不重试（那一轮还在跑）；上一轮还没收场不重试
+    /// （这一轮根本没发出去，再试也发不出去）。
     /// 安排下一批专属的方案落地与放弃收场在 `batch.rs`。
     pub(super) async fn run_dispatch(
         self: Arc<Self>,
@@ -66,7 +72,6 @@ impl CommandCenterService {
             .filter(|s| s.batch_no == latest_no)
             .cloned()
             .collect();
-        let all_ids: Vec<String> = all_steps.iter().map(|s| s.id.clone()).collect();
         let prior = batch::PriorBatches::new(&batches, &all_steps);
         let (kind, batch_no) = match &job {
             DispatchJob::Initial => (DispatcherTurn::DISPATCH, None),
@@ -176,7 +181,9 @@ impl CommandCenterService {
                 self.dispatch_stopped(&task, &job, &all_steps).await;
                 return Err(error);
             }
-            let give_up = try_no == MAX_PLAN_TRIES || error == DISPATCH_TIMEOUT_ERR;
+            // 上一轮还没收场、这一轮没发出去：照超时同样处理，不重试（再试还是发不出去）。
+            let not_sent = error == DISPATCH_BUSY_ERR;
+            let give_up = try_no == MAX_PLAN_TRIES || error == DISPATCH_TIMEOUT_ERR || not_sent;
             last_error = error.clone();
             // 时间线写不进去 = 任务已经关上（取消 / 删除）：到此为止，不再重试。
             let noted = self
@@ -266,15 +273,7 @@ impl CommandCenterService {
                     .await
             }
             DispatchJob::Replan(_) => {
-                self.apply_replan(
-                    task,
-                    current,
-                    &all_steps,
-                    &all_ids,
-                    &validated,
-                    record.as_ref(),
-                )
-                .await
+                self.apply_replan(task, &validated, record.as_ref()).await
             }
             DispatchJob::Batch { batch_no } => {
                 self.apply_batch_plan(task, batch_no, &all_steps, &validated, record.as_ref())
@@ -294,6 +293,7 @@ impl CommandCenterService {
         timeout_secs: u64,
     ) {
         let timed_out = error == DISPATCH_TIMEOUT_ERR;
+        let not_sent = error == DISPATCH_BUSY_ERR;
         if steps.is_empty() {
             let text = if timed_out {
                 // 写明等了多久、接下来人能做什么（v0.10.1 需求4 L3；会话页签里的状态行照这一句写）。
@@ -301,6 +301,11 @@ impl CommandCenterService {
                     "等待分派者回应超时，任务需要处理：出方案超过 {timeout_secs} 秒还没拿到可执行的方案。\
                      可以重试、调整方案或取消任务，也可以修改目标后重新分派，或换一个分派模型"
                 )
+            } else if not_sent {
+                // 这一轮没发出去：主智能体上一轮没答完的那一轮一直没收场（v0.10.1 需求4 评审修复）。
+                "分派者上一轮还没停下来，这次没有重新出方案。可以重试、调整方案或取消任务，\
+                 也可以修改目标后重新分派，或换一个分派模型"
+                    .to_string()
             } else {
                 format!(
                     "连续 {tries} 次都没有拿到可执行的方案：{error}。可以重试、调整方案或取消任务，\
@@ -311,6 +316,8 @@ impl CommandCenterService {
         } else {
             let text = if timed_out {
                 "等待分派者回应超时，方案没有改动".to_string()
+            } else if not_sent {
+                "分派者上一轮还没停下来，方案没有改动".to_string()
             } else {
                 format!("连续 {tries} 次都没能调整方案：{error}；原方案保持不变")
             };
@@ -460,100 +467,64 @@ impl CommandCenterService {
     /// - 旧步骤的位置不动，新步骤接在现有最大序号后面（留下的旧步骤在前）；依赖
     ///   按 id 对应。
     ///
-    /// 只动**最新批次**（任务批次）：`existing` 是它的步骤，前面批次的步骤不参与合并、
-    /// 不会被删或标跳过；`all_steps` 是任务的全部步骤，只用来保证新步骤的 id 与序号
-    /// 不和任何批次撞。
+    /// 只动**最新批次**（任务批次）：前面批次的步骤不参与合并、不会被删或标跳过；任务的全部步骤
+    /// 只用来保证新步骤的 id 与序号不和任何批次撞。
+    ///
+    /// 「还没开始」「已完成」都按步骤**落地这一刻**的状态算，不按出方案之前的那份快照（v0.10.1 需求4
+    /// 评审修复，D-P2-15）：并方案的整个计算放在落地的那个事务里、对着此刻的步骤行做
+    /// （[`plan_build::replan_landing`]、`Store::apply_replan`）。出方案那几分钟里人在面板上改过的执行者、
+    /// 刚起跑的步骤，都以库里此刻的为准。
     pub(super) async fn apply_replan(
         &self,
         task: Task,
-        existing: Vec<Step>,
-        all_steps: &[Step],
-        all_ids: &[String],
         plan: &[PlannedStep],
         record: Option<&serde_json::Value>,
     ) -> Result<Task, String> {
         let now = self.now();
-        let next_position = all_steps.iter().map(|s| s.position).max().unwrap_or(0) + 1;
-        let ReplanMerge {
-            insert,
-            delete,
-            skipped,
-            skipped_running,
-            events,
-            executor_changes,
-            redone,
-        } = merge_replan(&task.id, &existing, plan, all_ids, next_position, now);
-        let mut final_steps: Vec<Step> = existing
-            .iter()
-            .filter(|e| !delete.contains(&e.id) && !skipped.iter().any(|s| s.id == e.id))
-            // 换执行者重做的步骤（v0.10.1 需求6 H14）：行还是这一行，按重做后的样子算。
-            .map(|e| {
-                redone
-                    .iter()
-                    .find(|(before, _)| before.id == e.id)
-                    .map(|(_, after)| after.clone())
-                    .unwrap_or_else(|| e.clone())
-            })
-            .collect();
-        final_steps.extend(skipped.iter().cloned());
-        final_steps.extend(insert.iter().cloned());
-        final_steps.sort_by_key(|s| s.position);
-        let mut next = task;
-        next.plan_summary = Some(plan_summary(&final_steps));
-        // R1：新方案里还有没开始的步骤，就再过一次确认门（任务勾了「自动执行」的不再确认）；
-        // 已经在跑的照常跑。
-        let queued = final_steps
-            .iter()
-            .filter(|s| s.status == StepStatus::Queued)
-            .count();
-        // R1 里的「勾了自动执行」：分步指定的任务不算勾（一律先确认，逐步选执行者）。
-        next.status = confirm::status_after_plan(!runs_automatically(&next), &final_steps, true);
-        next.updated_at = now;
-        let stored = next.clone();
-        let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();
-        // 落库后要按 id 清「重启后重新执行」的标记；`delete`（被删的旧步骤 id）本身要交给下面那个
-        // 取所有权的闭包，先抄一份。
-        let deleted_ids: Vec<String> = delete.clone();
-        let mut all_events = events;
-        if next.status == TaskStatus::Confirming {
-            all_events.push(NewEvent::new(
-                &next.id,
-                None,
-                confirm::AWAITING_CONFIRMATION,
-                confirm::awaiting_confirmation_text(queued, true),
-                None,
-                now,
-            ));
-        }
-        all_events.extend(talk::plan_record_event(&next.id, record, now));
-        // 主智能体按用户的要求改了哪一步的执行者：各记一条时间线（v0.10.1 需求4 S9），和方案在同一个
-        // 事务里落地。
-        all_events.extend(
-            executor_changes
-                .iter()
-                .map(|(step, before)| self.executor_change_event(step, before.as_deref(), &next, now)),
-        );
+        let task_id = task.id.clone();
+        // 用户这次的要求就是「不满意的地方」：换执行者重做的那一笔带着它。
+        let reason = record
+            .and_then(|value| value.get("reason"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         // 换执行者重做的步骤：方案落库到交接登记完之间不让巡检推进（否则这一步可能带着一个没登记交接的
-        // 临时键就起跑了，v0.10.1 需求6）。巡检撞上这把锁会直接跳过这一轮，不会卡住。
-        let _hold_tick = if redone.is_empty() {
-            None
-        } else {
+        // 临时键就起跑了，v0.10.1 需求6）。巡检撞上这把锁会直接跳过这一轮，不会卡住。并出来的结果里有没有
+        // 重做的要到事务里才知道，所以方案里只要有标 redo 的就先把巡检拦住。
+        let _hold_tick = if plan.iter().any(|p| p.redo) {
             Some(self.tick_lock.lock().await)
+        } else {
+            None
         };
-        // 重做的旧行整行覆盖成重做后的样子（和标为跳过的旧行走同一个入口）。
-        let overwritten: Vec<Step> = skipped
-            .iter()
-            .cloned()
-            .chain(redone.iter().map(|(_, after)| after.clone()))
-            .collect();
-        let written = self
-            .db(move |s| s.apply_plan(&stored, &insert, &delete, &overwritten, &all_events))
+        let labels = self.agent_label_probe();
+        let owned = plan.to_vec();
+        let record = record.cloned();
+        let landed = self
+            .db(move |s| {
+                s.apply_replan(&task.id, |steps| {
+                    Ok(replan_landing(
+                        &task,
+                        steps,
+                        &owned,
+                        record.as_ref(),
+                        now,
+                        &|id| agent_name_with(&*labels, id),
+                    ))
+                })
+            })
             .await?;
         // 比较后再写（D1）：任务被取消 / 删除了，新方案作废——不中止任何回合。
-        let Some(written) = written else {
-            let id = next.id.clone();
-            return Err(self.landing_refused(&id, "新方案").await);
+        let Some((landing, written)) = landed else {
+            return Err(self.landing_refused(&task_id, "新方案").await);
         };
+        let ReplanLanding {
+            stored: next,
+            redone,
+            skipped_running,
+            skipped_ids,
+            delete: deleted_ids,
+            ..
+        } = landing;
         self.emit_all(&written);
         // 上一轮留下的请求作废、排定的重试清掉；再在步骤会话上切段，把上一位执行者的记录交给新的执行者
         // （`handoff.rs`）。用户这次的要求就是「不满意的地方」。
@@ -562,11 +533,7 @@ impl CommandCenterService {
                 .await;
         }
         if !redone.is_empty() {
-            let reason = record
-                .and_then(|value| value.get("reason"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            self.register_redo_handoffs(&next, &redone, reason).await;
+            self.register_redo_handoffs(&next, &redone, &reason).await;
         }
         drop(_hold_tick);
         // 新方案不再保留的旧步骤行（已经结束的）：连同「重启后重新执行」的标记一起清掉，

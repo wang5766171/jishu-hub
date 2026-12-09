@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::batches::{Batch, BatchRecord};
 use super::confirm;
-use super::launcher::DISPATCH_TIMEOUT_ERR;
+use super::launcher::{DISPATCH_BUSY_ERR, DISPATCH_TIMEOUT_ERR};
 use super::model::*;
 use super::plan_build::{allocate_step_id, plan_summary, steps_from_plan};
 use super::prompts::PlannedStep;
@@ -114,6 +114,8 @@ impl CommandCenterService {
             }
         }
         self.forget_requests(&begun.closed_requests);
+        // 主智能体上一轮没答完的那一轮还在跑的话（上一批没安排成、超时留下的），按人这次的决定先停下。
+        self.supersede_stale_plan_turn(task_id).await;
         let batch_no = begun.batch.no;
         self.clone()
             .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no })
@@ -196,6 +198,9 @@ impl CommandCenterService {
         let now = self.now();
         let text = if error == DISPATCH_TIMEOUT_ERR {
             format!("等待分派者回应超时，第 {batch_no} 批没有安排成功。可以再安排一次，或换一个分派模型")
+        } else if error == DISPATCH_BUSY_ERR {
+            // 这一轮没发出去：主智能体上一轮没答完的那一轮一直没收场（v0.10.1 需求4 评审修复）。
+            format!("分派者上一轮还没停下来，第 {batch_no} 批没有安排成功。可以再安排一次，或换一个分派模型")
         } else {
             format!(
                 "没能安排第 {batch_no} 批：连续 {tries} 次都没有拿到可执行的方案：{error}。可以再安排一次，或换一个分派模型"
