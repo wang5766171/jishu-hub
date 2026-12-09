@@ -3,8 +3,9 @@
  * 出方案超时 / 人点停止之后的去向（L3 / L4）。用例编号对照需求4 测试清单的 B01-CG-* / B01-CM-*（见各条的 feature）。
  *
  * - CQ-1 ~ CQ-3、CQ-9   不要模型：新建任务表单的「执行者方式」；统一执行者的任务各处不多显示；「没有拿到方案」的那张卡；英文态
- * - CQ-4 ~ CQ-8、CQ-10、CQ-11   要模型（一律 flash）：方案确认面板逐步选执行者；会话方案卡片 / 右上角任务弹窗 /「…」里换人；
- *                  真实出方案不闪代码块；超时状态行；点一次停止就停；混合执行者的任务跑完；叫主智能体换执行者
+ * - CQ-4 ~ CQ-8、CQ-10 ~ CQ-12   要模型（一律 flash）：方案确认面板逐步选执行者；会话方案卡片 / 右上角任务弹窗 /「…」里换人；
+ *                  真实出方案不闪代码块；超时状态行；点一次停止就停；混合执行者的任务跑完；叫主智能体换执行者；
+ *                  超时之后点重试不被上一轮迟到的收场打成「你点了停止」（代码评审 R1-01 的真实路径）
  *
  * 纪律同别的指挥台积木：只走用户能走的路。CDP 只调读命令（command_center_list_tasks / get_task / command_center_agents /
  * plugin_config_get_all）做观测；换执行者、重试、取消都经界面点。等待都有上限；审批卡一律拒绝；主智能体给不出方案
@@ -1164,6 +1165,121 @@ export const commandCenterPolishModelCases = [
         你说的: ask.replace(/（e2e [^）]*）$/, ""),
         新方案的执行者: fresh.map((step) => `第 ${step.position} 步：${named(step)}`),
         会话卡片: "只有一张，第 2、3 步写着那一家",
+      };
+    },
+  },
+  {
+    id: "CQ-12",
+    name: "出方案超时之后点「重试」：不会被上一轮迟到的收场打成「你点了停止」——任务回到「分派中」并停住，之后要么出方案、要么再超时一次",
+    feature: "出方案超时之后的重试（代码评审 R1-01，2026-12-10 修复；需求4 测试清单 B01-CM-2 的延伸）",
+    steps: "把「等分派者回应的时间」临时改成最短（60 秒）→ 一句话发起一个方案很长的任务 → 等任务转「需要你处理」（超时）→ 在「没有拿到方案」的卡上点「重试」→ 盯着任务和时间线，直到方案落地、或者再超时一次、或者它写着「上一轮还没停下来」回了「需要你处理」→ 取消任务",
+    expect: "点重试后任务回到「分派中」、时间线多一笔重试；重试之后时间线里没有「你点了停止」（可以有「主智能体上一轮没答完的那一轮还在跑，先把它停下」）；结局三选一：方案落地 / 再超时一次（写的还是「出方案超过 60 秒」）/ 上一轮在宽限期里没停下来、回「需要你处理」并写明这个原因；会话里自始至终没有露出方案原文",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: restorePolish,
+    // 判别线：重试之后时间线里出现「你点了停止」（把引擎替人停掉上一轮说成了人点的）/ 任务没写明原因地弹回「需要你处理」/
+    // 重试那一轮的文字以普通回答流进会话 —— 会红。主智能体在第一次超时之前就出了方案：这条路没走到，如实跳过。
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      requireModel(ctx);
+      await ensureNotAutoRun(ctx);
+      ctx.state.ccSettings ??= await storedSettings(ctx);
+      const modal = await openSettings(ctx);
+      const box = modal.locator('[data-config-field="dispatchTimeoutSecs"] input');
+      await expect(box, { timeout: 20000 }).not.toHaveValue("");
+      await box.fill("60");
+      await saveCardAndClose(ctx, modal);
+      if ((await getSettings(ctx)).dispatchTimeoutSecs !== 60) throw new Error(`「等分派者回应的时间」没改成 60 秒：${JSON.stringify(await getSettings(ctx))}`);
+
+      const [p] = await prepareProjects(ctx, "e2e-cq12-");
+      const task = await startFromConversation(ctx, longPlanGoal(p, 30, 60));
+      const conv = leadConv(ctx);
+      const showsPlan = (text) => text.includes('"depends_on"') || text.includes("```jishu-plan");
+      const leaked = async () => showsPlan(await conv.innerText().catch(() => ""));
+      const denyApprovals = async () => {
+        const approval = await ctx.app.approvalCard().catch(() => null);
+        if (approval) await ctx.app.clickApproval("deny", `CQ12:${task.id.slice(0, 6)}`).catch(() => {});
+      };
+
+      // 第一次：等到超时（或者别的结局）。
+      const t0 = Date.now();
+      let detail = await getTask(ctx, task.id);
+      while (Date.now() - t0 < 600000) {
+        await denyApprovals();
+        if (await leaked()) {
+          await cancelTaskGui(ctx, task.id).catch(() => {});
+          throw new Error("出方案期间会话里露出了方案原文");
+        }
+        if (detail.task.status === "attention" || ENDED.includes(detail.task.status) || detail.steps.length > 0) break;
+        await ctx.app.sleep(1000);
+        detail = await getTask(ctx, task.id);
+      }
+      const firstGiveUp = [...detail.events].reverse().find((e) => e.kind === "dispatch_gave_up");
+      if (!firstGiveUp || !firstGiveUp.text.includes("等待分派者回应超时")) {
+        await cancelTaskGui(ctx, task.id).catch(() => {});
+        ctx.skip(`主智能体在超时之前就有了结果（状态 ${detail.task.status}），超时这条路没走到：${timeline(detail)}`);
+      }
+      await selectTask(ctx, task.id);
+      await expandAttention(ctx);
+      const card = planFailedCard(ctx);
+      await expect(card).toBeVisible({ timeout: 15000 });
+      await expect(card).toContainText("出方案超过 60 秒");
+
+      // 点重试：先比较再换状态，赢了的才去停上一轮；上一轮没收场之前新一轮不发。
+      const beforeRetry = detail.events.reduce((max, e) => Math.max(max, e.seq ?? 0), 0);
+      const retriedAt = Date.now();
+      await card.getByRole("button", { name: RETRY }).click();
+      await expect.poll(async () => (await getTask(ctx, task.id)).task.status, { timeout: 30000 }).toBe("dispatching");
+      // 结局三选一，等到其中一个出现。上限 150 秒：再超时一次要 60 秒，留出余量。
+      let outcome = null;
+      let after = await getTask(ctx, task.id);
+      let lastGiveUp = null;
+      while (Date.now() - retriedAt < 150000) {
+        await denyApprovals();
+        if (await leaked()) {
+          outcome = "会话里露出了方案原文";
+          break;
+        }
+        after = await getTask(ctx, task.id);
+        const fresh = after.events.filter((e) => (e.seq ?? 0) > beforeRetry);
+        if (fresh.some((e) => e.text.includes("你点了停止"))) {
+          outcome = "重试之后时间线里出现「你点了停止」";
+          break;
+        }
+        if (after.steps.length > 0) {
+          outcome = "方案落地";
+          break;
+        }
+        if (after.task.status === "attention") {
+          lastGiveUp = [...fresh].reverse().find((e) => e.kind === "dispatch_gave_up") ?? null;
+          outcome = lastGiveUp?.text.includes("还没停下来")
+            ? "上一轮在宽限期里没停下来，回「需要你处理」并写明这个原因"
+            : lastGiveUp?.text.includes("出方案超过 60 秒")
+              ? "再超时一次（写的还是「出方案超过 60 秒」）"
+              : `回了「需要你处理」，原因不是上面三种：「${lastGiveUp?.text ?? "没有放弃的那一笔"}」`;
+          break;
+        }
+        if (ENDED.includes(after.task.status)) {
+          outcome = `任务结束（${after.task.status}）`;
+          break;
+        }
+        await ctx.app.sleep(1000);
+      }
+      const seconds = Math.round((Date.now() - retriedAt) / 1000);
+      await ctx.shot(`CQ12-重试之后-${nonce()}`);
+      await cancelTaskGui(ctx, task.id).catch(() => {});
+      if (outcome === "会话里露出了方案原文" || outcome === "重试之后时间线里出现「你点了停止」") throw new Error(`${outcome}：${timeline(after)}`);
+      if (outcome?.startsWith("回了「需要你处理」，原因不是上面三种")) throw new Error(`${outcome}：${timeline(after)}`);
+      if (!outcome) throw new Error(`点了重试之后 150 秒内没有等到结局（状态 ${after.task.status}）：${timeline(after)}`);
+      if (!after.events.some((e) => (e.seq ?? 0) > beforeRetry && e.kind === "plan_retry_requested")) {
+        throw new Error(`点了重试，时间线里没有重试那一笔：${timeline(after)}`);
+      }
+      return {
+        任务: task.id.slice(0, 8),
+        第一次超时: firstGiveUp.text.slice(0, 60),
+        重试之后: outcome,
+        "重试到结局（秒）": seconds,
+        重试之后的时间线: after.events.filter((e) => (e.seq ?? 0) > beforeRetry).map((e) => e.text.slice(0, 50)),
       };
     },
   },
