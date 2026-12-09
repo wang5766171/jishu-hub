@@ -97,8 +97,8 @@ use crate::dev_log_bridge::noop_dev_log_emitter;
 
 // ── v0.10.0 需求8 装包后反馈：在跑的 pi RPC 进程登记 ──
 //
-// 安装/更新运行时前要确认没有会话在跑：它们跑在 `~/.jishu-agent/bin/node.exe`
-// 上占着运行时文件，而且换完之后旧进程内存里的代码与新文件对不上（懒加载的
+// 安装/更新运行时前要确认没有会话在跑：它们跑在 `~/.jishu-agent/bin/` 下的引擎可执行文件
+// 上（v0.10.1 需求3 起叫 `jishu-engine.exe`）占着运行时文件，而且换完之后旧进程内存里的代码与新文件对不上（懒加载的
 // 块会从新版本读）。预热池的空闲进程不在这里（它们还没走到 spawn_pi_rpc_session，
 // 由 preconnect::drain 清）。只登记 pid，不持有句柄——连接循环退出即注销。
 
@@ -2634,13 +2634,15 @@ fn flush_buf(emit: &AcpEventEmit, session_id: &str, buf: &mut Vec<NormalizedEven
 }
 
 /// 退出码 -1 的界面补充说明（v0.10.0 需求2 装包后第七轮反馈第 5 条）。Windows 上进程被外部结束时
-/// 多半报这个码（PowerShell 的 `Stop-Process`、别的程序的强制结束）。引擎本身也是 node 进程：有会话
-/// 执行了「结束所有 node 进程」的命令，所有会话的引擎会被一起结束。不说清楚，用户只看得到
-/// 「意外退出」，不知道是自己那条命令干的。其它退出码不给说明。
+/// 多半报这个码（PowerShell 的 `Stop-Process`、别的程序的强制结束）。v0.10.1 需求3 起内置引擎的
+/// 进程不叫 node，「结束所有 node 进程」的命令伤不到它——它被结束，多半是有程序按进程号、或按
+/// 引擎自己的名字强制结束了它。没有内置运行时、用 PATH 上 node 的机器不在防误杀的范围内，
+/// 那里的引擎仍是 node 进程。其它退出码不给说明。
 pub(crate) fn externally_terminated_suffix(exit_code: &str) -> &'static str {
     if exit_code == "-1" {
-        "\n引擎进程是被外部结束的（退出码 -1）。常见原因：有会话执行了结束电脑上所有 node 进程\
-的命令（比如 Stop-Process -Name node）——引擎本身也是 node 进程，会被一起结束。"
+        "\n引擎进程是被外部结束的（退出码 -1）。引擎用的是内置运行时，进程不叫 node，「结束所有 node \
+进程」的命令伤不到它——它被结束，多半是有程序按进程号、或按引擎的名字强制结束了它。\
+没有内置运行时、用 PATH 上 node 的机器除外：那里的引擎仍是 node 进程，会被这类命令一起结束。"
     } else {
         ""
     }

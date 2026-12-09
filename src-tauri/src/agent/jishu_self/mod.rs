@@ -1,4 +1,6 @@
 pub(crate) mod config;
+// v0.10.1 需求3：引擎可执行文件的名字（jishu-engine）与安装 / 自愈 / 清理时怎么落盘。
+pub(crate) mod engine_bin;
 pub(crate) mod jishu_settings;
 pub mod model_picker;
 pub(crate) mod paths;

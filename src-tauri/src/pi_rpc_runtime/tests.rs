@@ -3772,11 +3772,19 @@ async fn startup_extension_failure_heals_and_reports() {
 
 /// v0.10.0 需求2 装包后第七轮反馈第 5 条（EX-G3）：退出码 -1 = 进程被外部结束 → 界面多说一句
 /// 原因和常见来源；其它退出码、取不到退出码，都不多说。
+/// v0.10.1 需求3：内置引擎的进程不叫 node，说法改准——「结束所有 node 进程」伤不到它，
+/// 它被结束多半是按进程号或按名字；用 PATH 上 node 的机器除外（那部分说法保留）。
 #[test]
 fn only_the_externally_terminated_exit_code_gets_an_explanation() {
     let hint = super::externally_terminated_suffix("-1");
     assert!(hint.contains("被外部结束"), "{hint}");
-    assert!(hint.contains("node 进程"), "点名常见来源：{hint}");
+    assert!(hint.contains("不叫 node"), "说清引擎不叫 node：{hint}");
+    assert!(hint.contains("按进程号"), "点名剩下的来源：{hint}");
+    assert!(hint.contains("PATH"), "走 PATH 的机器不在范围内，要说到：{hint}");
+    assert!(
+        !hint.contains("Stop-Process -Name node"),
+        "不再把「结束 node 进程」说成常见原因：{hint}"
+    );
     for other in ["1", "0", "2", "仍在运行/未知", "1073741515"] {
         assert_eq!(super::externally_terminated_suffix(other), "", "{other}");
     }
@@ -3805,10 +3813,7 @@ async fn an_engine_killed_by_an_external_command_is_explained_to_the_user() {
         "原中文主文案保留: {msg}"
     );
     assert!(msg.contains("被外部结束"), "带外部结束的说明: {msg}");
-    assert!(
-        msg.contains("Stop-Process -Name node"),
-        "点名常见来源: {msg}"
-    );
+    assert!(msg.contains("不叫 node"), "说法是 v0.10.1 需求3 之后的: {msg}");
     assert!(!msg.contains("some noise"), "不带 stderr 原文: {msg}");
     let logs = seen.lock().unwrap().clone();
     let err_log = logs

@@ -2,7 +2,8 @@ use crate::agent::capability::AgentHealth;
 
 pub fn probe_self() -> AgentHealth {
     // 需求8 装包后反馈：运行时文件正在替换（备份 → 复制 → 回滚的窗口）时不起
-    // node——半装的目录上探活必败，起进程还会占住 `bin\node.exe` 反过来挡安装。
+    // 引擎——半装的目录上探活必败，起进程还会占住 `bin\` 下的引擎可执行文件
+    // （jishu-engine.exe）反过来挡安装。
     // 先按编译期版本报「已安装」，装完后的健康刷新会真探一次。
     if crate::agent_runtime_init::runtime_swapping() {
         return AgentHealth {

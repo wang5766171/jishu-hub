@@ -9,6 +9,7 @@ Jishu Hub 只发布一个发行版：内嵌 `pi` 引擎（jishu agent）的**全
 - 打包时上游 `build-coding-agent-bundle.mjs`（pi v0.85.0 起）以 esbuild 将 `coding-agent` 各模块及依赖打包为混淆的 `dist/bundle/cli.js`（多入口 + 代码分割：cli / rpc-entry / coordinator / index / client + chunks），fork 的 `build-bundle.mjs` 输出 `dist/runtime-deps.json` 依赖清单；打包后清理 TS 源码（`src`）、无用配置（`.git`）等，满足闭源与混淆诉求。
 - 安装器只带一个 `pi-runtime.zip`；应用**首次启动**时由主程序把 agent 运行时解压安装到 `~/.jishu-agent`（v0.9.7 起），实现**开箱即用**与**离线运行**，用户无需手动 `npm install`。
 - 卸载时不清理 agent 本体（升级与卸载都不改动 `~/.jishu-agent`，运行时的安装与更新由主程序启动时处理）；用户数据按「删除用户数据」勾选决定。
+- **引擎进程的名字**（v0.10.1 需求3）：随包的 `pi-runtime.zip` 不动，里面仍叫 `bin/node.exe`；主程序解包安装时把它写成 `~/.jishu-agent/bin/jishu-engine.exe`（非 Windows 平台是 `jishu-engine`），引擎一律用它启动——进程表里 Hub 的引擎不叫 `node.exe`，「结束所有 node 进程」的命令按名字找不到它。改名前装的老安装首次启动自愈：`bin` 下只有 `node.exe` 时复制一份成新名字（旧文件留到下次升级清）。升级时正在运行的引擎不被打断：旧的改名挪开，等用它的进程退出后清扫。安装器的进程清理同时认 `node` 和 `jishu-engine` 两个名字。没有内置运行时、用 PATH 上 node 的机器照旧是 `node`，不在防误杀的范围内。
 
 > v0.7.2 起移除了精简版（Lite），agent 完全随 hub 安装包分发。
 
@@ -68,7 +69,7 @@ node scripts/check-installer.mjs --build-log <构建日志> --must-contain "<这
 
 它只读文件、不启动应用，一共七项：安装包在（路径 / 大小 / 时间）；安装包和主程序里写的版本号；没有产品源码比产物新（前端源码对 `dist/assets/*.js`，Rust 源码和运行时包对主程序）；`--must-contain` 的文字在前端包里找得到，`--exe-must-contain` / `--exe-must-not-contain` 在主程序里找得到 / 找不到；构建日志里有「打包守卫自测通过」和运行时包冒烟通过、`exit=0`，并列出 Rust 的 warning 行；安装包的 SHA-256；仓库里的运行时包和进包的那份逐字节一致，解压冒烟再跑一遍。不给 `--build-log` 时构建日志那一项如实跳过；`--json <路径>` 把结果写成文件。
 
-两点经验：构建之后只提交了测试基建（`scripts/`）的包不用重打，记录里写明包的源码时点即可；命令名在主程序里不一定以完整字面出现（v0.10.1 这次 `set_ambient_light` 找得到、`get_ambient_light` 找不到），`--exe-must-contain` 挑一定找得到的那种——新引擎的版本号、界面文案、日志里的文字。
+两点经验：构建之后只提交了测试基建（`scripts/`）的包不用重打，记录里写明包的源码时点即可；命令名在主程序里不一定以完整字面出现（v0.10.1 这次 `set_ambient_light` 找得到、`get_ambient_light` 找不到），`--exe-must-contain` 挑一定找得到的那种——新引擎的版本号、界面文案、日志里的文字。引擎可执行文件的新名字 `jishu-engine.exe` 也是主程序里一定找得到的字面（v0.10.1 需求3），可以拿它确认这一版改名已经进了包。
 
 ---
 

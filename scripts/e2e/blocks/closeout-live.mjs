@@ -160,17 +160,18 @@ function enginePidFromLog(offset) {
   return m ? Number(m[1]) : null;
 }
 
-/** 所有引擎进程（node … cli.js --mode rpc）：进程号、命令行里的会话号（预热池的没有）、子进程。 */
+/** 所有引擎进程（jishu-engine.exe 跑 cli.js --mode rpc；改名前的 node.exe、以及没有内置运行时时 PATH 上的 node 也认——
+ *  v0.10.1 需求3）：进程号、命令行里的会话号（预热池的没有）、子进程。 */
 async function engineSnapshot() {
   const script = `
 $all = Get-CimInstance Win32_Process
 $byParent = @{}
 foreach ($p in $all) { $k = [string]$p.ParentProcessId; if (-not $byParent.ContainsKey($k)) { $byParent[$k] = @() }; $byParent[$k] += $p }
-$rows = @(foreach ($e in ($all | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*cli.js*' -and $_.CommandLine -like '*--mode rpc*' })) {
+$rows = @(foreach ($e in ($all | Where-Object { $_.Name -in @('jishu-engine.exe','node.exe') -and $_.CommandLine -like '*cli.js*' -and $_.CommandLine -like '*--mode rpc*' })) {
   $sid = ''
   if ($e.CommandLine -match '--session-id\\s+([^\\s"]+)') { $sid = $Matches[1] }
   $kids = @($byParent[[string]$e.ProcessId] | ForEach-Object { "$($_.Name)#$($_.ProcessId)" })
-  [pscustomobject]@{ pid = [int]$e.ProcessId; ppid = [int]$e.ParentProcessId; sid = $sid; exe = $e.ExecutablePath; kids = ($kids -join ',') }
+  [pscustomobject]@{ pid = [int]$e.ProcessId; ppid = [int]$e.ParentProcessId; sid = $sid; exe = $e.ExecutablePath; name = $e.Name; kids = ($kids -join ',') }
 })
 if ($rows.Count -eq 0) { Write-Output '[]' } else { $rows | ConvertTo-Json -Compress }
 `;
@@ -456,7 +457,7 @@ export const closeoutLiveCases = [
         const facts = {
           mode,
           session: fullId.slice(0, 8),
-          engine: `${path.basename(snap.exe || "node.exe")} pid ${pid}${snap.sid ? `（命令行带会话号）` : "（接管预热池，命令行不带会话号）"}`,
+          engine: `${snap.name || path.basename(snap.exe || "")} pid ${pid}${snap.sid ? `（命令行带会话号）` : "（接管预热池，命令行不带会话号）"}`,
           children: snap.kids,
           deleted: r.deleted,
           note: r.note,

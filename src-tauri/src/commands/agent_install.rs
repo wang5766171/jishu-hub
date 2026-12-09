@@ -328,76 +328,22 @@ pub(crate) fn install_pi_bundle_from(source: &std::path::Path) -> Result<String,
     Ok(message)
 }
 
-/// 需求8 装包后反馈：Windows 上正在运行的 exe 映像不能覆盖也不能删除，但可以
-/// 改名（目录项能改，映射的节不动）。把旧的 `bin/node.exe` 改名挪开，再放新
-/// 文件——预热池/会话/残留进程占着它时安装照样能成。旧文件要等用它的进程
-/// 退出后才删得掉，先留在原地，由 [`sweep_parked_nodes`] 清扫。
-/// 非 Windows 或文件不存在返回 None；改名失败报错（这种占用下直接覆盖同样会败）。
-fn park_portable_node(target: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = target;
-        Ok(None)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let node = target.join("bin").join("node.exe");
-        if !node.is_file() {
-            return Ok(None);
-        }
-        let parked = target
-            .join("bin")
-            .join(format!("node.exe.old-{}", uuid::Uuid::new_v4()));
-        std::fs::rename(&node, &parked)
-            .map(|_| Some(parked))
-            .map_err(|error| {
-                format!(
-                    "Failed to move the running {} out of the way: {error}",
-                    node.display()
-                )
-            })
-    }
-}
-
-/// 安装失败回滚时把挪开的旧 node.exe 放回原名（复制可能已经写了新的
-/// `bin/node.exe`，rename 直接盖掉）。
-fn unpark_portable_node(parked: Option<std::path::PathBuf>) {
-    if let Some(parked) = parked {
-        let _ = std::fs::rename(&parked, parked.with_file_name("node.exe"));
-    }
-}
-
-/// 需求8 装包后反馈：清扫挪开的旧 `bin/node.exe.old-*`。用它的进程还活着
-/// 就删不掉（忽略，下次启动/安装再扫），退出后即删。返回删掉的个数。
-pub(crate) fn sweep_parked_nodes(agent_dir: &std::path::Path) -> usize {
-    let Ok(entries) = std::fs::read_dir(agent_dir.join("bin")) else {
-        return 0;
-    };
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_parked = entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with("node.exe.old-")
-            && path.is_file();
-        if is_parked && std::fs::remove_file(&path).is_ok() {
-            removed += 1;
-            log::info!("[agent-install] removed parked {}", path.display());
-        }
-    }
-    removed
-}
-
 /// [`install_pi_bundle_from`] 的内核，目标目录显式传入（单测用临时目录；
 /// 生产入口都经 `install_pi_bundle_from`）。
-/// 序列：备份 `packages` / `node_modules` → 旧 node.exe 改名挪开 → 复制 →
+/// 序列：备份 `packages` / `node_modules` → 引擎可执行文件改名挪开 → 复制 →
 /// 成功删备份并清扫挪开的旧文件；失败把三样都放回去。只做文件操作——
 /// `jishu` 命令 shim 的登记在生产入口里。
+///
+/// 改名挪开（v0.10.0 需求8 装包后反馈）：Windows 上正在运行的 exe 映像不能覆盖也
+/// 不能删除，但可以改名。挪开的两份（v0.10.1 需求3 起）：新名字那一份
+/// `bin/jishu-engine.exe`（正在运行的引擎），和改名前留下的 `bin/node.exe`——这次
+/// 升级把它清掉。还在用它们的进程不打断，文件等它们退了再删（清扫）。规则在
+/// `agent::jishu_self::engine_bin`。
 pub(crate) fn install_pi_bundle_to(
     source: &std::path::Path,
     target: &std::path::Path,
 ) -> Result<String, String> {
+    use crate::agent::jishu_self::engine_bin;
     if !source.exists() {
         return Err(format!(
             "bundled pi-bundle not found at {}",
@@ -411,7 +357,7 @@ pub(crate) fn install_pi_bundle_to(
     // 需求9 #7：backup 自身失败时内部还原（见 backup_managed_pi_runtime），
     // 此处恢复 `?` 直传——旧残缺点已消除。
     let backup = backup_managed_pi_runtime(target)?;
-    let parked = match park_portable_node(target) {
+    let parked = match engine_bin::park_running(target) {
         Ok(parked) => parked,
         Err(e) => {
             let _ = restore_managed_pi_runtime(target, &backup);
@@ -420,11 +366,11 @@ pub(crate) fn install_pi_bundle_to(
     };
     if let Err(e) = copy_dir_recursive(source, target) {
         let _ = restore_managed_pi_runtime(target, &backup);
-        unpark_portable_node(parked);
+        engine_bin::unpark(parked);
         return Err(format!("Failed to copy bundled pi agent files: {}", e));
     }
     let _ = std::fs::remove_dir_all(&backup);
-    sweep_parked_nodes(target);
+    engine_bin::sweep_parked(target);
     Ok("Bundled Jishu Agent runtime installed.".to_string())
 }
 
@@ -664,6 +610,10 @@ mod tests {
     }
 
     // ── v0.10.0 需求8 装包后反馈（CF-1 / CF-2 / CF-3 / CF-11，见需求8 tests/06 §四）──
+    // v0.10.1 需求3 起引擎可执行文件叫 jishu-engine.exe（下称「引擎」），改名前留下的
+    // node.exe 在升级时清掉（批次01 测试清单 B01-CU-3 / B01-CU-4）。
+
+    use crate::agent::jishu_self::engine_bin::{self, ENGINE_FILE_NAME, LEGACY_ENGINE_FILE_NAME};
 
     fn test_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("jishu-install-{tag}-{}", uuid::Uuid::new_v4()));
@@ -681,10 +631,18 @@ mod tests {
         names
     }
 
+    /// `bin/` 下改名挪开的旧文件（`<名字>.old-*`，两类都算）。
     fn parked_names(target: &std::path::Path) -> Vec<String> {
         bin_names(target)
             .into_iter()
-            .filter(|n| n.starts_with("node.exe.old-"))
+            .filter(|n| n.contains(".old-"))
+            .collect()
+    }
+
+    fn parked_of(target: &std::path::Path, prefix: &str) -> Vec<String> {
+        parked_names(target)
+            .into_iter()
+            .filter(|n| n.starts_with(prefix))
             .collect()
     }
 
@@ -692,7 +650,7 @@ mod tests {
     fn sweep_until(target: &std::path::Path, expect: usize) -> usize {
         let mut removed = 0;
         for _ in 0..50 {
-            removed = super::sweep_parked_nodes(target);
+            removed = engine_bin::sweep_parked(target);
             if removed >= expect {
                 break;
             }
@@ -701,23 +659,23 @@ mod tests {
         removed
     }
 
-    /// 造一个「运行中的 node.exe」：把系统自带的 ping.exe 复制成
-    /// `target/bin/node.exe` 并用它起一个常驻进程——真正的 exe 映像，Windows
-    /// 不许覆盖/删除，与预热池占住 node.exe 是同一种占用。drop 时杀掉。
+    /// 造一个「运行中的可执行文件」：把系统自带的 ping.exe 复制成
+    /// `target/bin/<name>` 并用它起一个常驻进程——真正的 exe 映像，Windows
+    /// 不许覆盖/删除，与预热池占住引擎是同一种占用。drop 时杀掉。
     #[cfg(target_os = "windows")]
     struct RunningExe(std::process::Child);
 
     #[cfg(target_os = "windows")]
     impl RunningExe {
-        fn spawn(target: &std::path::Path) -> (Self, Vec<u8>) {
-            let node = target.join("bin").join("node.exe");
-            std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+        fn spawn(target: &std::path::Path, name: &str) -> (Self, Vec<u8>) {
+            let exe = target.join("bin").join(name);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
             let ping = std::env::var("SystemRoot")
                 .map(|root| std::path::PathBuf::from(root).join("System32").join("ping.exe"))
                 .unwrap();
             let original = std::fs::read(&ping).unwrap();
-            std::fs::copy(&ping, &node).unwrap();
-            let mut cmd = std::process::Command::new(&node);
+            std::fs::copy(&ping, &exe).unwrap();
+            let mut cmd = std::process::Command::new(&exe);
             cmd.args(["-n", "120", "127.0.0.1"])
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
@@ -734,11 +692,11 @@ mod tests {
         }
     }
 
-    /// 最小源目录：`bin/node.exe`（与旧文件内容不同）+ 一个包文件。
+    /// 最小源目录（解包之后的样子）：`bin/jishu-engine.exe`（与旧文件内容不同）+ 一个包文件。
     fn write_source(source: &std::path::Path) {
         std::fs::create_dir_all(source.join("bin")).unwrap();
         std::fs::create_dir_all(source.join("packages").join("coding-agent")).unwrap();
-        std::fs::write(source.join("bin").join("node.exe"), b"new node").unwrap();
+        std::fs::write(source.join("bin").join(ENGINE_FILE_NAME), b"new engine").unwrap();
         std::fs::write(
             source.join("packages").join("coding-agent").join("new.js"),
             b"new",
@@ -746,46 +704,161 @@ mod tests {
         .unwrap();
     }
 
-    /// CF-1 + CF-2：旧的 node.exe 正在运行——直接覆盖会败，安装照样成功；
-    /// 旧文件改名留在原地，进程退出后清扫删除。
+    /// CF-1 + CF-2 / B01-CU-3：旧的引擎正在运行——直接覆盖会败，安装照样成功；
+    /// 旧文件改名成 `jishu-engine.exe.old-*` 留在原地，进程退出后清扫删除。
     #[cfg(target_os = "windows")]
     #[test]
-    fn install_succeeds_while_old_node_exe_is_running() {
+    fn install_succeeds_while_the_engine_is_running() {
         let base = test_dir("running");
         let (source, target) = (base.join("source"), base.join("target"));
         write_source(&source);
-        let (mut running, original) = RunningExe::spawn(&target);
-        let node = target.join("bin").join("node.exe");
+        let (mut running, original) = RunningExe::spawn(&target, ENGINE_FILE_NAME);
+        let engine = target.join("bin").join(ENGINE_FILE_NAME);
 
         // 前提：直接覆盖运行中的 exe 会败——否则这个用例没复现到问题。
-        let direct = std::fs::copy(source.join("bin").join("node.exe"), &node);
+        let direct = std::fs::copy(source.join("bin").join(ENGINE_FILE_NAME), &engine);
         assert!(direct.is_err(), "覆盖运行中的 exe 本该失败: {direct:?}");
 
         let message = super::install_pi_bundle_to(&source, &target).unwrap();
         assert!(message.contains("installed"), "{message}");
-        assert_eq!(std::fs::read(&node).unwrap(), b"new node", "新 node.exe 应落位");
+        assert_eq!(
+            std::fs::read(&engine).unwrap(),
+            b"new engine",
+            "新引擎应落位"
+        );
         assert!(target.join("packages/coding-agent/new.js").is_file());
-        let parked = parked_names(&target);
-        assert_eq!(parked.len(), 1, "旧 node.exe 应改名留在 bin");
+        let parked = parked_of(&target, &format!("{ENGINE_FILE_NAME}.old-"));
+        assert_eq!(parked.len(), 1, "旧引擎应改名留在 bin: {parked:?}");
         assert_eq!(
             std::fs::read(target.join("bin").join(&parked[0])).unwrap(),
             original,
             "挪开的旧文件内容不变"
         );
         assert!(running.0.try_wait().unwrap().is_none(), "旧进程不该被打断");
-        assert_eq!(super::sweep_parked_nodes(&target), 0, "进程没退，旧文件删不掉");
+        assert_eq!(
+            engine_bin::sweep_parked(&target),
+            0,
+            "进程没退，旧文件删不掉"
+        );
 
         drop(running);
         assert_eq!(sweep_until(&target, 1), 1, "进程退出后旧文件应被清扫");
-        assert_eq!(bin_names(&target), ["node.exe".to_string()]);
-        assert_eq!(super::sweep_parked_nodes(&target), 0, "再清扫应幂等");
+        assert_eq!(bin_names(&target), [ENGINE_FILE_NAME.to_string()]);
+        assert_eq!(engine_bin::sweep_parked(&target), 0, "再清扫应幂等");
         let _ = std::fs::remove_dir_all(base);
     }
 
-    /// CF-3：复制中途失败 → `packages` / `node_modules` / 旧 node.exe 全部回到原样。
+    /// v0.10.1 需求3 / B01-CU-3（老安装升级）：盘上还是改名前的样子——引擎就一份
+    /// `bin/node.exe`，而且正在运行。升级之后：新引擎落在新名字上，`bin/node.exe` 不再
+    /// 有（改名挪开、等用它的进程退出后清扫）；还在用旧文件的进程不被打断。
     #[cfg(target_os = "windows")]
     #[test]
-    fn failed_copy_restores_everything_including_parked_node() {
+    fn upgrading_from_the_old_name_cleans_it_up_without_interrupting_it() {
+        let base = test_dir("legacy-upgrade");
+        let (source, target) = (base.join("source"), base.join("target"));
+        write_source(&source);
+        let (mut running, original) = RunningExe::spawn(&target, LEGACY_ENGINE_FILE_NAME);
+
+        super::install_pi_bundle_to(&source, &target).unwrap();
+
+        let bin = target.join("bin");
+        let engine = bin.join(ENGINE_FILE_NAME);
+        assert_eq!(
+            std::fs::read(&engine).unwrap(),
+            b"new engine",
+            "新引擎落在新名字上"
+        );
+        assert!(
+            !bin.join(LEGACY_ENGINE_FILE_NAME).exists(),
+            "改名前留下的 {} 不该再有",
+            LEGACY_ENGINE_FILE_NAME
+        );
+        let parked = parked_of(&target, &format!("{LEGACY_ENGINE_FILE_NAME}.old-"));
+        assert_eq!(
+            parked.len(),
+            1,
+            "旧的 {} 应改名挪开: {parked:?}",
+            LEGACY_ENGINE_FILE_NAME
+        );
+        assert_eq!(
+            std::fs::read(bin.join(&parked[0])).unwrap(),
+            original,
+            "挪开的旧文件内容不变"
+        );
+        assert!(parked_of(&target, &format!("{ENGINE_FILE_NAME}.old-")).is_empty());
+        assert!(
+            running.0.try_wait().unwrap().is_none(),
+            "还在用旧文件的进程不该被打断"
+        );
+
+        drop(running);
+        assert_eq!(sweep_until(&target, 1), 1, "进程退出后旧文件应被清扫");
+        assert_eq!(bin_names(&target), [ENGINE_FILE_NAME.to_string()]);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// 老安装升级、旧 node.exe 没有进程在用：升级当场就把它清掉（改名挪开后立刻清扫）。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn upgrading_an_idle_old_install_removes_the_old_name_right_away() {
+        let base = test_dir("legacy-idle");
+        let (source, target) = (base.join("source"), base.join("target"));
+        write_source(&source);
+        let bin = target.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(LEGACY_ENGINE_FILE_NAME), b"old engine").unwrap();
+
+        super::install_pi_bundle_to(&source, &target).unwrap();
+
+        assert_eq!(
+            bin_names(&target),
+            [ENGINE_FILE_NAME.to_string()],
+            "只剩新名字那一份"
+        );
+        assert_eq!(
+            std::fs::read(bin.join(ENGINE_FILE_NAME)).unwrap(),
+            b"new engine"
+        );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// v0.10.0 那一版安装自己挪开的 `node.exe.old-*`（当时有进程占着没删成）与自愈复制
+    /// 留下的半截文件（早就留下的那种）：启动 / 安装时的清扫一并收走（B01-CU-4）。
+    #[test]
+    fn leftovers_from_the_previous_installs_are_swept() {
+        let base = test_dir("sweep");
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let staging = bin.join(format!(
+            "{ENGINE_FILE_NAME}.new-33333333-3333-3333-3333-333333333333"
+        ));
+        for name in [
+            format!("{ENGINE_FILE_NAME}.old-11111111-1111-1111-1111-111111111111"),
+            format!("{LEGACY_ENGINE_FILE_NAME}.old-22222222-2222-2222-2222-222222222222"),
+            "npm.cmd".to_string(),
+        ] {
+            std::fs::write(bin.join(&name), b"leftover").unwrap();
+        }
+        std::fs::write(&staging, b"leftover").unwrap();
+        // 半截文件刚写的那个不收（另一个同时启动的实例可能正在写）；这是一小时前留下的
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staging)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
+
+        assert_eq!(engine_bin::sweep_parked(&base), 3);
+        assert_eq!(bin_names(&base), ["npm.cmd".to_string()]);
+        assert_eq!(engine_bin::sweep_parked(&base), 0);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// CF-3：复制中途失败 → `packages` / `node_modules` / 挪开的引擎文件全部回到原样
+    /// （新名字那一份、改名前留下的 node.exe 都正在运行）。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn failed_copy_restores_everything_including_parked_engine() {
         let base = test_dir("rollback");
         let (source, target) = (base.join("source"), base.join("target"));
         write_source(&source);
@@ -798,7 +871,9 @@ mod tests {
         std::fs::write(target.join("node_modules").join("old.txt"), b"old dep").unwrap();
         // 目标里的 `docs` 是文件、源里是目录 → 复制到这里必败。
         std::fs::write(target.join("docs"), b"in the way").unwrap();
-        let (mut running, original) = RunningExe::spawn(&target);
+        let (mut running, engine_original) = RunningExe::spawn(&target, ENGINE_FILE_NAME);
+        let (mut legacy_running, legacy_original) =
+            RunningExe::spawn(&target, LEGACY_ENGINE_FILE_NAME);
 
         let error = super::install_pi_bundle_to(&source, &target).unwrap_err();
         assert!(error.contains("Failed to copy"), "{error}");
@@ -813,12 +888,19 @@ mod tests {
             b"old dep"
         );
         assert_eq!(std::fs::read(target.join("docs")).unwrap(), b"in the way");
+        let bin = target.join("bin");
         assert_eq!(
-            std::fs::read(target.join("bin").join("node.exe")).unwrap(),
-            original,
-            "旧 node.exe 应回到原名原内容"
+            std::fs::read(bin.join(ENGINE_FILE_NAME)).unwrap(),
+            engine_original,
+            "旧引擎应回到原名原内容"
         );
-        assert!(parked_names(&target).is_empty(), "不应留下 node.exe.old-*");
+        assert_eq!(
+            std::fs::read(bin.join(LEGACY_ENGINE_FILE_NAME)).unwrap(),
+            legacy_original,
+            "改名前留下的 {} 也应回到原处",
+            LEGACY_ENGINE_FILE_NAME
+        );
+        assert!(parked_names(&target).is_empty(), "不应留下 .old-*");
         let leftovers: Vec<String> = std::fs::read_dir(&target)
             .unwrap()
             .flatten()
@@ -827,13 +909,16 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "不应留下备份目录: {leftovers:?}");
         assert!(running.0.try_wait().unwrap().is_none(), "回滚后旧进程应还活着");
+        assert!(legacy_running.0.try_wait().unwrap().is_none());
         drop(running);
+        drop(legacy_running);
         let _ = std::fs::remove_dir_all(base);
     }
 
-    /// CF-11（显式跑）：真实 `third_party/pi-runtime.zip` + 真实便携 node.exe 常驻。
-    /// 安装成功，装好的 node 能跑、装好的 cli 报 `PI_AGENT_VERSION`；进程退出
+    /// CF-11（显式跑）：真实 `third_party/pi-runtime.zip` + 真实引擎常驻。
+    /// 安装成功，装好的引擎能跑、装好的 cli 报 `PI_AGENT_VERSION`；进程退出
     /// 后清扫掉旧文件。zip 不存在（没跑过 pack-pi）时直接返回。
+    /// v0.10.1 需求3：zip 里仍叫 `bin/node.exe`，解包后落成 `bin/jishu-engine.exe`。
     #[cfg(target_os = "windows")]
     #[test]
     #[ignore = "需要 third_party/pi-runtime.zip（构建产物），约 30 秒；cargo test -- --ignored 显式跑"]
@@ -847,11 +932,16 @@ mod tests {
             return;
         }
         let source = crate::agent_runtime_init::extract_zip_to_temp(&zip).unwrap();
+        assert!(
+            !source.join("bin").join(LEGACY_ENGINE_FILE_NAME).exists(),
+            "解包之后不该再有 bin/{}",
+            LEGACY_ENGINE_FILE_NAME
+        );
         let target = test_dir("real");
-        let node = target.join("bin").join("node.exe");
-        std::fs::create_dir_all(node.parent().unwrap()).unwrap();
-        std::fs::copy(source.join("bin").join("node.exe"), &node).unwrap();
-        let mut cmd = std::process::Command::new(&node);
+        let engine = target.join("bin").join(ENGINE_FILE_NAME);
+        std::fs::create_dir_all(engine.parent().unwrap()).unwrap();
+        std::fs::copy(source.join("bin").join(ENGINE_FILE_NAME), &engine).unwrap();
+        let mut cmd = std::process::Command::new(&engine);
         cmd.args(["-e", "setInterval(() => {}, 1000)"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -861,12 +951,20 @@ mod tests {
         let started = std::time::Instant::now();
         super::install_pi_bundle_to(&source, &target).unwrap();
         eprintln!("[CF-11] install took {:?}", started.elapsed());
-        assert_eq!(parked_names(&target).len(), 1);
+        assert_eq!(
+            parked_of(&target, &format!("{ENGINE_FILE_NAME}.old-")).len(),
+            1
+        );
+        assert!(
+            !target.join("bin").join(LEGACY_ENGINE_FILE_NAME).exists(),
+            "装好的运行时里引擎不该叫 {}",
+            LEGACY_ENGINE_FILE_NAME
+        );
 
-        // 装好的 cli（用装好的 node）报编译期版本；agent 目录指到临时目录，不碰真实配置。
+        // 装好的 cli（用装好的引擎）报编译期版本；agent 目录指到临时目录，不碰真实配置。
         let agent_dir = target.join("sandbox-agent");
         std::fs::create_dir_all(&agent_dir).unwrap();
-        let mut version = std::process::Command::new(&node);
+        let mut version = std::process::Command::new(&engine);
         version.args([
             target
                 .join("packages")
@@ -928,7 +1026,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let mut listed = std::process::Command::new(&node);
+        let mut listed = std::process::Command::new(&engine);
         listed
             .arg(&cli)
             .args(["--list-models"])
@@ -950,12 +1048,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&target);
     }
 
-    /// 非 Windows 上 park 是空操作（编译面覆盖）。
+    /// 非 Windows 上改名挪开是空操作（编译面覆盖）。
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn park_is_noop_elsewhere() {
         let base = test_dir("noop");
-        assert_eq!(super::park_portable_node(&base).unwrap(), None);
+        assert!(engine_bin::park_running(&base).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(base);
     }
 }

@@ -34,7 +34,7 @@ Var jishuMsg
 !macroend
 
 ; 进程清理（安装/卸载双侧复用）：hub 主进程按进程名杀（名字唯一）；
-; pi 引擎 node 子进程按安装路径匹配（$$_ / $$env 为 NSIS 的 $ 字面转义，
+; pi 引擎子进程（jishu-engine——v0.10.1 起的名字，改名前叫 node）按进程名加安装路径匹配（$$_ / $$env 为 NSIS 的 $ 字面转义，
 ; 避免被当作 NSIS 变量展开）。
 !macro _JishuKillRunningProcesses
   InitPluginsDir
@@ -42,7 +42,7 @@ Var jishuMsg
   FileOpen $R8 "$PLUGINSDIR\jishu-kill.ps1" w
   ${IfNot} ${Errors}
     FileWrite $R8 'Stop-Process -Name "jishu-hub" -Force -ErrorAction SilentlyContinue$\r$\n'
-    FileWrite $R8 'Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like "$$env:USERPROFILE\.jishu-agent\bin\*" } | Stop-Process -Force -ErrorAction SilentlyContinue$\r$\n'
+    FileWrite $R8 'Get-Process -Name node,jishu-engine -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like "$$env:USERPROFILE\.jishu-agent\bin\*" } | Stop-Process -Force -ErrorAction SilentlyContinue$\r$\n'
     FileClose $R8
     ; nsExec 隐藏执行控制台命令（ExecWait 跑 powershell 会闪控制台黑窗——
     ; 本宏在预检/安装/卸载多点位各执行一次，用户实测「很多弹窗一闪而过」）。
@@ -95,7 +95,7 @@ Var jishuMsg
 
 !macro NSIS_HOOK_PREUNINSTALL
   ; 需求10：卸载侧同防护——先杀进程（否则 POSTUNINSTALL 清理
-  ; .jishu-agent 会被运行中的 node 占用卡住），再验目录可写性；
+  ; .jishu-agent 会被运行中的引擎进程占用卡住），再验目录可写性；
   ; 不可写时引导一键提权重跑卸载器。
   !insertmacro _JishuKillRunningProcesses
   !insertmacro _JishuProbeInstDirWritable

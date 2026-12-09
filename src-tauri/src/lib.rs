@@ -380,7 +380,7 @@ pub fn run() {
             // 事件，引导页（需求4）只消费不触发。
             // v0.10.0 需求8 装包后反馈：经 `ensure_agent_runtime_at_startup`
             // ——多一层闸门，装完之前预热池和新会话不起 pi 进程（否则它们占住
-            // `bin\node.exe`，安装必败，横幅一直挂着）。
+            // 引擎的可执行文件（`bin\jishu-engine.exe`），安装必败，横幅一直挂着）。
             {
                 let runtime_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {

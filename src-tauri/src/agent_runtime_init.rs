@@ -31,12 +31,17 @@ static INIT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 //
 // 修法：① 闸门——启动期安装钩子在跑（或任何安装在跑）时不许起 pi 进程，
 // 预热池补池与新会话首连都等闸门开；② 安装前清空预热池（保留焦点记忆），
-// 安装期间插池复查再拦一道；③ 旧 `bin/node.exe` 改名挪开再放新文件
+// 安装期间插池复查再拦一道；③ 旧的引擎可执行文件改名挪开再放新文件
 // （`commands::agent_install`）；④ 复制步骤带重试；⑤ 失败原因记下来给横幅。
+//
+// v0.10.1 需求3（引擎进程防误杀）：上面说的 `bin\node.exe` 自此起改名成
+// `bin\jishu-engine.exe`——解包时换名（本文件的 extract）、老安装首启自愈复制、升级时
+// 清掉改名前留下的 node.exe，规则都在 `agent::jishu_self::engine_bin`。
 
-/// 启动期安装钩子在跑（含重试）——此时起 pi 进程会占住 `bin\node.exe`。
+/// 启动期安装钩子在跑（含重试）——此时起 pi 进程会占住 `bin\` 下的引擎可执行文件
+/// （v0.10.1 需求3 起叫 `jishu-engine.exe`，改名前叫 `node.exe`）。
 static STARTUP_HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
-/// 运行时文件替换窗口（备份 → 复制 → 回滚）——探活不得在此时起 node
+/// 运行时文件替换窗口（备份 → 复制 → 回滚）——探活不得在此时起引擎进程
 /// （半装的目录上探活必败，还会反过来占住文件挡安装）。
 static RUNTIME_SWAPPING: AtomicBool = AtomicBool::new(false);
 /// 闸门打开时唤醒等闸门的任务（预热补池 / 新会话首连）。
@@ -196,6 +201,20 @@ struct RuntimeRecord {
     /// 旧记录没有这一项：视为「内容未知」→ 重装一次（资源 zip 找得到时）。
     #[serde(default)]
     fingerprint: Option<u64>,
+    /// v0.10.1 需求3：运行时目录布局的代次——2 = 引擎可执行文件叫 jishu-engine（改名前
+    /// 叫 node）。旧记录没有这一项 = 1。代次落后**不重装**：记录已是最新（版本与指纹都
+    /// 对得上）的老安装，启动时走一次本地自愈——复制出新名字那一份，成了才记成当前代次
+    /// （见 [`heal_engine_layout_once`]）；不成功不记，下次启动再来。
+    #[serde(default = "legacy_layout")]
+    layout: u32,
+}
+
+/// 当前这一版的运行时目录布局代次（引擎可执行文件叫 jishu-engine）。
+const RUNTIME_LAYOUT: u32 = 2;
+
+/// 旧记录（没有 layout 这一项）的代次：改名前的那一版。
+fn legacy_layout() -> u32 {
+    1
 }
 
 /// 当前进程用到的资源 zip 的内容指纹（`None` = 还没算 / 找不到资源 zip）。
@@ -321,6 +340,8 @@ pub(crate) fn write_record(record_path: &Path, healed: bool) -> Result<(), Strin
         version: crate::agent::jishu_self::PI_AGENT_VERSION.to_string(),
         healed,
         fingerprint: RUNTIME_FINGERPRINT.get().copied().flatten(),
+        // 解包时引擎已经写成新名字，装完就是当前布局。
+        layout: RUNTIME_LAYOUT,
     })
     .map_err(|e| e.to_string())?;
     crate::util::atomic_write(record_path, body.as_bytes())
@@ -366,6 +387,7 @@ pub(crate) fn extract_zip_to_temp(zip_path: &Path) -> Result<PathBuf, String> {
 
 /// 逐条目解压（仅做 IO，不负责临时目录生命周期——清理归 [`extract_zip_to_temp`]）。
 fn extract_zip_entries(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    use crate::agent::jishu_self::engine_bin;
     let file =
         std::fs::File::open(zip_path).map_err(|e| format!("open {}: {e}", zip_path.display()))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("open zip: {e}"))?;
@@ -381,7 +403,9 @@ fn extract_zip_entries(zip_path: &Path, dest: &Path) -> Result<(), String> {
         let Some(enclosed) = entry.enclosed_name() else {
             continue; // 纯目录项或无法定位的条目跳过
         };
-        let out_path = dest.join(enclosed);
+        // v0.10.1 需求3：压缩包里的引擎还叫 bin/node.exe，落盘时换成新名字
+        // bin/jishu-engine.exe——引擎进程不叫 node（见 engine_bin）。
+        let out_path = dest.join(engine_bin::remap_runtime_entry(&enclosed));
         if entry.is_dir() {
             std::fs::create_dir_all(&out_path).map_err(|e| format!("mkdir {raw_name}: {e}"))?;
             continue;
@@ -416,9 +440,12 @@ pub(crate) async fn ensure_agent_runtime(
         // 需求8 修复A：Ready 秒进不重装 → 存量机器的坏 workspace 链接只能
         // 在这里一次性自愈（详见 heal_once_if_needed）。
         heal_once_if_needed(&record_path);
-        // 需求8 装包后反馈：上次安装挪开的旧 node.exe，用它的进程退了就删掉。
+        // v0.10.1 需求3：改名前装的老安装——bin 下只有 node.exe 时复制一份成
+        // jishu-engine.exe（已经在就只核对一下，不花工夫）。
+        heal_engine_layout_once(&record_path);
+        // 需求8 装包后反馈：上次安装挪开的旧引擎文件，用它的进程退了就删掉。
         if let Some(dir) = record_path.parent() {
-            crate::commands::agent_install::sweep_parked_nodes(dir);
+            crate::agent::jishu_self::engine_bin::sweep_parked(dir);
         }
         return Ok(AgentRuntimeState::Ready);
     }
@@ -432,7 +459,73 @@ pub(crate) async fn ensure_agent_runtime(
     open_spawn_gate();
     // 需求8 装包后反馈：失败原因留给横幅——用户看得到为什么没装上。
     set_last_error(result.as_ref().err().cloned());
+    // v0.10.1 需求3：这次没换成新的运行时（有会话在跑 / 开发态没有资源包）——盘上那份
+    // 改名前的安装至少把引擎换成新名字，之后的会话不再跑在 node.exe 上。
+    if result.is_err() {
+        heal_engine_layout_once(&record_path);
+    }
     result
+}
+
+/// v0.10.1 需求3：老安装自愈。`bin/` 下只有改名前的 node.exe、没有 jishu-engine.exe 时
+/// 复制一份成新名字（规则见 `engine_bin::copy_legacy_into_engine`：旧文件留着、复制后
+/// 逐字节校验）；新名字那一份在了，就把记录里的布局代次记成当前的——旧记录从此不再
+/// 逐次改写。复制不成功只记日志：解析退回旧名字，下次启动（或环境检测页手动更新）再来。
+fn heal_engine_layout_once(record_path: &Path) {
+    use crate::agent::jishu_self::engine_bin;
+    heal_engine_layout_with(record_path, engine_bin::copy_legacy_into_engine);
+}
+
+fn heal_engine_layout_with<F>(record_path: &Path, heal: F)
+where
+    F: FnOnce(&Path) -> Result<crate::agent::jishu_self::engine_bin::LegacyCopy, String>,
+{
+    use crate::agent::jishu_self::engine_bin::{self, LegacyCopy};
+    let Some(dir) = record_path.parent().map(Path::to_path_buf) else {
+        return;
+    };
+    match heal(&dir) {
+        Ok(LegacyCopy::Copied) => {
+            log::info!(
+                "[agent-runtime] engine copied to {}",
+                dir.join("bin").join(engine_bin::ENGINE_FILE_NAME).display()
+            );
+        }
+        Ok(LegacyCopy::Present) => {}
+        // 没有内置引擎（走 PATH 的机器 / 还没装）：没什么可记的，下次启动再看。
+        Ok(LegacyCopy::NoLegacy) => return,
+        Err(e) => {
+            log::warn!("[agent-runtime] engine rename heal deferred: {e}");
+            return;
+        }
+    }
+    mark_engine_layout(record_path);
+}
+
+/// 把记录里的布局代次记成当前的（已经是了就不动文件）。原子写（临时文件替换）。
+fn mark_engine_layout(record_path: &Path) {
+    let Ok(content) = std::fs::read_to_string(record_path) else {
+        return;
+    };
+    let Ok(record) = serde_json::from_str::<RuntimeRecord>(&content) else {
+        return;
+    };
+    if record.layout >= RUNTIME_LAYOUT {
+        return;
+    }
+    crate::agent::jishu_self::paths::assert_write_stays_in_test_home(record_path);
+    let mut current = record;
+    current.layout = RUNTIME_LAYOUT;
+    let body = match serde_json::to_string_pretty(&current) {
+        Ok(body) => body,
+        Err(e) => {
+            log::warn!("[agent-runtime] serialize runtime record (layout) failed: {e}");
+            return;
+        }
+    };
+    if let Err(e) = crate::util::atomic_write(record_path, body.as_bytes()) {
+        log::warn!("[agent-runtime] write runtime record (layout) failed: {e}");
+    }
 }
 
 /// 实际安装序列（持锁段）：解压 → 复制（备份/回滚）→ MCP/扩展确保 → 记录。
@@ -460,7 +553,7 @@ async fn install_runtime_locked(
 
     emit_progress(app, "install", "copying pi runtime to ~/.jishu-agent");
     // 每次尝试前清空预热池（保留焦点记忆）：池里的 pi 进程跑在
-    // `bin\node.exe` 上，不清就复制必败。
+    // `bin\` 下的引擎可执行文件上，不清就复制必败。
     let output = match with_install_retries(
         INSTALL_ATTEMPTS,
         INSTALL_RETRY_DELAY,
@@ -597,6 +690,9 @@ mod tests {
         let parsed = read_record(&record).unwrap();
         assert!(body.contains("\"fingerprint\""), "fingerprint 键应落盘: {body}");
         assert!(parsed.fingerprint.is_none());
+        // v0.10.1 需求3：布局代次随记录落盘（装完就是新布局）。
+        assert!(body.contains("\"layout\""), "layout 键应落盘: {body}");
+        assert_eq!(parsed.layout, RUNTIME_LAYOUT);
         let legacy =
             serde_json::to_string_pretty(&serde_json::json!({"version": expected})).unwrap();
         std::fs::write(&record, legacy).unwrap();
@@ -605,6 +701,8 @@ mod tests {
             Some(expected),
             "旧格式记录（无 healed 字段）应正常读出版本"
         );
+        // v0.10.1 需求3：改名前写下的记录没有 layout，读成改名前的那一代。
+        assert_eq!(read_record(&record).unwrap().layout, legacy_layout());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -653,6 +751,7 @@ mod tests {
             version,
             healed: true,
             fingerprint,
+            layout: RUNTIME_LAYOUT,
         };
         // 指纹未知：只比版本
         assert!(runtime_up_to_date_with(&rec(version(), None), None));
@@ -662,6 +761,12 @@ mod tests {
         assert!(runtime_up_to_date_with(&rec(version(), Some(7)), Some(7)));
         assert!(!runtime_up_to_date_with(&rec(version(), Some(8)), Some(7)));
         assert!(!runtime_up_to_date_with(&rec("1.0.0".into(), Some(7)), Some(7)));
+        // v0.10.1 需求3：布局代次不参与「是否最新」——代次落后的老安装走自愈，不重装。
+        let old_layout = RuntimeRecord {
+            layout: legacy_layout(),
+            ..rec(version(), Some(7))
+        };
+        assert!(runtime_up_to_date_with(&old_layout, Some(7)));
     }
 
     #[test]
@@ -717,7 +822,14 @@ mod tests {
             std::fs::read(out.join("packages/coding-agent/dist/cli.js")).unwrap(),
             b"console.log(1)"
         );
-        assert!(out.join("bin/node.exe").is_file());
+        // v0.10.1 需求3（B01-CU-2）：压缩包里引擎叫 bin/node.exe，落盘的是新名字。
+        let bin = out.join("bin");
+        assert!(bin.join(ENGINE_FILE_NAME).is_file(), "引擎应落成新名字");
+        assert_eq!(std::fs::read(bin.join(ENGINE_FILE_NAME)).unwrap(), b"bin");
+        assert!(
+            !bin.join(LEGACY_ENGINE_FILE_NAME).exists(),
+            "不该再写 bin/ 下的 node"
+        );
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&out);
     }
@@ -815,5 +927,158 @@ mod tests {
         test_hooks::set_last_error(None);
         let status = crate::commands::agent_install::agent_runtime_status().unwrap();
         assert!(status["last_error"].is_null());
+    }
+
+    // ── v0.10.1 需求3 引擎进程防误杀（批次01 测试清单 B01-CU-5 / B01-CU-6）──
+
+    use crate::agent::jishu_self::engine_bin::{
+        LegacyCopy, ENGINE_FILE_NAME, LEGACY_ENGINE_FILE_NAME,
+    };
+
+    /// 一个改名前装下的运行时目录：`bin/` 下只有 node.exe，记录里没有布局代次。
+    fn legacy_layout_dir(body: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("jishu-layout-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin").join(LEGACY_ENGINE_FILE_NAME), body).unwrap();
+        let record = dir.join("agent-runtime.json");
+        std::fs::write(
+            &record,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": crate::agent::jishu_self::PI_AGENT_VERSION,
+                "healed": true,
+                "fingerprint": 7
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        (dir, record)
+    }
+
+    /// B01-CU-5：记录已是最新、`bin/` 下只有改名前的 node.exe → 自愈出逐字节一致的
+    /// jishu-engine.exe，旧文件留着；记录只多出布局代次，其余不动；再来一次不改记录。
+    #[test]
+    fn legacy_layout_is_healed_in_place_and_marked_in_the_record() {
+        let body = b"the old engine";
+        let (dir, record) = legacy_layout_dir(body);
+        assert_eq!(read_record(&record).unwrap().layout, legacy_layout());
+
+        heal_engine_layout_once(&record);
+
+        let bin = dir.join("bin");
+        assert_eq!(std::fs::read(bin.join(ENGINE_FILE_NAME)).unwrap(), body);
+        assert_eq!(
+            std::fs::read(bin.join(LEGACY_ENGINE_FILE_NAME)).unwrap(),
+            body,
+            "旧文件应原样留着（下次升级再清）"
+        );
+        let parsed = read_record(&record).unwrap();
+        assert_eq!(parsed.layout, RUNTIME_LAYOUT);
+        assert_eq!(
+            (parsed.version.as_str(), parsed.healed, parsed.fingerprint),
+            (crate::agent::jishu_self::PI_AGENT_VERSION, true, Some(7))
+        );
+        let marked = std::fs::read_to_string(&record).unwrap();
+
+        heal_engine_layout_once(&record);
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            marked,
+            "代次已是当前的：不再改写记录"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B01-CU-6：自愈没成（复制失败）→ 记录原样不动，下次启动再来；没有内置引擎可复制时
+    /// 也不记；成了才记。
+    #[test]
+    fn layout_heal_marks_the_record_only_once_the_engine_is_there() {
+        let (dir, record) = legacy_layout_dir(b"engine");
+        let before = std::fs::read_to_string(&record).unwrap();
+
+        heal_engine_layout_with(&record, |_| Err("disk full".to_string()));
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            before,
+            "没成就不动记录"
+        );
+
+        heal_engine_layout_with(&record, |_| Ok(LegacyCopy::NoLegacy));
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+        assert_eq!(read_record(&record).unwrap().layout, legacy_layout());
+
+        heal_engine_layout_with(&record, |_| Ok(LegacyCopy::Copied));
+        assert_eq!(read_record(&record).unwrap().layout, RUNTIME_LAYOUT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 新名字那一份已经在（上次复制成了、没来得及记）→ 不复制，只把代次补记上。
+    #[test]
+    fn an_engine_that_is_already_there_only_gets_the_record_marked() {
+        let (dir, record) = legacy_layout_dir(b"engine");
+        let bin = dir.join("bin");
+        std::fs::rename(
+            bin.join(LEGACY_ENGINE_FILE_NAME),
+            bin.join(ENGINE_FILE_NAME),
+        )
+        .unwrap();
+
+        heal_engine_layout_once(&record);
+
+        assert_eq!(read_record(&record).unwrap().layout, RUNTIME_LAYOUT);
+        assert!(!bin.join(LEGACY_ENGINE_FILE_NAME).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 记录读不出来时什么都不做——坏记录归「重装」那条路，这里不去改写它。
+    #[test]
+    fn marking_a_missing_or_corrupt_record_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("jishu-layout-mark-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        mark_engine_layout(&dir.join("missing.json"));
+
+        let corrupt = dir.join("corrupt.json");
+        std::fs::write(&corrupt, "not json").unwrap();
+        mark_engine_layout(&corrupt);
+        assert_eq!(std::fs::read_to_string(&corrupt).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 按 home 定位的写入点：换上临时 home 后自愈写的是临时 home 下的 `.jishu-agent`；
+    /// 要写的记录落在临时 home 外面时，停在写之前（隔离被绕开时不往用户目录写）。
+    #[test]
+    fn layout_heal_writes_only_inside_the_temp_home() {
+        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let agent = crate::agent::jishu_self::paths::agent_root().unwrap();
+        let bin = agent.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(LEGACY_ENGINE_FILE_NAME), b"engine").unwrap();
+        let record = agent.join("agent-runtime.json");
+        std::fs::write(&record, serde_json::json!({ "version": "any" }).to_string()).unwrap();
+
+        heal_engine_layout_once(&record);
+
+        assert!(record.starts_with(home.path()), "记录应在临时 home 里");
+        assert_eq!(read_record(&record).unwrap().layout, RUNTIME_LAYOUT);
+        assert!(bin.join(ENGINE_FILE_NAME).is_file());
+
+        let outside =
+            std::env::temp_dir().join(format!("jishu-layout-outside-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&outside).unwrap();
+        let outside_record = outside.join("agent-runtime.json");
+        std::fs::write(
+            &outside_record,
+            serde_json::json!({ "version": "any" }).to_string(),
+        )
+        .unwrap();
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            mark_engine_layout(&outside_record);
+        }))
+        .is_err();
+        assert!(refused, "要往临时 home 外面写的没有被拦住");
+        assert_eq!(
+            read_record(&outside_record).unwrap().layout,
+            legacy_layout()
+        );
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }
