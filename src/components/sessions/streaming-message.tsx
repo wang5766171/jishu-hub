@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useCallback, memo, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useCallback, memo, useRef, useState } from "react";
 import { Loader2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { retryLine } from "@/lib/retry-reason";
@@ -23,9 +23,13 @@ import { dedupeInteractionItems, isInteractionToolName, isInteractionToolUseBloc
 import { PhaseDivider, ThinkingBlock } from "./conversation-content";
 import { CompactionElapsed } from "./compaction-elapsed";
 import { SessionNoticeLine } from "./session-notice-line";
+import { StreamingCodeBlockOverrideContext, StreamingPre } from "./streaming-code-block-override";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS_COMPLETE = [rehypeHighlight];
+/** Markdown 的组件映射是固定值——每次渲染新建对象会让 Markdown 组件白白重渲染。
+ *  `pre` 走 [`StreamingPre`]：外面没说要换画法时就是默认的 `<pre>`。 */
+const STREAM_MARKDOWN_COMPONENTS = { a: ArtifactLink, pre: StreamingPre };
 
 interface StreamingMessageProps {
   /** Session id (pending or real) whose streaming state to render. */
@@ -58,6 +62,8 @@ interface StreamingMessageProps {
 export const StreamingMessage = memo(function StreamingMessage({ sessionId, isComplete = false, userMessage, userToolIds, scrollContainerRef, isAwayFromBottomRef, agentDisplayName, onEditUserMessage }: StreamingMessageProps) {
   const state = useSessionStream(sessionId);
   const { t } = useTranslation();
+  // 外面有没有人说「直播里的代码块换个画法」（缺省没有：所有会话照旧）。
+  const codeBlockOverride = useContext(StreamingCodeBlockOverrideContext);
   // v0.8.1 需求7：用户消息气泡内 pill 显示插件中文名（id→显示名映射）。
   const toolNames = useSessionToolNames(sessionId);
   const toolCats = useSessionToolCats(sessionId);
@@ -438,9 +444,9 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                                   remarkPlugins={REMARK_PLUGINS}
                                   rehypePlugins={isComplete ? REHYPE_PLUGINS_COMPLETE : undefined}
                                   urlTransform={jishuUrlTransform}
-                                  components={{ a: ArtifactLink }}
+                                  components={STREAM_MARKDOWN_COMPONENTS}
                                 >
-                                  {item.block.text}
+                                  {codeBlockOverride?.shield ? codeBlockOverride.shield(item.block.text) : item.block.text}
                                 </ReactMarkdown>
                               </div>
                             );

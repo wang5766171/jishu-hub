@@ -27,6 +27,7 @@ import { useCommandCenter } from "../use-command-center";
 import { useNow } from "../use-now";
 import type { AnswerValue, RequestRecord } from "../types";
 import { InlineNotice } from "./inline-notice";
+import { PlanFailedCard } from "./plan-failed-card";
 import { RecentProgress } from "./recent-progress";
 import { StepActions, type OpenSessionFn } from "./step-actions";
 
@@ -342,6 +343,9 @@ export function AttentionPanel({ onOpenSession }: { onOpenSession?: OpenSessionF
               executorAgentId={detail.task.executor_agent_id}
               onOpenSession={onOpenSession}
             />
+          ) : item.type === "plan" ? (
+            // 出方案没拿到（超时 / 连续几次都没拿到 / 你点了停止）：重试 / 调整方案 / 取消任务。
+            <PlanFailedCard key={item.key} reason={item.reason} />
           ) : (
             <RequestCard key={item.key} item={item} />
           ),

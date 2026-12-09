@@ -95,6 +95,11 @@ pub(super) struct PendingDispatch {
     pub kind: String,
     /// 出方案轮次开头的那条「正在出方案」分隔线已经发过界面（[`CommandCenterService::take_plan_turn_announcement`]）。
     pub announced: bool,
+    /// 引擎已经不等这一轮了（等到了设置的时限，v0.10.1 需求4 L3）。那一轮还在跑：记录留到它结束，
+    /// 事件门照「出方案轮次」对待——它余下的文字不发给界面，不再以普通回答的样子流进会话。
+    pub timed_out: bool,
+    /// 超时之后那条改了说法的分隔线已经发过界面（[`CommandCenterService::take_plan_turn_retitle`]）。
+    pub retitled: bool,
 }
 
 /// 这个会话上引擎正在问分派者的那一轮，界面上怎么对待。
@@ -291,12 +296,30 @@ impl Runtime {
                 // 有人正等着这一轮的回音就交给它；没人等 = 是人在会话页里和分派者说话、它答完了
                 // （v0.10.0 公司实测反馈轮装包后第二轮）：先把这一轮拿着的发言权还回去（引擎的调用
                 // 可能正等着它），再留给巡检去看它有没有要让引擎做的事。
+                //
+                // 引擎已经超时、不再等的那一轮（`timed_out`）到这时才结束：回音没人收，丢掉；超时之后
+                // 人要是已经在这一轮里说了话，按人的那一轮收尾（还发言权、看它有没有要引擎做的事），
+                // 不能把人的这一轮当成那一次已作废的提问吞掉。
                 if let Some(pending) = self.pending_dispatch.remove(&task_id) {
-                    let _ = pending.tx.send(reply);
-                    // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
-                    // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
-                    if let Some(tracked) = self.sessions.get_mut(canonical) {
-                        tracked.tool_actions.clear();
+                    if !pending.timed_out {
+                        let _ = pending.tx.send(reply.clone());
+                        // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
+                        // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
+                        if let Some(tracked) = self.sessions.get_mut(canonical) {
+                            tracked.tool_actions.clear();
+                        }
+                    } else if self.lead_turns.remove(&task_id).is_some() {
+                        let tool_actions = self
+                            .sessions
+                            .get_mut(canonical)
+                            .map(|tracked| std::mem::take(&mut tracked.tool_actions))
+                            .unwrap_or_default();
+                        self.work.push_back(Work::LeadReplied {
+                            task_id,
+                            reply,
+                            tool_actions,
+                        });
+                        wake = true;
                     }
                 } else {
                     self.lead_turns.remove(&task_id);
@@ -352,6 +375,10 @@ impl Absorbed {
 /// 引擎自己不认识任何一家智能体（v0.10.0 终审 Z-P1-7）。
 pub type LeadActionToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// 「这家智能体叫什么」的判定：收智能体号、答显示名（叫不出是 `None`）。由接入层交给引擎
+/// （[`CommandCenterService::set_agent_label_probe`]，见 `step_agent.rs`）：时间线里写到执行者时用显示名。
+pub type AgentLabelProbe = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// 指挥台服务。构造出来就是 `Arc`：后台任务各自持有一份。
 pub struct CommandCenterService {
     pub(super) store: Store,
@@ -364,7 +391,12 @@ pub struct CommandCenterService {
     /// 写时间线才出现（v0.10.0 需求2 装包后第九轮反馈）。
     changed: Arc<dyn Fn(&str) + Send + Sync>,
     rt: Mutex<Runtime>,
-    tick_lock: tokio::sync::Mutex<()>,
+    // v0.10.1 需求6：`handoff.rs` 换执行者重做时，步骤落库到交接登记完之间要攥住它不让巡检推进。
+    pub(super) tick_lock: tokio::sync::Mutex<()>,
+    /// 跨智能体会话共享（v0.10.1 需求6）：某一步换人重做时在步骤会话上切段要用的几样东西——聚合会话库、
+    /// 怎么读一个原生会话、记录文件放哪。接入层在服务建好之后交给引擎（[`Self::set_handoff_hooks`]，
+    /// 见 `handoff.rs`）；没交给 = 换执行者重做不带前一位执行者的记录，照常从头做。
+    pub(super) handoff: std::sync::OnceLock<Arc<super::handoff::HandoffHooks>>,
     pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// 等待（超时、退避）用的计时器；与 `clock` 配套（测试里一起换成假的）。
     pub(super) timer: Arc<dyn Timer + Send + Sync>,
@@ -373,6 +405,9 @@ pub struct CommandCenterService {
     /// （[`Self::set_lead_action_tool_probe`]：能力位 + 随包扩展开没开）。引擎自己不认识任何一家智能体
     /// （v0.10.0 终审 Z-P1-7）；没告诉过 = 都不带，主智能体一律在回复末尾写动作块。
     lead_action_tool: Mutex<LeadActionToolProbe>,
+    /// 「这家智能体叫什么」——接入层建服务之后告诉引擎（[`Self::set_agent_label_probe`]，见 `step_agent.rs`）：
+    /// 时间线里写到执行者时用显示名，不露内部代号；没告诉过 = 都叫不出名字。
+    pub(super) agent_labels: Mutex<AgentLabelProbe>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     jobs: Arc<AtomicUsize>,
@@ -435,10 +470,12 @@ impl CommandCenterService {
             changed,
             rt: Mutex::new(Runtime::default()),
             tick_lock: tokio::sync::Mutex::new(()),
+            handoff: std::sync::OnceLock::new(),
             clock,
             timer,
             dispatcher_cwd,
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
+            agent_labels: Mutex::new(Arc::new(|_| None)),
             wake: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
             #[cfg(test)]
@@ -1185,7 +1222,21 @@ impl CommandCenterService {
             return None;
         }
         let kind = self.asking_kind(session_key)?;
+        // 引擎已经超时、不再等的这一轮：分隔线照实说（v0.10.1 需求4 L3）。
+        if self.plan_turn_timed_out(session_key) {
+            return super::talk::plan_turn_timeout_title(&kind);
+        }
         super::talk::plan_turn_title(&kind)
+    }
+
+    /// 这个分派者会话上引擎问着的那一轮，是不是已经超时、引擎不再等了（那一轮还在跑）。只读内存。
+    fn plan_turn_timed_out(&self, session_key: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))
+            .filter(|t| t.role == Role::Dispatcher)
+            .and_then(|t| rt.pending_dispatch.get(&t.task_id))
+            .is_some_and(|pending| pending.timed_out)
     }
 
     /// 界面对账「这一轮还在跑吗」用的判据（`chat::chat_turn_active`）：进程表说在跑

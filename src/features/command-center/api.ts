@@ -15,6 +15,7 @@ import type {
   AnswerValue,
   CommandCenterAgent,
   CommandCenterProject,
+  CommandCenterStep,
   CommandCenterTask,
   CreateTaskInput,
   LeadInfo,
@@ -67,6 +68,7 @@ function createTaskArgs(input: CreateTaskInput) {
     executorProvider: input.executorProvider,
     executorModel: input.executorModel,
     autoRun: input.autoRun,
+    executorMode: input.executorMode,
   };
 }
 
@@ -161,6 +163,22 @@ export function retryCommandCenterStep(stepId: string): Promise<void> {
 
 export function skipCommandCenterStep(stepId: string): Promise<void> {
   return invokeCommand<void>("command_center_skip_step", { stepId });
+}
+
+/**
+ * 改某一步的执行者（v0.10.1 需求4「按步骤指定执行智能体」）。只对分步指定的任务、只对还没开始的步骤
+ * 生效；`agentId` 为 null = 改回任务的默认执行者。返回改完的步骤。
+ */
+export function setCommandCenterStepAgent(stepId: string, agentId: string | null): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_set_step_agent", { stepId, agentId });
+}
+
+/**
+ * 「没拿到方案」之后重试（v0.10.1 需求4）：还没有方案的任务重新请分派者出方案。
+ * 和重新分派一样等到方案出来才返回（可能要几分钟）。
+ */
+export function retryCommandCenterPlan(taskId: string): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_retry_plan", { taskId });
 }
 
 // ── 执行者请求 ────────────────────────────────────────────────────────

@@ -40,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { useActionState } from "../use-action-state";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
+import { planStatusOf } from "../executor-mode";
 import { useModelLabel } from "../use-model-label";
 import type { ModelRef } from "../types";
 import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../labels";
@@ -49,6 +50,7 @@ import { BatchGroupView } from "./batch-group";
 import { InlineNotice } from "./inline-notice";
 import { BOARD_HUB_CLEAR_CLASS } from "./right-sidebar";
 import { PlanConfirmPanel } from "./plan-confirm-panel";
+import { PlanStatusLine } from "./plan-status-line";
 import type { OpenSessionFn } from "./step-actions";
 import { TierSelector } from "./tier-selector";
 import { LeadConversation } from "./lead-conversation";
@@ -236,14 +238,20 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 会话模式：这一栏就是常规会话页，原样铺满——不套看板那层「限宽居中 + 边距」的壳，表头也不另起
   // 一行（2026-12-01 公司实测：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块，用户：「应该和
   // 常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。任务名与状态在标题栏的任务条里，
-  // 任务级动作（重新分派 / 取消 / 删除）在看板。动作出错时的提示浮在会话页顶上，不挤占它。
+  // 任务级动作（重新分派 / 取消 / 删除）在看板。动作出错时的提示浮在会话页顶上，不挤占它；
+  // 出方案没拿到方案时的那一行状态也在这个位置（v0.10.1 需求4 L3 / L4）。
+  const planStatus = planStatusOf(detail);
+  const showErrorInChat = !confirming && action.error !== null;
   if (viewMode === "chat") {
     return (
       <div className="relative flex h-full min-h-0 flex-col" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
         <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} focusNonce={chatFocusNonce} />
-        {!confirming && action.error !== null && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
-            <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
+        {(planStatus !== null || showErrorInChat) && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-center gap-2 p-2">
+            {planStatus !== null && <PlanStatusLine status={planStatus} />}
+            {showErrorInChat && (
+              <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
+            )}
           </div>
         )}
       </div>

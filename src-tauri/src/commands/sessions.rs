@@ -167,24 +167,34 @@ pub(crate) async fn list_sessions(
     // 打了标的会话）。不传 = 常规会话区：打了标的会话不列。
     include_lead: Option<bool>,
 ) -> Result<Vec<session::Session>, String> {
-    let mut sessions = {
+    let registry = {
         let s = state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
-        s.registry
-            .require_agent(&agent_id)?
-            .list_sessions(&encoded_name)?
+        s.registry.clone()
     };
-    if !include_lead.unwrap_or(false) {
-        // 主智能体（分派者）的会话按会话号在档案库里打着标，不是常规会话——哪家的智能体、在哪个
-        // 目录都一样，认标记（`00` §二十四，用户裁决：「只能给会话ID打标记」）。
-        let lead = crate::commands::command_center::lead_session_ids(&cc);
+    let include_lead = include_lead.unwrap_or(false);
+    // 主智能体（分派者）的会话按会话号在档案库里打着标，不是常规会话——哪家的智能体、在哪个
+    // 目录都一样，认标记（`00` §二十四，用户裁决：「只能给会话ID打标记」）。
+    let lead = if include_lead {
+        std::collections::HashSet::new()
+    } else {
+        crate::commands::command_center::lead_session_ids_off_thread(&cc).await
+    };
+    // 读会话文件、查聚合会话库都是阻塞 IO：放阻塞线程池，不占异步工作线程。
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sessions = registry.require_agent(&agent_id)?.list_sessions(&encoded_name)?;
         sessions = without_lead_sessions(sessions, &lead);
-    }
-    for session in &mut sessions {
-        strip_user_injected_blocks(&mut session.messages);
-    }
-    Ok(sessions)
+        // v0.10.1 需求6（跨智能体会话共享）：切换过智能体的聚合会话归当前智能体名下、就是一个普通
+        // 会话；收进聚合会话的原生会话不再在原来那家名下单列。
+        crate::session_handoff::augment_list(&registry, &agent_id, &mut sessions)?;
+        for session in &mut sessions {
+            strip_user_injected_blocks(&mut session.messages);
+        }
+        Ok(sessions)
+    })
+    .await
+    .map_err(|e| format!("读取会话列表的后台任务异常结束：{e}"))?
 }
 
 /// 去掉打了标的会话（没有标记时原样返回，不白复制一遍）。
@@ -210,6 +220,11 @@ pub(crate) async fn get_session_messages(
     session_id: String,
     encoded_name: String,
 ) -> Result<Vec<session::Message>, String> {
+    // v0.10.1 需求6：切换过智能体的聚合会话，当前一段的会话号还没出来时这条会话的键是临时键——
+    // 这一段还没有消息（回空）；前面几家智能体的分段由会话页另取。
+    if crate::session_handoff::is_segment_key(&agent_id, &session_id) {
+        return Ok(Vec::new());
+    }
     let s = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
@@ -337,6 +352,8 @@ pub(crate) async fn delete_agent_session(
         log::warn!("[session-pinned] 删除会话时清理钉住条目失败 {session_id}：{e}");
     }
     crate::memory_inject::remove_session_state(&session_id);
+    // v0.10.1 需求6：这条原生会话被收进过聚合会话的——聚合会话不再成立，一并去掉。
+    crate::session_handoff::forget_session(&agent_id, &session_id);
     Ok(())
 }
 

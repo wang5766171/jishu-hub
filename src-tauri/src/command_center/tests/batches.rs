@@ -126,11 +126,12 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
+             ALTER TABLE tasks DROP COLUMN executor_mode;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 6, "当前程序支持的是 v6");
+    assert_eq!(SCHEMA_VERSION, 7, "当前程序支持的是 v7");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -897,6 +898,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
         path: PROJECT_A.into(),
         name: "alpha".into(),
     }];
+    // 分步指定的任务：可选的执行智能体列给分派者（统一执行者的不列，v0.10.1 需求4 T1）。
     let prompt = batch_prompt(
         "给 alpha 项目补上登录功能",
         Some("登录接口有测试"),
@@ -905,6 +907,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
         &projects,
         false,
         EXECUTOR,
+        ExecutorMode::PerStep,
         &[EXECUTOR.into(), "other-agent".into()],
         None,
     );
@@ -945,6 +948,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
         &projects,
         false,
         EXECUTOR,
+        ExecutorMode::Unified,
         &[EXECUTOR.into()],
         Some("步骤「s9」的项目不在可用项目清单里"),
     );
@@ -1072,6 +1076,7 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
             "ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
+             ALTER TABLE tasks DROP COLUMN executor_mode;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1119,6 +1124,7 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
         conn.execute_batch(
             "ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
+             ALTER TABLE tasks DROP COLUMN executor_mode;
              PRAGMA user_version = 4;",
         )
         .unwrap();

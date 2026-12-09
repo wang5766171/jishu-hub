@@ -18,6 +18,12 @@ import { argsOf, installBackend } from "./__fixtures__/mock-backend";
 import { makeDetail, makeLeadInfo, makeStep, makeStepInfo, makeTask } from "./__fixtures__/test-data";
 import type { SessionKernelContext } from "@/features/session-kernel/plugins/types";
 
+// 面板里每一行都要「智能体显示名」那个钩子（use-agent-label：分步指定的「执行：X」、需求6 的「之前：A」都用它），它读
+// @/agents 的上下文。这里的用例外面没有真的提供者（真钩子在 Provider 之外返回 null），换成固定的替身，用例自给自足。
+vi.mock("@/agents", () => ({
+  useAgent: () => ({ chatAgentId: "jishu-self", agents: [] }),
+}));
+
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
 vi.mock("@/hooks/use-invoke", () => ({

@@ -575,6 +575,23 @@ pub(crate) async fn send_turn(
     lead_block: &str,
     new_session_worktree: Option<&str>,
 ) -> Result<ChatSession, String> {
+    // v0.10.1 需求6（跨智能体会话共享）：这条会话是切换过智能体的聚合会话的新一段、而且登记着要带
+    // 内部提示词——取出来附在这条消息后面（只挂新一段的第一条；取走即清，消息重新组装也不会挂第二遍）。
+    // 这一条最终没发出去（下面任何一步出错返回）由它自己放回去，下一条还带着。
+    let mut handoff = crate::session_handoff::HandoffTake::take(&agent_id, session_id.as_deref());
+    let handoff_block = handoff.block().to_string();
+    let lead_with_handoff;
+    let lead_block = if handoff_block.is_empty() {
+        lead_block
+    } else {
+        lead_with_handoff = [lead_block, handoff_block.as_str()]
+            .iter()
+            .filter(|part| !part.is_empty())
+            .copied()
+            .collect::<Vec<&str>>()
+            .join("\n\n");
+        lead_with_handoff.as_str()
+    };
     // v0.9.7 需求5 E2：project_root 兜底换算（空 → 默认空间；正常路径不受影响）。
     let project_path = crate::project::resolve_project_root_or_default(&project_path);
     // v0.9.7 需求14：会话级模型注入——显式 override（调用方指定）优先，其次
@@ -718,6 +735,7 @@ pub(crate) async fn send_turn(
                     .await
                 {
                     Ok(()) => {
+                        handoff.sent();
                         return Ok(ChatSession {
                             agent_id,
                             session_id: sid.clone(),
@@ -803,6 +821,7 @@ pub(crate) async fn send_turn(
 
     let app_for_resolve = app.clone();
     let sid_for_resolve = pending_session_id.clone();
+    let agent_id_for_handoff = agent_id.clone();
 
     let spawn_signature = agent_runtime::acp_turn_signature(&prepared).unwrap_or_default();
     let handle = match agent_runtime::start_gui_turn(
@@ -835,6 +854,8 @@ pub(crate) async fn send_turn(
             // v0.9.6 需求6 F3：pending 消息记录同点迁移（首条消息以临时 id
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);
+            // v0.10.1 需求6：聚合会话新一段的临时键换成真实会话号（这一段从此按真实号找得到）。
+            crate::session_handoff::resolve_segment_key(&agent_id_for_handoff, &sid_for_resolve, real_id);
             // v0.10.1 需求5：目录里已经给智能体看过的候选随 id 解析搬家（首条消息
             // 以临时号记的，第二条消息起按真实号判「有没有新候选」）。
             let _ = agent::equipment_db::shown_rename_session(&sid_for_resolve, real_id);
@@ -879,6 +900,16 @@ pub(crate) async fn send_turn(
             }
         }
     }
+    // v0.10.1 需求6：聚合会话新一段的真实会话号这一刻已经拿到的（不经解析回调的通道），临时键同样换成
+    // 真实号；提示词已经交给运行时，这一条到此为止。
+    if let Some(real_id) = handle
+        .acp
+        .as_ref()
+        .and_then(|acp| acp.resolved_session_id())
+    {
+        crate::session_handoff::resolve_segment_key(&agent_id, &pending_session_id, &real_id);
+    }
+    handoff.sent();
 
     Ok(ChatSession {
         agent_id: handle.agent_id,

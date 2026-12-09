@@ -1,0 +1,659 @@
+/**
+ * v0.10.1 需求4「任务指挥台优化完善」的前端单测：按步骤指定执行智能体（S4–S7、决策清单 E25–E30）、
+ * 动作块还没写完时的占位（L2）、出方案没拿到方案时的状态行与「需要你处理」里的那张卡（L3 / L4）。
+ *
+ * 对应清单：docs/v0.10.1/需求4-任务指挥台优化完善/批次/批次01-实施/测试/测试清单.md 的 B01-CU-1 / CU-2
+ * 和界面用例 B01-CG-5 ~ CG-10 的组件层。新建任务表单（B01-CG-5）在 pages/command-center-executor-mode.test.tsx。
+ */
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { streamStore } from "@/hooks/use-stream-store";
+import type { StreamChunk } from "@/types";
+import { StreamingMessage } from "@/components/sessions/streaming-message";
+import { BlockRenderersProvider } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
+import { COMMAND_CENTER_ACTION_NOTE_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-action-note";
+import { CommandCenterContext, type CommandCenterState } from "./use-command-center";
+import {
+  canSwitchExecutor,
+  executorIdOf,
+  executorOptionOf,
+  executorOptions,
+  isPerStep,
+  planFailureOf,
+  planStatusOf,
+  switchedExecutor,
+} from "./executor-mode";
+import { ACTION_BLOCK_PENDING_LANGUAGE, LeadActionStreamShield, shieldLeadActionBlocks } from "./lead-action-stream";
+import { deriveAttentionItems } from "./attention-items";
+import { AttentionPanel } from "./components/attention-panel";
+import { PlanConfirmPanel } from "./components/plan-confirm-panel";
+import { CommandCenterPlanCard, LeadTaskContext } from "./components/plan-card";
+import { PlanStatusLine } from "./components/plan-status-line";
+import { StepCard } from "./components/step-card";
+import { CommandCenterStepPanelBody } from "./components/step-session-panel";
+import { makeDetail, makeEvent, makeLeadInfo, makeStep, makeStepInfo, makeTask } from "./__fixtures__/test-data";
+import type { CommandCenterAgent, CommandCenterStep, CommandCenterTask, TaskDetail, TaskStatus } from "./types";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock("@/hooks/use-invoke", () => ({
+  invokeCommand: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
+// 智能体显示名和头像：和页面级用例同一个替身（真的 AgentLogo 要主题提供者）。
+vi.mock("@/agents", () => ({
+  useAgent: () => ({
+    chatAgentId: "jishu-self",
+    agents: [
+      { id: "jishu-self", display_name: "Jishu Agent", capabilities: [] },
+      { id: "claude_code", display_name: "Claude Code", capabilities: [] },
+    ],
+  }),
+}));
+vi.mock("@/agents/AgentLogo", () => ({
+  AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
+}));
+
+const agents = (): CommandCenterAgent[] => [
+  { id: "jishu-self", builtin: true, label: "Jishu Agent", usable: true, unusable_reason: null },
+  { id: "claude_code", builtin: false, label: "Claude Code", usable: true, unusable_reason: null },
+  { id: "codex", builtin: false, label: "Codex", usable: false, unusable_reason: "not_installed" },
+];
+
+function stateOf(overrides: Partial<CommandCenterState> = {}): CommandCenterState {
+  return {
+    agents: agents(),
+    projects: [],
+    candidatesReady: true,
+    projectLabel: () => "jishu-hub",
+    tasks: [],
+    listLoading: false,
+    listError: null,
+    selectedTaskId: null,
+    detail: null,
+    detailLoading: false,
+    detailError: null,
+    setStepAgent: vi.fn(async () => {}),
+    retryPlan: vi.fn(async () => {}),
+    ...overrides,
+  } as unknown as CommandCenterState;
+}
+
+const perStepTask = (overrides: Partial<CommandCenterTask> = {}): CommandCenterTask =>
+  makeTask({ status: "confirming", executor_mode: "per_step", ...overrides });
+
+const step = (overrides: Partial<CommandCenterStep> = {}): CommandCenterStep =>
+  makeStep({ session_id: null, status: "queued", started_at: null, ...overrides });
+
+const executorLine = (container: HTMLElement, stepId: string) =>
+  container.querySelector(`[data-step-id="${stepId}"] [data-step-executor]`)?.textContent ?? null;
+
+const option = (value: string) => document.querySelector(`[role="option"][data-option="${value}"]`) as HTMLElement | null;
+
+beforeEach(() => {
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+    switch (cmd) {
+      case "command_center_step_for_session":
+        return stepInfoById[String(args.sessionId)] ?? null;
+      case "command_center_lead_task_for_session":
+        return null;
+      case "get_model_picker_options":
+        return [
+          { value: "zhipu/glm-5.3", label: "智谱 · glm-5.3", thinking_levels: ["off"], reasoning: false },
+          { value: "zhipu/flash", label: "智谱 · flash", thinking_levels: ["off"], reasoning: false },
+        ];
+      case "get_active":
+        return activeModels[String(args.agentId)] ?? null;
+      case "command_center_list_tasks":
+        return [];
+      case "command_center_attention_count":
+        return 0;
+      default:
+        return null;
+    }
+  });
+});
+
+/** 面板用例用的「会话 → 属于哪一步」。 */
+let stepInfoById: Record<string, ReturnType<typeof makeStepInfo>> = {};
+/** 「换了执行者的步骤」当前激活模型：按智能体 id。 */
+let activeModels: Record<string, { provider: string; model: string } | null> = {};
+
+afterEach(() => {
+  stepInfoById = {};
+  activeModels = {};
+  vi.restoreAllMocks();
+});
+
+// ── 纯规则 ─────────────────────────────────────────────────────────────────
+
+describe("执行者方式的规则（和后端 executor_mode.rs 同口径）", () => {
+  it("只有任务上记着分步指定才算；换没换执行者、能不能换都只看步骤自己", () => {
+    expect(isPerStep(makeTask({ executor_mode: "per_step" }))).toBe(true);
+    expect(isPerStep(makeTask({ executor_mode: "unified" }))).toBe(false);
+    expect(isPerStep(null)).toBe(false);
+
+    const task = perStepTask({ executor_agent_id: "jishu-self" });
+    expect(executorIdOf(step(), task)).toBe("jishu-self");
+    expect(executorIdOf(step({ agent_id: "claude_code" }), task)).toBe("claude_code");
+    // 写的正是默认那一个、或只有空白：不算换。
+    expect(switchedExecutor(step({ agent_id: "jishu-self" }), task)).toBe(false);
+    expect(switchedExecutor(step({ agent_id: "   " }), task)).toBe(false);
+    expect(switchedExecutor(step({ agent_id: "claude_code" }), task)).toBe(true);
+
+    for (const status of ["queued", "ready", "running", "completed", "failed", "interrupted", "blocked", "skipped", "cancelled"] as const) {
+      expect(canSwitchExecutor(step({ status })), status).toBe(status === "queued" || status === "ready");
+    }
+  });
+
+  it("换执行者的候选：第一项是「默认（任务的默认执行者）」，不能用的照常列出、写明原因、禁用", () => {
+    const options = executorOptions({
+      agents: agents(),
+      defaultLabel: "默认（Jishu Agent）",
+      labelOf: (id) => ({ "jishu-self": "Jishu Agent", claude_code: "Claude Code", codex: "Codex" })[id] ?? "未识别的智能体",
+      unusableOf: (agent) => `${agent.label}（未安装）`,
+      iconOf: (id) => <i data-icon={id} />,
+    });
+    expect(options.map((item) => [item.value, item.label, item.disabled ?? false])).toEqual([
+      ["", "默认（Jishu Agent）", false],
+      ["jishu-self", "Jishu Agent", false],
+      ["claude_code", "Claude Code", false],
+      ["codex", "Codex（未安装）", true],
+    ]);
+    // 下拉当前选中的值：步骤指定了就是它，否则是「默认」那一项。
+    expect(executorOptionOf(step())).toBe("");
+    expect(executorOptionOf(step({ agent_id: "claude_code" }))).toBe("claude_code");
+  });
+});
+
+// ── S5：步骤卡 ─────────────────────────────────────────────────────────────
+
+describe("步骤卡：统一执行者的任务不多显示，分步指定的任务每一步都写执行者", () => {
+  it("统一执行者：和以前一样，没有「执行：」那一行，也没有「…」", () => {
+    const task = makeTask({ status: "active" });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <StepCard step={step({ status: "running" })} executorAgentId="jishu-self" task={task} />
+      </CommandCenterContext.Provider>,
+    );
+    expect(container.querySelector("[data-step-executor]")).toBeNull();
+    expect(container.querySelector("[data-step-more]")).toBeNull();
+    expect(container.textContent).toContain("步骤 1 · 写验证码组件");
+  });
+
+  it("分步指定：每一步都写「执行：X」；「…」只在还没开始的步骤上（E26 / E27）", () => {
+    const task = perStepTask({ status: "active" });
+    const steps = [
+      step({ id: "s-queued", position: 1 }),
+      step({ id: "s-ready", position: 2, status: "ready" }),
+      step({ id: "s-running", position: 3, status: "running", session_id: "sess-3" }),
+      step({ id: "s-done", position: 4, status: "completed", agent_id: "claude_code" }),
+      step({ id: "s-failed", position: 5, status: "failed" }),
+    ];
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <ul>
+          {steps.map((item) => (
+            <StepCard key={item.id} step={item} executorAgentId="jishu-self" task={task} />
+          ))}
+        </ul>
+      </CommandCenterContext.Provider>,
+    );
+    expect(executorLine(container, "s-queued")).toBe("执行：Jishu Agent");
+    expect(executorLine(container, "s-ready")).toBe("执行：Jishu Agent");
+    expect(executorLine(container, "s-running")).toBe("执行：Jishu Agent");
+    expect(executorLine(container, "s-done")).toBe("执行：Claude Code");
+    expect(executorLine(container, "s-failed")).toBe("执行：Jishu Agent");
+    expect([...container.querySelectorAll("[data-step-more]")].map((el) => el.closest("li")?.getAttribute("data-step-id"))).toEqual([
+      "s-queued",
+      "s-ready",
+    ]);
+  });
+
+  it("分步指定：换了执行者的步骤写它自己当前的激活模型（S8）；任务定格的模型不往它身上套", async () => {
+    activeModels = { claude_code: { provider: "anthropic", model: "claude-sonnet" } };
+    const task = perStepTask({ status: "active", executor_provider: "zhipu", executor_model: "glm-5.3" });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <ul>
+          <StepCard step={step({ id: "s-own" })} executorAgentId="jishu-self" task={task} />
+          <StepCard step={step({ id: "s-switched", position: 2, agent_id: "claude_code" })} executorAgentId="jishu-self" task={task} />
+        </ul>
+      </CommandCenterContext.Provider>,
+    );
+    // 默认执行者那一步用的就是任务定格的模型：只写执行者，不重复写模型。
+    expect(executorLine(container, "s-own")).toBe("执行：Jishu Agent");
+    // 换了执行者、任务又定格了模型：问那一家自己的激活模型，写它（S8）。
+    await waitFor(() => expect(executorLine(container, "s-switched")).toBe("执行：Claude Code · claude-sonnet"));
+    // 问的是那一家自己的激活模型。
+    expect(invokeMock.mock.calls.filter((call) => call[0] === "get_active").map((call) => call[1]?.agentId)).toEqual(["claude_code"]);
+  });
+
+  it("「…」里换执行者：选了就把下拉画出来，选中别家 = 改这一步的执行者；选「默认」= 改回默认", () => {
+    const setStepAgent = vi.fn(async () => {});
+    const task = perStepTask({ status: "active" });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <ul>
+          <StepCard step={step({ id: "s-1" })} executorAgentId="jishu-self" task={task} />
+          <StepCard step={step({ id: "s-2", position: 2, agent_id: "claude_code" })} executorAgentId="jishu-self" task={task} />
+        </ul>
+      </CommandCenterContext.Provider>,
+    );
+    fireEvent.click(container.querySelector('[data-step-id="s-1"] [data-step-more]') as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
+    const picker = container.querySelector('[data-step-id="s-1"] [data-picker="step-agent"]') as HTMLElement;
+    expect(picker).toHaveAttribute("data-value", "");
+    expect(picker).toHaveAccessibleName("执行智能体");
+    // 候选：默认 + 全部智能体（不能用的禁用并写原因）。
+    fireEvent.click(picker);
+    expect(screen.getByRole("option", { name: "默认（Jishu Agent）" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Codex（未安装）" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(option("claude_code") as HTMLElement);
+    expect(setStepAgent).toHaveBeenCalledTimes(1);
+    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code");
+
+    // 已经换过的那一步：打开它的下拉，选中的就是那一家；选「默认」改回去。
+    fireEvent.click(container.querySelector('[data-step-id="s-2"] [data-step-more]') as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
+    const switched = container.querySelector('[data-step-id="s-2"] [data-picker="step-agent"]') as HTMLElement;
+    expect(switched).toHaveAttribute("data-value", "claude_code");
+    fireEvent.click(switched);
+    fireEvent.click(option("") as HTMLElement);
+    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null);
+  });
+
+  it("换不了的时候后端拒绝：原因写在卡片里", async () => {
+    const setStepAgent = vi.fn(async () => {
+      throw new Error("只有还没开始的步骤可以换执行者（步骤 2「写验证码组件」现在是「执行中」）");
+    });
+    const task = perStepTask({ status: "active" });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <StepCard step={step({ id: "s-1", position: 2 })} executorAgentId="jishu-self" task={task} />
+      </CommandCenterContext.Provider>,
+    );
+    fireEvent.click(container.querySelector("[data-step-more]") as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
+    fireEvent.click(container.querySelector('[data-picker="step-agent"]') as HTMLElement);
+    fireEvent.click(option("claude_code") as HTMLElement);
+    expect(await screen.findByRole("alert")).toHaveTextContent("只有还没开始的步骤可以换执行者");
+  });
+
+  it("方案待确认的卡片只读：没有「…」（换执行者由方案确认面板给的下拉负责）", () => {
+    const task = perStepTask();
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <StepCard step={step()} executorAgentId="jishu-self" task={task} locked />
+      </CommandCenterContext.Provider>,
+    );
+    expect(container.querySelector("[data-step-more]")).toBeNull();
+    expect(executorLine(container, "task-1-s1")).toBe("执行：Jishu Agent");
+  });
+});
+
+// ── S4：方案确认面板 ────────────────────────────────────────────────────────
+
+describe("方案确认面板：分步指定的任务每张卡带执行者选择，每一步默认选着默认执行者", () => {
+  it("三张卡都带下拉、默认都是默认执行者；换完第 2 步才出「全部恢复默认」，恢复只动改过的", () => {
+    const setStepAgent = vi.fn(async () => {});
+    const task = perStepTask();
+    const steps = [step({ id: "s-1", position: 1 }), step({ id: "s-2", position: 2 }), step({ id: "s-3", position: 3 })];
+    const { container, rerender } = render(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <PlanConfirmPanel task={task} steps={steps} executorAgentId="jishu-self" />
+      </CommandCenterContext.Provider>,
+    );
+    const pickers = [...container.querySelectorAll('[data-picker="plan-agent"]')];
+    expect(pickers).toHaveLength(3);
+    for (const picker of pickers) expect(picker).toHaveAttribute("data-value", "");
+    expect(container.querySelector("[data-step-more]")).toBeNull();
+    expect(container.querySelector("[data-plan-reset-executors]")).toBeNull();
+    expect(container.textContent).toContain("每一步默认用默认执行者，可以逐步切换");
+
+    // 像真人那样把第 2 步换成 Claude Code。
+    fireEvent.click(pickers[1] as HTMLElement);
+    fireEvent.click(option("claude_code") as HTMLElement);
+    expect(setStepAgent).toHaveBeenCalledWith("s-2", "claude_code");
+
+    // 后端改完、界面重查：第 2 步是 Claude Code，这时才出「全部恢复默认」。
+    rerender(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <PlanConfirmPanel
+          task={task}
+          steps={[steps[0]!, step({ id: "s-2", position: 2, agent_id: "claude_code" }), steps[2]!]}
+          executorAgentId="jishu-self"
+        />
+      </CommandCenterContext.Provider>,
+    );
+    const reset = container.querySelector("[data-plan-reset-executors]") as HTMLElement;
+    expect(reset).toHaveTextContent("全部恢复默认");
+    fireEvent.click(reset);
+    expect(setStepAgent).toHaveBeenCalledTimes(2);
+    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null);
+  });
+
+  it("统一执行者的任务：确认面板和以前一样，没有执行者选择，也没有「全部恢复默认」", () => {
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <PlanConfirmPanel task={makeTask({ status: "confirming" })} steps={[step()]} executorAgentId="jishu-self" />
+      </CommandCenterContext.Provider>,
+    );
+    expect(container.querySelector('[data-picker="plan-agent"]')).toBeNull();
+    expect(container.querySelector("[data-step-executor]")).toBeNull();
+    expect(container.querySelector("[data-plan-reset-executors]")).toBeNull();
+  });
+});
+
+// ── S6：会话里的方案卡片 ───────────────────────────────────────────────────
+
+describe("会话里的方案卡片：每一步显示执行者，待确认时可以直接切换", () => {
+  const code = JSON.stringify({
+    latest: true,
+    batch_no: 1,
+    reason: null,
+    adjusted: false,
+    plan: { title: "登录功能", steps: [{ id: "s1", title: "写接口", instruction: "做", project: "D:\\work\\jishu-hub", depends_on: [] }] },
+  });
+
+  function mount(task: CommandCenterTask, steps: CommandCenterStep[], status: TaskStatus, setStepAgent = vi.fn(async () => {})) {
+    const state = stateOf({
+      setStepAgent,
+      detail: makeDetail({ task, steps, events: [] }),
+    });
+    return render(
+      <CommandCenterContext.Provider value={state}>
+        <LeadTaskContext.Provider value={{ taskId: task.id, taskStatus: status }}>
+          <CommandCenterPlanCard code={code} />
+        </LeadTaskContext.Provider>
+      </CommandCenterContext.Provider>,
+    );
+  }
+
+  it("分步指定、待确认：每一步写执行者；还没开始的步骤带下拉，换了调用同一份操作", () => {
+    const setStepAgent = vi.fn(async () => {});
+    const { container } = mount(
+      perStepTask(),
+      [step({ id: "s-1", position: 1 }), step({ id: "s-2", position: 2, agent_id: "claude_code" })],
+      "confirming",
+      setStepAgent,
+    );
+    expect([...container.querySelectorAll("[data-plan-card-executor]")].map((el) => el.textContent)).toEqual([
+      "执行：Jishu Agent",
+      "执行：Claude Code",
+    ]);
+    const pickers = [...container.querySelectorAll('[data-picker="plan-card-agent"]')];
+    expect(pickers.map((picker) => picker.getAttribute("data-value"))).toEqual(["", "claude_code"]);
+    fireEvent.click(pickers[0] as HTMLElement);
+    // 不能用的那一家选不了（禁用并写明原因），能选的选上就是改这一步。
+    expect(screen.getByRole("option", { name: "Codex（未安装）" })).toBeDisabled();
+    fireEvent.click(option("claude_code") as HTMLElement);
+    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code");
+  });
+
+  it("分步指定、已经在跑：只显示执行者，不给切换（只有还没开始的能换）", () => {
+    const { container } = mount(
+      perStepTask({ status: "active" }),
+      [step({ id: "s-1", position: 1, status: "running", session_id: "sess-1" })],
+      "active",
+    );
+    expect(container.querySelector("[data-plan-card-executor]")).toHaveTextContent("执行：Jishu Agent");
+    expect(container.querySelector('[data-picker="plan-card-agent"]')).toBeNull();
+  });
+
+  it("统一执行者：卡片上不显示执行者（E27）", () => {
+    const { container } = mount(makeTask({ status: "confirming" }), [step()], "confirming");
+    expect(container.querySelector("[data-plan-card-executor]")).toBeNull();
+    expect(container.querySelector('[data-picker="plan-card-agent"]')).toBeNull();
+  });
+});
+
+// ── S7：右上角「任务」弹窗 ─────────────────────────────────────────────────
+
+describe("右上角「任务」弹窗：分步指定的任务每一步显示执行者，「本步骤」也显示", () => {
+  const ctx = (sessionId: string | null) => ({ sessionId, sessionMeta: { projectPath: "D:\\work\\jishu-hub" }, closePanel: vi.fn() }) as never;
+
+  it("步骤会话：每一步的名字下面写「执行：X」；本步骤也写", async () => {
+    stepInfoById = {
+      "sess-step": makeStepInfo({
+        executor_mode: "per_step",
+        steps: [
+          makeStepInfo().steps[0]!,
+          { ...makeStepInfo().steps[1]!, agent_id: "claude_code" },
+        ],
+      }),
+    };
+    const { container } = render(<CommandCenterStepPanelBody ctx={ctx("sess-step")} />);
+    await waitFor(() => expect(container.querySelectorAll("[data-panel-step-executor]")).toHaveLength(2));
+    expect([...container.querySelectorAll("[data-panel-step-executor]")].map((el) => el.textContent)).toEqual([
+      "执行：Jishu Agent",
+      "执行：Claude Code",
+    ]);
+    expect(container.querySelector("[data-panel-step-executor-current]")).toHaveTextContent("执行：Jishu Agent");
+  });
+
+  it("主会话：同样每一步写；统一执行者的任务不写", async () => {
+    stepInfoById = {};
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "command_center_lead_task_for_session" ? makeLeadInfo({ executor_mode: "per_step" }) : null,
+    );
+    const first = render(<CommandCenterStepPanelBody ctx={ctx("sess-lead")} />);
+    await waitFor(() => expect(first.container.querySelectorAll("[data-panel-step-executor]")).toHaveLength(2));
+    expect(first.container.querySelector("[data-panel-step-executor-current]")).toBeNull();
+    first.unmount();
+
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "command_center_lead_task_for_session" ? makeLeadInfo() : null));
+    const unified = render(<CommandCenterStepPanelBody ctx={ctx("sess-lead")} />);
+    await waitFor(() => expect(unified.container.querySelector("[data-panel-step-list]")).not.toBeNull());
+    expect(unified.container.querySelector("[data-panel-step-executor]")).toBeNull();
+    expect(unified.container.textContent).toContain("全部步骤");
+  });
+});
+
+// ── L3 / L4：状态行与「没有拿到方案」的卡 ──────────────────────────────────
+
+describe("出方案没拿到方案：会话里的状态行照时间线写，「需要你处理」里给重试 / 调整 / 取消", () => {
+  const gaveUp = "等待分派者回应超时，任务需要处理：出方案超过 120 秒还没拿到可执行的方案。可以重试、调整方案或取消任务";
+
+  it("planStatusOf：第 k 次没拿到、正在重试 → retrying；放弃后任务在「需要你处理」→ gaveUp；翻篇了就不写", () => {
+    const task = (status: TaskStatus) => makeTask({ status });
+    expect(planStatusOf(null)).toBeNull();
+    expect(planStatusOf(makeDetail({ task: task("dispatching") }))).toBeNull();
+    const retrying = makeDetail({
+      task: task("dispatching"),
+      events: [makeEvent({ seq: 1 }), makeEvent({ seq: 2, kind: "dispatch_failed", text: "第 1 次没有拿到可执行的方案：…，正在重试（第 1 / 3 次）" })],
+    });
+    expect(planStatusOf(retrying)).toEqual({ kind: "retrying", text: "第 1 次没有拿到可执行的方案：…，正在重试（第 1 / 3 次）" });
+    // 任务已经不在出方案了：这一笔不再写。
+    expect(planStatusOf(makeDetail({ task: task("attention"), events: retrying.events }))).toBeNull();
+
+    const gave = makeDetail({
+      task: task("attention"),
+      steps: [],
+      events: [makeEvent({ seq: 1 }), makeEvent({ seq: 5, kind: "dispatch_gave_up", text: gaveUp })],
+    });
+    expect(planStatusOf(gave)).toEqual({ kind: "gave_up", text: gaveUp });
+    // 带步骤的任务放弃之后按步骤重算状态：不必一直提醒。
+    expect(planStatusOf({ ...gave, task: task("active") })).toBeNull();
+    // 人点了重试（新的一轮开始了）：上一笔翻篇。
+    expect(planStatusOf({ ...gave, events: [...gave.events, makeEvent({ seq: 9, kind: "plan_retry_requested", text: "已重试" })] })).toBeNull();
+    // 方案落地了：也不写。
+    expect(planStatusOf({ ...gave, task: task("confirming"), events: [...gave.events, makeEvent({ seq: 9, kind: "plan_adopted", text: "" })] })).toBeNull();
+  });
+
+  it("planFailureOf：任务停在「需要你处理」且一个步骤都没有才算；原因取时间线上最后那一句", () => {
+    expect(planFailureOf(null)).toBeNull();
+    expect(planFailureOf(makeDetail())).toBeNull();
+    const detail: TaskDetail = {
+      ...makeDetail({ task: makeTask({ status: "attention" }) }),
+      steps: [],
+      events: [makeEvent({ kind: "dispatch_gave_up", text: "第一句" }), makeEvent({ seq: 2, kind: "plan_retry_requested", text: "已重试" }), makeEvent({ seq: 3, kind: "dispatch_gave_up", text: "你点了停止" })],
+    };
+    expect(planFailureOf(detail)).toBe("你点了停止");
+    expect(planFailureOf({ ...detail, task: makeTask({ status: "active" }) })).toBeNull();
+    // 处理面板里它排最前面。
+    const items = deriveAttentionItems(detail, 0);
+    expect(items[0]).toEqual({ type: "plan", key: "plan", reason: "你点了停止" });
+  });
+
+  it("状态行：照时间线那一句写，重试中带着在动的标记", () => {
+    const retrying = render(<PlanStatusLine status={{ kind: "retrying", text: "第 1 次没有拿到可执行的方案，正在重试（第 1 / 3 次）" }} />);
+    expect(retrying.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "retrying");
+    expect(retrying.container.querySelector("[data-plan-status-text]")).toHaveTextContent("正在重试（第 1 / 3 次）");
+    retrying.unmount();
+    const gave = render(<PlanStatusLine status={{ kind: "gave_up", text: gaveUp }} />);
+    expect(gave.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "gave_up");
+    expect(gave.getByRole("status")).toHaveTextContent("出方案超过 120 秒");
+  });
+
+  it("「需要你处理」里的卡：写明原因；重试走重试、调整方案要写一句、取消是两段式", async () => {
+    const retryPlan = vi.fn(async () => {});
+    const replanTask = vi.fn(async () => {});
+    const cancelTask = vi.fn(async () => {});
+    const state = stateOf({
+      retryPlan,
+      replanTask,
+      cancelTask,
+      detail: makeDetail({
+        task: makeTask({ status: "attention" }),
+        steps: [],
+        events: [makeEvent({ kind: "dispatch_gave_up", text: "你点了停止，这次没有拿到方案，任务需要你处理。可以重试、调整方案或取消任务" })],
+      }),
+    });
+    const { container } = render(
+      <CommandCenterContext.Provider value={state}>
+        <AttentionPanel />
+      </CommandCenterContext.Provider>,
+    );
+    const card = container.querySelector("[data-plan-failed]") as HTMLElement;
+    expect(card).toHaveTextContent("没有拿到方案");
+    expect(card).toHaveTextContent("你点了停止，这次没有拿到方案");
+
+    fireEvent.click(within(card).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(retryPlan).toHaveBeenCalledWith("task-1"));
+
+    fireEvent.click(within(card).getByRole("button", { name: "调整方案" }));
+    const note = within(card).getByRole("textbox", { name: "调整要求" });
+    fireEvent.change(note, { target: { value: "先只做登录页" } });
+    fireEvent.click(within(card).getByRole("button", { name: "按这句话重新分派" }));
+    await waitFor(() => expect(replanTask).toHaveBeenCalledWith("task-1", "先只做登录页"));
+
+    fireEvent.click(within(card).getByRole("button", { name: "取消任务" }));
+    fireEvent.click(within(card).getByRole("button", { name: "再点一次确认" }));
+    await waitFor(() => expect(cancelTask).toHaveBeenCalledWith("task-1"));
+  });
+});
+
+// ── L2：动作块还没写完 ─────────────────────────────────────────────────────
+
+const FENCE = "```";
+
+describe("L2：动作块围栏的扫描（只认带 jishu-action 语言标记的起始行）", () => {
+  it("围栏起始之后、还没闭合：从起始行起换成占位；闭合了就不动", () => {
+    const open = `${FENCE}jishu-action\n{"type": "replan", "inst`;
+    expect(shieldLeadActionBlocks(`好的，我来调整。\n\n${open}`)).toBe(
+      `好的，我来调整。\n\n${FENCE}${ACTION_BLOCK_PENDING_LANGUAGE}\n${FENCE}`,
+    );
+    // 只有起始行、内容还没来。
+    expect(shieldLeadActionBlocks(`${FENCE}jishu-action`)).toBe(`${FENCE}${ACTION_BLOCK_PENDING_LANGUAGE}\n${FENCE}`);
+    // 闭合了：原样（交给现有解析）。
+    const closed = `${FENCE}jishu-action\n{"type": "replan", "instruction": "去掉依赖"}\n${FENCE}`;
+    expect(shieldLeadActionBlocks(`好的。\n\n${closed}`)).toBeNull();
+  });
+
+  it("语言标记还没打完的那一行也收进占位；别的代码块一个字不动", () => {
+    expect(shieldLeadActionBlocks(`等等。\n${FENCE}jishu-act`)).toBe(`等等。\n${FENCE}${ACTION_BLOCK_PENDING_LANGUAGE}\n${FENCE}`);
+    // 只有三个反引号、还看不出是哪种：不动。
+    expect(shieldLeadActionBlocks(`${FENCE}`)).toBeNull();
+    // 普通代码块：没闭合也不动（B01-CU-2）。
+    const js = `const a = 1;`;
+    for (const language of ["js", "python", "json", "jishu-action-x", "Jishu-Action"]) {
+      expect(shieldLeadActionBlocks(`${FENCE}${language}\n${js}`), language).toBeNull();
+    }
+    // 波浪线围栏里的反引号围栏是内容，不算。
+    expect(shieldLeadActionBlocks(`~~~\n${FENCE}jishu-action\n{"a": 1}\n~~~`)).toBeNull();
+    expect(shieldLeadActionBlocks(`~~~\n${FENCE}jishu-action\n{"a": 1}`)).toBeNull();
+    // 句子中间的行内反引号不算围栏。
+    expect(shieldLeadActionBlocks(`看 ${FENCE}jishu-action${FENCE} 这个格式`)).toBeNull();
+    // 四个反引号的围栏：照样认，收尾要四个。
+    expect(shieldLeadActionBlocks("````jishu-action\n{}\n``")).toBe(`${FENCE}${ACTION_BLOCK_PENDING_LANGUAGE}\n${FENCE}`);
+  });
+});
+
+describe("L2：直播里的动作块", () => {
+  const sessionId = "session-lead-action-stream";
+  let frameSeq = 0;
+  const queued = new Map<number, FrameRequestCallback>();
+  const runFrames = () => {
+    const due = [...queued.values()];
+    queued.clear();
+    for (const frame of due) frame(0);
+  };
+  const push = (delta: string) =>
+    act(() => {
+      streamStore.push(sessionId, { session_id: sessionId, event_type: "text_delta", data: { kind: "text_delta", delta } } as StreamChunk);
+      runFrames();
+    });
+  const mount = (shielded: boolean) => {
+    const message = <StreamingMessage sessionId={sessionId} />;
+    return render(
+      <BlockRenderersProvider enabled={new Set([COMMAND_CENTER_ACTION_NOTE_PLUGIN_ID])}>
+        {shielded ? <LeadActionStreamShield>{message}</LeadActionStreamShield> : message}
+      </BlockRenderersProvider>,
+    );
+  };
+
+  beforeEach(() => {
+    frameSeq = 0;
+    queued.clear();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      queued.set(++frameSeq, cb);
+      return frameSeq;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      queued.delete(id);
+    });
+    streamStore.drop(sessionId);
+    streamStore.flushNow();
+    streamStore.start(sessionId, "把第 4 步换成 Codex");
+  });
+
+  afterEach(() => {
+    streamStore.drop(sessionId);
+    vi.unstubAllGlobals();
+  });
+
+  it("B01-CU-1：起始行之后不画代码块，先出占位；闭合后画成「主智能体的决定」", () => {
+    const view = mount(true);
+    push("好的，我来调整。\n\n");
+    push(`${FENCE}jishu-action\n{"type": "replan", "inst`);
+    // 起始后：占位在，代码块不在。
+    expect(view.container.querySelector('[data-lead-action="pending"]')).toHaveTextContent("正在读取主智能体的决定…");
+    expect(view.container.querySelector("pre")).toBeNull();
+    expect(view.container.textContent).not.toContain("jishu-action");
+    expect(view.container.textContent).toContain("好的，我来调整。");
+
+    push(`ruction": "去掉依赖"}\n${FENCE}`);
+    expect(view.container.querySelector('[data-lead-action="pending"]')).toBeNull();
+    expect(view.container.querySelector('[data-lead-action="replan"]')).toHaveTextContent("主智能体的决定：调整方案——去掉依赖");
+    expect(view.container.querySelector("pre")).toBeNull();
+  });
+
+  it("包着这一层之外的会话照旧：没闭合的动作块还是普通代码块；普通代码块在两种情况下都不受影响", () => {
+    const plain = mount(false);
+    push(`${FENCE}jishu-action\n{"type": "replan"`);
+    expect(plain.container.querySelector('[data-lead-action="pending"]')).toBeNull();
+    expect(plain.container.querySelector("pre")).not.toBeNull();
+    expect(plain.container.querySelector("pre")).toHaveTextContent('{"type": "replan"');
+    plain.unmount();
+
+    // 另起一轮（同一条会话的新一轮）：普通代码块在包着这一层的会话里也不受影响（B01-CU-2）。
+    streamStore.drop(sessionId);
+    streamStore.flushNow();
+    streamStore.start(sessionId, "写个脚本");
+    const shielded = mount(true);
+    push(`${FENCE}python\nprint(1)`);
+    expect(shielded.container.querySelector("pre")).toHaveTextContent("print(1)");
+    expect(shielded.container.querySelector('[data-lead-action="pending"]')).toBeNull();
+  });
+});

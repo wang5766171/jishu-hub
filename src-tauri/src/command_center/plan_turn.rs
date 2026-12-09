@@ -1,0 +1,135 @@
+//! 出方案的轮次在**引擎不等它之后**的两件事（v0.10.1 需求4 L3 / L4）：
+//!
+//! - **超时之后**：引擎不再等那一轮，可它还在跑。等回音的记录留到它结束（`launcher.rs`），
+//!   事件门照「出方案轮次」对待这个会话——余下的文字不发给界面。会话页上方那条分隔线（「正在出方案…」）
+//!   这时改个说法（[`CommandCenterService::take_plan_turn_retitle`]、
+//!   [`CommandCenterService::plan_turn_title`]），时间线上另有一句写明等了多久、接下来人能做什么
+//!   （`mod.rs` 的 `dispatch_gave_up`）。
+//! - **「没拿到方案」之后重试**（[`CommandCenterService::retry_plan`]）：没有方案的任务停在「需要你处理」，
+//!   人可以重试、调整方案或取消任务。重试时上一轮可能还没停（超时之后引擎没中止它）——人点了重试，
+//!   就按人的这个决定先把那一轮停下，再重新请分派者出方案；人没有点，引擎不碰它。
+//!
+//! 引擎自己从不中止任何回合（DEVELOP_READ §10.1）：这里停下的是**人点了重试**的那一次。
+
+use std::sync::Arc;
+
+use super::batch::DispatchJob;
+use super::launcher::Role;
+use super::model::*;
+use super::service::CommandCenterService;
+use super::talk;
+
+impl CommandCenterService {
+    /// 出方案轮次**超时之后**头一批事件过门时调用（事件门）：返回要排在最前面发给界面的、改了说法的那条
+    /// 分隔线（[`talk::plan_turn_timeout_title`]），同一轮只给一次。不是超时的那一轮、或者已经给过 → `None`。
+    /// 必须立刻返回：只改内存。
+    ///
+    /// 只能搭事件的车：超时那一刻没有事件可搭，这一条要等那一轮再有点动静才发得出去；页面后来才接上这条流的，
+    /// 由 [`Self::plan_turn_title`] 直接问到新说法。
+    pub fn take_plan_turn_retitle(
+        &self,
+        session_key: &str,
+    ) -> Option<crate::agent::normalized::NormalizedEvent> {
+        let mut rt = self.lock_rt();
+        let task_id = rt
+            .canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))
+            .filter(|t| t.role == Role::Dispatcher)
+            .map(|t| t.task_id.clone())?;
+        let pending = rt.pending_dispatch.get_mut(&task_id)?;
+        if !pending.timed_out || pending.retitled {
+            return None;
+        }
+        let title = talk::plan_turn_timeout_title(&pending.kind)?;
+        pending.retitled = true;
+        Some(crate::agent::normalized::NormalizedEvent::PhaseDivider {
+            phase: talk::PLAN_TURN_PHASE.to_string(),
+            title: title.to_string(),
+        })
+    }
+
+    /// 「没拿到方案」之后重试（v0.10.1 需求4 L3 / L4）：还没有方案的任务重新请分派者出方案。
+    ///
+    /// 只对**还没有方案**的任务有意义：已经有步骤的用「重新分派」。任务转回「分派中」（比较后再写：它此刻
+    /// 不在转来的那个状态就什么都不做），写一条时间线，然后和新任务同一条路出方案
+    /// （[`CommandCenterService::run_dispatch`]）。出方案失败的原因照旧经时间线与事件出口通知。
+    pub async fn retry_plan(self: &Arc<Self>, task_id: &str) -> Result<Task, String> {
+        let loaded = self
+            .db({
+                let task_id = task_id.to_string();
+                move |s| {
+                    let task = s.get_task(&task_id)?;
+                    let steps = s.list_steps(&task_id)?;
+                    Ok((task, steps))
+                }
+            })
+            .await?;
+        let (task, steps) = loaded;
+        if !steps.is_empty() {
+            return Err("这个任务已经有方案了；要调整请用「重新分派」".to_string());
+        }
+        match task.status {
+            TaskStatus::Cancelled => return Err("任务已取消，不能再出方案".to_string()),
+            TaskStatus::Done => return Err(format!("{ERR_TASK_DONE}任务已完成，不能再出方案")),
+            TaskStatus::Dispatching => return Err("正在出方案，不用重试".to_string()),
+            _ => {}
+        }
+        // 上一轮没等到结果（超时 / 没拿到方案）之后，主智能体那一轮可能还在跑。人点了重试，就按人的这个
+        // 决定把那一轮停下——不停的话新的一句话发不进去（还在跑的会话收不了新的一轮）。
+        let stopped_stale = self.stop_abandoned_plan_turn(&task.id).await;
+        let now = self.now();
+        let seen = task.status;
+        let mut next = task.clone();
+        next.status = TaskStatus::Dispatching;
+        next.updated_at = now;
+        let event = NewEvent::new(
+            &next.id,
+            None,
+            "plan_retry_requested",
+            if stopped_stale {
+                "已重试：先停下上一轮没等到结果的出方案，再重新请分派者出方案".to_string()
+            } else {
+                "已重试，正在重新请分派者出方案".to_string()
+            },
+            None,
+            now,
+        );
+        let stored = next.clone();
+        let written = self
+            .db(move |s| s.transition_task(&stored, &[seen], Some(&event)))
+            .await?;
+        let Some(written) = written else {
+            let id = task.id.clone();
+            return Err(self.landing_refused(&id, "这次重试").await);
+        };
+        self.emit_event(&written);
+        self.clone()
+            .run_dispatch(task.id.clone(), DispatchJob::Initial)
+            .await
+    }
+
+    /// 这个任务的主智能体这一刻还有没有一轮在跑；有就停下它（尽力而为），返回是不是真的停了。
+    /// 只在人点了重试时由 [`Self::retry_plan`] 调用。
+    async fn stop_abandoned_plan_turn(&self, task_id: &str) -> bool {
+        let key = {
+            let rt = self.lock_rt();
+            let Some(tracked) = rt
+                .sessions
+                .values()
+                .find(|t| t.role == Role::Dispatcher && t.task_id == task_id && t.step_id.is_none())
+            else {
+                return false;
+            };
+            if !tracked.turn.active || tracked.turn.end.is_some() || !tracked.turn_has_started() {
+                return false;
+            }
+            match tracked.native_id.clone().or_else(|| tracked.pending_key.clone()) {
+                Some(key) => key,
+                None => return false,
+            }
+        };
+        // 先记「是引擎这边要求停的」：随后到的回合结束才不会被当成意外。
+        self.mark_abort_requested(&key);
+        self.launcher.abort(key).await.is_ok()
+    }
+}

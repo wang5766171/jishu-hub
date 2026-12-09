@@ -16,11 +16,13 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isPerStep } from "../executor-mode";
 import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { InlineNotice } from "./inline-notice";
 import { StepCard } from "./step-card";
+import { StepExecutorPicker } from "./step-executor";
 import { TwoStepButton } from "./two-step-button";
 
 export function PlanConfirmPanel({
@@ -46,6 +48,11 @@ export function PlanConfirmPanel({
   const action = useActionState();
   const busy = action.pending !== null;
   const title = batchNo > 1 ? t("commandCenter.batch.planTitle", { no: batchNo }) : t("commandCenter.plan.title");
+  // 分步指定的任务（v0.10.1 需求4）：每张步骤卡带执行者选择，每一步都默认选着默认执行者（决策清单 D2 / E30）。
+  // 统一执行者的任务和以前完全一样，不显示执行者（E27）。
+  const perStep = isPerStep(task);
+  // 「全部恢复默认」只对改过的步骤发请求（方案待确认时步骤都还没开始，都换得了）。
+  const changedSteps = perStep ? steps.filter((step) => Boolean(step.agent_id?.trim())) : [];
 
   return (
     <section
@@ -63,10 +70,49 @@ export function PlanConfirmPanel({
         </span>
       </div>
 
+      {perStep && steps.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 text-xs text-muted-foreground">{t("commandCenter.stepExecutors.planHint")}</p>
+          {changedSteps.length > 0 && (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              data-plan-reset-executors=""
+              onClick={() =>
+                void action.run("reset-executors", async () => {
+                  for (const step of changedSteps) {
+                    await cc.setStepAgent(step.id, null);
+                  }
+                })
+              }
+            >
+              {t("commandCenter.stepExecutors.resetAll")}
+            </Button>
+          )}
+        </div>
+      )}
+
       {steps.length > 0 && (
         <ol className="flex flex-col gap-2.5">
           {steps.map((step) => (
-            <StepCard key={step.id} step={step} executorAgentId={executorAgentId} task={task} locked />
+            <StepCard
+              key={step.id}
+              step={step}
+              executorAgentId={executorAgentId}
+              task={task}
+              locked
+              executorPicker={
+                perStep ? (
+                  <StepExecutorPicker
+                    step={step}
+                    defaultExecutorId={task.executor_agent_id}
+                    picker="plan-agent"
+                    className="w-44"
+                  />
+                ) : undefined
+              }
+            />
           ))}
         </ol>
       )}

@@ -977,7 +977,7 @@ export const commandCenterFeedbackCases = [
       await expect(input).toBeVisible({ timeout: 30000 });
       await ctx.app.sleep(1500);
       const rows = () => conv.locator("[data-message-index]");
-      const stopButton = conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+      const stopButton = conv.locator('button[aria-label="停止"], button[title="停止"], button[aria-label="Stop"], button[title="Stop"]');
       const getTask = () => ctx.app.invoke("command_center_get_task", { taskId: task.id });
       const waitAnswer = async (rowsBefore, budgetMs) => {
         const until = Date.now() + budgetMs;
@@ -1082,7 +1082,7 @@ export const commandCenterFeedbackCases = [
       await input.press("Enter");
       await expect(conv.locator('[data-user-message="true"]').filter({ hasText: "再加一批" })).toHaveCount(1, { timeout: 15000 });
       const rowsBefore = await conv.locator("[data-message-index]").count();
-      const stopButton = conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+      const stopButton = conv.locator('button[aria-label="停止"], button[title="停止"], button[aria-label="Stop"], button[title="Stop"]');
       const deadline = Date.now() + 300000;
       let answered = false;
       while (Date.now() < deadline && !answered) {
@@ -1157,7 +1157,7 @@ export const commandCenterFeedbackCases = [
       if (((await conv.locator('[data-user-message="true"]').allTextContents()).join("\n")).includes("JISHU-TASK-TALK")) throw new Error("用户气泡里露出了附在后面的说明块");
       // 等回答：回合结束后多出一条助手消息。
       const rowsBefore = await conv.locator("[data-message-index]").count();
-      const stopButton = conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+      const stopButton = conv.locator('button[aria-label="停止"], button[title="停止"], button[aria-label="Stop"], button[title="Stop"]');
       const deadline = Date.now() + 300000;
       let answered = false;
       while (Date.now() < deadline && !answered) {

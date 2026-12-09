@@ -56,6 +56,8 @@ const DEFAULTS = {
   executorAgentId: "jishu-self",
   executorProvider: "zhipu",
   executorModel: "glm-5.3",
+  // 发起页固定统一执行者（v0.10.1 需求4）：要分步指定走看板页签的新建任务表单。
+  executorMode: "unified",
   autoRun: false,
   firstMessage: "给登录页加验证码",
 };

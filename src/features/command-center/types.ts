@@ -96,6 +96,14 @@ export interface CommandCenterAgent {
   builtin: boolean;
 }
 
+/**
+ * 执行者方式（v0.10.1 需求4「按步骤指定执行智能体」）。建任务时二选一，建好后不改：
+ * - `unified` 统一执行者：所有步骤用任务的默认执行智能体（和以前完全一样）；
+ * - `per_step` 分步指定执行者：每一步可以不同，方案一律先过确认、由人逐步选定。
+ * 旧档案没有这一项 = 统一（后端读出时补上）。
+ */
+export type ExecutorMode = "unified" | "per_step";
+
 export interface CommandCenterTask {
   id: string;
   title: string;
@@ -113,8 +121,10 @@ export interface CommandCenterTask {
   /** 定格的执行模型（公司实测反馈轮第 3 / 4 条）：建任务那一刻记下的，之后聊天页换模型不影响这个任务。空 = 旧任务，跟随全局激活模型。 */
   executor_provider: string | null;
   executor_model: string | null;
+  /** 执行者方式（统一 / 分步指定）。 */
+  executor_mode: ExecutorMode;
   plan_summary: string | null;
-  /** 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条；按任务记）。 */
+  /** 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条；按任务记）。分步指定的任务不认这一项。 */
   auto_run: boolean;
   created_at: number;
   updated_at: number;
@@ -294,6 +304,8 @@ export interface StepInfo {
   session_id: string | null;
   /** 任务定格的执行智能体：步骤自己没记执行者时用它（和看板「进入会话」同一条规则）。 */
   executor_agent_id: string | null;
+  /** 任务的执行者方式（v0.10.1 需求4）：统一执行者的任务，面板上不显示每一步的执行者。 */
+  executor_mode: ExecutorMode;
   steps: StepBrief[];
 }
 
@@ -306,6 +318,8 @@ export interface LeadInfo {
   task_title: string;
   /** 任务定格的执行智能体：步骤自己没记执行者时用它（和看板「进入会话」同一条规则）。 */
   executor_agent_id: string | null;
+  /** 任务的执行者方式（v0.10.1 需求4）：统一执行者的任务，面板上不显示每一步的执行者。 */
+  executor_mode: ExecutorMode;
   steps: StepBrief[];
 }
 
@@ -377,6 +391,8 @@ export interface CreateTaskInput {
   /** 定格的执行模型；为 null = 跟随聊天页的激活模型。 */
   executorProvider: string | null;
   executorModel: string | null;
-  /** 方案出来直接开始执行、不等人确认（缺省不勾）。 */
+  /** 方案出来直接开始执行、不等人确认（缺省不勾）。分步指定的任务必须为 false。 */
   autoRun: boolean;
+  /** 执行者方式（v0.10.1 需求4）：统一（缺省）/ 分步指定。 */
+  executorMode: ExecutorMode;
 }

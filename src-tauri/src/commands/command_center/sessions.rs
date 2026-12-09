@@ -1,0 +1,66 @@
+//! 会话侧要问指挥台的几样：主智能体（分派者）的会话在哪儿、这条会话属于哪个任务 / 哪一步、出方案轮次那条分隔线的标题。
+//! 发言权那几样（`begin_lead_turn` 等）是应用状态上的事，留在 `command_center.rs`。
+//!
+//! v0.10.1 需求4 L5：从 `commands/command_center.rs` 拆出，只搬位置、不改逻辑。命令名、入参、返回都不变；
+//! `lib.rs` 里的注册路径（`commands::command_center::<命令名>`）照旧——门面原样再导出。
+
+use tauri::{AppHandle, Manager};
+
+use super::{blocking, service, CommandCenterState};
+use crate::command_center::{LeadInfo, StepInfo};
+
+/// 界面接上一个跑到一半的分派者会话时问：这一轮是给人看的出方案轮次吗；是就回那条「正在出方案」分隔线的
+/// 标题，不是回空。事件门只在头一批事件过门时发一次分隔线，页面晚一步挂上来就错过了——所以接流时自己问一次补上。
+/// 判据与事件门同源（`CommandCenterService::plan_turn_title`）。
+#[tauri::command]
+pub(crate) async fn command_center_plan_turn_title(
+    app: AppHandle,
+    session_id: String,
+) -> Option<String> {
+    app.try_state::<CommandCenterState>()
+        .and_then(|state| state.service.clone())
+        .and_then(|service| service.plan_turn_title(&session_id))
+        .map(str::to_string)
+}
+
+/// 分派者会话所在的目录（v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台的发起页就是常规会话页的输入框，
+/// 任务还没建时它要知道分派者的会话在哪个目录）。
+#[tauri::command]
+pub(crate) async fn command_center_lead_workspace(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<crate::command_center::talk::LeadWorkspace, String> {
+    let service = service(&cc)?;
+    blocking(move || Ok(service.lead_workspace())).await
+}
+
+/// 这个任务的分派者（主智能体）的会话在哪儿（v0.10.0 公司实测反馈轮装包后第二轮反馈：右栏的
+/// 「会话」页签用常规会话页看它）：会话号、它所在的目录（hub 自己的目录，不在任何项目下）、
+/// 跑它的智能体。顺带把这条会话登记进指挥台的追踪。
+#[tauri::command]
+pub(crate) async fn command_center_lead_session(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<crate::command_center::talk::LeadSessionInfo, String> {
+    let service = service(&cc)?;
+    blocking(move || service.lead_session_info(&task_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn command_center_step_for_session(
+    cc: tauri::State<'_, CommandCenterState>,
+    session_id: String,
+) -> Result<Option<StepInfo>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.step_for_session(&session_id)).await
+}
+
+/// 某个会话是不是某个任务的主会话（分派者的会话）；是 → 那个任务和它的全部步骤。
+/// 会话页侧边任务面板用：先问会话属于哪一步，不是任何一步再问这里。
+#[tauri::command]
+pub(crate) async fn command_center_lead_task_for_session(
+    cc: tauri::State<'_, CommandCenterState>,
+    session_id: String,
+) -> Result<Option<LeadInfo>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.lead_task_for_session(&session_id)).await
+}

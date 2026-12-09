@@ -489,6 +489,7 @@ pub fn sample_task(id: &str, status: TaskStatus) -> Task {
         executor_agent_id: Some(EXECUTOR.to_string()),
         executor_provider: None,
         executor_model: None,
+        executor_mode: ExecutorMode::Unified,
         plan_summary: None,
         auto_run: false,
         created_at: BASE_MS,
@@ -984,6 +985,7 @@ pub fn request(tier: Tier) -> CreateTaskRequest {
         // 存量用例不关心执行模型：默认不定格（跟随全局激活模型）。
         executor_provider: None,
         executor_model: None,
+        executor_mode: ExecutorMode::Unified,
         // 存量用例按「出方案立刻执行」写：默认勾上。
         auto_run: true,
         known_projects: vec![

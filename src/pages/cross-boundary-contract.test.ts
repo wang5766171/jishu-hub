@@ -9,7 +9,7 @@
  * 用户实测才发现。
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const repoRoot = join(__dirname, "..", "..");
@@ -82,10 +82,18 @@ const commandCenterModelRs = readFileSync(
   join(repoRoot, "src-tauri", "src", "command_center", "model.rs"),
   "utf-8",
 );
-const commandCenterCommandsRs = readFileSync(
+// v0.10.1 需求4 L5：命令按领域分在 commands/command_center/*.rs 里（门面 command_center.rs 原样再导出，
+// lib.rs 的注册路径不变）。契约守卫把门面和子文件拼起来读：命令函数、两个候选结构体在哪个文件里都读得到。
+const commandCenterCommandsDir = join(repoRoot, "src-tauri", "src", "commands", "command_center");
+const commandCenterCommandsRs = [
   join(repoRoot, "src-tauri", "src", "commands", "command_center.rs"),
-  "utf-8",
-);
+  ...readdirSync(commandCenterCommandsDir)
+    .filter((name) => name.endsWith(".rs"))
+    .sort()
+    .map((name) => join(commandCenterCommandsDir, name)),
+]
+  .map((file) => readFileSync(file, "utf-8"))
+  .join("\n");
 // v0.10.0 任务批次（原「需求3」）：批次（Batch）定义在 batches.rs——model.rs 不越过千行。
 const commandCenterBatchesRs = readFileSync(
   join(repoRoot, "src-tauri", "src", "command_center", "batches.rs"),
@@ -206,6 +214,10 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
       fields: ["risk", "escalated_reason", "dispatcher_reason"],
     },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["auto_run"] },
+    // v0.10.1 需求4：执行者方式（统一 / 分步指定）记在任务上；侧边面板据此决定显不显示每一步的执行者。
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["executor_mode"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepInfo", ts: "StepInfo", fields: ["executor_mode"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "LeadInfo", ts: "LeadInfo", fields: ["executor_mode"] },
     // 终审 Z-P1-4：面板点一步要带上这一步的执行智能体（步骤自己记的，或任务定格的那家）。
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepBrief", ts: "StepBrief", fields: ["session_id", "position", "batch_no", "agent_id"] },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepInfo", ts: "StepInfo", fields: ["executor_agent_id"] },
@@ -365,7 +377,10 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_plan_turn_title",
       "command_center_projects",
       "command_center_replan_task",
+      // v0.10.1 需求4：「没拿到方案」之后重试（出方案超时 / 人点了停止）。
+      "command_center_retry_plan",
       "command_center_retry_step",
+      "command_center_set_step_agent",
       "command_center_set_tier",
       "command_center_skip_step",
       "command_center_start_task",

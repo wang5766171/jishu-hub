@@ -563,7 +563,16 @@ impl CommandCenterService {
         message: String,
     ) -> Result<(), String> {
         let known = resumable_session(step).map(str::to_string);
-        let fresh = known.is_none().then(new_pending_key);
+        // 新会话的键：换执行者重做的那一步沿用交接时预先分配的那个（v0.10.1 需求6，`handoff.rs`）——
+        // 发送入口认的是它，才会在这一轮的指令后面附上前一位执行者的记录；其余照旧现生成。
+        let fresh = match known {
+            Some(_) => None,
+            None => Some(
+                self.handoff_pending_key(&step.id)
+                    .await
+                    .unwrap_or_else(new_pending_key),
+            ),
+        };
         if let Some(key) = &known {
             self.track(key, &step.task_id, Some(&step.id), Role::Executor, true);
         }
@@ -571,11 +580,16 @@ impl CommandCenterService {
             self.track(key, &step.task_id, Some(&step.id), Role::Executor, false);
         }
         // 执行者用任务上定格的模型（v0.10.0 公司实测反馈轮第 3 / 4 条）；旧任务没定格 → 不带，
-        // 照旧跟随全局激活模型。
+        // 照旧跟随全局激活模型。换了执行者的步骤不带任务定格的模型，用它自己的（v0.10.1 需求4 S8，
+        // 决策清单 E28：定格的那一组是给默认执行者选的，对另一个执行智能体不适用）。
+        let step_agent = step.agent_id.clone();
         let frozen = self
             .db({
                 let task_id = step.task_id.clone();
-                move |s| s.get_task(&task_id).map(|task| task.executor_model_ref())
+                move |s| {
+                    s.get_task(&task_id)
+                        .map(|task| super::executor_mode::task_model_applies(step_agent.as_deref(), &task))
+                }
             })
             .await
             .ok()
@@ -639,6 +653,15 @@ impl CommandCenterService {
             ""
         };
         let agent_id = executor_agent(&step, &task);
+        // 换执行者重做的那一轮（v0.10.1 需求6）：附注换成「用户不满意的地方」（见 `handoff.rs`）。
+        let owned_note;
+        let note = match self.redo_note(&step, &agent_id).await {
+            Some(text) => {
+                owned_note = text;
+                owned_note.as_str()
+            }
+            None => note,
+        };
         let prompt = match self.executor_prompt_of(&step, &task, note).await {
             Ok(prompt) => prompt,
             Err(e) => {

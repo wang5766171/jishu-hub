@@ -687,11 +687,18 @@ async fn cancelling_the_task_while_the_lead_is_answering_gives_the_floor_back() 
         "取消任务：发言权要还回去"
     );
     // 取消过的任务仍能在会话里说话、仍能安排下一批：再发一句拿得到发言权。
-    let again =
-        tokio::time::timeout(Duration::from_millis(300), h.svc.begin_lead_turn(LEAD_REAL)).await;
+    // 等待上限只是防死等的护栏，不是被测的性质，所以给得宽（真卡住时 5 秒后照样红）。原来写的是 300 毫秒：
+    // 2026-12-09 晚前端单测整包和这一包同时在跑时它红过一次；之后单独跑 5 遍、这一组的测试带着负载跑 6 遍、
+    // 整包又跑 2 遍（1 遍机器不忙、1 遍前端单测同时在跑）都没再出现，没能复现是哪一种情况。
+    let again = tokio::time::timeout(Duration::from_secs(5), h.svc.begin_lead_turn(LEAD_REAL)).await;
     assert!(
         matches!(again, Ok(Some(_))),
-        "取消后再次发话不该卡在发言权上"
+        "取消后再次发话不该卡在发言权上（{}）",
+        match &again {
+            Err(_) => "等了 5 秒还没拿到发言权",
+            Ok(None) => "拿不到发言权（返回空）",
+            Ok(Some(_)) => "",
+        }
     );
 }
 
@@ -1601,7 +1608,8 @@ fn the_first_message_sent_to_the_lead_falls_back_to_the_goal() {
 #[test]
 fn the_start_command_uses_the_shared_first_message_rule() {
     // 命令层不许自己再写一遍回落规则（第八轮评审 A：这段逻辑曾经只在命令层，没有任何用例经过它）。
-    let command = include_str!("../../commands/command_center.rs");
+    // v0.10.1 需求4 L5：任务这一域的命令搬到了 `commands/command_center/tasks.rs`（只搬位置）。
+    let command = include_str!("../../commands/command_center/tasks.rs");
     let body = command
         .split("pub(crate) async fn command_center_start_task_from_conversation(")
         .nth(1)

@@ -34,7 +34,8 @@ impl CommandCenterService {
             step.recent_progress = progress.get(&step.id).cloned().unwrap_or_default();
         }
         // 每一步实际用的模型（v0.10.0 公司实测反馈轮第 7 条）：会话里锁定的优先（人在这个会话里
-        // 手动切过），否则是任务上定格的；都没有（旧任务）→ 空。
+        // 手动切过），否则是任务上定格的；都没有（旧任务）→ 空。换了执行者的步骤不带任务定格的
+        // 模型（v0.10.1 需求4 S8）：它只有会话里锁定的才算数，其余是它自己的，这里不知道。
         let frozen = task.executor_model_ref();
         let ids: Vec<&str> = steps
             .iter()
@@ -42,12 +43,17 @@ impl CommandCenterService {
             .collect();
         let locked = crate::session_models::get_many(&ids);
         for step in steps.iter_mut() {
+            let task_model = if super::executor_mode::switched_executor(step, &task) {
+                None
+            } else {
+                frozen.clone()
+            };
             step.executor_model = step
                 .session_id
                 .as_deref()
                 .and_then(|id| locked.get(id))
                 .cloned()
-                .or(frozen.clone().map(|m| (m.provider, m.model)))
+                .or(task_model.map(|m| (m.provider, m.model)))
                 .map(|(provider, model)| ModelRef { provider, model });
         }
         Ok(TaskDetail {
@@ -124,6 +130,7 @@ impl CommandCenterService {
             project_path: step.project_path,
             session_id: step.session_id,
             executor_agent_id: task.executor_agent_id,
+            executor_mode: task.executor_mode,
             steps: steps.iter().map(StepBrief::from).collect(),
         }))
     }
@@ -159,6 +166,7 @@ impl CommandCenterService {
             task_id: task.id,
             task_title: task.title,
             executor_agent_id: task.executor_agent_id,
+            executor_mode: task.executor_mode,
             steps: steps.iter().map(StepBrief::from).collect(),
         }))
     }

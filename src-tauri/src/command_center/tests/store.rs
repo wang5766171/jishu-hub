@@ -123,6 +123,7 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
+             ALTER TABLE tasks DROP COLUMN executor_mode;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -758,6 +759,7 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
+             ALTER TABLE tasks DROP COLUMN executor_mode;
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -950,10 +952,13 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
                 .unwrap();
         }
         store.set_task_dispatcher_session("t1", "lead-1").unwrap();
-        // 退回 v5 的样子：没有标记表。
+        // 退回 v5 的样子：没有标记表（v7 加的「执行者方式」也去掉）。
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE lead_sessions; PRAGMA user_version = 5;")
+            .execute_batch(
+                "ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE lead_sessions; PRAGMA user_version = 5;",
+            )
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -1048,7 +1053,8 @@ fn reading_lead_marks_for_the_scan_never_writes_to_the_archive() {
 #[test]
 fn lead_session_ids_cover_both_the_archive_and_what_the_engine_is_tracking() {
     use super::support::Harness;
-    use crate::command_center::Role;
+    // v0.10.1 需求4 L5：`Role` 定义在 `launcher`，以前是借 `mod.rs` 里一条私有的 use 才走得到 `command_center::Role`。
+    use crate::command_center::launcher::Role;
     let h = Harness::new();
     h.store.set_task_dispatcher_session("t-done", "lead-stored").unwrap();
     h.svc.track("lead-inflight", "t1", None, Role::Dispatcher, false);

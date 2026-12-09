@@ -89,6 +89,9 @@ export function useTaskStartPicks(): {
       executorAgentId,
       executorProvider: executor.provider,
       executorModel: executor.model,
+      // 一句话发起的任务是统一执行者（和以前一样）；要分步指定，到「看板」页签的新建任务表单里选
+      // （v0.10.1 需求4：这一页只选分派者、审批方式和项目范围）。
+      executorMode: "unified",
       autoRun,
     };
   }, [

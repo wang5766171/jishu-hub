@@ -33,6 +33,7 @@ export const makeTask = (overrides: Partial<TaskListItem> = {}): TaskListItem =>
   executor_agent_id: "jishu-self",
   executor_provider: null,
   executor_model: null,
+  executor_mode: "unified",
   plan_summary: null,
   auto_run: false,
   created_at: T0,
@@ -155,6 +156,7 @@ export const makeStepInfo = (overrides: Partial<StepInfo> = {}): StepInfo => ({
   project_path: "D:\\work\\jishu-hub",
   session_id: "sess-1",
   executor_agent_id: "jishu-self",
+  executor_mode: "unified",
   steps: [
     {
       id: "task-1-s1",
@@ -191,6 +193,7 @@ export const makeLeadInfo = (overrides: Partial<LeadInfo> = {}): LeadInfo => ({
   task_id: "task-1",
   task_title: "给登录页加验证码",
   executor_agent_id: "jishu-self",
+  executor_mode: "unified",
   steps: makeStepInfo().steps,
   ...overrides,
 });

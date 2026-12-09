@@ -292,9 +292,9 @@ pub(super) fn insert_task_row(
         "INSERT INTO tasks (id, title, goal, acceptance, project_scope, tier, status, \
          dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
          executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
-         known_projects, known_agents, auto_run, executor_provider, executor_model) \
+         known_projects, known_agents, auto_run, executor_provider, executor_model, executor_mode) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-         ?20, ?21)",
+         ?20, ?21, ?22)",
         params![
             task.id,
             task.title,
@@ -317,6 +317,7 @@ pub(super) fn insert_task_row(
             i64::from(task.auto_run),
             task.executor_provider,
             task.executor_model,
+            task.executor_mode.as_str(),
         ],
     )
     .map_err(db_err)?;
@@ -339,7 +340,7 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
              status = ?6, dispatcher_agent_id = ?7, dispatcher_provider = ?8, \
              dispatcher_model = ?9, executor_agent_id = ?10, \
              plan_summary = ?11, created_at = ?12, updated_at = ?13, finished_at = ?14, \
-             auto_run = ?15, executor_provider = ?16, executor_model = ?17 \
+             auto_run = ?15, executor_provider = ?16, executor_model = ?17, executor_mode = ?18 \
              WHERE id = ?1",
             params![
                 task.id,
@@ -359,6 +360,7 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
                 i64::from(task.auto_run),
                 task.executor_provider,
                 task.executor_model,
+                task.executor_mode.as_str(),
             ],
         )
         .map_err(db_err)?;

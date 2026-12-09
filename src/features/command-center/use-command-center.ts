@@ -33,7 +33,9 @@ import {
   interruptCommandCenterStep,
   listCommandCenterTasks,
   replanCommandCenterTask,
+  retryCommandCenterPlan,
   retryCommandCenterStep,
+  setCommandCenterStepAgent,
   setCommandCenterTier,
   skipCommandCenterStep,
   startCommandCenterTask,
@@ -119,6 +121,16 @@ export interface CommandCenterState {
   advanceStep(stepId: string, message: string): Promise<void>;
   retryStep(stepId: string): Promise<void>;
   skipStep(stepId: string): Promise<void>;
+  /**
+   * 改某一步的执行者（v0.10.1 需求4「按步骤指定执行智能体」）：只对分步指定的任务、只对还没开始的
+   * 步骤生效；`agentId` 为 null = 改回任务的默认执行者。失败时抛出后端给的那句话。
+   */
+  setStepAgent(stepId: string, agentId: string | null): Promise<void>;
+  /**
+   * 「没拿到方案」之后重试（v0.10.1 需求4）：还没有方案的任务重新请分派者出方案。和重新分派一样
+   * 等到方案出来才返回，失败时抛出后端给的那句话。
+   */
+  retryPlan(taskId: string): Promise<void>;
   answerRequest(requestId: string, answer: AnswerValue): Promise<void>;
   /** 立刻重查；带任务 id 时只重查列表和该任务（当前选中的话）。 */
   refresh(changedTaskId?: string | null): Promise<void>;
@@ -409,6 +421,18 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   );
   const retryStep = useCallback((stepId: string) => stepAction(retryCommandCenterStep, stepId), [stepAction]);
   const skipStep = useCallback((stepId: string) => stepAction(skipCommandCenterStep, stepId), [stepAction]);
+  /** 换执行者只认步骤 id：重查时按「全部可能变了」处理（任务详情里的这一步、会话里的方案卡片都跟着变）。 */
+  const setStepAgent = useCallback(
+    async (stepId: string, agentId: string | null) => {
+      await setCommandCenterStepAgent(stepId, agentId);
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+  const retryPlan = useCallback(async (taskId: string) => {
+    await retryCommandCenterPlan(taskId);
+    await afterChange(taskId);
+  }, [afterChange]);
   const advanceStep = useCallback(
     (stepId: string, message: string) =>
       stepAction((id) => advanceCommandCenterStep(id, message), stepId),
@@ -453,6 +477,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     advanceStep,
     retryStep,
     skipStep,
+    setStepAgent,
+    retryPlan,
     answerRequest,
     refresh,
   };

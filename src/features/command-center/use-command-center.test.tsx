@@ -220,6 +220,7 @@ describe("useCommandCenterState", () => {
         executorProvider: null,
         executorModel: null,
         autoRun: false,
+        executorMode: "unified",
       });
     });
 
@@ -236,6 +237,7 @@ describe("useCommandCenterState", () => {
         executorProvider: null,
         executorModel: null,
         autoRun: false,
+        executorMode: "unified",
       },
     ]);
     expect(result.current.selectedTaskId).toBe("task-new");
@@ -262,6 +264,7 @@ describe("useCommandCenterState", () => {
       executorProvider: null,
       executorModel: null,
       autoRun: false,
+      executorMode: "unified" as const,
       // 没另外给第一句话：下发空，后端拿目标当第一句（第八轮反馈第 3 条）。
       firstMessage: null,
     };
@@ -294,6 +297,7 @@ describe("useCommandCenterState", () => {
       executorProvider: null,
       executorModel: null,
       autoRun: false,
+      executorMode: "unified" as const,
     };
     const first = "@[代码评审] 给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n图片1（批次 7）: D:\\hub\\uploads\\shot.png\n<!--JISHU_HUB_IMAGES_END-->";
     await act(async () => {
@@ -321,6 +325,7 @@ describe("useCommandCenterState", () => {
         executorProvider: null,
         executorModel: null,
         autoRun: false,
+        executorMode: "unified",
       }),
     ).rejects.toBe("所选的项目范围里没有可用的项目");
     expect(result.current.selectedTaskId).toBeNull();

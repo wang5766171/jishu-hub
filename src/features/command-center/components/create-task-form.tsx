@@ -42,8 +42,9 @@ import { readLastSelection, writeLastSelection } from "../last-selection";
 import { useActionState } from "../use-action-state";
 import { useAgentModels } from "../use-agent-models";
 import { useCommandCenter } from "../use-command-center";
-import type { CreateTaskInput, Tier } from "../types";
+import type { CreateTaskInput, ExecutorMode, Tier } from "../types";
 import type { CommandCenterAgent } from "../types";
+import { ExecutorModeSelector } from "./executor-mode-selector";
 import { InlineNotice } from "./inline-notice";
 import type { PickerOption } from "./picker-menu";
 import { RolePicker } from "./role-picker";
@@ -104,7 +105,13 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
   const [dispatcherAgentPicked, setDispatcherAgentPicked] = useState(saved?.dispatcherAgentId != null);
   const [executorAgentPicked, setExecutorAgentPicked] = useState(saved?.executorAgentId != null);
   const [autoRunPicked, setAutoRun] = useState<boolean | null>(saved?.autoRun ?? null);
-  const autoRun = autoRunPicked ?? commandCenterConfig.autoRunDefault === true;
+  // 执行者方式（v0.10.1 需求4）：人没动之前是「统一执行者」（和以前一样），动过以人为准。
+  const [executorModePicked, setExecutorMode] = useState<ExecutorMode | null>(saved?.executorMode ?? null);
+  const executorMode: ExecutorMode = executorModePicked ?? "unified";
+  const perStep = executorMode === "per_step";
+  // 分步指定的任务要先为每一步选执行者，「方案出来后直接开始执行」对它不成立（决策清单 D2）：
+  // 勾选框禁用、按没勾下发；切回统一执行者时恢复人原来勾的样子。
+  const autoRun = !perStep && (autoRunPicked ?? commandCenterConfig.autoRunDefault === true);
   const [submitted, setSubmitted] = useState(false);
   // 上次建任务选的两组（打开表单时读一次；这次运行里建的才算）。
   const [last] = useState(() => readLastSelection());
@@ -143,6 +150,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       dispatcherAgentId: dispatcherAgentPicked ? dispatcherAgentId : null,
       executorAgentId: executorAgentPicked ? executorAgentId : null,
       autoRun: autoRunPicked,
+      executorMode: executorModePicked,
       dispatcherModelValue: dispatcherModels.chosen === null ? "" : dispatcherModelValue,
       executorModelValue: executorModels.chosen === null ? "" : executorModelValue,
     });
@@ -157,6 +165,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
     dispatcherAgentId,
     executorAgentId,
     autoRunPicked,
+    executorModePicked,
     dispatcherModels.chosen,
     executorModels.chosen,
     dispatcherModelValue,
@@ -227,6 +236,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       executorProvider: executor.provider,
       executorModel: executor.model,
       autoRun,
+      executorMode,
     };
     void action.run("create", async () => {
       await cc.createTask(input);
@@ -279,10 +289,16 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
               type="checkbox"
               data-create-auto-run={autoRun ? "true" : "false"}
               checked={autoRun}
+              disabled={perStep}
               onChange={(e) => setAutoRun(e.target.checked)}
             />
             {t("commandCenter.create.autoRun")}
           </label>
+          {perStep && (
+            <p className="text-xs text-muted-foreground" data-create-auto-run-off="">
+              {t("commandCenter.stepExecutors.autoRunOffForPerStep")}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-1.5 order-2 @4xl:order-none">
@@ -365,7 +381,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
                 data-create-scope-toggle=""
                 aria-expanded={scopeExpanded}
                 onClick={() => setScopeExpanded((prev) => !prev)}
-                className="ml-2 text-primary underline-offset-2 hover:underline"
+                className="ml-2 text-primary-ink underline-offset-2 hover:underline"
               >
                 {scopeExpanded
                   ? t("commandCenter.create.scopeCollapse")
@@ -383,7 +399,9 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
         </div>
 
         {/* 分派者、执行者各一张卡（公司实测反馈轮第 3 条）：角色名 + 一句说明 + 「智能体」「模型」两个选择器。
-            窄屏一栏时排在审批方式后面（order-5 / order-6），两栏时归回各自位置。 */}
+            窄屏一栏时排在审批方式后面（order-5 / order-6），两栏时归回各自位置。
+            执行者方式（v0.10.1 需求4）在执行者那张卡的上面：选「分步指定」时，下面选的执行者是每一步的默认值，
+            方案出来后逐步切换；「方案出来后直接开始执行」这时勾不了。 */}
         <div className="order-5 @4xl:order-none">
           <RolePicker
             role="dispatcher"
@@ -405,11 +423,19 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
           />
         </div>
 
-        <div className="order-6 @4xl:order-none">
+        <div className="order-6 flex flex-col gap-4 @4xl:order-none">
+          <fieldset className="flex flex-col gap-1.5" data-create-executor-mode-field="">
+            <legend className="mb-1.5 text-sm font-medium text-foreground">{t("commandCenter.stepExecutors.mode")}</legend>
+            <ExecutorModeSelector
+              value={executorMode}
+              onChange={setExecutorMode}
+              label={t("commandCenter.stepExecutors.mode")}
+            />
+          </fieldset>
           <RolePicker
             role="executor"
             title={t("commandCenter.create.role.executor")}
-            hint={t("commandCenter.create.role.executorHint")}
+            hint={perStep ? t("commandCenter.stepExecutors.executorAsDefaultHint") : t("commandCenter.create.role.executorHint")}
             agentCaption={t("commandCenter.create.picker.agent")}
             modelCaption={t("commandCenter.create.picker.model")}
             modelDefaultText={t("commandCenter.create.modelDefault")}

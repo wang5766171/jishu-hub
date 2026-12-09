@@ -276,10 +276,12 @@ describe("新建任务表单", () => {
       dispatcherAgentId: "jishu-self",
       dispatcherProvider: "zhipu",
       dispatcherModel: "glm-5.3",
-      executorAgentId: "jishu-self",
-      executorProvider: "zhipu",
-      executorModel: "glm-5.3",
-      autoRun: false,
+    executorAgentId: "jishu-self",
+    executorProvider: "zhipu",
+    executorModel: "glm-5.3",
+    // 表单默认统一执行者（v0.10.1 需求4）；选「分步指定执行者」的用例见 command-center-executor-mode.test.tsx。
+    executorMode: "unified",
+    autoRun: false,
     });
     // 表单收起，新任务被选中并读它的详情。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());

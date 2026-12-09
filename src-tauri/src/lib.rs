@@ -50,6 +50,8 @@ mod session;
 mod session_models;
 // v0.10.0 需求1：会话级钉住（对话记忆）存取。
 mod session_pinned;
+// v0.10.1 需求6：跨智能体会话共享——聚合会话（在原会话上切换智能体，各家原生会话按先后串起来）。
+mod session_handoff;
 // v0.10.0 需求6-A：思考等级只影响会话内（还没生效的选择在进程内记一次性意图）。
 mod thinking_scope;
 mod usage_store;
@@ -451,6 +453,9 @@ pub fn run() {
             // 必须在上面两项登记之后（它的适配器按需现取登记簿与会话进程表）。
             // 档案库打不开不阻断启动：服务留空，命令返回一句说明。
             commands::command_center::setup(app.handle());
+            // v0.10.1 需求6：打开聚合会话库，把「读会话 / 显示名」交给引擎（某一步换人重做要用）。
+            // 必须在指挥台启动之后；库打不开不阻断启动，跨智能体会话共享不启用。
+            commands::session_handoff::setup(app.handle());
             if let Ok(pinned) = hub::load_always_on_top() {
                 if pinned {
                     if let Some(window) = app.get_webview_window("main") {
@@ -797,6 +802,16 @@ pub fn run() {
             commands::command_center::command_center_step_for_session,
             commands::command_center::command_center_lead_task_for_session,
             commands::command_center::command_center_attention_count,
+            // v0.10.1 需求4：按步骤指定执行智能体（改某一步的执行者）、「没拿到方案」之后重试。
+            commands::command_center::command_center_set_step_agent,
+            commands::command_center::command_center_retry_plan,
+            // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做）。
+            commands::session_handoff::session_handoff_lookup,
+            commands::session_handoff::session_handoff_get,
+            commands::session_handoff::session_handoff_earlier_messages,
+            commands::session_handoff::session_handoff_switch,
+            commands::session_handoff::session_handoff_for_step,
+            commands::session_handoff::session_handoff_redo_step,
         ])
         // v0.9.7 需求12：带 RunEvent 回调运行——Exit 时杀光预连接池进程
         //（池进程无连接循环看护，不清理会残留成孤儿 jishu agent 进程）。

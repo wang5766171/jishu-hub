@@ -100,6 +100,10 @@ import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
 import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
 import { useChatScroll } from "./use-chat-scroll";
+// v0.10.1 需求6：跨智能体会话共享——在原会话上切换智能体；别家智能体做过的那几段折叠成组、
+// 切换说明卡、标题一个都在这一层里算（见 features/session-handoff）。没有切换过的会话不受影响。
+import { useSessionHandoff } from "@/features/session-handoff/use-session-handoff";
+import { HandoffSwitcher } from "@/features/session-handoff/components/handoff-switcher";
 import { commitEnterSession, useSearchLens, type SearchLensInput } from "./use-search-lens";
 import { clearUnread, useUnreadClearedOnView } from "@/features/session-kernel/session-unread";
 import { usePublishSessionWaiting, waitingFromQueues } from "@/features/session-kernel/session-waiting";
@@ -474,6 +478,26 @@ export function ChatPage({
     finishSearchJump,
   } = useSearchLens(searchLensInputRef);
 
+  // ── v0.10.1 需求6：聚合会话（切换过智能体的会话）──
+  // 页面手里的 sessionMessages 还是「当前这一段」的消息；画出来的那一份（展开的分段 + 当前一段）
+  // 交给滚动系统和消息视图。没切换过的会话：画出来的就是 sessionMessages 本身。
+  const handoff = useSessionHandoff({
+    activeId,
+    projectId,
+    selectedSession,
+    currentProject,
+    sessionMessages,
+    isSearching: () => searchLensInputRef.current.query.trim().length > 0,
+    turnActive: Boolean(currentStream?.isStreaming),
+    streamingUserMessage: currentStream?.pendingUserMessage ?? null,
+    title: () =>
+      sessionNames?.[selectedSession ?? ""] ||
+      sessions?.find((s) => s.id === selectedSession)?.display_name ||
+      null,
+    openSession: (sessionId) => handleSelectSessionRef.current(sessionId),
+    onError: (description) => void alertDialog({ title: t("sessionHandoff.switchFailed"), description }),
+  });
+
   // ── 簇A 滚动系统（v0.9.7 需求2 补充：迁自本文件 use-chat-scroll，零逻辑变更）──
   const {
     scrollAction,
@@ -489,7 +513,7 @@ export function ChatPage({
     handleScrollToBottom,
     lastScrollPositionOf,
     forgetScrollPosition,
-  } = useChatScroll({ messageAreaRef, sessionMessages, selectedSession, searchLensInputRef });
+  } = useChatScroll({ messageAreaRef, sessionMessages: handoff.viewMessages, selectedSession, searchLensInputRef });
   // 读消息的实现由 useSessionSelection 填；ref 建在这里是因为要作为它的依赖传进去
   //（重挂载对账也经它重读当前会话）。
   const reloadSessionMessagesRef = useRef<ReloadSessionMessages>(() => Promise.resolve([]));
@@ -1336,7 +1360,7 @@ export function ChatPage({
   // 分隔线均可见——统计/阅读/导出类插件的数据面）。
   const ctxMessages = useMemo<PluginMessage[]>(
     () =>
-      sessionMessages.map((msg) => ({
+      handoff.fullMessages.map((msg) => ({
         role: msg.role,
         blocks: msg.content.map((block): PluginBlock => {
           switch (block.type) {
@@ -1388,7 +1412,7 @@ export function ChatPage({
           }
         }),
       })),
-    [sessionMessages],
+    [handoff.fullMessages],
   );
 
   // v0.9.2 底座增强：流式状态投影（阅读模式/实时监控类插件消费）。
@@ -1913,12 +1937,22 @@ export function ChatPage({
             {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
               <div className="flex items-center justify-between px-5 h-[44px] border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-medium text-sm truncate">{displayName}</span>
+                  {/* v0.10.1 需求6：聚合会话的标题一个（切换过智能体的会话，标题跟着聚合会话走）。 */}
+                  <span className="font-medium text-sm truncate" data-session-title="">{handoff.title ?? displayName}</span>
                   <span className="text-2xs text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
                   {/* v0.10.1 需求1 C-8：这个会话里有事等你回答时，头上挂一枚标记，点一下定位到那张卡。 */}
                   <SessionWaitingPill sessionId={selectedSession} onLocate={() => locateWaitingPanel()} />
                 </div>
                 <div className="flex items-center gap-1">
+                  {/* v0.10.1 需求6：会话头的智能体处——点开直接选，在原会话上切到另一家智能体。 */}
+                  <HandoffSwitcher
+                    currentId={activeId ?? ""}
+                    currentLabel={active?.display_name ?? ""}
+                    candidates={handoff.candidates}
+                    disabled={handoff.switchDisabled}
+                    disabledHint={handoff.finishedSegmentView ? t("sessionHandoff.finishedSegmentHint") : t("sessionHandoff.busyHint")}
+                    onSelect={(agentId) => void handoff.switchTo(agentId)}
+                  />
                   <Button
                     variant="ghost"
                     size="icon-xs"
@@ -2000,7 +2034,7 @@ export function ChatPage({
                   // 不影响内层 mx-auto 居中布局。
                   <div data-turn-scope="main">
                     <MessageView
-                      messages={sessionMessages}
+                      messages={handoff.viewMessages}
                       sessionId={selectedSession}
                       searchQuery={searchQuery}
                       searchNavigation={messageSearchNavigation}
@@ -2010,9 +2044,11 @@ export function ChatPage({
                       flat
                       scrollContainerRef={messageAreaRef}
                       expandSignal={messageExpandSignal}
-                      onEditLastUserMessage={handleEditLastUserMessage}
+                      onEditLastUserMessage={handoff.editAllowed ? handleEditLastUserMessage : null}
                       onDismissUnsent={handleDismissUnsent}
                       turnLive={currentStream?.isStreaming === true}
+                      rowHeader={handoff.rowHeader}
+                      trailing={handoff.trailing}
                     />
                   </div>
                 ) : null}

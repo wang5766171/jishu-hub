@@ -18,6 +18,8 @@ import { useCommandCenter } from "../use-command-center";
 import type { CommandCenterStep } from "../types";
 import { InlineNotice } from "./inline-notice";
 import { TwoStepButton } from "./two-step-button";
+// v0.10.1 需求6：做完 / 停下的步骤可以换执行者重做（在步骤会话上切段）。
+import { StepRedoWithAgent, canRedoWithAnother } from "@/features/session-handoff/components/step-handoff";
 
 /** 进入某个步骤的会话：App 负责切项目、换页、打开会话（必要时切到该步骤的智能体）。
  *  失败时拒绝（或抛出），由这里在步骤卡片里页面内提示。 */
@@ -126,6 +128,9 @@ export function StepActions({
           >
             {t("commandCenter.step.retry")}
           </Button>
+        )}
+        {canRedoWithAnother(step) && (
+          <StepRedoWithAgent step={step} executorAgentId={executorAgentId} disabled={busy} />
         )}
         {canSkip && (
           <TwoStepButton

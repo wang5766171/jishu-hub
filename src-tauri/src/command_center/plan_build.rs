@@ -105,6 +105,12 @@ pub(super) struct ReplanMerge {
     /// 被标跳过时仍在执行的步骤（要先中止）。
     pub(super) skipped_running: Vec<String>,
     pub(super) events: Vec<NewEvent>,
+    /// 这次调整改掉了哪一步的执行者（v0.10.1 需求4 S9：主智能体按用户的要求改的也记一条时间线）：
+    /// (改写后的步骤, 改之前的执行者；空 = 原先是默认)。新方案没写执行者的沿用原指定（T4），不在里面。
+    pub(super) executor_changes: Vec<(Step, Option<String>)>,
+    /// 换执行者重做的步骤（v0.10.1 需求6 H14）：已完成的步骤在方案里标了 `redo`。
+    /// (落库前的旧行, 重做后的新行——行还是这一行，回到排队中)。
+    pub(super) redone: Vec<(Step, Step)>,
 }
 
 /// 把新方案并进现有步骤（规则见 `CommandCenterService::apply_replan`）。
@@ -131,6 +137,11 @@ pub(super) fn merge_replan(
     let mut fresh: Vec<PlannedStep> = Vec::new();
     let mut rewritten = 0usize;
     let mut delete: Vec<String> = Vec::new();
+    // (改写后在 `insert` 里的位置, 改之前的执行者；空 = 原先是默认)。
+    let mut executor_before: Vec<(usize, Option<String>)> = Vec::new();
+    // 已完成的步骤标了 redo（v0.10.1 需求6 H14）：换执行者重做。依赖里的 id 要等新步骤的 id 定下来才换算，
+    // 所以先记下，循环之后再拼新行。
+    let mut redo_wanted: Vec<(&Step, &PlannedStep)> = Vec::new();
     for p in plan {
         match find_existing(&p.id) {
             // 新增。
@@ -139,8 +150,19 @@ pub(super) fn merge_replan(
             Some(e) if matches!(e.status, StepStatus::Queued | StepStatus::Ready) => {
                 rewritten += 1;
                 delete.push(e.id.clone());
-                fresh.push(p.clone());
+                let mut next = p.clone();
+                // 你手工改过的不丢（v0.10.1 需求4 T4）：新方案没写执行者、而这一步之前已经指定了的，
+                // 沿用原来的指定；新方案写了别的，以新方案为准。
+                if next.agent_id.is_none() {
+                    next.agent_id = e.agent_id.clone();
+                } else if next.agent_id != e.agent_id {
+                    executor_before.push((fresh.len(), e.agent_id.clone()));
+                }
+                fresh.push(next);
             }
+            // 已完成 + 标了 redo：换执行者重做（v0.10.1 需求6 H14），不再「原样保留」。
+            // 标了 redo 但还没做完的、或没标 redo 的已完成步骤：照下面原样保留。
+            Some(e) if e.status == StepStatus::Completed && p.redo => redo_wanted.push((e, p)),
             // 已完成 / 执行中 / 已打断 / 失败 / 受阻：原样保留。
             Some(_) => {}
         }
@@ -159,6 +181,24 @@ pub(super) fn merge_replan(
             .unwrap_or_default()
     };
     let insert = steps_from_plan(task_id, &fresh, &real_id_of, next_position, batch_no, now);
+    // 换执行者重做（v0.10.1 需求6 H14）：行还是这一行——标题、指令、项目、依赖按新方案；执行者取新方案
+    // 写的（没写沿用原来的，同 T4），和原来不是同一个才换；回到排队中，上一轮的痕迹清掉。
+    let redone: Vec<(Step, Step)> = redo_wanted
+        .into_iter()
+        .map(|(before, p)| {
+            let mut base = before.clone();
+            base.title = p.title.clone();
+            base.instruction = p.instruction.clone();
+            base.project_path = p.project_path.clone();
+            base.depends_on = p.depends_on.iter().map(|d| real_id_of(d)).collect();
+            let wanted = p.agent_id.clone().or_else(|| before.agent_id.clone());
+            let changed = (wanted != before.agent_id).then_some(wanted).flatten();
+            (
+                before.clone(),
+                super::handoff::redone_row(&base, changed.as_deref(), now),
+            )
+        })
+        .collect();
 
     // 旧步骤的去留。
     let mut skipped: Vec<Step> = Vec::new();
@@ -218,6 +258,9 @@ pub(super) fn merge_replan(
     if !skipped_titles.is_empty() {
         summary.push_str(&format!("，不再保留 {} 步", skipped_titles.len()));
     }
+    if !redone.is_empty() {
+        summary.push_str(&format!("，{} 步换执行者重做", redone.len()));
+    }
     events.push(NewEvent::new(
         task_id,
         None,
@@ -227,6 +270,11 @@ pub(super) fn merge_replan(
         now,
     ));
     ReplanMerge {
+        redone,
+        executor_changes: executor_before
+            .into_iter()
+            .filter_map(|(index, before)| insert.get(index).cloned().map(|step| (step, before)))
+            .collect(),
         insert,
         delete,
         skipped,

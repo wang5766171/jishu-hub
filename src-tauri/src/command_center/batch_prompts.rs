@@ -84,7 +84,8 @@ fn history_block(history: &[BatchRecord<'_>]) -> String {
 }
 
 /// 安排下一批的提示词（v0.10.0 任务批次（原「需求3」））。`instruction` 是人对这一批的要求；`history` 是
-/// 这一批之前的各批（按批次号升序）；`corrective` 是上一次输出无效时的纠正说明。
+/// 这一批之前的各批（按批次号升序）；`mode` 是这个任务的执行者方式（分步指定的：这一批的新步骤同样由人在
+/// 确认时逐步选，决策清单 E30）；`corrective` 是上一次输出无效时的纠正说明。
 #[allow(clippy::too_many_arguments)]
 pub fn batch_prompt(
     goal: &str,
@@ -94,6 +95,7 @@ pub fn batch_prompt(
     projects: &[KnownProject],
     projects_locked: bool,
     default_executor: &str,
+    mode: super::executor_mode::ExecutorMode,
     known_agents: &[String],
     corrective: Option<&str>,
 ) -> String {
@@ -119,7 +121,7 @@ pub fn batch_prompt(
     out.push_str(super::prompts::projects_heading(projects_locked));
     out.push_str(&projects_block(projects, projects_locked));
     out.push_str("【执行智能体】\n");
-    out.push_str(&agents_block(default_executor, known_agents));
+    out.push_str(&agents_block(default_executor, known_agents, mode));
     out.push_str(BATCH_PLAN_FORMAT);
     out.push('\n');
     out.push_str(&corrective_block(corrective));

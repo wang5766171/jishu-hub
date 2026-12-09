@@ -69,7 +69,7 @@ const starterModelMenu = (ctx) => starter(ctx).locator("[data-model-menu]");
 export const questionCards = (conv) => conv.locator('[aria-labelledby^="interaction-"]');
 /** 出方案轮次开头那条「正在出方案」分隔线（只在直播期间存在）。 */
 export const planDivider = (ctx) => ctx.page.locator('[data-phase="task_plan"]');
-export const stopButton = (conv) => conv.locator('button[aria-label*="停止"], button[title*="停止"], button[aria-label*="Stop"], button[title*="Stop"]');
+export const stopButton = (conv) => conv.locator('button[aria-label="停止"], button[title="停止"], button[aria-label="Stop"], button[title="Stop"]');
 const userBubbles = (conv) => conv.locator('[data-user-message="true"]');
 
 /** 思考档位选择器当前显示的文字。 */
@@ -350,14 +350,14 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
     const text = await conv.innerText().catch(() => "");
     for (const needle of ["JISHU-", '"depends_on"', "你是任务分派者", "jishu-action", "```jishu-plan"]) {
       if (!text.includes(needle)) continue;
-      // 主智能体回答人的那一轮（不是出方案轮次）还在打字时，它末尾的动作块还没收尾，流式区按普通代码块原样显示，
-      // 打完才换成「主智能体的决定」那一行——这是 12-01 那批就有的样子（记一笔，不当成出方案轮次泄漏）。
-      // 出方案轮次已经开始（分隔线出现之后）还看得到，才算真泄漏。
+      // 主智能体回答人的那一轮（不是出方案轮次）里露出了动作块的原文。v0.10.1 需求4 给动作块加了占位之后，
+      // 这条路不该再出现「打字时按代码块原样显示一小会儿」——看到了说明占位没生效（占位本身由 command-polish 的 CQ-6 判）。
+      // 这里记一笔、不直接判红：出方案轮次已经开始（分隔线出现之后）还看得到，才算真泄漏。
       if (needle === "jishu-action" && !sawDivider) {
         if (!notedAction) {
           notedAction = true;
-          await ctx.shot(`SF-主智能体回答时动作块原样显示-${nonce()}`);
-          ctx.warn("主智能体回答人时，末尾的动作块打完之前按代码块原样显示了一小会儿（打完换成「主智能体的决定」）");
+          await ctx.shot(`SF-主智能体回答时露出动作块原文-${nonce()}`);
+          ctx.warn("主智能体回答人时看到了动作块的原文（动作块加了占位之后不该出现；占位是否生效由 CQ-6 核对）");
         }
         continue;
       }

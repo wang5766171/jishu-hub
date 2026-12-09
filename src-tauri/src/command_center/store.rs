@@ -28,6 +28,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::batches::{insert_batch_row, task_status_of};
+use super::executor_mode::ExecutorMode;
 use super::model::*;
 use super::task_state::{
     immediate, insert_task_row, requests_where, task_in_state, update_task_row, NOT_CANCELLED,
@@ -44,7 +45,7 @@ pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, 
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
      known_projects, known_agents, auto_run, \
-     executor_provider, executor_model";
+     executor_provider, executor_model, executor_mode";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
@@ -716,6 +717,8 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         auto_run: row.get(18)?,
         executor_provider: row.get(19)?,
         executor_model: row.get(20)?,
+        // v7 之前的库没有这一列（迁移时补上、默认统一）；读出怪值也按统一，不让一个坏值拖垮指挥台。
+        executor_mode: ExecutorMode::parse_or_default(&row.get::<_, String>(21)?),
     })
 }
 

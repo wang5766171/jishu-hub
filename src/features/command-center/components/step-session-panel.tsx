@@ -33,6 +33,9 @@ import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { isStepInfo, useCommandCenterStepForSession } from "../use-command-center";
 import type { Attention, StepBrief, StepInfo, StepStatus } from "../types";
 import { AttentionBadge, StepStatusBadge } from "./status-badge";
+import { StepExecutorText } from "./step-executor";
+// v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。
+import { StepPreviousExecutor } from "@/features/session-handoff/components/step-handoff";
 
 const ROW_CLASS = "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left";
 
@@ -41,12 +44,15 @@ function StepRow({
   label,
   status,
   attention,
+  executorId = null,
   active = false,
   onOpen,
 }: {
   label: string;
   status: StepStatus;
   attention: Attention;
+  /** 这一步由谁执行（智能体 id；分步指定的任务才有，统一执行者的任务不显示，决策清单 E27）。 */
+  executorId?: string | null;
   /** 当前所在的步骤：高亮。 */
   active?: boolean;
   onOpen: () => void;
@@ -59,9 +65,7 @@ function StepRow({
       title={t("commandCenter.step.enterSession")}
       onClick={onOpen}
     >
-      <span className={cn("min-w-0 flex-1 truncate", active ? "font-medium text-foreground" : "text-foreground/90")}>
-        {label}
-      </span>
+      <StepRowLabel label={label} executorId={executorId} active={active} />
       <span className="shrink-0 text-muted-foreground">
         {t(STEP_STATUS_LABEL_KEY[status] ?? "commandCenter.unknown.status")}
       </span>
@@ -70,12 +74,42 @@ function StepRow({
   );
 }
 
+/** 行首的标题；给了执行者时在标题下面再写一行「执行：X」（v0.10.1 需求4 S7）。 */
+function StepRowLabel({ label, executorId, active = false }: { label: string; executorId: string | null; active?: boolean }) {
+  const titleClass = active ? "font-medium text-foreground" : "text-foreground/90";
+  if (executorId === null) {
+    return <span className={cn("min-w-0 flex-1 truncate", titleClass)}>{label}</span>;
+  }
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className={cn("truncate", titleClass)}>{label}</span>
+      <span className="truncate text-2xs font-normal text-muted-foreground" data-panel-step-executor="">
+        <StepExecutorText executorId={executorId} />
+      </span>
+    </span>
+  );
+}
+
 /** 还没有会话号的步骤：只是列着，点不进去。 */
-function PendingStepRow({ label, status, attention }: { label: string; status: StepStatus; attention: Attention }) {
+function PendingStepRow({
+  label,
+  status,
+  attention,
+  executorId = null,
+}: {
+  label: string;
+  status: StepStatus;
+  attention: Attention;
+  executorId?: string | null;
+}) {
   const { t } = useTranslation();
   return (
     <div className={cn(ROW_CLASS, "cursor-default text-muted-foreground")} title={t("commandCenter.stepSessionPanel.noSessionYet")}>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {executorId === null ? (
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+      ) : (
+        <StepRowLabel label={label} executorId={executorId} />
+      )}
       <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[status] ?? "commandCenter.unknown.status")}</span>
       {attention !== "none" && <AttentionBadge attention={attention} />}
     </div>
@@ -121,6 +155,13 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
   }
 
   const step = isStepInfo(info) ? info : null;
+  // 分步指定的任务（v0.10.1 需求4 S7）：每一步写「执行：X」，「本步骤」也写；统一执行者的任务不写
+  // （决策清单 E27）。步骤自己没记执行者的用任务的默认执行者。
+  const perStep = info !== null && info.executor_mode === "per_step";
+  const executorIdOfLine = (ownAgent: string | null): string | null => {
+    if (!perStep || info === null) return null;
+    return ownAgent?.trim() || info.executor_agent_id;
+  };
   return (
     <div
       className="flex flex-col gap-3 p-1 text-xs"
@@ -150,13 +191,22 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
       {step !== null && (
         <section className="flex flex-col gap-1.5">
           <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.currentStep")}</h4>
-          <CurrentStep info={step} />
+          <CurrentStep
+            info={step}
+            executorId={executorIdOfLine(step.steps.find((brief) => brief.id === step.step_id)?.agent_id ?? null)}
+          />
         </section>
       )}
 
       <section className="flex flex-col gap-1.5">
         <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
-        <StepList steps={info.steps} activeId={step?.step_id ?? null} executorAgentId={info.executor_agent_id} />
+        <StepList
+          steps={info.steps}
+          activeId={step?.step_id ?? null}
+          executorAgentId={info.executor_agent_id}
+          showExecutors={perStep}
+          executorIdOfLine={executorIdOfLine}
+        />
       </section>
     </div>
   );
@@ -171,11 +221,17 @@ function StepList({
   steps,
   activeId,
   executorAgentId,
+  showExecutors = false,
+  executorIdOfLine,
 }: {
   steps: StepBrief[];
   activeId: string | null;
   /** 任务定格的执行智能体：步骤自己没记执行者时用它。 */
   executorAgentId: string | null;
+  /** 分步指定的任务：每一步写「执行：X」（v0.10.1 需求4 S7）；统一执行者的任务不写（E27）。 */
+  showExecutors?: boolean;
+  /** 一步的执行者（智能体 id）；`ownAgent` 是步骤自己记的执行者（没记 = 用任务的默认）。 */
+  executorIdOfLine: (ownAgent: string | null) => string | null;
 }) {
   const { t } = useTranslation();
   const multiBatch = new Set(steps.map((brief) => brief.batch_no)).size > 1;
@@ -184,6 +240,7 @@ function StepList({
       {steps.map((brief: StepBrief, index: number) => {
         const label = `${t("commandCenter.step.position", { n: brief.position || index + 1 })} · ${brief.title}`;
         const startsBatch = index === 0 || steps[index - 1].batch_no !== brief.batch_no;
+        const executorId = showExecutors ? executorIdOfLine(brief.agent_id) : null;
         return (
           <li key={brief.id} className="flex flex-col gap-0.5">
             {multiBatch && startsBatch && (
@@ -196,6 +253,7 @@ function StepList({
                 label={label}
                 status={brief.status}
                 attention={brief.attention}
+                executorId={executorId}
                 active={brief.id === activeId}
                 // 带上这一步的执行智能体（v0.10.0 终审 Z-P1-4）：步骤自己没记的用任务定格的那家，和看板
                 // 「进入会话」、方案卡片同一条规则。不带的话按会话区当前的那家去读，别家智能体执行的步骤
@@ -209,8 +267,13 @@ function StepList({
                 }
               />
             ) : (
-              <PendingStepRow label={label} status={brief.status} attention={brief.attention} />
+              <PendingStepRow label={label} status={brief.status} attention={brief.attention} executorId={executorId} />
             )}
+            <StepPreviousExecutor
+              stepId={brief.id}
+              version={`${brief.status}:${brief.session_id ?? ""}`}
+              className="px-2"
+            />
           </li>
         );
       })}
@@ -218,7 +281,7 @@ function StepList({
   );
 }
 
-function CurrentStep({ info }: { info: StepInfo }) {
+function CurrentStep({ info, executorId = null }: { info: StepInfo; executorId?: string | null }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-l2 bg-card p-2">
       <span className="break-words text-sm font-medium text-foreground">{info.step_title}</span>
@@ -226,6 +289,12 @@ function CurrentStep({ info }: { info: StepInfo }) {
         <StepStatusBadge status={info.step_status} />
         <AttentionBadge attention={info.attention} />
       </span>
+      {executorId !== null && (
+        <span className="break-words text-2xs text-muted-foreground" data-panel-step-executor-current="">
+          <StepExecutorText executorId={executorId} />
+        </span>
+      )}
+      <StepPreviousExecutor stepId={info.step_id} version={`${info.step_status}:${info.session_id ?? ""}`} />
     </div>
   );
 }

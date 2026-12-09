@@ -813,6 +813,7 @@ mod tests {
             executor_agent_id: None,
             executor_provider: None,
             executor_model: None,
+            executor_mode: ExecutorMode::Unified,
             plan_summary: None,
             auto_run: true,
             created_at: 0,

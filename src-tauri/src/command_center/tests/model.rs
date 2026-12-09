@@ -495,7 +495,7 @@ fn dispatcher_turn_kinds() {
 #[test]
 fn cross_boundary_structs_serialize_snake_case() {
     let value = serde_json::to_value(sample_task("t", TaskStatus::Active)).unwrap();
-    let keys: [&str; 19] = [
+    let keys: [&str; 20] = [
         "id",
         "title",
         "goal",
@@ -510,6 +510,8 @@ fn cross_boundary_structs_serialize_snake_case() {
         "executor_agent_id",
         "executor_provider",
         "executor_model",
+        // v0.10.1 需求4：执行者方式（统一 / 分步指定）。
+        "executor_mode",
         "plan_summary",
         "auto_run",
         "created_at",
@@ -520,6 +522,7 @@ fn cross_boundary_structs_serialize_snake_case() {
     for key in keys {
         assert!(value.get(key).is_some(), "Task.{key}");
     }
+    assert_eq!(value["executor_mode"], json!("unified"));
     assert_eq!(value["tier"], json!("full_auto"));
     assert_eq!(value["status"], json!("active"));
     assert_eq!(value["acceptance"], json!(null));

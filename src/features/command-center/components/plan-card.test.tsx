@@ -15,6 +15,12 @@ import type { StepSessionNavDetail } from "@/lib/command-center-nav";
 import { makeBatch, makeDetail, makeStep, makeTask } from "../__fixtures__/test-data";
 import type { CommandCenterStep, TaskStatus } from "../types";
 
+// 卡片里每一格都要「智能体显示名」那个钩子（use-agent-label：分步指定的「执行：X」、需求6 的「之前：A」都用它），它读
+// @/agents 的上下文。这里的用例外面没有真的提供者（真钩子在 Provider 之外返回 null），换成固定的替身，用例自给自足。
+vi.mock("@/agents", () => ({
+  useAgent: () => ({ chatAgentId: "jishu-self", agents: [] }),
+}));
+
 const plan = (steps: Array<[id: string, title: string, deps?: string[]]>) => ({ title: "登录功能", steps: steps.map(([id, title, deps = []]) => ({ id, title, instruction: `执行：${title}`, project: "D:\\work\\jishu-hub", depends_on: deps })) });
 
 const card = (extra: Record<string, unknown> = {}) =>

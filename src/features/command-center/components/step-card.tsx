@@ -2,10 +2,17 @@
  * 步骤卡片（v0.10.0 需求2）：一步在哪个项目做、进展如何、能对它做什么。
  * 完整指令可展开看（评审 S2）；方案待确认时卡片只读（评审 R1）。
  * 标题下写明这一步实际用的「执行者 · 模型」（v0.10.0 公司实测反馈轮第 7 条）；旧任务没有 → 不出这一行。
+ *
+ * 分步指定执行者的任务（v0.10.1 需求4）：每一步都写「执行：X」；还没开始的步骤右上角有「…」，里面是
+ * 换执行者。统一执行者的任务和以前完全一样，不多显示执行者。
  */
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { canSwitchExecutor, isPerStep, switchedExecutor } from "../executor-mode";
 import { isSamePath, lastProgressOf, minutesSince } from "../labels";
+import { useActiveModel } from "../use-active-model";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useModelLabel } from "../use-model-label";
@@ -13,7 +20,10 @@ import { useNow } from "../use-now";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { RecentProgress } from "./recent-progress";
 import { AttentionBadge, StepStatusBadge } from "./status-badge";
+import { StepExecutorPicker, StepMoreMenu } from "./step-executor";
 import { StepActions, type OpenSessionFn } from "./step-actions";
+// v0.10.1 需求6：换过执行者的步骤有执行历史（第几次、谁做的、查看会话）。
+import { StepExecutionHistory } from "@/features/session-handoff/components/step-handoff";
 
 export interface StepCardProps {
   step: CommandCenterStep;
@@ -28,20 +38,36 @@ export interface StepCardProps {
   onOpenSession?: OpenSessionFn;
   /** 方案待确认：步骤还没开始跑，卡片上不给任何动作。 */
   locked?: boolean;
+  /** 卡片右上角的执行者选择（分步指定的任务、方案待确认时由方案确认面板给；不给就没有）。 */
+  executorPicker?: ReactNode;
 }
 
-export function StepCard({ step, executorAgentId, task = null, onOpenSession, locked = false }: StepCardProps) {
+export function StepCard({
+  step,
+  executorAgentId,
+  task = null,
+  onOpenSession,
+  locked = false,
+  executorPicker,
+}: StepCardProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const agentLabelOf = useAgentLabel();
+  // 「…」里点了「换执行者」：把下拉画出来（再点一下收起）。
+  const [picking, setPicking] = useState(false);
   const now = useNow(60_000);
   const projectLabel = cc.projectLabel(step.project_path);
   // 这一步的执行者：步骤自己指定的，否则是任务的默认执行者；模型是后端算好的「实际用的那个」。
   const executorId = step.agent_id ?? executorAgentId;
+  const perStep = task !== null && isPerStep(task);
+  const switched = task !== null && perStep && switchedExecutor(step, task);
+  // 换了执行者、后端也没给出模型的步骤：它用的是那个智能体自己的模型，问一下它当前的激活模型。
+  const ownModel = useActiveModel(switched && step.executor_model === null ? executorId : null);
+  const modelRef = step.executor_model ?? ownModel;
   const modelLabel = useModelLabel(
     executorId,
-    step.executor_model?.provider ?? null,
-    step.executor_model?.model ?? null,
+    modelRef?.provider ?? null,
+    modelRef?.model ?? null,
   );
   // 和任务设置里写的是不是同一件事。项目按路径比（不看显示名：显示名只是给人看的，同名项目、大小写、
   // 斜杠写法都会让名字和路径对不上）。只有「一样」才省，有一点不同就照写。
@@ -53,12 +79,19 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
     executorId === task.executor_agent_id &&
     task.executor_provider !== null &&
     task.executor_model !== null &&
-    step.executor_model !== null &&
-    step.executor_model.provider === task.executor_provider &&
-    step.executor_model.model === task.executor_model;
+    modelRef !== null &&
+    modelRef.provider === task.executor_provider &&
+    modelRef.model === task.executor_model;
+  // 和任务定格的模型不同（或换了执行者）才写模型；分步指定的任务每一步都写执行者（决策清单 E27），
+  // 统一执行者的任务只在和任务定格的那一套不同时才写「执行」行（原有规矩）。
+  const showModel = modelRef !== null && !sameAsTaskExecutor;
+  const showExecutor = perStep || showModel;
+  // 还没开始的步骤能换执行者（E26）；方案待确认时卡片只读，换执行者由方案确认面板给的下拉负责。
+  const canSwitch = perStep && !locked && canSwitchExecutor(step);
   const note = step.error ?? step.result_summary;
   const stuck = step.attention === "stuck";
   const stuckMinutes = stuck ? minutesSince(lastProgressOf(step), now) : null;
+  const hasSideControls = executorPicker !== undefined || picking || canSwitch;
 
   return (
     <li
@@ -66,7 +99,8 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
       data-step-id={step.id}
       data-step-status={step.status}
     >
-      <div className="flex items-start justify-between gap-3">
+      {/* 带执行者选择 / 「…」时允许折行：卡片被右栏挤窄时，选择器占整行、自己不折。 */}
+      <div className={cn("flex items-start justify-between gap-3", hasSideControls && "flex-wrap gap-y-2")}>
         <div className="min-w-0">
           <h4 className="text-sm font-medium text-foreground" title={step.instruction}>
             {t("commandCenter.step.position", { n: step.position })} · {step.title}
@@ -76,16 +110,48 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
               {t("commandCenter.step.project")}：{projectLabel ?? t("commandCenter.step.noProject")}
             </p>
           )}
-          {step.executor_model && !sameAsTaskExecutor && (
-            <p className="mt-0.5 text-xs text-muted-foreground" data-step-model={step.id}>
-              {t("commandCenter.step.executorModel", {
-                agent: (executorId ? agentLabelOf(executorId) : null) ?? t("commandCenter.unknown.agent"),
-                model: modelLabel ?? t("commandCenter.loading"),
-              })}
+          {showExecutor && (
+            <p
+              className="mt-0.5 text-xs text-muted-foreground"
+              data-step-model={showModel ? step.id : undefined}
+              data-step-executor={perStep ? step.id : undefined}
+            >
+              {showModel
+                ? t("commandCenter.step.executorModel", {
+                    agent: (executorId ? agentLabelOf(executorId) : null) ?? t("commandCenter.unknown.agent"),
+                    model: modelLabel ?? t("commandCenter.loading"),
+                  })
+                : t("commandCenter.stepExecutors.executor", {
+                    agent: (executorId ? agentLabelOf(executorId) : null) ?? t("commandCenter.unknown.agent"),
+                  })}
             </p>
           )}
         </div>
-        <StepStatusBadge status={step.status} />
+        <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+          <StepStatusBadge status={step.status} />
+          {picking ? (
+            <>
+              <StepExecutorPicker
+                step={step}
+                defaultExecutorId={task?.executor_agent_id ?? executorAgentId}
+                picker="step-agent"
+                className="w-44"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={() => setPicking(false)}
+              >
+                {t("commandCenter.stepExecutors.close")}
+              </Button>
+            </>
+          ) : (
+            executorPicker
+          )}
+          {canSwitch && <StepMoreMenu onPick={() => setPicking(true)} />}
+        </div>
       </div>
       {step.attention !== "none" && (
         <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-destructive">
@@ -109,6 +175,7 @@ export function StepCard({ step, executorAgentId, task = null, onOpenSession, lo
           {step.instruction}
         </p>
       </details>
+      <StepExecutionHistory step={step} onOpenSession={onOpenSession} />
       {stuck && (
         <RecentProgress
           className="mt-2"

@@ -72,6 +72,30 @@
   （第 5 条）。两种措辞 × 三种任务状态渲染出来的整块各留一份对照
   （`command_center/tests/fixtures/task-talk/`），拼回去一字不差有用例守。
   两种措辞由接入层判定（这家智能体的运行时带不带工具），不随任务变。
+- 2026-12-09 任务指挥台「和主智能体商量」话术补两条（v0.10.1 需求4「按步骤指定
+  执行智能体」）：说明块里多一节【执行者方式】，按任务的执行者方式二选一——
+  task-talk-executors-unified（统一执行者：用户要换某一步的执行者时怎么答、不动方案，
+  占位符 `{{default}}`）、task-talk-executors-per-step（分步指定：用户叫它换它就换、
+  没要求的不写、已指定的原样写回，占位符 `{{default}}`）。拼装方同上
+  （`command_center::talk::talk_context_block_with`），六份对照随之一并更新。
+- 2026-12-09 跨智能体会话共享话术 v1 全量建立（v0.10.1 需求6）：会话里切换智能体
+  时，新一段的**第一条发出的消息**后面附一段内部提示词（标记
+  `<JISHU-AGENT-HANDOFF>`，同步登记进回放剥离链）——到那一刻为止用户说过的话、
+  上一个智能体回答的摘要、过程要点、会话记录文件的路径与规模。两种情形各一份：
+  agent-handoff（接手别的智能体做过的会话；任务里某一步换人重做也用它，多出任务目标 /
+  这一步的指令 / 用户不满意的地方 / 产出摘要那一段）、agent-handoff-return（切回自己
+  之前做过的会话，说的是「它不在的这段时间里」的事）。取材、裁剪（E31）、按情形裁掉
+  不出的片段都在 `session_handoff::prompt::render`；切回之前用过的智能体用第二份。
+- 2026-12-09 equip-catalog v4（v0.10.1 需求5「插件推荐逻辑优化」，用户裁决
+  Z1 / Z2 = A + 宁缺毋滥、项目打标）：① 目录不再恒附——只含按「当前项目标签 +
+  这条消息」匹配出来的候选，块首多一行当前项目标签；新会话第一条消息明确要求
+  对照项目评估一次（`{{turn_note}}`），之后只在有本会话没推过、没看过的新候选时
+  才附；② 「自己去联网查技能市场网站」改成运行 `jishu-cli equip search <关键词…>
+  --json`（hub 一次查完两处），并给找不到命令时的兜底写法（`{{cli_path_note}}`）；
+  ③ 「一次 3~6 件为宜」改成「有几件推几件」，推荐要求第一条改成「只推贴合当前
+  项目和这条任务的；拿不准或没有就不提，不为凑数」；④ 新增打标引导（片段标记
+  `{{#project}}…{{/project}}`，只在真项目里成立、默认空间整段去掉），连
+  `jishu-cli project tags add` 的写法一起给。拼装与判定都在 `agent::equip_catalog`。
 
 ## 各话术占位符
 
@@ -96,6 +120,10 @@
 | task-talk-plan-step-tool | 1 | （无） | 同上（起手规则第 2 条：调工具） |
 | task-talk-asked-text | 1 | （无） | 同上（起手规则第 5 条：写动作块） |
 | task-talk-asked-tool | 1 | （无） | 同上（起手规则第 5 条：调工具） |
+| task-talk-executors-unified | 1 | `{{default}}` | 同上（【执行者方式】：统一执行者的任务，v0.10.1 需求4） |
+| task-talk-executors-per-step | 1 | `{{default}}` | 同上（【执行者方式】：分步指定的任务，v0.10.1 需求4） |
+| agent-handoff | 1 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{record_path}}`、`{{record_chars}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#record}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
+| agent-handoff-return | 1 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{record_path}}`、`{{record_chars}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#record}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
 
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
 > 用户数据，不入本台账。

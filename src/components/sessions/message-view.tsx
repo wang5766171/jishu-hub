@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "@/components/sessions/user-bubble";
@@ -251,6 +251,14 @@ interface MessageViewProps {
    * 按成功摆出来，看不出它们还挂着。回合不在跑时照旧（旧会话里本来就没留结果的调用不改口径）。
    */
   turnLive?: boolean;
+  /**
+   * v0.10.1 需求6：画在某一行**上方**的东西（聚合会话里别家智能体那一段的折叠组头、智能体切换说明卡）。
+   * 入参是这一行首条消息在 `messages` 里的下标；返回 null = 这一行上方什么都不画。
+   * 不给 = 行为和以前完全一样。渲染窗口之外（长会话只渲染最近若干行）的行不调它。
+   */
+  rowHeader?: ((messageIndex: number) => React.ReactNode) | null;
+  /** v0.10.1 需求6：画在全部行的最后、下面的东西（新一段第一条消息正要发出时的切换说明卡）。 */
+  trailing?: React.ReactNode;
 }
 
 export interface MessageSearchStatus {
@@ -1131,6 +1139,8 @@ export const MessageView = memo(function MessageView({
   onEditLastUserMessage,
   onDismissUnsent,
   turnLive = false,
+  rowHeader = null,
+  trailing = null,
 }: MessageViewProps) {
   const { t } = useTranslation();
   // v0.8.1 需求7：用户消息 pill 的 id→中文名映射（全局工具目录，见 embedded-tools.tsx）。
@@ -1612,16 +1622,20 @@ export const MessageView = memo(function MessageView({
 
   const renderRowElement = (row: RenderRow) => {
     const { key } = rowEntries(row);
+    // v0.10.1 需求6：这一行上方要画的东西（折叠组头 / 切换说明卡）；行自己的 key 不变。
+    const header = rowHeader ? rowHeader(row.messageIndices[0]) : null;
     return (
-      <div
-        key={key}
-        data-user-message={row.kind === "user" ? "true" : undefined}
-        data-turn-index={row.kind === "user" ? row.turnIndex : undefined}
-        data-message-index={row.messageIndices[0]}
-        style={ROW_STYLE}
-      >
-        {renderRow(row)}
-      </div>
+      <Fragment key={key}>
+        {header}
+        <div
+          data-user-message={row.kind === "user" ? "true" : undefined}
+          data-turn-index={row.kind === "user" ? row.turnIndex : undefined}
+          data-message-index={row.messageIndices[0]}
+          style={ROW_STYLE}
+        >
+          {renderRow(row)}
+        </div>
+      </Fragment>
     );
   };
 
@@ -1674,6 +1688,8 @@ export const MessageView = memo(function MessageView({
         ) : null,
         ...visibleRows.map((row) => renderRowElement(row)),
       ];
+  // v0.10.1 需求6：全部行的最后再画一样东西（不给 = 什么都不画，和以前一样）。
+  if (trailing) listChildren.push(<Fragment key="trailing">{trailing}</Fragment>);
 
   // v0.9.1 需求5：user 行轮次序号（实例内从 0 递增），横杠导航轨按
   // [data-turn-index] 定位跳转。v0.9.2 需求1 P1：序号由统一视图模型携带

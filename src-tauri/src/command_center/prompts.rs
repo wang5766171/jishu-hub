@@ -17,6 +17,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::batches::BatchRecord;
+use super::executor_mode::ExecutorMode;
 use super::model::Decision;
 use super::model::*;
 
@@ -74,28 +75,70 @@ pub(super) fn projects_block(projects: &[KnownProject], locked: bool) -> String 
     out
 }
 
-pub(super) fn agents_block(default_executor: &str, known_agents: &[String]) -> String {
+/// 提示词里「执行智能体」那一节（v0.10.1 需求4 T1 / T5）：**执行者由用户决定，分派者不替人挑**。
+///
+/// - 统一执行者：所有步骤都由默认那一个执行，`agent` 一律留空；
+/// - 分步指定：留空的步骤用默认那一个；用户明确要求把某一步换成别的执行智能体时照做，在那一步写
+///   `agent`（原样写列出的 id）；用户已经指定过执行者的步骤（调整方案时「当前方案」里写着执行者的）
+///   原样写回。可选的执行智能体按 id 列出——方案里写的就是它。
+pub(super) fn agents_block(
+    default_executor: &str,
+    known_agents: &[String],
+    mode: ExecutorMode,
+) -> String {
     let others: Vec<&str> = known_agents
         .iter()
         .map(String::as_str)
         .filter(|a| !a.is_empty() && *a != default_executor)
         .collect();
-    let mut out = format!("- 默认：{default_executor}\n");
-    if others.is_empty() {
-        out.push_str("- 没有其它可选的执行智能体：agent 一律留空。\n");
-    } else {
-        out.push_str(&format!(
-            "- 可以指定（不确定就留空，表示用默认）：{}\n",
-            others.join("、")
-        ));
+    let mut out = String::new();
+    match mode {
+        ExecutorMode::Unified => {
+            out.push_str(
+                "- 这个任务是统一执行者：所有步骤都由同一个执行智能体执行，由用户建任务时选定。\
+                 你不要指定执行者，agent 一律留空。\n",
+            );
+            out.push_str(&format!("- 执行智能体：{default_executor}\n"));
+        }
+        ExecutorMode::PerStep => {
+            out.push_str(&format!(
+                "- 这个任务按步骤指定执行者：每一步用哪个执行智能体由用户决定，你不要自行挑选，\
+                 agent 一律留空（留空 = 用默认：{default_executor}）。\n\
+                 - 用户明确要求把某一步换成某个执行智能体时，照做：把它的 id 原样写进那一步的 agent。\n\
+                 - 用户已经指定过执行者的步骤（「当前方案」里写着执行者的那些），原样把它的 id 写回那一步的 agent，\
+                 不要改掉；用户没有要求的步骤不要写 agent。\n"
+            ));
+            if others.is_empty() {
+                out.push_str("- 除默认的之外，目前没有别的可用执行智能体：agent 一律留空。\n");
+            } else {
+                out.push_str(&format!(
+                    "- 可以指定的执行智能体（id）：{}\n",
+                    others.join("、")
+                ));
+            }
+        }
     }
     out
+}
+
+/// 「当前方案」里一步的执行者（v0.10.1 需求4 T2）：指定了的写它的 id（分派者要原样写回），没写的标明是默认。
+pub(super) fn step_executor_note(step: &Step, default_executor: &str) -> String {
+    match step.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        Some(agent) => format!("执行者：{agent}"),
+        None => format!("执行者：默认（{default_executor}）"),
+    }
 }
 
 pub(super) const PLAN_FORMAT: &str = "【输出格式】\n\
 {\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \"title\": \"步骤标题\", \
 \"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \"depends_on\": [], \
 \"agent\": \"\"}]}";
+
+/// 调整方案的输出格式：比首次多一个 `redo`（v0.10.1 需求6 H14：已完成的步骤标 redo + 写 agent = 换执行者重做）。
+pub(super) const REPLAN_PLAN_FORMAT: &str = "【输出格式】\n\
+{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \"title\": \"步骤标题\", \
+\"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \"depends_on\": [], \
+\"agent\": \"\", \"redo\": false}]}（redo 只在用户要求重做已经做完的某一步时写 true）";
 
 pub(super) fn goal_block(goal: &str, acceptance: Option<&str>) -> String {
     let mut out = format!("【任务目标】\n{}\n", goal.trim());
@@ -119,13 +162,16 @@ pub(super) fn corrective_block(corrective: Option<&str>) -> String {
     }
 }
 
-/// 拆步（新任务）的提示词。`corrective` 是上一次输出无效时的纠正说明。
+/// 拆步（新任务）的提示词。`corrective` 是上一次输出无效时的纠正说明。`mode` 是这个任务的执行者方式
+/// （统一 / 分步指定，见 [`agents_block`]）。
+#[allow(clippy::too_many_arguments)]
 pub fn dispatch_prompt(
     goal: &str,
     acceptance: Option<&str>,
     projects: &[KnownProject],
     projects_locked: bool,
     default_executor: &str,
+    mode: ExecutorMode,
     known_agents: &[String],
     corrective: Option<&str>,
 ) -> String {
@@ -138,7 +184,7 @@ pub fn dispatch_prompt(
     out.push_str(projects_heading(projects_locked));
     out.push_str(&projects_block(projects, projects_locked));
     out.push_str("【执行智能体】\n");
-    out.push_str(&agents_block(default_executor, known_agents));
+    out.push_str(&agents_block(default_executor, known_agents, mode));
     out.push_str(
         "【拆分要求】\n\
 1. 拆成 2 到 6 个步骤。每个步骤要能由一个执行者在一次对话里独立做完。\n\
@@ -153,7 +199,9 @@ pub fn dispatch_prompt(
     out
 }
 
-/// 改写方案（用户要求重新分派）的提示词。
+/// 改写方案（用户要求重新分派）的提示词。分步指定的任务（`mode`）在「当前方案」里每一步写出现在的执行者
+/// （[`step_executor_note`]，v0.10.1 需求4 T2）：用户叫它换执行者时，它看得到、也写得回。
+#[allow(clippy::too_many_arguments)]
 pub fn replan_prompt(
     goal: &str,
     acceptance: Option<&str>,
@@ -162,6 +210,7 @@ pub fn replan_prompt(
     known_projects: &[KnownProject],
     projects_locked: bool,
     default_executor: &str,
+    mode: ExecutorMode,
     known_agents: &[String],
     corrective: Option<&str>,
 ) -> String {
@@ -179,11 +228,16 @@ pub fn replan_prompt(
     }
     for step in current {
         out.push_str(&format!(
-            "{}「{}」 状态：{}；项目：{}{}\n",
+            "{}「{}」 状态：{}；项目：{}{}{}\n",
             step.id,
             step.title,
             step.status.label(),
             step.project_path,
+            if mode == ExecutorMode::PerStep {
+                format!("；{}", step_executor_note(step, default_executor))
+            } else {
+                String::new()
+            },
             step.result_summary
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
@@ -193,17 +247,19 @@ pub fn replan_prompt(
     }
     out.push_str(
         "\n【调整规则】\n\
-1. 已完成的步骤保持不变，原样保留在输出里（id 不变），后续步骤可以依赖它们。\n\
+1. 已完成的步骤保持不变，原样保留在输出里（id 不变），后续步骤可以依赖它们；只有第 6 条的情形例外。\n\
 2. 还没开始的步骤（排队中 / 就绪）会被你的新方案整体替换：保留的沿用原 id 和内容，要改写的沿用原 id 改内容，新增的用新的 id。\n\
 3. 正在执行、已打断、失败、受阻的步骤：希望它留下的，原样保留在输出里（id 不变）；不再需要的，不要写进输出——它会被标记为跳过。\n\
 4. 输出的是调整后的完整方案：每一个还应该留在任务里的步骤都要写出来。\n\
-5. id 不能重复；depends_on 只能引用输出里存在的 id，不能形成循环依赖。\n\n",
+5. id 不能重复；depends_on 只能引用输出里存在的 id，不能形成循环依赖。\n\
+6. 用户要求把已经做完的某一步换成别的执行者重做：那一步在输出里写 \"redo\": true、agent 写用户指定的那个执行者\
+（原样写它的 id），instruction 里带上用户不满意的地方（要它改什么）。其它步骤不动；用户没有要求重做的步骤不要写 redo。\n\n",
     );
     out.push_str(projects_heading(projects_locked));
     out.push_str(&projects_block(known_projects, projects_locked));
     out.push_str("【执行智能体】\n");
-    out.push_str(&agents_block(default_executor, known_agents));
-    out.push_str(PLAN_FORMAT);
+    out.push_str(&agents_block(default_executor, known_agents, mode));
+    out.push_str(REPLAN_PLAN_FORMAT);
     out.push('\n');
     out.push_str(&corrective_block(corrective));
     out
@@ -622,6 +678,23 @@ pub struct PlanStep {
     pub depends_on: Vec<String>,
     #[serde(default)]
     pub agent: Option<String>,
+    /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14）：只对已完成的步骤有意义。
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub redo: bool,
+}
+
+/// 「重做」标记：布尔，也认写成字符串 / 数字的（模型偶尔这么写）；认不出一律按 false。
+fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Bool(flag) => flag,
+        serde_json::Value::String(text) => matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "true" | "yes" | "1"
+        ),
+        serde_json::Value::Number(number) => number.as_i64().is_some_and(|n| n != 0),
+        _ => false,
+    })
 }
 
 pub fn parse_plan(text: &str) -> Option<PlanDoc> {
@@ -816,12 +889,13 @@ pub struct PlanContext<'a> {
 pub struct PlannedStep {
     pub id: String,
     pub title: String,
-    pub instruction: String,
-    /// 清单里的规范路径。
+    pub instruction: String,    /// 清单里的规范路径。
     pub project_path: String,
     pub depends_on: Vec<String>,
     /// 不在可用清单里的智能体一律回落为 `None`（= 默认执行智能体）。
     pub agent_id: Option<String>,
+    /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14；落库时只对已完成的步骤生效）。
+    pub redo: bool,
 }
 
 /// 校验一整份方案。任何一步不合格都整份退回，错误消息说明是哪一步、为什么。
@@ -901,6 +975,7 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
             project_path: project.path.clone(),
             depends_on: deps,
             agent_id,
+            redo: step.redo,
         });
     }
     if let Some(cycle) = find_cycle(&out) {

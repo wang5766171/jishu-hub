@@ -63,6 +63,12 @@ pub const TASK_TALK_CLOSE: &str = "</JISHU-TASK-TALK>";
 /// 引擎自己问分派者的那一轮，用户消息开头带这个标记（读会话时整轮不给人看；不剥——靠它认）。
 pub const LEAD_TURN_OPEN: &str = "<JISHU-LEAD-TURN";
 pub const LEAD_TURN_CLOSE: &str = "</JISHU-LEAD-TURN>";
+/// v0.10.1 需求6（跨智能体会话共享）：会话里切换智能体时，附在**新一段第一条发出的消息**后面的那段
+/// 内部提示词——到那一刻为止用户说过的话、上一个智能体回答的摘要、会话记录文件的路径
+/// （取材与裁剪在 `session_handoff/prompt.rs`，登记与取走在 `session_handoff`）。只挂这一条；回放时剥掉，
+/// 会话里不渲染——想看发了什么，点那条消息上方的「智能体切换说明卡」。
+pub const HANDOFF_OPEN: &str = "<JISHU-AGENT-HANDOFF>";
+pub const HANDOFF_CLOSE: &str = "</JISHU-AGENT-HANDOFF>";
 
 // ---------------------------------------------------------------------------
 // 话术版本登记（resources/prompts/，台账见该目录 CHANGELOG.md）
@@ -258,6 +264,45 @@ pub const PROMPT_TASK_TALK_ASKED_TOOL: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-talk-asked-tool.md"),
 };
 
+/// v0.10.1 需求4：说明块里的【执行者方式】——统一执行者的任务怎么跟用户说。占位符 `{{default}}`。
+pub const PROMPT_TASK_TALK_EXECUTORS_UNIFIED: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-executors-unified",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-executors-unified.md"),
+};
+
+/// v0.10.1 需求4：说明块里的【执行者方式】——分步指定的任务怎么改某一步的执行者。
+/// 占位符 `{{default}}`。
+pub const PROMPT_TASK_TALK_EXECUTORS_PER_STEP: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-executors-per-step",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-executors-per-step.md"),
+};
+
+// ---- v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（`<JISHU-AGENT-HANDOFF>`）----
+//
+// 两种情形各一份：接手别的智能体做过的会话、切回自己之前做过的会话（说的是「它不在的这段时间里」的事）。
+// 任务里某一步换人重做用第一份（多出任务目标 / 这一步的指令 / 不满意的地方 / 产出摘要那一段）。
+// 占位符与裁剪片段由 `session_handoff::prompt::render` 填。
+
+/// 接手时的那段内部提示词。占位符：`{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、
+/// `{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、
+/// `{{process_notes}}`、`{{attachments}}`、`{{record_path}}`、`{{record_chars}}`、`{{unreadable}}`；
+/// 按情形才出的裁剪片段 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、
+/// `{{#attachments}}`、`{{#record}}`、`{{#unreadable}}`。
+pub const PROMPT_AGENT_HANDOFF: VersionedPrompt = VersionedPrompt {
+    id: "agent-handoff",
+    version: 1,
+    body: include_str!("../../resources/prompts/agent-handoff.md"),
+};
+
+/// 切回之前用过的智能体时的那段内部提示词。占位符同上（没有任务那几段）。
+pub const PROMPT_AGENT_HANDOFF_RETURN: VersionedPrompt = VersionedPrompt {
+    id: "agent-handoff-return",
+    version: 1,
+    body: include_str!("../../resources/prompts/agent-handoff-return.md"),
+};
+
 /// 登记在册的全部内部提示词。启动时的版本锚点日志、登记健全性测试、台账
 /// 对账都从这里取——新增话术只改这一处。
 ///
@@ -284,6 +329,12 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_TALK_PLAN_STEP_TOOL,
         &PROMPT_TASK_TALK_ASKED,
         &PROMPT_TASK_TALK_ASKED_TOOL,
+        // v0.10.1 需求4：说明块里的【执行者方式】（统一 / 分步指定两种措辞）。
+        &PROMPT_TASK_TALK_EXECUTORS_UNIFIED,
+        &PROMPT_TASK_TALK_EXECUTORS_PER_STEP,
+        // v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（接手 / 切回两种）。
+        &PROMPT_AGENT_HANDOFF,
+        &PROMPT_AGENT_HANDOFF_RETURN,
     ]
 }
 
@@ -321,11 +372,17 @@ pub fn version_anchor_line() -> String {
 /// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
 /// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
-    strip_lead_turn_marker(&strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
-        &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
+    strip_handoff_block(&strip_lead_turn_marker(&strip_task_talk_block(&strip_equip_catalog_block(
+        &strip_image_dispatch_block(&strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
             &strip_session_pinned_block(&strip_memory_guide_block(text)),
-        ))),
+        )))),
     ))))
+}
+
+/// 剥离 <JISHU-AGENT-HANDOFF>…</JISHU-AGENT-HANDOFF>（切换智能体时附在新一段第一条消息后面的那段
+/// 内部提示词，v0.10.1 需求6）：会话里不渲染，只留用户自己打的那句。
+fn strip_handoff_block(text: &str) -> String {
+    strip_block(text, HANDOFF_OPEN, HANDOFF_CLOSE, false).unwrap_or_else(|| text.to_string())
 }
 
 /// 剥离 <JISHU-TASK-TALK>…</JISHU-TASK-TALK>（人和分派者说话时附的任务现状块，
@@ -911,6 +968,29 @@ mod tests {
             "{} v{}",
             PROMPT_EQUIP_CATALOG.id, PROMPT_EQUIP_CATALOG.version
         )));
+    }
+
+    /// v0.10.1 需求6：切换智能体时附在新一段第一条消息后面的那段内部提示词
+    /// （`<JISHU-AGENT-HANDOFF>`）回放时剥净——在后缀、夹在两条消息之间、出现两次都剥；
+    /// 工具快照照常取到。
+    #[test]
+    fn strips_agent_handoff_block() {
+        let block = format!("{HANDOFF_OPEN}\n【接力说明】前面的情况\n{HANDOFF_CLOSE}");
+        assert_eq!(strip_internal_prompts(&format!("继续完成\n\n{block}")), "继续完成");
+        assert_eq!(strip_internal_prompts(&format!("第一条\n{block}\n第二条")), "第一条\n\n第二条");
+        assert_eq!(
+            strip_internal_prompts(&format!("第一条\n\n{block}\n第二条\n\n{block}")),
+            "第一条\n\n第二条"
+        );
+        let (clean, ids) = extract_tool_snapshot(&format!(
+            "继续\n\n{}\n\n{block}",
+            tool_block(&[("gh", "GitHub CLI")])
+        ));
+        assert_eq!(clean, "继续");
+        assert_eq!(ids, vec!["gh".to_string()]);
+        // 标记对成对、与别的标记互不为前缀。
+        assert_eq!(HANDOFF_CLOSE, HANDOFF_OPEN.replacen('<', "</", 1));
+        assert!(HANDOFF_OPEN.starts_with("<JISHU-") && HANDOFF_OPEN.ends_with('>'));
     }
 
     /// 话术三件套缺一件不算落地：登记在册的每个话术，台账的占位符表里都得有

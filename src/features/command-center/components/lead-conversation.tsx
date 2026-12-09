@@ -24,6 +24,7 @@ import type { Project } from "@/types";
 import { getLeadSession } from "../api";
 import { CommandCenterContext } from "../use-command-center";
 import type { LeadSessionInfo } from "../types";
+import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { deleteCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
@@ -235,24 +236,26 @@ export function LeadConversation({
     );
   }
   return (
-    <LeadTaskContext.Provider value={leadContext}>
-    <AgentContext.Provider value={providerValue}>
-      <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
-        <ChatPage
-          key={`${session_id}#${loadedSeq}`}
-          currentProject={project}
-          hideSidebar
-          navigateToSession={session_id}
-          // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
-          includeLeadSessions
-          onRegisterReload={registerReload}
-          onRefresh={NO_REFRESH}
-          sessionNames={sessionNames}
-          refetchNames={NO_NAMES}
-          onSwitchProject={NO_SWITCH}
-        />
-      </div>
-    </AgentContext.Provider>
-    </LeadTaskContext.Provider>
+    <LeadActionStreamShield>
+      <LeadTaskContext.Provider value={leadContext}>
+        <AgentContext.Provider value={providerValue}>
+          <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
+            <ChatPage
+              key={`${session_id}#${loadedSeq}`}
+              currentProject={project}
+              hideSidebar
+              navigateToSession={session_id}
+              // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
+              includeLeadSessions
+              onRegisterReload={registerReload}
+              onRefresh={NO_REFRESH}
+              sessionNames={sessionNames}
+              refetchNames={NO_NAMES}
+              onSwitchProject={NO_SWITCH}
+            />
+          </div>
+        </AgentContext.Provider>
+      </LeadTaskContext.Provider>
+    </LeadActionStreamShield>
   );
 }

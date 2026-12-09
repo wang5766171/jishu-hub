@@ -633,7 +633,11 @@ describe("S7 已结束的任务只能删除", () => {
     const task = makeTask({ status });
     await openSelected(task, detailOf(task, []));
     expect(screen.getByRole("button", { name: "重新分派" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "取消任务" })).toBeInTheDocument();
+    // 「需要你处理」而还没有方案的任务，右侧栏的「没有拿到方案」卡上也有一个「取消任务」（v0.10.1 需求4 L3 / L4）：
+    // 这里核对的是任务头上那一排，所以只在那一排里找。
+    const headerActions = document.querySelector('[data-task-actions="running"]') as HTMLElement | null;
+    expect(headerActions).not.toBeNull();
+    expect(within(headerActions!).getByRole("button", { name: "取消任务" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "删除任务" })).toBeNull();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

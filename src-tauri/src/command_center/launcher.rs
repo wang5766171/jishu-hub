@@ -370,10 +370,18 @@ impl Tracked {
                 turn.end = Some(*end);
                 turn.active = false;
                 if self.role == Role::Dispatcher {
-                    let reply = if *end == TurnEnd::Complete {
-                        Ok(turn.text.trim().to_string())
-                    } else {
-                        Err(format!("分派者这一轮没有正常结束（{}）", end.label()))
+                    let reply = match *end {
+                        TurnEnd::Complete => Ok(turn.text.trim().to_string()),
+                        // 被中止、又不是引擎自己要求中止的 = 人点了停止（引擎只在一处替人中止分派者的回合：
+                        // 人点了重试，先停下上一轮没等到结果的那一轮，见 `plan_turn.rs`）。单独成一种
+                        // 失败：出方案时人点了停止，引擎不再自动重试（v0.10.1 需求4 L4，决策清单 D1 甲）。
+                        // 措辞和以前「这一轮没正常结束」一字不差——人在会话里和分派者说话时点了停止，
+                        // 时间线上那句话不变。
+                        TurnEnd::Aborted if !turn.abort_requested => {
+                            Err(DISPATCH_STOPPED_ERR.to_string())
+                        }
+                        TurnEnd::Aborted => Err(DISPATCH_ABORTED_BY_ENGINE_ERR.to_string()),
+                        other => Err(format!("分派者这一轮没有正常结束（{}）", other.label())),
                     };
                     return TurnSignal::DispatcherDone(reply);
                 }
@@ -490,6 +498,16 @@ impl NewRequest {
 /// `ask_dispatcher` 的超时错误原文；出方案时见到它就不再重试。
 pub(super) const DISPATCH_TIMEOUT_ERR: &str = "等待分派者回应超时";
 
+/// 分派者这一轮被人停止（不是引擎要求的中止）时的错误原文；出方案时见到它就不再重试——点停止是人的
+/// 决定（v0.10.1 需求4 L4）。就是以前「这一轮没正常结束（被中止）」那一句话，一字不差：别的路（人在会话里
+/// 和分派者说话、复核）照旧拿它写时间线，只有出方案的重试循环认出「这是人点的停止」。
+/// 时间线上怎么措辞见 `mod.rs` 的 `dispatch_stopped`。
+pub(super) const DISPATCH_STOPPED_ERR: &str = "分派者这一轮没有正常结束（被中止）";
+
+/// 分派者这一轮是引擎自己要求中止的（`plan_turn.rs`：人点了重试，先停下上一轮没等到结果的那一轮）。
+/// 和人点的停止分开写：它不该被当成「人点了停止」。
+pub(super) const DISPATCH_ABORTED_BY_ENGINE_ERR: &str = "分派者这一轮被引擎中止";
+
 /// 一轮分派者调用发出去的东西。
 pub(super) struct AskTurn {
     /// 发给模型的全文。
@@ -569,6 +587,8 @@ impl CommandCenterService {
                 tx,
                 kind: kind.to_string(),
                 announced: false,
+                timed_out: false,
+                retitled: false,
             },
         );
         let known = self
@@ -598,6 +618,8 @@ impl CommandCenterService {
             model: task.dispatcher_model.clone(),
             keep_session_model: false,
         });
+        // 这一轮有没有真的发起去（发起返回了成功）：决定超时之后等回音的记录留不留（见下）。
+        let mut turn_launched = false;
         let outcome: Result<String, String> =
             match with_timeout(&self.timer, remaining(), send).await {
                 Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
@@ -610,6 +632,8 @@ impl CommandCenterService {
                     Err(format!("无法联系分派者：{}", plain_error(&e)))
                 }
                 Ok(Ok(sent)) => {
+                    // 这一轮真的发起去了：此后超时，它还在跑。
+                    turn_launched = true;
                     let pre_assigned = known.as_deref() == Some(sent.session_key.as_str())
                         || fresh.as_deref() == Some(sent.session_key.as_str());
                     if !pre_assigned {
@@ -631,7 +655,23 @@ impl CommandCenterService {
                     }
                 }
             };
-        self.lock_rt().pending_dispatch.remove(&task.id);
+        {
+            let mut rt = self.lock_rt();
+            let abandoned = turn_launched
+                && matches!(outcome, Err(ref error) if error == DISPATCH_TIMEOUT_ERR);
+            if abandoned {
+                // 超时：这一轮还在跑，引擎不等它了。等回音的记录留到它自己结束（标成已超时）——事件门
+                // 据此照「出方案轮次」对待这个会话，它余下的文字不发给界面（v0.10.1 需求4 L3：以前记录
+                // 一撤，之后的文字就以普通回答的样子流进会话页）。回传通道没人等了，那一轮结束时的回音丢掉。
+                // 连发起都没返回的超时不算：说不准那一轮在不在，记录照旧撤掉（留着会把人和分派者的
+                // 对话也当成出方案轮次拦掉）。
+                if let Some(pending) = rt.pending_dispatch.get_mut(&task.id) {
+                    pending.timed_out = true;
+                }
+            } else {
+                rt.pending_dispatch.remove(&task.id);
+            }
+        }
         let turn = DispatcherTurn {
             at: started,
             kind: kind.to_string(),

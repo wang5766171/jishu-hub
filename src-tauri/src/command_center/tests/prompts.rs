@@ -320,6 +320,7 @@ fn sample_task(tier: Tier) -> Task {
         executor_agent_id: Some(EXECUTOR.into()),
         executor_provider: None,
         executor_model: None,
+        executor_mode: ExecutorMode::Unified,
         plan_summary: None,
         auto_run: false,
         created_at: 1,
@@ -372,12 +373,18 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
         &projects,
         false,
         EXECUTOR,
+        ExecutorMode::Unified,
         &req.known_agents,
         Some("步骤「s2」的项目不在清单里"),
     );
     assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
     assert!(!prompt.contains(PROJECT_A), "范围外的项目不带给分派者");
-    assert!(prompt.contains("other-agent"), "可选执行者清单要带");
+    // 统一执行者的任务（v0.10.1 需求4 T1）：分派者不替人挑执行者，别的执行智能体不列给它。
+    assert!(
+        !prompt.contains("other-agent"),
+        "统一执行者的任务不列别的执行智能体"
+    );
+    assert!(prompt.contains("不要指定执行者，agent 一律留空"));
     assert!(prompt.contains("只输出一个 JSON 对象"));
     assert!(prompt.contains("\"depends_on\""));
     assert!(
@@ -550,6 +557,7 @@ fn replan_prompt_shows_the_current_plan() {
         &projects,
         false,
         EXECUTOR,
+        ExecutorMode::Unified,
         &[EXECUTOR.to_string()],
         None,
     );

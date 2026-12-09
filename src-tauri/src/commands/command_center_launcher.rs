@@ -789,6 +789,11 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             _ => None,
         };
         let kept = svc.on_events(session_key, taps.clone());
+        // 出方案轮次超时之后头一批过门的事件（v0.10.1 需求4 L3）：最前面换一条「已不再等待」的分隔线。
+        let retitle = match engine_view {
+            EngineTurnView::PlanVisible => svc.take_plan_turn_retitle(session_key),
+            _ => None,
+        };
         // 引擎只可能摘掉两类请求事件，放行的顺序不变：对回原事件的序号，发往
         // 界面的仍是运行时产出的那一份（不经序列化往返）。
         let out: Vec<NormalizedEvent> = if kept.len() == taps.len() {
@@ -821,6 +826,9 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
                 .collect(),
         };
         let mut out = out;
+        if let Some(event) = retitle {
+            out.insert(0, event);
+        }
         if let Some(event) = announcement {
             out.insert(0, event);
         }
@@ -1333,6 +1341,7 @@ mod tests {
             executor_agent_id: Some(EXECUTOR.to_string()),
             executor_provider: None,
             executor_model: None,
+            executor_mode: crate::command_center::ExecutorMode::Unified,
             // 这个用例测的是默认的确认门：不勾「自动执行」。
             auto_run: false,
             known_projects: vec![KnownProject {

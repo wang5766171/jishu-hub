@@ -17,6 +17,9 @@
 
 use serde::{Deserialize, Serialize};
 
+// 执行者方式定义在 `executor_mode.rs`（这个文件不越过千行）；从这里再导出，`model::*` 一处取全。
+pub use super::executor_mode::ExecutorMode;
+
 /// 给「有固定几个取值」的枚举统一生成三样东西：落库名（`as_str`）、从落库名
 /// 解析（`parse`）、界面上显示的中文名（`label`）。每个枚举自己列一张表，
 /// 三者永远对得上。
@@ -250,10 +253,15 @@ pub struct Task {
     /// 之后全局激活模型怎么变，这个任务都不受影响。空 = 旧任务，照旧跟随全局激活模型。
     pub executor_provider: Option<String>,
     pub executor_model: Option<String>,
+    /// 执行者方式（v0.10.1 需求4「按步骤指定执行智能体」）：统一 / 分步指定。建任务时定下，
+    /// 之后不改（要换方式就新建任务）。规则见 `executor_mode.rs`；旧档案没有这一列 = 统一。
+    #[serde(default)]
+    pub executor_mode: ExecutorMode,
     pub plan_summary: Option<String>,
     /// 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条，用户原话「应该是在
     /// 任务输入框下面增加个自动执行的选项，勾选后就直接开始执行不再确认」）。按任务记：这个
-    /// 任务之后的重新分派、安排下一批出的方案也直接开始。
+    /// 任务之后的重新分派、安排下一批出的方案也直接开始。分步指定的任务不认这一项（一律先过
+    /// 确认，`executor_mode::runs_automatically`）。
     pub auto_run: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -609,6 +617,8 @@ pub struct StepInfo {
     pub session_id: Option<String>,
     /// 任务定格的执行智能体：步骤自己没记执行者时用它打开会话（和看板「进入会话」同一条规则）。
     pub executor_agent_id: Option<String>,
+    /// 任务的执行者方式（v0.10.1 需求4）：统一执行者的任务，面板上不显示每一步的执行者。
+    pub executor_mode: ExecutorMode,
     pub steps: Vec<StepBrief>,
 }
 
@@ -620,6 +630,8 @@ pub struct LeadInfo {
     pub task_title: String,
     /// 任务定格的执行智能体：步骤自己没记执行者时用它打开会话（和看板「进入会话」同一条规则）。
     pub executor_agent_id: Option<String>,
+    /// 任务的执行者方式（v0.10.1 需求4）：统一执行者的任务，面板上不显示每一步的执行者。
+    pub executor_mode: ExecutorMode,
     pub steps: Vec<StepBrief>,
 }
 
@@ -747,7 +759,10 @@ pub struct CreateTaskRequest {
     /// 定格的执行模型（v0.10.0 公司实测反馈轮第 3 / 4 条）。空 = 跟随全局激活模型。
     pub executor_provider: Option<String>,
     pub executor_model: Option<String>,
-    /// 方案出来直接开始执行、不等人确认。
+    /// 执行者方式（v0.10.1 需求4）：统一（默认）/ 分步指定。不给 = 统一。
+    #[serde(default)]
+    pub executor_mode: ExecutorMode,
+    /// 方案出来直接开始执行、不等人确认。分步指定的任务不能勾（建任务时拦下）。
     pub auto_run: bool,
     pub known_projects: Vec<KnownProject>,
     /// 当前可用、可以干活的智能体 id。
@@ -772,6 +787,12 @@ impl CreateTaskRequest {
         }
         if self.executor_agent_id.as_deref().is_none_or(str::is_empty) {
             return Err("请选择执行智能体".to_string());
+        }
+        // v0.10.1 需求4（决策清单 D2）：分步指定的任务要在方案确认时逐步选执行者，不能直接开始执行。
+        if self.executor_mode == ExecutorMode::PerStep && self.auto_run {
+            return Err(
+                "按步骤指定执行者的任务，方案出来后要先为每一步选执行者，不能直接开始执行".to_string(),
+            );
         }
         if !self.project_scope.is_empty() {
             let scope: Vec<String> = self

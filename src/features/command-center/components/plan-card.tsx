@@ -23,9 +23,13 @@ import { Button } from "@/components/ui/button";
 import { openStepSession } from "@/lib/command-center-nav";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
+import { canSwitchExecutor, executorIdOf, isPerStep } from "../executor-mode";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
 import { AttentionBadge } from "./status-badge";
+import { StepExecutorPicker, StepExecutorText } from "./step-executor";
+// v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。
+import { StepPreviousExecutor } from "@/features/session-handoff/components/step-handoff";
 
 /** 分派者那条会话属于哪个任务、任务现在什么状态（`LeadConversation` 给；不在那里面时为空）。 */
 export interface LeadTaskContextValue {
@@ -144,15 +148,20 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
   const cc = useContext(CommandCenterContext);
   const { taskId, taskStatus } = useContext(LeadTaskContext);
   const action = useActionState();
-  // 步骤取任务当前的（指挥台的数据层；任务每有变化它就更新），不取代码块里落地那一版的快照。
-  const steps: readonly CommandCenterStep[] | null =
-    cc !== null && cc.detail !== null && cc.detail.task.id === taskId ? cc.detail.steps : null;
+  // 这个任务的详情：步骤和任务设置都从这里取（指挥台的数据层；任务每有变化它就更新）。
+  const detail = cc !== null && cc.detail !== null && cc.detail.task.id === taskId ? cc.detail : null;
+  // 步骤取任务当前的，不取代码块里落地那一版的快照。
+  const steps: readonly CommandCenterStep[] | null = detail?.steps ?? null;
+  const task = detail?.task ?? null;
   // 点一步进它的会话时，步骤没单独指定智能体就用任务的执行智能体（和看板「进入会话」同一个规矩）。
-  const executorAgentId =
-    cc !== null && cc.detail !== null && cc.detail.task.id === taskId ? cc.detail.task.executor_agent_id : null;
+  const executorAgentId = task?.executor_agent_id ?? null;
   // 不在任何任务里（没给任务号）：不报任务状态，也不给「开始执行」。
   const state = taskId !== null ? planCardStateOf(taskStatus) : null;
   const busy = action.pending !== null;
+  // 分步指定的任务（v0.10.1 需求4 S6）：每一步显示执行者；待确认时可以直接在卡片上切换（和看板
+  // 「分派方案」面板同一份操作）。统一执行者的任务和以前一样，不显示执行者（决策清单 E27）。
+  const perStep = task !== null && isPerStep(task);
+  const switchable = perStep && state === "awaiting" && cc !== null;
   const title = data.adjusted
     ? t("commandCenter.planCard.adjustedTitle")
     : data.batch_no > 1
@@ -179,7 +188,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-          <MessageSquareMore className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          <MessageSquareMore className="h-3.5 w-3.5 text-primary-ink" aria-hidden="true" />
           {title}
         </h4>
         {/* 拿不到任务详情时（这张卡片出现在指挥台之外）不写「加载中」——那是永远等不到的状态，宁可不写步数。 */}
@@ -192,6 +201,9 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
       <div className="grid grid-cols-1 gap-1.5 @3xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
         {(steps ?? []).flatMap((step, index, all) => {
           const startsBatch = index === 0 || all[index - 1].batch_no !== step.batch_no;
+          // 这一步在卡片上能不能换执行者：只有还没开始的能换（决策清单 E26）。
+          const pick = switchable && canSwitchExecutor(step);
+          const executorId = task !== null ? executorIdOf(step, task) : null;
           const lines = (
             <>
               <p className="truncate text-sm text-foreground" title={step.title}>
@@ -207,6 +219,23 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
                   {basename(step.project_path)}
                 </span>
               </p>
+              {perStep && executorId !== null && (
+                <p className="mt-0.5 truncate text-2xs text-muted-foreground" data-plan-card-executor={step.id}>
+                  <StepExecutorText executorId={executorId} />
+                </p>
+              )}
+              {/* v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。 */}
+              <StepPreviousExecutor stepId={step.id} version={`${step.status}:${step.updated_at ?? ""}`} />
+              {pick && task !== null && (
+                <div className="mt-1 max-w-56" data-plan-card-executor-picker={step.id}>
+                  <StepExecutorPicker
+                    step={step}
+                    defaultExecutorId={task.executor_agent_id}
+                    picker="plan-card-agent"
+                    className="w-40"
+                  />
+                </div>
+              )}
             </>
           );
           return [
@@ -221,7 +250,8 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
                   </p>,
                 ]
               : []),
-            step.session_id ? (
+            // 带执行者选择的那一格不能整个是按钮（按钮里不能再放按钮）：这时只列着，进会话走「任务」面板。
+            step.session_id && !pick ? (
               // 这一步已经有会话了：点一下就进它的会话（v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片……支持
               // 点击快速进入步骤会话」）。和会话页「任务」面板点一步同一条路：经导航事件交给 App，卡片自己不切项目。
               <button

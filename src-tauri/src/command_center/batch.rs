@@ -151,8 +151,10 @@ impl CommandCenterService {
         );
         let mut next = task;
         next.plan_summary = Some(plan_summary(&steps));
-        let awaiting = !next.auto_run;
-        next.status = confirm::status_after_plan(!next.auto_run, &steps, false);
+        // 分步指定的任务一律先过确认门（`runs_automatically`）：新一批的步骤也要逐步选执行者（决策清单 E30）。
+        let confirm_plan = !super::executor_mode::runs_automatically(&next);
+        let awaiting = confirm_plan;
+        next.status = confirm::status_after_plan(confirm_plan, &steps, false);
         next.updated_at = now;
         let listing = steps
             .iter()
@@ -199,6 +201,25 @@ impl CommandCenterService {
                 "没能安排第 {batch_no} 批：连续 {tries} 次都没有拿到可执行的方案：{error}。可以再安排一次，或换一个分派模型"
             )
         };
+        let event = NewEvent::new(&task.id, None, "dispatch_gave_up", text, None, now);
+        if let Ok(Some(written)) = self
+            .db({
+                let task_id = task.id.clone();
+                move |s| s.withdraw_batch(&task_id, now, &event)
+            })
+            .await
+        {
+            self.emit_event(&written);
+        }
+    }
+
+    /// 安排下一批的那一轮被人停止（v0.10.1 需求4 L4）：这一批撤掉，任务回到上一批的状态，
+    /// 时间线上写明是人点的停止（引擎不再重试）。
+    pub(super) async fn batch_stopped(&self, task: &Task, batch_no: u32) {
+        let now = self.now();
+        let text = format!(
+            "你点了停止，第 {batch_no} 批没有安排成功。可以再安排一次，或换一个分派模型"
+        );
         let event = NewEvent::new(&task.id, None, "dispatch_gave_up", text, None, now);
         if let Ok(Some(written)) = self
             .db({

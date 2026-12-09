@@ -4,7 +4,8 @@
 //! 原地加三列；v3（v0.10.0 任务批次（原「需求3」））加批次表、给步骤表原地加批次号，存量
 //! 任务各自回填成第 1 批；v4（v0.10.0 公司实测反馈轮第 1 条）给任务表原地加「自动执行」
 //! 一列（按任务记「方案出来直接开始、不再确认」）；v5 给任务表加定格的执行模型；v6（v0.10.0 需求2
-//! 装包后反馈）加主智能体会话的标记表。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
+//! 装包后反馈）加主智能体会话的标记表；v7（v0.10.1 需求4 按步骤指定执行智能体）给任务表原地加
+//! 「执行者方式」一列，存量任务都是统一执行者。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
 //! 不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。每一级迁移是一个事务
 //! （语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
@@ -18,7 +19,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -115,6 +116,12 @@ INSERT OR IGNORE INTO lead_sessions (session_id, task_id, marked_at)
     WHERE dispatcher_session_id IS NOT NULL AND dispatcher_session_id != '';
 ";
 
+/// v6 → v7（v0.10.1 需求4「按步骤指定执行智能体」）：任务表原地加「执行者方式」。存量任务都是统一
+/// 执行者（引入之前的任务全部步骤用同一个执行智能体），默认值就是它；步骤自己的执行者列早就有，不动。
+const MIGRATE_V6_TO_V7: &str = "
+ALTER TABLE tasks ADD COLUMN executor_mode TEXT NOT NULL DEFAULT 'unified';
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -152,8 +159,8 @@ impl Store {
     }
 
     /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
-    /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填。以后
-    /// 加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
+    /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填，v7 给任务表加「执行者方式」。
+    /// 以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
     ///
     /// 每一级是一个事务：这一级的语句和「版本号 = 这一级」同生同灭。做到一半失败（磁盘满、被杀毒
@@ -181,7 +188,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 6] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 7] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -193,6 +200,8 @@ const MIGRATION_STEPS: [(i64, &str, &str); 6] = [
     (5, MIGRATE_V4_TO_V5, "升级任务档案库到 v5 失败"),
     // v6（v0.10.0 需求2 装包后反馈）：主智能体会话的标记表，存量任务的会话号回填。
     (6, MIGRATE_V5_TO_V6, "升级任务档案库到 v6 失败"),
+    // v7（v0.10.1 需求4 按步骤指定执行智能体）：任务表原地加「执行者方式」。
+    (7, MIGRATE_V6_TO_V7, "升级任务档案库到 v7 失败"),
 ];
 
 /// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。

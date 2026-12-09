@@ -30,6 +30,7 @@ import type { Project } from "@/types";
 import type { StartComposerAdapter, StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
 import { clearCreateTaskDraft } from "../create-task-draft";
 import { getLeadWorkspace } from "../api";
+import { LeadActionStreamShield } from "../lead-action-stream";
 import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER } from "../labels";
 import type { LeadWorkspace, Tier } from "../types";
 import { useCommandCenter } from "../use-command-center";
@@ -285,19 +286,21 @@ export function StartFromConversation() {
   };
 
   return (
-    <AgentContext.Provider value={scoped}>
-      <div className="min-h-0 flex-1" data-command-center-start="">
-        <ChatPage
-          currentProject={project}
-          hideSidebar
-          navigateToSession={null}
-          onRefresh={NO_REFRESH}
-          sessionNames={null}
-          refetchNames={NO_NAMES}
-          onSwitchProject={NO_SWITCH}
-          startAdapter={startAdapter}
-        />
-      </div>
-    </AgentContext.Provider>
+    <LeadActionStreamShield>
+      <AgentContext.Provider value={scoped}>
+        <div className="min-h-0 flex-1" data-command-center-start="">
+          <ChatPage
+            currentProject={project}
+            hideSidebar
+            navigateToSession={null}
+            onRefresh={NO_REFRESH}
+            sessionNames={null}
+            refetchNames={NO_NAMES}
+            onSwitchProject={NO_SWITCH}
+            startAdapter={startAdapter}
+          />
+        </div>
+      </AgentContext.Provider>
+    </LeadActionStreamShield>
   );
 }

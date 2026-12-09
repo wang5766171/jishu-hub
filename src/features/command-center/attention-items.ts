@@ -14,6 +14,7 @@
  * 只看最新批次的步骤（加上任何批次里还没结束的），见 [`attentionScopeSteps`]。
  */
 import { isAnswerable, isLiveStep, lastProgressOf, minutesSince } from "./labels";
+import { planFailureOf } from "./executor-mode";
 import type { CommandCenterStep, RequestRecord, TaskBatch, TaskDetail } from "./types";
 
 export interface AttentionStepItem {
@@ -36,7 +37,17 @@ export interface AttentionRequestItem {
   step: CommandCenterStep | null;
 }
 
-export type AttentionItem = AttentionStepItem | AttentionRequestItem;
+/**
+ * 出方案没拿到、任务停在「需要你处理」而且一个步骤都没有（v0.10.1 需求4 L3 / L4：超时 / 连续几次都没
+ * 拿到 / 人点了停止）。卡上给重试 / 调整方案 / 取消任务。`reason` 是时间线上放弃的那一句。
+ */
+export interface AttentionPlanItem {
+  type: "plan";
+  key: string;
+  reason: string;
+}
+
+export type AttentionItem = AttentionStepItem | AttentionRequestItem | AttentionPlanItem;
 
 /**
  * 「需要你处理」面板该看的步骤（任务批次）：**最新批次**的，加上任何批次里还没结束的
@@ -96,5 +107,11 @@ export function deriveAttentionItems(detail: TaskDetail, now: number): Attention
     step: detail.steps.find((step) => step.id === request.step_id) ?? null,
   }));
 
-  return [...stepItems, ...requestItems];
+  // 出方案没拿到（超时 / 连续几次都没拿到 / 人点了停止），任务停在「需要你处理」、还没有方案：
+  // 排最前面（v0.10.1 需求4 L3 / L4）——任务连第一步都还没开始，这是最先要人决定的事。
+  const planFailure = planFailureOf(detail);
+  const planItems: AttentionItem[] =
+    planFailure === null ? [] : [{ type: "plan", key: "plan", reason: planFailure }];
+
+  return [...planItems, ...stepItems, ...requestItems];
 }

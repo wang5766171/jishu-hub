@@ -1,0 +1,242 @@
+//! 请分派者做事的入口这一头：建任务（表单新建、从会话里一句话发起）、落新任务、打开主智能体的会话、重新分派。
+//! 重试循环和方案落地在 `dispatch.rs`。
+//!
+//! v0.10.1 需求4 L5：从 `mod.rs` 拆出，只搬位置、不改逻辑。
+
+use std::sync::Arc;
+
+use super::batch::DispatchJob;
+use super::engine;
+use super::launcher::{Role, SendRequest};
+use super::model::*;
+use super::talk;
+use super::CommandCenterService;
+
+impl CommandCenterService {
+    /// 新建任务：入库后立刻返回（状态「分派中」），拆步在后台进行；方案到达
+    /// 或失败都会写时间线并经事件出口通知。
+    pub async fn create_task(self: &Arc<Self>, req: CreateTaskRequest) -> Result<Task, String> {
+        let task = self
+            .insert_new_task(
+                req,
+                TaskStatus::Dispatching,
+                "任务已创建，正在请分派者拆分步骤".to_string(),
+            )
+            .await?;
+        let me = Arc::clone(self);
+        let id = task.id.clone();
+        self.spawn_job(async move {
+            let _ = me.run_dispatch(id, DispatchJob::Initial).await;
+        });
+        Ok(task)
+    }
+
+    /// 在会话里发起任务（v0.10.0 装包后第七轮反馈第 1 条，用户原话：「可以通过会话直接发起任务」；裁决：
+    /// 「是取默认值，只是现在任务发起有做什么和验收标准，如果用户的会话中提炼不出验收标准，agent需要问一下
+    /// 用户，用户可以让选择不填」）：任务以「待分派」建好（验收标准还没有），`message` 直接发给主智能体——
+    /// 它是这条会话的第一句，人看得见、答话实时可见。主智能体定了验收标准（自己定，或问过用户）后带回
+    /// 动作块（`talk::TalkAction::Plan`），引擎才记下验收标准、请它出方案（`talk::finish_lead_reply`）。
+    ///
+    /// `message` 可以和目标（`req.goal`）不是同一句（第八轮反馈第 3 条：发起页是常规会话页的输入框，
+    /// 那句话里可能带附件说明、点名的技能）——目标是要做成什么，`message` 是原样发给主智能体的话。
+    pub async fn start_task_from_conversation(
+        self: &Arc<Self>,
+        req: CreateTaskRequest,
+        message: &str,
+    ) -> Result<Task, String> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Err("先说说想完成什么".to_string());
+        }
+        let task = self
+            .insert_new_task(
+                req,
+                TaskStatus::Pending,
+                "任务已创建，主智能体正在定验收标准、准备出方案".to_string(),
+            )
+            .await?;
+        let me = Arc::clone(self);
+        let id = task.id.clone();
+        let first = message.to_string();
+        self.spawn_job(async move {
+            me.open_lead_conversation(&id, &first).await;
+        });
+        Ok(task)
+    }
+
+    /// 把一个新任务写进档案库（`status`：一建好就是什么状态；时间线一句话后面带上审批档）。
+    async fn insert_new_task(
+        &self,
+        req: CreateTaskRequest,
+        status: TaskStatus,
+        created: String,
+    ) -> Result<Task, String> {
+        req.validate()?;
+        let now = self.now();
+        let title = req.draft_title();
+        let clean = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        // 执行模型要「服务商 + 模型名」成对才作数（v0.10.0 公司实测反馈轮第 3 / 4 条）：只给一半
+        // 按没给处理，这个任务照旧跟随全局激活模型。
+        let executor_model = clean(&req.executor_provider).zip(clean(&req.executor_model));
+        let task = Task {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            title,
+            goal: req.goal.trim().to_string(),
+            acceptance: clean(&req.acceptance),
+            project_scope: req
+                .project_scope
+                .iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect(),
+            tier: req.tier,
+            status,
+            dispatcher_agent_id: req.dispatcher_agent_id.trim().to_string(),
+            dispatcher_provider: clean(&req.dispatcher_provider),
+            dispatcher_model: clean(&req.dispatcher_model),
+            dispatcher_session_id: None,
+            executor_agent_id: clean(&req.executor_agent_id),
+            executor_provider: executor_model.as_ref().map(|m| m.0.clone()),
+            executor_model: executor_model.map(|m| m.1),
+            executor_mode: req.executor_mode,
+            plan_summary: None,
+            // 分步指定的任务一律先过确认门（`executor_mode::runs_automatically` 也兜着）：入参里的
+            // 「直接开始执行」对它不认，不存。
+            auto_run: req.auto_run && req.executor_mode == ExecutorMode::Unified,
+            created_at: now,
+            updated_at: now,
+            finished_at: None,
+        };
+        let context = TaskContext {
+            known_projects: req.known_projects,
+            known_agents: req.known_agents,
+        };
+        let event = NewEvent::new(
+            &task.id,
+            None,
+            "task_created",
+            format!("{created}（审批档：{}）", task.tier.label()),
+            None,
+            now,
+        );
+        let stored = task.clone();
+        let written = self
+            .db(move |s| {
+                s.insert_task(&stored, &context)?;
+                s.add_event(&event)?
+                    .ok_or_else(|| "任务没能写入档案库".to_string())
+            })
+            .await?;
+        self.emit_event(&written);
+        Ok(task)
+    }
+
+    /// 在会话里发起的任务：把用户那句话发给主智能体（新会话）。和人在分派者会话里说话同样对待——
+    /// 附上任务现状块（这时它写的是「验收标准由你定，事项明确就直接交出方案动作」），回放时这一块不给人看；主智能体答完
+    /// 引擎照 `talk::finish_lead_reply` 读它的动作块。没能发出去：任务留着，时间线写明原因。
+    pub(super) async fn open_lead_conversation(self: Arc<Self>, task_id: &str, message: &str) {
+        let wanted = task_id.to_string();
+        let Ok(task) = self.db(move |s| s.get_task(&wanted)).await else {
+            return;
+        };
+        let block = talk::talk_context_block(&task, &[]);
+        let key = engine::new_pending_key();
+        self.begin_lead_turn_new_session(&task.id, &key).await;
+        let sent = self
+            .launcher
+            .send(SendRequest {
+                agent_id: task.dispatcher_agent_id.clone(),
+                project_path: self.lead_workspace().project_path,
+                session_id: None,
+                pending_key: Some(key.clone()),
+                message: format!("{message}\n\n{block}"),
+                provider: task.dispatcher_provider.clone(),
+                model: task.dispatcher_model.clone(),
+                keep_session_model: false,
+            })
+            .await;
+        match sent {
+            Ok(sent) => {
+                // 运行时没有用预分配的临时键、另起了一个会话号：改追踪它（回音按它来）。
+                if sent.session_key != key {
+                    self.drop_session(&key);
+                    self.track(&sent.session_key, &task.id, None, Role::Dispatcher, false);
+                }
+            }
+            Err(e) => {
+                self.drop_session(&key);
+                self.release_lead_turn(&task.id);
+                let _ = self
+                    .push_event(NewEvent::new(
+                        &task.id,
+                        None,
+                        "talk_failed",
+                        format!(
+                            "没能把这句话发给主智能体：{}。可以在看板里删除这个任务后重新发起",
+                            engine::plain_error(&e)
+                        ),
+                        None,
+                        self.now(),
+                    ))
+                    .await;
+            }
+        }
+    }
+
+    /// 重新分派：给一句话，分派者改写**最新批次**的方案（D2）。规则见 [`Self::apply_replan`]。
+    /// 已完成 / 已取消的任务不能重新分派——要在它上面继续做，安排下一批（`add_batch`）。
+    pub async fn replan_task(
+        self: &Arc<Self>,
+        task_id: &str,
+        instruction: &str,
+    ) -> Result<Task, String> {
+        let instruction = instruction.trim();
+        if instruction.is_empty() {
+            return Err("重新分派时要写一句调整要求".to_string());
+        }
+        let wanted = task_id.to_string();
+        let mut task = self.db(move |s| s.get_task(&wanted)).await?;
+        if task.status == TaskStatus::Done {
+            return Err(format!(
+                "{ERR_TASK_DONE}任务已完成，不能再重新分派；要在这个任务上继续做，请安排下一批"
+            ));
+        }
+        if task.status == TaskStatus::Cancelled {
+            return Err(
+                "任务已取消，不能再重新分派；要在这个任务上继续做，请安排下一批".to_string(),
+            );
+        }
+        let now = self.now();
+        let seen = task.status;
+        task.status = TaskStatus::Dispatching;
+        task.updated_at = now;
+        let event = NewEvent::new(
+            &task.id,
+            None,
+            "replan_requested",
+            format!("已要求分派者调整方案：{instruction}"),
+            None,
+            now,
+        );
+        let stored = task.clone();
+        // 比较后再写（D1）：读任务与写回之间，它可能刚被取消 / 完成。
+        let written = self
+            .db(move |s| s.transition_task(&stored, &[seen], Some(&event)))
+            .await?;
+        let Some(written) = written else {
+            let id = task.id.clone();
+            return Err(self.landing_refused(&id, "这次分派").await);
+        };
+        self.emit_event(&written);
+        let id = task.id.clone();
+        self.clone()
+            .run_dispatch(id, DispatchJob::Replan(instruction.to_string()))
+            .await
+    }
+}

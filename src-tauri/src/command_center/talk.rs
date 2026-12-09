@@ -123,6 +123,25 @@ pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: Lead
         TaskStatus::Cancelled => "已取消",
     });
     out.push('\n');
+    // 执行者方式（v0.10.1 需求4 T1 / T5）：措辞在话术文件里，这里按档案选一种、填上默认执行者与可选项。
+    // 统一执行者的任务，用户叫它换执行者时它要说明「这个任务是统一执行者」而不是去改方案——它得先知道。
+    out.push_str("【执行者方式】");
+    let default_executor = task
+        .executor_agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .unwrap_or("（未指定）");
+    match task.executor_mode {
+        ExecutorMode::Unified => {
+            out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_UNIFIED)
+                .replace("{{default}}", default_executor));
+        }
+        ExecutorMode::PerStep => {
+            out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_PER_STEP)
+                .replace("{{default}}", default_executor));
+        }
+    }
     out.push_str("【现在的方案】\n");
     if steps.is_empty() {
         out.push_str("（还没有步骤）\n");
@@ -148,6 +167,18 @@ pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: Lead
             step.title,
             step.status.label()
         ));
+        // 分步指定的任务（v0.10.1 需求4 T2）：指定了执行者的步骤写出来，主智能体知道现在每一步是谁、
+        // 用户已经指定过的原样写回。没写 = 默认执行者，不另写一遍。
+        if task.executor_mode == ExecutorMode::PerStep {
+            if let Some(agent) = step
+                .agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|agent| !agent.is_empty())
+            {
+                out.push_str(&format!("；执行者：{agent}"));
+            }
+        }
         if step.attention != Attention::None {
             out.push_str(&format!("（{}）", step.attention.label()));
         }
@@ -514,6 +545,17 @@ pub(crate) fn plan_turn_title(kind: &str) -> Option<&'static str> {
         DispatcherTurn::DISPATCH => Some("正在出方案…"),
         DispatcherTurn::REPLAN => Some("正在调整方案…"),
         DispatcherTurn::BATCH => Some("正在安排下一批…"),
+        _ => None,
+    }
+}
+
+/// 那条分隔线在**超时之后**的说法（v0.10.1 需求4 L3）：引擎不再等这一轮了，它还在跑——人可以点停止。
+/// 不是出方案的轮次 → `None`。
+pub(crate) fn plan_turn_timeout_title(kind: &str) -> Option<&'static str> {
+    match kind {
+        DispatcherTurn::DISPATCH => Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）"),
+        DispatcherTurn::REPLAN => Some("调整方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）"),
+        DispatcherTurn::BATCH => Some("安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）"),
         _ => None,
     }
 }
@@ -1094,7 +1136,7 @@ impl CommandCenterService {
                             let me = Arc::clone(&self);
                             let id = task.id.clone();
                             self.spawn_job(async move {
-                                let _ = me.run_dispatch(id, super::DispatchJob::Initial).await;
+                                let _ = me.run_dispatch(id, super::batch::DispatchJob::Initial).await;
                             });
                         }
                         Ok(None) => notes.push("任务的状态刚刚变了，这次没有出方案".to_string()),
