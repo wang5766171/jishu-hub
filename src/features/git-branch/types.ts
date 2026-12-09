@@ -27,3 +27,34 @@ export interface GitPullResult {
   running_turns: number;
   summary: string;
 }
+
+/** hub 建的一个工作树（v0.10.1 需求2）。形状与后端 `GitWorktree` 逐字段一致。 */
+export interface GitWorktree {
+  /** 绝对路径。 */
+  path: string;
+  /** 工作树所在的分支；游离 HEAD 时是 null。 */
+  branch: string | null;
+}
+
+/** git 浮层「Worktree」一栏要的东西（后端 `GitWorktreeInfo`）。不是 git 项目 / 这家智能体不支持 → null。 */
+export interface GitWorktreeInfo {
+  /** 当前会话正在用的工作树；没在用 → null。 */
+  active: GitWorktree | null;
+  /** 新对话的开关已经打开：下一个新对话用这个工作树；没打开 → null。 */
+  pending: GitWorktree | null;
+}
+
+/** 没删掉的工作树和原因（后端 `GitWorktreeKept`）。 */
+export interface GitWorktreeKept {
+  path: string;
+  /** `[worktree_dirty] <路径>`，或者 git 自己的话。 */
+  reason: string;
+}
+
+/** 「停用并清理」的结果：收拾完之后那一栏的样子（摊平）+ 做成了什么（后端 `GitWorktreeRemoveResult`）。 */
+export interface GitWorktreeRemoveResult extends GitWorktreeInfo {
+  /** 回到主目录的会话数。 */
+  released: number;
+  /** 没删掉的工作树。 */
+  kept: GitWorktreeKept[];
+}

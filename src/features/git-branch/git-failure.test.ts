@@ -90,4 +90,29 @@ describe("explainGitFailure：git 的原话翻成两句人话", () => {
     expect(t("gitBranch.failWhat.create")).toBe("新建分支失败");
     expect(t("gitBranch.failWhat.pull")).toBe("拉取更新失败");
   });
+
+  it("v0.10.1 需求2：空仓库建工作树的 git 原话认得出（要排在「认不出名字」前面）；认不出的只有第一句和原话；两个动作的说法中英都有", async () => {
+    const empty = explainGitFailure("启用工作树失败：fatal: invalid reference: HEAD", t);
+    expect(empty.what).toBe("启用工作树失败");
+    expect(empty.why).toBe(t("gitBranch.fail.emptyRepo.why"));
+    expect(empty.how).toBe(t("gitBranch.fail.emptyRepo.how"));
+    expect(empty.details).toBe("fatal: invalid reference: HEAD");
+    // 同一句话式、但不是「没有任何提交」：还是归「认不出名字」
+    expect(explainGitFailure("启用工作树失败：fatal: invalid reference: refs/heads/nope", t).why).toBe(
+      t("gitBranch.fail.notFound.why"),
+    );
+    // 删不掉工作树的原话认不出：不编原因
+    expect(explainGitFailure("停用并清理失败：fatal: 'D:/p/.jishu-hub/worktrees/wt-x' is not a working tree", t)).toEqual({
+      what: "停用并清理失败",
+      why: null,
+      how: null,
+      details: "fatal: 'D:/p/.jishu-hub/worktrees/wt-x' is not a working tree",
+    });
+    await i18n.changeLanguage("en");
+    for (const kind of ["worktreeAdd", "worktreeRemove"]) {
+      expect(t(`gitBranch.failWhat.${kind}`)).not.toMatch(CJK);
+      expect(t(`gitBranch.failWhat.${kind}`)).toMatch(/[A-Za-z]{3,}/);
+    }
+    expect(t("gitBranch.fail.emptyRepo.why")).not.toMatch(CJK);
+  });
 });

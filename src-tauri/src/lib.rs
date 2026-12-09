@@ -20,6 +20,8 @@ mod channel_models_store;
 mod dev_log_bridge;
 mod dialog_commands;
 mod extension_deploy;
+// v0.10.1 需求2：会话级 git 工作树（工作树的建 / 列 / 删；会话在不在工作树里问智能体的 adapter）。
+mod git_worktree;
 mod history;
 mod hub;
 mod image;
@@ -476,6 +478,10 @@ pub fn run() {
             commands::git_branch::git_branch_switch,
             commands::git_branch::git_branch_create,
             commands::git_branch::git_branch_pull,
+            // v0.10.1 需求2：git 分支浮层最下面一栏「Worktree」（在不在工作树里 / 打开 / 停用并清理）。
+            commands::git_worktree::git_worktree_info,
+            commands::git_worktree::git_worktree_add,
+            commands::git_worktree::git_worktree_remove,
             commands::sessions::list_sessions,
             commands::sessions::usage_overview,
             commands::sessions::export_text_file,

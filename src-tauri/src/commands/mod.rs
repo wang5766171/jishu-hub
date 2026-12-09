@@ -9,6 +9,8 @@ pub(crate) mod custom_commands;
 pub(crate) mod env_check;
 // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（系统 git 的结果，不引 git 库）。
 pub(crate) mod git_branch;
+// v0.10.1 需求2：git 分支浮层的「Worktree」一栏（逻辑在 crate::git_worktree 与智能体的 adapter）。
+pub(crate) mod git_worktree;
 pub(crate) mod memory;
 // v0.10.0 需求1：记忆与指令体系（分层记忆文件 / 机制设置 / 指令 / 导入导出 / 会话钉住）。
 pub(crate) mod memory_files;

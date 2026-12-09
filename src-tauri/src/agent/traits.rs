@@ -113,6 +113,12 @@ pub trait TransportAdapter {
     fn abort_chat_process(&self, process_id: u32) -> Result<(), String> {
         crate::process_control::terminate_process_tree(process_id)
     }
+    /// 角色访问器：会话级 git 工作树的引擎侧落点（v0.10.1 需求2）。默认 None；声明了
+    /// [`AgentCapabilities::WORKTREE_SESSION`] 的智能体返回 Some。共享层（发送入口、git 浮层）
+    /// 只经这里拿角色，不按智能体身份分支。
+    fn as_worktree_sessions(&self) -> Option<&dyn WorktreeSessionAdapter> {
+        None
+    }
     /// Whether stderr lines should be relayed as NormalizedEvent::Error.
     fn stderr_relay_as_events(&self) -> bool {
         false
@@ -121,6 +127,45 @@ pub trait TransportAdapter {
     fn treat_eof_as_complete_after_output(&self) -> bool {
         false
     }
+}
+
+/// 一条「在工作树里跑」的会话（v0.10.1 需求2）：会话号 + 它自己的会话记录里记着的工作目录。
+/// `worktree_path` 一定是 hub 建的那一种（`rust:git_worktree::is_managed_path`）——用户自己在别处
+/// 建的工作树里跑出来的会话是另一个项目的事，不在这里报。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeSession {
+    pub session_id: String,
+    pub worktree_path: String,
+}
+
+/// 会话级 git 工作树的引擎侧落点（v0.10.1 需求2）。
+///
+/// 工作树怎么建 / 列 / 删归 `rust:git_worktree`（git 的事，和智能体无关）；**会话在不在工作树里、
+/// 怎么离开**只有智能体自己知道——会话记录是它的私有数据，这里就是它回答这两件事的地方。
+/// 进程的工作目录换成工作树以后，各家的会话存放规则不同：有的跟着工作目录走（那样会话就从
+/// 项目的列表里消失了），只有能把两者分开的通道才声明 [`AgentCapabilities::WORKTREE_SESSION`]
+/// 并实现这个角色。
+pub trait WorktreeSessionAdapter: Send + Sync {
+    /// 这个会话此刻是不是在工作树里跑：看它自己的会话记录。不在、或没有这个会话的记录 → None。
+    /// 只读这一个会话的记录，不把整个项目的会话都读一遍（发送入口每次发消息都问）。
+    fn session_worktree(&self, session_id: &str, project_path: &str) -> Option<WorktreeSession>;
+    /// 这个项目的会话里所有在工作树里跑的（会话记录里记的工作目录在 hub 建的工作树里）。
+    fn sessions_in_worktrees(&self, project_path: &str) -> Vec<WorktreeSession>;
+    /// 会话离开工作树：把它记录里的工作目录改回项目目录，下次拉起就在主目录里跑。
+    /// 调用方负责先叫这个会话的引擎退出——引擎还在写这份记录的时候不能改。
+    fn release_worktree_session(
+        &self,
+        session: &WorktreeSession,
+        project_path: &str,
+    ) -> Result<(), String>;
+    /// 进程改在工作树里跑之后，启动命令要跟着变的地方（会话记录仍归在项目下）。
+    /// `command` 是按项目目录照常生成的命令，这里在它上面改；`worktree_path` 是进程的工作目录。
+    fn worktree_command(
+        &self,
+        command: AcpCommandSpec,
+        project_path: &str,
+        worktree_path: &str,
+    ) -> AcpCommandSpec;
 }
 
 pub trait ConfigAdapter: Send + Sync {

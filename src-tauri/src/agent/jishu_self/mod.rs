@@ -11,6 +11,8 @@ pub(crate) mod pi_registry;
 pub(crate) mod pi_runtime;
 pub(crate) mod pi_session;
 pub(crate) mod pi_tools_config;
+// v0.10.1 需求2：会话级 git 工作树在 pi 这一头（会话头记的工作目录）。
+pub(crate) mod pi_worktree;
 // 需求7 补充（v0.9.8）：/ 命令清单对齐 TUI——get_commands 一次性探针。
 pub(crate) mod slash_commands;
 // 需求18（v0.9.8）：TUI jishu 命令生命周期（启动自愈 shim）。
@@ -20,7 +22,9 @@ pub(crate) mod session_notices;
 pub(crate) mod session_title;
 
 use crate::agent::capability::AgentCapabilities;
-use crate::agent::{AgentInfo, ChatRequest, ResolvedSessionPromptInjection};
+use crate::agent::{
+    AgentInfo, ChatRequest, ResolvedSessionPromptInjection, WorktreeSessionAdapter,
+};
 use crate::project_config::ProjectSettings;
 use std::path::PathBuf;
 
@@ -1016,6 +1020,9 @@ impl AgentManifest for JishuSelfAgent {
             // v0.10.0 终审 Z-P1-7：主智能体工作目录里的会话带 `jishu_action` 工具（随包扩展
             // hub-ext.lead-action 只在 pi 运行时里注册）；指挥台按能力位问，不按身份认。
             | AgentCapabilities::LEAD_ACTION_TOOL
+            // v0.10.1 需求2：会话可以在 hub 建的 git 工作树里跑，会话记录仍归在项目下
+            //（进程的工作目录换成工作树时用 `--session-dir` 把会话存放在项目的目录）。
+            | AgentCapabilities::WORKTREE_SESSION
     }
 
     fn is_builtin(&self) -> bool {
@@ -2205,6 +2212,11 @@ mod mcp_tests {
 impl TransportAdapter for JishuSelfAgent {
     fn transport_surface(&self) -> crate::agent::TransportSurface {
         crate::agent::TransportSurface::PiRpc
+    }
+
+    /// v0.10.1 需求2：会话级 git 工作树的引擎侧落点（实现在 `pi_worktree`）。
+    fn as_worktree_sessions(&self) -> Option<&dyn WorktreeSessionAdapter> {
+        Some(self)
     }
 
     fn build_chat_command(&self, req: ChatRequest) -> tokio::process::Command {

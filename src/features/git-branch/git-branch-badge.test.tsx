@@ -8,8 +8,9 @@ import path from "node:path";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeCommand } from "@/hooks/use-invoke";
-import type { GitBranchInfo } from "./types";
+import type { GitBranchInfo, GitWorktreeInfo, GitWorktreeRemoveResult } from "./types";
 import { resetGitBranchStoreForTest, BUSY_REFRESH_INTERVAL_MS } from "./use-git-branch";
+import { resetGitWorktreeStoreForTest } from "./use-git-worktree";
 import { GitBranchBadge } from "./git-branch-badge";
 
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
@@ -21,24 +22,52 @@ const info = (current: string, names: string[], detached = false): GitBranchInfo
   running_turns: 0,
 });
 
-/** 一个假的仓库：记着当前分支，按命令名应答。 */
-function fakeRepo(initial: GitBranchInfo, projectPath = "D:/repo") {
-  const repo = { info: initial, calls: [] as Array<[string, Record<string, unknown> | undefined]> };
+/** hub 给这个对话建的工作树（Windows 写法，和后端给的一样）。 */
+const WT = "D:\\repo\\.jishu-hub\\worktrees\\wt-1";
+const noWorktree = (): GitWorktreeInfo => ({ active: null, pending: null });
+
+/**
+ * 一个假的仓库：记着当前分支，按命令名应答。
+ * v0.10.1 需求2：主目录和工作树各记一份分支（`worktreeInfo`），`worktree` 是「Worktree」那一栏的答案
+ * （null = 这家智能体不支持 / 不是 git 项目，界面不画这一栏）。
+ */
+function fakeRepo(initial: GitBranchInfo) {
+  const repo = {
+    info: initial,
+    worktreeInfo: null as GitBranchInfo | null,
+    worktree: noWorktree() as GitWorktreeInfo | null,
+    calls: [] as Array<[string, Record<string, unknown> | undefined]>,
+  };
   vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
     repo.calls.push([command, args]);
-    if (command === "git_branch_info") return args?.projectPath === projectPath ? repo.info : null;
+    // git 在哪个目录里问：带了工作树路径就是工作树，否则是项目目录
+    const inWorktree = typeof args?.worktreePath === "string" && args.worktreePath.length > 0;
+    const current = () => (inWorktree ? repo.worktreeInfo : repo.info);
+    if (command === "git_branch_info") return current();
+    if (command === "git_worktree_info") return repo.worktree;
+    if (command === "git_worktree_add") {
+      repo.worktree = { active: null, pending: { path: WT, branch: "wt-1" } };
+      return repo.worktree;
+    }
+    if (command === "git_worktree_remove") {
+      const released = repo.worktree?.active ? 1 : 0;
+      repo.worktree = noWorktree();
+      const result: GitWorktreeRemoveResult = { ...repo.worktree, released, kept: [] };
+      return result;
+    }
     if (command === "git_branch_switch") {
       const name = String(args?.name);
       if (name === "conflicted") throw new Error("切换分支失败：error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/a.ts");
-      repo.info = info(name, repo.info.branches.map((b) => b.name));
-      return repo.info;
+      if (inWorktree) repo.worktreeInfo = info(name, repo.worktreeInfo?.branches.map((b) => b.name) ?? []);
+      else repo.info = info(name, repo.info.branches.map((b) => b.name));
+      return current();
     }
     if (command === "git_branch_create") {
       const name = String(args?.name);
       repo.info = info(name, [...repo.info.branches.map((b) => b.name), name].sort());
       return repo.info;
     }
-    if (command === "git_branch_pull") return { ...repo.info, summary: "Already up to date." };
+    if (command === "git_branch_pull") return { ...current(), summary: "Already up to date." };
     throw new Error("unexpected command " + command);
   });
   return repo;
@@ -52,6 +81,7 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     resetGitBranchStoreForTest();
+    resetGitWorktreeStoreForTest();
   });
   afterEach(() => {
     cleanup();
@@ -61,7 +91,7 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     fakeRepo(info("main", ["main"]));
     vi.mocked(invokeCommand).mockImplementation(async () => null);
     const view = render(<GitBranchBadge projectPath="D:/plain" />);
-    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/plain" }));
+    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/plain", worktreePath: null }));
     expect(badge()).toBeNull();
     view.unmount();
     vi.mocked(invokeCommand).mockClear();
@@ -94,7 +124,8 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     await waitFor(() => expect(menu()).not.toBeNull());
     fireEvent.click(branchItem("feature/one")!);
     await waitFor(() => expect(badge()).toHaveTextContent("feature/one"));
-    expect(invokeCommand).toHaveBeenCalledWith("git_branch_switch", { projectPath: "D:/repo", name: "feature/one" });
+    // v0.10.1 需求2：不在工作树里的会话，git 照旧在项目目录里问（不带工作树路径）
+    expect(invokeCommand).toHaveBeenCalledWith("git_branch_switch", { projectPath: "D:/repo", worktreePath: null, name: "feature/one" });
     await waitFor(() => expect(menu()).toBeNull());
 
     fireEvent.click(badge()!);
@@ -168,7 +199,7 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
     fireEvent.change(input, { target: { value: "feature/y" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(badge()).toHaveTextContent("feature/y"));
-    expect(repo.calls.find((c) => c[0] === "git_branch_create")?.[1]).toEqual({ projectPath: "D:/repo", name: "feature/y" });
+    expect(repo.calls.find((c) => c[0] === "git_branch_create")?.[1]).toEqual({ projectPath: "D:/repo", worktreePath: null, name: "feature/y" });
     expect(branchItem("feature/y")).not.toBeNull();
   });
 
@@ -342,7 +373,7 @@ describe("输入框「+」旁的 git 分支徽标（需求5 第 6 条）", () =>
   it("CU-9h 后端给的不是分支信息（旧版后端 / 调用层给了 undefined）→ 不画徽标、不报错", async () => {
     vi.mocked(invokeCommand).mockImplementation(async () => undefined);
     render(<GitBranchBadge projectPath="D:/repo" />);
-    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/repo" }));
+    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: "D:/repo", worktreePath: null }));
     await act(async () => {});
     expect(badge()).toBeNull();
   });
@@ -358,6 +389,7 @@ describe("git 分支浮层的清单不露半行（v0.10.1 需求1 B2-6）", () =
   beforeEach(() => {
     vi.clearAllMocks();
     resetGitBranchStoreForTest();
+    resetGitWorktreeStoreForTest();
   });
   afterEach(() => {
     cleanup();

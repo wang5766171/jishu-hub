@@ -1,8 +1,10 @@
 /**
  * v0.10.0 需求5 第 6 条：git 分支徽标的数据层。
  *
- * - 结果按项目路径在模块级共享（同一个项目的几个会话标签看到同一个分支，一边切了另一边跟着变）；
- *   localStorage 不存——分支是仓库的实时状态，存了只会过期。
+ * - 结果按「git 在哪个目录里问」在模块级共享（同一个目录的几个会话标签看到同一个分支，一边切了
+ *   另一边跟着变）；localStorage 不存——分支是仓库的实时状态，存了只会过期。
+ *   v0.10.1 需求2：会话在 hub 建的工作树里跑时，目录是工作树（`worktreePath`），它脚下的分支和主目录
+ *   的各是各的；「有几个回合在跑」两边都按项目数（后端照 projectPath 数）。
  * - 什么时候重新问 git：首次挂载、窗口重新获得焦点（限 2 秒一次）、浮层打开、本会话的回合结束
  *   （智能体自己可能切过分支）。
  * - 读失败（超时、git 报错）留着上一次读到的分支继续显示，错误只在浮层里给人看。
@@ -34,12 +36,17 @@ const FOCUS_REFRESH_MIN_INTERVAL_MS = 2000;
  */
 export const BUSY_REFRESH_INTERVAL_MS = 5000;
 
+/** 结果共享的键：git 在哪个目录里问（工作树里的会话各是各的，项目目录里的会话共用一份）。 */
+function storeKey(projectPath: string, worktreePath: string | null): string {
+  return worktreePath ?? projectPath;
+}
+
 function emit(): void {
   for (const fn of listeners) fn();
 }
 
-function setEntry(projectPath: string, entry: Entry): void {
-  cache.set(projectPath, entry);
+function setEntry(key: string, entry: Entry): void {
+  cache.set(key, entry);
   emit();
 }
 
@@ -54,19 +61,24 @@ function isGitBranchInfo(value: unknown): value is GitBranchInfo {
   return typeof info.current === "string" && typeof info.detached === "boolean" && Array.isArray(info.branches);
 }
 
-/** 读一次当前分支；同一个项目同时只跑一个请求。 */
-export function refreshGitBranch(projectPath: string): Promise<void> {
-  const running = inflight.get(projectPath);
+/**
+ * 读一次当前分支；同一个目录同时只跑一个请求。
+ * `worktreePath`（v0.10.1 需求2）：这个会话在 hub 建的工作树里跑时传它的路径，git 在工作树里问；
+ * 没传 = 在项目目录里问。
+ */
+export function refreshGitBranch(projectPath: string, worktreePath: string | null = null): Promise<void> {
+  const key = storeKey(projectPath, worktreePath);
+  const running = inflight.get(key);
   if (running) return running;
-  const prev = cache.get(projectPath);
-  if (!prev?.info) setEntry(projectPath, { status: "loading", info: null, error: null, loadedAt: prev?.loadedAt ?? 0 });
-  const task = fetchGitBranchInfo(projectPath)
+  const prev = cache.get(key);
+  if (!prev?.info) setEntry(key, { status: "loading", info: null, error: null, loadedAt: prev?.loadedAt ?? 0 });
+  const task = fetchGitBranchInfo(projectPath, worktreePath)
     .then((info) => {
-      if (isGitBranchInfo(info)) setEntry(projectPath, { status: "ready", info, error: null, loadedAt: Date.now() });
-      else setEntry(projectPath, { status: "none", info: null, error: null, loadedAt: Date.now() });
+      if (isGitBranchInfo(info)) setEntry(key, { status: "ready", info, error: null, loadedAt: Date.now() });
+      else setEntry(key, { status: "none", info: null, error: null, loadedAt: Date.now() });
     })
     .catch((error: unknown) => {
-      setEntry(projectPath, {
+      setEntry(key, {
         status: "error",
         info: prev?.info ?? null,
         error: messageOf(error),
@@ -74,19 +86,21 @@ export function refreshGitBranch(projectPath: string): Promise<void> {
       });
     })
     .finally(() => {
-      inflight.delete(projectPath);
+      inflight.delete(key);
     });
-  inflight.set(projectPath, task);
+  inflight.set(key, task);
   return task;
 }
 
-function refreshIfStale(projectPath: string): void {
-  const entry = cache.get(projectPath);
-  if (!entry || Date.now() - entry.loadedAt >= FOCUS_REFRESH_MIN_INTERVAL_MS) void refreshGitBranch(projectPath);
+function refreshIfStale(projectPath: string, worktreePath: string | null): void {
+  const entry = cache.get(storeKey(projectPath, worktreePath));
+  if (!entry || Date.now() - entry.loadedAt >= FOCUS_REFRESH_MIN_INTERVAL_MS) {
+    void refreshGitBranch(projectPath, worktreePath);
+  }
 }
 
-function applyResult(projectPath: string, info: GitBranchInfo): void {
-  if (isGitBranchInfo(info)) setEntry(projectPath, { status: "ready", info, error: null, loadedAt: Date.now() });
+function applyResult(key: string, info: GitBranchInfo): void {
+  if (isGitBranchInfo(info)) setEntry(key, { status: "ready", info, error: null, loadedAt: Date.now() });
 }
 
 /** 测试口：清空共享结果。 */
@@ -107,7 +121,16 @@ export interface GitBranchState {
   pull: () => Promise<GitPullResult>;
 }
 
-export function useGitBranch(projectPath: string | null, turnActive = false): GitBranchState {
+/**
+ * `worktreePath`（v0.10.1 需求2）：这个会话在 hub 建的工作树里跑时传它的路径——徽标和浮层说的就是
+ * 工作树脚下的分支，切换 / 新建 / 拉取也在工作树里做。换回主目录（传 null）时换成项目目录那份结果。
+ */
+export function useGitBranch(
+  projectPath: string | null,
+  turnActive = false,
+  worktreePath: string | null = null,
+): GitBranchState {
+  const key = projectPath ? storeKey(projectPath, worktreePath) : null;
   const subscribe = useCallback((fn: () => void) => {
     listeners.add(fn);
     return () => {
@@ -115,65 +138,65 @@ export function useGitBranch(projectPath: string | null, turnActive = false): Gi
     };
   }, []);
   const getSnapshot = useCallback(
-    () => (projectPath ? (cache.get(projectPath) ?? EMPTY_ENTRY) : EMPTY_ENTRY),
-    [projectPath],
+    () => (key ? (cache.get(key) ?? EMPTY_ENTRY) : EMPTY_ENTRY),
+    [key],
   );
   const entry = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
-  // 首次挂载 / 换了项目：没有结果、读失败过 → 读
+  // 首次挂载 / 换了目录：没有结果、读失败过 → 读
   useEffect(() => {
     if (!projectPath) return;
-    const current = cache.get(projectPath);
-    if (!current?.info || current.status === "error") void refreshGitBranch(projectPath);
-  }, [projectPath]);
+    const current = key ? cache.get(key) : undefined;
+    if (!current?.info || current.status === "error") void refreshGitBranch(projectPath, worktreePath);
+  }, [projectPath, worktreePath, key]);
 
   // 窗口重新获得焦点：用户可能刚在终端 / 别的工具里切过分支
   useEffect(() => {
     if (!projectPath) return;
     return subscribeWindowActivity(() => {
-      if (isAppWindowActive()) refreshIfStale(projectPath);
+      if (isAppWindowActive()) refreshIfStale(projectPath, worktreePath);
     });
-  }, [projectPath]);
+  }, [projectPath, worktreePath]);
 
   // 本会话回合结束（由进行中变成结束的那一下）：智能体自己可能切过分支，不受上面的间隔限制
   const activeRef = useRef(turnActive);
   useEffect(() => {
     const wasActive = activeRef.current;
     activeRef.current = turnActive;
-    if (projectPath && wasActive && !turnActive) void refreshGitBranch(projectPath);
-  }, [turnActive, projectPath]);
+    if (projectPath && wasActive && !turnActive) void refreshGitBranch(projectPath, worktreePath);
+  }, [turnActive, projectPath, worktreePath]);
 
   // 本项目里有回合在跑：那边的回合结束时不会通知到这里（不是本会话），忙的期间定时重读，回到 0 就不再读
   const projectBusy = (entry.info?.running_turns ?? 0) > 0;
   useEffect(() => {
     if (!projectPath || !projectBusy) return;
     const timer = setInterval(() => {
-      if (isAppWindowActive()) void refreshGitBranch(projectPath);
+      if (isAppWindowActive()) void refreshGitBranch(projectPath, worktreePath);
     }, BUSY_REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [projectPath, projectBusy]);
+  }, [projectPath, worktreePath, projectBusy]);
 
   const switchBranch = useCallback(
     async (name: string) => {
-      const info = await switchGitBranch(projectPath ?? "", name);
-      if (projectPath) applyResult(projectPath, info);
+      const info = await switchGitBranch(projectPath ?? "", worktreePath, name);
+      if (key) applyResult(key, info);
       return info;
     },
-    [projectPath],
+    [projectPath, worktreePath, key],
   );
   const createBranch = useCallback(
     async (name: string) => {
-      const info = await createGitBranch(projectPath ?? "", name);
-      if (projectPath) applyResult(projectPath, info);
+      const info = await createGitBranch(projectPath ?? "", worktreePath, name);
+      if (key) applyResult(key, info);
       return info;
     },
-    [projectPath],
+    [projectPath, worktreePath, key],
   );
   const pull = useCallback(async () => {
-    const result = await pullGitBranch(projectPath ?? "");
-    if (projectPath) applyResult(projectPath, result);
+    const result = await pullGitBranch(projectPath ?? "", worktreePath);
+    if (key) applyResult(key, result);
     return result;
-  }, [projectPath]);
+  }, [projectPath, worktreePath, key]);
 
   return {
     visible: entry.info !== null,

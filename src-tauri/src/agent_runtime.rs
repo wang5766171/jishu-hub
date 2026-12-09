@@ -31,6 +31,11 @@ pub struct AgentTurnRequest {
     /// 用户原文（未经消息组装）。GUI 发送入口带入——扩展命令必须按原文交给
     /// 引擎（见 [`crate::acp_runtime::PromptPayload::user_text`]）；其余入口 None。
     pub user_text: Option<String>,
+    /// v0.10.1 需求2：这个会话在 hub 建的 git 工作树里跑时，工作树的路径——进程的工作目录换成
+    /// 它，别的（项目归属、上下文环境变量）照旧按 `project_path`。调用方照会话记录解析出来
+    /// （`chat::session_worktree_dir` / `git_worktree::claim_standby`）；`None` = 在项目目录里跑。
+    /// 只有声明了 `WORKTREE_SESSION` 能力位的智能体、且走长连接通道时才生效（见 `prepare_gui_turn`）。
+    pub worktree_path: Option<String>,
 }
 
 /// hub 上下文环境变量（v0.8.1 需求8 P1）：GUI 会话 spawn 智能体进程时
@@ -125,6 +130,9 @@ pub struct PreparedCliTurn {
 
 pub struct PreparedAcpTurn {
     pub agent_id: String,
+    /// 进程的工作目录。平时就是项目目录；这个会话在 git 工作树里跑时是工作树的路径
+    /// （v0.10.1 需求2，`prepare_gui_turn`）——预连接池按它比「是不是同一个项目」，所以池里
+    /// 按项目目录暖着的进程不会被工作树里的会话接管走。
     pub project_path: String,
     pub gui_session_id: Option<String>,
     pub native_session_id: Option<String>,
@@ -296,6 +304,18 @@ pub fn prepare_gui_turn(
         .session_id
         .clone()
         .filter(|session_id| !crate::agent::command_config::is_transient_session_id(session_id));
+    // v0.10.1 需求2：会话在 hub 建的 git 工作树里跑。只认声明了 `WORKTREE_SESSION` 能力位的智能体，
+    // 也只对长连接通道生效（能力位本身只有长连接通道声明）：进程的工作目录换成工作树，启动命令
+    // 交给这家智能体自己调整（会话记录仍归在项目下）。项目归属、上下文环境变量（JISHU_PROJECT_PATH）
+    // 照旧按项目目录——工作树是「在哪儿干活」，不是另一个项目。
+    let worktree = request
+        .worktree_path
+        .clone()
+        .filter(|_| {
+            agent
+                .capabilities()
+                .contains(crate::agent::AgentCapabilities::WORKTREE_SESSION)
+        });
 
     match transport {
         TransportSurface::AcpPreferred
@@ -314,9 +334,20 @@ pub fn prepare_gui_turn(
                 &request.project_path,
                 gui_session_id.as_deref(),
             ));
+            // 工作树里的会话：启动命令按这家智能体的规则调整，进程的工作目录换成工作树
+            let (command, cwd) = match worktree.as_deref() {
+                Some(worktree_path) => match agent.as_worktree_sessions() {
+                    Some(role) => (
+                        role.worktree_command(command, &request.project_path, worktree_path),
+                        worktree_path.to_string(),
+                    ),
+                    None => (command, request.project_path.clone()),
+                },
+                None => (command, request.project_path.clone()),
+            };
             Ok(PreparedGuiTurn::Acp(PreparedAcpTurn {
                 agent_id: request.agent_id,
-                project_path: request.project_path,
+                project_path: cwd,
                 gui_session_id,
                 native_session_id,
                 pending_entry: request.pending_entry,
@@ -376,7 +407,7 @@ where
         }
         PreparedGuiTurn::Acp(turn) => {
             // 需求8 装包后反馈：pi 运行时正在安装/更新（启动期钩子或一键更新）
-            // 时等它装完再起进程——现在起只会占住 `bin\node.exe` 让安装必败，
+            // 时等它装完再起进程——现在起只会占住引擎的可执行文件（`bin\jishu-engine.exe`，改名前是 `node.exe`）让安装必败，
             // 起来的也是旧运行时。只有 pi 这一种 transport 等闸。
             if turn.transport == TransportSurface::PiRpc {
                 crate::agent_runtime_init::wait_pi_spawn_allowed().await;

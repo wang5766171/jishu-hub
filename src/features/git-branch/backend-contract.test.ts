@@ -1,5 +1,6 @@
 /**
- * 跨端契约对照（v0.10.0 需求5 第 6 条 git 分支徽标；与 features/memory/backend-contract.test.ts 同款做法）：
+ * 跨端契约对照（v0.10.0 需求5 第 6 条 git 分支徽标；v0.10.1 需求2 加了工作树；与
+ * features/memory/backend-contract.test.ts 同款做法）：
  * 后端 Rust struct 的序列化字段名 ↔ 前端 TS 类型必须一致；命令名必须在注册表里；
  * Rust 命令的参数名（snake → camel）↔ 前端调用时给的键名必须一致。
  *
@@ -12,7 +13,11 @@ import { join } from "node:path";
 const repoRoot = join(__dirname, "..", "..", "..");
 const rustRoot = join(repoRoot, "src-tauri", "src");
 const gitBranchRs = readFileSync(join(rustRoot, "commands", "git_branch.rs"), "utf-8");
+const gitWorktreeRs = readFileSync(join(rustRoot, "commands", "git_worktree.rs"), "utf-8");
+const gitWorktreeDomainRs = readFileSync(join(rustRoot, "git_worktree.rs"), "utf-8");
 const libRs = readFileSync(join(rustRoot, "lib.rs"), "utf-8");
+const capabilityRs = readFileSync(join(rustRoot, "agent", "capability.rs"), "utf-8");
+const jishuSelfRs = readFileSync(join(rustRoot, "agent", "jishu_self", "mod.rs"), "utf-8");
 const typesTs = readFileSync(join(__dirname, "types.ts"), "utf-8");
 const apiTs = readFileSync(join(__dirname, "api.ts"), "utf-8");
 
@@ -117,11 +122,12 @@ function handlerPaths(libText: string): string[] {
     .filter(Boolean);
 }
 
-/** TS 接口的字段名（按源码里的顺序）。 */
+/** TS 接口的字段名（按源码里的顺序）。接口可以继承别的接口（`extends X`）：字段 = 继承来的 + 自己写的。 */
 function tsInterfaceFields(iface: string): string[] {
-  const match = typesTs.match(new RegExp(`export interface ${iface} \\{([^}]*)\\}`));
+  const match = typesTs.match(new RegExp(`export interface ${iface}(?:\\s+extends\\s+(\\w+))? \\{([^}]*)\\}`));
   if (!match) throw new Error(`types.ts 里找不到 interface ${iface}`);
-  return [...match[1].matchAll(/^\s*(\w+)(\?)?:/gm)].map((field) => field[1]);
+  const own = [...match[2].matchAll(/^\s*(\w+)(\?)?:/gm)].map((field) => field[1]);
+  return match[1] ? [...tsInterfaceFields(match[1]), ...own] : own;
 }
 
 /** `#[serde(flatten)]` 的那个字段的类型：它自己不出现，换成它那个类型的字段。 */
@@ -161,29 +167,68 @@ describe("跨端契约：返回形状逐字段一致（Rust ↔ TS）", () => {
     const expected = [...structFieldsIn(stripped, "GitBranchInfo"), "summary"].sort();
     expect(tsInterfaceFields("GitPullResult").sort()).toEqual(expected);
   });
+
+  // v0.10.1 需求2：工作树那几个形状。`GitWorktree` 定义在领域模块，两个命令文件都只是用它。
+  it("GitWorktree / GitWorktreeInfo / GitWorktreeKept（领域模块）与 GitWorktreeRemoveResult（摊平的 GitWorktreeInfo）", () => {
+    const domain = blankLiteralsAndComments(gitWorktreeDomainRs);
+    const commands = blankLiteralsAndComments(gitWorktreeRs);
+    expect(structFieldsIn(domain, "GitWorktree").sort()).toEqual(tsInterfaceFields("GitWorktree").sort());
+    expect(structFieldsIn(commands, "GitWorktreeInfo").sort()).toEqual(tsInterfaceFields("GitWorktreeInfo").sort());
+    expect(structFieldsIn(commands, "GitWorktreeKept").sort()).toEqual(tsInterfaceFields("GitWorktreeKept").sort());
+    expect(flattenTypeOf(commands, "GitWorktreeRemoveResult")).toBe("GitWorktreeInfo");
+    const expected = [...structFieldsIn(commands, "GitWorktreeInfo"), "released", "kept"].sort();
+    expect(tsInterfaceFields("GitWorktreeRemoveResult").sort()).toEqual(expected);
+  });
 });
 
 describe("跨端契约：命令都注册了，参数名对得上", () => {
   const calls = apiCalls();
 
-  it("api.ts 的四个命令都经 commands::git_branch 注册", () => {
+  it("api.ts 的七个命令都注册了：分支四个经 commands::git_branch，工作树三个经 commands::git_worktree", () => {
     const registered = new Set(handlerPaths(libRs));
     expect(calls.map((c) => c.command).sort()).toEqual([
       "git_branch_create",
       "git_branch_info",
       "git_branch_pull",
       "git_branch_switch",
+      "git_worktree_add",
+      "git_worktree_info",
+      "git_worktree_remove",
     ]);
-    const missing = calls.filter((call) => !registered.has(`commands::git_branch::${call.command}`));
+    const missing = calls.filter(
+      (call) =>
+        !registered.has(`commands::git_branch::${call.command}`) &&
+        !registered.has(`commands::git_worktree::${call.command}`),
+    );
     expect(missing.map((c) => c.command), "没有注册的命令").toEqual([]);
   });
 
   for (const call of calls) {
     it(`${call.command}：Rust 参数名（转 camel）= 前端的键名`, () => {
-      const signature = squeeze(fnSignatureIn(blankLiteralsAndComments(gitBranchRs), call.command));
-      const rustParams = [...signature.matchAll(/(\w+)\s*:\s*String\b/g)].map((m) => snakeToCamel(m[1]));
+      // 工作树的三个命令在 commands/git_worktree.rs 里，其余在 commands/git_branch.rs
+      const source = call.command.startsWith("git_worktree_") ? gitWorktreeRs : gitBranchRs;
+      const signature = squeeze(fnSignatureIn(blankLiteralsAndComments(source), call.command));
+      // `String` 和 `Option<String>` 两种入参都算（工作树路径是可选的）
+      const rustParams = [...signature.matchAll(/(\w+)\s*:\s*(?:Option<)?String\b/g)].map((m) => snakeToCamel(m[1]));
       expect(rustParams.length).toBeGreaterThan(0);
       expect([...rustParams].sort()).toEqual([...call.keys].sort());
     });
   }
+});
+
+// ── v0.10.1 需求2：能力位与角色（声明即出现、未声明即隐藏）──
+
+describe("跨端契约：会话级工作树只属于声明了能力位的智能体", () => {
+  it("WORKTREE_SESSION：能力位有定义；内置智能体声明了它，并给出角色访问器", () => {
+    expect(blankLiteralsAndComments(capabilityRs)).toMatch(/const\s+WORKTREE_SESSION\s*=/);
+    const stripped = squeeze(blankLiteralsAndComments(jishuSelfRs));
+    // `capabilities()` 的函数体里列了这一位
+    const capabilities = /fn\s+capabilities\s*\(\s*&\s*self\s*\)\s*->\s*AgentCapabilities\s*\{([^}]*)\}/.exec(stripped);
+    expect(capabilities, "找到 capabilities()").not.toBeNull();
+    expect(capabilities![1]).toMatch(/WORKTREE_SESSION/);
+    // 角色访问器返回自己（别的智能体是 trait 上的默认 None）
+    expect(stripped).toMatch(
+      /fn\s+as_worktree_sessions\s*\(\s*&\s*self\s*\)\s*->\s*Option\s*<\s*&\s*dyn\s+WorktreeSessionAdapter\s*>\s*\{\s*Some\s*\(\s*self\s*\)\s*\}/,
+    );
+  });
 });

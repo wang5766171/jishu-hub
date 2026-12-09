@@ -483,6 +483,10 @@ fn compose_tool_message(
 /// 人在会话页里发消息（界面调用的命令）。与 [`send_message_as`] 只差一步：这条会话若是某个任务的
 /// 分派者会话，先拿下那个任务的发言权、把任务现状块附在消息后面（v0.10.0 公司实测反馈轮装包后
 /// 第二轮反馈）；话没发出去就把发言权还回去，发出去了则由引擎攥到分派者答完。
+///
+/// v0.10.1 需求2：**新对话**的第一句话在这里领工作树（浮层里打开过「本次使用 Worktree」才有），
+/// 领到了带着它走 [`send_turn`]。只有界面发话的这一条路领——引擎拉起的步骤会话直接调
+/// [`send_message_as`]，不领（任务级的「在 Worktree 中执行」不在本版）。
 #[tauri::command]
 pub async fn send_message(
     app: AppHandle,
@@ -497,7 +501,9 @@ pub async fn send_message(
     let lead = crate::commands::command_center::begin_lead_turn(&app, session_id.as_deref()).await;
     let lead_block = lead.as_ref().map(|turn| turn.block.as_str()).unwrap_or_default();
     let held_for = lead.as_ref().map(|turn| (app.clone(), turn.task_id.clone()));
-    let sent = send_message_as(
+    let (session_id, worktree, claim) =
+        crate::git_worktree::claim_for_new_session(state.inner(), &agent_id, &project_path, session_id).await;
+    let sent = send_turn(
         app,
         state,
         agent_id,
@@ -507,24 +513,61 @@ pub async fn send_message(
         model_override,
         tool_ids,
         lead_block,
+        worktree.as_deref(),
     )
     .await;
     if sent.is_err() {
         if let Some((app, task_id)) = held_for {
             crate::commands::command_center::release_lead_turn(&app, &task_id);
         }
+        // 领了没用上（这句话没发出去）：工作树放回去，下一个新对话还能用
+        if let Some((path, key)) = claim {
+            crate::git_worktree::release_claim(&path, &key);
+        }
     }
     sent
 }
 
-/// 发送入口的本体：偏好、日志桥、事件出口、记忆注入都在这一条链上。界面的命令是
-/// [`send_message`]；引擎自己拉起的回合（任务指挥台的出站适配器）直接调这里、`lead_block` 传空——
-/// 引擎问分派者时正拿着那个任务的发言权，不能再走「人说话」那条路去等它（装包后第二轮补修：
-/// 那样每一步的复核都会卡满一次超时）。
-///
-/// `lead_block`：要附在消息后面的任务现状块；空 = 不附。
+/// 引擎自己拉起的回合用的发送入口（任务指挥台的出站适配器）：和界面那条同一个本体，`lead_block`
+/// 传空、**永远不带工作树**——工作树只属于人在界面上开的对话（v0.10.1 需求2），任务级的
+/// 「在 Worktree 中执行」不在本版。真实入口是 [`send_turn`]。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn send_message_as(
+    app: AppHandle,
+    state: tauri::State<'_, Mutex<AppState>>,
+    agent_id: String,
+    project_path: String,
+    session_id: Option<String>,
+    message: String,
+    model_override: Option<(String, String)>,
+    tool_ids: Option<Vec<String>>,
+    lead_block: &str,
+) -> Result<ChatSession, String> {
+    send_turn(
+        app,
+        state,
+        agent_id,
+        project_path,
+        session_id,
+        message,
+        model_override,
+        tool_ids,
+        lead_block,
+        None,
+    )
+    .await
+}
+
+/// 发送入口的本体：偏好、日志桥、事件出口、记忆注入都在这一条链上。界面的命令是
+/// [`send_message`]（领到工作树时带上 `new_session_worktree`）；引擎自己拉起的回合走
+/// [`send_message_as`]、`lead_block` 传空——引擎问分派者时正拿着那个任务的发言权，不能再走
+/// 「人说话」那条路去等它（装包后第二轮补修：那样每一步的复核都会卡满一次超时）。
+///
+/// `lead_block`：要附在消息后面的任务现状块；空 = 不附。
+/// `new_session_worktree`：新对话领到的工作树（v0.10.1 需求2）；已有的会话不看它，看自己的记录
+/// （[`session_worktree_dir`]）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_turn(
     app: AppHandle,
     state: tauri::State<'_, Mutex<AppState>>,
     agent_id: String,
@@ -537,6 +580,7 @@ pub(crate) async fn send_message_as(
     // 带着「编辑态保留的工具」这一意图）。
     tool_ids: Option<Vec<String>>,
     lead_block: &str,
+    new_session_worktree: Option<&str>,
 ) -> Result<ChatSession, String> {
     // v0.9.7 需求5 E2：project_root 兜底换算（空 → 默认空间；正常路径不受影响）。
     let project_path = crate::project::resolve_project_root_or_default(&project_path);
@@ -610,8 +654,21 @@ pub(crate) async fn send_message_as(
             let drifted = if let Some(acp) = process.acp.as_ref() {
                 !acp.turn_active()
                     && !process.spawn_signature.is_empty()
-                    && current_spawn_signature(&state, &agent_id, &project_path, sid)
+                    && {
+                        // v0.10.1 需求2：签名要按这个会话此刻的工作目录算（在工作树里跑的会话，
+                        // 启动命令多一段），否则每一句都被当成「配置变了」而重拉进程。
+                        let worktree =
+                            session_worktree_dir(&app, state.inner(), &agent_id, &project_path, sid, false)
+                                .await;
+                        current_spawn_signature(
+                            &state,
+                            &agent_id,
+                            &project_path,
+                            sid,
+                            worktree.as_deref(),
+                        )
                         .is_some_and(|sig| sig != process.spawn_signature)
+                    }
             } else {
                 false
             };
@@ -683,6 +740,19 @@ pub(crate) async fn send_message_as(
         .clone()
         .unwrap_or_else(|| format!("pending-{}", uuid::Uuid::new_v4()));
 
+    // v0.10.1 需求2：进程在哪个目录里跑。已有的会话看它自己的记录（在工作树里就接着在 worktree 里跑；
+    // 记录指向的工作树已经不在了，这里顺手让它回到主目录）；新对话用领来的那个（领来之后目录没了
+    // 就当没领，在项目目录里跑）。
+    let worktree_path = match new_session_worktree {
+        Some(path) => std::path::Path::new(path)
+            .is_dir()
+            .then(|| path.to_string()),
+        None => {
+            session_worktree_dir(&app, state.inner(), &agent_id, &project_path, &pending_session_id, true)
+                .await
+        }
+    };
+
     // 工具注入：会话启用集合非空 → 说明块后缀附加到 prompt。
     // R1-5：先确定本条消息的工具集——「本条带哪些工具」由消息文本决定，
     // 在这个所有出口的必经点解析，自动发送/停止后重发等出口不再各发各的
@@ -719,6 +789,7 @@ pub(crate) async fn send_message_as(
                 model_override,
                 pending_entry,
                 user_text: Some(user_text),
+                worktree_path,
             },
         )?
     };
@@ -812,12 +883,14 @@ pub(crate) async fn send_message_as(
 }
 
 /// 按当前配置重建该会话的启动签名（纯构建，无副作用；与进程记录的
-/// spawn_signature 比对判定配置漂移）。
+/// spawn_signature 比对判定配置漂移）。`worktree_path`：这个会话在 git 工作树里跑时传它的路径
+/// （v0.10.1 需求2）——启动命令里带着它，签名才和当初拉起进程时算的是同一个。
 fn current_spawn_signature(
     state: &tauri::State<'_, Mutex<crate::AppState>>,
     agent_id: &str,
     project_path: &str,
     session_id: &str,
+    worktree_path: Option<&str>,
 ) -> Option<String> {
     let s = state.lock().ok()?;
     let prepared = agent_runtime::prepare_gui_turn(
@@ -833,10 +906,61 @@ fn current_spawn_signature(
             model_override: crate::session_models::get_session_model(session_id),
             pending_entry: None,
             user_text: None,
+            worktree_path: worktree_path.map(str::to_string),
         },
     )
     .ok()?;
     agent_runtime::acp_turn_signature(&prepared)
+}
+
+/// v0.10.1 需求2：这个会话发消息时进程在哪个目录里跑——问它自己的会话记录
+/// （`git_worktree::session_worktree`）。记录说它在工作树里、工作树也还在 → 工作树的路径；
+/// 别的 → `None`（项目目录）。项目归属、上下文环境变量不跟着变，那还是项目目录。
+///
+/// 记录说它在、目录已经不在了（有人在终端里把工作树删了）：`heal` 为真、且这个会话的引擎此刻
+/// 不在跑的时候，顺手让它回到主目录（改它的记录，放阻塞线程池）；引擎还在的时候不动记录——
+/// 等它被回收、重拉的时候再改（算签名的那一次只问不改，所以有 `heal` 这一位）。
+/// git 浮层的命令（`commands::git_worktree`）问「这个会话在不在工作树里」也走这里。
+pub(crate) async fn session_worktree_dir(
+    app: &AppHandle,
+    state: &Mutex<AppState>,
+    agent_id: &str,
+    project_path: &str,
+    session_id: &str,
+    heal: bool,
+) -> Option<String> {
+    let registry = state.lock().ok()?.registry.clone();
+    let role = crate::git_worktree::role_of(&registry, agent_id);
+    match crate::git_worktree::session_worktree(role, project_path, session_id) {
+        crate::git_worktree::SessionWorktree::Live(path) => Some(path),
+        crate::git_worktree::SessionWorktree::Lost(session) => {
+            if heal && role.is_some() && !session_engine_alive(app, session_id, agent_id) {
+                let agent_id = agent_id.to_string();
+                let project_for_release = project_path.to_string();
+                let lost = session.worktree_path.clone();
+                let released = tauri::async_runtime::spawn_blocking(move || {
+                    crate::git_worktree::role_of(&registry, &agent_id)
+                        .ok_or_else(|| "这家智能体不支持工作树".to_string())?
+                        .release_worktree_session(&session, &project_for_release)
+                })
+                .await;
+                match released {
+                    Ok(Ok(())) => log::info!(
+                        "[worktree] 会话 {session_id} 的工作树已经不在了（{lost}），它回到主目录：{project_path}"
+                    ),
+                    Ok(Err(e)) => log::warn!("[worktree] 会话 {session_id} 的工作树已经不在了，回到主目录没改成：{e}"),
+                    Err(e) => log::warn!("[worktree] 让会话 {session_id} 回到主目录的任务异常结束：{e}"),
+                }
+            }
+            None
+        }
+        crate::git_worktree::SessionWorktree::Main => None,
+    }
+}
+
+/// 这个会话此刻有没有活着的引擎连接（进程表里有它、且属于这家智能体）。
+pub(crate) fn session_engine_alive(app: &AppHandle, session_id: &str, agent_id: &str) -> bool {
+    existing_chat_process(app, session_id, agent_id).is_some()
 }
 
 fn remove_process_entries(
@@ -1373,8 +1497,11 @@ async fn spawn_resume_session_process(
     project_path: &str,
     session_id: &str,
 ) -> Result<(crate::acp_runtime::AcpControl, ChatProcess), String> {
+    // v0.10.1 需求2：这个会话在 git 工作树里跑的话，为它恢复的进程也要在工作树里拉起。
+    let app_state = app.state::<Mutex<crate::AppState>>();
+    let worktree_path =
+        session_worktree_dir(app, app_state.inner(), agent_id, project_path, session_id, true).await;
     let prepared = {
-        let app_state = app.state::<Mutex<crate::AppState>>();
         let s = app_state
             .lock()
             .map_err(|_| "App state lock poisoned".to_string())?;
@@ -1389,6 +1516,7 @@ async fn spawn_resume_session_process(
                 model_override: None,
                 pending_entry: None,
                 user_text: None,
+                worktree_path,
             },
         )?
     };

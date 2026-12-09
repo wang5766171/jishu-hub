@@ -134,7 +134,7 @@ pub fn shutdown_all(reason: &str) {
 
 /// 需求8 装包后反馈：安装/更新 pi 运行时期间清空池进程，但**保留焦点记忆**
 /// （与 `shutdown_all` 的区别：那是退出专用，会清记忆）——池里的 pi 进程跑在
-/// `~/.jishu-agent/bin/node.exe` 上，不清掉运行时文件就换不了；装完由
+/// `~/.jishu-agent/bin/` 下的引擎可执行文件（`jishu-engine.exe`）上，不清掉运行时文件就换不了；装完由
 /// `on_settings_changed` 按记忆的焦点重建。
 pub fn drain(reason: &str) {
     let mut guard = pool().lock().unwrap_or_else(|e| e.into_inner());
@@ -171,6 +171,8 @@ fn build_spec(
         model_override: None,
         pending_entry: None,
         user_text: None,
+        // 池里暖着的进程按项目目录起；工作树里的会话签名不同、工作目录不同，不会接管到它
+        worktree_path: None,
     };
     let prepared = agent_runtime::prepare_gui_turn(registry, request).ok()?;
     // 签名走回合签名同一个函数：命令行、环境、启动时固定的配置（审批开关）一把尺子，
@@ -236,7 +238,7 @@ fn fill_async(
     tauri::async_runtime::spawn(async move {
         for _ in 0..want {
             // 需求8 装包后反馈：启动期安装钩子（或手动安装）在跑时等它装完再
-            // 起进程——现在起只会占住 `bin\node.exe` 让安装必败。
+            // 起进程——现在起只会占住引擎的可执行文件（`jishu-engine.exe`）让安装必败。
             crate::agent_runtime_init::wait_pi_spawn_allowed().await;
             // 每次 spawn 前用最新配置构建（长池龄期间用户可能改模型/工具面）。
             let Some((spec, signature)) = build_spec(&registry, &agent_id, &project_path) else {

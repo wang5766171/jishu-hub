@@ -10,6 +10,9 @@
 //! - 只读查询带 `GIT_OPTIONAL_LOCKS=0`：git 不顺手刷新索引，不动用户工作区的状态。
 //! - 这个项目里有会话的回合在跑（任何会话，含指挥台在后台跑的步骤会话）时不动分支：执行前在
 //!   进程表上把关（`refuse_while_running`），读分支信息时把这个数带给前端去置灰。
+//! - v0.10.1 需求2：会话在 hub 建的 git 工作树里跑时，前端多传一个 `worktreePath`——git 的命令改在
+//!   工作树里跑（徽标和浮层说的是这个会话脚下那个目录的分支）；「有几个回合在跑」照旧按项目数
+//!   （工作树里的会话也归这个项目）。工作树本身的建 / 列 / 删在 `commands::git_worktree`。
 
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -22,23 +25,25 @@ use crate::chat::ActiveChatSession;
 use crate::process_command::{extend_path_for_child_tokio, tokio_no_window};
 
 /// 只读查询的期限。
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// 切换 / 新建分支：`git switch` 要改写工作区的文件（大仓库、慢硬盘、杀毒软件实时扫描时可能要
 /// 好一会儿），给分钟级。它不能按只读查询的 5 秒切——杀在半路，一部分文件已经是新分支的内容、
 /// 分支指针却还在旧的上面，仓库停在「切了一半」（收口批评审 R-C P1-1）。
-const SWITCH_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const SWITCH_TIMEOUT: Duration = Duration::from_secs(600);
 /// 「拉取更新」走网络，给长一些。
 const PULL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 只读查询 / 拉取超时后的话。
-const READ_TIMED_OUT: &str =
+pub(crate) const READ_TIMED_OUT: &str =
     "git 超过 {secs} 秒仍未结束，已强制结束——多半是网络不通，或它在等人输入凭据。";
 /// 切换分支超时后的话：明说工作区可能只切了一半，让人先看一眼再决定。
 const SWITCH_TIMED_OUT: &str = "切换分支超过 {secs} 秒还没结束，已强制结束。切换可能只做了一半：\
 请先在终端里用 git status 看一眼工作区的状态，再决定要不要重试。";
 
 /// 结构化错误前缀：这个项目里有会话的回合还在进行，不动分支（前端按前缀判断、换成界面语言的说明）。
-const TURN_RUNNING_PREFIX: &str = "[turn_running] ";
+pub(crate) const TURN_RUNNING_PREFIX: &str = "[turn_running] ";
+/// 结构化错误前缀：随命令传上来的工作树路径不是这个项目里 hub 建的那一种（v0.10.1 需求2）。
+const OUTSIDE_PREFIX: &str = "[worktree_outside] ";
 
 /// 一条本地分支。字段名跨端原样序列化（前端 `GitBranch` 同名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -81,10 +86,11 @@ fn git_command(dir: &Path) -> tokio::process::Command {
 }
 
 /// 起不来的那一下单独标出来：机器上没有 git 时上层按「不可用」处理，不算错误。
-const UNAVAILABLE_PREFIX: &str = "[git-unavailable] ";
+pub(crate) const UNAVAILABLE_PREFIX: &str = "[git-unavailable] ";
 
 /// 起一次 git。`timed_out`：到点没结束的话（`{secs}` 换成秒数）——只读查询和切换分支说的不一样。
-async fn run_git(
+/// 工作树的命令（`commands::git_worktree`）也用它，口径一致：不给交互、不占主线程、超时杀整棵进程树。
+pub(crate) async fn run_git(
     dir: &Path,
     args: &[&str],
     limit: Duration,
@@ -117,7 +123,7 @@ async fn run_git(
 
 /// 这个项目里有几个会话的回合在跑。项目按编码后的名字比（进程表里记的是编码），不分大小写
 /// （Windows 路径）。
-fn running_in_project(sessions: &[ActiveChatSession], project_path: &str) -> usize {
+pub(crate) fn running_in_project(sessions: &[ActiveChatSession], project_path: &str) -> usize {
     let wanted = crate::project::encode_project_path(project_path);
     sessions
         .iter()
@@ -130,9 +136,10 @@ fn running_now(app: &AppHandle, project_path: &str) -> usize {
     running_in_project(&crate::chat::running_turn_sessions(app), project_path)
 }
 
-/// 这个项目里有会话的回合还在跑 → 不动分支。界面上按「我正看着的会话」置灰只是一层提示，这里是
+/// 这个项目里有会话的回合还在跑 → 不动分支。界面上按「我正看着的这个会话」置灰只是一层提示，这里是
 /// 执行前的闸：从点击到 git 真正跑起来之间回合才开始、或者同一个项目里别的会话在跑，都挡在这里。
-fn refuse_while_running(app: &AppHandle, dir: &Path) -> Result<(), String> {
+/// `dir` 是**项目目录**（回合按项目数）；git 在哪个目录里跑是另一回事（[`git_dir`]）。
+pub(crate) fn refuse_while_running(app: &AppHandle, dir: &Path) -> Result<(), String> {
     let running = running_now(app, &dir.to_string_lossy());
     if running > 0 {
         return Err(format!(
@@ -142,12 +149,15 @@ fn refuse_while_running(app: &AppHandle, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn text(bytes: &[u8]) -> String {
+/// git 的一句话结果（去首尾空白）。
+pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
 }
 
 /// git 失败时把它自己的话带出来（切分支被未提交改动挡住之类的原因在里面），不另编。
-fn failed(what: &str, output: &Output) -> String {
+/// `what` 是「刚才在做的事」，拼成「<做了什么>失败：<git 的原话>」——前端按这个形状翻成人话
+/// （`explainGitFailure`），这里改了形状要一起改。
+pub(crate) fn failed(what: &str, output: &Output) -> String {
     let detail = text(&output.stderr);
     if detail.is_empty() {
         format!("{what}失败（git 退出码 {:?}）", output.status.code())
@@ -215,6 +225,20 @@ async fn read_info(dir: &Path, running_turns: usize) -> Result<GitBranchInfo, St
     })
 }
 
+/// 这个目录在不在 git 仓库里（工作树的命令也拿它判「是不是 git 项目」）；不在或没有 git → false。
+pub(crate) async fn is_git_repo(dir: &Path) -> bool {
+    matches!(
+        run_git(
+            dir,
+            &["rev-parse", "--is-inside-work-tree"],
+            READ_TIMEOUT,
+            READ_TIMED_OUT,
+        )
+        .await,
+        Ok(output) if output.status.success()
+    )
+}
+
 /// 这个目录在不在 git 仓库里；不在（或没有 git）→ `None`。
 async fn probe(dir: &Path) -> Result<Option<GitBranchInfo>, String> {
     match run_git(
@@ -233,12 +257,36 @@ async fn probe(dir: &Path) -> Result<Option<GitBranchInfo>, String> {
     }
 }
 
-fn resolve_dir(project_path: &str) -> Result<PathBuf, String> {
+/// 项目目录：空的、不存在的都报错。
+pub(crate) fn resolve_dir(project_path: &str) -> Result<PathBuf, String> {
     let dir = PathBuf::from(project_path);
     if project_path.trim().is_empty() || !dir.is_dir() {
         return Err("项目目录不存在".to_string());
     }
     Ok(dir)
+}
+
+/// 这次 git 在哪个目录里跑（v0.10.1 需求2）：没传工作树 → 项目目录；传了 → 只认这个项目里
+/// hub 建的工作树（`git_worktree::is_managed_under`），别处的目录不替前端去跑 git。
+/// 传上来的工作树目录已经不在了 → 退回项目目录（徽标照常显示项目的分支，浮层里那一栏负责收拾）。
+pub(crate) fn git_dir(
+    project_dir: &Path,
+    worktree_path: Option<&str>,
+) -> Result<PathBuf, String> {
+    let Some(worktree) = worktree_path.map(str::trim).filter(|path| !path.is_empty()) else {
+        return Ok(project_dir.to_path_buf());
+    };
+    let worktree = Path::new(worktree);
+    if crate::git_worktree::is_managed_under(project_dir, worktree) {
+        if worktree.is_dir() {
+            return Ok(worktree.to_path_buf());
+        }
+        return Ok(project_dir.to_path_buf());
+    }
+    Err(format!(
+        "{OUTSIDE_PREFIX}传上来的工作树路径不是这个项目里 hub 建的：{}",
+        worktree.display()
+    ))
 }
 
 fn require_name(name: &str) -> Result<String, String> {
@@ -250,13 +298,16 @@ fn require_name(name: &str) -> Result<String, String> {
 }
 
 /// 当前分支、是不是游离 HEAD、本地分支清单、这个项目里有几个回合在跑。不是 git 仓库 / 没装 git → `None`。
+/// `worktree_path`：这个会话在 hub 建的工作树里跑时传它的路径，git 在工作树里问。
 #[tauri::command]
 pub(crate) async fn git_branch_info(
     app: AppHandle,
     project_path: String,
+    worktree_path: Option<String>,
 ) -> Result<Option<GitBranchInfo>, String> {
     let dir = resolve_dir(&project_path)?;
-    Ok(probe(&dir).await?.map(|mut info| {
+    let git = git_dir(&dir, worktree_path.as_deref())?;
+    Ok(probe(&git).await?.map(|mut info| {
         info.running_turns = running_now(&app, &project_path);
         info
     }))
@@ -267,11 +318,13 @@ pub(crate) async fn git_branch_info(
 pub(crate) async fn git_branch_switch(
     app: AppHandle,
     project_path: String,
+    worktree_path: Option<String>,
     name: String,
 ) -> Result<GitBranchInfo, String> {
     let dir = resolve_dir(&project_path)?;
+    let git = git_dir(&dir, worktree_path.as_deref())?;
     refuse_while_running(&app, &dir)?;
-    Ok(finished(switch_to(&dir, &name).await?, &app, &project_path))
+    Ok(finished(switch_to(&git, &name).await?, &app, &project_path))
 }
 
 /// 新建分支并切过去。
@@ -279,11 +332,13 @@ pub(crate) async fn git_branch_switch(
 pub(crate) async fn git_branch_create(
     app: AppHandle,
     project_path: String,
+    worktree_path: Option<String>,
     name: String,
 ) -> Result<GitBranchInfo, String> {
     let dir = resolve_dir(&project_path)?;
+    let git = git_dir(&dir, worktree_path.as_deref())?;
     refuse_while_running(&app, &dir)?;
-    Ok(finished(create_at(&dir, &name).await?, &app, &project_path))
+    Ok(finished(create_at(&git, &name).await?, &app, &project_path))
 }
 
 /// 「拉取更新」：只允许快进（`--ff-only`），不和远端分叉时悄悄生成合并提交。
@@ -291,10 +346,12 @@ pub(crate) async fn git_branch_create(
 pub(crate) async fn git_branch_pull(
     app: AppHandle,
     project_path: String,
+    worktree_path: Option<String>,
 ) -> Result<GitPullResult, String> {
     let dir = resolve_dir(&project_path)?;
+    let git = git_dir(&dir, worktree_path.as_deref())?;
     refuse_while_running(&app, &dir)?;
-    let mut result = pull_at(&dir).await?;
+    let mut result = pull_at(&git).await?;
     result.info = finished(result.info, &app, &project_path);
     Ok(result)
 }

@@ -32,6 +32,8 @@ const PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/could not resolve host|failed to connect|connection timed out|network is unreachable|unable to access|early eof|rpc failed/i, "network"],
   [/index\.lock|another git process seems to be running/i, "locked"],
   [/not a git repository/i, "notRepo"],
+  // 空仓库建工作树（v0.10.1 需求2）：要在「invalid reference → 认不出名字」前面认，不然会被归成那一种
+  [/invalid reference: HEAD\b|does not have any commits yet/i, "emptyRepo"],
   [/invalid reference|is not a commit|couldn't find remote ref|remote branch .* not found/i, "notFound"],
 ];
 

@@ -50,6 +50,13 @@ bitflags::bitflags! {
         /// 还是「在回复末尾写动作块」——问能力位，不按智能体身份判断（v0.10.0 终审 Z-P1-7，
         /// DEVELOP_READ §4）。仅 pi 通道声明。
         const LEAD_ACTION_TOOL = 1 << 37;
+        /// 会话可以在 hub 建的 git 工作树里跑，会话记录仍归在项目下（v0.10.1 需求2：git 分支
+        /// 浮层最下面一栏「Worktree」，`rust:git_worktree`）。进程的工作目录换成工作树以后，
+        /// 会话存哪儿是各家自己的事——只有能把「会话记录存放的目录」和「进程的工作目录」
+        /// 分开的通道才声明（pi 通道：`--session-dir`）。声明了这一位，界面才画那一栏，发送
+        /// 入口才会把会话带进工作树；引擎侧的落点是角色 [`crate::agent::WorktreeSessionAdapter`]
+        ///（`TransportAdapter::as_worktree_sessions`）。能力诚实：别的通道照旧在项目目录里跑。
+        const WORKTREE_SESSION = 1 << 38;
 
         const CONFIG_GLOBAL        = 1 << 40;
         const CONFIG_PROJECT       = 1 << 41;

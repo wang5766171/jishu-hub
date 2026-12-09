@@ -1,0 +1,108 @@
+/**
+ * v0.10.1 需求2：「Worktree」一栏的数据层（use-git-worktree.ts）。
+ * - 按（项目，智能体，会话）各问各的，同一个同时只问一次；
+ * - 没有项目目录或智能体时不问（徽标本来就不画，这一栏也不画），直接当有答案；
+ * - 后端回 null = 这家智能体不支持 / 不是 git 项目：有答案，但这一栏不画；
+ * - 问失败也算「问过了」（徽标照常画，不卡住），原因给浮层；再问成功就清掉。
+ */
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invokeCommand } from "@/hooks/use-invoke";
+import { refreshGitWorktree, resetGitWorktreeStoreForTest, useGitWorktree } from "./use-git-worktree";
+
+vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
+
+const calls = () => vi.mocked(invokeCommand).mock.calls.map((call) => call[0]);
+
+describe("useGitWorktree：「Worktree」一栏的数据层（v0.10.1 需求2）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetGitWorktreeStoreForTest();
+  });
+
+  it("按（项目，智能体，会话）各问各的；同一个同时只问一次", async () => {
+    const inWorktree = { active: { path: "D:/p/.jishu-hub/worktrees/wt-a", branch: "wt-a" }, pending: null };
+    vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+      if (command === "git_worktree_info") {
+        // 已有的会话：在工作树里；新对话（没有会话号）：没打开开关
+        return typeof args?.sessionId === "string" ? inWorktree : { active: null, pending: null };
+      }
+      throw new Error("unexpected command " + command);
+    });
+    const a = renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    const b = renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    const c = renderHook(() => useGitWorktree("D:/p", "jishu-self", null));
+    await waitFor(() => expect(a.result.current.ready && b.result.current.ready && c.result.current.ready).toBe(true));
+    // 同一个（项目，智能体，会话）的两处只问了一次；新对话那一处是另一次
+    expect(calls().filter((command) => command === "git_worktree_info")).toHaveLength(2);
+    expect(vi.mocked(invokeCommand)).toHaveBeenNthCalledWith(1, "git_worktree_info", {
+      projectPath: "D:/p",
+      agentId: "jishu-self",
+      sessionId: "sess-1",
+    });
+    expect(a.result.current.info).toEqual(inWorktree);
+    expect(b.result.current.info).toEqual(inWorktree);
+    expect(c.result.current.info).toEqual({ active: null, pending: null });
+  });
+
+  it("换了会话：重新问新会话的", async () => {
+    vi.mocked(invokeCommand).mockResolvedValue({ active: null, pending: null });
+    const view = renderHook(({ sessionId }) => useGitWorktree("D:/p", "jishu-self", sessionId), {
+      initialProps: { sessionId: null as string | null },
+    });
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(calls()).toEqual(["git_worktree_info"]);
+    view.rerender({ sessionId: "sess-2" });
+    // 换了会话：新会话的答案还没有，先不算「问过了」
+    expect(view.result.current.ready).toBe(false);
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(calls()).toHaveLength(2);
+    expect(vi.mocked(invokeCommand)).toHaveBeenLastCalledWith("git_worktree_info", {
+      projectPath: "D:/p",
+      agentId: "jishu-self",
+      sessionId: "sess-2",
+    });
+  });
+
+  it("没有项目目录、或没有智能体：不问，直接当有答案（空）", () => {
+    const noAgent = renderHook(() => useGitWorktree("D:/p", null, null));
+    const noProject = renderHook(() => useGitWorktree(null, "jishu-self", "sess-1"));
+    expect(noAgent.result.current).toMatchObject({ ready: true, info: null, readError: null });
+    expect(noProject.result.current).toMatchObject({ ready: true, info: null, readError: null });
+    expect(invokeCommand).not.toHaveBeenCalled();
+  });
+
+  it("后端回 null（这家智能体不支持 / 不是 git 项目）：有答案，这一栏不画", async () => {
+    vi.mocked(invokeCommand).mockResolvedValue(null);
+    const view = renderHook(() => useGitWorktree("D:/plain", "codex", null));
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(view.result.current.info).toBeNull();
+    expect(view.result.current.readError).toBeNull();
+  });
+
+  it("问失败：也算问过了（徽标不卡着），原因给浮层；再问成功就清掉", async () => {
+    vi.mocked(invokeCommand).mockRejectedValueOnce(new Error("读取失败啦"));
+    const view = renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(view.result.current.info).toBeNull();
+    expect(view.result.current.readError).toBe("读取失败啦");
+
+    vi.mocked(invokeCommand).mockResolvedValue({ active: null, pending: { path: "D:/p/.jishu-hub/worktrees/wt-a", branch: "wt-a" } });
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.readError).toBeNull();
+    expect(view.result.current.info?.pending?.path).toBe("D:/p/.jishu-hub/worktrees/wt-a");
+  });
+
+  it("外面也能让它重问（浮层打开、打开开关之后）", async () => {
+    vi.mocked(invokeCommand).mockResolvedValue({ active: null, pending: null });
+    const view = renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    vi.mocked(invokeCommand).mockResolvedValue({ active: null, pending: { path: "D:/p/.jishu-hub/worktrees/wt-a", branch: "wt-a" } });
+    await act(async () => {
+      await refreshGitWorktree("D:/p", "jishu-self", "sess-1");
+    });
+    expect(view.result.current.info?.pending?.path).toBe("D:/p/.jishu-hub/worktrees/wt-a");
+  });
+});

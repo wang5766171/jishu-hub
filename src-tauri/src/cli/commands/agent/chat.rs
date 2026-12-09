@@ -74,6 +74,8 @@ fn send(
             model_override: None,
             pending_entry: None,
             user_text: None,
+            // 命令行发话不进工作树（会话级工作树只属于界面里的对话，v0.10.1 需求2）
+            worktree_path: None,
         },
         None,
     )

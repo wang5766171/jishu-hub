@@ -11,7 +11,10 @@
  *   有回合在跑时也一样：后端读分支信息时带上「这个项目里有几个回合在跑」，这里按它置灰；
  *   后端执行前还有一道闸（点下去那一刻才开始的回合由它挡，报回来的是同一句话）。
  * - 数据在模块级按项目共享（use-git-branch.ts）：同一个项目的几个标签一起变。
- * - 参考图里的「Worktree」这次没做（见需求 02「实施补充」）。
+ * - v0.10.1 需求2：最下面一栏「Worktree」（git-worktree-row.tsx）。会话在 hub 建的工作树里跑时，徽标
+ *   和浮层说的是工作树脚下的分支——切换 / 新建 / 拉取也在工作树里做（`worktreePath`）。「这个会话在不在
+ *   工作树里」问后端（use-git-worktree.ts），答案回来之前不画徽标，免得先闪一下主目录的分支。
+ *   只有支持工作树的智能体才有这一栏；不是 git 项目时整栏和徽标一起不画。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,26 +25,49 @@ import { cn } from "@/lib/utils";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { userFacingError } from "@/lib/user-facing-error";
 import { explainGitFailure } from "./git-failure";
+import { addGitWorktree, removeGitWorktree } from "./api";
+import { GitWorktreeRow } from "./git-worktree-row";
 import { refreshGitBranch, useGitBranch } from "./use-git-branch";
+import { useGitWorktree } from "./use-git-worktree";
 
 /** 后端执行前的闸挡下来的错误前缀（Rust `TURN_RUNNING_PREFIX`）：这个项目里有回合在跑。 */
 const TURN_RUNNING_PREFIX = "[turn_running]";
+/** 工作树那几个结构化错误的前缀（Rust `git_worktree.rs`）：各换成界面语言的说明。 */
+const WORKTREE_DIRTY_PREFIX = "[worktree_dirty]";
+const WORKTREE_STARTED_PREFIX = "[worktree_started]";
+const WORKTREE_UNSUPPORTED_PREFIX = "[worktree_unsupported]";
 
 export interface GitBranchBadgeProps {
   /** 当前项目的目录；不是 git 仓库 / 没有项目时不画。 */
   projectPath: string | null;
   /** 本会话有回合在进行：照常显示，但切换 / 新建 / 拉取置灰。 */
   turnActive?: boolean;
+  /** 当前会话的号（v0.10.1 需求2）；新对话没有会话号。 */
+  sessionId?: string | null;
+  /** 当前会话用的智能体；只有支持工作树的智能体才有「Worktree」那一栏。 */
+  agentId?: string | null;
 }
 
 const itemClass =
   "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent";
 
-type Busy = null | "switch" | "create" | "pull";
+type Busy = null | "switch" | "create" | "pull" | "worktreeAdd" | "worktreeRemove";
 
-export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBadgeProps) {
+export function GitBranchBadge({
+  projectPath,
+  turnActive = false,
+  sessionId = null,
+  agentId = null,
+}: GitBranchBadgeProps) {
   const { t } = useTranslation();
-  const { visible, info, readError, switchBranch, createBranch, pull } = useGitBranch(projectPath, turnActive);
+  // v0.10.1 需求2：先问这个会话在不在工作树里——在的话 git 都去工作树里问
+  const worktree = useGitWorktree(projectPath, agentId, sessionId);
+  const worktreePath = worktree.info?.active?.path ?? null;
+  const { visible, info, readError, switchBranch, createBranch, pull } = useGitBranch(
+    projectPath,
+    turnActive,
+    worktreePath,
+  );
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -51,18 +77,25 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
   const [error, setError] = useState<{ kind: Exclude<Busy, null>; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // 浮层打开时重新问一次 git（用户可能刚在终端 / 别的工具里切过）；关掉时收掉上一次的提示和输入
+  // 浮层关掉时收掉上一次的输入；打开时收掉上一次的提示
   useEffect(() => {
-    if (!projectPath) return;
     if (open) {
       setError(null);
       setNotice(null);
-      void refreshGitBranch(projectPath);
     } else {
       setCreating(false);
       setNewName("");
     }
-  }, [open, projectPath]);
+  }, [open]);
+
+  // 浮层打开、或者这个会话换了个目录跑（停用并清理之后回到主目录）：重新问一次 git——用户可能刚在
+  // 终端 / 别的工具里切过分支；工作树那一栏也重新问
+  const refreshWorktree = worktree.refresh;
+  useEffect(() => {
+    if (!open || !projectPath) return;
+    void refreshGitBranch(projectPath, worktreePath);
+    void refreshWorktree();
+  }, [open, projectPath, worktreePath, refreshWorktree]);
 
   const q = query.trim().toLowerCase();
   const branches = useMemo(() => info?.branches ?? [], [info]);
@@ -87,6 +120,14 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
     setQuery("");
   };
 
+  /** 工作树那几个结构化错误的后端原话 → 界面语言的那一句；不是那几种 → null。 */
+  const worktreeMessage = (raw: string): string | null => {
+    if (raw.startsWith(WORKTREE_DIRTY_PREFIX)) return t("gitBranch.worktree.dirty");
+    if (raw.startsWith(WORKTREE_STARTED_PREFIX)) return t("gitBranch.worktree.existingSession");
+    if (raw.startsWith(WORKTREE_UNSUPPORTED_PREFIX)) return t("gitBranch.worktree.unsupported");
+    return null;
+  };
+
   const run = async (kind: Exclude<Busy, null>, task: () => Promise<void>) => {
     setBusy(kind);
     setError(null);
@@ -99,9 +140,9 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
         // 点下去那一刻才开始的回合：后端执行前的闸挡下来，按界面语言说同一件事；
         // 闸挡下来说明本项目里有回合在跑、只是界面还不知道——按真值重读，徽标跟着置灰
         setError({ kind, text: t("gitBranch.busyTurn") });
-        if (projectPath) void refreshGitBranch(projectPath);
+        if (projectPath) void refreshGitBranch(projectPath, worktreePath);
       } else {
-        setError({ kind, text: userFacingError(err) });
+        setError({ kind, text: worktreeMessage(raw) ?? userFacingError(err) });
       }
     } finally {
       setBusy(null);
@@ -118,7 +159,33 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
     });
   };
 
-  if (!visible || !info) return null;
+  // v0.10.1 需求2：打开「本次使用 Worktree」——给这个新对话备一个工作树
+  const enableWorktree = () =>
+    void run("worktreeAdd", async () => {
+      await addGitWorktree(projectPath ?? "", agentId ?? "", sessionId);
+      await worktree.refresh();
+    });
+
+  // 「停用并清理」：会话回到主目录（徽标换回项目目录那份分支），工作树删掉。没删掉的把原因说出来。
+  const stopWorktree = () =>
+    void run("worktreeRemove", async () => {
+      const result = await removeGitWorktree(projectPath ?? "", agentId ?? "", sessionId);
+      await worktree.refresh();
+      if (projectPath) void refreshGitBranch(projectPath, null);
+      if (result.kept.length > 0) {
+        const reasons = result.kept.map((kept) =>
+          worktreeMessage(kept.reason) ?? userFacingError(kept.reason),
+        );
+        setNotice(`${t("gitBranch.worktree.kept")}\n${reasons.join("\n")}`);
+      } else {
+        setNotice(
+          result.released > 0 ? t("gitBranch.worktree.stopped") : t("gitBranch.worktree.cleared"),
+        );
+      }
+    });
+
+  // 工作树那一栏的答案还没回来时不画：在不在工作树里决定 git 去哪儿问，先画会闪一下错的分支
+  if (!worktree.ready || !visible || !info) return null;
 
   return (
     <Popover
@@ -184,7 +251,7 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
               >
                 <GitBranchIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">{branch.name}</span>
-                {branch.current && <Check data-git-branch-current="" className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                {branch.current && <Check data-git-branch-current="" className="h-3.5 w-3.5 shrink-0 text-primary-ink" />}
               </button>
             ))
           )}
@@ -244,7 +311,19 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
             </div>
           )}
         </div>
-        {(error || notice || readError || turnActive || projectBusy) && (
+        {/* v0.10.1 需求2：最下面一栏「Worktree」。这家智能体不支持、或者不是 git 项目时后端回 null，不画。 */}
+        {worktree.info && (
+          <GitWorktreeRow
+            projectPath={projectPath ?? ""}
+            sessionId={sessionId}
+            info={worktree.info}
+            locked={locked}
+            working={busy === "worktreeAdd" || busy === "worktreeRemove"}
+            onEnable={enableWorktree}
+            onStop={stopWorktree}
+          />
+        )}
+        {(error || notice || readError || worktree.readError || turnActive || projectBusy) && (
           <div className="space-y-1 border-t border-border px-3 py-2 text-xs">
             {error &&
               // v0.10.1 需求1 A3-1：git 留了原话的失败画成三段式（第一句翻成人话，原话收在技术信息里）；
@@ -259,12 +338,15 @@ export function GitBranchBadge({ projectPath, turnActive = false }: GitBranchBad
                 </p>
               ))}
             {notice && (
-              <p data-git-branch-notice="" className="break-words text-muted-foreground">
+              <p data-git-branch-notice="" className="whitespace-pre-line break-words text-muted-foreground">
                 {notice}
               </p>
             )}
             {readError && (
               <ErrorNotice compact what={t("gitBranch.readFailed")} why={userFacingError(readError)} />
+            )}
+            {worktree.readError && (
+              <ErrorNotice compact what={t("gitBranch.worktree.readFailed")} why={userFacingError(worktree.readError)} />
             )}
             {(turnActive || projectBusy) && <p className="text-muted-foreground">{t("gitBranch.busyTurn")}</p>}
           </div>

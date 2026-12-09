@@ -352,7 +352,8 @@ pub(crate) fn find_pi_session_file_in_agent_dir(
 }
 
 /// 会话文件首行（会话头）。只读这一行，不把整个文件读进来。
-fn read_session_header(path: &Path) -> Option<(String, String)> {
+/// 工作树那一头（`pi_worktree`）也拿它认会话的工作目录。
+pub(super) fn read_session_header(path: &Path) -> Option<(String, String)> {
     let mut first_line = String::new();
     std::io::BufRead::read_line(
         &mut std::io::BufReader::new(fs::File::open(path).ok()?),
@@ -1174,9 +1175,8 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
         };
 
         // Read cwd from first JSONL session header — avoids encoding ambiguity
-        let project_path = match read_cwd_from_files(&files) {
-            Some(p) => p,
-            None => continue,
+        let Some(project_path) = project_path_of_dir(&files) else {
+            continue;
         };
 
         if !Path::new(&project_path).is_dir() {
@@ -1220,6 +1220,19 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
 /// 保守白名单式：只过滤这一处前缀，worktree 等真实工作目录不过滤（用户可能在其中主动工作，
 /// 误伤代价高于收益）。任务指挥台主智能体的工作目录**不在这里过滤**——它的会话按会话号打标
 ///（`command_center` 的标记表），目录里有人的普通会话时照常是项目。
+/// 这个会话目录算哪个项目：取会话头里最早的工作目录。v0.10.1 需求2：在 hub 建的工作树里跑的
+/// 会话，会话头记的是工作树的路径——目录里最早的一条恰好是这种会话时，取工作树所属的项目
+/// （会话文件照旧放在项目的会话目录下，不然项目列表里会多出一个「工作树目录」）。
+/// 读不出工作目录 → None（不算项目）。
+fn project_path_of_dir(files: &[PathBuf]) -> Option<String> {
+    let project_path = read_cwd_from_files(files)?;
+    let path = Path::new(&project_path);
+    if crate::git_worktree::is_managed_path(path) {
+        return crate::git_worktree::project_of_managed(path).map(|project| project.to_string_lossy().to_string());
+    }
+    Some(project_path)
+}
+
 fn is_non_project_cwd(cwd: &Path) -> bool {
     cwd.starts_with(std::env::temp_dir())
 }
@@ -2113,7 +2126,7 @@ mod non_project_cwd_tests {
 /// 主智能体的会话按会话号打标之后，项目扫描只数没打标的会话（v0.10.0 需求2 装包后反馈，`00` §二十四）。
 #[cfg(test)]
 mod lead_mark_scan_tests {
-    use super::{project_files_in, regular_session_files, session_file_ids, session_id_of_session_file};
+    use super::{project_files_in, project_path_of_dir, regular_session_files, session_file_ids, session_id_of_session_file};
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
 
@@ -2183,5 +2196,38 @@ mod lead_mark_scan_tests {
                 "bbbbbbbb-0000-7000-8000-000000000002".to_string(),
             ]
         );
+    }
+
+    /// v0.10.1 需求2：目录里最早的会话在 hub 建的工作树里跑（会话头记的是工作树路径）——算它所属
+    /// 的项目，项目列表里不会多出一个「工作树目录」；最早的那条在主目录时照旧取它记的。
+    #[test]
+    fn a_directory_whose_oldest_session_ran_in_a_hub_worktree_still_counts_as_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = r"D:\work\app";
+        let worktree = r"D:\work\app\.jishu-hub\worktrees\wt-x";
+        // 会话头用 serde_json 拼：路径里的反斜杠在 JSON 里要转义，手拼会拼出读不出来的头
+        let session = |cwd: &str| serde_json::json!({ "type": "session", "cwd": cwd }).to_string() + "\n";
+        std::fs::write(
+            dir.path().join("2026-12-09T00-00-00-000Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl"),
+            session(worktree),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("2026-12-09T00-00-01-000Z_bbbbbbbb-0000-7000-8000-000000000001.jsonl"),
+            session(project),
+        )
+        .unwrap();
+        let files = regular_session_files(dir.path(), &|_| true);
+        assert_eq!(project_path_of_dir(&files).as_deref(), Some(project));
+
+        // 最早的那条在主目录：照旧
+        std::fs::write(
+            dir.path().join("2026-12-09T00-00-00-000Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl"),
+            session(project),
+        )
+        .unwrap();
+        assert_eq!(project_path_of_dir(&files).as_deref(), Some(project));
+        // 读不出工作目录的不算项目
+        assert_eq!(project_path_of_dir(&[]), None);
     }
 }
