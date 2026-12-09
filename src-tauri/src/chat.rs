@@ -382,6 +382,11 @@ fn first_visible_vision_model() -> Option<String> {
 /// v0.10.0 需求1：记忆引导块 / 会话钉住块殿后最后（记忆是背景层，工具是本轮行动
 /// 层）——`memory_inject::compose_suffix` 自己判定时机、读数据、记状态，任何
 /// 存储故障都只返回空后缀，不阻塞发送。`agent_id` 只进注入记录。
+///
+/// `equip_block`：这一条消息要附的可装插件目录（v0.10.1 需求5）。它是联网预检索
+/// 之后的结果，由调用方在进这里之前经 [`compose_equip_block`] 异步算好传进来
+///（本函数是同步的，不在这里等网络）；空串 = 不附。
+#[allow(clippy::too_many_arguments)]
 fn compose_tool_message(
     state: &tauri::State<'_, Mutex<AppState>>,
     session_id: &str,
@@ -389,6 +394,7 @@ fn compose_tool_message(
     agent_id: &str,
     message: String,
     lead_block: &str,
+    equip_block: &str,
 ) -> String {
     // v0.9.5 重构（用户裁决）：内部提示词一律**后缀**注入——用户消息在最前，
     // 图片委派块紧随其后（直指上方附件行），工具块 / MCP 提示殿后。历史格式
@@ -403,42 +409,6 @@ fn compose_tool_message(
         return message;
     };
     let tools = s.tool_plugins.lock().unwrap_or_else(|e| e.into_inner());
-    // v0.9.8 需求5（合并版）：装备目录注入（L2 信息供给）——总开关+会话卡
-    // 链路双开才注入；目录=可装未装件（agent 看任务对照货架的唯一通道）。
-    let equip_block = {
-        let cfg = crate::hub::equip_recommend_config();
-        if !(cfg.enabled && cfg.session_card) {
-            String::new()
-        } else {
-            // 已装判定对齐 plugin_list 真源：registry（组合件/内置 TS 件等
-            // 全量）∪ tool_plugins（TOML 工具件）——此前只传 tool_plugins，
-            // agent 目录里 session.* 组合件全被误标「未装」（用户实测暴露）。
-            let mut installed_curated: Vec<String> =
-                s.registry.list_plugins().iter().map(|p| p.id.clone()).collect();
-            for t in tools.iter() {
-                installed_curated.push(t.id().to_string());
-            }
-            // 技能台账读不出来 = 已装态不明：不给推荐清单（会把已装的又推荐
-            // 一遍），照常发消息（评审修复轮 R3，与「已装清单读不到时推荐区
-            // 不出」同一个口径）。
-            let installed_skillhub: Vec<String> = match agent::skillhub::skillhub_installed() {
-                Ok(installed) => installed.keys().cloned().collect(),
-                Err(e) => {
-                    log::warn!("[equip-recommend] 技能安装台账读不出来，这一条不带推荐清单: {e}");
-                    return String::new();
-                }
-            };
-            let ws_scene =
-                agent::workspace_scene::detect_workspace_scene(std::path::Path::new(project_path))
-                    .map(|r| r.scene);
-            agent::equipment_db::catalog_block(
-                &installed_curated,
-                &installed_skillhub,
-                cfg.third_party,
-                ws_scene.as_deref(),
-            )
-        }
-    };
     let mut out = message;
     if tool_ids.is_empty() {
         // v0.9.1 需求12：未勾选工具插件的会话也注入 MCP 解析服务提示——
@@ -478,6 +448,29 @@ fn compose_tool_message(
         agent_id,
     ));
     out
+}
+
+/// 这一条消息要附的可装插件目录（v0.10.1 需求5）：判定与预检索在
+/// `agent::equip_catalog`。已装判定对齐 plugin_list 真源：registry（组合件 /
+/// 内置 TS 件等全量）∪ tool_plugins（TOML 工具件）——锁内只取 id，不等网络。
+/// 开关关着（默认关闭）在里头直接回空串，不做任何 IO。
+async fn compose_equip_block(
+    state: &tauri::State<'_, Mutex<AppState>>,
+    session_id: &str,
+    project_path: &str,
+    message: &str,
+) -> String {
+    let installed_curated: Vec<String> = {
+        let Ok(s) = state.lock() else {
+            return String::new();
+        };
+        let mut ids: Vec<String> = s.registry.list_plugins().iter().map(|p| p.id.clone()).collect();
+        for t in s.tool_plugins.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            ids.push(t.id().to_string());
+        }
+        ids
+    };
+    agent::equip_catalog::compose_block(&installed_curated, session_id, project_path, message).await
 }
 
 /// 人在会话页里发消息（界面调用的命令）。与 [`send_message_as`] 只差一步：这条会话若是某个任务的
@@ -704,6 +697,9 @@ pub(crate) async fn send_turn(
                     &message,
                     tool_ids.clone(),
                 );
+                // v0.10.1 需求5：可装插件目录——既有会话的后续消息，只在有本会话
+                // 没推过、没看过的新候选时才附（判定在 equip_catalog）。
+                let equip_block = compose_equip_block(&state, sid, &project_path, &message).await;
                 let outgoing = compose_tool_message(
                     &state,
                     sid,
@@ -711,6 +707,7 @@ pub(crate) async fn send_turn(
                     &agent_id,
                     message.clone(),
                     lead_block,
+                    &equip_block,
                 );
                 match acp
                     .send_prompt(crate::acp_runtime::PromptPayload::composed(
@@ -761,6 +758,10 @@ pub(crate) async fn send_turn(
     // 用户原文随请求一起带走：组装后的文本是给模型看的，扩展命令要的是原文
     //（见 PromptPayload::user_text）。
     let user_text = message.clone();
+    // v0.10.1 需求5：可装插件目录——新会话的第一条消息（临时会话号）附「项目
+    // 标签 + 候选目录」并要求评估一次，项目有具体标签而本地候选不足时先做一次
+    // 带时限的预检索（最多等一个时限，超时只带本地候选，不无限拖住发送）。
+    let equip_block = compose_equip_block(&state, &pending_session_id, &project_path, &message).await;
     let message = compose_tool_message(
         &state,
         &pending_session_id,
@@ -768,6 +769,7 @@ pub(crate) async fn send_turn(
         &agent_id,
         message,
         lead_block,
+        &equip_block,
     );
 
     // v0.9.7 需求5 E5：新会话真实 id 解析回调里确保会话子目录（project_path
@@ -833,6 +835,9 @@ pub(crate) async fn send_turn(
             // v0.9.6 需求6 F3：pending 消息记录同点迁移（首条消息以临时 id
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);
+            // v0.10.1 需求5：目录里已经给智能体看过的候选随 id 解析搬家（首条消息
+            // 以临时号记的，第二条消息起按真实号判「有没有新候选」）。
+            let _ = agent::equipment_db::shown_rename_session(&sid_for_resolve, real_id);
             // v0.9.7 需求5 E5：默认空间会话子目录随真实 id 就位（幂等；
             // 上传/agent 产物的按会话分目录依赖它存在）。
             let _ = crate::project::ensure_session_workspace(

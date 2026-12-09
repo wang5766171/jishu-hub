@@ -1,0 +1,29 @@
+{
+  "_comment": "插件推荐的匹配规则表（单一真源）：hub 侧（Rust，编译期内嵌）与前端（直接 import）读的是这同一份文件，两边的命中规则不会各改各的。改这里等于同时改两边——改完跑两端的一致性测试（match-samples.json）。",
+  "generic_tags": ["开发", "编程", "代码", "项目", "文档", "工具"],
+  "aliases": [
+    ["ts", "typescript"],
+    ["py", "python"],
+    ["golang", "go"],
+    ["rn", "react-native"],
+    ["k8s", "kubernetes"]
+  ],
+  "theme_kinds": ["composed-theme"],
+  "input_stop_words": [
+    "the", "and", "for", "with", "that", "this", "from", "have", "not", "are", "was", "you", "can",
+    "will", "but", "they", "them", "their", "there", "here", "what", "when", "which", "would",
+    "could", "should", "about", "into", "like", "than", "then", "your", "just", "need", "want",
+    "use", "using", "used", "also", "some", "more", "most", "only", "over", "such", "very", "much",
+    "many", "been", "being", "does", "did", "has", "had", "how", "why", "who", "whose", "all",
+    "any", "each", "other", "same", "too", "under", "again", "once", "during", "before", "after",
+    "above", "below", "out", "off", "down", "please", "help"
+  ],
+  "input_window_chars": 200,
+  "min_input_word_chars": 3,
+  "limits": {
+    "suggest_install": 3,
+    "suggest_mounted": 3,
+    "mounted_more": 12,
+    "catalog": 8
+  }
+}

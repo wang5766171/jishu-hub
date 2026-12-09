@@ -7,9 +7,14 @@ import { streamStore, useIsSessionStreaming } from "@/hooks/use-stream-store";
 import { Button } from "@/components/ui/button";
 import {
   Blocks, Check, ChevronDown, Download, KeyRound, Loader2, Package, Paperclip, Plus, Send, Server, Square, Sparkles, Wrench, X } from "lucide-react";
-// v0.9.8 需求5（合并版）：装备建议条数据源（L1/L0/入门分级）。
-import { fetchEquipConfig, fetchEquipmentTags, fetchLatestProfile, fetchWorkspaceScene } from "@/features/equipment/api";
-import { buildCatalog, matchByProfile, matchByTags, matchByWorkspaceScene, officialFallback } from "@/features/equipment/match";
+// v0.10.1 需求5：输入框建议条只认「项目标签 + 输入」（项目画像 + 同一套命中规则）。
+import { fetchEquipConfig, fetchEquipmentTags, fetchProjectProfile, type ProjectProfile } from "@/features/equipment/api";
+import { MATCH_RULES, buildCatalog, fold, rankCandidates, termHits, type RankTarget } from "@/features/equipment/match";
+import { showGuideForRefs } from "@/features/equipment/guide-card";
+// v0.10.1 需求5 H3：胶囊上的星级带依据（官方 / 技能市场评分 N / …）。
+import { StarsWithBasis } from "@/features/equipment/stars";
+import { requestProjectProfileFocus } from "@/features/equipment/profile-nav";
+import { openManagePage } from "@/lib/app-nav";
 // v0.9.8 评审修复轮 R2（R2-6 / R2-7）：已装集与安装出口——与市场页、会话推荐卡同源。
 import { fetchInstalledRefs } from "@/features/equipment/installed";
 import { installRef, useConflictAsker } from "@/features/equipment/install";
@@ -562,26 +567,58 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     };
   }, [stagingSessionKey]);
 
-  // ── v0.9.8 需求5（合并版，原需求6 重写）：输入框装备建议条 ──────────────
-  // 新对话起始态：任务信号驱动的装备推荐（静态场景字段三守卫退役——存量
-  // 用户零可见的根因）。数据源分级（设计 §4.2）：
-  //   L1 最近任务画像（task_profiles）→ L0 输入草稿关键词 ∩ 标签库
-  //   → 都空回落官方入门推荐（stars 排序 top3）。
-  // 条目两类：未装件（点击出浮卡：星级+描述+安装钮，meta.via=input-bar）
-  // + 已装未挂件（curated 非 required ∩ sessionTools 可注入 → @[注入]）。
+  // ── v0.10.1 需求5：输入框建议条——只认「项目标签 + 输入」 ──────────────────
+  // 自动推荐是纯自动的，出现的推荐一定和当前项目对得上；项目标签和输入都对不上
+  // 的一件不出，没有「入门推荐」这类兜底（宁缺毋滥）。命中与打分走与 hub 侧
+  // 同一套规则（features/equipment/match，读同一份规则表与样例）。
+  // 取用顺序：输入命中（2 分）→ 项目标签命中（具体 1 分 / 泛 0.5 分）→ 都没有
+  // 就不出。标题写依据，项目依据点一下跳到管理页的项目画像。
+  // 条目两类：未装件（点击出浮卡：星级 + 描述 + 安装钮，meta.via=input-bar，最多
+  // 3 件）+ 已装可引用的技能与插件（同一规则筛，最多 3 个，多出来的收进
+  // 「更多」；输入里已经 @ 引用过的不出现）。
   // 配置闸：总开关 + input_bar 链路开关；× 关闭落 settings 持久化。
+  interface SuggestItem {
+    ref: string;
+    title: string;
+    stars: number;
+    kind?: string;
+    description?: string;
+    starsBasis?: string;
+    starsNote?: string;
+  }
   const [sceneSuggest, setSceneSuggest] = useState<{
-    origin: "workspace" | "profile" | "draft" | "fallback";
-    originNote?: string;
-    installItems: Array<{ ref: string; title: string; stars: number; kind?: string; description?: string }>;
+    basis: "input" | "project";
+    /** 输入命中的那个词（标题用）。 */
+    inputTerm?: string;
+    /** 实际对上东西的项目标签（标题用；点一下跳到项目画像）。 */
+    matchedTags: string[];
+    installItems: SuggestItem[];
     mountItems: Array<{ id: string; title: string }>;
   } | null>(null);
-  // 草稿 debounce 快照（L0 用；避免每个按键触发重算）。
+  /** 已装技能的「更多 ▾」展开态（换一次建议就收起）。 */
+  const [mountedMoreOpen, setMountedMoreOpen] = useState(false);
+  // 草稿 debounce 快照（避免每个按键触发重算）。
   const [draftSnapshot, setDraftSnapshot] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setDraftSnapshot(message), 400);
     return () => clearTimeout(timer);
   }, [message]);
+
+  // 项目画像：后端读一次会扫一遍项目顶层，所以按项目取一次，不跟着每次击键重取。
+  const [projectProfile, setProjectProfile] = useState<ProjectProfile | null>(null);
+  useEffect(() => {
+    if (!projectPath) {
+      setProjectProfile(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchProjectProfile(projectPath).then((profile) => {
+      if (!cancelled) setProjectProfile(profile);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectPath]);
 
   useEffect(() => {
     if (!showSceneSuggest) {
@@ -600,15 +637,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           return;
         }
         // 目录合并 + 已装集（三份台账同一处归一——与市场页、会话推荐卡同源）。
-        const [curated, tagRows, installedRefs, profile, wsScene] = await Promise.all([
+        const [curated, tagRows, installedRefs] = await Promise.all([
           invokeCommand<Array<{ id: string; kind: string; title: string; description: string; required: boolean; tags?: string[]; stars?: number }>>(
             "market_list_curated",
             { scene: null },
           ).catch(() => []),
           fetchEquipmentTags(),
           fetchInstalledRefs(),
-          fetchLatestProfile(),
-          projectPath ? fetchWorkspaceScene(projectPath) : Promise.resolve(null),
         ]);
         if (cancelled) return;
         // 读不到已装集：已装态不明，不推荐（不把可能已装的当未装推）。
@@ -617,77 +652,85 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           return;
         }
         const catalog = buildCatalog(curated ?? [], tagRows);
-        const input = { catalog, installedRefs, officialOnly: !config.third_party };
-        // 分级（用户裁决「按项目定位」）：工作区场景（本地零推理，冷启动
-        // 即有——代码目录推编程件）→ L1 画像 → L0 草稿 → 官方入门回落。
-        let origin: "workspace" | "profile" | "draft" | "fallback" = "fallback";
-        let hits = profile ? matchByProfile(profile, input, 3) : [];
-        if (hits.length >= 2) {
-          origin = "profile";
-        } else if (wsScene) {
-          const scenePicks = matchByWorkspaceScene(wsScene.scene, input, 3);
-          if (scenePicks.length > 0) {
-            origin = "workspace";
-            hits = scenePicks.map((entry) => ({ entry, score: entry.stars, hitTags: [] }));
-          }
-        }
-        if (origin === "fallback") {
-          hits = matchByTags(draftSnapshot, input, 3);
-          if (hits.length > 0) origin = "draft";
-        }
-        const installItems =
-          hits.length > 0
-            ? hits.map((h) => ({
-                ref: h.entry.ref,
-                title: h.entry.title,
-                stars: h.entry.stars,
-                kind: h.entry.kind,
-                description: h.entry.description,
-              }))
-            : officialFallback(input, 3).map((e) => ({
-                ref: e.ref,
-                title: e.title,
-                stars: e.stars,
-                kind: e.kind,
-                description: e.description,
-              }));
-        // 已装可挂载（点击 @[注入]）：**已装技能本体**（用户装的 skill 类，
-        // 需求5 优化轮：不限定官方清单——用户装的 pmaster 等技能此前被
-        // curated 交集挡在外面"装的技能都不推荐"）∪ curated 非 required
-        // 命中件。不按 enabled 过滤：那是会话级挂载选中态，未挂恰是建议对象。
-        const mountSeen = new Set<string>();
-        const mountItems: Array<{ id: string; title: string }> = [];
+        const projectTags = (projectProfile?.tags ?? []).map((tag) => tag.tag);
+        const hits = rankCandidates(catalog, {
+          projectTags,
+          input: draftSnapshot,
+          installedRefs,
+          officialOnly: !config.third_party,
+          limit: MATCH_RULES.limits.suggest_install,
+        });
+        const installItems: SuggestItem[] = hits.map((h) => ({
+          ref: h.ref,
+          title: h.entry.title,
+          stars: h.entry.stars,
+          kind: h.entry.kind,
+          description: h.entry.description,
+          starsBasis: h.entry.stars_basis,
+          starsNote: h.entry.stars_note,
+        }));
+
+        // 已装可引用的：**已装技能本体**（用户装的 skill 类）∪ curated 非 required
+        // 命中件。同一规则筛——只列和项目标签或输入对得上的；不按 enabled 过滤
+        //（那是会话级挂载选中态，未挂恰是建议对象）。
+        const curatedTagsOf = new Map((curated ?? []).map((c) => [c.id, c.tags ?? []]));
+        const shelfTagsOf = new Map(tagRows.map((r) => [r.ref.replace(/^skillhub:/, ""), r.tags]));
+        const seen = new Set<string>();
+        const mountTargets: RankTarget[] = [];
+        const titleOf = new Map<string, string>();
         for (const tool of sessionTools) {
-          if (mountItems.length >= 6) break;
           const isSkill = tool.category === "skill";
-          const inCuratedNonRequired = (curated ?? []).some(
-            (c) => !c.required && c.id === tool.id,
-          );
+          const inCuratedNonRequired = (curated ?? []).some((c) => !c.required && c.id === tool.id);
           if (!(isSkill || inCuratedNonRequired)) continue;
           if (tool.injectable === false) continue;
-          if (mountSeen.has(tool.id)) continue;
-          mountSeen.add(tool.id);
-          mountItems.push({ id: tool.id, title: tool.display_name });
+          if (seen.has(tool.id)) continue;
+          seen.add(tool.id);
+          titleOf.set(tool.id, tool.display_name);
+          mountTargets.push({
+            ref: `installed:${tool.id}`,
+            // 标签：货架里这件的标签 ∪ 官方件的标签；名称与说明也参与匹配。
+            tags: [...new Set([...(shelfTagsOf.get(tool.id) ?? []), ...(curatedTagsOf.get(tool.id) ?? [])])],
+            title: tool.display_name,
+            // 已装的件没有「一句话说明才进推荐」这一说（它是用户自己装的）：
+            // 说明为空时拿名称顶上，好让它过得了候选资格里的那一条。
+            description: tool.description || tool.display_name,
+            stars: 5,
+          });
         }
+        const mountedHits = rankCandidates(mountTargets, {
+          projectTags,
+          input: draftSnapshot,
+          limit: MATCH_RULES.limits.mounted_more,
+        });
+        // 输入里已经用 @ 引用过的不再出现。
+        const referenced = new Set([...draftSnapshot.matchAll(/@\[([^\]]+)\]/g)].map((m) => m[1]));
+        const mountItems = mountedHits
+          .filter((h) => !referenced.has(h.entry.title))
+          .map((h) => ({ id: h.entry.ref.slice("installed:".length), title: h.entry.title }));
         if (installItems.length === 0 && mountItems.length === 0) {
           setSceneSuggest(null);
           return;
         }
+        // 依据：输入命中排前，其次项目标签。写进标题的项目标签 = 真正对上了东西的那几个。
+        const all = [...hits, ...mountedHits];
+        const byInput = all.find((h) => h.basis === "input");
+        const matchedTags = projectTags
+          .filter((tag) =>
+            all.some((h) => termHits(fold([...h.entry.tags, h.entry.title, h.entry.description ?? ""].join("\n")), tag)),
+          )
+          .slice(0, 3);
         if (!cancelled) {
+          setMountedMoreOpen(false);
           setSceneSuggest({
-            origin,
-            originNote:
-              origin === "profile"
-                ? profile?.keywords.slice(0, 3).join(" / ")
-                : origin === "workspace"
-                  ? wsScene?.basis.slice(0, 2).join(" / ")
-                  : undefined,
+            basis: byInput ? "input" : "project",
+            inputTerm: byInput?.terms[0],
+            matchedTags,
             installItems,
             mountItems,
           });
           devLog(
             "capability",
-            `equip-suggest ${origin}: install=${installItems.map((i) => i.ref).join(",")} mount=${mountItems.map((i) => i.id).join(",")}`,
+            `equip-suggest ${byInput ? "input" : "project"}: install=${installItems.map((i) => i.ref).join(",")} mount=${mountItems.map((i) => i.id).join(",")}`,
           );
         }
       } catch {
@@ -697,9 +740,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     return () => {
       cancelled = true;
     };
-    // sessionTools 后到（会话工具清单异步装载）+ 草稿快照变化重算 L0
-    // + 工作区切换（projectPath）重算场景。
-  }, [showSceneSuggest, projectPath, sessionTools, draftSnapshot]);
+    // sessionTools 后到（会话工具清单异步装载）+ 草稿快照变化重算 + 项目画像
+    // 到了 / 换项目重算。
+  }, [showSceneSuggest, projectProfile, sessionTools, draftSnapshot]);
 
   const handleDismissSceneSuggest = useCallback(() => {
     setSceneSuggest(null);
@@ -713,7 +756,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   const [suggestInstalling, setSuggestInstalling] = useState(false);
   // 撞名确认卡（扩展工具与已装能力重叠时弹出）——与市场页同一组件、同一份文案。
   const conflictAsk = useConflictAsker();
-  const handleSuggestInstall = useCallback(async (item: { ref: string; title: string }) => {
+  const handleSuggestInstall = useCallback(async (item: { ref: string; title: string; description?: string }) => {
     setSuggestInstalling(true);
     setSuggestError(null);
     try {
@@ -727,6 +770,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       setSceneSuggest((prev) =>
         prev ? { ...prev, installItems: prev.installItems.filter((i) => i.ref !== item.ref) } : prev,
       );
+      // v0.10.1 需求5 F1：装完有下文——与其他入口同一个出口出引导卡（装了什么 /
+      // 要不要配置 / 怎么用）。执行时已装的不算这次装的，不出卡。
+      if (result.kind === "installed") {
+        void showGuideForRefs([{ ref: item.ref, title: item.title, description: item.description }]);
+      }
     } catch (e) {
       // 没装成：原因显示在浮卡里，浮卡与建议条都保留（可以重试）。出口交出来的
       // 已经是给用户看的文字（二轮评审 R3 P2-7：修前这里什么都不显示，转圈停了、
@@ -1761,18 +1809,51 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       {/* 建议条安装的撞名确认卡。弹层经 portal 挂在 body；节点放在建议条外面——
           建议条重算后消失时，还没答完的确认卡不能跟着卸载（否则安装流程悬住）。 */}
       {conflictAsk.dialogNode}
-      {/* v0.9.8 需求5（合并版）：装备建议条（新对话起始态；L1/L0/入门分级，
-          未装件点击浮卡安装 + 已装未挂件 @[注入]——两类胶囊视觉区分：
-          安装类=实线+星级，挂载类=虚线+Plus 徽标「已装可挂载」，不再混作
-          「推荐安装」误导（用户实测：全装环境只剩挂载件时被当成只会推荐
-          需求讨论/流程规划）。 */}
+      {/* v0.10.1 需求5：输入框建议条（新对话起始态）——只认「项目标签 + 输入」。
+          标题写依据：输入命中写「因为你输入了“…”」，否则写「适合这个项目：…」
+         （点一下跳到管理页的项目画像，标签在那里看得见、改得了）。
+          两类条目：未装件（点击出浮卡：星级 + 描述 + 安装钮）+ 已装可引用的技能与
+          插件（同一规则筛，默认 3 个，多出来的收进「更多 ▾」；@[引用] 过的不再出现）。
+          两类胶囊视觉区分：安装类 = 实线 + 星级，引用类 = 虚线 + Plus 徽标。 */}
       {sceneSuggest && (sceneSuggest.installItems.length > 0 || sceneSuggest.mountItems.length > 0) && (
         <div
-          data-scene-suggest={sceneSuggest.origin}
+          data-scene-suggest={sceneSuggest.basis}
           className="relative mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-l2 bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
-          <span>{t("sessions.equipSuggestTitle", "推荐插件")}</span>
+          <span data-equip-suggest-basis="">
+            {sceneSuggest.basis === "input"
+              ? t("sessions.equipSuggestByInput", {
+                  defaultValue: "因为你输入了“{{term}}”",
+                  term: sceneSuggest.inputTerm ?? "",
+                })
+              : sceneSuggest.matchedTags.length > 0 && projectPath
+                ? (() => {
+                    const label = t("sessions.equipSuggestByProject", {
+                      defaultValue: "适合这个项目：{{tags}}",
+                      tags: sceneSuggest.matchedTags.join("、"),
+                    });
+                    return (
+                      <button
+                        type="button"
+                        data-equip-suggest-project=""
+                        title={t("sessions.equipSuggestProjectHint", "查看和修改这个项目的标签")}
+                        onClick={() => {
+                          // 跳到管理页的「插件推荐」页签，项目画像那一块取走这个项目并选中它。
+                          requestProjectProfileFocus(projectPath);
+                          openManagePage("recommend");
+                        }}
+                        className="rounded-md underline-offset-2 transition-fast hover:text-foreground hover:underline"
+                      >
+                        {label}
+                      </button>
+                    );
+                  })()
+                : t("sessions.equipSuggestByProject", {
+                    defaultValue: "适合这个项目：{{tags}}",
+                    tags: sceneSuggest.matchedTags.join("、"),
+                  })}
+          </span>
           {sceneSuggest.installItems.map((item) => (
             <button
               key={item.ref}
@@ -1785,11 +1866,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               }}
               className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-background/70 px-2.5 py-0.5 text-foreground/85 transition-fast hover:border-primary/60 hover:text-foreground"
             >
-              <span className="font-mono text-2xs text-amber-500">{"★".repeat(Math.max(1, Math.min(5, item.stars)))}</span>
+              <StarsWithBasis entry={{ ref: item.ref, stars: item.stars, stars_basis: item.starsBasis, stars_note: item.starsNote }} t={t} />
               {item.title}
             </button>
           ))}
-          {sceneSuggest.mountItems.map((item) => (
+          {sceneSuggest.mountItems.slice(0, MATCH_RULES.limits.suggest_mounted).map((item) => (
             <button
               key={item.id}
               type="button"
@@ -1802,6 +1883,20 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               {item.title}
             </button>
           ))}
+          {/* 对得上的已装技能多于 3 个：其余的收进「更多 ▾」，不占建议条。 */}
+          {sceneSuggest.mountItems.length > MATCH_RULES.limits.suggest_mounted && (
+            <button
+              type="button"
+              data-equip-suggest-more=""
+              aria-expanded={mountedMoreOpen}
+              title={t("sessions.equipSuggestMoreHint", "还有对得上的已装技能")}
+              onClick={() => setMountedMoreOpen((open) => !open)}
+              className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-l2 bg-background/70 px-2 py-0.5 text-foreground/75 transition-fast hover:border-primary/50 hover:text-foreground"
+            >
+              {t("sessions.equipSuggestMore", "更多")}
+              <ChevronDown className={`h-2.5 w-2.5 transition-fast ${mountedMoreOpen ? "rotate-180" : ""}`} />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleDismissSceneSuggest}
@@ -1810,7 +1905,29 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           >
             <X className="h-3.5 w-3.5" />
           </button>
-          {/* 未装件浮卡：星级+描述+安装（不直接装——设计内定：先确认再装）。 */}
+          {mountedMoreOpen && (
+            <div
+              data-equip-suggest-more-list=""
+              className="absolute left-3 top-full z-30 mt-1 w-64 rounded-lg border border-l3 bg-popover p-1.5 text-xs shadow-lg"
+            >
+              {sceneSuggest.mountItems.slice(MATCH_RULES.limits.suggest_mounted).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-mount-suggest-more={item.id}
+                  onClick={() => {
+                    setMountedMoreOpen(false);
+                    insertToolToken(item.title);
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-foreground/85 transition-fast hover:bg-hover hover:text-foreground"
+                >
+                  <Plus className="h-2.5 w-2.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{item.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {/* 未装件浮卡：星级+描述+安装（不直接装——先确认再装）。 */}
           {suggestPopover && (
             <div
               data-equip-popover={suggestPopover.ref}
@@ -1857,6 +1974,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           )}
         </div>
       )}
+
       {/* v0.10.1 需求1 A4-3：描边画进立体三件套；聚焦时不换描边颜色、不加白圈，
           叠一圈很淡的光晕——读作「亮起来了」而不是「变颜色了」。键盘操作的焦点框仍由各控件自己画。
           B2-3（紧凑工作台）：18px 圆角，面是「抬起的面板」那一档（hairline 描边 + 很淡的投影），聚焦时叠光晕。
@@ -2057,7 +2175,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               >
                 <Plus className="h-4 w-4" strokeWidth={2.3} />
               </Button>
-              <GitBranchBadge projectPath={projectPath} turnActive={sending || isStreaming} />
+              <GitBranchBadge
+                projectPath={projectPath}
+                turnActive={sending || isStreaming}
+                sessionId={sessionId}
+                agentId={agentId}
+              />
               {toolMenuOpen && (
                 <div className="absolute bottom-[calc(100%+0.45rem)] left-0 z-[80] w-44 rounded-xl border border-border bg-popover p-1.5 shadow-xl">
                   {/* v0.9.8 需求7：+ 菜单按「输入素材 / 能力挂载」两类归组

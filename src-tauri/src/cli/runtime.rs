@@ -51,5 +51,7 @@ fn dispatch(cmd: Commands, ctx: &ExecutionContext) -> Result<(), CliError> {
         Commands::Memo { action } => commands::memo::run(action, ctx),
         Commands::Mcp { action } => commands::mcp::run(action, ctx),
         Commands::Skill { action } => commands::skill::run(action, ctx),
+        Commands::Equip { action } => commands::equip::run(action, ctx),
+        Commands::Project { action } => commands::project::run(action, ctx),
     }
 }

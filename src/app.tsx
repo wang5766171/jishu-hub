@@ -50,6 +50,8 @@ import { usePluginToolInvokeBridge } from "@/features/session-kernel/capabilitie
 import { HybridErrorNotification } from "@/features/session-kernel/capabilities/composition/hybrid-errors";
 // 批次5（v0.9.5 需求1 GUI 改造）：会话区 → 管理页导航事件。
 import { onManageNav } from "@/lib/app-nav";
+// v0.10.1 需求5 F1：装后引导卡的全局宿主（所有安装入口走同一个出口）。
+import { InstallGuideHost, setInstallGuideActions, takePendingNavigateConfig } from "@/features/equipment/guide-card";
 // v0.10.0 需求2：任务指挥台——与项目、常规会话并列的顶级区域。入口在会话侧栏（带字、带角标；
 // v0.10.0 用户实测反馈轮裁决：标题栏不再设单独的入口）；会话页的侧边任务面板经同一导航事件
 // 跳回指挥台（可带要聚焦的任务）。
@@ -249,6 +251,15 @@ useEffect(() => {
     setPluginCreateLaunch({ key: Date.now(), text });
     setCurrentPage("chat");
   }, [setChatAgent]);
+
+  // v0.10.1 需求5 F1：装后引导卡的宿主挂在应用层（一处，所有安装入口共用）；
+  // 卡上「到配置位」「GUI 适配」两个跳转由这里登记。引导页期间点的「去配置」
+  // 记成一次待办，主界面挂上后补跳。
+  useEffect(() => {
+    setInstallGuideActions({ navigateConfig: handleNavigateAgentModels, guiAdapt: handleLaunchPluginDescribe });
+    if (takePendingNavigateConfig()) handleNavigateAgentModels();
+    return () => setInstallGuideActions(null);
+  }, [handleNavigateAgentModels, handleLaunchPluginDescribe]);
 
   const handleProjectSessionsLoadingChange = useCallback((nextLoading: boolean) => {
     setProjectSessionsLoading((prev) => prev === nextLoading ? prev : nextLoading);
@@ -708,6 +719,8 @@ function App() {
             点 × 就没人接。 */}
         <WindowLifecycleGuard />
         <LanguageSync />
+        {/* v0.10.1 需求5 F1：装后引导卡的宿主——全局一处（引导页期间也在）。 */}
+        <InstallGuideHost />
         <ErrorBoundary>
           <AppContentWrapper />
         </ErrorBoundary>

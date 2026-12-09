@@ -54,6 +54,37 @@ fn density_is_unset_by_default_and_rejects_unknown_levels() {
     assert_eq!(load_density().unwrap().as_deref(), Some("standard"));
 }
 
+/// v0.10.1 需求5 N1：插件推荐默认关闭、可手动打开。
+/// - 从没设置过 → 关；
+/// - 显式打开过 → 不受默认值变化影响，仍是开；关掉再开，其余键的设置保留；
+/// - 状态文件读不出来 → 按关（不按全开），且不拿默认值把文件改回去。
+#[test]
+fn equip_recommend_defaults_to_off_and_an_explicit_choice_wins() {
+    let (dir, _guard) = isolated();
+    let untouched = equip_recommend_config();
+    assert!(!untouched.enabled, "从没设置过：关");
+    assert_eq!(untouched.session_limit, 1);
+    // 其余各键默认开：总开关一开，各处按默认值运作。
+    assert!(untouched.session_card && untouched.input_bar && untouched.market_zone && untouched.third_party);
+
+    set_equip_recommend_config(Some(true), Some(false), Some(3), None, None, None).unwrap();
+    let opened = equip_recommend_config();
+    assert!(opened.enabled, "显式打开过：开");
+    assert!(!opened.session_card);
+    assert_eq!(opened.session_limit, 3);
+    // 关掉总开关不清其余键；重开即恢复原配置。
+    set_equip_recommend_config(Some(false), None, None, None, None, None).unwrap();
+    assert!(!equip_recommend_config().enabled);
+    set_equip_recommend_config(Some(true), None, None, None, None, None).unwrap();
+    let reopened = equip_recommend_config();
+    assert!(reopened.enabled && !reopened.session_card && reopened.session_limit == 3);
+
+    // 读不出来：按关处理，文件原样留着。
+    std::fs::write(dir.path().join("state.json"), b"{ broken").unwrap();
+    assert!(!equip_recommend_config().enabled, "读不到配置按关，不按全开");
+    assert_eq!(std::fs::read(dir.path().join("state.json")).unwrap(), b"{ broken");
+}
+
 #[test]
 fn concurrent_writers_do_not_lose_each_others_updates() {
     let (_dir, _guard) = isolated();

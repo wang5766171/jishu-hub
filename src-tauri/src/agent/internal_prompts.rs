@@ -124,15 +124,23 @@ pub const PROMPT_MCP_SECTION: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/mcp-section.md"),
 };
 
-/// 插件目录注入块正文（需求5 合并版）。占位符由
-/// equipment_db::catalog_block 填充：`{{catalog_lines}}`（逐行插件档案）。
+/// 插件目录注入块正文（需求5 合并版）。占位符由 `agent::equip_catalog` 填充：
+/// `{{turn_note}}`（这一轮为什么附目录）、`{{project_tags}}`（当前项目标签行）、
+/// `{{catalog_lines}}`（逐行候选）、`{{cli_path_note}}`（找不到 jishu-cli 命令时
+/// 的兜底写法）；另含裁剪片段标记 `{{#project}}…{{/project}}`（只对「真项目」
+/// 成立的打标引导，默认空间整段去掉）。
+/// v4（v0.10.1 需求5，2026-12-05 用户裁决 Z1/Z2=A + 宁缺毋滥）：目录只含按
+/// 「当前项目标签 + 这条消息」匹配出来的候选；新会话第一条消息明确要求评估一次；
+/// 「自己去联网查技能市场网站」改成运行 `jishu-cli equip search`；「一次 3~6 件
+/// 为宜」改成「有几件推几件」；带一句打标引导（连 `jishu-cli project tags add`
+/// 的写法）。
 /// v3（2026-11-22 用户实测追问）：目录之外**可现查第三方**（SkillHub/
 /// 扩展生态，ref 用 skillhub:\<slug\> / pi:\<源\>）——v2 只推目录内清单，
 /// agent 被框死在官方 31 件，第三方海量库永远进不了推荐（用户「未装的
 /// 扩展也可以推荐」诉求）；v2 话术装备→插件；v1 初版。
 pub const PROMPT_EQUIP_CATALOG: VersionedPrompt = VersionedPrompt {
     id: "equip-catalog",
-    version: 3,
+    version: 4,
     body: include_str!("../../resources/prompts/equip-catalog.md"),
 };
 

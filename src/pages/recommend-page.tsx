@@ -13,6 +13,11 @@ import {
   type EquipConfig,
 } from "@/features/equipment/api";
 import { invokeCommand } from "@/hooks/use-invoke";
+import type { Project } from "@/types";
+// v0.10.1 需求5：项目画像（可看可改）、我的场景、最近安装来源。
+import { ProjectProfileBlock } from "./recommend-page/project-profile-block";
+import { MyScenesBlock } from "./recommend-page/my-scenes-block";
+import { OriginsBlock } from "./recommend-page/origins-block";
 
 interface Row {
   key: keyof Omit<EquipConfig, "session_limit">;
@@ -27,8 +32,10 @@ const TOGGLE_ROWS: Row[] = [
     key: "enabled",
     labelKey: "equip.cfgEnabled",
     labelFallback: "插件推荐",
-    descKey: "equip.cfgEnabledDesc",
-    descFallback: "在会话、输入框和市场中为你推荐可能需要的插件",
+    // v0.10.1 需求5 N1：默认关闭——开关旁写明打开后会发生什么。
+    descKey: "equip.cfgEnabledNote",
+    descFallback:
+      "默认关闭。打开后：新对话会按当前项目的类型推荐相关插件；智能体会在第一条消息时判断是否需要插件；智能体会给项目打标签。每条推荐都写明依据，标签可以在这里查看和修改",
   },
   {
     key: "session_card",
@@ -41,15 +48,15 @@ const TOGGLE_ROWS: Row[] = [
     key: "input_bar",
     labelKey: "equip.cfgInputBar",
     labelFallback: "输入框建议",
-    descKey: "equip.cfgInputBarDesc",
-    descFallback: "新对话时在输入框上方给出插件建议",
+    descKey: "equip.cfgInputBarDescProject",
+    descFallback: "新对话时在输入框上方按当前项目和你输入的内容给出插件建议",
   },
   {
     key: "market_zone",
     labelKey: "equip.cfgMarketZone",
     labelFallback: "市场推荐区",
-    descKey: "equip.cfgMarketZoneDesc",
-    descFallback: "插件市场按最近任务展示推荐组合",
+    descKey: "equip.cfgMarketZoneDescProject",
+    descFallback: "插件市场按最近打开的项目展示推荐组合",
   },
   {
     key: "third_party",
@@ -60,7 +67,7 @@ const TOGGLE_ROWS: Row[] = [
   },
 ];
 
-export function RecommendPage() {
+export function RecommendPage({ projects }: { projects?: Project[] } = {}) {
   const { t } = useTranslation();
   const [config, setConfig] = useState<EquipConfig | null>(null);
   const [limit, setLimit] = useState(1);
@@ -206,6 +213,12 @@ export function RecommendPage() {
           {t("equip.cfgReset", "重置推荐记忆")}
         </Button>
       </div>
+
+      {/* v0.10.1 需求5：项目画像（新对话的推荐按它的标签匹配；可看可改）、
+          我的场景（只服务市场与安装引导）、最近安装来源（只读）。 */}
+      <ProjectProfileBlock projects={projects} />
+      <MyScenesBlock />
+      <OriginsBlock />
     </div>
   );
 }

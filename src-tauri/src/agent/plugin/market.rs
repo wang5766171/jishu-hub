@@ -120,13 +120,26 @@ pub fn market_list_bundles() -> Vec<MarketBundle> {
     bundles().clone()
 }
 
-/// 按场景过滤（None = 全量；场景 id 与前端 plugin-scenes.ts 共用）。
+/// 主题类官方件：不进任何推荐面（用户裁决 Z3=A）——市场「全部」里照常可装可卸。
+pub fn is_theme_entry(entry: &MarketEntry) -> bool {
+    entry.kind == "composed-theme" || entry.category == "theme"
+}
+
+/// 通用官方件：没指定场景的非必需件（主题不算）。它们按「通用」进所有场景
+///（安装引导步骤③、市场的场景筛选——用户裁决 Z3=A：人在操作的地方不缺候选）。
+/// 必需件不算：它们恒装，不需要「进场景」。
+pub fn is_generic_entry(entry: &MarketEntry) -> bool {
+    !entry.required && entry.scenes.is_empty() && !is_theme_entry(entry)
+}
+
+/// 按场景过滤（None = 全量；场景 id 与前端 plugin-scenes.ts 共用）。指定场景时
+/// 结果 = 该场景的件 + 通用件（主题不出现在任何场景的结果里）。
 pub fn market_list_curated(scene: Option<&str>) -> Vec<MarketEntry> {
     match scene {
         None | Some("custom") => curated().clone(),
         Some(scene) => curated()
             .iter()
-            .filter(|e| e.scenes.iter().any(|s| s == scene))
+            .filter(|e| e.scenes.iter().any(|s| s == scene) || is_generic_entry(e))
             .cloned()
             .collect(),
     }
@@ -365,5 +378,47 @@ mod tests {
         // 顶层未知字段 → 拒。
         let top_unknown = r#"{"entires": []}"#;
         assert!(serde_json::from_str::<CuratedFile>(top_unknown).is_err());
+    }
+
+    /// 通用件规则（v0.10.1 需求5 H2 / B01-CU-13）：六个场景各取官方件，通用件
+    /// 出现在每一个场景的结果里（安装引导与市场场景筛选由此不再有空场景）；
+    /// 主题类不出现在任何场景的结果里；必需件不算通用件。
+    #[test]
+    fn generic_entries_join_every_scene_and_themes_join_none() {
+        let generics: Vec<&str> = curated()
+            .iter()
+            .filter(|e| is_generic_entry(e))
+            .map(|e| e.id.as_str())
+            .collect();
+        assert!(
+            generics.contains(&"session.desktop-notify") && generics.contains(&"session.outline"),
+            "通用件：{generics:?}"
+        );
+        for scene in ["programming", "office", "education", "video", "data", "content"] {
+            let entries = market_list_curated(Some(scene));
+            let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+            for id in &generics {
+                assert!(ids.contains(id), "场景 {scene} 缺通用件 {id}：{ids:?}");
+            }
+            assert!(!ids.contains(&"session.theme-midnight"), "主题进了场景 {scene}");
+            assert!(
+                !ids.iter().any(|id| curated().iter().any(|e| e.id == *id && e.required)),
+                "必需件不该进场景筛选：{ids:?}"
+            );
+        }
+        // 场景自己的件还在；「全部」里主题照常可装可卸。
+        assert!(market_list_curated(Some("programming")).iter().any(|e| e.id == "pi-lens"));
+        assert!(market_list_curated(Some("video")).iter().any(|e| e.id == "session.video-maker"));
+        assert!(market_list_curated(None).iter().any(|e| e.id == "session.theme-midnight"));
+    }
+
+    /// 官方件标签（v0.10.1 需求5 H1）：写后诊断带泛标签「开发」——开发类项目
+    /// 才对得上它；主题类不靠标签进推荐（标签只为市场搜索保留）。
+    #[test]
+    fn official_tags_carry_the_words_users_say() {
+        let lens = curated().iter().find(|e| e.id == "pi-lens").expect("pi-lens");
+        assert!(lens.tags.iter().any(|t| t == "开发"), "写后诊断缺「开发」：{:?}", lens.tags);
+        let notify = curated().iter().find(|e| e.id == "session.desktop-notify").expect("desktop-notify");
+        assert!(notify.tags.iter().any(|t| t == "提醒我"), "桌面通知缺「提醒我」：{:?}", notify.tags);
     }
 }

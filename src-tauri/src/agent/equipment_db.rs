@@ -27,7 +27,8 @@ fn db_path() -> PathBuf {
     crate::agent::manifest::hub_home().join("equipment.db")
 }
 
-fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Result<T, String> {
+/// 这个库的连接出口。项目画像（`project_profile`）的读写与这里共用同一份库。
+pub(super) fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Result<T, String> {
     let path = db_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -77,9 +78,51 @@ pub fn ensure_schema() -> Result<(), String> {
               via TEXT NOT NULL,
               at  INTEGER NOT NULL
             );
+            -- v0.10.1 需求5：项目画像（一个项目一行；标签列表里每个标签带来源与时间）。
+            CREATE TABLE IF NOT EXISTS project_profiles (
+              project_path TEXT PRIMARY KEY,
+              -- JSON：[{tag, source: file|agent|manual, at}]
+              tags         TEXT NOT NULL DEFAULT '[]',
+              -- JSON：[tag]——用户手工删掉的标签，不再当作依据
+              removed      TEXT NOT NULL DEFAULT '[]',
+              updated_at   INTEGER NOT NULL
+            );
+            -- v0.10.1 需求5：目录里已经给智能体看过的候选（「之后有新候选才提」的依据）。
+            CREATE TABLE IF NOT EXISTS equip_shown (
+              session_id TEXT NOT NULL,
+              ref        TEXT NOT NULL,
+              at         INTEGER NOT NULL,
+              PRIMARY KEY (session_id, ref)
+            );
+            -- v0.10.1 需求5：检索结果的短缓存（10 分钟；同一组关键词不重复联网）。
+            CREATE TABLE IF NOT EXISTS equip_search_cache (
+              cache_key TEXT PRIMARY KEY,
+              payload   TEXT NOT NULL,
+              at        INTEGER NOT NULL
+            );
             "#,
-        )
+        )?;
+        // v0.10.1 需求5：标签库补两列（已有库原地加列，幂等）——description 是
+        // 第三方件的一句话说明（「没有说明的不推荐」的质量线靠它），stars_note
+        // 是星级依据的原始数字（技能市场评分 / GitHub 星数 / 周下载量）。
+        add_column_if_missing(conn, "equipment_tags", "description", "TEXT NOT NULL DEFAULT ''")?;
+        add_column_if_missing(conn, "equipment_tags", "stars_note", "TEXT NOT NULL DEFAULT ''")?;
+        Ok(())
     })
+}
+
+/// 给已有的表补一列（列已存在则不动）。用于原地升级，不走 DROP 重建。
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str, decl: &str) -> Result<(), rusqlite::Error> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<Result<Vec<String>, _>>()?
+        .iter()
+        .any(|c| c == column);
+    if exists {
+        return Ok(());
+    }
+    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
 }
 
 fn now_ms() -> i64 {
@@ -116,7 +159,7 @@ impl InstallMeta {
 
 // ── equipment_tags：第三方件标签库（三时机固化的落点） ──
 
-/// 标签行视图（前端整表拉取后本地算 L0/L1）。
+/// 标签行视图（前端整表拉取后本地算命中；hub 侧拼候选目录也读它）。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EquipmentTagRow {
     pub r#ref: String,
@@ -126,27 +169,37 @@ pub struct EquipmentTagRow {
     pub stars_basis: String,
     pub source: String,
     pub installed_at: Option<i64>,
+    /// 一句话说明（见过即入库时记下的；没有说明的不进推荐）。
+    pub description: String,
+    /// 星级依据的原始数字（技能市场评分 / GitHub 星数 / 周下载量）。
+    pub stars_note: String,
 }
+
+fn read_tag_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EquipmentTagRow> {
+    let tags_json: String = r.get(2)?;
+    Ok(EquipmentTagRow {
+        r#ref: r.get(0)?,
+        title: r.get(1)?,
+        tags: serde_json::from_str(&tags_json).unwrap_or_default(),
+        stars: r.get::<_, i64>(3)? as u8,
+        stars_basis: r.get(4)?,
+        source: r.get(5)?,
+        installed_at: r.get(6)?,
+        description: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+        stars_note: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+    })
+}
+
+const TAG_ROW_COLUMNS: &str =
+    "ref, title, tags, stars, stars_basis, source, installed_at, description, stars_note FROM equipment_tags";
 
 pub fn tags_list() -> Result<Vec<EquipmentTagRow>, String> {
     with_conn(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT ref, title, tags, stars, stars_basis, source, installed_at
-             FROM equipment_tags ORDER BY updated_at DESC",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TAG_ROW_COLUMNS} ORDER BY ref"
+        ))?;
         let rows = stmt
-            .query_map([], |r| {
-                let tags_json: String = r.get(2)?;
-                Ok(EquipmentTagRow {
-                    r#ref: r.get(0)?,
-                    title: r.get(1)?,
-                    tags: serde_json::from_str(&tags_json).unwrap_or_default(),
-                    stars: r.get::<_, i64>(3)? as u8,
-                    stars_basis: r.get(4)?,
-                    source: r.get(5)?,
-                    installed_at: r.get(6)?,
-                })
-            })?
+            .query_map([], read_tag_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     })
@@ -154,6 +207,7 @@ pub fn tags_list() -> Result<Vec<EquipmentTagRow>, String> {
 
 /// upsert 标签行（安装链挂标 / 懒固化 / tags_hint 回写共用）。
 /// 空字段不覆盖已有值（COALESCE 语义）——手动装 tags 留空待懒固化补。
+/// 调用即记 installed_at（安装时机的语义：装了的件才走这里）。
 pub fn tag_upsert(
     r#ref: &str,
     title: Option<&str>,
@@ -161,30 +215,126 @@ pub fn tag_upsert(
     stars: Option<u8>,
     source: Option<&str>,
 ) -> Result<(), String> {
-    let tags_json = tags
-        .map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".into()))
-        .unwrap_or_default();
+    shelf_upsert(&ShelfEntry {
+        r#ref,
+        title: title.unwrap_or(""),
+        tags: tags.map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".into())),
+        stars: stars.map(|s| s as i64),
+        stars_basis: None,
+        stars_note: None,
+        source: source.unwrap_or(""),
+        installed_at: Some(now_ms()),
+        description: None,
+    })
+}
+
+/// 标签库一次写入的内容。空串 / None 的字段不覆盖已有值。
+pub struct ShelfEntry<'a> {
+    pub r#ref: &'a str,
+    pub title: &'a str,
+    /// JSON 数组；None = 不动已有标签。注意是 `Option`：传空串会被写成一个
+    /// 不合法的 JSON（修前「空标签写成空串」就是这么来的），留空一律传 None。
+    pub tags: Option<String>,
+    pub stars: Option<i64>,
+    pub stars_basis: Option<&'a str>,
+    pub stars_note: Option<&'a str>,
+    pub source: &'a str,
+    /// Some = 这一刻装了；None = 只是见过（还没装）。
+    pub installed_at: Option<i64>,
+    pub description: Option<&'a str>,
+}
+
+/// 标签库的 upsert：空字段不覆盖已有值；星级只升不降；星级依据与它的原始数字
+/// 跟着更高的那一次走。「见过即入库」（检索到 / 打开详情 / 安装）三个时机与
+/// 安装链挂标都落在这里——卸载不删行。
+pub fn shelf_upsert(entry: &ShelfEntry<'_>) -> Result<(), String> {
+    with_conn(|conn| shelf_upsert_on(conn, entry))
+}
+
+fn shelf_upsert_on(conn: &Connection, entry: &ShelfEntry<'_>) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO equipment_tags
+           (ref, title, tags, stars, stars_basis, source, installed_at, updated_at, description, stars_note)
+         VALUES (?1, ?2, COALESCE(?3, '[]'), COALESCE(?4, 3), COALESCE(?5, 'signals'), ?6, ?7, ?8, COALESCE(?9, ''), COALESCE(?10, ''))
+         ON CONFLICT(ref) DO UPDATE SET
+           title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE equipment_tags.title END,
+           tags        = CASE WHEN excluded.tags != '[]' THEN excluded.tags ELSE equipment_tags.tags END,
+           stars       = MAX(equipment_tags.stars, excluded.stars),
+           stars_basis = CASE WHEN excluded.stars >= equipment_tags.stars AND excluded.stars_basis != 'signals'
+                              THEN excluded.stars_basis ELSE equipment_tags.stars_basis END,
+           stars_note  = CASE WHEN excluded.stars >= equipment_tags.stars AND excluded.stars_note != ''
+                              THEN excluded.stars_note ELSE equipment_tags.stars_note END,
+           source      = CASE WHEN excluded.source != '' THEN excluded.source ELSE equipment_tags.source END,
+           installed_at = COALESCE(excluded.installed_at, equipment_tags.installed_at),
+           description = CASE WHEN excluded.description != '' THEN excluded.description ELSE equipment_tags.description END,
+           updated_at  = excluded.updated_at",
+        rusqlite::params![
+            entry.r#ref,
+            entry.title,
+            entry.tags,
+            entry.stars,
+            entry.stars_basis,
+            entry.source,
+            entry.installed_at,
+            now_ms(),
+            entry.description,
+            entry.stars_note,
+        ],
+    )?;
+    Ok(())
+}
+
+/// 货架行最多带几个标签。
+const MAX_SHELF_TAGS: usize = 8;
+
+/// 一件第三方件「见过」时记下的内容（检索到 / 打开详情）。
+pub struct SeenItem<'a> {
+    pub r#ref: &'a str,
+    pub title: &'a str,
+    /// 靠什么找到它的——与货架上已有的标签取并集。
+    pub tags: &'a [String],
+    pub stars: u8,
+    /// 星级依据的代码（skillhub-score / weekly-downloads / github-stars / signals）。
+    pub stars_basis: &'a str,
+    pub stars_note: &'a str,
+    pub description: &'a str,
+}
+
+/// 见过即入库：写入或更新一件**没装**的第三方件的货架行。标签与已有的取并集
+///（先到的在前，最多 8 个）——标签记的是「靠什么找到它的」。没有标签时写 `[]`。
+pub fn shelf_seen(item: &SeenItem<'_>) -> Result<(), String> {
+    use rusqlite::OptionalExtension;
     with_conn(|conn| {
-        conn.execute(
-            "INSERT INTO equipment_tags (ref, title, tags, stars, stars_basis, source, installed_at, updated_at)
-             VALUES (?1, COALESCE(?2, ''), COALESCE(?3, '[]'), COALESCE(?4, 3), 'signals', COALESCE(?5, 'lazy'), ?6, ?6)
-             ON CONFLICT(ref) DO UPDATE SET
-               title = CASE WHEN excluded.title != '' THEN excluded.title ELSE equipment_tags.title END,
-               tags  = CASE WHEN excluded.tags != '[]' THEN excluded.tags ELSE equipment_tags.tags END,
-               stars = MAX(equipment_tags.stars, excluded.stars),
-               source = CASE WHEN excluded.source != '' THEN excluded.source ELSE equipment_tags.source END,
-               installed_at = COALESCE(excluded.installed_at, equipment_tags.installed_at),
-               updated_at = excluded.updated_at",
-            rusqlite::params![
-                r#ref,
-                title.unwrap_or(""),
-                tags_json,
-                stars.map(|s| s as i64),
-                source.unwrap_or(""),
-                now_ms()
-            ],
-        )?;
-        Ok(())
+        let existing: Vec<String> = conn
+            .query_row(
+                "SELECT tags FROM equipment_tags WHERE ref = ?1",
+                [item.r#ref],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let mut merged = existing;
+        for tag in item.tags {
+            if merged.len() < MAX_SHELF_TAGS && !merged.iter().any(|t| t == tag) {
+                merged.push(tag.clone());
+            }
+        }
+        let tags_json = serde_json::to_string(&merged).unwrap_or_else(|_| "[]".into());
+        shelf_upsert_on(
+            conn,
+            &ShelfEntry {
+                r#ref: item.r#ref,
+                title: item.title,
+                tags: Some(tags_json),
+                stars: Some(item.stars as i64),
+                stars_basis: Some(item.stars_basis),
+                stars_note: Some(item.stars_note),
+                source: "lazy",
+                installed_at: None,
+                description: Some(item.description),
+            },
+        )
     })
 }
 
@@ -286,11 +436,119 @@ pub fn recommended_clear() -> Result<(), String> {
     with_conn(|conn| conn.execute("DELETE FROM equip_recommended", []).map(|_| ()))
 }
 
-/// 会话删除时清理（与 recommended 两表同步）。
+/// 会话删除时清理（与 recommended / shown / 画像三表同步）。
 pub fn session_cleanup(session_id: &str) -> Result<(), String> {
     with_conn(|conn| {
         conn.execute("DELETE FROM equip_recommended WHERE session_id = ?1", [session_id])?;
+        conn.execute("DELETE FROM equip_shown WHERE session_id = ?1", [session_id])?;
         conn.execute("DELETE FROM task_profiles WHERE session_id = ?1", [session_id])?;
+        Ok(())
+    })
+}
+
+// ── equip_shown：目录里已经给智能体看过的候选（v0.10.1 需求5 S3） ──
+//
+// 「之后有新候选才提」的依据：首条消息附过目录的候选记在这里；之后的消息只在
+// 本地匹配出**这个会话没推过、也没给智能体看过**的候选时才再附。
+
+/// 这个会话已经看过的候选 ref。
+pub fn shown_list(session_id: &str) -> Result<Vec<String>, String> {
+    with_conn(|conn| {
+        let mut stmt =
+            conn.prepare("SELECT ref FROM equip_shown WHERE session_id = ?1 ORDER BY at, ref")?;
+        let rows = stmt
+            .query_map([session_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+}
+
+/// 记下这一批候选已经给智能体看过（幂等）。
+pub fn shown_add(session_id: &str, refs: &[String]) -> Result<(), String> {
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let at = now_ms();
+    with_conn(|conn| {
+        for r#ref in refs {
+            conn.execute(
+                "INSERT INTO equip_shown (session_id, ref, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(session_id, ref) DO NOTHING",
+                rusqlite::params![session_id, r#ref, at],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// 会话号搬家（新会话的临时号 → 真实号）：已看过的候选跟着搬。
+pub fn shown_rename_session(from: &str, to: &str) -> Result<(), String> {
+    if from == to {
+        return Ok(());
+    }
+    with_conn(|conn| {
+        let refs = conn
+            .prepare("SELECT ref FROM equip_shown WHERE session_id = ?1")?
+            .query_map([from], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        for r#ref in refs {
+            conn.execute(
+                "INSERT INTO equip_shown (session_id, ref, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(session_id, ref) DO NOTHING",
+                rusqlite::params![to, r#ref, now_ms()],
+            )?;
+        }
+        conn.execute("DELETE FROM equip_shown WHERE session_id = ?1", [from])?;
+        Ok(())
+    })
+}
+
+// ── equip_search_cache：检索结果的短缓存（v0.10.1 需求5 H4） ──
+
+/// 检索缓存的保留时长：10 分钟。
+pub const SEARCH_CACHE_TTL_MS: i64 = 10 * 60 * 1000;
+
+/// 取没过期的缓存；没有、过期、读不出来都返回 None（读不出来就当没有，照常联网）。
+pub fn search_cache_get(cache_key: &str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    let found: Option<(String, i64)> = with_conn(|conn| {
+        Ok(conn
+            .query_row(
+                "SELECT payload, at FROM equip_search_cache WHERE cache_key = ?1",
+                [cache_key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?)
+    })
+    .ok()
+    .flatten();
+    found.filter(|(_, at)| now_ms().saturating_sub(*at) < SEARCH_CACHE_TTL_MS).map(|(payload, _)| payload)
+}
+
+/// 写入检索缓存（旁路资产：写失败只记日志，不影响检索结果）。
+pub fn search_cache_put(cache_key: &str, payload: &str) {
+    let result = with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO equip_search_cache (cache_key, payload, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, at = excluded.at",
+            rusqlite::params![cache_key, payload, now_ms()],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        log::warn!("[equipment] 检索缓存写入失败 {cache_key}: {e}");
+    }
+}
+
+/// 清掉过期与过量的缓存行（保留最近 400 行——每次检索最多写几行，够 10 分钟窗口用）。
+pub fn search_cache_prune() -> Result<(), String> {
+    with_conn(|conn| {
+        conn.execute(
+            "DELETE FROM equip_search_cache WHERE at < ?1 OR cache_key NOT IN (
+               SELECT cache_key FROM equip_search_cache ORDER BY at DESC LIMIT 400
+             )",
+            [now_ms() - SEARCH_CACHE_TTL_MS],
+        )?;
         Ok(())
     })
 }
@@ -352,79 +610,11 @@ pub fn record_install(
     Ok(())
 }
 
-// ── 装备目录注入块（L2 信息供给：agent 看任务对照货架的唯一通道） ──
+// ── 装备目录注入块 ──
+//
+// v0.10.1 需求5 起挪到 `agent::equip_catalog`：目录只认「项目标签 + 这条消息」
+// 匹配出来的候选（本库的标签库行是它的货架之一），判定与预检索都在那一边。
 
-/// 渲染 `<JISHU-EQUIP-CATALOG>` 注入块（用户消息后缀；chat.rs compose 挂点）。
-///
-/// 收录口径：curated **非 required 且未装**件（required 恒装无推荐价值；
-/// 已装不荐）+ 标签库第三方件（未装且 stars ≥3；`third_party` 配置关则
-/// 不收）。目录规模 ≤2KB：curated ~11 行 + 第三方增量。
-/// `workspace_scene`（工作区场景分析结果）非空时补一行场景提示——agent
-/// 的 profile.scene 有据可依（用户裁决：按项目定位推荐）。
-pub fn catalog_block(
-    installed_curated: &[String],
-    installed_skillhub: &[String],
-    third_party: bool,
-    workspace_scene: Option<&str>,
-) -> String {
-    use super::internal_prompts;
-    let mut lines: Vec<String> = Vec::new();
-    if let Some(scene) = workspace_scene {
-        lines.push(format!("[当前工作区场景：{scene}——按项目文件特征判定，用户大概率在做这类任务]"));
-    }
-    for e in super::plugin::market::market_list_curated(None) {
-        if e.required || installed_curated.iter().any(|id| id == &e.id) {
-            continue;
-        }
-        let tags = if e.tags.is_empty() {
-            e.description.chars().take(18).collect()
-        } else {
-            e.tags.join("/")
-        };
-        lines.push(format!(
-            "- curated:{} | ★{} | {} | {}",
-            e.id,
-            e.stars,
-            tags,
-            "未装"
-        ));
-    }
-    if third_party {
-        if let Ok(rows) = tags_list() {
-            for r in rows {
-                if r.installed_at.is_some()
-                    || r.stars < 3
-                    || installed_skillhub.iter().any(|s| r.r#ref == format!("skillhub:{s}"))
-                {
-                    continue;
-                }
-                let tags = if r.tags.is_empty() {
-                    r.title.chars().take(18).collect()
-                } else {
-                    r.tags.join("/")
-                };
-                let title = if r.title.is_empty() {
-                    r.r#ref.trim_start_matches("skillhub:").to_string()
-                } else {
-                    r.title.clone()
-                };
-                lines.push(format!(
-                    "- {} | ★{} | {}：{} | 未装",
-                    r.r#ref, r.stars, title, tags
-                ));
-            }
-        }
-    }
-    if lines.is_empty() {
-        return String::new();
-    }
-    format!(
-        "{}{}{}",
-        internal_prompts::EQUIP_CATALOG_OPEN,
-        internal_prompts::PROMPT_EQUIP_CATALOG.body().replace("{{catalog_lines}}", &lines.join("\n")),
-        internal_prompts::EQUIP_CATALOG_CLOSE
-    )
-}
 
 #[cfg(test)]
 mod tests {
@@ -534,5 +724,131 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].tags, vec!["需求文档"]);
         assert_eq!(origins_list().unwrap().len(), 2);
+    }
+
+    /// 空标签写成 `[]`，不是空串（B01-CU-10）：手动装没带标签时，库里存的得是
+    /// 合法的 JSON 数组。
+    #[test]
+    fn empty_tags_are_stored_as_an_empty_array() {
+        let guard = lock();
+        let _dir = test_db(&guard);
+        tag_upsert("skillhub:no-tags", Some("没有标签的技能"), None, None, Some("install")).unwrap();
+        let stored = with_conn(|c| {
+            use rusqlite::OptionalExtension;
+            Ok(c.query_row("SELECT tags FROM equipment_tags WHERE ref = 'skillhub:no-tags'", [], |r| {
+                r.get::<_, String>(0)
+            }).optional()?)
+        })
+        .unwrap()
+        .expect("行在");
+        assert_eq!(stored, "[]");
+        // 走命令入口的也是一样。
+        super::super::equipment_db::tag_upsert("skillhub:no-tags-2", None, None, None, None).unwrap();
+        assert_eq!(
+            with_conn(|c| {
+                use rusqlite::OptionalExtension;
+                Ok(c.query_row("SELECT tags FROM equipment_tags WHERE ref = 'skillhub:no-tags-2'", [], |r| {
+                    r.get::<_, String>(0)
+                }).optional()?)
+            })
+            .unwrap()
+            .unwrap(),
+            "[]"
+        );
+    }
+
+    /// 见过即入库（B01-CU-14）：检索到 → 入库；再见到 → 标签取并集；没有标签时
+    /// 写 `[]`；装了之后行还在（卸载不删行——卸载路径根本不碰这张表）。
+    #[test]
+    fn seen_items_join_the_shelf_and_tags_merge() {
+        let guard = lock();
+        let _dir = test_db(&guard);
+        shelf_seen(&SeenItem {
+            r#ref: "skillhub:rust-pro",
+            title: "Rust 助手",
+            tags: &["rust".to_string()],
+            stars: 4,
+            stars_basis: "skillhub-score",
+            stars_note: "1234",
+            description: "rust 项目的测试与调试助手",
+        })
+        .unwrap();
+        let row = |r#ref: &str| tags_list().unwrap().into_iter().find(|r| r.r#ref == r#ref).expect("行在");
+        assert_eq!(row("skillhub:rust-pro").tags, vec!["rust"]);
+        assert!(row("skillhub:rust-pro").installed_at.is_none(), "只是见过，没装");
+        assert_eq!(row("skillhub:rust-pro").description, "rust 项目的测试与调试助手");
+        assert_eq!(row("skillhub:rust-pro").stars_basis, "skillhub-score");
+        assert_eq!(row("skillhub:rust-pro").stars_note, "1234");
+        // 打开详情再见到：换了个关键词找到它——标签取并集，重复的不记；星级不降。
+        shelf_seen(&SeenItem {
+            r#ref: "skillhub:rust-pro",
+            title: "Rust 助手",
+            tags: &["tauri".to_string(), "rust".to_string()],
+            stars: 3,
+            stars_basis: "skillhub-score",
+            stars_note: "999",
+            description: "",
+        })
+        .unwrap();
+        let merged = row("skillhub:rust-pro");
+        assert_eq!(merged.tags, vec!["rust", "tauri"]);
+        assert_eq!(merged.stars, 4, "星级只升不降");
+        assert_eq!(merged.stars_note, "1234", "星级依据跟着更高的那一次走");
+        assert_eq!(merged.description, "rust 项目的测试与调试助手", "空说明不覆盖");
+        // 没有标签：写 []。
+        shelf_seen(&SeenItem {
+            r#ref: "pi:npm:some-ext",
+            title: "某个扩展",
+            tags: &[],
+            stars: 3,
+            stars_basis: "weekly-downloads",
+            stars_note: "88",
+            description: "扩展说明",
+        })
+        .unwrap();
+        assert_eq!(row("pi:npm:some-ext").tags, Vec::<String>::new());
+        // 安装（经安装链）：同一行记上安装时刻，标签留着。
+        record_install("skillhub:rust-pro", "market-zone", None, None).unwrap();
+        assert!(row("skillhub:rust-pro").installed_at.is_some());
+        assert_eq!(row("skillhub:rust-pro").tags, vec!["rust", "tauri"]);
+    }
+
+    /// 已看过的候选：记、列、随会话号搬家、随会话删除。
+    #[test]
+    fn shown_candidates_follow_the_session() {
+        let guard = lock();
+        let _dir = test_db(&guard);
+        shown_add("pending-1", &["curated:pi-lens".into(), "skillhub:a".into()]).unwrap();
+        shown_add("pending-1", &["curated:pi-lens".into()]).unwrap();
+        assert_eq!(shown_list("pending-1").unwrap(), vec!["curated:pi-lens", "skillhub:a"], "幂等");
+        shown_rename_session("pending-1", "real-1").unwrap();
+        assert!(shown_list("pending-1").unwrap().is_empty());
+        assert_eq!(shown_list("real-1").unwrap().len(), 2);
+        session_cleanup("real-1").unwrap();
+        assert!(shown_list("real-1").unwrap().is_empty());
+    }
+
+    /// 检索缓存：写入后能取到；过期的取不到；清掉过期行后表是空的。
+    #[test]
+    fn search_cache_expires() {
+        let guard = lock();
+        let _dir = test_db(&guard);
+        assert!(search_cache_get("skillhub:rust").is_none());
+        search_cache_put("skillhub:rust", "[{\"slug\":\"a\"}]");
+        assert_eq!(search_cache_get("skillhub:rust").as_deref(), Some("[{\"slug\":\"a\"}]"));
+        // 把时间拨到 10 分钟以前：过期。
+        with_conn(|c| {
+            c.execute("UPDATE equip_search_cache SET at = at - ?1 - 1", [SEARCH_CACHE_TTL_MS])?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(search_cache_get("skillhub:rust").is_none(), "过期的缓存不算命中");
+        search_cache_prune().unwrap();
+        let left = with_conn(|c| {
+            use rusqlite::OptionalExtension;
+            Ok(c.query_row("SELECT COUNT(*) FROM equip_search_cache", [], |r| r.get::<_, i64>(0)).optional()?)
+        })
+        .unwrap();
+        assert_eq!(left, Some(0));
     }
 }

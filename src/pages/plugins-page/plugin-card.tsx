@@ -13,8 +13,10 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import type { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
-import { Download, Info, LayoutDashboard, Loader2, Pencil, RefreshCw, Settings2, Trash2 } from "lucide-react";
+import { Download, Info, LayoutDashboard, Lightbulb, Loader2, Pencil, RefreshCw, Settings2, Trash2 } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
+// v0.10.1 需求5 F2：官方件的「怎么用」点了再打开装后引导卡（与其他入口同一个出口）。
+import { showInstallGuide } from "@/features/equipment/guide-card";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { generalizeEngineCodename } from "../engine-codename";
 import { type useMarketUpdates, type SkillUpdateStatus } from "../plugin-market-updates";
@@ -71,6 +73,16 @@ export interface PluginCardDeps {
   setPanelTarget: (target: PluginDescriptor | null) => void;
   setPanelOutputs: Dispatch<SetStateAction<Record<number, string>>>;
   setUpdateBusy: Dispatch<SetStateAction<string | null>>;
+  /** v0.10.1 需求5 F2：官方件的「怎么用」（插件 id → 引导卡要的那一行）。给了才出「怎么用」按钮。 */
+  usageHints?: Map<string, UsageHintEntry>;
+}
+
+/** 官方件的「怎么用」资料（取自精选清单）。 */
+export interface UsageHintEntry {
+  title: string;
+  description: string;
+  usageHint?: string;
+  kind: "plugin" | "extension" | "composed";
 }
 
 export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps) {
@@ -79,7 +91,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
     batchUpdates, skillUpdates, checkingUpdates, updateBusy, implOfCard,
     handleToggle, handleRemove, handleInstall, withBusy, mergeSkillUpdate, refresh,
     alertDialog, confirmDialog, setActiveTab, setSearch, setCreateOpen, setEditPluginId,
-    setDetailTab, setDetailTarget, setPanelTarget, setPanelOutputs, setUpdateBusy,
+    setDetailTab, setDetailTarget, setPanelTarget, setPanelOutputs, setUpdateBusy, usageHints,
   } = deps;
   const busy = busyIds.has(plugin.id);
   const installing = installingIds.has(plugin.id);
@@ -317,6 +329,24 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
               >
                 <LayoutDashboard className="h-3 w-3" />
                 <span className="ml-0.5">{tr("plugins.panelButton", "面板")}</span>
+              </Button>
+            )}
+            {/* v0.10.1 需求5 F2：官方件的「怎么用」——引导卡关掉以后在这里回看。 */}
+            {usageHints?.get(plugin.id) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-2xs"
+                data-plugin-howto={plugin.id}
+                onClick={() => {
+                  const entry = usageHints.get(plugin.id)!;
+                  showInstallGuide([
+                    { title: entry.title, kind: entry.kind, description: entry.description, usageHint: entry.usageHint },
+                  ]);
+                }}
+              >
+                <Lightbulb className="h-3 w-3" />
+                <span className="ml-0.5">{tr("plugins.howToUse", "怎么用")}</span>
               </Button>
             )}
             <span className="flex-1" />

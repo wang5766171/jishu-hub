@@ -82,7 +82,7 @@
 | tool-header | 1 | （无） | tool_plugin::render_tool_block（各工具小节动态渲染） |
 | exec-contract（已退役 2026-11-29，话术文件已删除） | 1 | —（原 `{{read_files}}`、`{{write_files}}`、`{{run_commands}}`、`{{access_network}}`、`{{deploy}}`） | 原任务编排器引擎按节点 permission_scope 填充（已清除）；标记对与回放剥离保留 |
 | mcp-section | 1 | `{{display_name}}`、`{{plugin_id}}` | tool_plugin::render_tool_block（选中 MCP 插件小节，三轮评审 C15 迁入） |
-| equip-catalog | 3 | `{{catalog_lines}}` | equipment_db::catalog_block（逐行插件档案） |
+| equip-catalog | 4 | `{{turn_note}}`、`{{project_tags}}`、`{{catalog_lines}}`、`{{cli_path_note}}`；另含裁剪片段标记 `{{#project}}…{{/project}}`（只对「真项目」成立的打标引导，默认空间整段去掉） | agent::equip_catalog（逐行候选、项目标签行、这一轮的说明；判定与预检索都在那一边） |
 | memory-guide | 1 | `{{global_overview}}`、`{{project_name}}`、`{{project_overview}}`、`{{global_root}}`、`{{project_root}}`、`{{instructions}}`；另含裁剪片段标记 `{{#overview}}…{{/overview}}`（只对「有记忆」成立的文字，无记忆形态整段去掉） | memory_inject::render_memory_guide（按四种裁剪形态填充） |
 | session-pinned | 1 | `{{pinned_items}}` | memory_inject::render_session_pinned（钉住条目全文，编号拼接） |
 | memory-guide-resend | 1 | （无） | memory_inject::render_memory_guide（补发形态的块首状态行） |

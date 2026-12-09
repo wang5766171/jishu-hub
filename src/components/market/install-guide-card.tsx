@@ -10,6 +10,10 @@ import { cn } from "@/lib/utils";
  * 是否需要配置（缺 API Key 一键到配置位）/ 首次怎么用（示例 prompt）/
  * GUI 适配入口（pi 扩展类：跳会话走创建联动链生成适配件）。
  * 非阻断 toast 卡片，展示期内不自动消失（配置/示例需回看），× 手动关。
+ *
+ * v0.10.1 需求5 F1：一次装多件是一张汇总卡（每件一行：名称、类型、一句话说明、
+ * 怎么用；需要配置的行有「去配置」）。传 `infos`（多件）或 `info`（一件）。
+ * 卡片本身不带出口——出口在 features/equipment/guide-card（全局一处）。
  */
 
 export type GuideKind = "plugin" | "skill" | "extension" | "composed";
@@ -40,22 +44,30 @@ const KIND_BADGE: Record<GuideKind, { key: string; fallback: string }> = {
   composed: { key: "market.guideKindComposed", fallback: "组合件" },
 };
 
+/** 一张卡最多直接摆下几行；再多就在卡内滚动（代定项 E22）。 */
+const VISIBLE_ROWS = 8;
+
 export function InstallGuideCard({
   info,
+  infos,
   onNavigateConfig,
   onGuiAdapt,
   onClose,
 }: {
-  info: InstallGuideInfo;
+  /** 一件（旧用法，等价于 `infos` 只有一行）。 */
+  info?: InstallGuideInfo;
+  /** 多件：一张汇总卡，每件一行。与 `info` 同时给时以 `infos` 为准。 */
+  infos?: InstallGuideInfo[];
   /** 一键到配置位（App 层跳管理页模型/智能体设置）。 */
   onNavigateConfig?: () => void;
   /** GUI 适配：跳会话预填创作指令（v0.9.7 需求3 创建联动链复用）。 */
-  onGuiAdapt?: () => void;
+  onGuiAdapt?: (info: InstallGuideInfo) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [leaving, setLeaving] = useState(false);
-  const badge = KIND_BADGE[info.kind];
+  const rows = infos && infos.length > 0 ? infos : info ? [info] : [];
+  const single = rows.length === 1;
 
   // 关闭动画：300ms 滑出后再卸载（纯视觉，无业务语义）。
   useEffect(() => {
@@ -64,79 +76,98 @@ export function InstallGuideCard({
     return () => window.clearTimeout(timer);
   }, [leaving, onClose]);
 
+  if (rows.length === 0) return null;
+
   return (
     <div
-      data-install-guide={info.kind}
+      data-install-guide={single ? rows[0].kind : "summary"}
       className={cn(
-        "pointer-events-auto fixed bottom-4 right-4 z-[70] w-80 rounded-xl border border-border bg-popover p-3.5 shadow-xl transition-all duration-300",
+        "pointer-events-auto fixed bottom-4 right-4 z-[70] rounded-xl border border-border bg-popover p-3.5 shadow-xl transition-all duration-300",
+        single ? "w-80" : "w-96",
         leaving ? "translate-y-2 opacity-0" : "translate-y-0 opacity-100",
       )}
     >
-      <div className="flex items-start gap-2">
-        <Blocks className="mt-0.5 h-4 w-4 shrink-0 text-[var(--icon-success)]" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground">{info.title}</span>
-            <span className="rounded bg-muted px-1.5 py-px text-2xs text-muted-foreground">
-              {t(badge.key, badge.fallback)}
-            </span>
-          </div>
-          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-            {info.description}
-          </p>
+      <button
+        type="button"
+        onClick={() => setLeaving(true)}
+        title={t("common.close", "关闭")}
+        className="absolute right-2 top-2 rounded-md p-0.5 text-muted-foreground/70 transition-fast hover:bg-hover hover:text-foreground"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+      {!single && (
+        <div className="mb-2 flex items-center gap-2 pr-6 text-sm font-medium text-foreground">
+          <Blocks className="h-4 w-4 shrink-0 text-[var(--icon-success)]" />
+          {t("market.guideSummaryTitle", { defaultValue: "装好了 {{count}} 件", count: rows.length })}
         </div>
-        <button
-          type="button"
-          onClick={() => setLeaving(true)}
-          title={t("common.close", "关闭")}
-          className="rounded-md p-0.5 text-muted-foreground/70 transition-fast hover:bg-hover hover:text-foreground"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+      )}
+      <div
+        className={cn("space-y-2.5", !single && rows.length > VISIBLE_ROWS && "max-h-96 overflow-y-auto pr-1")}
+        data-install-guide-rows={rows.length}
+      >
+        {rows.map((row, index) => {
+          const badge = KIND_BADGE[row.kind];
+          return (
+            <div key={`${row.kind}:${row.title}:${index}`} data-install-guide-row={row.kind} className="flex items-start gap-2">
+              {single ? (
+                <Blocks className="mt-0.5 h-4 w-4 shrink-0 text-[var(--icon-success)]" />
+              ) : (
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate text-sm font-medium text-foreground">{row.title}</span>
+                  <span className="rounded bg-muted px-1.5 py-px text-2xs text-muted-foreground">
+                    {t(badge.key, badge.fallback)}
+                  </span>
+                </div>
+                <p className={cn("mt-1 text-xs leading-relaxed text-muted-foreground", single ? "line-clamp-2" : "line-clamp-1")}>
+                  {row.description}
+                </p>
+                {row.requiresApiKey && onNavigateConfig && (
+                  <button
+                    type="button"
+                    onClick={onNavigateConfig}
+                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-left text-xs text-foreground transition-fast hover:bg-amber-500/20"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                    <span className="flex-1">{t("market.guideNeedConfig", "需要配置：API Key——点击前往配置")}</span>
+                  </button>
+                )}
+                {row.usageHint && (
+                  <div className="mt-1.5 flex items-start gap-2 rounded-lg bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
+                    <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
+                    <span className="min-w-0 flex-1">
+                      <span className="text-foreground/80">{t("market.guideFirstUse", "首次使用")}：</span>
+                      {row.usageHint}
+                    </span>
+                  </div>
+                )}
+                {row.guiAdaptable && onGuiAdapt && (
+                  <button
+                    type="button"
+                    onClick={() => onGuiAdapt(row)}
+                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg border border-primary/35 bg-primary/8 px-2 py-1.5 text-left text-xs text-foreground transition-fast hover:bg-primary/15"
+                  >
+                    <Palette className="h-3.5 w-3.5 shrink-0 text-primary-ink" />
+                    <span className="flex-1">{t("market.guideGuiAdapt", "GUI 适配——为这个扩展生成界面插件")}</span>
+                  </button>
+                )}
+                {/* 需求4 D4-8b：重装/已适配态——关系已在登记簿，改示由谁提供界面，
+                    不再弹适配按钮（关系随重装自动恢复）。 */}
+                {row.providedBy && (
+                  <div className="mt-1.5 flex items-center gap-2 rounded-lg bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
+                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {t("market.guiProvidedBy", { defaultValue: "界面：将由「{{name}}」提供", name: row.providedBy })}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
-
-      {info.requiresApiKey && onNavigateConfig && (
-        <button
-          type="button"
-          onClick={onNavigateConfig}
-          className="mt-2.5 flex w-full items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-left text-xs text-foreground transition-fast hover:bg-amber-500/20"
-        >
-          <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-          <span className="flex-1">{t("market.guideNeedConfig", "需要配置：API Key——点击前往配置")}</span>
-        </button>
-      )}
-
-      {info.usageHint && (
-        <div className="mt-2 flex items-start gap-2 rounded-lg bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">
-          <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
-          <span className="min-w-0 flex-1">
-            <span className="text-foreground/80">{t("market.guideFirstUse", "首次使用")}：</span>
-            {info.usageHint}
-          </span>
-        </div>
-      )}
-
-      {info.guiAdaptable && onGuiAdapt && (
-        <button
-          type="button"
-          onClick={onGuiAdapt}
-          className="mt-2 flex w-full items-center gap-2 rounded-lg border border-primary/35 bg-primary/8 px-2.5 py-2 text-left text-xs text-foreground transition-fast hover:bg-primary/15"
-        >
-          <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
-          <span className="flex-1">{t("market.guideGuiAdapt", "GUI 适配——为这个扩展生成界面插件")}</span>
-        </button>
-      )}
-
-      {/* 需求4 D4-8b：重装/已适配态——关系已在登记簿，改示由谁提供界面，
-          不再弹适配按钮（关系随重装自动恢复）。 */}
-      {info.providedBy && (
-        <div className="mt-2 flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">
-          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-          <span className="min-w-0 flex-1 truncate">
-            {t("market.guiProvidedBy", { defaultValue: "界面：将由「{{name}}」提供", name: info.providedBy })}
-          </span>
-        </div>
-      )}
     </div>
   );
 }

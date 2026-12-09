@@ -196,10 +196,11 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
           />
         )}
         {activeTab === "appearance" && <AppearancePage />}
-        {activeTab === "recommend" && <RecommendPage />}
         {/* v0.10.1 需求1 E-1 / D-6：「排版」——和外观同在「外观与排版」组 */}
         {activeTab === "typography" && <TypographyPage />}
-        {/* v0.10.0 需求1：「记忆与指令」两个子页——独立页面（非 ConfigPage 子页）。 */}
+        {/* v0.10.1 需求5：项目画像那一块选项目时用得上项目清单。 */}
+        {activeTab === "recommend" && <RecommendPage projects={projects ?? undefined} />}
+        {/* v0.10.0 需求1：两个子页——独立页面（非 ConfigPage 子页）。 */}
         {activeTab === "memory-instruction" && <MemoryInstructionPage />}
         {activeTab === "memory-evolve" && <MemoryEvolvePage projects={projects} projectMetas={projectMetas} />}
         {activeTab === "commands" && <CommandsPage />}

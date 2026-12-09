@@ -33,6 +33,10 @@ import { cn } from "@/lib/utils";
 import { userFacingError } from "@/lib/user-facing-error";
 import { buildInstalledRefs, fetchInstalledLedgers, isInstalledRef, type InstalledLedgers } from "@/features/equipment/installed";
 import { installRef } from "@/features/equipment/install";
+// v0.10.1 需求5：通用件判定、装后引导卡的全局出口、步骤③的「开启插件推荐」开关。
+import { isGeneralCurated } from "@/features/equipment/match";
+import { requestNavigateConfigLater, showInstallGuide } from "@/features/equipment/guide-card";
+import { EquipRecommendSwitch } from "./onboarding-wizard/equip-switch";
 import { Button } from "@/components/ui/button";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -42,6 +46,7 @@ import {
   ChevronLeft,
   Download,
   GraduationCap,
+  KeyRound,
   LineChart,
   Loader2,
   PenLine,
@@ -68,10 +73,14 @@ interface AgentRuntimeStatus {
 
 interface MarketEntry {
   id: string;
+  /** agent | pi-package | composed | composed-theme | builtin-ts（判定主题用）。 */
+  kind?: string;
   title: string;
   description: string;
   scenes: string[];
   required: boolean;
+  /** 装后引导卡「首次使用」示例（步骤④每行装完显示「怎么用」）。 */
+  usage_hint?: string;
 }
 
 interface SkillhubEntry {
@@ -113,7 +122,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
                   step > n
                     ? "border-primary bg-primary text-primary-foreground"
                     : step === n
-                      ? "border-primary text-primary"
+                      ? "border-primary text-primary-ink"
                       : "border-l2",
                   n < step && "cursor-pointer hover:opacity-80",
                 )}
@@ -421,7 +430,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
     return (
       <div key={id} className="flex items-center gap-3 rounded-lg border border-l2 px-3 py-2.5">
         {checking ? (
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary/70" />
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary-ink/70" />
         ) : ok ? (
           <Check className="h-4 w-4 shrink-0 text-[var(--icon-success)]" />
         ) : (
@@ -508,7 +517,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
         ) : status?.state === "ready" ? (
           <Check className="h-4 w-4 shrink-0 text-[var(--icon-success)]" />
         ) : (
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary/70" />
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary-ink/70" />
         )}
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium">{t("onboarding.engineTitle", "智能体引擎")}</div>
@@ -577,8 +586,24 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
 
 function SceneStep({ onNext, onSkip }: { onNext: (scenes?: string[]) => void; onSkip: () => void }) {
   const { t } = useTranslation();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // v0.10.1 需求5 G1：重开向导时场景卡回填——这次向导里已经选过的优先，
+  // 否则取上次存下来的场景（市场推荐行按它排序，所以这里改了那边也跟着变）。
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(selectedScenesHolder.filter((id) => id && id !== "custom")));
   const scenes = useMemo(() => PLUGIN_SCENES.filter((s) => s.id !== "custom"), []);
+  useEffect(() => {
+    if (selected.size > 0 || selectedScenesHolder.length > 0) return;
+    let cancelled = false;
+    void invokeCommand<string[] | null>("get_onboarding_scenes")
+      .then((stored) => {
+        if (!cancelled && Array.isArray(stored) && stored.length > 0) setSelected(new Set(stored));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // 只在挂载时读一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -622,7 +647,7 @@ function SceneStep({ onNext, onSkip }: { onNext: (scenes?: string[]) => void; on
                   : "border-l2 bg-muted/20 hover:border-primary/40",
               )}
             >
-              <Icon className={cn("h-6 w-6", active ? "text-primary" : "text-primary/70")} />
+              <Icon className={cn("h-6 w-6", active ? "text-primary-ink" : "text-primary-ink/70")} />
               <span className="text-sm font-medium">{t(scene.nameKey)}</span>
             </button>
           );
@@ -659,6 +684,10 @@ export interface InstallItem {
   title: string;
   description: string;
   meta?: string;
+  /** v0.10.1 需求5 G2：步骤④这一行装完后显示的「怎么用」。 */
+  usageHint?: string;
+  /** v0.10.1 需求5 G2：要 API Key 的行给「去配置」。 */
+  needsApiKey?: boolean;
 }
 
 /** 勾选键（plugin::<id> / skill::<slug>）→ 装备 ref。 */
@@ -682,6 +711,9 @@ function RecommendStep({
 }) {
   const { t } = useTranslation();
   const [plugins, setPlugins] = useState<MarketEntry[]>([]);
+  // v0.10.1 需求5 G2 / H2：通用官方件（没指定场景的非必需件）单独成组，可选、
+  // 默认不勾——办公 / 教育 / 数据 / 内容这些场景此前只有技能。
+  const [general, setGeneral] = useState<MarketEntry[]>([]);
   // 需求5（合并版）：所选场景的入门套装（curated bundles 段——粗场景级
   // 兜底；细分场景由会话内自适应推荐卡承担）。套装条目与散装清单互斥
   // （被套装覆盖的条目不再重复出现在散装区）。
@@ -771,19 +803,26 @@ function RecommendStep({
         : [];
       applyPicked((prev) => union(prev, bundlePicks));
 
-      const all: MarketEntry[] = [];
+      const sceneOnes: MarketEntry[] = [];
+      const generalOnes: MarketEntry[] = [];
       const seen = new Set<string>();
       for (const scene of scenesToLoad) {
         const entries = await invokeCommand<MarketEntry[]>("market_list_curated", { scene });
         for (const e of entries ?? []) {
           if (!e.required && !seen.has(e.id) && !coveredIds.has(e.id)) {
             seen.add(e.id);
-            all.push(e);
+            // 通用件（没指定场景的非必需件）单独成组；主题不算（它不在任何推荐面）。
+            if (isGeneralCurated(e)) generalOnes.push(e);
+            else sceneOnes.push(e);
           }
         }
       }
-      const pickedList = scenes.length > 0 ? all : shuffle(all).slice(0, 6);
+      const pickedList = scenes.length > 0 ? sceneOnes : shuffle(sceneOnes).slice(0, 6);
+      const generalList = scenes.length > 0 ? generalOnes.slice(0, 6) : shuffle(generalOnes).slice(0, 3);
       setPlugins(pickedList);
+      setGeneral(generalList);
+      // 通用件默认不勾（可选项）：记成「已见」，之后的 load 也不给它默认勾。
+      for (const e of generalList) knownPicksRef.current.add(`plugin::${e.id}`);
       // 评审 P2-6：只合并首次出现的新项（首次 load=全量勾选，后续 load 保留用户
       // 已有勾选）。已装的件不默认勾；已装态读不到时不默认勾、也不记「已见」
       //（之后读到了还来得及默认勾）。
@@ -872,20 +911,34 @@ function RecommendStep({
         const key = `plugin::${entry.id}`;
         if (isKeyInstalled(key)) continue;
         if ((required && installedRefs) || picked.has(key)) {
-          items.push({ kind: "plugin", id: entry.id, title: entry.title, description: entry.description });
+          items.push({ kind: "plugin", id: entry.id, title: entry.title, description: entry.description, usageHint: entry.usage_hint });
         }
       }
     }
-    for (const p of plugins) {
+    for (const p of [...plugins, ...general]) {
       const key = `plugin::${p.id}`;
       if (picked.has(key) && !isKeyInstalled(key)) {
-        items.push({ kind: "plugin", id: p.id, title: p.title, description: p.description });
+        items.push({ kind: "plugin", id: p.id, title: p.title, description: p.description, usageHint: p.usage_hint });
       }
     }
     for (const s of skills) {
       const key = `skill::${s.slug}`;
       if (picked.has(key) && !isKeyInstalled(key)) {
-        items.push({ kind: "skill", id: s.slug, title: s.name, description: s.description, meta: s.requires_api_key ? t("onboarding.needsKey", "需要 API Key") : undefined });
+        const needsApiKey = s.requires_api_key;
+        items.push({
+          kind: "skill",
+          id: s.slug,
+          title: s.name,
+          description: s.description,
+          meta: needsApiKey ? t("onboarding.needsKey", "需要 API Key") : undefined,
+          usageHint: s.description
+            ? t("market.skillFirstUse", {
+                defaultValue: "在会话里说：使用「{{name}}」完成对应任务",
+                name: s.description.split(/[。．!？！?\n]/)[0]?.trim() || s.name,
+              })
+            : undefined,
+          needsApiKey,
+        });
       }
     }
     onNext(items);
@@ -915,6 +968,10 @@ function RecommendStep({
           </Button>
         </div>
       )}
+
+      {/* v0.10.1 需求5 N1 / G2：插件推荐默认关闭——在这里可以先打开（开关旁写明
+          打开后会发生什么）。 */}
+      <EquipRecommendSwitch />
 
       {bundles.length > 0 && (
         <div>
@@ -950,10 +1007,34 @@ function RecommendStep({
       )}
 
       {plugins.length > 0 && (
-        <div>
-          <div className="mb-2 text-sm font-medium text-muted-foreground">{t("onboarding.recPlugins", "插件")}</div>
+        <div data-onboarding-group="scene">
+          <div className="mb-2 text-sm font-medium text-muted-foreground">{t("onboarding.recScenePlugins", "本场景插件")}</div>
           <div className="space-y-1.5">
             {plugins.map((p) => {
+              const key = `plugin::${p.id}`;
+              return (
+                <RecommendRow
+                  key={key}
+                  installed={isKeyInstalled(key)}
+                  checked={picked.has(key)}
+                  onToggle={() => toggle(key)}
+                  title={p.title}
+                  description={p.description}
+                  state="idle"
+                  disabled={false}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 通用官方件（v0.10.1 需求5 G2）：可选，默认不勾。 */}
+      {general.length > 0 && (
+        <div data-onboarding-group="general">
+          <div className="mb-2 text-sm font-medium text-muted-foreground">{t("onboarding.recGeneralPlugins", "通用插件（可选）")}</div>
+          <div className="space-y-1.5">
+            {general.map((p) => {
               const key = `plugin::${p.id}`;
               return (
                 <RecommendRow
@@ -1048,6 +1129,7 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
     void (async () => {
       const next: Record<string, InstallState> = {};
       const reasons: Record<string, string> = {};
+      const installedRows: Array<{ title: string; kind: "plugin" | "skill" | "extension" | "composed"; description: string; requiresApiKey?: boolean; usageHint?: string }> = [];
       for (const item of items) {
         const key = `${item.kind}::${item.id}`;
         next[key] = "installing";
@@ -1055,8 +1137,18 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
         try {
           // 统一出口（二轮评审 P1-2）：执行时以执行时刻的台账再判一次已装——已装
           // 的不装（已装的技能再装一遍会把技能目录整目录重写），行直接是「已安装」。
-          const result = await installRef(refOfItem(item));
+          // 安装来源记 onboarding（v0.10.1 需求5 G2：此前缺省记成了手动）。
+          const result = await installRef(refOfItem(item), { via: "onboarding", title: item.title });
           next[key] = result.kind === "already" ? "already" : result.kind === "declined" ? "skipped" : "done";
+          if (result.kind === "installed") {
+            installedRows.push({
+              title: item.title,
+              kind: item.kind === "skill" ? "skill" : "plugin",
+              description: item.description,
+              requiresApiKey: item.needsApiKey,
+              usageHint: item.usageHint,
+            });
+          }
         } catch (e) {
           // 没装成：原因留在行上（给用户看的文字——出口交出来的已经洗过）。
           next[key] = "failed";
@@ -1066,10 +1158,18 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
         setErrors({ ...reasons });
       }
       setStarted(false);
+      // v0.10.1 需求5 F1 / G2：整步装完出一张汇总引导卡（装了什么 / 要不要
+      // 配置 / 怎么用）——与其他入口同一个出口。一件都没装成就不出。
+      if (installedRows.length > 0) showInstallGuide(installedRows);
     })();
   }, [items]);
 
   const anyInstalling = started || Object.values(states).some((s) => s === "installing");
+  // 引导页里主界面还没挂上：「去配置」先记成待办，进入主界面后跳到模型设置。
+  const goConfig = () => {
+    requestNavigateConfigLater();
+    onStart();
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -1088,6 +1188,7 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
         <div className="space-y-1.5">
           {items.map((item) => {
             const key = `${item.kind}::${item.id}`;
+            const settled = states[key] === "done" || states[key] === "already";
             return (
               <RecommendRow
                 key={key}
@@ -1099,6 +1200,9 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
                 error={errors[key]}
                 disabled
                 meta={item.meta}
+                // v0.10.1 需求5 G2：装完的行有「怎么用」；要 API Key 的行有「去配置」。
+                usageHint={settled ? item.usageHint : undefined}
+                onNavigateConfig={settled && item.needsApiKey && !anyInstalling ? goConfig : undefined}
               />
             );
           })}
@@ -1127,6 +1231,8 @@ function RecommendRow({
   meta,
   installed,
   error,
+  usageHint,
+  onNavigateConfig,
 }: {
   checked: boolean;
   onToggle: () => void;
@@ -1139,6 +1245,10 @@ function RecommendRow({
   installed?: boolean;
   /** 没装成的原因（安装步），显示在行上。 */
   error?: string;
+  /** 装完后的「怎么用」（v0.10.1 需求5 G2）。 */
+  usageHint?: string;
+  /** 要配置（API Key）的行给的「去配置」；不给就没有这个按钮。 */
+  onNavigateConfig?: () => void;
 }) {
   const { t } = useTranslation();
   // 已装的件、执行时已装、未安装：行不显示成勾着的——勾只表示「这次要装 / 这次装了」。
@@ -1176,6 +1286,24 @@ function RecommendRow({
           {description}
         </p>
         {error && <p className="mt-0.5 break-all text-xs text-destructive/90">{error}</p>}
+        {/* v0.10.1 需求5 G2：装完的行告诉用户怎么用；要配置的行给去处。 */}
+        {usageHint && (
+          <p className="mt-0.5 text-xs text-muted-foreground" data-row-usage="">
+            <span className="text-foreground/80">{t("market.guideFirstUse", "首次使用")}：</span>
+            {usageHint}
+          </p>
+        )}
+        {onNavigateConfig && (
+          <button
+            type="button"
+            onClick={onNavigateConfig}
+            data-row-go-config=""
+            className="mt-1 inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs text-foreground transition-fast hover:bg-amber-500/20"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-amber-500" />
+            {t("onboarding.goConfig", "去配置 API Key")}
+          </button>
+        )}
       </div>
       {state === "installing" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
       {state === "done" && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}

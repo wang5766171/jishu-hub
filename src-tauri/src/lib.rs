@@ -656,6 +656,12 @@ pub fn run() {
             commands::agents::equip_origins_list,
             commands::agents::equip_config_get,
             commands::agents::equip_config_set,
+            // v0.10.1 需求5：项目画像（看 / 清单 / 加标签 / 删标签）与货架的「见过即入库」。
+            commands::equip::project_profile_get,
+            commands::equip::project_profile_list,
+            commands::equip::project_profile_add_tag,
+            commands::equip::project_profile_remove_tag,
+            commands::equip::equip_note_seen,
             commands::agents::pi_package_catalog,
             commands::agents::pi_package_search,
             commands::agents::pi_package_installed_sources,

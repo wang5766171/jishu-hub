@@ -43,6 +43,15 @@ pub mod extensions_db;
 // 需求5（v0.9.8 合并版）：equipment.db——装备推荐四资产（第三方件标签
 // 库/任务画像/已推记忆/来源台账）；官方件档案真源在 curated.json 不落库。
 pub mod equipment_db;
+// v0.10.1 需求5：项目画像——按项目顶层文件认技术栈（随包对照表），三层标签
+//（文件 / 智能体 / 手工）的合并与存取；自动推荐「先认项目，再谈推荐」的地基。
+pub mod project_profile;
+// v0.10.1 需求5：命中与打分规则（hub 侧）——与前端 match.ts 读同一份规则表与样例。
+pub mod equip_match;
+// v0.10.1 需求5：插件 / 技能检索（`jishu-cli equip search` 与首条消息预检索共用）。
+pub mod equip_search;
+// v0.10.1 需求5：可装插件目录注入块——附不附、附哪些（判定是纯函数）。
+pub mod equip_catalog;
 // 需求5（v0.9.8 合并版）：工作区场景分析——顶层文件标记零推理判定
 // （代码目录→programming 等；L0/L1 场景信号，冷启动即有）。
 pub mod workspace_scene;

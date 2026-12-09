@@ -29,12 +29,22 @@ import { cn } from "@/lib/utils";
 import { PLUGIN_SCENES } from "@/lib/plugin-scenes";
 import { ArrowDownToLine, Bot, Check, CircleDashed, Download, ExternalLink, Info, Loader2, Minus, Package, RefreshCw, Search, X, ShieldCheck, Sparkles, Star, Trash2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { InstallGuideCard, type InstallGuideInfo } from "@/components/market/install-guide-card";
+import type { GuideKind } from "@/components/market/install-guide-card";
 import { buildGuiAdaptDraft } from "@/components/market/gui-adapt-draft";
 import { userFacingError } from "@/lib/user-facing-error";
-// v0.9.8 需求5（合并版）：装备推荐——共享执行器（五修）+ L1/L0 匹配 + 目录。
-import { fetchEquipConfig, fetchEquipmentTags, fetchLatestProfile, fetchWorkspaceScene, type CatalogEntry } from "@/features/equipment/api";
-import { buildCatalog, matchByProfile, matchByWorkspaceScene } from "@/features/equipment/match";
+// v0.10.1 需求5：装备推荐——共享执行器 + 「项目标签 / 场景」匹配 + 目录；装后引导卡走全局出口。
+import {
+  fetchEquipConfig,
+  fetchEquipmentTags,
+  fetchProjectProfile,
+  fetchWorkspaceScene,
+  noteSeen,
+  type CatalogEntry,
+  type EquipmentTagRow,
+} from "@/features/equipment/api";
+import { buildCatalog, fold, isGeneralCurated, rankCandidates, termHits } from "@/features/equipment/match";
+import { showGuideForRefs, showInstallGuide } from "@/features/equipment/guide-card";
+import { StarsWithBasis } from "@/features/equipment/stars";
 import { kindNameOf, useEquipmentRunner, type RunStatus } from "@/features/equipment/runner";
 // v0.9.8 评审修复轮 R2（R2-6 / R2-7）：已装集单源 + 安装单出口。
 import {
@@ -42,6 +52,7 @@ import {
   fetchInstalledLedgers,
   isInstalledRef,
   packageKeyOf,
+  piRefOf,
   sameInstalledLedgers,
   type InstalledLedgers,
 } from "@/features/equipment/installed";
@@ -59,6 +70,8 @@ interface MarketEntry {
   required: boolean;
   /** v0.9.8 需求4：装后引导卡示例 prompt（curated 可选，serde skip None）。 */
   usage_hint?: string;
+  /** 能力标签（精选搜索按它匹配）。 */
+  tags?: string[];
 }
 
 /** v0.9.8 需求5：场景套装（curated.json bundles 段，Rust market_list_bundles）。 */
@@ -207,6 +220,9 @@ interface BundleItemInfo {
   unknown: boolean;
   unavailable: boolean;
   stars: number;
+  /** 第三方件的星级依据与原始数字（v0.10.1 需求5 H3：星级旁标依据）。 */
+  starsBasis?: string;
+  starsNote?: string;
 }
 
 /** 已装态不明（台账读不到）：不显示成「未安装」，也不出安装 / 卸载入口。 */
@@ -327,16 +343,28 @@ function MarketPager({
   );
 }
 
+/** 「为你推荐」卡上的一句依据：项目标签写对上了哪几个标签，场景回落写场景名。 */
+function recommendZoneNote(zone: { basis: "project" | "scene"; tags: string[] }, t: TFunction): string {
+  if (zone.basis === "project") {
+    return t("market.recommendByProjectTags", {
+      defaultValue: "适合这个项目：{{tags}}",
+      tags: zone.tags.join("、"),
+    });
+  }
+  const scene = zone.tags[0] ?? "";
+  return t("market.recommendByScene", { defaultValue: "按场景：{{scene}}", scene: t(`scenes.${scene}`, scene) });
+}
+
 export function PluginMarketPanel({
   onChanged,
   onLaunchDescribe,
-  onNavigateConfig,
 }: {
   onChanged?: () => void;
-  /** v0.9.8 需求4：GUI 适配入口——跳会话预填创作指令（App 层
+  /** 已装扩展卡的「新增适配」入口——跳会话预填创作指令（App 层
    * pluginCreateLaunch 创建联动链复用，v0.9.7 需求3 资产）。 */
   onLaunchDescribe?: (text: string) => void;
-  /** v0.9.8 需求4：装后引导卡「需要配置」一键到配置位（App 层跳管理页）。 */
+  /** @deprecated v0.10.1 需求5 F1：装后引导卡改走全局出口，「到配置位」的跳转
+   *  由应用层登记给卡片宿主，不再从市场页透传。保留声明是为了调用方不用改。 */
   onNavigateConfig?: () => void;
 }) {
   const { t } = useTranslation();
@@ -358,10 +386,22 @@ export function PluginMarketPanel({
   const [bundles, setBundles] = useState<MarketBundle[]>([]);
   const [bundleOpen, setBundleOpen] = useState<MarketBundle | null>(null);
   const [bundleChecked, setBundleChecked] = useState<Set<string>>(new Set());
-  // 需求5（合并版）：「为你推荐」动态区（L1 画像命中 ≥2 件时呈现；否则回落
-  // 入门套装横滑）。执行器抽离共享 hook（五修：取消令牌/重试保历史/失败
-  // 原因/安全行/类型名）。
+  // 「为你推荐」动态区 + 入门套装横滑共用一个执行器（五修：取消令牌 / 重试保
+  // 历史 / 失败原因 / 安全行 / 类型名）。
   const bundleRunner = useEquipmentRunner();
+  // v0.10.1 需求5 G1：引导里选的场景在这里派上用场——入门套装卡按它排前。
+  const [myScenes, setMyScenes] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void invokeCommand<string[] | null>("get_onboarding_scenes")
+      .then((scenes) => {
+        if (!cancelled) setMyScenes(Array.isArray(scenes) ? scenes : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // v0.9.8 评审修复轮 R2（R2-6）：已装集——三份台账存成一份状态，三个页签的
   // load() 都刷新；卡片、套装弹层、推荐区、安装队列、「全部已安装」都从它派生。
   // 修前拆成三个状态、各只在一个页签里刷新：推荐弹层所在的精选页签上，技能
@@ -383,13 +423,13 @@ export function PluginMarketPanel({
       installedUnknown ? "unknown" : isInstalledRef(installedRefs, ref) ? "installed" : "missing",
     [installedUnknown, installedRefs],
   );
-  /** 推荐清单 = 目录 − 已装集：已装集一变（装完刷新）就重算。此前只在这里自取
-   *  一份快照、且只在切页签时算一次，装完再开还是旧清单。state 只存原始特征
-   *  词（byWorkspace 区分项目特征 / 最近任务），整句在渲染时才翻译。 */
+  /** 推荐清单（v0.10.1 需求5 M1）：「为你推荐」按最近活跃项目的项目标签来匹配，
+   *  命中 1 件就出；没有项目、或项目的标签一件都对不上时按粗场景回落——该场景的
+   *  官方件（人在市场里自己挑，不套宁缺毋滥的硬条件）。已装集一变（装完刷新）就
+   *  重算。state 只存原始词，整句在渲染时才翻译。 */
   const [recommendZone, setRecommendZone] = useState<{
-    byWorkspace: boolean;
-    basis: string;
-    profileKeywords: string[];
+    basis: "project" | "scene";
+    tags: string[];
     items: CatalogEntry[];
   } | null>(null);
   useEffect(() => {
@@ -401,48 +441,56 @@ export function PluginMarketPanel({
         setRecommendZone(null);
         return;
       }
-      const [curated, tagRows, profile, wsScene] = await Promise.all([
+      const [curated, tagRows, lastProject] = await Promise.all([
         invokeCommand<Array<{ id: string; kind: string; title: string; description: string; required: boolean; tags?: string[]; stars?: number }>>(
           "market_list_curated",
           { scene: null },
         ).catch(() => []),
         fetchEquipmentTags(),
-        fetchLatestProfile(),
-        // 工作区场景（用户裁决「按项目定位」）：市场页无项目上下文——
-        // 取最近活跃项目（编码名，Rust 端解码）做特征分析；默认空间无定论回落画像。
-        invokeCommand<string | null>("load_last_project").then((enc) =>
-          enc ? fetchWorkspaceScene(enc) : null,
-        ).catch(() => null),
+        // 市场页没有项目上下文——取最近活跃项目（编码项目名，后端两种写法都认）。
+        invokeCommand<string | null>("load_last_project").catch(() => null),
       ]);
       if (cancelled) return;
       const catalog = buildCatalog(curated ?? [], tagRows);
-      const mInput = { catalog, installedRefs, officialOnly: !config.third_party };
-      // 优先级：工作区场景（项目特征）→ 最近任务画像。
-      const wsPicks = wsScene ? matchByWorkspaceScene(wsScene.scene, mInput, 6) : [];
-      const hits = wsPicks.length >= 2
-        ? wsPicks
-        : profile
-          ? matchByProfile(profile, mInput, 6).map((h) => h.entry)
-          : [];
-      if (!cancelled) {
-        setRecommendZone(
-          hits.length >= 2
-            ? {
-                // 评审修复轮 R1-6：推荐来源显式区分——项目特征与最近任务各用
-                // 各的整句，不把「项目特征：…」套进「根据最近任务」。
-                byWorkspace: wsPicks.length >= 2,
-                basis: (wsScene?.basis ?? []).slice(0, 2).join(" / "),
-                profileKeywords: (profile?.keywords ?? []).slice(0, 3),
-                items: hits,
-              }
-            : null,
-        );
+      const officialOnly = !config.third_party;
+      // ① 项目标签：命中 1 件就出。
+      const profile = lastProject ? await fetchProjectProfile(lastProject) : null;
+      if (cancelled) return;
+      const projectTags = (profile?.tags ?? []).map((tag) => tag.tag);
+      const hits = rankCandidates(catalog, { projectTags, input: "", installedRefs, officialOnly, limit: 6 });
+      if (hits.length > 0) {
+        const matched = projectTags
+          .filter((tag) => hits.some((h) => termHits(fold([...h.entry.tags, h.entry.title, h.entry.description ?? ""].join("\n")), tag)))
+          .slice(0, 3);
+        setRecommendZone({ basis: "project", tags: matched, items: hits.map((h) => h.entry) });
+        return;
       }
+      // ② 回落：粗场景——该场景的官方件里没装的。
+      const scene = lastProject ? await fetchWorkspaceScene(lastProject).catch(() => null) : null;
+      if (cancelled) return;
+      const sceneItems = !scene
+        ? []
+        : catalog.filter(
+            (e) => e.ref.startsWith("curated:") && (e.scenes ?? []).includes(scene.scene) && !installedRefs.has(e.ref),
+          );
+      setRecommendZone(sceneItems.length > 0 ? { basis: "scene", tags: [scene!.scene], items: sceneItems.slice(0, 6) } : null);
     })();
     return () => {
       cancelled = true;
     };
   }, [source, installedLedgers, installedRefs]);
+  /** 入门套装卡的顺序（M1）：你的场景排前；装齐的标「已装齐」排后。已装态不明
+   *  时不下「装齐」的结论。 */
+  const orderedBundles = useMemo(() => {
+    const completeOf = (b: MarketBundle) =>
+      !installedUnknown && b.items.length > 0 && b.items.every((i) => isInstalledRef(installedRefs, i.ref));
+    const rankOf = (b: MarketBundle) => (myScenes.includes(b.scene) ? 0 : 2) + (completeOf(b) ? 1 : 0);
+    // 清单读成了别的形状（不是数组）就当没有套装，不让整页挂掉。
+    return (Array.isArray(bundles) ? [...bundles] : [])
+      .sort((a, b) => rankOf(a) - rankOf(b))
+      .map((bundle) => ({ bundle, complete: completeOf(bundle) }));
+  }, [bundles, myScenes, installedRefs, installedUnknown]);
+
   // v0.9.8 需求8 A3：扩展目录慢载兜底——piindex 无缓存且拉取中超过 8s 给
   // 「网络不佳」提示+重试（预拉取就位后仅首装首开会走到这里）。
   const [extSlow, setExtSlow] = useState(false);
@@ -497,11 +545,11 @@ export function PluginMarketPanel({
   // 冲突，允许并行；同一项重复点击仍幂等拒绝（busyIds.has 同项守卫）。
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
 
-  // ── v0.9.8 需求4：安装完成引导卡（三源统一形态）─────────────────────────
-  // 「装完即散」改为引导卡：装了什么/是否需要配置/首次怎么用/GUI 适配入口
-  //（pi 扩展类）。非阻断 toast，× 手动关。
-  const [guideCard, setGuideCard] = useState<InstallGuideInfo | null>(null);
-  const mapGuideKind = useCallback((kind: string): InstallGuideInfo["kind"] => {
+  // ── 装后引导卡（v0.9.8 需求4 引入；v0.10.1 需求5 F1 改走全局出口）─────────
+  // 「装完即散」改为引导卡：装了什么 / 是否需要配置 / 首次怎么用 / GUI 适配
+  // 入口（pi 扩展类）。卡片的宿主提到应用层挂一处（features/equipment/guide-card，
+  // 与建议条、推荐卡、推荐组合、安装引导同一个出口）；这里只把「装了什么」交给它。
+  const mapGuideKind = useCallback((kind: string): GuideKind => {
     if (kind === "pi-package") return "extension";
     if (kind === "composed" || kind === "composed-theme") return "composed";
     return "plugin";
@@ -515,12 +563,6 @@ export function PluginMarketPanel({
       name,
     });
   }, [t]);
-  /** GUI 适配预填文案（需求4 F5）：委托共享实现（与已装页持久入口同源，
-   * 官方信息源四通道+第 0 步判定+双语）。 */
-  const buildGuiAdaptText = useCallback(
-    (info: InstallGuideInfo) => buildGuiAdaptDraft(t, info),
-    [t],
-  );
 
   // 评审 P1-13 修复①：搜索关键词 300ms 防抖（局部 state + 定时器，卸载清理
   // 由 effect 返回）——不再每击键立即触发 load 发 IPC。
@@ -703,13 +745,43 @@ export function PluginMarketPanel({
     setSkillDetailOpen(true);
     setSkillDetailLoading(true);
     try {
-      setSkillDetail(await invokeCommand<SkillhubEntry>("skillhub_detail", { slug }));
+      const detail = await invokeCommand<SkillhubEntry>("skillhub_detail", { slug });
+      setSkillDetail(detail);
+      // v0.10.1 需求5 H3「见过即入库」：打开过详情的技能进货架——之后新对话的
+      // 建议条与首条消息的候选目录在本地就匹配得到它。
+      const score = Number(detail.score);
+      void noteSeen({
+        ref: `skillhub:${slug}`,
+        title: detail.name,
+        description: detail.description,
+        stars: 3,
+        starsBasis: Number.isFinite(score) && score > 0 ? "skillhub-score" : "signals",
+        starsNote: Number.isFinite(score) && score > 0 ? String(score) : "",
+      });
     } catch (e) {
       setActionError(userFacingError(e));
       setSkillDetailOpen(false);
     } finally {
       setSkillDetailLoading(false);
     }
+  }, []);
+
+  /** 打开扩展详情（v0.10.1 需求5 H3：打开过详情的扩展也进货架）。 */
+  const openExtDetail = useCallback((entry: PiindexEntry) => {
+    setExtDetailEntry(entry);
+    const source = entry.npm_package || entry.install_command.replace(/^pi install\s+/, "").trim();
+    if (!source) return;
+    const weekly = entry.weekly_downloads;
+    const stars = entry.stars;
+    void noteSeen({
+      // ref 用归一后的写法（npm 去版本、git 去协议）——与已装集、hub 侧同一个写法。
+      ref: piRefOf(source),
+      title: entry.name,
+      description: entry.description,
+      stars: 3,
+      starsBasis: weekly != null ? "weekly-downloads" : stars != null ? "github-stars" : "signals",
+      starsNote: weekly != null ? String(weekly) : stars != null ? String(stars) : "",
+    });
   }, []);
 
   const act = useCallback(
@@ -731,15 +803,18 @@ export function PluginMarketPanel({
             await load();
             return;
           }
-          // v0.9.8 需求4：装后引导卡（精选源）——curated 条目即卡数据源。
+          // 装后引导卡（精选源）——curated 条目即卡数据源；走全局出口（v0.10.1
+          // 需求5 F1）。执行时已装的不算这次装的，不出卡。
           const entry = curated.find((c) => c.id === id);
-          if (entry) {
-            setGuideCard({
-              title: entry.title,
-              kind: mapGuideKind(entry.kind),
-              description: entry.description,
-              usageHint: entry.usage_hint,
-            });
+          if (entry && result.kind === "installed") {
+            showInstallGuide([
+              {
+                title: entry.title,
+                kind: mapGuideKind(entry.kind),
+                description: entry.description,
+                usageHint: entry.usage_hint,
+              },
+            ]);
           }
         } else {
           await invokeCommand<string>("market_uninstall", { pluginId: id });
@@ -779,16 +854,20 @@ export function PluginMarketPanel({
       try {
         // 与套装 / 推荐卡 / 建议条同一个安装出口：执行时再判一次已装——台账可能
         // 比卡片旧，已装的技能再装一次会把技能目录整目录重写。
-        await installRef(`skillhub:${entry.slug}`, undefined, askConflict);
-        // v0.9.8 需求4：装后引导卡（技能源）——描述首句为建议 prompt；
-        // requires_api_key 给一键到配置位。
-        setGuideCard({
-          title: entry.name,
-          kind: "skill",
-          description: entry.description,
-          requiresApiKey: entry.requires_api_key,
-          usageHint: entry.description ? firstSentence(entry.description) : undefined,
-        });
+        const result = await installRef(`skillhub:${entry.slug}`, undefined, askConflict);
+        // 装后引导卡（技能源）——描述首句为建议 prompt；requires_api_key 给一键
+        // 到配置位。走全局出口（v0.10.1 需求5 F1）。
+        if (result.kind === "installed") {
+          showInstallGuide([
+            {
+              title: entry.name,
+              kind: "skill",
+              description: entry.description,
+              requiresApiKey: entry.requires_api_key,
+              usageHint: entry.description ? firstSentence(entry.description) : undefined,
+            },
+          ]);
+        }
         await load();
       } catch (e) {
         setActionError(userFacingError(e));
@@ -833,10 +912,10 @@ export function PluginMarketPanel({
    *  已装判定三源同一个集合（评审修复轮 R2 / R2-6：修前各前缀各看一个状态，
    *  pi: 条目写死未装）。台账读不到时是「不明」（unknown）：行显示「状态未知」，
    *  不进安装队列（二轮评审 P2-6：修前按空集算，显示未安装、可勾可装）。 */
-  const equipTagsRef = useRef<Array<{ ref: string; title: string }>>([]);
+  const equipTagsRef = useRef<EquipmentTagRow[]>([]);
   useEffect(() => {
     void fetchEquipmentTags().then((rows) => {
-      equipTagsRef.current = rows.map((r) => ({ ref: r.ref, title: r.title }));
+      equipTagsRef.current = rows;
     });
   }, []);
   const resolveBundleItem = useCallback(
@@ -844,6 +923,13 @@ export function PluginMarketPanel({
       const known = !installedUnknown;
       const isInstalled = known && isInstalledRef(installedRefs, ref);
       const state = { installed: isInstalled, unknown: !known };
+      const shelf = equipTagsRef.current.find((r) => r.ref === ref);
+      // 货架行上的星级与依据；没有行时是默认三星、没有依据。
+      const shelfStars = {
+        stars: shelf?.stars ?? 3,
+        starsBasis: shelf?.stars_basis,
+        starsNote: shelf?.stars_note,
+      };
       if (ref.startsWith("curated:")) {
         const id = ref.slice("curated:".length);
         const e = bundleCuratedRef.current.find((c) => c.id === id);
@@ -859,17 +945,22 @@ export function PluginMarketPanel({
       if (ref.startsWith("skillhub:")) {
         const slug = ref.slice("skillhub:".length);
         // 五修⑤：skillhub 条目友好名——标签库 title（无则回退 slug）。
-        const friendly = equipTagsRef.current.find((r) => r.ref === ref)?.title;
-        return { title: friendly || slug, kindName: kindNameOf(ref, undefined, t), ...state, unavailable: false, stars: 3 };
+        return {
+          title: shelf?.title || slug,
+          kindName: kindNameOf(ref, undefined, t),
+          ...state,
+          unavailable: false,
+          ...shelfStars,
+        };
       }
       if (ref.startsWith("pi:")) {
         const source = ref.slice("pi:".length);
         return {
-          title: equipTagsRef.current.find((r) => r.ref === ref)?.title || source,
+          title: shelf?.title || source,
           kindName: kindNameOf(ref, undefined, t),
           ...state,
           unavailable: false,
-          stars: 3,
+          ...shelfStars,
         };
       }
       return { title: ref, kindName: "-", installed: false, unknown: false, unavailable: true, stars: 3 };
@@ -906,15 +997,21 @@ export function PluginMarketPanel({
   const startBundleRun = useCallback(() => {
     if (!bundleOpen || bundleRunner.running || bundleTargets.length === 0) return;
     bundleRunOwnerRef.current = bundleOpen.id;
-    bundleRunner.setOnDone(() => {
+    bundleRunner.setOnDone((finalStatuses) => {
       onChanged?.();
       // 最新的 load()：弹层关掉后在途的那一轮落定时，用户可能已经换了页签。
       void loadRef.current();
       bundleRunner.setOnDone(null);
+      // v0.10.1 需求5 F1：装完有下文——装成的几件出一张汇总引导卡（与其他
+      // 入口同一个出口）。一件都没装成就不出。
+      const installed = finalStatuses.filter((s) => s.state === "ok");
+      if (installed.length > 0) {
+        void showGuideForRefs(installed.map((s) => ({ ref: s.ref, title: resolveBundleItem(s.ref).title })));
+      }
     });
     // 市场侧安装统一记 via=market-zone（入门套装/动态推荐同面）。
     bundleRunner.run(bundleTargets.map((i) => ({ ref: i.ref, meta: { via: "market-zone" } })));
-  }, [bundleOpen, bundleRunner, bundleTargets, onChanged]);
+  }, [bundleOpen, bundleRunner, bundleTargets, onChanged, resolveBundleItem]);
 
   // 二轮评审 P1-1：弹层开合与运行落定解耦。
   // 修前运行期间不让关（Esc / 遮罩 / × 都被忽略）：点「取消剩余项」只作废后面
@@ -1030,9 +1127,11 @@ export function PluginMarketPanel({
         </div>
       </div>
 
-      {/* v0.9.8 需求5（合并版）：市场推荐区——L1 画像命中时「为你推荐」动态
-          组合卡；否则入门套装横滑（curated bundles 段，首启同款数据源）。 */}
-      {source === "curated" && (recommendZone || bundles.length > 0) && (
+      {/* 市场推荐区（v0.10.1 需求5 M1 / G1）：「为你推荐」按最近活跃项目的项目标签
+          匹配，命中 1 件就出（没有项目、或标签一件都对不上时按场景回落）；其后是
+          入门套装卡——你的场景排前，装齐的标「已装齐」排后。入门套装卡是市场内容，
+          不受推荐开关影响（代定项 E24）。 */}
+      {source === "curated" && (recommendZone || orderedBundles.length > 0) && (
         <div className="flex items-stretch gap-2 overflow-x-auto pb-0.5" data-bundle-row="">
           <span className="shrink-0 self-center text-2xs text-muted-foreground">
             {t("market.bundleSection", "插件推荐")}
@@ -1041,17 +1140,16 @@ export function PluginMarketPanel({
             <button
               type="button"
               data-bundle-card="dynamic"
+              data-bundle-basis={recommendZone.basis}
               onClick={() => {
                 setBundleOpen({
                   id: "bundle-dynamic",
                   scene: "custom",
                   title: t("market.recommendForYou", "为你推荐"),
-                  description: recommendZone.byWorkspace
-                    ? t("market.recommendByProjectTask", { defaultValue: "根据项目特征：{{basis}}", basis: recommendZone.basis })
-                    : t("market.recommendByTask", { defaultValue: "根据最近任务：{{note}}", note: recommendZone.profileKeywords.join(" / ") }),
+                  description: recommendZoneNote(recommendZone, t),
                   items: recommendZone.items.map((e) => ({ ref: e.ref, required: false })),
                 });
-                // 自适应推荐卡默认全勾（为任务挑的、且都是未装件；微调是减法）。
+                // 自适应推荐卡默认全勾（为项目挑的、且都是未装件；微调是减法）。
                 // 它发起的那一轮还在途时接着看它：勾选保持原样。
                 if (!resumesRun("bundle-dynamic")) setBundleChecked(new Set(recommendZone.items.map((e) => e.ref)));
               }}
@@ -1064,19 +1162,16 @@ export function PluginMarketPanel({
                 </span>
               </div>
               <div className="max-w-64 truncate text-2xs text-muted-foreground">
-                {recommendZone.byWorkspace
-                  ? t("market.recommendByProject", { defaultValue: "项目特征：{{basis}}", basis: recommendZone.basis })
-                  : recommendZone.profileKeywords.length > 0
-                    ? recommendZone.profileKeywords.join(" / ")
-                    : t("market.recommendHint", "按最近任务挑选的组合")}
+                {recommendZoneNote(recommendZone, t)}
               </div>
             </button>
           )}
-          {bundles.map((b) => (
+          {orderedBundles.map(({ bundle: b, complete }) => (
             <button
               key={b.id}
               type="button"
               data-bundle-card={b.scene}
+              data-bundle-complete={complete ? "" : undefined}
               onClick={() => {
                 setBundleOpen(b);
                 // 入门套装默认勾必备（粗场景兜底；细分由自适应推荐承担）。
@@ -1088,9 +1183,17 @@ export function PluginMarketPanel({
                 scene === b.scene
                   ? "border-primary/60 bg-primary/10"
                   : "border-l2 hover:border-primary/40",
+                complete && "opacity-60",
               )}
             >
-              <div className="text-xs font-medium text-foreground">{b.title}</div>
+              <div className="text-xs font-medium text-foreground">
+                {b.title}
+                {complete && (
+                  <span className="ml-1.5 text-2xs font-normal text-muted-foreground">
+                    {t("market.bundleComplete", "已装齐")}
+                  </span>
+                )}
+              </div>
               <div className="text-2xs text-muted-foreground">
                 {t("market.bundleItems", { defaultValue: "{{n}} 项", n: b.items.length })} · {b.description}
               </div>
@@ -1098,6 +1201,7 @@ export function PluginMarketPanel({
           ))}
         </div>
       )}
+
 
       {/* 工具行（十四轮 UI 统一，业界通行布局：筛选 chips 在左、搜索框恒
           最右、结构各页签恒定）：场景筛选（精选/技能）或分类筛选（扩展）；
@@ -1116,7 +1220,7 @@ export function PluginMarketPanel({
                   className={cn(
                     "rounded-full border px-2 py-0.5 transition-colors",
                     scene === s.id
-                      ? "border-primary/60 bg-primary/10 text-primary"
+                      ? "border-primary/60 bg-primary/10 text-primary-ink"
                       : "border-l2 text-muted-foreground hover:border-primary/40",
                   )}
                 >
@@ -1134,7 +1238,7 @@ export function PluginMarketPanel({
                   className={cn(
                     "rounded-full border px-2 py-0.5 transition-colors",
                     extCategory === c
-                      ? "border-primary/60 bg-primary/10 text-primary"
+                      ? "border-primary/60 bg-primary/10 text-primary-ink"
                       : "border-l2 text-muted-foreground hover:border-primary/40",
                   )}
                 >
@@ -1220,7 +1324,8 @@ export function PluginMarketPanel({
           {curated
             .filter((e) => {
               const q = curatedKw.trim().toLowerCase();
-              return !q || [e.title, e.description, e.id].join(" ").toLowerCase().includes(q);
+              // v0.10.1 需求5 H1：标签补成了「说出口的话」，搜索也按标签匹配。
+              return !q || [e.title, e.description, e.id, ...(e.tags ?? [])].join(" ").toLowerCase().includes(q);
             })
             .map((entry) => {
             const state = installedStateOf(`curated:${entry.id}`);
@@ -1246,6 +1351,12 @@ export function PluginMarketPanel({
                   {entry.scenes.length > 0 && (
                     <span className="text-2xs text-muted-foreground/70">
                       {entry.scenes.map((s) => t(`scenes.${s}`, s)).join(" · ")}
+                    </span>
+                  )}
+                  {/* v0.10.1 需求5 H2：没指定场景的非必需件按「通用」进所有场景（主题不标）。 */}
+                  {entry.scenes.length === 0 && isGeneralCurated(entry) && (
+                    <span className="text-2xs text-muted-foreground/70" data-market-general="">
+                      {t("scenes.general", "通用")}
                     </span>
                   )}
                   <span className="flex-1" />
@@ -1299,7 +1410,7 @@ export function PluginMarketPanel({
           {(curatedKw.trim()
             ? curated.filter((e) => {
                 const q = curatedKw.trim().toLowerCase();
-                return [e.title, e.description, e.id].join(' ').toLowerCase().includes(q);
+                return [e.title, e.description, e.id, ...(e.tags ?? [])].join(' ').toLowerCase().includes(q);
               }).length === 0
             : curated.length === 0) &&
             !loading && (
@@ -1328,7 +1439,7 @@ export function PluginMarketPanel({
                 data-installed-state={state}
               >
                 <div className="flex items-center gap-2">
-                  <Package className="h-4 w-4 shrink-0 text-primary/70" />
+                  <Package className="h-4 w-4 shrink-0 text-primary-ink/70" />
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={pkg.name}>
                     {pkg.name}
                   </span>
@@ -1448,7 +1559,7 @@ export function PluginMarketPanel({
                       data-installed-state={state}
                     >
                       <div className="flex items-center gap-2">
-                        <Package className="h-4 w-4 shrink-0 text-primary/70" />
+                        <Package className="h-4 w-4 shrink-0 text-primary-ink/70" />
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={entry.name}>{entry.name}</span>
                         <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground">{entry.category}</span>
                       </div>
@@ -1475,7 +1586,7 @@ export function PluginMarketPanel({
                           className="h-6 px-1.5 text-2xs text-muted-foreground"
                           aria-label={t("market.detail", "详情")}
                           title={t("market.detail", "详情")}
-                          onClick={() => setExtDetailEntry(entry)}
+                          onClick={() => openExtDetail(entry)}
                         >
                           <Info className="h-3 w-3" />
                         </Button>
@@ -1637,12 +1748,13 @@ export function PluginMarketPanel({
                                     await load();
                                     return;
                                   }
-                                  // v0.9.8 需求4：装后引导卡（扩展源）——GUI 适配入口。
+                                  // 装后引导卡（扩展源）——GUI 适配入口；走全局出口
+                                  // （v0.10.1 需求5 F1）。
                                   const gs = await guiStateFor(source);
                                   const stopped = result.kind === "installed"
                                     ? result.stopped.join(t("common.listSeparator", "、"))
                                     : "";
-                                  setGuideCard({
+                                  showInstallGuide([{
                                     title: extensionDisplayName(source),
                                     kind: "extension",
                                     description:
@@ -1653,7 +1765,7 @@ export function PluginMarketPanel({
                                     packageName: source,
                                     guiAdaptable: !gs.providedBy && !gs.noneeded,
                                     providedBy: gs.providedBy,
-                                  });
+                                  }]);
                                   refreshExtGui();
                                   await load();
                                   onChanged?.();
@@ -1712,7 +1824,7 @@ export function PluginMarketPanel({
                   data-installed-state={state}
                 >
                   <div className="flex items-center gap-2">
-                    <Package className="h-4 w-4 shrink-0 text-primary/70" />
+                    <Package className="h-4 w-4 shrink-0 text-primary-ink/70" />
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={pkg.name}>
                       {pkg.name}
                     </span>
@@ -1778,17 +1890,17 @@ export function PluginMarketPanel({
                                 await load();
                                 return;
                               }
-                              // v0.9.8 需求4：装后引导卡（扩展检索源）——GUI 适配入口
-                              //（D4-8b：已适配重装态改示 providedBy）。
+                              // 装后引导卡（扩展检索源）——GUI 适配入口（D4-8b：已适配
+                              // 重装态改示 providedBy）；走全局出口（v0.10.1 需求5 F1）。
                               const gs = await guiStateFor(source);
-                              setGuideCard({
+                              showInstallGuide([{
                                 title: pkg.name,
                                 kind: "extension",
                                 description: pkg.description || t("market.guideExtensionDesc", "具备后台能力，装后经 GUI 适配生成界面插件"),
                                 packageName: source,
                                 guiAdaptable: !gs.providedBy && !gs.noneeded,
                                 providedBy: gs.providedBy,
-                              });
+                              }]);
                               refreshExtGui();
                               await load();
                             } catch (e) {
@@ -1832,7 +1944,7 @@ export function PluginMarketPanel({
                   data-installed-state={state}
                 >
                   <div className="flex items-center gap-2">
-                    <Bot className="h-4 w-4 shrink-0 text-primary/70" />
+                    <Bot className="h-4 w-4 shrink-0 text-primary-ink/70" />
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={skill.name}>
                       {skill.name}
                     </span>
@@ -1928,7 +2040,7 @@ export function PluginMarketPanel({
             <>
               <DialogHeader>
                 <DialogTitle className="flex items-start gap-2">
-                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-primary/70" />
+                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink/70" />
                   {/* 包名可能很长（@scope/pkg）——允许换行显示全名，不截断。 */}
                   <span className="min-w-0 break-all">{extDetailEntry.name}</span>
                 </DialogTitle>
@@ -1991,7 +2103,7 @@ export function PluginMarketPanel({
             <>
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
-                  <Bot className="h-4 w-4 text-primary/70" />
+                  <Bot className="h-4 w-4 text-primary-ink/70" />
                   {skillDetail.name}
                   <span className="font-mono text-xs text-muted-foreground">v{skillDetail.version}</span>
                 </DialogTitle>
@@ -2110,9 +2222,10 @@ export function PluginMarketPanel({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-xs text-foreground">{info.title}</span>
-                      <span className="shrink-0 font-mono text-2xs text-amber-500">
-                        {"★".repeat(Math.max(1, Math.min(5, info.stars)))}
-                      </span>
+                      <StarsWithBasis
+                        entry={{ ref: item.ref, stars: info.stars, stars_basis: info.starsBasis, stars_note: info.starsNote }}
+                        t={t}
+                      />
                     </span>
                     <span className="text-2xs text-muted-foreground">
                       {info.kindName}
@@ -2135,7 +2248,7 @@ export function PluginMarketPanel({
                       </span>
                     )}
                   </span>
-                  {runState === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
+                  {runState === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
                   {runState === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600" />}
                   {runState === "ok" && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />}
                   {runState === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-destructive" />}
@@ -2220,19 +2333,8 @@ export function PluginMarketPanel({
         </DialogContent>
       </Dialog>
 
-      {/* v0.9.8 需求4：装后引导卡（三源统一，fixed toast 非阻断） */}
-      {guideCard && (
-        <InstallGuideCard
-          info={guideCard}
-          onNavigateConfig={onNavigateConfig}
-          onGuiAdapt={
-            onLaunchDescribe && guideCard.guiAdaptable
-              ? () => onLaunchDescribe(buildGuiAdaptText(guideCard))
-              : undefined
-          }
-          onClose={() => setGuideCard(null)}
-        />
-      )}
+      {/* 装后引导卡的宿主在应用层（features/equipment/guide-card 的 InstallGuideHost）：
+          v0.10.1 需求5 F1 起市场页只把「装了什么」交给全局出口，这里不再挂卡。 */}
     </div>
   );
 }

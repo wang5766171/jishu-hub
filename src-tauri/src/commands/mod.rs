@@ -7,6 +7,8 @@ pub(crate) mod command_center_launcher;
 pub(crate) mod config;
 pub(crate) mod custom_commands;
 pub(crate) mod env_check;
+// v0.10.1 需求5：插件推荐——项目画像与货架的命令面（数据与规则在 agent::project_profile / equipment_db）。
+pub(crate) mod equip;
 // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（系统 git 的结果，不引 git 库）。
 pub(crate) mod git_branch;
 // v0.10.1 需求2：git 分支浮层的「Worktree」一栏（逻辑在 crate::git_worktree 与智能体的 adapter）。

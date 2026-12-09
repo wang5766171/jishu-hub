@@ -111,6 +111,18 @@ pub enum Commands {
         #[command(subcommand)]
         action: SkillAction,
     },
+
+    /// Plugin and skill search for recommendations (search).
+    Equip {
+        #[command(subcommand)]
+        action: EquipAction,
+    },
+
+    /// Project tags used by plugin recommendations (tags).
+    Project {
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
 }
 
 // ── Agent ────────────────────────────────────────────────────────────────────
@@ -596,6 +608,69 @@ pub enum SkillAction {
     Status,
 }
 
+// ── Equip（插件与技能检索）/ Project（项目标签）──────────────────────────────
+// 帮助文案（`///` 文档注释）是给智能体和人看的：只写功能是什么、什么时候用，
+// 统一英文（help_text_carries_no_internal_notes 守卫）；出处与内部编号留在普通
+// `//` 注释里。`--json` 是全局参数，两个子命令都认。
+
+#[derive(Subcommand, Debug)]
+pub enum EquipAction {
+    /// Search official plugins, the skill market and the extension catalog in one go.
+    /// Use it when a task needs a capability that is not installed yet and the
+    /// candidate list you were given does not cover it. Refs in the results
+    /// (curated:<id>, skillhub:<slug>, pi:<source>) go straight into a
+    /// recommendation block. Results are cached for 10 minutes.
+    #[command(arg_required_else_help = true)]
+    Search {
+        /// Keywords to search for (1-5 keywords, at least 2 characters each,
+        /// separated by spaces).
+        #[arg(value_name = "KEYWORD", required = true, num_args = 1..=5)]
+        keywords: Vec<String>,
+
+        /// Where to search: all, skillhub or piindex (official plugins are
+        /// always searched).
+        #[arg(long, default_value = "all")]
+        source: String,
+
+        /// Maximum number of results (1-20).
+        #[arg(long, default_value_t = crate::agent::equip_search::DEFAULT_LIMIT, value_name = "N")]
+        limit: u8,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProjectAction {
+    /// Show the tags of a project and where each tag came from (file / agent /
+    /// manual). Tags are what plugin recommendations for a new conversation are
+    /// matched against.
+    Tags {
+        #[command(subcommand)]
+        action: Option<ProjectTagsAction>,
+
+        /// Project path (absolute, or "." for the current directory).
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProjectTagsAction {
+    /// Add tags to a project. Use it while working, once you have confirmed what
+    /// the project is for or which domain it belongs to and its tags do not say
+    /// so yet. Tags can only be added, never removed. Specific tags help
+    /// ("rust", "video editing"); vague ones do not ("project", "stuff").
+    Add {
+        /// Tags to add, separated by spaces (no commas).
+        #[arg(value_name = "TAG", required = true)]
+        tags: Vec<String>,
+
+        /// Project path (defaults to the current directory). Quote a path that
+        /// contains spaces: --project "D:\my project".
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +743,62 @@ mod tests {
             bad.is_empty(),
             "帮助文案里有内部备注或中文：\n{}",
             bad.join("\n")
+        );
+    }
+
+    /// 两个新子命令的写法（B01-CU-12）：标签是位置参数可以多个、中文标签、
+    /// `--project` 带空格的路径不被拆开、不带 `--project` 取当前目录、全局 `--json`。
+    #[test]
+    fn equip_and_project_commands_parse() {
+        let cli = Cli::try_parse_from([
+            "jishu-cli",
+            "project",
+            "tags",
+            "add",
+            "rust",
+            "记账工具",
+            "--project",
+            r"C:\work\my project",
+            "--json",
+        ])
+        .unwrap();
+        assert!(cli.json, "--json 是全局参数，子命令后面也认");
+        match cli.command {
+            Commands::Project {
+                action: ProjectAction::Tags { action: Some(ProjectTagsAction::Add { tags, project }), .. },
+            } => {
+                assert_eq!(tags, ["rust", "记账工具"]);
+                assert_eq!(project.as_deref(), Some(r"C:\work\my project"), "带空格的路径不被拆开");
+            }
+            other => panic!("{other:?}"),
+        }
+        // 只看标签：不带 add；--project 缺省为当前目录。
+        match Cli::try_parse_from(["jishu-cli", "project", "tags", "--json"]).unwrap().command {
+            Commands::Project { action: ProjectAction::Tags { action: None, project } } => {
+                assert!(project.is_none());
+            }
+            other => panic!("{other:?}"),
+        }
+        // 检索：1–5 个关键词、--source、--limit。
+        match Cli::try_parse_from([
+            "jishu-cli", "equip", "search", "rust", "tauri", "--source", "skillhub", "--limit", "12",
+        ])
+        .unwrap()
+        .command
+        {
+            Commands::Equip {
+                action: EquipAction::Search { keywords, source, limit },
+            } => {
+                assert_eq!(keywords, ["rust", "tauri"]);
+                assert_eq!(source, "skillhub");
+                assert_eq!(limit, 12);
+            }
+            other => panic!("{other:?}"),
+        }
+        // 不带关键词、超过 5 个关键词：命令行层面就拒。
+        assert!(Cli::try_parse_from(["jishu-cli", "equip", "search"]).is_err());
+        assert!(
+            Cli::try_parse_from(["jishu-cli", "equip", "search", "a1", "a2", "a3", "a4", "a5", "a6"]).is_err()
         );
     }
 }

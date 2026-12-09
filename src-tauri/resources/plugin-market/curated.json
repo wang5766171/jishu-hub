@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "comment": "v0.9.7 需求3 C2-①/C3/C4 单一真源：默认安装集（required=19；2026-11-14 实测对齐时为 20，v0.10.0 任务看板随现有任务实现清除后减一）+ 市场精选 + 场景推荐。场景 id 与前端 src/lib/plugin-scenes.ts 共用（programming/office/education/video/data/content）。名单依据 docs/v0.9.7/插件清单-待决策.md §2（用户 2026-11-08 勾选定案）。v0.9.8 需求5（合并版）：tags=能力标签、stars=星级（5=hub 自产 / 4=官方钉版实测通过）——装备档案的官方固化层；bundles 段职责=首启入门套装（粗场景兜底，细分场景由 agent 运行时自适应组套）。v0.10.1 需求1 C-3：混合插件样例「回合花销」转正成内置件（session.turn-cost，builtin-ts），按需求默认装，required=20。",
+    "comment": "v0.9.7 需求3 C2-①/C3/C4 单一真源：默认安装集（required=19；2026-11-14 实测对齐时为 20，v0.10.0 任务看板随现有任务实现清除后减一）+ 市场精选 + 场景推荐。场景 id 与前端 src/lib/plugin-scenes.ts 共用（programming/office/education/video/data/content）。名单依据 docs/v0.9.7/插件清单-待决策.md §2（用户 2026-11-08 勾选定案）。v0.9.8 需求5（合并版）：tags=能力标签、stars=星级（5=hub 自产 / 4=官方钉版实测通过）——装备档案的官方固化层；bundles 段职责=首启入门套装（粗场景兜底，细分场景由 agent 运行时自适应组套）。v0.10.1 需求1 C-3：混合插件样例「回合花销」转正成内置件（session.turn-cost，builtin-ts），按需求默认装，required=20。v0.10.1 需求5：可推荐官方件的 tags 补成「用户会说出口的话」（输入匹配靠它），写后诊断加泛标签「开发」；没指定场景的非必需件按「通用」进所有场景（安装引导、市场场景筛选），主题类（composed-theme）不进任何推荐面，市场「全部」里照常可装可卸。",
     "scenes": ["programming", "office", "education", "video", "data", "content", "custom"]
   },
   "entries": [
@@ -25,16 +25,16 @@
     { "id": "session.html-render", "kind": "composed", "title": "HTML 实时渲染", "description": "消息中的 HTML（完整文档与卡片片段）按内容高度直接渲染", "category": "render", "scenes": [], "usage_hint": "把这个卡片用 HTML 直接渲染出来", "required": true, "tags": ["HTML渲染", "卡片渲染"], "stars": 5 },
     { "id": "session.image-dispatch", "kind": "composed", "title": "图片识图路由", "description": "主模型不支持识图时，把图片委派给识图工具或子代理；都失败会如实告知", "category": "tool", "scenes": [], "usage_hint": "发一张截图给它，识别里面的内容", "required": true, "tags": ["识图", "图片识别", "看截图"], "stars": 5 },
 
-    { "id": "pi-lens", "kind": "pi-package", "title": "写后诊断", "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码（编程场景推荐）", "category": "foundation", "scenes": ["programming"], "required": false, "usage_hint": "写完这段代码做一次体检，再按符号找一下 login 的定义", "tags": ["代码检查", "找定义", "写后诊断", "修bug"], "stars": 4 },
+    { "id": "pi-lens", "kind": "pi-package", "title": "写后诊断", "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码（编程场景推荐）", "category": "foundation", "scenes": ["programming"], "required": false, "usage_hint": "写完这段代码做一次体检，再按符号找一下 login 的定义", "tags": ["代码检查", "代码体检", "找定义", "写后诊断", "修bug", "静态检查", "review", "开发"], "stars": 4 },
 
     { "id": "session.theme-midnight", "kind": "composed-theme", "title": "午夜蓝主题", "description": "官方示范主题（深蓝夜色配色），可禁用、可复制派生", "category": "theme", "scenes": [], "required": false, "usage_hint": "切换到午夜蓝主题看看效果", "tags": ["深色主题", "换配色"], "stars": 5 },
-    { "id": "session.video-maker", "kind": "composed", "title": "视频生成助手", "description": "视频创作流水线样例（需求讨论 → 分镜 → 素材 → 生成）", "category": "sample", "scenes": ["video"], "required": false, "usage_hint": "帮我从分镜脚本开始做一支短视频", "tags": ["视频生成", "短视频", "分镜"], "stars": 5 },
-    { "id": "session.outline", "kind": "composed", "title": "会话大纲", "description": "面板列出每轮问答大纲，点击跳转", "category": "session", "scenes": [], "required": false, "usage_hint": "打开大纲面板，带我回顾这轮都聊了什么", "tags": ["会话大纲", "回顾对话"], "stars": 5 },
-    { "id": "session.navigation", "kind": "composed", "title": "会话导航列", "description": "左缘快速跳转到每轮提问位置", "category": "session", "scenes": [], "required": false, "usage_hint": "用左缘导航列跳回第一问的位置", "tags": ["快速跳转", "会话导航"], "stars": 5 },
-    { "id": "session.tool-stats", "kind": "composed", "title": "工具统计", "description": "统计本会话工具调用总数、失败数与分布", "category": "session", "scenes": [], "required": false, "usage_hint": "统计一下这次会话都调用了哪些工具", "tags": ["工具统计", "调用统计"], "stars": 5 },
-    { "id": "session.desktop-notify", "kind": "composed", "title": "桌面通知", "description": "回合完成、需审批时发系统通知（窗口失焦时也通知）", "category": "session", "scenes": [], "required": false, "usage_hint": "把任务挂后台跑，完成时发系统通知叫我", "tags": ["桌面通知", "任务提醒"], "stars": 5 },
-    { "id": "session.interaction-render", "kind": "composed", "title": "交互问答卡", "description": "把交互问答块渲染成统一样式的卡片，含选项与已选高亮", "category": "render", "scenes": [], "required": false, "usage_hint": "用选项卡的方式向我确认方案选型", "tags": ["交互卡片", "选项卡"], "stars": 5 },
-    { "id": "session.usage", "kind": "builtin-ts", "title": "用量成本面板", "description": "显示 token、成本、会话排行与趋势", "category": "session", "scenes": [], "required": false, "usage_hint": "打开用量面板，看看最近的成本趋势", "tags": ["用量统计", "成本", "token统计"], "stars": 5 }
+    { "id": "session.video-maker", "kind": "composed", "title": "视频生成助手", "description": "视频创作流水线样例（需求讨论 → 分镜 → 素材 → 生成）", "category": "sample", "scenes": ["video"], "required": false, "usage_hint": "帮我从分镜脚本开始做一支短视频", "tags": ["视频生成", "短视频", "分镜", "做视频", "产品视频", "视频脚本"], "stars": 5 },
+    { "id": "session.outline", "kind": "composed", "title": "会话大纲", "description": "面板列出每轮问答大纲，点击跳转", "category": "session", "scenes": [], "required": false, "usage_hint": "打开大纲面板，带我回顾这轮都聊了什么", "tags": ["会话大纲", "回顾对话", "大纲", "聊了什么", "对话目录", "总结前面"], "stars": 5 },
+    { "id": "session.navigation", "kind": "composed", "title": "会话导航列", "description": "左缘快速跳转到每轮提问位置", "category": "session", "scenes": [], "required": false, "usage_hint": "用左缘导航列跳回第一问的位置", "tags": ["快速跳转", "会话导航", "导航列", "跳回", "回到上面"], "stars": 5 },
+    { "id": "session.tool-stats", "kind": "composed", "title": "工具统计", "description": "统计本会话工具调用总数、失败数与分布", "category": "session", "scenes": [], "required": false, "usage_hint": "统计一下这次会话都调用了哪些工具", "tags": ["工具统计", "调用统计", "用了哪些工具", "工具调用次数"], "stars": 5 },
+    { "id": "session.desktop-notify", "kind": "composed", "title": "桌面通知", "description": "回合完成、需审批时发系统通知（窗口失焦时也通知）", "category": "session", "scenes": [], "required": false, "usage_hint": "把任务挂后台跑，完成时发系统通知叫我", "tags": ["桌面通知", "任务提醒", "通知我", "完成后叫我", "提醒我", "挂后台", "系统通知"], "stars": 5 },
+    { "id": "session.interaction-render", "kind": "composed", "title": "交互问答卡", "description": "把交互问答块渲染成统一样式的卡片，含选项与已选高亮", "category": "render", "scenes": [], "required": false, "usage_hint": "用选项卡的方式向我确认方案选型", "tags": ["交互卡片", "选项卡", "选项确认", "让它问我", "用选项确认"], "stars": 5 },
+    { "id": "session.usage", "kind": "builtin-ts", "title": "用量成本面板", "description": "显示 token、成本、会话排行与趋势", "category": "session", "scenes": [], "required": false, "usage_hint": "打开用量面板，看看最近的成本趋势", "tags": ["用量统计", "用量面板", "成本", "token统计", "token 用量", "花了多少", "花费"], "stars": 5 }
   ],
   "bundles": [
     { "id": "bundle-programming", "scene": "programming", "title": "编程入门套装", "description": "写后体检，编程场景起步组合", "items": [

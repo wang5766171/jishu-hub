@@ -52,7 +52,7 @@
   "jishu-cli-guide": {
     "en": {
       "display_name": "jishu CLI guide",
-      "description": "Guide to the jishu-cli command line: registering and managing plugins, MCP servers and skills, and checking hub status"
+      "description": "Guide to the jishu-cli command line: registering and managing plugins, MCP servers and skills, checking hub status, searching plugins and skills to recommend (equip search), and tagging projects (project tags)"
     }
   },
   "mcp-create-tool": {

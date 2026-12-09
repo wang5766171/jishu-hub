@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
-import { Check, Copy, Pencil, Trash2 } from "lucide-react";
+import { Check, Copy, Loader2, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ContentBlock, Message } from "@/types";
 import { InlineImages, stripImagePrompt } from "./inline-image";
@@ -338,6 +338,8 @@ const TextBlock = memo(function TextBlock({
   // 每换一次搜索词所有文字块都会重渲染。
   const highlightActive = useContext(SearchHighlightModeContext);
   const plainQuery = highlightActive ? "" : query;
+  // 推荐块的「整理中」占位要翻译（见下方分段渲染处）。
+  const { t } = useTranslation();
   if (dark) {
     const display = stripImagePrompt(text);
     // v0.8.1 需求7（28f37e8e 形态）：用户文本块内联渲染（span 而非 div），
@@ -362,8 +364,10 @@ const TextBlock = memo(function TextBlock({
   // 限次硬闸补丁：同一条消息内只有**首个**推荐块渲染成卡（卡自身的
   // count 检查是异步的，同屏并发 mount 会双双通过——同消息多块在此处
   // 同步拦死；跨消息的块因时间差由卡的 count 检查兜住）。
+  // v0.10.1 需求5 S4：流式输出时还没写完的推荐块收进一个「整理中」的占位，
+  // 不画写了一半的原文；写完（下一帧）换成卡片。
   const segments = extractEquipSegments(text);
-  if (segments.some((s) => s.type === "recommend")) {
+  if (segments.some((s) => s.type === "recommend" || s.type === "recommend-pending")) {
     let recommendSeen = false;
     return (
       <div className="markdown-prose overflow-hidden">
@@ -385,6 +389,19 @@ const TextBlock = memo(function TextBlock({
             return <div key={i} className="my-1 text-xs text-muted-foreground">·</div>;
           }
           recommendSeen = true;
+          if (seg.type === "recommend-pending") {
+            return (
+              <div
+                key={i}
+                data-equip-recommend="pending"
+                data-no-search=""
+                className="my-1 flex items-center gap-1.5 rounded-[8px] border border-l1 bg-[var(--tool-card-bg)] px-3 py-2 text-xs text-muted-foreground"
+              >
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t("equip.recommendPending", "正在整理插件推荐…")}
+              </div>
+            );
+          }
           return <EquipRecommendCard key={i} payload={seg.payload} />;
         })}
       </div>

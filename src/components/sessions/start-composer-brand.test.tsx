@@ -81,8 +81,11 @@ describe("新对话页空态的品牌区", () => {
     expect(chatPage).toContain("showSceneSuggest={showStartComposer}");
   });
 
-  it("SC-4 现有的两个入口还在：场景推荐条（输入区里）和装后引导卡（插件市场页）", () => {
-    expect(read("components/sessions/chat-input.tsx")).toMatch(/data-scene-suggest=\{sceneSuggest\.origin\}/);
-    expect(read("pages/plugin-market.tsx")).toMatch(/<InstallGuideCard\b/);
+  it("SC-4 现有的两个入口还在：场景推荐条（输入区里）和装后引导卡", () => {
+    // v0.10.1 需求5：建议条写的是依据（basis：输入 / 项目），不再是旧的数据源分级（origin）；
+    // 装后引导卡从市场页提成全局出口——宿主挂在应用层，市场页把「装了什么」交给出口。
+    expect(read("components/sessions/chat-input.tsx")).toMatch(/data-scene-suggest=\{sceneSuggest\.basis\}/);
+    expect(read("app.tsx")).toMatch(/<InstallGuideHost\b/);
+    expect(read("pages/plugin-market.tsx")).toMatch(/showInstallGuide\(/);
   });
 });

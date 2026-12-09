@@ -8,7 +8,7 @@ icon = "terminal"
 category = "core"
 
 [skill]
-description = "jishu hub 命令行（jishu-cli）使用指南——需要把插件/MCP/Skill 注册进 jishu hub、查询或管理 hub 状态时使用。覆盖 plugins add/get/update/list/enable/disable/remove、mcp 与 skill 服务命令、plugin.toml 写法与生效流程。"
+description = "jishu hub 命令行（jishu-cli）使用指南——需要把插件/MCP/Skill 注册进 jishu hub、查询或管理 hub 状态时使用；任务需要还没装的能力时检索插件与技能（equip search）、给项目打标签（project tags）也用它。覆盖 plugins add/get/update/list/enable/disable/remove、mcp 与 skill 服务命令、equip search、project tags、plugin.toml 写法与生效流程。"
 body = '''
 # jishu-cli 使用指南（jishu hub 的命令行入口，与 GUI 同源落盘）
 
@@ -21,6 +21,16 @@ body = '''
 - `jishu-cli plugins enable|disable <id>`：启停插件
 - `jishu-cli plugins remove <id>`：卸载插件（核心引擎与系统插件不可卸载）
 - `jishu-cli mcp status` / `skill status`：查看 MCP/Skill 服务状态与已注册清单
+- `jishu-cli equip search <关键词…> [--source all|skillhub|piindex] [--limit N] --json`：一次查完官方插件、技能市场与扩展库。任务需要某个还没装的能力、手头的候选目录里没有时用它；结果里每件的 ref 可直接写进推荐块。关键词 1–5 个、每个至少 2 个字符；同一组关键词 10 分钟内走缓存；某一路查不成不影响其它路（输出的 failed 里写明）。
+- `jishu-cli project tags [--project <路径>] --json`：看一个项目的标签和每个标签的来源
+- `jishu-cli project tags add <标签…> [--project <路径>] --json`：给项目加标签。干活时确认了这个项目是做什么的 / 属于哪个领域，而它的标签里没有，就用它补上（可以一次加多个）；文件识别只管「用什么写的」，这一步补的是「是做什么的」。标签只能加、不能删。
+
+## 给项目打标签的写法
+
+- 标签写具体的（「rust」「视频剪辑」「记账工具」），不写空泛的（「项目」「东西」）；
+- 标签是位置参数，多个之间用空格分开，不用逗号；
+- `--project` 缺省是当前目录；路径带空格要加引号：`jishu-cli project tags add 记账工具 --project "D:\我的 项目"`；
+- 拿不准项目是做什么的、或这次任务和项目用途无关时不打。
 
 ## 创建插件的完整流程
 

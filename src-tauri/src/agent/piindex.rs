@@ -422,7 +422,8 @@ pub async fn piindex_refresh() -> Result<Vec<PiindexEntry>, String> {
 }
 
 /// 检索：关键词命中站点预拼的中文英文全文（data-search）+ 名称/包名
-/// （大小写不敏感；空关键词返回全量）。
+/// （大小写不敏感；空关键词返回全量）。v0.10.1 需求5：中文说明也参与——
+/// 「中文说明里有这个词」的卡此前搜不到。
 pub async fn piindex_search(keyword: Option<&str>) -> Result<Vec<PiindexEntry>, String> {
     let list = fetch_list().await?;
     let Some(kw) = keyword.filter(|k| !k.trim().is_empty()) else {
@@ -434,11 +435,19 @@ pub async fn piindex_search(keyword: Option<&str>) -> Result<Vec<PiindexEntry>, 
         .filter(|e| {
             e.search_text.to_lowercase().contains(&kw)
                 || e.name.to_lowercase().contains(&kw)
+                || e.description.to_lowercase().contains(&kw)
                 || e.npm_package
                     .as_deref()
                     .is_some_and(|p| p.to_lowercase().contains(&kw))
         })
         .collect())
+}
+
+/// 整份目录（内存缓存 → 当日磁盘缓存命中就不联网；都没有才拉一次）。给检索
+/// 函数（v0.10.1 需求5 `equip search` 与首条消息的预检索）用：那边按自己的
+/// 命中规则在清单上筛，不走上面的子串检索。
+pub async fn piindex_entries() -> Result<Vec<PiindexEntry>, String> {
+    fetch_list().await
 }
 
 // ── 扩展（pi packages）检测/批量更新 ──

@@ -3,6 +3,19 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PluginMarketPanel, formatCount } from "./plugin-market";
+// v0.10.1 需求5 F1：装后引导卡的宿主提到了应用层，市场页只把「装了什么」交给全局出口。
+// 这里把宿主和市场页一起渲染，用例里对引导卡的断言照旧。
+import { InstallGuideHost, dismissInstallGuide } from "@/features/equipment/guide-card";
+
+const renderMarket = (props: { onChanged?: () => void } = {}) => {
+  dismissInstallGuide();
+  return render(
+    <>
+      <PluginMarketPanel {...props} />
+      <InstallGuideHost />
+    </>,
+  );
+};
 
 const invokeCommand = vi.hoisted(() => vi.fn());
 
@@ -86,7 +99,7 @@ describe("场景套装一键安装（需求5）", () => {
   };
 
   const openBundleDialog = async () => {
-    render(<PluginMarketPanel onChanged={() => {}} />);
+    renderMarket({ onChanged: () => {} });
     const card = await waitFor(() => {
       const el = [...document.querySelectorAll("[data-bundle-card]")][0] as HTMLElement | undefined;
       if (!el) throw new Error("bundle card not rendered yet");
@@ -263,8 +276,8 @@ describe("场景套装一键安装（需求5）", () => {
 /** v0.9.8 评审修复轮 R1：推荐文案（R1-6）、套装弹层重开（R1-7）、引导卡文案（R1-8）。 */
 describe("评审修复轮 R1：市场推荐与套装弹层", () => {
   const curatedProgramming = [
-    { id: "item-a", kind: "agent", title: "件甲", description: "d", category: "c", scenes: ["programming"], required: false },
-    { id: "item-b", kind: "agent", title: "件乙", description: "d", category: "c", scenes: ["programming"], required: false },
+    { id: "item-a", kind: "agent", title: "件甲", description: "d", category: "c", scenes: ["programming"], required: false, tags: ["代码检查"] },
+    { id: "item-b", kind: "agent", title: "件乙", description: "d", category: "c", scenes: ["programming"], required: false, tags: ["流程规划"] },
   ];
   const BUNDLE_A = {
     id: "bundle-a", scene: "programming", title: "套装甲", description: "甲",
@@ -321,33 +334,34 @@ describe("评审修复轮 R1：市场推荐与套装弹层", () => {
     await i18n.changeLanguage("zh");
   });
 
-  it("U7-1 项目特征命中：推荐卡与弹层描述是实际特征文字，不露占位符、不套「根据最近任务」", async () => {
+  it("U7-1 项目标签命中：推荐卡与弹层描述是实际命中的标签，不露占位符、不套「根据最近任务」", async () => {
     setup({
       load_last_project: "enc-project",
-      workspace_scene: { scene: "programming", basis: ["代码仓库", "package.json"] },
+      // v0.10.1 需求5 M1：推荐区改用最近活跃项目的项目标签。
+      project_profile_get: { project_path: "D:/p", display_path: "D:/p", tags: [{ tag: "代码检查", source: "file", at: 1 }], removed: [], updated_at: 1 },
     });
-    render(<PluginMarketPanel onChanged={() => {}} />);
+    renderMarket({ onChanged: () => {} });
     const card = await waitFor(() => {
       const el = document.querySelector('[data-bundle-card="dynamic"]') as HTMLElement | null;
       if (!el) throw new Error("推荐卡未渲染");
       return el;
     });
-    expect(card.textContent).toContain("项目特征：代码仓库 / package.json");
-    expect(card.textContent).not.toContain("{basis}");
+    expect(card.textContent).toContain("适合这个项目：代码检查");
+    expect(card.textContent).not.toContain("{tags}");
 
     fireEvent.click(card);
     await waitFor(() => {
       expect(document.querySelector("[data-bundle-dialog]")).toBeTruthy();
     });
     const dialogText = document.querySelector("[data-bundle-dialog]")!.textContent ?? "";
-    expect(dialogText).toContain("根据项目特征：代码仓库 / package.json");
+    expect(dialogText).toContain("适合这个项目：代码检查");
     expect(dialogText).not.toContain("根据最近任务");
-    expect(dialogText).not.toContain("{basis}");
+    expect(dialogText).not.toContain("{tags}");
   });
 
   it("U8-1 套装装完关掉再开另一个：是全新一轮——有安装入口，不停在上次汇总", async () => {
     setup({});
-    render(<PluginMarketPanel onChanged={() => {}} />);
+    renderMarket({ onChanged: () => {} });
     await waitFor(() => {
       expect(document.querySelectorAll("[data-bundle-card]").length).toBe(2);
     });
@@ -397,11 +411,14 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     { id: "item-e", kind: "agent", title: "件戊", description: "d", category: "c", scenes: [], required: false, tags: ["文档编写"], stars: 4 },
     { id: "item-f", kind: "agent", title: "件己", description: "d", category: "c", scenes: [], required: false, tags: ["测试用例"], stars: 4 },
   ];
-  const PROFILE = {
-    session_id: "s-prev",
-    scene: "programming",
+  /** 最近活跃项目的画像：六个标签各对上一件官方件。
+   *  （v0.10.1 需求5：推荐区改用项目标签；旧的任务画像不再参与自动推荐。） */
+  const PROJECT_PROFILE = {
+    project_path: "D:/p",
+    display_path: "D:/p",
     updated_at: 1,
-    keywords: ["任务拆解", "流程规划", "需求讨论", "代码检查", "文档编写", "测试用例"],
+    removed: [],
+    tags: ["任务拆解", "流程规划", "需求讨论", "代码检查", "文档编写", "测试用例"].map((tag, i) => ({ tag, source: "file", at: i })),
   };
   /** 后端检出工具撞名时的返回（tag=status）：已回滚、实际没装，等用户决断。 */
   const CONFLICT = {
@@ -549,7 +566,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       }],
       skillhub_installed: { "slug-c": "1.0.0" },
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     expect(rowOf("slug-c").textContent).toContain("已安装");
     expect(checkboxOf("slug-c").disabled).toBe(true);
@@ -568,7 +585,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       }],
       pi_package_installed_sources: ["npm:pkg-x@1.0.0"],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     expect(rowOf("npm:pkg-x").textContent).toContain("已安装");
     expect(checkboxOf("npm:pkg-x").disabled).toBe(true);
@@ -591,7 +608,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       skillhub_installed: { "slug-c": "1.0.0" },
       pi_package_installed_sources: ["npm:pkg-x@1.0.0"],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     const btn = dialogButton("全部已安装") as HTMLButtonElement | undefined;
     expect(btn).toBeTruthy();
@@ -610,7 +627,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         items: [{ ref: "curated:item-a", required: true }, { ref: "skillhub:slug-c", required: false }],
       }],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await waitFor(() => expect(document.querySelector('[data-bundle-card="programming"]')).toBeTruthy());
     fireEvent.click(tabButton("技能市场"));
     await waitFor(() => expect(callsOf("skillhub_list").length).toBeGreaterThan(0));
@@ -629,10 +646,12 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         installed.add(String(args.pluginId));
         return "installed";
       }
-      if (cmd === "task_profile_latest") return PROFILE;
+      // v0.10.1 需求5：推荐区按项目标签匹配（画像不再参与）。
+      if (cmd === "load_last_project") return "enc-project";
+      if (cmd === "project_profile_get") return PROJECT_PROFILE;
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("dynamic");
     for (const name of ["件甲", "件乙", "件丙", "件己"]) expect(dialogText()).toContain(name);
     // 只装前两件
@@ -664,7 +683,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       }
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("技能市场"));
     const install = await screen.findByRole("button", { name: "安装" });
     // 卡片渲染之后，这件技能在别的入口被装上（卡片还停在「未装」）
@@ -678,9 +697,11 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "安装" }));
     });
-    // 执行时读台账发现已装：没有发起安装（已装的技能再装一次会把技能目录整目录重写）
-    await waitFor(() => expect(document.querySelector('[data-install-guide="skill"]')).toBeTruthy());
+    // 执行时读台账发现已装：没有发起安装（已装的技能再装一次会把技能目录整目录重写）。
+    // v0.10.1 需求5 F1：执行时已装的不算这次装的，不出引导卡——用「装完后刷新了一次清单」当走完的信号。
+    await waitFor(() => expect(callsOf("skillhub_list").length).toBeGreaterThan(1));
     expect(callsOf("skillhub_install")).toHaveLength(0);
+    expect(document.querySelector("[data-install-guide]")).toBeNull();
   });
 
   it("M2-1 套装弹层：扩展撞名 → 弹确认卡；取消 → 该件未安装、不算成功", async () => {
@@ -690,7 +711,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         items: [{ ref: "pi:npm:pkg-x", required: true }],
       }],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     const card = await confirmCard("能力重叠：pkg-x");
@@ -723,7 +744,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         items: [{ ref: "pi:npm:pkg-x", required: true }],
       }],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     const card = await confirmCard("能力重叠：pkg-x");
@@ -744,7 +765,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       if (cmd === "pi_package_install_online") return CONFLICT;
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     const install = await screen.findByRole("button", { name: "安装" });
     await act(async () => {
@@ -768,7 +789,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       }
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     const install = await screen.findByRole("button", { name: "安装" });
     await act(async () => {
@@ -787,7 +808,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       if (cmd === "pi_package_install_online") return CONFLICT;
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     const install = await screen.findByRole("button", { name: "安装" });
     await act(async () => {
@@ -809,7 +830,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       if (cmd === "pi_package_install_confirmed") return { disabled: [{ opponent_display: "联网搜索" }] };
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     const install = await screen.findByRole("button", { name: "安装" });
     await act(async () => {
@@ -887,7 +908,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     const slow = deferred<string>();
     const ledger = slowBackend(installed, slow);
     const onChanged = vi.fn();
-    render(<PluginMarketPanel onChanged={onChanged} />);
+    renderMarket({ onChanged });
     await openCard("programming");
     await clickInstall();
     // 第二件安装中（它的安装调用已发出、还没返回）
@@ -925,7 +946,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     const slow = deferred<string>();
     slowBackend(installed, slow);
     const onChanged = vi.fn();
-    render(<PluginMarketPanel onChanged={onChanged} />);
+    renderMarket({ onChanged });
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(installIds()).toContain("item-b"));
@@ -949,7 +970,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     const installed = new Set<string>();
     const slow = deferred<string>();
     slowBackend(installed, slow);
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(installIds()).toContain("item-b"));
@@ -975,7 +996,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     const installed = new Set<string>();
     const slow = deferred<string>();
     slowBackend(installed, slow);
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(installIds()).toContain("item-b"));
@@ -1005,7 +1026,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     const installed = new Set<string>();
     const slow = deferred<string>();
     slowBackend(installed, slow, [BUNDLE3, BUNDLE_SHARED]);
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(installIds()).toContain("item-b"));
@@ -1036,7 +1057,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     const installed = new Set<string>();
     const slow = deferred<string>();
     slowBackend(installed, slow);
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(installIds()).toContain("item-b"));
@@ -1081,7 +1102,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
   it("P2-6-U1 台账读不到：精选卡片显示「状态未知」、不出安装入口；页顶有提示与重试，恢复后能装", async () => {
     const state = ledgerState();
     state.ok = false;
-    render(<PluginMarketPanel />);
+    renderMarket();
     await waitFor(() => expect(noticeOf("page")).toBeTruthy());
     // 修前：读不到按空集算，卡片显示未安装并给出「安装」（点了才被执行器拦下）
     for (const id of ["item-a", "item-b", "item-c"]) expectUnknown(`curated:${id}`);
@@ -1107,7 +1128,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       if (cmd === "skillhub_list") return { entries: [SKILL_ENTRY], total: 1, page: 1, page_size: 20 };
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     await waitFor(() => expect(marketCard("curated:pi-lens")).toBeTruthy());
     await waitFor(() => expect(marketCard("pi:npm:pkg-x")).toBeTruthy());
@@ -1130,7 +1151,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       }
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     await waitFor(() => expect(marketCard("pi:npm:pkg-y")).toBeTruthy());
     expectUnknown("pi:npm:pkg-y");
@@ -1145,7 +1166,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         items: [{ ref: "curated:item-a", required: true }, { ref: "curated:item-b", required: false }],
       }],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     for (const name of ["件甲", "件乙"]) {
       expect(rowOf(name).textContent).toContain("状态未知");
@@ -1170,7 +1191,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
   it("P2-6-U4 首次读取还没回来：不下结论——不出卡片、不出「状态未知」、不出提示", async () => {
     const state = ledgerState();
     state.pending = true;
-    render(<PluginMarketPanel />);
+    renderMarket();
     await act(async () => {
       await new Promise((r) => setTimeout(r, 40));
     });
@@ -1184,7 +1205,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
 
   it("P2-2b-U1 精选卡片安装经统一出口：带安装链信息，装完出引导卡", async () => {
     setup();
-    render(<PluginMarketPanel />);
+    renderMarket();
     await waitFor(() => expect(cardButton("curated:item-a", "安装")).toBeTruthy());
     await act(async () => {
       fireEvent.click(cardButton("curated:item-a", "安装")!);
@@ -1199,7 +1220,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
   it("P2-2b-U2 精选卡片：执行时已装 → 不发安装调用，卡片变已安装", async () => {
     const installed = new Set<string>();
     setup((cmd) => (cmd === "plugin_list" ? { plugins: [...installed].map((id) => ({ id })) } : undefined));
-    render(<PluginMarketPanel />);
+    renderMarket();
     await waitFor(() => expect(marketCard("curated:item-a")?.getAttribute("data-installed-state")).toBe("missing"));
     // 卡片渲染之后，这件在别的入口被装上（卡片还停在「未装」）
     installed.add("item-a");
@@ -1213,7 +1234,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
   it("P2-2b-U3 精选卡片：执行时台账读不到 → 页顶报错（清洗后的文字），不发安装调用", async () => {
     let readable = true;
     setup((cmd) => (cmd === "plugin_list" ? (readable ? { plugins: [] } : Promise.reject("boom")) : undefined));
-    render(<PluginMarketPanel />);
+    renderMarket();
     await waitFor(() => expect(cardButton("curated:item-a", "安装")).toBeTruthy());
     readable = false;
     await act(async () => {
@@ -1245,7 +1266,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         items: [{ ref: "pi:npm:pkg-x", required: true }],
       }],
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(callsOf("pi_package_install_online")).toHaveLength(1));
@@ -1277,7 +1298,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
       if (cmd === "skillhub_install") return Promise.reject("[x] 下载失败（ECONNRESET）");
       return undefined;
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("技能市场"));
     const install = await screen.findByRole("button", { name: "安装" });
     await act(async () => {
@@ -1304,7 +1325,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
         }],
       },
     );
-    render(<PluginMarketPanel />);
+    renderMarket();
     await openCard("programming");
     await clickInstall();
     await waitFor(() => expect(dialogText()).toContain("安装完成"));
@@ -1330,30 +1351,31 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
   it("M8-1 切换界面语言后，推荐卡与弹层描述跟着变", async () => {
     setup(undefined, {
       load_last_project: "enc-project",
-      workspace_scene: { scene: "programming", basis: ["代码仓库", "package.json"] },
+      // v0.10.1 需求5 M1：推荐区改用最近活跃项目的项目标签。
+      project_profile_get: { project_path: "D:/p", display_path: "D:/p", tags: [{ tag: "代码检查", source: "file", at: 1 }], removed: [], updated_at: 1 },
     });
-    render(<PluginMarketPanel />);
+    renderMarket();
     const card = await waitFor(() => {
       const el = document.querySelector('[data-bundle-card="dynamic"]') as HTMLElement | null;
       if (!el) throw new Error("推荐卡未渲染");
       return el;
     });
-    expect(card.textContent).toContain("项目特征：代码仓库 / package.json");
+    expect(card.textContent).toContain("适合这个项目：代码检查");
     await act(async () => {
       await i18n.changeLanguage("en");
     });
-    expect(card.textContent).toContain("Project signals: ");
-    expect(card.textContent).not.toContain("项目特征：");
+    expect(card.textContent).toContain("Fits this project: ");
+    expect(card.textContent).not.toContain("适合这个项目：");
     fireEvent.click(card);
     await waitFor(() => expect(dialog()).toBeTruthy());
-    expect(dialogText()).toContain("Based on your project: ");
-    expect(dialogText()).not.toContain("根据项目特征：");
+    expect(dialogText()).toContain("Fits this project: ");
+    expect(dialogText()).not.toContain("适合这个项目：");
     await i18n.changeLanguage("zh");
   });
 
   it("M9-1 精选页签上点「查看」：切到扩展生态页签并显示新目录", async () => {
     setup((cmd) => (cmd === "piindex_search" ? [PIINDEX_ENTRY] : undefined));
-    render(<PluginMarketPanel />);
+    renderMarket();
     const handler = await waitFor(() => {
       const call = listenMock.mock.calls.find(([event]) => event === "piindex-updated");
       if (!call) throw new Error("未订阅 piindex-updated");
@@ -1375,7 +1397,7 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
 
   it("U9-1 装后引导卡的可见文字不含引擎代号", async () => {
     setup((cmd) => (cmd === "piindex_search" ? [PIINDEX_ENTRY] : undefined));
-    render(<PluginMarketPanel />);
+    renderMarket();
     fireEvent.click(tabButton("扩展生态"));
     const install = await screen.findByRole("button", { name: "安装" });
     await act(async () => {

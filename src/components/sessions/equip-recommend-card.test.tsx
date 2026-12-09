@@ -4,7 +4,7 @@
  * 对应 M-用例清单 M1-9 / M2-7 / M2-8 / M3-5。确认卡用真实组件。
  */
 import i18n from "@/i18n";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EquipRecommendCard, EquipSessionContext } from "./equip-recommend-card";
 
@@ -200,5 +200,60 @@ describe("会话推荐卡 · 安装结果如实落行", () => {
     // 修前：卡上是「[install_failed] 安装失败（npm ERR! network）」原文
     const reason = rowOf("pkg-x").querySelector(".break-all")?.textContent ?? "";
     expect(reason).toBe("安装失败");
+  });
+});
+
+/** v0.10.1 需求5 F1 / H3：装完出汇总引导卡（与其他入口同一个出口）；星级旁标依据。 */
+describe("会话推荐卡 · 装完有下文与星级依据（v0.10.1 需求5）", () => {
+  beforeEach(() => {
+    invokeCommand.mockReset();
+  });
+
+  const SHELF_ROW = {
+    ref: "skillhub:skill-b", title: "技能乙", tags: ["视频"], stars: 4,
+    stars_basis: "skillhub-score", source: "lazy", installed_at: null, description: "技能乙的说明", stars_note: "1234.5",
+  };
+
+  it("F1 装成的几件出一张汇总引导卡；撞名取消的不算", async () => {
+    const { peekInstallGuide, dismissInstallGuide } = await import("@/features/equipment/guide-card");
+    // 全局出口是模块级的：上面 M2-8 装成的那件还留在卡上，先清掉。
+    dismissInstallGuide();
+    setup({ onCommand: (cmd) => (cmd === "equipment_tags_list" ? [SHELF_ROW] : undefined) });
+    renderCard([
+      { ref: "curated:item-a", reason: "r" },
+      { ref: "skillhub:skill-b", reason: "r" },
+    ]);
+    await waitFor(() => expect(card()).toBeTruthy());
+    // H3：官方件标「官方」，第三方件标「技能市场评分 N」。
+    expect(rowOf("件甲").textContent).toContain("官方");
+    expect(rowOf("技能乙").textContent).toContain("技能市场评分 1234.5");
+    await act(async () => {
+      fireEvent.click(cardButton("安装选中项")!);
+    });
+    await waitFor(() => expect(card()?.textContent).toContain("安装完成：成功 2 项"));
+    expect(peekInstallGuide().map((info) => [info.title, info.kind])).toEqual([
+      ["件甲", "plugin"],
+      ["技能乙", "skill"],
+    ]);
+    expect(peekInstallGuide()[1].description).toBe("技能乙的说明");
+    dismissInstallGuide();
+
+    // 撞名后取消：一件都没装成，不出卡。
+    dismissInstallGuide();
+    cleanup();
+    invokeCommand.mockReset();
+    setup({ onCommand: (cmd) => (cmd === "pi_package_install_online" ? CONFLICT : undefined) });
+    renderCard([{ ref: "pi:npm:pkg-x", reason: "r" }]);
+    await waitFor(() => expect(card()).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(cardButton("安装选中项")!);
+    });
+    const title = await screen.findByText("能力重叠：pkg-x");
+    const dialog = title.closest('[role="dialog"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    });
+    await waitFor(() => expect(card()?.textContent).toContain("未安装 1 项"));
+    expect(peekInstallGuide()).toEqual([]);
   });
 });

@@ -25,6 +25,9 @@ import {
 import { buildCatalog } from "@/features/equipment/match";
 import { fetchInstalledRefs, isInstalledRef } from "@/features/equipment/installed";
 import { kindNameOf, useEquipmentRunner } from "@/features/equipment/runner";
+// v0.10.1 需求5 F1 / H3：装完出引导卡（与其他入口同一个出口）；星级旁标依据。
+import { showGuideForRefs } from "@/features/equipment/guide-card";
+import { StarsWithBasis } from "@/features/equipment/stars";
 // 分段函数与载荷类型在下层（src/lib/equip-segments.ts）：搜索文本也要按同一个分段取。
 // 这里再导出，既有导入方不用改。
 import { extractEquipSegments, type EquipRecommendPayload } from "@/lib/equip-segments";
@@ -33,16 +36,6 @@ export type { EquipRecommendItem, EquipRecommendPayload, EquipSegment } from "@/
 
 /** 会话 id 供给（MessageView 提供127；TextBlock 深层消费免逐层透传）。 */
 export const EquipSessionContext = createContext<string | null>(null);
-
-/** ★ 星级渲染（设计内定：卡上可见，兼排序权重）。 */
-function Stars({ n }: { n: number }) {
-  return (
-    <span className="shrink-0 font-mono text-2xs text-amber-500" title={`${n}/5`}>
-      {"★".repeat(Math.max(1, Math.min(5, n)))}
-      <span className="text-muted-foreground/30">{"★".repeat(5 - Math.max(1, Math.min(5, n)))}</span>
-    </span>
-  );
-}
 
 interface CardRow {
   ref: string;
@@ -162,6 +155,27 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
     return rows.filter((r) => checked.has(r.ref) && !settled.has(r.ref)).map((r) => r.ref);
   }, [rows, checked, runner.statuses]);
 
+  // v0.10.1 需求5 F1：这一轮落定时，装成的几件出一张汇总引导卡（装了什么 /
+  // 要不要配置 / 怎么用）——与其他入口同一个出口。每一轮只出一次；一件都没装成不出。
+  //（钩子必须在前面的提前返回之前：下面按 phase 有几处 return。）
+  const settledRun = !runner.running && runner.statuses.length > 0;
+  const guideShownForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settledRun) return;
+    const installed = runner.statuses.filter((s) => s.state === "ok");
+    const runKey = installed.map((s) => s.ref).join("\n");
+    if (installed.length === 0 || guideShownForRef.current === runKey) return;
+    guideShownForRef.current = runKey;
+    void showGuideForRefs(
+      installed.map((s) => {
+        const row = rows.find((r) => r.ref === s.ref);
+        return { ref: s.ref, title: row?.entry.title, description: row?.entry.description };
+      }),
+    );
+    // 只在「落定」那一刻看一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledRun]);
+
   if (phase === "hidden" || phase === "loading") return null;
 
   if (phase === "limited") {
@@ -172,7 +186,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
     );
   }
 
-  const done = !runner.running && runner.statuses.length > 0;
+  const done = settledRun;
   const okCount = runner.statuses.filter((s) => s.state === "ok").length;
   const failed = runner.statuses.filter((s) => s.state === "fail");
   const skipped = runner.statuses.filter((s) => s.state === "skipped");
@@ -186,7 +200,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
       data-no-search=""
     >
       <div className="flex items-center gap-1.5 bg-primary/10 px-3 py-2">
-        <Sparkles className="h-3.5 w-3.5 text-primary" />
+        <Sparkles className="h-3.5 w-3.5 text-primary-ink" />
         <span className="text-xs font-semibold">{t("equip.recommendTitle", "为这个任务推荐插件")}</span>
       </div>
       <div className="space-y-1 px-3 py-2">
@@ -215,7 +229,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-xs font-medium text-foreground">{row.entry.title}</span>
-                  <Stars n={row.entry.stars} />
+                  <StarsWithBasis entry={row.entry} t={t} />
                   <span className="shrink-0 text-2xs text-muted-foreground">
                     {kindNameOf(row.ref, row.entry.kind, t)}
                   </span>
@@ -250,7 +264,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                   <span className="mt-0.5 block text-2xs text-amber-600">{t("equip.installConfirm", "需确认")}</span>
                 )}
               </span>
-              {st?.state === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
+              {st?.state === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
               {st?.state === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600" />}
               {st?.state === "ok" && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />}
               {st?.state === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-destructive" />}

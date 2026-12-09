@@ -43,8 +43,10 @@ export interface RunnerResult {
   cancel: () => void;
   /** 只重试失败项（成功历史 merge 保留）。 */
   retryFailed: () => void;
-  /** 完成回调（全量落定：成功/失败汇总后触发一次）。 */
-  setOnDone: (cb: (() => void) | null) => void;
+  /** 完成回调（全量落定：成功/失败汇总后触发一次）。参数是这一轮落定后的全部
+   *  行状态——调用方在回调里读 state 是旧的（最后一次 setState 还没渲染），
+   *  「装成了哪几件」要从参数里拿（v0.10.1 需求5 F1：装完出汇总引导卡）。 */
+  setOnDone: (cb: ((finalStatuses: readonly RunStatus[]) => void) | null) => void;
   /** v0.9.8 评审修复轮 R1-7：结束本次运行——结果清空，回到未开始态。一次
    *  运行的结果只属于消费方的一次使用（如弹层的一次打开）；关闭时调用，
    *  下次打开是全新一轮。
@@ -68,7 +70,7 @@ export function useEquipmentRunner(): RunnerResult {
   const generation = useRef(0);
   // 各 ref 的安装 meta，跨多轮累计（重试时按 ref 取回）。
   const metaByRefRef = useRef(new Map<string, InstallMeta | undefined>());
-  const onDoneRef = useRef<(() => void) | null>(null);
+  const onDoneRef = useRef<((finalStatuses: readonly RunStatus[]) => void) | null>(null);
   // 当前运行的写入口（cancel 经它改行状态——镜像与状态不会走岔）。
   const activeApplyRef = useRef<((fn: (rows: RunStatus[]) => RunStatus[]) => void) | null>(null);
   const { ask, dialogNode: conflictDialogNode } = useConflictAsker();
@@ -125,7 +127,7 @@ export function useEquipmentRunner(): RunnerResult {
     if (generation.current === generationAtStart) {
       runningRef.current = false;
       setRunning(false);
-      onDoneRef.current?.();
+      onDoneRef.current?.(current);
     }
     if (activeApplyRef.current === apply) activeApplyRef.current = null;
   }, []);
@@ -172,7 +174,7 @@ export function useEquipmentRunner(): RunnerResult {
     void execute(items, base);
   }, [execute, statuses]);
 
-  const setOnDone = useCallback((cb: (() => void) | null) => {
+  const setOnDone = useCallback((cb: ((finalStatuses: readonly RunStatus[]) => void) | null) => {
     onDoneRef.current = cb;
   }, []);
 

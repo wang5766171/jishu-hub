@@ -97,6 +97,15 @@ const click = async (el: Element) => {
 };
 const next = () => click(screen.getByText("下一步"));
 
+/** 选中「编程」场景。v0.10.1 需求5 G1 起场景卡会回填上一次选过的（向导的
+ *  holder 是模块级的，跨用例留着）：已经选中的卡点一下反而是取消——所以点完看
+ *  「下一步」可不可点，不可点就再点回去。 */
+const pickScene = async () => {
+  const card = await screen.findByText("编程");
+  await click(card);
+  if ((screen.getByText("下一步") as HTMLButtonElement).disabled) await click(card);
+};
+
 /** 从头走到第③步：环境就绪 → 选「编程」场景 → 下一步。
  *  同一条用例里可以走两遍（第二次 = 应用没重启时重走引导）：先卸掉上一个向导。 */
 const toRecommendStep = async () => {
@@ -105,7 +114,7 @@ const toRecommendStep = async () => {
   const proceed = await screen.findByRole("button", { name: "下一步" });
   await waitFor(() => expect(proceed).toBeEnabled());
   await click(proceed);
-  await click(await screen.findByText("编程"));
+  await pickScene();
   await next();
   await screen.findByText("按需配齐插件");
 };
@@ -134,8 +143,11 @@ describe("新手引导 · 已装的件不重装、不默认勾（P1-2）", () =>
     expect(boxOf("技能-sa-fresh").checked).toBe(true);
     await next();
     await installSettled();
-    // 已装的技能没有再装一遍（后端对已装技能的「安装」是整目录删了重写）
-    expect(callsOf("skillhub_install")).toEqual([["skillhub_install", { slug: "sa-fresh", meta: { via: "manual" } }]]);
+    // 已装的技能没有再装一遍（后端对已装技能的「安装」是整目录删了重写）。
+    // v0.10.1 需求5 G2：安装来源记 onboarding（此前缺省记成了手动）。
+    expect(callsOf("skillhub_install")).toEqual([
+      ["skillhub_install", { slug: "sa-fresh", meta: { via: "onboarding", title: "技能-sa-fresh" } }],
+    ]);
     expect(row("技能-sa-fresh").getAttribute("data-row-state")).toBe("done");
   });
 
@@ -264,8 +276,8 @@ describe("新手引导 · 默认勾选按设计生效（P1-2 实施中查出的�
     await click(boxOf("件八"));
     expect(boxOf("件八").checked).toBe(false);
     await click(screen.getByText("上一步"));
-    // 场景步重挂载后选择是空的——重新选同一个场景再进下一步
-    await click(screen.getByText("编程"));
+    // 场景步重挂载后：卡上回填着刚才选的场景（v0.10.1 需求5 G1）——重新选同一个场景再进下一步
+    await pickScene();
     await next();
     await screen.findByText("按需配齐插件");
     await waitFor(() => expect(row("件八")).toBeTruthy());

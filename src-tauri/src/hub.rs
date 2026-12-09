@@ -120,12 +120,15 @@ pub struct AppState {
     /// 所以 None / Some(false) = 关（默认），Some(true) = 开。
     #[serde(default)]
     pub ambient_light: Option<bool>,
-    // ── v0.9.8 需求5（合并版）：装备推荐配置（六键；None = 默认开/1/含第三方）──
     /// v0.10.1 需求1 D-7：界面密度（compact 紧凑 / standard 标准 / comfortable 宽松）。
     /// 它是全局外观偏好，不随主题走。None = 没设置过（界面按标准处理）；只存上面三个值，
     /// 别的在落盘前就拦住。
     #[serde(default)]
     pub density: Option<String>,
+    // ── v0.9.8 需求5（合并版）：装备推荐配置（六键）。总开关 None = 关
+    //（v0.10.1 需求5 起默认关闭、可手动打开：推荐是纯自动的，为了公开透明，
+    // 装上不推任何东西，用户在安装引导或管理页打开后才开始）；其余五键
+    // None = 开 / 1 / 含第三方——总开关一开，各处按默认值运作。──
     #[serde(default)]
     pub equip_recommend_enabled: Option<bool>,
     #[serde(default)]
@@ -150,10 +153,12 @@ pub struct EquipRecommendConfig {
     pub third_party: bool,
 }
 
+/// 默认构造：总开关关，其余开。读不到配置（文件损坏等）时按它处理——读不到
+/// 按关，不按全开。
 impl Default for EquipRecommendConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             session_card: true,
             session_limit: 1,
             input_bar: true,
@@ -166,7 +171,8 @@ impl Default for EquipRecommendConfig {
 impl EquipRecommendConfig {
     pub fn from_state(s: &AppState) -> Self {
         Self {
-            enabled: s.equip_recommend_enabled.unwrap_or(true),
+            // 从没设置过 = 关（v0.10.1 需求5：默认关闭，可手动打开）。
+            enabled: s.equip_recommend_enabled.unwrap_or(false),
             session_card: s.equip_recommend_session_card.unwrap_or(true),
             session_limit: s
                 .equip_recommend_session_limit

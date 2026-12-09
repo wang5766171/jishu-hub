@@ -1,0 +1,1032 @@
+{
+  "_comment": "插件推荐匹配的共用样例：hub 侧（Rust 单测，编译期内嵌）与前端（match.ts 单测）各跑一遍，结果必须逐条相同。term_cases 是命中规则的最小样例（词 → 被找的文本）；rank_cases 是整条打分排序（catalog 条目、项目标签、输入、已装与排除、上限 → 期望的有序 ref 清单）。改规则先在这里加样例。",
+  "term_cases": [
+    {
+      "term": "分镜",
+      "haystack": "视频分镜脚本",
+      "hit": true
+    },
+    {
+      "term": "rust",
+      "haystack": "rust-backend",
+      "hit": true
+    },
+    {
+      "term": "rust",
+      "haystack": "trust",
+      "hit": false
+    },
+    {
+      "term": "rust",
+      "haystack": "用 Rust 写的",
+      "hit": true
+    },
+    {
+      "term": "ts",
+      "haystack": "typescript 项目",
+      "hit": true
+    },
+    {
+      "term": "typescript",
+      "haystack": "tsconfig 和 TS",
+      "hit": true
+    },
+    {
+      "term": "py",
+      "haystack": "python",
+      "hit": true
+    },
+    {
+      "term": "golang",
+      "haystack": "go.mod",
+      "hit": true
+    },
+    {
+      "term": "go",
+      "haystack": "going go",
+      "hit": true
+    },
+    {
+      "term": "go",
+      "haystack": "golang",
+      "hit": true
+    },
+    {
+      "term": "rn",
+      "haystack": "react-native",
+      "hit": true
+    },
+    {
+      "term": "k8s",
+      "haystack": "kubernetes 集群",
+      "hit": true
+    },
+    {
+      "term": "提醒我",
+      "haystack": "做完提醒我一下",
+      "hit": true
+    },
+    {
+      "term": "ai",
+      "haystack": "said detail",
+      "hit": false
+    },
+    {
+      "term": "ppt",
+      "haystack": "帮我做个PPT模板",
+      "hit": true
+    },
+    {
+      "term": "c",
+      "haystack": "c++ 与 c 语言",
+      "hit": true
+    },
+    {
+      "term": "c",
+      "haystack": "cpp",
+      "hit": false
+    },
+    {
+      "term": "next",
+      "haystack": "nextjs",
+      "hit": false
+    },
+    {
+      "term": "rust",
+      "haystack": "rust.",
+      "hit": true
+    },
+    {
+      "term": "",
+      "haystack": "rust",
+      "hit": false
+    },
+    {
+      "term": "token 用量",
+      "haystack": "看看 token 用量",
+      "hit": true
+    },
+    {
+      "term": "token 用量",
+      "haystack": "看看token用量",
+      "hit": false
+    },
+    {
+      "term": "review",
+      "haystack": "帮我 review 一下",
+      "hit": true
+    },
+    {
+      "term": "review",
+      "haystack": "preview",
+      "hit": false
+    }
+  ],
+  "generic_cases": [
+    {
+      "tag": "开发",
+      "generic": true
+    },
+    {
+      "tag": "工具",
+      "generic": true
+    },
+    {
+      "tag": "rust",
+      "generic": false
+    },
+    {
+      "tag": "桌面应用",
+      "generic": false
+    }
+  ],
+  "rank_cases": [
+    {
+      "name": "input_hit_ranks_first_then_generic_project_tag",
+      "catalog": [
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "curated:session.desktop-notify",
+          "kind": "composed",
+          "title": "桌面通知",
+          "tags": [
+            "桌面通知",
+            "任务提醒",
+            "通知我",
+            "完成后叫我",
+            "提醒我",
+            "挂后台",
+            "系统通知"
+          ],
+          "stars": 5,
+          "description": "回合完成、需审批时发系统通知（窗口失焦时也通知）"
+        },
+        {
+          "ref": "curated:session.tool-stats",
+          "kind": "composed",
+          "title": "工具统计",
+          "tags": [
+            "工具统计",
+            "调用统计",
+            "用了哪些工具",
+            "工具调用次数"
+          ],
+          "stars": 5,
+          "description": "统计本会话工具调用总数、失败数与分布"
+        }
+      ],
+      "project_tags": [
+        "rust",
+        "开发"
+      ],
+      "input": "做完提醒我",
+      "expected": [
+        "curated:session.desktop-notify",
+        "curated:pi-lens"
+      ]
+    },
+    {
+      "name": "specific_project_tag_beats_generic_and_unrelated_is_dropped",
+      "catalog": [
+        {
+          "ref": "skillhub:rust-helper",
+          "title": "rust-helper",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.5,
+          "description": "rust 项目的测试与调试助手"
+        },
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "skillhub:tauri-widgets",
+          "title": "tauri-widgets",
+          "tags": [
+            "tauri"
+          ],
+          "stars": 3,
+          "score": 4.7,
+          "description": "tauri 桌面组件合集"
+        }
+      ],
+      "project_tags": [
+        "rust",
+        "开发"
+      ],
+      "input": "",
+      "expected": [
+        "skillhub:rust-helper",
+        "curated:pi-lens"
+      ]
+    },
+    {
+      "name": "no_project_tags_and_no_input_gives_nothing",
+      "catalog": [
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "curated:session.desktop-notify",
+          "kind": "composed",
+          "title": "桌面通知",
+          "tags": [
+            "桌面通知",
+            "任务提醒",
+            "通知我",
+            "完成后叫我",
+            "提醒我",
+            "挂后台",
+            "系统通知"
+          ],
+          "stars": 5,
+          "description": "回合完成、需审批时发系统通知（窗口失焦时也通知）"
+        },
+        {
+          "ref": "curated:session.tool-stats",
+          "kind": "composed",
+          "title": "工具统计",
+          "tags": [
+            "工具统计",
+            "调用统计",
+            "用了哪些工具",
+            "工具调用次数"
+          ],
+          "stars": 5,
+          "description": "统计本会话工具调用总数、失败数与分布"
+        }
+      ],
+      "project_tags": [],
+      "input": "",
+      "expected": []
+    },
+    {
+      "name": "project_tags_that_match_nothing_give_nothing",
+      "catalog": [
+        {
+          "ref": "curated:session.tool-stats",
+          "kind": "composed",
+          "title": "工具统计",
+          "tags": [
+            "工具统计",
+            "调用统计",
+            "用了哪些工具",
+            "工具调用次数"
+          ],
+          "stars": 5,
+          "description": "统计本会话工具调用总数、失败数与分布"
+        },
+        {
+          "ref": "skillhub:video-cut",
+          "title": "video-cut",
+          "tags": [
+            "视频剪辑"
+          ],
+          "stars": 3,
+          "score": 4.9,
+          "description": "视频剪辑流程"
+        }
+      ],
+      "project_tags": [
+        "rust"
+      ],
+      "input": "",
+      "expected": []
+    },
+    {
+      "name": "theme_is_never_a_candidate",
+      "catalog": [
+        {
+          "ref": "curated:session.theme-midnight",
+          "kind": "composed-theme",
+          "title": "午夜蓝主题",
+          "tags": [
+            "深色主题",
+            "换配色"
+          ],
+          "stars": 5,
+          "description": "官方示范主题"
+        },
+        {
+          "ref": "curated:session.outline",
+          "kind": "composed",
+          "title": "会话大纲",
+          "tags": [
+            "会话大纲",
+            "大纲",
+            "聊了什么"
+          ],
+          "stars": 5,
+          "description": "面板列出每轮问答大纲"
+        }
+      ],
+      "project_tags": [
+        "深色主题"
+      ],
+      "input": "换配色",
+      "expected": []
+    },
+    {
+      "name": "tie_broken_by_quality_signal",
+      "catalog": [
+        {
+          "ref": "curated:session.video-maker",
+          "kind": "composed",
+          "title": "视频生成助手",
+          "tags": [
+            "视频生成",
+            "短视频",
+            "分镜",
+            "做视频",
+            "产品视频",
+            "视频脚本"
+          ],
+          "stars": 5,
+          "description": "视频创作流水线样例"
+        },
+        {
+          "ref": "skillhub:video-tool",
+          "title": "video-tool",
+          "tags": [
+            "做视频"
+          ],
+          "stars": 3,
+          "score": 4.2,
+          "description": "短视频制作工具"
+        }
+      ],
+      "project_tags": [],
+      "input": "帮我做视频",
+      "expected": [
+        "curated:session.video-maker",
+        "skillhub:video-tool"
+      ]
+    },
+    {
+      "name": "third_party_quality_line",
+      "catalog": [
+        {
+          "ref": "skillhub:a",
+          "title": "a",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.9,
+          "description": ""
+        },
+        {
+          "ref": "skillhub:b",
+          "title": "b",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 2,
+          "description": "质量一般"
+        },
+        {
+          "ref": "skillhub:c",
+          "title": "c",
+          "tags": [
+            "rust"
+          ],
+          "stars": 4,
+          "score": 4.8,
+          "description": "不错"
+        },
+        {
+          "ref": "skillhub:d",
+          "title": "d",
+          "tags": [
+            "rust"
+          ],
+          "stars": 5,
+          "score": 4.9,
+          "description": "很好"
+        }
+      ],
+      "project_tags": [
+        "rust"
+      ],
+      "input": "",
+      "expected": [
+        "skillhub:d",
+        "skillhub:c"
+      ]
+    },
+    {
+      "name": "abbreviations_count_as_the_same_word",
+      "catalog": [
+        {
+          "ref": "skillhub:ts-pro",
+          "title": "ts-pro",
+          "tags": [
+            "typescript"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "typescript 工具箱"
+        },
+        {
+          "ref": "skillhub:rust-pro",
+          "title": "rust-pro",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.9,
+          "description": "rust 工具箱"
+        }
+      ],
+      "project_tags": [
+        "ts"
+      ],
+      "input": "",
+      "expected": [
+        "skillhub:ts-pro"
+      ]
+    },
+    {
+      "name": "english_words_match_whole_word_only",
+      "catalog": [
+        {
+          "ref": "skillhub:trust",
+          "title": "trust",
+          "tags": [
+            "trust"
+          ],
+          "stars": 3,
+          "score": 4.9,
+          "description": "trust"
+        },
+        {
+          "ref": "skillhub:rust-backend",
+          "title": "rust-backend",
+          "tags": [
+            "backend"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "rust backend toolkit"
+        }
+      ],
+      "project_tags": [
+        "rust"
+      ],
+      "input": "",
+      "expected": [
+        "skillhub:rust-backend"
+      ]
+    },
+    {
+      "name": "input_ascii_words_count_stop_words_do_not",
+      "catalog": [
+        {
+          "ref": "skillhub:readme-gen",
+          "title": "readme-gen",
+          "tags": [
+            "readme"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "为仓库生成 README 文档"
+        },
+        {
+          "ref": "skillhub:this-and-that",
+          "title": "this-and-that",
+          "tags": [
+            "generate",
+            "project"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "generate the project"
+        }
+      ],
+      "project_tags": [],
+      "input": "Help me generate the README for this project",
+      "expected": [
+        "skillhub:this-and-that",
+        "skillhub:readme-gen"
+      ]
+    },
+    {
+      "name": "limit_three_keeps_the_first_three_in_stable_order",
+      "catalog": [
+        {
+          "ref": "skillhub:m01",
+          "title": "m01",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 01"
+        },
+        {
+          "ref": "skillhub:m02",
+          "title": "m02",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 02"
+        },
+        {
+          "ref": "skillhub:m03",
+          "title": "m03",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 03"
+        },
+        {
+          "ref": "skillhub:m04",
+          "title": "m04",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 04"
+        },
+        {
+          "ref": "skillhub:m05",
+          "title": "m05",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 05"
+        },
+        {
+          "ref": "skillhub:m06",
+          "title": "m06",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 06"
+        },
+        {
+          "ref": "skillhub:m07",
+          "title": "m07",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 07"
+        },
+        {
+          "ref": "skillhub:m08",
+          "title": "m08",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 08"
+        },
+        {
+          "ref": "skillhub:m09",
+          "title": "m09",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 09"
+        },
+        {
+          "ref": "skillhub:m10",
+          "title": "m10",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 10"
+        }
+      ],
+      "project_tags": [
+        "开发"
+      ],
+      "input": "",
+      "limit": 3,
+      "expected": [
+        "skillhub:m01",
+        "skillhub:m02",
+        "skillhub:m03"
+      ]
+    },
+    {
+      "name": "limit_eight_keeps_the_first_eight_in_stable_order",
+      "catalog": [
+        {
+          "ref": "skillhub:m01",
+          "title": "m01",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 01"
+        },
+        {
+          "ref": "skillhub:m02",
+          "title": "m02",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 02"
+        },
+        {
+          "ref": "skillhub:m03",
+          "title": "m03",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 03"
+        },
+        {
+          "ref": "skillhub:m04",
+          "title": "m04",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 04"
+        },
+        {
+          "ref": "skillhub:m05",
+          "title": "m05",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 05"
+        },
+        {
+          "ref": "skillhub:m06",
+          "title": "m06",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 06"
+        },
+        {
+          "ref": "skillhub:m07",
+          "title": "m07",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 07"
+        },
+        {
+          "ref": "skillhub:m08",
+          "title": "m08",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 08"
+        },
+        {
+          "ref": "skillhub:m09",
+          "title": "m09",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 09"
+        },
+        {
+          "ref": "skillhub:m10",
+          "title": "m10",
+          "tags": [
+            "开发"
+          ],
+          "stars": 3,
+          "score": 4,
+          "description": "通用开发助手 10"
+        }
+      ],
+      "project_tags": [
+        "开发"
+      ],
+      "input": "",
+      "limit": 8,
+      "expected": [
+        "skillhub:m01",
+        "skillhub:m02",
+        "skillhub:m03",
+        "skillhub:m04",
+        "skillhub:m05",
+        "skillhub:m06",
+        "skillhub:m07",
+        "skillhub:m08"
+      ]
+    },
+    {
+      "name": "installed_refs_are_skipped",
+      "catalog": [
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "skillhub:rust-helper",
+          "title": "rust-helper",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.5,
+          "description": "rust 助手"
+        },
+        {
+          "ref": "skillhub:rust-two",
+          "title": "rust-two",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.6,
+          "description": "另一个 rust 助手"
+        }
+      ],
+      "project_tags": [
+        "rust",
+        "开发"
+      ],
+      "input": "",
+      "installed": [
+        "skillhub:rust-helper"
+      ],
+      "expected": [
+        "skillhub:rust-two",
+        "curated:pi-lens"
+      ]
+    },
+    {
+      "name": "official_only_drops_third_party",
+      "catalog": [
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "skillhub:rust-helper",
+          "title": "rust-helper",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.5,
+          "description": "rust 助手"
+        }
+      ],
+      "project_tags": [
+        "rust",
+        "开发"
+      ],
+      "input": "",
+      "official_only": true,
+      "expected": [
+        "curated:pi-lens"
+      ]
+    },
+    {
+      "name": "excluded_refs_are_skipped",
+      "catalog": [
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "skillhub:rust-helper",
+          "title": "rust-helper",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.5,
+          "description": "rust 助手"
+        },
+        {
+          "ref": "skillhub:rust-two",
+          "title": "rust-two",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.6,
+          "description": "另一个 rust 助手"
+        }
+      ],
+      "project_tags": [
+        "rust",
+        "开发"
+      ],
+      "input": "",
+      "exclude": [
+        "curated:pi-lens",
+        "skillhub:rust-helper"
+      ],
+      "expected": [
+        "skillhub:rust-two"
+      ]
+    },
+    {
+      "name": "mixed_script_tags_hit_by_substring_and_english_never_by_partial_word",
+      "catalog": [
+        {
+          "ref": "curated:pi-lens",
+          "kind": "pi-package",
+          "title": "写后诊断",
+          "tags": [
+            "代码检查",
+            "代码体检",
+            "找定义",
+            "写后诊断",
+            "修bug",
+            "静态检查",
+            "review",
+            "开发"
+          ],
+          "stars": 4,
+          "description": "写完代码自动体检（语法/类型/引用问题）、按符号找代码"
+        },
+        {
+          "ref": "skillhub:trust",
+          "title": "trust",
+          "tags": [
+            "trust"
+          ],
+          "stars": 3,
+          "score": 4.9,
+          "description": "trust"
+        }
+      ],
+      "project_tags": [],
+      "input": "帮我修bug",
+      "expected": [
+        "curated:pi-lens"
+      ]
+    },
+    {
+      "name": "input_window_keeps_the_head",
+      "catalog": [
+        {
+          "ref": "curated:session.desktop-notify",
+          "kind": "composed",
+          "title": "桌面通知",
+          "tags": [
+            "桌面通知",
+            "任务提醒",
+            "通知我",
+            "完成后叫我",
+            "提醒我",
+            "挂后台",
+            "系统通知"
+          ],
+          "stars": 5,
+          "description": "回合完成、需审批时发系统通知（窗口失焦时也通知）"
+        }
+      ],
+      "project_tags": [],
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 然后提醒我",
+      "expected": [
+        "curated:session.desktop-notify"
+      ]
+    },
+    {
+      "name": "input_window_drops_the_tail",
+      "catalog": [
+        {
+          "ref": "curated:session.desktop-notify",
+          "kind": "composed",
+          "title": "桌面通知",
+          "tags": [
+            "桌面通知",
+            "任务提醒",
+            "通知我",
+            "完成后叫我",
+            "提醒我",
+            "挂后台",
+            "系统通知"
+          ],
+          "stars": 5,
+          "description": "回合完成、需审批时发系统通知（窗口失焦时也通知）"
+        }
+      ],
+      "project_tags": [],
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 然后提醒我",
+      "expected": []
+    }
+  ]
+}

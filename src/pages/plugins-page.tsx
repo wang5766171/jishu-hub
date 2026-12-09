@@ -30,7 +30,7 @@ import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, PendingInst
 import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
 import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
-import { renderPluginCard } from "./plugins-page/plugin-card";
+import { renderPluginCard, type UsageHintEntry } from "./plugins-page/plugin-card";
 import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
 import { renderUpdateBar } from "./plugins-page/update-bar";
 import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
@@ -100,6 +100,31 @@ export function PluginsPage({
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateBusy, setUpdateBusy] = useState<string | null>(null);
   const batchUpdates = useMarketUpdates();
+
+  // v0.10.1 需求5 F2：官方件的「怎么用」——取自精选清单，读一次；已装的官方件卡
+  // 上有「怎么用」按钮，点了再打开装后引导卡（引导卡关掉以后在这里回看）。
+  const [usageHints, setUsageHints] = useState<Map<string, UsageHintEntry>>(new Map());
+  useEffect(() => {
+    let cancelled = false;
+    void invokeCommand<Array<{ id: string; kind: string; title: string; description: string; usage_hint?: string }>>(
+      "market_list_curated",
+      { scene: null },
+    )
+      .then((entries) => {
+        if (cancelled || !Array.isArray(entries)) return;
+        const map = new Map<string, UsageHintEntry>();
+        for (const entry of entries) {
+          const kind: UsageHintEntry["kind"] =
+            entry.kind === "pi-package" ? "extension" : entry.kind === "composed" || entry.kind === "composed-theme" ? "composed" : "plugin";
+          map.set(entry.id, { title: entry.title, description: entry.description, usageHint: entry.usage_hint, kind });
+        }
+        setUsageHints(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
 
   /** 依赖某个扩展的界面插件，在提示里怎么称呼：有登记名用登记名，没有就用它的 id。 */
@@ -313,7 +338,7 @@ export function PluginsPage({
       handleToggle, handleRemove, handleInstall, withBusy, mergeSkillUpdate, refresh,
       alertDialog, confirmDialog, setActiveTab, setSearch, setCreateOpen, setEditPluginId,
       setDetailTab, setDetailTarget, setPanelTarget: panel.setPanelTarget, setPanelOutputs: panel.setPanelOutputs,
-      setUpdateBusy,
+      setUpdateBusy, usageHints,
     });
 
   /** v0.9.7 需求3（2026-11-14 裁决）：扩展包 tab 卡片——pi 生态件（npm/git）
