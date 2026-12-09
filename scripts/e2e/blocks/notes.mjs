@@ -285,18 +285,31 @@ export const notesCases = [
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
+      const section = ccPage(ctx).locator("[data-artifacts-section]");
+      const files = section.locator("[data-artifact-file]");
+      // 「这一步调过工具」不等于「有产物」：受阻的那一步也调过工具、没产出文件（2026-12-10 包上冒烟：
+      // 按工具调用挑任务，挑到一条看板上写「这个任务还没有产出文件」的任务）。后端的清单只用来缩小
+      // 范围，挑不挑得中看板上读出来的结果——逐个选上看，产物区读完之后有文件行才算（最多看 6 条）。
       let picked = null;
+      let looked = 0;
       for (const t of await listTasks(ctx)) {
         const calls = await ctx.app.invoke("command_center_artifacts", { taskId: t.id }).catch(() => null);
-        if (Array.isArray(calls) && calls.some((c) => !c.error && (c.calls ?? []).length)) {
+        if (!(Array.isArray(calls) && calls.some((c) => !c.error && (c.calls ?? []).length))) continue;
+        looked += 1;
+        if (looked > 6) break;
+        await selectTask(ctx, t.id);
+        // 等产物区读完：出了文件行，或者「正在读」没有了。
+        await expect
+          .poll(async () => (await files.count()) > 0 || (await section.locator("[data-artifact-loading]").count()) === 0, { timeout: 20000 })
+          .toBe(true);
+        if ((await files.count()) > 0) {
           picked = t;
           break;
         }
       }
-      if (!picked) ctx.skip("档案里没有带产物的任务：没有可以点的文件");
-      await selectTask(ctx, picked.id);
-      const section = ccPage(ctx).locator("[data-artifacts-section]");
-      const files = section.locator("[data-artifact-file]");
+      if (!picked) {
+        ctx.skip(looked ? `看了 ${looked} 条调过工具的任务，看板上的产物区都没有文件：没有可以点的文件` : "档案里没有带产物的任务：没有可以点的文件");
+      }
       await expect(files.first()).toBeVisible({ timeout: 15000 });
       if (await section.locator("[data-artifact-center-off]").count()) ctx.skip("产物中心插件停用着：看板的产物区不提供预览");
       await collapseRightShell(ctx);

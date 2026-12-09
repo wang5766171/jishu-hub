@@ -667,6 +667,14 @@ export const seventhFeedbackCases = [
       await expect(latest).toHaveCount(1);
       await expect(latest.locator("[data-plan-card-step]")).toHaveCount(picked.steps.length);
       for (const step of picked.steps) await expect(latest.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
+      // 选中的任务有要处理的事时，「需要你处理」的右侧栏会自己弹开，把会话列挤到 600 多像素、卡片跟着只剩
+      // 一列——那是卡片的布局规矩（容器不到 48rem 就一列，v0.10.0 起如此），不是这条要验的。量之前像人
+      // 一样把它收起来（2026-12-10 包上冒烟：档案里排在前面的正好是一条「需要你处理」的任务）。
+      const attentionOpen = (await page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]').count()) > 0;
+      if (attentionOpen) {
+        await page.locator("[data-right-sidebar] [data-right-sidebar-collapse]").first().click();
+        await expect(page.locator("[data-right-sidebar]")).toHaveCount(0, { timeout: 6000 });
+      }
       const measure = () =>
         page.evaluate(() => {
           const card = document.querySelector('[data-plan-card][data-plan-card-latest="true"]');
@@ -705,6 +713,7 @@ export const seventhFeedbackCases = [
       return {
         任务: picked.task.id.slice(0, 8),
         步骤数: picked.steps.length,
+        右侧栏: attentionOpen ? "「需要你处理」自己弹开了，收起后量的" : "没开",
         "卡片宽 / 内容列宽（1440）": `${geo.card} / ${geo.column}`,
         "卡片宽 / 内容列宽（2400）": `${wide.card} / ${wide.column}`,
         网格列数: `${geo.columns}（1440）/ ${wide.columns}（2400）`,
