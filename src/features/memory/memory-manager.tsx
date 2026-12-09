@@ -198,8 +198,8 @@ export function MemoryManager({
   }
 
   const staleCount = entries.filter(isStaleEntry).length;
-  // 「还不知道有几条」（第一次读到之前）和「确实一条都没有」要分开：读到之前计数不写 0。
-  const countKnown = status !== "loading" || entries.length > 0;
+  // 「还不知道有几条」（第一次读到之前、读失败）和「确实一条都没有」要分开：不知道的时候计数不写 0。
+  const countKnown = status === "ready" || entries.length > 0;
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
@@ -225,7 +225,15 @@ export function MemoryManager({
         </InlineNotice>
       ) : null}
       {loadError ? (
-        <InlineNotice tone="error" onDismiss={() => void reload({ check: true })}>
+        // 读不到也是「不知道」：说出来并给「重试」（v0.10.1 评审 P2-2）。以前这一条上的「关闭」钮点了其实是重读。
+        <InlineNotice
+          tone="error"
+          action={
+            <Button size="xs" variant="outline" onClick={() => void reload({ check: true })}>
+              {t("common.retry")}
+            </Button>
+          }
+        >
           {t("memory.loadFailed", { reason: loadError })}
         </InlineNotice>
       ) : null}
@@ -247,18 +255,20 @@ export function MemoryManager({
             tags={tags}
             searching={searching}
             loading={status === "loading"}
-            empty={entries.length === 0}
+            // 空态引导只给「读到了、确实一条都没有」；读不到的时候列表区空着
+            empty={status === "ready" && entries.length === 0}
+            unreadable={status === "error" && entries.length === 0}
             emptyTitleKey={emptyTitleKey}
             emptyDescKey={emptyDescKey}
             onSelect={select}
             onCleanup={(entry) => void handleCleanup(entry)}
             onCreate={startCreate}
           />
-          {/* 清单还没读到过：计数写「–」，不下「一条都没有」的结论（D10 乙，同 D9 丙的规矩）。重读时旧清单还在，照旧显示真实数量。 */}
+          {/* 清单还没读到过、或者读不到：计数写「–」，不下「一条都没有」的结论（D10 乙，同 D9 丙的规矩）。重读时旧清单还在，照旧显示真实数量。 */}
           <p
             className="mt-2 text-2xs text-muted-foreground"
             data-testid="memory-count"
-            aria-busy={!countKnown}
+            aria-busy={status === "loading" && !countKnown}
           >
             {!countKnown
               ? "–"

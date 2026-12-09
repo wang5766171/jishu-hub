@@ -2,7 +2,7 @@
  * 右侧栏的会话页一侧（v0.10.0 装包后第三轮反馈：公共右侧栏 + 收起为胶囊）。
  * 对应用例 tests/06-测试清单.md §十八 CU-Q3、CU-Q4。
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionKernelContext, SessionPluginDescriptor } from "../types";
 
@@ -22,6 +22,7 @@ import {
   openSessionSidebar,
   registerSidebarRenderer,
   resetSessionSidebarForTest,
+  setSessionSidebarEffectiveWidth,
 } from "../../shell/session-sidebar";
 
 function Probe({ text }: { text: string }) {
@@ -135,6 +136,75 @@ describe("会话页的右侧栏：产物中心走公共外壳", () => {
     fireEvent.click(screen.getByTitle("产物中心"));
     await waitFor(() => expect(shell()).not.toBeNull());
     expect(shell()?.querySelector("[data-right-sidebar-title]")).toHaveTextContent("产物中心");
+  });
+
+  it("面板是怎么开的由宿主告诉面板（入参 requested）：插件自己请求弹开的和人点开的分得开，面板不必读壳层状态", async () => {
+    // v0.10.1 评审 P1：产物中心为了拿这一个布尔值自己去订阅了壳层的右侧栏状态（内建插件 → 布局，方向反了）。
+    // 现在由这一层当入参交给面板；面板只认入参。
+    const seen: boolean[] = [];
+    plugins.length = 0;
+    plugins.push({
+      id: "test.probe",
+      displayNameKey: "",
+      displayNameFallback: "探针",
+      descriptionKey: "",
+      descriptionFallback: "",
+      source: "builtin",
+      mounts: [{
+        kind: "sidebar-panel",
+        titleKey: "",
+        titleFallback: "探针面板",
+        Component: ({ requested }: { ctx: SessionKernelContext; requested?: boolean }) => {
+          seen.push(requested === true);
+          return <Probe text="探针面板" />;
+        },
+      }],
+    } as unknown as SessionPluginDescriptor);
+    const occupant = { id: "test.probe", titleKey: "", titleFallback: "探针面板" };
+    render(<SessionSidebarLayer ctx={ctxWith()} />);
+
+    // 插件自己请求弹开的（ctx.openPanel 那一条路）
+    act(() => openSessionSidebar(occupant, { requested: true }));
+    await waitFor(() => expect(screen.getByTestId("probe-探针面板")).toBeInTheDocument());
+    expect(seen[seen.length - 1]).toBe(true);
+
+    // 人又点开同一个面板：改回「人点开的」，面板跟着重画
+    act(() => openSessionSidebar(occupant));
+    expect(seen[seen.length - 1]).toBe(false);
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("拖右栏宽度时面板内容不跟着重画（宽度只归外壳管）", async () => {
+    let renders = 0;
+    plugins.length = 0;
+    plugins.push({
+      id: "test.counter",
+      displayNameKey: "",
+      displayNameFallback: "计数",
+      descriptionKey: "",
+      descriptionFallback: "",
+      source: "builtin",
+      mounts: [{
+        kind: "sidebar-panel",
+        titleKey: "",
+        titleFallback: "计数面板",
+        Component: () => {
+          renders += 1;
+          return <Probe text="计数面板" />;
+        },
+      }],
+    } as unknown as SessionPluginDescriptor);
+    render(<SessionSidebarLayer ctx={ctxWith()} />);
+    act(() => openSessionSidebar({ id: "test.counter", titleKey: "", titleFallback: "计数面板" }));
+    await waitFor(() => expect(shell()).not.toBeNull());
+    const before = renders;
+    // 拖拽条拖动：生效宽度每帧都在变
+    act(() => {
+      for (let width = 200; width <= 480; width += 8) setSessionSidebarEffectiveWidth(width);
+    });
+    expect(renders, "宽度变了三十多次，面板内容一次都不该跟着重画").toBe(before);
+    // 外壳自己拿到了最后的宽度
+    expect(getSessionSidebarState().effectiveWidth).toBe(480);
   });
 
   it("别处登记的住户（任务指挥台的「需要你处理」）收起时，胶囊也画在能力中心旁：图标 + 标题 + 条数；点它展开", () => {

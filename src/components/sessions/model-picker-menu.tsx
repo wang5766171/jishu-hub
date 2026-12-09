@@ -3,7 +3,8 @@
  * （v0.10.0：那个文件越过 2500 行，DEVELOP_READ「代码组织与文件规模约束」），行为没变。
  *
  * 「当前值」「选了之后做什么」都由外面给：常规会话页写回智能体的全局设置，发起页只当这一次发起的参数。
- * 这个下拉是自绘的浮层（不是弹层组件）：外面点一下才收，不认 Esc。
+ * 这个下拉是自绘的浮层（不是弹层组件）：开没开的状态在外面，点外面关、按 Esc 关也由持有状态的那一层接
+ * `useDismiss`（会话页在 chat-page.tsx 里接了），这里只管长什么样。
  */
 import { ChevronDown, Cpu } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -57,8 +58,9 @@ export function ModelPickerMenu({
         />
       </button>
       {open && (
+        // 飘着的弹层用「突出」那一档（E121）：描边 l3、突出投影、浮层材质
         <div
-          className="absolute bottom-full right-0 mb-1 z-50 max-h-64 w-[230px] overflow-y-auto rounded-lg border border-border bg-popover p-2 shadow-lg"
+          className="absolute bottom-full right-0 mb-1 z-50 max-h-64 w-[230px] overflow-y-auto rounded-lg border border-l3 bg-popover/95 p-2 shadow-prominent backdrop-menu"
           data-model-menu=""
         >
           {options.map((option) => {

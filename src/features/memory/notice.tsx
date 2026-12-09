@@ -21,6 +21,8 @@ interface InlineNoticeProps {
   detail?: ReactNode;
   /** 给了就可以关掉。 */
   onDismiss?: () => void;
+  /** 右侧的动作（「重试」这一类），排在关闭钮前面。 */
+  action?: ReactNode;
   className?: string;
   "data-testid"?: string;
 }
@@ -39,7 +41,9 @@ const TONE_ICON: Record<NoticeTone, typeof Info> = {
   error: CircleAlert,
 };
 
-export function InlineNotice({ tone, children, detail, onDismiss, className, "data-testid": testId }: InlineNoticeProps) {
+export function InlineNotice({
+  tone, children, detail, onDismiss, action, className, "data-testid": testId,
+}: InlineNoticeProps) {
   const { t } = useTranslation();
   const Icon = TONE_ICON[tone];
   return (
@@ -54,6 +58,7 @@ export function InlineNotice({ tone, children, detail, onDismiss, className, "da
         <div>{children}</div>
         {detail ? <div className="mt-0.5 text-muted-foreground">{detail}</div> : null}
       </div>
+      {action ? <div className="flex shrink-0 items-center self-center">{action}</div> : null}
       {onDismiss ? (
         <button
           type="button"

@@ -97,13 +97,13 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
     expect(tabs.clearLight).toHaveBeenCalledWith("enc-b");
   });
 
-  it("灯色 class：running 蓝 / done 绿 / failed 红映射正确", () => {
+  it("灯色 class：running 蓝 / done 绿 / failed 红 / waiting 是「等你处理」的令牌（不再写死色板的黄）", () => {
     const cases: [TabLight, string][] = [
       ["running", "bg-blue-500"],
       ["done", "bg-emerald-500"],
       ["failed", "bg-red-500"],
-      // v0.10.1 需求1 C-8：那个项目的会话里有事等用户回答 = 黄点
-      ["waiting", "bg-amber-500"],
+      // v0.10.1 需求1 C-8：那个项目的会话里有事等用户回答 = 黄点；颜色读 --attention-waiting（评审 ⑪）
+      ["waiting", "bg-(--attention-waiting)"],
     ];
     for (const [light, cls] of cases) {
       cleanup();
@@ -116,9 +116,12 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
           onCloseCurrentProject={vi.fn()}
         />,
       );
-      const dot = document.querySelector(`span.rounded-full.${cls.split(" ")[0]}`);
-      expect(dot, `${light} → ${cls}`).not.toBeNull();
-      expect(dot?.className).toContain(cls);
+      // 类名里带括号，写不进 CSS 选择器：按类名列表找
+      const dot = document.querySelectorAll("[data-project-tab] span.rounded-full")[0];
+      expect(dot, `${light} → ${cls}`).toBeDefined();
+      expect(dot.classList.contains(cls), `${light} → ${cls}`).toBe(true);
+      // 没有哪一盏灯写死色板的黄
+      for (const name of dot.classList) expect(name, name).not.toMatch(/^(bg|text|border)-(amber|yellow|orange)-\d+/);
     }
   });
 

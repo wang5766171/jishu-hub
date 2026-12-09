@@ -63,10 +63,12 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
               key={cat.key}
               type="button"
               onClick={() => switchTab(cat.key)}
+              aria-pressed={active}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                // 选中态是中性的（E53 → E96）：A1 第二步有意留下的主色实底，刷到这个面时换成「选中底 + 正文字色」
                 active
-                  ? "bg-primary text-primary-foreground"
+                  ? "bg-active text-foreground"
                   : "text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
             >
@@ -103,10 +105,11 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
                   key={k}
                   type="button"
                   onClick={() => setImplFilter(k)}
+                  aria-pressed={implFilter === k}
                   className={cn(
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     implFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary-ink"
+                      ? "border-l4 bg-active text-foreground"
                       : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -127,10 +130,11 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
                   key={k}
                   type="button"
                   onClick={() => setSourceFilter(k)}
+                  aria-pressed={sourceFilter === k}
                   className={cn(
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     sourceFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary-ink"
+                      ? "border-l4 bg-active text-foreground"
                       : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -150,10 +154,11 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
                   key={k}
                   type="button"
                   onClick={() => setFormFilter(k)}
+                  aria-pressed={formFilter === k}
                   className={cn(
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     formFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary-ink"
+                      ? "border-l4 bg-active text-foreground"
                       : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >

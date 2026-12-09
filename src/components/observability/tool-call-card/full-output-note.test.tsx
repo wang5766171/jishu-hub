@@ -55,6 +55,13 @@ describe("命令卡写明完整输出为什么没保存（v0.10.1 需求1 C-7）
     expect(note()).not.toBeNull();
   });
 
+  it("脚注的警告图标读主题契约的警告文字色，不写死色板的黄（v0.10.1 评审 ⑪）", () => {
+    render(<ToolCallCard call={card({ fullOutputError: ENOSPC })} />);
+    const classes = (note()!.querySelector("svg")!.getAttribute("class") ?? "").split(/\s+/);
+    expect(classes).toContain("text-[var(--state-warn-ink)]");
+    for (const name of classes) expect(name, name).not.toMatch(/^text-(amber|yellow|orange)-\d+/);
+  });
+
   it("完整输出存下来了（只有 fullOutputPath）：没有脚注", () => {
     render(<ToolCallCard call={card({ fullOutputPath: "C:\\tmp\\a.output" })} />);
     expect(note()).toBeNull();

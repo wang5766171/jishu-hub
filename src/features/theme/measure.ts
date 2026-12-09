@@ -9,7 +9,7 @@
  * 读不出来（不是浏览器、样式引擎不回自定义属性、主题还没装载）返回 null：调用方按「判不了」处理，
  * 不报假警。
  */
-import { ALL_THEME_TOKENS } from "./contract";
+import { ALL_THEME_TOKENS, themeBlocksOf } from "./contract";
 import { evaluateContrast, type ContrastResult, type ContrastReport } from "./contrast";
 
 export interface ThemeProbe {
@@ -17,7 +17,7 @@ export interface ThemeProbe {
   base: string;
   /** 主题插件 id（内置主题没有）。 */
   id?: string;
-  /** 主题样式表（资产记号已展开）；还没读到 / 读不到是 null。 */
+  /** 主题样式表（资产记号已展开）；还没读到 / 读不到是 null。量的时候只注入其中主题块那一段。 */
   css?: string | null;
 }
 
@@ -29,9 +29,11 @@ export function measureThemeVars(probe: ThemeProbe): Record<string, string> | nu
   root.setAttribute("data-theme", probe.base);
   if (probe.id) root.setAttribute("data-jishu-theme", probe.id);
   root.style.display = "none";
-  if (probe.css) {
+  // 和预览一样只注入主题块（v0.10.1 评审 ⑫）：探针虽然挂上就摘，作者追加的全局规则也不该哪怕一瞬间生效
+  const sheet = probe.css ? themeBlocksOf(probe.css) : "";
+  if (sheet) {
     const style = document.createElement("style");
-    style.textContent = probe.css;
+    style.textContent = sheet;
     root.appendChild(style);
   }
   document.body.appendChild(root);
@@ -81,9 +83,9 @@ export function introducedFailures(themeVars: Record<string, string>, baseVars: 
 /** 已安装的第三方主题：和基座比，哪些不达标是它带来的。读不出来返回空（不报假警）。 */
 export function themeContrastSummary(probe: ThemeProbe & { id: string }): ThemeContrastSummary {
   const empty: ContrastResult[] = [];
-  if (!probe.css) return { report: { results: [], failures: empty }, introduced: empty };
+  if (!probe.css) return { report: { results: [], failures: empty, unknowns: empty }, introduced: empty };
   const vars = measureThemeVars(probe);
   const base = baseThemeVars(probe.base);
-  if (!vars || !base) return { report: { results: [], failures: empty }, introduced: empty };
+  if (!vars || !base) return { report: { results: [], failures: empty, unknowns: empty }, introduced: empty };
   return { report: evaluateContrast(vars, base), introduced: introducedFailures(vars, base) };
 }

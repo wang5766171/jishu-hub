@@ -120,6 +120,11 @@ export function useSessionPins(): ReadonlySet<string> {
   return pins.useItems();
 }
 
+/** 把某一个分区展开（本来就开着就不动）。不用经过钩子也能调：会话挪进一个收着的分区时用它。 */
+export function unfoldSessionGroup(key: SessionListGroupKey): void {
+  if (folds.snapshot().has(key)) folds.set(folds.items().filter((item) => item !== key));
+}
+
 /** 分区的开合：哪些收起了、怎么收 / 展开。 */
 export function useSessionGroupFold() {
   const folded = folds.useItems();
@@ -129,7 +134,7 @@ export function useSessionGroupFold() {
       if (now.includes(key)) return;
       folds.set([...now, key]);
     } else {
-      folds.set(now.filter((item) => item !== key));
+      unfoldSessionGroup(key);
     }
   }, []);
   const toggleGroup = useCallback((key: SessionListGroupKey) => {

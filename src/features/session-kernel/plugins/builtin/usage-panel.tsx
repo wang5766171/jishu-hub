@@ -4,7 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/money";
-import { HelpHint } from "@/components/ui/help-hint";
+// token 数的写法全应用一份（lib/format-tokens）；问号提示在能力基座里——内建插件不引用页面目录
+//（DEVELOP_READ §8.1，v0.10.1 评审 P1）
+import { formatTokens } from "@/lib/format-tokens";
+import { HelpHint } from "../../capabilities/renderers/components/help-hint";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
 
@@ -58,12 +61,6 @@ interface UsageOverview {
   daily: UsageDailyRow[];
   /** false 且记账成本为 0 时隐藏金额（不显示无意义的 0）。 */
   pricing_applied?: boolean;
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
 }
 
 /** 保温花费的写法（美元，规则见 `lib/money.ts`）。 */

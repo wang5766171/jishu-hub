@@ -28,10 +28,11 @@ import {
   isSafeThemeValue,
   outOfContractTokens,
   parseThemeVars,
+  themeBlocksOf,
   themeGroupOf,
 } from "./contract";
 import { deriveTheme } from "./derive";
-import { CONTRAST_CHECKS } from "./contrast";
+import { CONTRAST_CHECKS, parseColor } from "./contrast";
 
 const repoRoot = join(__dirname, "../../..");
 const read = (rel: string) => readFileSync(join(repoRoot, rel), "utf8");
@@ -177,13 +178,24 @@ describe("主题契约 v2：基座兜得住", () => {
     expect(withoutComments).toMatch(/\[data-composer-panel\] \{\s*background-color: var\(--composer-fill\);\s*\}/);
     expect(css).toMatch(/data-composer-panel/);
     expect(read("src/components/sessions/chat-input.tsx")).toContain('data-composer-panel=""');
-    // 工具卡的成功 / 出错两档、工具卡里代码区的底读契约的状态色 / 代码块底
-    for (const base of ["light", "dark"]) {
+    // 工具卡的成功 / 出错两档、工具卡里代码区的底读契约的状态色 / 代码块底。
+    // 三档都查（v0.10.1 评审 ⑥：以前只查浅色和暗色，把彩色绕开了——彩色那一行写死成自己的淡蓝、
+    // 不读 --code-bg，主题卡的预览读的是 --code-bg，和真机不一样）
+    for (const base of ["light", "colorful", "dark"] as const) {
       expect(bases[base]["--tool-success"], base).toBe("var(--state-ok)");
       expect(bases[base]["--tool-error"], base).toBe("var(--state-err)");
+      expect(bases[base]["--tool-card-code-bg"], base).toBe("var(--code-bg)");
+      // 真机读 --tool-card-code-bg、预览读 --code-bg（theme-preview.tsx 里的代码块）：三档解析出来是同一个颜色
+      expect(resolveToken(bases[base], "--tool-card-code-bg"), base).toBe(resolveToken(bases[base], "--code-bg"));
     }
-    expect(light["--tool-card-code-bg"]).toBe("var(--code-bg)");
-    expect(bases.dark["--tool-card-code-bg"]).toBe("var(--code-bg)");
+    expect(read("src/features/theme/theme-preview.tsx")).toContain("bg-[var(--code-bg)]");
+  });
+
+  it("彩色配色下代码区的底还是原来那个淡蓝——改成读 --code-bg 以后色值不变", () => {
+    expect(resolveToken(bases.colorful, "--code-bg")).toBe("hsl(210 35% 96%)");
+    expect(resolveToken(bases.colorful, "--tool-card-code-bg")).toBe("hsl(210 35% 96%)");
+    // 和另外两档一样，是浅底（预览在暗色应用里画彩色主题时，代码区不该跟着暗色走）
+    expect(resolveToken(bases.dark, "--code-bg")).not.toBe(resolveToken(bases.colorful, "--code-bg"));
   });
 });
 
@@ -241,12 +253,69 @@ describe("主题契约 v2：样式表文本的读与写", () => {
     expect(outOfContractTokens('[x]{color:var(--tool-card-bg);}')).toEqual(["--tool-card-bg"]);
   });
 
-  it("高级路径手填的值：色值放行，能把样式表带出去的写法拦下", () => {
+  it("取得出主题块那一段的原样文本：背景图那几行、作者在块里自己定义的变量都在；追加在后面的规则不带（v0.10.1 评审 ⑫）", () => {
+    const block = [
+      '[data-jishu-theme="session.theme-x"] {',
+      '  --color-background: transparent;',
+      '  --my-accent: #123456;',
+      '  background-image: linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0.7)), url("http://asset.localhost/bg.jpg");',
+      "}",
+    ].join("\n");
+    const css = [
+      block,
+      "",
+      "/* 自定义 CSS */",
+      "body { display: none; }",
+      ".sidebar { background: red; }",
+      '[data-jishu-theme="session.theme-x"] .bubble { border-radius: 16px; }',
+      "@media (min-width: 0px) { main { color: blue; } }",
+    ].join("\n");
+    expect(themeBlocksOf(css)).toBe(block);
+    // 块里的注释去掉，别的原样
+    expect(themeBlocksOf('[data-jishu-theme="x"] {/* 说明 */\n  --a: 1;\n}')).toBe('[data-jishu-theme="x"] {\n  --a: 1;\n}');
+  });
+
+  it("只有选择器本身就是主题选择器的块才算；单引号也认；没有主题块返回空串", () => {
+    expect(themeBlocksOf("[data-jishu-theme='x']{--a:1;}")).toBe("[data-jishu-theme='x']{--a:1;}");
+    // 带后代的、别的选择器的都不算
+    expect(themeBlocksOf('[data-jishu-theme="x"] .bubble{--a:1;}')).toBe("");
+    expect(themeBlocksOf(":root{--a:1;}")).toBe("");
+    expect(themeBlocksOf("")).toBe("");
+    // 向导写出来的那一段原样取回（和保存下来的是同一段文本）
+    const written = buildThemeRule("session.theme-x", { "--color-background": "transparent" }, ["background-size: cover;"]);
+    expect(themeBlocksOf(written)).toBe(written);
+    // 两段主题块按先后接起来
+    expect(themeBlocksOf('[data-jishu-theme="x"]{--a:1;} body{color:red} [data-jishu-theme="x"]{--b:2;}')).toBe('[data-jishu-theme="x"]{--a:1;}\n[data-jishu-theme="x"]{--b:2;}');
+  });
+
+  it("高级路径手填的值：认得出的颜色放行，能把样式表带出去的写法拦下", () => {
     for (const ok of ["#fff", "#1d4ed8", "rgb(255 255 255 / 0.08)", "hsl(221 83% 53%)", "transparent", "rgb(10, 11, 13)"]) {
       expect(isSafeThemeValue(ok), ok).toBe(true);
     }
     for (const bad of ["", "   ", "red; } body { display:none", "url(http://x/y.png)", "a{b}", "<script>", "x".repeat(65)]) {
       expect(isSafeThemeValue(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("校验和门禁用的是同一个解析器：认得出的颜色才放行（v0.10.1 评审 P1）", () => {
+    // 以前是一道字符白名单：banana、#12、var(--x) 全放行，而门禁对它们判不了
+    for (const ok of ["navy", "tomato", "rebeccapurple", "rgb(100% 100% 100%)", "rgba(50% 0% 0% / 50%)", " #AABBCC "]) {
+      expect(isSafeThemeValue(ok), ok).toBe(true);
+      expect(parseColor(ok), ok).not.toBeNull();
+    }
+    for (const bad of ["banana", "#12", "#12345", "var(--color-primary)", "currentColor", "navy blue", "rgb(1 2)", "hsl(x y z)"]) {
+      expect(isSafeThemeValue(bad), JSON.stringify(bad)).toBe(false);
+      expect(parseColor(bad), bad).toBeNull();
+    }
+    // 不留第二套：任何值，「能不能写进去」和「解析器认不认」是同一件事
+    for (const value of ["#fff", "#ffff", "#ffffffff", "red", "RED", "rgb(1 2 3)", "rgb(1,2,3,0.5)", "hsl(0 0% 0%)", "hsla(0,0%,0%,1)", "transparent", "#12", "#1234", "rgb(1)", "rgb(1 2 3 4 5)", "banana", "var(--x)", "1", "!", "#gggggg", "x".repeat(65)]) {
+      expect(isSafeThemeValue(value), JSON.stringify(value)).toBe(value.trim().length <= 64 && parseColor(value) !== null);
+    }
+  });
+
+  it("原料层永不进契约：变量名不行，高级路径手填的值里引用 --static-* 的也不行", () => {
+    for (const value of ["var(--static-neutral-900)", "var(--static-state-warning-500)", "VAR(--static-accent-530)"]) {
+      expect(isSafeThemeValue(value), value).toBe(false);
     }
   });
 
@@ -279,5 +348,79 @@ describe("主题契约 v2：名字都有翻译", () => {
 
   it("检查项和它们的名字一一对应", () => {
     expect(Object.keys(CONTRAST_CHECK_LABEL_KEYS).sort()).toEqual(CONTRAST_CHECKS.map((c) => c.id).sort());
+  });
+});
+
+/**
+ * 写给智能体看的主题指南（jishu-plugin-authoring 技能的模板 7）里有一张手抄的契约变量表。
+ * 指南在仓库里、不经 TypeScript，契约改了它不会跟着红（v0.10.1 评审 ②）——这里读那份文件和 contract.ts 对账。
+ */
+describe("主题契约 v2：写给智能体看的主题指南和契约对得上", () => {
+  const skill = read("src-tauri/resources/skills/jishu-plugin-authoring/SKILL.md");
+
+  /** 指南的变量表：一行一组，两列（组名 / 变量）。 */
+  function tableRows(): string[][] {
+    const lines = skill.split(/\r?\n/);
+    const head = lines.findIndex((line) => /^\|\s*组\s*\|\s*变量\s*\|$/.test(line));
+    expect(head, "指南里找不到「组 / 变量」那张表").toBeGreaterThan(-1);
+    const rows: string[][] = [];
+    for (let i = head + 2; i < lines.length && lines[i].startsWith("|"); i++) {
+      rows.push(lines[i].split("|").slice(1, -1).map((cell) => cell.trim()));
+    }
+    return rows;
+  }
+
+  /** 一格里写的变量：`a` / `b` 逐个列的、「`a` ~ `b`」连着一段的、以及「及各自的 `-ink`」这种给前面每个变量加后缀的。 */
+  function variablesOf(cell: string): string[] {
+    const out: string[] = [];
+    for (const piece of cell.match(/`[^`]+`\s*~\s*`[^`]+`|`[^`]+`/g) ?? []) {
+      const range = /^`([^`]+)`\s*~\s*`([^`]+)`$/.exec(piece);
+      if (range) {
+        const from = /^(.*?)(\d+)$/.exec(range[1]);
+        const to = /^(.*?)(\d+)$/.exec(range[2]);
+        // 解析不了就直接抛：这一格写得读不懂，等于指南和契约对不上
+        if (!from || !to || from[1] !== to[1]) throw new Error(`连着写的一段两头要同前缀：${piece}`);
+        for (let n = Number(from[2]); n <= Number(to[2]); n++) out.push(`${from[1]}${n}`);
+        continue;
+      }
+      const token = piece.slice(1, -1);
+      // 只有一个短横的是后缀简写：加到这一格前面列过的每个变量上
+      if (token.startsWith("-") && !token.startsWith("--")) {
+        const bases = out.filter((name) => name.startsWith("--"));
+        out.push(...bases.map((base) => base + token));
+        continue;
+      }
+      // 格里夹着的说明不算变量（「（无 `--color-` 前缀）」）：变量的名字以字母或数字收尾
+      if (!/^--[\w-]*[a-z0-9]$/.test(token)) continue;
+      out.push(token);
+    }
+    return out;
+  }
+
+  it("指南的变量表就是契约：八组、每组列的变量和 contract.ts 逐个相同（35 个）", () => {
+    const rows = tableRows();
+    expect(rows).toHaveLength(THEME_GROUP_NAMES.length);
+    THEME_GROUP_NAMES.forEach((group, index) => {
+      // 比的是同一组里有没有、多没多，先后不要求
+      expect(variablesOf(rows[index][1]).sort(), group).toEqual([...THEME_GROUPS[group]].sort());
+    });
+    const all = rows.flatMap((row) => variablesOf(row[1]));
+    expect(new Set(all).size).toBe(35);
+    expect([...new Set(all)].sort()).toEqual([...ALL_THEME_TOKENS].sort());
+  });
+
+  it("指南里的示例样式表没有写契约外的变量；清单示例声明的契约版本就是当前版本", () => {
+    // 模板 7 那一段里的 css 代码块
+    const section = skill.slice(skill.indexOf("### 模板 7"), skill.indexOf("### 模板 8") === -1 ? undefined : skill.indexOf("### 模板 8"));
+    const sampleCss = /```css\r?\n([\s\S]*?)```/.exec(section)?.[1] ?? "";
+    expect(sampleCss).toContain('[data-jishu-theme="session.theme-forest"]');
+    const defined = [...sampleCss.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]);
+    expect(defined.length).toBeGreaterThan(0);
+    expect(defined.filter((name) => !THEME_TOKEN_ALLOWLIST.has(name))).toEqual([]);
+    // 示例写的是 v1 的那 9 个：照常有效
+    expect([...new Set(defined)].sort()).toEqual([...LEGACY_THEME_TOKENS].sort());
+    expect(section).toMatch(new RegExp(`^contract = ${THEME_CONTRACT_VERSION}`, "m"));
+    // 指南自己指明以契约为准
+    expect(section).toContain("src/features/theme/contract.ts");
   });
 });

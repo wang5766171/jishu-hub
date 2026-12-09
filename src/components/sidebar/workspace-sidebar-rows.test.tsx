@@ -9,9 +9,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import i18n from "@/i18n";
-import { act } from "@testing-library/react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderSessionSidebar, renderTaskSidebar } from "./__fixtures__/render-sidebars";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatSidebar } from "@/pages/chat-sidebar";
+import { renderSessionSidebar, renderTaskSidebar, sessionSidebarProps } from "./__fixtures__/render-sidebars";
+import { usePublishSessionWaiting } from "@/features/session-kernel/session-waiting";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@/hooks/use-invoke", () => ({
@@ -210,3 +212,69 @@ function waitForFade(fade: () => Element | null, wanted: boolean) {
     tick();
   });
 }
+
+/**
+ * 「等你处理」的黄和「需要你处理」的红（v0.10.1 需求1 C-8；评审 ⑪ 与域外第一条）。
+ * 两件事各记各的数，颜色也分开：会话里有事等你回答 = 黄（--attention-waiting），任务层面需要你处理 = 红。
+ * 以前这几处写死色板的黄，指挥台左栏「会话工作区」入口的角标是通用红角标——两种事看着一样。
+ */
+describe("「等你处理」的黄 / 「需要你处理」的红", () => {
+  type WaitingMap = Record<string, { approvals: number; interactions: number }>;
+  /** 一个「会话页」替身：把「哪个会话里有事等你」登记进真的登记处；卸载就撤。 */
+  function Waiting({ map }: { map: WaitingMap }) {
+    usePublishSessionWaiting(map);
+    return null;
+  }
+  const classes = (el: Element | null | undefined) => (el?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
+  const PALETTE_YELLOW = /^(bg|text|border|hover:bg)-(amber|yellow|orange)-\d+/;
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("会话列表行首的黄点读 --attention-waiting，不再写死色板的黄", () => {
+    const { container } = render(
+      <>
+        <Waiting map={{ s1: { approvals: 0, interactions: 1 } }} />
+        <ChatSidebar {...sessionSidebarProps()} />
+      </>,
+    );
+    const light = container.querySelector('[data-session-id="s1"] [data-row-light="waiting"] > span') as HTMLElement;
+    expect(light).not.toBeNull();
+    expect(classes(light)).toContain("bg-(--attention-waiting)");
+    expect(classes(light).some((name) => PALETTE_YELLOW.test(name))).toBe(false);
+  });
+
+  it("会话模式的侧栏：「任务指挥台」入口上是红角标（需要你处理的任务数）——照旧", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "command_center_attention_count" ? 3 : null));
+    const { container } = render(
+      <>
+        <Waiting map={{ s1: { approvals: 0, interactions: 1 } }} />
+        <ChatSidebar {...sessionSidebarProps()} />
+      </>,
+    );
+    // 任务数是挂上以后才读回来的：角标要等它画出来再取
+    const badgeOf = () => container.querySelector('[data-workspace-entry="command-center"] [data-attention-count]') as HTMLElement | null;
+    await waitFor(() => expect(badgeOf()?.textContent).toBe("3"));
+    const badge = badgeOf() as HTMLElement;
+    expect(badge.getAttribute("data-badge-tone")).toBe("attention");
+    expect(classes(badge)).toContain("bg-destructive");
+    expect(classes(badge)).toContain("text-white");
+  });
+
+  it("任务模式的侧栏：「会话工作区」入口上的角标是「等你处理」的黄、黑字——和行首黄点同一个令牌", async () => {
+    const source = render(<Waiting map={{ s1: { approvals: 0, interactions: 1 }, s2: { approvals: 1, interactions: 0 } }} />);
+    const { container } = await renderTaskSidebar(invokeMock);
+    const entry = container.querySelector('[data-workspace-entry="sessions"]') as HTMLElement;
+    const badge = entry.querySelector("[data-attention-count]") as HTMLElement;
+    expect(badge.textContent).toBe("2");
+    // 锚点没变：场景包靠 data-attention-count 读这个数
+    expect(badge.getAttribute("data-attention-count")).toBe("2");
+    expect(badge.getAttribute("data-badge-tone")).toBe("waiting");
+    expect(classes(badge)).toContain("bg-(--attention-waiting)");
+    expect(classes(badge)).toContain("text-black");
+    expect(classes(badge)).not.toContain("bg-destructive");
+    expect(entry.getAttribute("title")).toContain("2 个会话里有事等你处理");
+    source.unmount();
+  });
+});

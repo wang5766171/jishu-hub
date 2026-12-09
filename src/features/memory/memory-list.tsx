@@ -54,6 +54,8 @@ export interface MemoryListProps {
   loading: boolean;
   /** 全层一条都没有（空态引导）。 */
   empty: boolean;
+  /** 清单没读出来、手里也没有上一次读到的：列表区空着——上面有一条带「重试」的错误提示，这里不下「一条都没有」的结论。 */
+  unreadable?: boolean;
   /** 空态文案（项目层换一套）。 */
   emptyTitleKey?: string;
   emptyDescKey?: string;
@@ -71,7 +73,7 @@ export function MemoryList(props: MemoryListProps) {
   const {
     rows, selectedKey, dirtyFiles, creating, newDraftDirty, query, onQueryChange,
     statusFilter, onStatusFilterChange, tagFilter, onTagFilterChange, tags,
-    searching, loading, empty, emptyTitleKey = "memory.listEmptyTitle", emptyDescKey = "memory.listEmptyDesc",
+    searching, loading, empty, unreadable = false, emptyTitleKey = "memory.listEmptyTitle", emptyDescKey = "memory.listEmptyDesc",
     onSelect, onCleanup, onCreate,
   } = props;
 
@@ -84,6 +86,9 @@ export function MemoryList(props: MemoryListProps) {
         <Skeleton className="h-12 w-full" />
       </div>
     );
+  } else if (unreadable && rows.length === 0 && !creating) {
+    // 读不到不等于一条都没有（D9 丙的通例）：空着，原因和重试在上面的提示条里
+    body = null;
   } else if (empty && !creating) {
     body = (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">

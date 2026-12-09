@@ -2,7 +2,8 @@
  * 界面密度（v0.10.1 需求1 D-7）。
  *
  * - 行为（jsdom）：没设置过是标准；设置过的重启还在；换了立刻写到根元素的 --density 上、并存给后端；
- *   没存上退回原样；后端存了认不出的值按标准处理。
+ *   没存上退回原样；后端存了认不出的值按标准处理；
+ * - 启动不跳（v0.10.1 评审 ⑦）：本地留一份快照，画第一帧之前就按它落下去；后端读回来以后端为准、快照跟着改。
  * - 纪律（读源码和样式表）：前后端的命令名对得上；--density 只乘几何令牌（控件高度 / 行高 / 间距），
  *   字号与圆角不随密度变。
  * 后端那一头（缺省 None、不合法的档位落盘前拦住、读不出来的文件不覆盖）由 Rust 用例守着
@@ -10,7 +11,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockInvoke = vi.fn();
@@ -67,9 +68,11 @@ describe("界面密度 · 行为", () => {
     expect(mockInvoke).toHaveBeenCalledWith("save_density", { density: "comfortable" });
     expect(root().style.getPropertyValue("--density")).toBe("1.125");
     expect(DENSITY_LEVELS.map((level) => DENSITY_FACTOR[level])).toEqual([0.875, 1, 1.125]);
+    // 换了档本地快照跟着换：下次启动第一帧照它画
+    expect(window.localStorage.getItem("jishu-hub-density")).toBe("comfortable");
   });
 
-  it("没存上：退回原档，原因留在状态里", async () => {
+  it("没存上：退回原档，原因留在状态里（快照也跟着退回去）", async () => {
     mockInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "save_density") throw new Error("disk full");
       return "compact";
@@ -83,6 +86,7 @@ describe("界面密度 · 行为", () => {
     expect(state.result.current.density).toBe("compact");
     expect(state.result.current.error).toBeTruthy();
     expect(root().style.getPropertyValue("--density")).toBe("0.875");
+    expect(window.localStorage.getItem("jishu-hub-density")).toBe("compact");
   });
 
   it("后端存了认不出的值：按标准处理，不崩", async () => {
@@ -91,6 +95,89 @@ describe("界面密度 · 行为", () => {
     const state = renderHook(() => useDensity());
     await waitFor(() => expect(state.result.current.status).toBe("ready"));
     expect(state.result.current.density).toBe("standard");
+  });
+});
+
+describe("界面密度 · 启动不跳：本地快照只是第一帧的缓存，后端才是权威", () => {
+  const KEY = "jishu-hub-density";
+  /** 后端那一次读一直不回来。 */
+  const backendHolds = () =>
+    mockInvoke.mockImplementation(async (cmd: string) => (cmd === "load_density" ? new Promise<string | null>(() => {}) : null));
+
+  it("本地有快照（紧凑）：画第一帧之前根元素上就是 0.875，不用等后端读回来", () => {
+    resetDensityStoreForTest("compact");
+    backendHolds();
+    renderHook(() => useDensityPreference());
+    const state = renderHook(() => useDensity());
+    // 后端还没回来：档位和根元素都已经是快照那一份——布局效果在画第一帧之前落下去，不闪一下标准的
+    expect(state.result.current.status).toBe("loading");
+    expect(state.result.current.density).toBe("compact");
+    expect(root().style.getPropertyValue("--density")).toBe("0.875");
+    expect(mockInvoke.mock.calls.map((c) => c[0])).toContain("load_density");
+  });
+
+  it("没有快照（第一次用）：第一帧是标准的 1；后端读回来才换，并留下快照", async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => (cmd === "load_density" ? "comfortable" : null));
+    renderHook(() => useDensityPreference());
+    const state = renderHook(() => useDensity());
+    expect(state.result.current.density).toBe("standard");
+    expect(root().style.getPropertyValue("--density")).toBe("1");
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    await waitFor(() => expect(state.result.current.status).toBe("ready"));
+    expect(state.result.current.density).toBe("comfortable");
+    expect(root().style.getPropertyValue("--density")).toBe("1.125");
+    expect(window.localStorage.getItem(KEY)).toBe("comfortable");
+  });
+
+  it("后端那一份读回来以后端为准：快照是紧凑、后端存的是宽松 → 宽松，快照跟着改成宽松", async () => {
+    resetDensityStoreForTest("compact");
+    mockInvoke.mockImplementation(async (cmd: string) => (cmd === "load_density" ? "comfortable" : null));
+    renderHook(() => useDensityPreference());
+    const state = renderHook(() => useDensity());
+    expect(root().style.getPropertyValue("--density")).toBe("0.875");
+    await waitFor(() => expect(state.result.current.status).toBe("ready"));
+    expect(state.result.current.density).toBe("comfortable");
+    expect(root().style.getPropertyValue("--density")).toBe("1.125");
+    expect(window.localStorage.getItem(KEY)).toBe("comfortable");
+  });
+
+  it("快照里有、后端其实没设置过：按没设置过处理（标准），快照跟着改回去——快照不是权威", async () => {
+    resetDensityStoreForTest("comfortable");
+    mockInvoke.mockImplementation(async (cmd: string) => (cmd === "load_density" ? null : null));
+    renderHook(() => useDensityPreference());
+    const state = renderHook(() => useDensity());
+    expect(state.result.current.density).toBe("comfortable");
+    await waitFor(() => expect(state.result.current.status).toBe("ready"));
+    expect(state.result.current.density).toBe("standard");
+    expect(root().style.getPropertyValue("--density")).toBe("1");
+    expect(window.localStorage.getItem(KEY)).toBe("standard");
+  });
+
+  it("后端读不出来：按快照显示、原因记下；快照不动（下次启动还是照它画）", async () => {
+    resetDensityStoreForTest("comfortable");
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "load_density") throw new Error("boom");
+      return null;
+    });
+    renderHook(() => useDensityPreference());
+    const state = renderHook(() => useDensity());
+    await waitFor(() => expect(state.result.current.status).toBe("error"));
+    expect(state.result.current.density).toBe("comfortable");
+    expect(state.result.current.error).toBeTruthy();
+    expect(root().style.getPropertyValue("--density")).toBe("1.125");
+    expect(window.localStorage.getItem(KEY)).toBe("comfortable");
+  });
+
+  it("快照里是认不出的值、或者读坏了：当没有快照，按标准画", () => {
+    for (const raw of ["cozy", "", "{\"density\":\"compact\"}"]) {
+      cleanup();
+      resetDensityStoreForTest(raw);
+      backendHolds();
+      renderHook(() => useDensityPreference());
+      const state = renderHook(() => useDensity());
+      expect(state.result.current.density, JSON.stringify(raw)).toBe("standard");
+      expect(root().style.getPropertyValue("--density"), JSON.stringify(raw)).toBe("1");
+    }
   });
 });
 
@@ -114,6 +201,8 @@ describe("界面密度 · 纪律（读源码和样式表）", () => {
     const allowed = [
       "--control-h-sm", "--control-h-md", "--control-h-lg", "--row-h", "--sidebar-primary-h",
       "--space-1", "--space-2", "--space-3", "--space-4", "--space-6",
+      // 乘密度的控件高度，密度变了本来就该变（基础按钮更小 / 更大的两档，24 / 40px）
+      "--control-h-xs", "--control-h-xl",
     ];
     // 乘 --density 的只有几何令牌；要加新的，先想清楚它是不是「几何」
     expect(referencing.filter((name) => !allowed.includes(name))).toEqual([]);

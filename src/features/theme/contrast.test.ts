@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONTRAST_CHECKS,
+  NAMED_COLOR_COUNT,
   ON_FILL,
   compositeOver,
   contrastRatio,
@@ -44,10 +45,32 @@ describe("颜色数学", () => {
   });
 
   it("认不出的写法返回 null，不猜", () => {
-    for (const bad of ["", "   ", "#12", "#12345", "rgb()", "rgb(1 2)", "rgb(a b c)", "hsl(1 2 3) x", "var(--x)", "calc(1px + 2px)", "url(x)"]) {
+    for (const bad of ["", "   ", "#12", "#12345", "rgb()", "rgb(1 2)", "rgb(a b c)", "hsl(1 2 3) x", "var(--x)", "var(--static-neutral-900)", "calc(1px + 2px)", "url(x)", "banana", "navy blue", "currentcolor"]) {
       expect(parseColor(bad), JSON.stringify(bad)).toBeNull();
     }
     expect(parseColor(undefined)).toBeNull();
+  });
+
+  it("CSS 的命名色认全了（148 个）：以前只认 black / white，手填 navy 门禁就判不了", () => {
+    expect(NAMED_COLOR_COUNT).toBe(148);
+    expect(solid("navy")).toEqual([0, 0, 128, 1]);
+    expect(solid("tomato")).toEqual([255, 99, 71, 1]);
+    expect(solid("rebeccapurple")).toEqual([102, 51, 153, 1]);
+    // 大小写、首尾空白都不影响
+    expect(solid(" Navy ")).toEqual([0, 0, 128, 1]);
+    // 原来就认的两个还在，transparent 不是颜色、单列
+    expect(solid("black")).toEqual([0, 0, 0, 1]);
+    expect(solid("white")).toEqual([255, 255, 255, 1]);
+    expect(solid("transparent")).toEqual([0, 0, 0, 0]);
+  });
+
+  it("rgb() 的通道写百分比：按 0~255 折算（rgb(100% 100% 100%) 是纯白，不是 100 灰）", () => {
+    const white = relativeLuminance(solid("#ffffff"));
+    expect(relativeLuminance(solid("rgb(100% 100% 100%)"))).toBeCloseTo(white, 10);
+    expect(relativeLuminance(solid("rgba(100%, 100%, 100%, 1)"))).toBeCloseTo(white, 10);
+    expect(relativeLuminance(solid("rgb(0% 0% 0%)"))).toBeCloseTo(0, 10);
+    expect(solid("rgb(100%, 0%, 0%)")).toEqual([255, 0, 0, 1]);
+    expect(solid("rgb(50% 0% 100% / 50%)")).toEqual([127.5, 0, 255, 0.5]);
   });
 
   it("对比度：黑白是 21，同色是 1；半透明的底先压到全局底色上再算", () => {
@@ -267,6 +290,38 @@ describe("evaluateContrast：高级路径与第三方主题用的那一份", () 
       const expectUnknown = result.check.bg === "--color-background";
       expect(result.status, result.check.id).toBe(expectUnknown ? "unknown" : "pass");
     }
+    // 判不了的那几对单列在 unknowns 里，带着原因：是全局底色透明，不是哪个值写错了
+    const againstPage = CONTRAST_CHECKS.filter((c) => c.bg === "--color-background").map((c) => c.id);
+    expect(report.unknowns.map((r) => r.check.id)).toEqual(againstPage);
+    for (const result of report.unknowns) {
+      expect(result.unknown, result.check.id).toEqual({ token: "--color-background", value: "transparent", reason: "transparent" });
+      expect(result.suggestion).toBeNull();
+    }
+  });
+
+  it("手填认不出的颜色：相关的几对判不了，原因里写明是哪个变量的哪个值——不进不达标，但也绝不算通过", () => {
+    const report = evaluateContrast({ ...good, "--color-background": "banana" });
+    expect(report.failures).toEqual([]);
+    expect(report.unknowns.map((r) => r.check.id).sort()).toEqual(
+      ["body", "caption", "errInk", "ink", "muted", "okInk", "warnInk"].sort(),
+    );
+    for (const result of report.unknowns) {
+      expect(result.unknown, result.check.id).toEqual({ token: "--color-background", value: "banana", reason: "unrecognized" });
+    }
+    // 通过的只剩底不透明的那几对
+    expect(report.results.filter((r) => r.status === "pass").map((r) => r.check.id).sort()).toEqual(["bubble", "onErr", "onOk", "onPrimary", "onWarn"].sort());
+    // 文字那一侧认不出同理
+    const ink = evaluateContrast({ ...good, "--state-warn-ink": "var(--x)" });
+    expect(ink.unknowns.map((r) => r.check.id)).toEqual(["warnInk"]);
+    expect(ink.unknowns[0].unknown).toEqual({ token: "--state-warn-ink", value: "var(--x)", reason: "unrecognized" });
+  });
+
+  it("手填 navy 现在判得出：是一对实实在在的对比度（过或者不过），不再是「判不了」", () => {
+    const navy = evaluateContrast({ ...good, "--color-background": "navy" });
+    expect(navy.unknowns).toEqual([]);
+    expect(navy.results.filter((r) => r.status === "unknown")).toEqual([]);
+    const body = navy.results.find((r) => r.check.id === "body");
+    expect(body?.ratio).toBeCloseTo(contrastRatio(solid(good["--color-foreground"]), solid("navy")), 10);
   });
 
   it("半透明的气泡底先压到全局底色上再算", () => {
@@ -286,3 +341,4 @@ describe("evaluateContrast：高级路径与第三方主题用的那一份", () 
     expect(report.failures).toEqual([]);
   });
 });
+

@@ -25,7 +25,9 @@ export const StatusBadge = memo(function StatusBadge({
   const config = statusConfig[status];
   const Icon = config.icon;
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-background/70 px-1.5 py-0.5 text-2xs font-semibold" style={{ color: config.color }}>
+    // text-badge：跟着正文字号缩放、但不小于下限（--font-size-badge = max(11px, 0.73em)）——不跟着缩放的话，
+    // 用户把会话字号调大时徽标还是 11px（v0.10.1 评审 P2-11）
+    <span className="inline-flex items-center gap-1 rounded-full bg-background/70 px-1.5 py-0.5 text-badge font-semibold" style={{ color: config.color }}>
       <Icon
         className={cn("w-[1em] h-[1em]", config.animate ? "animate-spin" : "")}
       />

@@ -14,6 +14,7 @@
  * 照常生效，它没写的键从基座（light / colorful / dark 的映射表）继承，不迁移。
  * 守卫在 contract.test.ts。
  */
+import { parseColor } from "./contrast";
 
 /** 当前契约版本。向导写出的主题带这个数；装载器只认到这个数。 */
 export const THEME_CONTRACT_VERSION = 2;
@@ -176,17 +177,18 @@ export const CONTRAST_CHECK_LABEL_KEYS: Record<string, string> = {
 
 /* ───── 样式表文本的读与写 ─────
    主题样式表的形状固定：一个 `[data-jishu-theme="<插件 id>"] { --变量: 值; … }` 块，
-   后面可以跟作者自己追加的规则。激活时注入的就是这份文本（plugin-theme.tsx），
-   向导预览注入的也是同一份（theme-preview.tsx）——所以读写都从这里走。 */
+   后面可以跟作者自己追加的规则。激活时注入的是整份文本（plugin-theme.tsx）；
+   预览和量取只注入其中主题块那一段（theme-preview.tsx、measure.ts，取法在 themeBlocksOf）——所以读写都从这里走。 */
 
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 const THEME_SELECTOR = /\[data-jishu-theme=["']([^"']*)["']\]/;
 const DECLARATION = /(--[\w-]+)\s*:\s*([^;{}]+);/g;
 
 /** 顶层块：{ 选择器, 花括号里的内容 }。嵌套块不单独取；注释先去掉。 */
-function topLevelBlocks(css: string): Array<{ selector: string; body: string }> {
+/** 顶层块：{ 选择器, 花括号里的内容, 这一块原样的整段文本 }。嵌套块不单独取；注释先去掉。 */
+function topLevelBlocks(css: string): Array<{ selector: string; body: string; text: string }> {
   const src = css.replace(BLOCK_COMMENT, "");
-  const blocks: Array<{ selector: string; body: string }> = [];
+  const blocks: Array<{ selector: string; body: string; text: string }> = [];
   let depth = 0;
   let selectorStart = 0;
   let bodyStart = 0;
@@ -202,7 +204,7 @@ function topLevelBlocks(css: string): Array<{ selector: string; body: string }> 
     } else if (ch === "}") {
       depth = Math.max(0, depth - 1);
       if (depth === 0) {
-        blocks.push({ selector, body: src.slice(bodyStart, i) });
+        blocks.push({ selector, body: src.slice(bodyStart, i), text: src.slice(selectorStart, i + 1).trim() });
         selectorStart = i + 1;
       }
     } else if (ch === ";" && depth === 0) {
@@ -210,6 +212,25 @@ function topLevelBlocks(css: string): Array<{ selector: string; body: string }> 
     }
   }
   return blocks;
+}
+
+/** 主题块的选择器只有这一种：`[data-jishu-theme="<id>"]`（引号单双都行，写法和 THEME_SELECTOR 一样严）。
+ *  带后代的（`[data-jishu-theme="x"] .bubble`）是作者追加的规则。 */
+const THEME_BLOCK_SELECTOR = /^\[data-jishu-theme=(["'])([^"']*)\1\]$/;
+
+/**
+ * 样式表里「主题块」那几段的原样文本（选择器 + 花括号里的全部内容：契约变量、背景图那几行、作者在块里
+ * 自己定义的别的变量都在）；追加在后面的规则不带。
+ *
+ * 预览和量取只注入这一部分（v0.10.1 评审 ⑫）：以前注入的是整份样式表——作者在「自定义 CSS」里要是写了
+ * 不带主题限定的全局规则（`body { … }`），打开外观页时没选中的主题的规则也会跟着生效。
+ * 真机激活照旧注入整份（plugin-theme.tsx）：那时这些规则本来就该起作用。
+ */
+export function themeBlocksOf(css: string): string {
+  return topLevelBlocks(css)
+    .filter(({ selector }) => THEME_BLOCK_SELECTOR.test(selector))
+    .map(({ text }) => text)
+    .join("\n");
 }
 
 /** 主题样式表里定义的「变量 → 值」。只认带主题选择器的块（后面追加的自定义规则里写的不算主题的定义）。 */
@@ -241,13 +262,19 @@ export function buildThemeRule(id: string, vars: Record<string, string>, extraLi
 }
 
 /**
- * 高级路径里手填的一个值能不能写进主题样式表。颜色函数、色值、关键字都行；
- * 拦的是能把一段样式表带出去的写法（花括号、分号、url()、超长）。
+ * 高级路径里手填的一个值能不能写进主题样式表：**认得出的颜色才行**。判断用的就是对比度门禁那一个解析器
+ * （contrast.ts 的 parseColor）——不留第二套。以前这里是一道字符白名单，banana、#12、navy、var(--x) 全放行，
+ * 而门禁对它们判不了：向导一边写着「每一对都够看」，一边把浏览器认不出的值存了进去（v0.10.1 评审 P1）。
+ *
+ * 认得的：十六进制、rgb() / hsl()（含百分比）、CSS 命名色、transparent。
+ * 不认的都写不进去，其中两类值得点名：
+ * - 引用别的变量（`var(--color-primary)`）——高级路径写的是一张完整的表，没有要引用的东西；
+ * - 引用原料层（static 那一族变量）——原料层永不进契约，变量名和值两头都不行。
+ * 能把一段样式表带出去的写法（花括号、分号、url()）解析器本来就认不出。
  */
 export function isSafeThemeValue(value: string): boolean {
   const v = value.trim();
-  if (!v || v.length > 64) return false;
-  return /^[#a-zA-Z0-9(),.%\s/-]+$/.test(v) && !/[{};<>\\]|url\(/i.test(v);
+  return v.length <= 64 && parseColor(v) !== null;
 }
 
 /** 插件清单里的契约版本：没写的是 v1；写得比本版本新的按本版本处理（只提醒）。 */

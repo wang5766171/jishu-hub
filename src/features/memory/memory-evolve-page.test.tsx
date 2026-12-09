@@ -88,6 +88,37 @@ describe("MemoryEvolvePage", () => {
     expect(screen.getByTestId("memory-count")).toHaveAttribute("aria-busy", "false");
   });
 
+  // v0.10.1 评审 P2-2（D9 丙的通例：没读到 / 读不到就是不知道）：第一次读失败时计数写着「共 0 条」、
+  // 列表区落空态引导，都是在下「一条都没有」的结论；失败也没有重试入口（那个「关闭」钮点了其实是重读）。
+  it("清单读失败：计数写「–」不写「共 0 条」，列表区不写空态引导；说出原因并给「重试」，点了重新读", async () => {
+    let failing = true;
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const result = await base(command, args);
+      if (command === "memory_list" && failing) throw new Error("清单读不出来");
+      return result;
+    });
+    render(<MemoryEvolvePage />);
+    const retry = await screen.findByRole("button", { name: "重试" });
+    const count = screen.getByTestId("memory-count");
+    expect(count, "读失败也是「不知道」").toHaveTextContent("–");
+    expect(count).not.toHaveTextContent("共 0 条");
+    expect(count).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("alert")).toHaveTextContent("读取失败：清单读不出来");
+    // 列表区不下结论：既不是空态引导（「添加第一条记忆」），也不是「没有匹配的记忆」
+    expect(screen.queryByText("让 AI 记住你：添加第一条记忆")).toBeNull();
+    expect(screen.queryByText("添加第一条记忆")).toBeNull();
+    expect(screen.queryByText("没有匹配的记忆")).toBeNull();
+
+    failing = false;
+    const callsBefore = backend.callCount("memory_list");
+    fireEvent.click(retry);
+    await waitFor(() => expect(backend.callCount("memory_list")).toBeGreaterThan(callsBefore));
+    await waitFor(() => expect(screen.getByTestId("memory-count")).toHaveTextContent("共 2 条"));
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(await screen.findByRole("option", { name: /用户画像\.md/ })).toBeInTheDocument();
+  });
+
   it("对账发现不在清单里的记忆：自动补行并给轻提示", async () => {
     backend.seedEntry("新文件.md", "正文", { missing_row: true });
     render(<MemoryEvolvePage />);

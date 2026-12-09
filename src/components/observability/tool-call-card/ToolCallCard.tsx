@@ -286,7 +286,8 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
           data-full-output-unsaved=""
           className="flex items-start gap-1.5 border-t border-l1 px-3 py-1.5 text-2xs text-muted-foreground"
         >
-          <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+          {/* 警告图标当文字用：读主题契约的警告文字色（外观页对比度警示点同一个写法）——原来写死的 amber-600 不跟主题走 */}
+          <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--state-warn-ink)]" aria-hidden="true" />
           <span className="min-w-0 break-all">{t("tools.fullOutputUnsaved", { reason: fullOutputError })}</span>
         </div>
       )}

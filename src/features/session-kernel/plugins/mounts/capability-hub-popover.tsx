@@ -12,11 +12,15 @@
  * - 不含汉字的名字（英文等）不按字数切——按字数切会把一个词切成半截（Usag / Sear），整名交给
  *   面板卡按词换行、最多两行，放不下的那部分带省略号，悬浮同样给全称。
  *
- * 清单开着按 Esc 关；点外部、再点按钮关由挂载层各自处理（那两处本来就有）。
+ * 清单开着按 Esc 关——走 useDismiss（v0.10.1 评审 P2-3：以前这里自己手写一份 Esc 监听，不在「浮层套浮层
+ * 只关最上面那个」的协议里，和别的自绘浮层同时开着时一次 Esc 会关两个）。「点外面」不归它：点外部、
+ * 再点按钮关由挂载层各自处理（那两处本来就有），这里只接 Esc 那一半。关掉以后焦点还回触发钮（useReturnFocus）。
  */
-import { useEffect, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { openManagePage } from "@/lib/app-nav";
+import { useDismiss } from "@/hooks/use-dismiss";
+import { useReturnFocus } from "../../capabilities/renderers/use-return-focus";
 import { cn } from "@/lib/utils";
 
 /** 「按字数截」只对这几种文字做（一个字符就是一个字）；拉丁字母的名字按词换行，不截。 */
@@ -52,17 +56,17 @@ interface CapabilityHubPopoverProps {
 
 export function CapabilityHubPopover({ entries, onPick, onClose, lead, anchor }: CapabilityHubPopoverProps) {
   const { t } = useTranslation();
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // 挂载层开着清单时才渲染它，所以「开着」恒为真：Esc 只在它是最上面那个浮层时归它管；
+  // 点外面不在这里关（挂载层的外部点击监听还管着收面板 / 右侧栏，各管各的会重复关）。
+  useDismiss(rootRef, true, onClose, { outside: false });
+  // 条目格是可以 Tab 进去的：焦点在清单里时按 Esc 关掉，焦点还回触发钮
+  useReturnFocus(rootRef, true);
 
   return (
     <div
+      ref={rootRef}
       className="absolute right-0 top-10 z-30 w-72 rounded-xl border border-l3 bg-popover/95 p-3 shadow-prominent backdrop-menu"
       {...{ [`data-${anchor}-list`]: "" }}
     >

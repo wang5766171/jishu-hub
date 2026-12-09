@@ -206,7 +206,10 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
         </Button>
         <h2 className="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-medium text-foreground">
           {t("memory.pinnedTitle")}
-          <span className="text-muted-foreground" data-testid="pin-count">({view?.count ?? 0})</span>
+          {/* 清单还没读到、或者读不到：条数写「–」，不写 0（D9 丙的通例，v0.10.1 评审 P2-2） */}
+          <span className="text-muted-foreground" data-testid="pin-count" aria-busy={status === "loading" && !view}>
+            {view ? `(${view.count})` : "(–)"}
+          </span>
         </h2>
         <div className="flex-1" />
         <Button variant="ghost" size="sm" onClick={() => select(NEW_PIN_KEY)}>
@@ -221,7 +224,18 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
         <InlineNotice tone={notice.tone} className="mx-3 mt-2 shrink-0" onDismiss={() => setNotice(null)} data-testid="pin-notice">{notice.text}</InlineNotice>
       ) : null}
       {loadError ? (
-        <InlineNotice tone="error" className="mx-3 mt-2 shrink-0">{t("memory.loadFailed", { reason: loadError })}</InlineNotice>
+        // 读不到说出来、给重试（v0.10.1 评审 P2-2：这一条原来只有一句话，没有重试入口）
+        <InlineNotice
+          tone="error"
+          className="mx-3 mt-2 shrink-0"
+          action={
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              {t("common.retry")}
+            </Button>
+          }
+        >
+          {t("memory.loadFailed", { reason: loadError })}
+        </InlineNotice>
       ) : null}
 
       <div className="flex min-h-0 flex-1 gap-3 p-3">
@@ -232,6 +246,9 @@ export function SessionPinnedPage({ sessionId, projectPath, onBack }: SessionPin
                 <Skeleton className="h-10 w-full" />
                 <Skeleton className="h-10 w-full" />
               </div>
+            ) : status === "error" && !view ? (
+              // 清单没读出来、手里也没有上一次读到的：不写空态说明——读不到不等于一条都没钉住，原因和重试在上面
+              null
             ) : items.length === 0 && !creating ? (
               <p className="p-4 text-center text-xs text-muted-foreground">{t("memory.pinnedEmpty")}</p>
             ) : (

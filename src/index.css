@@ -223,9 +223,11 @@ select option {
   --static-veil-ink-10: rgb(38 49 72 / 0.10);
 }
 
-/* ───── 新增令牌（这一步只落地，还没有消费方；接入在后面的批次）─────
+/* ───── 令牌（v0.10.1 需求1 A1 第一步落地）─────
+   消费方在后面的批次里陆续接入：描边 / 交互态 / 填充经下面的工具类，控件高度经基础 Button、Input 和侧栏，
+   字号下限经 text-2xs；动效、按压高光、间距这几组里还有没接入的（哪个接了看各处的类名，不在这里维护清单）。
    放在普通 :root 里而不是 @theme：@theme 只输出被用到的变量，
-   这些令牌将来多半是经 var(...) 在行内样式里消费的，得保证一定输出。 */
+   这些令牌多半是经 var(...) 消费的，得保证一定输出。 */
 :root {
   /* 描边四档：同色块内部分隔 / 默认控件 / 浮层与卡片 / 强分隔。
      全是中性色的不透明度——边框颜色永远和底色和谐。 */
@@ -249,6 +251,9 @@ select option {
   --control-h-sm: calc(28px * var(--density));
   --control-h-md: calc(32px * var(--density));
   --control-h-lg: calc(36px * var(--density));
+  /* 基础按钮原有的两档更小 / 更大的（24 / 40px）：一并乘密度，密度换档时各档之间的大小关系不乱 */
+  --control-h-xs: calc(24px * var(--density));
+  --control-h-xl: calc(40px * var(--density));
   --row-h: calc(32px * var(--density));
   --sidebar-paint-inset: 3px;
   /* 侧栏的两套宽度：展开 / 折叠成 56px 图标栏（随全局字号走，所以用 rem） */
@@ -267,6 +272,10 @@ select option {
 
   /* 字号下限：时间戳、徽标这一档，全应用不出现比它更小的字 */
   --font-size-caption: 11px;
+  /* 跟着正文字号缩放、但不小于下限的两档（工具卡里面）：状态徽标、「执行结果」小标题。
+     原来写 text-[0.73em] / text-[0.78em]，默认正文 14px 下不到 11px；换成 text-2xs 又不跟会话字号变大了 */
+  --font-size-badge: max(var(--font-size-caption), 0.73em);
+  --font-size-tool-caption: max(var(--font-size-caption), 0.78em);
 
   /* 动效：同一语义全站只用一种缓动 */
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
@@ -338,9 +347,13 @@ select option {
 /* 字号下限这一档的工具类名：text-2xs（时间戳、徽标、小标签这一档，比 text-xs 再小一档）。
    不能叫 text-caption——Tailwind 里 text-* 先查颜色再查字号，--color-caption 已经占了这个名字。
    只定字号、不定行高——和原来写 text-[11px] 的行为一样，换过来版式不动；
-   行高需要时在元素上另外写 leading-*。 */
+   行高需要时在元素上另外写 leading-*。
+   text-badge / text-tool-caption：「跟着正文缩放、但不小于下限」的那两档（值在上面 --font-size-badge /
+   --font-size-tool-caption），同样只定字号。 */
 @theme inline {
   --text-2xs: var(--font-size-caption);
+  --text-badge: var(--font-size-badge);
+  --text-tool-caption: var(--font-size-tool-caption);
 }
 
 /* 光效令牌在 Tailwind 里的工具类名：shadow-stroke / shadow-lift / shadow-panel / shadow-prominent / shadow-soft。
@@ -427,6 +440,8 @@ select option {
      特异性 (0,2,0)）仍然压得过它。
    - 整圈 border 的规则用属性选择器把「同一元素上另有单边宽度类」的情况整个跳过
      （border border-b-0 这种常见写法），交给 Tailwind 原样处理。
+   - 单边规则同理，让开同一边（对边规则让开这一条轴上的两条边）的显式宽度类：同一个元素上写
+     border-b border-b-2 时，排在后面的 hairline 规则同特异性会赢，把 2px 压成细线。
    - 虚线 / 点线不参与（细于 1px 会断）。 */
 @layer utilities {
   .border:where(:not(.border-dashed, .border-dotted, .border-0,
@@ -437,22 +452,32 @@ select option {
       [class*="border-t-["], [class*="border-r-["], [class*="border-b-["], [class*="border-l-["])) {
     border-width: var(--hairline-width);
   }
-  .border-x:where(:not(.border-dashed, .border-dotted, .border-x-dashed, .border-x-dotted, .border-x-0)) {
+  .border-x:where(:not(.border-dashed, .border-dotted, .border-x-dashed, .border-x-dotted, .border-x-0,
+      [class*="border-x-2"], [class*="border-x-4"], [class*="border-x-8"], [class*="border-x-["],
+      [class*="border-l-2"], [class*="border-l-4"], [class*="border-l-8"], [class*="border-l-["],
+      [class*="border-r-2"], [class*="border-r-4"], [class*="border-r-8"], [class*="border-r-["])) {
     border-inline-width: var(--hairline-width);
   }
-  .border-y:where(:not(.border-dashed, .border-dotted, .border-y-dashed, .border-y-dotted, .border-y-0)) {
+  .border-y:where(:not(.border-dashed, .border-dotted, .border-y-dashed, .border-y-dotted, .border-y-0,
+      [class*="border-y-2"], [class*="border-y-4"], [class*="border-y-8"], [class*="border-y-["],
+      [class*="border-t-2"], [class*="border-t-4"], [class*="border-t-8"], [class*="border-t-["],
+      [class*="border-b-2"], [class*="border-b-4"], [class*="border-b-8"], [class*="border-b-["])) {
     border-block-width: var(--hairline-width);
   }
-  .border-t:where(:not(.border-dashed, .border-t-dashed, .border-t-0)) {
+  .border-t:where(:not(.border-dashed, .border-t-dashed, .border-t-0,
+      [class*="border-t-2"], [class*="border-t-4"], [class*="border-t-8"], [class*="border-t-["])) {
     border-top-width: var(--hairline-width);
   }
-  .border-b:where(:not(.border-dashed, .border-b-dashed, .border-b-0)) {
+  .border-b:where(:not(.border-dashed, .border-b-dashed, .border-b-0,
+      [class*="border-b-2"], [class*="border-b-4"], [class*="border-b-8"], [class*="border-b-["])) {
     border-bottom-width: var(--hairline-width);
   }
-  .border-l:where(:not(.border-dashed, .border-l-dashed, .border-l-0)) {
+  .border-l:where(:not(.border-dashed, .border-l-dashed, .border-l-0,
+      [class*="border-l-2"], [class*="border-l-4"], [class*="border-l-8"], [class*="border-l-["])) {
     border-left-width: var(--hairline-width);
   }
-  .border-r:where(:not(.border-dashed, .border-r-dashed, .border-r-0)) {
+  .border-r:where(:not(.border-dashed, .border-r-dashed, .border-r-0,
+      [class*="border-r-2"], [class*="border-r-4"], [class*="border-r-8"], [class*="border-r-["])) {
     border-right-width: var(--hairline-width);
   }
 }
@@ -659,6 +684,11 @@ select option {
   /* 浮起的输入区与代码块的底（和输入区用的卡片面、工具卡里的代码区同色） */
   --composer-fill: var(--static-gray-1000);
   --code-bg: var(--static-neutral-100);
+  /* 「等你处理」的色（v0.10.1 需求1 C-8）：会话里有事等你回答——会话列表行首的黄点、项目标签的黄灯、会话头的标记、
+     指挥台左栏「会话工作区」入口的角标，读的都是这一个。它是主题契约警告色的实心底角色：主题改了警告色，这几处跟着走
+     （以前各处写死 bg-amber-500，是不跟主题的另一份黄）。值引用契约变量，所以覆盖了 --state-warn 的主题块里要就地再写一遍
+     （见映射表 · dark）。放在普通 :root 里：要保证一定输出。 */
+  --attention-waiting: var(--state-warn);
 }
 
 /* 输入区的面读主题契约的 --composer-fill（v0.10.1 需求1 D-2 / D-5）。组件上写的是 bg-card（基座的卡片面）——
@@ -743,7 +773,12 @@ select option {
   --message-thinking-bg: var(--static-tint-sky-970-a90);
   --tool-card-header-bg: var(--static-tint-sky-970);
   --tool-card-border: var(--static-tint-sky-860);
-  --tool-card-code-bg: var(--static-tint-sky-960);
+  /* 代码区的底：彩色配色是自己的淡蓝。淡蓝记在契约的 --code-bg 上，工具卡里的代码区（--tool-card-code-bg）
+     和主题卡的预览读的是同一个变量——三档一致（守卫在 src/features/theme/contract.test.ts）。
+     以前这一行写死成自己的淡蓝、不读 --code-bg，预览读的是浅色的浅灰，和真机不一样（v0.10.1 评审 ⑥）。
+     解析出来的色值不变：工具卡代码区还是这个淡蓝。 */
+  --code-bg: var(--static-tint-sky-960);
+  --tool-card-code-bg: var(--code-bg);
 
   /* Node run status colors (colorful) */
   --node-status-running: var(--static-state-running-600);
@@ -855,6 +890,8 @@ select option {
   --state-err-ink: var(--static-state-error-650);
   --composer-fill: var(--static-neutral-875);
   --code-bg: var(--static-neutral-900);
+  /* 「等你处理」的色在暗色下要就地再求值（它引用上面暗色的 --state-warn） */
+  --attention-waiting: var(--state-warn);
 
   /* 新增令牌在暗色下反转为白系不透明度 */
   --border-l1: var(--static-veil-white-4);

@@ -23,6 +23,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import baseline from "./theme-tokens.baseline.json";
+import { contrastRatio, parseColor } from "./features/theme/contrast";
 
 type TokenMap = Record<string, string>;
 type Theme = "light" | "colorful" | "dark";
@@ -80,6 +81,10 @@ const NEW_TOKENS = [
   "--control-h-sm",
   "--control-h-md",
   "--control-h-lg",
+  /* 控件高度的两档补充（v0.10.1 评审 P2-9）：基础 Button 原有的 24 / 40px 两档（xs / xl）也接令牌，
+     密度对整套控件一起生效；消费方在 components/ui/button.tsx */
+  "--control-h-xs",
+  "--control-h-xl",
   "--row-h",
   "--sidebar-paint-inset",
   "--space-1",
@@ -88,6 +93,13 @@ const NEW_TOKENS = [
   "--space-4",
   "--space-6",
   "--font-size-caption",
+  /* 跟着正文缩放、但不小于下限的两档小字（v0.10.1 评审 P2-11）：工具卡里的状态徽标 /「执行结果」小标题。
+     --text-badge / --text-tool-caption 是它们在 Tailwind 里的工具类名（经 @theme inline 指向令牌本身）；
+     消费方在 components/observability/tool-call-card */
+  "--font-size-badge",
+  "--font-size-tool-caption",
+  "--text-badge",
+  "--text-tool-caption",
   "--ease",
   "--ease-out",
   "--ease-spring",
@@ -117,6 +129,10 @@ const NEW_TOKENS = [
   /* 密度（v0.10.1 需求1 D-7）：全局外观偏好，只乘几何令牌（control-h / row-h / space）；值是倍率，
      由 src/hooks/use-density.ts 写在根元素上 */
   "--density",
+  /* 「等你处理」的色（v0.10.1 需求1 C-8）：会话里有事等你回答时，行首黄点 / 项目标签黄灯 / 会话头标记 /
+     指挥台「会话工作区」入口角标读的都是它；值是主题契约警告色的实心底角色（--state-warn）。
+     消费方在 components/sidebar、components/titlebar、components/sessions */
+  "--attention-waiting",
 ];
 
 const COLOR_LITERAL = /(^|[\s,(])(hsla?|hwb|lab|lch|oklab|oklch|rgba?|color|color-mix)\(|#[0-9a-f]{3,8}\b/i;
@@ -305,5 +321,65 @@ describe("设计令牌（src/index.css）", () => {
 
   it("旧任务画布变量清零（B01-CU-2）", () => {
     expect(DEAD_CANVAS.test(css)).toBe(false);
+  });
+});
+
+/**
+ * 「等你处理」的色（v0.10.1 需求1 C-8）：会话里有事等你回答时，行首黄点、项目标签黄灯、会话头标记、
+ * 指挥台「会话工作区」入口的角标读的都是 --attention-waiting 这一个令牌。
+ * 以前这几处各写死一份 bg-amber-500（v0.10.1 评审 ⑪）：不跟主题走，指挥台入口的角标还是红的、和「需要你处理」分不清。
+ * 这里守三件事：它是主题契约警告色的实心底；三套配色下都看得见；消费方不再写死色板的黄。
+ */
+describe("「等你处理」的色：--attention-waiting", () => {
+  const TOKEN = "--attention-waiting";
+  /** 这个色会落上去的几块面：全局底色、侧栏的面、卡片的面。 */
+  const SURFACES = ["--color-background", "--color-layer-2", "--color-card"];
+  const BLACK: [number, number, number, number] = [0, 0, 0, 1];
+  const WHITE: [number, number, number, number] = [255, 255, 255, 1];
+  const solid = (theme: Theme, token: string) => parseColor(resolveToken(current[theme], token)) as [number, number, number, number];
+  const read = (rel: string) => readFileSync(join(__dirname, rel), "utf8");
+
+  it.each(THEMES)("%s：就是主题契约警告色的实心底——主题改了警告色，这几处跟着走", (theme) => {
+    expect(resolveToken(current[theme], TOKEN)).toBe(resolveToken(current[theme], "--state-warn"));
+  });
+
+  it.each(THEMES)("%s：看得见——实心的点对着它落的几块面都不是一回事；角标上的黑字够看", (theme) => {
+    const dot = solid(theme, TOKEN);
+    for (const surface of SURFACES) {
+      // 浅色 / 彩色下黄色对浅底本来就只有 2:1 上下（原来写死的 amber-500 也是这个数：2.06 / 2.00 / 2.15）；
+      // 这里守的是「不会淡到看不见」。暗色下亮一档，7.7 以上
+      expect(contrastRatio(dot, solid(theme, surface)), `${theme}：${TOKEN} 对 ${surface}`).toBeGreaterThanOrEqual(1.9);
+    }
+    // 角标是实心底上写数：字用纯黑——和契约「实心底上的字黑白二选一」同一个算法在这三套配色下选的都是黑
+    expect(contrastRatio(dot, BLACK)).toBeGreaterThan(contrastRatio(dot, WHITE));
+    expect(contrastRatio(dot, BLACK)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("登记在案；暗色块里就地再求值的那一份也在（值引用契约变量，换了 --state-warn 的地方都要重写）", () => {
+    expect(NEW_TOKENS).toContain(TOKEN);
+    const darkBlock = topLevelBlocks(css).find(({ prelude }) => prelude === '[data-theme="dark"]');
+    expect(declarations(darkBlock?.body ?? "")[TOKEN]).toBe("var(--state-warn)");
+    expect(resolveToken(current.dark, TOKEN)).not.toBe(resolveToken(current.light, TOKEN));
+  });
+
+  it("消费方不再写死色板的黄：四处「等你处理」读的都是这个令牌，指挥台入口的角标声明自己是这一种", () => {
+    for (const file of [
+      "components/sidebar/workspace-sidebar.tsx",
+      "components/titlebar/project-tabs.tsx",
+      "components/sessions/session-waiting-pill.tsx",
+    ]) {
+      expect(read(file), file).toContain("--attention-waiting");
+      expect(read(file), file).not.toMatch(/\b(?:bg|text|border|hover:bg)-amber-\d+/);
+    }
+    // 指挥台左栏「会话工作区」入口的角标：和「任务指挥台」入口上「需要你处理」的红角标分开
+    const taskSidebar = read("features/command-center/components/task-sidebar.tsx");
+    expect(taskSidebar).toMatch(/entry="sessions"[\s\S]*?badgeCount=\{waitingSessions\}[\s\S]*?badgeTone="waiting"/);
+    expect(taskSidebar).not.toMatch(/\b(?:bg|text|border)-amber-\d+/);
+  });
+
+  it("命令卡「完整输出未能保存」的脚注图标是警告、当文字用：读契约的警告文字色（外观页对比度警示点同一个写法）", () => {
+    const card = read("components/observability/tool-call-card/ToolCallCard.tsx");
+    expect(card).toContain("text-[var(--state-warn-ink)]");
+    expect(card).not.toMatch(/\b(?:bg|text|border)-amber-\d+/);
   });
 });

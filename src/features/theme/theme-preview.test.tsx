@@ -28,6 +28,27 @@ describe("主题预览：真实的主题子树", () => {
     expect(root.querySelector("style")).toBeNull();
   });
 
+  it("插件主题：只注入主题块那一段——作者追加在后面的规则（不带主题限定的全局规则）不进预览（v0.10.1 评审 ⑫）", () => {
+    const block = '[data-jishu-theme="session.theme-x"] {\n  --color-background: #0b1220;\n  background-image: url("http://asset.localhost/bg.jpg");\n}';
+    const css = [block, "", "/* 自定义 CSS */", "body { display: none; }", ".chat-sidebar { background: red; }", '[data-jishu-theme="session.theme-x"] .bubble { border-radius: 16px; }'].join("\n");
+    const { container } = render(
+      <ThemePreview size="full" spec={{ kind: "plugin", id: "session.theme-x", base: "dark", css }} />,
+    );
+    const root = container.querySelector("[data-jishu-theme-preview]") as HTMLElement;
+    const sheet = root.querySelector("style")?.textContent ?? "";
+    // 主题块原样在里面（背景图那行也在）；后面的规则一条都不在——不然打开外观页，没选中的主题的 body { display: none } 也会生效
+    expect(sheet).toBe(block);
+    expect(sheet).not.toContain("display: none");
+    expect(sheet).not.toContain("chat-sidebar");
+    expect(sheet).not.toContain("bubble");
+  });
+
+  it("向导里正在做的那个：预览里注入的就是那一段主题块（和保存下来的是同一段）", () => {
+    const block = '[data-jishu-theme="jishu-theme-draft"] {\n  --color-primary: #4985e8;\n}';
+    const { container } = render(<ThemePreview size="full" spec={{ kind: "draft", id: "jishu-theme-draft", base: "dark", css: block }} />);
+    expect((container.querySelector("[data-jishu-theme-preview] style")?.textContent)).toBe(block);
+  });
+
   it("外观页的卡片是同一个组件缩到一半（160×100）；预设条上的小样再小一档", () => {
     const { container } = render(<ThemePreview spec={{ kind: "builtin", theme: "dark" }} />);
     const frame = container.querySelector("[data-jishu-theme-preview-frame=card]") as HTMLElement;

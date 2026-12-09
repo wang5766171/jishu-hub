@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useRef } from "react";
+import { useDismiss } from "@/hooks/use-dismiss";
 import { CapabilityHubPopover, hubTileLabel, type CapabilityHubEntry } from "./capability-hub-popover";
 
 const Icon = () => <svg data-testid="tile-icon" />;
@@ -55,6 +57,56 @@ describe("能力中心清单：按 Esc 关、点条目调度并关", () => {
     view.unmount();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // v0.10.1 评审 P2-3：清单原来自己手写一份 Esc 监听，不在 useDismiss「浮层套浮层只关最上面那个」的协议里。
+  it("清单里套着别的自绘浮层时按 Esc：只关最上面那个（内层），清单自己不关（E63）", () => {
+    const onClose = vi.fn();
+    const closeInner = vi.fn();
+    function Inner() {
+      const ref = useRef<HTMLDivElement>(null);
+      useDismiss(ref, true, closeInner);
+      return (
+        <div ref={ref}>
+          <button type="button">内层浮层里的一项</button>
+        </div>
+      );
+    }
+    render(
+      <CapabilityHubPopover entries={entriesOf(["产物中心"])} onPick={vi.fn()} onClose={onClose} anchor="test-hub" lead={<Inner />} />,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closeInner).toHaveBeenCalledTimes(1);
+    expect(onClose, "内层浮层处理了这次 Esc，清单不该跟着关").not.toHaveBeenCalled();
+  });
+
+  it("上面已经有别的东西处理了这次 Esc（它标记了已处理）：清单让路，不跟着关（E64）", () => {
+    const { onClose } = mount(entriesOf(["产物中心"]));
+    const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    handled.preventDefault();
+    window.dispatchEvent(handled);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // v0.10.1 评审 P2-4：会 Tab 进去的自绘浮层，关掉以后把焦点还回触发钮（原来焦点掉到页面根上）。
+  it("焦点进了清单再按 Esc：清单关了以后，焦点回到打开它之前停着的那一个", () => {
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.textContent = "触发钮";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const onClose = vi.fn();
+    const view = render(
+      <CapabilityHubPopover entries={entriesOf(["产物中心"])} onPick={vi.fn()} onClose={onClose} anchor="test-hub" />,
+    );
+    entryButton("p0")?.focus();
+    expect(document.activeElement).toBe(entryButton("p0"));
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    view.unmount(); // 宿主关清单 = 清单卸载
+    expect(document.activeElement, "焦点要还回触发钮").toBe(trigger);
+    trigger.remove();
   });
 
   it("底部「管理插件…」= 关清单并去插件中心", () => {

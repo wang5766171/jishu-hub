@@ -15,6 +15,8 @@
  *    直接指向令牌本身（主题在子树上改写也能生效）。
  * 5. 字号不小于下限（`--font-size-caption`）：类名里不写更小的 `text-[Npx]`、内联 fontSize
  *    也不写更小的数；任意值字号只出现在登记过的地方；类名里引用的变量都真实存在。
+ * 6. 几何 / 字号 / 单边 hairline 的接入（文件末尾那一组）：控件高度的工具类指向令牌、令牌乘密度；
+ *    「跟着正文缩放但不小于下限」的两档小字；单边 hairline 规则让开同一边的显式宽度类。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -329,5 +331,61 @@ describe("hairline 与描边 / 交互态工具类（编译 index.css 后核对�
     expect(rule).not.toContain("line-height");
     // text-* 先查颜色再查字号：--color-caption 占着 text-caption 这个名字，不能再拿它当字号类
     expect(ruleOf(out, "\n  .text-caption {")).toContain("color: var(--color-caption)");
+  });
+});
+
+describe("几何 / 字号 / 单边 hairline 的接入（编译 index.css 后核对）", () => {
+  const css = compileIndex([
+    "h-(--control-h-lg)",
+    "h-(--control-h-xs)",
+    "size-(--control-h-xl)",
+    "text-badge",
+    "text-tool-caption",
+    "border-t",
+    "border-r",
+    "border-b",
+    "border-l",
+    "border-x",
+    "border-y",
+    "border-b-2",
+  ]);
+  const SIDES = ["t", "r", "b", "l", "x", "y"] as const;
+
+  // 评审 P2-9：控件三档高度和密度是这一版落地的，基础 Button / Input 却还写着 Tailwind 的 h-9 / h-8，密度对它们不生效。
+  it("控件高度的工具类直接指向令牌本身；令牌值乘密度——密度三档对基础控件生效", async () => {
+    const out = await css;
+    expect(ruleOf(out, ".h-\\(--control-h-lg\\) {")).toContain("height: var(--control-h-lg)");
+    expect(ruleOf(out, ".h-\\(--control-h-xs\\) {")).toContain("height: var(--control-h-xs)");
+    expect(ruleOf(out, ".size-\\(--control-h-xl\\) {")).toContain("height: var(--control-h-xl)");
+    expect(ruleOf(out, ".size-\\(--control-h-xl\\) {")).toContain("width: var(--control-h-xl)");
+    for (const [name, px] of [["sm", 28], ["md", 32], ["lg", 36], ["xs", 24], ["xl", 40]] as const) {
+      expect(INDEX_CSS, `--control-h-${name}`).toMatch(new RegExp(`--control-h-${name}:\\s*calc\\(${px}px \\* var\\(--density\\)\\);`));
+    }
+  });
+
+  // 评审 P2-11：工具卡里的状态徽标 /「执行结果」小标题两档，E56 定的是「B2 一起收」，不是改成不缩放。
+  it("跟着正文缩放、但不小于下限的两档小字：工具类指向令牌，令牌是 max(下限, 相对字号)", async () => {
+    const out = await css;
+    expect(ruleOf(out, "\n  .text-badge {")).toContain("font-size: var(--font-size-badge)");
+    expect(ruleOf(out, "\n  .text-tool-caption {")).toContain("font-size: var(--font-size-tool-caption)");
+    expect(INDEX_CSS).toMatch(/--font-size-badge:\s*max\(var\(--font-size-caption\), 0\.73em\);/);
+    expect(INDEX_CSS).toMatch(/--font-size-tool-caption:\s*max\(var\(--font-size-caption\), 0\.78em\);/);
+  });
+
+  // 评审 P2-16：单边规则原来只让开 `-0` 和虚线 / 点线。同一个元素上写 `border-b border-b-2` 时，排在后面的
+  // hairline 规则（同特异性）会把 2px 压成细线。编译出来核对过确实是这个次序，所以单边规则也要让开显式宽度类。
+  it("单边 hairline 规则让开同一边的显式宽度类（border-b + border-b-2 时 2px 不被压成细线）", async () => {
+    const out = await css;
+    // 前提：hairline 规则排在 Tailwind 自己的宽度类后面、特异性相同——不让开就会赢
+    expect(out.indexOf(".border-b:where(")).toBeGreaterThan(out.indexOf("\n  .border-b-2 {"));
+    expect(out.indexOf(".border-b:where(")).toBeGreaterThan(out.indexOf("\n  .border-b {"));
+    for (const side of SIDES) {
+      const rule = ruleOf(out, `.border-${side}:where(`);
+      expect(rule, `.border-${side}`).not.toBe("");
+      expect(rule, `.border-${side}`).toContain(`[class*="border-${side}-2"]`);
+      expect(rule, `.border-${side}`).toContain(`[class*="border-${side}-4"]`);
+      expect(rule, `.border-${side}`).toContain(`[class*="border-${side}-8"]`);
+      expect(rule, `.border-${side}`).toContain(`[class*="border-${side}-["]`);
+    }
   });
 });

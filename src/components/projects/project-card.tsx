@@ -2,7 +2,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash, Brain, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
-import { useEffect, useState, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useState, useRef, type KeyboardEvent } from "react";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { requestProjectSection } from "@/features/memory/project-section-nav";
 import type { Project, ProjectMeta } from "@/types";
@@ -39,6 +39,9 @@ export function ProjectCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [agentsExpanded, setAgentsExpanded] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // 展开的那一块的 id：触发钮用 aria-controls 指过去
+  const menuId = useId();
 
   // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
   useDismiss(menuRef, menuOpen, () => setMenuOpen(false));
@@ -52,11 +55,31 @@ export function ProjectCard({
   }, [menuOpen]);
 
   /**
-   * 菜单这一块（触发钮 + 菜单）上的 ↑ / ↓：没开时 ↓ 开菜单并停到第一项；开着时在三项之间走
-   *（焦点在触发钮上就进菜单，在菜单项上就挪到下一项 / 上一项，到头绕回另一头）。回车照常是点它。
-   * 菜单项还是普通的按钮（不改成 menuitem 角色）：界面自动化和既有用例都是按「按钮」找它们的。
+   * 菜单这一块（触发钮 + 菜单）上的按键：
+   * - ↑ / ↓：没开时 ↓ 开菜单并停到第一项；开着时在三项之间走（焦点在触发钮上就进菜单，在菜单项上就
+   *   挪到下一项 / 上一项，到头绕回另一头）。回车照常是点它。
+   * - Esc：收起，并把焦点还给「更多操作」（v0.10.1 评审 ⑲：以前菜单一卸载，焦点掉到页面上）。
+   *   这里的 preventDefault 是给 useDismiss 看的——这次 Esc 这里处理了，它不再关一遍。
+   * - Tab：焦点要离开这一块时（最后一项往前、触发钮往回）菜单跟着收起，不留一个没人管的菜单在页面上。
+   *
+   * 菜单项还是普通的按钮（不改成 menuitem 角色）：界面自动化和既有用例都是按「按钮 + 名字」找它们的（E208）。
    */
   const handleMenuKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && menuOpen) {
+      event.preventDefault();
+      setMenuOpen(false);
+      triggerRef.current?.focus();
+      return;
+    }
+    if (event.key === "Tab" && menuOpen) {
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-project-menu-item]")];
+      const focused = document.activeElement;
+      // 先把焦点挪回触发钮再收起：最后一项一卸载，浏览器不知道下一站该是谁；从触发钮接着 Tab，落的还是原来那一站
+      if (!event.shiftKey && focused === items[items.length - 1]) triggerRef.current?.focus();
+      else if (!(event.shiftKey && focused === triggerRef.current)) return;
+      setMenuOpen(false);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     if (!menuOpen) {
@@ -211,13 +234,17 @@ export function ProjectCard({
         <div className="mt-2 flex items-center justify-end">
           {!managementMode && (
             <div className="relative" ref={menuRef} onKeyDown={handleMenuKeys}>
+              {/* 不声明 aria-haspopup="menu"（v0.10.1 评审 ⑲）：菜单项是普通按钮、不是 ARIA 菜单（E208），
+                  声明了 menu 读屏却走到一串按钮，两头对不上。按实际的样子说：这是一个能展开的东西，
+                  展开后是以「更多操作」为名的一组按钮 */}
               <button
+                ref={triggerRef}
                 type="button"
                 className="h-6 w-6 flex items-center justify-center rounded hover:bg-hover transition-fast"
                 aria-label={t("projects.moreActions")}
                 title={t("projects.moreActions")}
-                aria-haspopup="menu"
                 aria-expanded={menuOpen}
+                aria-controls={menuOpen ? menuId : undefined}
                 onClick={(e) => { e.stopPropagation(); setMenuOpen(!menuOpen); }}
               >
                 <MoreVertical className="h-3.5 w-3.5" />
@@ -225,6 +252,9 @@ export function ProjectCard({
               {menuOpen && (
                 // 菜单项是普通的按钮：界面自动化和既有用例都按「按钮 + 名字」找它们，不换成 menuitem 角色
                 <div
+                  id={menuId}
+                  role="group"
+                  aria-label={t("projects.moreActions")}
                   data-project-menu=""
                   className="absolute bottom-full right-0 z-20 mb-1 w-40 overflow-hidden rounded-md border border-l2 bg-[image:var(--surface-panel)] p-1 shadow-prominent"
                 >

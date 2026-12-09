@@ -108,6 +108,8 @@ export function CommandCenterSidebar({
               title={waitingSessions > 0 ? t("sessions.sessionsWaitingBadge", { count: waitingSessions }) : t("commandCenter.sessionWorkspace")}
               onClick={onOpenSessions}
               badgeCount={waitingSessions}
+              // 角标是「等你处理」的黄，不是「需要你处理」的红：两个数各记各的，颜色也分开（v0.10.1 需求1 C-8）
+              badgeTone="waiting"
             />
           </div>
         </SidebarEntriesBlock>

@@ -1,4 +1,4 @@
-import { TurnCostLabel } from "@/components/sessions/turn-cost-label";
+import { TurnCostLabel } from "./turn-cost-label";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor } from "../types";
 
@@ -7,6 +7,8 @@ import type { SessionPluginDescriptor } from "../types";
  *
  * composer 尾部的常驻挂件——本轮花了多少钱，保温另起一段；复用 TurnCostLabel 组件
  *（数据面是 session-usage 缓存层，回合结束和打开会话时刷新；没有价格信息时组件自己不画）。
+ * 挂件本体 `./turn-cost-label` 是这个插件自己的内容件，放在插件目录里（v0.10.1 评审 P1：内建插件不引用
+ * 页面目录，DEVELOP_READ §8.1；它只有这一个使用方）。
  * 登记在后端的内置会话插件清单上：不在禁用集里就是启用（默认装）；装过的同名样例不再交给前端
  * 装配（同装去重，内置登记优先）。
  */

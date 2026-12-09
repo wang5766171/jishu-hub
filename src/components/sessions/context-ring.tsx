@@ -5,7 +5,9 @@ import { useSessionUsage } from "@/lib/session-usage";
 import { formatTokens } from "@/lib/format-tokens";
 import { useInvoke } from "@/hooks/use-invoke";
 import { useDismiss } from "@/hooks/use-dismiss";
-import { HelpHint } from "@/components/ui/help-hint";
+// 问号提示在能力基座里（页面目录可以引用内核；反过来不行）
+import { HelpHint } from "@/features/session-kernel/capabilities/renderers/components/help-hint";
+import { useReturnFocus } from "@/features/session-kernel/capabilities/renderers/use-return-focus";
 import { cn } from "@/lib/utils";
 
 /**
@@ -44,6 +46,8 @@ export const ContextRing = memo(function ContextRing({
   const usage = useSessionUsage(sessionId);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
+  const ringButtonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   // v0.8.0 需求9 收尾：压缩触发点 = 窗口 × 阈值%（用户口径：90% 即用到
   // 900k 时压缩）。随用量回填实时重读全局阈值（refreshKey = usage.updatedAt，
@@ -84,6 +88,8 @@ export const ContextRing = memo(function ContextRing({
 
   // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）。留在下面两个提前返回之前。
   useDismiss(rootRef, open, () => setOpen(false));
+  // 焦点在弹层里时关掉，焦点还回环上（v0.10.1 评审 P2-4：弹层里的钮是可以 Tab 进去的）。同样留在提前返回之前。
+  useReturnFocus(popoverRef, open, ringButtonRef);
 
   if (!sessionId || !usage) return null;
   if (usage.contextRemaining == null || !usage.contextWindowTotal) return null;
@@ -102,6 +108,7 @@ export const ContextRing = memo(function ContextRing({
   return (
     <span ref={rootRef} className="relative inline-flex shrink-0 items-center">
       <button
+        ref={ringButtonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={title}
@@ -132,7 +139,11 @@ export const ContextRing = memo(function ContextRing({
         </svg>
       </button>
       {open && (
-        <div className="absolute bottom-[calc(100%+0.45rem)] right-0 z-[90] w-56 rounded-xl border border-border bg-popover p-2.5 text-xs shadow-xl">
+        // 飘着的弹层用「突出」那一档（E121）：描边 l3、突出投影、浮层材质——和别的弹层同一个写法
+        <div
+          ref={popoverRef}
+          className="absolute bottom-[calc(100%+0.45rem)] right-0 z-[90] w-56 rounded-xl border border-l3 bg-popover/95 p-2.5 text-xs shadow-prominent backdrop-menu"
+        >
           <div className={cn("font-medium leading-tight", tone)}>{title}</div>
           <div className="mt-1 text-muted-foreground tabular-nums">
             {/* v0.8.0 需求9 收尾：分子改为已用量（used/total 惯例），

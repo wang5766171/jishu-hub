@@ -35,7 +35,7 @@ import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
 import { renderUpdateBar } from "./plugins-page/update-bar";
 import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
 import { renderPendingInstalls } from "./plugins-page/pending-installs";
-import { renderExtLoading, renderExtUnreadable, renderSkillUnreadable } from "./plugins-page/tab-notices";
+import { renderExtLoading, renderExtUnreadable, renderPluginListUnreadable, renderSkillUnreadable } from "./plugins-page/tab-notices";
 import { renderExtDetailDialog } from "./plugins-page/ext-detail-dialog";
 import { renderPluginPanelDialog, usePluginPanel } from "./plugins-page/plugin-panel";
 import { DevLogCard } from "./plugins-page/dev-log-card";
@@ -64,7 +64,7 @@ export function PluginsPage({
   const { agents, refreshHealth } = useAgent();
   // 数据面（清单 / 健康 / 已装扩展 / 技能台账 / 登记簿）在 usePluginCenterData 里；下面只留筛选和渲染。
   const {
-    result, loading, setLoading, mcpHealth, setExtInstalled, extInstalledUnreadable, setExtInstalledUnreadable,
+    result, loading, setLoading, listUnreadable, mcpHealth, setExtInstalled, extInstalledUnreadable, setExtInstalledUnreadable,
     extInstalledLoaded,
     extVersions, setExtVersions, extPins, skillLedger, setSkillLedger, skillLedgerUnreadable, setSkillLedgerUnreadable,
     piindexMeta, extGui, pluginDeps, refresh, refreshExtGui, extSources,
@@ -593,8 +593,11 @@ export function PluginsPage({
         {extLoadingShown && renderExtLoading({ tr })}
         {skillLedgerUnreadable && extDimsOk && !search.trim() && activeTab === "skill" && renderSkillUnreadable({ tr, refresh })}
         {visiblePlugins.map((x) => renderCard(x))}
-        {/* 插件清单本身还没读到（进页面那一下，plugin_list 还没回来）：哪个页签都还没法下结论（同上，D9 丙落地时一并改）。 */}
-        {!result && (
+        {/* 插件清单读不到（v0.10.1 评审 P2-1）：说出来、给重试。之前读到过的话卡片是上一次读到的，这条提示照样出。 */}
+        {listUnreadable && renderPluginListUnreadable({ tr, refresh })}
+        {/* 插件清单本身还没读到（进页面那一下，plugin_list 还没回来）：哪个页签都还没法下结论（同上，D9 丙落地时一并改）。
+            读不到的那一下不写这句——上面那条提示接手，页面不能一直像在读。 */}
+        {!result && !listUnreadable && (
           <p data-plugin-list-loading="" className="col-span-full py-10 text-center text-sm text-muted-foreground">
             {tr("plugins.listLoading", "正在读取插件清单…")}
           </p>

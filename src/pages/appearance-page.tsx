@@ -3,17 +3,20 @@
  * - 「系统配色」（内置三档，不可编辑）+「我的配色」（主题插件：自己建的可以删）
  * - 「新增配色」直接打开主题向导
  * - 每张主题卡是界面预览的缩小版（theme-preview.tsx：和真机同一份样式表、同一批组件类），不再是三格色卡
- * - 被禁用的主题卡不消失：灰着、写明「已禁用，当前回落到 X」，给一键启用（D-4 三态）
+ * - 被禁用的主题卡不消失：灰着、写明「已禁用，当前回落到 X」，给一键启用（D-4 三态）。
+ *   没生效的三种原因在界面上都说得清：已禁用 / 样式表读不出来写在它那张卡上；主题找不到了
+ *  （被删了，没有卡）在「系统配色」上方写一行现在看的是哪一档
+ * - 「我的配色」在组合清单读回来之前画占位，不写「还没有自定义配色」（同 D9 丙的规矩）
  * - 第三方主题自己带来的对比度问题：卡片角落一个警示点，悬停说明哪一对、差多少，不阻塞（D-3）
  * - 「界面密度」三选一（D-7）：全局外观偏好，不随主题走
  * - 「关闭窗口时」不在这里：v0.10.1 E-1 把它提成了和外观平级的「窗口」页
  * - 版式（用户 2026-12-03）：组名是二级标题（比正文大），组与组之间留 40 像素
  */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useTheme, type ThemeStatus } from "@/hooks/use-theme";
+import { useTheme, isBuiltinTheme, type BuiltinTheme, type ThemeFallbackReason, type ThemeStatus } from "@/hooks/use-theme";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
-import { subscribeComposed, composedVersion } from "@/features/session-kernel/capabilities/composition/loader";
+import { subscribeComposed, composedReady, composedVersion } from "@/features/session-kernel/capabilities/composition/loader";
 import { cn } from "@/lib/utils";
 import { Check, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { SectionTitle } from "@/components/ui/section-title";
@@ -89,6 +92,22 @@ function ThemeCard({ name, selected, onSelect, preview, footer, contrastTitle, t
   );
 }
 
+/**
+ * 「用户选的主题没生效」的人话：三种原因各说各的（v0.10.1 需求1 D-4 三态；v0.10.1 评审 ④⑤）。
+ * 以前只有「已禁用」在界面上说得清。
+ */
+function fallbackReasonText(
+  t: ReturnType<typeof useTranslation>["t"],
+  reason: ThemeFallbackReason,
+  to: BuiltinTheme,
+  id: string,
+): string {
+  const theme = t(`theme.${to}`);
+  if (reason === "disabled") return t("theme.fallbackTo", { theme });
+  if (reason === "load-failed") return t("theme.fallbackLoadFailed", { theme });
+  return t("theme.missingTheme", { id, theme });
+}
+
 /** 已安装的主题插件那张卡：预览读它的样式表，量它自己带来的对比度问题。 */
 function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelect, onEnable, onDelete }: {
   plugin: { id: string; displayNameFallback: string; theme: { base: string } };
@@ -112,12 +131,15 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
     </button>
   );
   let footer: ReactNode;
-  if (disabled && selected && status.state === "fallback") {
-    // 用户选的就是它、它被禁用了：说清楚现在看的是哪一档，给一键启用
+  if (selected && status.state === "fallback") {
+    // 用户选的就是它、它没生效：按装载器的判定说清楚是哪一种原因、现在看的是哪一档。
+    // 三种原因（已禁用 / 读不出来 / 找不到）在卡上都说得清——以前只有「已禁用」有说明，读失败时卡上
+    // 照样打勾、一个字不写（v0.10.1 评审 ④）。判定只认装载器的回报（status），不拿这一页另读的
+    //「启没启用」去猜；被禁用的那一种给一键启用。
     footer = (
       <span className="flex flex-wrap items-center justify-between gap-2" data-theme-card-fallback={status.reason}>
-        <span className="text-muted-foreground">{t("theme.fallbackTo", { theme: t(`theme.${status.to}`) })}</span>
-        {enableButton}
+        <span className="text-muted-foreground">{fallbackReasonText(t, status.reason, status.to, plugin.id)}</span>
+        {status.reason === "disabled" && enableButton}
       </span>
     );
   } else if (disabled) {
@@ -239,6 +261,14 @@ export function AppearancePage() {
 
   const themeCss = usePluginThemeCss();
   const pluginThemes = listSessionPlugins().filter((p) => p.theme);
+  // 组合清单读回来了没有：没回来之前「我的配色」有几张卡还不知道——画占位，不下「还没有自定义配色」的结论
+  //（同 D9 丙的规矩；v0.10.1 评审 ㉒）。上面订阅着清单的版本号，读回来那一刻这一页会重画
+  const composedIsReady = composedReady();
+  /** 装载器回报「用户选的那个主题找不到」时要说的那一句（它被删了、目录没了，列表里没有它的卡）；别的情况是 null。 */
+  const missingThemeLine =
+    !isBuiltinTheme(preference) && status.state === "fallback" && status.reason === "missing"
+      ? fallbackReasonText(t, "missing", status.to, preference)
+      : null;
 
   const deleteTheme = async (id: string) => {
     try {
@@ -272,6 +302,15 @@ export function AppearancePage() {
         <p className="mt-1 text-xs text-muted-foreground">{t("theme.pageDesc")}</p>
       </div>
 
+      {/* 选的那个主题已经不在了：没有一张卡是它、哪儿都不打勾——在这里说清楚现在看的是哪一档（v0.10.1 评审 ⑤）。
+          只认装载器的判定：组合清单还没装载完它不判「找不到」，启动那一下不会闪这一句 */}
+      {missingThemeLine && (
+        // output 本来就是「状态消息」这一种元素（读屏会念出来），不用再标角色
+        <output data-theme-missing="" className="block text-xs text-[var(--state-warn-ink)]">
+          {missingThemeLine}
+        </output>
+      )}
+
       {/* 系统配色 */}
       <div>
         <SectionTitle>{t("theme.systemColors")}</SectionTitle>
@@ -303,7 +342,19 @@ export function AppearancePage() {
             {error ?? saveError}
           </p>
         )}
-        {pluginThemes.length > 0 ? (
+        {!composedIsReady ? (
+          // 清单还没读回来：画占位（同密度、字号那一页读回来之前的样子）
+          <div
+            className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(160px,1fr))]"
+            data-my-colors-loading=""
+            role="status"
+            aria-busy="true"
+            aria-label={t("common.loading")}
+          >
+            <Skeleton className="h-[132px]" />
+            <Skeleton className="h-[132px]" />
+          </div>
+        ) : pluginThemes.length > 0 ? (
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(160px,1fr))]">
             {pluginThemes.map((plugin) => {
               if (!plugin.theme) return null;

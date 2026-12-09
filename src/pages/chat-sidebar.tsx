@@ -63,7 +63,7 @@ import { requestMenuPage } from "@/features/session-kernel/shell/menu-page";
 import { composedPlugins, composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { Zap } from "lucide-react";
 // v0.10.1 需求1 E-2：会话列表的置顶与日期分区（分区、开合、键盘在 session-list-sections；置顶记在本机）。
-import { SessionListSections, SessionPinMark, focusSessionRow } from "@/components/sidebar/session-list-sections";
+import { SessionListSections, SessionPinMark, moveSessionToSection } from "@/components/sidebar/session-list-sections";
 import { toggleSessionPin } from "@/components/sidebar/session-list-prefs";
 import { formatRelativeTime, TerminalIcon } from "./chat-page-utils";
 import { useToolNames } from "@/components/sessions/embedded-tools";
@@ -376,11 +376,12 @@ export function ChatSidebar(props: ChatSidebarProps) {
                   </ContextMenuTrigger>
                   <ContextMenuContent>
                     {/* v0.10.1 需求1 E-2：置顶 / 取消置顶。置顶的会话排在列表最前面的「置顶」分区里。
-                        点了以后这一行会挪到别的分区（按钮重新挂上）：把焦点跟过去，键盘操作不至于掉到页面上。 */}
+                        点了以后这一行会挪到别的分区（按钮重新挂上）：把焦点跟过去，键盘操作不至于掉到页面上；
+                        落进去的那个分区要是收着的，连焦点一起把它展开（v0.10.1 评审 ⑳）。 */}
                     <ContextMenuItem
                       onClick={() => {
                         toggleSessionPin(session.id);
-                        window.requestAnimationFrame(() => focusSessionRow(session.id));
+                        moveSessionToSection(displaySessions, session.id);
                       }}
                     >
                       <Pin className={cn("h-3.5 w-3.5 mr-2", pinned && "fill-current")} />

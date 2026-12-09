@@ -2,6 +2,7 @@
  * 整页报错的文案走 i18n（v0.10.0 收口批 C5）：此前标题与两个按钮是写死的英文，
  * 中文界面整页报错时也显示 "Something went wrong / Retry / Reload Page"。
  * v0.10.1 需求1 A3-1：边界页改成「错误三段式」（出了什么事 / 原因原文 / 怎么办 + 技术信息），原有行为不回退。
+ * v0.10.1 评审 P2-12：这一页只用原生元素、不依赖组件库（那一半在 error-boundary.fallback.test.tsx 里守）。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -89,8 +90,13 @@ describe("ErrorBoundary 文案走 i18n", () => {
       </ErrorBoundary>,
     );
     spy.mockRestore();
-    expect(screen.getByRole("button", { name: "重试" })).toHaveAttribute("data-variant", "default");
-    expect(screen.getByRole("button", { name: "重新加载界面" })).toHaveAttribute("data-variant", "outline");
+    // 两颗钮是原生元素（v0.10.1 评审 P2-12：这一页不依赖组件库），主 / 次按长相分：主按钮是实底，次按钮带描边
+    const retry = screen.getByRole("button", { name: "重试" });
+    const reload = screen.getByRole("button", { name: "重新加载界面" });
+    expect(retry.className).toMatch(/\bbg-primary\b/);
+    expect(retry.className).not.toMatch(/\bborder-l2\b/);
+    expect(reload.className).toMatch(/\bborder-l2\b/);
+    expect(reload.className).not.toMatch(/\bbg-primary\b/);
 
     shouldThrow = false;
     fireEvent.click(screen.getByRole("button", { name: "重试" }));

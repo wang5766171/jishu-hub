@@ -5,8 +5,7 @@
  * 正文又完全不动。现在迁到这里，是一份独立于主题的全局外观偏好：界面字号、会话内容字号各四档，
  * 换了立刻生效、重启保持（存取在 src/hooks/use-font-size.ts）。
  *
- * 这个文件只管页面内容。**还没有接进设置页的页签表**：设置页正按 E-1 重组成六组
- * （「排版」是「外观与排版」组里的一个页签），接进去那一步在管理页外壳里做。
+ * 这个文件只管页面内容：它是设置页「外观与排版」组里的一个页签（分组表在 settings-tabs.ts），由管理页外壳挂上。
  */
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,11 +23,12 @@ import {
 type FontRole = "base" | "prose";
 
 const ROLE_LABEL_KEY: Record<FontRole, string> = { base: "fontSize.ui", prose: "fontSize.prose" };
+/** 档位的名字：键名和档位一一对应。以前是四个老键改了值接着用（fontSize.small 的值是「标准」），键名和意思对不上。 */
 const LEVEL_LABEL_KEY: Record<FontLevel, string> = {
-  standard: "fontSize.small",
-  large: "fontSize.medium",
-  xlarge: "fontSize.large",
-  huge: "fontSize.xlarge",
+  standard: "fontSize.standard",
+  large: "fontSize.large",
+  xlarge: "fontSize.xlarge",
+  huge: "fontSize.huge",
 };
 
 export function TypographyPage() {

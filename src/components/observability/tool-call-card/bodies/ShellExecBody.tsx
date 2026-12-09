@@ -32,7 +32,8 @@ export const ShellExecBody = memo(function ShellExecBody({ input, output, error 
       {/* 结果区：控制台输出（保留行结构；error 红色；超长尾窗） */}
       {hasResult && (
         <div className="rounded-[6px] border border-l1 bg-[var(--tool-card-code-bg)] overflow-hidden">
-          <div className="px-2.5 pt-1.5 text-2xs font-medium text-muted-foreground flex items-center gap-1.5">
+          {/* text-tool-caption：跟着正文字号缩放、但不小于下限（--font-size-tool-caption = max(11px, 0.78em)） */}
+          <div className="px-2.5 pt-1.5 text-tool-caption font-medium text-muted-foreground flex items-center gap-1.5">
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--icon-success)]" />
             {t("sessions.toolOutputTitle", "执行结果")}
             {output && (

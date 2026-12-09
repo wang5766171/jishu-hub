@@ -336,3 +336,106 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
     await waitFor(() => expect(screen.queryByText("正在读取插件清单…")).toBeNull());
   });
 });
+
+/**
+ * v0.10.1 评审 P2-1：`plugin_list` 读失败时页面一直写「正在读取插件清单…」——失败只打了日志，页面永远像在读。
+ * 读不到就是不知道：说出来、给重试（和已装扩展清单读不到的那条提示同一个做法）；页签计数不写 0、也不下「暂无插件」的结论。
+ */
+describe("插件中心 · 插件清单读失败", () => {
+  const UNREADABLE = "插件清单读取失败";
+
+  /** 让 plugin_list 失败；之后把它换回正常（模拟点了重试以后这一轮读成功了）。 */
+  function failList() {
+    const base = invokeCommand.getMockImplementation()!;
+    let failing = true;
+    invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {
+      if (cmd === "plugin_list") return failing ? Promise.reject("后端没起来") : base(cmd, args);
+      return base(cmd, args);
+    });
+    return () => {
+      failing = false;
+    };
+  }
+
+  it("FL-1 读失败：不再一直写「正在读取」；说出来并给「重试」；页签计数是「–」，不写「暂无插件」", async () => {
+    setup();
+    failList();
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    // 修前：卡片区一直是「正在读取插件清单…」
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(screen.getByRole("alert")).toHaveTextContent(UNREADABLE);
+    expect(screen.queryByText("正在读取插件清单…")).toBeNull();
+    expect(screen.queryByText("暂无插件")).toBeNull();
+    for (const re of [/^核心引擎/, /^技能/, /^MCP/, /^自定义与外观/]) expect(tabButton(re).textContent).toMatch(/–$/);
+    expect(cardIds()).toHaveLength(0);
+    expect(retry).toBeInTheDocument();
+  });
+
+  it("FL-2 点「重试」重新读：读着的那一会儿回到「正在读取」，读到以后是卡片，提示消失", async () => {
+    setup();
+    const recover = failList();
+    render(
+      <AgentProvider>
+        <PluginsPage />
+      </AgentProvider>,
+    );
+    await screen.findByRole("button", { name: "重试" });
+    recover();
+    const callsBefore = invokeCommand.mock.calls.filter(([cmd]) => cmd === "plugin_list").length;
+    await click(screen.getByRole("button", { name: "重试" }));
+    expect(invokeCommand.mock.calls.filter(([cmd]) => cmd === "plugin_list").length).toBe(callsBefore + 1);
+    await waitFor(() => expect(cardIds()).toEqual(["p-core"]));
+    expect(screen.queryByText(UNREADABLE)).toBeNull();
+    expect(screen.queryByText("正在读取插件清单…")).toBeNull();
+  });
+
+  it("FL-3 之前读到过、这一轮重读失败：卡片留着上一次读到的，同时说出这一轮没读到", async () => {
+    setup();
+    await openPage();
+    failList();
+    // 插件变更事件触发重读，这一轮失败
+    await waitFor(() => expect(listenMock.mock.calls.some(([event]) => event === "plugins-changed")).toBe(true));
+    const onChanged = listenMock.mock.calls.find(([event]) => event === "plugins-changed")![1];
+    await act(async () => {
+      onChanged({});
+    });
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert")).toHaveTextContent(UNREADABLE);
+    expect(cardIds()).toEqual(["p-core"]);
+    expect(screen.queryByText("正在读取插件清单…")).toBeNull();
+  });
+});
+
+/**
+ * v0.10.1 评审 P2-17（E53 → E96 / E106）：选中态统一成中性的——A1 第二步有意留下的主色选中态，留给各个面重刷时处理，
+ * 插件中心这一面没处理。页签（单选）用中性的选中底；筛选片（单选、带描边）用「选中底 + 最强一档描边」。
+ */
+describe("插件中心 · 选中态", () => {
+  it("FT-16 当前页签是中性的选中底，不是主色实底；没选中的页签没有选中底", async () => {
+    setup();
+    await openPage();
+    const active = tabButton(/^核心引擎/);
+    expect(active).toHaveClass("bg-active");
+    expect(active.className).not.toMatch(/\bbg-primary\b/);
+    const inactive = tabButton(/^技能/);
+    expect(inactive).not.toHaveClass("bg-active");
+  });
+
+  it("FT-17 选中的筛选片是中性选中底 + 最强一档描边，不是主色淡底 + 主色描边", async () => {
+    setup();
+    await openPage();
+    await click(tabButton(/^自定义与外观/));
+    const builtin = chipGroup("来源").getByRole("button", { name: "内置" });
+    await click(builtin);
+    expect(builtin).toHaveClass("bg-active", "border-l4", "text-foreground");
+    expect(builtin.className).not.toMatch(/\bbg-primary\/10\b|\bborder-primary\/60\b/);
+    // 没选中的那一片
+    const custom = chipGroup("来源").getByRole("button", { name: "自建" });
+    expect(custom).not.toHaveClass("bg-active");
+    expect(custom.className).not.toMatch(/\bbg-primary\/10\b/);
+  });
+});

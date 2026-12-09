@@ -126,6 +126,40 @@ describe("MemoryInstructionPage", () => {
     expect(screen.getByText("有未保存的修改：先保存或放弃，才能回滚")).toBeInTheDocument();
   });
 
+  // v0.10.1 评审 P1：验收口径「所有浮层与表单 Esc 可关」。「历史」是折叠面板当浮层用的，原来只有再点一次按钮才关。
+  it("「历史」面板按 Esc 关；关了以后再点「历史」还能打开", async () => {
+    backend.state.instruction = makeInstruction("当前版", [{ saved_at: 1, content: "旧版", chars: 2 }]);
+    render(<MemoryInstructionPage />);
+    await screen.findByLabelText("个性化指令正文");
+    fireEvent.click(screen.getByRole("button", { name: "历史" }));
+    const panel = await screen.findByTestId("memory-history-panel");
+    expect(panel).toHaveTextContent("旧版");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("memory-history-panel")).toBeNull());
+
+    // 关了之后该回来的状态回来：触发钮的展开态跟着收，再点一次照旧能开
+    expect(screen.getByRole("button", { name: "历史" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "历史" }));
+    expect(await screen.findByTestId("memory-history-panel")).toHaveTextContent("旧版");
+  });
+
+  it("焦点在历史面板里时按 Esc：面板关，焦点回到「历史」钮（不掉到页面根上）", async () => {
+    backend.state.instruction = makeInstruction("当前版", [{ saved_at: 1, content: "旧版", chars: 2 }]);
+    render(<MemoryInstructionPage />);
+    await screen.findByLabelText("个性化指令正文");
+    const trigger = screen.getByRole("button", { name: "历史" });
+    fireEvent.click(trigger);
+    const panel = await screen.findByTestId("memory-history-panel");
+    const rollback = within(panel).getByRole("button", { name: "回滚" });
+    rollback.focus();
+    expect(document.activeElement).toBe(rollback);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("memory-history-panel")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("不保存就离开：有未保存提示；回来后草稿还在并提示已恢复", async () => {
     const first = render(<MemoryInstructionPage />);
     const editor = await screen.findByLabelText("个性化指令正文");

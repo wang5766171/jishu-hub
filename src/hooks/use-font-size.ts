@@ -11,10 +11,13 @@
  * 也多年不生效了，认出来也不套用——否则升级那一刻字体会突然变大，而当时还没有地方能改回去。
  *
  * 是一个小小的外部仓库（useSyncExternalStore）：根上挂一次负责落到根元素（ThemeProvider 里），
- * 「排版」设置页订阅它画选项，不用再套一层 Provider。读回来之前按默认值画——默认值和样式表里的
- * 默认值相同（15px / 14px），所以启动不会闪。
+ * 「排版」设置页订阅它画选项，不用再套一层 Provider。
+ *
+ * 启动不跳（v0.10.1 评审 ⑦）：和主题一个做法——本地留一份快照（localStorage），一上来就按快照落下去，
+ * 而且在画第一帧之前（布局效果）。快照只是显示层的缓存，不是权威：后端那一份读回来以后端为准，快照跟着改。
+ * 以前没有快照，存着「大 / 特大」的人每次启动先按标准画，等后端读回来整个界面重排一次。
  */
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { userFacingError } from "@/lib/user-facing-error";
 
@@ -28,6 +31,9 @@ const BASE_PX: Record<FontLevel, number> = { standard: 15, large: 16, xlarge: 18
 const PROSE_PX: Record<FontLevel, number> = { standard: 14, large: 16, xlarge: 18, huge: 20 };
 
 export const DEFAULT_FONT_LEVEL: FontLevel = "standard";
+
+/** 本地快照的键：只存上一次显示的两个档位，给下一次启动的第一帧用。 */
+const STORAGE_KEY = "jishu-hub-font-size";
 
 export function isFontLevel(value: unknown): value is FontLevel {
   return typeof value === "string" && (FONT_LEVELS as readonly string[]).includes(value);
@@ -47,12 +53,48 @@ export interface FontSizeSnapshot {
   error: string | null;
 }
 
-let snapshot: FontSizeSnapshot = { base: DEFAULT_FONT_LEVEL, prose: DEFAULT_FONT_LEVEL, status: "loading", error: null };
+type Levels = Pick<FontSizeSnapshot, "base" | "prose">;
+
+/** 启动快照：上次显示的两个档位；没有、读不出来、形状不对、认不出的档位都当标准。只认档位的身份。 */
+function readSnapshot(): Levels {
+  const fallback: Levels = { base: DEFAULT_FONT_LEVEL, prose: DEFAULT_FONT_LEVEL };
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const { base, prose } = parsed as Partial<Levels>;
+    return { base: isFontLevel(base) ? base : DEFAULT_FONT_LEVEL, prose: isFontLevel(prose) ? prose : DEFAULT_FONT_LEVEL };
+  } catch {
+    return fallback;
+  }
+}
+
+function writeSnapshot(levels: Levels): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ base: levels.base, prose: levels.prose }));
+  } catch {
+    // 存不进去（存储被禁用）：这一次还生效，下次启动回到默认
+  }
+}
+
+const sameLevels = (a: Levels, b: Levels) => a.base === b.base && a.prose === b.prose;
+
+/** 启动：一上来按本地快照画（后端那一份还没读回来）。模块第一次加载和测试里的「重新启动」走的是同一条。 */
+function boot(): FontSizeSnapshot {
+  return { ...readSnapshot(), status: "loading", error: null };
+}
+
+let snapshot: FontSizeSnapshot = boot();
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> | null = null;
 
 function emit(next: Partial<FontSizeSnapshot>) {
+  const previous = snapshot;
   snapshot = { ...snapshot, ...next };
+  // 档位一换就更新快照（无论是人选的、还是后端读回来的）：快照永远是「现在显示的档位」，
+  // 下一次启动的第一帧照它画。读失败不改档位，也就不动快照
+  if (!sameLevels(previous, snapshot)) writeSnapshot(snapshot);
   for (const listener of listeners) listener();
 }
 const subscribe = (listener: () => void) => {
@@ -113,22 +155,31 @@ export function useFontSizes(): FontSizeSnapshot {
 
 /**
  * 根上挂一次（ThemeProvider 里）：读后端那一份，档位一变就落到根元素上。
- * 读回来之前落的也是默认值——和样式表里的默认值相同，看不出变化。
+ * 落在布局效果里：画第一帧之前就落下去。一上来按本地快照，后端那一份读回来以后端为准。
  */
 export function useFontSizePreference(): void {
   const { base, prose } = useFontSizes();
   useEffect(() => {
     void loadFontSizes();
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyFontSize(base, prose);
   }, [base, prose]);
 }
 
-/** 测试用：把仓库清回「还没读」的样子。 */
-export function resetFontSizeStoreForTest(): void {
-  snapshot = { base: DEFAULT_FONT_LEVEL, prose: DEFAULT_FONT_LEVEL, status: "loading", error: null };
+/**
+ * 测试用：把仓库清回「还没读」的样子。给了 `stored` 就按它当本地快照重新启动（原样的字符串），
+ * 不给就把快照清掉——模拟「第一次用」和「上一次用过」两种启动。
+ */
+export function resetFontSizeStoreForTest(stored?: string | null): void {
   inFlight = null;
   changeSeq = 0;
   listeners.clear();
+  try {
+    if (stored === undefined || stored === null) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, stored);
+  } catch {
+    // 存储不可用：没什么可清的
+  }
+  snapshot = boot();
 }

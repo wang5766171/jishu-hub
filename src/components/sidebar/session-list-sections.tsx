@@ -11,8 +11,12 @@
  *
  * 行怎么画由调用方给（children 是个函数，右键菜单在那里）；这里只管分区、开合和键盘，
  * 并把 `tabIndex`、`data-session-id` 交给行上的按钮（调用方原样摊到按钮上）。
+ *
+ * 读屏语义（v0.10.1 评审 ⑨）：这一份是一个列表（role=list，有名字、带一句按键说明），每一行是列表项
+ * （role=listitem），行本身还是按钮——所以「按按钮 + 名字」找行的东西照旧找得到；每个分区是一组
+ * （role=group，名字就是分区标题）。角色不改键盘：整份列表仍然只占 Tab 的一站。
  */
-import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Pin } from "lucide-react";
 import { SidebarGroupHeader } from "./workspace-sidebar";
@@ -22,7 +26,7 @@ import {
   groupSessions,
   type GroupableSession,
 } from "./session-groups";
-import { useSessionGroupFold, useSessionPins } from "./session-list-prefs";
+import { isSessionPinned, unfoldSessionGroup, useSessionGroupFold, useSessionPins } from "./session-list-prefs";
 
 /** 摊到行上那个按钮的属性。 */
 export interface SessionRowProps {
@@ -64,6 +68,18 @@ export function focusSessionRow(sessionId: string): void {
   row?.focus();
 }
 
+/**
+ * 置顶 / 取消置顶以后这一行会挪到别的分区。落进去的那一组要是收着的，就连焦点一起把它展开——
+ * 不然这一行不渲染，键盘用户的焦点掉到页面上（v0.10.1 评审 ⑳）。
+ * 先展开（开合照旧记在本机），等一行画出来再把焦点跟过去。
+ * `sessions` 是现在这一份清单：它落进哪一组，照清单和置顶记录现算，不另记一份。
+ */
+export function moveSessionToSection(sessions: readonly GroupableSession[], sessionId: string): void {
+  const key = groupKeyOf(groupSessions(sessions, isSessionPinned), sessionId);
+  if (key !== null) unfoldSessionGroup(key);
+  window.requestAnimationFrame(() => focusSessionRow(sessionId));
+}
+
 export function SessionListSections<T extends GroupableSession>({
   sessions,
   selectedSession = null,
@@ -71,6 +87,9 @@ export function SessionListSections<T extends GroupableSession>({
   children,
 }: SessionListSectionsProps<T>) {
   const { t } = useTranslation();
+  // 这一份列表自己的几个 id：按键说明、各分区的标题（分区在语义上是以标题为名的一组）
+  const ids = useId();
+  const hintId = `${ids}-keys`;
   const pins = useSessionPins();
   const fold = useSessionGroupFold();
   const listRef = useRef<HTMLDivElement>(null);
@@ -150,24 +169,37 @@ export function SessionListSections<T extends GroupableSession>({
   });
 
   return (
-    <div
-      ref={listRef}
-      data-session-sections=""
-      data-searching={searching ? "" : undefined}
-      // 这一份是个容器：脚本可以聚焦它，键盘的 Tab 不在它上面停（停到行上）
-      tabIndex={-1}
-      onKeyDown={handleKeyDown}
-      onFocusCapture={handleFocusCapture}
-    >
-      {searching
-        ? sessions.map((session) => (
-            <Fragment key={session.id}>{children(session, pins.has(session.id), rowPropsFor(session))}</Fragment>
-          ))
-        : groups.map((group) => {
+    <>
+      {/* 给读屏的一句说明：这是一份能用方向键走的列表。挂在列表的描述上，不占位置 */}
+      <span id={hintId} className="sr-only">
+        {t("sessions.listKeysHint")}
+      </span>
+      <div
+        ref={listRef}
+        data-session-sections=""
+        data-searching={searching ? "" : undefined}
+        role="list"
+        aria-label={t("sessions.listName")}
+        aria-describedby={hintId}
+        // 这一份是个容器：脚本可以聚焦它，键盘的 Tab 不在它上面停（停到行上）
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
+        onFocusCapture={handleFocusCapture}
+      >
+        {searching
+          ? sessions.map((session) => (
+              // 列表项包着行；行自己还是按钮（调用方画的），按「按钮 + 名字」找行的东西照旧找得到
+              <div key={session.id} role="listitem">
+                {children(session, pins.has(session.id), rowPropsFor(session))}
+              </div>
+            ))
+          : groups.map((group) => {
             const folded = fold.folded.has(group.key);
+            const headerId = `${ids}-${group.key}`;
             return (
-              <div key={group.key} data-session-section={group.key}>
+              <div key={group.key} role="group" aria-labelledby={headerId} data-session-section={group.key}>
                 <SidebarGroupHeader
+                  id={headerId}
                   dataAttr={`session-${group.key}`}
                   label={t(SESSION_GROUP_LABEL_KEY[group.key])}
                   count={group.sessions.length}
@@ -176,11 +208,14 @@ export function SessionListSections<T extends GroupableSession>({
                 />
                 {!folded &&
                   group.sessions.map((session) => (
-                    <Fragment key={session.id}>{children(session, group.key === "pinned", rowPropsFor(session))}</Fragment>
+                    <div key={session.id} role="listitem">
+                      {children(session, group.key === "pinned", rowPropsFor(session))}
+                    </div>
                   ))}
               </div>
             );
           })}
-    </div>
+      </div>
+    </>
   );
 }

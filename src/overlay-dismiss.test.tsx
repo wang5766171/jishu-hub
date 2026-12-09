@@ -48,7 +48,8 @@ const DELEGATES: Record<string, { escIn: string; why: string }> = {
 
 /** 手写外部点击监听的痕迹。 */
 const OUTSIDE_LISTENER = /(?:document|window)\.addEventListener\(\s*["'](mousedown|pointerdown)["']/g;
-const HANDLES_ESCAPE = /["']Escape["']/;
+/** 「这个文件处理了 Esc」：自己写了 Esc，或者接了 useDismiss（Esc 在钩子里）。 */
+const HANDLES_ESCAPE = /["']Escape["']|\buseDismiss\(/;
 
 /** 一段源码里手写的外部点击监听：所在行号。 */
 export function findHandWrittenOutsideListeners(text: string): number[] {
@@ -203,6 +204,12 @@ describe("守卫自检：判定和痕迹都认得，不是空转", () => {
     expect(outsideListenerOffenders("layer.tsx", BARE, new Map([["shared.tsx", 'if (e.key === "Escape") close();']]), tables)).toEqual([]);
     expect(outsideListenerOffenders("layer.tsx", BARE, new Map([["shared.tsx", "onKeydown() { /* Esc 处理被改掉了 */ }"]]), tables)).toEqual([2]);
     expect(outsideListenerOffenders("layer.tsx", BARE, none, tables)).toEqual([2]);
+  });
+
+  it("委托的目标接了 useDismiss 也算处理了 Esc（Esc 在钩子里）；只是提到这个词、没真接上不算", () => {
+    expect(outsideListenerOffenders("layer.tsx", BARE, new Map([["shared.tsx", "useDismiss(rootRef, true, onClose, { outside: false });"]]), tables)).toEqual([]);
+    // 注释里说了「Esc」两个字不算（字面量要带引号）；原样调用一个同名的别的函数也不算
+    expect(outsideListenerOffenders("layer.tsx", BARE, new Map([["shared.tsx", "// 按 Esc 关\nconst close = () => {};\nmaybeUseDismiss();"]]), tables)).toEqual([2]);
   });
 
   it("痕迹：pointerdown、挂在 window 上、单引号、换行带空格都认；别的监听、挂在元素上的、移除监听都不算", () => {

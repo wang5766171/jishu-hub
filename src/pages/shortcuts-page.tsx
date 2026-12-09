@@ -25,6 +25,8 @@ const SHORTCUTS: readonly ShortcutGroup[] = [
     titleKey: "shortcuts.listGroup",
     entries: [
       { keys: ["↑", "↓"], joiner: "/", descKey: "shortcuts.listMove" },
+      // 会话列表里 Home / End 到两头（session-list-sections 的键盘；v0.10.1 评审 ㉑：清单漏了这两条）
+      { keys: ["Home", "End"], joiner: "/", descKey: "shortcuts.listEdges" },
       { keys: ["Enter"], joiner: "+", descKey: "shortcuts.listOpen" },
     ],
   },

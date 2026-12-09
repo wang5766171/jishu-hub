@@ -71,7 +71,8 @@ export function ThinkingLevelSelect({
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform @max-[559px]:hidden", open && "rotate-180")} />
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 mb-1 z-50 w-40 rounded-lg border border-border bg-popover p-1 shadow-lg">
+        // 飘着的弹层用「突出」那一档（E121）：描边 l3、突出投影、浮层材质——和模型菜单、别的弹层同一个写法
+        <div className="absolute bottom-full right-0 mb-1 z-50 w-40 rounded-lg border border-l3 bg-popover/95 p-1 shadow-prominent backdrop-menu">
           {levels.map((level) => (
             <button
               key={level}

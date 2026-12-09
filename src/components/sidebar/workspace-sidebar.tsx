@@ -269,6 +269,10 @@ export function SidebarEntriesBlock({ children }: { children: ReactNode }) {
 /**
  * 带字的入口行：去另一个工作区（会话模式的「任务指挥台」、任务模式的「会话工作区」）。
  * 和列表里的行同一个行系统（32px、圆角 10px）；字号 14px，与上方主动作一致。右侧可带一个数字角标。
+ * 角标有两种色，两种事各用一种，人一眼分得清是在等什么：
+ * - attention（缺省）：红底白字——任务层面「需要你处理」；
+ * - waiting：「等你处理」的黄（--attention-waiting）、黑字——有几个会话里有事等你回答，
+ *   和会话列表行首的黄点、项目标签的黄灯是同一种黄（v0.10.1 需求1 C-8）。
  */
 export function SidebarEntryButton({
   entry,
@@ -277,6 +281,7 @@ export function SidebarEntryButton({
   title,
   onClick,
   badgeCount,
+  badgeTone = "attention",
 }: {
   /** 去哪儿（自动化测试的锚点）。 */
   entry: "command-center" | "sessions";
@@ -284,8 +289,10 @@ export function SidebarEntryButton({
   label: string;
   title?: string;
   onClick?: () => void;
-  /** 需要你处理的任务数；0 或空 = 不显示。 */
+  /** 需要你处理的任务数 / 有事等你回答的会话数；0 或空 = 不显示。 */
   badgeCount?: number;
+  /** 角标是哪一种事（见上）。 */
+  badgeTone?: "attention" | "waiting";
 }) {
   const count = badgeCount ?? 0;
   return (
@@ -302,7 +309,11 @@ export function SidebarEntryButton({
       {count > 0 && (
         <span
           data-attention-count={count}
-          className="shrink-0 rounded-full bg-destructive px-1.5 text-2xs font-medium leading-4 text-white tabular-nums"
+          data-badge-tone={badgeTone}
+          className={cn(
+            "shrink-0 rounded-full px-1.5 text-2xs font-medium leading-4 tabular-nums",
+            badgeTone === "waiting" ? "bg-(--attention-waiting) text-black" : "bg-destructive text-white",
+          )}
         >
           {count > 99 ? "99+" : count}
         </span>
@@ -368,6 +379,7 @@ export function SidebarSearchBox({
  * 列表的分组标题（「常规会话 (3)」 / 「进行中 (2)」）：一行 11px 的说明字，不是色带、不带上下线
  *（v0.10.1 需求1 B2-1：行与行之间不再画分隔线，靠色块缩进和留白分组）。左边和列表里的行对齐。
  * count 给 null 表示「清单还没读到」：括号里写「–」，不写 0（同 D9 丙的规矩——没读到不下「一个都没有」的结论）。
+ * `id`：这一组在语义上是「以这个标题为名的一组」（aria-labelledby 指到它）时给。
  */
 export function SidebarGroupHeader({
   label,
@@ -375,16 +387,19 @@ export function SidebarGroupHeader({
   open,
   onToggle,
   dataAttr,
+  id,
 }: {
   label: string;
   count: number | null;
   open: boolean;
   onToggle: () => void;
   dataAttr?: string;
+  id?: string;
 }) {
   return (
     <button
       type="button"
+      id={id}
       data-sidebar-group={dataAttr}
       aria-expanded={open}
       onClick={onToggle}
@@ -399,7 +414,8 @@ export function SidebarGroupHeader({
   );
 }
 
-/** 行首状态灯的槽位（宽 12px，恒定占位）：蓝呼吸 = 进行中；绿 / 红 = 未读；红 = 需要你处理；黄 = 这个会话里有事等你回答。 */
+/** 行首状态灯的槽位（宽 12px，恒定占位）：蓝呼吸 = 进行中；绿 / 红 = 未读；红 = 需要你处理；黄 = 这个会话里有事等你回答。
+ *  「等你处理」的黄读 --attention-waiting（主题契约警告色的实心底）——和项目标签的黄灯、会话头的标记、指挥台入口的角标是同一种黄。 */
 export function SidebarRowLight({
   kind,
   title,
@@ -419,7 +435,7 @@ export function SidebarRowLight({
       {kind === "unread-done" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
       {kind === "unread-failed" && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
       {kind === "attention" && <span className="h-1.5 w-1.5 rounded-full bg-destructive" />}
-      {kind === "waiting" && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+      {kind === "waiting" && <span className="h-1.5 w-1.5 rounded-full bg-(--attention-waiting)" />}
     </span>
   );
 }

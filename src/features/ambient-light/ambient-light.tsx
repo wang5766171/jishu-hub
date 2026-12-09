@@ -26,13 +26,15 @@ export const DRIFT_RESUME_MS = 240;
 export interface AmbientLightSnapshot {
   /** 开没开（后端还没返回的时候是关）。 */
   enabled: boolean;
-  /** 设置读回来了没有：读回来之前外观页画占位，不画成一个确定的「关着」。 */
+  /** 设置读回来了没有：读回来之前外观页画占位，不画成一个确定的「关着」；读不到也是「不知道」。 */
   status: "loading" | "ready" | "error";
   /** 最近一次没存上 / 没读出来的原因（给人看的那一句）。 */
   error: string | null;
+  /** 有一回「开 / 关」还没存完。这期间开关是禁用的，再来的改动也不接（v0.10.1 评审 P2-5：连点时两次乐观值互相覆盖）。 */
+  saving: boolean;
 }
 
-let snapshot: AmbientLightSnapshot = { enabled: false, status: "loading", error: null };
+let snapshot: AmbientLightSnapshot = { enabled: false, status: "loading", error: null, saving: false };
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> | null = null;
 
@@ -51,6 +53,8 @@ const getSnapshot = () => snapshot;
 /** 读设置。谁先用谁触发；读着的时候重复调用共用同一次，读到了以后不再重复读（没读到才允许再试）。 */
 export function loadAmbientLight(): Promise<void> {
   if (inFlight) return inFlight;
+  // 上一次没读出来、这一次是重试：回到「在读」，原因先收起来（外观页画占位、不再画重试钮）
+  if (snapshot.status === "error") emit({ status: "loading", error: null });
   inFlight = getAmbientLight()
     .then((enabled) => {
       emit({ enabled, status: "ready", error: null });
@@ -62,14 +66,19 @@ export function loadAmbientLight(): Promise<void> {
   return inFlight;
 }
 
-/** 开 / 关。先按新的画，存下来了就以存下来的值为准；没存上就退回去，把原因留给开关那一行显示。 */
+/**
+ * 开 / 关。先按新的画，存下来了就以存下来的值为准；没存上就退回去，把原因留给开关那一行显示。
+ * 退回去的是存着的值（`previous` 取的是上一次落定的那一个）：存着的时候不接新的改动，所以它不会被
+ * 另一次还没落定的乐观值顶掉。
+ */
 export async function changeAmbientLight(next: boolean): Promise<void> {
+  if (snapshot.saving) return;
   const previous = snapshot.enabled;
-  emit({ enabled: next, error: null });
+  emit({ enabled: next, error: null, saving: true });
   try {
-    emit({ enabled: await setAmbientLight(next), status: "ready" });
+    emit({ enabled: await setAmbientLight(next), status: "ready", saving: false });
   } catch (err) {
-    emit({ enabled: previous, error: userFacingError(err) });
+    emit({ enabled: previous, error: userFacingError(err), saving: false });
     throw err;
   }
 }

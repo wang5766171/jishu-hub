@@ -12,6 +12,9 @@ export function usePluginCenterData() {
 
   const [result, setResult] = useState<PluginListResult | null>(null);
   const [loading, setLoading] = useState(false);
+  // 插件清单读不到（plugin_list 失败，v0.10.1 评审 P2-1）：页面说出来、给重试。修前失败只打日志，卡片区
+  // 一直写「正在读取插件清单…」。之前读到过的话清单留着上一次读到的，同时标出这一轮没读到——「读不到」不是「没有」。
+  const [listUnreadable, setListUnreadable] = useState(false);
   // 需求8 修复B-T2：MCP 插件连接健康徽标（数据源 = 聚合 server 健康快照；
   // 无快照/会话未跑过 → 空表不显示徽标——安装态与运行态不再错位）。
   const [mcpHealth, setMcpHealth] = useState<Record<string, { status: string; error: string | null }>>({});
@@ -71,10 +74,13 @@ export function usePluginCenterData() {
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    // 这一轮重新读：上一次的「读不到」先收起来，读着的那一会儿页面回到「正在读取」
+    setListUnreadable(false);
     try {
       setResult(await invokeCommand<PluginListResult>("plugin_list"));
     } catch (err) {
       console.error("Failed to list plugins:", err);
+      setListUnreadable(true);
     } finally {
       setLoading(false);
     }
@@ -137,6 +143,7 @@ export function usePluginCenterData() {
     result,
     loading,
     setLoading,
+    listUnreadable,
     mcpHealth,
     extInstalled,
     setExtInstalled,

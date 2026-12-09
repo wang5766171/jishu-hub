@@ -75,6 +75,16 @@ describe("用量成本面板：保温花费单列", () => {
     expect(formatWarmCost(0)).toBe("$0.000");
   });
 
+  // v0.10.1 评审 P2-7：token 数的写法有两份，百万位不一样（面板自己那份留一位，共用的那份留两位）。
+  it("UP-0b token 数用共用的那份写法（lib/format-tokens）：百万留两位，和水位环、会话里的提示行一个样", async () => {
+    const view = await mountPanel(
+      overview({ totals: totals({ input_tokens: 1_000_000, output_tokens: 500_000, tool_calls: 20_000 }) }),
+    );
+    expect(tileOf(view, "累计 Token").textContent).toContain("1.50M");
+    // 千这一档不变（留一位）
+    expect(tileOf(view, "工具调用").textContent).toContain("20.0k");
+  });
+
   it("UP-1 有保温数据：保温花费单列成行，金额和累计成本各是各的", async () => {
     const view = await mountPanel(overview({ totals: totals({ warm_cost: 0.0402, warm_count: 2 }) }));
     const label = view.getByText("保温花费");

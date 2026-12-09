@@ -79,6 +79,49 @@ describe("SessionPinnedPage", () => {
     }
   });
 
+  // v0.10.1 评审 P2-2（D9 丙的通例：没读到 / 读不到就是不知道）：标题行里的条数在清单读到之前写的是「(0)」。
+  it("清单还在读：标题里的条数写「(–)」，不写「(0)」；读到以后才是真实条数", async () => {
+    let release!: () => void;
+    const base = invokeMock.getMockImplementation()!;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const result = await base(command, args);
+      if (command === "memory_pin_list") await gate;
+      return result;
+    });
+    render(<SessionPinnedPage sessionId="s1" projectPath="/p" onBack={onBack} />);
+    expect(screen.getByTestId("pin-count")).toHaveTextContent("(–)");
+    expect(screen.getByTestId("pin-count")).not.toHaveTextContent("(0)");
+    release();
+    await waitFor(() => expect(screen.getByTestId("pin-count")).toHaveTextContent("(2)"));
+  });
+
+  it("清单读失败：条数写「(–)」，列表区不写空态说明；说出原因并给「重试」，点了重新读", async () => {
+    let failing = true;
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const result = await base(command, args);
+      if (command === "memory_pin_list" && failing) throw new Error("钉住清单读不出来");
+      return result;
+    });
+    render(<SessionPinnedPage sessionId="s1" projectPath="/p" onBack={onBack} />);
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(screen.getByTestId("pin-count"), "读失败也是「不知道」").toHaveTextContent("(–)");
+    expect(screen.getByRole("alert")).toHaveTextContent("读取失败：钉住清单读不出来");
+    // 读不到清单不等于一条都没钉住：列表区不写空态说明
+    expect(screen.queryByText("在对话里选中重要内容后右键钉入，或点「＋手动添加」")).toBeNull();
+
+    failing = false;
+    const callsBefore = backend.callCount("memory_pin_list");
+    fireEvent.click(retry);
+    await waitFor(() => expect(backend.callCount("memory_pin_list")).toBeGreaterThan(callsBefore));
+    await waitFor(() => expect(screen.getByTestId("pin-count")).toHaveTextContent("(2)"));
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(await screen.findByRole("option", { name: /API 重试策略结论/ })).toBeInTheDocument();
+  });
+
   it("没有钉住内容时给空态说明", async () => {
     backend.seedPins("s1", []);
     render(<SessionPinnedPage sessionId="s1" projectPath="/p" onBack={onBack} />);

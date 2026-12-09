@@ -240,3 +240,94 @@ describe("英文界面", () => {
     }
   });
 });
+
+/**
+ * 菜单的键盘与声明（v0.10.1 评审 ⑲）：Esc 关掉以后焦点还给「更多操作」；Tab 离开菜单它要收；
+ * 声明和实际对得上——菜单项是普通按钮、不是 ARIA 菜单（E208：界面自动化和既有用例都按「按钮 + 名字」找），所以不声明 aria-haspopup="menu"。
+ */
+describe("菜单的键盘与声明", () => {
+  afterEach(cleanup);
+  const trigger = () => screen.getByRole("button", { name: "更多操作" });
+  /** 键盘打开：停在「更多操作」上按 ↓，焦点进第一项。 */
+  const openByKeyboard = () => {
+    trigger().focus();
+    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    return within(menu()).getAllByRole("button");
+  };
+
+  it("按 Esc 收起以后焦点还给「更多操作」（以前菜单一卸载，焦点掉到页面上）", () => {
+    mount();
+    const items = openByKeyboard();
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: "Escape" });
+    expect(document.querySelector("[data-project-menu]")).toBeNull();
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it("在最后一项上、在中间项上按 Esc 都一样：收起并把焦点还给触发钮；只按一次", () => {
+    mount();
+    const items = openByKeyboard();
+    fireEvent.keyDown(items[2], { key: "Escape" });
+    expect(document.activeElement).toBe(trigger());
+    expect(document.querySelector("[data-project-menu]")).toBeNull();
+  });
+
+  it("最后一项上按 Tab：菜单收起，焦点先落回触发钮（浏览器从这里接着 Tab 到下一站）", () => {
+    mount();
+    const items = openByKeyboard();
+    // ↓ 一路走到最后一项：焦点在它上面
+    fireEvent.keyDown(items[0], { key: "ArrowDown" });
+    fireEvent.keyDown(items[1], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2], { key: "Tab" });
+    expect(document.querySelector("[data-project-menu]")).toBeNull();
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it("在「更多操作」上按 Shift+Tab 往回走：菜单也收起", () => {
+    mount();
+    // 鼠标点的：焦点在触发钮上（jsdom 点一下不移焦点，先放上去）
+    fireEvent.click(trigger());
+    trigger().focus();
+    fireEvent.keyDown(trigger(), { key: "Tab", shiftKey: true });
+    expect(document.querySelector("[data-project-menu]")).toBeNull();
+  });
+
+  it("没离开这一块的 Tab 不收：触发钮上往前 Tab 进第一项、中间项上往前 Tab、第一项上往回 Tab 回触发钮", () => {
+    mount();
+    fireEvent.click(trigger());
+    fireEvent.keyDown(trigger(), { key: "Tab" });
+    expect(menu()).not.toBeNull();
+    const items = within(menu()).getAllByRole("button");
+    items[1].focus();
+    fireEvent.keyDown(items[1], { key: "Tab" });
+    expect(menu()).not.toBeNull();
+    items[0].focus();
+    fireEvent.keyDown(items[0], { key: "Tab", shiftKey: true });
+    expect(menu()).not.toBeNull();
+  });
+
+  it("点到外面关掉的时候不抢焦点：焦点还在人点到的地方", () => {
+    mount();
+    openByKeyboard();
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    fireEvent.mouseDown(elsewhere);
+    expect(document.querySelector("[data-project-menu]")).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
+  it("声明和实际对得上：不声明 aria-haspopup；展开后触发钮指向以「更多操作」为名的一组，里面是三个按钮", () => {
+    mount();
+    expect(trigger().getAttribute("aria-haspopup")).toBeNull();
+    expect(trigger().getAttribute("aria-controls")).toBeNull();
+    fireEvent.click(trigger());
+    const group = screen.getByRole("group", { name: "更多操作" });
+    expect(group).toBe(menu());
+    expect(trigger().getAttribute("aria-controls")).toBe(group.id);
+    expect(within(group).queryAllByRole("menuitem")).toEqual([]);
+    expect(within(group).getAllByRole("button")).toHaveLength(3);
+  });
+});

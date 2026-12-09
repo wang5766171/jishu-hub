@@ -1,7 +1,7 @@
 // v0.10.0 需求1：个性化指令页（管理页「记忆与指令」分组 · 子页 1，04 §二）。
 // 页面即编辑器：全局指令的多行文本直接在页面里改，保存按钮 + Ctrl+S；总开关、
 // 历史版本回滚都是页面内形态——零弹窗（用户裁决）。
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { History, RotateCcw } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useDismiss } from "@/hooks/use-dismiss";
+import { useReturnFocus } from "@/features/session-kernel/capabilities/renderers/use-return-focus";
 import { devLog } from "@/lib/dev-log";
 import { errorText, memoryInstructionGet, memoryInstructionRestore, memoryInstructionSave, memorySettingsGet, memorySettingsSet } from "@/features/memory/api";
 import { clearInstructionDraft, getInstructionDraft, setInstructionDraft } from "@/features/memory/drafts";
@@ -55,6 +57,14 @@ export function MemoryInstructionPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // 「历史」是折叠面板当浮层用的：按 Esc 可关（v0.10.1 评审 P1，验收口径「所有浮层与表单 Esc 可关」）。
+  // 只要 Esc 那一半——点到外面不收（页面正文是编辑区，点进去写两句不该把面板带走）。
+  // ref 落在包着触发钮和面板的那一层上，焦点还回「历史」钮；和别的钩子一样放在提前返回之前（本组件没有提前返回）。
+  const historyWrapRef = useRef<HTMLDivElement>(null);
+  const historyPanelRef = useRef<HTMLDivElement>(null);
+  const historyTriggerRef = useRef<HTMLButtonElement>(null);
+  useDismiss(historyWrapRef, historyOpen, () => setHistoryOpen(false), { outside: false });
+  useReturnFocus(historyPanelRef, historyOpen, historyTriggerRef);
 
   useEffect(() => {
     let cancelled = false;
@@ -199,15 +209,15 @@ export function MemoryInstructionPage() {
             <span className="text-xs text-muted-foreground">{t("memory.switchHint")}</span>
           </div>
           <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
-            <div className="relative flex flex-col gap-2">
+            <div ref={historyWrapRef} className="relative flex flex-col gap-2">
               <CollapsibleTrigger asChild>
-                <Button variant="outline" size="sm">
+                <Button ref={historyTriggerRef} variant="outline" size="sm">
                   <History className="h-3.5 w-3.5" />
                   {t("memory.history")}
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <div className="absolute right-0 top-full z-20 mt-1 w-80 rounded-lg border border-l2 bg-[image:var(--surface-panel)] p-3 shadow-prominent" data-testid="memory-history-panel">
+                <div ref={historyPanelRef} className="absolute right-0 top-full z-20 mt-1 w-80 rounded-lg border border-l2 bg-[image:var(--surface-panel)] p-3 shadow-prominent" data-testid="memory-history-panel">
                   {history.length === 0 ? (
                     <p className="text-xs text-muted-foreground">{t("memory.historyEmpty")}</p>
                   ) : (

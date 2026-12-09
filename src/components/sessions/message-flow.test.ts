@@ -88,7 +88,7 @@ describe("工具卡", () => {
     expect(overallStatus(["aborted", "success"])).toBe("success");
   });
 
-  it("低于字号下限的相对字号（0.73em / 0.78em）都换成了 text-2xs", () => {
+  it("工具卡里不再写低于字号下限的裸相对字号（0.7Xem）——那两档走「跟着正文缩放、但不小于下限」的令牌（text-badge / text-tool-caption）", () => {
     for (const file of [
       ...TOOL_CARDS,
       "components/observability/tool-call-card/status-badge.tsx",

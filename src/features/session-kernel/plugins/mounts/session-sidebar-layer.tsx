@@ -9,8 +9,11 @@
  * v0.10.0 装包后第三轮反馈：外壳换成公共右侧栏（components/sidebar/right-sidebar），
  * 和文件预览、任务指挥台的「需要你处理」是同一副；标题行的收起钮 = 收起为胶囊
  * （胶囊由 SessionPanelLayer 的能力中心旁画出，点它再展开）。
+ *
+ * v0.10.1 评审 P1：面板「是不是插件自己请求弹开的」（壳层记的 `requested`）由这一层当入参交给面板——
+ * 面板不自己去订阅壳层的布局状态（内建插件不引用内核的布局）。
  */
-import { useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { RightSidebar } from "@/components/sidebar/right-sidebar";
 import {
@@ -26,7 +29,7 @@ import {
 import { listSessionPlugins, useEnabledSessionPlugins } from "../registry";
 import { sidebarPanelsOf, dockPanelsOf } from "../types";
 import { useAllPluginBehaviors } from "../config-plane";
-import type { SessionKernelContext } from "../types";
+import type { SessionKernelContext, SidebarPanelProps } from "../types";
 
 export function SessionSidebarLayer({ ctx }: { ctx: SessionKernelContext }) {
   const { t } = useTranslation();
@@ -73,9 +76,10 @@ export function SessionSidebarLayer({ ctx }: { ctx: SessionKernelContext }) {
     setSessionSidebarUserWidth(clampSidebarWidth(px, window.innerWidth));
   }, []);
 
-  if (!mount?.mount) return null;
+  // 经行为键调成侧栏形态的停靠面板只要 ctx：多给的一个入参它不认识，也无妨。
+  const Body = mount?.mount?.Component as ComponentType<SidebarPanelProps> | null;
+  if (!mount?.mount || Body === null) return null;
 
-  const Body = mount.mount.Component;
   return (
     <RightSidebar
       title={t(mount.mount.titleKey, mount.mount.titleFallback)}
@@ -85,7 +89,21 @@ export function SessionSidebarLayer({ ctx }: { ctx: SessionKernelContext }) {
       onCollapse={collapseSessionSidebar}
       data={{ "data-sidebar-plugin": mount.plugin.id }}
     >
-      <Body ctx={ctx} />
+      <SidebarPanelBody Body={Body} ctx={ctx} requested={sidebar.requested} />
     </RightSidebar>
   );
 }
+
+/**
+ * 面板内容的壳：入参没变就不重画。拖右栏宽度时侧栏那一层每帧都在重渲染（外壳的宽度要实时跟手），
+ * 面板内容不该跟着整棵重来——这里按入参浅比较挡住（v0.10.1 评审 P2-8）。
+ */
+const SidebarPanelBody = memo(function SidebarPanelBody({
+  Body, ctx, requested,
+}: {
+  Body: ComponentType<SidebarPanelProps>;
+  ctx: SessionKernelContext;
+  requested: boolean;
+}) {
+  return <Body ctx={ctx} requested={requested} />;
+});

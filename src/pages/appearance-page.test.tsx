@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   introduced: [] as Array<{ check: { id: string; fg: string; bg: string; min: number }; ratio: number | null; status: string; suggestion: unknown; for?: string }>,
   changeDensity: vi.fn(async (_next: string) => undefined),
   densitySnapshot: { density: "standard", status: "ready", error: null as string | null },
+  /** 组合清单读回来了没有（「我的配色」有几张卡要看它）。 */
+  composedReady: true,
 }));
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -33,6 +35,12 @@ vi.mock("@/hooks/use-invoke", () => ({
 }));
 vi.mock("@/hooks/use-theme", () => ({
   useTheme: () => state.theme,
+  isBuiltinTheme: (value: string) => ["light", "colorful", "dark"].includes(value),
+}));
+// 装载器其余的照旧，只把「组合清单读回来了没有」换成用例能拨的
+vi.mock("@/features/session-kernel/capabilities/composition/loader", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/session-kernel/capabilities/composition/loader")>()),
+  composedReady: () => state.composedReady,
 }));
 vi.mock("@/hooks/use-density", () => ({
   DENSITY_LEVELS: ["compact", "standard", "comfortable"],
@@ -63,6 +71,7 @@ describe("外观设置页的版式", () => {
     state.cssMap = {};
     state.introduced = [];
     state.densitySnapshot = { density: "standard", status: "ready", error: null };
+    state.composedReady = true;
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "plugin_list") return { plugins: state.plugins.map((p) => ({ id: p.id, enabled: state.enabled.has(p.id) })) };
       if (cmd === "window_close_behavior_get") return "ask";
@@ -287,5 +296,186 @@ describe("外观页 · 界面密度（D-7）", () => {
     state.densitySnapshot = { density: "standard", status: "error", error: "disk full" };
     render(<DensitySetting />);
     expect(document.querySelector("[data-density-error]")?.textContent).toContain("disk full");
+  });
+});
+
+/**
+ * 没生效的三种原因在界面上都说得清（v0.10.1 需求1 D-4 三态；评审 ④⑤）。
+ * 以前只有「已禁用」有说明：样式表读不出来时卡上照样打勾、一个字不写；选的主题被删掉以后没有任何一项打勾、也没有一句话。
+ * 判定只认装载器的回报（useTheme 的 status）——这里直接给它各种判定。
+ */
+describe("外观页 · 三种回落原因都说得清", () => {
+  beforeEach(() => {
+    state.composedReady = true;
+    state.plugins = [];
+    state.enabled = new Set();
+    state.cssMap = {};
+    state.introduced = [];
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_list") return { plugins: state.plugins.map((p) => ({ id: p.id, enabled: state.enabled.has(p.id) })) };
+      if (cmd === "window_close_behavior_get") return "ask";
+      if (cmd === "load_density") return null;
+      if (cmd === "get_ambient_light") return false;
+      return null;
+    });
+  });
+  afterEach(cleanup);
+
+  const fallbackNote = (reason: string) => document.querySelector(`[data-theme-card-fallback="${reason}"]`) as HTMLElement | null;
+
+  it("已禁用：卡上写「已禁用，当前回落到 X」，给一键启用", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "dark" } }];
+    state.enabled = new Set();
+    state.theme = { preference: "session.theme-forest", status: { state: "fallback", reason: "disabled", to: "dark" }, setTheme: vi.fn(), saveError: null };
+    render(<AppearancePage />);
+    await waitFor(() => expect(fallbackNote("disabled")?.textContent).toContain("已禁用，当前回落到暗色"));
+    expect(fallbackNote("disabled")?.querySelector("[data-theme-enable]")).not.toBeNull();
+  });
+
+  it("样式表读不出来：卡还在、还是用户选的（打着勾），写明读不出来、现在回落到哪一档；它本来就是启用的，不给启用钮", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "light" } }];
+    state.enabled = new Set(["session.theme-forest"]);
+    state.theme = { preference: "session.theme-forest", status: { state: "fallback", reason: "load-failed", to: "light" }, setTheme: vi.fn(), saveError: null };
+    render(<AppearancePage />);
+    await waitFor(() => expect(fallbackNote("load-failed")).not.toBeNull());
+    expect(fallbackNote("load-failed")?.textContent).toBe("样式表读不出来，当前回落到浅色");
+    // 是用户选的那个：卡照样打勾；没有「启用」钮（它没被禁用）
+    expect(cardNamed("森林").hasAttribute("data-selected")).toBe(true);
+    expect(fallbackNote("load-failed")?.querySelector("[data-theme-enable]")).toBeNull();
+    // 别的说明不在
+    expect(document.querySelector("[data-theme-card-disabled]")).toBeNull();
+    expect(document.querySelector("[data-theme-card-loading]")).toBeNull();
+  });
+
+  it("选的主题已经不在了（被删了）：没有一张卡打勾，「系统配色」上方写明是哪一个、现在看的是哪一档", async () => {
+    state.theme = { preference: "session.theme-gone", status: { state: "fallback", reason: "missing", to: "colorful" }, setTheme: vi.fn(), saveError: null };
+    render(<AppearancePage />);
+    await waitFor(() => expect(document.querySelector("[data-theme-missing]")).not.toBeNull());
+    expect(document.querySelector("[data-theme-missing]")?.textContent).toBe("你选的主题（session.theme-gone）已经不在了，现在是彩色。");
+    expect(document.querySelectorAll("[data-theme-card][data-selected]")).toHaveLength(0);
+    // 这一行在「系统配色」那一组上面
+    const missing = document.querySelector("[data-theme-missing]") as HTMLElement;
+    const systemTitle = screen.getByRole("heading", { level: 3, name: "系统配色" });
+    expect(missing.compareDocumentPosition(systemTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 列表读回来了、确实没有自定义配色：空态照旧（这句说的是「还没有」，不矛盾）
+    expect(screen.getByText("还没有自定义配色")).toBeTruthy();
+  });
+
+  it("选的主题在、也生效着：什么说明都不写", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "dark" } }];
+    state.enabled = new Set(["session.theme-forest"]);
+    state.theme = { preference: "session.theme-forest", status: { state: "ready" }, setTheme: vi.fn(), saveError: null };
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("森林")).toBeTruthy());
+    expect(document.querySelector("[data-theme-card-fallback]")).toBeNull();
+    expect(document.querySelector("[data-theme-missing]")).toBeNull();
+    expect(document.querySelector("[data-theme-card-loading]")).toBeNull();
+  });
+
+  it("说明只认装载器的判定：这一页还没读到「启没启用」，卡上已经写着「已禁用，当前回落到暗色」", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "dark" } }];
+    state.theme = { preference: "session.theme-forest", status: { state: "fallback", reason: "disabled", to: "dark" }, setTheme: vi.fn(), saveError: null };
+    // 「启没启用」那一次读一直不回来
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_list") return new Promise(() => {});
+      return cmd === "load_density" ? null : cmd === "get_ambient_light" ? false : "ask";
+    });
+    render(<AppearancePage />);
+    await waitFor(() => expect(fallbackNote("disabled")?.textContent).toContain("已禁用，当前回落到暗色"));
+  });
+
+  it("清单还没读回来、装载器还没判：不写「找不到」——启动那一下不闪这一句", () => {
+    state.composedReady = false;
+    state.plugins = [];
+    state.theme = { preference: "session.theme-gone", status: { state: "loading" }, setTheme: vi.fn(), saveError: null };
+    render(<AppearancePage />);
+    expect(document.querySelector("[data-theme-missing]")).toBeNull();
+  });
+});
+
+/** 「我的配色」在组合清单读回来之前画占位（评审 ㉒；同 D9 丙：还没读到不下结论）。 */
+describe("外观页 · 「我的配色」读回来之前画占位", () => {
+  beforeEach(() => {
+    state.composedReady = false;
+    state.plugins = [];
+    state.enabled = new Set();
+    state.cssMap = {};
+    state.introduced = [];
+    state.theme = { preference: "dark", status: { state: "ready" }, setTheme: vi.fn(), saveError: null };
+  });
+  afterEach(cleanup);
+
+  it("清单没回来：画占位，不写「还没有自定义配色」，也不画卡", () => {
+    render(<AppearancePage />);
+    expect(document.querySelector("[data-my-colors-loading]")).not.toBeNull();
+    expect(screen.queryByText("还没有自定义配色")).toBeNull();
+    expect(document.querySelectorAll("[data-theme-card][data-jishu-theme-preview]")).toHaveLength(0);
+    // 占位块对读屏说「加载中」
+    expect(document.querySelector("[data-my-colors-loading]")?.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("读回来：有几张卡画几张；确实一个都没有才写「还没有自定义配色」", () => {
+    const view = render(<AppearancePage />);
+    state.plugins = [{ id: "session.theme-ocean", displayNameFallback: "海洋蓝", theme: { base: "dark" } }];
+    state.enabled = new Set(["session.theme-ocean"]);
+    // 清单读回来那一刻这一页重画
+    state.composedReady = true;
+    view.rerender(<AppearancePage />);
+    expect(document.querySelector("[data-my-colors-loading]")).toBeNull();
+    expect(cardNamed("海洋蓝")).toBeTruthy();
+
+    cleanup();
+    state.plugins = [];
+    render(<AppearancePage />);
+    expect(screen.getByText("还没有自定义配色")).toBeTruthy();
+  });
+
+  it("没装过主题的用户一进来看到的是占位，不是先闪一下「还没有」", () => {
+    state.composedReady = false;
+    const view = render(<AppearancePage />);
+    expect(document.querySelector("[data-my-colors-loading]")).not.toBeNull();
+    state.composedReady = true;
+    view.rerender(<AppearancePage />);
+    expect(screen.getByText("还没有自定义配色")).toBeTruthy();
+  });
+});
+
+/** 外观页的每张主题卡都是真实预览子树：只注入那个主题的主题块，不把它「自定义 CSS」里的规则带进页面（v0.10.1 评审 ⑫）。 */
+describe("外观页 · 主题卡不把作者追加的规则带进页面", () => {
+  beforeEach(() => {
+    state.composedReady = true;
+    state.enabled = new Set(["session.theme-loud"]);
+    state.introduced = [];
+    state.theme = { preference: "dark", status: { state: "ready" }, setTheme: vi.fn(), saveError: null };
+    state.plugins = [{ id: "session.theme-loud", displayNameFallback: "大嗓门", theme: { base: "dark" } }];
+    // 这个主题没被选中（选的是暗色）；它的「自定义 CSS」里写了不带主题限定的全局规则
+    state.cssMap = {
+      "session.theme-loud": [
+        '[data-jishu-theme="session.theme-loud"] {',
+        "  --color-background: #0b1220;",
+        "}",
+        "",
+        "/* 自定义 CSS */",
+        "body { display: none; }",
+        ".chat-sidebar { background: red; }",
+      ].join("\n"),
+    };
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_list") return { plugins: state.plugins.map((p) => ({ id: p.id, enabled: state.enabled.has(p.id) })) };
+      return cmd === "load_density" ? null : cmd === "get_ambient_light" ? false : "ask";
+    });
+  });
+  afterEach(cleanup);
+
+  it("卡里只有主题块那一段：没选中的主题的全局规则不会因为打开外观页而生效", async () => {
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("大嗓门")).toBeTruthy());
+    const sheet = cardNamed("大嗓门").querySelector("[data-jishu-theme-preview] style")?.textContent ?? "";
+    expect(sheet).toBe('[data-jishu-theme="session.theme-loud"] {\n  --color-background: #0b1220;\n}');
+    // 整份样式表里的那几条都不在页面上
+    for (const style of document.querySelectorAll("style")) {
+      expect(style.textContent ?? "").not.toContain("display: none");
+      expect(style.textContent ?? "").not.toContain("chat-sidebar");
+    }
   });
 });

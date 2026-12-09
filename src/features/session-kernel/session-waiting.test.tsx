@@ -228,6 +228,60 @@ describe("会话头的「等你处理」标记", () => {
       });
     }
   });
+
+  it("悬浮提示里写明有几件：有数字，没有露出 {{count}}（v0.10.1 评审 ⑬：以前没把数传给词典）", () => {
+    render(
+      <>
+        <Source map={{ a: { approvals: 1, interactions: 1 } }} />
+        <SessionWaitingPill sessionId="a" onLocate={vi.fn()} />
+      </>,
+    );
+    expect(pill()!.getAttribute("title")).toBe("这个会话里有 2 件事等你回答，点一下定位");
+    expect(pill()!.getAttribute("title")).toMatch(/\d/);
+    expect(pill()!.getAttribute("title")).not.toContain("{{");
+  });
+
+  it("英文的悬浮提示带着数，单复数也对（不再是「1 item(s)」）", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+    try {
+      const view = render(
+        <>
+          <Source map={{ a: { approvals: 0, interactions: 1 } }} />
+          <SessionWaitingPill sessionId="a" onLocate={vi.fn()} />
+        </>,
+      );
+      expect(pill()!.getAttribute("title")).toBe("1 item in this session is waiting for your answer. Click to jump to it");
+      view.unmount();
+      render(
+        <>
+          <Source map={{ a: { approvals: 0, interactions: 3 } }} />
+          <SessionWaitingPill sessionId="a" onLocate={vi.fn()} />
+        </>,
+      );
+      expect(pill()!.getAttribute("title")).toBe("3 items in this session are waiting for your answer. Click to jump to them");
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh");
+      });
+    }
+  });
+
+  it("标记的颜色读「等你处理」的令牌（--attention-waiting），不写死色板的黄", () => {
+    render(
+      <>
+        <Source map={{ a: { approvals: 0, interactions: 1 } }} />
+        <SessionWaitingPill sessionId="a" onLocate={vi.fn()} />
+      </>,
+    );
+    const classes = (el: Element) => (el.getAttribute("class") ?? "").split(/\s+/);
+    expect(classes(pill()!)).toEqual(expect.arrayContaining(["border-(--attention-waiting)/45", "bg-(--attention-waiting)/10", "hover:bg-(--attention-waiting)/20"]));
+    expect(classes(pill()!.querySelector("span")!)).toContain("bg-(--attention-waiting)");
+    for (const el of [pill()!, pill()!.querySelector("span")!]) {
+      for (const name of classes(el)) expect(name, name).not.toMatch(/^(bg|text|border|hover:bg)-(amber|yellow|orange)-\d+/);
+    }
+  });
 });
 
 describe("点标记以后的定位：输入区里的提问卡滚进视野，光标落到第一个能操作的地方", () => {

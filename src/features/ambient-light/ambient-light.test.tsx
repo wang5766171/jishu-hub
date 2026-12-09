@@ -7,7 +7,7 @@
  *   26 秒 / 34 秒来回、宿主自成叠放上下文、前后端的命令名对得上。
  * 后端那一头的默认值（没设置过 = 关）由 Rust 用例守着（src-tauri/src/hub_state_tests.rs）。
  */
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -189,6 +189,81 @@ describe("氛围光 · 行为", () => {
     expect(api.setAmbientLight).toHaveBeenCalledWith(true);
     await waitFor(() => expect(document.querySelector("[data-ambient-light-error]")).not.toBeNull());
     expect(control).toHaveAttribute("aria-checked", "false");
+  });
+
+  // v0.10.1 评审 P2-5：读失败时开关画成确定的「关」、没有重试钮；快速连点两次乐观更新互相覆盖。
+  it("外观页那一行：读失败不说成「关着」——说出原因并给「重试」；点了重试重新读，读到以后才是开关", async () => {
+    api.getAmbientLight.mockRejectedValueOnce(new Error("读不到设置"));
+    render(<setting.AmbientLightSetting />);
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(document.querySelector("[data-ambient-light-error]")).toHaveTextContent("读不到设置");
+    expect(screen.queryByRole("switch"), "读不到就是不知道，不画成一个确定的「关着」").toBeNull();
+
+    api.getAmbientLight.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    const control = await screen.findByRole("switch");
+    expect(control).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(document.querySelector("[data-ambient-light-error]")).toBeNull();
+    expect(api.getAmbientLight).toHaveBeenCalledTimes(2);
+  });
+
+  it("外观页那一行：存的时候开关先禁用，连点只存一次；存完恢复可用", async () => {
+    api.getAmbientLight.mockResolvedValue(false);
+    let finishSave!: (value: boolean) => void;
+    api.setAmbientLight.mockReturnValue(
+      new Promise<boolean>((done) => {
+        finishSave = done;
+      }),
+    );
+    render(<setting.AmbientLightSetting />);
+    const control = await screen.findByRole("switch");
+    await act(async () => {
+      control.click();
+    });
+    expect(api.setAmbientLight).toHaveBeenCalledTimes(1);
+    expect(control, "存着的时候开关是禁用的").toBeDisabled();
+    await act(async () => {
+      control.click();
+    });
+    expect(api.setAmbientLight, "连点只存一次").toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishSave(true);
+    });
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(control).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("存着的时候再来的改动不接：乐观值不被后一次盖掉，最后以存下来的值为准", async () => {
+    api.getAmbientLight.mockResolvedValue(false);
+    const { result } = renderHook(() => ambient.useAmbientLight());
+    await act(async () => {
+      await ambient.loadAmbientLight();
+    });
+    let finishFirst!: (value: boolean) => void;
+    api.setAmbientLight.mockReturnValueOnce(
+      new Promise<boolean>((done) => {
+        finishFirst = done;
+      }),
+    );
+    let first!: Promise<void>;
+    act(() => {
+      first = ambient.changeAmbientLight(true);
+    });
+    // 第一次还没存完，又来一次反着的
+    await act(async () => {
+      await ambient.changeAmbientLight(false);
+    });
+    expect(result.current.enabled, "后一次不该把前一次的乐观值盖掉").toBe(true);
+    expect(api.setAmbientLight).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishFirst(true);
+      await first;
+    });
+    expect(result.current.enabled).toBe(true);
+    expect(result.current.saving).toBe(false);
   });
 });
 

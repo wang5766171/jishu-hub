@@ -6,7 +6,7 @@ import {
   setUnread,
   useSessionUnread,
 } from "@/features/session-kernel/session-unread";
-import { useSessionWaiting } from "@/features/session-kernel/session-waiting";
+import { useSessionWaiting, waitingTotal, type WaitingMap } from "@/features/session-kernel/session-waiting";
 import type { Project } from "@/types";
 
 /**
@@ -19,12 +19,47 @@ import type { Project } from "@/types";
  *   （含 agentId），点击固定标签直达它；无历史记录则只切项目。
  * - **状态灯**：蓝=进行中（active 轮询，实时）/ 绿=完成 / 红=失败（turn-complete
  *   信号，按 lastSession 反查项目归属）；点击标签即视为已查看，清除绿/红。
+ * - **黄灯**（v0.10.1 需求1 C-8）：这个项目下**任何一条**会话里有事等你回答就亮，
+ *   压过别的灯。按「会话 → 项目」逐条算（waitingProjects），不走未读灯那条
+ *   「项目最近会话」的映射。
  */
 
 const PINS_KEY = "jishu-titlebar-pinned-projects";
 const LAST_KEY = "jishu-titlebar-last-session";
 
 export type TabLight = "running" | "done" | "failed" | "waiting";
+
+/**
+ * 有事等用户回答的会话落在哪些项目上（v0.10.1 需求1 C-8）。
+ *
+ * 按这个项目下**所有**会话算，不只每个项目最近打开过的那一条：以前沿用未读灯的映射
+ * （项目最近会话的未读 = 标签的未读），三条会话里等的不是最近那条时标签就不亮，
+ * 而行首黄点、会话头标记、入口角标都是逐条算的——四处数的是同一批，只有标签灯不是
+ * （v0.10.1 评审 ⑩）。
+ *
+ * `sessionProject`（会话 → 它属于哪个项目）取自后端「有回合在跑」的清单：每一行上的
+ * 会话号和项目是后端在同一处记下的，按身份对得上。有事等你的会话一定有回合在跑
+ * （提问卡是回合中发出来的，回合正卡在等你回答上），所以每一轮都在这些行里。
+ * 查不到的不算——比如指挥台主智能体自己的会话，后端不把它列在这张清单里，它也没有项目标签。
+ */
+export function waitingProjects(waiting: WaitingMap, sessionProject: ReadonlyMap<string, string>): Set<string> {
+  const projects = new Set<string>();
+  for (const [sessionId, entry] of Object.entries(waiting)) {
+    if (waitingTotal(entry) <= 0) continue;
+    const encoded = sessionProject.get(sessionId);
+    if (encoded) projects.add(encoded);
+  }
+  return projects;
+}
+
+/** 两份「会话 → 项目」是不是一样（轮询每 3 秒一次，没变就不重画）。 */
+function sameSessionProject(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [sessionId, encoded] of a) {
+    if (b.get(sessionId) !== encoded) return false;
+  }
+  return true;
+}
 
 interface LastSessionInfo {
   sessionId: string;
@@ -77,6 +112,10 @@ export function useProjectTabs(): ProjectTabsState {
   const activeRef = useRef<Map<string, { sessionId: string; agentId: string }>>(new Map());
   const lastRef = useRef(lastSession);
   lastRef.current = lastSession;
+  // 「会话 → 它属于哪个项目」：上一轮轮询回来的每一行都记，不只是每个项目最近的那一条。
+  // 标签的黄灯按它逐条算（waitingProjects）；每轮整份换掉，是当前这一轮的快照，不累积
+  const sessionProjectRef = useRef<Map<string, string>>(new Map());
+  const [sessionProject, setSessionProject] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   const pinProject = useCallback((encoded: string) => {
     setPins(prev => {
@@ -164,6 +203,14 @@ export function useProjectTabs(): ProjectTabsState {
           }
         }
         activeRef.current = latest;
+        const nextBySession = new Map<string, string>();
+        for (const r of rows) {
+          if (r.project_encoded) nextBySession.set(r.session_id, r.project_encoded);
+        }
+        if (!sameSessionProject(sessionProjectRef.current, nextBySession)) {
+          sessionProjectRef.current = nextBySession;
+          setSessionProject(nextBySession);
+        }
         // 最近会话记录（活跃才更新；持久化）
         let lastDirty = false;
         const nextLast = { ...lastRef.current };
@@ -242,9 +289,8 @@ export function useProjectTabs(): ProjectTabsState {
   for (const [enc, light] of Object.entries(lights)) {
     if (light === "running") mergedLights[enc] = "running";
   }
-  // v0.10.1 需求1 C-8：那个项目的会话里有事等用户回答 = 黄点，压过别的灯（回合正卡在用户这儿）。
-  for (const [enc, info] of Object.entries(lastSession)) {
-    if (waiting[info.sessionId]) mergedLights[enc] = "waiting";
-  }
+  // v0.10.1 需求1 C-8：这个项目下有任何一条会话有事等用户回答 = 黄点，压过别的灯（回合正卡在用户这儿）。
+  // 按项目下所有会话算，不只最近的那一条
+  for (const encoded of waitingProjects(waiting, sessionProject)) mergedLights[encoded] = "waiting";
   return { pins, lights: mergedLights, lastSession, leaveSession, pinProject, unpinProject, reorderPins, noteLeave, noteLeaveSession, clearLight, suppressPinOnce };
 }

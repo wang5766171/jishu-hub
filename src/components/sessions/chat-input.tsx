@@ -1823,16 +1823,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
           <span data-equip-suggest-basis="">
             {sceneSuggest.basis === "input"
-              ? t("sessions.equipSuggestByInput", {
-                  defaultValue: "因为你输入了“{{term}}”",
-                  term: sceneSuggest.inputTerm ?? "",
-                })
+              ? t("sessions.equipSuggestByInput", { term: sceneSuggest.inputTerm ?? "" })
               : sceneSuggest.matchedTags.length > 0 && projectPath
                 ? (() => {
-                    const label = t("sessions.equipSuggestByProject", {
-                      defaultValue: "适合这个项目：{{tags}}",
-                      tags: sceneSuggest.matchedTags.join("、"),
-                    });
+                    const label = t("sessions.equipSuggestByProject", { tags: sceneSuggest.matchedTags.join("、") });
                     return (
                       <button
                         type="button"
@@ -1849,10 +1843,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                       </button>
                     );
                   })()
-                : t("sessions.equipSuggestByProject", {
-                    defaultValue: "适合这个项目：{{tags}}",
-                    tags: sceneSuggest.matchedTags.join("、"),
-                  })}
+                : t("sessions.equipSuggestByProject", { tags: sceneSuggest.matchedTags.join("、") })}
           </span>
           {sceneSuggest.installItems.map((item) => (
             <button

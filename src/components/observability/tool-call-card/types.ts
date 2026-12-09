@@ -1,4 +1,9 @@
-export type ToolStatus = "pending" | "running" | "success" | "error" | "aborted";
+/**
+ * 工具调用的状态。定义在会话内核的视图模型层（行 / 轮次语义的权威在那儿，DEVELOP_READ §8.4）：内核里的轮组
+ * 视图也要用它，定义在页面目录的话内核就得反向去引页面层。这里再导出一次，工具卡这一族照旧从 ./types 取。
+ */
+import type { ToolStatus } from "@/features/session-kernel/view-model/tool-status";
+export type { ToolStatus };
 export type ToolKind =
   | "file_read"
   | "file_write"

@@ -133,6 +133,12 @@ export interface SessionKernelContext {
   sessionTitle: string | null;
   /** 完整消息（含全部块类型的只读投影）。 */
   messages: PluginMessage[];
+  /**
+   * 会话消息读到了没有（v0.10.1 评审 P2-2）：进会话 / 切会话的那一会儿消息还在从磁盘读，`messages` 是空的。
+   * 从会话消息里认东西的插件（产物中心）靠它分开「还没读到 / 读不到」和「确实没有」——没读到就是不知道。
+   * 可选：宿主没给（任务看板这类没有会话的地方）按读到了算。
+   */
+  messagesStatus?: "loading" | "ready" | "error";
   /** v0.9.3 需求10 A4：审批面（插件可消费的待审批投影，订阅经 ctx.subscribe）。 */
   approvals: import("../kernel/data-hub").PluginApprovalInfo[];
   /** 流式状态快照（null = 无流式会话）。 */
@@ -164,6 +170,9 @@ export interface SessionKernelContext {
   openPanel(pluginId: string): void;
   /** 收起当前展开的面板（openPanel 的对称命令）。 */
   closePanel(): void;
+  /** 会话消息读失败以后重读（`messagesStatus` 为 "error" 时的重试入口）。宿主没给就没有重试入口。
+   *  写成函数属性而不是方法简写：面板把它原样当「重试」钮的动作交给下面，不当方法解出来用。 */
+  reloadMessages?: () => void;
   /** v0.9.3 需求8：会话压缩命令（上下文占用环等插件消费）——异步触发，
    *  进度经 isCompacting 观察。仅在 capabilities.compact 为真时插件应提供
    *  压缩控制（与原内置门控同口径）。 */
@@ -333,6 +342,18 @@ export interface DockPanelMount {
   };
 }
 
+/**
+ * 侧边栏面板的组件入参：除了受控上下文，还拿到「这个侧栏是怎么开起来的」。
+ *
+ * `requested`：是插件自己请求展开的（ctx.openPanel，如自动预览），不是人点开的；人再点开同一个面板就改回 false。
+ * 这是壳层的布局状态，由侧栏的挂载宿主当入参交给面板（DEVELOP_READ §8.1：插件不引用内核的布局，只经受控
+ * 上下文取数、发命令；宿主知道的布局状态由宿主给）。可选：任务看板这类宿主不给，面板按人点开的算。
+ */
+export interface SidebarPanelProps {
+  ctx: SessionKernelContext;
+  requested?: boolean;
+}
+
 /** 侧边栏面板挂载点（v0.9.2 测试期，用户裁决：能力中心支持两种形态）：
  * 挤压式布局——面板展开时主区被顶开让位（同文件预览形态），区别于
  * dock-panel 的悬浮覆盖。宽度固定 50vw（会话侧栏 shell 统一管理）。 */
@@ -341,7 +362,7 @@ export interface SidebarPanelMount {
   /** 标题 i18n key 与兜底文案。 */
   titleKey: string;
   titleFallback: string;
-  Component: ComponentType<{ ctx: SessionKernelContext }>;
+  Component: ComponentType<SidebarPanelProps>;
 }
 
 /** 菜单页挂载点（二十二轮用户裁决 2026-11-15：菜单与面板是**同等挂载

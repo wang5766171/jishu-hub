@@ -3,10 +3,10 @@
  * 键盘：整份列表只占 Tab 的一站，↑ / ↓ 在会话之间走。
  * 只动 jsdom 的内存存储。
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import i18n from "@/i18n";
-import { SessionListSections, type SessionRowProps } from "./session-list-sections";
+import { SessionListSections, moveSessionToSection, type SessionRowProps } from "./session-list-sections";
 import { setPinnedSessions, toggleSessionPin } from "./session-list-prefs";
 
 type Row = { id: string; last_active: string | null; started_at: null };
@@ -263,11 +263,108 @@ describe("两种语言下分区的标题", () => {
     });
     setPinnedSessions(["today-1"]);
     render(<Harness />);
+    expect(screen.getByRole("list", { name: "Session list" })).toBeTruthy();
+    expect(document.querySelector(".sr-only")?.textContent).toBe("Use the up and down arrow keys to move between sessions; Home and End jump to the first and last one.");
     expect(sectionTitles()).toEqual([
       { key: "pinned", title: "Pinned(1)" },
       { key: "today", title: "Today(1)" },
       { key: "yesterday", title: "Yesterday(1)" },
       { key: "earlier", title: "Earlier(2)" },
     ]);
+  });
+});
+
+/** 读屏语义（v0.10.1 评审 ⑨）：以前行只占一站、方向键能走，但容器没有角色——读屏用户不知道这是一份列表、上下还有多少行。 */
+describe("读屏语义：这是一份列表", () => {
+  const list = () => screen.getByRole("list", { name: "会话列表" });
+
+  it("容器是列表，有名字、带一句按键说明；每一行是列表项，行自己还是按钮", () => {
+    render(<Harness />);
+    // 现在画着的行都在：今天 2、昨天 1、更早 2 —— 读屏据此知道有多少项
+    const items = within(list()).getAllByRole("listitem");
+    expect(items).toHaveLength(5);
+    for (const item of items) expect(within(item).getByRole("button")).toBeTruthy();
+    // 行还是按钮（按「按钮 + 名字」找行的东西照旧找得到），而且都在列表项里
+    for (const row of rowsOf()) expect(row.closest("[role='listitem']")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "today-1" })).toBeTruthy();
+    // 按键说明挂在列表的描述上，不占位置
+    const hint = document.getElementById(list().getAttribute("aria-describedby") ?? "") as HTMLElement;
+    expect(hint.textContent).toBe("用上下方向键在会话之间移动，Home 和 End 到第一条、最后一条。");
+    expect(hint.className.split(/\s+/)).toContain("sr-only");
+    expect(list().contains(hint)).toBe(false);
+  });
+
+  it("每个分区是一组，名字就是它的标题；收起的分区里没有列表项", () => {
+    render(<Harness />);
+    expect(within(list()).getAllByRole("group").map((group) => group.getAttribute("data-session-section"))).toEqual(["today", "yesterday", "earlier"]);
+    for (const name of ["今天(2)", "昨天(1)", "更早(2)"]) expect(within(list()).getByRole("group", { name })).toBeTruthy();
+    fireEvent.click(headerOf("today"));
+    const folded = within(list()).getByRole("group", { name: "今天(2)" });
+    expect(within(folded).queryAllByRole("listitem")).toEqual([]);
+    // 还画着的行数跟着变
+    expect(within(list()).getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("搜索时不分区：还是一份列表，命中行是平铺的列表项", () => {
+    render(<Harness searching />);
+    expect(within(list()).queryAllByRole("group")).toEqual([]);
+    expect(within(list()).getAllByRole("listitem")).toHaveLength(5);
+  });
+
+  it("加了角色不改键盘：整份列表仍然只占 Tab 的一站，容器自己不停", () => {
+    render(<Harness />);
+    expect(list().tabIndex).toBe(-1);
+    expect(rowsOf().filter((row) => row.tabIndex === 0).map((row) => row.dataset.sessionId)).toEqual(["today-1"]);
+  });
+});
+
+/** 置顶 / 取消置顶以后这一行挪到别的分区（v0.10.1 评审 ⑳）：落进去的分区收着的话，连焦点一起把它展开。 */
+describe("挪进收着的分区：分区展开、焦点跟过去", () => {
+  const focusedId = () => (document.activeElement as HTMLElement | null)?.dataset?.sessionId ?? null;
+  const rowOf = (id: string) => document.querySelector(`button[data-session-id="${id}"]`) as HTMLElement | null;
+
+  it("置顶一条会话，而「置顶」分区收着：分区展开，焦点落在这一行上", async () => {
+    // 让「置顶」分区存在并且收着（开合记在本机）：先置顶一条、收起、卸载
+    toggleSessionPin("today-1");
+    const first = render(<Harness />);
+    fireEvent.click(headerOf("pinned"));
+    first.unmount();
+    render(<Harness />);
+    expect(rowIds()).toEqual(["today-2", "yesterday-1", "earlier-1", "no-time"]);
+
+    // 给「更早」里的一条置顶：它要挪进收着的「置顶」分区
+    toggleSessionPin("no-time");
+    moveSessionToSection(sessions, "no-time");
+    await waitFor(() => expect(focusedId()).toBe("no-time"));
+    expect(headerOf("pinned").getAttribute("aria-expanded")).toBe("true");
+    expect(rowIds()).toEqual(["today-1", "no-time", "today-2", "yesterday-1", "earlier-1"]);
+  });
+
+  it("取消置顶、落进去的日期分区收着：同样展开并把焦点跟过去", async () => {
+    setPinnedSessions(["no-time"]);
+    const first = render(<Harness />);
+    fireEvent.click(headerOf("earlier"));
+    first.unmount();
+    render(<Harness />);
+    expect(rowIds()).toEqual(["no-time", "today-1", "today-2", "yesterday-1"]);
+
+    toggleSessionPin("no-time");
+    moveSessionToSection(sessions, "no-time");
+    await waitFor(() => expect(focusedId()).toBe("no-time"));
+    expect(headerOf("earlier").getAttribute("aria-expanded")).toBe("true");
+    expect(rowIds()).toEqual(["today-1", "today-2", "yesterday-1", "earlier-1", "no-time"]);
+  });
+
+  it("落进去的分区本来就开着：不动开合，只把焦点跟过去", async () => {
+    render(<Harness />);
+    act(() => {
+      rowOf("no-time")?.focus();
+    });
+    toggleSessionPin("no-time");
+    moveSessionToSection(sessions, "no-time");
+    await waitFor(() => expect(focusedId()).toBe("no-time"));
+    expect(headerOf("pinned").getAttribute("aria-expanded")).toBe("true");
+    // 别的收着 / 开着的状态没人动：重新挂上还是都开着
+    expect(JSON.parse(window.localStorage.getItem("jishu-hub.session-list.folded-groups.v1") ?? "[]")).toEqual([]);
   });
 });

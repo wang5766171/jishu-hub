@@ -3,7 +3,8 @@
  *
  * 预览和真机不一致的根治办法不是「把预览画得更像」，而是让预览和真机走同一条路：
  * - 预览容器是一个真实的主题子树：子树根上带 data-jishu-theme-preview、基座属性 data-theme，插件主题再带
- *   data-jishu-theme 和它的样式表（和装载器注入的是同一份文本，装载器读它的同一个函数）；
+ *   data-jishu-theme 和它的样式表里的主题块（和装载器注入的是同一份文本里的同一段，装载器读它的同一个函数；
+ *   作者追加在主题块后面的自定义规则不进预览）；
  * - 里面用真实的组件类：行、气泡、输入区、按钮用的就是界面上那些类和契约变量，不手画、不写死颜色。
  *
  * 以前向导的预览里用户气泡的文字写死成白色，而真实界面是正文字色——用户在向导里看着对，装上后不对。
@@ -19,10 +20,11 @@ import { useTranslation } from "react-i18next";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { BuiltinTheme } from "@/hooks/use-theme";
+import { themeBlocksOf } from "./contract";
 
 export type ThemePreviewSpec =
   | { kind: "builtin"; theme: BuiltinTheme }
-  /** 已安装的主题插件：css 是展开过资产记号的文本；还没读到 / 读不到时是 null（只剩基座的样子）。 */
+  /** 已安装的主题插件：css 是展开过资产记号的整份文本（预览只注入其中主题块那一段）；还没读到 / 读不到时是 null（只剩基座的样子）。 */
   | { kind: "plugin"; id: string; base: string; css: string | null }
   /** 向导里正在做的那个：样式表按预览专用的 id 生成（不碰正在生效的同名主题）。 */
   | { kind: "draft"; id: string; base: string; css: string };
@@ -46,7 +48,9 @@ export function ThemePreview({
   const { t } = useTranslation();
   const base = spec.kind === "builtin" ? spec.theme : spec.base;
   const id = spec.kind === "builtin" ? undefined : spec.id;
-  const css = spec.kind === "builtin" ? null : spec.css;
+  // 只注入主题块那一段，不注入作者追加在后面的规则（v0.10.1 评审 ⑫）：整份注入的话，「自定义 CSS」里
+  // 不带主题限定的全局规则会在外观页打开时跟着生效——哪怕这个主题没被选中。真机激活才注入整份。
+  const sheet = spec.kind === "builtin" || !spec.css ? null : themeBlocksOf(spec.css);
   const scale = PREVIEW_SCALE[size];
   const row = "flex h-(--row-h) shrink-0 items-center rounded-md px-2 text-xs";
 
@@ -72,7 +76,7 @@ export function ThemePreview({
           transformOrigin: "top left",
         }}
       >
-        {css && <style>{css}</style>}
+        {sheet && <style>{sheet}</style>}
         {/* 侧栏：底是 layer-0，选中的行是选中底色 */}
         <aside className="flex w-[84px] shrink-0 flex-col gap-1 border-r border-l1 bg-[var(--color-layer-0)] p-1.5">
           <span className={cn(buttonVariants({ size: "xs" }), "w-full")}>{t("theme.preview.newChat")}</span>

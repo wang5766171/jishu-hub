@@ -83,4 +83,23 @@ describe("量不出来就不报假警", () => {
       clearBaseThemeCacheForTest();
     }
   });
+
+  it("量的时候也只注入主题块那一段：作者追加在后面的全局规则不进探针（v0.10.1 评审 ⑫）", () => {
+    clearBaseThemeCacheForTest();
+    const block = '[data-jishu-theme="session.theme-x"] {\n  --color-background: #0b1220;\n}';
+    const css = [block, "body { display: none; }", "[data-jishu-theme=\"session.theme-x\"] .bubble { border-radius: 16px; }"].join("\n");
+    const injected: string[] = [];
+    const spy = vi.spyOn(window, "getComputedStyle").mockImplementation(
+      ((el: Element) => {
+        injected.push(el.querySelector("style")?.textContent ?? "");
+        return { getPropertyValue: () => "" };
+      }) as unknown as typeof getComputedStyle,
+    );
+    try {
+      expect(measureThemeVars({ base: "dark", id: "session.theme-x", css })).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(injected).toEqual([block]);
+  });
 });

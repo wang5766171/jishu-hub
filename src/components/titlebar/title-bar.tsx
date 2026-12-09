@@ -16,6 +16,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
 import { useTheme, isBuiltinTheme, type BuiltinTheme } from "@/hooks/use-theme";
 import { openManagePage } from "@/lib/app-nav";
+import { useTitlebarLeftStage } from "@/components/titlebar/left-column";
 import type { Page } from "@/types";
 
 
@@ -51,6 +52,10 @@ export function TitleBar({
   const [maximized, setMaximized] = useState(false);
   const { theme } = useTheme();
   const logo = theme === "light" ? logoLightSvg : logoSvg;
+  // 左区里的内容（标志 + 管理 / 外观）只在停稳的展开态活着。侧栏收起、过渡中样式表把它淡出去、让鼠标点不到，
+  // 但拿不掉「能被 Tab 停到、被读屏读到」——所以照侧栏本体同一个做法整块 inert（v0.10.1 评审 ⑧：
+  // 以前键盘按 Tab 会在两个看不见的按钮上停两站）。收起态那枚小钮由样式表 display: none 管，本来就停不到。
+  const leftContentLive = useTitlebarLeftStage() === "expanded";
   const aboutRef = useRef<HTMLDivElement>(null);
   const aboutTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -215,7 +220,12 @@ export function TitleBar({
         style={{ width: "var(--titlebar-left-w, max-content)", WebkitAppRegion: "drag" } as React.CSSProperties}
         onDoubleClick={toggleMaximizeWindow}
       >
-        <div data-titlebar-left-full="" className="flex min-w-0 items-center gap-1 pl-3">
+        <div
+          data-titlebar-left-full=""
+          inert={!leftContentLive}
+          aria-hidden={!leftContentLive || undefined}
+          className="flex min-w-0 items-center gap-1 pl-3"
+        >
         <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-6 w-6 shrink-0 rounded-md shadow-sm" />
         {/* 左区和左栏同宽之后，英文的「Appearance」比中文长、放不下（v0.10.0 时左区 240px 刚好放得下）：
             「管理」不缩，「外观」的字在自己那一格里省略——图标和悬浮提示还在，不在容器边上硬裁 */}

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { slugify } from "./plugin-wizard-utils";
 import { THEME_CONTRACT_VERSION, buildThemeRule, isSafeThemeValue, type ThemeToken } from "@/features/theme/contract";
 import { applyOverrides, deriveTheme, type ThemeMode, type ThemeSeed } from "@/features/theme/derive";
-import { ON_FILL, evaluateContrast, type ContrastResult } from "@/features/theme/contrast";
+import { ON_FILL, evaluateContrast, type ContrastReport, type ContrastResult } from "@/features/theme/contrast";
 import { ThemePreview } from "@/features/theme/theme-preview";
 import { ContrastNotice } from "@/features/theme/contrast-list";
 import { AdvancedEditor, type ThemeOverrides } from "@/features/theme/advanced-editor";
@@ -80,13 +80,16 @@ function backgroundLines(imageUrl: string, fit: BgFit, opacity: number): string[
   ];
 }
 
-/** 该由哪个变量负责的不达标项（建议改谁就记在谁头上；「实心底上的字」记在底上）。 */
-function failuresByToken(report: ReturnType<typeof evaluateContrast>): Map<ThemeToken, ContrastResult[]> {
+/** 该由哪个变量负责的问题：不达标的记在建议改的那个变量上（「实心底上的字」记在底上）；
+ *  判不了的记在用不了的那个值的变量上。 */
+function issuesByToken(report: ContrastReport): Map<ThemeToken, ContrastResult[]> {
   const map = new Map<ThemeToken, ContrastResult[]>();
-  for (const failure of report.failures) {
-    const token = (failure.suggestion?.token ??
-      (failure.check.fg === ON_FILL ? failure.check.bg : failure.check.fg)) as ThemeToken;
-    map.set(token, [...(map.get(token) ?? []), failure]);
+  for (const result of report.results) {
+    const token =
+      result.status === "fail"
+        ? (result.suggestion?.token ?? (result.check.fg === ON_FILL ? result.check.bg : result.check.fg))
+        : result.unknown?.token;
+    if (token) map.set(token as ThemeToken, [...(map.get(token as ThemeToken) ?? []), result]);
   }
   return map;
 }
@@ -118,12 +121,22 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
     () => deriveTheme({ mode: draft.mode, accent: draft.accent, tint: draft.tint }),
     [draft.mode, draft.accent, draft.tint],
   );
-  // 手改里还在输入中、不是合法色值的先不并进去（预览不跟着坏）
+  // 手改里能写进样式表的才并进预览和保存的那张表（还认不出的值不并进去，预览不跟着坏）
   const vars = useMemo(
-    () => applyOverrides(derived, Object.fromEntries(Object.entries(draft.overrides).filter(([, v]) => isSafeThemeValue(v ?? ""))) as ThemeOverrides),
+    () =>
+      applyOverrides(
+        derived,
+        Object.fromEntries(Object.entries(draft.overrides).filter(([, v]) => isSafeThemeValue(v ?? ""))) as ThemeOverrides,
+      ),
     [derived, draft.overrides],
   );
-  const report = useMemo(() => evaluateContrast(vars as Record<string, string>), [vars]);
+  // 门禁对着「人填的那张表」判：手填的值照原样放进去，哪怕还认不出——这样认不出的值连累的那几对会如实记成
+  //「判不了」。要是拿下面那张并过的表去判，认不出的值被挡在外面、判的是派生值，向导就会写着「每一对都够看」
+  //（v0.10.1 评审 P1）。纯计算，不改任何东西；不让保存另由下面的校验拦。
+  const report = useMemo(
+    () => evaluateContrast(applyOverrides(derived, draft.overrides) as Record<string, string>),
+    [derived, draft.overrides],
+  );
   const invalidCount = Object.values(draft.overrides).filter((v) => !isSafeThemeValue(v ?? "")).length;
   const withImage = Boolean(draft.bgImage);
   // 有背景图时全局底色改成透明——否则子元素不透明的底会把根元素上的背景图整个盖住
@@ -318,7 +331,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                     derived={derived}
                     vars={vars}
                     overrides={draft.overrides}
-                    failures={failuresByToken(report)}
+                    issues={issuesByToken(report)}
                     onChange={setOverride}
                   />
                 )}

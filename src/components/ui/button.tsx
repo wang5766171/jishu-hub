@@ -21,14 +21,16 @@ const buttonVariants = cva(
         link: "text-primary-ink underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-9 px-4 py-2 has-[>svg]:px-3",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5",
-        lg: "h-10 rounded-md px-6 has-[>svg]:px-4",
-        icon: "size-9",
-        "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-8",
-        "icon-lg": "size-10",
+        // 高度走控件高度令牌（--control-h-*），密度三档对整套按钮一起生效：
+        // 默认 = lg、sm = md；xs / lg 是按钮原有的 24 / 40px 两档（xs / xl），图标钮和同档文字钮一样高。
+        default: "h-(--control-h-lg) px-4 py-2 has-[>svg]:px-3",
+        xs: "h-(--control-h-xs) gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-(--control-h-md) gap-1.5 rounded-md px-3 has-[>svg]:px-2.5",
+        lg: "h-(--control-h-xl) rounded-md px-6 has-[>svg]:px-4",
+        icon: "size-(--control-h-lg)",
+        "icon-xs": "size-(--control-h-xs) rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-(--control-h-md)",
+        "icon-lg": "size-(--control-h-xl)",
       },
     },
     defaultVariants: {

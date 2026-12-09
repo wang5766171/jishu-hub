@@ -18,6 +18,9 @@
  * 任务看板也用这一个面板（v0.10.0，用户：「应该将会话的产物中心引进来进行使用，不要单独实现」）：
  * 看板上没有会话，指挥台把任务的产物经 `ctx.artifactFiles` 交进来（声明了 `taskBoard`），
  * 面板本体 `ArtifactsPanel` 只有这一份。
+ *
+ * 插件只经受控上下文取数、发命令，不引用内核的布局（DEVELOP_READ §8.1）：「这个面板是不是自己弹开的」
+ * 由侧栏的挂载宿主当入参给（`requested`）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -25,11 +28,12 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, File, FolderOpen, List, MoreHorizontal, RotateCw, SquareArrowOutUpRight, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { useDismiss } from "@/hooks/use-dismiss";
+import { useReturnFocus } from "../../capabilities/renderers/use-return-focus";
 import { buildPathLedger, resolveLedgerPath } from "./artifacts-ledger";
 import { cn } from "@/lib/utils";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
-import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
-import { useSessionSidebar } from "../../shell/session-sidebar";
+import type { SessionPluginDescriptor, SidebarPanelProps } from "../types";
 
 // ── 插件私有状态（当前预览文件；event-hook 写入，面板读取）──
 
@@ -106,8 +110,11 @@ export interface ArtifactCandidate {
 /**
  * 会话页的挂载：产物从当前会话的消息里认（写文件类工具调用 + 路径台账）。任务看板上宿主经
  * `ctx.artifactFiles` 把任务的产物交进来（`right-sidebar.tsx`），这时不再看会话消息——面板是同一个。
+ *
+ * `requested`（这个面板是不是插件自己弹开的）由侧栏的挂载宿主当入参给（v0.10.1 评审 P1）：面板不自己去读
+ * 壳层的布局状态。任务看板上宿主不给，按人点开的算。
  */
-export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
+export function ArtifactsSidebar({ ctx, requested }: SidebarPanelProps) {
   const { t } = useTranslation();
   const sessionId = ctx.sessionId;
   const projectPath = ctx.sessionMeta?.projectPath ?? null;
@@ -150,19 +157,40 @@ export function ArtifactsSidebar({ ctx }: { ctx: SessionKernelContext }) {
   // 清单上的两句文案：宿主代给文件时由宿主说这批产物是谁的（内核不知道，也不写死「任务」）；宿主没给、
   // 或者是会话页自己，用产物中心的说法。
   const labels = host?.labels;
-  // 这个面板是不是插件自己弹开的（preview_html 的自动预览）：右侧栏的壳层记着。看板上一直是人点开的。
-  const requested = useSessionSidebar().requested;
+  // 产物是从会话消息里认出来的：消息还在从磁盘读、或者读失败的时候，「有没有产物」还不知道，面板不下
+  //「一个文件都没有」的结论（D9 丙的通例，v0.10.1 评审 P2-2）。宿主代给文件时不看它；宿主没给读取状态的按读到了算。
+  const messagesStatus = host === null ? ctx.messagesStatus ?? "ready" : "ready";
+  // 读失败时的重试入口（retry）：宿主给了重读的命令才有
+  const sourceState: ArtifactSourceState | undefined =
+    messagesStatus === "loading"
+      ? { status: "loading", text: t("sessionPlugins.artifacts.messagesLoading", "正在读取会话消息…") }
+      : messagesStatus === "error"
+        ? {
+            status: "error",
+            text: t("sessionPlugins.artifacts.messagesLoadFailed", "会话消息读取失败"),
+            retry: ctx.reloadMessages,
+          }
+        : undefined;
   return (
     <ArtifactsPanel
       candidates={candidates}
       ownerKey={host !== null ? host.owner : sessionId}
-      autoOpened={requested}
+      autoOpened={requested === true}
       resolvePath={resolvePath}
       closePanel={ctx.closePanel}
+      sourceState={sourceState}
       listLabel={t(labels?.listKey ?? "sessionPlugins.artifacts.sessionFiles", labels?.listFallback ?? "会话产出")}
       emptyText={t(labels?.emptyKey ?? "sessionPlugins.artifacts.noFiles", labels?.emptyFallback ?? "尚未检测到本会话的产物文件")}
     />
   );
+}
+
+/** 清单的来源（会话消息）还没读到 / 读不到时面板里的说法：给了它，面板就不下「一个文件都没有」的结论。 */
+interface ArtifactSourceState {
+  status: "loading" | "error";
+  text: string;
+  /** 读失败时的重试入口；宿主没给就没有。 */
+  retry?: () => void;
 }
 
 interface ArtifactsPanelProps {
@@ -176,6 +204,8 @@ interface ArtifactsPanelProps {
   resolvePath: (file: string) => string;
   /** 关掉自己所在的面板（关掉最后一个标签时）。 */
   closePanel: () => void;
+  /** 清单的来源还没读到 / 读不到：给了就不下「一个文件都没有」的结论，也不据此自己收起。 */
+  sourceState?: ArtifactSourceState;
   /** 「…」列表的标题与会话页的叫法（会话产出 / 任务产出）。 */
   listLabel: string;
   /** 一个文件都没有时写的话。 */
@@ -187,7 +217,9 @@ interface ArtifactsPanelProps {
  * 现在看侧边栏是一个新的样式，应该将会话的产物中心引进来进行使用，不要单独实现」）——
  * 标签栏、预览、刷新、打开文件夹 / 系统打开都只有这一份。
  */
-export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, closePanel, listLabel, emptyText }: ArtifactsPanelProps) {
+export function ArtifactsPanel({
+  candidates, ownerKey, autoOpened, resolvePath, closePanel, sourceState, listLabel, emptyText,
+}: ArtifactsPanelProps) {
   const { t } = useTranslation();
   const preview = useSyncExternalStore(subscribePreview, getPreviewSnapshot);
 
@@ -201,6 +233,8 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
   //（不把标题栏高度写死），窗口大小变了重量一次；产物再多也是在浮层里滚，不会伸出面板够不着。
   const panelRef = useRef<HTMLDivElement>(null);
   const listAnchorRef = useRef<HTMLDivElement>(null);
+  const listPopoverRef = useRef<HTMLDivElement>(null);
+  const listButtonRef = useRef<HTMLButtonElement>(null);
   const [listMaxHeight, setListMaxHeight] = useState<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (!listHovered) return;
@@ -214,8 +248,20 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [listHovered]);
+  // 清单浮层：点外面关、按 Esc 关（v0.10.1 评审 P1：验收口径「所有浮层 Esc 可关」）。它是悬停打开的——
+  // 开没开只记在 listHovered 这一份状态里，Esc 关了以后鼠标还停在上面也不会自己再弹开，再移入才会。
+  // ref 落在包着按钮和浮层的那一层上：点按钮不算「点外面」。
+  useDismiss(listAnchorRef, listHovered, () => setListHovered(false));
+  // 焦点在清单里时关掉，焦点还回「会话产出」钮（不掉到页面根上）
+  useReturnFocus(listPopoverRef, listHovered, listButtonRef);
   // 「...」更多菜单。
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuAnchorRef = useRef<HTMLDivElement>(null);
+  const menuPopoverRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  // 「点外面关」和「Esc 关」都走 useDismiss（以前是盖一层透明遮罩接点按：只有点外面才收，Esc 没反应）。
+  useDismiss(menuAnchorRef, menuOpen, () => setMenuOpen(false));
+  useReturnFocus(menuPopoverRef, menuOpen, moreButtonRef);
   const [actionError, setActionError] = useState<string | null>(null);
   // 已打开的标签（浏览器页签模型）：点选/事件预览自动开签；可单独关闭，
   // 关闭最后一个 = 收起整个侧栏（ctx.closePanel）。
@@ -227,17 +273,29 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
   // 产物中心留着给一句空态，要关人自己关。**首挂载跳过**（ref 初值 = 当前归属）：空会话
   // 里用户主动点开产物中心是正常操作，不能挂载即收起——否则面板表现为
   // 「点了没反应」（开着瞬间被关）。
+  /** 换归属以后该不该自己收：自己弹开的、这一批既没有预览也没有产物才收。清单的来源还没读到 / 读不到就先不定
+   *  （那一刻「有没有产物」还不知道，不能拿它下结论）。 */
+  const decideAutoClose = useCallback(() => {
+    if (autoOpened && !current && candidates.length === 0 && sourceState === undefined) closePanel();
+  }, [autoOpened, current, candidates.length, sourceState, closePanel]);
   const prevOwnerRef = useRef<string | null>(ownerKey);
+  /** 换归属那一刻来源还没读到：把「该不该收」记下来，读到了再定。 */
+  const autoClosePendingRef = useRef(false);
   useEffect(() => {
     const switched = prevOwnerRef.current !== ownerKey;
     prevOwnerRef.current = ownerKey;
     if (!switched) return;
     setOpenTabs(current ? [current] : []);
-    if (autoOpened && !current && candidates.length === 0) {
-      closePanel();
-    }
+    autoClosePendingRef.current = sourceState !== undefined;
+    if (!autoClosePendingRef.current) decideAutoClose();
+    // 只在换归属的那一刻判（拿的是新归属这一份快照）；来源读到以后的那一次由下面一条接
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey]);
+  useEffect(() => {
+    if (!autoClosePendingRef.current || sourceState !== undefined) return;
+    autoClosePendingRef.current = false;
+    decideAutoClose();
+  }, [sourceState, decideAutoClose]);
 
   // 当前预览变化 → 确保标签存在。
   useEffect(() => {
@@ -376,8 +434,11 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
       <div className="flex min-h-(--row-h) shrink-0 items-stretch gap-0.5 border-b border-l1 px-1 pt-1">
         <div ref={listAnchorRef} className="group relative flex items-stretch">
           <button
+            ref={listButtonRef}
             type="button"
             title={listLabel}
+            aria-haspopup="menu"
+            aria-expanded={listHovered}
             className={cn(
               "flex w-8 shrink-0 items-center justify-center rounded-t-md border-x border-t transition-colors",
               listHovered
@@ -392,6 +453,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
           </button>
           {listHovered && (
             <div
+              ref={listPopoverRef}
               data-artifact-list
               className="absolute left-0 top-full z-20 flex w-60 flex-col rounded-lg border border-l3 bg-popover/95 p-1 shadow-prominent backdrop-menu"
               style={listMaxHeight === undefined ? undefined : { maxHeight: listMaxHeight }}
@@ -403,7 +465,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
               </div>
               {candidates.length === 0 ? (
                 <div className="px-2 py-1.5 text-2xs leading-relaxed text-muted-foreground/60">
-                  {emptyText}
+                  {sourceState?.text ?? emptyText}
                 </div>
               ) : (
                 <div data-artifact-list-scroll className="mt-1 min-h-0 overflow-y-auto overscroll-contain">
@@ -446,21 +508,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
         {/* 文件标签（横向滚动；产物少时即全部，多时配合左端列表） */}
         <div data-artifact-tabs className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
           {openTabs.length === 0 ? (
-            <span data-artifact-empty className="flex items-center gap-1.5 px-2 text-2xs text-muted-foreground/50">
-              {emptyText}
-              {/* v0.10.1 需求1 B1-4：人点开的产物中心换到没有产物的归属时不再自己收，这里得有个出口
-                  （空态下没有文件标签可关，原先只能收起成胶囊） */}
-              <button
-                type="button"
-                data-artifact-close=""
-                onClick={closePanel}
-                title={t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
-                aria-label={t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
-                className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
-              >
-                {t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
-              </button>
-            </span>
+            <EmptyLine sourceState={sourceState} emptyText={emptyText} closePanel={closePanel} />
           ) : (
             openTabs.map((file) => {
               const name = file.split("/").pop() || (file.startsWith("http") ? file.replace(/^https?:\/\//, "").split("/")[0] : file);
@@ -514,10 +562,13 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
             <RotateCw className={cn("h-3.5 w-3.5", (spinning || loading) && "animate-spin")} />
           </button>
           {/* 「...」更多菜单：打开文件夹 / 系统默认应用打开 */}
-          <div className="relative shrink-0">
+          <div ref={menuAnchorRef} className="relative shrink-0">
             <button
+              ref={moreButtonRef}
               type="button"
               title={t("sessionPlugins.artifacts.more", "更多")}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
               disabled={!current}
               onClick={() => setMenuOpen((v) => !v)}
               className={cn(
@@ -528,9 +579,11 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
             {menuOpen && (
-              <>
-                <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-prominent backdrop-menu">
+              <div
+                ref={menuPopoverRef}
+                data-artifact-menu=""
+                className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-l3 bg-popover/95 p-1 shadow-prominent backdrop-menu"
+              >
                   <button
                     type="button"
                     onClick={openInFolder}
@@ -547,8 +600,7 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
                     <SquareArrowOutUpRight className="h-3.5 w-3.5" />
                     {t("sessionPlugins.artifacts.openInSystem", "使用系统默认应用打开")}
                   </button>
-                </div>
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -595,6 +647,49 @@ export function ArtifactsPanel({ candidates, ownerKey, autoOpened, resolvePath, 
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * 标签条上一件都没有时的那一行。清单的来源还没读到 / 读不到时说它自己的那一句（没读到就是不知道），
+ * 读到了确实没有才是空态；「关闭」钮三种情况都在——v0.10.1 需求1 B1-4：人点开的产物中心换到没有产物的归属时
+ * 不再自己收，这里得有个出口（空态下没有文件标签可关，原先只能收起成胶囊）。
+ */
+function EmptyLine({
+  sourceState,
+  emptyText,
+  closePanel,
+}: {
+  sourceState?: ArtifactSourceState;
+  emptyText: string;
+  closePanel: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <span data-artifact-empty className="flex items-center gap-1.5 px-2 text-2xs text-muted-foreground/50">
+      {sourceState?.text ?? emptyText}
+      {sourceState?.retry && (
+        <button
+          type="button"
+          data-artifact-reload=""
+          onClick={sourceState.retry}
+          title={t("common.retry", "重试")}
+          className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+        >
+          {t("common.retry", "重试")}
+        </button>
+      )}
+      <button
+        type="button"
+        data-artifact-close=""
+        onClick={closePanel}
+        title={t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
+        aria-label={t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
+        className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+      >
+        {t("sessionPlugins.artifacts.closePanel", "关闭产物中心")}
+      </button>
+    </span>
   );
 }
 

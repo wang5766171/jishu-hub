@@ -7,9 +7,13 @@
  *
  * 存在后端 state.json 的 density 键，重启保持；默认标准，没设置过不写盘。
  * 和字号一样是一个小小的外部仓库（useSyncExternalStore）：根上挂一次负责落到根元素（ThemeProvider 里），
- * 外观页订阅它画三选一。读回来之前落的也是标准——和样式表里的默认值相同，启动不会闪。
+ * 外观页订阅它画三选一。
+ *
+ * 启动不跳（v0.10.1 评审 ⑦）：和主题一个做法——本地留一份快照（localStorage），一上来就按快照落下去，
+ * 而且在画第一帧之前（布局效果）。快照只是显示层的缓存，不是权威：后端那一份读回来以后端为准，快照跟着改。
+ * 以前没有快照，存着「紧凑 / 宽松」的人每次启动先按标准画，等后端读回来整个界面重排一次。
  */
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { userFacingError } from "@/lib/user-facing-error";
 
@@ -26,6 +30,9 @@ export const DEFAULT_DENSITY: DensityLevel = "standard";
 const LOAD_COMMAND = "load_density";
 const SAVE_COMMAND = "save_density";
 
+/** 本地快照的键：只存上一次显示的档位，给下一次启动的第一帧用。 */
+const STORAGE_KEY = "jishu-hub-density";
+
 export function isDensityLevel(value: unknown): value is DensityLevel {
   return typeof value === "string" && (DENSITY_LEVELS as readonly string[]).includes(value);
 }
@@ -38,12 +45,36 @@ export interface DensitySnapshot {
   error: string | null;
 }
 
-let snapshot: DensitySnapshot = { density: DEFAULT_DENSITY, status: "loading", error: null };
+/** 启动快照：上次显示的档位；没有、读不出来、认不出都当没有（按默认画）。只认档位的身份。 */
+function readSnapshot(): DensityLevel {
+  try {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    return isDensityLevel(stored) ? stored : DEFAULT_DENSITY;
+  } catch {
+    return DEFAULT_DENSITY;
+  }
+}
+
+function writeSnapshot(density: DensityLevel): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, density);
+  } catch {
+    // 存不进去（存储被禁用）：这一次还生效，下次启动回到默认
+  }
+}
+
+const initial = (): DensitySnapshot => ({ density: readSnapshot(), status: "loading", error: null });
+
+let snapshot: DensitySnapshot = initial();
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> | null = null;
 
 function emit(next: Partial<DensitySnapshot>) {
+  const previous = snapshot.density;
   snapshot = { ...snapshot, ...next };
+  // 档位一换就更新快照（无论是人选的、还是后端读回来的）：快照永远是「现在显示的档位」，
+  // 下一次启动的第一帧照它画。读失败不改档位，也就不动快照
+  if (snapshot.density !== previous) writeSnapshot(snapshot.density);
   for (const listener of listeners) listener();
 }
 const subscribe = (listener: () => void) => {
@@ -94,21 +125,33 @@ export function useDensity(): DensitySnapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-/** 根上挂一次（ThemeProvider 里）：读后端那一份，档位一变就写到根元素的 --density 上。 */
+/**
+ * 根上挂一次（ThemeProvider 里）：读后端那一份，档位一变就写到根元素的 --density 上。
+ * 落在布局效果里：画第一帧之前就落下去。一上来按本地快照，后端那一份读回来以后端为准。
+ */
 export function useDensityPreference(): void {
   const { density } = useDensity();
   useEffect(() => {
     void loadDensity();
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyDensity(density);
   }, [density]);
 }
 
-/** 测试用：把仓库清回「还没读」的样子。 */
-export function resetDensityStoreForTest(): void {
-  snapshot = { density: DEFAULT_DENSITY, status: "loading", error: null };
+/**
+ * 测试用：把仓库清回「还没读」的样子。给了 `stored` 就按它当本地快照重新启动（原样的字符串），
+ * 不给就把快照清掉——模拟「第一次用」和「上一次用过」两种启动。
+ */
+export function resetDensityStoreForTest(stored?: string | null): void {
   inFlight = null;
   changeSeq = 0;
   listeners.clear();
+  try {
+    if (stored === undefined || stored === null) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, stored);
+  } catch {
+    // 存储不可用：没什么可清的
+  }
+  snapshot = initial();
 }

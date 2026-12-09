@@ -2,7 +2,8 @@
  * 主题向导（v0.10.1 需求1 D-1 / D-2 / D-3 / D-5 / D-6）。
  * - 默认路径是 seed：选明暗和一个强调色，派生器给整张表；预设也是 seed；
  * - 预览是真实的主题子树，注入的样式表按预览专用的 id 生成；
- * - 高级路径：字段表读契约（36 个变量），不达标的对标红并给建议值，点了就改好；
+ * - 高级路径：字段表读契约（35 个变量），不达标的对标红并给建议值，点了就改好；
+ *   判不了的对照实说（v0.10.1 评审 P1：认不出的颜色以前被说成「每一对都够看」）；
  * - 字号页签没有了；保存时清单里写 contract = 2，样式表和预览是同一段文本。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -15,6 +16,7 @@ vi.mock("@/hooks/use-invoke", () => ({
 
 import { ALL_THEME_TOKENS } from "@/features/theme/contract";
 import { deriveTheme } from "@/features/theme/derive";
+import { contrastRatio, parseColor } from "@/features/theme/contrast";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
 
 /** 向导打开时的默认 seed。 */
@@ -26,10 +28,24 @@ const draftStyle = () => draftRoot()?.querySelector("style")?.textContent ?? "";
 const tokenInput = (token: string) => document.getElementById(`theme-token-${token}`) as HTMLInputElement | null;
 const tokenRow = (token: string) => document.querySelector(`[data-theme-token="${token}"]`) as HTMLElement | null;
 const savedCall = (cmd: string) => invokeMock.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, string>);
+const notice = (selector: string) => document.querySelector(selector) as HTMLElement | null;
 
 function openWizard() {
   return render(<PluginThemeWizard open onOpenChange={() => undefined} onCreated={() => undefined} />);
 }
+
+/** 打开向导、切到「高级」、填上名字：后面的用例只管手填的值。 */
+function openAdvanced() {
+  openWizard();
+  fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+  fireEvent.change(document.getElementById("theme-wizard-name") as HTMLElement, { target: { value: "森林绿" } });
+}
+const type = (token: string, value: string) => fireEvent.change(tokenInput(token) as HTMLElement, { target: { value } });
+const clickSave = async () => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /保存并安装/ }));
+  });
+};
 
 describe("主题向导", () => {
   beforeEach(() => {
@@ -75,7 +91,7 @@ describe("主题向导", () => {
     expect(draftRoot()?.getAttribute("data-theme")).toBe("light");
   });
 
-  it("高级路径：字段表就是契约（36 个变量，按组分）；不达标的那一行标红并给建议值，点了就改好", async () => {
+  it("高级路径：字段表就是契约（35 个变量，按组分）；不达标的那一行标红并给建议值，点了就改好", async () => {
     openWizard();
     fireEvent.click(screen.getByRole("tab", { name: "高级" }));
     const tokens = [...document.querySelectorAll("[data-theme-token]")].map((el) => el.getAttribute("data-theme-token") ?? "");
@@ -120,6 +136,17 @@ describe("主题向导", () => {
     expect(savedCall("composed_plugin_save")).toEqual([]);
   });
 
+  it("没改好也不能存：点保存被拦下以后，改好的那一个不再拦", async () => {
+    openAdvanced();
+    type("--color-border", "#12");
+    await clickSave();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("有 1 个值不是合法的颜色"));
+    type("--color-border", "#123456");
+    await clickSave();
+    await waitFor(() => expect(screen.getByText("主题「森林绿」已创建")).toBeInTheDocument());
+    expect(savedCall("plugin_write_theme_css")[0].css).toContain("--color-border: #123456;");
+  });
+
   it("保存并安装：清单写 contract = 2 和基座，样式表和预览是同一段文本", async () => {
     openWizard();
     fireEvent.change(document.getElementById("theme-wizard-name") as HTMLElement, { target: { value: "森林绿" } });
@@ -150,5 +177,116 @@ describe("主题向导", () => {
   it("没填名字不能保存", () => {
     openWizard();
     expect(screen.getByRole("button", { name: /保存并安装/ })).toBeDisabled();
+  });
+});
+
+/**
+ * v0.10.1 评审 P1：对比度门禁遇到认不出的颜色，向导曾写着「每一对文字和底色都够看」。
+ * 四个点名的东西各一条：navy、rgb(100% 100% 100%) 现在认得出也判得出；banana、#12 认不出——明说哪几对判不了，不让保存。
+ */
+describe("主题向导 · 判不了就是判不了（v0.10.1 评审 P1）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(null);
+  });
+  afterEach(cleanup);
+
+  it("navy：底色手填成颜色名——认得出也判得出，不达标的对标红；不再写着「每一对都够看」", async () => {
+    openAdvanced();
+    type("--color-background", "navy");
+    await waitFor(() => expect(notice('[data-contrast-failure="ink"]')).not.toBeNull());
+    expect(notice("[data-contrast-all-good]")).toBeNull();
+    expect(notice("[data-contrast-unknowns]")).toBeNull();
+    // 建议改的是强调文字：内联标红落在那一行（建议改谁就记在谁头上），预览里就是 navy
+    const inline = tokenRow("--color-primary-ink")?.querySelector("[data-contrast-inline]")?.textContent ?? "";
+    expect(inline).toContain("强调文字 / 底色：对比度");
+    expect(inline).toContain("用建议值 #");
+    expect(tokenInput("--color-primary-ink")?.getAttribute("aria-invalid")).toBe("true");
+    // navy 本身认得出：那一行不是「值不对」，预览照着它画
+    expect(tokenRow("--color-background")?.querySelector("[data-contrast-inline]")).toBeNull();
+    expect(draftStyle()).toContain("--color-background: navy;");
+  });
+
+  it("rgb(100% 100% 100%)：按纯白判（以前当成 100 灰）——比值和「浅色文字落在纯白底上」对得上", async () => {
+    openAdvanced();
+    type("--color-background", "rgb(100% 100% 100%)");
+    await waitFor(() => expect(notice('[data-contrast-failure="body"]')).not.toBeNull());
+    expect(notice("[data-contrast-all-good]")).toBeNull();
+    expect(notice("[data-contrast-unknowns]")).toBeNull();
+    const onWhite = contrastRatio(parseColor(DEFAULT_DRAFT["--color-foreground"])!, parseColor("#ffffff")!);
+    expect(notice('[data-contrast-failure="body"]')?.textContent).toContain(`正文 / 底色：${onWhite.toFixed(2)}:1`);
+    expect(draftStyle()).toContain("--color-background: rgb(100% 100% 100%);");
+  });
+
+  it("banana：明说哪几对判不了、为什么；预览不跟着坏；不让保存", async () => {
+    openAdvanced();
+    type("--color-background", "banana");
+    await waitFor(() => expect(notice("[data-contrast-unknowns]")).not.toBeNull());
+    // 不说「都够看」：判不了单列一块，写明几对、哪个值、连累了哪几对
+    expect(notice("[data-contrast-all-good]")).toBeNull();
+    const block = notice("[data-contrast-unknowns]") as HTMLElement;
+    expect(block.textContent).toContain("有 7 对文字和底色判不了，不能当作够看");
+    expect(block.textContent).toContain("全局底色 的值「banana」不是认得出的颜色");
+    expect(block.textContent).toContain("判不了的有：正文 / 底色、次要文字 / 底色、说明文字 / 底色");
+    expect(block.querySelector('[data-contrast-unknown="--color-background"]')).not.toBeNull();
+    // 那一行：输入框标红，原样显示人填的值，底下写明
+    expect(tokenInput("--color-background")?.value).toBe("banana");
+    expect(tokenInput("--color-background")?.getAttribute("aria-invalid")).toBe("true");
+    expect(tokenRow("--color-background")?.querySelector("[data-contrast-unknown-inline]")?.textContent).toContain("这个值不是认得出的颜色，有 7 对");
+    // 预览不跟着坏：底色还是派生的那一个
+    expect(draftStyle()).not.toContain("banana");
+    expect(draftStyle()).toContain(`--color-background: ${DEFAULT_DRAFT["--color-background"]};`);
+    // 不让保存
+    await clickSave();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("有 1 个值不是合法的颜色"));
+    expect(savedCall("composed_plugin_save")).toEqual([]);
+  });
+
+  it.each([
+    ["#12", "两位十六进制不是颜色"],
+    ["var(--static-neutral-900)", "原料层永不进契约：值里引用 --static-* 也不行"],
+  ])("%s（%s）认不出：那一行标红、相关的几对照实说判不了，保存被拦下", async (value) => {
+    openAdvanced();
+    type("--color-background", value);
+    await waitFor(() => expect(notice("[data-contrast-unknowns]")).not.toBeNull());
+    expect(notice("[data-contrast-all-good]")).toBeNull();
+    expect(tokenInput("--color-background")?.value).toBe(value);
+    expect(tokenInput("--color-background")?.getAttribute("aria-invalid")).toBe("true");
+    expect(draftStyle()).not.toContain(`--color-background: ${value};`);
+    await clickSave();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("有 1 个值不是合法的颜色"));
+    expect(savedCall("composed_plugin_save")).toEqual([]);
+  });
+
+  it("全局底色手填 transparent（背景图主题的写法）：这几对没法比——照实说，不报警也不算通过", async () => {
+    openAdvanced();
+    type("--color-background", "transparent");
+    await waitFor(() => expect(notice("[data-contrast-unknowns]")).not.toBeNull());
+    expect(notice("[data-contrast-all-good]")).toBeNull();
+    expect(notice("[data-contrast-unknowns]")?.textContent).toContain("全局底色是透明的，这几对没法比：正文 / 底色");
+    expect(tokenRow("--color-background")?.querySelector('[data-contrast-unknown-inline="transparent"]')?.textContent).toContain("全局底色是透明的，有 7 对");
+    // transparent 是认得出的颜色：预览里就是它，保存不拦
+    expect(draftStyle()).toContain("--color-background: transparent;");
+    expect(tokenInput("--color-background")?.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("打字打到一半的值在输入框里看得见（敲第一个字符不被换回派生值）；松手时还认不出才退回派生值", () => {
+    openAdvanced();
+    const before = tokenInput("--color-background")?.value;
+    for (const partial of ["#", "#f", "#ff"]) {
+      type("--color-background", partial);
+      expect(tokenInput("--color-background")?.value, partial).toBe(partial);
+      expect(tokenInput("--color-background")?.getAttribute("aria-invalid"), partial).toBe("true");
+      // 还没敲完：预览不跟着变
+      expect(draftStyle()).toContain(`--color-background: ${before};`);
+    }
+    fireEvent.blur(tokenInput("--color-background") as HTMLElement);
+    expect(tokenInput("--color-background")?.value).toBe(before);
+    // 敲完了：原样留着，进预览
+    type("--color-background", "#ff0044");
+    expect(tokenInput("--color-background")?.value).toBe("#ff0044");
+    expect(draftStyle()).toContain("--color-background: #ff0044;");
+    fireEvent.blur(tokenInput("--color-background") as HTMLElement);
+    expect(tokenInput("--color-background")?.value).toBe("#ff0044");
   });
 });

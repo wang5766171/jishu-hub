@@ -1,13 +1,16 @@
 /**
  * 标题栏窗框融合（v0.10.1 需求1 B2-2，HDS §3.4；评审 S1）：守「融合」的几条规矩和不能破的拖拽区纪律。
  * ① 一排 40px、没有底线、底色是内容的底；② 左边那一块跟着页面左栏（宽度读左栏报上来的值、右缘有线）；
- * ③ 拖拽区：整排能拖动窗口，按钮都在不让拖的那一层里；④ 折叠时左区跟着侧栏换内容；⑤ 当前标签是抬起的卡。
+ * ③ 拖拽区：整排能拖动窗口，按钮都在不让拖的那一层里；④ 折叠时左区跟着侧栏换内容；⑤ 当前标签是抬起的卡；
+ * ⑥ 侧栏收起后左区里看不见的按钮不进 Tab（整块 inert，和侧栏本体同一个做法）。
  * 真实的像素和颜色由场景包 `v0101-ui` 的 UL-22 在开发实例上量；左栏怎么报、标题栏怎么跟的实测在 left-column.test.tsx。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { tabStops } from "@/lib/tab-order";
+import type { LeftColumnStage } from "./left-column";
 
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: (cmd: string) =>
@@ -20,6 +23,7 @@ vi.mock("@/hooks/use-theme", () => ({
 }));
 
 import { TitleBar } from "./title-bar";
+import { useTitlebarLeftColumn } from "./left-column";
 
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, "../..", rel), "utf8");
 /** 内联样式里的「窗口拖拽区」声明（WebkitAppRegion）。jsdom 只在属性上存着它、不写进 style 属性串，所以从属性读。 */
@@ -131,5 +135,55 @@ describe("标题栏窗框融合", () => {
     expect(appearance.getAttribute("title")).toBe("外观设置");
     // 不让拖的那一层也要能缩，否则字是在容器边上被硬裁掉的（连按钮的圆角一起）
     expect(appearance.parentElement?.className).toMatch(/\bmin-w-0\b/);
+  });
+
+  /** 一个「左栏」替身：只做上报（多宽、哪一块面、折叠到哪一步），不画东西。 */
+  function LeftColumn({ stage }: { stage: LeftColumnStage }) {
+    useTitlebarLeftColumn({ width: "var(--sidebar-width)", surface: "sidebar", stage });
+    return null;
+  }
+  const mountWithStage = (stage: LeftColumnStage) => (
+    <>
+      <LeftColumn stage={stage} />
+      <TitleBar currentPage="chat" onNavigate={() => {}} tabs={<span data-tabs>标签条</span>} />
+    </>
+  );
+  const fullContent = () => document.querySelector("[data-titlebar-left-full]") as HTMLElement;
+  /** 左区里展开态那一块中，Tab 会停下的按钮上的字。 */
+  const stopsInFull = () => tabStops(fullContent()).map((el) => el.textContent?.trim());
+
+  it("TB-9 侧栏收起以后，标题栏左区里看不见的「管理」「外观」不在 Tab 的站里、读屏也不读；展开回来又是", () => {
+    // 样式表在这三步把这一块藏起来（只淡出 + 鼠标点不到，拿不掉可聚焦）——这里用 inert 补上
+    const css = read("index.css");
+    for (const stage of ["collapsing", "collapsed", "expanding"]) {
+      expect(css).toContain(`:root[data-left-col-stage="${stage}"] [data-titlebar-left-full]`);
+    }
+
+    const view = render(mountWithStage("expanded"));
+    expect(stopsInFull()).toEqual(["管理", "外观"]);
+    expect(fullContent().hasAttribute("inert")).toBe(false);
+    expect(fullContent().getAttribute("aria-hidden")).toBeNull();
+
+    for (const stage of ["collapsing", "collapsed", "expanding"] as const) {
+      view.rerender(mountWithStage(stage));
+      // 整块 inert：里面一个站都没有
+      expect(stopsInFull(), stage).toEqual([]);
+      expect(fullContent().hasAttribute("inert"), stage).toBe(true);
+      expect(fullContent().getAttribute("aria-hidden"), stage).toBe("true");
+      // 「管理」「外观」对读屏不再是按钮
+      expect(within(fullContent()).queryByRole("button", { name: "管理" }), stage).toBeNull();
+      expect(within(fullContent()).queryByRole("button", { name: "外观" }), stage).toBeNull();
+    }
+
+    view.rerender(mountWithStage("expanded"));
+    expect(stopsInFull()).toEqual(["管理", "外观"]);
+    expect(fullContent().hasAttribute("inert")).toBe(false);
+  });
+
+  it("TB-10 报过的左栏卸载（换到没有左栏的页面）：标题栏左区回到展开的样子，内容重新可聚焦", () => {
+    const view = render(mountWithStage("collapsed"));
+    expect(stopsInFull()).toEqual([]);
+    view.rerender(<TitleBar currentPage="manage" onNavigate={() => {}} />);
+    expect(stopsInFull()).toEqual(["管理", "外观"]);
   });
 });

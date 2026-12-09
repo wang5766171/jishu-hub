@@ -11,9 +11,11 @@ import { ChevronDown, ChevronRight, FileDiff, Hammer } from "lucide-react";
 import i18n from "@/i18n";
 import type { RenderItem } from "@/components/sessions/message-view";
 import { fileChangesSummary, type FileChangeEntry } from "@/features/session-kernel/view-model/build-turn-segments";
+import type { ToolStatus } from "@/features/session-kernel/view-model/tool-status";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
-import { ToolStatusDot, overallStatus } from "@/components/observability/tool-call-card/status-dot";
+// 状态点住在内核里（./tool-status-dot）：以前从页面目录的工具卡里引，是内核反向去引页面层（v0.10.1 评审 P1）
+import { ToolStatusDot, overallStatus } from "./tool-status-dot";
 
 export interface TurnGroupViewProps {
   /** 重组后的三段。 */
@@ -64,6 +66,11 @@ export const TurnGroupView = memo(function TurnGroupView({
           >
             {/* 表头 32px、说明字字号；状态色只上在这个点上——有失败的工具就是红的 */}
             <ToolStatusDot status={workStatus(segments.workItems)} />
+            {/* 状态点是装饰、读屏不读它：单张工具卡右边有文字徽标，这一行没有——状态的文字给在这儿，只给读屏
+                （v0.10.1 评审 P2-10） */}
+            <span data-turn-work-status="" className="sr-only">
+              {workStatusLabel(workStatus(segments.workItems))}
+            </span>
             <Hammer className="h-3.5 w-3.5 shrink-0" />
             <span className="font-medium">{i18n.t("turnGroup.workedCount", { count: segments.workCount, defaultValue: "" })}</span>
             <span className="ml-auto shrink-0">
@@ -92,10 +99,15 @@ export const TurnGroupView = memo(function TurnGroupView({
 });
 
 /** 「已工作」那一行的状态点：把里面所有工具调用的状态合起来算；没有工具调用（只有思考 / 交互）算完成。 */
-function workStatus(items: RenderItem[]): Parameters<typeof ToolStatusDot>[0]["status"] {
+function workStatus(items: RenderItem[]): ToolStatus {
   return overallStatus(
     items.flatMap((item) => (item.kind === "tool-group" ? item.calls.map((call) => call.status) : [])),
   );
+}
+
+/** 那一行合起来的状态，给读屏的一句话（和状态点同一个状态）。 */
+function workStatusLabel(status: ToolStatus): string {
+  return i18n.t(`turnGroup.workStatus.${status}`, { defaultValue: "" });
 }
 
 // 三轮评审 P1-6：操作徽标走 i18n（按需解析，语言切换即生效）。

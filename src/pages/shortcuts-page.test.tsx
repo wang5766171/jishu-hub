@@ -32,12 +32,26 @@ afterEach(async () => {
 });
 
 describe("页面上列着这些", () => {
-  it("四组：会话列表 / 输入框 / 建议列表 / 全局；一共 13 条", () => {
+  it("四组：会话列表 / 输入框 / 建议列表 / 全局；一共 14 条", () => {
     render(<ShortcutsPage />);
     const groups = screen.getAllByRole("list").map((list) => list.getAttribute("aria-label"));
     expect(groups).toEqual(["会话列表", "输入框", "输入框上方的建议列表打开时", "全局"]);
-    expect(document.querySelectorAll("[data-shortcut-entry]")).toHaveLength(13);
+    expect(document.querySelectorAll("[data-shortcut-entry]")).toHaveLength(14);
     expect(screen.getByRole("heading", { level: 2, name: "快捷键" })).toBeTruthy();
+  });
+
+  it("会话列表那一组列全了：上下移动、Home / End 到两头、回车打开（v0.10.1 评审 ㉑：漏了 Home / End）", () => {
+    render(<ShortcutsPage />);
+    const group = screen.getByRole("list", { name: "会话列表" });
+    const entries = [...group.querySelectorAll("[data-shortcut-entry]")].map((row) => ({
+      keys: [...row.querySelectorAll("kbd")].map((cap) => cap.textContent),
+      text: row.lastElementChild?.textContent ?? "",
+    }));
+    expect(entries).toEqual([
+      { keys: ["↑", "↓"], text: "在会话列表里上下移动" },
+      { keys: ["Home", "End"], text: "跳到列表的第一条 / 最后一条" },
+      { keys: ["Enter"], text: "打开停着的那条会话" },
+    ]);
   });
 
   it("发送、换行、命令面板、保存、跳到主内容都在，键帽写法是「+」和「/」", () => {
@@ -126,11 +140,13 @@ describe("清单没有说谎：上面写着的按键行为，源码里还在", (
     expect(read("../components/skip-to-main.tsx")).toContain("[data-composer-panel] textarea:not([disabled])");
   });
 
-  it("会话列表：↑ / ↓ 在会话之间走，回车打开（行是按钮）", () => {
+  it("会话列表：↑ / ↓ 在会话之间走，Home / End 到两头，回车打开（行是按钮）", () => {
     const sections = read("../components/sidebar/session-list-sections.tsx");
     expect(sections).toContain('event.key === "ArrowDown"');
     expect(sections).toContain('event.key === "ArrowUp"');
-    expect(sections).toContain("Home");
-    expect(sections).toContain("End");
+    // 清单上新列的 Home / End：处理按键的那一段里确实按这两个键分支，不是别处碰巧有这两个词
+    expect(sections).toContain('if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;');
+    expect(sections).toContain('else if (event.key === "Home") next = 0;');
+    expect(sections).toContain('else next = visibleIds.length - 1;');
   });
 });

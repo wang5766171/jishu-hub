@@ -2,7 +2,8 @@
  * 主题向导的高级路径（v0.10.1 需求1 D-1 / D-3；设计 §3.7.5）。
  *
  * 用户在派生结果上手改变量：字段表直接读契约（THEME_GROUPS），所以不会再出现「向导可改、白名单不认」。
- * 哪一对文字和底色看不清，该改的那一行内联标红并给建议值——只提示，不拦着保存。
+ * 哪一对文字和底色看不清，该改的那一行内联标红并给建议值；哪一对判不了（这一行的值还认不出，或者全局底色
+ * 是透明的），那一行也照实写明——只提示，不拦着保存（拦保存的是校验：认不出的值不让存）。
  */
 import { useTranslation } from "react-i18next";
 import { RotateCcw } from "lucide-react";
@@ -32,17 +33,17 @@ export function AdvancedEditor({
   derived,
   vars,
   overrides,
-  failures,
+  issues,
   onChange,
 }: {
   /** 派生出来的那张表（没手改时的值）。 */
   derived: Partial<Record<ThemeToken, string>>;
-  /** 现在的整张表（派生值 + 手改）。 */
+  /** 现在的整张表（派生值 + 认得出的手改）——预览用的那一张。 */
   vars: Partial<Record<ThemeToken, string>>;
-  /** 手改过的那几项。 */
+  /** 手改过的那几项（照人填的原样，输入框里显示的就是它）。 */
   overrides: ThemeOverrides;
-  /** 该由哪个变量负责的不达标项。 */
-  failures: Map<ThemeToken, ContrastResult[]>;
+  /** 该由哪个变量负责的问题：不达标的（给建议值）和判不了的（说哪个值用不了）。 */
+  issues: Map<ThemeToken, ContrastResult[]>;
   onChange: (token: ThemeToken, value: string | null) => void;
 }) {
   const { t } = useTranslation();
@@ -54,10 +55,16 @@ export function AdvancedEditor({
         <section key={group}>
           <h4 className="mb-1 text-2xs font-semibold text-muted-foreground">{t(THEME_GROUP_LABEL_KEYS[group])}</h4>
           {THEME_GROUPS[group].map((token) => {
-            const value = vars[token] ?? "";
+            // 输入框里显示的是人填的原样——校验收紧成「认得出才算数」以后，打字打到一半的值（#、#ff…）都还认不出，
+            // 拿并过的那张表来显示的话，敲第一个字符它就被换回派生值，颜色根本打不进去。预览和保存用的是并过的表。
+            const value = overrides[token] ?? vars[token] ?? "";
             const overridden = overrides[token] !== undefined && overrides[token] !== derived[token];
             const invalid = !isSafeThemeValue(value);
-            const failing = failures.get(token) ?? [];
+            const rowIssues = issues.get(token) ?? [];
+            const failing = rowIssues.filter((result) => result.status === "fail");
+            // 这一行判不了的原因（同一种只说一次）：值还认不出，或者它是透明的全局底色
+            const unjudgeable = rowIssues.filter((result) => result.status === "unknown");
+            const problem = invalid || rowIssues.length > 0;
             const id = `theme-token-${token}`;
             return (
               <div key={token} className="py-0.5" data-theme-token={token} data-overridden={overridden ? "" : undefined}>
@@ -71,12 +78,12 @@ export function AdvancedEditor({
                     value={value}
                     spellCheck={false}
                     onChange={(e) => onChange(token, e.target.value)}
-                    // 松手时还不是一个能写进样式表的值：退回派生值
+                    // 松手时还不是一个认得出的颜色：退回派生值
                     onBlur={() => {
                       if (!isSafeThemeValue(value)) onChange(token, null);
                     }}
-                    aria-invalid={invalid || failing.length > 0 ? true : undefined}
-                    className={invalid || failing.length > 0 ? INPUT_INVALID : INPUT_CLASS}
+                    aria-invalid={problem ? true : undefined}
+                    className={problem ? INPUT_INVALID : INPUT_CLASS}
                   />
                   <input
                     type="color"
@@ -97,7 +104,7 @@ export function AdvancedEditor({
                     </button>
                   )}
                 </div>
-                {failing.length > 0 && (
+                {rowIssues.length > 0 && (
                   <p data-contrast-inline="" className="mb-1 mt-0.5 pl-28 text-2xs text-destructive">
                     {failing.map((failure) => (
                       <span key={failure.check.id} className="mr-3 inline-flex items-center gap-1.5">
@@ -117,6 +124,19 @@ export function AdvancedEditor({
                         )}
                       </span>
                     ))}
+                    {(["unrecognized", "transparent"] as const).map((reason) => {
+                      const count = unjudgeable.filter((result) => result.unknown?.reason === reason).length;
+                      if (count === 0) return null;
+                      return (
+                        <span
+                          key={reason}
+                          data-contrast-unknown-inline={reason}
+                          className="mr-3 inline-flex items-center gap-1.5 text-[var(--state-warn-ink)]"
+                        >
+                          {t(reason === "transparent" ? "theme.wiz.contrastUnknownTransparentInline" : "theme.wiz.contrastUnknownInline", { count })}
+                        </span>
+                      );
+                    })}
                   </p>
                 )}
               </div>

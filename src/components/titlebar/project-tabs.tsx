@@ -39,11 +39,13 @@ export interface ProjectTabsProps {
   inactive?: boolean;
 }
 
+/** 灯的颜色。「等你处理」的黄读 --attention-waiting（主题契约警告色的实心底）——和会话列表行首的黄点、
+ *  会话头的标记、指挥台入口的角标是同一种黄；别的灯照旧。 */
 const LIGHT_CLASS: Record<TabLight, string> = {
   running: "bg-blue-500",
   done: "bg-emerald-500",
   failed: "bg-red-500",
-  waiting: "bg-amber-500",
+  waiting: "bg-(--attention-waiting)",
 };
 
 /** 状态灯谁更要紧：挤出视野的标签有好几个亮着时，那一头只点一个点，点最要紧的。 */

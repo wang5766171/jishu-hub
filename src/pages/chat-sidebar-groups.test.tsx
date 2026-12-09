@@ -3,7 +3,7 @@
  * 在真的侧栏组件上量；和本目录里别的侧栏用例一样，后端全替身。只动 jsdom 的内存存储。
  * 「进入会话」那几条用例在 pages/chat-sidebar.test.tsx，这里不重复。
  */
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { ChatSidebar } from "./chat-sidebar";
@@ -196,5 +196,58 @@ describe("会话列表只占 Tab 的一站——E-4", () => {
     expect(tabPressesTo(composer)).toBeGreaterThan(10);
     fireEvent.click(skip);
     expect(document.activeElement).toBe(composer);
+  });
+});
+
+/**
+ * 键盘置顶一条会话、而「置顶」分区收着（v0.10.1 评审 ⑳）：这一行挪进收着的分区以后不渲染，
+ * 焦点曾经掉到页面上。现在分区连焦点一起展开。
+ */
+describe("会话侧栏 · 置顶以后焦点跟着行走", () => {
+  const focusedId = () => (document.activeElement as HTMLElement | null)?.dataset.sessionId ?? null;
+
+  it("右键菜单置顶一条会话，「置顶」分区本来收着：分区展开，焦点落在挪过去的那一行上", async () => {
+    // 让「置顶」分区出现，再把它收起（开合记在本机，重新挂上还是收着的）
+    sidebar();
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^上个月的会话/ }), { button: 2, clientX: 120, clientY: 160 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "置顶" }));
+    fireEvent.click(screen.getByRole("button", { name: "置顶(1)" }));
+    cleanup();
+    sidebar();
+    expect(rowIds()).toEqual(["s-today", "s-yesterday"]);
+    expect(screen.getByRole("button", { name: "置顶(1)" }).getAttribute("aria-expanded")).toBe("false");
+
+    // 键盘：停在一行上，打开右键菜单，置顶
+    const target = screen.getByRole("button", { name: /^昨天的会话/ });
+    act(() => {
+      target.focus();
+    });
+    fireEvent.contextMenu(target, { button: 2, clientX: 120, clientY: 160 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "置顶" }));
+    await waitFor(() => expect(focusedId()).toBe("s-yesterday"));
+    expect(screen.getByRole("button", { name: "置顶(2)" }).getAttribute("aria-expanded")).toBe("true");
+    expect(rowIds()).toEqual(["s-old", "s-yesterday", "s-today"]);
+  });
+
+  it("取消置顶、落回去的日期分区收着：同样展开并把焦点跟过去", async () => {
+    setPinnedSessions(["s-pin"]);
+    sidebar({
+      displaySessions: [
+        session("s-pin", "置顶的那条", daysAgo(30)),
+        session("s-old", "上个月另一条", daysAgo(30)),
+        session("s-today", "今天的会话", nowIso()),
+      ] as never,
+    });
+    // 让「更早」分区出现，再把它收起；置顶的那条取消置顶以后要落回这一组
+    const earlier = screen.getByRole("button", { name: "更早(1)" });
+    fireEvent.click(earlier);
+    expect(earlier.getAttribute("aria-expanded")).toBe("false");
+    expect(rowIds()).toEqual(["s-pin", "s-today"]);
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^置顶的那条/ }), { button: 2, clientX: 120, clientY: 160 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "取消置顶" }));
+    await waitFor(() => expect(focusedId()).toBe("s-pin"));
+    expect(screen.getByRole("button", { name: "更早(2)" }).getAttribute("aria-expanded")).toBe("true");
+    expect(rowIds()).toEqual(["s-today", "s-pin", "s-old"]);
   });
 });
