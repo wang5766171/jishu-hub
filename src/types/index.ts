@@ -260,6 +260,7 @@ export type AgentConfigSection =
   | "backups"
   | "advanced";
 
+/** 管理页的页签 id。怎么分组见 pages/settings-tabs.ts（v0.10.1 需求1 E-1）；id 只增不改，深链靠它落页。 */
 export type ManageTab =
   | "projects"
   | "plugins"
@@ -274,7 +275,13 @@ export type ManageTab =
   | "memory-instruction"
   | "memory-evolve"
   | "commands"
-  | "env";
+  | "env"
+  /** v0.10.1 需求1 E-1：字号从主题向导迁出来单独一页（D-6），和外观、窗口同在「外观与排版」组。 */
+  | "typography"
+  /** v0.10.1 需求1 E-1：「关闭窗口时」从外观页提出来，和外观平级的一页。 */
+  | "window"
+  /** v0.10.1 需求1 E-4：快捷键清单页（只列不改）。 */
+  | "shortcuts";
 
 export interface CustomCommand {
   id: string;

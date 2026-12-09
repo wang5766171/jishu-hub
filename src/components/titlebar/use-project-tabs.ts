@@ -6,6 +6,7 @@ import {
   setUnread,
   useSessionUnread,
 } from "@/features/session-kernel/session-unread";
+import { useSessionWaiting } from "@/features/session-kernel/session-waiting";
 import type { Project } from "@/types";
 
 /**
@@ -23,7 +24,7 @@ import type { Project } from "@/types";
 const PINS_KEY = "jishu-titlebar-pinned-projects";
 const LAST_KEY = "jishu-titlebar-last-session";
 
-export type TabLight = "running" | "done" | "failed";
+export type TabLight = "running" | "done" | "failed" | "waiting";
 
 interface LastSessionInfo {
   sessionId: string;
@@ -232,6 +233,7 @@ export function useProjectTabs(): ProjectTabsState {
   // sessionId（会话列表直用），标签消费按项目键：经 lastSession 映射
   //（项目最近会话的未读即该标签的未读）；running 由轮询内存层提供（实时）。
   const unread = useSessionUnread();
+  const waiting = useSessionWaiting();
   const mergedLights: Record<string, TabLight> = {};
   for (const [enc, info] of Object.entries(lastSession)) {
     const u = unread[info.sessionId];
@@ -239,6 +241,10 @@ export function useProjectTabs(): ProjectTabsState {
   }
   for (const [enc, light] of Object.entries(lights)) {
     if (light === "running") mergedLights[enc] = "running";
+  }
+  // v0.10.1 需求1 C-8：那个项目的会话里有事等用户回答 = 黄点，压过别的灯（回合正卡在用户这儿）。
+  for (const [enc, info] of Object.entries(lastSession)) {
+    if (waiting[info.sessionId]) mergedLights[enc] = "waiting";
   }
   return { pins, lights: mergedLights, lastSession, leaveSession, pinProject, unpinProject, reorderPins, noteLeave, noteLeaveSession, clearLight, suppressPinOnce };
 }

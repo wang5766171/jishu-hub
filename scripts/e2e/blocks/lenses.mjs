@@ -741,12 +741,15 @@ export const lensCases = [
         if (session.length) bad.push(`会话页：${report.会话页}`);
       } else report.会话页 = "没拍到：侧栏一个标题唯一的会话都没有";
 
-      // 3. 指挥台：任务条的标题、任务行的标题都是数据；步骤卡在会话视图的消息区里（已排除）
+      // 3. 指挥台：任务条的标题、任务行的标题都是数据；步骤卡在会话视图的消息区里（已排除）。
+      //    「需要你处理」的卡里还有三行是数据：步骤的标题和项目名（带 title 的那一行）、这一步的报错或结果摘要（也带 title）、
+      //    分派者的判断原文（后端 / 模型生成的，始终是中文）。2026-12-09 起档案里留着人工审核的测试任务，这三行才出现在这一面上。
+      const attentionData = ["[data-attention-step-id] > p[title]", "[data-dispatcher-note]"];
       await page.locator('[data-workspace-entry="command-center"]').first().click();
       await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
       await ctx.app.sleep(1500);
-      const board = await scan();
-      await cutCheck("指挥台", ["[data-task-bar-title]"], false);
+      const board = await scan(attentionData);
+      await cutCheck("指挥台", ["[data-task-bar-title]", ...attentionData], false);
       await ctx.shot("LS6-英文-指挥台");
       report["指挥台"] = brief(board);
       if (board.length) bad.push(`指挥台：${report["指挥台"]}`);

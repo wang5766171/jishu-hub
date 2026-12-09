@@ -103,6 +103,20 @@ const NEW_TOKENS = [
   "--sidebar-primary-radius",
   /* 标题栏一排的高（v0.10.1 需求1 B2-2 窗框融合，消费方在 components/titlebar）：经 h-(--titlebar-h) 使用；值是长度 */
   "--titlebar-h",
+  /* 主题契约 v2 新增的语义变量（v0.10.1 需求1 D-1）：强调色的 ink 角色、状态色的 fill / ink、输入区与代码块的底。
+     单源在 src/features/theme/contract.ts；守卫在 contract.test.ts（契约变量在三个基座里都有定义） */
+  "--color-primary-ink",
+  "--state-ok",
+  "--state-ok-ink",
+  "--state-warn",
+  "--state-warn-ink",
+  "--state-err",
+  "--state-err-ink",
+  "--composer-fill",
+  "--code-bg",
+  /* 密度（v0.10.1 需求1 D-7）：全局外观偏好，只乘几何令牌（control-h / row-h / space）；值是倍率，
+     由 src/hooks/use-density.ts 写在根元素上 */
+  "--density",
 ];
 
 const COLOR_LITERAL = /(^|[\s,(])(hsla?|hwb|lab|lch|oklab|oklch|rgba?|color|color-mix)\(|#[0-9a-f]{3,8}\b/i;

@@ -142,12 +142,12 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
     return (
       <div key={src} className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3">
         <div className="flex items-center gap-2">
-          <Package className="h-4 w-4 shrink-0 text-primary/70" />
+          <Package className="h-4 w-4 shrink-0 text-primary-ink/70" />
           <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" title={pkg}>{pkg}</span>
           {pin ? (
             <Badge variant="secondary" className="shrink-0 px-1 py-0 text-2xs">{tr("plugins.identityBuiltin", "内置")}</Badge>
           ) : (
-            <Badge variant="outline" className="shrink-0 border-primary/40 px-1 py-0 text-2xs text-primary">
+            <Badge variant="outline" className="shrink-0 border-primary/40 px-1 py-0 text-2xs text-primary-ink">
               {tr("plugins.badgeMarket", "市场安装")}
             </Badge>
           )}

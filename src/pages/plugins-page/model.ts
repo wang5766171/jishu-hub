@@ -224,7 +224,7 @@ export function identityOf(
 
 /** 身份徽章（十八轮瘦身）：仅核心引擎专属值——其余原值归 SOURCE_BADGE。 */
 export const IDENTITY_BADGE: Record<"core", { key: string; fallback: string; cls: string }> = {
-  core: { key: "plugins.identityCore", fallback: "核心引擎", cls: "border-primary/40 bg-primary/10 text-primary" },
+  core: { key: "plugins.identityCore", fallback: "核心引擎", cls: "border-primary/40 bg-primary/10 text-primary-ink" },
 };
 
 /**
@@ -347,7 +347,7 @@ export type SourceValue = "builtin" | "custom" | "market";
 export const SOURCE_BADGE: Record<SourceValue, { key: string; fallback: string; cls: string }> = {
   builtin: { key: "plugins.identityBuiltin", fallback: "内置", cls: "border-l2 text-muted-foreground" },
   custom: { key: "plugins.identityCustom", fallback: "自建", cls: "border-emerald-500/40 text-emerald-600" },
-  market: { key: "plugins.identityMarket", fallback: "市场安装", cls: "border-primary/40 text-primary" },
+  market: { key: "plugins.identityMarket", fallback: "市场安装", cls: "border-primary/40 text-primary-ink" },
 };
 
 /** hub 随包分发但 plugin_list 无 system/core 标记的补充表（实测口径

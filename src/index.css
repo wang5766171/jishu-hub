@@ -142,6 +142,10 @@ select option {
   --static-state-warning-550: hsl(38 92% 55%);
   --static-state-retry-530: hsl(25 95% 53%);
   --static-state-retry-580: hsl(25 95% 58%);
+  /* 状态文字落在浅色底上用的几档（v0.10.1 需求1 D-1 主题契约 v2）：状态色的 ink 角色，对全局底色 ≥ 4.5 */
+  --static-state-success-280: hsl(142 71% 28%);
+  --static-state-warning-300: hsl(38 92% 30%);
+  --static-state-error-400: hsl(0 84.2% 40%);
 
   --static-tool-read-960: hsl(220 90% 96%);
   --static-tool-read-180: hsl(220 30% 18%);
@@ -239,25 +243,27 @@ select option {
   --control-fill: var(--static-veil-ink-4);
   --control-fill-hover: var(--static-veil-ink-7);
 
-  /* 几何：控件三档高度、列表行高、行色块缩进、间距档位（4 的倍数） */
-  --control-h-sm: 28px;
-  --control-h-md: 32px;
-  --control-h-lg: 36px;
-  --row-h: 32px;
+  /* 几何：控件三档高度、列表行高、行色块缩进、间距档位（4 的倍数）。
+     高度与间距都乘 --density（密度是全局外观偏好，v0.10.1 需求1 D-7）；缩进、字号、圆角不随密度变。 */
+  --density: 1;
+  --control-h-sm: calc(28px * var(--density));
+  --control-h-md: calc(32px * var(--density));
+  --control-h-lg: calc(36px * var(--density));
+  --row-h: calc(32px * var(--density));
   --sidebar-paint-inset: 3px;
   /* 侧栏的两套宽度：展开 / 折叠成 56px 图标栏（随全局字号走，所以用 rem） */
   --sidebar-width: 15rem;
   --sidebar-rail-width: 3.75rem;
   /* 侧栏的主按钮：「新对话 / 新建任务」是侧栏唯一的重按钮，比常规控件高一档、圆角在 md 与 lg 之间 */
-  --sidebar-primary-h: 38px;
+  --sidebar-primary-h: calc(38px * var(--density));
   --sidebar-primary-radius: 12px;
   /* 标题栏一排的高（v0.10.1 需求1 B2-2 窗框融合）：设计定 40px——是左栏顶上那一行，不是独立的横条 */
   --titlebar-h: 40px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
+  --space-1: calc(4px * var(--density));
+  --space-2: calc(8px * var(--density));
+  --space-3: calc(12px * var(--density));
+  --space-4: calc(16px * var(--density));
+  --space-6: calc(24px * var(--density));
 
   /* 字号下限：时间戳、徽标这一档，全应用不出现比它更小的字 */
   --font-size-caption: 11px;
@@ -318,6 +324,15 @@ select option {
   --color-active: var(--interactive-bg-active);
   --color-fill: var(--control-fill);
   --color-fill-hover: var(--control-fill-hover);
+}
+
+/* 落在底色上的强调色文字：text-primary-ink（v0.10.1 需求1 D-1 / D-2）。
+   强调色拆成两个角色——fill（按钮、徽标的底）和 ink（直接写在底色上的字）。派生出来的主题里 fill 可能很亮，
+   当文字用时对比度不够；ink 是按「对底色不低于 4.5」压过的那一个。内置三档里 ink 和 fill 同色，换过来样子不变。
+   用 reference：只生成工具类、不往 :root 里再写一遍同名的变量（写了就成了自己引用自己）；
+   变量本身在下面主题契约那一组里（:root 和三档基座各写一遍）。 */
+@theme reference {
+  --color-primary-ink: var(--color-primary-ink);
 }
 
 /* 字号下限这一档的工具类名：text-2xs（时间戳、徽标、小标签这一档，比 text-xs 再小一档）。
@@ -576,8 +591,9 @@ select option {
   /* Tool state colors */
   --tool-pending: var(--static-neutral-450);
   --tool-running: var(--static-state-running-600);
-  --tool-success: var(--static-state-success-450);
-  --tool-error: var(--static-state-error-600);
+  /* 成功 / 错误两档读主题契约的状态色（v0.10.1 需求1 D-2）：内置三档解析出来的色值和原来一样 */
+  --tool-success: var(--state-ok);
+  --tool-error: var(--state-err);
   --tool-aborted: var(--static-neutral-575);
 
   /* Node run status colors (light: grayscale — distinguished by icon shape only) */
@@ -616,7 +632,8 @@ select option {
   --tool-card-bg: var(--static-gray-1000);
   --tool-card-header-bg: var(--static-neutral-75);
   --tool-card-border: var(--static-neutral-250);
-  --tool-card-code-bg: var(--static-neutral-100);
+  /* 工具卡里代码区的底读主题契约的 --code-bg（解析出来的色值和原来一样） */
+  --tool-card-code-bg: var(--code-bg);
 
   /* Diff colors */
   --diff-added: var(--static-diff-added-920);
@@ -625,11 +642,87 @@ select option {
   --diff-removed-fg: var(--static-diff-removed-fg-350);
 }
 
+/* ───── 第二层 · alias：主题契约 v2 新增的语义变量（浅色默认值；v0.10.1 需求1 D-1）─────
+   契约的单源在 src/features/theme/contract.ts，派生器（derive.ts）产出的就是契约里这些变量。
+   放在普通 :root 里而不是 @theme，理由同上面那组令牌：要保证一定输出（主题样式表和预览子树读它们）。 */
+:root {
+  /* 强调色的 ink 角色——当文字用，直接落在底色上。内置三档里 fill 本身对底色的对比度就够（最紧的彩色是 4.96），所以同色 */
+  --color-primary-ink: var(--color-primary);
+  /* 状态色拆 fill / ink：fill 当实心底（上面的字黑白二选一），ink 当落在底色上的状态文字。
+     fill 取的就是原来工具卡成功 / 出错两档用的那几档——工具状态点读的是它们（见下面 specific 层） */
+  --state-ok: var(--static-state-success-450);
+  --state-ok-ink: var(--static-state-success-280);
+  --state-warn: var(--static-state-warning-500);
+  --state-warn-ink: var(--static-state-warning-300);
+  --state-err: var(--static-state-error-600);
+  --state-err-ink: var(--static-state-error-400);
+  /* 浮起的输入区与代码块的底（和输入区用的卡片面、工具卡里的代码区同色） */
+  --composer-fill: var(--static-gray-1000);
+  --code-bg: var(--static-neutral-100);
+}
+
+/* 输入区的面读主题契约的 --composer-fill（v0.10.1 需求1 D-2 / D-5）。组件上写的是 bg-card（基座的卡片面）——
+   内置三档里两者同色；主题改了 --composer-fill，输入区要跟着变，预览和真机读的才是同一个变量。
+   这条不在层里，压得过 utilities 层的 bg-card。 */
+[data-composer-panel] {
+  background-color: var(--composer-fill);
+}
+
+/* ───── 主题预览子树的浅色基座（v0.10.1 需求1 D-5 预览同源）─────
+   外观页的主题卡和向导里的预览是真实的主题子树（src/features/theme/theme-preview.tsx）：靠子树根上的
+   data-theme / data-jishu-theme 属性重新映射变量。但「浅色」的映射只写在 :root 上——应用处在暗色时，
+   给子树根写 data-theme="light" 不会把变量换回浅色（暗色的值是从根元素继承下来的）。所以这里把契约变量的
+   浅色取值再写一遍，专门给带 data-jishu-theme-preview 的子树根用。
+   - :where() 把特异性压到 0：同一个元素上另有 [data-theme="colorful"] / [data-theme="dark"] 或主题样式表自己的规则时，仍以那些为准。
+   - 这一份必须和上面 :root / @theme 里的浅色取值逐个相同——守卫在 src/features/theme/contract.test.ts，改那边时一起改。 */
+:where([data-jishu-theme-preview][data-theme="light"], [data-jishu-theme-preview][data-theme="colorful"]) {
+  --color-background: var(--static-gray-980);
+  --color-layer-0: var(--static-neutral-200);
+  --color-layer-1: var(--static-neutral-150);
+  --color-layer-2: var(--static-neutral-75);
+  --color-layer-3: var(--static-neutral-50);
+  --color-layer-4: var(--static-gray-1000);
+  --color-foreground: var(--static-neutral-1000);
+  --color-muted-foreground: var(--static-neutral-600);
+  --color-caption: var(--static-neutral-600);
+  --border-l1: var(--static-veil-black-4);
+  --border-l2: var(--static-veil-black-10);
+  --border-l3: var(--static-veil-black-12);
+  --border-l4: var(--static-veil-black-16);
+  --color-border: var(--static-neutral-200);
+  --color-input: var(--static-neutral-200);
+  --interactive-bg-hover: var(--static-veil-ink-6);
+  --interactive-bg-active: var(--static-veil-ink-10);
+  --control-fill: var(--static-veil-ink-4);
+  --control-fill-hover: var(--static-veil-ink-7);
+  --color-primary: var(--static-neutral-900);
+  --color-primary-ink: var(--color-primary);
+  --color-primary-foreground: var(--static-gray-980);
+  --color-ring: var(--static-neutral-900);
+  --state-ok: var(--static-state-success-450);
+  --state-ok-ink: var(--static-state-success-280);
+  --state-warn: var(--static-state-warning-500);
+  --state-warn-ink: var(--static-state-warning-300);
+  --state-err: var(--static-state-error-600);
+  --state-err-ink: var(--static-state-error-400);
+  --message-user-bg: var(--static-accent-530-a06);
+  --message-user-fg: var(--color-foreground);
+  --message-assistant-bg: transparent;
+  --message-thinking-bg: var(--static-neutral-75-a75);
+  --composer-fill: var(--static-gray-1000);
+  --code-bg: var(--static-neutral-100);
+  /* 柔光在暗色下更重：浅色的预览子树换回浅色那三档 */
+  --elevation-light: 0 3px 8px var(--static-veil-black-3), 0 0 16px var(--static-veil-black-2);
+  --elevation-prominent: var(--elevation-stroke), 0 3px 8px var(--static-veil-black-4), 0 0 20px var(--static-veil-black-5);
+  --elevation-soft: var(--elevation-stroke), 0 4px 16px var(--static-veil-black-3), 0 0 24px var(--static-veil-black-3);
+}
+
 /* ───── 映射表 · colorful 主题（浅色底 + 有彩色的图标与强调色）───── */
 [data-theme="colorful"] {
   --color-primary: var(--static-accent-530);
   --color-primary-foreground: var(--static-gray-1000);
   --color-ring: var(--static-accent-530);
+  --color-primary-ink: var(--color-primary);
 
   --icon-search: var(--static-palette-blue-500);
   --icon-action: var(--static-palette-blue-500);
@@ -718,13 +811,13 @@ select option {
   --tool-card-bg: var(--static-neutral-875);
   --tool-card-header-bg: var(--static-neutral-850);
   --tool-card-border: var(--static-neutral-750);
-  --tool-card-code-bg: var(--static-neutral-900);
+  --tool-card-code-bg: var(--code-bg);
 
   /* Tool state colors (dark) */
   --tool-pending: var(--static-neutral-525);
   --tool-running: var(--static-state-running-650);
-  --tool-success: var(--static-state-success-550);
-  --tool-error: var(--static-state-error-650);
+  --tool-success: var(--state-ok);
+  --tool-error: var(--state-err);
   --tool-aborted: var(--static-neutral-625);
 
   /* Node run status colors (dark) */
@@ -750,6 +843,18 @@ select option {
   --diff-added-fg: var(--static-diff-added-fg-750);
   --diff-removed: var(--static-diff-removed-220);
   --diff-removed-fg: var(--static-diff-removed-fg-750);
+
+  /* 主题契约 v2 的变量在暗色下（v0.10.1 需求1 D-1）：状态色换成亮一档——fill 当实心底、ink 当落在底色上的状态文字，
+     暗色下同一档两用都够；输入区与代码块的底换成暗色的面。--color-primary-ink 在子树根上要就地求值，所以再写一遍。 */
+  --color-primary-ink: var(--color-primary);
+  --state-ok: var(--static-state-success-550);
+  --state-ok-ink: var(--static-state-success-550);
+  --state-warn: var(--static-state-warning-550);
+  --state-warn-ink: var(--static-state-warning-550);
+  --state-err: var(--static-state-error-650);
+  --state-err-ink: var(--static-state-error-650);
+  --composer-fill: var(--static-neutral-875);
+  --code-bg: var(--static-neutral-900);
 
   /* 新增令牌在暗色下反转为白系不透明度 */
   --border-l1: var(--static-veil-white-4);
@@ -856,7 +961,8 @@ select option {
   color: var(--color-muted-foreground);
 }
 .markdown-prose a {
-  color: var(--color-primary);
+  /* 链接是「直接落在底色上的强调文字」，走强调色的 ink 角色（v0.10.1 需求1 D-2）；内置三档里 ink 和 fill 同色 */
+  color: var(--color-primary-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

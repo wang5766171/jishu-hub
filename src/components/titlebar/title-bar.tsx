@@ -353,7 +353,7 @@ export function TitleBar({
           onClick={handleToggle}
           className={cn(
             "h-7 w-7 self-center rounded-md flex items-center justify-center text-xs transition-fast",
-            pinned ? "text-primary" : "text-muted-foreground hover:bg-hover hover:text-foreground"
+            pinned ? "text-primary-ink" : "text-muted-foreground hover:bg-hover hover:text-foreground"
           )}
           title={t(pinned ? "titlebar.unpinWindow" : "titlebar.pinWindow")}
         >

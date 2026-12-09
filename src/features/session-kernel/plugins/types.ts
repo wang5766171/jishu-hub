@@ -470,8 +470,9 @@ export interface SessionPluginDescriptor {
    *  兜底，M6 批3 外置时随迁为清单声明）。 */
   icon?: string;
   /** 需求14 M2（S3）：主题声明（app-theme 挂载件）——应用级装载器消费
-   * （后端读 css → 内联 <style> + data-jishu-theme；base 归一化非空）。 */
-  theme?: { css: string; base: string; preview?: string[] };
+   *  （后端读 css → 内联 <style> + data-jishu-theme；base 归一化非空）。
+   *  contract = 主题契约版本（v0.10.1 需求1 D-1）：向导写 2；没写的是 v1，照常生效、不迁移。 */
+  theme?: { css: string; base: string; preview?: string[]; contract?: number };
   /** v0.9.3 需求12 P1：配置面声明——详情抽屉自动生成设置表单，组件经
    * usePluginConfig 取值（代码常量抽离为可编辑参数的挂点）。 */
   configSchema?: import("./config-plane").PluginConfigField[];

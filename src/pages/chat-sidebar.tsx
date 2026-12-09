@@ -5,6 +5,9 @@
  *
  * v0.10.0 用户实测反馈轮：外壳与各行改用 components/sidebar 的共用件——与任务指挥台
  * 的左栏是同一副骨架，这里只决定放什么（空间名 / 新对话 / 会话列表）。
+ *
+ * v0.10.1 需求1 E-2：会话列表分区——置顶在前，其余按 今天 / 昨天 / 本周 / 更早（session-list-sections）；
+ * 行的右键菜单里有「置顶 / 取消置顶」，置顶记在本机。
  */
 import { useTranslation } from "react-i18next";
 import {
@@ -17,6 +20,7 @@ import {
   PanelLeftClose,
   Pencil,
   PictureInPicture2,
+  Pin,
   RotateCw,
   Settings,
   SquarePen,
@@ -53,10 +57,14 @@ import {
 } from "@/components/sidebar/workspace-sidebar";
 import { openManagePage } from "@/lib/app-nav";
 import { useSessionUnread } from "@/features/session-kernel/session-unread";
+import { useSessionWaiting } from "@/features/session-kernel/session-waiting";
 import { useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { requestMenuPage } from "@/features/session-kernel/shell/menu-page";
 import { composedPlugins, composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { Zap } from "lucide-react";
+// v0.10.1 需求1 E-2：会话列表的置顶与日期分区（分区、开合、键盘在 session-list-sections；置顶记在本机）。
+import { SessionListSections, SessionPinMark, focusSessionRow } from "@/components/sidebar/session-list-sections";
+import { toggleSessionPin } from "@/components/sidebar/session-list-prefs";
 import { formatRelativeTime, TerminalIcon } from "./chat-page-utils";
 import { useToolNames } from "@/components/sessions/embedded-tools";
 import { CommandCenterSidebarEntry } from "@/features/command-center/components/sidebar-entry";
@@ -112,6 +120,8 @@ export interface ChatSidebarProps {
 export function ChatSidebar(props: ChatSidebarProps) {
   // v0.9.6 补充⑨：会话未读快照（绿/红点）——选中会话即已读清除。
   const sessionUnread = useSessionUnread();
+  // v0.10.1 需求1 C-8：哪个会话里有事等用户回答（黄点）。
+  const sessionWaiting = useSessionWaiting();
   const {
     currentProject,
     projectDisplayName,
@@ -289,114 +299,140 @@ export function ChatSidebar(props: ChatSidebarProps) {
           open={regularSessionsOpen}
           onToggle={() => setRegularSessionsOpen((open) => !open)}
         />
-        {regularSessionsOpen && displaySessions.map((session) => {
-          const isActive = session.id === selectedSession;
-          const name = sessionNames?.[session.id] || session.display_name || session.id.slice(0, 8);
-          const timeStr = session.last_active
-            ? formatRelativeTime(session.last_active, t)
-            : session.started_at
-              ? formatRelativeTime(session.started_at, t)
-              : null;
-          const searchHit = searchResults.find((r: SessionSearchResult) => r.sessionId === session.id);
-          // v0.8.0 需求5：该会话刷新中（右键/头部刷新）——行图标转圈 + 高亮，
-          // 让「点击过了」在非选中会话上同样可感知。
-          const rowRefreshing = refreshingSessionId === session.id;
-          // v0.8.0 需求6：该会话正在流式输出（含后台输出）——行图标换为
-          // 加载中动效，无需选中即可从列表分辨哪些会话仍在生成。
-          const rowStreaming = streamingSessionIds.includes(session.id);
-          return (
-            <ContextMenu key={session.id}>
-              <ContextMenuTrigger asChild>
-                <SidebarListRow
-                  selected={isActive}
-                  onClick={() => handleSelectSession(session.id)}
-                  onDoubleClick={isSearching ? () => onEnterSession(session.id) : undefined}
-                  leading={
-                    rowRefreshing ? (
-                      <RotateCw className="h-3 w-3 shrink-0 animate-spin text-[var(--icon-action)]" />
-                    ) : rowStreaming ? (
-                      /* v0.9.6 补充⑨：进行中=蓝色呼吸点（原加载动效改统一灯语言） */
-                      <SidebarRowLight kind="running" />
-                    ) : !isActive && sessionUnread[session.id] ? (
-                      /* 补充⑫（2026-11-07 用户裁决）：未读绿/红点统一移到行首
-                         （原在标题后，与进行中蓝点位置不一致）；行首三态互斥——
-                         流式蓝呼吸 / 未读绿红 / 空闲占位，宽度恒定。 */
-                      <SidebarRowLight
-                        kind={sessionUnread[session.id] === "failed" ? "unread-failed" : "unread-done"}
-                        title={sessionUnread[session.id] === "failed" ? t("sessions.unreadFailed", "有失败结果未读") : t("sessions.unreadDone", "有完成结果未读")}
-                      />
-                    ) : (
-                      /* 补充⑩（2026-11-06 用户裁决）：空闲态去掉气泡图标——
-                         保留固定占位（与呼吸点同尺寸），状态圆点更突出且行宽不跳 */
-                      <SidebarRowLight kind="none" />
-                    )
-                  }
-                  title={name}
-                  trailing={
-                    searchHit ? (
-                      <span className="shrink-0 rounded-full bg-primary/20 text-primary px-1.5 py-0.5 text-2xs font-medium leading-none">
-                        {searchHit.matchCount}
-                      </span>
-                    ) : timeStr ? (
-                      <span className={cn(
-                        "text-2xs shrink-0 tabular-nums",
-                        isActive ? "text-accent-foreground/40" : "text-muted-foreground/40"
-                      )}>{timeStr}</span>
-                    ) : null
-                  }
-                  /* v0.9.8 需求23 补充轮：行高等于字号 + 超出隐藏，裁切线就是行框底边，比字形的
-                     实际高度矮——字的下沿会被裁掉（微软雅黑带下伸的字母 p/j/g/y、部分汉字；150% 缩放
-                     下肉眼可见）。裁切盒子底部留 2 像素；侧栏里同一写法的 6 处都留了。 */
-                  secondLine={searchHit && searchHit.previewText ? searchHit.previewText : undefined}
-                  secondLineLines={2}
-                />
-              </ContextMenuTrigger>
-              <ContextMenuContent>
-                {isSearching && (
-                  <ContextMenuItem onClick={() => onEnterSession(session.id)}>
-                    <LogIn className="h-3.5 w-3.5 mr-2" />
-                    {t("sessions.enterSession")}
-                  </ContextMenuItem>
-                )}
-                <ContextMenuItem onClick={() => handleFloatSession(session.id)}>
-                  <PictureInPicture2 className="h-3.5 w-3.5 mr-2" />
-                  {t("sessions.float", "悬浮窗口")}
-                </ContextMenuItem>
-                <ContextMenuItem onClick={() => handleResumeSession(session.id)}>
-                  <TerminalIcon className="h-3.5 w-3.5 mr-2" />
-                  {t("sessions.openTerminal")}
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => { handleSelectSession(session.id); setRenameOpen(true); }}>
-                  <Pencil className="h-3.5 w-3.5 mr-2" />
-                  {t("sessions.rename")}
-                </ContextMenuItem>
-                {canForkSession && (
-                  <ContextMenuItem
-                    disabled={forking || streamStore.isStreaming(session.id)}
-                    onClick={() => void handleForkSession(session.id)}
-                  >
-                    <GitBranch className="h-3.5 w-3.5 mr-2" />
-                    {t("sessions.fork", "创建分支")}
-                  </ContextMenuItem>
-                )}
-                {canDeleteSession && (
-                  <ContextMenuItem onClick={() => void handleDeleteSession(session.id)}>
-                    <Trash2 className="h-3.5 w-3.5 mr-2 text-red-400" />
-                    {t("sessions.delete")}
-                  </ContextMenuItem>
-                )}
-                <ContextMenuItem
-                  disabled={streamStore.hasState(session.id) || refreshingSessionId === session.id}
-                  onClick={() => void handleRefreshSession(session.id)}
-                >
-                  <RotateCw className={cn("h-3.5 w-3.5 mr-2", refreshingSessionId === session.id && "animate-spin")} />
-                  {t("sessions.refreshSession", "刷新会话")}
-                </ContextMenuItem>
-              </ContextMenuContent>
-            </ContextMenu>
-          );
-        })}
+        {regularSessionsOpen && (
+          /* v0.10.1 需求1 E-2：置顶在前，其余按 今天 / 昨天 / 本周 / 更早 分区（标题能收起、开合记在本机）；
+             搜索时不分区，命中行照搜索结果的先后平铺。 */
+          <SessionListSections sessions={displaySessions} selectedSession={selectedSession} searching={isSearching}>
+            {(session, pinned, rowProps) => {
+              const isActive = session.id === selectedSession;
+              const name = sessionNames?.[session.id] || session.display_name || session.id.slice(0, 8);
+              const timeStr = session.last_active
+                ? formatRelativeTime(session.last_active, t)
+                : session.started_at
+                  ? formatRelativeTime(session.started_at, t)
+                  : null;
+              const searchHit = searchResults.find((r: SessionSearchResult) => r.sessionId === session.id);
+              // v0.8.0 需求5：该会话刷新中（右键/头部刷新）——行图标转圈 + 高亮，
+              // 让「点击过了」在非选中会话上同样可感知。
+              const rowRefreshing = refreshingSessionId === session.id;
+              // v0.8.0 需求6：该会话正在流式输出（含后台输出）——行图标换为
+              // 加载中动效，无需选中即可从列表分辨哪些会话仍在生成。
+              const rowStreaming = streamingSessionIds.includes(session.id);
+              return (
+                <ContextMenu key={session.id}>
+                  <ContextMenuTrigger asChild>
+                    <SidebarListRow
+                      {...rowProps}
+                      selected={isActive}
+                      onClick={() => handleSelectSession(session.id)}
+                      onDoubleClick={isSearching ? () => onEnterSession(session.id) : undefined}
+                      leading={
+                        rowRefreshing ? (
+                          <RotateCw className="h-3 w-3 shrink-0 animate-spin text-[var(--icon-action)]" />
+                        ) : sessionWaiting[session.id] ? (
+                          /* v0.10.1 需求1 C-8：这个会话里有事等你回答（权限审批 / 智能体的提问）= 黄点，
+                             比「进行中」的蓝点要紧——回合正卡在你这儿；正在看的会话也点着。点这一行就到那个会话。 */
+                          <SidebarRowLight kind="waiting" title={t("sessions.waitingOnYou", "有事项等你处理")} />
+                        ) : rowStreaming ? (
+                          /* v0.9.6 补充⑨：进行中=蓝色呼吸点（原加载动效改统一灯语言） */
+                          <SidebarRowLight kind="running" />
+                        ) : !isActive && sessionUnread[session.id] ? (
+                          /* 补充⑫（2026-11-07 用户裁决）：未读绿/红点统一移到行首
+                             （原在标题后，与进行中蓝点位置不一致）；行首三态互斥——
+                             流式蓝呼吸 / 未读绿红 / 空闲占位，宽度恒定。 */
+                          <SidebarRowLight
+                            kind={sessionUnread[session.id] === "failed" ? "unread-failed" : "unread-done"}
+                            title={sessionUnread[session.id] === "failed" ? t("sessions.unreadFailed", "有失败结果未读") : t("sessions.unreadDone", "有完成结果未读")}
+                          />
+                        ) : (
+                          /* 补充⑩（2026-11-06 用户裁决）：空闲态去掉气泡图标——
+                             保留固定占位（与呼吸点同尺寸），状态圆点更突出且行宽不跳 */
+                          <SidebarRowLight kind="none" />
+                        )
+                      }
+                      title={name}
+                      trailing={
+                        <>
+                          {/* v0.10.1 需求1 E-2：置顶的行带一枚图钉。排在标题后面、不给读屏念——行的名字还是「标题 时间」 */}
+                          {pinned && <SessionPinMark />}
+                          {searchHit ? (
+                            <span className="shrink-0 rounded-full bg-primary/20 text-primary-ink px-1.5 py-0.5 text-2xs font-medium leading-none">
+                              {searchHit.matchCount}
+                            </span>
+                          ) : timeStr ? (
+                            <span className={cn(
+                              "text-2xs shrink-0 tabular-nums",
+                              isActive ? "text-accent-foreground/40" : "text-muted-foreground/40"
+                            )}>{timeStr}</span>
+                          ) : null}
+                        </>
+                      }
+                      /* v0.9.8 需求23 补充轮：行高等于字号 + 超出隐藏，裁切线就是行框底边，比字形的
+                         实际高度矮——字的下沿会被裁掉（微软雅黑带下伸的字母 p/j/g/y、部分汉字；150% 缩放
+                         下肉眼可见）。裁切盒子底部留 2 像素；侧栏里同一写法的 6 处都留了。 */
+                      secondLine={searchHit && searchHit.previewText ? searchHit.previewText : undefined}
+                      secondLineLines={2}
+                    />
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    {/* v0.10.1 需求1 E-2：置顶 / 取消置顶。置顶的会话排在列表最前面的「置顶」分区里。
+                        点了以后这一行会挪到别的分区（按钮重新挂上）：把焦点跟过去，键盘操作不至于掉到页面上。 */}
+                    <ContextMenuItem
+                      onClick={() => {
+                        toggleSessionPin(session.id);
+                        window.requestAnimationFrame(() => focusSessionRow(session.id));
+                      }}
+                    >
+                      <Pin className={cn("h-3.5 w-3.5 mr-2", pinned && "fill-current")} />
+                      {pinned ? t("sessions.unpin") : t("sessions.pin")}
+                    </ContextMenuItem>
+                    {isSearching && (
+                      <ContextMenuItem onClick={() => onEnterSession(session.id)}>
+                        <LogIn className="h-3.5 w-3.5 mr-2" />
+                        {t("sessions.enterSession")}
+                      </ContextMenuItem>
+                    )}
+                    <ContextMenuItem onClick={() => handleFloatSession(session.id)}>
+                      <PictureInPicture2 className="h-3.5 w-3.5 mr-2" />
+                      {t("sessions.float", "悬浮窗口")}
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => handleResumeSession(session.id)}>
+                      <TerminalIcon className="h-3.5 w-3.5 mr-2" />
+                      {t("sessions.openTerminal")}
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onClick={() => { handleSelectSession(session.id); setRenameOpen(true); }}>
+                      <Pencil className="h-3.5 w-3.5 mr-2" />
+                      {t("sessions.rename")}
+                    </ContextMenuItem>
+                    {canForkSession && (
+                      <ContextMenuItem
+                        disabled={forking || streamStore.isStreaming(session.id)}
+                        onClick={() => void handleForkSession(session.id)}
+                      >
+                        <GitBranch className="h-3.5 w-3.5 mr-2" />
+                        {t("sessions.fork", "创建分支")}
+                      </ContextMenuItem>
+                    )}
+                    {canDeleteSession && (
+                      <ContextMenuItem onClick={() => void handleDeleteSession(session.id)}>
+                        <Trash2 className="h-3.5 w-3.5 mr-2 text-red-400" />
+                        {t("sessions.delete")}
+                      </ContextMenuItem>
+                    )}
+                    <ContextMenuItem
+                      disabled={streamStore.hasState(session.id) || refreshingSessionId === session.id}
+                      onClick={() => void handleRefreshSession(session.id)}
+                    >
+                      <RotateCw className={cn("h-3.5 w-3.5 mr-2", refreshingSessionId === session.id && "animate-spin")} />
+                      {t("sessions.refreshSession", "刷新会话")}
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+              );
+            }}
+          </SessionListSections>
+        )}
       </SidebarListPanel>
 
       {/* Collapsed: empty body */}

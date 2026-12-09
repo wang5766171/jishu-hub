@@ -100,7 +100,7 @@ function ListPrimitive({ payload }: RendererComponentProps<SourcePayload>) {
               active ? "bg-active" : "hover:bg-hover",
             )}
           >
-            <MessageSquareText className={cn("mt-0.5 h-3 w-3 shrink-0", active ? "text-primary" : "text-muted-foreground/60")} />
+            <MessageSquareText className={cn("mt-0.5 h-3 w-3 shrink-0", active ? "text-primary-ink" : "text-muted-foreground/60")} />
             <span className="min-w-0 flex-1">
               <span className={cn("block text-2xs leading-snug", active ? "text-foreground font-medium" : "text-foreground/80")}>
                 {outlineLine(turn.question) || t("sessionPlugins.outline.untitled", "（未命名轮次）")}

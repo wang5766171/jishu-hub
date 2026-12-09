@@ -51,7 +51,8 @@
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
     "railSearch": "Search sessions",
-    "clearSearch": "Clear search"
+    "clearSearch": "Clear search",
+    "skipToMain": "Skip to main content"
   },
   "titlebar": {
     "closeProject": "Close current project",
@@ -72,9 +73,12 @@
   },
   "manage": {
     "back": "Back to workspace",
-    "groupWorkspace": "Workspace",
-    "groupAgent": "Agent Settings",
-    "groupSystem": "System",
+    "navLabel": "Settings navigation",
+    "groupProjectsPlugins": "Projects & Plugins",
+    "groupModelsChannels": "Models & Channels",
+    "groupInstructionsMemory": "Instructions & Memory",
+    "groupAppearanceTypography": "Appearance & Typography",
+    "groupAdvanced": "Advanced",
     "menuModels": "Models",
     "menuBehavior": "Behavior & Permissions",
     "menuTemplates": "Templates",
@@ -94,7 +98,10 @@
     "onboardingDesc": "The setup guide installs the agent engine, checks runtimes (Node.js / npm / Git), and recommends plugins and skills.",
     "onboardingReopen": "Run setup guide again",
     "menuRecommend": "Plugin picks",
-    "groupMemory": "Memory & Instructions",
+    "menuWindow": "Window",
+    "pageDescWindow": "What happens when you close the window",
+    "menuShortcuts": "Shortcuts",
+    "pageDescShortcuts": "Keyboard shortcuts in this window",
     "menuMemoryInstruction": "Personal Instructions",
     "menuMemoryEvolve": "Memory & Evolution"
   },
@@ -165,6 +172,7 @@
     "path": "Path:",
     "sessions": "Sessions",
     "lastActive": "Last Active",
+    "neverActive": "No sessions yet",
     "claudeMd": "CLAUDE.md",
     "moreActions": "More actions",
     "viewSessions": "View Sessions",
@@ -196,6 +204,7 @@
     "agents": "Agents",
     "viewAllAgents": "View all agents",
     "collapseAgents": "Collapse",
+    "viewAllTags": "Show the other {{count}} tags",
     "exitManagement": "Exit Management",
     "management": "Management",
     "clearFilter": "Clear Filter",
@@ -207,6 +216,13 @@
   },
   "sessions": {
     "regularConversations": "Regular conversations",
+    "pinnedGroup": "Pinned",
+    "groupToday": "Today",
+    "groupYesterday": "Yesterday",
+    "groupThisWeek": "This week",
+    "groupEarlier": "Earlier",
+    "pin": "Pin to top",
+    "unpin": "Unpin",
     "thinkingLevel": {
       "title": "Thinking depth",
       "hint": "Adjust the model's thinking (reasoning) depth; some models support only a subset and the nearest level applies",
@@ -455,6 +471,10 @@
     "renderedByPlugin": "Rendered by plugin: {{name}} ({{id}})",
     "unreadFailed": "Unread failed result",
     "unreadDone": "Unread completed result",
+    "waitingOnYou": "Waiting for you",
+    "waitingPill": "Waiting for you · {{count}}",
+    "waitingPillHint": "{{count}} item(s) in this session are waiting for your answer. Click to jump to them",
+    "sessionsWaitingBadge": "{{count}} session(s) waiting for you",
     "scrollToBottom": "Scroll to bottom",
     "stagingDrag": "Drag to reorder",
     "imageOnlyEditHint": "Resending with new text will not carry the original image — re-attach it if needed",
@@ -471,7 +491,12 @@
       "plan": "Lead agent's decision: acceptance criteria — {{acceptance}}",
       "planBlank": "Lead agent's decision: skip the acceptance criteria and go straight to the plan",
       "unknown": "The lead agent attached a decision"
-    }
+    },
+    "equipSuggestByInput": "Because you typed “{{term}}”",
+    "equipSuggestByProject": "Fits this project: {{tags}}",
+    "equipSuggestProjectHint": "View and edit this project's tags",
+    "equipSuggestMoreHint": "More matching installed skills",
+    "equipSuggestMore": "More"
   },
   "plugins": {
     "entryStepFace": "Business face (what · where)",
@@ -848,7 +873,8 @@
     "disableRisk_mcp_resolver": "This is the master switch for MCP: after turning it off, all MCP servers and their tools are unavailable. Applies to new sessions.",
     "disableRisk_skill_resolver": "This is the master switch for skills: after turning it off, no skills are available. Applies to new sessions.",
     "disableRisk_hub_ext_plugin_invoke": "Other capabilities depend on it: after turning it off, the agent can no longer call tools provided by plugins (e.g. the tools used for creating skills or MCP servers, or by the command center). Applies to new sessions.",
-    "disableRisk_hub_ext_session_context": "Other capabilities depend on it: after turning it off, the agent no longer knows the current session id or the artifact reference format, so pages and images generated in a session may not land in the artifact center automatically. Applies to new sessions."
+    "disableRisk_hub_ext_session_context": "Other capabilities depend on it: after turning it off, the agent no longer knows the current session id or the artifact reference format, so pages and images generated in a session may not land in the artifact center automatically. Applies to new sessions.",
+    "howToUse": "How to use"
   },
   "nativeMcp": {
     "title": "Native MCP services",
@@ -1365,12 +1391,18 @@
   },
   "fontSize": {
     "title": "Font",
-    "ui": "System UI",
-    "prose": "Content",
-    "small": "S",
-    "medium": "M",
-    "large": "L",
-    "xlarge": "XL"
+    "ui": "Interface",
+    "prose": "Conversation",
+    "small": "Standard",
+    "medium": "Large",
+    "large": "Extra large",
+    "xlarge": "Huge",
+    "hint": "Interface size affects menus, buttons and the sidebar; conversation size affects message text. Text size is global and does not change with the color scheme.",
+    "sample": "Conversation text shows at the size you pick, like this sentence."
+  },
+  "typography": {
+    "title": "Typography",
+    "desc": "Text size is a global appearance preference. Switching color schemes does not change it."
   },
   "theme": {
     "light": "Light",
@@ -1384,7 +1416,139 @@
     "noCustomColors": "No custom color schemes yet",
     "createFirstColor": "Create the first one",
     "ambientLight": "Ambient light",
-    "ambientLightHint": "Two faint glows drift slowly behind the conversation. Leave it off if you prefer a still backdrop."
+    "ambientLightHint": "Two faint glows drift slowly behind the conversation. Leave it off if you prefer a still backdrop.",
+    "cardAria": "Interface preview of \"{{name}}\"",
+    "loadingTheme": "Loading…",
+    "disabledTag": "Disabled",
+    "fallbackTo": "Disabled, currently falling back to {{theme}}",
+    "enableTheme": "Enable",
+    "enableFailed": "Could not enable: {{reason}}",
+    "contrastWarning": "{{count}} text/background pairs are hard to read",
+    "contrastDetail": "{{name}}: {{ratio}}:1 (needs {{min}}:1)",
+    "densityTitle": "Density",
+    "densityHint": "How tightly rows, buttons and spacing are packed. Sizes only; text size and corner radius stay the same.",
+    "density": {
+      "compact": "Compact",
+      "standard": "Standard",
+      "comfortable": "Comfortable"
+    },
+    "preview": {
+      "newChat": "New chat",
+      "row": "A conversation",
+      "user": "Take a look at this",
+      "assistant": "Sure, taking a look.",
+      "tool": "Read file",
+      "done": "Done",
+      "running": "Running",
+      "send": "Send",
+      "link": "a link",
+      "composer": "Type something…"
+    },
+    "wiz": {
+      "nameLabel": "Theme name",
+      "namePlaceholder": "e.g. Forest",
+      "nameRequired": "Enter a theme name",
+      "modeTitle": "Base tone",
+      "modeDark": "Dark",
+      "modeLight": "Light",
+      "accent": "Accent color",
+      "tint": "Background tint",
+      "tintNone": "Gray",
+      "tintFull": "Tinted",
+      "presets": "Start from a look",
+      "tabSeed": "Colors",
+      "tabAdvanced": "Advanced",
+      "tabBg": "Background image",
+      "tabCss": "Custom CSS",
+      "livePreview": "Live preview",
+      "advancedHint": "Change any value. Any text/background pair that is hard to read is marked in red, with a suggested value.",
+      "contrastLow": "{{pair}}: contrast {{ratio}}:1, needs {{min}}:1",
+      "contrastAllGood": "Every text/background pair reads clearly.",
+      "useSuggestion": "Use suggested {{value}}",
+      "resetVar": "Reset to derived value",
+      "invalidValues": "{{count}} values are not valid colors. Fix them before saving.",
+      "pickImage": "Choose a background image",
+      "imageTypes": "Supports jpg / png / webp",
+      "removeImage": "Remove background image",
+      "imageFit": "Fit",
+      "fitCover": "Cover",
+      "fitContain": "Contain",
+      "fitRepeat": "Tile",
+      "imageOpacity": "Background image opacity: {{value}}%",
+      "cssHint": "CSS appended to the theme stylesheet. It only applies while this theme is active.",
+      "created": "Theme \"{{name}}\" created",
+      "createdHint": "Select it on the Appearance page to apply",
+      "gotIt": "Got it",
+      "preset": {
+        "forest": "Forest",
+        "ocean": "Ocean",
+        "amber": "Amber",
+        "violet": "Violet",
+        "paper": "Paper",
+        "graphite": "Graphite"
+      },
+      "group": {
+        "surface": "Surfaces",
+        "text": "Text",
+        "line": "Lines",
+        "interaction": "Interaction",
+        "action": "Accent",
+        "state": "Status",
+        "chat": "Messages",
+        "compose": "Composer and code"
+      },
+      "token": {
+        "color-background": "App background",
+        "color-layer-0": "Sidebar",
+        "color-layer-1": "Panel",
+        "color-layer-2": "Header bar",
+        "color-layer-3": "Search bar",
+        "color-layer-4": "Content area",
+        "color-foreground": "Primary text",
+        "color-muted-foreground": "Secondary text",
+        "color-caption": "Caption text",
+        "border-l1": "Line, faintest",
+        "border-l2": "Line, controls",
+        "border-l3": "Line, popovers",
+        "border-l4": "Line, strong",
+        "color-border": "Default border",
+        "color-input": "Input border",
+        "interactive-bg-hover": "Hover fill",
+        "interactive-bg-active": "Selected fill",
+        "control-fill": "Fill",
+        "control-fill-hover": "Fill on hover",
+        "color-primary": "Accent (button fill)",
+        "color-primary-ink": "Accent (text)",
+        "color-primary-foreground": "Text on accent",
+        "color-ring": "Focus ring",
+        "state-ok": "Success (fill)",
+        "state-ok-ink": "Success (text)",
+        "state-warn": "Warning (fill)",
+        "state-warn-ink": "Warning (text)",
+        "state-err": "Error (fill)",
+        "state-err-ink": "Error (text)",
+        "message-user-bg": "Your message (fill)",
+        "message-user-fg": "Your message (text)",
+        "message-assistant-bg": "Reply (fill)",
+        "message-thinking-bg": "Thinking (fill)",
+        "composer-fill": "Composer",
+        "code-bg": "Code block"
+      }
+    },
+    "contrast": {
+      "body": "Primary text / background",
+      "muted": "Secondary text / background",
+      "caption": "Caption text / background",
+      "ink": "Accent text / background",
+      "bubble": "Bubble text / bubble fill",
+      "onPrimary": "Button text / button fill",
+      "okInk": "Success text / background",
+      "warnInk": "Warning text / background",
+      "errInk": "Error text / background",
+      "onOk": "Text on success fill",
+      "onWarn": "Text on warning fill",
+      "onErr": "Text on error fill"
+    }
   },
   "fileViewer": {
     "openFile": "Open file",
@@ -1642,7 +1806,8 @@
     "imageOutputBadge": "Image output",
     "commandExpandLines": "Expand ({{count}} more lines)",
     "commandExpand": "Expand",
-    "commandCollapse": "Collapse"
+    "commandCollapse": "Collapse",
+    "fullOutputUnsaved": "Output was too long and the full output could not be saved: {{reason}}"
   },
   "turnGroup": {
     "worked": "Worked",
@@ -1716,7 +1881,8 @@
     "video": "Video production",
     "data": "Data analysis",
     "content": "Content creation",
-    "custom": "Custom"
+    "custom": "Custom",
+    "general": "General"
   },
   "chat": {
     "pluginCreatePrefill": "I want to create a plugin: {{text}}\nPlease read the jishu-plugin-authoring skill first, confirm key design points with me, then start implementing."
@@ -1843,7 +2009,11 @@
     "installedUnknown": "Status unknown",
     "installedUnreadable": "Can't tell which plugins are installed right now",
     "installedStale": "Couldn't refresh the installed list; showing the last known state",
-    "bundleBusyAnother": "Another install is still in progress. You can install this batch once it finishes."
+    "bundleBusyAnother": "Another install is still in progress. You can install this batch once it finishes.",
+    "guideSummaryTitle": "{{count}} items installed",
+    "recommendByProjectTags": "Fits this project: {{tags}}",
+    "recommendByScene": "By scene: {{scene}}",
+    "bundleComplete": "Fully installed"
   },
   "onboarding": {
     "initTitle": "Preparing your agent",
@@ -1892,7 +2062,12 @@
     "rtMethodInstaller": "online installer",
     "rtOpenDownload": "Open download page",
     "recBundles": "Starter bundles",
-    "installedUnknown": "Can't tell what's already installed right now, so nothing is pre-selected. Already-installed items won't be installed again."
+    "installedUnknown": "Can't tell what's already installed right now, so nothing is pre-selected. Already-installed items won't be installed again.",
+    "equipSwitchTitle": "Turn on plugin recommendations",
+    "equipSwitchNote": "Off by default. When on: new conversations recommend plugins related to the current project; the agent checks on the first message whether plugins are needed; the agent tags the project. Every recommendation states its basis, and tags can be reviewed later under Plugin recommendations",
+    "recScenePlugins": "Plugins for this scene",
+    "recGeneralPlugins": "General plugins (optional)",
+    "goConfig": "Set up API key"
   },
   "menuPage": {
     "close": "Close"
@@ -2156,7 +2331,43 @@
     "installConfirm": "Needs confirmation",
     "installedUnreadable": "Couldn't read the installed list; nothing was installed",
     "installResultUnknown": "Couldn't confirm the installation result; it was not marked as installed",
-    "installRefUnknown": "Unrecognized item; nothing was installed"
+    "installRefUnknown": "Unrecognized item; nothing was installed",
+    "cfgEnabledNote": "Off by default. When on: new conversations recommend plugins related to the current project; the agent checks on the first message whether plugins are needed; the agent tags the project. Every recommendation states its basis, and tags can be reviewed and edited here",
+    "cfgInputBarDescProject": "In a new conversation, suggest plugins above the input based on the current project and what you type",
+    "cfgMarketZoneDescProject": "The plugin market shows a recommendation based on the most recently opened project",
+    "recommendPending": "Preparing plugin recommendations…",
+    "basisOfficial": "Official",
+    "basisTested": "Tested",
+    "basisSkillhub": "Skill market score {{n}}",
+    "basisSkillhubPlain": "Skill market score",
+    "basisGithub": "GitHub ★{{n}}",
+    "basisGithubPlain": "GitHub stars",
+    "basisWeekly": "{{n}} weekly downloads",
+    "basisWeeklyPlain": "Weekly downloads",
+    "tagSourceFile": "Detected from files",
+    "tagSourceAgent": "Agent",
+    "tagSourceManual": "Manual",
+    "viaRecommendCard": "Conversation recommendation",
+    "viaInputBar": "Input bar suggestion",
+    "viaMarketZone": "Market recommendation",
+    "viaOnboarding": "Setup wizard",
+    "viaManual": "Installed manually",
+    "myScenesTitle": "My scenes",
+    "myScenesDesc": "The market's recommendation row is ordered by them; without a project, recommendations fall back to the scene; the setup wizard restores them when reopened",
+    "originsTitle": "Recent install sources",
+    "originsDesc": "Where each item was installed from",
+    "originsEmpty": "No installs yet",
+    "profileLoadFailed": "Could not read this project's tags",
+    "profileTitle": "Project profile",
+    "profileDesc": "Recommendations in new conversations match these tags. The tech stack detected from files refreshes every time the project is opened; the agent adds what the project is for during conversations",
+    "profileEmpty": "No project tags yet. Open a new conversation in a project and it will show up here",
+    "profileProjectPicker": "Choose project",
+    "profileNoTags": "This project has no tags yet",
+    "profileRemoveTag": "Remove tag {{tag}}",
+    "profileRemovedLabel": "Removed (no longer used): ",
+    "profileAddPlaceholder": "Add a tag, e.g. video editing",
+    "profileAddTag": "Add tag",
+    "profileAddButton": "Add"
   },
   "commandCenter": {
     "title": "Command Center",
@@ -2389,6 +2600,26 @@
       "broken": "This plan card's content couldn't be read",
       "raw": "Show original text"
     },
+    "stepExecutors": {
+      "executor": "Runs with: {{agent}}",
+      "default": "Default ({{name}})",
+      "more": "More actions",
+      "switch": "Change executor",
+      "close": "Collapse",
+      "planHint": "Every step starts on the default executor and can be switched per step; steps that have not started can still be changed after execution begins",
+      "resetAll": "Reset all to default",
+      "planFailedTitle": "No plan was produced",
+      "retryPlan": "Retry",
+      "planStatusFallback": "The plan request did not complete",
+      "mode": "Executor mode",
+      "modeUnified": "Single executor",
+      "modeUnifiedHint": "All steps use the same agent",
+      "modePerStep": "Per-step executors",
+      "modePerStepHint": "Choose an agent for each step once the plan is ready",
+      "executorAsDefaultHint": "Used as the default for every step; switch individual steps once the plan is ready",
+      "autoRunOffForPerStep": "Tasks with per-step executors need an agent chosen for each step first, so they never start right away",
+      "actionPending": "Reading the lead agent's decision…"
+    },
     "actionNote": {
       "name": "Lead agent's decisions",
       "description": "Lead agent's decisions: the lead agent's instructions to the engine (how to do a step, adjust the plan, plan the next batch, set the acceptance criteria) appear as one line in the conversation"
@@ -2461,12 +2692,32 @@
     "new": "New branch",
     "namePlaceholder": "Branch name, e.g. feature/xxx",
     "create": "Create & switch",
-    "busyTurn": "Turn in progress (any session in this project, including background tasks) — switching, creating and pulling are paused",
+    "busyTurn": "Turn in progress (any session in this project, including background tasks) — switching, creating, pulling, and turning a worktree on or off are paused",
     "readFailed": "Could not read branch info",
     "failWhat": {
       "switch": "Couldn't switch branch",
       "create": "Couldn't create the branch",
-      "pull": "Couldn't pull updates"
+      "pull": "Couldn't pull updates",
+      "worktreeAdd": "Couldn't set up the worktree",
+      "worktreeRemove": "Couldn't stop and clean up"
+    },
+    "worktree": {
+      "title": "Worktree",
+      "use": "Use a worktree for this conversation",
+      "useHint": "With this on, the conversation works in its own worktree and leaves your main folder untouched.",
+      "existingSession": "A conversation that has already started can't move to a worktree. Turn this on when starting a new conversation.",
+      "unsupported": "This agent can't work in a worktree.",
+      "path": "Worktree: {{path}}",
+      "branch": "Branch: {{name}}",
+      "detached": "detached HEAD (no branch)",
+      "readyHint": "This new conversation will run in this worktree. If you change your mind, stop and clean it up.",
+      "stopHint": "The conversation goes back to your main folder and the worktree folder is deleted. It is kept if it has uncommitted changes.",
+      "stop": "Stop & clean up",
+      "stopped": "Stopped. The conversation runs in your main folder again.",
+      "cleared": "Cleaned up. This new conversation runs in your main folder.",
+      "kept": "The conversation is back in your main folder, but the worktree wasn't removed:",
+      "dirty": "The worktree has uncommitted changes, so it was kept. Commit or stash them and try again, or delete the folder yourself.",
+      "readFailed": "Could not read worktree info"
     },
     "fail": {
       "exists": {
@@ -2512,6 +2763,10 @@
       "notFound": {
         "why": "No commit or branch goes by that name.",
         "how": "Check the name for typos."
+      },
+      "emptyRepo": {
+        "why": "This repository has no commits yet, so there is nothing to build a worktree from.",
+        "how": "Make the first commit, then turn this on."
       }
     }
   },
@@ -2519,7 +2774,7 @@
     "closeTitle": "Close Jishu Hub?",
     "closeDesc": "Minimizing to the tray keeps the app running in the background, so ongoing chats and tasks continue. Click the tray icon to bring the window back.",
     "closeRemember": "Remember my choice",
-    "closeRememberHint": "You can change this later under Manage → Appearance → Window.",
+    "closeRememberHint": "You can change this later under Manage → Appearance & Typography → Window.",
     "closeTray": "Minimize to tray",
     "closeQuit": "Quit",
     "trayUnavailable": "The tray icon couldn't be created on this machine, so you can only quit, or cancel and keep using the app.",
@@ -2536,5 +2791,74 @@
     "quitDescStepsResume": "Quitting stops the following immediately. Task steps in the list resume automatically on the next launch (you can turn this off on the Command Center card in Plugins); plain conversation turns do not:",
     "quitWait": "Keep waiting",
     "quitAnyway": "Quit anyway"
+  },
+  "shortcuts": {
+    "listGroup": "Session list",
+    "listMove": "Move up and down the session list",
+    "listOpen": "Open the session you are on",
+    "composerGroup": "Input box",
+    "send": "Send the message",
+    "newline": "Insert a line break",
+    "history": "When the box is empty or the caret is at the start of the first line, step through messages you sent before",
+    "suggestGroup": "While the suggestion list above the input box is open",
+    "suggestMove": "Move between suggestions",
+    "suggestAccept": "Fill the input box with the selected suggestion",
+    "suggestClose": "Dismiss the suggestion list",
+    "globalGroup": "Everywhere",
+    "tab": "Move to the next / previous control",
+    "skip": "From the top of the page: the first stop is “Skip to main content”; press Enter to jump to the input box",
+    "commandPalette": "Open the command palette to find a plugin by name",
+    "save": "Save what you are editing (memory and instruction editors)",
+    "escape": "Close the open menu, popover or preview"
+  },
+  "sessionHandoff": {
+    "switchAgent": "Switch agent",
+    "switchFailed": "Couldn't switch agent",
+    "busyHint": "Replying — wait for this turn to finish or stop it before switching",
+    "finishedSegmentHint": "This is a finished segment of that conversation — go back to its current session to switch agents",
+    "current": "Current",
+    "usedBefore": "Used earlier",
+    "reason": {
+      "notInstalled": "Not installed",
+      "notForTasks": "Not available in tasks"
+    },
+    "error": {
+      "busy": "Replying — wait for this turn to finish or stop it before switching",
+      "unusable": "This agent can't be switched to right now",
+      "stepRunning": "This step is still running — interrupt it before redoing it with another agent",
+      "sameExecutor": "Pick an agent different from the current one to redo this step"
+    },
+    "group": {
+      "turns": "{{count}} turns",
+      "expand": "Show this part",
+      "collapse": "Hide this part",
+      "openOriginal": "Open the original session"
+    },
+    "card": {
+      "switched": "Switched from {{from}} to {{to}} · {{time}}",
+      "switchedBack": "Switched back from {{from}} to {{to}} · {{time}}",
+      "show": "What was sent to it",
+      "contentTitle": "What was sent to it at this switch",
+      "recordFile": "Session record file",
+      "revealRecord": "Show the session record file in its folder"
+    },
+    "history": {
+      "attempt": "Run {{n}}",
+      "title": "Execution history",
+      "replaced": "replaced",
+      "viewSession": "View session"
+    },
+    "redo": {
+      "button": "Redo with another agent",
+      "executor": "Agent",
+      "reason": "What was wrong",
+      "reasonPlaceholder": "Optional",
+      "confirm": "Redo",
+      "currentOption": "{{name}} (current agent)",
+      "noCandidates": "No other usable agent"
+    },
+    "previousExecutor": {
+      "previous": "Previously: {{previous}}"
+    }
   }
 }

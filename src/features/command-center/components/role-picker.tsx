@@ -59,7 +59,7 @@ export function RolePicker({
           className={cn(
             "flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
             dispatcher
-              ? "bg-primary/10 text-primary"
+              ? "bg-primary/10 text-primary-ink"
               : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
           )}
           aria-hidden="true"

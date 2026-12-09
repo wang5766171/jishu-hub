@@ -440,9 +440,10 @@ form = "theme"                 # 主题外观（兜底值，非挂载位）
 category = "appearance"        # 归「外观」分类
 
 [theme]
-css = "@file:theme.css"        # 只覆盖公开令牌（见下表）
+css = "@file:theme.css"        # 只覆盖契约里的变量（见下表）
 base = "dark"                  # 基座三档：light/colorful/dark（缺省 dark）
-preview = ["#0a1f14", "#123524", "#e8f5ec"]  # 外观页色卡（背景/面板/文字）
+preview = ["#0a1f14", "#123524", "#e8f5ec"]  # 样式表读不到时外观页退回的色卡（背景/面板/文字）
+contract = 2                   # 主题契约版本（v0.10.1 起写 2；不写 = v1，照常生效）
 
 [render]
 mount = "app-theme"            # 全局外观挂载（无 source、无 component——
@@ -467,13 +468,27 @@ mount = "app-theme"            # 全局外观挂载（无 source、无 component
 }
 ```
 
-**公开令牌契约**（只许覆盖这些；两段命名并存别写错）：
+**主题契约 v2**（v0.10.1；按角色分组，只许覆盖这些——单一事实源在仓库
+`src/features/theme/contract.ts`，以它为准；没写的键从基座继承，不必写全）：
 
-| 用途 | 变量 |
+| 组 | 变量 |
 |---|---|
-| 全局底 | `--color-background` |
-| 层级面 | `--color-layer-0` ~ `--color-layer-4` |
-| 气泡 | `--message-user-bg` / `--message-assistant-bg` / `--message-thinking-bg`（无前缀） |
+| 底色与层级 | `--color-background` / `--color-layer-0` ~ `--color-layer-4` |
+| 文字 | `--color-foreground` / `--color-muted-foreground` / `--color-caption` |
+| 描边 | `--border-l1` ~ `--border-l4` / `--color-border` / `--color-input` |
+| 交互态 | `--interactive-bg-hover` / `--interactive-bg-active` / `--control-fill` / `--control-fill-hover` |
+| 强调色 | `--color-primary`（实心底）/ `--color-primary-ink`（文字）/ `--color-primary-foreground` / `--color-ring` |
+| 状态色 | `--state-ok` / `--state-warn` / `--state-err` 及各自的 `-ink` |
+| 消息 | `--message-user-bg` / `--message-user-fg` / `--message-assistant-bg` / `--message-thinking-bg`（无 `--color-` 前缀） |
+| 输入区与代码块 | `--composer-fill` / `--code-bg` |
+
+上面示例只写了 v1 的那 9 个变量，照样有效。字号**不在契约里**（它是全局外观偏好，
+在设置页「排版」里调）；样式表里的 `font-size` 不会被当主题的一部分。
+原料层变量（样式表里 `--static-` 开头的）不进契约，写了也不保证生效。
+强调色的 fill / ink 是两个角色：中间明度的强调色当实心按钮底时黑字白字都不够看，
+把「落在底色上的强调文字」交给 `--color-primary-ink`（对全局底色对比度 ≥ 4.5）。
+建议用「管理 → 外观 → 新增配色」的向导生成整套映射表（一个强调色派生全部变量、
+自动过对比度检查），再手改。
 
 要点：
 - **背景图资产**：图放插件根目录，css 里写 `url(@file:bg.jpg)`（与清单

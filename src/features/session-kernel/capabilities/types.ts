@@ -142,7 +142,13 @@ export interface SessionComposedManifest {
    *  base = 基座三档（light/colorful/dark，data-theme 属性保留供 variant 工具类），
    *  preview = 选择器色卡。装载走「后端读文件 → 前端内联 <style>」
    * （R3-b：免改 CSP，级联顺序确定在打包 CSS 之后）。 */
-  theme?: { css: string; base?: string; preview?: string[] };
+  /** 需求14 M2（S3 外观能力点）：主题声明段——css 只覆盖公开令牌契约子集
+   *  （单源在 features/theme/contract.ts，v0.10.1 需求1 D-1 起是按角色分组的契约 v2），
+   *  base = 基座三档（light/colorful/dark，data-theme 属性保留供 variant 工具类），
+   *  preview = 选择器色卡。装载走「后端读文件 → 前端内联 <style>」
+   *  （R3-b：免改 CSP，级联顺序确定在打包 CSS 之后）。
+   *  contract = 主题契约版本：向导写 2；没写的是 v1——照常生效，缺的键从基座继承，不迁移。 */
+  theme?: { css: string; base?: string; preview?: string[]; contract?: number };
   action?: ActionDeclaration[];
   config?: ComposedConfigFieldDecl[];
   /** [[agent-tool]] 声明段（6a；可选——缺失即旧行为）。 */

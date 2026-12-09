@@ -51,7 +51,8 @@
     "collapseSidebar": "收起侧栏",
     "expandSidebar": "展开侧栏",
     "railSearch": "搜索会话",
-    "clearSearch": "清空搜索"
+    "clearSearch": "清空搜索",
+    "skipToMain": "跳到主内容"
   },
   "titlebar": {
     "closeProject": "关闭当前项目",
@@ -72,9 +73,12 @@
   },
   "manage": {
     "back": "返回工作区",
-    "groupWorkspace": "工作区",
-    "groupAgent": "智能体设置",
-    "groupSystem": "系统",
+    "navLabel": "管理页导航",
+    "groupProjectsPlugins": "项目与插件",
+    "groupModelsChannels": "模型与渠道",
+    "groupInstructionsMemory": "指令与记忆",
+    "groupAppearanceTypography": "外观与排版",
+    "groupAdvanced": "高级",
     "menuModels": "模型设置",
     "menuBehavior": "行为与权限",
     "menuTemplates": "配置模版",
@@ -94,7 +98,10 @@
     "onboardingDesc": "安装引导包含智能体引擎安装与运行环境（Node.js / npm / Git）检查，以及插件与技能推荐。",
     "onboardingReopen": "重新运行安装引导",
     "menuRecommend": "插件推荐",
-    "groupMemory": "记忆与指令",
+    "menuWindow": "窗口",
+    "pageDescWindow": "关闭窗口时怎么处理",
+    "menuShortcuts": "快捷键",
+    "pageDescShortcuts": "界面上的键盘操作",
     "menuMemoryInstruction": "个性化指令",
     "menuMemoryEvolve": "记忆与进化"
   },
@@ -165,6 +172,7 @@
     "path": "路径：",
     "sessions": "会话数",
     "lastActive": "最后活跃",
+    "neverActive": "还没有会话",
     "claudeMd": "CLAUDE.md",
     "moreActions": "更多操作",
     "viewSessions": "查看会话",
@@ -196,6 +204,7 @@
     "agents": "归属智能体",
     "viewAllAgents": "查看全部智能体",
     "collapseAgents": "收起",
+    "viewAllTags": "展开其余 {{count}} 个标签",
     "exitManagement": "退出管理",
     "management": "管理",
     "clearFilter": "清除筛选",
@@ -207,6 +216,13 @@
   },
   "sessions": {
     "regularConversations": "常规会话",
+    "pinnedGroup": "置顶",
+    "groupToday": "今天",
+    "groupYesterday": "昨天",
+    "groupThisWeek": "本周",
+    "groupEarlier": "更早",
+    "pin": "置顶",
+    "unpin": "取消置顶",
     "thinkingLevel": {
       "title": "思考深度",
       "hint": "调整模型的思考（推理）深度；部分模型仅支持其中几档，会自动就近生效",
@@ -452,6 +468,10 @@
     "renderedByPlugin": "由插件渲染：{{name}}（{{id}}）",
     "unreadFailed": "有失败结果未读",
     "unreadDone": "有完成结果未读",
+    "waitingOnYou": "有事项等你处理",
+    "waitingPill": "等你处理 · {{count}}",
+    "waitingPillHint": "这个会话里有 {{count}} 件事等你回答，点一下定位",
+    "sessionsWaitingBadge": "{{count}} 个会话里有事等你处理",
     "scrollToBottom": "滚动到底部",
     "stagingDrag": "拖动调整顺序",
     "imageOnlyEditHint": "补充文字重发将不再携带原图片，需要图片请重新上传",
@@ -468,7 +488,12 @@
       "plan": "主智能体的决定：验收标准——{{acceptance}}",
       "planBlank": "主智能体的决定：不填验收标准，直接出方案",
       "unknown": "主智能体附带了一个决定"
-    }
+    },
+    "equipSuggestByInput": "因为你输入了“{{term}}”",
+    "equipSuggestByProject": "适合这个项目：{{tags}}",
+    "equipSuggestProjectHint": "查看和修改这个项目的标签",
+    "equipSuggestMoreHint": "还有对得上的已装技能",
+    "equipSuggestMore": "更多"
   },
   "plugins": {
     "entryStepFace": "业务形态（做什么·在哪用）",
@@ -845,7 +870,8 @@
     "disableRisk_mcp_resolver": "这是 MCP 服务的总开关：关了以后所有 MCP 服务和它们提供的工具都不可用。对新开的会话生效。",
     "disableRisk_skill_resolver": "这是技能的总开关：关了以后所有技能都不可用。对新开的会话生效。",
     "disableRisk_hub_ext_plugin_invoke": "别的能力依赖它：关了以后，插件提供的工具智能体都调不到（比如创建技能、创建 MCP、指挥台用到的工具）。对新开的会话生效。",
-    "disableRisk_hub_ext_session_context": "别的能力依赖它：关了以后，智能体不知道当前会话号和产物引用格式，会话里生成的页面、图片可能不会自动进产物中心。对新开的会话生效。"
+    "disableRisk_hub_ext_session_context": "别的能力依赖它：关了以后，智能体不知道当前会话号和产物引用格式，会话里生成的页面、图片可能不会自动进产物中心。对新开的会话生效。",
+    "howToUse": "怎么用"
   },
   "nativeMcp": {
     "title": "原生 MCP 服务",
@@ -1362,12 +1388,18 @@
   },
   "fontSize": {
     "title": "字体",
-    "ui": "系统 UI",
+    "ui": "界面",
     "prose": "会话内容",
-    "small": "小",
-    "medium": "中",
-    "large": "大",
-    "xlarge": "特大"
+    "small": "标准",
+    "medium": "大",
+    "large": "特大",
+    "xlarge": "最大",
+    "hint": "界面字号管菜单、按钮和侧栏；会话内容管消息正文。字号是全局的，不随配色走。",
+    "sample": "会话内容按你选的字号显示，就像这一句。"
+  },
+  "typography": {
+    "title": "排版",
+    "desc": "字号是全局的外观偏好，换配色不会改字号。"
   },
   "theme": {
     "light": "浅色",
@@ -1381,7 +1413,139 @@
     "noCustomColors": "还没有自定义配色",
     "createFirstColor": "创建第一个配色",
     "ambientLight": "氛围光",
-    "ambientLightHint": "会话内容区的背景里有两团很淡的光在慢慢漂。喜欢画面安安静静的就关着。"
+    "ambientLightHint": "会话内容区的背景里有两团很淡的光在慢慢漂。喜欢画面安安静静的就关着。",
+    "cardAria": "「{{name}}」的界面预览",
+    "loadingTheme": "装载中…",
+    "disabledTag": "已禁用",
+    "fallbackTo": "已禁用，当前回落到{{theme}}",
+    "enableTheme": "启用",
+    "enableFailed": "启用失败：{{reason}}",
+    "contrastWarning": "有 {{count}} 处文字和底色看不清",
+    "contrastDetail": "{{name}}：{{ratio}}:1（要求 {{min}}:1）",
+    "densityTitle": "界面密度",
+    "densityHint": "行、按钮和间距的紧凑程度。只改尺寸，字号和圆角不变。",
+    "density": {
+      "compact": "紧凑",
+      "standard": "标准",
+      "comfortable": "宽松"
+    },
+    "preview": {
+      "newChat": "新对话",
+      "row": "会话",
+      "user": "帮我看一下这个",
+      "assistant": "好的，这就看。",
+      "tool": "读取文件",
+      "done": "完成",
+      "running": "运行中",
+      "send": "发送",
+      "link": "一个链接",
+      "composer": "写点什么…"
+    },
+    "wiz": {
+      "nameLabel": "主题名称",
+      "namePlaceholder": "如：森林绿",
+      "nameRequired": "请输入主题名称",
+      "modeTitle": "底色明暗",
+      "modeDark": "暗色",
+      "modeLight": "浅色",
+      "accent": "强调色",
+      "tint": "底色染色",
+      "tintNone": "纯灰",
+      "tintFull": "带色",
+      "presets": "从一个样子开始",
+      "tabSeed": "配色",
+      "tabAdvanced": "高级",
+      "tabBg": "背景图",
+      "tabCss": "自定义 CSS",
+      "livePreview": "实时预览",
+      "advancedHint": "可以改任何一个变量。哪一对文字和底色看不清会标红，并给出建议值。",
+      "contrastLow": "{{pair}}：对比度 {{ratio}}:1，要求 {{min}}:1",
+      "contrastAllGood": "每一对文字和底色都够看。",
+      "useSuggestion": "用建议值 {{value}}",
+      "resetVar": "恢复派生值",
+      "invalidValues": "有 {{count}} 个值不是合法的颜色，改好再保存。",
+      "pickImage": "选择背景图片",
+      "imageTypes": "支持 jpg / png / webp",
+      "removeImage": "移除背景图",
+      "imageFit": "显示方式",
+      "fitCover": "铺满",
+      "fitContain": "适应",
+      "fitRepeat": "平铺",
+      "imageOpacity": "背景图不透明度：{{value}}%",
+      "cssHint": "追加到主题样式表后面的 CSS，只在这个主题生效时起作用。",
+      "created": "主题「{{name}}」已创建",
+      "createdHint": "到「外观」页选中它即可生效",
+      "gotIt": "知道了",
+      "preset": {
+        "forest": "森林绿",
+        "ocean": "海洋蓝",
+        "amber": "暖棕",
+        "violet": "紫罗兰",
+        "paper": "米白",
+        "graphite": "石墨"
+      },
+      "group": {
+        "surface": "底色与层级",
+        "text": "文字",
+        "line": "描边",
+        "interaction": "交互态",
+        "action": "强调色",
+        "state": "状态色",
+        "chat": "消息",
+        "compose": "输入区与代码块"
+      },
+      "token": {
+        "color-background": "全局底色",
+        "color-layer-0": "侧栏",
+        "color-layer-1": "面板",
+        "color-layer-2": "顶栏",
+        "color-layer-3": "搜索栏",
+        "color-layer-4": "内容区",
+        "color-foreground": "主文字",
+        "color-muted-foreground": "次要文字",
+        "color-caption": "说明文字",
+        "border-l1": "描边 · 最淡",
+        "border-l2": "描边 · 控件",
+        "border-l3": "描边 · 浮层",
+        "border-l4": "描边 · 强调",
+        "color-border": "默认边框",
+        "color-input": "输入框边框",
+        "interactive-bg-hover": "悬停底色",
+        "interactive-bg-active": "选中底色",
+        "control-fill": "填充",
+        "control-fill-hover": "悬停填充",
+        "color-primary": "强调色（按钮底）",
+        "color-primary-ink": "强调色（文字）",
+        "color-primary-foreground": "强调色底上的字",
+        "color-ring": "焦点环",
+        "state-ok": "成功（底）",
+        "state-ok-ink": "成功（文字）",
+        "state-warn": "警告（底）",
+        "state-warn-ink": "警告（文字）",
+        "state-err": "错误（底）",
+        "state-err-ink": "错误（文字）",
+        "message-user-bg": "你的消息（底）",
+        "message-user-fg": "你的消息（文字）",
+        "message-assistant-bg": "回复（底）",
+        "message-thinking-bg": "思考过程（底）",
+        "composer-fill": "输入区",
+        "code-bg": "代码块"
+      }
+    },
+    "contrast": {
+      "body": "正文 / 底色",
+      "muted": "次要文字 / 底色",
+      "caption": "说明文字 / 底色",
+      "ink": "强调文字 / 底色",
+      "bubble": "气泡文字 / 气泡底",
+      "onPrimary": "按钮字 / 按钮底",
+      "okInk": "成功文字 / 底色",
+      "warnInk": "警告文字 / 底色",
+      "errInk": "错误文字 / 底色",
+      "onOk": "成功底上的字",
+      "onWarn": "警告底上的字",
+      "onErr": "错误底上的字"
+    }
   },
   "fileViewer": {
     "openFile": "打开文件",
@@ -1639,7 +1803,8 @@
     "imageOutputBadge": "图片输出",
     "commandExpandLines": "展开（还有 {{count}} 行）",
     "commandExpand": "展开",
-    "commandCollapse": "收起"
+    "commandCollapse": "收起",
+    "fullOutputUnsaved": "输出太长，完整输出未能保存：{{reason}}"
   },
   "turnGroup": {
     "worked": "已工作",
@@ -1713,7 +1878,8 @@
     "video": "视频制作",
     "data": "数据分析",
     "content": "内容创作",
-    "custom": "自定义"
+    "custom": "自定义",
+    "general": "通用"
   },
   "chat": {
     "pluginCreatePrefill": "我想创建一个插件：{{text}}\n请先阅读 jishu-plugin-authoring 技能，与我确认关键设计点后开始实现。"
@@ -1840,7 +2006,11 @@
     "installedUnknown": "状态未知",
     "installedUnreadable": "暂时无法判断哪些插件已安装",
     "installedStale": "没能刷新已安装清单，显示的是上一次的结果",
-    "bundleBusyAnother": "还有别的安装正在进行，完成后才能安装这一批"
+    "bundleBusyAnother": "还有别的安装正在进行，完成后才能安装这一批",
+    "guideSummaryTitle": "装好了 {{count}} 件",
+    "recommendByProjectTags": "适合这个项目：{{tags}}",
+    "recommendByScene": "按场景：{{scene}}",
+    "bundleComplete": "已装齐"
   },
   "onboarding": {
     "initTitle": "正在准备你的智能体",
@@ -1889,7 +2059,12 @@
     "rtMethodInstaller": "在线安装包",
     "rtOpenDownload": "打开下载页手动更新",
     "recBundles": "入门套装",
-    "installedUnknown": "暂时无法判断哪些已经安装，没有默认勾选；已安装的不会重复安装"
+    "installedUnknown": "暂时无法判断哪些已经安装，没有默认勾选；已安装的不会重复安装",
+    "equipSwitchTitle": "开启插件推荐",
+    "equipSwitchNote": "默认关闭。打开后：新对话会按当前项目的类型推荐相关插件；智能体会在第一条消息时判断是否需要插件；智能体会给项目打标签。每条推荐都写明依据，之后可以在「插件推荐」里查看和修改",
+    "recScenePlugins": "本场景插件",
+    "recGeneralPlugins": "通用插件（可选）",
+    "goConfig": "去配置 API Key"
   },
   "menuPage": {
     "close": "关闭"
@@ -2153,7 +2328,43 @@
     "installConfirm": "需确认",
     "installedUnreadable": "无法读取已安装清单，本次未安装",
     "installResultUnknown": "安装结果无法确认，未记为已安装",
-    "installRefUnknown": "无法识别这个安装项，本次未安装"
+    "installRefUnknown": "无法识别这个安装项，本次未安装",
+    "cfgEnabledNote": "默认关闭。打开后：新对话会按当前项目的类型推荐相关插件；智能体会在第一条消息时判断是否需要插件；智能体会给项目打标签。每条推荐都写明依据，标签可以在这里查看和修改",
+    "cfgInputBarDescProject": "新对话时在输入框上方按当前项目和你输入的内容给出插件建议",
+    "cfgMarketZoneDescProject": "插件市场按最近打开的项目展示推荐组合",
+    "recommendPending": "正在整理插件推荐…",
+    "basisOfficial": "官方",
+    "basisTested": "实测",
+    "basisSkillhub": "技能市场评分 {{n}}",
+    "basisSkillhubPlain": "技能市场评分",
+    "basisGithub": "GitHub ★{{n}}",
+    "basisGithubPlain": "GitHub 星数",
+    "basisWeekly": "周下载 {{n}}",
+    "basisWeeklyPlain": "周下载量",
+    "tagSourceFile": "文件识别",
+    "tagSourceAgent": "智能体",
+    "tagSourceManual": "手工",
+    "viaRecommendCard": "会话推荐卡",
+    "viaInputBar": "输入框建议条",
+    "viaMarketZone": "市场推荐区",
+    "viaOnboarding": "安装引导",
+    "viaManual": "手动安装",
+    "myScenesTitle": "我的场景",
+    "myScenesDesc": "插件市场的推荐行按它排序，没有项目时按场景给推荐；重开安装引导时回填",
+    "originsTitle": "最近安装来源",
+    "originsDesc": "每件是从哪里装上的",
+    "originsEmpty": "还没有安装记录",
+    "profileLoadFailed": "读不到这个项目的标签",
+    "profileTitle": "项目画像",
+    "profileDesc": "新对话的推荐按这里的标签匹配。文件认出的技术栈每次打开项目自动更新，智能体在会话里补上项目是做什么的",
+    "profileEmpty": "还没有项目的标签——打开一个项目的新对话后，这里会出现它",
+    "profileProjectPicker": "选择项目",
+    "profileNoTags": "这个项目还没有标签",
+    "profileRemoveTag": "移除标签 {{tag}}",
+    "profileRemovedLabel": "已移除（不再当依据）：",
+    "profileAddPlaceholder": "加一个标签，比如：视频剪辑",
+    "profileAddTag": "加标签",
+    "profileAddButton": "添加"
   },
   "commandCenter": {
     "title": "任务指挥台",
@@ -2386,6 +2597,26 @@
       "broken": "这张方案卡片的内容读不出来",
       "raw": "查看原文"
     },
+    "stepExecutors": {
+      "executor": "执行：{{agent}}",
+      "default": "默认（{{name}}）",
+      "more": "更多操作",
+      "switch": "换执行者",
+      "close": "收起",
+      "planHint": "每一步默认用默认执行者，可以逐步切换；开始执行后，还没开始的步骤也能换",
+      "resetAll": "全部恢复默认",
+      "planFailedTitle": "没有拿到方案",
+      "retryPlan": "重试",
+      "planStatusFallback": "出方案没有拿到结果",
+      "mode": "执行者方式",
+      "modeUnified": "统一执行者",
+      "modeUnifiedHint": "所有步骤用同一个执行智能体",
+      "modePerStep": "分步指定执行者",
+      "modePerStepHint": "方案出来后为每一步选执行智能体",
+      "executorAsDefaultHint": "作为每一步的默认执行者，方案出来后可以逐步切换",
+      "autoRunOffForPerStep": "分步指定的任务要先为每一步选执行者，方案出来后不会直接开始执行",
+      "actionPending": "正在读取主智能体的决定…"
+    },
     "actionNote": {
       "name": "主智能体的决定",
       "description": "主智能体的决定：主智能体给引擎的指示（第几步怎么做、调整方案、安排下一批、定验收标准）在会话里写成一句话"
@@ -2458,12 +2689,32 @@
     "new": "新建分支",
     "namePlaceholder": "分支名，如 feature/xxx",
     "create": "创建并切换",
-    "busyTurn": "回合进行中（本项目里的任何会话，含后台任务），暂时不能切换分支、新建或拉取",
+    "busyTurn": "回合进行中（本项目里的任何会话，含后台任务），暂时不能切换分支、新建、拉取，也不能打开或停用 Worktree",
     "readFailed": "读取分支信息失败",
     "failWhat": {
       "switch": "切换分支失败",
       "create": "新建分支失败",
-      "pull": "拉取更新失败"
+      "pull": "拉取更新失败",
+      "worktreeAdd": "启用工作树失败",
+      "worktreeRemove": "停用并清理失败"
+    },
+    "worktree": {
+      "title": "Worktree",
+      "use": "本次使用 Worktree",
+      "useHint": "打开后，这个对话在一个独立的工作树里改代码，不动你的主目录。",
+      "existingSession": "已经开始的对话不能改用工作树；想用的话，新建对话时打开这个开关。",
+      "unsupported": "这家智能体不支持在工作树里跑。",
+      "path": "工作树：{{path}}",
+      "branch": "分支：{{name}}",
+      "detached": "游离 HEAD（没有分支）",
+      "readyHint": "这个新对话会在这个工作树里运行；现在不想用了，可以停用并清理。",
+      "stopHint": "停用后这个对话回到主目录，工作树目录会被删除；里面有没提交的改动时不会删。",
+      "stop": "停用并清理",
+      "stopped": "已停用，这个对话回到主目录里运行。",
+      "cleared": "已清理，这个新对话在主目录里运行。",
+      "kept": "会话已经回到主目录，但工作树没有删掉：",
+      "dirty": "工作树里有没提交的改动，没有删。先提交或暂存这些改动，再清理；也可以手动删除这个目录。",
+      "readFailed": "读取工作树信息失败"
     },
     "fail": {
       "exists": {
@@ -2509,6 +2760,10 @@
       "notFound": {
         "why": "找不到这个名字对应的提交或分支。",
         "how": "确认名字没有写错。"
+      },
+      "emptyRepo": {
+        "why": "这个仓库还没有任何提交，建不出工作树。",
+        "how": "先提交一次，再打开这个开关。"
       }
     }
   },
@@ -2516,7 +2771,7 @@
     "closeTitle": "要关闭 Jishu Hub 吗？",
     "closeDesc": "最小化到托盘后程序继续在后台运行，正在进行的对话和任务不会中断；点托盘图标可以叫回窗口。",
     "closeRemember": "记住我的选择",
-    "closeRememberHint": "记住了以后可以在「管理 → 外观 → 窗口」里改。",
+    "closeRememberHint": "记住了以后可以在「管理 → 外观与排版 → 窗口」里改。",
     "closeTray": "最小化到托盘",
     "closeQuit": "直接退出",
     "trayUnavailable": "这台机器上建不出托盘图标，现在只能直接退出，或者取消后继续用。",
@@ -2533,5 +2788,74 @@
     "quitDescStepsResume": "退出后下面这些会立刻中断。其中的任务步骤下次启动会自动接着跑（可在插件中心「任务指挥台」卡里关掉）；普通会话的回合不会接着跑：",
     "quitWait": "继续等待",
     "quitAnyway": "仍然退出"
+  },
+  "shortcuts": {
+    "listGroup": "会话列表",
+    "listMove": "在会话列表里上下移动",
+    "listOpen": "打开停着的那条会话",
+    "composerGroup": "输入框",
+    "send": "发送消息",
+    "newline": "换行",
+    "history": "输入框空着、或光标在第一行开头时，翻看之前发过的消息",
+    "suggestGroup": "输入框上方的建议列表打开时",
+    "suggestMove": "在建议之间移动",
+    "suggestAccept": "把选中的那条填进输入框",
+    "suggestClose": "收起建议列表",
+    "globalGroup": "全局",
+    "tab": "移到下一个 / 上一个控件",
+    "skip": "从页面开头按：第一站是「跳到主内容」，回车直接落到输入框",
+    "commandPalette": "打开命令面板，按名字找插件",
+    "save": "保存正在编辑的内容（记忆、指令这几页的编辑区）",
+    "escape": "关掉开着的菜单、浮层和预览"
+  },
+  "sessionHandoff": {
+    "switchAgent": "切换智能体",
+    "switchFailed": "切换智能体失败",
+    "busyHint": "正在回复，先等这一轮结束或先停止再切换",
+    "finishedSegmentHint": "这是那段对话里已经结束的一段，要换智能体请回到那段对话当前的会话里",
+    "current": "当前",
+    "usedBefore": "之前用过",
+    "reason": {
+      "notInstalled": "还没有安装",
+      "notForTasks": "任务里不能用"
+    },
+    "error": {
+      "busy": "正在回复，先等这一轮结束或先停止再切换",
+      "unusable": "这个智能体现在不能切换过去",
+      "stepRunning": "这一步还在执行，要先打断它再换执行者重做",
+      "sameExecutor": "换执行者重做要选一个和现在不同的执行者"
+    },
+    "group": {
+      "turns": "{{count}} 轮",
+      "expand": "展开这一段",
+      "collapse": "收起这一段",
+      "openOriginal": "在它里面查看原始会话"
+    },
+    "card": {
+      "switched": "已从 {{from}} 切到 {{to}} · {{time}}",
+      "switchedBack": "已从 {{from}} 切回 {{to}} · {{time}}",
+      "show": "这次发给它的内容",
+      "contentTitle": "这次切换发给它的内容",
+      "recordFile": "会话记录文件",
+      "revealRecord": "打开会话记录文件所在位置"
+    },
+    "history": {
+      "attempt": "第 {{n}} 次",
+      "title": "执行历史",
+      "replaced": "被替换",
+      "viewSession": "查看会话"
+    },
+    "redo": {
+      "button": "换执行者重做",
+      "executor": "换成",
+      "reason": "不满意的地方",
+      "reasonPlaceholder": "可以不写",
+      "confirm": "重做",
+      "currentOption": "{{name}}（当前执行者）",
+      "noCandidates": "没有别的可用执行者"
+    },
+    "previousExecutor": {
+      "previous": "之前：{{previous}}"
+    }
   }
 }

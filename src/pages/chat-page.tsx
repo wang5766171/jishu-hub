@@ -102,6 +102,8 @@ import { useSessionSelection, type ReloadSessionMessages } from "./use-session-s
 import { useChatScroll } from "./use-chat-scroll";
 import { commitEnterSession, useSearchLens, type SearchLensInput } from "./use-search-lens";
 import { clearUnread, useUnreadClearedOnView } from "@/features/session-kernel/session-unread";
+import { usePublishSessionWaiting, waitingFromQueues } from "@/features/session-kernel/session-waiting";
+import { SessionWaitingPill, locateWaitingPanel } from "@/components/sessions/session-waiting-pill";
 // 给用户看的报错：去掉机器前缀与括号里的英文原文（原话仍进控制台与日志）
 import { userFacingError } from "@/lib/user-facing-error";
 import { retryDotState } from "@/lib/retry-reason";
@@ -1492,6 +1494,7 @@ export function ChatPage({
   const {
     pendingApprovals,
     setPendingApprovals,
+    pendingInteractions,
     setPendingInteractions,
     approvalResolving,
     activeApproval,
@@ -1510,6 +1513,14 @@ export function ChatPage({
       })),
     [pendingApprovals],
   );
+
+  // v0.10.1 需求1 C-8：哪个会话里有几件事等用户回答——登记给会话列表的行首灯、项目标签的
+  // 状态灯、会话头的标记、指挥台左栏「会话工作区」入口的角标（见 session-waiting；页面卸载时自动撤掉）。
+  const waitingMap = useMemo(
+    () => waitingFromQueues(pendingApprovals, pendingInteractions),
+    [pendingApprovals, pendingInteractions],
+  );
+  usePublishSessionWaiting(waitingMap);
 
   const dataHubRef = useRef<SessionDataHub | null>(null);
   if (!dataHubRef.current) dataHubRef.current = new SessionDataHub();
@@ -1881,7 +1892,7 @@ export function ChatPage({
               <span className="text-sm">{t("sessions.noProject")}</span>
               <button
                 onClick={onSwitchProject}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-primary hover:bg-primary/10 transition-fast font-medium"
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-primary-ink hover:bg-primary/10 transition-fast font-medium"
               >
                 <span className="leading-none pt-[1px]">{t("sessions.switchProject")}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -1904,6 +1915,8 @@ export function ChatPage({
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-medium text-sm truncate">{displayName}</span>
                   <span className="text-2xs text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
+                  {/* v0.10.1 需求1 C-8：这个会话里有事等你回答时，头上挂一枚标记，点一下定位到那张卡。 */}
+                  <SessionWaitingPill sessionId={selectedSession} onLocate={() => locateWaitingPanel()} />
                 </div>
                 <div className="flex items-center gap-1">
                   <Button

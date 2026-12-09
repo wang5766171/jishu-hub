@@ -124,7 +124,7 @@ export function IconPicker({
               className={cn(
                 "flex h-9 w-9 items-center justify-center rounded-md border transition-colors",
                 value === key
-                  ? "border-primary bg-primary/10 text-primary"
+                  ? "border-primary bg-primary/10 text-primary-ink"
                   : "border-transparent text-muted-foreground hover:border-l3 hover:bg-hover hover:text-foreground",
               )}
             >

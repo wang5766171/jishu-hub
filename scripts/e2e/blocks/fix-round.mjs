@@ -84,28 +84,48 @@ export async function pickInjectableTool(ctx) {
 export async function reloadIntoSession(ctx, { shortId, keyword }) {
   const { app, page } = ctx;
   await page.reload({ waitUntil: "domcontentloaded" });
-  const back = page.getByRole("button", { name: "返回工作区", exact: true });
+  const back = page.getByRole("button", { name: /^(返回工作区|Back to workspace)/ });
   await expect(app.composer().or(back).first()).toBeVisible({ timeout: 30000 });
   if (await back.isVisible().catch(() => false)) await back.click();
   await expect(app.composer()).toBeVisible({ timeout: 15000 });
+  await searchSidebarAndOpen(ctx, { shortId, keyword, when: "重载后" });
+}
+
+/**
+ * 在侧栏搜索框里搜 keyword、点开要的那个会话、按会话头短 id 校验落点（读错会话会产生假缺陷）。
+ * 调用方先回到工作区。整页刚重载、或刚从管理页回来时，会话清单要重新读：分组标题的计数先写着「–」，
+ * 这时搜出来的行数是 0——所以要等清单读到（计数变成数字）再搜，等结果出来再点。
+ * 2026-12-09 晚四类提示的用例两处撞上：重载后搜了 16 秒都是 0 行（那时清单还停在「–」）；
+ * 切到英文再回工作区后固定等 1.2 秒就读结果，读到 0 行（开发实例跑久了变慢，清单读得比 1.2 秒久）。
+ */
+export async function searchSidebarAndOpen(ctx, { shortId, keyword, when = "" }) {
+  const { app, page } = ctx;
+  await expect
+    .poll(async () => /\(\d+\)/.test((await page.locator('[data-sidebar-group="sessions"]').first().textContent().catch(() => "")) || ""), { timeout: 30000 })
+    .toBe(true);
   const box = app.sidebar().locator("input").first();
   await box.fill(keyword);
   const rows = app.sidebar().locator("button.flex-col.items-start");
   // 先等搜索把列表过滤完（防抖 + 异步）再动手：没过滤完时点到的不是要找的那一行，
   // 会打开别的会话，后面的落点校验跟着错位。
+  // 0 行不算「稳定」：清单还没读到的那一下就是 0 行（分组标题的计数写着「–」），
+  // 把 0 → 0 当稳定等于只等了不到一秒就动手。
   let last = -1;
   let stableRounds = 0;
   for (let i = 0; i < 40 && stableRounds < 2; i++) {
     await app.sleep(400);
     const n = await rows.count();
-    if (n === last) stableRounds += 1;
+    if (n > 0 && n === last) stableRounds += 1;
     else {
       stableRounds = 0;
       last = n;
     }
   }
   const names = (await rows.allTextContents()).map((s) => s.trim());
-  if (!names.length) throw new Error(`重载后搜索「${keyword}」没有找到会话`);
+  if (!names.length) {
+    const title = (await page.locator('[data-sidebar-group="sessions"]').first().textContent().catch(() => "")).trim();
+    throw new Error(`${when}搜索「${keyword}」没有找到会话（分组标题：「${title}」）`);
+  }
   // 只在过滤结果里点：会话行文本 = 标题 + 时间，标题不含正文关键词时越短越可能是目标
   const order = names.map((_, i) => i).sort((a, b) => names[a].length - names[b].length).slice(0, 5);
   let head = null;
@@ -116,7 +136,7 @@ export async function reloadIntoSession(ctx, { shortId, keyword }) {
     if (head && head.id === shortId) break;
   }
   await box.fill("");
-  if (!head || head.id !== shortId) throw new Error(`重载后未能回到会话 ${shortId}（会话头：${JSON.stringify(head)}；候选：${JSON.stringify(names.slice(0, 5))}）`);
+  if (!head || head.id !== shortId) throw new Error(`${when}未能回到会话 ${shortId}（会话头：${JSON.stringify(head)}；候选：${JSON.stringify(names.slice(0, 5))}）`);
 }
 
 /** 卸载本场景包装上的扩展（已装源差集），核对回到基线。返回逐项结果。 */

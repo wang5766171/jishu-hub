@@ -22,7 +22,7 @@ import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { backToWorkspaceButton, pickChatModel, restoreChinese, settleWorkspace, switchToEnglish } from "./common-v0100.mjs";
 import { growCompactableSession, startCompaction, waitCompactionDone } from "./compact.mjs";
-import { reloadIntoSession } from "./fix-round.mjs";
+import { reloadIntoSession, searchSidebarAndOpen } from "./fix-round.mjs";
 import { manageAgentIdOf, openBehaviorPageOfJishu, waitUntil } from "./v0101-ui.mjs";
 
 /** Pi 设置里 notices 下的四个键（和界面、后端同序）。 */
@@ -151,26 +151,14 @@ async function setNoticesAndSave(ctx, want) {
 /**
  * 不重载页面回到指定会话（中英文界面下都认）：回工作区 → 侧栏搜索缩到这个会话 → 逐行点开、
  * 按会话头短 id 校验落点（读错会话会产生假缺陷）。要「重开会话」（读会话文件）用 reloadIntoSession。
+ * 搜和点走 searchSidebarAndOpen：刚从管理页回来时会话清单要重新读，固定等一会儿再读结果会读到 0 行。
  */
 async function openSessionByKeyword(ctx, { shortId, keyword }) {
   const { app, page } = ctx;
   const back = backToWorkspaceButton(page);
   if (await back.isVisible().catch(() => false)) await back.first().click({ timeout: 5000 }).catch(() => {});
   await app.ensureWorkspace();
-  const box = app.sidebar().locator("input").first();
-  await box.fill(keyword);
-  await app.sleep(1200);
-  const rows = app.sidebar().locator("button.flex-col.items-start");
-  const count = await rows.count();
-  let head = null;
-  for (let i = 0; i < Math.min(count, 5); i++) {
-    await rows.nth(i).click();
-    await app.sleep(500);
-    head = await app.sessionHeader();
-    if (head && head.id === shortId) break;
-  }
-  await box.fill("");
-  if (!head || head.id !== shortId) throw new Error(`侧栏搜「${keyword}」没能回到会话 ${shortId}（会话头：${JSON.stringify(head)}；候选 ${count} 行）`);
+  await searchSidebarAndOpen(ctx, { shortId, keyword, when: "回到工作区后" });
 }
 
 /**

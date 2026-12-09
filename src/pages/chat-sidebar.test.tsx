@@ -7,7 +7,7 @@
 import i18n from "@/i18n";
 import fs from "node:fs";
 import path from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
@@ -17,6 +17,8 @@ import type { Session, SessionSearchResult } from "@/types";
 
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn(async () => false) }));
 vi.mock("@/features/session-kernel/session-unread", () => ({ useSessionUnread: () => ({}) }));
+const waiting = vi.hoisted(() => ({ map: {} as Record<string, { approvals: number; interactions: number }> }));
+vi.mock("@/features/session-kernel/session-waiting", () => ({ useSessionWaiting: () => waiting.map }));
 vi.mock("@/features/session-kernel/plugins/registry", () => ({ useEnabledSessionPlugins: () => new Set<string>() }));
 vi.mock("@/features/session-kernel/shell/menu-page", () => ({ requestMenuPage: vi.fn() }));
 vi.mock("@/features/session-kernel/capabilities/composition/loader", () => ({
@@ -204,5 +206,49 @@ describe("会话侧栏 · 会话清单还没读到的那一下（8 镜头的加�
   it("会话页把「清单读到了没有」告诉侧栏：清单第一次读到之前是「还没读到」（源码守卫）", () => {
     const source = fs.readFileSync(path.resolve(__dirname, "chat-page.tsx"), "utf8");
     expect(source).toContain("sessionsLoaded={sessions !== null}");
+  });
+});
+
+/** 有事等你回答的会话（权限审批 / 智能体的提问）在行首点黄点——v0.10.1 需求1 C-8。 */
+describe("会话侧栏 · 有事等你回答的会话——C-8", () => {
+  afterEach(() => {
+    waiting.map = {};
+    cleanup();
+  });
+
+  const lightOf = (name: string) => row(name).querySelector("[data-row-light]");
+
+  it("会话里有事等你回答：行首是黄点，悬停写「有事项等你处理」；别的会话的行没有点", () => {
+    waiting.map = { s1: { approvals: 0, interactions: 1 } };
+    mount();
+    expect(lightOf("创建r2-steps")?.getAttribute("data-row-light")).toBe("waiting");
+    expect(lightOf("创建r2-steps")?.getAttribute("title")).toBe("有事项等你处理");
+    expect(lightOf("身份询问")).toBeNull();
+  });
+
+  it("黄点压过「进行中」的蓝点；正在看的会话也点着", () => {
+    waiting.map = { s1: { approvals: 1, interactions: 0 } };
+    mount({ streamingSessionIds: ["s1"], selectedSession: "s1" });
+    expect(lightOf("创建r2-steps")?.getAttribute("data-row-light")).toBe("waiting");
+  });
+
+  it("答了以后（登记没了）行首回到原样：进行中又是蓝点", () => {
+    mount({ streamingSessionIds: ["s1"] });
+    expect(lightOf("创建r2-steps")?.getAttribute("data-row-light")).toBe("running");
+  });
+
+  it("英文界面下悬停是英文", async () => {
+    waiting.map = { s1: { approvals: 0, interactions: 2 } };
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+    try {
+      mount();
+      expect(lightOf("创建r2-steps")?.getAttribute("title")).toBe("Waiting for you");
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh");
+      });
+    }
   });
 });

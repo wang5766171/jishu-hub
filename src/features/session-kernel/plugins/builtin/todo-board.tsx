@@ -173,7 +173,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
         {task.status === "completed" ? (
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />
         ) : task.status === "in_progress" ? (
-          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />
         ) : (
           <span
             className={cn(
@@ -205,7 +205,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
           {completed.length}/{visible.length}
         </span>
         {state.subagentsRunning > 0 && (
-          <span className="ml-auto inline-flex items-center gap-1 font-medium text-primary">
+          <span className="ml-auto inline-flex items-center gap-1 font-medium text-primary-ink">
             <Loader2 className="h-3 w-3 animate-spin" />
             {tr("sessionPlugins.todoBoard.agents", "{{n}} 个子代理执行中").replace(
               "{{n}}",

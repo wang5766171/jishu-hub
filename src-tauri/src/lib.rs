@@ -537,6 +537,9 @@ pub fn run() {
             commands::settings::set_ambient_light,
             commands::settings::load_font_sizes,
             commands::settings::save_font_sizes,
+            // v0.10.1 需求1 D-7：界面密度（外观页三选一，全局外观偏好）。
+            commands::settings::load_density,
+            commands::settings::save_density,
             // v0.10.0 需求7：关闭窗口 / 托盘 / 退出。
             commands::window_lifecycle::window_close_behavior_get,
             commands::window_lifecycle::window_close_behavior_set,

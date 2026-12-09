@@ -126,7 +126,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
                   </span>
                   <span className="min-w-0 flex-1 truncate font-medium">{head.entry.file}</span>
                   {justWritten.has(baseName(head.entry.file)) && (
-                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs text-primary" data-memory-just-written>
+                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs text-primary-ink" data-memory-just-written>
                       {t("memory.dialogPanelJustWritten")}
                     </span>
                   )}
@@ -172,7 +172,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
                 <div className="flex items-center gap-1.5 text-xs">
                   <span className="min-w-0 flex-1 truncate font-medium">{item.summary || t("memory.dialogPanelNoSummary")}</span>
                   {recent.addedPinId === item.id && (
-                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs text-primary" data-memory-just-pinned>
+                    <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs text-primary-ink" data-memory-just-pinned>
                       {t("memory.dialogPanelJustPinned")}
                     </span>
                   )}

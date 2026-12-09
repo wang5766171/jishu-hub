@@ -43,10 +43,11 @@ const LIGHT_CLASS: Record<TabLight, string> = {
   running: "bg-blue-500",
   done: "bg-emerald-500",
   failed: "bg-red-500",
+  waiting: "bg-amber-500",
 };
 
 /** 状态灯谁更要紧：挤出视野的标签有好几个亮着时，那一头只点一个点，点最要紧的。 */
-const LIGHT_RANK: Record<TabLight, number> = { done: 0, running: 1, failed: 2 };
+const LIGHT_RANK: Record<TabLight, number> = { done: 0, running: 1, failed: 2, waiting: 3 };
 
 /** 标签条两头的情况：还藏没藏着标签、藏着的里面最要紧的一盏灯。 */
 export interface TabStripEdges {

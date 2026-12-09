@@ -65,7 +65,7 @@ export function ActiveModelCard({
       <span
         className={cn(
           "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-          current ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+          current ? "bg-primary/10 text-primary-ink" : "bg-muted text-muted-foreground",
         )}
       >
         <Box className="h-4 w-4" />
@@ -121,7 +121,7 @@ export function ActiveModelCard({
         <button
           type="button"
           onClick={onEmptyAction}
-          className="mt-2 w-full rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary transition-fast hover:bg-primary/20"
+          className="mt-2 w-full rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary-ink transition-fast hover:bg-primary/20"
         >
           {emptyActionLabel}
         </button>
@@ -157,7 +157,7 @@ export function ActiveModelCard({
                   type="button"
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
-                    active ? "bg-primary/10 text-primary" : "hover:bg-hover",
+                    active ? "bg-primary/10 text-primary-ink" : "hover:bg-hover",
                   )}
                   onClick={() => {
                     onSelect?.(o.value);

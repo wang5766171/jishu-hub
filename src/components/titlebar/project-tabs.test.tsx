@@ -102,6 +102,8 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
       ["running", "bg-blue-500"],
       ["done", "bg-emerald-500"],
       ["failed", "bg-red-500"],
+      // v0.10.1 需求1 C-8：那个项目的会话里有事等用户回答 = 黄点
+      ["waiting", "bg-amber-500"],
     ];
     for (const [light, cls] of cases) {
       cleanup();

@@ -125,6 +125,19 @@ pub(crate) fn save_font_sizes(
     hub::save_font_sizes(&font_size_base, &font_size_prose).map_err(|e| e.to_string())
 }
 
+// v0.10.1 需求1 D-7：界面密度（外观页三选一；state.json 持久化，没设置过 = 标准）。
+// 返回存下来之后的值；不合法的档位落盘前就报错。
+#[tauri::command]
+pub(crate) fn load_density() -> Result<Option<String>, String> {
+    hub::load_density().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn save_density(density: String) -> Result<String, String> {
+    hub::save_density(&density).map_err(|e| e.to_string())?;
+    Ok(density)
+}
+
 #[tauri::command]
 pub(crate) fn get_app_dir() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

@@ -92,7 +92,7 @@ export function CapabilityHubPopover({ entries, onPick, onClose, lead, anchor }:
                 className={cn(
                   "flex h-15 flex-col items-center justify-center gap-1 rounded-lg border transition-colors",
                   entry.active
-                    ? "border-primary/40 bg-primary/10 text-primary"
+                    ? "border-primary/40 bg-primary/10 text-primary-ink"
                     : "border-l1 text-muted-foreground hover:bg-hover hover:text-foreground",
                 )}
               >
@@ -115,7 +115,7 @@ export function CapabilityHubPopover({ entries, onPick, onClose, lead, anchor }:
         </span>
         <button
           type="button"
-          className="text-2xs text-primary/90 transition-colors hover:text-primary"
+          className="text-2xs text-primary-ink/90 transition-colors hover:text-primary-ink"
           onClick={() => {
             onClose();
             openManagePage("plugins");

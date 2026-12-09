@@ -39,6 +39,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useCommandCenter } from "../use-command-center";
 import { openCommandCenterSettings } from "../open-settings";
+import { useSessionWaiting, waitingSessionCount } from "@/features/session-kernel/session-waiting";
 import { TaskList } from "./task-list";
 
 export function CommandCenterSidebar({
@@ -58,6 +59,9 @@ export function CommandCenterSidebar({
   const cc = useCommandCenter();
   const [query, setQuery] = useState("");
   const iconAction = "h-3.5 w-3.5 shrink-0 text-[var(--icon-action)]";
+  // v0.10.1 需求1 C-8：有几个会话里有事等用户回答——「会话工作区」入口的角标。
+  // 和「任务指挥台」入口上「需要你处理」的任务数分开数（那边是任务层面的事）。
+  const waitingSessions = waitingSessionCount(useSessionWaiting());
   return (
     <WorkspaceSidebarRoot collapsed={collapsed} mode="tasks">
       <SidebarHeaderBlock>
@@ -101,8 +105,9 @@ export function CommandCenterSidebar({
               entry="sessions"
               icon={<MessagesSquare className={iconAction} aria-hidden="true" />}
               label={t("commandCenter.sessionWorkspace")}
-              title={t("commandCenter.sessionWorkspace")}
+              title={waitingSessions > 0 ? t("sessions.sessionsWaitingBadge", { count: waitingSessions }) : t("commandCenter.sessionWorkspace")}
               onClick={onOpenSessions}
+              badgeCount={waitingSessions}
             />
           </div>
         </SidebarEntriesBlock>

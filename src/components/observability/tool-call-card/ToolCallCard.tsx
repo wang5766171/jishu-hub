@@ -11,7 +11,8 @@ import { SearchBody } from "./bodies/SearchBody";
 import { OtherBody } from "./bodies/OtherBody";
 import { matchToolResultRenderer } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
 import { useFileViewer } from "@/components/file-viewer";
-import { ChevronDown, ChevronRight, FileSearch } from "lucide-react";
+import { ChevronDown, ChevronRight, FileSearch, TriangleAlert } from "lucide-react";
+import { fullOutputUnsavedReason } from "./full-output-note";
 import { buildDiffPreview, getToolPath } from "@/lib/text-preview";
 import { useCommandExpanded } from "./command-expand-state";
 
@@ -125,6 +126,8 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
   const { openViewer } = useFileViewer();
   const { t } = useTranslation();
   const diff = call.kind === "file_edit" || call.kind === "file_write" ? buildDiffPreview(call.input) : null;
+  // v0.10.1 需求1 C-7：输出被截断、完整输出又没存下来的原因——卡片的脚注，收起时也看得见。
+  const fullOutputError = fullOutputUnsavedReason(call.details);
   // v0.8.0 需求2 Phase 1：位置优先取渲染意图（归一化层提取），
   // 缺失（历史数据）回退输入解析。
   const viewPath = call.view?.locations?.[0]?.path;
@@ -275,6 +278,16 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
       {expanded && (
         <div data-call-body="" className="border-t border-l1 px-3 py-2">
           <ToolCallCardBody call={call} />
+        </div>
+      )}
+
+      {fullOutputError !== null && (
+        <div
+          data-full-output-unsaved=""
+          className="flex items-start gap-1.5 border-t border-l1 px-3 py-1.5 text-2xs text-muted-foreground"
+        >
+          <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+          <span className="min-w-0 break-all">{t("tools.fullOutputUnsaved", { reason: fullOutputError })}</span>
         </div>
       )}
     </div>

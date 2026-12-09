@@ -417,7 +417,7 @@ export function BoardHub() {
           }}
           className={cn(
             BOARD_HUB_BUTTON_CLASS,
-            activePlugin && "border-primary/40 bg-primary/10 text-primary"
+            activePlugin && "border-primary/40 bg-primary/10 text-primary-ink"
           )}
         >
           <ActiveIcon className="h-4 w-4" />
@@ -455,13 +455,13 @@ export function BoardHub() {
                 className={cn(
                   "flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
                   attentionOpen
-                    ? "border-primary/40 bg-primary/10 text-primary"
+                    ? "border-primary/40 bg-primary/10 text-primary-ink"
                     : "border-l1 text-foreground hover:bg-hover",
                 )}
               >
                 <Bell className="h-3.5 w-3.5 shrink-0" />
                 <span className="flex-1 text-2xs font-medium">{attentionTitle}</span>
-                <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary">
+                <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary-ink">
                   {attentionCount}
                 </span>
               </button>

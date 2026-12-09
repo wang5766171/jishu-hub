@@ -299,7 +299,7 @@ export function CliPluginChangeCard() {
     >
       <div className="flex flex-col gap-3 p-5" data-cli-change-card="">
         <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <RefreshCw className="h-4 w-4 text-primary" />
+          <RefreshCw className="h-4 w-4 text-primary-ink" />
           {t("cliChange.title", "命令行修改了插件状态")}
         </div>
         <div className="flex max-h-40 flex-col gap-1 overflow-y-auto text-xs text-muted-foreground">

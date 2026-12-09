@@ -59,7 +59,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Package className="h-5 w-5 text-primary" />
+              <Package className="h-5 w-5 text-primary-ink" />
               {agent.display_name}
             </DialogTitle>
           </DialogHeader>
@@ -109,7 +109,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Terminal className="h-5 w-5 text-primary" />
+            <Terminal className="h-5 w-5 text-primary-ink" />
             安装 {agent.display_name}
           </DialogTitle>
         </DialogHeader>

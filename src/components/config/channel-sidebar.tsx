@@ -72,7 +72,7 @@ export function ChannelSidebar({
                 className={cn(
                   "group/channel flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-fast",
                   directSelected
-                    ? "border border-primary/60 bg-primary/10 font-medium text-primary ring-1 ring-primary/30"
+                    ? "border border-primary/60 bg-primary/10 font-medium text-primary-ink ring-1 ring-primary/30"
                     : "border border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
                 )}
               >
@@ -103,7 +103,7 @@ export function ChannelSidebar({
                     className={cn(
                       "group/channel flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-fast",
                       isSelected
-                        ? "border border-primary/60 bg-primary/10 font-medium text-primary ring-1 ring-primary/30"
+                        ? "border border-primary/60 bg-primary/10 font-medium text-primary-ink ring-1 ring-primary/30"
                         : "border border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
                     )}
                   >

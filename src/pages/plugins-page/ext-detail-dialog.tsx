@@ -28,7 +28,7 @@ export function renderExtDetailDialog(deps: ExtDetailDialogDeps) {
             <>
               <DialogHeader>
                 <DialogTitle className="flex items-start gap-2">
-                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-primary/70" />
+                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink/70" />
                   <span className="min-w-0 break-all">{extDetailMeta.name}</span>
                 </DialogTitle>
               </DialogHeader>

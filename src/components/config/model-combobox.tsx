@@ -90,7 +90,7 @@ export function ModelCombobox({
                 className={cn(
                   "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs",
                   o.value === value
-                    ? "bg-primary/10 text-primary"
+                    ? "bg-primary/10 text-primary-ink"
                     : "hover:bg-hover",
                 )}
                 onClick={() => {

@@ -201,7 +201,7 @@ export function FloatingSessionView() {
           <div className="flex flex-col gap-1 min-w-0 w-full">
             {toolName && (
               <div className="flex items-center gap-1.5">
-                <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />
+                <Loader2 className="h-3 w-3 animate-spin text-primary-ink shrink-0" />
                 <span className="text-xs text-foreground font-medium truncate">{toolName}</span>
               </div>
             )}
@@ -210,7 +210,7 @@ export function FloatingSessionView() {
             )}
             {!toolName && !lastText && (
               <div className="flex items-center gap-1.5">
-                <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />
+                <Loader2 className="h-3 w-3 animate-spin text-primary-ink shrink-0" />
                 <span className="text-xs text-muted-foreground">{t("sessions.thinkingDots")}</span>
               </div>
             )}

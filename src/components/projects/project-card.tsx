@@ -1,8 +1,8 @@
 import { Card, CardContent } from "@/components/ui/card";
-import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash, Brain } from "lucide-react";
+import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash, Brain, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef, type KeyboardEvent } from "react";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { requestProjectSection } from "@/features/memory/project-section-nav";
 import type { Project, ProjectMeta } from "@/types";
@@ -43,6 +43,39 @@ export function ProjectCard({
   // 点外面关、按 Esc 关（v0.10.1 需求1 A2-2）
   useDismiss(menuRef, menuOpen, () => setMenuOpen(false));
 
+  /** 用键盘打开菜单（在「更多操作」上按 ↓）：菜单画出来以后焦点放进第一项。 */
+  const focusMenuOnOpen = useRef(false);
+  useEffect(() => {
+    if (!menuOpen || !focusMenuOnOpen.current) return;
+    focusMenuOnOpen.current = false;
+    menuRef.current?.querySelector<HTMLButtonElement>("[data-project-menu-item]")?.focus();
+  }, [menuOpen]);
+
+  /**
+   * 菜单这一块（触发钮 + 菜单）上的 ↑ / ↓：没开时 ↓ 开菜单并停到第一项；开着时在三项之间走
+   *（焦点在触发钮上就进菜单，在菜单项上就挪到下一项 / 上一项，到头绕回另一头）。回车照常是点它。
+   * 菜单项还是普通的按钮（不改成 menuitem 角色）：界面自动化和既有用例都是按「按钮」找它们的。
+   */
+  const handleMenuKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    if (!menuOpen) {
+      focusMenuOnOpen.current = true;
+      setMenuOpen(true);
+      return;
+    }
+    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-project-menu-item]")];
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      at < 0
+        ? event.key === "ArrowDown"
+          ? 0
+          : items.length - 1
+        : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+    items[next]?.focus();
+  };
+
   const handleCardClick = () => {
     if (managementMode) return;
     onEnterChat?.();
@@ -57,7 +90,8 @@ export function ProjectCard({
   return (
     <Card
       className={cn(
-        "relative transition-colors hover:border-primary/50",
+        // 卡片 14px 圆角、不铺投影（v0.10.1 需求1 E-3：圆角和光效走令牌，和别的卡片一个档次）
+        "relative rounded-lg shadow-none transition-colors hover:border-primary/50",
         !managementMode && "cursor-pointer",
         selected && "border-primary ring-1 ring-primary/20"
       )}
@@ -80,7 +114,7 @@ export function ProjectCard({
       )}
       {mergedCount != null && mergedCount > 0 && (
         <div className="absolute top-2 right-2 z-10">
-          <span className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-primary/10 text-primary rounded">
+          <span className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-primary/10 text-primary-ink rounded">
             {t("projects.mergedCount", { count: mergedCount })}
           </span>
         </div>
@@ -92,7 +126,7 @@ export function ProjectCard({
             <h3 className="font-medium truncate">{displayName}</h3>
           </div>
           {!mergedCount && project.has_claude_md && (
-            <FileText className="h-4 w-4 text-green-500 shrink-0" />
+            <FileText className="h-4 w-4 shrink-0 text-[var(--icon-success)]" aria-label={t("projects.claudeMd")} />
           )}
         </div>
         {meta?.custom_name && (
@@ -100,6 +134,22 @@ export function ProjectCard({
             {project.name}
           </p>
         )}
+
+        {/* v0.10.1 需求1 E-3：卡片的主信息——会话数、最后活跃，紧跟在名称下面（原来是小字挤在卡片底部） */}
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-project-stats="">
+          <span className="flex items-center gap-1.5 font-medium text-foreground">
+            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            {t("projects.sessionCount", { count: project.session_count })}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            {t("projects.lastActive")}
+            <span className="truncate text-foreground tabular-nums" title={project.last_active ?? undefined}>
+              {project.last_active ?? t("projects.neverActive")}
+            </span>
+          </span>
+        </div>
+
         {projectAgents.length > 0 ? (
           <div className="mt-2 flex flex-wrap items-center gap-1">
             {visibleAgents.map((agent) => (
@@ -144,7 +194,7 @@ export function ProjectCard({
             {meta.tags.slice(0, 2).map(tag => (
               <span
                 key={tag}
-                className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-secondary text-secondary-foreground rounded cursor-pointer hover:bg-primary/20 hover:text-primary transition-colors"
+                className="inline-flex items-center px-1.5 py-0.5 text-2xs bg-secondary text-secondary-foreground rounded cursor-pointer hover:bg-primary/20 hover:text-primary-ink transition-colors"
                 onClick={(e) => { e.stopPropagation(); onTagClick?.(tag); }}
               >
                 {tag}
@@ -157,17 +207,12 @@ export function ProjectCard({
             )}
           </div>
         )}
-        <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1">
-              <MessageSquare className="h-3 w-3" />
-              {t("projects.sessionCount", { count: project.session_count })}
-            </span>
-            {project.last_active && <span>{project.last_active}</span>}
-          </div>
+        {/* v0.10.1 需求1 E-3：卡片的操作都在这个菜单里（编辑 / 项目记忆 / 进入会话）；管理模式下不出菜单 */}
+        <div className="mt-2 flex items-center justify-end">
           {!managementMode && (
-            <div className="relative" ref={menuRef}>
+            <div className="relative" ref={menuRef} onKeyDown={handleMenuKeys}>
               <button
+                type="button"
                 className="h-6 w-6 flex items-center justify-center rounded hover:bg-hover transition-fast"
                 aria-label={t("projects.moreActions")}
                 title={t("projects.moreActions")}
@@ -178,9 +223,15 @@ export function ProjectCard({
                 <MoreVertical className="h-3.5 w-3.5" />
               </button>
               {menuOpen && (
-                <div className="absolute right-0 bottom-full mb-1 w-28 rounded-lg border border-border bg-card shadow-lg z-20 overflow-hidden">
+                // 菜单项是普通的按钮：界面自动化和既有用例都按「按钮 + 名字」找它们，不换成 menuitem 角色
+                <div
+                  data-project-menu=""
+                  className="absolute bottom-full right-0 z-20 mb-1 w-40 overflow-hidden rounded-md border border-l2 bg-[image:var(--surface-panel)] p-1 shadow-prominent"
+                >
                   <button
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-hover transition-fast"
+                    type="button"
+                    data-project-menu-item=""
+                    className="flex min-h-(--row-h) w-full items-center gap-2 rounded-sm px-2.5 text-left text-xs text-foreground transition-fast hover:bg-hover"
                     onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onClick(); }}
                   >
                     <PencilIcon className="h-3 w-3" />
@@ -189,14 +240,18 @@ export function ProjectCard({
                   {/* v0.10.0 需求1：项目记忆入口——打开项目详情并直接落到记忆页签
                       （请求经 project-section-nav 带给详情面板）。 */}
                   <button
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-hover transition-fast"
+                    type="button"
+                    data-project-menu-item=""
+                    className="flex min-h-(--row-h) w-full items-center gap-2 rounded-sm px-2.5 text-left text-xs text-foreground transition-fast hover:bg-hover"
                     onClick={(e) => { e.stopPropagation(); setMenuOpen(false); requestProjectSection(project.encoded_name, "memory"); onClick(); }}
                   >
                     <Brain className="h-3 w-3" />
                     {t("memory.projectTitle")}
                   </button>
                   <button
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs text-foreground hover:bg-hover transition-fast"
+                    type="button"
+                    data-project-menu-item=""
+                    className="flex min-h-(--row-h) w-full items-center gap-2 rounded-sm px-2.5 text-left text-xs text-foreground transition-fast hover:bg-hover"
                     onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onEnterChat?.(); }}
                   >
                     <MessageSquareText className="h-3 w-3" />

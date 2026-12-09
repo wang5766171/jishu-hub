@@ -1,6 +1,7 @@
 /**
- * v0.10.0 需求7：设置项「关闭窗口时」（挂在「管理 → 外观」页底部的「窗口」组；
- * v0.10.1 信息架构重审前先放这里——代定，可否决）。
+ * v0.10.0 需求7：设置项「关闭窗口时」。
+ * v0.10.1 需求1 E-1：提为和外观平级的一页（pages/window-page.tsx），这一页里不再重复画「窗口」这个组名；
+ * 外观页底部原来那一份已经摘掉（外观页归自定义外观那一部分）。`showGroupTitle` 留着：别处要当「一组设置」画时用得上。
  * 三选一：每次问我 / 最小化到托盘 / 直接退出；换了就存。
  */
 import { useEffect, useState } from "react";
@@ -12,7 +13,7 @@ import { getCloseBehavior, setCloseBehavior, type CloseBehavior } from "./api";
 
 const OPTIONS: ReadonlyArray<CloseBehavior> = ["ask", "tray", "quit"];
 
-export function CloseBehaviorSetting() {
+export function CloseBehaviorSetting({ showGroupTitle = true }: { /** 这一组上面那个「窗口」标题画不画（单独成页时页面标题已经说了）。 */ showGroupTitle?: boolean } = {}) {
   const { t } = useTranslation();
   const [value, setValue] = useState<CloseBehavior | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,8 +52,8 @@ export function CloseBehaviorSetting() {
 
   return (
     <div data-close-behavior-setting="">
-      {/* 和外观页另外两组（「系统配色」「我的配色」）同一个二级标题件 */}
-      <SectionTitle>{t("window.settingsGroup")}</SectionTitle>
+      {/* 和外观页的「系统配色」「我的配色」同一个二级标题件；单独成页时不画（页面标题已经是「窗口」） */}
+      {showGroupTitle && <SectionTitle>{t("window.settingsGroup")}</SectionTitle>}
       <div className="text-sm" id="close-behavior-label">
         {t("window.closeBehaviorLabel")}
       </div>

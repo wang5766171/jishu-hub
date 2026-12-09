@@ -106,7 +106,7 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
                   className={cn(
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     implFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary"
+                      ? "border-primary/60 bg-primary/10 text-primary-ink"
                       : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -130,7 +130,7 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
                   className={cn(
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     sourceFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary"
+                      ? "border-primary/60 bg-primary/10 text-primary-ink"
                       : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -153,7 +153,7 @@ export function renderFilterToolbar(deps: FilterToolbarDeps) {
                   className={cn(
                     "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 transition-colors",
                     formFilter === k
-                      ? "border-primary/60 bg-primary/10 text-primary"
+                      ? "border-primary/60 bg-primary/10 text-primary-ink"
                       : "border-l2 text-muted-foreground hover:text-foreground",
                   )}
                 >

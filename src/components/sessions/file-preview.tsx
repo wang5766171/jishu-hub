@@ -44,7 +44,7 @@ export function FilePreview({ files, onLabelChange, onRemove }: FilePreviewProps
             ) : (
               <div className="w-20 h-20 rounded border bg-muted flex flex-col items-center justify-center gap-1 px-1">
                 {file.localPath ? (
-                  <Link className="h-6 w-6 text-primary/70" />
+                  <Link className="h-6 w-6 text-primary-ink/70" />
                 ) : (
                   <FileText className="h-6 w-6 text-muted-foreground" />
                 )}

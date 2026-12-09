@@ -427,7 +427,7 @@ export function ProviderForm({
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-medium truncate">{t(p.id_label)}</span>
-                    {active && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                    {active && <Check className="h-3.5 w-3.5 text-primary-ink shrink-0" />}
                   </div>
                   {p.models.length > 0 && (
                     <div className="mt-0.5 text-2xs text-muted-foreground truncate">
@@ -495,7 +495,7 @@ export function ProviderForm({
               <button
                 type="button"
                 onClick={() => void invokeCommand("open_url", { url: preset.apiKeyUrl })}
-                className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
+                className="inline-flex items-center gap-1 text-2xs text-primary-ink hover:underline"
               >
                 {t("config.presetGetKey")}
                 <ExternalLink className="h-3 w-3" />
@@ -564,7 +564,7 @@ export function ProviderForm({
                     className={cn(
                       "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors",
                       active
-                        ? "border-primary/60 bg-primary/10 text-primary"
+                        ? "border-primary/60 bg-primary/10 text-primary-ink"
                         : "border-l1 text-muted-foreground hover:border-border",
                     )}
                   >
@@ -586,7 +586,7 @@ export function ProviderForm({
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-2xs transition-colors",
                     active
-                      ? "border-primary/60 bg-primary/10 text-primary"
+                      ? "border-primary/60 bg-primary/10 text-primary-ink"
                       : "border-l1 text-muted-foreground hover:border-border",
                   )}
                 >
@@ -599,7 +599,7 @@ export function ProviderForm({
             {inlineModels.map((m) => (
               <span
                 key={m.id}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/60 bg-primary/10 px-2.5 py-1 font-mono text-2xs text-primary"
+                className="inline-flex items-center gap-1 rounded-full border border-primary/60 bg-primary/10 px-2.5 py-1 font-mono text-2xs text-primary-ink"
               >
                 {m.id}
                 <button
@@ -694,7 +694,7 @@ export function ProviderForm({
                       <button
                         type="button"
                         onClick={() => void invokeCommand("open_url", { url: preset.apiKeyUrl })}
-                        className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
+                        className="inline-flex items-center gap-1 text-2xs text-primary-ink hover:underline"
                       >
                         {t("config.presetGetKey")}
                         <ExternalLink className="h-3 w-3" />

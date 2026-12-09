@@ -26,7 +26,7 @@ const TASK_STATUS_CLASS: Record<TaskStatus, string> = {
   pending: "text-muted-foreground",
   dispatching: "",
   confirming: "",
-  active: "text-primary",
+  active: "text-primary-ink",
   attention: "",
   done: "text-[var(--icon-success)]",
   cancelled: "text-muted-foreground",

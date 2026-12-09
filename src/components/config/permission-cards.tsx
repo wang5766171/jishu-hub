@@ -64,7 +64,7 @@ export function ModeCards({
                 <Icon
                   className={cn(
                     "h-4 w-4 shrink-0",
-                    isActive ? "text-primary" : "text-muted-foreground",
+                    isActive ? "text-primary-ink" : "text-muted-foreground",
                   )}
                 />
               )}
@@ -74,7 +74,7 @@ export function ModeCards({
                   {t("config.permCard.recommended")}
                 </span>
               )}
-              {isActive && <Check className="ml-auto h-3.5 w-3.5 text-primary" />}
+              {isActive && <Check className="ml-auto h-3.5 w-3.5 text-primary-ink" />}
             </div>
             {mode.descKey && (
               <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground">

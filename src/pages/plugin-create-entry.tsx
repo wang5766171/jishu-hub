@@ -205,7 +205,7 @@ export function PluginCreateEntry({
               className="flex flex-col items-start gap-1.5 rounded-xl border border-border bg-muted/20 p-3.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5"
             >
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
-                <c.icon className="h-4.5 w-4.5 text-primary" />
+                <c.icon className="h-4.5 w-4.5 text-primary-ink" />
               </div>
               <span className="text-[13px] font-medium text-foreground">{t(c.titleKey, c.titleFallback)}</span>
               <span className="text-2xs leading-snug text-muted-foreground">{t(c.descKey, c.descFallback)}</span>

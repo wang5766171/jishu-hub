@@ -843,24 +843,25 @@ export const requirement7Cases = [
     id: "R7-CG2",
     name: "设置页「关闭窗口时」三选一：点了落库，整页刷新后回显（结束调回「每次问我」）",
     feature: "关闭到托盘 / 设置",
-    steps: "管理 → 外观 → 窗口组 → 点「最小化到托盘」→ 读后端 → 整页刷新 → 再进外观 → 看选中项 → 点「每次问我」",
+    steps: "管理 → 外观与排版 → 窗口 → 点「最小化到托盘」→ 读后端 → 整页刷新 → 再进窗口页 → 看选中项 → 点「每次问我」",
     expect: "落库为 tray；刷新后选中的仍是托盘；调回后是 ask",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
-      const openAppearance = async () => {
+      // v0.10.1 需求1 E-1：「关闭窗口时」从外观页底部提了出来，成了和外观平级的「窗口」页（在「外观与排版」组里）
+      const openWindowPage = async () => {
         await openManage(ctx);
-        await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
+        await manageMenu(page).getByRole("button", { name: /^窗口/ }).first().click();
       };
-      await openAppearance();
+      await openWindowPage();
       const option = (name) => page.locator("[data-close-behavior-setting]").getByRole("radio", { name });
       await expect(option("每次问我")).toBeVisible({ timeout: 10000 });
       await option("最小化到托盘").check();
       await expect.poll(() => ctx.app.invoke("window_close_behavior_get"), { timeout: 8000 }).toBe("tray");
       await page.reload({ waitUntil: "domcontentloaded" });
-      await openAppearance();
+      await openWindowPage();
       await expect(option("最小化到托盘")).toBeChecked({ timeout: 10000 });
-      await ctx.shot("R7-CG2-设置页窗口组");
+      await ctx.shot("R7-CG2-窗口页");
       await option("每次问我").check();
       await expect.poll(() => ctx.app.invoke("window_close_behavior_get"), { timeout: 8000 }).toBe("ask");
     },
@@ -871,9 +872,9 @@ export const requirement7Cases = [
   },
   {
     id: "R7-CG4",
-    name: "英文态走查：设置页「窗口」组与首次关闭弹窗全英文（只点取消；结束切回中文）",
+    name: "英文态走查：设置页「窗口」页与首次关闭弹窗全英文（只点取消；结束切回中文）",
     feature: "i18n",
-    steps: "切英文 → 管理 → Appearance → 看「窗口」组三个选项 → 回工作区 → 给开发实例的窗口发关闭消息 → 看弹窗 → 点取消",
+    steps: "切英文 → 管理 → Window（v0.10.1 需求1 E-1 起「关闭窗口时」单独成页）→ 看「关闭窗口时」三个选项 → 回工作区 → 给开发实例的窗口发关闭消息 → 看弹窗 → 点取消",
     expect: "设置项与弹窗全是英文；取消后窗口还在。退出确认弹窗要回合在跑才出，英文态没单独走（文字由 i18n 守卫与单测盖住）",
     needs: "none",
     run: async (ctx) => {
@@ -883,14 +884,14 @@ export const requirement7Cases = [
         await ctx.app.invoke("window_close_behavior_set", { behavior: "ask" });
       }
       await switchToEnglish(ctx);
-      await manageMenu(page).getByRole("button", { name: /^Appearance/ }).first().click();
+      await manageMenu(page).getByRole("button", { name: /^Window/ }).first().click();
       const group = page.locator("[data-close-behavior-setting]");
       await expect(group).toBeVisible({ timeout: 10000 });
       for (const name of ["Ask every time", "Minimize to tray", "Quit"]) {
         await expect(group.getByRole("radio", { name })).toBeVisible();
       }
       const groupText = (await group.textContent()).replace(/\s+/g, " ");
-      if (/[\u4e00-\u9fff]/.test(groupText)) throw new Error(`英文态下「窗口」组里有中文：${groupText.slice(0, 160)}`);
+      if (/[\u4e00-\u9fff]/.test(groupText)) throw new Error(`英文态下「窗口」页里有中文：${groupText.slice(0, 160)}`);
       await group.scrollIntoViewIfNeeded();
       await ctx.shot("R7-CG4-英文设置项");
       // 回工作区，真关一次窗口看弹窗
@@ -958,29 +959,35 @@ export const requirement7Cases = [
     id: "R7-CG5",
     name: "外观页的版式：组名是二级标题（比正文大、加粗）、组与组之间留 40 像素",
     feature: "外观页（2026-12-03 用户反馈第 3 条：窗口 / 系统配色的标题比正文还小、上下太挤）",
-    steps: "管理 → 外观 → 量「系统配色」「我的配色」「窗口」的字号与正文比、量组与组之间的间距",
-    expect: "三个组名都是标题（h3）、加粗、字号 > 正文；页面标题比组名再大；相邻两组之间的间距 ≥ 40 像素（2.5rem）",
+    steps: "管理 → 外观 → 量页面上各组（系统配色 / 我的配色 …）组名的字号与正文比、量组与组之间的间距",
+    expect: "「系统配色」「我的配色」的组名都是标题（h3）、加粗、字号 > 正文；页面标题比组名再大；相邻两组之间的间距 ≥ 40 像素（2.5rem）。v0.10.1 需求1 E-1 起「窗口」那一组不在这页了（提成了单独的「窗口」页），这里只量还留在外观页上的组",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
       await openManage(ctx);
       await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
-      await expect(page.locator("[data-close-behavior-setting]")).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('[data-main-region] h2:text-is("外观")')).toBeVisible({ timeout: 15000 });
       const geo = await page.evaluate(() => {
         // 只看内容区：左侧菜单里也有「外观」两个字
-        const content = document.querySelector("[data-close-behavior-setting]").closest(".space-y-10, .space-y-6");
+        const title = [...document.querySelectorAll("[data-main-region] h2")].find((el) => el.textContent.trim() === "外观");
+        const content = title?.closest(".space-y-10, .space-y-6");
+        if (!content) return null;
         const leaf = (text) => [...content.querySelectorAll("*")].find((el) => el.children.length === 0 && el.textContent.trim() === text);
         const font = (el) => parseFloat(getComputedStyle(el).fontSize);
-        const headings = ["系统配色", "我的配色", "窗口"].map((text) => {
-          const el = leaf(text);
-          return { text, tag: el?.tagName ?? "", size: el ? font(el) : 0, weight: el ? getComputedStyle(el).fontWeight : "" };
+        // 页面上带二级标题的每一块，从上到下
+        const blocks = [...content.children].filter((child) => child.querySelector("h3"));
+        const headings = blocks.map((block) => {
+          const el = block.querySelector("h3");
+          return { text: el.textContent.trim(), tag: el.tagName, size: font(el), weight: getComputedStyle(el).fontWeight };
         });
-        const boxes = [leaf("系统配色")?.parentElement, leaf("我的配色")?.parentElement?.parentElement, document.querySelector("[data-close-behavior-setting]")];
         const gaps = [];
-        for (let i = 1; i < boxes.length; i++) gaps.push(boxes[i].getBoundingClientRect().top - boxes[i - 1].getBoundingClientRect().bottom);
-        const title = content.querySelector("h2");
-        return { headings, bodySize: font(leaf("暗色")), titleSize: title ? font(title) : 0, rem: parseFloat(getComputedStyle(document.documentElement).fontSize), gaps };
+        for (let i = 1; i < blocks.length; i++) gaps.push(blocks[i].getBoundingClientRect().top - blocks[i - 1].getBoundingClientRect().bottom);
+        return { headings, bodySize: font(leaf("暗色")), titleSize: font(title), rem: parseFloat(getComputedStyle(document.documentElement).fontSize), gaps };
       });
+      if (!geo) throw new Error("外观页上没找到页面标题和它的容器");
+      for (const wanted of ["系统配色", "我的配色"]) {
+        if (!geo.headings.some((h) => h.text === wanted)) throw new Error(`外观页上没有「${wanted}」这一组的二级标题：${JSON.stringify(geo.headings.map((h) => h.text))}`);
+      }
       const bad = [];
       for (const h of geo.headings) {
         if (h.tag !== "H3") bad.push(`「${h.text}」不是标题（是 <${h.tag}>）`);
@@ -1089,7 +1096,7 @@ export const requirement7PackCases = [
     id: "R7-CP4",
     name: "设置改「直接退出」→ 回合在跑时点关闭走退出确认 → 继续等待 → 设置调回（要模型）",
     feature: "退出保护",
-    steps: "窗口藏着就再启动一次叫回来 → 管理 → 外观 → 窗口组选「直接退出」→ 回工作区新对话发一条慢消息 → 回合进行中点关闭 → 看退出确认弹窗 → 点「继续等待」→ 等回合结束 → 把设置调回「每次问我」",
+    steps: "窗口藏着就再启动一次叫回来 → 管理 → 外观与排版 → 窗口 → 选「直接退出」→ 回工作区新对话发一条慢消息 → 回合进行中点关闭 → 看退出确认弹窗 → 点「继续等待」→ 等回合结束 → 把设置调回「每次问我」",
     expect: "设置 quit 时点关闭不弹首次关闭弹窗、直接走退出确认；清单里有在跑的且这个会话只列一条；继续等待后窗口在、回合没断；结束时设置是 ask",
     needs: "model",
     timeoutMs: 600000,
@@ -1105,7 +1112,8 @@ export const requirement7PackCases = [
         await expect.poll(async () => (await buildWindow(ctx))?.visible, { timeout: 30000 }).toBe(true);
       }
       await openManage(ctx);
-      await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
+      // v0.10.1 需求1 E-1 起「关闭窗口时」在单独的「窗口」页上
+      await manageMenu(page).getByRole("button", { name: /^窗口/ }).first().click();
       await page.locator("[data-close-behavior-setting]").getByRole("radio", { name: "直接退出" }).check();
       await expect.poll(get, { timeout: 8000 }).toBe("quit");
       await page.getByRole("button", { name: "返回工作区", exact: true }).first().click();
@@ -1132,7 +1140,7 @@ export const requirement7PackCases = [
       await ctx.app.waitTurn({ budgetMs: 240000 });
       // 调回「每次问我」——经界面，和用户改设置是同一条路
       await openManage(ctx);
-      await manageMenu(page).getByRole("button", { name: /^外观/ }).first().click();
+      await manageMenu(page).getByRole("button", { name: /^窗口/ }).first().click();
       await page.locator("[data-close-behavior-setting]").getByRole("radio", { name: "每次问我" }).check();
       await expect.poll(get, { timeout: 8000 }).toBe("ask");
     },

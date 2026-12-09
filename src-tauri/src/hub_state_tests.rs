@@ -32,6 +32,28 @@ fn ambient_light_defaults_to_off_and_round_trips() {
     assert!(!get_ambient_light());
 }
 
+/// v0.10.1 需求1 D-7：界面密度——从没设置过是 None（界面按标准处理）；存了就读得回；
+/// 不合法的档位在落盘前拦住、原来存的值不动。
+#[test]
+fn density_is_unset_by_default_and_rejects_unknown_levels() {
+    let (_dir, _guard) = isolated();
+    assert_eq!(load_density().unwrap(), None, "从没设置过：None");
+    save_density("compact").unwrap();
+    assert_eq!(load_density().unwrap().as_deref(), Some("compact"));
+    for bad in ["cozy", "", "COMPACT", "compact "] {
+        assert!(save_density(bad).is_err(), "不合法的档位 {bad:?} 要在落盘前拦住");
+    }
+    assert_eq!(
+        load_density().unwrap().as_deref(),
+        Some("compact"),
+        "被拦下的那次没有改动原来存的值"
+    );
+    save_density("comfortable").unwrap();
+    assert_eq!(load_density().unwrap().as_deref(), Some("comfortable"));
+    save_density("standard").unwrap();
+    assert_eq!(load_density().unwrap().as_deref(), Some("standard"));
+}
+
 #[test]
 fn concurrent_writers_do_not_lose_each_others_updates() {
     let (_dir, _guard) = isolated();
@@ -115,6 +137,7 @@ fn a_state_file_that_cannot_be_read_is_never_overwritten_with_defaults() {
     assert!(set_onboarding_scenes(vec!["a".into()]).is_err());
     assert!(set_scene_suggest_dismissed(true).is_err());
     assert!(set_ambient_light(true).is_err());
+    assert!(save_density("compact").is_err());
     assert!(set_equip_recommend_config(None, Some(false), None, None, None, None).is_err());
     assert!(save_agent_auto_compaction("jishu-self", true).is_err());
     assert_eq!(

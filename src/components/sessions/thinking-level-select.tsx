@@ -78,7 +78,7 @@ export function ThinkingLevelSelect({
               type="button"
               className={cn(
                 "flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs",
-                level === current ? "bg-primary/10 text-primary" : "hover:bg-hover",
+                level === current ? "bg-primary/10 text-primary-ink" : "hover:bg-hover",
               )}
               onClick={() => {
                 onChange(level);

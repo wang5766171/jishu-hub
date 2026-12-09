@@ -11,6 +11,8 @@ import { MigrationOverlay } from "@/components/migration-overlay";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { TitleBar } from "@/components/titlebar/title-bar";
+// v0.10.1 需求1 E-4：页面上的第一站——「跳到主内容」，键盘不用先把标题栏和左栏一格格按过去。
+import { SkipToMainLink } from "@/components/skip-to-main";
 import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecycle-guard";
 import { LanguageSync } from "@/features/window-lifecycle/language-sync";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
@@ -493,6 +495,8 @@ useEffect(() => {
     // 工具的相对路径需要当前项目根，只有这里持有 currentProject。
     <FileViewerProvider projectPath={currentProject?.path ?? null}>
       <div className="flex flex-col h-screen bg-background relative">
+        {/* 「跳到主内容」要排在页面所有能停的地方之前：放在标题栏前面（它平时不占位置，键盘走到才显出来） */}
+        <SkipToMainLink />
         <TitleBar
           currentPage={currentPage}
           onNavigate={setCurrentPage}

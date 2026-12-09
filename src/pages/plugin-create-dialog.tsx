@@ -557,7 +557,7 @@ export function PluginCreateDialog({
                     className={cn(
                       "flex flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors",
                       pluginType === tp.key
-                        ? "border-primary bg-primary/5 text-primary"
+                        ? "border-primary bg-primary/5 text-primary-ink"
                         : "border-l2 hover:border-primary/40 text-foreground",
                       isEdit && "opacity-60 cursor-not-allowed",
                     )}
@@ -635,7 +635,7 @@ export function PluginCreateDialog({
                       className={cn(
                         "flex flex-col items-center gap-1.5 rounded-md border p-3 text-xs transition-colors",
                         templateKey === tp.key
-                          ? "border-primary bg-primary/5 text-primary"
+                          ? "border-primary bg-primary/5 text-primary-ink"
                           : "border-l2 hover:border-primary/40",
                       )}
                     >
@@ -938,7 +938,7 @@ export function PluginCreateDialog({
                           className={cn(
                             "rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
                             form.mcpMode === mode
-                              ? "border-primary bg-primary/5 text-primary"
+                              ? "border-primary bg-primary/5 text-primary-ink"
                               : "border-l2 text-muted-foreground",
                           )}
                         >
@@ -962,7 +962,7 @@ export function PluginCreateDialog({
                             className={cn(
                               "rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
                               form.mcpTransport === tp
-                                ? "border-primary bg-primary/5 text-primary"
+                                ? "border-primary bg-primary/5 text-primary-ink"
                                 : "border-l2 text-muted-foreground",
                             )}
                           >
@@ -1242,7 +1242,7 @@ export function PluginCreateDialog({
                     className={cn(
                       "rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
                       form.transportKind === kind
-                        ? "border-primary bg-primary/5 text-primary"
+                        ? "border-primary bg-primary/5 text-primary-ink"
                         : "border-l2 text-muted-foreground",
                     )}
                   >
@@ -1350,7 +1350,7 @@ export function PluginCreateDialog({
                           className={cn(
                             "rounded-full border px-2.5 py-0.5 text-2xs font-mono",
                             form.configFormat === fmt
-                              ? "border-primary bg-primary/5 text-primary"
+                              ? "border-primary bg-primary/5 text-primary-ink"
                               : "border-l2 text-muted-foreground",
                           )}
                         >
@@ -1372,7 +1372,7 @@ export function PluginCreateDialog({
                       className={cn(
                         "rounded-full border px-2.5 py-0.5 text-2xs",
                         form.sessionStore === store
-                          ? "border-primary bg-primary/5 text-primary"
+                          ? "border-primary bg-primary/5 text-primary-ink"
                           : "border-l2 text-muted-foreground",
                       )}
                     >

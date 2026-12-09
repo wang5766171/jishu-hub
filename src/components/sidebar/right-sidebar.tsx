@@ -187,7 +187,7 @@ export function RightSidebarCapsule({
       <span className="truncate text-2xs font-medium text-foreground/90">{title}</span>
       {badge != null && (
         <span
-          className="shrink-0 rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary"
+          className="shrink-0 rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary-ink"
           data-right-sidebar-capsule-badge={badge}
         >
           {badge}

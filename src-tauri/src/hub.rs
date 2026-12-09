@@ -121,6 +121,11 @@ pub struct AppState {
     #[serde(default)]
     pub ambient_light: Option<bool>,
     // ── v0.9.8 需求5（合并版）：装备推荐配置（六键；None = 默认开/1/含第三方）──
+    /// v0.10.1 需求1 D-7：界面密度（compact 紧凑 / standard 标准 / comfortable 宽松）。
+    /// 它是全局外观偏好，不随主题走。None = 没设置过（界面按标准处理）；只存上面三个值，
+    /// 别的在落盘前就拦住。
+    #[serde(default)]
+    pub density: Option<String>,
     #[serde(default)]
     pub equip_recommend_enabled: Option<bool>,
     #[serde(default)]
@@ -471,6 +476,21 @@ pub fn save_font_sizes(base: &str, prose: &str) -> Result<(), Box<dyn std::error
         state.font_size_base = Some(base.to_string());
         state.font_size_prose = Some(prose.to_string());
     })
+}
+
+/// v0.10.1 需求1 D-7：界面密度。没设置过 = None（界面按标准处理）；状态文件读不出来就报错，
+/// 不拿默认值顶替。
+pub fn load_density() -> Result<Option<String>, Box<dyn std::error::Error>> {
+    Ok(load_state()?.density)
+}
+
+/// 界面密度持久化（外观页三选一）。只有三个合法档位，别的值在落盘前拦住（fail loud）；
+/// 状态文件读不出来同样报错，不拿默认值写回去。
+pub fn save_density(value: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if !matches!(value, "compact" | "standard" | "comfortable") {
+        return Err(format!("不合法的密度档位: {value}（合法：compact / standard / comfortable）").into());
+    }
+    update_state(|state| state.density = Some(value.to_string()))
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]

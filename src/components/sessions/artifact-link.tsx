@@ -208,9 +208,9 @@ export function ArtifactLink({ href, children, className, ...rest }: ArtifactLin
         title={rel || t("sessions.artifactLinkHint")}
         className={cn(
           // 需求7 修2：蓝色实线下划线（原白色虚线不显眼）；失败态红字。
-          // 需求9 追加：强调色实线渲染（text-primary 主题强调色）。
+          // 需求9 追加：强调色实线渲染（text-primary-ink 主题强调色）。
           "cursor-pointer underline decoration-solid underline-offset-2 font-medium",
-          failed ? "text-red-500 decoration-red-400" : "text-primary decoration-primary/70",
+          failed ? "text-red-500 decoration-red-400" : "text-primary-ink decoration-primary/70",
           className
         )}
         {...rest}

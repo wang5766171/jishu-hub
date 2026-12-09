@@ -1,0 +1,186 @@
+/**
+ * 会话列表的分区（v0.10.1 需求1 E-2）：置顶在最前，下面按最后活跃分成 今天 / 昨天 / 本周 / 更早。
+ *
+ * - 每个分区的标题都能点开 / 收起，开合记在本机（session-list-prefs），下次打开还是这样；
+ *   空的分区不画。
+ * - 各分区里面照传进来的先后（平时就是最近活跃在前）；置顶的会话从日期组里拿出来放到最前面。
+ * - 搜索（`searching`）时不分区：命中行照搜索结果的先后平铺，只给置顶的行画标记。
+ * - 键盘：整份列表只占 Tab 的一站。停在一行以后 ↑ / ↓ 在会话之间走，Home / End 到两头，
+ *   回车打开（行是按钮，回车本来就是点它）。Tab 停在哪一行跟着焦点走；没走过就停在正在看的那一行。
+ *   列表很长时不用按几十次 Tab 才穿得过去（E-4「列表容器 tabindex=-1」）。搜索态的行照旧每行都停。
+ *
+ * 行怎么画由调用方给（children 是个函数，右键菜单在那里）；这里只管分区、开合和键盘，
+ * 并把 `tabIndex`、`data-session-id` 交给行上的按钮（调用方原样摊到按钮上）。
+ */
+import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Pin } from "lucide-react";
+import { SidebarGroupHeader } from "./workspace-sidebar";
+import {
+  SESSION_GROUP_LABEL_KEY,
+  groupKeyOf,
+  groupSessions,
+  type GroupableSession,
+} from "./session-groups";
+import { useSessionGroupFold, useSessionPins } from "./session-list-prefs";
+
+/** 摊到行上那个按钮的属性。 */
+export interface SessionRowProps {
+  /** 0 = 整份列表的 Tab 停在这一行；其余是 -1（靠 ↑ / ↓ 走到）。 */
+  tabIndex: number;
+  "data-session-id": string;
+}
+
+/** 画一行：第二个参数说明它是不是置顶的（行上画不画置顶标记），第三个参数原样摊到行的按钮上。 */
+export type SessionRowRenderer<T> = (session: T, pinned: boolean, rowProps: SessionRowProps) => ReactNode;
+
+interface SessionListSectionsProps<T extends GroupableSession> {
+  /** 传进来时的先后就是各组里面的先后。 */
+  sessions: readonly T[];
+  /** 正在看的会话；缺省当没有。 */
+  selectedSession?: string | null;
+  /** 搜索态：不分区，照传进来的先后平铺。 */
+  searching?: boolean;
+  children: SessionRowRenderer<T>;
+}
+
+/**
+ * 行上的置顶标记（一枚图钉）。只给人看：置顶的行在「置顶」分区里，分区标题已经说了这件事；
+ * 这里不给读屏再念一遍——行名字里多一段，按名字找这一行的东西（界面自动化、读屏的快速导航）就对不上了。
+ */
+export function SessionPinMark() {
+  return (
+    <span data-session-pin="" aria-hidden="true" className="flex shrink-0 items-center text-[var(--icon-pin)]">
+      <Pin className="h-3 w-3" fill="currentColor" />
+    </span>
+  );
+}
+
+/** 把焦点放到某条会话的行上（置顶 / 取消置顶以后这一行会挪到别的分区，焦点要跟过去）。 */
+export function focusSessionRow(sessionId: string): void {
+  const row = [...document.querySelectorAll<HTMLButtonElement>("button[data-session-id]")].find(
+    (button) => button.dataset.sessionId === sessionId,
+  );
+  row?.focus();
+}
+
+export function SessionListSections<T extends GroupableSession>({
+  sessions,
+  selectedSession = null,
+  searching = false,
+  children,
+}: SessionListSectionsProps<T>) {
+  const { t } = useTranslation();
+  const pins = useSessionPins();
+  const fold = useSessionGroupFold();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const groups = useMemo(() => groupSessions(sessions, (id) => pins.has(id)), [sessions, pins]);
+  /** 现在画出来的行（收起的分区里的不算），从上到下。 */
+  const visibleIds = useMemo(
+    () =>
+      searching
+        ? sessions.map((session) => session.id)
+        : groups
+            .filter((group) => !fold.folded.has(group.key))
+            .flatMap((group) => group.sessions.map((session) => session.id)),
+    [searching, sessions, groups, fold.folded],
+  );
+
+  /** Tab 停在哪一行：跟着焦点走；没走过就停在正在看的那一行，再没有就第一行。 */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const tabStopId =
+    focusId !== null && visibleIds.includes(focusId)
+      ? focusId
+      : selectedSession !== null && visibleIds.includes(selectedSession)
+        ? selectedSession
+        : (visibleIds[0] ?? null);
+
+  // 换到另一条会话、而它落在收起的分区里：把那一组展开——正在看的行要看得见
+  //（从标签栏、通知、别的入口进来的都算）。刚挂上那一下不动，尊重上次留下的开合。
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const foldedRef = useRef(fold.folded);
+  foldedRef.current = fold.folded;
+  const previousSelected = useRef(selectedSession);
+  const { setGroupFolded } = fold;
+  useEffect(() => {
+    const previous = previousSelected.current;
+    previousSelected.current = selectedSession;
+    if (!selectedSession || previous === selectedSession) return;
+    const key = groupKeyOf(groupsRef.current, selectedSession);
+    if (key !== null && foldedRef.current.has(key)) setGroupFolded(key, false);
+    // 只跟着「正在看的会话」变；分区和开合变了不重跑
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSession]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    const row = (event.target as HTMLElement | null)?.closest?.("button[data-session-id]") as HTMLButtonElement | null;
+    if (!row || !listRef.current?.contains(row)) return;
+    const at = visibleIds.indexOf(row.dataset.sessionId ?? "");
+    if (at < 0) return;
+    let next = at;
+    if (event.key === "ArrowDown") next = Math.min(at + 1, visibleIds.length - 1);
+    else if (event.key === "ArrowUp") next = Math.max(at - 1, 0);
+    else if (event.key === "Home") next = 0;
+    else next = visibleIds.length - 1;
+    event.preventDefault();
+    const targetId = visibleIds[next];
+    setFocusId(targetId);
+    const target = [...listRef.current.querySelectorAll<HTMLButtonElement>("button[data-session-id]")].find(
+      (button) => button.dataset.sessionId === targetId,
+    );
+    // 行上的按钮一直都在（只是 tabindex 换了），可以直接把焦点挪过去
+    target?.focus();
+    // jsdom 没有这个方法；真机上让停上的那一行留在视野里
+    target?.scrollIntoView?.({ block: "nearest" });
+  };
+
+  /** 焦点落到哪一行，Tab 就停在哪一行（鼠标点的也会把焦点放上去）。 */
+  const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
+    const row = (event.target as HTMLElement | null)?.closest?.("button[data-session-id]") as HTMLButtonElement | null;
+    if (row?.dataset.sessionId) setFocusId(row.dataset.sessionId);
+  };
+
+  const rowPropsFor = (session: T): SessionRowProps => ({
+    // 搜索态照旧每一行都停；平时整份列表只有一站
+    tabIndex: searching || session.id === tabStopId ? 0 : -1,
+    "data-session-id": session.id,
+  });
+
+  return (
+    <div
+      ref={listRef}
+      data-session-sections=""
+      data-searching={searching ? "" : undefined}
+      // 这一份是个容器：脚本可以聚焦它，键盘的 Tab 不在它上面停（停到行上）
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      onFocusCapture={handleFocusCapture}
+    >
+      {searching
+        ? sessions.map((session) => (
+            <Fragment key={session.id}>{children(session, pins.has(session.id), rowPropsFor(session))}</Fragment>
+          ))
+        : groups.map((group) => {
+            const folded = fold.folded.has(group.key);
+            return (
+              <div key={group.key} data-session-section={group.key}>
+                <SidebarGroupHeader
+                  dataAttr={`session-${group.key}`}
+                  label={t(SESSION_GROUP_LABEL_KEY[group.key])}
+                  count={group.sessions.length}
+                  open={!folded}
+                  onToggle={() => fold.toggleGroup(group.key)}
+                />
+                {!folded &&
+                  group.sessions.map((session) => (
+                    <Fragment key={session.id}>{children(session, group.key === "pinned", rowPropsFor(session))}</Fragment>
+                  ))}
+              </div>
+            );
+          })}
+    </div>
+  );
+}

@@ -1,0 +1,283 @@
+/**
+ * 主题契约 v2 的守卫（v0.10.1 需求1 D-1；03-实施计划「切片 A」）。
+ *
+ * 守的是「契约是唯一事实源」这句话在磁盘上成立：
+ * 1. 契约本身：按角色分组、变量不重复、原料层和字号永不进契约、旧画布那一组不回来。
+ * 2. 向后兼容：v1 的公开变量都在 v2 里；随包的 v1 示范主题（午夜蓝）在 v2 的白名单下一个越权的都没有。
+ * 3. 基座兜得住：契约里的每个变量在三个基座（浅色 / 彩色 / 暗色）里都有定义、都能解析到底——
+ *    v1 主题「缺的键从基座继承」靠的就是这个。
+ * 4. 预览用的浅色基座和真正的浅色取值逐个相同（样式表里那一份是给预览子树用的复写，会漂）。
+ * 5. 向导字段表、装载白名单、派生器都从契约派生，没有哪一处又自己写一份。
+ * 6. 名字都有翻译（这些键是拼出来 / 查表取的，i18n 覆盖守卫的静态扫描扫不到）。
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ALL_THEME_TOKENS,
+  CONTRAST_CHECK_LABEL_KEYS,
+  LEGACY_THEME_TOKENS,
+  THEME_CONTRACT_VERSION,
+  THEME_GROUP_LABEL_KEYS,
+  THEME_GROUP_NAMES,
+  THEME_GROUPS,
+  THEME_TOKEN_ALLOWLIST,
+  THEME_TOKEN_LABEL_KEYS,
+  buildThemeRule,
+  contractVersionOf,
+  isSafeThemeValue,
+  outOfContractTokens,
+  parseThemeVars,
+  themeGroupOf,
+} from "./contract";
+import { deriveTheme } from "./derive";
+import { CONTRAST_CHECKS } from "./contrast";
+
+const repoRoot = join(__dirname, "../../..");
+const read = (rel: string) => readFileSync(join(repoRoot, rel), "utf8");
+const resources = join(repoRoot, "src-tauri/resources/composed-plugins");
+
+/* ───── 样式表解析（和 src/theme-tokens.test.ts 同一种读法） ───── */
+type TokenMap = Record<string, string>;
+function topLevelBlocks(css: string): Array<{ prelude: string; body: string }> {
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks: Array<{ prelude: string; body: string }> = [];
+  let depth = 0;
+  let preludeStart = 0;
+  let bodyStart = 0;
+  let prelude = "";
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "{") {
+      if (depth === 0) {
+        prelude = src.slice(preludeStart, i).trim();
+        bodyStart = i + 1;
+      }
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        blocks.push({ prelude, body: src.slice(bodyStart, i) });
+        preludeStart = i + 1;
+      }
+    } else if (ch === ";" && depth === 0) {
+      preludeStart = i + 1;
+    }
+  }
+  return blocks;
+}
+function declarations(body: string): TokenMap {
+  const out: TokenMap = {};
+  for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
+  return out;
+}
+function resolveToken(map: TokenMap, key: string, seen: Set<string> = new Set()): string {
+  const value = map[key];
+  if (value === undefined) throw new Error(`缺变量 ${key}`);
+  if (seen.has(key)) throw new Error(`循环引用 ${key}`);
+  const next = new Set(seen).add(key);
+  return value.replace(/var\(\s*(--[\w-]+)\s*\)/g, (_m, name: string) => resolveToken(map, name, next));
+}
+
+const css = read("src/index.css");
+const blocks = topLevelBlocks(css);
+const light: TokenMap = {};
+const colorful: TokenMap = {};
+const dark: TokenMap = {};
+let previewLight: TokenMap = {};
+for (const { prelude, body } of blocks) {
+  const decls = declarations(body);
+  if (/^(:root|@theme\b)/.test(prelude)) Object.assign(light, decls);
+  else if (prelude === '[data-theme="colorful"]') Object.assign(colorful, decls);
+  else if (prelude === '[data-theme="dark"]') Object.assign(dark, decls);
+  else if (prelude.startsWith(":where([data-jishu-theme-preview]")) previewLight = decls;
+}
+const bases: Record<string, TokenMap> = {
+  light,
+  colorful: { ...light, ...colorful },
+  dark: { ...light, ...dark },
+};
+
+describe("主题契约 v2：契约本身", () => {
+  it("契约版本是 2；按角色分成八组，每组都有变量", () => {
+    expect(THEME_CONTRACT_VERSION).toBe(2);
+    expect(THEME_GROUP_NAMES).toEqual(["surface", "text", "line", "interaction", "action", "state", "chat", "compose"]);
+    for (const group of THEME_GROUP_NAMES) expect(THEME_GROUPS[group].length, group).toBeGreaterThan(0);
+  });
+
+  it("同一个变量只属于一组；白名单就是全部变量", () => {
+    const seen = new Set<string>();
+    const duplicates: string[] = [];
+    for (const token of ALL_THEME_TOKENS) {
+      if (seen.has(token)) duplicates.push(token);
+      seen.add(token);
+    }
+    expect(duplicates).toEqual([]);
+    expect([...THEME_TOKEN_ALLOWLIST].sort()).toEqual([...seen].sort());
+    for (const token of ALL_THEME_TOKENS) expect(themeGroupOf(token), token).not.toBeNull();
+    expect(themeGroupOf("--static-neutral-0")).toBeNull();
+  });
+
+  it("原料层和字号永不进契约；旧任务画布那一组不回来", () => {
+    for (const token of ALL_THEME_TOKENS) {
+      expect(token.startsWith("--static-") || token.startsWith("--st-"), token).toBe(false);
+      expect(/font|canvas|task-/.test(token), token).toBe(false);
+    }
+  });
+
+  it("强调色与状态色都是 fill / ink 双角色", () => {
+    expect(THEME_GROUPS.action).toContain("--color-primary");
+    expect(THEME_GROUPS.action).toContain("--color-primary-ink");
+    expect(THEME_GROUPS.action).toContain("--color-primary-foreground");
+    for (const role of ["ok", "warn", "err"]) {
+      expect(THEME_GROUPS.state).toContain(`--state-${role}`);
+      expect(THEME_GROUPS.state).toContain(`--state-${role}-ink`);
+    }
+  });
+});
+
+describe("主题契约 v2：向后兼容", () => {
+  it("v1 的公开变量都在 v2 里", () => {
+    for (const token of LEGACY_THEME_TOKENS) expect(THEME_TOKEN_ALLOWLIST.has(token), token).toBe(true);
+  });
+
+  it("随包的 v1 示范主题（午夜蓝）原样有效：读出 9 个变量，没有契约外的引用", () => {
+    const sample = readFileSync(join(resources, "theme-midnight.css"), "utf8");
+    const vars = parseThemeVars(sample);
+    expect(Object.keys(vars).sort()).toEqual([...LEGACY_THEME_TOKENS].sort());
+    expect(outOfContractTokens(sample)).toEqual([]);
+    // v1 主题没写的键从基座继承：它一个都没定义的 ink / 状态色在暗色基座里都有
+    for (const token of ALL_THEME_TOKENS) expect(bases.dark[token], token).toBeDefined();
+  });
+});
+
+describe("主题契约 v2：基座兜得住", () => {
+  it.each(["light", "colorful", "dark"])("%s：契约里的每个变量都有定义、都能解析到底", (base) => {
+    for (const token of ALL_THEME_TOKENS) {
+      expect(() => resolveToken(bases[base], token), token).not.toThrow();
+    }
+  });
+
+  it("预览子树用的浅色基座和真正的浅色取值逐个相同", () => {
+    expect(Object.keys(previewLight).length).toBeGreaterThan(ALL_THEME_TOKENS.length);
+    for (const token of ALL_THEME_TOKENS) {
+      expect(previewLight[token], `预览基座里缺 ${token}`).toBeDefined();
+      expect(resolveToken({ ...light, ...previewLight }, token), token).toBe(resolveToken(light, token));
+    }
+    for (const name of ["--elevation-light", "--elevation-prominent", "--elevation-soft"]) {
+      expect(resolveToken({ ...light, ...previewLight }, name), name).toBe(resolveToken(light, name));
+    }
+  });
+
+  it("新增的契约变量不只在预览里读：真实界面也读它们（不然预览换了、真机不换）", () => {
+    const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    // 链接 = 落在底色上的强调文字，走 ink
+    expect(withoutComments).toMatch(/\.markdown-prose a \{\s*color: var\(--color-primary-ink\);/);
+    // 输入区的面读 --composer-fill
+    expect(withoutComments).toMatch(/\[data-composer-panel\] \{\s*background-color: var\(--composer-fill\);\s*\}/);
+    expect(css).toMatch(/data-composer-panel/);
+    expect(read("src/components/sessions/chat-input.tsx")).toContain('data-composer-panel=""');
+    // 工具卡的成功 / 出错两档、工具卡里代码区的底读契约的状态色 / 代码块底
+    for (const base of ["light", "dark"]) {
+      expect(bases[base]["--tool-success"], base).toBe("var(--state-ok)");
+      expect(bases[base]["--tool-error"], base).toBe("var(--state-err)");
+    }
+    expect(light["--tool-card-code-bg"]).toBe("var(--code-bg)");
+    expect(bases.dark["--tool-card-code-bg"]).toBe("var(--code-bg)");
+  });
+});
+
+describe("主题契约 v2：白名单、向导、派生器都从契约派生", () => {
+  it("派生器产出的键都在契约里，而且是一整张表（契约里的变量都有）", () => {
+    const vars = deriveTheme({ mode: "dark", accent: "#4a76e0", tint: 0.5 });
+    for (const key of Object.keys(vars)) expect(THEME_TOKEN_ALLOWLIST.has(key), key).toBe(true);
+    for (const token of ALL_THEME_TOKENS) expect(vars[token], token).toBeTruthy();
+  });
+
+  it("主题向导读契约，不再自己写一份字段表，也没有字号页签", () => {
+    const wizard = read("src/pages/plugin-theme-wizard.tsx");
+    expect(wizard).toContain("buildThemeRule");
+    expect(wizard).toContain("deriveTheme");
+    expect(wizard).not.toMatch(/COLOR_GROUPS|ALL_COLOR_FIELDS/);
+    // 字号迁出主题（D-6）：向导里不再有字号
+    expect(wizard).not.toMatch(/fontSize/);
+    expect(wizard).toContain("contract = ");
+    // 高级路径的字段表直接读契约
+    const editor = read("src/features/theme/advanced-editor.tsx");
+    expect(editor).toContain("THEME_GROUPS");
+    expect(editor).toContain("THEME_TOKEN_LABEL_KEYS");
+    expect(editor).not.toMatch(/"#[0-9a-fA-F]{3,8}"/);
+  });
+
+  it("装载器的白名单来自契约", () => {
+    const loader = read("src/features/theme/plugin-theme.tsx");
+    expect(loader).toMatch(/from "\.\/contract"|from "@\/features\/theme\/contract"/);
+    expect(loader).not.toContain('"--color-background"');
+  });
+});
+
+describe("主题契约 v2：样式表文本的读与写", () => {
+  it("写出来的规则能原样读回来；取值按契约的顺序", () => {
+    const vars = { "--color-background": "#0b1220", "--message-user-bg": "#1d4ed8" };
+    const cssText = buildThemeRule("session.theme-x", vars);
+    expect(cssText).toBe('[data-jishu-theme="session.theme-x"] {\n  --color-background: #0b1220;\n  --message-user-bg: #1d4ed8;\n}');
+    expect(parseThemeVars(cssText)).toEqual(vars);
+  });
+
+  it("背景图那几行留在文本里，但不算主题定义的变量；追加的自定义规则也不算", () => {
+    const cssText = [
+      buildThemeRule("session.theme-x", { "--color-background": "transparent" }, [
+        'background-image: linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0.7)), url("http://asset.localhost/bg.jpg");',
+      ]),
+      '[data-jishu-theme="session.theme-x"] .bubble { border-radius: 16px; }',
+    ].join("\n");
+    expect(parseThemeVars(cssText)).toEqual({ "--color-background": "transparent" });
+    expect(cssText).toContain("background-image: linear-gradient");
+  });
+
+  it("契约外的引用查得出来（定义的和引用的都算），契约内的静默", () => {
+    expect(outOfContractTokens('[x]{--color-background:1;--message-user-bg:2;}')).toEqual([]);
+    expect(outOfContractTokens('[x]{--color-random-x:1;--hack:2;}')).toEqual(["--color-random-x", "--hack"]);
+    expect(outOfContractTokens('[x]{color:var(--tool-card-bg);}')).toEqual(["--tool-card-bg"]);
+  });
+
+  it("高级路径手填的值：色值放行，能把样式表带出去的写法拦下", () => {
+    for (const ok of ["#fff", "#1d4ed8", "rgb(255 255 255 / 0.08)", "hsl(221 83% 53%)", "transparent", "rgb(10, 11, 13)"]) {
+      expect(isSafeThemeValue(ok), ok).toBe(true);
+    }
+    for (const bad of ["", "   ", "red; } body { display:none", "url(http://x/y.png)", "a{b}", "<script>", "x".repeat(65)]) {
+      expect(isSafeThemeValue(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("清单里的契约版本：没写的是 v1，比本版本新的按本版本处理", () => {
+    expect(contractVersionOf(undefined)).toBe(1);
+    expect(contractVersionOf(2)).toBe(2);
+    expect(contractVersionOf(7)).toBe(7);
+    expect(contractVersionOf(0)).toBe(1);
+    expect(contractVersionOf(Number.NaN)).toBe(1);
+  });
+});
+
+describe("主题契约 v2：名字都有翻译", () => {
+  // 这些键是查表取的，i18n 覆盖守卫的静态扫描扫不到，这里自己对了账
+  const zh = JSON.parse(read("src/i18n/zh.json"));
+  const en = JSON.parse(read("src/i18n/en.json"));
+  const dig = (obj: unknown, key: string): unknown => key.split(".").reduce<unknown>((cur, part) => (cur as Record<string, unknown> | undefined)?.[part], obj);
+
+  it("每一组、每个变量、每一对检查在 zh / en 里都有名字", () => {
+    const keys = [
+      ...Object.values(THEME_GROUP_LABEL_KEYS),
+      ...Object.values(THEME_TOKEN_LABEL_KEYS),
+      ...Object.values(CONTRAST_CHECK_LABEL_KEYS),
+    ];
+    for (const key of keys) {
+      expect(typeof dig(zh, key), `zh 缺 ${key}`).toBe("string");
+      expect(typeof dig(en, key), `en 缺 ${key}`).toBe("string");
+    }
+  });
+
+  it("检查项和它们的名字一一对应", () => {
+    expect(Object.keys(CONTRAST_CHECK_LABEL_KEYS).sort()).toEqual(CONTRAST_CHECKS.map((c) => c.id).sort());
+  });
+});

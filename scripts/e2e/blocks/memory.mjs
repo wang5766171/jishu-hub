@@ -912,9 +912,9 @@ const mgBlocks = [
   {
     id: "MG-1",
     name: "管理页分组与两个子页",
-    feature: "侧栏「记忆与指令」分组 / 两个子页 / 英文态",
+    feature: "侧栏「指令与记忆」分组 / 两个子页 / 英文态",
     steps: "打开管理页 → 读侧栏分组顺序 → 进「个性化指令」「记忆与进化」→ 切英文再看分组与两个子页 → 切回中文",
-    expect: "分组在「智能体设置」之后、「系统」之前；两个子页可进入且标题正确；英文态全英文",
+    expect: "「指令与记忆」是第三组，紧跟在「模型与渠道」之后、「外观与排版」之前（v0.10.1 需求1 E-1 把设置页重新分成了五组：项目与插件 / 模型与渠道 / 指令与记忆 / 外观与排版 / 高级，原来那组叫「记忆与指令」）；两个子页可进入且标题正确；英文态全英文",
     needs: "none",
     restore: (ctx) => restoreChinese(ctx),
     // 判别线：分组顺序不对 / 子页进不去或标题不对 / 英文态下分组名、页标题、按钮里还有中文 —— 会红
@@ -923,14 +923,14 @@ const mgBlocks = [
       const groupTitles = () => menu(ctx).locator(":scope > div > div:first-child").allTextContents();
       const groups = (await groupTitles()).map((s) => s.trim());
       const at = (name) => groups.indexOf(name);
-      if (!(at("智能体设置") >= 0 && at("记忆与指令") === at("智能体设置") + 1 && at("系统") > at("记忆与指令"))) throw new Error(`「记忆与指令」分组不在「智能体设置」之后、「系统」之前：${JSON.stringify(groups)}`);
+      if (!(at("模型与渠道") >= 0 && at("指令与记忆") === at("模型与渠道") + 1 && at("外观与排版") === at("指令与记忆") + 1)) throw new Error(`「指令与记忆」分组不在「模型与渠道」之后、「外观与排版」之前：${JSON.stringify(groups)}`);
       await openInstruction(ctx);
       await expect(instructionPage(ctx).locator("h2")).toHaveText("个性化指令");
       await openEvolve(ctx);
       await expect(managerOf(ctx, "global").locator("h2")).toHaveText("记忆与进化");
       await switchToEnglish(ctx);
       const enGroups = (await groupTitles()).map((s) => s.trim());
-      if (!enGroups.includes("Memory & Instructions")) throw new Error(`英文态分组名不对：${JSON.stringify(enGroups)}`);
+      if (!enGroups.includes("Instructions & Memory")) throw new Error(`英文态分组名不对：${JSON.stringify(enGroups)}`);
       await menu(ctx).getByRole("button", { name: "Personal Instructions", exact: true }).click();
       await expect(instructionPage(ctx).locator("h2")).toHaveText("Personal Instructions");
       const texts = [(await instructionPage(ctx).locator("header").textContent()).replace(/\s+/g, " ").trim()];

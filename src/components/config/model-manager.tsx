@@ -1003,7 +1003,7 @@ function ProviderDetailPanel({
         {/* 补丁十四（用户裁决）：启用按钮/当前使用徽章移到右侧（原删除按钮位）；
             渠道级删除按钮移除——激活=当前使用，切换即换，删除无意义。 */}
         {isActive ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary-ink">
             <Check className="h-3 w-3" />
             {t("config.channelActive")}
           </span>
@@ -1171,7 +1171,7 @@ function ProviderDetailPanel({
             <Button
               size="sm"
               variant="outline"
-              className="h-6 text-xs bg-primary/10 hover:bg-primary/20 text-primary border-transparent"
+              className="h-6 text-xs bg-primary/10 hover:bg-primary/20 text-primary-ink border-transparent"
               onClick={() => {
                 setInlineAddOpen((v) => !v);
                 setInlineEditId(null);

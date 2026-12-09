@@ -1,5 +1,20 @@
+/**
+ * 主题插件装载器（需求14 M2 / v0.9.6 需求7 / v0.10.1 需求1 D-4）。
+ *
+ * - 资产记号展开：`url(@file:…)` 展开成 asset 绝对 URL（激活、预览、对比度检查共用这一条）。
+ * - 三态：装载器只回报判定、不改用户的选择——缺失 / 禁用 / 装载失败都是「回落到某一档内置主题」，
+ *   保存着的主题不动；装载成功也不再回写（「幂等回写」随 transient 一起删了）。
+ * - 启动竞态：组合清单没装载完成时不判定缺失、不回落。
+ * - 契约：样式表里契约外的变量查得出来（装载时只记日志）。
+ */
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { expandThemeAssetUrls, warnOutOfContractTokens } from "./plugin-theme";
+import { renderHook, waitFor } from "@testing-library/react";
+import { outOfContractTokens } from "./contract";
+
+// 下面这几组替身要赶在被测模块第一次加载之前登记好，所以「./plugin-theme」在文件后半段再导入
+vi.mock("@/tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => p }));
+
+import { expandThemeAssetUrls, fallbackThemeOf } from "./plugin-theme";
 
 describe("需求14 M2：theme.css 资产记号展开（R3-b 内联注入的 url 通路）", () => {
   const toUrl = (p: string) => `http://asset.localhost/${p}`;
@@ -27,31 +42,36 @@ describe("需求14 M2：theme.css 资产记号展开（R3-b 内联注入的 url 
   });
 });
 
-describe("需求14 M2：令牌越权提醒（02 §4.2 warning 不阻塞）", () => {
-  it("契约外变量 warn、契约内静默", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    warnOutOfContractTokens("[x]{--color-background:1;--message-user-bg:2;}", "p.ok");
-    expect(warn).not.toHaveBeenCalled();
-    warnOutOfContractTokens("[x]{--color-random-x:1;--hack:2}", "p.bad");
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain("--color-random-x");
-    warn.mockRestore();
+describe("契约提醒只查不拦（v0.10.1 需求1 D-1）", () => {
+  it("契约外变量查得出来、契约内静默——v1 示范主题那 9 个变量都在契约里", () => {
+    expect(outOfContractTokens("[x]{--color-background:1;--message-user-bg:2;}")).toEqual([]);
+    expect(outOfContractTokens("[x]{--color-random-x:1;--hack:2}")).toEqual(["--color-random-x", "--hack"]);
   });
 });
 
+describe("回落到哪一档", () => {
+  it("主题自己声明的基座；声明认不出用默认那一档", () => {
+    expect(fallbackThemeOf("dark")).toBe("dark");
+    expect(fallbackThemeOf("light")).toBe("light");
+    expect(fallbackThemeOf("colorful")).toBe("colorful");
+    expect(fallbackThemeOf(undefined)).toBe("colorful");
+    expect(fallbackThemeOf("sepia")).toBe("colorful");
+  });
+});
 
-// ── v0.9.6 需求7：启动竞态不回落 / fallback 不持久化 / 激活回写自愈 ──
-import { renderHook, waitFor } from "@testing-library/react";
-
-const mockPersist = vi.fn();
-const mockTransient = vi.fn();
+// ── 装载器的三态：只回报判定，不改用户的选择 ──
+const mockReport = vi.fn();
+const mockInvoke = vi.fn();
 let composedLoaded = false;
 let descriptorPresent = false;
+let pluginEnabled = true;
 let readFileOk = true;
+let preference = "session.theme-x";
 
 vi.mock("@/hooks/use-theme", () => ({
-  useTheme: () => ({ theme: "session.theme-x", setTheme: mockPersist, setThemeTransient: mockTransient }),
-  isBuiltinTheme: (t: string) => !t.startsWith("session."),
+  DEFAULT_THEME: "colorful",
+  useTheme: () => ({ preference, reportResolution: mockReport }),
+  isBuiltinTheme: (t: string) => ["light", "colorful", "dark"].includes(t),
 }));
 vi.mock("@/features/session-kernel/capabilities/composition/loader", () => ({
   composedReady: () => composedLoaded,
@@ -65,58 +85,107 @@ vi.mock("@/features/session-kernel/plugins/registry", () => ({
       : [],
 }));
 vi.mock("@/hooks/use-invoke", () => ({
-  invokeCommand: vi.fn(async (cmd: string) => {
-    if (cmd === "plugin_list") return { plugins: [{ id: "session.theme-x", enabled: true }] };
+  invokeCommand: (...args: unknown[]) => mockInvoke(...args),
+}));
+vi.mock("@/tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => p }));
+
+import { readThemeCss, usePluginTheme } from "./plugin-theme";
+
+/** 这个替身后端只会被问「插件启没启用」和「读主题样式表」——没有任何保存主题的命令可调。 */
+function fakeBackend() {
+  mockInvoke.mockImplementation(async (cmd: string, args: { pluginId?: string; file?: string }) => {
+    if (cmd === "plugin_list") return { plugins: [{ id: "session.theme-x", enabled: pluginEnabled }] };
     if (cmd === "plugin_read_file") {
       if (!readFileOk) throw new Error("read fail");
-      return { path: "D:/p/theme.css", content: ":root{}" };
+      expect(args.pluginId).toBe("session.theme-x");
+      expect(args.file).toBe("theme.css");
+      return { path: "D:/p/theme.css", content: '[data-jishu-theme="session.theme-x"]{--color-background:#0b1220;}' };
     }
-    return {};
-  }),
-}));
-vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => p }));
+    throw new Error(`装载器不该调这个命令：${cmd}`);
+  });
+}
 
-import { usePluginTheme } from "./plugin-theme";
-
-describe("v0.9.6 需求7：主题回落竞态防护", () => {
+describe("v0.10.1 需求1 D-4：装载器只回报判定，不改用户的选择", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     composedLoaded = false;
     descriptorPresent = false;
+    pluginEnabled = true;
     readFileOk = true;
-    document.querySelectorAll("style").forEach(e => e.remove());
+    preference = "session.theme-x";
+    fakeBackend();
+    document.querySelectorAll("style").forEach((e) => e.remove());
     document.documentElement.removeAttribute("data-jishu-theme");
   });
 
-  it("F1：组合清单未就绪（启动竞态）不判定缺失不回落", async () => {
+  it("F1：组合清单未就绪（启动竞态）不判定缺失、不回落", async () => {
     renderHook(() => usePluginTheme());
-    await new Promise(r => setTimeout(r, 50));
-    expect(mockPersist).not.toHaveBeenCalled();
-    expect(mockTransient).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockReport).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 
-  it("F2：就绪后仍缺 → 仅内存回落（不持久化）", async () => {
+  it("清单就绪后仍然缺这个主题 → 回报「缺失，回落到默认那一档」", async () => {
     composedLoaded = true;
     renderHook(() => usePluginTheme());
-    await waitFor(() => expect(mockTransient).toHaveBeenCalledWith("dark"));
-    expect(mockPersist).not.toHaveBeenCalledWith("dark");
+    await waitFor(() => expect(mockReport).toHaveBeenCalledWith("session.theme-x", { state: "fallback", reason: "missing", to: "colorful" }));
+    expect(document.querySelector("style[data-jishu-plugin-theme]")).toBeNull();
   });
 
-  it("F2：装载失败（读 css 抛错）→ 仅内存回落", async () => {
+  it("主题被禁用 → 回报「已禁用，回落到它自己声明的基座」；不卸样式表以外的任何东西", async () => {
+    composedLoaded = true;
+    descriptorPresent = true;
+    pluginEnabled = false;
+    renderHook(() => usePluginTheme());
+    await waitFor(() => expect(mockReport).toHaveBeenCalledWith("session.theme-x", { state: "fallback", reason: "disabled", to: "dark" }));
+    expect(document.querySelector("style[data-jishu-plugin-theme]")).toBeNull();
+    expect(document.documentElement.getAttribute("data-jishu-theme")).toBeNull();
+  });
+
+  it("装载失败（读 css 抛错）→ 回报「装载失败，回落到基座」", async () => {
     composedLoaded = true;
     descriptorPresent = true;
     readFileOk = false;
     renderHook(() => usePluginTheme());
-    await waitFor(() => expect(mockTransient).toHaveBeenCalledWith("dark"));
-    expect(mockPersist).not.toHaveBeenCalledWith("dark");
+    await waitFor(() => expect(mockReport).toHaveBeenCalledWith("session.theme-x", { state: "fallback", reason: "load-failed", to: "dark" }));
+    expect(document.querySelector("style[data-jishu-plugin-theme]")).toBeNull();
   });
 
-  it("F3：激活成功 → 幂等回写持久值（自愈暗伤）+ 挂载样式", async () => {
+  it("装载成功 → 挂样式表、设两个属性、回报就绪；不再回写保存的主题", async () => {
     composedLoaded = true;
     descriptorPresent = true;
     renderHook(() => usePluginTheme());
-    await waitFor(() => expect(mockPersist).toHaveBeenCalledWith("session.theme-x"));
-    expect(document.querySelector("style[data-jishu-plugin-theme]")).not.toBeNull();
+    await waitFor(() => expect(mockReport).toHaveBeenCalledWith("session.theme-x", { state: "ready" }));
+    const style = document.querySelector("style[data-jishu-plugin-theme]");
+    expect(style).not.toBeNull();
+    expect(style?.getAttribute("data-jishu-plugin-theme")).toBe("session.theme-x");
+    expect(style?.textContent).toContain("--color-background:#0b1220;");
     expect(document.documentElement.getAttribute("data-jishu-theme")).toBe("session.theme-x");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    // 「幂等回写」删了：装载器的后端调用里没有保存主题这一条
+    expect(mockInvoke.mock.calls.map((c) => c[0]).sort((a, b) => a.localeCompare(b))).toEqual(["plugin_list", "plugin_read_file"]);
+  });
+
+  it("切回内置档 → 清掉插件痕迹", async () => {
+    composedLoaded = true;
+    descriptorPresent = true;
+    renderHook(() => usePluginTheme());
+    await waitFor(() => expect(document.querySelector("style[data-jishu-plugin-theme]")).not.toBeNull());
+    preference = "light";
+    renderHook(() => usePluginTheme());
+    await waitFor(() => expect(document.querySelector("style[data-jishu-plugin-theme]")).toBeNull());
+    expect(document.documentElement.getAttribute("data-jishu-theme")).toBeNull();
+  });
+});
+
+describe("读主题样式表：激活、预览、对比度检查读的是同一份", () => {
+  it("去掉 @file: 前缀读文件，并按样式表所在目录展开资产记号", async () => {
+    const read = vi.fn(async () => ({ path: "D:\\p\\theme.css", content: "[x]{background-image:url(@file:bg.jpg);}" }));
+    mockInvoke.mockImplementation(async (cmd: string, args: unknown) => {
+      expect([cmd, args]).toEqual(["plugin_read_file", { pluginId: "session.theme-x", file: "theme.css" }]);
+      return read();
+    });
+    const css = await readThemeCss("session.theme-x", { css: "@file:theme.css" }, (p) => `asset:${p}`);
+    expect(css).toContain('url("asset:D:/p/bg.jpg")');
   });
 });

@@ -93,6 +93,8 @@ export function InteractionComposer({
 
   return (
     <div
+      // v0.10.1 需求1 C-8：会话头「等你处理」标记的定位目标（见 session-waiting-pill）
+      data-interaction-composer=""
       className={cn(
         "border-b border-l1 bg-muted/45",
         "w-full px-3 py-3",
@@ -150,7 +152,7 @@ export function InteractionComposer({
                   {/* 需求9 #6：剥除模型按工具英文指令写入的 "(Recommended)"，
                       渲染本地化「推荐」徽标（净化层置 recommended 标志）。 */}
                   {option.recommended && (
-                    <span className="ml-1.5 inline-block rounded border border-primary/40 bg-primary/[0.08] px-1 py-px text-2xs font-normal text-primary/90 align-middle">
+                    <span className="ml-1.5 inline-block rounded border border-primary/40 bg-primary/[0.08] px-1 py-px text-2xs font-normal text-primary-ink/90 align-middle">
                       {t("sessions.interactionRecommended", "推荐")}
                     </span>
                   )}

@@ -885,7 +885,7 @@ export function PluginDetailModal({
                   <ol className="space-y-1.5">
                     {pipelineStages.map((stage, index) => (
                       <li key={stage.key} className="flex items-start gap-2 rounded-lg border border-l2 px-3 py-2">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-2xs font-semibold text-primary tabular-nums">{index + 1}</span>
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-2xs font-semibold text-primary-ink tabular-nums">{index + 1}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-medium">{stage.name}</span>

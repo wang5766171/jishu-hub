@@ -39,7 +39,7 @@ function DetailTab({ id, active, onSelect, icon, children }: {
       role="tab"
       aria-selected={selected}
       className={`flex-1 px-3 py-2.5 text-sm font-medium transition-colors ${
-        selected ? "border-b-2 border-primary text-primary" : "text-muted-foreground hover:text-foreground"
+        selected ? "border-b-2 border-primary text-primary-ink" : "text-muted-foreground hover:text-foreground"
       }`}
       onClick={() => onSelect(id)}
     >
@@ -143,19 +143,20 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
   };
 
   return (
-    <div className="absolute inset-y-0 right-0 z-20 w-[28rem] border-l border-border bg-card shadow-lg flex flex-col">
+    // v0.10.1 需求1 E-3：抽屉的描边和光效走令牌（E119 留给「项目卡片」这一步的）——贴边的面板用「抬起的面板」那一档
+    <div className="absolute inset-y-0 right-0 z-20 w-[28rem] border-l border-l2 bg-[var(--color-card)] shadow-panel flex flex-col">
       {confirmDialogNode}
       {/* 折叠手柄：左缘中部（IDE 侧栏实践），点击收起面板；空白处点击同样折叠 */}
       <button
         type="button"
         onClick={onClose}
         title={t("projects.collapsePanel")}
-        className="absolute -left-4 top-1/2 z-30 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-border bg-card text-muted-foreground shadow-md transition-fast hover:text-foreground"
+        className="absolute -left-4 top-1/2 z-30 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-l2 bg-[var(--color-card)] text-muted-foreground shadow-lift transition-fast hover:text-foreground"
       >
         <ChevronRight className="h-3.5 w-3.5" />
       </button>
       {/* Header：项目名 + 智能体下拉紧贴其右（信息/配置/终端共用同一选中智能体） */}
-      <div className="flex items-center gap-2 border-b border-border p-4">
+      <div className="flex items-center gap-2 border-b border-l1 p-4">
         <h2 className="min-w-0 truncate font-semibold">{projectMetas?.[project.encoded_name]?.custom_name || project.name}</h2>
         {/* 智能体下拉只对「项目配置」「项目指令」有用；项目记忆对四家智能体都生效，不按智能体分——
             记忆页签上不显示它（公司实测反馈轮第 1 条：在那个页签上切到谁都能添加，是界面误导）。 */}
@@ -170,7 +171,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
       </div>
 
       {/* Tab bar（v0.10.0 需求1：补 tablist / tab 语义，并新增「项目记忆」「项目指令」两页签） */}
-      <div className="flex border-b border-border" role="tablist" aria-label={t("projects.title")}>
+      <div className="flex border-b border-l1" role="tablist" aria-label={t("projects.title")}>
         <DetailTab id="info" active={activeTab} onSelect={setActiveTab}>{t("projectConfig.info")}</DetailTab>
         <DetailTab id="config" active={activeTab} onSelect={setActiveTab} icon={<Settings className="mr-1.5 inline h-3.5 w-3.5" />}>
           {t("projectConfig.config")}

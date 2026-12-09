@@ -37,7 +37,8 @@ const REQUIRED_ZH: Record<string, string> = {
   "memory.badgeMemory": "记忆",
   "memory.badgePinned": "钉住内容",
   // 分组与菜单
-  "manage.groupMemory": "记忆与指令",
+  // 分组名：v0.10.1 需求1 E-1 改成「指令与记忆」（键也换了，原来是 manage.groupMemory「记忆与指令」）
+  "manage.groupInstructionsMemory": "指令与记忆",
   "manage.menuMemoryInstruction": "个性化指令",
   "manage.menuMemoryEvolve": "记忆与进化",
   // 折叠区
@@ -97,7 +98,7 @@ describe("记忆与指令体系文案", () => {
   });
 
   it("manage 的三个键在两种语言里都有", () => {
-    for (const key of ["groupMemory", "menuMemoryInstruction", "menuMemoryEvolve"]) {
+    for (const key of ["groupInstructionsMemory", "menuMemoryInstruction", "menuMemoryEvolve"]) {
       expect(ZH.manage[key], key).toBeTruthy();
       expect(EN.manage[key], key).toBeTruthy();
     }

@@ -361,7 +361,7 @@ function CustomChannelPanel({
           <span className="truncate text-sm font-semibold">{str(provider.name) || id}</span>
           <span className="shrink-0 font-mono text-2xs text-muted-foreground">({id})</span>
           {active && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary-ink">
               <Check className="h-3 w-3" />
               {t("config.channelActive")}
             </span>

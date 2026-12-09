@@ -738,6 +738,65 @@ fn tool_execution_update_maps_to_progress() {
     assert!(events.is_empty(), "no callId should be dropped: {events:?}");
 }
 
+/// v0.10.1 需求1 C-7：命令输出被截断、完整输出又没存下来时，引擎在
+/// `result.details.fullOutputError` 里给原因——它要跟着 ToolUseResult 原样
+/// 到前端（命令卡的脚注读它），和输出文本的提取互不影响。
+#[test]
+fn tool_execution_end_passes_full_output_error_through() {
+    let events = normalize_pi_agent_event(
+        &json!({
+            "type": "tool_execution_end",
+            "toolCallId": "call-1",
+            "toolName": "bash",
+            "isError": false,
+            "result": {
+                "content": [{ "type": "text", "text": "[Output truncated. Could not save the full output: ENOSPC]" }],
+                "details": { "fullOutputPath": null, "fullOutputError": "ENOSPC: no space left on device" }
+            }
+        }),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        NormalizedEvent::ToolUseResult {
+            call_id,
+            output,
+            is_error,
+            details,
+        } => {
+            assert_eq!(call_id, "call-1");
+            assert!(!is_error);
+            // 文本照旧提取成字符串（不是整段 JSON）
+            assert_eq!(
+                output,
+                &serde_json::json!("[Output truncated. Could not save the full output: ENOSPC]")
+            );
+            assert_eq!(
+                details.as_ref().and_then(|d| d.get("fullOutputError")),
+                Some(&serde_json::json!("ENOSPC: no space left on device"))
+            );
+        }
+        other => panic!("Expected ToolUseResult, got {other:?}"),
+    }
+
+    // 老引擎 / 输出没被截断：没有 details 就不带这个字段
+    let events = normalize_pi_agent_event(
+        &json!({
+            "type": "tool_execution_end",
+            "toolCallId": "call-2",
+            "toolName": "bash",
+            "result": { "content": [{ "type": "text", "text": "ok" }] }
+        }),
+        None,
+        &mut Vec::new(),
+    );
+    match &events[0] {
+        NormalizedEvent::ToolUseResult { details, .. } => assert!(details.is_none()),
+        other => panic!("Expected ToolUseResult, got {other:?}"),
+    }
+}
+
 #[test]
 fn tool_use_turn_end_yields_no_events() {
     let events = normalize_pi_agent_event(

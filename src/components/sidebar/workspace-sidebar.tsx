@@ -399,13 +399,13 @@ export function SidebarGroupHeader({
   );
 }
 
-/** 行首状态灯的槽位（宽 12px，恒定占位）：蓝呼吸 = 进行中；绿 / 红 = 未读；红 = 需要你处理。 */
+/** 行首状态灯的槽位（宽 12px，恒定占位）：蓝呼吸 = 进行中；绿 / 红 = 未读；红 = 需要你处理；黄 = 这个会话里有事等你回答。 */
 export function SidebarRowLight({
   kind,
   title,
   ...rest
 }: Omit<ComponentPropsWithoutRef<"span">, "title" | "children" | "className"> & {
-  kind: "running" | "unread-done" | "unread-failed" | "attention" | "none";
+  kind: "running" | "unread-done" | "unread-failed" | "attention" | "waiting" | "none";
   title?: string;
 }) {
   return (
@@ -419,6 +419,7 @@ export function SidebarRowLight({
       {kind === "unread-done" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
       {kind === "unread-failed" && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
       {kind === "attention" && <span className="h-1.5 w-1.5 rounded-full bg-destructive" />}
+      {kind === "waiting" && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
     </span>
   );
 }

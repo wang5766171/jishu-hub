@@ -250,10 +250,12 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
               {allTags.length > TAG_COLLAPSE_LIMIT && (
                 <button
                   onClick={() => setTagsExpanded(!tagsExpanded)}
+                  // 收起时按钮上只有一个「+N」：读屏要听得出这是展开剩下的标签
+                  aria-label={tagsExpanded ? undefined : t("projects.viewAllTags", { count: allTags.length - TAG_COLLAPSE_LIMIT })}
                   className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
                   {tagsExpanded ? (
-                    <><ChevronUp className="h-3 w-3" />收起</>
+                    <><ChevronUp className="h-3 w-3" />{t("projects.collapseAgents")}</>
                   ) : (
                     <><ChevronDown className="h-3 w-3" />+{allTags.length - TAG_COLLAPSE_LIMIT}</>
                   )}
