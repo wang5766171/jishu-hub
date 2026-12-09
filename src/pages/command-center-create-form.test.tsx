@@ -536,7 +536,7 @@ describe("新建任务表单", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "要做成什么" }), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
     const hint = await screen.findByText("请填写要做成什么");
-    expect(hint).toHaveClass("text-destructive");
+    expect(hint).toHaveClass("text-(--state-err-ink)");
     expect(hint.closest("[data-error-notice]")).toBeNull();
   });
 

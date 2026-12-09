@@ -93,7 +93,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
   return (
     <div className="flex h-full min-h-0 flex-col gap-3" data-memory-project-list>
       <MemoryScopeNote />
-      {error !== null && <p className="text-xs text-destructive" role="alert">{error}</p>}
+      {error !== null && <p className="text-xs text-(--state-err-ink)" role="alert">{error}</p>}
       {counts === null && paths.length > 0 ? (
         <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
       ) : withMemory.length === 0 ? (

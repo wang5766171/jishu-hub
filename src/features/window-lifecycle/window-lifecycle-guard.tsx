@@ -136,9 +136,9 @@ export function WindowLifecycleGuard() {
           </label>
           <p className="text-xs text-muted-foreground">{t("window.closeRememberHint")}</p>
           {closeRequest?.trayUnavailable && (
-            <p className="text-xs text-destructive">{t("window.trayUnavailable")}</p>
+            <p className="text-xs text-(--state-err-ink)">{t("window.trayUnavailable")}</p>
           )}
-          {closeError && <p className="text-xs text-destructive">{closeError}</p>}
+          {closeError && <p className="text-xs text-(--state-err-ink)">{closeError}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={closeBusy} onClick={() => setCloseRequest(null)}>
               {t("common.cancel")}
@@ -181,7 +181,7 @@ export function WindowLifecycleGuard() {
               </li>
             ))}
           </ul>
-          {quitError && <p className="text-xs text-destructive">{quitError}</p>}
+          {quitError && <p className="text-xs text-(--state-err-ink)">{quitError}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={quitBusy} onClick={() => void keepWaiting()}>
               {t("window.quitWait")}

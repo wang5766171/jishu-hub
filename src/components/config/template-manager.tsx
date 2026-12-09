@@ -321,7 +321,7 @@ function TemplateDetailDialog({ open, onOpenChange, template, editable, onSave }
                 spellCheck={false}
               />
               {editable && <p className="text-xs text-muted-foreground">{t("config.editHint")}</p>}
-              {jsonError && <p className="text-xs text-destructive">{jsonError}</p>}
+              {jsonError && <p className="text-xs text-(--state-err-ink)">{jsonError}</p>}
             </div>
           </div>
         )}
@@ -1046,7 +1046,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
       </div>
 
       {applyError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-(--state-err-ink)">
           {applyError}
         </div>
       )}

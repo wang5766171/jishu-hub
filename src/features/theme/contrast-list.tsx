@@ -93,7 +93,7 @@ export function ContrastNotice({
       {report.failures.length > 0 && (
         <ul data-contrast-failures="" className="space-y-1">
           {report.failures.map((failure) => (
-            <li key={failure.check.id} data-contrast-failure={failure.check.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
+            <li key={failure.check.id} data-contrast-failure={failure.check.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-(--state-err-ink)">
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
               <span>{contrastDetailText(t, failure)}</span>
               {failure.suggestion && onApplySuggestion && (

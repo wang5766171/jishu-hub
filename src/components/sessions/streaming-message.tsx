@@ -488,7 +488,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                           </div>
                         )}
                         {isLast && retryFailed && (
-                          <div className="rounded-[6px] border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-sm text-destructive">
+                          <div className="rounded-[6px] border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-sm text-(--state-err-ink)">
                             {t("sessions.autoRetryExhausted", {
                               attempt: retryFailed.attempt,
                               error: retryFailed.finalError,
@@ -496,7 +496,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                           </div>
                         )}
                         {isLast && errorText && (
-                          <div className="rounded-[6px] border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-sm text-destructive">
+                          <div className="rounded-[6px] border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-sm text-(--state-err-ink)">
                             {errorText}
                           </div>
                         )}

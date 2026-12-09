@@ -1084,7 +1084,7 @@ function UserBubbleImpl({
               e.stopPropagation();
               onDismissUnsent(msg);
             }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-2xs text-muted-foreground hover:text-destructive hover:bg-hover transition-colors"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 text-2xs text-muted-foreground hover:text-(--state-err-ink) hover:bg-hover transition-colors"
               title={t("sessions.unsentDismiss", "删除这条未送达消息")}
             >
               <Trash2 className="h-3 w-3" />

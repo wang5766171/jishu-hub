@@ -52,7 +52,7 @@ export class ErrorBoundary extends Component<Props, State> {
       return this.props.fallback ?? (
         <div className="flex min-h-screen flex-col items-center justify-center gap-3 p-8">
           <div role="alert" data-error-notice="" className={NOTICE_CLASS}>
-            <div data-error-part="what" className="font-medium leading-snug text-destructive">
+            <div data-error-part="what" className="font-medium leading-snug text-(--state-err-ink)">
               <h2 className="text-base font-semibold text-foreground">{i18n.t("errorBoundary.title")}</h2>
             </div>
             {reason ? (

@@ -64,7 +64,7 @@ export function RawConfigEditor({ initialContent, format, onSaved }: RawConfigEd
       </div>
 
       {error && (
-        <div className="text-xs text-destructive bg-destructive/10 p-2 rounded border border-destructive/20 mb-3">
+        <div className="text-xs text-(--state-err-ink) bg-destructive/10 p-2 rounded border border-destructive/20 mb-3">
           {error}
         </div>
       )}

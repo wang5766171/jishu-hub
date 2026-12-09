@@ -163,7 +163,7 @@ export function MessageStaging({
                   type="button"
                   onClick={() => onDelete(msg.id)}
                   title={t("common.delete")}
-                  className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-destructive"
+                  className="rounded p-1 text-muted-foreground hover:bg-hover hover:text-(--state-err-ink)"
                 >
                   <Trash2 className="size-3" />
                 </button>

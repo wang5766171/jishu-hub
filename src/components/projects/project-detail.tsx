@@ -261,7 +261,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
                 <ExternalLink className="h-4 w-4" />
                 {t("projects.openInTerminal")}
               </Button>
-              <Button variant="ghost" className="w-full justify-start gap-2 text-destructive hover:text-destructive" onClick={handleRemove}>
+              <Button variant="ghost" className="w-full justify-start gap-2 text-(--state-err-ink) hover:text-(--state-err-ink)" onClick={handleRemove}>
                 <Trash2 className="h-4 w-4" />
                 {t("projects.removeProject")}
               </Button>

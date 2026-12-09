@@ -154,14 +154,14 @@ export function StepCard({
         </div>
       </div>
       {step.attention !== "none" && (
-        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-destructive">
+        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-(--state-err-ink)">
           <AttentionBadge attention={step.attention} />
           {stuckMinutes !== null && t("commandCenter.step.stuckMinutes", { minutes: stuckMinutes })}
         </p>
       )}
       {note !== null && (
         <p
-          className={cn("mt-2 line-clamp-3 text-xs leading-snug", step.error ? "text-destructive" : "text-muted-foreground")}
+          className={cn("mt-2 line-clamp-3 text-xs leading-snug", step.error ? "text-(--state-err-ink)" : "text-muted-foreground")}
           title={note}
         >
           {note}

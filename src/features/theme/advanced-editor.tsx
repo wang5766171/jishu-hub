@@ -105,7 +105,7 @@ export function AdvancedEditor({
                   )}
                 </div>
                 {rowIssues.length > 0 && (
-                  <p data-contrast-inline="" className="mb-1 mt-0.5 pl-28 text-2xs text-destructive">
+                  <p data-contrast-inline="" className="mb-1 mt-0.5 pl-28 text-2xs text-(--state-err-ink)">
                     {failing.map((failure) => (
                       <span key={failure.check.id} className="mr-3 inline-flex items-center gap-1.5">
                         {t("theme.wiz.contrastLow", {

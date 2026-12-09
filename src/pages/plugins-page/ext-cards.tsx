@@ -304,7 +304,7 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 shrink-0 text-destructive hover:text-destructive"
+              className="h-6 w-6 shrink-0 text-(--state-err-ink) hover:text-(--state-err-ink)"
               disabled={busyCard}
               aria-label={pin ? tr("plugins.uninstallUpdate", "卸载更新") : tr("plugins.remove", "卸载")}
               title={pin ? tr("plugins.uninstallUpdate", "卸载更新") : tr("plugins.remove", "卸载")}

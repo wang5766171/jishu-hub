@@ -211,7 +211,7 @@ export function PluginPipelineWizard({
                       type="button"
                       title={t("plugins.wiz.deleteStage", "删除阶段")}
                       onClick={() => setStages((prev) => prev.filter((_, j) => j !== i))}
-                      className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-(--state-err-ink)"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>

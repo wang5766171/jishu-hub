@@ -224,7 +224,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
               </div>
 
               {error && (
-                <div className="p-3 rounded-lg bg-destructive/10 text-destructive text-xs font-mono whitespace-pre-wrap break-all border border-destructive/20 max-h-32 overflow-y-auto">
+                <div className="p-3 rounded-lg bg-destructive/10 text-(--state-err-ink) text-xs font-mono whitespace-pre-wrap break-all border border-destructive/20 max-h-32 overflow-y-auto">
                   {error}
                 </div>
               )}

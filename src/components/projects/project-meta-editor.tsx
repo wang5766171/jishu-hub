@@ -106,7 +106,7 @@ export function ProjectMetaEditor({ encodedName, meta, allTags, onUpdate }: Proj
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium">{t("projectConfig.editMetaInfo")}</span>
         <div className="flex gap-1.5">
-          <Button variant="outline" size="sm" onClick={handleCancel} className="h-6 text-xs gap-1 text-destructive border-destructive/40 hover:bg-destructive/10">
+          <Button variant="outline" size="sm" onClick={handleCancel} className="h-6 text-xs gap-1 text-(--state-err-ink) border-destructive/40 hover:bg-destructive/10">
             <XCircle className="size-3" />
             {t("common.cancel")}
           </Button>

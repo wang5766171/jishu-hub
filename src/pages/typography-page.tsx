@@ -75,7 +75,7 @@ export function TypographyPage() {
           </div>
         )}
         {error && (
-          <p className="mt-1.5 text-xs text-destructive" data-typography-error="" role="alert">
+          <p className="mt-1.5 text-xs text-(--state-err-ink)" data-typography-error="" role="alert">
             {error}
           </p>
         )}

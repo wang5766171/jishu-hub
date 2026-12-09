@@ -163,7 +163,7 @@ export function AgentRuntimeBanner() {
           >
             {t("agentRuntime.bannerText", { expected: banner.expected })}
             {banner.error && (
-              <span className="ml-2 text-destructive">
+              <span className="ml-2 text-(--state-err-ink)">
                 {t("agentRuntime.installFailed", { error: banner.error })}
               </span>
             )}

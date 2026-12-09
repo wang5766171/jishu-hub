@@ -61,7 +61,7 @@ const STEP_STATUS_CLASS: Record<StepStatus, string> = {
   completed: "text-[var(--icon-success)]",
   failed: "",
   interrupted: "",
-  blocked: "border-destructive/40 text-destructive",
+  blocked: "border-destructive/40 text-(--state-err-ink)",
   skipped: "text-muted-foreground",
   cancelled: "text-muted-foreground",
 };
@@ -81,7 +81,7 @@ export function AttentionBadge({ attention, className }: { attention: Attention;
   const { t } = useTranslation();
   if (attention === "none") return null;
   return (
-    <Badge variant="outline" className={cn("shrink-0 border-destructive/40 text-destructive", className)}>
+    <Badge variant="outline" className={cn("shrink-0 border-destructive/40 text-(--state-err-ink)", className)}>
       {t(ATTENTION_LABEL_KEY[attention])}
     </Badge>
   );

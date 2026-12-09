@@ -17,6 +17,8 @@
  *    也不写更小的数；任意值字号只出现在登记过的地方；类名里引用的变量都真实存在。
  * 6. 几何 / 字号 / 单边 hairline 的接入（文件末尾那一组）：控件高度的工具类指向令牌、令牌乘密度；
  *    「跟着正文缩放但不小于下限」的两档小字；单边 hairline 规则让开同一边的显式宽度类。
+ * 7. 错误文字读契约的错误墨色（评审修复 E219）：src/ 下的源码（测试文件除外）不再出现 Tailwind 的
+ *    `text-destructive`，一律写 `text-(--state-err-ink)`。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -180,6 +182,18 @@ describe("界面令牌的使用纪律（src/ 下的类名）", () => {
   it.each(FORBIDDEN)("不再出现：$name", ({ name, whatToDo, re }) => {
     const offenders = LINES.filter((l) => re.test(l.text)).map(where);
     expect(offenders, `${name} → ${whatToDo}`).toEqual([]);
+  });
+
+  // 评审修复 E219：错误文字原来写 Tailwind 的 text-destructive（读 --color-destructive）——那个颜色不在主题
+  // 契约里，三套内置配色下它对底色 / 面板的对比度 3.14–3.99，都过不了 4.5 的门禁；契约的错误墨色
+  // --state-err-ink 三套都过。错误文字一律写 text-(--state-err-ink)（带透明度的 text-(--state-err-ink)/80）。
+  // 颜色读哪个变量在 jsdom 里量不出来，只能守源码文本；测试文件不扫——它们断言的就是类名本身。
+  // 只守文字色：bg- / border- / ring- / fill- 的 destructive 与 text-destructive-foreground 不在列。
+  it("错误文字读契约的错误墨色：不再出现 text-destructive（写 text-(--state-err-ink)）", () => {
+    const offenders = LINES.filter(
+      (l) => !/\.test\.[jt]sx?$/.test(rel(l.file)) && /(?<![\w-])text-destructive(?![\w-])/.test(l.text),
+    ).map(where);
+    expect(offenders, "换成 text-(--state-err-ink)（带透明度的写 text-(--state-err-ink)/80）").toEqual([]);
   });
 
   it("类名里不写字面色（#hex / hsl() / rgb()）", () => {

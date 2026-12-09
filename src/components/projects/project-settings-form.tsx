@@ -93,7 +93,7 @@ export function ProjectSettingsForm({
   }
 
   if (error) {
-    return <div className="p-4 text-sm text-destructive">{String(error)}</div>;
+    return <div className="p-4 text-sm text-(--state-err-ink)">{String(error)}</div>;
   }
 
   return (

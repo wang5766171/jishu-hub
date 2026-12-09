@@ -1374,7 +1374,7 @@ function ProviderDetailPanel({
           </ul>
         )}
         {thinking.loadError !== null && (
-          <p className="px-1 text-2xs text-destructive" data-model-thinking-load-error>
+          <p className="px-1 text-2xs text-(--state-err-ink)" data-model-thinking-load-error>
             {t("config.modelDefaultThinkingLoadFailed", { reason: thinking.loadError })}{" "}
             <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={thinking.retry}>
               {t("common.retry")}
@@ -1382,7 +1382,7 @@ function ProviderDetailPanel({
           </p>
         )}
         {thinking.error !== null && (
-          <p className="px-1 text-2xs text-destructive" data-model-thinking-error>
+          <p className="px-1 text-2xs text-(--state-err-ink)" data-model-thinking-error>
             {t("config.modelDefaultThinkingSaveFailedDetail", { reason: thinking.error })}
           </p>
         )}

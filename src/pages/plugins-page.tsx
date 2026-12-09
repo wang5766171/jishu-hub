@@ -496,13 +496,13 @@ export function PluginsPage({
       {view === "installed" && (<>
       {result && result.manifest_errors.length > 0 && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
-          <div className="flex items-center gap-2 text-sm font-medium text-destructive">
+          <div className="flex items-center gap-2 text-sm font-medium text-(--state-err-ink)">
             <AlertCircle className="h-4 w-4" />
             {tr("env.manifestErrorsTitle", "自定义智能体配置文件加载失败")}
           </div>
           <ul className="mt-2 space-y-1">
             {result.manifest_errors.map(([file, reason]) => (
-              <li key={file} className="text-xs font-mono text-destructive/90 break-all">
+              <li key={file} className="text-xs font-mono text-(--state-err-ink)/90 break-all">
                 {file}: {reason}
               </li>
             ))}

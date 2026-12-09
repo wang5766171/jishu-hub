@@ -28,7 +28,7 @@ export function AmbientLightSetting() {
           </SectionTitle>
           <p className="mt-1 text-xs text-muted-foreground">{t("theme.ambientLightHint")}</p>
           {error && status !== "loading" && (
-            <p className="mt-1.5 text-xs text-destructive" data-ambient-light-error="">
+            <p className="mt-1.5 text-xs text-(--state-err-ink)" data-ambient-light-error="">
               {error}
             </p>
           )}

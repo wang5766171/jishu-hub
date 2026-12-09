@@ -241,7 +241,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                   <span className="mt-0.5 block">
                     <button
                       type="button"
-                      className="text-2xs text-destructive underline-offset-2 hover:underline"
+                      className="text-2xs text-(--state-err-ink) underline-offset-2 hover:underline"
                       onClick={(e) => {
                         e.preventDefault();
                         setExpandedFail(expandedFail === row.ref ? null : row.ref);
@@ -250,7 +250,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                       {t("equip.installFailedWhy", "安装失败，查看原因")}
                     </button>
                     {expandedFail === row.ref && (
-                      <span className="mt-0.5 block max-h-24 overflow-y-auto break-all font-mono text-2xs text-destructive/80">
+                      <span className="mt-0.5 block max-h-24 overflow-y-auto break-all font-mono text-2xs text-(--state-err-ink)/80">
                         {(st.error ?? "").slice(0, 200)}
                       </span>
                     )}
@@ -267,7 +267,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
               {st?.state === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
               {st?.state === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600" />}
               {st?.state === "ok" && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />}
-              {st?.state === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-destructive" />}
+              {st?.state === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-(--state-err-ink)" />}
               {st?.state === "skipped" && <Minus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
             </label>
           );

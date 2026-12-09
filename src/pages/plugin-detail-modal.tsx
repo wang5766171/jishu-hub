@@ -569,7 +569,7 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
         </p>
       ) : null}
       {error ? (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-(--state-err-ink)">
           {error}
         </div>
       ) : null}
@@ -869,7 +869,7 @@ export function PluginDetailModal({
                 />
               ) : null}
               {error ? (
-                <div className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                <div className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-(--state-err-ink)">
                   {error}
                 </div>
               ) : null}

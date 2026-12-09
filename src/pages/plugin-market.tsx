@@ -1264,7 +1264,7 @@ export function PluginMarketPanel({
       </div>
 
       {actionError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs text-(--state-err-ink)">
           {actionError}
         </div>
       )}
@@ -1309,7 +1309,7 @@ export function PluginMarketPanel({
       )}
 
       {error && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-(--state-err-ink)">
           {source === "skills" ? t("market.skillNetworkError", "技能市场暂时不可用（网络）") : error}
           <Button variant="outline" size="sm" className="ml-3 h-6 px-2 text-2xs" onClick={() => void load()}>
             {t("market.retry", "重试")}
@@ -1379,7 +1379,7 @@ export function PluginMarketPanel({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 text-destructive hover:text-destructive"
+                        className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                         disabled={busyIds.has(entry.id)}
                         aria-label={t("market.uninstall", "卸载")}
                         title={t("market.uninstall", "卸载")}
@@ -1460,7 +1460,7 @@ export function PluginMarketPanel({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 text-destructive hover:text-destructive"
+                        className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                         disabled={busyIds.has(pkg.plugin_id)}
                         aria-label={t("market.uninstall", "卸载")}
                         title={t("market.uninstall", "卸载")}
@@ -1682,7 +1682,7 @@ export function PluginMarketPanel({
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-6 w-6 text-destructive hover:text-destructive"
+                                className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                                 disabled={busyIds.has(source)}
                                 aria-label={t("market.uninstall", "卸载")}
                                 title={t("market.uninstall", "卸载")}
@@ -1848,7 +1848,7 @@ export function PluginMarketPanel({
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 text-destructive hover:text-destructive"
+                            className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                             disabled={busyIds.has(pkg.name)}
                             aria-label={t("market.uninstall", "卸载")}
                             title={t("market.uninstall", "卸载")}
@@ -1993,7 +1993,7 @@ export function PluginMarketPanel({
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-6 w-6 text-destructive hover:text-destructive"
+                          className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                           disabled={busyIds.has(skill.slug)}
                           aria-label={t("market.uninstall", "卸载")}
                           title={t("market.uninstall", "卸载")}
@@ -2243,7 +2243,7 @@ export function PluginMarketPanel({
                     )}
                     {/* 五修③：失败原因可见（行内展开，前 200 字符）。 */}
                     {runState === "fail" && st?.error && (
-                      <span className="mt-0.5 block max-h-16 overflow-y-auto break-all font-mono text-2xs text-destructive/80">
+                      <span className="mt-0.5 block max-h-16 overflow-y-auto break-all font-mono text-2xs text-(--state-err-ink)/80">
                         {st.error.slice(0, 200)}
                       </span>
                     )}
@@ -2251,7 +2251,7 @@ export function PluginMarketPanel({
                   {runState === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
                   {runState === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600" />}
                   {runState === "ok" && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />}
-                  {runState === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-destructive" />}
+                  {runState === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-(--state-err-ink)" />}
                   {runState === "skipped" && <Minus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                 </label>
               );

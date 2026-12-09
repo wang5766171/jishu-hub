@@ -43,7 +43,7 @@ interface NativeMcpEntry {
 
 const STATUS_STYLE: Record<NativeMcpEntry["status"], { cls: string; key: string; fallback: string }> = {
   connected: { cls: "text-[var(--icon-success)]", key: "nativeMcp.connected", fallback: "已连接" },
-  failed: { cls: "text-destructive", key: "nativeMcp.failed", fallback: "连接失败" },
+  failed: { cls: "text-(--state-err-ink)", key: "nativeMcp.failed", fallback: "连接失败" },
   disabled: { cls: "text-muted-foreground", key: "nativeMcp.disabled", fallback: "已停用" },
   unknown: { cls: "text-muted-foreground", key: "nativeMcp.unknown", fallback: "未探测" },
 };
@@ -164,7 +164,7 @@ export function NativeMcpSection() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-(--state-err-ink)"
                   disabled={busyName === e.name}
                   onClick={() => void remove(e.name)}
                   title={tr("nativeMcp.remove", "删除")}

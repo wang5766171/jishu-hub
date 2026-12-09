@@ -71,7 +71,7 @@ function AttentionStepCard({
         {step.title} · {cc.projectLabel(step.project_path) ?? t("commandCenter.step.noProject")}
       </p>
       {minutesStuck !== null && (
-        <p className="mt-1 text-xs text-destructive">
+        <p className="mt-1 text-xs text-(--state-err-ink)">
           {t("commandCenter.step.stuckMinutes", { minutes: minutesStuck })}
         </p>
       )}
@@ -82,7 +82,7 @@ function AttentionStepCard({
       )}
       {reason !== null && (
         <p
-          className={cn("mt-1 line-clamp-3 text-xs leading-snug", step.error ? "text-destructive" : "text-muted-foreground")}
+          className={cn("mt-1 line-clamp-3 text-xs leading-snug", step.error ? "text-(--state-err-ink)" : "text-muted-foreground")}
           title={reason}
         >
           {reason}

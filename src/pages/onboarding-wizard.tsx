@@ -434,7 +434,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
         ) : ok ? (
           <Check className="h-4 w-4 shrink-0 text-[var(--icon-success)]" />
         ) : (
-          <X className={cn("h-4 w-4 shrink-0", optional ? "text-muted-foreground/50" : "text-destructive")} />
+          <X className={cn("h-4 w-4 shrink-0", optional ? "text-muted-foreground/50" : "text-(--state-err-ink)")} />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-sm">
@@ -513,7 +513,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
       {/* 引擎卡 */}
       <div className="flex w-full items-center gap-3 rounded-lg border border-l2 px-3 py-2.5">
         {failed ? (
-          <X className="h-4 w-4 shrink-0 text-destructive" />
+          <X className="h-4 w-4 shrink-0 text-(--state-err-ink)" />
         ) : status?.state === "ready" ? (
           <Check className="h-4 w-4 shrink-0 text-[var(--icon-success)]" />
         ) : (
@@ -1285,7 +1285,7 @@ function RecommendRow({
         <p className="line-clamp-1 text-xs text-muted-foreground" title={description}>
           {description}
         </p>
-        {error && <p className="mt-0.5 break-all text-xs text-destructive/90">{error}</p>}
+        {error && <p className="mt-0.5 break-all text-xs text-(--state-err-ink)/90">{error}</p>}
         {/* v0.10.1 需求5 G2：装完的行告诉用户怎么用；要配置的行给去处。 */}
         {usageHint && (
           <p className="mt-0.5 text-xs text-muted-foreground" data-row-usage="">
@@ -1315,7 +1315,7 @@ function RecommendRow({
       {state === "skipped" && (
         <span className="shrink-0 text-2xs text-muted-foreground">{t("equip.installSkipped", "未安装")}</span>
       )}
-      {state === "failed" && <X className="h-3.5 w-3.5 shrink-0 text-destructive" />}
+      {state === "failed" && <X className="h-3.5 w-3.5 shrink-0 text-(--state-err-ink)" />}
     </label>
   );
 }

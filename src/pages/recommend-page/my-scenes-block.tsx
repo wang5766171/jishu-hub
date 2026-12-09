@@ -76,7 +76,7 @@ export function MyScenesBlock() {
         </div>
       )}
       {error && (
-        <p role="alert" className="break-all text-2xs text-destructive">
+        <p role="alert" className="break-all text-2xs text-(--state-err-ink)">
           {error}
         </p>
       )}

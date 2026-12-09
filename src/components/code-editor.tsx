@@ -144,7 +144,7 @@ function DefaultErrorPanel({
   return (
     <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-md border border-l1 bg-muted/20 px-2 py-1.5 font-mono text-2xs">
       {syntax.map((s, i) => (
-        <div key={`s${i}`} className="text-destructive">
+        <div key={`s${i}`} className="text-(--state-err-ink)">
           {i18n.t("codeEditor.errorAt", { line: s.line, col: s.col, message: s.message, defaultValue: "" })}
         </div>
       ))}

@@ -262,7 +262,7 @@ function AdvancedSettingsBlock({
           className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
         />
         {invalidLine !== null ? (
-          <p className="text-2xs text-destructive">
+          <p className="text-2xs text-(--state-err-ink)">
             {t("config.envVarsInvalidLine", { line: invalidLine })}
           </p>
         ) : (
@@ -270,7 +270,7 @@ function AdvancedSettingsBlock({
             {t("config.envVarsHelp")}
           </p>
         )}
-        {envError && <p className="text-2xs text-destructive">{envError}</p>}
+        {envError && <p className="text-2xs text-(--state-err-ink)">{envError}</p>}
       </div>
 
       <div className="space-y-2.5">

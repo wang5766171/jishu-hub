@@ -495,7 +495,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 text-destructive hover:text-destructive"
+                className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                 disabled={busy}
                 aria-label={tr("plugins.remove", "卸载")}
                 onClick={() => {

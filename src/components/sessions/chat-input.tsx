@@ -1934,7 +1934,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 </p>
               )}
               {suggestError && (
-                <p role="alert" data-equip-suggest-error="" className="mt-1 break-all text-2xs leading-snug text-destructive">
+                <p role="alert" data-equip-suggest-error="" className="mt-1 break-all text-2xs leading-snug text-(--state-err-ink)">
                   {suggestError}
                 </p>
               )}

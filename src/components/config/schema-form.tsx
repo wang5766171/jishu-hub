@@ -151,7 +151,7 @@ const StringListField = memo(function StringListField({
             />
             <button
               onClick={() => onChange(items.filter((_, j) => j !== i))}
-              className="text-xs text-destructive hover:text-destructive/80"
+              className="text-xs text-(--state-err-ink) hover:text-(--state-err-ink)/80"
             >
               x
             </button>
@@ -210,7 +210,7 @@ const KvListField = memo(function KvListField({
                 entries.forEach(([ek, ev], j) => { if (j !== i) next[ek] = ev; });
                 onChange(next);
               }}
-              className="text-xs text-destructive hover:text-destructive/80"
+              className="text-xs text-(--state-err-ink) hover:text-(--state-err-ink)/80"
             >
               x
             </button>

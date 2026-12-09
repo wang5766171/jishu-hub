@@ -88,7 +88,7 @@ export function CloseBehaviorSetting({ showGroupTitle = true }: { /** 这一组�
           ))}
         </div>
       )}
-      {error && <p className="mt-1.5 text-xs text-destructive">{error}</p>}
+      {error && <p className="mt-1.5 text-xs text-(--state-err-ink)">{error}</p>}
     </div>
   );
 }

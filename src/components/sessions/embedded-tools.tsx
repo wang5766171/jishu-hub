@@ -96,7 +96,7 @@ export function EmbeddedToolPills({
             <button
               type="button"
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(id); }}
-              className="-mr-0.5 ml-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-destructive/15 hover:text-destructive"
+              className="-mr-0.5 ml-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-destructive/15 hover:text-(--state-err-ink)"
               title={t("sessions.toolPillRemove", "删除此工具调用（重发不再携带）")}
             >
               <X className="h-2.5 w-2.5" />

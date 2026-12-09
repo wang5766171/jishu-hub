@@ -874,7 +874,7 @@ export function PluginCreateDialog({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-(--state-err-ink)"
                         aria-label={tr("plugins.removePanelItem", "删除该项")}
                         onClick={() =>
                           patch({ panelItems: form.panelItems.filter((_, i) => i !== idx) })
@@ -1026,7 +1026,7 @@ export function PluginCreateDialog({
                             />
                             <FieldHelp>
                               {mcpHeadersError ? (
-                                <span className="text-destructive">{mcpHeadersError}</span>
+                                <span className="text-(--state-err-ink)">{mcpHeadersError}</span>
                               ) : (
                                 tr("plugins.hMcpHeaders", "")
                               )}
@@ -1046,7 +1046,7 @@ export function PluginCreateDialog({
                         className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono"
                       />
                       {mcpJsonError ? (
-                        <p className="text-2xs leading-snug text-destructive">{mcpJsonError}</p>
+                        <p className="text-2xs leading-snug text-(--state-err-ink)">{mcpJsonError}</p>
                       ) : (
                         <FieldHelp>{tr("plugins.hMcpJson", "")}</FieldHelp>
                       )}
@@ -1115,7 +1115,7 @@ export function PluginCreateDialog({
                           type="button"
                           variant="ghost"
                           size="icon-xs"
-                          className="h-6 w-6 text-destructive hover:text-destructive"
+                          className="h-6 w-6 text-(--state-err-ink) hover:text-(--state-err-ink)"
                           aria-label={tr("plugins.removeSkillEntry", "移除")}
                           onClick={() =>
                             patch({
@@ -1403,7 +1403,7 @@ export function PluginCreateDialog({
             )}
 
             {error && (
-              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive break-all">
+              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-(--state-err-ink) break-all">
                 {error}
               </div>
             )}
@@ -1444,7 +1444,7 @@ export function PluginCreateDialog({
                 {tr("plugins.mcpBatchDetected", "识别到")} {batchParsed.servers.length} 个：{batchParsed.servers.map((x) => x.name).join("、")}
               </p>
             ) : (
-              <p className="text-2xs leading-snug text-destructive">{batchParsed.error}</p>
+              <p className="text-2xs leading-snug text-(--state-err-ink)">{batchParsed.error}</p>
             )
           ) : (
             <p className="text-2xs leading-snug text-muted-foreground">

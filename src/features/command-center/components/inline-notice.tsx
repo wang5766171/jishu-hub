@@ -21,7 +21,7 @@ export function InlineNotice({
       role={tone === "error" ? "alert" : "status"}
       className={cn(
         "text-xs leading-snug",
-        tone === "error" ? "text-destructive" : "text-muted-foreground",
+        tone === "error" ? "text-(--state-err-ink)" : "text-muted-foreground",
         className,
       )}
     >

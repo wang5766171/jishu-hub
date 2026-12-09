@@ -171,7 +171,7 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
             type="button"
             onClick={onDelete}
             title={t("theme.deleteColor")}
-            className="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground/0 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover:text-muted-foreground/50"
+            className="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground/0 transition-colors hover:bg-destructive/10 hover:text-(--state-err-ink) group-hover:text-muted-foreground/50"
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -222,7 +222,7 @@ export function DensitySetting() {
         </div>
       )}
       {error && (
-        <p className="mt-1.5 text-xs text-destructive" data-density-error="" role="alert">
+        <p className="mt-1.5 text-xs text-(--state-err-ink)" data-density-error="" role="alert">
           {error}
         </p>
       )}
@@ -338,7 +338,7 @@ export function AppearancePage() {
           </button>
         </div>
         {(error || saveError) && (
-          <p className="mb-2 text-xs text-destructive" role="alert" data-appearance-error="">
+          <p className="mb-2 text-xs text-(--state-err-ink)" role="alert" data-appearance-error="">
             {error ?? saveError}
           </p>
         )}

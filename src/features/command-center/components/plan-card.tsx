@@ -298,7 +298,7 @@ function PlanCardBody({ data }: { data: PlanCardData }) {
           <span className="text-xs text-muted-foreground">{t("commandCenter.planCard.startHint")}</span>
         </div>
       )}
-      {action.error !== null && <p className="text-xs text-destructive">{action.error}</p>}
+      {action.error !== null && <p className="text-xs text-(--state-err-ink)">{action.error}</p>}
     </section>
   );
 }

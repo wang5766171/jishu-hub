@@ -143,7 +143,7 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
                   "shrink-0 rounded px-1 py-0.5",
                   c.op === "edit" && "bg-amber-500/15 text-amber-600",
                   c.op === "write" && "bg-emerald-500/15 text-emerald-600",
-                  c.op === "delete" && "bg-destructive/15 text-destructive",
+                  c.op === "delete" && "bg-destructive/15 text-(--state-err-ink)",
                 )}
               >
                 {opLabel(c.op)}
@@ -155,7 +155,7 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
                 <span className="ml-auto shrink-0 font-mono">
                   <span className="text-emerald-600">+{c.added}</span>
                   <span className="mx-0.5 text-muted-foreground/50">/</span>
-                  <span className="text-destructive">−{c.removed}</span>
+                  <span className="text-(--state-err-ink)">−{c.removed}</span>
                 </span>
               )}
             </li>

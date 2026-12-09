@@ -44,7 +44,7 @@ export function CommandTaskBar() {
           )}
           {snapshot.attention > 0 && (
             <span
-              className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-2xs tabular-nums text-destructive"
+              className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-2xs tabular-nums text-(--state-err-ink)"
               data-task-bar-attention={snapshot.attention}
               data-task-bar-status={mergedAttention ? snapshot.status : undefined}
             >

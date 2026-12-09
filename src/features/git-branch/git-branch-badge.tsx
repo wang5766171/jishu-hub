@@ -339,7 +339,7 @@ export function GitBranchBadge({
                   <ErrorNotice compact what={failureWhat} why={failure.why} how={failure.how} details={failure.details} />
                 </div>
               ) : (
-                <p data-git-branch-error="" className="whitespace-pre-wrap break-words text-destructive">
+                <p data-git-branch-error="" className="whitespace-pre-wrap break-words text-(--state-err-ink)">
                   {error.text}
                 </p>
               ))}

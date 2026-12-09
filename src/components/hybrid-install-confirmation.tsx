@@ -318,7 +318,7 @@ export function CliPluginChangeCard() {
           {t("cliChange.hint", "同步后插件中心立即应用最新状态。")}
         </p>
         {syncFailed && (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="text-xs text-(--state-err-ink)" role="alert">
             {t("cliChange.syncFailed")}
           </p>
         )}

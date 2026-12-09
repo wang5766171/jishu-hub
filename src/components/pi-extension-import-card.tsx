@@ -132,12 +132,12 @@ export function PiExtensionImportCard() {
               {!current.summary.file_ops && !current.summary.network && !current.summary.subprocess && (
                 <div className="text-muted-foreground">{i18n.t("extImport.noRisksFound", { defaultValue: "" })}</div>
               )}
-              <div className="mt-1 font-medium text-destructive">{notes?.arbitraryCodeWarning}</div>
+              <div className="mt-1 font-medium text-(--state-err-ink)">{notes?.arbitraryCodeWarning}</div>
               <div className="mt-0.5 text-2xs text-muted-foreground/70">{notes?.knownBypassSurface}</div>
             </div>
 
             {scanError && (
-              <div className="mt-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
+              <div className="mt-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-(--state-err-ink)">
                 {scanError}
               </div>
             )}

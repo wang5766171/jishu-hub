@@ -58,7 +58,7 @@ export function ErrorNotice({
         className,
       )}
     >
-      <div data-error-part="what" className="font-medium leading-snug text-destructive">
+      <div data-error-part="what" className="font-medium leading-snug text-(--state-err-ink)">
         {what}
       </div>
       {has(why) && (

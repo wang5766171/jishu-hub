@@ -31,7 +31,7 @@ const TONE_CLASS: Record<NoticeTone, { box: string; icon: string }> = {
   info: { box: "border-l2 bg-fill", icon: "text-muted-foreground" },
   success: { box: "border-l2 bg-fill", icon: "text-[var(--icon-success)]" },
   warning: { box: "memory-notice-warning", icon: "memory-notice-warning-icon" },
-  error: { box: "border-destructive/30 bg-destructive/10", icon: "text-destructive" },
+  error: { box: "border-destructive/30 bg-destructive/10", icon: "text-(--state-err-ink)" },
 };
 
 const TONE_ICON: Record<NoticeTone, typeof Info> = {

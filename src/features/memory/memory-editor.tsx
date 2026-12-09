@@ -257,7 +257,7 @@ export function MemoryEditor({ layer, entry, injectLog, onSaved, onDeleted }: Me
             aria-invalid={error?.field === "file" || undefined}
             className="mt-1 font-mono text-sm"
           />
-          {error?.field === "file" ? <p className="mt-1 text-xs text-destructive" role="alert">{error.text}</p> : null}
+          {error?.field === "file" ? <p className="mt-1 text-xs text-(--state-err-ink)" role="alert">{error.text}</p> : null}
         </div>
         <div className="min-w-0">
           <Label htmlFor={tagsId}>{t("memory.tags")}</Label>
@@ -284,7 +284,7 @@ export function MemoryEditor({ layer, entry, injectLog, onSaved, onDeleted }: Me
           aria-invalid={error?.field === "summary" || undefined}
           className="mt-1 text-sm"
         />
-        {error?.field === "summary" ? <p className="mt-1 text-xs text-destructive" role="alert">{error.text}</p> : null}
+        {error?.field === "summary" ? <p className="mt-1 text-xs text-(--state-err-ink)" role="alert">{error.text}</p> : null}
       </div>
 
       <div className="mt-3 flex min-h-0 flex-1 flex-col">
@@ -303,7 +303,7 @@ export function MemoryEditor({ layer, entry, injectLog, onSaved, onDeleted }: Me
         ) : (
           <Skeleton className="mt-1 min-h-[14rem] w-full flex-1" />
         )}
-        {error?.field === "content" ? <p className="mt-1 text-xs text-destructive" role="alert">{error.text}</p> : null}
+        {error?.field === "content" ? <p className="mt-1 text-xs text-(--state-err-ink)" role="alert">{error.text}</p> : null}
       </div>
 
       <div className="mt-3 flex items-center gap-2">

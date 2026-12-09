@@ -214,7 +214,7 @@ export function InteractionComposer({
       ) : null}
 
       <div className="mt-2.5 flex items-center justify-between gap-3">
-        <p className={cn("text-xs", error ? "text-destructive" : "text-muted-foreground")}>
+        <p className={cn("text-xs", error ? "text-(--state-err-ink)" : "text-muted-foreground")}>
           {error
             ? t(`sessions.interactionErrors.${error}`, { defaultValue: error })
             : request.allowMultiple
