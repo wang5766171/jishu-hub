@@ -22,7 +22,8 @@
         "vitest/no-focused-tests": "warn",
         "vitest/no-disabled-tests": "warn",
         "vitest/no-identical-title": "warn",
-        "vitest/valid-title": "warn"
+        "vitest/valid-title": "warn",
+        "vitest/valid-expect": ["warn", { "maxArgs": 2 }]
       }
     }
   ]
