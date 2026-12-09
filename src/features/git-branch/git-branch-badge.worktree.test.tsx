@@ -69,6 +69,14 @@ function fakeBackend(initial: GitBranchInfo) {
       else backend.info = info(String(args?.name), backend.info.branches.map((b) => b.name));
       return current();
     }
+    if (command === "git_branch_create") {
+      const name = String(args?.name);
+      if (atWorktree) backend.worktreeInfo = info(name, [...(backend.worktreeInfo?.branches.map((b) => b.name) ?? []), name]);
+      else backend.info = info(name, [...backend.info.branches.map((b) => b.name), name]);
+      // 后端「切 / 建之后这一栏的样子」：在工作树里建的，这一栏写的分支就是新的那一条
+      if (atWorktree && backend.worktree?.active) backend.worktree = { active: { path: WT, branch: name }, pending: null };
+      return current();
+    }
     throw new Error("unexpected command " + command);
   });
   return backend;
@@ -99,8 +107,9 @@ describe("git 分支浮层的「Worktree」一栏（v0.10.1 需求2）", () => {
     await i18n.changeLanguage("zh");
   });
 
-  it("WT-1 新对话：最下面一栏是开关；打开后备好工作树，显示路径和分支；停用并清理之后回到开关", async () => {
-    fakeBackend(info("main", ["main"]));
+  it("WT-1 新对话：最下面一栏是开关；打开后备好工作树，显示路径和分支，徽标和分支操作都对着工作树；停用并清理之后回到开关", async () => {
+    const backend = fakeBackend(info("main", ["main"]));
+    backend.worktreeInfo = info("wt-1", ["main", "wt-1"]);
     render(<GitBranchBadge projectPath={PROJECT} agentId="jishu-self" sessionId={null} />);
     await openMenu();
     expect(row()).not.toBeNull();
@@ -110,6 +119,7 @@ describe("git 分支浮层的「Worktree」一栏（v0.10.1 需求2）", () => {
     expect(toggle()).toHaveAccessibleName("本次使用 Worktree");
     expect(row()).toHaveTextContent("不动你的主目录");
     expect(stop()).toBeNull();
+    expect(badge()).toHaveTextContent("main");
 
     fireEvent.click(toggle()!);
     await waitFor(() =>
@@ -122,9 +132,21 @@ describe("git 分支浮层的「Worktree」一栏（v0.10.1 需求2）", () => {
     expect(stop()).not.toBeNull();
     expect(stop()).not.toBeDisabled();
     expect(toggle()).toBeNull();
-    // 备着的工作树不影响徽标：新对话还没开始，徽标说的是项目目录的分支
-    expect(badge()).toHaveTextContent("main");
+    // 开关一打开，这个对话的命令就在工作树里跑了：徽标说的是工作树的分支，git 都去工作树里问
+    //（2026-12-09 更正：原来这里断言「备着的工作树不影响徽标」——真机上开关打开之后徽标还是项目目录的分支，
+    // 这时候切分支改的是主目录，和「主目录不动」对不上）
+    await waitFor(() => expect(badge()).toHaveTextContent("wt-1"));
+    expect(invokeCommand).toHaveBeenCalledWith("git_branch_info", { projectPath: PROJECT, worktreePath: WT });
+    // 清单是工作树的那一份（项目目录那一份里没有 wt-1），对勾在工作树的分支上；切分支也在工作树里切
+    expect(menu()!.querySelector('[data-git-branch-item="wt-1"] [data-git-branch-current]')).not.toBeNull();
+    fireEvent.click(menu()!.querySelector('[data-git-branch-item="main"]')!);
+    await waitFor(() =>
+      expect(invokeCommand).toHaveBeenCalledWith("git_branch_switch", { projectPath: PROJECT, worktreePath: WT, name: "main" }),
+    );
+    expect(backend.info.current).toBe("main");
+    await waitFor(() => expect(menu()).toBeNull());
 
+    await openMenu();
     fireEvent.click(stop()!);
     await waitFor(() =>
       expect(invokeCommand).toHaveBeenCalledWith("git_worktree_remove", { projectPath: PROJECT, agentId: "jishu-self", sessionId: null }),
@@ -132,6 +154,30 @@ describe("git 分支浮层的「Worktree」一栏（v0.10.1 需求2）", () => {
     await waitFor(() => expect(toggle()).not.toBeNull());
     await waitFor(() => expect(notice()).toHaveTextContent("已清理"));
     expect(row()).not.toHaveTextContent("worktrees");
+    // 停用之后回到项目目录：徽标换回项目目录的分支
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+  });
+
+  it("WT-12 在工作树里新建分支之后：「Worktree」那一栏写着的分支跟着换（徽标和清单换了的同一下）", async () => {
+    const backend = fakeBackend(info("main", ["main"]));
+    backend.worktreeInfo = info("wt-1", ["main", "wt-1"]);
+    backend.worktree = inWorktree();
+    render(<GitBranchBadge projectPath={PROJECT} agentId="jishu-self" sessionId="sess-1" />);
+    await waitFor(() => expect(badge()).toHaveTextContent("wt-1"));
+    await openMenu();
+    expect(row()).toHaveTextContent("分支：wt-1");
+
+    fireEvent.click(menu()!.querySelector("[data-git-branch-new]")!);
+    fireEvent.change(menu()!.querySelector("[data-git-branch-name]")!, { target: { value: "feature/x" } });
+    fireEvent.click(menu()!.querySelector("[data-git-branch-create]")!);
+    await waitFor(() =>
+      expect(invokeCommand).toHaveBeenCalledWith("git_branch_create", { projectPath: PROJECT, worktreePath: WT, name: "feature/x" }),
+    );
+    // 浮层还开着：徽标是新的分支，这一栏写着的也是新的分支（撤掉「切 / 建 / 拉取之后重问这一栏」会停在上一个）
+    await waitFor(() => expect(badge()).toHaveTextContent("feature/x"));
+    await waitFor(() => expect(row()).toHaveTextContent("分支：feature/x"));
+    expect(row()).not.toHaveTextContent("分支：wt-1");
+    expect(backend.worktree?.active?.branch).toBe("feature/x");
   });
 
   it("WT-2 在工作树里的会话：徽标读的是工作树的分支，切分支也在工作树里切；停用并清理之后回到项目目录", async () => {
