@@ -181,6 +181,51 @@ describe("主题向导", () => {
 });
 
 /**
+ * 决策清单 E220：换强调色 / 染色，高级页签里手改过的值要留着。
+ * 每一格是不是手改的记在手改表（overrides）里：换 seed 只重算没手改的那几格，手改的原样留着、「手改」标记照旧。
+ */
+describe("主题向导 · 换强调色 / 染色不清掉手改（E220）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(null);
+  });
+  afterEach(cleanup);
+
+  it("手改一格 → 换强调色：那一格还是手改的值、标着手改；没手改的格子按新强调色重算", () => {
+    openWizard();
+    fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+    type("--color-border", "#123456");
+    expect(draftStyle()).toContain("--color-border: #123456;");
+    // 到配色页签换强调色，再回高级页签
+    fireEvent.click(screen.getByRole("tab", { name: "配色" }));
+    fireEvent.change(document.querySelector('input[aria-label="强调色"]') as HTMLElement, { target: { value: "#22c55e" } });
+    fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+    // 手改的那一格：原样留着，看得出来是手改的（手改标记和「恢复派生值」都在）
+    expect(tokenInput("--color-border")?.value).toBe("#123456");
+    expect(tokenRow("--color-border")?.getAttribute("data-overridden")).toBe("");
+    expect(tokenRow("--color-border")?.querySelector("button[title='恢复派生值']")).not.toBeNull();
+    // 没手改的那几格按新强调色重算了
+    const recalc = deriveTheme({ mode: "dark", accent: "#22c55e", tint: 0.5 }) as Record<string, string>;
+    expect(tokenInput("--color-primary")?.value).toBe(recalc["--color-primary"]);
+    // 预览里两样都在：手改的边框 + 新强调色派生的按钮底
+    expect(draftStyle()).toContain("--color-border: #123456;");
+    expect(draftStyle()).toContain(`--color-primary: ${recalc["--color-primary"]};`);
+  });
+
+  it("拖染色滑杆同理：手改的格子不动，没手改的跟着新染色重算", () => {
+    openWizard();
+    fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+    type("--color-background", "#0b1220");
+    fireEvent.click(screen.getByRole("tab", { name: "配色" }));
+    fireEvent.change(document.querySelector('input[aria-label="底色染色"]') as HTMLElement, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+    expect(tokenInput("--color-background")?.value).toBe("#0b1220");
+    const recalc = deriveTheme({ mode: "dark", accent: "#3b82f6", tint: 0 }) as Record<string, string>;
+    expect(tokenInput("--color-primary")?.value).toBe(recalc["--color-primary"]);
+  });
+});
+
+/**
  * v0.10.1 评审 P1：对比度门禁遇到认不出的颜色，向导曾写着「每一对文字和底色都够看」。
  * 四个点名的东西各一条：navy、rgb(100% 100% 100%) 现在认得出也判得出；banana、#12 认不出——明说哪几对判不了，不让保存。
  */

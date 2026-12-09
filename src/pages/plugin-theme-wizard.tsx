@@ -32,7 +32,7 @@ interface Draft {
   mode: ThemeMode;
   accent: string;
   tint: number;
-  /** 高级路径上手改过的变量（只存改过的；派生值变了也留着，除非换 seed）。 */
+  /** 高级路径上手改过的变量（只存改过的；换了 seed 派生表整张重算，手改的也留着——E220）。 */
   overrides: ThemeOverrides;
   bgImage: { name: string; dataUrl: string } | null;
   bgFit: BgFit;
@@ -166,8 +166,9 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
   ].join("\n");
 
   const applySeed = (patch: Partial<ThemeSeed>) =>
-    // 换了 seed：派生表整张重算，高级路径上手改过的不再留着（它们是对着上一张表改的）
-    setDraft((prev) => ({ ...prev, ...patch, overrides: {} }));
+    // 换了 seed（明暗 / 强调色 / 染色 / 预设）：派生表整张重算，但只重算没手改的那几格——
+    // 手改过的原样留着（决策清单 E220），高级页签上「手改」的标记和「恢复派生值」照旧
+    setDraft((prev) => ({ ...prev, ...patch }));
 
   const setOverride = (token: ThemeToken, value: string | null) =>
     setDraft((prev) => {
