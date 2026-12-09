@@ -51,10 +51,12 @@ import { SessionDataHub } from "@/features/session-kernel/kernel/data-hub";
 import { SessionRailSlot } from "@/features/session-kernel/plugins/mounts/session-rail-slot";
 import type {
   SessionKernelContext,
-  PluginBlock,
   PluginMessage,
   PluginSearchMatch,
 } from "@/features/session-kernel/plugins/types";
+// v0.10.1 评审·域外发现 3：ctxMessages 的块投影抽成纯函数（view-model 层好单测）——
+// 四类提示（notice）不进插件上下文，说明在那里。
+import { buildPluginMessages } from "@/features/session-kernel/view-model";
 import { RenameSessionDialog } from "@/components/sessions/rename-session-dialog";
 import {
   ChatInput,
@@ -1356,62 +1358,11 @@ export function ChatPage({
   // v0.9.2 需求1：已启用会话插件集合（plugins-changed 热刷新）。
   const enabledSessionPlugins = useEnabledSessionPlugins();
 
-  // v0.9.2 底座增强：当前会话消息的完整块投影（工具调用/思考/交互/图片/
-  // 分隔线均可见——统计/阅读/导出类插件的数据面）。
+  // v0.9.2 底座增强：当前会话消息的完整块投影（工具调用/思考/交互/分隔线
+  // 均可见——统计/阅读/导出类插件的数据面）。映射本体在 view-model 的
+  // buildPluginMessages（评审·域外发现 3：notice 块不投影成空文本块）。
   const ctxMessages = useMemo<PluginMessage[]>(
-    () =>
-      handoff.fullMessages.map((msg) => ({
-        role: msg.role,
-        blocks: msg.content.map((block): PluginBlock => {
-          switch (block.type) {
-            case "text":
-              return { type: "text", text: block.text };
-            case "thinking":
-              return { type: "thinking", thinking: block.thinking };
-            case "tool_use":
-              return {
-                type: "tool_use",
-                id: block.id,
-                text: block.name,
-                input:
-                  typeof block.input === "object" && block.input !== null
-                    ? (block.input as Record<string, unknown>)
-                    : {},
-              };
-            case "tool_result":
-              return {
-                type: "tool_result",
-                id: block.tool_use_id,
-                output:
-                  typeof block.content === "string"
-                    ? block.content
-                    : JSON.stringify(block.content),
-                isError: (block as { is_error?: boolean }).is_error ?? false,
-                // 需求12：结构化 details 透传（rpiv-todo 全量任务快照等）——
-                // 待办看板插件消费。
-                details:
-                  (block as { details?: Record<string, unknown> }).details &&
-                  typeof (block as { details?: Record<string, unknown> }).details === "object"
-                    ? ((block as { details?: Record<string, unknown> }).details as Record<string, unknown>)
-                    : undefined,
-              };
-            case "interaction":
-              return {
-                type: "interaction",
-                text: block.prompt,
-                options: (block.options ?? []).map((o) => ({
-                  id: o.option_id,
-                  label: o.label,
-                })),
-                answer: block.answer ?? undefined,
-              };
-            case "phase_divider":
-              return { type: "phase_divider", text: block.phase };
-            default:
-              return { type: "text", text: "" };
-          }
-        }),
-      })),
+    () => buildPluginMessages(handoff.fullMessages),
     [handoff.fullMessages],
   );
 

@@ -29,7 +29,9 @@ export const TurnCostLabel = memo(function TurnCostLabel({
   const totalCost = usage.totalCost ?? 0;
   const warmCount = usage.warmCount ?? 0;
   const warmCost = usage.warmCost ?? 0;
-  const hasWarm = warmCount > 0;
+  // 保温那一段只在「记过次数、也知道价格」时出现：引擎没报价的保温记下来就是 0，那是「不知道
+  // 价格」不是「免费」，写成 $0.000 就是冒充（v0.10.1 评审 P2-17，和回合段是同一条规矩）。
+  const hasWarm = warmCount > 0 && warmCost > 0;
   // 这场对话里从来没有过回合花费（引擎没报价格）：本轮那一段不画——0 是「不知道价格」不是「免费」；
   // 花过的话本轮照实写（哪怕这一轮是 0）
   const showTurn = totalCost > 0;
@@ -40,7 +42,10 @@ export const TurnCostLabel = memo(function TurnCostLabel({
         cost: formatMoney("$", warmCost),
         count: warmCount,
       })
-    : t("sessions.turnCostNoWarm");
+    : warmCount > 0
+      ? // 有次数、没价格：宁缺毋假——写金额是冒充 0，写「没有保温花费」也是假话
+        ""
+      : t("sessions.turnCostNoWarm");
   const title = showTurn
     ? t("sessions.turnCostTitle", {
         turn: formatMoney("¥", turnCost),

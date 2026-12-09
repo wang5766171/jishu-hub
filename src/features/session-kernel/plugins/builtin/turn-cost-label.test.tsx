@@ -102,4 +102,23 @@ describe("回合花销挂件", () => {
     // 外面不让挤：和水位环一样是 shrink-0
     expect(shell()!.className).toMatch(/\bshrink-0\b/);
   });
+
+  // v0.10.1 评审 P2-17：E161 的同一条规矩——不知道价格就不冒充 0。保温只记了次数、
+  // 引擎没报价（记下来是 0）时，保温段不出现，也不写 $0.000。
+  it("TC-7 保温有次数、没价格（引擎没报保温的价）：不画保温段、不写 $0.000，回合段照旧", () => {
+    setSessionUsage("s1", usage({ totalCost: 0.05, turnCost: 0.012, segments: 1, warmCost: 0, warmCount: 2 }));
+    render(<TurnCostLabel sessionId="s1" />);
+    expect(parts()).toEqual(["本轮 ¥0.012"]);
+    const title = shell()!.getAttribute("title") ?? "";
+    expect(title).not.toContain("$0.000");
+    // 提示里也没有保温段（「不含保温」那半句是标题本来就有的，不算）
+    expect(title).not.toContain("保温 $");
+    expect(title).not.toContain("没有保温花费");
+  });
+
+  it("TC-8 只有保温、还没记到价：整件不画（没有一句能如实写的话，写「没有保温」也是假话）", () => {
+    setSessionUsage("s1", usage({ turnCost: 0, totalCost: 0, warmCost: 0, warmCount: 3 }));
+    render(<TurnCostLabel sessionId="s1" />);
+    expect(shell()).toBeNull();
+  });
 });

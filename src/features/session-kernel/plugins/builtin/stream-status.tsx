@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { retryWaitSeconds } from "@/lib/retry-reason";
+import { retryWaitSeconds, useRetryWaitElapsed } from "@/lib/retry-reason";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type {
   PluginStreamState,
@@ -23,11 +23,16 @@ function StreamStatusIndicator({ ctx }: { ctx: SessionKernelContext }) {
 
   useEffect(() => ctx.subscribe.streamState(setState), [ctx]);
 
+  // v0.10.1 评审 P2-10：「几秒后重试」只说到点为止——计时跟着这一批等待走，到点就把悬停里的
+  // 秒数那一段收掉（重试的请求已经在路上）；新一轮等待（attempt 变了）重新计时，卸载清掉。
+  const retryWaitOver = useRetryWaitElapsed(state?.retry ?? null);
+
   if (!state || (!state.isStreaming && !state.retry && !state.error)) return null;
 
   const chars = state.text.length;
-  // v0.10.1 需求1 C-6：重试中写明多久以后重试（引擎这次要等的秒数；没有就不写这一段）
-  const waitSeconds = state.retry ? retryWaitSeconds(state.retry.delayMs) : null;
+  // v0.10.1 需求1 C-6：重试中写明多久以后重试（引擎这次要等的秒数；没有就不写这一段；
+  // 等待到点以后也不写——评审 P2-10）
+  const waitSeconds = state.retry && !retryWaitOver ? retryWaitSeconds(state.retry.delayMs) : null;
   const retryTitle = state.retry
     ? [
         `${t("sessionPlugins.streamStatus.retrying", "重试")} ${state.retry.attempt}/${state.retry.max}`,

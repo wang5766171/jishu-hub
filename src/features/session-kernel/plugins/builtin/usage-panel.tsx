@@ -92,8 +92,10 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
   const maxDailyCost = Math.max(...(data?.daily.map((d) => d.cost) ?? [0]), 0.0001);
   // 金额显隐：配置了套餐价格、或记账成本非 0 才显示
   const showCost = Boolean(data?.pricing_applied) || (data?.totals.total_cost ?? 0) > 0;
-  // 保温那一格：记过保温才出现（不显示无意义的 0）
+  // 保温那一格：记过保温才出现（不显示无意义的 0）。金额只在真的有数时写——引擎没报价的保温
+  // 记下来就是 0，那是「不知道价格」不是「免费」，只写次数、不冒充 $0.000（v0.10.1 评审 P2-17）
   const showWarm = (data?.totals.warm_count ?? 0) > 0;
+  const warmHasPrice = (data?.totals.warm_cost ?? 0) > 0;
   const warmOf = (cost: number) =>
     cost > 0 ? ` · ${t("sessionPlugins.usage.warmCostOf", { cost: formatWarmCost(cost) })}` : "";
 
@@ -127,8 +129,12 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                 className="col-span-2"
                 label={t("sessionPlugins.usage.warmCost", "保温花费")}
                 hint={t("sessionPlugins.usage.warmHelp", "")}
-                value={formatWarmCost(data.totals.warm_cost)}
-                sub={t("sessionPlugins.usage.warmCount", { count: data.totals.warm_count })}
+                value={
+                  warmHasPrice
+                    ? formatWarmCost(data.totals.warm_cost)
+                    : t("sessionPlugins.usage.warmCount", { count: data.totals.warm_count })
+                }
+                sub={warmHasPrice ? t("sessionPlugins.usage.warmCount", { count: data.totals.warm_count }) : undefined}
               />
             )}
           </div>

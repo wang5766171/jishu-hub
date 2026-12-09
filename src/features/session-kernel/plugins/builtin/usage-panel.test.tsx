@@ -105,6 +105,18 @@ describe("用量成本面板：保温花费单列", () => {
     expect(view.queryByText(/^\$\d/)).toBeNull();
   });
 
+  // v0.10.1 评审 P2-17：不知道价格就不冒充 0——保温只记了次数、引擎没报价（记下来是 0）时，
+  // 那一格只写次数，不写 $0.000。
+  it("UP-5 保温有次数、没价格：那一格只写次数，不冒充 $0.000", async () => {
+    const view = await mountPanel(
+      overview({ totals: totals({ warm_cost: 0, warm_count: 3 }), pricing_applied: false }),
+    );
+    const warmRow = view.getByText("保温花费").closest("[data-usage-warm]") as HTMLElement;
+    expect(warmRow).toBeTruthy();
+    expect(warmRow.textContent).toContain("保温 3 次");
+    expect(warmRow.textContent).not.toContain("$0.000");
+  });
+
   it("UP-3 近 7 日成本的悬停明细：保温单列，不计进当日的回合成本", async () => {
     const view = await mountPanel(
       overview({
