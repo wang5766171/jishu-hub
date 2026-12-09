@@ -369,6 +369,8 @@ async function main() {
     state,
     cfg: { suite: suiteName, out, project: null },
     keepData: keep, // 默认保留（--cleanup 才清理）：各块的收尾钩子据此跳过「取消并删除自己建的任务」那一段，只调回设置
+    // 这条用例是不是被 --only 点名了（会动真实环境、不能跟着整包跑的用例用它当闸）
+    named: (id) => Boolean(args.only) && String(args.only).split(",").some((item) => item.trim() === id),
     shot: async (name) => app.shot(path.join(out, "screenshots", `${name}.png`)),
     fixture: (name) => ensureDemoPng(path.join(out, "fixtures", name)), // 演示图运行时现画（仓库忽略全部 png，不入库）
     // 会话落盘真值；needles 是要在整段文字里找的词（返回值里的 found）

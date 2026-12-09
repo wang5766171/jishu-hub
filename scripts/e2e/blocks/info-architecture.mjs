@@ -366,7 +366,10 @@ export const infoArchitectureCases = [
       await sectionHeader(page, key).click();
       await waitUntil(async () => (await readSections(page)).find((section) => section.key === key)?.rows.length === 0, `「${key}」收起`);
       await page.reload({ waitUntil: "domcontentloaded" });
-      await page.locator(".chat-sidebar button[data-session-id]").first().waitFor({ state: "visible", timeout: 20000 });
+      // 重载后等列表画出来——等的是这个分区的标题，不是「有一行看得见」：项目的会话要是全在这一组里
+      //（2026-12-09 晚的一次性测试项目就是这样：两条会话都在「今天」），收起之后页面上一行都没有，
+      // 等行可见只会等到超时。标题里的数照常带着组里的行数，下面的核对靠它。
+      await sectionHeader(page, key).waitFor({ state: "visible", timeout: 20000 });
       await waitSessionTitles(ctx, 40);
       const stillFolded = (await readSections(page)).find((section) => section.key === key);
       if (!stillFolded || stillFolded.open || stillFolded.rows.length !== 0) throw new Error(`整页重载以后「${key}」没有还收着：${JSON.stringify(stillFolded)}`);

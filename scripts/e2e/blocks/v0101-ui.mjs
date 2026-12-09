@@ -644,7 +644,7 @@ export const v0101UiCases = [
     name: "输入区：和消息列同宽，窄的时候工具条不折行",
     feature: "输入区（B2-3，紧凑工作台）",
     steps: "打开一个消息区在滚的会话（当前项目没有这样的会话时打开第一个会话，并如实记「在滚的状态没量到」）→ 量输入区和消息列的宽、滚动条占的宽、输入区外壳右边让的宽、输入区的圆角、工具条上钮的高度和圆角 → 把视口压到 800 宽量一遍 → 经能力中心打开产物中心（右侧栏展开）再量：工具条几行、底下那一行几行、输入区多高 → 关右侧栏、视口恢复",
-    expect: "输入区和消息列的内容区一样宽（在滚的会话里也一样）；消息区的滚动容器常留着滚动条的位置，输入区外壳右边让出的宽 = 滚动条占的宽；输入区圆角 18px；工具条上的钮都是 28px 高、圆角 10px；800 宽时工具条一行；800 宽 + 右侧栏展开时工具条不超过两行、底下那一行一行、输入区高度不超过 170px",
+    expect: "输入区和消息列的内容区一样宽（在滚的会话里也一样）；消息区的滚动容器常留着滚动条的位置，输入区外壳右边让出的宽 = 滚动条占的宽；输入区圆角 18px；工具条上的钮都是 28px 高、圆角 10px；800 宽时工具条一行；800 宽 + 右侧栏展开时工具条不超过两行、底下那一行一行、输入区高度按工具条几行走（一行时不超过 158px，两行时不超过 190px——2026-12-09 更正，原来写死 170px，和「不超过两行」对不上，见版本决策清单 E216）",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -730,7 +730,15 @@ export const v0101UiCases = [
       await page.locator('[data-session-hub-entry="session.artifacts"]').click();
       await ctx.app.sleep(1500);
       const squeezed = await measure();
-      check(squeezed, "800 宽 + 右侧栏", { maxToolbarRows: 2, maxFooterRows: 1, maxHeight: 170 });
+      // 高度预算按工具条几行走：两行工具条本身就比一行高约 34px（2026-12-09 实测：文本框一块 76 + 两行工具条 67.3 + 底下那一行 39.9 = 183.2；
+      // 一行工具条时是 151.4）。原来写死 170——那是「一行」的数，和同一条里允许的「不超过两行」对不上：
+      // git 项目在这么窄的时候多一枚分支徽标，C-1 / C-3 之后输入区又多了一枚常驻的上下文占用，工具条折成两行就超了。
+      // 见版本决策清单 E216。
+      check(squeezed, "800 宽 + 右侧栏", {
+        maxToolbarRows: 2,
+        maxFooterRows: 1,
+        maxHeight: squeezed.工具条行数 <= 1 ? 158 : 190,
+      });
       if (squeezed.右侧栏 === 0) bad.push("右侧栏没有打开，这一段等于没测");
       await ctx.shot("UL-13-输入区-800加右侧栏");
 
@@ -1878,6 +1886,8 @@ export const v0101UiCases = [
                 return true;
               }).length
             : -1;
+          // 标签条放不下时会横向滚动（滚轮能滚、当前标签会滚进视野）：首个标签的左沿要算上滚过去的宽再比
+          const strip = document.querySelector("[data-tab-strip]");
           return {
             bar: bar ? { ...rect(bar), bg: cs(bar).backgroundColor, borderBottom: cs(bar).borderBottomWidth } : null,
             left: left ? { ...rect(left), bg: cs(left).backgroundColor, borderRightW: cs(left).borderRightWidth, borderBottom: cs(left).borderBottomWidth } : null,
@@ -1887,6 +1897,7 @@ export const v0101UiCases = [
               ? { ...rect(sidebar), stage: sidebar.getAttribute("data-sidebar-stage"), bg: cs(sidebar).backgroundColor, headerBg: cs(sidebar.querySelector(":scope > [data-sidebar-fold]") ?? sidebar).backgroundColor }
               : null,
             manageNav: manageNav ? { ...rect(manageNav), bg: cs(manageNav).backgroundColor } : null,
+            strip: strip ? { ...rect(strip), scrollLeft: num(strip.scrollLeft), scrollWidth: strip.scrollWidth, clientWidth: strip.clientWidth, overflow: strip.getAttribute("data-tab-overflow") } : null,
             tabs: [...document.querySelectorAll("[data-tab-strip] > [data-project-tab]")].map((el) => rect(el)),
             newTab: rect(document.querySelector("[data-tab-new]")),
             regions: bar
@@ -1908,6 +1919,16 @@ export const v0101UiCases = [
         if (m.regions.buttonsInDrag !== 0) bad.push(`${label}：${m.regions.buttonsInDrag} 个按钮落在能拖动窗口的那一层里`);
       };
 
+      /** 标签条的头在不在左区的右缘上：标签条自己的左沿，和首个标签的起点（加上标签条滚过去的宽）都要对上。
+       *  项目标签多到放不下时标签条会滚动（2026-12-09 晚：测试建的项目攒到 14 个标签，当前标签被滚进视野，
+       *  首个标签的左沿量出来是 -415——不是没对齐，是量法没算滚动）。 */
+      const checkTabStart = (m, label) => {
+        if (!m.strip) throw new Error(`${label}：没找到标签条（data-tab-strip）——结构变了，这条用例要跟着改`);
+        near(m.strip.x, m.left.right, 0.6, `${label}：标签条的左沿对左区右缘`);
+        if (!m.tabs.length) throw new Error(`${label}：标题栏里没有项目标签——标签这一半没量到`);
+        near(m.tabs[0].x + m.strip.scrollLeft, m.left.right, 0.6, `${label}：首个项目标签的起点（算上滚过去的宽）对左区右缘`);
+      };
+
       await settleWorkspace(ctx);
       await page.waitForTimeout(600);
       const expanded = await measure();
@@ -1915,8 +1936,7 @@ export const v0101UiCases = [
       if (expanded.regions.tabZone !== "drag") bad.push(`标签区的空白不能拖动窗口了（${expanded.regions.tabZone}）`);
       if (expanded.left.bg !== expanded.sidebar.headerBg) bad.push(`展开时左区的底色 ${expanded.left.bg} 不是侧栏紧挨着的那一块 ${expanded.sidebar.headerBg}`);
       if (expanded.leftButtons.join("、") !== "管理、外观设置") bad.push(`展开时左区里是「${expanded.leftButtons.join("、")}」（应是 管理、外观设置）`);
-      if (expanded.tabs.length === 0) throw new Error("标题栏里没有项目标签——标签这一半没量到");
-      near(expanded.tabs[0].x, expanded.left.right, 0.6, "首个项目标签的左沿对左区右缘");
+      checkTabStart(expanded, "展开");
       for (const t of expanded.tabs) near(t.bottom, expanded.bar.bottom, 0.6, "标签贴着这一排的底边");
       if (!expanded.newTab) throw new Error("标题栏里没有「+」——这一半没量到");
       near(expanded.newTab.bottom, expanded.bar.bottom - 5, 0.8, "「+」贴着这一排的底边");
@@ -1930,7 +1950,7 @@ export const v0101UiCases = [
       near(collapsed.left.w, collapsed.sidebar.w, 0.6, "收起后左区宽对图标栏宽");
       if (collapsed.left.bg !== collapsed.sidebar.bg) bad.push(`收起后左区的底色 ${collapsed.left.bg} 不是侧栏的底 ${collapsed.sidebar.bg}`);
       if (collapsed.leftButtons.join("、") !== "外观设置") bad.push(`收起后左区里是「${collapsed.leftButtons.join("、")}」（应只剩 外观设置）`);
-      if (collapsed.tabs.length && collapsed.sidebar.stage === "collapsed") near(collapsed.tabs[0].x, collapsed.left.right, 0.6, "收起后首个标签的左沿对左区右缘");
+      if (collapsed.tabs.length && collapsed.sidebar.stage === "collapsed") checkTabStart(collapsed, "收起后");
       await ctx.shot("UL22-会话工作区-收起");
 
       await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click();
@@ -1963,7 +1983,7 @@ export const v0101UiCases = [
       if (bad.length) throw new Error(bad.join("；"));
       return {
         "一排": { 高: expanded.bar.h, 底色: expanded.bar.bg, 页面底色: expanded.pageBg },
-        展开时: { 左区宽: expanded.left.w, 侧栏右缘: expanded.sidebar.right, 左区底色: expanded.left.bg, 侧栏头部块底色: expanded.sidebar.headerBg, 首个标签左沿: expanded.tabs[0].x, 标签数: expanded.tabs.length, "标签底边 / 一排底边": `${expanded.tabs[0].bottom} / ${expanded.bar.bottom}`, "「+」底边": expanded.newTab.bottom },
+        展开时: { 左区宽: expanded.left.w, 侧栏右缘: expanded.sidebar.right, 左区底色: expanded.left.bg, 侧栏头部块底色: expanded.sidebar.headerBg, 标签条左沿: expanded.strip.x, 首个标签左沿: expanded.tabs[0].x, 标签条滚过去的宽: expanded.strip.scrollLeft, 标签条放不放得下: expanded.strip.scrollWidth > expanded.strip.clientWidth ? `放不下（滚了 ${expanded.strip.scrollLeft}px，${expanded.strip.overflow}）` : "放得下", 标签数: expanded.tabs.length, "标签底边 / 一排底边": `${expanded.tabs[0].bottom} / ${expanded.bar.bottom}`, "「+」底边": expanded.newTab.bottom },
         收起后: { 左区宽: collapsed.left.w, 图标栏宽: collapsed.sidebar.w, 左区底色: collapsed.left.bg, 侧栏底色: collapsed.sidebar.bg, 左区里: collapsed.leftButtons },
         指挥台: { 左区右缘: command.left.right, 侧栏右缘: command.sidebar.right },
         管理页: { 左区右缘: manage.left.right, 左栏右缘: manage.manageNav.right, 左区底色: manage.left.bg, 左栏底色: manage.manageNav.bg },

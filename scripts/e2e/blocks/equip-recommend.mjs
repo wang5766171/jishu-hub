@@ -70,6 +70,17 @@ async function requireChinese(ctx) {
   if (!(await ctx.app.isChineseUI())) ctx.skip("界面不是中文，这一包的定位器按中文界面编写");
 }
 
+/**
+ * 等精选页的官方件卡出来，返回卡数。已装清单第一次读到之前整块卡片不画（「还没读到不下结论」），
+ * 这一下就去数卡片、找「没装」的那一张，会把「还没出来」当成「没有」：2026-12-09 晚 EQ-4 就这样空过了一次
+ * （截图里卡片区是空的，三句通过条件都没有对象可核），EQ-5 也可能因此误报「都装了」。
+ */
+async function waitCuratedCards(ctx) {
+  const cards = ctx.page.locator('[data-market-card^="curated:"]');
+  await cards.first().waitFor({ state: "visible", timeout: 20000 });
+  return cards.count();
+}
+
 // ── 界面积木（不要模型） ──
 
 export const equipRecommendCases = [
@@ -236,6 +247,7 @@ export const equipRecommendCases = [
       await requireChinese(ctx);
       const config = await readConfig(ctx);
       await ctx.app.openMarket("精选");
+      const cardCount = await waitCuratedCards(ctx);
       const dynamic = ctx.page.locator('[data-bundle-card="dynamic"]');
       const dynamicCount = await dynamic.count();
       let dynamicNote = "没出";
@@ -263,7 +275,7 @@ export const equipRecommendCases = [
       const theme = ctx.page.locator('[data-market-card="curated:session.theme-midnight"]');
       if (await theme.count()) await expect(theme.locator("[data-market-general]")).toHaveCount(0);
       await ctx.shot("EQ-4-市场推荐区");
-      return { 总开关: config.enabled, 为你推荐: dynamicNote, 标了通用的官方件卡数: generalCount };
+      return { 总开关: config.enabled, 为你推荐: dynamicNote, 读到的官方件卡数: cardCount, 标了通用的官方件卡数: generalCount };
     },
   },
 
@@ -277,6 +289,7 @@ export const equipRecommendCases = [
     run: async (ctx) => {
       await requireChinese(ctx);
       await ctx.app.openMarket("精选");
+      const cardCount = await waitCuratedCards(ctx);
       // 挑一件可装的官方件（非必需、没装）；组合件优先——装 / 卸只动 hub 自己的清单目录。
       const candidates = [
         "curated:session.outline", "curated:session.tool-stats", "curated:session.navigation", "curated:session.usage",
@@ -290,7 +303,7 @@ export const equipRecommendCases = [
           break;
         }
       }
-      if (!ref) ctx.skip("精选页签里没有可装的官方件（都装了）——先在插件中心卸掉一件非必需的官方件再跑");
+      if (!ref) ctx.skip(`精选页签的 ${cardCount} 张官方件卡里没有候选清单里那几件可装的（都装了，或者这几件不在精选里）——先在插件中心卸掉一件非必需的官方件再跑`);
       const id = ref.slice("curated:".length);
       const card = ctx.page.locator(`[data-market-card="${ref}"]`);
       const uninstall = async () => {

@@ -145,13 +145,57 @@ async function stopAndClean(ctx) {
 }
 
 /**
- * 让智能体跑一条 `pwd` 并原样回复，等回合结束，返回会话落盘里工具结果与助手文字的合集（小写、正斜杠）。
+ * 落盘真值里，用户消息带这个编号的那一条**之后**的工具结果与助手文字（小写、正斜杠；之前的回合不算）。
+ * 落盘真值给的是整份会话文件（只按文件的修改时间筛文件，不按回合筛内容）：同一个会话里第二次问 pwd 时，
+ * 第一次在工作树里的结果也在里面——2026-12-09 晚 GW-2 就是这样被误判成「停用之后 pwd 还在工作树里」
+ * （落盘里这一轮的工具结果和助手文字都是项目目录）。导出来给自测用。
+ */
+export function turnAfterNonce(truth, nonce) {
+  const userRows = [];
+  truth.timeline.forEach((row, index) => {
+    if (row.role === "user") userRows.push(index);
+  });
+  let k = -1;
+  const rawUsers = truth.rawUsers ?? [];
+  for (let i = rawUsers.length - 1; i >= 0; i -= 1) {
+    if (String(rawUsers[i]).includes(nonce)) {
+      k = i;
+      break;
+    }
+  }
+  if (k < 0 || userRows[k] === undefined) return "";
+  const start = userRows[k];
+  const parts = [];
+  let toolSeen = 0;
+  let assistantSeen = 0;
+  // 从头数起：工具结果按它在真值里的次序对，不是从这一轮起重新数
+  for (let index = 0; index < truth.timeline.length; index += 1) {
+    const row = truth.timeline[index];
+    if (row.role === "toolResult") {
+      if (index > start) parts.push(truth.tools?.[toolSeen]?.text ?? "");
+      toolSeen += 1;
+      continue;
+    }
+    if (row.role !== "assistant") continue;
+    // 一条助手消息可能没有文字（只有工具调用）：按「这段文字所在的行号」对，别错位
+    while (truth.assistantAt?.[assistantSeen] !== undefined && truth.assistantAt[assistantSeen] < index) assistantSeen += 1;
+    if (truth.assistantAt?.[assistantSeen] === index) {
+      if (index > start) parts.push(truth.assistantFull?.[assistantSeen] ?? "");
+      assistantSeen += 1;
+    }
+  }
+  return parts.filter(Boolean).join("\n");
+}
+
+/**
+ * 让智能体跑一条 `pwd` 并原样回复，等回合结束，返回**这一轮**会话落盘里工具结果与助手文字的合集（小写、正斜杠）。
  * 模型没有真的执行命令（落盘里没有工具结果）→ ctx.skip，不算通过。
  * 机器停在会弹审批的档位时：只放行 `pwd` 这一张卡（点「仅本次允许」），别的卡点「拒绝」并记下。
  */
 async function askPwd(ctx) {
   const since = Date.now();
-  await ctx.app.send(`请运行命令 pwd，然后把它的输出原样回复给我（只回复那一行路径，不要做别的）。编号 ${String(since).slice(-6)}`);
+  const nonce = String(since).slice(-6);
+  await ctx.app.send(`请运行命令 pwd，然后把它的输出原样回复给我（只回复那一行路径，不要做别的）。编号 ${nonce}`);
   if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
   await ctx.app.waitTurn({
     budgetMs: 240000,
@@ -161,7 +205,7 @@ async function askPwd(ctx) {
   let text = "";
   for (let i = 0; i < 30; i++) {
     const truth = await ctx.truth(since);
-    text = truth ? [...(truth.tools ?? []).map((tool) => tool.text), ...(truth.assistantFull ?? [])].join("\n") : "";
+    text = truth ? turnAfterNonce(truth, nonce) : "";
     if (text) break;
     await sleep(500);
   }
@@ -322,6 +366,9 @@ export const gitWorktreeModelCases = [
       if (!exclude.split(/\r?\n/).some((line) => line.trim() === "/.jishu-hub/worktrees/")) throw new Error(`.git/info/exclude 里没有工作树那一行：${JSON.stringify(exclude)}`);
       const wtBranch = git(wtPath, ["branch", "--show-current"]);
       if (!branchText.includes(wtBranch)) throw new Error(`这一栏写的分支是「${branchText}」，工作树在「${wtBranch}」`);
+      // 开关一打开，这个对话的命令就在工作树里跑了：徽标说的就该是工作树的分支（2026-12-09 晚真机上看到过：
+      // 第一句话发出去之前徽标还是主目录的分支，这时候切分支改的是主目录）
+      if ((await badgeText(page)) !== wtBranch) throw new Error(`开关打开之后徽标是「${await badgeText(page)}」，应是工作树的分支「${wtBranch}」`);
       if (wtBranch === proj.mainBranch) throw new Error("工作树和主目录在同一个分支上——没有另开分支");
       const statusAfterOn = git(proj.dir, ["status", "--porcelain"]);
       if (statusAfterOn !== proj.status) throw new Error(`打开开关后主目录的 git 状态变了：之前 ${JSON.stringify(proj.status)}，现在 ${JSON.stringify(statusAfterOn)}`);
@@ -510,6 +557,8 @@ export const gitWorktreeModelCases = [
       if (!git(proj.dir, ["branch", "--list", name])) throw new Error(`仓库里没有分支「${name}」`);
       if (mainBranchOf() !== proj.mainBranch) throw new Error(`工作树里新建分支，主目录的分支却变成了「${mainBranchOf()}」`);
       if (git(proj.dir, ["status", "--porcelain"]) !== proj.status) throw new Error("工作树里切了两次分支，主目录的 git 状态变了");
+      // 浮层还开着：「Worktree」那一栏写着的分支也是新的这一条（2026-12-09 晚真机上看到过：徽标换了，这一栏还写着上一个）
+      await expect(wtRow(page).locator("[data-git-worktree-branch]")).toContainText(name, { timeout: 10000 });
       await ctx.shot("GW6-工作树里切过分支之后");
       await closeGitPopover(ctx);
       return { 项目: proj.name, 工作树: wtPath, 工作树的分支: [wtBranch, "feature/existing", name], 主目录一直在: proj.mainBranch };

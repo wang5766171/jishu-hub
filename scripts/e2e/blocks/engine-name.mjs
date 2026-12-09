@@ -4,7 +4,7 @@
  * - EN-1   引擎进程叫 jishu-engine.exe、探活报的程序路径也是它；没有 node.exe 在跑 hub 的引擎（不要模型）
  * - EN-2   「按名字找 node」的三种查法都找不到任何一个引擎进程（不要模型）
  * - EN-3a  老安装自愈·准备：把引擎那一份改回改名前的样子（bin 下只有 node.exe），之后要重启应用
- *          （不要模型；**会动真实的引擎目录**）
+ *          （不要模型；**会动真实的引擎目录**；**不跟着整包跑**——要 `--only EN-3a` 单独点名，没点名时如实跳过）
  * - EN-3b  老安装自愈·核对：重启之后 bin 下重新有 jishu-engine.exe、与 node.exe 逐字节相同、记录里的
  *          布局代次是 2、起来的引擎都叫新名字（不要模型；**跑之前先把应用重起一次**）
  * - EN-3c  老安装自愈之后会话照常对话（要模型；接着 EN-3b，不用再重启）
@@ -221,6 +221,12 @@ export const engineNameCases = [
     timeoutMs: 120000,
     run: async (ctx) => {
       await settleWorkspace(ctx);
+      // 这一条会动真实的引擎目录，做完还必须重起应用再跑 EN-3b：不跟着整包跑，要单独点名（--only EN-3a）才做。
+      // 2026-12-09 晚整包跑过一次：EN-3a 做了、中间没重起，EN-3b 红在「自愈没有做」，真实的引擎目录停在了造出来的样子，
+      // 之后要重起一次应用才由自愈收回来。
+      if (!ctx.named?.("EN-3a")) {
+        ctx.skip("这一条会动真实的引擎目录、做完还要重起应用——不跟着整包跑；要用 --only EN-3a 单独点名，跑完重起应用再跑 EN-3b、EN-3c");
+      }
       const before = listBin();
       if (!before?.includes(ENGINE_NAME)) {
         ctx.skip(`运行时 bin 目录里没有 ${ENGINE_NAME}（${binDir()}）：没有内置运行时可以造，或者上次准备之后还没重启（先重启应用、跑 EN-3b）`);
