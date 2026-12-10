@@ -1060,6 +1060,9 @@ async fn retrying_never_stops_a_turn_the_person_is_having_with_the_lead() {
     let me = h.svc.clone();
     let task_id = task.id.clone();
     let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
+    // 等到重试那一侧真的换了状态再判，再让出余量看它确实停在人这一轮后面（不定时等状态：
+    // 机器忙时 400 毫秒不够，2026-12-10 整包里红过一次「需要你处理 / 分派中」）。
+    until(|| h.task(&task.id).status == TaskStatus::Dispatching).await;
     let_the_engine_catch_up().await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
     assert!(h.launcher.aborts().is_empty(), "人正在和主智能体说话：重试不停人这一轮");
