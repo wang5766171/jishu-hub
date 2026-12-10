@@ -206,10 +206,23 @@ export async function pickOption(ctx, role, kind, value) {
 }
 
 // ── 任务 ──
-/** 分派者「模型」那一组里的真实候选（排除「智能体默认模型」这个占位项）；一个都没有 = 没有可用的分派模型 → 跳过。 */
-async function requireModels(ctx) {
+/**
+ * 新建任务表单里分派者「模型」那一组的真实候选（排除「智能体默认模型」这个占位项）；一个都没有 = 没有可用的分派模型 → 跳过。
+ * 要模型的真实路径用例先过这一道。读之前有两件事要先做对，不然会把「还没读到」当成「没配」（2026-12-10 回归：
+ * 需求6 的 HO-5 这么被跳过了一次——表单刚出来模型那一项还是灰的，读到空）：
+ * ① 等模型那一组读完：表单一出来两组候选还在读（开发实例上 2～8 秒），那时模型那一项点不开、没有候选；
+ * ② 分派者的智能体显式选内置智能体：表单带出来的是上次建任务选的那一家，那一家可能本来就没有模型可选
+ *    （只动这一次的表单草稿；真正建任务的用例自己会记下、收尾写回「上次选的」）。
+ */
+export async function requireModels(ctx) {
   await openCreateForm(ctx);
   await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
+  if ((await pickerTrigger(ctx, "dispatcher", "agent").getAttribute("data-value")) !== "jishu-self") {
+    const offered = (await readPickerOptions(ctx, "dispatcher", "agent")).some((o) => o.value === "jishu-self" && !o.disabled);
+    if (!offered) ctx.skip("新建任务表单里分派者的「智能体」选不了内置智能体——需要模型的真实路径用例前提不成立");
+    await pickOption(ctx, "dispatcher", "agent", "jishu-self");
+  }
+  await expect(pickerTrigger(ctx, "dispatcher", "model")).toBeEnabled({ timeout: 20000 });
   const options = (await readPickerOptions(ctx, "dispatcher", "model")).filter((o) => o.value);
   if (!options.length) ctx.skip("新建任务表单里分派者的「模型」没有可选的：没有配置可用的分派模型——需要模型的真实路径用例前提不成立");
   return options;
@@ -914,8 +927,8 @@ export const commandCenterCases = [
     id: "CC-2",
     name: "新建任务表单",
     feature: "表单校验 / 三档单选 / 分派模型选择器 / 执行智能体 / 项目范围",
-    steps: "打开表单 → 目标留空点「开始任务」→ 填目标 → 看三档单选、分派模型下拉（候选数与 get_model_picker_options 对账）、执行智能体下拉、项目范围 → 取消",
-    expect: "空目标被页面内提示拦住、没有建出任务；三档默认全托管；分派模型候选与聊天模型选择器同源（同一命令返回）；可选执行智能体；聊天用的默认模型没有被改写",
+    steps: "打开表单 → 目标留空点「开始任务」→ 填目标 → 看「审批方式」三档单选和「执行者方式」两项、分派模型下拉（候选数与 get_model_picker_options 对账）、执行智能体下拉、项目范围 → 取消",
+    expect: "空目标被页面内提示拦住、没有建出任务；审批方式三档默认全托管，执行者方式两项默认统一执行者；分派模型候选与聊天模型选择器同源（同一命令返回）；可选执行智能体；聊天用的默认模型没有被改写",
     needs: "none",
     // 判别线：空目标也能提交 / 页面内没有提示 / 默认档位不是全托管或不足三档 / 分派模型候选与 get_model_picker_options 对不上 / 执行智能体没有选项 / 打开表单后 get_active 变了 —— 会红
     run: async (ctx) => {
@@ -929,12 +942,19 @@ export const commandCenterCases = [
       await ctx.shot("CC2-空目标被拦");
       if ((await listTasks(ctx)).length !== before.length) throw new Error("目标为空也建出了任务");
       await page.locator("#command-center-create-goal").fill("e2e 表单走查（不提交）");
-      const radios = ccPage(ctx).getByRole("radio");
-      await expect(radios).toHaveCount(3);
-      await expect(radios.nth(0)).toHaveText(/全托管/);
-      await expect(radios.nth(0)).toHaveAttribute("aria-checked", "true");
-      await expect(radios.nth(1)).toHaveText(/智能审核/);
-      await expect(radios.nth(2)).toHaveText(/人工审核/);
+      // 三档在「审批方式」这一组里（按组的读屏名字找，不数整页：v0.10.1 需求4 起表单上还有「执行者方式」那一组两项）。
+      const tiers = ccPage(ctx).getByRole("radiogroup", { name: "审批方式" }).getByRole("radio");
+      await expect(tiers).toHaveCount(3);
+      await expect(tiers.nth(0)).toHaveText(/全托管/);
+      await expect(tiers.nth(0)).toHaveAttribute("aria-checked", "true");
+      await expect(tiers.nth(1)).toHaveText(/智能审核/);
+      await expect(tiers.nth(2)).toHaveText(/人工审核/);
+      // 执行者方式：两项，默认统一执行者。
+      const modes = ccPage(ctx).getByRole("radiogroup", { name: "执行者方式" }).getByRole("radio");
+      await expect(modes).toHaveCount(2);
+      await expect(modes.nth(0)).toHaveText(/统一执行者/);
+      await expect(modes.nth(0)).toHaveAttribute("aria-checked", "true");
+      await expect(modes.nth(1)).toHaveText(/分步指定/);
       await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 15000 });
       const agentId = await pickerTrigger(ctx, "dispatcher", "agent").getAttribute("data-value");
       const shown = (await readPickerOptions(ctx, "dispatcher", "model")).map((o) => o.value).sort();
@@ -3157,7 +3177,8 @@ export const commandCenterReviewModelCases = [
       await expect(start).toBeEnabled();
       const actionButtons = await panel.locator("li[data-step-id]").getByRole("button").count();
       await expect(taskDetail(ctx, task.id)).toHaveAttribute("data-task-status", "confirming");
-      await expect(taskDetail(ctx, task.id).getByText("待确认方案", { exact: true }).first()).toBeVisible();
+      // 状态徽标在标题栏的任务条上（任务详情里不另写一遍，同一件事只说一次）；详情的根节点带着同一个状态。
+      await expect(ctx.page.locator("[data-task-bar]").getByText("待确认方案", { exact: true })).toBeVisible();
       await ctx.shot("CR1-待确认方案");
       const facts = { 状态: later.task.status, 步骤: later.steps.map((s) => `${s.position}. ${s.title}（${s.status}）`), 带会话号的步骤: later.steps.filter((s) => s.session_id).length, 等了: `${Math.round((Date.now() - t0) / 1000)}s`, 面板里的动作按钮: actionButtons };
       if (later.task.status !== "confirming") throw new Error(`方案出来后任务状态是 ${later.task.status}，不是「待确认方案」：${timeline(later)}`);

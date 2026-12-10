@@ -20,7 +20,7 @@ import fs from "node:fs";
 import { expect } from "../lib-pw.mjs";
 import { currentProject, findSessionFilesById } from "./common-v0100.mjs";
 import {
-  ccRestore, chatView, createTask, ENDED, openCommand, openCreateForm, pickerTrigger, prepareProjects, readPickerOptions,
+  ccRestore, chatView, createTask, ENDED, openCommand, prepareProjects, requireModels,
   selectTask, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
 
@@ -737,10 +737,9 @@ export const handoffCases = [
       const executorA = usable.find((agent) => agent.id === "jishu-self");
       if (!executorA) ctx.skip("内置智能体不能给这个任务当执行者——这一条按内置智能体当原执行者写的");
       const executorB = usable.find((agent) => agent.id !== executorA.id);
-      await openCreateForm(ctx);
-      await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
-      const models = (await readPickerOptions(ctx, "dispatcher", "model")).filter((option) => option.value);
-      if (!models.length) ctx.skip("新建任务表单里分派者的「模型」没有可选的：没有配置可用的分派模型");
+      // 要模型的真实路径：分派者的模型候选读得到才往下走（等表单读完、分派者选内置智能体之后再读，
+      // 不把「还没读到」当成「没配」——2026-12-10 回归里这一条这么被跳过了一次）。
+      await requireModels(ctx);
 
       const [p] = await prepareProjects(ctx, "e2e-ho5-");
       const tag = nonce();
