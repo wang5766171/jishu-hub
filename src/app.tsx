@@ -38,6 +38,9 @@ import { CliPluginChangeCard, HybridInstallConfirmation } from "@/components/hyb
 import { AgentRuntimeBanner } from "@/components/agent-runtime-banner";
 // 5d（v0.9.5 需求1）：选中文本右键菜单（发送到插件）。
 import { SelectionContextMenu } from "@/components/selection-context-menu";
+// v0.10.1 反馈#11：外站链接改右侧栏打开——全局拦截点 + 右侧栏网页面板。
+import { installExternalLinkGate } from "@/lib/external-link";
+import { WebPanelLayer, openWebPanel } from "@/components/sidebar/web-panel";
 // 7a/7b（v0.9.5 需求1）：pi 扩展发现卡（启动扫描一次 + 安全摘要两栏）。
 import { PiExtensionImportCard } from "@/components/pi-extension-import-card";
 // 5e（v0.9.5 需求1）：Ctrl+K 命令面板（搜索插件快速执行）。
@@ -145,6 +148,9 @@ function AppContent() {
     const detachHairline = installHairline();
     // v0.10.1 需求1 B2-3 补：经典滚动条在这个环境里占多宽（写 --classic-scrollbar-w，消息区和输入区靠它同宽）。
     installScrollMetrics();
+    // v0.10.1 反馈#11：应用最外层的单一拦截点——任何地方渲染出来的外站链接
+    // 一律不再让主窗口整窗跳走，改右侧栏网页面板打开（应用内部路由照旧走）。
+    const detachLinkGate = installExternalLinkGate(openWebPanel);
     let unlistenRuntime: (() => void) | null = null;
     void attachRuntimeLogBridge().then((fn) => {
       unlistenRuntime = fn;
@@ -152,6 +158,7 @@ function AppContent() {
     return () => {
       detachActivity();
       detachHairline();
+      detachLinkGate();
       unlistenRuntime?.();
     };
   }, []);
@@ -587,6 +594,8 @@ useEffect(() => {
         <PiExtensionImportCard />
         {/* 5e：Ctrl+K 命令面板 */}
         <CommandPalette sessionId={null} />
+        {/* v0.10.1 反馈#11：右侧栏的网页面板（外站链接的落点；住户在壳层登记，主区让位共用 ViewerPushRow） */}
+        <WebPanelLayer />
         {/* 1c：CLI validate 信箱轮询（无 UI 纯逻辑钩子，与确认卡同区域挂载） */}
         <HybridErrorNotification />
       </div>
