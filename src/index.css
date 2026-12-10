@@ -1215,6 +1215,13 @@ select option {
   -webkit-mask-image: linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
   mask-image: linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
 }
+
+/* 用户内容折叠的底部渐隐（v0.10.1 反馈#9，参考效果：末行裁一半往下淡出）：
+   末尾约一行渐到透明。用遮罩而不是盖一层渐变底——气泡有自己的底色，盖颜色会留边 */
+[data-user-fold="folded"] {
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.5em), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.5em), transparent);
+}
 .transition-fast {
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
 }

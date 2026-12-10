@@ -11,6 +11,8 @@ import { Check, Copy, Loader2, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ContentBlock, Message } from "@/types";
 import { InlineImages, stripImagePrompt } from "./inline-image";
+// v0.10.1 反馈#9：超长用户气泡折叠 +「完整消息」浮层。
+import { FoldableUserContent } from "./user-bubble-fold";
 import { blockSearchText, countMatches, searchRegExp, userVisibleText } from "@/lib/session-search-text";
 import { SearchHighlightRegistry, centerInScroller, findMatchRanges, rectOfMatch, scrollTopToCenter, supportsTextHighlight } from "./search-highlight";
 import { extractCodeText } from "./code-block-text";
@@ -993,7 +995,9 @@ function UserBubbleImpl({
               </div>
             </div>
           ) : (
-          <>
+          // v0.10.1 反馈#9：超长（约 4 行）折叠，末尾「查看完整消息」开浮层看全；
+          // 只影响显示，发送内容不变。块间距搬到折叠容器内层（原是气泡的 space-y）。
+          <FoldableUserContent contentClassName="space-y-1.5">
           <InlineImages text={displayText || copyText} />
           {items.map((item, idx) => {
             if (item.kind === "tool-group") {
@@ -1071,7 +1075,7 @@ function UserBubbleImpl({
               </div>
             );
           })}
-          </>
+          </FoldableUserContent>
           )}
         </div>
         <div className="self-end">
