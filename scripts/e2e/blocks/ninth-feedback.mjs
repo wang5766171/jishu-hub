@@ -12,10 +12,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "../lib-pw.mjs";
-import { ccPage, ENDED, listTasks, openCommand, selectTask, taskRow } from "./command-center.mjs";
+import { ENDED, leaveCommand, listTasks, openCommand, selectTask, taskRow } from "./command-center.mjs";
 import { getTask } from "./seventh-feedback.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** 这两条都停在指挥台里：收尾回会话工作区（指挥台里的输入框会冒充常规会话的输入框）。 */
+const restore = async (ctx) => {
+  await leaveCommand(ctx);
+};
 /** 中文词典里的任务状态名（状态徽标画的就是它）。 */
 function taskStatusLabel(status) {
   const zh = JSON.parse(fs.readFileSync(path.resolve(HERE, "../../../src/i18n/zh.json"), "utf8"));
@@ -42,6 +46,7 @@ export const ninthFeedbackCases = [
     steps: "进指挥台 → 挑一条有步骤的任务选中 → 读标题栏中间那一排：有没有任务名、状态是什么、进度是「第几 / 共几步」→ 和这条任务的档案对",
     expect: "那一排里没有任务名；有状态徽标；任务还没走完时有「第 X / Y 步」（X = 已完成数 + 1），已经走完 / 取消了就不出进度",
     needs: "none",
+    restore,
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
       await openCommand(ctx);
@@ -54,7 +59,8 @@ export const ninthFeedbackCases = [
         ?? tasks[0];
       await selectTask(ctx, pick.id);
       const detail = await getTask(ctx, pick.id);
-      const bar = ccPage(ctx).locator("[data-task-bar]");
+      // 任务条挂在标题栏中间那一排，不在指挥台页面里面（同 FB-13 / ON-3 的找法）。
+      const bar = ctx.page.locator("[data-task-bar]");
       await expect(bar).toBeVisible({ timeout: 10000 });
       await expect.poll(async () => (await bar.getAttribute("data-task-bar")), { timeout: 10000 }).toBe("task");
       const info = await bar.evaluate((el) => ({
@@ -95,6 +101,7 @@ export const ninthFeedbackCases = [
     steps: "进指挥台 → 挑一条已经结束的任务 → 在它那一行点右键 → 看菜单里的两项 → 按 Esc 收掉 → 确认任务还在",
     expect: "菜单里有「取消任务」（灰的，写着「已结束的任务不能再取消」）和「删除任务」（可以点）；收掉菜单之后任务还在",
     needs: "none",
+    restore,
     run: async (ctx) => {
       const { page } = ctx;
       await ctx.app.ensureWorkspace();

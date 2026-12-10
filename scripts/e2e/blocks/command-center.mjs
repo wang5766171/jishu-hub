@@ -108,6 +108,14 @@ export async function openCommand(ctx) {
   await expect(ccPage(ctx)).toBeVisible({ timeout: 20000 });
   await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
 }
+/** 离开指挥台、回到会话工作区（像用户点左栏的「会话工作区」），并确认已经不在指挥台里。
+ *  停在指挥台里的用例收尾要调它：指挥台里也有输入框，会冒充常规会话的输入框——后面以为自己在普通会话里的
+ *  用例会把字输进某个任务的主会话（2026-12-10 第四个测试包反馈轮，NF-L2 就这么超时了一回）。 */
+export async function leaveCommand(ctx) {
+  if (await ccSessionsEntry(ctx).isVisible().catch(() => false)) await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+  await settleWorkspace(ctx);
+  await expect(ccPage(ctx)).toHaveCount(0, { timeout: 10000 });
+}
 /** 切到看板页签（中英都认）；已经在看板上就不点。给 20 秒（2026-12-08 改）：刚进指挥台那一下清单和目录还没到，
  *  8 秒在整包里贴过线（UL-19 三次红在这里）。 */
 export async function showBoard(ctx) {

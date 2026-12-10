@@ -41,6 +41,7 @@ import {
   createTask,
   ensureNotAutoRun,
   ENDED,
+  leaveCommand,
   listTasks,
   newTaskButton,
   nonce,
@@ -72,11 +73,16 @@ async function menuItems(page) {
 const LONG_ASK = "请写一篇约 2500 字、分 10 个小标题的长文，介绍「软件架构演进史」。直接输出正文，不要问问题。";
 const THINK_ASK = "请先进行深入、完整的思考（把推理过程想完整，不要跳步），再写一篇约 1500 字、分 8 个小标题的文章，介绍「分布式系统里的一致性模型」。直接输出正文。";
 
-/** 新建一个测试会话（记数，供运行报告披露副作用）。 */
+/** 新建一个测试会话（记数，供运行报告披露副作用）。
+ *  一定要落在会话工作区的普通会话里：上一条用例可能停在指挥台里，那里也有输入框，会冒充常规会话的输入框——
+ *  字会输进某个任务的主会话（2026-12-10 第四个测试包反馈轮，NF-L2 就这么超时了一回）。进、出各校验一次落点。 */
 async function begin(ctx) {
+  if (await ccPage(ctx).count()) await leaveCommand(ctx);
   await ctx.app.ensureWorkspace();
+  if (await ccPage(ctx).count()) throw new Error("还在指挥台里：这条用例要的是普通会话，字会输进任务的主会话");
   await ctx.app.closeGuideCards();
   await ctx.app.newConversation();
+  if (await ccPage(ctx).count()) throw new Error("新对话开在了指挥台里，不是普通会话");
   ctx.state.sessionsCreated += 1;
   ctx.since = Date.now();
 }
@@ -113,7 +119,8 @@ async function scrollState(page) {
     return {
       stop: !!q('button[title="停止"]:not([disabled])'),
       thinkLen: think ? (think.textContent || "").length : 0,
-      textLen: (q(".message-stream")?.textContent || "").length,
+      // 直播里还没落定的那一轮在 .message-stream 外面（流式气泡）——量整个滚动区，回合结束后才换进消息列表的那份不算「流出来了」
+      textLen: (sc ? (sc.textContent || "").length : (q(".message-stream")?.textContent || "")).length,
       // 离底距离 = 还能往下滚多少；0 就是在底部
       fromBottom: sc ? sc.scrollHeight - sc.scrollTop - sc.clientHeight : null,
       wheelAt: rect ? { x: Math.round(rect.left + 14), y: Math.round(rect.top + rect.height / 2) } : null,
@@ -409,6 +416,9 @@ export const ninthFeedbackLiveCases = [
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "README.md"), "# OA\n\n自动化测试登记的短名项目（量标签文字居中的那一条）。\n");
       await registerDisposableProject(ctx, { name: "OA", dir }, { what: "短名标签用例" });
+      // 命令行登记的项目要刷新一下项目清单才进「+」菜单（同用户点侧栏的刷新）。
+      await page.locator('button[title="刷新列表"], button[title="Refresh list"]').first().click({ timeout: 5000 });
+      await app.sleep(800);
       await openProjectViaPlus(ctx, "OA");
 
       /** 标签条上的每个标签：名字、是不是当前标签、灯、标签中心、文字（字形本身）的中心、底色。 */
@@ -626,15 +636,25 @@ export const ninthFeedbackLiveCases = [
       const t0 = Date.now();
       await input.press("Enter");
 
-      /** 这句话此刻在会话页签里出现几处、头一处在页面上的位置（发出去先画的那一份、页面从磁盘读出来的那一份都算）。 */
+      /** 这句话此刻在会话页签里有几处、头一处的位置、头一处是不是「先画的那一份」。发出去先画的那一份、
+       *  页面从磁盘读出来的那一份都算。只数最外层：先画的那一份外面有容器、里面的气泡带同一个标记，
+       *  连里面的一起数会把它数成两份。 */
       const textSeen = async () => {
         const view = ccPage(ctx).locator('[data-task-view="chat"]').first();
-        if (!(await view.count())) return { hits: 0, top: null };
+        if (!(await view.count())) return { hits: 0, top: null, echo: false, inChatPage: false };
         return view.evaluate((root, needle) => {
-          const nodes = [...root.querySelectorAll('[data-lead-first-message], [data-user-message="true"]')].filter((n) =>
-            (n.textContent || "").includes(needle),
-          );
-          return { hits: nodes.length, top: nodes.length ? Math.round(nodes[0].getBoundingClientRect().top) : null };
+          const marks = '[data-lead-first-message], [data-user-message="true"]';
+          const nodes = [...root.querySelectorAll(marks)]
+            .filter((n) => (n.textContent || "").includes(needle))
+            .filter((n) => !n.parentElement?.closest(marks));
+          const first = nodes[0];
+          if (!first) return { hits: 0, top: null, echo: false, inChatPage: false };
+          return {
+            hits: nodes.length,
+            top: Math.round(first.getBoundingClientRect().top),
+            echo: first.hasAttribute("data-lead-first-message"),
+            inChatPage: !!first.closest("[data-lead-conversation]"),
+          };
         }, tag);
       };
       let firstSeenMs = null;
@@ -663,6 +683,8 @@ export const ninthFeedbackLiveCases = [
       let gaps = 0;
       let doubles = 0;
       let samples = 0;
+      // 会话页挂上来之后、读到这句话之前，先画的那份在消息列表第一行的位置（交接前后比的是这个位置）
+      let inListTop = null;
       let detail = await getTask(ctx, task.id);
       const deadline = Date.now() + 300000;
       while (Date.now() < deadline && !(detail.steps.length > 0 && detail.task.status !== "dispatching")) {
@@ -672,6 +694,7 @@ export const ninthFeedbackLiveCases = [
           const seen = await textSeen();
           if (seen.hits === 0) gaps += 1;
           if (seen.hits > 1) doubles += 1;
+          if (inListTop === null && seen.echo && seen.inChatPage) inListTop = seen.top;
         }
         if (!marked) {
           // 在会话页里面最外层的那个节点上做个记号：页面被重新挂载，记号就没了
@@ -694,9 +717,13 @@ export const ninthFeedbackLiveCases = [
       await expect(card).toBeVisible({ timeout: 15000 });
       const echoGone = (await ccPage(ctx).locator("[data-lead-first-message]").count()) === 0;
       const countText = () =>
-        conv.evaluate((root, needle) => [...root.querySelectorAll('[data-user-message="true"]')].filter((n) => (n.textContent || "").includes(needle)).length, tag);
+        conv.evaluate((root, needle) => {
+          const marks = '[data-lead-first-message], [data-user-message="true"]';
+          return [...root.querySelectorAll(marks)].filter((n) => (n.textContent || "").includes(needle) && !n.parentElement?.closest(marks)).length;
+        }, tag);
       const userHits = await countText();
-      // 交接前后这句话的头一处在页面上的位置：先画的那一份摘掉、读到的那一份画出来，不该让这句话上下跳。
+      // 交接前后这句话的位置：会话页挂上来之后先画的那份在消息列表第一行的位置，和读到的那一份落地的位置，
+      // 该是同一个（交接是原位替换）。会话页还没挂上时壳自己画的位置不作数（那时还没有会话头）。
       const afterTop = (await textSeen()).top;
       await ctx.shot(`NF-L8-方案卡片在会话里-${tag}`);
 
@@ -713,8 +740,8 @@ export const ninthFeedbackLiveCases = [
       else if (firstSeenMs > 8000) bad.push(`这句话等了 ${firstSeenMs} 毫秒才出现（应发出去就显示）`);
       if (gaps > 0) bad.push(`等方案期间这句话消失了 ${gaps} 次（共看了 ${samples} 次）`);
       if (doubles > 0) bad.push(`等方案期间这句话同时出现了两份（${doubles} 次，共看了 ${samples} 次）`);
-      if (firstTop !== null && afterTop !== null && Math.abs(afterTop - firstTop) > 40)
-        bad.push(`交接前后这句话的位置跳了 ${afterTop - firstTop} 像素（先画的在 ${firstTop}，读到的在 ${afterTop}）`);
+      if (inListTop !== null && afterTop !== null && Math.abs(afterTop - inListTop) > 8)
+        bad.push(`交接前后这句话的位置跳了 ${afterTop - inListTop} 像素（会话页里先画的在 ${inListTop}，读到的在 ${afterTop}）`);
       if (marked && !markKept) bad.push("方案出来前后，会话页被重新挂载过（整页刷新的样子）");
       if (!echoGone) bad.push("页面读到的消息里已经有这句话，发出去先画的那一份还没摘掉（会重复）");
       if (userHits !== 1) bad.push(`会话里这句话出现了 ${userHits} 次（应 1 次）`);
@@ -727,7 +754,7 @@ export const ninthFeedbackLiveCases = [
           看了几次: samples,
           消失了几次: gaps,
           同时两份的次数: doubles,
-          这句话的位置: { 先画的: firstTop, 读到的: afterTop },
+          这句话的位置: { 会话页挂上之前: firstTop, 会话页里先画的: inListTop ?? "没量到（挂上时已经读到了）", 读到的: afterTop },
           会话页重新挂载过: marked ? !markKept : "没标上，没量到",
         },
         方案步骤: detail.steps.map((s) => s.title.slice(0, 24)),
@@ -834,7 +861,8 @@ export const ninthFeedbackLiveCases = [
       let tools = [];
       let firstPrompt = "";
       if (step?.session_id) {
-        const truth = readSessionUsers(step.session_id.slice(0, 8), since);
+        // 认会话记录要用完整的会话号：UUID v7 的前 8 位是时间，同一时刻建的几条会话（这个任务的步骤、主智能体）会撞。
+        const truth = readSessionUsers(step.session_id, since);
         tools = truth?.tools ?? [];
         firstPrompt = truth?.users?.[0] ?? "";
       }
