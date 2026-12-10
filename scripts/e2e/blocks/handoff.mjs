@@ -6,7 +6,7 @@
  * 别家的那几段默认收着。
  *
  * 什么在这里验、什么不在：
- * - 库、接力说明的裁剪、记录文件的式子、引擎那边的切段，在 Rust 单测里（`src-tauri/src/session_handoff/`、
+ * - 库、接力说明的裁剪、引擎那边的切段，在 Rust 单测里（`src-tauri/src/session_handoff/`、
  *   `command_center/tests/handoff.rs`，临时目录）；折叠 / 说明卡 / 执行历史的长相在前端单测里
  *   （`src/features/session-handoff/`）；
  * - 这里验**真实路径**：经界面切换 → 读后端（只读命令 `session_handoff_lookup` / `session_handoff_for_step` /
@@ -14,11 +14,28 @@
  *
  * 前提：要模型的几条各建自己的测试会话（默认留着）。HO-2 / HO-3 另需一个装好、配好模型的第二家智能体，
  * HO-5 另需一个能给任务用的第二家执行者和已构建的 jishu-cli（一次性项目）——缺哪样如实跳过。
- * 聚合会话记在 `<hub_home>/session-handoffs.db`、会话记录文件在 `<hub_home>/handoffs/`，都是产品的数据，测试建的默认留着。
+ * 聚合会话记在 `<hub_home>/session-handoffs.db`，是产品的数据，测试建的默认留着。D16 乙（2026-12-10）之后
+ * hub 不再往 `<hub_home>/handoffs/` 写全文副本：接手的智能体拿到的是各家自己那份会话记录的路径。
  */
+
+/**
+ * 接力说明里「上一家那段原会话记录在哪」那一行（D16 乙）：从登记的原文里取出来，核对文件真的在磁盘上。
+ * 各家的存法不同：一个会话一个文件，或者所有会话在一个 SQLite 库里——括号里那一句是 hub 按存法加的。
+ * 返回那一行的路径；对不上 → 抛错。
+ */
+function originalRecordOf(ctx, handoffText, label, what) {
+  const line = String(handoffText)
+    .split("\n")
+    .find((row) => row.startsWith(`- ${label}：`));
+  check(Boolean(line), `${what}：接力说明里没有「${label} 那段原会话记录在哪」这一行：${String(handoffText).slice(-500)}`);
+  const path = line.slice(label.length + 3).replace(/（JSONL，每行一条记录）$|（SQLite 数据库，.*$/, "");
+  check(Boolean(path) && fs.existsSync(path), `${what}：接力说明里指的原会话记录不在磁盘上：「${path}」（${line}）`);
+  return path;
+}
 import fs from "node:fs";
+import path from "node:path";
 import { expect } from "../lib-pw.mjs";
-import { currentProject, findSessionFilesById } from "./common-v0100.mjs";
+import { currentProject, findSessionFilesById, hubHome } from "./common-v0100.mjs";
 import {
   ccRestore, chatView, createTask, ENDED, openCommand, prepareProjects, requireModels,
   selectTask, taskRow, timeline, waitTask,
@@ -30,6 +47,8 @@ const nonce = () => String(Date.now()).slice(-6);
 /** 内部提示词的标记对（与 Rust `agent/internal_prompts.rs` 的 HANDOFF_OPEN / HANDOFF_CLOSE 同一个约定）。 */
 const MARKER = "<JISHU-AGENT-HANDOFF>";
 const MARKER_CLOSE = "</JISHU-AGENT-HANDOFF>";
+/** 内置智能体的 id（这家的一条会话一个文件，按会话号在磁盘上找得到）。 */
+const BUILTIN = "jishu-self";
 /** 回合进行中切换钮上的提示（zh 词典 `sessionHandoff.busyHint`）。 */
 const BUSY_HINT = "正在回复，先等这一轮结束或先停止再切换";
 const SWITCH_TITLE = "切换智能体";
@@ -341,8 +360,8 @@ export const handoffCases = [
     id: "HO-2",
     name: "在原会话上切换：界面当场换到新一段、不自动发消息；新一段的第一条消息带着接力说明",
     feature: "会话头切换入口 × 聚合会话 × 说明卡 × 会话列表归属",
-    steps: "新对话里发一条、等回合结束 → 会话头上选另一家能用的智能体 → 读界面和后端 → 在新一段里发一条、等回合结束 → 读界面、后端和记录文件 → 点组头展开 / 收起",
-    expect: "切换后当前智能体是目标那家、会话头的标题不变、上一家那段收着（组头写着它、几轮、起止时间）、输入框是空的、没有回合在跑；后端两段：第二段会话号待定、接力说明只登记没发送、记录文件已在磁盘上；原智能体名下不再单列这条会话。新一段发完第一条：第二段有了真实会话号、接力说明不再待发；会话里在第一条用户消息上方有一张说明卡（收起时一行「已从 A 切到 B · 时间」，点开是那次发的原文和记录文件），会话内容里不出现内部提示词；当前智能体名下那一行跨段带着上一家的消息；展开组头看得到上一家的消息、再点收起",
+    steps: "新对话里发一条、等回合结束 → 会话头上选另一家能用的智能体 → 读界面和后端 → 在新一段里发一条、等回合结束 → 读界面、后端和接力说明里指的原会话记录 → 点组头展开 / 收起",
+    expect: "切换后当前智能体是目标那家、会话头的标题不变、上一家那段收着（组头写着它、几轮、起止时间）、输入框是空的、没有回合在跑；后端两段：第二段会话号待定、接力说明只登记没发送，里面写着上一家那段原会话记录的路径、文件真在磁盘上（hub 不另抄全文）；原智能体名下不再单列这条会话。新一段发完第一条：第二段有了真实会话号、接力说明不再待发；会话里在第一条用户消息上方有一张说明卡（收起时一行「已从 A 切到 B · 时间」，点开是那次发的原文），会话内容里不出现内部提示词；当前智能体名下那一行跨段带着上一家的消息；展开组头看得到上一家的消息、再点收起",
     needs: "model",
     timeoutMs: 600000,
     restore: restoreChatAgent,
@@ -390,7 +409,8 @@ export const handoffCases = [
       await expect(app.composer()).toHaveValue("");
       check(!(await app.turnActive()), "切换之后有回合在跑——切换不该自动发任何消息");
 
-      // 后端：两段，第二段会话号待定、接力说明只登记没发送；记录文件已经在磁盘上。
+      // 后端：两段，第二段会话号待定、接力说明只登记没发送。D16 乙：hub 不另抄全文——库里没有记录文件，
+      // 接手的智能体拿到的是上一家自己那份会话记录的路径，文件真在磁盘上。
       const created = await aggregateOf(ctx, agentB, sessionA);
       check(Boolean(created), "切换之后后端找不到这个聚合会话（目标智能体名下按第一段的原生会话反查）");
       check(created.segments.length === 2, `切换后聚合会话里有 ${created.segments.length} 段（应当 2 段）`);
@@ -403,13 +423,15 @@ export const handoffCases = [
       check(second.pending === true, `新一段的会话号不该这么早出来：${second.session_key}`);
       check(second.handoff_pending === true, "接力说明应当只登记、没发送（handoff_pending）");
       check(String(second.handoff_text).includes("【接力说明】") && String(second.handoff_text).includes(m1.slice(0, 14)), "登记的接力说明里没有「切换前用户说过的话」");
-      const record = second.record_path;
-      check(Boolean(record) && fs.existsSync(String(record)), `会话记录文件不在磁盘上：${record}`);
-      const onDisk = fs.readFileSync(record, "utf8");
-      check(!title || onDisk.startsWith(`# ${title}\n`), `记录文件开头不是「# ${title}」：${onDisk.slice(0, 60).replace(/\n/g, "⏎")}`);
-      check(onDisk.includes(m1.slice(0, 14)), "记录文件里没有切换前那句话");
-      check(onDisk.includes(`## ${labelA}`), `记录文件里没有按分段标注「${labelA}」`);
-      check(!onDisk.includes("<JISHU-"), "记录文件里不该有内部说明的标记");
+      check(!second.record_path && !second.record_chars, `hub 又另抄了一份全文记录：${second.record_path}`);
+      const original = originalRecordOf(ctx, second.handoff_text, labelA, "切换后");
+      const handoffsDir = path.join(hubHome(), "handoffs");
+      check(!fs.existsSync(handoffsDir) || fs.readdirSync(handoffsDir).every((name) => !name.startsWith(created.id)), "hub 数据目录下出现了这次切换的全文记录");
+      // 上一家是内置智能体时，接力说明指的就是它这条会话自己的记录文件（按会话号在磁盘上找得到的那一个）。
+      if (agentA === BUILTIN) {
+        const mine = findSessionFilesById(sessionA, 0)[0];
+        check(Boolean(mine) && path.resolve(mine) === path.resolve(original), `接力说明指的不是上一家这条会话自己的记录文件：${original} / ${mine}`);
+      }
       // 会话列表归属：只列在目标那家名下（会话号没出来也占一行），原来那家名下不再单列。
       const pendingRow = (await sessionsOf(ctx, agentB)).find((row) => row.id === second.session_key);
       check(Boolean(pendingRow), "目标智能体名下没有列出这个聚合会话（当前一段的会话号还没出来，应当占一行）");
@@ -440,7 +462,8 @@ export const handoffCases = [
       check(sent.pending === false && sent.handoff_pending === false, "第一条发出之后接力说明不该再待发");
       check(sent.carried_user_ordinal === 0, `接力说明挂在第二段的第 ${Number(sent.carried_user_ordinal) + 1} 条用户消息上（应当第 1 条）`);
       check(sent.turns === 1, `第二段算出来 ${sent.turns} 轮（应当 1 轮）`);
-      check(sent.record_path === record, "第一条发出之后记录文件换了路径");
+      check(!sent.record_path && !sent.record_chars, "第一条发出之后 hub 另抄了一份全文记录");
+      originalRecordOf(ctx, sent.handoff_text, labelA, "第一条发出之后");
 
       // 界面：说明卡在新一段第一条用户消息的上方、第一段组头的下方；收着的时候会话里没有接力说明。
       const card = page.locator('[data-handoff-card="1"]');
@@ -458,13 +481,15 @@ export const handoffCases = [
       check(layout.cardAboveMine && layout.groupAboveCard, `说明卡的位置不对（应当在第二段第一条用户消息上方、第一段组头下方）：${JSON.stringify(layout)}`);
       const shown = await page.evaluate(() => document.body.textContent || "");
       check(!shown.includes(MARKER), "界面上出现了内部提示词的标记");
-      // 点开是那一次发的原文 + 记录文件。
+      // 点开是那一次发的原文，里面带着上一家那段原会话记录的路径；hub 不另抄全文，所以没有「打开会话记录文件
+      // 所在位置」那一行（只有这一版之前切换过的旧分段才有）。
       await card.locator("[data-handoff-card-toggle]").click();
       await expect(card.locator("[data-handoff-card-content]")).toBeVisible({ timeout: 5000 });
       const content = ((await card.locator("[data-handoff-card-content]").textContent()) || "").trim();
       check(content === String(sent.handoff_text).trim(), "点开说明卡看到的不是后端登记的那段原文");
       check(content.includes("接力说明") && content.includes(labelA), "说明卡的原文里没有「从哪家切过来」");
-      check((await card.locator("[data-handoff-reveal-record]").count()) === 1, "说明卡点开后没有「打开会话记录文件所在位置」");
+      check(content.includes(original), "说明卡的原文里没有上一家那段原会话记录的路径");
+      check((await card.locator("[data-handoff-reveal-record]").count()) === 0, "hub 不另抄全文：说明卡上不该再有「打开会话记录文件所在位置」");
       await ctx.shot("HO2-说明卡点开");
       await card.locator("[data-handoff-card-toggle]").click();
       await expect(card.locator("[data-handoff-card-content]")).toHaveCount(0, { timeout: 5000 });
@@ -491,8 +516,8 @@ export const handoffCases = [
       return {
         聚合会话: aggregate.id.slice(0, 8),
         "A → B": `${labelA} → ${labelB}`,
-        记录文件: record,
-        记录字数: second.record_chars,
+        上一家那段的原会话记录: original,
+        另抄的全文记录: "没有",
         流式中说明卡: cardWhileStreaming ? "画出来了" : "没赶上（回合短）",
         展开前后的消息行: `${rowsBefore} → ${await messageRows(ctx).count()}`,
         "B 名下原有的会话数": sessionsBBefore.length,
@@ -572,9 +597,12 @@ export const handoffCases = [
       check(promptBack.includes(m2.slice(0, 14)), "切回去的接力说明里没有它不在的时候用户说的话");
       check(!promptBack.includes(m1.slice(0, 14)), "它自己之前做过的那段又被交给它了");
       check(!promptBack.includes("这是重做"), "普通会话的接力说明里出现了重做的说法");
-      check(Boolean(back.record_path) && fs.existsSync(String(back.record_path)), `切回去那一刻的记录文件不在磁盘上：${back.record_path}`);
-      const diskBack = fs.readFileSync(back.record_path, "utf8");
-      check(diskBack.includes(`## ${labelA}`) && diskBack.includes(`## ${labelB}`), "切回去那一刻的记录文件没有把前面两段都收进去");
+      // D16 乙：切回时只把「它不在的这段时间」那一段（B 的）原会话记录的路径交给它——自己那段不列，hub 不另抄全文。
+      const originalBack = originalRecordOf(ctx, promptBack, labelB, "切回去之后");
+      check(!promptBack.split("\n").some((row) => row.startsWith(`- ${labelA}：`)), "切回去的接力说明里又把它自己那段原会话记录列了一遍");
+      const ownFile = findSessionFilesById(sessionA, 0)[0];
+      check(Boolean(ownFile) && !promptBack.includes(ownFile), "切回去的接力说明里出现了它自己那条会话的记录文件的路径");
+      check(!back.record_path && !back.record_chars, "切回去那一刻 hub 另抄了一份全文记录");
       await ctx.shot("HO3-切回后");
 
       // 切回去之后发的第一条：接力说明跟在它后面，而且只跟这一条。
@@ -619,6 +647,7 @@ export const handoffCases = [
         "A → B → A": `${labelA} → ${labelB} → ${labelA}`,
         段数: after.segments.length,
         第三段起始下标: `${back.start_index}（上一段到 ${seg0.end_index}）`,
+        "切回时交给它的原会话记录": originalBack,
         带标记的用户消息: carriers.length,
         "整份文件里标记": `开头 ${opens} 次、收尾 ${closes} 次`,
         落盘文件: files[0] ? files[0].split(/[\\/]/).pop() : "",
@@ -809,7 +838,14 @@ export const handoffCases = [
       const prompt = String(last.handoff_text);
       check(prompt.includes("这是重做") && prompt.includes("【任务目标】") && prompt.includes("【这一步的指令】"), `给新执行者的说明不是重做的说法：${prompt.slice(0, 120)}`);
       check(prompt.includes(reason), "给新执行者的说明里没有用户不满意的地方");
-      check(Boolean(last.record_path) && fs.existsSync(String(last.record_path)), `会话记录文件不在磁盘上：${last.record_path}`);
+      // D16 乙：hub 不另抄全文，新执行者拿到的是上一位执行者自己那份会话记录的路径（原执行者是内置智能体时，
+      // 就是它这条步骤会话自己的记录文件）。
+      check(!last.record_path && !last.record_chars, `hub 另抄了一份全文记录：${last.record_path}`);
+      const original = originalRecordOf(ctx, prompt, executorA.label, "换人重做");
+      const stepFile = findSessionFilesById(segments[0].session_key, 0)[0];
+      if (executorA.id === BUILTIN) {
+        check(Boolean(stepFile) && path.resolve(stepFile) === path.resolve(original), `重做说明指的不是上一位执行者这条步骤会话的记录文件：${original} / ${stepFile}`);
+      }
       check(detail.events.some((event) => event.kind === "step_redo_switched"), `时间线上没有「换执行者重做」：${timeline(detail)}`);
       const afterStep = detail.steps.find((item) => item.id === step.id);
       check(afterStep.status === "completed", `重做之后这一步的状态是 ${afterStep.status}`);
@@ -849,7 +885,8 @@ export const handoffCases = [
         "A → B": `${executorA.label} → ${executorB.label}`,
         执行次数: segments.length,
         给新执行者的说明: `${prompt.length} 字`,
-        记录文件: last.record_path,
+        上一位执行者的原会话记录: original,
+        另抄的全文记录: "没有",
         ho: fs.existsSync(`${p.dir}/ho-demo.txt`) ? "ho-demo.txt 在" : "ho-demo.txt 不在",
       };
     },
