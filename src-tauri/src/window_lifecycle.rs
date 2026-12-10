@@ -376,6 +376,45 @@ static TRAY_REFRESH: Mutex<RefreshGate> = Mutex::new(RefreshGate {
     running: false,
     pending: false,
 });
+
+/// 拿着托盘刷新闸的守卫（B2-16，2026-12-09 评审）：`claim_tray_refresh` 抢到后交到
+/// 手上，正常路径 finish() 一轮轮续下去；拿着它的后台任务半路 panic 时，守卫随展开
+/// 被丢下，Drop 把 `running` 放回去——不然闸永远关着，之后所有刷新只记一笔再也不
+/// 跑，托盘提示冻到重启。守卫要能活着穿过 spawn 进后台任务，锁带不了，所以只能
+/// 盯着全局闸（[`TRAY_REFRESH`]）复位；Drop 里再放一次对正常路径无妨（幂等）。
+struct TrayRefreshClaim {
+    /// 闸还在手上：finish 交还后置 false（之后的 Drop 不再碰闸）；续轮保持 true。
+    held: bool,
+}
+
+/// 在全局闸上抢一轮刷新；抢不到（已有人在刷，请求被记成 pending，那一轮做完会补上）
+/// 返回 None。
+fn claim_tray_refresh() -> Option<TrayRefreshClaim> {
+    if lock_tray(&TRAY_REFRESH).claim() {
+        Some(TrayRefreshClaim { held: true })
+    } else {
+        None
+    }
+}
+
+impl TrayRefreshClaim {
+    /// 一轮做完：期间有人要过 → 还得再来一轮（true，闸权继续在手）；否则交还（false）。
+    fn finish(&mut self) -> bool {
+        let continued = lock_tray(&TRAY_REFRESH).finish();
+        if !continued {
+            self.held = false; // 交还干净，Drop 不再碰闸（免得把别人刚抢到的闸放了）
+        }
+        continued
+    }
+}
+
+impl Drop for TrayRefreshClaim {
+    fn drop(&mut self) {
+        if self.held {
+            lock_tray(&TRAY_REFRESH).running = false;
+        }
+    }
+}
 /// 带红点的图标：按应用图标画一次，之后复用（None = 应用图标缺失）。
 static TRAY_ICON_DOTTED: std::sync::OnceLock<Option<tauri::image::Image<'static>>> =
     std::sync::OnceLock::new();
@@ -388,18 +427,20 @@ fn lock_tray<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// 托盘建着的话，按「需要你处理」的任务改悬停提示和图标上的红点。托盘没建就什么都不做。
 /// 读档案放在阻塞线程池里，主线程不等；刷新期间又来了请求，做完再补一轮。
+/// B2-16：抢闸拿到的是 [`TrayRefreshClaim`] 守卫——任务半路 panic（守卫随展开被
+/// 丢下）闸也交还，之后的刷新照常跑。
 pub fn request_tray_attention_refresh(app: &AppHandle) {
     if app.tray_by_id(TRAY_ID).is_none() {
         return;
     }
-    if !lock_tray(&TRAY_REFRESH).claim() {
+    let Some(mut claim) = claim_tray_refresh() else {
         return;
-    }
+    };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             refresh_tray_attention(&app).await;
-            if !lock_tray(&TRAY_REFRESH).finish() {
+            if !claim.finish() {
                 break;
             }
         }
@@ -1040,6 +1081,29 @@ mod tests {
         assert!(gate.claim(), "上一次交还干净了");
         assert!(!gate.finish());
         assert!(gate.claim(), "重复交还之后也接得上");
+    }
+
+    /// B2-16（2026-12-09 评审）：拿着闸的后台任务半路 panic，闸也要交还——守卫随
+    /// panic 展开被丢下，Drop 把 `running` 放回去，下一次刷新照常跑。修复前只有
+    /// finish 能交还：panic 之后 `running` 永远是 true，之后所有刷新只记一笔再也不
+    /// 跑，托盘提示冻到重启。用例走全局闸（ [`TRAY_REFRESH`] ）——生产路径抢闸、
+    /// 交还就是这一对函数，守卫又只认全局闸；这条是唯一动全局闸的用例，收尾交还干净。
+    #[test]
+    fn tray_refresh_claim_survives_a_panicking_holder() {
+        let claim = claim_tray_refresh().expect("空闸要抢得到");
+        assert!(claim_tray_refresh().is_none(), "闸在手：请求只记一笔");
+        // 模拟拿着闸的后台任务半路 panic：守卫随展开被丢下。
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _claim = claim;
+            panic!("后台任务半路炸了");
+        }));
+        assert!(panicked.is_err(), "模拟的 panic 要真的炸出来");
+        // panic 之后闸要能再抢到（修复前 running 永远是 true，这里抢不到）。panic 期间
+        // 记下过一笔请求（闸在手时 claim 只记一笔）：接手的这一轮做完还要补一轮把它
+        // 消化掉——这正是「不丢最后一轮」的语义；补完没人再要，交还干净。
+        let mut claim = claim_tray_refresh().expect("panic 之后闸要能再抢到");
+        assert!(claim.finish(), "panic 期间记下的那笔要补一轮");
+        assert!(!claim.finish(), "补完没人再要：交还");
     }
 
     fn solid(w: u32, h: u32, rgba: [u8; 4]) -> tauri::image::Image<'static> {

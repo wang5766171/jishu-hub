@@ -1750,11 +1750,18 @@ pub struct ActiveChatSession {
 /// v0.8.0 需求10：读取会话累计用量（SQLite 权威来源；无记录返回全零行）。
 /// 记账在 Rust turn_end 侧完成（usage_store），前端只读展示。
 /// v0.10.1 需求1 C-3：这是界面看的入口——金额套套餐价格（配了的话），和用量看板对得上。
+/// B2-3（2026-12-09 评审）：改成 async + 阻塞线程池——同步命令跑在主线程上，而这里
+/// 是 SQLite 查询 + 套餐配置文件读取，本版还各变重了（多了两次查询、一次套餐配置
+/// 文件读取，还要读这个会话的全部分段行）；命令名、参数、返回形状不变，前端不用改。
 #[tauri::command]
-pub fn get_session_usage(
+pub async fn get_session_usage(
     session_id: String,
 ) -> Result<crate::usage_store::SessionUsageRow, String> {
-    crate::usage_store::get_for_display(&session_id)
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        crate::usage_store::get_for_display(&session_id)
+    })
+    .await
+    .map_err(|e| e.to_string())??)
 }
 
 /// Read the agent's auto-compaction preference (v0.7.4 需求1 A3).
@@ -2190,6 +2197,27 @@ fn no_active_session_error() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B2-3（2026-12-09 评审）：用量命令是 SQLite 查询 + 套餐配置文件读取，同步命令
+    /// 跑在主线程上，这一版还各变重了（多了两次查询、一次套餐配置文件读取，还要读
+    /// 这个会话的全部分段行）。源码守卫：命令是 `async`、活儿放到阻塞线程池里做
+    ///（照 `commands/agents.rs` 里 `agent_list_statuses` 那条守卫的写法）。找的几句
+    /// 拼出来（不写成整句字面量）——这个文件连着这段测试一起读，整句写在这儿会被
+    /// 它自己匹配上（那边第一版就栽在这上面）。
+    #[test]
+    fn session_usage_query_runs_off_the_main_thread() {
+        let src = include_str!("chat.rs");
+        let signature = ["pub async fn get_", "session_usage("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("get_session_usage 必须是 async 命令——同步命令跑在主线程上");
+        let body = head.split("\n}\n").next().expect("找到命令体");
+        let off_thread = ["spawn_", "blocking(move ||"].concat();
+        assert!(body.contains(&off_thread), "活儿要放进阻塞线程池：{body}");
+        let work = ["crate::usage_store::get_", "for_display"].concat();
+        assert!(body.contains(&work), "SQLite 读取要放到阻塞线程池里做：{body}");
+    }
 
     fn msg_line(id: &str, parent: &str, role: &str, text: &str) -> String {
         serde_json::json!({

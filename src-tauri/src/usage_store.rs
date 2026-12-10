@@ -22,7 +22,7 @@
 
 use rusqlite::{Connection, OptionalExtension};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Default)]
 pub struct SegmentUsage {
@@ -123,13 +123,36 @@ struct UsageStore {
     conn: Mutex<Connection>,
 }
 
-static STORE: OnceLock<UsageStore> = OnceLock::new();
+/// 全局账本句柄（一次性初始化：第一个打开成功的线程放进来，之后共享同一份；
+/// Arc 让 store() 的调用方各拿各的句柄、连接仍在里面那把互斥锁后面）。
+static STORE: Mutex<Option<std::sync::Arc<UsageStore>>> = Mutex::new(None);
+
+/// 打开失败的冷却缓存（B2-6① 2026-12-09 评审）：失败也记一笔（带时间）。没有它，
+/// 数据库被别的程序锁着时，之后每个用量事件都重新打开、重跑全部建表语句，每次卡到
+/// rusqlite 的 busy 超时——连接循环被拖得一顿一顿。冷却期内直接回上一次的失败原因；
+/// 到点后下一次调用自然重试（见 OPEN_RETRY_COOLDOWN）。
+static LAST_OPEN_FAILURE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+
+/// 打开失败后的重试冷却：30 秒。锁住的库多半是短占（备份、杀毒扫描、另一个实例），
+/// 比用量事件的间隔（回合结束、保温条目几分钟一条）短得多——锁解了很快恢复记账，
+/// 又不至于密到每个事件都撞一次 5 秒级的 busy 超时。
+const OPEN_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn db_path() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
+    // B2-6②（2026-12-09 评审，老账）：home 经 paths 的唯一出口取——原来直接问
+    // `dirs::home_dir()`，测试换上的临时 home 盖不到它，写入点也就没有闸门。
+    // paths 的 home() 只对 jishu_self 内可见（本次修复的文件归属不许改 paths），
+    // 经 pub(crate) 的 agent_root()（= <home>/.jishu-agent）回推 home。
+    let agent_root = crate::agent::jishu_self::paths::agent_root().map_err(|e| e.to_string())?;
+    let home = agent_root.parent().ok_or("Cannot find home directory")?;
     let dir = home.join(".jishu-hub");
+    let path = dir.join("usage.db");
+    // 写入点过闸（2026-12-09 纪律），放在动文件系统之前：测试换上了临时 home 时，
+    // 要写的路径必须落在它里面——隔离被绕开（比如有人改回直问系统 home）就在
+    // create_dir_all 之前先红。
+    crate::agent::jishu_self::paths::assert_write_stays_in_test_home(&path);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("usage.db"))
+    Ok(path)
 }
 
 /// Schema 版本（user_version）。无兼容策略（用户裁决）：版本不符直接
@@ -214,6 +237,7 @@ fn init_conn(conn: &Connection) -> Result<(), String> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id TEXT NOT NULL,
             agent_id   TEXT NOT NULL DEFAULT '',
+            entry_id   TEXT,
             ts INTEGER NOT NULL,
             kind TEXT NOT NULL DEFAULT '',
             provider TEXT NOT NULL DEFAULT '',
@@ -245,21 +269,84 @@ fn init_conn(conn: &Connection) -> Result<(), String> {
         conn.execute_batch("ALTER TABLE usage_segment ADD COLUMN cost REAL NOT NULL DEFAULT 0;")
             .map_err(|e| e.to_string())?;
     }
+    // B2-5（2026-12-09 评审）：保温账本补防重键——给已有的库原地加 entry_id 列
+    //（这一版测试包建过的库没有它），加列不升版本（v0.9.3 给 usage_segment 补
+    // cost 列的先例）。entry_id 是 pi 会话条目的 id（稳定）；NULL（没带 id）在
+    // 唯一索引里互不相等，不参与防重。索引在加列之后建；唯一索引建在
+    // (session_id, entry_id) 上——条目 id 在一个会话文件里唯一，带上会话更稳。
+    let has_entry_id: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('usage_warm') WHERE name = 'entry_id'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if has_entry_id == 0 {
+        conn.execute_batch("ALTER TABLE usage_warm ADD COLUMN entry_id TEXT;")
+            .map_err(|e| e.to_string())?;
+    }
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_warm_entry
+            ON usage_warm(session_id, entry_id);",
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn store() -> Result<&'static UsageStore, String> {
-    if let Some(s) = STORE.get() {
+/// store() 的本体（B2-6① 抽出，注入槽位 / 失败缓存 / 打开器，能单测）：账本被别的
+/// 程序锁住的场景在测试里没法对**进程级全局**可靠制造——别的用例（比如走真实连接
+/// 循环的 pi_rpc_runtime 用例）可能已经把它打开了，先后手不定。打开方式经参数注入
+///（同 `compose_suffix_with` 把查询函数经参数注入的做法）。
+fn store_with(
+    slot: &Mutex<Option<std::sync::Arc<UsageStore>>>,
+    failures: &Mutex<Option<(std::time::Instant, String)>>,
+    open: impl Fn() -> Result<UsageStore, String>,
+) -> Result<std::sync::Arc<UsageStore>, String> {
+    if let Some(s) = slot.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Ok(s);
     }
+    // 冷却期内不再撞盘：直接回上一次的失败原因（best-effort 调用方会吞掉）。
+    {
+        let last = failures.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, err)) = last.as_ref() {
+            if at.elapsed() < OPEN_RETRY_COOLDOWN {
+                return Err(err.clone());
+            }
+        }
+    }
+    match open() {
+        Ok(s) => {
+            let s = std::sync::Arc::new(s);
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.as_ref() {
+                // 并发下别的线程先开好了：用它那份（它已过 init_conn）。
+                Some(winner) => Ok(std::sync::Arc::clone(winner)),
+                None => {
+                    *guard = Some(std::sync::Arc::clone(&s));
+                    Ok(s)
+                }
+            }
+        }
+        Err(err) => {
+            // 失败也缓存（带时间）：别让每个用量事件都来撞一遍。
+            let mut last = failures.lock().unwrap_or_else(|e| e.into_inner());
+            *last = Some((std::time::Instant::now(), err.clone()));
+            Err(err)
+        }
+    }
+}
+
+fn store() -> Result<std::sync::Arc<UsageStore>, String> {
+    store_with(&STORE, &LAST_OPEN_FAILURE, open_store)
+}
+
+/// 打开真实账本（连文件、跑建表）。单例身份由 store_with 往槽位里放。
+fn open_store() -> Result<UsageStore, String> {
     let conn = Connection::open(db_path()?).map_err(|e| e.to_string())?;
     init_conn(&conn)?;
-    let _ = STORE.set(UsageStore {
+    Ok(UsageStore {
         conn: Mutex::new(conn),
-    });
-    STORE
-        .get()
-        .ok_or_else(|| "usage store init failed".to_string())
+    })
 }
 
 /// 记一个生成分段：明细入 usage_segment，聚合 upsert 进 session_usage
@@ -432,9 +519,25 @@ fn record_compaction_on(
 /// 记一笔保温用量（v0.10.1 需求1 C-2）：只进 usage_warm 明细，**不动 session_usage**
 /// ——回合成本、回合分段数都不含它；读的时候另外汇总成保温各列。best-effort。
 pub fn record_warm(agent_id: &str, session_id: &str, warm: &WarmUsage) {
+    record_warm_with_entry_id(agent_id, session_id, warm, None)
+}
+
+/// 带条目 id 的写入口（B2-5，2026-12-09 评审）：同一事件（同会话同 entry_id）再写
+/// 进来撞 (session_id, entry_id) 唯一索引被丢弃——一个事件最多记一笔。entry_id 是 pi
+/// 会话条目的 id（`entry.id`，稳定）。没带 id（None）照记：NULL 在唯一索引里互不
+/// 相等，不参与防重——真引擎夹具里连续两条保温的内容完全相同（输出 1 个 token、
+/// 缓存读取同量），不能按内容判重。
+/// 注意：连接循环目前还没把条目 id 接进来（归一化那头没取 `entry.id`，属「需要谁改
+/// 什么」，见评审修复报告），现在全部走 None；接线后改调本函数即可，账本侧已就绪。
+pub fn record_warm_with_entry_id(
+    agent_id: &str,
+    session_id: &str,
+    warm: &WarmUsage,
+    entry_id: Option<&str>,
+) {
     if let Ok(s) = store() {
         if let Ok(conn) = s.conn.lock() {
-            let _ = record_warm_on(&conn, agent_id, session_id, warm);
+            let _ = record_warm_on(&conn, agent_id, session_id, entry_id, warm);
         }
     }
 }
@@ -443,16 +546,19 @@ fn record_warm_on(
     conn: &Connection,
     agent_id: &str,
     session_id: &str,
+    entry_id: Option<&str>,
     warm: &WarmUsage,
 ) -> Result<(), String> {
     conn.execute(
         "INSERT INTO usage_warm
-            (session_id, agent_id, ts, kind, provider, model, input_tokens, output_tokens,
+            (session_id, agent_id, entry_id, ts, kind, provider, model, input_tokens, output_tokens,
              cache_read, cache_write, total_tokens, cost, note)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+         ON CONFLICT(session_id, entry_id) DO NOTHING",
         rusqlite::params![
             session_id,
             agent_id,
+            entry_id,
             now_secs(),
             warm.kind,
             warm.provider,
@@ -885,6 +991,88 @@ pub fn get_optional(session_id: &str) -> Result<Option<SessionUsageRow>, String>
 mod tests {
     use super::*;
 
+    /// B2-6②（2026-12-09 评审，老账）：db_path 要走 paths 的 home 出口——这里原来
+    /// 直接问 `dirs::home_dir()`，测试换上的临时 home 盖不到它，写入点也就没有
+    /// 闸门。换上临时 home 后 usage.db 必须落在临时 home 里（修复前返回的是真实
+    /// home 的路径，断言红；修复后 db_path 里还带 assert_write_stays_in_test_home，
+    /// 哪天有人改回直问系统 home，会在返回之前先被闸门拦红）。
+    #[test]
+    fn db_path_lives_inside_the_test_home() {
+        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let path = db_path().unwrap();
+        assert_eq!(
+            path,
+            home.path().join(".jishu-hub").join("usage.db"),
+            "usage.db 要落在临时 home 里（闸门盖得到的地方）：{}",
+            path.display()
+        );
+    }
+
+    /// B2-6①（2026-12-09 评审）：账本打不开也要记一笔**带时间**的失败缓存——数据库
+    /// 被别的程序锁着时，没有它，每个用量事件都重新打开、重跑全部建表语句、每次卡到
+    /// busy 超时，连接循环被拖得一顿一顿。走 `store_with`（store() 的本体，槽位 /
+    /// 失败缓存 / 打开器都注入）：打开器前两次必失败（模拟库被锁），第三次成功（故障
+    /// 排除），用重试计数直接观测「有没有真的不重试」——
+    /// ① 失败一次 → 故障排除 → 冷却期内再一次仍返回 Err，打开器只被调过 1 次
+    ///   （修复前会立刻重试：计数 2，断言红）；
+    /// ② 把缓存里的时间倒回去 31 秒（不真等 30 秒）模拟「到点」→ 再一次要真的重试
+    ///   并成功（计数 2）——冷却只是缓一口气，不是判死刑；
+    /// ③ 开成功之后再拿，直接命中槽位，不再动打开器（计数还是 2）。
+    #[test]
+    fn a_failed_store_open_is_cached_until_the_cooldown_expires() {
+        let slot: Mutex<Option<std::sync::Arc<UsageStore>>> = Mutex::new(None);
+        let failures: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let open_attempts = std::sync::Arc::clone(&attempts);
+        let open = move || {
+            let n = open_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n < 1 {
+                // 第一次必失败（模拟库被锁住）；冷却挡住了紧跟着的重试，
+                // 所以到点后的那次重试拿到的是这里的成功（故障已排除）。
+                Err("unable to open database file（模拟库被锁住）".to_string())
+            } else {
+                let conn = Connection::open_in_memory().unwrap();
+                init_conn(&conn).unwrap();
+                Ok(UsageStore {
+                    conn: Mutex::new(conn),
+                })
+            }
+        };
+        let first = match store_with(&slot, &failures, &open) {
+            Ok(_) => panic!("账本打不开的模拟失效了：居然开成功了"),
+            Err(e) => e,
+        };
+        let second = match store_with(&slot, &failures, &open) {
+            Ok(_) => panic!("冷却期内不该重试成功：故障虽已排除，但冷却没到"),
+            Err(e) => e,
+        };
+        assert_eq!(second, first, "冷却期内不重试，回上一次的失败原因");
+        assert_eq!(
+            attempts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "冷却期内打开器只被调过一次（故障已排除也不重试）"
+        );
+        {
+            let mut last = failures.lock().unwrap_or_else(|e| e.into_inner());
+            let (at, _) = last.as_mut().expect("失败要已记入缓存");
+            *at = std::time::Instant::now()
+                .checked_sub(OPEN_RETRY_COOLDOWN + std::time::Duration::from_secs(1))
+                .expect("回退 31 秒不会落到 Instant 的表示范围外");
+        }
+        store_with(&slot, &failures, &open).expect("冷却到期：要真的重试并成功");
+        assert_eq!(
+            attempts.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "到点后打开器再被调过一次（真的重试了）"
+        );
+        store_with(&slot, &failures, &open).expect("开成功之后从槽位拿");
+        assert_eq!(
+            attempts.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "槽位命中：不再动打开器"
+        );
+    }
+
     fn seg(input: u64, output: u64) -> SegmentUsage {
         SegmentUsage {
             stop_reason: "end_turn".into(),
@@ -1141,9 +1329,9 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         init_conn(&conn).unwrap();
         record_segment_on(&conn, "jishu-self", "s1", &seg(100, 50)).unwrap();
-        record_warm_on(&conn, "jishu-self", "s1", &warm(98_000, 12, 0.0042)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(98_000, 12, 0.0042)).unwrap();
         record_segment_on(&conn, "jishu-self", "s1", &seg(200, 30)).unwrap();
-        record_warm_on(&conn, "jishu-self", "s1", &warm(98_000, 10, 0.0040)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(98_000, 10, 0.0040)).unwrap();
 
         let row = read_on(&conn, "s1").unwrap();
         assert_eq!(row.input_tokens, 300);
@@ -1187,6 +1375,131 @@ mod tests {
         assert!((totals.total_cost - 0.03).abs() < 1e-9);
         assert!((totals.warm_cost - 0.0082).abs() < 1e-9);
         assert_eq!(totals.warm_count, 2);
+    }
+
+    /// B2-5（2026-12-09 评审）：保温账本要有防重的键——`entry_id` 列 +
+    /// (session_id, entry_id) 唯一索引。认「是同一个事件」的依据：pi 的保温条目在会话
+    /// 落盘里带稳定 id（`entry.id`，8 位十六进制，真引擎夹具里两条分别是
+    /// `00a7e8e4`/`752eddb4`），同名同会话再写一遍就撞索引。没带 id（NULL）的行不参与
+    /// 防重——唯一索引里 NULL 互不相等，照记多少笔都行。
+    #[test]
+    fn usage_warm_has_a_dedup_key_on_session_and_entry_id() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        let has_column: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('usage_warm') WHERE name = 'entry_id'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_column, 1, "usage_warm 要有 entry_id 列（防重键的一半）");
+        conn.execute(
+            "INSERT INTO usage_warm (session_id, entry_id, ts) VALUES ('s1', '00a7e8e4', 0)",
+            [],
+        )
+        .unwrap();
+        let dup = conn.execute(
+            "INSERT INTO usage_warm (session_id, entry_id, ts) VALUES ('s1', '00a7e8e4', 0)",
+            [],
+        );
+        assert!(
+            dup.is_err(),
+            "同一事件写第二笔要撞 (session_id, entry_id) 唯一索引"
+        );
+        // 没带 id 的不参与防重：两笔 NULL id 都放行。
+        conn.execute("INSERT INTO usage_warm (session_id, ts) VALUES ('s1', 0)", [])
+            .unwrap();
+        conn.execute("INSERT INTO usage_warm (session_id, ts) VALUES ('s1', 0)", [])
+            .unwrap();
+    }
+
+    /// B2-5 的写路径半边：带条目 id 的写入口——同一个事件（同会话同 entry_id）写两遍
+    /// 只记一笔；同样内容不同条目 id 是两个事件，都记；没带 id 的照记（当前连接循环
+    /// 还没接线，行为与修复前一致——真引擎夹具里连续两条保温内容完全相同，不能按
+    /// 内容判重）。
+    #[test]
+    fn warm_entries_dedupe_on_the_entry_id() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        // read_on 要会话行在场（先记一段分段建行）；保温各列另行汇总，不受分段影响。
+        record_segment_on(&conn, "jishu-self", "s1", &seg(10, 5)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", Some("00a7e8e4"), &warm(0, 1, 0.0201)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", Some("00a7e8e4"), &warm(0, 1, 0.0201)).unwrap();
+        let row = read_on(&conn, "s1").unwrap();
+        assert_eq!(row.warm_count, 1, "同一个事件写两遍只记一笔");
+        record_warm_on(&conn, "jishu-self", "s1", Some("752eddb4"), &warm(0, 1, 0.0201)).unwrap();
+        let row = read_on(&conn, "s1").unwrap();
+        assert_eq!(row.warm_count, 2, "不同条目 id 是两个事件，都记");
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(0, 1, 0.0201)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(0, 1, 0.0201)).unwrap();
+        let row = read_on(&conn, "s1").unwrap();
+        assert_eq!(row.warm_count, 4, "没带 id 的不参与防重：照记");
+    }
+
+    /// B2-5 的兼容半边：这张表是这一版新建的，但已经有人用这一版的测试包跑过——已有的
+    /// 库（v2、usage_warm 没有 entry_id 列）打开时要原地补列补索引，原有数据还在、版本
+    /// 号不动（加列不升版本，v0.9.3 给 usage_segment 补 cost 列的先例）。
+    #[test]
+    fn entry_id_column_is_added_to_an_existing_v2_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        record_segment_on(&conn, "jishu-self", "legacy", &seg(100, 50)).unwrap();
+        // 把 usage_warm 换成「这一版测试包建出来」的老形状（无 entry_id），塞一行旧数据。
+        conn.execute_batch(
+            "DROP TABLE usage_warm;
+             CREATE TABLE usage_warm (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                agent_id   TEXT NOT NULL DEFAULT '',
+                ts INTEGER NOT NULL,
+                kind TEXT NOT NULL DEFAULT '',
+                provider TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_read INTEGER NOT NULL DEFAULT 0,
+                cache_write INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                cost REAL NOT NULL DEFAULT 0,
+                note TEXT
+             );
+             INSERT INTO usage_warm (session_id, ts, kind, input_tokens, cost)
+                 VALUES ('legacy', 1700000000, 'cache_warm', 98000, 0.0042);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+
+        init_conn(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 2, "加列不升版本，不触发 DROP 重建");
+        let has_column: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('usage_warm') WHERE name = 'entry_id'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_column, 1, "老库打开后要自动补上 entry_id 列");
+        // 原有数据还在：回合的 1 行 + 保温的 1 行。
+        let row = read_on(&conn, "legacy").unwrap();
+        assert_eq!(row.input_tokens, 100, "回合数据没被动");
+        assert_eq!(row.warm_count, 1, "旧保温行还在");
+        assert!((row.warm_cost - 0.0042).abs() < 1e-9);
+        // 补列之后防重就生效：同一 (session_id, entry_id) 第二笔撞索引。
+        let dup = conn.execute(
+            "INSERT INTO usage_warm (session_id, entry_id, ts) VALUES ('legacy', '00a7e8e4', 1)",
+            [],
+        );
+        assert!(dup.is_ok(), "第一笔新形状要写得进去");
+        let dup = conn.execute(
+            "INSERT INTO usage_warm (session_id, entry_id, ts) VALUES ('legacy', '00a7e8e4', 1)",
+            [],
+        );
+        assert!(dup.is_err(), "同一事件第二笔要撞唯一索引");
     }
 
     /// 只有保温、没有回合分段的那些天也出现在按日汇总里（保温那一列有数、回合那一列是 0）。
@@ -1253,7 +1566,7 @@ mod tests {
         let row = read_on(&conn, "legacy").unwrap();
         assert_eq!(row.input_tokens, 100, "老数据没被动");
         assert_eq!(row.warm_count, 0, "历史条目不回填：老会话的保温就是 0");
-        record_warm_on(&conn, "jishu-self", "legacy", &warm(10, 1, 0.001)).unwrap();
+        record_warm_on(&conn, "jishu-self", "legacy", None, &warm(10, 1, 0.001)).unwrap();
         let row = read_on(&conn, "legacy").unwrap();
         assert_eq!(row.warm_count, 1);
     }
@@ -1324,7 +1637,7 @@ mod tests {
                         "segment"
                     }
                     UsageBooking::Warm(warm) => {
-                        record_warm_on(&conn, "jishu-self", "s-real", &warm).unwrap();
+                        record_warm_on(&conn, "jishu-self", "s-real", None, &warm).unwrap();
                         "warm"
                     }
                 });
@@ -1454,7 +1767,7 @@ mod tests {
         };
         second.context_remaining = None;
         record_segment_on(&conn, "jishu-self", "s1", &second).unwrap();
-        record_warm_on(&conn, "jishu-self", "s1", &warm(0, 1, 0.0201)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(0, 1, 0.0201)).unwrap();
 
         let mut row = read_on(&conn, "s1").unwrap();
         assert!((row.turn_cost - 99.0).abs() < 1e-9);

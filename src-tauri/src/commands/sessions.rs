@@ -678,9 +678,13 @@ pub(crate) fn delete_session_name(session_id: String) -> Result<(), String> {
 }
 
 /// v0.9.2 需求1 M4：用量面板数据源（usage.db 权威记账的只读聚合）。
+/// B2-3（2026-12-09 评审）：改成 async + 阻塞线程池——同步命令跑在主线程上，本版
+/// 还多了保温汇总和十个相关子查询；命令名、参数、返回形状不变，前端不用改。
 #[tauri::command]
-pub(crate) fn usage_overview() -> Result<crate::usage_store::UsageOverview, String> {
-    crate::usage_store::overview()
+pub(crate) async fn usage_overview() -> Result<crate::usage_store::UsageOverview, String> {
+    Ok(tauri::async_runtime::spawn_blocking(crate::usage_store::overview)
+        .await
+        .map_err(|e| e.to_string())??)
 }
 
 /// v0.9.2 需求1 M4：会话导出落盘（路径来自前端保存对话框；内容为 Markdown）。
@@ -704,6 +708,26 @@ pub(crate) fn export_binary_file(path: String, base64_data: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::{session, PreviewFileKind, Req13Fingerprints};
+
+    /// B2-3（2026-12-09 评审）：用量面板的数据源是 SQLite 聚合（本版多了保温汇总
+    /// 和十个相关子查询），同步命令跑在主线程上。源码守卫：命令是 `async`、聚合
+    /// 放到阻塞线程池里做（照 `commands/agents.rs` 那条守卫的写法）。找的几句拼
+    /// 出来（不写成整句字面量）——这个文件连着这段测试一起读，整句写在这儿会被
+    /// 它自己匹配上。
+    #[test]
+    fn usage_overview_runs_off_the_main_thread() {
+        let src = include_str!("sessions.rs");
+        let signature = ["pub(crate) async fn usage_", "overview()"].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("usage_overview 必须是 async 命令——同步命令跑在主线程上");
+        let body = head.split("\n}\n").next().expect("找到命令体");
+        let off_thread = ["spawn_", "blocking(crate::usage_store::"].concat();
+        assert!(body.contains(&off_thread), "活儿要放进阻塞线程池：{body}");
+        let work = ["crate::usage_store::", "overview)"].concat();
+        assert!(body.contains(&work), "聚合查询要放到阻塞线程池里做：{body}");
+    }
 
     fn user_msg(text: &str) -> session::Message {
         session::Message {
