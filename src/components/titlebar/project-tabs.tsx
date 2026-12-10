@@ -243,7 +243,9 @@ export function ProjectTabs({
               data-project-tab=""
               data-light={light}
               className={cn(
-                "group relative flex h-9 max-w-56 min-w-30 shrink items-center gap-1.5 rounded-t-md border border-b-0 px-3",
+                // 间隙比固定标签紧一档（gap-1）：反馈#1 把灯位加到和关闭钮等宽之后，最小宽度（min-w-30）下
+                // 名字只剩约 3.9 个字，不够「截断后至少留 4 个字」；两侧各让出半格就够（真机 UL-16 量的）。
+                "group relative flex h-9 max-w-56 min-w-30 shrink items-center gap-1 rounded-t-md border border-b-0 px-3",
                 inactive
                   ? // 需求15-F4：管理页占用时去白底（高亮≠正在查看）
                     "border-transparent text-muted-foreground"

@@ -323,6 +323,40 @@ describe("v0.10.1 需求1 B2-5：标签栏最小可读宽度与横向滚动", ()
     expect(tabOf("默认空间").getAttribute("title")).toBe("默认空间\nD:/other-work");
   });
 
+  // 2026-12-10 真机 UL-16：反馈#1 把灯位加到和关闭钮等宽之后，当前标签在最小宽度下名字只剩约 3.9 个字，
+  // 不够「截断后至少留 4 个字」。jsdom 没有布局，这里按样式类算这笔账（Tailwind 的间距类 = 数值 × 0.25rem）。
+  it("最小宽度下当前标签的名字至少留 4 个字（宽度的账按样式类算）", () => {
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A]}
+        tabs={makeTabs()} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    const tab = tabOf("jishu-hub");
+    /** 间距类换成 rem（`min-w-30` → 7.5rem）；没有这个类就是 null。 */
+    const rem = (className: string, prefix: string): number | null => {
+      const hit = className.split(/\s+/).find((name) => name.startsWith(prefix));
+      return hit === undefined ? null : parseFloat(hit.slice(prefix.length)) * 0.25;
+    };
+    const minWidth = rem(tab.className, "min-w-");
+    const paddingX = rem(tab.className, "px-");
+    const gap = rem(tab.className, "gap-");
+    const slot = tab.querySelector("span.flex.h-2");
+    const close = tab.querySelector("button");
+    const label = tab.querySelector("span.truncate");
+    expect([minWidth, paddingX, gap, slot, close, label].every((value) => value !== null)).toBe(true);
+    const slotW = rem((slot as HTMLElement).className, "w-");
+    const closeW = rem((close as HTMLElement).className, "w-");
+    expect(slotW).not.toBeNull();
+    expect(closeW).not.toBeNull();
+    const fontSize = 0.75; // text-xs
+    // 标签自己左右各 1px 边框（真机上就差这一点：gap-1.5 时按 rem 算刚好 4 个字，减掉边框就不够了）
+    const borderWidth = 2 / 15;
+    const nameWidth =
+      (minWidth as number) - 2 * (paddingX as number) - (slotW as number) - (closeW as number) - 2 * (gap as number) - borderWidth;
+    expect(nameWidth, `名字只剩 ${nameWidth}rem`).toBeGreaterThanOrEqual(4 * fontSize);
+    // 灯位和关闭钮照旧等宽（文字居中才按整个标签算）
+    expect(slotW).toBe(closeW);
+  });
+
   it("在标签条上竖着滚滚轮 = 横向滚；放得下的时候滚了也不动", () => {
     render(
       <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]}
