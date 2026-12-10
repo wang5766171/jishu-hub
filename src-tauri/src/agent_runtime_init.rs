@@ -221,25 +221,37 @@ fn legacy_layout() -> u32 {
 /// 只算一次：资源在进程生命周期内不会变。
 static RUNTIME_FINGERPRINT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
 
-/// 运行时包内容指纹：对 zip 中央目录每个条目的「名字 / 大小 / CRC32」做
-/// FNV-1a 64。不读文件体（268 MB），毫秒级；内容变 → CRC 变 → 指纹变；同内容
-/// 重压 → 指纹不变（pack-pi 每次构建都重压 zip，mtime / 整包哈希每次都不同，
-/// 不能当指纹）。FNV 的参数写死，不依赖标准库哈希的内部实现。
+/// 运行时包内容指纹：对 zip 中央目录每个条目的「名字 / 大小 / CRC32」做 FNV-1a 64，
+/// **条目先按（名字，大小，CRC）排好序再算**。不读文件体（268 MB），毫秒级。
+///
+/// 为什么先排序（R2-01）：pack-pi 每次构建都重压 zip，同一批文件在压缩包里的排列顺序
+/// 每次都不一样（mtime / 整包哈希同样每次都变，不能当指纹）。原实现按排列顺序算，
+/// 同一份引擎每装一个新包都被判成「内容变了」，第一次启动把 268 MB 重解一遍。排序之后
+/// 同一批条目无论按什么顺序压进包里，指纹都一样；条目的名字、大小或内容变了（CRC 变）
+/// 指纹才变。FNV 的参数写死，不依赖标准库哈希的内部实现。
 pub(crate) fn runtime_fingerprint(zip_path: &Path) -> Option<u64> {
     let file = std::fs::File::open(zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let feed = |bytes: &[u8], hash: &mut u64| {
         for &byte in bytes {
             *hash ^= u64::from(byte);
             *hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
     };
-    for index in 0..archive.len() {
-        let entry = archive.by_index(index).ok()?;
-        feed(entry.name().as_bytes(), &mut hash);
-        feed(&entry.size().to_le_bytes(), &mut hash);
-        feed(&entry.crc32().to_le_bytes(), &mut hash);
+    let mut entries: Vec<(String, u64, u32)> = (0..archive.len())
+        .map(|index| {
+            archive
+                .by_index(index)
+                .ok()
+                .map(|entry| (entry.name().to_string(), entry.size(), entry.crc32()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    entries.sort();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (name, size, crc) in &entries {
+        feed(name.as_bytes(), &mut hash);
+        feed(&size.to_le_bytes(), &mut hash);
+        feed(&crc.to_le_bytes(), &mut hash);
     }
     Some(hash)
 }
@@ -442,7 +454,7 @@ pub(crate) async fn ensure_agent_runtime(
         heal_once_if_needed(&record_path);
         // v0.10.1 需求3：改名前装的老安装——bin 下只有 node.exe 时复制一份成
         // jishu-engine.exe（已经在就只核对一下，不花工夫）。
-        heal_engine_layout_once(&record_path);
+        heal_engine_layout_once(&record_path).await;
         // 需求8 装包后反馈：上次安装挪开的旧引擎文件，用它的进程退了就删掉。
         if let Some(dir) = record_path.parent() {
             crate::agent::jishu_self::engine_bin::sweep_parked(dir);
@@ -462,7 +474,7 @@ pub(crate) async fn ensure_agent_runtime(
     // v0.10.1 需求3：这次没换成新的运行时（有会话在跑 / 开发态没有资源包）——盘上那份
     // 改名前的安装至少把引擎换成新名字，之后的会话不再跑在 node.exe 上。
     if result.is_err() {
-        heal_engine_layout_once(&record_path);
+        heal_engine_layout_once(&record_path).await;
     }
     result
 }
@@ -471,9 +483,20 @@ pub(crate) async fn ensure_agent_runtime(
 /// 复制一份成新名字（规则见 `engine_bin::copy_legacy_into_engine`：旧文件留着、复制后
 /// 逐字节校验）；新名字那一份在了，就把记录里的布局代次记成当前的——旧记录从此不再
 /// 逐次改写。复制不成功只记日志：解析退回旧名字，下次启动（或环境检测页手动更新）再来。
-fn heal_engine_layout_once(record_path: &Path) {
+///
+/// v0.10.1 评审修复 C14：复制约 90 MB（外加逐字节比对）是重 IO，放阻塞线程池
+/// （`spawn_blocking`）——原来直接跑在启动钩子的 async 任务里，占住一个 tokio 工作线程
+/// 好几秒。任务异常结束（panic 之类）只记日志：自愈本来就是「能成就成，不成下次再来」。
+async fn heal_engine_layout_once(record_path: &Path) {
     use crate::agent::jishu_self::engine_bin;
-    heal_engine_layout_with(record_path, engine_bin::copy_legacy_into_engine);
+    let record_path = record_path.to_path_buf();
+    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+        heal_engine_layout_with(&record_path, engine_bin::copy_legacy_into_engine)
+    })
+    .await
+    {
+        log::warn!("[agent-runtime] 自愈复制任务异常结束：{error}");
+    }
 }
 
 fn heal_engine_layout_with<F>(record_path: &Path, heal: F)
@@ -668,6 +691,15 @@ pub(crate) fn extract_bundled_runtime_for_manual_install(
 mod tests {
     use super::*;
 
+    /// 自愈挪进 spawn_blocking 之后是 async 的：测试在单线程 runtime 上等它。
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(f)
+    }
+
     fn read_recorded_version(record_path: &Path) -> Option<String> {
         read_record(record_path).map(|r| r.version)
     }
@@ -738,6 +770,41 @@ mod tests {
         let plain = dir.join("plain.txt");
         std::fs::write(&plain, b"not a zip").unwrap();
         assert_eq!(runtime_fingerprint(&plain), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R2-01（包上冒烟补发现）：同一批条目、两种排列顺序 → 指纹必须相同。pack-pi 每次构建
+    /// 都重压 zip，条目在压缩包里的排列顺序每次都不同——原来按排列顺序算，同一份引擎每装
+    /// 一个新包都被判成「内容变了」，第一次启动把 268 MB 重解一遍（约 30 秒）。
+    #[test]
+    fn runtime_fingerprint_ignores_entry_order() {
+        let dir = std::env::temp_dir().join(format!("jishu-fp-order-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let entries: [(&str, &[u8]); 3] = [
+            ("packages/coding-agent/package.json", b"{}"),
+            ("bin/node.exe", b"node-a"),
+            ("bin/jishu-engine.exe", b"same-node"),
+        ];
+        let make = |name: &str, order: &[usize]| {
+            let path = dir.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options: zip::write::SimpleFileOptions = Default::default();
+            for index in order {
+                let (entry, body) = entries[*index];
+                writer.start_file(entry, options).unwrap();
+                std::io::Write::write_all(&mut writer, body).unwrap();
+            }
+            writer.finish().unwrap();
+            path
+        };
+        let a = make("a.zip", &[0, 1, 2]);
+        let b = make("b.zip", &[2, 0, 1]);
+        let (fa, fb) = (runtime_fingerprint(&a), runtime_fingerprint(&b));
+        assert_eq!(
+            fa, fb,
+            "同一批条目换一种排列顺序，指纹必须相同（{fa:?} vs {fb:?}）"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -962,7 +1029,7 @@ mod tests {
         let (dir, record) = legacy_layout_dir(body);
         assert_eq!(read_record(&record).unwrap().layout, legacy_layout());
 
-        heal_engine_layout_once(&record);
+        block_on(heal_engine_layout_once(&record));
 
         let bin = dir.join("bin");
         assert_eq!(std::fs::read(bin.join(ENGINE_FILE_NAME)).unwrap(), body);
@@ -979,7 +1046,7 @@ mod tests {
         );
         let marked = std::fs::read_to_string(&record).unwrap();
 
-        heal_engine_layout_once(&record);
+        block_on(heal_engine_layout_once(&record));
         assert_eq!(
             std::fs::read_to_string(&record).unwrap(),
             marked,
@@ -1022,7 +1089,7 @@ mod tests {
         )
         .unwrap();
 
-        heal_engine_layout_once(&record);
+        block_on(heal_engine_layout_once(&record));
 
         assert_eq!(read_record(&record).unwrap().layout, RUNTIME_LAYOUT);
         assert!(!bin.join(LEGACY_ENGINE_FILE_NAME).exists());
@@ -1055,7 +1122,7 @@ mod tests {
         let record = agent.join("agent-runtime.json");
         std::fs::write(&record, serde_json::json!({ "version": "any" }).to_string()).unwrap();
 
-        heal_engine_layout_once(&record);
+        block_on(heal_engine_layout_once(&record));
 
         assert!(record.starts_with(home.path()), "记录应在临时 home 里");
         assert_eq!(read_record(&record).unwrap().layout, RUNTIME_LAYOUT);

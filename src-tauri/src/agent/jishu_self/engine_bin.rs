@@ -604,15 +604,17 @@ mod tests {
     }
 
     /// 守卫：按引擎名字找进程的地方要跟着这个名字走。安装器清进程的脚本不认新名字的话，升级安装时
-    /// 结束不掉正在跑的引擎，文件被占着装不上（v0.9.5 需求10 那一类）；e2e 找引擎进程的积木不认的话，
+    /// 结束不掉正在跑的引擎，文件被占着装不上（v0.9.5 需求10 那一类）；名字还得带通配——从「改名
+    /// 挪开」的文件（`*.old-<uuid>`）上跑起来的进程，名字是整个文件名（评审 C13 实测：Windows 不去
+    /// 扩展名，`Get-Process -Name node,jishu-engine` 两个都对不上）；e2e 找引擎进程的积木不认的话，
     /// 测试找不到引擎。哪天再改名字、这几处漏改，这里先红。
     #[test]
     fn places_that_find_the_engine_by_name_know_the_current_name() {
         let stem = ENGINE_FILE_NAME.trim_end_matches(".exe");
         let installer = include_str!("../../../nsis/installer.nsh");
         assert!(
-            installer.contains(&format!("-Name node,{stem}")),
-            "安装器清进程的脚本要同时认改名前的 node 和现在的 {stem}"
+            installer.contains(&format!("-Name node*,{stem}*")),
+            "安装器清进程的脚本要带通配认改名前的 node、现在的 {stem}，以及改名挪开的 *.old-* 文件上跑的进程"
         );
         let block_dir = format!("{}/../scripts/e2e/blocks", env!("CARGO_MANIFEST_DIR"));
         let read_block = |name: &str| {

@@ -34,15 +34,19 @@ Var jishuMsg
 !macroend
 
 ; 进程清理（安装/卸载双侧复用）：hub 主进程按进程名杀（名字唯一）；
-; pi 引擎子进程（jishu-engine——v0.10.1 起的名字，改名前叫 node）按进程名加安装路径匹配（$$_ / $$env 为 NSIS 的 $ 字面转义，
-; 避免被当作 NSIS 变量展开）。
+; pi 引擎子进程按进程名加安装路径匹配（$$_ / $$env 为 NSIS 的 $ 字面转义，
+; 避免被当作 NSIS 变量展开）。名字带通配：正在跑的引擎叫 node（改名前）/
+; jishu-engine（v0.10.1 起），从「改名挪开」的文件（*.old-<uuid>，升级清扫前
+; 可能还在）上跑起来的进程，名字是整个文件名（评审 C13 实测：Windows 的
+; ProcessName 不去扩展名）——普通名字两个都对不上；带通配 + 下面的安装路径
+; 过滤，杀到的仍然只有自己 bin 下的。
 !macro _JishuKillRunningProcesses
   InitPluginsDir
   ClearErrors
   FileOpen $R8 "$PLUGINSDIR\jishu-kill.ps1" w
   ${IfNot} ${Errors}
     FileWrite $R8 'Stop-Process -Name "jishu-hub" -Force -ErrorAction SilentlyContinue$\r$\n'
-    FileWrite $R8 'Get-Process -Name node,jishu-engine -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like "$$env:USERPROFILE\.jishu-agent\bin\*" } | Stop-Process -Force -ErrorAction SilentlyContinue$\r$\n'
+    FileWrite $R8 'Get-Process -Name node*,jishu-engine* -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like "$$env:USERPROFILE\.jishu-agent\bin\*" } | Stop-Process -Force -ErrorAction SilentlyContinue$\r$\n'
     FileClose $R8
     ; nsExec 隐藏执行控制台命令（ExecWait 跑 powershell 会闪控制台黑窗——
     ; 本宏在预检/安装/卸载多点位各执行一次，用户实测「很多弹窗一闪而过」）。
