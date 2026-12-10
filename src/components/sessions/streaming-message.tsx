@@ -7,6 +7,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { useSessionStream } from "@/hooks/use-stream-store";
+import { sanitizeSteerSplits } from "@/features/session-kernel/kernel/steer-projection";
 import { InlineImages, stripImagePrompt } from "./inline-image";
 import { EmbeddedToolPills, UserTextWithPills, hasKnownToolToken, scanToolIdsFromText, useSessionToolCats, useSessionToolNames } from "./embedded-tools";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
@@ -198,9 +199,8 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
   // instead of staying pinned at the bottom until the turn completes.
   // v0.10.0 流式消息消失修复（原「需求4」）：位置 0 也算——引导在本轮还没有任何输出时就送达（发出消息后紧接着
   // 点引导），它显示在用户气泡之后、正文之前；此前这种引导被直接丢掉。
-  const sanitizedSplits = Array.from(new Set(steerSplits))
-    .filter((idx) => idx === 0 || (idx > 0 && idx < content.length))
-    .sort((a, b) => a - b);
+  // 需求9：合法性过滤收口 steer-projection（与提交路径同一份，防双标）。
+  const sanitizedSplits = sanitizeSteerSplits(steerSplits, content.length);
   const userInsertions = [
     ...sanitizedSplits
       .map((index, i) => ({

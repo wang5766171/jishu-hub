@@ -41,6 +41,13 @@ export interface SteerQueueItem {
   toolIds?: string[];
   /** v0.9.8 需求3：入队时捕获的会话发送上下文（背景补发按此投递）。 */
   context: SessionSendContext;
+  /**
+   * 需求9：这条引导是否已经交给了引擎（steer_chat 发出 = true）。
+   * 队首闸门据此区分「已在 pi 队列里等注入」（不再投，防双发）和
+   * 「仅登记在前端队列」（回合结束时由闸门补投）——此前按「本回合是否
+   * 有注入（steerTexts）」粗判，第一条被注入后第二条就再也轮不到投递。
+   */
+  sentToEngine?: boolean;
 }
 
 interface SteerSessionState {
@@ -87,12 +94,25 @@ export class SteerCoordinator {
   }
 
   /** 登记一条引导（onGuideStaged：steer_chat 发出后调用）。context 为入队
-   * 时刻的会话发送上下文（需求3：跟会话走）。 */
-  stage(key: string, text: string, toolIds: string[] | undefined, context: SessionSendContext): void {
-    devLog("steer", "stage", { key, text: text.slice(0, 60), toolIds, context });
+   * 时刻的会话发送上下文（需求3：跟会话走）。sentToEngine：本次是否已
+   * 直发引擎（队首直发 = true；被闸门拦下仅登记 = false）。 */
+  stage(key: string, text: string, toolIds: string[] | undefined, context: SessionSendContext, sentToEngine = false): void {
+    devLog("steer", "stage", { key, text: text.slice(0, 60), toolIds, context, sentToEngine });
     this.contexts.set(key, context);
     const s = this.stateOf(key);
-    s.queue.push({ text, toolIds, context });
+    s.queue.push({ text, toolIds, context, sentToEngine });
+    this.notify();
+  }
+
+  /**
+   * 需求9：标记队首已交给引擎（闸门补投 steer_chat 时同步登记，异步发出
+   * 前就占住——与暂存领取的 exactly-once 同一手法）。队列空时无事发生。
+   */
+  markQueuedHeadSent(key: string): void {
+    const s = this.sessions.get(key);
+    const head = s?.queue[0];
+    if (!s || !head || head.sentToEngine) return;
+    s.queue[0] = { ...head, sentToEngine: true };
     this.notify();
   }
 
@@ -226,9 +246,11 @@ export class SteerCoordinator {
   }
 
   /**
-   * Abort 回合终结清零：pi 队列已被 clear_queue 作废，任何队列残留都是
-   * 对账失败的僵尸（无重发意义——重发份已进 pendingResend / 已提交）。
-   * 正常完成**不得**调用（多条引导第 2+ 条等 pi follow-up turn）。
+   * Abort 回合终结清零：pi 队列已被 clear_queue 作废。v0.10.1 需求9 起本方法
+   * 只做「清零」一件事——调用方（事件管线 Abort 收口 / 本地终结路径）必须
+   * 先把要重发的残留（takeResend + queueOf）收走并入重发集合，否则队列里的
+   * 引导会被这里直接丢掉。正常完成**不得**调用（多条引导第 2+ 条等 pi
+   * follow-up turn）。
    */
   resetAborted(key: string): void {
     devLog("steer", "resetAborted", { key });

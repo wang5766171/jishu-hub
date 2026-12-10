@@ -46,6 +46,7 @@ import {
 } from "./session-cache";
 import { emitSessionSignal } from "../signals";
 import { steerCoordinator, type SteerQueueItem } from "./steer-coordinator";
+import { sanitizeSteerSplits } from "./steer-projection";
 import { isSupersededAbort } from "./turn-ownership";
 import { devLog } from "@/lib/dev-log";
 
@@ -819,11 +820,18 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           // 清空，残留的引导由下方的中止收口作为新消息重发。此前闸门写的是
           // 小写 "aborted"，与回执的实际取值（"Aborted"）永不相等，中止时也会
           // 往引擎投一条（与随后的重发形成双发）。
+          // v0.10.1 需求9：「有没有投过引擎」改按条目记（sentToEngine，入队
+          // 时刻登记）。旧判据「本回合有无注入（steerTexts 为空）」在第一条
+          // 被注入后把闸门拦死——第二条只是登记在前端队列里、从没到过引擎，
+          // 却再也没人投（改前复现：引导乙凭空消失、引导丙同文双条无人重发）。
+          // 已投过的条目不重复投（它已在 pi 队列等注入）；补投时同步登记，
+          // 防同一 turn_complete 重投/下回合再投（exactly-once，与暂存领取同手法）。
           if (
             chunk.data.reason !== "Aborted" &&
             queuedSteers.length > 0 &&
-            steerTexts.length === 0
+            !queuedSteers[0].sentToEngine
           ) {
+            steerCoordinator.markQueuedHeadSent(steerQueueKey);
             const next = queuedSteers[0];
             void invokeCommand("steer_chat", {
               sessionId: finalKey,
@@ -838,9 +846,8 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           // Sanitize + sort: each split marks the start of a new segment.
           // v0.10.0 流式消息消失修复（原「需求4」）：位置 0 也算——引导在本轮还没有任何输出时就送达，记在 0
           // （用户气泡之后、正文之前）；空的首段提交时自然跳过。
-          const steerSplits = Array.from(new Set(state?.steerSplits ?? []))
-            .filter((idx) => idx === 0 || (idx > 0 && idx < (state?.content.length ?? 0)))
-            .sort((a, b) => a - b);
+          // 需求9：合法性过滤收口 steer-projection（与直播渲染/停止本地提交同一份，防双标）。
+          const steerSplits = sanitizeSteerSplits(state?.steerSplits ?? [], state?.content.length ?? 0);
 
           // True when a committed steer will be answered in a FOLLOW-UP turn
           // (a leftover not delivered mid-turn, or the appended steer in a
@@ -880,9 +887,10 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               error: state?.error,
             });
             newMessages.push(...committed.messages);
-            consumeSteerFromQueue(midSteerCount);
-            dropLivePlaceholders(midSteerCount);
-
+            // v0.10.1 需求9：已注入条目在 steer_injected 到达时已被
+            // consumeInjected 逐条消费——这里不再按注入数二次消费（旧代码
+            // 会把队首未注入条目一并删掉：p2 实测引导乙既没进提交也没留在
+            // 占位）。未注入条目留给下方 leftover 分支与队首闸门。
             const leftover = steerCoordinator.queueOf(steerQueueKey);
             if (leftover.length > 0) {
               if (isAbortedTurn) {
@@ -931,14 +939,8 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
             if (tail.length > 0) {
               newMessages.push({ role: "assistant", content: tail, timestamp: Date.now() });
             }
-            consumeSteerFromQueue(midCount);
-            dropLivePlaceholders(midCount);
-
-            // Pi delivers steers one-at-a-time; any queue entry left after the
-            // mid-turn steers was queued too late to be folded in and will be
-            // processed as a follow-up turn. Commit it now (appended after the
-            // tail) so it lands BEFORE its response, which arrives in the next
-            // turn_complete — mirroring the no-tool FIFO behavior below.
+            // v0.10.1 需求9：同上——已注入条目不再二次消费（消费事实归
+            // steer_injected 到达时刻），未注入条目交下方 leftover 处理。
             const leftover = steerCoordinator.queueOf(steerQueueKey);
             if (leftover.length > 0) {
               if (isAbortedTurn) {
@@ -1153,9 +1155,15 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
             // pendingResend）与队列残留兑底（事件丢失场景）合并去重后走
             // 真实重发通道（顺序：原回合已提交，B 重发在后）。两个候选键
             // 各取一次（takeResend 一次性语义，取空无副作用）。
+            // v0.10.1 需求9：队列残留（queueOf）并入重发集合——clear_queue
+            // 丢失 / pi 回传为空（hub 对 texts 为空不发 steer_queue_cleared，
+            // pi_rpc_runtime）时没有 pendingResend 可依，旧代码在这里
+            // resetAborted 把队首之外的残留直接清掉（每一条都要有去处）。
+            // guideToSendAfterDrop 的那条在分支里已消费，不在 queueOf 里。
             const resend = [
               ...steerCoordinator.takeResend(finalKey),
               ...steerCoordinator.takeResend(cid),
+              ...steerCoordinator.queueOf(steerQueueKey),
             ];
             devLog("pipeline", "Abort 收口：重发合并", { resend: resend.length, hasGuide: guideToSendAfterDrop !== null });
             if (resend.length > 0) {
@@ -1171,6 +1179,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               };
             }
             // Abort 终结清零：pi 队列已作废，残留即僵尸（占位随队列投影消失）。
+            // 需求9：可重发的残留已在上面并入重发集合，这里清掉的是空队列。
             steerCoordinator.resetAborted(steerQueueKey);
             if (cid !== steerQueueKey) steerCoordinator.resetAborted(cid);
           }
