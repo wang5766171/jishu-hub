@@ -8,9 +8,22 @@
  * - 行首灯：红点 = 需要你处理；蓝呼吸 = 正在执行（含分派中）；其余不亮。
  * - 第一行：标题 + 右侧「已完成步骤/总步骤」（会话行那个位置放的是时间）。
  * - 第二行：状态 +「N 个批次」（多于一个批次才显示，任务批次）+「涉及：…」（评审 R4-bis ①）。
+ *
+ * 右键菜单（2026-12-10 第四个测试包反馈第 12 条）：「取消任务」「删除任务」两项，
+ * 与会话列表的右键菜单同一套共用件。取消只对没结束的任务可用；删除只对已结束的
+ * 任务可用（进行中的要先取消——菜单项禁用并把原因写在项里，禁用的项收不到悬浮），
+ * 点了先弹二次确认，确认后才走现有的删除逻辑（`command_center_delete_task`），
+ * 不另造一套。
  */
 import { useTranslation } from "react-i18next";
 import { useMemo, useState, type ReactNode } from "react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import {
@@ -18,7 +31,7 @@ import {
   SidebarListRow,
   SidebarRowLight,
 } from "@/components/sidebar/workspace-sidebar";
-import { groupTasks, involvesLabel, TASK_GROUP_LABEL_KEY, TASK_STATUS_LABEL_KEY } from "../labels";
+import { groupTasks, isEndedTask, involvesLabel, TASK_GROUP_LABEL_KEY, TASK_STATUS_LABEL_KEY } from "../labels";
 import type { TaskGroup } from "../labels";
 import { useCommandCenter } from "../use-command-center";
 import type { TaskListItem } from "../types";
@@ -42,9 +55,21 @@ export function taskLight(task: Pick<TaskListItem, "status" | "running_steps" | 
   return "none" as const;
 }
 
-function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: boolean; onSelect: () => void }) {
+function TaskRow({
+  task,
+  selected,
+  onSelect,
+  onActionError,
+}: {
+  task: TaskListItem;
+  selected: boolean;
+  onSelect: () => void;
+  /** 右键菜单里的取消 / 删除出了错时把话浮到列表顶上（`null` = 收起：上一次的话不带到下一次）。 */
+  onActionError: (message: string | null) => void;
+}) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
+  const { confirm, dialogNode } = useConfirmDialog();
   const involves = involvesLabel(task.project_paths, cc.projectLabel, t);
   const light = taskLight(task);
   const needsAttention = light === "attention";
@@ -69,36 +94,84 @@ function TaskRow({ task, selected, onSelect }: { task: TaskListItem; selected: b
       )}
     </>
   );
+  // 已结束（已完成 / 已取消）的任务不能再取消，也只能删这一种；还在走的任务要先取消。
+  const ended = isEndedTask(task.status);
+  const cancelTask = async () => {
+    onActionError(null);
+    try {
+      await cc.cancelTask(task.id);
+    } catch (err) {
+      onActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  const deleteTask = async () => {
+    const ok = await confirm({
+      title: t("commandCenter.list.deleteConfirmTitle"),
+      description: t("commandCenter.list.deleteConfirmBody", { title: task.title }),
+      confirmText: t("commandCenter.list.deleteConfirmGo"),
+      variant: "destructive",
+    });
+    if (!ok) return;
+    onActionError(null);
+    try {
+      await cc.deleteTask(task.id);
+    } catch (err) {
+      onActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
   return (
     <li>
-      <SidebarListRow
-        data-task-id={task.id}
-        data-selected={selected ? "true" : undefined}
-        selected={selected}
-        onClick={onSelect}
-        leading={
-          <SidebarRowLight
-            kind={light}
-            data-attention={needsAttention ? "true" : undefined}
-            title={needsAttention ? t("commandCenter.list.attention") : undefined}
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <SidebarListRow
+            data-task-id={task.id}
+            data-selected={selected ? "true" : undefined}
+            selected={selected}
+            onClick={onSelect}
+            leading={
+              <SidebarRowLight
+                kind={light}
+                data-attention={needsAttention ? "true" : undefined}
+                title={needsAttention ? t("commandCenter.list.attention") : undefined}
+              />
+            }
+            title={task.title}
+            // 标题被截断时悬浮要能看到完整的标题；要做成什么行上不显示，也放在这里（第二行）。
+            titleAttr={`${task.title}\n${task.goal}`}
+            trailing={
+              <span
+                className={cn(
+                  "text-2xs shrink-0 tabular-nums",
+                  selected ? "text-accent-foreground/40" : "text-muted-foreground/40",
+                )}
+              >
+                {t("commandCenter.list.progress", { completed: task.completed_steps, total: task.total_steps })}
+              </span>
+            }
+            secondLine={secondLine}
+            secondLineTitle={secondLineParts.join(" · ")}
           />
-        }
-        title={task.title}
-        // 标题被截断时悬浮要能看到完整的标题；要做成什么行上不显示，也放在这里（第二行）。
-        titleAttr={`${task.title}\n${task.goal}`}
-        trailing={
-          <span
-            className={cn(
-              "text-2xs shrink-0 tabular-nums",
-              selected ? "text-accent-foreground/40" : "text-muted-foreground/40",
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem disabled={ended} onSelect={() => void cancelTask()}>
+            {t("commandCenter.detail.cancelTask")}
+            {ended && (
+              <span className="block text-2xs font-normal text-muted-foreground">
+                {t("commandCenter.list.cancelEndedHint")}
+              </span>
             )}
-          >
-            {t("commandCenter.list.progress", { completed: task.completed_steps, total: task.total_steps })}
-          </span>
-        }
-        secondLine={secondLine}
-        secondLineTitle={secondLineParts.join(" · ")}
-      />
+          </ContextMenuItem>
+          <ContextMenuItem disabled={!ended} onSelect={() => void deleteTask()}>
+            {t("commandCenter.detail.deleteTask")}
+            {!ended && (
+              <span className="block text-2xs font-normal text-muted-foreground">
+                {t("commandCenter.list.deleteBlockedHint")}
+              </span>
+            )}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      {dialogNode}
     </li>
   );
 }
@@ -109,6 +182,8 @@ export function TaskList({ query = "" }: { query?: string }) {
   const { tasks, listLoading, listError, selectedTaskId, selectTask, projectLabel } = cc;
   // 分组可折叠（与会话列表的「常规会话」一样带箭头）；默认都展开。
   const [closedGroups, setClosedGroups] = useState<ReadonlySet<TaskGroup>>(() => new Set());
+  // 右键菜单里的取消 / 删除失败时的话：浮在列表顶上（详情页的动作提示在详情里，这里在列表里）。
+  const [actionError, setActionError] = useState<string | null>(null);
   const needle = query.trim().toLowerCase();
   const visible = useMemo(
     () => (needle === "" ? tasks : tasks.filter((task) => taskMatchesQuery(task, needle, projectLabel))),
@@ -121,6 +196,11 @@ export function TaskList({ query = "" }: { query?: string }) {
       {listError !== null && (
         <InlineNotice tone="error" className="mx-3 my-2">
           {t("commandCenter.list.loadFailed")}：{listError}
+        </InlineNotice>
+      )}
+      {actionError !== null && (
+        <InlineNotice tone="error" className="mx-3 my-2">
+          {actionError}
         </InlineNotice>
       )}
       {listLoading && tasks.length === 0 ? (
@@ -165,6 +245,7 @@ export function TaskList({ query = "" }: { query?: string }) {
                       task={task}
                       selected={task.id === selectedTaskId}
                       onSelect={() => selectTask(task.id)}
+                      onActionError={setActionError}
                     />
                   ))}
                 </ul>
