@@ -134,12 +134,25 @@ export function useChatScroll({
   const restoreGenRef = useRef(0);
   /** 恢复位置还在等待（首帧被压低、逐帧再试）——这期间视图在半路上，不算在底部。 */
   const restorePendingRef = useRef(false);
+  /** 用户向上滚过（滚轮向上 / 触摸上翻 / 拖滚动条）——回到底部附近之前贴底不恢复。 */
+  const userScrollUpRef = useRef(false);
+  /** 上一帧的滚动位置：判断这次滚动是不是向下（回底部附近才算「回来了」）。 */
+  const lastScrollTopRef = useRef(0);
   /**
    * 「离开底部」标记的唯一写点。它是别处判断「用户在不在底部」的依据（任务执行段的自动滚动、
    * 流式输出的贴底）：恢复位置还在等待期间恒为真，其余按此刻的实际位置算。
+   *
+   * 反馈#7：位置判据之外叠加「用户向上滚过」的意图（userScrollUpRef）。位置判定有
+   * 100px 死区、又经 scroll 事件的 rAF 节流慢一拍——流式输出（思考尤其频繁）每个
+   * 增量都拉一次底，小幅上滚、滚思考块内层（外层不产生 scroll 事件）、rAF 与增量
+   * 同帧竞争，三种情形都会被拉回。滚轮 / 触摸 / 拖滚动条向上在事件回调里同步置位，
+   * 增量拉底当帧就能看到；向下滚回底部附近（onScrollWork 里按滚动方向）才清除。
    */
   const syncAwayFromBottom = useCallback((el: HTMLElement) => {
-    isAwayFromBottomRef.current = restorePendingRef.current || el.scrollHeight - el.scrollTop - el.clientHeight > 100;
+    isAwayFromBottomRef.current =
+      restorePendingRef.current
+      || userScrollUpRef.current
+      || el.scrollHeight - el.scrollTop - el.clientHeight > 100;
   }, []);
 
   // ── 需求9 补充3：滚动武装遮蔽 ──
@@ -207,6 +220,9 @@ export function useChatScroll({
     if (sessionMessages.length === 0) return;
     const action = scrollAction.current;
     scrollAction.current = null;
+    // 反馈#7：定位指令是程序性滚动——上一个会话里留下的「用户向上滚过」意图不带到
+    // 这个会话（带到的话贴底消费点/恢复点的标记当场翻真，贴底循环第一帧就自停）。
+    userScrollUpRef.current = false;
     // 恢复位置的等待循环靠下面的代号认「来了新的定位指令」
     const generation = ++restoreGenRef.current;
     restorePendingRef.current = false;
@@ -222,6 +238,8 @@ export function useChatScroll({
     devLog("session", "scrollAction 消费", { type: action.type, top: action.type === "restore" ? action.top : undefined });
     if (action.type === "bottom") {
       el.scrollTop = el.scrollHeight;
+      // 反馈#7：程序性到底的方向锚点（下次滚动事件的方向判定从这里起算）
+      lastScrollTopRef.current = el.scrollTop;
       // 「离开底部」标记当场更新。它可能还是上一个会话留下的「真」（用户是往上翻着离开的）：
       // 不更新，下面贴底循环的第一帧就按它自停，连遮蔽都不解除；而消费点这一次赋值只落在当前
       // 渲染出来的高度上，内容继续撑高就没人跟了——从一个往上翻着的会话切过来，新会话停在顶部。
@@ -247,6 +265,7 @@ export function useChatScroll({
         const el = messageAreaRef.current;
         if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
           el.scrollTop = el.scrollHeight;
+          lastScrollTopRef.current = el.scrollTop;
         }
         // 首轮拉底完成后解除遮蔽（先滚到当帧高度、再上屏）。
         if (!disarmed) { disarmed = true; disarmIfArmed(); }
@@ -255,6 +274,8 @@ export function useChatScroll({
       bottomFollowTimerRef.current = requestAnimationFrame(follow);
     } else {
       el.scrollTop = action.top;
+      // 反馈#7：程序性恢复的方向锚点（同「到底」分支）
+      lastScrollTopRef.current = el.scrollTop;
       // v0.9.4 性能优化配套（渲染窗口化）：restore 的绝对像素基于全量渲染
       // 时代的高度，窗口化后 scrollHeight 偏小会被 clamp 到底——检测到
       // clamp 即 bump expandSignal 扩全窗，下一帧重设原位置。
@@ -361,6 +382,11 @@ export function useChatScroll({
     });
     rowsObserver.observe(el, { childList: true, subtree: true });
     const releaseFollow = () => {
+      // 反馈#7：向上滚的意图同步置位——标记当帧就翻真，流式增量同帧的拉底立即停手
+      //（不等 rAF 后的位置判定：小幅上滚够不着 100px 死区、滚思考块内层根本没有
+      // 外层 scroll 事件）。滚回底部附近的清除在 onScrollWork 里按滚动方向做。
+      userScrollUpRef.current = true;
+      if (messageAreaRef.current) syncAwayFromBottom(messageAreaRef.current);
       if (bottomFollowRef.current) {
         devLog("session", "贴底跟随解除（用户滚轮/触摸向上）", {});
         bottomFollowRef.current = false;
@@ -404,6 +430,14 @@ export function useChatScroll({
     const onScrollWork = () => {
       const el2 = messageAreaRef.current;
       if (!el2) return;
+      // 反馈#7：向下滚（滚动位置比上一次事件更高）落回底部附近才算「回来了」——
+      // 清除上滚意图，贴底恢复跟随。向上滚落在 100px 内不算回来（那正是要停住的
+      // 场景）；程序性拉底不算用户回来，但它自身只在贴底时跑，清了也无妨。
+      const top = el2.scrollTop;
+      if (top > lastScrollTopRef.current && el2.scrollHeight - top - el2.clientHeight <= 100) {
+        userScrollUpRef.current = false;
+      }
+      lastScrollTopRef.current = top;
       const awayFromBottom = el2.scrollHeight - el2.scrollTop - el2.clientHeight > 100;
       syncAwayFromBottom(el2);
       if (selectedSession && !isNoSessionSelected(selectedSession) && scrollAction.current?.sessionId !== selectedSession) {
@@ -497,9 +531,12 @@ export function useChatScroll({
     lastPositionRef.current.delete(sessionId);
   }, []);
 
-  // 滚到底按钮：同样是用户主动换位置（恢复位置的等待就此停手）。
+  // 滚到底按钮：同样是用户主动换位置（恢复位置的等待就此停手）；也是用户要回底部
+  //（反馈#7）：上滚的意图就此作废，到底之后贴底恢复跟随。
   const handleScrollToBottom = useCallback(() => {
     userScrollAtRef.current = performance.now();
+    userScrollUpRef.current = false;
+    if (messageAreaRef.current) syncAwayFromBottom(messageAreaRef.current);
     if (messageAreaRef.current) {
       messageAreaRef.current.scrollTo({ top: messageAreaRef.current.scrollHeight, behavior: "smooth" });
     }
