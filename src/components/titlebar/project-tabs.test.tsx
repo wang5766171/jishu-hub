@@ -131,9 +131,9 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
     );
     // 无任何彩色圆点
     expect(document.querySelector("span.rounded-full")).toBeNull();
-    // 占位 span 在（h-2 w-2 固定尺寸——宽度不随有无点变化）
+    // 占位 span 在（h-2 固定高、与关闭钮等宽 w-4——宽度不随有无点变化）
     const tab = screen.getByText("other-work").closest("div[class*='rounded-t-md']");
-    expect(tab?.querySelector("span.flex.h-2.w-2")).not.toBeNull();
+    expect(tab?.querySelector("span.flex.h-2.w-4")).not.toBeNull();
   });
 
   it("关闭标签（=取消固定）：按钮点击触发 unpinProject 且不触发切换", () => {
@@ -190,6 +190,78 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
     fireEvent.dragOver(dst!, { preventDefault: () => {} });
     fireEvent.drop(dst!, { preventDefault: () => {} });
     expect(tabs.reorderPins).toHaveBeenCalledWith("enc-b", "enc-c");
+  });
+
+  it("v0.10.1 反馈#2：回合在跑的固定标签不再铺高亮底，和空闲固定标签同底色；灯和悬停态照旧；当前标签仍是唯一带底色的", () => {
+    render(
+      <ProjectTabs projectMetas={null}
+        currentProject={PROJECT_A}
+        projects={[PROJECT_A, PROJECT_B]}
+        tabs={makeTabs({ pins: ["enc-b"], lights: { "enc-b": "running" } })}
+        onSwitchToProject={vi.fn()}
+        onCloseCurrentProject={vi.fn()}
+      />,
+    );
+    const runningTab = screen.getByText("other-work").closest("div[class*='rounded-t-md']");
+    // 不再铺高亮底（蓝点已经表明「有输出」，高亮会盖过当前标签）
+    expect(runningTab?.className).not.toContain("bg-active");
+    // 和空闲固定标签同底色：同样的弱化文字色 + 悬停态照旧
+    expect(runningTab?.className).toContain("text-muted-foreground");
+    expect(runningTab?.className).toContain("hover:bg-hover");
+    // 灯语义不变：进行中的蓝点还在（呼吸）
+    const dot = runningTab?.querySelector("span.rounded-full");
+    expect(dot?.className).toContain("bg-blue-500");
+    expect(dot?.className).toContain("animate-pulse");
+    // 当前标签的「抬起的卡」不变，且是标签条里唯一带底色的标签（悬停底不算——那是 hover 态的类）
+    const currentTab = screen.getByText("jishu-hub").closest("div[class*='rounded-t-md']");
+    expect(currentTab?.className).toContain("bg-card");
+    const allTabs = document.querySelectorAll("[data-project-tab]");
+    const withBg = [...allTabs].filter(el =>
+      el.className.split(/\s+/).some(token => /^bg-(active|card|hover)/.test(token)),
+    );
+    expect(withBg).toEqual([currentTab]);
+  });
+
+  it("v0.10.1 反馈#1：短名（OA）标签文字视觉居中——灯位与关闭钮等宽、文字在剩余区域内居中；宽度不随灯有无跳动；长名行为不变", () => {
+    const oa = proj("OA", "enc-oa");
+    render(
+      <ProjectTabs projectMetas={null}
+        currentProject={oa}
+        projects={[oa, PROJECT_B]}
+        tabs={makeTabs({ pins: ["enc-b"], lights: { "enc-b": "running" } })}
+        onSwitchToProject={vi.fn()}
+        onCloseCurrentProject={vi.fn()}
+      />,
+    );
+    // 当前标签：灯位占位与关闭钮等宽（两侧对称，文字才按整个标签居中）
+    const currentTab = screen.getByText("OA").closest("div[class*='rounded-t-md']");
+    const slot = currentTab?.querySelector("span.flex.h-2");
+    const closeBtn = currentTab?.querySelector("button");
+    expect(slot?.className).toContain("w-4.5");
+    expect(closeBtn?.className).toContain("w-4.5");
+    // 文字 span 吃满两侧之间的剩余区域并居中；截断保留（长名照旧截）
+    const label = currentTab?.querySelector("span.truncate");
+    expect(label?.className).toContain("flex-1");
+    expect(label?.className).toContain("text-center");
+    // 灯位不随有无灯变化：无灯时占位也在（宽度不跳动）
+    expect(slot?.querySelector("span.rounded-full")).toBeNull();
+
+    // 固定标签（有灯）：同样两侧等宽；灯点居中在加宽后的灯位里
+    const fixedTab = screen.getByText("other-work").closest("div[class*='rounded-t-md']");
+    const fixedSlot = fixedTab?.querySelector("span.flex.h-2");
+    const fixedBtn = fixedTab?.querySelector("button");
+    expect(fixedSlot?.className).toContain("w-4");
+    expect(fixedBtn?.className).toContain("w-4");
+    const fixedLabel = fixedTab?.querySelector("span.truncate");
+    expect(fixedLabel?.className).toContain("flex-1");
+    expect(fixedLabel?.className).toContain("text-center");
+    // 有灯时灯点在（呼吸蓝点），居中于灯位
+    expect(fixedSlot?.querySelector("span.rounded-full")).not.toBeNull();
+
+    // 长名行为不变：最小可读宽度、悬浮全称、截断类都还在
+    expect(currentTab?.className).toContain("min-w-30");
+    expect(fixedTab?.className).toContain("min-w-30");
+    expect(currentTab?.getAttribute("title")).toBe("OA\nD:/OA");
   });
 
   it("pins 中已删除项目（projects 查无）不渲染；当前项目不重复为固定标签", () => {

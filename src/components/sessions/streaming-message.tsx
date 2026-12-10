@@ -9,6 +9,8 @@ import rehypeHighlight from "rehype-highlight";
 import { useSessionStream } from "@/hooks/use-stream-store";
 import { sanitizeSteerSplits } from "@/features/session-kernel/kernel/steer-projection";
 import { InlineImages, stripImagePrompt } from "./inline-image";
+// v0.10.1 反馈#9：超长用户气泡折叠 +「完整消息」浮层。
+import { FoldableUserContent } from "./user-bubble-fold";
 import { EmbeddedToolPills, UserTextWithPills, hasKnownToolToken, scanToolIdsFromText, useSessionToolCats, useSessionToolNames } from "./embedded-tools";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
 import { jishuUrlTransform } from "@/lib/markdown-url";
@@ -640,7 +642,8 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
               </div>
             </div>
           ) : (
-            <>
+            // v0.10.1 反馈#9：超长（约 4 行）折叠，末尾入口开「完整消息」浮层。
+            <FoldableUserContent>
               <InlineImages text={text} />
               {/* v0.9.8 需求9 路线甲：正文含可内联 @[名] 字样→就地内联（用户
                   填入位置，与回放同位——修「发送前置/回放末尾」跳位）；无字样
@@ -655,7 +658,7 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
                   )}
                 </>
               )}
-            </>
+            </FoldableUserContent>
           )}
         </div>
         {onEdit && !editing && (
@@ -704,8 +707,11 @@ function UserBubble({ text, guided }: { text: string; guided?: boolean }) {
           className={`${USER_BUBBLE_CLASS} whitespace-pre-wrap break-all overflow-hidden min-w-0 max-w-full`}
           style={{ fontSize: "var(--font-size-prose)" }}
         >
-          <InlineImages text={text} />
-          {stripImagePrompt(text) || (text.includes("JISHU_HUB_IMAGES") ? t("sessions.imageOnlyBubble", "📎 发送了附件") : text)}
+          {/* v0.10.1 反馈#9：超长（约 4 行）折叠，末尾入口开「完整消息」浮层。 */}
+          <FoldableUserContent>
+            <InlineImages text={text} />
+            {stripImagePrompt(text) || (text.includes("JISHU_HUB_IMAGES") ? t("sessions.imageOnlyBubble", "📎 发送了附件") : text)}
+          </FoldableUserContent>
         </div>
       </div>
     </div>

@@ -250,6 +250,8 @@
     "user": "用户",
     "steered": "已引导",
     "steerSend": "引导",
+    "viewFullMessage": "查看完整消息",
+    "fullMessageTitle": "完整消息",
     "assistant": "助手",
     "rename": "重命名",
     "delete": "删除会话",
@@ -2774,6 +2776,10 @@
         "how": "先提交一次，再打开这个开关。"
       }
     }
+  },
+  "webPanel": {
+    "title": "网页",
+    "openInBrowser": "用默认浏览器打开"
   },
   "window": {
     "closeTitle": "要关闭 Jishu Hub 吗？",

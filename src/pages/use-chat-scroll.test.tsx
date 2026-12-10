@@ -118,6 +118,93 @@ function openClamped(h: ReturnType<typeof mount>, top = 300) {
   expect(h.el.scrollTop).toBe(280);
 }
 
+describe("useChatScroll · 反馈#7：用户上滚立刻停住贴底拉回", () => {
+  /** 滚动事件落地并跑完这一帧的 rAF。 */
+  const scrollAndSettle = async (h: ReturnType<typeof mount>) => {
+    await act(async () => {
+      h.el.dispatchEvent(new Event("scroll"));
+      runFrames();
+    });
+  };
+
+  it("情形一（小幅上滚 <100px）：滚轮向上那一刻标记就为真——不等滚动事件、不吃 100px 死区", async () => {
+    const { el, result, openAtBottom } = mount();
+    openAtBottom();
+    expect(el.scrollTop).toBe(500);
+    // 用户往上滚 50px（不足离底判定的 100px）
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -50 }));
+      el.scrollTop = 470;
+    });
+    // 同步就为真：流式输出每个增量都会问这个标记，rAF 一帧的延迟都等不了
+    expect(result.current.isAwayFromBottomRef.current).toBe(true);
+    // 滚动事件落地、位置判定跑完：依然为真（50px 在旧口径下会被翻回假）
+    await scrollAndSettle({ el, result } as ReturnType<typeof mount>);
+    expect(result.current.isAwayFromBottomRef.current).toBe(true);
+  });
+
+  it("情形二（滚的是思考块内层，外层不产生滚动事件）：滚轮向上事件冒泡到外层，标记同步为真", () => {
+    const { el, result, openAtBottom } = mount();
+    openAtBottom();
+    // 内层滚动容器的滚动不带动外层：外层 scrollTop 不变、也不派发 scroll 事件
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    });
+    expect(result.current.isAwayFromBottomRef.current).toBe(true);
+  });
+
+  it("情形三（rAF 与增量同帧竞争）：滚动事件还没被 rAF 处理，标记已经为真", () => {
+    const { el, result, openAtBottom } = mount();
+    openAtBottom();
+    // 用户一下滚上去 400px；scroll 事件已派发但本帧的 rAF 判定还没跑
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
+      el.scrollTop = 100;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    // 不跑帧：此刻到来的流式增量必须已经看到「不在底部」
+    expect(result.current.isAwayFromBottomRef.current).toBe(true);
+  });
+
+  it("滚回底部附近（向下滚）才恢复跟随：标记翻回假", async () => {
+    const { el, result, openAtBottom } = mount();
+    openAtBottom();
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -50 }));
+      el.scrollTop = 470;
+    });
+    expect(result.current.isAwayFromBottomRef.current).toBe(true);
+    // 真浏览器里上滚的滚动事件会落地（方向锚点随事件更新到 470）
+    await scrollAndSettle({ el, result } as ReturnType<typeof mount>);
+    expect(result.current.isAwayFromBottomRef.current).toBe(true);
+    // 用户向下滚回底部附近（离底 5px）
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: 60 }));
+      el.scrollTop = 495;
+    });
+    await scrollAndSettle({ el, result } as ReturnType<typeof mount>);
+    expect(result.current.isAwayFromBottomRef.current).toBe(false);
+  });
+
+  it("贴底跟随不坏（回归）：在底部时向下滚、程序性到底都保持标记为假", async () => {
+    const { el, result, openAtBottom } = mount();
+    openAtBottom();
+    runFrames();
+    // 在底部往下滚滚轮（触底反弹的常见噪声）
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }));
+    });
+    await scrollAndSettle({ el, result } as ReturnType<typeof mount>);
+    expect(result.current.isAwayFromBottomRef.current).toBe(false);
+    // 程序性到底（打开会话投「到底」指令）后标记同样为假（贴底消费点当场清意图）
+    act(() => {
+      result.current.scrollAction.current = { type: "bottom", sessionId: "s1" };
+    });
+    openAtBottom();
+    expect(result.current.isAwayFromBottomRef.current).toBe(false);
+  });
+});
+
 describe("useChatScroll · 贴底跟随与搜索态", () => {
   it("非搜索态：「到底」指令滚到底并启动贴底跟随——视图离开底部后被拉回", () => {
     const { el, result, openAtBottom } = mount();

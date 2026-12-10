@@ -135,6 +135,8 @@ import { useCompactionRequest } from "@/features/chat-core/use-compaction-reques
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
 import { ComposerContextFooter, ComposerFooterItem, COMPOSER_FOOTER_TRIGGER_CLASS } from "@/components/sessions/composer-context-footer";
 import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "@/components/sessions/user-bubble";
+// v0.10.1 反馈#9：待发送引导最多 3 行，看全开「完整消息」浮层（只改呈现，不动队列数据）。
+import { FoldableUserContent } from "@/components/sessions/user-bubble-fold";
 import { ModelPickerMenu } from "@/components/sessions/model-picker-menu";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
@@ -2082,8 +2084,12 @@ export function ChatPage({
                               className={`${USER_BUBBLE_CLASS} overflow-hidden min-w-0 max-w-full`}
                               style={{ fontSize: "var(--font-size-prose)" }}
                             >
-                              <InlineImages text={attachmentsText} />
-                              <UserTextWithPills text={text} toolIds={steerToolIds} toolNames={steerToolNames} />
+                              {/* 反馈#9：引导最多 3 行（第 3 行裁一半），超长末尾入口
+                                  开「完整消息」浮层；队列数据逻辑不动。 */}
+                              <FoldableUserContent lines={3}>
+                                <InlineImages text={attachmentsText} />
+                                <UserTextWithPills text={text} toolIds={steerToolIds} toolNames={steerToolNames} />
+                              </FoldableUserContent>
                             </div>
                           </div>
                         </div>

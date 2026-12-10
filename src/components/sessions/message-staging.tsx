@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { InlineImages } from "@/components/sessions/inline-image";
+import { FoldableUserContent } from "@/components/sessions/user-bubble-fold";
 
 const STEER_NL = String.fromCharCode(10);
 import { UserTextWithPills } from "./embedded-tools";
@@ -144,11 +145,13 @@ export function MessageStaging({
                     text={STEER_NL + "[用户在本次对话中上传了以下文件，请使用 Read 工具查看对应的文件路径：]" + STEER_NL + msg.fileLines.join(STEER_NL) + STEER_NL}
                   />
                 )}
-                <p className="text-xs leading-5 text-foreground">
+                {/* v0.10.1 反馈#9：待发送区里的消息超长时最多显示 3 行（第 3 行裁一半），末尾「查看完整消息」
+                    开浮层看全——和点「引导」之后的占位是同一个组件、同一个浮层。只影响显示，不改内容。 */}
+                <FoldableUserContent lines={3} contentClassName="text-xs leading-5 text-foreground">
                   {/* v0.9.0 需求3：暂存预览为 compose 前原文（@[token] 字面显示），
                       tool_ids 快照在引导发送时才产生（见 chat-input composeOutgoing）。 */}
                   <UserTextWithPills text={msg.content} toolIds={[]} toolNames={toolNames ?? {}} />
-                </p>
+                </FoldableUserContent>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button

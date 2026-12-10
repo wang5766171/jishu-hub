@@ -251,6 +251,8 @@
     "user": "User",
     "steered": "Guided",
     "steerSend": "Guide",
+    "viewFullMessage": "View full message",
+    "fullMessageTitle": "Full message",
     "assistant": "Assistant",
     "rename": "Rename",
     "delete": "Delete session",
@@ -2785,6 +2787,10 @@
         "how": "Make the first commit, then turn this on."
       }
     }
+  },
+  "webPanel": {
+    "title": "Web page",
+    "openInBrowser": "Open in default browser"
   },
   "window": {
     "closeTitle": "Close Jishu Hub?",
