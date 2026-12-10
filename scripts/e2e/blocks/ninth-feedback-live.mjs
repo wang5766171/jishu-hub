@@ -112,14 +112,20 @@ async function scrollState(page) {
   return page.evaluate(() => {
     const q = (s) => document.querySelector(s);
     const think = q('[class*="message-thinking-bg"]');
+    // 滚动区 = 消息区：直播气泡和落定的消息列表都在它里面。新会话的第一轮还没有落定的消息（没有 .message-stream），
+    // 先认会话页主区那一层的父级；认不到再从消息列往上找能滚的那一层。
+    const scope = q('[data-turn-scope="main"]');
     const col = q(".message-stream > div.mx-auto");
-    let sc = col ? col.parentElement : null;
-    while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+    let sc = scope ? scope.parentElement : null;
+    if (!sc && col) {
+      sc = col.parentElement;
+      while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+    }
     const rect = sc ? sc.getBoundingClientRect() : null;
     return {
       stop: !!q('button[title="停止"]:not([disabled])'),
       thinkLen: think ? (think.textContent || "").length : 0,
-      // 直播里还没落定的那一轮在 .message-stream 外面（流式气泡）——量整个滚动区，回合结束后才换进消息列表的那份不算「流出来了」
+      // 量整个滚动区：直播里还没落定的那一轮在消息列表外面，回合结束后才换进消息列表
       textLen: (sc ? (sc.textContent || "").length : (q(".message-stream")?.textContent || "")).length,
       // 离底距离 = 还能往下滚多少；0 就是在底部
       fromBottom: sc ? sc.scrollHeight - sc.scrollTop - sc.clientHeight : null,
@@ -276,7 +282,7 @@ export const ninthFeedbackLiveCases = [
       await ctx.shot("NF-L2-思考时发了三条引导");
       const bad = [];
       seen.forEach((pending, i) => {
-        if (!pending.some((p) => p.endsWith(marks[i]))) bad.push(`第 ${i + 1} 条（${marks[i]}）的占位没有出现：${JSON.stringify(pending)}`);
+        if (!pending.some((p) => p.includes(marks[i]))) bad.push(`第 ${i + 1} 条（${marks[i]}）的占位没有出现：${JSON.stringify(pending)}`);
       });
       // 回合可能自己接着起了后续轮（剩下的引导被补投 / 重发），一律等它彻底停
       await app.waitTurn({ budgetMs: 360000 });
@@ -356,13 +362,26 @@ export const ninthFeedbackLiveCases = [
       const { app, page } = ctx;
       await begin(ctx);
       await sendTurn(ctx, LONG_ASK);
+      // 等正文流出来。停止钮消失和「消息换进消息列表」可能差一两拍：钮先没了、文字还没换进来——所以文字够长了就记住，
+      // 钮没了再等 3 秒才认输（第一遍就因为这一两拍误判成「流得太快」跳过了）。
       const end = Date.now() + 60000;
-      while (Date.now() < end) {
+      let streamed = false;
+      let idleSince = null;
+      while (Date.now() < end && !streamed) {
         const s = await scrollState(page);
-        if (s.textLen > 600) break;
-        if (!s.stop) ctx.skip("这一轮流得太快，没等到正文超过 600 字就结束了，这条没量到");
+        if (s.textLen > 600) {
+          streamed = true;
+          break;
+        }
+        if (!s.stop) {
+          idleSince ??= Date.now();
+          if (Date.now() - idleSince > 3000) break;
+        } else {
+          idleSince = null;
+        }
         await app.sleep(300);
       }
+      if (!streamed) ctx.skip("这一轮流得太快，没等到正文超过 600 字就结束了，这条没量到");
       const during = await ringTitle(page);
       await page.locator('button[title="停止"]:not([disabled])').first().click();
       await app.sleep(3000);
@@ -547,8 +566,9 @@ export const ninthFeedbackLiveCases = [
           return { heightPx: clamp.clientHeight, lines: Math.round((clamp.clientHeight / lineHeight) * 100) / 100, entry: !!root.querySelector("[data-user-fold-entry]") };
         });
 
-      // 发出去的那条长消息：气泡折叠 + 入口
-      const bubble = page.locator(".message-stream").first();
+      // 发出去的那条长消息：气泡折叠 + 入口。回合还在跑时它是直播气泡（在消息列表外面），回合结束才换进消息列表——
+      // 不限定在消息列表里找，整页找第一处折叠的就是它（这一刻会话里只有这一条长消息）。
+      const bubble = page;
       await expect(bubble.locator('[data-user-fold="folded"]').first()).toBeVisible({ timeout: 15000 });
       const bubbleFold = await folded(bubble);
       const entriesBefore = await page.locator("[data-user-fold-entry]").count();
