@@ -113,7 +113,7 @@ describe("插件中心 · 核心引擎卡片在英文界面下全是英文", () 
 });
 
 /**
- * v0.10.1 需求1 B4-1：另外 14 张随包卡（内置智能体、随包单文件扩展、核心工具件）的名字和说明
+ * v0.10.1 需求1 B4-1：另外 15 张随包卡（内置智能体、随包单文件扩展、核心工具件）的名字和说明
  * 来自后端清单，以前只有中文。现在后端按 id 给描述符挂上 `i18n`，页面按界面语言取。
  * 这里直接读后端那份真实的数据文件喂给页面，它改了测试就跟着变。
  */
@@ -185,7 +185,7 @@ describe("插件中心 · 随包卡按界面语言取名字和说明", () => {
 
   it("表里每件都有英文名字或英文说明（至少一件两样都有）", () => {
     const entries = Object.entries(table());
-    expect(entries.length).toBe(14);
+    expect(entries.length).toBe(15);
     for (const [id, langs] of entries) {
       const en = langs.en;
       if (!en?.display_name && !en?.description) throw new Error(`「${id}」既没有英文名字也没有英文说明`);

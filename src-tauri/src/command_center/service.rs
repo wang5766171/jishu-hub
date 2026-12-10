@@ -416,6 +416,11 @@ impl Absorbed {
 /// 引擎自己不认识任何一家智能体（v0.10.0 终审 Z-P1-7）。
 pub type LeadActionToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// 「这家智能体当执行者时，它在项目目录里的会话带不带 `jishu_step_result` 工具」的判定：收智能体号、答带不带。
+/// 由接入层交给引擎（[`CommandCenterService::set_step_result_tool_probe`]：问能力位和随包扩展开没开），
+/// 引擎自己不认识任何一家智能体（同 [`LeadActionToolProbe`]，DEVELOP_READ §4）。
+pub type StepResultToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// 「这家智能体叫什么」的判定：收智能体号、答显示名（叫不出是 `None`）。由接入层交给引擎
 /// （[`CommandCenterService::set_agent_label_probe`]，见 `step_agent.rs`）：时间线里写到执行者时用显示名。
 pub type AgentLabelProbe = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -446,6 +451,10 @@ pub struct CommandCenterService {
     /// （[`Self::set_lead_action_tool_probe`]：能力位 + 随包扩展开没开）。引擎自己不认识任何一家智能体
     /// （v0.10.0 终审 Z-P1-7）；没告诉过 = 都不带，主智能体一律在回复末尾写动作块。
     lead_action_tool: Mutex<LeadActionToolProbe>,
+    /// 「这家智能体当执行者时，它的会话带不带 `jishu_step_result` 工具」——接入层建服务之后告诉引擎
+    /// （[`Self::set_step_result_tool_probe`]：能力位 + 随包扩展开没开；2026-12-10 第四个测试包反馈第 5 条）。
+    /// 没告诉过 = 都不带，执行者一律在回复末尾写 STEP_RESULT 行。
+    step_result_tool: Mutex<StepResultToolProbe>,
     /// 「这家智能体叫什么」——接入层建服务之后告诉引擎（[`Self::set_agent_label_probe`]，见 `step_agent.rs`）：
     /// 时间线里写到执行者时用显示名，不露内部代号；没告诉过 = 都叫不出名字。
     pub(super) agent_labels: Mutex<AgentLabelProbe>,
@@ -518,6 +527,7 @@ impl CommandCenterService {
             timer,
             dispatcher_cwd,
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
+            step_result_tool: Mutex::new(Arc::new(|_| false)),
             agent_labels: Mutex::new(Arc::new(|_| None)),
             wake: Notify::new(),
             turn_settled: Notify::new(),
@@ -551,6 +561,28 @@ impl CommandCenterService {
     /// 接入层给的那条判定的副本（可以带进 `'static` 的闭包；见 [`Self::lead_talk_block`]）。
     fn lead_action_tool_probe(&self) -> LeadActionToolProbe {
         Arc::clone(&self.lead_action_tool.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// 告诉引擎「哪家智能体当执行者时会带 `jishu_step_result` 工具」（接入层在服务建好之后调用）：
+    /// `probe` 收智能体号、答带不带。引擎据此选跟执行者说的收尾方式（[`Self::step_report`]），
+    /// 自己不按身份认任何一家智能体。
+    pub fn set_step_result_tool_probe(&self, probe: StepResultToolProbe) {
+        *self
+            .step_result_tool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = probe;
+    }
+
+    /// 这一步的执行者怎么报结果（2026-12-10 第四个测试包反馈第 5 条）：接入层说它的运行时带
+    /// `jishu_step_result` 工具（能力位 + 随包扩展开着）就调工具上报，否则照旧在回复末尾写 STEP_RESULT 行。
+    /// 用户关了这个扩展，这里就答「不带」——不给执行者一套调不通的工具叫它去试。
+    pub(super) fn step_report(&self, executor_agent_id: &str) -> super::prompts::StepReport {
+        let probe = Arc::clone(&self.step_result_tool.lock().unwrap_or_else(|e| e.into_inner()));
+        if probe(executor_agent_id) {
+            super::prompts::StepReport::Tool
+        } else {
+            super::prompts::StepReport::Text
+        }
     }
 
     /// 阻塞 IO 放进阻塞线程池。
@@ -693,6 +725,8 @@ impl CommandCenterService {
         entry.role = role;
         entry.turn = turn;
         entry.ask = ask;
+        // 新一轮从零开始：上一轮经工具上报的结果不带进来（track 是每轮发起的必经之路）。
+        entry.step_result_tool = None;
         if native {
             entry.native_id = Some(key.to_string());
             entry.pending_key = None;
@@ -922,6 +956,7 @@ impl CommandCenterService {
                     had_output: turn.had_output,
                     errors: turn.error_flags.clone(),
                     abort_requested: turn.abort_requested,
+                    step_result: tracked.step_result_tool.clone(),
                 }),
                 _ => None,
             };
@@ -1273,6 +1308,75 @@ impl CommandCenterService {
         tracked.tool_actions.push(parsed);
         Ok(receipt)
     }
+
+    /// 执行者经 `jishu_step_result` 工具上报步骤结果（随包扩展 `jishu-step-result.ts` → hub_invoke 桥的
+    /// `step_result`；2026-12-10 反馈第 5 条：只有内置 jishu agent 用工具上报，其它智能体照旧明文）。
+    /// 按**会话号**认。内置 jishu agent 在项目里的普通对话也看得到这个工具（标记按进程给，分不出哪条
+    /// 会话是步骤）：不是在追踪的执行者会话时**不按报错处理**，回一句「不需要上报」——按报错处理的话，
+    /// 模型会去重试、甚至照指令里的收尾办法把明文标记写进普通对话。那一轮已经收场的，说明原因并回绝
+    /// （工具结果原样回给它，它等下一轮指令再报，步骤不会挂死）。认下的记在这个会话上，回合结束时随
+    /// 现场交给 [`super::engine`]，按它收场（优先于回复文字里的明文标记）。同一轮上报多次：以后一次为准。
+    /// 返回给它的回执。
+    pub fn record_step_tool_result(
+        &self,
+        session_id: &str,
+        result: serde_json::Value,
+    ) -> Result<String, String> {
+        let mut rt = self.lock_rt();
+        let Some(key) = rt.canonical_key(session_id) else {
+            return Ok(Self::STEP_RESULT_NOT_A_STEP.to_string());
+        };
+        let is_step = rt
+            .sessions
+            .get(&key)
+            .is_some_and(|tracked| tracked.role == Role::Executor && tracked.step_id.is_some());
+        if !is_step {
+            return Ok(Self::STEP_RESULT_NOT_A_STEP.to_string());
+        }
+        let status = result
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("jishu_step_result 参数缺 status：填 done（已完成）或 blocked（受阻）")?
+            .to_lowercase();
+        let reason = result
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let (done, reason) = match status.as_str() {
+            "done" => (true, String::new()),
+            "blocked" => (false, reason),
+            other => {
+                return Err(format!(
+                    "status 认不出（{other}）：填 done（已完成）或 blocked（受阻）"
+                ));
+            }
+        };
+        let Some(tracked) = rt.sessions.get_mut(&key) else {
+            return Ok(Self::STEP_RESULT_NOT_A_STEP.to_string());
+        };
+        if !(tracked.turn.active && tracked.turn.end.is_none()) {
+            return Err("这一轮已经收场，上报没有交上：等引擎的下一轮指令再报".to_string());
+        }
+        let replaced = tracked.step_result_tool.is_some();
+        tracked.step_result_tool = Some(super::engine::StepToolResult { done, reason });
+        Ok(if done {
+            "已上报：本步骤已完成。".to_string()
+        } else {
+            "已上报：受阻，原因会带给任务分派者。".to_string()
+        } + if replaced {
+            "（这一轮之前上报的结果作废，以这次为准）"
+        } else {
+            ""
+        })
+    }
+
+    /// 不是任务步骤的会话调了上报工具时的回话：不叫它重试，也不叫它写任何标记。
+    pub(crate) const STEP_RESULT_NOT_A_STEP: &'static str =
+        "不需要上报：这个会话不是任务步骤的会话。不用重试，也不用在回复里写任何标记，照常回答用户就好。";
 
     /// 这个会话上引擎是不是正在问分派者、这一轮界面上怎么对待（见 [`EngineTurnView`]）。事件门和
     /// 界面接流（`chat::chat_turn_active`）同源：一条流发界面，界面就接得上；不发，就答「没有」。

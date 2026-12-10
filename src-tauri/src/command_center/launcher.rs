@@ -272,6 +272,10 @@ pub(super) struct Tracked {
     /// v0.10.0 终审 Z-P1-6：以前只留最后一个，前面的也回了「已交给引擎」却没做）。plan 同一轮里只留最后一个
     /// （见 [`CommandCenterService::record_lead_tool_action`]）。
     pub tool_actions: Vec<super::talk::TalkAction>,
+    /// 执行者这一轮经 `jishu_step_result` 工具上报的步骤结果（2026-12-10 反馈第 5 条）：记在这里，
+    /// 回合结束随 [`super::engine::TurnOutcome`] 交给引擎，按它收场（优先于回复文字里的明文标记）。
+    /// 发起新一轮时清掉（[`CommandCenterService::track_ask`]），上一轮的报数不带进下一轮。
+    pub step_result_tool: Option<super::engine::StepToolResult>,
 }
 
 /// 一个事件被记进回合追踪后，交给运行态的信号。
@@ -296,6 +300,7 @@ impl Tracked {
             native_id: None,
             pending_key: None,
             tool_actions: Vec::new(),
+            step_result_tool: None,
         }
     }
 

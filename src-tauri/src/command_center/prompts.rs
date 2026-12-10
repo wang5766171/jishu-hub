@@ -7,9 +7,12 @@
 //! 解释文字、多余的逗号容错掉；方案校验（项目是否在清单里、依赖是否存在、
 //! 有没有循环）不信任模型，不合格整份退回。
 //!
-//! 执行者提示词的关键约定：执行者只做**一个步骤**，看不到分派者的对话；
-//! 回复最后一行是 `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`。
-//! 分派者决定不复核这一步时、或复核不可用时，引擎就按这个标记收场（见 `parse_step_marker`）。
+//! 执行者提示词的关键约定：执行者只做**一个步骤**，看不到分派者的对话；结束时上报结果。
+//! 上报有两个来处（2026-12-10 反馈第 5 条）：运行时带工具的执行者（今天只有内置 jishu agent）
+//! 调 `jishu_step_result` 工具（接入层按能力位告诉引擎走哪套措辞，见 `StepReport`）；其它智能体回复
+//! 最后一行是
+//! `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`（工具报不成时内置 agent 也按它兜底）。
+//! 分派者决定不复核这一步时、或复核不可用时，引擎就按这两个来处收场（见 `parse_step_marker`）。
 //!
 //! 任务批次的提示词（安排一批时给分派者的「前面的批次」、给第 2 批起执行者的「前情」）
 //! 在 `batch_prompts.rs`；这里的几个块函数对它开放。
@@ -269,9 +272,10 @@ pub fn replan_prompt(
 
 /// 复核一个步骤的执行结果。**要不要复核由分派者自己决定**（v0.10.0 一页纸批注第 4 条，
 /// 用户：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多约束，不要强制
-/// 让其复核或不复核」）：它可以给结论，也可以回 `skip`——不复核，直接采信执行者自己的
-/// 结束标记（引擎按 `STEP_RESULT` 收场）。这里只约定答法的形状（引擎要解析），不规定它
-/// 该复核哪一步。
+/// 让其复核或不复核」）：它可以给结论，也可以回 `skip`——不复核，直接采信执行者自己给的结果。
+/// 执行者报结果有两种方式（2026-12-10 反馈第 5 条：内置 jishu agent 用 jishu_step_result 工具，
+/// 其它智能体在回复最后一行写 STEP_RESULT 行），分派者可能是任何一家，措辞两种都认。这里只约定
+/// 答法的形状（引擎要解析），不规定它该复核哪一步。
 pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String {
     let mut out = String::from(
         "你是任务分派者。一个步骤执行完了。要不要复核这一步，由你自己决定：值得检查的就检查，\
@@ -295,13 +299,13 @@ pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String 
     out.push_str(&shown);
     out.push_str(
         "\n\n【怎么答】（只输出其中一个对象；verdict 只能是 skip、done、rework、blocked 之一）\n\
-不复核，直接采信执行者自己的结束标记（它以 STEP_RESULT: done 结尾就算完成，以 STEP_RESULT: blocked 结尾就按受阻处理）：\n\
+不复核，直接采信执行者自己给的结果（它用结果工具上报了 done / blocked，或回复以 STEP_RESULT: done / STEP_RESULT: blocked 结尾——两种都算它说清了）：\n\
 {\"verdict\": \"skip\", \"note\": \"不复核的理由\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
 复核了，结论是完成（步骤指令要求的事情都做了，且没有明显违背验收标准）：\n\
 {\"verdict\": \"done\", \"note\": \"给用户看的一两句结论\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
 复核了，有明确的遗漏或做错，并且能用一段话告诉执行者怎么改：\n\
 {\"verdict\": \"rework\", \"note\": \"为什么不合格\", \"rework_instruction\": \"给执行者的具体返工指令\", \"question\": \"\"}\n\
-复核了，执行者遇到了必须由用户决定的问题（例如它以 STEP_RESULT: blocked 结尾，或提出了自己无法解决的疑问）：\n\
+复核了，执行者遇到了必须由用户决定的问题（例如它上报了受阻——结果工具或 STEP_RESULT: blocked 标记，或提出了自己无法解决的疑问）：\n\
 {\"verdict\": \"blocked\", \"note\": \"执行者卡在哪里\", \"rework_instruction\": \"\", \"question\": \"需要用户回答的问题\"}\n",
     );
     out
@@ -462,13 +466,68 @@ pub fn relay_prompt(
 
 // ── 执行者 ──────────────────────────────────────────────────────────────
 
-fn completion_block() -> String {
+/// 执行者怎么报步骤结果（2026-12-10 第四个测试包反馈第 5 条）。由接入层按**能力位**（运行时里会注册
+/// `jishu_step_result` 的通道才声明，见 `AgentCapabilities::STEP_RESULT_TOOL`）和随包扩展开没开判定后
+/// 告诉引擎（[`super::service::CommandCenterService::step_report`]）。用户裁决「只有内置 jishu agent 用内部
+/// 工具，判定按智能体写死，不做能力探测」：写死的位置就是那一家智能体的能力位声明；引擎不按身份认
+/// 任何一家智能体（同主智能体交动作的 [`super::talk::LeadHandoff`]，DEVELOP_READ §4）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepReport {
+    /// 调用 [`super::talk::STEP_RESULT_TOOL`] 工具上报。
+    Tool,
+    /// 在回复最后一行写 STEP_RESULT 行（其它智能体照旧；用户关了那个扩展时也走这一种）。
+    Text,
+}
+
+/// 执行者经工具上报的结果写成一句话（补给复核的分派者、写进时间线时用）：`done` 或 `blocked — <原因>`。
+pub fn step_report_line(report: &super::engine::StepToolResult) -> String {
+    if report.done {
+        "done".to_string()
+    } else if report.reason.is_empty() {
+        "blocked（没有说明原因）".to_string()
+    } else {
+        format!("blocked — {}", report.reason.trim())
+    }
+}
+
+/// 结束方式：明文 STEP_RESULT 行（其它智能体照旧；工具报不成时内置 agent 也按它兜底——
+/// 明文兜底解析一直保留）。
+fn completion_block_text() -> String {
     "结束时，回复的最后一行必须是下面两行之一（单独成行，原样照写）：\n\
 STEP_RESULT: done\n\
 表示本步骤已完成。在这行之前用几句话说明你做了什么、改了哪些文件、怎么验证的。\n\
 STEP_RESULT: blocked — <原因>\n\
 表示你无法继续、需要有人决定。原因写清楚：缺什么、要谁决定什么。\n"
         .to_string()
+}
+
+/// 结束方式：调用 jishu_step_result 工具上报（运行时带这个工具的执行者用这个写法）。
+fn completion_block_tool() -> String {
+    format!(
+        "结束时，先用几句话说明你做了什么、改了哪些文件、怎么验证的（这是给人看的），然后调用 {tool} 工具上报结果：\
+status 填 done（本步骤已完成）或 blocked（无法继续、需要有人决定；reason 写清楚缺什么、要谁决定什么）。\
+不要在回复里写 STEP_RESULT 行。\n\
+工具报错、或没收到「已上报」的回执时：重试一次；仍不成就改按老办法收场——回复的最后一行单独成行写 \
+STEP_RESULT: done 或 STEP_RESULT: blocked — <原因>，并说明工具没调成。不要让这一步悬着没有结果。\n",
+        tool = super::talk::STEP_RESULT_TOOL
+    )
+}
+
+fn completion_block(report: StepReport) -> String {
+    match report {
+        StepReport::Tool => completion_block_tool(),
+        StepReport::Text => completion_block_text(),
+    }
+}
+
+/// 一轮结尾的提醒（返工 / 推进 / 打断并继续的短指令用）：按收尾方式选。
+fn completion_reminder(report: StepReport) -> &'static str {
+    match report {
+        StepReport::Tool => {
+            "（完成后仍然先用几句话说明做了什么、怎么验证的，然后用 jishu_step_result 工具上报结果；工具不成再按 STEP_RESULT 行的老办法收场。）\n"
+        }
+        StepReport::Text => "（完成后仍然以 STEP_RESULT 行结束回复。）\n",
+    }
 }
 
 fn tier_rule(tier: Tier) -> &'static str {
@@ -486,8 +545,10 @@ fn tier_rule(tier: Tier) -> &'static str {
 }
 
 /// 给执行者的步骤指令。`note` 是附注（自动重试 / 重新执行等），可为空。
-pub fn executor_prompt(step: &Step, task: &Task, note: &str) -> String {
-    executor_prompt_with_history(step, task, note, &[])
+/// `report` 是收尾方式（2026-12-10 反馈第 5 条，见 [`StepReport`]）：运行时带工具的调工具上报，
+/// 其余照旧在回复最后一行写 STEP_RESULT 行。
+pub fn executor_prompt(step: &Step, task: &Task, note: &str, report: StepReport) -> String {
+    executor_prompt_with_history(step, task, note, &[], report)
 }
 
 /// 给执行者的步骤指令；第 2 批起带「前情」——前面批次每一步的标题、状态与产出摘要
@@ -498,6 +559,7 @@ pub fn executor_prompt_with_history(
     task: &Task,
     note: &str,
     history: &[BatchRecord<'_>],
+    report: StepReport,
 ) -> String {
     let mut out = String::from(
         "你正在执行一个多步骤任务中的一个步骤。安排这个任务的是任务分派者；你看不到分派者的对话，也看不到其它步骤，不需要向任何人解释任务全貌。\n\n",
@@ -521,12 +583,12 @@ pub fn executor_prompt_with_history(
     out.push_str("1. 只完成本步骤。不要改做其它步骤的内容，不要自行扩大范围。\n");
     out.push_str(&format!("2. {}\n", tier_rule(task.tier)));
     out.push_str("3. ");
-    out.push_str(&completion_block());
+    out.push_str(&completion_block(report));
     out
 }
 
 /// 复核要求返工：把返工指令发回同一个执行者会话。
-pub fn rework_prompt(step: &Step, note: &str, rework_instruction: &str) -> String {
+pub fn rework_prompt(step: &Step, note: &str, rework_instruction: &str, report: StepReport) -> String {
     let mut out = format!(
         "任务分派者复核了你刚才对「{}」这一步的执行，结论是：需要返工。\n\n",
         step.title
@@ -536,29 +598,34 @@ pub fn rework_prompt(step: &Step, note: &str, rework_instruction: &str) -> Strin
         out.push_str(&format!("【复核意见】\n{note}\n\n"));
     }
     out.push_str(&format!(
-        "【返工指令】\n{}\n\n请只针对返工指令修改，完成后仍然以 STEP_RESULT 行结束回复。\n",
+        "【返工指令】\n{}\n\n请只针对返工指令修改，完成后",
         rework_instruction.trim()
     ));
+    out.push_str(completion_reminder(report));
     out
 }
 
 /// 推进：用户补一句话，作为新一轮发给执行者。
-pub fn follow_up_prompt(step: &Step, message: &str) -> String {
-    format!(
-        "用户对「{}」这一步补充了下面的话，请照做并继续完成本步骤：\n\n{}\n\n（完成后仍然以 STEP_RESULT 行结束回复。）\n",
+pub fn follow_up_prompt(step: &Step, message: &str, report: StepReport) -> String {
+    let mut out = format!(
+        "用户对「{}」这一步补充了下面的话，请照做并继续完成本步骤：\n\n{}\n\n",
         step.title,
         message.trim()
-    )
+    );
+    out.push_str(completion_reminder(report));
+    out
 }
 
 /// 分派者「打断并继续」：卡住的那一轮已被打断，分派者的话作为新一轮发到同一会话。
-pub fn resume_prompt(step: &Step, idle_secs: u64, instruction: &str) -> String {
-    format!(
-        "你刚才执行「{}」这一步时停住了：已经有 {} 秒没有新进展（多半是某条命令一直没有返回），任务分派者打断了那一轮，让你接着做。之前做完的都还在，不要从头重来；卡住的那件事换一种做法。\n\n【分派者的要求】\n{}\n\n（完成后仍然以 STEP_RESULT 行结束回复。）\n",
+pub fn resume_prompt(step: &Step, idle_secs: u64, instruction: &str, report: StepReport) -> String {
+    let mut out = format!(
+        "你刚才执行「{}」这一步时停住了：已经有 {} 秒没有新进展（多半是某条命令一直没有返回），任务分派者打断了那一轮，让你接着做。之前做完的都还在，不要从头重来；卡住的那件事换一种做法。\n\n【分派者的要求】\n{}\n\n",
         step.title,
         idle_secs,
         instruction.trim()
-    )
+    );
+    out.push_str(completion_reminder(report));
+    out
 }
 
 // ── JSON 提取与解析 ──────────────────────────────────────────────────────

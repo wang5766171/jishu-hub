@@ -77,6 +77,15 @@ pub(super) fn restart_note(step: &Step) -> &'static str {
     }
 }
 
+/// 执行者经 `jishu_step_result` 工具上报的步骤结果（2026-12-10 反馈第 5 条：只有内置 jishu agent 用
+/// 工具上报；其它智能体照旧明文，引擎两边都认）。随 [`TurnOutcome`] 到收场那里，优先于明文标记。
+#[derive(Debug, Clone)]
+pub(crate) struct StepToolResult {
+    pub done: bool,
+    /// `blocked` 时执行者写的原因；done 时为空。
+    pub reason: String,
+}
+
 /// 一轮对话结束时引擎取走的现场。
 #[derive(Debug, Clone)]
 pub(crate) struct TurnOutcome {
@@ -88,6 +97,9 @@ pub(crate) struct TurnOutcome {
     pub errors: Vec<String>,
     /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
     pub abort_requested: bool,
+    /// 本轮里执行者经 `jishu_step_result` 工具上报的结果（[`StepToolResult`]）；没有（其它智能体、
+    /// 或工具没调成）就是 `None`，收场按回复文字里的明文标记（兜底解析一直保留）。
+    pub step_result: Option<StepToolResult>,
 }
 
 /// 巡检用的会话追踪快照。
@@ -654,6 +666,7 @@ impl CommandCenterService {
             ""
         };
         let agent_id = executor_agent(&step, &task);
+        let report = self.step_report(&agent_id);
         // 换执行者重做的那一轮（v0.10.1 需求6）：附注换成「用户不满意的地方」（见 `handoff.rs`）。
         let owned_note;
         let note = match self.redo_note(&step, &agent_id).await {
@@ -663,12 +676,12 @@ impl CommandCenterService {
             }
             None => note,
         };
-        let prompt = match self.executor_prompt_of(&step, &task, note).await {
+        let prompt = match self.executor_prompt_of(&step, &task, note, report).await {
             Ok(prompt) => prompt,
             Err(e) => {
                 // 读不到前面的批次就不带「前情」照常执行（指令本身是全的），只记一笔。
                 self.note_error(format!("读取步骤「{}」前面的批次失败：{e}", step.title));
-                prompts::executor_prompt(&step, &task, note)
+                prompts::executor_prompt(&step, &task, note, report)
             }
         };
         if let Err(e) = self.launch_turn(&step, &agent_id, prompt).await {
@@ -678,14 +691,16 @@ impl CommandCenterService {
 
     /// 这一步该发给执行者的指令。第 2 批起的步骤带「前情」（前面批次每一步的标题、
     /// 状态与产出摘要，任务批次）；第 1 批与以前完全一样，不多读一次档案库。
+    /// `report` 是收尾方式（`prompts::StepReport`，由 [`Self::step_report`] 按执行者定）。
     async fn executor_prompt_of(
         &self,
         step: &Step,
         task: &Task,
         note: &str,
+        report: prompts::StepReport,
     ) -> Result<String, String> {
         if step.batch_no <= 1 {
-            return Ok(prompts::executor_prompt(step, task, note));
+            return Ok(prompts::executor_prompt(step, task, note, report));
         }
         let prior = super::batch::PriorBatches::load(self, &step.task_id).await?;
         Ok(prompts::executor_prompt_with_history(
@@ -693,6 +708,7 @@ impl CommandCenterService {
             task,
             note,
             &prior.records(step.batch_no),
+            report,
         ))
     }
 
@@ -964,7 +980,12 @@ impl CommandCenterService {
             return;
         }
         let agent_id = executor_agent(&next, task);
-        let prompt = prompts::resume_prompt(&next, continuation.idle_secs, &instruction);
+        let prompt = prompts::resume_prompt(
+            &next,
+            continuation.idle_secs,
+            &instruction,
+            self.step_report(&agent_id),
+        );
         if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
             self.on_launch_failure(&next, e).await;
         }
@@ -972,12 +993,19 @@ impl CommandCenterService {
 
     /// 复核：**要不要复核由分派者自己决定**（v0.10.0 一页纸批注第 4 条，用户：「改成分派者智能体
     /// 自行决定是否需要复核，给他足够的自由度，不用过多约束，不要强制让其复核或不复核」）。
-    /// 它可以给结论（完成 / 返工 / 受阻），也可以选择不复核、直接采信执行者自己的结束标记
-    /// （[`Self::settle_by_executor_marker`]）。选了不复核但执行者没留结束标记时没法采信，追问
-    /// 一次要结论；格式不对也追问一次。分派者给不出可识别的答复（出错、追问后仍不对）时，
-    /// 同样退回执行者的结束标记。
+    /// 它可以给结论（完成 / 返工 / 受阻），也可以选择不复核、直接采信执行者自己给的结果
+    /// （[`Self::settle_by_executor_marker`]：工具上报或明文标记都认）。选了不复核但两处都没有时
+    /// 没法采信，追问一次要结论；格式不对也追问一次。分派者给不出可识别的答复（出错、追问后仍不对）时，
+    /// 同样退回执行者给的结果。
     async fn review_step(self: &Arc<Self>, step: &Step, task: &Task, outcome: &TurnOutcome) {
-        let output = truncate_chars(outcome.text.trim(), 6000);
+        // 执行者经工具上报的结果不在回复文字里（它在工具的参数里）：补给分派者——明文标记那一轮，
+        // 分派者读到的回复末尾本来就带着这一句。只补它自己报的，复核的结论仍由分派者自己定。
+        let mut output = truncate_chars(outcome.text.trim(), 6000);
+        if let Some(report) = &outcome.step_result {
+            output.push_str("\n\n（执行者经结果工具上报的结果：");
+            output.push_str(&prompts::step_report_line(report));
+            output.push('）');
+        }
         let mut verdict = Err("分派者没有给出复核结论".to_string());
         let mut corrective: Option<String> = None;
         // 整段拿着发言权：问 → 写这一步的结论。排在后面的话（用户说话 / 处置）要等结论
@@ -1018,7 +1046,7 @@ impl CommandCenterService {
                         ..
                     }) => {
                         declined = true;
-                        // 不复核：按执行者自己的结束标记收场。
+                        // 不复核：按执行者自己给的结果收场（工具上报或明文标记）。
                         let note = "（分派者没有复核这一步，按执行者自己的说明判定）";
                         if self
                             .settle_by_executor_marker(step, outcome, note, true)
@@ -1028,7 +1056,7 @@ impl CommandCenterService {
                         }
                         verdict = Err("分派者选择不复核，但执行者没有说明是否完成".to_string());
                         corrective = Some(
-                            "你选择了不复核，但执行者的回复里没有 STEP_RESULT 结束标记，没法直接采信；请复核后从 done、rework、blocked 里选一个。"
+                            "你选择了不复核，但执行者既没有用结果工具上报、回复里也没有 STEP_RESULT 结束标记，没法直接采信；请复核后从 done、rework、blocked 里选一个。"
                                 .to_string(),
                         );
                     }
@@ -1133,7 +1161,12 @@ impl CommandCenterService {
                     return;
                 }
                 let agent_id = executor_agent(&next, task);
-                let prompt = prompts::rework_prompt(&next, &verdict.note, &instruction);
+                let prompt = prompts::rework_prompt(
+                    &next,
+                    &verdict.note,
+                    &instruction,
+                    self.step_report(&agent_id),
+                );
                 if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
                     self.on_launch_failure(&next, e).await;
                 }
@@ -1204,11 +1237,13 @@ impl CommandCenterService {
         self.settle(next, lease, event).await;
     }
 
-    /// 按执行者自己留的结束标记收场：`STEP_RESULT: done` → 已完成；`STEP_RESULT: blocked` →
+    /// 按执行者自己给的结果收场：`STEP_RESULT: done` → 已完成；`STEP_RESULT: blocked` →
     /// 受阻（`then_handle` 为真时，写完之后照旧请分派者看一眼能不能替人处置，同复核判受阻）。
-    /// 没有标记、或标记认不出时什么都不写、返回假——「一步算不算完成」只有分派者能判断，
-    /// 引擎不替它猜（DEVELOP_READ §10）。`note` 接在时间线文案后面，说明为什么按执行者的
-    /// 说明判定。
+    /// 结果有两个来处（2026-12-10 反馈第 5 条）：内置 jishu agent 经 `jishu_step_result` 工具上报的
+    /// （[`TurnOutcome::step_result`]，优先）；回复最后一行的明文 `STEP_RESULT` 标记（其它智能体，
+    /// 以及工具没调成时内置 agent 按提示词兜底写的——明文兜底解析保留）。两处都没有、或认不出时
+    /// 什么都不写、返回假——「一步算不算完成」只有分派者能判断，引擎不替它猜（DEVELOP_READ §10）。
+    /// `note` 接在时间线文案后面，说明为什么按执行者的说明判定。
     async fn settle_by_executor_marker(
         self: &Arc<Self>,
         step: &Step,
@@ -1216,7 +1251,14 @@ impl CommandCenterService {
         note: &str,
         then_handle: bool,
     ) -> bool {
-        let Some(marker) = prompts::parse_step_marker(&outcome.text) else {
+        // 工具上报优先：报数不带正文（做了什么在回复正文里，照旧给人看），产出摘要取整段回复。
+        let marker = outcome.step_result.clone().map(|result| prompts::StepMarker {
+            done: result.done,
+            reason: result.reason,
+            body: outcome.text.trim().to_string(),
+        });
+        let marker = marker.or_else(|| prompts::parse_step_marker(&outcome.text));
+        let Some(marker) = marker else {
             return false;
         };
         let now = self.now();

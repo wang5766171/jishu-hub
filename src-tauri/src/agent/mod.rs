@@ -773,6 +773,32 @@ mod tests {
         }
     }
 
+    /// v0.10.1 需求4（2026-12-10 第四个测试包反馈第 5 条）：执行者上报步骤结果走工具还是走明文行，同样
+    /// 按**能力位**定——只有运行时里会注册 `jishu_step_result` 的通道（pi）声明。用户裁决「只有内置
+    /// jishu agent 用内部工具，判定按智能体写死」：写死的位置就是这一位声明。
+    #[test]
+    fn step_result_tool_capability_declared_only_by_pi_channel() {
+        let registry = AgentRegistry::new();
+        assert!(
+            registry
+                .require_agent("jishu-self")
+                .unwrap()
+                .capabilities()
+                .contains(AgentCapabilities::STEP_RESULT_TOOL),
+            "pi 通道应声明上报步骤结果的工具"
+        );
+        for id in ["claude-code", "codex", "opencode"] {
+            assert!(
+                !registry
+                    .require_agent(id)
+                    .unwrap()
+                    .capabilities()
+                    .contains(AgentCapabilities::STEP_RESULT_TOOL),
+                "{id} 的运行时不注册这个工具，不应声明"
+            );
+        }
+    }
+
     #[test]
     fn agent_status_serializes_capabilities_as_decimal_string() {
         let status = AgentStatus {

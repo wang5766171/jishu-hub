@@ -405,6 +405,219 @@ async fn declining_to_review_twice_without_a_marker_leaves_the_step_to_the_user(
     assert_eq!(h.dispatcher_calls(), 3, "出方案 + 两次复核，不再问第三次");
 }
 
+// ── 执行者经 jishu_step_result 工具上报结果（2026-12-10 反馈第 5 条）────────────────
+//
+// 用户裁决：只有内置 jishu agent 用内部工具上报（提示词按智能体选措辞，见 prompts 的用例），
+// 其它智能体照旧明文；引擎两边都认，工具上报优先，明文兜底解析保留。
+
+/// 回合里调了上报工具（正文没有标记行）：不复核也按上报收场，产出摘要取回复正文。
+#[tokio::test]
+async fn tool_reported_result_settles_the_step_without_a_marker() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.svc
+        .record_step_tool_result(&key, serde_json::json!({ "status": "done" }))
+        .unwrap();
+    let n = finish_turn(&h, &key, "接口写好了，测试通过").await;
+    h.dispatcher_reply(n, SKIP).await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    assert_eq!(
+        done.result_summary.as_deref(),
+        Some("接口写好了，测试通过"),
+        "报数不带正文：做了什么在回复里，照旧给人看"
+    );
+    assert!(h.has_event("已完成（分派者没有复核这一步，按执行者自己的说明判定）"));
+}
+
+/// 工具上报的受阻：转受阻、带原因，照旧请分派者看一眼能不能替人处置。
+#[tokio::test]
+async fn tool_reported_blocked_parks_the_step_with_the_reason() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "instruct", "instruction": "用示例配置，不需要真实口令", "reason": "测试环境"}"#.to_string(),
+    )]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.svc
+        .record_step_tool_result(
+            &key,
+            serde_json::json!({ "status": "blocked", "reason": "需要确认认证方式" }),
+        )
+        .unwrap();
+    let n = finish_turn(&h, &key, "卡住了").await;
+    h.dispatcher_reply(n, SKIP).await;
+    assert!(h.has_event("受阻，需要你决定：需要确认认证方式"));
+    // 全托管档：处置的建议直接执行（补一句话），这一步接着跑。
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+    h.settle().await;
+}
+
+/// 同一轮里工具上报和明文标记都在：按工具的算（工具上报优先，明文是兜底）。
+#[tokio::test]
+async fn tool_report_beats_a_text_marker() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.svc
+        .record_step_tool_result(
+            &key,
+            serde_json::json!({ "status": "blocked", "reason": "工具说受阻" }),
+        )
+        .unwrap();
+    let n = finish_turn(&h, &key, "正文\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, SKIP).await;
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Blocked);
+    assert!(h.has_event("受阻，需要你决定：工具说受阻"));
+}
+
+/// 执行者经工具上报的结果不在回复文字里（在工具的参数里）：复核的分派者也要读到这一句——
+/// 明文标记那一轮，它读到的回复末尾本来就带着。
+#[tokio::test]
+async fn the_reviewer_is_told_what_the_executor_reported_through_the_tool() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.svc
+        .record_step_tool_result(
+            &key,
+            serde_json::json!({ "status": "blocked", "reason": "要你定用哪种登录方式" }),
+        )
+        .unwrap();
+    let n = finish_turn(&h, &key, "登录页写到一半").await;
+    h.dispatcher_reply(n, DONE).await;
+    let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
+    let review = transcript
+        .iter()
+        .find(|t| t.kind == DispatcherTurn::REVIEW)
+        .expect("这一轮的复核");
+    assert!(review.prompt.contains("登录页写到一半"), "{}", review.prompt);
+    assert!(
+        review
+            .prompt
+            .contains("执行者经结果工具上报的结果：blocked — 要你定用哪种登录方式"),
+        "{}",
+        review.prompt
+    );
+}
+
+/// 执行者怎么报结果由接入层告诉引擎（`set_step_result_tool_probe`：能力位 + 随包扩展开没开），
+/// 引擎自己不按身份认任何一家智能体（同主智能体交动作，DEVELOP_READ §4）：说带工具，发给执行者的
+/// 指令就是「调工具上报」；没告诉过、或说不带（用户关了那个扩展）就是明文 STEP_RESULT 行——
+/// 不给执行者一套调不通的工具叫它去试。
+#[tokio::test]
+async fn the_executor_prompt_follows_what_the_access_layer_says_about_the_tool() {
+    const HEAD: &str = "你正在执行一个多步骤任务中的一个步骤";
+    let h = Harness::new();
+    h.svc
+        .set_step_result_tool_probe(Arc::new(|_: &str| true));
+    h.start_single(Tier::FullAuto).await;
+    let tool = h.executor_message(HEAD);
+    assert!(tool.contains("jishu_step_result"), "{tool}");
+    assert!(tool.contains("不要在回复里写 STEP_RESULT 行"), "{tool}");
+
+    let h = Harness::new();
+    h.svc
+        .set_step_result_tool_probe(Arc::new(|_: &str| false));
+    h.start_single(Tier::FullAuto).await;
+    let text = h.executor_message(HEAD);
+    assert!(!text.contains("jishu_step_result"), "{text}");
+    assert!(text.contains("回复的最后一行必须是下面两行之一"), "{text}");
+
+    // 没告诉过：同上，一律明文。
+    let h = Harness::new();
+    h.start_single(Tier::FullAuto).await;
+    let text = h.executor_message(HEAD);
+    assert!(!text.contains("jishu_step_result"), "{text}");
+}
+
+/// 上一轮的工具报数不带进下一轮：报了数的那一轮分派者判了返工，返工的新一轮没有报数、
+/// 正文也没有标记时，不能按上一轮的「完成」收场。
+#[tokio::test]
+async fn a_tool_report_does_not_leak_into_the_next_turn() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    resolve(&h, &task.id, &key, "native-1").await;
+    h.svc
+        .record_step_tool_result("native-1", serde_json::json!({ "status": "done" }))
+        .unwrap();
+    let n = finish_turn(&h, "native-1", "第一轮写完了").await;
+    h.dispatcher_reply(
+        n,
+        r#"{"verdict": "rework", "note": "缺测试", "rework_instruction": "补上测试"}"#,
+    )
+    .await;
+    until(|| h.step(&task.id, "干活").rework_rounds == 1).await;
+    // 返工的新一轮：没有工具上报、正文没有标记；不复核 → 没法采信（追问，而不是按上一轮的报数收场）。
+    let n2 = h.dispatcher_calls() + 1;
+    h.push("native-1", vec![text_event("第二轮在补测试"), complete_event()]);
+    h.tick_now().await;
+    h.dispatcher_reply(n2, SKIP).await;
+    // 不复核 + 两个来处都没有：追问一次要结论；追问后给结论（返工），步骤不按上一轮的报数收场。
+    h.dispatcher_reply(
+        n2 + 1,
+        r#"{"verdict": "rework", "note": "补完再算"}"#,
+    )
+    .await;
+    let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
+    let reviews: Vec<&DispatcherTurn> = transcript
+        .iter()
+        .filter(|t| t.kind == DispatcherTurn::REVIEW)
+        .collect();
+    let last = reviews.last().expect("第二轮的复核");
+    assert!(
+        last.prompt.contains("既没有用结果工具上报"),
+        "新一轮没有上一轮的报数，追问里说明两个来处都没有：{}",
+        last.prompt
+    );
+    assert_ne!(h.step(&task.id, "干活").status, StepStatus::Completed);
+}
+
+/// 不是步骤会话的会话调上报工具：不按报错处理，回一句「不需要上报」，什么都不记。
+/// 内置 jishu agent 在项目里的普通对话也看得到这个工具（标记按进程给，分不出哪条会话是步骤）：按报错
+/// 处理，它会去重试、甚至照指令里的收尾办法把明文标记写进普通对话——正是反馈第 5 条要去掉的东西。
+#[tokio::test]
+async fn step_result_tool_tells_a_session_that_is_not_a_step_to_carry_on() {
+    use crate::command_center::launcher::Role;
+    let h = Harness::new();
+    let reply = h
+        .svc
+        .record_step_tool_result("no-such-session", serde_json::json!({ "status": "done" }))
+        .unwrap();
+    assert!(reply.contains("不需要上报"), "{reply}");
+    assert!(reply.contains("不用重试"), "{reply}");
+    assert!(reply.contains("照常回答用户"), "{reply}");
+    // 回话里不提那个明文标记的名字：提了，普通对话里的模型就照着写了。
+    assert!(!reply.contains("STEP_RESULT"), "{reply}");
+    // 在册、但不是步骤的会话（分派者的会话）一样；参数不全也不挑它的参数——挑了它就会再来一次。
+    h.svc.track("lead-1", "t1", None, Role::Dispatcher, false);
+    let reply = h
+        .svc
+        .record_step_tool_result("lead-1", serde_json::json!({ "status": "maybe" }))
+        .unwrap();
+    assert!(reply.contains("不需要上报"), "{reply}");
+    let rt = h.svc.lock_rt();
+    assert!(rt.sessions["lead-1"].step_result_tool.is_none());
+}
+
+/// status 认不出：回一句它好改的话；那一轮还在跑，改报一个认得的结果照常收下。
+#[tokio::test]
+async fn step_result_tool_rejects_an_unknown_status() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let err = h
+        .svc
+        .record_step_tool_result(&key, serde_json::json!({ "status": "maybe" }))
+        .unwrap_err();
+    assert!(err.contains("status 认不出"), "{err}");
+    // 那一轮还在跑：改报一个认得的结果照常收下。
+    h.svc
+        .record_step_tool_result(&key, serde_json::json!({ "status": "done" }))
+        .unwrap();
+    let n = finish_turn(&h, &key, "写完了").await;
+    // 不复核直接采信。
+    h.dispatcher_reply(n, SKIP).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+}
+
 #[tokio::test]
 async fn error_without_output_retries_twice_then_fails() {
     let h = Harness::new();
