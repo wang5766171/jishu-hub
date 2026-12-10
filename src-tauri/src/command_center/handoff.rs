@@ -21,14 +21,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rusqlite::params;
-
 use super::engine::executor_agent;
 use super::model::*;
 use super::service::CommandCenterService;
-use super::store::{
-    db_err, query_one, row_step, row_task, update_step_row, Store, STEP_COLS, TASK_COLS,
-};
+use super::step_ops::step_with_task_row;
+use super::store::{db_err, update_step_row, Store};
 use super::task_state::immediate;
 use crate::session::Message;
 use crate::session_handoff::{
@@ -287,8 +284,9 @@ impl CommandCenterService {
 }
 
 impl Store {
-    /// 换执行者重做的检查和写入在同一个事务里做：读出这一步和它的任务**此刻**的行，照它们检查
-    /// （[`check_redo`]）、照它们写（[`redone_row`]）。返回 (任务, 落库前的旧行——交接和那一笔时间线要用它)；
+    /// 换执行者重做的检查和写入在同一个事务里做：读出这一步和它的任务**此刻**的行（读法
+    /// 与人的四个步骤操作共用，[`step_with_task_row`]），照它们检查（[`check_redo`]）、照它们写
+    /// （[`redone_row`]）。返回 (任务, 落库前的旧行——交接和那一笔时间线要用它)；
     /// 这一步不在了 → `Ok(None)`；不能换 → `Err`（带着它此刻的状态）。
     pub(super) fn redo_step_row(
         &self,
@@ -298,22 +296,9 @@ impl Store {
     ) -> Result<Option<(Task, Step)>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
-        let Some(step) = query_one(
-            &tx,
-            &format!("SELECT {STEP_COLS} FROM steps WHERE id = ?1"),
-            params![step_id],
-            row_step,
-        )?
-        else {
+        let Some((step, task)) = step_with_task_row(&tx, step_id)? else {
             return Ok(None);
         };
-        let task = query_one(
-            &tx,
-            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),
-            params![step.task_id],
-            row_task,
-        )?
-        .ok_or_else(|| "没有找到这个步骤所属的任务".to_string())?;
         check_redo(&step, &task, to_agent)?;
         let stored = redone_row(&step, Some(to_agent), now);
         update_step_row(&tx, &stored, None)?;

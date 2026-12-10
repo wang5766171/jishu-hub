@@ -160,7 +160,10 @@ pub(crate) async fn session_handoff_earlier_messages(
     with_handoff(app, move |context| service::earlier_messages(&context, &wanted)).await
 }
 
-/// 目标智能体能不能切：没装的不给切（原因带稳定前缀，前端按它分支）。
+/// 目标智能体能不能切（**普通会话**那条路，需求6：装了就可以切）：没装的不给切（原因带
+/// 稳定前缀，前端按它分支）。步骤会话的路不走这里——那条路是换执行者重做，按「能不能
+/// 用于任务」判（`crate::commands::command_center::ensure_task_agent`，v0.10.1 需求4 评审
+/// 修复 D-P2-7：装了但事件不经过指挥台的智能体，指挥台看不到它哪一步做完，不能交给它重做）。
 /// 进程探测（D21）：`list_agent_statuses` 会起子进程问桥接程序版本（平时大半秒、机器忙时
 /// 十几秒），放在阻塞线程池里做、不占异步工作线程——同 `commands::agents::agent_list_statuses`
 /// 开头那一处的写法（E137），切换不再白等这大半秒。
@@ -186,12 +189,14 @@ async fn check_target(app: &AppHandle, target_agent_id: &str) -> Result<(), Stri
 /// 切换智能体（H5 / H6）：在原会话上切，不新增会话，**不自动发任何消息**。
 ///
 /// 普通会话：把当前这段收进聚合会话、加一段目标智能体（会话号先记待定）、导出到那一刻为止的
-/// 记录文件、登记新一段第一条发出的消息要带的内部提示词。步骤的会话：等同看板上的
-/// 「换执行者重做」（引擎接着发出重做指令），步骤还在执行时拒绝。
+/// 记录文件、登记新一段第一条发出的消息要带的内部提示词——装了就能切（需求6，[`check_target`]）。
+/// 步骤的会话：等同看板上的「换执行者重做」（引擎接着发出重做指令），步骤还在执行时拒绝；
+/// 目标按「能不能用于任务」判（[`ensure_task_agent`]，和看板上同一条路）。
 ///
-/// 这一段还在回复（E33：先停再切）、目标不能用、步骤还在执行、换的是同一个执行者——都报
-/// 带稳定前缀的错误（`HANDOFF_BUSY:` / `HANDOFF_UNUSABLE:` / `STEP_NOT_SETTLED:` /
-/// `SAME_EXECUTOR:`），前端按前缀分支。
+/// 报错的前缀：这一段还在回复（E33：先停再切）是 `HANDOFF_BUSY:`；普通会话的目标没装是
+/// `HANDOFF_UNUSABLE:`；步骤还在执行是 `STEP_NOT_SETTLED:`、换的是同一个执行者是
+/// `SAME_EXECUTOR:`——前端按前缀分支。步骤会话上的目标不可用没有前缀，是一句人话原因
+/// （界面上置灰的那套说法）。
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn session_handoff_switch(
@@ -216,13 +221,17 @@ pub(crate) async fn session_handoff_switch(
     if target_agent_id.is_empty() {
         return Err("没有选要切换到的智能体".to_string());
     }
-    check_target(&app, &target_agent_id).await?;
     // 这一段还在回复：先等这一轮结束或先停止（E33）。
     if crate::chat::chat_turn_active(app.clone(), session_id.clone()) {
         return Err(session_handoff::model::busy_error("这一段"));
     }
     // 步骤的会话：等同看板上的「换执行者重做」——引擎在步骤会话上切段，接着发出重做指令。
+    // 目标能不能用按「能不能用于任务」判（和看板上同一条路、同一个纯函数）：装了但事件
+    // 不经过指挥台的智能体，指挥台看不到它哪一步做完，不能交给它重做。
     if let Some(step_id) = step_of(&app, &session_id).await? {
+        let agents = crate::commands::command_center::command_center_agents(app.clone()).await?;
+        crate::commands::command_center::ensure_task_agent(&agents, &target_agent_id)
+            .map_err(|refusal| format!("{refusal}，不能换它重做这一步"))?;
         cc_service(&app)?
             .redo_step(&step_id, &target_agent_id, reason.as_deref().unwrap_or_default())
             .await?;
@@ -230,6 +239,8 @@ pub(crate) async fn session_handoff_switch(
             .await?
             .ok_or_else(|| "换人重做没有留下执行历史".to_string());
     }
+    // 普通会话：装了就能切（需求6）。
+    check_target(&app, &target_agent_id).await?;
     // 主智能体（分派者）的会话不是常规会话：不给切。
     if let Some(cc) = app.try_state::<crate::commands::command_center::CommandCenterState>() {
         if crate::commands::command_center::is_lead_session(&cc, &session_id) {
@@ -286,8 +297,9 @@ pub(crate) async fn session_handoff_for_step(
 /// （那一条发给新执行者时带着内部提示词：任务目标、这一步的指令、不满意之处、上一位执行者的
 /// 回答摘要、记录文件路径）。只对已结束的步骤；`reason` 是用户不满意的地方（可不写）。
 ///
-/// 要换成的执行者按**此刻的候选**校验能不能用于任务（v0.10.1 需求4 评审修复，D-P2-7：和建任务、改某一步
-/// 的执行者同一个来源）。界面上的置灰只是提示，后端不靠它——没装的、事件不经过指挥台的智能体，指挥台看不到
+/// 要换成的执行者按**此刻的候选**校验能不能用于任务（v0.10.1 需求4 评审修复，D-P2-7：
+/// [`ensure_task_agent`]，和建任务、改某一步的执行者、步骤会话上切换同一个来源、同一个纯函数）。
+/// 界面上的置灰只是提示，后端不靠它——没装的、事件不经过指挥台的智能体，指挥台看不到
 /// 它哪一步做完，不能交给它重做。引擎不认识任何一家智能体，这一层校验只在命令层做。
 #[tauri::command]
 pub(crate) async fn session_handoff_redo_step(
@@ -301,25 +313,9 @@ pub(crate) async fn session_handoff_redo_step(
     if wanted.is_empty() || target.is_empty() {
         return Err("没有指定步骤或要换成的执行者".to_string());
     }
-    let agents =
-        crate::commands::command_center::command_center_agents(app.clone()).await?;
-    match agents.iter().find(|agent| agent.id == target) {
-        Some(agent) if agent.usable => {}
-        Some(agent) => {
-            let why = match agent.unusable_reason.as_deref() {
-                Some(crate::commands::command_center::UNUSABLE_NOT_INSTALLED) => "还没有安装",
-                _ => "它的事件不经过指挥台，任务没法知道它哪一步做完了",
-            };
-            return Err(format!(
-                "这个智能体现在不能用于任务（{why}），不能换它重做这一步"
-            ));
-        }
-        None => {
-            return Err(
-                "这个智能体现在不能用于任务（不在可用列表里），不能换它重做这一步".to_string(),
-            )
-        }
-    }
+    let agents = crate::commands::command_center::command_center_agents(app.clone()).await?;
+    crate::commands::command_center::ensure_task_agent(&agents, &target)
+        .map_err(|refusal| format!("{refusal}，不能换它重做这一步"))?;
     cc_service(&app)?
         .redo_step(&wanted, &target, reason.as_deref().unwrap_or_default())
         .await

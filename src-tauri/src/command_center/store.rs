@@ -638,8 +638,12 @@ fn task_id_of(conn: &Connection, step_id: &str) -> Result<Option<String>, String
 
 /// 按步骤重算所属任务的状态（口径见 `batches::task_status_of`）。已取消 / 分派中 /
 /// 方案待确认的任务不参与——后两种是引擎在状态源头显式写入的（`Confirming` 只由
-/// `start_task` 解除）。
-fn refresh_task_status(conn: &Connection, task_id: &str, now: i64) -> Result<(), String> {
+/// `start_task` 解除）。人的步骤操作的事务（`step_ops.rs::human_step_row`）也用它。
+pub(super) fn refresh_task_status(
+    conn: &Connection,
+    task_id: &str,
+    now: i64,
+) -> Result<(), String> {
     let Some(mut task) = query_one(
         conn,
         &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),

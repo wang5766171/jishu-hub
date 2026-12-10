@@ -368,6 +368,137 @@ STEP_RESULT: done").await;
     assert_eq!(count(&sessions, EXECUTOR, "native-a"), 2);
 }
 
+/// 重做和重试挤在一起（v0.10.1 需求4 评审修复第二条尾巴）：已打断的步骤两个检查都能过，
+/// 后到的那个不许拿读出来的旧行把先到的刚写的那一行盖掉——和换人重做同一个办法（同一个
+/// `BEGIN IMMEDIATE` 事务里照此刻的行检查并写），只有一次算数，赢家留下的行、时间线、交接
+/// 互相说得通。
+#[tokio::test]
+async fn a_redo_and_a_retry_at_once_only_one_of_them_counts() {
+    let h = Harness::new();
+    let (sessions, _dir, store) = install(&h);
+    let (task, _step, key_a) = h.start_single(Tier::FullAuto).await;
+    resolve(&h, &task.id, "干活", &key_a, "native-a").await;
+    put(
+        &sessions,
+        EXECUTOR,
+        "native-a",
+        vec![msg("user", "执行：干活"), msg("assistant", "做了一半")],
+    );
+    h.svc
+        .interrupt_step(&h.step(&task.id, "干活").id)
+        .await
+        .expect("打断");
+    let step = h.step(&task.id, "干活");
+    assert_eq!(step.status, StepStatus::Interrupted);
+
+    let me = h.svc.clone();
+    let id = step.id.clone();
+    let redo = tokio::spawn({
+        let me = me.clone();
+        let id = id.clone();
+        async move { me.redo_step(&id, B, "").await }
+    });
+    let retry = tokio::spawn(async move { me.retry_step(&id).await });
+    let (redone, retried) = (redo.await.unwrap(), retry.await.unwrap());
+    // 一次成了；另一次被挡下，说清楚这一步此刻怎么了。
+    enum Winner {
+        Redo,
+        Retry,
+    }
+    let winner = match (&redone, &retried) {
+        (Ok(_), Err(refused)) => {
+            assert!(refused.contains("只有失败、已打断或受阻的步骤可以重试"), "{refused}");
+            Winner::Redo
+        }
+        (Err(refused), Ok(_)) => {
+            assert!(refused.contains("干活"), "{refused}");
+            Winner::Retry
+        }
+        _ => panic!("重做和重试只能成一次：{redone:?} / {retried:?}"),
+    };
+
+    // 赢家留下的东西互相说得通：行、时间线、交接、重做指令是同一个版本的。
+    let kinds = h.kinds();
+    let requeues = kinds.iter().filter(|kind| kind.as_str() == "step_requeued").count();
+    let redos = kinds
+        .iter()
+        .filter(|kind| kind.as_str() == "step_redo_switched")
+        .count();
+    h.tick().await;
+    let now = h.step(&task.id, "干活");
+    match winner {
+        Winner::Redo => {
+            assert_eq!((redos, requeues), (1, 0), "{}", h.texts().join(" | "));
+            assert_eq!(now.agent_id.as_deref(), Some(B), "行是重做写下的那个执行者");
+            assert_eq!(now.session_id, None, "旧会话不再归这一步");
+            let history = store.for_step(&step.id).unwrap().expect("登记了交接");
+            assert_eq!(history.segments.len(), 2, "只登记一次交接");
+            assert_eq!(history.segments[1].agent_id, B);
+            assert_eq!(h.executor_sends().len(), 2, "只为重做发一份指令");
+            assert_eq!(h.executor_sends()[1].agent_id, B);
+        }
+        Winner::Retry => {
+            assert_eq!((requeues, redos), (1, 0), "{}", h.texts().join(" | "));
+            assert_eq!(now.agent_id, None, "行是重试写下的：执行者没动");
+            assert_eq!(now.session_id.as_deref(), Some("native-a"), "重试接着原来的会话");
+            assert!(store.for_step(&step.id).unwrap().is_none(), "没有登记交接");
+            assert_eq!(h.executor_sends().len(), 2, "只为重试发一份指令");
+            assert_eq!(h.executor_sends()[1].agent_id, EXECUTOR);
+        }
+    }
+    assert_eq!(h.svc.last_tick_error(), None);
+    // A 的会话没被碰。
+    assert_eq!(count(&sessions, EXECUTOR, "native-a"), 2);
+}
+
+/// 手快连点两次重试（v0.10.1 需求4 评审修复第二条尾巴）：只有一次算数——时间线一条
+/// 「已重新排队」、只发一份重新执行的指令；输了的那个按这一步此刻的状态被挡下。
+#[tokio::test]
+async fn two_retries_at_once_only_one_of_them_counts() {
+    let h = Harness::new();
+    let (task, _step, _key_a) = h.start_single(Tier::FullAuto).await;
+    h.svc
+        .interrupt_step(&h.step(&task.id, "干活").id)
+        .await
+        .expect("打断");
+    let step = h.step(&task.id, "干活");
+
+    let me = h.svc.clone();
+    let first = tokio::spawn({
+        let me = me.clone();
+        let id = step.id.clone();
+        async move { me.retry_step(&id).await }
+    });
+    let second = tokio::spawn(async move { me.retry_step(&step.id).await });
+    let (a, b) = (first.await.unwrap(), second.await.unwrap());
+    let (ok, refused) = match (&a, &b) {
+        (Ok(step), Err(refused)) => (step, refused),
+        (Err(refused), Ok(step)) => (step, refused),
+        _ => panic!("两次重试只能成一次：{a:?} / {b:?}"),
+    };
+    assert!(
+        refused.contains("只有失败、已打断或受阻的步骤可以重试"),
+        "{refused}"
+    );
+    assert!(
+        ok.status == StepStatus::Ready || ok.status == StepStatus::Running,
+        "{:?}",
+        ok.status
+    );
+
+    // 时间线只有一条「已重新排队」。
+    let lines = h
+        .texts()
+        .iter()
+        .filter(|text| text.contains("已重新排队"))
+        .count();
+    assert_eq!(lines, 1, "{}", h.texts().join(" | "));
+    // 真正起跑的只有一次（赢家的巡检可能被输家的锁挡掉，这里再巡检一次，不靠碰运气）。
+    h.tick().await;
+    assert_eq!(h.executor_sends().len(), 2, "只为赢的那一次发一份重新执行的指令");
+    assert_eq!(h.svc.last_tick_error(), None);
+}
+
 fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
     PlannedStep {
         id: id.to_string(),

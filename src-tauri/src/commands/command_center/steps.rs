@@ -7,30 +7,23 @@ use std::sync::Arc;
 
 use tauri::AppHandle;
 
-use super::candidates::{candidates, UNUSABLE_NOT_INSTALLED};
+use super::candidates::{candidates, ensure_task_agent};
 use super::tasks::AnswerDto;
 use super::{blocking, registry_of, service, CommandCenterState};
 use crate::command_center::artifacts::collect_step_calls;
 use crate::command_center::{Step, StepToolCalls};
 
 /// 这一步要换成哪个执行者（v0.10.1 需求4 S3）：不给 / 空白 = 改回任务的默认执行者；给了就按**此刻**的候选
-/// 校验它可用于任务——只收可用的智能体，不能用的写明原因（和新建任务时的校验同一个来源）。
+/// 校验它可用于任务——只收可用的智能体，不能用的写明原因（[`ensure_task_agent`]，和建任务、
+/// 换执行者重做同一个来源、同一个纯函数）。
 async fn switchable_agent(app: &AppHandle, agent_id: Option<&str>) -> Result<Option<String>, String> {
     let Some(agent_id) = agent_id.map(str::trim).filter(|a| !a.is_empty()) else {
         return Ok(None);
     };
     let (_projects, agents) = candidates(app).await?;
-    match agents.iter().find(|agent| agent.id == agent_id) {
-        Some(agent) if agent.usable => Ok(Some(agent_id.to_string())),
-        Some(agent) => {
-            let why = match agent.unusable_reason.as_deref() {
-                Some(UNUSABLE_NOT_INSTALLED) => "还没有安装",
-                _ => "它的事件不经过指挥台，任务没法知道它哪一步做完了",
-            };
-            Err(format!("这个智能体现在不能用于任务（{why}），不能选它执行这一步"))
-        }
-        None => Err("这个智能体现在不能用于任务（不在可用列表里），不能选它执行这一步".to_string()),
-    }
+    ensure_task_agent(&agents, agent_id)
+        .map_err(|refusal| format!("{refusal}，不能选它执行这一步"))?;
+    Ok(Some(agent_id.to_string()))
 }
 
 /// 改某一步的执行者（v0.10.1 需求4「按步骤指定执行智能体」S3）。只对分步指定的任务、只对还没开始的步骤

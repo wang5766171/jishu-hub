@@ -1,13 +1,25 @@
 //! 任务级操作与人的介入：取消任务、打断、推进、重试、跳过，和它们共用的落库小件（作废请求、让一步退出指挥台）。
 //!
-//! v0.10.1 需求4 L5：从 `mod.rs` 拆出，只搬位置、不改逻辑。
+//! v0.10.1 需求4 L5：从 `mod.rs` 拆出。v0.10.1 需求4 评审修复（D-P2-8 的另一半）：打断 / 推进 /
+//! 重试 / 跳过和换人重做（`handoff.rs`）用同一个办法落库——在一个 `BEGIN IMMEDIATE` 事务里读
+//! 这一步和它的任务**此刻**的行 → 照它们检查 → 写，检查与写入之间没有别的写入者。以前这四个
+//! 操作「先读一行、检查、整行覆盖」，和原子了的重做挤在一起时，后写的会拿旧行把重做刚写的
+//! 那一行盖掉。重做那一条路还要额外拿住巡检锁（交接登记完之前不让巡检起跑），这四个操作不拿：
+//! 处置的「补一句话」和主智能体的动作都从巡检 / 收场路径里推进步骤，拿了会和自己死锁。
 
 use std::sync::Arc;
+
+use rusqlite::params;
 
 use super::engine::{executor_agent, new_token, settled_step, step_event};
 use super::launcher::Role;
 use super::model::*;
 use super::plan_build::close_step_requests;
+use super::store::{
+    db_err, query_one, refresh_task_status, row_step, row_task, update_step_row, Store, STEP_COLS,
+    TASK_COLS,
+};
+use super::task_state::immediate;
 use super::{prompts, CommandCenterService};
 
 impl CommandCenterService {
@@ -60,15 +72,18 @@ impl CommandCenterService {
     }
 
     /// 打断：中止该会话当前回合，步骤转「已打断」，已有产出保留（D2 / §3.5）。
+    ///
+    /// 检查和落库在同一个事务里对着步骤此刻的行做（[`Store::human_step_row`]）；通知执行者
+    /// 是落库之后的尽力而为——它只影响时间线的措辞，不再决定这一步的状态。
     pub async fn interrupt_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let now = self.now();
         let wanted = step_id.to_string();
-        let step = self.db(move |s| s.get_step(&wanted)).await?;
-        if step.status != StepStatus::Running {
-            return Err(format!(
-                "只有执行中的步骤可以打断（现在是「{}」）",
-                step.status.label()
-            ));
-        }
+        let landed = self
+            .db(move |s| s.human_step_row(&wanted, |step, _| interrupted_row(step, now)))
+            .await?;
+        let Some((_, step, next)) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
         // S5：回合还没产出任何事件（指令还在路上、会话只是预登记）时中止送不到。
         // 那就把「要打断」记在追踪上，回合一有动静再送；在那之前这条追踪不能撤。
         let mut deferred = false;
@@ -84,24 +99,21 @@ impl CommandCenterService {
             }
             None => true,
         };
-        let now = self.now();
-        let mut next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
-        next.error = None;
         let text = if deferred {
             format!(
                 "已打断{}，已有产出保留，可推进或重试（这一轮还在启动，一有动静就会停下）",
-                step.label()
+                next.label()
             )
         } else if notified {
-            format!("已打断{}，已有产出保留，可推进或重试", step.label())
+            format!("已打断{}，已有产出保留，可推进或重试", next.label())
         } else {
             format!(
                 "已打断{}（没能通知执行者停下，它这一轮可能还在跑），已有产出保留，可推进或重试",
-                step.label()
+                next.label()
             )
         };
         let event = step_event(&next, "step_interrupted", text, now);
-        self.write_step_and_event(&next, event).await?;
+        self.push_event(event).await?;
         self.retire_step(&step.id, "步骤已打断，请求作废", now, deferred)
             .await;
         Ok(next)
@@ -109,6 +121,10 @@ impl CommandCenterService {
 
     /// 推进：往执行者会话补一句话。回合进行中走引导插话；否则作为新一轮发送。
     /// 步骤回到运行中，注意标记清掉，尝试次数不变。
+    ///
+    /// 检查和落库在同一个事务里对着步骤**此刻**的行做（[`Store::human_step_row`]）。话先送出、
+    /// 行后落：送出之后这一步要还是执行中才落进展——话送到的瞬间它正好收场的，按此刻的状态
+    /// 说明，不把读出来的旧行盖回去。
     pub async fn advance_step(
         self: &Arc<Self>,
         step_id: &str,
@@ -147,50 +163,50 @@ impl CommandCenterService {
                 if !is_live {
                     self.set_retrying(&step.id, false);
                 }
-                let mut next = step.clone();
-                if next.attention == Attention::Stuck {
-                    next.attention = Attention::None;
-                }
-                next.suspected_stuck = false;
-                next.stuck_since = None;
-                next.last_progress_at = Some(now);
-                next.updated_at = now;
+                let wanted = step.id.clone();
+                let landed = self
+                    .db(move |s| {
+                        s.human_step_row(&wanted, |step, _| advanced_running_row(step, now))
+                    })
+                    .await?;
+                let Some((_, _, next)) = landed else {
+                    return Err("没有找到这个步骤".to_string());
+                };
                 let event = step_event(
                     &next,
                     "step_advanced",
-                    format!("已向执行中的{}补了一句话：{message}", step.label()),
+                    format!("已向执行中的{}补了一句话：{message}", next.label()),
                     now,
                 );
-                self.write_step_and_event(&next, event).await?;
+                self.push_event(event).await?;
                 Ok(next)
             }
             StepStatus::Interrupted | StepStatus::Failed | StepStatus::Blocked => {
-                let mut next = step.clone();
-                next.status = StepStatus::Running;
-                next.attention = Attention::None;
-                next.suspected_stuck = false;
-                next.stuck_since = None;
-                next.lease_token = Some(new_token());
-                next.lease_at = Some(now);
-                next.started_at = step.started_at.or(Some(now));
-                next.last_progress_at = Some(now);
-                next.error = None;
-                next.finished_at = None;
-                next.updated_at = now;
+                let wanted = step.id.clone();
+                let landed = self
+                    .db(move |s| {
+                        s.human_step_row(&wanted, |step, _| advanced_restart_row(step, now))
+                    })
+                    .await?;
+                let Some((_, old, next)) = landed else {
+                    return Err("没有找到这个步骤".to_string());
+                };
                 // 先落库再拉起；拉不起来就退回原状态，不留下「运行中却没人跑」的步骤。
-                let stored = next.clone();
-                self.db(move |s| s.update_step(&stored)).await?;
+                // 回退带租约条件（还是这次领的那个才回退）：别把别人在这几毫秒里刚写的盖掉。
                 self.set_retrying(&step.id, false);
+                let agent_id = executor_agent(&next, &task);
                 let prompt = prompts::follow_up_prompt(&next, message);
                 if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
-                    let original = step.clone();
-                    let _ = self.db(move |s| s.update_step(&original)).await;
+                    let lease = next.lease_token.clone();
+                    let _ = self
+                        .db(move |s| s.update_step_with_lease(&old, lease.as_deref()))
+                        .await;
                     return Err(format!("没能推进：{}", truncate_chars(e.trim(), 300)));
                 }
                 let event = step_event(
                     &next,
                     "step_advanced",
-                    format!("已推进{}：{message}", step.label()),
+                    format!("已推进{}：{message}", next.label()),
                     now,
                 );
                 let _ = self.push_event(event).await?;
@@ -204,40 +220,25 @@ impl CommandCenterService {
     }
 
     /// 重试：步骤重新排队（回到就绪），马上重新执行；尝试与返工计数清零。
+    ///
+    /// 检查和落库在同一个事务里对着步骤此刻的行做（[`Store::human_step_row`]）：和换人重做
+    /// 挤在一起时，后到的按此刻的状态被挡下，不拿读出来的旧行把别人刚写的那一行盖掉。
     pub async fn retry_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
-        let wanted = step_id.to_string();
-        let step = self.db(move |s| s.get_step(&wanted)).await?;
-        match step.status {
-            StepStatus::Failed | StepStatus::Interrupted | StepStatus::Blocked => {}
-            other => {
-                return Err(format!(
-                    "只有失败、已打断或受阻的步骤可以重试（现在是「{}」）",
-                    other.label()
-                ))
-            }
-        }
         let now = self.now();
-        let mut next = step.clone();
-        next.status = StepStatus::Ready;
-        next.attention = Attention::None;
-        next.suspected_stuck = false;
-        next.stuck_since = None;
-        next.lease_token = None;
-        next.lease_at = None;
-        next.started_at = None;
-        next.last_progress_at = None;
-        next.attempt = 0;
-        next.rework_rounds = 0;
-        next.error = None;
-        next.finished_at = None;
-        next.updated_at = now;
+        let wanted = step_id.to_string();
+        let landed = self
+            .db(move |s| s.human_step_row(&wanted, |step, _| requeued_row(step, now)))
+            .await?;
+        let Some((_, step, next)) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
         let event = step_event(
             &next,
             "step_requeued",
-            format!("已重新排队{}，马上重新执行", step.label()),
+            format!("已重新排队{}，马上重新执行", next.label()),
             now,
         );
-        self.write_step_and_event(&next, event).await?;
+        self.push_event(event).await?;
         self.set_retrying(&step.id, false);
         self.tick().await;
         let again = step.id.clone();
@@ -245,40 +246,40 @@ impl CommandCenterService {
     }
 
     /// 跳过：步骤不再执行；依赖它的步骤会标「受阻」等人处理。
+    ///
+    /// 检查和落库在同一个事务里对着步骤此刻的行做（[`Store::human_step_row`]）；执行中的
+    /// 先落库再通知停下（尽力而为）——它这一轮收场时租约已经清了，结果写不进来。
     pub async fn skip_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let now = self.now();
         let wanted = step_id.to_string();
-        let step = self.db(move |s| s.get_step(&wanted)).await?;
-        match step.status {
-            StepStatus::Completed | StepStatus::Skipped | StepStatus::Cancelled => {
-                return Err(format!(
-                    "这个步骤已经「{}」，不能再跳过",
-                    step.status.label()
-                ))
-            }
-            _ => {}
-        }
+        let landed = self
+            .db(move |s| s.human_step_row(&wanted, |step, _| skipped_row(step, now)))
+            .await?;
+        let Some((_, step, next)) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
         if step.status == StepStatus::Running {
             if let Some(key) = self.tracked_key_for_step(&step.id) {
                 self.mark_abort_requested(&key);
                 let _ = self.launcher.abort(key).await;
             }
         }
-        let now = self.now();
-        let mut next = settled_step(&step, StepStatus::Skipped, Attention::None, now);
-        next.error = None;
         let event = step_event(
             &next,
             "step_skipped",
-            format!("已跳过{}", step.label()),
+            format!("已跳过{}", next.label()),
             now,
         );
-        self.write_step_and_event(&next, event).await?;
+        self.push_event(event).await?;
         self.retire_step(&step.id, "步骤已跳过，请求作废", now, false)
             .await;
         Ok(next)
     }
 
-    /// 写回步骤（不带租约条件——这是人的直接操作）并追加一条时间线。
+    /// 写回步骤（不带租约条件）并追加一条时间线，一个事务里完成。人的打断 / 推进 / 重试 /
+    /// 跳过不走这里（它们走 [`Store::human_step_row`] 的事务）；现在用它的只有引擎侧两处：
+    /// 人在停住的步骤会话里发了消息、这一步继续执行（`step_resumed`），分派者处置选了
+    /// 「继续等」（`step_auto_wait`）。
     pub(super) async fn write_step_and_event(&self, step: &Step, event: NewEvent) -> Result<(), String> {
         let stored = step.clone();
         let written = self
@@ -351,4 +352,161 @@ impl CommandCenterService {
         self.release_lead_turn(task_id);
         self.forget_requests(request_ids);
     }
+}
+
+// ── 人的步骤操作共用的落库办法（和换人重做 `handoff.rs::redo_step_row` 同构）────────────
+
+impl Store {
+    /// 打断 / 推进 / 重试 / 跳过这四个人的操作共用的落库（v0.10.1 需求4 评审修复，D-P2-8 的
+    /// 另一半）：`BEGIN IMMEDIATE` 之后读这一步和它的任务**此刻**的行 → `compute` 照它们检查、
+    /// 算出要写的整行（`Err` = 不可以，原话回给用户）→ 紧接着写、刷新所属任务的状态、提交。
+    /// 检查与写入之间没有别的写入者——两个操作挤在一起时，后到的按此刻的行被挡下，不会拿
+    /// 读出来的旧行把先到的刚写的那一行盖掉。
+    ///
+    /// 返回 (任务, 落库前的旧行, 落库后的新行)；这一步不在了 → `Ok(None)`。时间线由调用方
+    /// 在事务外补（打断 / 推进有几句措辞要等副作用的结果才知道，重做那条路也是这么做的）。
+    pub(super) fn human_step_row(
+        &self,
+        step_id: &str,
+        compute: impl FnOnce(&Step, &Task) -> Result<Step, String>,
+    ) -> Result<Option<(Task, Step, Step)>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let Some((step, task)) = step_with_task_row(&tx, step_id)? else {
+            return Ok(None);
+        };
+        let next = compute(&step, &task)?;
+        update_step_row(&tx, &next, None)?;
+        refresh_task_status(&tx, &next.task_id, next.updated_at)?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some((task, step, next)))
+    }
+}
+
+/// 事务里读这一步和它的任务**此刻**的行（人的步骤操作与换人重做共用的读法）。
+/// 这一步不在了 → `Ok(None)`；任务不在了报「没有找到」（按外键不该缺）。
+pub(super) fn step_with_task_row(
+    conn: &rusqlite::Connection,
+    step_id: &str,
+) -> Result<Option<(Step, Task)>, String> {
+    let Some(step) = query_one(
+        conn,
+        &format!("SELECT {STEP_COLS} FROM steps WHERE id = ?1"),
+        params![step_id],
+        row_step,
+    )?
+    else {
+        return Ok(None);
+    };
+    let task = query_one(
+        conn,
+        &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),
+        params![step.task_id],
+        row_task,
+    )?
+    .ok_or_else(|| "没有找到这个步骤所属的任务".to_string())?;
+    Ok(Some((step, task)))
+}
+
+/// 打断的检查与落库行：只有执行中的步骤可以打断；已有产出保留，卡住的标记一并清掉。
+fn interrupted_row(step: &Step, now: i64) -> Result<Step, String> {
+    if step.status != StepStatus::Running {
+        return Err(format!(
+            "只有执行中的步骤可以打断（现在是「{}」）",
+            step.status.label()
+        ));
+    }
+    let mut next = settled_step(step, StepStatus::Interrupted, Attention::None, now);
+    next.error = None;
+    Ok(next)
+}
+
+/// 推进「执行中」那一支的检查与落库行：补了一句话之后，卡住的标记清掉、记下进展时刻。
+/// 不是执行中了（这一轮话送到的时候正好收场）→ 按此刻的状态说明，不写。
+fn advanced_running_row(step: &Step, now: i64) -> Result<Step, String> {
+    match step.status {
+        StepStatus::Running => {}
+        StepStatus::Queued | StepStatus::Ready => {
+            return Err("这个步骤还没开始执行，不需要推进".to_string())
+        }
+        other => return Err(format!("这个步骤已经「{}」，不能再推进", other.label())),
+    }
+    let mut next = step.clone();
+    if next.attention == Attention::Stuck {
+        next.attention = Attention::None;
+    }
+    next.suspected_stuck = false;
+    next.stuck_since = None;
+    next.last_progress_at = Some(now);
+    next.updated_at = now;
+    Ok(next)
+}
+
+/// 推进「已打断 / 失败 / 受阻」那一支的检查与落库行：回到运行中，领一枚新租约。
+fn advanced_restart_row(step: &Step, now: i64) -> Result<Step, String> {
+    match step.status {
+        StepStatus::Interrupted | StepStatus::Failed | StepStatus::Blocked => {}
+        StepStatus::Queued | StepStatus::Ready => {
+            return Err("这个步骤还没开始执行，不需要推进".to_string())
+        }
+        other => return Err(format!("这个步骤已经「{}」，不能再推进", other.label())),
+    }
+    let mut next = step.clone();
+    next.status = StepStatus::Running;
+    next.attention = Attention::None;
+    next.suspected_stuck = false;
+    next.stuck_since = None;
+    next.lease_token = Some(new_token());
+    next.lease_at = Some(now);
+    next.started_at = step.started_at.or(Some(now));
+    next.last_progress_at = Some(now);
+    next.error = None;
+    next.finished_at = None;
+    next.updated_at = now;
+    Ok(next)
+}
+
+/// 重试的检查与落库行：只有失败、已打断或受阻的步骤可以重试；回到就绪，尝试与返工计数
+/// 清零。
+fn requeued_row(step: &Step, now: i64) -> Result<Step, String> {
+    match step.status {
+        StepStatus::Failed | StepStatus::Interrupted | StepStatus::Blocked => {}
+        other => {
+            return Err(format!(
+                "只有失败、已打断或受阻的步骤可以重试（现在是「{}」）",
+                other.label()
+            ))
+        }
+    }
+    let mut next = step.clone();
+    next.status = StepStatus::Ready;
+    next.attention = Attention::None;
+    next.suspected_stuck = false;
+    next.stuck_since = None;
+    next.lease_token = None;
+    next.lease_at = None;
+    next.started_at = None;
+    next.last_progress_at = None;
+    next.attempt = 0;
+    next.rework_rounds = 0;
+    next.error = None;
+    next.finished_at = None;
+    next.updated_at = now;
+    Ok(next)
+}
+
+/// 跳过的检查与落库行：已经终态的不能再跳过；产出摘要、错误保留，卡住的标记清掉。
+fn skipped_row(step: &Step, now: i64) -> Result<Step, String> {
+    match step.status {
+        StepStatus::Completed | StepStatus::Skipped | StepStatus::Cancelled => {
+            return Err(format!(
+                "这个步骤已经「{}」，不能再跳过",
+                step.status.label()
+            ))
+        }
+        _ => {}
+    }
+    let mut next = settled_step(step, StepStatus::Skipped, Attention::None, now);
+    next.error = None;
+    Ok(next)
 }

@@ -169,6 +169,31 @@ pub(crate) fn agent_unusable_reason(
     }
 }
 
+/// 这个智能体现在能不能用于任务（v0.10.1 需求4 评审修复，D-P2-7 的收拢）：在候选清单里
+/// 找得到、并且可用，才算能；找不到 / 不能用回一句完整的原因——和界面置灰写的那套理由
+/// 同源（[`agent_unusable_reason`] 的词典），调用方在它后面接自己的话（「不能选它执行
+/// 这一步」/「不能换它重做这一步」）。
+///
+/// 纯函数，不碰应用句柄：候选由调用方按**此刻**取好传进来（建任务、改某一步的执行者、
+/// 看板上的换人重做、步骤会话上切换智能体都从这一个函数判）。普通会话切换智能体不归它管
+/// ——那里装了就可以（需求6），走的是 `session_handoff::check_target` 的另一把尺子。
+pub(crate) fn ensure_task_agent(
+    agents: &[CommandCenterAgent],
+    agent_id: &str,
+) -> Result<(), String> {
+    match agents.iter().find(|agent| agent.id == agent_id) {
+        Some(agent) if agent.usable => Ok(()),
+        Some(agent) => {
+            let why = match agent.unusable_reason.as_deref() {
+                Some(UNUSABLE_NOT_INSTALLED) => "还没有安装",
+                _ => "它的事件不经过指挥台，任务没法知道它哪一步做完了",
+            };
+            Err(format!("这个智能体现在不能用于任务（{why}）"))
+        }
+        None => Err("这个智能体现在不能用于任务（不在可用列表里）".to_string()),
+    }
+}
+
 /// 候选里的一个智能体：带着能不能用、不能用是为什么、是不是内置的那一个。
 pub(crate) fn agent_entry(
     id: &str,
@@ -414,6 +439,46 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&builtin).unwrap()["builtin"],
             serde_json::json!(true)
+        );
+    }
+
+    /// 「能不能用于任务」的纯函数（v0.10.1 需求4 评审修复 D-P2-7 的收拢）：能用的过；
+    /// 没装的、装了但走命令行通道（事件不经指挥台）的、不在可用列表里的，各自挡下并写明
+    /// 原因——原因和界面置灰的那套说法同字面（`commandCenter.*` 词典），调用方只在自己
+    /// 后面接话。
+    #[test]
+    fn task_agent_gate_accepts_usable_and_refuses_the_rest_with_the_listed_reasons() {
+        use crate::agent::TransportSurface::*;
+        let agents = vec![
+            agent_entry("acp", "Alpha", true, &AcpPreferred, false),
+            agent_entry("codex", "Bravo", true, &CodexAppServer, false),
+            agent_entry("pi", "Charlie", true, &PiRpc, false),
+            agent_entry("missing", "Delta", false, &AcpPreferred, false),
+            agent_entry("cli", "Echo", true, &Cli, false),
+            agent_entry("embedded", "Foxtrot", true, &Embedded, false),
+        ];
+        // 正常的：走事件门的通道都能用。
+        for id in ["acp", "codex", "pi"] {
+            assert!(ensure_task_agent(&agents, id).is_ok(), "{id}");
+        }
+        // 没装：
+        assert_eq!(
+            ensure_task_agent(&agents, "missing").unwrap_err(),
+            "这个智能体现在不能用于任务（还没有安装）"
+        );
+        // 装了但走命令行通道（事件不经过指挥台——以前只查「装没装」的那处放它过去了）：
+        assert_eq!(
+            ensure_task_agent(&agents, "cli").unwrap_err(),
+            "这个智能体现在不能用于任务（它的事件不经过指挥台，任务没法知道它哪一步做完了）"
+        );
+        assert_eq!(
+            ensure_task_agent(&agents, "embedded").unwrap_err(),
+            "这个智能体现在不能用于任务（它的事件不经过指挥台，任务没法知道它哪一步做完了）"
+        );
+        // 可用列表之外：
+        assert_eq!(
+            ensure_task_agent(&agents, "ghost").unwrap_err(),
+            "这个智能体现在不能用于任务（不在可用列表里）"
         );
     }
 }
