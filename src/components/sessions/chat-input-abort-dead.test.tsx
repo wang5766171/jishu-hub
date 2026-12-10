@@ -5,6 +5,7 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { streamStore } from "@/hooks/use-stream-store";
+import { steerCoordinator } from "@/features/session-kernel/kernel/steer-coordinator";
 import { ChatInput } from "./chat-input";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
@@ -69,6 +70,7 @@ describe("ChatInput 停止（需求19-D：死进程本地收口）", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("zh");
     DEAD = false;
+    steerCoordinator.clearAll();
     streamStore.drop("dead-proc-session");
   });
 
@@ -98,6 +100,48 @@ describe("ChatInput 停止（需求19-D：死进程本地收口）", () => {
     });
     // 回执将至：流保留（收口归属 turn_complete 处理）。
     expect(streamStore.getState("dead-proc-session")).not.toBeNull();
+    streamStore.drop("dead-proc-session");
+  });
+
+  // v0.10.1 需求9：引擎已死的本地 drop 没有终结者收口（turn_complete 永
+  // 不到来）——引导队列残留（含暂存重发）在此合并重发，不重发就永挂占位、
+  // 重载即消失（改前复现 p4：停止后三个占位挂 20 秒）。
+  it("U-DA3: process_found=false 本地 drop 后，引导队列残留被收口（合并重发、队列清零）", async () => {
+    DEAD = true;
+    const CTX = { projectPath: "D:\\p", agentId: "jishu-self" };
+    steerCoordinator.stage("dead-proc-session", "引导甲", undefined, CTX, true);
+    steerCoordinator.stage("dead-proc-session", "引导乙", undefined, CTX, false);
+    const onAbort = vi.fn().mockResolvedValue(undefined);
+    mount(onAbort);
+    streamStore.start("dead-proc-session", "运行中消息");
+    await clickStop();
+    await waitFor(() => {
+      // 引导甲+乙合并成一条真实消息重发（send_message 重新拉起引擎处理）
+      expect(invokeCommand).toHaveBeenCalledWith("send_message", expect.objectContaining({
+        sessionId: "dead-proc-session",
+        message: "引导甲\n\n引导乙",
+        agentId: "jishu-self",
+        projectPath: "D:\\p",
+      }));
+    });
+    // 占位（队列投影）清零：每一条都有去处
+    expect(steerCoordinator.isEmpty("dead-proc-session")).toBe(true);
+    streamStore.drop("dead-proc-session");
+  });
+
+  it("U-DA4: process_found=true（进程活着）——引导队列不动（收口归属 turn_complete）", async () => {
+    const CTX = { projectPath: "D:\\p", agentId: "jishu-self" };
+    steerCoordinator.stage("dead-proc-session", "引导甲", undefined, CTX, true);
+    const onAbort = vi.fn().mockResolvedValue(undefined);
+    mount(onAbort);
+    streamStore.start("dead-proc-session", "运行中消息");
+    await clickStop();
+    await waitFor(() => {
+      expect(onAbort).toHaveBeenCalled();
+    });
+    expect(invokeCommand).not.toHaveBeenCalledWith("send_message", expect.objectContaining({ message: "引导甲" }));
+    expect(steerCoordinator.textsOf("dead-proc-session")).toEqual(["引导甲"]);
+    steerCoordinator.forgetSession("dead-proc-session");
     streamStore.drop("dead-proc-session");
   });
 });
