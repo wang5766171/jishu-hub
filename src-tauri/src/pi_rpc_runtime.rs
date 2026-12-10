@@ -845,6 +845,15 @@ async fn pi_rpc_connection_loop(
     // v0.8.0 需求10：经 Steer 命令注入的文本登记——用于区分 pi 回显的
     // message_start(role=user) 是真引导还是普通 prompt 送达。
     let mut steer_texts: Vec<String> = Vec::new();
+    // 需求9：运行时自己排给下一轮循环的命令。pi 1.8.0 的 steer 只入队，队列
+    // 只在回合进行中被取用——回合之外到达的引导改作一条新消息时，把 Prompt
+    // 排在这里，下一轮循环头部先取它、按 Idle 态原有的 Prompt 路径原样发出
+    //（入口账、看门狗、Prompting 状态全部复用，不另写一份发送逻辑）。
+    let mut queued_cmd: Option<AcpCommand> = None;
+    // 需求9：运行时自己发的 `clear_queue`（改作新消息前的清队）。它的回执里
+    // steering 文本不报给界面——那些文本已由运行时改作新消息发出，报了前端
+    // 会按「被作废」再重发一遍，就重复了。取消路径的清队不设旗子，回执照旧。
+    let mut internal_clear = false;
     // 当前 pending 的 extension_ui_request id 集合（select/input 等待用户响应时）。
     // abort/取消时逐一发 cancelled response 释放 pi 的阻塞，否则 pi 卡在等响应、
     // abort 推进不了。
@@ -889,7 +898,17 @@ async fn pi_rpc_connection_loop(
         // 状态迁移都发生在 select 分支内，此处统一收口，避免逐点翻转移漏。
         // CancelPending 期间旧回合尚未收到 TurnComplete，仍算进行中。
         turn_active.store(!matches!(state, LoopState::Idle), Ordering::Relaxed);
-        let cmd_future = command_rx.recv();
+        // 需求9：每轮循环头部先取运行时自己排的命令——有则本轮先处理它，再
+        // 回去等外面的命令。两个分支产出同一类型的 Future（Option<AcpCommand>），
+        // 经 Box<dyn Future> 抹平；不能整体 `async move` 包住 `command_rx.recv()`，
+        // 那会把接收端搬进 Future——Future 随 select 分支被丢，等于关掉命令通道。
+        let queued_now = queued_cmd.take();
+        let cmd_future: std::pin::Pin<
+            Box<dyn std::future::Future<Output = Option<AcpCommand>> + Send + '_>,
+        > = match queued_now {
+            Some(cmd) => Box::pin(std::future::ready(Some(cmd))),
+            None => Box::pin(command_rx.recv()),
+        };
         let idle_deadline = tokio::time::Instant::now() + IDLE_TIMEOUT;
         // v0.9.5 需求2 测试期：watchdog deadline（绝对时刻，事件到达清零——
         // 非每轮重算，防模型慢时误杀）。
@@ -1099,11 +1118,33 @@ async fn pi_rpc_connection_loop(
                         // Pi RPC native steer: inject text into the current turn.
                         // The agent considers it while continuing — no turn restart.
                         steer_texts.push(msg.clone());
-                        send_pi_command(&stdin_arc, &json!({
-                            "type": "steer",
-                            "message": msg
-                        })).await?;
-                        log::debug!("Pi RPC steer sent");
+                        // 需求9：pi 1.8.0 的 steer 只把消息放进它自己的队列，而
+                        // 队列只在回合进行中被取用（agent-loop 每次 LLM 调用前取
+                        // 一次）。此刻 Idle（回合已收场或引擎空着）：发 steer 只会
+                        // 让文本永远停在 pi 队列里，没有人起下一轮回答它——不发
+                        // steer，把停着的引导改作一条新消息发出（清队 + 排给下一
+                        // 轮循环）。前端已把这条引导提交成用户消息在等回复，缺的
+                        // 就是一轮真的跑起来。回合中途的引导照旧注入，一字不变。
+                        if matches!(state, LoopState::Idle) {
+                            // 改发的是刚到的这一条（前端正等它的回复）：登记里若留着更早的残留
+                            //（上一条 prompt 被引擎拒收、没经收场就回到了 Idle），不能让残留把它顶掉。
+                            resend_parked_steer(
+                                &stdin_arc,
+                                &session_id,
+                                msg.clone(),
+                                &mut steer_texts,
+                                &mut internal_clear,
+                                &mut queued_cmd,
+                                &devlog,
+                            )
+                            .await;
+                        } else {
+                            send_pi_command(&stdin_arc, &json!({
+                                "type": "steer",
+                                "message": msg
+                            })).await?;
+                            log::debug!("Pi RPC steer sent");
+                        }
                         false
                     }
                     Some(AcpCommand::SetThinkingLevel(level)) => {
@@ -1660,6 +1701,14 @@ async fn pi_rpc_connection_loop(
                                         // ——steering（用户引导）与 followUp（普通
                                         // 排队）分开，前端对 steering 自动重发、
                                         // followUp 回填输入框。
+                                        // 需求9：旗子先放下来——它只描述这一笔回执，
+                                        // 失败响应也不能让下一笔清队（取消路径）被
+                                        // 误吞。内部清队的回执：steering 不报给界面
+                                        //（已由运行时改作新消息发出；报了前端会按
+                                        // 「被作废」再重发一遍，就重复了），followUp
+                                        // 照旧报；空的不发事件（与下方一致）。
+                                        let was_internal_clear = internal_clear;
+                                        internal_clear = false;
                                         if success {
                                             let collect = |key: &str| -> Vec<String> {
                                                 let mut out: Vec<String> = Vec::new();
@@ -1680,6 +1729,21 @@ async fn pi_rpc_connection_loop(
                                             };
                                             let steering = collect("steering");
                                             let follow_ups = collect("followUp");
+                                            if was_internal_clear {
+                                                if !follow_ups.is_empty() {
+                                                    log::info!(
+                                                        "Pi RPC internal clear_queue: {} 条 followUp 回传（steering {} 条已由运行时改作新消息，不报界面）",
+                                                        follow_ups.len(),
+                                                        steering.len()
+                                                    );
+                                                    buf.push(NormalizedEvent::SteerQueueCleared {
+                                                        texts: Vec::new(),
+                                                        follow_up_texts: follow_ups,
+                                                    });
+                                                    flush_buf(&emit, &session_id, &mut buf);
+                                                }
+                                                continue;
+                                            }
                                             // texts 保持「全部被清文本」语义（先
                                             // steering 后 followUp，与旧合并序一致）。
                                             let mut texts = steering.clone();
@@ -2334,6 +2398,33 @@ async fn pi_rpc_connection_loop(
                                 &session_id,
                                 json!({ "resent_buffered": resent_buffered, "aborted": settled_aborted }),
                             );
+                            // 需求9：收口后看有没有停在 pi 队列里的引导要改作新
+                            // 消息。中止的那一轮：pi 的队列已被取消路径的
+                            // clear_queue 清掉，这些文本不会再有注入事件来认，留着
+                            // 会被之后的收场误当成「停着的引导」重发——清掉，不
+                            // flush（前端的「Abort 收口」负责重发）。正常收口且回到
+                            // Idle：停着的引导改作新消息（有缓冲 prompt 被重发时状
+                            // 态是 Prompting——有一轮在跑，pi 自己会在下一轮开头取
+                            // 用停着的引导，不 flush）。
+                            if settled_aborted {
+                                steer_texts.clear();
+                            } else if matches!(state, LoopState::Idle)
+                                && !resent_buffered
+                            {
+                                // 最早的那条是前端这一轮提交、正在等回复的那一条。
+                                if let Some(text) = steer_texts.first().cloned() {
+                                    resend_parked_steer(
+                                        &stdin_arc,
+                                        &session_id,
+                                        text,
+                                        &mut steer_texts,
+                                        &mut internal_clear,
+                                        &mut queued_cmd,
+                                        &devlog,
+                                    )
+                                    .await;
+                                }
+                            }
                             // 评审修复轮 R2（C1）：每回合结束刷新扩展命令清单——
                             // 扩展可能在回合中装上、卸掉。失败不打扰回合收尾。
                             let _ = send_pi_command(
@@ -2618,6 +2709,41 @@ async fn cancel_all_pending_interactions(
         .await;
         log::info!("Pi RPC cancel: sent cancelled extension_ui_response for id={id}");
     }
+}
+
+/// 需求9：把停在 pi 队列里的引导改作一条新消息发出。调用前提：回合不在跑
+///（LoopState::Idle）、`steer_texts` 非空——pi 1.8.0 的 steer 只入队，队列只在
+/// 回合进行中被取用，这些文本再也不会有注入事件来认。
+///
+/// `text` 是改发的那一条：回合收场时是最早的那条（其余条目留在前端的引导队列里，前端在下一轮
+/// turn_complete 自己再投，一次一条，与现在「每一轮补投一条」的设计一致）；引擎本来就空着时
+/// 是刚到的这条（前端正等它的回复——登记里若留着更早的残留，不能让残留把它顶掉）。它们全部
+/// 随 `clear_queue` 从 pi 队列清掉（不取回，不会再有注入事件），清队的回执由 `internal_clear`
+/// 标记，steering 文本不报给界面。改发的 Prompt 排给下一轮循环，按 Idle 态原有的 Prompt 路径
+/// 原样发出（入口账、看门狗、Prompting 状态、首条消息的处理全部复用）。
+async fn resend_parked_steer(
+    stdin: &Arc<TokioMutex<ChildStdin>>,
+    session_id: &str,
+    text: String,
+    steer_texts: &mut Vec<String>,
+    internal_clear: &mut bool,
+    queued_cmd: &mut Option<AcpCommand>,
+    devlog: &DevLogEmit,
+) {
+    steer_texts.clear();
+    *internal_clear = true;
+    let _ = send_pi_command(stdin, &json!({ "type": "clear_queue" })).await;
+    *queued_cmd = Some(AcpCommand::Prompt(PromptPayload::from(text.clone())));
+    let chars = text.chars().count();
+    log::info!(
+        "Pi RPC: 引导停在 pi 队列里（回合未在跑），清队后改作一条新消息发出（{chars} 字）"
+    );
+    devlog(
+        "info",
+        "引导停在 pi 队列里（回合未在跑）：清队后改作一条新消息发出",
+        session_id,
+        json!({ "chars": chars }),
+    );
 }
 
 async fn send_pi_command(
