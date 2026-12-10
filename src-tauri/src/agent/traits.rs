@@ -119,6 +119,13 @@ pub trait TransportAdapter {
     fn as_worktree_sessions(&self) -> Option<&dyn WorktreeSessionAdapter> {
         None
     }
+    /// 角色访问器：四类「花费 / 损失」提示的判定来源（v0.10.1 需求1 D11 甲）。默认 None
+    /// = 这个智能体经本通道不产生这类提示。transport 运行时只经这里拿判定入口
+    /// （直播开播 / fork 换会话号时接续判定状态、每条事件喂判定、发之前问开关），
+    /// 不认识任何具体适配器的内部模块；判定规则与开关读取都留在适配器自己目录里。
+    fn session_notice_source(&self) -> Option<std::sync::Arc<dyn SessionNoticeSource>> {
+        None
+    }
     /// Whether stderr lines should be relayed as NormalizedEvent::Error.
     fn stderr_relay_as_events(&self) -> bool {
         false
@@ -127,6 +134,26 @@ pub trait TransportAdapter {
     fn treat_eof_as_complete_after_output(&self) -> bool {
         false
     }
+}
+
+/// 四类提示的接续判定状态（v0.10.1 D11 甲）：一场会话从会话文件末尾接上之后，
+/// 按引擎事件往前推。实现方是适配器内部的跟踪器类型；transport 只拿这个
+/// trait 对象，盒子随判定状态一起走（Send：判定在阻塞线程池里做）。
+pub trait SessionNoticeJudger: Send {
+    /// 一条引擎事件：得出提示（0 ~ n 条），同时把判定状态往前推。开关不在这里管——
+    /// 调用方拿到非空结果后经 [`SessionNoticeSource::switches_now`] 挑。
+    fn observe_event(&mut self, event_type: &str, event: &serde_json::Value)
+        -> Vec<crate::session::SessionNotice>;
+}
+
+/// 四类提示的判定来源（v0.10.1 D11 甲，适配器契约）：transport 经 [`TransportAdapter::session_notice_source`]
+/// 拿到它。会话文件怎么找、判定规则是什么、开关存在哪个设置文件里，都是适配器的私有知识。
+pub trait SessionNoticeSource: Send + Sync {
+    /// 直播开播 / fork 换会话号时：把这场会话文件从头走到尾，拿接续用的判定状态
+    /// （没有文件的会话 = 从零开始）。
+    fn tracker_at_end_of_session(&self, session_id: &str) -> Box<dyn SessionNoticeJudger>;
+    /// 现在的四个开关（读设置那一步留在适配器里）。
+    fn switches_now(&self) -> crate::session::NoticeSwitches;
 }
 
 /// 一条「在工作树里跑」的会话（v0.10.1 需求2）：会话号 + 它自己的会话记录里记着的工作目录。

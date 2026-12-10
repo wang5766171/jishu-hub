@@ -68,7 +68,8 @@ pub struct CompactionRecord {
 /// 经 `entry_appended` 事件报过来。**单独一类，不并进回合成本**；历史条目不回填。
 #[derive(Debug, Clone, Default)]
 pub struct WarmUsage {
-    /// pi 的用量类别（现在是 `cache_warm`；别的类别照样单列记着）。
+    /// pi 的用量类别。只认 `cache_warm`（评审 B2-4：别的 kind 是扩展经 `pi.appendUsage()`
+    /// 写的别的用量，不得以保温名义进账）；列留着供对账。
     pub kind: String,
     pub provider: String,
     pub model: String,
@@ -469,7 +470,8 @@ fn record_warm_on(
     .map_err(|e| e.to_string())
 }
 
-/// 一个会话的保温汇总（usage_warm 里没有行就是全 0）。
+/// 一个会话的保温汇总（usage_warm 里没有行就是全 0）。只认 kind == "cache_warm"
+/// （评审 B2-4）：别的 kind 的行（历史遗留 / 未来 pi 别的用量类别）不算保温花费。
 fn warm_totals_on(
     conn: &Connection,
     session_id: &str,
@@ -479,7 +481,7 @@ fn warm_totals_on(
                 COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
                 COALESCE(SUM(cache_read), 0), COALESCE(SUM(cache_write), 0),
                 COALESCE(SUM(cost), 0.0)
-         FROM usage_warm WHERE session_id = ?1",
+         FROM usage_warm WHERE session_id = ?1 AND kind = 'cache_warm'",
         [session_id],
         |row| {
             Ok((
@@ -704,7 +706,8 @@ fn totals_on(conn: &Connection) -> Result<UsageTotals, String> {
         .unwrap_or_default();
     let (warm_cost, warm_count): (f64, u64) = conn
         .query_row(
-            "SELECT COALESCE(SUM(cost),0), COUNT(*) FROM usage_warm",
+            // 只认 cache_warm（评审 B2-4），同 warm_totals_on
+            "SELECT COALESCE(SUM(cost),0), COUNT(*) FROM usage_warm WHERE kind = 'cache_warm'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -722,7 +725,7 @@ pub fn overview() -> Result<UsageOverview, String> {
     let mut stmt = conn
         .prepare(
             "SELECT s.session_id, s.agent_id, s.input_tokens, s.output_tokens, s.total_cost, s.updated_at,
-                    COALESCE((SELECT SUM(cost) FROM usage_warm w WHERE w.session_id = s.session_id), 0)
+                    COALESCE((SELECT SUM(cost) FROM usage_warm w WHERE w.session_id = s.session_id AND w.kind = 'cache_warm'), 0)
              FROM session_usage s
              ORDER BY s.total_cost DESC
              LIMIT 10",
@@ -807,7 +810,8 @@ fn daily_summary_on(conn: &Connection, since_secs: i64) -> Result<Vec<UsageDaily
     // 只有保温、没有回合的日子补一行。
     let mut warm_stmt = conn
         .prepare(
-            "SELECT date(ts, 'unixepoch'), COALESCE(SUM(cost), 0) FROM usage_warm WHERE ts >= ?1 GROUP BY 1 ORDER BY 1",
+            // 只认 cache_warm（评审 B2-4），同 warm_totals_on
+            "SELECT date(ts, 'unixepoch'), COALESCE(SUM(cost), 0) FROM usage_warm WHERE ts >= ?1 AND kind = 'cache_warm' GROUP BY 1 ORDER BY 1",
         )
         .map_err(|e| e.to_string())?;
     let warm_rows: Vec<(String, f64)> = warm_stmt
@@ -1202,6 +1206,37 @@ mod tests {
         assert_eq!(daily[0].input_tokens, 0);
         assert!((daily[0].cost - 0.0).abs() < 1e-9);
         assert!((daily[0].warm_cost - 0.5).abs() < 1e-9);
+    }
+
+    /// v0.10.1 评审 B2-4：保温的汇总只认 kind == "cache_warm" 的行。引擎把 `pi.appendUsage()`
+    /// 开放给了扩展（示例 kind "subagent"）——那种用量哪怕落在了 usage_warm 表里（历史遗留 /
+    /// 未来类别），也不得以「保温花费」的名义进会话行、累计、按日汇总。
+    #[test]
+    fn warm_totals_only_count_cache_warm_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        // 一笔回合分段（撑起 session_usage 的会话行）+ 一笔真保温 + 一笔别的 kind
+        record_segment_on(&conn, "jishu-self", "s1", &seg(100, 50)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", &warm(98_000, 12, 0.0042)).unwrap();
+        conn.execute(
+            "INSERT INTO usage_warm (session_id, agent_id, ts, kind, input_tokens, cost)
+             VALUES ('s1', 'jishu-self', 1700000000, 'subagent', 5000, 9.99)",
+            [],
+        )
+        .unwrap();
+        // 会话行：只有真保温那一笔
+        let row = read_on(&conn, "s1").unwrap();
+        assert_eq!(row.warm_count, 1);
+        assert_eq!(row.warm_input, 98_000);
+        assert!((row.warm_cost - 0.0042).abs() < 1e-9);
+        // 累计
+        let totals = totals_on(&conn).unwrap();
+        assert_eq!(totals.warm_count, 1);
+        assert!((totals.warm_cost - 0.0042).abs() < 1e-9);
+        // 按日：保温各天加起来只有真保温那一笔（别的 kind 9.99 不进保温列）
+        let daily = daily_summary_on(&conn, 0).unwrap();
+        let warm_all: f64 = daily.iter().map(|day| day.warm_cost).sum();
+        assert!((warm_all - 0.0042).abs() < 1e-9);
     }
 
     /// 老库（v2，没有 usage_warm 表）打开时补上这张表：旧数据不动、历史条目不回填。

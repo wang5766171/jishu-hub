@@ -1,14 +1,17 @@
-//! v0.10.1 需求1 D11 甲：会话里的四类「花费 / 损失」提示。
+//! v0.10.1 需求1 D11 甲：会话里的四类「花费 / 损失」提示——**判定逻辑**（本适配器的私有知识）。
 //!
 //! 缓存未命中 / 保温花费 / 压缩花费 / 推理丢失。引擎（pi）只在它自己的**终端界面**里算这四类
 //! （`modes/interactive/interactive-mode.ts`），开关 `settings.notices.*` 也只在那里被消费；hub 走的是
 //! RPC 通道，界面上从来没有这四类。你定了 D11 甲：在 hub 的会话里也显示，开关跟着做。
 //!
 //! 做法：**照引擎的规则在这里移植一份判定，直播和历史喂同一段代码**。
-//! - 直播：`pi_rpc_runtime` 的连接循环把引擎事件交给 [`notices_from_pi_event`]，得出 [`SessionNotice`]，
-//!   以 `NormalizedEvent::Notice` 交给前端；
+//! - 直播：transport 经适配器契约（`TransportAdapter::session_notice_source`，R1-14）把引擎事件交给
+//!   [`NoticeTracker`]，得出的 [`SessionNotice`] 以 `NormalizedEvent::Notice` 交给前端；
 //! - 历史：`pi_session` 读会话文件时把条目交给同一个 [`NoticeTracker`]，得出的提示作为内容块
 //!   挂在它所属的那条消息上（重开会话时还在）。
+//!
+//! 纯数据类型（`SessionNotice` / `NoticeKind` / `NoticeSwitches`）是共享契约，定义在
+//! `crate::session`（评审 R1-14：共享层不得反过来引用适配器目录），这里经 re-export 引用。
 //!
 //! 规则（都来自引擎，改这里之前先看 `core/cache-stats.ts` 和 interactive-mode.ts 的四个 `maybeShow…`）：
 //! - **缓存未命中**：这一条回复「本来该从缓存读到的 token」= 上一条请求的提示大小和这一条提示大小取小，
@@ -26,8 +29,11 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+// 评审 R1-14：纯数据类型挪到了共享层（crate::session）。re-export 让适配器内的老引用
+// （pi_session、config、本文件）路径不变；共享层不反向依赖这里。
+pub use crate::session::{NoticeKind, NoticeSwitches, SessionNotice};
 
 /// 缓存断点粒度的噪声：一条回复少读到的 token 不超过这个数不算未命中（引擎 `NOISE_FLOOR_TOKENS`）。
 const NOISE_FLOOR_TOKENS: u64 = 1024;
@@ -63,99 +69,21 @@ const REASONING_DROP_DIAGNOSTICS: [(&str, &str, &str, [&str; 2]); 2] = [
     ),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NoticeKind {
-    CacheMiss,
-    CacheWarming,
-    CompactionCost,
-    ReasoningDrop,
-}
-
-/// 一条提示。字段按类取用，用不上的不序列化（前端按下标读）。
-///
-/// - 缓存未命中：`tokens`（重新计费的 token 数）、`cost`（多花的钱，美元）、`idle_ms`（离上一条请求多久）、
-///   `model_changed`；
-/// - 保温花费：`cost`、`note`（引擎给这次保温的注解，有才带）；
-/// - 压缩花费：`tokens`（计费的 token 数）、`cost`（不到 1 分钱时界面不写钱，数据照带）；
-/// - 推理丢失：`provider`、`tokens`（丢了几个）、`noun`（丢的是什么，单数 / 复数，引擎给的英文词）、`reasons`。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SessionNotice {
-    pub kind: NoticeKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cost: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub idle_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_changed: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub noun: Option<[String; 2]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reasons: Vec<String>,
-}
-
-impl SessionNotice {
-    fn new(kind: NoticeKind) -> Self {
-        Self {
-            kind,
-            tokens: None,
-            cost: None,
-            idle_ms: None,
-            model_changed: None,
-            provider: None,
-            noun: None,
-            note: None,
-            reasons: Vec::new(),
-        }
-    }
-
-    /// 连着两次保温合成一条：钱累加。引擎的终端界面只在「上一条就是保温提示、注解也一样」时合并，
-    /// 这里的调用方（历史装载、直播）各自按这个条件调。
-    pub fn merge_warm(&mut self, next: &SessionNotice) {
-        self.cost = Some(self.cost.unwrap_or(0.0) + next.cost.unwrap_or(0.0));
-    }
-}
-
-/// 四个开关。键名和引擎设置里的 `notices.*` 一样；缺的、不是布尔的都当关（引擎默认也全关）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct NoticeSwitches {
-    pub cache_misses: bool,
-    pub cache_warming: bool,
-    pub compaction_costs: bool,
-    pub reasoning_drops: bool,
-}
-
-impl NoticeSwitches {
-    /// 从一份设置（`load_jishu_config` 的结果，或任何 JSON 对象）里读四个开关。
-    pub fn from_settings(settings: &Value) -> Self {
-        let flag = |key: &str| {
-            settings
-                .get(NOTICES_SETTING_KEY)
-                .and_then(|notices| notices.get(key))
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        };
-        Self {
-            cache_misses: flag("cacheMisses"),
-            cache_warming: flag("cacheWarming"),
-            compaction_costs: flag("compactionCosts"),
-            reasoning_drops: flag("reasoningDrops"),
-        }
-    }
-
-    pub fn is_on(self, kind: NoticeKind) -> bool {
-        match kind {
-            NoticeKind::CacheMiss => self.cache_misses,
-            NoticeKind::CacheWarming => self.cache_warming,
-            NoticeKind::CompactionCost => self.compaction_costs,
-            NoticeKind::ReasoningDrop => self.reasoning_drops,
-        }
+/// 从一份设置（`load_jishu_config` 的结果，或任何 JSON 对象）里读四个开关。
+/// 键名和引擎设置里的 `notices.*` 一样；缺的、不是布尔的都当关（引擎默认也全关）。
+pub fn switches_from_settings(settings: &Value) -> NoticeSwitches {
+    let flag = |key: &str| {
+        settings
+            .get(NOTICES_SETTING_KEY)
+            .and_then(|notices| notices.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    NoticeSwitches {
+        cache_misses: flag("cacheMisses"),
+        cache_warming: flag("cacheWarming"),
+        compaction_costs: flag("compactionCosts"),
+        reasoning_drops: flag("reasoningDrops"),
     }
 }
 
@@ -267,7 +195,7 @@ impl NoticeTracker {
                 let mut notice = SessionNotice::new(NoticeKind::ReasoningDrop);
                 notice.tokens = Some(drop.count as u64);
                 notice.provider = Some(drop.provider.to_string());
-                notice.noun = Some(drop.noun.iter().map(|n| n.to_string()).collect::<Vec<_>>().try_into().unwrap());
+                notice.noun = Some(drop.noun.map(str::to_string));
                 notice.reasons = drop.reasons.clone();
                 notices.push(notice);
             }
@@ -485,16 +413,16 @@ pub fn notices_from_pi_event(event_type: &str, event: &Value, tracker: &mut Noti
             tracker.observe_compaction(usage).into_iter().collect()
         }
         "entry_appended" => {
-            let entry = event.get("entry");
-            let is_warm = entry
-                .and_then(|entry| entry.get("type"))
-                .and_then(Value::as_str)
-                == Some("usage")
-                && entry.and_then(|entry| entry.get("kind")).and_then(Value::as_str) == Some("cache_warm");
-            if !is_warm {
-                return Vec::new();
+            // 保温条目：type 是 "usage" 且 kind 是 "cache_warm"；别的条目不推进（评审 B2-12：
+            // 判定和取值一步完成，不先 is_warm 再 unwrap 取回同一个值）。
+            let entry = event.get("entry").filter(|entry| {
+                entry.get("type").and_then(Value::as_str) == Some("usage")
+                    && entry.get("kind").and_then(Value::as_str) == Some("cache_warm")
+            });
+            match entry {
+                Some(entry) => tracker.observe_warm(entry).into_iter().collect(),
+                None => Vec::new(),
             }
-            tracker.observe_warm(entry.unwrap()).into_iter().collect()
         }
         _ => Vec::new(),
     }
@@ -564,6 +492,18 @@ pub fn tracker_at_end_of_session(session_id: &str) -> NoticeTracker {
         .unwrap_or_default()
 }
 
+/// 适配器契约（评审 R1-14）：transport 经 `TransportAdapter::session_notice_source` 拿判定入口，
+/// 直播的每条引擎事件经这里喂给跟踪器。
+impl crate::agent::SessionNoticeJudger for NoticeTracker {
+    fn observe_event(
+        &mut self,
+        event_type: &str,
+        event: &Value,
+    ) -> Vec<SessionNotice> {
+        notices_from_pi_event(event_type, event, self)
+    }
+}
+
 /// 把一条提示接到一串内容块的末尾。连着的两次保温合成一条（钱累加）——引擎的终端界面只在
 /// 「上一条就是保温提示、注解也一样」时合并，这里按同样的条件。直播和历史都从这里接。
 pub fn append_notice(blocks: &mut Vec<crate::session::ContentBlock>, notice: SessionNotice) {
@@ -600,18 +540,6 @@ pub fn has_notices(messages: &[crate::session::Message]) -> bool {
         .any(|message| message.content.iter().any(|block| matches!(block, crate::session::ContentBlock::Notice { .. })))
 }
 
-/// 直播：这次得出的提示里，开关开着的做成事件发给界面。关着的只是不发，跟踪器已经推进过了。
-pub fn notice_events(
-    notices: Vec<SessionNotice>,
-    switches: NoticeSwitches,
-) -> Vec<crate::agent::normalized::NormalizedEvent> {
-    notices
-        .into_iter()
-        .filter(|notice| switches.is_on(notice.kind))
-        .map(|notice| crate::agent::normalized::NormalizedEvent::Notice { notice })
-        .collect()
-}
-
 /// 写进设置之前的 `notices`：null（删除）或对象；四个键出现了就得是布尔。别的键不在这里认——
 /// 引擎自己有它的校验。
 pub fn validate_notices_settings(value: &Value) -> Result<(), String> {
@@ -634,7 +562,7 @@ pub fn validate_notices_settings(value: &Value) -> Result<(), String> {
 /// 现在的四个开关（读设置文件；读不到、读坏了都当全关）。
 pub fn notice_switches_now() -> NoticeSwitches {
     super::config::load_jishu_config()
-        .map(|config| NoticeSwitches::from_settings(&config))
+        .map(|config| switches_from_settings(&config))
         .unwrap_or_default()
 }
 
@@ -642,6 +570,23 @@ pub fn notice_switches_now() -> NoticeSwitches {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// v0.10.1 评审 B2-12：生产路径禁止 `unwrap()` / `expect()`（DEVELOP_READ「Rust」一节）。
+    /// 源码守卫：`#[cfg(test)]` 之前的判定代码里一处都不许有。修前有两处（定长转换、
+    /// 「上一步已确认 Some」的取值），虽推演不会 panic，但规矩是规矩。
+    #[test]
+    fn production_code_has_no_unwrap_or_expect() {
+        let src = include_str!("session_notices.rs");
+        let production = src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("tests 模块标记必须在文件里");
+        let hits = production.matches(".unwrap()").count() + production.matches(".expect(").count();
+        assert_eq!(
+            hits, 0,
+            "生产代码里有 {hits} 处 unwrap/expect（测试里那些不在此列）"
+        );
+    }
 
     /// 引擎的用量对象（形状照 pi-ai 的 `Usage`）：提示一共 `prompt` 个 token，其中从缓存读到 `cached` 个——
     /// 读缓存每个 0.000001 美元，其余按输入算、每个 0.0001 美元。输出和缓存写是 0。
@@ -939,59 +884,36 @@ mod tests {
 
     #[test]
     fn switches_are_read_leniently_from_the_engine_settings() {
-        assert_eq!(NoticeSwitches::from_settings(&json!({})), NoticeSwitches::default());
-        let switches = NoticeSwitches::from_settings(&json!({ "notices": { "cacheMisses": true, "compactionCosts": "yes", "cacheWarming": 1 } }));
+        assert_eq!(switches_from_settings(&json!({})), NoticeSwitches::default());
+        let switches = switches_from_settings(&json!({ "notices": { "cacheMisses": true, "compactionCosts": "yes", "cacheWarming": 1 } }));
         assert!(switches.cache_misses);
         assert!(!switches.compaction_costs && !switches.cache_warming && !switches.reasoning_drops);
         assert!(NoticeSwitches::is_on(switches, NoticeKind::CacheMiss));
         assert!(!NoticeSwitches::is_on(switches, NoticeKind::CompactionCost));
         // 四个各自独立
-        let all = NoticeSwitches::from_settings(
+        let all = switches_from_settings(
             &json!({ "notices": { "cacheMisses": true, "cacheWarming": true, "compactionCosts": true, "reasoningDrops": true } }),
         );
         for (key, kind) in NOTICE_KEYS {
             assert!(all.is_on(kind), "{key}");
         }
-        let drops_only = NoticeSwitches::from_settings(&json!({ "notices": { "reasoningDrops": true } }));
+        let drops_only = switches_from_settings(&json!({ "notices": { "reasoningDrops": true } }));
         assert!(drops_only.reasoning_drops);
         assert!(!drops_only.cache_misses && !drops_only.cache_warming && !drops_only.compaction_costs);
         // 登记表里每个键只管它自己那一类
         for (key, kind) in NOTICE_KEYS {
             let mut settings = json!({ "notices": {} });
             settings["notices"][key] = json!(true);
-            let switches = NoticeSwitches::from_settings(&settings);
+            let switches = switches_from_settings(&settings);
             for (_, other) in NOTICE_KEYS {
                 assert_eq!(switches.is_on(other), other == kind, "{key} → {other:?}");
             }
         }
         // 写在顶上的同名键不是开关
-        assert!(!NoticeSwitches::from_settings(&json!({ "cacheMisses": true })).cache_misses);
+        assert!(!switches_from_settings(&json!({ "cacheMisses": true })).cache_misses);
         assert_eq!(
             NOTICE_KEYS.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
             ["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"]
-        );
-    }
-
-    #[test]
-    fn wire_shape_only_carries_the_fields_a_notice_uses() {
-        let mut miss = SessionNotice::new(NoticeKind::CacheMiss);
-        miss.tokens = Some(50_000);
-        miss.cost = Some(4.95);
-        miss.idle_ms = Some(10_000);
-        miss.model_changed = Some(false);
-        let wire = serde_json::to_value(&miss).unwrap();
-        assert_eq!(
-            wire,
-            json!({ "kind": "cache_miss", "tokens": 50_000, "cost": 4.95, "idle_ms": 10_000, "model_changed": false })
-        );
-        assert_eq!(serde_json::from_value::<SessionNotice>(wire).unwrap(), miss);
-        // 保温花费只有钱（和注解）：别的键不该出现
-        let mut warm = SessionNotice::new(NoticeKind::CacheWarming);
-        warm.cost = Some(0.05);
-        warm.note = Some("context above threshold".to_string());
-        assert_eq!(
-            serde_json::to_value(&warm).unwrap(),
-            json!({ "kind": "cache_warming", "cost": 0.05, "note": "context above threshold" })
         );
     }
 
@@ -1231,10 +1153,14 @@ mod tests {
         let event = json!({ "type": "message_end", "message": reply });
         let notices = notices_from_pi_event("message_end", &event, &mut tracker);
         assert_eq!(notices.len(), 2);
-        // 默认全关：一条都不发
-        assert!(notice_events(notices.clone(), NoticeSwitches::default()).is_empty());
+        // 默认全关：一条都不发（映射在共享层 NormalizedEvent::notice_events）
+        assert!(crate::agent::normalized::NormalizedEvent::notice_events(
+            notices.clone(),
+            NoticeSwitches::default()
+        )
+        .is_empty());
         // 只开推理丢失：只发它
-        let events = notice_events(
+        let events = crate::agent::normalized::NormalizedEvent::notice_events(
             notices,
             NoticeSwitches {
                 reasoning_drops: true,

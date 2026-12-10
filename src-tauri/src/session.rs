@@ -85,11 +85,91 @@ pub enum ContentBlock {
     PhaseDivider { phase: String, title: String },
     /// v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失），
     /// 挂在它所属的那条消息上。不是引擎存的——直播时按引擎事件算出来，重开会话时从会话文件里
-    /// 重新算一遍，两处是同一段判定（`agent::jishu_self::session_notices`）。
+    /// 重新算一遍，两处是同一段判定（判定在支持该能力的适配器里，经适配器契约接进通道）。
     #[serde(rename = "notice")]
-    Notice {
-        notice: crate::agent::jishu_self::session_notices::SessionNotice,
-    },
+    Notice { notice: SessionNotice },
+}
+
+/// 一条「花费 / 损失」提示的类别（v0.10.1 需求1 D11 甲）。线上取值 snake_case。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    CacheMiss,
+    CacheWarming,
+    CompactionCost,
+    ReasoningDrop,
+}
+
+/// 一条提示。字段按类取用，用不上的不序列化（前端按下标读）。
+///
+/// - 缓存未命中：`tokens`（重新计费的 token 数）、`cost`（多花的钱，美元）、`idle_ms`（离上一条请求多久）、
+///   `model_changed`；
+/// - 保温花费：`cost`、`note`（引擎给这次保温的注解，有才带）；
+/// - 压缩花费：`tokens`（计费的 token 数）、`cost`（不到 1 分钱时界面不写钱，数据照带）；
+/// - 推理丢失：`provider`、`tokens`（丢了几个）、`noun`（丢的是什么，单数 / 复数，引擎给的英文词）、`reasons`。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionNotice {
+    pub kind: NoticeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noun: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+}
+
+impl SessionNotice {
+    pub fn new(kind: NoticeKind) -> Self {
+        Self {
+            kind,
+            tokens: None,
+            cost: None,
+            idle_ms: None,
+            model_changed: None,
+            provider: None,
+            noun: None,
+            note: None,
+            reasons: Vec::new(),
+        }
+    }
+
+    /// 连着两次保温合成一条：钱累加。引擎的终端界面只在「上一条就是保温提示、注解也一样」时合并，
+    /// 判定方（历史装载、直播）各自按这个条件调。
+    pub fn merge_warm(&mut self, next: &SessionNotice) {
+        self.cost = Some(self.cost.unwrap_or(0.0) + next.cost.unwrap_or(0.0));
+    }
+}
+
+/// 四个开关。缺的、不是布尔的都当关（引擎默认也全关）；判定不受开关影响——开关只决定画不画。
+/// 键名和引擎设置里 `notices.*` 的对应关系（怎么从设置里读出来）是适配器的私有知识，
+/// 判定方经适配器契约拿现成的 [`NoticeSwitches`]。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct NoticeSwitches {
+    pub cache_misses: bool,
+    pub cache_warming: bool,
+    pub compaction_costs: bool,
+    pub reasoning_drops: bool,
+}
+
+impl NoticeSwitches {
+    pub fn is_on(self, kind: NoticeKind) -> bool {
+        match kind {
+            NoticeKind::CacheMiss => self.cache_misses,
+            NoticeKind::CacheWarming => self.cache_warming,
+            NoticeKind::CompactionCost => self.compaction_costs,
+            NoticeKind::ReasoningDrop => self.reasoning_drops,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1220,6 +1300,47 @@ mod tests {
         assert!(!is_interaction_tool_name("Read"));
         assert!(!is_interaction_tool_name("Write"));
         assert!(!is_interaction_tool_name("bash"));
+    }
+
+    /// v0.10.1 需求1 D11 甲：Notice 的线上形状——只带这一类用得到的字段（用不上的键不出现），
+    /// kind snake_case；反序列化回同一个值。判定方在适配器那边，线上形状钉在这里（类型所在地）。
+    #[test]
+    fn notice_wire_shape_only_carries_the_fields_it_uses() {
+        let mut miss = SessionNotice::new(NoticeKind::CacheMiss);
+        miss.tokens = Some(50_000);
+        miss.cost = Some(4.95);
+        miss.idle_ms = Some(10_000);
+        miss.model_changed = Some(false);
+        let wire = serde_json::to_value(&miss).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({ "kind": "cache_miss", "tokens": 50_000, "cost": 4.95, "idle_ms": 10_000, "model_changed": false })
+        );
+        assert_eq!(serde_json::from_value::<SessionNotice>(wire).unwrap(), miss);
+        // 保温花费只有钱（和注解）：别的键不该出现
+        let mut warm = SessionNotice::new(NoticeKind::CacheWarming);
+        warm.cost = Some(0.05);
+        warm.note = Some("context above threshold".to_string());
+        assert_eq!(
+            serde_json::to_value(&warm).unwrap(),
+            serde_json::json!({ "kind": "cache_warming", "cost": 0.05, "note": "context above threshold" })
+        );
+        // 开关按类别各自独立、默认全关
+        let all = NoticeSwitches {
+            cache_misses: true,
+            cache_warming: true,
+            compaction_costs: true,
+            reasoning_drops: true,
+        };
+        for kind in [
+            NoticeKind::CacheMiss,
+            NoticeKind::CacheWarming,
+            NoticeKind::CompactionCost,
+            NoticeKind::ReasoningDrop,
+        ] {
+            assert!(all.is_on(kind));
+            assert!(!NoticeSwitches::default().is_on(kind));
+        }
     }
 
     #[test]

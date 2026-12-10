@@ -540,17 +540,16 @@ pub fn save_jishu_config(config: &serde_json::Value) -> Result<(), Box<dyn std::
     write_config_patch(config, false)
 }
 
-fn write_config_patch(
+/// v0.10.1 评审 B2-11：保温模式和四类提示开关的校验——键级补丁和整文件写入**同一个标准**
+///（各写入口都过这里）。对传进来的这份 JSON 逐键看：`cacheWarming` 出现且非 null 就必须是
+/// 三个合法值之一；`notices` 出现就必须是「对象、四个键各是布尔」（null = 删除，放行）。
+fn validate_cache_warming_and_notices(
     config: &serde_json::Value,
-    model_levels_in_patch: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let patch = config
-        .as_object()
-        .ok_or("config must be a JSON object for key-level patching")?;
-    // v0.10.1 需求1 C-4：保温模式只认 pi 的三个值。写错值 pi 会退回它自己的默认（idle），
-    // 和界面上选的对不上——在落盘之前拦住（这一步在任何读写之前，不留半截文件）。
-    // null = 删除该键（恢复 hub 默认），照旧放行。
-    if let Some(mode) = patch.get(CACHE_WARMING_KEY) {
+    // 保温模式只认 pi 的三个值。写错值 pi 会退回它自己的默认（idle），和界面上选的对不上
+    // ——在落盘之前拦住（这一步在任何读写之前，不留半截文件）。null = 删除该键（恢复
+    // hub 默认），照旧放行。
+    if let Some(mode) = config.get(CACHE_WARMING_KEY) {
         if !mode.is_null() && stored_cache_warming_in(config).is_none() {
             return Err(format!(
                 "保温模式只能是 {}（收到的是 {mode}）",
@@ -559,11 +558,21 @@ fn write_config_patch(
             .into());
         }
     }
-    // v0.10.1 需求1 D11 甲：四类提示的开关（`notices`）只认「对象、四个键各是布尔」——写坏了引擎读
-    // 设置会出错。同样在落盘之前拦住；null = 删除，照旧放行。
-    if let Some(notices) = patch.get(super::session_notices::NOTICES_SETTING_KEY) {
+    // 四类提示的开关（`notices`）只认「对象、四个键各是布尔」——写坏了引擎读设置会出错。
+    if let Some(notices) = config.get(super::session_notices::NOTICES_SETTING_KEY) {
         super::session_notices::validate_notices_settings(notices)?;
     }
+    Ok(())
+}
+
+fn write_config_patch(
+    config: &serde_json::Value,
+    model_levels_in_patch: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let patch = config
+        .as_object()
+        .ok_or("config must be a JSON object for key-level patching")?;
+    validate_cache_warming_and_notices(config)?;
     let path = jishu_config_path()?;
     super::paths::assert_write_stays_in_test_home(&path);
     if let Some(parent) = path.parent() {
@@ -690,12 +699,17 @@ pub(super) fn retire_in_raw(content: &str) -> Result<String, Box<dyn std::error:
 }
 
 /// **整文件写入的唯一落盘口**：恢复备份、导入、原始编辑保存、启动清理四条通道都走它，落盘前把退役键
-/// 剔掉（v0.10.0 需求6 装包后反馈第 4 条）。退役规则原先只在键级合并那一处执行，整文件写入绕过它：
-/// 恢复一份升级前的备份、或导入旧导出，磁盘上就重新出现全局的默认思考档位——界面读的是剔过的视图
-/// （模型页全显示「默认」），Pi 读的是磁盘原文（所有没单独设的模型按旧全局档位跑），看不见却在生效，
-/// 一直持续到下一次经合并的保存。
+/// 剔掉（v0.10.0 需求6 装包后反馈第 4 条）；保温模式和 notices 过同一个校验（评审 B2-11——修前只有
+/// 键级补丁那条路拦，从整文件通道写进一个不认识的保温模式时界面按 hub 默认显示、签名按默认算，引擎
+/// 却按它自己的默认跑）。退役规则原先只在键级合并那一处执行，整文件写入绕过它：恢复一份升级前的
+/// 备份、或导入旧导出，磁盘上就重新出现全局的默认思考档位——界面读的是剔过的视图（模型页全显示
+/// 「默认」），Pi 读的是磁盘原文（所有没单独设的模型按旧全局档位跑），看不见却在生效，一直持续到
+/// 下一次经合并的保存。启动清理通道写回的是文件里已有的内容（不新增值），带不合法值的老文件在这里
+/// 被拒时保持原样（清理静默跳过，`ensure_retired_keys_gone` 吞错不动盘）。
 fn write_whole_jishu_config(content: &str) -> Result<(), Box<dyn std::error::Error>> {
     let content = retire_in_raw(content)?;
+    let value: serde_json::Value = serde_json::from_str(&content)?;
+    validate_cache_warming_and_notices(&value)?;
     let dst = jishu_config_path()?;
     super::paths::assert_write_stays_in_test_home(&dst);
     if let Some(parent) = dst.parent() {
@@ -989,6 +1003,94 @@ mod tests {
         // null = 删键：回到全关
         super::write_config_patch(&json!({"notices": null}), false).unwrap();
         assert_eq!(notice_switches_now(), NoticeSwitches::default());
+
+        // 真实的文件一字未动
+        let real_after = (
+            std::fs::read(&real_settings).ok(),
+            std::fs::read(&real_mcp).ok(),
+        );
+        assert!(
+            real_after == real_before,
+            "真实的设置文件在测试期间变了：要么这条测试没隔离干净，要么恰好有别的进程在写它"
+        );
+    }
+
+    /// v0.10.1 评审 B2-11：保温模式和 notices 的校验**整文件写入口也要过**——同一个标准。
+    /// 修前只有键级补丁那条路（`write_config_patch`）拦；原始编辑保存、导入、恢复备份走
+    /// `write_whole_jishu_config`（整文件写入的唯一落盘口），写进一个不认识的保温模式时
+    /// 界面按 hub 默认显示、签名按默认算，引擎却按它自己的默认（空闲也保温）跑。
+    /// 隔离、闸门、核对真实文件都和上面两条同一个做法。
+    #[test]
+    fn whole_file_writes_pass_the_same_cache_warming_and_notices_validation() {
+        use serde_json::json;
+        let real_settings = super::jishu_config_path().unwrap();
+        let real_mcp = super::super::paths::standard_global_mcp_path().unwrap();
+        let real_before = (
+            std::fs::read(&real_settings).ok(),
+            std::fs::read(&real_mcp).ok(),
+        );
+        let home = super::super::paths::use_temp_home_for_test();
+        super::super::paths::assert_writes_stay_in_temp_home(home.path());
+        let on_disk = || -> serde_json::Value {
+            std::fs::read_to_string(super::jishu_config_path().unwrap())
+                .expect("设置文件这时已经落盘")
+                .parse()
+                .unwrap()
+        };
+
+        // 原始编辑保存：不合法的保温模式 / 开关都拦住，文件一字不落
+        for bad in [
+            json!({"cacheWarming": "sometimes", "theme": "dark"}),
+            json!({"notices": {"cacheMisses": "yes"}}),
+            json!({"notices": "yes"}),
+        ] {
+            let err = super::save_raw_jishu_config(&bad.to_string())
+                .expect_err("整文件写入也要拦不合法的值");
+            let text = err.to_string();
+            assert!(
+                text.contains("保温模式") || text.contains("notices"),
+                "错误要说清是哪一组：{text}"
+            );
+            assert!(
+                !super::jishu_config_path().unwrap().exists(),
+                "被拦住时不能留下文件：{bad}"
+            );
+        }
+
+        // 合法的整文件：照常落盘
+        super::save_raw_jishu_config(&json!({"cacheWarming": "off", "theme": "dark"}).to_string())
+            .unwrap();
+        assert_eq!(on_disk()["cacheWarming"], json!("off"));
+
+        // 导入：带不合法值的导出文件拦在落盘前
+        let import_path = home.path().join("export-with-bad-warming.json");
+        std::fs::write(
+            &import_path,
+            json!({"cacheWarming": "sometimes"}).to_string(),
+        )
+        .unwrap();
+        super::import_jishu_config(import_path.to_str().unwrap())
+            .expect_err("导入也要拦不合法的保温模式");
+        assert_eq!(
+            on_disk()["cacheWarming"],
+            json!("off"),
+            "导入被拦时磁盘上还是上一次合法的内容"
+        );
+
+        // 恢复备份：备份文件里带不合法值拦住；合法的照常恢复
+        let backup_path = super::jishu_backup_dir().unwrap().join("settings_20990101_000000.json");
+        std::fs::create_dir_all(super::jishu_backup_dir().unwrap()).unwrap();
+        std::fs::write(&backup_path, json!({"cacheWarming": "idle"}).to_string()).unwrap();
+        super::restore_jishu_backup(backup_path.to_str().unwrap()).unwrap();
+        assert_eq!(on_disk()["cacheWarming"], json!("idle"));
+        std::fs::write(&backup_path, json!({"notices": {"reasoningDrops": 1}}).to_string()).unwrap();
+        super::restore_jishu_backup(backup_path.to_str().unwrap())
+            .expect_err("恢复备份也要拦不合法的开关");
+        assert_eq!(
+            on_disk()["cacheWarming"],
+            json!("idle"),
+            "被拦的恢复不得动磁盘"
+        );
 
         // 真实的文件一字未动
         let real_after = (

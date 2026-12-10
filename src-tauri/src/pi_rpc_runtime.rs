@@ -72,6 +72,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tauri::Manager as _;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
 use tokio::sync::Mutex as TokioMutex;
@@ -148,6 +149,16 @@ pub fn spawn_pi_rpc_session(
     on_finish: impl FnOnce() + Send + 'static,
     on_session_resolved: impl Fn(&str) + Send + Sync + 'static,
 ) -> AcpControl {
+    // v0.10.1 评审 R1-14：四类提示的判定入口经适配器契约拿——共享层对 agent 的感知只经
+    // registry 查询，运行时不引用任何具体适配器的内部模块。锁内只查登记簿拿句柄，不做 IO；
+    // 查完立刻放锁。先于 emitter 构造（tauri_event_emitter 接收 app 所有权）。
+    let notice_source = {
+        |app: &tauri::AppHandle, agent_id: &str| {
+            let state = app.try_state::<std::sync::Mutex<crate::AppState>>()?;
+            let s = state.lock().ok()?;
+            s.registry.get(agent_id).and_then(|agent| agent.session_notice_source())
+        }
+    }(&app, &agent_id);
     // v0.9.5 需求2 测试期：日志中心桥发射器需借用 app——先于 emitter 构造
     //（tauri_event_emitter 接收 app 所有权）。
     let devlog = dev_log_emitter(&app);
@@ -172,6 +183,7 @@ pub fn spawn_pi_rpc_session(
         resolved_session_prompt_injection,
         thinking_pref,
         auto_compaction_pref,
+        notice_source,
         on_finish,
         on_session_resolved,
     )
@@ -188,6 +200,8 @@ fn spawn_pi_rpc_session_inner(
     resolved_session_prompt_injection: Option<ResolvedSessionPromptInjection>,
     thinking_pref: Option<String>,
     auto_compaction_pref: Option<bool>,
+    // v0.10.1 评审 R1-14：四类提示的判定来源（适配器契约；None = 不产生这类提示）。
+    notice_source: Option<std::sync::Arc<dyn crate::agent::SessionNoticeSource>>,
     on_finish: impl FnOnce() + Send + 'static,
     on_session_resolved: impl Fn(&str) + Send + Sync + 'static,
 ) -> AcpControl {
@@ -280,6 +294,7 @@ fn spawn_pi_rpc_session_inner(
             turn_active_for_loop,
             &on_session_resolved,
             child_pid,
+            notice_source,
         )
         .await;
         if let Some(pid) = child_pid {
@@ -483,6 +498,27 @@ const PI_STATE_HANDSHAKE_BUDGET: Duration = Duration::from_secs(150);
 /// 握手等待进度日志步长。
 const PI_STATE_HANDSHAKE_LOG_STEP: Duration = Duration::from_secs(30);
 
+/// v0.10.1 需求1 D11 甲 / 评审 R1-14 + B2-2：四类提示的判定状态从会话文件末尾接上。
+/// 判定入口经适配器契约拿（运行时不引用任何适配器模块）；整份会话文件的读取与逐行
+/// 解析放阻塞线程池（B2-2）——异步连接循环只 await 结果。契约缺席（该 agent 不产生
+/// 这类提示）或判定任务失败：返回 None，会话照常，只是没有提示。
+async fn spawn_notice_judger(
+    notice_source: &Option<std::sync::Arc<dyn crate::agent::SessionNoticeSource>>,
+    session_id: &str,
+) -> Option<Box<dyn crate::agent::SessionNoticeJudger>> {
+    let source = notice_source.as_ref()?.clone();
+    let session_id = session_id.to_string();
+    let joined = tokio::task::spawn_blocking(move || source.tracker_at_end_of_session(&session_id))
+        .await;
+    match joined {
+        Ok(judger) => Some(judger),
+        Err(err) => {
+            log::warn!("四类提示判定任务失败（本会话不再提示）: {err}");
+            None
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn pi_rpc_connection_loop(
     emit: AcpEventEmit,
@@ -500,6 +536,8 @@ async fn pi_rpc_connection_loop(
     turn_active: Arc<AtomicBool>,
     on_session_resolved: &(dyn Fn(&str) + Send + Sync),
     child_pid: Option<u32>,
+    // v0.10.1 评审 R1-14：四类提示的判定来源（适配器契约）。None = 不产生这类提示。
+    notice_source: Option<std::sync::Arc<dyn crate::agent::SessionNoticeSource>>,
 ) -> Result<(), String> {
     // v0.9.8 评审修复轮 R1-1：首条 prompt 携带的防丢账身份（与消息同体
     // 传入——prompt 真正写入 stdin 时按它结算入口账）。R2：用户原文一并
@@ -645,11 +683,11 @@ async fn pi_rpc_connection_loop(
         let mut guard = acp_session_id.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(session_id.clone());
     }
-    // v0.10.1 需求1 D11 甲：四类提示的跟踪器。开播前先把这场会话文件从头走一遍——重开会话之后的第一条
+    // v0.10.1 需求1 D11 甲：四类提示的判定状态。开播前先把这场会话文件从头走一遍——重开会话之后的第一条
     // 回复也判得了未命中（引擎的终端界面每次也是从整个会话算）。之后按引擎事件往前推；判定和重开会话时
-    // 读会话文件是同一段（session_notices）。
-    let mut notice_tracker =
-        crate::agent::jishu_self::session_notices::tracker_at_end_of_session(&session_id);
+    // 读会话文件是同一段。判定入口经适配器契约拿（评审 R1-14）；会话文件可能不小（线性增长），
+    // 整份读 + 逐行解析放阻塞线程池，不占异步工作线程（评审 B2-2）。
+    let mut notice_judger = spawn_notice_judger(&notice_source, &session_id).await;
     // v0.9.5 四轮评审 P2-1（B2 收尾）：resolve（pending 幂等 id → pi 真实
     // id）时迁移挂起应答键——登记（chat.rs respond 传 resolve 后的 id）与
     // 消费（循环内 session_id）都用真实 id；不迁移则退出清扫的 pending 键
@@ -1757,8 +1795,9 @@ async fn pi_rpc_connection_loop(
                                                         migrate_auto_answer_key(&session_id, new_id);
                                                     }
                                                     session_id = new_id.to_string();
-                                                    // 换了一场会话：四类提示的跟踪器也从新会话的文件接上
-                                                    notice_tracker = crate::agent::jishu_self::session_notices::tracker_at_end_of_session(new_id);
+                                                    // 换了一场会话：四类提示的判定状态也从新会话的文件接上
+                                                    //（经适配器契约拿 + 阻塞线程池，同开播前那一步）
+                                                    notice_judger = spawn_notice_judger(&notice_source, new_id).await;
                                                     {
                                                         let mut guard = acp_session_id
                                                             .lock()
@@ -1941,23 +1980,23 @@ async fn pi_rpc_connection_loop(
                             .unwrap_or_default();
                         let events = normalize_pi_agent_event(&msg, context_window, &mut steer_texts);
                         // v0.10.1 需求1 D11 甲：四类提示（缓存未命中 / 推理丢失跟在助手回复后，压缩花费
-                        // 跟在分隔线后，保温花费随保温条目到）。判定照引擎的规则在这里算，和重开会话时读
-                        // 会话文件是同一段；开关开着的才发（有提示才去读设置）。
-                        let events = {
-                            let notices = crate::agent::jishu_self::session_notices::notices_from_pi_event(
-                                event_type,
-                                &msg,
-                                &mut notice_tracker,
-                            );
-                            if notices.is_empty() {
-                                events
-                            } else {
-                                with_notice_events(
-                                    events,
-                                    notices,
-                                    crate::agent::jishu_self::session_notices::notice_switches_now(),
-                                )
+                        // 跟在分隔线后，保温花费随保温条目到）。判定照引擎的规则在适配器契约后面算
+                        //（评审 R1-14：运行时不引用适配器模块），和重开会话时读会话文件是同一段；
+                        // 开关开着的才发（有提示才去读设置）。
+                        let events = match notice_judger.as_mut() {
+                            Some(judger) => {
+                                let notices = judger.observe_event(event_type, &msg);
+                                if notices.is_empty() {
+                                    events
+                                } else {
+                                    let switches = notice_source
+                                        .as_ref()
+                                        .map(|source| source.switches_now())
+                                        .unwrap_or_default();
+                                    with_notice_events(events, notices, switches)
+                                }
                             }
+                            None => events,
                         };
 
                         // v0.8.0 需求10：回合用量按【分段】入 SQLite（记录类

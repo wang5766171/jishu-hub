@@ -215,10 +215,10 @@ pub enum NormalizedEvent {
         title: String,
     },
     /// v0.10.1 需求1 D11 甲：一行「花费 / 损失」提示（缓存未命中 / 保温花费 / 压缩花费 / 推理丢失），
-    /// 接在它所属的内容后面：助手回复之后、压缩分隔线之后、保温条目到达时。判定在
-    /// `agent::jishu_self::session_notices`，和重开会话时读会话文件是同一段；开关关着的类不发。
+    /// 接在它所属的内容后面：助手回复之后、压缩分隔线之后、保温条目到达时。判定在支持该能力的
+    /// 适配器里（经适配器契约接进通道），和重开会话时读会话文件是同一段；开关关着的类不发。
     Notice {
-        notice: crate::agent::jishu_self::session_notices::SessionNotice,
+        notice: crate::session::SessionNotice,
     },
     /// v0.8.0 需求10：上下文压缩状态（pi compaction_start / compaction_end）。
     /// active=true 进行中（GUI 在会话区显示「压缩中」指示）；false 结束——
@@ -296,6 +296,19 @@ impl NormalizedEvent {
         }
         let (visible, _) = crate::agent::internal_prompts::extract_tool_snapshot(text);
         (!visible.trim().is_empty()).then(|| NormalizedEvent::UserMessage { content: visible })
+    }
+
+    /// v0.10.1 需求1 D11 甲：判定得出的提示做成事件——开关开着的才发，关着的只是不发。
+    /// 纯共享类型之间的映射（提示类型与开关都在 session.rs），不认识任何具体适配器。
+    pub fn notice_events(
+        notices: Vec<crate::session::SessionNotice>,
+        switches: crate::session::NoticeSwitches,
+    ) -> Vec<NormalizedEvent> {
+        notices
+            .into_iter()
+            .filter(|notice| switches.is_on(notice.kind))
+            .map(|notice| NormalizedEvent::Notice { notice })
+            .collect()
     }
 }
 

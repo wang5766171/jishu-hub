@@ -187,14 +187,19 @@ pub(crate) fn pi_compaction_record(
 /// v0.10.1 需求1 C-2：从 pi 的 `entry_appended` 里认出保温用量条目。
 ///
 /// pi 为了让提示缓存不过期，会另外发调用，并以 `appendUsage` 往会话落盘里写一条
-/// `type: "usage"` 的条目（现在只有 cache_warmer 用它，kind 是 `cache_warm`）。
-/// 别的条目（消息、换模型…）、回合事件、没有带用量数字的用量条目都不是这一类。
+/// `type: "usage"`、`kind: "cache_warm"` 的条目。引擎把 `pi.appendUsage()` 开放给了扩展
+///（文档里的示例 kind 是 `"subagent"`）——**只认 `kind == "cache_warm"`**（评审 B2-4），
+/// 别的 kind 的用量不得以「保温花费」的名义进看板。除此外，别的条目（消息、换模型…）、
+/// 回合事件、没有带用量数字的用量条目都不是这一类。
 /// 用量数字按 pi 上报的原值取，缓存读取/写入单列——保温的输入大头通常落在缓存读取上。
 pub(crate) fn pi_warm_usage(
     event: &serde_json::Value,
 ) -> Option<crate::usage_store::WarmUsage> {
     let entry = event.get("entry")?;
     if entry.get("type").and_then(|v| v.as_str()) != Some("usage") {
+        return None;
+    }
+    if entry.get("kind").and_then(|v| v.as_str()) != Some("cache_warm") {
         return None;
     }
     let usage = entry.get("usage")?;
@@ -277,15 +282,16 @@ pub(crate) fn book_pi_usage(
     }
 }
 
-/// v0.10.1 需求1 D11 甲：一条引擎事件的归一化结果，加上这次得出的四类提示事件（开关开着的才发）。
+/// v0.10.1 需求1 D11 甲：一条引擎事件的归一化结果，加上这次得出的四类提示事件（开关开着的才发，
+/// 映射在共享层 `NormalizedEvent::notice_events`——评审 R1-14：传输层不引用适配器模块）。
 /// 压缩结束时归一化的结果是「终态分隔线 + 压缩结束状态」：提示排在两者之间——状态一到，界面上这条
 /// 纯压缩的流就收了，排在它后面收不到；压缩花费正好画在分隔线下面，和重开会话时读出来的一样。
 pub(crate) fn with_notice_events(
     mut events: Vec<crate::agent::normalized::NormalizedEvent>,
-    notices: Vec<crate::agent::jishu_self::session_notices::SessionNotice>,
-    switches: crate::agent::jishu_self::session_notices::NoticeSwitches,
+    notices: Vec<crate::session::SessionNotice>,
+    switches: crate::session::NoticeSwitches,
 ) -> Vec<crate::agent::normalized::NormalizedEvent> {
-    let mut notices = crate::agent::jishu_self::session_notices::notice_events(notices, switches);
+    let mut notices = crate::agent::normalized::NormalizedEvent::notice_events(notices, switches);
     if notices.is_empty() {
         return events;
     }

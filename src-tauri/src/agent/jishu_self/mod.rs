@@ -964,8 +964,8 @@ pub(crate) fn resolve_jishu_cli_binary() -> Result<PathBuf, String> {
 }
 
 use crate::agent::traits::{
-    AgentManifest, ConfigAdapter, EventNormalizer, ProjectAdapter, SessionAdapter, TerminalAdapter,
-    TransportAdapter,
+    AgentManifest, ConfigAdapter, EventNormalizer, ProjectAdapter, SessionAdapter,
+    SessionNoticeSource, TerminalAdapter, TransportAdapter,
 };
 // JISHU_AGENT_VERSION_START (auto-updated by upgrade-version.mjs)
 pub const PI_AGENT_VERSION: &str = "1.8.0-15";
@@ -2209,6 +2209,23 @@ mod mcp_tests {
     }
 }
 
+/// 四类提示判定契约的适配器侧实现（v0.10.1 D11 甲 / 评审 R1-14）：零状态、按会话号现算——
+/// transport 每次开播 / fork 各拿一个接续用的判定状态，开关在发提示前现读设置。
+struct NoticeSource;
+
+impl SessionNoticeSource for NoticeSource {
+    fn tracker_at_end_of_session(
+        &self,
+        session_id: &str,
+    ) -> Box<dyn crate::agent::SessionNoticeJudger> {
+        Box::new(session_notices::tracker_at_end_of_session(session_id))
+    }
+
+    fn switches_now(&self) -> crate::session::NoticeSwitches {
+        session_notices::notice_switches_now()
+    }
+}
+
 impl TransportAdapter for JishuSelfAgent {
     fn transport_surface(&self) -> crate::agent::TransportSurface {
         crate::agent::TransportSurface::PiRpc
@@ -2217,6 +2234,13 @@ impl TransportAdapter for JishuSelfAgent {
     /// v0.10.1 需求2：会话级 git 工作树的引擎侧落点（实现在 `pi_worktree`）。
     fn as_worktree_sessions(&self) -> Option<&dyn WorktreeSessionAdapter> {
         Some(self)
+    }
+
+    /// v0.10.1 需求1 D11 甲 / 评审 R1-14：四类「花费 / 损失」提示的判定来源——适配器契约的唯一接线点。
+    /// 判定规则、会话文件落点、开关的设置键都在本适配器目录里（`session_notices`）；
+    /// transport 运行时只认契约，不引用适配器模块。
+    fn session_notice_source(&self) -> Option<std::sync::Arc<dyn SessionNoticeSource>> {
+        Some(std::sync::Arc::new(NoticeSource))
     }
 
     fn build_chat_command(&self, req: ChatRequest) -> tokio::process::Command {

@@ -1273,6 +1273,7 @@ log(JSON.stringify(msg));
         None,
         None,
         None,
+        None,
         move || finished_clone.store(true, std::sync::atomic::Ordering::SeqCst),
         |_sid: &str| {},
     );
@@ -1415,6 +1416,7 @@ send({ type: 'agent_end' });
         None,
         None,
         None,
+        None,
         || {},
         |_sid: &str| {},
     );
@@ -1440,6 +1442,125 @@ send({ type: 'agent_end' });
     control.shutdown().await;
     crate::pending_messages::drop_session("fake-ledger-session");
     crate::pending_messages::drop_session(entry_key);
+}
+
+/// v0.10.1 评审 R1-14 + B2-2（假引擎端到端）：四类提示的判定经适配器契约接进连接循环——
+/// 保温条目到达时（开关开着）有一条保温花费事件。判定来源是测试里自装的桩（模拟「任何一个
+/// 支持该契约的适配器」，跟踪器/开关的判定本身用真适配器的实现喂），连接循环对桩的用法和
+/// 对真适配器完全一致；开播前接续会话文件的那一步在阻塞线程池里跑（B2-2），不占异步循环。
+/// 判定入口直调适配器模块的旧写法没有这条通路（把循环里的 judger 去掉，此用例必红）。
+#[tokio::test]
+async fn notice_judgements_reach_the_stream_through_the_adapter_contract() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 提示契约回归测试");
+        return;
+    }
+    let _guard = crate::agent::manifest::env_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // 注意：脚本内禁用反斜杠转义（同其它假 pi 用例）。
+    let script = r#"
+const NL = String.fromCharCode(10);
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + NL);
+rl.on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.type === 'get_state') {
+send({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'fake-notice-session', model: { contextWindow: 200000 } } });
+  } else if (msg.type === 'prompt') {
+send({ type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
+send({ type: 'agent_start' });
+send({ type: 'entry_appended', entry: { type: 'usage', kind: 'cache_warm', provider: 'probe', model: 'm',
+  usage: { input: 0, output: 1, cacheRead: 20000, cacheWrite: 0, cost: { input: 0, output: 0.0001, cacheRead: 0.02, cacheWrite: 0, total: 0.0201 } } } });
+send({ type: 'agent_end' });
+  }
+});
+"#;
+    let child = tokio::process::Command::new("node")
+        .arg("-e")
+        .arg(script)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn fake pi");
+
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<crate::session::SessionNotice>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_clone = seen.clone();
+    let emit: crate::acp_runtime::AcpEventEmit = std::sync::Arc::new(
+        move |events: &[crate::agent::normalized::NormalizedEvent], _sid: &str| {
+            let mut guard = seen_clone.lock().unwrap();
+            for event in events {
+                if let crate::agent::normalized::NormalizedEvent::Notice { notice } = event {
+                    guard.push(notice.clone());
+                }
+            }
+        },
+    );
+
+    // 桩：跟踪器/开关用真适配器的判定（行为与真适配器一致），来源本身是本测试的——
+    // 连接循环只认契约，不知道也不需要知道判定来自哪里。
+    struct StubSource;
+    impl crate::agent::SessionNoticeSource for StubSource {
+        fn tracker_at_end_of_session(
+            &self,
+            _session_id: &str,
+        ) -> Box<dyn crate::agent::SessionNoticeJudger> {
+            Box::new(crate::agent::jishu_self::session_notices::NoticeTracker::default())
+        }
+        fn switches_now(&self) -> crate::session::NoticeSwitches {
+            crate::session::NoticeSwitches {
+                cache_warming: true,
+                ..crate::session::NoticeSwitches::default()
+            }
+        }
+    }
+
+    let control = super::spawn_pi_rpc_session_inner(
+        emit,
+        super::noop_dev_log_emitter(),
+        "jishu-self".to_string(),
+        "pending-notice-contract-test".to_string(),
+        child,
+        Some("hello".to_string().into()),
+        None,
+        None,
+        None,
+        Some(std::sync::Arc::new(StubSource)),
+        || {},
+        |_sid: &str| {},
+    );
+
+    // 保温花费事件到达（10s 上限）
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let warm = loop {
+        let hit = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|notice| notice.kind == crate::session::NoticeKind::CacheWarming)
+            .cloned();
+        if let Some(notice) = hit {
+            break notice;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "契约桩给出的保温花费没到界面：{:?}",
+            seen.lock().unwrap()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert!((warm.cost.unwrap() - 0.0201).abs() < 1e-9);
+    // 只开保温：别的类一条都没有
+    assert!(
+        seen.lock().unwrap().iter().all(|notice| notice.kind == crate::session::NoticeKind::CacheWarming),
+        "开关关着的类不该发：{:?}",
+        seen.lock().unwrap()
+    );
+
+    control.shutdown().await;
+    crate::pending_messages::drop_session("pending-notice-contract-test");
 }
 
 async fn node_available() -> bool {
@@ -1569,6 +1690,7 @@ if (mode === 'cancel') {
         "jishu-self".to_string(),
         format!("compact-{mode}-test"),
         child,
+        None,
         None,
         None,
         None,
@@ -2078,6 +2200,7 @@ impl FakePi {
             session.to_string(),
             child,
             first,
+            None,
             None,
             None,
             None,
@@ -3691,6 +3814,7 @@ async fn run_dying_session_as(stderr_lines: &[String], exit_code: i32) -> (Vec<S
         None,
         None,
         None,
+        None,
         move || finished_clone.store(true, std::sync::atomic::Ordering::SeqCst),
         |_sid: &str| {},
     );
@@ -4082,12 +4206,41 @@ fn book_pi_usage_books_turn_segments_and_warm_apart() {
     );
 }
 
+/// v0.10.1 评审 B2-4：保温记账只认 kind == "cache_warm" 的用量条目。引擎把 `pi.appendUsage()`
+/// 开放给了扩展（文档里的示例 kind 就是 "subagent"）——装了会调它的扩展，它的用量不得以
+/// 「保温花费」的名义进看板。带用量、type 也对、kind 不是 cache_warm 的条目一律不认。
+#[test]
+fn pi_warm_usage_ignores_usage_entries_of_other_kinds() {
+    let entry = |kind: &str| {
+        serde_json::json!({"type": "entry_appended", "entry": {
+            "type": "usage", "kind": kind, "provider": "p", "model": "m",
+            "usage": {"input": 10, "output": 5, "cacheRead": 2000, "cacheWrite": 0,
+                      "cost": {"input": 0.001, "output": 0.0005, "cacheRead": 0.002, "cacheWrite": 0, "total": 0.0035}}
+        }})
+    };
+    assert!(super::pi_warm_usage(&entry("subagent")).is_none());
+    assert!(super::pi_warm_usage(&entry("")).is_none());
+    // kind 键缺失也不认
+    let mut missing = entry("cache_warm");
+    missing["entry"].as_object_mut().unwrap().remove("kind");
+    assert!(super::pi_warm_usage(&missing).is_none());
+    // book_pi_usage 走的是同一道门：别的 kind 一笔都不记
+    let mut booked = Vec::new();
+    super::book_pi_usage("entry_appended", &entry("subagent"), Some(200_000), |booking| {
+        booked.push(booking);
+    });
+    assert!(booked.is_empty());
+    // 真保温照旧认
+    assert!(super::pi_warm_usage(&entry("cache_warm")).is_some());
+}
+
 /// v0.10.1 需求1 D11 甲：四类提示的事件排在哪（真引擎录的事件流，夹具在 session_notices 那边）。
 /// 压缩的提示跟在终态分隔线后面、「压缩结束」状态之前——状态一到，这条纯压缩的流就收了，排在它后面
 /// 界面收不到；别的提示排在这条事件的归一化结果后面；开关关着的类不发。
 #[test]
 fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
-    use crate::agent::jishu_self::session_notices::{notices_from_pi_event, NoticeSwitches, NoticeTracker};
+    use crate::agent::jishu_self::session_notices::{notices_from_pi_event, NoticeTracker};
+    use crate::session::NoticeSwitches;
     let events: Vec<serde_json::Value> = include_str!("../agent/jishu_self/fixtures/notices-pi-events.jsonl")
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -4144,5 +4297,58 @@ fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
     assert_eq!(
         walk(NoticeSwitches::default()),
         (Vec::<usize>::new(), vec!["phase_divider", "compaction_status"])
+    );
+}
+
+/// v0.10.1 评审 R1-14（P1）：共享层不得引用内建适配器目录，传输层对适配器模块的直调不得超出存量。
+/// 「差异表达的唯一通道」的可操作判据：共享层（session.rs、agent/normalized.rs）直接调用某个内建
+/// adapter 的内部模块即为违规；这里钉两条——
+/// 1. `session.rs`、`agent/normalized.rs` 对 `agent::jishu_self` 的引用是 0 处（Notice 的数据类型
+///    定义在 session.rs 本地，不再指回适配器）；
+/// 2. `pi_rpc_runtime.rs` 对 `agent::jishu_self` 的引用不超过 3 处存量（pi_health 那几处）——
+///    四类提示的判定经适配器契约拿，不许再添直调。
+/// 只读源码文本，不解析语法；这些文件里不写这个测试自己（它读的是别的文件，不会匹配到自己）。
+#[test]
+fn shared_session_and_normalized_layers_have_zero_adapter_references() {
+    for (shared, src) in [
+        ("src/session.rs", include_str!("../session.rs")),
+        ("src/agent/normalized.rs", include_str!("../agent/normalized.rs")),
+    ] {
+        let hits = src.matches("agent::jishu_self").count();
+        assert!(
+            hits == 0,
+            "{shared} 里出现 {hits} 处对内建适配器目录的引用（共享层只认共享类型，应 0 处）"
+        );
+    }
+    let stock = include_str!("../pi_rpc_runtime.rs")
+        .matches("agent::jishu_self")
+        .count();
+    assert!(
+        stock <= 3,
+        "pi_rpc_runtime.rs 对 agent::jishu_self 的直调有 {stock} 处（存量只许 pi_health 那 3 处，不许再加）"
+    );
+}
+
+/// v0.10.1 评审 B2-2：会话文件可能不小（本机最大 0.49MB，线性增长）——四类提示的判定状态在
+/// 开播前和 fork 换会话号后两次「从会话文件末尾接上」，整份读 + 逐行解析放阻塞线程池
+///（`spawn_notice_judger` 内走 `spawn_blocking`），不占异步连接循环的工作线程。
+/// 源码守卫（写法照 `commands/agents.rs` 那条主线程守卫）：两处接线点都在，helper 体里
+/// 真的是阻塞线程池。守卫读的是 pi_rpc_runtime.rs，不会匹配到自己。
+#[test]
+fn session_file_replay_for_notices_runs_on_the_blocking_pool() {
+    let src = include_str!("../pi_rpc_runtime.rs");
+    let call_sites = src.matches("spawn_notice_judger(&notice_source").count();
+    assert_eq!(
+        call_sites, 2,
+        "判定状态的接续点应恰有两处（握手后 + fork 换会话号后），数出来 {call_sites}"
+    );
+    let head = src
+        .split("async fn spawn_notice_judger(")
+        .nth(1)
+        .expect("spawn_notice_judger helper 必须存在");
+    let body = head.split("\n}").next().expect("找到 helper 体");
+    assert!(
+        body.contains(concat!("tokio::task::", "spawn_blocking")),
+        "会话文件的重放必须放阻塞线程池：{body}"
     );
 }
