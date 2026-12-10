@@ -250,6 +250,12 @@ pub(crate) fn pi_warm_usage(
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string),
+        // 条目 id 是账本的防重键（评审 B2-5）：同一个会话里同一个条目再送进来只记一笔。
+        entry_id: entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     })
 }
 

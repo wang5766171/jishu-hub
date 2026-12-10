@@ -2013,9 +2013,14 @@ async fn pi_rpc_connection_loop(
                             UsageBooking::Segment(seg) => {
                                 crate::usage_store::record_segment(&agent_id, &session_id, &seg)
                             }
-                            UsageBooking::Warm(warm) => {
-                                crate::usage_store::record_warm(&agent_id, &session_id, &warm)
-                            }
+                            // 保温带上条目 id 落账（评审 B2-5）：同一个条目重放进来撞唯一索引，
+                            // 一个事件最多记一笔。
+                            UsageBooking::Warm(warm) => crate::usage_store::record_warm_with_entry_id(
+                                &agent_id,
+                                &session_id,
+                                &warm,
+                                warm.entry_id.as_deref(),
+                            ),
                         });
 
                         // v0.9.6 需求6 F3：pi 在 message_end(role=user) 时把用户

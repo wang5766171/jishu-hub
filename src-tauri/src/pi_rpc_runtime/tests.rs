@@ -4145,6 +4145,15 @@ fn pi_warm_usage_reads_cache_warm_entry_appended() {
     assert_eq!(warm.total_tokens, 20_001);
     assert!((warm.total_cost - 0.0201).abs() < 1e-9);
     assert_eq!(warm.note, None);
+    // 条目 id 是账本的防重键（评审 B2-5）：原样带出来
+    assert_eq!(warm.entry_id.as_deref(), Some("00a7e8e4"));
+    let mut no_id = event.clone();
+    no_id["entry"].as_object_mut().unwrap().remove("id");
+    assert_eq!(
+        super::pi_warm_usage(&no_id).expect("没有 id 的保温条目照样认出来").entry_id,
+        None,
+        "条目上没有 id 就是 None，不参与防重"
+    );
 
     // 条目上带的说明（extension override）原样留着
     let mut with_note = event.clone();

@@ -105,6 +105,21 @@ fn test_home() -> Option<PathBuf> {
     TEST_HOME.with(|cell| cell.borrow().clone())
 }
 
+/// 这个线程上换上的临时 home（没换就是 None）。给「拿不到 `home()`、又要分清『换过临时
+/// home』和『没换』」的模块用：用量账本按它取路径——换过的落在临时 home 里；没换的线程
+/// （连接循环跑在 Tauri 的全局运行时上，线程局部的临时 home 盖不到）在测试构建里落到
+/// 进程专属的临时目录，不碰用户真实的 usage.db（2026-12-10 评审修复时查出的老账：之前
+/// 每跑一遍 `cargo test` 都会往真实的账本里写测试数据）。
+#[cfg(test)]
+pub(crate) fn test_home_dir() -> Option<PathBuf> {
+    test_home()
+}
+
+#[cfg(not(test))]
+pub(crate) fn test_home_dir() -> Option<PathBuf> {
+    None
+}
+
 /// 测试里换上临时 home 之后、动任何设置文件之前过的一道闸门：会被写的几份文件都在临时 home 里，
 /// 不在就在写之前红（隔离没盖到的地方，写下去的就是用户真实的文件）。
 #[cfg(test)]

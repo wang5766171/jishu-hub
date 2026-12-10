@@ -81,6 +81,9 @@ pub struct WarmUsage {
     pub total_cost: f64,
     /// pi 在条目上带的说明（比如「extension override」）。
     pub note: Option<String>,
+    /// pi 会话条目的 id（`entry.id`）——保温账本的防重键（评审 B2-5）：同一个会话里
+    /// 同一个条目再送进来只记一笔。条目上没有 id 的是 `None`，不参与防重。
+    pub entry_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
@@ -138,14 +141,31 @@ static LAST_OPEN_FAILURE: Mutex<Option<(std::time::Instant, String)>> = Mutex::n
 /// 又不至于密到每个事件都撞一次 5 秒级的 busy 超时。
 const OPEN_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn db_path() -> Result<PathBuf, String> {
-    // B2-6②（2026-12-09 评审，老账）：home 经 paths 的唯一出口取——原来直接问
-    // `dirs::home_dir()`，测试换上的临时 home 盖不到它，写入点也就没有闸门。
-    // paths 的 home() 只对 jishu_self 内可见（本次修复的文件归属不许改 paths），
-    // 经 pub(crate) 的 agent_root()（= <home>/.jishu-agent）回推 home。
+/// 没换临时 home 的时候账本在哪：正式构建是用户真实的 `<home>/.jishu-hub`。
+#[cfg(not(test))]
+fn unoverridden_ledger_dir() -> Result<PathBuf, String> {
     let agent_root = crate::agent::jishu_self::paths::agent_root().map_err(|e| e.to_string())?;
     let home = agent_root.parent().ok_or("Cannot find home directory")?;
-    let dir = home.join(".jishu-hub");
+    Ok(home.join(".jishu-hub"))
+}
+
+/// 没换临时 home 的时候账本在哪（测试构建）：进程专属的临时目录。线程局部的临时 home 盖不到
+/// 连接循环（它跑在 Tauri 的全局运行时上，不在测试线程里），不这么兜的话每跑一遍 `cargo test`
+/// 都会往用户真实的 usage.db 里写测试数据（2026-12-10 评审修复时查出的老账：真实的库里有
+/// 一千多条测试留下的压缩记录）。
+#[cfg(test)]
+fn unoverridden_ledger_dir() -> Result<PathBuf, String> {
+    Ok(std::env::temp_dir().join(format!("jishu-usage-test-{}", std::process::id())))
+}
+
+fn db_path() -> Result<PathBuf, String> {
+    // B2-6②（2026-12-09 评审，老账）：home 经 paths 取——原来直接问 `dirs::home_dir()`，
+    // 测试换上的临时 home 盖不到它，写入点也就没有闸门。换过临时 home 的线程落在临时
+    // home 里；没换的见 [`unoverridden_ledger_dir`]。
+    let dir = match crate::agent::jishu_self::paths::test_home_dir() {
+        Some(home) => home.join(".jishu-hub"),
+        None => unoverridden_ledger_dir()?,
+    };
     let path = dir.join("usage.db");
     // 写入点过闸（2026-12-09 纪律），放在动文件系统之前：测试换上了临时 home 时，
     // 要写的路径必须落在它里面——隔离被绕开（比如有人改回直问系统 home）就在
@@ -518,17 +538,12 @@ fn record_compaction_on(
 
 /// 记一笔保温用量（v0.10.1 需求1 C-2）：只进 usage_warm 明细，**不动 session_usage**
 /// ——回合成本、回合分段数都不含它；读的时候另外汇总成保温各列。best-effort。
-pub fn record_warm(agent_id: &str, session_id: &str, warm: &WarmUsage) {
-    record_warm_with_entry_id(agent_id, session_id, warm, None)
-}
-
-/// 带条目 id 的写入口（B2-5，2026-12-09 评审）：同一事件（同会话同 entry_id）再写
-/// 进来撞 (session_id, entry_id) 唯一索引被丢弃——一个事件最多记一笔。entry_id 是 pi
-/// 会话条目的 id（`entry.id`，稳定）。没带 id（None）照记：NULL 在唯一索引里互不
-/// 相等，不参与防重——真引擎夹具里连续两条保温的内容完全相同（输出 1 个 token、
-/// 缓存读取同量），不能按内容判重。
-/// 注意：连接循环目前还没把条目 id 接进来（归一化那头没取 `entry.id`，属「需要谁改
-/// 什么」，见评审修复报告），现在全部走 None；接线后改调本函数即可，账本侧已就绪。
+///
+/// 带条目 id（B2-5，2026-12-09 评审）：同一事件（同会话同 entry_id）再写进来撞
+/// (session_id, entry_id) 唯一索引被丢弃——一个事件最多记一笔。entry_id 是 pi 会话条目
+/// 的 id（`entry.id`，稳定），连接循环记账时从归一化结果上原样带过来。没带 id（None）
+/// 照记：NULL 在唯一索引里互不相等，不参与防重——真引擎夹具里连续两条保温的内容
+/// 完全相同（输出 1 个 token、缓存读取同量），不能按内容判重。
 pub fn record_warm_with_entry_id(
     agent_id: &str,
     session_id: &str,
@@ -1004,6 +1019,25 @@ mod tests {
             path,
             home.path().join(".jishu-hub").join("usage.db"),
             "usage.db 要落在临时 home 里（闸门盖得到的地方）：{}",
+            path.display()
+        );
+    }
+
+    /// 没换临时 home 的线程（连接循环跑在 Tauri 的全局运行时上，就是这种线程）：测试构建里
+    /// 账本落在进程专属的临时目录，不在用户真实的 home 下（2026-12-10 评审修复时查出的
+    /// 老账：之前这里的路径就是真实的 `~/.jishu-hub/usage.db`）。
+    #[test]
+    fn db_path_never_points_at_the_real_ledger_in_tests() {
+        let path = db_path().unwrap();
+        let real_ledger_dir = dirs::home_dir().expect("系统 home").join(".jishu-hub");
+        assert!(
+            !path.starts_with(&real_ledger_dir),
+            "测试里的账本不能在用户真实的 hub 目录下：{}",
+            path.display()
+        );
+        assert!(
+            path.starts_with(std::env::temp_dir()),
+            "没换临时 home 时账本要落在临时目录里：{}",
             path.display()
         );
     }
@@ -1530,7 +1564,7 @@ mod tests {
         init_conn(&conn).unwrap();
         // 一笔回合分段（撑起 session_usage 的会话行）+ 一笔真保温 + 一笔别的 kind
         record_segment_on(&conn, "jishu-self", "s1", &seg(100, 50)).unwrap();
-        record_warm_on(&conn, "jishu-self", "s1", &warm(98_000, 12, 0.0042)).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(98_000, 12, 0.0042)).unwrap();
         conn.execute(
             "INSERT INTO usage_warm (session_id, agent_id, ts, kind, input_tokens, cost)
              VALUES ('s1', 'jishu-self', 1700000000, 'subagent', 5000, 9.99)",
@@ -1637,7 +1671,15 @@ mod tests {
                         "segment"
                     }
                     UsageBooking::Warm(warm) => {
-                        record_warm_on(&conn, "jishu-self", "s-real", None, &warm).unwrap();
+                        // 和连接循环的调用点同一个写法：带上条目 id 落账
+                        record_warm_on(
+                            &conn,
+                            "jishu-self",
+                            "s-real",
+                            warm.entry_id.as_deref(),
+                            &warm,
+                        )
+                        .unwrap();
                         "warm"
                     }
                 });
@@ -1661,6 +1703,31 @@ mod tests {
         assert!((totals.total_cost - 2.0012).abs() < 1e-9);
         assert!((totals.warm_cost - 0.0402).abs() < 1e-9);
         assert_eq!(totals.warm_count, 2);
+
+        // 同一条事件流重放一遍（评审 B2-5 的端到端）：两条保温的条目 id 和第一遍一样，撞唯一
+        // 索引被丢弃——保温还是 2 笔、金额不变。回合分段没有防重键，不在这一条里判。
+        for line in include_str!("pi_rpc_runtime/fixtures/pi-rpc-cache-warm.jsonl")
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+        {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+            book_pi_usage(event_type, &event, Some(200_000), |booking| match booking {
+                UsageBooking::Warm(warm) => {
+                    let _ = record_warm_on(
+                        &conn,
+                        "jishu-self",
+                        "s-real",
+                        warm.entry_id.as_deref(),
+                        &warm,
+                    );
+                }
+                UsageBooking::Segment(_) => {}
+            });
+        }
+        let replayed = read_on(&conn, "s-real").unwrap();
+        assert_eq!(replayed.warm_count, 2, "同一个条目重放进来不该再多记一笔");
+        assert!((replayed.warm_cost - 0.0402).abs() < 1e-9);
     }
 
     /// 带自定义停止原因和成本的生成分段（回合花销的用例用）。
