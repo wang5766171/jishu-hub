@@ -281,21 +281,34 @@ pub(crate) fn refuse_removing_bundled(id: &str) -> Option<String> {
     })
 }
 
-/// v0.9.3 需求22 P1：逐次工具审批扩展（自 pi 内置迁主仓部署，零 fork）。
-/// 在 Hub setup hook 调用，每次启动自动确保；v0.10.0 需求6-B 起用户关了就不补。
-pub fn ensure_jishu_tool_approval_extension() {
-    warn_if_unsynced(
-        "hub-ext.tool-approval",
-        sync_bundled_extension("hub-ext.tool-approval"),
-    );
+/// 把登记表里的每一件随包扩展对齐到给定的开关（幂等）；返回没对齐的那些（扩展 id + 原因）。
+/// 按登记表走：往登记表里加了新扩展，这里自动跟上。
+pub(crate) fn sync_bundled_extensions_in(
+    agent_dir: &Path,
+    enabled: &dyn Fn(&str) -> bool,
+) -> Vec<(&'static str, String)> {
+    BUNDLED_EXTENSIONS
+        .iter()
+        .filter_map(|ext| {
+            sync_extension_state(agent_dir, ext, enabled(ext.id))
+                .err()
+                .map(|reason| (ext.id, reason))
+        })
+        .collect()
 }
 
-/// v0.9.3 需求22 P2：工具批次守卫扩展（自 pi harness 内置迁主仓部署，零 fork）。
-pub fn ensure_jishu_batch_guard_extension() {
-    warn_if_unsynced(
-        "hub-ext.batch-guard",
-        sync_bundled_extension("hub-ext.batch-guard"),
-    );
+/// 开机时把登记表里的每一件随包扩展对齐到各自的开关（Hub setup hook 调用；用户关了的那些
+/// 对齐成「不部署」，见模块说明）。对不齐的只记一条告警，不阻断启动。
+///
+/// 只按登记表走，不逐件手写一行：v0.10.1 需求4 真机核对时抓到——新加的「执行者上报结果」
+/// 登记了，开机那一串逐件的 `ensure_*` 调用里却漏了它，工具根本没部署出去。
+pub fn ensure_bundled_extensions() {
+    let Ok(agent_dir) = jishu_agent_dir() else {
+        return;
+    };
+    for (id, reason) in sync_bundled_extensions_in(&agent_dir, &is_bundled_extension_enabled) {
+        warn_if_unsynced(id, Err(reason));
+    }
 }
 
 fn warn_if_unsynced(id: &str, result: Result<(), String>) {
@@ -559,41 +572,6 @@ fn ensure_subagents_runtime_config_in(agent_dir: &Path) {
     }
 }
 
-/// 自动部署 `session-context` 扩展：把当前 session_id 与产物引用格式注入
-/// system prompt（每轮），取代往 user message 拼提示词的旧做法（避免污染
-/// 会话列表名/内容/搜索）。
-pub fn ensure_session_context_extension() {
-    warn_if_unsynced(
-        "hub-ext.session-context",
-        sync_bundled_extension("hub-ext.session-context"),
-    );
-}
-
-/// 自动部署 `html-preview` 扩展（v0.9.2 测试期）：注册 preview_html 工具，
-/// agent 开发 HTML 页面后可主动调用，把文件渲染到 Hub 右侧预览面板。
-pub fn ensure_html_preview_extension() {
-    warn_if_unsynced("html-preview", sync_bundled_extension("html-preview"));
-}
-
-/// v0.10.0 需求2 装包后：主智能体「交动作」的工具扩展（`jishu_action`）。只在主智能体工作目录的
-/// 会话里注册（扩展自己按环境变量认）；用户关了就不补，主智能体回到在回复里写动作块的老写法。
-pub fn ensure_lead_action_extension() {
-    warn_if_unsynced(
-        "hub-ext.lead-action",
-        sync_bundled_extension("hub-ext.lead-action"),
-    );
-}
-
-/// v0.9.5 需求1（原需求26）6b：通用 plugin-invoke 扩展部署（幂等）——读取
-/// hub 物化的 agent-tools.json 动态注册 agent 工具（扩展文件静态，声明数据
-/// 运行时读；启停联动经 materialize_agent_tools 刷新物化面）。
-pub fn ensure_plugin_invoke_extension() {
-    warn_if_unsynced(
-        "hub-ext.plugin-invoke",
-        sync_bundled_extension("hub-ext.plugin-invoke"),
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -711,47 +689,83 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 随包分发的五个单文件扩展：经各 `ensure_*` 的公共落点部署后，扩展
-    /// 文件落盘且 settings.json 含注册条目（重复执行不改写文件）。
+    /// 随包单文件扩展：开机那一遍对齐（按登记表走）之后，登记表里的**每一件**扩展文件落盘、
+    /// 内容就是内嵌源、settings.json 含注册条目；重复执行不改写文件。
+    /// 以前这里是一份手写的五件清单，新加的扩展（主智能体「交动作」、执行者「上报结果」）不在清单里，
+    /// 漏部署也测不出来（v0.10.1 需求4 真机核对时抓到）——现在照登记表逐件核。
     #[test]
     fn bundled_extensions_deploy_and_register() {
         let dir = ext_test_dir("bundled");
-        let bundled = [
-            (
-                "extensions/jishu-tool-approval.ts",
-                JISHU_TOOL_APPROVAL_EXTENSION_TS,
-            ),
-            (
-                "extensions/jishu-batch-guard.ts",
-                JISHU_BATCH_GUARD_EXTENSION_TS,
-            ),
-            (
-                "extensions/session-context.ts",
-                SESSION_CONTEXT_EXTENSION_TS,
-            ),
-            ("extensions/html-preview.ts", HTML_PREVIEW_EXTENSION_TS),
-            ("extensions/plugin-invoke.ts", PLUGIN_INVOKE_EXTENSION_TS),
-        ];
-        for (rel, source) in bundled {
-            assert!(!source.trim().is_empty(), "{rel} 内嵌源为空");
-            ensure_extension_in(&dir, rel, source);
-            assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), source);
+        let reasons = sync_bundled_extensions_in(&dir, &|_: &str| true);
+        assert!(reasons.is_empty(), "没对齐：{reasons:?}");
+        for ext in BUNDLED_EXTENSIONS.iter() {
+            assert!(!ext.source.trim().is_empty(), "{} 内嵌源为空", ext.rel_path);
+            assert_eq!(
+                std::fs::read_to_string(dir.join(ext.rel_path)).unwrap(),
+                ext.source,
+                "{}",
+                ext.id
+            );
             assert!(
-                settings_extensions(&dir).contains(&rel.to_string()),
-                "{rel} 未注册"
+                settings_extensions(&dir).contains(&ext.rel_path.to_string()),
+                "{} 未注册",
+                ext.id
             );
         }
         let between = std::fs::read_to_string(dir.join("settings.json")).unwrap();
-        for (rel, source) in bundled {
-            ensure_extension_in(&dir, rel, source);
-        }
+        assert!(sync_bundled_extensions_in(&dir, &|_: &str| true).is_empty());
         assert_eq!(
             std::fs::read_to_string(dir.join("settings.json")).unwrap(),
             between,
             "二次执行不改写 settings.json"
         );
-        assert_eq!(settings_extensions(&dir).len(), bundled.len());
+        assert_eq!(settings_extensions(&dir).len(), BUNDLED_EXTENSIONS.len());
+        // 执行者「上报结果」在登记表里，也就跟着部署了。
+        assert!(dir.join("extensions/jishu-step-result.ts").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 用户关了其中一件：只那一件不部署、不注册，其余照常（开机那一遍按各自的开关对齐）。
+    #[test]
+    fn startup_sync_keeps_a_disabled_bundled_extension_out_and_deploys_the_rest() {
+        // 目录名别和别的用例撞（并行跑时互相删对方的目录）。
+        let dir = ext_test_dir("bundled-startup-off");
+        let reasons = sync_bundled_extensions_in(&dir, &|id: &str| id != "hub-ext.step-result");
+        assert!(reasons.is_empty(), "没对齐：{reasons:?}");
+        assert!(!dir.join("extensions/jishu-step-result.ts").exists());
+        assert!(!settings_extensions(&dir).contains(&"extensions/jishu-step-result.ts".to_string()));
+        for ext in BUNDLED_EXTENSIONS
+            .iter()
+            .filter(|ext| ext.id != "hub-ext.step-result")
+        {
+            assert!(dir.join(ext.rel_path).exists(), "{} 没部署", ext.id);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 开机那一遍只有一处入口、按登记表走（`ensure_bundled_extensions`）：启动代码里不再逐件手写
+    /// `ensure_*`——逐件写就会漏（v0.10.1 需求4 真机核对时抓到「执行者上报结果」漏部署）。
+    #[test]
+    fn startup_syncs_bundled_extensions_from_the_registry_only() {
+        let setup = include_str!("lib.rs");
+        assert!(
+            setup.contains("extension_deploy::ensure_bundled_extensions()"),
+            "启动代码没有调用按登记表对齐的那一处"
+        );
+        for name in [
+            "ensure_jishu_tool_approval_extension",
+            "ensure_jishu_batch_guard_extension",
+            "ensure_session_context_extension",
+            "ensure_html_preview_extension",
+            "ensure_plugin_invoke_extension",
+            "ensure_lead_action_extension",
+            "ensure_step_result_extension",
+        ] {
+            assert!(
+                !setup.contains(&format!("extension_deploy::{name}(")),
+                "启动代码里又出现了逐件的 {name}：新加扩展会漏，只保留按登记表走的那一处"
+            );
+        }
     }
 
     /// 登记表本身（v0.10.0 需求6-B）：id 稳定且唯一、路径互不相同、源码非空；

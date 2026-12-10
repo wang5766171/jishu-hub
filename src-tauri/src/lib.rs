@@ -332,18 +332,11 @@ pub fn run() {
             // v0.9.5 需求5：自研 request_user_input 扩展下线（能力由 npm 包
             // rpiv-ask-user-question 的 ask_user_question 承接，确认卡链路不变）。
             extension_deploy::retire_request_user_input_extension();
-            // v0.9.3 需求22 P1/P2：审批与批次守卫扩展（自 pi 内置迁移，零 fork）。
-            extension_deploy::ensure_jishu_tool_approval_extension();
-            extension_deploy::ensure_jishu_batch_guard_extension();
-            // 部署 session-context 扩展（session_id 注入 system prompt，取代 user message 注入）
-            extension_deploy::ensure_session_context_extension();
-            // v0.9.2 测试期：部署 html-preview 扩展（preview_html 工具，agent 主动渲染 HTML 预览）
-            extension_deploy::ensure_html_preview_extension();
-            // v0.9.5 需求1 6b：plugin-invoke 扩展部署 + agent-tools 物化
-            //（方向四：agent 按需调用插件动作）。
-            extension_deploy::ensure_plugin_invoke_extension();
-            // v0.10.0 需求2 装包后：主智能体「交动作」的工具扩展（jishu_action）。
-            extension_deploy::ensure_lead_action_extension();
+            // 随包单文件扩展（审批、批次守卫、session-context、html-preview、plugin-invoke、主智能体「交动作」、
+            // 执行者「上报结果」……）：按登记表逐件对齐到各自的开关，用户关了的那些对齐成「不部署」。
+            // 只调用这一处、按登记表走，不逐件手写一行——v0.10.1 需求4 真机核对时抓到：新加的「执行者
+            // 上报结果」登记了，开机这一串逐件的调用里却漏了它，工具根本没部署出去。
+            extension_deploy::ensure_bundled_extensions();
             // v0.9.5 需求5：自研 dispatch_subagent 扩展下线（能力由 npm 包
             // pi-subagents 的 subagent 承接，前台流式工具卡不变）+ pi-subagents
             // 运行时配置（asyncByDefault:false）+ packages 注册与插件启停对齐。
