@@ -1588,7 +1588,12 @@ export const commandCenterCases = [
         // 「步骤不超过 3 个时整页不用滚动」对每一个这样的任务都要成立，不能只看列表里第一个
         //（2026-12-07：只看第一个的时候，排第一的换成一个没产物的任务，这条就从红变绿了）。逐个打开量，哪个要滚都记下来。
         const offenders = [];
-        for (const t of tasks.filter((item) => item.total_steps <= 3)) {
+        // 档案里的任务只增不减（测试建的任务默认留着）：逐个量最多量 10 个，再多的说一声没量到——
+        // 不封顶的话每多一批测试任务这条就慢一截，2026-12-10 已经慢到整条超时。
+        const shortTasks = tasks.filter((item) => item.total_steps <= 3);
+        const SAMPLE = 10;
+        if (shortTasks.length > SAMPLE) ctx.warn(`步骤不超过 3 个的任务有 ${shortTasks.length} 个，只逐个量了前 ${SAMPLE} 个`);
+        for (const t of shortTasks.slice(0, SAMPLE)) {
           await selectTask(ctx, t.id);
           await awaitArtifacts();
           await ctx.app.sleep(500);
@@ -1728,12 +1733,19 @@ export const commandCenterCases = [
       }
       await ctx.shot("CC12-面板");
       // 只显示当前任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」）：
-      // 别的任务（带步骤会话的也一样）不在面板里。标题前 8 个字和当前任务一样的不拿来对照（分不清是谁的）。
-      const shown = (await panel.innerText()) || "";
-      const others = withSessions.slice(1).filter(({ task }) => task.title.slice(0, 8) !== first.task.title.slice(0, 8));
+      // 别的任务（带步骤会话的也一样）不在面板里。按**完整标题**对（空白不计）：只认前 8 个字会撞——测试
+      // 任务的标题、步骤名常常都是「在项目根目录创建…」开头，2026-12-10 就把当前任务自己的步骤名当成了
+      // 别的任务。完整标题出现在当前任务自己的标题或步骤名里的，也不拿来对照（分不清是谁的）。
+      const shown = ((await panel.innerText()) || "").replace(/\s+/g, "");
+      const firstTitle = first.task.title.replace(/\s+/g, "");
+      const own = [firstTitle, ...(await getTask(ctx, first.task.id)).steps.map((step) => step.title.replace(/\s+/g, ""))];
+      const others = withSessions.slice(1).filter(({ task }) => {
+        const title = task.title.replace(/\s+/g, "");
+        return title.length >= 6 && !own.some((text) => text.includes(title) || title.includes(firstTitle));
+      });
       if (others.length) {
         for (const { task } of others) {
-          if (shown.includes(task.title.slice(0, 8))) throw new Error(`任务面板里出现了别的任务「${task.title.slice(0, 16)}」——只应显示当前任务`);
+          if (shown.includes(task.title.replace(/\s+/g, ""))) throw new Error(`任务面板里出现了别的任务「${task.title.slice(0, 16)}」——只应显示当前任务`);
         }
       }
       if ((await panel.locator("[data-panel-other-tasks]").count()) !== 0) throw new Error("任务面板里还有「其他任务」这一块");
