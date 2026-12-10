@@ -203,6 +203,50 @@ describe("外观页 · 主题卡是界面预览（D-5）、回落态（D-4）、
     expect(state.theme.setTheme).not.toHaveBeenCalled();
   });
 
+  it("选中的主题被禁用了、装载器已经回报：这一页那份启用清单还没读到，卡就得置灰不可点——不等第二份确认", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "dark" } }];
+    state.theme = { preference: "session.theme-forest", status: { state: "fallback", reason: "disabled", to: "dark" }, setTheme: vi.fn(), saveError: null };
+    // 启用清单一直读不回来（清单读得不快的时候，装载器的回报先到）。
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_list") return new Promise(() => {});
+      if (cmd === "window_close_behavior_get") return "ask";
+      if (cmd === "load_density") return null;
+      if (cmd === "get_ambient_light") return false;
+      throw new Error(`不该调这个命令：${cmd}`);
+    });
+    render(<AppearancePage />);
+    await waitFor(() => expect(document.querySelector("[data-theme-card-fallback=disabled]")).not.toBeNull());
+    const card = cardNamed("森林");
+    expect(document.querySelector("[data-theme-card-fallback]")?.textContent).toContain("已禁用，当前回落到暗色");
+    // 装载器说它被禁用了：清单没到也不能点
+    expect(card.querySelector("button")?.hasAttribute("disabled")).toBe(true);
+    expect(card.className).toMatch(/\bopacity-70\b/);
+    expect(enableButton()).not.toBeNull();
+  });
+
+  it("选中的主题被禁用了、装载器已经回报：这一页那份启用清单还是旧值（写着启用），以装载器的为准，卡照样不可点", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "dark" } }];
+    state.enabled = new Set(["session.theme-forest"]);
+    state.theme = { preference: "session.theme-forest", status: { state: "fallback", reason: "disabled", to: "dark" }, setTheme: vi.fn(), saveError: null };
+    render(<AppearancePage />);
+    await waitFor(() => expect(document.querySelector("[data-theme-card-fallback=disabled]")).not.toBeNull());
+    await act(async () => {
+      cardNamed("森林").querySelector("button")?.click();
+    });
+    // 被禁用的主题点了也不选
+    expect(state.theme.setTheme).not.toHaveBeenCalled();
+    expect(cardNamed("森林").querySelector("button")?.hasAttribute("disabled")).toBe(true);
+    expect(cardNamed("森林").className).toMatch(/\bopacity-70\b/);
+  });
+
+  it("没选中的主题被禁用了：装载器不管它，只看这一页的启用清单——清单读到「已禁用」，卡置灰不可点、标着已禁用", async () => {
+    state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "light" } }];
+    state.enabled = new Set();
+    render(<AppearancePage />);
+    await waitFor(() => expect(document.querySelector("[data-theme-card-disabled]")).not.toBeNull());
+    expect(cardNamed("森林").querySelector("button")?.hasAttribute("disabled")).toBe(true);
+  });
+
   it("别的被禁用的主题：标着已禁用；点启用就顺带选上它", async () => {
     state.plugins = [{ id: "session.theme-forest", displayNameFallback: "森林", theme: { base: "light" } }];
     render(<AppearancePage />);

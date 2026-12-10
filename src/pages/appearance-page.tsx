@@ -124,7 +124,12 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
   const { t } = useTranslation();
   const introduced = useThemeContrast(plugin.id, plugin.theme.base, css);
   const contrastTitle = introduced.length > 0 ? contrastSummaryText(t, introduced) : undefined;
-  const disabled = enabled === false;
+  // 「这一张卡不可选」有两个来源，谁说它被禁用了都算：这一页自己读的启用清单（没选中的主题只有它知道），
+  // 和装载器对「用户选的那个主题」的回报。装载器已经说它被禁用了，清单还没读到（或者还是旧值、写着启用）
+  // 的时候也得置灰——不能等第二份确认（2026-12-10 真机回归 TH-3：卡上已经写着「已禁用，当前回落到暗色」，
+  // 卡却还能点）。
+  const loaderSaysDisabled = selected && status.state === "fallback" && status.reason === "disabled";
+  const disabled = enabled === false || loaderSaysDisabled;
   const enableButton = (
     <button type="button" data-theme-enable={plugin.id} onClick={onEnable} disabled={busy} className={ENABLE_BUTTON_CLASS}>
       {t("theme.enableTheme")}
