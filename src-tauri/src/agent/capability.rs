@@ -57,6 +57,13 @@ bitflags::bitflags! {
         /// 入口才会把会话带进工作树；引擎侧的落点是角色 [`crate::agent::WorktreeSessionAdapter`]
         ///（`TransportAdapter::as_worktree_sessions`）。能力诚实：别的通道照旧在项目目录里跑。
         const WORKTREE_SESSION = 1 << 38;
+        /// 这家智能体的运行时在**项目目录**里的会话带 `jishu_step_result` 工具（随包扩展
+        /// `hub-ext.step-result` 只在 pi 运行时里注册；任务步骤在项目目录里跑，主智能体工作目录不带）。
+        /// 任务指挥台据此决定跟执行者说「调工具上报结果」还是「在回复末尾写 STEP_RESULT 行」——
+        /// 问能力位，不按智能体身份判断（同 `LEAD_ACTION_TOOL`，DEVELOP_READ §4）。2026-12-10 第四个
+        /// 测试包反馈第 5 条，用户裁决「只有内置 jishu agent 用内部工具，判定按智能体写死，不做能力探测」：
+        /// 写死的位置就是这一位声明。仅 pi 通道声明。
+        const STEP_RESULT_TOOL = 1 << 39;
 
         const CONFIG_GLOBAL        = 1 << 40;
         const CONFIG_PROJECT       = 1 << 41;

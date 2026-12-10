@@ -49,6 +49,12 @@
       "description": "The lead agent's tool for handing actions to the engine in the Command Center (when off, the lead agent writes the actions in its reply instead)"
     }
   },
+  "hub-ext.step-result": {
+    "en": {
+      "display_name": "Executor step reports",
+      "description": "The executor's tool (built-in Jishu agent) for reporting step results to the engine (when off, it writes the result in its reply instead)"
+    }
+  },
   "jishu-cli-guide": {
     "en": {
       "display_name": "jishu CLI guide",

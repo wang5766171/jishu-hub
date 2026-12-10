@@ -966,7 +966,7 @@ impl CommandCenterService {
             }
         }
         let agent_id = super::engine::executor_agent(&step, &task);
-        let prompt = prompts::follow_up_prompt(&step, text);
+        let prompt = prompts::follow_up_prompt(&step, text, self.step_report(&agent_id));
         let _ = self.launch_turn(&step, &agent_id, prompt).await;
     }
 }

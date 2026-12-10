@@ -170,6 +170,27 @@ fn lead_action_tool_probe(
     }
 }
 
+/// 这家智能体当执行者时，它在项目目录里的会话带不带 `jishu_step_result` 工具（2026-12-10 第四个测试包
+/// 反馈第 5 条）：同上面那条判定，问**能力位**（`AgentCapabilities::STEP_RESULT_TOOL`）和随包扩展开没开
+/// （`CommandCenterService::set_step_result_tool_probe`）。用户关了这个扩展就答「不带」，引擎改让执行者
+/// 在回复末尾写 STEP_RESULT 行。
+fn step_result_tool_probe(
+    app: AppHandle,
+) -> impl Fn(&str) -> bool + Send + Sync {
+    move |agent_id: &str| {
+        crate::extension_deploy::is_bundled_extension_enabled("hub-ext.step-result")
+            && registry_of(&app)
+                .ok()
+                .and_then(|registry| {
+                    registry
+                        .require_agent(agent_id)
+                        .ok()
+                        .map(|agent| agent.capabilities().contains(crate::agent::AgentCapabilities::STEP_RESULT_TOOL))
+                })
+                .unwrap_or(false)
+    }
+}
+
 /// 「这家智能体叫什么」（v0.10.1 需求4）：登记簿里它的显示名，和聊天页智能体切换器、指挥台候选清单是同一个
 /// 字段。只读登记簿、不探测；插件重载会换一份登记簿，所以每次现取，不攥着建服务时那一份。叫不出给 `None`。
 fn agent_label_probe(app: AppHandle) -> impl Fn(&str) -> Option<String> + Send + Sync {
@@ -224,6 +245,8 @@ pub(crate) fn setup(app: &AppHandle) {
                 dispatcher_cwd.clone(),
             );
             service.set_lead_action_tool_probe(Arc::new(lead_action_tool_probe(app.clone())));
+            // 执行者怎么报结果（2026-12-10 第四个测试包反馈第 5 条）：同样由这里告诉引擎。
+            service.set_step_result_tool_probe(Arc::new(step_result_tool_probe(app.clone())));
             // 时间线里写到执行者时用显示名（v0.10.1 需求4 分步执行）：引擎不认识任何一家智能体，由这里告诉它。
             service.set_agent_label_probe(Arc::new(agent_label_probe(app.clone())));
             backfill_lead_marks_once(&service);

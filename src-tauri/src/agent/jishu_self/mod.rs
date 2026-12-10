@@ -1023,6 +1023,9 @@ impl AgentManifest for JishuSelfAgent {
             // v0.10.1 需求2：会话可以在 hub 建的 git 工作树里跑，会话记录仍归在项目下
             //（进程的工作目录换成工作树时用 `--session-dir` 把会话存放在项目的目录）。
             | AgentCapabilities::WORKTREE_SESSION
+            // v0.10.1 需求4（2026-12-10 第四个测试包反馈第 5 条）：项目目录里的会话带 `jishu_step_result`
+            // 工具（随包扩展 hub-ext.step-result 只在 pi 运行时里注册）；指挥台按能力位问，不按身份认。
+            | AgentCapabilities::STEP_RESULT_TOOL
     }
 
     fn is_builtin(&self) -> bool {

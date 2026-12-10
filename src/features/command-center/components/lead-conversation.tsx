@@ -13,6 +13,12 @@
  *
  * 人在里面打的字走常规发送入口；引擎在数据层做剩下的事（附任务现状、回合结束按动作块做事、把引擎
  * 自己问分派者的轮次藏起来）——见 `rust:command_center/talk.rs`。
+ *
+ * 从会话发起任务的那句第一句话是引擎替人发的，直播里没有它的用户气泡（2026-12-10 反馈第 4 条）：
+ * 发起时它被记成「待交接的第一句」（`lead-first-message.ts`），这一栏先把它画在最上面；页面自己读到的
+ * 消息里出现了这句话（会话消息缓存是页面读盘的唯一入口）、或引擎照第一句的回复做了事（就地重读会把
+ * 这句话从磁盘带回来），投影就摘掉——之后只出现页面读出来的那一份。第一句没发出去（`talk_failed`）
+ * 也摘掉，不画一条没发出去的话。
  */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,14 +26,24 @@ import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
 import { userFacingError } from "@/lib/user-facing-error";
-import type { Project } from "@/types";
+import type { Message, Project } from "@/types";
+import { UserBubble } from "@/components/sessions/streaming-message";
 import { getLeadSession } from "../api";
 import { CommandCenterContext } from "../use-command-center";
+import {
+  clearPendingLeadFirstMessage,
+  getPendingLeadFirstMessage,
+  usePendingLeadFirstMessage,
+} from "../lead-first-message";
 import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
-import { deleteCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
+import {
+  deleteCachedSessionMessages,
+  getCachedSessionMessages,
+  onCachedSessionMessages,
+} from "@/features/session-kernel/kernel/session-cache";
 
 
 /** 把光标落到这一栏的输入框上（会话页刚挂出来时输入框可能还没渲染：隔几拍再试，最多 12 拍）。
@@ -84,11 +100,30 @@ export function lastHandInSeq(detail: { task: { id: string }; events: Array<{ se
   return last;
 }
 
+/** 这个任务的时间线里最后一笔「引擎照主智能体的回复做了事」的种类（没有 → null）。 */
+function lastHandInKind(detail: { task: { id: string }; events: Array<{ seq: number; kind: string }> } | null | undefined, taskId: string): string | null {
+  if (!detail || detail.task.id !== taskId) return null;
+  let last: { seq: number; kind: string } | null = null;
+  for (const event of detail.events) {
+    if (HAND_IN_KINDS.has(event.kind) && event.seq > (last?.seq ?? 0)) last = { seq: event.seq, kind: event.kind };
+  }
+  return last?.kind ?? null;
+}
+
 // 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
 // 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑，刚选中的会话立刻被清掉。
 const NO_REFRESH = async () => 0;
 const NO_NAMES = async () => ({}) as Record<string, string>;
 const NO_SWITCH = () => {};
+
+/** 「待交接的第一句」的投影：画在与会话列同一条宽度规则里（气泡与直播的用户消息同源，渲染单源）。 */
+function LeadFirstMessageEcho({ text }: { text: string }) {
+  return (
+    <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3" data-lead-first-message="">
+      <UserBubble text={text} />
+    </div>
+  );
+}
 
 export function LeadConversation({
   taskId,
@@ -106,40 +141,60 @@ export function LeadConversation({
   const agentsApi = useContext(AgentContext);
   const cc = useContext(CommandCenterContext);
   const taskStatus = cc?.detail?.task.id === taskId ? cc.detail.task.status : null;
-  // 新方案落地（时间线里多了一笔方案记录 `plan_adopted`）：先清掉这条会话的消息缓存、再重挂会话页（= 重读
-  // 消息），新方案卡片才会出现——引擎出方案那一轮的事件不发给界面，会话页自己不知道消息变了，缓存里还是旧
-  // 消息（装包后第四轮反馈）。记最后一笔的序号而不是笔数：详情里的事件列表是有窗口的，旧的滚出去笔数会变。
-  const planSeq = lastPlanRecordSeq(cc?.detail, taskId);
-  const [loadedSeq, setLoadedSeq] = useState(planSeq);
-  // 会话号在下面读出来（早退之前拿不到）：经 ref 交给上面这个 effect。
-  const sessionIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (planSeq === loadedSeq) return;
-    if (sessionIdRef.current) deleteCachedSessionMessages(sessionIdRef.current);
-    setLoadedSeq(planSeq);
-  }, [planSeq, loadedSeq]);
   // 主智能体交了动作、引擎照着做了（见 lastHandInSeq）：这条会话就地重读一次——不重挂（不闪、不跳位置），
   // 办法是会话页挂上来时登记的。这个任务的第一份详情只用来对齐起点：打开旧任务时不重读。
   const reloadRef = useRef<((sessionId: string | null) => void) | null>(null);
   const registerReload = useCallback((reload: (sessionId: string | null) => void) => {
     reloadRef.current = reload;
   }, []);
+  // 新方案落地（时间线里多了一笔方案记录 `plan_adopted`）：清掉这条会话的消息缓存、就地重读一次——卡片
+  // 落地那一刻就画出来，和一条消息落进来一样，不重挂（重挂是整页刷新的样子；2026-12-10 反馈第 3 条，
+  // 用户：「方案卡片不是自然输出出来的，而是会出现页面的刷新」）。引擎出方案那一轮的事件不发给界面，
+  // 会话页自己不知道消息变了，缓存里还是旧消息——重读把落地的方案换成卡片（数据层读会话时合成）。
+  // 记最后一笔的序号而不是笔数：详情里的事件列表是有窗口的，旧的滚出去笔数会变。
+  const planSeq = lastPlanRecordSeq(cc?.detail, taskId);
+  const [seenPlanSeq, setSeenPlanSeq] = useState(planSeq);
+  // 会话号在下面读出来（早退之前拿不到）：经 ref 交给上面这些 effect。
+  const sessionIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (planSeq === seenPlanSeq) return;
+    if (sessionIdRef.current) {
+      deleteCachedSessionMessages(sessionIdRef.current);
+      reloadRef.current?.(sessionIdRef.current);
+    }
+    setSeenPlanSeq(planSeq);
+  }, [planSeq, seenPlanSeq]);
   const handInSeq = lastHandInSeq(cc?.detail, taskId);
   const [seenHandInSeq, setSeenHandInSeq] = useState(0);
   const handInArmedRef = useRef(false);
+  /** 「发起任务的第一句话」在交动作那次重读之后交接：重读的结果一写进缓存就摘（哪怕里面没有这句话，
+   * 见下面交动作那段；平时的交接是「缓存里读到这句话就摘」）。 */
+  const leadHandoffArmedRef = useRef(false);
   useEffect(() => {
     handInArmedRef.current = false;
+    leadHandoffArmedRef.current = false;
   }, [taskId]);
   useEffect(() => {
     if (cc?.detail?.task.id !== taskId) return;
     if (!handInArmedRef.current) {
       handInArmedRef.current = true;
       setSeenHandInSeq(handInSeq);
+      // 第一句没发出去（talk_failed）：投影摘掉——没有「重读」可言，不画一条没发出去的话。
+      if (lastHandInKind(cc.detail, taskId) === "talk_failed") clearPendingLeadFirstMessage(taskId);
       return;
     }
     if (handInSeq === seenHandInSeq) return;
     setSeenHandInSeq(handInSeq);
-    reloadRef.current?.(sessionIdRef.current);
+    if (reloadRef.current) {
+      reloadRef.current(sessionIdRef.current);
+      // 这一轮结束后重读：第一句已经在磁盘上，随这次重读回到页面。先画的那一份等重读的结果落地
+      //（写进缓存）再摘——落地之前就摘，这句话会空一下。重读回来的消息里要是没有这句话，也摘
+      //（页面此刻显示的就是磁盘上的全部，先画的那份不能比这一轮活得久）。
+      leadHandoffArmedRef.current = true;
+    } else {
+      // 会话页还没挂上，谈不上「重读带回来」：照旧摘掉。
+      clearPendingLeadFirstMessage(taskId);
+    }
   }, [taskId, handInSeq, seenHandInSeq]);
   const [info, setInfo] = useState<LeadSessionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -178,6 +233,48 @@ export function LeadConversation({
     return focusLeadComposer(session_id);
   }, [focusNonce, session_id]);
   sessionIdRef.current = session_id;
+  // 人切走再回来（2026-12-10 反馈第 3 条，用户：「方案输出期间如果切到其他页面，方案输出结束回来，
+  // 方案卡片不会出现」）：指挥台整页重挂时详情直接带着已落地的方案（上面的 effect 对不上「变化」），
+  // 而消息缓存还是切走前读的旧一份——里面没有卡片。缓存里有内容、任务已有落地方案、缓存里却没有
+  // 卡片 ⇒ 这份缓存是方案落地前读的：清掉、就地重读，卡片已经在。缓存里已经有卡片（或还没有方案）
+  // 就不动。放在方案落地那个 effect 之后：它先清缓存，这里看到空缓存就不再重复重读。
+  useEffect(() => {
+    if (!session_id || planSeq === 0) return;
+    const cached = getCachedSessionMessages(session_id);
+    const hasCard =
+      cached !== undefined &&
+      cached.some((message) =>
+        message.content.some((block) => block.type === "text" && block.text.startsWith("```jishu-plan")),
+      );
+    if (cached !== undefined && cached.length > 0 && !hasCard) {
+      deleteCachedSessionMessages(session_id);
+      reloadRef.current?.(session_id);
+    }
+  }, [session_id, planSeq]);
+  // 「待交接的第一句」的交接：页面自己读到的消息里出现了这句话就摘（会话消息缓存是页面读盘的唯一入口，
+  // 页面每次读盘都写它）——之后只出现页面读出来的那一份。缓存写入的那一刻同步摘（onCachedSessionMessages）：
+  // 摘掉和「画出读到的那一份」落在同一次渲染里，两份不会同时出现，中间也不会空一下。
+  const echo = usePendingLeadFirstMessage(taskId);
+  useEffect(() => {
+    if (echo === null || !session_id) return;
+    const text = echo.trim();
+    const handOver = (messages: Message[]) => {
+      const found = messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.content.some((block) => block.type === "text" && block.text.trim() === text),
+      );
+      if (found || leadHandoffArmedRef.current) {
+        leadHandoffArmedRef.current = false;
+        clearPendingLeadFirstMessage(taskId);
+      }
+    };
+    handOver(getCachedSessionMessages(session_id) ?? []);
+    if (getPendingLeadFirstMessage(taskId) === null) return;
+    return onCachedSessionMessages((key, messages) => {
+      if (key === session_id) handOver(messages);
+    });
+  }, [echo, session_id, taskId]);
   const projectName = t("commandCenter.lead.projectName");
   const project = useMemo<Project>(
     () => ({
@@ -228,10 +325,13 @@ export function LeadConversation({
   if (!session_id) {
     // 已有方案却找不到会话：多半是升级前建的任务（那时分派者的会话号没记进档案）。
     return (
-      <div className={centered}>
-        <p className="text-sm leading-relaxed text-muted-foreground" data-lead-no-session>
-          {t(hasPlan ? "commandCenter.lead.sessionMissing" : "commandCenter.lead.noSession")}
-        </p>
+      <div className="flex min-h-0 flex-1 flex-col">
+        {echo !== null && <LeadFirstMessageEcho text={echo} />}
+        <div className={centered}>
+          <p className="text-sm leading-relaxed text-muted-foreground" data-lead-no-session>
+            {t(hasPlan ? "commandCenter.lead.sessionMissing" : "commandCenter.lead.noSession")}
+          </p>
+        </div>
       </div>
     );
   }
@@ -239,20 +339,23 @@ export function LeadConversation({
     <LeadActionStreamShield>
       <LeadTaskContext.Provider value={leadContext}>
         <AgentContext.Provider value={providerValue}>
-          <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
-            <ChatPage
-              key={`${session_id}#${loadedSeq}`}
-              currentProject={project}
-              hideSidebar
-              navigateToSession={session_id}
-              // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
-              includeLeadSessions
-              onRegisterReload={registerReload}
-              onRefresh={NO_REFRESH}
-              sessionNames={sessionNames}
-              refetchNames={NO_NAMES}
-              onSwitchProject={NO_SWITCH}
-            />
+          <div className="flex min-h-0 flex-1 flex-col">
+            {echo !== null && <LeadFirstMessageEcho text={echo} />}
+            <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
+              <ChatPage
+                key={session_id}
+                currentProject={project}
+                hideSidebar
+                navigateToSession={session_id}
+                // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
+                includeLeadSessions
+                onRegisterReload={registerReload}
+                onRefresh={NO_REFRESH}
+                sessionNames={sessionNames}
+                refetchNames={NO_NAMES}
+                onSwitchProject={NO_SWITCH}
+              />
+            </div>
           </div>
         </AgentContext.Provider>
       </LeadTaskContext.Provider>

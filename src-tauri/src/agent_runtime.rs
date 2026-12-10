@@ -67,6 +67,15 @@ pub fn hub_context_envs(
     if is_lead_workspace(project_path) {
         envs.push(("JISHU_LEAD_ACTION_TOOL".to_string(), "1".to_string()));
     }
+    // v0.10.1 需求4 反馈 #5：项目目录里的会话带「上报步骤结果」的工具——随包扩展 jishu-step-result.ts 只在
+    // 带了这个标记的进程里注册 jishu_step_result（任务步骤在项目里跑；主智能体工作目录不带）。同上面那个
+    // 标记一样按目录给、不按智能体认：扩展文件只部署进声明了 `STEP_RESULT_TOOL` 能力位的通道（pi）的
+    // 扩展目录，别家智能体的进程不装载它，标记对它们没有作用。标记按进程给，分不出哪条会话是步骤：
+    // 内置 jishu agent 在项目里的普通对话也看得到这个工具，调了由服务层按会话号回一句「不需要上报」
+    //（不按报错处理，`CommandCenterService::record_step_tool_result`）。
+    if !is_lead_workspace(project_path) {
+        envs.push(("JISHU_STEP_RESULT_TOOL".to_string(), "1".to_string()));
+    }
     envs
 }
 
@@ -1309,7 +1318,32 @@ mod tests {
             keys,
             ["JISHU_AGENT_ID", "JISHU_PROJECT_PATH", "JISHU_SESSION_ID", "JISHU_HUB_HOME", "JISHU_LEAD_ACTION_TOOL"]
         );
-        assert_eq!(super::hub_context_envs("jishu-self", "D:/p", None).len(), 4);
+        assert_eq!(super::hub_context_envs("jishu-self", "D:/p", None).len(), 5);
+    }
+
+    /// v0.10.1 需求4 反馈 #5：项目目录里的会话带「上报步骤结果」的标记（随包扩展 jishu-step-result.ts
+    /// 见到它才注册 jishu_step_result）；主智能体工作目录里不带（分派者不执行步骤）。标记按目录给、
+    /// 不按智能体认（同主智能体「交动作」的标记）：扩展文件只部署进声明了 `STEP_RESULT_TOOL` 能力位的
+    /// 通道，别家智能体的进程不装载它，带不带标记对它们没有作用。
+    #[test]
+    fn only_project_sessions_get_the_step_result_tool_marker() {
+        let _guard = crate::agent::manifest::env_test_lock().lock().unwrap();
+        let lead = super::lead_workspace_dir().to_string_lossy().to_string();
+        let marked = |path: &str| {
+            super::hub_context_envs("jishu-self", path, Some("s1"))
+                .iter()
+                .any(|(key, value)| key == "JISHU_STEP_RESULT_TOOL" && value == "1")
+        };
+        assert!(marked("D:/p"));
+        assert!(!marked(&lead), "主智能体工作目录不带（不执行步骤）");
+        assert!(!marked(&format!("{lead}/")), "结尾斜杠还是主智能体工作目录");
+        assert!(marked(&format!("{lead}-other")), "别的目录照带");
+        // 按目录给、不按智能体认。
+        assert!(
+            super::hub_context_envs("executor-agent", "D:/p", Some("s1"))
+                .iter()
+                .any(|(key, value)| key == "JISHU_STEP_RESULT_TOOL" && value == "1")
+        );
     }
 
     #[tokio::test]

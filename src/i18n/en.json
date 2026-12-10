@@ -2410,7 +2410,12 @@
       "groupEnded": "Finished",
       "involves": "Involves: {{projects}}",
       "involvesMany": "Involves: {{first}} and {{count}} projects in total",
-      "batches": "{{count}} batches"
+      "batches": "{{count}} batches",
+      "cancelEndedHint": "Finished tasks cannot be cancelled",
+      "deleteBlockedHint": "Cancel the running task first — it can be deleted once finished",
+      "deleteConfirmTitle": "Delete this task?",
+      "deleteConfirmBody": "\"{{title}}\" will be deleted along with its steps and records. This cannot be undone.",
+      "deleteConfirmGo": "Delete"
     },
     "start": {
       "title": "What do you want done? Just say it",
@@ -2670,7 +2675,7 @@
       "mode": "View",
       "board": "Board",
       "chat": "Chat",
-      "running": "{{n}} step(s) running",
+      "progress": "Step {{n}} / {{total}}",
       "attention": "Needs you",
       "noTask": "Command Center"
     },

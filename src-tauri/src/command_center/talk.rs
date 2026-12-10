@@ -73,6 +73,10 @@ pub(crate) const ACTION_BLOCK_LANGUAGE: &str = "jishu-action";
 /// 主智能体用来交动作的工具名（随包扩展 `jishu-lead-action.ts` 注册；v0.10.0 需求2 装包后，`00` §24.6）。
 pub(crate) const LEAD_ACTION_TOOL: &str = "jishu_action";
 
+/// 执行者用来上报步骤结果的工具名（随包扩展 `jishu-step-result.ts` 注册；2026-12-10 第四个测试包反馈
+/// 第 5 条：只有内置 jishu agent 用工具上报，其它智能体照旧明文写 STEP_RESULT 行）。
+pub(crate) const STEP_RESULT_TOOL: &str = "jishu_step_result";
+
 /// 主智能体怎么把动作交给引擎。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LeadHandoff {

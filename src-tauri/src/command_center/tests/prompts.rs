@@ -341,7 +341,7 @@ fn executor_prompt_states_the_step_and_the_tier_rule() {
         (Tier::SmartReview, "会由任务分派者处理"),
         (Tier::ManualReview, "会由任务分派者转交用户处理"),
     ] {
-        let prompt = prompts::executor_prompt(&step, &sample_task(tier), "");
+        let prompt = prompts::executor_prompt(&step, &sample_task(tier), "", prompts::StepReport::Text);
         assert!(prompt.contains(needle), "{prompt}");
         assert!(prompt.contains("在 alpha 里实现 POST /login"));
         assert!(prompt.contains("STEP_RESULT: done"));
@@ -350,10 +350,10 @@ fn executor_prompt_states_the_step_and_the_tier_rule() {
         assert!(prompt.contains("有测试"), "验收标准要带给执行者");
         assert!(!prompt.contains("【附注】"));
     }
-    let with_note = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), " 自动重试 ");
+    let with_note = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), " 自动重试 ", prompts::StepReport::Text);
     assert!(with_note.contains("【附注】\n自动重试"));
     // 全托管下不得出现「会由分派者处理」。
-    let full = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), "");
+    let full = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), "", prompts::StepReport::Text);
     assert!(!full.contains("会由任务分派者处理"));
 }
 
@@ -519,13 +519,69 @@ fn review_and_approval_prompts_carry_the_request() {
 #[test]
 fn rework_and_follow_up_prompts_keep_the_completion_convention() {
     let step = sample_step();
-    let rework = prompts::rework_prompt(&step, "缺测试", "补上登录接口的测试");
+    let rework = prompts::rework_prompt(&step, "缺测试", "补上登录接口的测试", prompts::StepReport::Text);
     assert!(rework.contains("补上登录接口的测试"));
     assert!(rework.contains("缺测试"));
     assert!(rework.contains("STEP_RESULT"));
-    let follow = prompts::follow_up_prompt(&step, " 先别动数据库 ");
+    let follow = prompts::follow_up_prompt(&step, " 先别动数据库 ", prompts::StepReport::Text);
     assert!(follow.contains("先别动数据库"));
     assert!(follow.contains("STEP_RESULT"));
+}
+
+// ── 步骤结果上报的措辞（2026-12-10 反馈第 5 条，用户裁决：只有内置 jishu agent 用内部工具上报，其它
+// 智能体照旧明文；判定按智能体写死，不做「这家装没装工具」的探测）。执行者走哪一种由接入层告诉引擎
+// （`StepReport`：能力位 + 随包扩展开没开），提示词不认识任何一家智能体 ──
+
+#[test]
+fn the_tool_variant_reports_by_tool_and_the_text_variant_keeps_the_marker() {
+    let step = sample_step();
+    let task = sample_task(Tier::FullAuto);
+    // 带工具：收尾是调 jishu_step_result 工具上报，不再要求 STEP_RESULT 行；
+    // 工具没调成时要兜底（重试一次，再不行改写明文行），不能把步骤挂死。
+    let tool = prompts::executor_prompt(&step, &task, "", prompts::StepReport::Tool);
+    assert!(tool.contains("jishu_step_result"));
+    assert!(tool.contains("不要在回复里写 STEP_RESULT 行"));
+    assert!(tool.contains("重试一次"));
+    assert!(tool.contains("STEP_RESULT: done"), "兜底写法还留着");
+    assert!(!tool.contains("回复的最后一行必须是下面两行之一"));
+    // 不带工具（其它智能体；用户关了那个扩展时也是这一种）：照旧明文，不提工具。
+    let text = prompts::executor_prompt(&step, &task, "", prompts::StepReport::Text);
+    assert!(!text.contains("jishu_step_result"));
+    assert!(text.contains("回复的最后一行必须是下面两行之一"));
+    assert!(text.contains("STEP_RESULT: done"));
+    assert!(text.contains("STEP_RESULT: blocked — <原因>"));
+}
+
+#[test]
+fn follow_up_family_reminder_follows_the_report_variant() {
+    let step = sample_step();
+    let rework = prompts::rework_prompt(&step, "", "补上测试", prompts::StepReport::Tool);
+    assert!(rework.contains("jishu_step_result 工具上报结果"));
+    assert!(!rework.contains("以 STEP_RESULT 行结束回复"));
+    let resume = prompts::resume_prompt(&step, 90, "换一种做法", prompts::StepReport::Tool);
+    assert!(resume.contains("jishu_step_result 工具上报结果"));
+    let follow = prompts::follow_up_prompt(&step, "先别动数据库", prompts::StepReport::Tool);
+    assert!(follow.contains("jishu_step_result 工具上报结果"));
+    // 明文那一种的三条照旧。
+    for prompt in [
+        prompts::rework_prompt(&step, "", "补上测试", prompts::StepReport::Text),
+        prompts::resume_prompt(&step, 90, "换一种做法", prompts::StepReport::Text),
+        prompts::follow_up_prompt(&step, "先别动数据库", prompts::StepReport::Text),
+    ] {
+        assert!(prompt.contains("以 STEP_RESULT 行结束回复"), "{prompt}");
+        assert!(!prompt.contains("jishu_step_result"));
+    }
+}
+
+#[test]
+fn review_prompt_wording_accepts_both_result_forms() {
+    let step = sample_step();
+    let task = sample_task(Tier::SmartReview);
+    let review = prompts::review_prompt(&step, &task, "做完了");
+    // 分派者可能是任何一家：skip 与 blocked 的措辞两种上报方式都认。
+    assert!(review.contains("结果工具上报了 done / blocked"));
+    assert!(review.contains("STEP_RESULT: done / STEP_RESULT: blocked"));
+    assert!(review.contains("结果工具或 STEP_RESULT: blocked 标记"));
 }
 
 #[test]

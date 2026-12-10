@@ -686,10 +686,13 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
   );
 }
 
-function UserBubble({ text, guided }: { text: string; guided?: boolean }) {
-  // v0.9.0 需求3 已知取舍：steer 内联气泡（steer_injected echo 驱动）暂无
-  // toolIds 通道（需 SteerInjected 事件链扩字段，见需求3 02 §五偏离2），
-  // pill 不渲染；引导占位与回放面 pill 正常。
+/**
+ * 用户消息气泡的直播面画法（引导内联与「发起任务的第一句话」的投影共用这一个组件——渲染单源）。
+ * v0.9.0 需求3 已知取舍：steer 内联气泡（steer_injected echo 驱动）暂无
+ * toolIds 通道（需 SteerInjected 事件链扩字段，见需求3 02 §五偏离2），
+ * pill 不渲染；引导占位与回放面 pill 正常。
+ */
+export function UserBubble({ text, guided }: { text: string; guided?: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="w-full flex justify-end" data-user-message="true">

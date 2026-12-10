@@ -150,7 +150,7 @@ impl CommandCenterService {
                         self.launch_turn(
                             &step,
                             &agent_id,
-                            prompts::follow_up_prompt(&step, message),
+                            prompts::follow_up_prompt(&step, message, self.step_report(&agent_id)),
                         )
                         .await
                     }
@@ -195,7 +195,7 @@ impl CommandCenterService {
                 // 回退带租约条件（还是这次领的那个才回退）：别把别人在这几毫秒里刚写的盖掉。
                 self.set_retrying(&step.id, false);
                 let agent_id = executor_agent(&next, &task);
-                let prompt = prompts::follow_up_prompt(&next, message);
+                let prompt = prompts::follow_up_prompt(&next, message, self.step_report(&agent_id));
                 if let Err(e) = self.launch_turn(&next, &agent_id, prompt).await {
                     let lease = next.lease_token.clone();
                     let _ = self

@@ -177,6 +177,30 @@ pub(crate) fn handle_hub_invoke(
             let message = service.record_lead_tool_action(session_id, action)?;
             Ok(serde_json::json!({ "message": message }))
         }
+        // v0.10.1 需求4 反馈 #5（2026-12-10，用户裁决「只有内置 jishu agent 用内部工具上报」）：
+        // 执行者经 jishu_step_result 工具上报步骤结果（随包扩展 jishu-step-result.ts）。是不是在追踪的
+        // 执行者会话、结果认不认得，都在服务里按会话号判；这里只做转发，回执原样进工具结果。
+        "step_result" => {
+            // 用户关了这个扩展：还起着的旧进程里工具还在，这里兜住（同 lead_action 的闸）。
+            if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.step-result") {
+                return Err("「执行者上报结果」已关闭，结果没有报上（在插件中心重新打开即可）".to_string());
+            }
+            let session_id = params
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .ok_or("step_result 参数缺少 session_id")?;
+            let result = params
+                .get("result")
+                .cloned()
+                .ok_or("step_result 参数缺少 result")?;
+            let app = HUB_APP_HANDLE
+                .get()
+                .ok_or("Hub 界面未就绪，结果没有报上")?;
+            let service = crate::commands::command_center::service_of(app)
+                .ok_or("任务指挥台没有启动，结果没有报上")?;
+            let message = service.record_step_tool_result(session_id, result)?;
+            Ok(serde_json::json!({ "message": message }))
+        }
         _ => Err(format!("未知 hub_invoke 命令: {command}")),
     }
 }

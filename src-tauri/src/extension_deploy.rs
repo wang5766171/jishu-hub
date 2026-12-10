@@ -27,6 +27,9 @@ const PLUGIN_INVOKE_EXTENSION_TS: &str = include_str!("../resources/extensions/p
 /// v0.10.0 需求2 装包后（产物中心里多出 `…/dispatcher/nul`）：主智能体「交动作」的工具扩展
 /// （jishu_action；只在主智能体工作目录的会话里注册）。
 const LEAD_ACTION_EXTENSION_TS: &str = include_str!("../resources/extensions/jishu-lead-action.ts");
+/// v0.10.1 需求4（2026-12-10 第四个测试包反馈第 5 条）：内置 jishu agent 执行任务步骤时「上报步骤
+/// 结果」的工具扩展（jishu_step_result；只在项目目录里的会话注册——主智能体不执行步骤）。
+const STEP_RESULT_EXTENSION_TS: &str = include_str!("../resources/extensions/jishu-step-result.ts");
 
 pub(crate) fn jishu_agent_dir() -> Result<PathBuf, String> {
     crate::agent::jishu_self::paths::agent_dir().map_err(|e| e.to_string())
@@ -108,7 +111,7 @@ pub(crate) struct BundledExtension {
     pub source: &'static str,
 }
 
-pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 6] = [
+pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 7] = [
     BundledExtension {
         id: "hub-ext.tool-approval",
         display_name: "工具审批",
@@ -155,6 +158,17 @@ pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 6] = [
         description: "任务指挥台的主智能体把要做的事交给引擎的工具（关了以后，主智能体在回复里直接写出要交给引擎的事）",
         rel_path: "extensions/jishu-lead-action.ts",
         source: LEAD_ACTION_EXTENSION_TS,
+    },
+    // v0.10.1 需求4 反馈 #5：内置 jishu agent 执行任务步骤时上报结果。关了以后它回到「在回复最后一行
+    // 写 STEP_RESULT 行」的老写法（引擎两边都认，见 `command_center::prompts::parse_step_marker`）。
+    // 工具本身只在 hub 给项目目录里的会话打了标记的进程里注册（JISHU_STEP_RESULT_TOOL，见
+    // `agent_runtime::hub_context_envs`）。
+    BundledExtension {
+        id: "hub-ext.step-result",
+        display_name: "执行者上报结果",
+        description: "任务指挥台的执行者（内置 jishu agent）上报步骤结果的工具（关了以后，它在回复里直接写出结果）",
+        rel_path: "extensions/jishu-step-result.ts",
+        source: STEP_RESULT_EXTENSION_TS,
     },
 ];
 
@@ -741,7 +755,7 @@ mod tests {
     }
 
     /// 登记表本身（v0.10.0 需求6-B）：id 稳定且唯一、路径互不相同、源码非空；
-    /// html-preview 复用已有插件 id，其余四件是自己的 hub-ext id。
+    /// html-preview 复用已有插件 id，其余五件是自己的 hub-ext id。
     #[test]
     fn bundled_extension_registry_is_consistent() {
         let mut ids = std::collections::HashSet::new();
@@ -754,8 +768,9 @@ mod tests {
             assert!(!ext.description.trim().is_empty());
         }
         assert!(bundled_extension("html-preview").is_some());
-        assert_eq!(own_bundled_extension_ids().count(), 5);
+        assert_eq!(own_bundled_extension_ids().count(), 6);
         assert!(bundled_extension("hub-ext.lead-action").is_some());
+        assert!(bundled_extension("hub-ext.step-result").is_some());
         assert!(bundled_extension("hub-ext.nope").is_none());
     }
 
