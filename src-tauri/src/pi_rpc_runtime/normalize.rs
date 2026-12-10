@@ -42,13 +42,12 @@ pub(crate) fn pi_turn_usage(
     {
         return None;
     }
+    // 四项都是 0 = 这一轮没有「上下文规模」可言（用户点了停止的回合，引擎报的就是一串 0）。
+    // 这时不能拿「窗口 − 0」当剩余：入账是后一段盖前一段，整个窗口会把上一轮真实的剩余盖掉，
+    // 上下文环就显示 0%。取 None，让入账保留原来的剩余。
     let context_tokens = total_tokens.filter(|v| *v > 0).or_else(|| {
-        Some(
-            input.unwrap_or(0)
-                + output.unwrap_or(0)
-                + cache_read.unwrap_or(0)
-                + cache_write.unwrap_or(0),
-        )
+        let sum = input.unwrap_or(0) + output.unwrap_or(0) + cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
+        (sum > 0).then_some(sum)
     });
     let context_remaining = context_window
         .zip(context_tokens)

@@ -378,6 +378,32 @@ fn pi_segment_usage_attributes_realistic_turn_end() {
     assert!(seg.est_tool_results > 0);
 }
 
+/// 中止的回合（用户点了停止）：引擎报的用量是一串 0，这一轮没有「用了多少上下文」可言。
+/// 这时分段不能带剩余上下文——带了就是「窗口 − 0 = 整个窗口」，入账时把上一轮真实的剩余盖掉，
+/// 上下文环显示 0%（v0.10.1 第四个测试包反馈 #10；真实账本里剩余 = 窗口的行，最后一段都是中止）。
+#[test]
+fn pi_segment_usage_of_an_aborted_turn_carries_no_remaining_context() {
+    let event = serde_json::json!({
+        "type": "turn_end",
+        "message": {
+            "role": "assistant",
+            "stopReason": "aborted",
+            "content": [{"type": "thinking", "thinking": "想到一半"}],
+            "usage": {
+                "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false},
+                "cacheWrite1h": 0
+            }
+        }
+    });
+    let seg = pi_segment_usage(&event, Some(1_000_000)).unwrap();
+    assert_eq!(seg.stop_reason, "aborted");
+    assert_eq!(seg.context_remaining, None, "中止的回合没有上下文规模，不能报「窗口 − 0」");
+    assert_eq!(seg.context_window_total, Some(1_000_000));
+    let usage = pi_turn_usage(&event, Some(1_000_000)).unwrap();
+    assert_eq!(usage.context_remaining, None);
+}
+
 /// 真实形态回归：compaction_end（threshold 触发，含 CompactionResult）。
 #[test]
 fn pi_compaction_record_extracts_result_fields() {
