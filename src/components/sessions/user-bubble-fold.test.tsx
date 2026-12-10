@@ -26,11 +26,29 @@ afterEach(() => {
 });
 
 describe("v0.10.1 反馈#9：FoldableUserContent", () => {
-  it("不超长：没有入口、没有浮层、不折叠、不限高", () => {
-    render(<FoldableUserContent><p>{LONG}</p></FoldableUserContent>);
+  it("不超长：没有入口、没有浮层、不折叠（限高照样挂着，内容够不着它而已）", () => {
+    setup({ scrollHeight: 80, clientHeight: 80 });
+    const view = render(<FoldableUserContent><p>{LONG}</p></FoldableUserContent>);
     expect(screen.queryByText("查看完整消息")).toBeNull();
     expect(document.querySelector('[data-user-fold="folded"]')).toBeNull();
     expect(document.querySelector("[data-full-message-body]")).toBeNull();
+    expect((view.container.firstElementChild as HTMLElement).style.maxHeight).toBe("calc(5.25em)");
+  });
+
+  // 真机核对抓到（2026-12-10 晚）：折叠在真机上从没生效过。「超没超」是内容的高和容器的高比出来的，
+  // 而限高原来只在折叠之后才挂——没折叠时容器永远和内容一样高，永远量不出「超了」。单测里是直接摆
+  // 两个高度，发现不了。这条照真机的规矩摆：容器的高度取决于它自己有没有限高。
+  it("真机上容器是被限高拦住才量得出「超了」：限高必须常挂（只在折叠之后才挂，就永远折不了）", () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return 400;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+      // 有限高：容器最高 100；没限高：和内容一样高
+      return this.style.maxHeight ? 100 : 400;
+    });
+    render(<FoldableUserContent><p>{LONG}</p></FoldableUserContent>);
+    expect(document.querySelector('[data-user-fold="folded"]')).not.toBeNull();
+    expect(screen.getByText("查看完整消息")).not.toBeNull();
   });
 
   it("超长（默认 4 行）：折叠（限高 3.5 行 + 渐隐）+ 末尾入口；点开浮层：标题、右上角关闭钮、正文完整；Esc 可关", () => {

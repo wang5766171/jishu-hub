@@ -9,7 +9,7 @@
  * 「超长」按真实布局量：内容实际高超出限高才算（不超长时没有入口、没有
  * 浮层、也不加限高）。jsdom 没有布局，用例直接摆 scrollHeight / clientHeight。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { UniModal, UniModalHeader } from "@/components/ui/uni-modal";
 
@@ -31,6 +31,19 @@ export function FoldableUserContent({ children, lines = 4, contentClassName }: F
   const [open, setOpen] = useState(false);
   const clampRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+
+  // 限高**常挂**：不超长的内容够不着它，样子不变。「超没超」是内容的高和限高比出来的——限高要是只在
+  // 折叠之后才挂，容器永远和内容一样高，永远量不出「超了」（真机上折叠因此从没生效；单测里是直接摆的
+  // 高度，发现不了）。首帧先按字号估，这里量到真实行高再按行高算准（引导占位的行距不是 1.5 倍）。
+  useLayoutEffect(() => {
+    const clamp = clampRef.current;
+    const content = contentRef.current;
+    if (!clamp || !content) return;
+    const lineHeight = parseFloat(getComputedStyle(content).lineHeight);
+    if (Number.isFinite(lineHeight) && lineHeight > 0) {
+      clamp.style.maxHeight = `${lineHeight * (lines - 0.5)}px`;
+    }
+  }, [lines]);
 
   useEffect(() => {
     const clamp = clampRef.current;
@@ -56,7 +69,7 @@ export function FoldableUserContent({ children, lines = 4, contentClassName }: F
         ref={clampRef}
         data-user-fold={over ? "folded" : undefined}
         className="relative overflow-hidden"
-        style={over ? { maxHeight: `calc(${(lines - 0.5) * LINE_EM}em)` } : undefined}
+        style={{ maxHeight: `calc(${(lines - 0.5) * LINE_EM}em)` }}
       >
         <div ref={contentRef} className={contentClassName}>
           {children}
