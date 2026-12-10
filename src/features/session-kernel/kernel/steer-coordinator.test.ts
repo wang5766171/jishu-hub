@@ -89,6 +89,38 @@ describe("评审修复轮 R2：引导重发的地址来自该会话真实入队�
     expect(steerCoordinator.takeResend(key)).toEqual([{ text: "引导A", context: CTX }]);
   });
 
+  it("需求9：两条同文——注入按文本只消化第一条（队首），第二条保留", () => {
+    const key = "same-text";
+    steerCoordinator.stage(key, "引导同文", undefined, CTX, true);
+    steerCoordinator.stage(key, "引导同文", undefined, CTX, false);
+
+    steerCoordinator.consumeInjected(key, "引导同文");
+
+    expect(steerCoordinator.textsOf(key)).toEqual(["引导同文"]);
+    steerCoordinator.consumeInjected(key, "引导同文");
+    expect(steerCoordinator.isEmpty(key)).toBe(true);
+  });
+
+  it("需求9：markQueuedHeadSent 只标记队首、幂等；队列空时无事发生", () => {
+    const key = "mark-head";
+    steerCoordinator.stage(key, "引导A", undefined, CTX, false);
+    steerCoordinator.stage(key, "引导B", undefined, CTX, false);
+
+    steerCoordinator.markQueuedHeadSent(key);
+    steerCoordinator.markQueuedHeadSent(key);
+
+    const queue = steerCoordinator.queueOf(key);
+    expect(queue[0]?.sentToEngine).toBe(true);
+    expect(queue[1]?.sentToEngine).toBe(false);
+
+    steerCoordinator.consumeInjected(key, "引导A");
+    expect(steerCoordinator.queueOf(key)[0]?.sentToEngine).toBe(false);
+
+    steerCoordinator.consumeInjected(key, "引导B");
+    steerCoordinator.markQueuedHeadSent(key);
+    expect(steerCoordinator.isEmpty(key)).toBe(true);
+  });
+
   it("S15-U4（二轮评审 R3 P2-6）会话没了：队列、待重发条目、发送上下文一并清掉；别的会话不受影响", () => {
     const gone = "deleted-session";
     const kept = "kept-session";

@@ -23,6 +23,7 @@ import { FilePreview } from "./file-preview";
 import { InteractionComposer } from "./interaction-composer";
 import { MessageStaging, type StagedMessage } from "./message-staging";
 import type { SessionSendContext } from "@/features/session-kernel/kernel/steer-coordinator";
+import { closeSteerQueueOnLocalDrop } from "@/features/session-kernel/kernel/steer-resend";
 import type { StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
 // v0.10.0 需求5：输入框「+」旁的 git 分支徽标（只在 git 项目出现；一行挂载，实现在 features/git-branch）。
 import { GitBranchBadge } from "@/features/git-branch/git-branch-badge";
@@ -1663,6 +1664,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       if (abortRes && abortRes.process_found === false) {
         streamStore.drop(abortKey);
         devLog("store", "abort 引擎已死：本地收口（不等回执）", { id: abortKey });
+        // v0.10.1 需求9：回执永不到来，引导队列的收口（重发）在这里补上——
+        // 修前队列残留无人对账，占位永挂、重载即消失。
+        closeSteerQueueOnLocalDrop([abortKey, activeSessionId, sessionId], {
+          viewedSession: sessionId,
+        });
       }
       setSending(false);
       setActiveSessionId(null);

@@ -390,6 +390,301 @@ describe("v0.9.4 需求7：steer 停止链路", () => {
   });
 });
 
+// v0.10.1 需求9（引导消息丢失或不显示）：连发多条 / 注入落在内容末尾 / 停止收口。
+// 机制钉子，每条对应一个改前复现（p2/p4 devLog）确认过的丢失路径：
+//  - 提交路径的「双消费」（注入时已按条消费，turn_complete 提交又按注入数消费一次）
+//    把未注入的中段条目吃掉（p2 223.88s：引导乙既没落会话也没留在占位）；
+//  - 队首闸门按「本回合有无注入」粗判，第一条被注入后第二条永远轮不到投递；
+//  - 注入点在内容末尾（思考流式期间注入、回复未开始）被合法性过滤丢弃，
+//    停止时本地提交与终结提交都丢（#6 消失 / #8 思考时不显示的同源根子）；
+//  - clear_queue 丢失/回传为空时，Abort 收口只重发队首一条，其余被清零。
+describe("v0.10.1 需求9：引导消息丢失", () => {
+  let deps: ReturnType<typeof makeDeps>;
+  let stop: (() => void) | null = null;
+
+  const committedFlat = (): string => {
+    const setCalls = (deps.setSessionMessages as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    return JSON.stringify(setCalls[setCalls.length - 1]);
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    steerCoordinator.clearAll();
+    deps = makeDeps();
+    stop = startAgentEventPipeline(deps as never);
+    streamStore.start("s1", "用户问题");
+  });
+
+  afterEach(() => {
+    stop?.();
+    streamStore.drop("s1");
+    streamStore.drop("pending-1795000000000");
+    streamStore.drop("real-99990000");
+  });
+
+  it("连发两条（第一条已注入、第二条未投引擎）：第二条仍被投给引擎、提交后两条都在", async () => {
+    steerCoordinator.stage("s1", "引导A", undefined, CTX, true);
+    steerCoordinator.stage("s1", "引导B", undefined, CTX, false);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导A" },
+    });
+    expect(steerCoordinator.textsOf("s1")).toEqual(["引导B"]);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复2" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    // 第二条被补投给引擎（此前 steerTexts 非空把闸门拦死，第二条永远轮不到）
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({
+        sessionId: "s1",
+        message: "引导B",
+      }));
+    });
+    // 提交顺序：回复1 → 引导A → 回复2 → 引导B（修前引导B 被双消费吃掉，不进提交）
+    const flat = committedFlat();
+    const iReply1 = flat.indexOf("回复1");
+    const iA = flat.indexOf("引导A");
+    const iReply2 = flat.indexOf("回复2");
+    const iB = flat.indexOf("引导B");
+    expect(iA).toBeGreaterThan(iReply1);
+    expect(iReply2).toBeGreaterThan(iA);
+    expect(iB).toBeGreaterThan(iReply2);
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+    // 引导B 以 follow-up 形态等回复（预创建 thinking 态）
+    await vi.waitFor(() => {
+      expect(streamStore.getState("s1")).not.toBeNull();
+    });
+  });
+
+  it("连发三条（复刻改前复现 p2：中段未注入）：中段不消失，逐条提交", async () => {
+    steerCoordinator.stage("s1", "引导甲", undefined, CTX, true);
+    steerCoordinator.stage("s1", "引导乙", undefined, CTX, false);
+    steerCoordinator.stage("s1", "引导丙", undefined, CTX, false);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1段" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导甲" },
+    });
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复2段" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({ message: "引导乙" }));
+    });
+    const flat = committedFlat();
+    // 引导乙（中段）不消失：提交里甲、乙都在（丙留队列等下一条投递）
+    expect(flat.indexOf("引导甲")).toBeGreaterThan(0);
+    expect(flat.indexOf("引导乙")).toBeGreaterThan(flat.indexOf("引导甲"));
+    expect(steerCoordinator.textsOf("s1")).toEqual(["引导丙"]);
+  });
+
+  it("注入落在思考流末尾（回复未开始）时点停止：引导仍被提交，不凭空消失，也不重发（已在引擎转写）", async () => {
+    streamStore.start("s1", "用户问题");
+    streamStore.push("s1", { session_id: "s1", event_type: "thinking", data: { kind: "thinking", delta: "一段思考内容" } } as never);
+    // 注入：此刻 content=[思考块]，split=content.length（回复要等下一次模型请求才开始）
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "思考期引导" },
+    });
+    expect(steerCoordinator.textsOf("s1")).toEqual([]);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Aborted", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(streamStore.getState("s1")).toBeNull();
+    });
+    const flat = committedFlat();
+    expect(flat.indexOf("一段思考内容")).toBeGreaterThan(0);
+    expect(flat.indexOf("思考期引导")).toBeGreaterThan(flat.indexOf("一段思考内容"));
+    // 已注入的引导 pi 已落盘（message_end 落盘、clear_queue 不含它）——重发会转写重复，不重发
+    expect(invokeCommand).not.toHaveBeenCalledWith("send_message", expect.objectContaining({ message: "思考期引导" }));
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+  });
+
+  it("连发两条同文（复刻用户原话两条同文）：注入一条只消费一条，另一条仍投递并提交", async () => {
+    steerCoordinator.stage("s1", "引导同文", undefined, CTX, true);
+    steerCoordinator.stage("s1", "引导同文", undefined, CTX, false);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导同文" },
+    });
+    // 注入只消化第一条（精确匹配队首），第二条保留
+    expect(steerCoordinator.textsOf("s1")).toEqual(["引导同文"]);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复2" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({ message: "引导同文" }));
+    });
+    // 两条同文不合并不丢条：提交里出现两次
+    const flat = committedFlat();
+    expect(flat.split("引导同文").length - 1).toBe(2);
+  });
+
+  it("注入文本被引擎展开变形：按最旧条目消化、按事件文本提交，其余不丢", async () => {
+    steerCoordinator.stage("s1", "原文", undefined, CTX, true);
+    steerCoordinator.stage("s1", "第二条", undefined, CTX, false);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "展开后的全文" },
+    });
+    // 文本对不上 → 兜底删最旧条目（原文），第二条保留
+    expect(steerCoordinator.textsOf("s1")).toEqual(["第二条"]);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复2" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({ message: "第二条" }));
+    });
+    const flat = committedFlat();
+    // 提交按注入事实（事件带回的展开文本），不是队列里的原文
+    expect(flat).toContain("展开后的全文");
+    expect(flat.indexOf("第二条")).toBeGreaterThan(flat.indexOf("展开后的全文"));
+  });
+
+  it("clear_queue 丢失/回传为空的停止：Abort 收口把队列残留每一条都重发，不清零", async () => {
+    steerCoordinator.stage("s1", "引导A", undefined, CTX, true);
+    steerCoordinator.stage("s1", "引导B", undefined, CTX, false);
+    steerCoordinator.stage("s1", "引导C", undefined, CTX, false);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导A" },
+    });
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复2" } } as never);
+    // 无 steer_queue_cleared（pi 回传为空时 hub 不发该事件）——直接终结
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Aborted", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("send_message", expect.objectContaining({ sessionId: "s1" }));
+    });
+    const sendCalls = (invokeCommand as unknown as { mock: { calls: Array<[string, { message?: string }]> } }).mock.calls;
+    const resendTexts = sendCalls.filter(([cmd]) => cmd === "send_message").map(([, args]) => args.message ?? "");
+    const resent = resendTexts.join("\n");
+    expect(resent).toContain("引导B");
+    expect(resent).toContain("引导C");
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+  });
+
+  it("临时号换真实号（刚建的会话第一条就发引导）：队列随解析迁移，注入与提交都在真实号下", async () => {
+    const tempKey = "pending-1795000000000";
+    deps.selectedSessionRef.current = tempKey;
+    streamStore.drop("s1");
+    streamStore.start(tempKey, "用户问题");
+    steerCoordinator.stage(tempKey, "引导A", undefined, CTX, true);
+    steerCoordinator.stage(tempKey, "引导B", undefined, CTX, false);
+    emit({
+      agent_id: "jishu-self",
+      session_id: tempKey,
+      data: { kind: "session_resolved", session_id: "real-99990000" },
+    });
+    // 队列已搬真实号（占位投影随键选取照常可见）
+    expect(steerCoordinator.textsOf("real-99990000")).toEqual(["引导A", "引导B"]);
+    streamStore.push("real-99990000", { session_id: "real-99990000", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "real-99990000",
+      data: { kind: "steer_injected", content: "引导A" },
+    });
+    expect(steerCoordinator.textsOf("real-99990000")).toEqual(["引导B"]);
+    streamStore.push("real-99990000", { session_id: "real-99990000", event_type: "text_delta", data: { kind: "text_delta", delta: "回复2" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "real-99990000",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({
+        sessionId: "real-99990000",
+        message: "引导B",
+      }));
+    });
+    const flat = committedFlat();
+    expect(flat.indexOf("引导A")).toBeGreaterThan(0);
+    expect(flat.indexOf("引导B")).toBeGreaterThan(flat.indexOf("引导A"));
+    expect(steerCoordinator.isEmpty("real-99990000")).toBe(true);
+  });
+
+  // 主控审核后补：第一条提交路径（interactionInsertions 非空的分支，
+  // newMessages.push(...committed.messages) 之后）的「不再二次消费」此前
+  // 没有用例盯着——把 consumeSteerFromQueue(midSteerCount) 加回这一处时，
+  // 这条必须红：committedUserMessage 流 + 已回答的问答卡 + 中途注入一条 +
+  // 队尾还有一条未注入 → 未注入的那条既被补投给引擎、也进了提交。
+  it("交互回合（committedUserMessage 流）中途注入一条、队尾还有一条：未注入的被补投并提交", async () => {
+    streamStore.drop("s1");
+    streamStore.start("s1", null, [], { committedUserMessage: true });
+    // 回合中途的问答卡（已回答 → interactionInsertions 非空 → 走第一条提交路径）
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "先答复一段" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "interaction_request", request_id: "ask_tool:1", prompt: "要继续吗？", options: [] },
+    });
+    expect(streamStore.recordInteractionResponse("s1", "ask_tool:1", "继续")).toBe(true);
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "继续执行" } } as never);
+    // 中途注入一条（队首已直发引擎；注入此刻 content=[先答复一段,继续执行] → split=2）
+    steerCoordinator.stage("s1", "引导甲", undefined, CTX, true);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导甲" },
+    });
+    // 队尾一条未注入（仅登记）
+    steerCoordinator.stage("s1", "引导乙", undefined, CTX, false);
+    expect(steerCoordinator.textsOf("s1")).toEqual(["引导乙"]);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    // 未注入的被补投给引擎
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({
+        sessionId: "s1",
+        message: "引导乙",
+      }));
+    });
+    const flat = committedFlat();
+    // 走的是第一条提交路径的标志：已回答的问答卡在提交里
+    expect(flat).toContain("要继续吗？");
+    // 注入的引导被交错提交；未注入的（引导乙）也在提交里——二次消费会把它吃掉
+    expect(flat.indexOf("引导甲")).toBeGreaterThan(0);
+    expect(flat.indexOf("引导乙")).toBeGreaterThan(flat.indexOf("引导甲"));
+    // 队列收口正确：乙被 leftover 分支消费恰一次
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+    // 引导乙以 follow-up 形态等回复（预创建 thinking 态）
+    await vi.waitFor(() => {
+      expect(streamStore.getState("s1")).not.toBeNull();
+    });
+  });
+});
+
 // v0.10.0 需求6-A：思考档位按会话记——事件管线这一半（显示值那一半见 chat-core/use-thinking-level.test.tsx）。
 describe("v0.10.0 需求6-A：思考档位事件只认正在查看的会话", () => {
   let deps: ReturnType<typeof makeDeps>;

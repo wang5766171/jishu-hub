@@ -21,6 +21,11 @@ import {
   useStreamingSessionIds,
 } from "@/hooks/use-stream-store";
 import { steerCoordinator } from "@/features/session-kernel/kernel/steer-coordinator";
+import {
+  sanitizeSteerSplits,
+  steerPlaceholderItems,
+} from "@/features/session-kernel/kernel/steer-projection";
+import { closeSteerQueueOnLocalDrop } from "@/features/session-kernel/kernel/steer-resend";
 import { reconcileStreamingSessions } from "@/features/session-kernel/kernel/stream-reconcile";
 import { devLog } from "@/lib/dev-log";
 import { useSyncExternalStore } from "react";
@@ -2023,24 +2028,20 @@ export function ChatPage({
                   yet been injected. Shown the instant the user clicks "guide",
                   positioned AFTER the streaming bubble so they sit at the guide
                   position (below the in-progress reply). Once Pi delivers a
-                  steer at a tool-call gap (steer_injected marker) it is rendered
-                  INLINE inside <StreamingMessage> (via steerTexts) at its real
-                  split position, so we drop it from this bottom block to avoid
-                  showing it twice — `steerTexts.length` guides have moved
-                  inline. The remaining (not-yet-injected) guides stay here until
-                  the turn completes, at which point turn_complete commits them
-                  into sessionMessages and drops them from this list. */}
+                  steer (steer_injected marker) it is rendered INLINE inside
+                  <StreamingMessage> (via steerTexts) at its real split position
+                  AND consumed from the coordinator queue at the same moment —
+                  so this bottom block shows exactly the not-yet-injected rest
+                  of the queue (no slicing by injected count: the queue IS the
+                  not-injected set; slicing it hid later guides — v0.10.1
+                  需求9). They stay here until the turn completes, at which
+                  point turn_complete commits them into sessionMessages and
+                  drops them from this list. */}
                 {(() => {
                 if (!selectedSession || selectedSession === "new") return null;
-                const steerInjectedCount = currentStream?.steerTexts?.length ?? 0;
                 // v0.9.4 需求7 测试期重构：占位从 SteerCoordinator 队列派生
-                //（单一真源；已注入数随流内 steerTexts 前置隐藏）。
-                const queueKey = steerCoordinator.isEmpty(selectedSession)
-                  && currentStream?.resolvedId
-                  ? currentStream.resolvedId
-                  : selectedSession;
-                const visible = steerCoordinator.queueOf(queueKey)
-                  .slice(steerInjectedCount)
+                //（单一真源；投影/取键收口 steer-projection）。
+                const visible = steerPlaceholderItems(steerCoordinator, selectedSession, currentStream)
                   .map((item) => ({
                     role: "user" as const,
                     // v0.9.4 需求8 补充：stage 文本即发送文本（含附件标记块），
@@ -2065,7 +2066,7 @@ export function ChatPage({
                       const steerToolIds = (textBlock && textBlock.type === "text" ? textBlock.tool_ids : undefined) ?? [];
                       return (
                         <div
-                          key={`pending-steer-${steerInjectedCount + i}`}
+                          key={`pending-steer-${i}`}
                           className="w-full flex justify-end"
                           data-user-message="true"
                         >
@@ -2227,9 +2228,7 @@ export function ChatPage({
                     // 异步到达，用户新消息可能先 append，导致 steer 落位在
                     // 新消息之后（顺序错乱）。与 turn_complete 的 interaction
                     // 分支同构（steerInsertions 参数）。
-                    const steerSplits = Array.from(new Set(state.steerSplits))
-                      .filter((idx) => idx > 0 && idx < state.content.length)
-                      .sort((a, b) => a - b);
+                    const steerSplits = sanitizeSteerSplits(state.steerSplits, state.content.length);
                     // 注入事实以流内 steerTexts 为准（steer_injected 已同步
                     // 消费 coordinator 队列）。
                     const injectedSteerTexts = state.steerTexts ?? [];
@@ -2244,15 +2243,10 @@ export function ChatPage({
                       error: state.error,
                     });
                     newMessages.push(...committed.messages);
-                    // 消费已注入 steer 的队列与 live 占位（与交错提交等量；
-                    // 未注入的残留交给 steer_queue_cleared 对账/重发，及
-                    // TurnComplete(Aborted) 兕底，此处不动）。
-                    if (midSteerCount > 0) {
-                      steerCoordinator.consume(
-                        steerCoordinator.isEmpty(finalKey) ? selectedSession : finalKey,
-                        midSteerCount,
-                      );
-                    }
+                    // v0.10.1 需求9：已注入 steer 的队列消费归 steer_injected
+                    // 到达时刻（consumeInjected 逐条删），这里不再按注入数
+                    // 二次消费——旧代码会把队首**未注入**条目一并删掉，它的
+                    // 占位当场消失、之后也没有任何路径提交或投递它。
 
                     if (newMessages.length > 0) {
                       const baseMessages =
@@ -2347,6 +2341,16 @@ export function ChatPage({
                       if (selectedSession !== finalKey) {
                         streamStore.drop(selectedSession);
                       }
+                      // v0.10.1 需求9：这一路没有终结者收口（turn_complete
+                      // 永不到来）——引导队列残留与暂存重发在此合并重发
+                      //（send_message 重新拉起引擎处理），否则占位永挂、
+                      // 重载即消失（改前复现 p4：停止后三个占位挂 20 秒）。
+                      closeSteerQueueOnLocalDrop([finalKey, selectedSession], {
+                        viewedSession: selectedSession,
+                        // 内核不引页面类型（§8.1）：这里收窄回 Message[]
+                        onSessionMessages: (messages) => setSessionMessages(messages as Message[]),
+                        markPendingReply: (key) => pendingReplyStartedAtRef.current.set(key, Date.now()),
+                      });
                       devLog("session", "onAbort spawn 期终结（本地 drop：无回合可收口，②气泡/停止键立即撤下）", { session: finalKey });
                     }
                   }
@@ -2403,11 +2407,13 @@ export function ChatPage({
                 // 完成后由 event-pipeline 的 turn_complete 链投下一条
                 //（回合级逐条，改「一口气全给」）。
                 const queueEmptyForSend = steerCoordinator.textsOf(selectedSession).length === 0;
+                let sentToEngine = false;
                 if (supportsSteer && queueEmptyForSend) {
                   await invokeCommand("steer_chat", {
                     sessionId: selectedSession,
                     message: content,
                   });
+                  sentToEngine = true;
                 }
                 // Queue for commit at turn_complete AND show live now.
                 // Rendered after the streaming bubble (see pendingSteerDisplay
@@ -2418,10 +2424,14 @@ export function ChatPage({
                 // v0.9.4 需求7 测试期重构：登记入 SteerCoordinator（占位由队列
                 // 派生，双状态同步问题根除）。v0.9.8 需求3：入队即捕获会话
                 // 发送上下文（用户此刻正看该会话，无歧义）——背景补发跟会话走。
+                // v0.10.1 需求9：登记「是否已投引擎」（队首直发 = 是；被闸门
+                // 拦下仅登记 = 否）——回合结束时队首闸门据此补投，不再按
+                // 「本回合有无注入」粗判（那条判据在第一条被注入后把后面的
+                // 条目永远锁在队列里）。
                 steerCoordinator.stage(selectedSession, content, toolIds, {
                   projectPath: currentProject?.path ?? "",
                   agentId: activeId ?? "",
-                });
+                }, sentToEngine);
               }}
             />
             {/* 发起适配要给人看的一句话（比如「还没有能用的智能体」）：紧跟在输入框下面、和输入框同宽。 */}
