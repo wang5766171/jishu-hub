@@ -177,7 +177,7 @@ export function StartFromConversation() {
       const goal = details.text.trim();
       if (!goal) throw new Error(t("commandCenter.start.needGoal"));
       setStarting(true);
-      beginLaunch(goal);
+      beginLaunch(message.trim() || goal, goal);
       try {
         const task = await startTaskFromConversation({ ...input, goal, acceptance: null }, message);
         bindLaunchTask(task.id);

@@ -327,7 +327,8 @@ describe("发起任务的第一句话（投影与交接）", () => {
     setCachedSessionMessages("sess-lead", []);
     setPendingLeadFirstMessage("task-1", TEXT);
     mount("task-1", "pending");
-    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    // 先画的那份在会话信息读取中也画（主区交接过来的）；「交接」要等会话页挂上来才开始听缓存——等到那一步。
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
     // 页面重读到了这条消息（读盘结果写进缓存）：写进缓存的那一刻投影就摘，不等下一次轮询。
     act(() => {
       setCachedSessionMessages("sess-lead", userMessage(TEXT));
@@ -345,7 +346,7 @@ describe("发起任务的第一句话（投影与交接）", () => {
   it("引擎照第一句的回复做了事（时间线多一笔）→ 就地重读；重读结果落地之前先画的那份还在，落地才摘", async () => {
     setPendingLeadFirstMessage("task-1", TEXT);
     const view = mount("task-1", "pending");
-    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
     view.rerenderWith({ status: "dispatching", handIns: [{ seq: 3, kind: "dispatch_requested" }] });
     expect(reloads).toEqual(["sess-lead"]);
     // 重读是异步的：结果还没回来，这句话不能空一下
@@ -362,7 +363,7 @@ describe("发起任务的第一句话（投影与交接）", () => {
   it("交动作那次重读回来的消息里没有这句话（磁盘上没有）：先画的那份也摘，不比这一轮活得久", async () => {
     setPendingLeadFirstMessage("task-1", TEXT);
     const view = mount("task-1", "pending");
-    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
     view.rerenderWith({ status: "dispatching", handIns: [{ seq: 3, kind: "dispatch_requested" }] });
     act(() => {
       setCachedSessionMessages("sess-lead", [{ role: "assistant", content: [{ type: "text", text: "做完了" }], timestamp: 1 }]);

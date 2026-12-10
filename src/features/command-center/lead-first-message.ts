@@ -56,11 +56,14 @@ export function usePendingLeadFirstMessage(taskId: string): string | null {
  * 按回车那一刻记下，主区在详情读出来之前一直画着它；任务的详情到了（主智能体的会话页挂上来、
  * 接着画它自己那一份）就摘。建失败也摘，那句话回输入框。
  */
-let launching: { text: string; taskId: string | null } | null = null;
+let launching: { text: string; goal: string; taskId: string | null } | null = null;
 
-/** 按回车那一刻：记下那句话。 */
-export function beginLaunch(text: string): void {
-  launching = { text, taskId: null };
+/**
+ * 按回车那一刻：记下那句话。`text` 是画出来的那一份（和发给主智能体的整句一致）；`goal` 是人打的那一句
+ * （任务号还没回来的时候，主区靠它认「正在看的这个任务就是发起的那个」）。
+ */
+export function beginLaunch(text: string, goal: string): void {
+  launching = { text, goal, taskId: null };
   emit();
 }
 
@@ -82,8 +85,12 @@ export function useLaunchingMessage(): string | null {
   return useSyncExternalStore(subscribe, () => launching?.text ?? null, () => null);
 }
 
-/** 主区用：发起中的那句话 + 它属于哪个任务（任务号还没回来是 null）。 */
-export function useLaunching(): { text: string; taskId: string | null } | null {
+/** 主区用：发起中的那句话、人打的那一句、它属于哪个任务（任务号还没回来是 null）。 */
+export function getLaunching(): { text: string; goal: string; taskId: string | null } | null {
+  return launching;
+}
+
+export function useLaunching(): { text: string; goal: string; taskId: string | null } | null {
   return useSyncExternalStore(subscribe, () => launching, () => null);
 }
 

@@ -18,7 +18,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { clearLaunch, useLaunching } from "../lead-first-message";
+import { clearLaunch, getPendingLeadFirstMessage, useLaunching } from "../lead-first-message";
 import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
@@ -36,14 +36,36 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   const viewMode = useViewMode();
   const { selectedTaskId, closeCreateForm } = cc;
   // 发起中的那句话（2026-12-10 反馈第 4 条，真机核对）：任务在档案里一出现主区就换成「详情读取中」，要等后端把
-  // 主智能体的会话开起来详情才到（量到 8 秒多）——这一段里发起页已经卸掉，页面上看不到这句话。详情读到之前
-  // 主区自己画着它；任务的详情到了（主智能体的会话页挂上来、接着画它自己那一份）才摘。
+  // 主智能体的会话开起来（量到 8 秒多）详情才到——这一段里发起页已经卸掉，页面上看不到这句话。
+  // 主区自己画着它，直到主智能体的会话页能接着画（后端已把那句话记成「待交接的第一句」、而且正在看的就是
+  // 这个任务时详情已经到了）才摘——摘早了会空一下，摘晚了会同时出现两份。
   const launching = useLaunching();
-  // 任务的详情到了就摘：是发起的那个任务，主智能体的会话页挂上来、接着画它自己那一份；是别的任务，说明人已经
-  // 去了别处。详情没到之前（主区是骨架）主区自己画着它。
+  const detail = cc.detail;
+  const launchPending =
+    launching !== null && launching.taskId !== null && getPendingLeadFirstMessage(launching.taskId) !== null;
+  // 正在看的这个任务是不是发起的那个：任务号回来了按号认；还没回来（后端还在建）按目标那一句话认。
+  const viewingLaunchTask =
+    launching !== null &&
+    selectedTaskId !== null &&
+    (launching.taskId !== null
+      ? launching.taskId === selectedTaskId
+      : detail !== null && detail.task.goal.trim() === launching.goal.trim());
+  const launchHandedOver = launching !== null && launchPending && (!viewingLaunchTask || detail !== null);
   useEffect(() => {
-    if (launching !== null && cc.detail !== null) clearLaunch();
-  }, [launching, cc.detail]);
+    if (launchHandedOver) clearLaunch();
+  }, [launchHandedOver]);
+  // 详情比后端先到（任务已在档案里、主智能体的会话还没开起来）：会话页这一刻还画不出那句话，主区先不改成
+  // 任务页，照旧画「那句话 + 读取中」。
+  const holdingLaunch = launching !== null && !launchPending && viewingLaunchTask && detail !== null;
+  const launchSkeleton = (
+    <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
+      {launching !== null && <LeadFirstMessageEcho text={launching.text} />}
+      <Skeleton className="h-6 w-1/2" />
+      <Skeleton className="h-20 w-full" />
+      <Skeleton className="h-28 w-full" />
+      <Skeleton className="h-28 w-full" />
+    </div>
+  );
 
   let body;
   if (selectedTaskId === null) {
@@ -63,6 +85,8 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
     ) : (
       <CreateTaskForm onCancel={closeCreateForm} />
     );
+  } else if (holdingLaunch) {
+    body = launchSkeleton;
   } else if (cc.detail === null) {
     body = cc.detailError !== null ? (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
@@ -74,13 +98,7 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
         </Button>
       </div>
     ) : (
-      <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
-        {launching !== null && <LeadFirstMessageEcho text={launching.text} />}
-        <Skeleton className="h-6 w-1/2" />
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-28 w-full" />
-        <Skeleton className="h-28 w-full" />
-      </div>
+      launchSkeleton
     );
   } else {
     body = <TaskDetail onOpenSession={onOpenSession} />;
