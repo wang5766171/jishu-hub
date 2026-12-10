@@ -109,6 +109,8 @@ impl CommandCenterService {
             // 分步指定的任务一律先过确认门（`executor_mode::runs_automatically` 也兜着）：入参里的
             // 「直接开始执行」对它不认，不存。
             auto_run: req.auto_run && req.executor_mode == ExecutorMode::Unified,
+            // 还没有方案，谈不上确认过；方案一落地就按落地结果写（`store::write_plan_rows`）。
+            plan_confirmed: false,
             created_at: now,
             updated_at: now,
             finished_at: None,

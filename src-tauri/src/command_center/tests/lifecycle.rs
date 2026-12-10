@@ -1038,3 +1038,220 @@ async fn replan_rescues_a_task_whose_dispatch_failed() {
         .contains("写一句调整要求"));
     assert!(h.svc.replan_task("no-such-task", "x").await.is_err());
 }
+
+// ── 方案没被人确认时调整方案：一步都不能自己开始（R1）────────────────────
+
+/// 这个任务的步骤一步都没开始：全是排队中、手里没有租约、没给执行者发过指令、时间线上没有「开始执行」。
+fn assert_nothing_started(h: &Harness, task_id: &str, when: &str) {
+    let steps = h.steps(task_id);
+    assert!(
+        steps.iter().all(|s| s.status == StepStatus::Queued && s.lease_token.is_none()),
+        "{when}：有步骤被开跑了：{steps:?}"
+    );
+    assert!(h.executor_sends().is_empty(), "{when}：给执行者发了指令");
+    assert!(!h.has_kind("step_started"), "{when}：时间线上有「开始执行」：{}", h.texts().join(" | "));
+}
+
+/// 方案还停在「待确认方案」时，人叫分派者调整方案：任务转「分派中」只是说分派者在想，方案并没有被确认。
+/// 从开口到新方案落地这几分钟里，旧方案一步都不能开始；新方案落地后照旧等人确认，人点了「开始执行」才开始。
+///
+/// 2026-12-10 真机回归（CQ-11）：巡检按住谁，原先只看任务状态是不是「待确认方案」——调整方案把状态改成
+/// 「分派中」，这几秒里旧方案的第 1 步就被开跑了，落地时又被标成「已跳过」留在新方案里。
+#[tokio::test]
+async fn a_replan_requested_while_the_plan_awaits_confirmation_never_starts_a_step() {
+    let h = Harness::new();
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &["s2"]),
+        ]),
+    )
+    .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+
+    // 人在会话里叫分派者调整方案；分派者还在想，这几分钟里巡检转了好几圈。
+    let replan = spawn_replan(&h, &task.id, "第 3 步换个项目做");
+    h.await_dispatcher(2).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
+    for _ in 0..3 {
+        h.tick_now().await;
+        yield_a_few().await;
+    }
+    assert_nothing_started(&h, &task.id, "调整方案期间");
+
+    // 新方案落地：三步都是新的样子，旧方案里没有留下「被开跑过又被跳过」的那一步；还是要等人确认。
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_A, &["s2"]),
+        ]),
+    )
+    .await;
+    let landed = replan.await.unwrap().unwrap();
+    assert_eq!(landed.status, TaskStatus::Confirming);
+    assert_eq!(h.steps(&task.id).len(), 3, "{:?}", h.steps(&task.id));
+    assert!(
+        h.steps(&task.id).iter().all(|s| s.status == StepStatus::Queued),
+        "新方案里留着旧方案被开跑过的那一步：{:?}",
+        h.steps(&task.id)
+    );
+    h.tick().await;
+    assert_nothing_started(&h, &task.id, "新方案落地之后、人确认之前");
+
+    // 人点了「开始执行」才开始。
+    h.svc.start_task(&task.id).await.unwrap();
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+    assert_eq!(h.executor_sends().len(), 1);
+    assert!(h.has_kind("step_started"));
+}
+
+async fn awaiting_plan(h: &Harness) -> Task {
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    task
+}
+
+/// 方案还停在「待确认方案」时调整方案，连续三次都没拿到可执行的方案：方案没有改动，任务回到
+/// 「待确认方案」。按步骤推成「进行中」是不对的——那等于没确认的方案被巡检直接开跑。
+#[tokio::test]
+async fn a_replan_that_fails_while_the_plan_awaits_confirmation_leaves_it_awaiting() {
+    let h = Harness::new();
+    let task = awaiting_plan(&h).await;
+    let before = h.steps(&task.id);
+
+    let replan = spawn_replan(&h, &task.id, "随便改改");
+    let bad = plan(&[("s1", "写接口", "/nope", &[])]);
+    for n in 2..=4 {
+        h.dispatcher_key(n).await;
+        h.dispatcher_reply(n, &bad).await;
+    }
+    assert!(replan.await.unwrap().unwrap_err().contains("不在可用项目清单里"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "方案没有改动：还在等人确认");
+    assert_eq!(h.steps(&task.id), before, "原方案保持不变");
+    assert!(h.has_event("连续 3 次都没能调整方案"));
+    h.tick().await;
+    assert_nothing_started(&h, &task.id, "调整方案没成之后");
+}
+
+/// 调整方案那一轮被人点了停止：方案没有改动，没确认过的方案还在等人确认。
+#[tokio::test]
+async fn stopping_a_replan_while_the_plan_awaits_confirmation_leaves_it_awaiting() {
+    let h = Harness::new();
+    let task = awaiting_plan(&h).await;
+    let before = h.steps(&task.id);
+
+    let replan = spawn_replan(&h, &task.id, "随便改改");
+    h.dispatcher_end(2, "", TurnEnd::Aborted).await;
+    assert!(replan.await.unwrap().unwrap_err().contains("被中止"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "方案没有改动：还在等人确认");
+    assert_eq!(h.steps(&task.id), before, "原方案保持不变");
+    assert!(h.has_event("你点了停止，方案没有改动"));
+    assert!(!h.has_event("正在重试"), "人点了停止：引擎不自己重来");
+    h.tick().await;
+    assert_nothing_started(&h, &task.id, "点了停止之后");
+}
+
+/// 调整方案那一轮等到了时限：方案没有改动，没确认过的方案还在等人确认。
+#[tokio::test]
+async fn a_replan_that_times_out_while_the_plan_awaits_confirmation_leaves_it_awaiting() {
+    let h = Harness::new();
+    let task = awaiting_plan(&h).await;
+    let before = h.steps(&task.id);
+
+    let replan = spawn_replan(&h, &task.id, "随便改改");
+    h.await_dispatcher(2).await;
+    h.clock.advance_secs(600);
+    until(|| h.task(&task.id).status != TaskStatus::Dispatching).await;
+    assert!(replan.await.unwrap().unwrap_err().contains("等待分派者回应超时"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "方案没有改动：还在等人确认");
+    assert_eq!(h.steps(&task.id), before, "原方案保持不变");
+    assert!(h.has_event("等待分派者回应超时，方案没有改动"));
+    h.tick().await;
+    assert_nothing_started(&h, &task.id, "超时之后");
+}
+
+/// 调整方案调到一半应用重启：没确认过的方案回到「待确认方案」，时间线上说一声；巡检不推进，人确认之后才开始。
+#[tokio::test]
+async fn a_restart_while_an_unconfirmed_plan_is_being_adjusted_leaves_it_awaiting() {
+    let first = Harness::new();
+    let task = awaiting_plan(&first).await;
+    let replan = spawn_replan(&first, &task.id, "随便改改");
+    first.await_dispatcher(2).await;
+    assert_eq!(first.task(&task.id).status, TaskStatus::Dispatching);
+    drop(replan);
+
+    let second = first.reopen();
+    second.svc.recover().await.unwrap();
+    assert_eq!(second.task(&task.id).status, TaskStatus::Confirming, "没确认过的方案不会因为重启就变成在跑");
+    // 启动恢复写的时间线只落库、不经事件出口（界面还没有订阅者）：读档案。
+    let texts: Vec<String> = second
+        .store
+        .list_events(&task.id, None)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == "应用重启时这次调整方案没有完成，方案没有改动，还在等你确认"),
+        "{texts:?}"
+    );
+    second.tick().await;
+    assert_nothing_started(&second, &task.id, "重启之后");
+
+    // 人确认之后照常开始。
+    second.svc.start_task(&task.id).await.unwrap();
+    second.settle().await;
+    assert_eq!(second.step(&task.id, "写接口").status, StepStatus::Running);
+    assert_eq!(second.executor_sends().len(), 1);
+}
+
+/// 人已经确认过、正在跑的方案再调整，调到一半应用重启：不用再确认一遍（确认过的就是确认过的），
+/// 在跑的步骤照旧自动接着跑。
+#[tokio::test]
+async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again() {
+    let first = Harness::new();
+    let task = awaiting_plan(&first).await;
+    first.svc.start_task(&task.id).await.unwrap();
+    first.settle().await;
+    assert_eq!(first.step(&task.id, "写接口").status, StepStatus::Running);
+    let key = first.step_key(&first.step(&task.id, "写接口")).await;
+    first.push(&key, vec![TapEvent::SessionResolved { native_id: "native-1".into() }]);
+    first.tick_now().await;
+
+    let replan = spawn_replan(&first, &task.id, "加一步评审");
+    first.await_dispatcher(2).await;
+    assert_eq!(first.task(&task.id).status, TaskStatus::Dispatching);
+    drop(replan);
+
+    let second = first.reopen();
+    second.svc.recover().await.unwrap();
+    assert_eq!(second.task(&task.id).status, TaskStatus::Active, "确认过的方案不用再确认");
+    let texts: Vec<String> = second
+        .store
+        .list_events(&task.id, None)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert!(
+        !texts.iter().any(|t| t.contains("调整方案没有完成")),
+        "确认过的方案重起之后不该再问一遍：{texts:?}"
+    );
+    second.tick().await;
+    assert_eq!(second.step(&task.id, "写接口").status, StepStatus::Running, "在跑的步骤自动接着跑");
+    assert_eq!(second.executor_sends().len(), 1);
+}

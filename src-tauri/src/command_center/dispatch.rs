@@ -20,7 +20,6 @@ use super::plan_build::{
 use super::prompts::PlannedStep;
 use super::step_agent::agent_name_with;
 use super::{batch, batch_prompts, confirm, prompts, talk, CommandCenterService};
-use crate::command_center::task_status_of;
 
 /// 出方案最多请分派者 3 次。
 pub(crate) const MAX_PLAN_TRIES: u32 = 3;
@@ -246,7 +245,7 @@ impl CommandCenterService {
                     if all_steps.is_empty() {
                         TaskStatus::Attention
                     } else {
-                        task_status_of(&all_steps)
+                        confirm::status_when_plan_unchanged(&task, &all_steps)
                     },
                     if all_steps.is_empty() {
                         format!("{reason}。处理后可以重新分派")
@@ -282,8 +281,9 @@ impl CommandCenterService {
         }
     }
 
-    /// 出方案失败收场：没有步骤的任务转「需要处理」；已有步骤的按步骤重算
-    /// （原方案保持不变）。
+    /// 出方案失败收场：没有步骤的任务转「需要处理」；已有步骤的，方案没有改动，任务回到
+    /// 「方案没改动时该在的状态」（[`confirm::status_when_plan_unchanged`]：人确认过的按步骤重算；
+    /// 还没人确认过的仍在等确认）。
     async fn dispatch_gave_up(
         &self,
         task: &Task,
@@ -321,13 +321,15 @@ impl CommandCenterService {
             } else {
                 format!("连续 {tries} 次都没能调整方案：{error}；原方案保持不变")
             };
-            self.close_dispatch(task, task_status_of(steps), text).await;
+            self.close_dispatch(task, confirm::status_when_plan_unchanged(task, steps), text)
+                .await;
         }
     }
 
     /// 出方案那一轮被人停止的收场（v0.10.1 需求4 L4，决策清单 D1 甲、E13）：引擎不再重试。
-    /// 没有步骤的任务转「需要你处理」，时间线上写明是人点的停止；已有步骤的方案没有改动、任务状态按步骤
-    /// 重算（正在跑的步骤照常跑）；安排下一批时停下的，这一批撤掉、任务回到上一批的状态。
+    /// 没有步骤的任务转「需要你处理」，时间线上写明是人点的停止；已有步骤的方案没有改动、任务回到
+    /// 「方案没改动时该在的状态」（正在跑的步骤照常跑；还没人确认过的方案仍在等人确认）；安排下一批时停下的，
+    /// 这一批撤掉、任务回到上一批的状态。
     async fn dispatch_stopped(&self, task: &Task, job: &DispatchJob, steps: &[Step]) {
         match job {
             DispatchJob::Batch { batch_no } => self.batch_stopped(task, *batch_no).await,
@@ -342,7 +344,7 @@ impl CommandCenterService {
             _ => {
                 self.close_dispatch(
                     task,
-                    task_status_of(steps),
+                    confirm::status_when_plan_unchanged(task, steps),
                     "你点了停止，方案没有改动".to_string(),
                 )
                 .await

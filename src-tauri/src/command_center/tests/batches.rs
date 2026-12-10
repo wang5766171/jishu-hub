@@ -117,12 +117,14 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
         ))
         .unwrap()
         .expect("写进去了");
-    // 退回 v2 的样子：去掉 v3 加的批次表与步骤的批次号、v4 加的任务「自动执行」，版本号改回 2。
+    // 退回 v2 的样子：去掉 v3 加的批次表与步骤的批次号、v4 加的任务「自动执行」、v8 加的「方案确认过没有」，
+    // 版本号改回 2。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
             "ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
+             ALTER TABLE tasks DROP COLUMN plan_confirmed;
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
@@ -131,7 +133,7 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 7, "当前程序支持的是 v7");
+    assert_eq!(SCHEMA_VERSION, 8, "当前程序支持的是 v8");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -1069,11 +1071,12 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
     store.insert_task(&done, &TaskContext::default()).unwrap();
     let step = sample_step("t-done-s1", "t-done", StepStatus::Completed);
     store.insert_step(&step).unwrap();
-    // 退回 v3 的样子：去掉 v4 加的「自动执行」，版本号改回 3。
+    // 退回 v3 的样子：去掉 v4 加的「自动执行」（以及更晚的版本加的几列），版本号改回 3。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "ALTER TABLE tasks DROP COLUMN auto_run;
+            "ALTER TABLE tasks DROP COLUMN plan_confirmed;
+             ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
@@ -1118,11 +1121,12 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
     store.insert_task(&done, &TaskContext::default()).unwrap();
     let step = sample_step("t-done-s1", "t-done", StepStatus::Completed);
     store.insert_step(&step).unwrap();
-    // 退回 v4 的样子：去掉 v5 加的两列，版本号改回 4。
+    // 退回 v4 的样子：去掉 v5 加的两列（以及更晚的版本加的几列），版本号改回 4。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "ALTER TABLE tasks DROP COLUMN executor_model;
+            "ALTER TABLE tasks DROP COLUMN plan_confirmed;
+             ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
              PRAGMA user_version = 4;",

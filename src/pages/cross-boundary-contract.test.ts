@@ -124,12 +124,37 @@ function balancedBody(source: string, openIndex: number): string {
   throw new Error("花括号不配平");
 }
 
-/** 提取任意 Rust 源文件里某个 struct 的字段名（`pub struct` 与 `pub(crate) struct` 都认）。 */
+/** 提取任意 Rust 源文件里某个 struct 的字段名（`pub struct` 与 `pub(crate) struct` 都认）。
+ *  标了 `#[serde(skip…)]` 的字段不发给界面、不在契约里，不算进来（2026-12-10：`Task::plan_confirmed` 只给引擎自己看）。 */
 function rustStructFieldsIn(rs: string, struct: string, file: string): string[] {
   const m = rs.match(new RegExp(`pub(?:\\(crate\\))? struct ${struct} \\{`));
   if (!m || m.index === undefined) throw new Error(`struct ${struct} not found in ${file}`);
   const body = balancedBody(rs, m.index + m[0].length - 1);
-  return [...body.matchAll(/^\s*pub (\w+):/gm)].map((x) => x[1]);
+  const skipped = skippedOnTheWire(body);
+  return [...body.matchAll(/^\s*pub (\w+):/gm)].map((x) => x[1]).filter((field) => !skipped.has(field));
+}
+
+/** 正文里标了 `#[serde(skip…)]` 的字段名。一个字段可以挂几条属性，其中一条写了 skip 就是不上线；
+ *  属性和字段之间只隔着文档注释；写法照 serde 的认（`skip`、`skip_serializing`、`skip_deserializing`）。 */
+function skippedOnTheWire(body: string): Set<string> {
+  const out = new Set<string>();
+  let skip = false;
+  for (const line of body.split("\n")) {
+    const attr = line.match(/^\s*#\[\s*serde\((.*)\)\]\s*$/);
+    if (attr) {
+      if (/(?:^|[\s(,])skip(?:_[a-z]+)?\b/.test(attr[1])) skip = true;
+      continue;
+    }
+    const field = line.match(/^\s*pub (\w+):/);
+    if (field) {
+      if (skip) out.add(field[1]);
+      skip = false;
+      continue;
+    }
+    // 注释和空行不打断「属性 → 字段」的对应；别的行（嵌套的结构、括号）打断。
+    if (!/^\s*(\/\/|$)/.test(line)) skip = false;
+  }
+  return out;
 }
 
 /** Rust struct 声明的正文（连同属性与注释），给要看 `#[serde(...)]` 的用例用。 */
@@ -175,6 +200,27 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
       sortedFields(rustStructFieldsIn(commandCenterModelRs, rustStruct, "model.rs")),
     );
+  });
+
+  // 不发给界面的字段不在契约里：标了 `#[serde(skip…)]` 的那几个不算（其余的照旧一个都不能少）。
+  it("标了 serde(skip) 的字段不发给界面，不算进契约；没标的照旧算", () => {
+    const sample = [
+      "pub(crate) struct Sample {",
+      "    /// 留着的那个",
+      "    #[serde(default)]",
+      "    pub kept: bool,",
+      "    /// 只给引擎自己看的那个（说明可以好几行）",
+      "    /// 第二行",
+      "    #[serde(default)]",
+      "    #[serde(skip)]",
+      "    pub hidden: bool,",
+      "    #[serde(skip_serializing, skip_deserializing)]",
+      "    pub hidden_too: bool,",
+      "    pub skipped_by_name: u8,", // 名字里带 skip、属性里没写：照旧算
+      "    pub other: String,",
+      "}",
+    ].join("\n");
+    expect(rustStructFieldsIn(sample, "Sample", "sample.rs")).toEqual(["kept", "skipped_by_name", "other"]);
   });
 
   // 命令层的两个候选结构体（项目 / 智能体）定义在 commands/command_center.rs。

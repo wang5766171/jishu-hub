@@ -114,12 +114,13 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
             .unwrap();
         n > 0
     };
-    // 退回 v2 的样子。
+    // 退回 v2 的样子（v8 加的「方案确认过没有」也去掉）。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
             "ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
+             ALTER TABLE tasks DROP COLUMN plan_confirmed;
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
@@ -747,7 +748,7 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
         .expect("写进去了");
 
     // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1（v3 加的批次表与步骤的批次号、
-    // v4 加的任务「自动执行」也一并去掉——它们是更晚的版本才有的）。
+    // v4 加的任务「自动执行」、v8 加的「方案确认过没有」也一并去掉——它们是更晚的版本才有的）。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -756,6 +757,7 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE requests DROP COLUMN dispatcher_reason;
              ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
+             ALTER TABLE tasks DROP COLUMN plan_confirmed;
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
@@ -817,6 +819,105 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
     drop(conn);
     Store::open(&path).unwrap();
     assert_eq!(store.get_request("r1").unwrap(), back);
+}
+
+/// 档案库 v7 → v8（任务表加「方案确认过没有」，2026-12-10 真机回归）：存量任务按此刻的状态和时间线回填。
+/// 停在「方案待确认」的、停在「分派中」有方案而人没确认过的（调整方案调到一半应用就关了）是「没确认」；
+/// 确认过之后在跑的方案再调整、已经开跑过的、勾了自动执行的不用确认，都算确认过——升级前后行为不变。
+/// 还没有方案的、已经关上的（已取消 / 已完成）不动。
+#[test]
+fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
+    let (store, path, _dir) = temp_db();
+    let note = |task: &str, kind: &str| {
+        NewEvent::new(task, None, kind, kind.into(), None, now())
+    };
+    for (id, status, timeline, has_plan) in [
+        ("t-waiting", TaskStatus::Confirming, vec!["plan_awaiting_confirmation"], true),
+        (
+            "t-adjusting-unconfirmed",
+            TaskStatus::Dispatching,
+            vec!["plan_awaiting_confirmation", "replan_requested"],
+            true,
+        ),
+        (
+            "t-adjusting-confirmed",
+            TaskStatus::Dispatching,
+            vec!["plan_awaiting_confirmation", "plan_confirmed", "replan_requested"],
+            true,
+        ),
+        (
+            "t-running",
+            TaskStatus::Active,
+            vec!["plan_awaiting_confirmation", "plan_confirmed"],
+            true,
+        ),
+        ("t-auto", TaskStatus::Active, vec!["plan_adopted"], true),
+        ("t-no-plan", TaskStatus::Dispatching, vec!["task_created"], false),
+        ("t-cancelled-waiting", TaskStatus::Cancelled, vec!["plan_awaiting_confirmation"], true),
+        ("t-done", TaskStatus::Done, vec!["plan_awaiting_confirmation", "plan_confirmed"], true),
+    ] {
+        // 关上的任务不再接时间线：已取消的那个先活着把时间线写完，再关上。
+        let born = if status == TaskStatus::Cancelled {
+            TaskStatus::Active
+        } else {
+            status
+        };
+        store
+            .insert_task(&sample_task(id, born), &TaskContext::default())
+            .unwrap();
+        for kind in timeline {
+            store.add_event(&note(id, kind)).unwrap().expect("写进去了");
+        }
+        if has_plan {
+            store
+                .insert_step(&sample_step(&format!("{id}-s1"), id, StepStatus::Queued))
+                .unwrap();
+        }
+        if born != status {
+            let mut task = store.get_task(id).unwrap();
+            task.status = status;
+            task.finished_at = Some(now());
+            store.transition_task(&task, &[born], None).unwrap();
+        }
+    }
+
+    // 退回 v7 的样子：没有「方案确认过没有」这一列。
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE tasks DROP COLUMN plan_confirmed; PRAGMA user_version = 7;",
+        )
+        .unwrap();
+
+    let upgraded = Store::open(&path).unwrap();
+    let version: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    for (id, confirmed) in [
+        ("t-waiting", false),
+        ("t-adjusting-unconfirmed", false),
+        ("t-adjusting-confirmed", true),
+        ("t-running", true),
+        ("t-auto", true),
+        ("t-no-plan", true),
+        ("t-cancelled-waiting", true),
+        ("t-done", true),
+    ] {
+        assert_eq!(
+            upgraded.get_task(id).unwrap().plan_confirmed,
+            confirmed,
+            "{id}：回填的「方案确认过没有」不对"
+        );
+    }
+    let mut held = upgraded.unconfirmed_plan_task_ids().unwrap();
+    held.sort();
+    assert_eq!(held, vec!["t-adjusting-unconfirmed", "t-waiting"], "巡检按住的只有这两个");
+    // 再开一次无事发生。
+    drop(upgraded);
+    let again = Store::open(&path).unwrap();
+    assert!(!again.get_task("t-waiting").unwrap().plan_confirmed);
 }
 
 /// 删除任务：附属数据一并删，别的任务不动（S7）。是不是该删由服务层判断。
@@ -952,12 +1053,13 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
                 .unwrap();
         }
         store.set_task_dispatcher_session("t1", "lead-1").unwrap();
-        // 退回 v5 的样子：没有标记表（v7 加的「执行者方式」也去掉）。
+        // 退回 v5 的样子：没有标记表（v7 加的「执行者方式」、v8 加的「方案确认过没有」也去掉）。
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE tasks DROP COLUMN executor_mode;
-             DROP TABLE lead_sessions; PRAGMA user_version = 5;",
+                "ALTER TABLE tasks DROP COLUMN plan_confirmed;
+                 ALTER TABLE tasks DROP COLUMN executor_mode;
+                 DROP TABLE lead_sessions; PRAGMA user_version = 5;",
             )
             .unwrap();
     }

@@ -323,6 +323,7 @@ fn sample_task(tier: Tier) -> Task {
         executor_mode: ExecutorMode::Unified,
         plan_summary: None,
         auto_run: false,
+        plan_confirmed: true,
         created_at: 1,
         updated_at: 1,
         finished_at: None,

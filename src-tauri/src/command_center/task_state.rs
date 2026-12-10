@@ -7,7 +7,8 @@
 //!   状态，就什么都不写；
 //! - 取消是一步到位的一个事务（[`Store::cancel_task`]），不留「步骤已取消、任务
 //!   还在分派中」的中间态给并发的方案落地钻空子；
-//! - 只改一列的更新（审批档、分派者会话号）碰不到状态。
+//! - 只改一列的更新（审批档、分派者会话号、方案确认过没有）碰不到状态；其中「方案确认过没有」
+//!   只跟着方案落地和人确认方案两件事写（[`Store::confirm_plan`]、`store::write_plan_rows`）。
 //!
 //! 任务行的**创建**只有 [`Store::insert_task`] 一条路（在 `store.rs`）：这里的
 //! [`update_task_row`] 等更新都是 `UPDATE … WHERE id = ?`，删掉的任务不会被任何一条
@@ -64,6 +65,26 @@ impl Store {
             return Ok(None);
         }
         update_task_row(&tx, task)?;
+        let written = event.map(|ev| insert_event_row(&tx, ev)).transpose()?;
+        tx.commit().map_err(db_err)?;
+        Ok(written)
+    }
+
+    /// 人确认了方案（`confirm::confirm_in_store` 用）：任务离开「方案待确认」，同一个事务里记下
+    /// 「方案确认过」（[`super::store::set_plan_confirmed`]）——两笔同生同灭，不会出现「状态已经不在等确认、
+    /// 巡检却还按着它」或者反过来。比较后再写：任务此刻还在「方案待确认」才动，否则什么都不写，返回 `Ok(None)`。
+    pub(super) fn confirm_plan(
+        &self,
+        task: &Task,
+        event: Option<&NewEvent>,
+    ) -> Result<Option<TaskEvent>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        if !task_in_state(&tx, &task.id, &[TaskStatus::Confirming])? {
+            return Ok(None);
+        }
+        update_task_row(&tx, task)?;
+        super::store::set_plan_confirmed(&tx, &task.id, true)?;
         let written = event.map(|ev| insert_event_row(&tx, ev)).transpose()?;
         tx.commit().map_err(db_err)?;
         Ok(written)
@@ -330,9 +351,10 @@ pub(super) fn insert_task_row(
         "INSERT INTO tasks (id, title, goal, acceptance, project_scope, tier, status, \
          dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
          executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
-         known_projects, known_agents, auto_run, executor_provider, executor_model, executor_mode) \
+         known_projects, known_agents, auto_run, executor_provider, executor_model, executor_mode, \
+         plan_confirmed) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-         ?20, ?21, ?22)",
+         ?20, ?21, ?22, ?23)",
         params![
             task.id,
             task.title,
@@ -356,6 +378,7 @@ pub(super) fn insert_task_row(
             task.executor_provider,
             task.executor_model,
             task.executor_mode.as_str(),
+            i64::from(task.plan_confirmed),
         ],
     )
     .map_err(db_err)?;
@@ -366,8 +389,8 @@ pub(super) fn insert_task_row(
 /// 任务此刻的状态（任务批次：批次在它还是最新批次期间跟着任务走，之后冻结；这里是唯一的
 /// 写点）。任务不在了就什么都不写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
 ///
-/// 不写审批档与分派者会话号这两列：它们只由定向写点改（`set_task_tier`、
-/// `set_task_dispatcher_session`）。这里的 `task` 多半是更早读出来的——方案落地用的就是发起
+/// 不写审批档、分派者会话号、方案确认过没有这三列：它们只由定向写点改（`set_task_tier`、
+/// `set_task_dispatcher_session`、`set_plan_confirmed`）。这里的 `task` 多半是更早读出来的——方案落地用的就是发起
 /// 分派之前读的那一份——照着它整行写回去，会把这期间人改的审批档写回旧的、把刚落盘的会话号
 /// 写回空。人在会话页里给分派者发话、重启后打开它的会话，都按会话号那一列认会话
 /// （v0.10.0 装包后第二轮补修）。

@@ -8,7 +8,8 @@
 //!   - 关着：标「已打断」并进入处理面板，等人推进或重试（原先的做法）；
 //! - 没处理完的执行者请求作废（它们随进程一起没了）：所在步骤重新排队的，请求作废后随步骤
 //!   一起重来；步骤留给人的，标「需你答复」以便在处理面板里看到；
-//! - 停在「分派中」的任务按步骤重算状态。停在「方案待确认」的任务不动它的任务状态：它的
+//! - 停在「分派中」的任务按步骤重算状态——除非这个方案还没人确认过（调整方案调到一半应用就关了）：
+//!   回到「方案待确认」，时间线上说一声。停在「方案待确认」的任务不动它的任务状态：它的
 //!   步骤照上面两条处理，巡检本来就不推进这种任务的步骤（R1），重新排队的要等任务确认后才执行
 //!   （时间线上写的是「已重新排队，等你确认方案后执行」，不说「已自动重新执行」）。
 //!
@@ -27,11 +28,12 @@ pub(super) fn recover_in_store(
     auto_retry: bool,
 ) -> Result<Vec<String>, String> {
     let running = store.list_all_nonterminal_steps()?;
-    // 「方案待确认」的任务：巡检不推进它的步骤（R1），重新排队的步骤要等人确认了方案才会执行。
-    let confirming: HashSet<String> = store
+    // 方案还没被人确认的任务（R1）：巡检不推进它的步骤，重新排队的步骤要等人确认了方案才会执行。
+    // 看任务上记的「方案确认过没有」，不只看状态：方案没确认过、正在调整方案的（状态是「分派中」）也算。
+    let unconfirmed: HashSet<String> = store
         .list_tasks()?
         .into_iter()
-        .filter(|t| t.status == TaskStatus::Confirming)
+        .filter(|t| !t.plan_confirmed)
         .map(|t| t.id)
         .collect();
     let mut events: Vec<NewEvent> = Vec::new();
@@ -69,8 +71,9 @@ pub(super) fn recover_in_store(
             } else {
                 "（原来的会话没记下来，从头执行）"
             };
-            // 任务还停在「方案待确认」：这一步排回去了也不会自己开始，不能写「已自动重新执行」。
-            let waits_for_confirmation = confirming.contains(&step.task_id);
+            // 任务还停在「方案待确认」（或者方案没确认过、正在调整）：这一步排回去了也不会自己开始，
+            // 不能写「已自动重新执行」。
+            let waits_for_confirmation = unconfirmed.contains(&step.task_id);
             if waits_for_confirmation {
                 waiting.push(step.id.clone());
             }
@@ -181,6 +184,20 @@ pub(super) fn recover_in_store(
                 None,
                 "dispatch_failed",
                 "应用重启时分派没有完成，请重新分派".to_string(),
+                None,
+                now,
+            ));
+        } else if !task.plan_confirmed {
+            // 有方案、还没人确认过：停在这里是因为调整方案调到一半应用就关了。方案没有改动，回到
+            // 「方案待确认」——按步骤推会推成「进行中」，没确认的方案就被巡检开跑了。
+            task.status = TaskStatus::Confirming;
+            task.updated_at = now;
+            store.transition_task(&task, &[TaskStatus::Dispatching], None)?;
+            events.push(NewEvent::new(
+                &task.id,
+                None,
+                "dispatch_gave_up",
+                "应用重启时这次调整方案没有完成，方案没有改动，还在等你确认".to_string(),
                 None,
                 now,
             ));

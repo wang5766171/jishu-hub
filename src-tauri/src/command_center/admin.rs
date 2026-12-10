@@ -53,6 +53,21 @@ impl Store {
         Ok(out)
     }
 
+    /// 方案还没被人确认的任务（巡检不推进它们的步骤，R1；见 `Task::plan_confirmed`）：停在「方案待确认」的，
+    /// 和方案没确认过、此刻正在调整方案（任务状态是「分派中」）的。
+    pub fn unconfirmed_plan_task_ids(&self) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT id FROM tasks WHERE plan_confirmed = 0")
+            .map_err(db_err)?;
+        let rows = stmt.query_map([], |row| row.get(0)).map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
     /// 每个任务涉及的项目路径：步骤用到的项目去重，按步骤顺序（R4-bis）。
     pub fn task_project_paths(&self) -> Result<HashMap<String, Vec<String>>, String> {
         let conn = self.connect()?;

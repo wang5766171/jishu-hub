@@ -1649,11 +1649,12 @@ fn upgrading_the_archive_from_v6_keeps_tasks_and_reads_old_ones_as_unified() {
         ExecutorMode::PerStep
     );
 
-    // 退回 v6 的样子：没有「执行者方式」这一列。
+    // 退回 v6 的样子：没有「执行者方式」这一列（v8 加的「方案确认过没有」也还没有）。
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "ALTER TABLE tasks DROP COLUMN executor_mode; PRAGMA user_version = 6;",
+            "ALTER TABLE tasks DROP COLUMN plan_confirmed;
+             ALTER TABLE tasks DROP COLUMN executor_mode; PRAGMA user_version = 6;",
         )
         .unwrap();
 

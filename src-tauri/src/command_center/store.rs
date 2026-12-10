@@ -45,7 +45,7 @@ pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, 
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
      known_projects, known_agents, auto_run, \
-     executor_provider, executor_model, executor_mode";
+     executor_provider, executor_model, executor_mode, plan_confirmed";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
@@ -710,11 +710,30 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         executor_model: row.get(20)?,
         // v7 之前的库没有这一列（迁移时补上、默认统一）；读出怪值也按统一，不让一个坏值拖垮指挥台。
         executor_mode: ExecutorMode::parse_or_default(&row.get::<_, String>(21)?),
+        // 怪值（既不是 0 也不是 1）按「没确认」读：多按住一步最多是等人点一下，放跑一步是没确认就开干。
+        plan_confirmed: row.get::<_, i64>(22)? == 1,
     })
+}
+
+/// 写「方案确认过没有」这一列。只在这里和 [`Store::confirm_plan`] 改它（见 `Task::plan_confirmed`）。
+pub(super) fn set_plan_confirmed(
+    conn: &Connection,
+    task_id: &str,
+    confirmed: bool,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE tasks SET plan_confirmed = ?2 WHERE id = ?1",
+        params![task_id, i64::from(confirmed)],
+    )
+    .map_err(db_err)?;
+    Ok(())
 }
 
 /// 方案落地的事务里真正写库的那一段（[`Store::apply_plan`] 和改写方案的 [`Store::apply_replan`] 共用）：
 /// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、写任务行、追加时间线。返回写下的时间线。
+///
+/// 「方案确认过没有」跟着落地结果一起写：落地后任务停在「方案待确认」，这个方案就还没人确认——人之前确认过
+/// 旧方案不算数；落到别的状态（勾了自动执行直接开跑，或者调整后的方案里没有还没开始的步骤）就不用再确认。
 pub(super) fn write_plan_rows(
     conn: &Connection,
     task: &Task,
@@ -734,6 +753,7 @@ pub(super) fn write_plan_rows(
         update_step_row(conn, step, None)?;
     }
     update_task_row(conn, task)?;
+    set_plan_confirmed(conn, &task.id, task.status != TaskStatus::Confirming)?;
     let mut written = Vec::with_capacity(events.len());
     for ev in events {
         written.push(insert_event_row(conn, ev)?);

@@ -217,8 +217,9 @@ fn result_summary(note: &str, executor_text: &str) -> Option<String> {
 /// 算出这一次巡检要做什么。按任务逐个处理：先看运行中的（回合结束 /
 /// 看护），再理排队中的依赖，最后在并行上限内发租约。
 ///
-/// `held_tasks`：停在「方案待确认」的任务（R1）。它们的运行中步骤照常处理
-/// （回合结束要复核），但**不推进**：排队的不变就绪，就绪的不领租约。
+/// `held_tasks`：方案还没被人确认的任务（R1；`Task::plan_confirmed` 为假——停在「方案待确认」的，和
+/// 方案没确认过、正在调整方案的）。它们的运行中步骤照常处理（回合结束要复核），但**不推进**：
+/// 排队的不变就绪，就绪的不领租约。
 pub(super) fn plan_tick(
     all: &[Step],
     settings: &CcSettings,

@@ -5,7 +5,8 @@
 //! 任务各自回填成第 1 批；v4（v0.10.0 公司实测反馈轮第 1 条）给任务表原地加「自动执行」
 //! 一列（按任务记「方案出来直接开始、不再确认」）；v5 给任务表加定格的执行模型；v6（v0.10.0 需求2
 //! 装包后反馈）加主智能体会话的标记表；v7（v0.10.1 需求4 按步骤指定执行智能体）给任务表原地加
-//! 「执行者方式」一列，存量任务都是统一执行者。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
+//! 「执行者方式」一列，存量任务都是统一执行者；v8（v0.10.1 需求4 评审修复后的真机回归）给任务表
+//! 原地加「方案确认过没有」一列。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
 //! 不 DROP、不重建（DEVELOP_READ §13：任务档案是不可再生的长期数据）。每一级迁移是一个事务
 //! （语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
@@ -19,7 +20,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -122,6 +123,26 @@ const MIGRATE_V6_TO_V7: &str = "
 ALTER TABLE tasks ADD COLUMN executor_mode TEXT NOT NULL DEFAULT 'unified';
 ";
 
+/// v7 → v8（v0.10.1 需求4 评审修复后的真机回归）：任务表原地加「方案确认过没有」。巡检按它按住没人
+/// 确认的方案；以前只看任务状态是不是「方案待确认」，调整方案把状态改成「分派中」的那几分钟就按不住了。
+///
+/// 存量任务只给两种回填成「没确认」：停在「方案待确认」的；停在「分派中」、有方案，而且按时间线看人没
+/// 确认过的（最后一次「方案出来了，等人确认」之后没有「人确认了方案」）——那是调整方案调到一半应用就
+/// 关了。其余都算确认过、升级前后行为不变：已经开跑过的照旧跑，勾了自动执行的不用确认；停在「分派中」
+/// 但方案早就确认过的（在跑的方案再调整）重起之后照旧接着跑。没有方案的任务这一列没有意义，之后方案
+/// 一落地就按落地结果写（`store::write_plan_rows`）。
+const MIGRATE_V7_TO_V8: &str = "
+ALTER TABLE tasks ADD COLUMN plan_confirmed INTEGER NOT NULL DEFAULT 1;
+UPDATE tasks SET plan_confirmed = 0
+WHERE status = 'confirming'
+   OR (status = 'dispatching'
+       AND EXISTS (SELECT 1 FROM steps s WHERE s.task_id = tasks.id)
+       AND COALESCE((SELECT MAX(seq) FROM events e
+                     WHERE e.task_id = tasks.id AND e.kind = 'plan_awaiting_confirmation'), 0)
+           > COALESCE((SELECT MAX(seq) FROM events e
+                       WHERE e.task_id = tasks.id AND e.kind = 'plan_confirmed'), 0));
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -159,7 +180,8 @@ impl Store {
     }
 
     /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
-    /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填，v7 给任务表加「执行者方式」。
+    /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填，v7 给任务表加「执行者方式」，
+    /// v8 给任务表加「方案确认过没有」并回填。
     /// 以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （DEVELOP_READ §13：任务档案是不可再生的长期数据）。
     ///
@@ -188,7 +210,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 7] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 8] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -202,6 +224,8 @@ const MIGRATION_STEPS: [(i64, &str, &str); 7] = [
     (6, MIGRATE_V5_TO_V6, "升级任务档案库到 v6 失败"),
     // v7（v0.10.1 需求4 按步骤指定执行智能体）：任务表原地加「执行者方式」。
     (7, MIGRATE_V6_TO_V7, "升级任务档案库到 v7 失败"),
+    // v8（v0.10.1 需求4 评审修复后的真机回归）：任务表原地加「方案确认过没有」，存量任务回填。
+    (8, MIGRATE_V7_TO_V8, "升级任务档案库到 v8 失败"),
 ];
 
 /// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。

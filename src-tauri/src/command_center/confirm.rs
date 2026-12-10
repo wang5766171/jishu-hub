@@ -9,6 +9,11 @@
 //! 写成 `Confirming`，这里把它解开。其余环节都顺着这个状态走——档案库写步骤时不
 //! 重算「方案待确认」的任务，巡检的纯计算对这种任务跳过「依赖 → 就绪 → 领租约」。
 //! 所以这不是界面上的延迟：没有确认，引擎自己不会启动任何步骤。
+//!
+//! 「方案确认过没有」另记在任务上（`Task::plan_confirmed`，v0.10.1 需求4 评审修复后的真机回归）：
+//! 巡检按住谁看的是它，不只看状态。调整方案会把任务改成「分派中」——那只是分派者在想，方案并没有被
+//! 确认；没确认的方案在调整期间、调整没成之后（[`status_when_plan_unchanged`]）、应用重起之后
+//! （`recover.rs`）都还得按住。
 
 use std::sync::Arc;
 
@@ -50,7 +55,17 @@ pub(super) fn status_after_plan(confirm_plan: bool, steps: &[Step], adjusted: bo
     derive_task_status(steps, true, false)
 }
 
-/// 确认之后落库：任务回到按步骤推导的状态，写一条 `plan_confirmed`。返回写下的
+/// 出方案没成、方案没有改动时，任务该是什么状态。方案还没被人确认过（没勾自动执行、人还没点「开始执行」）：
+/// 还在等人确认——不能按步骤推成「进行中」，那等于没确认的方案被巡检开跑。其余按步骤推（原方案照旧）。
+pub(super) fn status_when_plan_unchanged(task: &Task, steps: &[Step]) -> TaskStatus {
+    if task.plan_confirmed {
+        task_status_of(steps)
+    } else {
+        TaskStatus::Confirming
+    }
+}
+
+/// 确认之后落库：任务回到按步骤推导的状态、记下「方案确认过」，写一条 `plan_confirmed`。返回写下的
 /// 时间线；`None` = 任务已经不在等确认（这几秒里被取消了 / 删除了），什么都没动。
 /// 「比较后再写」（D1）：只有任务此刻还在「方案待确认」才迁移。
 fn confirm_in_store(
@@ -77,7 +92,7 @@ fn confirm_in_store(
         format!("已确认方案，开始执行（{queued} 步待开始）")
     };
     let event = NewEvent::new(task_id, None, PLAN_CONFIRMED, confirmed, None, now);
-    store.transition_task(&task, &[TaskStatus::Confirming], Some(&event))
+    store.confirm_plan(&task, Some(&event))
 }
 
 impl CommandCenterService {

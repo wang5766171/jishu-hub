@@ -263,6 +263,14 @@ pub struct Task {
     /// 任务之后的重新分派、安排下一批出的方案也直接开始。分步指定的任务不认这一项（一律先过
     /// 确认，`executor_mode::runs_automatically`）。
     pub auto_run: bool,
+    /// 方案有没有被人确认过（v0.10.1 需求4 评审修复后的真机回归）。巡检按它按住没人确认的方案——一步都
+    /// 不推进，不管任务此刻是什么状态：停在「方案待确认」的是没确认；方案没确认过、正在调整方案的那几分钟
+    /// （任务状态是「分派中」）也是没确认。只由两个写点改：方案落地（落地后要等人确认 = 没确认，
+    /// `store::write_plan_rows`）和人点「开始执行」（`confirm::confirm_plan`）；整行覆盖
+    /// （`update_task_row`）不碰它。勾了自动执行的任务方案一落地就开跑，落地时记的就是「已确认」。
+    /// 没有方案的任务这一列没有意义。只给引擎自己看，不发给界面。
+    #[serde(skip)]
+    pub plan_confirmed: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,

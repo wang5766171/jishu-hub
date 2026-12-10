@@ -1089,11 +1089,14 @@ impl CommandCenterService {
             .filter_map(|r| r.step_id)
             .collect();
 
-        // 停在「方案待确认」的任务（R1）：巡检不推进它们的步骤。
-        let held = self
-            .db(|s| s.task_ids_with_status(TaskStatus::Confirming))
-            .await?;
-        let held: HashSet<String> = held.into_iter().collect();
+        // 方案还没被人确认的任务（R1）：巡检不推进它们的步骤。看的是任务上记的「方案确认过没有」，不只看
+        // 状态——调整方案会把任务改成「分派中」，那几分钟里方案照样没确认（2026-12-10 真机回归 CQ-11：
+        // 只看状态时旧方案的第 1 步在这期间就被开跑了）。
+        let held: HashSet<String> = self
+            .db(move |s| s.unconfirmed_plan_task_ids())
+            .await?
+            .into_iter()
+            .collect();
         let all = self.db(move |s| s.list_steps_of_tasks(&task_ids)).await?;
         if all.is_empty() {
             return Ok(());

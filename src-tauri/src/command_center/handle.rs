@@ -816,6 +816,7 @@ mod tests {
             executor_mode: ExecutorMode::Unified,
             plan_summary: None,
             auto_run: true,
+            plan_confirmed: true,
             created_at: 0,
             updated_at: 0,
             finished_at: None,
