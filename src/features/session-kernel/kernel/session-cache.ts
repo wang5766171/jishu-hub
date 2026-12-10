@@ -26,6 +26,20 @@ const sessionMessagesCache = new Map<string, Message[]>();
  * 保护不可删）。 */
 const CACHE_MAX_ENTRIES = 200;
 
+/**
+ * 缓存写入的监听（v0.10.1 反馈第 4 条）：「发起任务的第一句话」先由界面画一份，页面从磁盘读到这句话
+ * （= 写进这份缓存）的那一刻才把先画的那份摘掉。写入时同步通知，摘掉和画出读到的那一份落在同一次
+ * 渲染里——不会两份同时出现，也不会中间空一下。返回取消监听的函数。
+ */
+const cacheListeners = new Set<(key: string, messages: Message[]) => void>();
+
+export function onCachedSessionMessages(listener: (key: string, messages: Message[]) => void): () => void {
+  cacheListeners.add(listener);
+  return () => {
+    cacheListeners.delete(listener);
+  };
+}
+
 export function getCachedSessionMessages(key: string): Message[] | undefined {
   return sessionMessagesCache.get(key);
 }
@@ -65,6 +79,14 @@ export function setCachedSessionMessages(key: string, messages: Message[]): void
     for (const k of Array.from(sessionMessagesCache.keys())) {
       if (sessionMessagesCache.size <= CACHE_MAX_ENTRIES) break;
       if (k !== key && !streamStore.hasState(k)) sessionMessagesCache.delete(k);
+    }
+  }
+  for (const listener of cacheListeners) {
+    try {
+      listener(key, messages);
+    } catch (error) {
+      // 监听方出错不能连累写缓存（缓存是会话页的消息基线）
+      console.error("session message cache listener failed:", error);
     }
   }
 }

@@ -433,16 +433,21 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
     act(() => setViewMode("chat"));
     const host = await screen.findByTestId("chat-page");
     const conversation = host.parentElement;
-    const view = conversation?.parentElement;
     expect(conversation).toHaveAttribute("data-lead-conversation", "lead-session-1");
+    // 会话页外面有一层「发起任务的第一句话」的投影栏（2026-12-10 反馈第 4 条，没有投影时是空的一层）：
+    // 往上走到主栏之间每一层都不限宽、不居中、不留边距，会话页跟着主栏有多宽铺多宽。
+    const between: HTMLElement[] = [];
+    let view: HTMLElement | null = conversation;
+    while (view && !view.hasAttribute("data-task-view")) {
+      between.push(view);
+      view = view.parentElement;
+    }
     expect(view).toHaveAttribute("data-task-view", "chat");
-    // 往上到主栏只隔这两层；两层都不限宽、不居中、不留边距，会话页跟着主栏有多宽铺多宽。
     expect(view?.parentElement?.tagName).toBe("MAIN");
-    for (const layer of [conversation!, view!]) {
+    for (const layer of between) {
       expect(layer.className).not.toMatch(/max-w-|mx-auto|\bpx-|\bpy-|\bmt-/);
     }
     // 表头（任务名 + 重新分派 / 取消任务）不再压在会话页上面：它在看板和标题栏的任务条里。
-    expect(view?.firstElementChild).toBe(conversation);
     expect(document.querySelector('[data-task-view="chat"] h2')).toBeNull();
     expect(document.querySelector('[data-task-view="chat"] [data-task-actions]')).toBeNull();
     // 源码守卫：会话页签这一支不再套看板的壳、不再渲染表头。

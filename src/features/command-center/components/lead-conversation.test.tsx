@@ -14,14 +14,27 @@ import { resolve } from "node:path";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import type { TaskStatus } from "../types";
 import { LeadConversation, focusLeadComposer, lastHandInSeq, lastPlanRecordSeq } from "./lead-conversation";
-import { hasCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
+import {
+  getPendingLeadFirstMessage,
+  resetLeadFirstMessageForTests,
+  setPendingLeadFirstMessage,
+} from "../lead-first-message";
+import {
+  deleteCachedSessionMessages,
+  getCachedSessionMessages,
+  hasCachedSessionMessages,
+  setCachedSessionMessages,
+} from "@/features/session-kernel/kernel/session-cache";
 import zh from "@/i18n/zh.json";
 import en from "@/i18n/en.json";
+import type { Message } from "@/types";
 
-const { mounts, reloads } = vi.hoisted(() => ({
+const { mounts, reloads, leadSession } = vi.hoisted(() => ({
   mounts: [] as Array<{ key: string | null; includeLeadSessions?: boolean }>,
   // 会话页登记进来的「就地重读」被调用时的会话号（一次一个）。
   reloads: [] as Array<string | null>,
+  // getLeadSession 的替身返回值：默认真实会话号；「发起任务的第一句话」的用例换成 null（会话还没解析出来）。
+  leadSession: { session_id: "sess-lead" as string | null },
 }));
 
 vi.mock("@/pages/chat-page", () => ({
@@ -43,7 +56,13 @@ vi.mock("@/pages/chat-page", () => ({
   },
 }));
 vi.mock("../api", () => ({
-  getLeadSession: async (taskId: string) => ({ task_id: taskId, session_id: "sess-lead", project_path: "", project_encoded: "", agent_id: "jishu-self" }),
+  getLeadSession: async (taskId: string) => ({
+    task_id: taskId,
+    session_id: leadSession.session_id,
+    project_path: "",
+    project_encoded: "",
+    agent_id: "jishu-self",
+  }),
 }));
 
 type TimelineEvent = { seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string };
@@ -77,6 +96,8 @@ describe("会话页签", () => {
   beforeEach(() => {
     mounts.length = 0;
     reloads.length = 0;
+    leadSession.session_id = "sess-lead";
+    resetLeadFirstMessageForTests();
   });
 
   const rootTextarea = () => document.querySelector("[data-chat-page] textarea") as HTMLTextAreaElement | null;
@@ -140,20 +161,22 @@ describe("会话页签", () => {
     expect(mounts[0].includeLeadSessions).toBe(true);
   });
 
-  it("时间线里多了一笔方案记录（新方案落地）→ 会话页重挂一次（重读消息，新卡片才出现）；只换状态、多别的事件不重挂", async () => {
+  it("时间线里多了一笔方案记录（新方案落地）→ 会话页就地重读一次（卡片自然画出，不重挂；2026-12-10 反馈第 3 条）；只换状态、多别的事件不重读", async () => {
     const view = mount("task-1", "confirming", 0, [5]);
     await waitFor(() => expect(mounts.length).toBe(1));
     view.rerenderWith({ status: "dispatching" });
     view.rerenderWith({ status: "active" });
     view.rerenderWith({ status: "attention" });
     expect(mounts.length).toBe(1);
+    expect(reloads).toEqual([]);
     view.rerenderWith({ status: "confirming", planSeqs: [5, 12] });
-    expect(mounts.length).toBe(2);
+    expect(reloads, "新方案落地：就地重读，卡片落进来").toEqual(["sess-lead"]);
+    expect(mounts.length, "不重挂——重挂就是用户说的「页面刷新」").toBe(1);
     view.rerenderWith({ status: "active", planSeqs: [5, 12] });
-    expect(mounts.length).toBe(2);
+    expect(reloads.length).toBe(1);
   });
 
-  it("新方案落地时先清掉这条会话的消息缓存（重挂后读到的才是带新卡片的消息）", async () => {
+  it("新方案落地时先清掉这条会话的消息缓存（就地重读读到的才是带新卡片的消息）", async () => {
     const key = "sess-lead";
     setCachedSessionMessages(key, []);
     expect(hasCachedSessionMessages(key)).toBe(true);
@@ -162,7 +185,27 @@ describe("会话页签", () => {
     expect(hasCachedSessionMessages(key), "没有新方案时不动缓存").toBe(true);
     view.rerenderWith({ status: "confirming", planSeqs: [5, 12] });
     expect(hasCachedSessionMessages(key)).toBe(false);
-    expect(mounts.length).toBe(2);
+    expect(mounts.length).toBe(1);
+  });
+
+  it("人切走再回来：详情直接带着已落地的方案、缓存还是切走前读的旧一份（没有卡片）→ 清缓存就地重读，卡片已经在", async () => {
+    const key = "sess-lead";
+    // 切走前的旧一份：有内容、没有方案卡片。
+    setCachedSessionMessages(key, [{ role: "user", content: [{ type: "text", text: "给登录页加验证码" }], timestamp: 0 }]);
+    const view = mount("task-1", "active", 0, [5]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await waitFor(() => expect(reloads, "旧缓存被就地重读换下来").toEqual(["sess-lead"]));
+    expect(hasCachedSessionMessages(key), "旧缓存清掉，重读读到带卡片的新一份").toBe(false);
+    expect(mounts.length).toBe(1);
+    // 缓存里已经有卡片（读到的就是带卡片的）：不重读。
+    setCachedSessionMessages(key, [
+      { role: "user", content: [{ type: "text", text: "给登录页加验证码" }], timestamp: 0 },
+      { role: "assistant", content: [{ type: "text", text: "```jishu-plan\n{\"steps\":[]}\n```" }], timestamp: 1 },
+    ]);
+    view.rerenderWith({ status: "attention", planSeqs: [5, 12] });
+    expect(reloads.length, "新方案落地照常重读一次（planSeq 变了）").toBe(2);
+    view.rerenderWith({ status: "active", planSeqs: [5, 12] });
+    expect(reloads.length, "缓存里已有卡片就不再因为「没卡片」重读").toBe(2);
   });
 
   it("lastPlanRecordSeq：详情不是这个任务 / 没有详情 → 0", () => {
@@ -222,6 +265,95 @@ describe("会话页签", () => {
     mount("task-1", "confirming");
     await waitFor(() => expect(mounts.length).toBe(1));
     expect(document.activeElement).not.toBe(document.querySelector("[data-chat-page] textarea"));
+  });
+});
+
+/**
+ * 发起任务的第一句话（2026-12-10 第四个测试包反馈第 4 条）：那句话是引擎替人发的（send_message_as），
+ * 直播里没有它的用户气泡、会话页要拿到真实会话号才挂上（而这一轮事件按临时键发）。做法：发起时把那句话
+ * 记成「待交接的第一句」，主智能体的会话页签先把它画出来（位置在主智能体这一轮输出的上方）；页面自己读到的
+ * 消息里出现了这句话（缓存是页面读盘的唯一入口）、或引擎照第一句的回复做了事（就地重读会把这句话带回来），
+ * 投影就摘掉——重读会话后这条消息只出现一次。第一句没发出去（talk_failed）就摘掉，不画一条没发出去的话。
+ */
+describe("发起任务的第一句话（投影与交接）", () => {
+  const TEXT = "给登录页加验证码";
+  /** 页面读盘结果的形状：一条用户消息。 */
+  const userMessage = (text: string): Message[] => [
+    { role: "user", content: [{ type: "text", text }], timestamp: 0 },
+  ];
+
+  beforeEach(() => {
+    mounts.length = 0;
+    reloads.length = 0;
+    leadSession.session_id = "sess-lead";
+    resetLeadFirstMessageForTests();
+    // 会话消息缓存是模块级的：上一条用例写进去的消息不能留给下一条（否则交接轮询会捡到别人的消息）。
+    deleteCachedSessionMessages("sess-lead");
+  });
+
+  it("会话号还没解析出来：那句话先画出来（发出去就显示，不用等会话页挂上）", async () => {
+    leadSession.session_id = null;
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    expect(document.querySelector("[data-lead-first-message]")).toHaveTextContent(TEXT);
+  });
+
+  it("页面读到的消息里有了这句话 → 同一拍摘投影（之前一直在；重读会话后只出现一次）", async () => {
+    // 页面已经读过一次、还没读到这句话（真实机器上的时序：页面挂上时引擎还没把消息写进会话）。
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    // 页面重读到了这条消息（读盘结果写进缓存）：写进缓存的那一刻投影就摘，不等下一次轮询。
+    act(() => {
+      setCachedSessionMessages("sess-lead", userMessage(TEXT));
+    });
+    expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
+    expect(getCachedSessionMessages("sess-lead")?.some((m) => m.role === "user")).toBe(true);
+    // 摘掉之后缓存再写多少次都不必再管（监听已撤）。
+    act(() => {
+      setCachedSessionMessages("sess-lead", userMessage(TEXT));
+    });
+    expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+  });
+
+  it("引擎照第一句的回复做了事（时间线多一笔）→ 就地重读；重读结果落地之前先画的那份还在，落地才摘", async () => {
+    setPendingLeadFirstMessage("task-1", TEXT);
+    const view = mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    view.rerenderWith({ status: "dispatching", handIns: [{ seq: 3, kind: "dispatch_requested" }] });
+    expect(reloads).toEqual(["sess-lead"]);
+    // 重读是异步的：结果还没回来，这句话不能空一下
+    expect(document.querySelector("[data-lead-first-message]")).not.toBeNull();
+    expect(getPendingLeadFirstMessage("task-1")).toBe(TEXT);
+    // 重读的结果写进缓存（带着磁盘上的这句话）：同一拍摘
+    act(() => {
+      setCachedSessionMessages("sess-lead", [...userMessage(TEXT), { role: "assistant", content: [{ type: "text", text: "做完了" }], timestamp: 1 }]);
+    });
+    expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
+  });
+
+  it("交动作那次重读回来的消息里没有这句话（磁盘上没有）：先画的那份也摘，不比这一轮活得久", async () => {
+    setPendingLeadFirstMessage("task-1", TEXT);
+    const view = mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
+    view.rerenderWith({ status: "dispatching", handIns: [{ seq: 3, kind: "dispatch_requested" }] });
+    act(() => {
+      setCachedSessionMessages("sess-lead", [{ role: "assistant", content: [{ type: "text", text: "做完了" }], timestamp: 1 }]);
+    });
+    expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+  });
+
+  it("第一句没发出去（talk_failed，连第一份详情里都带着）→ 投影摘掉，不画一条没发出去的话", async () => {
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending", 0, [], [{ seq: 2, kind: "talk_failed" }]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await waitFor(() => expect(getPendingLeadFirstMessage("task-1")).toBeNull());
+    expect(document.querySelector("[data-lead-first-message]")).toBeNull();
+    expect(reloads, "没发出去的话没有「重读」可言").toEqual([]);
   });
 });
 
