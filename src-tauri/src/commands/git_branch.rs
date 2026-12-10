@@ -79,6 +79,10 @@ fn git_command(dir: &Path) -> tokio::process::Command {
         .arg(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // v0.10.1 评审修复 C10：错误原话固定成英文——前端的「git 原话翻成人话」
+        // （features/git-branch/git-failure.ts）按英文片段认，git 被用户环境设成别的语言时认不出；
+        // 后端不再按原话判对错（能按退出码判的都改成退出码了），原话只给人看和给前端翻。
+        .env("LC_ALL", "C")
         .kill_on_drop(true);
     tokio_no_window(&mut cmd);
     extend_path_for_child_tokio(&mut cmd);

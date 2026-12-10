@@ -209,6 +209,71 @@ pub(crate) async fn git_worktree_add(
     })
 }
 
+/// 「停用并清理」的编排本体（评审 C6 / P2-6）：算要收拾的工作树和会话 → **先**查脏（脏就原样
+/// 回 `[worktree_dirty]`，引擎的退出一次都不调——原来先停引擎再查脏，查完是脏的话引擎已经
+/// 白停了，这个会话下一句话要冷启动）→ 叫引擎退出（`stop_engines`，命令层给的是
+/// `chat::stop_session_engine`；报 Err 就整体不动，让人稍后再试）→ 改记录、删工作树。
+/// 返回：回到主目录的会话数 + 没删掉的工作树和原因。这一段不碰 AppHandle——闸门（回合在跑
+/// 不动）和「这一栏的样子」的组装留在命令壳里，这一段好直接测。
+pub(crate) async fn remove_worktree_targets<Stop, StopFut>(
+    dir: &Path,
+    project: &str,
+    role: &dyn WorktreeSessionAdapter,
+    session_id: Option<&str>,
+    stop_engines: Stop,
+) -> Result<(usize, Vec<GitWorktreeKept>), String>
+where
+    Stop: Fn(&[WorktreeSession]) -> StopFut,
+    StopFut: std::future::Future<Output = Result<(), String>>,
+{
+    // 要收拾哪些工作树、哪些会话在用着它们
+    let mut bound: Vec<WorktreeSession> = Vec::new();
+    let targets: Vec<GitWorktree> = if is_new_conversation(session_id) {
+        git_worktree::standbys(dir, role).await?
+    } else {
+        match git_worktree::session_worktree(Some(role), project, session_id.unwrap_or_default()) {
+            SessionWorktree::Live(path) => {
+                // 只收拾这个项目里建的工作树：会话记录指向别处（别的项目的工作树）的不在这里碰
+                if !git_worktree::is_managed_under(dir, Path::new(&path)) {
+                    return Err(format!("这个会话用的工作树（{path}）不是本项目里建的，不能在这里停用它。"));
+                }
+                let target = git_worktree::describe(Path::new(&path)).await?;
+                bound = git_worktree::sessions_using(role, project, &path);
+                vec![target]
+            }
+            // 记录还指着它、目录已经不在了：只要让会话回到主目录
+            SessionWorktree::Lost(session) => {
+                bound = git_worktree::sessions_using(role, project, &session.worktree_path);
+                Vec::new()
+            }
+            // 已有的会话本来就不在工作树里：没有东西要收拾
+            SessionWorktree::Main => Vec::new(),
+        }
+    };
+
+    // 有没提交的改动：什么都先不动（git 自己删工作树前也是这么查的）
+    for target in &targets {
+        if git_worktree::is_dirty(Path::new(&target.path)).await? {
+            return Err(format!("{}{}", git_worktree::DIRTY_PREFIX, target.path));
+        }
+    }
+    // 用着这些工作树的会话：先叫它们的引擎退出——Windows 上进程占着目录 git 删不掉，引擎还在写
+    // 记录的时候也不能改它的记录。限时内没退干净就什么都不动，让人稍后再试。
+    stop_engines(&bound).await?;
+
+    git_worktree::release_sessions(role, project, &bound)?;
+    let mut kept = Vec::new();
+    for target in &targets {
+        if let Err(reason) =
+            git_worktree::remove(dir, Path::new(&target.path), SWITCH_TIMEOUT, REMOVE_TIMED_OUT).await
+        {
+            kept.push(GitWorktreeKept { path: target.path.clone(), reason });
+        }
+        git_worktree::forget_claim(&target.path);
+    }
+    Ok((bound.len(), kept))
+}
+
 /// 「停用并清理」。新对话：把给它备着的工作树删掉。已有的会话：让用着这个工作树的会话（它自己，
 /// 加上从它分叉出来、记录也指向同一个工作树的那些）回到主目录，再删工作树。
 /// 有没提交的改动时什么都不动；删到一半被别的程序占着之类的原因删不掉，会话照旧回到主目录，
@@ -228,61 +293,29 @@ pub(crate) async fn git_worktree_remove(
 
     refuse_while_running(&app, &dir)?;
 
-    // 要收拾哪些工作树、哪些会话在用着它们
-    let mut bound: Vec<WorktreeSession> = Vec::new();
-    let targets: Vec<GitWorktree> = if is_new_conversation(session_id.as_deref()) {
-        git_worktree::standbys(&dir, role).await?
-    } else {
-        match git_worktree::session_worktree(Some(role), &project, session_id.as_deref().unwrap_or_default()) {
-            SessionWorktree::Live(path) => {
-                // 只收拾这个项目里建的工作树：会话记录指向别处（别的项目的工作树）的不在这里碰
-                if !git_worktree::is_managed_under(&dir, Path::new(&path)) {
-                    return Err(format!("这个会话用的工作树（{path}）不是本项目里建的，不能在这里停用它。"));
+    let agent_for_stop = agent_id.clone();
+    let app_for_stop = app.clone();
+    let (released, kept) = remove_worktree_targets(&dir, &project, role, session_id.as_deref(), |sessions| {
+        let app = app_for_stop.clone();
+        let agent_id = agent_for_stop.clone();
+        // 会话号先抄出来：交给引擎退出那一步的将来不借调用方的东西
+        let session_ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
+        async move {
+            for session_id in &session_ids {
+                match crate::chat::stop_session_engine(&app, &agent_id, session_id).await {
+                    SessionEngineStop::NoProcess | SessionEngineStop::Stopped | SessionEngineStop::Terminated => {}
+                    SessionEngineStop::StillFinishing | SessionEngineStop::TerminateFailed => {
+                        return Err("这个会话的引擎还没退干净，稍等一下再试。".to_string());
+                    }
                 }
-                let target = git_worktree::describe(Path::new(&path)).await?;
-                bound = git_worktree::sessions_using(role, &project, &path);
-                vec![target]
             }
-            // 记录还指着它、目录已经不在了：只要让会话回到主目录
-            SessionWorktree::Lost(session) => {
-                bound = git_worktree::sessions_using(role, &project, &session.worktree_path);
-                Vec::new()
-            }
-            // 已有的会话本来就不在工作树里：没有东西要收拾
-            SessionWorktree::Main => Vec::new(),
+            Ok(())
         }
-    };
-
-    // 用着这些工作树的会话：先叫它们的引擎退出——Windows 上进程占着目录 git 删不掉，引擎还在写
-    // 记录的时候也不能改它的记录。限时内没退干净就什么都不动，让人稍后再试。
-    for session in &bound {
-        match crate::chat::stop_session_engine(&app, &agent_id, &session.session_id).await {
-            SessionEngineStop::NoProcess | SessionEngineStop::Stopped | SessionEngineStop::Terminated => {}
-            SessionEngineStop::StillFinishing | SessionEngineStop::TerminateFailed => {
-                return Err("这个会话的引擎还没退干净，稍等一下再试。".to_string());
-            }
-        }
-    }
-    // 有没提交的改动：什么都先不动（git 自己删工作树前也是这么查的）
-    for target in &targets {
-        if git_worktree::is_dirty(Path::new(&target.path)).await? {
-            return Err(format!("{}{}", git_worktree::DIRTY_PREFIX, target.path));
-        }
-    }
-
-    git_worktree::release_sessions(role, &project, &bound)?;
-    let mut kept = Vec::new();
-    for target in &targets {
-        if let Err(reason) =
-            git_worktree::remove(&dir, Path::new(&target.path), SWITCH_TIMEOUT, REMOVE_TIMED_OUT).await
-        {
-            kept.push(GitWorktreeKept { path: target.path.clone(), reason });
-        }
-        git_worktree::forget_claim(&target.path);
-    }
+    })
+    .await?;
 
     let info = worktree_info(&app, state.inner(), &registry, &agent_id, &dir, session_id.as_deref()).await?;
-    Ok(GitWorktreeRemoveResult { info, released: bound.len(), kept })
+    Ok(GitWorktreeRemoveResult { info, released, kept })
 }
 
 #[cfg(test)]
@@ -297,6 +330,158 @@ mod tests {
         assert!(is_new_conversation(Some("pending-1700000000000")));
         assert!(is_new_conversation(Some("new_session_abc")));
         assert!(!is_new_conversation(Some("01a2439e-b84b-71ad")));
+    }
+
+    /// C6（评审 P2-6）：工作树里有没提交的改动时，「停用并清理」要**先**回
+    /// `[worktree_dirty]`、引擎的退出一次都不能被调（编排本体把「叫引擎退出」作为注入的一步——
+    /// 计数器是 0 就是没调过）。目录原样留着。干净的照旧删得掉，注入的那一步真的会被调到。
+    ///
+    /// 全程临时 home + 临时仓库：会话记录写在临时 home 的项目会话目录下（工作目录指向工作树），
+    /// 「引擎退出」注入一个带计数器的替身。
+    #[test]
+    fn a_dirty_worktree_is_refused_before_any_engine_is_stopped() {
+        use crate::agent::jishu_self::JishuSelfAgent;
+        use crate::agent::traits::TransportAdapter as _;
+        use crate::git_worktree::{ADD_TIMED_OUT, DIRTY_PREFIX};
+        use std::rc::Rc;
+
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        if !git_worktree_is_available() {
+            eprintln!("skip：机器上没有 git");
+            return;
+        }
+        let agent = JishuSelfAgent::new();
+        let role = agent.as_worktree_sessions().expect("pi 通道有这个角色");
+
+        let repo = temp_repo_with_commit();
+        let project = repo.path();
+        let project_string = project.to_string_lossy().to_string();
+        let added = block_on(git_worktree::add(
+            project,
+            std::time::Duration::from_secs(60),
+            ADD_TIMED_OUT,
+        ))
+        .expect("add");
+        // 工作树是脏的：一个没跟踪的新文件
+        std::fs::write(Path::new(&added.path).join("uncommitted.txt"), "dirty\n").expect("write");
+
+        // 会话记录：临时 home 的项目会话目录下，会话头的工作目录指向工作树
+        let session_dir = crate::agent::jishu_self::pi_session::pi_session_dir_for_home(
+            _home.path(),
+            &project_string,
+        );
+        std::fs::create_dir_all(&session_dir).expect("mkdir session dir");
+        let header = serde_json::json!({
+            "type": "session",
+            "id": "sess-w",
+            "cwd": added.path,
+        })
+        .to_string();
+        std::fs::write(
+            session_dir.join("2026-12-10T00-00-00-000Z_sess-w.jsonl"),
+            format!("{header}\n{{\"type\":\"message\",\"id\":\"m\"}}\n"),
+        )
+        .expect("write session");
+
+        let stopped = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let recorder = stopped.clone();
+        let error = block_on(remove_worktree_targets(
+            project,
+            &project_string,
+            role,
+            Some("sess-w"),
+            |sessions| {
+                let recorder = recorder.clone();
+                let ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
+                async move {
+                    recorder.borrow_mut().extend(ids);
+                    Ok(())
+                }
+            },
+        ))
+        .expect_err("脏的工作树不该删");
+        assert!(error.starts_with(DIRTY_PREFIX), "{error}");
+        assert!(Path::new(&added.path).is_dir(), "目录要原样留着");
+        assert!(
+            stopped.borrow().is_empty(),
+            "引擎的退出一次都不能被调（被调到的是 {:?}）",
+            stopped.borrow()
+        );
+
+        // 对照：干净的工作树照旧删得掉，注入的「叫引擎退出」这一步真的会被调到（sess-w 一条）。
+        // 把那个没跟踪的文件处理掉，工作树就干净了（第一次没动任何东西，记录还指着它）
+        std::fs::remove_file(Path::new(&added.path).join("uncommitted.txt")).expect("clean");
+        let stopped_clean = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let recorder_clean = stopped_clean.clone();
+        let (released, kept) = block_on(remove_worktree_targets(
+            project,
+            &project_string,
+            role,
+            Some("sess-w"),
+            |sessions| {
+                let recorder = recorder_clean.clone();
+                let ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
+                async move {
+                    recorder.borrow_mut().extend(ids);
+                    Ok(())
+                }
+            },
+        ))
+        .expect("干净的照旧删得掉");
+        assert!(!Path::new(&added.path).exists(), "干净了就该删掉");
+        assert_eq!(released, 1, "sess-w 回到主目录");
+        assert!(kept.is_empty());
+        assert_eq!(
+            stopped_clean.borrow().as_slice(),
+            ["sess-w"],
+            "叫引擎退出被调了一次、带的正是这个会话"
+        );
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(f)
+    }
+
+    fn git_worktree_is_available() -> bool {
+        std::process::Command::new("git")
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    /// 带一次提交的临时仓库（主分支 main）；git 没装时整条用例在上面跳过。
+    fn temp_repo_with_commit() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {:?} 失败：{}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "--quiet"]);
+        git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+        std::fs::write(dir.path().join("a.txt"), "hello\n").expect("write");
+        git(&["add", "a.txt"]);
+        git(&["commit", "--quiet", "-m", "init"]);
+        dir
     }
 
     /// 返回形状：停用结果摊平了那一栏的样子，另加做成了什么（前端 `GitWorktreeRemoveResult` 同名）。

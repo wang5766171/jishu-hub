@@ -49,7 +49,10 @@ pub(crate) fn sessions_in_worktrees_in_dir(session_dir: &Path) -> Vec<WorktreeSe
     found
 }
 
-fn backup_path(session_file: &Path) -> std::path::PathBuf {
+/// 会话文件的整份备份（改会话头前留的原样一份）。改写成功后就该清掉、删会话时也跟着删
+/// （评审 C3 / P2-3：备份是改写这一下的保险，成功了使命就完了；留着它，用户删掉的对话
+/// 在磁盘上永远还有一份）。会话删除那一头（`pi_session::delete_pi_session_in_dir`）也按这个名字收。
+pub(super) fn backup_path(session_file: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("{}.worktree-bak", session_file.display()))
 }
 
@@ -83,7 +86,11 @@ pub(crate) fn retarget_session_cwd(session_file: &Path, cwd: &str) -> Result<(),
     let backup = backup_path(session_file);
     fs::copy(session_file, &backup).map_err(|e| format!("备份会话记录失败：{e}"))?;
     crate::util::atomic_write(session_file, format!("{value}{rest}").as_bytes())
-        .map_err(|e| format!("改写会话记录失败：{e}"))
+        .map_err(|e| format!("改写会话记录失败：{e}"))?;
+    // 改写成功了，备份的使命就完了：跟着会话文件清掉（评审 C3 / P2-3）。
+    // 失败的会话文件已经换好了，备份删不掉只算没清干净，不算改写失败。
+    let _ = fs::remove_file(&backup);
+    Ok(())
 }
 
 /// 这个项目的会话目录。按 `paths::home` 取（不从别处直接问系统）——测试换上临时 home 时跟着走，
@@ -247,8 +254,9 @@ mod tests {
             sessions_in_worktrees_in_dir(dir.path()),
             vec![record("sess-b", WT_B), record("sess-fork", WT_A)]
         );
-        // 备份是原样
-        assert_eq!(fs::read_to_string(backup_path(&file)).expect("backup"), before);
+        // C3（评审 P2-3）：改写成功之后备份跟着会话文件清掉——备份是改写这一下的保险，
+        // 成功了使命就完了；留着它，用户删掉的对话在磁盘上永远还有一份
+        assert!(!backup_path(&file).exists(), "改写成功后备份不该留着");
     }
 
     /// 第一行不是会话头、或者文件只有一行没有换行：什么都不改，报错。
@@ -324,10 +332,13 @@ mod tests {
         assert_eq!(role.session_worktree("sess-a", project), Some(record("sess-a", WT_A)));
         assert_eq!(role.sessions_in_worktrees(project), vec![record("sess-a", WT_A)]);
 
-        // 回到主目录：记录里的工作目录改成项目目录
+        // 回到主目录：记录里的工作目录改成项目目录；改写成功，备份（C3）跟着清掉
         role.release_worktree_session(&record("sess-a", WT_A), project)
             .expect("release");
         assert_eq!(role.session_worktree("sess-a", project), None);
-        assert!(file.with_file_name("2026-12-09T00-00-01-000Z_sess-a.jsonl.worktree-bak").is_file());
+        assert!(
+            !file.with_file_name("2026-12-09T00-00-01-000Z_sess-a.jsonl.worktree-bak").is_file(),
+            "改写成功后备份不该留着"
+        );
     }
 }

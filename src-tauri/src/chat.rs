@@ -847,6 +847,10 @@ pub(crate) async fn send_turn(
             // M0：会话工具集随 id 解析搬家（pending-<ts> → 真实 id），第二条
             // 消息起 compose 按真实键命中注入。
             agent::tool_plugin::migrate_session_tools(&sid_for_resolve, real_id);
+            // v0.10.1 评审修复 R1-06：工作树的领用记录随 id 解析跟着换名——领的时候记的是
+            // 新对话的临时号，会话头落盘之前浮层拿真实号问「在不在工作树里」，按它答
+            // （`git_worktree::session_worktree` 在记录缺席时的兜底）。
+            crate::git_worktree::follow_claim_identity(&sid_for_resolve, real_id);
             // v0.10.0 需求1：会话钉住条目与记忆注入状态在同一挂载点随 id 解析
             // 搬家（首轮的注入状态以临时号记在暂存区，这里迁到真实号下落盘）。
             crate::session_pinned::rename_session(&sid_for_resolve, real_id);

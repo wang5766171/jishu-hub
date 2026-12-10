@@ -84,6 +84,12 @@ pub(crate) fn delete_pi_session_in_dir(session_dir: &Path, session_id: &str) -> 
     if sidecar.is_file() {
         let _ = fs::remove_file(&sidecar);
     }
+    // v0.10.1 评审修复 C3：工作树改写留下的整份备份（<会话文件>.worktree-bak）跟着会话文件走
+    // ——会话删了，备份一起删，用户删掉的对话不再在磁盘上多留一份。
+    let backup = super::pi_worktree::backup_path(&path);
+    if backup.is_file() {
+        let _ = fs::remove_file(&backup);
+    }
     // v0.9.6 需求6 F3：会话删除联动清理 pending 记录（防孤儿条目）。
     crate::pending_messages::drop_session(session_id);
     Ok(())
@@ -1365,18 +1371,26 @@ mod tests {
     #[test]
     fn delete_pi_session_removes_target_and_sidecar_only() {
         // v0.7.4 需求1 B4：按 id 匹配删除目标会话 + sidecar，同目录其他会话不动。
+        // C3（评审 P2-3）：工作树改写留下的整份备份（<会话文件>.worktree-bak）也跟着会话走，
+        // 删掉的对话不再在磁盘上多留一份；别的会话的备份不动。
         let root =
             std::env::temp_dir().join(format!("jishu-pi-delete-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         write_delete_fixture(&root);
         let sidecar = root.join("sid-del.jishu-interactions");
         fs::write(&sidecar, "{}").unwrap();
+        let backup = root.join("sid-del.jsonl.worktree-bak");
+        fs::write(&backup, "original").unwrap();
+        let kept_backup = root.join("sid-keep.jsonl.worktree-bak");
+        fs::write(&kept_backup, "kept").unwrap();
 
         delete_pi_session_in_dir(&root, "sid-del").unwrap();
 
         assert!(!root.join("sid-del.jsonl").exists());
         assert!(!sidecar.exists());
+        assert!(!backup.exists(), "会话的 .worktree-bak 要跟着会话一起删");
         assert!(root.join("sid-keep.jsonl").exists());
+        assert!(kept_backup.exists(), "别的会话的备份不动");
         let _ = fs::remove_dir_all(&root);
     }
 

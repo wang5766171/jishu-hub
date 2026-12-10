@@ -19,7 +19,9 @@
 //! - 哪个工作树还没人用（「下一个新对话」的落脚点）：没有任何会话记录指向它。
 //!
 //! hub 自己只记一样进程内的东西：新对话的第一句话发出去、到会话记录落盘之间的那几秒里，哪个
-//! 工作树已经被谁领走（[`claim_standby`]），免得两个新对话挤进同一个工作树。程序一重启它就没了，
+//! 工作树已经被谁领走（[`claim_standby`]），免得两个新对话挤进同一个工作树；这几秒里浮层拿真实
+//! 会话号来问「这个会话在不在工作树里」，也按这一条答（[`session_worktree`]，评审 R1-06——
+//! 引擎的会话头要等第一句话落盘才建，那之前不能急着说「不在」）。程序一重启它就没了，
 //! 也该没了——那时会话记录已经落盘，「有没有人在用」问记录就知道。
 //!
 //! 测试一律在临时 git 仓库里做（`tests`），不碰任何真实项目；git 的调用口径和分支徽标同一套
@@ -241,24 +243,38 @@ fn fresh_name() -> String {
     format!("wt-{stamp}-{}", &suffix[..4])
 }
 
+/// 建工作树最多试几个名字（撞名就换下一个；连续撞满说明有别的东西在批量占名，回一句人话）。
+const ADD_ATTEMPTS: usize = 3;
+
 /// 建一个新工作树：新分支（名字和工作树目录同名，`wt-<日期>-<时分秒>-<四位随机>`）从当前的 HEAD 拉，
-/// 主目录一条文件不动。名字撞上了（分支或目录已经在）就换一个再试；别的原因原样报 git 的话
-/// （空仓库「invalid reference: HEAD」之类）。
+/// 主目录一条文件不动。名字撞上了（分支或目录已经在）就换一个再试——撞名按文件系统和 rev-parse
+/// 的退出码判（评审 C10 / P2-10），**不认 git 的原话**：git 的输出语言随用户环境变，原话只进
+/// 错误说明。别的原因原样报（空仓库「invalid reference: HEAD」之类）。
 pub(crate) async fn add(
     project_path: &Path,
     limit: Duration,
     timed_out: &str,
 ) -> Result<GitWorktree, String> {
+    let names: Vec<String> = (0..ADD_ATTEMPTS).map(|_| fresh_name()).collect();
+    add_with_names(project_path, limit, timed_out, &names).await
+}
+
+/// [`add`] 的本体：按给定的名字挨个试（测试用例用同一个入口塞固定的名字）。
+async fn add_with_names(
+    project_path: &Path,
+    limit: Duration,
+    timed_out: &str,
+    names: &[String],
+) -> Result<GitWorktree, String> {
     let root = managed_root(project_path);
     std::fs::create_dir_all(&root)
         .map_err(|e| format!("建不了放工作树的目录（{}）：{e}", root.display()))?;
     let mut last = String::new();
-    for _ in 0..3 {
-        let name = fresh_name();
-        let path = root.join(&name);
+    for name in names {
+        let path = root.join(name);
         let output = run_git(
             project_path,
-            &["worktree", "add", "-b", &name, &path.to_string_lossy(), "HEAD"],
+            &["worktree", "add", "-b", name, &path.to_string_lossy(), "HEAD"],
             limit,
             timed_out,
         )
@@ -266,15 +282,32 @@ pub(crate) async fn add(
         if output.status.success() {
             return Ok(GitWorktree {
                 path: path.to_string_lossy().to_string(),
-                branch: current_branch(&path).await?.or(Some(name)),
+                branch: current_branch(&path).await?.or(Some(name.clone())),
             });
         }
         last = failed("启用工作树", &output);
-        if !last.contains("already exists") {
+        // 撞名（同名分支或目录已经在）：按文件系统和 rev-parse 的退出码判（评审 C10）
+        let collided = path.exists() || branch_exists(project_path, name).await.unwrap_or(false);
+        if !collided {
             return Err(last);
         }
     }
-    Err(last)
+    Err(format!(
+        "建工作树连着 {} 个名字都撞上已有的分支或目录（最后一次：{last}）。请稍后再试；还不行就在终端里用 git worktree list 和 git branch 看一眼。",
+        names.len()
+    ))
+}
+
+/// 这个仓库里有没有这条本地分支——按 rev-parse 的退出码判，不看输出（评审 C10）。
+async fn branch_exists(project_path: &Path, name: &str) -> Result<bool, String> {
+    let output = run_git(
+        project_path,
+        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")],
+        READ_TIMEOUT,
+        READ_TIMED_OUT,
+    )
+    .await?;
+    Ok(output.status.success())
 }
 
 /// 工作树里有没有没提交 / 没跟踪的东西。和 git 自己删工作树前的检查同一条命令，口径一致。
@@ -294,7 +327,9 @@ pub(crate) async fn is_dirty(worktree_path: &Path) -> Result<bool, String> {
 
 /// 删掉一个工作树（`git worktree remove`，**不加强制**）：只删检出目录，分支和它上面的提交都留着。
 /// 里面有没提交 / 没跟踪的文件时 git 自己会拒绝——这里先查一遍状态，挡下来的时候回
-/// `[worktree_dirty]`，工作树原样留着。目录已经不在了（有人在终端里删过）算删掉。
+/// `[worktree_dirty]`，工作树原样留着。目录已经不在了、或者已经不是（能用的）工作树了
+/// （有人在终端里动过）算删掉——判据一律按退出码 / 文件系统（评审 C10 / P2-10），
+/// **不认 git 的原话**：git 的输出语言随用户环境变，原话只进错误说明。
 pub(crate) async fn remove(
     project_path: &Path,
     worktree_path: &Path,
@@ -302,6 +337,16 @@ pub(crate) async fn remove(
     timed_out: &str,
 ) -> Result<(), String> {
     if !worktree_path.exists() {
+        return Ok(());
+    }
+    // 已经不是这个仓库的工作树（`.git` 链接被删、被 prune、整个换成了别的东西）：按「删掉」算
+    let home = common_dir(project_path).await?;
+    let still_a_worktree = match common_dir(worktree_path).await {
+        Ok(common) => same_path(&common.to_string_lossy(), &home.to_string_lossy()),
+        // 公共目录读不出来：不是能用的工作树
+        Err(_) => false,
+    };
+    if !still_a_worktree {
         return Ok(());
     }
     if is_dirty(worktree_path).await? {
@@ -317,12 +362,9 @@ pub(crate) async fn remove(
     if output.status.success() {
         return Ok(());
     }
-    let detail = crate::commands::git_branch::text(&output.stderr);
-    if detail.contains("is not a working tree") {
-        return Ok(());
-    }
-    // 查状态和删之间有人改了文件：git 也会拒，按「有改动没删」报
-    if detail.contains("modified or untracked files") {
+    // 查状态和删之间有人改了文件：git 也会拒——再查一遍状态（同一套退出码口径），
+    // 真有改动按「有改动没删」报；已经干净了就把 git 的原话报上来
+    if is_dirty(worktree_path).await.unwrap_or(false) {
         return Err(format!("{DIRTY_PREFIX}{}", worktree_path.display()));
     }
     Err(failed("停用并清理", &output))
@@ -330,12 +372,30 @@ pub(crate) async fn remove(
 
 /// 把工作树的目录写进仓库的 `.git/info/exclude`（不改用户的 `.gitignore`）：工作树建在项目的
 /// 目录里面，不写的话主目录的 git 状态里会多出一块。幂等——已经有这一行就什么都不写。
+///
+/// 读取失败**不当空文件**（评审 R1-07 / P1-3）：只有文件不存在才当「空的」；别的读错误——
+/// 最常见的是文件不是 UTF-8（旧编辑器存成 GBK）——原样报错、一个字节不动，用户的忽略规则
+/// 不能被「只有 hub 这一行」的整份覆盖清掉。
 pub(crate) async fn ensure_excluded(project_path: &Path) -> Result<(), String> {
     let common = common_dir(project_path).await?;
     let info = common.join("info");
     std::fs::create_dir_all(&info).map_err(|e| format!("建不了 {}：{e}", info.display()))?;
     let exclude = info.join("exclude");
-    let current = std::fs::read_to_string(&exclude).unwrap_or_default();
+    let current = match std::fs::read(&exclude) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
+            format!(
+                "{} 不是 UTF-8 编码，读不出来；没有动这个文件。工作树的目录因此没能从 git 状态里藏起来：请把它转成 UTF-8（或删掉重建）后再打开一次开关。",
+                exclude.display()
+            )
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(format!(
+                "读不了 {}：{e}；没有动这个文件，请稍后再试。",
+                exclude.display()
+            ))
+        }
+    };
     if current.lines().any(|line| line.trim() == EXCLUDE_LINE) {
         return Ok(());
     }
@@ -379,8 +439,10 @@ pub(crate) async fn standby(
 
 #[derive(Default)]
 struct Claims {
-    /// 工作树的路径键 →（领走它的临时会话号，什么时候领的）。
-    taken: HashMap<String, (String, Instant)>,
+    /// 工作树的路径键 →（领走它的会话号，工作树的路径，什么时候领的）。领的时候是新对话的
+    /// 临时号；真实会话号解析出来之后跟着换名（[`follow_claim_identity`]）——引擎的会话头
+    /// 落盘之前的那几秒，浮层拿真实号来问（[`session_worktree`]），按这一条答。
+    taken: HashMap<String, (String, String, Instant)>,
 }
 
 fn claims() -> &'static Mutex<Claims> {
@@ -395,36 +457,74 @@ fn claim_ttl() -> Duration {
     Duration::from_secs(120)
 }
 
-fn claimed_by_other(worktree_path: &str, pending_key: &str) -> bool {
-    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-    guard.taken.retain(|_, (_, at)| at.elapsed() < claim_ttl());
-    guard
-        .taken
-        .get(&path_key(worktree_path))
-        .is_some_and(|(owner, _)| owner != pending_key)
-}
-
 /// 新对话的第一句话要发出去了：给它领一个没人用的工作树。没有可领的 → `None`（这个对话在
 /// 主目录里跑）。只有界面发话的那条路会来领（`chat::send_message`）——引擎拉起的步骤会话不领。
+///
+/// 挑哪个、记下来这两步在同一次持锁里完成（评审 C2 / P2-2）：git 的活儿（列没人用的）在锁外
+/// 做，持锁不做 IO；两个对话并发来领时，后拿锁的看得见先拿锁的记录，不会再挤进同一个。
 pub(crate) async fn claim_standby(
     project_path: &Path,
     role: &dyn WorktreeSessionAdapter,
     pending_key: &str,
 ) -> Result<Option<String>, String> {
-    let candidate = standbys(project_path, role)
-        .await?
+    let free = standbys(project_path, role).await?;
+    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
+    guard.taken.retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
+    let candidate = free
         .into_iter()
         .rev()
-        .find(|worktree| !claimed_by_other(&worktree.path, pending_key))
+        .find(|worktree| {
+            !guard
+                .taken
+                .get(&path_key(&worktree.path))
+                .is_some_and(|(owner, _, _)| owner != pending_key)
+        })
         .map(|worktree| worktree.path);
     if let Some(path) = &candidate {
-        claims()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .taken
-            .insert(path_key(path), (pending_key.to_string(), Instant::now()));
+        guard.taken.insert(
+            path_key(path),
+            (pending_key.to_string(), path.clone(), Instant::now()),
+        );
     }
     Ok(candidate)
+}
+
+/// 领用记录跟着会话身份走：领的时候记的是新对话的临时号，引擎握手给出真实会话号之后换成
+/// 真实号（调用点：`chat::send_turn` 的会话解析回调，和进程表 / 工具集那些搬家是同一批）。
+/// 这样引擎的会话头落盘之前，浮层拿真实号来问（[`session_worktree`]）也答得上。
+/// 没有以 `pending_key` 领着的记录时什么都不做（老会话、不走这条链的会话）。
+pub(crate) fn follow_claim_identity(pending_key: &str, session_id: &str) {
+    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
+    for (owner, _, _) in guard.taken.values_mut() {
+        if owner == pending_key {
+            *owner = session_id.to_string();
+        }
+    }
+}
+
+/// 引擎的会话头还没有（记录里没有这个会话）时，「这个会话在不在工作树里」按 hub 自己的
+/// 领用记录答（评审 R1-06 / P1-2）：hub 知道自己刚把这个进程放进了哪个工作树，别急着下
+/// 「不在」的结论。只在领用记录还有效时答（[`claim_ttl`]，有时限）；不是本项目里 hub 建的
+/// 那种路径、或目录已经不在了，都照主目录算——领用记录这时还没有会话文件可改，没什么可收拾的。
+fn claimed_worktree_for(session_id: &str, project_path: &str) -> SessionWorktree {
+    let claimed = {
+        let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
+        guard.taken.retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
+        guard
+            .taken
+            .values()
+            .find(|(owner, _, _)| owner == session_id)
+            .map(|(_, path, _)| path.clone())
+    };
+    let Some(worktree) = claimed else {
+        return SessionWorktree::Main;
+    };
+    let path = Path::new(&worktree);
+    if is_managed_under(Path::new(project_path), path) && path.is_dir() {
+        SessionWorktree::Live(worktree)
+    } else {
+        SessionWorktree::Main
+    }
 }
 
 /// 领了没用上（这句话没发出去）：把工作树放回去，下一个新对话还能用。
@@ -433,7 +533,7 @@ pub(crate) fn release_claim(worktree_path: &str, pending_key: &str) {
     if guard
         .taken
         .get(&path_key(worktree_path))
-        .is_some_and(|(owner, _)| owner == pending_key)
+        .is_some_and(|(owner, _, _)| owner == pending_key)
     {
         guard.taken.remove(&path_key(worktree_path));
     }
@@ -457,6 +557,20 @@ pub(crate) fn clear_claims_for_test(project_path: &Path) {
         .unwrap_or_else(|e| e.into_inner())
         .taken
         .retain(|key, _| !key.starts_with(&root));
+}
+
+/// 测试口：把这个项目的领用记录的时间拨早（造「过了时限」），不用真等。只拨自己的，不碰别的用例的。
+#[cfg(test)]
+fn age_claims_for_test(project_path: &Path, extra: Duration) {
+    let root = path_key(&managed_root(project_path).to_string_lossy());
+    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
+    for (key, (_, _, at)) in guard.taken.iter_mut() {
+        if key.starts_with(&root) {
+            if let Some(older) = at.checked_sub(extra) {
+                *at = older;
+            }
+        }
+    }
 }
 
 /// 新对话（还没有会话号，或者只有临时号）的第一句话要发出去了——给它领一个没人用的工作树。
@@ -521,6 +635,8 @@ pub(crate) enum SessionWorktree {
 }
 
 /// 这个会话此刻在不在工作树里跑——问它自己的会话记录。`role` 是这家智能体的角色；没有 → 不在。
+/// 记录里还没有这个会话（引擎的会话头没落盘——新对话第一句发出后的头几秒）→ 按 hub 自己的
+/// 领用记录答（[`claimed_worktree_for`]，评审 R1-06），不急着下「不在」的结论。
 pub(crate) fn session_worktree(
     role: Option<&dyn WorktreeSessionAdapter>,
     project_path: &str,
@@ -530,7 +646,7 @@ pub(crate) fn session_worktree(
         return SessionWorktree::Main;
     };
     match role.session_worktree(session_id, project_path) {
-        None => SessionWorktree::Main,
+        None => claimed_worktree_for(session_id, project_path),
         Some(session) => {
             if Path::new(&session.worktree_path).is_dir() {
                 SessionWorktree::Live(session.worktree_path)
@@ -809,6 +925,87 @@ mod tests {
         assert!(block_on(list_managed(project)).unwrap().is_empty());
     }
 
+    /// C10（评审 P2-10）：已经不是工作树的目录（`.git` 链接被人删掉）删它不算错——判据按
+    /// 退出码，不认 git 的原话。原来先查状态：状态命令在这种目录里直接失败，永远走不到
+    /// 「不是工作树 → 算删掉」那一句，回的是一句没人处理得了的报错。
+    #[test]
+    fn removing_a_broken_worktree_counts_as_gone() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let added = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
+        let worktree = PathBuf::from(&added.path);
+        // 把工作树的 `.git` 链接删掉：目录还在，但已经不是（能用的）工作树了
+        std::fs::remove_file(worktree.join(".git")).expect("remove .git link");
+        block_on(remove(project, &worktree, Duration::from_secs(60), REMOVE_TIMED_OUT))
+            .expect("已经不是工作树了，按「删掉」算");
+        assert!(block_on(list_managed(project)).unwrap().is_empty());
+    }
+
+    /// 分支在不在按 rev-parse 的退出码判，不看输出（C10：git 的原话语言随用户环境变）。
+    #[test]
+    fn branch_exists_is_judged_by_the_exit_code() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        assert!(!block_on(branch_exists(repo.path(), "no-such-branch")).expect("rev-parse"));
+        git_in(repo.path(), &["branch", "there"]);
+        assert!(block_on(branch_exists(repo.path(), "there")).expect("rev-parse"));
+    }
+
+    /// C10：撞名换名字重试的判据不认 git 的原话——第一个名字撞上已有工作树的（分支同名、目录同名），
+    /// 换新名字重试能成，已占的不受影响；三个名字全撞时回一句人话，不把 git 的英文原话当答案。
+    #[test]
+    fn a_taken_name_is_detected_without_gits_words_and_retried() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        clear_claims_for_test(project);
+        let existing = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("先占一个");
+        let taken_name = Path::new(&existing.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("名字")
+            .to_string();
+        let fresh_a = fresh_name();
+
+        // 第一个撞、第二个成
+        let retried = block_on(add_with_names(
+            project,
+            Duration::from_secs(60),
+            ADD_TIMED_OUT,
+            &[taken_name.clone(), fresh_a.clone()],
+        ))
+        .expect("撞名后换名字重试");
+        assert_eq!(
+            Path::new(&retried.path).file_name().and_then(|n| n.to_str()),
+            Some(fresh_a.as_str()),
+            "用的是新名字"
+        );
+        assert!(Path::new(&existing.path).is_dir(), "已占的工作树不受影响");
+        assert_eq!(block_on(list_managed(project)).unwrap().len(), 2);
+
+        // 名字全撞：回一句人话（撞名这件事本身按退出码判，git 的原话只作为「最后一次」的
+        // 参考附在后面，不再参与任何决定）
+        let names: Vec<String> = (0..ADD_ATTEMPTS).map(|_| fresh_name()).collect();
+        for name in &names {
+            let path = managed_root(project).join(name);
+            git_in(project, &["branch", name]);
+            std::fs::create_dir_all(&path).expect("mkdir 占目录");
+        }
+        let error = block_on(add_with_names(project, Duration::from_secs(60), ADD_TIMED_OUT, &names))
+            .expect_err("全撞了建不出来");
+        assert!(error.contains("撞上已有的分支或目录"), "{error}");
+        // 收拾干净（那三条占名的分支和目录不归这条用例管）
+        for name in &names {
+            git_in(project, &["branch", "-D", name]);
+            let _ = std::fs::remove_dir_all(managed_root(project).join(name));
+        }
+        clear_claims_for_test(project);
+    }
+
     /// B01-CU-3：工作树的目录写进 `.git/info/exclude`，主目录的 git 状态里不多出东西；连着建两个
     /// 也只有一行。
     #[test]
@@ -837,6 +1034,36 @@ mod tests {
         let exclude = std::fs::read_to_string(project.join(".git").join("info").join("exclude"))
             .expect("read exclude");
         assert_eq!(exclude, format!("notes.txt\n{EXCLUDE_LINE}\n"));
+    }
+
+    /// R1-07（评审 P1-3）：exclude 读不出来时不得当成空文件写回——用户自己的忽略规则会丢。
+    /// 最常见的「读不出来」是文件不是 UTF-8（旧编辑器存成 GBK、带中文注释）。这时要报错、
+    /// 文件一个字节不动；文件不存在才算「空的」，照常写。
+    #[test]
+    fn an_unreadable_exclude_file_is_left_untouched_and_reported() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let exclude = project.join(".git").join("info").join("exclude");
+        // GBK 的「中文」两个字（0xD6 0xD0 0xCE 0xC4）：不是合法 UTF-8
+        let gbk = [0xD6u8, 0xD0, 0xCE, 0xC4];
+        let mut original = gbk.to_vec();
+        original.extend_from_slice(b"notes.txt\r\n");
+        std::fs::write(&exclude, &original).expect("write exclude");
+
+        let err = block_on(ensure_excluded(project)).expect_err("非 UTF-8 要报错，不当空文件");
+        assert!(err.contains(&exclude.display().to_string()), "{err}");
+        assert!(
+            std::fs::read(&exclude).expect("read back") == original,
+            "文件必须一个字节不动"
+        );
+
+        // 文件不存在：照常写（这一半是原有行为，放在一起守着）
+        std::fs::remove_file(&exclude).expect("remove");
+        block_on(ensure_excluded(project)).expect("exclude（文件不存在时照常写）");
+        let written = std::fs::read(&exclude).expect("read");
+        assert!(String::from_utf8_lossy(&written).contains(EXCLUDE_LINE));
     }
 
     /// B01-CU-4：git 卡住不返回 → 到期限就回超时错误，不挂死。让 `git worktree add` 卡在它自带的
@@ -999,5 +1226,111 @@ mod tests {
             session_worktree(Some(&role), "p", "s"),
             SessionWorktree::Live(record.worktree_path.clone())
         );
+    }
+
+    /// R1-06（评审 P1-2）：新对话领了工作树、真实会话号解析出来了，引擎的会话头还没落盘——
+    /// 这时问「这个会话在不在工作树里」按领用记录答，不回「不在」（原来只认会话头，徽标退回
+    /// 主目录的分支）。领用记录跟着身份走到真实号；有时限，过了就照主目录算。
+    #[test]
+    fn an_unresolved_session_answers_from_the_claim_until_the_record_lands() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let role = FakeRole::default(); // 没有任何会话记录：会话头还没落盘
+        clear_claims_for_test(project);
+        let only = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
+
+        let claimed = block_on(claim_standby(project, &role, "pending-abc")).unwrap();
+        assert_eq!(claimed.as_deref(), Some(only.path.as_str()));
+        // 领的时候记的是临时号：拿临时号问，答工作树
+        assert_eq!(
+            session_worktree(Some(&role), &project.to_string_lossy(), "pending-abc"),
+            SessionWorktree::Live(only.path.clone())
+        );
+
+        // 真实会话号解析出来，领用记录跟着换名：拿真实号问，照样答工作树；旧号不再答
+        follow_claim_identity("pending-abc", "real-123");
+        assert_eq!(
+            session_worktree(Some(&role), &project.to_string_lossy(), "real-123"),
+            SessionWorktree::Live(only.path.clone())
+        );
+        assert_eq!(
+            session_worktree(Some(&role), &project.to_string_lossy(), "pending-abc"),
+            SessionWorktree::Main
+        );
+        // 别的会话号不受影响
+        assert_eq!(
+            session_worktree(Some(&role), &project.to_string_lossy(), "someone-else"),
+            SessionWorktree::Main
+        );
+
+        // 时限过了（会话头一直没落盘）→ 照主目录算，不无限期
+        age_claims_for_test(project, claim_ttl() + Duration::from_secs(1));
+        assert_eq!(
+            session_worktree(Some(&role), &project.to_string_lossy(), "real-123"),
+            SessionWorktree::Main
+        );
+
+        // 领用放回了（这句话没发出去）也不答
+        let again = block_on(claim_standby(project, &role, "pending-def")).unwrap();
+        release_claim(again.as_deref().expect("claimed"), "pending-def");
+        assert_eq!(
+            session_worktree(Some(&role), &project.to_string_lossy(), "pending-def"),
+            SessionWorktree::Main
+        );
+        clear_claims_for_test(project);
+    }
+
+    /// C2（评审 P2-2）：领用的「查」和「记」在同一次持锁里——并发来领时，同一个工作树只有
+    /// 一个对话领得到（原来查、记各拿各的锁，几个对话能同时通过检查、全记成自己的）。
+    #[test]
+    fn concurrent_claims_never_hand_out_the_same_worktree() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let only = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
+        let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+        const THREADS: usize = 6;
+        const ROUNDS: usize = 25;
+        for round in 0..ROUNDS {
+            clear_claims_for_test(project);
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+            let mut handles = Vec::new();
+            for k in 0..THREADS {
+                let barrier = barrier.clone();
+                let dir = project.to_path_buf();
+                let tx = tx.clone();
+                handles.push(std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("thread runtime");
+                    barrier.wait();
+                    let claimed = runtime.block_on(claim_standby(
+                        &dir,
+                        &FakeRole::default(),
+                        &format!("pending-{round}-{k}"),
+                    ));
+                    tx.send(claimed.ok().flatten()).expect("send");
+                }));
+            }
+            for handle in handles {
+                handle.join().expect("join");
+            }
+            let received: Vec<Option<String>> = rx.try_iter().collect();
+            let hits: Vec<&String> = received.iter().flatten().collect();
+            assert!(
+                hits.len() <= 1,
+                "第 {round} 轮：{THREADS} 个对话有 {} 个领到了同一个工作树：{hits:?}",
+                hits.len()
+            );
+            if let Some(hit) = hits.first() {
+                assert_eq!(path_key(hit), path_key(&only.path));
+            }
+        }
+        drop(tx);
+        clear_claims_for_test(project);
     }
 }
