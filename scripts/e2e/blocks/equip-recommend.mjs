@@ -83,6 +83,25 @@ async function waitCuratedCards(ctx) {
 
 // ── 界面积木（不要模型） ──
 
+/**
+ * 建议条没出的时候，判断是不是「本来就没什么可建议的」（2026-12-10 回归：拿代码仓库本身跑 EQ-3，标签
+ * ci / react / tailwind / tauri / typescript / vite 对不上候选清单里的任何一件，官方件又全都装着）。
+ * 是 → 返回一句说明（调用方据此跳过）；不是 → 返回 null（有对得上、没装的件却不出，是产品的问题）。
+ * 只调读命令：候选清单（第三方件那几张卡，按标签对）和插件清单（EQ-5 那几件可选的官方件装没装）。
+ */
+async function nothingToSuggest(ctx, project, tags) {
+  const fold = (value) => String(value ?? "").toLowerCase();
+  const wanted = new Set(tags.map(fold));
+  const catalog = (await ctx.app.invoke("equipment_tags_list").catch(() => [])) ?? [];
+  const matches = catalog.filter((row) => (row.tags ?? []).some((tag) => wanted.has(fold(tag))));
+  if (matches.length) return null;
+  const optional = ["session.outline", "session.tool-stats", "session.navigation", "session.usage", "session.interaction-render", "pi-lens", "session.video-maker"];
+  const installed = new Set(((await ctx.app.invoke("plugin_list")).plugins ?? []).filter((p) => p.enabled).map((p) => p.id));
+  const missing = optional.filter((id) => !installed.has(id));
+  if (missing.length) return null;
+  return `项目「${project.name}」的标签（${tags.join("、")}）对不上候选清单里的任何一件（清单 ${catalog.length} 件），可选的官方件又全都装着：建议条没有可建议的件，本来就不出——换一个标签对得上候选清单的项目再跑；这条没量到`;
+}
+
 export const equipRecommendCases = [
   {
     id: "EQ-1",
@@ -183,7 +202,7 @@ export const equipRecommendCases = [
     name: "打开后的建议条按当前项目出",
     feature: "S1 建议条 / S2 已装技能胶囊",
     steps: "打开总开关 → 在当前项目开新对话、不输入 → 看建议条的依据和件数 → 输入「做完提醒我」再看",
-    expect: "建议条出现，依据写「适合这个项目：…」且列的是当前项目的标签；可安装的不超过 3 件；输入命中时排在最前、依据改成「因为你输入了…”（当前项目没有标签时如实跳过）",
+    expect: "建议条出现，依据写「适合这个项目：…」且列的是当前项目的标签；可安装的不超过 3 件；输入命中时排在最前、依据改成「因为你输入了…”（当前项目没有标签、或者没有对得上它的可建议的件时如实跳过）",
     needs: "none",
     run: async (ctx) => {
       await requireChinese(ctx);
@@ -200,7 +219,14 @@ export const equipRecommendCases = [
         await settleWorkspace(ctx);
         await ctx.app.newConversation();
         const strip = ctx.page.locator("[data-scene-suggest]");
-        await expect(strip).toBeVisible({ timeout: 8000 });
+        const shown = await strip.waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false);
+        if (!shown) {
+          // 建议条只在「有可装的件，或有装了还没挂的件」时才出。这个项目的标签对不上候选清单里的任何一件、
+          // 可选的官方件又全都装着，它本来就没什么可建议的——如实跳过；有对得上、没装的件却不出，才是产品的问题。
+          const why = await nothingToSuggest(ctx, project, tags);
+          if (why) ctx.skip(why);
+          throw new Error(`开关开着、项目「${project.name}」有标签（${tags.join("、")}），也有对得上、没装的件，建议条却没有出`);
+        }
         await expect(strip).toHaveAttribute("data-scene-suggest", "project");
         const basis = (await strip.locator("[data-equip-suggest-basis]").textContent()) || "";
         expect(basis).toContain("适合这个项目：");

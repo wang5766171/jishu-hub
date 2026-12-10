@@ -23,6 +23,7 @@
  *   plugins     插件中心（等插件清单和已装扩展清单都读到）
  *   memory      管理 → 记忆与进化（等列表读到）
  *   appearance  外观页（主题卡就在这一页）
+ *   form-error  指挥台新建任务表单、目标留空点「开始任务」：页面内那一条提示（看错误文字在各配色下是什么样；不建任务）
  *
  * 拍的时候把会动的动画定住（氛围光斑停在原地、呼吸 / 旋转不再动）：不然前后两张里光斑各在各的位置，
  * 逐像素比出来的差别就不全是改动的差别。定住用的是另一份 <style>，同样刷新即失。
@@ -31,9 +32,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { escapeRegExp, expect, open } from "./lib-pw.mjs";
 import { manageMenu, openManage, settleWorkspace, waitSessionTitles } from "./blocks/common-v0100.mjs";
-import { openCommand, showBoard } from "./blocks/command-center.mjs";
+import { ccPage, openCommand, openCreateForm, showBoard } from "./blocks/command-center.mjs";
 
-const PAGES = ["session", "chat", "board", "plugins", "memory", "appearance"];
+const PAGES = ["session", "chat", "board", "plugins", "memory", "appearance", "form-error"];
 const opt = { css: [], theme: [], page: [], width: 1440, height: 900, label: "style" };
 for (let i = 2; i < process.argv.length; i++) {
   const arg = process.argv[i];
@@ -89,15 +90,13 @@ async function openAppearance() {
   await page.getByRole("heading", { level: 3 }).first().waitFor({ state: "visible", timeout: 20000 });
   await sleep(800);
 }
-/** 外观页的主题卡：系统配色是整张卡一个按钮，「我的配色」是卡片里一个按钮（旁边另有删除钮）。选中的那张带 border-primary。 */
+/** 外观页的主题卡：每张卡的根节点带 data-theme-card，选中的那张带 data-selected（系统配色和「我的配色」都一样）。 */
 const themeCards = () =>
   page.evaluate(() =>
-    [...document.querySelectorAll("button")]
-      .map((b) => ({
-        name: (b.querySelector(":scope > div > span.font-medium")?.textContent || "").trim(),
-        active: b.classList.contains("border-primary") || Boolean(b.parentElement?.classList.contains("group") && b.parentElement.classList.contains("border-primary")),
-      }))
-      .filter((c) => c.name),
+    [...document.querySelectorAll("[data-theme-card]")].map((card) => ({
+      name: (card.querySelector("span.font-medium")?.textContent || "").trim(),
+      active: card.hasAttribute("data-selected"),
+    })),
   );
 const themeAttr = () =>
   page.evaluate(() => ({
@@ -215,6 +214,13 @@ const openPage = {
     // 上一个页面可能不是这一页（换配色只在这里点卡，但拍页面时已经走到别处去了）：每次都重新进
     await openAppearance();
     return "外观页";
+  },
+  "form-error": async () => {
+    // 目标留空点「开始任务」：页面内出一条提示、不建任务（和场景包 CC-2 走的是同一条路）
+    await openCreateForm(ctx);
+    await ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ }).click();
+    await expect(ccPage(ctx).getByRole("alert").first()).toBeVisible({ timeout: 5000 });
+    return "新建任务表单（目标留空的页面内提示）";
   },
 };
 

@@ -2,15 +2,17 @@
  * 积木：v0.10.1 需求4「任务指挥台优化完善」——按步骤指定执行智能体（S1–S9、T1–T5）、主智能体动作块在直播里的占位（L2）、
  * 出方案超时 / 人点停止之后的去向（L3 / L4）。用例编号对照需求4 测试清单的 B01-CG-* / B01-CM-*（见各条的 feature）。
  *
- * - CQ-1 ~ CQ-3、CQ-9   不要模型：新建任务表单的「执行者方式」；统一执行者的任务各处不多显示；「没有拿到方案」的那张卡；英文态
+ * - CQ-1 ~ CQ-3、CQ-9、CQ-13   不要模型：新建任务表单的「执行者方式」；统一执行者的任务各处不多显示；「没有拿到方案」的那张卡；英文态；
+ *                  换执行者重做时目标不能用于任务，后端拒绝
  * - CQ-4 ~ CQ-8、CQ-10 ~ CQ-12   要模型（一律 flash）：方案确认面板逐步选执行者；会话方案卡片 / 右上角任务弹窗 /「…」里换人；
  *                  真实出方案不闪代码块；超时状态行；点一次停止就停；混合执行者的任务跑完；叫主智能体换执行者；
  *                  超时之后点重试不被上一轮迟到的收场打成「你点了停止」（代码评审 R1-01 的真实路径）
  *
  * 纪律同别的指挥台积木：只走用户能走的路。CDP 只调读命令（command_center_list_tasks / get_task / command_center_agents /
- * plugin_config_get_all）做观测；换执行者、重试、取消都经界面点。等待都有上限；审批卡一律拒绝；主智能体给不出方案
- * （dispatch_gave_up）按真实失败报出来，带上时间线原文。前提不满足（没有第二个能用的智能体、没赶上点停止、模型在超时前就出了方案）
- * 如实跳过，不算通过。
+ * plugin_config_get_all）做观测；换执行者、重试、取消都经界面点。唯一的例外是 CQ-13：经命令层发两次「换执行者重做」，
+ * 两次都必须被后端拒绝（界面上不能用于任务的智能体点不到，这道后端校验只有从命令层够得着）。等待都有上限；审批卡一律拒绝；
+ * 主智能体给不出方案（dispatch_gave_up）按真实失败报出来，带上时间线原文。前提不满足（没有第二个能用的智能体、没赶上点停止、
+ * 模型在超时前就出了方案）如实跳过，不算通过。
  *
  * 本积木写于集中开发期间，还没有在开发实例上实跑过（实跑留给集中测试）：选择器取自 `src/features/command-center/` 里的
  * data-* 标记，按钮名字取自词表 `commandCenter.*`（中英都认）。
@@ -535,6 +537,58 @@ export const commandCenterPolishCases = [
       }
       await ctx.shot(`CQ9-English-档案-${nonce()}`);
       return { 新建表单: "Executor mode / Single executor / Per-step executors", ...notes };
+    },
+  },
+  {
+    id: "CQ-13",
+    name: "「换执行者重做」：要换成的智能体不能用于任务时，后端拒绝、这一步原样不动（界面上的置灰只是提示）",
+    feature: "换执行者重做 × 候选校验（代码评审 D-P2-7；需求4 测试清单 B01-CG-* 的延伸）",
+    steps: "档案里挑一个走完的、有已做完 / 失败 / 已打断步骤的任务（没有就如实跳过）→ 拿一个不在可用列表里的智能体号去换执行者重做 → 再拿清单里装了、但不能用于任务的那一家（有就核）→ 读回这一步和时间线",
+    expect: "后端拒绝，写明不能用于任务的原因；这一步一个字段没变，时间线也没多一笔",
+    needs: "none",
+    // 判别线：后端没拦（那一次调用返回成功）/ 这一步被换了人 / 时间线上多了「换执行者重做」—— 会红。
+    // 这一条是本积木唯一的例外：经命令层发「换执行者重做」。界面上不能用于任务的智能体本来就是置灰的、点不到，
+    // 这一道后端校验只有从命令层才够得着；发出去的两次都必须被拒绝。挑的是走完的任务：没有在跑的步骤，
+    // 读回前后不一样就只能是这两次调用动了它。
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      const task = await pickTask(ctx, (t) => (t.status === "done" || t.status === "cancelled") && t.completed_steps > 0);
+      if (!task) ctx.skip("档案里没有走完的、带已完成步骤的任务：这一条的前提不成立");
+      const before = await getTask(ctx, task.id);
+      const step = byPosition(before.steps).find((s) => ["completed", "failed", "interrupted"].includes(s.status));
+      if (!step) ctx.skip(`任务 ${task.id.slice(0, 8)} 没有已做完 / 失败 / 已打断的步骤`);
+      const agents = await agentsOf(ctx);
+      const refusedWith = async (agentId) => {
+        try {
+          await ctx.app.invoke("session_handoff_redo_step", { stepId: step.id, agentId, reason: "e2e：核后端拦不拦" });
+          return null;
+        } catch (error) {
+          return String(error?.message ?? error);
+        }
+      };
+      // ① 不在可用列表里的
+      const ghost = await refusedWith("e2e-no-such-agent");
+      if (!ghost) throw new Error("拿一个不在可用列表里的智能体去换执行者重做，后端没有拦");
+      if (!ghost.includes("不能用于任务") || !ghost.includes("不能换它重做这一步")) throw new Error(`拒绝的理由不对：「${ghost}」`);
+      // ② 清单里有、但不能用于任务的那一家（没装 / 事件不经过指挥台）；清单里没有就如实记下
+      const unusable = agents.find((a) => !a.usable) ?? null;
+      const listed = unusable ? await refusedWith(unusable.id) : null;
+      if (unusable && (!listed || !listed.includes("不能换它重做这一步"))) {
+        throw new Error(`拿清单里不能用于任务的「${unusable.label}」去换执行者重做，后端没拦或者理由不对：「${listed}」`);
+      }
+      // 读回：这一步、时间线都没动
+      const after = await getTask(ctx, task.id);
+      const same = after.steps.find((s) => s.id === step.id);
+      if (JSON.stringify(same) !== JSON.stringify(step)) throw new Error(`被拒绝的那一次还是动了这一步：${JSON.stringify(step)} → ${JSON.stringify(same)}`);
+      if (after.events.length !== before.events.length) throw new Error(`被拒绝的那一次还在时间线上多写了 ${after.events.length - before.events.length} 笔`);
+      await ctx.shot(`CQ13-被拒绝后-${nonce()}`);
+      return {
+        任务: task.id.slice(0, 8),
+        步骤: step.position,
+        不在可用列表里的: ghost,
+        "装了但不能用于任务的": unusable ? listed : "清单里没有这样的智能体，这一半没核到",
+        读回: "这一步、时间线都没变",
+      };
     },
   },
 ];
