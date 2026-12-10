@@ -8,8 +8,7 @@
 //! | `model` | 数据类型与纯函数（聚合会话、分段、来源；跨端 snake_case） |
 //! | `store` | 聚合会话库（SQLite）：表结构与版本迁移、反查、内部提示词的登记与取走 |
 //! | `read` | 怎么读：每一段取它原生会话的一段消息、拼起来 |
-//! | `prompt` | 那段内部提示词的取材与裁剪（E31）、降级 |
-//! | `export` | 会话记录文件（清洗版 Markdown，落 `handoffs/`） |
+//! | `prompt` | 那段内部提示词的取材与裁剪（E31）、降级；接手之前各段的原会话文件在哪（D16 乙） |
 //! | `service` | 切换怎么落地、聚合会话怎么读、会话列表的归属 |
 //!
 //! 分工（DEVELOP_READ §3.3、§7.5、§9）：聚合只在切换后出现；当前一段的收发、停止、重发都走
@@ -25,7 +24,6 @@
 //! 聚合会话库在应用启动时打开并装进进程（[`install_global`]）；打不开就不装——聚合会话的
 //! 功能不出现，其余一切照旧（从没切换过的会话完全不动，E44）。
 
-pub(crate) mod export;
 pub(crate) mod model;
 pub(crate) mod prompt;
 pub(crate) mod read;
@@ -184,13 +182,13 @@ fn augment_with(
             .map(|agent| agent.info().display_name)
             .unwrap_or_else(|_| agent_id.to_string())
     };
-    let handoffs_dir = crate::agent::manifest::hub_home().join("handoffs");
     let names = crate::hub::get_session_names().unwrap_or_default();
     let context = HandoffContext {
         store,
         read: &read,
+        // 只读清单，不做切换：用不到「原会话记录在哪」。
+        locate: None,
         label: &label,
-        handoffs_dir: &handoffs_dir,
         now: crate::util::now_ms(),
     };
     service::augment_session_list(&context, agent_id, encoded_name, sessions, &names)
@@ -203,8 +201,9 @@ pub(crate) fn is_segment_key(agent_id: &str, session_key: &str) -> bool {
             .is_some_and(|store| store.for_session(agent_id, session_key).ok().flatten().is_some())
 }
 
-/// 原生会话被删了：含它的聚合会话一并去掉，它名下的会话记录文件跟着删掉、空了的目录收掉
-///（R1-03；文件的内容要不要保留是 D16，等用户裁决——这里只保证「没有聚合会话就没有记录文件」）。
+/// 原生会话被删了：含它的聚合会话一并去掉；它名下各段记着的**旧**会话记录文件（这一版之前切换时
+/// 写下的全文副本——D16 乙之后 hub 不再写）跟着删掉、空了的目录收掉（R1-03：没有聚合会话就没有
+/// 记录文件）。
 pub(crate) fn forget_session(agent_id: &str, session_key: &str) {
     let Some(store) = global_store() else {
         return;
@@ -216,7 +215,26 @@ pub(crate) fn forget_session(agent_id: &str, session_key: &str) {
             return;
         }
     };
-    export::remove_record_files(&records);
+    remove_record_files(&records);
+}
+
+/// 删掉分段上记着的会话记录文件（只有这一版之前留下的分段才有）。逐个尽力删：单个删不掉只记日志，
+/// 不拦别的；删完目录空了顺手把目录也收掉（`remove_dir` 只删得动空目录——里面还有别的记录文件时
+/// 本来就不该删，正好删不动）。
+fn remove_record_files(paths: &[String]) {
+    for path in paths {
+        let path = std::path::PathBuf::from(path);
+        if !path.is_file() {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(&path) {
+            log::warn!("[session-handoff] 删会话记录文件 {} 失败：{error}", path.display());
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -305,7 +323,7 @@ mod tests {
             segments: vec![HandoffSegment::first("a", "sa", 1_000, 1_000, 0), segment(1, "b", "pending-k")],
         };
         store.insert(&session).expect("写入");
-        // 模拟切换时写出来的两份记录文件（路径记在分段上）。
+        // 模拟这一版之前切换时留在分段上的两份记录文件（D16 乙之后不再写；旧档案里有）。
         let handoffs = dir.path().join("handoffs");
         std::fs::create_dir_all(&handoffs).expect("建目录");
         let first = handoffs.join("h-record-0.md");
@@ -313,10 +331,10 @@ mod tests {
         std::fs::write(&first, b"# record").expect("写第一份");
         std::fs::write(&second, b"# record").expect("写第二份");
         store
-            .set_handoff("h-record", 0, "x", Some(first.to_string_lossy().as_ref()), Some(4))
+            .set_legacy_record("h-record", 0, Some(first.to_string_lossy().as_ref()), Some(4))
             .expect("记第一段的记录");
         store
-            .set_handoff("h-record", 1, "y", Some(second.to_string_lossy().as_ref()), Some(4))
+            .set_legacy_record("h-record", 1, Some(second.to_string_lossy().as_ref()), Some(4))
             .expect("记第二段的记录");
 
         forget_session("a", "sa");
@@ -327,6 +345,31 @@ mod tests {
         assert!(!handoffs.exists(), "空了的记录目录收掉");
         assert!(store.get("h-record").expect("读").is_none(), "库里也不剩");
         clear_global();
+    }
+
+    /// 删旧分段记着的记录文件（D16 乙之后只有这一版之前留下的分段才有）：在的删掉、目录空了收掉；
+    /// 不在的跳过；里面还有别的文件时目录留着；别的文件不受牵连。
+    #[test]
+    fn removing_record_files_takes_empty_dirs_with_them() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handoffs = dir.path().join("handoffs");
+        std::fs::create_dir_all(&handoffs).expect("建目录");
+        let gone = handoffs.join("h1-1.md");
+        let stays = handoffs.join("h2-1.md");
+        std::fs::write(&gone, b"x").expect("写");
+        std::fs::write(&stays, b"y").expect("写");
+        let missing = handoffs.join("h3-9.md");
+        remove_record_files(&[
+            gone.to_string_lossy().into_owned(),
+            missing.to_string_lossy().into_owned(),
+        ]);
+        assert!(!gone.exists(), "在的删掉");
+        assert!(stays.exists(), "别人的不动");
+        assert!(handoffs.is_dir(), "目录里还有文件时不收目录");
+        remove_record_files(&[stays.to_string_lossy().into_owned()]);
+        assert!(!handoffs.exists(), "删空了的目录收掉");
+        // 目录本身不在：跳过，不报错。
+        remove_record_files(&[dir.path().join("none").join("h4-1.md").to_string_lossy().into_owned()]);
     }
 
     /// B01-CU-9：内部提示词只挂新一段的第一条——取走即清、再取没有；没发出去能放回去；
@@ -348,7 +391,7 @@ mod tests {
             segments: vec![segment(0, "a", "sa"), segment(1, "b", "pending-k")],
         };
         store.insert(&session).expect("写入");
-        store.set_handoff("h1", 1, "接力说明正文", None, None).expect("登记");
+        store.set_handoff("h1", 1, "接力说明正文").expect("登记");
 
         // 这一条没发出去（没有调 sent 就丢掉）：放回去。
         {

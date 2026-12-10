@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Manager};
 
-use crate::agent::AgentRegistry;
+use crate::agent::{AgentRegistry, SessionRecordLocation};
 use crate::AppState;
 use crate::session::Message;
 use crate::session_handoff::{
@@ -36,8 +36,8 @@ pub(crate) fn setup(app: &AppHandle) {
         service.set_handoff_hooks(crate::command_center::handoff::HandoffHooks {
             store,
             read: read_hook(app.clone()),
+            locate: locate_hook(app.clone()),
             label: label_hook(app.clone()),
-            handoffs_dir: hub_home.join("handoffs"),
         });
         log::info!("[startup] 跨智能体会话共享已启用（聚合会话库已打开）");
     }
@@ -63,6 +63,20 @@ fn read_hook(
         registry
             .require_agent(agent_id)?
             .get_session_messages(session_id, encoded)
+    })
+}
+
+/// 一个原生会话自己的记录在磁盘的什么地方（D16 乙：切换智能体时把路径告诉接手的智能体）。
+/// 各家的存法由各家适配器答；找不到 / 读不了 → None（接力说明里那一段不写）。登记簿每次现取。
+fn locate_hook(
+    app: AppHandle,
+) -> Arc<dyn Fn(&str, &str, &str) -> Option<SessionRecordLocation> + Send + Sync> {
+    Arc::new(move |agent_id, encoded, session_id| {
+        registry_of(&app)
+            .ok()?
+            .require_agent(agent_id)
+            .ok()?
+            .session_record_location(session_id, encoded)
     })
 }
 
@@ -98,15 +112,15 @@ async fn with_handoff<T: Send + 'static>(
     let Some(store) = session_handoff::global_store() else {
         return Err(no_store());
     };
-    let handoffs_dir = crate::agent::manifest::hub_home().join("handoffs");
     tauri::async_runtime::spawn_blocking(move || {
         let read = read_hook(app.clone());
-        let label = label_hook(app);
+        let label = label_hook(app.clone());
+        let locate = locate_hook(app);
         let context = HandoffContext {
             store: &store,
             read: &*read,
+            locate: Some(&*locate),
             label: &*label,
-            handoffs_dir: &handoffs_dir,
             now: crate::util::now_ms(),
         };
         job(context)
@@ -188,8 +202,8 @@ async fn check_target(app: &AppHandle, target_agent_id: &str) -> Result<(), Stri
 
 /// 切换智能体（H5 / H6）：在原会话上切，不新增会话，**不自动发任何消息**。
 ///
-/// 普通会话：把当前这段收进聚合会话、加一段目标智能体（会话号先记待定）、导出到那一刻为止的
-/// 记录文件、登记新一段第一条发出的消息要带的内部提示词——装了就能切（需求6，[`check_target`]）。
+/// 普通会话：把当前这段收进聚合会话、加一段目标智能体（会话号先记待定）、登记新一段第一条发出的
+/// 消息要带的内部提示词（里面带着接手之前各段原会话记录的路径，D16 乙）——装了就能切（需求6，[`check_target`]）。
 /// 步骤的会话：等同看板上的「换执行者重做」（引擎接着发出重做指令），步骤还在执行时拒绝；
 /// 目标按「能不能用于任务」判（[`ensure_task_agent`]，和看板上同一条路）。
 ///
@@ -295,7 +309,7 @@ pub(crate) async fn session_handoff_for_step(
 
 /// 看板上「换执行者重做」（H13）：在步骤会话上切到另一个执行者，引擎接着发出重做指令
 /// （那一条发给新执行者时带着内部提示词：任务目标、这一步的指令、不满意之处、上一位执行者的
-/// 回答摘要、记录文件路径）。只对已结束的步骤；`reason` 是用户不满意的地方（可不写）。
+/// 回答摘要、上一位执行者原会话记录的路径）。只对已结束的步骤；`reason` 是用户不满意的地方（可不写）。
 ///
 /// 要换成的执行者按**此刻的候选**校验能不能用于任务（v0.10.1 需求4 评审修复，D-P2-7：
 /// [`ensure_task_agent`]，和建任务、改某一步的执行者、步骤会话上切换同一个来源、同一个纯函数）。

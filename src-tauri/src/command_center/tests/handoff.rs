@@ -49,7 +49,8 @@ fn count(sessions: &Sessions, agent: &str, key: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// 给引擎装上交接要用的东西：临时目录里的聚合会话库 + 假的会话读取器。
+/// 给引擎装上交接要用的东西：临时目录里的聚合会话库 + 假的会话读取器 + 假的「原会话记录在哪」
+/// （一个会话一个文件；还没发过消息的临时键答「没有」）。
 fn install(h: &Harness) -> (Sessions, tempfile::TempDir, crate::session_handoff::HandoffStore) {
     let dir = tempfile::tempdir().expect("临时目录");
     let store = crate::session_handoff::HandoffStore::open(dir.path().join("session-handoffs.db"))
@@ -66,8 +67,14 @@ fn install(h: &Harness) -> (Sessions, tempfile::TempDir, crate::session_handoff:
                 .cloned()
                 .ok_or_else(|| format!("没有这条会话：{agent_id} / {session_key}"))
         }),
+        locate: Arc::new(|agent_id: &str, _encoded: &str, session_key: &str| {
+            (!session_key.starts_with("pending-")).then(|| {
+                crate::agent::SessionRecordLocation::File(std::path::PathBuf::from(format!(
+                    "D:/records/{agent_id}-{session_key}.jsonl"
+                )))
+            })
+        }),
         label: Arc::new(|agent_id| agent_id.to_string()),
-        handoffs_dir: dir.path().join("handoffs"),
     });
     (sessions, dir, store)
 }
@@ -166,13 +173,18 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
         !send.message.contains("<JISHU-AGENT-HANDOFF>"),
         "引擎自己不拼那段内部提示词——它由发送入口在发出去的时候取走"
     );
-    // 发送入口会取走登记着的内部提示词：任务目标、这一步的指令、不满意之处、A 回答的摘要、记录文件路径。
+    // 发送入口会取走登记着的内部提示词：任务目标、这一步的指令、不满意之处、A 回答的摘要、A 原会话记录的路径
+    // （D16 乙：hub 不另抄全文，新执行者想看细节自己去读 A 的会话文件）。
     let block = store.take_handoff(B, &key_b).unwrap().expect("登记着");
     assert!(block.contains("【任务目标】\n给 alpha 项目补上登录功能"), "{block}");
     assert!(block.contains("【这一步的指令】\n执行：干活"), "{block}");
     assert!(block.contains("【用户对上一次执行不满意的地方】\n错误处理太粗"), "{block}");
     assert!(block.contains("- 做完了，错误处理很粗"), "A 回答的摘要：{block}");
-    assert!(block.contains("【会话记录文件】完整过程在这个文件里"), "{block}");
+    assert!(
+        block.contains(&format!("- {EXECUTOR}：D:/records/{EXECUTOR}-native-a.jsonl（JSONL，每行一条记录）")),
+        "A 原会话记录的路径：{block}"
+    );
+    assert!(!block.contains("【会话记录文件】"), "不再另抄全文：{block}");
     assert_eq!(store.take_handoff(B, &key_b).unwrap(), None, "只挂这一条");
     // 时间线：谁把这一步改由谁重做、上一次是谁执行的。
     assert!(h.has_kind("step_redo_switched"));

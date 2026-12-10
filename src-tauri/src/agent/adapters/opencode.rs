@@ -1355,6 +1355,20 @@ impl SessionAdapter for OpencodeAdapter {
         parse_session_list(&String::from_utf8_lossy(&output.stdout), &project_path)
     }
 
+    /// 这个会话自己的记录在哪（v0.10.1 需求6，D16 乙）：Open Code 把所有会话放在它的一个 SQLite 库里，
+    /// 没有「一个会话一个文件」——给库的路径和这条会话的读法。库不在 → None（老版本走命令行导出，没有可指的文件）。
+    fn session_record_location(
+        &self,
+        _session_id: &str,
+        _encoded_name: &str,
+    ) -> Option<crate::agent::SessionRecordLocation> {
+        let path = opencode_db_path().ok()?;
+        path.is_file().then(|| crate::agent::SessionRecordLocation::Database {
+            path,
+            how_to_read: "message 表按 session_id 取出这条会话的消息，part 表按 message_id 取出各段；data 一列是 JSON".to_string(),
+        })
+    }
+
     fn get_session_messages(
         &self,
         session_id: &str,

@@ -85,9 +85,10 @@ pub struct HandoffSegment {
     pub reason: Option<String>,
     /// 这一段的第一条**发出的**消息后面要附那段内部提示词（H7：只挂这一条；取走即清）。
     pub handoff_pending: bool,
-    /// 那段内部提示词的原文（说明卡点开看的就是它）。
+    /// 那段内部提示词的原文（说明卡点开看的就是它；里面带着接手之前各段原会话记录的路径，D16 乙）。
     pub handoff_text: Option<String>,
-    /// 到那一刻为止整个聚合会话导出的记录文件。
+    /// **这一版之前**切换时 hub 另抄的那份全文记录（`handoffs/` 下的 Markdown）。D16 乙之后不再写：
+    /// 新分段这两列都是空；旧档案里的分段还有值——界面上那一行照旧看得到，删会话时文件跟着删。
     pub record_path: Option<String>,
     pub record_chars: Option<usize>,
     /// 步骤来源：这一段怎么收场的（步骤状态的落库名）；普通会话为空。

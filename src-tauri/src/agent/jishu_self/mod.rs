@@ -1480,6 +1480,16 @@ impl SessionAdapter for JishuSelfAgent {
         session_title::last_thinking_level_from_file(&path)
     }
 
+    /// 这个会话自己的记录文件（v0.10.1 需求6，D16 乙）：一个会话一个 JSONL 文件。只在这个项目自己的
+    /// 会话目录里按会话号找（同读消息的找法），不整个清单列一遍。
+    fn session_record_location(
+        &self,
+        session_id: &str,
+        encoded_name: &str,
+    ) -> Option<crate::agent::SessionRecordLocation> {
+        pi_session::find_pi_session_file(session_id, encoded_name).map(crate::agent::SessionRecordLocation::File)
+    }
+
     fn get_session_messages(
         &self,
         session_id: &str,

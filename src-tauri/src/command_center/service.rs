@@ -435,7 +435,7 @@ pub struct CommandCenterService {
     // v0.10.1 需求6：`handoff.rs` 换执行者重做时，步骤落库到交接登记完之间要攥住它不让巡检推进。
     pub(super) tick_lock: tokio::sync::Mutex<()>,
     /// 跨智能体会话共享（v0.10.1 需求6）：某一步换人重做时在步骤会话上切段要用的几样东西——聚合会话库、
-    /// 怎么读一个原生会话、记录文件放哪。接入层在服务建好之后交给引擎（[`Self::set_handoff_hooks`]，
+    /// 怎么读一个原生会话、它的记录在磁盘的什么地方。接入层在服务建好之后交给引擎（[`Self::set_handoff_hooks`]，
     /// 见 `handoff.rs`）；没交给 = 换执行者重做不带前一位执行者的记录，照常从头做。
     pub(super) handoff: std::sync::OnceLock<Arc<super::handoff::HandoffHooks>>,
     pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,

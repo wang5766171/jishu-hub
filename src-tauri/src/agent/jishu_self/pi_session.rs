@@ -147,6 +147,32 @@ fn session_parse_cache_put(path: &Path, messages: Vec<crate::session::Message>) 
     );
 }
 
+/// 这个会话自己的记录文件在哪（v0.10.1 需求6，D16 乙：切换智能体时把路径告诉接手的智能体）。
+/// 找法和读消息同一套（见 [`load_pi_session_messages`]）：文件名后缀像、会话头真的是它才算。找不到 → None。
+pub(crate) fn find_pi_session_file(session_id: &str, encoded_name: &str) -> Option<PathBuf> {
+    if session_id.trim().is_empty() {
+        return None;
+    }
+    let project_path = crate::project::decode_project_path(encoded_name);
+    find_pi_session_file_in_dir(&pi_session_dir(&project_path).ok()?, session_id)
+}
+
+/// [`find_pi_session_file`] 的正身：只在这个项目自己的会话目录里找。
+fn find_pi_session_file_in_dir(session_dir: &Path, session_id: &str) -> Option<PathBuf> {
+    let suffix = format!("_{session_id}.jsonl");
+    for entry in fs::read_dir(session_dir).ok()? {
+        let path = entry.ok()?.path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        if !name.is_some_and(|name| name.ends_with(&suffix)) {
+            continue;
+        }
+        if read_session_header(&path).is_some_and(|(id, _)| id == session_id) {
+            return Some(path);
+        }
+    }
+    None
+}
+
 pub(crate) fn load_pi_session_messages(
     session_id: &str,
     encoded_name: &str,
@@ -2243,5 +2269,40 @@ mod lead_mark_scan_tests {
         assert_eq!(project_path_of_dir(&files).as_deref(), Some(project));
         // 读不出工作目录的不算项目
         assert_eq!(project_path_of_dir(&[]), None);
+    }
+}
+
+/// 这个会话自己的记录文件在哪（v0.10.1 需求6，D16 乙）：切换智能体时把路径告诉接手的智能体。
+#[cfg(test)]
+mod session_file_location_tests {
+    use super::find_pi_session_file_in_dir;
+
+    /// 文件名后缀像、会话头也真的是它才算；名字像但头是别的会话的不算；目录不在不算。
+    #[test]
+    fn finds_the_file_whose_header_really_is_this_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "cccccccc-0000-7000-8000-000000000001";
+        let real = dir.path().join(format!("2026-12-10T00-00-00-000Z_{id}.jsonl"));
+        std::fs::write(
+            &real,
+            serde_json::json!({ "type": "session", "id": id, "cwd": "D:/work/app" }).to_string() + "\n",
+        )
+        .unwrap();
+        // 名字像、会话头是别的会话：不算（名字排在前面也不算）
+        let look_alike = dir.path().join(format!("2026-12-09T00-00-00-000Z_{id}.jsonl"));
+        std::fs::write(
+            &look_alike,
+            serde_json::json!({ "type": "session", "id": "dddddddd-0000-7000-8000-000000000002", "cwd": "D:/work/app" }).to_string()
+                + "\n",
+        )
+        .unwrap();
+        assert_eq!(find_pi_session_file_in_dir(dir.path(), id), Some(real));
+        assert_eq!(
+            find_pi_session_file_in_dir(dir.path(), "dddddddd-0000-7000-8000-000000000002"),
+            None,
+            "文件名后缀对不上，光有会话头不算"
+        );
+        assert_eq!(find_pi_session_file_in_dir(dir.path(), "no-such-id"), None);
+        assert_eq!(find_pi_session_file_in_dir(&dir.path().join("missing"), id), None);
     }
 }

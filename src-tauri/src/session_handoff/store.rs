@@ -396,32 +396,44 @@ impl HandoffStore {
         Ok(())
     }
 
-    /// 登记这一段要带的内部提示词（H6：登记，不发送）：原文、记录文件路径与规模。
-    pub fn set_handoff(
-        &self,
-        handoff_id: &str,
-        index: u32,
-        text: &str,
-        record_path: Option<&str>,
-        record_chars: Option<usize>,
-    ) -> Result<(), String> {
+    /// 登记这一段要带的内部提示词（H6：登记，不发送）。只登记原文。
+    pub fn set_handoff(&self, handoff_id: &str, index: u32, text: &str) -> Result<(), String> {
         let written = self
             .connect()?
             .execute(
-                "UPDATE handoff_segments SET handoff_pending = 1, handoff_text = ?3, record_path = ?4, record_chars = ?5
+                "UPDATE handoff_segments SET handoff_pending = 1, handoff_text = ?3
                  WHERE handoff_id = ?1 AND idx = ?2",
-                params![
-                    handoff_id,
-                    i64::from(index),
-                    text,
-                    record_path,
-                    record_chars.map(|n| n.min(i64::MAX as usize) as i64),
-                ],
+                params![handoff_id, i64::from(index), text],
             )
             .map_err(db_err)?;
         if written == 0 {
             return Err("没有找到这一段".to_string());
         }
+        Ok(())
+    }
+
+    /// 测试用：模拟这一版之前切换时留在分段上的记录文件。D16 乙之后产品不再写这两列（hub 不另抄
+    /// 全文）；旧档案里有——删会话时文件跟着删、界面上旧分段的那一行还看得到，所以列和读法都留着。
+    #[cfg(test)]
+    pub(crate) fn set_legacy_record(
+        &self,
+        handoff_id: &str,
+        index: u32,
+        record_path: Option<&str>,
+        record_chars: Option<usize>,
+    ) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE handoff_segments SET record_path = ?3, record_chars = ?4
+                 WHERE handoff_id = ?1 AND idx = ?2",
+                params![
+                    handoff_id,
+                    i64::from(index),
+                    record_path,
+                    record_chars.map(|n| n.min(i64::MAX as usize) as i64),
+                ],
+            )
+            .map_err(db_err)?;
         Ok(())
     }
 
@@ -920,12 +932,17 @@ mod tests {
         let next = HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
         store.append_segment("h1", &next, "agent-b", 3_000).expect("加一段");
         assert_eq!(store.take_handoff("agent-b", "pending-k").expect("取"), None, "没登记过就没有");
-        store
-            .set_handoff("h1", 1, "接力说明原文", Some("D:/hub/handoffs/h1-1.md"), Some(120))
-            .expect("登记");
+        store.set_handoff("h1", 1, "接力说明原文").expect("登记");
+        // D16 乙之后登记内部提示词不再带记录文件；这一版之前留下的那两列读得出来（旧分段还看得到）。
         let segment = &store.get("h1").expect("读").expect("有").segments[1];
         assert!(segment.handoff_pending);
         assert_eq!(segment.handoff_text.as_deref(), Some("接力说明原文"));
+        assert_eq!((segment.record_path.clone(), segment.record_chars), (None, None));
+        store
+            .set_legacy_record("h1", 1, Some("D:/hub/handoffs/h1-1.md"), Some(120))
+            .expect("模拟旧档案");
+        let segment = &store.get("h1").expect("读").expect("有").segments[1];
+        assert_eq!(segment.record_path.as_deref(), Some("D:/hub/handoffs/h1-1.md"));
         assert_eq!(segment.record_chars, Some(120));
 
         // 不是当前一段取不到；别的会话键也取不到。
@@ -995,12 +1012,12 @@ mod tests {
         assert_eq!(store.get("h1").expect("读").expect("有").title, "新标题");
 
         assert_eq!(store.forget_session("agent-a", "pending-not-a-file").expect("临时键"), Vec::<String>::new());
-        // R1-03：分段上记着的记录文件路径随删带出（文件本体由调用方删）。
+        // R1-03：分段上记着的记录文件路径（这一版之前留下的）随删带出，文件本体由调用方删。
         let record = _dir.path().join("handoffs").join("h1-0.md");
         std::fs::create_dir_all(record.parent().expect("有父目录")).expect("建目录");
         std::fs::write(&record, b"# record").expect("写一份");
         store
-            .set_handoff("h1", 0, "x", Some(record.to_string_lossy().as_ref()), Some(8))
+            .set_legacy_record("h1", 0, Some(record.to_string_lossy().as_ref()), Some(8))
             .expect("记下记录文件");
         let removed = store.forget_session("agent-a", "sess-a").expect("删");
         assert_eq!(removed, [record.to_string_lossy().into_owned()], "带出记录文件路径");

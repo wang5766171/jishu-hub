@@ -35,8 +35,9 @@ export interface HandoffSegment {
   reason: string | null;
   /** 这一段的第一条**发出的**消息后面要附那段内部提示词（还没发）。 */
   handoff_pending: boolean;
-  /** 那段内部提示词的原文（说明卡点开看的就是它）。 */
+  /** 那段内部提示词的原文（说明卡点开看的就是它；里面带着接手之前各段原会话记录的路径）。 */
   handoff_text: string | null;
+  /** **这一版之前**切换时 hub 另抄的那份全文记录（D16 乙之后不再写）：新分段都是空，旧档案里的分段还有值。 */
   record_path: string | null;
   record_chars: number | null;
   /** 步骤来源：这一段怎么收场的（步骤状态的落库名）；普通会话为空。 */

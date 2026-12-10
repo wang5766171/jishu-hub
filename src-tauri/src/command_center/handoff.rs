@@ -2,7 +2,8 @@
 //!
 //! 「重做这一步、换成 X」= **在步骤会话上切段**（和普通会话里切换智能体是同一套，见
 //! `session_handoff::service::switch_step`）：上一位执行者那一段收尾（执行历史只增不改）、加一段
-//! 新执行者（会话号先记待定）、导出到那一刻为止的记录文件、登记新一段第一条发出的消息要带的
+//! 新执行者（会话号先记待定）、问清上一位执行者的原会话记录在哪（D16 乙：hub 不另抄全文，把路径
+//! 告诉新执行者）、登记新一段第一条发出的消息要带的
 //! 内部提示词；步骤回到排队中，引擎照常调度——轮到它时沿用交接时预先分配的临时键拉起，发送
 //! 入口（`chat::send_message_as`）据此把内部提示词附在重做指令后面。B 的消息不会发进 A 的会话：
 //! 步骤的会话号从此指向新执行者那一段。
@@ -15,10 +16,9 @@
 //! 只对已结束的步骤做；正在执行的先停（E33）。交接做不成（聚合会话库没打开、记录读不出来）
 //! 不拦重做：时间线里写明，新执行者照常从头做这一步。
 //!
-//! 任务层不认识怎么读一个原生会话——库、读法、显示名、记录目录由接入层在启动时交进来
+//! 任务层不认识怎么读一个原生会话——库、读法、原会话记录在哪、显示名由接入层在启动时交进来
 //! （[`HandoffHooks`]），引擎自己不拉起进程、不按智能体身份分支。
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::engine::executor_agent;
@@ -27,6 +27,7 @@ use super::service::CommandCenterService;
 use super::step_ops::step_with_task_row;
 use super::store::{db_err, update_step_row, Store};
 use super::task_state::immediate;
+use crate::agent::SessionRecordLocation;
 use crate::session::Message;
 use crate::session_handoff::{
     self,
@@ -41,10 +42,10 @@ pub struct HandoffHooks {
     pub store: session_handoff::HandoffStore,
     /// 读一个原生会话的原始消息：(智能体, 项目编码名, 会话号)。
     pub read: Arc<dyn Fn(&str, &str, &str) -> Result<Vec<Message>, String> + Send + Sync>,
+    /// 一个原生会话自己的记录在磁盘的什么地方（D16 乙）；答不出来 → None。
+    pub locate: Arc<dyn Fn(&str, &str, &str) -> Option<SessionRecordLocation> + Send + Sync>,
     /// 智能体的显示名。
     pub label: Arc<dyn Fn(&str) -> String + Send + Sync>,
-    /// 会话记录文件的目录（hub 数据目录下的 `handoffs/`）。
-    pub handoffs_dir: PathBuf,
 }
 
 impl CommandCenterService {
@@ -70,11 +71,12 @@ impl CommandCenterService {
         tokio::task::spawn_blocking(move || {
             let read = Arc::clone(&hooks.read);
             let label = Arc::clone(&hooks.label);
+            let locate = Arc::clone(&hooks.locate);
             let context = handoff_service::HandoffContext {
                 store: &hooks.store,
                 read: &*read,
+                locate: Some(&*locate),
                 label: &*label,
-                handoffs_dir: &hooks.handoffs_dir,
                 now,
             };
             job(context)

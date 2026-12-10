@@ -5,15 +5,17 @@
 //!
 //! - 从到那一刻为止的消息里取材：用户说过的话（逐字）、上一个智能体的回答摘要、过程要点
 //!   （各家跑过的命令、改过或新建的文件——按 hub 的工具分类器认，提不出来就省略，K10）、
-//!   用户发过的图片和文件、会话记录文件的路径与规模；
+//!   用户发过的图片和文件；另外列出接手之前每一段的原会话文件在哪（D16 乙：hub 不另抄全文，
+//!   把各家自己的会话文件的路径告诉接手的智能体，它想看细节自己去读）；
 //! - 裁剪（E31）：用户的话合计不超过 4000 字，超了最早的消息只留开头并注明；回答摘要每条最多
-//!   300 字；过程要点最多 30 条——不够时从过程要点开始省，细节反正在记录文件里；
+//!   300 字；过程要点最多 30 条——不够时从过程要点开始省，细节反正在原会话文件里；
 //! - 降级（B01-CU-8）：原会话读不到 / 为空时照样生成，写明读不到；切换照常完成。
 //!
 //! 生成的整段由发送入口包进 `<JISHU-AGENT-HANDOFF>` 标记对，附在新一段第一条发出的消息后面。
 
 use crate::agent::internal_prompts::{PROMPT_AGENT_HANDOFF, PROMPT_AGENT_HANDOFF_RETURN};
 use crate::agent::tool_view::{ToolViewKind, classify_tool_view_for};
+use crate::agent::SessionRecordLocation;
 use crate::session::{ContentBlock, Message};
 
 /// 用户的话合计上限（字符，E31）。
@@ -33,11 +35,27 @@ const HEAD_MIN_CHARS: usize = 40;
 /// 命令在过程要点里最多留多少字。
 const COMMAND_CHARS: usize = 120;
 
-/// 会话记录文件。
+/// 接手之前这段对话的一段的原始记录在哪（D16 乙）：哪家智能体的、在磁盘的什么地方、怎么读。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordInfo {
-    pub path: String,
-    pub chars: usize,
+pub struct SourceRecord {
+    pub agent: String,
+    /// 给接手的智能体看的那一句「在什么地方、怎么读」。
+    pub location: String,
+}
+
+/// 一段原始记录「在什么地方、怎么读」：一个会话一个文件的写路径；所有会话在一个库里的，写库的路径、
+/// 这条会话的会话号和适配器给的读法。
+pub fn describe_location(location: &SessionRecordLocation, session_key: &str) -> String {
+    let shown = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    match location {
+        SessionRecordLocation::File(path) => format!("{}（JSONL，每行一条记录）", shown(path)),
+        SessionRecordLocation::Database { path, how_to_read } => {
+            format!(
+                "{}（SQLite 数据库，这条会话的会话号 {session_key}；{how_to_read}）",
+                shown(path)
+            )
+        }
+    }
 }
 
 /// 生成内部提示词要的材料。文本都取自到那一刻为止的消息（已经剥过注入块）。
@@ -60,7 +78,8 @@ pub struct HandoffInput {
     pub process_notes: Vec<String>,
     /// 用户发过的图片、文件的路径，按先后去重。
     pub attachments: Vec<String>,
-    pub record: Option<RecordInfo>,
+    /// 接手之前各段的原始记录在哪（按先后）。空 = 没有可指的文件，那一段不写。
+    pub source_records: Vec<SourceRecord>,
     /// 前面的会话没读出来时的原因；读到了为空。
     pub unreadable: Option<String>,
 }
@@ -203,7 +222,7 @@ pub fn fit_user_messages(texts: &[String], budget: usize) -> FittedUsers {
     let mut total = 0usize;
     let mut omitted = 0usize;
     let mut head_only = false;
-    let note = "…（这条太长，只留开头；全文在会话记录文件里）";
+    let note = "…（这条太长，只留开头；全文在原会话文件里）";
     for (order, text) in texts.iter().enumerate().rev() {
         let chars = text.chars().count();
         let remaining = budget.saturating_sub(total);
@@ -276,7 +295,7 @@ pub fn render(input: &HandoffInput) -> String {
     let mut user_section = fitted.lines.join("\n\n");
     if fitted.omitted > 0 {
         user_section.push_str(&format!(
-            "\n\n（更早的 {} 条从略，全文在会话记录文件里）",
+            "\n\n（更早的 {} 条从略，全文在原会话文件里）",
             fitted.omitted
         ));
     }
@@ -298,7 +317,7 @@ pub fn render(input: &HandoffInput) -> String {
         summary_section.push_str(&format!("\n（更早的 {omitted_answers} 条从略）"));
     }
     if notes_dropped {
-        notes.push("（过程要点从略，见会话记录文件）".to_string());
+        notes.push("（过程要点从略，见原会话文件）".to_string());
     }
 
     // 裁剪片段由里往外：dissatisfaction / output 嵌在 task 里。
@@ -312,7 +331,7 @@ pub fn render(input: &HandoffInput) -> String {
         ("dissatisfaction", has(&input.dissatisfaction)),
         ("output", has(&input.output_summary)),
         ("task", has(&input.task_goal) || has(&input.step_instruction)),
-        ("record", input.record.is_some()),
+        ("records", !input.source_records.is_empty()),
         ("unreadable", input.unreadable.is_some()),
         ("process", !notes.is_empty()),
         ("attachments", !input.attachments.is_empty()),
@@ -330,12 +349,13 @@ pub fn render(input: &HandoffInput) -> String {
         .replace("{{process_notes}}", &notes.join("\n"))
         .replace("{{attachments}}", &input.attachments.join("\n"))
         .replace(
-            "{{record_path}}",
-            input.record.as_ref().map(|record| record.path.as_str()).unwrap_or_default(),
-        )
-        .replace(
-            "{{record_chars}}",
-            &input.record.as_ref().map(|record| record.chars.to_string()).unwrap_or_default(),
+            "{{source_records}}",
+            &input
+                .source_records
+                .iter()
+                .map(|record| format!("- {}：{}", record.agent, record.location))
+                .collect::<Vec<_>>()
+                .join("\n"),
         )
         .replace("{{unreadable}}", input.unreadable.as_deref().unwrap_or_default())
         .trim()
@@ -506,12 +526,45 @@ mod tests {
             answers: vec!["我先看了目录结构".into()],
             process_notes: vec!["命令：npm test".into()],
             attachments: vec!["D:/p/shot.png".into()],
-            record: Some(RecordInfo {
-                path: "D:/hub/handoffs/h1-1.md".into(),
-                chars: 2048,
-            }),
+            source_records: vec![record_of("Claude Code", "abc")],
             unreadable: None,
         }
+    }
+
+    /// 一段「一个会话一个文件」的原始记录（D16 乙）：这家智能体的、会话号 `key` 的那个文件。
+    fn record_of(agent: &str, key: &str) -> SourceRecord {
+        SourceRecord {
+            agent: agent.into(),
+            location: describe_location(
+                &SessionRecordLocation::File(std::path::PathBuf::from(format!(
+                    "D:/p/sessions/--D--app--/2026-12-10T00-00-00-000Z_{key}.jsonl"
+                ))),
+                key,
+            ),
+        }
+    }
+
+    /// D16 乙：一段原始记录「在什么地方、怎么读」——一个会话一个文件的写路径；所有会话在一个库里的
+    /// 写库的路径、这条会话的会话号和适配器给的读法。
+    #[test]
+    fn describes_where_each_kind_of_record_lives() {
+        assert_eq!(
+            describe_location(
+                &SessionRecordLocation::File(std::path::PathBuf::from("D:/p/sessions/x/2026-12-10T00-00-00-000Z_abc.jsonl")),
+                "abc"
+            ),
+            "D:/p/sessions/x/2026-12-10T00-00-00-000Z_abc.jsonl（JSONL，每行一条记录）"
+        );
+        assert_eq!(
+            describe_location(
+                &SessionRecordLocation::Database {
+                    path: std::path::PathBuf::from("D:/home/.local/share/opencode/opencode.db"),
+                    how_to_read: "message 表按 session_id 取".into(),
+                },
+                "ses_123"
+            ),
+            "D:/home/.local/share/opencode/opencode.db（SQLite 数据库，这条会话的会话号 ses_123；message 表按 session_id 取）"
+        );
     }
 
     /// 生成：各段都在、话术里的占位符全部填上；标记对由发送入口包。
@@ -523,12 +576,37 @@ mod tests {
         assert!(out.contains("- 我先看了目录结构"));
         assert!(out.contains("命令：npm test"));
         assert!(out.contains("D:/p/shot.png"));
-        assert!(out.contains("D:/hub/handoffs/h1-1.md"));
-        assert!(out.contains("约 2048 字"));
+        assert!(
+            out.contains("【原会话文件】完整过程在各家智能体自己的会话文件里") && out.contains("按需分段读、只读和当前这件事有关的部分"),
+            "{out}"
+        );
+        assert!(
+            out.contains("- Claude Code：D:/p/sessions/--D--app--/2026-12-10T00-00-00-000Z_abc.jsonl（JSONL，每行一条记录）"),
+            "{out}"
+        );
+        assert!(!out.contains("记录文件"), "hub 不再另抄一份全文：{out}");
         assert!(!out.contains("{{"), "占位符与裁剪标记都要填掉 / 去掉：{out}");
         assert!(!out.contains("【任务目标】"), "普通会话切换不带任务那一段");
         assert!(!out.contains("【会话记录】前面的会话没读出来"));
         assert!(!out.contains(HANDOFF_OPEN) && !out.contains(HANDOFF_CLOSE), "标记对由发送入口包");
+    }
+
+    /// D16 乙：接手之前每一段各一行、按先后、写着是哪家智能体的；一段都答不出来时整段不出、不留空行。
+    #[test]
+    fn source_records_are_listed_per_segment_in_order() {
+        let mut two = input();
+        two.source_records = vec![record_of("Claude Code", "abc"), record_of("Codex", "def")];
+        let out = render(&two);
+        let first = out.find("- Claude Code：").expect("第一段");
+        let second = out.find("- Codex：").expect("第二段");
+        assert!(first < second, "按先后：{out}");
+        assert!(out.contains("2026-12-10T00-00-00-000Z_def.jsonl"), "{out}");
+
+        let mut none = input();
+        none.source_records.clear();
+        let out = render(&none);
+        assert!(!out.contains("【原会话文件】") && !out.contains("JSONL"), "答不出来的那一段不写：{out}");
+        assert!(!out.contains("\n\n\n"), "去掉的片段不留空行：{out}");
     }
 
     /// 任务里换人重做：带任务目标、这一步的指令、不满意的地方；切回去用另一份话术。
@@ -558,7 +636,7 @@ mod tests {
         assert!(out.contains("接手的智能体（Claude Code）的回答摘要"));
     }
 
-    /// 降级（B01-CU-8）：前面的会话读不到——照样生成，写明读不到，没有记录文件那一段。
+    /// 降级（B01-CU-8）：前面的会话读不到——照样生成，写明读不到，没有「原会话文件」那一段。
     #[test]
     fn unreadable_history_still_renders() {
         let mut broken = HandoffInput {
@@ -570,9 +648,10 @@ mod tests {
         broken.user_messages.clear();
         let out = render(&broken);
         assert!(out.contains("【会话记录】前面的会话没读出来（会话文件不存在）"), "{out}");
+        assert!(out.contains("也没有原会话文件可读"), "{out}");
         assert!(out.contains("（这一刻之前用户还没说过话）"));
         assert!(out.contains("（它没有留下文字回复）"));
-        assert!(!out.contains("【会话记录文件】"));
+        assert!(!out.contains("【原会话文件】"));
         assert!(!out.contains("{{"), "{out}");
     }
 
@@ -619,15 +698,11 @@ mod tests {
         full.from_agent = "Claude Code".to_string();
         full.process_notes = vec!["命令：npm test".to_string()];
         full.attachments = vec!["D:/p/shot.png".to_string()];
-        full.record = Some(RecordInfo {
-            path: "D:/hub/handoffs/h1-1.md".to_string(),
-            chars: 900,
-        });
         // 接手（普通会话）。
         let out = render(&full);
         assert_spacing(
             &out,
-            &["【到这一刻为止用户说过的话】", "【上一个智能体（Claude Code）的回答摘要】", "【过程要点】", "【用户在对话里发过的图片、文件】", "【会话记录文件】"],
+            &["【到这一刻为止用户说过的话】", "【上一个智能体（Claude Code）的回答摘要】", "【过程要点】", "【用户在对话里发过的图片、文件】", "【原会话文件】"],
             "接手",
         );
         // 切回。
@@ -635,7 +710,7 @@ mod tests {
         back.returning = true;
         assert_spacing(
             &render(&back),
-            &["【你不在的时候用户说过的话】", "【接手的智能体（Claude Code）的回答摘要】", "【它在这段时间里跑过的命令、改过或新建的文件】", "【用户在这段时间里发过的图片、文件】", "【会话记录文件】"],
+            &["【你不在的时候用户说过的话】", "【接手的智能体（Claude Code）的回答摘要】", "【它在这段时间里跑过的命令、改过或新建的文件】", "【用户在这段时间里发过的图片、文件】", "【原会话文件】"],
             "切回",
         );
         // 任务重做：任务那几段齐着、少几段，都一样。
@@ -661,12 +736,12 @@ mod tests {
         plain.answers = vec!["我先看了目录结构".to_string()];
         let bare = render(&plain);
         assert_spacing(&bare, &["【到这一刻为止用户说过的话】", "【上一个智能体（Claude Code）的回答摘要】"], "只有必出的几段");
-        for absent in ["【任务目标】", "【过程要点】", "【会话记录文件】", "【会话记录】", "图片、文件"] {
+        for absent in ["【任务目标】", "【过程要点】", "【原会话文件】", "【会话记录】", "图片、文件"] {
             assert!(!bare.contains(absent), "不该出「{absent}」：{bare}");
         }
         // 读不出来：换成语录里那一段。
         let mut unreadable = full.clone();
-        unreadable.record = None;
+        unreadable.source_records.clear();
         unreadable.unreadable = Some("会话文件读不出来".to_string());
         let out = render(&unreadable);
         assert!(out.contains("\n\n【会话记录】你不在的那段时间没读出来") || out.contains("\n\n【会话记录】前面的会话没读出来（会话文件读不出来）"), "{out}");

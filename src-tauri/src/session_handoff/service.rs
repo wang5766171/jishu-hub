@@ -1,8 +1,8 @@
 //! v0.10.1 需求6：聚合会话的动作与读法（H1 ~ H4、H6 的落库部分）。
 //!
 //! 这里的函数都是同步的、做文件与 SQLite 的 IO：命令层和引擎把它们放进阻塞线程池再调。
-//! 依赖的东西（库、怎么读一个原生会话、智能体的显示名、记录文件放哪、现在几点）都从
-//! [`HandoffContext`] 传进来——本模块不认识应用状态、不按智能体身份分支。
+//! 依赖的东西（库、怎么读一个原生会话、一个原生会话的记录在磁盘的什么地方、智能体的显示名、现在几点）
+//! 都从 [`HandoffContext`] 传进来——本模块不认识应用状态、不按智能体身份分支。
 //!
 //! 一个切换（普通会话 [`switch_conversation`]、任务的某一步换人重做 [`switch_step`]）做的是
 //! 同一组事（方案 §3.1 / §4.2 第 3 步）：
@@ -11,22 +11,22 @@
 //! 2. 当前一段收尾（记下结束时刻和那一刻原生会话的消息条数）；切走了却一直没发消息的空段撤掉；
 //! 3. 加一段目标智能体：新智能体的会话号先记「待定」（预先分配的临时键）；切回之前用过的
 //!    智能体就接着它原来那段聊（同一个原生会话号、下标接着算）；
-//! 4. 到那一刻为止的整个聚合会话导出成记录文件；
+//! 4. 问各家适配器：接手之前每一段的原会话记录在磁盘的什么地方（D16 乙：hub 不另抄一份全文，
+//!    把路径告诉接手的智能体，它想看细节自己去读）；
 //! 5. 生成那段内部提示词并**登记**在这一段上（只登记、不发送：它跟在新一段第一条发出的
 //!    消息后面，由发送入口取走——见 `chat::send_message_as`）。
 //!
 //! 读不到前面的会话不算失败（B01-CU-8）：切换照常完成，内部提示词里写明读不到。
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use serde::Serialize;
 
-use super::export::{ExportSegment, write_record};
 use super::model::{HandoffOrigin, HandoffSegment, HandoffSession};
-use super::prompt::{self, HandoffInput, RecordInfo};
+use super::prompt::{self, HandoffInput, SourceRecord};
 use super::read::{self, SessionReader};
 use super::store::{HandoffStore, write_lock};
+use crate::agent::SessionRecordLocation;
 use crate::session::{Message, Session};
 
 /// 做一次切换 / 读一次聚合会话要的东西。
@@ -34,10 +34,11 @@ pub struct HandoffContext<'a> {
     pub store: &'a HandoffStore,
     /// 读一个原生会话的原始消息：(智能体, 项目编码名, 会话号)。
     pub read: SessionReader<'a>,
+    /// 一个原生会话自己的记录在磁盘的什么地方：(智能体, 项目编码名, 会话号)；答不出来 → None。
+    /// 只有做切换时要给（拼内部提示词要用）；只读聚合会话的调用方给 `None`。
+    pub locate: Option<&'a dyn Fn(&str, &str, &str) -> Option<SessionRecordLocation>>,
     /// 智能体的显示名（给人和接手的智能体看的那一个）。
     pub label: &'a dyn Fn(&str) -> String,
-    /// 记录文件的目录（hub 数据目录下的 `handoffs/`）。
-    pub handoffs_dir: &'a Path,
     pub now: i64,
 }
 
@@ -181,7 +182,7 @@ const FINISHED_SEGMENT: &str = "这是那段对话里已经结束的一段，不
 /// 一个切换的落地（见模块说明的 1 ~ 5）。`build` 按接手的智能体要看的那几段拼材料：
 /// 收 `covered`（哪家智能体的一段、它的消息）和「是不是切回去」。
 ///
-/// R1-05（评审修复）：读分段的原生会话、写记录文件都在**锁外**做（备料，见 [`prepare`]）；
+/// R1-05（评审修复）：读分段的原生会话、问各家原会话记录在哪都在**锁外**做（备料，见 [`prepare`]）；
 /// 拿着写锁的那一段里只做「从库里重读 + 核对 + 写」。每次发消息的开头（`take_handoff`）
 /// 都要拿这把全局写锁，修前整个切换攥着它做文件 IO——Open Code 的读会话回落还会起子进程。
 /// 拿着写锁时不能调库里的 `resolve_key` / `take_handoff` / `forget_session`：它们自己也要拿这把锁。
@@ -222,7 +223,7 @@ fn extend(
         }
         None => None,
     };
-    // 锁外备料：读各分段的原生会话、写记录文件、拼给接手智能体的内部提示词。
+    // 锁外备料：读各分段的原生会话、问各家原会话记录在哪、拼给接手智能体的内部提示词。
     let prepared = prepare(
         cx,
         existing.as_ref(),
@@ -316,15 +317,9 @@ fn extend(
             closing.status,
             closing.result_summary,
         )?;
-        // 加一段目标智能体，登记它第一条发出的消息要带的内部提示词（记录文件已备好）。
+        // 加一段目标智能体，登记它第一条发出的消息要带的内部提示词（原会话文件的路径已经备好）。
         cx.store.append_segment(&session.id, &prepared.next, target_agent_id, now)?;
-        cx.store.set_handoff(
-            &session.id,
-            prepared.next.index,
-            &prepared.handoff_text,
-            prepared.record.as_ref().map(|record| record.path.as_str()),
-            prepared.record.as_ref().map(|record| record.chars),
-        )?;
+        cx.store.set_handoff(&session.id, prepared.next.index, &prepared.handoff_text)?;
     }
     // 轮数、说明卡的位置都是读会话算的：放到锁外（读不加锁）。
     let stored = cx
@@ -357,7 +352,7 @@ struct Prepared {
     fresh: Option<HandoffSession>,
     /// 撤不撤待定的空段（库里最后一段还没发过消息）。
     removes_pending: bool,
-    /// 当前一段（撤掉空段之后的最后一段）此刻的消息条数——收尾与导出都用它。
+    /// 当前一段（撤掉空段之后的最后一段）此刻的消息条数——收尾要用它。
     closing_count: usize,
     /// 切回去的那一段（Some = 接着它原来那段聊）。落库的是 [`Self::next`]，这里留着备档。
     #[allow(dead_code)]
@@ -368,14 +363,12 @@ struct Prepared {
     shortcut: bool,
     /// 给新一段登记的内部提示词（已渲染好；短路时为空）。
     handoff_text: String,
-    /// 已写好的记录文件（锁外写的；短路 / 没读出任何一段时为空）。
-    record: Option<RecordInfo>,
     /// 核对凭据：备料时手里那份快照各分段的 [`structure_of`]（拿锁后逐段对）。
     basis: Vec<(u32, String, u32, Option<u32>)>,
 }
 
 /// 锁外备料：按手里这份快照把一次切换要用的东西一次备齐——
-/// 读各分段的原生会话、写记录文件、拼给接手智能体的内部提示词。
+/// 读各分段的原生会话、问各家原会话记录在哪、拼给接手智能体的内部提示词。
 /// 拿锁之后 [`extend`] 核对快照没被动过（[`structure_of`]），再落库。
 fn prepare(
     cx: &HandoffContext<'_>,
@@ -472,21 +465,19 @@ fn prepare(
         ),
     };
     // 到那一刻为止的整个聚合会话（待定的空段不算、当前一段此刻收尾——每一段都结束了）：
-    // 读各分段的原生会话、写记录文件、拼内部提示词——全在锁外。
+    // 读各分段的原生会话、问各家原会话记录在哪、拼内部提示词——全在锁外。
     let mut handoff_text = String::new();
-    let mut record = None;
     if !shortcut {
         let mut readable: Vec<(usize, Vec<Message>)> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
         for (at, segment) in plan_segments.iter().enumerate() {
             match load(cx, &segment.agent_id, &project_encoded, &segment.session_key) {
                 Ok(loaded) => {
-                    // 当前一段（最后一段）此刻收尾：导出用它此刻的条数与时刻
-                    //（库里记的 end_index / end_at 是它上一轮收尾的旧值）。
+                    // 当前一段（最后一段）此刻收尾：接手的智能体要看的范围算到它此刻的条数
+                    //（库里记的 end_index 是它上一轮收尾的旧值）。
                     let mut bounded = segment.clone();
                     if at + 1 == plan_segments.len() {
                         bounded.end_index = Some(closing_count.min(u32::MAX as usize) as u32);
-                        bounded.end_at = Some(now);
                     }
                     readable.push((at, loaded.slice_of(&bounded)));
                 }
@@ -500,63 +491,36 @@ fn prepare(
                 errors.join("；")
             );
         }
-        // 读得出来的那几段和它们各是第几段（读不出来的跳过，后面的不错位）。
-        let labels: Vec<String> = readable
+        // 接手的智能体要看的范围：切回去的只看「它不在的这段时间」（它自己之前那几段不再交给它）。
+        let in_scope = |at: usize| {
+            returning
+                .as_ref()
+                .is_none_or(|previous| plan_segments[at].index > previous.index)
+        };
+        // 原会话文件（D16 乙）：这个范围里每一段自己的记录在磁盘的什么地方，各家适配器答；
+        // 答不出来的那一段不列（前面一段都读不出来时，内部提示词里另有「读不出来」的说明）。
+        let source_records: Vec<SourceRecord> = plan_segments
             .iter()
-            .map(|(at, _)| label_of(cx, &plan_segments[*at].agent_id))
-            .collect();
-        let export: Vec<ExportSegment<'_>> = readable
-            .iter()
-            .zip(&labels)
-            .map(|((at, messages), label)| ExportSegment {
-                agent_label: label,
-                start_at: plan_segments[*at].start_at,
-                end_at: if *at + 1 == plan_segments.len() {
-                    Some(now)
-                } else {
-                    plan_segments[*at].end_at
-                },
-                messages,
+            .enumerate()
+            .filter(|(at, _)| in_scope(*at))
+            .filter_map(|(at, segment)| {
+                let locate = cx.locate?;
+                let location = locate(&segment.agent_id, &project_encoded, &segment.session_key)?;
+                Some(SourceRecord {
+                    agent: label_of(cx, &plan_segments[at].agent_id),
+                    location: prompt::describe_location(&location, &segment.session_key),
+                })
             })
             .collect();
-        let (handoff_id, title, project_path) = match (&fresh, existing) {
-            (Some(session), _) => (session.id.clone(), session.title.clone(), session.project_path.clone()),
-            (None, Some(snapshot)) => (
-                snapshot.id.clone(),
-                snapshot.title.clone(),
-                snapshot.project_path.clone(),
-            ),
-            (None, None) => unreachable!("备料时两者必有其一"),
-        };
-        record = if readable.is_empty() {
-            // 前面的会话一段都没读出来：没有记录文件可写（内部提示词里写明读不到）。
-            None
-        } else {
-            match write_record(cx.handoffs_dir, &handoff_id, index, &title, &project_path, &export) {
-                Ok((path, chars)) => Some(RecordInfo {
-                    path: path.to_string_lossy().into_owned(),
-                    chars,
-                }),
-                // 记录文件写不出来不拦切换：内部提示词照常生成，只是没有文件那一段。
-                Err(error) => {
-                    log::warn!("[session-handoff] 会话记录文件没能写出来：{error}");
-                    None
-                }
-            }
-        };
-        // 接手的智能体要看的范围：切回去的只看「它不在的这段时间」（它自己之前那几段不再交给它）。
+        // 读得出来的那几段和它们各是第几段（读不出来的跳过，后面的不错位）。
         let covered: Vec<Part> = readable
             .iter()
-            .filter(|(at, _)| {
-                returning
-                    .as_ref()
-                    .is_none_or(|previous| plan_segments[*at].index > previous.index)
-            })
+            .filter(|(at, _)| in_scope(*at))
             .map(|(at, messages)| (plan_segments[*at].agent_id.clone(), messages.clone()))
             .collect();
         let mut input = build(&covered, returning.is_some());
         input.from_agent = label_of(cx, &closing_seg.agent_id);
-        input.record = record.clone();
+        input.source_records = source_records;
         if readable.is_empty() && !plan_segments.is_empty() {
             // 前面的会话一段都没读出来：写明读不到（降级，切换照常完成）。
             input.unreadable = Some(errors.into_iter().next().unwrap_or_default());
@@ -571,7 +535,6 @@ fn prepare(
         next,
         shortcut,
         handoff_text,
-        record,
         basis: existing.map(structure_of).unwrap_or_default(),
     })
 }
@@ -629,7 +592,7 @@ pub fn switch_conversation(cx: &HandoffContext<'_>, req: &ConversationSwitch<'_>
                     })
                     .collect(),
                 attachments: prompt::attachments(&messages),
-                record: None,
+                source_records: Vec::new(),
                 unreadable: None,
             }
         },
@@ -687,7 +650,7 @@ pub fn switch_step(cx: &HandoffContext<'_>, req: &StepSwitch<'_>) -> Result<Opti
                     })
                     .collect(),
                 attachments: prompt::attachments(&messages),
-                record: None,
+                source_records: Vec::new(),
                 unreadable: None,
             }
         },

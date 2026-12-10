@@ -248,6 +248,20 @@ pub trait ConfigAdapter: Send + Sync {
     }
 }
 
+/// 一个原生会话自己的记录在磁盘上的什么地方（v0.10.1 需求6，D16 乙）。各家存法不同：
+/// 一个会话一个文件，或者所有会话在一个库里。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionRecordLocation {
+    /// 一个会话一个文件（JSONL：每行一条记录）。
+    File(std::path::PathBuf),
+    /// 所有会话在一个 SQLite 库里：库的路径，和「这一条会话怎么从库里读出来」的一句说明（各家表结构不同，
+    /// 只有适配器自己知道）。
+    Database {
+        path: std::path::PathBuf,
+        how_to_read: String,
+    },
+}
+
 pub trait SessionAdapter {
     fn list_sessions(&self, encoded_name: &str) -> Result<Vec<Session>, String>;
     /// 给人看的会话名（用户改过的名字优先，没有就取首条用户消息的开头）。
@@ -268,6 +282,21 @@ pub trait SessionAdapter {
     /// 收口批评审 R-D P1-1：此前读档位的命令写死去内置智能体的会话目录里找，不管问的是哪家。
     fn session_thinking_level(&self, _session_id: &str) -> Option<String> {
         None
+    }
+    /// 这个原生会话自己的记录在磁盘的什么地方（v0.10.1 需求6，D16 乙）：切换智能体时把路径告诉接手的
+    /// 智能体——它想看细节自己去读，hub 不另抄一份全文。会话记录是各家的私有数据：共享层要知道它在哪
+    /// 只能问这里，不直接去某一家的目录里找（同 `session_display_title` 的规矩）。
+    /// 默认从 [`SessionAdapter::list_sessions`] 的结果里取这一条的 `path`，是现存的文件才算「一个会话
+    /// 一个文件」；存法不是这样的适配器（Open Code：所有会话在一个 SQLite 库里）自己覆盖。
+    /// 找不到 / 读不了 / 这一段还没有记录（临时键）→ `None`。
+    fn session_record_location(&self, session_id: &str, encoded_name: &str) -> Option<SessionRecordLocation> {
+        let path = self
+            .list_sessions(encoded_name)
+            .ok()?
+            .into_iter()
+            .find(|session| session.id == session_id)
+            .map(|session| session.path)?;
+        path.is_file().then_some(SessionRecordLocation::File(path))
     }
     fn get_session_messages(
         &self,

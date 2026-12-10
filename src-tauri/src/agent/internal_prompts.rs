@@ -64,7 +64,7 @@ pub const TASK_TALK_CLOSE: &str = "</JISHU-TASK-TALK>";
 pub const LEAD_TURN_OPEN: &str = "<JISHU-LEAD-TURN";
 pub const LEAD_TURN_CLOSE: &str = "</JISHU-LEAD-TURN>";
 /// v0.10.1 需求6（跨智能体会话共享）：会话里切换智能体时，附在**新一段第一条发出的消息**后面的那段
-/// 内部提示词——到那一刻为止用户说过的话、上一个智能体回答的摘要、会话记录文件的路径
+/// 内部提示词——到那一刻为止用户说过的话、上一个智能体回答的摘要、接手之前各段原会话记录的路径
 /// （取材与裁剪在 `session_handoff/prompt.rs`，登记与取走在 `session_handoff`）。只挂这一条；回放时剥掉，
 /// 会话里不渲染——想看发了什么，点那条消息上方的「智能体切换说明卡」。
 pub const HANDOFF_OPEN: &str = "<JISHU-AGENT-HANDOFF>";
@@ -287,19 +287,19 @@ pub const PROMPT_TASK_TALK_EXECUTORS_PER_STEP: VersionedPrompt = VersionedPrompt
 
 /// 接手时的那段内部提示词。占位符：`{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、
 /// `{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、
-/// `{{process_notes}}`、`{{attachments}}`、`{{record_path}}`、`{{record_chars}}`、`{{unreadable}}`；
-/// 按情形才出的裁剪片段 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、
-/// `{{#attachments}}`、`{{#record}}`、`{{#unreadable}}`。
+/// `{{process_notes}}`、`{{attachments}}`、`{{source_records}}`（接手之前各段的原会话文件在哪，D16 乙）、
+/// `{{unreadable}}`；按情形才出的裁剪片段 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、
+/// `{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`。
 pub const PROMPT_AGENT_HANDOFF: VersionedPrompt = VersionedPrompt {
     id: "agent-handoff",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/agent-handoff.md"),
 };
 
 /// 切回之前用过的智能体时的那段内部提示词。占位符同上（没有任务那几段）。
 pub const PROMPT_AGENT_HANDOFF_RETURN: VersionedPrompt = VersionedPrompt {
     id: "agent-handoff-return",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/agent-handoff-return.md"),
 };
 

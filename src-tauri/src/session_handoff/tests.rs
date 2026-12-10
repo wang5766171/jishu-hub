@@ -1,11 +1,14 @@
 //! 聚合会话的动作与读法：对照需求6 测试清单 B01-CU-1 ~ B01-CU-9（单测与守卫那一层）。
 //!
-//! 原生会话用一个假的读取器（内存里按「智能体 + 会话号」存消息），库、记录文件都落在临时目录。
+//! 原生会话用一个假的读取器（内存里按「智能体 + 会话号」存消息），库落在临时目录；「一个原生会话的
+//! 记录在磁盘的什么地方」也用假的答法（D16 乙：a / b 两家是「一个会话一个文件」，c 那家是
+//! 「所有会话在一个库里」，还没发过消息的临时键答「没有」）。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::agent::SessionRecordLocation;
 use crate::session_handoff::model::{ERR_HANDOFF_UNUSABLE, HandoffOrigin};
 use crate::session_handoff::service::{
     ConversationSwitch, HandoffContext, StepSwitch, augment_session_list, earlier_messages, for_step,
@@ -65,8 +68,8 @@ impl Fixture {
         }
     }
 
-    /// 一套上下文：假的读取器、显示名、记录目录都归它所有（`HandoffContext` 只是借它们）。
-    fn context(&self, dir: &Path, labels: HashMap<String, String>) -> Cx {
+    /// 一套上下文：假的读取器、假的「记录在哪」、显示名都归它自己（`HandoffContext` 只是借它们）。
+    fn context(&self, labels: HashMap<String, String>) -> Cx {
         let sessions = Arc::clone(&self.sessions);
         let fail = Arc::clone(&self.fail);
         let read: Box<dyn Fn(&str, &str, &str) -> Result<Vec<Message>, String> + Send + Sync> =
@@ -95,8 +98,8 @@ impl Fixture {
         Cx {
             store: self.store.clone(),
             read,
+            locate: Box::new(locate),
             label,
-            dir: dir.join("handoffs"),
         }
     }
 
@@ -115,12 +118,28 @@ impl Fixture {
     }
 }
 
-/// 活得久的上下文：读取器和显示名是它自己的，`HandoffContext` 只是借。
+/// 活得久的上下文：读取器、「记录在哪」和显示名是它自己的，`HandoffContext` 只是借。
 struct Cx {
     store: HandoffStore,
     read: Box<dyn Fn(&str, &str, &str) -> Result<Vec<Message>, String> + Send + Sync>,
+    locate: Box<dyn Fn(&str, &str, &str) -> Option<SessionRecordLocation> + Send + Sync>,
     label: Box<dyn Fn(&str) -> String + Send + Sync>,
-    dir: PathBuf,
+}
+
+/// 假的「记录在哪」：临时键还没有记录；c 那家把所有会话放在一个库里；其余一家一个文件。
+pub(crate) fn locate(agent_id: &str, _encoded: &str, session_key: &str) -> Option<SessionRecordLocation> {
+    if session_key.starts_with("pending-") {
+        return None;
+    }
+    if agent_id == "c" {
+        return Some(SessionRecordLocation::Database {
+            path: PathBuf::from("D:/records/opencode.db"),
+            how_to_read: "message 表按 session_id 取".into(),
+        });
+    }
+    Some(SessionRecordLocation::File(PathBuf::from(format!(
+        "D:/records/{agent_id}-{session_key}.jsonl"
+    ))))
 }
 
 impl Cx {
@@ -128,8 +147,8 @@ impl Cx {
         HandoffContext {
             store: &self.store,
             read: &*self.read,
+            locate: Some(&*self.locate),
             label: &*self.label,
-            handoffs_dir: &self.dir,
             now: NOW,
         }
     }
@@ -181,8 +200,7 @@ fn a_history() -> Vec<Message> {
 #[test]
 fn b01_cu_1_no_switch_no_aggregate() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     assert!(cx.store.list_all().expect("清单").is_empty());
     assert!(cx.store.current_for_session("a", "sa").expect("查").is_none());
 
@@ -199,12 +217,12 @@ fn b01_cu_1_no_switch_no_aggregate() {
 }
 
 /// B01-CU-2：第一次切换建聚合——两段（第一段带着结束时刻；第二段会话号待定），当前智能体 = 目标；
-/// 记录文件落在 handoffs/；内部提示词登记在第二段上（只登记，没发送）。
+/// 内部提示词登记在第二段上（只登记，没发送），里面带着接手之前那段原会话记录的路径（D16 乙：
+/// hub 不再另抄一份全文）。
 #[test]
 fn b01_cu_2_first_switch_creates_the_aggregate() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
 
     assert_eq!(session.segments.len(), 2);
@@ -227,15 +245,14 @@ fn b01_cu_2_first_switch_creates_the_aggregate() {
     assert!(handoff.contains("- 我先看了目录结构"), "回答摘要：{handoff}");
     assert!(handoff.contains("Claude Code"), "从哪家切过来");
 
-    let record_path = second.record_path.as_deref().expect("记录文件路径");
-    assert!(record_path.contains("handoffs"), "{record_path}");
-    assert!(Path::new(record_path).is_file(), "文件真的写出来了");
-    let on_disk = std::fs::read_to_string(record_path).expect("读记录");
-    assert!(on_disk.starts_with("# 登录功能"));
-    assert!(on_disk.contains("## Claude Code"));
-    assert_eq!(second.record_chars, Some(on_disk.chars().count()));
-    assert!(handoff.contains(&record_path.replace('\\', "/")) || handoff.contains(record_path), "路径写进了内部提示词");
-    assert!(handoff.contains(&format!("约 {} 字", on_disk.chars().count())));
+    // D16 乙：不另抄全文——库里没有记录文件，磁盘上也没有；接手的智能体拿到的是原会话记录自己的路径。
+    assert!(second.record_path.is_none() && second.record_chars.is_none(), "不再写记录文件");
+    assert!(!fixture._dir.path().join("handoffs").exists(), "hub 数据目录下不该再出现记录文件的目录");
+    assert!(
+        handoff.contains("- Claude Code：D:/records/a-sa.jsonl（JSONL，每行一条记录）"),
+        "原会话记录的路径写进了内部提示词：{handoff}"
+    );
+    assert!(handoff.contains("【原会话文件】"), "{handoff}");
 
     // 第一次切换时选了和现在相同的智能体：不算，也不新建聚合会话。
     let error = switch_conversation(&cx.context(), &switch(None, "x", "sx", "x")).expect_err("同一个智能体");
@@ -252,8 +269,7 @@ fn b01_cu_2_first_switch_creates_the_aggregate() {
 #[test]
 fn b01_cu_3_switch_again_and_switch_back() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
 
     // B 发了消息：真实会话号解析出来，消息落在它自己的会话里。
@@ -274,6 +290,10 @@ fn b01_cu_3_switch_again_and_switch_back() {
     let to_c = session.segments[2].handoff_text.as_deref().expect("给 C 的");
     assert!(to_c.contains("帮我做登录页") && to_c.contains("接着做注册页"), "两家的话都在：{to_c}");
     assert!(to_c.contains("- 注册页做完了"));
+    // D16 乙：接手之前每一段原会话记录的路径都给了，按先后、写着是哪家智能体的。
+    let a_file = to_c.find("- Claude Code：D:/records/a-sa.jsonl（JSONL，每行一条记录）").expect("A 那段的文件");
+    let b_file = to_c.find("- Jishu Agent：D:/records/b-sb.jsonl（JSONL，每行一条记录）").expect("B 那段的文件");
+    assert!(a_file < b_file, "按先后：{to_c}");
 
     // C 也发了消息，然后切回 A。
     let pending_key = session.segments[2].session_key.clone();
@@ -294,6 +314,13 @@ fn b01_cu_3_switch_again_and_switch_back() {
     assert!(to_a.contains("注册页做完了"), "中间接手的回答摘要：{to_a}");
     assert!(!to_a.contains("帮我做登录页"), "A 自己做过的那段不再交给它");
     assert!(!to_a.contains("我先看了目录结构"));
+    // D16 乙：切回时只给它「它不在的这段时间」那几段的路径——自己那段不列；存法不同的那家写库的路径和读法。
+    assert!(!to_a.contains("a-sa.jsonl"), "A 自己的会话文件不再交给它：{to_a}");
+    let b_file = to_a.find("- Jishu Agent：D:/records/b-sb.jsonl（JSONL，每行一条记录）").expect("B 那段的文件");
+    let c_record = to_a
+        .find("- Codex：D:/records/opencode.db（SQLite 数据库，这条会话的会话号 sc；message 表按 session_id 取）")
+        .expect("C 那段的库");
+    assert!(b_file < c_record, "按先后：{to_a}");
 
     // 读：每一段的轮数算出来了；带过内部提示词的段算出挂在第几条用户消息上。
     let viewed = view(&cx.context(), &session.id).expect("读");
@@ -306,8 +333,7 @@ fn b01_cu_3_switch_again_and_switch_back() {
 #[test]
 fn b01_cu_4_session_list_ownership() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let pending_key = session.segments[1].session_key.clone();
 
@@ -351,8 +377,7 @@ fn b01_cu_4_session_list_ownership() {
 #[test]
 fn a_pending_aggregate_only_lists_in_its_own_project() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let pending_key = session.segments[1].session_key.clone();
 
@@ -391,8 +416,7 @@ fn a_pending_aggregate_only_lists_in_its_own_project() {
 #[test]
 fn a_broken_aggregate_store_leaves_the_native_list_alone() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("先有一次切换");
 
     // 把聚合会话库写坏（模拟库文件损坏：非空但不是 SQLite 的文件读不出来）。
@@ -421,8 +445,7 @@ fn a_broken_aggregate_store_leaves_the_native_list_alone() {
 #[test]
 fn blank_aggregate_title_never_blanks_a_row_title() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let mut request = switch(None, "a", "sa", "b");
     request.title = Some("   ");
     let session = switch_conversation(&cx.context(), &request).expect("切换");
@@ -448,8 +471,7 @@ fn blank_aggregate_title_never_blanks_a_row_title() {
 #[test]
 fn a_real_key_for_a_pending_segment_is_adopted_in_place() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let pending_key = session.segments[1].session_key.clone();
     // B 发了消息、会话号出来了，但没有人告诉库（解析回调没跑到）。
@@ -486,8 +508,7 @@ fn a_real_key_for_a_pending_segment_is_adopted_in_place() {
 #[test]
 fn switching_from_a_finished_segment_is_refused() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let error = switch_conversation(&cx.context(), &switch(None, "a", "sa", "c")).expect_err("已经结束的一段");
     assert!(error.contains("已经结束的一段") && error.contains("回到"), "{error}");
@@ -504,8 +525,7 @@ fn switching_from_a_finished_segment_is_refused() {
 #[test]
 fn b01_cu_5_reading_the_aggregate() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let key_b = session.segments[1].session_key.clone();
     fixture.put("b", "sb", vec![text("user", "B 的话"), text("assistant", "B 的回")]);
@@ -538,8 +558,7 @@ fn an_unreadable_segment_reports_why() {
         ("a", "sa", a_history()),
         ("b", "sb", vec![text("user", "B 的话"), text("assistant", "B 的回")]),
     ]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let key_b = session.segments[1].session_key.clone();
     fixture.store.resolve_key("b", &key_b, "sb").expect("换会话号");
@@ -559,9 +578,11 @@ fn an_unreadable_segment_reports_why() {
     assert_eq!(b.error, None, "读得出来的段没有原因");
 }
 
-/// B01-CU-6：记录文件导出——两段、带工具调用；内部说明全部剥掉；开头写明来源与规模。
+/// B01-CU-6（D16 乙之后）：不再导出记录文件——带工具调用、带内部说明的一段对话，切换时磁盘上不写
+/// 任何文件；接手的智能体拿到的是摘要（过程要点认得出那条工具调用、内部说明不在里面）和原会话记录
+/// 自己的路径。
 #[test]
-fn b01_cu_6_record_file_of_the_whole_aggregate() {
+fn b01_cu_6_no_record_file_only_the_path_of_the_original_record() {
     let mut history = vec![text("user", "看看这个\n\n<JISHU-MEMORY-GUIDE>\n内部说明\n</JISHU-MEMORY-GUIDE>")];
     history.push(Message {
         role: "assistant".into(),
@@ -576,16 +597,15 @@ fn b01_cu_6_record_file_of_the_whole_aggregate() {
     });
     history.push(text("assistant", "跑完了"));
     let fixture = Fixture::new(&[("a", "sa", history)]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
-    let path = session.segments[1].record_path.as_deref().expect("记录文件");
-    let md = std::fs::read_to_string(path).expect("读记录");
-    assert!(md.contains("· 1 段 · 3 条消息 · 1 轮"), "{md}");
-    assert!(md.contains("Claude Code 3 条"));
-    assert!(md.contains("## Claude Code · "));
-    assert!(md.contains("> 工具：bash — npm test"));
-    assert!(!md.contains("JISHU-MEMORY-GUIDE"), "内部说明剥掉");
+    let second = &session.segments[1];
+    assert!(second.record_path.is_none() && second.record_chars.is_none(), "不再写记录文件");
+    assert!(!fixture._dir.path().join("handoffs").exists(), "磁盘上不再另抄一份全文");
+    let handoff = second.handoff_text.as_deref().expect("内部提示词");
+    assert!(handoff.contains("命令：npm test"), "过程要点认得出那条工具调用：{handoff}");
+    assert!(!handoff.contains("JISHU-MEMORY-GUIDE") && !handoff.contains("内部说明"), "内部说明不进摘要：{handoff}");
+    assert!(handoff.contains("- Claude Code：D:/records/a-sa.jsonl（JSONL，每行一条记录）"), "给的是原会话记录自己的路径：{handoff}");
 }
 
 /// B01-CU-8：内部提示词降级——原会话读不到 / 为空：照样生成并写明读不到；切换照常完成。
@@ -593,34 +613,35 @@ fn b01_cu_6_record_file_of_the_whole_aggregate() {
 fn b01_cu_8_degrades_when_history_cannot_be_read() {
     // 读不到。
     let fixture = Fixture::new(&[]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     fixture.fail_to_read("a", "sa");
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("读不到也照常切换");
     let second = &session.segments[1];
     assert!(second.handoff_pending);
     let handoff = second.handoff_text.as_deref().expect("照样生成");
     assert!(handoff.contains("前面的会话没读出来"), "{handoff}");
-    assert!(second.record_path.is_none(), "没有记录文件");
-    assert!(!dir.path().join("handoffs").join(format!("{}-1.md", session.id)).exists());
+    assert!(second.record_path.is_none(), "不写记录文件");
+    assert!(!fixture._dir.path().join("handoffs").exists(), "磁盘上什么都没写");
 
     // 为空。
     let fixture = Fixture::new(&[("a", "empty", vec![])]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "empty", "b")).expect("空会话也照常切换");
     let handoff = session.segments[1].handoff_text.as_deref().expect("照样生成");
     assert!(handoff.contains("这一刻之前用户还没说过话"), "{handoff}");
     assert!(handoff.contains("它没有留下文字回复"));
-    assert!(session.segments[1].record_path.is_some());
+    assert!(session.segments[1].record_path.is_none(), "不写记录文件");
+    assert!(
+        handoff.contains("- Claude Code：D:/records/a-empty.jsonl（JSONL，每行一条记录）"),
+        "空会话的原会话记录也指给接手的智能体：{handoff}"
+    );
 }
 
 /// 切走了却一直没发消息就又切走：那一段没有内容，不留空段；切回原来那家 = 没变化。
 #[test]
 fn switching_away_without_sending_leaves_no_empty_segment() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     // B 一直没发消息，又切到 C：B 那一段撤掉，当前一段（A）收尾的事实不变。
     let session = switch_conversation(&cx.context(), &switch(Some(&session.id), "b", &session.segments[1].session_key, "c"))
@@ -649,8 +670,7 @@ fn switching_away_without_sending_leaves_no_empty_segment() {
 #[test]
 fn a_segment_without_a_recognizable_marker_draws_no_card() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let pending_key = session.segments[1].session_key.clone();
     // B 发了消息、取走了内部提示词；它的原生会话读出来却没有标记（模拟剥早了的读取链）。
@@ -671,12 +691,11 @@ fn a_segment_without_a_recognizable_marker_draws_no_card() {
 }
 
 /// R1-05（评审修复）：切换进行中（正读着分段的原生会话——Open Code 的回落还会起子进程），
-/// **发消息不被挡住**：读会话、写记录文件都在锁外，锁内只做「从库里重读 + 核对 + 写」。
+/// **发消息不被挡住**：读会话、问原会话记录在哪都在锁外，锁内只做「从库里重读 + 核对 + 写」。
 /// 修前整个切换攥着全局写锁做文件 IO，而每条消息发送的开头（`take_handoff`）都要这把锁。
 #[test]
 fn sending_is_not_blocked_while_a_switch_is_reading() {
     let fixture = Fixture::new(&[("a", "sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
     // 读取器停在通道上：切换卡在「读当前会话」这一步，直到我们放行。
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
@@ -713,8 +732,8 @@ fn sending_is_not_blocked_while_a_switch_is_reading() {
     let cx = Cx {
         store: fixture.store.clone(),
         read,
+        locate: Box::new(locate),
         label,
-        dir: dir.path().join("handoffs"),
     };
     let request = switch(None, "a", "sa", "b");
     let switcher = std::thread::spawn(move || switch_conversation(&cx.context(), &request));
@@ -748,8 +767,7 @@ fn sending_is_not_blocked_while_a_switch_is_reading() {
 #[test]
 fn step_redo_switches_on_the_step_session() {
     let fixture = Fixture::new(&[("a", "step-sa", a_history())]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     fn step<'a>(from: &'a str, key: &'a str, to: &'a str) -> StepSwitch<'a> {
         StepSwitch {
         task_id: "task-1",
@@ -811,8 +829,7 @@ fn injected_blocks_are_stripped_before_use() {
         unsent: None,
     });
     let fixture = Fixture::new(&[("a", "sa", history)]);
-    let dir = tempfile::tempdir().expect("临时目录");
-    let cx = fixture.context(dir.path(), labels());
+    let cx = fixture.context(labels());
     let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
     let handoff = session.segments[1].handoff_text.as_deref().expect("内部提示词");
     // 用户的话按看得见的那份连续编号（它是第 3 条），注入的那一块不在里面。
