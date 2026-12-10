@@ -160,6 +160,27 @@ pub fn write_record(
     Ok((path, chars))
 }
 
+/// 删掉记录文件（R1-03：会话删了，记录文件跟着走——库里已经没有指向它的行，界面上再没有
+/// 入口能找到它）。文件的**内容**要不要保留（比如不再写全文）是另一回事（D16，等用户裁决），
+/// 这里不动内容、只管「还有没有这个文件」。
+/// 逐个尽力删：单个删不掉只记日志，不拦别的；删完目录空了顺手把目录也收掉
+///（`remove_dir` 只删得动空目录——里面还有别的记录文件时本来就不该删，正好删不动）。
+pub(crate) fn remove_record_files(paths: &[String]) {
+    for path in paths {
+        let path = std::path::PathBuf::from(path);
+        if !path.is_file() {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(&path) {
+            log::warn!("[session-handoff] 删会话记录文件 {} 失败：{error}", path.display());
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +300,30 @@ mod tests {
         assert_eq!(format_time(i64::MAX), "");
         assert_eq!(time_range(1_767_225_600_000, None).contains(" – 现在"), true);
         assert_eq!(time_range(i64::MAX, Some(i64::MAX)), " – ");
+    }
+
+    /// R1-03：删记录文件——在的删掉、目录空了收掉；不在的跳过；里面还有别的文件时目录留着；
+    /// 别的文件不受牵连。
+    #[test]
+    fn removing_record_files_takes_empty_dirs_with_them() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handoffs = dir.path().join("handoffs");
+        std::fs::create_dir_all(&handoffs).expect("建目录");
+        let gone = handoffs.join("h1-1.md");
+        let stays = handoffs.join("h2-1.md");
+        std::fs::write(&gone, b"x").expect("写");
+        std::fs::write(&stays, b"y").expect("写");
+        let missing = handoffs.join("h3-9.md");
+        super::remove_record_files(&[
+            gone.to_string_lossy().into_owned(),
+            missing.to_string_lossy().into_owned(),
+        ]);
+        assert!(!gone.exists(), "在的删掉");
+        assert!(stays.exists(), "别人的不动");
+        assert!(handoffs.is_dir(), "目录里还有文件时不收目录");
+        super::remove_record_files(&[stays.to_string_lossy().into_owned()]);
+        assert!(!handoffs.exists(), "删空了的目录收掉");
+        // 目录本身不在：跳过，不报错。
+        super::remove_record_files(&[dir.path().join("none").join("h4-1.md").to_string_lossy().into_owned()]);
     }
 }

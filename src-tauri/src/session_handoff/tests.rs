@@ -16,6 +16,8 @@ use crate::session::{ContentBlock, Message, Session};
 
 const PROJECT: &str = "D:/work/alpha";
 const ENCODED: &str = "--D--work--alpha--";
+/// 第二个项目（R1-02：聚合会话只属于一个项目，别家的列表里不串）。
+const ENCODED_OTHER: &str = "--D--work--beta--";
 const NOW: i64 = 1_767_225_600_000;
 
 /// 假的原生会话：(智能体, 会话号) → 原始消息；`None` = 读的时候报错。
@@ -186,7 +188,7 @@ fn b01_cu_1_no_switch_no_aggregate() {
 
     let mut rows = vec![native_row("sa", a_history()), native_row("other", vec![text("user", "别的会话")])];
     let before: Vec<usize> = rows.iter().map(|row| row.messages.len()).collect();
-    augment_session_list(&cx.context(), "a", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "a", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert_eq!(
         rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         ["sa", "other"],
@@ -311,18 +313,18 @@ fn b01_cu_4_session_list_ownership() {
 
     // A 名下：收进去的原生会话不再单列。
     let mut rows = vec![native_row("sa", a_history()), native_row("other", vec![])];
-    augment_session_list(&cx.context(), "a", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "a", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["other"]);
     // B 名下：多出这一行（会话号还是临时键），标题是聚合会话的，消息是前面所有分段的。
     let mut rows: Vec<Session> = Vec::new();
-    augment_session_list(&cx.context(), "b", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, pending_key);
     assert_eq!(rows[0].display_name.as_deref(), Some("登录功能"));
     assert_eq!(rows[0].messages.len(), 4);
     // C 名下：没有。
     let mut rows: Vec<Session> = Vec::new();
-    augment_session_list(&cx.context(), "c", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "c", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert!(rows.is_empty());
     // 反查：从 A 的原生会话号找得到聚合会话。
     let found = cx.store.for_session("a", "sa").expect("反查").expect("有");
@@ -332,15 +334,86 @@ fn b01_cu_4_session_list_ownership() {
     fixture.put("b", "sb", vec![with_handoff_marker("继续"), text("assistant", "好")]);
     fixture.store.resolve_key("b", &pending_key, "sb").expect("换会话号");
     let mut rows = vec![native_row("sb", vec![text("user", "继续"), text("assistant", "好")]), native_row("b-other", vec![])];
-    augment_session_list(&cx.context(), "b", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert_eq!(rows.len(), 2);
     let row = rows.iter().find(|row| row.id == "sb").expect("有");
     assert_eq!(row.display_name.as_deref(), Some("登录功能"), "标题一个");
     assert_eq!(row.messages.len(), 6, "跨段：A 的 4 条 + B 自己的 2 条");
     assert_eq!(row.agent_id.as_deref(), Some("b"));
     let mut rows = vec![native_row("sa", a_history())];
-    augment_session_list(&cx.context(), "a", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "a", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert!(rows.is_empty());
+}
+
+/// R1-02（评审修复）：刚切换、还没发消息的聚合会话（当前一段的会话号还是临时键）只列在
+/// 「切换发生的那个项目」名下——同一家智能体在**别的项目**的列表里不出现；真实会话号出来之后
+/// 那一行由适配器自己的清单给出，本来就只在正确的项目里。
+#[test]
+fn a_pending_aggregate_only_lists_in_its_own_project() {
+    let fixture = Fixture::new(&[("a", "sa", a_history())]);
+    let dir = tempfile::tempdir().expect("临时目录");
+    let cx = fixture.context(dir.path(), labels());
+    let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
+    let pending_key = session.segments[1].session_key.clone();
+
+    // 正在列的就是切换发生的这个项目：那一行在，消息是前面所有分段的。
+    let mut rows: Vec<Session> = Vec::new();
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
+    assert_eq!(rows.len(), 1, "本项目的列表里要有这一行");
+    assert_eq!(rows[0].id, pending_key);
+    assert_eq!(rows[0].project_path.as_deref(), Some(PROJECT));
+
+    // 正在列的是这家智能体的另一个项目：不出现（修前串到所有项目）。
+    let mut rows: Vec<Session> = Vec::new();
+    augment_session_list(&cx.context(), "b", ENCODED_OTHER, &mut rows, &HashMap::new()).expect("列表");
+    assert!(
+        rows.is_empty(),
+        "另一个项目的列表不该有这一行：{:?}",
+        rows.iter().map(|row| &row.id).collect::<Vec<_>>()
+    );
+
+    // 真实会话号出来之后：仍只在正确的项目里；另一个项目照旧没有。
+    fixture.put("b", "sb", vec![text("user", "继续"), text("assistant", "好")]);
+    fixture.store.resolve_key("b", &pending_key, "sb").expect("换会话号");
+    let mut rows = vec![native_row("sb", vec![text("user", "继续"), text("assistant", "好")])];
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "sb");
+    let mut rows = vec![native_row("other-p", vec![text("user", "别的项目自己的会话")])];
+    augment_session_list(&cx.context(), "b", ENCODED_OTHER, &mut rows, &HashMap::new()).expect("列表");
+    assert_eq!(rows.len(), 1, "另一个项目自己的会话照常列");
+    assert_eq!(rows[0].id, "other-p");
+}
+
+/// D5（评审修复）：聚合会话库出错只影响聚合这一层——`augment_session_list` 如实报错，
+/// 但**不动**传进来的原生会话列表：命令层记一条日志后照常按原生列表列出，从没切换过的
+/// 普通会话不受牵连（修前列表在出错前就被 drain 清空，且命令层把错误照原样上抛，整份列表没了）。
+#[test]
+fn a_broken_aggregate_store_leaves_the_native_list_alone() {
+    let fixture = Fixture::new(&[("a", "sa", a_history())]);
+    let dir = tempfile::tempdir().expect("临时目录");
+    let cx = fixture.context(dir.path(), labels());
+    switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("先有一次切换");
+
+    // 把聚合会话库写坏（模拟库文件损坏：非空但不是 SQLite 的文件读不出来）。
+    // 要超过 100 字节：更短的文件 SQLite 按「空库」处理，就坏不起来了；WAL / SHM 一并清掉，
+    // 留着的话 SQLite 会从 WAL 里把数据认回来。库在 Fixture 自己的临时目录里。
+    let db = fixture._dir.path().join("session-handoffs.db");
+    let garbage = "这真的不是一个数据库文件。".repeat(64);
+    std::fs::write(&db, garbage.as_bytes()).expect("写坏库文件");
+    let _ = std::fs::remove_file(fixture._dir.path().join("session-handoffs.db-wal"));
+    let _ = std::fs::remove_file(fixture._dir.path().join("session-handoffs.db-shm"));
+
+    let mut rows = vec![native_row("sa", a_history()), native_row("other", vec![text("user", "普通会话")])];
+    let before: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+    let error = augment_session_list(&cx.context(), "a", ENCODED, &mut rows, &HashMap::new())
+        .expect_err("库坏了应报错");
+    assert!(!error.trim().is_empty());
+    assert_eq!(
+        rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+        before,
+        "出错时原生列表原样，一条不少"
+    );
 }
 
 /// 聚合会话还没起名（切换的时候这条会话没有标题）：列表里不写空标题——当前一段还没发消息的那一行不带标题
@@ -356,7 +429,7 @@ fn blank_aggregate_title_never_blanks_a_row_title() {
     assert!(session.title.trim().is_empty(), "聚合会话没有标题");
 
     let mut rows: Vec<Session> = Vec::new();
-    augment_session_list(&cx.context(), "b", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].display_name, None, "不写空标题");
     assert_eq!(rows[0].messages.len(), 4, "消息还是前面所有分段的");
@@ -365,7 +438,7 @@ fn blank_aggregate_title_never_blanks_a_row_title() {
     fixture.put("b", "sb", vec![text("user", "继续")]);
     fixture.store.resolve_key("b", &pending_key, "sb").expect("换会话号");
     let mut rows = vec![native_row("sb", vec![text("user", "继续")])];
-    augment_session_list(&cx.context(), "b", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert_eq!(rows[0].display_name.as_deref(), Some("原生标题 sb"), "空标题不盖掉原来的");
     assert_eq!(rows[0].messages.len(), 5);
 }
@@ -457,6 +530,35 @@ fn b01_cu_5_reading_the_aggregate() {
     assert_eq!(all[4], "B 的话");
 }
 
+/// D3（评审修复）：某一段读不出来时如实带出原因——不再静默回空（修前界面上那一组凭空
+/// 消失，没有任何提示）。读得出来的段照旧。
+#[test]
+fn an_unreadable_segment_reports_why() {
+    let fixture = Fixture::new(&[
+        ("a", "sa", a_history()),
+        ("b", "sb", vec![text("user", "B 的话"), text("assistant", "B 的回")]),
+    ]);
+    let dir = tempfile::tempdir().expect("临时目录");
+    let cx = fixture.context(dir.path(), labels());
+    let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
+    let key_b = session.segments[1].session_key.clone();
+    fixture.store.resolve_key("b", &key_b, "sb").expect("换会话号");
+    let session = switch_conversation(&cx.context(), &switch(Some(&session.id), "b", "sb", "c")).expect("再切");
+
+    fixture.fail_to_read("a", "sa");
+    let parts = earlier_messages(&cx.context(), &session.id).expect("读分段");
+    let a = parts.iter().find(|part| part.agent_id == "a").expect("有 A 段");
+    assert!(a.messages.is_empty(), "读不出来：没有消息");
+    assert!(
+        a.error.as_deref().is_some_and(|error| error.contains("读不出来")),
+        "带出原因（修前 error 字段不存在、原因被丢掉）：{:?}",
+        a.error
+    );
+    let b = parts.iter().find(|part| part.agent_id == "b").expect("有 B 段");
+    assert_eq!(b.messages.len(), 2, "读得出来的段不受牵连");
+    assert_eq!(b.error, None, "读得出来的段没有原因");
+}
+
 /// B01-CU-6：记录文件导出——两段、带工具调用；内部说明全部剥掉；开头写明来源与规模。
 #[test]
 fn b01_cu_6_record_file_of_the_whole_aggregate() {
@@ -536,8 +638,109 @@ fn switching_away_without_sending_leaves_no_empty_segment() {
     assert!(session.current().is_some_and(|segment| segment.session_key == "sa" && segment.end_at.is_some()));
 
     let mut rows: Vec<Session> = Vec::new();
-    augment_session_list(&cx.context(), "b", &mut rows, &HashMap::new()).expect("列表");
+    augment_session_list(&cx.context(), "b", ENCODED, &mut rows, &HashMap::new()).expect("列表");
     assert!(rows.is_empty(), "B 名下没有留下空行");
+}
+
+/// R1-04（评审修复）：说明卡的位置只认标记——原始消息里认不出标记就**不画卡**（None），
+/// 不再「认不出就当第 1 条」兜底（修前真机上「切到 Claude Code 说明卡不画」就是用这个兜底
+/// 盖住的：读取链把标记剥早了，消费端靠猜）。标记该在而没在是别处的错（R1-04 已把剥离挪回
+/// 读取出口、通用加载器只解析不剥），不是在这里猜第 1 条的理由。
+#[test]
+fn a_segment_without_a_recognizable_marker_draws_no_card() {
+    let fixture = Fixture::new(&[("a", "sa", a_history())]);
+    let dir = tempfile::tempdir().expect("临时目录");
+    let cx = fixture.context(dir.path(), labels());
+    let session = switch_conversation(&cx.context(), &switch(None, "a", "sa", "b")).expect("切换");
+    let pending_key = session.segments[1].session_key.clone();
+    // B 发了消息、取走了内部提示词；它的原生会话读出来却没有标记（模拟剥早了的读取链）。
+    fixture.put("b", "sb", vec![text("user", "接着做注册页"), text("assistant", "注册页做完了")]);
+    fixture.store.resolve_key("b", &pending_key, "sb").expect("换会话号");
+    fixture.store.take_handoff("b", "sb").expect("取走");
+
+    let viewed = view(&cx.context(), &session.id).expect("读");
+    let current = viewed.current().expect("有当前一段");
+    assert!(
+        current.handoff_text.is_some() && !current.handoff_pending,
+        "这一段确实带过接力说明、也发出去了"
+    );
+    assert_eq!(
+        current.carried_user_ordinal, None,
+        "认不出标记：不画卡（修前兜底成 Some(0)，卡画在猜的位置上）"
+    );
+}
+
+/// R1-05（评审修复）：切换进行中（正读着分段的原生会话——Open Code 的回落还会起子进程），
+/// **发消息不被挡住**：读会话、写记录文件都在锁外，锁内只做「从库里重读 + 核对 + 写」。
+/// 修前整个切换攥着全局写锁做文件 IO，而每条消息发送的开头（`take_handoff`）都要这把锁。
+#[test]
+fn sending_is_not_blocked_while_a_switch_is_reading() {
+    let fixture = Fixture::new(&[("a", "sa", a_history())]);
+    let dir = tempfile::tempdir().expect("临时目录");
+    // 读取器停在通道上：切换卡在「读当前会话」这一步，直到我们放行。
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    // Receiver 不是 Sync：读取器可能在任意线程上被调，套上 Mutex。
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let release_rx = std::sync::Mutex::new(release_rx);
+    // 只挡第一次读（切换备料时要读好几次，放行后其余的照常走）。
+    let blocking_left = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let sessions = Arc::clone(&fixture.sessions);
+    let fail = Arc::clone(&fixture.fail);
+    let read: Box<dyn Fn(&str, &str, &str) -> Result<Vec<Message>, String> + Send + Sync> =
+        Box::new(move |agent_id, _encoded, session_key| {
+            let _ = entered_tx.lock().unwrap_or_else(|e| e.into_inner()).send(());
+            // 第一次读挡住（swap 顺带把计数清零：usize 回绕会让后面的读误判成还要挡）。
+            if blocking_left.swap(0, std::sync::atomic::Ordering::SeqCst) > 0 {
+                let _ = release_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            }
+            if fail
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&(agent_id.to_string(), session_key.to_string()))
+            {
+                return Err(format!("会话文件读不出来：{session_key}"));
+            }
+            sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&(agent_id.to_string(), session_key.to_string()))
+                .cloned()
+                .flatten()
+                .ok_or_else(|| format!("没有这条会话：{agent_id} / {session_key}"))
+        });
+    let label: Box<dyn Fn(&str) -> String + Send + Sync> = Box::new(|agent_id| agent_id.to_string());
+    let cx = Cx {
+        store: fixture.store.clone(),
+        read,
+        label,
+        dir: dir.path().join("handoffs"),
+    };
+    let request = switch(None, "a", "sa", "b");
+    let switcher = std::thread::spawn(move || switch_conversation(&cx.context(), &request));
+    // 等切换真的进了读取器（第一次切换要先读当前会话）。
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("切换应进入读会话这一步");
+
+    // 这一刻别处发一条消息：取内部提示词要拿全局写锁——不该被切换的文件 IO 挡住。
+    let store_for_send = fixture.store.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let sender = std::thread::spawn(move || {
+        let _ = done_tx.send(store_for_send.take_handoff("a", "sa"));
+    });
+    let taken = done_rx.recv_timeout(std::time::Duration::from_secs(3));
+    assert!(
+        taken.is_ok(),
+        "发消息取内部提示词没有被切换挡住（修前切换攥着写锁读会话，这里要等它读完）"
+    );
+    assert_eq!(taken.unwrap_or_else(|_| Err("没等到".into())), Ok(None), "这一刻还没有登记，取不到是正常的");
+
+    // 放行，切换收尾。
+    let _ = release_tx.send(());
+    let session = switcher.join().expect("切换线程").expect("切换完成");
+    assert_eq!(session.segments.len(), 2);
+    sender.join().expect("发送线程");
 }
 
 /// 任务的某一步换人重做（H12 / H13）：在步骤会话上切段，来源是这一步；执行历史只增不改；

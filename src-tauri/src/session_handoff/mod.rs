@@ -139,15 +139,38 @@ pub(crate) fn resolve_segment_key(agent_id: &str, old_key: &str, new_key: &str) 
 }
 
 /// 会话列表的归属（H4 / H9；`commands::sessions::list_sessions` 调）。聚合会话库没装 = 原样返回。
+/// `encoded_name` 是「正在列哪个项目」：待定的聚合会话行只补进它自己的项目里（R1-02）。
+///
+/// D5：聚合这一层出错**不拖垮整份列表**——记一条日志、照常按原生会话列出（从没切换过的
+/// 普通会话不该跟着陪葬）。错误在这里就地吃掉，调用方拿到的永远是装好的列表。
 pub(crate) fn augment_list(
     registry: &crate::agent::AgentRegistry,
     agent_id: &str,
+    encoded_name: &str,
     sessions: &mut Vec<crate::session::Session>,
 ) -> Result<(), String> {
     let Some(store) = global_store() else {
         return Ok(());
     };
-    if store.absorbed(agent_id)?.is_empty() {
+    match augment_with(&store, registry, agent_id, encoded_name, sessions) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            log::warn!("[session-handoff] 聚合会话清单没有算出来，仍按原生会话列出：{error}");
+            Ok(())
+        }
+    }
+}
+
+/// [`augment_list`] 的正身（可能出错；出错时 `sessions` 原样——见
+/// [`service::augment_session_list`] 的事务性）。
+fn augment_with(
+    store: &HandoffStore,
+    registry: &crate::agent::AgentRegistry,
+    agent_id: &str,
+    encoded_name: &str,
+    sessions: &mut Vec<crate::session::Session>,
+) -> Result<(), String> {
+    if store.absorbed(agent_id, encoded_name)?.is_empty() {
         return Ok(());
     }
     let read = |agent_id: &str, encoded: &str, session_key: &str| -> Result<Vec<crate::session::Message>, String> {
@@ -164,13 +187,13 @@ pub(crate) fn augment_list(
     let handoffs_dir = crate::agent::manifest::hub_home().join("handoffs");
     let names = crate::hub::get_session_names().unwrap_or_default();
     let context = HandoffContext {
-        store: &store,
+        store,
         read: &read,
         label: &label,
         handoffs_dir: &handoffs_dir,
         now: crate::util::now_ms(),
     };
-    service::augment_session_list(&context, agent_id, sessions, &names)
+    service::augment_session_list(&context, agent_id, encoded_name, sessions, &names)
 }
 
 /// 这条会话的键是不是聚合会话里某一段的临时键（会话号还没出来的那一段）。库没装 = 不是。
@@ -180,14 +203,20 @@ pub(crate) fn is_segment_key(agent_id: &str, session_key: &str) -> bool {
             .is_some_and(|store| store.for_session(agent_id, session_key).ok().flatten().is_some())
 }
 
-/// 原生会话被删了：含它的聚合会话一并去掉。
+/// 原生会话被删了：含它的聚合会话一并去掉，它名下的会话记录文件跟着删掉、空了的目录收掉
+///（R1-03；文件的内容要不要保留是 D16，等用户裁决——这里只保证「没有聚合会话就没有记录文件」）。
 pub(crate) fn forget_session(agent_id: &str, session_key: &str) {
     let Some(store) = global_store() else {
         return;
     };
-    if let Err(error) = store.forget_session(agent_id, session_key) {
-        log::warn!("[session-handoff] 删会话时清理聚合会话失败：{error}");
-    }
+    let records = match store.forget_session(agent_id, session_key) {
+        Ok(records) => records,
+        Err(error) => {
+            log::warn!("[session-handoff] 删会话时清理聚合会话失败：{error}");
+            return;
+        }
+    };
+    export::remove_record_files(&records);
 }
 
 #[cfg(test)]
@@ -219,6 +248,85 @@ mod tests {
         assert_eq!(take.block(), "");
         resolve_segment_key("a", "pending-k", "real");
         forget_session("a", "real");
+    }
+
+    /// D5（评审修复）：聚合会话库坏了不拖垮会话列表——`augment_list` 记一条日志、返回 Ok、
+    /// 原生会话列表原样一条不少（修前错误上抛，`list_sessions` 整个失败，从没切换过的
+    /// 普通会话也没了列表）。
+    #[test]
+    fn a_broken_aggregate_store_does_not_sink_the_session_list() {
+        let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (store, dir) = temp_store();
+        install_global(store.clone());
+        // 库已经装进进程，再把库文件写坏（要超过 100 字节：更短的文件 SQLite 按空库处理）。
+        let garbage = "这真的不是一个数据库文件。".repeat(64);
+        std::fs::write(dir.path().join("session-handoffs.db"), garbage.as_bytes()).expect("写坏库文件");
+        let _ = std::fs::remove_file(dir.path().join("session-handoffs.db-wal"));
+        let _ = std::fs::remove_file(dir.path().join("session-handoffs.db-shm"));
+
+        let row = |id: &str| crate::session::Session {
+            id: id.to_string(),
+            path: std::path::PathBuf::new(),
+            messages: Vec::new(),
+            started_at: None,
+            display_name: None,
+            last_active: None,
+            project_path: None,
+            agent_id: None,
+        };
+        let mut sessions = vec![row("plain-1"), row("plain-2")];
+        let registry = crate::agent::AgentRegistry::new();
+        augment_list(&registry, "a", "E", &mut sessions).expect("坏了也照常列出");
+        assert_eq!(
+            sessions.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["plain-1", "plain-2"],
+            "原生会话一条不少"
+        );
+        clear_global();
+    }
+
+    /// R1-03（评审修复）：删会话时，它名下各分段记的会话记录文件跟着删掉；
+    /// 记录目录空了就收掉；库里也不剩。
+    #[test]
+    fn forgetting_a_session_removes_its_record_files() {
+        let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (store, dir) = temp_store();
+        install_global(store.clone());
+        let session = HandoffSession {
+            id: "h-record".into(),
+            project_path: "D:/p".into(),
+            project_encoded: "E".into(),
+            title: "标题".into(),
+            current_agent_id: "b".into(),
+            origin: HandoffOrigin::Conversation,
+            created_at: 1_000,
+            updated_at: 1_000,
+            // 第一段是真实会话（非 pending，删它才触发 forget）；第二段还没发过消息（临时键）。
+            segments: vec![HandoffSegment::first("a", "sa", 1_000, 1_000, 0), segment(1, "b", "pending-k")],
+        };
+        store.insert(&session).expect("写入");
+        // 模拟切换时写出来的两份记录文件（路径记在分段上）。
+        let handoffs = dir.path().join("handoffs");
+        std::fs::create_dir_all(&handoffs).expect("建目录");
+        let first = handoffs.join("h-record-0.md");
+        let second = handoffs.join("h-record-1.md");
+        std::fs::write(&first, b"# record").expect("写第一份");
+        std::fs::write(&second, b"# record").expect("写第二份");
+        store
+            .set_handoff("h-record", 0, "x", Some(first.to_string_lossy().as_ref()), Some(4))
+            .expect("记第一段的记录");
+        store
+            .set_handoff("h-record", 1, "y", Some(second.to_string_lossy().as_ref()), Some(4))
+            .expect("记第二段的记录");
+
+        forget_session("a", "sa");
+        assert!(
+            !first.exists() && !second.exists(),
+            "记录文件跟着会话走（修前只删库里的行，文件还在）"
+        );
+        assert!(!handoffs.exists(), "空了的记录目录收掉");
+        assert!(store.get("h-record").expect("读").is_none(), "库里也不剩");
+        clear_global();
     }
 
     /// B01-CU-9：内部提示词只挂新一段的第一条——取走即清、再取没有；没发出去能放回去；

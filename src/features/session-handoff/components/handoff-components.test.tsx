@@ -155,6 +155,26 @@ describe("折叠组头（H8）", () => {
     expect(formatSegmentTime(T0, T1)).toBe("20:10 – 20:40");
     expect(formatSegmentTime(T0, null)).toBe("20:10");
   });
+
+  it("读不出来的段（D3）：组头上带一句「现在读不出来、该怎么做」的提示，收着和展开都在", () => {
+    const onToggle = vi.fn();
+    const { container, rerender } = render(
+      <HandoffGroupHeader segment={segment(0, "a")} agentLabel="Claude Code" collapsed onToggle={onToggle} onOpenOriginal={vi.fn()} error="会话文件读不出来：sa" />,
+    );
+    const head = container.querySelector('[data-handoff-group="0"]') as HTMLElement;
+    const note = head.querySelector("[data-handoff-group-error]");
+    expect(note, "折叠着的组头也要有提示（修前整组凭空消失）").not.toBeNull();
+    expect(note?.textContent).toContain("读不出来");
+    rerender(
+      <HandoffGroupHeader segment={segment(0, "a")} agentLabel="Claude Code" collapsed={false} onToggle={onToggle} onOpenOriginal={vi.fn()} error="会话文件读不出来：sa" />,
+    );
+    expect(head.querySelector("[data-handoff-group-error]")).not.toBeNull();
+    // 没有原因的段不出这一句。
+    rerender(
+      <HandoffGroupHeader segment={segment(0, "a")} agentLabel="Claude Code" collapsed={false} onToggle={onToggle} onOpenOriginal={vi.fn()} />,
+    );
+    expect(head.querySelector("[data-handoff-group-error]")).toBeNull();
+  });
 });
 
 describe("切换说明卡（H11）", () => {

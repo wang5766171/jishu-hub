@@ -27,8 +27,11 @@ export interface HandoffViewInput {
 
 /** 要画在某一行上方的东西。 */
 export type HandoffInsert =
-  /** 一段智能体的组头（折叠的 / 展开的）。 */
-  | { before: number; kind: "group"; segment: HandoffSegment; collapsed: boolean }
+  /**
+   * 一段智能体的组头（折叠的 / 展开的）。`error` 非空 = 这一段读不出来（D3）：
+   * 组头照画、提示跟在组头上，不让那一组凭空消失。
+   */
+  | { before: number; kind: "group"; segment: HandoffSegment; collapsed: boolean; error?: string }
   /** 智能体切换说明卡。 */
   | { before: number; kind: "card"; segment: HandoffSegment };
 
@@ -86,12 +89,12 @@ export function planHandoffView(input: HandoffViewInput): HandoffView {
   const inserts: HandoffInsert[] = [];
   const ranges: HandoffRange[] = [];
   let currentRange: HandoffRange | null = null;
-  /** 折叠着的分段：组头等下一段的第一条消息。 */
-  let pending: HandoffSegment[] = [];
+  /** 折叠着的分段：组头等下一段的第一条消息（读不出来的段把原因一起带着，D3）。 */
+  let pending: { segment: HandoffSegment; error?: string }[] = [];
 
   const flushPending = (before: number) => {
-    for (const segment of pending) {
-      inserts.push({ before, kind: "group", segment, collapsed: true });
+    for (const { segment, error } of pending) {
+      inserts.push({ before, kind: "group", segment, collapsed: true, error });
     }
     pending = [];
   };
@@ -104,14 +107,15 @@ export function planHandoffView(input: HandoffViewInput): HandoffView {
     if (!segment) continue;
     const show = searching || expanded.has(part.index);
     if (!show) {
-      pending.push(segment);
+      pending.push({ segment, error: part.error ?? undefined });
       continue;
     }
     flushPending(messages.length);
     const start = messages.length;
-    // 没有消息的段不画组头（画了就是一条底下什么都没有的标题）。
-    if (part.messages.length > 0) {
-      inserts.push({ before: start, kind: "group", segment, collapsed: false });
+    // 没有消息的段不画组头（画了就是一条底下什么都没有的标题）——读不出来的段例外：
+    // 组头照画、提示跟在组头上（D3），不让那一组凭空消失。
+    if (part.messages.length > 0 || part.error) {
+      inserts.push({ before: start, kind: "group", segment, collapsed: false, error: part.error ?? undefined });
     }
     messages.push(...part.messages);
     ranges.push({ segment, start, end: messages.length });

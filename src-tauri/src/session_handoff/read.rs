@@ -89,6 +89,11 @@ pub fn user_turns(messages: &[Message]) -> u32 {
 ///
 /// `raw` 是这一段原生会话的原始消息，`visible` 是它看得见的那份列表（下标与 [`visible_indices`] 对应）。
 /// 认的是原始文本里的标记 `<JISHU-AGENT-HANDOFF>`（剥完就认不出了）；只看这一段覆盖的范围。
+///
+/// R1-04（评审修复）：只认标记、**没有兜底**——认不出就是 `None`（说明卡不画）。标记该在而
+/// 没在，说明读取链把内部块剥早了：通用加载器（`session.rs` 的 `load_session_with_filter`）
+/// 修前在解析时就剥，如今只解析不剥，剥离统一在读取出口（`commands::sessions`）做——
+/// 各家适配器交给这里的「原始消息」都是没剥过的原文，标记认得出来。
 pub fn carried_user_ordinal(
     segment: &super::model::HandoffSegment,
     raw: &[Message],
@@ -114,24 +119,6 @@ pub fn carried_user_ordinal(
         ordinal += 1;
     }
     None
-}
-
-/// 画切换说明卡要用的那一条：这一段确定带着内部提示词时，它挂在第几条看得见的用户消息上（从 0 数）。
-///
-/// 先按 [`carried_user_ordinal`] 认标记；认不出来就按构造取第 1 条（0）。认不出来的原因不是没挂上：
-/// Claude Code / Open Code / Codex 这几家的适配器读会话时（`load_session_with_filter` → `extract_tool_snapshot`）
-/// 就已经把全部内部块连标记一起剥掉了，交给这里的「原始消息」里找不到 `<JISHU-AGENT-HANDOFF>`
-///（2026-12-09 真机上切到 Claude Code 之后查出来的：说明卡一直没画）。而内部提示词只挂在新一段
-/// 第一条真正发出去的消息上（chat.rs 的 `HandoffTake`：取走即清，没发出去才放回给下一条），所以
-/// 「这一段带着提示词」本身就说清了它在第 1 条上。
-///
-/// 只在 `segment.handoff_text.is_some() && !segment.handoff_pending` 时调用——没带提示词的段不能凭空多出一张卡。
-pub fn carried_card_ordinal(
-    segment: &super::model::HandoffSegment,
-    raw: &[Message],
-    visible: &[usize],
-) -> Option<u32> {
-    carried_user_ordinal(segment, raw, visible).or(Some(0))
 }
 
 #[cfg(test)]
@@ -175,6 +162,60 @@ mod tests {
         let plain = vec![text("user", "a"), text("assistant", "b")];
         assert_eq!(visible_indices(&plain).len(), 2);
         assert_eq!(visible_messages(plain).len(), 2);
+    }
+
+    /// D9（评审修复）：「哪些用户消息不该显示」前后端各有一份（会话页
+    /// `chat-core/visible-user-messages.ts`、后端本文件）——聚合会话的下标体系靠两边一致。
+    /// 同一份样例（共享的 `visible-user-messages.fixture.json`，前端有一份对应用例读同一个
+    /// 文件），两边的结论（哪些下标看得见）必须一致。
+    #[test]
+    fn invisible_user_rule_agrees_with_the_frontend_on_the_shared_fixture() {
+        let fixture = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/features/chat-core/visible-user-messages.fixture.json"
+        ));
+        let value: serde_json::Value = serde_json::from_str(fixture).expect("样例是合法 JSON");
+        let messages: Vec<Message> = value["messages"]
+            .as_array()
+            .expect("样例带 messages")
+            .iter()
+            .map(|entry| Message {
+                role: entry["role"].as_str().expect("每条带 role").to_string(),
+                content: entry["blocks"]
+                    .as_array()
+                    .expect("每条带 blocks")
+                    .iter()
+                    .map(|block| match block["type"].as_str().expect("块带 type") {
+                        "text" => crate::session::ContentBlock::Text {
+                            text: block["text"].as_str().unwrap_or_default().to_string(),
+                            tool_ids: Vec::new(),
+                        },
+                        "tool_result" => crate::session::ContentBlock::ToolResult {
+                            tool_use_id: "t".to_string(),
+                            content: serde_json::Value::String(
+                                block["content"].as_str().unwrap_or_default().to_string(),
+                            ),
+                            is_error: false,
+                            details: None,
+                        },
+                        other => panic!("样例里不认识的块类型 {other}（两边规则都要能构造它才对得上）"),
+                    })
+                    .collect(),
+                timestamp: None,
+                unsent: None,
+            })
+            .collect();
+        let expected: Vec<usize> = value["visible"]
+            .as_array()
+            .expect("样例带 visible")
+            .iter()
+            .map(|index| index.as_u64().expect("下标是数字") as usize)
+            .collect();
+        assert_eq!(
+            visible_indices(&messages),
+            expected,
+            "同一样例，两边的结论要一致（改规则时两份一起改）"
+        );
     }
 
     /// 分段切出自己覆盖的那一段；下标越界时收到实际长度，不 panic。
@@ -233,32 +274,32 @@ mod tests {
         assert_eq!(carried_user_ordinal(&none, &messages, &visible), None);
     }
 
-    /// 画说明卡用的那一条（2026-12-09 真机上切到 Claude Code 之后查出来的）：这几家适配器读会话时
-    /// 已经把内部块连标记剥掉了——「原始消息」里一条带标记的都没有。这一段确定带着提示词，就按构造取第 1 条；
-    /// 标记还在（内置智能体）时仍以标记为准。
+    /// 画说明卡用的位置只认标记（R1-04）：标记在 → 按标记定位；标记不在 → None（不画卡），
+    /// 没有「认不出就当第 1 条」的兜底。
     #[test]
-    fn card_ordinal_falls_back_to_the_first_user_message_when_the_marker_is_stripped() {
-        // 适配器剥完的样子：三条看得见的用户消息，一条标记都没有
-        let mut stripped = vec![
+    fn card_ordinal_strictly_follows_the_marker() {
+        // 标记在：以标记为准（这一段的第 2 条看得见的用户消息）。
+        let mut marked = vec![
+            text("user", "接着上一位的做"),
+            text("assistant", "好的"),
+            text("user", &format!("再看看登录\n{HANDOFF_OPEN}接力")),
+            text("assistant", "看完了"),
+        ];
+        marked.insert(2, text("user", "   "));
+        let visible = visible_indices(&marked);
+        let fresh = super::super::model::HandoffSegment::fresh(1, "claude-code", "s2", false, 1, 0, "a", None);
+        assert_eq!(carried_user_ordinal(&fresh, &marked, &visible), Some(1));
+        // 切回去、从带标记那条**之后**起的那一段（盖住的只有一条 assistant）：标记不在覆盖范围里 → None。
+        let later = super::super::model::HandoffSegment::fresh(2, "claude-code", "s2", false, 1, 3, "a", None);
+        assert_eq!(carried_user_ordinal(&later, &marked, &visible), None);
+        // 标记被剥掉（读取链剥早了的样子）：一样 None——不猜、不画卡。
+        let stripped = vec![
             text("user", "接着上一位的做"),
             text("assistant", "好的"),
             text("user", "再看看登录"),
             text("assistant", "看完了"),
         ];
-        stripped.insert(1, text("user", "   "));
-        let visible = visible_indices(&stripped);
-        let fresh = super::super::model::HandoffSegment::fresh(1, "claude-code", "s2", false, 1, 0, "a", None);
-        assert_eq!(carried_user_ordinal(&fresh, &stripped, &visible), None);
-        assert_eq!(carried_card_ordinal(&fresh, &stripped, &visible), Some(0));
-
-        // 切回去、从看得见的第 3 条起的那一段（带标记的那条不在它覆盖的范围里）：同样取它自己的第 1 条
-        let later = super::super::model::HandoffSegment::fresh(2, "claude-code", "s2", false, 1, 2, "a", None);
-        assert_eq!(carried_card_ordinal(&later, &stripped, &visible), Some(0));
-
-        // 标记还在：以标记为准（这一段的第 2 条看得见的用户消息）
-        let mut marked = stripped.clone();
-        marked[3] = text("user", &format!("再看看登录\n{HANDOFF_OPEN}接力"));
-        let visible_marked = visible_indices(&marked);
-        assert_eq!(carried_card_ordinal(&fresh, &marked, &visible_marked), Some(1));
+        let visible_stripped = visible_indices(&stripped);
+        assert_eq!(carried_user_ordinal(&fresh, &stripped, &visible_stripped), None);
     }
 }

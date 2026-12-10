@@ -260,6 +260,7 @@ export function useSessionHandoff(deps: UseSessionHandoffDeps): SessionHandoff {
             segment={insert.segment}
             agentLabel={agentLabelOf(insert.segment.agent_id)}
             collapsed={insert.collapsed}
+            error={insert.error}
             onToggle={() => toggleSegment(insert.segment.index)}
             onOpenOriginal={() => openOriginal(insert.segment)}
           />

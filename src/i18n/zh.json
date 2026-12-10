@@ -2847,7 +2847,9 @@
       "turns": "{{count}} 轮",
       "expand": "展开这一段",
       "collapse": "收起这一段",
-      "openOriginal": "在它里面查看原始会话"
+      "openOriginal": "在它里面查看原始会话",
+      "unreadable": "这一段现在读不出来",
+      "unreadableTitle": "这一段的消息现在读不出来。稍后重新打开这个会话再试一次。"
     },
     "card": {
       "switched": "已从 {{from}} 切到 {{to}} · {{time}}",

@@ -13,6 +13,75 @@ impl OpencodeAdapter {
         Self
     }
 }
+
+/// 读会话这类 CLI 回落的期限（R1-05）：导出一条会话、列五百条清单，正常几秒内——给足余量，
+/// 但不再是没有时限。修前子进程挂住时读会话永远不返回（聚合会话切换、列表刷新都会走到）。
+const EXPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const SESSION_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 跑一条 opencode CLI 子进程并等它结束，最多等 `limit`；到期没结束：结束**整棵进程树**、
+/// 报一条人话（R1-05）。输出用独立线程接着收——管道写满会把子进程卡死，不能只轮询进程；
+/// 线程靠子进程退出后的 EOF 收尾（超时杀掉之后同样收尾）。语义照
+/// [`crate::process_command::run_bounded_command`]，那是异步版；这里是阻塞线程池里的同步调用。
+fn run_bounded(
+    mut command: std::process::Command,
+    what: &str,
+    limit: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    crate::process_command::std_no_window(&mut command);
+    let mut child = command.spawn().map_err(|e| format!("{what}起不来：{e}"))?;
+    let pid = child.id();
+    fn drain<R: std::io::Read + Send + 'static>(
+        pipe: Option<R>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buffer);
+            }
+            buffer
+        })
+    }
+    let stdout_thread = drain(child.stdout.take());
+    let stderr_thread = drain(child.stderr.take());
+    let deadline = std::time::Instant::now() + limit;
+    let mut exit_status = None;
+    while exit_status.is_none() {
+        match child.try_wait() {
+            Ok(Some(status)) => exit_status = Some(status),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    if let Err(e) = crate::process_control::terminate_process_tree(pid) {
+                        log::warn!("[opencode] 结束超时的子进程失败（{what}，pid {pid}）：{e}");
+                    }
+                    // 让它真的退掉，输出线程才拿得到 EOF。
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("{what}等结果失败：{e}")),
+        }
+    }
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    match exit_status {
+        Some(status) => Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        None => Err(format!(
+            "{what}超过 {} 秒仍未结束，已强制结束——请稍后再试；反复出现时请检查这台机器上的 opencode 命令。",
+            limit.as_secs()
+        )),
+    }
+}
+
 fn event_type(event: &serde_json::Value) -> Option<&str> {
     event
         .get("type")
@@ -1273,13 +1342,11 @@ impl SessionAdapter for OpencodeAdapter {
 
         // Fallback for older installs without the SQLite store.
         let mut command = std::process::Command::new("opencode");
-        let output = crate::process_command::std_no_window(
-            command
-                .args(["session", "list", "--format", "json", "--max-count", "500"])
-                .current_dir(&project_path),
-        )
-        .output()
-        .map_err(|e| format!("Failed to list opencode sessions: {e}"))?;
+        command
+            .args(["session", "list", "--format", "json", "--max-count", "500"])
+            .current_dir(&project_path);
+        let output =
+            run_bounded(command, "读取 opencode 的会话清单（opencode session list）", SESSION_LIST_TIMEOUT)?;
 
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -1310,13 +1377,8 @@ impl SessionAdapter for OpencodeAdapter {
         // Fallback: opencode CLI export.
         let project_path = crate::project::decode_project_path(encoded_name);
         let mut command = std::process::Command::new("opencode");
-        let output = crate::process_command::std_no_window(
-            command
-                .args(["export", session_id])
-                .current_dir(&project_path),
-        )
-        .output()
-        .map_err(|e| format!("Failed to export opencode session: {e}"))?;
+        command.args(["export", session_id]).current_dir(&project_path);
+        let output = run_bounded(command, "导出 opencode 会话（opencode export）", EXPORT_TIMEOUT)?;
 
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -2069,5 +2131,44 @@ mod tests {
                 "continue"
             ]
         );
+    }
+
+    /// R1-05（评审修复）：挂住的子进程在期限内被结束、报一句人话（修前没有时限，读会话
+    /// 会永远等下去）；正常的子进程照常拿到输出。
+    #[cfg(windows)]
+    #[test]
+    fn run_bounded_kills_a_hung_child_and_reads_a_quick_one() {
+        let started = std::time::Instant::now();
+        // ping 60 次 ≈ 挂 60 秒；期限 1 秒：应当几秒内就回来，并带着「已强制结束」。
+        let error = run_bounded(
+            {
+                let mut command = std::process::Command::new("ping");
+                command.args(["-n", "60", "127.0.0.1"]);
+                command
+            },
+            "导出 opencode 会话（测试）",
+            std::time::Duration::from_secs(1),
+        )
+        .expect_err("挂住的子进程应当被强制结束");
+        assert!(error.contains("已强制结束"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "要在期限内回来，不能干等满 60 秒（实际 {:?}）",
+            started.elapsed()
+        );
+
+        // 正常的子进程：拿到输出。
+        let output = run_bounded(
+            {
+                let mut command = std::process::Command::new("ping");
+                command.args(["-n", "1", "127.0.0.1"]);
+                command
+            },
+            "导出 opencode 会话（测试）",
+            std::time::Duration::from_secs(10),
+        )
+        .expect("正常的子进程照常结束");
+        assert!(output.status.success());
+        assert!(!output.stdout.is_empty());
     }
 }

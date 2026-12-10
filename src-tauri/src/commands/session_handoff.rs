@@ -161,9 +161,16 @@ pub(crate) async fn session_handoff_earlier_messages(
 }
 
 /// 目标智能体能不能切：没装的不给切（原因带稳定前缀，前端按它分支）。
-fn check_target(app: &AppHandle, target_agent_id: &str) -> Result<(), String> {
-    let statuses = registry_of(app)?.list_agent_statuses();
-    match statuses.iter().find(|status| status.id == target_agent_id) {
+/// 进程探测（D21）：`list_agent_statuses` 会起子进程问桥接程序版本（平时大半秒、机器忙时
+/// 十几秒），放在阻塞线程池里做、不占异步工作线程——同 `commands::agents::agent_list_statuses`
+/// 开头那一处的写法（E137），切换不再白等这大半秒。
+async fn check_target(app: &AppHandle, target_agent_id: &str) -> Result<(), String> {
+    let registry = registry_of(app)?;
+    let wanted = target_agent_id.trim().to_string();
+    let statuses = tauri::async_runtime::spawn_blocking(move || registry.list_agent_statuses())
+        .await
+        .map_err(|e| format!("后台操作异常结束：{e}"))?;
+    match statuses.iter().find(|status| status.id == wanted) {
         Some(status) if status.health.installed => Ok(()),
         Some(_) => Err(format!(
             "{}要切换到的这个智能体还没有安装",
@@ -209,7 +216,7 @@ pub(crate) async fn session_handoff_switch(
     if target_agent_id.is_empty() {
         return Err("没有选要切换到的智能体".to_string());
     }
-    check_target(&app, &target_agent_id)?;
+    check_target(&app, &target_agent_id).await?;
     // 这一段还在回复：先等这一轮结束或先停止（E33）。
     if crate::chat::chat_turn_active(app.clone(), session_id.clone()) {
         return Err(session_handoff::model::busy_error("这一段"));

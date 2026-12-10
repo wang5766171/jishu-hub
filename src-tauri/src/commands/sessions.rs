@@ -186,8 +186,10 @@ pub(crate) async fn list_sessions(
         let mut sessions = registry.require_agent(&agent_id)?.list_sessions(&encoded_name)?;
         sessions = without_lead_sessions(sessions, &lead);
         // v0.10.1 需求6（跨智能体会话共享）：切换过智能体的聚合会话归当前智能体名下、就是一个普通
-        // 会话；收进聚合会话的原生会话不再在原来那家名下单列。
-        crate::session_handoff::augment_list(&registry, &agent_id, &mut sessions)?;
+        // 会话；收进聚合会话的原生会话不再在原来那家名下单列。带上「正在列哪个项目」：待定的
+        // 聚合会话行只补进它自己的项目里（R1-02）。聚合这一层出错不拖垮整份列表（D5）：
+        // augment_list 自己记日志、照常按原生列表返回。
+        crate::session_handoff::augment_list(&registry, &agent_id, &encoded_name, &mut sessions)?;
         for session in &mut sessions {
             strip_user_injected_blocks(&mut session.messages);
         }

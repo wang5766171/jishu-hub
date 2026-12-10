@@ -187,20 +187,23 @@ pub struct HandoffSession {
     pub segments: Vec<HandoffSegment>,
 }
 
+/// 这家智能体在这些分段里最近做完的一段（切回去时接着它的原生会话聊；最后一段是当前一段，
+/// 不算）。还没发出过消息的空段不算——它没有可以接回去的会话。
+pub(crate) fn last_finished_segment_of<'a>(
+    segments: &'a [HandoffSegment],
+    agent_id: &str,
+) -> Option<&'a HandoffSegment> {
+    segments
+        .iter()
+        .take(segments.len().saturating_sub(1))
+        .rev()
+        .find(|segment| segment.agent_id == agent_id && !segment.pending)
+}
+
 impl HandoffSession {
     /// 当前一段（最后一段）。
     pub fn current(&self) -> Option<&HandoffSegment> {
         self.segments.last()
-    }
-
-    /// 这家智能体在聚合会话里最近做完的一段（切回去时接着它的原生会话聊）。
-    /// 还没发出过消息的空段不算——它没有可以接回去的会话。
-    pub fn last_finished_of(&self, agent_id: &str) -> Option<&HandoffSegment> {
-        self.segments
-            .iter()
-            .take(self.segments.len().saturating_sub(1))
-            .rev()
-            .find(|segment| segment.agent_id == agent_id && !segment.pending)
     }
 
     /// 聚合会话里有没有哪家智能体出现过（第一段也算）。
@@ -272,16 +275,16 @@ mod tests {
             updated_at: 3,
             segments: vec![segment(0, "a", "sa", false), segment(1, "b", "sb", false), segment(2, "c", "pending-x", true)],
         };
-        assert_eq!(session.last_finished_of("a").map(|s| s.index), Some(0));
-        assert_eq!(session.last_finished_of("b").map(|s| s.index), Some(1));
+        assert_eq!(last_finished_segment_of(&session.segments, "a").map(|s| s.index), Some(0));
+        assert_eq!(last_finished_segment_of(&session.segments, "b").map(|s| s.index), Some(1));
         // 当前一段即使是这家、即使已经有会话号，也不算「做完的一段」。
-        assert_eq!(session.last_finished_of("c"), None);
+        assert_eq!(last_finished_segment_of(&session.segments, "c"), None);
         assert!(session.has_agent("c") && !session.has_agent("z"));
 
         // 切回 a 之后再切走：a 有两段，取最近的一段。
         session.segments.push(segment(3, "a", "sa", false));
         session.segments.push(segment(4, "d", "pending-y", true));
-        assert_eq!(session.last_finished_of("a").map(|s| s.index), Some(3));
+        assert_eq!(last_finished_segment_of(&session.segments, "a").map(|s| s.index), Some(3));
         let closed: Vec<u32> = session.closed_segments().map(|s| s.index).collect();
         assert_eq!(closed, [0, 1, 2, 3]);
         assert_eq!(session.current().map(|s| s.index), Some(4));

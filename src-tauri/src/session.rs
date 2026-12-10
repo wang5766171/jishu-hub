@@ -994,19 +994,13 @@ where
             last_ai_title = Some(title);
         }
         // Parse conversation messages
-        if let Some(mut msg) = parse_message(line) {
-            // v0.8.1 需求7/10 → v0.9.0 需求3 方案 C：用户消息剥工具插件注入块
-            // 并从块内 `## id — desc` 头派生 tool_ids 元数据（pill 渲染数据源）。
-            if msg.role == "user" {
-                for block in &mut msg.content {
-                    if let ContentBlock::Text { text, tool_ids } = block {
-                        let (clean, ids) =
-                            crate::agent::internal_prompts::extract_tool_snapshot(text);
-                        *text = clean;
-                        *tool_ids = ids;
-                    }
-                }
-            }
+        if let Some(msg) = parse_message(line) {
+            // R1-04（评审修复）：这里**只解析、不剥**。内部块连标记原样留在消息里——「剥注入块、
+            // 派生 tool_ids」统一放在读取出口（`commands::sessions` 的 `strip_user_injected_blocks`，
+            // 正文与列表共用）。修前加载器在解析时就把块剥掉了：读取出口再剥一遍是重复劳动，
+            // 而跨智能体会话共享（`session_handoff`）拿到的成了剥过的「原文」，认不出哪条用户
+            // 消息带着接力说明，消费端只能在「认不出就当第 1 条」上猜。标题取材仍单独走
+            // `strip_internal_prompts`（见下），显示面不受影响。
             // Capture first user message text for smart summary fallback
             if msg.role == "user" && first_user_text.is_none() {
                 for block in &msg.content {
@@ -1251,6 +1245,57 @@ mod tests {
             ContentBlock::ToolUse { name, .. } => assert_eq!(name, "Read"),
             other => panic!("Expected ToolUse(Read), got {:?}", other),
         }
+    }
+
+    /// R1-04（评审修复）：通用加载器只解析、**不剥**——内部块连标记都原样留在「原始消息」里；
+    /// 剥离统一放在读取出口（`commands::sessions`，本用例直接调它当出口）。这样跨智能体会话共享
+    /// 拿到的才是原文，认得出「哪条用户消息带着接力说明」（切换说明卡靠它定位；修前加载器在
+    /// 解析时就把标记剥掉了，读取出口再剥一遍是重复劳动，而接力的那一份拿到的是剥过的，
+    /// 只能在消费端靠「认不出就当第 1 条」猜）。
+    #[test]
+    fn the_loader_keeps_raw_user_messages_and_the_read_exit_strips() {
+        use crate::agent::internal_prompts::{EQUIP_CATALOG_CLOSE, EQUIP_CATALOG_OPEN, HANDOFF_CLOSE, HANDOFF_OPEN};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sess-raw.jsonl");
+        let user_text = format!(
+            "接着做\n\n{EQUIP_CATALOG_OPEN}\n目录\n{EQUIP_CATALOG_CLOSE}\n\n{HANDOFF_OPEN}\n接力说明\n{HANDOFF_CLOSE}"
+        );
+        let user_line = serde_json::json!({
+            "type": "user",
+            "message": {"role": "user", "content": [{"type": "text", "text": user_text}]},
+            "timestamp": 1000
+        });
+        let assistant_line = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"好"}]},"timestamp":1001}"#;
+        std::fs::write(&path, format!("{user_line}\n{assistant_line}\n")).unwrap();
+
+        // 真实加载器：标记与内部块都还在（修前在解析时就被剥掉了）。
+        let session = load_session_with_filter(&path, |_| false).expect("加载");
+        assert_eq!(session.messages.len(), 2);
+        let raw_text = crate::session_handoff::model::user_text(&session.messages[0]).to_string();
+        assert!(raw_text.contains(HANDOFF_OPEN), "加载器不该剥标记：{raw_text}");
+        assert!(raw_text.contains(EQUIP_CATALOG_OPEN), "加载器不该剥内部块：{raw_text}");
+        // 接力说明挂在第几条用户消息上：认得出标记（修前认不出）。
+        let segment = crate::session_handoff::model::HandoffSegment::first("b", "s", 0, 1, session.messages.len());
+        let visible = crate::session_handoff::read::visible_indices(&session.messages);
+        assert_eq!(
+            crate::session_handoff::read::carried_user_ordinal(&segment, &session.messages, &visible),
+            Some(0),
+            "原始消息里认得出标记"
+        );
+        // 读取出口剥完：块与标记都没了、tool_ids 派生出来；标记认不出 → 不画说明卡（没有兜底猜测）。
+        let mut exit = session.messages.clone();
+        crate::commands::sessions::strip_user_injected_blocks(&mut exit);
+        let exit_text = crate::session_handoff::model::user_text(&exit[0]).trim().to_string();
+        assert_eq!(exit_text, "接着做", "读取出口剥干净：{exit_text}");
+        assert!(!exit_text.contains(HANDOFF_OPEN) && !exit_text.contains(EQUIP_CATALOG_OPEN));
+        let visible_exit = crate::session_handoff::read::visible_indices(&exit);
+        assert_eq!(
+            crate::session_handoff::read::carried_user_ordinal(&segment, &exit, &visible_exit),
+            None,
+            "剥完认不出标记：说明卡不画"
+        );
+        // 标题不泄漏内部标记（既有行为不变）。
+        assert!(!session.display_name.unwrap_or_default().contains(HANDOFF_OPEN));
     }
 
     #[test]

@@ -42,12 +42,15 @@ export function HandoffGroupHeader({
   segment,
   agentLabel,
   collapsed,
+  error,
   onToggle,
   onOpenOriginal,
 }: {
   segment: HandoffSegment;
   agentLabel: string;
   collapsed: boolean;
+  /** 这一段读不出来时的原因（D3）：组头上要有一句提示，不让那一组凭空消失；读得出来不传。 */
+  error?: string;
   onToggle: () => void;
   onOpenOriginal: () => void;
 }) {
@@ -78,6 +81,15 @@ export function HandoffGroupHeader({
         <span className="shrink-0" data-handoff-group-meta="">
           {time ? `· ${t("sessionHandoff.group.turns", { count: turns })} · ${time}` : `· ${t("sessionHandoff.group.turns", { count: turns })}`}
         </span>
+        {error && (
+          <span
+            className="shrink-0 text-amber-600 dark:text-amber-400"
+            data-handoff-group-error=""
+            title={t("sessionHandoff.group.unreadableTitle")}
+          >
+            · {t("sessionHandoff.group.unreadable")}
+          </span>
+        )}
       </button>
       <Button
         variant="ghost"

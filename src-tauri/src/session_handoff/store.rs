@@ -205,15 +205,17 @@ impl HandoffStore {
         }
     }
 
-    /// 这家智能体名下哪些原生会话已经被收进聚合会话（会话列表归属用，H4 / H9）。
-    pub fn absorbed(&self, agent_id: &str) -> Result<Vec<AbsorbedSegment>, String> {
+    /// 这家智能体名下、**这个项目里**哪些原生会话已经被收进聚合会话（会话列表归属用，H4 / H9）。
+    /// 聚合会话属于一个项目（换项目不做）：按它的 `project_encoded` 筛，别家项目的行不混进来。
+    pub fn absorbed(&self, agent_id: &str, project_encoded: &str) -> Result<Vec<AbsorbedSegment>, String> {
         let conn = self.connect()?;
         query_all(
             &conn,
             "SELECT s.handoff_id, s.idx, s.session_key, s.pending,
                     s.idx = (SELECT MAX(idx) FROM handoff_segments latest WHERE latest.handoff_id = s.handoff_id)
-             FROM handoff_segments s WHERE s.agent_id = ?1 ORDER BY s.rowid",
-            params![agent_id],
+             FROM handoff_segments s JOIN handoffs h ON h.id = s.handoff_id
+             WHERE s.agent_id = ?1 AND h.project_encoded = ?2 ORDER BY s.rowid",
+            params![agent_id, project_encoded],
             |row| {
                 let pending: i64 = row.get(3)?;
                 let current: i64 = row.get(4)?;
@@ -515,9 +517,10 @@ impl HandoffStore {
     }
 
     /// 原生会话被删了：含它的聚合会话不再成立，一并去掉（连同别名）。临时键不算（那不是会话文件）。
-    pub fn forget_session(&self, agent_id: &str, session_key: &str) -> Result<usize, String> {
+    /// 返回被删掉的聚合会话各分段记下的**记录文件路径**——文件本身由调用方删（本模块不碰文件）。
+    pub fn forget_session(&self, agent_id: &str, session_key: &str) -> Result<Vec<String>, String> {
         if crate::agent::command_config::is_transient_session_id(session_key) {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let _guard = write_lock();
         let conn = self.connect()?;
@@ -537,7 +540,15 @@ impl HandoffStore {
             params![agent_id, real],
             |row| row.get(0),
         )?;
+        let mut records: Vec<String> = Vec::new();
         for id in &ids {
+            // R1-03：先收下这份聚合会话记着的记录文件，再删行——文件跟着会话走，不留孤儿。
+            records.extend(query_all(
+                &tx,
+                "SELECT record_path FROM handoff_segments WHERE handoff_id = ?1 AND record_path IS NOT NULL",
+                params![id],
+                |row| row.get(0),
+            )?);
             tx.execute("DELETE FROM handoff_segments WHERE handoff_id = ?1", params![id])
                 .map_err(db_err)?;
             tx.execute("DELETE FROM handoffs WHERE id = ?1", params![id])
@@ -549,7 +560,7 @@ impl HandoffStore {
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
-        Ok(ids.len())
+        Ok(records)
     }
 
     /// 某个聚合会话的编号——当且仅当这家智能体的这条会话正是它的当前一段。
@@ -812,6 +823,22 @@ mod tests {
         HandoffStore::open(store.path().to_path_buf()).expect("重复打开");
     }
 
+    /// 临时探针：坏库上 absorbed 到底返回什么（查完删）。
+    #[test]
+    fn probe_corrupted_db() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("probe.db");
+        let store = HandoffStore::open(path.clone()).expect("打开库");
+        store.insert(&sample("h1")).expect("写入");
+        let garbage = "这真的不是一个数据库文件。".repeat(64);
+        std::fs::write(&path, garbage.as_bytes()).expect("写坏");
+        let _ = std::fs::remove_file(dir.path().join("probe.db-wal"));
+        let _ = std::fs::remove_file(dir.path().join("probe.db-shm"));
+        let result = store.absorbed("agent-a", "--D--work--alpha--");
+        println!("absorbed on corrupted db = {:?}", result);
+        assert!(result.is_err(), "应当报错");
+    }
+
     /// 版本高于程序支持的：报错、不打开、不动数据。
     #[test]
     fn newer_database_is_refused() {
@@ -854,10 +881,35 @@ mod tests {
         assert!(store.current_for_session("agent-b", "pending-k").expect("查").is_some());
         assert!(store.for_session("agent-a", "sess-a").expect("查").is_some(), "反查任何一段都算");
 
-        let absorbed = store.absorbed("agent-a").expect("反查").pop().expect("有一行");
+        let absorbed = store.absorbed("agent-a", "--D--work--alpha--").expect("反查").pop().expect("有一行");
         assert_eq!((absorbed.handoff_id.as_str(), absorbed.index, absorbed.current), ("h1", 0, false));
-        assert!(store.absorbed("agent-b").expect("反查")[0].current);
-        assert!(store.absorbed("agent-zz").expect("反查").is_empty());
+        assert!(store.absorbed("agent-b", "--D--work--alpha--").expect("反查")[0].current);
+        assert!(store.absorbed("agent-zz", "--D--work--alpha--").expect("反查").is_empty());
+    }
+
+    /// R1-02（评审修复）：反查按项目筛——同一家智能体在别的项目里的聚合会话不混进这个项目的清单。
+    #[test]
+    fn absorbed_only_lists_the_asked_project() {
+        let (store, _dir) = temp_store();
+        let mut other = sample("h2");
+        other.project_path = "D:/work/beta".into();
+        other.project_encoded = "--D--work--beta--".into();
+        store.insert(&sample("h1")).expect("写入");
+        store.insert(&other).expect("写入");
+        let keys: Vec<String> = store
+            .absorbed("agent-a", "--D--work--alpha--")
+            .expect("按项目查")
+            .into_iter()
+            .map(|row| row.handoff_id)
+            .collect();
+        assert_eq!(keys, ["h1"], "只要这个项目的");
+        assert!(
+            store
+                .absorbed("agent-a", "--D--work--beta--")
+                .expect("按项目查")
+                .iter()
+                .all(|row| row.handoff_id == "h2")
+        );
     }
 
     /// 内部提示词只挂新一段的第一条（H7）：取走即清、第二条取不到；没发出去能放回去。
@@ -909,7 +961,7 @@ mod tests {
         assert!(!current.pending);
         assert_eq!(current.session_key, "real-b");
         assert!(store.current_for_session("agent-b", "pending-k").expect("查").is_some(), "别名也认");
-        assert!(store.absorbed("agent-b").expect("反查")[0].session_key == "real-b");
+        assert!(store.absorbed("agent-b", "--D--work--alpha--").expect("反查")[0].session_key == "real-b");
     }
 
     /// 空段不留（E42）：只撤得掉最后一段；撤掉后前一段重新成为当前一段。
@@ -942,8 +994,16 @@ mod tests {
         store.set_title("h1", "新标题", 9_500).expect("改标题");
         assert_eq!(store.get("h1").expect("读").expect("有").title, "新标题");
 
-        assert_eq!(store.forget_session("agent-a", "pending-not-a-file").expect("临时键"), 0);
-        assert_eq!(store.forget_session("agent-a", "sess-a").expect("删"), 1);
+        assert_eq!(store.forget_session("agent-a", "pending-not-a-file").expect("临时键"), Vec::<String>::new());
+        // R1-03：分段上记着的记录文件路径随删带出（文件本体由调用方删）。
+        let record = _dir.path().join("handoffs").join("h1-0.md");
+        std::fs::create_dir_all(record.parent().expect("有父目录")).expect("建目录");
+        std::fs::write(&record, b"# record").expect("写一份");
+        store
+            .set_handoff("h1", 0, "x", Some(record.to_string_lossy().as_ref()), Some(8))
+            .expect("记下记录文件");
+        let removed = store.forget_session("agent-a", "sess-a").expect("删");
+        assert_eq!(removed, [record.to_string_lossy().into_owned()], "带出记录文件路径");
         assert!(store.get("h1").expect("读").is_none());
         assert!(store.list_all().expect("清单").is_empty());
     }

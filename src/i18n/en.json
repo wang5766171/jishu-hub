@@ -2858,7 +2858,9 @@
       "turns": "{{count}} turns",
       "expand": "Show this part",
       "collapse": "Hide this part",
-      "openOriginal": "Open the original session"
+      "openOriginal": "Open the original session",
+      "unreadable": "This segment cannot be read right now",
+      "unreadableTitle": "Messages in this segment cannot be read right now. Reopen this session later and try again."
     },
     "card": {
       "switched": "Switched from {{from}} to {{to}} · {{time}}",

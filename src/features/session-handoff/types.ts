@@ -69,6 +69,8 @@ export interface SegmentMessages {
   agent_id: string;
   messages: Message[];
   carried_user_ordinal: number | null;
+  /** 这一段读不出来时的原因（D3：组头上要有一句提示，不能静默不画）；读得出来 → 空。 */
+  error: string | null;
 }
 
 /** 当前一段（最后一段）。 */

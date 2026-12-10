@@ -1,0 +1,14 @@
+{
+  "comment": "哪些用户消息不该显示——前后端对账用例（D9）。前端 src/features/chat-core/visible-user-messages.ts 与后端 src-tauri/src/session_handoff/read.rs 各有一份同一条规则（聚合会话的下标体系靠两边一致），两边各读这一份样例，结论（哪些下标看得见）必须一致。规则：user 消息的第一个文本块以 [JISHU-TASK: 开头 → 不显示；没有任何看得见内容的 user 消息（纯空白文本、没有块）→ 不显示；非文本块（如 tool_result）算看得见的内容 → 显示；非 user 角色不适用本规则。",
+  "messages": [
+    { "role": "user", "blocks": [{ "type": "text", "text": "帮我做登录页" }] },
+    { "role": "assistant", "blocks": [{ "type": "text", "text": "好的" }] },
+    { "role": "user", "blocks": [{ "type": "text", "text": "[JISHU-TASK:旧注入] 技能全文" }] },
+    { "role": "user", "blocks": [{ "type": "text", "text": "   " }] },
+    { "role": "user", "blocks": [] },
+    { "role": "user", "blocks": [{ "type": "tool_result", "content": "ok" }] },
+    { "role": "user", "blocks": [{ "type": "text", "text": "第二条" }] },
+    { "role": "assistant", "blocks": [{ "type": "text", "text": "做完了" }] }
+  ],
+  "visible": [0, 1, 5, 6, 7]
+}

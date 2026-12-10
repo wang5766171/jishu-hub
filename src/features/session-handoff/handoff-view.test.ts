@@ -57,11 +57,12 @@ function handoff(segments: HandoffSegment[]): HandoffSession {
   };
 }
 
-const part = (index: number, messages: Message[], ordinal: number | null = null): SegmentMessages => ({
+const part = (index: number, messages: Message[], ordinal: number | null = null, error: string | null = null): SegmentMessages => ({
   index,
   agent_id: "x",
   messages,
   carried_user_ordinal: ordinal,
+  error,
 });
 
 const NONE: ReadonlySet<number> = new Set();
@@ -168,6 +169,19 @@ describe("planHandoffView", () => {
     const view = planHandoffView({ handoff: handoff([segment(0, "a", "sa"), segment(1, "b", "sb")]), earlier: [], current, expanded: new Set([0]), searching: false });
     expect(view.messages).toHaveLength(2);
     expect(view.inserts.map((insert) => insert.segment.index)).toEqual([1]);
+  });
+
+  it("读不出来的段也画组头、带上读不到的提示（D3）——不再凭空消失", () => {
+    const unreadable: SegmentMessages = { index: 0, agent_id: "a", messages: [], carried_user_ordinal: null, error: "会话文件读不出来：sa" };
+    // 展开着的：组头照画（底下没有消息），提示跟在组头上。
+    const expandedView = planHandoffView({ handoff: handoff([segment(0, "a", "sa"), segment(1, "b", "sb")]), earlier: [unreadable], current, expanded: new Set([0]), searching: false });
+    const group = expandedView.inserts.find((insert) => insert.kind === "group" && insert.segment.index === 0);
+    expect(group, "组头要画（修前没有消息的段整组不画）").toBeTruthy();
+    expect(group && group.kind === "group" && group.error).toBe("会话文件读不出来：sa");
+    // 折叠着的：组头留到下一段头上，提示跟着走。
+    const collapsedView = planHandoffView({ handoff: handoff([segment(0, "a", "sa"), segment(1, "b", "sb")]), earlier: [unreadable], current, expanded: NONE, searching: false });
+    const folded = collapsedView.inserts.find((insert) => insert.kind === "group" && insert.segment.index === 0);
+    expect(folded && folded.kind === "group" && folded.error).toBe("会话文件读不出来：sa");
   });
 });
 
