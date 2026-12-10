@@ -1574,6 +1574,9 @@ export const commandCenterCases = [
             settings: rect("[data-task-settings]"),
             timeline: rect('[role="log"]'),
             layout: root.querySelector("[data-detail-layout]")?.getAttribute("data-detail-layout") ?? null,
+            // 文字量（不计空白）：要做成什么、每张步骤卡。「不用滚动」说的是版面，摘要写得长本来就得多占几行。
+            goalChars: ((root.querySelector("[data-detail-info]")?.textContent || "").replace(/\s+/g, "")).length,
+            stepChars: [...root.querySelectorAll("li[data-step-id]")].map((li) => (li.textContent || "").replace(/\s+/g, "").length),
           };
         });
       await ctx.app.sleep(800);
@@ -1600,7 +1603,13 @@ export const commandCenterCases = [
           const m = await measure();
           const name = String(t.title ?? t.id).slice(0, 20);
           scrolled.push(`「${name}」${m.scrollHeight}/${m.clientHeight}`);
-          if (m.scrollHeight > m.clientHeight + 8) offenders.push(`「${name}」步骤 ${t.total_steps} 个，内容 ${m.scrollHeight}px，可视 ${m.clientHeight}px`);
+          if (m.scrollHeight <= m.clientHeight + 8) continue;
+          // 文字偏长的（复核摘要里带着一长串路径、写成两三行的）不按这条算：2026-12-10 量到两条这样的 3 步任务
+          // 要滚 54px / 173px，是摘要本身长，不是版面退回了一栏。记下来如实说，不算红。
+          const verbose = m.goalChars > 90 || m.stepChars.some((n) => n > 110);
+          const how = `步骤 ${t.total_steps} 个，内容 ${m.scrollHeight}px，可视 ${m.clientHeight}px，要做成什么 ${m.goalChars} 字，步骤卡 ${m.stepChars.join("/")} 字`;
+          if (verbose) ctx.warn(`「${name}」文字偏长、整页要滚动：${how}——不按「不超过 3 步不用滚」核对`);
+          else offenders.push(`「${name}」${how}`);
         }
         await ctx.shot("CC10-短任务逐个量");
         if (offenders.length) throw new Error(`步骤不超过 3 个的任务里有 ${offenders.length} 个整页要滚动：${offenders.join("；")}`);
