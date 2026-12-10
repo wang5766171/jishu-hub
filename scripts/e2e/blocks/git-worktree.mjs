@@ -384,6 +384,10 @@ export const gitWorktreeModelCases = [
       }
       const statusAfterRun = git(proj.dir, ["status", "--porcelain"]);
       if (statusAfterRun !== proj.status) throw new Error(`在工作树里跑过命令后主目录的 git 状态变了：之前 ${JSON.stringify(proj.status)}，现在 ${JSON.stringify(statusAfterRun)}`);
+      // 第一句发完、会话号换成真实号之后，**不开浮层**：徽标还得是工作树的分支（代码评审 R1-06：
+      // 以前这一刻后端按「会话头还没有」答了「不在」，前端把它缓存下来，徽标退回主目录的分支，
+      // 要打开一次浮层才恢复——2026-12-10 凌晨的真机截图里拍到过）
+      await expect.poll(() => badgeText(page), { timeout: 10000 }).toBe(wtBranch);
 
       // 会话记录仍归在项目的会话目录下（项目的会话清单里看得到它）
       const header = await ctx.app.sessionHeader();
