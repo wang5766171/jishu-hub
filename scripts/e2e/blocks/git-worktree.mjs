@@ -192,6 +192,46 @@ export function turnAfterNonce(truth, nonce) {
  * 模型没有真的执行命令（落盘里没有工具结果）→ ctx.skip，不算通过。
  * 机器停在会弹审批的档位时：只放行 `pwd` 这一张卡（点「仅本次允许」），别的卡点「拒绝」并记下。
  */
+/**
+ * 只读观察：从现在起记下分支徽标每次变成什么样（文字变了才记一笔），挂在页面上；
+ * `takeBadgeRecord` 取走并停止。用来判「发第一句前后、不开浮层，徽标有没有露出过主目录的分支」
+ * （代码评审 R1-06：只看最后一眼不够——徽标先错后对，末尾那一眼也是对的）。
+ */
+async function recordBadge(page) {
+  await page.evaluate(() => {
+    const badgeTextNow = () => {
+      const el = document.querySelector("[data-git-branch]");
+      return el ? (el.textContent || "").replace(/\s+/g, "").trim() : "";
+    };
+    const seen = [];
+    const read = () => {
+      const text = badgeTextNow();
+      if (seen.length === 0 || seen[seen.length - 1].text !== text) seen.push({ at: Math.round(performance.now()), text });
+    };
+    const obs = new MutationObserver(read);
+    obs.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["data-git-branch"],
+    });
+    read();
+    window.__gw2Badge = { seen, obs, read };
+  });
+}
+
+/** 取走 `recordBadge` 记下的每一眼，并停止观察。没挂过就回空数组。 */
+async function takeBadgeRecord(page) {
+  return page.evaluate(() => {
+    const record = window.__gw2Badge;
+    if (!record) return [];
+    record.obs.disconnect();
+    record.read();
+    return record.seen;
+  });
+}
+
 async function askPwd(ctx) {
   const since = Date.now();
   const nonce = String(since).slice(-6);
@@ -377,6 +417,7 @@ export const gitWorktreeModelCases = [
       // 命令在工作树里跑；主目录一个文件没动
       await closeGitPopover(ctx);
       ctx.state.sessionsCreated += 1;
+      await recordBadge(page);
       const first = await askPwd(ctx);
       if (!first) ctx.skip("模型没有执行 pwd（落盘里没有工具结果也没有回复）——验不了命令在哪个目录里跑");
       if (!first.includes(WORKTREE_MARKER) || !first.includes(slash(path.basename(wtPath)))) {
@@ -384,10 +425,19 @@ export const gitWorktreeModelCases = [
       }
       const statusAfterRun = git(proj.dir, ["status", "--porcelain"]);
       if (statusAfterRun !== proj.status) throw new Error(`在工作树里跑过命令后主目录的 git 状态变了：之前 ${JSON.stringify(proj.status)}，现在 ${JSON.stringify(statusAfterRun)}`);
-      // 第一句发完、会话号换成真实号之后，**不开浮层**：徽标还得是工作树的分支（代码评审 R1-06：
-      // 以前这一刻后端按「会话头还没有」答了「不在」，前端把它缓存下来，徽标退回主目录的分支，
-      // 要打开一次浮层才恢复——2026-12-10 凌晨的真机截图里拍到过）
+      // 第一句发完、会话号换成真实号之后，**不开浮层**：徽标得一直是工作树的分支（代码评审 R1-06：
+      // 以前会话号一解析出来，后端按「引擎的会话头还没有」答了「不在」，前端把它记下来，徽标变回
+      // 主目录的分支，要打开一次浮层才恢复——2026-12-10 凌晨的真机截图里拍到过）。
+      // 光看最后一眼不够（先错后对时最后一眼也是对的），所以从发消息之前就逐次记徽标变成了什么样。
       await expect.poll(() => badgeText(page), { timeout: 10000 }).toBe(wtBranch);
+      const badgeSeen = await takeBadgeRecord(page);
+      const wrongOnes = badgeSeen.filter((sample) => sample.text && sample.text !== wtBranch);
+      if (!badgeSeen.length) throw new Error("没记到徽标的任何一眼（观察器没挂上）");
+      if (wrongOnes.length) {
+        throw new Error(
+          `发第一句前后、没开浮层，徽标露出过别的分支 ${wrongOnes.length} 眼：${JSON.stringify(wrongOnes.slice(0, 6))}——应始终是工作树的分支「${wtBranch}」`,
+        );
+      }
 
       // 会话记录仍归在项目的会话目录下（项目的会话清单里看得到它）
       const header = await ctx.app.sessionHeader();
