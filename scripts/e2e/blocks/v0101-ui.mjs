@@ -1085,7 +1085,7 @@ export const v0101UiCases = [
     name: "看板：切到没有产物的任务时，产物中心不收起",
     feature: "任务指挥台 · 看板 · 产物中心（B1-4）",
     steps: "进指挥台的看板 → 在左栏逐个点任务，找一个有产物的和一个没有产物的（最多看 30 个）→ 在有产物的任务上点「打开产物中心」→ 点到没产物的任务上 → 点回有产物的任务 → 再点到没产物的任务、点空态里的「关闭产物中心」→ 回有产物的任务重新打开 → 关掉最后一个文件标签（右侧栏随之收掉）→ 回会话工作区",
-    expect: "产物中心开着的时候切到没产物的任务：右侧栏还在（没收成胶囊）、标题还是产物中心、里面是一句空态和「关闭产物中心」；切回去列的还是这个任务的产物；空态里点「关闭产物中心」右侧栏收掉；关掉最后一个文件标签右侧栏收掉",
+    expect: "产物中心开着的时候切到没产物的任务：右侧栏还在（没收成胶囊）、标题还是产物中心、里面是一句空态和「关闭产物中心」；切回去列的还是这个任务的产物；空态里点「关闭产物中心」右侧栏收掉；关掉最后一个文件标签右侧栏收掉。选中的任务有要处理的事时，产物中心一关、「需要你处理」那一栏会自己弹回来（v0.10.0 起的设计）——这时只核产物的标签都关掉了",
     needs: "none",
     restore: async (ctx) => {
       // 回会话工作区；产物中心要是还开着，整页重载收掉（空态下它没有可点的关闭钮）
@@ -1170,12 +1170,17 @@ export const v0101UiCases = [
       const back = await artifactCenter(page);
       if (!back.open || back.tabs === 0) bad.push(`切回有产物的任务后产物中心没有列它的产物：${JSON.stringify(back)}`);
 
+      // 选中的任务有要处理的事时，产物中心一关、右侧栏空了，「需要你处理」那一栏会自己弹回来（看板
+      // right-sidebar.tsx 的自动打开，v0.10.0 起如此）。这时算「关掉了」：核的是产物的标签都不在了；
+      // 没有要处理的事才核整个收掉。按左栏顺序挑任务，挑到「需要你处理」那一组里的任务是常有的事。
+      const attentionIsBack = (state) => state.open && state.tabs === 0 && state.attention;
       // 再切到没产物的任务：空态里的「关闭产物中心」是出口（空态下没有文件标签可关）
       await pick(without);
       await ctx.app.sleep(500);
       const emptyCloseNote = await closeArtifactCenter(ctx);
       const afterEmptyClose = await artifactCenter(page);
-      if (afterEmptyClose.open || afterEmptyClose.capsule) bad.push(`空态里点了「关闭产物中心」，右侧栏还在：${JSON.stringify(afterEmptyClose)}`);
+      if (afterEmptyClose.capsule || (afterEmptyClose.open && !attentionIsBack(afterEmptyClose)))
+        bad.push(`空态里点了「关闭产物中心」，右侧栏还在：${JSON.stringify(afterEmptyClose)}`);
 
       await pick(withArtifacts);
       await page.locator("main [data-artifacts-section] [data-artifact-open-center]").first().click();
@@ -1183,12 +1188,23 @@ export const v0101UiCases = [
       await ctx.app.sleep(900);
       const reopened = await artifactCenter(page);
       if (!reopened.open || reopened.tabs === 0) bad.push(`关掉以后在有产物的任务上重新打开，产物中心没有列出产物：${JSON.stringify(reopened)}`);
-      // 关掉最后一个文件标签 = 收掉右侧栏（照旧）
+      // 关掉最后一个文件标签 = 收掉右侧栏（照旧）；选中的任务有要处理的事时留着的是「需要你处理」那一栏
       const closeNote = await closeArtifactCenter(ctx);
       const closed = await artifactCenter(page);
-      if (closed.open || closed.capsule) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
+      if (closed.capsule || (closed.open && !attentionIsBack(closed))) bad.push(`关掉最后一个标签后右侧栏还在：${JSON.stringify(closed)}`);
       if (bad.length) throw new Error(bad.join("；"));
-      return { 看了几个任务: scanned, 打开后: opened, 切到没产物的任务: switched, 切回来: back, 空态里关: emptyCloseNote, 重新打开: reopened, 关掉: closeNote };
+      return {
+        看了几个任务: scanned,
+        有产物的任务: withArtifacts,
+        没产物的任务: without,
+        打开后: opened,
+        切到没产物的任务: switched,
+        切回来: back,
+        空态里关: emptyCloseNote,
+        重新打开: reopened,
+        关掉: closeNote,
+        关掉之后: closed,
+      };
     },
   },
   {

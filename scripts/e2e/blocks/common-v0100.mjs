@@ -432,7 +432,8 @@ export async function openArtifactCenterFromHub(ctx) {
   await ctx.app.sleep(900);
 }
 
-/** 右侧栏里产物中心的样子：开着没、收成胶囊没、标题、有几个文件标签（名字在 title 里）、空态那句话。 */
+/** 右侧栏里产物中心的样子：开着没、收成胶囊没、标题、有几个文件标签（名字在 title 里）、空态那句话；
+ *  现在开着的是不是「需要你处理」那一栏（按它自己的标记认，不看文字）。 */
 export async function artifactCenter(page) {
   return page.evaluate(() => {
     const bar = document.querySelector("[data-right-sidebar]");
@@ -449,6 +450,8 @@ export async function artifactCenter(page) {
       tabs: fileTitles.length,
       tabNames: fileTitles.slice(0, 4),
       emptyText: bar?.querySelector("[data-artifact-empty]")?.textContent?.trim() ?? null,
+      // 标记就在外壳自己身上（RightSidebar 把 data-* 铺在带 data-right-sidebar 的那个元素上）
+      attention: bar?.getAttribute("data-command-center-sidebar") === "attention",
     };
   });
 }
