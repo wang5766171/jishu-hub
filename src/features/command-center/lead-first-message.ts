@@ -50,8 +50,46 @@ export function usePendingLeadFirstMessage(taskId: string): string | null {
   );
 }
 
+/**
+ * 发起中的那句话（2026-12-10 真机核对：发起页按回车之后，任务在档案里一出现主区就换成「详情读取中」的骨架，
+ * 要等后端把主智能体的会话开起来（量到 8 秒多）详情才到——这一段里发起页已经卸掉，页面上看不到这句话）。
+ * 按回车那一刻记下，主区在详情读出来之前一直画着它；任务的详情到了（主智能体的会话页挂上来、
+ * 接着画它自己那一份）就摘。建失败也摘，那句话回输入框。
+ */
+let launching: { text: string; taskId: string | null } | null = null;
+
+/** 按回车那一刻：记下那句话。 */
+export function beginLaunch(text: string): void {
+  launching = { text, taskId: null };
+  emit();
+}
+
+/** 后端把任务建出来了：记下任务号（详情读到那一刻才摘）。 */
+export function bindLaunchTask(taskId: string): void {
+  if (launching === null) return;
+  launching = { ...launching, taskId };
+  emit();
+}
+
+/** 摘掉发起中的那句话。本来就没有就什么都不做。 */
+export function clearLaunch(): void {
+  if (launching === null) return;
+  launching = null;
+  emit();
+}
+
+export function useLaunchingMessage(): string | null {
+  return useSyncExternalStore(subscribe, () => launching?.text ?? null, () => null);
+}
+
+/** 主区用：发起中的那句话 + 它属于哪个任务（任务号还没回来是 null）。 */
+export function useLaunching(): { text: string; taskId: string | null } | null {
+  return useSyncExternalStore(subscribe, () => launching, () => null);
+}
+
 /** 测试复位。 */
 export function resetLeadFirstMessageForTests(): void {
   pending.clear();
+  launching = null;
   emit();
 }

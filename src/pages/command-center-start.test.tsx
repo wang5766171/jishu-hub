@@ -19,13 +19,17 @@ import { START_INPUT_NAME, START_SEND_NAME, chatPageStubProps, startAdapterProbe
 import { getViewMode, resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
+import { beginLaunch, resetLeadFirstMessageForTests } from "@/features/command-center/lead-first-message";
 import { readCreateTaskDraft } from "@/features/command-center/create-task-draft";
 import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
 import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
 import { TIER_LABEL_KEY } from "@/features/command-center/labels";
 
-afterEach(() => resetCenterViewForTests());
+afterEach(() => {
+  resetCenterViewForTests();
+  resetLeadFirstMessageForTests();
+});
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -377,6 +381,39 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     // 建完：发起页收起，落到新任务的会话上
     await waitFor(() => expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull());
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-new"]')).not.toBeNull());
+    await settle();
+  });
+
+  // 真机核对抓到（2026-12-10 晚）：发起页按回车之后，任务在档案里一出现主区就换成「详情读取中」的骨架，要等后端
+  // 把主智能体的会话开起来（量到 8 秒多）详情才到——这一段里发起页已经卸掉，页面上看不到这句话。
+  it("任务在档案里出现、详情还没读到的那几秒（主区是骨架），那句话也画着；详情到了才摘", async () => {
+    resetLeadFirstMessageForTests();
+    backend({ tasks: [STARTED] });
+    beginLaunch("给登录页加验证码");
+    // 让「读详情」悬着
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const result = await base(cmd, args);
+      if (cmd === "command_center_get_task") await gate;
+      return result;
+    });
+    renderPage();
+    // 清单到了，默认落在最近有动静的任务上；详情还没到 → 主区是骨架
+    const skeleton = await waitFor(() => {
+      const el = document.querySelector('[data-command-center-main] [aria-busy="true"]');
+      if (!el) throw new Error("主区没有进入「详情读取中」");
+      return el as HTMLElement;
+    });
+    expect(skeleton.querySelector("[data-lead-first-message]")).toHaveTextContent("给登录页加验证码");
+    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(1);
+    release();
+    // 详情到了：主区换成任务页，发起中的那句话摘掉（这次没有记「待交接的第一句」，页面上不再有这份投影）
+    await waitFor(() => expect(document.querySelector('[data-command-center-main] [aria-busy="true"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
     await settle();
   });
 

@@ -14,9 +14,12 @@
  * 时看板的内容列顶部让出这一排（`BOARD_HUB_CLEAR_CLASS`），不和那些按钮叠在一起。
  * 只在看板上、选中了任务时画；「会话」页签里那套会话页有自己的能力中心。
  */
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { clearLaunch, useLaunching } from "../lead-first-message";
+import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
 import { TaskArtifactsProvider } from "../use-task-artifacts";
@@ -32,13 +35,29 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   const cc = useCommandCenter();
   const viewMode = useViewMode();
   const { selectedTaskId, closeCreateForm } = cc;
+  // 发起中的那句话（2026-12-10 反馈第 4 条，真机核对）：任务在档案里一出现主区就换成「详情读取中」，要等后端把
+  // 主智能体的会话开起来详情才到（量到 8 秒多）——这一段里发起页已经卸掉，页面上看不到这句话。详情读到之前
+  // 主区自己画着它；任务的详情到了（主智能体的会话页挂上来、接着画它自己那一份）才摘。
+  const launching = useLaunching();
+  // 任务的详情到了就摘：是发起的那个任务，主智能体的会话页挂上来、接着画它自己那一份；是别的任务，说明人已经
+  // 去了别处。详情没到之前（主区是骨架）主区自己画着它。
+  useEffect(() => {
+    if (launching !== null && cc.detail !== null) clearLaunch();
+  }, [launching, cc.detail]);
 
   let body;
   if (selectedTaskId === null) {
     // 正在新建：列表还没到之前不出（免得先闪一下又跳走——清单到了、默认落点会选一个任务）。
     // 表单上的「取消」= 回「会话」页签的新会话页（还是新建）。
     body = cc.listLoading ? (
-      <div />
+      launching !== null ? (
+        // 正在发起、清单恰好在这时重读：发起页卸一下再回来，那句话不能跟着空一下。
+        <div className="flex flex-1 flex-col">
+          <LeadFirstMessageEcho text={launching.text} />
+        </div>
+      ) : (
+        <div />
+      )
     ) : viewMode === "chat" ? (
       <StartFromConversation />
     ) : (
@@ -56,6 +75,7 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
       </div>
     ) : (
       <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
+        {launching !== null && <LeadFirstMessageEcho text={launching.text} />}
         <Skeleton className="h-6 w-1/2" />
         <Skeleton className="h-20 w-full" />
         <Skeleton className="h-28 w-full" />
