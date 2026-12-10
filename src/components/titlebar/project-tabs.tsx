@@ -253,8 +253,9 @@ export function ProjectTabs({
               title={`${displayName(project)}\n${project!.path}`}
             >
               {/* 补充⑨：当前标签灯——蓝(呼吸)=本会话进行中；绿/红不会出现
-                  （正在查看不产生未读）；空闲无点占位保留（宽度不变）。 */}
-              <span className="flex h-2 w-2 shrink-0 items-center justify-center">
+                  （正在查看不产生未读）；空闲无点占位保留（宽度不变）。
+                  反馈#1：灯位与右侧关闭钮等宽（两侧对称），文字居中才按整个标签算。 */}
+              <span className="flex h-2 w-4.5 shrink-0 items-center justify-center">
                 {light && (
                   <span
                     className={cn(
@@ -265,7 +266,9 @@ export function ProjectTabs({
                   />
                 )}
               </span>
-              <span className="truncate text-xs font-medium">{displayName(project)}</span>
+              {/* 反馈#1：文字吃满两侧之间的剩余区域并居中——短名（如 OA）在
+                  min-w-30 撑出的余量里也居中；长名照旧 truncate。 */}
+              <span className="flex-1 truncate text-center text-xs font-medium">{displayName(project)}</span>
               <button
                 type="button"
                 onClick={onCloseCurrentProject}
@@ -299,9 +302,10 @@ export function ProjectTabs({
               }}
               className={cn(
                 "group relative flex h-8 max-w-44 min-w-30 shrink cursor-pointer items-center gap-1.5 self-end rounded-t-md px-3 text-xs transition-fast",
-                light === "running"
-                  ? "bg-active text-foreground"
-                  : "text-muted-foreground hover:bg-hover hover:text-foreground",
+                // v0.10.1 反馈#2：回合在跑的固定标签不再铺高亮底——蓝点已经说明
+                // 「有输出」，铺底会盖过当前标签那张唯一的「抬起的卡」。底色一律
+                // 同空闲固定标签，悬停态照旧。
+                "text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
               title={`${displayName(project)}\n${project!.path}`}
               onClick={() => {
@@ -312,8 +316,8 @@ export function ProjectTabs({
             >
               {/* 状态灯（补充⑨）：蓝(呼吸)=进行中 / 绿=完成未读 / 红=失败未读
                   ——未读在查看（点击切换）后消失；空闲无点但占位保留（标签宽度
-                  不随有无点变化）。 */}
-              <span className="flex h-2 w-2 shrink-0 items-center justify-center">
+                  不随有无点变化）。反馈#1：灯位与右侧关闭钮等宽（两侧对称）。 */}
+              <span className="flex h-2 w-4 shrink-0 items-center justify-center">
                 {light && (
                   <span
                     className={cn(
@@ -324,7 +328,9 @@ export function ProjectTabs({
                   />
                 )}
               </span>
-              <span className="truncate">{displayName(project)}</span>
+              {/* 反馈#1：文字吃满两侧之间的剩余区域并居中——短名在 min-w-30
+                  撑出的余量里也居中；长名照旧 truncate。 */}
+              <span className="flex-1 truncate text-center">{displayName(project)}</span>
               {/* 关闭标签=取消固定（用户裁决 2026-11-03：出现即默认固定，无需独立
                   固定/解除按钮——关闭即取消；hover 显示，点击不冒泡到切换）。 */}
               <button
