@@ -29,6 +29,7 @@ import { closeSteerQueueOnLocalDrop } from "@/features/session-kernel/kernel/ste
 import { reconcileStreamingSessions } from "@/features/session-kernel/kernel/stream-reconcile";
 import { devLog } from "@/lib/dev-log";
 import { useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import { MessageView } from "@/components/sessions/message-view";
 import { SessionArtifactContext } from "@/components/sessions/artifact-link";
 import { StartComposerBrand } from "@/components/sessions/start-composer-brand";
@@ -184,6 +185,7 @@ export function ChatPage({
   startAdapter,
   includeLeadSessions = false,
   onRegisterReload,
+  listLeading,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -221,6 +223,9 @@ export function ChatPage({
    *  这一轮结束之后，读出来那次调用才画成「主智能体的决定」，直播时是一张工具卡，所以要重读一次）。不重挂、
    *  不闪：先清缓存，再读磁盘上的最新一份替换。壳给的回调必须是稳定的引用（同上面几个回调）。 */
   onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
+  /** 画在这条会话消息列表最前面的东西（v0.10.1 需求4 反馈 #4：主智能体的会话页在页面从磁盘读到
+   *  「发起任务的第一句话」之前，先把这句话画在第一行消息的位置上；不给 = 什么都不画）。 */
+  listLeading?: ReactNode;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -2007,6 +2012,7 @@ export function ChatPage({
                       turnLive={currentStream?.isStreaming === true}
                       rowHeader={handoff.rowHeader}
                       trailing={handoff.trailing}
+                      leading={listLeading}
                     />
                   </div>
                 ) : null}

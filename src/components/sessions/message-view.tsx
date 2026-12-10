@@ -261,6 +261,12 @@ interface MessageViewProps {
   rowHeader?: ((messageIndex: number) => React.ReactNode) | null;
   /** v0.10.1 需求6：画在全部行的最后、下面的东西（新一段第一条消息正要发出时的切换说明卡）。 */
   trailing?: React.ReactNode;
+  /**
+   * 画在全部行的最前面、上面的东西，和第一行同一条宽度规则、同一个位置（v0.10.1 需求4 反馈 #4：
+   * 「发起任务的第一句话」页面从磁盘读到之前先画在这里，读到的那一拍原位换成读到的那一份）。
+   * 不给 = 什么都不画。
+   */
+  leading?: React.ReactNode;
 }
 
 export interface MessageSearchStatus {
@@ -1145,6 +1151,7 @@ export const MessageView = memo(function MessageView({
   turnLive = false,
   rowHeader = null,
   trailing = null,
+  leading = null,
 }: MessageViewProps) {
   const { t } = useTranslation();
   // v0.8.1 需求7：用户消息 pill 的 id→中文名映射（全局工具目录，见 embedded-tools.tsx）。
@@ -1717,6 +1724,7 @@ export const MessageView = memo(function MessageView({
           </div>
         )}
         <div ref={listRef} className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3">
+          {leading}
           {listChildren}
         </div>
       </div>

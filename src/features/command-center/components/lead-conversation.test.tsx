@@ -39,7 +39,12 @@ const { mounts, reloads, leadSession } = vi.hoisted(() => ({
 
 vi.mock("@/pages/chat-page", () => ({
   // 会话页只留记号：这里看的是「外面挂了什么」。真会话页里没有任何「外面塞进输入框」的入口。
-  ChatPage: (props: { includeLeadSessions?: boolean; onRegisterReload?: (reload: (sessionId: string | null) => void) => void }) => {
+  // `listLeading`（画在消息列表第一行位置的东西）照画出来：「发起任务的第一句话」先画的那一份走这条路。
+  ChatPage: (props: {
+    includeLeadSessions?: boolean;
+    onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
+    listLeading?: import("react").ReactNode;
+  }) => {
     // 挂了一次就记一笔（重挂 = 重读消息）。key 是 React 内部的，测试里从 props 拿不到：用挂载次数判。
     useEffect(() => {
       mounts.push({ key: null, includeLeadSessions: props.includeLeadSessions });
@@ -50,6 +55,7 @@ vi.mock("@/pages/chat-page", () => ({
     }, []);
     return (
       <div data-chat-page="">
+        {props.listLeading}
         <textarea aria-label="message" />
       </div>
     );
@@ -297,6 +303,23 @@ describe("发起任务的第一句话（投影与交接）", () => {
     mount("task-1", "pending");
     await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).not.toBeNull());
     expect(document.querySelector("[data-lead-first-message]")).toHaveTextContent(TEXT);
+    // 还没有会话页：这一份是壳自己画的。
+    expect(document.querySelector("[data-chat-page]")).toBeNull();
+  });
+
+  it("会话页挂上来之后：先画的那份交给了会话页，画在消息列表第一行的位置（不叠在会话头上面——那样交接时这句话会跳）", async () => {
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
+    // 会话页外面没有第二份。
+    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-chat-page] [data-lead-first-message]")).toHaveLength(1);
+    // 读到的消息写进缓存：先画的那份在同一拍摘掉。
+    act(() => {
+      setCachedSessionMessages("sess-lead", userMessage(TEXT));
+    });
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
   });
 
   it("页面读到的消息里有了这句话 → 同一拍摘投影（之前一直在；重读会话后只出现一次）", async () => {

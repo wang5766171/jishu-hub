@@ -116,13 +116,18 @@ const NO_REFRESH = async () => 0;
 const NO_NAMES = async () => ({}) as Record<string, string>;
 const NO_SWITCH = () => {};
 
-/** 「待交接的第一句」的投影：画在与会话列同一条宽度规则里（气泡与直播的用户消息同源，渲染单源）。 */
-function LeadFirstMessageEcho({ text }: { text: string }) {
-  return (
-    <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3" data-lead-first-message="">
+/** 「待交接的第一句」的投影：气泡与直播的用户消息同源（同一个组件——渲染单源）；外层带个标记给用例认。
+ *
+ * 画在哪：会话页挂上来之后画在**消息列表第一行的位置**（同一条宽度规则）——页面从磁盘读到这句话的那一拍
+ * 原位换成读到的那一份，这句话不会上下跳。会话页还没挂上来（主智能体还没有会话号）时自己撑一列。 */
+function LeadFirstMessageEcho({ text, inList = false }: { text: string; inList?: boolean }) {
+  const bubble = (
+    <div data-lead-first-message="">
       <UserBubble text={text} />
     </div>
   );
+  if (inList) return bubble;
+  return <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4 py-3">{bubble}</div>;
 }
 
 export function LeadConversation({
@@ -339,23 +344,22 @@ export function LeadConversation({
     <LeadActionStreamShield>
       <LeadTaskContext.Provider value={leadContext}>
         <AgentContext.Provider value={providerValue}>
-          <div className="flex min-h-0 flex-1 flex-col">
-            {echo !== null && <LeadFirstMessageEcho text={echo} />}
-            <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
-              <ChatPage
-                key={session_id}
-                currentProject={project}
-                hideSidebar
-                navigateToSession={session_id}
-                // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
-                includeLeadSessions
-                onRegisterReload={registerReload}
-                onRefresh={NO_REFRESH}
-                sessionNames={sessionNames}
-                refetchNames={NO_NAMES}
-                onSwitchProject={NO_SWITCH}
-              />
-            </div>
+          <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
+            <ChatPage
+              key={session_id}
+              currentProject={project}
+              hideSidebar
+              navigateToSession={session_id}
+              // 主智能体的会话在档案库里打着标，常规会话区不列它；这一页看的就是它，点名要。
+              includeLeadSessions
+              onRegisterReload={registerReload}
+              onRefresh={NO_REFRESH}
+              sessionNames={sessionNames}
+              refetchNames={NO_NAMES}
+              onSwitchProject={NO_SWITCH}
+              // 先画的那份画在消息列表第一行的位置，读到的那一拍原位替换（不叠在会话头上面：那样交接时这句话会跳）。
+              listLeading={echo !== null ? <LeadFirstMessageEcho text={echo} inList /> : undefined}
+            />
           </div>
         </AgentContext.Provider>
       </LeadTaskContext.Provider>

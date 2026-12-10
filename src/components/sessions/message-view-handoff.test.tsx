@@ -24,7 +24,9 @@ const user = (text: string): Message => ({ role: "user", timestamp: null, conten
 const assistant = (text: string): Message => ({ role: "assistant", timestamp: null, content: [{ type: "text", text }] });
 const MESSAGES: Message[] = [user("第一条"), assistant("回一"), user("第二条"), assistant("回二")];
 
-const list = (container: HTMLElement) => container.querySelector("[data-message-index]")?.parentElement;
+const list = (container: HTMLElement) =>
+  // 一条消息都没有时没有行可认，改认列表容器自己（消息区里居中限宽的那一层）。
+  container.querySelector("[data-message-index]")?.parentElement ?? container.querySelector(".message-stream > div.mx-auto");
 /** 列表里各孩子的标记：行记 `row:<下标>`，别的节点记它的 data-* 标记。 */
 const order = (container: HTMLElement): string[] =>
   Array.from(list(container)?.children ?? []).map((child) => {
@@ -32,6 +34,7 @@ const order = (container: HTMLElement): string[] =>
     if (index !== undefined) return `row:${index}`;
     if ((child as HTMLElement).dataset.header !== undefined) return `header:${(child as HTMLElement).dataset.header}`;
     if ((child as HTMLElement).dataset.trailing !== undefined) return "trailing";
+    if ((child as HTMLElement).dataset.leading !== undefined) return "leading";
     return "other";
   });
 
@@ -47,7 +50,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const renderView = (props: { rowHeader?: (index: number) => React.ReactNode; trailing?: React.ReactNode }) =>
+const renderView = (props: { rowHeader?: (index: number) => React.ReactNode; trailing?: React.ReactNode; leading?: React.ReactNode; messages?: Message[] }) =>
   render(
     <BlockRenderersProvider enabled={new Set<string>()}>
       <MessageView messages={MESSAGES} sessionId="s1" flat {...props} />
@@ -73,6 +76,17 @@ describe("消息视图的行前 / 尾部插入", () => {
   it("trailing：画在全部行的最后", () => {
     const container = renderView({ trailing: <div data-trailing="">切换说明卡</div> });
     expect(order(container)).toEqual(["row:0", "row:1", "row:2", "row:3", "trailing"]);
+  });
+
+  // v0.10.1 需求4 反馈 #4：「发起任务的第一句话」页面从磁盘读到之前先画在这里——第一行消息的位置。
+  it("leading：画在全部行的最前面（第一行消息的位置）；一条消息都还没有时也只有它", () => {
+    const container = renderView({ leading: <div data-leading="">发起任务的第一句话</div> });
+    expect(order(container)).toEqual(["leading", "row:0", "row:1", "row:2", "row:3"]);
+    expect(container.querySelector("[data-leading]")).toHaveTextContent("发起任务的第一句话");
+    const empty = renderView({ leading: <div data-leading="">发起任务的第一句话</div>, messages: [] });
+    expect(order(empty)).toEqual(["leading"]);
+    // 和行在同一个容器里：同一条宽度规则，读到的那一拍原位替换。
+    expect(empty.querySelector("[data-leading]")?.parentElement).toBe(list(empty));
   });
 
   it("行前的东西里有按钮：点它不改变行、不动选中", () => {
