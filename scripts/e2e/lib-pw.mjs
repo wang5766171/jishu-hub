@@ -376,19 +376,26 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
         .map((d) => (d.querySelector("span.truncate")?.textContent || "").trim())
         .filter(Boolean),
     );
-  /** 侧栏前 limit 个会话行的标题（行内第一个有文字的叶子元素——标题排在相对时间之前）。 */
+  /** 侧栏前 limit 个会话行的标题（行内第一个有文字的叶子元素——标题排在相对时间之前）。
+   *  只数画出来的行：切换项目之后，上一个项目清单的行还会在页面里留一小会儿（不显示），连它们一起数，
+   *  「打开第一个标题唯一的会话」会挑到一行点不动的（2026-12-10 包上冒烟 UL-15 补跑时碰到）。 */
   const listSessionTitles = (limit = 10) =>
     page.evaluate((n) => {
       const titleOf = (row) =>
         ([...row.querySelectorAll("*")].find((e) => e.children.length === 0 && (e.textContent || "").trim())?.textContent || "").trim();
-      return [...document.querySelectorAll(".chat-sidebar button.flex-col.items-start")].slice(0, n).map(titleOf);
+      return [...document.querySelectorAll(".chat-sidebar button.flex-col.items-start")]
+        .filter((row) => row.getClientRects().length > 0)
+        .slice(0, n)
+        .map(titleOf);
     }, limit);
-  /** 会话头（标题 + 短 id）——落点校验锚；未停在会话页返回 null。 */
+  /** 会话头（标题 + 短 id）——落点校验锚；未停在会话页返回 null。
+   *  短 id 是会话号的前 8 个字：内置智能体 / Claude Code / Codex 是 8 位十六进制，Open Code 是 `ses_` 加 4 个字符
+   *  （只认十六进制的时候，打开 Open Code 的会话会被判成「没有会话头」——2026-12-10 包上冒烟 UL-15 补跑时碰到）。 */
   const sessionHeader = () =>
     page.evaluate(() => {
       const idEl = [...document.querySelectorAll("span.font-mono")].find((e) => {
         const r = e.getBoundingClientRect();
-        return r.top >= 0 && r.top < 90 && r.left > 230 && /^[0-9a-f]{8}$/.test((e.textContent || "").trim());
+        return r.top >= 0 && r.top < 90 && r.left > 230 && /^(?:[0-9a-f]{8}|ses_[0-9A-Za-z]{4})$/.test((e.textContent || "").trim());
       });
       if (!idEl) return null;
       return { id: (idEl.textContent || "").trim(), title: (idEl.previousElementSibling?.textContent || "").trim() };
