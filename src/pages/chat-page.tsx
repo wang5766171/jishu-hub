@@ -186,6 +186,7 @@ export function ChatPage({
   includeLeadSessions = false,
   onRegisterReload,
   listLeading,
+  startLeading,
 }: {
   currentProject: Project | null;
   currentProjectMeta?: ProjectMeta;
@@ -226,6 +227,9 @@ export function ChatPage({
   /** 画在这条会话消息列表最前面的东西（v0.10.1 需求4 反馈 #4：主智能体的会话页在页面从磁盘读到
    *  「发起任务的第一句话」之前，先把这句话画在第一行消息的位置上；不给 = 什么都不画）。 */
   listLeading?: ReactNode;
+  /** 新会话那一屏（发起页）顶上那句话的位置上改画的东西（v0.10.1 需求4 反馈 #4：指挥台从会话发起任务时，
+   *  那句话一按回车就画在这里顶替标题——任务还没建出来也看得到自己发的那句）。不给 = 照旧画标题。 */
+  startLeading?: ReactNode;
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -2125,7 +2129,8 @@ export function ChatPage({
               "relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"
           }>
             {showStartComposer ? (
-              <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
+              // 发起页外面给了「顶上那句话」（比如指挥台：用户刚发出去、任务还没建出来的那一句）就画它，不画标题。
+              startLeading ?? <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
             ) : isAwayFromBottom ? (
               <button
                 onClick={handleScrollToBottom}

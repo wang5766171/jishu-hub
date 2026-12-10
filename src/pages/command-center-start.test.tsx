@@ -343,6 +343,41 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
     // 没记住这一组（建成功了才记）。
     expect(window.localStorage.getItem("jishu-hub.command-center.last-selection.v1")).toBeNull();
+    // 先画出来的那句撤掉了（建失败），标题那行回来。
+    expect(document.querySelector("[data-lead-first-message]")).toBeNull();
+  });
+
+  // 2026-12-10 第四个测试包反馈第 4 条，真机上量的：建任务要等后端把主智能体的会话开起来（4 ~ 11 秒），
+  // 这段时间输入框已经清空、页面上什么都没有，像「发了没反应」。
+  it("按发送：那句话立刻画在发起页顶上（顶替标题那行），不等后端把任务建出来；建完落到任务的会话上", async () => {
+    // 让「建任务」悬着
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const result = await base(cmd, args);
+      if (cmd === "command_center_start_task_from_conversation") await gate;
+      return result;
+    });
+    renderPage();
+    await ready();
+    await typeAndSend("给登录页加验证码");
+    // 后端还没建完：这句话已经在发起页上，标题那行让位；只画一份
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector("[data-command-center-start] [data-lead-first-message]")).toHaveTextContent("给登录页加验证码"),
+    );
+    expect(document.querySelector("[data-start-composer-heading]")).toBeNull();
+    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(1);
+    // 建的这一段不能重发
+    expect(startAdapterProbe.current?.ready).toBe(false);
+    release();
+    // 建完：发起页收起，落到新任务的会话上
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-new"]')).not.toBeNull());
+    await settle();
   });
 
   it("ST-G7 默认值和新建表单同源：审批档、「自动执行」跟着插件中心「任务指挥台」卡的设置走；上次建任务选的两组也带出来", async () => {

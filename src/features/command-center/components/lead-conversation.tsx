@@ -27,7 +27,6 @@ import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
-import { UserBubble } from "@/components/sessions/streaming-message";
 import { getLeadSession } from "../api";
 import { CommandCenterContext } from "../use-command-center";
 import {
@@ -39,6 +38,7 @@ import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
+import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import {
   deleteCachedSessionMessages,
   getCachedSessionMessages,
@@ -115,20 +115,6 @@ function lastHandInKind(detail: { task: { id: string }; events: Array<{ seq: num
 const NO_REFRESH = async () => 0;
 const NO_NAMES = async () => ({}) as Record<string, string>;
 const NO_SWITCH = () => {};
-
-/** 「待交接的第一句」的投影：气泡与直播的用户消息同源（同一个组件——渲染单源）；外层带个标记给用例认。
- *
- * 画在哪：会话页挂上来之后画在**消息列表第一行的位置**（同一条宽度规则）——页面从磁盘读到这句话的那一拍
- * 原位换成读到的那一份，这句话不会上下跳。会话页还没挂上来（主智能体还没有会话号）时自己撑一列。 */
-function LeadFirstMessageEcho({ text, inList = false }: { text: string; inList?: boolean }) {
-  const bubble = (
-    <div data-lead-first-message="">
-      <UserBubble text={text} />
-    </div>
-  );
-  if (inList) return bubble;
-  return <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4 py-3">{bubble}</div>;
-}
 
 export function LeadConversation({
   taskId,

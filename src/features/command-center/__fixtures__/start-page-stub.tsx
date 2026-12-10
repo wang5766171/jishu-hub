@@ -7,7 +7,7 @@
  * 外面没准备好时不发 / 附件说明不进任务目标）在 `components/sessions/chat-input-start-adapter.test.tsx`
  * 用真输入框测；整页的样子（真会话页 + 适配）在开发实例上量（EC-D1 ~ D3）。
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
 
 export const START_INPUT_NAME = "发起输入框";
@@ -28,14 +28,14 @@ type StubProps = {
 
 /** 页面级用例里 `@/pages/chat-page` 的替身：给了发起适配就是发起页，没给就是普通会话页（只留记号）。 */
 export function ChatPageStub(props: StubProps) {
-  const { navigateToSession, startAdapter } = props;
+  const { navigateToSession, startAdapter, startLeading } = props;
   chatPageStubProps.current = props;
   if (!startAdapter) return <div data-testid="chat-page" data-session={navigateToSession} />;
   startAdapterProbe.current = startAdapter;
-  return <StartPageStub adapter={startAdapter} />;
+  return <StartPageStub adapter={startAdapter} leading={startLeading as ReactNode | undefined} />;
 }
 
-export function StartPageStub({ adapter }: { adapter: StartComposerAdapter }) {
+export function StartPageStub({ adapter, leading }: { adapter: StartComposerAdapter; leading?: ReactNode }) {
   const [text, setText] = useState("");
   const [menu, setMenu] = useState<"none" | "chip" | "model">("none");
   // 外面说还没准备好接（候选没到齐）：能打字，发不出去。
@@ -59,7 +59,8 @@ export function StartPageStub({ adapter }: { adapter: StartComposerAdapter }) {
         send();
       }}
     >
-      <h1 data-start-composer-heading="">{adapter.heading}</h1>
+      {/* 和真会话页一致：外面给了「顶上那句话」（用户刚发出去、任务还没建出来的那一句）就画它，不画标题。 */}
+      {leading ?? <h1 data-start-composer-heading="">{adapter.heading}</h1>}
       <textarea
         aria-label={START_INPUT_NAME}
         placeholder={adapter.placeholder}

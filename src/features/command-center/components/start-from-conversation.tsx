@@ -36,6 +36,7 @@ import type { LeadWorkspace, Tier } from "../types";
 import { useCommandCenter } from "../use-command-center";
 import { useTaskStartPicks } from "../use-task-start-picks";
 import { InlineNotice } from "./inline-notice";
+import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 
 // 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
 // 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑。发起页没有别的会话可去，都是空操作。
@@ -160,6 +161,10 @@ export function StartFromConversation() {
   const { startTaskFromConversation } = cc;
   // 正在建：这段时间外面不能发（按一下回车建到一半、再按一下会建出第二个任务——首轮评审 B P1-1）。
   const [starting, setStarting] = useState(false);
+  // 发出去的那句话（任务还没建出来这一段画在发起页顶上，2026-12-10 反馈第 4 条）：建任务要等后端把主智能体的
+  // 会话开起来，真机上量到过 4 ~ 11 秒；这段时间输入框已经清空了，不先画出来就像「发了没反应」。
+  // 建失败时撤掉，那句话回输入框；建成了这一页就换成任务的会话，同一句话由那边接着画（交接见 lead-first-message）。
+  const [launchingText, setLaunchingText] = useState<string | null>(null);
   const submit = useCallback(
     async (message: string, details: StartComposerSubmitDetails) => {
       // 候选还没到齐就按了发送（正常走不到：外面已经把发送钮灰着）：报错，不闷着头返回——输入框会把「没报错」
@@ -170,6 +175,7 @@ export function StartFromConversation() {
       const goal = details.text.trim();
       if (!goal) throw new Error(t("commandCenter.start.needGoal"));
       setStarting(true);
+      setLaunchingText(goal);
       try {
         await startTaskFromConversation({ ...input, goal, acceptance: null }, message);
         // 建成功了才记：下次打开表单 / 发起页带出这一组；看板上打到一半的表单草稿也不要了。
@@ -177,6 +183,7 @@ export function StartFromConversation() {
         clearCreateTaskDraft();
       } finally {
         setStarting(false);
+        setLaunchingText(null);
       }
     },
     [input, startTaskFromConversation, remember, t],
@@ -298,6 +305,8 @@ export function StartFromConversation() {
             refetchNames={NO_NAMES}
             onSwitchProject={NO_SWITCH}
             startAdapter={startAdapter}
+            // 发出去的那句话顶替标题画在发起页顶上（任务还没建出来这一段）。
+            startLeading={launchingText !== null ? <LeadFirstMessageEcho text={launchingText} /> : undefined}
           />
         </div>
       </AgentContext.Provider>
