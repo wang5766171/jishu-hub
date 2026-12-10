@@ -1,0 +1,858 @@
+/**
+ * v0.10.1 第四个测试包反馈（2026-12-10）——要真实模型的那几条。用户原话、验收标准在
+ * docs/v0.10.1/需求1…/批次/批次03-反馈-第四个测试包、需求4…/批次/批次03-反馈-第四个测试包、
+ * 需求9…/批次/批次01-实施（每条的编号沿用反馈文件的 #1 ~ #13）。
+ *
+ * 覆盖什么（一律真实模型；思考类的用例要模型肯输出思考，不输出就如实跳过）：
+ * - NF-L1（需求1 #7）  AI 正在输出思考内容时往上滚，停在用户滚到的位置，不被拽回底部；
+ * - NF-L2（需求9 #6） 思考期间连发三条引导：占位一条一条出，回合结束后三条都落进会话、各一次、按先后；
+ * - NF-L3（需求9 #6） 发了两条引导之后点「停止」：引导消息自动重发并被处理（会话里有它、后面有回复），
+ *                     占位清空，不会一直「思考中」；
+ * - NF-L4（需求1 #10） 一轮长文流到一半点「停止」，上下文环不显示 0%；切走再切回读数一样；
+ * - NF-L5（需求1 #1 #2） 名字很短的项目（OA）标签里文字居中；回合在跑的固定标签没有高亮底，
+ *                     当前标签是标签条里唯一带底色的；
+ * - NF-L6（需求1 #11） 点消息里的外站链接：主窗口不跳走，右侧栏的网页面板打开它，「用默认浏览器打开」的入口在；
+ * - NF-L7（需求1 #9） 超长的用户消息折叠、末尾「查看完整消息」开「完整消息」浮层能看全能关；
+ *                     待发送区里的超长引导只显示 3 行，同一个浮层看全；
+ * - NF-L8（需求4 #3 #4） 在会话里发起任务：那句话发出去就显示、中途不消失；方案卡片落地就出现，
+ *                     会话页没有被重新挂载；切走再回来卡片还在、这句话只出现一次；
+ * - NF-L9（需求4 #12） 右键取消一条没结束的任务，再右键删除它（删除前要确认，删完列表和档案里都没有了）；
+ * - NF-L10（需求4 #5） 内置智能体执行一步：结果是经「上报步骤结果」的工具报上来的，步骤照常做完。
+ *
+ * 操作和用户一样：输入 → 回车（进待发送区）→ 点这一行上的「引导」；滚轮滚在消息区的留白上。
+ * 判定以会话落盘为准（ctx.truth）；滚动位置和占位是只读采样。
+ * 纪律同 conversation.mjs：每块自己建会话、自己等回合结束；测试建的会话留着（--keep）。
+ * NF-L5 要已构建的 jishu-cli（用真实命令把一个名叫 OA 的目录登记成项目），没有就如实跳过。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
+import {
+  CLI_SKIP,
+  cliAvailable,
+  openProjectViaPlus,
+  registerDisposableProject,
+  restoreTabsAfterPlus,
+} from "./common-v0100.mjs";
+import {
+  ccPage,
+  ccRestore,
+  createTask,
+  ensureNotAutoRun,
+  ENDED,
+  listTasks,
+  newTaskButton,
+  nonce,
+  openCommand,
+  prepareProjects,
+  showBoard,
+  showChat,
+  startPage,
+  starter,
+  starterInput,
+  taskRow,
+  timeline,
+  waitTask,
+} from "./command-center.mjs";
+import { finishTask, getTask, leadConv } from "./seventh-feedback.mjs";
+
+/** 右键菜单里的几项：文字、是不是灰的。 */
+async function menuItems(page) {
+  const menu = page.locator('[role="menu"]').last();
+  await expect(menu).toBeVisible({ timeout: 5000 });
+  return menu.locator('[role="menuitem"]').evaluateAll((els) =>
+    els.map((el) => ({
+      text: (el.textContent || "").replace(/\s+/g, " ").trim(),
+      disabled: el.getAttribute("aria-disabled") === "true" || el.hasAttribute("data-disabled"),
+    })),
+  );
+}
+
+const LONG_ASK = "请写一篇约 2500 字、分 10 个小标题的长文，介绍「软件架构演进史」。直接输出正文，不要问问题。";
+const THINK_ASK = "请先进行深入、完整的思考（把推理过程想完整，不要跳步），再写一篇约 1500 字、分 8 个小标题的文章，介绍「分布式系统里的一致性模型」。直接输出正文。";
+
+/** 新建一个测试会话（记数，供运行报告披露副作用）。 */
+async function begin(ctx) {
+  await ctx.app.ensureWorkspace();
+  await ctx.app.closeGuideCards();
+  await ctx.app.newConversation();
+  ctx.state.sessionsCreated += 1;
+  ctx.since = Date.now();
+}
+
+/** 发出消息并确认回合真的启动；没启动 = 模型不可用 → 跳过。 */
+async function sendTurn(ctx, text) {
+  const { app, page } = ctx;
+  if (ctx.state.modelOk === false) ctx.skip("模型不可用（本轮已判定：发送后回合未启动）");
+  await app.send(text);
+  const started = await page.locator('button[title="停止"]').first().waitFor({ state: "visible", timeout: 15000 }).then(() => true, () => false);
+  if (!started) {
+    ctx.state.modelOk = false;
+    ctx.skip("模型不可用：发送后 15 秒内回合未启动（请检查模型配置 / 网络）");
+  }
+  ctx.state.modelOk = true;
+}
+
+async function finishTurn(ctx, { turnBudget = 120000, idleBudget = 120000 } = {}) {
+  const turn = await ctx.app.waitTurn({ budgetMs: turnBudget });
+  const idle = await ctx.app.waitIdle(4000, idleBudget);
+  if (!turn.done || !idle.idle) throw new Error("回合未在时限内结束");
+  return turn;
+}
+
+/** 消息区现状（只读）：回合在不在跑、思考块在不在、消息区滚动位置、滚轮该落的位置。 */
+async function scrollState(page) {
+  return page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    const think = q('[class*="message-thinking-bg"]');
+    const col = q(".message-stream > div.mx-auto");
+    let sc = col ? col.parentElement : null;
+    while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+    const rect = sc ? sc.getBoundingClientRect() : null;
+    return {
+      stop: !!q('button[title="停止"]:not([disabled])'),
+      thinkLen: think ? (think.textContent || "").length : 0,
+      textLen: (q(".message-stream")?.textContent || "").length,
+      // 离底距离 = 还能往下滚多少；0 就是在底部
+      fromBottom: sc ? sc.scrollHeight - sc.scrollTop - sc.clientHeight : null,
+      wheelAt: rect ? { x: Math.round(rect.left + 14), y: Math.round(rect.top + rect.height / 2) } : null,
+    };
+  });
+}
+
+/** 等思考块出现（模型肯输出思考才有）；超时返回 false。 */
+async function waitThinking(ctx, timeoutMs = 40000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const s = await scrollState(ctx.page);
+    if (s.thinkLen > 0) return true;
+    if (!s.stop) return false;
+    await ctx.app.sleep(200);
+  }
+  return false;
+}
+
+/** 带「已引导」标记的占位，连文字一起（流内已注入的那条标「流内」）。 */
+async function pendingSteers(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("span")]
+      .filter((s) => (s.textContent || "").trim() === "已引导")
+      .map((b) => {
+        const wrap = b.closest('[data-user-message="true"]');
+        return (wrap ? "" : "流内：") + (wrap?.textContent || "已引导").replace("用户", "").replace("已引导", "").trim();
+      }),
+  );
+}
+
+/** 像用户一样发一条引导：输入 → 回车（进待发送区）→ 点这一行上的「引导」。 */
+async function steer(ctx, text) {
+  const { app, page } = ctx;
+  await app.type(text);
+  await app.composer().press("Enter");
+  const row = page.locator('div[class*="bg-amber-500/5"]').last();
+  await expect(row).toBeVisible({ timeout: 5000 });
+  await row.getByRole("button", { name: "引导", exact: true }).click();
+}
+
+/** 等某条引导的占位出现（最多 waitMs）；返回等到的占位清单。 */
+async function waitPending(ctx, wanted, waitMs = 5000) {
+  const end = Date.now() + waitMs;
+  let seen = [];
+  while (Date.now() < end) {
+    seen = await pendingSteers(ctx.page);
+    if (wanted.every((w) => seen.some((p) => p.includes(w)))) return seen;
+    await ctx.app.sleep(150);
+  }
+  return seen;
+}
+
+async function stopTurn(ctx) {
+  const { page } = ctx;
+  if (await ctx.app.turnActive()) {
+    await page.locator('button[title="停止"]:not([disabled])').first().click({ timeout: 5000 }).catch(() => {});
+    await ctx.app.sleep(1500);
+  }
+}
+
+async function ringTitle(page) {
+  return page.evaluate(() => document.querySelector('button[title^="上下文已用"]')?.getAttribute("title") ?? null);
+}
+
+/** 一条引导文字在会话落盘的 user 行里出现几次（行文字截到 40 字，所以拿开头一段去对）。 */
+function userRowCounts(timeline, texts) {
+  return texts.map((t) => {
+    const head = t.slice(0, 10);
+    return timeline.filter((row) => row.role === "user" && row.text.includes(head)).length;
+  });
+}
+
+export const ninthFeedbackLiveCases = [
+  {
+    id: "NF-L1",
+    name: "AI 输出思考内容时往上滚，停在滚到的位置，不被拽回底部",
+    feature: "消息区 · 流式输出时的贴底跟随（反馈 #7）",
+    steps: "新对话 → 一轮长回答（留出可以往上滚的历史）→ 再发一轮「先深入思考再写长文」→ 等思考块出现 → 在消息区的留白处往上滚 1200px，2.5 秒里每 100ms 量一次离底距离 → 回到底部，再连滚三格（300px）量一次 → 停掉这一轮",
+    expect: "两次上滚之后视图都停在用户滚到的位置：2.5 秒里没有任何一次回到离底 2px 以内（改前是 100 ~ 240ms 之后被拽回底部）",
+    needs: "model",
+    timeoutMs: 300000,
+    restore: async (ctx) => stopTurn(ctx),
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await begin(ctx);
+      await sendTurn(ctx, LONG_ASK);
+      await finishTurn(ctx, { turnBudget: 180000 });
+      await sendTurn(ctx, THINK_ASK);
+      if (!(await waitThinking(ctx))) ctx.skip("模型这一次没有输出思考内容（20 ~ 40 秒内没出现思考块），这条没量到");
+      await app.sleep(2500);
+
+      /** 从底部往上滚 dy，然后量 2.5 秒：返回每个采样时刻的离底距离（px）。 */
+      const scrollUpAndWatch = async (dy) => {
+        const before = await scrollState(page);
+        if (!before.stop) return { skipped: "回合已经结束，量不到流式期间" };
+        await page.mouse.move(before.wheelAt.x, before.wheelAt.y);
+        await page.mouse.wheel(0, 20000);
+        await app.sleep(600);
+        await page.mouse.wheel(0, dy);
+        const samples = [];
+        for (let i = 0; i < 25; i++) {
+          await app.sleep(100);
+          const s = await scrollState(page);
+          samples.push(Math.round(s.fromBottom));
+        }
+        return { scrolled: dy, samples, stillStreaming: (await scrollState(page)).stop };
+      };
+      const big = await scrollUpAndWatch(-1200);
+      const small = await scrollUpAndWatch(-300);
+      await ctx.shot("NF-L1-思考时上滚之后");
+      const bad = [];
+      const runs = /** @type {[string, { skipped?: string; samples: number[]; stillStreaming: boolean }][]} */ ([
+        ["上滚 1200px", big],
+        ["连滚三格", small],
+      ]);
+      for (const [label, r] of runs) {
+        if (r.skipped) {
+          bad.push(`${label}：${r.skipped}`);
+          continue;
+        }
+        // 头两个采样是滚动落定本身，从第 3 个起算
+        const later = r.samples.slice(2);
+        if (later.some((d) => d <= 2)) bad.push(`${label}：上滚之后被拽回了底部（离底距离：${r.samples.join(",")}）`);
+        if (!r.stillStreaming) ctx.warn(`${label}：量到后面回合已经结束，后半段采样说明的不是流式期间`);
+      }
+      if (bad.length) throw new Error(bad.join("；"));
+      return { "上滚 1200px": big, "连滚三格": small };
+    },
+  },
+  {
+    id: "NF-L2",
+    name: "思考期间连发三条引导：占位逐条出现，回合结束后三条都落进会话、各一次、按先后",
+    feature: "引导消息 · 回合结束时不再丢中间那条（反馈 #6 之 1）",
+    steps: "新对话 → 一轮长回答 → 「先深入思考再写长文」→ 等思考块出现 → 依次发三条引导（每条核占位多了一个、文字对得上）→ 等回合结束 → 以会话落盘为准核三条各出现一次、先后顺序对",
+    expect: "占位 1 → 2 → 3；落盘里三条引导各出现一次、按发送的先后；改前是中间那条消失",
+    needs: "model",
+    timeoutMs: 480000,
+    restore: async (ctx) => stopTurn(ctx),
+    run: async (ctx) => {
+      const { app } = ctx;
+      await begin(ctx);
+      await sendTurn(ctx, LONG_ASK);
+      await finishTurn(ctx, { turnBudget: 180000 });
+      await sendTurn(ctx, THINK_ASK);
+      if (!(await waitThinking(ctx))) ctx.skip("模型这一次没有输出思考内容，这条没量到");
+      const marks = ["引导甲", "引导乙", "引导丙"];
+      const seen = [];
+      for (const mark of marks) {
+        await steer(ctx, `${mark}：在回答最前面加一行「收到${mark}」。`);
+        seen.push(await waitPending(ctx, [mark]));
+      }
+      await ctx.shot("NF-L2-思考时发了三条引导");
+      const bad = [];
+      seen.forEach((pending, i) => {
+        if (!pending.some((p) => p.endsWith(marks[i]))) bad.push(`第 ${i + 1} 条（${marks[i]}）的占位没有出现：${JSON.stringify(pending)}`);
+      });
+      // 回合可能自己接着起了后续轮（剩下的引导被补投 / 重发），一律等它彻底停
+      await app.waitTurn({ budgetMs: 360000 });
+      await app.waitIdle(6000, 360000);
+      const truth = await ctx.truth(ctx.since);
+      if (!truth) throw new Error("读不到这条会话的落盘内容");
+      const counts = userRowCounts(truth.timeline, marks);
+      const positions = marks.map((mark) => truth.timeline.findIndex((row) => row.role === "user" && row.text.includes(mark)));
+      if (counts.some((n) => n !== 1)) bad.push(`落盘里三条引导出现的次数是 ${counts.join(" / ")}（应各 1 次）`);
+      if (positions.some((p) => p < 0) || !(positions[0] < positions[1] && positions[1] < positions[2])) bad.push(`落盘里的先后不对：${JSON.stringify(positions)}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 占位: seen, 落盘出现次数: counts, 落盘位置: positions };
+    },
+  },
+  {
+    id: "NF-L3",
+    name: "发了两条引导之后点「停止」：引导消息自动重发并被处理",
+    feature: "引导消息 · 停止之后的收口（反馈 #6 之 2）",
+    steps: "新对话 → 一轮长回答 → 「先深入思考再写长文」→ 等思考块出现 → 连发两条引导 → 点「停止」→ 最多等 150 秒：占位清空、会话落盘里有这两条引导、后面跟着助手的回复、回合最终停得下来",
+    expect: "停止之后两条引导都没有消失：落盘的 user 行里有它们（各出现一次），之后有助手回复；占位清空；最后停止钮不在（不会一直「思考中」）。改前是占位挂 20 秒没人处理",
+    needs: "model",
+    timeoutMs: 420000,
+    restore: async (ctx) => stopTurn(ctx),
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await begin(ctx);
+      await sendTurn(ctx, LONG_ASK);
+      await finishTurn(ctx, { turnBudget: 180000 });
+      await sendTurn(ctx, THINK_ASK);
+      if (!(await waitThinking(ctx))) ctx.skip("模型这一次没有输出思考内容，这条没量到");
+      const marks = ["引导丁", "引导戊"];
+      await steer(ctx, `${marks[0]}：在回答最前面加一行「收到${marks[0]}」。`);
+      await waitPending(ctx, [marks[0]]);
+      await steer(ctx, `${marks[1]}：在回答最前面加一行「收到${marks[1]}」。`);
+      await waitPending(ctx, [marks[0], marks[1]]);
+      await page.locator('button[title="停止"]:not([disabled])').first().click();
+      await ctx.shot("NF-L3-点停止之后");
+
+      // 等它被处理：占位清空，并且落盘里两条引导后面有助手回复
+      const deadline = Date.now() + 150000;
+      let truth = null;
+      let answered = false;
+      while (Date.now() < deadline) {
+        await app.sleep(1500);
+        truth = await ctx.truth(ctx.since);
+        const last = truth ? Math.max(...marks.map((m) => truth.timeline.findLastIndex((row) => row.role === "user" && row.text.includes(m)))) : -1;
+        answered = last >= 0 && truth.timeline.slice(last + 1).some((row) => row.role === "assistant");
+        if (answered && (await pendingSteers(page)).length === 0 && !(await app.turnActive())) break;
+      }
+      await app.waitIdle(5000, 180000);
+      truth = await ctx.truth(ctx.since);
+      const counts = userRowCounts(truth?.timeline ?? [], marks);
+      const lastUser = truth ? Math.max(...marks.map((m) => truth.timeline.findLastIndex((row) => row.role === "user" && row.text.includes(m)))) : -1;
+      const replyAfter = truth && lastUser >= 0 ? truth.timeline.slice(lastUser + 1).find((row) => row.role === "assistant")?.text ?? null : null;
+      const pendingAfter = await pendingSteers(page);
+      const stillRunning = await app.turnActive();
+      const bad = [];
+      if (counts.some((n) => n !== 1)) bad.push(`停止之后落盘里两条引导出现的次数是 ${counts.join(" / ")}（应各 1 次）`);
+      if (!replyAfter) bad.push("落盘里这两条引导后面没有助手的回复（没有被处理）");
+      if (pendingAfter.length > 0) bad.push(`处理完之后还留着 ${pendingAfter.length} 个「已引导」占位`);
+      if (stillRunning) bad.push("回合一直没停下来（停止钮还在）");
+      await ctx.shot("NF-L3-被处理之后");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 落盘出现次数: counts, 引导后面的回复: replyAfter, 占位: pendingAfter.length };
+    },
+  },
+  {
+    id: "NF-L4",
+    name: "一轮长文流到一半点「停止」，上下文环不显示 0%",
+    feature: "上下文环 · 中止的回合不报「窗口 − 0」（反馈 #10）",
+    steps: "新对话 → 发一轮长文 → 等正文流出来（消息区文字超过 600 字）→ 点「停止」→ 3 秒后读环 → 切到别的会话再切回来，再读环",
+    expect: "停止之后环要么不画（这条会话还没有可报的用量），要么读数大于 0%；不能是「上下文已用 0%」。切走再切回读数一样。改前是立刻变成 0% 且一直是 0%",
+    needs: "model",
+    timeoutMs: 240000,
+    restore: async (ctx) => stopTurn(ctx),
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await begin(ctx);
+      await sendTurn(ctx, LONG_ASK);
+      const end = Date.now() + 60000;
+      while (Date.now() < end) {
+        const s = await scrollState(page);
+        if (s.textLen > 600) break;
+        if (!s.stop) ctx.skip("这一轮流得太快，没等到正文超过 600 字就结束了，这条没量到");
+        await app.sleep(300);
+      }
+      const during = await ringTitle(page);
+      await page.locator('button[title="停止"]:not([disabled])').first().click();
+      await app.sleep(3000);
+      const afterStop = await ringTitle(page);
+      await ctx.shot("NF-L4-点停止之后的环");
+      const title = (await app.sessionHeader())?.title;
+      const other = title ? (await app.listSessionTitles(8)).find((t) => t !== title) : null;
+      let afterBack = null;
+      if (title && other) {
+        await app.openSession({ title: other });
+        await app.openSession({ title });
+        await app.sleep(1500);
+        afterBack = await ringTitle(page);
+      }
+      const percent = (t) => (t ? Number((t.match(/(\d+)%/) ?? [])[1] ?? NaN) : null);
+      const bad = [];
+      if (afterStop !== null && !(percent(afterStop) > 0)) bad.push(`停止之后环显示「${afterStop}」`);
+      if (afterBack !== null && afterBack !== afterStop) bad.push(`切走再切回，环从「${afterStop}」变成了「${afterBack}」`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 流式中: during, 停止后: afterStop, 切回来: afterBack };
+    },
+  },
+  {
+    id: "NF-L5",
+    name: "短名项目的标签文字居中；回合在跑的固定标签没有高亮底",
+    feature: "标题栏项目标签（反馈 #1、#2）",
+    steps: "在当前项目里发一轮长回答（让它处在「回合在跑」）→ 用真实命令把一个名叫 OA 的目录登记成项目 → 经标题栏「+」把 OA 开成当前标签 → 量 OA 标签里那两个字的中心和标签的中心 → 等原来那个项目的固定标签亮起蓝点 → 读它的底色和当前标签的底色 → 收尾：回到原来的项目、关掉 OA 的标签、停掉那一轮",
+    expect: "OA 标签（当前标签）里文字的中心和标签中心相差不超过 1.5px；回合在跑的固定标签没有铺底色（透明）、蓝点还在；当前标签有底色——标签条里只有它带底色",
+    needs: "model",
+    timeoutMs: 300000,
+    restore: async (ctx) => {
+      await stopTurn(ctx);
+      try {
+        return await restoreTabsAfterPlus(ctx);
+      } catch (e) {
+        ctx.warn(`标签没收回去：${e?.message || e}`);
+        return "标签没收回原样";
+      }
+    },
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      if (!cliAvailable()) ctx.skip(CLI_SKIP);
+      await app.ensureWorkspace();
+      const home = await app.currentProjectName();
+      if (!home) ctx.skip("读不到当前项目");
+      await begin(ctx);
+      await sendTurn(ctx, LONG_ASK);
+
+      // 短名项目：目录就叫 OA（真实命令往里面发一条消息，产品的项目扫描就认得它）
+      const dir = path.join(process.env.JISHU_E2E_PROJECTS_DIR || path.join(os.homedir(), ".jishu-hub-e2e-projects"), "OA");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "README.md"), "# OA\n\n自动化测试登记的短名项目（量标签文字居中的那一条）。\n");
+      await registerDisposableProject(ctx, { name: "OA", dir }, { what: "短名标签用例" });
+      await openProjectViaPlus(ctx, "OA");
+
+      /** 标签条上的每个标签：名字、是不是当前标签、灯、标签中心、文字（字形本身）的中心、底色。 */
+      const measureTabs = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll("[data-project-tab]")].map((tab) => {
+            const text = tab.querySelector("span.truncate");
+            const rect = tab.getBoundingClientRect();
+            // 文字的那一层 span 是撑满的，量它没有意义——量字形本身
+            let textCenterX = null;
+            if (text && text.firstChild) {
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              const tr = range.getBoundingClientRect();
+              textCenterX = tr.width > 0 ? tr.left + tr.width / 2 : null;
+            }
+            return {
+              name: (text?.textContent || "").trim(),
+              current: !tab.hasAttribute("draggable"),
+              light: tab.getAttribute("data-light"),
+              tabCenterX: rect.left + rect.width / 2,
+              textCenterX,
+              width: Math.round(rect.width * 10) / 10,
+              background: getComputedStyle(tab).backgroundColor,
+            };
+          }),
+        );
+      // 「回合在跑」由后端轮询报上来，等它亮
+      let tabs = [];
+      for (let i = 0; i < 40; i++) {
+        tabs = await measureTabs();
+        if (tabs.some((t) => t.name === home && t.light === "running")) break;
+        await app.sleep(500);
+      }
+      await ctx.shot("NF-L5-短名标签与进行中的固定标签");
+      const oa = tabs.find((t) => t.name === "OA");
+      const running = tabs.find((t) => t.name === home);
+      const bad = [];
+      if (!oa || !oa.current) bad.push(`没找到作为当前标签的 OA：${JSON.stringify(tabs.map((t) => [t.name, t.current]))}`);
+      if (oa?.textCenterX == null || oa?.tabCenterX == null) bad.push("量不到 OA 标签里文字的位置");
+      else if (Math.abs(oa.textCenterX - oa.tabCenterX) > 1.5) bad.push(`OA 的文字中心和标签中心差了 ${Math.round(Math.abs(oa.textCenterX - oa.tabCenterX) * 10) / 10}px`);
+      if (!running) bad.push(`标签条上没有原来那个项目「${home}」的固定标签`);
+      if (running && running.light !== "running") bad.push(`「${home}」的标签没有亮起进行中的蓝点（灯：${running.light}）`);
+      const painted = (bg) => bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent";
+      if (running && painted(running.background)) bad.push(`回合在跑的固定标签铺了底色 ${running.background}`);
+      if (oa && !painted(oa.background)) bad.push(`当前标签（OA）没有底色 ${oa.background}`);
+      const paintedTabs = tabs.filter((t) => painted(t.background));
+      if (paintedTabs.length !== 1) bad.push(`标签条里带底色的标签有 ${paintedTabs.length} 个（应只有当前标签）：${JSON.stringify(paintedTabs.map((t) => t.name))}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        OA: { 标签中心: Math.round(oa.tabCenterX * 10) / 10, 文字中心: Math.round(oa.textCenterX * 10) / 10, 标签宽: oa.width },
+        进行中的固定标签: { 灯: running.light, 底色: running.background },
+        当前标签底色: oa.background,
+      };
+    },
+  },
+  {
+    id: "NF-L6",
+    name: "点消息里的外站链接：主窗口不跳走，右侧栏的网页面板打开它",
+    feature: "外站链接的落点（反馈 #11）",
+    steps: "新对话 → 让模型在回复里只写一个指向 https://example.com/ 的链接 → 等链接出来 → 记下主窗口地址 → 点它 → 右侧栏出现网页面板，里面的网页框架地址是这个链接 → 主窗口地址没变 → 面板头上有「用默认浏览器打开」的入口 → 收起面板，输入框还在",
+    expect: "点了链接之后主窗口地址不变；右侧栏的网页面板开着、框架地址是那个链接；「用默认浏览器打开」的入口在（不点它——点了会在桌面上弹出浏览器，那条路由组件用例盯）；收起之后会话照常能用",
+    needs: "model",
+    timeoutMs: 180000,
+    restore: async (ctx) => stopTurn(ctx),
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      const target = "https://example.com/";
+      await begin(ctx);
+      await sendTurn(ctx, `请在回复里只写一个 Markdown 链接，链接文字是「示例站点」，地址是 ${target} ，不要加别的文字。`);
+      const link = page.locator(`.message-stream a[href="${target}"]`).first();
+      await link.waitFor({ state: "visible", timeout: 60000 }).catch(() => null);
+      if (!(await link.count())) ctx.skip("模型没有按要求给出这个链接，这条没量到");
+      const before = await page.evaluate(() => window.location.href);
+      await link.click();
+      const panel = page.locator("[data-web-panel]");
+      await expect(panel).toBeVisible({ timeout: 8000 });
+      const src = await panel.locator("iframe").getAttribute("src");
+      const after = await page.evaluate(() => window.location.href);
+      const external = panel.locator("[data-web-panel-open-external]");
+      await expect(external).toBeVisible({ timeout: 5000 });
+      const entryTitle = await external.getAttribute("title");
+      await ctx.shot("NF-L6-链接在右侧栏打开");
+      await panel.locator("[data-right-sidebar-collapse]").click();
+      await expect(panel).toHaveCount(0, { timeout: 5000 });
+      await expect(app.composer()).toBeVisible({ timeout: 5000 });
+      const bad = [];
+      if (after !== before) bad.push(`主窗口地址从 ${before} 变成了 ${after}`);
+      if (src !== target) bad.push(`网页面板里的地址是 ${src}（应为 ${target}）`);
+      if (!entryTitle || !/默认浏览器/.test(entryTitle)) bad.push(`「用默认浏览器打开」这个入口的文字不对：${entryTitle}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 主窗口地址: after, 面板里的地址: src, 入口: entryTitle };
+    },
+  },
+  {
+    id: "NF-L7",
+    name: "超长的用户消息折叠、「完整消息」浮层能看全能关；待发送区里的超长消息只显示 3 行",
+    feature: "用户气泡与待发送引导区的折叠（反馈 #9）",
+    steps: "新对话 → 发一条 40 行的长消息（让它逐行回答，回合会持续一会儿）→ 发出去之后：这条气泡是折叠的，限高不超过 4 行半，末尾有「查看完整消息」→ 点它弹出「完整消息」浮层，正文里有最后一行 → 用右上角的关闭钮关掉，气泡还是折叠的 → 回合还在跑的时候往待发送区再放一条 40 行的：只显示 3 行（限高不超过 3 行半），有同一个入口 → 点开浮层、按 Esc 关掉 → 删掉这条待发送的 → 停掉回合",
+    expect: "长消息气泡折叠、入口在、限高约 4 行；浮层标题是「完整消息」、正文完整；关掉之后气泡仍折叠；不超长的消息没有入口；待发送区的长消息折叠到 3 行、同一个浮层能看全",
+    needs: "model",
+    timeoutMs: 240000,
+    restore: async (ctx) => {
+      for (let i = 0; i < 4 && (await ctx.page.locator('div[class*="bg-amber-500/5"]').count()); i++) {
+        await ctx.page.locator('div[class*="bg-amber-500/5"]').first().locator('button[title="删除"]').click().catch(() => {});
+        await ctx.app.sleep(250);
+      }
+      await stopTurn(ctx);
+    },
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      const lines = (prefix) => Array.from({ length: 40 }, (_, i) => `${prefix}第 ${i + 1} 行：这一行是用来把消息撑长的文字，没有别的意思。`).join("\n");
+      const longMessage = `${lines("甲")}\n最后一行甲：请针对上面每一行各回一句话。`;
+      const longStaged = lines("乙");
+      await begin(ctx);
+      await sendTurn(ctx, longMessage);
+
+      const dialog = () => page.locator('[role="dialog"][aria-label="完整消息"]');
+      /** 折叠容器和它的限高（按行高折成「几行」）。 */
+      const folded = (scope) =>
+        scope.evaluate((root) => {
+          const clamp = root.querySelector('[data-user-fold="folded"]');
+          if (!clamp) return null;
+          const content = clamp.firstElementChild;
+          const lineHeight = parseFloat(getComputedStyle(content).lineHeight) || parseFloat(getComputedStyle(content).fontSize) * 1.5;
+          return { heightPx: clamp.clientHeight, lines: Math.round((clamp.clientHeight / lineHeight) * 100) / 100, entry: !!root.querySelector("[data-user-fold-entry]") };
+        });
+
+      // 发出去的那条长消息：气泡折叠 + 入口
+      const bubble = page.locator(".message-stream").first();
+      await expect(bubble.locator('[data-user-fold="folded"]').first()).toBeVisible({ timeout: 15000 });
+      const bubbleFold = await folded(bubble);
+      const entriesBefore = await page.locator("[data-user-fold-entry]").count();
+      await bubble.locator("[data-user-fold-entry]").first().click();
+      await expect(dialog()).toBeVisible({ timeout: 5000 });
+      const bodyText = await dialog().locator("[data-full-message-body]").innerText();
+      await ctx.shot("NF-L7-完整消息浮层");
+      await dialog().locator('button[aria-label="关闭"]').click();
+      await expect(dialog()).toHaveCount(0, { timeout: 5000 });
+      const stillFolded = await bubble.locator('[data-user-fold="folded"]').count();
+
+      // 待发送区里的长消息（回合还在跑的时候回车才是放进待发送区）
+      const stagedRow = page.locator('div[class*="bg-amber-500/5"]').last();
+      let stagedFold = null;
+      let stagedDialogBody = null;
+      if (await app.turnActive()) {
+        await app.type(longStaged);
+        await app.composer().press("Enter");
+        await expect(stagedRow).toBeVisible({ timeout: 5000 });
+        stagedFold = await folded(stagedRow);
+        if (stagedFold?.entry) {
+          await stagedRow.locator("[data-user-fold-entry]").first().click();
+          await expect(dialog()).toBeVisible({ timeout: 5000 });
+          stagedDialogBody = await dialog().locator("[data-full-message-body]").innerText();
+          await page.keyboard.press("Escape");
+          await expect(dialog()).toHaveCount(0, { timeout: 5000 });
+        }
+        await ctx.shot("NF-L7-待发送区的长消息只显示三行");
+        await stagedRow.locator('button[title="删除"]').click().catch(() => {});
+      } else {
+        ctx.warn("量到待发送区那一步时回合已经结束，回车会直接发出去——这一步没量到");
+      }
+
+      const bad = [];
+      if (!bubbleFold) bad.push("长消息的气泡没有折叠");
+      else {
+        if (bubbleFold.lines > 4.5) bad.push(`长消息气泡的限高是 ${bubbleFold.lines} 行（应不超过 4 行半）`);
+        if (!bubbleFold.entry) bad.push("长消息气泡末尾没有「查看完整消息」");
+      }
+      if (!bodyText.includes("最后一行甲")) bad.push("「完整消息」浮层的正文里没有最后一行（看不全）");
+      if (stillFolded < 1) bad.push("关掉浮层之后气泡不再折叠");
+      if (entriesBefore !== 1) bad.push(`页面上「查看完整消息」的入口有 ${entriesBefore} 个（这一条会话里应只有那条长消息有）`);
+      if (stagedFold) {
+        if (stagedFold.lines > 3.5) bad.push(`待发送区的长消息限高是 ${stagedFold.lines} 行（应不超过 3 行半）`);
+        if (!stagedFold.entry) bad.push("待发送区的长消息没有看全的入口");
+        if (stagedDialogBody !== null && !stagedDialogBody.includes("第 40 行")) bad.push("待发送区那条在浮层里看不全");
+      }
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 气泡: bubbleFold, 浮层里有最后一行: bodyText.includes("最后一行甲"), 待发送区: stagedFold ?? "没量到" };
+    },
+  },
+  {
+    id: "NF-L8",
+    name: "在会话里发起任务：那句话发出去就显示、中途不消失；方案卡片落地就出现、切走再回来还在",
+    feature: "会话发起任务 / 方案卡片（反馈 #3、#4）",
+    steps: "「自动执行」弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车，立刻计时，看这句话多久出现在会话里 → 等方案出来（期间每 0.4 秒看一次这句话在不在、会话页有没有被重新挂载）→ 看方案卡片 → 切到看板再切回会话，卡片还在、这句话只出现一次 → 取消任务",
+    expect: "那句话发出去之后很快就显示在会话里（不等主智能体开口），整个过程中一次都不消失、也不同时出现两份，交接前后位置不跳；方案落地时会话页没有被重新挂载（不像整页刷新）；会话里有一张方案卡片；切走再回来卡片还在、这句话只出现一次",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: async (ctx) => {
+      try {
+        return await ccRestore(ctx);
+      } finally {
+        ctx.state.nfl8TaskId = null;
+      }
+    },
+    run: async (ctx) => {
+      const { app } = ctx;
+      await app.ensureWorkspace();
+      await ensureNotAutoRun(ctx);
+      const [proj] = await prepareProjects(ctx, "e2e-nfl8-");
+      const tag = nonce();
+      const goal =
+        `在项目「${proj.name}」的 docs 目录下写一份小说设定文档 novel-plan.md：一共 10 章，每章列出 3 个情节点，每个情节点 2 到 3 句话；` +
+        `只要这一个文件，不要别的。（e2e ${tag}）`;
+      await openCommand(ctx);
+      const before = new Set((await listTasks(ctx)).map((t) => t.id));
+      await newTaskButton(ctx).click();
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      const input = starterInput(ctx);
+      await expect(input).toBeEditable({ timeout: 15000 });
+      await input.fill(goal);
+      const send = starter(ctx).getByRole("button", { name: /^(发送|Send)$/ });
+      await expect(send).toBeEnabled({ timeout: 20000 });
+      const t0 = Date.now();
+      await input.press("Enter");
+
+      /** 这句话此刻在会话页签里出现几处、头一处在页面上的位置（发出去先画的那一份、页面从磁盘读出来的那一份都算）。 */
+      const textSeen = async () => {
+        const view = ccPage(ctx).locator('[data-task-view="chat"]').first();
+        if (!(await view.count())) return { hits: 0, top: null };
+        return view.evaluate((root, needle) => {
+          const nodes = [...root.querySelectorAll('[data-lead-first-message], [data-user-message="true"]')].filter((n) =>
+            (n.textContent || "").includes(needle),
+          );
+          return { hits: nodes.length, top: nodes.length ? Math.round(nodes[0].getBoundingClientRect().top) : null };
+        }, tag);
+      };
+      let firstSeenMs = null;
+      let firstTop = null;
+      for (let i = 0; i < 150 && firstSeenMs === null; i++) {
+        const seen = await textSeen();
+        if (seen.hits > 0) {
+          firstSeenMs = Date.now() - t0;
+          firstTop = seen.top;
+        } else await app.sleep(100);
+      }
+      let task = null;
+      for (let i = 0; i < 40 && !task; i++) {
+        task = (await listTasks(ctx)).find((t) => !before.has(t.id)) ?? null;
+        if (!task) await app.sleep(300);
+      }
+      if (!task) throw new Error("回车之后任务列表里没有多出任务");
+      (ctx.state.ccTasks ??= []).push(task.id);
+      ctx.state.nfl8TaskId = task.id;
+      await ctx.shot(`NF-L8-刚发起时这句话就在-${tag}`);
+
+      // 等方案出来：期间盯着这句话在不在、会话页有没有被重新挂载
+      const conv = leadConv(ctx);
+      let marked = false;
+      let markKept = true;
+      let gaps = 0;
+      let doubles = 0;
+      let samples = 0;
+      let detail = await getTask(ctx, task.id);
+      const deadline = Date.now() + 300000;
+      while (Date.now() < deadline && !(detail.steps.length > 0 && detail.task.status !== "dispatching")) {
+        samples += 1;
+        if (firstSeenMs !== null) {
+          // 只读采样：这句话一处都没有 = 空了一下；两处同时有 = 重复。交接应落在同一次渲染里，两种都不该出现。
+          const seen = await textSeen();
+          if (seen.hits === 0) gaps += 1;
+          if (seen.hits > 1) doubles += 1;
+        }
+        if (!marked) {
+          // 在会话页里面最外层的那个节点上做个记号：页面被重新挂载，记号就没了
+          marked = await conv
+            .evaluate((el) => {
+              const child = el.firstElementChild;
+              if (!child) return false;
+              child.setAttribute("data-nfl8-mark", "1");
+              return true;
+            })
+            .catch(() => false);
+        } else if (markKept) {
+          markKept = await conv.evaluate((el) => !!el.querySelector("[data-nfl8-mark]")).catch(() => false);
+        }
+        await app.sleep(400);
+        detail = await getTask(ctx, task.id);
+      }
+      if (!detail.steps.length) throw new Error(`等了 5 分钟方案没出来：${detail.task.status}`);
+      const card = conv.locator('[data-plan-card][data-plan-card-latest="true"]');
+      await expect(card).toBeVisible({ timeout: 15000 });
+      const echoGone = (await ccPage(ctx).locator("[data-lead-first-message]").count()) === 0;
+      const countText = () =>
+        conv.evaluate((root, needle) => [...root.querySelectorAll('[data-user-message="true"]')].filter((n) => (n.textContent || "").includes(needle)).length, tag);
+      const userHits = await countText();
+      // 交接前后这句话的头一处在页面上的位置：先画的那一份摘掉、读到的那一份画出来，不该让这句话上下跳。
+      const afterTop = (await textSeen()).top;
+      await ctx.shot(`NF-L8-方案卡片在会话里-${tag}`);
+
+      // 切到看板再切回会话
+      await showBoard(ctx);
+      await showChat(ctx);
+      await expect(conv.locator('[data-plan-card][data-plan-card-latest="true"]')).toBeVisible({ timeout: 20000 });
+      const userHitsAfter = await countText();
+      await ctx.shot(`NF-L8-切回来卡片还在-${tag}`);
+      await finishTask(ctx, task.id);
+
+      const bad = [];
+      if (firstSeenMs === null) bad.push("回车之后 15 秒内，这句话都没有出现在会话里");
+      else if (firstSeenMs > 8000) bad.push(`这句话等了 ${firstSeenMs} 毫秒才出现（应发出去就显示）`);
+      if (gaps > 0) bad.push(`等方案期间这句话消失了 ${gaps} 次（共看了 ${samples} 次）`);
+      if (doubles > 0) bad.push(`等方案期间这句话同时出现了两份（${doubles} 次，共看了 ${samples} 次）`);
+      if (firstTop !== null && afterTop !== null && Math.abs(afterTop - firstTop) > 40)
+        bad.push(`交接前后这句话的位置跳了 ${afterTop - firstTop} 像素（先画的在 ${firstTop}，读到的在 ${afterTop}）`);
+      if (marked && !markKept) bad.push("方案出来前后，会话页被重新挂载过（整页刷新的样子）");
+      if (!echoGone) bad.push("页面读到的消息里已经有这句话，发出去先画的那一份还没摘掉（会重复）");
+      if (userHits !== 1) bad.push(`会话里这句话出现了 ${userHits} 次（应 1 次）`);
+      if (userHitsAfter !== 1) bad.push(`切走再回来，这句话出现了 ${userHitsAfter} 次（应 1 次）`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        任务: task.id.slice(0, 8),
+        这句话多久出现: firstSeenMs,
+        "等方案期间": {
+          看了几次: samples,
+          消失了几次: gaps,
+          同时两份的次数: doubles,
+          这句话的位置: { 先画的: firstTop, 读到的: afterTop },
+          会话页重新挂载过: marked ? !markKept : "没标上，没量到",
+        },
+        方案步骤: detail.steps.map((s) => s.title.slice(0, 24)),
+        收尾: "已取消任务（数据留着）",
+      };
+    },
+  },
+  {
+    id: "NF-L9",
+    name: "右键取消一条没结束的任务，再右键删除它（删除前要确认，删完列表和档案里都没有了）",
+    feature: "任务列表的右键菜单（反馈 #12）",
+    steps: "经表单建一个任务（不自动执行）→ 等方案出来、任务停在待确认方案 → 右键它：「删除任务」是灰的、「取消任务」可以点 → 点取消，读回已取消 → 再右键：「删除任务」可以点了 → 点删除 → 弹出确认 → 确认 → 这条任务从列表里消失、档案里也查不到",
+    expect: "没结束的任务不能直接删（菜单项灰的、写着要先取消）；取消之后变成可删除；删除有二次确认；确认后列表和档案里都没有它了",
+    needs: "model",
+    timeoutMs: 600000,
+    restore: async (ctx) => ccRestore(ctx),
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const tag = nonce();
+      const task = await createTask(ctx, {
+        goal: `只在项目根目录下建一个空文件 e2e-nfl9-${tag}.txt，别的什么都不做。`,
+        scope: [],
+        tier: "全托管",
+        autoRun: false,
+      });
+      (ctx.state.ccTasks ??= []).push(task.id);
+      const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs: 300000, stepMs: 1000 });
+      if (planned.timedOut || planned.detail.task.status !== "confirming") {
+        ctx.skip(`方案没落地或任务状态是「${planned.detail.task.status}」，造不出「没结束、也没在跑」的任务`);
+      }
+
+      // 没结束：删除是灰的、取消可以点
+      await taskRow(ctx, task.id).click({ button: "right" });
+      let items = await menuItems(page);
+      await ctx.shot(`NF-L9-没结束任务的右键菜单-${tag}`);
+      const cancel1 = items.find((i) => i.text.startsWith("取消任务"));
+      const del1 = items.find((i) => i.text.startsWith("删除任务"));
+      const bad = [];
+      if (!cancel1 || cancel1.disabled) bad.push(`没结束的任务，「取消任务」不可以点：${JSON.stringify(items)}`);
+      if (!del1 || !del1.disabled) bad.push(`没结束的任务，「删除任务」居然可以点：${JSON.stringify(items)}`);
+      else if (!del1.text.includes("要先取消")) bad.push(`「删除任务」灰了但没写要先取消：「${del1.text}」`);
+      if (bad.length) throw new Error(bad.join("；"));
+      await page.getByRole("menuitem", { name: /^取消任务/ }).click();
+      await expect
+        .poll(async () => (await getTask(ctx, task.id).catch(() => null))?.task.status ?? null, { timeout: 20000 })
+        .toBe("cancelled");
+
+      // 已取消：取消是灰的、删除可以点
+      await taskRow(ctx, task.id).click({ button: "right" });
+      items = await menuItems(page);
+      const bad2 = [];
+      const cancel2 = items.find((i) => i.text.startsWith("取消任务"));
+      const del2 = items.find((i) => i.text.startsWith("删除任务"));
+      if (!cancel2 || !cancel2.disabled) bad2.push(`已取消的任务，「取消任务」居然还可以点：${JSON.stringify(items)}`);
+      if (!del2 || del2.disabled) bad2.push(`已取消的任务，「删除任务」不可以点：${JSON.stringify(items)}`);
+      if (bad2.length) throw new Error(bad2.join("；"));
+      await page.getByRole("menuitem", { name: /^删除任务/ }).click();
+      const confirm = page.getByRole("dialog").filter({ hasText: "删除这个任务" }).last();
+      await expect(confirm).toBeVisible({ timeout: 5000 });
+      await ctx.shot(`NF-L9-删除前的确认-${tag}`);
+      await confirm.getByRole("button", { name: /^删除$/ }).click();
+      await expect
+        .poll(async () => (await listTasks(ctx)).some((t) => t.id === task.id), { timeout: 10000 })
+        .toBe(false);
+      const archived = await getTask(ctx, task.id).then(
+        (d) => (d && d.task ? "档案里还查得到" : null),
+        () => null,
+      );
+      await ctx.shot(`NF-L9-删掉之后-${tag}`);
+      if (archived) throw new Error(archived);
+      ctx.state.ccTasks = (ctx.state.ccTasks ?? []).filter((id) => id !== task.id);
+      return { 任务: task.id.slice(0, 8), 取消前菜单: items.map((i) => `${i.text}（${i.disabled ? "灰" : "可点"}）`), 确认弹窗: "有", 删之后: "列表和档案里都没有了" };
+    },
+  },
+  {
+    id: "NF-L10",
+    name: "内置智能体执行一步：结果是经工具上报的，步骤照常做完",
+    feature: "执行者结果的上报通道（反馈 #5）",
+    steps: "经表单建一个任务（执行者是内置智能体、勾自动执行）：在一次性项目的根目录下建一个空文件 → 等任务做完 → 看这一步会话的落盘记录：有没有调用上报结果的工具、有没有报错、给执行者的指令里还要不要它在回复最后一行写 STEP_RESULT",
+    expect: "任务和这一步都做完；这一步的会话记录里有「上报步骤结果」的工具调用且没有报错；给执行者的指令不再要求「回复的最后一行必须是 STEP_RESULT 行」",
+    needs: "model",
+    timeoutMs: 600000,
+    restore: async (ctx) => ccRestore(ctx),
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-nfl10-");
+      const tag = nonce();
+      const since = Date.now();
+      const task = await createTask(ctx, {
+        goal: `在项目「${proj.name}」的根目录下建一个空文件 e2e-${tag}.txt，别的什么都不做。`,
+        scope: [proj.name],
+        tier: "全托管",
+        autoRun: true,
+        start: true,
+      });
+      const done = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 300000, stepMs: 2000 });
+      const detail = done.detail;
+      const step = detail.steps[0];
+      const bad = [];
+      if (detail.task.status !== "done") bad.push(`任务最后的状态是「${detail.task.status}」：${timeline(detail)}`);
+      if (!step) bad.push("方案里一步都没有");
+      else if (step.status !== "completed") bad.push(`这一步的状态是「${step.status}」：${timeline(detail)}`);
+      let tools = [];
+      let firstPrompt = "";
+      if (step?.session_id) {
+        const truth = readSessionUsers(step.session_id.slice(0, 8), since);
+        tools = truth?.tools ?? [];
+        firstPrompt = truth?.users?.[0] ?? "";
+      }
+      const reported = tools.filter((t) => t.name === "jishu_step_result");
+      if (step?.session_id && !reported.length) bad.push(`这一步的会话记录里没有调用「上报步骤结果」的工具（调用过的工具：${tools.map((t) => t.name).join("、") || "没有"}）`);
+      if (reported.some((t) => t.isError)) bad.push("「上报步骤结果」的工具调用报错了");
+      if (firstPrompt && !firstPrompt.includes("jishu_step_result")) bad.push("给执行者的指令里没有让它用工具上报");
+      if (firstPrompt.includes("回复的最后一行必须是下面两行之一")) bad.push("给内置智能体的指令里还在要求「回复最后一行必须是 STEP_RESULT 行」");
+      await ctx.shot(`NF-L10-任务做完-${tag}`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return {
+        任务: task.id.slice(0, 8),
+        执行者: `${step.executor_provider ?? ""}/${step.executor_model ?? ""}`,
+        这一步: step.status,
+        "上报结果的工具调用": reported.length,
+        "指令里还在要求写 STEP_RESULT 行": firstPrompt.includes("回复的最后一行必须是下面两行之一"),
+        收尾: "任务做完了（数据和它建的文件留着）",
+      };
+    },
+  },
+];

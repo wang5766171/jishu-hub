@@ -68,6 +68,8 @@ import { closeoutLiveCases } from "./blocks/closeout-live.mjs";
 import { notesCases } from "./blocks/notes.mjs";
 import { seventhFeedbackCases } from "./blocks/seventh-feedback.mjs";
 import { eighthFeedbackCases } from "./blocks/eighth-feedback.mjs";
+import { ninthFeedbackCases } from "./blocks/ninth-feedback.mjs";
+import { ninthFeedbackLiveCases } from "./blocks/ninth-feedback-live.mjs";
 import { leadVisibilityCases } from "./blocks/lead-visibility.mjs";
 import { leadStartHygieneCases } from "./blocks/lead-start-hygiene.mjs";
 import { artifactScrollCases } from "./blocks/artifact-scroll.mjs";
@@ -211,6 +213,16 @@ export const SUITES = {
     name: "装包后第八轮反馈·真实路径",
     desc: "v0.10.0 装包后第八轮反馈需要模型的一条（flash；测试建的任务、一次性项目留着，带 --keep 跑；要已构建的 jishu-cli）：EF-4 发起页上选的分派模型 / 审批方式 / 项目范围（一次性项目；有别的已安装智能体时还有分派者）都进了建任务入参；「+」挂一个技能（有「扩展」分组再挂一个扩展）发起，落在新任务的会话页签上，主智能体会话的第一句里带着它、任务标题和目标里不带、第一条用户气泡里画着它（建完就读、随即取消任务）。会把「自动执行」默认临时改成不勾；发起页上换的分派模型 / 智能体建完任务会被产品记成「上次选的」，收尾写回运行前的值",
     cases: eighthFeedbackCases.filter((c) => c.needs === "model"),
+  },
+  feedback9: {
+    name: "v0.10.1 第四个测试包反馈·界面",
+    desc: "v0.10.1 第四个测试包反馈（2026-12-10）不需要模型的两条，只用档案里现成的任务（没有的如实跳过）：NF-1 指挥台顶部那一排是任务概览（状态 + 「第 X / Y 步」）、没有任务名；NF-2 任务列表里点右键，已结束的任务「取消任务」是灰的并写了原因、「删除任务」可以点（只看菜单，不删）",
+    cases: ninthFeedbackCases.filter((c) => c.needs !== "model"),
+  },
+  "feedback9-live": {
+    name: "v0.10.1 第四个测试包反馈·真实路径",
+    desc: "v0.10.1 第四个测试包反馈需要模型的十条（一律 flash；测试建的会话、任务、一次性项目留着，带 --keep 跑；NF-L5、NF-L8、NF-L10 要已构建的 jishu-cli；思考类的几条要模型肯输出思考，不输出就如实跳过）：NF-L1 AI 输出思考内容时往上滚不被拽回底部；NF-L2 思考期间连发三条引导都落进会话、各一次、按先后；NF-L3 发了两条引导之后点停止，引导自动重发并被处理；NF-L4 一轮长文流到一半点停止，上下文环不显示 0%；NF-L5 短名项目（OA，目录名就叫 OA，留在 ~/.jishu-hub-e2e-projects 下）的标签文字居中、回合在跑的固定标签没有高亮底；NF-L6 点消息里的外站链接，主窗口不跳走、右侧栏的网页面板打开它（不点「用默认浏览器打开」——点了会在桌面上弹出浏览器）；NF-L7 超长的用户消息折叠、「完整消息」浮层能看全能关，待发送区的长消息只显示 3 行；NF-L8 在会话里发起任务，那句话发出去就显示、方案卡片落地就出现、切走再回来还在；NF-L9 右键取消一条没结束的任务、再右键删除它（删的是这条用例自己建的任务）；NF-L10 内置智能体执行一步，结果是经「上报步骤结果」的工具报上来的",
+    cases: ninthFeedbackLiveCases.filter((c) => c.needs === "model"),
   },
   "lead-visibility": {
     name: "主智能体的会话不进常规会话区",
