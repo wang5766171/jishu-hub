@@ -13,7 +13,9 @@
  *   评审修复轮 R2：台账为空时它们不再直接跳过，而是拿当前实测与运行前的基线比
  *   （安装用例超时之后才装上的扩展、F6 中途失败时没记全的精选件，都靠这一步兜住）。
  */
+import fs from "node:fs";
 import { expect } from "../lib-pw.mjs";
+import { findSessionFilesById, normPath } from "./common-v0100.mjs";
 
 // 长任务要足够长：数到 600 在模型快时十来秒就结束，后面还要在回合内做停止/暂存等动作
 const LONG_TASK = "请从 1 数到 1500，每个数字单独一行，其他什么都不要说。";
@@ -78,8 +80,57 @@ export async function pickInjectableTool(ctx) {
 }
 
 /**
+ * 这条会话所在的项目目录（会话文件首行的 cwd）；找不到会话文件、或者首行不是带工作目录的 JSON → null。
+ * 只在「读首行、解析首行」这一步吞异常：别处的错（比如这里用到了没引进来的模块）要照常抛出来，
+ * 不能被当成「找不到」（2026-12-10：漏了引 fs 就被过宽的 catch 吞成了一句误导人的「找不到会话文件」）。
+ */
+export function projectDirOfSession(shortId) {
+  const file = findSessionFilesById(shortId)[0];
+  if (!file) return null;
+  let head;
+  try {
+    head = JSON.parse(fs.readFileSync(file, "utf8").split("\n", 1)[0] || "{}");
+  } catch {
+    return null;
+  }
+  const cwd = typeof head?.cwd === "string" ? head.cwd.trim() : "";
+  return cwd || null;
+}
+
+/**
+ * 经标题栏「+」把一个项目加成标签——和用户点「+」是同一条路（已经开着的项目点下去只是切过去）。
+ * `dir` 是项目目录，按「+」菜单每一项的路径找。「+」的菜单里没有这个项目就抛错：不猜、不替用户登记。
+ */
+export async function openProjectTab(ctx, dir) {
+  const { app, page } = ctx;
+  await page.locator("[data-tab-new]").first().click();
+  const menu = page.locator("[data-tab-new-menu]").first();
+  await menu.waitFor({ state: "visible", timeout: 8000 });
+  const items = menu.locator("[data-tab-new-project]");
+  const wanted = normPath(dir);
+  const at = await items.evaluateAll(
+    (els, want) =>
+      els.findIndex((el) =>
+        (el.getAttribute("title") || "").split("\\").join("/").replace(/\/+$/, "").toLowerCase() === want,
+      ),
+    wanted,
+  );
+  if (at < 0) {
+    await app.dismiss();
+    throw new Error(`标题栏「+」的菜单里没有这个项目：${dir}`);
+  }
+  await items.nth(at).click();
+  await menu.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
+}
+
+/**
  * 页面重载后回到指定会话：用侧栏搜索缩到该会话的行（全文搜索；会话标题可能已被
  * 自动改写，不能按标题找），逐行点开并校验会话头短 id。搜索词取消息正文片段。
+ *
+ * 侧栏列的是**当前项目标签**里的会话，而重载后回到的是上一次固定的项目标签：这条会话要是在别的项目里
+ * （比如从任务的会话页开的那一条，那个项目没有固定成标签），当前标签里怎么搜都是 0 行
+ * （2026-12-10 回归：提示 NT-1 的会话开在需求6 用例留下来的项目里，重载后回到了别的标签，搜了 16 秒是 0 行）。
+ * 所以搜不到时先按会话文件记的工作目录，经标题栏「+」把它所在的项目加成标签，再搜一遍。
  */
 export async function reloadIntoSession(ctx, { shortId, keyword }) {
   const { app, page } = ctx;
@@ -88,17 +139,30 @@ export async function reloadIntoSession(ctx, { shortId, keyword }) {
   await expect(app.composer().or(back).first()).toBeVisible({ timeout: 30000 });
   if (await back.isVisible().catch(() => false)) await back.click();
   await expect(app.composer()).toBeVisible({ timeout: 15000 });
+  const here = await searchSidebar(ctx, keyword);
+  if (!here.names.length) {
+    const dir = projectDirOfSession(shortId);
+    if (!dir) {
+      here.box.fill("");
+      throw new Error(`重载后当前项目里搜不到会话 ${shortId}，也找不到它的会话文件来定位它在哪个项目里`);
+    }
+    await here.box.fill("");
+    await openProjectTab(ctx, dir);
+  } else {
+    await here.box.fill("");
+  }
   await searchSidebarAndOpen(ctx, { shortId, keyword, when: "重载后" });
 }
 
 /**
- * 在侧栏搜索框里搜 keyword、点开要的那个会话、按会话头短 id 校验落点（读错会话会产生假缺陷）。
+ * 在侧栏搜索框里搜 keyword，等清单读到、搜索结果稳定，返回过滤出来的行（文字；空数组 = 没搜到）和搜索框。
  * 调用方先回到工作区。整页刚重载、或刚从管理页回来时，会话清单要重新读：分组标题的计数先写着「–」，
- * 这时搜出来的行数是 0——所以要等清单读到（计数变成数字）再搜，等结果出来再点。
+ * 这时搜出来的行数是 0——所以要等清单读到（计数变成数字）再搜，等结果出来再读。
  * 2026-12-09 晚四类提示的用例两处撞上：重载后搜了 16 秒都是 0 行（那时清单还停在「–」）；
  * 切到英文再回工作区后固定等 1.2 秒就读结果，读到 0 行（开发实例跑久了变慢，清单读得比 1.2 秒久）。
+ * 用完把搜索框清空是调用方的事。
  */
-export async function searchSidebarAndOpen(ctx, { shortId, keyword, when = "" }) {
+async function searchSidebar(ctx, keyword) {
   const { app, page } = ctx;
   await expect
     .poll(async () => /\(\d+\)/.test((await page.locator('[data-sidebar-group="sessions"]').first().textContent().catch(() => "")) || ""), { timeout: 30000 })
@@ -122,7 +186,18 @@ export async function searchSidebarAndOpen(ctx, { shortId, keyword, when = "" })
     }
   }
   const names = (await rows.allTextContents()).map((s) => s.trim());
+  return { rows, names, box };
+}
+
+/**
+ * 在侧栏搜索框里搜 keyword、点开要的那个会话、按会话头短 id 校验落点（读错会话会产生假缺陷）。
+ * 调用方先回到工作区；等清单读到、等结果出来的规矩见 [`searchSidebar`]。
+ */
+export async function searchSidebarAndOpen(ctx, { shortId, keyword, when = "" }) {
+  const { app, page } = ctx;
+  const { rows, names, box } = await searchSidebar(ctx, keyword);
   if (!names.length) {
+    box.fill("");
     const title = (await page.locator('[data-sidebar-group="sessions"]').first().textContent().catch(() => "")).trim();
     throw new Error(`${when}搜索「${keyword}」没有找到会话（分组标题：「${title}」）`);
   }
