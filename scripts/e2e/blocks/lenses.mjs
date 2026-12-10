@@ -689,7 +689,8 @@ export const lensCases = [
       const report = {};
       await switchToEnglish(ctx);
       // 到处都有的数据：项目标签（项目名）、侧栏会话行的标题、会话头里的标题、模型菜单钮（提供商和模型是用户配置里的名字）、
-      // 消息正文、任务条的标题；还有管理页左下角的语言钮——它写的是另一种语言自己的名字（「中文」），是专有名词，不算没翻译
+      // 消息正文；还有管理页左下角的语言钮——它写的是另一种语言自己的名字（「中文」），是专有名词，不算没翻译。
+      // 任务条上不再有任务名（2026-12-10 反馈第 13 条：只显示状态 + 进度，都是界面词），不用排除。
       const commonData = [
         "[data-project-tab]",
         ".chat-sidebar button.flex-col.items-start span.truncate[title]",
@@ -697,7 +698,6 @@ export const lensCases = [
         "[data-model-trigger]",
         ".message-stream",
         "[data-turn-scope]",
-        "[data-task-bar-title]",
         "button[title='切换到中文']",
       ];
       const scan = (extraData) => cjkReport(page, [...commonData, ...(extraData || [])]);
@@ -741,7 +741,7 @@ export const lensCases = [
         if (session.length) bad.push(`会话页：${report.会话页}`);
       } else report.会话页 = "没拍到：侧栏一个标题唯一的会话都没有";
 
-      // 3. 指挥台：任务条的标题、任务行的标题都是数据；步骤卡在会话视图的消息区里（已排除）。
+      // 3. 指挥台：任务行的标题是数据（任务条上已没有任务名——只出状态 + 进度）；步骤卡在会话视图的消息区里（已排除）。
       //    「需要你处理」的卡里还有三行是数据：步骤的标题和项目名（带 title 的那一行）、这一步的报错或结果摘要（也带 title）、
       //    分派者的判断原文（后端 / 模型生成的，始终是中文）。2026-12-09 起档案里留着人工审核的测试任务，这三行才出现在这一面上。
       const attentionData = ["[data-attention-step-id] > p[title]", "[data-dispatcher-note]"];
@@ -749,7 +749,7 @@ export const lensCases = [
       await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
       await ctx.app.sleep(1500);
       const board = await scan(attentionData);
-      await cutCheck("指挥台", ["[data-task-bar-title]", ...attentionData], false);
+      await cutCheck("指挥台", attentionData, false);
       await ctx.shot("LS6-英文-指挥台");
       report["指挥台"] = brief(board);
       if (board.length) bad.push(`指挥台：${report["指挥台"]}`);

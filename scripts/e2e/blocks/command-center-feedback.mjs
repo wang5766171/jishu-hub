@@ -1182,9 +1182,9 @@ export const commandCenterFeedbackCases = [
     name: "顶部任务条与看板 / 会话：任务模式下标题栏是任务条；进指挥台默认在会话，切换后右栏随之换；看板上换一个任务停在看板；会话工作区的标题栏照旧",
     feature: "标题栏 / 指挥台（公司实测反馈轮第 6、8 条 + 装包后第七轮反馈第 1 条「进入任务控制台，默认改为进入会话tab」+ 装包后第九轮反馈「我在看板，点击任务列表，就进入看板，现在在看板点击列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）",
     steps: "进指挥台点一个任务 → 读任务条 → 看右栏是会话 → 点「看板」→ 看右栏 → 换一个任务 → 看模式 → 回会话工作区看标题栏",
-    expect: "任务条上有任务名、状态、看板 / 会话两项（没有「产物」）；进入任务默认在会话：右栏是常规会话页（主智能体的会话，有输入框）不是看板；点「看板」后右栏是看板；看板上换一个任务后还在看板（第九轮反馈起；原判「回到会话」作废）；会话工作区的标题栏没有任务条",
+    expect: "任务条上只有任务概览——状态（+ 进度），没有任务名（2026-12-10 反馈第 13 条：上方不再重复会话里的任务名）、有看板 / 会话两项（没有「产物」）；进入任务默认在会话：右栏是常规会话页（主智能体的会话，有输入框）不是看板；点「看板」后右栏是看板；看板上换一个任务后还在看板（第九轮反馈起；原判「回到会话」作废）；会话工作区的标题栏没有任务条",
     needs: "none",
-    // 判别线：进任务停在看板 / 任务条上多一项 / 看板切不过去 / 看板上换任务跳回了会话 —— 会红（档案里不足两个任务时如实跳过）
+    // 判别线：进任务停在看板 / 任务条上还有任务名 / 看板切不过去 / 看板上换任务跳回了会话 —— 会红（档案里不足两个任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
@@ -1195,8 +1195,9 @@ export const commandCenterFeedbackCases = [
       const bar = page.locator("[data-task-bar]");
       await expect(bar).toBeVisible({ timeout: 10000 });
       await expect(bar).toHaveAttribute("data-task-bar", "task");
-      const title = ((await bar.locator("[data-task-bar-title]").textContent()) || "").trim();
-      if (!title) throw new Error("任务条上没有任务名");
+      // 任务概览不显示任务名（2026-12-10 反馈第 13 条）；状态徽标 / 进度 / 角标是界面词，本来就不会含任务名。
+      const barText = ((await bar.textContent()) || "").trim();
+      if (barText.includes(tasks[0].title)) throw new Error("任务条上还有任务名——上方应只显示任务概览（状态 + 进度）");
       const tabs = bar.getByRole("tab");
       const names = (await tabs.allTextContents()).map((s) => s.trim());
       for (const want of ["看板", "会话"]) if (!names.includes(want)) throw new Error(`任务条上没有「${want}」（现有：${names.join(" / ")}）`);
@@ -1221,7 +1222,7 @@ export const commandCenterFeedbackCases = [
       await settleWorkspace(ctx);
       await expect(page.locator("[data-task-bar]")).toHaveCount(0, { timeout: 10000 });
       return {
-        任务条: { 任务名: title, 两项: names, 进入任务: "会话", 点看板后: "看板", 看板上换任务后: "还在看板" },
+        任务条: { 任务名: "不显示（只出状态 + 进度）", 两项: names, 进入任务: "会话", 点看板后: "看板", 看板上换任务后: "还在看板" },
         回会话工作区后任务条: "没有了",
       };
     },

@@ -1372,10 +1372,10 @@ export const v0101UiCases = [
           const bar = document.querySelector("[data-task-bar]");
           return {
             viewport: window.innerWidth,
-            // 任务条 = 标题 + 状态徽标（+ 进行中的步骤数 / 角标）+ 页签切换
+            // 任务条 = 状态徽标 + 进度（+ 需要你处理的角标）+ 页签切换（2026-12-10 反馈第 13 条起没有任务名）
             taskBar: bar
               ? {
-                  children: [...bar.children].map((el) => ({ ...look(el), kind: el.hasAttribute("data-task-bar-title") ? "title" : el.hasAttribute("data-task-bar-modes") ? "modes" : el.hasAttribute("data-task-bar-attention") ? "attention" : el.hasAttribute("data-task-bar-running") ? "running" : "status" })),
+                  children: [...bar.children].map((el) => ({ ...look(el), kind: el.hasAttribute("data-task-bar-progress") ? "progress" : el.hasAttribute("data-task-bar-modes") ? "modes" : el.hasAttribute("data-task-bar-attention") ? "attention" : el.hasAttribute("data-task-bar-running") ? "running" : "status" })),
                 }
               : null,
             settingsCard: look(document.querySelector("[data-task-settings] > div")),
@@ -1397,11 +1397,8 @@ export const v0101UiCases = [
       const checkBoard = (m, label) => {
         if (!m.taskBar) bad.push(`${label}：没找到标题栏的任务条`);
         for (const part of m.taskBar?.children ?? []) {
-          if (part.kind === "title") continue;
           if (part.clipped) bad.push(`${label}：任务条上的「${part.text}」被截断了`);
         }
-        const title = m.taskBar?.children.find((c) => c.kind === "title");
-        if (m.viewport >= 1400 && title?.clipped) bad.push(`${label}：这么宽标题还被截断`);
         if (m.settingsCard) {
           near(m.settingsCard.radius, 14, 0.6, `${label}：任务设置卡圆角`);
           if (m.settingsCard.borderW > 1.01) bad.push(`${label}：任务设置卡描边 ${m.settingsCard.borderW}px（应是 hairline）`);

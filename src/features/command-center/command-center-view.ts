@@ -16,15 +16,21 @@ import type { TaskStatus } from "./types";
 
 export type CenterViewMode = "board" | "chat";
 
-/** 任务条要的一行摘要。 */
+/**
+ * 任务条要的一行摘要。只带状态与进度、不带任务名（2026-12-10 第四个测试包反馈第 13 条：
+ * 上方改成任务概览——任务名在会话里已经有了，不再重复）。
+ */
 export interface TaskBarSnapshot {
   taskId: string;
-  title: string;
   status: TaskStatus;
   /** 正在执行的步骤数。 */
   running: number;
   /** 需要你处理的步骤数。 */
   attention: number;
+  /** 步骤总数（全部批次加起来）。 */
+  totalSteps: number;
+  /** 已完成的步骤数。 */
+  completedSteps: number;
 }
 
 /** 以前把模式记在本机存储里的那个键：现在不读了，启动时顺手清掉。 */
@@ -85,10 +91,11 @@ export function setTaskBarSnapshot(next: TaskBarSnapshot | null): void {
       ? next === null
       : next !== null &&
         snapshot.taskId === next.taskId &&
-        snapshot.title === next.title &&
         snapshot.status === next.status &&
         snapshot.running === next.running &&
-        snapshot.attention === next.attention;
+        snapshot.attention === next.attention &&
+        snapshot.totalSteps === next.totalSteps &&
+        snapshot.completedSteps === next.completedSteps;
   if (same) return;
   snapshot = next;
   emit();

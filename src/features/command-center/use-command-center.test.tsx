@@ -12,6 +12,7 @@ import {
 } from "./use-command-center";
 import { lastViewedTask, rememberViewedTask } from "@/lib/command-center-nav";
 import { getTaskBarSnapshot, getViewMode, resetCenterViewForTests, setViewMode } from "./command-center-view";
+import { getPendingLeadFirstMessage, resetLeadFirstMessageForTests } from "./lead-first-message";
 import { COMMAND_CENTER_EVENT } from "./use-command-center-events";
 import { argsOf, installBackend } from "./__fixtures__/mock-backend";
 import { makeDetail, makeLeadInfo, makeStepInfo, makeTask } from "./__fixtures__/test-data";
@@ -305,6 +306,36 @@ describe("useCommandCenterState", () => {
     });
     expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([{ ...input, firstMessage: first }]);
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
+    // 那句话是引擎替人发的：记成「待交接的第一句」，主智能体的会话页签先画出来（2026-12-10 反馈第 4 条）。
+    expect(getPendingLeadFirstMessage("task-new")).toBe(first.trim());
+  });
+
+  it("在会话里发起任务没带第一句话：投影记的是目标（与后端 lead_first_message 同一条回落）", async () => {
+    installBackend(invokeMock, {
+      tasks: [],
+      startFromConversation: (input) => makeTask({ id: "task-new", title: input.goal, goal: input.goal, status: "pending" }),
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    const input = {
+      goal: "给登录页加验证码",
+      acceptance: null,
+      projectScope: [],
+      tier: "full_auto" as const,
+      dispatcherAgentId: "jishu-self",
+      dispatcherProvider: null,
+      dispatcherModel: null,
+      executorAgentId: "jishu-self",
+      executorProvider: null,
+      executorModel: null,
+      autoRun: false,
+      executorMode: "unified" as const,
+    };
+    await act(async () => {
+      await result.current.startTaskFromConversation(input);
+    });
+    expect(getPendingLeadFirstMessage("task-new")).toBe("给登录页加验证码");
+    resetLeadFirstMessageForTests();
   });
 
   it("在会话里发起任务失败：原样抛出，不选中任何任务", async () => {
@@ -794,7 +825,7 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     });
     const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-1" }));
     await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-1"));
-    expect(getTaskBarSnapshot()).toMatchObject({ title: "给登录页加验证码", status: "attention", running: 2, attention: 1 });
+    expect(getTaskBarSnapshot()).toMatchObject({ status: "attention", running: 2, attention: 1, totalSteps: 2, completedSteps: 0 });
     act(() => result.current.selectTask("task-2"));
     await waitFor(() => expect(getTaskBarSnapshot()?.taskId).toBe("task-2"));
     expect(getTaskBarSnapshot()).toMatchObject({ status: "done", running: 0, attention: 0 });

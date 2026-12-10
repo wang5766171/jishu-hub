@@ -2397,7 +2397,12 @@
       "groupEnded": "已结束",
       "involves": "涉及：{{projects}}",
       "involvesMany": "涉及：{{first}} 等 {{count}} 个项目",
-      "batches": "{{count}} 个批次"
+      "batches": "{{count}} 个批次",
+      "cancelEndedHint": "已结束的任务不能再取消",
+      "deleteBlockedHint": "进行中的任务要先取消，结束后才能删除",
+      "deleteConfirmTitle": "删除这个任务？",
+      "deleteConfirmBody": "「{{title}}」会连同它的步骤与记录一起删除，不再出现，无法恢复。",
+      "deleteConfirmGo": "删除"
     },
     "start": {
       "title": "想完成什么？直接说",
@@ -2657,7 +2662,7 @@
       "mode": "查看方式",
       "board": "看板",
       "chat": "会话",
-      "running": "{{n}} 步进行中",
+      "progress": "第 {{n}} / {{total}} 步",
       "attention": "需要你处理",
       "noTask": "任务指挥台"
     },
