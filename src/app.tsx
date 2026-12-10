@@ -719,10 +719,11 @@ function App() {
             点 × 就没人接。 */}
         <WindowLifecycleGuard />
         <LanguageSync />
-        {/* v0.10.1 需求5 F1：装后引导卡的宿主——全局一处（引导页期间也在）。 */}
-        <InstallGuideHost />
         <ErrorBoundary>
           <AppContentWrapper />
+          {/* v0.10.1 需求5 F1：装后引导卡的宿主——全局一处（引导页期间也在）。
+              挂在错误边界里面（评审修复 R1-11）：卡片渲染出错由边界兜住，不带倒整个应用。 */}
+          <InstallGuideHost />
         </ErrorBoundary>
       </AgentProvider>
     </ThemeProvider>

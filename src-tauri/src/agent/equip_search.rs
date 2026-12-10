@@ -49,7 +49,8 @@ pub const SKILLHUB_PER_QUERY: u32 = 8;
 /// 单路联网等多久（秒）。
 pub const TIMEOUT_SECS: u64 = 8;
 
-type Query<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// 数据源方法的返回类型（pub：[`SearchBackend`] 是公开出口，替身数据源要拼这个签名）。
+pub type Query<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 两处数据源的取数出口（真实现走网络与缓存目录；测试给替身）。
 pub trait SearchBackend: Send + Sync {

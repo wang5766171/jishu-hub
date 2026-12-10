@@ -34,6 +34,10 @@ pub(super) fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Er
         let _ = std::fs::create_dir_all(parent);
     }
     let conn = Connection::open(&path).map_err(|e| format!("equipment.db 打开失败: {e}"))?;
+    // 与 memory_store / pending_messages 同款：撞上别的进程（jishu-cli 是本版
+    // 新增的第二个写方）持锁时等一等，不直接报错（评审修复 C16）。
+    conn.busy_timeout(std::time::Duration::from_secs(3))
+        .map_err(|e| format!("equipment.db busy_timeout 失败: {e}"))?;
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(|e| format!("equipment.db WAL 失败: {e}"))?;
     f(&conn).map_err(|e| format!("equipment.db 操作失败: {e}"))
@@ -549,8 +553,53 @@ pub fn search_cache_prune() -> Result<(), String> {
              )",
             [now_ms() - SEARCH_CACHE_TTL_MS],
         )?;
+        // 负缓存的行命短：过了它自己的保留时长就清，不占正缓存的 10 分钟窗口。
+        conn.execute(
+            "DELETE FROM equip_search_cache WHERE cache_key LIKE ?1 || '%' AND at < ?2",
+            rusqlite::params![SEARCH_NEGATIVE_KEY_PREFIX, now_ms() - SEARCH_NEGATIVE_TTL_MS],
+        )?;
         Ok(())
     })
+}
+
+/// 负缓存的保留时长：预检索失败 / 超时后，同一个查询短时间内不再重试联网
+///（比正缓存短——网络恢复后最多错过这几分钟的候选）。
+pub const SEARCH_NEGATIVE_TTL_MS: i64 = 2 * 60 * 1000;
+
+/// 负缓存行的键前缀：与正缓存共用 `equip_search_cache` 一张表，靠前缀分开键
+/// 空间；读按负缓存的保留时长判过期，[`search_cache_prune`] 按它提前清行。
+pub const SEARCH_NEGATIVE_KEY_PREFIX: &str = "presearch-fail:";
+
+/// 这条查询最近有没有失败过（负缓存）：有就跳过联网，当这一路查不到。
+pub fn search_negative_get(cache_key: &str) -> bool {
+    use rusqlite::OptionalExtension;
+    let found: Option<i64> = with_conn(|conn| {
+        Ok(conn
+            .query_row(
+                "SELECT at FROM equip_search_cache WHERE cache_key = ?1",
+                [cache_key],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?)
+    })
+    .ok()
+    .flatten();
+    found.is_some_and(|at| now_ms().saturating_sub(at) < SEARCH_NEGATIVE_TTL_MS)
+}
+
+/// 记一笔负缓存（旁路资产：写失败只记日志，不影响检索）。
+pub fn search_negative_put(cache_key: &str) {
+    let result = with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO equip_search_cache (cache_key, payload, at) VALUES (?1, '', ?2)
+             ON CONFLICT(cache_key) DO UPDATE SET payload = '', at = excluded.at",
+            rusqlite::params![cache_key, now_ms()],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        log::warn!("[equipment] 负缓存写入失败 {cache_key}: {e}");
+    }
 }
 
 // ── equip_origins：来源台账（反馈信号：每件从哪来） ──
@@ -850,5 +899,32 @@ mod tests {
         })
         .unwrap();
         assert_eq!(left, Some(0));
+    }
+
+    /// 负缓存（检索失败 / 超时的短时记忆）：在保留时长内算「最近失败过」，
+    /// 键之间不互相污染；过了保留时长就不算了，行被 prune 清掉。
+    #[test]
+    fn negative_cache_is_only_fresh_within_its_ttl() {
+        let guard = lock();
+        let _dir = test_db(&guard);
+        let key = "presearch-fail:rust";
+        assert!(!search_negative_get(key), "没记过就不算");
+        search_negative_put(key);
+        assert!(search_negative_get(key));
+        assert!(!search_negative_get("presearch-fail:python"), "别的键不互相污染");
+        // 把时间拨到负缓存的保留时长之外：过期。
+        with_conn(|c| {
+            c.execute("UPDATE equip_search_cache SET at = at - ?1 - 1", [SEARCH_NEGATIVE_TTL_MS])?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!search_negative_get(key), "过了保留时长的负缓存不算数");
+        search_cache_prune().unwrap();
+        let left = with_conn(|c| {
+            use rusqlite::OptionalExtension;
+            Ok(c.query_row("SELECT COUNT(*) FROM equip_search_cache", [], |r| r.get::<_, i64>(0)).optional()?)
+        })
+        .unwrap();
+        assert_eq!(left, Some(0), "过期的负缓存行照常被清掉");
     }
 }

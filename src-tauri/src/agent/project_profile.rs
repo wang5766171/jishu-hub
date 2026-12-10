@@ -118,13 +118,28 @@ fn default_loose_threshold() -> usize {
     2
 }
 
-fn table() -> &'static StackTable {
-    static TABLE: std::sync::OnceLock<StackTable> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        serde_json::from_str(STACK_JSON).unwrap_or_else(|e| {
-            panic!("tech-stack.json 结构非法（项目画像对照表解析失败，检查字段拼写）: {e}")
-        })
+/// 出厂对照表（编译期内嵌）按声明的结构解析。解析失败返回 Err 不 panic
+///（评审修复 C21：真坏了不该在 async 命令里 panic，那条发送会挂住）。
+fn parse_stack_table(json: &str) -> Result<StackTable, String> {
+    serde_json::from_str(json)
+        .map_err(|e| format!("tech-stack.json 结构非法（项目画像对照表解析失败，检查字段拼写）: {e}"))
+}
+
+/// 对照表解析一次，全进程一份（首用解析）。真坏了——构建产物坏了，运行时没有
+/// 别的路会改它——记一次日志，按「识别不了技术栈」处理（评审修复 C21）。
+fn table() -> Result<&'static StackTable, &'static str> {
+    static TABLE: std::sync::OnceLock<Result<StackTable, &'static str>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| match parse_stack_table(STACK_JSON) {
+        Ok(table) => Ok(table),
+        Err(e) => {
+            log::error!(
+                "[project-profile] {e}；本版本识别不了技术栈，文件标签按空处理"
+            );
+            Err("tech-stack.json 解析失败：识别不了技术栈")
+        }
     })
+    .as_ref()
+    .map_err(|reason| *reason)
 }
 
 fn rule_tags(rule: &TagRule) -> Vec<String> {
@@ -394,7 +409,11 @@ fn push_tag(tags: &mut Vec<String>, seen: &mut HashSet<String>, tag: &str) {
 /// 按项目顶层文件认技术栈：返回排序去重后的标签清单（对照表里没有的认不出，
 /// 返回空）。目录不存在或读不出来 → 空（不报错：认不出就不打）。
 pub fn detect_file_tags(dir: &Path) -> Vec<String> {
-    let t = table();
+    // 对照表解析不了（table() 已记过一次日志）：识别不了技术栈是明确状态——
+    // 文件标签为空，画像只剩智能体与手工两类来源（评审修复 C21）。
+    let Ok(t) = table() else {
+        return Vec::new();
+    };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -743,68 +762,85 @@ fn mutate(project: &str, op: Op) -> Result<(ProjectProfile, Vec<String>), String
     let key = normalize_project_key(project);
     let file_tags = detect_file_tags(Path::new(&key));
     with_conn(|conn| {
-        let (row, _) = load_row(conn, &key)?;
-        let now = now_ms();
-        let (mut row, mut changed) = merge_row(row, &file_tags, now);
-        let mut added: Vec<String> = Vec::new();
-        match op {
-            Op::Refresh => {}
-            Op::AddAgent(raw) => {
-                for tag in raw.iter().filter_map(|t| normalize_tag(t)) {
-                    // 用户手工删过的优先：智能体加不回来。已有的（任何来源）不重复。
-                    if row.removed.contains(&tag) || row.tags.iter().any(|t| t.tag == tag) {
-                        continue;
+        // 读—合并—写放进同一个 IMMEDIATE 事务（评审修复 C16）：一进来就取写
+        // 锁，「两个写方读出同一份再各写各的」不再互相覆盖——管理页删标签和
+        // 智能体加标签同时落，删掉的那个不会又回来。jishu-cli 是另一个进程，
+        // 只靠 busy_timeout 排队挡不住这种丢失。
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let txn = || -> Result<(ProjectProfile, Vec<String>), rusqlite::Error> {
+            let (row, _) = load_row(conn, &key)?;
+            let now = now_ms();
+            let (mut row, mut changed) = merge_row(row, &file_tags, now);
+            let mut added: Vec<String> = Vec::new();
+            match op {
+                Op::Refresh => {}
+                Op::AddAgent(raw) => {
+                    for tag in raw.iter().filter_map(|t| normalize_tag(t)) {
+                        // 用户手工删过的优先：智能体加不回来。已有的（任何来源）不重复。
+                        if row.removed.contains(&tag) || row.tags.iter().any(|t| t.tag == tag) {
+                            continue;
+                        }
+                        row.tags.push(ProfileTag {
+                            tag: tag.clone(),
+                            source: SOURCE_AGENT.to_string(),
+                            at: now,
+                        });
+                        added.push(tag);
+                        changed = true;
                     }
-                    row.tags.push(ProfileTag {
-                        tag: tag.clone(),
-                        source: SOURCE_AGENT.to_string(),
-                        at: now,
-                    });
-                    added.push(tag);
-                    changed = true;
                 }
-            }
-            Op::AddManual(tag) => {
-                if let Some(tag) = normalize_tag(&tag) {
-                    row.removed.retain(|t| t != &tag);
-                    match row.tags.iter_mut().find(|t| t.tag == tag) {
-                        // 已经在画像里（文件或智能体打的）：升为手工——手工标签谁都不覆盖。
-                        Some(existing) => {
-                            if existing.source != SOURCE_MANUAL {
-                                existing.source = SOURCE_MANUAL.to_string();
+                Op::AddManual(tag) => {
+                    if let Some(tag) = normalize_tag(&tag) {
+                        row.removed.retain(|t| t != &tag);
+                        match row.tags.iter_mut().find(|t| t.tag == tag) {
+                            // 已经在画像里（文件或智能体打的）：升为手工——手工标签谁都不覆盖。
+                            Some(existing) => {
+                                if existing.source != SOURCE_MANUAL {
+                                    existing.source = SOURCE_MANUAL.to_string();
+                                    changed = true;
+                                }
+                            }
+                            None => {
+                                row.tags.push(ProfileTag {
+                                    tag: tag.clone(),
+                                    source: SOURCE_MANUAL.to_string(),
+                                    at: now,
+                                });
+                                added.push(tag);
                                 changed = true;
                             }
                         }
-                        None => {
-                            row.tags.push(ProfileTag {
-                                tag: tag.clone(),
-                                source: SOURCE_MANUAL.to_string(),
-                                at: now,
-                            });
-                            added.push(tag);
+                    }
+                }
+                Op::RemoveManual(tag) => {
+                    if let Some(tag) = normalize_tag(&tag) {
+                        let before = row.tags.len();
+                        row.tags.retain(|t| t.tag != tag);
+                        if before != row.tags.len() {
+                            changed = true;
+                        }
+                        if !row.removed.contains(&tag) {
+                            row.removed.push(tag);
                             changed = true;
                         }
                     }
                 }
             }
-            Op::RemoveManual(tag) => {
-                if let Some(tag) = normalize_tag(&tag) {
-                    let before = row.tags.len();
-                    row.tags.retain(|t| t.tag != tag);
-                    if before != row.tags.len() {
-                        changed = true;
-                    }
-                    if !row.removed.contains(&tag) {
-                        row.removed.push(tag);
-                        changed = true;
-                    }
-                }
+            if changed {
+                save_row(conn, &key, &row)?;
+            }
+            Ok((profile_of(&key, row, now), added))
+        };
+        match txn() {
+            Ok(result) => {
+                conn.execute_batch("COMMIT")?;
+                Ok(result)
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(e)
             }
         }
-        if changed {
-            save_row(conn, &key, &row)?;
-        }
-        Ok((profile_of(&key, row, now), added))
     })
 }
 
@@ -1197,5 +1233,124 @@ mod tests {
         assert!(list.iter().any(|p| p.project_path == project_key));
         drop(project_dir);
         drop(db_dir);
+    }
+
+    /// 画像的写要等得到外面的写锁（C16）：连接设了 busy_timeout，撞上别的进程
+    /// （比如 jishu-cli）正持写事务时等一等而不是直接报「database is locked」。
+    #[test]
+    fn profile_write_waits_for_an_external_write_lock() {
+        let guard = lock();
+        let db_dir = temp_db(&guard);
+        let (_project_dir, project) =
+            dir_with(&["src/"], &[("Cargo.toml", "[package]\nname = \"lib\"\n")]);
+        let project = project.to_string_lossy().to_string();
+
+        let external = rusqlite::Connection::open(db_dir.path().join("equipment.db")).unwrap();
+        external.busy_timeout(std::time::Duration::from_millis(0)).unwrap();
+        external.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let writer = std::thread::spawn({
+            let project = project.clone();
+            move || profile_add_agent(&project, &["记账工具".to_string()])
+        });
+        // 让写的一方先跑到写库那一步（读在 WAL 下不挡），再放锁。
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        external.execute_batch("COMMIT").unwrap();
+        drop(external);
+
+        let (profile, added) = writer.join().unwrap().unwrap();
+        assert_eq!(added, ["记账工具"]);
+        assert!(
+            profile.tags.iter().any(|t| t.tag == "记账工具"),
+            "等到了锁，写进去了"
+        );
+        drop(db_dir);
+    }
+
+    /// 两个线程同时读—合并—写同一份画像（C16）：两边的新增都得在，
+    /// 谁也不把谁的改动盖掉。
+    #[test]
+    fn concurrent_profile_writers_both_land() {
+        let guard = lock();
+        let db_dir = temp_db(&guard);
+        let (_project_dir, project) =
+            dir_with(&["src/"], &[("Cargo.toml", "[package]\nname = \"lib\"\n")]);
+        let project = project.to_string_lossy().to_string();
+
+        let rounds = 8usize;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let add = |prefix: &'static str, project: String, barrier: std::sync::Arc<std::sync::Barrier>| {
+            std::thread::spawn(move || {
+                barrier.wait();
+                for i in 0..rounds {
+                    let tag = format!("{prefix}{i}");
+                    profile_add_agent(&project, &[tag]).map_err(|e| e.to_string()).unwrap();
+                }
+            })
+        };
+        let a = add("甲", project.clone(), barrier.clone());
+        let b = add("乙", project.clone(), barrier);
+        a.join().unwrap();
+        b.join().unwrap();
+
+        let profile = profile_get(&project).unwrap();
+        for i in 0..rounds {
+            assert!(
+                profile.tags.iter().any(|t| t.tag == format!("甲{i}")),
+                "甲{i} 不见了：另一边的写把它盖掉了"
+            );
+            assert!(
+                profile.tags.iter().any(|t| t.tag == format!("乙{i}")),
+                "乙{i} 不见了：另一边的写把它盖掉了"
+            );
+        }
+        drop(db_dir);
+    }
+
+    /// 结构守卫（C16）：读—合并—写要包在一次 `BEGIN IMMEDIATE` 事务里。
+    /// 并发丢失在单测里很难稳定复现（窗口毫秒级），事务本身的存在在这里盯着。
+    #[test]
+    fn mutate_is_wrapped_in_one_immediate_transaction() {
+        let src = include_str!("project_profile.rs");
+        let body = src
+            .split("fn mutate(")
+            .nth(1)
+            .expect("mutate 函数不见了")
+            .split("pub fn profile_get")
+            .next()
+            .expect("mutate 函数边界不见了");
+        assert!(
+            body.contains("BEGIN IMMEDIATE"),
+            "读—合并—写没有包进 BEGIN IMMEDIATE 事务"
+        );
+    }
+
+    /// 守卫（C21）：出厂内嵌的对照表能按声明的结构解析、条目数大于 0——这份表
+    /// 运行时没有别的路会改它，能不能解析在这里说死。
+    #[test]
+    fn shipped_stack_table_parses_and_carries_rules() {
+        let table = parse_stack_table(STACK_JSON).expect("出厂对照表必须能解析");
+        let entries = table
+            .languages
+            .iter()
+            .map(|r| r.files.len() + r.globs.len())
+            .sum::<usize>()
+            + table.frameworks.len()
+            + table
+                .platforms
+                .iter()
+                .map(|p| p.files.len() + p.dirs.len())
+                .sum::<usize>()
+            + table.loose_files.len();
+        assert!(entries > 0, "对照表得有条目：{entries}");
+        assert!(!table.generic.tag.is_empty(), "泛标签得有值");
+    }
+
+    /// 守卫（C21）：对照表真坏了时走「识别不了技术栈」的明确状态——解析返回
+    /// Err（table() 记一次日志，detect_file_tags 按空处理）——不在 async 命令里 panic。
+    #[test]
+    fn broken_stack_table_gives_a_clear_unknown_stack_state() {
+        assert!(parse_stack_table("{ 坏掉的 json").is_err(), "解析失败返回 Err");
+        assert!(parse_stack_table(r#"{"languages": [] }"#).is_err(), "缺必填字段也算解析失败");
     }
 }

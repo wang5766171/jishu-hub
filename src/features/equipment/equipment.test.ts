@@ -146,7 +146,7 @@ describe("buildCatalog（目录合并：官方 curated + 第三方标签库）",
         { id: "core", kind: "agent", title: "Core", description: "d", required: true },
       ],
       [
-        { ref: "skillhub:s", title: "S", tags: ["y"], stars: 3 },
+        { ref: "skillhub:s", title: "S", tags: ["y"], stars: 3, description: "d" },
         { ref: "curated:a", title: "伪造官方行", tags: ["z"], stars: 5 },
       ],
     );
@@ -154,14 +154,18 @@ describe("buildCatalog（目录合并：官方 curated + 第三方标签库）",
     expect(catalog[0].title).toBe("A");
   });
 
-  it("第三方件带上货架里的一句话说明与质量信号；没有说明的退回标签拼接（进不了推荐）", () => {
+  it("没有说明的第三方件不进目录、进不了推荐（C18：与 hub 侧同一口径，前端不拿标签拼说明）", () => {
     const catalog = buildCatalog([], [
       { ref: "skillhub:s", title: "S", tags: ["rust"], stars: 4, description: "rust 助手", stars_basis: "skillhub-score", stars_note: "1234.5" },
+      // 没有说明（undefined）与空说明（空白）的：都不进。
       { ref: "skillhub:t", title: "T", tags: ["vue"], stars: 3 },
+      { ref: "skillhub:b", title: "B", tags: ["go"], stars: 5, description: "   " },
     ]);
+    expect(catalog.map((c) => c.ref)).toEqual(["skillhub:s"]);
     expect(catalog[0]).toMatchObject({ description: "rust 助手", score: 1234.5, stars_basis: "skillhub-score", stars_note: "1234.5" });
-    expect(catalog[1].score).toBeUndefined();
-    expect(catalog[1].description).toBe("vue");
+    // 就算项目标签 / 输入对得上「vue」「go」，也进不了推荐。
+    const hits = rankCandidates(catalog, { projectTags: ["vue", "go"], input: "vue go" });
+    expect(hits.map((h) => h.ref)).toEqual([]);
   });
 });
 

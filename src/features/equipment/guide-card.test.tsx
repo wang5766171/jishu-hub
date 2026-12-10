@@ -1,4 +1,6 @@
 // v0.10.1 需求5 F1 / H3：装后引导卡的全局出口、多件汇总、只知 ref 时的资料解析、星级依据。
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import i18n from "@/i18n";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -154,6 +156,21 @@ describe("装后引导卡的全局出口（F1）", () => {
     invokeCommand.mockImplementation(() => Promise.reject(new Error("读不到")));
     await expect(showGuideForRefs([{ ref: "curated:pi-lens" }, { ref: "skillhub:x" }])).resolves.toBeUndefined();
     expect(peekInstallGuide()).toHaveLength(1);
+  });
+
+  it("宿主挂在应用根的错误边界里面（R1-11）：卡片渲染出错不带倒整个应用", () => {
+    // 结构守卫：装后引导卡的宿主必须落在 <ErrorBoundary>…</ErrorBoundary> 之间。
+    // 整个 App 树（ThemeProvider/AgentProvider/全部页面）在单测里起不起来——
+    // 行为用例做不了，这里盯住 app.tsx 里的 JSX 摆放（与 button-names 等守卫同一写法）。
+    const app = readFileSync(join(__dirname, "..", "..", "app.tsx"), "utf8");
+    const boundaryAt = app.indexOf("<ErrorBoundary>");
+    const boundaryEnd = app.indexOf("</ErrorBoundary>", boundaryAt);
+    const hostAt = app.indexOf("<InstallGuideHost");
+    expect(boundaryAt).toBeGreaterThan(-1);
+    expect(boundaryEnd).toBeGreaterThan(boundaryAt);
+    expect(hostAt).toBeGreaterThan(-1);
+    expect(hostAt).toBeGreaterThan(boundaryAt);
+    expect(hostAt).toBeLessThan(boundaryEnd);
   });
 });
 

@@ -296,13 +296,17 @@ export function buildCatalog(
   for (const row of tagRows) {
     // curated 件不入标签库（Rust 侧已保证；此处防御性跳过防双源）。
     if (row.ref.startsWith("curated:")) continue;
+    // 没有一句话说明的第三方件不进目录（评审修复 C18）：与 hub 侧 local_scan
+    // 同一个口径——「第三方件要有一句话说明」这条质量线不在前端拿标签拼一个
+    // 说明绕过去。
+    if (!row.description?.trim()) continue;
     const score = Number(row.stars_note);
     entries.push({
       ref: row.ref,
       title: row.title || row.ref.replace(/^(skillhub:|pi:)/, ""),
       tags: row.tags,
       stars: row.stars,
-      description: row.description || row.tags.join(" / "),
+      description: row.description,
       score: row.stars_note && Number.isFinite(score) ? score : undefined,
       stars_basis: row.stars_basis,
       stars_note: row.stars_note,

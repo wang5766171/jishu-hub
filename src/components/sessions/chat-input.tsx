@@ -605,6 +605,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   }, [message]);
 
   // 项目画像：后端读一次会扫一遍项目顶层，所以按项目取一次，不跟着每次击键重取。
+  // 推荐开关关着（默认）时不取（评审修复 C17）——画像只有建议条用得上。
   const [projectProfile, setProjectProfile] = useState<ProjectProfile | null>(null);
   useEffect(() => {
     if (!projectPath) {
@@ -612,9 +613,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       return;
     }
     let cancelled = false;
-    void fetchProjectProfile(projectPath).then((profile) => {
-      if (!cancelled) setProjectProfile(profile);
-    });
+    void fetchEquipConfig()
+      .then((config) => {
+        if (cancelled || !config.enabled || !config.input_bar) return null;
+        return fetchProjectProfile(projectPath);
+      })
+      .then((profile) => {
+        if (profile && !cancelled) setProjectProfile(profile);
+      })
+      .catch(() => {
+        // 配置读不到（= 按「关」处理）：这一挂载不取画像。
+      });
     return () => {
       cancelled = true;
     };

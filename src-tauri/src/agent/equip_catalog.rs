@@ -6,7 +6,8 @@
 //!   项目有具体标签而本地候选不足 3 件时，再按具体标签各做一次检索
 //!  （[`super::equip_search`]，有 10 分钟缓存），把第三方候选一并放进目录。预检索
 //!   是联网操作——带超时，超时就只带本地候选，发送最多等这一个时限。真项目里
-//!   连打标引导（`jishu-cli project tags add` 的写法）一起给；默认空间不给；
+//!   连打标引导（`jishu-cli project tags add` 的写法）一起给；默认空间和分派者的
+//!   工作目录不是项目，不给（R1-09）；
 //! - **之后的消息**：本地匹配出「这个会话没推过、也没给智能体看过」的新候选时
 //!   才附；
 //! - **不附**：这个会话已出过卡（到达每会话次数上限）、总开关或会话卡开关关着、
@@ -54,7 +55,8 @@ pub struct Candidate {
 pub struct LocalScan {
     /// 当前项目的标签（三类来源合并后的）。
     pub tags: Vec<String>,
-    pub is_default_workspace: bool,
+    /// 这个目录不是真项目（默认空间 / 分派者的工作目录）：不给打标引导、不预检索。
+    pub not_a_project: bool,
     /// 命中的候选，分数从高到低，至多「候选目录」上限那么多件。
     pub hits: Vec<Candidate>,
     pub installed: InstalledSet,
@@ -169,7 +171,11 @@ pub fn local_scan(
         .collect();
     LocalScan {
         tags,
-        is_default_workspace: crate::project::is_default_workspace(Path::new(project_path)),
+        // 分派者的工作目录（hub 自己的 command-center\dispatcher）不是任何人的
+        // 项目：和默认空间同等对待（R1-09）——分派者照引导打标会把内部目录
+        // 记成项目，有了标签之后每个新任务开头还会白等一次联网预检索。
+        not_a_project: crate::project::is_default_workspace(Path::new(project_path))
+            || crate::agent_runtime::is_lead_workspace(project_path),
         hits,
         installed,
     }
@@ -179,8 +185,8 @@ pub fn local_scan(
 pub struct AttachInput<'a> {
     /// 新会话的第一条消息（会话号还是临时号）。
     pub is_first_message: bool,
-    /// 默认空间（没有项目）：不给打标引导，没有候选就不附。
-    pub is_default_workspace: bool,
+    /// 不是真项目（默认空间 / 分派者目录）：不给打标引导，没有候选就不附。
+    pub not_a_project: bool,
     /// 本地匹配出的候选（有序）。
     pub local: &'a [Candidate],
     /// 预检索带回来的第三方候选（有序，排在本地候选之后）。
@@ -228,7 +234,7 @@ pub fn plan_attach(input: &AttachInput<'_>) -> Option<Attach> {
                 refs.push(r#ref.clone());
             }
         }
-        let guide_tagging = !input.is_default_workspace;
+        let guide_tagging = !input.not_a_project;
         if refs.is_empty() && !guide_tagging {
             return None;
         }
@@ -328,7 +334,7 @@ fn trim_block(text: &str, open: &str, close: &str, keep: bool) -> String {
 pub fn render_block(
     attach: &Attach,
     project_tags: &[String],
-    is_default_workspace: bool,
+    not_a_project: bool,
     candidates: &[&Candidate],
     cli_path: Option<&str>,
 ) -> String {
@@ -339,7 +345,7 @@ pub fn render_block(
     } else {
         "这一轮出现了新的候选：请对照当前项目和这条消息判断一次，贴合才输出推荐块，拿不准就不提。\n\n"
     };
-    let project_tags_line = if is_default_workspace {
+    let project_tags_line = if not_a_project {
         String::new()
     } else if project_tags.is_empty() {
         "[当前项目标签：还没有]\n".to_string()
@@ -389,9 +395,29 @@ pub fn cli_fallback_path() -> Option<String> {
     path.is_file().then(|| path.to_string_lossy().to_string())
 }
 
+/// 预检索负缓存的键：标签已归一，不带项目——不会把一个项目的失败算到另一个头上。
+fn negative_cache_key(tag: &str) -> String {
+    format!("{}{tag}", equipment_db::SEARCH_NEGATIVE_KEY_PREFIX)
+}
+
 /// 按具体标签各检索一次（并行），带回第三方候选。在阻塞线程上跑：缓存与货架
 /// 都要写库。任何一路失败只少几件，不报错。
 fn pre_search_blocking(tags: &[String], installed: &InstalledSet) -> Vec<Candidate> {
+    pre_search_with_backend(&equip_search::RealBackend, tags, installed)
+}
+
+/// [`pre_search_blocking`] 的可注入版（单测给计数替身，不联网）。
+///
+/// 检索包一层 [`equip_search::CachedBackend`]：同一个标签 10 分钟内直接用上次
+/// 的结果，不再联网（02 S3 / E212 ⑦ / 验收 #8 写的「有缓存」——此前只有命令行
+/// 接了缓存，hub 这条路每次都联网）。失败 / 超时的标签另记一笔短时负缓存
+/// （[`super::equipment_db::SEARCH_NEGATIVE_TTL_MS`]）：断网或市场不通时，
+/// 不是每个新对话的第一句都白等满一个超时。
+fn pre_search_with_backend(
+    backend: &dyn equip_search::SearchBackend,
+    tags: &[String],
+    installed: &InstalledSet,
+) -> Vec<Candidate> {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -399,16 +425,39 @@ fn pre_search_blocking(tags: &[String], installed: &InstalledSet) -> Vec<Candida
         return Vec::new();
     };
     runtime.block_on(async {
-        let backend = equip_search::RealBackend;
-        let reports = futures_util::future::join_all(tags.iter().map(|tag| async {
-            equip_search::search(
+        // 借用提前借好：下面的 `async move` 各自拷一份引用，`ports` 不被 move。
+        let ports = &equip_search::db_ports(backend);
+        let reports = futures_util::future::join_all(tags.iter().map(|tag| async move {
+            // 负缓存：最近失败过的查询短时间内不再重试联网，当这一路查不到。
+            let key = negative_cache_key(tag);
+            if equipment_db::search_negative_get(&key) {
+                log::info!(
+                    "[equip-recommend] 「{tag}」最近一次预检索没查成，{} 分钟内不再重试联网",
+                    equipment_db::SEARCH_NEGATIVE_TTL_MS / 60_000
+                );
+                return equip_search::SearchReport {
+                    keywords: vec![tag.clone()],
+                    source: Source::All.as_str().to_string(),
+                    items: Vec::new(),
+                    rejected: Vec::new(),
+                    failed: Vec::new(),
+                    all_failed: false,
+                };
+            }
+            let cached = equip_search::CachedBackend::new(backend, ports);
+            let report = equip_search::search(
                 &[tag.clone()],
                 Source::All,
                 PRE_SEARCH_LIMIT,
                 installed,
-                &equip_search::db_ports(&backend),
+                &equip_search::db_ports(&cached),
             )
-            .await
+            .await;
+            // 没查成的那一路记一笔短时负缓存（旁路资产：写失败只少一层保护）。
+            if !report.failed.is_empty() {
+                equipment_db::search_negative_put(&key);
+            }
+            report
         }))
         .await;
         let mut out: Vec<Candidate> = Vec::new();
@@ -514,7 +563,10 @@ pub async fn compose_block(
         .cloned()
         .collect();
     let mut searched: Vec<Candidate> = Vec::new();
-    if should_pre_search(is_first_message, !specific.is_empty(), scan.hits.len()) {
+    // 分派者目录 / 默认空间不是项目：不预检索（R1-09）。
+    if !scan.not_a_project
+        && should_pre_search(is_first_message, !specific.is_empty(), scan.hits.len())
+    {
         let tags: Vec<String> = specific.iter().take(PRE_SEARCH_MAX_TAGS).cloned().collect();
         log::info!(
             "[equip-recommend] 首条消息本地候选 {} 件，按具体标签预检索：{}",
@@ -522,22 +574,29 @@ pub async fn compose_block(
             tags.join("、")
         );
         let installed = scan.installed.clone();
+        let timeout_tags = tags.clone();
         let lookup =
             tauri::async_runtime::spawn_blocking(move || pre_search_blocking(&tags, &installed));
         match tokio::time::timeout(PRE_SEARCH_TIMEOUT, lookup).await {
             Ok(Ok(hits)) => searched = hits,
             Ok(Err(e)) => log::warn!("[equip-recommend] 预检索没跑成，只带本地候选: {e}"),
-            Err(_) => log::info!(
-                "[equip-recommend] 预检索 {} 秒内没有返回，只带本地候选",
-                PRE_SEARCH_TIMEOUT.as_secs()
-            ),
+            Err(_) => {
+                log::info!(
+                    "[equip-recommend] 预检索 {} 秒内没有返回，只带本地候选",
+                    PRE_SEARCH_TIMEOUT.as_secs()
+                );
+                // 总时限到了：这几个标签记成「最近失败」，短时间内不再重试联网。
+                for tag in &timeout_tags {
+                    equipment_db::search_negative_put(&negative_cache_key(tag));
+                }
+            }
         }
     }
 
     let limit = equip_match::rules().limits.catalog;
     let attach = plan_attach(&AttachInput {
         is_first_message,
-        is_default_workspace: scan.is_default_workspace,
+        not_a_project: scan.not_a_project,
         local: &scan.hits,
         searched: &searched,
         recommended: &recommended,
@@ -561,7 +620,7 @@ pub async fn compose_block(
     render_block(
         &attach,
         &scan.tags,
-        scan.is_default_workspace,
+        scan.not_a_project,
         &candidates,
         cli_fallback_path().as_deref(),
     )
@@ -586,7 +645,7 @@ mod tests {
 
     fn plan(
         is_first_message: bool,
-        is_default_workspace: bool,
+        not_a_project: bool,
         local: &[Candidate],
         shown: &[&str],
         recommended: &[&str],
@@ -597,7 +656,7 @@ mod tests {
         let shown: HashSet<String> = shown.iter().map(|s| s.to_string()).collect();
         plan_attach(&AttachInput {
             is_first_message,
-            is_default_workspace,
+            not_a_project,
             local,
             searched: &[],
             recommended: &recommended,
@@ -808,7 +867,16 @@ mod tests {
             .map(|h| h.r#ref.as_str())
             .collect::<Vec<_>>();
         assert_eq!(refs, ["skillhub:rust-helper", "curated:pi-lens"]);
-        assert!(!scan.is_default_workspace);
+        assert!(!scan.not_a_project);
+        // 分派者的工作目录（hub 内部目录）：和默认空间同等对待（R1-09）。
+        let scan = local_scan(
+            &crate::agent_runtime::lead_workspace_dir().to_string_lossy(),
+            "",
+            &[],
+            &[],
+            true,
+        );
+        assert!(scan.not_a_project);
         // 输入「做完提醒我」：桌面通知排最前。
         let scan = local_scan(&project_path, "做完提醒我", &[], &[], true);
         assert_eq!(scan.hits[0].r#ref, "curated:session.desktop-notify");
@@ -823,6 +891,132 @@ mod tests {
         let scan = local_scan(&empty.path().to_string_lossy(), "", &[], &[], true);
         assert!(scan.hits.is_empty());
         std::env::remove_var("JISHU_EQUIPMENT_DB");
+    }
+
+    /// 计数替身数据源：记 skillhub 联网次数；可以让它一直失败。全内存，不联网。
+    struct CountingBackend {
+        skillhub_calls: std::sync::atomic::AtomicUsize,
+        fail: bool,
+    }
+
+    impl CountingBackend {
+        fn skillhub_calls(&self) -> usize {
+            self.skillhub_calls
+                .load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl equip_search::SearchBackend for CountingBackend {
+        fn skillhub(
+            &self,
+            _keyword: &str,
+        ) -> equip_search::Query<'_, Result<Vec<crate::agent::skillhub::SkillhubEntry>, String>>
+        {
+            self.skillhub_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail {
+                Box::pin(async { Err("网络不通".to_string()) })
+            } else {
+                let entries = vec![crate::agent::skillhub::SkillhubEntry {
+                    slug: "rust-helper".to_string(),
+                    name: "Rust 助手".to_string(),
+                    description: "rust 项目的测试助手".to_string(),
+                    category: String::new(),
+                    downloads: serde_json::Value::Null,
+                    score: serde_json::json!(1200),
+                    version: String::new(),
+                    requires_api_key: false,
+                    publisher_verified: false,
+                    publisher_name: String::new(),
+                }];
+                Box::pin(async move { Ok(entries) })
+            }
+        }
+
+        fn piindex(
+            &self,
+        ) -> equip_search::Query<'_, Result<Vec<crate::agent::piindex::PiindexEntry>, String>>
+        {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    /// 预检索走缓存层（R1-08）：同一个标签 10 分钟内第二次不再联网；失败记短时
+    /// 负缓存，短时间内同一个查询不再重试联网。
+    #[test]
+    fn pre_search_goes_through_the_cache_and_remembered_failures() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let db = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_EQUIPMENT_DB", db.path().join("equipment.db"));
+        equipment_db::ensure_schema().unwrap();
+        let installed = InstalledSet::default();
+
+        // 成功的那一路：结果进 10 分钟缓存——第二次调用不再联网。
+        let backend = CountingBackend {
+            skillhub_calls: std::sync::atomic::AtomicUsize::new(0),
+            fail: false,
+        };
+        let tags = ["rust".to_string()];
+        let first = pre_search_with_backend(&backend, &tags, &installed);
+        assert_eq!(first.len(), 1, "查到的第三方件带回来");
+        assert!(first[0].from_search);
+        assert_eq!(first[0].r#ref, "skillhub:rust-helper");
+        let second = pre_search_with_backend(&backend, &tags, &installed);
+        assert_eq!(second.len(), 1, "缓存里的结果原样带回");
+        assert_eq!(backend.skillhub_calls(), 1, "第二次走缓存，不再联网");
+
+        // 失败的那一路：记短时负缓存——短时间内同一个查询不再重试联网。
+        let failing = CountingBackend {
+            skillhub_calls: std::sync::atomic::AtomicUsize::new(0),
+            fail: true,
+        };
+        let tags = ["python".to_string()];
+        assert!(
+            pre_search_with_backend(&failing, &tags, &installed).is_empty(),
+            "查不到就不带"
+        );
+        assert!(
+            pre_search_with_backend(&failing, &tags, &installed).is_empty(),
+            "负缓存期间还是查不到"
+        );
+        assert_eq!(
+            failing.skillhub_calls(),
+            1,
+            "失败记了负缓存：第二次不重试联网"
+        );
+        std::env::remove_var("JISHU_EQUIPMENT_DB");
+    }
+
+    /// 分派者（主智能体）的工作目录不是项目（R1-09）：首条消息不附打标引导、
+    /// 不预检索——和默认空间同等对待；真项目在同一条消息下照常拿到打标引导。
+    #[tokio::test]
+    async fn dispatcher_workspace_is_not_treated_as_a_project() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let dir = tempfile::tempdir().unwrap();
+        crate::hub::set_state_dir_for_test(Some(dir.path().to_path_buf()));
+        crate::hub::set_equip_recommend_config(Some(true), Some(true), None, None, None, None)
+            .unwrap();
+        let lead = crate::agent_runtime::lead_workspace_dir();
+        let lead = lead.to_string_lossy().to_string();
+        // 货架空、没有标签：旧逻辑在这里会拿到「只给打标引导」的目录块，
+        // 分派者照做就会把 hub 自己的内部目录记成一个项目。
+        let block = compose_block(&[], "pending-x", &lead, "随便看一眼").await;
+        assert!(block.is_empty(), "分派者目录不是项目，不附任何块: {block}");
+        // 对照：真项目（哪怕认不出技术栈）照常拿到打标引导——这条路没被关掉。
+        let project = tempfile::tempdir().unwrap();
+        let project = project.path().to_string_lossy().to_string();
+        let block = compose_block(&[], "pending-x", &project, "随便看一眼").await;
+        assert!(
+            block.contains("jishu-cli project tags add"),
+            "真项目照常拿到打标引导: {block}"
+        );
+        crate::hub::set_state_dir_for_test(None);
     }
 
     /// 开关关着：不发任何请求、不读台账，直接不附（B01-CU-1 的后端一侧）。

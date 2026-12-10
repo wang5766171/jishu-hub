@@ -411,13 +411,30 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
     expect(strip()).toBeNull();
   });
 
+  it("C17: 推荐开关关着（默认）时不取项目画像——挂载不白扫一遍项目", async () => {
+    invokeCommand.mockReset();
+    fixtures();
+    const base = invokeCommand.getMockImplementation()!;
+    // 总开关没打开（默认状态）：后端取一次画像要扫项目顶层，不该发生。
+    invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {
+      if (cmd === "equip_config_get") return Promise.resolve({ ...DEFAULT_CONFIG, enabled: false });
+      return base(cmd, args);
+    });
+    renderInput();
+    await waitFor(() => expect(invokeCommand).toHaveBeenCalledWith("equip_config_get"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    });
+    expect(invokeCommand).not.toHaveBeenCalledWith("project_profile_get", expect.anything());
+  });
+
   it("M1-10: 已装的扩展不进建议条（git 源落盘带 https 前缀也算已装）", async () => {
     invokeCommand.mockReset();
     fixtures({
       projectTags: ["视频生成"],
       tagRows: [
-        { ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频生成"], stars: 4 },
-        { ref: "pi:git:github.com/a/b", title: "扩展乙", tags: ["视频生成"], stars: 4 },
+        { ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频生成"], stars: 4, description: "视频扩展" },
+        { ref: "pi:git:github.com/a/b", title: "扩展乙", tags: ["视频生成"], stars: 4, description: "视频扩展" },
       ],
     });
     const base = invokeCommand.getMockImplementation()!;
@@ -438,7 +455,7 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
     invokeCommand.mockReset();
     fixtures({
       projectTags: ["视频"],
-      tagRows: [{ ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频"], stars: 4 }],
+      tagRows: [{ ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频"], stars: 4, description: "视频扩展" }],
     });
     const base = invokeCommand.getMockImplementation()!;
     invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {
@@ -489,7 +506,7 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
     invokeCommand.mockReset();
     fixtures({
       projectTags: ["视频"],
-      tagRows: [{ ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频"], stars: 4 }],
+      tagRows: [{ ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频"], stars: 4, description: "视频扩展" }],
     });
     const base = invokeCommand.getMockImplementation()!;
     // 只让「点安装之后」的那一次读失败——建议条自己算推荐时也要读已装清单，那次是好的
@@ -522,7 +539,7 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
     invokeCommand.mockReset();
     fixtures({
       projectTags: ["视频"],
-      tagRows: [{ ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频"], stars: 4 }],
+      tagRows: [{ ref: "pi:npm:pkg-x", title: "扩展甲", tags: ["视频"], stars: 4, description: "视频扩展" }],
     });
     const base = invokeCommand.getMockImplementation()!;
     invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {

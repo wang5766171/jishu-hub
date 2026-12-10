@@ -61,12 +61,43 @@ pub struct Limits {
     pub catalog: usize,
 }
 
+/// 出厂规则表（编译期内嵌）按声明的结构解析。解析失败返回 Err 不 panic
+///（评审修复 C21：真坏了不该在 async 命令里 panic，那条发送会挂住）。
+fn parse_rules(json: &str) -> Result<MatchRules, String> {
+    serde_json::from_str(json)
+        .map_err(|e| format!("match-rules.json 结构非法（插件推荐匹配规则表解析失败，检查字段拼写）: {e}"))
+}
+
+/// 规则表解析失败时的兜底：上限全 0、没有任何别名 / 泛标签——推荐明确地
+/// 「一件都不出」（宁缺毋滥），而不是拿半套规则硬猜。
+fn broken_rules_fallback() -> MatchRules {
+    MatchRules {
+        _comment: serde_json::Value::Null,
+        generic_tags: Vec::new(),
+        aliases: Vec::new(),
+        theme_kinds: Vec::new(),
+        input_stop_words: Vec::new(),
+        input_window_chars: 0,
+        min_input_word_chars: 1,
+        limits: Limits {
+            suggest_install: 0,
+            suggest_mounted: 0,
+            mounted_more: 0,
+            catalog: 0,
+        },
+    }
+}
+
 pub fn rules() -> &'static MatchRules {
     static RULES: std::sync::OnceLock<MatchRules> = std::sync::OnceLock::new();
-    RULES.get_or_init(|| {
-        serde_json::from_str(RULES_JSON).unwrap_or_else(|e| {
-            panic!("match-rules.json 结构非法（插件推荐匹配规则表解析失败，检查字段拼写）: {e}")
-        })
+    RULES.get_or_init(|| match parse_rules(RULES_JSON) {
+        Ok(rules) => rules,
+        Err(e) => {
+            // 出厂那份是编译期内嵌的，运行时没有别的路会改它；到这一步说明
+            // 构建产物坏了。按「一件都不推」处理并记日志（评审修复 C21）。
+            log::error!("[equip-match] {e}；本版本插件推荐按「匹配不出」处理");
+            broken_rules_fallback()
+        }
     })
 }
 
@@ -502,5 +533,50 @@ mod tests {
             .collect();
             assert_eq!(got, case.expected, "样例 {}", case.name);
         }
+    }
+
+    /// 守卫（C21）：出厂内嵌的规则表能按声明的结构解析，条目数大于 0——这份
+    /// 表运行时没有别的路会改它，能不能解析在这里说死。
+    #[test]
+    fn shipped_rules_parse_and_carry_entries() {
+        let parsed = parse_rules(RULES_JSON).expect("出厂规则表必须能解析");
+        assert!(!parsed.generic_tags.is_empty(), "泛标签清单不能是空的");
+        assert!(!parsed.aliases.is_empty(), "缩写对照不能是空的");
+        assert!(parsed.limits.catalog > 0, "候选目录上限得大于 0");
+        assert!(parsed.limits.suggest_install > 0);
+    }
+
+    /// 守卫（C21）：规则表真坏了时走「明确状态」——解析返回 Err、兜底规则一件
+    /// 都不推——而不是在 async 命令里 panic。
+    #[test]
+    fn broken_rules_give_a_clear_no_recommendation_state() {
+        assert!(parse_rules("{ 坏掉的 json").is_err(), "解析失败返回 Err");
+        assert!(
+            parse_rules(r#"{"generic_tags": [] }"#).is_err(),
+            "缺了必填字段（deny_unknown_fields 之外的必填项）也算解析失败"
+        );
+        let broken = broken_rules_fallback();
+        assert_eq!(broken.limits.catalog, 0, "兜底规则候选目录上限 0：一件都不推");
+        // 兜底规则喂给 rank：任何输入都出不了件。
+        let tags = ["rust".to_string()];
+        let targets = [Target {
+            r#ref: "skillhub:any",
+            tags: &tags,
+            title: "任意件",
+            description: "说明",
+            stars: 5,
+            quality: 5.0,
+            kind: None,
+        }];
+        assert!(rank(
+            &targets,
+            &tags,
+            "rust",
+            &HashSet::new(),
+            false,
+            &HashSet::new(),
+            broken.limits.catalog
+        )
+        .is_empty());
     }
 }
