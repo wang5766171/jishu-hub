@@ -125,8 +125,9 @@ async function scrollState(page) {
     return {
       stop: !!q('button[title="停止"]:not([disabled])'),
       thinkLen: think ? (think.textContent || "").length : 0,
-      // 量整个滚动区：直播里还没落定的那一轮在消息列表外面，回合结束后才换进消息列表
-      textLen: (sc ? (sc.textContent || "").length : (q(".message-stream")?.textContent || "")).length,
+      // 量整个滚动区：直播里还没落定的那一轮在消息列表外面，回合结束后才换进消息列表。
+      // 只取一次 .length（曾经对长度又取了一次，量出来永远是 undefined，NF-L4 回回判成「流得太快」）。
+      textLen: (sc ? sc.textContent || "" : q(".message-stream")?.textContent || "").length,
       // 离底距离 = 还能往下滚多少；0 就是在底部
       fromBottom: sc ? sc.scrollHeight - sc.scrollTop - sc.clientHeight : null,
       wheelAt: rect ? { x: Math.round(rect.left + 14), y: Math.round(rect.top + rect.height / 2) } : null,
@@ -353,15 +354,18 @@ export const ninthFeedbackLiveCases = [
     id: "NF-L4",
     name: "一轮长文流到一半点「停止」，上下文环不显示 0%",
     feature: "上下文环 · 中止的回合不报「窗口 − 0」（反馈 #10）",
-    steps: "新对话 → 发一轮长文 → 等正文流出来（消息区文字超过 600 字）→ 点「停止」→ 3 秒后读环 → 切到别的会话再切回来，再读环",
+    steps: "新对话 → 发一轮长文 → 等正文流出来（消息区文字超过 600 字）→ 点「停止」→ 3 秒后读环 → 切到别的会话、再按暗号搜回来，再读环",
     expect: "停止之后环要么不画（这条会话还没有可报的用量），要么读数大于 0%；不能是「上下文已用 0%」。切走再切回读数一样。改前是立刻变成 0% 且一直是 0%",
     needs: "model",
     timeoutMs: 240000,
     restore: async (ctx) => stopTurn(ctx),
     run: async (ctx) => {
       const { app, page } = ctx;
+      // 这条用例每跑一次就多一条同题的长文会话，自动生成的标题一模一样——切走再切回时按标题点开会分不清是哪一条。
+      // 给这一条带个暗号，回来时按暗号搜出来再点。
+      const token = `nfl4-${Math.random().toString(36).slice(2, 8)}`;
       await begin(ctx);
-      await sendTurn(ctx, LONG_ASK);
+      await sendTurn(ctx, `${LONG_ASK}\n（备注 ${token}：正文里不用提到这个备注。）`);
       // 等正文流出来。停止钮消失和「消息换进消息列表」可能差一两拍：钮先没了、文字还没换进来——所以文字够长了就记住，
       // 钮没了再等 3 秒才认输（第一遍就因为这一两拍误判成「流得太快」跳过了）。
       const end = Date.now() + 60000;
@@ -388,11 +392,22 @@ export const ninthFeedbackLiveCases = [
       const afterStop = await ringTitle(page);
       await ctx.shot("NF-L4-点停止之后的环");
       const title = (await app.sessionHeader())?.title;
-      const other = title ? (await app.listSessionTitles(8)).find((t) => t !== title) : null;
+      const idBefore = (await app.sessionHeader())?.id;
+      // 先切到别的会话：挑一条标题独一无二的（同名的点开会分不清是哪一条）。
+      const titles = title ? (await app.listSessionTitles(50)) : [];
+      const other = titles.find((t) => t && t !== title && titles.filter((x) => x.startsWith(t)).length === 1) ?? null;
       let afterBack = null;
-      if (title && other) {
+      if (idBefore && other) {
         await app.openSession({ title: other });
-        await app.openSession({ title });
+        // 切回来：按暗号搜（搜索结果行带着命中的那一段），双击它进入会话——单击只打开搜索态（只画命中行、
+        // 搜索框不清空），双击才是「进入会话」：整份会话都画出来、搜索框清空。
+        const search = app.sidebar().locator("input").first();
+        await search.fill(token);
+        const hit = app.sidebar().locator("button.flex-col.items-start").filter({ hasText: token });
+        await expect(hit).toHaveCount(1, { timeout: 8000 });
+        await hit.first().dblclick();
+        await expect.poll(() => app.sessionHeader()?.id, { timeout: 8000 }).toBe(idBefore);
+        await expect(search).toHaveValue("", { timeout: 5000 });
         await app.sleep(1500);
         afterBack = await ringTitle(page);
       }
@@ -537,7 +552,7 @@ export const ninthFeedbackLiveCases = [
     name: "超长的用户消息折叠、「完整消息」浮层能看全能关；待发送区里的超长消息只显示 3 行",
     feature: "用户气泡与待发送引导区的折叠（反馈 #9）",
     steps: "新对话 → 发一条 40 行的长消息（让它逐行回答，回合会持续一会儿）→ 发出去之后：这条气泡是折叠的，限高不超过 4 行半，末尾有「查看完整消息」→ 点它弹出「完整消息」浮层，正文里有最后一行 → 用右上角的关闭钮关掉，气泡还是折叠的 → 回合还在跑的时候往待发送区再放一条 40 行的：只显示 3 行（限高不超过 3 行半），有同一个入口 → 点开浮层、按 Esc 关掉 → 删掉这条待发送的 → 停掉回合",
-    expect: "长消息气泡折叠、入口在、限高约 4 行；浮层标题是「完整消息」、正文完整；关掉之后气泡仍折叠；不超长的消息没有入口；待发送区的长消息折叠到 3 行、同一个浮层能看全",
+    expect: "长消息气泡折叠、入口在、限高约 4 行；浮层标题是「完整消息」、正文完整；关掉之后气泡仍折叠；不超长的消息没有入口；待发送区的长消息折叠到 3 行、同一个浮层能看全；引擎收到的长消息和输入的一致",
     needs: "model",
     timeoutMs: 240000,
     restore: async (ctx) => {
@@ -554,6 +569,8 @@ export const ninthFeedbackLiveCases = [
       const longStaged = lines("乙");
       await begin(ctx);
       await sendTurn(ctx, longMessage);
+      // 发出去的内容和输入的一致（折叠只是显示上的事）：读会话落盘里的第一条用户消息。
+      const sentRaw = ((await ctx.truth(ctx.since).catch(() => null))?.rawUsers ?? [])[0] ?? null;
 
       const dialog = () => page.locator('[role="dialog"][aria-label="完整消息"]');
       /** 折叠容器和它的限高（按行高折成「几行」）。 */
@@ -568,7 +585,8 @@ export const ninthFeedbackLiveCases = [
 
       // 发出去的那条长消息：气泡折叠 + 入口。回合还在跑时它是直播气泡（在消息列表外面），回合结束才换进消息列表——
       // 不限定在消息列表里找，整页找第一处折叠的就是它（这一刻会话里只有这一条长消息）。
-      const bubble = page;
+      // 量的外层 = 折叠容器的上一层（入口和折叠容器是它里面并排的两个）；page.evaluate 不带参数，不能拿 page 当外层。
+      const bubble = page.locator('[data-user-fold="folded"]').first().locator("xpath=..");
       await expect(bubble.locator('[data-user-fold="folded"]').first()).toBeVisible({ timeout: 15000 });
       const bubbleFold = await folded(bubble);
       const entriesBefore = await page.locator("[data-user-fold-entry]").count();
@@ -611,13 +629,14 @@ export const ninthFeedbackLiveCases = [
       if (!bodyText.includes("最后一行甲")) bad.push("「完整消息」浮层的正文里没有最后一行（看不全）");
       if (stillFolded < 1) bad.push("关掉浮层之后气泡不再折叠");
       if (entriesBefore !== 1) bad.push(`页面上「查看完整消息」的入口有 ${entriesBefore} 个（这一条会话里应只有那条长消息有）`);
+      if (sentRaw !== null && !sentRaw.includes(longMessage)) bad.push("引擎收到的长消息和输入的不一致（折叠改了发出去的内容）");
       if (stagedFold) {
         if (stagedFold.lines > 3.5) bad.push(`待发送区的长消息限高是 ${stagedFold.lines} 行（应不超过 3 行半）`);
         if (!stagedFold.entry) bad.push("待发送区的长消息没有看全的入口");
         if (stagedDialogBody !== null && !stagedDialogBody.includes("第 40 行")) bad.push("待发送区那条在浮层里看不全");
       }
       if (bad.length) throw new Error(bad.join("；"));
-      return { 气泡: bubbleFold, 浮层里有最后一行: bodyText.includes("最后一行甲"), 待发送区: stagedFold ?? "没量到" };
+      return { 气泡: bubbleFold, 浮层里有最后一行: bodyText.includes("最后一行甲"), 引擎收到的内容: sentRaw === null ? "没读到会话落盘" : "和输入一致", 待发送区: stagedFold ?? "没量到" };
     },
   },
   {

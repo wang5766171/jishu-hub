@@ -281,6 +281,9 @@ async function setToolApprovalGui(ctx, enabled) {
   const { page } = ctx;
   await openManage(ctx);
   await ctx.app.navClick(page.getByRole("button", { name: /^(插件中心|Plugins)$/ }).first(), { sig: "插件" });
+  // 插件中心记着你上次停在哪个分类（本地存储里存着，别的用例会把它留在「自定义与外观」）；「工具审批」在「核心引擎」里，
+  // 不先点回去页面上根本没有这张卡（2026-12-11 集中测试时因此 20 秒等不到）。
+  await page.getByRole("button", { name: /^(核心引擎|Core engines?)/ }).first().click();
   await expect(page.locator(`[data-plugin-card="${EXT_ID}"]`)).toBeVisible({ timeout: 20000 });
   const card = page.locator(`[data-plugin-card="${EXT_ID}"]`);
   const switchBtn = card.getByRole("switch");

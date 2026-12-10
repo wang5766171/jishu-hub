@@ -744,15 +744,24 @@ export const lensCases = [
       // 3. 指挥台：任务行的标题是数据（任务条上已没有任务名——只出状态 + 进度）；步骤卡在会话视图的消息区里（已排除）。
       //    「需要你处理」的卡里还有三行是数据：步骤的标题和项目名（带 title 的那一行）、这一步的报错或结果摘要（也带 title）、
       //    分派者的判断原文（后端 / 模型生成的，始终是中文）。2026-12-09 起档案里留着人工审核的测试任务，这三行才出现在这一面上。
-      const attentionData = ["[data-attention-step-id] > p[title]", "[data-dispatcher-note]"];
+      //    任务行第二行的「涉及：项目名」是一整行文字，项目名是数据（2026-12-11：这台 hub 目录上有叫「默认空间」的项目，
+      //    英文态下这一行是「Involves: 默认空间」）——通用扫描跳过它，话术本身另核：看得见的每一行都要以英文的「Involves: 」开头。
+      const attentionData = ["[data-attention-step-id] > p[title]", "[data-dispatcher-note]", "[data-task-involves]"];
       await page.locator('[data-workspace-entry="command-center"]').first().click();
       await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
       await ctx.app.sleep(1500);
       const board = await scan(attentionData);
+      const involvesNotTranslated = await page.evaluate(() =>
+        [...document.querySelectorAll("span[data-task-involves]")]
+          .filter((el) => el.getBoundingClientRect().width > 0)
+          .map((el) => (el.textContent || "").trim())
+          .filter((text) => text && !text.startsWith("Involves: ")),
+      );
       await cutCheck("指挥台", attentionData, false);
       await ctx.shot("LS6-英文-指挥台");
-      report["指挥台"] = brief(board);
-      if (board.length) bad.push(`指挥台：${report["指挥台"]}`);
+      report["指挥台"] = `${brief(board)}；任务行上「涉及」的话术：${involvesNotTranslated.length ? involvesNotTranslated.slice(0, 3).join("；") : "都是英文"}`;
+      if (board.length) bad.push(`指挥台：${brief(board)}`);
+      if (involvesNotTranslated.length) bad.push(`指挥台：任务行上「涉及」的话术没翻译——${involvesNotTranslated.slice(0, 3).join("；")}`);
 
       // 4. 记忆与进化：列表里的文件名、摘要、标签是数据
       await openManageAny(ctx);

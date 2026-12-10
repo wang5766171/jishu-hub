@@ -539,8 +539,24 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     return lastText;
   };
   /**
+   * 清掉侧栏搜索框里残留的搜索词（上一条用例中途失败时可能留着）。搜索态下清单只剩命中行、
+   * 打开着的会话只画命中行、聚合会话的分段全展开——不清掉，后面的用例全在另一个界面上跑
+   *（2026-12-11：LV-D2 失败后留了搜索词，接着跑的 HO-2、C6 都因此红）。返回被清掉的词，没有返回 ""。
+   */
+  const clearSearchLeftover = async () => {
+    const box = sidebar().locator("input").first();
+    if (!(await box.isVisible().catch(() => false))) return "";
+    const value = await box.inputValue().catch(() => "");
+    if (!value) return "";
+    await box.fill("").catch(() => {});
+    // 清空之后清单有一拍延迟才恢复
+    await sleep(400);
+    return value;
+  };
+  /**
    * 导航前置（每个用例开头必调）：清残留弹层 → 回到工作区 →（给了项目名且当前不符时）
-   * 切到该项目并校验落点。缺这一步，用例会在用户正停留的项目/页面里操作。
+   * 切到该项目并校验落点 → 清掉侧栏搜索框里残留的搜索词。缺这一步，用例会在用户正停留的
+   * 项目 / 页面 / 搜索结果里操作。
    */
   const ensureWorkspace = async (project) => {
     await cancelResidualDialog();
@@ -572,6 +588,8 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
       await switchProject(project, { expectName: project });
     }
     await expect(composer()).toBeVisible();
+    const leftover = await clearSearchLeftover();
+    if (leftover) log(`侧栏搜索框里残留的搜索词「${leftover}」已清掉`);
     return currentProjectName();
   };
   /** 新对话（断言输入框为空），返回会话头（发出首条消息前为 null）。
@@ -1239,6 +1257,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     ensureWorkspace,
     newConversation,
     clearComposerLeftover,
+    clearSearchLeftover,
     dismiss,
     plusMenu,
     agentSwitchTitle,

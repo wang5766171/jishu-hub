@@ -451,7 +451,23 @@ export const handoffCases = [
       const turn = await app.waitTurn({ budgetMs: 240000 });
       check(turn.done, `「${labelB}」的回合 4 分钟没有结束`);
 
-      const shortB = await app.waitSessionResolved(30000);
+      // 这一家的引擎根本没起来时（2026-12-11 的这台：Codex 的全局包没了、只剩失效的快捷方式，菜单上还列着它能选），
+      // 回合起来了又马上收场、会话号一直解析不出来，界面上那句话是引擎的报错原文。这是环境不具备，不是需求6 的行为
+      // 错了——如实跳过，要用 JISHU_HANDOFF_TARGET 指名另一家。会话号没出来、界面上却不是报错的，照旧算失败。
+      let shortB = null;
+      try {
+        shortB = await app.waitSessionResolved(30000);
+      } catch (e) {
+        // 界面上那句话：回合收场之后的报错不在回放的消息列表里也在回合范围里，整页是最后的兜底
+        const scopes = page.locator("[data-turn-scope]");
+        const said = (((await scopes.count()) ? await scopes.last().textContent().catch(() => "") : "") || (await page.locator("body").textContent().catch(() => "")) || "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const engineFailed = /(app-server|stderr ---|connection loop|exited with|Error:|MODULE_NOT_FOUND|没能启动|起不来|启动失败)/i.test(said);
+        if (!engineFailed) throw e;
+        ctx.state.handoffSecondAgentOk = false;
+        ctx.skip(`「${labelB}」的引擎在这台机器上起不来（${firstLine(e)}）：${said.slice(0, 160)}`);
+      }
       const sessionB = fullIdOfRows(await sessionsOf(ctx, agentB), shortB);
       check(Boolean(sessionB), `目标智能体名下的会话清单里没有会话号以 ${shortB} 开头的那一条`);
       const aggregate = (await lookup(ctx, agentB, second.session_key).catch(() => null)) ?? (await lookup(ctx, agentB, sessionB).catch(() => null));

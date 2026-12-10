@@ -9,12 +9,14 @@
  *          会话（点名要才给）→ 项目页搜不到它的卡片（先拿当前项目做对照）→ 回任务区，「会话」页签照旧看得到主智能体的对话；
  * - LV-D2  把主智能体的工作目录当项目添加进去（项目页「打开目录」→ 系统的选目录对话框，由 user32 代填路径；选完应用直接
  *          进它的工作区）→ 左栏的条数 = 普通会话的条数（主智能体的会话一条不列）→ 在里面开一条普通会话 → 项目页清单里有
- *          这个项目、左栏和普通会话清单各多 1 条 → 搜普通会话自己的话命中、搜主智能体那段话里的词 0 命中。
+ *          这个项目、左栏和普通会话清单各多 1 条 → 搜这条普通会话自己的暗号恰好命中 1 条、搜主智能体那段话里的词 0 命中
+ *          （暗号每次运行都不一样：别的用例也往这个项目里留过普通会话，用例不挑数据）。
  *
  * 纪律同 command-center.mjs：只走用户能走的路，CDP 只调读命令做观测（唯一的写是系统对话框那一下，等同人选了目录）；
  * 测试建的任务、会话、添加的项目留着（--keep），所以两条都能重复跑（各处都比「之前」多 1）。发起页和聊天页上换掉的模型，
  * 收尾时写回。
  */
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { expect, readSessionUsers, runPowerShell } from "../lib-pw.mjs";
 import {
@@ -196,9 +198,11 @@ export const leadVisibilityCases = [
     name: "主智能体的工作目录里有人的普通会话时照常是项目：只列普通会话，搜不到主智能体的话",
     feature: "常规会话 × 项目列表（用户：「用户万一就在这个项目里进行普通对话你咋弄」）",
     steps: "项目页「打开目录」→ 系统对话框里选主智能体的工作目录（选完应用直接进它的工作区）→ 核对落点 → 记下左栏和两份会话清单（默认 / 点名要）→ 聊天模型换成 flash → 新对话发一句 → 等回话 → 看项目页清单、左栏 → 搜索框里先搜普通会话自己的话（要命中）、再搜主智能体那段话里的词（要 0 命中）→ 截图",
-    expect: "选完目录进的是主智能体工作目录的工作区；左栏的条数 = 普通会话的条数（主智能体的会话一条不列），两份清单差着的主智能体会话至少 1 条；开一条普通会话后项目页清单里有这个项目、左栏和普通会话清单各多 1 条；搜普通会话自己的话命中数 = 普通会话条数，搜主智能体那段话里的词 0 命中；截图人看过",
+    expect: "选完目录进的是主智能体工作目录的工作区；左栏的条数 = 普通会话的条数（主智能体的会话一条不列），两份清单差着的主智能体会话至少 1 条；开一条普通会话后项目页清单里有这个项目、左栏和普通会话清单各多 1 条；搜这条普通会话自己的暗号恰好命中它 1 条，搜主智能体那段话里的词 0 命中；截图人看过",
     needs: "model",
     restore: async (ctx) => {
+      // 用例中途失败时搜索词会留在搜索框里（搜索态下后面的用例全在另一个界面上跑）——先清掉。
+      await sidebarSearch(ctx).fill("").catch(() => {});
       // 聊天页换过的模型写回（它是全局的激活模型）。
       if (ctx.state.lvChatModelBefore) {
         const before = ctx.state.lvChatModelBefore;
@@ -264,7 +268,10 @@ export const leadVisibilityCases = [
         }
       }
       await ctx.app.newConversation();
-      const hello = `普通会话登记 ${nonce().slice(0, 6)}：不要调用任何工具，只回复一个字：好`;
+      // 暗号每次运行都不一样：这台 hub 目录上别的用例也往这个项目里留过普通会话，用一句固定的话去搜，命中的不止这一条
+      //（2026-12-11 两次都因此红：命中 1 条 / 2 条，普通会话 25 条 / 26 条）。
+      const ownToken = `登记暗号${randomUUID().slice(0, 8)}`;
+      const hello = `${ownToken}：不要调用任何工具，只回复一个字：好`;
       await ctx.app.send(hello);
       await ctx.app.waitTurn({ budgetMs: 120000 });
       await ctx.app.sleep(1500);
@@ -294,13 +301,14 @@ export const leadVisibilityCases = [
       if (titles.length !== regular.length) throw new Error(`开了一条普通会话之后，左栏 ${titles.length} 条、普通会话清单 ${regular.length} 条——对不上`);
       await ctx.shot("LV-D2-左栏里只有普通会话");
 
-      // ⑥ 搜索：先搜普通会话自己的话，命中数要等于普通会话条数（搜索在工作）；再搜主智能体那段话里的词，要 0 命中。
+      // ⑥ 搜索：先搜这条普通会话自己的暗号，要恰好命中它这一条（搜索按内容找得到刚聊完的话）；
+      //    再搜主智能体那段话里的词，要 0 命中。
       const search = sidebarSearch(ctx);
-      await search.fill("普通会话登记");
+      await search.fill(ownToken);
       await ctx.app.sleep(1200);
       const own = await sidebarRows(ctx.app).count();
-      if (own !== regular.length) {
-        throw new Error(`在左栏搜普通会话自己的话「普通会话登记」命中 ${own} 条（普通会话 ${regular.length} 条）——搜索没按内容找到普通会话，「搜主智能体的话 0 命中」说明不了问题`);
+      if (own !== 1) {
+        throw new Error(`在左栏搜这条普通会话自己的暗号「${ownToken}」命中 ${own} 条（应为 1 条）——搜索没按内容找到这条普通会话，「搜主智能体的话 0 命中」说明不了问题`);
       }
       const needle = leadNeedle(ctx, lead);
       await search.fill(needle);
