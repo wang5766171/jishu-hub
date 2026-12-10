@@ -1126,9 +1126,12 @@ async fn pi_rpc_connection_loop(
                         // 轮循环）。前端已把这条引导提交成用户消息在等回复，缺的
                         // 就是一轮真的跑起来。回合中途的引导照旧注入，一字不变。
                         if matches!(state, LoopState::Idle) {
+                            // 改发的是刚到的这一条（前端正等它的回复）：登记里若留着更早的残留
+                            //（上一条 prompt 被引擎拒收、没经收场就回到了 Idle），不能让残留把它顶掉。
                             resend_parked_steer(
                                 &stdin_arc,
                                 &session_id,
+                                msg.clone(),
                                 &mut steer_texts,
                                 &mut internal_clear,
                                 &mut queued_cmd,
@@ -2407,17 +2410,20 @@ async fn pi_rpc_connection_loop(
                                 steer_texts.clear();
                             } else if matches!(state, LoopState::Idle)
                                 && !resent_buffered
-                                && !steer_texts.is_empty()
                             {
-                                resend_parked_steer(
-                                    &stdin_arc,
-                                    &session_id,
-                                    &mut steer_texts,
-                                    &mut internal_clear,
-                                    &mut queued_cmd,
-                                    &devlog,
-                                )
-                                .await;
+                                // 最早的那条是前端这一轮提交、正在等回复的那一条。
+                                if let Some(text) = steer_texts.first().cloned() {
+                                    resend_parked_steer(
+                                        &stdin_arc,
+                                        &session_id,
+                                        text,
+                                        &mut steer_texts,
+                                        &mut internal_clear,
+                                        &mut queued_cmd,
+                                        &devlog,
+                                    )
+                                    .await;
+                                }
                             }
                             // 评审修复轮 R2（C1）：每回合结束刷新扩展命令清单——
                             // 扩展可能在回合中装上、卸掉。失败不打扰回合收尾。
@@ -2709,31 +2715,28 @@ async fn cancel_all_pending_interactions(
 ///（LoopState::Idle）、`steer_texts` 非空——pi 1.8.0 的 steer 只入队，队列只在
 /// 回合进行中被取用，这些文本再也不会有注入事件来认。
 ///
-/// 只重发最早的一条（其余条目留在前端的引导队列里，前端在下一轮
-/// turn_complete 自己再投，一次一条，与现在「每一轮补投一条」的设计一致）；
-/// 它们先随 `clear_queue` 从 pi 队列清掉（不取回，不会再有注入事件），清队的
-/// 回执由 `internal_clear` 标记，steering 文本不报给界面。改发的 Prompt 排给
-/// 下一轮循环，按 Idle 态原有的 Prompt 路径原样发出（入口账、看门狗、
-/// Prompting 状态、首条消息的处理全部复用）。
+/// `text` 是改发的那一条：回合收场时是最早的那条（其余条目留在前端的引导队列里，前端在下一轮
+/// turn_complete 自己再投，一次一条，与现在「每一轮补投一条」的设计一致）；引擎本来就空着时
+/// 是刚到的这条（前端正等它的回复——登记里若留着更早的残留，不能让残留把它顶掉）。它们全部
+/// 随 `clear_queue` 从 pi 队列清掉（不取回，不会再有注入事件），清队的回执由 `internal_clear`
+/// 标记，steering 文本不报给界面。改发的 Prompt 排给下一轮循环，按 Idle 态原有的 Prompt 路径
+/// 原样发出（入口账、看门狗、Prompting 状态、首条消息的处理全部复用）。
 async fn resend_parked_steer(
     stdin: &Arc<TokioMutex<ChildStdin>>,
     session_id: &str,
+    text: String,
     steer_texts: &mut Vec<String>,
     internal_clear: &mut bool,
     queued_cmd: &mut Option<AcpCommand>,
     devlog: &DevLogEmit,
 ) {
-    let text = match steer_texts.first().cloned() {
-        Some(text) => text,
-        None => return,
-    };
     steer_texts.clear();
     *internal_clear = true;
     let _ = send_pi_command(stdin, &json!({ "type": "clear_queue" })).await;
     *queued_cmd = Some(AcpCommand::Prompt(PromptPayload::from(text.clone())));
     let chars = text.chars().count();
     log::info!(
-        "Pi RPC: 引导停在 pi 队列里（回合未在跑），清队后把最早一条改作新消息发出（{chars} 字）"
+        "Pi RPC: 引导停在 pi 队列里（回合未在跑），清队后改作一条新消息发出（{chars} 字）"
     );
     devlog(
         "info",

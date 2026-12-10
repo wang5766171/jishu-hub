@@ -2087,7 +2087,12 @@ rl.on('line', (line) => {
       return;
     }
     if (mode === 'reject') {
-      send({ type: 'response', id: m.id, command: 'prompt', success: false, error: 'Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.' });
+      // 拒收可以晚一点回（FAKE_PI_REJECT_DELAY_MS，毫秒）：给「prompt 已发、还没被拒」这一段留出确定的窗口，
+      // 用例在这段窗口里发引导，让它按回合进行中的规矩转发出去（需求9：残留登记的来历）。
+      const rejectDelay = Number(process.env.FAKE_PI_REJECT_DELAY_MS || '0');
+      const reject = () => send({ type: 'response', id: m.id, command: 'prompt', success: false, error: 'Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.' });
+      if (rejectDelay > 0) setTimeout(reject, rejectDelay);
+      else reject();
       return;
     }
     if (mode === 'hold' && !held) {
@@ -3963,6 +3968,67 @@ async fn steer_while_idle_is_resent_as_prompt_without_steer_command() {
         vec!["turn_complete:Complete".to_string()],
         "引擎空着时引导改作新消息：恰好起一轮并收口"
     );
+    crate::pending_messages::drop_session(session);
+}
+
+/// b2：登记里留着残留时引擎空着收到新的引导。残留的来历：一条 prompt 发出去之后、被引擎拒收之前
+/// 转发出去的引导（它停在 pi 队列里，而这一轮没经收场就回到了 Idle，登记没人清）。这时新到的引导
+/// 才是前端正在等回复的那一条——改发的必须是它，不能让残留把它顶掉（修前：改发残留的旧文本，
+/// 新到的这条被清掉、丢失）。撤掉「按刚到的这条改发」必红。
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // 同既有假引擎用例：环境锁整段持有（串行化假引擎用例），跨 await 是有意的
+async fn idle_steer_after_a_rejected_prompt_resends_the_new_one_not_the_leftover() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 需求9 回归测试");
+        return;
+    }
+    let _guard = lock_env();
+    let session = "req9-leftover";
+    crate::pending_messages::drop_session(session);
+    let pi = FakePi::spawn(
+        "req9-leftover",
+        session,
+        "reject",
+        Some("first-r".to_string().into()),
+        &[("FAKE_PI_REJECT_DELAY_MS", "600")],
+    )
+    .await;
+    // prompt 已发、还没被拒：这段窗口里的引导按「回合进行中」转发进 pi 队列
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    pi.control
+        .steer("leftover-old-req9".to_string())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Error").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        pi.engine_count("\"type\":\"steer\""),
+        1,
+        "前提：残留的那条是按回合进行中转发出去的：{:?}",
+        pi.engine_log()
+    );
+    assert_eq!(pi.engine_count("\"type\":\"clear_queue\""), 0, "被拒收时不 flush");
+
+    // 引擎空着，新到一条引导：改发的是它
+    pi.control
+        .steer("fresh-zeta-req9".to_string())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    assert_eq!(
+        pi.engine_prompts(),
+        vec!["first-r".to_string(), "fresh-zeta-req9".to_string()],
+        "改发新到的那条，残留不顶掉它：{:?}",
+        pi.engine_log()
+    );
+    assert_eq!(
+        pi.engine_count("\"type\":\"steer\""),
+        1,
+        "空着时新到的引导不转发 steer（多出来的那一次就是把它转发了）：{:?}",
+        pi.engine_log()
+    );
+    assert_eq!(pi.engine_count("\"type\":\"clear_queue\""), 1, "清一次队，把残留从 pi 队列里清掉");
     crate::pending_messages::drop_session(session);
 }
 
