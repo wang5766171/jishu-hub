@@ -289,7 +289,10 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   }
 
   return (
-    <div className="@container h-full overflow-y-auto py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board">
+    // 滚动条的位置常留着（scrollbar-gutter: stable），和会话页的滚动区同一条规则（v0.10.1 需求1 B2-3）：会话页的消息列
+    // 按 70% 算最大宽度时底数要扣掉滚动条，看板这边不扣的话两边的列就差一条滚动条的宽度——内容列按 70% 算出来会宽
+    // 6 像素左右，右缘对不上（装包后第五轮反馈 CC-S1「看板列 = 会话列」，2026-12-11 集中测试 FB-26 量到差 5.1 像素）。
+    <div className="@container h-full overflow-y-auto py-4 [scrollbar-gutter:stable]" data-task-id={task.id} data-task-status={task.status} data-task-view="board">
         {/* 内容列：和常规会话页的会话列同一条宽度规则（居中、最宽 max(820px, 70%)、列内左右各 16）。
             主区不够宽时顶部多留一条，让出浮在右上角的能力中心那一排（`BOARD_HUB_CLEAR_CLASS`）。 */}
         <div

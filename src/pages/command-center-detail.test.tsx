@@ -455,6 +455,17 @@ describe("任务详情：会话页签 = 常规会话页 + 动态（v0.10.0 公�
     expect(chatBranch).not.toContain("{header}");
   });
 
+  it("看板的滚动区和会话页的滚动区都常留着滚动条的位置（两边的内容列才同宽）", () => {
+    // 装包后第五轮反馈 CC-S1：看板内容列和会话页的会话列左右缘对齐。会话页的滚动区留着滚动条的位置（需求1 B2-3），
+    // 列按 70% 算宽度时底数扣掉了滚动条；看板这边不扣，右缘就差一条滚动条的宽度（2026-12-11 集中测试 FB-26 量到 5.1 像素）。
+    // jsdom 没有布局，量不了像素：守的是两边的滚动区写的是同一条规则；像素由场景包 FB-26 在开发实例上量。
+    const detail = readFileSync(join(__dirname, "..", "features", "command-center", "components", "task-detail.tsx"), "utf-8");
+    const at = detail.indexOf('data-task-view="board"');
+    expect(detail.slice(Math.max(0, at - 200), at)).toContain("[scrollbar-gutter:stable]");
+    const chat = readFileSync(join(__dirname, "chat-page.tsx"), "utf-8");
+    expect(chat).toContain("[scrollbar-gutter:stable]");
+  });
+
   it("没有会话：一句说明，不挂会话页（还没出方案 / 升级前建的旧任务两种说法）", async () => {
     await openWithAgents({ leadSessions: { "task-1": { ...LEAD, session_id: null } } });
     act(() => setViewMode("chat"));

@@ -115,10 +115,10 @@ describe("看板页与会话页同一副版式（装包后第五轮反馈）", (
     // 所以离主区顶边 top-4 时正与详情第一行的操作按钮（同样 py-4 起步、同样高）中心对齐。
     // 此前为了「和会话页相同的位置」补了 44px 的会话头高度，结果比详情第一行低一截、悬在中间。
     expect(BOARD_HUB_POSITION_CLASS).toBe("right-2 top-4");
-    // 源码守卫：看板根的内边距变了，这边要跟着改。
+    // 源码守卫：看板根的内边距变了，这边要跟着改。（2026-12-11 起滚动区常留着滚动条的位置，和会话页同一条规则。）
     const read = (...p: string[]) => readFileSync(join(__dirname, "..", ...p), "utf-8");
     expect(read("features/command-center/components/task-detail.tsx")).toContain(
-      'className="@container h-full overflow-y-auto py-4" data-task-id={task.id} data-task-status={task.status} data-task-view="board"',
+      'className="@container h-full overflow-y-auto py-4 [scrollbar-gutter:stable]" data-task-id={task.id} data-task-status={task.status} data-task-view="board"',
     );
   });
 
