@@ -9,58 +9,9 @@
  * - TH-6 真的改一次两个字号档位，收尾写回运行前的值。
  */
 import { settleWorkspace } from "./common-v0100.mjs";
+import { activeOnRoot, appearanceEntry, cardNamed, cardOfTheme, openAppearance, selectTheme, waitThemeActive } from "../steps/switch-theme.mjs";
 
-/** 标题栏的「外观」钮（读屏名字随语言变；title 不变）。 */
-const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
-const BUILTIN_NAMES = { light: "浅色", colorful: "彩色", dark: "暗色" };
 const DEMO_THEME = "session.theme-midnight";
-const isBuiltin = (theme) => theme in BUILTIN_NAMES;
-
-/** 进外观页，等密度那一组画出来（它读完设置才画）。 */
-async function openAppearance(ctx) {
-  await settleWorkspace(ctx);
-  await appearanceEntry(ctx.app).click();
-  await ctx.app.page.locator("[data-density-setting] [data-density-option]").first().waitFor({ state: "visible", timeout: 20000 });
-}
-
-/** 名字正好是 name 的那张主题卡。 */
-const cardNamed = (page, name) => page.locator("[data-theme-card]").filter({ has: page.getByText(name, { exact: true }) }).first();
-
-/** 预览子树上带着这个主题 id 的那张卡。 */
-const cardOfTheme = (page, theme) => page.locator("[data-theme-card]").filter({ has: page.locator(`[data-jishu-theme="${theme}"]`) }).first();
-
-/** 根元素上现在生效的是什么。 */
-const activeOnRoot = (page) =>
-  page.evaluate(() => ({
-    base: document.documentElement.getAttribute("data-theme"),
-    plugin: document.documentElement.getAttribute("data-jishu-theme"),
-  }));
-
-/** 等某个主题真的生效：内置档 = 根元素上是它且没有插件痕迹；插件主题 = 根元素上挂着它的 id。 */
-async function waitActive(page, theme, what) {
-  const active = () =>
-    page.evaluate((want) => {
-      const root = document.documentElement;
-      const plugin = root.getAttribute("data-jishu-theme");
-      if (want === "light" || want === "colorful" || want === "dark") return plugin === null && root.getAttribute("data-theme") === want;
-      return plugin === want;
-    }, theme);
-  const deadline = Date.now() + 15000;
-  for (;;) {
-    if (await active()) return;
-    if (Date.now() > deadline) throw new Error(`等「${what}」生效超时：根元素上是 ${JSON.stringify(await activeOnRoot(page))}`);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  }
-}
-
-/** 经界面选一个主题（内置档按名字，插件主题按预览子树上的 id）。 */
-async function selectThemeViaUi(ctx, theme) {
-  await openAppearance(ctx);
-  const card = isBuiltin(theme) ? cardNamed(ctx.page, BUILTIN_NAMES[theme]) : cardOfTheme(ctx.page, theme);
-  if (!(await card.count())) throw new Error(`外观页上找不到主题 ${theme} 的卡`);
-  await card.locator("button").first().click();
-  await waitActive(ctx.page, theme, theme);
-}
 
 /** 当前选的主题 + 午夜蓝启没启用（问后端，只读）。 */
 async function readThemeState(ctx) {
@@ -82,7 +33,7 @@ async function restoreTheme(ctx, before) {
   }
   const current = await ctx.app.invoke("load_theme");
   if (current !== before.theme) {
-    await selectThemeViaUi(ctx, before.theme);
+    await selectTheme(ctx, before.theme);
     notes.push(`主题已选回 ${before.theme}`);
   }
   // 点完那一瞬间根元素就换了，后端落盘要再晚一点：等它存到再下结论（最多 5 秒）
@@ -221,7 +172,7 @@ export const appearanceCases = [
       if (!before.demoEnabled) ctx.skip("「午夜蓝」本来就是停用的（不替用户改主意）");
       if (before.theme === DEMO_THEME) ctx.skip("运行前选的就是「午夜蓝」，停用它会让收尾多绕一步——换个主题再跑");
       ctx.state.themeRestore = before;
-      await selectThemeViaUi(ctx, DEMO_THEME);
+      await selectTheme(ctx, DEMO_THEME);
       // 停用走后端命令（界面上停用主题的入口在插件中心，不在这一块的范围）
       await ctx.app.invoke("plugin_set_enabled", { pluginId: DEMO_THEME, enabled: false });
       await openAppearance(ctx);
@@ -234,7 +185,7 @@ export const appearanceCases = [
       if (during.plugin !== null || during.base !== "dark") throw new Error(`回落期间根元素上是 ${JSON.stringify(during)}，应是暗色且没有插件痕迹`);
       await ctx.shot("TH-3-回落态");
       await card.locator(`[data-theme-enable="${DEMO_THEME}"]`).click();
-      await waitActive(page, DEMO_THEME, "一键启用午夜蓝");
+      await waitThemeActive(page, DEMO_THEME, "一键启用午夜蓝");
       if (await card.locator("[data-theme-card-fallback]").count()) throw new Error("启用以后卡上还写着回落");
       const enabled = (await readThemeState(ctx)).demoEnabled;
       if (!enabled) throw new Error("点「启用」以后后端里午夜蓝还是停用的");
@@ -300,7 +251,7 @@ export const appearanceCases = [
       if (themeBefore) {
         const current = await ctx.app.invoke("load_theme");
         if (current !== themeBefore) {
-          await selectThemeViaUi(ctx, themeBefore).catch(() => {});
+          await selectTheme(ctx, themeBefore).catch(() => {});
           notes.push(`主题已选回 ${themeBefore}`);
         }
       }
@@ -338,14 +289,14 @@ export const appearanceCases = [
       const enable = cardNamed(page, name).locator(`[data-theme-enable="${themeId}"]`);
       if (await enable.count()) await enable.click();
       else await cardNamed(page, name).locator("button").first().click();
-      await waitActive(page, themeId, "选用新建的主题");
+      await waitThemeActive(page, themeId, "选用新建的主题");
       const onRoot = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim().toLowerCase());
       const inPreview = /--color-primary:\s*(#[0-9a-f]{6})\s*;/i.exec(previewCss)?.[1]?.toLowerCase();
       if (!inPreview) throw new Error("预览的样式表里没有 --color-primary");
       if (onRoot !== inPreview) throw new Error(`根元素上的强调色是 ${onRoot}，预览里写的是 ${inPreview}（预览和真机不是同一份）`);
       await ctx.shot("TH-5-新主题生效");
       // 选回运行前的主题，再经界面删掉测试主题
-      await selectThemeViaUi(ctx, themeBefore);
+      await selectTheme(ctx, themeBefore);
       await cardNamed(page, name).hover();
       await cardNamed(page, name).locator('button[title="删除此配色"]').first().click();
       await cardNamed(page, name).waitFor({ state: "hidden", timeout: 10000 });

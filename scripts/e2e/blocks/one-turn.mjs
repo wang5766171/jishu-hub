@@ -24,7 +24,6 @@ import {
   ccRestore,
   createTask,
   ensureNotAutoRun,
-  ENDED,
   nonce,
   prepareProjects,
   showBoard,
@@ -32,14 +31,18 @@ import {
   taskDetail,
   timeline,
 } from "./command-center.mjs";
-import { finishTask, getTask, leadConv, planDivider, startFromConversation, stopButton, waitLeadReply } from "./seventh-feedback.mjs";
+import { finishTask } from "./seventh-feedback.mjs";
+// 功能脚本（v0.10.1「脚本按功能组织」，2026-12-11 用户裁决）：发起任务、主智能体出方案、流式对话从 steps/ 来；
+// 这条场景脚本只写怎么组合和它自己的断言。
+import { getTask, leadConv, planDivider, stopButton, waitForPlan, waitLeadReply } from "../steps/lead-plan.mjs";
+import { startFromConversation } from "../steps/start-task.mjs";
+import { sendText, userBubblesOf } from "../steps/stream-chat.mjs";
 
 const EXAM_PROMPT = "你是任务分派者";
 const LANDED = "方案落地了";
 const NO_PLAN_EVENT = "lead_no_plan";
 const LEAKS = ["JISHU-", EXAM_PROMPT, "```jishu-plan"];
 
-const userBubbles = (conv) => conv.locator('[data-user-message="true"]');
 const cards = (ctx) => ctx.page.locator("[data-plan-card]");
 const latestCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
 
@@ -67,46 +70,40 @@ function leadShortIdSync(ctx, taskId) {
   return sid;
 }
 
-/** 盯到方案落地（或任务停住）：期间记下有没有出现「正在出方案…」分隔线、会话里有没有露出内部内容、
- *  用户气泡最多几个；动作块有没有被当成普通代码块画出来（主智能体在回复里写动作块时，直播里应当是占位
- *  「正在读取主智能体的决定…」，不是代码块——v0.10.1 需求4 L2）。返回 { detail, sawDivider, leaks, maxUsers,
- *  rawBlocks, sawPending }。审批卡出现就拒绝。 */
+/** 盯到方案落地（或任务停住）：等方案本身交给功能脚本 `waitForPlan`，这里只在它每次看任务之前盯着这条场景自己的东西——
+ *  有没有出现「正在出方案…」分隔线、会话里有没有露出内部内容、用户气泡最多几个；动作块有没有被当成普通代码块画出来
+ *  （主智能体在回复里写动作块时，直播里应当是占位「正在读取主智能体的决定…」，不是代码块——v0.10.1 需求4 L2）。
+ *  返回 { detail, sawDivider, leaks, maxUsers, rawBlocks, sawPending }。审批卡出现就拒绝。 */
 async function watchUntilPlanned(ctx, taskId, { budgetMs = 300000 } = {}) {
   const conv = leadConv(ctx);
-  const t0 = Date.now();
   let sawDivider = false;
   let rawBlocks = 0;
   let sawPending = false;
   const leaks = new Set();
   let maxUsers = 0;
-  let detail = await getTask(ctx, taskId);
-  while (Date.now() - t0 < budgetMs) {
-    const card = await ctx.app.approvalCard().catch(() => null);
-    if (card) await ctx.app.clickApproval("deny", `OT:${taskId.slice(0, 6)}`).catch(() => {});
-    if ((await planDivider(ctx).count()) > 0) sawDivider = true;
-    const text = await conv.innerText().catch(() => "");
-    for (const needle of LEAKS) if (text.includes(needle)) leaks.add(needle);
-    const live = await conv
-      .evaluate((root) => ({
-        raw: [...root.querySelectorAll("pre code")].filter(
-          (el) => /(^|\s)language-jishu-action(\s|$)/.test(typeof el.className === "string" ? el.className : "") || (el.textContent || "").includes("jishu-action"),
-        ).length,
-        pending: root.querySelectorAll('[data-lead-action="pending"]').length,
-      }))
-      .catch(() => null);
-    if (live) {
-      rawBlocks = Math.max(rawBlocks, live.raw);
-      if (live.pending > 0) sawPending = true;
-    }
-    maxUsers = Math.max(maxUsers, await userBubbles(conv).count().catch(() => 0));
-    if (detail.steps.length > 0 && detail.task.status !== "dispatching") break;
-    if (ENDED.includes(detail.task.status) || detail.events.some((e) => e.kind === "dispatch_gave_up")) break;
-    // 主智能体这一轮出错了（第三方智能体起不来、它那边的模型拒绝调用……）：方案不会来了，不用干等到时限——
-    // 时间线上那一笔 talk_failed 就是原因（2026-12-11 下午 Open Code 报「身份验证失败」，第一次在这里空等了 7 分钟）。
-    if (detail.steps.length === 0 && detail.events.some((e) => e.kind === "talk_failed")) break;
-    await ctx.app.sleep(600);
-    detail = await getTask(ctx, taskId);
-  }
+  const detail = await waitForPlan(ctx, taskId, {
+    budgetMs,
+    onTick: async () => {
+      const card = await ctx.app.approvalCard().catch(() => null);
+      if (card) await ctx.app.clickApproval("deny", `OT:${taskId.slice(0, 6)}`).catch(() => {});
+      if ((await planDivider(ctx).count()) > 0) sawDivider = true;
+      const text = await conv.innerText().catch(() => "");
+      for (const needle of LEAKS) if (text.includes(needle)) leaks.add(needle);
+      const live = await conv
+        .evaluate((root) => ({
+          raw: [...root.querySelectorAll("pre code")].filter(
+            (el) => /(^|\s)language-jishu-action(\s|$)/.test(typeof el.className === "string" ? el.className : "") || (el.textContent || "").includes("jishu-action"),
+          ).length,
+          pending: root.querySelectorAll('[data-lead-action="pending"]').length,
+        }))
+        .catch(() => null);
+      if (live) {
+        rawBlocks = Math.max(rawBlocks, live.raw);
+        if (live.pending > 0) sawPending = true;
+      }
+      maxUsers = Math.max(maxUsers, await userBubblesOf(conv).count().catch(() => 0));
+    },
+  });
   return { detail, sawDivider, leaks: [...leaks], maxUsers, rawBlocks, sawPending };
 }
 
@@ -232,7 +229,7 @@ export const oneTurnCases = [
       const task = await createTask(ctx, { goal, acceptance, scope: [proj.name], tier: "全托管", autoRun: false });
       await showChat(ctx);
       const conv = leadConv(ctx);
-      const first = userBubbles(conv).first();
+      const first = userBubblesOf(conv).first();
       await expect(first, "会话页签里第一句是整理好的那段话").toContainText("请安排这个任务", { timeout: 30000 });
       await expect(first).toContainText(goal);
       await expect(first).toContainText(`验收标准：${acceptance}`);
@@ -341,10 +338,8 @@ export const oneTurnCases = [
       if (!detail.events.some((e) => e.kind === NO_PLAN_EVENT)) throw new Error(`时间线里没有「没交方案」那一笔：${timeline(detail)}`);
       if (!timeline(detail).includes("你点了停止")) throw new Error(`时间线没有写明是点了停止：${timeline(detail)}`);
 
-      // 接着跟它说一句：方案落地。
-      const input = conv.locator("textarea").first();
-      await input.fill("继续：不用再问我，现在就把完整方案交出来。");
-      await input.press("Enter");
+      // 接着跟它说一句（功能脚本：流式对话）：方案落地。
+      await sendText(ctx, conv, "继续：不用再问我，现在就把完整方案交出来。");
       const resumed = await watchUntilPlanned(ctx, task.id);
       if (resumed.leaks.length) throw new Error(`会话里露出了「${resumed.leaks.join("」「")}」`);
       await checkLanded(ctx, resumed.detail, { shotPrefix: "OT4" });

@@ -47,7 +47,6 @@ import {
   nonce,
   openCommand,
   prepareProjects,
-  rememberLastSelection,
   showBoard,
   showBoardOfNew,
   showChat,
@@ -60,19 +59,13 @@ import {
   waitTask,
   WIDE_VIEWPORT,
 } from "./command-center.mjs";
+// 功能脚本（v0.10.1「脚本按功能组织」，2026-12-11 用户裁决）：找主智能体的会话、等它说完、等方案落地、发起任务这些动作
+// 搬去了 steps/；这里原样再导出，别的场景脚本不用改。
+import { getTask, leadConv, planDivider, questionCards, stopButton, waitLeadReply } from "../steps/lead-plan.mjs";
+import { startFromConversation } from "../steps/start-task.mjs";
+import { userBubblesOf } from "../steps/stream-chat.mjs";
 
-export const getTask = (ctx, id) => ctx.app.invoke("command_center_get_task", { taskId: id });
-/** 会话页签里那条常规会话页（主智能体的会话）。 */
-export const leadConv = (ctx) => ccPage(ctx).locator("[data-lead-conversation]");
-/** 发起页右下角的模型菜单（常规会话页的那一个）：触发件的 title 是当前模型，选项的 title 是「服务商/模型名」。 */
-const starterModelTrigger = (ctx) => starter(ctx).locator("[data-model-trigger]");
-const starterModelMenu = (ctx) => starter(ctx).locator("[data-model-menu]");
-/** 主智能体向人提问时输入框上方那张卡（等待您的选择）：容器的 aria-labelledby 是 `interaction-<请求号>`（一张卡一个号）。 */
-export const questionCards = (conv) => conv.locator('[aria-labelledby^="interaction-"]');
-/** 出方案轮次开头那条「正在出方案」分隔线（只在直播期间存在）。 */
-export const planDivider = (ctx) => ctx.page.locator('[data-phase="task_plan"]');
-export const stopButton = (conv) => conv.locator('button[aria-label="停止"], button[title="停止"], button[aria-label="Stop"], button[title="Stop"]');
-const userBubbles = (conv) => conv.locator('[data-user-message="true"]');
+export { getTask, leadConv, planDivider, questionCards, startFromConversation, stopButton, waitLeadReply };
 
 /** 思考档位选择器当前显示的文字。 */
 const thinkingLabel = async (page) =>
@@ -90,33 +83,6 @@ async function enterCommandViaSidebar(ctx) {
   await entryButton(ctx).click();
   await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
   await expect(ccPage(ctx).locator('nav[aria-label="任务列表"], nav[aria-label="Tasks"]')).toBeVisible({ timeout: 10000 });
-}
-
-/**
- * 等主智能体这一轮说完（回合结束，会话里至少有一条不是用户说的消息）。返回说之前 / 说之后的行数。
- * `stopAtQuestion`：主智能体向人提问（输入框上方出现「等待您的选择」的卡）时也算等到——那一轮停在问题上，不等它说完。
- * 没等到就抛错。
- */
-export async function waitLeadReply(ctx, { budgetMs = 180000, what = "主智能体的回答", stopAtQuestion = false } = {}) {
-  const conv = leadConv(ctx);
-  const deadline = Date.now() + budgetMs;
-  while (Date.now() < deadline) {
-    await ctx.app.sleep(700);
-    const users = await userBubbles(conv).count();
-    const rows = await conv.locator("[data-message-index]").count();
-    if (stopAtQuestion && (await questionCards(conv).count()) > 0) {
-      await ctx.app.sleep(600);
-      return { users, rows, asked: true };
-    }
-    const busy = (await stopButton(conv).count()) > 0;
-    if (rows > users && !busy) return { users, rows, asked: false };
-    // 任务没有「失败」这个状态：分派者这一轮没正常收场，记在时间线上。
-    const current = await getTask(ctx, ctx.state.sfTaskId);
-    if (current.events.some((e) => e.kind === "talk_failed" || e.kind === "dispatch_gave_up")) {
-      throw new Error(`等回答的时候这一轮没正常收场：${timeline(current)}`);
-    }
-  }
-  throw new Error(`等了 ${Math.round(budgetMs / 1000)} 秒，会话里没有多出${what}`);
 }
 
 /**
@@ -212,12 +178,12 @@ async function usersAfterAnswer(ctx, before, budgetMs = 5000) {
   const conv = leadConv(ctx);
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
-    const users = await userBubbles(conv).count();
+    const users = await userBubblesOf(conv).count();
     const rows = await conv.locator("[data-message-index]").count();
     if (users > before.users || rows > before.rows) break;
     await ctx.app.sleep(300);
   }
-  return userBubbles(conv).count();
+  return userBubblesOf(conv).count();
 }
 
 /**
@@ -287,30 +253,6 @@ function acceptanceShownIn(reply, acceptance) {
 }
 
 /**
- * 打字之前先确认发起页用的分派模型是 flash（测试一律用 flash；建完任务再查，模型已经被调用过了）。
- * 发起页是常规新会话页：右下角的模型菜单就是分派模型（第八轮反馈第 3 条）。当前不是 flash 就在这里换成候选里的 flash；
- * 候选里也没有就如实跳过。建完任务产品会把这一组记成「上次选的」：所以先把它记下来，收尾时写回（rememberLastSelection）。
- */
-async function ensureStarterUsesFlash(ctx) {
-  await rememberLastSelection(ctx);
-  const trigger = starterModelTrigger(ctx);
-  await expect(trigger).toBeVisible({ timeout: 20000 });
-  const shown = (await trigger.getAttribute("title")) || "";
-  if (/flash/i.test(shown)) return shown;
-  await trigger.click();
-  // 菜单是弹出层：点到它画出来再数选项（刚点完就数会数成 0）。
-  await expect(starterModelMenu(ctx)).toBeVisible({ timeout: 5000 });
-  const flash = starterModelMenu(ctx).locator("button[title*='flash' i]");
-  if (!(await flash.count())) {
-    await trigger.click();
-    ctx.skip(`发起页当前的分派模型是「${shown}」，候选里也没有 flash——先把聊天页的模型换成 flash 再跑`);
-  }
-  await flash.first().click();
-  await expect(trigger).toHaveAttribute("title", /flash/i, { timeout: 5000 });
-  return (await trigger.getAttribute("title")) || "";
-}
-
-/**
  * 出方案期间盯屏幕：每 0.7 秒记一次有没有「正在出方案」分隔线、会话里有没有多出用户没打的气泡、有没有露出
  * 引擎的提示词或方案文字；直到方案出来 / 任务停住 / 超时。`usersBefore` 是开始盯之前的用户气泡数（测试自己替人答过的
  * 那一下之后取的数），期间多出一个都算问题。返回 { detail, sawDivider, problems, shots }。
@@ -337,7 +279,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
     if (!answeredExtra && (await questionCards(conv).count()) > 0) {
       answeredExtra = true;
       await ctx.shot(`SF-出方案前又问了一次-${nonce()}`);
-      const beforeAnswer = { users: await userBubbles(conv).count(), rows: await conv.locator("[data-message-index]").count() };
+      const beforeAnswer = { users: await userBubblesOf(conv).count(), rows: await conv.locator("[data-message-index]").count() };
       const asked = await answerQuestion(ctx, { customText: "不用再确认，按你定的直接出方案。" }).catch((e) => ({ prompt: "", options: [String(e)] }));
       problems.push(`出方案之前主智能体又问了一次：「${asked.prompt}」（${asked.options.join(" / ")}）`);
       // 这次是测试替人答的：它带来的用户气泡不算「用户没打的」，基数挪到它之后。
@@ -352,7 +294,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
         dividerShot = true;
       }
     }
-    const users = await userBubbles(conv).count();
+    const users = await userBubblesOf(conv).count();
     if (usersBefore !== undefined && users > usersBefore) problems.push(`多出一个用户没打的气泡（${usersBefore} → ${users}）`);
     const text = await conv.innerText().catch(() => "");
     for (const needle of ["JISHU-", '"depends_on"', "你是任务分派者", "jishu-action", "```jishu-plan"]) {
@@ -380,54 +322,6 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
     detail = await getTask(ctx, ctx.state.sfTaskId);
   }
   return { detail, sawDivider, problems: [...new Set(problems)], shots };
-}
-
-/**
- * 在会话里一句话发起任务（真人路径：左栏「新建任务」→ 新会话页的输入框里打字 → 回车）。返回新任务。
- * 打字之前先把发起页的分派模型换成 flash（测试一律用 flash）；刚建完顺手核对会话上方没有飘着的按钮。
- */
-export async function startFromConversation(ctx, goal) {
-  await openCommand(ctx);
-  const before = new Set((await listTasks(ctx)).map((t) => t.id));
-  await newTaskButton(ctx).click();
-  await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
-  await ensureStarterUsesFlash(ctx);
-  const input = starterInput(ctx);
-  await expect(input).toBeEditable({ timeout: 15000 });
-  await input.fill(goal);
-  const send = starter(ctx).getByRole("button", { name: /^(发送|Send)$/ });
-  await expect(send).toBeEnabled({ timeout: 20000 });
-  await input.press("Enter");
-  let task = null;
-  for (let i = 0; i < 40 && !task; i++) {
-    task = (await listTasks(ctx)).find((t) => !before.has(t.id)) ?? null;
-    if (!task) await ctx.app.sleep(300);
-  }
-  if (!task) throw new Error("回车之后任务列表里没有多出任务");
-  if (task.goal.trim() !== goal.trim()) throw new Error(`任务目标是「${task.goal.slice(0, 60)}」，不是你打的那句`);
-  const model = `${task.dispatcher_provider}/${task.dispatcher_model}`;
-  if (!/flash/i.test(model)) {
-    throw new Error(`一句话发起用的分派模型是 ${model}，不是 flash——发起页模型菜单里选的不是 flash，先在聊天页把模型换成 flash 再跑`);
-  }
-  (ctx.state.ccTasks ??= []).push(task.id);
-  ctx.state.sfTaskId = task.id;
-  // 发完落到新任务的「会话」页签上（会话页是主智能体的会话）。
-  await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
-  await expect(leadConv(ctx)).toBeVisible({ timeout: 30000 });
-  await expect(leadConv(ctx).locator("textarea").first()).toBeVisible({ timeout: 30000 });
-  // 刚建完（主智能体还没回答）：会话里没有飘着的「不填验收标准」（第八轮反馈第 1 条，用户：「先给我说为何这样加，
-  // 然后去掉」）。数的是会话页签里带这几个字的文字，提问卡里的选项不算（主智能体问的时候选项里有「不填验收标准，直接出方案」）。
-  const stray = await chatView(ctx, task.id).evaluate((root) => {
-    const needle = "不填验收标准";
-    return [...root.querySelectorAll("*")].filter(
-      (el) =>
-        !el.closest('[aria-labelledby^="interaction-"]') &&
-        [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent || "").includes(needle)),
-    ).length;
-  });
-  if (stray) throw new Error(`任务刚建完，会话页签里有 ${stray} 处写着「不填验收标准」（飘着的按钮又回来了）`);
-  await ctx.shot(`SF-刚发起-会话上方没有飘着的按钮-${nonce()}`);
-  return task;
 }
 
 /** 方案出来后核对会话里的卡片 = 任务当前的步骤 = 看板上的步骤；分隔线不在了。 */
@@ -763,8 +657,8 @@ export const seventhFeedbackCases = [
       // v0.10.1 需求4 批次04 起方案在回答的这一轮里就交了（这一轮还没说完就可能落地）：从刚发起起就盯——提问卡
       //（事项明确不该问；问了记一笔并替人答一句让它继续）、「正在出方案…」分隔线、多出的用户气泡、露出的内部内容。
       // 先等你打的那一句显示出来再开始数用户气泡（基数取早了，这一句本身会被当成「多出来的」）。
-      await expect(userBubbles(conv).first(), "你打的那一句话显示在会话里").toBeVisible({ timeout: 30000 });
-      const watched = await watchPlanTurn(ctx, { usersBefore: await userBubbles(conv).count() });
+      await expect(userBubblesOf(conv).first(), "你打的那一句话显示在会话里").toBeVisible({ timeout: 30000 });
+      const watched = await watchPlanTurn(ctx, { usersBefore: await userBubblesOf(conv).count() });
       const askedAgain = watched.problems.find((text) => text.startsWith("出方案之前主智能体又问了一次"));
       if (askedAgain) {
         problems.push(`事项明确的任务，主智能体还是问了：${askedAgain.replace(/^出方案之前主智能体又问了一次：/, "")}`);
@@ -989,7 +883,7 @@ export const seventhFeedbackCases = [
       const conv = leadConv(ctx);
       await expect(conv).toBeVisible({ timeout: 30000 });
       // 切过来时：系统整理好的第一句在；主智能体这一轮接得上——停止钮在，或者它写给人看的话已经画出来了。
-      await expect(userBubbles(conv).first(), "会话页签里第一句是整理好的那段话").toContainText("请安排这个任务", { timeout: 30000 });
+      await expect(userBubblesOf(conv).first(), "会话页签里第一句是整理好的那段话").toContainText("请安排这个任务", { timeout: 30000 });
       const live = (await stopButton(conv).count()) > 0 || /验收|方案|步骤|安排/.test(await conv.innerText().catch(() => ""));
       if (!live) throw new Error("切到会话页签之后接不上主智能体这一轮：停止钮不在，它写给人看的话也没有");
       await ctx.shot(`SF6-出方案中途切到会话-${tag}`);
