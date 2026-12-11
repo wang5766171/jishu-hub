@@ -44,7 +44,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { expect } from "../lib-pw.mjs";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
 import { restoreAccessMode } from "../kit.mjs";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
@@ -917,10 +917,13 @@ export const commandCenterFeedbackCases = [
         ctx.skip(`这一步没有受阻（任务状态 ${detail.task.status}，步骤 ${detail.steps.map((s) => s.status).join("/")}）：执行者或分派者没有按目标停下来，没走到「处置」`);
       }
       if (blocked && !notes.length) throw new Error("步骤受阻了，但时间线里没有分派者的判断（处置没有发生或没有留下记录）");
-      const turns = await ctx.app.invoke("command_center_dispatcher_transcript", { taskId: task.id });
-      const handles = turns.filter((turn) => turn.kind === "handle");
-      if (notes.length && !handles.length) throw new Error("时间线里有分派者的判断，分派者对话里却没有「处置」那一轮");
-      if (handles.length && !handles[0].prompt.includes("先请你判断怎么处置")) throw new Error("「处置」那一轮的提示词不对");
+      // 分派者的对话就是它那条会话的落盘记录（「分派者对话清单」那个后端命令在 v0.10.0 `3afbe2f1` 随「会话页签改用常规会话页」
+      // 一起删了，这条用例从那时起一直红）：在记录里找引擎发进去的「处置」那一轮的提示词。引擎那几句原文里带着内部标记，
+      // 按 readSessionUsers 剥标记之前的原文找。
+      const lead = await ctx.app.invoke("command_center_lead_session", { taskId: task.id });
+      const leadUsers = readSessionUsers(String(lead.session_id ?? "").slice(0, 8), ctx.since ?? 0, [])?.rawUsers ?? [];
+      const handles = leadUsers.filter((text) => text.includes("先请你判断怎么处置"));
+      if (notes.length && !handles.length) throw new Error(`时间线里有分派者的判断，分派者会话的落盘记录里却没有「处置」那一轮的提示词（记录里 ${leadUsers.length} 条用户消息）`);
       // 这一步还留在「需要你处理」时，处理卡上有那一行。
       let cardNote = "（这一步已经不需要人处理）";
       const pending = detail.steps.find((s) => s.attention !== "none" && ["blocked", "failed", "running"].includes(s.status));

@@ -2599,12 +2599,14 @@ export const commandCenterBatchModelCases = [
       await expect(taskRow(ctx, task.id).locator("[data-task-batches]")).toHaveText("2 个批次", { timeout: 15000 });
 
       // 上下文共享——分派者：安排批次那一轮的输入里有第 1 批每一步的标题与产出。
-      const turns = await must(ctx, "command_center_dispatcher_transcript", { taskId: task.id });
-      const batchTurns = turns.filter((t) => t.kind === "batch");
-      if (!batchTurns.length || !batchTurns[0].ok) throw new Error(`分派者对话里没有成功的「安排批次」一轮：${JSON.stringify(turns.map((t) => [t.kind, t.ok]))}`);
-      const prompt = batchTurns[0].prompt;
+      // 分派者的对话就是它那条会话的落盘记录（「分派者对话清单」那个后端命令 v0.10.0 `3afbe2f1` 就删了，这条用例从那时起一直红）：
+      // 在记录里找引擎发进去的「安排批次」那一轮的提示词，按剥内部标记之前的原文找。
+      const leadSid = detail.task.dispatcher_session_id ?? (await getTask(ctx, task.id)).task.dispatcher_session_id;
+      const leadUsers = readSessionUsers(String(leadSid ?? "").slice(0, 8), 0, [])?.rawUsers ?? [];
+      const prompt = leadUsers.find((text) => text.includes("【前面的批次】")) ?? "";
+      if (!prompt) throw new Error(`分派者会话的落盘记录里没有「安排批次」那一轮的提示词（记录里 ${leadUsers.length} 条用户消息）`);
+      if (!prompt.includes("把上一批创建的两个文件")) throw new Error("安排批次的提示词里没有这一批的要求");
       const missing = firstTitles.filter((title) => !prompt.includes(title));
-      if (!prompt.includes("【前面的批次】") || !prompt.includes("把上一批创建的两个文件")) throw new Error("安排批次的提示词里没有前面的批次或这一批的要求");
       if (missing.length) throw new Error(`安排批次的提示词里缺第 1 批的步骤标题：${JSON.stringify(missing)}`);
 
       // 上下文共享——执行者：第 2 批步骤会话的首条消息带「前情」与第 1 批的步骤标题。
@@ -2625,7 +2627,7 @@ export const commandCenterBatchModelCases = [
         "第 1 批": firstTitles,
         "第 2 批": newSteps.map((s) => s.title),
         批次状态: batchesOf(detail),
-        分派者对话: turns.map((t) => t.kind).join("/"),
+        分派者对话: `安排批次那一轮的提示词里有第 1 批 ${firstTitles.length} 步的标题`,
         "第 2 批首条消息含前情": true,
         "all.txt": lines.join(" / "),
       };
@@ -3020,12 +3022,12 @@ export const commandCenterModelCases = [
     id: "CM-9",
     name: "分派者不执行",
     feature: "角色边界（A5）",
-    steps: "跑完一个小任务 → 逐步骤核对：执行智能体 = 任务的执行智能体、步骤会话号 ≠ 分派者会话号 → 读分派者对话（只有拆分 / 改写 / 复核 / 裁决 / 转述五类）→ 打开一个步骤会话看当前智能体",
-    expect: "步骤会话均为执行者智能体；分派者对话只含分派 / 复核 / 裁决",
+    steps: "跑完一个小任务 → 逐步骤核对：执行智能体 = 任务的执行智能体、步骤会话号 ≠ 分派者会话号 → 打开一个步骤会话看当前智能体",
+    expect: "步骤会话均为执行者智能体、都不和分派者共用会话；步骤会话页的当前智能体是执行智能体。（「分派者对话只有五类」那一半没量到：后端的清单命令已删）",
     needs: "model",
     timeoutMs: 1200000,
     restore: ccRestore,
-    // 判别线：有步骤指定了别的智能体 / 步骤会话号与分派者会话号相同 / 分派者对话里有五类之外的调用（或一条都没有）/ 步骤会话页的当前智能体不是执行智能体 —— 会红
+    // 判别线：有步骤指定了别的智能体 / 步骤会话号与分派者会话号相同/ 步骤会话页的当前智能体不是执行智能体 —— 会红
     run: async (ctx) => {
       await requireModels(ctx);
       const [p] = await prepareProjects(ctx, "e2e-cc9-");
@@ -3035,13 +3037,14 @@ export const commandCenterModelCases = [
       const withSession = detail.steps.filter((s) => s.session_id);
       if (!withSession.length) ctx.skip(`任务完成了但没有带会话号的步骤：${timeline(detail)}`);
       const executor = detail.task.executor_agent_id;
-      const turns = (await must(ctx, "command_center_dispatcher_transcript", { taskId: task.id })) ?? [];
-      const labels = (await must(ctx, "command_center_agents")) ?? [];
+      const labels = await must(ctx, "command_center_agents");
       const foreign = detail.steps.filter((s) => s.agent_id && s.agent_id !== executor).map((s) => s.title);
-      const outside = turns.filter((t) => !["dispatch", "replan", "review", "decide", "relay", "batch"].includes(t.kind)).map((t) => t.kind);
       const shared = withSession.filter((s) => s.session_id === detail.task.dispatcher_session_id).length;
       if (foreign.length || shared) throw new Error(`角色边界被破坏：指定了别的智能体的步骤 ${JSON.stringify(foreign)}，与分派者共用会话的步骤 ${shared} 个`);
-      if (!turns.length || outside.length) throw new Error(`分派者对话不对：${turns.length} 轮，五类之外的有 ${JSON.stringify(outside)}`);
+      // 「分派者对话只有拆分 / 改写 / 复核 / 裁决 / 转述五类」这一半没量到：分派者对话清单的后端命令 v0.10.0 `3afbe2f1` 就删了
+      //（分派者的会话就是一条常规会话），引擎发进会话的那几轮没有按类别的清单可读。角色边界由另外两半守着：
+      // 步骤的智能体都是执行智能体、步骤会话号不等于分派者会话号。
+      ctx.warn("「分派者对话只有五类」这一半没量到（后端的分派者对话清单命令已删）");
       const step = withSession[0];
       const expected = (labels.find((a) => a.id === (step.agent_id ?? executor)) ?? {}).label ?? String(step.agent_id ?? executor);
       await enterStepSession(ctx, step);
@@ -3049,7 +3052,7 @@ export const commandCenterModelCases = [
       await ctx.shot("CM9-步骤会话");
       if (shown && shown !== expected) throw new Error(`步骤会话页的当前智能体是「${shown}」，不是执行智能体「${expected}」`);
       if (!shown) ctx.warn("读不到步骤会话页的当前智能体（切换钮的标题为空）：这一条没有核对");
-      return { 步骤会话数: withSession.length, 分派者对话: [...new Set(turns.map((t) => t.kind))], 步骤会话的智能体: shown || "(读不到)", 执行智能体: expected };
+      return { 步骤会话数: withSession.length, 分派者对话: "（只有五类这一半没量到：后端的清单命令已删）", 步骤会话的智能体: shown || "(读不到)", 执行智能体: expected };
     },
   },
   {
