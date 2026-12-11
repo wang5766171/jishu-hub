@@ -722,8 +722,9 @@ fn steps_or_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PlanStep>,
 }
 
 /// 模型给的一份方案。可序列化：方案落地时原样记进时间线（`plan_adopted`），读会话时据此认出
-/// 哪一条回复是落了地的方案、画成方案卡片（装包后第四轮反馈）。
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+/// 哪一条回复是落了地的方案、画成方案卡片（装包后第四轮反馈）。带 `Eq`：对话里交上来的完整方案
+/// 挂在动作上（`TalkAction::Plan`，要 `Eq`——`settle_lead_actions` 靠它去重、以后一个为准）。
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PlanDoc {
     #[serde(default)]
     pub title: Option<String>,
@@ -731,7 +732,7 @@ pub struct PlanDoc {
     pub steps: Vec<PlanStep>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PlanStep {
     #[serde(default)]
     pub id: String,

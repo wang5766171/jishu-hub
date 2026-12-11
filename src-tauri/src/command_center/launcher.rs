@@ -272,6 +272,11 @@ pub(super) struct Tracked {
     /// v0.10.0 终审 Z-P1-6：以前只留最后一个，前面的也回了「已交给引擎」却没做）。plan 同一轮里只留最后一个
     /// （见 [`CommandCenterService::record_lead_tool_action`]）。
     pub tool_actions: Vec<super::talk::TalkAction>,
+    /// 这个任务已经有一份从对话里交上来的完整方案落了地（v0.10.1「出方案改成一段」第一段）。
+    /// 只活在内存里，为的是「同一轮里再交 plan」能**当场**回绝（同步判断不能等落地结果——
+    /// 那要读写档案库）。不随回合清掉：任务有了方案就不再接 plan。重启丢了也不要紧：任务
+    /// 此刻已经不是「还没有方案」，落地前查档案的那一步会把住关。
+    pub plan_landed: bool,
     /// 执行者这一轮经 `jishu_step_result` 工具上报的步骤结果（2026-12-10 反馈第 5 条）：记在这里，
     /// 回合结束随 [`super::engine::TurnOutcome`] 交给引擎，按它收场（优先于回复文字里的明文标记）。
     /// 发起新一轮时清掉（[`CommandCenterService::track_ask`]），上一轮的报数不带进下一轮。
@@ -300,6 +305,7 @@ impl Tracked {
             native_id: None,
             pending_key: None,
             tool_actions: Vec::new(),
+            plan_landed: false,
             step_result_tool: None,
         }
     }

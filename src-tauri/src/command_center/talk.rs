@@ -43,7 +43,13 @@ pub enum TalkAction {
     AddBatch { instruction: String },
     /// 任务还没有方案（用户在会话里发起的）：验收标准定了（主智能体自己定的，或问过用户），请引擎出方案。
     /// acceptance 为空 = 人选了「不填」（v0.10.0 装包后第七轮反馈第 1 条）；任务里不记验收标准。
-    Plan { acceptance: Option<String> },
+    /// `plan`：随动作一起交上来的**完整方案**（v0.10.1「出方案改成一段」第一段：主智能体在同一轮里把
+    /// 方案直接交上来，引擎当场校验、合格就落地）——只有 steps 非空才有；`steps` 缺着或为空数组
+    /// = 没带方案，照旧走「请分派者出方案」。
+    Plan {
+        acceptance: Option<String>,
+        plan: Option<super::prompts::PlanDoc>,
+    },
 }
 
 /// 这个任务的分派者会话在哪儿（右栏「会话」页签用常规会话页打开它）。字段名用下划线（界面 `types.ts`）。
@@ -255,7 +261,8 @@ pub(crate) const LEAD_ACTION_ACCEPTED: &str = "已交给引擎";
 pub(crate) fn parse_lead_tool_action(value: &serde_json::Value) -> Result<TalkAction, String> {
     parse_action_value(&normalize_lead_tool_action(value)).ok_or_else(|| {
         "动作认不出来，没有交上。参数是一个对象，type 只能是 plan / instruct / replan / add_batch 之一：\
-         plan 带 acceptance（用户选了「不填」就给空字符串）；instruct 带 step 和 text；\
+         plan 带 acceptance（用户选了「不填」就给空字符串），要直接交完整方案就再带 title 和 steps\
+        （steps 是数组，每一步要有 instruction 和 project）；instruct 带 step 和 text；\
          replan、add_batch 带 instruction（只带 instruction 的必须写明是 replan 还是 add_batch）。"
             .to_string()
     })
@@ -288,10 +295,17 @@ pub(crate) fn normalize_lead_tool_action(value: &serde_json::Value) -> serde_jso
             present(object, "step"),
             present(object, "text"),
             present(object, "instruction"),
+            present(object, "title"),
+            present(object, "steps"),
         );
         let inferred = match shape {
-            (true, false, false, false) => Some("plan"),
-            (false, true, true, false) => Some("instruct"),
+            // step + text 是 instruct（title / steps 不和它一起出现；真混着出现就让模型写明 type）。
+            (false, true, true, false, _, _) => Some("instruct"),
+            // 带 instruction 的补不了：replan / add_batch 都带。
+            (_, _, _, true, _, _) => None,
+            // 带验收标准，或带 title / steps：都是 plan。
+            (true, false, false, _, _, _) => Some("plan"),
+            (_, false, false, _, true, _) | (_, false, false, _, _, true) => Some("plan"),
             _ => None,
         };
         if let Some(kind) = inferred {
@@ -317,9 +331,14 @@ pub(crate) fn normalize_lead_tool_action(value: &serde_json::Value) -> serde_jso
 }
 
 /// 工具交来动作后回给它的回执（「已交给引擎」）。只说交上了什么，不说引擎会怎么执行。
+/// （带完整方案的 plan 走不到这里：它不记动作，回执由校验落地的结果决定，见
+/// `land_handed_plan_tool`。）
 pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
     match action {
-        TalkAction::Plan { .. } => format!("{LEAD_ACTION_ACCEPTED}：验收标准记下了，接下来会请你出方案（那是另外一轮）。"),
+        TalkAction::Plan { .. } => format!(
+            "{LEAD_ACTION_ACCEPTED}：验收标准记下了，接下来会请你出方案（那是另外一轮）；\
+             要出方案就在这一轮里再调用一次，把 title 和 steps 带上。"
+        ),
         TalkAction::Instruct { step, .. } => {
             return format!("{LEAD_ACTION_ACCEPTED}：给第 {step} 步补了一句话。")
         }
@@ -504,7 +523,12 @@ fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
                 .map(str::trim)
                 .filter(|a| !a.is_empty())
                 .map(str::to_string);
-            Some(TalkAction::Plan { acceptance })
+            // steps 写着却不成形 → 整个动作认不出（回它一句好改的话），不要当成一份方案。
+            let plan = match plan_handed_in(value) {
+                Ok(plan) => plan,
+                Err(()) => return None,
+            };
+            Some(TalkAction::Plan { acceptance, plan })
         }
         "replan" | "add_batch" => {
             let instruction = value.get("instruction")?.as_str()?.trim().to_string();
@@ -521,7 +545,73 @@ fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
     }
 }
 
-/// 方案落地时记的时间线事件（`mod.rs` 的 `run_dispatch`）：`data` = `{ plan, batch_no, reason, adjusted }`。
+/// 动作里带没带完整方案（`title` + `steps`，每一步的形状就是 [`super::prompts::PlanStep`]）：
+/// `Err(())` = `steps` 写着却不成形（不是数组、或里面有明显不成形的——没有给执行者的指令），
+/// 不是一份能执行的方案，整个动作按「认不出」回一句好改的话。`Ok(None)` = 没带方案（`steps`
+/// 缺着、是 null 或空数组）：只交了验收标准，照旧走「请分派者出方案」。
+fn plan_handed_in(value: &serde_json::Value) -> Result<Option<super::prompts::PlanDoc>, ()> {
+    let steps = match value.get("steps") {
+        None | Some(serde_json::Value::Null) => return Ok(None),
+        Some(serde_json::Value::Array(items)) => items,
+        // 不是数组：写着 steps 却不是一份方案。
+        Some(_) => return Err(()),
+    };
+    if steps.is_empty() {
+        return Ok(None);
+    }
+    use serde::Deserialize as _;
+    let steps: Vec<super::prompts::PlanStep> = steps
+        .iter()
+        .map(super::prompts::PlanStep::deserialize)
+        .collect::<Result<_, _>>()
+        .map_err(|_| ())?;
+    if steps
+        .iter()
+        .any(|step| step.instruction.trim().is_empty())
+    {
+        return Err(());
+    }
+    let title = value
+        .get("title")
+        .and_then(|t| t.as_str())
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    Ok(Some(super::prompts::PlanDoc { title, steps }))
+}
+
+/// `jishu_action` 交上来的动作怎么回（[`CommandCenterService::record_lead_tool_action`] 的收据）。
+/// 大多数动作同步就能定回执；带了**完整方案**的 plan 要读写档案库（校验 + 落地，异步），回执由
+/// 落地的结果决定——调用方（`pi_rpc_runtime::hub_invoke` 桥）起独立任务去做。
+#[derive(Debug)]
+pub(crate) enum LeadToolReceipt {
+    /// 回执已经定好：动作记下了，回合结束时随回复一起交给 [`CommandCenterService::finish_lead_reply`]。
+    Done(String),
+    /// 带了完整方案的 plan：**不**记动作，交给调用方去校验落地（[`CommandCenterService::land_handed_plan_tool`]）。
+    HandedPlan {
+        /// 动作针对的任务。
+        task_id: String,
+        /// 解好的动作（验收标准 + 方案）。
+        action: TalkAction,
+    },
+}
+
+impl LeadToolReceipt {
+    /// 只关心「记下了」的调用方（既有断言、只验同步回执的用例）拿回执用。
+    #[cfg(test)]
+    pub(crate) fn done(self) -> String {
+        match self {
+            LeadToolReceipt::Done(receipt) => receipt,
+            LeadToolReceipt::HandedPlan { .. } => {
+                panic!("带了完整方案的 plan 不在这里给回执（要走校验落地）")
+            }
+        }
+    }
+}
+
+/// 方案落地时记的时间线事件（`mod.rs` 的 `run_dispatch`）：`data` = `{ plan, batch_no, reason, adjusted }`；
+/// 对话里交上来的方案另带 `handed`（怎么交来的：工具调用的号 / 文字）——读会话时靠它认出卡片画在
+/// 哪条消息后面（第二段做）。
 /// 界面的「动态」不显示它——它只用来在读会话时认出哪条回复是落了地的方案（装包后第四轮反馈）。
 pub(crate) const PLAN_ADOPTED_EVENT: &str = "plan_adopted";
 /// 方案卡片在会话里占的代码块语言：读会话时把落了地的方案换成一条只有这种代码块的助手消息，
@@ -938,6 +1028,62 @@ pub(crate) fn project_lead_engine_turns(
 }
 
 impl CommandCenterService {
+    /// 带了完整方案的 plan 工具调用的后半程（在独立任务里跑，`pi_rpc_runtime::hub_invoke` 起的；
+    /// v0.10.1「出方案改成一段」第一段）：校验、落地（[`Self::land_handed_plan`]）、回执。
+    /// 会话与轮次的守卫在 `record_lead_tool_action` 的锁里已经过了；这里核对任务本身（此刻
+    /// 还没有方案）再落地。
+    ///
+    /// - 合格：回执以 [`LEAD_ACTION_ACCEPTED`] 开头（读会话时靠它认「这次调用被收下了」），
+    ///   说清共几步、等用户确认还是直接开始。落地成功时在内存里记一笔（这个任务已经有方案了，
+    ///   `record_lead_tool_action` 据此当场回绝同一轮里的下一次 plan），并把这一轮**之前**记下的
+    ///   「只带验收标准」的 plan 动作作废（不然回合结束时 `finish_lead_reply` 会再去请分派者出方案）。
+    /// - 不合格：回执就是校验给的原因（不以「已交给引擎」开头——没交上就不能看上去像交上了），
+    ///   请它改好再调用一次、把完整方案再交一遍。动作不记录。
+    pub(crate) async fn land_handed_plan_tool(
+        self: Arc<Self>,
+        session_id: &str,
+        task_id: &str,
+        action: TalkAction,
+        handed: serde_json::Value,
+    ) -> Result<String, String> {
+        let TalkAction::Plan {
+            acceptance,
+            plan: Some(doc),
+        } = action
+        else {
+            return Err("这个动作没有带完整方案（title 和 steps），没有交上".to_string());
+        };
+        let landed = self
+            .land_handed_plan(task_id, &doc, acceptance.clone(), handed)
+            .await;
+        match landed {
+            Ok((task, steps_count)) => {
+                {
+                    let mut rt = self.lock_rt();
+                    if let Some(key) = rt.canonical_key(session_id) {
+                        if let Some(tracked) = rt.sessions.get_mut(&key) {
+                            tracked.plan_landed = true;
+                            tracked
+                                .tool_actions
+                                .retain(|kept| !matches!(kept, TalkAction::Plan { .. }));
+                        }
+                    }
+                }
+                let awaiting = task.status == TaskStatus::Confirming;
+                Ok(if awaiting {
+                    format!(
+                        "{LEAD_ACTION_ACCEPTED}：方案落地了，共 {steps_count} 步，等人确认后才会开始执行。"
+                    )
+                } else {
+                    format!("{LEAD_ACTION_ACCEPTED}：方案落地了，共 {steps_count} 步，已直接开始执行。")
+                })
+            }
+            Err(reason) => Err(format!(
+                "{reason}\n请把方案改好后再调用一次 jishu_action，把完整方案（title 和 steps）再交一遍。"
+            )),
+        }
+    }
+
     /// 人在会话页里和分派者说完一句、分派者这一轮结束了：看它有没有要让引擎做的事，有就做。
     /// 回答本身留在会话里给人看（不走时间线）；这里只把「引擎替它做了什么」记进时间线。
     /// 动作先看它这一轮经 `jishu_action` 工具交来的（按调用先后）；没调用工具的，再看回复文字里的动作块
@@ -1101,13 +1247,31 @@ impl CommandCenterService {
                     });
                 }
             }
-            TalkAction::Plan { acceptance } => {
+            TalkAction::Plan { acceptance, plan } => {
                 // 只有还没有方案的任务能这样发起（v0.10.0 装包后第七轮反馈第 1 条）。
                 if task.status != TaskStatus::Pending || !steps.is_empty() {
                     notes.push(
                         "主智能体想为这个任务出方案，但它已经有方案了；要调整请在会话里说怎么改"
                             .to_string(),
                     );
+                } else if let Some(doc) = plan {
+                    // 带了完整方案的动作块（v0.10.1「出方案改成一段」第一段）：当场校验并落地，
+                    // 和工具调用同一条路（[`Self::land_handed_plan`]），不再「请分派者出方案」。
+                    // 校验不过把原因记进时间线：它可以在下一轮改好再交。
+                    if let Err(reason) = self
+                        .land_handed_plan(
+                            &task.id,
+                            doc,
+                            acceptance.clone(),
+                            serde_json::json!({ "kind": "text" }),
+                        )
+                        .await
+                    {
+                        notes.push(format!(
+                            "主智能体交来的完整方案没有落地：{}",
+                            truncate_chars(reason.trim(), 300)
+                        ));
+                    }
                 } else {
                     let now = self.now();
                     let mut next = task.clone();

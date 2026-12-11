@@ -181,7 +181,7 @@ impl CommandCenterService {
         events.extend(super::talk::plan_record_event(&next.id, record, now));
         let stored = next.clone();
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events))
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &[TaskStatus::Dispatching]))
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();

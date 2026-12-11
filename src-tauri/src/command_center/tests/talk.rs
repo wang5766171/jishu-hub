@@ -1092,7 +1092,7 @@ fn an_action_block_fenced_with_more_than_three_backticks_still_counts() {
     let four = "好，不填。\n\n````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n````";
     assert_eq!(
         read_lead_action(four),
-        LeadAction::Action(TalkAction::Plan { acceptance: None })
+        LeadAction::Action(TalkAction::Plan { acceptance: None, plan: None })
     );
     // 开头三个、收尾四个，后面还有话和第二个动作块：最后一个动作块照旧算数（这条在 HEAD 的写法下也是绿的，留作护栏；
     // 「收尾整串吃掉、多出来的反引号不留在句子里」由下面 tidy 那条钉着——三轮评审 R3）。
@@ -1110,6 +1110,7 @@ fn an_action_block_fenced_with_more_than_three_backticks_still_counts() {
         read_lead_action(open_four),
         LeadAction::Action(TalkAction::Plan {
             acceptance: Some("登录必须先过验证码".into()),
+            plan: None,
         })
     );
     // 正文里的行内代码（一个、两个反引号）不算围栏；四个反引号里包着的别的语言不是动作块。
@@ -1124,7 +1125,7 @@ fn an_action_block_fenced_with_more_than_three_backticks_still_counts() {
         })
     );
     // 开头四个收尾三个、五个反引号、Windows 换行、围栏前面有缩进（三轮评审 R3：这几种以前只推演过、没有用例）。
-    let plan = LeadAction::Action(TalkAction::Plan { acceptance: None });
+    let plan = LeadAction::Action(TalkAction::Plan { acceptance: None, plan: None });
     assert_eq!(read_lead_action("````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n```"), plan);
     assert_eq!(read_lead_action("`````jishu-action\n{\"type\": \"plan\", \"acceptance\": \"\"}\n`````"), plan);
     let replan = LeadAction::Action(TalkAction::Replan {
@@ -1148,6 +1149,7 @@ fn a_bare_action_json_at_the_end_of_the_reply_still_counts() {
         read_lead_action(bare),
         LeadAction::Action(TalkAction::Plan {
             acceptance: Some("只建 novel-plan.md；共 10 章".into()),
+            plan: None,
         })
     );
     // 多行排版的也算。
@@ -1172,7 +1174,7 @@ fn a_bare_action_json_at_the_end_of_the_reply_still_counts() {
     // 前面有过成对的围栏（比如它贴了一段代码），末尾的裸动作照样认。
     assert_eq!(
         read_lead_action("先看：\n```bash\nls\n```\n好，出方案。\n{\"type\": \"plan\", \"acceptance\": \"\"}"),
-        LeadAction::Action(TalkAction::Plan { acceptance: None })
+        LeadAction::Action(TalkAction::Plan { acceptance: None, plan: None })
     );
     // 末尾的 JSON 不是动作：不认，也不当成写坏（没有围栏，说不准它是不是想交给引擎）。
     assert_eq!(read_lead_action("任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}"), LeadAction::None);
@@ -1181,7 +1183,7 @@ fn a_bare_action_json_at_the_end_of_the_reply_still_counts() {
     // 以前只钉了 replan 缺必填项的那一半）。
     assert_eq!(
         read_lead_action("好，不填。\n{\"type\": \"plan\"}"),
-        LeadAction::Action(TalkAction::Plan { acceptance: None })
+        LeadAction::Action(TalkAction::Plan { acceptance: None, plan: None })
     );
 }
 
@@ -1270,7 +1272,11 @@ const PLAN_ACTION: &str = "好的。验收标准：登录必须先过验证码�
 
 async fn start_from_conversation(h: &Harness) -> (Task, String) {
     // 界面把用户那句话同时当目标（goal）和会话里的第一句（message）传进来。
-    let mut req = gated_request(Tier::FullAuto);
+    start_from_conversation_req(h, gated_request(Tier::FullAuto)).await
+}
+
+/// 同上，建任务的那份请求由调用方给（auto_run 不同的用例用）。
+async fn start_from_conversation_req(h: &Harness, mut req: CreateTaskRequest) -> (Task, String) {
     req.goal = FIRST_WORDS.to_string();
     req.acceptance = None;
     let task = h
@@ -1454,17 +1460,430 @@ fn the_plan_action_is_read_with_or_without_an_acceptance() {
     assert_eq!(
         parse_lead_action(PLAN_ACTION),
         Some(TalkAction::Plan {
-            acceptance: Some("登录必须先过验证码".into())
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: None,
         })
     );
     assert_eq!(
         parse_lead_action("```jishu-action\n{\"type\": \"plan\", \"acceptance\": \"  \"}\n```"),
-        Some(TalkAction::Plan { acceptance: None })
+        Some(TalkAction::Plan { acceptance: None, plan: None })
     );
     assert_eq!(
         parse_lead_action("```jishu-action\n{\"type\": \"plan\"}\n```"),
-        Some(TalkAction::Plan { acceptance: None })
+        Some(TalkAction::Plan { acceptance: None, plan: None })
     );
+}
+
+// ── v0.10.1 需求4 批次04「出方案改成一段」：动作里可以带完整方案（title + steps），引擎当场校验落地 ──
+
+/// 一份能过解析的 steps（工具参数里那个形状）。
+fn handed_steps_json() -> serde_json::Value {
+    serde_json::json!([
+        {"id": "s1", "title": "登录页加验证码", "instruction": "给登录页加上图形验证码", "project": PROJECT_A},
+        {"id": "s2", "title": "跑测试", "instruction": "把登录测试跑一遍", "project": PROJECT_A, "depends_on": ["s1"]},
+    ])
+}
+
+#[test]
+fn a_plan_action_from_the_tool_can_carry_the_whole_plan() {
+    use crate::command_center::prompts::PlanDoc;
+    use crate::command_center::talk::parse_lead_tool_action;
+    let doc: PlanDoc = serde_json::from_value(serde_json::json!({
+        "title": "登录功能",
+        "steps": handed_steps_json()
+    }))
+    .expect("对照的方案");
+    // 写了 type 的。
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({
+            "type": "plan",
+            "acceptance": "登录必须先过验证码",
+            "title": "登录功能",
+            "steps": handed_steps_json(),
+        })),
+        Ok(TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: Some(doc.clone()),
+        })
+    );
+    // 没写 type、带 title + steps（含验收标准）：也认成 plan。
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({
+            "acceptance": "登录必须先过验证码",
+            "title": "登录功能",
+            "steps": handed_steps_json(),
+        })),
+        Ok(TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: Some(doc.clone()),
+        })
+    );
+    // 没写 type、也没写 acceptance，只带 title + steps：还是 plan（验收标准保持任务上原来的）。
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({
+            "title": "登录功能",
+            "steps": handed_steps_json(),
+        })),
+        Ok(TalkAction::Plan { acceptance: None, plan: Some(doc) })
+    );
+}
+
+#[test]
+fn empty_steps_mean_no_plan_and_unformed_steps_are_unreadable() {
+    use crate::command_center::talk::parse_lead_tool_action;
+    // steps 是空数组：当作没带方案（等于只交了验收标准，走「请分派者出方案」），不报错。
+    assert_eq!(
+        parse_lead_tool_action(&serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码", "steps": []})),
+        Ok(TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()), plan: None })
+    );
+    // steps 不是数组：不要当成一份方案——整个动作认不出，回一句它好改的话。
+    let err = parse_lead_tool_action(&serde_json::json!({"type": "plan", "acceptance": "x", "steps": "写代码"}))
+        .expect_err("steps 不是数组");
+    assert!(err.contains("动作认不出来") && err.contains("steps"), "{err}");
+    // steps 里有明显不成形的（没有给执行者的指令）：同样认不出。
+    let err = parse_lead_tool_action(&serde_json::json!({
+        "type": "plan", "acceptance": "x", "title": "t",
+        "steps": [{"id": "s1", "title": "只写了个标题"}],
+    }))
+    .expect_err("少 instruction");
+    assert!(err.contains("动作认不出来"), "{err}");
+}
+
+#[test]
+fn a_plan_block_in_the_reply_can_carry_the_whole_plan_too() {
+    let text = format!(
+        "方案我想好了。\n\n```jishu-action\n{}\n```",
+        serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码", "title": "登录功能", "steps": handed_steps_json()})
+    );
+    let Some(TalkAction::Plan { acceptance, plan: Some(parsed) }) = parse_lead_action(&text) else {
+        panic!("带完整方案的动作块没认出来：{text}");
+    };
+    assert_eq!(acceptance.as_deref(), Some("登录必须先过验证码"));
+    assert_eq!(parsed.title.as_deref(), Some("登录功能"));
+    assert_eq!(parsed.steps[0].id, "s1");
+    assert_eq!(parsed.steps[0].instruction, "给登录页加上图形验证码");
+    assert_eq!(parsed.steps[0].project, PROJECT_A);
+    assert_eq!(parsed.steps[1].depends_on, vec!["s1"]);
+}
+
+/// 对话里交上来的完整方案（工具参数那个形状，能过校验：项目在清单里）。
+fn handed_plan_action() -> serde_json::Value {
+    serde_json::json!({
+        "type": "plan",
+        "acceptance": "登录必须先过验证码",
+        "title": "登录功能",
+        "steps": handed_steps_json(),
+    })
+}
+
+/// 同一份方案，但依赖了一个不存在的步骤 id（校验打回用）。
+fn handed_plan_action_with_bad_dependency() -> serde_json::Value {
+    let mut action = handed_plan_action();
+    action["steps"][1]["depends_on"] = serde_json::json!(["s9"]);
+    action
+}
+
+#[tokio::test]
+async fn a_handed_plan_lands_right_away_and_the_record_says_how_it_was_handed() {
+    let h = Harness::new();
+    let (task, _key) = start_from_conversation(&h).await;
+    let action = crate::command_center::talk::parse_lead_tool_action(&handed_plan_action())
+        .expect("动作认得出来");
+    let receipt = h
+        .svc
+        .clone()
+        .land_handed_plan_tool(
+            LEAD_REAL,
+            &task.id,
+            action,
+            serde_json::json!({"tool_call_id": "call-9"}),
+        )
+        .await
+        .expect("合格：当场落地");
+    assert!(
+        receipt.starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED),
+        "回执以「已交给引擎」开头：{receipt}"
+    );
+    assert!(receipt.contains("2 步") && receipt.contains("等人确认"), "{receipt}");
+    let landed = h.task(&task.id);
+    assert_eq!(landed.status, TaskStatus::Confirming, "没勾自动执行：等人确认");
+    assert_eq!(landed.title, "登录功能", "标题取方案里的 title");
+    assert_eq!(landed.acceptance.as_deref(), Some("登录必须先过验证码"), "验收标准记到任务上");
+    assert_eq!(h.steps(&task.id).len(), 2, "步骤入库");
+    // plan_adopted 记录带 handed.tool_call_id（读会话时认卡片画在哪条消息后面，第二段做）。
+    let adopted = h
+        .store
+        .list_events(&task.id, None)
+        .expect("读时间线")
+        .into_iter()
+        .find(|event| event.kind == crate::command_center::talk::PLAN_ADOPTED_EVENT)
+        .expect("有 plan_adopted 记录");
+    assert_eq!(
+        adopted.data.as_ref().and_then(|d| d.get("handed")).and_then(|h| h.get("tool_call_id")).and_then(|v| v.as_str()),
+        Some("call-9")
+    );
+}
+
+#[tokio::test]
+async fn a_handed_plan_on_an_auto_run_task_starts_right_away() {
+    let h = Harness::new();
+    let (task, _key) = start_from_conversation_req(&h, request(Tier::FullAuto)).await;
+    let action = crate::command_center::talk::parse_lead_tool_action(&handed_plan_action())
+        .expect("动作认得出来");
+    let receipt = h
+        .svc
+        .clone()
+        .land_handed_plan_tool(LEAD_REAL, &task.id, action, serde_json::json!({"kind": "tool"}))
+        .await
+        .expect("合格：当场落地");
+    assert!(receipt.contains("已直接开始"), "{receipt}");
+    assert_ne!(h.task(&task.id).status, TaskStatus::Confirming, "勾了自动执行：不停在等确认");
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "登录页加验证码").status, StepStatus::Running);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+}
+
+#[tokio::test]
+async fn a_handed_plan_on_a_cancelled_task_is_refused_and_changes_nothing() {
+    let h = Harness::new();
+    let (task, _key) = start_from_conversation(&h).await;
+    h.svc.cancel_task(&task.id).await.expect("取消");
+    let before = h.task(&task.id);
+    let events_before = h.store.list_events(&task.id, None).unwrap().len();
+    let action = crate::command_center::talk::parse_lead_tool_action(&handed_plan_action())
+        .expect("动作认得出来");
+    let err = h
+        .svc
+        .clone()
+        .land_handed_plan_tool(LEAD_REAL, &task.id, action, serde_json::json!({"kind": "tool"}))
+        .await
+        .expect_err("取消了的任务不接方案");
+    assert!(err.contains("已经取消"), "{err}");
+    let after = h.task(&task.id);
+    assert_eq!(after.status, before.status, "状态没改");
+    assert_eq!(h.steps(&task.id).len(), 0, "没有步骤入库");
+    assert_eq!(
+        h.store.list_events(&task.id, None).unwrap().len(),
+        events_before,
+        "没有多写时间线"
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_handed_plan_returns_the_reason_and_leaves_the_task_alone() {
+    let h = Harness::new();
+    let (task, _key) = start_from_conversation(&h).await;
+    let events_before = h.store.list_events(&task.id, None).unwrap().len();
+    let action = crate::command_center::talk::parse_lead_tool_action(&handed_plan_action_with_bad_dependency())
+        .expect("解析放行（校验是当场做的）");
+    let err = h
+        .svc
+        .clone()
+        .land_handed_plan_tool(LEAD_REAL, &task.id, action, serde_json::json!({"tool_call_id": "call-9"}))
+        .await
+        .expect_err("校验不过");
+    assert!(
+        !err.starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED),
+        "没交上就不能看上去像交上了：{err}"
+    );
+    assert!(err.contains("不存在"), "带着校验给的原因：{err}");
+    assert!(err.contains("再调用一次"), "请它改好再交一遍：{err}");
+    let after = h.task(&task.id);
+    assert_eq!(after.status, TaskStatus::Pending, "状态没改");
+    assert_eq!(h.steps(&task.id).len(), 0, "没有步骤入库");
+    assert_eq!(
+        h.store.list_events(&task.id, None).unwrap().len(),
+        events_before,
+        "没有多写时间线"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_handed_through_the_tool_lands_and_the_turn_does_not_ask_for_a_plan() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    // 这一轮里它先交了只带验收标准的 plan（兜底路），又把完整方案交了上来。
+    let _ = h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
+        .expect("交上了")
+        .done();
+    let receipt = match h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, handed_plan_action())
+        .expect("交上了")
+    {
+        crate::command_center::talk::LeadToolReceipt::HandedPlan { task_id, action } => {
+            assert_eq!(task_id, task.id);
+            // 独立任务做的那一半：校验 + 落地 + 回执。
+            h.svc
+                .clone()
+                .land_handed_plan_tool(LEAD_REAL, &task_id, action, serde_json::json!({"tool_call_id": "call-7"}))
+                .await
+                .expect("落地了")
+        }
+        other => panic!("带了完整方案的 plan 不走记录：{other:?}"),
+    };
+    assert!(receipt.starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED) && receipt.contains("2 步"), "{receipt}");
+    // 这一轮正常结束：不再「请分派者出方案」（那个动作已经作废），任务停在方案待确认。
+    h.push(&key, vec![text_event("方案我直接交了。"), complete_event()]);
+    h.tick_now().await;
+    h.settle().await;
+    assert_eq!(h.dispatcher_calls(), 1, "没有第二次分派者调用");
+    assert!(!h.has_event("正在请分派者拆分步骤"), "{}", h.texts().join(" | "));
+    assert!(
+        !h.texts().iter().any(|t| t.contains("已经有方案了")),
+        "{}",
+        h.texts().join(" | ")
+    );
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    assert_eq!(h.steps(&task.id).len(), 2);
+}
+
+#[tokio::test]
+async fn an_invalid_plan_handed_through_the_tool_is_not_recorded_and_the_turn_does_nothing() {
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    let receipt = match h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, handed_plan_action_with_bad_dependency())
+        .expect("守卫放行（校验在落地那一步做）")
+    {
+        crate::command_center::talk::LeadToolReceipt::HandedPlan { task_id, action } => h
+            .svc
+            .clone()
+            .land_handed_plan_tool(LEAD_REAL, &task_id, action, serde_json::json!({"tool_call_id": "call-8"}))
+            .await
+            .expect_err("校验不过"),
+        other => panic!("带了完整方案的 plan 不走记录：{other:?}"),
+    };
+    assert!(
+        !receipt.starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED) && receipt.contains("不存在"),
+        "{receipt}"
+    );
+    {
+        // 动作没有被记录：这一轮结束时引擎不要拿它去做事。
+        let rt = h.svc.lock_rt();
+        let tracked = rt
+            .canonical_key(LEAD_REAL)
+            .and_then(|k| rt.sessions.get(&k))
+            .expect("分派者会话在册");
+        assert!(tracked.tool_actions.is_empty(), "不记录不合格的动作");
+    }
+    // 这一轮结束：什么都不发生。
+    h.push(&key, vec![text_event("我再改改。"), complete_event()]);
+    h.tick_now().await;
+    h.settle().await;
+    assert_eq!(h.dispatcher_calls(), 1);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Pending, "任务没动");
+}
+
+#[tokio::test]
+async fn another_plan_after_one_has_landed_is_refused_without_touching_the_task() {
+    let h = Harness::new();
+    let (task, _key) = start_from_conversation(&h).await;
+    let action = crate::command_center::talk::parse_lead_tool_action(&handed_plan_action())
+        .expect("动作认得出来");
+    h.svc
+        .clone()
+        .land_handed_plan_tool(LEAD_REAL, &task.id, action, serde_json::json!({"tool_call_id": "call-7"}))
+        .await
+        .expect("第一份落地");
+    // 同一轮里再交 plan——验收标准或方案都一样：回「已经有方案了」，不记录、不改任务。
+    let err = h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "又想了一条"}))
+        .expect_err("已经有方案了");
+    assert!(err.contains("已经有方案了") && err.contains("replan"), "{err}");
+    let err = h
+        .svc
+        .record_lead_tool_action(LEAD_REAL, handed_plan_action())
+        .expect_err("已经有方案了");
+    assert!(err.contains("已经有方案了"), "{err}");
+    {
+        let rt = h.svc.lock_rt();
+        let tracked = rt
+            .canonical_key(LEAD_REAL)
+            .and_then(|k| rt.sessions.get(&k))
+            .expect("分派者会话在册");
+        assert!(tracked.tool_actions.is_empty(), "没有记录任何动作");
+    }
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "任务没动");
+    assert_eq!(h.steps(&task.id).len(), 2, "方案没有变");
+}
+
+#[tokio::test]
+async fn a_plan_block_in_the_reply_lands_right_away_too() {
+    // 文字动作块交上来的完整方案：同一条路（校验、落地、记录带 handed=kind:text）。
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    let text = format!(
+        "方案我想好了，直接交上来。\n\n```jishu-action\n{}\n```",
+        handed_plan_action()
+    );
+    h.push(&key, vec![text_event(&text), complete_event()]);
+    h.tick_now().await;
+    h.settle().await;
+    let landed = h.task(&task.id);
+    assert_eq!(landed.status, TaskStatus::Confirming);
+    assert_eq!(landed.title, "登录功能");
+    assert_eq!(h.steps(&task.id).len(), 2);
+    assert_eq!(h.dispatcher_calls(), 1, "不再请分派者出方案");
+    let adopted = h
+        .store
+        .list_events(&task.id, None)
+        .expect("读时间线")
+        .into_iter()
+        .find(|event| event.kind == crate::command_center::talk::PLAN_ADOPTED_EVENT)
+        .expect("有 plan_adopted 记录");
+    assert_eq!(
+        adopted.data.as_ref().and_then(|d| d.get("handed")).and_then(|hd| hd.get("kind")).and_then(|v| v.as_str()),
+        Some("text")
+    );
+}
+
+#[tokio::test]
+async fn a_handed_plan_call_is_answered_by_a_detached_task_and_does_not_block_the_loop() {
+    // 连接循环：带了完整方案的工具调用起独立任务做校验落地，调用本身立刻
+    // 返回、不等它。应答写回走一条内存里的双工管道（send_pi_command 泛化过的写端），
+    // 不起真子进程——真进程的 stdin/stdout 管道在测试里既慢又会留孤儿。
+    let (sink, mut reply) = tokio::io::duplex(64 * 1024);
+    let stdin = std::sync::Arc::new(tokio::sync::Mutex::new(sink));
+
+    let h = Harness::new();
+    let (task, _key) = start_from_conversation(&h).await;
+    crate::pi_rpc_runtime::answer_lead_action_with_service(
+        &stdin,
+        "req-1",
+        LEAD_REAL,
+        handed_plan_action(),
+        Some("call-9"),
+        &h.svc,
+    )
+    .await;
+    // 调用返回了，落地还没做（独立任务还没轮到跑）：这条断言钉的是「连接循环没有被拖住」——
+    // 落地真被挪回连接循环里做的话，任务在这里就已经不是「还没有方案」了（单线程运行时，
+    // 同一个 await 链，状态一读就红）。
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Pending,
+        "调用立刻返回，不等落地"
+    );
+    // 让独立任务跑完：任务落地，应答写回引擎（读管道；带时限——读不到是失败，不是挂死）。
+    until(|| h.task(&task.id).status == TaskStatus::Confirming).await;
+    use tokio::io::AsyncReadExt;
+    let mut buf = vec![0u8; 4096];
+    let read = tokio::time::timeout(std::time::Duration::from_secs(10), reply.read(&mut buf))
+        .await
+        .expect("应答写回来了（没超时）")
+        .expect("读应答");
+    let line = String::from_utf8_lossy(&buf[..read]).to_string();
+    // 应答形状：`{success, data|error}` 的 JSON 串包在 extension_ui_response 里（回执里的引号
+    // 是转义过的，按转义后的样子认「成功」）。
+    assert!(line.contains("\"type\":\"extension_ui_response\""), "{line}");
+    assert!(line.contains(r#"success\":true"#), "{line}");
+    assert!(line.contains("已交给引擎"), "{line}");
+    assert!(line.contains("2 步"), "{line}");
 }
 
 #[tokio::test]
@@ -1783,11 +2202,14 @@ fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a
     use crate::command_center::talk::{describe_lead_action, parse_lead_tool_action};
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"})).unwrap(),
-        TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) }
+        TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: None,
+        }
     );
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"type": "plan", "acceptance": ""})).unwrap(),
-        TalkAction::Plan { acceptance: None }
+        TalkAction::Plan { acceptance: None, plan: None }
     );
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"type": "instruct", "step": 2, "text": "用示例配置"})).unwrap(),
@@ -1805,11 +2227,14 @@ fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a
     // 它又交了一遍才成功）。
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"acceptance": "登录必须先过验证码"})).unwrap(),
-        TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) }
+        TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: None,
+        }
     );
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"type": "", "acceptance": ""})).unwrap(),
-        TalkAction::Plan { acceptance: None }
+        TalkAction::Plan { acceptance: None, plan: None }
     );
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"step": 2, "text": "用示例配置"})).unwrap(),
@@ -1818,7 +2243,7 @@ fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a
     // 验收标准写成一组条目：并成一段，每条一行。
     assert_eq!(
         parse_lead_tool_action(&serde_json::json!({"acceptance": ["登录必须先过验证码", " 连续错 5 次锁 10 分钟", ""]})).unwrap(),
-        TalkAction::Plan { acceptance: Some("登录必须先过验证码\n连续错 5 次锁 10 分钟".into()) }
+        TalkAction::Plan { acceptance: Some("登录必须先过验证码\n连续错 5 次锁 10 分钟".into()), plan: None }
     );
     for bad in [
         serde_json::json!({"type": "nope"}),
@@ -1838,7 +2263,7 @@ fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a
     let err = parse_lead_tool_action(&serde_json::json!({"instruction": "去掉依赖"})).unwrap_err();
     assert!(err.contains("动作认不出来") && err.contains("必须写明是 replan 还是 add_batch"), "{err}");
     // 回执只说交上了什么。
-    assert!(describe_lead_action(&TalkAction::Plan { acceptance: None }).starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED));
+    assert!(describe_lead_action(&TalkAction::Plan { acceptance: None, plan: None }).starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED));
     assert!(describe_lead_action(&TalkAction::Instruct { step: "2".into(), text: "补一句".into() }).contains("第 2 步"));
 }
 
@@ -1896,7 +2321,10 @@ fn a_tool_call_that_handed_in_an_action_is_read_as_the_decision_note() {
     // 这颗小条和回复里写的动作块读出来是同一种东西：引擎两边都认得。
     assert_eq!(
         parse_lead_action(merged),
-        Some(TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) })
+        Some(TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: None,
+        })
     );
 }
 
@@ -2019,7 +2447,10 @@ fn an_accepted_call_that_left_out_the_type_is_read_as_the_decision_note() {
     );
     assert_eq!(
         parse_lead_action(merged),
-        Some(TalkAction::Plan { acceptance: Some("登录必须先过验证码".into()) })
+        Some(TalkAction::Plan {
+            acceptance: Some("登录必须先过验证码".into()),
+            plan: None,
+        })
     );
 }
 
@@ -2030,7 +2461,8 @@ async fn an_action_handed_in_through_the_tool_moves_the_task_on_even_without_a_b
     let receipt = h
         .svc
         .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
-        .expect("交上了");
+        .expect("交上了")
+        .done();
     assert!(receipt.starts_with("已交给引擎"), "{receipt}");
     // 写给他看的话里没有动作块。
     h.push(&key, vec![text_event("好的。验收标准：登录必须先过验证码。"), complete_event()]);
@@ -2070,7 +2502,8 @@ async fn an_action_the_engine_already_acknowledged_is_carried_out_even_if_the_tu
     let _ = h.svc.begin_lead_turn(LEAD_REAL).await.expect("还是分派者会话");
     h.svc
         .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
-        .expect("交上了");
+        .expect("交上了")
+        .done();
     h.push(&key, stopped());
     h.tick_now().await;
     let moved = h.task(&task.id);
@@ -2089,7 +2522,8 @@ async fn the_last_tool_action_of_the_turn_is_the_one_used() {
         receipts.push(
             h.svc
                 .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": acceptance}))
-                .expect("交上了"),
+                .expect("交上了")
+                .done(),
         );
     }
     // 同一轮里第二次交 plan 只能是改了主意：以后一次为准，回执里说明前一次作废。
@@ -2129,7 +2563,8 @@ async fn a_tool_action_in_a_turn_the_engine_asked_for_is_refused_and_leaves_noth
     // 人在会话里发起：这一轮经工具交了 plan，引擎接着请它出方案——那是引擎问它的轮次。
     h.svc
         .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "plan", "acceptance": "登录必须先过验证码"}))
-        .expect("交上了");
+        .expect("交上了")
+        .done();
     h.push(&key, vec![text_event("好的。"), complete_event()]);
     h.tick_now().await;
     h.await_dispatcher(2).await;
@@ -2178,7 +2613,8 @@ async fn two_actions_handed_in_through_the_tool_in_one_turn_are_both_carried_out
         let receipt = h
             .svc
             .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "instruct", "step": step, "text": text}))
-            .expect("交上了");
+            .expect("交上了")
+            .done();
         assert!(receipt.starts_with("已交给引擎"), "{receipt}");
     }
     h.push(LEAD_REAL, vec![text_event("好的，两件事都交代了。"), complete_event()]);
@@ -2215,7 +2651,8 @@ async fn the_same_action_handed_in_twice_is_carried_out_once() {
     for _ in 0..2 {
         h.svc
             .record_lead_tool_action(LEAD_REAL, serde_json::json!({"type": "instruct", "step": "1", "text": "直接用示例配置"}))
-            .expect("交上了");
+            .expect("交上了")
+            .done();
     }
     h.push(LEAD_REAL, vec![text_event("好的。"), complete_event()]);
     h.tick_now().await;

@@ -148,16 +148,8 @@ impl CommandCenterService {
                 Ok(text) => {
                     let checked = match prompts::parse_plan(&text) {
                         Some(doc) => {
-                            // 方案里写了清单外的目录：本机真实存在的先只在内存清单上认它，再按（可能扩大了的）清单校验。
-                            self.admit_new_projects(&task, &doc, &mut projects).await;
-                            prompts::validate_plan(
-                                &doc,
-                                &prompts::PlanContext {
-                                    projects: &projects,
-                                    known_agents: &context.known_agents,
-                                    projects_locked,
-                                },
-                            )
+                            self.admit_and_validate_plan(&task, &doc, &mut projects, &context.known_agents)
+                                .await
                         }
                         None => Err("输出里没有 JSON 对象".to_string()),
                     };
@@ -258,7 +250,7 @@ impl CommandCenterService {
             }
         }
         // 记录随方案在同一个事务里落地：界面一看到任务离开「分派中」就会重读会话，晚一步写的记录赶不上。
-        let record = parsed.map(|doc| {
+        let record = parsed.as_ref().map(|doc| {
             serde_json::json!({
                 "plan": doc,
                 "batch_no": batch_no,
@@ -268,8 +260,14 @@ impl CommandCenterService {
         });
         match job {
             DispatchJob::Initial => {
-                self.apply_initial_plan(task, &validated, &text, record.as_ref())
-                    .await
+                self.apply_initial_plan(
+                    task,
+                    &validated,
+                    parsed.as_ref(),
+                    record.as_ref(),
+                    &[TaskStatus::Dispatching],
+                )
+                .await
             }
             DispatchJob::Replan(_) => {
                 self.apply_replan(task, &validated, record.as_ref()).await
@@ -392,12 +390,17 @@ impl CommandCenterService {
     }
 
     /// 新任务的方案落地：步骤入库（都是排队中，落进第 1 批），任务标题取方案里的标题。
+    /// `doc` 是方案本体（取标题用；对话里交上来的直接就是它，引擎问出来的传解析结果）。
+    /// `from` 是「比较后再写」（D1）认的**此刻**状态：引擎问出来的方案落地时任务是
+    /// 「分派中」；对话里交上来的方案落地时任务是「还没有方案」（Pending）——都在
+    /// 落地的那个事务里比，不能先改状态再落地。
     pub(super) async fn apply_initial_plan(
         &self,
         task: Task,
         plan: &[PlannedStep],
-        dispatcher_output: &str,
+        doc: Option<&prompts::PlanDoc>,
         record: Option<&serde_json::Value>,
+        from: &[TaskStatus],
     ) -> Result<Task, String> {
         let now = self.now();
         let mut used: Vec<String> = Vec::new();
@@ -415,7 +418,7 @@ impl CommandCenterService {
             now,
         );
         let mut next = task;
-        if let Some(title) = prompts::parse_plan(dispatcher_output).and_then(|doc| doc.title) {
+        if let Some(title) = doc.and_then(|doc| doc.title.as_deref()) {
             let title = title.trim().to_string();
             if !title.is_empty() {
                 next.title = title;
@@ -448,9 +451,10 @@ impl CommandCenterService {
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
         events.extend(talk::plan_record_event(&next.id, record, now));
         let stored = next.clone();
-        // 比较后再写（D1）：任务此刻还在分派中才落地；被取消 / 删除的，方案作废。
+        let from = from.to_vec();
+        // 比较后再写（D1）：任务此刻还在 `from` 里的状态才落地；被取消 / 删除的，方案作废。
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events))
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &from))
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();
@@ -458,6 +462,95 @@ impl CommandCenterService {
         };
         self.emit_all(&written);
         Ok(next)
+    }
+
+    /// 校验一份方案（`run_dispatch` 的重试循环与对话里交上来的方案共用，v0.10.1「出方案改成一段」
+    /// 第一段抽出来的「校验」段）：先在这份**内存清单**上认下方案里写的、本机真实存在的清单外
+    /// 目录（[`Self::admit_new_projects`]），再按（可能扩大了的）清单校验。清单与已知的执行智能体
+    /// 由调用方备好：`run_dispatch` 整个重试循环共用一份（认下的目录下一次重试还在清单里）；
+    /// 对话里交上来的用任务清单里原有的那份起头。校验不过 → 原因原样返回，不写时间线、不改任务。
+    async fn admit_and_validate_plan(
+        &self,
+        task: &Task,
+        doc: &prompts::PlanDoc,
+        projects: &mut Vec<KnownProject>,
+        known_agents: &[String],
+    ) -> Result<Vec<PlannedStep>, String> {
+        self.admit_new_projects(task, doc, projects).await;
+        prompts::validate_plan(
+            doc,
+            &prompts::PlanContext {
+                projects,
+                known_agents,
+                projects_locked: !task.project_scope.is_empty(),
+            },
+        )
+    }
+
+    /// 对话里交上来的方案落地（工具调用当场校验落地、回复文字里的动作块，同一条路；
+    /// v0.10.1「出方案改成一段」第一段抽出来的「落地」段）：任务此刻还没有方案才接
+    /// （被取消 / 删除、或已经有方案的，原因原样返回，不写时间线、不改任务），校验、
+    /// 把方案用到的清单外目录登记成项目、连记录一起落库。记录里带 `handed`（怎么交来的：
+    /// 工具调用的号，或「文字」）——读会话时靠它认出卡片画在哪条消息后面（第二段做）。
+    /// **不拿「发言权」**：人在和主智能体说话的这一轮正攥着它（`lead_turns`），落地再去
+    /// 拿就是死锁（工具等落地、落地等这一轮结束、这一轮又在等工具返回）。
+    /// 返回落库后的任务和步数。
+    pub(super) async fn land_handed_plan(
+        &self,
+        task_id: &str,
+        doc: &prompts::PlanDoc,
+        acceptance: Option<String>,
+        handed: serde_json::Value,
+    ) -> Result<(Task, usize), String> {
+        let wanted = task_id.to_string();
+        let found = self
+            .db(move |s| {
+                let Some((task, steps)) = s.get_task_with_steps(&wanted)? else {
+                    return Ok(None);
+                };
+                let context = s.load_task_context(&wanted)?;
+                Ok(Some((task, steps, context)))
+            })
+            .await?;
+        let Some((task, steps, context)) = found else {
+            return Err("任务已经被删除，方案没有交上".to_string());
+        };
+        // 任务此刻还没有方案才接：对话里交方案时任务是 Pending（还没有方案），不是 Dispatching。
+        // 这几分钟里被取消 / 删除了的，也不落（比较后再写的那道关在这里先说清楚，事务里再把住）。
+        if task.status == TaskStatus::Cancelled {
+            return Err("任务已经取消，方案没有交上".to_string());
+        }
+        if task.status != TaskStatus::Pending || !steps.is_empty() {
+            return Err("这个任务已经有方案了，这次没有交上；要调整请交 replan".to_string());
+        }
+        // 校验：清单用任务清单里原有的那份起头（清单外的目录先在内存清单上认它）。
+        let listed: Vec<KnownProject> =
+            prompts::projects_in_scope(&context.known_projects, &task.project_scope)
+                .into_iter()
+                .cloned()
+                .collect();
+        let mut projects = listed.clone();
+        let validated = self
+            .admit_and_validate_plan(&task, doc, &mut projects, &context.known_agents)
+            .await?;
+        let steps_count = validated.len();
+        // 方案用到的、清单外的目录这时才真正登记成项目；登记不成这一版不落地（原因原样回给调用方）。
+        self.register_new_projects(&task, doc, &listed).await?;
+        // 记录随方案在同一个事务里落地（run_dispatch 同款）：带 handed，读会话时认卡片的位置。
+        let record = serde_json::json!({
+            "plan": doc,
+            "batch_no": 1,
+            "reason": serde_json::Value::Null,
+            "adjusted": false,
+            "handed": handed,
+        });
+        let mut next = task;
+        // 验收标准 = 动作里带来的；没带就保持任务上原来的。
+        next.acceptance = acceptance.filter(|a| !a.trim().is_empty()).or(next.acceptance);
+        let landed = self
+            .apply_initial_plan(next, &validated, Some(doc), Some(&record), &[TaskStatus::Pending])
+            .await?;
+        Ok((landed, steps_count))
     }
 
     /// 改写方案落地。取最简单且一致的一条规则：

@@ -708,6 +708,7 @@ fn batch_and_plan_writes_are_atomic_units() {
                 None,
                 now(),
             )],
+            &[TaskStatus::Dispatching],
         )
         .unwrap()
         .expect("还在分派中的任务照常落地");

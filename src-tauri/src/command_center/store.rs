@@ -370,8 +370,11 @@ impl Store {
     /// 新的、覆盖要改的旧行（例如标为跳过）、写任务行（状态由调用方算好）、
     /// 追加时间线。
     ///
-    /// 「比较后再写」（D1）：只有任务**此刻**还在分派中才落地。等分派者回话的这
-    /// 几分钟里任务被取消 / 删除了，就什么都不写，返回 `Ok(None)`——方案作废。
+    /// 「比较后再写」（D1）：只有任务**此刻**还在 `from` 列出的状态里才落地——
+    /// 状态检查与写入在同一个事务里，不能先改状态再落地。引擎问出来的方案落地时
+    /// 任务是「分派中」；对话里交上来的方案落地时任务是「还没有方案」（Pending，
+    /// v0.10.1「出方案改成一段」第一段）。等落地的那几分钟里任务被取消 / 删除了，
+    /// 就什么都不写，返回 `Ok(None)`——方案作废。
     /// 改写方案不走这里：它的行要按步骤此刻的样子现算，见 [`Store::apply_replan`]（`task_state.rs`）。
     pub fn apply_plan(
         &self,
@@ -380,10 +383,11 @@ impl Store {
         delete: &[String],
         update: &[Step],
         events: &[NewEvent],
+        from: &[TaskStatus],
     ) -> Result<Option<Vec<TaskEvent>>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
-        if !task_in_state(&tx, &task.id, &[TaskStatus::Dispatching])? {
+        if !task_in_state(&tx, &task.id, from)? {
             return Ok(None);
         }
         let written = write_plan_rows(&tx, task, insert, delete, update, events)?;
