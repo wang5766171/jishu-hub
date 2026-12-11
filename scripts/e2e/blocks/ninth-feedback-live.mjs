@@ -406,7 +406,8 @@ export const ninthFeedbackLiveCases = [
         const hit = app.sidebar().locator("button.flex-col.items-start").filter({ hasText: token });
         await expect(hit).toHaveCount(1, { timeout: 8000 });
         await hit.first().dblclick();
-        await expect.poll(() => app.sessionHeader()?.id, { timeout: 8000 }).toBe(idBefore);
+        // sessionHeader() 是异步的：回调里要先等它回来再取 id（直接在 Promise 上取 .id 永远是 undefined）
+        await expect.poll(async () => (await app.sessionHeader())?.id, { timeout: 8000 }).toBe(idBefore);
         await expect(search).toHaveValue("", { timeout: 5000 });
         await app.sleep(1500);
         afterBack = await ringTitle(page);

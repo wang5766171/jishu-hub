@@ -688,7 +688,19 @@ export const closeoutLiveCases = [
       }
       return facts;
     },
-    restore: async (ctx) => ccRestore(ctx).then((r) => r.还原 ?? "指挥台无需还原", (e) => `指挥台收尾没做成：${firstLine(e)}`),
+    restore: async (ctx) => {
+      // 没触发的时候（分派者选了「继续等」），那一步还在跑「等 go.txt 出现」的循环，永远不结束——它会一直占着一个回合：
+      // 之后所有要切访问档位的用例都会被「有回合还在跑」挡住（2026-12-11：冒烟的 C4c、审批的三条都因此跳过）。
+      // 把 go.txt 建出来，命令自己返回、这一步往下走完；项目目录留着（数据不清）。
+      const proj = (ctx.state.skProjects ?? []).filter((p) => p.name.startsWith("e2e-sk-c4-")).pop();
+      let unblocked = "没有留下在跑的任务";
+      if (proj && fs.existsSync(proj.dir) && !fs.existsSync(path.join(proj.dir, "go.txt"))) {
+        fs.writeFileSync(path.join(proj.dir, "go.txt"), "go\n");
+        unblocked = "已建 go.txt，放掉那条不会自己结束的命令";
+      }
+      const r = await ccRestore(ctx).then((x) => x.还原 ?? "指挥台无需还原", (e) => `指挥台收尾没做成：${firstLine(e)}`);
+      return `${r}；${unblocked}`;
+    },
   },
   {
     id: "SK-CM-5",

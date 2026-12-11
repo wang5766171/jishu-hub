@@ -545,6 +545,26 @@ async function main() {
       state.curatedBaseline = null; // 取不到基线：FX2 如实说明没法核对
     }
     log(`项目：${project || "(未识别)"}｜已装扩展基线：${state.baselineSources.length} 个｜已装本地精选件基线：${state.curatedBaseline ? `${state.curatedBaseline.length} 个` : "没取到"}`);
+    // 开工前核对（2026-12-11 白跑了两段换来的，只提醒不拦——有的场景包就要在别的档位 / 别的智能体下跑）：
+    // ① 还有回合在跑：切档位的用例会全部避让，上一条没跑完的用例留下的回合还会占着分派者 / 执行者的会话；
+    // ② 内置智能体的访问档位不是「完全访问」：改档位的用例中途被打断会把它留在切过去的那一档，之后要内部动作
+    //    （重规划、换执行者）的用例全被拒；③ 常规会话当前选的不是内置智能体：用命令行登记一次性项目的用例会落到别家名下。
+    try {
+      const running = await app.invoke("chat_active_sessions").catch(() => null);
+      if (Array.isArray(running) && running.length) {
+        log(`⚠ 开工前核对：有 ${running.length} 个会话的回合还在跑（${running.map((s) => String(s.session_id ?? s.sessionId ?? "?").slice(0, 8)).join("、")}）——切档位的用例会避让，先等它们结束或点停止`);
+      }
+      const access = await app.accessMode().catch(() => null);
+      if (access?.switchable && !/^完全访问$/.test(access.label)) {
+        log(`⚠ 开工前核对：当前智能体的访问档位是「${access.label}」，不是「完全访问」——要内部动作的用例会被拒；跑完记得切回用户原来的档位`);
+      }
+      const chatAgent = await app.chatAgentId().catch(() => null);
+      if (chatAgent && chatAgent !== "jishu-self") {
+        log(`⚠ 开工前核对：常规会话当前选的智能体是「${chatAgent}」，不是内置的那一家——用命令行登记一次性项目的用例会落到它名下`);
+      }
+    } catch {
+      /* 读不到就不提醒：不让开工核对挡住运行 */
+    }
 
     const ordered = [...cases.filter((c) => !c.cleanup), ...cases.filter((c) => c.cleanup)];
     for (const c of ordered) {
