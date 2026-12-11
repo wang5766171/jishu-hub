@@ -30,9 +30,9 @@ Thumbs.db
 .graphify_uncached.txt
 graphify-out
 
-# Internal dev docs (local only, not tracked)
-# screenshots 已移至仓库根目录 screenshots/，docs 整体忽略
-docs/
+# Needs and process docs (local only, not tracked; the folder lives outside the repository)
+# screenshots 已移至仓库根目录 screenshots/；docs/ 现在是仓库里真实存在的知识库目录，只放已实现的内容
+develop/
 
 # Local screenshots
 *.png
@@ -60,7 +60,7 @@ test_*.rs
 test_msg.json
 test_session.jsonl
 
-# e2e 自动化测试运行结果（scripts/e2e/run.mjs 默认输出；记录归 docs）
+# e2e 自动化测试运行结果（scripts/e2e/run.mjs 默认输出；不入库，要留痕就拷到当次测试的留痕目录）
 scripts/e2e/results/
 
 # Binaries / native artifacts
