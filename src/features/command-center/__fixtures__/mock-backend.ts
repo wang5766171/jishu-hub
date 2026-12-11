@@ -52,7 +52,9 @@ export interface BackendData {
   attentionTasks?: string[];
   /** 让某些命令失败：命令名 → 报错的原话（字符串拒绝，同后端）。 */
   fail?: Record<string, string>;
-  createTask?: (input: CreateTaskInput) => CommandCenterTask;
+  /** 建任务请求的入参。`firstMessage` 是看板表单整理成的一段话（「出方案改成一段」，v0.10.1）；
+   *  没传是 null（后端老版本没这个参数，给不给都建）。用例经 `argsOf(mock, "command_center_create_task")` 断言它。 */
+  createTask?: (input: CreateTaskInput & { firstMessage?: string | null }) => CommandCenterTask;
   /** 在会话里直接发起任务之后做什么（默认：建一个「待分派」的新任务）。 */
   startFromConversation?: (input: CreateTaskInput) => CommandCenterTask;
   startTask?: (taskId: string) => CommandCenterTask;

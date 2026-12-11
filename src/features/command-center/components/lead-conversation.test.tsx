@@ -25,6 +25,7 @@ import {
   hasCachedSessionMessages,
   setCachedSessionMessages,
 } from "@/features/session-kernel/kernel/session-cache";
+import { streamStore } from "@/hooks/use-stream-store";
 import zh from "@/i18n/zh.json";
 import en from "@/i18n/en.json";
 import type { Message } from "@/types";
@@ -34,7 +35,8 @@ const { mounts, reloads, leadSession } = vi.hoisted(() => ({
   // 会话页登记进来的「就地重读」被调用时的会话号（一次一个）。
   reloads: [] as Array<string | null>,
   // getLeadSession 的替身返回值：默认真实会话号；「发起任务的第一句话」的用例换成 null（会话还没解析出来）。
-  leadSession: { session_id: "sess-lead" as string | null },
+  // byTask 不为 null 时按任务给会话号（「直播中途方案落地」的换任务用例要两个任务两条会话）。
+  leadSession: { session_id: "sess-lead" as string | null, byTask: null as Record<string, string | null> | null },
 }));
 
 vi.mock("@/pages/chat-page", () => ({
@@ -64,7 +66,7 @@ vi.mock("@/pages/chat-page", () => ({
 vi.mock("../api", () => ({
   getLeadSession: async (taskId: string) => ({
     task_id: taskId,
-    session_id: leadSession.session_id,
+    session_id: leadSession.byTask ? (leadSession.byTask[taskId] ?? null) : leadSession.session_id,
     project_path: "",
     project_encoded: "",
     agent_id: "jishu-self",
@@ -103,6 +105,7 @@ describe("会话页签", () => {
     mounts.length = 0;
     reloads.length = 0;
     leadSession.session_id = "sess-lead";
+    leadSession.byTask = null;
     resetLeadFirstMessageForTests();
   });
 
@@ -271,6 +274,123 @@ describe("会话页签", () => {
     mount("task-1", "confirming");
     await waitFor(() => expect(mounts.length).toBe(1));
     expect(document.activeElement).not.toBe(document.querySelector("[data-chat-page] textarea"));
+  });
+});
+
+/**
+ * 直播中途方案落地（v0.10.1「出方案改成一段」，用户 2026-12-11 裁决：主智能体在**同一轮**里交方案，
+ * 交完还会说两句收尾）：方案落地那一刻这条会话还在输出——此刻重读，磁盘上这一轮的消息正整段截掉
+ * 交给直播区，读不出卡片。要等这一轮结束再清缓存、就地重读一次；不在输出就照旧立刻重读。流自己
+ * 收口时先把整轮消息写进缓存，重读必须排在它之后（否则被它盖回去）。
+ */
+describe("直播中途方案落地：等这一轮结束再重读", () => {
+  const userMessage = (text: string): Message => ({ role: "user", content: [{ type: "text", text }], timestamp: 0 });
+  /** 流收口时写进缓存的完整一份（真实路径里 turn_complete 的提交在流状态翻转之前）。 */
+  const afterTurn = (): Message[] => [
+    userMessage("给登录页加验证码"),
+    { role: "assistant", content: [{ type: "text", text: "方案如下" }], timestamp: 1 },
+  ];
+  /** 让这条会话进入「正在输出」（起了流、还没收口）。 */
+  const startStreaming = () => {
+    act(() => {
+      streamStore.start("sess-lead", "第一句话");
+    });
+  };
+
+  beforeEach(() => {
+    mounts.length = 0;
+    reloads.length = 0;
+    leadSession.session_id = "sess-lead";
+    leadSession.byTask = null;
+    resetLeadFirstMessageForTests();
+    deleteCachedSessionMessages("sess-lead");
+    deleteCachedSessionMessages("sess-two");
+    streamStore.forgetSession("sess-lead");
+    streamStore.forgetSession("sess-two");
+  });
+
+  it("输出中方案落地：不立刻重读；流先自己把消息写进缓存，结束之后才清缓存重读一次（且不重挂）", async () => {
+    // 这一轮开始前读的旧一份（没有卡片）。
+    setCachedSessionMessages("sess-lead", [userMessage("给登录页加验证码")]);
+    startStreaming();
+    const view = mount("task-1", "pending", 0, [5]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await act(async () => {});
+    expect(reloads, "输出中：兜底也不动手（此刻读了也读不出卡片）").toEqual([]);
+    expect(hasCachedSessionMessages("sess-lead"), "等着重读：缓存不动").toBe(true);
+
+    // 方案落地（时间线里多了一笔 plan_adopted）：还在输出，先不重读。
+    view.rerenderWith({ status: "confirming", planSeqs: [5, 12] });
+    expect(reloads, "输出中方案落地：先不重读").toEqual([]);
+    expect(mounts.length).toBe(1);
+
+    // 流收口：先把整轮消息写进缓存，流状态才翻转（真实路径就是这个先后）。
+    act(() => {
+      setCachedSessionMessages("sess-lead", afterTurn());
+    });
+    act(() => {
+      streamStore.drop("sess-lead");
+    });
+    await waitFor(() => expect(reloads).toEqual(["sess-lead"]));
+    expect(hasCachedSessionMessages("sess-lead"), "重读清掉了流刚写进来的那份——排在它之后").toBe(false);
+    expect(mounts.length, "就地重读：会话页没有重挂").toBe(1);
+  });
+
+  it("不在输出时方案落地：照旧立刻重读（现有行为不变）", async () => {
+    setCachedSessionMessages("sess-lead", [userMessage("给登录页加验证码")]);
+    const view = mount("task-1", "pending", 0, [5]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await act(async () => {});
+    expect(reloads, "切走前读的旧一份没有卡片：挂上来就重读").toEqual(["sess-lead"]);
+    view.rerenderWith({ status: "confirming", planSeqs: [5, 12] });
+    expect(reloads, "方案落地立刻重读").toEqual(["sess-lead", "sess-lead"]);
+  });
+
+  it("等待期间换了任务：那一笔不再重读（等的是上一个任务的会话）", async () => {
+    leadSession.byTask = { "task-1": "sess-lead", "task-2": "sess-two" };
+    setCachedSessionMessages("sess-lead", [userMessage("给登录页加验证码")]);
+    startStreaming();
+    const view = mount("task-1", "pending", 0, [5]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await act(async () => {});
+    view.rerenderWith({ status: "confirming", planSeqs: [5, 12] });
+    expect(reloads).toEqual([]);
+    // 换到任务二（它自己的会话是另一条）：任务一等着的那笔作废。
+    view.rerender(
+      <CommandCenterContext.Provider value={stateOf("task-2", "pending")}>
+        <LeadConversation taskId="task-2" taskTitle="T" hasPlan />
+      </CommandCenterContext.Provider>,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // 任务一的这一轮结束了：也不再重读。
+    act(() => {
+      streamStore.drop("sess-lead");
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(reloads, "换任务后，等着的重读被丢弃").toEqual([]);
+  });
+
+  it("等待期间组件卸载：流结束也不再重读", async () => {
+    setCachedSessionMessages("sess-lead", [userMessage("给登录页加验证码")]);
+    startStreaming();
+    const view = mount("task-1", "pending", 0, [5]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    await act(async () => {});
+    view.rerenderWith({ status: "confirming", planSeqs: [5, 12] });
+    expect(reloads).toEqual([]);
+    view.unmount();
+    act(() => {
+      setCachedSessionMessages("sess-lead", afterTurn());
+      streamStore.drop("sess-lead");
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(reloads).toEqual([]);
   });
 });
 

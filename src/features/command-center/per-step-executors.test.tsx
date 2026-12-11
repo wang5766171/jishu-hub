@@ -33,6 +33,7 @@ import { StepCard } from "./components/step-card";
 import { CommandCenterStepPanelBody } from "./components/step-session-panel";
 import { makeDetail, makeEvent, makeLeadInfo, makeStep, makeStepInfo, makeTask } from "./__fixtures__/test-data";
 import type { CommandCenterAgent, CommandCenterStep, CommandCenterTask, TaskDetail, TaskStatus } from "./types";
+import i18n from "@/i18n";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -504,6 +505,82 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
     const gave = render(<PlanStatusLine status={{ kind: "gave_up", text: gaveUp }} />);
     expect(gave.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "gave_up");
     expect(gave.getByRole("status")).toHaveTextContent("出方案超过 120 秒");
+  });
+
+  it("lead_no_plan（这一轮结束了却没交方案）：不算出方案失败——状态行照记录说、等人接话；不进「需要你处理」", () => {
+    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
+    const waiting = makeDetail({
+      task: makeTask({ status: "pending" }),
+      steps: [],
+      events: [makeEvent({ seq: 1 }), makeEvent({ seq: 4, kind: "lead_no_plan", text: waitingText })],
+    });
+    expect(planStatusOf(waiting)).toEqual({ kind: "waiting_user", text: waitingText });
+    // 不算「出方案失败」：不进「需要你处理」的方案卡（任务还停在「待分派」，本来也不该转那一档）。
+    expect(planFailureOf(waiting)).toBeNull();
+    expect(deriveAttentionItems(waiting, 0).some((item) => item.type === "plan")).toBe(false);
+    // 方案落地 / 人又发起了新的一轮：翻篇不写。
+    expect(planStatusOf({ ...waiting, events: [...waiting.events, makeEvent({ seq: 9, kind: "plan_adopted", text: "" })] })).toBeNull();
+    expect(planStatusOf({ ...waiting, events: [...waiting.events, makeEvent({ seq: 9, kind: "dispatch_requested", text: "" })] })).toBeNull();
+    // 任务取消 / 结束了：不再是等用户接话的事。
+    expect(planStatusOf({ ...waiting, task: makeTask({ status: "cancelled" }) })).toBeNull();
+    expect(planStatusOf({ ...waiting, task: makeTask({ status: "done" }) })).toBeNull();
+    // 点了停止的那一句（人点的，任务还是「待分派」）：照写。
+    const stoppedText = "你点了停止，这一轮没有出方案。到会话页签接着说";
+    expect(
+      planStatusOf(makeDetail({
+        task: makeTask({ status: "pending" }),
+        steps: [],
+        events: [makeEvent({ seq: 6, kind: "lead_no_plan", text: stoppedText })],
+      })),
+    ).toEqual({ kind: "waiting_user", text: stoppedText });
+  });
+
+  it("lead_no_plan 与「没拿到」并存：时间线上谁最新听谁的", () => {
+    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
+    // lead_no_plan 更新：写它（waiting_user），不写更早的失败。
+    const waiting = makeDetail({
+      task: makeTask({ status: "pending" }),
+      steps: [],
+      events: [
+        makeEvent({ seq: 1, kind: "dispatch_failed", text: "第 1 次没有拿到可执行的方案：…，正在重试（第 1 / 3 次）" }),
+        makeEvent({ seq: 6, kind: "lead_no_plan", text: waitingText }),
+      ],
+    });
+    expect(planStatusOf(waiting)).toEqual({ kind: "waiting_user", text: waitingText });
+    // 「没拿到」更新：写失败那笔（任务在出方案 → retrying）。
+    const failed = makeDetail({
+      task: makeTask({ status: "dispatching" }),
+      steps: [],
+      events: [
+        makeEvent({ seq: 2, kind: "lead_no_plan", text: waitingText }),
+        makeEvent({ seq: 6, kind: "dispatch_failed", text: "第 2 次没有拿到可执行的方案：…，正在重试（第 2 / 3 次）" }),
+      ],
+    });
+    expect(planStatusOf(failed)).toEqual({ kind: "retrying", text: "第 2 次没有拿到可执行的方案：…，正在重试（第 2 / 3 次）" });
+  });
+
+  it("状态行：lead_no_plan 那笔没有「在动」的标记（不是在重试，是在等人）", () => {
+    const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "你点了停止，这一轮没有出方案。到会话页签接着说" }} />);
+    expect(waiting.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
+    expect(waiting.container.querySelector("[data-plan-status-text]")).toHaveTextContent("你点了停止");
+    expect(waiting.container.querySelector(".animate-spin")).toBeNull();
+  });
+
+  it("英文界面下 waiting_user 的标记照在（data-plan-status 不随语言变；空文字的回退句走词典、不带汉字）", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+    try {
+      const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "" }} />);
+      expect(waiting.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
+      const text = waiting.container.querySelector("[data-plan-status-text]");
+      expect(text?.textContent).not.toMatch(/[\u3400-\u9fff]/);
+      expect(text?.textContent).not.toBe("");
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh");
+      });
+    }
   });
 
   it("「需要你处理」里的卡：写明原因；重试走重试、调整方案要写一句、取消是两段式", async () => {

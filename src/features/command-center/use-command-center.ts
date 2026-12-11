@@ -99,7 +99,11 @@ export interface CommandCenterState {
   detailError: string | null;
 
   // ── 动作（失败时抛出）──
-  createTask(input: CreateTaskInput): Promise<CommandCenterTask>;
+  /**
+   * 新建任务（看板表单发起）。`firstMessage` 是表单按界面语言整理成的一段话（「出方案改成一段」：
+   * 看板发起在后台与「在会话里发起」同一条路，主智能体在那一轮里把方案交上来）；不给后端就拿目标当第一句。
+   */
+  createTask(input: CreateTaskInput, firstMessage?: string | null): Promise<CommandCenterTask>;
   /**
    * 在会话里直接发起任务：goal 是用户说的那一句，按新建任务的默认值建任务（v0.10.0 装包后第七轮反馈第 1 条）。
    * `firstMessage` 是原样发给主智能体的第一句话（第八轮反馈第 3 条：发起页是常规会话页的输入框，那句话里可能带
@@ -348,8 +352,15 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     if (latest) showTask(latest.id);
   }, [listLoading, listError, tasks, showTask]);
 
-  const createTask = useCallback(async (input: CreateTaskInput) => {
-    const task = await createCommandCenterTask(input);
+  const createTask = useCallback(async (input: CreateTaskInput, firstMessage?: string | null) => {
+    const task = await createCommandCenterTask(input, firstMessage);
+    const words = firstMessage?.trim();
+    if (words) {
+      // 看板发起带了整理好的那句话时，它也是引擎替人发的（v0.10.1「出方案改成一段」：和会话发起同一条路）——
+      // 同样记成「待交接的第一句」，主智能体的会话页签先把它画出来，等页面自己读到它再摘。没带那句话的
+      //（后端照旧直接出考卷，会话里没有这一句）不记，不然会画出一句磁盘上没有的话。
+      setPendingLeadFirstMessage(task.id, words);
+    }
     showTask(task.id);
     await refreshTasks();
     return task;

@@ -72,8 +72,17 @@ function createTaskArgs(input: CreateTaskInput) {
   };
 }
 
-export function createCommandCenterTask(input: CreateTaskInput): Promise<CommandCenterTask> {
-  return invokeCommand<CommandCenterTask>("command_center_create_task", createTaskArgs(input));
+/**
+ * 新建任务（看板表单发起）。`firstMessage` 是按界面语言把表单整理成的一段话（v0.10.1「出方案改成一段」，
+ * 用户 2026-12-11 裁决：看板发起在后台也走「在会话里发起」同一条路——任务以「还没有方案」建好、这句话发给
+ * 主智能体，它在同一轮里把方案交上来）。后端把这个参数当可选的：没给就照旧直接出考卷；不认识的参数
+ * （后端还没跟上的版本）会被忽略。
+ */
+export function createCommandCenterTask(input: CreateTaskInput, firstMessage?: string | null): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_create_task", {
+    ...createTaskArgs(input),
+    firstMessage: firstMessage ?? null,
+  });
 }
 
 /**

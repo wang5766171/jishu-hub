@@ -84,9 +84,15 @@ export function executorOptionOf(step: CommandCenterStep): string {
 // 会话页签里的那一行状态不靠前端计时，照任务时间线写：出方案这一轮**最近一次**「没拿到」是哪一笔
 // （第 k 次没拿到、正在重试；或者放弃：超时 / 三次都没拿到 / 人点了停止）。之后方案落了地、或者人又
 // 发起了新的一轮，这一笔就作废。
+//
+// 「出方案改成一段」（v0.10.1）另有一种记录 `lead_no_plan`：任务还没有方案、这一轮结束了却没交方案
+// （正常结束没交，或人点了停止）。它**不算出方案失败**——任务还停在「待分派」，主智能体多半在等用户
+// 到会话页签接着说；状态行照记录上的那句话写，等用户接话，不催不报警（任务也不转「需要你处理」）。
 
 /** 时间线上「出方案这一轮没拿到」的几种记录。 */
 const PLAN_FAILED_KINDS: ReadonlySet<string> = new Set(["dispatch_failed", "dispatch_gave_up"]);
+/** 这一轮结束了却没交方案（不是失败：任务还没有方案，主智能体可能在等用户接着说）。 */
+const LEAD_NO_PLAN_KIND = "lead_no_plan";
 /** 这些记录比「没拿到」更晚 = 这件事已经翻篇：方案落地了 / 人又发起了新的一轮 / 任务重新建过。 */
 const PLAN_MOVED_ON_KINDS: ReadonlySet<string> = new Set([
   "task_created",
@@ -101,34 +107,47 @@ const PLAN_MOVED_ON_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 export interface PlanStatus {
-  /** `retrying`：第 k 次没拿到，正在重试；`gave_up`：这一轮放弃，等人处理。 */
-  kind: "retrying" | "gave_up";
+  /** `retrying`：第 k 次没拿到，正在重试；`gave_up`：这一轮放弃，等人处理；`waiting_user`：这一轮结束了但没交方案——主智能体可能在等用户接着说（不算失败）。 */
+  kind: "retrying" | "gave_up" | "waiting_user";
   text: string;
 }
 
-/** 会话页签里该写的那一行状态；没有在出方案、也没卡在「没拿到方案」上 → null。 */
+/** 会话页签里该写的那一行状态；没有在出方案、也没卡在「没拿到方案」上、主智能体也没在等人 → null。 */
 export function planStatusOf(detail: Pick<TaskDetail, "task" | "events"> | null | undefined): PlanStatus | null {
   if (!detail) return null;
   let failedSeq = -1;
   let failed: PlanStatus | null = null;
+  let noPlanSeq = -1;
+  let noPlan: PlanStatus | null = null;
   let movedOnSeq = -1;
   for (const event of detail.events) {
     if (PLAN_FAILED_KINDS.has(event.kind) && event.seq > failedSeq) {
       failedSeq = event.seq;
       failed = { kind: event.kind === "dispatch_failed" ? "retrying" : "gave_up", text: event.text };
     }
+    if (event.kind === LEAD_NO_PLAN_KIND && event.seq > noPlanSeq) {
+      noPlanSeq = event.seq;
+      noPlan = { kind: "waiting_user", text: event.text };
+    }
     if (PLAN_MOVED_ON_KINDS.has(event.kind) && event.seq > movedOnSeq) movedOnSeq = event.seq;
   }
-  if (!failed || failedSeq < movedOnSeq) return null;
+  // 「没拿到」与「没交方案」谁新听谁的；翻篇了（方案落地 / 人又发起了新的一轮）都不写。
+  const latest = noPlan !== null && noPlanSeq > failedSeq ? noPlan : failed;
+  const latestSeq = Math.max(failedSeq, noPlanSeq);
+  if (!latest || latestSeq < movedOnSeq) return null;
   // 正在重试的那一笔只在任务确实还在出方案时写；放弃的那一笔只在任务停在「需要你处理」时写
-  // （带步骤的任务放弃之后按步骤重算状态，方案没有改动，不必一直提醒）。
-  if (failed.kind === "retrying") return detail.task.status === "dispatching" ? failed : null;
-  return detail.task.status === "attention" ? failed : null;
+  // （带步骤的任务放弃之后按步骤重算状态，方案没有改动，不必一直提醒）；「没交方案」只在任务还停在
+  // 「待分派」时写（任务取消 / 结束后就不再是等用户接话的事了）。
+  if (latest.kind === "retrying") return detail.task.status === "dispatching" ? latest : null;
+  if (latest.kind === "gave_up") return detail.task.status === "attention" ? latest : null;
+  return detail.task.status === "pending" ? latest : null;
 }
 
 /**
  * 「需要你处理」里「没有拿到方案」那一张卡该不该出（v0.10.1 需求4 L3 / L4）：任务停在「需要你处理」、
  * 当前这一批一个步骤都没有 = 方案从来没出来过。返回放弃的原因（时间线上最后那一句）；不是这种情况 → null。
+ * 只认「放弃」那几笔（`dispatch_gave_up`）——`lead_no_plan`（这一轮没交方案、主智能体在等用户）不算
+ * 出方案失败，任务也不转「需要你处理」，不落进这里。
  */
 export function planFailureOf(detail: Pick<TaskDetail, "task" | "steps" | "batches" | "events"> | null | undefined): string | null {
   if (!detail || detail.task.status !== "attention" || detail.steps.length > 0) return null;

@@ -6,7 +6,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
-import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
+import { openCreateFormUi, showBoardWithoutTask } from "@/features/command-center/__fixtures__/open-create-form";
+import { START_INPUT_NAME } from "@/features/command-center/__fixtures__/start-page-stub";
 import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
 afterEach(() => resetCenterViewForTests());
 import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
@@ -15,6 +16,7 @@ import { makeDetail, makeTask, sampleAgents, sampleModelOptions } from "@/featur
 import { closePickers, openPicker, pick, pickerTrigger, pickerValue } from "@/features/command-center/__fixtures__/picker-helpers";
 import { readCreateTaskDraft } from "@/features/command-center/create-task-draft";
 import { writeLastSelection } from "@/features/command-center/last-selection";
+import i18n from "@/i18n";
 
 const { invokeMock, agentState } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -282,6 +284,8 @@ describe("新建任务表单", () => {
     // 表单默认统一执行者（v0.10.1 需求4）；选「分步指定执行者」的用例见 command-center-executor-mode.test.tsx。
     executorMode: "unified",
     autoRun: false,
+    // 「出方案改成一段」：表单按界面语言整理成的一段话，随建任务请求传给后端。
+    firstMessage: "请安排这个任务。\n要做成什么：给登录页加验证码\n验收标准：登录必须先过验证码",
     });
     // 表单收起，新任务被选中并读它的详情。
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
@@ -796,5 +800,75 @@ describe("新建任务表单：候选还在读的时候", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "开始任务" })).not.toBeDisabled());
     expect(scopeField()).toHaveTextContent("没有可选的项目，将按不限项目创建");
     expect(scopeField()).not.toHaveTextContent("读取中…");
+  });
+});
+
+// 「出方案改成一段」（用户 2026-12-11 裁决）：看板发起在后台走「在会话里发起」同一条路——表单按
+// **界面语言**把目标 / 验收标准整理成一段话，随建任务请求传给后端（`firstMessage`），主智能体照它出方案。
+describe("新建任务表单：整理给主智能体的第一句话", () => {
+  beforeEach(() => {
+    agentState.chatAgentId = "jishu-self";
+    window.localStorage.clear();
+    backend();
+  });
+
+  const submittedFirstMessage = async (): Promise<unknown> => {
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+    return (argsOf(invokeMock, "command_center_create_task")[0] as Record<string, unknown>).firstMessage;
+  };
+
+  it("中文界面：目标与验收标准都在那段话里（两栏都是去掉首尾空白之后的值）", async () => {
+    const goal = await openForm();
+    fireEvent.change(goal, { target: { value: "  给登录页加验证码  " } });
+    fireEvent.change(screen.getByRole("textbox", { name: "验收标准" }), {
+      target: { value: " 登录必须先过验证码 " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(await submittedFirstMessage()).toBe(
+      "请安排这个任务。\n要做成什么：给登录页加验证码\n验收标准：登录必须先过验证码",
+    );
+    await settle();
+  });
+
+  it("中文界面：验收标准空着用「不填，由你来定」那句", async () => {
+    const goal = await openForm();
+    fireEvent.change(goal, { target: { value: "给登录页加验证码" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(await submittedFirstMessage()).toBe(
+      "请安排这个任务。\n要做成什么：给登录页加验证码\n验收标准：不填，由你来定",
+    );
+    await settle();
+  });
+
+  it("英文界面：那段话是英文（界面文字走词典，英文下不出现汉字）", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+    try {
+      render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
+      // 英文界面：打开动作也照英文文案来（openCreateFormUi 认的是中文标签）。
+      fireEvent.click(screen.getByRole("button", { name: "New task" }));
+      await screen.findByRole("textbox", { name: START_INPUT_NAME });
+      await showBoardWithoutTask();
+      const goal = await screen.findByRole("textbox", { name: "What to get done" });
+      // 候选（项目 / 智能体 / 模型）到齐「Start task」才可点（选择器夹具认的是中文标签，这里看提交钮）。
+      const start = screen.getByRole("button", { name: "Start task" });
+      await waitFor(() => expect(start).not.toBeDisabled());
+      fireEvent.change(goal, { target: { value: "Add a captcha to the login page" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Acceptance criteria" }), {
+        target: { value: "Login must pass the captcha check" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Start task" }));
+      const first = await submittedFirstMessage();
+      expect(first).toBe(
+        "Please set up this task.\nGoal: Add a captcha to the login page\nAcceptance criteria: Login must pass the captcha check",
+      );
+      expect(first).not.toMatch(/[\u3400-\u9fff]/);
+      await settle();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh");
+      });
+    }
   });
 });

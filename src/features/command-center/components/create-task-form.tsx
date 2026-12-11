@@ -224,9 +224,11 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
     if (goalInvalid || noUsableAgents || !dispatcherAgentId || !executorAgentId || modelsLoading) return;
     const dispatcher = splitModelValue(dispatcherModels.value);
     const executor = splitModelValue(executorModels.value);
+    const goalValue = goal.trim();
+    const acceptanceValue = acceptance.trim();
     const input: CreateTaskInput = {
-      goal: goal.trim(),
-      acceptance: acceptance.trim() || null,
+      goal: goalValue,
+      acceptance: acceptanceValue || null,
       projectScope: scope,
       tier,
       dispatcherAgentId,
@@ -238,8 +240,15 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       autoRun,
       executorMode,
     };
+    // 看板发起在后台和「在会话里发起」走同一条路（v0.10.1「出方案改成一段」，用户 2026-12-11 裁决）：
+    // 按界面语言把表单整理成一段话随建任务请求传过去，主智能体在那一轮里把方案交上来。验收标准
+    // 空着就明说「不填，由你来定」，不空着照抄。
+    const firstMessage =
+      acceptanceValue === ""
+        ? t("commandCenter.create.firstMessageNoAcceptance", { goal: goalValue })
+        : t("commandCenter.create.firstMessage", { goal: goalValue, acceptance: acceptanceValue });
     void action.run("create", async () => {
-      await cc.createTask(input);
+      await cc.createTask(input, firstMessage);
       // 建成功了才记：下次打开表单带出这一组。这次的草稿不要了。
       writeLastSelection({
         dispatcher: { agentId: dispatcherAgentId, modelValue: dispatcherModels.value },
