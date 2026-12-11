@@ -33,9 +33,9 @@ impl CommandCenterService {
 
     /// 在会话里发起任务（v0.10.0 装包后第七轮反馈第 1 条，用户原话：「可以通过会话直接发起任务」；裁决：
     /// 「是取默认值，只是现在任务发起有做什么和验收标准，如果用户的会话中提炼不出验收标准，agent需要问一下
-    /// 用户，用户可以让选择不填」）：任务以「待分派」建好（验收标准还没有），`message` 直接发给主智能体——
-    /// 它是这条会话的第一句，人看得见、答话实时可见。主智能体定了验收标准（自己定，或问过用户）后带回
-    /// 动作块（`talk::TalkAction::Plan`），引擎才记下验收标准、请它出方案（`talk::finish_lead_reply`）。
+    /// 用户，用户可以让选择不填」）：任务以「待分派」建好（方案还没有），`message` 直接发给主智能体——
+    /// 它是这条会话的第一句，人看得见、答话实时可见。主智能体这一轮就把完整方案交上来（动作块或
+    /// `jishu_action` 工具，`talk::TalkAction::Plan`），引擎当场校验、落地（`talk::finish_lead_reply`）。
     ///
     /// `message` 可以和目标（`req.goal`）不是同一句（第八轮反馈第 3 条：发起页是常规会话页的输入框，
     /// 那句话里可能带附件说明、点名的技能）——目标是要做成什么，`message` 是原样发给主智能体的话。
@@ -52,7 +52,7 @@ impl CommandCenterService {
             .insert_new_task(
                 req,
                 TaskStatus::Pending,
-                "任务已创建，主智能体正在定验收标准、准备出方案".to_string(),
+                "任务已创建，主智能体正在准备方案".to_string(),
             )
             .await?;
         let me = Arc::clone(self);
@@ -62,6 +62,22 @@ impl CommandCenterService {
             me.open_lead_conversation(&id, &first).await;
         });
         Ok(task)
+    }
+
+    /// 新建任务（v0.10.1「出方案改成一段」第三段 2，用户：「看板发起和会话发起任务，在后台处理是一样的，
+    /// 只是呈现有区别」）：`first_message` 给了且非空 → 和「在会话里发起」同一条路（[`Self::start_task_from_conversation`]）——
+    /// 任务以「还没有方案」建好，那句话（前端按界面语言把用户的意图整理好）原样发给主智能体，后面附上说明块；
+    /// 没给 → 原来的行为（[`Self::create_task`]：直接出考卷），一个字不变。
+    pub async fn create_task_with_first_message(
+        self: &Arc<Self>,
+        req: CreateTaskRequest,
+        first_message: Option<&str>,
+    ) -> Result<Task, String> {
+        let message = first_message.map(str::trim).filter(|m| !m.is_empty());
+        match message {
+            Some(message) => self.start_task_from_conversation(req, message).await,
+            None => self.create_task(req).await,
+        }
     }
 
     /// 把一个新任务写进档案库（`status`：一建好就是什么状态；时间线一句话后面带上审批档）。
@@ -144,14 +160,23 @@ impl CommandCenterService {
     /// 引擎照 `talk::finish_lead_reply` 读它的动作块。没能发出去：任务留着，时间线写明原因。
     pub(super) async fn open_lead_conversation(self: Arc<Self>, task_id: &str, message: &str) {
         let wanted = task_id.to_string();
-        let Ok(task) = self.db(move |s| s.get_task(&wanted)).await else {
+        let Ok((task, context)) = self
+            .db(move |s| {
+                let task = s.get_task(&wanted)?;
+                let context = s.load_task_context(&wanted)?;
+                Ok((task, context))
+            })
+            .await
+        else {
             return;
         };
         // 动作怎么交（调 jishu_action 工具 / 把动作块写在回复里）按接入层的判定选，和人在分派者会话里说话
         //（`service::lead_talk_block`）是同一个判定（只问能力位不问身份，v0.10.0 终审 Z-P1-7）。
         // 以前这里写死了不带工具的措辞：在会话里发起的任务，主智能体明明带着工具，却被要求把动作块写在
         // 回复里——2026-12-11 集中测试里模型照着写了一段话、没带动作块，任务一直停在「定验收标准」。
-        let block = talk::talk_context_block_with(&task, &[], self.lead_handoff(&task));
+        // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里带上考卷上的那几样。
+        let plan_materials = talk::PlanMaterials::of_task(&task, &context);
+        let block = talk::talk_context_block_with(&task, &[], self.lead_handoff(&task), &plan_materials);
         let key = engine::new_pending_key();
         self.begin_lead_turn_new_session(&task.id, &key).await;
         let sent = self

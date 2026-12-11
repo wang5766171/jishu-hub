@@ -123,11 +123,18 @@ pub(crate) fn lead_handoff(task: &Task, has_tool: &dyn Fn(&str) -> bool) -> Lead
 /// （[`CommandCenterService::lead_handoff`] → [`talk_context_block_with`]），没有一个入口写死不带工具。
 #[cfg(test)]
 pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
-    talk_context_block_with(task, steps, LeadHandoff::Text)
+    talk_context_block_with(task, steps, LeadHandoff::Text, &PlanMaterials::default())
 }
 
-/// [`talk_context_block`] 的本体：动作怎么交由调用方指定（两种措辞的单测都要钉）。
-pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: LeadHandoff) -> String {
+/// [`talk_context_block`] 的本体：动作怎么交由调用方指定（两种措辞的单测都要钉）；
+/// `plan_materials` 是出方案要用的材料（任务还没有方案时拼在起手规则后面，第三段 1；已有方案的
+/// 任务用不上）。材料由调用方读好（[`PlanMaterials::of_task`]），同步函数不做档案库操作。
+pub(crate) fn talk_context_block_with(
+    task: &Task,
+    steps: &[Step],
+    handoff: LeadHandoff,
+    plan_materials: &PlanMaterials,
+) -> String {
     let mut out = String::new();
     out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
     out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_OPENING));
@@ -236,7 +243,10 @@ pub(crate) fn talk_context_block_with(task: &Task, steps: &[Step], handoff: Lead
         out.push_str(
             &start
                 .replace("{{plan_step}}\n", &talk_part(plan_step))
-                .replace("{{after_answer_step}}\n", &talk_part(after_answer)),
+                .replace("{{after_answer_step}}\n", &talk_part(after_answer))
+                // 出方案要用的材料和要求（v0.10.1 第三段 1）：与考卷提示词同一份内容，拼在起手规则
+                // 后面——主智能体在这一轮里就把完整方案交上来，考卷上的材料它得先拿得到。
+                .replace("{{plan_brief}}\n", &plan_brief_block(plan_materials, task)),
         );
     }
     out.push_str(crate::agent::internal_prompts::TASK_TALK_CLOSE);
@@ -249,6 +259,81 @@ fn talk_part(prompt: &internal_prompts::VersionedPrompt) -> String {
     let body = internal_prompts::prompt_body(prompt.id)
         .unwrap_or_else(|| panic!("话术没有登记：{}", prompt.id));
     format!("{body}\n")
+}
+
+/// 出方案要用的材料（考卷提示词里那几样：可用项目、是否限定了范围；v0.10.1「出方案改成一段」
+/// 第三段 1）。[`talk_context_block_with`] 是同步函数，读档案库的事由调用方做好传进来
+/// （[`CommandCenterService::lead_talk_block`]、`lifecycle::open_lead_conversation`，都用
+/// [`PlanMaterials::of_task`]）。
+#[derive(Clone)]
+pub(crate) struct PlanMaterials {
+    /// 按任务的项目范围筛好的可用项目（`prompts::projects_in_scope`，和 `run_dispatch` 同一个算法）。
+    pub projects: Vec<KnownProject>,
+    /// 任务限定了项目范围：清单是封闭的，【可用项目】用「限定了范围」的说法。
+    pub projects_locked: bool,
+    /// 任务建好时记下的已知执行智能体 id（分步指定的任务，方案里 `agent` 能填谁从这里来）。
+    pub known_agents: Vec<String>,
+}
+
+impl PlanMaterials {
+    /// 按任务（范围）和它的可用项目清单备料。
+    pub(crate) fn of_task(task: &Task, context: &TaskContext) -> PlanMaterials {
+        PlanMaterials {
+            projects: super::prompts::projects_in_scope(&context.known_projects, &task.project_scope)
+                .into_iter()
+                .cloned()
+                .collect(),
+            projects_locked: !task.project_scope.is_empty(),
+            known_agents: context.known_agents.clone(),
+        }
+    }
+}
+
+/// 空材料（测试用：不带项目的对照）。
+#[cfg(test)]
+impl Default for PlanMaterials {
+    fn default() -> PlanMaterials {
+        PlanMaterials {
+            projects: Vec::new(),
+            projects_locked: false,
+            known_agents: Vec::new(),
+        }
+    }
+}
+
+/// 说明块里【出方案的要求】起的整段（v0.10.1 第三段 1）：主智能体在对话里交完整方案，得先拿得到
+/// 考卷上的那些材料——【可用项目】【拆分要求】【每一步怎么写】与考卷提示词
+/// （`prompts::dispatch_prompt`）**同一份内容**（[`prompts::SPLIT_REQUIREMENTS`] /
+/// [`prompts::PLAN_FORMAT_BODY`]，不抄两份），【可用项目】按任务的项目范围筛。不重复【执行者方式】
+/// （说明块前面已有），只在末尾补一句 `agent` 字段怎么填。
+pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String {
+    let mut out = String::from("【出方案的要求】
+");
+    out.push_str(super::prompts::projects_heading(materials.projects_locked));
+    out.push_str(&super::prompts::projects_block(
+        &materials.projects,
+        materials.projects_locked,
+    ));
+    out.push_str(super::prompts::SPLIT_REQUIREMENTS);
+    out.push_str("【每一步怎么写】\n");
+    out.push_str(super::prompts::PLAN_FORMAT_BODY);
+    out.push('\n');
+    // `agent` 能填什么：前面【执行者方式】讲的是规则，这里补可选项。分步指定的任务要把 id 列出来——
+    // 校验对清单外的 id 不报错、悄悄换回默认执行者，主智能体拿不到 id 只能猜，用户点名换执行者的
+    // 那一步就悄悄换了人。哪些算「默认之外的」和考卷【执行智能体】是同一份判定（`prompts::other_agents`）。
+    let default_executor = task.executor_agent_id.as_deref().map(str::trim).unwrap_or_default();
+    let others = super::prompts::other_agents(default_executor, &materials.known_agents);
+    match task.executor_mode {
+        ExecutorMode::Unified => out.push_str("agent 字段：这个任务是统一执行者，一律留空。\n"),
+        ExecutorMode::PerStep if others.is_empty() => {
+            out.push_str("agent 字段：除默认的之外，目前没有别的可用执行智能体，一律留空。\n")
+        }
+        ExecutorMode::PerStep => out.push_str(&format!(
+            "agent 字段：留空 = 用默认；只有用户明确要求换执行智能体的那一步才填，原样写这些 id 之一：{}。\n",
+            others.join("、")
+        )),
+    }
+    out
 }
 
 /// 分派者回答里的动作块读出来是什么（单数读法，测试钉格式用；引擎执行看 [`read_lead_actions`]）。
@@ -1453,7 +1538,7 @@ impl CommandCenterService {
                             task_id,
                             None,
                             LEAD_NO_PLAN_EVENT,
-                            "你点了停止，这一轮没有出方案。到会话页签接着说，或在看板上重试".to_string(),
+                            "你点了停止，这一轮没有出方案。到会话页签接着说".to_string(),
                             None,
                             now,
                         ))
@@ -1520,7 +1605,7 @@ impl CommandCenterService {
                         task_id,
                         None,
                         LEAD_NO_PLAN_EVENT,
-                        "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试".to_string(),
+                        "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说".to_string(),
                         None,
                         self.now(),
                     ))

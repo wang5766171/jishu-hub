@@ -151,6 +151,10 @@ pub(crate) async fn command_center_create_task(
     auto_run: Option<bool>,
     // 执行者方式（v0.10.1 需求4）：`unified`（统一，缺省）/ `per_step`（分步指定）。
     executor_mode: Option<String>,
+    // 第一句话（v0.10.1「出方案改成一段」第三段 2，可选）：给了且非空 → 和「在会话里发起」同一条路，
+    // 任务以「还没有方案」建好、这句话原样发给主智能体（前端按界面语言把用户的意图整理好传过来）；
+    // 不给 → 看板老路（直接出考卷），一个字不变。
+    first_message: Option<String>,
 ) -> Result<Task, String> {
     let service = service(&cc)?;
     let request = build_create_request(
@@ -170,7 +174,9 @@ pub(crate) async fn command_center_create_task(
         executor_mode,
     )
     .await?;
-    service.create_task(request).await
+    service
+        .create_task_with_first_message(request, first_message.as_deref())
+        .await
 }
 
 /// 在会话里直接发起任务（v0.10.0 需求2 装包后第七轮反馈第 1 条，用户：「可以通过会话直接发起任务」）。

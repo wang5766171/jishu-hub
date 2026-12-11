@@ -30,9 +30,8 @@ export default function leadActionExtension(pi: ExtensionAPI): void {
     description:
       "把一件事交给任务引擎去做（任务指挥台的主智能体专用）。先用普通文字把你的判断写给用户看，再用这个工具交动作；" +
       "不要把动作写进文件，也不要在回复里输出 jishu-action 代码块。一次调用交一个动作：" +
-      "plan（任务还没有方案时：直接把完整方案交上来——title 加 steps，每步给 instruction 和 project，" +
-      "引擎当场校验，合格就落地，不合格会把原因回给你、改好再交一次；也可以只交 acceptance 定验收标准、" +
-      "引擎再请你出方案；用户选了「不填」时 acceptance 给空字符串）、" +
+      "plan（任务还没有方案时：验收标准 + 完整方案一次交齐，带 acceptance、title、steps；" +
+      "用户选了「不填」时 acceptance 给空字符串）、" +
       "instruct（给某一步补一句话，step 写步骤序号或方案里的步骤 id）、" +
       "replan（调整还没开始的步骤、增删步骤、改依赖）、add_batch（给当前任务安排下一批）。",
     parameters: Type.Object({

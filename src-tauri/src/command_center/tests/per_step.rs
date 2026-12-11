@@ -585,7 +585,7 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
     assigned.agent_id = Some(CODEX.to_string());
     let plain = sample_step("t2-s1", "t2", StepStatus::Running);
     let steps = vec![plain, assigned];
-    let block = talk_context_block_with(&per_step, &steps, LeadHandoff::Tool);
+    let block = talk_context_block_with(&per_step, &steps, LeadHandoff::Tool, &Default::default());
     assert!(
         block.contains("【执行者方式】这个任务按步骤指定执行者：每一步用哪个执行智能体由用户决定，默认是 executor-agent。"),
         "{block}"
@@ -594,7 +594,7 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
     assert!(block.contains("2. 「步骤 t2-s2」— 排队中；执行者：codex"), "{block}");
     assert!(!block.contains("1. 「步骤 t2-s1」— 执行中；执行者"), "没写的 = 默认，不另写");
     // 两种措辞（工具 / 动作块）都带这一节。
-    let text = talk_context_block_with(&per_step, &steps, LeadHandoff::Text);
+    let text = talk_context_block_with(&per_step, &steps, LeadHandoff::Text, &Default::default());
     assert!(text.contains("【执行者方式】这个任务按步骤指定执行者"));
 }
 

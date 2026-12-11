@@ -1624,9 +1624,17 @@ impl CommandCenterService {
             let steps = s.list_steps(&task.id)?;
             let handoff =
                 crate::command_center::talk::lead_handoff(&task, &|agent_id: &str| has_tool(agent_id));
+            // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
+            let context = s.load_task_context(&task.id)?;
+            let plan_materials = crate::command_center::talk::PlanMaterials::of_task(&task, &context);
             Ok(Some((
                 task.id.clone(),
-                crate::command_center::talk::talk_context_block_with(&task, &steps, handoff),
+                crate::command_center::talk::talk_context_block_with(
+                    &task,
+                    &steps,
+                    handoff,
+                    &plan_materials,
+                ),
             )))
         })
         .await

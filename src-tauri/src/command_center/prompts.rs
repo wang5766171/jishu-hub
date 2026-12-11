@@ -89,11 +89,7 @@ pub(super) fn agents_block(
     known_agents: &[String],
     mode: ExecutorMode,
 ) -> String {
-    let others: Vec<&str> = known_agents
-        .iter()
-        .map(String::as_str)
-        .filter(|a| !a.is_empty() && *a != default_executor)
-        .collect();
+    let others = other_agents(default_executor, known_agents);
     let mut out = String::new();
     match mode {
         ExecutorMode::Unified => {
@@ -124,6 +120,16 @@ pub(super) fn agents_block(
     out
 }
 
+/// 默认执行者之外、可以写进方案 `agent` 的执行智能体 id（[`agents_block`] 和对话里出方案的材料
+/// `command_center::talk::plan_brief_block` 共用这一份判定，不抄两份）。
+pub(super) fn other_agents<'a>(default_executor: &str, known_agents: &'a [String]) -> Vec<&'a str> {
+    known_agents
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.is_empty() && *a != default_executor)
+        .collect()
+}
+
 /// 「当前方案」里一步的执行者（v0.10.1 需求4 T2）：指定了的写它的 id（分派者要原样写回），没写的标明是默认。
 pub(super) fn step_executor_note(step: &Step, default_executor: &str) -> String {
     match step.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
@@ -132,10 +138,24 @@ pub(super) fn step_executor_note(step: &Step, default_executor: &str) -> String 
     }
 }
 
-pub(super) const PLAN_FORMAT: &str = "【输出格式】\n\
-{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \"title\": \"步骤标题\", \
-\"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \"depends_on\": [], \
-\"agent\": \"\"}]}";
+/// 方案 JSON 那一行（v0.10.1「出方案改成一段」第三段 1：考卷【输出格式】的正文与说明块
+/// 【每一步怎么写】共用这一份，不抄两份）。
+pub(super) const PLAN_FORMAT_BODY: &str = "{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \
+\"title\": \"步骤标题\", \"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \
+\"depends_on\": [], \"agent\": \"\"}]}";
+
+/// 考卷提示词里的【输出格式】一节（[`PLAN_FORMAT_BODY`] 加标题行）。
+pub(super) fn plan_format() -> String {
+    format!("【输出格式】\n{PLAN_FORMAT_BODY}")
+}
+
+/// 拆分要求（v0.10.1「出方案改成一段」第三段 1：考卷提示词与说明块共用这一份，不抄两份）。
+pub(super) const SPLIT_REQUIREMENTS: &str = "【拆分要求】\n\
+1. 拆成 2 到 6 个步骤。每个步骤要能由一个执行者在一次对话里独立做完。\n\
+2. 执行者看不到这段对话，也看不到其它步骤。每个步骤的 instruction 必须写全：要做什么、涉及哪些文件或范围、做到什么程度算完成。\n\
+3. 互相之间没有先后关系的步骤，depends_on 写空数组 []，它们会同时执行；有先后关系的步骤，在 depends_on 里写它必须等待的步骤 id。\n\
+4. id 用 s1、s2、s3……不能重复。depends_on 里只能写本方案里存在的 id，不能形成循环依赖。\n\
+5. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。\n\n";
 
 /// 调整方案的输出格式：比首次多一个 `redo`（v0.10.1 需求6 H14：已完成的步骤标 redo + 写 agent = 换执行者重做）。
 pub(super) const REPLAN_PLAN_FORMAT: &str = "【输出格式】\n\
@@ -188,15 +208,8 @@ pub fn dispatch_prompt(
     out.push_str(&projects_block(projects, projects_locked));
     out.push_str("【执行智能体】\n");
     out.push_str(&agents_block(default_executor, known_agents, mode));
-    out.push_str(
-        "【拆分要求】\n\
-1. 拆成 2 到 6 个步骤。每个步骤要能由一个执行者在一次对话里独立做完。\n\
-2. 执行者看不到这段对话，也看不到其它步骤。每个步骤的 instruction 必须写全：要做什么、涉及哪些文件或范围、做到什么程度算完成。\n\
-3. 互相之间没有先后关系的步骤，depends_on 写空数组 []，它们会同时执行；有先后关系的步骤，在 depends_on 里写它必须等待的步骤 id。\n\
-4. id 用 s1、s2、s3……不能重复。depends_on 里只能写本方案里存在的 id，不能形成循环依赖。\n\
-5. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。\n\n",
-    );
-    out.push_str(PLAN_FORMAT);
+    out.push_str(SPLIT_REQUIREMENTS);
+    out.push_str(&plan_format());
     out.push('\n');
     out.push_str(&corrective_block(corrective));
     out

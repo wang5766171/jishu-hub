@@ -71,6 +71,15 @@
   task-talk-plan-step-text / -tool（第 2 条）、task-talk-asked-text / -tool
   （第 5 条）。两种措辞 × 三种任务状态渲染出来的整块各留一份对照
   （`command_center/tests/fixtures/task-talk/`），拼回去一字不差有用例守。
+- 2026-12-11 task-talk 五件 v2（v0.10.1「出方案改成一段」第三段）：方案改成主智能体在
+  对话里一轮直接交**完整方案**（引擎当场校验、落地），起手规则随之改写——
+  task-talk-start（第 2 条改为「一次交齐 acceptance + title + steps」、第 5 条同步、
+  去掉「不带动作块」改「不交动作」、末尾新增占位符 `{{plan_brief}}`：出方案要用的
+  材料和要求，由 `command_center::talk::plan_brief_block` 拼装——【可用项目】【拆分要求】
+  【每一步怎么写】与考卷提示词同一份内容）、task-talk-plan-step-text / -tool（第 2 条
+  改写：先写给用户看的话，再交完整方案，校验不过照原因改好重交）、task-talk-asked-text /
+  -tool（第 5 条改写：答完直接交完整方案）。任务时间线第一句同步改为「任务已创建，主智能体
+  正在准备方案」。
   两种措辞由接入层判定（这家智能体的运行时带不带工具），不随任务变。
 - 2026-12-09 任务指挥台「和主智能体商量」话术补两条（v0.10.1 需求4「按步骤指定
   执行智能体」）：说明块里多一节【执行者方式】，按任务的执行者方式二选一——
@@ -124,11 +133,11 @@
 | task-talk-opening | 1 | （无） | command_center::talk::talk_context_block_with（说明块第一句） |
 | task-talk-how-to-answer | 1 | （无） | 同上（【怎么回答】：回复最后写动作块） |
 | task-talk-how-to-answer-tool | 1 | （无） | 同上（【怎么回答】：调用 jishu_action 工具） |
-| task-talk-start | 1 | `{{plan_step}}`、`{{after_answer_step}}` | 同上（任务还没有方案时的起手规则；两个占位符填下面四条之一，按交动作的措辞选） |
-| task-talk-plan-step-text | 1 | （无） | 同上（起手规则第 2 条：写动作块） |
-| task-talk-plan-step-tool | 1 | （无） | 同上（起手规则第 2 条：调工具） |
-| task-talk-asked-text | 1 | （无） | 同上（起手规则第 5 条：写动作块） |
-| task-talk-asked-tool | 1 | （无） | 同上（起手规则第 5 条：调工具） |
+| task-talk-start | 2 | `{{plan_step}}`、`{{after_answer_step}}`、`{{plan_brief}}` | 同上（任务还没有方案时的起手规则：一轮交出完整方案；前两个占位符按交动作的措辞选，`{{plan_brief}}` 由 `command_center::talk::plan_brief_block` 拼——【可用项目】【拆分要求】【每一步怎么写】，与考卷提示词同一份内容） |
+| task-talk-plan-step-text | 2 | （无） | 同上（起手规则第 2 条：这一轮把完整方案写在回复最后的动作块里，校验不过带批注重问） |
+| task-talk-plan-step-tool | 2 | （无） | 同上（起手规则第 2 条：这一轮把完整方案用 jishu_action 工具交齐，校验结果回给主智能体） |
+| task-talk-asked-text | 2 | （无） | 同上（起手规则第 5 条：答完直接交完整方案，写动作块） |
+| task-talk-asked-tool | 2 | （无） | 同上（起手规则第 5 条：答完直接交完整方案，调工具） |
 | task-talk-executors-unified | 1 | `{{default}}` | 同上（【执行者方式】：统一执行者的任务，v0.10.1 需求4） |
 | task-talk-executors-per-step | 1 | `{{default}}` | 同上（【执行者方式】：分步指定的任务，v0.10.1 需求4） |
 | agent-handoff | 2 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
