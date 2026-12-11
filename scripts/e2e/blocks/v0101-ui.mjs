@@ -18,8 +18,60 @@
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
 import { formatMoney } from "../../lib/money.mjs";
-import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
+import { artifactCenter, closeArtifactCenter, closeProjectTab, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pinnedTabs, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage, starterInput } from "./command-center.mjs";
+
+/** 标题栏标签条现在放不放得下、有几个标签。 */
+const tabStripState = (ctx) =>
+  ctx.page.evaluate(() => {
+    const strip = document.querySelector("[data-tab-strip]");
+    return strip
+      ? { overflowing: strip.scrollWidth > strip.clientWidth + 1, tabs: strip.querySelectorAll("[data-project-tab]").length }
+      : { overflowing: false, tabs: 0 };
+  });
+/**
+ * 开跑前标签条里已经堆着一排标签（跑了一整天的用例各留下几个）时，先把固定标签关到只剩几个为止：UL-16 量的是
+ * 「加到放不下的那一下，标签条自己滚到看得见当前标签」，开跑前就已经放着不下的话这一步什么都量不到
+ * （2026-12-11 两次都红在「标签条放不下，却停在最左边」）。当前标签关不掉（它没有「关闭标签」钮），不动它。
+ * 运行前的标签先记在 ctx.state.tabsBeforePlus 里（和 openProjectViaPlus 第一次调时记的是同一份）：这样收尾时
+ * 关掉又开回来的那些算「原先就固定着的」，不会被当成这一趟新加的关掉。关掉的名字记在 ctx.state.tabRoomClosed。
+ */
+async function makeTabRoom(ctx) {
+  if (!ctx.state.tabsBeforePlus) {
+    ctx.state.tabsBeforePlus = { fromName: await ctx.app.currentProjectName(), pinned: await pinnedTabs(ctx), added: [] };
+  }
+  const closed = [];
+  // 开着的标签可能有三四十个（每个场景包都留下几个）：一个一个关，关到放得下还能再加两三个为止。
+  for (let i = 0; i < 60; i++) {
+    const state = await tabStripState(ctx);
+    // 留出至少能再加两三个的空位（一个标签最窄 7.5rem，条带宽的时候放得下 8 个）
+    if (!state.overflowing && state.tabs <= 5) break;
+    const current = await ctx.app.currentProjectName();
+    const victim = (await pinnedTabs(ctx)).find((tab) => tab.name !== current);
+    if (!victim) break;
+    if (await closeProjectTab(ctx, victim.name)) closed.push(victim.name);
+  }
+  ctx.state.tabRoomClosed = closed;
+  return closed;
+}
+/** makeTabRoom 的收尾：开跑前关掉的标签，这一趟没有再经「+」开回来的，开回来。 */
+async function restoreTabRoom(ctx) {
+  const closed = ctx.state.tabRoomClosed ?? [];
+  ctx.state.tabRoomClosed = [];
+  const reopened = [];
+  for (const name of closed) {
+    if ((await pinnedTabs(ctx)).some((tab) => tab.name === name)) continue;
+    await openProjectViaPlus(ctx, name);
+    reopened.push(name);
+  }
+  return closed.length ? `开跑前先关了 ${closed.length} 个标签腾地方，收尾开回来 ${reopened.length} 个` : "";
+}
+/** UL-16 的收尾：先开回腾地方时关掉的，再按 openProjectViaPlus 的规矩切回原来的项目、关掉这一趟新加的。 */
+async function restoreAfterTabStrip(ctx) {
+  const room = await restoreTabRoom(ctx);
+  const tabs = await restoreTabsAfterPlus(ctx);
+  return [room, tabs].filter(Boolean).join("；");
+}
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
 const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
@@ -955,11 +1007,13 @@ export const v0101UiCases = [
     steps: "读运行前的标签 → 经「+」逐个加项目标签，加到标签条放不下为止 → 量每个标签的宽、名字露出几个字、悬浮提示 → 在标签条上滚滚轮，量滚动位置和哪一头渐隐 → 再经「+」打开一个项目，量当前标签在不在视野里 → 视口压到 800 宽再量一遍标签宽 → 关掉这一趟加的标签、切回原来的项目",
     expect: "每个标签都不窄于 7.5rem（约 112px）；名字放不下时也至少留 4 个字；悬浮提示写全称和路径；放不下时滚滚轮标签条横着滚、藏着标签的那一头渐隐；经「+」新打开的当前标签整个在视野里",
     needs: "none",
-    restore: restoreTabsAfterPlus,
+    restore: restoreAfterTabStrip,
     run: async (ctx) => {
       const { page } = ctx;
       await settleWorkspace(ctx);
       const bad = [];
+      // 开跑前标签条已经堆满的话先腾地方（见 makeTabRoom）。
+      await makeTabRoom(ctx);
       /** 标签条和每个标签：宽、名字的宽、截没截断、悬浮提示、在不在视野里。 */
       const measure = () =>
         page.evaluate(() => {
