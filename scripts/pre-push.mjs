@@ -7,7 +7,9 @@
  *            Rust：格式、编译检查、测试）；`npm run lint` 按退出码
  *   批次 1   `scripts/check-doc-refs.mjs`：仓库内不引用仓库外路径、不引用不存在的文件（规则和假阳性登记见那个文件的头）
  *   批次 2   同一个脚本多查知识库：README 的「对应代码版本」要和 `package.json` 一致、不记行号、锚点表里的文件和符号要还在
- *   后面的批次（作废说法登记表、守卫棘轮）就绪后在这里各加一行。
+ *   批次 4   `scripts/check-stale-doc-phrases.mjs`：作废说法登记表里的旧说法，不得再出现在文档或代码注释里
+ *            （同一个脚本还守着「代码注释不引用文档章节」「不引用仓库外的需求文档」）
+ *   批次 5   `npm run guard`（`scripts/guard/run.mjs`）：守卫测试 + 扫描检查，只拦新违规，存量记在基线里
  *
  * 改动范围怎么定：钩子从标准输入拿到「本地引用、本地提交、远端引用、远端提交、远端地址」。远端已经有这个分支时，
  * 范围 = 远端提交到本地提交之间改动的文件；远端还没有这个分支（第一次推）时，取本地提交与这个远端已有分支里
@@ -108,7 +110,7 @@ function changedFiles(updates) {
     log(`  ${u.localRef} → ${u.remoteRef}：基点 ${base.slice(0, 10)}`);
     for (const f of git(["diff", "--name-only", "--no-renames", "-z", base, u.localSha]).stdout.split("\0")) if (f.trim()) all.add(f.trim());
   }
-  return [...all].sort();
+  return [...all].sort((a, b) => a.localeCompare(b));
 }
 
 /** 跑一条命令，输出原样透出，返回退出码；起不来返回 -1。 */
@@ -160,14 +162,14 @@ async function cargoTestWithGuard(args) {
     const backup = path.join(dir, String(i));
     if (existsSync(backup)) writeFileSync(entry.file, readFileSync(backup));
     rewritten += 1;
-    log(`⚠ 有测试改写了用户目录里的${entry.label}，已按跑之前的内容写回（现在${digestOf(entry.file) === entry.digest ? "一致" : "仍然不一致，要人来看"}）。这是测试隔离的欠账，见 DEVELOP_READ.MD §12.1。`);
+    log(`⚠ 有测试改写了用户目录里的${entry.label}，已按跑之前的内容写回（现在${digestOf(entry.file) === entry.digest ? "一致" : "仍然不一致，要人来看"}）。这是测试隔离的欠账：会写用户目录的测试必须换成临时目录。`);
   });
   rmSync(dir, { recursive: true, force: true });
   if (rewritten) log(`⚠ 这一轮有 ${rewritten} 份用户配置被测试改写过（已还原）。`);
   return code;
 }
 
-/** 改到的前端文件里有没有「无测试覆盖的大文件」（§12.1：触及时要补 `vite build`）：≥1000 行、同目录没有同名测试、也没有测试引用它。 */
+/** 改到的前端文件里有没有「无测试覆盖的大文件」（触及时要补 `vite build`）：≥1000 行、同目录没有同名测试、也没有测试引用它。 */
 function untestedLargeFile(files) {
   for (const f of files) {
     if (!f.startsWith("src/") || /\.test\.[tj]sx?$/.test(f) || /\.d\.ts$/.test(f)) continue;
@@ -264,6 +266,8 @@ async function main() {
   } else log("\n（没改 Rust 代码，跳过格式、编译检查与测试）");
   await step("静态检查（npm run lint，按退出码）", async () => (await npm("lint")) === 0);
   await step("文档引用（scripts/check-doc-refs.mjs）", async () => (await node("scripts/check-doc-refs.mjs")) === 0);
+  await step("作废说法（scripts/check-stale-doc-phrases.mjs）", async () => (await node("scripts/check-stale-doc-phrases.mjs")) === 0);
+  await step("守卫（npm run guard：守卫测试 + 扫描检查，只拦新违规）", async () => (await node("scripts/guard/run.mjs")) === 0);
 
   log("");
   if (failed.length) {

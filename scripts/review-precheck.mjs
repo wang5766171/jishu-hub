@@ -44,7 +44,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isRustLifetime } from "./lib/doc-scan.mjs";
+import { isRustLifetime, sectionRefProblem } from "./lib/doc-scan.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TAG = "[review-precheck]";
@@ -375,6 +375,15 @@ const scans = [
 function main() {
   const ctx = { range, rangeInfo: range ? rangeInfo(range) : null };
   let failed = false;
+
+  // 每条扫描标出的「现行规则在哪」要和文档现文对得上：文档改了章节、脚本没跟，提示就会把人指到错的地方
+  for (const s of scans) {
+    const problem = sectionRefProblem(ROOT, s.rule);
+    if (problem) {
+      failed = true;
+      console.log(`${TAG} ${s.name} 标的规则出处对不上：${problem}（脚本里写的是 ${s.rule}）`);
+    }
+  }
 
   // 工具预检
   if (runTypecheck) {

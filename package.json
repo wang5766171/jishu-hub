@@ -30,6 +30,7 @@
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "lint:summary": "node ./scripts/lint-summary.mjs",
+    "guard": "node scripts/guard/run.mjs",
     "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
