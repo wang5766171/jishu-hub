@@ -7,8 +7,9 @@
  *                          「看板」页签里（装包后第八轮反馈第 3 / 4 条起）；
  * - SF-2（PC-D1）          会话里的方案卡片和看板同一份步骤、有宽度上限、步骤多列（只用档案里现成的任务）；
  * - SF-3（EB-D1 + ST-D1 + EA-D1）
- *                          在会话里发起任务（事项明确）→ 主智能体不问、直接出方案；出方案期间会话里有「正在出方案」
- *                          在动、引擎的提示词和方案文字不露出 → 方案卡片 = 看板步骤（要模型，flash）；
+ *                          在会话里发起任务（事项明确）→ 主智能体不问、同一轮里直接把方案交上来；出方案期间会话里
+ *                          **没有**「正在出方案…」分隔线（那是引擎另起一轮出考卷才有的，v0.10.1 需求4 批次04 起不再有）、
+ *                          引擎的提示词和方案文字不露出 → 方案卡片 = 看板步骤（要模型，flash）；
  *                          第八轮反馈第 1 / 2 条起：会话上方没有飘着的「不填验收标准」、事项明确不问；
  * - SF-4（EB-D2）          在会话里发起任务（话很含糊）：主智能体至多问一次、选项里带「不填」；答完不再确认、直接出方案
  *                          （要模型，flash；主智能体不问就如实跳过——「问一次」那条路由 SF-4b / SF-4c 走）；
@@ -16,7 +17,8 @@
  *                          话里明说「你来问我，我选不填」/「先问清楚我的想法再出方案」：真问了的时候只问一次、选项里带「不填」、
  *                          人答完不再问第二个问题、直接出方案（要模型，flash；第八轮反馈第 2 条）；
  * - SF-5（PR-D1）          步骤写了没登记的真实目录：自动登记成项目（要模型，flash；分派者没照做就如实跳过）；
- * - SF-6（ST-D3）          看板表单发起的任务：出方案中途才切到会话页签，照样看得到「正在出方案」（接流时补分隔线；要模型，flash）；
+ * - SF-6（ST-D3）          看板表单发起的任务：出方案中途才切到会话页签，接得上这一轮的直播、方案落地后卡片在
+ *                          （要模型，flash；v0.10.1 需求4 批次04 起看板发起也走「一段话发进主智能体会话」，不再有分隔线可补）；
  * - TL-D1（需求6）         模型设置里按模型选「思考深度」→ 新会话实际用的就是那一档；选回「默认」恢复（两条很短的消息）。
  *
  * 「分派者不出思考、不调工具」那条（ST-D2）在本机造不出来：这几个模型的档位只有 中 / 高 / 超高 / 最大，没有「关」——
@@ -237,7 +239,9 @@ async function runAskPath(ctx, { label = "SF", choose }) {
   const usersBefore = await usersAfterAnswer(ctx, first);
   const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore });
   problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
-  if (!watched.sawDivider) problems.push("出方案期间会话里没有出现「正在出方案」的分隔线");
+  // v0.10.1 需求4 批次04（出方案改成一段）：方案在回答的这一轮里就交了，「正在出方案…」分隔线只在引擎另起一轮出考卷时才有——
+  // 看到它说明方案不是同一轮交的。
+  if (watched.sawDivider) problems.push("出方案期间会话里出现了「正在出方案…」分隔线：方案不是在回答的这一轮里交的（考卷那一轮又来了）");
   if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
     problems.push(`回答之后方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
   }
@@ -310,6 +314,9 @@ async function ensureStarterUsesFlash(ctx) {
  * 出方案期间盯屏幕：每 0.7 秒记一次有没有「正在出方案」分隔线、会话里有没有多出用户没打的气泡、有没有露出
  * 引擎的提示词或方案文字；直到方案出来 / 任务停住 / 超时。`usersBefore` 是开始盯之前的用户气泡数（测试自己替人答过的
  * 那一下之后取的数），期间多出一个都算问题。返回 { detail, sawDivider, problems, shots }。
+ *
+ * `sawDivider` 的意思（v0.10.1 需求4 批次04「出方案改成一段」起反过来用）：那条分隔线只在**引擎另起一轮出考卷**时才有；
+ * 方案应当是主智能体在回答人的这一轮里交的，所以看到它 = 方案不是同一轮交的，各条用例据此判问题。
  */
 async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   const conv = leadConv(ctx);
@@ -511,7 +518,7 @@ function askPathCase({ id, label, name, steps, expect, prefix, goalFor, choose, 
         提问卡: { 问题: path.shown.prompt.slice(0, 60), 选项: path.shown.options },
         怎么答的: path.answered.how,
         任务里记的验收标准: stored ? stored.slice(0, 80) : "（空）",
-        "出方案期间看到「正在出方案」": path.watched.sawDivider,
+        "方案在同一轮里交的（没有考卷那一轮）": !path.watched.sawDivider,
         方案步骤: path.watched.detail.steps.map((s) => s.title),
         收尾: `${before} → 已取消任务（数据留着）`,
       };
@@ -723,10 +730,10 @@ export const seventhFeedbackCases = [
   },
   {
     id: "SF-3",
-    name: "在会话里发起任务（事项明确）：主智能体不问、直接出方案；出方案期间会话里有「正在出方案」在动、不露内部内容 → 卡片 = 看板",
-    feature: "会话发起任务 / 出方案那一轮可见（装包后第七轮反馈第 1、2 条；第八轮反馈第 1、2 条：没有飘着的按钮、事项明确不问）",
-    steps: "把卡的「自动执行」默认弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车 → 刚建完看会话上方（截图）→ 等主智能体回答（盯着有没有提问卡）→ 出方案期间连续盯屏幕 → 等方案出来 → 核对卡片与看板 → 取消任务",
-    expect: "任务是「还没有方案」、目标就是那句话、分派模型是 flash；刚建完时会话上方没有飘着的「不填验收标准」；主智能体一次都没问（没有提问卡），任务里记着它自己定的验收标准；出方案期间会话里有「正在出方案…」分隔线，没有多出用户没打的气泡，没有露出引擎的提示词或方案文字；方案出来后卡片上的步骤 = 看板上的步骤；任务停在待确认方案",
+    name: "在会话里发起任务（事项明确）：主智能体不问、同一轮里直接把方案交上来；不露内部内容 → 卡片 = 看板",
+    feature: "会话发起任务 / 出方案在同一轮里（装包后第七轮反馈第 1、2 条；第八轮反馈第 1、2 条：没有飘着的按钮、事项明确不问；v0.10.1 需求4 批次04：出方案改成一段）",
+    steps: "把卡的「自动执行」默认弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车 → 刚建完看会话上方（截图）→ 等主智能体这一轮说完（盯着有没有提问卡、有没有「正在出方案…」分隔线）→ 核对卡片与看板 → 取消任务",
+    expect: "任务是「还没有方案」、目标就是那句话、分派模型是 flash；刚建完时会话上方没有飘着的「不填验收标准」；主智能体一次都没问（没有提问卡），任务里记着它自己定的验收标准；方案在回答的这一轮里就交了（会话里没有「正在出方案…」分隔线），没有多出用户没打的气泡，没有露出引擎的提示词或方案文字；方案出来后卡片上的步骤 = 看板上的步骤；任务停在待确认方案",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -737,7 +744,7 @@ export const seventhFeedbackCases = [
       }
     },
     // 判别线：会话上方还飘着「不填验收标准」 / 事项明确主智能体还是问了（出方案前又问一次同理）/ 任务里没记验收标准 /
-    // 出方案期间没有分隔线 / 期间多出一个「用户」气泡（引擎的提示词）/ 会话里露出方案 JSON / 卡片和看板对不上 —— 会红。
+    // 出方案期间出现分隔线（方案不是同一轮交的）/ 期间多出一个「用户」气泡（引擎的提示词）/ 会话里露出方案 JSON / 卡片和看板对不上 —— 会红。
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
       const autoRunNote = await ensureNotAutoRun(ctx);
@@ -753,29 +760,23 @@ export const seventhFeedbackCases = [
 
       const problems = [];
       const conv = leadConv(ctx);
-      // 主智能体这一轮：直接回答（写给它定的验收标准 + 方案动作）。要是它问了，记下来并替人答一句让它继续。
-      const first = await waitLeadReply(ctx, { what: "主智能体的第一句回答", stopAtQuestion: true });
-      if (first.asked) {
-        await ctx.shot(`SF3-事项明确却问了-${tag}`);
-        const asked = await answerQuestion(ctx, { customText: "不用问，按你理解的标准直接出方案。" });
-        problems.push(`事项明确的任务，主智能体还是问了：「${asked.prompt}」（${asked.options.join(" / ")}）`);
-        await waitLeadReply(ctx, { what: "主智能体在回答之后的动作" });
-      }
-      // 只看助手说的话（二轮评审 R2-B P2-1：连人打的那句一起搜的话，主智能体照抄目标里的短语也能对上）。
-      const reply = await assistantText(conv);
-      const firstState = (await getTask(ctx, task.id)).task;
-      if (!firstState.acceptance && firstState.status === "pending") {
-        problems.push(`主智能体答完了，任务里没记验收标准、也没有开始出方案；${await planNotLandedNote(ctx)}`);
-      }
-      await ctx.shot(`SF3-主智能体直接定了验收标准-${tag}`);
-
-      // 出方案期间盯屏幕。
+      // v0.10.1 需求4 批次04 起方案在回答的这一轮里就交了（这一轮还没说完就可能落地）：从刚发起起就盯——提问卡
+      //（事项明确不该问；问了记一笔并替人答一句让它继续）、「正在出方案…」分隔线、多出的用户气泡、露出的内部内容。
+      // 先等你打的那一句显示出来再开始数用户气泡（基数取早了，这一句本身会被当成「多出来的」）。
+      await expect(userBubbles(conv).first(), "你打的那一句话显示在会话里").toBeVisible({ timeout: 30000 });
       const watched = await watchPlanTurn(ctx, { usersBefore: await userBubbles(conv).count() });
-      problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
-      if (!watched.sawDivider) problems.push("出方案期间会话里没有出现「正在出方案」的分隔线");
+      const askedAgain = watched.problems.find((text) => text.startsWith("出方案之前主智能体又问了一次"));
+      if (askedAgain) {
+        problems.push(`事项明确的任务，主智能体还是问了：${askedAgain.replace(/^出方案之前主智能体又问了一次：/, "")}`);
+        await ctx.shot(`SF3-事项明确却问了-${tag}`);
+      }
+      problems.push(...watched.problems.filter((text) => text !== askedAgain).map((text) => `出方案期间：${text}`));
+      if (watched.sawDivider) problems.push("出方案期间会话里出现了「正在出方案…」分隔线：方案不是在回答的这一轮里交的（考卷那一轮又来了）");
       if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
         problems.push(`方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
       }
+      // 只看助手说的话（二轮评审 R2-B P2-1：连人打的那句一起搜的话，主智能体照抄目标里的短语也能对上）。
+      const reply = await assistantText(conv);
       // 回复里写了它定的验收标准：任务里记的那几条有一条原样出现在写给人看的话里（措辞完全不同、只提到「标准」的记一笔）。
       const standards = watched.detail.task.acceptance || "";
       if (!standards) problems.push("任务里没有记验收标准（主智能体自己定的那一组）");
@@ -795,7 +796,7 @@ export const seventhFeedbackCases = [
         会话上方: "没有飘着的「不填验收标准」",
         主智能体问了几次: 0,
         任务里记的验收标准: (watched.detail.task.acceptance || "").slice(0, 80),
-        出方案期间: { "看到「正在出方案」": watched.sawDivider, 多出的用户气泡: 0, 内部内容露出: 0 },
+        出方案期间: { "方案在同一轮里交的（没有考卷那一轮）": !watched.sawDivider, 多出的用户气泡: 0, 内部内容露出: 0 },
         方案步骤: watched.detail.steps.map((s) => s.title),
         卡片对看板: "逐步一致",
         自动执行默认: autoRunNote,
@@ -850,7 +851,7 @@ export const seventhFeedbackCases = [
       const usersBefore = await usersAfterAnswer(ctx, first);
       const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore });
       problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
-      if (!watched.sawDivider) problems.push("出方案期间会话里没有出现「正在出方案」的分隔线");
+      if (watched.sawDivider) problems.push("出方案期间会话里出现了「正在出方案…」分隔线：方案不是在回答的这一轮里交的（考卷那一轮又来了）");
       if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
         problems.push(`回答之后方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
       }
@@ -869,7 +870,7 @@ export const seventhFeedbackCases = [
         主智能体问了几次: 1,
         提问卡: { 问题: shown.prompt.slice(0, 60), 选项: shown.options, 怎么答的: askedInfo.how },
         任务里记的验收标准: stored ? stored.slice(0, 80) : "（空：选了不填）",
-        "出方案期间看到「正在出方案」": watched.sawDivider,
+        "方案在同一轮里交的（没有考卷那一轮）": !watched.sawDivider,
         方案步骤: watched.detail.steps.map((s) => s.title),
         收尾: `${before} → 已取消任务（数据留着）`,
       };
@@ -943,10 +944,10 @@ export const seventhFeedbackCases = [
   },
   {
     id: "SF-6",
-    name: "看板表单发起的任务：出方案中途才切到「会话」页签，照样看得到「正在出方案」在动",
-    feature: "出方案那一轮可见 × 接上跑到一半的会话（装包后第七轮反馈第 2 条，用户原话说的是「在看板发起的任务」；评审修复轮 P1-3）",
-    steps: "经表单建一个任务（「自动执行」不勾，方案出来停在待确认）→ 建完落在看板，等两秒让分派者先开口 → 点「会话」页签 → 出方案期间盯屏幕 → 等方案出来 → 核对卡片与看板 → 取消任务",
-    expect: "切过去时会话里有「正在出方案…」分隔线（它开头那一条后端只在头一批事件里发一次，页面晚来也要能补上）；没有多出用户没打的气泡、没有露出内部内容；方案出来后卡片 = 看板步骤",
+    name: "看板表单发起的任务：出方案中途才切到「会话」页签，接得上这一轮、方案落地后卡片在",
+    feature: "出方案在同一轮里 × 接上跑到一半的会话（装包后第七轮反馈第 2 条，用户原话说的是「在看板发起的任务」；v0.10.1 需求4 批次04 起看板发起也是「一段话发进主智能体会话」）",
+    steps: "经表单建一个任务（「自动执行」不勾，方案出来停在待确认）→ 建完先停在看板，等两秒让主智能体先开口 → 点「会话」页签 → 盯到方案出来 → 核对卡片与看板 → 取消任务",
+    expect: "切过去时会话里已经画着系统整理好的第一句话（目标 + 验收标准），主智能体这一轮接得上（停止钮在，或它写给人看的话已经画出来了）；没有「正在出方案…」分隔线、没有多出用户没打的气泡、没有露出内部内容；方案出来后卡片 = 看板步骤",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -956,14 +957,14 @@ export const seventhFeedbackCases = [
         ctx.state.sfTaskId = null;
       }
     },
-    // 判别线：切过去之后、方案出来之前一直看不到分隔线 —— 会红（撤掉「接流时补分隔线」那条修复，这条必红）。
-    // 方案出得太快（切过去时已经出完）：前提没成立，如实跳过。
+    // 判别线：切过去之后接不上这一轮（第一句不在、停止钮不在、主智能体写给人看的话也没有）/ 出现「正在出方案…」分隔线 /
+    // 方案落地后卡片不出来 —— 会红。方案出得太快（切过去时已经出完）：前提没成立，如实跳过。
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
       const autoRunNote = await ensureNotAutoRun(ctx);
       const [proj] = await prepareProjects(ctx, "e2e-sf6-");
       const tag = nonce();
-      // 要四步、四个文件：方案长一点，出方案那一轮多跑一会儿，切过去赶得上。
+      // 要四步、四个文件：方案长一点，这一轮多跑一会儿，切过去赶得上。
       const goal =
         `给项目「${proj.name}」补一套入门文档，分四步做，每步一个文件：README（项目是什么）、安装步骤、常用命令、目录结构说明。` +
         `（e2e ${tag}）`;
@@ -978,19 +979,24 @@ export const seventhFeedbackCases = [
       if (!/flash/i.test(`${task.dispatcher_provider}/${task.dispatcher_model}`)) {
         ctx.skip(`表单用的分派模型是 ${task.dispatcher_provider}/${task.dispatcher_model}，不是 flash`);
       }
-      // 建完落在看板（createTask 收尾切过去的）。故意等一会儿再切会话：让出方案那一轮先跑起来、头一批事件先过门。
+      // 建完先停在看板（createTask 收尾切过去的）。故意等一会儿再切会话：让主智能体这一轮先跑起来。
       await ctx.app.sleep(2000);
       const current = await getTask(ctx, task.id);
-      if (current.task.status !== "dispatching") {
+      if (current.task.status !== "pending") {
         ctx.skip(`切过去之前方案已经出完了（任务状态 ${current.task.status}）：没赶上出方案中途`);
       }
       await showChat(ctx);
-      await expect(leadConv(ctx)).toBeVisible({ timeout: 30000 });
+      const conv = leadConv(ctx);
+      await expect(conv).toBeVisible({ timeout: 30000 });
+      // 切过来时：系统整理好的第一句在；主智能体这一轮接得上——停止钮在，或者它写给人看的话已经画出来了。
+      await expect(userBubbles(conv).first(), "会话页签里第一句是整理好的那段话").toContainText("请安排这个任务", { timeout: 30000 });
+      const live = (await stopButton(conv).count()) > 0 || /验收|方案|步骤|安排/.test(await conv.innerText().catch(() => ""));
+      if (!live) throw new Error("切到会话页签之后接不上主智能体这一轮：停止钮不在，它写给人看的话也没有");
       await ctx.shot(`SF6-出方案中途切到会话-${tag}`);
-      // 这条会话里人一句话都没说过：多出任何一个用户气泡都是引擎的提示词露出来了。
-      const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore: 0 });
-      if (!watched.sawDivider) {
-        throw new Error("出方案中途切到会话页签：从切过去到方案出来，一直没看到「正在出方案」分隔线");
+      // 这条会话里人一句话都没说过，只有系统整理的那一句：多出任何一个用户气泡都是引擎的提示词露出来了。
+      const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore: 1 });
+      if (watched.sawDivider) {
+        throw new Error("出方案中途切到会话页签：出现了「正在出方案…」分隔线，方案不是在回答的这一轮里交的（考卷那一轮又来了）");
       }
       if (watched.problems.length) throw new Error(`出方案期间：${watched.problems.join("；")}`);
       if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
@@ -1001,8 +1007,8 @@ export const seventhFeedbackCases = [
       return {
         任务: task.id.slice(0, 8),
         分派模型: `${task.dispatcher_provider}/${task.dispatcher_model}`,
-        切过去时: `任务 ${current.task.status}，会话里 ${current.events.length} 条时间线`,
-        "切过去后看到「正在出方案」": watched.sawDivider,
+        切过去时: `任务 ${current.task.status}，会话里 ${current.events.length} 条时间线；接上了这一轮`,
+        "方案在同一轮里交的（没有考卷那一轮）": !watched.sawDivider,
         多出的用户气泡: 0,
         方案步骤: watched.detail.steps.map((s) => s.title),
         卡片对看板: "逐步一致",
