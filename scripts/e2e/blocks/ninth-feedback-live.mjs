@@ -842,6 +842,14 @@ export const ninthFeedbackLiveCases = [
       await expect
         .poll(async () => (await getTask(ctx, task.id).catch(() => null))?.task.status ?? null, { timeout: 20000 })
         .toBe("cancelled");
+      // 档案里已经是「已取消」不等于列表挪完了：这一行要从「进行中」挪到「已结束」，列表重排的那一下会把
+      // 正开着的右键菜单带走（12-11 回归里红过一次：第二次右键之后 5 秒菜单没出现）。等界面上的行归到
+      // 「已结束」那一组再右键。
+      await expect(taskRow(ctx, task.id).locator("xpath=ancestor::section[@data-task-group][1]"), "取消后这一行归到「已结束」").toHaveAttribute(
+        "data-task-group",
+        "ended",
+        { timeout: 15000 },
+      );
 
       // 已取消：取消是灰的、删除可以点
       await taskRow(ctx, task.id).click({ button: "right" });
