@@ -33,13 +33,15 @@
  * 输入框——写一句这一批要做什么，带着前面所有批次的结果再安排一轮。待确认方案时，
  * 面板里只放这一批（最新批次）的新步骤，前面批次的步骤照旧列在下面。
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useIsSessionStreaming } from "@/hooks/use-stream-store";
 import { useActionState } from "../use-action-state";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
+import { getLeadSession } from "../api";
 import { planStatusOf } from "../executor-mode";
 import { useModelLabel } from "../use-model-label";
 import type { ModelRef } from "../types";
@@ -108,6 +110,35 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const [chatFocusNonce, setChatFocusNonce] = useState(0);
 
   const viewMode = useViewMode();
+  // 「出方案改成一段」（v0.10.1）的状态行：`lead_no_plan` 那一句只在主智能体**闲着**的时候挂——人已经
+  // 到会话页签接着说了话、主智能体正在回答时，上一句「可能在等你回答」就过时了。正在输出时不显示（看板
+  // 那一行回到「正在拆分步骤」），这一轮结束（要么又记一笔 lead_no_plan、要么方案落地）自然更新。
+  // 流状态在 streamStore（不依赖会话页签挂没挂）；会话号还没读到（刚选中 / 读失败 / 旧任务没有）按
+  // 「不在输出」处理，不把那句藏掉。
+  const planStatus = planStatusOf(cc.detail);
+  const waitingOnPlan = planStatus?.kind === "waiting_user";
+  // 读到的会话号按「等的是哪个任务的」记（key）：换了任务、或不再等方案时旧值自己对不上 key，不用在
+  // effect 里同步清——对不上就当没读到。effect 只在请求回来之后写。
+  const leadKey = waitingOnPlan ? (taskNow?.id ?? null) : null;
+  const [leadSession, setLeadSession] = useState<{ key: string; sessionId: string | null }>({ key: "", sessionId: null });
+  useEffect(() => {
+    if (leadKey === null) return;
+    let cancelled = false;
+    getLeadSession(leadKey)
+      .then((info) => {
+        if (!cancelled) setLeadSession({ key: leadKey, sessionId: info.session_id });
+      })
+      .catch(() => {
+        // 读不到会话号：按「不在输出」处理，那句照挂。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leadKey]);
+  const leadStreaming = useIsSessionStreaming(leadSession.key === leadKey ? leadSession.sessionId : null);
+  // 让位之后的那一行（null = 这一拍不挂）：waiting_user + 正在输出 → null，其余照 planStatus。
+  const planLineStatus =
+    planStatus !== null && planStatus.kind === "waiting_user" && leadStreaming ? null : planStatus;
   const detail = cc.detail;
   if (!detail) return null;
   const { task, steps, events } = detail;
@@ -240,15 +271,14 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。任务名与状态在标题栏的任务条里，
   // 任务级动作（重新分派 / 取消 / 删除）在看板。动作出错时的提示浮在会话页顶上，不挤占它；
   // 出方案没拿到方案时的那一行状态也在这个位置（v0.10.1 需求4 L3 / L4）。
-  const planStatus = planStatusOf(detail);
   const showErrorInChat = !confirming && action.error !== null;
   if (viewMode === "chat") {
     return (
       <div className="relative flex h-full min-h-0 flex-col" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
         <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} focusNonce={chatFocusNonce} />
-        {(planStatus !== null || showErrorInChat) && (
+        {(planLineStatus !== null || showErrorInChat) && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-center gap-2 p-2">
-            {planStatus !== null && <PlanStatusLine status={planStatus} />}
+            {planLineStatus !== null && <PlanStatusLine status={planLineStatus} />}
             {showErrorInChat && (
               <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
             )}
@@ -352,9 +382,14 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                 )}
                 {shownGroups.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    {task.status === "pending" || task.status === "dispatching"
-                      ? t("commandCenter.detail.stepsPending")
-                      : t("commandCenter.detail.noSteps")}
+                    {/* 这一轮结束了却没交方案（lead_no_plan）：照记录上的话说——主智能体可能在等用户
+                        到会话页签接着说，或在看板上重试，不能一直写「正在拆分步骤」（出方案改成一段，v0.10.1）。
+                        它正在回答用户接着说的话时不写：回到「正在拆分步骤」，等这一轮结束自然更新。 */}
+                    {planLineStatus?.kind === "waiting_user"
+                      ? planLineStatus.text
+                      : task.status === "pending" || task.status === "dispatching"
+                        ? t("commandCenter.detail.stepsPending")
+                        : t("commandCenter.detail.noSteps")}
                   </p>
                 ) : (
                   <div className="flex flex-col gap-3" data-batch-list>

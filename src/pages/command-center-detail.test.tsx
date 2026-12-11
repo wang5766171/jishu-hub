@@ -11,9 +11,10 @@ import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
 import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
-import { makeBatch, makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
+import { makeBatch, makeDetail, makeEvent, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import type { CommandCenterStep, StepStatus, TaskDetail } from "@/features/command-center/types";
 import { resetCenterViewForTests, setViewMode } from "@/features/command-center/command-center-view";
+import { streamStore } from "@/hooks/use-stream-store";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -769,5 +770,114 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     fireEvent.click(screen.getByRole("button", { name: /给登录页加验证码/ }));
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-1"]')).not.toBeNull());
     expect(document.querySelector('[data-command-center-start]')).toBeNull();
+  });
+});
+
+// 「出方案改成一段」（v0.10.1，用户 2026-12-11 裁决）：这一轮结束了主智能体却没交方案（lead_no_plan），
+// 任务还停在「待分派」、也没有任何步骤——看板步骤区照记录上的话说（主智能体在等用户），不能一直写
+// 「分派者正在拆分步骤，方案出来后会立即执行」。
+describe("任务详情：这一轮没交方案（lead_no_plan）的看板提示", () => {
+  it("照记录上的话说，不写「正在拆分步骤」；没有这种记录时照旧", async () => {
+    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试";
+    const pendingTask = makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 });
+    installBackend(invokeMock, {
+      tasks: [pendingTask],
+      details: {
+        "task-1": makeDetail({
+          steps: [],
+          task: pendingTask,
+          events: [makeEvent({ seq: 1 }), makeEvent({ seq: 4, kind: "lead_no_plan", text: waitingText })],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
+    await waitFor(() => expect(container.textContent).toContain(waitingText));
+    expect(container.textContent).not.toContain("分派者正在拆分步骤");
+  });
+});
+
+// waiting_user 的那一句只在主智能体**闲着**的时候挂（第二轮反馈）：人到会话页签接着说了话、主智能体
+// 正在回答时，「可能在等你回答」就过时了——状态行（会话页签）不挂它，看板「还没有步骤」那一行回到
+// 「正在拆分步骤」；这一轮结束（新的 lead_no_plan / 方案落地）自然更新。会话号还没读到按「不在输出」
+// 处理（不把那句藏掉）。流状态用模块级的 streamStore：主智能体的流不依赖会话页签里的组件挂载。
+describe("任务详情：waiting_user 的那一句让着正在输出的主智能体", () => {
+  const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试";
+
+  function pendingDetail(): TaskDetail {
+    return makeDetail({
+      steps: [],
+      task: makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 }),
+      events: [makeEvent({ seq: 1 }), makeEvent({ seq: 4, kind: "lead_no_plan", text: waitingText })],
+    });
+  }
+
+  beforeEach(() => {
+    streamStore.forgetSession("sess-lead");
+  });
+  afterEach(() => {
+    streamStore.forgetSession("sess-lead");
+  });
+
+  it("会话页签：主智能体开始回答（这一轮在输出）→ 状态行不显示那一句；这一轮结束（没有新记录）→ 那一句回来", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 })],
+      details: { "task-1": pendingDetail() },
+      leadSessions: {
+        "task-1": { task_id: "task-1", session_id: "sess-lead", project_path: "", project_encoded: "", agent_id: "jishu-self" },
+      },
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    // 闲着：那一句挂在会话页签顶上（进入指挥台默认落会话）。
+    const line = await screen.findByText(waitingText);
+    expect(line.closest("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
+    // 主智能体开始回答：让位。
+    act(() => {
+      streamStore.start("sess-lead", null);
+    });
+    await waitFor(() => expect(screen.queryByText(waitingText)).toBeNull());
+    // 这一轮结束了、没有新的记录：那一句回来。
+    act(() => {
+      streamStore.drop("sess-lead");
+    });
+    await waitFor(() => expect(screen.getByText(waitingText)).not.toBeNull());
+  });
+
+  it("看板「还没有步骤」那一行：输出中回到「分派者正在拆分步骤…」，闲着照记录说", async () => {
+    installBackend(invokeMock, {
+      tasks: [makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 })],
+      details: { "task-1": pendingDetail() },
+      leadSessions: {
+        "task-1": { task_id: "task-1", session_id: "sess-lead", project_path: "", project_encoded: "", agent_id: "jishu-self" },
+      },
+    });
+    const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
+    // 只看步骤区那一行（等待文案同时合法地出现在「动态」的时间线里，不能拿整页 textContent 比）。
+    const stepsLine = () => container.querySelector("[data-detail-steps]") as HTMLElement;
+    await waitFor(() => expect(stepsLine().textContent).toContain(waitingText));
+    act(() => {
+      streamStore.start("sess-lead", null);
+    });
+    await waitFor(() => expect(stepsLine().textContent).toContain("分派者正在拆分步骤，方案出来后会立即执行。"));
+    expect(stepsLine().textContent).not.toContain(waitingText);
+    act(() => {
+      streamStore.drop("sess-lead");
+    });
+    await waitFor(() => expect(stepsLine().textContent).toContain(waitingText));
+  });
+
+  it("会话号还没读到（读不到 / 刚选中）：按「不在输出」处理，那一句照挂", async () => {
+    // 不给 leadSessions：会话号一直是 null。就算档案库里真有一条流在跑，这一任务也不知道自己的会话号——
+    // 不把那句藏掉（藏错了比多挂一句更伤：人会以为该自己说话的时机过了）。
+    installBackend(invokeMock, {
+      tasks: [makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 })],
+      details: { "task-1": pendingDetail() },
+    });
+    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    act(() => {
+      streamStore.start("sess-lead", null);
+    });
+    expect(await screen.findByText(waitingText)).not.toBeNull();
   });
 });
