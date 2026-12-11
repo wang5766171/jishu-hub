@@ -657,3 +657,39 @@ describe("L2：直播里的动作块", () => {
     expect(shielded.container.querySelector('[data-lead-action="pending"]')).toBeNull();
   });
 });
+
+// ── D27 甲：步骤卡的复核摘要最多两行 ─────────────────────────────────────
+
+describe("步骤卡的复核摘要：最多两行，全文在 title 里（决策清单 D27 甲）", () => {
+  const summary =
+    "已核对 C:\\Users\\someone\\projects\\a-really-long-project-directory-name\\src\\components\\very\\deep\\nested\\file.tsx：" +
+    "文件已建好，内容核对无误；另外把 docs 下的说明补了一段，命令跑过一遍没有报错。";
+  const noteOf = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("[data-step-id] > p")).find((p) => p.textContent === summary) ?? null;
+
+  it("做完了的一步：摘要限两行，悬浮看得到全文", () => {
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <StepCard step={step({ status: "completed", result_summary: summary })} executorAgentId="jishu-self" task={makeTask({ status: "active" })} />
+      </CommandCenterContext.Provider>,
+    );
+    const note = noteOf(container);
+    expect(note).not.toBeNull();
+    expect(note).toHaveClass("line-clamp-2");
+    expect(note).not.toHaveClass("line-clamp-3");
+    expect(note?.getAttribute("title")).toBe(summary);
+  });
+
+  it("出错的说明照旧限三行", () => {
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <StepCard step={step({ status: "failed", error: summary })} executorAgentId="jishu-self" task={makeTask({ status: "active" })} />
+      </CommandCenterContext.Provider>,
+    );
+    const note = noteOf(container);
+    expect(note).not.toBeNull();
+    expect(note).toHaveClass("line-clamp-3");
+    expect(note).not.toHaveClass("line-clamp-2");
+    expect(note?.getAttribute("title")).toBe(summary);
+  });
+});
