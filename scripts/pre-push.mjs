@@ -4,10 +4,8 @@
  *
  * 检查项随「文件体系改造」的批次逐步接入，每一项只在该批就绪之后才加：
  *   批次 0   工作区干净；按改动范围跑现有验证门（`DEVELOP_READ.MD` §12.1）；`npm run lint` 按退出码
- *   批次 1   `scripts/check-doc-refs.mjs`：仓库内不引用仓库外路径、不引用不存在的文件
- *   批次 2   同一脚本里比对 knowledge 的「对应代码版本」和 `package.json` 的版本
- *   批次 4   同一脚本里的引用有效性 + `scripts/check-stale-doc-phrases.mjs`（作废措辞登记表）
- *   批次 5   `npm run guard`（守卫棘轮：只拦新违规，存量在 baseline）
+ *   批次 1   `scripts/check-doc-refs.mjs`：仓库内不引用仓库外路径、不引用不存在的文件（规则和假阳性登记见那个文件的头）
+ *   后面的批次（knowledge 版本比对、作废措辞登记表、守卫棘轮）就绪后在这里各加一行。
  *
  * 改动范围怎么定：钩子从标准输入拿到「本地引用、本地提交、远端引用、远端提交、远端地址」。远端已经有这个分支时，
  * 范围 = 远端提交到本地提交之间改动的文件；远端还没有这个分支（第一次推）时，取本地提交与这个远端已有分支里
@@ -263,6 +261,7 @@ async function main() {
     await step("Rust 测试（cargo test）", async () => (await cargoTestWithGuard(["test", ...manifest])) === 0);
   } else log("\n（没改 Rust 代码，跳过格式、编译检查与测试）");
   await step("静态检查（npm run lint，按退出码）", async () => (await npm("lint")) === 0);
+  await step("文档引用（scripts/check-doc-refs.mjs）", async () => (await node("scripts/check-doc-refs.mjs")) === 0);
 
   log("");
   if (failed.length) {
