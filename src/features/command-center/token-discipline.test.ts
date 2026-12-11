@@ -43,10 +43,9 @@ const withLine = (needle: string) => LINES.filter((l) => l.text.includes(needle)
 
 /** 登记表：哪一行允许出现什么。每条写明为什么。 */
 const HEIGHT_LITERS_OK: Array<{ file: string; has: string; why: string }> = [
-  { file: "components/task-detail.tsx", has: 'className="h-8 flex-1 text-sm"', why: "重新分派的输入框：和旁边的小按钮同高（按钮三档接令牌时一起换）" },
-  { file: "components/add-batch.tsx", has: 'className="h-8 flex-1 text-sm"', why: "安排下一批的输入框：和旁边的小按钮同高" },
-  { file: "components/step-actions.tsx", has: 'className="h-8 flex-1 text-sm"', why: "推进的输入框：和旁边的小按钮同高" },
-  { file: "components/attention-panel.tsx", has: 'className="h-8 flex-1 text-sm"', why: "答复的输入框：和旁边的小按钮同高" },
+  // 曾经登记在这里的四个输入框（重新分派 / 安排下一批 / 推进 / 答复）写的是 `h-8`，说好「按钮接令牌时一起换」；
+  // 按钮早就接了 `--control-h-md`，输入框一直没换——全局字号不是 16px 时就和旁边的按钮差一截（15px 时 30 对 32，
+  // 2026-12-11 集中测试 UL-19 量到），密度设置也管不到它们。现在四处都走令牌，由下面那条「同高」用例守着。
   { file: "components/picker-menu.tsx", has: '"flex h-9 w-full min-w-0 items-center', why: "选择器的触发钮照抄共用输入框的高度" },
   { file: "components/right-sidebar.tsx", has: "relative flex h-8 w-8 items-center justify-center rounded-lg", why: "能力中心的小钮，和会话页那一枚同款；它和详情第一行的按钮对齐是按这个尺寸调过的" },
 ];
@@ -160,5 +159,13 @@ describe("指挥台按令牌重刷的纪律（v0.10.1 需求1 B1-5）", () => {
     expect(offenders).toEqual([]);
     const unusedHeights = [...seen.entries()].filter(([, n]) => n === 0).map(([k]) => k).join("；");
     expect([...seen.values()].every((n) => n > 0), `登记了却没再出现：${unusedHeights}`).toBe(true);
+  });
+
+  it("和「小」按钮并排的输入框，高度和按钮走同一个令牌：重新分派、安排下一批、推进、答复", () => {
+    // 这四处以前写的是 `h-8`（跟着全局字号走），旁边的按钮是 `--control-h-md`（32px × 密度）：全局字号 15px 时
+    // 输入框 30、按钮 32（2026-12-11 集中测试 UL-19 量到），密度调了也只有按钮跟着变。
+    for (const file of ["components/task-detail.tsx", "components/add-batch.tsx", "components/step-actions.tsx", "components/attention-panel.tsx"]) {
+      expect(read(file), file).toContain('className="h-(--control-h-md) flex-1 text-sm"');
+    }
   });
 });

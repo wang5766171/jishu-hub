@@ -148,7 +148,7 @@ export function StepActions({
             onChange={(e) => setAdvanceText(e.target.value)}
             placeholder={t("commandCenter.step.advancePlaceholder")}
             aria-label={t("commandCenter.step.advance")}
-            className="h-8 flex-1 text-sm"
+            className="h-(--control-h-md) flex-1 text-sm"
             disabled={busy}
             onKeyDown={(e) => {
               if (e.key === "Enter") {

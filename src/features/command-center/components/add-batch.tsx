@@ -55,7 +55,7 @@ export function AddBatch({ taskId, liveCount, busy, onSubmit, className }: AddBa
           placeholder={t("commandCenter.batch.placeholder")}
           aria-label={t("commandCenter.batch.add")}
           aria-invalid={emptyTried || undefined}
-          className="h-8 flex-1 text-sm"
+          className="h-(--control-h-md) flex-1 text-sm"
           disabled={busy}
           data-add-batch-input
         />

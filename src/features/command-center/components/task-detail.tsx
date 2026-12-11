@@ -305,7 +305,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               onChange={(e) => setReplanText(e.target.value)}
               placeholder={t("commandCenter.detail.replanPlaceholder")}
               aria-label={t("commandCenter.detail.replanInstruction")}
-              className="h-8 flex-1 text-sm"
+              className="h-(--control-h-md) flex-1 text-sm"
               disabled={busy}
             />
             <TwoStepButton

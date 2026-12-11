@@ -285,7 +285,7 @@ function RequestCard({ item }: { item: AttentionRequestItem }) {
                 onChange={(e) => setText(e.target.value)}
                 placeholder={t("commandCenter.attention.answerPlaceholder")}
                 aria-label={t("commandCenter.attention.answer")}
-                className="h-8 flex-1 text-sm"
+                className="h-(--control-h-md) flex-1 text-sm"
                 disabled={busy}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
