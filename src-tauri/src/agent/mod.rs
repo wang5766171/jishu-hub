@@ -48,6 +48,9 @@ pub mod equipment_db;
 pub mod project_profile;
 // v0.10.1 需求5：命中与打分规则（hub 侧）——与前端 match.ts 读同一份规则表与样例。
 pub mod equip_match;
+// 决策清单 D29（2026-12-11）：第三方智能体「起不来 / 连接断开」的界面文案（中文三段式，
+// 报错原文只进日志）。各第三方运行时判型，句子单源在这里。
+pub(crate) mod third_party_error;
 // v0.10.1 需求5：插件 / 技能检索（`jishu-cli equip search` 与首条消息预检索共用）。
 pub mod equip_search;
 // v0.10.1 需求5：可装插件目录注入块——附不附、附哪些（判定是纯函数）。

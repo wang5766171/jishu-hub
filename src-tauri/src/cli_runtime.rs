@@ -130,10 +130,11 @@ async fn stream_stdout<R, F>(
 
         let events = match serde_json::from_str::<serde_json::Value>(&line) {
             Ok(raw) => normalizer(&raw),
-            Err(error) => vec![NormalizedEvent::Error {
-                message: format!("Failed to parse {agent_id} JSON stream line: {error}"),
-                recoverable: true,
-            }],
+            Err(error) => vec![unparsable_line_event(
+                &agent_id,
+                &error.to_string(),
+                &crate::agent_runtime::agent_display_name(&app, &agent_id),
+            )],
         };
 
         for event in events {
@@ -187,10 +188,9 @@ async fn stream_stdout<R, F>(
             }]
         } else {
             vec![
-                NormalizedEvent::Error {
-                    message: "Process exited without a completion event".to_string(),
-                    recoverable: false,
-                },
+                exited_without_completion_event(&crate::agent_runtime::agent_display_name(
+                    &app, &agent_id,
+                )),
                 NormalizedEvent::TurnComplete {
                     reason: TurnEndReason::Error,
                     usage: None,
@@ -250,6 +250,35 @@ fn is_agent_output(event: &NormalizedEvent) -> bool {
     )
 }
 
+// ── 决策清单 D29（2026-12-11）：CLI 流（通用 JSON 流那条的界面出口）的两条原文出口 ──
+// 句子单源在 crate::agent::third_party_error；这里只判型。stream_stdout 需要
+// AppHandle 发事件、单测起不来，所以判型收在这两个纯函数里守。
+
+/// CLI 流里解析不了的行：发往界面的中文三段式（可恢复——跳过该行流继续），
+/// serde 原文只进日志。
+fn unparsable_line_event(agent_id: &str, error: &str, label: &str) -> NormalizedEvent {
+    log::warn!("JSON stream line failed to parse (agent {agent_id}): {error}");
+    NormalizedEvent::Error {
+        message: crate::agent::third_party_error::user_message(
+            crate::agent::third_party_error::ThirdPartyFailureKind::OutputUnparsable,
+            label,
+        ),
+        recoverable: true,
+    }
+}
+
+/// 进程退出但没等到收尾事件（CLI 流的「连接断开」）：发往界面的中文三段式，
+/// 不可恢复（和内置那边同口径）。
+fn exited_without_completion_event(label: &str) -> NormalizedEvent {
+    NormalizedEvent::Error {
+        message: crate::agent::third_party_error::user_message(
+            crate::agent::third_party_error::ThirdPartyFailureKind::Disconnected,
+            label,
+        ),
+        recoverable: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +302,57 @@ mod tests {
         assert!(!is_agent_output(&NormalizedEvent::SessionResolved {
             session_id: "ses_1".to_string(),
         }));
+    }
+
+    /// 决策清单 D29（通用 JSON 流 / CLI 出口）守卫：解析不了的行——界面中文三段式
+    /// （有显示名、「怎么办」、日志指引），没有 serde 原文（expected …）、
+    /// 没有内部 id；serde 原文只进日志。撤掉中文化（改回
+    /// format!("Failed to parse …")），本用例必红。
+    #[test]
+    fn unparsable_line_event_is_three_part_chinese_without_serde_text() {
+        let event = unparsable_line_event(
+            "opencode",
+            "expected value at line 1 column 1",
+            "Open Code",
+        );
+        match event {
+            NormalizedEvent::Error {
+                message,
+                recoverable,
+            } => {
+                assert!(recoverable, "单行坏件可恢复：{message}");
+                assert!(message.contains("Open Code"), "缺显示名：{message}");
+                assert!(message.contains("请"), "缺「怎么办」：{message}");
+                assert!(message.contains("日志中心"), "缺日志指引：{message}");
+                assert!(!message.contains("expected"), "混入 serde 原文：{message}");
+                assert!(!message.contains("Failed to parse"), "混入英文原文：{message}");
+                assert!(!message.contains("opencode"), "界面文案不落内部 id：{message}");
+            }
+            other => panic!("期望 Error 事件，得到 {other:?}"),
+        }
+    }
+
+    /// 决策清单 D29（通用 JSON 流 / CLI 出口）守卫：进程退出但没等到收尾事件——界面
+    /// 中文三段式（连接断开口径），不可恢复。撤掉中文化（改回
+    /// "Process exited without a completion event"），本用例必红。
+    #[test]
+    fn exited_without_completion_event_is_chinese_disconnected() {
+        let event = exited_without_completion_event("Open Code");
+        match event {
+            NormalizedEvent::Error {
+                message,
+                recoverable,
+            } => {
+                assert!(!recoverable, "连接断开不可恢复：{message}");
+                assert!(message.contains("Open Code"), "缺显示名：{message}");
+                assert!(message.contains("请"), "缺「怎么办」：{message}");
+                assert!(
+                    !message.contains("Process exited"),
+                    "混入英文原文：{message}"
+                );
+            }
+            other => panic!("期望 Error 事件，得到 {other:?}"),
+        }
     }
 
     #[test]

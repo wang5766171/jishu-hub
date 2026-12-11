@@ -260,6 +260,109 @@ fn eof_while_prompting_reports_unexpected_exit() {
     assert!(message.contains("bridge stacktrace"));
 }
 
+// ── D29（2026-12-11）：起不来 / 断开的界面文案 ──
+
+/// 真实故障形状：握手错误串经 enrich_handshake_error 富化后**内嵌** stderr
+/// 摘录（英文堆栈 + 本机路径）——这条 Err 就是退出任务拿到的 err 本体。
+const POISONED_HANDSHAKE_ERR: &str = "ACP process closed before response\n--- agent stderr ---\n    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1071:27) {\n  code: 'MODULE_NOT_FOUND', requireStack: [],\n  path: 'C:\\\\Users\\\\someone\\\\npm'\n}\nNode.js v24.16.0";
+
+/// 判型映射：循环里每个代码侧错误标记 → 预期情形。撤掉/改乱
+/// acp_failure_kind 的任何一个分支，对应断言必红。
+#[test]
+fn acp_failure_kind_maps_loop_error_markers() {
+    use super::normalize::acp_failure_kind;
+    use crate::agent::third_party_error::ThirdPartyFailureKind as K;
+    // 以下均为「会话已建立」（handshake_completed = Some(true)）的对照。
+    assert_eq!(
+        acp_failure_kind(
+            "ACP process exited unexpectedly (session ses-dead). Check stderr for details.",
+            Some(true)
+        ),
+        K::Disconnected
+    );
+    assert_eq!(
+        acp_failure_kind("ACP process closed before response", Some(true)),
+        K::ExitedDuringStartup
+    );
+    assert_eq!(
+        acp_failure_kind("ACP handshake timeout (30s)", Some(true)),
+        K::StartupTimedOut
+    );
+    assert_eq!(
+        acp_failure_kind("ACP session creation did not return sessionId", Some(true)),
+        K::HandshakeFailed
+    );
+    assert_eq!(acp_failure_kind("ACP error: boom", Some(true)), K::EngineRejected);
+    assert_eq!(acp_failure_kind("什么都不是", Some(true)), K::Unknown);
+}
+
+/// 决策清单 D29 补充轮裁定：错误发生时会话号还没置上（握手没完成）=
+/// 启动阶段，此时的「进程退出」应判「启动后立刻退出」，不是「连接断开」
+/// （引擎起不来，重发消息救不了）。锁毒化（None = 不知道）退回不看握手。
+#[test]
+fn handshake_never_completed_turns_process_exits_into_exited_during_startup() {
+    use super::normalize::acp_failure_kind;
+    use crate::agent::third_party_error::ThirdPartyFailureKind as K;
+    assert_eq!(
+        acp_failure_kind(
+            "ACP process exited unexpectedly (session ses-dead). Check stderr for details.",
+            Some(false)
+        ),
+        K::ExitedDuringStartup,
+        "握手没完成的进程退出应判「启动后立刻退出」"
+    );
+    // 握手完成之后再退出：仍是「连接断开」。
+    assert_eq!(
+        acp_failure_kind(
+            "ACP process exited unexpectedly (session ses-dead). Check stderr for details.",
+            Some(true)
+        ),
+        K::Disconnected,
+        "握手完成后的进程退出仍是「连接断开」"
+    );
+    // 锁毒化（None = 不知道）：退回原判型，不 panic。
+    assert_eq!(
+        acp_failure_kind(
+            "ACP process exited unexpectedly (session ses-dead). Check stderr for details.",
+            None
+        ),
+        K::Disconnected
+    );
+}
+
+/// 守卫（决策清单 D29 主张）：退出任务拿到的 err 本体可能内嵌 stderr 摘录（上方
+/// POISONED 形状——握手路径经 enrich_handshake_error）。发往界面的消息必须
+/// **没有**堆栈特征串（at defaultResolveImplForCJSLoading / MODULE_NOT_FOUND /
+/// C:\Users\），**有**显示名和「怎么办」+ 日志指引。撤掉退出任务里「界面只发
+/// user_message」的接线（改回直发 err.clone()），判型/句子单测仍绿——该接线
+/// 由构造保证（退出任务唯一一处 Error 事件，message 变量来自 user_message），
+/// 与内置那边（需求15-F1）同口径；此项在交接文件里注明为「接线无自动化守卫」。
+#[test]
+fn poisoned_handshake_error_never_reaches_the_user_message() {
+    use super::normalize::acp_failure_kind;
+    // 按真实故障场景判：握手没完成（会话号从未置上）。
+    let message = crate::agent::third_party_error::user_message(
+        acp_failure_kind(POISONED_HANDSHAKE_ERR, Some(false)),
+        "Zed",
+    );
+    assert!(
+        acp_failure_kind(POISONED_HANDSHAKE_ERR, Some(false))
+            == crate::agent::third_party_error::ThirdPartyFailureKind::ExitedDuringStartup,
+        "握手期退出应判「启动后立刻退出」"
+    );
+    assert!(message.contains("Zed"), "{message}");
+    assert!(message.contains("请"), "{message}");
+    assert!(message.contains("日志中心"), "{message}");
+    for marker in [
+        "at defaultResolveImplForCJSLoading",
+        "MODULE_NOT_FOUND",
+        "C:\\Users\\",
+        "agent stderr",
+    ] {
+        assert!(!message.contains(marker), "混入原文 {marker}：{message}");
+    }
+}
+
 // ---- M1.4 Phase 2: characterize the event-production units that Phase 1
 // rerouted through the callback emitter.
 // NOTE: the emitter is an `Arc<dyn Fn>` (not an enum-with-a-channel-variant)

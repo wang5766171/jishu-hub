@@ -23,17 +23,31 @@ const SESSION_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// 报一条人话（R1-05）。输出用独立线程接着收——管道写满会把子进程卡死，不能只轮询进程；
 /// 线程靠子进程退出后的 EOF 收尾（超时杀掉之后同样收尾）。语义照
 /// [`crate::process_command::run_bounded_command`]，那是异步版；这里是阻塞线程池里的同步调用。
+/// `display_name` 是「哪家」的显示名（决策清单 D29：界面文案三段式，系统报错原文只进日志；
+/// 取法 = 本适配器 `info().display_name`，先例 plugin::display_name）。
 fn run_bounded(
     mut command: std::process::Command,
     what: &str,
     limit: std::time::Duration,
+    display_name: &str,
 ) -> Result<std::process::Output, String> {
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     crate::process_command::std_no_window(&mut command);
-    let mut child = command.spawn().map_err(|e| format!("{what}起不来：{e}"))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            // 决策清单 D29：spawn 失败（程序找不到 / 启动失败）——原文只进日志，
+            // 界面拿中文三段式（哪家 / 可能原因 / 怎么办）。
+            log::warn!("[opencode] {what} spawn failed: {e}");
+            return Err(crate::agent::third_party_error::user_message(
+                crate::agent::third_party_error::ThirdPartyFailureKind::SpawnFailed,
+                display_name,
+            ));
+        }
+    };
     let pid = child.id();
     fn drain<R: std::io::Read + Send + 'static>(
         pipe: Option<R>,
@@ -64,7 +78,14 @@ fn run_bounded(
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            Err(e) => return Err(format!("{what}等结果失败：{e}")),
+            Err(e) => {
+                // 决策清单 D29：系统报错原文只进日志；界面拿中文三段式。
+                log::warn!("[opencode] {what} try_wait failed: {e}");
+                return Err(crate::agent::third_party_error::user_message(
+                    crate::agent::third_party_error::ThirdPartyFailureKind::CliCallAborted,
+                    display_name,
+                ));
+            }
         }
     }
     let stdout = stdout_thread.join().unwrap_or_default();
@@ -1345,8 +1366,12 @@ impl SessionAdapter for OpencodeAdapter {
         command
             .args(["session", "list", "--format", "json", "--max-count", "500"])
             .current_dir(&project_path);
-        let output =
-            run_bounded(command, "读取 opencode 的会话清单（opencode session list）", SESSION_LIST_TIMEOUT)?;
+        let output = run_bounded(
+            command,
+            "读取 opencode 的会话清单（opencode session list）",
+            SESSION_LIST_TIMEOUT,
+            &self.info().display_name,
+        )?;
 
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -1392,7 +1417,12 @@ impl SessionAdapter for OpencodeAdapter {
         let project_path = crate::project::decode_project_path(encoded_name);
         let mut command = std::process::Command::new("opencode");
         command.args(["export", session_id]).current_dir(&project_path);
-        let output = run_bounded(command, "导出 opencode 会话（opencode export）", EXPORT_TIMEOUT)?;
+        let output = run_bounded(
+            command,
+            "导出 opencode 会话（opencode export）",
+            EXPORT_TIMEOUT,
+            &self.info().display_name,
+        )?;
 
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
@@ -2162,6 +2192,7 @@ mod tests {
             },
             "导出 opencode 会话（测试）",
             std::time::Duration::from_secs(1),
+            "Open Code",
         )
         .expect_err("挂住的子进程应当被强制结束");
         assert!(error.contains("已强制结束"), "{error}");
@@ -2180,9 +2211,34 @@ mod tests {
             },
             "导出 opencode 会话（测试）",
             std::time::Duration::from_secs(10),
+            "Open Code",
         )
         .expect("正常的子进程照常结束");
         assert!(output.status.success());
         assert!(!output.stdout.is_empty());
+    }
+
+    /// 决策清单 D29（spawn 失败 = 程序找不到）守卫：跑一个不存在的程序，界面拿到的
+    /// Err 是中文三段式——有显示名「Open Code」和「怎么办」，没有系统报错
+    /// 原文（os error / 系统找不到）。原文只进日志（log::warn，此处不验）。
+    /// 撤掉 run_bounded 里的中文化改回原文拼接，本用例必红。
+    #[test]
+    fn spawn_failure_yields_three_part_chinese_without_raw_os_error() {
+        let error = run_bounded(
+            std::process::Command::new("definitely-not-a-real-jishu-program-8f2c1a"),
+            "导出 opencode 会话（测试）",
+            std::time::Duration::from_secs(10),
+            "Open Code",
+        )
+        .expect_err("程序不存在应当报错");
+        assert!(error.contains("「Open Code」"), "缺显示名：{error}");
+        assert!(error.contains("请"), "缺「怎么办」：{error}");
+        assert!(error.contains("日志中心"), "缺日志指引：{error}");
+        assert!(!error.contains("os error"), "混入系统码原文：{error}");
+        assert!(!error.contains("系统找不到"), "混入系统报错原文：{error}");
+        assert!(
+            !error.contains("definitely-not-a-real"),
+            "混入内部程序名：{error}"
+        );
     }
 }

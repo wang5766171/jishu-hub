@@ -454,6 +454,30 @@ where
     }
 }
 
+/// 「这家智能体叫什么」（决策清单 D29）：登记簿里它的显示名——与聊天页智能体切换器是
+/// 同一个字段（先例：`command_center::agent_label_probe`、pi 的 `notice_source`
+/// 取法）。只读登记簿、不探测；叫不出（登记簿缺席 / 名字为空）给「所选智能体」，
+/// 界面文案永不落内部 id。
+pub(crate) fn agent_display_name(app: &AppHandle, agent_id: &str) -> String {
+    app.try_state::<Mutex<crate::AppState>>()
+        .and_then(|state| {
+            let s = state.lock().ok()?;
+            s.registry.get(agent_id).map(|agent| agent.info().display_name)
+        })
+        .filter(|name: &String| !name.trim().is_empty())
+        .unwrap_or_else(|| "所选智能体".to_string())
+}
+
+/// 决策清单 D29：spawn 失败（程序找不到 / 启动命令执行失败）的出口——系统报错原文
+/// 进日志，界面拿中文三段式（哪家 / 可能原因 / 怎么办）。
+fn spawn_failed_message(app: &AppHandle, agent_id: &str, raw: String) -> String {
+    log::warn!("{raw}");
+    crate::agent::third_party_error::user_message(
+        crate::agent::third_party_error::ThirdPartyFailureKind::SpawnFailed,
+        &agent_display_name(app, agent_id),
+    )
+}
+
 async fn start_gui_cli_turn<Finish, Resolve>(
     app: AppHandle,
     mut turn: PreparedCliTurn,
@@ -471,10 +495,10 @@ where
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    let mut child = turn
-        .command
-        .spawn()
-        .map_err(|e| format!("Failed to spawn {}: {e}", turn.agent_id))?;
+    let mut child = turn.command.spawn().map_err(|e| {
+        // 决策清单 D29：原文（含系统报错）只进日志；界面拿中文三段式。
+        spawn_failed_message(&app, &turn.agent_id, format!("Failed to spawn {}: {e}", turn.agent_id))
+    })?;
     let pid = child.id().unwrap_or(0);
     let sid = turn
         .session_id
@@ -565,10 +589,15 @@ where
     let child = match reused {
         Some(child) => child,
         None => command.spawn().map_err(|e| {
-            format!(
-                "Failed to spawn {} {}: {e}",
-                turn.agent_id,
-                turn.transport.as_str()
+            // 决策清单 D29：原文（含系统报错）只进日志；界面拿中文三段式。
+            spawn_failed_message(
+                &app,
+                &turn.agent_id,
+                format!(
+                    "Failed to spawn {} {}: {e}",
+                    turn.agent_id,
+                    turn.transport.as_str()
+                ),
             )
         })?,
     };
@@ -995,10 +1024,18 @@ fn parse_agent_line(
 
     match serde_json::from_str::<serde_json::Value>(line) {
         Ok(raw) => agent.normalize_stream_event(&raw),
-        Err(error) => vec![NormalizedEvent::Error {
-            message: format!("Failed to parse {agent_id} JSON stream line: {error}"),
-            recoverable: true,
-        }],
+        Err(error) => {
+            // 决策清单 D29：serde 原文只进日志；界面拿中文三段式。单行坏件是可恢复的
+            //（跳过该行、流继续），recoverable 保持 true。
+            log::warn!("JSON stream line failed to parse (agent {agent_id}): {error}");
+            vec![NormalizedEvent::Error {
+                message: crate::agent::third_party_error::user_message(
+                    crate::agent::third_party_error::ThirdPartyFailureKind::OutputUnparsable,
+                    &agent.info().display_name,
+                ),
+                recoverable: true,
+            }]
+        }
     }
 }
 
@@ -1283,6 +1320,37 @@ mod tests {
             super::transport_for_agent(&registry, "jishu-self").unwrap(),
             TransportSurface::PiRpc
         );
+    }
+
+    /// 决策清单 D29（通用 JSON 流）守卫：一段解析不了的非协议输出——发往界面的消息是
+    /// 中文三段式：有显示名「Open Code」与「怎么办」+ 日志指引，没有 serde
+    /// 原文（expected …）、没有内部 id；serde 原文只进日志（parse_agent_line
+    /// 里的 log::warn，单测不可见）。单行坏件可恢复（流继续）。撤掉中文化
+    /// （parse_agent_line 改回 format!("Failed to parse …")），本用例必红。
+    #[test]
+    fn unparsable_stream_line_reports_three_part_chinese() {
+        let registry = AgentRegistry::new();
+        let agent = registry.get("opencode").expect("opencode 在登记簿里");
+        let events = super::parse_agent_line(agent, "opencode", "这不是 JSON >>>");
+        assert_eq!(events.len(), 1, "坏行产出一条可恢复 Error");
+        match &events[0] {
+            crate::agent::normalized::NormalizedEvent::Error {
+                message,
+                recoverable,
+            } => {
+                assert!(*recoverable, "单行坏件可恢复：{message}");
+                assert!(message.contains("Open Code"), "缺显示名：{message}");
+                assert!(message.contains("请"), "缺「怎么办」：{message}");
+                assert!(message.contains("日志中心"), "缺日志指引：{message}");
+                assert!(!message.contains("Failed to parse"), "混入英文原文：{message}");
+                assert!(!message.contains("expected"), "混入 serde 原文：{message}");
+                assert!(
+                    !message.contains("opencode"),
+                    "界面文案不落内部 id：{message}"
+                );
+            }
+            other => panic!("期望 Error 事件，得到 {other:?}"),
+        }
     }
 
     /// v0.10.0 需求2 装包后：只有主智能体工作目录里的会话带「交动作」工具的标记（随包扩展
