@@ -276,8 +276,14 @@ export const projectCard = (page, name) =>
   page
     .locator('[data-slot="card"]')
     .filter({ has: page.locator("h3").filter({ hasText: new RegExp("^" + escapeRegExp(name) + "$") }) });
-/** 项目卡片（按路径：卡片上的路径段落 title 就是项目根目录）——同名项目（S8）只能靠这个区分。 */
-export const projectCardByDir = (page, dir) => page.locator('[data-slot="card"]').filter({ has: page.locator(`p[title=${JSON.stringify(dir)}]`) });
+/** 项目卡片（按路径：卡片上的路径段落 title 就是项目根目录）——同名项目（S8）只能靠这个区分。
+ *  斜杠方向不算差别：同一个目录，项目清单报的和任务接口报的可能一个正斜杠、一个反斜杠（主智能体工作目录就是这样），
+ *  两种写法都认（2026-12-11 LV-D1 拿任务接口报的路径去找卡，数出 0 张）。 */
+export const projectCardByDir = (page, dir) => {
+  const text = String(dir);
+  const flipped = text.includes("\\") ? text.replace(/\\+/g, "/") : text.replace(/\//g, "\\");
+  return page.locator('[data-slot="card"]').filter({ has: page.locator(`p[title=${JSON.stringify(text)}], p[title=${JSON.stringify(flipped)}]`) });
+};
 /** 按名字找卡片；给了 dir（同名项目）就按路径找。 */
 const cardOf = (page, name, dir) => (dir ? projectCardByDir(page, dir) : projectCard(page, name)).first();
 /** 打开项目详情面板：卡片「更多操作」→「编辑」（直接点卡片是进入该项目的会话）。返回面板根元素。 */

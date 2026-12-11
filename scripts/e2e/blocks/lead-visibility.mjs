@@ -89,6 +89,10 @@ async function leadSessionOfAnyTask(ctx) {
 }
 
 /** 核对落点：左栏的项目名（左栏首元素的文字里还带着下面几个按钮的字，只比开头一段）。 */
+/** 数左栏的会话行时最多数这么多。这个工作目录里的普通会话会越攒越多（每跑一次 LV-D2 留一条，别的用例也往这里留），
+ *  测试数据默认又不清理——2026-12-11 攒到 51 条时写死的 50 把「各多 1 条」卡红了（左栏数到 50、清单 51）。 */
+const SIDEBAR_COUNT_LIMIT = 500;
+
 async function expectSidebarProject(ctx, name) {
   await expect.poll(async () => ((await ctx.app.sidebarProjectName()) || "").slice(0, name.length), { timeout: 10000 }).toBe(name);
 }
@@ -244,7 +248,7 @@ export const leadVisibilityCases = [
       if (regularBefore.some((s) => s.id === lead.session_id)) throw new Error("常规会话清单里有主智能体的会话");
       const hiddenHere = markedBefore.length - regularBefore.length;
       if (hiddenHere < 1) throw new Error(`点名要主智能体会话时清单没有变多（${markedBefore.length} / ${regularBefore.length}）——这个目录里没有打了标的主智能体会话`);
-      const titlesBefore = (await ctx.app.listSessionTitles(50)).filter(Boolean);
+      const titlesBefore = (await ctx.app.listSessionTitles(SIDEBAR_COUNT_LIMIT)).filter(Boolean);
       if (titlesBefore.length !== regularBefore.length) {
         throw new Error(`刚进主智能体的工作目录，左栏 ${titlesBefore.length} 条、普通会话清单 ${regularBefore.length} 条——左栏多列了主智能体的会话`);
       }
@@ -297,7 +301,7 @@ export const leadVisibilityCases = [
       const marked = await listMarked();
       if (count(regular) !== regularBefore.length + 1) throw new Error(`开了一条普通会话之后，普通会话清单 ${count(regular)} 条（之前 ${regularBefore.length} 条，应为多 1 条）`);
       if (count(marked) !== markedBefore.length + 1) throw new Error(`开了一条普通会话之后，点名要的清单 ${count(marked)} 条（之前 ${markedBefore.length} 条，应为多 1 条）`);
-      const titles = (await ctx.app.listSessionTitles(50)).filter(Boolean);
+      const titles = (await ctx.app.listSessionTitles(SIDEBAR_COUNT_LIMIT)).filter(Boolean);
       if (titles.length !== regular.length) throw new Error(`开了一条普通会话之后，左栏 ${titles.length} 条、普通会话清单 ${regular.length} 条——对不上`);
       await ctx.shot("LV-D2-左栏里只有普通会话");
 
