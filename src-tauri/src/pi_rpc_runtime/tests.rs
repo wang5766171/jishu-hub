@@ -1589,6 +1589,91 @@ send({ type: 'agent_end' });
     crate::pending_messages::drop_session("pending-notice-contract-test");
 }
 
+/// D28（2026-12-11 引擎收尾崩退）守卫：假引擎在 stdin 关闭（壳收尾——空闲回收/
+/// 切会话/换模型/点停止都走这里）之后**先写一行、再写一个空块**（真引擎
+/// shutdown() 收尾期的必然写出，flushRawStdout 最后写一个空块探错），然后自己
+/// process.exit(0)。带着「接收端持留」修复时读端不关，写出全部成功，子进程
+/// 退出码 0；把修复撤掉（循环返回即丢 stdout_rx → stdout 读端关闭），写出撞在
+/// 关掉的读端上，node 以未捕获 EPIPE 崩退——退出码非 0，本用例必红。
+#[tokio::test]
+async fn engine_final_writes_after_stdin_close_keep_exit_code_zero() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 收尾退出码回归测试");
+        return;
+    }
+    // 注意：脚本内禁用反斜杠转义（同其它假 pi 用例）；换行用 String.fromCharCode(10)。
+    let script = r#"
+const NL = String.fromCharCode(10);
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + NL);
+const rl = require('readline').createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.type === 'get_state') {
+send({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'fake-d28-session', model: { contextWindow: 200000 } } });
+  }
+});
+process.stdin.on('end', () => {
+  process.stdout.write(JSON.stringify({ type: 'agent_settled' }) + NL);
+  setTimeout(() => {
+    process.stdout.write('');
+    setTimeout(() => { process.exit(0); }, 300);
+  }, 300);
+});
+"#;
+    let mut child = tokio::process::Command::new("node")
+        .arg("-e")
+        .arg(script)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn fake pi");
+
+    let stdin_arc = std::sync::Arc::new(tokio::sync::Mutex::new(
+        child.stdin.take().expect("fake pi must have stdin"),
+    ));
+    let stdout = child.stdout.take().expect("fake pi must have stdout");
+    let acp_session_id = Arc::new(std::sync::Mutex::new(None::<String>));
+    let emit: crate::acp_runtime::AcpEventEmit = Arc::new(|_events: &[_], _sid: &str| {});
+    // 命令通道随即关闭 = 切会话 / 换模型那类收尾：握手完成后循环立即退出，
+    // 把 stdin 关给引擎（与 AcpControl 被丢弃同形）。child 归本测试所有，
+    // 循环返回后直接等退出码——这正是被修的「壳在子进程退出前撤接收端」时序。
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(8);
+    drop(cmd_tx);
+    let turn_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let result = super::pi_rpc_connection_loop(
+        emit,
+        super::noop_dev_log_emitter(),
+        "jishu-self".to_string(),
+        "pending-d28-exit-code".to_string(),
+        stdin_arc,
+        acp_session_id,
+        stdout,
+        cmd_rx,
+        None,
+        None,
+        None,
+        None,
+        turn_active,
+        &|_sid: &str| {},
+        child.id(),
+        None,
+    )
+    .await;
+    assert!(
+        result.is_ok(),
+        "连接循环应正常退出（收尾路径不走错误分支）：{result:?}"
+    );
+
+    let status = child.wait().await.expect("wait fake pi");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "引擎收尾应自然退出 0；非 0 = 收尾期写出撞上被撤掉的读端（EPIPE 崩退）：{status}"
+    );
+    crate::pending_messages::drop_session("fake-d28-session");
+    crate::pending_messages::drop_session("pending-d28-exit-code");
+}
+
 async fn node_available() -> bool {
     tokio::process::Command::new("node")
         .arg("--version")
