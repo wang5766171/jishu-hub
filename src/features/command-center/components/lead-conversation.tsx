@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
+import { useIsSessionStreaming } from "@/hooks/use-stream-store";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
 import { getLeadSession } from "../api";
@@ -143,18 +144,17 @@ export function LeadConversation({
   // 用户：「方案卡片不是自然输出出来的，而是会出现页面的刷新」）。引擎出方案那一轮的事件不发给界面，
   // 会话页自己不知道消息变了，缓存里还是旧消息——重读把落地的方案换成卡片（数据层读会话时合成）。
   // 记最后一笔的序号而不是笔数：详情里的事件列表是有窗口的，旧的滚出去笔数会变。
+  // 「出方案改成一段」（v0.10.1）之后方案可能在主智能体这一轮**还没结束时**就落地了：此刻重读，磁盘上
+  // 这一轮的消息正整段截掉交给直播区，读不出卡片。所以落地那一刻这条会话还在输出（见下面
+  // `leadStreaming`）就不重读，等这一轮结束再重读一次（`planWaitRef` 记着有一笔方案在等）。
   const planSeq = lastPlanRecordSeq(cc?.detail, taskId);
   const [seenPlanSeq, setSeenPlanSeq] = useState(planSeq);
   // 会话号在下面读出来（早退之前拿不到）：经 ref 交给上面这些 effect。
   const sessionIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (planSeq === seenPlanSeq) return;
-    if (sessionIdRef.current) {
-      deleteCachedSessionMessages(sessionIdRef.current);
-      reloadRef.current?.(sessionIdRef.current);
-    }
-    setSeenPlanSeq(planSeq);
-  }, [planSeq, seenPlanSeq]);
+  // 等着重读的那笔方案（null = 没有；非 null = 那个会话号有一笔已落地、还没重读的方案）。用 ref 不用
+  // state：变化本身不用画界面，「这一轮结束」那一下由 `leadStreaming` 翻转驱动。记会话号不记布尔：
+  // 等待期间换了任务就不再替旧任务重读（等到重读时对不上当前会话就丢弃）。
+  const planWaitRef = useRef<string | null>(null);
   const handInSeq = lastHandInSeq(cc?.detail, taskId);
   const [seenHandInSeq, setSeenHandInSeq] = useState(0);
   const handInArmedRef = useRef(false);
@@ -164,6 +164,8 @@ export function LeadConversation({
   useEffect(() => {
     handInArmedRef.current = false;
     leadHandoffArmedRef.current = false;
+    // 换任务：上一个任务等着的那笔方案不再重读（等来的也是上一个任务的会话）。
+    planWaitRef.current = null;
   }, [taskId]);
   useEffect(() => {
     if (cc?.detail?.task.id !== taskId) return;
@@ -224,13 +226,48 @@ export function LeadConversation({
     return focusLeadComposer(session_id);
   }, [focusNonce, session_id]);
   sessionIdRef.current = session_id;
+  // 这条会话此刻在不在输出（流状态在 streamStore，真实会话号与它的别名都认）：
+  // 直播中途方案落地时它在——方案要等这一轮结束才能重读出来（见下面两条 effect）。
+  const leadStreaming = useIsSessionStreaming(session_id);
+  // 新方案落地：不在输出 → 照旧立刻清缓存、就地重读；在输出 → 记下「有一笔在等」，这一轮结束再读
+  //（下面的 effect）。流自己收口时先把整轮消息写进缓存（turn_complete 的提交在 drop 之前），
+  // 「结束」要等流状态翻转的那一拍才观察得到——那时缓存已写完，这里的重读排在它后面，不会盖回去。
+  useEffect(() => {
+    if (planSeq === seenPlanSeq) return;
+    const sid = sessionIdRef.current;
+    if (sid && leadStreaming) {
+      planWaitRef.current = sid;
+      setSeenPlanSeq(planSeq);
+      return;
+    }
+    if (sid) {
+      deleteCachedSessionMessages(sid);
+      reloadRef.current?.(sid);
+    }
+    planWaitRef.current = null;
+    setSeenPlanSeq(planSeq);
+  }, [planSeq, seenPlanSeq, leadStreaming]);
+  // 等着的那笔方案：这一轮一结束就清缓存、就地重读一次（组件卸载 / 换任务后已清，不再读；等来的
+  // 时刻当前会话已经不是等着的那个了——换过任务——同样丢弃）。
+  useEffect(() => {
+    const waiting = planWaitRef.current;
+    if (!waiting || leadStreaming) return;
+    planWaitRef.current = null;
+    const sid = sessionIdRef.current;
+    if (!sid || sid !== waiting) return;
+    deleteCachedSessionMessages(sid);
+    reloadRef.current?.(sid);
+  }, [leadStreaming]);
   // 人切走再回来（2026-12-10 反馈第 3 条，用户：「方案输出期间如果切到其他页面，方案输出结束回来，
   // 方案卡片不会出现」）：指挥台整页重挂时详情直接带着已落地的方案（上面的 effect 对不上「变化」），
   // 而消息缓存还是切走前读的旧一份——里面没有卡片。缓存里有内容、任务已有落地方案、缓存里却没有
   // 卡片 ⇒ 这份缓存是方案落地前读的：清掉、就地重读，卡片已经在。缓存里已经有卡片（或还没有方案）
-  // 就不动。放在方案落地那个 effect 之后：它先清缓存，这里看到空缓存就不再重复重读。
+  // 就不动。这条会话还在输出时不动手：此刻重读读出的还是没有卡片的一份（这一轮的消息截给直播区了）——
+  // 记下「有一笔在等」，等这一轮结束由上面的 effect 重读。放在方案落地那两条 effect 之后：
+  // 它们先清缓存，这里看到空缓存就不再重复重读。
   useEffect(() => {
     if (!session_id || planSeq === 0) return;
+    if (planWaitRef.current) return;
     const cached = getCachedSessionMessages(session_id);
     const hasCard =
       cached !== undefined &&
@@ -238,10 +275,14 @@ export function LeadConversation({
         message.content.some((block) => block.type === "text" && block.text.startsWith("```jishu-plan")),
       );
     if (cached !== undefined && cached.length > 0 && !hasCard) {
+      if (leadStreaming) {
+        planWaitRef.current = session_id;
+        return;
+      }
       deleteCachedSessionMessages(session_id);
       reloadRef.current?.(session_id);
     }
-  }, [session_id, planSeq]);
+  }, [session_id, planSeq, leadStreaming]);
   // 「待交接的第一句」的交接：页面自己读到的消息里出现了这句话就摘（会话消息缓存是页面读盘的唯一入口，
   // 页面每次读盘都写它）——之后只出现页面读出来的那一份。缓存写入的那一刻同步摘（onCachedSessionMessages）：
   // 摘掉和「画出读到的那一份」落在同一次渲染里，两份不会同时出现，中间也不会空一下。
