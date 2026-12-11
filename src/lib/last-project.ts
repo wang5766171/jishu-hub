@@ -8,7 +8,7 @@
  * 会话，顺手切了项目，不该连带改写下次启动的位置。
  *
  * 新增「写上次打开的项目」的需求时，先问这是不是人自己挑的项目；是就调这里，
- * 不是就只切当前项目。守卫见 src/features/command-center/last-project-write-point.test.ts。
+ * 不是就只切当前项目。守卫见 src/features/command-center/last-project-write-point.test.tsx。
  */
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";

@@ -1836,8 +1836,8 @@ impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {
 }
 
 /// v0.9.1 需求3 #3：配置模板的 defaultTools 集合——基础集 + 场景附加项，
-/// Windows 下追加 pi 可选原生 powershell 工具（与 bash 并存，pi
-/// docs/windows.md 的对比用法；`!`/`!!` 编辑器命令仍走 bash）。编译期平台
+/// Windows 下追加 pi 可选原生 powershell 工具（与 bash 并存；
+/// `!`/`!!` 编辑器命令仍走 bash）。编译期平台
 /// 隔离，非 Windows 产物不含该工具名。
 ///
 /// 需求17 起这就是核心工具清单的唯一去处：引擎 `settings.json` 的

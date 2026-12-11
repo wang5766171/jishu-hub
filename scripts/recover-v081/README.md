@@ -4,8 +4,8 @@
 新增文件丢失。本目录是当时的恢复工具与产物（`snapshot/` 未入库，仅脚本与
 报告提交）。
 
-恢复来源：ZCode 会话记录 `~/.zcode/cli/agents/sess_*/agent_*/transcript.jsonl`
-中 subagent 的 Read 快照（审查 subagent 在 8/29 读过全部核心文件的最终态）。
+恢复来源：ZCode 的本地会话记录——审查 subagent 在 8/29 读过全部核心文件的最终态，
+它的读取快照还在记录里。
 
 | 阶段 | 脚本 | 作用 |
 |---|---|---|
@@ -17,7 +17,7 @@
 | 6 | phase6-fix-pollution.mjs | 清除 cat -n 双层行号残留 |
 | 7 | phase7-role-split.py | adapter 角色方法搬迁（ConfigAdapter 胖接口 → 角色 impl） |
 
-手工重建（快照缺失，按 docs/v0.8.1 设计文档重写）：
+手工重建（快照缺失的部分）：
 - agent/config_roles.rs、policy_store.rs、manifest/agent.rs、manifest/store.rs
 - chat.rs compose_tool_message、agent_runtime.rs hub_context_envs
 - lib.rs AppState.tool_plugins 与命令注册、chat-input.tsx 工具 token 集成

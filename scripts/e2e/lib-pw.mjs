@@ -411,8 +411,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     });
   /**
    * 等新会话的真实 id 解析完成（会话头不再是 pending-）。
-   * 解析完成前暂存的消息会随 id 解析搬到真实键（v0.9.8 需求21 修复；修前会丢失，
-   * 见 docs/v0.9.8/测试/issues/04）。
+   * 解析完成前暂存的消息会随 id 解析搬到真实键（v0.9.8 需求21 修复；修前会随解析一起丢失）。
    */
   const waitSessionResolved = async (timeoutMs = 15000, alive = null) => {
     const deadline = Date.now() + timeoutMs;

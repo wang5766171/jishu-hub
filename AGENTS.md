@@ -1,6 +1,6 @@
 # Agent 指引（通用）
 
-本仓库面向多个 AI 智能体（Claude / OpenCode / Antigravity / Codex 等）。本文件为通用约定，各 agent 的专属配置（如 CLAUDE.md）以各自文件为准。
+本仓库面向多个 AI 智能体（Claude / OpenCode / Antigravity / Codex 等）。
 
 ## 项目关键文档（必读）
 

@@ -4,7 +4,7 @@
  * 三处共用：首启引导场景卡（需求4）/ 插件市场场景筛选（curated.json 的
  * scenes[] 用同一组 id）/ 技能市场分组（skillhubCategory 映射到 SkillHub
  * category，与后端 skillhub.rs 同表）。
- * 依据：docs/v0.9.7/场景分类与插件推荐.md §1/§2（6 场景 + 自定义）。
+ * 依据：v0.9.7「场景分类与插件推荐」方案 §1/§2（6 场景 + 自定义）。
  */
 
 export interface PluginScene {

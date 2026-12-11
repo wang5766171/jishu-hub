@@ -422,7 +422,7 @@ mod tests {
 
     /// 配置解析：未配置回默认 3；用户值 clamp 1..=8；禁用集关闸。
     /// （池的进程级行为——spawn/接管/焦点切换——依赖真实 jishu-self CLI，
-    /// 不在单测覆盖，dev 实测锚点见 docs/v0.9.7/需求12。）
+    /// 不在单测覆盖，dev 实测锚点见 v0.9.7 需求12。）
     #[test]
     fn settings_read_user_max_pool() {
         let _guard = crate::agent::manifest::env_test_lock()

@@ -4,7 +4,7 @@
  * 在插件市场--扩展生态中，显示了卸载按钮 它到底能不能卸载，两边逻辑需要一致起来」。
  * 答案是内置包不能卸载（后端 guard_uninstall_target 会拒绝）——已装页只给「卸载更新」、
  * Pi Index 卡早就按内置判了，npm 兜底卡漏了这层判断，出一个点了只报错的按钮。
- * 对应 docs/v0.10.0/需求6-开关与设置作用域/tests/06-测试清单.md §六。
+ * 用例编号沿用的是需求6（开关与设置作用域）测试清单 §六 的编号。
  */
 import i18n from "@/i18n";
 import { fireEvent, render, screen, within } from "@testing-library/react";

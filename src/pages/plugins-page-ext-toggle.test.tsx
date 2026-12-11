@@ -5,8 +5,8 @@
  * 需求13    用户装包反馈「更新完了页面还显示可更新，重新进入插件中心才显示正确」——动作做完
  *           先清掉这张卡的旧更新态再复查。
  *
- * 用例编号对应 docs/v0.10.0/需求6-开关与设置作用域/tests/06-测试清单.md §六（EF-*）与
- * docs/v0.10.0/需求13-扩展更新后仍显示可更新/tests/06-测试清单.md（UF-*）。
+ * 用例编号沿用的是需求6（开关与设置作用域）测试清单 §六（EF-*）与需求13（扩展更新后仍显示
+ * 可更新）测试清单的编号（UF-*）。
  * 页面用真实的 AgentProvider 渲染（非 Tauri 环境下它不发起任何调用），后端命令走替身。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

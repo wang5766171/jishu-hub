@@ -1,7 +1,7 @@
 /**
  * 任务批次（v0.10.0 任务批次（原「需求3」））：详情按批次分组、「安排下一批」的可见性与提交、确认面板只列
  * 新批次、处理面板只看最新批次、列表行的批次数、错误前缀。
- * 对应清单：docs/v0.10.0/需求3-任务批次（多批次共享上下文）/tests/06-测试清单.md 的 BF 系列。
+ * 用例编号沿用的是任务批次（v0.10.0 原需求3）测试清单的 BF 系列。
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

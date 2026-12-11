@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "comment": "v0.9.7 需求3 C2-①/C3/C4 单一真源：默认安装集（required=19；2026-11-14 实测对齐时为 20，v0.10.0 任务看板随现有任务实现清除后减一）+ 市场精选 + 场景推荐。场景 id 与前端 src/lib/plugin-scenes.ts 共用（programming/office/education/video/data/content）。名单依据 docs/v0.9.7/插件清单-待决策.md §2（用户 2026-11-08 勾选定案）。v0.9.8 需求5（合并版）：tags=能力标签、stars=星级（5=hub 自产 / 4=官方钉版实测通过）——装备档案的官方固化层；bundles 段职责=首启入门套装（粗场景兜底，细分场景由 agent 运行时自适应组套）。v0.10.1 需求1 C-3：混合插件样例「回合花销」转正成内置件（session.turn-cost，builtin-ts），按需求默认装，required=20。v0.10.1 需求5：可推荐官方件的 tags 补成「用户会说出口的话」（输入匹配靠它），写后诊断加泛标签「开发」；没指定场景的非必需件按「通用」进所有场景（安装引导、市场场景筛选），主题类（composed-theme）不进任何推荐面，市场「全部」里照常可装可卸。",
+    "comment": "v0.9.7 需求3 C2-①/C3/C4 单一真源：默认安装集（required=19；2026-11-14 实测对齐时为 20，v0.10.0 任务看板随现有任务实现清除后减一）+ 市场精选 + 场景推荐。场景 id 与前端 src/lib/plugin-scenes.ts 共用（programming/office/education/video/data/content）。名单依据用户 2026-11-08 的勾选定案。v0.9.8 需求5（合并版）：tags=能力标签、stars=星级（5=hub 自产 / 4=官方钉版实测通过）——装备档案的官方固化层；bundles 段职责=首启入门套装（粗场景兜底，细分场景由 agent 运行时自适应组套）。v0.10.1 需求1 C-3：混合插件样例「回合花销」转正成内置件（session.turn-cost，builtin-ts），按需求默认装，required=20。v0.10.1 需求5：可推荐官方件的 tags 补成「用户会说出口的话」（输入匹配靠它），写后诊断加泛标签「开发」；没指定场景的非必需件按「通用」进所有场景（安装引导、市场场景筛选），主题类（composed-theme）不进任何推荐面，市场「全部」里照常可装可卸。",
     "scenes": ["programming", "office", "education", "video", "data", "content", "custom"]
   },
   "entries": [

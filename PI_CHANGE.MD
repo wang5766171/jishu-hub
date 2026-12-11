@@ -125,7 +125,7 @@
 
 ### 合并动机（用户指令）
 
-2026-12-07 原话「D6  合并pi1.8.0，算作一个新需求」（逐字留痕在 `docs/v0.10.1/需求7-合并pi上游v1.8.0/00-原始需求.md`）。背景是 v0.10.1 开版核对时登记的决策 D6（合不合、排在哪，三个选项，建议 A「开版后先合并」）；用户定了合并、单独成需求，排序没有另说，按建议的 A 执行——排在需求3（引擎进程防误杀）之前。评估做于 2026-12-06（需求7 `01-合并评估.md`）。
+2026-12-07 原话「D6  合并pi1.8.0，算作一个新需求」。背景是 v0.10.1 开版核对时登记的决策 D6（合不合、排在哪，三个选项，建议 A「开版后先合并」）；用户定了合并、单独成需求，排序没有另说，按建议的 A 执行——排在需求3（引擎进程防误杀）之前。评估做于 2026-12-06（需求7 的合并评估）。
 
 ### 冲突解决（18 处）
 
@@ -147,7 +147,7 @@
 - compaction `thresholdPercent`：`git grep thresholdPercent v1.8.0 -- packages/coding-agent/src` 零命中；`compaction.ts:269` 仍是 `contextTokens > contextWindow - settings.reserveTokens`（绝对值）。
 - jishu 品牌与目录：上游 `package.json` 仍 `.pi` / `bin.pi`，`piConfig` 里没有 `name`。
 - `build-bundle.mjs`（`runtime-deps.json` 清单）+ coding-agent `build` 尾段：上游没有运行时依赖清单机制。
-- 根 `prepare` 安全化、`.gitignore`、fork 文档三份（`docs/development-note.md`、`docs/next-steps.md`、`packages/coding-agent/docs/request-user-input.md`）；内部依赖精确钉 `<版本>-15`（必须）。
+- 根 `prepare` 安全化、`.gitignore`、fork 文档三份（`development-note.md`、`next-steps.md`、`request-user-input.md`）；内部依赖精确钉 `<版本>-15`（必须）。
 
 ### 合并后适配
 
@@ -187,17 +187,17 @@
     - RPC：`get_state` 返回 11 个字段、`get_commands` 27 条、`set_auto_compaction {thresholdPercent: 35}` 和 `{enabled: false}` 都 success，隔离目录 `settings.json` 落盘 `{"compaction": {"thresholdPercent": 35, "enabled": false}}`（自研热推在 1.8.0 的产物里生效），关 stdin 退出码 0。
     - **真实模型一轮**（zhipu / glm-5.3-flash，凭据为临时副本、用完整个临时目录已删并核对）：临时扩展注册工具 `pick_options`，执行时调 `ctx.ui.multiSelect("选几项", ["甲","乙","丙","丁"])`；模型调用工具 → RPC 发出 `extension_ui_request {method: "multiSelect", title, options}` → 回 `"甲\n丙"` → 工具结果「甲,丙」→ 最终回复「已调用 pick_options 工具，返回的原话是：**甲，丙**」；事件序列 `agent_start → turn_start → … → tool_execution_start → extension_ui_request → tool_execution_end → … → agent_end → agent_settled`，`prompt` 响应 `{disposition: "started"}`，退出码 0，stderr 空。**自研 multiSelect 在 1.8.0 上端到端可用。**
 11. **没做的：开发实例界面冒烟。** 原因同 1.7.0 那次第 8 条：改了 `PI_AGENT_VERSION` 之后开发实例一启动就会把新运行时装进真实的 `~/.jishu-agent`。这次直接没起。也没有和 v1.7.0（旧引擎）用同一把尺子做行为对比。
-    - **同日补做（测试包，08:23:56，源码 `c5fffd19`）**：用户原话「打个安装包，我直接安装v0.10.1版本，就不存在冲突了」之后，直接启动正式构建（不安装，隔离的浏览器配置，用完已删）。第一次启动把 `1.8.0-15` 装进真实 `~/.jishu-agent`——08:25:24 启动，每 3 秒读一次 `agent-runtime.json`，第 9 次（约 27 秒）读到 `1.8.0-15`；管理页各页签显示「Jishu Agent 已安装 · 1.8.0-15」、安装引导页「智能体引擎 正常 · v1.8.0-15」。界面冒烟两次相加 14 / 14；真实模型一轮（`conversation --only C1`，当前模型）回车发送、回合 6 秒、回复「收到」。**从这一步起用户机器上的真实引擎目录是 `1.8.0-15`。** 记录在 `docs/v0.10.1/打包记录/2026-12-07-01/`。用户自己安装这个包之后的首启还没看（引擎目录已是 1.8.0-15，装完第一次启动不会再装一遍）。
+    - **同日补做（测试包，08:23:56，源码 `c5fffd19`）**：用户原话「打个安装包，我直接安装v0.10.1版本，就不存在冲突了」之后，直接启动正式构建（不安装，隔离的浏览器配置，用完已删）。第一次启动把 `1.8.0-15` 装进真实 `~/.jishu-agent`——08:25:24 启动，每 3 秒读一次 `agent-runtime.json`，第 9 次（约 27 秒）读到 `1.8.0-15`；管理页各页签显示「Jishu Agent 已安装 · 1.8.0-15」、安装引导页「智能体引擎 正常 · v1.8.0-15」。界面冒烟两次相加 14 / 14；真实模型一轮（`conversation --only C1`，当前模型）回车发送、回合 6 秒、回复「收到」。**从这一步起用户机器上的真实引擎目录是 `1.8.0-15`。** 用户自己安装这个包之后的首启还没看（引擎目录已是 1.8.0-15，装完第一次启动不会再装一遍）。
 
 ## 2026-12-03 | 合并上游 v1.7.0（release_v1.7.0-15）——jishu-hub v0.10.0 需求8
 
 **版本**：上游 `v1.5.0` → `v1.7.0`（经 v1.5.1 / 1.5.2 / 1.6.0 / 1.6.1；1659 commits / 3747 files / +513652 −47992）。按版本规则（§1.3）Pi 版本升至 `1.7.0`、自研尾号保持 `-15`，完整版本 `1.7.0-15`，分支 `release_v1.7.0-15`，合并提交 `1371920de`（父提交：上游 `fb0fe8235`〔Release v1.7.0〕+ 旧 fork 头 `e0bb9db08`）。fork 相对上游的差异：50 文件 / +893 −235。**fork 分支已推送远端**（2026-12-05，用户指令，逐字：「pi你把1.7.0-15 push了即可，mac在后续版本处理，当前版本不用管」；`git push origin release_v1.7.0-15` 之后回读 `git ls-remote`，远端 `refs/heads/release_v1.7.0-15` = `1371920de`，子模块指针远端可达）。
 
-**没带进来的**：2026-11-29 那条记的两处 fork 文档更正（`docs/development-note.md`、`packages/coding-agent/docs/request-user-input.md`）在这次合并里没有保留，两份文档回到上游原样（合并后的 fork 里搜不到那两处更正）；原改动存在主仓 `docs/v0.10.0/收口批/pi-submodule-docs-reverted-20261203.patch`（两个文件的 diff），要恢复从它取。
+**没带进来的**：2026-11-29 那条记的两处 fork 文档更正（`development-note.md`、`request-user-input.md`）在这次合并里没有保留，两份文档回到上游原样（合并后的 fork 里搜不到那两处更正）；原改动的 diff 当时另存过一份补丁（两个文件），要恢复从那份补丁取。
 
 ### 合并动机（用户指令）
 
-2026-12-03 原话「新需求 参考："E:\文件服务器\0-jishu\pi-版本更新梳理-v1.5.0-v1.7.0.md"    完成pi的版本升级」（逐字留痕在 `docs/v0.10.0/需求8-合并pi上游v1.7.0/00-原始需求.md`）。D1 评估先行（同目录 `01-合并评估.md`）：hub 生命线上游未动——`src/modes/rpc/rpc-types.ts` 与 `json-event.ts` 两 tag 零 diff、`AgentSessionEvent` 的 37 个类型名完全一致、hub 用到的启动参数与 `PI_OFFLINE` / `PI_SKIP_VERSION_CHECK` 仍在、bundle 布局与 `scripts/build-coding-agent-bundle.mjs` 未变。
+2026-12-03 原话「新需求 参考："（文件服务器上的版本更新梳理文档）"    完成pi的版本升级」。D1 评估先行：hub 生命线上游未动——`src/modes/rpc/rpc-types.ts` 与 `json-event.ts` 两 tag 零 diff、`AgentSessionEvent` 的 37 个类型名完全一致、hub 用到的启动参数与 `PI_OFFLINE` / `PI_SKIP_VERSION_CHECK` 仍在、bundle 布局与 `scripts/build-coding-agent-bundle.mjs` 未变。
 
 ### 冲突解决（16 处）
 
@@ -262,7 +262,7 @@
 7. **用打包产物直启（内嵌 node + 隔离 `JISHU_CODING_AGENT_DIR`）**：RPC 握手——`get_state` 返回 12 个字段、`get_commands` 27 条、`set_auto_compaction {thresholdPercent: 35}` 后隔离目录 `settings.json` 落盘 `{"thresholdPercent": 35, "enabled": false}`（自研热推在产物里生效）、关 stdin 退出码 0。**真实模型一轮**（zhipu / glm-5.3-flash，凭据为临时副本、已删）：模型调用工具 → RPC 发出 `extension_ui_request {method: "multiSelect", title, options}` → 回 `"甲\n丙"` → 工具结果「甲,丙」→ 最终回复「甲，丙」；事件序列 `agent_start → turn_start → … → tool_execution_start → extension_ui_request → tool_execution_end → … → agent_end → agent_settled`，`prompt` 响应 `{disposition: "started"}`（v1.5.0 同形、hub 在读），会话落盘 8 条，无错误。**自研 multiSelect 在 1.7.0 上端到端可用。**
 8. **没做的：开发实例界面冒烟。** 原因与事故：hub 启动时按 `agent-runtime.json` 的版本判断是否重装运行时，而 `commands/agent_install.rs::install_pi_bundle_from` 的目标目录经 `dirs::home_dir()` 解析——`dirs-sys 0.5.0` 在 Windows 上取 `FOLDERID_Profile` 走系统接口、**不读 `HOME` / `USERPROFILE` 环境变量**，所以没法用环境变量把 agent 目录隔离出来（`JISHU_HUB_HOME` 只隔离 hub 目录，这一点 `pi_extension_import.rs` 里早有注释）。我先用环境变量试了一次：hub 数据目录、配置 / 日志目录、WebView2 确实落到了临时位置，但启动钩子仍对**真实** `~/.jishu-agent` 发起了运行时安装——`backup_managed_pi_runtime` 把真实 `packages` / `node_modules` 挪进 `.runtime-backup-<uuid>`，复制在第一个文件 `bin\node.exe` 因安装版占用失败（os error 32），随即 `restore_managed_pi_runtime` 把两个目录挪回。事后逐项核对：运行时记录仍 `1.5.0-15`（mtime 11-09）、`packages` / `node_modules` / `bin` 均为原日期与原内容（1.7.0 才有的 `lovely-mermaid` 不在、1.5.0 才有的 `grok-mermaid` 在）、无残留备份目录。**真实写入只有一处**：启动时 `ensure_default_tools_config` 重写了 `agent/settings.json`（07:56:50，与安装版每次启动做的同一幂等操作；无改前副本可逐字对比）。开发实例随后被立即停掉。界面冒烟留待新包装上后做，或用户裁决在安装版关闭后于真实环境跑开发实例。
 9. 建议的后续（不在本条范围）：① 给 hub 加 `JISHU_AGENT_DIR` 覆盖（`paths.rs` 单点 + spawn 时透传 `JISHU_CODING_AGENT_DIR` 给 pi），让开发实例能真正隔离——否则每次 pi 升级都会撞上第 8 条；② `pack-pi` 闭包里的 chord / durable / env / evals 与其 peer（esbuild 约 11 MB）在 CLI / RPC 运行路径上无消费者，可再瘦身约 40 MB，需单独评估 `dist/experimental` / `harness/pico3` 的懒加载面；③ 上游测试的模型 id 漂移使 fork 的提交前钩子在纯上游 tag 上过不了，等上游修。
-10. **装包后反馈与修复（2026-12-03 08:25 之后；主仓 hub 侧，不涉及 fork 源码，fork 仍是 `1371920de` / `1.7.0-15`）**。用户装 08:23:33 的包后反馈「会一直提示更新，我点击更新后转圈完后还是会提示。jishu agent应该自动更新pi版本」。根因在 hub：启动钩子先解压 268 MB（十几秒），前端这期间已经把预热池（v0.9.7 需求12，2026-11-11 加）填满 3 个常驻 pi 进程，全跑在 `~/.jishu-agent/bin/node.exe` 上；钩子复制到 `bin\node.exe` 时 Windows 拒绝覆盖运行中的 exe（os error 32）→ 回滚 → 一次性放弃；「一键更新」走同一函数、同样必败，前端还把错误吞了。**这是预热池上线后第一次升 pi**，所以 1.5.0 那次没暴露（第 8 条那次开发实例被安装版挡住是同一种占用）。修复：启动期闸门（预热补池 / 新会话首连等装完再起 pi）、安装前后清空预热池、旧 `bin/node.exe` 改名挪开再放新文件（Windows 允许改名运行中的 exe）、复制重试 3 次、探活在替换窗口内不起进程、有会话在跑时手动安装拒绝并说明原因、横幅显示失败原因。验证：新增单测 10 条（含真实 `pi-runtime.zip` + 真实 node.exe 常驻的安装，10.48 秒装完、装好的 cli 报 `1.7.0-15`）；`cargo test` lib 1087 / 0 / 2 ignored + 集成 9；vitest 1664。**真机首启自动安装要打含修复的新包后才能验**（08:23:33 那版不含修复）。详见 `docs/v0.10.0/需求8-合并pi上游v1.7.0/03` §六。
+10. **装包后反馈与修复（2026-12-03 08:25 之后；主仓 hub 侧，不涉及 fork 源码，fork 仍是 `1371920de` / `1.7.0-15`）**。用户装 08:23:33 的包后反馈「会一直提示更新，我点击更新后转圈完后还是会提示。jishu agent应该自动更新pi版本」。根因在 hub：启动钩子先解压 268 MB（十几秒），前端这期间已经把预热池（v0.9.7 需求12，2026-11-11 加）填满 3 个常驻 pi 进程，全跑在 `~/.jishu-agent/bin/node.exe` 上；钩子复制到 `bin\node.exe` 时 Windows 拒绝覆盖运行中的 exe（os error 32）→ 回滚 → 一次性放弃；「一键更新」走同一函数、同样必败，前端还把错误吞了。**这是预热池上线后第一次升 pi**，所以 1.5.0 那次没暴露（第 8 条那次开发实例被安装版挡住是同一种占用）。修复：启动期闸门（预热补池 / 新会话首连等装完再起 pi）、安装前后清空预热池、旧 `bin/node.exe` 改名挪开再放新文件（Windows 允许改名运行中的 exe）、复制重试 3 次、探活在替换窗口内不起进程、有会话在跑时手动安装拒绝并说明原因、横幅显示失败原因。验证：新增单测 10 条（含真实 `pi-runtime.zip` + 真实 node.exe 常驻的安装，10.48 秒装完、装好的 cli 报 `1.7.0-15`）；`cargo test` lib 1087 / 0 / 2 ignored + 集成 9；vitest 1664。**真机首启自动安装要打含修复的新包后才能验**（08:23:33 那版不含修复）。详见 v0.10.0 需求8 合并记录 §六。
 11. **装包后反馈（二）：引擎启动即退「Unknown provider」（2026-12-03 18:14 之后；主仓 hub 侧打包白名单问题，不涉及 fork 源码，fork 仍是 `1371920de` / `1.7.0-15`）**。用户装 08:56 的包后「智能体引擎在启动期间意外退出（连接中断）」。根因：`scripts/pack-pi.mjs` 的 zip 白名单只收 `packages/coding-agent/dist/**`，没带 `packages/coding-agent/package.json`；**上游 v1.7.0 的 `config.ts` 在启动时用 `findNodePackageDir(__dirname)` 往上找最近的 `package.json` 读 `piConfig`**（v1.5.0 的 bundle 把这份内容内联，v1.7.0 改成运行时读文件）——缺了它就找到仓库根的 `pi-monorepo` 清单，没有 `piConfig`，身份回落成上游默认的 `pi`（配置目录 `.pi`、环境变量 `PI_CODING_AGENT_DIR`），hub 按 `~/.jishu-agent/agent/models.json` 传的 `--provider` 在 `~/.pi/agent` 里不存在。`third_party/pi-bundle` 目录里有这个文件，所以升级时的握手 / 真实模型验证全过——**它们没有在 zip 解压后的副本上跑**。修复（主仓）：① 白名单补 `packages/coding-agent/package.json`；② 新增 `scripts/verify-pi-runtime-zip.mjs`，`pack-pi` 打完 zip 自动把 zip 解到临时目录、用假提供方像 hub 那样拉起 pi（`--list-models` + RPC `get_state`），不过则打包失败；③ hub 的运行时记录带 zip 内容指纹，指纹不同自动重装——已装坏包的机器装新包即自愈。验证：zip 冒烟正（修好的 zip）/ 反（08:56 包里的坏 zip 必须失败）两面都过；Rust 从真实 zip 装到临时目录后假提供方能列出（CF-16）；`cargo test` lib 1089 / 0 / 2 ignored + 集成 9。**教训记进流程：pi 升级的验证对象必须是 `pi-runtime.zip` 解压后的副本，`pi-bundle` 目录只算中间产物。**
 
 ## 2026-11-29 | 主仓清除现有任务实现：hub 侧 pi 扩展联动——pi 保持原版（1.5.0-15）——jishu-hub v0.10.0 需求2 任务指挥台（清除阶段）
@@ -279,8 +279,8 @@
 | 主仓 `resources/extensions/session-context.ts` | 话术措辞 | 注入 system prompt 的那段指引原写「conductor 需要当前会话时…」，去掉已不存在的执行器称呼；注入结构与 `before_agent_start` 返回 `{systemPrompt}` 的机制不变 |
 | 主仓 `pi_rpc_runtime/hub_invoke.rs` | 删 7 个桥接命令 | `runner_update_steps` / `runner_capability_plugins` / `conductor_revise_plan` / `conductor_dispatch_to_node` / `runner_load_task_state` / `orchestrator_validate_proposal` / `orchestrator_start_run_from_revision`；保留 `composed_plugin_pipeline` / `plugin_preview_html` / `plugin_invoke`。桥接协议本身（保留标题前缀 `\x00hub_invoke:` + `extension_ui_response` 回写）不变 |
 | 主仓 `pi_rpc_runtime/normalize.rs`、`protocol.rs` | 删 conductor 阶段标记解析 | 实时流里 `message_start(role=custom, customType=jishu-conductor:phase-enter:*)` → `PhaseDivider`、`setStatus(statusKey=jishu-conductor-phase)` → `PhaseDivider` 两条解析删除（发射方 conductor 扩展 v0.9.7 已下线，属残留）。`PhaseDivider` 事件保留给上下文压缩分隔线 |
-| fork `docs/development-note.md` | 更正 | §八「分发机制」里指向主仓 `task_plan::ensure_request_user_input_extension` 的函数已不存在（`task_plan` 模块拆解）：改为说明该自研扩展已在主仓下线、现由 `extension_deploy::retire_request_user_input_extension` 做反向清理；新增 §九 补记 |
-| fork `packages/coding-agent/docs/request-user-input.md` | 更正 | 顶部更新块同上：去掉失效函数名，补 2026-11-29 补记 |
+| fork `development-note.md` | 更正 | §八「分发机制」里指向主仓 `task_plan::ensure_request_user_input_extension` 的函数已不存在（`task_plan` 模块拆解）：改为说明该自研扩展已在主仓下线、现由 `extension_deploy::retire_request_user_input_extension` 做反向清理；新增 §九 补记 |
+| fork `request-user-input.md` | 更正 | 顶部更新块同上：去掉失效函数名，补 2026-11-29 补记 |
 
 **不动的用户数据**（不在回收面，原地保留）：会话 JSONL 里执行器写入的自定义条目（`customType: jishu-task-runner`）、项目下 `.jishu-hub/tasks/`、hub 数据目录里的任务库与运行记录、`settings.json` 里早已无作用的全局键 `taskNoAsk`。
 
@@ -300,7 +300,7 @@
 
 ### 合并动机（用户指令）
 
-2026-11-08「现在就合并pi」。开版 D1 评估先行（docs/v0.9.7/pi上游v1.5.0-D1评估.md）：hub 生命线（`src/modes/rpc/` 4 文件、CLI spawn、bundle 布局、32 事件集、execute 五参签名、compaction 语义）上游**零 diff**；两处 fork 保留项（multiSelect/thresholdPercent）均未被上游覆盖，**无退役项**；冲突面收敛一处真冲突。评估结论「先合并再做需求1 打包」获用户采纳。
+2026-11-08「现在就合并pi」。开版 D1 评估先行（合并评估见该版本的合并记录）：hub 生命线（`src/modes/rpc/` 4 文件、CLI spawn、bundle 布局、32 事件集、execute 五参签名、compaction 语义）上游**零 diff**；两处 fork 保留项（multiSelect/thresholdPercent）均未被上游覆盖，**无退役项**；冲突面收敛一处真冲突。评估结论「先合并再做需求1 打包」获用户采纳。
 
 ### 冲突解决（16 文件）
 
@@ -368,7 +368,7 @@
 
 ### 合并动机（用户指令）
 
-v0.9.6 需求 5「合并最新版本pi」。D1 评估（docs/v0.9.6/需求5/01）先行并裁决**排在需求 6 修复之后**：上游未修 LLM stall/ack 语义域（rpc-mode/session-manager/cli 零变更），hub 侧修复不白做且后合并冲突面小。
+v0.9.6 需求 5「合并最新版本pi」。D1 评估先行并裁决**排在需求 6 修复之后**：上游未修 LLM stall/ack 语义域（rpc-mode/session-manager/cli 零变更），hub 侧修复不白做且后合并冲突面小。
 
 ### 上游重点变更（与自研面交互，D1 七领域）
 
@@ -416,7 +416,7 @@ v0.9.6 需求 5「合并最新版本pi」。D1 评估（docs/v0.9.6/需求5/01�
 
 - `src-tauri/src/agent/jishu_self/mod.rs`：`PI_AGENT_VERSION` 1.1.0-13 → **1.4.0-13**。
 - `.gitmodules`：branch → `release_v1.4.0-13`；submodule 指针随本次提交。
-- 文档：docs/v0.9.6/需求5-合并pi上游v1.4.0/（01 D1 评估含本合并记录回写）。
+- 文档：D1 评估含本合并记录回写。
 
 ## 2026-10-08 | 合并上游 v1.1.0（release_v1.1.0-13）——jishu-hub v0.9.5 需求 11
 
@@ -894,12 +894,12 @@ return createProvider<"anthropic-messages" | "openai-completions" | "openai-resp
 | 模块 | 改动说明 |
 |------|---------|
 | `.pi/extensions/request-user-input.ts`（**删除**） | 扩展源移交主仓纳管，本仓库不再持有；`main.ts` 仍保持上游原样，无引用残留 |
-| `docs/development-note.md`（修改） | 修正 `~/.pi/agent/extensions/` 笔误为 `~/.jishu-agent/extensions/`；新增「八、扩展源移交主仓纳管」节 |
-| `packages/coding-agent/docs/request-user-input.md`（修改） | 顶部加迁移声明框；多处 `~/.pi/agent/` 笔误修正为 `~/.jishu-agent/` |
+| `development-note.md`（修改） | 修正 `~/.pi/agent/extensions/` 笔误为 `~/.jishu-agent/extensions/`；新增「八、扩展源移交主仓纳管」节 |
+| `request-user-input.md`（修改） | 顶部加迁移声明框；多处 `~/.pi/agent/` 笔误修正为 `~/.jishu-agent/` |
 
 **主仓对应改动**（jishu-hub，本次同步落地）：
-- `src-tauri/resources/extensions/request-user-input.ts`（**新增**）：扩展源，内容平移自本仓库原文件；编译期 `include_str!` 嵌入。
-- `src-tauri/src/task_plan.rs`：抽 `deploy_extension_file` / `register_extension_in_settings` 共享辅助（conductor 与新函数复用）；`ensure_conductor_extension` 迁移到辅助并修复「settings.json 不存在则静默跳过注册」隐患；新增 `ensure_request_user_input_extension`。
+- `src-tauri/resources/extensions/request-user-input.ts`（**新增**；已随旧任务实现删除）：扩展源，内容平移自本仓库原文件；编译期 `include_str!` 嵌入。
+- `src-tauri/src/task_plan.rs`（已随旧任务实现删除）：抽 `deploy_extension_file` / `register_extension_in_settings` 共享辅助（conductor 与新函数复用）；`ensure_conductor_extension` 迁移到辅助并修复「settings.json 不存在则静默跳过注册」隐患；新增 `ensure_request_user_input_extension`。
 - `src-tauri/src/lib.rs`：setup hook 调用 `ensure_request_user_input_extension`。
 
 **设计依据**：pi fork 的 agent 目录为 `~/.jishu-agent`（环境变量 `PI_CODING_AGENT_DIR`，`config.ts` 的 `getAgentDir`）；`settings.json` 的 `extensions` 数组路径相对 `agentDir` 解析（`package-manager.ts:resolve`）。即便 settings 注册失败，pi 也会自动发现并加载 `~/.jishu-agent/extensions/` 下文件（`addAutoDiscoveredResources`）——双重加载兜底。扩展 `.ts` 的 import（`@earendil-works/pi-coding-agent`、`typebox`）由 pi loader 的虚拟模块解析，与磁盘位置无关，搬到主仓后无需改动。
@@ -916,10 +916,10 @@ return createProvider<"anthropic-messages" | "openai-completions" | "openai-resp
 
 | 模块（主仓） | 改动说明 |
 |------|---------|
-| `src-tauri/resources/extensions/jishu-task-conductor.ts`（**新增**） | Pi 扩展，驱动三阶段工作流。核心机制：`registerCommand("jishu-task")` 启动命令；`registerTool("lock_requirement")` / `registerTool("commit_plan")` 结构化提交工具；`on("before_agent_start")` 按 (domain, phase) 注入 skill pack 方法论；`on("context")` 过滤旧阶段注入；`on("agent_end")` + `ctx.ui.select` 人工关卡（Hub 通过 `extension_ui_request` → `InteractionRequest` 渲染弹窗）；`on("tool_call")` 白名单兜底拦截；`on("session_start")` + `appendEntry` 断点恢复。`on("turn_end")` 检测 `stopReason === "aborted"` 避免用户停止后 `agent_end` 阻塞 Pi。 |
+| `src-tauri/resources/extensions/jishu-task-conductor.ts`（**新增**；已随旧任务实现删除） | Pi 扩展，驱动三阶段工作流。核心机制：`registerCommand("jishu-task")` 启动命令；`registerTool("lock_requirement")` / `registerTool("commit_plan")` 结构化提交工具；`on("before_agent_start")` 按 (domain, phase) 注入 skill pack 方法论；`on("context")` 过滤旧阶段注入；`on("agent_end")` + `ctx.ui.select` 人工关卡（Hub 通过 `extension_ui_request` → `InteractionRequest` 渲染弹窗）；`on("tool_call")` 白名单兜底拦截；`on("session_start")` + `appendEntry` 断点恢复。`on("turn_end")` 检测 `stopReason === "aborted"` 避免用户停止后 `agent_end` 阻塞 Pi。 |
 | `src-tauri/resources/task-plan/jishu-conductor-dev/`（**新增**） | dev 领域 skill pack（discuss / plan / execute 三阶段方法论 markdown），被 Conductor 按 phase 注入。 |
 | `src-tauri/src/agent/mod.rs` | `ResolvedSessionPromptInjection::apply()` 新增 slash command 旁路：消息以 `/` 开头时跳过 `<jishu-runtime-context>` 注入。**根因**：Pi 的命令分发器仅在消息首字符为 `/` 时触发（`agent-session.ts:1005`），Hub 的 runtime context 注入把 `<jishu-runtime-context>...` 放在消息前面，导致 `/jishu-task` 被当普通文本而非 Pi 命令。 |
-| `src-tauri/src/task_plan.rs` | 新增 `ensure_conductor_extension()`：Hub setup hook 调用，自动将扩展 .ts + skill pack 写入 `~/.jishu-agent/`，幂等注册 `settings.json` extensions，删除旧 `jishu-task-planner` skill（避免 agent 读旧 skill 干扰）。 |
+| `src-tauri/src/task_plan.rs`（已随旧任务实现删除） | 新增 `ensure_conductor_extension()`：Hub setup hook 调用，自动将扩展 .ts + skill pack 写入 `~/.jishu-agent/`，幂等注册 `settings.json` extensions，删除旧 `jishu-task-planner` skill（避免 agent 读旧 skill 干扰）。 |
 | `src-tauri/src/lib.rs` | setup hook 调用 `ensure_conductor_extension()`；注释 `install_builtin_skill("jishu-task-planner")`（旧 skill 被 Conductor 取代）。 |
 
 **设计依据**：

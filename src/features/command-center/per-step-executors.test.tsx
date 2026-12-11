@@ -2,8 +2,8 @@
  * v0.10.1 需求4「任务指挥台优化完善」的前端单测：按步骤指定执行智能体（S4–S7、决策清单 E25–E30）、
  * 动作块还没写完时的占位（L2）、出方案没拿到方案时的状态行与「需要你处理」里的那张卡（L3 / L4）。
  *
- * 对应清单：docs/v0.10.1/需求4-任务指挥台优化完善/批次/批次01-实施/测试/测试清单.md 的 B01-CU-1 / CU-2
- * 和界面用例 B01-CG-5 ~ CG-10 的组件层。新建任务表单（B01-CG-5）在 pages/command-center-executor-mode.test.tsx。
+ * 用例编号沿用的是需求4 批次01 测试清单的编号：组件层盖 B01-CU-1 / CU-2 和界面用例 B01-CG-5 ~ CG-10
+ * 的组件层。新建任务表单（B01-CG-5）在 pages/command-center-executor-mode.test.tsx。
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

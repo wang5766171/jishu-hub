@@ -5,7 +5,7 @@ import type { DockSlot } from "../shell/dock-layout";
 export type { DockSlot };
 
 /**
- * 会话能力插件契约（v0.9.2 需求1，架构详见 docs/v0.9.2/需求1.../05）。
+ * 会话能力插件契约（v0.9.2 需求1，三大纪律是它的架构演进接缝）。
  *
  * 三大纪律（演进接缝，05 §5）：
  * 1. 插件只经 `SessionKernelContext` 取数/发命令，禁止 import 内核与页面模块

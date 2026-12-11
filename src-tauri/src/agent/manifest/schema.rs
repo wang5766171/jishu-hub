@@ -1,7 +1,7 @@
 //! Manifest schema（schema = 1）的 serde 类型与校验。
 //!
 //! 校验全部在加载期完成（fail loud 但局部——单文件拒绝不拖垮启动），
-//! 运行期零 panic。字段与 `docs/v0.8.1/需求1-微内核架构二期/02` §2.1 一一对应。
+//! 运行期零 panic。本文件即清单 schema 的字段定义处。
 
 use serde::{Deserialize, Serialize};
 
