@@ -508,7 +508,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
   });
 
   it("lead_no_plan（这一轮结束了却没交方案）：不算出方案失败——状态行照记录说、等人接话；不进「需要你处理」", () => {
-    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试";
+    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
     const waiting = makeDetail({
       task: makeTask({ status: "pending" }),
       steps: [],
@@ -525,7 +525,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
     expect(planStatusOf({ ...waiting, task: makeTask({ status: "cancelled" }) })).toBeNull();
     expect(planStatusOf({ ...waiting, task: makeTask({ status: "done" }) })).toBeNull();
     // 点了停止的那一句（人点的，任务还是「待分派」）：照写。
-    const stoppedText = "你点了停止，这一轮没有出方案。到会话页签接着说，或在看板上重试";
+    const stoppedText = "你点了停止，这一轮没有出方案。到会话页签接着说";
     expect(
       planStatusOf(makeDetail({
         task: makeTask({ status: "pending" }),
@@ -536,7 +536,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
   });
 
   it("lead_no_plan 与「没拿到」并存：时间线上谁最新听谁的", () => {
-    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试";
+    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
     // lead_no_plan 更新：写它（waiting_user），不写更早的失败。
     const waiting = makeDetail({
       task: makeTask({ status: "pending" }),
@@ -560,7 +560,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
   });
 
   it("状态行：lead_no_plan 那笔没有「在动」的标记（不是在重试，是在等人）", () => {
-    const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "你点了停止，这一轮没有出方案。到会话页签接着说，或在看板上重试" }} />);
+    const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "你点了停止，这一轮没有出方案。到会话页签接着说" }} />);
     expect(waiting.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
     expect(waiting.container.querySelector("[data-plan-status-text]")).toHaveTextContent("你点了停止");
     expect(waiting.container.querySelector(".animate-spin")).toBeNull();

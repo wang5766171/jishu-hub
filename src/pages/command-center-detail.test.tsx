@@ -778,7 +778,7 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
 // 「分派者正在拆分步骤，方案出来后会立即执行」。
 describe("任务详情：这一轮没交方案（lead_no_plan）的看板提示", () => {
   it("照记录上的话说，不写「正在拆分步骤」；没有这种记录时照旧", async () => {
-    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试";
+    const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
     const pendingTask = makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 });
     installBackend(invokeMock, {
       tasks: [pendingTask],
@@ -802,7 +802,7 @@ describe("任务详情：这一轮没交方案（lead_no_plan）的看板提示"
 // 「正在拆分步骤」；这一轮结束（新的 lead_no_plan / 方案落地）自然更新。会话号还没读到按「不在输出」
 // 处理（不把那句藏掉）。流状态用模块级的 streamStore：主智能体的流不依赖会话页签里的组件挂载。
 describe("任务详情：waiting_user 的那一句让着正在输出的主智能体", () => {
-  const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试";
+  const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
 
   function pendingDetail(): TaskDetail {
     return makeDetail({

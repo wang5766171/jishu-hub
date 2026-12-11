@@ -383,7 +383,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                 {shownGroups.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     {/* 这一轮结束了却没交方案（lead_no_plan）：照记录上的话说——主智能体可能在等用户
-                        到会话页签接着说，或在看板上重试，不能一直写「正在拆分步骤」（出方案改成一段，v0.10.1）。
+                        到会话页签接着说，不能一直写「正在拆分步骤」（出方案改成一段，v0.10.1）。
                         它正在回答用户接着说的话时不写：回到「正在拆分步骤」，等这一轮结束自然更新。 */}
                     {planLineStatus?.kind === "waiting_user"
                       ? planLineStatus.text
