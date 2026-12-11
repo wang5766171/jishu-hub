@@ -167,7 +167,7 @@ function exactCase(t) {
  * 指向的章节还在不在、标题对不对——章节一改号、一改名，写着旧说法的地方就在这里报出来。
  * 只认同一行里、离文档名不远的引用；没写是哪份文档的 `§12.1` 判不了，不报。
  */
-const SECTION_REF = /§\s*(\d+(?:\.\d+)*)[.．、]?\s*(?:([^\s（(）)「」][^」”"）)；;。，、\n「]{0,40})([」”"]))?/g;
+const SECTION_REF = /§\s*(\d+(?:\.\d+)*)[.．]?\s*(?:([^\s（(）)「」§][^」”"）)；;。，、\n「]{0,40})([」”"]))?/g;
 /** 紧挨着章节引用的文档名：文档名、可选的「的」、章节号，中间只有空白和引号。 */
 const DOC_BEFORE_SECTION = /([A-Za-z0-9_.\-\u4e00-\u9fff/]+\.(?:md|MD))`?[\s`]*(?:的)?[\s`]*[「“"']?(?=\s*§\s*\d)/g;
 const TITLE_REF = /([A-Za-z0-9_.\-\u4e00-\u9fff/]+\.(?:md|MD))`?\s*(?:的)?\s*「([^「」§]{2,30})」/g;
@@ -234,10 +234,14 @@ function sectionRefs(text, file) {
       out.push({ kind: "章节不存在", token: `${doc}「${stated}」`, reason: `${target} 里没有叫这个名字的章节` });
     }
   };
+  let carried = null; // 上一处章节引用归的文档：后面用顿号并列的「§5.2、§9」归同一份
+  let carriedEnd = -1;
   for (const m of text.matchAll(SECTION_REF)) {
     // 标题只在写成「§12.1 提交前验证门」这种带收引号的形态时才比对；「§4 能力位」这类只借章节号点一下主题的写法不比
     const stated = m[3] ? m[2] : "";
-    const doc = docBefore(m.index, DOC_BEFORE_SECTION) ?? self;
+    const doc = docBefore(m.index, DOC_BEFORE_SECTION) ?? (carried && /^[、，,和与/／\s]*$/.test(text.slice(carriedEnd, m.index)) ? carried : self);
+    carried = doc;
+    carriedEnd = m.index + m[0].length;
     if (doc) check(doc, m[1], stated);
   }
   for (const m of text.matchAll(TITLE_REF)) {

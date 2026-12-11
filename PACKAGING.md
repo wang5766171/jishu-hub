@@ -109,6 +109,38 @@ node scripts/check-installer.mjs --build-log <构建日志> --must-contain "<这
 
 ---
 
+## 5. 发版脚本（仓库自带）
+
+发版流程里的机械检查与 Gitee 操作已落成仓库脚本：Node ESM、零依赖，node ≥ 18，在仓库根目录执行；用法、参数与退出码以各脚本文件头注释为准。
+
+| 脚本 | 用途 |
+|---|---|
+| `scripts/check-version.mjs` | 版本号 6 处核验（package.json、package-lock.json 两处、Cargo.toml、Cargo.lock、tauri.conf.json）；`--fix X.Y.Z` 自动补齐 package-lock 的两处 |
+| `scripts/release-preflight.mjs` | 发版预检：工作区、分支形态、tag 冲突、提交数、tsc -b、产物新鲜度三方比对 |
+| `scripts/create-gitee-release.mjs` | 创建 Gitee release（中文正文防乱码，`--dry-run` 本地自检） |
+| `scripts/upload-gitee-asset.mjs` | 上传 Gitee release 附件（size 字节级比对） |
+
+Gitee 令牌只显示 `token_len`，不回显。给脚本传路径一律用正斜杠（Git Bash 下反斜杠路径传参会被吃）。
+
+---
+
+## 6. 发版常见坑
+
+每条按「现象 → 原因 → 做法」；指到的脚本都在 `scripts/` 下。
+
+| 现象 | 原因 | 做法 |
+|---|---|---|
+| 版本号六处里还有旧的——最常漏 `package-lock.json` 结构上头两处 `"version"` 行（根字段与 `packages[""]` 块） | `npm install` 不主动同步这两处，几乎每版漏改 | 发版前必跑 `node scripts/check-version.mjs`；漏了用 `--fix X.Y.Z` 补齐并单独提交 |
+| `src-tauri/Cargo.toml` / `Cargo.lock` 还是旧版本号 | 同样每版漏过 | 同一脚本核验；Cargo.toml 人工改后可用 `cargo update -p jishu-hub` 重生成 Cargo.lock |
+| `tsc --noEmit` 全绿，问题上线后才现形 | 根 `tsconfig.json` 是 solution 引用式（`files: []`），裸 `--noEmit` 不检查任何项目 | 必须 `npx tsc -b`（`scripts/release-preflight.mjs` 内置） |
+| 安装包不含最新代码就发了出去 | 构建早于最后提交，或构建后又有源码改动 | `scripts/release-preflight.mjs` 做「产物时间 / 最后提交 / 有内容变化的源码」三方比对，报「需重建」就重建 |
+| push 推错远端或推不出去 | gitee 远程曾被误改 | 每次推送前 `git remote -v` 核对：`gitee` 指 gitee.com/wangzwa/jishu-hub，`origin` 指 github.com/wang5766171/jishu-hub |
+| Gitee release 中文正文乱码 | `curl -d` 直接发 UTF-8 表单会乱码 | 用 `scripts/create-gitee-release.mjs`（内部经 URLSearchParams 编码），创建后按响应回读校验正文与标题 |
+| `git auto-gc` 时报 broken link | 仓库存在损坏对象 | `git fsck` 定位损坏对象所属分支 → 删分支 → `git reflog expire --expire=now --all && git gc --prune=now`（不可逆——先以 `git rev-list --objects <refs>` 与损坏集求交，确认发布路径可用再动手） |
+| dev 环境验证通过的 CSP 类缺陷，装成生产包才现形 | 生产包的 CSP（`script-src 'self'`）禁内联脚本，dev 环境不受同样的限制 | 需要注入界面的脚本走同源静态资源文件，不写内联；CSP 相关改动以安装包上的验证为准 |
+
+---
+
 ## 附录：关于 jishu CLI
 
 通过 Tauri Sidecar 机制注入由 Rust 编写的 `jishu` 全局命令行程序，安装时自动加入用户 PATH。用户安装后终端可直接调用 `jishu` 命令行。
