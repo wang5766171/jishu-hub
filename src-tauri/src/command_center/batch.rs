@@ -118,7 +118,7 @@ impl CommandCenterService {
         self.supersede_stale_plan_turn(task_id).await;
         let batch_no = begun.batch.no;
         self.clone()
-            .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no })
+            .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no }, None)
             .await
             .map(|_| ())
     }

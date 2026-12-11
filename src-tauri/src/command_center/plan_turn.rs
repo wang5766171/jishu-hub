@@ -114,7 +114,7 @@ impl CommandCenterService {
         self.emit_event(&written);
         self.supersede_stale_plan_turn(&task.id).await;
         self.clone()
-            .run_dispatch(task.id.clone(), DispatchJob::Initial)
+            .run_dispatch(task.id.clone(), DispatchJob::Initial, None)
             .await
     }
 

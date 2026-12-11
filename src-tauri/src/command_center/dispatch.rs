@@ -28,11 +28,15 @@ impl CommandCenterService {
     /// 请分派者出方案并落地。三种来路（[`DispatchJob`]）共用同一个重试循环：方案无效时
     /// 带着纠正说明重出，最多 [`MAX_PLAN_TRIES`] 次；超时不重试（那一轮还在跑）；上一轮还没收场不重试
     /// （这一轮根本没发出去，再试也发不出去）。
+    /// `initial_corrective`（v0.10.1「出方案改成一段」第二段 1）：手里**已经知道**的方案问题
+    /// （主智能体在对话里交来的方案没过校验）——第一张考卷就带着它，不用先空着问一遍。
+    /// 其余调用方传 `None`，行为不变。
     /// 安排下一批专属的方案落地与放弃收场在 `batch.rs`。
     pub(super) async fn run_dispatch(
         self: Arc<Self>,
         task_id: String,
         job: DispatchJob,
+        initial_corrective: Option<String>,
     ) -> Result<Task, String> {
         // 整段拿着发言权：读现状 → 问（可能重试几次）→ 方案入库。排在后面的话（用户说话 /
         // 处置）要等方案落了地才发得出去，看到的才是新方案。
@@ -87,7 +91,7 @@ impl CommandCenterService {
                     .ok_or_else(|| format!("第 {no} 批的安排已经撤回"))?,
             ),
         };
-        let mut corrective: Option<String> = None;
+        let mut corrective: Option<String> = initial_corrective;
         let mut last_error = String::new();
         let mut plan: Option<(Vec<PlannedStep>, String)> = None;
         let mut attempts = 0;

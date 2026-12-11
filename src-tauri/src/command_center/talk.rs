@@ -27,6 +27,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::engine::step_event;
+use super::launcher::Role;
 use super::model::*;
 use super::service::CommandCenterService;
 use crate::session::{ContentBlock, Message};
@@ -78,6 +79,17 @@ pub(crate) const ACTION_BLOCK_LANGUAGE: &str = "jishu-action";
 
 /// 主智能体用来交动作的工具名（随包扩展 `jishu-lead-action.ts` 注册；v0.10.0 需求2 装包后，`00` §24.6）。
 pub(crate) const LEAD_ACTION_TOOL: &str = "jishu_action";
+
+/// 「方案落地了」的回执标记（v0.10.1「出方案改成一段」第二段 0(b)）：对话里交上来的完整方案
+/// 落地后，回执由它拼出来（[`CommandCenterService::land_handed_plan_tool`]）。读会话时靠它认出
+/// 「这次工具调用交的方案真的落了地」——旧版随包扩展没把调用号带给引擎（`handed` 只有
+/// `{"kind":"tool"}`），卡片位置靠回执找那次调用，不能靠参数猜。
+pub(crate) const PLAN_HANDED_MARK: &str = "方案落地了";
+
+/// 这一轮结束了、方案却没交上来时记的时间线事件（v0.10.1 第二段 3，E241）。只对「还没有方案」的
+/// 任务、正常结束没交方案 / 人点了停止两种情形。不算出方案失败——前端「需要你处理」的判定
+/// （`planFailureOf`）只认 `dispatch_gave_up` / `talk_action_failed`，别混进来。
+pub(crate) const LEAD_NO_PLAN_EVENT: &str = "lead_no_plan";
 
 /// 执行者用来上报步骤结果的工具名（随包扩展 `jishu-step-result.ts` 注册；2026-12-10 第四个测试包反馈
 /// 第 5 条：只有内置 jishu agent 用工具上报，其它智能体照旧明文写 STEP_RESULT 行）。
@@ -703,11 +715,13 @@ fn has_visible_text(message: &Message) -> bool {
 /// ```jishu-action 代码块（内容就是调用参数理过之后的样子）——工具卡原样留着只是一段参数 JSON。
 /// `handed` 是引擎收下了的调用号（[`accepted_lead_tool_calls`]，在这之前整体认好的）：只有这些调用换小条，
 /// 它们的结果那条消息在这里一并收走。引擎没收下的调用不动（参数校验没过、会话不对、动作认不出——留着工具卡
-/// 让人看得到）。
+/// 让人看得到）。`no_note` 里的调用**不**换小条（v0.10.1 第二段 4：交方案的那次调用，卡片就跟在后面，
+/// 再画一条带着整份方案 JSON 的小条是重复的），它的结果条照旧收走。
 /// 返回 `None` = 这条消息收空了，整条不出。
 fn tidy_lead_reply(
     message: Message,
     handed: &std::collections::HashSet<String>,
+    no_note: &std::collections::HashSet<String>,
 ) -> Option<Message> {
     match message.role.as_str() {
         "assistant" => {
@@ -715,7 +729,9 @@ fn tidy_lead_reply(
             for block in message.content {
                 match block {
                     ContentBlock::ToolUse { id, name, input, .. }
-                        if name == LEAD_ACTION_TOOL && handed.contains(&id) =>
+                        if name == LEAD_ACTION_TOOL
+                            && handed.contains(&id)
+                            && !no_note.contains(&id) =>
                     {
                         let action = normalize_lead_tool_action(&input);
                         content.push(ContentBlock::Text {
@@ -800,6 +816,215 @@ fn tool_result_text(content: &serde_json::Value) -> String {
     }
 }
 
+/// 「方案真的从这次调用交上来并落了地」的调用号：回执以 [`LEAD_ACTION_ACCEPTED`] 开头、又带着
+/// [`PLAN_HANDED_MARK`] 的那几次（v0.10.1 第二段 0(b)）。旧版随包扩展没把调用号带给引擎
+/// （`plan_adopted` 记录的 `handed` 只有 `{"kind":"tool"}`），读会话时靠它找卡片跟在哪个调用后面
+/// ——认回执，不靠参数猜。
+fn plan_handed_tool_calls(messages: &[Message]) -> std::collections::HashSet<String> {
+    let calls: std::collections::HashSet<&str> = messages
+        .iter()
+        .filter(|message| message.role == "assistant")
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::ToolUse { id, name, .. } if name == LEAD_ACTION_TOOL => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    messages
+        .iter()
+        .filter(|message| message.role == "user")
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult { tool_use_id, content, .. }
+                if calls.contains(tool_use_id.as_str()) =>
+            {
+                let receipt = tool_result_text(content);
+                (receipt.starts_with(LEAD_ACTION_ACCEPTED) && receipt.contains(PLAN_HANDED_MARK))
+                    .then(|| tool_use_id.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 最新一版落了地的方案折成的卡片文字（```jishu-plan 代码块，`latest: true`；读会话的两种放法
+/// ——考卷那一轮里替换回复、对话里紧跟交方案的消息——用的都是这一份）。
+fn plan_card_text(
+    adopted: &[serde_json::Value],
+    latest_adopted: Option<usize>,
+) -> Option<String> {
+    let mut card = latest_adopted.and_then(|index| adopted.get(index).cloned())?;
+    if let Some(fields) = card.as_object_mut() {
+        fields.insert("latest".into(), serde_json::Value::Bool(true));
+    }
+    Some(format!("```{PLAN_CARD_LANGUAGE}\n{card}\n```"))
+}
+
+/// 卡片自成一条消息（紧跟在交方案的那条消息后面，v0.10.1 第二段 4）。
+fn plan_card_message(
+    adopted: &[serde_json::Value],
+    latest_adopted: Option<usize>,
+) -> Option<Message> {
+    plan_card_text(adopted, latest_adopted).map(|text| Message {
+        role: "assistant".into(),
+        content: vec![ContentBlock::Text {
+            text,
+            tool_ids: Vec::new(),
+        }],
+        timestamp: None,
+        unsent: None,
+    })
+}
+
+/// 这条助手消息是不是带着最新一版落了地的方案：文字直接是方案 JSON（[`is_latest_plan`] 判法），
+/// 或者动作块里的 steps 和落地那版对得上（v0.10.1 第二段 4，`handed.kind == "text"` 的卡片锚点）。
+fn carries_latest_plan(
+    message: &Message,
+    is_latest_plan: &dyn Fn(&str) -> bool,
+    latest_plan: Option<&super::prompts::PlanDoc>,
+) -> bool {
+    let Some(doc) = latest_plan else {
+        return false;
+    };
+    message.role == "assistant"
+        && message.content.iter().any(|block| match block {
+            ContentBlock::Text { text, .. } => {
+                is_latest_plan(text) || latest_plan_action_block_range(text, doc).is_some()
+            }
+            _ => false,
+        })
+}
+
+/// 动作块里是不是一份「和落地那版对得上」的 plan（steps 一致就认——标题、验收标准不参与）。
+fn action_block_carries_plan(inner: &str, doc: &super::prompts::PlanDoc) -> bool {
+    matches!(
+        serde_json::from_str::<super::prompts::PlanDoc>(inner),
+        Ok(handed) if !handed.steps.is_empty() && handed.steps == doc.steps
+    )
+}
+
+/// 回复文字里带没带「和落地那版对得上」的 plan 动作块；有就返回它的绝对位置（整段围栏，含收尾）。
+/// 切片和 [`read_action_blocks`] 同一套，别在这里另起一套。
+fn latest_plan_action_block_range(
+    text: &str,
+    doc: &super::prompts::PlanDoc,
+) -> Option<std::ops::Range<usize>> {
+    let mut consumed = 0usize;
+    loop {
+        let rest = &text[consumed..];
+        let start = rest.find("```")?;
+        let open = fence_run_len(&rest[start..]);
+        let after = &rest[start + open..];
+        let (lang, body) = after.split_once('\n').unwrap_or((after, ""));
+        let (inner, tail_abs) = match after.find("```") {
+            Some(end) => (
+                body[..end.saturating_sub(lang.len() + 1)].trim(),
+                consumed + start + open + end + fence_run_len(&after[end..]),
+            ),
+            // 没有收尾的围栏：写到结尾就停了。
+            None => (body.trim(), text.len()),
+        };
+        if lang.trim() == ACTION_BLOCK_LANGUAGE && action_block_carries_plan(inner, doc) {
+            return Some(consumed + start..tail_abs);
+        }
+        consumed = tail_abs.max(consumed + start + open);
+    }
+}
+
+/// 把「内容就是这份落地方案」的 JSON 从回复文字里摘掉（写给用户看的话照留，v0.10.1 第二段 4）。
+fn strip_latest_plan_json(text: &str, doc: &super::prompts::PlanDoc) -> String {
+    let mut search_from = 0usize;
+    while let Some(rel) = text[search_from..].find('{') {
+        let start = search_from + rel;
+        let Some(object) = super::prompts::extract_json_object(&text[start..]) else {
+            search_from = start + 1;
+            continue;
+        };
+        let end = start + object.len();
+        if matches!(
+            serde_json::from_str::<super::prompts::PlanDoc>(object),
+            Ok(parsed) if &parsed == doc
+        ) {
+            return collapse_blank_lines(&format!("{}{}", &text[..start], &text[end..]));
+        }
+        search_from = end;
+    }
+    text.to_string()
+}
+
+/// 把「和落地那版对得上」的 plan 动作块从回复文字里摘掉（写给用户看的话照留）。
+fn strip_latest_plan_action_block(text: &str, doc: &super::prompts::PlanDoc) -> String {
+    let mut out = String::new();
+    let mut consumed = 0usize;
+    loop {
+        let rest = &text[consumed..];
+        let Some(range) = latest_plan_action_block_range(rest, doc) else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..range.start]);
+        consumed += range.end;
+    }
+    collapse_blank_lines(&out)
+}
+
+/// 摘掉一段之后把三连以上的换行收拢成两连（前后的话别隔出一整段空白），首尾空白收掉。
+fn collapse_blank_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut newlines = 0usize;
+    for ch in text.chars() {
+        if ch == '\n' {
+            newlines += 1;
+            continue;
+        }
+        if newlines > 0 {
+            for _ in 0..newlines.min(2) {
+                out.push('\n');
+            }
+            newlines = 0;
+        }
+        out.push(ch);
+    }
+    for _ in 0..newlines.min(2) {
+        out.push('\n');
+    }
+    out.trim().to_string()
+}
+
+/// 文字交来的方案（v0.10.1 第二段 4）：这条消息里的方案 JSON / 带方案的 plan 动作块不给人看
+/// （卡片紧跟在这条消息后面），写给用户看的话照留。整条收空了返回 `None`（卡片顶上它的位置）。
+fn strip_handed_plan_message(
+    message: Message,
+    latest_plan: Option<&super::prompts::PlanDoc>,
+    is_latest_plan: &dyn Fn(&str) -> bool,
+) -> Option<Message> {
+    let Some(doc) = latest_plan else {
+        return Some(message);
+    };
+    if message.role != "assistant" {
+        return Some(message);
+    }
+    let mut content = Vec::with_capacity(message.content.len());
+    for block in message.content {
+        let ContentBlock::Text { text, tool_ids } = block else {
+            content.push(block);
+            continue;
+        };
+        let mut text = if is_latest_plan(&text) {
+            strip_latest_plan_json(&text, doc)
+        } else {
+            text
+        };
+        text = strip_latest_plan_action_block(&text, doc);
+        if text.trim().is_empty() {
+            continue;
+        }
+        content.push(ContentBlock::Text { text, tool_ids });
+    }
+    let empty = content.is_empty();
+    Some(Message { content, ..message }).filter(|_| !empty)
+}
+
 /// 经工具交的那次动作读出来是一条只有动作块的消息：并到上一条分派者消息的末尾——和它把动作块写在
 /// 回复最后是一个样子。上一条不是分派者的、或没有文字可并，就自己占一条。并上了返回 `true`。
 fn merge_action_note(out: &mut [Message], message: &mut Message) -> bool {
@@ -821,6 +1046,14 @@ fn merge_action_note(out: &mut [Message], message: &mut Message) -> bool {
         return false;
     };
     if prev.role != "assistant" {
+        return false;
+    }
+    // 方案卡片那条不并（v0.10.1 第二段 4）：卡片后面再跟一颗小条，卡片的内容就被弄乱了。
+    if prev
+        .content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::Text { text, .. } if text.starts_with(&format!("```{PLAN_CARD_LANGUAGE}\n"))))
+    {
         return false;
     }
     prev.content
@@ -918,16 +1151,32 @@ pub(crate) fn hide_lead_engine_turns(messages: Vec<Message>) -> Vec<Message> {
     project_lead_engine_turns(messages, &[])
 }
 
+/// 最新一版落了地的方案是主智能体**在和人说话的那一轮**里交的（`plan_adopted` 记录带 `handed`，
+/// v0.10.1 第二段 4）：卡片跟在哪条消息后面、哪次调用不画小条，按 `handed` 认。
+enum HandedCard {
+    /// `{"tool_call_id": "…"}`：带这个调用号的那条消息。
+    Call(String),
+    /// `{"kind": "tool"}`：旧版扩展没带调用号——最后一条被收下、回执带着 [`PLAN_HANDED_MARK`]
+    /// 的调用所在的消息（[`plan_handed_tool_calls`]，认回执不猜参数）。
+    LastMarkedCall,
+    /// `{"kind": "text"}`：带着最新一版落地方案的那条助手消息（文字直接是方案 JSON，或动作块里
+    /// 的 steps 对得上，[`carries_latest_plan`]）。
+    Text,
+}
+
 /// 读会话时把引擎问分派者的轮次整理成人该看的样子（装包后第四轮反馈，用户：「进入会话页签，也应该
 /// 能看到之前创建方案的历史会话记录。方案应该在会话中直接渲染出来」；第七轮反馈第 2 条，用户：
 /// 「一开始分配阶段用户啥也看不到，应该在会话页面直接流式输出」、第 7 条「会话中的卡片应该和右上角的
-/// 任务卡片一致」「不留〔旧版〕」）：
+/// 任务卡片一致」「不留〔旧版〕」；v0.10.1 第二段 4：方案是主智能体在和人说话的那一轮里交的，
+/// 卡片跟在交方案的那条消息后面）：
 /// - 引擎轮次从带标记的用户消息开始，直到下一条**人在说话**的用户消息（有文字的）为止；中间分派者调了
 ///   工具，用户侧会多一条只有工具结果、没有文字的消息——那不是人在说话，不算轮次结束；
 /// - 出方案的轮次（dispatch / replan / batch）：和流式期间同一个样子（事件门放行思考与工具、拦下文字）——
 ///   思考过程、工具调用、工具结果照留；文字是写给引擎的方案（JSON 或没通过校验的尝试），不给人看；
-///   **最后一版落了地的方案**（`plan_adopted` 记过的，按内容对上）换成一张方案卡片——一条 ```jishu-plan
-///   代码块。旧版方案不留卡片（卡片画的是任务当前的步骤，留几张也是同一份内容）；
+///   **最后一版落了地的方案**换成一张方案卡片——一条 ```jishu-plan 代码块。记录里没有 `handed` 的
+///   （老会话、考卷重试里落地的）照旧换在考卷那一轮的回复上；`handed` 记了怎么交的，卡片跟在交方案的
+///   那条消息后面，那次调用不画「主智能体的决定」小条（卡片就在后面），写给用户看的话照留。旧版方案
+///   不留卡片（卡片画的是任务当前的步骤，留几张也是同一份内容）；
 /// - 其它引擎轮次（复核 / 裁决 / 转述 / 处置）：整轮不给人看；
 /// - 人和分派者的对话原样。
 ///
@@ -955,6 +1204,66 @@ pub(crate) fn project_lead_engine_turns(
                 |block| matches!(block, ContentBlock::Text { text, .. } if is_latest_plan(text)),
             )
     });
+    // 最新一版是对话里交的（记录带 handed）：卡片跟在交方案的那条消息后面，那次调用不画小条。
+    // 记录里没有 handed（老会话、考卷里落的）：锚点留空，走老行为。
+    let handed_card = latest_adopted
+        .and_then(|index| adopted.get(index))
+        .and_then(|record| record.get("handed"))
+        .and_then(|handed| {
+            if let Some(id) = handed.get("tool_call_id").and_then(|v| v.as_str()) {
+                Some(HandedCard::Call(id.to_string()))
+            } else {
+                match handed.get("kind").and_then(|v| v.as_str()) {
+                    Some("tool") => Some(HandedCard::LastMarkedCall),
+                    Some("text") => Some(HandedCard::Text),
+                    _ => None,
+                }
+            }
+        });
+    let mut no_note: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut card_anchor: Option<usize> = None;
+    match &handed_card {
+        Some(HandedCard::Call(id)) => {
+            card_anchor = messages.iter().rposition(|message| {
+                message.role == "assistant"
+                    && message.content.iter().any(|block| {
+                        matches!(block, ContentBlock::ToolUse { id: call, name, .. }
+                            if name == LEAD_ACTION_TOOL && call == id)
+                    })
+            });
+            no_note.insert(id.clone());
+        }
+        Some(HandedCard::LastMarkedCall) => {
+            let marked = plan_handed_tool_calls(&messages);
+            if let Some((position, id)) = messages
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(position, message)| {
+                    if message.role != "assistant" {
+                        return None;
+                    }
+                    message.content.iter().find_map(|block| match block {
+                        ContentBlock::ToolUse { id: call, name, .. }
+                            if name == LEAD_ACTION_TOOL && marked.contains(call) =>
+                        {
+                            Some((position, call.clone()))
+                        }
+                        _ => None,
+                    })
+                })
+            {
+                card_anchor = Some(position);
+                no_note.insert(id);
+            }
+        }
+        Some(HandedCard::Text) => {
+            card_anchor = messages
+                .iter()
+                .rposition(|message| carries_latest_plan(message, &is_latest_plan, latest_plan));
+        }
+        None => {}
+    }
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
     // 引擎收下了的 jishu_action 调用号：它们的结果条不给人看，调用本身画成小条（没被收下的调用两张都照留）。
     let handed = accepted_lead_tool_calls(&messages);
@@ -970,11 +1279,31 @@ pub(crate) fn project_lead_engine_turns(
             }
         }
         let Some(kind) = turn.as_deref() else {
-            let Some(mut message) = tidy_lead_reply(message, &handed) else {
+            // 卡片锚点：文字交来的先把方案内容摘掉（方案 JSON / 带方案的 plan 动作块不给人看，
+            // 写给用户看的话照留），再照常整理。
+            let card_follows = card_anchor == Some(position);
+            let message = if card_follows {
+                strip_handed_plan_message(message, latest_plan, &is_latest_plan)
+            } else {
+                Some(message)
+            };
+            let Some(mut message) = message.and_then(|m| tidy_lead_reply(m, &handed, &no_note))
+            else {
+                // 这条收空了（比如整条就是方案 JSON）：卡片顶上它的位置。
+                if card_follows {
+                    if let Some(card) = plan_card_message(adopted, latest_adopted) {
+                        out.push(card);
+                    }
+                }
                 continue;
             };
             if !merge_action_note(&mut out, &mut message) {
                 out.push(message);
+            }
+            if card_follows {
+                if let Some(card) = plan_card_message(adopted, latest_adopted) {
+                    out.push(card);
+                }
             }
             continue;
         };
@@ -1001,15 +1330,11 @@ pub(crate) fn project_lead_engine_turns(
             if !is_latest_plan(&text) || Some(position) != card_at {
                 continue;
             }
-            let Some(mut card) = latest_adopted.and_then(|index| adopted.get(index).cloned())
-            else {
+            let Some(card) = plan_card_text(adopted, latest_adopted) else {
                 continue;
             };
-            if let Some(fields) = card.as_object_mut() {
-                fields.insert("latest".into(), serde_json::Value::Bool(true));
-            }
             content.push(ContentBlock::Text {
-                text: format!("```{PLAN_CARD_LANGUAGE}\n{card}\n```"),
+                text: card,
                 tool_ids: Vec::new(),
             });
         }
@@ -1033,12 +1358,12 @@ impl CommandCenterService {
     /// 会话与轮次的守卫在 `record_lead_tool_action` 的锁里已经过了；这里核对任务本身（此刻
     /// 还没有方案）再落地。
     ///
-    /// - 合格：回执以 [`LEAD_ACTION_ACCEPTED`] 开头（读会话时靠它认「这次调用被收下了」），
-    ///   说清共几步、等用户确认还是直接开始。落地成功时在内存里记一笔（这个任务已经有方案了，
-    ///   `record_lead_tool_action` 据此当场回绝同一轮里的下一次 plan），并把这一轮**之前**记下的
-    ///   「只带验收标准」的 plan 动作作废（不然回合结束时 `finish_lead_reply` 会再去请分派者出方案）。
-    /// - 不合格：回执就是校验给的原因（不以「已交给引擎」开头——没交上就不能看上去像交上了），
-    ///   请它改好再调用一次、把完整方案再交一遍。动作不记录。
+    /// - 合格：回执以 [`LEAD_ACTION_ACCEPTED`] 开头、带着 [`PLAN_HANDED_MARK`]（读会话时靠这个
+    ///   组合认「这次调用交的方案真的落了地」），说清共几步、等用户确认还是直接开始。落地成功
+    ///   在内存里记一笔（这个任务已经有方案了）、清掉「落地进行中」——旧 plan 动作在收进来的
+    ///   那一刻就作废了（第二段 0(a)），回合结束的收尾拿不到它。
+    /// - 不合格：回执就是原因（不以「已交给引擎」开头——没交上就不能看上去像交上了），请它改好
+    ///   再调用一次、把完整方案再交一遍。动作本来就没记录；「落地进行中」清掉。
     pub(crate) async fn land_handed_plan_tool(
         self: Arc<Self>,
         session_id: &str,
@@ -1059,28 +1384,40 @@ impl CommandCenterService {
         match landed {
             Ok((task, steps_count)) => {
                 {
+                    // 落地成功：内存里记一笔（这个任务已经有方案了，`record_lead_tool_action` 据此
+                    // 当场回绝下一次 plan），清掉「落地进行中」。（旧 plan 动作在收进来的那一刻
+                    // 已经作废，第二段 0(a)，这里不用再动 `tool_actions`。）
                     let mut rt = self.lock_rt();
                     if let Some(key) = rt.canonical_key(session_id) {
                         if let Some(tracked) = rt.sessions.get_mut(&key) {
                             tracked.plan_landed = true;
-                            tracked
-                                .tool_actions
-                                .retain(|kept| !matches!(kept, TalkAction::Plan { .. }));
+                            tracked.plan_landing = false;
                         }
                     }
                 }
                 let awaiting = task.status == TaskStatus::Confirming;
                 Ok(if awaiting {
                     format!(
-                        "{LEAD_ACTION_ACCEPTED}：方案落地了，共 {steps_count} 步，等人确认后才会开始执行。"
+                        "{LEAD_ACTION_ACCEPTED}：{PLAN_HANDED_MARK}，共 {steps_count} 步，等人确认后才会开始执行。"
                     )
                 } else {
-                    format!("{LEAD_ACTION_ACCEPTED}：方案落地了，共 {steps_count} 步，已直接开始执行。")
+                    format!("{LEAD_ACTION_ACCEPTED}：{PLAN_HANDED_MARK}，共 {steps_count} 步，已直接开始执行。")
                 })
             }
-            Err(reason) => Err(format!(
-                "{reason}\n请把方案改好后再调用一次 jishu_action，把完整方案（title 和 steps）再交一遍。"
-            )),
+            Err(reason) => {
+                // 落地失败（校验不过 / 任务已取消或删除 / 已有方案）：只清「落地进行中」，
+                // 动作本来就没记录，原因原样回给调用方。
+                let mut rt = self.lock_rt();
+                if let Some(key) = rt.canonical_key(session_id) {
+                    if let Some(tracked) = rt.sessions.get_mut(&key) {
+                        tracked.plan_landing = false;
+                    }
+                }
+                drop(rt);
+                Err(format!(
+                    "{reason}\n请把方案改好后再调用一次 jishu_action，把完整方案（title 和 steps）再交一遍。"
+                ))
+            }
         }
     }
 
@@ -1102,6 +1439,27 @@ impl CommandCenterService {
         let text = match reply {
             Ok(text) => text,
             Err(e) => {
+                // 人点了停止、任务还没有方案、这轮也没交过任何方案动作（工具 / 落地中 /
+                // 已落地都没有）：这一轮本来就是在和人商量，不算「没正常结束」，改说人话
+                // （v0.10.1「出方案改成一段」第二段 3，E241）。已有方案的任务、真的出错的
+                // 那种，照旧走下面那条 `talk_failed`；经工具交过的动作照样要算。
+                if e == super::launcher::DISPATCH_STOPPED_ERR
+                    && tool_actions.is_empty()
+                    && !self.lead_plan_handed(task_id)
+                    && self.task_still_awaits_plan(task_id).await
+                {
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            task_id,
+                            None,
+                            LEAD_NO_PLAN_EVENT,
+                            "你点了停止，这一轮没有出方案。到会话页签接着说，或在看板上重试".to_string(),
+                            None,
+                            now,
+                        ))
+                        .await;
+                    return;
+                }
                 let _ = self
                     .push_event(NewEvent::new(
                         task_id,
@@ -1123,15 +1481,51 @@ impl CommandCenterService {
                 String::new()
             }
         };
-        let (actions, unreadable) = if tool_actions.is_empty() {
+        let handed_by_tool = !tool_actions.is_empty();
+        let (mut actions, unreadable) = if tool_actions.is_empty() {
             let read = read_lead_actions(&text);
             (read.actions, read.unreadable)
         } else {
             // 调用过工具的轮次只认工具：回复里另写的动作块是老习惯，多半是同一件事。
             (tool_actions, 0)
         };
+        // 安全网（v0.10.1 第二段 2，E243）：没适配插件的智能体、或适配了但这一轮没调工具，
+        // 可能把方案数据（考卷那种 `{"title":…,"steps":[…]}` JSON）直接写在回复文字里——
+        // 这一轮没有任何动作、任务还没有方案，就当成「带了方案的 plan」。`steps` 为空的
+        // （多半是在举例）不算。
+        let safety_net_plan = if !handed_by_tool && actions.is_empty() && unreadable == 0 {
+            super::prompts::parse_plan(&text).filter(|doc| !doc.steps.is_empty())
+        } else {
+            None
+        };
+        let safety_net = safety_net_plan.is_some();
+        if let Some(doc) = safety_net_plan {
+            actions.push(TalkAction::Plan {
+                acceptance: None,
+                plan: Some(doc),
+            });
+        }
         let actions = settle_lead_actions(actions);
         if actions.is_empty() && unreadable == 0 {
+            // 这一轮正常结束、没有交任何方案、也没有一份正在落地（E241）：多半是它在问用户。
+            // 不重问、不判失败，任务停在「还没有方案」；时间线上说一句人话，让看「动态」的人
+            // 知道现在该干什么。同轮里已经有「想做事没做成」的记录（notes 非空）时不再重复。
+            if !handed_by_tool
+                && !safety_net
+                && !self.lead_plan_handed(task_id)
+                && self.task_still_awaits_plan(task_id).await
+            {
+                let _ = self
+                    .push_event(NewEvent::new(
+                        task_id,
+                        None,
+                        LEAD_NO_PLAN_EVENT,
+                        "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说，或在看板上重试".to_string(),
+                        None,
+                        self.now(),
+                    ))
+                    .await;
+            }
             return;
         }
         let mut notes: Vec<String> = Vec::new();
@@ -1255,9 +1649,11 @@ impl CommandCenterService {
                             .to_string(),
                     );
                 } else if let Some(doc) = plan {
-                    // 带了完整方案的动作块（v0.10.1「出方案改成一段」第一段）：当场校验并落地，
-                    // 和工具调用同一条路（[`Self::land_handed_plan`]），不再「请分派者出方案」。
-                    // 校验不过把原因记进时间线：它可以在下一轮改好再交。
+                    // 带了完整方案的动作块 / 安全网兜住的方案 JSON（v0.10.1「出方案改成一段」
+                    // 第一、二段）：当场校验并落地，和工具调用同一条路（[`Self::land_handed_plan`]），
+                    // 合格就不再「请分派者出方案」。不合格（E243 / 第二段 1）：保持「请分派者出方案」
+                    // 的老处理——任务转「分派中」，引擎带着这次的批注重新问它一次（考卷重试），
+                    // 批注就是这次校验没过的原因。
                     if let Err(reason) = self
                         .land_handed_plan(
                             &task.id,
@@ -1267,53 +1663,22 @@ impl CommandCenterService {
                         )
                         .await
                     {
-                        notes.push(format!(
-                            "主智能体交来的完整方案没有落地：{}",
-                            truncate_chars(reason.trim(), 300)
-                        ));
-                    }
-                } else {
-                    let now = self.now();
-                    let mut next = task.clone();
-                    // 验收标准 = 主智能体交回来的那一句（它自己定的，或用户给的）；用户选了不填就没有。
-                    next.acceptance = acceptance.clone().filter(|a| !a.trim().is_empty());
-                    next.status = TaskStatus::Dispatching;
-                    next.updated_at = now;
-                    let event = NewEvent::new(
-                        &next.id,
-                        None,
-                        "dispatch_requested",
-                        match &next.acceptance {
-                            Some(acceptance) => format!(
-                                "验收标准已定，正在请分派者拆分步骤：{}",
-                                truncate_chars(acceptance.trim(), 300)
-                            ),
-                            None => "验收标准不填，正在请分派者拆分步骤".to_string(),
-                        },
-                        None,
-                        now,
-                    );
-                    let stored = next.clone();
-                    let written = self
-                        .db(move |s| {
-                            s.transition_task(&stored, &[TaskStatus::Pending], Some(&event))
-                        })
-                        .await;
-                    match written {
-                        Ok(Some(written)) => {
-                            self.emit_event(&written);
-                            let me = Arc::clone(&self);
-                            let id = task.id.clone();
-                            self.spawn_job(async move {
-                                let _ = me.run_dispatch(id, super::batch::DispatchJob::Initial).await;
-                            });
+                        if let Err(note) = self
+                            .request_dispatch_plan(
+                                &task,
+                                acceptance.clone(),
+                                Some(reason.trim().to_string()),
+                            )
+                            .await
+                        {
+                            notes.push(note);
                         }
-                        Ok(None) => notes.push("任务的状态刚刚变了，这次没有出方案".to_string()),
-                        Err(e) => notes.push(format!(
-                            "没能记下验收标准：{}",
-                            truncate_chars(e.trim(), 200)
-                        )),
                     }
+                } else if let Err(note) = self
+                    .request_dispatch_plan(&task, acceptance.clone(), None)
+                    .await
+                {
+                    notes.push(note);
                 }
             }
             TalkAction::AddBatch { instruction } => {
@@ -1353,6 +1718,81 @@ impl CommandCenterService {
             }
         }
         notes
+    }
+
+    /// 记下验收标准、把任务转「分派中」、请分派者出方案（考卷）。只对「还没有方案」的任务
+    /// （调用方先核对）；比较后再写（D1）：这几秒里被取消 / 删除的写不进去。
+    /// `initial_corrective`（v0.10.1「出方案改成一段」第二段 1）：手里**已经知道**的方案问题
+    /// （主智能体在对话里交来的方案没过校验）——第一张考卷就带着它。
+    /// `Err` 是要记进时间线的失败说明（任务状态刚变 / 写不进去）。
+    async fn request_dispatch_plan(
+        self: &Arc<Self>,
+        task: &Task,
+        acceptance: Option<String>,
+        initial_corrective: Option<String>,
+    ) -> Result<(), String> {
+        let now = self.now();
+        let mut next = task.clone();
+        // 验收标准 = 主智能体交回来的那一句（它自己定的，或用户给的）；没带就保持任务上原来的，用户选了不填就没有。
+        next.acceptance = acceptance.filter(|a| !a.trim().is_empty());
+        next.status = TaskStatus::Dispatching;
+        next.updated_at = now;
+        let event = NewEvent::new(
+            &next.id,
+            None,
+            "dispatch_requested",
+            match &next.acceptance {
+                Some(acceptance) => format!(
+                    "验收标准已定，正在请分派者拆分步骤：{}",
+                    truncate_chars(acceptance.trim(), 300)
+                ),
+                None => "验收标准不填，正在请分派者拆分步骤".to_string(),
+            },
+            None,
+            now,
+        );
+        let stored = next.clone();
+        let written = self
+            .db(move |s| s.transition_task(&stored, &[TaskStatus::Pending], Some(&event)))
+            .await;
+        match written {
+            Ok(Some(written)) => {
+                self.emit_event(&written);
+                let me = Arc::clone(self);
+                let id = task.id.clone();
+                self.spawn_job(async move {
+                    let _ = me.run_dispatch(id, super::batch::DispatchJob::Initial, initial_corrective).await;
+                });
+                Ok(())
+            }
+            Ok(None) => Err("任务的状态刚刚变了，这次没有出方案".to_string()),
+            Err(e) => Err(format!(
+                "没能记下验收标准：{}",
+                truncate_chars(e.trim(), 200)
+            )),
+        }
+    }
+
+    /// 这个任务的主智能体会话上，有没有一份对话里交上来的完整方案正在落地 / 已经落地
+    /// （`Tracked::plan_landing` / `Tracked::plan_landed`，v0.10.1 第二段 0(a)）。只看内存。
+    /// 回合结束的收尾见着就不再「请分派者出方案」、不记「没交方案」。
+    fn lead_plan_handed(&self, task_id: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.sessions.values().any(|tracked| {
+            tracked.role == Role::Dispatcher
+                && tracked.task_id == task_id
+                && (tracked.plan_landing || tracked.plan_landed)
+        })
+    }
+
+    /// 这个任务此刻是不是「还没有方案」（Pending、没有步骤）。
+    async fn task_still_awaits_plan(&self, task_id: &str) -> bool {
+        let wanted = task_id.to_string();
+        self.db(move |s| s.get_task_with_steps(&wanted))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|(task, steps)| task.status == TaskStatus::Pending && steps.is_empty())
     }
 }
 

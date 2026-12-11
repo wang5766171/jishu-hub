@@ -277,6 +277,10 @@ pub(super) struct Tracked {
     /// 那要读写档案库）。不随回合清掉：任务有了方案就不再接 plan。重启丢了也不要紧：任务
     /// 此刻已经不是「还没有方案」，落地前查档案的那一步会把住关。
     pub plan_landed: bool,
+    /// 有一份对话里交上来的完整方案**正在落地**（第二段 0(a)）：收进来的那一刻就记上，落地
+    /// 完成转 `plan_landed`、失败清掉。回合结束的收尾（`finish_lead_reply`）见着这两个标记
+    /// 任何一个都不再「请分派者出方案」、不记「没交方案」——交上来的那份正在路上 / 已经落了。
+    pub plan_landing: bool,
     /// 执行者这一轮经 `jishu_step_result` 工具上报的步骤结果（2026-12-10 反馈第 5 条）：记在这里，
     /// 回合结束随 [`super::engine::TurnOutcome`] 交给引擎，按它收场（优先于回复文字里的明文标记）。
     /// 发起新一轮时清掉（[`CommandCenterService::track_ask`]），上一轮的报数不带进下一轮。
@@ -306,6 +310,7 @@ impl Tracked {
             pending_key: None,
             tool_actions: Vec::new(),
             plan_landed: false,
+            plan_landing: false,
             step_result_tool: None,
         }
     }

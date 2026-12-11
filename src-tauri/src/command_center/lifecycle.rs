@@ -26,7 +26,7 @@ impl CommandCenterService {
         let me = Arc::clone(self);
         let id = task.id.clone();
         self.spawn_job(async move {
-            let _ = me.run_dispatch(id, DispatchJob::Initial).await;
+            let _ = me.run_dispatch(id, DispatchJob::Initial, None).await;
         });
         Ok(task)
     }
@@ -244,7 +244,7 @@ impl CommandCenterService {
         self.supersede_stale_plan_turn(&task.id).await;
         let id = task.id.clone();
         self.clone()
-            .run_dispatch(id, DispatchJob::Replan(instruction.to_string()))
+            .run_dispatch(id, DispatchJob::Replan(instruction.to_string()), None)
             .await
     }
 }

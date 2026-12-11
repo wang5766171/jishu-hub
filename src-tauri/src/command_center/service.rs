@@ -1321,6 +1321,14 @@ impl CommandCenterService {
             ) {
                 // 完整方案不记动作：会话与轮次的守卫上面已经过了，校验落地交给调用方
                 // 起独立任务做（它要读写档案库，连接循环里不做档案库操作）。
+                // 就在这一刻（不等落地结果）把这一轮之前记下的 plan 动作作废、记「落地进行中」：
+                // 交完方案这一轮可能马上就结束（它收个尾，或者人点了停止），回合结束的收尾
+                // 若还拿着旧的「只带验收标准」动作去请分派者出方案，落地那头会被比较后再写
+                // 挡掉、整个流程退回两段（第二段 0(a)）。
+                tracked.plan_landing = true;
+                tracked
+                    .tool_actions
+                    .retain(|kept| !matches!(kept, super::talk::TalkAction::Plan { .. }));
                 return Ok(super::talk::LeadToolReceipt::HandedPlan { task_id, action: parsed });
             }
             // 只带验收标准：照旧记录，这一轮结束走「请分派者出方案」（兜底）。
