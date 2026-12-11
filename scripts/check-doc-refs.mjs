@@ -79,7 +79,13 @@ const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", "
  */
 const ALLOW = [
   { file: "scripts/recover-v081/**", reason: "一次性恢复脚本的文件清单和操作记录，记的是历史仓库和本机会话记录里的内容" },
-  { file: "src/features/command-center/task-artifacts.ts", kind: "不存在的文件", pattern: /^docs\/a\.md$/, reason: "注释里举例的项目相对路径，不是文档引用" },
+  { file: "src/features/command-center/task-artifacts.ts", kind: "不存在的文件", pattern: /^docs\/[ab]\.md$/, reason: "注释里举例的智能体命令（write docs/a.md、mv docs/a.md docs/b.md），是项目相对路径的例子，不是文档引用" },
+  {
+    file: "src/features/session-kernel/plugins/builtin/artifacts-ledger.test.ts",
+    kind: "不存在的文件",
+    pattern: /^docs\/page\.html$/,
+    reason: "注释里举例的智能体命令（write docs/page.html），是项目相对路径的例子，不是文档引用",
+  },
   { file: "src/features/session-kernel/plugins/builtin/artifacts-ledger.ts", kind: "不存在的文件", pattern: /^docs\/a\.md$/, reason: "注释里举例的项目相对路径，不是文档引用" },
   { file: "src-tauri/src/command_center/risk.rs", kind: "不存在的文件", pattern: /^\.\.\/beta\/x\.md$/, reason: "文档注释里举的相对路径例子（方案步骤里的项目相对路径）" },
   { file: "src-tauri/src/agent/skill_deploy.rs", kind: "不存在的文件", pattern: /^scripts\/sub\/deep\.txt$/, reason: "测试注释里描述的夹具文件（测试运行时在临时目录里建）" },
