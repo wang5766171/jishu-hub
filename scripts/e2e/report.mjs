@@ -12,20 +12,24 @@
  *     没有计划时 --out 缺省放在当前目录的 测试报告.md；有计划时放在计划同目录。
  *
  * 结论口径与 plan.mjs 一致（过 / 没过 / 没测到）；报告里的建议结论自动算：
- *   通过（全都有结论、没过 0、没测到 0）/ 有条件通过（没过 0、有没测到的）/
- *   不通过（有没过的）/ 不完整：还有 N 条没有结论（有用例没跑到）。
+ *   通过（全都有结论、没过 0、没测到 0、没有重跑的）/ 有条件通过（没过 0、有没测到的）/
+ *   不通过（有没过的）/ 不完整：还有 N 条没有结论（有用例没跑到），或有 N 条重跑过且各遍结论不一样（待定性）。
  *
- * 退出码：0 = 报告生成；2 = 参数 / 目录 / 输出文件对不上。
+ * 重跑不往好里改（2026-12-11 用户裁决「重跑过了不算过」）：同一条用例出现在几个运行目录里，每一遍都留着——
+ * 第一遍的结论算数，有一遍没过就记没过；各遍结论不一样的在第四段单列「重跑过的」。运行耗时按所有遍累计算
+ * （预算按累计运行时间算）。
+ *
+ * 退出码：0 = 报告生成；2 = 参数 / 目录 / 输出文件对不上（含多出来的参数：--runs 要写多次，一个 --runs 后面跟几个目录是不认的）。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseArgs, parsePlan, verdictOf, PlanError } from "./plan.mjs";
+import { parseArgs, parsePlan, verdictOf, flagOn, PlanError } from "./plan.mjs";
 
 const USAGE = `用法：
   node scripts/e2e/report.mjs --plan <测试计划.md> [--runs <运行目录或 plan-result.json> ...] [--out <测试报告.md>]
         [--commit <提交号>] [--env 开发实例|安装包] [--title <名称>] [--force]
-  node scripts/e2e/report.mjs --runs <运行目录> [--runs ...] [--out <测试报告.md>] [--force]   （没有计划文件也能用）`;
+  node scripts/e2e/report.mjs --runs <运行目录> --runs <运行目录> [--out <测试报告.md>] [--force]   （没有计划文件也能用；--runs 写多次收多个）`;
 
 const fail = (msg) => {
   throw new PlanError(msg);
@@ -154,7 +158,31 @@ function evidenceOf(info) {
   return hits.length ? hits.join("，") : "无";
 }
 
+/**
+ * 一条用例跑了几遍时怎么记：第一遍的结论算数，重跑不往好里改；有一遍没过就记没过。
+ * 各遍结论不一样的标成不稳定（报告里单列）。reruns 是每一遍的结论和所在运行目录。
+ */
+function summarizeRuns(runs) {
+  const reruns = runs.map((r) => {
+    const v = verdictOf(r.row);
+    return { verdict: v.verdict, reason: v.reason, name: r.leaf.name, ms: r.row.ms };
+  });
+  const first = reruns[0];
+  const failed = reruns.find((r) => r.verdict === "没过");
+  const unstable = new Set(reruns.map((r) => r.verdict)).size > 1;
+  const verdict = failed ? "没过" : first.verdict;
+  const reason = failed
+    ? first.verdict === "没过"
+      ? first.reason
+      : `重跑没过：${failed.reason}（第 ${reruns.indexOf(failed) + 1} 遍）`
+    : first.reason;
+  return { verdict, reason, leaf: runs[0].leaf, reruns, unstable };
+}
+
 function buildReport(args) {
+  if (Array.isArray(args._) && args._.length) {
+    fail(`多出来的参数：${args._.map(String).join("、")}——运行目录要一个一个给：--runs <目录> --runs <目录>（一个 --runs 后面跟几个是不认的）。\n${USAGE}`);
+  }
   const runInputs = args.runs === undefined ? [] : Array.isArray(args.runs) ? args.runs.map(String) : [String(args.runs)];
   if (!runInputs.length) fail(`缺 --runs：至少给一个运行目录（或 plan-result.json）。\n${USAGE}`);
 
@@ -169,11 +197,14 @@ function buildReport(args) {
 
   const { leaves, planOuts } = expandRuns(runInputs);
 
-  // (场景包|用例号) → 结论；后给的运行目录覆盖先给的（同一条用例多轮时认最新一轮）
+  // (场景包|用例号) → 这个用例的每一遍（按 --runs 给的先后）。重跑不覆盖前面的：每一遍都留着
   const caseIndex = new Map();
   for (const leaf of leaves) {
     for (const row of leaf.rows) {
-      if (row && row.id) caseIndex.set(`${leaf.suiteName}|${row.id}`, { row, leaf });
+      if (!row || !row.id) continue;
+      const key = `${leaf.suiteName}|${row.id}`;
+      if (!caseIndex.has(key)) caseIndex.set(key, []);
+      caseIndex.get(key).push({ row, leaf });
     }
   }
 
@@ -184,8 +215,7 @@ function buildReport(args) {
       if (it.type !== "case") continue;
       const hit = caseIndex.get(`${it.suite}|${it.id}`);
       if (hit) {
-        const v = verdictOf(hit.row);
-        pushInfo({ id: it.id, suite: it.suite, requirement: it.requirement, acceptance: it.acceptance, verdict: v.verdict, reason: v.reason, ms: hit.row.ms, leaf: hit.leaf, hasVerdict: true });
+        pushInfo({ id: it.id, suite: it.suite, requirement: it.requirement, acceptance: it.acceptance, ...summarizeRuns(hit), hasVerdict: true });
         continue;
       }
       const pr = planOuts.flatMap((o) => o.entries).find((e) => e.id === it.id && (e.suite === undefined || e.suite === it.suite));
@@ -199,8 +229,7 @@ function buildReport(args) {
   } else {
     for (const [key, hit] of caseIndex) {
       const sep = key.indexOf("|");
-      const v = verdictOf(hit.row);
-      pushInfo({ id: key.slice(sep + 1), suite: key.slice(0, sep), requirement: "", acceptance: "", verdict: v.verdict, reason: v.reason, ms: hit.row.ms, leaf: hit.leaf, hasVerdict: true });
+      pushInfo({ id: key.slice(sep + 1), suite: key.slice(0, sep), requirement: "", acceptance: "", ...summarizeRuns(hit), hasVerdict: true });
     }
     for (const o of planOuts) {
       for (const e of o.entries) {
@@ -212,15 +241,21 @@ function buildReport(args) {
   }
 
   const withVerdict = caseInfos.filter((c) => c.hasVerdict);
+  // 来自 plan-result.json 的条目没有「每一遍」这个结构，按只有一遍算
+  const rerunsOf = (c) => c.reruns || [{ verdict: c.verdict, reason: c.reason, name: "", ms: c.ms }];
   const nPass = withVerdict.filter((c) => c.verdict === "过").length;
   const nFail = withVerdict.filter((c) => c.verdict === "没过").length;
   const nNotRun = withVerdict.filter((c) => c.verdict === "没测到").length;
   const nMissing = caseInfos.length - withVerdict.length;
-  const totalMs = caseInfos.reduce((a, c) => a + (typeof c.ms === "number" ? c.ms : 0), 0);
+  const rerunCases = withVerdict.filter((c) => rerunsOf(c).length > 1);
+  const nUnstable = rerunCases.filter((c) => new Set(rerunsOf(c).map((r) => r.verdict)).size > 1).length;
+  // 运行耗时把所有运行目录里的每一遍都算上（预算按累计运行时间算）
+  const totalMs = leaves.reduce((a, l) => a + l.rows.reduce((b, r) => b + (r && typeof r.ms === "number" ? r.ms : 0), 0), 0);
   const suffix = plan ? ` · 没有结论 ${nMissing}` : "";
   let suggestion;
   if (nFail > 0) suggestion = "不通过";
   else if (nMissing > 0) suggestion = `不完整：还有 ${nMissing} 条没有结论`;
+  else if (nUnstable > 0) suggestion = `不完整：有 ${nUnstable} 条重跑过且各遍结论不一样，待定性`;
   else if (nNotRun > 0) suggestion = "有条件通过";
   else suggestion = "通过";
 
@@ -245,7 +280,8 @@ function buildReport(args) {
   out.push(`| 过 | ${nPass} |`);
   out.push(`| 没过 | ${nFail} |`);
   out.push(`| 没测到 | ${nNotRun} |`);
-  out.push(`| 运行耗时合计（分） | ${(totalMs / 60000).toFixed(1)} |`, "");
+  out.push(`| 重跑过（跑了不止一遍） | ${rerunCases.length}（其中各遍结论不一样的 ${nUnstable}） |`);
+  out.push(`| 运行耗时合计（分，每一遍都算） | ${(totalMs / 60000).toFixed(1)} |`, "");
 
   out.push("## 三、按需求的结果", "");
   if (!caseInfos.length) {
@@ -262,7 +298,9 @@ function buildReport(args) {
       out.push(`### ${g.key}`, "");
       out.push("| 用例号 | 验收条 | 结论 | 用户看到了什么 | 证据 |", "|---|---|---|---|---|");
       for (const c of g.rows) {
-        const verdictCell = !c.verdict ? "没有结论" : c.verdict === "过" ? "过" : `${c.verdict}：${cell(truncate(c.reason, 120))}`;
+        const runs = rerunsOf(c);
+        const rerunNote = runs.length > 1 ? `（跑了 ${runs.length} 遍：${runs.map((r) => r.verdict).join(" → ")}；重跑不往好里改）` : "";
+        const verdictCell = !c.verdict ? "没有结论" : c.verdict === "过" ? `过${rerunNote}` : `${c.verdict}：${cell(truncate(c.reason, 120))}${rerunNote}`;
         out.push(`| ${cell(c.id)} | ${cell(c.acceptance) || "—"} | ${verdictCell} | <!-- 待填 --> | ${cell(evidenceOf(c))} |`);
       }
       out.push("");
@@ -277,6 +315,18 @@ function buildReport(args) {
     out.push("");
   } else {
     out.push("（无）", "");
+  }
+  out.push("### 重跑过的", "");
+  if (rerunCases.length) {
+    out.push("重跑过了不算过：第一遍的结论算数，有一遍没过就记没过。各遍结论不一样的，先把原因查清、写进「发现的问题」，再定这条算什么。", "");
+    out.push("| 用例号 | 场景包 | 各遍结论 | 各遍的运行目录 |", "|---|---|---|---|");
+    for (const c of rerunCases) {
+      const runs = rerunsOf(c);
+      out.push(`| ${cell(c.id)} | ${cell(c.suite)} | ${runs.map((r) => r.verdict).join(" → ")} | ${runs.map((r) => cell(r.name) || "—").join("、")} |`);
+    }
+    out.push("");
+  } else {
+    out.push("（没有重跑的）", "");
   }
 
   out.push("## 五、发现的问题", "");
@@ -298,7 +348,7 @@ function buildReport(args) {
   } else {
     out.push("（无）", "");
   }
-  out.push(`**自动化部分——建议结论：${suggestion}**（过 ${nPass} · 没过 ${nFail} · 没测到 ${nNotRun}${suffix}）`);
+  out.push(`**自动化部分——建议结论：${suggestion}**（过 ${nPass} · 没过 ${nFail} · 没测到 ${nNotRun} · 重跑过 ${rerunCases.length}${suffix}）`);
   out.push("", "<!-- 待填：理由 -->", "");
   out.push("<!-- 结论只对同一个提交上跑完的结果成立；重跑过了的算「不稳定」，不算过 -->", "");
 
@@ -308,10 +358,10 @@ function buildReport(args) {
       : planFile
         ? path.join(path.dirname(planFile), "测试报告.md")
         : path.join(process.cwd(), "测试报告.md");
-  if (fs.existsSync(outPath) && args.force === undefined) fail(`输出文件已存在（不覆盖；要覆盖写 --force）：${outPath}`);
+  if (fs.existsSync(outPath) && !flagOn(args.force)) fail(`输出文件已存在（不覆盖；要覆盖写 --force）：${outPath}`);
   fs.writeFileSync(outPath, `${out.join("\n")}\n`);
   console.log(`测试报告骨架：${outPath}`);
-  console.log(`覆盖 ${leaves.length} 个运行目录｜过 ${nPass} · 没过 ${nFail} · 没测到 ${nNotRun}${suffix}｜建议结论：${suggestion}`);
+  console.log(`覆盖 ${leaves.length} 个运行目录｜过 ${nPass} · 没过 ${nFail} · 没测到 ${nNotRun} · 重跑过 ${rerunCases.length}（各遍不一样的 ${nUnstable}）${suffix}｜建议结论：${suggestion}`);
   return 0;
 }
 

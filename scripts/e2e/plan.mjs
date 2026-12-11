@@ -58,7 +58,13 @@ const PLAN_COLS = {
   result: "结果",
 };
 
-/** 参数解析：和 run.mjs 同一套语法；同一个开关写多次时收成数组（report.mjs 的 --runs 用）。 */
+/** 不带值的开关：后面跟的词不吃掉（吃了的话，`--estimate oops` 这种写错的会把 oops 当成它的值，照跑不误）。 */
+const FLAG_ONLY = new Set(["estimate", "run", "write", "dry-run", "list", "checklist", "force", "no-profile", "cleanup", "keep", "no-lang-switch", "help", "h"]);
+
+/** 开关算不算开着：只有 `--开关`、`--开关=1`、`--开关=true` 算开（`--开关=false` 不算——字符串 "false" 是真值，不能直接拿它判）。 */
+export const flagOn = (v) => v === true || v === "1" || v === "true";
+
+/** 参数解析：和 run.mjs 同一套语法；同一个带值的开关写多次时收成数组（report.mjs 的 --runs 用）；不带开关的词收在 `_` 里，由调用方决定认不认。 */
 export function parseArgs(argv) {
   const out = { _: [] };
   const push = (k, v) => {
@@ -74,7 +80,7 @@ export function parseArgs(argv) {
       else {
         const k = a.slice(2);
         const nxt = argv[i + 1];
-        if (nxt !== undefined && !nxt.startsWith("--")) {
+        if (!FLAG_ONLY.has(k) && nxt !== undefined && !nxt.startsWith("--")) {
           push(k, nxt);
           i++;
         } else out[k] = true;
@@ -484,7 +490,7 @@ function estimatePlanFile(args, plan, planPath, planText) {
   printEstimateTable(rows, { source: resultsDir, sourceCount: records.length });
   const budget = args.budget !== undefined ? Number(args.budget) : plan.meta.budget;
   compareBudget(rows.reduce((a, r) => a + r.minutes, 0), budget, rows);
-  if (args.write) {
+  if (flagOn(args.write)) {
     const updates = new Map();
     for (const r of rows) updates.set(r.line0, { model: r.model, est: r.minutes.toFixed(1) });
     const newText = fillPlanColumns(planText, plan, ["model", "est"], updates);
@@ -537,7 +543,7 @@ async function runGroup(group, idx, out, args) {
 }
 
 async function runPlanFile(args, plan, planPath, planText) {
-  const dryRun = Boolean(args["dry-run"] || args.dryRun);
+  const dryRun = flagOn(args["dry-run"]) || flagOn(args.dryRun);
   const restartScript = args["restart-script"] !== undefined && args["restart-script"] !== true ? path.resolve(String(args["restart-script"])) : null;
   if (args["restart-script"] !== undefined && !restartScript) fail("--restart-script 后面要跟脚本路径");
   if (restartScript && !fs.existsSync(restartScript)) fail(`重起脚本不存在：${restartScript}`);
@@ -673,6 +679,8 @@ const USAGE = `用法：
 报告骨架：node scripts/e2e/report.mjs --plan <测试计划.md> [--runs <运行目录或 plan-result.json> ...] [--out <测试报告.md>] [--force]`;
 
 async function dispatch(args) {
+  // 不带开关的多余参数多半是写错了（比如 --only 后面用空格分开、重起脚本路径忘了带开关）：不替人猜，直接报
+  if (Array.isArray(args._) && args._.length) fail(`多出来的参数（前面没有开关）：${args._.map(String).join("、")}\n${USAGE}`);
   if (args.plan !== undefined && args.plan !== true) {
     const planPath = path.resolve(String(args.plan));
     if (!fs.existsSync(planPath) || !fs.statSync(planPath).isFile()) fail(`找不到测试计划文件：${planPath}`);
