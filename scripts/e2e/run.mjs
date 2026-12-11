@@ -19,6 +19,8 @@
  *   node scripts/e2e/run.mjs --suite full                   全量
  *   node scripts/e2e/run.mjs --suite structure              结构快照：纯重构（只搬位置、不改行为）的前后对照——重构前、重构后各跑一轮到不同目录，
  *                                                          再用 node scripts/e2e/compare-structure.mjs <前> <后> 逐字节比对
+ *   node scripts/e2e/run.mjs --plan <测试计划.md> --estimate 按测试计划估时（--write 写回计划；不带 --plan 时 --suite <名> [--only I1,I3] --estimate 估单个场景包）
+ *   node scripts/e2e/run.mjs --plan <测试计划.md> --run      按计划跑（--dry-run 先列分组；报告骨架用 scripts/e2e/report.mjs 生成）
  *   可选：--project <项目名>   在指定项目里跑（默认：应用当前所在项目）
  *         --out <目录>        结果输出目录（默认 scripts/e2e/results/<时间戳>/，已 gitignore；已存在会告警）
  *         --only I1,I3        只跑指定编号（还原类用例始终执行）
@@ -298,6 +300,13 @@ async function main() {
   if (args.help || args.h) {
     console.log(USAGE);
     return 0;
+  }
+  // 测试计划（--plan …）和不带计划的估时（--suite <名> --estimate）：转给 plan.mjs 处理。
+  // 裸 --run 也转过去：--run 只在计划模式里有意义，不拦的话会落到默认的 smoke 场景包真跑一场。
+  // --suite <名> --list / --checklist 仍由本文件自己处理（所以先排除这两个开关再委托）。
+  if (args.plan || args.run || (args.estimate && !args.list && !args.checklist)) {
+    const { runPlanCli } = await import("./plan.mjs");
+    return runPlanCli(process.argv.slice(2));
   }
   const suiteName = String(args.suite || "smoke");
   const suite = SUITES[suiteName];

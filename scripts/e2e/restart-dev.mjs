@@ -1,0 +1,380 @@
+#!/usr/bin/env node
+/**
+ * restart-dev.mjs —— 重起开发实例（`npm run tauri dev` 起的那一个）。仅 Windows。
+ *
+ * 测试计划里「场景包」一格写「重启实例」的行是重起点：按计划跑（run.mjs --plan … --run --restart-script scripts/e2e/restart-dev.mjs）
+ * 走到那里执行本文件。退出码不是 0，计划就停在这一行，后面的用例记「没测到」。
+ *
+ * 用法（仓库根目录）：
+ *   node scripts/e2e/restart-dev.mjs                  停掉这个仓库的开发实例，再起一个带调试口的，等它进到主界面
+ *   node scripts/e2e/restart-dev.mjs --list           只列出会停掉哪些进程，不动任何东西
+ *   node scripts/e2e/restart-dev.mjs --stop           只停
+ *   node scripts/e2e/restart-dev.mjs --start          只起（开发实例已经在跑时拒绝——重起就不带 --start）
+ *   node scripts/e2e/restart-dev.mjs --help           只打印用法
+ *   可选：--repo <仓库目录>      默认：本文件所在的仓库（要重起的是别的工作树的实例就指过去）
+ *         --target-dir <目录>    开发构建的产物目录：默认 <仓库>/src-tauri/target，环境变量 CARGO_TARGET_DIR 设了就用它
+ *         --port <调试口>        默认和运行器同一个（环境变量 JISHU_CDP_URL 里的端口，没设就是 9222）
+ *         --profile <目录>       网页进程的用户数据目录，默认 scripts/e2e/results/webview-profile；--no-profile 不设
+ *         --timeout <毫秒>       等主界面最多等多久（默认 600000：改过 Rust 的话，起来之前要先编译）
+ *
+ * 只停「这个仓库的开发实例」，不按进程名杀：
+ *   - 根：可执行文件是 <产物目录>/debug/jishu-hub.exe 的进程；命令行里带着 <仓库>\node_modules\ 的 vite 和 tauri 命令行这两个 node 进程；
+ *   - 根的后代里名字认得的那几种（引擎 jishu-engine、jishu-cli、cargo、esbuild、网页进程）。
+ * 后代里别的名字（应用替人打开的资源管理器窗口、浏览器、编辑器……）一律不碰；不认识的那些跟着根一起断掉管道，自己会退出。
+ * 安装版（可执行文件在别处）、别的仓库 / 工作树的实例、vitest 都不会碰。安装版还开着的时候，网页进程也不碰
+ * （不独立的网页进程可能正被它用着）。
+ * 近 20 秒有会话文件在写时照样停：会话目录和安装版共用，分不出在写的是谁的；这里停的只是开发实例自己的引擎，
+ * 安装版的回合不受影响。
+ *
+ * 网页进程默认用独立的用户数据目录：安装版正在运行时，不独立的网页进程会并进安装版那一个，调试口就起不来
+ * （调试口参数只在网页进程第一次建出来的时候生效）。这个目录不入库（results/），重起多少次都是同一份。
+ *
+ * 退出码：0 = 停干净了 / 起来了并进到主界面；1 = 发出了停止但 10 秒内没退场，或起来了但没等到主界面；2 = 参数不对；
+ *         3 = 只起（--start）时开发实例已经在跑；4 = 不是 Windows。
+ */
+import { execFile, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { CDP_ENDPOINT, isJishuPageUrl } from "./lib-pw.mjs";
+import { mergeWebviewArgs } from "./start.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_REPO = path.resolve(HERE, "..", "..");
+/** vite / tauri 命令行入口脚本在命令行里的样子（按字面找，不用正则——命令行里反斜杠有成双的）。 */
+const VITE_ENTRY = String.raw`\vite\bin\vite.js`;
+const TAURI_ENTRY = String.raw`\@tauri-apps\cli\tauri.js`;
+/** 根的后代里认得、会跟着停的几种。名单以外的后代一律不碰（见文件头）。 */
+const KNOWN_CHILDREN = new Set(["jishu-hub.exe", "jishu-engine.exe", "jishu-cli.exe", "cargo.exe", "esbuild.exe", "msedgewebview2.exe"]);
+const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "timeout", "list", "stop", "start", "help", "h"]);
+
+const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--timeout <毫秒>]
+       node scripts/e2e/restart-dev.mjs --list | --stop | --start
+       node scripts/e2e/restart-dev.mjs --help
+停掉这个仓库的开发实例（只停它：安装版、别的仓库的实例都不碰），再起一个带调试口的，等它进到主界面。
+--target-dir   开发构建的产物目录（默认 <仓库>/src-tauri/target，设了 CARGO_TARGET_DIR 就用它）
+--port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222）
+--profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile；--no-profile 不设——安装版开着时调试口可能起不来）
+--timeout      等主界面最多等多久（默认 600000 毫秒）
+退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时开发实例已经在跑；4 不是 Windows。`;
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith("--")) continue;
+    const eq = a.indexOf("=");
+    if (eq > 0) out[a.slice(2, eq)] = a.slice(eq + 1);
+    else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith("--")) out[a.slice(2)] = argv[++i];
+    else out[a.slice(2)] = true;
+  }
+  return out;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** PowerShell 单引号字符串里的写法（路径经 -EncodedCommand 传，中文不用管；只管单引号本身）。 */
+const psQuote = (s) => String(s).replace(/'/g, "''");
+
+/**
+ * 跑一段 PowerShell（-EncodedCommand 传 UTF-16LE，中文路径不经命令行转码；输出统一 UTF-8）。
+ * 没用驱动库那一份：这里要把进度条关掉（「正在准备首次使用模块」的进度记录会混进错误输出，把真正的错
+ * 挤出可读的范围），报错要带退出码。没有显式 exit 时，最后一句没成功（哪怕错误被 SilentlyContinue 吞了）
+ * PowerShell 的退出码就是 1——所以「尽力停」那一句结尾要跟一句 exit 0，成没成靠回查进程表核对。
+ */
+function runPs(command) {
+  const script = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; " + command;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return new Promise((resolve, reject) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], { encoding: "utf8", windowsHide: true }, (err, stdout, stderr) => {
+      if (!err) return resolve(String(stdout || ""));
+      reject(new Error(`PowerShell 退出码 ${err.code ?? "?"}：${String(stderr || "").replace(/#< CLIXML[\s\S]*?<\/Objs>/g, " ").trim().slice(0, 600) || "（没有错误输出）"}`));
+    });
+  });
+}
+
+/** 读进程表偶发失败（大量进程正在退出的那一瞬间见过）：隔一秒再读，三次都不行才报错。 */
+async function runPsRetry(command, tries = 3) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await runPs(command);
+    } catch (e) {
+      last = e;
+      await sleep(1000);
+    }
+  }
+  throw last;
+}
+
+/**
+ * 属于「这个仓库的开发实例」的进程：三个根（开发构建出来的 jishu-hub.exe、vite、tauri 命令行）+ 它们的后代。
+ * 后代按父子关系一层层收：进程号的父进程必须比自己早启动（防止进程号被别的程序复用后误认成后代）。
+ * 返回 [{ name, pid, ppid, exe, root }]。
+ */
+async function listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry, tauriEntry }) {
+  const out = await runPsRetry(`
+$all = @(Get-CimInstance Win32_Process)
+$byId = @{}
+foreach ($p in $all) { $byId[[int]$p.ProcessId] = $p }
+$debugExe = '${psQuote(debugExe)}'
+$prefix = '${psQuote(nodeModulesPrefix)}'
+$mine = @{}
+$roots = @{}
+foreach ($p in $all) {
+  $isApp = $p.ExecutablePath -and ([string]$p.ExecutablePath).Equals($debugExe, [StringComparison]::OrdinalIgnoreCase)
+  $isDevServer = $false
+  if ($p.Name -eq 'node.exe' -and $p.CommandLine) {
+    $cl = [string]$p.CommandLine
+    $isDevServer = $cl.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and ($cl.Contains('${psQuote(viteEntry)}') -or $cl.Contains('${psQuote(tauriEntry)}'))
+  }
+  if ($isApp -or $isDevServer) { $mine[[int]$p.ProcessId] = $p; $roots[[int]$p.ProcessId] = $true }
+}
+$grew = $true
+while ($grew) {
+  $grew = $false
+  foreach ($p in $all) {
+    $thisId = [int]$p.ProcessId
+    if ($mine.ContainsKey($thisId)) { continue }
+    $parent = $byId[[int]$p.ParentProcessId]
+    if ($parent -and $mine.ContainsKey([int]$parent.ProcessId) -and $p.CreationDate -ge $parent.CreationDate) { $mine[$thisId] = $p; $grew = $true }
+  }
+}
+foreach ($p in $mine.Values) {
+  $root = if ($roots.ContainsKey([int]$p.ProcessId)) { 'root' } else { 'child' }
+  '{0}|{1}|{2}|{3}|{4}' -f $p.Name, $p.ProcessId, $p.ParentProcessId, $root, $p.ExecutablePath
+}
+`);
+  return String(out || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [name, pid, ppid, root, exe] = l.split("|");
+      return { name, lower: name.toLowerCase(), pid: Number(pid), ppid: Number(ppid), root: root === "root", exe: exe || "" };
+    })
+    .sort((a, b) => a.pid - b.pid);
+}
+
+/**
+ * 这一个停不停：根都停；后代只停认得的那几种；安装版还开着时网页进程不停。
+ * keepWhy 写出不停的原因（报告里要看得到）。
+ */
+function decide(found, othersRunning) {
+  return found.map((p) => {
+    if (p.root) return { ...p, stop: true };
+    if (!KNOWN_CHILDREN.has(p.lower)) return { ...p, stop: false, keepWhy: "名字不在认得的清单里，不动（包在外面的命令解释器、npm 这类会跟着自己退出；应用替人打开的窗口留着）" };
+    if (p.lower === "msedgewebview2.exe" && othersRunning) return { ...p, stop: false, keepWhy: "安装版或别的 jishu-hub 开着，网页进程不动" };
+    return { ...p, stop: true };
+  });
+}
+
+/** 不属于这份清单的 jishu-hub 进程（安装版，或别的仓库的开发构建）。 */
+async function otherHubApps(devPids) {
+  const out = await runPsRetry(
+    `Get-CimInstance Win32_Process -Filter "Name='jishu-hub.exe'" | Where-Object { @(${devPids.join(",")}) -notcontains [int]$_.ProcessId } | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ExecutablePath }`,
+  );
+  return String(out || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [pid, exe] = l.split("|");
+      return { pid: Number(pid), exe };
+    });
+}
+
+/** 这些进程号里还活着的。 */
+async function stillAlive(pids) {
+  if (!pids.length) return [];
+  const out = await runPsRetry(`Get-CimInstance Win32_Process | ForEach-Object { $_.ProcessId }`);
+  const alive = new Set(
+    String(out || "")
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map(Number),
+  );
+  return pids.filter((p) => alive.has(p));
+}
+
+/** 尽力停：轮到某个进程号时它可能已经跟着父进程退了（Stop-Process 会报找不到、退出码变 1），所以不看这一句的成败，回查进程表才算数。 */
+async function stopProcesses(procs) {
+  if (!procs.length) return [];
+  await runPs(`foreach ($procId in @(${procs.map((p) => p.pid).join(",")})) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }; exit 0`);
+  let left = procs.map((p) => p.pid);
+  for (let i = 0; i < 20 && left.length; i++) {
+    await sleep(500);
+    left = await stillAlive(left);
+  }
+  return left;
+}
+
+const describe = (p) => `${p.name} | 进程号 ${p.pid} | ${p.root ? "根" : "后代"}${p.stop ? "" : "｜不动："}${p.stop ? "" : p.keepWhy} | ${p.exe || "（路径读不到）"}`;
+
+/**
+ * 起开发实例，和当前这个会话脱钩（本脚本退了、会话断了它还活着），输出由 cmd 自己重定向进日志。
+ * 不用 child_process.spawn 直接起：试过 detached + 父进程开的文件描述符——实例活着，但输出进不了日志
+ * （cmd 自己的提示进得去，它起的 node 的输出丢了）。经 PowerShell 的 Start-Process 起是量过能留下完整输出的做法。
+ * 命令和目录都经环境变量传，不拼进 PowerShell 的命令文本（中文、单引号、空格都不用管）。
+ * 返回启动器（那个 cmd）的进程号。
+ */
+function launchDev({ repo, logPath, env }) {
+  const command = `cd /d "${repo}" && npm run tauri dev >> "${logPath}" 2>&1`;
+  const out = execFileSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$ProgressPreference = 'SilentlyContinue'; " +
+        "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d','/s','/c',('\"' + $env:JISHU_E2E_DEV_CMD + '\"') -WorkingDirectory $env:JISHU_E2E_DEV_DIR -WindowStyle Hidden -PassThru; Write-Output $p.Id",
+    ],
+    { env: { ...env, JISHU_E2E_DEV_CMD: command, JISHU_E2E_DEV_DIR: repo }, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  return Number(String(out).trim());
+}
+
+/** 等页面真的进到主界面：调试口通了不等于页面好了。判据连续两次（间隔 3 秒）成立——有看得见的输入框，且没有停在兜底错误页上。 */
+async function waitReady({ port, timeoutMs }) {
+  const t0 = Date.now();
+  const look = async () => {
+    let browser;
+    try {
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 5000 });
+      const page = browser.contexts()[0]?.pages().find((p) => isJishuPageUrl(p.url() || ""));
+      if (!page) return { ok: false, why: "调试口上还没有应用的页面" };
+      return await page.evaluate(() => {
+        const visible = (el) => !!el && el.getClientRects().length > 0;
+        const composer = [...document.querySelectorAll("textarea")].some(visible);
+        const crashed = !!document.querySelector("[data-frontend-error]");
+        return { ok: composer && !crashed, why: `输入框：${composer ? "在" : "还没出来"}；兜底错误页：${crashed ? "停在上面" : "没有"}` };
+      });
+    } catch (e) {
+      return { ok: false, why: String(e?.message || e).slice(0, 160) };
+    } finally {
+      await browser?.close().catch(() => {});
+    }
+  };
+  let streak = 0;
+  let last = { why: "" };
+  while (Date.now() - t0 < timeoutMs) {
+    last = await look();
+    streak = last.ok ? streak + 1 : 0;
+    if (streak >= 2) return { ok: true, afterMs: Date.now() - t0, why: last.why };
+    await sleep(3000);
+  }
+  return { ok: false, afterMs: Date.now() - t0, why: last.why };
+}
+
+async function main() {
+  if (process.platform !== "win32") {
+    console.error("restart-dev.mjs 仅支持 Windows（依赖 WebView2 的远程调试口）。");
+    return 4;
+  }
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return 0;
+  }
+  const args = parseArgs(argv);
+  const unknown = Object.keys(args).filter((k) => !KNOWN_ARGS.has(k));
+  if (unknown.length) {
+    console.error(`不认识的参数：${unknown.map((k) => `--${k}`).join("、")}\n${USAGE}`);
+    return 2;
+  }
+  const modes = ["list", "stop", "start"].filter((k) => args[k]);
+  if (modes.length > 1) {
+    console.error(`--list / --stop / --start 只能选一个\n${USAGE}`);
+    return 2;
+  }
+  const repo = path.resolve(String(args.repo || DEFAULT_REPO));
+  if (!fs.existsSync(path.join(repo, "package.json"))) {
+    console.error(`这不是一个仓库目录（里面没有 package.json）：${repo}`);
+    return 2;
+  }
+  const targetDir = path.resolve(String(args["target-dir"] || process.env.CARGO_TARGET_DIR || path.join(repo, "src-tauri", "target")));
+  const debugExe = path.join(targetDir, "debug", "jishu-hub.exe");
+  const nodeModulesPrefix = path.join(repo, "node_modules") + path.sep;
+  const found = await listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry: VITE_ENTRY, tauriEntry: TAURI_ENTRY });
+  const others = await otherHubApps(found.map((p) => p.pid));
+  const decided = decide(found, others.length > 0);
+  const stoppable = decided.filter((p) => p.stop);
+
+  if (args.list) {
+    console.log(`仓库：${repo}\n开发构建：${debugExe}${fs.existsSync(debugExe) ? "" : "（还没有构建出来）"}`);
+    if (!decided.length) {
+      console.log("这个仓库的开发实例没有在跑。");
+    } else {
+      console.log(`这个仓库的开发实例在跑，进程 ${decided.length} 个（停 ${stoppable.length} 个，不动 ${decided.length - stoppable.length} 个）：`);
+      for (const p of decided) console.log(`  ${describe(p)}`);
+    }
+    return 0;
+  }
+
+  let left = [];
+  if (!args.start) {
+    console.log(`停开发实例：${stoppable.length ? `${stoppable.length} 个进程` : "没有在跑的"}`);
+    for (const p of decided) console.log(`  ${p.stop ? "停" : "不动"} ${describe(p)}`);
+    left = await stopProcesses(stoppable);
+    if (left.length) {
+      console.error(`已发出停止，但这些进程 10 秒内没有退场：${left.join("、")}——请在任务管理器里核对。`);
+      return 1;
+    }
+    if (stoppable.length) console.log("已全部退场。");
+    // 不动的那些（命令解释器、npm 这类包在外面的壳）跟着它们带起来的进程自己退出；等一下再报还剩谁
+    const rest = decided.filter((p) => !p.stop);
+    let restLeft = rest.map((p) => p.pid);
+    for (let i = 0; i < 10 && restLeft.length; i++) {
+      await sleep(500);
+      restLeft = await stillAlive(restLeft);
+    }
+    if (restLeft.length) console.log(`还有 ${restLeft.length} 个不动的进程在跑（进程号 ${restLeft.join("、")}）——不是开发实例自己的进程，留给它们自己结束。`);
+  } else if (found.length) {
+    console.error(`这个仓库的开发实例已经在跑（${found.length} 个进程）——只起（--start）不起第二个；要重起就不带 --start。`);
+    return 3;
+  }
+  if (args.stop) return 0;
+
+  const cdpPort = Number((CDP_ENDPOINT.match(/:(\d+)\/?$/) || [])[1] || 9222);
+  const askedPort = Number(args.port || cdpPort);
+  if (!Number.isInteger(askedPort) || askedPort < 1 || askedPort > 65535) {
+    console.error(`调试口不合法：${args.port}\n${USAGE}`);
+    return 2;
+  }
+  const webview = mergeWebviewArgs(process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, askedPort);
+  // 用户数据目录和启动日志放在被重起的那个仓库的 results/ 下（不入库；开发服务器不监听这个目录，网页进程怎么写都不会触发整页重载）
+  const resultsDir = path.join(repo, "scripts", "e2e", "results");
+  const profile = args["no-profile"] ? "" : path.resolve(String(args.profile && args.profile !== true ? args.profile : path.join(resultsDir, "webview-profile")));
+  const timeoutMs = Number(args.timeout || 600000);
+  const logPath = path.join(resultsDir, "dev-instance.log");
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webview.value };
+  if (profile) {
+    env.WEBVIEW2_USER_DATA_FOLDER = profile;
+    fs.mkdirSync(profile, { recursive: true });
+  }
+  fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}）=====\r\n`);
+  const launcherPid = launchDev({ repo, logPath, env });
+  console.log(`起开发实例：${repo}\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}\n  输出追加在 ${logPath}`);
+  if (!profile) console.log("  ⚠ 没设独立的用户数据目录：安装版正在运行时，这个实例会并进它的网页进程，调试口起不来。");
+
+  const ready = await waitReady({ port: webview.port, timeoutMs });
+  if (ready.ok) {
+    console.log(`开发实例已就绪（${Math.round(ready.afterMs / 1000)} 秒）：${ready.why}`);
+    return 0;
+  }
+  console.error(`开发实例起来了，但 ${Math.round(timeoutMs / 1000)} 秒内没进到主界面（最后一次看到：${ready.why}）。启动输出在 ${logPath}`);
+  return 1;
+}
+
+const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+if (invokedAsScript) {
+  main().then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e);
+      process.exit(1);
+    },
+  );
+}
