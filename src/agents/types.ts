@@ -168,6 +168,9 @@ export const CapabilityFlags: Record<string, bigint> = {
   PRE_EXECUTION_INTERCEPTION: 4294967296n, // 1<<32
   CONTEXT_COMPACT: 8589934592n,            // 1<<33（v0.7.4 需求1 A3）
 
+  LEAD_ACTION_TOOL: 1n << 37n, // 1<<37（随包扩展 hub-ext.lead-action「主智能体交动作」的适配位）
+  STEP_RESULT_TOOL: 1n << 39n, // 1<<39（随包扩展 hub-ext.step-result「执行者上报结果」的适配位）
+
   CONFIG_GLOBAL: 1099511627776n,   // 1<<40
   CONFIG_PROJECT: 2199023255552n,  // 1<<41
   CONFIG_BACKUP: 4398046511104n,   // 1<<42

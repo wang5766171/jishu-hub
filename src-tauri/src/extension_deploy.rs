@@ -166,7 +166,7 @@ pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 7] = [
     BundledExtension {
         id: "hub-ext.step-result",
         display_name: "执行者上报结果",
-        description: "任务指挥台的执行者（内置 jishu agent）上报步骤结果的工具（关了以后，它在回复里直接写出结果）",
+        description: "任务指挥台的执行者上报步骤结果的工具（关了以后，它在回复里直接写出结果）",
         rel_path: "extensions/jishu-step-result.ts",
         source: STEP_RESULT_EXTENSION_TS,
     },

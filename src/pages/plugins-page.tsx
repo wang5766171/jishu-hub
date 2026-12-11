@@ -27,7 +27,7 @@ import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { FileCode2 } from "lucide-react";
 import type { PluginDescriptor, PluginCategory, ImplKind, FormValue, PendingInstall, ExtDetailMeta, SourceValue } from "./plugins-page/model";
-import { NPM_SOURCE_RE, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
+import { NPM_SOURCE_RE, adaptedAgentsOf, categoryOf, implKindOf, localizedPluginText, pluginDisplayName, formOf, sourceOf, PLUGIN_CATEGORIES } from "./plugins-page/model";
 import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
 import { renderPluginCard, type UsageHintEntry } from "./plugins-page/plugin-card";
@@ -404,6 +404,7 @@ export function PluginsPage({
           plugin={detailTarget satisfies DrawerPluginInfo as DrawerPluginInfo}
           initialTab={detailTab}
           onClose={() => setDetailTarget(null)}
+          adaptedAgents={adaptedAgentsOf(detailTarget.id, agents)}
         />
       ) : null}
       <PluginCreateDialog

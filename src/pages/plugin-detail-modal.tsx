@@ -628,10 +628,14 @@ export function PluginDetailModal({
   plugin,
   initialTab = "info",
   onClose,
+  adaptedAgents = [],
 }: {
   plugin: DrawerPluginInfo;
   initialTab?: "info" | "settings" | "source";
   onClose: () => void;
+  /** 这张卡「已适配」的智能体显示名（v0.10.1 需求4 批次04，决策清单 D32；调用方从智能体登记信息现算好传入；
+   *  空表 = 登记里没有任何智能体声明对应的适配位，整行不出现）。 */
+  adaptedAgents?: string[];
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<"info" | "settings" | "source">(initialTab);
@@ -877,6 +881,22 @@ export function PluginDetailModal({
           ) : (
             <div className="space-y-5">
               <p className="text-sm leading-relaxed text-foreground/85">{description}</p>
+              {/* 这张卡适配了哪些智能体（决策清单 D32）——
+                  从登记信息现算（能力位），不写死某一家；排版与「挂载点/权限声明」同款。 */}
+              {adaptedAgents.length > 0 ? (
+                <div data-plugin-adapted-agents>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("plugins.adaptedAgents", "已适配")}
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {adaptedAgents.map((name) => (
+                      <Badge key={name} variant="secondary" className="px-2 py-0.5 text-2xs">
+                        {name}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {pipelineStages ? (
                 <div>
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
