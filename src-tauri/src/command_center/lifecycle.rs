@@ -147,7 +147,11 @@ impl CommandCenterService {
         let Ok(task) = self.db(move |s| s.get_task(&wanted)).await else {
             return;
         };
-        let block = talk::talk_context_block(&task, &[]);
+        // 动作怎么交（调 jishu_action 工具 / 把动作块写在回复里）按接入层的判定选，和人在分派者会话里说话
+        //（`service::lead_talk_block`）是同一个判定（只问能力位不问身份，v0.10.0 终审 Z-P1-7）。
+        // 以前这里写死了不带工具的措辞：在会话里发起的任务，主智能体明明带着工具，却被要求把动作块写在
+        // 回复里——2026-12-11 集中测试里模型照着写了一段话、没带动作块，任务一直停在「定验收标准」。
+        let block = talk::talk_context_block_with(&task, &[], self.lead_handoff(&task));
         let key = engine::new_pending_key();
         self.begin_lead_turn_new_session(&task.id, &key).await;
         let sent = self

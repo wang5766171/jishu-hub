@@ -101,8 +101,9 @@ pub(crate) fn lead_handoff(task: &Task, has_tool: &dyn Fn(&str) -> bool) -> Lead
 }
 
 /// 给用户消息带的说明块：任务现状 + 能做的三件事 + 回答格式。界面上看不见（回放时剥掉）。
-/// 这里是**不带工具**的措辞（没有接入层判定时的样子）；带不带工具由引擎按接入层的判定选
-/// （[`CommandCenterService::lead_handoff`] → [`talk_context_block_with`]）。
+/// 这是不带工具的措辞，**只给测试对照用**：生产代码里给主智能体拼说明块的入口都按接入层的判定选措辞
+/// （[`CommandCenterService::lead_handoff`] → [`talk_context_block_with`]），没有一个入口写死不带工具。
+#[cfg(test)]
 pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
     talk_context_block_with(task, steps, LeadHandoff::Text)
 }

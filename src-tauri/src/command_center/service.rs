@@ -563,6 +563,15 @@ impl CommandCenterService {
         Arc::clone(&self.lead_action_tool.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// 这个任务的主智能体用哪种方式交动作（调 `jishu_action` 工具 / 把动作块写在回复里）：按接入层的判定
+    /// （能力位 + 随包扩展开没开，见 [`talk::lead_handoff`]），引擎不按身份认任何一家智能体。
+    /// 给主智能体拼说明块的入口都按这个判定选措辞——在会话里发起任务的第一轮（`lifecycle::open_lead_conversation`）
+    /// 走这里；人在分派者会话里说话（[`Self::lead_talk_block`]）要把判定带进读库的闭包，自己拼同一句。
+    pub(super) fn lead_handoff(&self, task: &Task) -> super::talk::LeadHandoff {
+        let has_tool = self.lead_action_tool_probe();
+        super::talk::lead_handoff(task, &|agent_id: &str| has_tool(agent_id))
+    }
+
     /// 告诉引擎「哪家智能体当执行者时会带 `jishu_step_result` 工具」（接入层在服务建好之后调用）：
     /// `probe` 收智能体号、答带不带。引擎据此选跟执行者说的收尾方式（[`Self::step_report`]），
     /// 自己不按身份认任何一家智能体。

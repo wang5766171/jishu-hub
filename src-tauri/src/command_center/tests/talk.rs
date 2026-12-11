@@ -1315,6 +1315,32 @@ async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_se
     assert_eq!(h.dispatcher_calls(), 1);
 }
 
+/// 在会话里发起的第一轮，主智能体带不带 `jishu_action` 工具同样问接入层（`set_lead_action_tool_probe`）：
+/// 接入层说「这家带」，这一轮的说明块就是调工具的措辞，和人在分派者会话里说话时一致。
+/// 以前这里写死了「把动作块写在回复里」——主智能体明明带着工具，却被要求写在文字里
+///（2026-12-11 集中测试：模型照着写了一段话、没带动作块，任务一直停在「定验收标准」）。
+#[tokio::test]
+async fn starting_from_the_conversation_asks_the_host_whether_the_lead_has_the_tool() {
+    let h = Harness::new();
+    h.svc
+        .set_lead_action_tool_probe(Arc::new(|agent_id| agent_id == DISPATCHER));
+    let (_task, _key) = start_from_conversation(&h).await;
+    let send = h.dispatcher_send(1);
+    assert!(send.message.starts_with(FIRST_WORDS), "{}", send.message);
+    assert!(send.message.contains("调用 jishu_action 工具"), "带了工具的主智能体，第一轮就该让它调工具：{}", send.message);
+    assert!(
+        !send.message.contains("单独一行写三个反引号加"),
+        "不再要求它把动作块写在回复里：{}",
+        send.message
+    );
+    // 接入层没说「这家带」的（换了判定）：同一轮回到写动作块的措辞。
+    let h2 = Harness::new();
+    let (_task, _key) = start_from_conversation(&h2).await;
+    let plain = h2.dispatcher_send(1).message;
+    assert!(!plain.contains("jishu_action"), "没告诉过：写动作块的措辞：{plain}");
+    assert!(plain.contains("单独一行写三个反引号加"));
+}
+
 #[tokio::test]
 async fn when_the_lead_only_asks_the_task_waits_for_the_users_answer() {
     let h = Harness::new();
