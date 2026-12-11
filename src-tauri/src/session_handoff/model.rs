@@ -111,7 +111,13 @@ impl HandoffSegment {
     }
 
     /// 新的第一段：从一条已有的原生会话包起来，到 `now` 为止共 `message_count` 条消息。
-    pub fn first(agent_id: &str, session_key: &str, start_at: i64, end_at: i64, message_count: usize) -> HandoffSegment {
+    pub fn first(
+        agent_id: &str,
+        session_key: &str,
+        start_at: i64,
+        end_at: i64,
+        message_count: usize,
+    ) -> HandoffSegment {
         HandoffSegment {
             index: 0,
             agent_id: agent_id.to_string(),
@@ -158,7 +164,10 @@ impl HandoffSegment {
             end_index: None,
             switch_at: Some(start_at),
             switched_from: Some(switched_from.to_string()),
-            reason: reason.map(str::trim).filter(|r| !r.is_empty()).map(str::to_string),
+            reason: reason
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .map(str::to_string),
             handoff_pending: false,
             handoff_text: None,
             record_path: None,
@@ -210,12 +219,16 @@ impl HandoffSession {
     /// 聚合会话里有没有哪家智能体出现过（第一段也算）。
     #[cfg(test)]
     pub fn has_agent(&self, agent_id: &str) -> bool {
-        self.segments.iter().any(|segment| segment.agent_id == agent_id)
+        self.segments
+            .iter()
+            .any(|segment| segment.agent_id == agent_id)
     }
 
     /// 已结束的分段（按先后）。当前一段不在里面。
     pub fn closed_segments(&self) -> impl Iterator<Item = &HandoffSegment> {
-        self.segments.iter().take(self.segments.len().saturating_sub(1))
+        self.segments
+            .iter()
+            .take(self.segments.len().saturating_sub(1))
     }
 }
 
@@ -257,7 +270,16 @@ mod tests {
     use super::*;
 
     fn segment(index: u32, agent: &str, key: &str, pending: bool) -> HandoffSegment {
-        let mut segment = HandoffSegment::fresh(index, agent, key, pending, 1_000 + i64::from(index), 0, "a", None);
+        let mut segment = HandoffSegment::fresh(
+            index,
+            agent,
+            key,
+            pending,
+            1_000 + i64::from(index),
+            0,
+            "a",
+            None,
+        );
         segment.index = index;
         segment
     }
@@ -274,10 +296,20 @@ mod tests {
             origin: HandoffOrigin::Conversation,
             created_at: 1,
             updated_at: 3,
-            segments: vec![segment(0, "a", "sa", false), segment(1, "b", "sb", false), segment(2, "c", "pending-x", true)],
+            segments: vec![
+                segment(0, "a", "sa", false),
+                segment(1, "b", "sb", false),
+                segment(2, "c", "pending-x", true),
+            ],
         };
-        assert_eq!(last_finished_segment_of(&session.segments, "a").map(|s| s.index), Some(0));
-        assert_eq!(last_finished_segment_of(&session.segments, "b").map(|s| s.index), Some(1));
+        assert_eq!(
+            last_finished_segment_of(&session.segments, "a").map(|s| s.index),
+            Some(0)
+        );
+        assert_eq!(
+            last_finished_segment_of(&session.segments, "b").map(|s| s.index),
+            Some(1)
+        );
         // 当前一段即使是这家、即使已经有会话号，也不算「做完的一段」。
         assert_eq!(last_finished_segment_of(&session.segments, "c"), None);
         assert!(session.has_agent("c") && !session.has_agent("z"));
@@ -285,7 +317,10 @@ mod tests {
         // 切回 a 之后再切走：a 有两段，取最近的一段。
         session.segments.push(segment(3, "a", "sa", false));
         session.segments.push(segment(4, "d", "pending-y", true));
-        assert_eq!(last_finished_segment_of(&session.segments, "a").map(|s| s.index), Some(3));
+        assert_eq!(
+            last_finished_segment_of(&session.segments, "a").map(|s| s.index),
+            Some(3)
+        );
         let closed: Vec<u32> = session.closed_segments().map(|s| s.index).collect();
         assert_eq!(closed, [0, 1, 2, 3]);
         assert_eq!(session.current().map(|s| s.index), Some(4));
@@ -309,7 +344,10 @@ mod tests {
         );
 
         let first = HandoffSegment::first("a", "sa", 10, 20, 7);
-        assert_eq!((first.index, first.end_at, first.end_index), (0, Some(20), Some(7)));
+        assert_eq!(
+            (first.index, first.end_at, first.end_index),
+            (0, Some(20), Some(7))
+        );
         assert_eq!(first.end_index_or_max(), 7);
         assert!(!first.pending && !first.handoff_pending && first.switched_from.is_none());
 

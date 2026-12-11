@@ -373,11 +373,13 @@ pub fn version_anchor_line() -> String {
 /// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
 /// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
-    strip_handoff_block(&strip_lead_turn_marker(&strip_task_talk_block(&strip_equip_catalog_block(
-        &strip_image_dispatch_block(&strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
-            &strip_session_pinned_block(&strip_memory_guide_block(text)),
-        )))),
-    ))))
+    strip_handoff_block(&strip_lead_turn_marker(&strip_task_talk_block(
+        &strip_equip_catalog_block(&strip_image_dispatch_block(&strip_mcp_hint_block(
+            &strip_plugins_block(&strip_exec_contract_block(&strip_session_pinned_block(
+                &strip_memory_guide_block(text),
+            ))),
+        ))),
+    )))
 }
 
 /// 剥离 <JISHU-AGENT-HANDOFF>…</JISHU-AGENT-HANDOFF>（切换智能体时附在新一段第一条消息后面的那段
@@ -400,7 +402,9 @@ fn strip_lead_turn_marker(text: &str) -> String {
     let mut prefix = String::new();
     while let Some(start) = rest.find(LEAD_TURN_OPEN) {
         let after = &rest[start..];
-        let Some(end_rel) = after.find(LEAD_TURN_CLOSE) else { break };
+        let Some(end_rel) = after.find(LEAD_TURN_CLOSE) else {
+            break;
+        };
         let after_close = &after[end_rel + LEAD_TURN_CLOSE.len()..];
         prefix.push_str(&rest[..start]);
         rest = after_close.trim_start_matches('\n');
@@ -977,8 +981,14 @@ mod tests {
     #[test]
     fn strips_agent_handoff_block() {
         let block = format!("{HANDOFF_OPEN}\n【接力说明】前面的情况\n{HANDOFF_CLOSE}");
-        assert_eq!(strip_internal_prompts(&format!("继续完成\n\n{block}")), "继续完成");
-        assert_eq!(strip_internal_prompts(&format!("第一条\n{block}\n第二条")), "第一条\n\n第二条");
+        assert_eq!(
+            strip_internal_prompts(&format!("继续完成\n\n{block}")),
+            "继续完成"
+        );
+        assert_eq!(
+            strip_internal_prompts(&format!("第一条\n{block}\n第二条")),
+            "第一条\n\n第二条"
+        );
         assert_eq!(
             strip_internal_prompts(&format!("第一条\n\n{block}\n第二条\n\n{block}")),
             "第一条\n\n第二条"

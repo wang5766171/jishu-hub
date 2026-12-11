@@ -25,7 +25,7 @@ use serde::Serialize;
 use super::model::{HandoffOrigin, HandoffSegment, HandoffSession};
 use super::prompt::{self, HandoffInput, SourceRecord};
 use super::read::{self, SessionReader};
-use super::store::{HandoffStore, write_lock};
+use super::store::{write_lock, HandoffStore};
 use crate::agent::SessionRecordLocation;
 use crate::session::{Message, Session};
 
@@ -107,7 +107,12 @@ impl Loaded {
     }
 }
 
-fn load(cx: &HandoffContext<'_>, agent_id: &str, encoded: &str, session_key: &str) -> Result<Loaded, String> {
+fn load(
+    cx: &HandoffContext<'_>,
+    agent_id: &str,
+    encoded: &str,
+    session_key: &str,
+) -> Result<Loaded, String> {
     // 临时键不是会话文件：这一段还没有消息。
     if crate::agent::command_config::is_transient_session_id(session_key) {
         return Ok(Loaded::empty());
@@ -131,7 +136,12 @@ fn closed_parts(cx: &HandoffContext<'_>, session: &HandoffSession) -> (Vec<Part>
     let mut parts = Vec::new();
     let mut errors = Vec::new();
     for segment in session.closed_segments() {
-        match load(cx, &segment.agent_id, &session.project_encoded, &segment.session_key) {
+        match load(
+            cx,
+            &segment.agent_id,
+            &session.project_encoded,
+            &segment.session_key,
+        ) {
             Ok(loaded) => parts.push((segment.agent_id.clone(), loaded.slice_of(segment))),
             Err(error) => errors.push(prompt::truncate_chars(error.trim(), 200)),
         }
@@ -140,16 +150,18 @@ fn closed_parts(cx: &HandoffContext<'_>, session: &HandoffSession) -> (Vec<Part>
 }
 
 fn start_time_of(raw: &[Message], fallback: i64) -> i64 {
-    raw.iter().find_map(|message| message.timestamp).map_or(fallback, |stamp| {
-        // 各家记的时间单位不一：秒级的换成毫秒；不像时间的当作没有。
-        if stamp > 100_000_000_000 {
-            stamp
-        } else if stamp > 100_000_000 {
-            stamp * 1000
-        } else {
-            fallback
-        }
-    })
+    raw.iter()
+        .find_map(|message| message.timestamp)
+        .map_or(fallback, |stamp| {
+            // 各家记的时间单位不一：秒级的换成毫秒；不像时间的当作没有。
+            if stamp > 100_000_000_000 {
+                stamp
+            } else if stamp > 100_000_000 {
+                stamp * 1000
+            } else {
+                fallback
+            }
+        })
 }
 
 fn label_of(cx: &HandoffContext<'_>, agent_id: &str) -> String {
@@ -177,7 +189,8 @@ struct Closing<'a> {
 const NOT_CURRENT: &str = "这条会话已经不是这个聚合会话的当前一段，请刷新后再试";
 
 /// 在聚合会话里已经结束的那一段上（「在它里面查看原始会话」）又点了切换：给用户看的那句（不带前缀，原样给界面）。
-const FINISHED_SEGMENT: &str = "这是那段对话里已经结束的一段，不能从这里切换智能体；请回到那段对话当前的会话里去切换";
+const FINISHED_SEGMENT: &str =
+    "这是那段对话里已经结束的一段，不能从这里切换智能体；请回到那段对话当前的会话里去切换";
 
 /// 一个切换的落地（见模块说明的 1 ~ 5）。`build` 按接手的智能体要看的那几段拼材料：
 /// 收 `covered`（哪家智能体的一段、它的消息）和「是不是切回去」。
@@ -209,7 +222,9 @@ fn extend(
             }
             if current.session_key == asked_key {
                 Some(session)
-            } else if current.pending && !crate::agent::command_config::is_transient_session_id(&asked_key) {
+            } else if current.pending
+                && !crate::agent::command_config::is_transient_session_id(&asked_key)
+            {
                 cx.store
                     .resolve_key(closing.agent_id, &current.session_key, &asked_key)?;
                 Some(
@@ -252,7 +267,9 @@ fn extend(
                     .store
                     .get(&snapshot.id)?
                     .ok_or_else(|| "没有找到这个聚合会话".to_string())?;
-                let current = fresh.current().ok_or_else(|| "聚合会话里没有分段".to_string())?;
+                let current = fresh
+                    .current()
+                    .ok_or_else(|| "聚合会话里没有分段".to_string())?;
                 if current.agent_id != closing.agent_id || current.session_key != asked_key {
                     return Err(NOT_CURRENT.to_string());
                 }
@@ -271,7 +288,11 @@ fn extend(
                         }
                     }
                     HandoffOrigin::Conversation => {
-                        if cx.store.for_session(closing.agent_id, &asked_key)?.is_some() {
+                        if cx
+                            .store
+                            .for_session(closing.agent_id, &asked_key)?
+                            .is_some()
+                        {
                             return Err(FINISHED_SEGMENT.to_string());
                         }
                     }
@@ -298,7 +319,8 @@ fn extend(
         }
         // 切到当前已经在用的智能体：选了没变化——把当前智能体改回去就完了。
         if prepared.shortcut {
-            cx.store.set_current_agent(&session.id, target_agent_id, now)?;
+            cx.store
+                .set_current_agent(&session.id, target_agent_id, now)?;
             drop(_guard);
             let stored = cx
                 .store
@@ -318,8 +340,10 @@ fn extend(
             closing.result_summary,
         )?;
         // 加一段目标智能体，登记它第一条发出的消息要带的内部提示词（原会话文件的路径已经备好）。
-        cx.store.append_segment(&session.id, &prepared.next, target_agent_id, now)?;
-        cx.store.set_handoff(&session.id, prepared.next.index, &prepared.handoff_text)?;
+        cx.store
+            .append_segment(&session.id, &prepared.next, target_agent_id, now)?;
+        cx.store
+            .set_handoff(&session.id, prepared.next.index, &prepared.handoff_text)?;
     }
     // 轮数、说明卡的位置都是读会话算的：放到锁外（读不加锁）。
     let stored = cx
@@ -395,8 +419,16 @@ fn prepare(
                 ));
             }
             // 读不到不算失败（B01-CU-8）：按「还没有消息」降级，切换照常完成。
-            let loaded = load(cx, closing.agent_id, closing.project_encoded, closing.session_key);
-            let count = loaded.as_ref().map(|loaded| loaded.messages.len()).unwrap_or(0);
+            let loaded = load(
+                cx,
+                closing.agent_id,
+                closing.project_encoded,
+                closing.session_key,
+            );
+            let count = loaded
+                .as_ref()
+                .map(|loaded| loaded.messages.len())
+                .unwrap_or(0);
             let started = loaded
                 .as_ref()
                 .ok()
@@ -425,10 +457,17 @@ fn prepare(
                 // 切走了却一直没发消息的空段不算：撤掉（锁内真的撤，这里只是不备它的料）。
                 plan.pop();
             }
-            let last = plan.last().ok_or_else(|| "聚合会话里没有分段".to_string())?;
-            closing_count = load(cx, &last.agent_id, &snapshot.project_encoded, &last.session_key)
-                .map(|loaded| loaded.messages.len())
-                .unwrap_or(last.start_index as usize);
+            let last = plan
+                .last()
+                .ok_or_else(|| "聚合会话里没有分段".to_string())?;
+            closing_count = load(
+                cx,
+                &last.agent_id,
+                &snapshot.project_encoded,
+                &last.session_key,
+            )
+            .map(|loaded| loaded.messages.len())
+            .unwrap_or(last.start_index as usize);
             plan_segments = plan;
             project_encoded = snapshot.project_encoded.clone();
         }
@@ -440,7 +479,8 @@ fn prepare(
     let shortcut = fresh.is_none() && closing_seg.agent_id == target_agent_id;
     // 切回之前用过的智能体：接着它原来那段聊（同一个原生会话号、下标接着算；当前一段不算）。
     // 「最近做完的一段、空段不算」这条规则单源在 model 的 last_finished_segment_of。
-    let returning = super::model::last_finished_segment_of(&plan_segments, target_agent_id).cloned();
+    let returning =
+        super::model::last_finished_segment_of(&plan_segments, target_agent_id).cloned();
     let index = plan_segments.len() as u32;
     let next = match &returning {
         Some(previous) => HandoffSegment::fresh(
@@ -471,7 +511,12 @@ fn prepare(
         let mut readable: Vec<(usize, Vec<Message>)> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
         for (at, segment) in plan_segments.iter().enumerate() {
-            match load(cx, &segment.agent_id, &project_encoded, &segment.session_key) {
+            match load(
+                cx,
+                &segment.agent_id,
+                &project_encoded,
+                &segment.session_key,
+            ) {
                 Ok(loaded) => {
                     // 当前一段（最后一段）此刻收尾：接手的智能体要看的范围算到它此刻的条数
                     //（库里记的 end_index 是它上一轮收尾的旧值）。
@@ -540,14 +585,19 @@ fn prepare(
 }
 
 /// 普通会话里切换智能体：在原会话上切，不新增会话。**不自动发任何消息。**
-pub fn switch_conversation(cx: &HandoffContext<'_>, req: &ConversationSwitch<'_>) -> Result<HandoffSession, String> {
+pub fn switch_conversation(
+    cx: &HandoffContext<'_>,
+    req: &ConversationSwitch<'_>,
+) -> Result<HandoffSession, String> {
     let existing = match req.handoff_id {
         Some(id) => Some(
             cx.store
                 .get(id)?
                 .ok_or_else(|| format!("没有找到这个聚合会话（{id}）"))?,
         ),
-        None => cx.store.current_for_session(req.agent_id, req.session_key)?,
+        None => cx
+            .store
+            .current_for_session(req.agent_id, req.session_key)?,
     };
     // 这条原生会话是某个聚合会话里已经结束的一段（「在它里面查看原始会话」打开的那一页）：不从这里切——
     // 切了就成了第二条聚合会话、同一段对话两个头。要在这段对话上继续换智能体，回到它当前的会话里去切。
@@ -574,7 +624,11 @@ pub fn switch_conversation(cx: &HandoffContext<'_>, req: &ConversationSwitch<'_>
         req.target_agent_id,
         req.reason,
         &|covered, returning| {
-            let messages: Vec<Message> = covered.iter().flat_map(|(_, messages)| messages.iter()).cloned().collect();
+            let messages: Vec<Message> = covered
+                .iter()
+                .flat_map(|(_, messages)| messages.iter())
+                .cloned()
+                .collect();
             HandoffInput {
                 returning,
                 from_agent: String::new(),
@@ -608,7 +662,10 @@ pub fn switch_conversation(cx: &HandoffContext<'_>, req: &ConversationSwitch<'_>
 
 /// 任务的某一步换人重做：在步骤会话上切段（同一套）。这一步还没有会话时没有什么可交接的，
 /// 返回空——新执行者照常从头做这一步。
-pub fn switch_step(cx: &HandoffContext<'_>, req: &StepSwitch<'_>) -> Result<Option<HandoffSession>, String> {
+pub fn switch_step(
+    cx: &HandoffContext<'_>,
+    req: &StepSwitch<'_>,
+) -> Result<Option<HandoffSession>, String> {
     let existing = cx.store.for_step(req.step_id)?;
     if existing.is_none() && req.session_key.trim().is_empty() {
         return Ok(None);
@@ -633,7 +690,11 @@ pub fn switch_step(cx: &HandoffContext<'_>, req: &StepSwitch<'_>) -> Result<Opti
         req.to_agent_id,
         req.reason,
         &|covered, _returning| {
-            let messages: Vec<Message> = covered.iter().flat_map(|(_, messages)| messages.iter()).cloned().collect();
+            let messages: Vec<Message> = covered
+                .iter()
+                .flat_map(|(_, messages)| messages.iter())
+                .cloned()
+                .collect();
             HandoffInput {
                 returning: false,
                 from_agent: String::new(),
@@ -724,7 +785,11 @@ pub fn earlier_messages(cx: &HandoffContext<'_>, id: &str) -> Result<Vec<Segment
                 None,
             ),
             // D3：读不出来要把原因带回去（截到 200 字），不能静默回空。
-            Err(error) => (Vec::new(), None, Some(prompt::truncate_chars(error.trim(), 200))),
+            Err(error) => (
+                Vec::new(),
+                None,
+                Some(prompt::truncate_chars(error.trim(), 200)),
+            ),
         };
         out.push(SegmentMessages {
             index: segment.index,
@@ -739,7 +804,10 @@ pub fn earlier_messages(cx: &HandoffContext<'_>, id: &str) -> Result<Vec<Segment
 
 /// 给聚合会话补上读的时候才算的两样：每一段的轮数、内部提示词挂在第几条用户消息上。
 /// 同一个原生会话出现好几段（切回来的）只读一次；读不出来的那一段两样都不算。
-fn decorate(cx: &HandoffContext<'_>, mut session: HandoffSession) -> Result<HandoffSession, String> {
+fn decorate(
+    cx: &HandoffContext<'_>,
+    mut session: HandoffSession,
+) -> Result<HandoffSession, String> {
     let encoded = session.project_encoded.clone();
     let mut cache: HashMap<(String, String), Option<Loaded>> = HashMap::new();
     for segment in &mut session.segments {
@@ -747,9 +815,9 @@ fn decorate(cx: &HandoffContext<'_>, mut session: HandoffSession) -> Result<Hand
             continue;
         }
         let key = (segment.agent_id.clone(), segment.session_key.clone());
-        let loaded = cache.entry(key).or_insert_with(|| {
-            load(cx, &segment.agent_id, &encoded, &segment.session_key).ok()
-        });
+        let loaded = cache
+            .entry(key)
+            .or_insert_with(|| load(cx, &segment.agent_id, &encoded, &segment.session_key).ok());
         let Some(loaded) = loaded else {
             continue;
         };
@@ -797,8 +865,10 @@ pub fn augment_session_list(
         }
     }
     // 以下不再碰库。
-    let by_key: HashMap<&str, &super::model::AbsorbedSegment> =
-        absorbed.iter().map(|row| (row.session_key.as_str(), row)).collect();
+    let by_key: HashMap<&str, &super::model::AbsorbedSegment> = absorbed
+        .iter()
+        .map(|row| (row.session_key.as_str(), row))
+        .collect();
     let mut kept: Vec<Session> = Vec::with_capacity(sessions.len() + 1);
     for (mut session, real) in sessions.drain(..).zip(real_keys) {
         let Some(row) = by_key.get(real.as_str()) else {
@@ -838,7 +908,9 @@ pub fn augment_session_list(
         }
         session.last_active = session
             .last_active
-            .max(chrono::DateTime::from_timestamp_millis(aggregate.updated_at));
+            .max(chrono::DateTime::from_timestamp_millis(
+                aggregate.updated_at,
+            ));
         session.agent_id = Some(agent_id.to_string());
         kept.push(session);
     }

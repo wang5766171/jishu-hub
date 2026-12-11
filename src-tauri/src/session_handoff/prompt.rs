@@ -14,7 +14,7 @@
 //! 生成的整段由发送入口包进 `<JISHU-AGENT-HANDOFF>` 标记对，附在新一段第一条发出的消息后面。
 
 use crate::agent::internal_prompts::{PROMPT_AGENT_HANDOFF, PROMPT_AGENT_HANDOFF_RETURN};
-use crate::agent::tool_view::{ToolViewKind, classify_tool_view_for};
+use crate::agent::tool_view::{classify_tool_view_for, ToolViewKind};
 use crate::agent::SessionRecordLocation;
 use crate::session::{ContentBlock, Message};
 
@@ -127,7 +127,10 @@ pub fn process_notes(agent_id: &str, messages: &[Message], max: usize) -> Vec<St
         match view.kind {
             ToolViewKind::ShellExec => {
                 if let Some(command) = command_of(input) {
-                    push_unique(&mut notes, format!("命令：{}", truncate_chars(&command, COMMAND_CHARS)));
+                    push_unique(
+                        &mut notes,
+                        format!("命令：{}", truncate_chars(&command, COMMAND_CHARS)),
+                    );
                 }
             }
             ToolViewKind::FileWrite | ToolViewKind::FileEdit | ToolViewKind::FileDelete => {
@@ -161,31 +164,37 @@ fn push_unique(notes: &mut Vec<String>, note: String) {
 /// 命令类工具的命令文本（各家入参的键不同，取第一个像命令的项：字符串，或一组命令）。
 fn command_of(input: &serde_json::Value) -> Option<String> {
     let object = input.as_object()?;
-    ["command", "cmd", "script", "commands"].iter().find_map(|key| {
-        let text = match object.get(*key)? {
-            serde_json::Value::String(text) => text.trim().to_string(),
-            serde_json::Value::Array(items) => items
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" && "),
-            _ => return None,
-        };
-        (!text.is_empty()).then_some(text)
-    })
+    ["command", "cmd", "script", "commands"]
+        .iter()
+        .find_map(|key| {
+            let text = match object.get(*key)? {
+                serde_json::Value::String(text) => text.trim().to_string(),
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" && "),
+                _ => return None,
+            };
+            (!text.is_empty()).then_some(text)
+        })
 }
 
 /// 用户在对话里发过的图片、文件：附件行「图片N（批次 …）: <路径>」「<名字>（批次 …）: <路径>」
 /// 里的路径，按先后去重。
 pub fn attachments(messages: &[Message]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for message in messages.iter().filter(|message| super::model::is_user_message(message)) {
+    for message in messages
+        .iter()
+        .filter(|message| super::model::is_user_message(message))
+    {
         for line in super::model::user_text(message).lines() {
             let Some((head, tail)) = line.split_once(':').or_else(|| line.split_once('：')) else {
                 continue;
             };
-            let is_attachment_line =
-                (head.contains("（批次") || head.trim_start().starts_with("图片")) && head.chars().count() <= 80;
+            let is_attachment_line = (head.contains("（批次")
+                || head.trim_start().starts_with("图片"))
+                && head.chars().count() <= 80;
             if !is_attachment_line {
                 continue;
             }
@@ -267,7 +276,12 @@ pub fn render(input: &HandoffInput) -> String {
     let mut summary_max = ANSWER_SUMMARIES_MAX;
     let mut fitted = fit_user_messages(&input.user_messages, USER_MESSAGES_BUDGET);
     let length_of = |fitted: &FittedUsers, max: usize, notes: &[String]| -> usize {
-        let users = fitted.lines.iter().map(|line| line.chars().count() + 4).sum::<usize>() + 60;
+        let users = fitted
+            .lines
+            .iter()
+            .map(|line| line.chars().count() + 4)
+            .sum::<usize>()
+            + 60;
         let answers = summaries
             .iter()
             .rev()
@@ -275,7 +289,11 @@ pub fn render(input: &HandoffInput) -> String {
             .map(|line| line.chars().count() + 4)
             .sum::<usize>()
             + 60;
-        let process = notes.iter().map(|line| line.chars().count() + 2).sum::<usize>() + 60;
+        let process = notes
+            .iter()
+            .map(|line| line.chars().count() + 2)
+            .sum::<usize>()
+            + 60;
         users + answers + process
     };
     // 不够时从过程要点开始省（E31）：整段超过上限 → 过程要点整段从略 → 回答摘要只留最近几条。
@@ -326,11 +344,17 @@ pub fn render(input: &HandoffInput) -> String {
     } else {
         PROMPT_AGENT_HANDOFF.body()
     };
-    let has = |text: &Option<String>| text.as_deref().is_some_and(|value| !value.trim().is_empty());
+    let has = |text: &Option<String>| {
+        text.as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+    };
     for (name, keep) in [
         ("dissatisfaction", has(&input.dissatisfaction)),
         ("output", has(&input.output_summary)),
-        ("task", has(&input.task_goal) || has(&input.step_instruction)),
+        (
+            "task",
+            has(&input.task_goal) || has(&input.step_instruction),
+        ),
         ("records", !input.source_records.is_empty()),
         ("unreadable", input.unreadable.is_some()),
         ("process", !notes.is_empty()),
@@ -340,10 +364,22 @@ pub fn render(input: &HandoffInput) -> String {
     }
     template
         .replace("{{from_agent}}", &input.from_agent)
-        .replace("{{task_goal}}", input.task_goal.as_deref().unwrap_or_default())
-        .replace("{{step_instruction}}", input.step_instruction.as_deref().unwrap_or_default())
-        .replace("{{dissatisfaction}}", input.dissatisfaction.as_deref().unwrap_or_default())
-        .replace("{{output_summary}}", input.output_summary.as_deref().unwrap_or_default())
+        .replace(
+            "{{task_goal}}",
+            input.task_goal.as_deref().unwrap_or_default(),
+        )
+        .replace(
+            "{{step_instruction}}",
+            input.step_instruction.as_deref().unwrap_or_default(),
+        )
+        .replace(
+            "{{dissatisfaction}}",
+            input.dissatisfaction.as_deref().unwrap_or_default(),
+        )
+        .replace(
+            "{{output_summary}}",
+            input.output_summary.as_deref().unwrap_or_default(),
+        )
         .replace("{{user_messages}}", user_section.trim())
         .replace("{{answer_summaries}}", summary_section.trim())
         .replace("{{process_notes}}", &notes.join("\n"))
@@ -357,7 +393,10 @@ pub fn render(input: &HandoffInput) -> String {
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
-        .replace("{{unreadable}}", input.unreadable.as_deref().unwrap_or_default())
+        .replace(
+            "{{unreadable}}",
+            input.unreadable.as_deref().unwrap_or_default(),
+        )
         .trim()
         .to_string()
 }
@@ -482,7 +521,11 @@ mod tests {
         );
         // 没有任何工具调用：过程要点为空（提不出来就省略，不报错）。
         assert!(process_notes("a", &[text("user", "你好")], 30).is_empty());
-        assert_eq!(process_notes("a", &messages, 2).len(), 2, "最多留最近的过程条");
+        assert_eq!(
+            process_notes("a", &messages, 2).len(),
+            2,
+            "最多留最近的过程条"
+        );
     }
 
     /// E31：用户的话合计不超过上限——最近的逐字放，放不下的那条只留开头并注明，更早的从略。
@@ -491,7 +534,14 @@ mod tests {
         let texts: Vec<String> = vec!["一".repeat(10), "二".repeat(200), "三".repeat(30)];
         // 都放得下：逐字、按先后。
         let fitted = fit_user_messages(&texts, 240);
-        assert_eq!(fitted.lines, ["1. ".to_string() + &"一".repeat(10), "2. ".to_string() + &"二".repeat(200), "3. ".to_string() + &"三".repeat(30)]);
+        assert_eq!(
+            fitted.lines,
+            [
+                "1. ".to_string() + &"一".repeat(10),
+                "2. ".to_string() + &"二".repeat(200),
+                "3. ".to_string() + &"三".repeat(30)
+            ]
+        );
         assert_eq!((fitted.omitted, fitted.head_only), (0, false));
         // 差 1 个字：最早的那条连开头都放不下，从略。
         let fitted = fit_user_messages(&texts, 239);
@@ -550,7 +600,9 @@ mod tests {
     fn describes_where_each_kind_of_record_lives() {
         assert_eq!(
             describe_location(
-                &SessionRecordLocation::File(std::path::PathBuf::from("D:/p/sessions/x/2026-12-10T00-00-00-000Z_abc.jsonl")),
+                &SessionRecordLocation::File(std::path::PathBuf::from(
+                    "D:/p/sessions/x/2026-12-10T00-00-00-000Z_abc.jsonl"
+                )),
                 "abc"
             ),
             "D:/p/sessions/x/2026-12-10T00-00-00-000Z_abc.jsonl（JSONL，每行一条记录）"
@@ -571,13 +623,17 @@ mod tests {
     #[test]
     fn render_fills_every_section() {
         let out = render(&input());
-        assert!(out.starts_with("【接力说明】这段对话此前由另一个智能体（Claude Code）处理"), "{out}");
+        assert!(
+            out.starts_with("【接力说明】这段对话此前由另一个智能体（Claude Code）处理"),
+            "{out}"
+        );
         assert!(out.contains("1. 帮我做登录页"));
         assert!(out.contains("- 我先看了目录结构"));
         assert!(out.contains("命令：npm test"));
         assert!(out.contains("D:/p/shot.png"));
         assert!(
-            out.contains("【原会话文件】完整过程在各家智能体自己的会话文件里") && out.contains("按需分段读、只读和当前这件事有关的部分"),
+            out.contains("【原会话文件】完整过程在各家智能体自己的会话文件里")
+                && out.contains("按需分段读、只读和当前这件事有关的部分"),
             "{out}"
         );
         assert!(
@@ -585,10 +641,16 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("记录文件"), "hub 不再另抄一份全文：{out}");
-        assert!(!out.contains("{{"), "占位符与裁剪标记都要填掉 / 去掉：{out}");
+        assert!(
+            !out.contains("{{"),
+            "占位符与裁剪标记都要填掉 / 去掉：{out}"
+        );
         assert!(!out.contains("【任务目标】"), "普通会话切换不带任务那一段");
         assert!(!out.contains("【会话记录】前面的会话没读出来"));
-        assert!(!out.contains(HANDOFF_OPEN) && !out.contains(HANDOFF_CLOSE), "标记对由发送入口包");
+        assert!(
+            !out.contains(HANDOFF_OPEN) && !out.contains(HANDOFF_CLOSE),
+            "标记对由发送入口包"
+        );
     }
 
     /// D16 乙：接手之前每一段各一行、按先后、写着是哪家智能体的；一段都答不出来时整段不出、不留空行。
@@ -605,7 +667,10 @@ mod tests {
         let mut none = input();
         none.source_records.clear();
         let out = render(&none);
-        assert!(!out.contains("【原会话文件】") && !out.contains("JSONL"), "答不出来的那一段不写：{out}");
+        assert!(
+            !out.contains("【原会话文件】") && !out.contains("JSONL"),
+            "答不出来的那一段不写：{out}"
+        );
         assert!(!out.contains("\n\n\n"), "去掉的片段不留空行：{out}");
     }
 
@@ -647,7 +712,10 @@ mod tests {
         };
         broken.user_messages.clear();
         let out = render(&broken);
-        assert!(out.contains("【会话记录】前面的会话没读出来（会话文件不存在）"), "{out}");
+        assert!(
+            out.contains("【会话记录】前面的会话没读出来（会话文件不存在）"),
+            "{out}"
+        );
         assert!(out.contains("也没有原会话文件可读"), "{out}");
         assert!(out.contains("（这一刻之前用户还没说过话）"));
         assert!(out.contains("（它没有留下文字回复）"));
@@ -666,7 +734,11 @@ mod tests {
         assert!(out.contains("过程要点从略"), "{out}");
         assert!(!out.contains("文件：D:/p/a.ts"));
         assert!(out.contains("- 答答答"), "回答摘要还在");
-        assert!(out.chars().count() <= TOTAL_BUDGET + 600, "整段落在上限附近：{}", out.chars().count());
+        assert!(
+            out.chars().count() <= TOTAL_BUDGET + 600,
+            "整段落在上限附近：{}",
+            out.chars().count()
+        );
     }
 
     /// 裁剪片段：去掉时不留空行，保留时片段开头的换行归起始标记；同名嵌套按深度配对。
@@ -681,7 +753,10 @@ mod tests {
         assert_eq!(clip_section("甲\n{{#a}}\n乙", "a", false), "甲\n");
         // 两个不相干的片段各裁各的。
         let two = "一{{#x}}X{{/x}}\n二{{#y}}Y{{/y}}\n三";
-        assert_eq!(clip_section(&clip_section(two, "x", false), "y", true), "一二Y\n三");
+        assert_eq!(
+            clip_section(&clip_section(two, "x", false), "y", true),
+            "一二Y\n三"
+        );
     }
 
     /// 真话术渲染出来的段落间隔：每个小标题前面空一行、没有连续的空行；去掉的片段不留空行。
@@ -690,7 +765,10 @@ mod tests {
     fn rendered_sections_are_separated_by_one_blank_line() {
         fn assert_spacing(out: &str, headings: &[&str], what: &str) {
             for heading in headings {
-                assert!(out.contains(&format!("\n\n{heading}")), "{what}：「{heading}」前面应当空一行：{out}");
+                assert!(
+                    out.contains(&format!("\n\n{heading}")),
+                    "{what}：「{heading}」前面应当空一行：{out}"
+                );
             }
             assert!(!out.contains("\n\n\n"), "{what}：出现了连续空行：{out}");
         }
@@ -702,7 +780,13 @@ mod tests {
         let out = render(&full);
         assert_spacing(
             &out,
-            &["【到这一刻为止用户说过的话】", "【上一个智能体（Claude Code）的回答摘要】", "【过程要点】", "【用户在对话里发过的图片、文件】", "【原会话文件】"],
+            &[
+                "【到这一刻为止用户说过的话】",
+                "【上一个智能体（Claude Code）的回答摘要】",
+                "【过程要点】",
+                "【用户在对话里发过的图片、文件】",
+                "【原会话文件】",
+            ],
             "接手",
         );
         // 切回。
@@ -710,7 +794,13 @@ mod tests {
         back.returning = true;
         assert_spacing(
             &render(&back),
-            &["【你不在的时候用户说过的话】", "【接手的智能体（Claude Code）的回答摘要】", "【它在这段时间里跑过的命令、改过或新建的文件】", "【用户在这段时间里发过的图片、文件】", "【原会话文件】"],
+            &[
+                "【你不在的时候用户说过的话】",
+                "【接手的智能体（Claude Code）的回答摘要】",
+                "【它在这段时间里跑过的命令、改过或新建的文件】",
+                "【用户在这段时间里发过的图片、文件】",
+                "【原会话文件】",
+            ],
             "切回",
         );
         // 任务重做：任务那几段齐着、少几段，都一样。
@@ -721,13 +811,29 @@ mod tests {
         redo.output_summary = Some("写完了接口，没处理异常".to_string());
         assert_spacing(
             &render(&redo),
-            &["【任务目标】", "【这一步的指令】", "【用户对上一次执行不满意的地方】", "【这是重做】", "【上一位执行者留下的产出摘要】", "【到这一刻为止用户说过的话】"],
+            &[
+                "【任务目标】",
+                "【这一步的指令】",
+                "【用户对上一次执行不满意的地方】",
+                "【这是重做】",
+                "【上一位执行者留下的产出摘要】",
+                "【到这一刻为止用户说过的话】",
+            ],
             "任务重做",
         );
         redo.dissatisfaction = None;
         redo.output_summary = None;
         let partial = render(&redo);
-        assert_spacing(&partial, &["【任务目标】", "【这一步的指令】", "【这是重做】", "【到这一刻为止用户说过的话】"], "任务重做（没有不满意的地方和产出摘要）");
+        assert_spacing(
+            &partial,
+            &[
+                "【任务目标】",
+                "【这一步的指令】",
+                "【这是重做】",
+                "【到这一刻为止用户说过的话】",
+            ],
+            "任务重做（没有不满意的地方和产出摘要）",
+        );
         assert!(!partial.contains("用户对上一次执行不满意"), "{partial}");
         // 按情形才出的一段都没有：不留空行，也不出那些小标题。
         let mut plain = HandoffInput::default();
@@ -735,8 +841,21 @@ mod tests {
         plain.user_messages = vec!["帮我做登录页".to_string()];
         plain.answers = vec!["我先看了目录结构".to_string()];
         let bare = render(&plain);
-        assert_spacing(&bare, &["【到这一刻为止用户说过的话】", "【上一个智能体（Claude Code）的回答摘要】"], "只有必出的几段");
-        for absent in ["【任务目标】", "【过程要点】", "【原会话文件】", "【会话记录】", "图片、文件"] {
+        assert_spacing(
+            &bare,
+            &[
+                "【到这一刻为止用户说过的话】",
+                "【上一个智能体（Claude Code）的回答摘要】",
+            ],
+            "只有必出的几段",
+        );
+        for absent in [
+            "【任务目标】",
+            "【过程要点】",
+            "【原会话文件】",
+            "【会话记录】",
+            "图片、文件",
+        ] {
             assert!(!bare.contains(absent), "不该出「{absent}」：{bare}");
         }
         // 读不出来：换成语录里那一段。
@@ -744,7 +863,11 @@ mod tests {
         unreadable.source_records.clear();
         unreadable.unreadable = Some("会话文件读不出来".to_string());
         let out = render(&unreadable);
-        assert!(out.contains("\n\n【会话记录】你不在的那段时间没读出来") || out.contains("\n\n【会话记录】前面的会话没读出来（会话文件读不出来）"), "{out}");
+        assert!(
+            out.contains("\n\n【会话记录】你不在的那段时间没读出来")
+                || out.contains("\n\n【会话记录】前面的会话没读出来（会话文件读不出来）"),
+            "{out}"
+        );
         assert_spacing(&out, &["【会话记录】"], "读不出来");
     }
 }

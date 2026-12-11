@@ -30,10 +30,7 @@ impl CommandCenterService {
     /// 告诉引擎「这家智能体叫什么」（接入层在服务建好之后调用）：`probe` 收智能体号、答显示名，
     /// 叫不出给 `None`。时间线上写到执行者时用它；没告诉过 = 都叫不出，一律写「未知智能体」。
     pub fn set_agent_label_probe(&self, probe: AgentLabelProbe) {
-        *self
-            .agent_labels
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = probe;
+        *self.agent_labels.lock().unwrap_or_else(|e| e.into_inner()) = probe;
     }
 
     /// 接入层给的那条判定（这家智能体叫什么，叫不出给 `None`）的副本。判定要去取应用状态：
@@ -53,11 +50,13 @@ impl CommandCenterService {
     /// 只对分步指定的任务、只对还没开始的步骤生效（比较后再写：读出步骤到落库之间它开始了就什么都不改）；
     /// 改了记一条时间线（[`STEP_AGENT_CHANGED_EVENT`]）。智能体现在可不可用由接入层校验（命令层），
     /// 这里不认识任何一家智能体。返回改完的步骤。
-    pub async fn set_step_agent(&self, step_id: &str, agent_id: Option<&str>) -> Result<Step, String> {
+    pub async fn set_step_agent(
+        &self,
+        step_id: &str,
+        agent_id: Option<&str>,
+    ) -> Result<Step, String> {
         let wanted = step_id.to_string();
-        let (step, task) = self
-            .db(move |s| s.get_step_with_task(&wanted))
-            .await?;
+        let (step, task) = self.db(move |s| s.get_step_with_task(&wanted)).await?;
         if task.status == TaskStatus::Cancelled {
             return Err("任务已取消，不能再换执行者".to_string());
         }
@@ -184,13 +183,21 @@ pub(super) fn executor_change_text(
     by_lead: bool,
 ) -> String {
     let default = clean(task.executor_agent_id.as_deref()).unwrap_or_default();
-    let how = if by_lead { "（主智能体按你的要求改的）" } else { "" };
+    let how = if by_lead {
+        "（主智能体按你的要求改的）"
+    } else {
+        ""
+    };
     let from = match clean(before) {
         Some(agent) => label_of(agent),
         None => format!("默认执行者（{}）", label_of(default)),
     };
     match clean(after) {
-        Some(agent) => format!("{}的执行者由 {from} 改为 {}{how}", step.label(), label_of(agent)),
+        Some(agent) => format!(
+            "{}的执行者由 {from} 改为 {}{how}",
+            step.label(),
+            label_of(agent)
+        ),
         None => format!(
             "{}的执行者由 {from} 改回默认执行者（{}）{how}",
             step.label(),

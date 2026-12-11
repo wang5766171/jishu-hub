@@ -292,7 +292,10 @@ fn acp_failure_kind_maps_loop_error_markers() {
         acp_failure_kind("ACP session creation did not return sessionId", Some(true)),
         K::HandshakeFailed
     );
-    assert_eq!(acp_failure_kind("ACP error: boom", Some(true)), K::EngineRejected);
+    assert_eq!(
+        acp_failure_kind("ACP error: boom", Some(true)),
+        K::EngineRejected
+    );
     assert_eq!(acp_failure_kind("什么都不是", Some(true)), K::Unknown);
 }
 

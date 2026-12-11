@@ -132,7 +132,12 @@ pub(super) fn other_agents<'a>(default_executor: &str, known_agents: &'a [String
 
 /// 「当前方案」里一步的执行者（v0.10.1 需求4 T2）：指定了的写它的 id（分派者要原样写回），没写的标明是默认。
 pub(super) fn step_executor_note(step: &Step, default_executor: &str) -> String {
-    match step.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+    match step
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    {
         Some(agent) => format!("执行者：{agent}"),
         None => format!("执行者：默认（{default_executor}）"),
     }
@@ -140,7 +145,8 @@ pub(super) fn step_executor_note(step: &Step, default_executor: &str) -> String 
 
 /// 方案 JSON 那一行（v0.10.1「出方案改成一段」第三段 1：考卷【输出格式】的正文与说明块
 /// 【每一步怎么写】共用这一份，不抄两份）。
-pub(super) const PLAN_FORMAT_BODY: &str = "{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \
+pub(super) const PLAN_FORMAT_BODY: &str =
+    "{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \
 \"title\": \"步骤标题\", \"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \
 \"depends_on\": [], \"agent\": \"\"}]}";
 
@@ -601,7 +607,12 @@ pub fn executor_prompt_with_history(
 }
 
 /// 复核要求返工：把返工指令发回同一个执行者会话。
-pub fn rework_prompt(step: &Step, note: &str, rework_instruction: &str, report: StepReport) -> String {
+pub fn rework_prompt(
+    step: &Step,
+    note: &str,
+    rework_instruction: &str,
+    report: StepReport,
+) -> String {
     let mut out = format!(
         "任务分派者复核了你刚才对「{}」这一步的执行，结论是：需要返工。\n\n",
         step.title

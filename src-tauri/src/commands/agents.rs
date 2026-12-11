@@ -477,7 +477,9 @@ pub(crate) fn apply_turn_tool_set(
 /// 名清单）；keep_text=true（工具已由 pi 原生可用，@点名=本轮优先用，同
 /// 扩展语义）。数据源=物化清单 agent-tools.json（启用态已过滤），显示名
 /// 回退 plugin.toml [plugin].name。
-fn agent_tool_session_entries(selected: &std::collections::HashSet<String>) -> Vec<SessionToolInfo> {
+fn agent_tool_session_entries(
+    selected: &std::collections::HashSet<String>,
+) -> Vec<SessionToolInfo> {
     let tools = agent::plugin::load_agent_tools();
     let manifests = agent::plugin::composed_session_manifests();
     let mut seen = std::collections::HashSet::new();
@@ -663,7 +665,10 @@ name = "视频流水线"
 
         let entries = agent_tool_session_entries(&Default::default());
         assert_eq!(entries.len(), 2, "插件级聚合：两件两行");
-        let first = entries.iter().find(|e| e.id == "plugin:video-pipeline").unwrap();
+        let first = entries
+            .iter()
+            .find(|e| e.id == "plugin:video-pipeline")
+            .unwrap();
         assert_eq!(first.display_name, "视频流水线", "显示名取 plugin.toml");
         assert_eq!(first.category, "agent-tool");
         assert!(first.keep_text, "点名保留原文（同扩展语义）");
@@ -682,9 +687,8 @@ pub(crate) fn session_set_tools(session_id: String, tool_ids: Vec<String>) -> Re
     // 注册表成员，set_session_tools 的 known 校验会拒——会话启用集记录
     // 点名即可（compose 侧 tool_plugins 匹配自然滤掉，无说明块注入），
     // 此处拆分放行。
-    let (extension_ids, plugin_ids): (Vec<String>, Vec<String>) = tool_ids
-        .into_iter()
-        .partition(|id| {
+    let (extension_ids, plugin_ids): (Vec<String>, Vec<String>) =
+        tool_ids.into_iter().partition(|id| {
             // 需求7 补充一：pi 扩展 pkg_key；补充四：agent-tool 混合件
             // plugin:<id>——两者都是 keep_text 点名形态（会话集记录点名，
             // compose 侧 tool_plugins 匹配自然滤掉）。
@@ -924,10 +928,12 @@ pub(crate) fn composed_plugin_delete(
 /// 与插件清单同一条规矩）。
 #[tauri::command]
 pub(crate) fn composed_plugin_manifests() -> Result<Vec<serde_json::Value>, String> {
-    Ok(agent::plugin::composed_manifests_for_frontend(agent::plugin::composed_session_manifests())
-        .into_iter()
-        .map(|(id, manifest)| serde_json::json!({ "id": id, "manifest": manifest }))
-        .collect())
+    Ok(
+        agent::plugin::composed_manifests_for_frontend(agent::plugin::composed_session_manifests())
+            .into_iter()
+            .map(|(id, manifest)| serde_json::json!({ "id": id, "manifest": manifest }))
+            .collect(),
+    )
 }
 
 /// v0.9.7 需求3 补充：Pi Index 在线目录检索（awesome-pi 清单，本地过滤）。
@@ -1632,7 +1638,8 @@ pub(crate) fn equipment_tags_list() -> Result<Vec<agent::equipment_db::Equipment
 /// 需求7 补充（v0.9.8）：pi（TUI）真实 / 命令集（get_commands 探针拉取
 /// ——扩展/提示模板/技能三源，10 分钟缓存；builtin 子集由前端执行映射承载）。
 #[tauri::command]
-pub(crate) async fn pi_slash_commands() -> Result<Vec<agent::jishu_self::slash_commands::PiSlashCommand>, String> {
+pub(crate) async fn pi_slash_commands(
+) -> Result<Vec<agent::jishu_self::slash_commands::PiSlashCommand>, String> {
     Ok(agent::jishu_self::slash_commands::fetch_pi_slash_commands().await)
 }
 
@@ -1653,12 +1660,14 @@ pub(crate) fn workspace_scene(project_path: String) -> Result<Option<WorkspaceSc
     } else {
         project_path
     };
-    Ok(agent::workspace_scene::detect_workspace_scene(std::path::Path::new(&decoded)).map(
-        |r| WorkspaceSceneView {
-            scene: r.scene,
-            basis: r.basis,
-        },
-    ))
+    Ok(
+        agent::workspace_scene::detect_workspace_scene(std::path::Path::new(&decoded)).map(|r| {
+            WorkspaceSceneView {
+                scene: r.scene,
+                basis: r.basis,
+            }
+        }),
+    )
 }
 
 /// 标签 upsert（懒固化/tags_hint 回写共用；空字段不覆盖已有值）。
@@ -1670,7 +1679,13 @@ pub(crate) fn equipment_tag_upsert(
     stars: Option<u8>,
     source: Option<String>,
 ) -> Result<(), String> {
-    agent::equipment_db::tag_upsert(&r#ref, title.as_deref(), tags.as_deref(), stars, source.as_deref())
+    agent::equipment_db::tag_upsert(
+        &r#ref,
+        title.as_deref(),
+        tags.as_deref(),
+        stars,
+        source.as_deref(),
+    )
 }
 
 /// 最近一份任务画像（L1 消费：市场推荐区/输入框建议条）。
@@ -1703,10 +1718,7 @@ pub(crate) fn equip_recommended_count(session_id: String) -> Result<i64, String>
 
 /// 推荐记录（推荐卡首次渲染时调用；幂等）。
 #[tauri::command]
-pub(crate) fn equip_recommended_add(
-    session_id: String,
-    refs: Vec<String>,
-) -> Result<(), String> {
+pub(crate) fn equip_recommended_add(session_id: String, refs: Vec<String>) -> Result<(), String> {
     agent::equipment_db::recommended_add(&session_id, &refs)
 }
 
@@ -2636,7 +2648,10 @@ mod tests {
         let unlock_first = ["with_app_state(&state, |s| s.registry", ".clone())"].concat();
         let off_thread = ["spawn_blocking(move || registry.list_agent_", "statuses())"].concat();
         assert!(body.contains(&unlock_first), "要先脱锁取登记簿：{body}");
-        assert!(body.contains(&off_thread), "清单要放到阻塞线程池里拼：{body}");
+        assert!(
+            body.contains(&off_thread),
+            "清单要放到阻塞线程池里拼：{body}"
+        );
     }
 
     fn tool(id: &str, display_name: &str) -> SessionToolInfo {

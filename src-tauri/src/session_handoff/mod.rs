@@ -171,7 +171,10 @@ fn augment_with(
     if store.absorbed(agent_id, encoded_name)?.is_empty() {
         return Ok(());
     }
-    let read = |agent_id: &str, encoded: &str, session_key: &str| -> Result<Vec<crate::session::Message>, String> {
+    let read = |agent_id: &str,
+                encoded: &str,
+                session_key: &str|
+     -> Result<Vec<crate::session::Message>, String> {
         registry
             .require_agent(agent_id)?
             .get_session_messages(session_key, encoded)
@@ -197,8 +200,13 @@ fn augment_with(
 /// 这条会话的键是不是聚合会话里某一段的临时键（会话号还没出来的那一段）。库没装 = 不是。
 pub(crate) fn is_segment_key(agent_id: &str, session_key: &str) -> bool {
     crate::agent::command_config::is_transient_session_id(session_key)
-        && global_store()
-            .is_some_and(|store| store.for_session(agent_id, session_key).ok().flatten().is_some())
+        && global_store().is_some_and(|store| {
+            store
+                .for_session(agent_id, session_key)
+                .ok()
+                .flatten()
+                .is_some()
+        })
 }
 
 /// 原生会话被删了：含它的聚合会话一并去掉；它名下各段记着的**旧**会话记录文件（这一版之前切换时
@@ -228,7 +236,10 @@ fn remove_record_files(paths: &[String]) {
             continue;
         }
         if let Err(error) = std::fs::remove_file(&path) {
-            log::warn!("[session-handoff] 删会话记录文件 {} 失败：{error}", path.display());
+            log::warn!(
+                "[session-handoff] 删会话记录文件 {} 失败：{error}",
+                path.display()
+            );
             continue;
         }
         if let Some(parent) = path.parent() {
@@ -278,7 +289,8 @@ mod tests {
         install_global(store.clone());
         // 库已经装进进程，再把库文件写坏（要超过 100 字节：更短的文件 SQLite 按空库处理）。
         let garbage = "这真的不是一个数据库文件。".repeat(64);
-        std::fs::write(dir.path().join("session-handoffs.db"), garbage.as_bytes()).expect("写坏库文件");
+        std::fs::write(dir.path().join("session-handoffs.db"), garbage.as_bytes())
+            .expect("写坏库文件");
         let _ = std::fs::remove_file(dir.path().join("session-handoffs.db-wal"));
         let _ = std::fs::remove_file(dir.path().join("session-handoffs.db-shm"));
 
@@ -296,7 +308,10 @@ mod tests {
         let registry = crate::agent::AgentRegistry::new();
         augment_list(&registry, "a", "E", &mut sessions).expect("坏了也照常列出");
         assert_eq!(
-            sessions.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            sessions
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["plain-1", "plain-2"],
             "原生会话一条不少"
         );
@@ -320,7 +335,10 @@ mod tests {
             created_at: 1_000,
             updated_at: 1_000,
             // 第一段是真实会话（非 pending，删它才触发 forget）；第二段还没发过消息（临时键）。
-            segments: vec![HandoffSegment::first("a", "sa", 1_000, 1_000, 0), segment(1, "b", "pending-k")],
+            segments: vec![
+                HandoffSegment::first("a", "sa", 1_000, 1_000, 0),
+                segment(1, "b", "pending-k"),
+            ],
         };
         store.insert(&session).expect("写入");
         // 模拟这一版之前切换时留在分段上的两份记录文件（D16 乙之后不再写；旧档案里有）。
@@ -331,10 +349,20 @@ mod tests {
         std::fs::write(&first, b"# record").expect("写第一份");
         std::fs::write(&second, b"# record").expect("写第二份");
         store
-            .set_legacy_record("h-record", 0, Some(first.to_string_lossy().as_ref()), Some(4))
+            .set_legacy_record(
+                "h-record",
+                0,
+                Some(first.to_string_lossy().as_ref()),
+                Some(4),
+            )
             .expect("记第一段的记录");
         store
-            .set_legacy_record("h-record", 1, Some(second.to_string_lossy().as_ref()), Some(4))
+            .set_legacy_record(
+                "h-record",
+                1,
+                Some(second.to_string_lossy().as_ref()),
+                Some(4),
+            )
             .expect("记第二段的记录");
 
         forget_session("a", "sa");
@@ -369,7 +397,12 @@ mod tests {
         remove_record_files(&[stays.to_string_lossy().into_owned()]);
         assert!(!handoffs.exists(), "删空了的目录收掉");
         // 目录本身不在：跳过，不报错。
-        remove_record_files(&[dir.path().join("none").join("h4-1.md").to_string_lossy().into_owned()]);
+        remove_record_files(&[dir
+            .path()
+            .join("none")
+            .join("h4-1.md")
+            .to_string_lossy()
+            .into_owned()]);
     }
 
     /// B01-CU-9：内部提示词只挂新一段的第一条——取走即清、再取没有；没发出去能放回去；
@@ -396,13 +429,20 @@ mod tests {
         // 这一条没发出去（没有调 sent 就丢掉）：放回去。
         {
             let take = HandoffTake::take("b", Some("pending-k"));
-            assert_eq!(take.block(), format!("{HANDOFF_OPEN}\n接力说明正文\n{HANDOFF_CLOSE}"));
+            assert_eq!(
+                take.block(),
+                format!("{HANDOFF_OPEN}\n接力说明正文\n{HANDOFF_CLOSE}")
+            );
             assert!(!take.block().contains("{{"));
         }
         let mut take = HandoffTake::take("b", Some("pending-k"));
         assert_ne!(take.block(), "");
         take.sent();
-        assert_eq!(HandoffTake::take("b", Some("pending-k")).block(), "", "发出去了：第二条不带");
+        assert_eq!(
+            HandoffTake::take("b", Some("pending-k")).block(),
+            "",
+            "发出去了：第二条不带"
+        );
         // 别的会话、没有会话键：都不带。
         assert_eq!(HandoffTake::take("b", Some("pending-other")).block(), "");
         assert_eq!(HandoffTake::take("b", None).block(), "");
@@ -410,7 +450,10 @@ mod tests {
 
         // 真实会话号解析出来：临时键换成真实号，别名还认。
         resolve_segment_key("b", "pending-k", "real-b");
-        assert!(store.current_for_session("b", "real-b").expect("查").is_some());
+        assert!(store
+            .current_for_session("b", "real-b")
+            .expect("查")
+            .is_some());
         drop(dir);
         clear_global();
     }

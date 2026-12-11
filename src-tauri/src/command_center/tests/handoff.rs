@@ -51,31 +51,38 @@ fn count(sessions: &Sessions, agent: &str, key: &str) -> usize {
 
 /// 给引擎装上交接要用的东西：临时目录里的聚合会话库 + 假的会话读取器 + 假的「原会话记录在哪」
 /// （一个会话一个文件；还没发过消息的临时键答「没有」）。
-fn install(h: &Harness) -> (Sessions, tempfile::TempDir, crate::session_handoff::HandoffStore) {
+fn install(
+    h: &Harness,
+) -> (
+    Sessions,
+    tempfile::TempDir,
+    crate::session_handoff::HandoffStore,
+) {
     let dir = tempfile::tempdir().expect("临时目录");
     let store = crate::session_handoff::HandoffStore::open(dir.path().join("session-handoffs.db"))
         .expect("打开聚合会话库");
     let sessions: Sessions = Arc::default();
     let for_read = Arc::clone(&sessions);
-    h.svc.set_handoff_hooks(crate::command_center::handoff::HandoffHooks {
-        store: store.clone(),
-        read: Arc::new(move |agent_id, _encoded, session_key| {
-            for_read
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&(agent_id.to_string(), session_key.to_string()))
-                .cloned()
-                .ok_or_else(|| format!("没有这条会话：{agent_id} / {session_key}"))
-        }),
-        locate: Arc::new(|agent_id: &str, _encoded: &str, session_key: &str| {
-            (!session_key.starts_with("pending-")).then(|| {
-                crate::agent::SessionRecordLocation::File(std::path::PathBuf::from(format!(
-                    "D:/records/{agent_id}-{session_key}.jsonl"
-                )))
-            })
-        }),
-        label: Arc::new(|agent_id| agent_id.to_string()),
-    });
+    h.svc
+        .set_handoff_hooks(crate::command_center::handoff::HandoffHooks {
+            store: store.clone(),
+            read: Arc::new(move |agent_id, _encoded, session_key| {
+                for_read
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&(agent_id.to_string(), session_key.to_string()))
+                    .cloned()
+                    .ok_or_else(|| format!("没有这条会话：{agent_id} / {session_key}"))
+            }),
+            locate: Arc::new(|agent_id: &str, _encoded: &str, session_key: &str| {
+                (!session_key.starts_with("pending-")).then(|| {
+                    crate::agent::SessionRecordLocation::File(std::path::PathBuf::from(format!(
+                        "D:/records/{agent_id}-{session_key}.jsonl"
+                    )))
+                })
+            }),
+            label: Arc::new(|agent_id| agent_id.to_string()),
+        });
     (sessions, dir, store)
 }
 
@@ -116,7 +123,10 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
         &sessions,
         EXECUTOR,
         "native-a",
-        vec![msg("user", "执行：干活"), msg("assistant", "做完了，错误处理很粗")],
+        vec![
+            msg("user", "执行：干活"),
+            msg("assistant", "做完了，错误处理很粗"),
+        ],
     );
     let n = finish_turn(&h, &key_a, "做完了\nSTEP_RESULT: done").await;
     h.dispatcher_reply(n, DONE).await;
@@ -129,7 +139,11 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
     assert!(same.starts_with("SAME_EXECUTOR:"), "{same}");
 
     // 看板上「换执行者重做」选 B，写一句不满意的地方。确认之后紧接着巡检一次，这一步多半已经起跑了。
-    let redone = h.svc.redo_step(&done.id, B, "错误处理太粗").await.expect("换人重做");
+    let redone = h
+        .svc
+        .redo_step(&done.id, B, "错误处理太粗")
+        .await
+        .expect("换人重做");
     assert_eq!(redone.id, done.id, "还是这一步");
     assert!(
         matches!(redone.status, StepStatus::Queued | StepStatus::Running),
@@ -137,7 +151,10 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
         redone.status
     );
     assert_eq!(redone.agent_id.as_deref(), Some(B));
-    assert_eq!(redone.session_id, None, "步骤的会话号从此指向 B 那一段（还没有会话号）");
+    assert_eq!(
+        redone.session_id, None,
+        "步骤的会话号从此指向 B 那一段（还没有会话号）"
+    );
     // 上一轮的痕迹清掉：返工轮数、产出摘要都从零开始；尝试次数要么还是 0、要么已经记了这一次起跑。
     assert!(redone.attempt <= 1, "尝试次数：{}", redone.attempt);
     assert_eq!((redone.rework_rounds, redone.result_summary), (0, None));
@@ -147,10 +164,17 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
     assert_eq!(history.segments.len(), 2);
     let first = &history.segments[0];
     assert_eq!(
-        (first.agent_id.as_str(), first.status.as_deref(), first.result_summary.as_deref()),
+        (
+            first.agent_id.as_str(),
+            first.status.as_deref(),
+            first.result_summary.as_deref()
+        ),
         (EXECUTOR, Some("completed"), Some("做得不错"))
     );
-    assert_eq!((first.end_at, first.end_index), (Some(h.clock.now()), Some(2)));
+    assert_eq!(
+        (first.end_at, first.end_index),
+        (Some(h.clock.now()), Some(2))
+    );
     let segment_b = &history.segments[1];
     assert!(segment_b.pending && segment_b.handoff_pending);
     assert_eq!(segment_b.reason.as_deref(), Some("错误处理太粗"));
@@ -162,10 +186,19 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
     let send = h.executor_sends().pop().expect("重做指令");
     assert_eq!(send.agent_id, B);
     assert_eq!(send.session_id, None, "不会往 A 的会话里发");
-    assert_eq!(send.pending_key.as_deref(), Some(key_b.as_str()), "沿用交接时分配的临时键");
-    assert!(send.message.contains("【本步骤指令】\n执行：干活"), "{}", send.message);
+    assert_eq!(
+        send.pending_key.as_deref(),
+        Some(key_b.as_str()),
+        "沿用交接时分配的临时键"
+    );
     assert!(
-        send.message.contains("用户对上一次执行不满意（错误处理太粗），这一步改由你重做"),
+        send.message.contains("【本步骤指令】\n执行：干活"),
+        "{}",
+        send.message
+    );
+    assert!(
+        send.message
+            .contains("用户对上一次执行不满意（错误处理太粗），这一步改由你重做"),
         "附注写明不满意的地方：{}",
         send.message
     );
@@ -176,20 +209,38 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
     // 发送入口会取走登记着的内部提示词：任务目标、这一步的指令、不满意之处、A 回答的摘要、A 原会话记录的路径
     // （D16 乙：hub 不另抄全文，新执行者想看细节自己去读 A 的会话文件）。
     let block = store.take_handoff(B, &key_b).unwrap().expect("登记着");
-    assert!(block.contains("【任务目标】\n给 alpha 项目补上登录功能"), "{block}");
-    assert!(block.contains("【这一步的指令】\n执行：干活"), "{block}");
-    assert!(block.contains("【用户对上一次执行不满意的地方】\n错误处理太粗"), "{block}");
-    assert!(block.contains("- 做完了，错误处理很粗"), "A 回答的摘要：{block}");
     assert!(
-        block.contains(&format!("- {EXECUTOR}：D:/records/{EXECUTOR}-native-a.jsonl（JSONL，每行一条记录）")),
+        block.contains("【任务目标】\n给 alpha 项目补上登录功能"),
+        "{block}"
+    );
+    assert!(block.contains("【这一步的指令】\n执行：干活"), "{block}");
+    assert!(
+        block.contains("【用户对上一次执行不满意的地方】\n错误处理太粗"),
+        "{block}"
+    );
+    assert!(
+        block.contains("- 做完了，错误处理很粗"),
+        "A 回答的摘要：{block}"
+    );
+    assert!(
+        block.contains(&format!(
+            "- {EXECUTOR}：D:/records/{EXECUTOR}-native-a.jsonl（JSONL，每行一条记录）"
+        )),
         "A 原会话记录的路径：{block}"
     );
     assert!(!block.contains("【会话记录文件】"), "不再另抄全文：{block}");
     assert_eq!(store.take_handoff(B, &key_b).unwrap(), None, "只挂这一条");
     // 时间线：谁把这一步改由谁重做、上一次是谁执行的。
     assert!(h.has_kind("step_redo_switched"));
-    let line = h.texts().into_iter().find(|text| text.contains("改由「")).expect("时间线");
-    assert!(line.contains("你把") && line.contains("重做（第 2 次）") && line.contains("上一次由「"), "{line}");
+    let line = h
+        .texts()
+        .into_iter()
+        .find(|text| text.contains("改由「"))
+        .expect("时间线");
+    assert!(
+        line.contains("你把") && line.contains("重做（第 2 次）") && line.contains("上一次由「"),
+        "{line}"
+    );
     assert!(line.contains("不满意的地方：错误处理太粗"), "{line}");
     // A 的会话没被碰。
     assert_eq!(count(&sessions, EXECUTOR, "native-a"), 2);
@@ -202,7 +253,10 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
         }],
     );
     h.tick().await;
-    assert_eq!(h.step(&task.id, "干活").session_id.as_deref(), Some("native-b"));
+    assert_eq!(
+        h.step(&task.id, "干活").session_id.as_deref(),
+        Some("native-b")
+    );
     put(
         &sessions,
         B,
@@ -213,18 +267,32 @@ async fn b01_cu_10_redo_with_another_executor_switches_on_the_step_session() {
     h.dispatcher_reply(n, DONE).await;
     let done_b = h.step(&task.id, "干活");
     assert_eq!(done_b.status, StepStatus::Completed);
-    assert_eq!(done_b.agent_id.as_deref(), Some(B), "之后的重试 / 返工都发给 B");
+    assert_eq!(
+        done_b.agent_id.as_deref(),
+        Some(B),
+        "之后的重试 / 返工都发给 B"
+    );
 
     // 再换 C：第三条执行记录，只增不改。
     h.svc.redo_step(&done_b.id, C, "").await.expect("再换 C");
     until(|| h.executor_sends().len() == 3).await;
     let send = h.executor_sends().pop().expect("重做指令");
-    assert_eq!((send.agent_id.as_str(), send.session_id.as_deref()), (C, None));
+    assert_eq!(
+        (send.agent_id.as_str(), send.session_id.as_deref()),
+        (C, None)
+    );
     let history = store.for_step(&done.id).unwrap().expect("聚合会话");
-    let agents: Vec<&str> = history.segments.iter().map(|s| s.agent_id.as_str()).collect();
+    let agents: Vec<&str> = history
+        .segments
+        .iter()
+        .map(|s| s.agent_id.as_str())
+        .collect();
     assert_eq!(agents, [EXECUTOR, B, C], "三条执行记录，按先后");
     assert_eq!(history.segments[1].status.as_deref(), Some("completed"));
-    assert_eq!(history.segments[1].result_summary.as_deref(), Some("做得不错"));
+    assert_eq!(
+        history.segments[1].result_summary.as_deref(),
+        Some("做得不错")
+    );
     assert!(history.segments[2].pending);
     // A、B 的会话都没被别人写。
     assert_eq!(count(&sessions, EXECUTOR, "native-a"), 2);
@@ -240,7 +308,10 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
     let task = h.create(Tier::FullAuto).await;
     h.dispatch_plan(
         &task.id,
-        &plan(&[("s1", "干活", PROJECT_A, &[]), ("s2", "另一件", PROJECT_A, &[])]),
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "另一件", PROJECT_A, &[]),
+        ]),
     )
     .await;
     h.tick().await;
@@ -248,8 +319,18 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
     let k2 = h.step_key(&h.step(&task.id, "另一件")).await;
     resolve(&h, &task.id, "干活", &k1, "native-1").await;
     resolve(&h, &task.id, "另一件", &k2, "native-2").await;
-    put(&sessions, EXECUTOR, "native-1", vec![msg("user", "执行：干活"), msg("assistant", "A 做完了")]);
-    put(&sessions, EXECUTOR, "native-2", vec![msg("user", "执行：另一件"), msg("assistant", "做了一半")]);
+    put(
+        &sessions,
+        EXECUTOR,
+        "native-1",
+        vec![msg("user", "执行：干活"), msg("assistant", "A 做完了")],
+    );
+    put(
+        &sessions,
+        EXECUTOR,
+        "native-2",
+        vec![msg("user", "执行：另一件"), msg("assistant", "做了一半")],
+    );
     let n = finish_turn(&h, &k1, "A 做完了\nSTEP_RESULT: done").await;
     h.dispatcher_reply(n, DONE).await;
     // s2 没做完就停了（任务没走完，才能调整方案）。
@@ -280,9 +361,16 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
     let s1 = h.step(&task.id, "干活");
     assert_eq!(s1.id, before.id, "行还是这一行");
     assert_eq!(s1.agent_id.as_deref(), Some(B), "执行者是方案里写的那个");
-    assert_eq!(s1.instruction, "执行：干活，错误处理要细", "指令带上不满意的地方");
+    assert_eq!(
+        s1.instruction, "执行：干活，错误处理要细",
+        "指令带上不满意的地方"
+    );
     assert_ne!(s1.status, StepStatus::Completed, "回到执行");
-    assert_ne!(s1.session_id.as_deref(), Some("native-1"), "步骤的会话号不再指向 A 的会话");
+    assert_ne!(
+        s1.session_id.as_deref(),
+        Some("native-1"),
+        "步骤的会话号不再指向 A 的会话"
+    );
     let s2 = h.step(&task.id, "另一件");
     assert_eq!(s2.status, StepStatus::Interrupted, "没标 redo 的原样保留");
     assert_eq!(s2.session_id.as_deref(), Some("native-2"));
@@ -291,24 +379,47 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
     // 巡检一次才起跑（方案落地本身不拉起步骤）：发给 B、开新会话、带交接时分配的临时键。
     h.tick().await;
     until(|| h.executor_sends().iter().any(|req| req.agent_id == B)).await;
-    let send = h.executor_sends().into_iter().find(|req| req.agent_id == B).expect("重做指令");
+    let send = h
+        .executor_sends()
+        .into_iter()
+        .find(|req| req.agent_id == B)
+        .expect("重做指令");
     assert_eq!(send.session_id, None);
     let history = store.for_step(&s1.id).unwrap().expect("登记了交接");
     assert_eq!(history.segments.len(), 2);
-    assert_eq!(send.pending_key.as_deref(), Some(history.segments[1].session_key.as_str()));
+    assert_eq!(
+        send.pending_key.as_deref(),
+        Some(history.segments[1].session_key.as_str())
+    );
     // 不满意的地方 = 用户这次调整方案时说的那句话（原样带进去）。
     assert!(
-        send.message.contains("用户对上一次执行不满意（") && send.message.contains("错误处理太粗") && send.message.contains("这一步改由你重做"),
+        send.message.contains("用户对上一次执行不满意（")
+            && send.message.contains("错误处理太粗")
+            && send.message.contains("这一步改由你重做"),
         "{}",
         send.message
     );
-    assert!(send.message.contains("执行：干活，错误处理要细"), "{}", send.message);
+    assert!(
+        send.message.contains("执行：干活，错误处理要细"),
+        "{}",
+        send.message
+    );
     assert_eq!(count(&sessions, EXECUTOR, "native-1"), 2, "A 的会话没被写");
-    assert_eq!(h.step(&task.id, "干活").session_id, None, "B 的会话号还没出来：步骤不指向任何旧会话");
+    assert_eq!(
+        h.step(&task.id, "干活").session_id,
+        None,
+        "B 的会话号还没出来：步骤不指向任何旧会话"
+    );
     // 时间线。
     assert!(h.has_kind("step_redo_switched"));
-    assert!(h.texts().iter().any(|text| text.contains("主智能体按你的要求把") && text.contains("重做")));
-    assert!(h.texts().iter().any(|text| text.contains("1 步换执行者重做")));
+    assert!(h
+        .texts()
+        .iter()
+        .any(|text| text.contains("主智能体按你的要求把") && text.contains("重做")));
+    assert!(h
+        .texts()
+        .iter()
+        .any(|text| text.contains("1 步换执行者重做")));
 }
 
 /// 看板上手快，前后点了两个执行者（v0.10.1 需求4 评审修复，D-P2-8）：只有一次算数。以前检查在事务外、
@@ -326,8 +437,13 @@ async fn two_redos_at_once_only_one_of_them_counts() {
         "native-a",
         vec![msg("user", "执行：干活"), msg("assistant", "做完了")],
     );
-    let n = finish_turn(&h, &key_a, "做完了
-STEP_RESULT: done").await;
+    let n = finish_turn(
+        &h,
+        &key_a,
+        "做完了
+STEP_RESULT: done",
+    )
+    .await;
     h.dispatcher_reply(n, DONE).await;
     let done = h.step(&task.id, "干活");
     assert_eq!(done.status, StepStatus::Completed);
@@ -370,7 +486,10 @@ STEP_RESULT: done").await;
     assert_eq!(h.executor_sends()[1].agent_id, winner);
     let now = h.step(&task.id, "干活");
     assert!(
-        matches!(now.status, StepStatus::Queued | StepStatus::Running | StepStatus::Completed),
+        matches!(
+            now.status,
+            StepStatus::Queued | StepStatus::Running | StepStatus::Completed
+        ),
         "{:?}",
         now.status
     );
@@ -419,7 +538,10 @@ async fn a_redo_and_a_retry_at_once_only_one_of_them_counts() {
     }
     let winner = match (&redone, &retried) {
         (Ok(_), Err(refused)) => {
-            assert!(refused.contains("只有失败、已打断或受阻的步骤可以重试"), "{refused}");
+            assert!(
+                refused.contains("只有失败、已打断或受阻的步骤可以重试"),
+                "{refused}"
+            );
             Winner::Redo
         }
         (Err(refused), Ok(_)) => {
@@ -431,7 +553,10 @@ async fn a_redo_and_a_retry_at_once_only_one_of_them_counts() {
 
     // 赢家留下的东西互相说得通：行、时间线、交接、重做指令是同一个版本的。
     let kinds = h.kinds();
-    let requeues = kinds.iter().filter(|kind| kind.as_str() == "step_requeued").count();
+    let requeues = kinds
+        .iter()
+        .filter(|kind| kind.as_str() == "step_requeued")
+        .count();
     let redos = kinds
         .iter()
         .filter(|kind| kind.as_str() == "step_redo_switched")
@@ -452,7 +577,11 @@ async fn a_redo_and_a_retry_at_once_only_one_of_them_counts() {
         Winner::Retry => {
             assert_eq!((requeues, redos), (1, 0), "{}", h.texts().join(" | "));
             assert_eq!(now.agent_id, None, "行是重试写下的：执行者没动");
-            assert_eq!(now.session_id.as_deref(), Some("native-a"), "重试接着原来的会话");
+            assert_eq!(
+                now.session_id.as_deref(),
+                Some("native-a"),
+                "重试接着原来的会话"
+            );
             assert!(store.for_step(&step.id).unwrap().is_none(), "没有登记交接");
             assert_eq!(h.executor_sends().len(), 2, "只为重试发一份指令");
             assert_eq!(h.executor_sends()[1].agent_id, EXECUTOR);
@@ -507,7 +636,11 @@ async fn two_retries_at_once_only_one_of_them_counts() {
     assert_eq!(lines, 1, "{}", h.texts().join(" | "));
     // 真正起跑的只有一次（赢家的巡检可能被输家的锁挡掉，这里再巡检一次，不靠碰运气）。
     h.tick().await;
-    assert_eq!(h.executor_sends().len(), 2, "只为赢的那一次发一份重新执行的指令");
+    assert_eq!(
+        h.executor_sends().len(),
+        2,
+        "只为赢的那一次发一份重新执行的指令"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -549,17 +682,37 @@ fn merge_only_redoes_finished_steps_marked_redo() {
         planned("s4", None, false),
     ];
     let merged = merge_replan("t1", &steps, &plan, &ids, 5, now);
-    assert_eq!(merged.redone.len(), 2, "s1、s2 重做；s3 没做完不算重做、s4 没标");
+    assert_eq!(
+        merged.redone.len(),
+        2,
+        "s1、s2 重做；s3 没做完不算重做、s4 没标"
+    );
     let (before, after) = &merged.redone[0];
     assert_eq!(before.id, "t1-s1");
-    assert_eq!((after.status, after.agent_id.as_deref(), after.session_id.as_deref()), (StepStatus::Queued, Some(B), None));
+    assert_eq!(
+        (
+            after.status,
+            after.agent_id.as_deref(),
+            after.session_id.as_deref()
+        ),
+        (StepStatus::Queued, Some(B), None)
+    );
     assert_eq!((after.attempt, after.rework_rounds), (0, 0));
     // s2 方案里没写 agent：沿用原来的（T4），还是同一个执行者——接着它原来的会话。
     let (before, after) = &merged.redone[1];
     assert_eq!(before.id, "t1-s2");
-    assert_eq!((after.agent_id.as_deref(), after.session_id.as_deref()), (Some(B), Some("native-2")));
+    assert_eq!(
+        (after.agent_id.as_deref(), after.session_id.as_deref()),
+        (Some(B), Some("native-2"))
+    );
     // s3（还没开始）按普通改写走，不算重做；s4（执行中）原样保留。
     assert_eq!(merged.insert.len(), 1, "只有 s3 被改写");
     assert_eq!(merged.insert[0].status, StepStatus::Queued);
-    assert!(!merged.delete.iter().any(|id| id == "t1-s1" || id == "t1-s2"), "重做的旧行不删，整行覆盖");
+    assert!(
+        !merged
+            .delete
+            .iter()
+            .any(|id| id == "t1-s1" || id == "t1-s2"),
+        "重做的旧行不删，整行覆盖"
+    );
 }

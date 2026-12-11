@@ -30,8 +30,8 @@ use super::engine::step_event;
 use super::launcher::Role;
 use super::model::*;
 use super::service::CommandCenterService;
-use crate::session::{ContentBlock, Message};
 use crate::agent::internal_prompts;
+use crate::session::{ContentBlock, Message};
 
 /// 分派者想让引擎做的一件事。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,12 +164,16 @@ pub(crate) fn talk_context_block_with(
         .unwrap_or("（未指定）");
     match task.executor_mode {
         ExecutorMode::Unified => {
-            out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_UNIFIED)
-                .replace("{{default}}", default_executor));
+            out.push_str(
+                &talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_UNIFIED)
+                    .replace("{{default}}", default_executor),
+            );
         }
         ExecutorMode::PerStep => {
-            out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_PER_STEP)
-                .replace("{{default}}", default_executor));
+            out.push_str(
+                &talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_PER_STEP)
+                    .replace("{{default}}", default_executor),
+            );
         }
     }
     out.push_str("【现在的方案】\n");
@@ -279,10 +283,13 @@ impl PlanMaterials {
     /// 按任务（范围）和它的可用项目清单备料。
     pub(crate) fn of_task(task: &Task, context: &TaskContext) -> PlanMaterials {
         PlanMaterials {
-            projects: super::prompts::projects_in_scope(&context.known_projects, &task.project_scope)
-                .into_iter()
-                .cloned()
-                .collect(),
+            projects: super::prompts::projects_in_scope(
+                &context.known_projects,
+                &task.project_scope,
+            )
+            .into_iter()
+            .cloned()
+            .collect(),
             projects_locked: !task.project_scope.is_empty(),
             known_agents: context.known_agents.clone(),
         }
@@ -307,8 +314,10 @@ impl Default for PlanMaterials {
 /// [`prompts::PLAN_FORMAT_BODY`]，不抄两份），【可用项目】按任务的项目范围筛。不重复【执行者方式】
 /// （说明块前面已有），只在末尾补一句 `agent` 字段怎么填。
 pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String {
-    let mut out = String::from("【出方案的要求】
-");
+    let mut out = String::from(
+        "【出方案的要求】
+",
+    );
     out.push_str(super::prompts::projects_heading(materials.projects_locked));
     out.push_str(&super::prompts::projects_block(
         &materials.projects,
@@ -321,7 +330,11 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
     // `agent` 能填什么：前面【执行者方式】讲的是规则，这里补可选项。分步指定的任务要把 id 列出来——
     // 校验对清单外的 id 不报错、悄悄换回默认执行者，主智能体拿不到 id 只能猜，用户点名换执行者的
     // 那一步就悄悄换了人。哪些算「默认之外的」和考卷【执行智能体】是同一份判定（`prompts::other_agents`）。
-    let default_executor = task.executor_agent_id.as_deref().map(str::trim).unwrap_or_default();
+    let default_executor = task
+        .executor_agent_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
     let others = super::prompts::other_agents(default_executor, &materials.known_agents);
     match task.executor_mode {
         ExecutorMode::Unified => out.push_str("agent 字段：这个任务是统一执行者，一律留空。\n"),
@@ -439,8 +452,12 @@ pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
         TalkAction::Instruct { step, .. } => {
             return format!("{LEAD_ACTION_ACCEPTED}：给第 {step} 步补了一句话。")
         }
-        TalkAction::Replan { .. } => format!("{LEAD_ACTION_ACCEPTED}：调整方案（照旧过校验与确认）。"),
-        TalkAction::AddBatch { .. } => format!("{LEAD_ACTION_ACCEPTED}：给当前任务安排下一批（照旧过确认）。"),
+        TalkAction::Replan { .. } => {
+            format!("{LEAD_ACTION_ACCEPTED}：调整方案（照旧过校验与确认）。")
+        }
+        TalkAction::AddBatch { .. } => {
+            format!("{LEAD_ACTION_ACCEPTED}：给当前任务安排下一批（照旧过确认）。")
+        }
     }
 }
 
@@ -517,7 +534,10 @@ pub(crate) fn read_lead_actions(text: &str) -> LeadActions {
             actions.push(action);
         }
     }
-    LeadActions { actions, unreadable }
+    LeadActions {
+        actions,
+        unreadable,
+    }
 }
 
 /// 回答的**结尾**是一段没加代码块的动作 JSON（装包后第八轮反馈复测 SF-3：flash 有一次把动作直接贴在话的
@@ -662,10 +682,7 @@ fn plan_handed_in(value: &serde_json::Value) -> Result<Option<super::prompts::Pl
         .map(super::prompts::PlanStep::deserialize)
         .collect::<Result<_, _>>()
         .map_err(|_| ())?;
-    if steps
-        .iter()
-        .any(|step| step.instruction.trim().is_empty())
-    {
+    if steps.iter().any(|step| step.instruction.trim().is_empty()) {
         return Err(());
     }
     let title = value
@@ -745,16 +762,35 @@ pub(crate) fn plan_turn_title(kind: &str) -> Option<&'static str> {
 /// 不是出方案的轮次 → `None`。
 pub(crate) fn plan_turn_timeout_title(kind: &str) -> Option<&'static str> {
     match kind {
-        DispatcherTurn::DISPATCH => Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）"),
-        DispatcherTurn::REPLAN => Some("调整方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）"),
-        DispatcherTurn::BATCH => Some("安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）"),
+        DispatcherTurn::DISPATCH => {
+            Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
+        }
+        DispatcherTurn::REPLAN => {
+            Some("调整方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
+        }
+        DispatcherTurn::BATCH => {
+            Some("安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
+        }
         _ => None,
     }
 }
 
 /// 方案落地时随方案一起写进时间线的那一笔（`plan_adopted`，`data` = 记录本身；`record` 为空就不写）。
-pub(crate) fn plan_record_event(task_id: &str, record: Option<&serde_json::Value>, now: i64) -> Option<NewEvent> {
-    record.map(|data| NewEvent::new(task_id, None, PLAN_ADOPTED_EVENT, String::new(), Some(data.clone()), now))
+pub(crate) fn plan_record_event(
+    task_id: &str,
+    record: Option<&serde_json::Value>,
+    now: i64,
+) -> Option<NewEvent> {
+    record.map(|data| {
+        NewEvent::new(
+            task_id,
+            None,
+            PLAN_ADOPTED_EVENT,
+            String::new(),
+            Some(data.clone()),
+            now,
+        )
+    })
 }
 
 /// 引擎轮次标记里的 kind（`<JISHU-LEAD-TURN kind="…">`）；不是引擎轮次 → `None`。
@@ -813,10 +849,11 @@ fn tidy_lead_reply(
             let mut content: Vec<ContentBlock> = Vec::with_capacity(message.content.len());
             for block in message.content {
                 match block {
-                    ContentBlock::ToolUse { id, name, input, .. }
-                        if name == LEAD_ACTION_TOOL
-                            && handed.contains(&id)
-                            && !no_note.contains(&id) =>
+                    ContentBlock::ToolUse {
+                        id, name, input, ..
+                    } if name == LEAD_ACTION_TOOL
+                        && handed.contains(&id)
+                        && !no_note.contains(&id) =>
                     {
                         let action = normalize_lead_tool_action(&input);
                         content.push(ContentBlock::Text {
@@ -871,13 +908,13 @@ fn accepted_lead_tool_calls(messages: &[Message]) -> std::collections::HashSet<S
         .filter(|message| message.role == "user")
         .flat_map(|message| message.content.iter())
         .filter_map(|block| match block {
-            ContentBlock::ToolResult { tool_use_id, content, .. }
-                if calls.contains(tool_use_id.as_str()) =>
-            {
-                tool_result_text(content)
-                    .starts_with(LEAD_ACTION_ACCEPTED)
-                    .then(|| tool_use_id.clone())
-            }
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } if calls.contains(tool_use_id.as_str()) => tool_result_text(content)
+                .starts_with(LEAD_ACTION_ACCEPTED)
+                .then(|| tool_use_id.clone()),
             _ => None,
         })
         .collect()
@@ -920,9 +957,11 @@ fn plan_handed_tool_calls(messages: &[Message]) -> std::collections::HashSet<Str
         .filter(|message| message.role == "user")
         .flat_map(|message| message.content.iter())
         .filter_map(|block| match block {
-            ContentBlock::ToolResult { tool_use_id, content, .. }
-                if calls.contains(tool_use_id.as_str()) =>
-            {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } if calls.contains(tool_use_id.as_str()) => {
                 let receipt = tool_result_text(content);
                 (receipt.starts_with(LEAD_ACTION_ACCEPTED) && receipt.contains(PLAN_HANDED_MARK))
                     .then(|| tool_use_id.clone())
@@ -934,10 +973,7 @@ fn plan_handed_tool_calls(messages: &[Message]) -> std::collections::HashSet<Str
 
 /// 最新一版落了地的方案折成的卡片文字（```jishu-plan 代码块，`latest: true`；读会话的两种放法
 /// ——考卷那一轮里替换回复、对话里紧跟交方案的消息——用的都是这一份）。
-fn plan_card_text(
-    adopted: &[serde_json::Value],
-    latest_adopted: Option<usize>,
-) -> Option<String> {
+fn plan_card_text(adopted: &[serde_json::Value], latest_adopted: Option<usize>) -> Option<String> {
     let mut card = latest_adopted.and_then(|index| adopted.get(index).cloned())?;
     if let Some(fields) = card.as_object_mut() {
         fields.insert("latest".into(), serde_json::Value::Bool(true));
@@ -1320,23 +1356,24 @@ pub(crate) fn project_lead_engine_turns(
         }
         Some(HandedCard::LastMarkedCall) => {
             let marked = plan_handed_tool_calls(&messages);
-            if let Some((position, id)) = messages
-                .iter()
-                .enumerate()
-                .rev()
-                .find_map(|(position, message)| {
-                    if message.role != "assistant" {
-                        return None;
-                    }
-                    message.content.iter().find_map(|block| match block {
-                        ContentBlock::ToolUse { id: call, name, .. }
-                            if name == LEAD_ACTION_TOOL && marked.contains(call) =>
-                        {
-                            Some((position, call.clone()))
+            if let Some((position, id)) =
+                messages
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(position, message)| {
+                        if message.role != "assistant" {
+                            return None;
                         }
-                        _ => None,
+                        message.content.iter().find_map(|block| match block {
+                            ContentBlock::ToolUse { id: call, name, .. }
+                                if name == LEAD_ACTION_TOOL && marked.contains(call) =>
+                            {
+                                Some((position, call.clone()))
+                            }
+                            _ => None,
+                        })
                     })
-                })
             {
                 card_anchor = Some(position);
                 no_note.insert(id);
@@ -1846,7 +1883,9 @@ impl CommandCenterService {
                 let me = Arc::clone(self);
                 let id = task.id.clone();
                 self.spawn_job(async move {
-                    let _ = me.run_dispatch(id, super::batch::DispatchJob::Initial, initial_corrective).await;
+                    let _ = me
+                        .run_dispatch(id, super::batch::DispatchJob::Initial, initial_corrective)
+                        .await;
                 });
                 Ok(())
             }

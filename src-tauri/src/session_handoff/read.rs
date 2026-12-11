@@ -40,14 +40,10 @@ fn is_invisible_user(message: &Message) -> bool {
     if message.role != "user" {
         return false;
     }
-    if let Some(text) = message
-        .content
-        .iter()
-        .find_map(|block| match block {
-            crate::session::ContentBlock::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-    {
+    if let Some(text) = message.content.iter().find_map(|block| match block {
+        crate::session::ContentBlock::Text { text, .. } => Some(text.as_str()),
+        _ => None,
+    }) {
         if text.trim_start().starts_with("[JISHU-TASK:") {
             return true;
         }
@@ -64,7 +60,9 @@ pub fn visible_messages(messages: Vec<Message>) -> Vec<Message> {
     if keep.len() == messages.len() {
         return messages;
     }
-    keep.into_iter().map(|index| messages[index].clone()).collect()
+    keep.into_iter()
+        .map(|index| messages[index].clone())
+        .collect()
 }
 
 /// 一段覆盖的消息：看得见的那份列表的 [`start_index`, `end_index`)。
@@ -198,7 +196,9 @@ mod tests {
                             is_error: false,
                             details: None,
                         },
-                        other => panic!("样例里不认识的块类型 {other}（两边规则都要能构造它才对得上）"),
+                        other => {
+                            panic!("样例里不认识的块类型 {other}（两边规则都要能构造它才对得上）")
+                        }
                     })
                     .collect(),
                 timestamp: None,
@@ -222,22 +222,34 @@ mod tests {
     #[test]
     fn segment_slicing_is_bounded() {
         let messages: Vec<Message> = (0..10)
-            .map(|i| text(if i % 2 == 0 { "user" } else { "assistant" }, &format!("m{i}")))
+            .map(|i| {
+                text(
+                    if i % 2 == 0 { "user" } else { "assistant" },
+                    &format!("m{i}"),
+                )
+            })
             .collect();
         let first = super::super::model::HandoffSegment::first("a", "s", 1, 2, 4);
         let slice = slice_segment(&first, &messages);
         assert_eq!(slice.len(), 4);
-        assert_eq!(super::super::model::user_text(&slice[3]), super::super::model::user_text(&messages[3]));
+        assert_eq!(
+            super::super::model::user_text(&slice[3]),
+            super::super::model::user_text(&messages[3])
+        );
         assert_eq!(super::super::model::user_text(&slice[3]), "m3");
         assert_eq!(user_turns(&slice), 2);
 
-        let mut later = super::super::model::HandoffSegment::fresh(1, "a", "s", false, 3, 4, "b", None);
+        let mut later =
+            super::super::model::HandoffSegment::fresh(1, "a", "s", false, 3, 4, "b", None);
         assert_eq!(slice_segment(&later, &messages).len(), 6, "从 4 到末尾");
         later.start_index = 25;
         assert!(slice_segment(&later, &messages).is_empty());
         later.start_index = 8;
         later.end_index = Some(3);
-        assert!(slice_segment(&later, &messages).is_empty(), "起点不小于终点的坏数据按空处理");
+        assert!(
+            slice_segment(&later, &messages).is_empty(),
+            "起点不小于终点的坏数据按空处理"
+        );
     }
 
     /// 内部提示词挂在这一段的第几条用户消息上：认原始文本里的标记，只数这一段里的用户消息。
@@ -264,8 +276,12 @@ mod tests {
         let first = super::super::model::HandoffSegment::first("a", "s", 1, 2, 5);
         assert_eq!(carried_user_ordinal(&first, &messages, &visible), Some(1));
         // 从带标记的那一条起的段（它在看得见的那份里排第 3 个，下标 2）：它就是这一段的第 1 条。
-        let from_carrier = super::super::model::HandoffSegment::fresh(1, "a", "s", false, 3, 2, "b", None);
-        assert_eq!(carried_user_ordinal(&from_carrier, &messages, &visible), Some(0));
+        let from_carrier =
+            super::super::model::HandoffSegment::fresh(1, "a", "s", false, 3, 2, "b", None);
+        assert_eq!(
+            carried_user_ordinal(&from_carrier, &messages, &visible),
+            Some(0)
+        );
         // 切回来的那一段 [4, ∞)（从看得见的第 5 条「再来」起）：空的用户消息不数，带标记的是这一段的第 2 条（下标 1）。
         let later = super::super::model::HandoffSegment::fresh(2, "a", "s", false, 3, 4, "b", None);
         assert_eq!(carried_user_ordinal(&later, &messages, &visible), Some(1));
@@ -287,10 +303,28 @@ mod tests {
         ];
         marked.insert(2, text("user", "   "));
         let visible = visible_indices(&marked);
-        let fresh = super::super::model::HandoffSegment::fresh(1, "claude-code", "s2", false, 1, 0, "a", None);
+        let fresh = super::super::model::HandoffSegment::fresh(
+            1,
+            "claude-code",
+            "s2",
+            false,
+            1,
+            0,
+            "a",
+            None,
+        );
         assert_eq!(carried_user_ordinal(&fresh, &marked, &visible), Some(1));
         // 切回去、从带标记那条**之后**起的那一段（盖住的只有一条 assistant）：标记不在覆盖范围里 → None。
-        let later = super::super::model::HandoffSegment::fresh(2, "claude-code", "s2", false, 1, 3, "a", None);
+        let later = super::super::model::HandoffSegment::fresh(
+            2,
+            "claude-code",
+            "s2",
+            false,
+            1,
+            3,
+            "a",
+            None,
+        );
         assert_eq!(carried_user_ordinal(&later, &marked, &visible), None);
         // 标记被剥掉（读取链剥早了的样子）：一样 None——不猜、不画卡。
         let stripped = vec![
@@ -300,6 +334,9 @@ mod tests {
             text("assistant", "看完了"),
         ];
         let visible_stripped = visible_indices(&stripped);
-        assert_eq!(carried_user_ordinal(&fresh, &stripped, &visible_stripped), None);
+        assert_eq!(
+            carried_user_ordinal(&fresh, &stripped, &visible_stripped),
+            None
+        );
     }
 }

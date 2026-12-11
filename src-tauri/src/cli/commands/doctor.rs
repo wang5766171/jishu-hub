@@ -134,7 +134,6 @@ fn check_config() -> CheckResult {
     }
 }
 
-
 /// 需求18：TUI `jishu` 命令检测（--fix 重写 shim 即时修复）。
 fn check_jishu_command(fix: bool) -> CheckResult {
     if fix {

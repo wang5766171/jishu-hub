@@ -54,7 +54,14 @@ fn nothing_but_insert_can_create_a_task_row() {
     let event = NewEvent::new("t1", None, "plan_ready", "方案".into(), None, now());
     assert_eq!(
         store
-            .apply_plan(&ghost, &[step], &[], &[], &[event.clone()], &[TaskStatus::Dispatching])
+            .apply_plan(
+                &ghost,
+                &[step],
+                &[],
+                &[],
+                &[event.clone()],
+                &[TaskStatus::Dispatching]
+            )
             .unwrap(),
         None
     );
@@ -105,7 +112,14 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
         next.title = "被改写".into();
         assert_eq!(
             store
-                .apply_plan(&next, &[step(id)], &[], &[], &[event(id)], &[TaskStatus::Dispatching])
+                .apply_plan(
+                    &next,
+                    &[step(id)],
+                    &[],
+                    &[],
+                    &[event(id)],
+                    &[TaskStatus::Dispatching]
+                )
                 .unwrap(),
             None,
             "{id} 的任务不该接方案"

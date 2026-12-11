@@ -920,7 +920,10 @@ mod tests {
     ///（第一版的去重没留这个口子，session.mermaid-render 被滤掉了。）
     #[test]
     fn every_bundled_composed_plugin_is_still_handed_to_the_frontend() {
-        let mut ids: Vec<&str> = BUILTIN_COMPOSED_MANIFESTS.iter().map(|(id, _)| *id).collect();
+        let mut ids: Vec<&str> = BUILTIN_COMPOSED_MANIFESTS
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
         ids.extend(BUILTIN_THEME_PLUGINS.iter().map(|(id, _, _)| *id));
         assert!(ids.len() >= 8, "随包组合件的数量级不对：{}", ids.len());
         for id in ids {

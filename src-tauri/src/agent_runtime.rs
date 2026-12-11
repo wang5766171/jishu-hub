@@ -317,14 +317,11 @@ pub fn prepare_gui_turn(
     // 也只对长连接通道生效（能力位本身只有长连接通道声明）：进程的工作目录换成工作树，启动命令
     // 交给这家智能体自己调整（会话记录仍归在项目下）。项目归属、上下文环境变量（JISHU_PROJECT_PATH）
     // 照旧按项目目录——工作树是「在哪儿干活」，不是另一个项目。
-    let worktree = request
-        .worktree_path
-        .clone()
-        .filter(|_| {
-            agent
-                .capabilities()
-                .contains(crate::agent::AgentCapabilities::WORKTREE_SESSION)
-        });
+    let worktree = request.worktree_path.clone().filter(|_| {
+        agent
+            .capabilities()
+            .contains(crate::agent::AgentCapabilities::WORKTREE_SESSION)
+    });
 
     match transport {
         TransportSurface::AcpPreferred
@@ -462,7 +459,9 @@ pub(crate) fn agent_display_name(app: &AppHandle, agent_id: &str) -> String {
     app.try_state::<Mutex<crate::AppState>>()
         .and_then(|state| {
             let s = state.lock().ok()?;
-            s.registry.get(agent_id).map(|agent| agent.info().display_name)
+            s.registry
+                .get(agent_id)
+                .map(|agent| agent.info().display_name)
         })
         .filter(|name: &String| !name.trim().is_empty())
         .unwrap_or_else(|| "所选智能体".to_string())
@@ -497,7 +496,11 @@ where
 
     let mut child = turn.command.spawn().map_err(|e| {
         // 决策清单 D29：原文（含系统报错）只进日志；界面拿中文三段式。
-        spawn_failed_message(&app, &turn.agent_id, format!("Failed to spawn {}: {e}", turn.agent_id))
+        spawn_failed_message(
+            &app,
+            &turn.agent_id,
+            format!("Failed to spawn {}: {e}", turn.agent_id),
+        )
     })?;
     let pid = child.id().unwrap_or(0);
     let sid = turn
@@ -1342,7 +1345,10 @@ mod tests {
                 assert!(message.contains("Open Code"), "缺显示名：{message}");
                 assert!(message.contains("请"), "缺「怎么办」：{message}");
                 assert!(message.contains("日志中心"), "缺日志指引：{message}");
-                assert!(!message.contains("Failed to parse"), "混入英文原文：{message}");
+                assert!(
+                    !message.contains("Failed to parse"),
+                    "混入英文原文：{message}"
+                );
                 assert!(!message.contains("expected"), "混入 serde 原文：{message}");
                 assert!(
                     !message.contains("opencode"),
@@ -1378,13 +1384,22 @@ mod tests {
             String::new(),
         ] {
             assert!(!marked(&other), "不该带标记：{other}");
-            assert!(!super::is_lead_workspace(&other), "不该认成主智能体目录：{other}");
+            assert!(
+                !super::is_lead_workspace(&other),
+                "不该认成主智能体目录：{other}"
+            );
         }
         let envs = super::hub_context_envs("jishu-self", &lead, Some("s1"));
         let keys: Vec<&str> = envs.iter().map(|(key, _)| key.as_str()).collect();
         assert_eq!(
             keys,
-            ["JISHU_AGENT_ID", "JISHU_PROJECT_PATH", "JISHU_SESSION_ID", "JISHU_HUB_HOME", "JISHU_LEAD_ACTION_TOOL"]
+            [
+                "JISHU_AGENT_ID",
+                "JISHU_PROJECT_PATH",
+                "JISHU_SESSION_ID",
+                "JISHU_HUB_HOME",
+                "JISHU_LEAD_ACTION_TOOL"
+            ]
         );
         assert_eq!(super::hub_context_envs("jishu-self", "D:/p", None).len(), 5);
     }

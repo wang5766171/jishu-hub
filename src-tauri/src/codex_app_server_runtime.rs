@@ -2134,7 +2134,10 @@ mod tests {
             K::Disconnected
         );
         assert_eq!(
-            codex_failure_kind("codex app-server stdout closed during handshake", Some(true)),
+            codex_failure_kind(
+                "codex app-server stdout closed during handshake",
+                Some(true)
+            ),
             K::ExitedDuringStartup
         );
         assert_eq!(
@@ -2301,7 +2304,8 @@ process.exit(1);
             assert!(
                 std::time::Instant::now() < deadline,
                 "退出任务未发出 Error 事件：{:?}",
-                seen.lock().unwrap()
+                seen.lock()
+                    .unwrap()
                     .iter()
                     .map(|e| e.event_type().to_string())
                     .collect::<Vec<_>>()
@@ -2309,8 +2313,14 @@ process.exit(1);
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
         assert!(error_message.contains("Codex"), "缺显示名：{error_message}");
-        assert!(error_message.contains("请"), "缺「怎么办」：{error_message}");
-        assert!(error_message.contains("日志中心"), "缺日志指引：{error_message}");
+        assert!(
+            error_message.contains("请"),
+            "缺「怎么办」：{error_message}"
+        );
+        assert!(
+            error_message.contains("日志中心"),
+            "缺日志指引：{error_message}"
+        );
         // 决策清单 D29 补充轮：假引擎死在握手阶段（会话号从未置上）——界面
         // 消息必须是「启动后立刻退出」（重装/更新指引），不是「连接断开」
         //（重发消息对坏件没用）。去掉判型里的握手层，本用例必红。
@@ -2329,7 +2339,10 @@ process.exit(1);
             "os error",
             "--- codex stderr ---",
         ] {
-            assert!(!error_message.contains(marker), "混入原文 {marker}：{error_message}");
+            assert!(
+                !error_message.contains(marker),
+                "混入原文 {marker}：{error_message}"
+            );
         }
     }
 }

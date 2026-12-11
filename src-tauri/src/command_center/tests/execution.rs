@@ -489,7 +489,11 @@ async fn the_reviewer_is_told_what_the_executor_reported_through_the_tool() {
         .iter()
         .find(|t| t.kind == DispatcherTurn::REVIEW)
         .expect("这一轮的复核");
-    assert!(review.prompt.contains("登录页写到一半"), "{}", review.prompt);
+    assert!(
+        review.prompt.contains("登录页写到一半"),
+        "{}",
+        review.prompt
+    );
     assert!(
         review
             .prompt
@@ -507,16 +511,14 @@ async fn the_reviewer_is_told_what_the_executor_reported_through_the_tool() {
 async fn the_executor_prompt_follows_what_the_access_layer_says_about_the_tool() {
     const HEAD: &str = "你正在执行一个多步骤任务中的一个步骤";
     let h = Harness::new();
-    h.svc
-        .set_step_result_tool_probe(Arc::new(|_: &str| true));
+    h.svc.set_step_result_tool_probe(Arc::new(|_: &str| true));
     h.start_single(Tier::FullAuto).await;
     let tool = h.executor_message(HEAD);
     assert!(tool.contains("jishu_step_result"), "{tool}");
     assert!(tool.contains("不要在回复里写 STEP_RESULT 行"), "{tool}");
 
     let h = Harness::new();
-    h.svc
-        .set_step_result_tool_probe(Arc::new(|_: &str| false));
+    h.svc.set_step_result_tool_probe(Arc::new(|_: &str| false));
     h.start_single(Tier::FullAuto).await;
     let text = h.executor_message(HEAD);
     assert!(!text.contains("jishu_step_result"), "{text}");
@@ -548,15 +550,15 @@ async fn a_tool_report_does_not_leak_into_the_next_turn() {
     until(|| h.step(&task.id, "干活").rework_rounds == 1).await;
     // 返工的新一轮：没有工具上报、正文没有标记；不复核 → 没法采信（追问，而不是按上一轮的报数收场）。
     let n2 = h.dispatcher_calls() + 1;
-    h.push("native-1", vec![text_event("第二轮在补测试"), complete_event()]);
+    h.push(
+        "native-1",
+        vec![text_event("第二轮在补测试"), complete_event()],
+    );
     h.tick_now().await;
     h.dispatcher_reply(n2, SKIP).await;
     // 不复核 + 两个来处都没有：追问一次要结论；追问后给结论（返工），步骤不按上一轮的报数收场。
-    h.dispatcher_reply(
-        n2 + 1,
-        r#"{"verdict": "rework", "note": "补完再算"}"#,
-    )
-    .await;
+    h.dispatcher_reply(n2 + 1, r#"{"verdict": "rework", "note": "补完再算"}"#)
+        .await;
     let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
     let reviews: Vec<&DispatcherTurn> = transcript
         .iter()
@@ -672,7 +674,10 @@ async fn error_without_output_retries_twice_then_fails() {
     assert_eq!(h.executor_sends().len(), 3, "重试用尽后不再自动发起");
     h.settle().await;
     // 连续没跑起来是运行时 / 传输的问题：不请分派者处置（v0.10.0 公司实测反馈轮第 14 条）。
-    assert!(h.handle_sends().is_empty(), "连续没跑起来的失败不请分派者处置");
+    assert!(
+        h.handle_sends().is_empty(),
+        "连续没跑起来的失败不请分派者处置"
+    );
 }
 
 #[tokio::test]
@@ -1312,7 +1317,10 @@ async fn a_lead_session_is_recognized_as_its_task() {
         "落了库的主会话号认得出"
     );
     // 换了会话号：旧号只在标记里，照样认得出。
-    assert!(h.store.set_task_dispatcher_session(&task.id, "disp-2").unwrap());
+    assert!(h
+        .store
+        .set_task_dispatcher_session(&task.id, "disp-2")
+        .unwrap());
     for session in ["disp-1", "disp-2"] {
         assert_eq!(
             h.svc
@@ -1324,12 +1332,19 @@ async fn a_lead_session_is_recognized_as_its_task() {
         );
     }
     // 打了标、任务却已经不在了：认不出。
-    assert!(!h.store.set_task_dispatcher_session("no-such-task", "lead-x").unwrap());
+    assert!(!h
+        .store
+        .set_task_dispatcher_session("no-such-task", "lead-x")
+        .unwrap());
     assert!(h.svc.lead_task_for_session("lead-x").unwrap().is_none());
 
     // 执行者的会话不是任何任务的主会话；无关会话也不是。
     assert!(h.svc.lead_task_for_session(&key).unwrap().is_none());
-    assert!(h.svc.lead_task_for_session("someone-else").unwrap().is_none());
+    assert!(h
+        .svc
+        .lead_task_for_session("someone-else")
+        .unwrap()
+        .is_none());
 }
 
 /// 侧边任务面板打开某一步要带上执行智能体（v0.10.0 终审 Z-P1-4）：步骤简报带这一步自己的执行者，
@@ -1340,7 +1355,11 @@ async fn step_briefs_carry_the_executing_agent_and_the_answer_carries_the_task_d
     let (_task, mut step, key) = h.start_single(Tier::FullAuto).await;
     assert_eq!(step.agent_id, None, "方案里没指定执行者：这一步自己不记");
     let step_info = h.svc.step_for_session(&key).unwrap().expect("步骤会话");
-    assert_eq!(step_info.executor_agent_id.as_deref(), Some(EXECUTOR), "任务定格的执行智能体");
+    assert_eq!(
+        step_info.executor_agent_id.as_deref(),
+        Some(EXECUTOR),
+        "任务定格的执行智能体"
+    );
     assert_eq!(step_info.steps[0].agent_id, None);
 
     // 这一步自己记了执行者（和任务定格的不是同一家）：简报带它自己的。
@@ -1399,7 +1418,10 @@ async fn caretaker_marks_stuck_then_clears_on_progress() {
     h.clock.advance_secs(60);
     h.tick().await;
     assert_eq!(
-        h.texts().iter().filter(|t| t.contains("疑似卡住：")).count(),
+        h.texts()
+            .iter()
+            .filter(|t| t.contains("疑似卡住："))
+            .count(),
         1
     );
     assert_eq!(h.handle_sends().len(), 1, "同一个标记只请一次");

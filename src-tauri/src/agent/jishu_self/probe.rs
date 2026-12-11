@@ -86,7 +86,10 @@ mod tests {
         }
         let _reset = Reset;
 
-        assert!(!probe_self().installed, "平时：JISHU_PI_BIN 不存在 → 未安装");
+        assert!(
+            !probe_self().installed,
+            "平时：JISHU_PI_BIN 不存在 → 未安装"
+        );
 
         crate::agent_runtime_init::test_hooks::set_runtime_swapping(true);
         let health = probe_self();

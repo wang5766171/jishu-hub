@@ -321,7 +321,10 @@ fn bridge_shim_is_intact(shim: &std::path::Path) -> bool {
     #[cfg(target_os = "windows")]
     {
         const LEAD: &str = "\"%dp0%\\";
-        if shim.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd")) {
+        if shim
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+        {
             if let Ok(text) = std::fs::read_to_string(shim) {
                 let target = text
                     .rmatch_indices(LEAD)
@@ -525,13 +528,21 @@ mod cmd_escape {
         use crate::agent::ChatRequest;
 
         fn temp_dir(tag: &str) -> std::path::PathBuf {
-            let dir = std::env::temp_dir().join(format!("jishu-cmd-escape-{}-{}", tag, std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "jishu-cmd-escape-{}-{}",
+                tag,
+                std::process::id()
+            ));
             std::fs::create_dir_all(&dir).expect("temp dir");
             dir
         }
 
         fn path_with_first(dir: &Path) -> String {
-            format!("{};{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+            format!(
+                "{};{}",
+                dir.display(),
+                std::env::var("PATH").unwrap_or_default()
+            )
         }
 
         /// 经真实的 cmd 把消息送到一个会回显参数的程序（exe 这一层用 echo，快捷方式那一层用只回显参数的 .cmd），
@@ -551,7 +562,8 @@ mod cmd_escape {
             let out = command.output().expect("cmd runs");
             let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
             if batch {
-                let _ = std::fs::remove_dir_all(command.get_current_dir().expect("cwd").to_path_buf());
+                let _ =
+                    std::fs::remove_dir_all(command.get_current_dir().expect("cwd").to_path_buf());
             }
             text
         }
@@ -589,7 +601,10 @@ mod cmd_escape {
 
         #[test]
         fn a_plain_message_is_just_quoted() {
-            assert_eq!(quote("不要调用任何工具，只回复两个字", false), "\"不要调用任何工具，只回复两个字\"");
+            assert_eq!(
+                quote("不要调用任何工具，只回复两个字", false),
+                "\"不要调用任何工具，只回复两个字\""
+            );
             assert_eq!(quote("", true), "\"\"");
         }
 
@@ -614,7 +629,10 @@ mod cmd_escape {
         #[test]
         fn through_a_batch_shim_the_stretches_after_an_odd_number_of_quotes_carry_carets() {
             assert_eq!(quote("甲\"乙 & 丙", true), "\"甲\"\\^\"\"乙 ^& 丙\"");
-            assert_eq!(quote("甲\"乙\"丙 & 丁", true), "\"甲\"\\^\"\"乙\"\\^\"\"丙 & 丁\"");
+            assert_eq!(
+                quote("甲\"乙\"丙 & 丁", true),
+                "\"甲\"\\^\"\"乙\"\\^\"\"丙 & 丁\""
+            );
             assert_eq!(quote("乙 & 丙", true), "\"乙 & 丙\"");
         }
 
@@ -669,12 +687,27 @@ mod cmd_escape {
             assert!(!classify(
                 "claude",
                 &none,
-                &format!("{};{};{}", dir.join("exe").display(), dir.join("batch").display(), std::env::var("PATH").unwrap_or_default()),
+                &format!(
+                    "{};{};{}",
+                    dir.join("exe").display(),
+                    dir.join("batch").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
                 "",
             ));
             // 当前目录优先于 PATH
-            assert!(classify("claude", &dir.join("batch"), &path(&dir.join("exe")), ""));
-            assert!(!classify("no-such-program-xyz", &none, &path(&dir.join("batch")), ""));
+            assert!(classify(
+                "claude",
+                &dir.join("batch"),
+                &path(&dir.join("exe")),
+                ""
+            ));
+            assert!(!classify(
+                "no-such-program-xyz",
+                &none,
+                &path(&dir.join("batch")),
+                ""
+            ));
             let _ = std::fs::remove_dir_all(&dir);
         }
 
@@ -696,7 +729,12 @@ mod cmd_escape {
                 "-p {} --output-format stream-json --verbose --include-partial-messages --resume sid-1",
                 received_form("say \"hi %PATH% & (x)\\nline 2")
             );
-            assert_eq!(got, expected, "stderr: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(
+                got,
+                expected,
+                "stderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -1022,7 +1060,8 @@ impl SessionAdapter for ClaudeCodeAgent {
         }
         let home = dirs::home_dir().ok_or("Cannot find home directory")?;
         let projects_dir = home.join(".claude").join("projects");
-        let path = claude_project_dir(&projects_dir, encoded_name).join(format!("{session_id}.jsonl"));
+        let path =
+            claude_project_dir(&projects_dir, encoded_name).join(format!("{session_id}.jsonl"));
         if !path.is_file() {
             return Err(format!("Session file not found: {session_id}"));
         }
@@ -1566,8 +1605,12 @@ mod tests {
         let other = dir.path().join("other-launcher.cmd");
         std::fs::write(&other, "@ECHO off\r\nnode something.js %*\r\n").expect("写下别的快捷方式");
         assert!(super::bridge_shim_is_intact(&other));
-        assert!(super::bridge_shim_is_intact(&dir.path().join("claude-agent-acp")));
-        assert!(super::bridge_shim_is_intact(&dir.path().join("missing.cmd")));
+        assert!(super::bridge_shim_is_intact(
+            &dir.path().join("claude-agent-acp")
+        ));
+        assert!(super::bridge_shim_is_intact(
+            &dir.path().join("missing.cmd")
+        ));
     }
 
     /// v0.10.0 终审 Z-NEW-1：读 Claude Code 的会话要去它自己命名的文件夹——路径里非字母数字的字符它全换成
@@ -1575,13 +1618,23 @@ mod tests {
     #[test]
     fn the_claude_project_folder_follows_claude_codes_own_naming() {
         use super::{claude_project_dir, claude_project_dir_name};
-        assert_eq!(claude_project_dir_name("C--Users-u-.config-demo"), "C--Users-u--config-demo");
-        assert_eq!(claude_project_dir_name("D--My Codes-app(1)"), "D--My-Codes-app-1-");
+        assert_eq!(
+            claude_project_dir_name("C--Users-u-.config-demo"),
+            "C--Users-u--config-demo"
+        );
+        assert_eq!(
+            claude_project_dir_name("D--My Codes-app(1)"),
+            "D--My-Codes-app-1-"
+        );
         // 路径里没有这类字符：两个名字一样。
-        assert_eq!(claude_project_dir_name("D--MyCodes-jishu-hub"), "D--MyCodes-jishu-hub");
+        assert_eq!(
+            claude_project_dir_name("D--MyCodes-jishu-hub"),
+            "D--MyCodes-jishu-hub"
+        );
 
         let dir = tempfile::tempdir().expect("临时目录");
-        std::fs::create_dir(dir.path().join("C--Users-u--config-demo")).expect("建 Claude 的文件夹");
+        std::fs::create_dir(dir.path().join("C--Users-u--config-demo"))
+            .expect("建 Claude 的文件夹");
         // Claude 的文件夹在（hub 编码的那个不在）：用它。
         assert_eq!(
             claude_project_dir(dir.path(), "C--Users-u-.config-demo"),

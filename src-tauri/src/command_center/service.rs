@@ -560,7 +560,12 @@ impl CommandCenterService {
 
     /// 接入层给的那条判定的副本（可以带进 `'static` 的闭包；见 [`Self::lead_talk_block`]）。
     fn lead_action_tool_probe(&self) -> LeadActionToolProbe {
-        Arc::clone(&self.lead_action_tool.lock().unwrap_or_else(|e| e.into_inner()))
+        Arc::clone(
+            &self
+                .lead_action_tool
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     /// 这个任务的主智能体用哪种方式交动作（调 `jishu_action` 工具 / 把动作块写在回复里）：按接入层的判定
@@ -586,7 +591,12 @@ impl CommandCenterService {
     /// `jishu_step_result` 工具（能力位 + 随包扩展开着）就调工具上报，否则照旧在回复末尾写 STEP_RESULT 行。
     /// 用户关了这个扩展，这里就答「不带」——不给执行者一套调不通的工具叫它去试。
     pub(super) fn step_report(&self, executor_agent_id: &str) -> super::prompts::StepReport {
-        let probe = Arc::clone(&self.step_result_tool.lock().unwrap_or_else(|e| e.into_inner()));
+        let probe = Arc::clone(
+            &self
+                .step_result_tool
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
         if probe(executor_agent_id) {
             super::prompts::StepReport::Tool
         } else {
@@ -926,12 +936,9 @@ impl CommandCenterService {
                 .iter()
                 .filter(|(_, c)| now.saturating_sub(c.abort_at) >= INTERRUPT_GRACE_MS)
                 .filter_map(|(step_id, _)| {
-                    let (key, tracked) = rt
-                        .sessions
-                        .iter()
-                        .find(|(_, t)| {
-                            t.role == Role::Executor && t.step_id.as_deref() == Some(step_id.as_str())
-                        })?;
+                    let (key, tracked) = rt.sessions.iter().find(|(_, t)| {
+                        t.role == Role::Executor && t.step_id.as_deref() == Some(step_id.as_str())
+                    })?;
                     let running = tracked.turn.active && tracked.turn.end.is_none();
                     running.then(|| (step_id.clone(), key.clone()))
                 })
@@ -1223,7 +1230,9 @@ impl CommandCenterService {
                             // 只动会话号这一列（D1）：这是从事件异步落盘的，整行覆盖会把
                             // 这期间的状态变化（取消）写回去。
                             None => {
-                                if s.set_task_dispatcher_session(&task_id, &key).unwrap_or(false) {
+                                if s.set_task_dispatcher_session(&task_id, &key)
+                                    .unwrap_or(false)
+                                {
                                     changed.push(task_id);
                                 }
                             }
@@ -1309,16 +1318,11 @@ impl CommandCenterService {
             // 这个任务已经有方案了（对话里交上来的已经落了地）：回它原因，不记录。
             if tracked.plan_landed {
                 return Err(
-                    "这个任务已经有方案了，这次没有改；要调整请交 replan（调整还没开始的步骤）".to_string(),
+                    "这个任务已经有方案了，这次没有改；要调整请交 replan（调整还没开始的步骤）"
+                        .to_string(),
                 );
             }
-            if matches!(
-                parsed,
-                super::talk::TalkAction::Plan {
-                    plan: Some(_),
-                    ..
-                }
-            ) {
+            if matches!(parsed, super::talk::TalkAction::Plan { plan: Some(_), .. }) {
                 // 完整方案不记动作：会话与轮次的守卫上面已经过了，校验落地交给调用方
                 // 起独立任务做（它要读写档案库，连接循环里不做档案库操作）。
                 // 就在这一刻（不等落地结果）把这一轮之前记下的 plan 动作作废、记「落地进行中」：
@@ -1329,7 +1333,10 @@ impl CommandCenterService {
                 tracked
                     .tool_actions
                     .retain(|kept| !matches!(kept, super::talk::TalkAction::Plan { .. }));
-                return Ok(super::talk::LeadToolReceipt::HandedPlan { task_id, action: parsed });
+                return Ok(super::talk::LeadToolReceipt::HandedPlan {
+                    task_id,
+                    action: parsed,
+                });
             }
             // 只带验收标准：照旧记录，这一轮结束走「请分派者出方案」（兜底）。
             let mut receipt = crate::command_center::talk::describe_lead_action(&parsed);
@@ -1622,11 +1629,13 @@ impl CommandCenterService {
                 return Ok(None);
             };
             let steps = s.list_steps(&task.id)?;
-            let handoff =
-                crate::command_center::talk::lead_handoff(&task, &|agent_id: &str| has_tool(agent_id));
+            let handoff = crate::command_center::talk::lead_handoff(&task, &|agent_id: &str| {
+                has_tool(agent_id)
+            });
             // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
             let context = s.load_task_context(&task.id)?;
-            let plan_materials = crate::command_center::talk::PlanMaterials::of_task(&task, &context);
+            let plan_materials =
+                crate::command_center::talk::PlanMaterials::of_task(&task, &context);
             Ok(Some((
                 task.id.clone(),
                 crate::command_center::talk::talk_context_block_with(
@@ -1644,7 +1653,10 @@ impl CommandCenterService {
 
     /// 分派者会话在哪儿（右栏「会话」页签打开它用）。顺带把这条会话登记进追踪：重启后追踪是空的，
     /// 不登记的话人在里面说话，引擎收不到「它答完了」。
-    pub fn lead_session_info(&self, task_id: &str) -> Result<crate::command_center::talk::LeadSessionInfo, String> {
+    pub fn lead_session_info(
+        &self,
+        task_id: &str,
+    ) -> Result<crate::command_center::talk::LeadSessionInfo, String> {
         let task = self.store.get_task(task_id)?;
         // 档案里没有（这一列以前不写）、但内存里追踪着真实会话号：用内存里的。
         let session_id = task

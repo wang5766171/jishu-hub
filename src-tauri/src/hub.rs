@@ -494,7 +494,9 @@ pub fn load_density() -> Result<Option<String>, Box<dyn std::error::Error>> {
 /// 状态文件读不出来同样报错，不拿默认值写回去。
 pub fn save_density(value: &str) -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(value, "compact" | "standard" | "comfortable") {
-        return Err(format!("不合法的密度档位: {value}（合法：compact / standard / comfortable）").into());
+        return Err(
+            format!("不合法的密度档位: {value}（合法：compact / standard / comfortable）").into(),
+        );
     }
     update_state(|state| state.density = Some(value.to_string()))
 }

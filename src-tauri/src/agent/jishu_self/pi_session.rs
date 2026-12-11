@@ -788,14 +788,15 @@ fn find_pi_interaction_tool(
 ) -> Option<String> {
     messages.iter().find_map(|message| {
         message.content.iter().find_map(|block| match block {
-            crate::session::ContentBlock::ToolUse { id, name, input, .. }
-                if pi_interaction_tool_name(name)
-                    && !used.contains(id)
-                    && ["question", "prompt", "title"]
-                        .into_iter()
-                        .find_map(|key| input.get(key).and_then(serde_json::Value::as_str))
-                        .map(str::trim)
-                        == Some(prompt.trim()) =>
+            crate::session::ContentBlock::ToolUse {
+                id, name, input, ..
+            } if pi_interaction_tool_name(name)
+                && !used.contains(id)
+                && ["question", "prompt", "title"]
+                    .into_iter()
+                    .find_map(|key| input.get(key).and_then(serde_json::Value::as_str))
+                    .map(str::trim)
+                    == Some(prompt.trim()) =>
             {
                 Some(id.clone())
             }
@@ -871,7 +872,8 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                 // 这条回复上的提示（缓存未命中 / 推理丢失）先算出来：判定对每个条目都要往前走，
                 // 提示只挂到进了消息列表的那条上。
                 let mut attached = notices.observe_entry(&value);
-                if let Some(mut message) = parse_pi_message(value.get("message")?, entry_timestamp) {
+                if let Some(mut message) = parse_pi_message(value.get("message")?, entry_timestamp)
+                {
                     if display_name.is_none() && message.role == "user" {
                         // 统一剥离链（internal_prompts）剥注入块后取摘要；
                         // 剥离后为空（纯系统提示词）则跳过，display_name 继续
@@ -890,7 +892,10 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                     } else {
                         last_message_was_error = is_err;
                         for notice in attached.drain(..) {
-                            crate::agent::jishu_self::session_notices::append_notice(&mut message.content, notice);
+                            crate::agent::jishu_self::session_notices::append_notice(
+                                &mut message.content,
+                                notice,
+                            );
                         }
                         messages.push(message);
                     }
@@ -923,8 +928,15 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
             //（连着的几次合成一条）；前面还没有助手消息的没地方挂，丢掉。
             Some("usage") => {
                 for notice in notices.observe_entry(&value) {
-                    if let Some(message) = messages.iter_mut().rev().find(|message| message.role == "assistant") {
-                        crate::agent::jishu_self::session_notices::append_notice(&mut message.content, notice);
+                    if let Some(message) = messages
+                        .iter_mut()
+                        .rev()
+                        .find(|message| message.role == "assistant")
+                    {
+                        crate::agent::jishu_self::session_notices::append_notice(
+                            &mut message.content,
+                            notice,
+                        );
                     }
                 }
             }
@@ -1260,7 +1272,8 @@ fn project_path_of_dir(files: &[PathBuf]) -> Option<String> {
     let project_path = read_cwd_from_files(files)?;
     let path = Path::new(&project_path);
     if crate::git_worktree::is_managed_path(path) {
-        return crate::git_worktree::project_of_managed(path).map(|project| project.to_string_lossy().to_string());
+        return crate::git_worktree::project_of_managed(path)
+            .map(|project| project.to_string_lossy().to_string());
     }
     Some(project_path)
 }
@@ -1287,11 +1300,7 @@ pub(crate) fn session_file_ids(dir: &Path) -> Vec<String> {
             entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| {
-                    path.extension()
-                        .map(|ext| ext == "jsonl")
-                        .unwrap_or(false)
-                })
+                .filter(|path| path.extension().map(|ext| ext == "jsonl").unwrap_or(false))
                 .map(|path| session_id_of_session_file(&path))
                 .filter(|id| !id.is_empty())
                 .collect()
@@ -1309,11 +1318,7 @@ fn regular_session_files(dir: &Path, keep: &impl Fn(&Path) -> bool) -> Vec<PathB
             entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| {
-                    path.extension()
-                        .map(|ext| ext == "jsonl")
-                        .unwrap_or(false)
-                })
+                .filter(|path| path.extension().map(|ext| ext == "jsonl").unwrap_or(false))
                 .filter(|path| keep(path))
                 .collect()
         })
@@ -2000,7 +2005,10 @@ mod tests {
             .iter()
             .map(|message| first_text(message).unwrap_or_default())
             .collect();
-        assert_eq!(texts, vec!["你好", "你好，这是一段固定的回答。", "再说一句"]);
+        assert_eq!(
+            texts,
+            vec!["你好", "你好，这是一段固定的回答。", "再说一句"]
+        );
     }
 
     #[test]
@@ -2043,7 +2051,9 @@ mod tests {
     // —— v0.10.1 需求1 D11 甲：四类提示挂进历史消息（真样本的来历见 session_notices 的测试）——
 
     /// 一条消息上的提示：类、token 数、钱（百万分之一取整）。
-    fn notice_outlines(message: &crate::session::Message) -> Vec<(NoticeKind, Option<u64>, Option<i64>)> {
+    fn notice_outlines(
+        message: &crate::session::Message,
+    ) -> Vec<(NoticeKind, Option<u64>, Option<i64>)> {
         message
             .content
             .iter()
@@ -2061,30 +2071,65 @@ mod tests {
     /// 真引擎录下来的会话文件：读出来后提示挂在它所属的消息上，顺序和直播一个样。
     #[test]
     fn real_session_file_attaches_notices_to_their_messages() {
-        let session =
-            parse_pi_session_jsonl(Path::new("notices.jsonl"), include_str!("fixtures/notices-pi-session.jsonl"))
-                .expect("parse");
+        let session = parse_pi_session_jsonl(
+            Path::new("notices.jsonl"),
+            include_str!("fixtures/notices-pi-session.jsonl"),
+        )
+        .expect("parse");
         let messages = &session.messages;
         // 提示是挂在消息上的块，不另占位置：用户 5 条、助手 5 条、压缩分隔线 1 条，和没有提示时一个样
         assert_eq!(messages.len(), 11);
         assert_eq!(
-            messages.iter().map(|message| message.role.as_str()).collect::<Vec<_>>(),
-            ["user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "assistant", "user", "assistant"]
+            messages
+                .iter()
+                .map(|message| message.role.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "assistant",
+                "user",
+                "assistant"
+            ]
         );
         // 第一轮回复下面：两次连着的保温合成一条（0.0501 × 2）
-        assert_eq!(notice_outlines(&messages[1]), vec![(NoticeKind::CacheWarming, None, Some(100_200))]);
+        assert_eq!(
+            notice_outlines(&messages[1]),
+            vec![(NoticeKind::CacheWarming, None, Some(100_200))]
+        );
         // 第二轮全命中：没有，块数也不多
         assert_eq!(messages[3].content.len(), 1);
         // 第三轮：缓存未命中，同一个模型
-        assert_eq!(notice_outlines(&messages[5]), vec![(NoticeKind::CacheMiss, Some(50_000), Some(4_950_000))]);
-        assert!(matches!(&messages[5].content[1], ContentBlock::Notice { notice } if notice.model_changed == Some(false)));
+        assert_eq!(
+            notice_outlines(&messages[5]),
+            vec![(NoticeKind::CacheMiss, Some(50_000), Some(4_950_000))]
+        );
+        assert!(
+            matches!(&messages[5].content[1], ContentBlock::Notice { notice } if notice.model_changed == Some(false))
+        );
         // 换了模型之后的那一轮：切换模型后的未命中
-        assert!(matches!(&messages[7].content[1], ContentBlock::Notice { notice } if notice.model_changed == Some(true)));
+        assert!(
+            matches!(&messages[7].content[1], ContentBlock::Notice { notice } if notice.model_changed == Some(true))
+        );
         // 压缩：分隔线在前，花费跟在后面
-        assert!(matches!(&messages[8].content[0], ContentBlock::PhaseDivider { phase, .. } if phase == "compaction"));
-        assert_eq!(notice_outlines(&messages[8]), vec![(NoticeKind::CompactionCost, Some(40_024), Some(4_002_400))]);
+        assert!(
+            matches!(&messages[8].content[0], ContentBlock::PhaseDivider { phase, .. } if phase == "compaction")
+        );
+        assert_eq!(
+            notice_outlines(&messages[8]),
+            vec![(NoticeKind::CompactionCost, Some(40_024), Some(4_002_400))]
+        );
         // 压缩之后那一轮不算未命中，后面跟着一次保温
-        assert_eq!(notice_outlines(&messages[10]), vec![(NoticeKind::CacheWarming, None, Some(50_100))]);
+        assert_eq!(
+            notice_outlines(&messages[10]),
+            vec![(NoticeKind::CacheWarming, None, Some(50_100))]
+        );
     }
 
     /// 保温条目的去处：前面还没有助手消息的，没地方挂，丢掉；前面隔着一条用户消息的，挂到更早的那条
@@ -2102,7 +2147,11 @@ mod tests {
         let session = parse_pi_session_jsonl(Path::new("x.jsonl"), &jsonl).expect("parse");
         assert_eq!(session.messages.len(), 4);
         assert_eq!(
-            session.messages.iter().map(notice_outlines).collect::<Vec<_>>(),
+            session
+                .messages
+                .iter()
+                .map(notice_outlines)
+                .collect::<Vec<_>>(),
             vec![
                 // 第一条保温（u0）前面一条助手消息都没有：丢了
                 vec![],
@@ -2119,13 +2168,17 @@ mod tests {
     fn loaded_messages_only_carry_notices_that_are_switched_on() {
         let home = super::super::paths::use_temp_home_for_test();
         super::super::paths::assert_writes_stay_in_temp_home(home.path());
-        let session =
-            parse_pi_session_jsonl(Path::new("notices.jsonl"), include_str!("fixtures/notices-pi-session.jsonl"))
-                .expect("parse");
+        let session = parse_pi_session_jsonl(
+            Path::new("notices.jsonl"),
+            include_str!("fixtures/notices-pi-session.jsonl"),
+        )
+        .expect("parse");
         // 设置里没写开关（默认全关）：一条提示都不带
         let off = session_messages_with_pending("s", Path::new("d11-off.jsonl"), session.clone());
         assert_eq!(off.len(), 11);
-        assert!(off.iter().all(|message| notice_outlines(message).is_empty()));
+        assert!(off
+            .iter()
+            .all(|message| notice_outlines(message).is_empty()));
         // 只开「缓存未命中」和「压缩花费」
         super::super::config::save_jishu_config(&json!({
             "notices": { "cacheMisses": true, "cacheWarming": false, "compactionCosts": true, "reasoningDrops": false }
@@ -2133,8 +2186,19 @@ mod tests {
         .unwrap();
         let on = session_messages_with_pending("s", Path::new("d11-on.jsonl"), session);
         assert_eq!(on.len(), 11);
-        let kinds: Vec<_> = on.iter().flat_map(notice_outlines).map(|(kind, _, _)| kind).collect();
-        assert_eq!(kinds, [NoticeKind::CacheMiss, NoticeKind::CacheMiss, NoticeKind::CompactionCost]);
+        let kinds: Vec<_> = on
+            .iter()
+            .flat_map(notice_outlines)
+            .map(|(kind, _, _)| kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                NoticeKind::CacheMiss,
+                NoticeKind::CacheMiss,
+                NoticeKind::CompactionCost
+            ]
+        );
     }
 }
 
@@ -2166,7 +2230,10 @@ mod non_project_cwd_tests {
 /// 主智能体的会话按会话号打标之后，项目扫描只数没打标的会话（v0.10.0 需求2 装包后反馈，`00` §二十四）。
 #[cfg(test)]
 mod lead_mark_scan_tests {
-    use super::{project_files_in, project_path_of_dir, regular_session_files, session_file_ids, session_id_of_session_file};
+    use super::{
+        project_files_in, project_path_of_dir, regular_session_files, session_file_ids,
+        session_id_of_session_file,
+    };
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
 
@@ -2191,9 +2258,18 @@ mod lead_mark_scan_tests {
     #[test]
     fn the_project_scan_counts_only_sessions_that_are_not_marked() {
         let dir = tempfile::tempdir().unwrap();
-        let lead_a = touch(dir.path(), "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl");
-        let lead_b = touch(dir.path(), "2026-12-05T00-34-00-000Z_aaaaaaaa-0000-7000-8000-000000000002.jsonl");
-        let plain = touch(dir.path(), "2026-12-05T00-35-00-000Z_bbbbbbbb-0000-7000-8000-000000000001.jsonl");
+        let lead_a = touch(
+            dir.path(),
+            "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl",
+        );
+        let lead_b = touch(
+            dir.path(),
+            "2026-12-05T00-34-00-000Z_aaaaaaaa-0000-7000-8000-000000000002.jsonl",
+        );
+        let plain = touch(
+            dir.path(),
+            "2026-12-05T00-35-00-000Z_bbbbbbbb-0000-7000-8000-000000000001.jsonl",
+        );
         std::fs::write(dir.path().join("notes.txt"), "not a session").unwrap();
 
         let marked: HashSet<String> = [
@@ -2206,9 +2282,17 @@ mod lead_mark_scan_tests {
         let keep = |path: &Path| !marked.contains(&session_id_of_session_file(path));
 
         let files = project_files_in(dir.path(), &keep).expect("有一条普通会话，算项目");
-        assert_eq!(files, vec![plain.clone()], "数量只数没打标的；别的扩展名不算");
+        assert_eq!(
+            files,
+            vec![plain.clone()],
+            "数量只数没打标的；别的扩展名不算"
+        );
         let all = regular_session_files(dir.path(), &|_| true);
-        assert_eq!(all.len(), 3, "不看标记时三个会话文件都在（原始清单不受影响）");
+        assert_eq!(
+            all.len(),
+            3,
+            "不看标记时三个会话文件都在（原始清单不受影响）"
+        );
         assert!(all.contains(&lead_a) && all.contains(&lead_b));
     }
 
@@ -2216,8 +2300,14 @@ mod lead_mark_scan_tests {
     #[test]
     fn a_directory_with_only_marked_lead_sessions_is_not_a_project() {
         let dir = tempfile::tempdir().unwrap();
-        touch(dir.path(), "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl");
-        touch(dir.path(), "2026-12-05T00-34-00-000Z_aaaaaaaa-0000-7000-8000-000000000002.jsonl");
+        touch(
+            dir.path(),
+            "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl",
+        );
+        touch(
+            dir.path(),
+            "2026-12-05T00-34-00-000Z_aaaaaaaa-0000-7000-8000-000000000002.jsonl",
+        );
         let keep = |_: &Path| false;
         assert!(project_files_in(dir.path(), &keep).is_none());
     }
@@ -2226,8 +2316,14 @@ mod lead_mark_scan_tests {
     #[test]
     fn session_file_ids_lists_every_session_id_in_creation_order() {
         let dir = tempfile::tempdir().unwrap();
-        touch(dir.path(), "2026-12-05T00-34-00-000Z_bbbbbbbb-0000-7000-8000-000000000002.jsonl");
-        touch(dir.path(), "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl");
+        touch(
+            dir.path(),
+            "2026-12-05T00-34-00-000Z_bbbbbbbb-0000-7000-8000-000000000002.jsonl",
+        );
+        touch(
+            dir.path(),
+            "2026-12-05T00-33-25-067Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl",
+        );
         std::fs::write(dir.path().join("readme.md"), "x").unwrap();
         assert_eq!(
             session_file_ids(dir.path()),
@@ -2246,14 +2342,17 @@ mod lead_mark_scan_tests {
         let project = r"D:\work\app";
         let worktree = r"D:\work\app\.jishu-hub\worktrees\wt-x";
         // 会话头用 serde_json 拼：路径里的反斜杠在 JSON 里要转义，手拼会拼出读不出来的头
-        let session = |cwd: &str| serde_json::json!({ "type": "session", "cwd": cwd }).to_string() + "\n";
+        let session =
+            |cwd: &str| serde_json::json!({ "type": "session", "cwd": cwd }).to_string() + "\n";
         std::fs::write(
-            dir.path().join("2026-12-09T00-00-00-000Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl"),
+            dir.path()
+                .join("2026-12-09T00-00-00-000Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl"),
             session(worktree),
         )
         .unwrap();
         std::fs::write(
-            dir.path().join("2026-12-09T00-00-01-000Z_bbbbbbbb-0000-7000-8000-000000000001.jsonl"),
+            dir.path()
+                .join("2026-12-09T00-00-01-000Z_bbbbbbbb-0000-7000-8000-000000000001.jsonl"),
             session(project),
         )
         .unwrap();
@@ -2262,7 +2361,8 @@ mod lead_mark_scan_tests {
 
         // 最早的那条在主目录：照旧
         std::fs::write(
-            dir.path().join("2026-12-09T00-00-00-000Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl"),
+            dir.path()
+                .join("2026-12-09T00-00-00-000Z_aaaaaaaa-0000-7000-8000-000000000001.jsonl"),
             session(project),
         )
         .unwrap();
@@ -2282,14 +2382,19 @@ mod session_file_location_tests {
     fn finds_the_file_whose_header_really_is_this_session() {
         let dir = tempfile::tempdir().unwrap();
         let id = "cccccccc-0000-7000-8000-000000000001";
-        let real = dir.path().join(format!("2026-12-10T00-00-00-000Z_{id}.jsonl"));
+        let real = dir
+            .path()
+            .join(format!("2026-12-10T00-00-00-000Z_{id}.jsonl"));
         std::fs::write(
             &real,
-            serde_json::json!({ "type": "session", "id": id, "cwd": "D:/work/app" }).to_string() + "\n",
+            serde_json::json!({ "type": "session", "id": id, "cwd": "D:/work/app" }).to_string()
+                + "\n",
         )
         .unwrap();
         // 名字像、会话头是别的会话：不算（名字排在前面也不算）
-        let look_alike = dir.path().join(format!("2026-12-09T00-00-00-000Z_{id}.jsonl"));
+        let look_alike = dir
+            .path()
+            .join(format!("2026-12-09T00-00-00-000Z_{id}.jsonl"));
         std::fs::write(
             &look_alike,
             serde_json::json!({ "type": "session", "id": "dddddddd-0000-7000-8000-000000000002", "cwd": "D:/work/app" }).to_string()
@@ -2303,6 +2408,9 @@ mod session_file_location_tests {
             "文件名后缀对不上，光有会话头不算"
         );
         assert_eq!(find_pi_session_file_in_dir(dir.path(), "no-such-id"), None);
-        assert_eq!(find_pi_session_file_in_dir(&dir.path().join("missing"), id), None);
+        assert_eq!(
+            find_pi_session_file_in_dir(&dir.path().join("missing"), id),
+            None
+        );
     }
 }

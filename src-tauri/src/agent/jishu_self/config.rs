@@ -837,7 +837,9 @@ mod tests {
         assert_eq!(super::effective_cache_warming_in(&odd), "streaming");
         // 顶层不是对象 → 不动
         let mut not_object = json!([]);
-        assert!(!super::ensure_default_cache_warming_in_value(&mut not_object));
+        assert!(!super::ensure_default_cache_warming_in_value(
+            &mut not_object
+        ));
         assert_eq!(not_object, json!([]));
     }
 
@@ -849,18 +851,32 @@ mod tests {
         let effective = super::effective_cache_warming_in;
         assert_eq!(effective(&json!({})), "streaming");
         assert_eq!(effective(&json!({"cacheWarming": "off"})), "off");
-        assert_eq!(effective(&json!({"cacheWarming": "streaming"})), "streaming");
+        assert_eq!(
+            effective(&json!({"cacheWarming": "streaming"})),
+            "streaming"
+        );
         assert_eq!(effective(&json!({"cacheWarming": "idle"})), "idle");
         assert_eq!(effective(&json!({"cacheWarming": true})), "streaming");
         assert_eq!(effective(&json!({"cacheWarming": "IDLE"})), "streaming");
 
         let obj = |v: serde_json::Value| v.as_object().cloned().unwrap();
         let existing = json!({"cacheWarming": "off", "retry": {"maxRetries": 3}});
-        let merged = merge_config_patch(Some(obj(existing)), &obj(json!({"cacheWarming": "idle"})), false);
+        let merged = merge_config_patch(
+            Some(obj(existing)),
+            &obj(json!({"cacheWarming": "idle"})),
+            false,
+        );
         assert_eq!(merged["cacheWarming"], json!("idle"));
         assert_eq!(merged["retry"]["maxRetries"], json!(3), "别的键不动");
-        let merged = merge_config_patch(Some(obj(json!({"cacheWarming": "off"}))), &obj(json!({"cacheWarming": null})), false);
-        assert!(merged.get("cacheWarming").is_none(), "null = 删键，回到 hub 默认");
+        let merged = merge_config_patch(
+            Some(obj(json!({"cacheWarming": "off"}))),
+            &obj(json!({"cacheWarming": null})),
+            false,
+        );
+        assert!(
+            merged.get("cacheWarming").is_none(),
+            "null = 删键，回到 hub 默认"
+        );
     }
 
     /// 真落盘的那一段：不合法的保温模式在碰任何文件之前被拦住，说清能填什么、收到的是什么；合法值落盘；
@@ -887,7 +903,10 @@ mod tests {
         let direct_home_lookups = include_str!("config.rs")
             .matches(&["dirs", "home_dir("].join("::"))
             .count();
-        assert_eq!(direct_home_lookups, 0, "这份文件里有地方直接问系统 home——改成从 paths 取");
+        assert_eq!(
+            direct_home_lookups, 0,
+            "这份文件里有地方直接问系统 home——改成从 paths 取"
+        );
         // 闸门 2：每一条会写的路径都落在临时 home 里
         let agent_dir = temp_home.join(".jishu-agent").join("agent");
         assert_eq!(
@@ -920,8 +939,14 @@ mod tests {
         // 不合法的值：拦住；这时任何文件都还没碰
         let err = super::write_config_patch(&json!({"cacheWarming": "sometimes"}), false)
             .expect_err("不合法的保温模式要拦住");
-        assert!(err.to_string().contains("off / streaming / idle"), "要说清能填什么：{err}");
-        assert!(err.to_string().contains("sometimes"), "要指明收到的是什么：{err}");
+        assert!(
+            err.to_string().contains("off / streaming / idle"),
+            "要说清能填什么：{err}"
+        );
+        assert!(
+            err.to_string().contains("sometimes"),
+            "要指明收到的是什么：{err}"
+        );
         assert!(
             !super::jishu_config_path().unwrap().exists(),
             "被拦住时不能留下文件"
@@ -981,8 +1006,14 @@ mod tests {
         ] {
             let err = super::write_config_patch(&bad, false).expect_err("不合法的开关要拦住");
             assert!(err.to_string().contains("notices"), "要说清是哪一组：{err}");
-            assert!(!super::jishu_config_path().unwrap().exists(), "被拦住时不能留下文件");
-            assert!(!super::jishu_backup_dir().unwrap().exists(), "被拦住时不能动备份目录");
+            assert!(
+                !super::jishu_config_path().unwrap().exists(),
+                "被拦住时不能留下文件"
+            );
+            assert!(
+                !super::jishu_backup_dir().unwrap().exists(),
+                "被拦住时不能动备份目录"
+            );
         }
 
         // 合法的值：落盘，读回来只有开着的开着
@@ -1078,12 +1109,18 @@ mod tests {
         );
 
         // 恢复备份：备份文件里带不合法值拦住；合法的照常恢复
-        let backup_path = super::jishu_backup_dir().unwrap().join("settings_20990101_000000.json");
+        let backup_path = super::jishu_backup_dir()
+            .unwrap()
+            .join("settings_20990101_000000.json");
         std::fs::create_dir_all(super::jishu_backup_dir().unwrap()).unwrap();
         std::fs::write(&backup_path, json!({"cacheWarming": "idle"}).to_string()).unwrap();
         super::restore_jishu_backup(backup_path.to_str().unwrap()).unwrap();
         assert_eq!(on_disk()["cacheWarming"], json!("idle"));
-        std::fs::write(&backup_path, json!({"notices": {"reasoningDrops": 1}}).to_string()).unwrap();
+        std::fs::write(
+            &backup_path,
+            json!({"notices": {"reasoningDrops": 1}}).to_string(),
+        )
+        .unwrap();
         super::restore_jishu_backup(backup_path.to_str().unwrap())
             .expect_err("恢复备份也要拦不合法的开关");
         assert_eq!(

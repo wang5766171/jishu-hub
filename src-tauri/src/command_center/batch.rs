@@ -181,7 +181,16 @@ impl CommandCenterService {
         events.extend(super::talk::plan_record_event(&next.id, record, now));
         let stored = next.clone();
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &[TaskStatus::Dispatching]))
+            .db(move |s| {
+                s.apply_plan(
+                    &stored,
+                    &steps,
+                    &[],
+                    &[],
+                    &events,
+                    &[TaskStatus::Dispatching],
+                )
+            })
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();
@@ -222,9 +231,8 @@ impl CommandCenterService {
     /// 时间线上写明是人点的停止（引擎不再重试）。
     pub(super) async fn batch_stopped(&self, task: &Task, batch_no: u32) {
         let now = self.now();
-        let text = format!(
-            "你点了停止，第 {batch_no} 批没有安排成功。可以再安排一次，或换一个分派模型"
-        );
+        let text =
+            format!("你点了停止，第 {batch_no} 批没有安排成功。可以再安排一次，或换一个分派模型");
         let event = NewEvent::new(&task.id, None, "dispatch_gave_up", text, None, now);
         if let Ok(Some(written)) = self
             .db({

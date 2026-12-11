@@ -970,8 +970,11 @@ fn record_cli_plugin_change(id: &str, action: &str) {
     // 两个 CLI 并发启停理论互相截断（半截 JSON → 轮询解析失败变更丢失）。
     let _ = crate::util::atomic_write(
         &marker,
-        format!("{payload}
-").as_bytes(),
+        format!(
+            "{payload}
+"
+        )
+        .as_bytes(),
     );
 }
 

@@ -60,8 +60,8 @@ mod dispatch;
 mod engine;
 mod executor_mode;
 // v0.10.1 需求6：某一步换执行者重做（在步骤会话上切段）；接入层要把几样东西交给引擎，对 crate 内开放。
-pub(crate) mod handoff;
 mod handle;
+pub(crate) mod handoff;
 pub mod launcher;
 // v0.10.1 需求4 L5：建任务、从会话发起、重新分派的入口。
 mod lifecycle;
@@ -96,7 +96,7 @@ pub use store::Store;
 
 // v0.10.1 需求4 L5：下面几样原先写在本文件里，拆到 `projects` 之后对外的路径不变（接入层和用例按
 // `crate::command_center::…` 引用）；`known_project` 给 `task_state` 用。两个登记目录的函数只有用例经这个路径调。
-pub(crate) use projects::{lead_first_message, PROJECT_REGISTERED_EVENT};
+use projects::known_project;
 #[cfg(test)]
 pub(crate) use projects::{existing_dir, register_existing_dir};
-use projects::known_project;
+pub(crate) use projects::{lead_first_message, PROJECT_REGISTERED_EVENT};

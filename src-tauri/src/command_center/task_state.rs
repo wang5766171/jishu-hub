@@ -197,7 +197,9 @@ impl Store {
         let mut stmt = conn
             .prepare("SELECT session_id FROM lead_sessions")
             .map_err(db_err)?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_err)?;
         let mut out = std::collections::HashSet::new();
         for row in rows {
             out.insert(row.map_err(db_err)?);

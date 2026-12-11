@@ -43,8 +43,8 @@ pub(crate) use hub_invoke::{
 };
 #[allow(unused_imports)]
 pub(crate) use normalize::{
-    book_pi_usage, normalize_pi_agent_event, pi_compaction_record, pi_segment_usage,
-    pi_turn_usage, pi_warm_usage, with_notice_events, UsageBooking,
+    book_pi_usage, normalize_pi_agent_event, pi_compaction_record, pi_segment_usage, pi_turn_usage,
+    pi_warm_usage, with_notice_events, UsageBooking,
 };
 #[allow(unused_imports)]
 pub(crate) use prompts::{
@@ -158,7 +158,9 @@ pub fn spawn_pi_rpc_session(
         |app: &tauri::AppHandle, agent_id: &str| {
             let state = app.try_state::<std::sync::Mutex<crate::AppState>>()?;
             let s = state.lock().ok()?;
-            s.registry.get(agent_id).and_then(|agent| agent.session_notice_source())
+            s.registry
+                .get(agent_id)
+                .and_then(|agent| agent.session_notice_source())
         }
     }(&app, &agent_id);
     // v0.9.5 需求2 测试期：日志中心桥发射器需借用 app——先于 emitter 构造
@@ -510,8 +512,8 @@ async fn spawn_notice_judger(
 ) -> Option<Box<dyn crate::agent::SessionNoticeJudger>> {
     let source = notice_source.as_ref()?.clone();
     let session_id = session_id.to_string();
-    let joined = tokio::task::spawn_blocking(move || source.tracker_at_end_of_session(&session_id))
-        .await;
+    let joined =
+        tokio::task::spawn_blocking(move || source.tracker_at_end_of_session(&session_id)).await;
     match joined {
         Ok(judger) => Some(judger),
         Err(err) => {
@@ -2695,9 +2697,7 @@ async fn pi_rpc_connection_loop(
     // recv() 返回 None，本任务自然结束，不会拖住调用方的收尾。
     // 只覆盖走到底部的退出（Shutdown / 命令通道关闭 / 看门狗回收）——`?` 早退
     // 路径引擎多半已死（写入失败/EOF）或随即被强杀，不在本问题范围内。
-    tokio::spawn(async move {
-        while stdout_rx.recv().await.is_some() {}
-    });
+    tokio::spawn(async move { while stdout_rx.recv().await.is_some() {} });
     Ok(())
 }
 
@@ -2750,9 +2750,7 @@ async fn resend_parked_steer(
     let _ = send_pi_command(stdin, &json!({ "type": "clear_queue" })).await;
     *queued_cmd = Some(AcpCommand::Prompt(PromptPayload::from(text.clone())));
     let chars = text.chars().count();
-    log::info!(
-        "Pi RPC: 引导停在 pi 队列里（回合未在跑），清队后改作一条新消息发出（{chars} 字）"
-    );
+    log::info!("Pi RPC: 引导停在 pi 队列里（回合未在跑），清队后改作一条新消息发出（{chars} 字）");
     devlog(
         "info",
         "引导停在 pi 队列里（回合未在跑）：清队后改作一条新消息发出",

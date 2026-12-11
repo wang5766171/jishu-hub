@@ -32,8 +32,7 @@ use crate::session::Message;
 use crate::session_handoff::{
     self,
     model::{ERR_SAME_EXECUTOR, ERR_STEP_NOT_SETTLED},
-    service as handoff_service,
-    HandoffSession,
+    service as handoff_service, HandoffSession,
 };
 
 /// 接入层交给引擎的几样东西（启动时经 [`CommandCenterService::set_handoff_hooks`] 交给引擎；
@@ -130,7 +129,12 @@ impl CommandCenterService {
     /// v0.10.1 需求4 评审修复 D-P2-8）：以前先在事务外读一行、检查完、再拿锁整行覆盖——两次重做挤在一起
     /// （或重做和别的操作挤在一起）时，后到的按读出来的旧行写，时间线多一条、交接多登记一次。
     /// 这家智能体现在能不能给任务用，引擎不认识，由命令层按此刻的候选校验（DEVELOP_READ §10）。
-    pub async fn redo_step(self: &Arc<Self>, step_id: &str, to_agent: &str, reason: &str) -> Result<Step, String> {
+    pub async fn redo_step(
+        self: &Arc<Self>,
+        step_id: &str,
+        to_agent: &str,
+        reason: &str,
+    ) -> Result<Step, String> {
         let now = self.now();
         let to_agent = to_agent.trim().to_string();
         // 步骤落库到交接登记完之间不让巡检推进：否则这一步可能带着一个没登记交接的临时键就起跑了。
@@ -146,8 +150,18 @@ impl CommandCenterService {
         // 上一轮留下的请求作废、排定的重试清掉、它的会话不再归指挥台管。
         self.retire_step(&step.id, "这一步换执行者重做，请求作废", now, false)
             .await;
-        let history = self.prepare_step_handoff(&step, &task, &to_agent, reason).await;
-        let event = self.redo_event(&task, &step, &to_agent, reason, "你把", history.as_ref().ok().and_then(|history| history.as_ref()), now);
+        let history = self
+            .prepare_step_handoff(&step, &task, &to_agent, reason)
+            .await;
+        let event = self.redo_event(
+            &task,
+            &step,
+            &to_agent,
+            reason,
+            "你把",
+            history.as_ref().ok().and_then(|history| history.as_ref()),
+            now,
+        );
         let _ = self.push_event(event).await;
         drop(_hold_tick);
         self.tick().await;
@@ -157,13 +171,20 @@ impl CommandCenterService {
 
     /// 方案落地之后（`apply_replan`）：标了 `redo`、换了执行者的那些步骤登记交接并写时间线。
     /// `redone` 是 (落库前的旧行, 落库后的新行)。
-    pub(super) async fn register_redo_handoffs(&self, task: &Task, redone: &[(Step, Step)], reason: &str) {
+    pub(super) async fn register_redo_handoffs(
+        &self,
+        task: &Task,
+        redone: &[(Step, Step)],
+        reason: &str,
+    ) {
         for (before, after) in redone {
             let to_agent = executor_agent(after, task);
             if executor_agent(before, task) == to_agent {
                 continue;
             }
-            let history = self.prepare_step_handoff(before, task, &to_agent, reason).await;
+            let history = self
+                .prepare_step_handoff(before, task, &to_agent, reason)
+                .await;
             let event = self.redo_event(
                 task,
                 before,
@@ -206,7 +227,9 @@ impl CommandCenterService {
                         session_key: old
                             .session_id
                             .as_deref()
-                            .filter(|key| !crate::agent::command_config::is_transient_session_id(key))
+                            .filter(|key| {
+                                !crate::agent::command_config::is_transient_session_id(key)
+                            })
                             .unwrap_or_default(),
                         to_agent_id: &to,
                         project_path: &old.project_path,
@@ -268,7 +291,10 @@ impl CommandCenterService {
         }
         text.push_str(&format!("；上一次由「{}」执行", self.agent_name(&from)));
         if !reason.trim().is_empty() {
-            text.push_str(&format!("；不满意的地方：{}", truncate_chars(reason.trim(), 200)));
+            text.push_str(&format!(
+                "；不满意的地方：{}",
+                truncate_chars(reason.trim(), 200)
+            ));
         }
         NewEvent::new(
             &task.id,

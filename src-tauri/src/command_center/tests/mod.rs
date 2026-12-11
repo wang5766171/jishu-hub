@@ -22,12 +22,12 @@ mod handoff;
 mod lifecycle;
 mod model;
 // v0.10.1 需求4：按步骤指定执行智能体、出方案那一轮被人停止 / 超时之后的去向。
+mod artifacts;
 mod per_step;
 mod plan;
 mod prompts;
 mod review_round;
 mod risk;
 mod store;
-mod artifacts;
 mod support;
 mod talk;

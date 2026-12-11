@@ -41,7 +41,10 @@ fn density_is_unset_by_default_and_rejects_unknown_levels() {
     save_density("compact").unwrap();
     assert_eq!(load_density().unwrap().as_deref(), Some("compact"));
     for bad in ["cozy", "", "COMPACT", "compact "] {
-        assert!(save_density(bad).is_err(), "不合法的档位 {bad:?} 要在落盘前拦住");
+        assert!(
+            save_density(bad).is_err(),
+            "不合法的档位 {bad:?} 要在落盘前拦住"
+        );
     }
     assert_eq!(
         load_density().unwrap().as_deref(),
@@ -65,7 +68,12 @@ fn equip_recommend_defaults_to_off_and_an_explicit_choice_wins() {
     assert!(!untouched.enabled, "从没设置过：关");
     assert_eq!(untouched.session_limit, 1);
     // 其余各键默认开：总开关一开，各处按默认值运作。
-    assert!(untouched.session_card && untouched.input_bar && untouched.market_zone && untouched.third_party);
+    assert!(
+        untouched.session_card
+            && untouched.input_bar
+            && untouched.market_zone
+            && untouched.third_party
+    );
 
     set_equip_recommend_config(Some(true), Some(false), Some(3), None, None, None).unwrap();
     let opened = equip_recommend_config();
@@ -81,8 +89,14 @@ fn equip_recommend_defaults_to_off_and_an_explicit_choice_wins() {
 
     // 读不出来：按关处理，文件原样留着。
     std::fs::write(dir.path().join("state.json"), b"{ broken").unwrap();
-    assert!(!equip_recommend_config().enabled, "读不到配置按关，不按全开");
-    assert_eq!(std::fs::read(dir.path().join("state.json")).unwrap(), b"{ broken");
+    assert!(
+        !equip_recommend_config().enabled,
+        "读不到配置按关，不按全开"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("state.json")).unwrap(),
+        b"{ broken"
+    );
 }
 
 #[test]

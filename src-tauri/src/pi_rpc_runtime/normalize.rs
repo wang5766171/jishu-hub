@@ -46,7 +46,10 @@ pub(crate) fn pi_turn_usage(
     // 这时不能拿「窗口 − 0」当剩余：入账是后一段盖前一段，整个窗口会把上一轮真实的剩余盖掉，
     // 上下文环就显示 0%。取 None，让入账保留原来的剩余。
     let context_tokens = total_tokens.filter(|v| *v > 0).or_else(|| {
-        let sum = input.unwrap_or(0) + output.unwrap_or(0) + cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
+        let sum = input.unwrap_or(0)
+            + output.unwrap_or(0)
+            + cache_read.unwrap_or(0)
+            + cache_write.unwrap_or(0);
         (sum > 0).then_some(sum)
     });
     let context_remaining = context_window
@@ -191,9 +194,7 @@ pub(crate) fn pi_compaction_record(
 /// 别的 kind 的用量不得以「保温花费」的名义进看板。除此外，别的条目（消息、换模型…）、
 /// 回合事件、没有带用量数字的用量条目都不是这一类。
 /// 用量数字按 pi 上报的原值取，缓存读取/写入单列——保温的输入大头通常落在缓存读取上。
-pub(crate) fn pi_warm_usage(
-    event: &serde_json::Value,
-) -> Option<crate::usage_store::WarmUsage> {
+pub(crate) fn pi_warm_usage(event: &serde_json::Value) -> Option<crate::usage_store::WarmUsage> {
     let entry = event.get("entry")?;
     if entry.get("type").and_then(|v| v.as_str()) != Some("usage") {
         return None;
@@ -300,10 +301,12 @@ pub(crate) fn with_notice_events(
     if notices.is_empty() {
         return events;
     }
-    match events
-        .iter()
-        .position(|event| matches!(event, crate::agent::normalized::NormalizedEvent::CompactionStatus { active: false, .. }))
-    {
+    match events.iter().position(|event| {
+        matches!(
+            event,
+            crate::agent::normalized::NormalizedEvent::CompactionStatus { active: false, .. }
+        )
+    }) {
         Some(at) => {
             for (offset, notice) in notices.drain(..).enumerate() {
                 events.insert(at + offset, notice);

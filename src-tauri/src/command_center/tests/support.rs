@@ -171,7 +171,8 @@ fn is_handle(req: &SendRequest) -> bool {
 /// 引擎问分派者的消息开头带 `<JISHU-LEAD-TURN …>` 标记行；测试断言提示词时先把它剥掉。
 pub fn strip_lead_marker(message: &str) -> &str {
     match message.find(crate::agent::internal_prompts::LEAD_TURN_CLOSE) {
-        Some(end) => message[end + crate::agent::internal_prompts::LEAD_TURN_CLOSE.len()..].trim_start_matches('\n'),
+        Some(end) => message[end + crate::agent::internal_prompts::LEAD_TURN_CLOSE.len()..]
+            .trim_start_matches('\n'),
         None => message,
     }
 }
@@ -663,7 +664,10 @@ impl Harness {
                 changed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push(ChangeNotice { task_id: task_id.to_string(), bound });
+                    .push(ChangeNotice {
+                        task_id: task_id.to_string(),
+                        bound,
+                    });
             })
         };
         let svc = CommandCenterService::with_timer(

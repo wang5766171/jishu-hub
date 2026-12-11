@@ -138,10 +138,13 @@ pub fn first_party_i18n(id: &str) -> Option<BTreeMap<String, LocalizedPluginText
 /// 整张随包件多语言表（单测拿它逐条核对）。
 pub(crate) fn first_party_i18n_table(
 ) -> &'static BTreeMap<String, BTreeMap<String, LocalizedPluginText>> {
-    static TABLE: OnceLock<BTreeMap<String, BTreeMap<String, LocalizedPluginText>>> = OnceLock::new();
+    static TABLE: OnceLock<BTreeMap<String, BTreeMap<String, LocalizedPluginText>>> =
+        OnceLock::new();
     TABLE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../resources/plugins/first-party-i18n.json"))
-            .expect("first-party-i18n.json must parse")
+        serde_json::from_str(include_str!(
+            "../../resources/plugins/first-party-i18n.json"
+        ))
+        .expect("first-party-i18n.json must parse")
     })
 }
 
@@ -372,7 +375,11 @@ pub fn sync_pi_packages_with_plugins() {
 pub(crate) fn planned_packages(existing: &[String]) -> Vec<String> {
     let disabled = load_plugin_config().disabled;
     let enabled_packages = pi_package_enabled_states(&super::manifest::manifest_dir(), &disabled);
-    plan_packages_sync_with(existing, &enabled_packages, &super::jishu_self::installed_package_version)
+    plan_packages_sync_with(
+        existing,
+        &enabled_packages,
+        &super::jishu_self::installed_package_version,
+    )
 }
 
 /// MCP 解析器启用态（注入门控，mcp_inject::sync_hub_mcp_entries）：
@@ -1145,7 +1152,9 @@ pub fn builtin_plugin_specs() -> Vec<(PluginFactory, bool)> {
 fn builtin_agent_description(id: &str) -> Option<String> {
     Some(
         match id {
-            "jishu-self" => "内置智能体（内嵌 Pi 引擎，机枢 agent 本体，可作为任务指挥台的分派者或执行者）",
+            "jishu-self" => {
+                "内置智能体（内嵌 Pi 引擎，机枢 agent 本体，可作为任务指挥台的分派者或执行者）"
+            }
             "claude-code" => "Claude Code 接入适配器（经 ACP 通道驱动官方 CLI）",
             "codex" => "Codex 接入适配器（经 app-server 协议驱动官方 CLI）",
             "opencode" => "OpenCode 接入适配器（第三方开源编码智能体）",
@@ -1846,7 +1855,11 @@ mod tests {
         let has_cjk = |s: &str| s.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
 
         let mut known: HashSet<String> = SYSTEM_PLUGIN_IDS.iter().map(|s| s.to_string()).collect();
-        known.extend(crate::extension_deploy::BUNDLED_EXTENSIONS.iter().map(|e| e.id.to_string()));
+        known.extend(
+            crate::extension_deploy::BUNDLED_EXTENSIONS
+                .iter()
+                .map(|e| e.id.to_string()),
+        );
         for (factory, _) in builtin_plugin_specs() {
             known.insert(factory().info().id);
         }
@@ -1854,26 +1867,44 @@ mod tests {
         let table = first_party_i18n_table();
         assert!(table.len() >= 14, "随包件多语言表只有 {} 条", table.len());
         for (id, langs) in table {
-            assert!(known.contains(id), "first-party-i18n.json 里的「{id}」不是随包件（件被删了，或 id 写错了）");
-            let en = langs.get("en").unwrap_or_else(|| panic!("「{id}」没有英文"));
+            assert!(
+                known.contains(id),
+                "first-party-i18n.json 里的「{id}」不是随包件（件被删了，或 id 写错了）"
+            );
+            let en = langs
+                .get("en")
+                .unwrap_or_else(|| panic!("「{id}」没有英文"));
             let name = en.display_name.as_deref().unwrap_or("");
             let description = en.description.as_deref().unwrap_or("");
-            assert!(!description.is_empty() && !has_cjk(description), "「{id}」的英文说明是「{description}」");
+            assert!(
+                !description.is_empty() && !has_cjk(description),
+                "「{id}」的英文说明是「{description}」"
+            );
             assert!(!has_cjk(name), "「{id}」的英文名字是「{name}」");
         }
 
         // 出清单那一步（AgentRegistry::list_plugins）给随包件挂上英文：拿真实清单逐件核对。
         // 核心工具件不在这份清单里（它们走 tool_descriptor，要在磁盘上有清单文件），由界面用例 UL-10 核对。
         let listed = super::super::AgentRegistry::new().list_plugins();
-        let mut expected: Vec<String> =
-            builtin_plugin_specs().iter().map(|(factory, _)| factory().info().id).collect();
-        expected.extend(
-            crate::extension_deploy::own_bundled_extension_ids().map(str::to_string),
-        );
+        let mut expected: Vec<String> = builtin_plugin_specs()
+            .iter()
+            .map(|(factory, _)| factory().info().id)
+            .collect();
+        expected.extend(crate::extension_deploy::own_bundled_extension_ids().map(str::to_string));
         for id in expected {
-            let d = listed.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("清单里没有「{id}」"));
-            let en = d.i18n.as_ref().and_then(|m| m.get("en")).unwrap_or_else(|| panic!("「{id}」出清单时没挂上英文"));
-            assert!(!en.description.as_deref().unwrap_or("").is_empty(), "「{id}」的英文说明是空的");
+            let d = listed
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap_or_else(|| panic!("清单里没有「{id}」"));
+            let en = d
+                .i18n
+                .as_ref()
+                .and_then(|m| m.get("en"))
+                .unwrap_or_else(|| panic!("「{id}」出清单时没挂上英文"));
+            assert!(
+                !en.description.as_deref().unwrap_or("").is_empty(),
+                "「{id}」的英文说明是空的"
+            );
         }
     }
 
@@ -1881,9 +1912,18 @@ mod tests {
     #[test]
     fn plugin_descriptor_omits_i18n_when_absent() {
         let listed = super::super::AgentRegistry::new().list_plugins();
-        let with = listed.iter().find(|d| d.i18n.is_some()).expect("清单里一件带英文的都没有");
-        assert!(serde_json::to_value(with).unwrap().get("i18n").is_some_and(|v| v.get("en").is_some()));
-        let bare = listed.iter().find(|d| d.i18n.is_none()).expect("清单里一件不带英文的都没有");
+        let with = listed
+            .iter()
+            .find(|d| d.i18n.is_some())
+            .expect("清单里一件带英文的都没有");
+        assert!(serde_json::to_value(with)
+            .unwrap()
+            .get("i18n")
+            .is_some_and(|v| v.get("en").is_some()));
+        let bare = listed
+            .iter()
+            .find(|d| d.i18n.is_none())
+            .expect("清单里一件不带英文的都没有");
         assert!(serde_json::to_value(bare).unwrap().get("i18n").is_none());
     }
 
@@ -1927,10 +1967,15 @@ mod tests {
         std::env::set_var("JISHU_HUB_HOME", tmp.path());
         // 随包单文件扩展：id 进了已知集，可关可开
         let config = set_plugin_enabled("hub-ext.tool-approval", false).unwrap();
-        assert!(config.disabled.contains(&"hub-ext.tool-approval".to_string()));
+        assert!(config
+            .disabled
+            .contains(&"hub-ext.tool-approval".to_string()));
         set_plugin_enabled("hub-ext.tool-approval", true).unwrap();
         assert!(
-            !load_plugin_config().disabled.iter().any(|x| x == "hub-ext.tool-approval"),
+            !load_plugin_config()
+                .disabled
+                .iter()
+                .any(|x| x == "hub-ext.tool-approval"),
             "再开后应从禁用集移除"
         );
         // 默认安装集里的件也能关（v0.9.7 需求3 的 required 守卫已放开）。
@@ -1944,7 +1989,10 @@ mod tests {
             set_plugin_enabled(id, false).unwrap_or_else(|e| panic!("{id} 应可关: {e}"));
             set_plugin_enabled(id, true).unwrap_or_else(|e| panic!("{id} 应可再开: {e}"));
         }
-        assert!(load_plugin_config().disabled.is_empty(), "用例收尾后禁用集应为空");
+        assert!(
+            load_plugin_config().disabled.is_empty(),
+            "用例收尾后禁用集应为空"
+        );
         // 核心引擎与未知 id 仍拒绝
         assert!(set_plugin_enabled("jishu-self", false).is_err());
         assert!(set_plugin_enabled("hub-ext.nope", false).is_err());
@@ -1970,8 +2018,20 @@ mod tests {
             assert_eq!(d.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
             assert!(!d.description.as_deref().unwrap_or("").is_empty());
         }
-        assert!(!descriptors.iter().find(|d| d.id == "hub-ext.batch-guard").unwrap().enabled);
-        assert!(descriptors.iter().find(|d| d.id == "hub-ext.tool-approval").unwrap().enabled);
+        assert!(
+            !descriptors
+                .iter()
+                .find(|d| d.id == "hub-ext.batch-guard")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            descriptors
+                .iter()
+                .find(|d| d.id == "hub-ext.tool-approval")
+                .unwrap()
+                .enabled
+        );
         std::env::remove_var("JISHU_HUB_HOME");
     }
 
@@ -2130,7 +2190,10 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            vec!["session.my-widget".to_string(), "session.mermaid-render".to_string()]
+            vec![
+                "session.my-widget".to_string(),
+                "session.mermaid-render".to_string()
+            ]
         );
     }
 }

@@ -398,7 +398,10 @@ fn pi_segment_usage_of_an_aborted_turn_carries_no_remaining_context() {
     });
     let seg = pi_segment_usage(&event, Some(1_000_000)).unwrap();
     assert_eq!(seg.stop_reason, "aborted");
-    assert_eq!(seg.context_remaining, None, "中止的回合没有上下文规模，不能报「窗口 − 0」");
+    assert_eq!(
+        seg.context_remaining, None,
+        "中止的回合没有上下文规模，不能报「窗口 − 0」"
+    );
     assert_eq!(seg.context_window_total, Some(1_000_000));
     let usage = pi_turn_usage(&event, Some(1_000_000)).unwrap();
     assert_eq!(usage.context_remaining, None);
@@ -1580,7 +1583,10 @@ send({ type: 'agent_end' });
     assert!((warm.cost.unwrap() - 0.0201).abs() < 1e-9);
     // 只开保温：别的类一条都没有
     assert!(
-        seen.lock().unwrap().iter().all(|notice| notice.kind == crate::session::NoticeKind::CacheWarming),
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|notice| notice.kind == crate::session::NoticeKind::CacheWarming),
         "开关关着的类不该发：{:?}",
         seen.lock().unwrap()
     );
@@ -2428,7 +2434,10 @@ impl FakePi {
 
     /// 引擎流水里含 `needle` 的行数。
     fn engine_count(&self, needle: &str) -> usize {
-        self.engine_log().lines().filter(|l| l.contains(needle)).count()
+        self.engine_log()
+            .lines()
+            .filter(|l| l.contains(needle))
+            .count()
     }
 
     /// 引擎收到的命令行（每行一条 `RECV …`）。
@@ -4092,7 +4101,11 @@ async fn idle_steer_after_a_rejected_prompt_resends_the_new_one_not_the_leftover
         "前提：残留的那条是按回合进行中转发出去的：{:?}",
         pi.engine_log()
     );
-    assert_eq!(pi.engine_count("\"type\":\"clear_queue\""), 0, "被拒收时不 flush");
+    assert_eq!(
+        pi.engine_count("\"type\":\"clear_queue\""),
+        0,
+        "被拒收时不 flush"
+    );
 
     // 引擎空着，新到一条引导：改发的是它
     pi.control
@@ -4113,7 +4126,11 @@ async fn idle_steer_after_a_rejected_prompt_resends_the_new_one_not_the_leftover
         "空着时新到的引导不转发 steer（多出来的那一次就是把它转发了）：{:?}",
         pi.engine_log()
     );
-    assert_eq!(pi.engine_count("\"type\":\"clear_queue\""), 1, "清一次队，把残留从 pi 队列里清掉");
+    assert_eq!(
+        pi.engine_count("\"type\":\"clear_queue\""),
+        1,
+        "清一次队，把残留从 pi 队列里清掉"
+    );
     crate::pending_messages::drop_session(session);
 }
 
@@ -4378,7 +4395,10 @@ async fn cancel_path_clear_queue_receipt_still_reports_steering() {
         session,
         "hold",
         Some("first-f".to_string().into()),
-        &[("FAKE_PI_ABORT", "settle"), ("FAKE_PI_CLEAR", "parked-alpha-req9|")],
+        &[
+            ("FAKE_PI_ABORT", "settle"),
+            ("FAKE_PI_CLEAR", "parked-alpha-req9|"),
+        ],
     )
     .await;
     pi.wait_engine("SENT agent_start").await;
@@ -4601,7 +4621,10 @@ fn stderr_excerpt_head_tail_windows() {
     let long = format!("{head}{}{tail}", "M".repeat(5000));
     let out = super::stderr_excerpt(&long);
     assert!(out.starts_with(&"H".repeat(1536)), "头 1.5KB 保留");
-    assert!(out.ends_with(&"T".repeat(1536)), "尾窗口 1.5KB 保留（末段全 T）");
+    assert!(
+        out.ends_with(&"T".repeat(1536)),
+        "尾窗口 1.5KB 保留（末段全 T）"
+    );
     assert!(out.contains("…（已省略中间 "), "中略标记");
     // 多字节字符横跨切口不 panic、切口不落在字符中间
     let cjk = "中".repeat(4000); // 每字 3 字节，共 12000 字节
@@ -4792,7 +4815,10 @@ fn only_the_externally_terminated_exit_code_gets_an_explanation() {
     assert!(hint.contains("被外部结束"), "{hint}");
     assert!(hint.contains("不叫 node"), "说清引擎不叫 node：{hint}");
     assert!(hint.contains("按进程号"), "点名剩下的来源：{hint}");
-    assert!(hint.contains("PATH"), "走 PATH 的机器不在范围内，要说到：{hint}");
+    assert!(
+        hint.contains("PATH"),
+        "走 PATH 的机器不在范围内，要说到：{hint}"
+    );
     assert!(
         !hint.contains("Stop-Process -Name node"),
         "不再把「结束 node 进程」说成常见原因：{hint}"
@@ -4825,7 +4851,10 @@ async fn an_engine_killed_by_an_external_command_is_explained_to_the_user() {
         "原中文主文案保留: {msg}"
     );
     assert!(msg.contains("被外部结束"), "带外部结束的说明: {msg}");
-    assert!(msg.contains("不叫 node"), "说法是 v0.10.1 需求3 之后的: {msg}");
+    assert!(
+        msg.contains("不叫 node"),
+        "说法是 v0.10.1 需求3 之后的: {msg}"
+    );
     assert!(!msg.contains("some noise"), "不带 stderr 原文: {msg}");
     let logs = seen.lock().unwrap().clone();
     let err_log = logs
@@ -5038,7 +5067,9 @@ fn pi_warm_usage_reads_cache_warm_entry_appended() {
     let mut no_id = event.clone();
     no_id["entry"].as_object_mut().unwrap().remove("id");
     assert_eq!(
-        super::pi_warm_usage(&no_id).expect("没有 id 的保温条目照样认出来").entry_id,
+        super::pi_warm_usage(&no_id)
+            .expect("没有 id 的保温条目照样认出来")
+            .entry_id,
         None,
         "条目上没有 id 就是 None，不参与防重"
     );
@@ -5123,9 +5154,14 @@ fn pi_warm_usage_ignores_usage_entries_of_other_kinds() {
     assert!(super::pi_warm_usage(&missing).is_none());
     // book_pi_usage 走的是同一道门：别的 kind 一笔都不记
     let mut booked = Vec::new();
-    super::book_pi_usage("entry_appended", &entry("subagent"), Some(200_000), |booking| {
-        booked.push(booking);
-    });
+    super::book_pi_usage(
+        "entry_appended",
+        &entry("subagent"),
+        Some(200_000),
+        |booking| {
+            booked.push(booking);
+        },
+    );
     assert!(booked.is_empty());
     // 真保温照旧认
     assert!(super::pi_warm_usage(&entry("cache_warm")).is_some());
@@ -5138,11 +5174,12 @@ fn pi_warm_usage_ignores_usage_entries_of_other_kinds() {
 fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
     use crate::agent::jishu_self::session_notices::{notices_from_pi_event, NoticeTracker};
     use crate::session::NoticeSwitches;
-    let events: Vec<serde_json::Value> = include_str!("../agent/jishu_self/fixtures/notices-pi-events.jsonl")
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let events: Vec<serde_json::Value> =
+        include_str!("../agent/jishu_self/fixtures/notices-pi-events.jsonl")
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
     // 整条事件流按连接循环的喂法走一遍，记下：每个提示事件出现在第几条引擎事件上、压缩结束那一条出来的顺序
     let walk = |switches: NoticeSwitches| {
         let mut tracker = NoticeTracker::default();
@@ -5175,14 +5212,20 @@ fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
     let (notice_at, after_compaction_end) = walk(all_on);
     // 两次保温、第三轮回复、换模型后那一轮回复、压缩、最后一次保温
     assert_eq!(notice_at, [14, 15, 36, 48, 53, 66]);
-    assert_eq!(after_compaction_end, ["phase_divider", "notice", "compaction_status"]);
+    assert_eq!(
+        after_compaction_end,
+        ["phase_divider", "notice", "compaction_status"]
+    );
     // 只开压缩花费：只剩压缩那一处
     let (notice_at, after_compaction_end) = walk(NoticeSwitches {
         compaction_costs: true,
         ..NoticeSwitches::default()
     });
     assert_eq!(notice_at, [53]);
-    assert_eq!(after_compaction_end, ["phase_divider", "notice", "compaction_status"]);
+    assert_eq!(
+        after_compaction_end,
+        ["phase_divider", "notice", "compaction_status"]
+    );
     // 只开保温：压缩结束那一条出来的还是原来两样
     let (notice_at, after_compaction_end) = walk(NoticeSwitches {
         cache_warming: true,
@@ -5193,7 +5236,10 @@ fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
     // 全关（默认）：一条都不发
     assert_eq!(
         walk(NoticeSwitches::default()),
-        (Vec::<usize>::new(), vec!["phase_divider", "compaction_status"])
+        (
+            Vec::<usize>::new(),
+            vec!["phase_divider", "compaction_status"]
+        )
     );
 }
 
@@ -5209,7 +5255,10 @@ fn notice_events_follow_their_content_and_precede_the_end_of_compaction() {
 fn shared_session_and_normalized_layers_have_zero_adapter_references() {
     for (shared, src) in [
         ("src/session.rs", include_str!("../session.rs")),
-        ("src/agent/normalized.rs", include_str!("../agent/normalized.rs")),
+        (
+            "src/agent/normalized.rs",
+            include_str!("../agent/normalized.rs"),
+        ),
     ] {
         let hits = src.matches("agent::jishu_self").count();
         assert!(

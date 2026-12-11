@@ -52,10 +52,12 @@ pub(crate) const STARTED_PREFIX: &str = "[worktree_started] ";
 pub(crate) const UNSUPPORTED_PREFIX: &str = "[worktree_unsupported] ";
 
 /// 建工作树超时后的话（期限口径同切分支：分钟级）。
-pub(crate) const ADD_TIMED_OUT: &str = "建工作树超过 {secs} 秒还没结束，已强制结束。可以先在终端里用 \
+pub(crate) const ADD_TIMED_OUT: &str =
+    "建工作树超过 {secs} 秒还没结束，已强制结束。可以先在终端里用 \
 git worktree list 看一眼有没有建到一半的，再决定要不要重试。";
 /// 删工作树超时后的话：明说可能只删了一半。
-pub(crate) const REMOVE_TIMED_OUT: &str = "删工作树超过 {secs} 秒还没结束，已强制结束。可能只删了一半：\
+pub(crate) const REMOVE_TIMED_OUT: &str =
+    "删工作树超过 {secs} 秒还没结束，已强制结束。可能只删了一半：\
 请先看一眼这个目录还在不在。";
 
 /// hub 建的一个工作树。字段名跨端原样序列化（前端 `GitWorktree` 同名）。
@@ -112,9 +114,12 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
 /// 这个工作树路径是不是**这个项目里** hub 建的（前端随命令传上来的工作树路径只认这一种）。
 pub(crate) fn is_managed_under(project_path: &Path, worktree_path: &Path) -> bool {
     is_managed_path(worktree_path)
-        && worktree_path
-            .parent()
-            .is_some_and(|root| same_path(&root.to_string_lossy(), &managed_root(project_path).to_string_lossy()))
+        && worktree_path.parent().is_some_and(|root| {
+            same_path(
+                &root.to_string_lossy(),
+                &managed_root(project_path).to_string_lossy(),
+            )
+        })
 }
 
 /// 这个智能体的「工作树会话」角色：没声明能力位 / 没实现 → None（这家智能体和工作树无关）。
@@ -274,7 +279,14 @@ async fn add_with_names(
         let path = root.join(name);
         let output = run_git(
             project_path,
-            &["worktree", "add", "-b", name, &path.to_string_lossy(), "HEAD"],
+            &[
+                "worktree",
+                "add",
+                "-b",
+                name,
+                &path.to_string_lossy(),
+                "HEAD",
+            ],
             limit,
             timed_out,
         )
@@ -302,7 +314,12 @@ async fn add_with_names(
 async fn branch_exists(project_path: &Path, name: &str) -> Result<bool, String> {
     let output = run_git(
         project_path,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{name}"),
+        ],
         READ_TIMEOUT,
         READ_TIMED_OUT,
     )
@@ -469,7 +486,9 @@ pub(crate) async fn claim_standby(
 ) -> Result<Option<String>, String> {
     let free = standbys(project_path, role).await?;
     let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-    guard.taken.retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
+    guard
+        .taken
+        .retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
     let candidate = free
         .into_iter()
         .rev()
@@ -509,7 +528,9 @@ pub(crate) fn follow_claim_identity(pending_key: &str, session_id: &str) {
 fn claimed_worktree_for(session_id: &str, project_path: &str) -> SessionWorktree {
     let claimed = {
         let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-        guard.taken.retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
+        guard
+            .taken
+            .retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
         guard
             .taken
             .values()
@@ -813,9 +834,15 @@ mod tests {
         assert!(is_managed_path(&worktree));
         assert!(is_managed_under(project, &worktree));
         // 斜杠方向不算差别；大小写只在 Windows 上不算（别的平台区分大小写）
-        assert!(is_managed_under(project, Path::new("/work/app/.jishu-hub/worktrees/wt-x")));
+        assert!(is_managed_under(
+            project,
+            Path::new("/work/app/.jishu-hub/worktrees/wt-x")
+        ));
         if cfg!(windows) {
-            assert!(is_managed_under(Path::new("/WORK/app"), Path::new("/work/app/.jishu-hub/worktrees/wt-x")));
+            assert!(is_managed_under(
+                Path::new("/WORK/app"),
+                Path::new("/work/app/.jishu-hub/worktrees/wt-x")
+            ));
             assert_eq!(path_key("D:\\A\\b\\"), path_key("d:/a/b"));
         } else {
             assert_eq!(path_key("/a/b/"), path_key("/a/b"));
@@ -823,10 +850,15 @@ mod tests {
         }
         assert!(!is_managed_path(&root));
         assert!(!is_managed_path(project));
-        assert!(!is_managed_path(&project.join(".jishu-hub").join("other").join("x")));
+        assert!(!is_managed_path(
+            &project.join(".jishu-hub").join("other").join("x")
+        ));
         assert!(!is_managed_path(&project.join("worktrees").join("x")));
         // 别的项目的
-        assert!(!is_managed_under(project, &Path::new("/elsewhere/.jishu-hub/worktrees/wt-x")));
+        assert!(!is_managed_under(
+            project,
+            &Path::new("/elsewhere/.jishu-hub/worktrees/wt-x")
+        ));
         // 工作树所属的项目
         assert_eq!(project_of_managed(&worktree).as_deref(), Some(project));
         assert_eq!(project_of_managed(&root), None);
@@ -847,24 +879,42 @@ mod tests {
         let worktree = PathBuf::from(&added.path);
         assert!(worktree.is_dir());
         assert!(is_managed_under(project, &worktree));
-        assert_eq!(added.branch.as_deref(), worktree.file_name().and_then(|n| n.to_str()));
+        assert_eq!(
+            added.branch.as_deref(),
+            worktree.file_name().and_then(|n| n.to_str())
+        );
         let listed = block_on(list_managed(project)).expect("list");
         assert_eq!(listed, vec![added.clone()]);
         assert!(worktree_list_has(project, &added.path));
 
         // 工作树是从 HEAD 拉出来的：提交过的文件都在，主目录没动
         assert!(worktree.join("a.txt").is_file());
-        assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), status_before);
-        assert_eq!(block_on(current_branch(project)).unwrap().as_deref(), Some("main"));
+        assert_eq!(
+            std::fs::read_to_string(project.join("a.txt")).unwrap(),
+            status_before
+        );
+        assert_eq!(
+            block_on(current_branch(project)).unwrap().as_deref(),
+            Some("main")
+        );
 
-        block_on(remove(project, &worktree, Duration::from_secs(60), REMOVE_TIMED_OUT)).expect("remove");
+        block_on(remove(
+            project,
+            &worktree,
+            Duration::from_secs(60),
+            REMOVE_TIMED_OUT,
+        ))
+        .expect("remove");
         assert!(!worktree.exists());
         assert!(block_on(list_managed(project)).unwrap().is_empty());
         assert!(!worktree_list_has(project, &added.path));
         // 分支和它上面的提交都还在
         let out = std::process::Command::new("git")
-            .arg("-C").arg(project).args(["branch", "--list"])
-            .output().expect("git branch");
+            .arg("-C")
+            .arg(project)
+            .args(["branch", "--list"])
+            .output()
+            .expect("git branch");
         assert!(String::from_utf8_lossy(&out.stdout).contains(added.branch.as_deref().unwrap()));
     }
 
@@ -874,8 +924,10 @@ mod tests {
         let Some(repo) = temp_repo() else {
             return;
         };
-        let first = block_on(add(repo.path(), Duration::from_secs(60), ADD_TIMED_OUT)).expect("add 1");
-        let second = block_on(add(repo.path(), Duration::from_secs(60), ADD_TIMED_OUT)).expect("add 2");
+        let first =
+            block_on(add(repo.path(), Duration::from_secs(60), ADD_TIMED_OUT)).expect("add 1");
+        let second =
+            block_on(add(repo.path(), Duration::from_secs(60), ADD_TIMED_OUT)).expect("add 2");
         assert_ne!(first, second);
         assert_ne!(first.branch, second.branch);
         assert_eq!(block_on(list_managed(repo.path())).unwrap().len(), 2);
@@ -888,8 +940,10 @@ mod tests {
             return;
         };
         let project = repo.path();
-        for (name, expect) in [("modified", "改了没提交"), ("untracked", "新文件没提交")] {
-            let added = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
+        for (name, expect) in [("modified", "改了没提交"), ("untracked", "新文件没提交")]
+        {
+            let added =
+                block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
             let worktree = PathBuf::from(&added.path);
             if name == "modified" {
                 std::fs::write(worktree.join("a.txt"), "changed\n").expect("write");
@@ -897,16 +951,29 @@ mod tests {
                 std::fs::write(worktree.join("new.txt"), "new\n").expect("write");
             }
             assert!(block_on(is_dirty(&worktree)).unwrap(), "{expect}");
-            let err = block_on(remove(project, &worktree, Duration::from_secs(60), REMOVE_TIMED_OUT))
-                .expect_err("有改动不该删");
+            let err = block_on(remove(
+                project,
+                &worktree,
+                Duration::from_secs(60),
+                REMOVE_TIMED_OUT,
+            ))
+            .expect_err("有改动不该删");
             assert!(err.starts_with(DIRTY_PREFIX), "{expect}：{err}");
             assert!(worktree.is_dir(), "{expect}：目录还在");
-            assert_eq!(block_on(list_managed(project)).unwrap(), vec![added.clone()]);
+            assert_eq!(
+                block_on(list_managed(project)).unwrap(),
+                vec![added.clone()]
+            );
             // 处理干净之后就能删了
             git_in(&worktree, &["checkout", "--quiet", "--", "a.txt"]);
             let _ = std::fs::remove_file(worktree.join("new.txt"));
-            block_on(remove(project, &worktree, Duration::from_secs(60), REMOVE_TIMED_OUT))
-                .expect("干净了就能删");
+            block_on(remove(
+                project,
+                &worktree,
+                Duration::from_secs(60),
+                REMOVE_TIMED_OUT,
+            ))
+            .expect("干净了就能删");
             assert!(!worktree.exists());
         }
     }
@@ -920,8 +987,13 @@ mod tests {
         let project = repo.path();
         let added = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
         git_in(project, &["worktree", "remove", &added.path]);
-        block_on(remove(project, Path::new(&added.path), Duration::from_secs(60), REMOVE_TIMED_OUT))
-            .expect("已经不在了");
+        block_on(remove(
+            project,
+            Path::new(&added.path),
+            Duration::from_secs(60),
+            REMOVE_TIMED_OUT,
+        ))
+        .expect("已经不在了");
         assert!(block_on(list_managed(project)).unwrap().is_empty());
     }
 
@@ -938,8 +1010,13 @@ mod tests {
         let worktree = PathBuf::from(&added.path);
         // 把工作树的 `.git` 链接删掉：目录还在，但已经不是（能用的）工作树了
         std::fs::remove_file(worktree.join(".git")).expect("remove .git link");
-        block_on(remove(project, &worktree, Duration::from_secs(60), REMOVE_TIMED_OUT))
-            .expect("已经不是工作树了，按「删掉」算");
+        block_on(remove(
+            project,
+            &worktree,
+            Duration::from_secs(60),
+            REMOVE_TIMED_OUT,
+        ))
+        .expect("已经不是工作树了，按「删掉」算");
         assert!(block_on(list_managed(project)).unwrap().is_empty());
     }
 
@@ -963,7 +1040,8 @@ mod tests {
         };
         let project = repo.path();
         clear_claims_for_test(project);
-        let existing = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("先占一个");
+        let existing =
+            block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("先占一个");
         let taken_name = Path::new(&existing.path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -980,7 +1058,9 @@ mod tests {
         ))
         .expect("撞名后换名字重试");
         assert_eq!(
-            Path::new(&retried.path).file_name().and_then(|n| n.to_str()),
+            Path::new(&retried.path)
+                .file_name()
+                .and_then(|n| n.to_str()),
             Some(fresh_a.as_str()),
             "用的是新名字"
         );
@@ -995,8 +1075,13 @@ mod tests {
             git_in(project, &["branch", name]);
             std::fs::create_dir_all(&path).expect("mkdir 占目录");
         }
-        let error = block_on(add_with_names(project, Duration::from_secs(60), ADD_TIMED_OUT, &names))
-            .expect_err("全撞了建不出来");
+        let error = block_on(add_with_names(
+            project,
+            Duration::from_secs(60),
+            ADD_TIMED_OUT,
+            &names,
+        ))
+        .expect_err("全撞了建不出来");
         assert!(error.contains("撞上已有的分支或目录"), "{error}");
         // 收拾干净（那三条占名的分支和目录不归这条用例管）
         for name in &names {
@@ -1022,14 +1107,29 @@ mod tests {
 
         let exclude = std::fs::read_to_string(project.join(".git").join("info").join("exclude"))
             .expect("read exclude");
-        assert_eq!(exclude.lines().filter(|line| *line == EXCLUDE_LINE).count(), 1, "{exclude}");
+        assert_eq!(
+            exclude.lines().filter(|line| *line == EXCLUDE_LINE).count(),
+            1,
+            "{exclude}"
+        );
 
         let status = std::process::Command::new("git")
-            .arg("-C").arg(project).args(["status", "--porcelain"])
-            .output().expect("git status");
-        assert_eq!(String::from_utf8_lossy(&status.stdout), "", "主目录的 git 状态不该多出东西");
+            .arg("-C")
+            .arg(project)
+            .args(["status", "--porcelain"])
+            .output()
+            .expect("git status");
+        assert_eq!(
+            String::from_utf8_lossy(&status.stdout),
+            "",
+            "主目录的 git 状态不该多出东西"
+        );
         // 用户自己写过的内容留着
-        std::fs::write(project.join(".git").join("info").join("exclude"), "notes.txt\n").expect("write");
+        std::fs::write(
+            project.join(".git").join("info").join("exclude"),
+            "notes.txt\n",
+        )
+        .expect("write");
         block_on(ensure_excluded(project)).expect("exclude 3");
         let exclude = std::fs::read_to_string(project.join(".git").join("info").join("exclude"))
             .expect("read exclude");
@@ -1089,7 +1189,8 @@ mod tests {
         git_in(project, &["config", "core.hooksPath", ".git/hooks"]);
 
         let started = Instant::now();
-        let err = block_on(add(project, Duration::from_secs(1), ADD_TIMED_OUT)).expect_err("should time out");
+        let err = block_on(add(project, Duration::from_secs(1), ADD_TIMED_OUT))
+            .expect_err("should time out");
         assert!(err.contains("建工作树超过 1 秒还没结束"), "{err}");
         assert!(err.contains("git worktree list"), "{err}");
         assert!(
@@ -1153,11 +1254,17 @@ mod tests {
         // 两个都还没人用，按建的先后排；「下一个新对话」拿的是最新的那个
         let free = block_on(standbys(project, &role)).unwrap();
         assert_eq!(free, vec![first.clone(), second.clone()]);
-        assert_eq!(block_on(standby(project, &role)).unwrap(), Some(second.clone()));
+        assert_eq!(
+            block_on(standby(project, &role)).unwrap(),
+            Some(second.clone())
+        );
 
         // 一个会话落在了新的那个里：它不再是没人用的
         role.bind("sess-2", &second.path);
-        assert_eq!(block_on(standbys(project, &role)).unwrap(), vec![first.clone()]);
+        assert_eq!(
+            block_on(standbys(project, &role)).unwrap(),
+            vec![first.clone()]
+        );
         // 路径写法不同（斜杠；Windows 上还有大小写）也算同一个
         let mut other_spelling = first.path.replace('\\', "/");
         if cfg!(windows) {
@@ -1170,7 +1277,10 @@ mod tests {
         // 会话回到主目录之后，它用的工作树又空出来了（另一个还被 sess-2 用着）
         let bound = sessions_using(&role, "p", &first.path);
         release_sessions(&role, "p", &bound).expect("release");
-        assert_eq!(block_on(standbys(project, &role)).unwrap(), vec![first.clone()]);
+        assert_eq!(
+            block_on(standbys(project, &role)).unwrap(),
+            vec![first.clone()]
+        );
     }
 
     /// 新对话的第一句话领走最新的那个没人用的工作树；几秒内再来一个新对话领不到同一个
@@ -1185,23 +1295,42 @@ mod tests {
         clear_claims_for_test(project);
         let only = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
         // 浮层里那一栏照旧把它当「下一个新对话的落脚点」显示——领用记录只管拦第二个
-        assert_eq!(block_on(standbys(project, &role)).unwrap(), vec![only.clone()]);
+        assert_eq!(
+            block_on(standbys(project, &role)).unwrap(),
+            vec![only.clone()]
+        );
 
         let claimed = block_on(claim_standby(project, &role, "pending-a")).unwrap();
         assert_eq!(claimed.as_deref(), Some(only.path.as_str()));
         // 同一句话重试（同一个临时会话号）还是它
-        assert_eq!(block_on(claim_standby(project, &role, "pending-a")).unwrap(), claimed);
+        assert_eq!(
+            block_on(claim_standby(project, &role, "pending-a")).unwrap(),
+            claimed
+        );
         // 另一个新对话：没人用的工作树都被领了，这个对话在主目录里跑
-        assert_eq!(block_on(claim_standby(project, &role, "pending-b")).unwrap(), None);
+        assert_eq!(
+            block_on(claim_standby(project, &role, "pending-b")).unwrap(),
+            None
+        );
 
         release_claim(&only.path, "pending-b");
-        assert_eq!(block_on(claim_standby(project, &role, "pending-b")).unwrap(), None, "不是自己领的不放");
+        assert_eq!(
+            block_on(claim_standby(project, &role, "pending-b")).unwrap(),
+            None,
+            "不是自己领的不放"
+        );
         release_claim(&only.path, "pending-a");
-        assert_eq!(block_on(claim_standby(project, &role, "pending-b")).unwrap(), claimed);
+        assert_eq!(
+            block_on(claim_standby(project, &role, "pending-b")).unwrap(),
+            claimed
+        );
 
         // 记录落了盘：会话已经在用它，谁来都领不到
         role.bind("pending-b", &only.path);
-        assert_eq!(block_on(claim_standby(project, &role, "pending-c")).unwrap(), None);
+        assert_eq!(
+            block_on(claim_standby(project, &role, "pending-c")).unwrap(),
+            None
+        );
         clear_claims_for_test(project);
     }
 
@@ -1209,7 +1338,10 @@ mod tests {
     #[test]
     fn session_worktree_follows_the_record_and_the_directory() {
         let role = FakeRole::default();
-        assert_eq!(session_worktree(Some(&role), "p", "nope"), SessionWorktree::Main);
+        assert_eq!(
+            session_worktree(Some(&role), "p", "nope"),
+            SessionWorktree::Main
+        );
         assert_eq!(session_worktree(None, "p", "nope"), SessionWorktree::Main);
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1219,7 +1351,10 @@ mod tests {
             worktree_path: gone.to_string_lossy().to_string(),
         };
         role.bind("s", &record.worktree_path);
-        assert_eq!(session_worktree(Some(&role), "p", "s"), SessionWorktree::Lost(record.clone()));
+        assert_eq!(
+            session_worktree(Some(&role), "p", "s"),
+            SessionWorktree::Lost(record.clone())
+        );
 
         std::fs::create_dir_all(&gone).expect("mkdir");
         assert_eq!(

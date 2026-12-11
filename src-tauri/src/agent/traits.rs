@@ -142,8 +142,11 @@ pub trait TransportAdapter {
 pub trait SessionNoticeJudger: Send {
     /// 一条引擎事件：得出提示（0 ~ n 条），同时把判定状态往前推。开关不在这里管——
     /// 调用方拿到非空结果后经 [`SessionNoticeSource::switches_now`] 挑。
-    fn observe_event(&mut self, event_type: &str, event: &serde_json::Value)
-        -> Vec<crate::session::SessionNotice>;
+    fn observe_event(
+        &mut self,
+        event_type: &str,
+        event: &serde_json::Value,
+    ) -> Vec<crate::session::SessionNotice>;
 }
 
 /// 四类提示的判定来源（v0.10.1 D11 甲，适配器契约）：transport 经 [`TransportAdapter::session_notice_source`]
@@ -289,7 +292,11 @@ pub trait SessionAdapter {
     /// 默认从 [`SessionAdapter::list_sessions`] 的结果里取这一条的 `path`，是现存的文件才算「一个会话
     /// 一个文件」；存法不是这样的适配器（Open Code：所有会话在一个 SQLite 库里）自己覆盖。
     /// 找不到 / 读不了 / 这一段还没有记录（临时键）→ `None`。
-    fn session_record_location(&self, session_id: &str, encoded_name: &str) -> Option<SessionRecordLocation> {
+    fn session_record_location(
+        &self,
+        session_id: &str,
+        encoded_name: &str,
+    ) -> Option<SessionRecordLocation> {
         let path = self
             .list_sessions(encoded_name)
             .ok()?

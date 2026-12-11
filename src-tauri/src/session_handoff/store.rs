@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::model::{AbsorbedSegment, HandoffOrigin, HandoffSegment, HandoffSession};
 
@@ -145,7 +145,9 @@ impl HandoffStore {
         };
         let segments = query_all(
             &tx,
-            &format!("SELECT {SEGMENT_COLS} FROM handoff_segments WHERE handoff_id = ?1 ORDER BY idx"),
+            &format!(
+                "SELECT {SEGMENT_COLS} FROM handoff_segments WHERE handoff_id = ?1 ORDER BY idx"
+            ),
             params![id],
             row_segment,
         )?;
@@ -155,7 +157,11 @@ impl HandoffStore {
 
     /// 「原生会话 → 聚合会话」的反查（H2）：这家智能体的这条会话出现在哪个聚合会话里
     /// （任何一段都算；临时键经别名也认）。没有 → 空。
-    pub fn for_session(&self, agent_id: &str, session_key: &str) -> Result<Option<HandoffSession>, String> {
+    pub fn for_session(
+        &self,
+        agent_id: &str,
+        session_key: &str,
+    ) -> Result<Option<HandoffSession>, String> {
         let conn = self.connect()?;
         let real = real_key(&conn, agent_id, session_key);
         let id: Option<String> = conn
@@ -175,11 +181,17 @@ impl HandoffStore {
     }
 
     /// 这条会话是不是某个聚合会话的**当前**一段（发送入口、列表、读消息都按它认）。
-    pub fn current_for_session(&self, agent_id: &str, session_key: &str) -> Result<Option<HandoffSession>, String> {
+    pub fn current_for_session(
+        &self,
+        agent_id: &str,
+        session_key: &str,
+    ) -> Result<Option<HandoffSession>, String> {
         let real = self.real_key(agent_id, session_key)?;
-        Ok(self
-            .for_session(agent_id, session_key)?
-            .filter(|session| session.current().is_some_and(|segment| segment.session_key == real)))
+        Ok(self.for_session(agent_id, session_key)?.filter(|session| {
+            session
+                .current()
+                .is_some_and(|segment| segment.session_key == real)
+        }))
     }
 
     /// 这条会话键对应的键（临时键经别名换成真实号；不是别名原样返回）。
@@ -207,7 +219,11 @@ impl HandoffStore {
 
     /// 这家智能体名下、**这个项目里**哪些原生会话已经被收进聚合会话（会话列表归属用，H4 / H9）。
     /// 聚合会话属于一个项目（换项目不做）：按它的 `project_encoded` 筛，别家项目的行不混进来。
-    pub fn absorbed(&self, agent_id: &str, project_encoded: &str) -> Result<Vec<AbsorbedSegment>, String> {
+    pub fn absorbed(
+        &self,
+        agent_id: &str,
+        project_encoded: &str,
+    ) -> Result<Vec<AbsorbedSegment>, String> {
         let conn = self.connect()?;
         query_all(
             &conn,
@@ -234,9 +250,12 @@ impl HandoffStore {
     #[cfg(test)]
     pub fn list_all(&self) -> Result<Vec<HandoffSession>, String> {
         let conn = self.connect()?;
-        let ids: Vec<String> = query_all(&conn, "SELECT id FROM handoffs ORDER BY created_at, id", params![], |row| {
-            row.get(0)
-        })?;
+        let ids: Vec<String> = query_all(
+            &conn,
+            "SELECT id FROM handoffs ORDER BY created_at, id",
+            params![],
+            |row| row.get(0),
+        )?;
         drop(conn);
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -375,7 +394,12 @@ impl HandoffStore {
     }
 
     /// 改当前智能体（撤掉空段之后把当前智能体改回去）。
-    pub fn set_current_agent(&self, handoff_id: &str, agent_id: &str, now: i64) -> Result<(), String> {
+    pub fn set_current_agent(
+        &self,
+        handoff_id: &str,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<(), String> {
         self.connect()?
             .execute(
                 "UPDATE handoffs SET current_agent_id = ?2, updated_at = ?3 WHERE id = ?1",
@@ -439,7 +463,11 @@ impl HandoffStore {
 
     /// 发送入口取走这一段的内部提示词（H7：只挂这一条）。只有「这家智能体的这条会话正是某个
     /// 聚合会话的当前一段、而且登记着要带」才取得到：取走即清（`handoff_pending` 置 0），返回原文。
-    pub fn take_handoff(&self, agent_id: &str, session_key: &str) -> Result<Option<String>, String> {
+    pub fn take_handoff(
+        &self,
+        agent_id: &str,
+        session_key: &str,
+    ) -> Result<Option<String>, String> {
         let _guard = write_lock();
         let Some(id) = self.current_id_for_session(agent_id, session_key)? else {
             return Ok(None);
@@ -485,7 +513,12 @@ impl HandoffStore {
     }
 
     /// 真实会话号解析出来了：把这一段的临时键换成真实号（E42），并记下别名。返回有没有换。
-    pub fn resolve_key(&self, agent_id: &str, old_key: &str, new_key: &str) -> Result<bool, String> {
+    pub fn resolve_key(
+        &self,
+        agent_id: &str,
+        old_key: &str,
+        new_key: &str,
+    ) -> Result<bool, String> {
         if old_key == new_key {
             return Ok(false);
         }
@@ -561,8 +594,11 @@ impl HandoffStore {
                 params![id],
                 |row| row.get(0),
             )?);
-            tx.execute("DELETE FROM handoff_segments WHERE handoff_id = ?1", params![id])
-                .map_err(db_err)?;
+            tx.execute(
+                "DELETE FROM handoff_segments WHERE handoff_id = ?1",
+                params![id],
+            )
+            .map_err(db_err)?;
             tx.execute("DELETE FROM handoffs WHERE id = ?1", params![id])
                 .map_err(db_err)?;
         }
@@ -576,7 +612,11 @@ impl HandoffStore {
     }
 
     /// 某个聚合会话的编号——当且仅当这家智能体的这条会话正是它的当前一段。
-    fn current_id_for_session(&self, agent_id: &str, session_key: &str) -> Result<Option<String>, String> {
+    fn current_id_for_session(
+        &self,
+        agent_id: &str,
+        session_key: &str,
+    ) -> Result<Option<String>, String> {
         Ok(self
             .current_for_session(agent_id, session_key)?
             .map(|session| session.id))
@@ -623,12 +663,17 @@ const SEGMENT_COLS: &str = "handoff_id, idx, agent_id, session_key, pending, sta
      start_index, end_index, switch_at, switched_from, reason, handoff_pending, handoff_text, \
      record_path, record_chars, status, result_summary";
 
-const INSERT_SEGMENT: &str = "INSERT INTO handoff_segments (handoff_id, idx, agent_id, session_key, pending, \
+const INSERT_SEGMENT: &str =
+    "INSERT INTO handoff_segments (handoff_id, idx, agent_id, session_key, pending, \
      start_at, end_at, start_index, end_index, switch_at, switched_from, reason, handoff_pending, \
      handoff_text, record_path, record_chars, status, result_summary) \
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)";
 
-fn insert_segment_row(conn: &Connection, handoff_id: &str, segment: &HandoffSegment) -> Result<(), String> {
+fn insert_segment_row(
+    conn: &Connection,
+    handoff_id: &str,
+    segment: &HandoffSegment,
+) -> Result<(), String> {
     conn.execute(
         INSERT_SEGMENT,
         params![
@@ -647,7 +692,9 @@ fn insert_segment_row(conn: &Connection, handoff_id: &str, segment: &HandoffSegm
             segment.handoff_pending,
             segment.handoff_text,
             segment.record_path,
-            segment.record_chars.map(|n| n.min(i64::MAX as usize) as i64),
+            segment
+                .record_chars
+                .map(|n| n.min(i64::MAX as usize) as i64),
             segment.status,
             segment.result_summary,
         ],
@@ -776,7 +823,8 @@ mod tests {
 
     fn temp_store() -> (HandoffStore, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("临时目录");
-        let store = HandoffStore::open(dir.path().join("nested").join("session-handoffs.db")).expect("打开库");
+        let store = HandoffStore::open(dir.path().join("nested").join("session-handoffs.db"))
+            .expect("打开库");
         (store, dir)
     }
 
@@ -798,7 +846,13 @@ mod tests {
     #[test]
     fn roundtrip_and_migration_version() {
         let (store, dir) = temp_store();
-        assert!(dir.path().join("nested").join("session-handoffs.db").is_file(), "父目录顺手建出来");
+        assert!(
+            dir.path()
+                .join("nested")
+                .join("session-handoffs.db")
+                .is_file(),
+            "父目录顺手建出来"
+        );
         let mut session = sample("h1");
         session.origin = HandoffOrigin::Step {
             task_id: "task-1".into(),
@@ -877,26 +931,81 @@ mod tests {
     fn lookup_by_session_and_current_segment() {
         let (store, _dir) = temp_store();
         store.insert(&sample("h1")).expect("写入");
-        assert!(store.for_session("agent-a", "sess-a").expect("查").is_some());
-        assert!(store.for_session("agent-a", "sess-zz").expect("查").is_none());
-        assert!(store.for_session("agent-b", "sess-a").expect("查").is_none(), "换一家智能体同名不算");
-        assert!(store.current_for_session("agent-a", "sess-a").expect("查").is_some());
+        assert!(store
+            .for_session("agent-a", "sess-a")
+            .expect("查")
+            .is_some());
+        assert!(store
+            .for_session("agent-a", "sess-zz")
+            .expect("查")
+            .is_none());
+        assert!(
+            store
+                .for_session("agent-b", "sess-a")
+                .expect("查")
+                .is_none(),
+            "换一家智能体同名不算"
+        );
+        assert!(store
+            .current_for_session("agent-a", "sess-a")
+            .expect("查")
+            .is_some());
 
-        let mut next = HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
+        let mut next =
+            HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
         next.handoff_text = Some("接力".into());
-        store.append_segment("h1", &next, "agent-b", 3_000).expect("加一段");
+        store
+            .append_segment("h1", &next, "agent-b", 3_000)
+            .expect("加一段");
         // 序号接不上的加不进去。
-        let bad_index = HandoffSegment::fresh(5, "agent-c", "pending-x", true, 4_000, 0, "agent-b", None);
-        assert!(store.append_segment("h1", &bad_index, "agent-c", 4_000).is_err());
+        let bad_index =
+            HandoffSegment::fresh(5, "agent-c", "pending-x", true, 4_000, 0, "agent-b", None);
+        assert!(store
+            .append_segment("h1", &bad_index, "agent-c", 4_000)
+            .is_err());
 
-        assert!(store.current_for_session("agent-a", "sess-a").expect("查").is_none(), "a 不再是当前一段");
-        assert!(store.current_for_session("agent-b", "pending-k").expect("查").is_some());
-        assert!(store.for_session("agent-a", "sess-a").expect("查").is_some(), "反查任何一段都算");
+        assert!(
+            store
+                .current_for_session("agent-a", "sess-a")
+                .expect("查")
+                .is_none(),
+            "a 不再是当前一段"
+        );
+        assert!(store
+            .current_for_session("agent-b", "pending-k")
+            .expect("查")
+            .is_some());
+        assert!(
+            store
+                .for_session("agent-a", "sess-a")
+                .expect("查")
+                .is_some(),
+            "反查任何一段都算"
+        );
 
-        let absorbed = store.absorbed("agent-a", "--D--work--alpha--").expect("反查").pop().expect("有一行");
-        assert_eq!((absorbed.handoff_id.as_str(), absorbed.index, absorbed.current), ("h1", 0, false));
-        assert!(store.absorbed("agent-b", "--D--work--alpha--").expect("反查")[0].current);
-        assert!(store.absorbed("agent-zz", "--D--work--alpha--").expect("反查").is_empty());
+        let absorbed = store
+            .absorbed("agent-a", "--D--work--alpha--")
+            .expect("反查")
+            .pop()
+            .expect("有一行");
+        assert_eq!(
+            (
+                absorbed.handoff_id.as_str(),
+                absorbed.index,
+                absorbed.current
+            ),
+            ("h1", 0, false)
+        );
+        assert!(
+            store
+                .absorbed("agent-b", "--D--work--alpha--")
+                .expect("反查")[0]
+                .current
+        );
+        assert!(store
+            .absorbed("agent-zz", "--D--work--alpha--")
+            .expect("反查")
+            .is_empty());
     }
 
     /// R1-02（评审修复）：反查按项目筛——同一家智能体在别的项目里的聚合会话不混进这个项目的清单。
@@ -915,13 +1024,11 @@ mod tests {
             .map(|row| row.handoff_id)
             .collect();
         assert_eq!(keys, ["h1"], "只要这个项目的");
-        assert!(
-            store
-                .absorbed("agent-a", "--D--work--beta--")
-                .expect("按项目查")
-                .iter()
-                .all(|row| row.handoff_id == "h2")
-        );
+        assert!(store
+            .absorbed("agent-a", "--D--work--beta--")
+            .expect("按项目查")
+            .iter()
+            .all(|row| row.handoff_id == "h2"));
     }
 
     /// 内部提示词只挂新一段的第一条（H7）：取走即清、第二条取不到；没发出去能放回去。
@@ -929,34 +1036,60 @@ mod tests {
     fn handoff_is_taken_once_and_can_be_restored() {
         let (store, _dir) = temp_store();
         store.insert(&sample("h1")).expect("写入");
-        let next = HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
-        store.append_segment("h1", &next, "agent-b", 3_000).expect("加一段");
-        assert_eq!(store.take_handoff("agent-b", "pending-k").expect("取"), None, "没登记过就没有");
+        let next =
+            HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
+        store
+            .append_segment("h1", &next, "agent-b", 3_000)
+            .expect("加一段");
+        assert_eq!(
+            store.take_handoff("agent-b", "pending-k").expect("取"),
+            None,
+            "没登记过就没有"
+        );
         store.set_handoff("h1", 1, "接力说明原文").expect("登记");
         // D16 乙之后登记内部提示词不再带记录文件；这一版之前留下的那两列读得出来（旧分段还看得到）。
         let segment = &store.get("h1").expect("读").expect("有").segments[1];
         assert!(segment.handoff_pending);
         assert_eq!(segment.handoff_text.as_deref(), Some("接力说明原文"));
-        assert_eq!((segment.record_path.clone(), segment.record_chars), (None, None));
+        assert_eq!(
+            (segment.record_path.clone(), segment.record_chars),
+            (None, None)
+        );
         store
             .set_legacy_record("h1", 1, Some("D:/hub/handoffs/h1-1.md"), Some(120))
             .expect("模拟旧档案");
         let segment = &store.get("h1").expect("读").expect("有").segments[1];
-        assert_eq!(segment.record_path.as_deref(), Some("D:/hub/handoffs/h1-1.md"));
+        assert_eq!(
+            segment.record_path.as_deref(),
+            Some("D:/hub/handoffs/h1-1.md")
+        );
         assert_eq!(segment.record_chars, Some(120));
 
         // 不是当前一段取不到；别的会话键也取不到。
         assert_eq!(store.take_handoff("agent-a", "sess-a").expect("取"), None);
-        assert_eq!(store.take_handoff("agent-b", "pending-other").expect("取"), None);
         assert_eq!(
-            store.take_handoff("agent-b", "pending-k").expect("取").as_deref(),
+            store.take_handoff("agent-b", "pending-other").expect("取"),
+            None
+        );
+        assert_eq!(
+            store
+                .take_handoff("agent-b", "pending-k")
+                .expect("取")
+                .as_deref(),
             Some("接力说明原文")
         );
-        assert_eq!(store.take_handoff("agent-b", "pending-k").expect("再取"), None, "只挂这一条");
+        assert_eq!(
+            store.take_handoff("agent-b", "pending-k").expect("再取"),
+            None,
+            "只挂这一条"
+        );
 
         store.restore_handoff("agent-b", "pending-k").expect("放回");
         assert_eq!(
-            store.take_handoff("agent-b", "pending-k").expect("取").as_deref(),
+            store
+                .take_handoff("agent-b", "pending-k")
+                .expect("取")
+                .as_deref(),
             Some("接力说明原文")
         );
     }
@@ -966,19 +1099,49 @@ mod tests {
     fn resolving_pending_key_keeps_alias() {
         let (store, _dir) = temp_store();
         store.insert(&sample("h1")).expect("写入");
-        let next = HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
-        store.append_segment("h1", &next, "agent-b", 3_000).expect("加一段");
+        let next =
+            HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
+        store
+            .append_segment("h1", &next, "agent-b", 3_000)
+            .expect("加一段");
         assert_eq!(store.pending_key_for_step("step-x").expect("查"), None);
-        assert!(!store.resolve_key("agent-b", "pending-k", "pending-k").expect("同键"), "同键不换");
-        assert!(store.resolve_key("agent-b", "pending-k", "real-b").expect("换键"));
-        assert!(!store.resolve_key("agent-b", "pending-k", "real-b").expect("再换"), "只换一次");
+        assert!(
+            !store
+                .resolve_key("agent-b", "pending-k", "pending-k")
+                .expect("同键"),
+            "同键不换"
+        );
+        assert!(store
+            .resolve_key("agent-b", "pending-k", "real-b")
+            .expect("换键"));
+        assert!(
+            !store
+                .resolve_key("agent-b", "pending-k", "real-b")
+                .expect("再换"),
+            "只换一次"
+        );
 
-        let session = store.current_for_session("agent-b", "real-b").expect("查").expect("有");
+        let session = store
+            .current_for_session("agent-b", "real-b")
+            .expect("查")
+            .expect("有");
         let current = session.current().expect("当前一段");
         assert!(!current.pending);
         assert_eq!(current.session_key, "real-b");
-        assert!(store.current_for_session("agent-b", "pending-k").expect("查").is_some(), "别名也认");
-        assert!(store.absorbed("agent-b", "--D--work--alpha--").expect("反查")[0].session_key == "real-b");
+        assert!(
+            store
+                .current_for_session("agent-b", "pending-k")
+                .expect("查")
+                .is_some(),
+            "别名也认"
+        );
+        assert!(
+            store
+                .absorbed("agent-b", "--D--work--alpha--")
+                .expect("反查")[0]
+                .session_key
+                == "real-b"
+        );
     }
 
     /// 空段不留（E42）：只撤得掉最后一段；撤掉后前一段重新成为当前一段。
@@ -986,13 +1149,19 @@ mod tests {
     fn only_the_last_empty_segment_can_be_removed() {
         let (store, _dir) = temp_store();
         store.insert(&sample("h1")).expect("写入");
-        let next = HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
-        store.append_segment("h1", &next, "agent-b", 3_000).expect("加一段");
+        let next =
+            HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
+        store
+            .append_segment("h1", &next, "agent-b", 3_000)
+            .expect("加一段");
         assert!(store.remove_last_segment("h1", 0).is_err());
         store.remove_last_segment("h1", 1).expect("撤掉空段");
         let session = store.get("h1").expect("读").expect("有");
         assert_eq!(session.segments.len(), 1);
-        assert!(store.current_for_session("agent-a", "sess-a").expect("查").is_some());
+        assert!(store
+            .current_for_session("agent-a", "sess-a")
+            .expect("查")
+            .is_some());
     }
 
     /// 收尾与删会话：收尾记下结束时刻和消息条数；原生会话删了，聚合会话一并去掉。
@@ -1011,7 +1180,12 @@ mod tests {
         store.set_title("h1", "新标题", 9_500).expect("改标题");
         assert_eq!(store.get("h1").expect("读").expect("有").title, "新标题");
 
-        assert_eq!(store.forget_session("agent-a", "pending-not-a-file").expect("临时键"), Vec::<String>::new());
+        assert_eq!(
+            store
+                .forget_session("agent-a", "pending-not-a-file")
+                .expect("临时键"),
+            Vec::<String>::new()
+        );
         // R1-03：分段上记着的记录文件路径（这一版之前留下的）随删带出，文件本体由调用方删。
         let record = _dir.path().join("handoffs").join("h1-0.md");
         std::fs::create_dir_all(record.parent().expect("有父目录")).expect("建目录");
@@ -1020,7 +1194,11 @@ mod tests {
             .set_legacy_record("h1", 0, Some(record.to_string_lossy().as_ref()), Some(8))
             .expect("记下记录文件");
         let removed = store.forget_session("agent-a", "sess-a").expect("删");
-        assert_eq!(removed, [record.to_string_lossy().into_owned()], "带出记录文件路径");
+        assert_eq!(
+            removed,
+            [record.to_string_lossy().into_owned()],
+            "带出记录文件路径"
+        );
         assert!(store.get("h1").expect("读").is_none());
         assert!(store.list_all().expect("清单").is_empty());
     }
@@ -1039,9 +1217,19 @@ mod tests {
         store.insert(&session).expect("写入");
         assert!(store.for_step("step-1").expect("查").is_some());
         assert!(store.for_step("step-2").expect("查").is_none());
-        assert_eq!(store.pending_key_for_step("step-1").expect("查"), None, "第一段有会话号");
-        let next = HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
-        store.append_segment("h1", &next, "agent-b", 3_000).expect("加一段");
-        assert_eq!(store.pending_key_for_step("step-1").expect("查").as_deref(), Some("pending-k"));
+        assert_eq!(
+            store.pending_key_for_step("step-1").expect("查"),
+            None,
+            "第一段有会话号"
+        );
+        let next =
+            HandoffSegment::fresh(1, "agent-b", "pending-k", true, 3_000, 0, "agent-a", None);
+        store
+            .append_segment("h1", &next, "agent-b", 3_000)
+            .expect("加一段");
+        assert_eq!(
+            store.pending_key_for_step("step-1").expect("查").as_deref(),
+            Some("pending-k")
+        );
     }
 }

@@ -36,7 +36,9 @@ pub(crate) fn handle_hub_invoke(
             // v0.10.0 需求6-B：用户关了「HTML 预览」插件后不再打开面板——关着的新会话里
             // 扩展本就不装载，这里兜住关之前就已经起着的会话。
             if !crate::extension_deploy::is_bundled_extension_enabled("html-preview") {
-                return Err("「HTML 预览」插件已关闭，无法打开预览（在插件中心重新打开即可）".to_string());
+                return Err(
+                    "「HTML 预览」插件已关闭，无法打开预览（在插件中心重新打开即可）".to_string(),
+                );
             }
             let session_id = params
                 .get("session_id")
@@ -163,7 +165,9 @@ pub(crate) fn handle_hub_invoke(
         "step_result" => {
             // 用户关了这个扩展：还起着的旧进程里工具还在，这里兜住（同 lead_action 的闸）。
             if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.step-result") {
-                return Err("「执行者上报结果」已关闭，结果没有报上（在插件中心重新打开即可）".to_string());
+                return Err(
+                    "「执行者上报结果」已关闭，结果没有报上（在插件中心重新打开即可）".to_string(),
+                );
             }
             let session_id = params
                 .get("session_id")
@@ -173,9 +177,7 @@ pub(crate) fn handle_hub_invoke(
                 .get("result")
                 .cloned()
                 .ok_or("step_result 参数缺少 result")?;
-            let app = HUB_APP_HANDLE
-                .get()
-                .ok_or("Hub 界面未就绪，结果没有报上")?;
+            let app = HUB_APP_HANDLE.get().ok_or("Hub 界面未就绪，结果没有报上")?;
             let service = crate::commands::command_center::service_of(app)
                 .ok_or("任务指挥台没有启动，结果没有报上")?;
             let message = service.record_step_tool_result(session_id, result)?;
@@ -298,30 +300,54 @@ async fn answer_lead_action(
         return;
     }
     let Some(session_id) = params.get("session_id").and_then(|v| v.as_str()) else {
-        write_invoke_response(stdin, request_id, Err("lead_action 参数缺少 session_id".to_string()))
-            .await;
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("lead_action 参数缺少 session_id".to_string()),
+        )
+        .await;
         return;
     };
     let Some(action) = params.get("action").cloned() else {
-        write_invoke_response(stdin, request_id, Err("lead_action 参数缺少 action".to_string())).await;
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("lead_action 参数缺少 action".to_string()),
+        )
+        .await;
         return;
     };
     let Some(app) = HUB_APP_HANDLE.get() else {
-        write_invoke_response(stdin, request_id, Err("Hub 界面未就绪，动作没有交上".to_string()))
-            .await;
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("Hub 界面未就绪，动作没有交上".to_string()),
+        )
+        .await;
         return;
     };
     let Some(service) = crate::commands::command_center::service_of(app) else {
-        write_invoke_response(stdin, request_id, Err("任务指挥台没有启动，动作没有交上".to_string()))
-            .await;
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("任务指挥台没有启动，动作没有交上".to_string()),
+        )
+        .await;
         return;
     };
     let tool_call_id = params
         .get("tool_call_id")
         .and_then(|v| v.as_str())
         .filter(|id| !id.trim().is_empty());
-    answer_lead_action_with_service(stdin, request_id, session_id, action, tool_call_id, &service)
-        .await;
+    answer_lead_action_with_service(
+        stdin,
+        request_id,
+        session_id,
+        action,
+        tool_call_id,
+        &service,
+    )
+    .await;
 }
 
 /// [`answer_lead_action`] 的本体。同步能定的（会话不对、动作认不出、没人在和它说话、
@@ -354,8 +380,12 @@ pub(crate) async fn answer_lead_action_with_service<W>(
         Err(error) => write_invoke_response(stdin, request_id, Err(error)).await,
         Ok(receipt) => match receipt {
             crate::command_center::talk::LeadToolReceipt::Done(message) => {
-                write_invoke_response(stdin, request_id, Ok(serde_json::json!({ "message": message })))
-                    .await;
+                write_invoke_response(
+                    stdin,
+                    request_id,
+                    Ok(serde_json::json!({ "message": message })),
+                )
+                .await;
             }
             crate::command_center::talk::LeadToolReceipt::HandedPlan { task_id, action } => {
                 let stdin = stdin.clone();
@@ -366,9 +396,11 @@ pub(crate) async fn answer_lead_action_with_service<W>(
                     let outcome = service
                         .land_handed_plan_tool(&session_id, &task_id, action, handed)
                         .await;
-                    write_invoke_response(&stdin, &request_id, outcome.map(|message| {
-                        serde_json::json!({ "message": message })
-                    }))
+                    write_invoke_response(
+                        &stdin,
+                        &request_id,
+                        outcome.map(|message| serde_json::json!({ "message": message })),
+                    )
                     .await;
                 });
             }

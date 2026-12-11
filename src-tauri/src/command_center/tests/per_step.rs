@@ -19,11 +19,7 @@ fn per_step_request(tier: Tier) -> CreateTaskRequest {
     CreateTaskRequest {
         executor_mode: ExecutorMode::PerStep,
         auto_run: false,
-        known_agents: vec![
-            EXECUTOR.to_string(),
-            OTHER.to_string(),
-            CODEX.to_string(),
-        ],
+        known_agents: vec![EXECUTOR.to_string(), OTHER.to_string(), CODEX.to_string()],
         ..request(tier)
     }
 }
@@ -63,7 +59,11 @@ async fn gated_per_step(h: &Harness) -> Task {
 }
 
 /// 在后台发起重新分派（它要等分派者回话），返回可等待的句柄。
-fn spawn_replan(h: &Harness, task_id: &str, instruction: &str) -> tokio::task::JoinHandle<Result<Task, String>> {
+fn spawn_replan(
+    h: &Harness,
+    task_id: &str,
+    instruction: &str,
+) -> tokio::task::JoinHandle<Result<Task, String>> {
     let me = h.svc.clone();
     let task_id = task_id.to_string();
     let instruction = instruction.to_string();
@@ -91,7 +91,10 @@ fn executor_mode_round_trips_and_unknown_values_fall_back_to_unified() {
     assert_eq!(ExecutorMode::parse("nonsense"), None);
     // 没给 / 怪值：按统一（引入之前的任务都是），不让一个坏值拖垮指挥台。
     assert_eq!(ExecutorMode::parse_or_default(""), ExecutorMode::Unified);
-    assert_eq!(ExecutorMode::parse_or_default(" Per-Step "), ExecutorMode::Unified);
+    assert_eq!(
+        ExecutorMode::parse_or_default(" Per-Step "),
+        ExecutorMode::Unified
+    );
     assert_eq!(ExecutorMode::default(), ExecutorMode::Unified);
     // 跨端传输的名字。
     assert_eq!(
@@ -228,11 +231,18 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
         error.contains("只有还没开始的步骤可以换执行者") && error.contains("执行中"),
         "{error}"
     );
-    assert_eq!(h.step(&task.id, "干活").agent_id, None, "被拒绝时什么都不改");
+    assert_eq!(
+        h.step(&task.id, "干活").agent_id,
+        None,
+        "被拒绝时什么都不改"
+    );
     // 换成和现在一样的：什么都不做，也不多记一条。
     let before = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len();
     h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
-    assert_eq!(events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(), before);
+    assert_eq!(
+        events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(),
+        before
+    );
 
     // 空白串 = 改回默认。
     h.svc.set_step_agent(&s2.id, Some("   ")).await.unwrap();
@@ -240,11 +250,7 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
 
     // 任务已取消：不能再换。
     h.svc.cancel_task(&task.id).await.unwrap();
-    let error = h
-        .svc
-        .set_step_agent(&s2.id, Some(OTHER))
-        .await
-        .unwrap_err();
+    let error = h.svc.set_step_agent(&s2.id, Some(OTHER)).await.unwrap_err();
     assert!(error.contains("任务已取消"), "{error}");
     assert!(h
         .svc
@@ -277,8 +283,13 @@ async fn the_timeline_never_shows_an_agent_id() {
     let task = gated_per_step(&h).await;
     let s1 = h.step(&task.id, "干活");
     h.svc.set_step_agent(&s1.id, Some(OTHER)).await.unwrap();
-    let text = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)[0].text.clone();
-    assert_eq!(text, "步骤 1「干活」的执行者由 默认执行者（未知智能体） 改为 未知智能体");
+    let text = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)[0]
+        .text
+        .clone();
+    assert_eq!(
+        text,
+        "步骤 1「干活」的执行者由 默认执行者（未知智能体） 改为 未知智能体"
+    );
     assert!(!text.contains(OTHER) && !text.contains(EXECUTOR));
 }
 
@@ -324,10 +335,13 @@ async fn a_step_with_another_executor_does_not_carry_the_frozen_model() {
     // 详情里「这一步实际用的模型」：换了的步骤不再冒充任务定格的那个。
     let detail = h.svc.get_task(&task.id).unwrap();
     let by_title = |title: &str| detail.steps.iter().find(|s| s.title == title).unwrap();
-    assert_eq!(by_title("干活").executor_model, Some(ModelRef {
-        provider: "provider-x".to_string(),
-        model: "model-x".to_string()
-    }));
+    assert_eq!(
+        by_title("干活").executor_model,
+        Some(ModelRef {
+            provider: "provider-x".to_string(),
+            model: "model-x".to_string()
+        })
+    );
     assert_eq!(by_title("写测试").executor_model, None);
 }
 
@@ -348,7 +362,10 @@ fn the_frozen_model_follows_the_executor_rule() {
     // 换成别家：不带任务定格的模型。
     step.agent_id = Some(CODEX.to_string());
     assert!(executor_mode::switched_executor(&step, &task));
-    assert_eq!(executor_mode::task_model_applies(step.agent_id.as_deref(), &task), None);
+    assert_eq!(
+        executor_mode::task_model_applies(step.agent_id.as_deref(), &task),
+        None
+    );
     // 任务没定格：都是空。
     task.executor_model = None;
     assert_eq!(executor_mode::task_model_applies(None, &task), None);
@@ -366,7 +383,11 @@ fn the_frozen_model_follows_the_executor_rule() {
     ] {
         let mut step = sample_step("t-s3", "t", status);
         step.status = status;
-        assert_eq!(executor_mode::can_switch_executor(&step), expected, "{status:?}");
+        assert_eq!(
+            executor_mode::can_switch_executor(&step),
+            expected,
+            "{status:?}"
+        );
     }
 }
 
@@ -387,7 +408,10 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
     let task = gated_per_step(&h).await;
     let s2 = h.step(&task.id, "写测试");
     h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
-    assert_eq!(events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(), 1);
+    assert_eq!(
+        events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(),
+        1
+    );
 
     // 调整方案：新方案里 s2 没写 agent（主智能体照原样输出，但漏写了）——手工指定不丢。
     let replan = spawn_replan(&h, &task.id, "第 1 步的标题改一下");
@@ -402,7 +426,11 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
     replan.await.unwrap().unwrap();
     h.settle().await;
     let s2 = h.step(&task.id, "写测试");
-    assert_eq!(s2.agent_id.as_deref(), Some(CODEX), "新方案没写：沿用原来的指定");
+    assert_eq!(
+        s2.agent_id.as_deref(),
+        Some(CODEX),
+        "新方案没写：沿用原来的指定"
+    );
     assert_eq!(h.step(&task.id, "干活改").agent_id, None);
     assert_eq!(
         events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(),
@@ -412,11 +440,20 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
     // 主智能体这次看得见每一步现在的执行者（T2）。
     let replan_send = h.dispatcher_send(2);
     let prompt = strip_lead_marker(&replan_send.message);
-    assert!(prompt.contains("s2「写测试」 状态：排队中；项目："), "{prompt}");
+    assert!(
+        prompt.contains("s2「写测试」 状态：排队中；项目："),
+        "{prompt}"
+    );
     assert!(prompt.contains("；执行者：codex"), "{prompt}");
-    assert!(prompt.contains("；执行者：默认（executor-agent）"), "{prompt}");
+    assert!(
+        prompt.contains("；执行者：默认（executor-agent）"),
+        "{prompt}"
+    );
     assert!(prompt.contains("agent 一律留空"), "{prompt}");
-    assert!(prompt.contains("可以指定的执行智能体（id）：other-agent、codex"), "{prompt}");
+    assert!(
+        prompt.contains("可以指定的执行智能体（id）：other-agent、codex"),
+        "{prompt}"
+    );
 
     // 再调整：新方案里 s2 写了别的执行者——以新方案为准，记一条时间线（主智能体按你的要求改的）。
     let replan = spawn_replan(&h, &task.id, "第 2 步换成 Claude Code");
@@ -442,14 +479,15 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
         )
     );
     // 已落地的方案记录随新方案一起记下（会话里的卡片跟着更新）。
-    assert!(h
-        .events
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .filter(|event| event.kind == crate::command_center::talk::PLAN_ADOPTED_EVENT)
-        .count()
-        >= 2);
+    assert!(
+        h.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|event| event.kind == crate::command_center::talk::PLAN_ADOPTED_EVENT)
+            .count()
+            >= 2
+    );
 }
 
 // ── T1 / T2 / T5：主智能体的话术 ────────────────────────────────────────
@@ -541,8 +579,14 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
         &agents,
         None,
     );
-    assert!(replan.contains("t-s1「步骤 t-s1」 状态：已完成；项目："), "{replan}");
-    assert!(replan.contains("；执行者：默认（executor-agent）"), "{replan}");
+    assert!(
+        replan.contains("t-s1「步骤 t-s1」 状态：已完成；项目："),
+        "{replan}"
+    );
+    assert!(
+        replan.contains("；执行者：默认（executor-agent）"),
+        "{replan}"
+    );
     assert!(replan.contains("；执行者：codex"), "{replan}");
     assert!(replan.contains("用户已经指定过执行者的步骤"), "{replan}");
 
@@ -559,8 +603,14 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
         None,
     );
     // 统一执行者的「当前方案」不写每一步的执行者（只有【执行智能体】那一节说它是统一执行者）。
-    assert!(!unified_replan.contains("；执行者：默认"), "{unified_replan}");
-    assert!(!unified_replan.contains("；执行者：codex"), "{unified_replan}");
+    assert!(
+        !unified_replan.contains("；执行者：默认"),
+        "{unified_replan}"
+    );
+    assert!(
+        !unified_replan.contains("；执行者：codex"),
+        "{unified_replan}"
+    );
     assert!(unified_replan.contains("【执行智能体】\n- 这个任务是统一执行者："));
 }
 
@@ -591,8 +641,14 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
         "{block}"
     );
     assert!(block.contains("用户要某一步换执行智能体时，照他说的调整方案"));
-    assert!(block.contains("2. 「步骤 t2-s2」— 排队中；执行者：codex"), "{block}");
-    assert!(!block.contains("1. 「步骤 t2-s1」— 执行中；执行者"), "没写的 = 默认，不另写");
+    assert!(
+        block.contains("2. 「步骤 t2-s2」— 排队中；执行者：codex"),
+        "{block}"
+    );
+    assert!(
+        !block.contains("1. 「步骤 t2-s1」— 执行中；执行者"),
+        "没写的 = 默认，不另写"
+    );
     // 两种措辞（工具 / 动作块）都带这一节。
     let text = talk_context_block_with(&per_step, &steps, LeadHandoff::Text, &Default::default());
     assert!(text.contains("【执行者方式】这个任务按步骤指定执行者"));
@@ -632,7 +688,11 @@ async fn an_executor_changed_while_the_lead_was_replanning_survives_the_landing(
     replan.await.unwrap().unwrap();
     h.settle().await;
     let landed = h.step(&task.id, "写测试");
-    assert_eq!(landed.agent_id.as_deref(), Some(OTHER), "人改的执行者没被方案盖回去");
+    assert_eq!(
+        landed.agent_id.as_deref(),
+        Some(OTHER),
+        "人改的执行者没被方案盖回去"
+    );
     assert_eq!(h.step(&task.id, "干活改").agent_id, None);
     // 时间线：人改的那一笔在；落地没有再多记一笔。
     let texts = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)
@@ -658,9 +718,18 @@ async fn an_executor_changed_while_the_lead_was_replanning_survives_the_landing(
     .await;
     replan.await.unwrap().unwrap();
     h.settle().await;
-    assert_eq!(h.step(&task.id, "写测试").agent_id.as_deref(), Some(CODEX), "新方案写了别的，以新方案为准");
+    assert_eq!(
+        h.step(&task.id, "写测试").agent_id.as_deref(),
+        Some(CODEX),
+        "新方案写了别的，以新方案为准"
+    );
     let events = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
-    assert_eq!(events.len(), 4, "{:?}", events.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        events.len(),
+        4,
+        "{:?}",
+        events.iter().map(|e| e.text.clone()).collect::<Vec<_>>()
+    );
     assert_eq!(
         events[3].text,
         format!(
@@ -765,7 +834,8 @@ async fn the_side_panel_data_carries_the_executor_mode() {
     // 主会话（分派者那条）的结论同样带着执行者方式。
     let lead_key = h.dispatcher_send(1).pending_key.clone().unwrap();
     assert_eq!(
-        h.svc.lead_task_for_session(&lead_key)
+        h.svc
+            .lead_task_for_session(&lead_key)
             .unwrap()
             .unwrap()
             .executor_mode,
@@ -778,7 +848,8 @@ async fn the_side_panel_data_carries_the_executor_mode() {
     h.create_gated(Tier::FullAuto).await;
     let unified_key = h.dispatcher_key(next_call).await;
     assert_eq!(
-        h.svc.lead_task_for_session(&unified_key)
+        h.svc
+            .lead_task_for_session(&unified_key)
             .unwrap()
             .unwrap()
             .executor_mode,
@@ -797,15 +868,22 @@ async fn stopping_the_plan_turn_is_final_until_the_person_retries() {
     // 人点了停止：那一轮被中止，不是引擎要求的中止。
     h.push(
         &key,
-        vec![text_event("写到一半的方案"), TapEvent::TurnComplete {
-            end: TurnEnd::Aborted,
-        }],
+        vec![
+            text_event("写到一半的方案"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Aborted,
+            },
+        ],
     );
     h.settle().await;
     assert_eq!(h.dispatcher_calls(), 1, "点一次就停：引擎不再自己重来");
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
     assert!(h.steps(&task.id).is_empty());
-    assert!(h.has_event("你点了停止，这次没有拿到方案，任务需要你处理"), "{}", h.texts().join(" | "));
+    assert!(
+        h.has_event("你点了停止，这次没有拿到方案，任务需要你处理"),
+        "{}",
+        h.texts().join(" | ")
+    );
     assert!(h.has_event("可以重试、调整方案或取消任务"));
     assert!(!h.has_event("正在重试"), "不再写「正在重试」");
     assert_eq!(h.svc.attention_count().unwrap(), 1);
@@ -816,13 +894,20 @@ async fn stopping_the_plan_turn_is_final_until_the_person_retries() {
     let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
     h.dispatcher_reply(
         2,
-        &plan(&[("s1", "干活", PROJECT_A, &[]), ("s2", "写测试", PROJECT_A, &["s1"])]),
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
     )
     .await;
     let retried = retry.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.dispatcher_calls(), 2);
-    assert_eq!(retried.status, TaskStatus::Confirming, "这个任务没勾自动执行：方案出来等人确认");
+    assert_eq!(
+        retried.status,
+        TaskStatus::Confirming,
+        "这个任务没勾自动执行：方案出来等人确认"
+    );
     assert_eq!(h.steps(&task.id).len(), 2);
     assert!(h.has_kind("plan_retry_requested"));
     assert_eq!(h.svc.attention_count().unwrap(), 0);
@@ -836,21 +921,46 @@ async fn retrying_a_plan_refuses_tasks_that_do_not_qualify() {
     let h = Harness::new();
     let task = h.create_gated(Tier::FullAuto).await;
     let key = h.dispatcher_key(1).await;
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     h.settle().await;
 
     // 已经有方案的任务不走重试（用重新分派）。
     let planned = gated_per_step(&h).await;
-    assert!(h.svc.retry_plan(&planned.id).await.unwrap_err().contains("已经有方案"));
-    assert!(h.svc.retry_plan(&planned.id).await.unwrap_err().contains("重新分派"));
+    assert!(h
+        .svc
+        .retry_plan(&planned.id)
+        .await
+        .unwrap_err()
+        .contains("已经有方案"));
+    assert!(h
+        .svc
+        .retry_plan(&planned.id)
+        .await
+        .unwrap_err()
+        .contains("重新分派"));
 
     // 正在出方案的不用重试。
     let busy = h.create(Tier::FullAuto).await;
-    assert!(h.svc.retry_plan(&busy.id).await.unwrap_err().contains("正在出方案"));
+    assert!(h
+        .svc
+        .retry_plan(&busy.id)
+        .await
+        .unwrap_err()
+        .contains("正在出方案"));
 
     // 已取消的不能重试。
     h.svc.cancel_task(&task.id).await.unwrap();
-    assert!(h.svc.retry_plan(&task.id).await.unwrap_err().contains("已取消"));
+    assert!(h
+        .svc
+        .retry_plan(&task.id)
+        .await
+        .unwrap_err()
+        .contains("已取消"));
     assert!(h.svc.retry_plan("no-such-task").await.is_err());
 }
 
@@ -863,7 +973,12 @@ async fn an_abort_the_engine_asked_for_is_not_read_as_the_person_stopping() {
     let key = h.dispatcher_key(1).await;
     // 引擎这边先记下「是我要求中止的」。
     h.svc.mark_abort_requested(&key);
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     // 没当成人的停止：按「这一轮没拿到方案」走原有的重试（引擎在等第二次回话，这时不能 settle）。
     until(|| h.dispatcher_calls() >= 2).await;
     assert_eq!(h.dispatcher_calls(), 2, "引擎要求的中止照旧重试");
@@ -895,7 +1010,11 @@ async fn after_a_timeout_the_stale_plan_turn_stays_off_the_gui_until_it_ends() {
     h.settle().await;
     assert_eq!(h.dispatcher_calls(), 1, "超时不再重试：那一轮还在跑");
     assert!(h.has_event("等待分派者回应超时，任务需要处理"));
-    assert!(h.has_event("出方案超过 600 秒还没拿到可执行的方案"), "{}", h.texts().join(" | "));
+    assert!(
+        h.has_event("出方案超过 600 秒还没拿到可执行的方案"),
+        "{}",
+        h.texts().join(" | ")
+    );
     assert!(h.has_event("可以重试、调整方案或取消任务"));
 
     // 那一轮还在跑：界面上照「出方案轮次」对待——文字拦下，思考与工具照发。
@@ -930,7 +1049,10 @@ async fn after_a_timeout_the_stale_plan_turn_stays_off_the_gui_until_it_ends() {
     assert_eq!(h.svc.plan_turn_title(&key), None);
     h.tick().await;
     h.settle().await;
-    assert!(!h.has_kind("talk_failed"), "超时那一轮的结束不算人的那一轮收场");
+    assert!(
+        !h.has_kind("talk_failed"),
+        "超时那一轮的结束不算人的那一轮收场"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -948,7 +1070,10 @@ async fn retrying_after_a_timeout_stops_the_stale_turn_first() {
     h.clock.advance_secs(600);
     until(|| h.task(&task.id).status == TaskStatus::Attention).await;
     h.settle().await;
-    assert!(h.launcher.aborts().is_empty(), "人没有点重试：引擎不碰那一轮");
+    assert!(
+        h.launcher.aborts().is_empty(),
+        "人没有点重试：引擎不碰那一轮"
+    );
 
     let me = h.svc.clone();
     let task_id = task.id.clone();
@@ -956,16 +1081,28 @@ async fn retrying_after_a_timeout_stops_the_stale_turn_first() {
     until(|| h.launcher.aborts() == vec![key.clone()]).await;
     h.wait_event("先把它停下").await;
     // 上一轮收场（被中止）之后，新一轮才发得出去。
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     retry.await.unwrap().unwrap();
     h.settle().await;
-    assert_eq!(h.launcher.aborts(), vec![key.clone()], "上一轮被停下，只停这一回");
+    assert_eq!(
+        h.launcher.aborts(),
+        vec![key.clone()],
+        "上一轮被停下，只停这一回"
+    );
     assert_eq!(h.steps(&task.id).len(), 1, "新的一轮出了方案");
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("你点了停止") && !texts.contains("被引擎中止"), "{texts}");
+    assert!(
+        !texts.contains("你点了停止") && !texts.contains("被引擎中止"),
+        "{texts}"
+    );
 }
 
 /// 时间往前走 `ms` 毫秒：先让引擎把手上的事做完（它可能正要登记一个「等到几点」），再拨时钟，再让它把
@@ -1013,21 +1150,38 @@ async fn a_stale_turn_that_never_settles_means_no_new_turn_and_the_task_goes_bac
         h.texts().join(" | ")
     );
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("你点了停止") && !texts.contains("正在重试"), "{texts}");
+    assert!(
+        !texts.contains("你点了停止") && !texts.contains("正在重试"),
+        "{texts}"
+    );
     assert_eq!(h.svc.attention_count().unwrap(), 1);
 
     // 那一轮后来收场了（比如人在会话里点了停止）：记录撤掉，人再点一次重试就照常出方案。
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
-    assert_eq!(h.svc.waiting_ask(&task.id), None, "没人等的记录不留在引擎里");
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    assert_eq!(
+        h.svc.waiting_ask(&task.id),
+        None,
+        "没人等的记录不留在引擎里"
+    );
     let me = h.svc.clone();
     let task_id = task.id.clone();
     let retry = tokio::spawn(async move { me.retry_plan(&task_id).await });
-    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
     retry.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.steps(&task.id).len(), 1);
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
-    assert_eq!(h.launcher.aborts().len(), 1, "上一轮早已收场：这一次不用再停什么");
+    assert_eq!(
+        h.launcher.aborts().len(),
+        1,
+        "上一轮早已收场：这一次不用再停什么"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -1065,20 +1219,27 @@ async fn retrying_never_stops_a_turn_the_person_is_having_with_the_lead() {
     until(|| h.task(&task.id).status == TaskStatus::Dispatching).await;
     let_the_engine_catch_up().await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
-    assert!(h.launcher.aborts().is_empty(), "人正在和主智能体说话：重试不停人这一轮");
+    assert!(
+        h.launcher.aborts().is_empty(),
+        "人正在和主智能体说话：重试不停人这一轮"
+    );
     assert_eq!(h.dispatcher_calls(), 1, "新的出方案排在人这一轮后面");
     assert!(!retry.is_finished());
 
     // 人这一轮答完了：新的出方案这才发出去。
     h.push(lead, vec![text_event("好的，我知道了"), complete_event()]);
-    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
     retry.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.steps(&task.id).len(), 1, "新的出方案照常进行");
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
     assert!(h.launcher.aborts().is_empty(), "自始至终没停过任何一轮");
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("先把它停下") && !texts.contains("你点了停止"), "{texts}");
+    assert!(
+        !texts.contains("先把它停下") && !texts.contains("你点了停止"),
+        "{texts}"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -1095,7 +1256,11 @@ async fn a_turn_that_launches_only_after_the_deadline_is_kept_off_the_gui_until_
     let_the_engine_catch_up().await;
     // 时限到了，发起还没返回：不把它一撤了之，再等一小会儿。
     time_passes(&h, 600_000).await;
-    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching, "宽限期内还没放弃这一轮");
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Dispatching,
+        "宽限期内还没放弃这一轮"
+    );
     time_passes(&h, 10_000).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
 
@@ -1105,7 +1270,11 @@ async fn a_turn_that_launches_only_after_the_deadline_is_kept_off_the_gui_until_
     until(|| h.task(&task.id).status == TaskStatus::Attention).await;
     h.settle().await;
     assert!(h.has_event("等待分派者回应超时，任务需要处理"));
-    assert_eq!(h.svc.waiting_ask(&task.id), Some((1, true)), "等回音的记录留着（已超时）");
+    assert_eq!(
+        h.svc.waiting_ask(&task.id),
+        Some((1, true)),
+        "等回音的记录留着（已超时）"
+    );
     assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::PlanVisible);
 
     // 它余下的文字不发给界面（经接入层的事件门）；收场之后会话回到普通对话、记录撤掉。
@@ -1137,14 +1306,21 @@ async fn a_turn_that_launches_only_after_the_deadline_is_kept_off_the_gui_until_
             vec!["turn_complete"],
             "回合结束照发"
         );
-        assert_eq!(types(gate(&[text("后来的对话")], &key)), vec!["text_delta"], "收场之后文字照发");
+        assert_eq!(
+            types(gate(&[text("后来的对话")], &key)),
+            vec!["text_delta"],
+            "收场之后文字照发"
+        );
     }
     assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::NotEngine);
     assert_eq!(h.svc.waiting_ask(&task.id), None);
     h.tick().await;
     h.settle().await;
     assert!(h.steps(&task.id).is_empty(), "迟到的文字不会被当成方案");
-    assert!(!h.has_kind("talk_failed"), "超时那一轮的结束不算人的那一轮收场");
+    assert!(
+        !h.has_kind("talk_failed"),
+        "超时那一轮的结束不算人的那一轮收场"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -1158,7 +1334,8 @@ async fn a_launch_that_fails_inside_the_grace_leaves_the_session_untouched() {
     time_passes(&h, 600_000).await;
     let key = h.launcher.key_of_send(1).expect("发起时用的键");
     h.launcher.release_send(1, Err("引擎起不来".to_string()));
-    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
     h.settle().await;
     assert_eq!(h.steps(&task.id).len(), 1, "第 2 次照常出方案");
     assert!(h.has_event("无法联系分派者：引擎起不来"));
@@ -1218,18 +1395,23 @@ async fn retrying_after_a_timeout_is_not_undone_by_the_stale_turns_late_end() {
     assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
     // ……可它的收场还没到。这段时间里新一轮不许发出去（引擎一个会话同一时刻只跑一轮）。
     let_the_engine_catch_up().await;
-    assert_eq!(
-        h.dispatcher_calls(),
-        1,
-        "上一轮还没收场，新一轮不该发出去",
-    );
+    assert_eq!(h.dispatcher_calls(), 1, "上一轮还没收场，新一轮不该发出去",);
     // 界面上照旧按「出方案超时」对待这个会话：它余下的文字不会以普通回答的样子流进会话。
-    assert_eq!(h.svc.plan_turn_title(&key), Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）"));
+    assert_eq!(
+        h.svc.plan_turn_title(&key),
+        Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
+    );
 
     // 上一轮迟到的收场（被中止）这时才到。
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     // 新一轮这才发出去；分派者照常给出方案。
-    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
     let retried = retry.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.dispatcher_calls(), 2);
@@ -1239,16 +1421,32 @@ async fn retrying_after_a_timeout_is_not_undone_by_the_stale_turns_late_end() {
     assert_eq!(retried.status, TaskStatus::Active);
     assert_eq!(h.svc.attention_count().unwrap(), 0);
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("你点了停止"), "人点的是重试，不是停止：{texts}");
-    assert!(!texts.contains("被引擎中止"), "迟到的收场不写成一次失败：{texts}");
+    assert!(
+        !texts.contains("你点了停止"),
+        "人点的是重试，不是停止：{texts}"
+    );
+    assert!(
+        !texts.contains("被引擎中止"),
+        "迟到的收场不写成一次失败：{texts}"
+    );
     // 时间线上「没拿到方案」只有最初超时的那一次；重试之后没有再添一笔。
     assert_eq!(
-        h.texts().iter().filter(|text| text.contains("没有拿到可执行的方案")).count(),
+        h.texts()
+            .iter()
+            .filter(|text| text.contains("没有拿到可执行的方案"))
+            .count(),
         1,
         "{texts}"
     );
-    assert!(h.has_event("先把它停下"), "引擎替人停了一轮，时间线上要让人知道：{texts}");
-    assert_eq!(h.svc.engine_turn_view(&key), EngineTurnView::NotEngine, "新一轮答完，会话回到普通对话");
+    assert!(
+        h.has_event("先把它停下"),
+        "引擎替人停了一轮，时间线上要让人知道：{texts}"
+    );
+    assert_eq!(
+        h.svc.engine_turn_view(&key),
+        EngineTurnView::NotEngine,
+        "新一轮答完，会话回到普通对话"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -1284,21 +1482,45 @@ async fn two_retries_at_once_only_let_one_through() {
         "等回音的记录还是最初那一轮的（已经超时），输了的那个没往里放东西"
     );
     // 输了的那个已经带着一句话回去了；赢了的那个还在等上一轮收场（谁赢不一定）。
-    let (winner, loser) = if first.is_finished() { (second, first) } else { (first, second) };
+    let (winner, loser) = if first.is_finished() {
+        (second, first)
+    } else {
+        (first, second)
+    };
     assert!(!winner.is_finished(), "赢了的那个在等上一轮收场");
     let refused = loser.await.unwrap().unwrap_err();
-    assert!(refused.contains("正在出方案"), "输了的那个说清楚为什么没动：{refused}");
+    assert!(
+        refused.contains("正在出方案"),
+        "输了的那个说清楚为什么没动：{refused}"
+    );
     assert_eq!(
-        h.kinds().iter().filter(|kind| *kind == "plan_retry_requested").count(),
+        h.kinds()
+            .iter()
+            .filter(|kind| *kind == "plan_retry_requested")
+            .count(),
         1,
         "只记一次重试",
     );
 
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     assert_eq!(h.dispatcher_key(2).await, key, "接着同一条会话问");
-    assert_eq!(h.svc.waiting_ask(&task.id), Some((2, false)), "等回音的记录里只有赢家那一次的号");
-    assert_eq!(h.svc.asks_ever(), 2, "引擎一共发过两个号：最初那一轮 + 赢家的新一轮");
-    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])])).await;
+    assert_eq!(
+        h.svc.waiting_ask(&task.id),
+        Some((2, false)),
+        "等回音的记录里只有赢家那一次的号"
+    );
+    assert_eq!(
+        h.svc.asks_ever(),
+        2,
+        "引擎一共发过两个号：最初那一轮 + 赢家的新一轮"
+    );
+    h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
     let won = winner.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.svc.waiting_ask(&task.id), None, "答完了，记录撤掉");
@@ -1307,7 +1529,10 @@ async fn two_retries_at_once_only_let_one_through() {
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
     assert_eq!(h.dispatcher_calls(), 2, "只发出一轮新的");
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("你点了停止") && !texts.contains("被引擎中止"), "{texts}");
+    assert!(
+        !texts.contains("你点了停止") && !texts.contains("被引擎中止"),
+        "{texts}"
+    );
 }
 
 /// 超时之后人在卡上点「调整方案」（走重新分派）：和重试同样对待——先停上一轮，等它收场，再问。迟到的
@@ -1330,15 +1555,24 @@ async fn adjusting_the_plan_after_a_timeout_waits_for_the_stale_turn_too() {
     assert_eq!(h.dispatcher_calls(), 1, "上一轮没收场，这次调整不发出去");
     assert!(h.has_kind("replan_requested"));
 
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     assert_eq!(h.dispatcher_key(2).await, key);
-    h.dispatcher_reply(2, &plan(&[("s1", "写测试", PROJECT_A, &[])])).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "写测试", PROJECT_A, &[])]))
+        .await;
     replan.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.steps(&task.id).len(), 1, "按调整后的要求出了方案");
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("你点了停止") && !texts.contains("方案没有改动"), "{texts}");
+    assert!(
+        !texts.contains("你点了停止") && !texts.contains("方案没有改动"),
+        "{texts}"
+    );
 }
 
 /// 安排下一批时超时了（时间线上写着「可以再安排一次」）：再安排同样先停上一轮、等它收场，迟到的收场
@@ -1350,9 +1584,13 @@ async fn arranging_the_next_batch_again_after_a_timeout_waits_for_the_stale_turn
     // 主智能体那条会话的键（`key` 是执行者的）。
     let lead = h.dispatcher_key(1).await;
     // 做完这一步，任务走完。
-    h.push(&key, vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &key,
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
     h.tick_now().await;
-    h.dispatcher_reply(2, r#"{"verdict": "done", "note": "做完了"}"#).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done", "note": "做完了"}"#)
+        .await;
     until(|| h.task(&task.id).status == TaskStatus::Done).await;
 
     // 安排下一批：出方案超时，这一批撤掉。
@@ -1373,14 +1611,27 @@ async fn arranging_the_next_batch_again_after_a_timeout_waits_for_the_stale_turn
     let batch = tokio::spawn(async move { me.add_batch(&task_id, "再写个文档").await });
     until(|| h.launcher.aborts() == vec![lead.clone()]).await;
     let_the_engine_catch_up().await;
-    assert_eq!(h.dispatcher_calls(), 3, "上一轮没收场，这一批的方案不发出去");
-    h.push(&lead, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
-    h.dispatcher_reply(4, &plan(&[("s3", "写文档", PROJECT_A, &[])])).await;
+    assert_eq!(
+        h.dispatcher_calls(),
+        3,
+        "上一轮没收场，这一批的方案不发出去"
+    );
+    h.push(
+        &lead,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.dispatcher_reply(4, &plan(&[("s3", "写文档", PROJECT_A, &[])]))
+        .await;
     batch.await.unwrap().unwrap();
     h.settle().await;
     assert_eq!(h.steps(&task.id).len(), 2, "第二批安排上了");
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("你点了停止") && !texts.contains("没有安排成功。你"), "{texts}");
+    assert!(
+        !texts.contains("你点了停止") && !texts.contains("没有安排成功。你"),
+        "{texts}"
+    );
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
@@ -1392,7 +1643,10 @@ async fn a_review_asked_while_an_earlier_ask_is_still_running_waits_for_it_and_n
     let task = h.create(Tier::FullAuto).await;
     h.dispatch_plan(
         &task.id,
-        &plan(&[("s1", "干活", PROJECT_A, &[]), ("s2", "写测试", PROJECT_A, &[])]),
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &[]),
+        ]),
     )
     .await;
     h.tick().await;
@@ -1402,7 +1656,10 @@ async fn a_review_asked_while_an_earlier_ask_is_still_running_waits_for_it_and_n
     let k2 = h.step_key(&s2).await;
 
     // 「干活」做完：请分派者复核（第 2 次问它）。
-    h.push(&k1, vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &k1,
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
     h.tick_now().await;
     let review = h.dispatcher_key(2).await;
     h.push(&review, vec![TapEvent::Thinking]);
@@ -1413,12 +1670,29 @@ async fn a_review_asked_while_an_earlier_ask_is_still_running_waits_for_it_and_n
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
 
     // 「写测试」这时也做完：它的复核要问主智能体，可上一轮还在跑——不发、只等，也不替人停它。
-    h.push(&k2, vec![text_event("测试写完了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &k2,
+        vec![
+            text_event("测试写完了\nSTEP_RESULT: done"),
+            complete_event(),
+        ],
+    );
     h.tick_now().await;
     let_the_engine_catch_up().await;
-    assert_eq!(h.dispatcher_calls(), 2, "上一轮没收场，这一步的复核不发出去");
-    assert!(h.launcher.aborts().is_empty(), "引擎自己从不中止分派者的回合");
-    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Running, "复核没出来之前这一步不收场");
+    assert_eq!(
+        h.dispatcher_calls(),
+        2,
+        "上一轮没收场，这一步的复核不发出去"
+    );
+    assert!(
+        h.launcher.aborts().is_empty(),
+        "引擎自己从不中止分派者的回合"
+    );
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Running,
+        "复核没出来之前这一步不收场"
+    );
 
     // 上一轮这时收场，带着给「干活」的迟到的结论——不许当成「写测试」的复核结论。
     h.push(
@@ -1433,13 +1707,25 @@ async fn a_review_asked_while_an_earlier_ask_is_still_running_waits_for_it_and_n
         h.dispatcher_prompts()[2].contains("写测试"),
         "这一次问的是「写测试」的复核",
     );
-    h.dispatcher_reply(3, r#"{"verdict": "done", "note": "测试写得不错"}"#).await;
+    h.dispatcher_reply(3, r#"{"verdict": "done", "note": "测试写得不错"}"#)
+        .await;
     h.settle().await;
-    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Completed, "按写给测试的那条结论收场");
-    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed, "迟到的结论改不了已经收场的那一步");
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Completed,
+        "按写给测试的那条结论收场"
+    );
+    assert_eq!(
+        h.step(&task.id, "干活").status,
+        StepStatus::Completed,
+        "迟到的结论改不了已经收场的那一步"
+    );
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
     let texts = h.texts().join(" | ");
-    assert!(!texts.contains("给干活这一步的"), "迟到的结论谁也不采纳：{texts}");
+    assert!(
+        !texts.contains("给干活这一步的"),
+        "迟到的结论谁也不采纳：{texts}"
+    );
 }
 
 /// 引擎自己再问的时候上一轮一直不收场：最多等这一问自己的时间，过了照「复核没完成」收场（按执行者
@@ -1450,7 +1736,10 @@ async fn a_review_waits_no_longer_than_its_own_time_for_the_stale_turn() {
     let task = h.create(Tier::FullAuto).await;
     h.dispatch_plan(
         &task.id,
-        &plan(&[("s1", "干活", PROJECT_A, &[]), ("s2", "写测试", PROJECT_A, &[])]),
+        &plan(&[
+            ("s1", "干活", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &[]),
+        ]),
     )
     .await;
     h.tick().await;
@@ -1458,7 +1747,10 @@ async fn a_review_waits_no_longer_than_its_own_time_for_the_stale_turn() {
     let k1 = h.step_key(&s1).await;
     let s2 = h.step(&task.id, "写测试");
     let k2 = h.step_key(&s2).await;
-    h.push(&k1, vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &k1,
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
     h.tick_now().await;
     let review = h.dispatcher_key(2).await;
     h.push(&review, vec![TapEvent::Thinking]);
@@ -1467,15 +1759,29 @@ async fn a_review_waits_no_longer_than_its_own_time_for_the_stale_turn() {
     h.settle().await;
 
     // 第二步做完，它的复核排在后面等上一轮；上一轮一直不收场。
-    h.push(&k2, vec![text_event("测试写完了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &k2,
+        vec![
+            text_event("测试写完了\nSTEP_RESULT: done"),
+            complete_event(),
+        ],
+    );
     h.tick_now().await;
     let_the_engine_catch_up().await;
     assert_eq!(h.dispatcher_calls(), 2);
     time_passes(&h, 601_000).await;
     h.settle().await;
-    assert_eq!(h.dispatcher_calls(), 2, "上一轮始终没收场：这一问没有发出去");
+    assert_eq!(
+        h.dispatcher_calls(),
+        2,
+        "上一轮始终没收场：这一问没有发出去"
+    );
     assert!(h.launcher.aborts().is_empty(), "引擎不替人停它");
-    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Completed, "复核没完成，按执行者自己的结论收场");
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Completed,
+        "复核没完成，按执行者自己的结论收场"
+    );
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
     assert!(
         h.has_event("分派者复核没有完成（分派者上一轮还没停下来，这一轮没有发出去）"),
@@ -1491,7 +1797,11 @@ async fn a_retry_between_attempts_says_which_try_it_is() {
     let h = Harness::new();
     let task = h.create(Tier::FullAuto).await;
     h.dispatcher_reply(1, "这不是方案").await;
-    assert!(h.has_event("第 1 次没有拿到可执行的方案"), "{}", h.texts().join(" | "));
+    assert!(
+        h.has_event("第 1 次没有拿到可执行的方案"),
+        "{}",
+        h.texts().join(" | ")
+    );
     assert!(h.has_event("，正在重试（第 1 / 3 次）"));
     assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
     h.dispatcher_reply(2, &plan(&[("s1", "干活", PROJECT_A, &[])]))
@@ -1507,7 +1817,10 @@ async fn stopping_a_replan_or_a_batch_leaves_the_plan_untouched() {
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
     let replan = spawn_replan(&h, &task.id, "改一下");
     h.dispatcher_end(2, "", TurnEnd::Aborted).await;
-    assert!(replan.await.unwrap().unwrap_err().contains("被中止"), "和以前「这一轮没正常结束（被中止）」一字不差");
+    assert!(
+        replan.await.unwrap().unwrap_err().contains("被中止"),
+        "和以前「这一轮没正常结束（被中止）」一字不差"
+    );
     assert_eq!(h.dispatcher_calls(), 2, "不重试（1 次出方案 + 1 次调整）");
     assert!(h.has_event("你点了停止，方案没有改动"));
     assert_eq!(h.steps(&task.id).len(), 1);
@@ -1530,7 +1843,11 @@ async fn stopping_a_replan_or_a_batch_leaves_the_plan_untouched() {
     assert!(h.has_event("你点了停止，第 2 批没有安排成功"));
     assert_eq!(h.steps(&task.id).len(), 1, "这一批没有留下步骤");
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
-    assert_eq!(h.dispatcher_calls(), 4, "出方案、调整、复核、安排：人每停一次，引擎都不重来");
+    assert_eq!(
+        h.dispatcher_calls(),
+        4,
+        "出方案、调整、复核、安排：人每停一次，引擎都不重来"
+    );
 }
 
 // ── 时间线上怎么写 ───────────────────────────────────────────────────────
@@ -1607,11 +1924,17 @@ async fn the_events_gate_keeps_a_timed_out_plan_turns_text_off_the_gui_until_it_
         kinds(&gate(&[text("迟到的文字"), thinking.clone()], &key)),
         vec!["phase_divider", "thinking"]
     );
-    assert_eq!(kinds(&gate(&[text("又一段迟到的文字")], &key)), Vec::<&str>::new());
+    assert_eq!(
+        kinds(&gate(&[text("又一段迟到的文字")], &key)),
+        Vec::<&str>::new()
+    );
 
     // 那一轮结束：回合结束照发；之后会话回到普通对话，文字照发。
     assert_eq!(kinds(&gate(&[complete], &key)), vec!["turn_complete"]);
-    assert_eq!(kinds(&gate(&[text("后来的对话")], &key)), vec!["text_delta"]);
+    assert_eq!(
+        kinds(&gate(&[text("后来的对话")], &key)),
+        vec!["text_delta"]
+    );
     assert_eq!(h.svc.plan_turn_title(&key), None);
     h.tick().await;
     h.settle().await;
@@ -1629,7 +1952,10 @@ fn upgrading_the_archive_from_v6_keeps_tasks_and_reads_old_ones_as_unified() {
     use crate::command_center::store::Store;
     let (store, path, _dir) = temp_db();
     store
-        .insert_task(&sample_task("t-old", TaskStatus::Active), &TaskContext::default())
+        .insert_task(
+            &sample_task("t-old", TaskStatus::Active),
+            &TaskContext::default(),
+        )
         .unwrap();
     let mut later = sample_task("t-later", TaskStatus::Attention);
     later.executor_mode = ExecutorMode::PerStep;
@@ -1670,7 +1996,11 @@ fn upgrading_the_archive_from_v6_keeps_tasks_and_reads_old_ones_as_unified() {
         .into_iter()
         .map(|task| task.id)
         .collect();
-    assert_eq!(names, vec!["t-later", "t-old"], "按创建先后倒着列，一个不丢");
+    assert_eq!(
+        names,
+        vec!["t-later", "t-old"],
+        "按创建先后倒着列，一个不丢"
+    );
     for id in ["t-old", "t-later"] {
         assert_eq!(
             upgraded.get_task(id).unwrap().executor_mode,

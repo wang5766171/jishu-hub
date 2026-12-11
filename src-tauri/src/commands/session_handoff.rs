@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 use crate::agent::{AgentRegistry, SessionRecordLocation};
-use crate::AppState;
 use crate::session::Message;
 use crate::session_handoff::{
-    self, HandoffContext, HandoffSession, SegmentMessages, service, store::db_path,
+    self, service, store::db_path, HandoffContext, HandoffSession, SegmentMessages,
 };
+use crate::AppState;
 
 /// 启动时打开聚合会话库并装进进程；把同一份库、读会话的办法交给指挥台的引擎
 /// （任务的某一步换人重做要在步骤会话上切段，`command_center::handoff`）。
@@ -171,7 +171,10 @@ pub(crate) async fn session_handoff_earlier_messages(
     if wanted.is_empty() {
         return Err("没有给聚合会话的编号".to_string());
     }
-    with_handoff(app, move |context| service::earlier_messages(&context, &wanted)).await
+    with_handoff(app, move |context| {
+        service::earlier_messages(&context, &wanted)
+    })
+    .await
 }
 
 /// 目标智能体能不能切（**普通会话**那条路，需求6：装了就可以切）：没装的不给切（原因带
@@ -247,7 +250,11 @@ pub(crate) async fn session_handoff_switch(
         crate::commands::command_center::ensure_task_agent(&agents, &target_agent_id)
             .map_err(|refusal| format!("{refusal}，不能换它重做这一步"))?;
         cc_service(&app)?
-            .redo_step(&step_id, &target_agent_id, reason.as_deref().unwrap_or_default())
+            .redo_step(
+                &step_id,
+                &target_agent_id,
+                reason.as_deref().unwrap_or_default(),
+            )
             .await?;
         return with_handoff(app, move |context| service::for_step(&context, &step_id))
             .await?

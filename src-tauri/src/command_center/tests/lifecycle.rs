@@ -95,9 +95,7 @@ fn attention_titles_are_what_the_attention_count_counts_newest_first() {
         let mut task = sample_task(&format!("t{i}"), status);
         task.title = format!("标题 {i}");
         task.updated_at = updated;
-        h.store
-            .insert_task(&task, &TaskContext::default())
-            .unwrap();
+        h.store.insert_task(&task, &TaskContext::default()).unwrap();
     }
     let titles = h.svc.attention_titles().unwrap();
     assert_eq!(
@@ -1045,11 +1043,17 @@ async fn replan_rescues_a_task_whose_dispatch_failed() {
 fn assert_nothing_started(h: &Harness, task_id: &str, when: &str) {
     let steps = h.steps(task_id);
     assert!(
-        steps.iter().all(|s| s.status == StepStatus::Queued && s.lease_token.is_none()),
+        steps
+            .iter()
+            .all(|s| s.status == StepStatus::Queued && s.lease_token.is_none()),
         "{when}：有步骤被开跑了：{steps:?}"
     );
     assert!(h.executor_sends().is_empty(), "{when}：给执行者发了指令");
-    assert!(!h.has_kind("step_started"), "{when}：时间线上有「开始执行」：{}", h.texts().join(" | "));
+    assert!(
+        !h.has_kind("step_started"),
+        "{when}：时间线上有「开始执行」：{}",
+        h.texts().join(" | ")
+    );
 }
 
 /// 方案还停在「待确认方案」时，人叫分派者调整方案：任务转「分派中」只是说分派者在想，方案并没有被确认。
@@ -1096,7 +1100,9 @@ async fn a_replan_requested_while_the_plan_awaits_confirmation_never_starts_a_st
     assert_eq!(landed.status, TaskStatus::Confirming);
     assert_eq!(h.steps(&task.id).len(), 3, "{:?}", h.steps(&task.id));
     assert!(
-        h.steps(&task.id).iter().all(|s| s.status == StepStatus::Queued),
+        h.steps(&task.id)
+            .iter()
+            .all(|s| s.status == StepStatus::Queued),
         "新方案里留着旧方案被开跑过的那一步：{:?}",
         h.steps(&task.id)
     );
@@ -1139,8 +1145,16 @@ async fn a_replan_that_fails_while_the_plan_awaits_confirmation_leaves_it_awaiti
         h.dispatcher_key(n).await;
         h.dispatcher_reply(n, &bad).await;
     }
-    assert!(replan.await.unwrap().unwrap_err().contains("不在可用项目清单里"));
-    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "方案没有改动：还在等人确认");
+    assert!(replan
+        .await
+        .unwrap()
+        .unwrap_err()
+        .contains("不在可用项目清单里"));
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "方案没有改动：还在等人确认"
+    );
     assert_eq!(h.steps(&task.id), before, "原方案保持不变");
     assert!(h.has_event("连续 3 次都没能调整方案"));
     h.tick().await;
@@ -1157,7 +1171,11 @@ async fn stopping_a_replan_while_the_plan_awaits_confirmation_leaves_it_awaiting
     let replan = spawn_replan(&h, &task.id, "随便改改");
     h.dispatcher_end(2, "", TurnEnd::Aborted).await;
     assert!(replan.await.unwrap().unwrap_err().contains("被中止"));
-    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "方案没有改动：还在等人确认");
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "方案没有改动：还在等人确认"
+    );
     assert_eq!(h.steps(&task.id), before, "原方案保持不变");
     assert!(h.has_event("你点了停止，方案没有改动"));
     assert!(!h.has_event("正在重试"), "人点了停止：引擎不自己重来");
@@ -1176,8 +1194,16 @@ async fn a_replan_that_times_out_while_the_plan_awaits_confirmation_leaves_it_aw
     h.await_dispatcher(2).await;
     h.clock.advance_secs(600);
     until(|| h.task(&task.id).status != TaskStatus::Dispatching).await;
-    assert!(replan.await.unwrap().unwrap_err().contains("等待分派者回应超时"));
-    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming, "方案没有改动：还在等人确认");
+    assert!(replan
+        .await
+        .unwrap()
+        .unwrap_err()
+        .contains("等待分派者回应超时"));
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "方案没有改动：还在等人确认"
+    );
     assert_eq!(h.steps(&task.id), before, "原方案保持不变");
     assert!(h.has_event("等待分派者回应超时，方案没有改动"));
     h.tick().await;
@@ -1196,7 +1222,11 @@ async fn a_restart_while_an_unconfirmed_plan_is_being_adjusted_leaves_it_awaitin
 
     let second = first.reopen();
     second.svc.recover().await.unwrap();
-    assert_eq!(second.task(&task.id).status, TaskStatus::Confirming, "没确认过的方案不会因为重启就变成在跑");
+    assert_eq!(
+        second.task(&task.id).status,
+        TaskStatus::Confirming,
+        "没确认过的方案不会因为重启就变成在跑"
+    );
     // 启动恢复写的时间线只落库、不经事件出口（界面还没有订阅者）：读档案。
     let texts: Vec<String> = second
         .store
@@ -1206,7 +1236,9 @@ async fn a_restart_while_an_unconfirmed_plan_is_being_adjusted_leaves_it_awaitin
         .map(|e| e.text)
         .collect();
     assert!(
-        texts.iter().any(|t| t == "应用重启时这次调整方案没有完成，方案没有改动，还在等你确认"),
+        texts
+            .iter()
+            .any(|t| t == "应用重启时这次调整方案没有完成，方案没有改动，还在等你确认"),
         "{texts:?}"
     );
     second.tick().await;
@@ -1229,7 +1261,12 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
     first.settle().await;
     assert_eq!(first.step(&task.id, "写接口").status, StepStatus::Running);
     let key = first.step_key(&first.step(&task.id, "写接口")).await;
-    first.push(&key, vec![TapEvent::SessionResolved { native_id: "native-1".into() }]);
+    first.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".into(),
+        }],
+    );
     first.tick_now().await;
 
     let replan = spawn_replan(&first, &task.id, "加一步评审");
@@ -1239,7 +1276,11 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
 
     let second = first.reopen();
     second.svc.recover().await.unwrap();
-    assert_eq!(second.task(&task.id).status, TaskStatus::Active, "确认过的方案不用再确认");
+    assert_eq!(
+        second.task(&task.id).status,
+        TaskStatus::Active,
+        "确认过的方案不用再确认"
+    );
     let texts: Vec<String> = second
         .store
         .list_events(&task.id, None)
@@ -1252,6 +1293,10 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
         "确认过的方案重起之后不该再问一遍：{texts:?}"
     );
     second.tick().await;
-    assert_eq!(second.step(&task.id, "写接口").status, StepStatus::Running, "在跑的步骤自动接着跑");
+    assert_eq!(
+        second.step(&task.id, "写接口").status,
+        StepStatus::Running,
+        "在跑的步骤自动接着跑"
+    );
     assert_eq!(second.executor_sends().len(), 1);
 }

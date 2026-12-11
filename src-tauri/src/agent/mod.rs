@@ -445,8 +445,11 @@ impl AgentRegistry {
         // 健康缓存拷一份就把锁放掉（2026-12-08）：下面逐个智能体做的检查里，桥接程序那一项要起子进程问版本
         //（Node 启动平时就要大半秒，机器忙时十几秒）。原先攥着这把锁做，期间别的线程读健康缓存只能干等——
         // `plugin_list` 是同步命令、跑在主线程上，它一等整个窗口就卡住（实测进指挥台读候选时卡 3～16 秒）。
-        let health_cache: HashMap<String, AgentHealth> =
-            self.health_cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let health_cache: HashMap<String, AgentHealth> = self
+            .health_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         self.agents
             .values()
             .map(|a| {

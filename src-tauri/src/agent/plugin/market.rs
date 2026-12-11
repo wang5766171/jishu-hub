@@ -394,31 +394,62 @@ mod tests {
             generics.contains(&"session.desktop-notify") && generics.contains(&"session.outline"),
             "通用件：{generics:?}"
         );
-        for scene in ["programming", "office", "education", "video", "data", "content"] {
+        for scene in [
+            "programming",
+            "office",
+            "education",
+            "video",
+            "data",
+            "content",
+        ] {
             let entries = market_list_curated(Some(scene));
             let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
             for id in &generics {
                 assert!(ids.contains(id), "场景 {scene} 缺通用件 {id}：{ids:?}");
             }
-            assert!(!ids.contains(&"session.theme-midnight"), "主题进了场景 {scene}");
             assert!(
-                !ids.iter().any(|id| curated().iter().any(|e| e.id == *id && e.required)),
+                !ids.contains(&"session.theme-midnight"),
+                "主题进了场景 {scene}"
+            );
+            assert!(
+                !ids.iter()
+                    .any(|id| curated().iter().any(|e| e.id == *id && e.required)),
                 "必需件不该进场景筛选：{ids:?}"
             );
         }
         // 场景自己的件还在；「全部」里主题照常可装可卸。
-        assert!(market_list_curated(Some("programming")).iter().any(|e| e.id == "pi-lens"));
-        assert!(market_list_curated(Some("video")).iter().any(|e| e.id == "session.video-maker"));
-        assert!(market_list_curated(None).iter().any(|e| e.id == "session.theme-midnight"));
+        assert!(market_list_curated(Some("programming"))
+            .iter()
+            .any(|e| e.id == "pi-lens"));
+        assert!(market_list_curated(Some("video"))
+            .iter()
+            .any(|e| e.id == "session.video-maker"));
+        assert!(market_list_curated(None)
+            .iter()
+            .any(|e| e.id == "session.theme-midnight"));
     }
 
     /// 官方件标签（v0.10.1 需求5 H1）：写后诊断带泛标签「开发」——开发类项目
     /// 才对得上它；主题类不靠标签进推荐（标签只为市场搜索保留）。
     #[test]
     fn official_tags_carry_the_words_users_say() {
-        let lens = curated().iter().find(|e| e.id == "pi-lens").expect("pi-lens");
-        assert!(lens.tags.iter().any(|t| t == "开发"), "写后诊断缺「开发」：{:?}", lens.tags);
-        let notify = curated().iter().find(|e| e.id == "session.desktop-notify").expect("desktop-notify");
-        assert!(notify.tags.iter().any(|t| t == "提醒我"), "桌面通知缺「提醒我」：{:?}", notify.tags);
+        let lens = curated()
+            .iter()
+            .find(|e| e.id == "pi-lens")
+            .expect("pi-lens");
+        assert!(
+            lens.tags.iter().any(|t| t == "开发"),
+            "写后诊断缺「开发」：{:?}",
+            lens.tags
+        );
+        let notify = curated()
+            .iter()
+            .find(|e| e.id == "session.desktop-notify")
+            .expect("desktop-notify");
+        assert!(
+            notify.tags.iter().any(|t| t == "提醒我"),
+            "桌面通知缺「提醒我」：{:?}",
+            notify.tags
+        );
     }
 }

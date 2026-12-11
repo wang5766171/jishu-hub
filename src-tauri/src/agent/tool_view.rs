@@ -438,7 +438,12 @@ mod tests {
                 json!({"command": "echo 1\necho 2\necho 3\necho 4"}),
                 None,
             ),
-            tool("b", "read", json!({"path": "src/main.rs", "line": 12}), None),
+            tool(
+                "b",
+                "read",
+                json!({"path": "src/main.rs", "line": 12}),
+                None,
+            ),
             tool("c", "mcp__x__y", json!({}), None),
             tool(
                 "d",
@@ -472,7 +477,11 @@ mod tests {
         assert_eq!(read.locations[0].path, "src/main.rs");
         assert_eq!(read.locations[0].line, Some(12));
         assert_eq!(kind_of(2).unwrap().kind, ToolViewKind::Other);
-        assert_eq!(kind_of(3).unwrap().kind, ToolViewKind::Think, "已经带了的不动");
+        assert_eq!(
+            kind_of(3).unwrap().kind,
+            ToolViewKind::Think,
+            "已经带了的不动"
+        );
 
         let wire = serde_json::to_value(&messages[0]).unwrap();
         assert_eq!(wire["content"][0]["view"]["kind"], "shell_exec");

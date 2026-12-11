@@ -765,29 +765,59 @@ mod tests {
         assert!(cli.json, "--json 是全局参数，子命令后面也认");
         match cli.command {
             Commands::Project {
-                action: ProjectAction::Tags { action: Some(ProjectTagsAction::Add { tags, project }), .. },
+                action:
+                    ProjectAction::Tags {
+                        action: Some(ProjectTagsAction::Add { tags, project }),
+                        ..
+                    },
             } => {
                 assert_eq!(tags, ["rust", "记账工具"]);
-                assert_eq!(project.as_deref(), Some(r"C:\work\my project"), "带空格的路径不被拆开");
+                assert_eq!(
+                    project.as_deref(),
+                    Some(r"C:\work\my project"),
+                    "带空格的路径不被拆开"
+                );
             }
             other => panic!("{other:?}"),
         }
         // 只看标签：不带 add；--project 缺省为当前目录。
-        match Cli::try_parse_from(["jishu-cli", "project", "tags", "--json"]).unwrap().command {
-            Commands::Project { action: ProjectAction::Tags { action: None, project } } => {
+        match Cli::try_parse_from(["jishu-cli", "project", "tags", "--json"])
+            .unwrap()
+            .command
+        {
+            Commands::Project {
+                action:
+                    ProjectAction::Tags {
+                        action: None,
+                        project,
+                    },
+            } => {
                 assert!(project.is_none());
             }
             other => panic!("{other:?}"),
         }
         // 检索：1–5 个关键词、--source、--limit。
         match Cli::try_parse_from([
-            "jishu-cli", "equip", "search", "rust", "tauri", "--source", "skillhub", "--limit", "12",
+            "jishu-cli",
+            "equip",
+            "search",
+            "rust",
+            "tauri",
+            "--source",
+            "skillhub",
+            "--limit",
+            "12",
         ])
         .unwrap()
         .command
         {
             Commands::Equip {
-                action: EquipAction::Search { keywords, source, limit },
+                action:
+                    EquipAction::Search {
+                        keywords,
+                        source,
+                        limit,
+                    },
             } => {
                 assert_eq!(keywords, ["rust", "tauri"]);
                 assert_eq!(source, "skillhub");
@@ -797,8 +827,17 @@ mod tests {
         }
         // 不带关键词、超过 5 个关键词：命令行层面就拒。
         assert!(Cli::try_parse_from(["jishu-cli", "equip", "search"]).is_err());
-        assert!(
-            Cli::try_parse_from(["jishu-cli", "equip", "search", "a1", "a2", "a3", "a4", "a5", "a6"]).is_err()
-        );
+        assert!(Cli::try_parse_from([
+            "jishu-cli",
+            "equip",
+            "search",
+            "a1",
+            "a2",
+            "a3",
+            "a4",
+            "a5",
+            "a6"
+        ])
+        .is_err());
     }
 }

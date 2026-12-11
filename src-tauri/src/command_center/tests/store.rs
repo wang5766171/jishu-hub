@@ -259,7 +259,10 @@ fn list_tasks_with_status_gives_whole_rows_newest_updated_first() {
         store.task_ids_with_status(TaskStatus::Attention).unwrap(),
         "和角标点进去的顺序一致"
     );
-    assert!(store.list_tasks_with_status(TaskStatus::Cancelled).unwrap().is_empty());
+    assert!(store
+        .list_tasks_with_status(TaskStatus::Cancelled)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -829,11 +832,14 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
 #[test]
 fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
     let (store, path, _dir) = temp_db();
-    let note = |task: &str, kind: &str| {
-        NewEvent::new(task, None, kind, kind.into(), None, now())
-    };
+    let note = |task: &str, kind: &str| NewEvent::new(task, None, kind, kind.into(), None, now());
     for (id, status, timeline, has_plan) in [
-        ("t-waiting", TaskStatus::Confirming, vec!["plan_awaiting_confirmation"], true),
+        (
+            "t-waiting",
+            TaskStatus::Confirming,
+            vec!["plan_awaiting_confirmation"],
+            true,
+        ),
         (
             "t-adjusting-unconfirmed",
             TaskStatus::Dispatching,
@@ -843,7 +849,11 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
         (
             "t-adjusting-confirmed",
             TaskStatus::Dispatching,
-            vec!["plan_awaiting_confirmation", "plan_confirmed", "replan_requested"],
+            vec![
+                "plan_awaiting_confirmation",
+                "plan_confirmed",
+                "replan_requested",
+            ],
             true,
         ),
         (
@@ -853,9 +863,24 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
             true,
         ),
         ("t-auto", TaskStatus::Active, vec!["plan_adopted"], true),
-        ("t-no-plan", TaskStatus::Dispatching, vec!["task_created"], false),
-        ("t-cancelled-waiting", TaskStatus::Cancelled, vec!["plan_awaiting_confirmation"], true),
-        ("t-done", TaskStatus::Done, vec!["plan_awaiting_confirmation", "plan_confirmed"], true),
+        (
+            "t-no-plan",
+            TaskStatus::Dispatching,
+            vec!["task_created"],
+            false,
+        ),
+        (
+            "t-cancelled-waiting",
+            TaskStatus::Cancelled,
+            vec!["plan_awaiting_confirmation"],
+            true,
+        ),
+        (
+            "t-done",
+            TaskStatus::Done,
+            vec!["plan_awaiting_confirmation", "plan_confirmed"],
+            true,
+        ),
     ] {
         // 关上的任务不再接时间线：已取消的那个先活着把时间线写完，再关上。
         let born = if status == TaskStatus::Cancelled {
@@ -885,9 +910,7 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
     // 退回 v7 的样子：没有「方案确认过没有」这一列。
     Connection::open(&path)
         .unwrap()
-        .execute_batch(
-            "ALTER TABLE tasks DROP COLUMN plan_confirmed; PRAGMA user_version = 7;",
-        )
+        .execute_batch("ALTER TABLE tasks DROP COLUMN plan_confirmed; PRAGMA user_version = 7;")
         .unwrap();
 
     let upgraded = Store::open(&path).unwrap();
@@ -914,7 +937,11 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
     }
     let mut held = upgraded.unconfirmed_plan_task_ids().unwrap();
     held.sort();
-    assert_eq!(held, vec!["t-adjusting-unconfirmed", "t-waiting"], "巡检按住的只有这两个");
+    assert_eq!(
+        held,
+        vec!["t-adjusting-unconfirmed", "t-waiting"],
+        "巡检按住的只有这两个"
+    );
     // 再开一次无事发生。
     drop(upgraded);
     let again = Store::open(&path).unwrap();
@@ -985,7 +1012,10 @@ fn deleting_a_task_removes_only_its_own_rows() {
 fn a_lead_session_mark_is_written_with_the_session_id_and_outlives_the_task() {
     let (store, path, _dir) = temp_db();
     store
-        .insert_task(&sample_task("t1", TaskStatus::Active), &TaskContext::default())
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
         .unwrap();
     assert!(!store.is_marked_lead_session("lead-1").unwrap());
     assert!(
@@ -997,7 +1027,11 @@ fn a_lead_session_mark_is_written_with_the_session_id_and_outlives_the_task() {
         "标记和会话号同一笔写"
     );
     assert_eq!(
-        store.get_task("t1").unwrap().dispatcher_session_id.as_deref(),
+        store
+            .get_task("t1")
+            .unwrap()
+            .dispatcher_session_id
+            .as_deref(),
         Some("lead-1")
     );
 
@@ -1072,11 +1106,18 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
     let ids = store.lead_session_ids().unwrap();
     assert_eq!(
         ids,
-        ["lead-1"].into_iter().map(String::from).collect::<std::collections::HashSet<_>>(),
+        ["lead-1"]
+            .into_iter()
+            .map(String::from)
+            .collect::<std::collections::HashSet<_>>(),
         "没记会话号的 t2 不猜"
     );
     assert_eq!(
-        store.get_task("t1").unwrap().dispatcher_session_id.as_deref(),
+        store
+            .get_task("t1")
+            .unwrap()
+            .dispatcher_session_id
+            .as_deref(),
         Some("lead-1"),
         "任务行原样"
     );
@@ -1087,7 +1128,11 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
     assert_eq!(version, SCHEMA_VERSION);
     drop(store);
     let again = Store::open(&path).unwrap();
-    assert_eq!(again.lead_session_ids().unwrap().len(), 1, "再开一次不多不少");
+    assert_eq!(
+        again.lead_session_ids().unwrap().len(),
+        1,
+        "再开一次不多不少"
+    );
 }
 
 /// 一次性补标：目录里已有的会话号全部打标；只做一次——之后目录里新出现的普通会话不会被标上。
@@ -1144,7 +1189,10 @@ fn reading_lead_marks_for_the_scan_never_writes_to_the_archive() {
     let old_before = std::fs::metadata(&old).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(30));
     assert!(marked_lead_sessions_on_disk(&old).is_empty());
-    assert_eq!(std::fs::metadata(&old).unwrap().modified().unwrap(), old_before);
+    assert_eq!(
+        std::fs::metadata(&old).unwrap().modified().unwrap(),
+        old_before
+    );
     let version: i64 = Connection::open(&old)
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -1159,9 +1207,13 @@ fn lead_session_ids_cover_both_the_archive_and_what_the_engine_is_tracking() {
     // v0.10.1 需求4 L5：`Role` 定义在 `launcher`，以前是借 `mod.rs` 里一条私有的 use 才走得到 `command_center::Role`。
     use crate::command_center::launcher::Role;
     let h = Harness::new();
-    h.store.set_task_dispatcher_session("t-done", "lead-stored").unwrap();
-    h.svc.track("lead-inflight", "t1", None, Role::Dispatcher, false);
-    h.svc.track("pending-7b0c", "t1", None, Role::Dispatcher, false);
+    h.store
+        .set_task_dispatcher_session("t-done", "lead-stored")
+        .unwrap();
+    h.svc
+        .track("lead-inflight", "t1", None, Role::Dispatcher, false);
+    h.svc
+        .track("pending-7b0c", "t1", None, Role::Dispatcher, false);
     h.svc
         .track("step-session", "t1", Some("t1-s1"), Role::Executor, false);
 
@@ -1169,7 +1221,10 @@ fn lead_session_ids_cover_both_the_archive_and_what_the_engine_is_tracking() {
     assert!(ids.contains("lead-stored"), "档案库里记下的在");
     assert!(ids.contains("lead-inflight"), "追踪着、还没落库的在");
     assert!(!ids.contains("pending-7b0c"), "临时号不是一条会话");
-    assert!(!ids.contains("step-session"), "执行者的会话不是主智能体的会话");
+    assert!(
+        !ids.contains("step-session"),
+        "执行者的会话不是主智能体的会话"
+    );
     assert!(h.svc.is_lead_session("lead-inflight"));
     assert!(h.svc.is_lead_session("lead-stored"));
     assert!(!h.svc.is_lead_session("step-session"));

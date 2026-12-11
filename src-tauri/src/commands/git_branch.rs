@@ -273,10 +273,7 @@ pub(crate) fn resolve_dir(project_path: &str) -> Result<PathBuf, String> {
 /// 这次 git 在哪个目录里跑（v0.10.1 需求2）：没传工作树 → 项目目录；传了 → 只认这个项目里
 /// hub 建的工作树（`git_worktree::is_managed_under`），别处的目录不替前端去跑 git。
 /// 传上来的工作树目录已经不在了 → 退回项目目录（徽标照常显示项目的分支，浮层里那一栏负责收拾）。
-pub(crate) fn git_dir(
-    project_dir: &Path,
-    worktree_path: Option<&str>,
-) -> Result<PathBuf, String> {
+pub(crate) fn git_dir(project_dir: &Path, worktree_path: Option<&str>) -> Result<PathBuf, String> {
     let Some(worktree) = worktree_path.map(str::trim).filter(|path| !path.is_empty()) else {
         return Ok(project_dir.to_path_buf());
     };
@@ -653,15 +650,27 @@ mod tests {
         std::fs::write(seed.join("a.txt"), "one\n").expect("write");
         git_in(&seed, &["add", "a.txt"]);
         git_in(&seed, &["commit", "--quiet", "-m", "init"]);
-        git_in(&seed, &["remote", "add", "origin", origin.to_str().expect("utf8")]);
+        git_in(
+            &seed,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
         git_in(&seed, &["push", "--quiet", "-u", "origin", "main"]);
         let up = root.join("up");
         let down = root.join("down");
-        git_in(root, &["clone", "--quiet", origin.to_str().expect("utf8"), "up"]);
-        git_in(root, &["clone", "--quiet", origin.to_str().expect("utf8"), "down"]);
+        git_in(
+            root,
+            &["clone", "--quiet", origin.to_str().expect("utf8"), "up"],
+        );
+        git_in(
+            root,
+            &["clone", "--quiet", origin.to_str().expect("utf8"), "down"],
+        );
         for clone in [&up, &down] {
             git_in(clone, &["switch", "--quiet", "main"]);
-            git_in(clone, &["branch", "--quiet", "--set-upstream-to=origin/main", "main"]);
+            git_in(
+                clone,
+                &["branch", "--quiet", "--set-upstream-to=origin/main", "main"],
+            );
         }
         (up, down)
     }

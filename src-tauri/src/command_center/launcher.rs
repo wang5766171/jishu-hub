@@ -562,7 +562,10 @@ impl CommandCenterService {
     /// 答复之后要紧接着落地的事（出方案 → 步骤入库、复核 → 写步骤结论）整段都拿着它，
     /// 这样排在后面的话（用户说话 / 处置）看到的才是落地之后的状态，而不是
     /// 「分派者已经答了、引擎还没写」的中间态。
-    pub(super) async fn dispatcher_permit(&self, task_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(super) async fn dispatcher_permit(
+        &self,
+        task_id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
         self.dispatcher_lock(task_id).lock_owned().await
     }
 
@@ -768,8 +771,8 @@ impl CommandCenterService {
         };
         {
             let mut rt = self.lock_rt();
-            let abandoned = turn_launched
-                && matches!(outcome, Err(ref error) if error == DISPATCH_TIMEOUT_ERR);
+            let abandoned =
+                turn_launched && matches!(outcome, Err(ref error) if error == DISPATCH_TIMEOUT_ERR);
             if abandoned {
                 // 超时：这一轮还在跑，引擎不等它了。等回音的记录留到它自己结束（标成已超时）——事件门
                 // 据此照「出方案轮次」对待这个会话，它余下的文字不发给界面（v0.10.1 需求4 L3：以前记录

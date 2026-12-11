@@ -13,9 +13,9 @@ fn serialize_pathbuf<S: serde::Serializer>(path: &Path, s: S) -> Result<S::Ok, S
 pub(crate) type LeadMarks = HashSet<String>;
 
 pub(crate) fn marked_lead_sessions() -> LeadMarks {
-    crate::command_center::schema::marked_lead_sessions_on_disk(&crate::command_center::schema::db_path(
-        &crate::agent::manifest::hub_home(),
-    ))
+    crate::command_center::schema::marked_lead_sessions_on_disk(
+        &crate::command_center::schema::db_path(&crate::agent::manifest::hub_home()),
+    )
 }
 
 /// 目录里的会话文件（只看 `.jsonl`），按文件名排序。
@@ -25,11 +25,7 @@ pub(crate) fn jsonl_files(dir: &Path) -> Vec<PathBuf> {
             entries
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|path| {
-                    path.extension()
-                        .map(|ext| ext == "jsonl")
-                        .unwrap_or(false)
-                })
+                .filter(|path| path.extension().map(|ext| ext == "jsonl").unwrap_or(false))
                 .collect()
         })
         .unwrap_or_default();
@@ -44,7 +40,8 @@ pub(crate) fn file_is_marked_lead(path: &Path, lead: &LeadMarks) -> bool {
     let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
         return false;
     };
-    lead.iter().any(|id| !id.is_empty() && name.contains(id.as_str()))
+    lead.iter()
+        .any(|id| !id.is_empty() && name.contains(id.as_str()))
 }
 
 /// 目录里算数的会话（去掉打了标的主智能体会话）。
@@ -210,7 +207,11 @@ pub(crate) fn list_hidden_projects() -> Vec<HiddenProject> {
     let manual = crate::hub::load_manual_projects().unwrap_or_default();
     recoverable_hidden_projects(
         &hidden,
-        |encoded| projects_dir.as_ref().is_some_and(|dir| dir.join(encoded).is_dir()),
+        |encoded| {
+            projects_dir
+                .as_ref()
+                .is_some_and(|dir| dir.join(encoded).is_dir())
+        },
         &manual,
         decode_project_path,
     )
@@ -907,7 +908,12 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let last_group = |day: u32| format!("00000000000{day:02}");
-        let name = |day: u32| tmp.join(format!("2026-01-{day:02}T00-00-00_00000000-0000-7000-8000-{}.jsonl", last_group(day)));
+        let name = |day: u32| {
+            tmp.join(format!(
+                "2026-01-{day:02}T00-00-00_00000000-0000-7000-8000-{}.jsonl",
+                last_group(day)
+            ))
+        };
         let (older, newer, skipped) = (name(1), name(2), name(3));
         for path in [&older, &newer, &skipped] {
             fs::write(path, "{}").unwrap();
@@ -977,7 +983,8 @@ mod tests {
         let project = parse_project(&tmp, "D--mixed", &lead).expect("有普通会话的目录照常是项目");
         assert_eq!(project.session_count, 1, "会话数只算没打标的");
         assert!(project.last_active.is_some());
-        let empty = parse_project(&tmp, "D--no-sessions", &lead).expect("没有会话文件的记录目录照旧算");
+        let empty =
+            parse_project(&tmp, "D--no-sessions", &lead).expect("没有会话文件的记录目录照旧算");
         assert_eq!(empty.session_count, 0);
         assert_eq!(empty.last_active, None);
 

@@ -341,7 +341,8 @@ fn executor_prompt_states_the_step_and_the_tier_rule() {
         (Tier::SmartReview, "会由任务分派者处理"),
         (Tier::ManualReview, "会由任务分派者转交用户处理"),
     ] {
-        let prompt = prompts::executor_prompt(&step, &sample_task(tier), "", prompts::StepReport::Text);
+        let prompt =
+            prompts::executor_prompt(&step, &sample_task(tier), "", prompts::StepReport::Text);
         assert!(prompt.contains(needle), "{prompt}");
         assert!(prompt.contains("在 alpha 里实现 POST /login"));
         assert!(prompt.contains("STEP_RESULT: done"));
@@ -350,10 +351,20 @@ fn executor_prompt_states_the_step_and_the_tier_rule() {
         assert!(prompt.contains("有测试"), "验收标准要带给执行者");
         assert!(!prompt.contains("【附注】"));
     }
-    let with_note = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), " 自动重试 ", prompts::StepReport::Text);
+    let with_note = prompts::executor_prompt(
+        &step,
+        &sample_task(Tier::FullAuto),
+        " 自动重试 ",
+        prompts::StepReport::Text,
+    );
     assert!(with_note.contains("【附注】\n自动重试"));
     // 全托管下不得出现「会由分派者处理」。
-    let full = prompts::executor_prompt(&step, &sample_task(Tier::FullAuto), "", prompts::StepReport::Text);
+    let full = prompts::executor_prompt(
+        &step,
+        &sample_task(Tier::FullAuto),
+        "",
+        prompts::StepReport::Text,
+    );
     assert!(!full.contains("会由任务分派者处理"));
 }
 
@@ -519,7 +530,12 @@ fn review_and_approval_prompts_carry_the_request() {
 #[test]
 fn rework_and_follow_up_prompts_keep_the_completion_convention() {
     let step = sample_step();
-    let rework = prompts::rework_prompt(&step, "缺测试", "补上登录接口的测试", prompts::StepReport::Text);
+    let rework = prompts::rework_prompt(
+        &step,
+        "缺测试",
+        "补上登录接口的测试",
+        prompts::StepReport::Text,
+    );
     assert!(rework.contains("补上登录接口的测试"));
     assert!(rework.contains("缺测试"));
     assert!(rework.contains("STEP_RESULT"));

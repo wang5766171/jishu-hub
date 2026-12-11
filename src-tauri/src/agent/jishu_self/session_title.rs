@@ -445,13 +445,24 @@ mod tests {
             r#"{"type":"message","id":"u2","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#,
             r#"{"type":"thinking_level_change","id":"t2","parentId":"u2","timestamp":"2026-12-02T00:01:00.000Z","thinkingLevel":"max"}"#,
         ];
-        assert_eq!(last_thinking_level_from_lines(&lines).as_deref(), Some("max"));
-        assert_eq!(last_thinking_level_from_lines(&lines[..3]).as_deref(), Some("low"));
+        assert_eq!(
+            last_thinking_level_from_lines(&lines).as_deref(),
+            Some("max")
+        );
+        assert_eq!(
+            last_thinking_level_from_lines(&lines[..3]).as_deref(),
+            Some("low")
+        );
         // 没改过 → None；正文里出现这个词不算；坏行跳过；空档位不算
         assert_eq!(last_thinking_level_from_lines(&lines[..1]), None);
-        assert_eq!(last_thinking_level_from_lines(&[r#"{"type":"thinking_level_change","id":"t3""#]), None);
         assert_eq!(
-            last_thinking_level_from_lines(&[r#"{"type":"thinking_level_change","id":"t3","thinkingLevel":""}"#]),
+            last_thinking_level_from_lines(&[r#"{"type":"thinking_level_change","id":"t3""#]),
+            None
+        );
+        assert_eq!(
+            last_thinking_level_from_lines(&[
+                r#"{"type":"thinking_level_change","id":"t3","thinkingLevel":""}"#
+            ]),
             None
         );
         assert_eq!(last_thinking_level_from_lines(&[]), None);
@@ -464,9 +475,12 @@ mod tests {
         std::fs::write(
             &a,
             concat!(
-                r#"{"type":"session","id":"s"}"#, "\n",
-                r#"{"type":"thinking_level_change","id":"t1","thinkingLevel":"medium"}"#, "\n",
-                r#"{"type":"message","id":"m1","message":{"role":"user","content":[]}}"#, "\n",
+                r#"{"type":"session","id":"s"}"#,
+                "\n",
+                r#"{"type":"thinking_level_change","id":"t1","thinkingLevel":"medium"}"#,
+                "\n",
+                r#"{"type":"message","id":"m1","message":{"role":"user","content":[]}}"#,
+                "\n",
             ),
         )
         .unwrap();
@@ -474,8 +488,10 @@ mod tests {
         std::fs::write(
             &b,
             concat!(
-                r#"{"type":"thinking_level_change","id":"t1","thinkingLevel":"medium"}"#, "\n",
-                r#"{"type":"thinking_level_change","id":"t2","thinkingLevel":"high"}"#, "\n",
+                r#"{"type":"thinking_level_change","id":"t1","thinkingLevel":"medium"}"#,
+                "\n",
+                r#"{"type":"thinking_level_change","id":"t2","thinkingLevel":"high"}"#,
+                "\n",
             ),
         )
         .unwrap();
@@ -484,11 +500,18 @@ mod tests {
         assert_eq!(last_thinking_level_from_file(&b).as_deref(), Some("high"));
         // 没改过的会话、空文件、不存在的文件 → None
         let plain = dir.path().join("plain.jsonl");
-        std::fs::write(&plain, r#"{"type":"message","id":"m1","message":{"role":"user","content":[]}}"#).unwrap();
+        std::fs::write(
+            &plain,
+            r#"{"type":"message","id":"m1","message":{"role":"user","content":[]}}"#,
+        )
+        .unwrap();
         assert_eq!(last_thinking_level_from_file(&plain), None);
         std::fs::write(&plain, "").unwrap();
         assert_eq!(last_thinking_level_from_file(&plain), None);
-        assert_eq!(last_thinking_level_from_file(&dir.path().join("nope.jsonl")), None);
+        assert_eq!(
+            last_thinking_level_from_file(&dir.path().join("nope.jsonl")),
+            None
+        );
     }
 
     /// 真机链路验证（ignored：需真网 + 真会话）：

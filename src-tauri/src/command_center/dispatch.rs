@@ -152,8 +152,13 @@ impl CommandCenterService {
                 Ok(text) => {
                     let checked = match prompts::parse_plan(&text) {
                         Some(doc) => {
-                            self.admit_and_validate_plan(&task, &doc, &mut projects, &context.known_agents)
-                                .await
+                            self.admit_and_validate_plan(
+                                &task,
+                                &doc,
+                                &mut projects,
+                                &context.known_agents,
+                            )
+                            .await
                         }
                         None => Err("输出里没有 JSON 对象".to_string()),
                     };
@@ -273,9 +278,7 @@ impl CommandCenterService {
                 )
                 .await
             }
-            DispatchJob::Replan(_) => {
-                self.apply_replan(task, &validated, record.as_ref()).await
-            }
+            DispatchJob::Replan(_) => self.apply_replan(task, &validated, record.as_ref()).await,
             DispatchJob::Batch { batch_no } => {
                 self.apply_batch_plan(task, batch_no, &all_steps, &validated, record.as_ref())
                     .await
@@ -339,7 +342,8 @@ impl CommandCenterService {
                 self.close_dispatch(
                     task,
                     TaskStatus::Attention,
-                    "你点了停止，这次没有拿到方案，任务需要你处理。可以重试、调整方案或取消任务".to_string(),
+                    "你点了停止，这次没有拿到方案，任务需要你处理。可以重试、调整方案或取消任务"
+                        .to_string(),
                 )
                 .await
             }
@@ -550,9 +554,17 @@ impl CommandCenterService {
         });
         let mut next = task;
         // 验收标准 = 动作里带来的；没带就保持任务上原来的。
-        next.acceptance = acceptance.filter(|a| !a.trim().is_empty()).or(next.acceptance);
+        next.acceptance = acceptance
+            .filter(|a| !a.trim().is_empty())
+            .or(next.acceptance);
         let landed = self
-            .apply_initial_plan(next, &validated, Some(doc), Some(&record), &[TaskStatus::Pending])
+            .apply_initial_plan(
+                next,
+                &validated,
+                Some(doc),
+                Some(&record),
+                &[TaskStatus::Pending],
+            )
             .await?;
         Ok((landed, steps_count))
     }

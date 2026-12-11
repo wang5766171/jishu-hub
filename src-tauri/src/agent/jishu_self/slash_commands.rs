@@ -42,7 +42,8 @@ pub async fn fetch_pi_slash_commands() -> Vec<PiSlashCommand> {
     }
     match fetch_once().await {
         Ok(commands) => {
-            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((commands.clone(), Instant::now()));
+            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((commands.clone(), Instant::now()));
             commands
         }
         Err(e) => {
@@ -56,8 +57,8 @@ pub async fn fetch_pi_slash_commands() -> Vec<PiSlashCommand> {
 async fn fetch_once() -> Result<Vec<PiSlashCommand>, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    let runtime = super::pi_runtime::resolve_pi_runtime()
-        .map_err(|e| format!("无法解析 pi 运行时: {e}"))?;
+    let runtime =
+        super::pi_runtime::resolve_pi_runtime().map_err(|e| format!("无法解析 pi 运行时: {e}"))?;
     let mut args = runtime.base_args;
     args.push("--mode".to_string());
     args.push("rpc".to_string());
@@ -84,7 +85,10 @@ async fn fetch_once() -> Result<Vec<PiSlashCommand>, String> {
         .write_all(format!("{}\n", request).as_bytes())
         .await
         .map_err(|e| format!("写入 get_commands 失败: {e}"))?;
-    stdin.flush().await.map_err(|e| format!("flush 失败: {e}"))?;
+    stdin
+        .flush()
+        .await
+        .map_err(|e| format!("flush 失败: {e}"))?;
     drop(stdin); // 触发 pi 优雅退出（stdin 关闭即 shutdown）
 
     let mut reader = BufReader::new(stdout).lines();
@@ -113,7 +117,11 @@ fn parse_commands_response(line: &str) -> Option<Vec<PiSlashCommand>> {
     if msg.get("command").and_then(|v| v.as_str()) != Some("get_commands") {
         return None;
     }
-    if !msg.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+    if !msg
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
         return None;
     }
     let arr = msg.get("data")?.get("commands")?.as_array()?;

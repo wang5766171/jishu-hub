@@ -19,9 +19,7 @@ use std::path::PathBuf;
 
 /// pi fork cli 入口（bin 名 jishu 的本体）。
 fn cli_target() -> Option<PathBuf> {
-    let root = crate::agent::jishu_self::paths::agent_root_for_home(
-        &dirs::home_dir()?,
-    );
+    let root = crate::agent::jishu_self::paths::agent_root_for_home(&dirs::home_dir()?);
     let cli = root
         .join("packages")
         .join("coding-agent")
@@ -52,15 +50,15 @@ fn shim_dir() -> Option<PathBuf> {
 /// Windows cmd shim 内容（绝对路径展开——每台机器生成时定死，跨用户
 /// 机器不可移植但 shim 本就是本机产物）。
 fn cmd_shim_content(cli: &PathBuf) -> String {
-    format!(
-        "@echo off\r\nnode \"{}\" %*\r\n",
-        cli.to_string_lossy()
-    )
+    format!("@echo off\r\nnode \"{}\" %*\r\n", cli.to_string_lossy())
 }
 
 /// unix sh shim 内容。
 fn sh_shim_content(cli: &PathBuf) -> String {
-    format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", cli.to_string_lossy())
+    format!(
+        "#!/bin/sh\nexec node \"{}\" \"$@\"\n",
+        cli.to_string_lossy()
+    )
 }
 
 /// shim 是否有效：存在、文本指向 cli_target 且目标在。
@@ -100,7 +98,10 @@ pub fn ensure_jishu_command_shim() {
         let sh_shim = dir.join("jishu");
         if !shim_valid(&sh_shim, &cli) {
             if let Err(e) = std::fs::write(&sh_shim, sh_shim_content(&cli)) {
-                log::warn!("[jishu-shim] 写入 git-bash 通道 {} 失败: {e}", sh_shim.display());
+                log::warn!(
+                    "[jishu-shim] 写入 git-bash 通道 {} 失败: {e}",
+                    sh_shim.display()
+                );
             }
         }
     } else {
@@ -109,9 +110,7 @@ pub fn ensure_jishu_command_shim() {
             return;
         }
         let content = sh_shim_content(&cli);
-        match std::fs::write(&shim, content)
-            .and_then(|_| set_executable(&shim))
-        {
+        match std::fs::write(&shim, content).and_then(|_| set_executable(&shim)) {
             Ok(()) => log::info!("[jishu-shim] 写入 jishu 命令 shim（{}）", shim.display()),
             Err(e) => log::warn!("[jishu-shim] 写入 {} 失败: {e}", shim.display()),
         }
@@ -137,7 +136,8 @@ pub fn diagnose() -> String {
         return "异常：pi cli.js 缺失（~/.jishu-agent 未部署或损坏）".to_string();
     };
     let Some(dir) = shim_dir() else {
-        return "提示：npm 全局 bin 不可用——非标准 npm 安装位置，jishu 命令无法自动管理".to_string();
+        return "提示：npm 全局 bin 不可用——非标准 npm 安装位置，jishu 命令无法自动管理"
+            .to_string();
     };
     let shim = if cfg!(windows) {
         dir.join("jishu.cmd")
@@ -163,7 +163,8 @@ mod tests {
 
     #[test]
     fn cmd_shim_content_references_cli_with_args() {
-        let cli = PathBuf::from(r"C:\Users\x\.jishu-agent\packages\coding-agent\dist\bundle\cli.js");
+        let cli =
+            PathBuf::from(r"C:\Users\x\.jishu-agent\packages\coding-agent\dist\bundle\cli.js");
         let content = cmd_shim_content(&cli);
         assert!(content.starts_with("@echo off"));
         assert!(content.contains(&cli.to_string_lossy().to_string()));

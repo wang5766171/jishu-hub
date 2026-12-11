@@ -287,7 +287,10 @@ async fn install_internal_jishu_agent(app: tauri::AppHandle) -> Result<String, S
     match crate::agent::jishu_self::JishuSelfAgent::ensure_pi_extensions_installed().await {
         Ok(outcome) => {
             if !outcome.installed.is_empty() {
-                summary = format!("{summary}\npi extensions installed: {:?}", outcome.installed);
+                summary = format!(
+                    "{summary}\npi extensions installed: {:?}",
+                    outcome.installed
+                );
             }
             if !outcome.failed.is_empty() {
                 summary = format!(
@@ -467,7 +470,10 @@ pub fn run_install_agent_cli() -> i32 {
             ) {
                 Ok(outcome) => {
                     if !outcome.installed.is_empty() {
-                        eprintln!("[install-agent] pi extensions installed: {:?}", outcome.installed);
+                        eprintln!(
+                            "[install-agent] pi extensions installed: {:?}",
+                            outcome.installed
+                        );
                     }
                     if !outcome.failed.is_empty() {
                         eprintln!(
@@ -616,7 +622,8 @@ mod tests {
     use crate::agent::jishu_self::engine_bin::{self, ENGINE_FILE_NAME, LEGACY_ENGINE_FILE_NAME};
 
     fn test_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("jishu-install-{tag}-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("jishu-install-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -671,7 +678,11 @@ mod tests {
             let exe = target.join("bin").join(name);
             std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
             let ping = std::env::var("SystemRoot")
-                .map(|root| std::path::PathBuf::from(root).join("System32").join("ping.exe"))
+                .map(|root| {
+                    std::path::PathBuf::from(root)
+                        .join("System32")
+                        .join("ping.exe")
+                })
                 .unwrap();
             let original = std::fs::read(&ping).unwrap();
             std::fs::copy(&ping, &exe).unwrap();
@@ -908,7 +919,10 @@ mod tests {
             .filter(|n| n.starts_with(".runtime-backup-"))
             .collect();
         assert!(leftovers.is_empty(), "不应留下备份目录: {leftovers:?}");
-        assert!(running.0.try_wait().unwrap().is_none(), "回滚后旧进程应还活着");
+        assert!(
+            running.0.try_wait().unwrap().is_none(),
+            "回滚后旧进程应还活着"
+        );
         assert!(legacy_running.0.try_wait().unwrap().is_none());
         drop(running);
         drop(legacy_running);
@@ -980,7 +994,11 @@ mod tests {
         version.env("PI_SKIP_VERSION_CHECK", "1");
         let out = version.output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert!(out.status.success(), "cli --version 失败: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "cli --version 失败: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(
             text.contains(crate::agent::jishu_self::PI_AGENT_VERSION),
             "装好的 cli 应报 {}，实际 {text:?}",

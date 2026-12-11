@@ -1402,7 +1402,10 @@ mod tests {
 
         let daily = daily_summary_on(&conn, 0).unwrap();
         assert_eq!(daily.len(), 1);
-        assert!((daily[0].cost - 0.03).abs() < 1e-9, "回合成本只有三个回合分段");
+        assert!(
+            (daily[0].cost - 0.03).abs() < 1e-9,
+            "回合成本只有三个回合分段"
+        );
         assert!((daily[0].warm_cost - 0.0082).abs() < 1e-9);
 
         let totals = totals_on(&conn).unwrap();
@@ -1442,10 +1445,16 @@ mod tests {
             "同一事件写第二笔要撞 (session_id, entry_id) 唯一索引"
         );
         // 没带 id 的不参与防重：两笔 NULL id 都放行。
-        conn.execute("INSERT INTO usage_warm (session_id, ts) VALUES ('s1', 0)", [])
-            .unwrap();
-        conn.execute("INSERT INTO usage_warm (session_id, ts) VALUES ('s1', 0)", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO usage_warm (session_id, ts) VALUES ('s1', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_warm (session_id, ts) VALUES ('s1', 0)",
+            [],
+        )
+        .unwrap();
     }
 
     /// B2-5 的写路径半边：带条目 id 的写入口——同一个事件（同会话同 entry_id）写两遍
@@ -1458,11 +1467,32 @@ mod tests {
         init_conn(&conn).unwrap();
         // read_on 要会话行在场（先记一段分段建行）；保温各列另行汇总，不受分段影响。
         record_segment_on(&conn, "jishu-self", "s1", &seg(10, 5)).unwrap();
-        record_warm_on(&conn, "jishu-self", "s1", Some("00a7e8e4"), &warm(0, 1, 0.0201)).unwrap();
-        record_warm_on(&conn, "jishu-self", "s1", Some("00a7e8e4"), &warm(0, 1, 0.0201)).unwrap();
+        record_warm_on(
+            &conn,
+            "jishu-self",
+            "s1",
+            Some("00a7e8e4"),
+            &warm(0, 1, 0.0201),
+        )
+        .unwrap();
+        record_warm_on(
+            &conn,
+            "jishu-self",
+            "s1",
+            Some("00a7e8e4"),
+            &warm(0, 1, 0.0201),
+        )
+        .unwrap();
         let row = read_on(&conn, "s1").unwrap();
         assert_eq!(row.warm_count, 1, "同一个事件写两遍只记一笔");
-        record_warm_on(&conn, "jishu-self", "s1", Some("752eddb4"), &warm(0, 1, 0.0201)).unwrap();
+        record_warm_on(
+            &conn,
+            "jishu-self",
+            "s1",
+            Some("752eddb4"),
+            &warm(0, 1, 0.0201),
+        )
+        .unwrap();
         let row = read_on(&conn, "s1").unwrap();
         assert_eq!(row.warm_count, 2, "不同条目 id 是两个事件，都记");
         record_warm_on(&conn, "jishu-self", "s1", None, &warm(0, 1, 0.0201)).unwrap();
@@ -1663,7 +1693,10 @@ mod tests {
             .filter(|line| !line.trim().is_empty())
         {
             let event: serde_json::Value = serde_json::from_str(line).unwrap();
-            let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+            let event_type = event
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             book_pi_usage(event_type, &event, Some(200_000), |booking| {
                 booked.push(match booking {
                     UsageBooking::Segment(segment) => {
@@ -1711,7 +1744,10 @@ mod tests {
             .filter(|line| !line.trim().is_empty())
         {
             let event: serde_json::Value = serde_json::from_str(line).unwrap();
-            let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+            let event_type = event
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             book_pi_usage(event_type, &event, Some(200_000), |booking| match booking {
                 UsageBooking::Warm(warm) => {
                     let _ = record_warm_on(
@@ -1793,21 +1829,37 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         // 从新到旧：收尾(id 30) | 工具(20) | 收尾(10) —— 最近一轮是 20~30，起点是 10
-        assert_eq!(turn_boundary(&rows(&[(30, "stop"), (20, "toolUse"), (10, "stop")])), 10);
+        assert_eq!(
+            turn_boundary(&rows(&[(30, "stop"), (20, "toolUse"), (10, "stop")])),
+            10
+        );
         // 这一轮在进行：工具(30) | 收尾(20) | 工具(10) —— 本轮是 30 往后，起点是 20
-        assert_eq!(turn_boundary(&rows(&[(30, "toolUse"), (20, "stop"), (10, "toolUse")])), 20);
+        assert_eq!(
+            turn_boundary(&rows(&[(30, "toolUse"), (20, "stop"), (10, "toolUse")])),
+            20
+        );
         // 只有过了一轮：从头
         assert_eq!(turn_boundary(&rows(&[(30, "aborted"), (20, "toolUse")])), 0);
         // 第一轮还没收尾：从头
         assert_eq!(turn_boundary(&rows(&[(30, "toolUse"), (20, "toolUse")])), 0);
         // 最近一段是压缩摘要：当它不存在——最近一轮是 20~30，起点是 10
         assert_eq!(
-            turn_boundary(&rows(&[(40, "compaction_summary"), (30, "stop"), (20, "toolUse"), (10, "stop")])),
+            turn_boundary(&rows(&[
+                (40, "compaction_summary"),
+                (30, "stop"),
+                (20, "toolUse"),
+                (10, "stop")
+            ])),
             10
         );
         // 压缩摘要插在两轮之间：这一轮在进行（工具 40），起点是收尾 30
         assert_eq!(
-            turn_boundary(&rows(&[(40, "toolUse"), (35, "compaction_summary"), (30, "stop"), (20, "toolUse")])),
+            turn_boundary(&rows(&[
+                (40, "toolUse"),
+                (35, "compaction_summary"),
+                (30, "stop"),
+                (20, "toolUse")
+            ])),
             30
         );
         // 一段都没有

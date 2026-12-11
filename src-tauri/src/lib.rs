@@ -202,12 +202,12 @@ mod tests {
     fn strip_session_dir_wrap_boundaries() {
         for (input, expected) in [
             ("--C--Users-tester--", "C--Users-tester"), // 常规包裹
-            ("--D--foo---", "D--foo-"),               // 路径自身尾部 '-'（trim_matches 会误剥）
-            ("--a--", "a"),                           // 最短完整包裹
-            ("--abc", "--abc"),                       // 只有前缀无后缀——原样返回
-            ("abc--", "abc--"),                       // 只有后缀无前缀——原样返回
-            ("abc", "abc"),                           // 无包裹
-            ("----", ""),                             // 空名包裹
+            ("--D--foo---", "D--foo-"),                 // 路径自身尾部 '-'（trim_matches 会误剥）
+            ("--a--", "a"),                             // 最短完整包裹
+            ("--abc", "--abc"),                         // 只有前缀无后缀——原样返回
+            ("abc--", "abc--"),                         // 只有后缀无前缀——原样返回
+            ("abc", "abc"),                             // 无包裹
+            ("----", ""),                               // 空名包裹
         ] {
             assert_eq!(
                 strip_session_dir_wrap(input),

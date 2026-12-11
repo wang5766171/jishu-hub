@@ -28,7 +28,9 @@ fn db_path() -> PathBuf {
 }
 
 /// 这个库的连接出口。项目画像（`project_profile`）的读写与这里共用同一份库。
-pub(super) fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Result<T, String> {
+pub(super) fn with_conn<T>(
+    f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>,
+) -> Result<T, String> {
     let path = db_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -109,14 +111,29 @@ pub fn ensure_schema() -> Result<(), String> {
         // v0.10.1 需求5：标签库补两列（已有库原地加列，幂等）——description 是
         // 第三方件的一句话说明（「没有说明的不推荐」的质量线靠它），stars_note
         // 是星级依据的原始数字（技能市场评分 / GitHub 星数 / 周下载量）。
-        add_column_if_missing(conn, "equipment_tags", "description", "TEXT NOT NULL DEFAULT ''")?;
-        add_column_if_missing(conn, "equipment_tags", "stars_note", "TEXT NOT NULL DEFAULT ''")?;
+        add_column_if_missing(
+            conn,
+            "equipment_tags",
+            "description",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        add_column_if_missing(
+            conn,
+            "equipment_tags",
+            "stars_note",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
         Ok(())
     })
 }
 
 /// 给已有的表补一列（列已存在则不动）。用于原地升级，不走 DROP 重建。
-fn add_column_if_missing(conn: &Connection, table: &str, column: &str, decl: &str) -> Result<(), rusqlite::Error> {
+fn add_column_if_missing(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    decl: &str,
+) -> Result<(), rusqlite::Error> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let exists = stmt
         .query_map([], |r| r.get::<_, String>(1))?
@@ -199,9 +216,7 @@ const TAG_ROW_COLUMNS: &str =
 
 pub fn tags_list() -> Result<Vec<EquipmentTagRow>, String> {
     with_conn(|conn| {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {TAG_ROW_COLUMNS} ORDER BY ref"
-        ))?;
+        let mut stmt = conn.prepare(&format!("SELECT {TAG_ROW_COLUMNS} ORDER BY ref"))?;
         let rows = stmt
             .query_map([], read_tag_row)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -437,15 +452,27 @@ pub fn recommended_batch_count(session_id: &str) -> Result<i64, String> {
 
 /// 重置推荐记忆（设置页动作：清全表）。
 pub fn recommended_clear() -> Result<(), String> {
-    with_conn(|conn| conn.execute("DELETE FROM equip_recommended", []).map(|_| ()))
+    with_conn(|conn| {
+        conn.execute("DELETE FROM equip_recommended", [])
+            .map(|_| ())
+    })
 }
 
 /// 会话删除时清理（与 recommended / shown / 画像三表同步）。
 pub fn session_cleanup(session_id: &str) -> Result<(), String> {
     with_conn(|conn| {
-        conn.execute("DELETE FROM equip_recommended WHERE session_id = ?1", [session_id])?;
-        conn.execute("DELETE FROM equip_shown WHERE session_id = ?1", [session_id])?;
-        conn.execute("DELETE FROM task_profiles WHERE session_id = ?1", [session_id])?;
+        conn.execute(
+            "DELETE FROM equip_recommended WHERE session_id = ?1",
+            [session_id],
+        )?;
+        conn.execute(
+            "DELETE FROM equip_shown WHERE session_id = ?1",
+            [session_id],
+        )?;
+        conn.execute(
+            "DELETE FROM task_profiles WHERE session_id = ?1",
+            [session_id],
+        )?;
         Ok(())
     })
 }
@@ -526,7 +553,9 @@ pub fn search_cache_get(cache_key: &str) -> Option<String> {
     })
     .ok()
     .flatten();
-    found.filter(|(_, at)| now_ms().saturating_sub(*at) < SEARCH_CACHE_TTL_MS).map(|(payload, _)| payload)
+    found
+        .filter(|(_, at)| now_ms().saturating_sub(*at) < SEARCH_CACHE_TTL_MS)
+        .map(|(payload, _)| payload)
 }
 
 /// 写入检索缓存（旁路资产：写失败只记日志，不影响检索结果）。
@@ -556,7 +585,10 @@ pub fn search_cache_prune() -> Result<(), String> {
         // 负缓存的行命短：过了它自己的保留时长就清，不占正缓存的 10 分钟窗口。
         conn.execute(
             "DELETE FROM equip_search_cache WHERE cache_key LIKE ?1 || '%' AND at < ?2",
-            rusqlite::params![SEARCH_NEGATIVE_KEY_PREFIX, now_ms() - SEARCH_NEGATIVE_TTL_MS],
+            rusqlite::params![
+                SEARCH_NEGATIVE_KEY_PREFIX,
+                now_ms() - SEARCH_NEGATIVE_TTL_MS
+            ],
         )?;
         Ok(())
     })
@@ -664,7 +696,6 @@ pub fn record_install(
 // v0.10.1 需求5 起挪到 `agent::equip_catalog`：目录只认「项目标签 + 这条消息」
 // 匹配出来的候选（本库的标签库行是它的货架之一），判定与预检索都在那一边。
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,7 +722,14 @@ mod tests {
         ensure_schema().unwrap(); // 二次建表幂等
 
         // 手动装：tags 留空，title 有值。
-        tag_upsert("skillhub:pmaster", Some("产品经理综合技能"), None, None, Some("install")).unwrap();
+        tag_upsert(
+            "skillhub:pmaster",
+            Some("产品经理综合技能"),
+            None,
+            None,
+            Some("install"),
+        )
+        .unwrap();
         let rows = tags_list().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "产品经理综合技能");
@@ -746,7 +784,11 @@ mod tests {
         recommended_add("s1", &["curated:pi-lens".into()]).unwrap(); // 幂等
         let list = recommended_list("s1").unwrap();
         assert_eq!(list.len(), 2, "同 ref 不重复");
-        assert_eq!(recommended_batch_count("s1").unwrap(), 1, "同刻两 ref = 一批");
+        assert_eq!(
+            recommended_batch_count("s1").unwrap(),
+            1,
+            "同刻两 ref = 一批"
+        );
         recommended_add("s1", &["curated:session.outline".into()]).unwrap();
         assert_eq!(recommended_batch_count("s1").unwrap(), 2);
         recommended_clear().unwrap();
@@ -781,24 +823,38 @@ mod tests {
     fn empty_tags_are_stored_as_an_empty_array() {
         let guard = lock();
         let _dir = test_db(&guard);
-        tag_upsert("skillhub:no-tags", Some("没有标签的技能"), None, None, Some("install")).unwrap();
+        tag_upsert(
+            "skillhub:no-tags",
+            Some("没有标签的技能"),
+            None,
+            None,
+            Some("install"),
+        )
+        .unwrap();
         let stored = with_conn(|c| {
             use rusqlite::OptionalExtension;
-            Ok(c.query_row("SELECT tags FROM equipment_tags WHERE ref = 'skillhub:no-tags'", [], |r| {
-                r.get::<_, String>(0)
-            }).optional()?)
+            Ok(c.query_row(
+                "SELECT tags FROM equipment_tags WHERE ref = 'skillhub:no-tags'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
         })
         .unwrap()
         .expect("行在");
         assert_eq!(stored, "[]");
         // 走命令入口的也是一样。
-        super::super::equipment_db::tag_upsert("skillhub:no-tags-2", None, None, None, None).unwrap();
+        super::super::equipment_db::tag_upsert("skillhub:no-tags-2", None, None, None, None)
+            .unwrap();
         assert_eq!(
             with_conn(|c| {
                 use rusqlite::OptionalExtension;
-                Ok(c.query_row("SELECT tags FROM equipment_tags WHERE ref = 'skillhub:no-tags-2'", [], |r| {
-                    r.get::<_, String>(0)
-                }).optional()?)
+                Ok(c.query_row(
+                    "SELECT tags FROM equipment_tags WHERE ref = 'skillhub:no-tags-2'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?)
             })
             .unwrap()
             .unwrap(),
@@ -822,10 +878,22 @@ mod tests {
             description: "rust 项目的测试与调试助手",
         })
         .unwrap();
-        let row = |r#ref: &str| tags_list().unwrap().into_iter().find(|r| r.r#ref == r#ref).expect("行在");
+        let row = |r#ref: &str| {
+            tags_list()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.r#ref == r#ref)
+                .expect("行在")
+        };
         assert_eq!(row("skillhub:rust-pro").tags, vec!["rust"]);
-        assert!(row("skillhub:rust-pro").installed_at.is_none(), "只是见过，没装");
-        assert_eq!(row("skillhub:rust-pro").description, "rust 项目的测试与调试助手");
+        assert!(
+            row("skillhub:rust-pro").installed_at.is_none(),
+            "只是见过，没装"
+        );
+        assert_eq!(
+            row("skillhub:rust-pro").description,
+            "rust 项目的测试与调试助手"
+        );
         assert_eq!(row("skillhub:rust-pro").stars_basis, "skillhub-score");
         assert_eq!(row("skillhub:rust-pro").stars_note, "1234");
         // 打开详情再见到：换了个关键词找到它——标签取并集，重复的不记；星级不降。
@@ -843,7 +911,10 @@ mod tests {
         assert_eq!(merged.tags, vec!["rust", "tauri"]);
         assert_eq!(merged.stars, 4, "星级只升不降");
         assert_eq!(merged.stars_note, "1234", "星级依据跟着更高的那一次走");
-        assert_eq!(merged.description, "rust 项目的测试与调试助手", "空说明不覆盖");
+        assert_eq!(
+            merged.description, "rust 项目的测试与调试助手",
+            "空说明不覆盖"
+        );
         // 没有标签：写 []。
         shelf_seen(&SeenItem {
             r#ref: "pi:npm:some-ext",
@@ -867,9 +938,17 @@ mod tests {
     fn shown_candidates_follow_the_session() {
         let guard = lock();
         let _dir = test_db(&guard);
-        shown_add("pending-1", &["curated:pi-lens".into(), "skillhub:a".into()]).unwrap();
+        shown_add(
+            "pending-1",
+            &["curated:pi-lens".into(), "skillhub:a".into()],
+        )
+        .unwrap();
         shown_add("pending-1", &["curated:pi-lens".into()]).unwrap();
-        assert_eq!(shown_list("pending-1").unwrap(), vec!["curated:pi-lens", "skillhub:a"], "幂等");
+        assert_eq!(
+            shown_list("pending-1").unwrap(),
+            vec!["curated:pi-lens", "skillhub:a"],
+            "幂等"
+        );
         shown_rename_session("pending-1", "real-1").unwrap();
         assert!(shown_list("pending-1").unwrap().is_empty());
         assert_eq!(shown_list("real-1").unwrap().len(), 2);
@@ -884,18 +963,32 @@ mod tests {
         let _dir = test_db(&guard);
         assert!(search_cache_get("skillhub:rust").is_none());
         search_cache_put("skillhub:rust", "[{\"slug\":\"a\"}]");
-        assert_eq!(search_cache_get("skillhub:rust").as_deref(), Some("[{\"slug\":\"a\"}]"));
+        assert_eq!(
+            search_cache_get("skillhub:rust").as_deref(),
+            Some("[{\"slug\":\"a\"}]")
+        );
         // 把时间拨到 10 分钟以前：过期。
         with_conn(|c| {
-            c.execute("UPDATE equip_search_cache SET at = at - ?1 - 1", [SEARCH_CACHE_TTL_MS])?;
+            c.execute(
+                "UPDATE equip_search_cache SET at = at - ?1 - 1",
+                [SEARCH_CACHE_TTL_MS],
+            )?;
             Ok(())
         })
         .unwrap();
-        assert!(search_cache_get("skillhub:rust").is_none(), "过期的缓存不算命中");
+        assert!(
+            search_cache_get("skillhub:rust").is_none(),
+            "过期的缓存不算命中"
+        );
         search_cache_prune().unwrap();
         let left = with_conn(|c| {
             use rusqlite::OptionalExtension;
-            Ok(c.query_row("SELECT COUNT(*) FROM equip_search_cache", [], |r| r.get::<_, i64>(0)).optional()?)
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM equip_search_cache", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .optional()?,
+            )
         })
         .unwrap();
         assert_eq!(left, Some(0));
@@ -911,10 +1004,16 @@ mod tests {
         assert!(!search_negative_get(key), "没记过就不算");
         search_negative_put(key);
         assert!(search_negative_get(key));
-        assert!(!search_negative_get("presearch-fail:python"), "别的键不互相污染");
+        assert!(
+            !search_negative_get("presearch-fail:python"),
+            "别的键不互相污染"
+        );
         // 把时间拨到负缓存的保留时长之外：过期。
         with_conn(|c| {
-            c.execute("UPDATE equip_search_cache SET at = at - ?1 - 1", [SEARCH_NEGATIVE_TTL_MS])?;
+            c.execute(
+                "UPDATE equip_search_cache SET at = at - ?1 - 1",
+                [SEARCH_NEGATIVE_TTL_MS],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -922,7 +1021,12 @@ mod tests {
         search_cache_prune().unwrap();
         let left = with_conn(|c| {
             use rusqlite::OptionalExtension;
-            Ok(c.query_row("SELECT COUNT(*) FROM equip_search_cache", [], |r| r.get::<_, i64>(0)).optional()?)
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM equip_search_cache", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .optional()?,
+            )
         })
         .unwrap();
         assert_eq!(left, Some(0), "过期的负缓存行照常被清掉");

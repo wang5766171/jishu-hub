@@ -93,7 +93,8 @@ pub(crate) fn heal_failed_extensions(stderr: &str) -> HealOutcome {
             out.skipped.push(path);
             continue;
         };
-        let display = super::pi_registry::builtin_pi_display_name(&dir).unwrap_or_else(|| dir.clone());
+        let display =
+            super::pi_registry::builtin_pi_display_name(&dir).unwrap_or_else(|| dir.clone());
         match super::pi_registry::disable_extension(&source, &display, RUNTIME_DISABLE_REASON) {
             Ok(_) => out.disabled.push((display, source)),
             Err(e) => {
@@ -138,7 +139,9 @@ Hint: Start without extensions using \"jishu -ne\".";
     #[test]
     fn parse_failed_extension_paths() {
         assert!(has_extension_load_failure(STDERR_SHAPE));
-        assert!(!has_extension_load_failure("Warning: something else\nHint: x"));
+        assert!(!has_extension_load_failure(
+            "Warning: something else\nHint: x"
+        ));
         assert_eq!(
             failed_extension_paths(STDERR_SHAPE),
             vec!["C:\\Users\\dell\\.jishu-agent\\agent\\npm\\node_modules\\@juicesharp\\rpiv-todo\\index.ts".to_string()]
@@ -149,7 +152,10 @@ Hint: Start without extensions using \"jishu -ne\".";
                 .iter()
                 .filter_map(|p| npm_package_dir_of(p))
                 .collect::<Vec<_>>(),
-            vec!["@juicesharp/rpiv-todo".to_string(), "pi-web-access".to_string()]
+            vec![
+                "@juicesharp/rpiv-todo".to_string(),
+                "pi-web-access".to_string()
+            ]
         );
         // 同一坏件报两遍只记一次
         let dup = format!("{STDERR_SHAPE}\n{}", STDERR_SHAPE.lines().nth(1).unwrap());
@@ -160,17 +166,21 @@ Hint: Start without extensions using \"jishu -ne\".";
     #[test]
     fn npm_dir_rejects_non_pool_paths() {
         assert_eq!(
-            npm_package_dir_of("C:\\Users\\dell\\.jishu-agent\\agent\\extensions\\jishu-tool-approval.ts"),
+            npm_package_dir_of(
+                "C:\\Users\\dell\\.jishu-agent\\agent\\extensions\\jishu-tool-approval.ts"
+            ),
             None
         );
         assert_eq!(npm_package_dir_of("C:\\proj\\local-ext\\index.ts"), None);
         // scoped 与无 scope 的正例
         assert_eq!(
-            npm_package_dir_of("C:\\a\\npm\\node_modules\\@juicesharp\\rpiv-todo\\index.ts").as_deref(),
+            npm_package_dir_of("C:\\a\\npm\\node_modules\\@juicesharp\\rpiv-todo\\index.ts")
+                .as_deref(),
             Some("@juicesharp/rpiv-todo")
         );
         assert_eq!(
-            npm_package_dir_of("/home/u/.jishu-agent/agent/npm/node_modules/pi-lens/x.ts").as_deref(),
+            npm_package_dir_of("/home/u/.jishu-agent/agent/npm/node_modules/pi-lens/x.ts")
+                .as_deref(),
             Some("pi-lens")
         );
     }
@@ -200,10 +210,20 @@ Hint: Start without extensions using \"jishu -ne\".";
         let outcome = heal_failed_extensions(&stderr);
         assert_eq!(outcome.disabled.len(), 1, "只有注册在案的 rpiv-todo 被停用");
         assert_eq!(outcome.disabled[0].1, "npm:@juicesharp/rpiv-todo@2.11.0");
-        assert!(outcome.skipped.iter().any(|p| p.contains("jishu-tool-approval")), "hub 自部署跳过: {:?}", outcome.skipped);
+        assert!(
+            outcome
+                .skipped
+                .iter()
+                .any(|p| p.contains("jishu-tool-approval")),
+            "hub 自部署跳过: {:?}",
+            outcome.skipped
+        );
 
         let pkgs = super::super::pi_registry::registered_packages();
-        assert!(!pkgs.iter().any(|p| p.contains("rpiv-todo")), "注册已移除: {pkgs:?}");
+        assert!(
+            !pkgs.iter().any(|p| p.contains("rpiv-todo")),
+            "注册已移除: {pkgs:?}"
+        );
         assert!(pkgs.iter().any(|p| p.contains("pi-lens")), "其他注册不动");
         let overrides = super::super::pi_registry::load_overrides();
         assert_eq!(overrides.len(), 1);
@@ -211,7 +231,10 @@ Hint: Start without extensions using \"jishu -ne\".";
 
         let suffix = heal_user_suffix(&outcome);
         assert!(suffix.contains("已自动停用无法装载的扩展"), "{suffix}");
-        assert!(suffix.contains("「待办清单」"), "文案用展示名（builtin.json 有映射——rpiv-todo=待办清单）: {suffix}");
+        assert!(
+            suffix.contains("「待办清单」"),
+            "文案用展示名（builtin.json 有映射——rpiv-todo=待办清单）: {suffix}"
+        );
         assert!(suffix.contains("请重发这条消息"), "{suffix}");
         // 无停用成果 → 空串（错误消息保持原样）
         let none = HealOutcome::default();

@@ -714,7 +714,9 @@ mod tests {
         let parsed = parse_handle(interrupt).unwrap();
         assert_eq!(parsed.action, HandleAction::Interrupt);
         assert_eq!(parsed.instruction, "跳过那步检查，直接改配置");
-        assert!(parsed.advice().starts_with("打断这一轮并让它继续：「跳过那步检查"));
+        assert!(parsed
+            .advice()
+            .starts_with("打断这一轮并让它继续：「跳过那步检查"));
     }
 
     #[test]

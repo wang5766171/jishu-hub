@@ -167,7 +167,9 @@ impl NoticeTracker {
             .unwrap_or(&[]);
         let dropped = dropped_reasoning(diagnostics);
 
-        let Some(usage) = Usage::from_pi(message.get("usage")).filter(|usage| usage.prompt_tokens() > 0) else {
+        let Some(usage) =
+            Usage::from_pi(message.get("usage")).filter(|usage| usage.prompt_tokens() > 0)
+        else {
             self.last_drop = dropped.as_ref().map(|d| (d.diagnostic, d.count));
             return Vec::new();
         };
@@ -202,14 +204,20 @@ impl NoticeTracker {
         }
 
         if usage.cache_read > 0 {
-            self.learned_read_price
-                .insert(model_key.clone(), usage.cost_cache_read / usage.cache_read as f64);
+            self.learned_read_price.insert(
+                model_key.clone(),
+                usage.cost_cache_read / usage.cache_read as f64,
+            );
         }
         self.prev = Some(PreviousRequest {
             prompt_tokens: usage.prompt_tokens(),
             model_key,
             timestamp_ms,
-            reported_cache: self.prev.as_ref().map(|p| p.reported_cache).unwrap_or(false)
+            reported_cache: self
+                .prev
+                .as_ref()
+                .map(|p| p.reported_cache)
+                .unwrap_or(false)
                 || usage.cache_read + usage.cache_write > 0,
         });
         self.last_drop = dropped.as_ref().map(|d| (d.diagnostic, d.count));
@@ -246,8 +254,10 @@ impl NoticeTracker {
         if prompt_tokens > 0 {
             let model_key = model_key(entry);
             if usage.cache_read > 0 {
-                self.learned_read_price
-                    .insert(model_key.clone(), usage.cost_cache_read / usage.cache_read as f64);
+                self.learned_read_price.insert(
+                    model_key.clone(),
+                    usage.cost_cache_read / usage.cache_read as f64,
+                );
             }
             self.prev = Some(PreviousRequest {
                 prompt_tokens,
@@ -270,10 +280,14 @@ impl NoticeTracker {
         let prev = self.prev.as_ref()?;
         let prompt_tokens = usage.prompt_tokens();
         // 缓存读写为 0：之前报告过缓存活动才是整个没读到；从不报告缓存的渠道上这什么都不说明。
-        if prompt_tokens == 0 || (usage.cache_read + usage.cache_write == 0 && !prev.reported_cache) {
+        if prompt_tokens == 0 || (usage.cache_read + usage.cache_write == 0 && !prev.reported_cache)
+        {
             return None;
         }
-        let missed_tokens = prev.prompt_tokens.min(prompt_tokens).saturating_sub(usage.cache_read);
+        let missed_tokens = prev
+            .prompt_tokens
+            .min(prompt_tokens)
+            .saturating_sub(usage.cache_read);
         if missed_tokens <= NOISE_FLOOR_TOKENS {
             return None;
         }
@@ -288,7 +302,10 @@ impl NoticeTracker {
         let read_per_token = if usage.cache_read > 0 {
             usage.cost_cache_read / usage.cache_read as f64
         } else {
-            self.learned_read_price.get(model_key).copied().unwrap_or(0.0)
+            self.learned_read_price
+                .get(model_key)
+                .copied()
+                .unwrap_or(0.0)
         };
         let missed_cost = missed_tokens as f64 * (paid_per_token - read_per_token).max(0.0);
         if missed_tokens < NOTICE_MIN_TOKENS && missed_cost < NOTICE_MIN_COST {
@@ -391,7 +408,11 @@ fn dropped_reasoning(diagnostics: &[Value]) -> Option<DroppedReasoning<'_>> {
 /// - `entry_appended`（保温用量条目）：保温花费。
 ///
 /// 别的事件不推进状态——判定要用的信息这三个事件里都有。开关不在这里管：调用方按 `NoticeSwitches` 挑。
-pub fn notices_from_pi_event(event_type: &str, event: &Value, tracker: &mut NoticeTracker) -> Vec<SessionNotice> {
+pub fn notices_from_pi_event(
+    event_type: &str,
+    event: &Value,
+    tracker: &mut NoticeTracker,
+) -> Vec<SessionNotice> {
     match event_type {
         "message_end" => {
             let is_assistant = event
@@ -449,14 +470,15 @@ impl NoticeTracker {
                     .map(|message| self.observe_assistant(message))
                     .unwrap_or_default()
             }
-            Some("compaction") => self.observe_compaction(entry.get("usage")).into_iter().collect(),
+            Some("compaction") => self
+                .observe_compaction(entry.get("usage"))
+                .into_iter()
+                .collect(),
             Some("branch_summary") => {
                 self.observe_compaction(None);
                 Vec::new()
             }
-            Some("usage")
-                if entry.get("kind").and_then(Value::as_str) == Some("cache_warm") =>
-            {
+            Some("usage") if entry.get("kind").and_then(Value::as_str) == Some("cache_warm") => {
                 self.observe_warm(entry).into_iter().collect()
             }
             _ => Vec::new(),
@@ -484,7 +506,8 @@ pub fn tracker_at_end_of_session(session_id: &str) -> NoticeTracker {
     let Some(agent_dir) = super::paths::agent_dir().ok() else {
         return NoticeTracker::default();
     };
-    let Some(path) = super::pi_session::find_pi_session_file_in_agent_dir(&agent_dir, session_id) else {
+    let Some(path) = super::pi_session::find_pi_session_file_in_agent_dir(&agent_dir, session_id)
+    else {
         return NoticeTracker::default();
     };
     std::fs::read_to_string(path)
@@ -495,11 +518,7 @@ pub fn tracker_at_end_of_session(session_id: &str) -> NoticeTracker {
 /// 适配器契约（评审 R1-14）：transport 经 `TransportAdapter::session_notice_source` 拿判定入口，
 /// 直播的每条引擎事件经这里喂给跟踪器。
 impl crate::agent::SessionNoticeJudger for NoticeTracker {
-    fn observe_event(
-        &mut self,
-        event_type: &str,
-        event: &Value,
-    ) -> Vec<SessionNotice> {
+    fn observe_event(&mut self, event_type: &str, event: &Value) -> Vec<SessionNotice> {
         notices_from_pi_event(event_type, event, self)
     }
 }
@@ -507,10 +526,7 @@ impl crate::agent::SessionNoticeJudger for NoticeTracker {
 /// 把一条提示接到一串内容块的末尾。连着的两次保温合成一条（钱累加）——引擎的终端界面只在
 /// 「上一条就是保温提示、注解也一样」时合并，这里按同样的条件。直播和历史都从这里接。
 pub fn append_notice(blocks: &mut Vec<crate::session::ContentBlock>, notice: SessionNotice) {
-    if let Some(crate::session::ContentBlock::Notice {
-        notice: previous,
-    }) = blocks.last_mut()
-    {
+    if let Some(crate::session::ContentBlock::Notice { notice: previous }) = blocks.last_mut() {
         if previous.kind == NoticeKind::CacheWarming
             && notice.kind == NoticeKind::CacheWarming
             && previous.note == notice.note
@@ -535,9 +551,12 @@ pub fn retain_enabled_notices(messages: &mut [crate::session::Message], switches
 
 /// 历史消息里有没有提示（有才需要读开关，没有就不白读设置文件）。
 pub fn has_notices(messages: &[crate::session::Message]) -> bool {
-    messages
-        .iter()
-        .any(|message| message.content.iter().any(|block| matches!(block, crate::session::ContentBlock::Notice { .. })))
+    messages.iter().any(|message| {
+        message
+            .content
+            .iter()
+            .any(|block| matches!(block, crate::session::ContentBlock::Notice { .. }))
+    })
 }
 
 /// 写进设置之前的 `notices`：null（删除）或对象；四个键出现了就得是布尔。别的键不在这里认——
@@ -609,7 +628,9 @@ mod tests {
     }
 
     fn warm(usage: serde_json::Value, at_ms: i64) -> serde_json::Value {
-        let ts = chrono::DateTime::from_timestamp_millis(at_ms).unwrap().to_rfc3339();
+        let ts = chrono::DateTime::from_timestamp_millis(at_ms)
+            .unwrap()
+            .to_rfc3339();
         json!({ "type": "usage", "kind": "cache_warm", "provider": "probe", "model": "m", "timestamp": ts, "usage": usage })
     }
 
@@ -657,9 +678,13 @@ mod tests {
     #[test]
     fn first_turn_and_channels_without_cache_are_not_a_miss() {
         let mut tracker = NoticeTracker::default();
-        assert!(tracker.observe_assistant(&assistant(usage(50_000, 0), 0, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 0, "m"))
+            .is_empty());
         // 第二条一点缓存都没读到——可这个渠道从来就没报告过缓存，说明不了什么
-        assert!(tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .is_empty());
     }
 
     #[test]
@@ -667,11 +692,19 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         // 少读 1024 个：正好在噪声地板上（缓存断点的粒度），再贵也不提示
-        assert!(tracker.observe_assistant(&reply_missing(1_024, 1_000)).is_empty());
+        assert!(tracker
+            .observe_assistant(&reply_missing(1_024, 1_000))
+            .is_empty());
         // 少读 1025 个：过了地板，提示
-        let notice = tracker.observe_assistant(&reply_missing(1_025, 2_000)).remove(0);
+        let notice = tracker
+            .observe_assistant(&reply_missing(1_025, 2_000))
+            .remove(0);
         assert_eq!(notice.tokens, Some(1_025));
-        assert!(near(notice.cost.unwrap(), 1_025.0 * (0.01 - 1e-6)), "{}", notice.cost.unwrap());
+        assert!(
+            near(notice.cost.unwrap(), 1_025.0 * (0.01 - 1e-6)),
+            "{}",
+            notice.cost.unwrap()
+        );
     }
 
     #[test]
@@ -681,7 +714,9 @@ mod tests {
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         let cheap = json!({ "input": 4000, "output": 0, "cacheRead": 46_000, "cacheWrite": 0,
             "cost": { "input": 0.0004, "output": 0.0, "cacheRead": 0.046, "cacheWrite": 0.0, "total": 0.0464 } });
-        assert!(tracker.observe_assistant(&assistant(cheap, 1_000, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(cheap, 1_000, "m"))
+            .is_empty());
 
         // 同样少读 4000 个；这一条实付 0.01 美元一个，读缓存是提供商报的实价 0.0001 美元一个
         // （比这场会话之前学到的贵）：多花 4000 × (0.01 − 0.0001) = 39.6 美元——钱够了，提示
@@ -693,7 +728,11 @@ mod tests {
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].kind, NoticeKind::CacheMiss);
         assert_eq!(notices[0].tokens, Some(4_000));
-        assert!(near(notices[0].cost.unwrap(), 39.6), "{}", notices[0].cost.unwrap());
+        assert!(
+            near(notices[0].cost.unwrap(), 39.6),
+            "{}",
+            notices[0].cost.unwrap()
+        );
 
         // 少读 5 万个、几乎不要钱：token 数够了，提示（钱那一格是 0）
         let mut tracker = NoticeTracker::default();
@@ -702,7 +741,10 @@ mod tests {
             "cost": { "input": 0.005, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.005 } });
         let notices = tracker.observe_assistant(&assistant(free, 1_000, "m"));
         assert_eq!(notices.len(), 1);
-        assert_eq!((notices[0].kind, notices[0].tokens), (NoticeKind::CacheMiss, Some(50_000)));
+        assert_eq!(
+            (notices[0].kind, notices[0].tokens),
+            (NoticeKind::CacheMiss, Some(50_000))
+        );
         assert_eq!(notices[0].cost, Some(0.0));
     }
 
@@ -711,15 +753,26 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "probe/old"));
         // 换了模型、隔了 6 分钟。新模型在这场会话里还没读过缓存：读缓存的单价按 0，差价一点没减
-        let notices = tracker.observe_assistant(&assistant(usage(50_000, 0), 6 * 60_000, "probe/new"));
+        let notices =
+            tracker.observe_assistant(&assistant(usage(50_000, 0), 6 * 60_000, "probe/new"));
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].tokens, Some(50_000));
         assert!(near(notices[0].cost.unwrap(), 5.0));
-        assert_eq!((notices[0].idle_ms, notices[0].model_changed), (Some(360_000), Some(true)));
+        assert_eq!(
+            (notices[0].idle_ms, notices[0].model_changed),
+            (Some(360_000), Some(true))
+        );
         // 同一个模型、隔 10 秒
-        let notices = tracker.observe_assistant(&assistant(usage(50_000, 0), 6 * 60_000 + 10_000, "probe/new"));
+        let notices = tracker.observe_assistant(&assistant(
+            usage(50_000, 0),
+            6 * 60_000 + 10_000,
+            "probe/new",
+        ));
         assert_eq!(notices.len(), 1);
-        assert_eq!((notices[0].idle_ms, notices[0].model_changed), (Some(10_000), Some(false)));
+        assert_eq!(
+            (notices[0].idle_ms, notices[0].model_changed),
+            (Some(10_000), Some(false))
+        );
     }
 
     #[test]
@@ -727,21 +780,27 @@ mod tests {
         // 这场会话里见过读缓存的单价：差价里把它减掉（和引擎查价目表算出来的一样）
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).remove(0);
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .remove(0);
         assert!(near(miss.cost.unwrap(), 4.95));
         // 只写过缓存、从没读过：没见过读缓存的单价，按 0 算
         let mut tracker = NoticeTracker::default();
         let write_only = json!({ "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 50_000,
             "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 5.0, "total": 5.0 } });
         tracker.observe_assistant(&assistant(write_only, 0, "m"));
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).remove(0);
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .remove(0);
         assert!(near(miss.cost.unwrap(), 5.0));
         // 没读到的那一段被引擎重新写进了缓存：实付单价要把缓存写也算上（写缓存比读贵）
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         let rewritten = json!({ "input": 4000, "output": 0, "cacheRead": 0, "cacheWrite": 46_000,
             "cost": { "input": 0.4, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 5.75, "total": 6.15 } });
-        let miss = tracker.observe_assistant(&assistant(rewritten, 1_000, "m")).remove(0);
+        let miss = tracker
+            .observe_assistant(&assistant(rewritten, 1_000, "m"))
+            .remove(0);
         assert_eq!(miss.tokens, Some(50_000));
         assert!(near(miss.cost.unwrap(), 6.1), "{}", miss.cost.unwrap());
     }
@@ -752,7 +811,9 @@ mod tests {
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         let failed = json!({ "role": "assistant", "provider": "probe", "model": "m", "timestamp": 500, "content": [], "stopReason": "error", "errorMessage": "boom" });
         assert!(tracker.observe_assistant(&failed).is_empty());
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).remove(0);
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .remove(0);
         assert_eq!(miss.tokens, Some(50_000));
         assert_eq!(miss.idle_ms, Some(1_000));
     }
@@ -764,19 +825,28 @@ mod tests {
         let summary = json!({ "input": 1000, "output": 200, "cacheRead": 300, "cacheWrite": 50,
             "cost": { "input": 0.1, "output": 0.02, "cacheRead": 0.0003, "cacheWrite": 0.005, "total": 0.1253 } });
         let notice = tracker.observe_compaction(Some(&summary)).unwrap();
-        assert_eq!((notice.kind, notice.tokens), (NoticeKind::CompactionCost, Some(1_550)));
+        assert_eq!(
+            (notice.kind, notice.tokens),
+            (NoticeKind::CompactionCost, Some(1_550))
+        );
         assert!(near(notice.cost.unwrap(), 0.1253));
         // 压缩之后下一条回复整个没读到缓存——上下文是新的，不算
-        assert!(tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .is_empty());
 
         // 不带用量的压缩照样重置
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         assert!(tracker.observe_compaction(None).is_none());
-        assert!(tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .is_empty());
 
         // 只花了几个 token 的压缩：提示照算，钱照带（写不写由界面定）
-        let tiny = tracker.observe_compaction(Some(&json!({ "input": 10, "output": 5 }))).unwrap();
+        let tiny = tracker
+            .observe_compaction(Some(&json!({ "input": 10, "output": 5 })))
+            .unwrap();
         assert_eq!((tiny.tokens, tiny.cost), (Some(15), Some(0.0)));
     }
 
@@ -784,16 +854,23 @@ mod tests {
     fn warm_usage_is_a_notice_and_counts_as_a_cached_request() {
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 0), 0, "m"));
-        let notice = tracker.observe_warm(&warm(usage(50_000, 50_000), 10_000)).unwrap();
+        let notice = tracker
+            .observe_warm(&warm(usage(50_000, 50_000), 10_000))
+            .unwrap();
         assert_eq!(notice.kind, NoticeKind::CacheWarming);
         assert!(near(notice.cost.unwrap(), 0.05));
         assert_eq!(notice.note, None);
         // 引擎给保温写了注解就带着
         let mut noted = warm(usage(50_000, 50_000), 11_000);
         noted["note"] = json!("context above threshold");
-        assert_eq!(tracker.observe_warm(&noted).unwrap().note.as_deref(), Some("context above threshold"));
+        assert_eq!(
+            tracker.observe_warm(&noted).unwrap().note.as_deref(),
+            Some("context above threshold")
+        );
         // 保温刚刷新过缓存，之后这条却整个没读到
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), 12_000, "m")).remove(0);
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 12_000, "m"))
+            .remove(0);
         assert_eq!(miss.kind, NoticeKind::CacheMiss);
         assert!(near(miss.cost.unwrap(), 4.95));
         assert_eq!(miss.idle_ms, Some(1_000));
@@ -808,19 +885,35 @@ mod tests {
         };
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
-        assert!(tracker.observe_assistant(&unfinished("aborted", 1_000)).is_empty());
-        assert!(tracker.observe_assistant(&unfinished("error", 2_000)).is_empty());
+        assert!(tracker
+            .observe_assistant(&unfinished("aborted", 1_000))
+            .is_empty());
+        assert!(tracker
+            .observe_assistant(&unfinished("error", 2_000))
+            .is_empty());
         // 那两条照样是「上一条请求」：下一条的未命中照常提示，空闲时长从最后一条算起
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), 3_000, "m")).remove(0);
-        assert_eq!((miss.kind, miss.idle_ms), (NoticeKind::CacheMiss, Some(1_000)));
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 3_000, "m"))
+            .remove(0);
+        assert_eq!(
+            (miss.kind, miss.idle_ms),
+            (NoticeKind::CacheMiss, Some(1_000))
+        );
 
         // 没收场的回复上扣下的推理也不提示，但算「上一条报过的」
         let mut tracker = NoticeTracker::default();
         let mut aborted = unfinished("aborted", 0);
         aborted["diagnostics"] = reasoning_removed(&["prefix_mismatch"; 2]);
         assert!(tracker.observe_assistant(&aborted).is_empty());
-        assert!(tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 2]), 1)).is_empty());
-        assert_eq!(tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 3]), 2)).len(), 1);
+        assert!(tracker
+            .observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 2]), 1))
+            .is_empty());
+        assert_eq!(
+            tracker
+                .observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 3]), 2))
+                .len(),
+            1
+        );
     }
 
     fn reply_with(diagnostics: serde_json::Value, at_ms: i64) -> serde_json::Value {
@@ -836,7 +929,8 @@ mod tests {
     #[test]
     fn reasoning_drop_reports_only_growth() {
         let mut tracker = NoticeTracker::default();
-        let notices = tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 2]), 0));
+        let notices =
+            tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 2]), 0));
         assert_eq!(
             notices,
             vec![SessionNotice {
@@ -852,40 +946,78 @@ mod tests {
             }]
         );
         // 之后的回复又报了同样两条、再少到一条：没有新的丢失
-        assert!(tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 2]), 1)).is_empty());
-        assert!(tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"]), 2)).is_empty());
+        assert!(tracker
+            .observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"; 2]), 1))
+            .is_empty());
+        assert!(tracker
+            .observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"]), 2))
+            .is_empty());
         // 涨到三条：提示这一条里的总数；原因按出现的先后、不重复
-        let notices = tracker.observe_assistant(
-            &reply_with(reasoning_removed(&["organization_mismatch", "prefix_mismatch", "organization_mismatch"]), 3),
-        );
+        let notices = tracker.observe_assistant(&reply_with(
+            reasoning_removed(&[
+                "organization_mismatch",
+                "prefix_mismatch",
+                "organization_mismatch",
+            ]),
+            3,
+        ));
         assert_eq!(
             (notices[0].tokens, notices[0].reasons.clone()),
-            (Some(3), vec!["organization_mismatch".to_string(), "prefix_mismatch".to_string()])
+            (
+                Some(3),
+                vec![
+                    "organization_mismatch".to_string(),
+                    "prefix_mismatch".to_string()
+                ]
+            )
         );
         // 诊断里扣下的是别的东西（不是推理块）：不算，「上一条报过的」也跟着清掉
         let other = json!([{ "type": "openai_input_transformations", "timestamp": 1,
             "details": { "transformations": [{ "type": "message", "id": "msg_1", "action": "removed", "reason": "prefix_mismatch" }] } }]);
         assert!(tracker.observe_assistant(&reply_with(other, 5)).is_empty());
         // 中间隔着没有丢失的回复：再丢就是新的
-        assert!(tracker.observe_assistant(&reply_with(json!([]), 6)).is_empty());
-        assert_eq!(tracker.observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"]), 7)).len(), 1);
+        assert!(tracker
+            .observe_assistant(&reply_with(json!([]), 6))
+            .is_empty());
+        assert_eq!(
+            tracker
+                .observe_assistant(&reply_with(reasoning_removed(&["prefix_mismatch"]), 7))
+                .len(),
+            1
+        );
         // 换了提供商的诊断：另一回事，照它自己的叫法
-        let notices = tracker.observe_assistant(&reply_with(thinking_dropped(&["model_binding_mismatch"]), 8));
+        let notices = tracker.observe_assistant(&reply_with(
+            thinking_dropped(&["model_binding_mismatch"]),
+            8,
+        ));
         assert_eq!(
             (notices[0].provider.as_deref(), notices[0].noun.clone()),
-            (Some("Anthropic"), nouns("thinking block", "thinking blocks"))
+            (
+                Some("Anthropic"),
+                nouns("thinking block", "thinking blocks")
+            )
         );
-        assert_eq!(notices[0].reasons, vec!["model_binding_mismatch".to_string()]);
+        assert_eq!(
+            notices[0].reasons,
+            vec!["model_binding_mismatch".to_string()]
+        );
         // 引擎没写原因就不编一个
         let mut tracker = NoticeTracker::default();
-        let notice = tracker.observe_assistant(&reply_with(reasoning_removed(&[""]), 0)).remove(0);
+        let notice = tracker
+            .observe_assistant(&reply_with(reasoning_removed(&[""]), 0))
+            .remove(0);
         assert_eq!(notice.reasons, Vec::<String>::new());
     }
 
     #[test]
     fn switches_are_read_leniently_from_the_engine_settings() {
-        assert_eq!(switches_from_settings(&json!({})), NoticeSwitches::default());
-        let switches = switches_from_settings(&json!({ "notices": { "cacheMisses": true, "compactionCosts": "yes", "cacheWarming": 1 } }));
+        assert_eq!(
+            switches_from_settings(&json!({})),
+            NoticeSwitches::default()
+        );
+        let switches = switches_from_settings(
+            &json!({ "notices": { "cacheMisses": true, "compactionCosts": "yes", "cacheWarming": 1 } }),
+        );
         assert!(switches.cache_misses);
         assert!(!switches.compaction_costs && !switches.cache_warming && !switches.reasoning_drops);
         assert!(NoticeSwitches::is_on(switches, NoticeKind::CacheMiss));
@@ -899,7 +1031,9 @@ mod tests {
         }
         let drops_only = switches_from_settings(&json!({ "notices": { "reasoningDrops": true } }));
         assert!(drops_only.reasoning_drops);
-        assert!(!drops_only.cache_misses && !drops_only.cache_warming && !drops_only.compaction_costs);
+        assert!(
+            !drops_only.cache_misses && !drops_only.cache_warming && !drops_only.compaction_costs
+        );
         // 登记表里每个键只管它自己那一类
         for (key, kind) in NOTICE_KEYS {
             let mut settings = json!({ "notices": {} });
@@ -913,7 +1047,12 @@ mod tests {
         assert!(!switches_from_settings(&json!({ "cacheMisses": true })).cache_misses);
         assert_eq!(
             NOTICE_KEYS.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
-            ["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"]
+            [
+                "cacheMisses",
+                "cacheWarming",
+                "compactionCosts",
+                "reasoningDrops"
+            ]
         );
     }
 
@@ -922,29 +1061,44 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         // 助手 message_end：整个没读到
-        let event = json!({ "type": "message_end", "message": assistant(usage(50_000, 0), 1_000, "m") });
+        let event =
+            json!({ "type": "message_end", "message": assistant(usage(50_000, 0), 1_000, "m") });
         let notices = notices_from_pi_event("message_end", &event, &mut tracker);
         assert_eq!((notices.len(), notices[0].kind), (1, NoticeKind::CacheMiss));
         // 用户 message_end、落盘的普通条目：不推进
-        let user = json!({ "type": "message_end", "message": { "role": "user", "content": "你好" } });
+        let user =
+            json!({ "type": "message_end", "message": { "role": "user", "content": "你好" } });
         assert!(notices_from_pi_event("message_end", &user, &mut tracker).is_empty());
         let appended = json!({ "type": "entry_appended", "entry": { "type": "message", "message": assistant(usage(50_000, 0), 1_000, "m") } });
         assert!(notices_from_pi_event("entry_appended", &appended, &mut tracker).is_empty());
         // 保温条目
-        let appended = json!({ "type": "entry_appended", "entry": warm(usage(50_000, 50_000), 2_000) });
+        let appended =
+            json!({ "type": "entry_appended", "entry": warm(usage(50_000, 50_000), 2_000) });
         let notices = notices_from_pi_event("entry_appended", &appended, &mut tracker);
-        assert_eq!((notices.len(), notices[0].kind), (1, NoticeKind::CacheWarming));
+        assert_eq!(
+            (notices.len(), notices[0].kind),
+            (1, NoticeKind::CacheWarming)
+        );
         // 压缩结束：带用量
-        let notices = notices_from_pi_event("compaction_end", &compaction(json!({ "input": 10, "output": 5 })), &mut tracker);
+        let notices = notices_from_pi_event(
+            "compaction_end",
+            &compaction(json!({ "input": 10, "output": 5 })),
+            &mut tracker,
+        );
         assert_eq!((notices.len(), notices[0].tokens), (1, Some(15)));
         // 取消、出错的压缩不带 result：没有花费
         let aborted = json!({ "type": "compaction_end", "reason": "manual", "aborted": true });
         let failed = json!({ "type": "compaction_end", "reason": "auto", "errorMessage": "Auto-compaction failed: boom" });
         assert!(notices_from_pi_event("compaction_end", &aborted, &mut tracker).is_empty());
         assert!(notices_from_pi_event("compaction_end", &failed, &mut tracker).is_empty());
-        assert!(notices_from_pi_event("turn_end", &json!({ "type": "turn_end" }), &mut tracker).is_empty());
+        assert!(
+            notices_from_pi_event("turn_end", &json!({ "type": "turn_end" }), &mut tracker)
+                .is_empty()
+        );
         // 三次压缩都把「上一条请求」清掉了：保温刚刷新过的缓存之后，这条整个没读到也不算
-        assert!(tracker.observe_assistant(&assistant(usage(50_000, 0), 3_000, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 3_000, "m"))
+            .is_empty());
     }
 
     // —— 真引擎录下来的样本（2026-12-09，scripts/e2e/blocks/engine-probe.mjs --scenario notices）——
@@ -967,7 +1121,10 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         let mut notices = Vec::new();
         for event in events {
-            let event_type = event.get("type").and_then(Value::as_str).unwrap_or_default();
+            let event_type = event
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             notices.extend(notices_from_pi_event(event_type, event, &mut tracker));
         }
         notices
@@ -997,7 +1154,10 @@ mod tests {
             ]
         );
         // 保温：读 5 万个缓存 token 0.05 美元 + 输出 1 个 token 0.0001 美元；引擎没写注解
-        assert_eq!((notices[0].note.clone(), notices[5].note.clone()), (None, None));
+        assert_eq!(
+            (notices[0].note.clone(), notices[5].note.clone()),
+            (None, None)
+        );
         // 第三轮：上一轮全命中、这一轮整个没读到——重新计费 5 万个 token，
         // 多花 5 万 ×（实付 0.0001 − 这场会话里学到的读缓存单价 0.000001）= 4.95 美元；同一个模型、隔 1 秒多
         assert_eq!(notices[2].model_changed, Some(false));
@@ -1024,9 +1184,18 @@ mod tests {
         let entries = parse_lines(REAL_SESSION);
         let cut = entries
             .iter()
-            .position(|entry| entry.pointer("/message/usage/cacheRead").and_then(Value::as_u64) == Some(50_000))
+            .position(|entry| {
+                entry
+                    .pointer("/message/usage/cacheRead")
+                    .and_then(Value::as_u64)
+                    == Some(50_000)
+            })
             .unwrap();
-        let head = entries[..=cut].iter().map(|entry| entry.to_string()).collect::<Vec<_>>().join("\n");
+        let head = entries[..=cut]
+            .iter()
+            .map(|entry| entry.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         let (mut tracker, _) = replay_session_entries(&head);
         // 之后的按直播事件喂：从第二次保温之后的那一轮开始
         let events = parse_lines(REAL_EVENTS);
@@ -1037,10 +1206,12 @@ mod tests {
             .map(|(index, _)| index)
             .nth(1)
             .unwrap();
-        let start = second_warm + 1 + events[second_warm + 1..]
-            .iter()
-            .position(|event| event["type"] == "agent_start")
-            .unwrap();
+        let start = second_warm
+            + 1
+            + events[second_warm + 1..]
+                .iter()
+                .position(|event| event["type"] == "agent_start")
+                .unwrap();
         let mut later = Vec::new();
         for event in &events[start..] {
             let event_type = event["type"].as_str().unwrap();
@@ -1059,7 +1230,10 @@ mod tests {
     fn a_long_idle_gap_is_measured_from_the_previous_request() {
         let notices = live_notices(&parse_lines(IDLE_EVENTS));
         assert_eq!(notices.len(), 1);
-        assert_eq!(outline(&notices[0]), (NoticeKind::CacheMiss, Some(50_000), Some(4_950_000)));
+        assert_eq!(
+            outline(&notices[0]),
+            (NoticeKind::CacheMiss, Some(50_000), Some(4_950_000))
+        );
         assert_eq!(notices[0].model_changed, Some(false));
         assert!(
             (360_000..390_000).contains(&notices[0].idle_ms.unwrap()),
@@ -1076,9 +1250,13 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         assert!(tracker
-            .observe_entry(&json!({ "type": "branch_summary", "summary": "…", "usage": { "input": 10 } }))
+            .observe_entry(
+                &json!({ "type": "branch_summary", "summary": "…", "usage": { "input": 10 } })
+            )
             .is_empty());
-        assert!(tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).is_empty());
+        assert!(tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+            .is_empty());
     }
 
     /// 直播开播前的跟踪器从会话文件的最后一条接上（按会话号找文件）；找不到文件的是新的跟踪器。
@@ -1090,17 +1268,31 @@ mod tests {
             .join("sessions")
             .join("--probe--");
         std::fs::create_dir_all(&sessions).unwrap();
-        let id = parse_lines(REAL_SESSION).remove(0)["id"].as_str().unwrap().to_string();
-        std::fs::write(sessions.join(format!("2026-12-09T00-00-00-000Z_{id}.jsonl")), REAL_SESSION).unwrap();
+        let id = parse_lines(REAL_SESSION).remove(0)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        std::fs::write(
+            sessions.join(format!("2026-12-09T00-00-00-000Z_{id}.jsonl")),
+            REAL_SESSION,
+        )
+        .unwrap();
         let later = 1_800_000_000_000_i64;
 
         // 文件里最后一条是 probe-2 上的一次保温：之后这条回复整个没读到缓存 → 未命中
         let mut tracker = tracker_at_end_of_session(&id);
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), later, "probe-2")).remove(0);
-        assert_eq!(outline(&miss), (NoticeKind::CacheMiss, Some(50_000), Some(4_950_000)));
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), later, "probe-2"))
+            .remove(0);
+        assert_eq!(
+            outline(&miss),
+            (NoticeKind::CacheMiss, Some(50_000), Some(4_950_000))
+        );
         // 没有这个会话的文件（新会话）：从零开始，第一条回复不判
         let mut fresh = tracker_at_end_of_session("no-such-session");
-        assert!(fresh.observe_assistant(&assistant(usage(50_000, 0), later, "probe-2")).is_empty());
+        assert!(fresh
+            .observe_assistant(&assistant(usage(50_000, 0), later, "probe-2"))
+            .is_empty());
     }
 
     fn notice_of(block: &crate::session::ContentBlock) -> Option<&SessionNotice> {
@@ -1117,13 +1309,30 @@ mod tests {
         noted["note"] = json!("context above threshold");
         let mut blocks: Vec<crate::session::ContentBlock> = Vec::new();
         // 连着两次保温：合成一条（0.05 + 0.05）
-        append_notice(&mut blocks, tracker.observe_warm(&warm(usage(50_000, 50_000), 0)).unwrap());
-        append_notice(&mut blocks, tracker.observe_warm(&warm(usage(50_000, 50_000), 10_000)).unwrap());
+        append_notice(
+            &mut blocks,
+            tracker
+                .observe_warm(&warm(usage(50_000, 50_000), 0))
+                .unwrap(),
+        );
+        append_notice(
+            &mut blocks,
+            tracker
+                .observe_warm(&warm(usage(50_000, 50_000), 10_000))
+                .unwrap(),
+        );
         // 保温之后的一条回复整个没读到：另一类，不合（注解一样都是「没有」也不合）
-        let miss = tracker.observe_assistant(&assistant(usage(50_000, 0), 11_000, "m")).remove(0);
+        let miss = tracker
+            .observe_assistant(&assistant(usage(50_000, 0), 11_000, "m"))
+            .remove(0);
         append_notice(&mut blocks, miss);
         // 再来一次保温：新的一条（上一条是未命中）；注解不一样的保温各走各的，注解一样的合成一条
-        append_notice(&mut blocks, tracker.observe_warm(&warm(usage(50_000, 50_000), 20_000)).unwrap());
+        append_notice(
+            &mut blocks,
+            tracker
+                .observe_warm(&warm(usage(50_000, 50_000), 20_000))
+                .unwrap(),
+        );
         append_notice(&mut blocks, tracker.observe_warm(&noted).unwrap());
         append_notice(&mut blocks, tracker.observe_warm(&noted).unwrap());
 
@@ -1137,10 +1346,19 @@ mod tests {
                 (NoticeKind::CacheWarming, None, Some(100_000)),
             ]
         );
-        let notes: Vec<_> = blocks.iter().filter_map(notice_of).map(|notice| notice.note.clone()).collect();
+        let notes: Vec<_> = blocks
+            .iter()
+            .filter_map(notice_of)
+            .map(|notice| notice.note.clone())
+            .collect();
         assert_eq!(
             notes,
-            [None, None, None, Some("context above threshold".to_string())]
+            [
+                None,
+                None,
+                None,
+                Some("context above threshold".to_string())
+            ]
         );
     }
 
@@ -1179,9 +1397,25 @@ mod tests {
         let mut tracker = NoticeTracker::default();
         tracker.observe_assistant(&assistant(usage(50_000, 45_000), 0, "m"));
         let mut content: Vec<crate::session::ContentBlock> = Vec::new();
-        append_notice(&mut content, tracker.observe_assistant(&assistant(usage(50_000, 0), 1_000, "m")).remove(0));
-        append_notice(&mut content, tracker.observe_warm(&warm(usage(50_000, 50_000), 2_000)).unwrap());
-        content.insert(0, crate::session::ContentBlock::Text { text: "回复".to_string(), tool_ids: Vec::new() });
+        append_notice(
+            &mut content,
+            tracker
+                .observe_assistant(&assistant(usage(50_000, 0), 1_000, "m"))
+                .remove(0),
+        );
+        append_notice(
+            &mut content,
+            tracker
+                .observe_warm(&warm(usage(50_000, 50_000), 2_000))
+                .unwrap(),
+        );
+        content.insert(
+            0,
+            crate::session::ContentBlock::Text {
+                text: "回复".to_string(),
+                tool_ids: Vec::new(),
+            },
+        );
         let mut messages = vec![crate::session::Message {
             role: "assistant".to_string(),
             content,
@@ -1190,7 +1424,11 @@ mod tests {
         }];
         assert!(has_notices(&messages));
         retain_enabled_notices(&mut messages, NoticeSwitches::default());
-        assert_eq!(messages[0].content.len(), 1, "全关：提示一块都不留，正文照旧");
+        assert_eq!(
+            messages[0].content.len(),
+            1,
+            "全关：提示一块都不留，正文照旧"
+        );
         assert!(!has_notices(&messages));
     }
 
@@ -1198,12 +1436,26 @@ mod tests {
     fn notices_settings_must_be_an_object_of_switches() {
         assert!(validate_notices_settings(&Value::Null).is_ok());
         assert!(validate_notices_settings(&json!({ "cacheMisses": true })).is_ok());
-        assert!(validate_notices_settings(&json!({ "cacheMisses": true, "somethingElse": 3 })).is_ok());
-        for bad in [json!("yes"), json!(true), json!(["cacheMisses"]), json!({ "cacheMisses": "yes" }), json!({ "reasoningDrops": 1 })] {
+        assert!(
+            validate_notices_settings(&json!({ "cacheMisses": true, "somethingElse": 3 })).is_ok()
+        );
+        for bad in [
+            json!("yes"),
+            json!(true),
+            json!(["cacheMisses"]),
+            json!({ "cacheMisses": "yes" }),
+            json!({ "reasoningDrops": 1 }),
+        ] {
             let err = validate_notices_settings(&bad).unwrap_err();
-            assert!(err.contains("notices") || err.contains("开关"), "{bad}：{err}");
+            assert!(
+                err.contains("notices") || err.contains("开关"),
+                "{bad}：{err}"
+            );
         }
         let err = validate_notices_settings(&json!({ "cacheWarming": "yes" })).unwrap_err();
-        assert!(err.contains("cacheWarming") && err.contains("yes"), "要指明哪个键、收到的是什么：{err}");
+        assert!(
+            err.contains("cacheWarming") && err.contains("yes"),
+            "要指明哪个键、收到的是什么：{err}"
+        );
     }
 }

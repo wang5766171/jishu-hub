@@ -1416,7 +1416,9 @@ impl SessionAdapter for OpencodeAdapter {
         // Fallback: opencode CLI export.
         let project_path = crate::project::decode_project_path(encoded_name);
         let mut command = std::process::Command::new("opencode");
-        command.args(["export", session_id]).current_dir(&project_path);
+        command
+            .args(["export", session_id])
+            .current_dir(&project_path);
         let output = run_bounded(
             command,
             "导出 opencode 会话（opencode export）",
@@ -1815,7 +1817,8 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let projects = scan_projects_from_db_path(&db_path, &std::collections::HashSet::new()).unwrap();
+        let projects =
+            scan_projects_from_db_path(&db_path, &std::collections::HashSet::new()).unwrap();
 
         assert_eq!(projects.len(), 2);
         let by_path = |path: &Path| projects.iter().find(|p| p.path == path).cloned().unwrap();
@@ -1825,14 +1828,30 @@ mod tests {
         assert!(root_project.last_active.is_some());
 
         // 打了标的主智能体会话不算：全是它的目录不进项目清单；混着的目录只数没打标的，最后活跃时间也只看它们
-        let lead_only = scan_projects_from_db_path(&db_path, &std::collections::HashSet::from(["ses_lead".to_string()])).unwrap();
+        let lead_only = scan_projects_from_db_path(
+            &db_path,
+            &std::collections::HashSet::from(["ses_lead".to_string()]),
+        )
+        .unwrap();
         assert_eq!(lead_only.len(), 1, "只有主智能体会话的目录不算项目");
         assert_eq!(lead_only[0].path, root);
-        let mixed = scan_projects_from_db_path(&db_path, &std::collections::HashSet::from(["ses_lead".to_string(), "ses_2".to_string()])).unwrap();
+        let mixed = scan_projects_from_db_path(
+            &db_path,
+            &std::collections::HashSet::from(["ses_lead".to_string(), "ses_2".to_string()]),
+        )
+        .unwrap();
         assert_eq!(mixed.len(), 1);
         assert_eq!(mixed[0].session_count, 1, "会话数只算没打标的");
-        assert_eq!(mixed[0].last_active, format_millis_local(1779924225000), "最后活跃时间取没打标的那条的");
-        assert_ne!(mixed[0].last_active, format_millis_local(1779927825000), "没跟着被打标的那条走");
+        assert_eq!(
+            mixed[0].last_active,
+            format_millis_local(1779924225000),
+            "最后活跃时间取没打标的那条的"
+        );
+        assert_ne!(
+            mixed[0].last_active,
+            format_millis_local(1779927825000),
+            "没跟着被打标的那条走"
+        );
 
         for project in [root_project, by_path(&lead_root)] {
             let _ = std::fs::remove_dir_all(&project.path);

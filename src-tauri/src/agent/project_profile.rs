@@ -121,25 +121,26 @@ fn default_loose_threshold() -> usize {
 /// 出厂对照表（编译期内嵌）按声明的结构解析。解析失败返回 Err 不 panic
 ///（评审修复 C21：真坏了不该在 async 命令里 panic，那条发送会挂住）。
 fn parse_stack_table(json: &str) -> Result<StackTable, String> {
-    serde_json::from_str(json)
-        .map_err(|e| format!("tech-stack.json 结构非法（项目画像对照表解析失败，检查字段拼写）: {e}"))
+    serde_json::from_str(json).map_err(|e| {
+        format!("tech-stack.json 结构非法（项目画像对照表解析失败，检查字段拼写）: {e}")
+    })
 }
 
 /// 对照表解析一次，全进程一份（首用解析）。真坏了——构建产物坏了，运行时没有
 /// 别的路会改它——记一次日志，按「识别不了技术栈」处理（评审修复 C21）。
 fn table() -> Result<&'static StackTable, &'static str> {
-    static TABLE: std::sync::OnceLock<Result<StackTable, &'static str>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| match parse_stack_table(STACK_JSON) {
-        Ok(table) => Ok(table),
-        Err(e) => {
-            log::error!(
-                "[project-profile] {e}；本版本识别不了技术栈，文件标签按空处理"
-            );
-            Err("tech-stack.json 解析失败：识别不了技术栈")
-        }
-    })
-    .as_ref()
-    .map_err(|reason| *reason)
+    static TABLE: std::sync::OnceLock<Result<StackTable, &'static str>> =
+        std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| match parse_stack_table(STACK_JSON) {
+            Ok(table) => Ok(table),
+            Err(e) => {
+                log::error!("[project-profile] {e}；本版本识别不了技术栈，文件标签按空处理");
+                Err("tech-stack.json 解析失败：识别不了技术栈")
+            }
+        })
+        .as_ref()
+        .map_err(|reason| *reason)
 }
 
 fn rule_tags(rule: &TagRule) -> Vec<String> {
@@ -1246,7 +1247,9 @@ mod tests {
         let project = project.to_string_lossy().to_string();
 
         let external = rusqlite::Connection::open(db_dir.path().join("equipment.db")).unwrap();
-        external.busy_timeout(std::time::Duration::from_millis(0)).unwrap();
+        external
+            .busy_timeout(std::time::Duration::from_millis(0))
+            .unwrap();
         external.execute_batch("BEGIN IMMEDIATE").unwrap();
 
         let writer = std::thread::spawn({
@@ -1279,15 +1282,18 @@ mod tests {
 
         let rounds = 8usize;
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-        let add = |prefix: &'static str, project: String, barrier: std::sync::Arc<std::sync::Barrier>| {
-            std::thread::spawn(move || {
-                barrier.wait();
-                for i in 0..rounds {
-                    let tag = format!("{prefix}{i}");
-                    profile_add_agent(&project, &[tag]).map_err(|e| e.to_string()).unwrap();
-                }
-            })
-        };
+        let add =
+            |prefix: &'static str, project: String, barrier: std::sync::Arc<std::sync::Barrier>| {
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for i in 0..rounds {
+                        let tag = format!("{prefix}{i}");
+                        profile_add_agent(&project, &[tag])
+                            .map_err(|e| e.to_string())
+                            .unwrap();
+                    }
+                })
+            };
         let a = add("甲", project.clone(), barrier.clone());
         let b = add("乙", project.clone(), barrier);
         a.join().unwrap();
@@ -1350,7 +1356,13 @@ mod tests {
     /// Err（table() 记一次日志，detect_file_tags 按空处理）——不在 async 命令里 panic。
     #[test]
     fn broken_stack_table_gives_a_clear_unknown_stack_state() {
-        assert!(parse_stack_table("{ 坏掉的 json").is_err(), "解析失败返回 Err");
-        assert!(parse_stack_table(r#"{"languages": [] }"#).is_err(), "缺必填字段也算解析失败");
+        assert!(
+            parse_stack_table("{ 坏掉的 json").is_err(),
+            "解析失败返回 Err"
+        );
+        assert!(
+            parse_stack_table(r#"{"languages": [] }"#).is_err(),
+            "缺必填字段也算解析失败"
+        );
     }
 }

@@ -16,7 +16,10 @@ use crate::command_center::{Step, StepToolCalls};
 /// 这一步要换成哪个执行者（v0.10.1 需求4 S3）：不给 / 空白 = 改回任务的默认执行者；给了就按**此刻**的候选
 /// 校验它可用于任务——只收可用的智能体，不能用的写明原因（[`ensure_task_agent`]，和建任务、
 /// 换执行者重做同一个来源、同一个纯函数）。
-async fn switchable_agent(app: &AppHandle, agent_id: Option<&str>) -> Result<Option<String>, String> {
+async fn switchable_agent(
+    app: &AppHandle,
+    agent_id: Option<&str>,
+) -> Result<Option<String>, String> {
     let Some(agent_id) = agent_id.map(str::trim).filter(|a| !a.is_empty()) else {
         return Ok(None);
     };

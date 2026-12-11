@@ -176,7 +176,8 @@ impl CommandCenterService {
         // 回复里——2026-12-11 集中测试里模型照着写了一段话、没带动作块，任务一直停在「定验收标准」。
         // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里带上考卷上的那几样。
         let plan_materials = talk::PlanMaterials::of_task(&task, &context);
-        let block = talk::talk_context_block_with(&task, &[], self.lead_handoff(&task), &plan_materials);
+        let block =
+            talk::talk_context_block_with(&task, &[], self.lead_handoff(&task), &plan_materials);
         let key = engine::new_pending_key();
         self.begin_lead_turn_new_session(&task.id, &key).await;
         let sent = self

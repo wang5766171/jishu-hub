@@ -19,9 +19,7 @@ use tauri::AppHandle;
 
 use crate::agent::{AgentRegistry, WorktreeSession, WorktreeSessionAdapter};
 use crate::chat::SessionEngineStop;
-use crate::commands::git_branch::{
-    is_git_repo, refuse_while_running, resolve_dir, SWITCH_TIMEOUT,
-};
+use crate::commands::git_branch::{is_git_repo, refuse_while_running, resolve_dir, SWITCH_TIMEOUT};
 use crate::git_worktree::{self, GitWorktree, SessionWorktree, ADD_TIMED_OUT, REMOVE_TIMED_OUT};
 use crate::AppState;
 
@@ -56,7 +54,9 @@ pub struct GitWorktreeRemoveResult {
 /// 还没有会话号（或者只有临时号）= 新对话：这一栏给它的是开关，不是「在用的工作树」。
 /// 空串按没有会话号算（有的调用处会传空串）。
 pub(crate) fn is_new_conversation(session_id: Option<&str>) -> bool {
-    session_id.is_none_or(|sid| sid.trim().is_empty() || crate::agent::command_config::is_transient_session_id(sid))
+    session_id.is_none_or(|sid| {
+        sid.trim().is_empty() || crate::agent::command_config::is_transient_session_id(sid)
+    })
 }
 
 /// 这家智能体的「工作树会话」角色：智能体不存在、或者不支持会话级工作树 → 报错（不支持时带
@@ -116,20 +116,38 @@ async fn worktree_info(
 ) -> Result<GitWorktreeInfo, String> {
     let role = git_worktree::role_of(registry, agent_id);
     let Some(role) = role else {
-        return Ok(GitWorktreeInfo { active: None, pending: None });
+        return Ok(GitWorktreeInfo {
+            active: None,
+            pending: None,
+        });
     };
     let project = dir.to_string_lossy().to_string();
     if is_new_conversation(session_id) {
         let pending = git_worktree::standby(dir, role).await?;
-        return Ok(GitWorktreeInfo { active: None, pending });
+        return Ok(GitWorktreeInfo {
+            active: None,
+            pending,
+        });
     }
     // 已有的会话：在不在工作树里看它自己的记录。记录指向的工作树已经不在了，这一问会顺手让它回到
     // 主目录（引擎不在跑的时候），所以这里回的永远是「还在的那个」。
-    let active = match crate::chat::session_worktree_dir(app, state, agent_id, &project, session_id.unwrap_or_default(), true).await {
+    let active = match crate::chat::session_worktree_dir(
+        app,
+        state,
+        agent_id,
+        &project,
+        session_id.unwrap_or_default(),
+        true,
+    )
+    .await
+    {
         Some(path) => Some(git_worktree::describe(Path::new(&path)).await?),
         None => None,
     };
-    Ok(GitWorktreeInfo { active, pending: None })
+    Ok(GitWorktreeInfo {
+        active,
+        pending: None,
+    })
 }
 
 /// 这一栏此刻的样子。不是 git 项目、或者这家智能体不支持会话级工作树 → `None`（界面不画）。
@@ -156,14 +174,24 @@ pub(crate) async fn git_worktree_info(
     // 走到这儿就回——不起 git、不读会话记录。（不是 git 项目时回的也是这一份空答案：那一栏只画在
     // 浮层里，而浮层只有 git 项目才有。）
     if !git_worktree::managed_root(&dir).is_dir() {
-        return Ok(Some(GitWorktreeInfo { active: None, pending: None }));
+        return Ok(Some(GitWorktreeInfo {
+            active: None,
+            pending: None,
+        }));
     }
     let Ok(dir) = git_project_dir(&project_path, "").await else {
         return Ok(None);
     };
-    worktree_info(&app, state.inner(), &registry, &agent_id, &dir, session_id.as_deref())
-        .await
-        .map(Some)
+    worktree_info(
+        &app,
+        state.inner(),
+        &registry,
+        &agent_id,
+        &dir,
+        session_id.as_deref(),
+    )
+    .await
+    .map(Some)
 }
 
 /// 打开「本次使用 Worktree」：给下一个新对话备一个工作树——已经有没人用的就用它，没有就新建
@@ -184,7 +212,11 @@ pub(crate) async fn git_worktree_add(
 
     if !is_new_conversation(session_id.as_deref()) {
         // 已经有号的会话：本来就在工作树里的不用再打开；不在的不能改用
-        return match git_worktree::session_worktree(Some(role), &project, session_id.as_deref().unwrap_or_default()) {
+        return match git_worktree::session_worktree(
+            Some(role),
+            &project,
+            session_id.as_deref().unwrap_or_default(),
+        ) {
             SessionWorktree::Live(path) => Ok(GitWorktreeInfo {
                 active: Some(git_worktree::describe(Path::new(&path)).await?),
                 pending: None,
@@ -235,7 +267,9 @@ where
             SessionWorktree::Live(path) => {
                 // 只收拾这个项目里建的工作树：会话记录指向别处（别的项目的工作树）的不在这里碰
                 if !git_worktree::is_managed_under(dir, Path::new(&path)) {
-                    return Err(format!("这个会话用的工作树（{path}）不是本项目里建的，不能在这里停用它。"));
+                    return Err(format!(
+                        "这个会话用的工作树（{path}）不是本项目里建的，不能在这里停用它。"
+                    ));
                 }
                 let target = git_worktree::describe(Path::new(&path)).await?;
                 bound = git_worktree::sessions_using(role, project, &path);
@@ -264,10 +298,18 @@ where
     git_worktree::release_sessions(role, project, &bound)?;
     let mut kept = Vec::new();
     for target in &targets {
-        if let Err(reason) =
-            git_worktree::remove(dir, Path::new(&target.path), SWITCH_TIMEOUT, REMOVE_TIMED_OUT).await
+        if let Err(reason) = git_worktree::remove(
+            dir,
+            Path::new(&target.path),
+            SWITCH_TIMEOUT,
+            REMOVE_TIMED_OUT,
+        )
+        .await
         {
-            kept.push(GitWorktreeKept { path: target.path.clone(), reason });
+            kept.push(GitWorktreeKept {
+                path: target.path.clone(),
+                reason,
+            });
         }
         git_worktree::forget_claim(&target.path);
     }
@@ -295,27 +337,42 @@ pub(crate) async fn git_worktree_remove(
 
     let agent_for_stop = agent_id.clone();
     let app_for_stop = app.clone();
-    let (released, kept) = remove_worktree_targets(&dir, &project, role, session_id.as_deref(), |sessions| {
-        let app = app_for_stop.clone();
-        let agent_id = agent_for_stop.clone();
-        // 会话号先抄出来：交给引擎退出那一步的将来不借调用方的东西
-        let session_ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
-        async move {
-            for session_id in &session_ids {
-                match crate::chat::stop_session_engine(&app, &agent_id, session_id).await {
-                    SessionEngineStop::NoProcess | SessionEngineStop::Stopped | SessionEngineStop::Terminated => {}
-                    SessionEngineStop::StillFinishing | SessionEngineStop::TerminateFailed => {
-                        return Err("这个会话的引擎还没退干净，稍等一下再试。".to_string());
+    let (released, kept) =
+        remove_worktree_targets(&dir, &project, role, session_id.as_deref(), |sessions| {
+            let app = app_for_stop.clone();
+            let agent_id = agent_for_stop.clone();
+            // 会话号先抄出来：交给引擎退出那一步的将来不借调用方的东西
+            let session_ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
+            async move {
+                for session_id in &session_ids {
+                    match crate::chat::stop_session_engine(&app, &agent_id, session_id).await {
+                        SessionEngineStop::NoProcess
+                        | SessionEngineStop::Stopped
+                        | SessionEngineStop::Terminated => {}
+                        SessionEngineStop::StillFinishing | SessionEngineStop::TerminateFailed => {
+                            return Err("这个会话的引擎还没退干净，稍等一下再试。".to_string());
+                        }
                     }
                 }
+                Ok(())
             }
-            Ok(())
-        }
-    })
-    .await?;
+        })
+        .await?;
 
-    let info = worktree_info(&app, state.inner(), &registry, &agent_id, &dir, session_id.as_deref()).await?;
-    Ok(GitWorktreeRemoveResult { info, released, kept })
+    let info = worktree_info(
+        &app,
+        state.inner(),
+        &registry,
+        &agent_id,
+        &dir,
+        session_id.as_deref(),
+    )
+    .await?;
+    Ok(GitWorktreeRemoveResult {
+        info,
+        released,
+        kept,
+    })
 }
 
 #[cfg(test)]
@@ -492,12 +549,20 @@ mod tests {
             reason: "[worktree_dirty] D:/p/.jishu-hub/worktrees/wt-x".to_string(),
         };
         let json = serde_json::to_value(GitWorktreeRemoveResult {
-            info: GitWorktreeInfo { active: None, pending: None },
+            info: GitWorktreeInfo {
+                active: None,
+                pending: None,
+            },
             released: 2,
             kept: vec![kept],
         })
         .unwrap();
-        let keys: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(keys, vec!["active", "kept", "pending", "released"]);
         assert_eq!(json["released"], 2);
         assert_eq!(json["kept"][0]["path"], "D:/p/.jishu-hub/worktrees/wt-x");

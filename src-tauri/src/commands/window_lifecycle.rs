@@ -18,7 +18,9 @@ pub(crate) fn window_close_behavior_get() -> Result<String, String> {
 pub(crate) fn window_close_behavior_set(behavior: String) -> Result<String, String> {
     let normalized = window_lifecycle::normalize_close_behavior(Some(behavior.trim()));
     if behavior.trim() != normalized {
-        return Err(format!("未知的关闭行为：{behavior}（只能是 {CLOSE_ASK} / {CLOSE_TRAY} / {CLOSE_QUIT}）"));
+        return Err(format!(
+            "未知的关闭行为：{behavior}（只能是 {CLOSE_ASK} / {CLOSE_TRAY} / {CLOSE_QUIT}）"
+        ));
     }
     hub::save_close_behavior(normalized).map_err(|e| e.to_string())?;
     Ok(normalized.to_string())
@@ -26,7 +28,11 @@ pub(crate) fn window_close_behavior_set(behavior: String) -> Result<String, Stri
 
 /// 首次关闭弹窗里用户的选择：`choice` = tray / quit，`remember` = 记住。
 #[tauri::command]
-pub(crate) fn resolve_close_request(app: AppHandle, choice: String, remember: bool) -> Result<(), String> {
+pub(crate) fn resolve_close_request(
+    app: AppHandle,
+    choice: String,
+    remember: bool,
+) -> Result<(), String> {
     window_lifecycle::resolve_close_request(&app, choice.trim(), remember)
 }
 

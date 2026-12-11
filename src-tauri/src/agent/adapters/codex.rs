@@ -949,7 +949,10 @@ impl CodexAdapter {
     /// Count sessions per project cwd in a single pass over the global index,
     /// avoiding an O(projects × sessions) rescan (the previous per-project
     /// counter re-read the whole index and reopened every rollout file).
-    fn session_counts_by_cwd(&self, lead: &crate::project::LeadMarks) -> std::collections::HashMap<String, usize> {
+    fn session_counts_by_cwd(
+        &self,
+        lead: &crate::project::LeadMarks,
+    ) -> std::collections::HashMap<String, usize> {
         let mut counts = std::collections::HashMap::new();
         for session in self.list_sessions_all_internal().unwrap_or_default() {
             if lead.contains(&session.id) {

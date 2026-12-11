@@ -464,8 +464,18 @@ async fn compose_equip_block(
         let Ok(s) = state.lock() else {
             return String::new();
         };
-        let mut ids: Vec<String> = s.registry.list_plugins().iter().map(|p| p.id.clone()).collect();
-        for t in s.tool_plugins.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let mut ids: Vec<String> = s
+            .registry
+            .list_plugins()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        for t in s
+            .tool_plugins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
             ids.push(t.id().to_string());
         }
         ids
@@ -492,10 +502,20 @@ pub async fn send_message(
     tool_ids: Option<Vec<String>>,
 ) -> Result<ChatSession, String> {
     let lead = crate::commands::command_center::begin_lead_turn(&app, session_id.as_deref()).await;
-    let lead_block = lead.as_ref().map(|turn| turn.block.as_str()).unwrap_or_default();
-    let held_for = lead.as_ref().map(|turn| (app.clone(), turn.task_id.clone()));
-    let (session_id, worktree, claim) =
-        crate::git_worktree::claim_for_new_session(state.inner(), &agent_id, &project_path, session_id).await;
+    let lead_block = lead
+        .as_ref()
+        .map(|turn| turn.block.as_str())
+        .unwrap_or_default();
+    let held_for = lead
+        .as_ref()
+        .map(|turn| (app.clone(), turn.task_id.clone()));
+    let (session_id, worktree, claim) = crate::git_worktree::claim_for_new_session(
+        state.inner(),
+        &agent_id,
+        &project_path,
+        session_id,
+    )
+    .await;
     let sent = send_turn(
         app,
         state,
@@ -662,23 +682,27 @@ pub(crate) async fn send_turn(
             // 配置重拉（resume 同一会话）；回合进行中不回收（steer 语义优先），
             // 下一空闲发送自愈。
             let drifted = if let Some(acp) = process.acp.as_ref() {
-                !acp.turn_active()
-                    && !process.spawn_signature.is_empty()
-                    && {
-                        // v0.10.1 需求2：签名要按这个会话此刻的工作目录算（在工作树里跑的会话，
-                        // 启动命令多一段），否则每一句都被当成「配置变了」而重拉进程。
-                        let worktree =
-                            session_worktree_dir(&app, state.inner(), &agent_id, &project_path, sid, false)
-                                .await;
-                        current_spawn_signature(
-                            &state,
-                            &agent_id,
-                            &project_path,
-                            sid,
-                            worktree.as_deref(),
-                        )
-                        .is_some_and(|sig| sig != process.spawn_signature)
-                    }
+                !acp.turn_active() && !process.spawn_signature.is_empty() && {
+                    // v0.10.1 需求2：签名要按这个会话此刻的工作目录算（在工作树里跑的会话，
+                    // 启动命令多一段），否则每一句都被当成「配置变了」而重拉进程。
+                    let worktree = session_worktree_dir(
+                        &app,
+                        state.inner(),
+                        &agent_id,
+                        &project_path,
+                        sid,
+                        false,
+                    )
+                    .await;
+                    current_spawn_signature(
+                        &state,
+                        &agent_id,
+                        &project_path,
+                        sid,
+                        worktree.as_deref(),
+                    )
+                    .is_some_and(|sig| sig != process.spawn_signature)
+                }
             } else {
                 false
             };
@@ -763,8 +787,15 @@ pub(crate) async fn send_turn(
             .is_dir()
             .then(|| path.to_string()),
         None => {
-            session_worktree_dir(&app, state.inner(), &agent_id, &project_path, &pending_session_id, true)
-                .await
+            session_worktree_dir(
+                &app,
+                state.inner(),
+                &agent_id,
+                &project_path,
+                &pending_session_id,
+                true,
+            )
+            .await
         }
     };
 
@@ -779,7 +810,8 @@ pub(crate) async fn send_turn(
     // v0.10.1 需求5：可装插件目录——新会话的第一条消息（临时会话号）附「项目
     // 标签 + 候选目录」并要求评估一次，项目有具体标签而本地候选不足时先做一次
     // 带时限的预检索（最多等一个时限，超时只带本地候选，不无限拖住发送）。
-    let equip_block = compose_equip_block(&state, &pending_session_id, &project_path, &message).await;
+    let equip_block =
+        compose_equip_block(&state, &pending_session_id, &project_path, &message).await;
     let message = compose_tool_message(
         &state,
         &pending_session_id,
@@ -859,7 +891,11 @@ pub(crate) async fn send_turn(
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);
             // v0.10.1 需求6：聚合会话新一段的临时键换成真实会话号（这一段从此按真实号找得到）。
-            crate::session_handoff::resolve_segment_key(&agent_id_for_handoff, &sid_for_resolve, real_id);
+            crate::session_handoff::resolve_segment_key(
+                &agent_id_for_handoff,
+                &sid_for_resolve,
+                real_id,
+            );
             // v0.10.1 需求5：目录里已经给智能体看过的候选随 id 解析搬家（首条消息
             // 以临时号记的，第二条消息起按真实号判「有没有新候选」）。
             let _ = agent::equipment_db::shown_rename_session(&sid_for_resolve, real_id);
@@ -1066,7 +1102,9 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
                 "abort_chat: no live process for session {} (engine dead?) — frontend will settle locally",
                 session_id
             );
-            return Ok(AbortChatOutcome { process_found: false });
+            return Ok(AbortChatOutcome {
+                process_found: false,
+            });
         };
         process
     };
@@ -1075,7 +1113,9 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
     if let Some(acp) = &process.acp {
         acp.send_cancel().await;
         log::info!("cancelled ACP prompt in session {}", session_id);
-        return Ok(AbortChatOutcome { process_found: true });
+        return Ok(AbortChatOutcome {
+            process_found: true,
+        });
     }
 
     {
@@ -1150,7 +1190,9 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
             process.agent_id,
             session_id
         );
-        return Ok(AbortChatOutcome { process_found: true });
+        return Ok(AbortChatOutcome {
+            process_found: true,
+        });
     }
 
     let abort_result = terminate_chat_process(&app_state, &process.agent_id, process.process_id);
@@ -1158,7 +1200,9 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
     match abort_result {
         Ok(()) => {
             log::info!("aborted {} chat session {}", process.agent_id, session_id);
-            Ok(AbortChatOutcome { process_found: true })
+            Ok(AbortChatOutcome {
+                process_found: true,
+            })
         }
         Err(err) => {
             log::warn!(
@@ -1226,7 +1270,8 @@ pub async fn set_agent_thinking_level(
     }
 
     // 会话正在跑 → 即时下发；没在跑 → 记成一次性意图，起会话时带上
-    let session_id = crate::thinking_scope::real_session_id(session_id.as_deref()).map(str::to_string);
+    let session_id =
+        crate::thinking_scope::real_session_id(session_id.as_deref()).map(str::to_string);
     let acp = {
         let chat_state = app.state::<Mutex<ChatState>>();
         let state = chat_state
@@ -1539,8 +1584,15 @@ async fn spawn_resume_session_process(
 ) -> Result<(crate::acp_runtime::AcpControl, ChatProcess), String> {
     // v0.10.1 需求2：这个会话在 git 工作树里跑的话，为它恢复的进程也要在工作树里拉起。
     let app_state = app.state::<Mutex<crate::AppState>>();
-    let worktree_path =
-        session_worktree_dir(app, app_state.inner(), agent_id, project_path, session_id, true).await;
+    let worktree_path = session_worktree_dir(
+        app,
+        app_state.inner(),
+        agent_id,
+        project_path,
+        session_id,
+        true,
+    )
+    .await;
     let prepared = {
         let s = app_state
             .lock()
@@ -2216,7 +2268,10 @@ mod tests {
         let off_thread = ["spawn_", "blocking(move ||"].concat();
         assert!(body.contains(&off_thread), "活儿要放进阻塞线程池：{body}");
         let work = ["crate::usage_store::get_", "for_display"].concat();
-        assert!(body.contains(&work), "SQLite 读取要放到阻塞线程池里做：{body}");
+        assert!(
+            body.contains(&work),
+            "SQLite 读取要放到阻塞线程池里做：{body}"
+        );
     }
 
     fn msg_line(id: &str, parent: &str, role: &str, text: &str) -> String {

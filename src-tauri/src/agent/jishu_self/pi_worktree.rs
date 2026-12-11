@@ -21,7 +21,10 @@ use crate::agent::{WorktreeSession, WorktreeSessionAdapter};
 
 /// 这条会话的记录里记的工作目录在 hub 建的工作树里 → 报出来。只读这一个会话的文件，不把整个
 /// 项目的会话都读一遍（发送入口每次发消息都问）。`agent_dir`：pi 的 agent 目录（`paths::agent_dir`）。
-pub(crate) fn session_worktree_in_root(agent_dir: &Path, session_id: &str) -> Option<WorktreeSession> {
+pub(crate) fn session_worktree_in_root(
+    agent_dir: &Path,
+    session_id: &str,
+) -> Option<WorktreeSession> {
     let path = super::pi_session::find_pi_session_file_in_agent_dir(agent_dir, session_id)?;
     worktree_session_of_file(&path)
 }
@@ -80,7 +83,10 @@ pub(crate) fn retarget_session_cwd(session_file: &Path, cwd: &str) -> Result<(),
     let Some(object) = value.as_object_mut() else {
         return Err("会话记录的会话头读不出来，没有改动".to_string());
     };
-    object.insert("cwd".to_string(), serde_json::Value::String(cwd.to_string()));
+    object.insert(
+        "cwd".to_string(),
+        serde_json::Value::String(cwd.to_string()),
+    );
 
     // 原样留一份（覆盖式单份），万一改坏了有地方恢复
     let backup = backup_path(session_file);
@@ -97,7 +103,10 @@ pub(crate) fn retarget_session_cwd(session_file: &Path, cwd: &str) -> Result<(),
 /// 用例里读写会话记录才不会落到用户真实的目录。
 fn sessions_dir_for(project_path: &str) -> Option<std::path::PathBuf> {
     let home = super::paths::home().ok()?;
-    Some(super::pi_session::pi_session_dir_for_home(&home, project_path))
+    Some(super::pi_session::pi_session_dir_for_home(
+        &home,
+        project_path,
+    ))
 }
 
 impl WorktreeSessionAdapter for super::JishuSelfAgent {
@@ -118,8 +127,9 @@ impl WorktreeSessionAdapter for super::JishuSelfAgent {
         project_path: &str,
     ) -> Result<(), String> {
         let agent_dir = super::paths::agent_dir().map_err(|e| e.to_string())?;
-        let file = super::pi_session::find_pi_session_file_in_agent_dir(&agent_dir, &session.session_id)
-            .ok_or_else(|| format!("找不到会话 {} 的记录", session.session_id))?;
+        let file =
+            super::pi_session::find_pi_session_file_in_agent_dir(&agent_dir, &session.session_id)
+                .ok_or_else(|| format!("找不到会话 {} 的记录", session.session_id))?;
         // 按 home 定位的写入点：测试换上了临时 home 时，要写的路径必须落在它里面。
         super::paths::assert_write_stays_in_test_home(&file);
         retarget_session_cwd(&file, project_path)
@@ -163,12 +173,28 @@ mod tests {
         let body = r#"{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-09T00:00:05.000Z","cwd":"D:\\work\\app\\.jishu-hub\\worktrees\\wt-a","message":{"role":"user","content":[{"type":"text","text":"你好，\"引号\"和\\反斜杠都在"}]}}
 {"type":"message_end","id":"m1","timestamp":"2026-12-09T00:00:06.000Z"}
 "#;
-        write(&dir.path().join("2026-12-09T00-00-00-000Z_sess-main.jsonl"), &format!("{main}\n{body}"));
-        write(&dir.path().join("2026-12-09T00-00-01-000Z_sess-a.jsonl"), &format!("{in_a}\n{body}"));
-        write(&dir.path().join("2026-12-09T00-00-02-000Z_sess-fork.jsonl"), &format!("{in_a_fork}\n{body}"));
-        write(&dir.path().join("2026-12-09T00-00-03-000Z_sess-b.jsonl"), &format!("{in_b}\n{body}"));
+        write(
+            &dir.path().join("2026-12-09T00-00-00-000Z_sess-main.jsonl"),
+            &format!("{main}\n{body}"),
+        );
+        write(
+            &dir.path().join("2026-12-09T00-00-01-000Z_sess-a.jsonl"),
+            &format!("{in_a}\n{body}"),
+        );
+        write(
+            &dir.path().join("2026-12-09T00-00-02-000Z_sess-fork.jsonl"),
+            &format!("{in_a_fork}\n{body}"),
+        );
+        write(
+            &dir.path().join("2026-12-09T00-00-03-000Z_sess-b.jsonl"),
+            &format!("{in_b}\n{body}"),
+        );
         // 不是会话文件的东西（交互旁车）：不读
-        write(&dir.path().join("2026-12-09T00-00-01-000Z_sess-a.jishu-interactions"), "[]");
+        write(
+            &dir.path()
+                .join("2026-12-09T00-00-01-000Z_sess-a.jishu-interactions"),
+            "[]",
+        );
         dir
     }
 
@@ -187,7 +213,11 @@ mod tests {
         let dir = session_dir();
         assert_eq!(
             sessions_in_worktrees_in_dir(dir.path()),
-            vec![record("sess-a", WT_A), record("sess-b", WT_B), record("sess-fork", WT_A)]
+            vec![
+                record("sess-a", WT_A),
+                record("sess-b", WT_B),
+                record("sess-fork", WT_A)
+            ]
         );
         // 目录不存在：空，不报错
         assert!(sessions_in_worktrees_in_dir(&dir.path().join("nowhere")).is_empty());
@@ -210,12 +240,24 @@ mod tests {
             fs::copy(entry.path(), target).expect("copy");
         }
 
-        assert_eq!(session_worktree_in_root(agent_dir.path(), "sess-a"), Some(record("sess-a", WT_A)));
-        assert_eq!(session_worktree_in_root(agent_dir.path(), "sess-fork"), Some(record("sess-fork", WT_A)));
+        assert_eq!(
+            session_worktree_in_root(agent_dir.path(), "sess-a"),
+            Some(record("sess-a", WT_A))
+        );
+        assert_eq!(
+            session_worktree_in_root(agent_dir.path(), "sess-fork"),
+            Some(record("sess-fork", WT_A))
+        );
         // 老会话：记录里的工作目录是项目目录
-        assert_eq!(session_worktree_in_root(agent_dir.path(), "sess-main"), None);
+        assert_eq!(
+            session_worktree_in_root(agent_dir.path(), "sess-main"),
+            None
+        );
         // 还没落盘的新会话 / 不存在的会话
-        assert_eq!(session_worktree_in_root(agent_dir.path(), "pending-1234"), None);
+        assert_eq!(
+            session_worktree_in_root(agent_dir.path(), "pending-1234"),
+            None
+        );
         assert_eq!(session_worktree_in_root(agent_dir.path(), "nope"), None);
     }
 
@@ -244,10 +286,16 @@ mod tests {
         let (header, body_after) = after.split_once('\n').expect("two lines");
         assert_eq!(body_after, body_before, "首行之后必须一字不动");
         let value: serde_json::Value = serde_json::from_str(header).expect("header is json");
-        assert_eq!(value.get("cwd").and_then(|v| v.as_str()), Some(r"D:\work\app"));
+        assert_eq!(
+            value.get("cwd").and_then(|v| v.as_str()),
+            Some(r"D:\work\app")
+        );
         assert_eq!(value.get("id").and_then(|v| v.as_str()), Some("sess-a"));
         assert_eq!(value.get("type").and_then(|v| v.as_str()), Some("session"));
-        assert_eq!(value.get("timestamp").and_then(|v| v.as_str()), Some("2026-12-09T00:00:01.000Z"));
+        assert_eq!(
+            value.get("timestamp").and_then(|v| v.as_str()),
+            Some("2026-12-09T00:00:01.000Z")
+        );
         // 已经不在工作树里了
         assert_eq!(worktree_session_of_file(&file), None);
         assert_eq!(
@@ -264,21 +312,39 @@ mod tests {
     fn retarget_refuses_files_without_a_session_header() {
         let dir = tempfile::tempdir().expect("tempdir");
         let not_header = dir.path().join("a.jsonl");
-        write(&not_header, "{\"type\":\"message\",\"id\":\"m\"}\n{\"type\":\"message\",\"id\":\"n\"}\n");
+        write(
+            &not_header,
+            "{\"type\":\"message\",\"id\":\"m\"}\n{\"type\":\"message\",\"id\":\"n\"}\n",
+        );
         assert!(retarget_session_cwd(&not_header, "D:\\x").is_err());
-        assert_eq!(fs::read_to_string(&not_header).unwrap(), "{\"type\":\"message\",\"id\":\"m\"}\n{\"type\":\"message\",\"id\":\"n\"}\n");
+        assert_eq!(
+            fs::read_to_string(&not_header).unwrap(),
+            "{\"type\":\"message\",\"id\":\"m\"}\n{\"type\":\"message\",\"id\":\"n\"}\n"
+        );
 
         let single_line = dir.path().join("b.jsonl");
-        write(&single_line, "{\"type\":\"session\",\"id\":\"s\",\"cwd\":\"D:\\\\y\"}");
+        write(
+            &single_line,
+            "{\"type\":\"session\",\"id\":\"s\",\"cwd\":\"D:\\\\y\"}",
+        );
         assert!(retarget_session_cwd(&single_line, "D:\\x").is_err());
-        assert_eq!(fs::read_to_string(&single_line).unwrap(), "{\"type\":\"session\",\"id\":\"s\",\"cwd\":\"D:\\\\y\"}");
-        assert!(!dir.path().join("b.jsonl.worktree-bak").exists(), "没改就不留备份");
+        assert_eq!(
+            fs::read_to_string(&single_line).unwrap(),
+            "{\"type\":\"session\",\"id\":\"s\",\"cwd\":\"D:\\\\y\"}"
+        );
+        assert!(
+            !dir.path().join("b.jsonl.worktree-bak").exists(),
+            "没改就不留备份"
+        );
     }
 
     /// 会话头的写法不同（斜杠、大小写）也认得是同一个工作树。
     #[test]
     fn worktree_paths_are_compared_by_normalized_key() {
-        assert!(crate::git_worktree::same_path(WT_A, "d:/work/app/.jishu-hub/worktrees/wt-a") || !cfg!(windows));
+        assert!(
+            crate::git_worktree::same_path(WT_A, "d:/work/app/.jishu-hub/worktrees/wt-a")
+                || !cfg!(windows)
+        );
         assert!(!crate::git_worktree::same_path(WT_A, WT_B));
     }
 
@@ -291,25 +357,49 @@ mod tests {
         let role = agent.as_worktree_sessions().expect("pi 通道有这个角色");
         let command = crate::agent::AcpCommandSpec {
             program: "node".to_string(),
-            args: vec!["--mode".to_string(), "rpc".to_string(), "--session-id".to_string(), "s".to_string()],
+            args: vec![
+                "--mode".to_string(),
+                "rpc".to_string(),
+                "--session-id".to_string(),
+                "s".to_string(),
+            ],
             envs: vec![("A".to_string(), "1".to_string())],
         };
-        let out = role.worktree_command(command, r"D:\work\app", r"D:\work\app\.jishu-hub\worktrees\wt-a");
+        let out = role.worktree_command(
+            command,
+            r"D:\work\app",
+            r"D:\work\app\.jishu-hub\worktrees\wt-a",
+        );
         assert_eq!(out.program, "node");
         assert_eq!(out.envs, vec![("A".to_string(), "1".to_string())]);
         assert_eq!(out.args[..4], ["--mode", "rpc", "--session-id", "s"]);
         assert_eq!(out.args[4], "--session-dir");
         // 目录是按 home 拼出来的项目会话目录（pi 自己的编码：盘符的冒号也换成「-」），不是工作树的
         let dir = std::path::PathBuf::from(&out.args[5]);
-        assert!(dir.starts_with(home.path()), "要按（测试的）home 取：{}", dir.display());
-        let encoded = crate::agent::jishu_self::pi_session::pi_encode_cwd(std::path::Path::new(r"D:\work\app"));
-        assert_eq!(dir.file_name().and_then(|name| name.to_str()), Some(encoded.as_str()), "{}", dir.display());
-        assert_eq!(dir.parent().and_then(Path::file_name).and_then(|name| name.to_str()), Some("sessions"));
-        assert!(crate::git_worktree::role_of(
-            &crate::agent::AgentRegistry::new(),
-            "jishu-self"
-        )
-        .is_some());
+        assert!(
+            dir.starts_with(home.path()),
+            "要按（测试的）home 取：{}",
+            dir.display()
+        );
+        let encoded = crate::agent::jishu_self::pi_session::pi_encode_cwd(std::path::Path::new(
+            r"D:\work\app",
+        ));
+        assert_eq!(
+            dir.file_name().and_then(|name| name.to_str()),
+            Some(encoded.as_str()),
+            "{}",
+            dir.display()
+        );
+        assert_eq!(
+            dir.parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str()),
+            Some("sessions")
+        );
+        assert!(
+            crate::git_worktree::role_of(&crate::agent::AgentRegistry::new(), "jishu-self")
+                .is_some()
+        );
     }
 
     /// 经角色问「这个会话在不在工作树里」：读的是临时 home 下的会话记录（不碰用户的目录）。
@@ -327,17 +417,29 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("mkdir");
         let file = dir.join("2026-12-09T00-00-01-000Z_sess-a.jsonl");
         // 会话头用 serde_json 拼：路径里的反斜杠在 JSON 里要转义，手拼会拼出读不出来的头
-        let header = serde_json::json!({ "type": "session", "id": "sess-a", "cwd": WT_A }).to_string();
-        write(&file, &format!("{header}\n{{\"type\":\"message\",\"id\":\"m\"}}\n"));
-        assert_eq!(role.session_worktree("sess-a", project), Some(record("sess-a", WT_A)));
-        assert_eq!(role.sessions_in_worktrees(project), vec![record("sess-a", WT_A)]);
+        let header =
+            serde_json::json!({ "type": "session", "id": "sess-a", "cwd": WT_A }).to_string();
+        write(
+            &file,
+            &format!("{header}\n{{\"type\":\"message\",\"id\":\"m\"}}\n"),
+        );
+        assert_eq!(
+            role.session_worktree("sess-a", project),
+            Some(record("sess-a", WT_A))
+        );
+        assert_eq!(
+            role.sessions_in_worktrees(project),
+            vec![record("sess-a", WT_A)]
+        );
 
         // 回到主目录：记录里的工作目录改成项目目录；改写成功，备份（C3）跟着清掉
         role.release_worktree_session(&record("sess-a", WT_A), project)
             .expect("release");
         assert_eq!(role.session_worktree("sess-a", project), None);
         assert!(
-            !file.with_file_name("2026-12-09T00-00-01-000Z_sess-a.jsonl.worktree-bak").is_file(),
+            !file
+                .with_file_name("2026-12-09T00-00-01-000Z_sess-a.jsonl.worktree-bak")
+                .is_file(),
             "改写成功后备份不该留着"
         );
     }

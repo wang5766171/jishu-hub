@@ -130,11 +130,7 @@ pub(super) fn merge_replan(
 ) -> ReplanMerge {
     let find_existing = |id: &str| existing.iter().find(|e| plan_id_of(e, task_id) == Some(id));
     let mut used: Vec<String> = all_ids.to_vec();
-    let batch_no = existing
-        .iter()
-        .map(|s| s.batch_no)
-        .max()
-        .unwrap_or(1);
+    let batch_no = existing.iter().map(|s| s.batch_no).max().unwrap_or(1);
     let mut fresh: Vec<PlannedStep> = Vec::new();
     let mut rewritten = 0usize;
     let mut delete: Vec<String> = Vec::new();

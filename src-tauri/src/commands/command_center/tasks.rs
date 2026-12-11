@@ -10,7 +10,8 @@ use tauri::AppHandle;
 use super::candidates::{candidates, UNUSABLE_NOT_INSTALLED};
 use super::{blocking, service, CommandCenterState};
 use crate::command_center::{
-    AnswerValue, CreateTaskRequest, ExecutorMode, KnownProject, Task, TaskDetail, TaskListItem, Tier,
+    AnswerValue, CreateTaskRequest, ExecutorMode, KnownProject, Task, TaskDetail, TaskListItem,
+    Tier,
 };
 
 /// 用户在处理面板里对「执行者询问」的答复（命令入参形状，见前端 `AnswerValue`）。
@@ -56,10 +57,15 @@ async fn build_create_request(
 ) -> Result<CreateTaskRequest, String> {
     let service = service(cc)?;
     let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
-    let executor_mode = match executor_mode.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+    let executor_mode = match executor_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
         None => ExecutorMode::Unified,
-        Some(raw) => ExecutorMode::parse(raw)
-            .ok_or_else(|| "执行者方式无法识别，请重新选择（统一执行者 / 分步指定执行者）".to_string())?,
+        Some(raw) => ExecutorMode::parse(raw).ok_or_else(|| {
+            "执行者方式无法识别，请重新选择（统一执行者 / 分步指定执行者）".to_string()
+        })?,
     };
     // 候选现取：建任务那一刻可用什么，就按什么校验分派者的方案。
     let (projects, agents) = candidates(app).await?;

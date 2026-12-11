@@ -149,7 +149,11 @@ pub fn drain(reason: &str) {
 /// 时用；生产侧的重建走 `on_settings_changed`。
 #[cfg(test)]
 pub fn focus() -> Option<String> {
-    pool().lock().unwrap_or_else(|e| e.into_inner()).focus.clone()
+    pool()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .focus
+        .clone()
 }
 
 // ── spawn ──
@@ -671,13 +675,24 @@ mod tests {
         let child = spawn_test_child();
         let pid = child.id().unwrap();
         assert!(!insert_spawned(&enabled, "D:/p", "sig-a".into(), child));
-        assert!(pool().lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty());
+        assert!(pool()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .is_empty());
         wait_until_gone(pid);
         drop(_reset);
 
         let child = spawn_test_child();
         assert!(insert_spawned(&enabled, "D:/p", "sig-a".into(), child));
-        assert_eq!(pool().lock().unwrap_or_else(|e| e.into_inner()).entries.len(), 1);
+        assert_eq!(
+            pool()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entries
+                .len(),
+            1
+        );
         clear_pool(None);
     }
 
@@ -701,7 +716,11 @@ mod tests {
 
         drain("test");
 
-        assert!(pool().lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty());
+        assert!(pool()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .is_empty());
         assert_eq!(focus().as_deref(), Some("D:/p"), "drain 不该清焦点记忆");
         wait_until_gone(pid_a);
         wait_until_gone(pid_b);

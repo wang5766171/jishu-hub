@@ -153,18 +153,17 @@ async fn blocking<T: Send + 'static>(
 /// （运行时里会注册这个工具的通道才声明，见 `AgentCapabilities::LEAD_ACTION_TOOL`）和随包扩展开没开。
 /// 引擎自己不认识任何一家智能体，这一点由接入层告诉它（`CommandCenterService::set_lead_action_tool_probe`）。
 /// 注册表每次现取：插件重载会换一份，不能攥着建服务时那一份。
-fn lead_action_tool_probe(
-    app: AppHandle,
-) -> impl Fn(&str) -> bool + Send + Sync {
+fn lead_action_tool_probe(app: AppHandle) -> impl Fn(&str) -> bool + Send + Sync {
     move |agent_id: &str| {
         crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action")
             && registry_of(&app)
                 .ok()
                 .and_then(|registry| {
-                    registry
-                        .require_agent(agent_id)
-                        .ok()
-                        .map(|agent| agent.capabilities().contains(crate::agent::AgentCapabilities::LEAD_ACTION_TOOL))
+                    registry.require_agent(agent_id).ok().map(|agent| {
+                        agent
+                            .capabilities()
+                            .contains(crate::agent::AgentCapabilities::LEAD_ACTION_TOOL)
+                    })
                 })
                 .unwrap_or(false)
     }
@@ -174,18 +173,17 @@ fn lead_action_tool_probe(
 /// 反馈第 5 条）：同上面那条判定，问**能力位**（`AgentCapabilities::STEP_RESULT_TOOL`）和随包扩展开没开
 /// （`CommandCenterService::set_step_result_tool_probe`）。用户关了这个扩展就答「不带」，引擎改让执行者
 /// 在回复末尾写 STEP_RESULT 行。
-fn step_result_tool_probe(
-    app: AppHandle,
-) -> impl Fn(&str) -> bool + Send + Sync {
+fn step_result_tool_probe(app: AppHandle) -> impl Fn(&str) -> bool + Send + Sync {
     move |agent_id: &str| {
         crate::extension_deploy::is_bundled_extension_enabled("hub-ext.step-result")
             && registry_of(&app)
                 .ok()
                 .and_then(|registry| {
-                    registry
-                        .require_agent(agent_id)
-                        .ok()
-                        .map(|agent| agent.capabilities().contains(crate::agent::AgentCapabilities::STEP_RESULT_TOOL))
+                    registry.require_agent(agent_id).ok().map(|agent| {
+                        agent
+                            .capabilities()
+                            .contains(crate::agent::AgentCapabilities::STEP_RESULT_TOOL)
+                    })
                 })
                 .unwrap_or(false)
     }
@@ -312,7 +310,9 @@ pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
 
 /// 某条会话是不是某个任务的分派者会话（`get_session_messages` 据此把引擎问它的轮次藏起来）。
 pub(crate) fn is_lead_session(cc: &CommandCenterState, session_id: &str) -> bool {
-    service(cc).map(|s| s.is_lead_session(session_id)).unwrap_or(false)
+    service(cc)
+        .map(|s| s.is_lead_session(session_id))
+        .unwrap_or(false)
 }
 
 /// 打了「主智能体会话」标记的会话号（v0.10.0 需求2 装包后反馈，`00` §二十四）：常规会话列表、
@@ -321,9 +321,13 @@ pub(crate) fn is_lead_session(cc: &CommandCenterState, session_id: &str) -> bool
 /// 放到后台线程去问。v0.10.1 需求6 起会话列表也走这里（`list_sessions` 读会话、查聚合会话库整段都在
 /// 阻塞线程池里）：查档案库会等文件锁，放在异步工作线程 / 界面线程上都会把别的事挡住
 /// （标题栏每 3 秒问一次「哪些会话在跑」，v0.10.0 终审 Z-P1-3）。
-pub(crate) async fn lead_session_ids_off_thread(cc: &CommandCenterState) -> std::collections::HashSet<String> {
+pub(crate) async fn lead_session_ids_off_thread(
+    cc: &CommandCenterState,
+) -> std::collections::HashSet<String> {
     match service(cc) {
-        Ok(service) => blocking(move || Ok(service.lead_session_ids())).await.unwrap_or_default(),
+        Ok(service) => blocking(move || Ok(service.lead_session_ids()))
+            .await
+            .unwrap_or_default(),
         Err(_) => Default::default(),
     }
 }

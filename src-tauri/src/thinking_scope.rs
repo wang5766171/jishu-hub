@@ -22,14 +22,18 @@ pub(crate) struct PendingThinkingLevels {
 static PENDING: Mutex<Option<PendingThinkingLevels>> = Mutex::new(None);
 
 fn with_pending<T>(f: impl FnOnce(&mut PendingThinkingLevels) -> T) -> T {
-    let mut guard = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(guard.get_or_insert_with(PendingThinkingLevels::default))
 }
 
 /// 用户在某个没在跑的会话里选了档位：这个会话下次起来时带上。
 pub(crate) fn set_for_session(session_id: &str, level: &str) {
     with_pending(|pending| {
-        pending.by_session.insert(session_id.to_string(), level.to_string());
+        pending
+            .by_session
+            .insert(session_id.to_string(), level.to_string());
     });
 }
 
@@ -58,7 +62,9 @@ pub(crate) fn clear_for_next_new_session(agent_id: &str) {
 /// 起进程途中还有临时号——这些都不是会话，当「没有会话」处理。
 pub(crate) fn real_session_id(session_id: Option<&str>) -> Option<&str> {
     session_id.filter(|sid| {
-        !sid.is_empty() && *sid != "new" && !crate::agent::command_config::is_transient_session_id(sid)
+        !sid.is_empty()
+            && *sid != "new"
+            && !crate::agent::command_config::is_transient_session_id(sid)
     })
 }
 
@@ -71,7 +77,11 @@ pub(crate) fn pending_choice(session_id: Option<&str>, agent_id: &str) -> Option
 }
 
 /// 起会话时取走（一次性）：续聊取「这个会话」的，新会话取「这个智能体的下一个新会话」的。
-pub(crate) fn take_for_spawn(pending_session_id: &str, agent_id: &str, resuming: bool) -> Option<String> {
+pub(crate) fn take_for_spawn(
+    pending_session_id: &str,
+    agent_id: &str,
+    resuming: bool,
+) -> Option<String> {
     with_pending(|pending| {
         if resuming {
             pending.by_session.remove(pending_session_id)
@@ -94,7 +104,9 @@ mod tests {
     static SERIAL: Mutex<()> = Mutex::new(());
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
-        SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        SERIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[test]
@@ -106,7 +118,10 @@ mod tests {
         assert_eq!(pending_choice(None, "codex"), None);
         // 续聊不取「下一个新会话」的选择
         assert_eq!(take_for_spawn("sess-old", "jishu", true), None);
-        assert_eq!(take_for_spawn("pending-1", "jishu", false).as_deref(), Some("high"));
+        assert_eq!(
+            take_for_spawn("pending-1", "jishu", false).as_deref(),
+            Some("high")
+        );
         // 一次性：再起一个新会话就是模型配置
         assert_eq!(take_for_spawn("pending-2", "jishu", false), None);
         assert_eq!(pending_choice(None, "jishu"), None);
@@ -117,12 +132,18 @@ mod tests {
         let _serial = serial();
         clear_all_for_test();
         set_for_session("sess-a", "max");
-        assert_eq!(pending_choice(Some("sess-a"), "jishu").as_deref(), Some("max"));
+        assert_eq!(
+            pending_choice(Some("sess-a"), "jishu").as_deref(),
+            Some("max")
+        );
         assert_eq!(pending_choice(Some("sess-b"), "jishu"), None);
         // 新会话、别的会话都取不到
         assert_eq!(take_for_spawn("pending-1", "jishu", false), None);
         assert_eq!(take_for_spawn("sess-b", "jishu", true), None);
-        assert_eq!(take_for_spawn("sess-a", "jishu", true).as_deref(), Some("max"));
+        assert_eq!(
+            take_for_spawn("sess-a", "jishu", true).as_deref(),
+            Some("max")
+        );
         // 一次性
         assert_eq!(take_for_spawn("sess-a", "jishu", true), None);
     }
@@ -139,7 +160,10 @@ mod tests {
 
         set_for_session("sess-a", "low");
         set_for_session("sess-a", "max");
-        assert_eq!(pending_choice(Some("sess-a"), "jishu").as_deref(), Some("max"));
+        assert_eq!(
+            pending_choice(Some("sess-a"), "jishu").as_deref(),
+            Some("max")
+        );
         clear_for_session("sess-a");
         assert_eq!(pending_choice(Some("sess-a"), "jishu"), None);
         // 清不存在的键不出事
@@ -154,6 +178,9 @@ mod tests {
         assert_eq!(real_session_id(Some("new")), None);
         assert_eq!(real_session_id(Some("pending-1234")), None);
         assert_eq!(real_session_id(Some("new_session_7")), None);
-        assert_eq!(real_session_id(Some("20251125_032155_sid-abc")), Some("20251125_032155_sid-abc"));
+        assert_eq!(
+            real_session_id(Some("20251125_032155_sid-abc")),
+            Some("20251125_032155_sid-abc")
+        );
     }
 }

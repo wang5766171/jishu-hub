@@ -93,10 +93,7 @@ pub(crate) fn enter_runtime_swap() -> impl Drop {
 }
 
 pub(crate) fn last_error() -> Option<String> {
-    LAST_ERROR
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn set_last_error(error: Option<String>) {
@@ -607,7 +604,10 @@ async fn install_runtime_locked(
     match crate::agent::jishu_self::JishuSelfAgent::ensure_pi_extensions_installed().await {
         Ok(outcome) => {
             if !outcome.installed.is_empty() {
-                log::info!("[agent-runtime] pi extensions installed: {:?}", outcome.installed);
+                log::info!(
+                    "[agent-runtime] pi extensions installed: {:?}",
+                    outcome.installed
+                );
             }
             // 评审修复轮 R2：只要装上了包就同步——部分包失败不再让装成了的
             // 那几个跳过注册同步。
@@ -720,7 +720,10 @@ mod tests {
         assert!(body.contains("\"healed\": true"), "healed 应落盘: {body}");
         // 需求8 装包后反馈：指纹字段随记录落盘（测试进程没算过指纹 → null）。
         let parsed = read_record(&record).unwrap();
-        assert!(body.contains("\"fingerprint\""), "fingerprint 键应落盘: {body}");
+        assert!(
+            body.contains("\"fingerprint\""),
+            "fingerprint 键应落盘: {body}"
+        );
         assert!(parsed.fingerprint.is_none());
         // v0.10.1 需求3：布局代次随记录落盘（装完就是新布局）。
         assert!(body.contains("\"layout\""), "layout 键应落盘: {body}");
@@ -750,7 +753,9 @@ mod tests {
             let file = std::fs::File::create(&path).unwrap();
             let mut writer = zip::ZipWriter::new(file);
             let options: zip::write::SimpleFileOptions = Default::default();
-            writer.start_file("packages/coding-agent/package.json", options).unwrap();
+            writer
+                .start_file("packages/coding-agent/package.json", options)
+                .unwrap();
             std::io::Write::write_all(&mut writer, b"{}").unwrap();
             writer.start_file("bin/node.exe", options).unwrap();
             std::io::Write::write_all(&mut writer, second).unwrap();
@@ -827,7 +832,10 @@ mod tests {
         assert!(!runtime_up_to_date_with(&rec(version(), None), Some(7)));
         assert!(runtime_up_to_date_with(&rec(version(), Some(7)), Some(7)));
         assert!(!runtime_up_to_date_with(&rec(version(), Some(8)), Some(7)));
-        assert!(!runtime_up_to_date_with(&rec("1.0.0".into(), Some(7)), Some(7)));
+        assert!(!runtime_up_to_date_with(
+            &rec("1.0.0".into(), Some(7)),
+            Some(7)
+        ));
         // v0.10.1 需求3：布局代次不参与「是否最新」——代次落后的老安装走自愈，不重装。
         let old_layout = RuntimeRecord {
             layout: legacy_layout(),

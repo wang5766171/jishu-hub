@@ -22,9 +22,7 @@ pub(crate) async fn route_tool_approval(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let meta = title
-        .strip_prefix("[jishu-tool-approval]")
-        .unwrap_or("");
+    let meta = title.strip_prefix("[jishu-tool-approval]").unwrap_or("");
     let (_mode, tool) = meta.split_once('|').unwrap_or(("", meta));
     let message = msg
         .get("message")
@@ -80,9 +78,7 @@ pub(crate) async fn route_tool_approval(
                 }),
             )
             .await;
-            log::info!(
-                "Pi tool approval auto-denied by policy {policy_id} (session {session_id})"
-            );
+            log::info!("Pi tool approval auto-denied by policy {policy_id} (session {session_id})");
             None
         }
         crate::agent::policy::ChainOutcome::Delegate => {

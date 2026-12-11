@@ -551,7 +551,12 @@ fn stuck_threshold_60(h: &Harness) {
 
 /// 执行者发了一条命令之后就不动了（卡住的真实样子：最近有进展，然后没完没了地等结果）。
 fn ran_a_command(h: &Harness, key: &str) {
-    h.push(key, vec![TapEvent::ToolStart { name: "bash".into() }]);
+    h.push(
+        key,
+        vec![TapEvent::ToolStart {
+            name: "bash".into(),
+        }],
+    );
 }
 
 /// 标卡住、分派者选「打断并继续」→ 中止已送出。
@@ -569,7 +574,12 @@ async fn a_truly_stuck_step_is_interrupted_by_the_dispatcher_and_pushed_on_in_th
     h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
     // 真实路径里新会话一发起来就解析出真实会话号并落档：后面的「接着发」才知道发回哪条会话。
-    h.push(&key, vec![TapEvent::SessionResolved { native_id: "real-1".into() }]);
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "real-1".into(),
+        }],
+    );
     ran_a_command(&h, &key);
     flag_and_interrupt(&h).await;
 
@@ -581,20 +591,38 @@ async fn a_truly_stuck_step_is_interrupted_by_the_dispatcher_and_pushed_on_in_th
     assert!(h.launcher.steers().is_empty(), "不是往卡住的回合里插话");
 
     // 那一轮收场（被中止）：紧接着把分派者的话作为新一轮发到同一条会话。
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     h.tick().await;
     until(|| h.executor_sends().len() == 2).await;
     let sent = h.executor_sends();
-    assert_eq!(sent[1].session_id.as_deref(), Some("real-1"), "发回同一条会话，不另起");
-    assert!(sent[1].message.contains("任务分派者打断了那一轮，让你接着做"));
+    assert_eq!(
+        sent[1].session_id.as_deref(),
+        Some("real-1"),
+        "发回同一条会话，不另起"
+    );
+    assert!(sent[1]
+        .message
+        .contains("任务分派者打断了那一轮，让你接着做"));
     assert!(sent[1].message.contains("跳过那步检查，直接改配置"));
     assert!(sent[1].message.contains("120 秒没有新进展"), "写明停了多久");
-    assert!(sent[1].message.contains("STEP_RESULT"), "照旧要求以结束标记收尾");
+    assert!(
+        sent[1].message.contains("STEP_RESULT"),
+        "照旧要求以结束标记收尾"
+    );
     let step = step_of(&h, &task);
     assert_eq!(step.status, StepStatus::Running, "不经过「已打断」");
     assert_eq!(step.attention, Attention::None);
     assert!(!step.suspected_stuck, "卡住标记清掉");
-    assert_eq!(h.task(&task.id).status, TaskStatus::Active, "任务不再「需要你处理」");
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Active,
+        "任务不再「需要你处理」"
+    );
     until(|| h.has_event("分派者推进了步骤 1「干活」：跳过那步检查，直接改配置")).await;
     assert!(!h.has_event("被中止，已有产出保留"), "不是意外中止");
     h.settle().await;
@@ -629,13 +657,27 @@ async fn the_last_automatic_handle_cannot_wait_any_more() {
     h.tick_now().await;
     until(|| h.launcher.aborts().len() == 1).await;
     let prompt = &h.handle_sends()[1].message;
-    assert!(!prompt.contains("\"action\": \"wait\""), "最后一次不列「继续等」");
+    assert!(
+        !prompt.contains("\"action\": \"wait\""),
+        "最后一次不列「继续等」"
+    );
     assert!(prompt.contains("\"action\": \"interrupt\""));
     assert!(prompt.contains("这是最后一次"));
-    assert!(prompt.contains("61 秒没有新进展"), "从上一次「继续等」重新计时");
-    assert!(prompt.contains("距离最近一条真实进展已经 181 秒"), "另给总时长：前后一共停了多久");
+    assert!(
+        prompt.contains("61 秒没有新进展"),
+        "从上一次「继续等」重新计时"
+    );
+    assert!(
+        prompt.contains("距离最近一条真实进展已经 181 秒"),
+        "另给总时长：前后一共停了多久"
+    );
 
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     h.tick().await;
     until(|| h.executor_sends().len() == 2).await;
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
@@ -659,7 +701,9 @@ async fn an_interrupted_turn_that_never_settles_is_pushed_on_after_the_grace_per
     h.clock.advance_secs(2);
     h.tick().await;
     until(|| h.executor_sends().len() == 2).await;
-    assert!(h.executor_sends()[1].message.contains("跳过那步检查，直接改配置"));
+    assert!(h.executor_sends()[1]
+        .message
+        .contains("跳过那步检查，直接改配置"));
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
     h.settle().await;
 }
@@ -679,7 +723,9 @@ async fn when_the_abort_cannot_be_delivered_the_step_is_still_pushed_on() {
     until(|| h.has_event("打断这一轮并让它继续")).await;
     h.tick().await;
     until(|| h.executor_sends().len() == 2).await;
-    assert!(h.executor_sends()[1].message.contains("跳过那步检查，直接改配置"));
+    assert!(h.executor_sends()[1]
+        .message
+        .contains("跳过那步检查，直接改配置"));
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
     h.settle().await;
 }
@@ -699,7 +745,9 @@ async fn a_turn_that_never_produced_anything_is_pushed_on_without_an_abort() {
     assert!(h.launcher.aborts().is_empty(), "没起来过的回合无从中止");
     h.tick().await;
     until(|| h.executor_sends().len() == 2).await;
-    assert!(h.executor_sends()[1].message.contains("跳过那步检查，直接改配置"));
+    assert!(h.executor_sends()[1]
+        .message
+        .contains("跳过那步检查，直接改配置"));
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
     h.settle().await;
 }
@@ -734,7 +782,12 @@ async fn a_pending_interrupt_never_fires_after_the_user_handled_the_step() {
     until(|| h.executor_sends().len() == 2).await;
     let before = h.executor_sends().len();
     // 新这一轮被人在会话页里停掉：以中止收场，步骤此刻还在运行中。
-    h.push(&key, vec![TapEvent::TurnComplete { end: TurnEnd::Aborted }]);
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
     h.tick_now().await;
     h.settle().await;
     assert_eq!(
@@ -767,7 +820,8 @@ async fn a_stale_pending_interrupt_is_dropped_when_the_next_turn_ends_normally()
     h.settle().await;
 
     h.svc.interrupt_step(&step.id).await.unwrap();
-    h.svc.advance_step(&step.id, "按原来的做，不用检查")
+    h.svc
+        .advance_step(&step.id, "按原来的做，不用检查")
         .await
         .unwrap();
     until(|| step_of(&h, &task).status == StepStatus::Running).await;
@@ -784,11 +838,14 @@ async fn a_stale_pending_interrupt_is_dropped_when_the_next_turn_ends_normally()
     h.settle().await;
     let sent = h.executor_sends();
     assert!(
-        !sent.iter().any(|r| r.message.contains("跳过那步检查，直接改配置")),
+        !sent
+            .iter()
+            .any(|r| r.message.contains("跳过那步检查，直接改配置")),
         "分派者那句没发出去"
     );
     assert!(
-        sent.iter().any(|r| r.message.contains("按原来的做，不用检查")),
+        sent.iter()
+            .any(|r| r.message.contains("按原来的做，不用检查")),
         "人推进的那句照常发了"
     );
 }

@@ -162,7 +162,9 @@ impl Store {
         let conn = self.connect()?;
         query_all(
             &conn,
-            &format!("SELECT {TASK_COLS} FROM tasks WHERE status = ?1 ORDER BY updated_at DESC, id"),
+            &format!(
+                "SELECT {TASK_COLS} FROM tasks WHERE status = ?1 ORDER BY updated_at DESC, id"
+            ),
             params![status.as_str()],
             row_task,
         )

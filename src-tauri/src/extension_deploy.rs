@@ -799,7 +799,10 @@ mod tests {
         // 关着：不补装、不注册
         sync_extension_state(&dir, approval, false).unwrap();
         assert!(!dir.join(approval.rel_path).exists());
-        assert!(!dir.join("settings.json").exists(), "关着的扩展不该凭空建出 settings.json");
+        assert!(
+            !dir.join("settings.json").exists(),
+            "关着的扩展不该凭空建出 settings.json"
+        );
         // 同一批里开着的照常
         sync_extension_state(&dir, context, true).unwrap();
         assert!(dir.join(context.rel_path).exists());

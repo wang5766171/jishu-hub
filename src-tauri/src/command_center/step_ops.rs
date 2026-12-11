@@ -280,7 +280,11 @@ impl CommandCenterService {
     /// 跳过不走这里（它们走 [`Store::human_step_row`] 的事务）；现在用它的只有引擎侧两处：
     /// 人在停住的步骤会话里发了消息、这一步继续执行（`step_resumed`），分派者处置选了
     /// 「继续等」（`step_auto_wait`）。
-    pub(super) async fn write_step_and_event(&self, step: &Step, event: NewEvent) -> Result<(), String> {
+    pub(super) async fn write_step_and_event(
+        &self,
+        step: &Step,
+        event: NewEvent,
+    ) -> Result<(), String> {
         let stored = step.clone();
         let written = self
             .db(move |s| {
@@ -297,7 +301,13 @@ impl CommandCenterService {
     /// 步骤被人停下（打断 / 跳过）之后：作废它名下未完结的请求，取消排定的自动
     /// 重试和「重启后重新执行」的标记，并停止追踪它的会话——除非 `keep_session`：S5 的
     /// 延迟打断还要靠这条追踪把中止送到一个尚未开始的回合，等回合结束由巡检撤掉。
-    pub(super) async fn retire_step(&self, step_id: &str, reason: &str, now: i64, keep_session: bool) {
+    pub(super) async fn retire_step(
+        &self,
+        step_id: &str,
+        reason: &str,
+        now: i64,
+        keep_session: bool,
+    ) {
         let closed = {
             let step_id = step_id.to_string();
             let reason = reason.to_string();

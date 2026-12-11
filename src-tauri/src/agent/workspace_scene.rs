@@ -22,11 +22,25 @@ pub struct WorkspaceScene {
 /// 办公/视频/数据扩展名、.git/src 目录）各 +1——单个弱文件不定论，
 /// 两个即成立（一个 pptx 可能只是顺手存的）。阈值 ≥2。
 const CODE_MARKERS: &[&str] = &[
-    "package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod",
-    "pom.xml", "build.gradle", "Makefile", "CMakeLists.txt", "composer.json",
-    "gemfile", "deno.json", "bun.lockb", "tsconfig.json",
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+    "requirements.txt",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "Makefile",
+    "CMakeLists.txt",
+    "composer.json",
+    "gemfile",
+    "deno.json",
+    "bun.lockb",
+    "tsconfig.json",
 ];
-const CODE_EXTS: &[&str] = &["rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "cs", "cpp", "c", "rb", "php", "kt", "swift"];
+const CODE_EXTS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "cs", "cpp", "c", "rb", "php", "kt",
+    "swift",
+];
 const OFFICE_EXTS: &[&str] = &["docx", "xlsx", "pptx", "doc", "xls", "ppt"];
 const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "avi", "prproj", "fcpxml", "aep"];
 const DATA_EXTS: &[&str] = &["csv", "ipynb", "sql", "parquet", "db", "sqlite"];
@@ -151,7 +165,11 @@ mod tests {
         let (_t, p) = dir_with(&[".git/", "package.json", "src/", "readme.md", "计划.xlsx"]);
         let r = detect_workspace_scene(&p).unwrap();
         assert_eq!(r.scene, "programming");
-        assert!(r.basis.iter().any(|b| b == "package.json"), "依据可解释：{:?}", r.basis);
+        assert!(
+            r.basis.iter().any(|b| b == "package.json"),
+            "依据可解释：{:?}",
+            r.basis
+        );
     }
 
     #[test]

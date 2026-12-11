@@ -64,8 +64,9 @@ pub struct Limits {
 /// 出厂规则表（编译期内嵌）按声明的结构解析。解析失败返回 Err 不 panic
 ///（评审修复 C21：真坏了不该在 async 命令里 panic，那条发送会挂住）。
 fn parse_rules(json: &str) -> Result<MatchRules, String> {
-    serde_json::from_str(json)
-        .map_err(|e| format!("match-rules.json 结构非法（插件推荐匹配规则表解析失败，检查字段拼写）: {e}"))
+    serde_json::from_str(json).map_err(|e| {
+        format!("match-rules.json 结构非法（插件推荐匹配规则表解析失败，检查字段拼写）: {e}")
+    })
 }
 
 /// 规则表解析失败时的兜底：上限全 0、没有任何别名 / 泛标签——推荐明确地
@@ -556,7 +557,10 @@ mod tests {
             "缺了必填字段（deny_unknown_fields 之外的必填项）也算解析失败"
         );
         let broken = broken_rules_fallback();
-        assert_eq!(broken.limits.catalog, 0, "兜底规则候选目录上限 0：一件都不推");
+        assert_eq!(
+            broken.limits.catalog, 0,
+            "兜底规则候选目录上限 0：一件都不推"
+        );
         // 兜底规则喂给 rank：任何输入都出不了件。
         let tags = ["rust".to_string()];
         let targets = [Target {

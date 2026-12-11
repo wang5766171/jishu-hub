@@ -310,11 +310,8 @@ mod tests {
     /// format!("Failed to parse …")），本用例必红。
     #[test]
     fn unparsable_line_event_is_three_part_chinese_without_serde_text() {
-        let event = unparsable_line_event(
-            "opencode",
-            "expected value at line 1 column 1",
-            "Open Code",
-        );
+        let event =
+            unparsable_line_event("opencode", "expected value at line 1 column 1", "Open Code");
         match event {
             NormalizedEvent::Error {
                 message,
@@ -325,8 +322,14 @@ mod tests {
                 assert!(message.contains("请"), "缺「怎么办」：{message}");
                 assert!(message.contains("日志中心"), "缺日志指引：{message}");
                 assert!(!message.contains("expected"), "混入 serde 原文：{message}");
-                assert!(!message.contains("Failed to parse"), "混入英文原文：{message}");
-                assert!(!message.contains("opencode"), "界面文案不落内部 id：{message}");
+                assert!(
+                    !message.contains("Failed to parse"),
+                    "混入英文原文：{message}"
+                );
+                assert!(
+                    !message.contains("opencode"),
+                    "界面文案不落内部 id：{message}"
+                );
             }
             other => panic!("期望 Error 事件，得到 {other:?}"),
         }

@@ -183,7 +183,9 @@ pub(crate) async fn list_sessions(
     };
     // 读会话文件、查聚合会话库都是阻塞 IO：放阻塞线程池，不占异步工作线程。
     tauri::async_runtime::spawn_blocking(move || {
-        let mut sessions = registry.require_agent(&agent_id)?.list_sessions(&encoded_name)?;
+        let mut sessions = registry
+            .require_agent(&agent_id)?
+            .list_sessions(&encoded_name)?;
         sessions = without_lead_sessions(sessions, &lead);
         // v0.10.1 需求6（跨智能体会话共享）：切换过智能体的聚合会话归当前智能体名下、就是一个普通
         // 会话；收进聚合会话的原生会话不再在原来那家名下单列。带上「正在列哪个项目」：待定的
@@ -682,9 +684,11 @@ pub(crate) fn delete_session_name(session_id: String) -> Result<(), String> {
 /// 还多了保温汇总和十个相关子查询；命令名、参数、返回形状不变，前端不用改。
 #[tauri::command]
 pub(crate) async fn usage_overview() -> Result<crate::usage_store::UsageOverview, String> {
-    Ok(tauri::async_runtime::spawn_blocking(crate::usage_store::overview)
-        .await
-        .map_err(|e| e.to_string())??)
+    Ok(
+        tauri::async_runtime::spawn_blocking(crate::usage_store::overview)
+            .await
+            .map_err(|e| e.to_string())??,
+    )
 }
 
 /// v0.9.2 需求1 M4：会话导出落盘（路径来自前端保存对话框；内容为 Markdown）。
@@ -785,8 +789,12 @@ mod tests {
     /// 指纹取 user 首个 text block 前 12 字（中文按字符不按字节）。
     #[test]
     fn req13_fingerprints_detect_duplicates() {
-        let fp: Req13Fingerprints =
-            super::req13_user_fingerprints(&[user_msg("复测窗口期停止-第1轮"), assistant_msg(), user_msg("再发验证-1"), user_msg("复测窗口期停止-第1轮-tail")]);
+        let fp: Req13Fingerprints = super::req13_user_fingerprints(&[
+            user_msg("复测窗口期停止-第1轮"),
+            assistant_msg(),
+            user_msg("再发验证-1"),
+            user_msg("复测窗口期停止-第1轮-tail"),
+        ]);
         assert_eq!(fp.total, 3);
         assert_eq!(fp.uniq, 3, "三条各不相同");
         let dup: Req13Fingerprints = super::req13_user_fingerprints(&[

@@ -184,8 +184,16 @@ mod tests {
     fn writes_outside_the_temp_home_are_refused_before_they_happen() {
         assert_write_stays_in_test_home(Path::new("Z:/nowhere/x.json"));
         let home = use_temp_home_for_test();
-        assert_write_stays_in_test_home(&home.path().join(".jishu-agent").join("agent").join("settings.json"));
-        let outside = std::env::temp_dir().join("definitely-outside").join("settings.json");
+        assert_write_stays_in_test_home(
+            &home
+                .path()
+                .join(".jishu-agent")
+                .join("agent")
+                .join("settings.json"),
+        );
+        let outside = std::env::temp_dir()
+            .join("definitely-outside")
+            .join("settings.json");
         let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             assert_write_stays_in_test_home(&outside);
         }))

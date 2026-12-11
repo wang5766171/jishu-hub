@@ -799,7 +799,8 @@ impl CreateTaskRequest {
         // v0.10.1 需求4（决策清单 D2）：分步指定的任务要在方案确认时逐步选执行者，不能直接开始执行。
         if self.executor_mode == ExecutorMode::PerStep && self.auto_run {
             return Err(
-                "按步骤指定执行者的任务，方案出来后要先为每一步选执行者，不能直接开始执行".to_string(),
+                "按步骤指定执行者的任务，方案出来后要先为每一步选执行者，不能直接开始执行"
+                    .to_string(),
             );
         }
         if !self.project_scope.is_empty() {

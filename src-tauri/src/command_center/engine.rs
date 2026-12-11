@@ -600,8 +600,9 @@ impl CommandCenterService {
             .db({
                 let task_id = step.task_id.clone();
                 move |s| {
-                    s.get_task(&task_id)
-                        .map(|task| super::executor_mode::task_model_applies(step_agent.as_deref(), &task))
+                    s.get_task(&task_id).map(|task| {
+                        super::executor_mode::task_model_applies(step_agent.as_deref(), &task)
+                    })
                 }
             })
             .await
@@ -1069,8 +1070,9 @@ impl CommandCenterService {
                         if retrying_format {
                             break; // 格式不对已经追问过一次：不再问第三次。
                         }
-                        corrective =
-                            Some("上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。".to_string());
+                        corrective = Some(
+                            "上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。".to_string(),
+                        );
                     }
                 },
                 Err(e) => {
@@ -1252,11 +1254,14 @@ impl CommandCenterService {
         then_handle: bool,
     ) -> bool {
         // 工具上报优先：报数不带正文（做了什么在回复正文里，照旧给人看），产出摘要取整段回复。
-        let marker = outcome.step_result.clone().map(|result| prompts::StepMarker {
-            done: result.done,
-            reason: result.reason,
-            body: outcome.text.trim().to_string(),
-        });
+        let marker = outcome
+            .step_result
+            .clone()
+            .map(|result| prompts::StepMarker {
+                done: result.done,
+                reason: result.reason,
+                body: outcome.text.trim().to_string(),
+            });
         let marker = marker.or_else(|| prompts::parse_step_marker(&outcome.text));
         let Some(marker) = marker else {
             return false;

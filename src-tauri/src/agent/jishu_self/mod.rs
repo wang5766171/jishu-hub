@@ -16,10 +16,10 @@ pub(crate) mod pi_worktree;
 // 需求7 补充（v0.9.8）：/ 命令清单对齐 TUI——get_commands 一次性探针。
 pub(crate) mod slash_commands;
 // 需求18（v0.9.8）：TUI jishu 命令生命周期（启动自愈 shim）。
-pub(crate) mod shim;
 mod probe;
 pub(crate) mod session_notices;
 pub(crate) mod session_title;
+pub(crate) mod shim;
 
 use crate::agent::capability::AgentCapabilities;
 use crate::agent::{
@@ -1242,10 +1242,19 @@ mod tests {
         let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext", "");
         assert!(tag(&off).ends_with(";cacheWarming=off"), "{}", tag(&off));
         assert_ne!(tag(&off), tag(&idle), "改了模式，签名就变");
-        assert!(tag(&unset).ends_with(";cacheWarming=streaming"), "没设过：按 hub 默认");
-        assert!(tag(&odd).ends_with(";cacheWarming=streaming"), "不认识的值：按 hub 默认");
+        assert!(
+            tag(&unset).ends_with(";cacheWarming=streaming"),
+            "没设过：按 hub 默认"
+        );
+        assert!(
+            tag(&odd).ends_with(";cacheWarming=streaming"),
+            "不认识的值：按 hub 默认"
+        );
         assert!(config_tag_text(None, "ext", "").ends_with(";cacheWarming=streaming"));
-        assert!(tag(&off).contains("toolApproval=smart;bundledExt=ext;thinking=;"), "旧的那几段照旧");
+        assert!(
+            tag(&off).contains("toolApproval=smart;bundledExt=ext;thinking=;"),
+            "旧的那几段照旧"
+        );
     }
 
     /// 档位校验是唯一一道闸（Pi 读设置不做校验）：不认识的档位在写任何东西之前就被拦下。
@@ -1490,7 +1499,8 @@ impl SessionAdapter for JishuSelfAgent {
         session_id: &str,
         encoded_name: &str,
     ) -> Option<crate::agent::SessionRecordLocation> {
-        pi_session::find_pi_session_file(session_id, encoded_name).map(crate::agent::SessionRecordLocation::File)
+        pi_session::find_pi_session_file(session_id, encoded_name)
+            .map(crate::agent::SessionRecordLocation::File)
     }
 
     fn get_session_messages(
