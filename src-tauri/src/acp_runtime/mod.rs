@@ -413,7 +413,8 @@ use self::interaction::{
     AcpInteractionRoute, ElicitAction, PendingElicitation, PendingPermission, KIND_ELICITATION,
 };
 use self::normalize::{
-    acp_unexpected_eof_error, emit_events, flush_buf, is_content_event, normalize_acp_update,
+    acp_failure_kind, acp_unexpected_eof_error, emit_events, flush_buf, is_content_event,
+    normalize_acp_update,
 };
 use self::protocol::{
     enrich_handshake_error, handle_prompt_response, stdout_reader, wait_for_response, AcpWriter,
@@ -535,6 +536,12 @@ pub fn spawn_acp_session_with_policy(
     let (stdout_tx, stdout_rx) = tokio::sync::mpsc::channel(64);
     tokio::spawn(stdout_reader(stdout, stdout_tx));
     let emit = tauri_event_emitter(app.clone(), agent_id.clone());
+    // 决策清单 D29：退出路径的界面文案要用显示名——登记簿取法（先例
+    // crate::agent_runtime::agent_display_name），app 移入退出任务前先取。
+    let agent_label = crate::agent_runtime::agent_display_name(&app, &agent_id);
+    // 决策清单 D29 补充轮：错误出口要区分「握手没完成」与「会话已建立」——
+    // 会话号在握手拿到 sessionId 时才置上，错误发生时仍是 None = 启动阶段。
+    let acp_session_id_for_exit = acp_session_id.clone();
 
     let control = AcpControl {
         tx: cmd_tx,
@@ -570,10 +577,24 @@ pub fn spawn_acp_session_with_policy(
         // stdin_arc is dropped here along with AcpWriter inside the loop.
 
         if let Err(err) = &result {
+            // 日志侧保留原文（握手错误串里已带 stderr 摘录，stderr 读取任务另
+            // 有逐行 warn）；界面只发中文三段式主文案——决策清单 D29：
+            // stderr/堆栈/系统码不进会话。判型见 normalize::acp_failure_kind，
+            // 句子单源见 crate::agent::third_party_error。先例：pi 需求15-F1。
             log::warn!("ACP connection loop exited with error: {}", err);
+            // 会话号已置 = 握手完成过；None = 会话从没建立起来（启动阶段）。
+            // 锁毒化按「不知道」处理（None），判型退回不看握手。
+            let handshake_completed = acp_session_id_for_exit
+                .lock()
+                .ok()
+                .map(|guard| guard.is_some());
+            let user_message = crate::agent::third_party_error::user_message(
+                acp_failure_kind(err, handshake_completed),
+                &agent_label,
+            );
             let events = vec![
                 NormalizedEvent::Error {
-                    message: err.clone(),
+                    message: user_message,
                     recoverable: false,
                 },
                 NormalizedEvent::TurnComplete {

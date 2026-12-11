@@ -2683,6 +2683,19 @@ async fn pi_rpc_connection_loop(
     {
         emit(&[event], &session_id);
     }
+    // 决策清单 D28（2026-12-11 引擎收尾崩退）：循环返回会把本地的 stdout_rx（stdout 行
+    // 的接收端）一并丢掉，随后调用方才去 child.wait()；引擎收到 stdin 关闭走
+    // shutdown()，收尾期（runtimeHost.dispose、flushRawStdout 的探错空块）的必然
+    // 写出撞在已关闭的读端上 → 未捕获 EPIPE → 崩着退（退出码 1），引擎自己的
+    // 收尾清场被跳过。起一个只收不用的任务攥住接收端：读端保持打开，引擎自己
+    // 走到 process.exit(0)，退出码 0 成为常态。任务只持有接收端、不碰 stdin——
+    // 子进程退出（或超时被强杀）后 stdout 关闭，读任务收尾、发送端落地，
+    // recv() 返回 None，本任务自然结束，不会拖住调用方的收尾。
+    // 只覆盖走到底部的退出（Shutdown / 命令通道关闭 / 看门狗回收）——`?` 早退
+    // 路径引擎多半已死（写入失败/EOF）或随即被强杀，不在本问题范围内。
+    tokio::spawn(async move {
+        while stdout_rx.recv().await.is_some() {}
+    });
     Ok(())
 }
 

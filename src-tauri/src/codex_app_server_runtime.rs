@@ -99,9 +99,13 @@ pub fn spawn_codex_app_server_session(
     on_session_resolved: impl Fn(&str) + Send + Sync + 'static,
 ) -> AcpControl {
     let policy = crate::agent::policy::for_interactive_session(&pending_session_id);
+    // 决策清单 D29：界面错误文案要用显示名——趁 app 还没被 emitter 拿走先取（登记簿
+    // 取法，先例见 crate::agent_runtime::agent_display_name）。
+    let agent_label = crate::agent_runtime::agent_display_name(&app, &agent_id);
     let emit = tauri_event_emitter(app, agent_id);
     spawn_codex_app_server_session_inner(
         emit,
+        agent_label,
         pending_session_id,
         child,
         project_path,
@@ -115,6 +119,7 @@ pub fn spawn_codex_app_server_session(
 #[allow(clippy::too_many_arguments)]
 fn spawn_codex_app_server_session_inner(
     emit: AcpEventEmit,
+    agent_label: String,
     pending_session_id: String,
     mut child: tokio::process::Child,
     project_path: String,
@@ -172,6 +177,9 @@ fn spawn_codex_app_server_session_inner(
     // v0.9.0 需求5：连接循环与错误出口共享的用量累积器。
     let usage_cell = Arc::new(UsageCell::new(None));
     let usage_cell_for_loop = usage_cell.clone();
+    // 决策清单 D29 补充轮：错误出口要区分「握手没完成」与「会话已建立」——
+    // 会话号在握手拿到 sessionId 时才置上，错误发生时仍是 None = 启动阶段。
+    let acp_session_id_for_exit = acp_session_id.clone();
 
     tauri::async_runtime::spawn(async move {
         let result = codex_connection_loop(
@@ -204,16 +212,31 @@ fn spawn_codex_app_server_session_inner(
             } else {
                 err.clone()
             };
+            // 日志侧保留 stderr 富化（取证用）；界面只发中文三段式主文案——
+            // 决策清单 D29（2026-12-11）：stderr 原文（英文堆栈 / 本机路径 / 系统码）
+            // 直出会话违反「说人话」，且尾部窗口截得残缺（真机 Codex 坏件
+            // 实测）。判型见 codex_failure_kind，句子单源见
+            // crate::agent::third_party_error。先例：pi 需求15-F1。
             log::warn!(
                 "codex app-server connection loop exited with error: {}",
                 enriched_err
+            );
+            // 会话号已置 = 握手完成过；None = 会话从没建立起来（启动阶段）。
+            // 锁毒化按「不知道」处理（None），判型退回不看握手。
+            let handshake_completed = acp_session_id_for_exit
+                .lock()
+                .ok()
+                .map(|guard| guard.is_some());
+            let user_message = crate::agent::third_party_error::user_message(
+                codex_failure_kind(err, handshake_completed),
+                &agent_label,
             );
             let events = vec![
                 NormalizedEvent::SessionResolved {
                     session_id: pending_session_id.clone(),
                 },
                 NormalizedEvent::Error {
-                    message: enriched_err,
+                    message: user_message,
                     recoverable: false,
                 },
                 NormalizedEvent::TurnComplete {
@@ -253,6 +276,53 @@ fn spawn_codex_app_server_session_inner(
     });
 
     control_clone
+}
+
+/// 决策清单 D29：按连接循环的错误串判失败情形（句子在
+/// `crate::agent::third_party_error`）。标记都是本文件代码侧写死的错误串前缀
+/// ——这里是唯一的消费方，改循环错误串时同步这里；匹配不到归 Unknown
+/// （不确定就说不确定，界面文案永远不转述 err/stderr 原文）。
+/// 判定顺序即优先级：管道断（进程死）优先于包着它的 request 失败标记，
+/// 「启动期退出」优先于「握手失败」（同一错误串两者都出现时按更可操作的报）。
+/// `handshake_completed`（错误发生时会话号是否已置上）补充裁定：会话号从未
+/// 置上 = 握手没完成，此时的「管道断 / 进程退出」实为「启动后立刻退出」——
+/// 真机 Codex 坏件的样本（stdin flush failed: 管道正在被关闭。 os error 232）
+/// 就死在握手第一步，重发消息救不了，该报「没装好 / 重装或更新它」。
+/// None = 锁毒化（不知道），退回不看握手。
+fn codex_failure_kind(
+    err: &str,
+    handshake_completed: Option<bool>,
+) -> crate::agent::third_party_error::ThirdPartyFailureKind {
+    use crate::agent::third_party_error::ThirdPartyFailureKind as K;
+    let kind = if err.contains("stdin write failed") || err.contains("stdin flush failed") {
+        // 进程已死、管道已断——先按「连接断开」判，再由握手裁定改判（见上）。
+        K::Disconnected
+    } else if err.contains("stdout closed during handshake") {
+        // 握手期 stdout 先关：引擎起不来（坏件/没装好最常见）。
+        K::ExitedDuringStartup
+    } else if err.contains("process exited unexpectedly") {
+        // 回合进行中 stdout EOF：连接断开。
+        K::Disconnected
+    } else if err.contains("response timeout") {
+        // 握手等待窗超时。
+        K::StartupTimedOut
+    } else if err.contains("initialize failed") {
+        // 进程活着但 initialize 被拒（experimentalApi 与 fallback 都失败）。
+        K::HandshakeFailed
+    } else if err.contains("thread/resume failed")
+        || err.contains("thread/start failed")
+        || err.contains("turn/start failed")
+    {
+        // 进程活着，但对建线程/开回合的请求回了错误。
+        K::EngineRejected
+    } else {
+        K::Unknown
+    };
+    if handshake_completed == Some(false) && kind == K::Disconnected {
+        K::ExitedDuringStartup
+    } else {
+        kind
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2040,5 +2110,226 @@ mod tests {
         // 非目标方法不触碰 cell。
         capture_token_usage("item/completed", &json!({}), &cell);
         assert!(cell.lock().unwrap().is_some());
+    }
+
+    // ── 决策清单 D29（2026-12-11）：起不来 / 断开的界面文案 ──
+
+    /// 真实故障形状（真机 Codex 坏件实测：全局包没了，spawn 后立刻死）。
+    /// err 是管道断的系统报错；堆栈/路径走 stderr（见下方连接级用例的假引擎）。
+    const POISONED_ERR: &str =
+        "codex app-server stdin flush failed: 管道正在被关闭。 (os error 232)";
+
+    /// 判型映射：循环里每个代码侧错误标记 → 预期情形。撤掉/改乱
+    /// codex_failure_kind 的任何一个分支，对应断言必红。
+    #[test]
+    fn codex_failure_kind_maps_loop_error_markers() {
+        use crate::agent::third_party_error::ThirdPartyFailureKind as K;
+        // 管道断优先于包着它的 request 失败标记（以下均为「会话已建立」的对照，
+        // 即 handshake_completed = Some(true)）。
+        assert_eq!(
+            codex_failure_kind(
+                "codex thread/resume failed: codex app-server stdin flush failed: 管道正在被关闭。 (os error 232)",
+                Some(true)
+            ),
+            K::Disconnected
+        );
+        assert_eq!(
+            codex_failure_kind("codex app-server stdout closed during handshake", Some(true)),
+            K::ExitedDuringStartup
+        );
+        assert_eq!(
+            codex_failure_kind(
+                "codex app-server process exited unexpectedly (thread t-1). Check stderr for details.",
+                Some(true)
+            ),
+            K::Disconnected
+        );
+        assert_eq!(
+            codex_failure_kind("codex app-server response timeout (45s)", Some(true)),
+            K::StartupTimedOut
+        );
+        assert_eq!(
+            codex_failure_kind(
+                "codex initialize failed: experimentalApi error: x; fallback error: y",
+                Some(true)
+            ),
+            K::HandshakeFailed
+        );
+        assert_eq!(
+            codex_failure_kind("codex turn/start failed: boom", Some(true)),
+            K::EngineRejected
+        );
+        assert_eq!(codex_failure_kind("什么都不是", Some(true)), K::Unknown);
+    }
+
+    /// 决策清单 D29 补充轮裁定：错误发生时会话号还没置上（握手没完成）=
+    /// 启动阶段，此时的「管道断 / 进程退出」应判「启动后立刻退出」，不是
+    /// 「连接断开」——真机 Codex 坏件的样本（握手第一步 stdin flush failed，
+    /// os error 232）重发消息救不了，该给「重装或更新」的指引。锁毒化
+    /// （None = 不知道）退回不看握手的原判型。
+    #[test]
+    fn handshake_never_completed_turns_pipe_breaks_into_exited_during_startup() {
+        use crate::agent::third_party_error::ThirdPartyFailureKind as K;
+        // 真实样本：握手第一步写 stdin 时进程已死。
+        const REAL_WORLD_ERR: &str =
+            "codex app-server stdin flush failed: 管道正在被关闭。 (os error 232)";
+        assert_eq!(
+            codex_failure_kind(REAL_WORLD_ERR, Some(false)),
+            K::ExitedDuringStartup,
+            "握手没完成的管道断应判「启动后立刻退出」"
+        );
+        assert_eq!(
+            codex_failure_kind(
+                "codex app-server process exited unexpectedly (thread t-1).",
+                Some(false)
+            ),
+            K::ExitedDuringStartup,
+            "握手没完成的进程退出同样判「启动后立刻退出」"
+        );
+        // 握手完成之后再断：仍是「连接断开」。
+        assert_eq!(
+            codex_failure_kind(REAL_WORLD_ERR, Some(true)),
+            K::Disconnected,
+            "握手完成后的管道断仍是「连接断开」"
+        );
+        // 锁毒化（None = 不知道）：退回原判型，不 panic。
+        assert_eq!(codex_failure_kind(REAL_WORLD_ERR, None), K::Disconnected);
+    }
+
+    /// 守卫（D29 主张）：给定带英文堆栈和本机路径的 stderr、带系统码的 err，
+    /// 发往界面的消息里**没有**堆栈特征串（at defaultResolveImplForCJSLoading /
+    /// MODULE_NOT_FOUND / C:\Users\ / os error），**有**显示名和「怎么办」+
+    /// 日志指引。撤掉退出任务里「界面只发 user_message」的接线（改回直发
+    /// enriched_err），这条守卫由下方连接级用例兜住；本条守住判型与句子。
+    #[test]
+    fn poisoned_error_never_reaches_the_user_message() {
+        // 按真实故障形状判：握手没完成（会话号从未置上）→「启动后立刻退出」。
+        let message = crate::agent::third_party_error::user_message(
+            codex_failure_kind(POISONED_ERR, Some(false)),
+            "Codex",
+        );
+        assert!(
+            codex_failure_kind(POISONED_ERR, Some(false))
+                == crate::agent::third_party_error::ThirdPartyFailureKind::ExitedDuringStartup,
+            "握手没完成的管道断应判「启动后立刻退出」"
+        );
+        assert!(message.contains("Codex"), "{message}");
+        assert!(message.contains("请"), "{message}");
+        assert!(message.contains("日志中心"), "{message}");
+        for marker in [
+            "at defaultResolveImplForCJSLoading",
+            "MODULE_NOT_FOUND",
+            "C:\\Users\\",
+            "os error",
+        ] {
+            assert!(!message.contains(marker), "混入原文 {marker}：{message}");
+        }
+    }
+
+    /// 连接级守卫（假引擎端到端）：假 codex 起不来——把真实故障的 stderr
+    /// 写进自己的 stderr 然后立刻退出；发往界面（emit 闭包）的 Error 事件
+    /// 必须是中文三段式（有显示名、无堆栈特征串），原文只留在 stderr 缓冲
+    /// 的 log 路径（退出任务的 log::warn，单测不可见，接线由本用例+上方
+    /// 纯函数用例共同锁定）。撤掉退出任务的 user_message 接线，本用例必红。
+    #[tokio::test]
+    async fn broken_engine_emits_chinese_three_part_error_to_ui_only() {
+        let node_ok = tokio::process::Command::new("node")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !node_ok {
+            eprintln!("node 不可用，跳过假 codex 起不来文案回归测试");
+            return;
+        }
+        // 脚本内禁用反斜杠转义（同 pi 假引擎用例）：换行 String.fromCharCode(10)。
+        let script = r#"
+const NL = String.fromCharCode(10);
+process.stderr.write('codex: failed to load global config' + NL);
+process.stderr.write('    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1071:27)' + NL);
+process.stderr.write("  code: 'MODULE_NOT_FOUND', requireStack: []," + NL);
+process.stderr.write("  path: 'C:" + String.fromCharCode(92) + "Users" + String.fromCharCode(92) + "someone" + String.fromCharCode(92) + "npm'" + NL);
+process.stderr.write('Node.js v24.16.0' + NL);
+process.exit(1);
+"#;
+        let child = tokio::process::Command::new("node")
+            .arg("-e")
+            .arg(script)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn fake codex");
+
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<crate::agent::normalized::NormalizedEvent>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_clone = seen.clone();
+        let emit: crate::acp_runtime::AcpEventEmit = std::sync::Arc::new(
+            move |events: &[crate::agent::normalized::NormalizedEvent], _sid: &str| {
+                seen_clone.lock().unwrap().extend(events.iter().cloned());
+            },
+        );
+
+        let _control = spawn_codex_app_server_session_inner(
+            emit,
+            "Codex".to_string(),
+            "pending-codex-d29-test".to_string(),
+            child,
+            ".".to_string(),
+            None,
+            "你好".to_string(),
+            crate::agent::policy::PolicyChain::empty(),
+            || {},
+            |_sid: &str| {},
+        );
+
+        // 退出任务发出 Error 事件（10s 上限）。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let error_message = loop {
+            let hit = seen.lock().unwrap().iter().find_map(|event| match event {
+                crate::agent::normalized::NormalizedEvent::Error { message, .. } => {
+                    Some(message.clone())
+                }
+                _ => None,
+            });
+            if let Some(message) = hit {
+                break message;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "退出任务未发出 Error 事件：{:?}",
+                seen.lock().unwrap()
+                    .iter()
+                    .map(|e| e.event_type().to_string())
+                    .collect::<Vec<_>>()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        assert!(error_message.contains("Codex"), "缺显示名：{error_message}");
+        assert!(error_message.contains("请"), "缺「怎么办」：{error_message}");
+        assert!(error_message.contains("日志中心"), "缺日志指引：{error_message}");
+        // 决策清单 D29 补充轮：假引擎死在握手阶段（会话号从未置上）——界面
+        // 消息必须是「启动后立刻退出」（重装/更新指引），不是「连接断开」
+        //（重发消息对坏件没用）。去掉判型里的握手层，本用例必红。
+        assert!(
+            error_message.contains("启动后立刻退出"),
+            "启动阶段故障应报「启动后立刻退出」：{error_message}"
+        );
+        assert!(
+            !error_message.contains("连接断开"),
+            "启动阶段故障不得报「连接断开」：{error_message}"
+        );
+        for marker in [
+            "at defaultResolveImplForCJSLoading",
+            "MODULE_NOT_FOUND",
+            "C:\\Users\\",
+            "os error",
+            "--- codex stderr ---",
+        ] {
+            assert!(!error_message.contains(marker), "混入原文 {marker}：{error_message}");
+        }
     }
 }
