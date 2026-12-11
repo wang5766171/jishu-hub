@@ -27,7 +27,9 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      ignored: ["**/src-tauri/**", "**/third_party/**"],
+      // scripts/e2e/results 是自动化测试的输出目录（在仓库里、git 忽略）：结构快照往里写 .html，
+      // 开发服务器一看到就整页重载——正在跑的用例会被掐断。测试产物不是源码，不监听。
+      ignored: ["**/src-tauri/**", "**/third_party/**", "**/scripts/e2e/results/**"],
     },
   },
   optimizeDeps: {
