@@ -559,6 +559,7 @@
     "drawerNoSettings": "No configurable options yet (config plane opens up progressively with plugin-ization)",
     "drawerMounts": "Mount points",
     "drawerPermissions": "Permissions",
+    "adaptedAgents": "Adapted for",
     "title": "Plugin Center",
     "descFallbackBuiltin": "Built-in agent adapter",
     "descFallbackManifest": "Custom agent via manifest",

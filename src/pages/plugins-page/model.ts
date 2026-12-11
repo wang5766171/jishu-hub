@@ -3,6 +3,7 @@
  * 清单的数据形状，分类 / 实现 / 形态 / 来源的判定，徽章词表。都是纯函数和常量，不依赖 React。
  */
 import i18n from "@/i18n";
+import { CapabilitySet, type AgentStatus } from "@/agents/types";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { isPluginForm, type PluginForm } from "../plugin-wizard-utils";
 export interface PluginDescriptor {
@@ -385,3 +386,25 @@ export const PLUGIN_CATEGORIES: Array<{ key: PluginCategory; labelKey: string; f
   { key: "extension", labelKey: "plugins.catExtension", fallback: "扩展包" },
   { key: "custom", labelKey: "plugins.catCustomGroup", fallback: "自定义与外观" },
 ];
+
+/** v0.10.1 需求4 批次04（决策清单 D32，用户：「在适配清单里就走插件逻辑。不在适配清单就走兜底逻辑」）：
+ * hub-ext 扩展工具卡
+ *  ↔ 引擎能力位的对应表——一张卡对应哪一位只写在这一处。后端真源是
+ *  `src-tauri/src/agent/capability.rs`（LEAD_ACTION_TOOL = 1<<37 / STEP_RESULT_TOOL = 1<<39）。 */
+const EXT_TOOL_CAPABILITY: Record<string, "LEAD_ACTION_TOOL" | "STEP_RESULT_TOOL"> = {
+  "hub-ext.lead-action": "LEAD_ACTION_TOOL",
+  "hub-ext.step-result": "STEP_RESULT_TOOL",
+};
+
+/** 这张卡「已适配」的智能体显示名清单——从智能体登记信息（`useAgent()` 的
+ *  agents[].capabilities）现算，不写死智能体名字：哪家智能体的能力位声明了
+ *  对应这一位就列哪家；一家都没有时给空表（详情里整行不出现）。插件开没开
+ *  不影响——「已适配」说的是运行时支持，不是开关状态。不在上表的卡也给空表。 */
+export function adaptedAgentsOf(
+  pluginId: string,
+  agents: ReadonlyArray<Pick<AgentStatus, "capabilities" | "display_name">>,
+): string[] {
+  const flagKey = EXT_TOOL_CAPABILITY[pluginId];
+  if (!flagKey) return [];
+  return agents.filter((a) => new CapabilitySet(a.capabilities).has(flagKey)).map((a) => a.display_name);
+}

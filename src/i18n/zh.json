@@ -553,6 +553,7 @@
     "drawerNoSettings": "该插件暂无可配置项（配置面将随插件化改造逐步开放）",
     "drawerMounts": "挂载点",
     "drawerPermissions": "权限声明",
+    "adaptedAgents": "已适配",
     "title": "插件中心",
     "descFallbackBuiltin": "内置智能体适配器",
     "descFallbackManifest": "manifest 声明的自定义智能体",
