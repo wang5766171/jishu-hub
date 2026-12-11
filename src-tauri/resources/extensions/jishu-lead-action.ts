@@ -30,24 +30,40 @@ export default function leadActionExtension(pi: ExtensionAPI): void {
     description:
       "把一件事交给任务引擎去做（任务指挥台的主智能体专用）。先用普通文字把你的判断写给用户看，再用这个工具交动作；" +
       "不要把动作写进文件，也不要在回复里输出 jishu-action 代码块。一次调用交一个动作：" +
-      "plan（任务还没有方案时：定下验收标准、请引擎出方案；用户选了「不填」时 acceptance 给空字符串）、" +
+      "plan（任务还没有方案时：直接把完整方案交上来——title 加 steps，每步给 instruction 和 project，" +
+      "引擎当场校验，合格就落地，不合格会把原因回给你、改好再交一次；也可以只交 acceptance 定验收标准、" +
+      "引擎再请你出方案；用户选了「不填」时 acceptance 给空字符串）、" +
       "instruct（给某一步补一句话，step 写步骤序号或方案里的步骤 id）、" +
       "replan（调整还没开始的步骤、增删步骤、改依赖）、add_batch（给当前任务安排下一批）。",
     parameters: Type.Object({
-      // type 不设必填：只带 acceptance 就是 plan、只带 step 和 text 就是 instruct，hub 那边会补上类型
-      //（`rust:command_center/talk.rs` 的 normalize_lead_tool_action）。12-05 实机 12 次里 1 次它漏了 type，
-      // 必填时参数校验直接把它挡回去、它得再交一遍。
-      type: Type.Optional(Type.String({ description: "动作类型：plan / instruct / replan / add_batch 之一（只带 acceptance 或只带 step 和 text 时可以不写；replan 和 add_batch 要写明）" })),
+      // type 不设必填：只带 acceptance 就是 plan、只带 step 和 text 就是 instruct、只带 title 和 steps
+      // 也是 plan，hub 那边会补上类型（`rust:command_center/talk.rs` 的 normalize_lead_tool_action）。
+      // 12-05 实机 12 次里 1 次它漏了 type，必填时参数校验直接把它挡回去、它得再交一遍。
+      type: Type.Optional(Type.String({ description: "动作类型：plan / instruct / replan / add_batch 之一（只带 acceptance、只带 step 和 text、或只带 title 和 steps 时可以不写；replan 和 add_batch 要写明）" })),
       acceptance: Type.Optional(Type.String({ description: "plan：你定的验收标准（用户选了「不填」就给空字符串）" })),
+      title: Type.Optional(Type.String({ description: "plan：这份方案的标题（任务的标题会换成它）" })),
+      steps: Type.Optional(Type.Array(
+        Type.Object({
+          id: Type.Optional(Type.String({ description: "步骤 id（这份方案里唯一；不填按顺序补 s1、s2…）" })),
+          title: Type.Optional(Type.String({ description: "这一步的标题" })),
+          instruction: Type.String({ description: "这一步要执行者做什么（必填，写清楚做到什么程度）" }),
+          project: Type.Optional(Type.String({ description: "在哪一个项目里做（可用项目清单里的，或本机存在的目录的完整路径）" })),
+          depends_on: Type.Optional(Type.Array(Type.String(), { description: "依赖的步骤 id（这一步要等它们做完）" })),
+          agent: Type.Optional(Type.String({ description: "这一步用哪个智能体（可用智能体清单里的；不填用默认）" })),
+        }),
+        { description: "plan：方案的步骤（带了它引擎就当场校验落地，不再请你出方案；每一步必须带 instruction）" },
+      )),
       step: Type.Optional(Type.String({ description: "instruct：步骤序号，或方案里的步骤 id" })),
       text: Type.Optional(Type.String({ description: "instruct：给这一步执行者补的一句话" })),
       instruction: Type.Optional(Type.String({ description: "replan / add_batch：怎么调整还没开始的步骤 / 这一批要做什么" })),
     }),
     // 执行签名同 plugin-invoke（第 5 个参数是扩展上下文，带 ui 与 sessionManager）。
-    execute: async (_toolCallId, args, _signal, _onUpdate, ctx) => {
+    // toolCallId 随 params 一起交给 hub（plan_adopted 记录里的 handed 靠它认卡片画在哪条
+    // 消息后面，`rust:command_center/talk.rs`）。
+    execute: async (toolCallId, args, _signal, _onUpdate, ctx) => {
       const payload = JSON.stringify({
         command: "lead_action",
-        params: { session_id: ctx.sessionManager.getSessionId(), action: args ?? {} },
+        params: { session_id: ctx.sessionManager.getSessionId(), tool_call_id: toolCallId, action: args ?? {} },
       });
       let text: string;
       try {
