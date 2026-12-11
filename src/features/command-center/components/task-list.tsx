@@ -23,7 +23,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { useConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useConfirmDialog, type ConfirmDialogOptions } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import {
@@ -60,16 +60,18 @@ function TaskRow({
   selected,
   onSelect,
   onActionError,
+  confirm,
 }: {
   task: TaskListItem;
   selected: boolean;
   onSelect: () => void;
   /** 右键菜单里的取消 / 删除出了错时把话浮到列表顶上（`null` = 收起：上一次的话不带到下一次）。 */
   onActionError: (message: string | null) => void;
+  /** 删除前的二次确认。确认框整张列表只有一份（挂在 `TaskList` 上）：行里各挂一份的话，一百多行就是一百多个弹层根节点。 */
+  confirm: (opts: ConfirmDialogOptions) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
-  const { confirm, dialogNode } = useConfirmDialog();
   const involves = involvesLabel(task.project_paths, cc.projectLabel, t);
   const light = taskLight(task);
   const needsAttention = light === "attention";
@@ -171,7 +173,6 @@ function TaskRow({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      {dialogNode}
     </li>
   );
 }
@@ -179,6 +180,7 @@ function TaskRow({
 export function TaskList({ query = "" }: { query?: string }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
+  const { confirm, dialogNode } = useConfirmDialog();
   const { tasks, listLoading, listError, selectedTaskId, selectTask, projectLabel } = cc;
   // 分组可折叠（与会话列表的「常规会话」一样带箭头）；默认都展开。
   const [closedGroups, setClosedGroups] = useState<ReadonlySet<TaskGroup>>(() => new Set());
@@ -246,6 +248,7 @@ export function TaskList({ query = "" }: { query?: string }) {
                       selected={task.id === selectedTaskId}
                       onSelect={() => selectTask(task.id)}
                       onActionError={setActionError}
+                      confirm={confirm}
                     />
                   ))}
                 </ul>
@@ -254,6 +257,7 @@ export function TaskList({ query = "" }: { query?: string }) {
           );
         })
       )}
+      {dialogNode}
     </nav>
   );
 }

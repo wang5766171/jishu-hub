@@ -90,4 +90,27 @@ describe("任务列表右键菜单", () => {
     await waitFor(() => expect(cancelTask).toHaveBeenCalledWith("t-live"));
     expect(deleteTask).not.toHaveBeenCalled();
   });
+
+  it("列表里有多条已结束的任务：确认框整张列表只有一张，写的是被删那一条的名字，确认后删的也是那一条", async () => {
+    const { deleteTask } = renderList([
+      rowOf({ id: "t-first", title: "第一条已结束", status: "done" }),
+      rowOf({ id: "t-second", title: "第二条已结束", status: "cancelled" }),
+      rowOf({ id: "t-third", title: "第三条已结束", status: "done" }),
+    ]);
+    fireEvent.contextMenu(row("第二条已结束"), { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /删除任务/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(dialog).toHaveTextContent("第二条已结束");
+    expect(dialog).not.toHaveTextContent("第一条已结束");
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(deleteTask).toHaveBeenCalledWith("t-second"));
+    expect(deleteTask).not.toHaveBeenCalledWith("t-first");
+    expect(deleteTask).not.toHaveBeenCalledWith("t-third");
+    // 删完这一条，确认框收起；换一条再删，写的换成那一条。
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.contextMenu(row("第三条已结束"), { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /删除任务/ }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("第三条已结束");
+  });
 });
