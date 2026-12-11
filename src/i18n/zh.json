@@ -2548,7 +2548,9 @@
       "agentOptionCliOnly": "{{name}}（仅支持命令行）",
       "agentOptionNotInstalled": "{{name}}（未安装）",
       "start": "开始任务",
-      "creating": "正在创建…"
+      "creating": "正在创建…",
+      "firstMessage": "请安排这个任务。\n要做成什么：{{goal}}\n验收标准：{{acceptance}}",
+      "firstMessageNoAcceptance": "请安排这个任务。\n要做成什么：{{goal}}\n验收标准：不填，由你来定"
     },
     "settings": {
       "title": "指挥台设置"

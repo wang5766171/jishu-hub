@@ -150,7 +150,9 @@ describe("任务指挥台文案：zh / en 双覆盖", () => {
   });
 
   it("文案里不出现内部代号（pi / RPC / orchestrator / lease / hub_invoke / dispatcher session）", () => {
-    const banned = [/\bpi\b/i, /\bRPC\b/, /orchestrator/i, /lease/i, /hub_invoke/i, /dispatcher session/i];
+    // lease 整词匹配：防的是步骤租约那个代号，不是英文「Please」里的字母（出方案改成一段的
+    // firstMessage 文案是「Please set up this task.」开头，子串匹配会误伤）。
+    const banned = [/\bpi\b/i, /\bRPC\b/, /orchestrator/i, /\blease\b/i, /hub_invoke/i, /dispatcher session/i];
     const offenders: string[] = [];
     for (const [lang, dict] of [["zh", zhCc], ["en", enCc]] as const) {
       for (const key of leafKeys(dict)) {

@@ -239,10 +239,77 @@ describe("useCommandCenterState", () => {
         executorModel: null,
         autoRun: false,
         executorMode: "unified",
+        // 看板表单发起走同一条路的那句整理话由表单给；钩子只透传，没给就是 null。
+        firstMessage: null,
       },
     ]);
     expect(result.current.selectedTaskId).toBe("task-new");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
+    // 没带整理好的那句话（后端照旧直接出考卷，会话里没有这一句）：不记「待交接的第一句」。
+    expect(getPendingLeadFirstMessage("task-new")).toBeNull();
+  });
+
+  it("新建任务带了整理好的那句话（看板发起）：那句话记成「待交接的第一句」，会话页签先把它画出来", async () => {
+    installBackend(invokeMock, {
+      tasks: [],
+      createTask: (input) => makeTask({ id: "task-new", title: input.goal, goal: input.goal, status: "pending" }),
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    const input = {
+      goal: "给登录页加验证码",
+      acceptance: "必须先过验证码",
+      projectScope: [],
+      tier: "full_auto" as const,
+      dispatcherAgentId: "jishu-self",
+      dispatcherProvider: "zhipu",
+      dispatcherModel: "glm-5.3",
+      executorAgentId: "jishu-self",
+      executorProvider: null,
+      executorModel: null,
+      autoRun: false,
+      executorMode: "unified" as const,
+    };
+    const words = "请安排这个任务。\n要做成什么：给登录页加验证码\n验收标准：必须先过验证码";
+    try {
+      await act(async () => {
+        await result.current.createTask(input, words);
+      });
+      expect(argsOf(invokeMock, "command_center_create_task")).toEqual([{ ...input, firstMessage: words }]);
+      expect(getPendingLeadFirstMessage("task-new")).toBe(words);
+    } finally {
+      resetLeadFirstMessageForTests();
+    }
+  });
+
+  it("新建任务失败：不记「待交接的第一句」", async () => {
+    installBackend(invokeMock, { fail: { command_center_create_task: "所选的项目范围里没有可用的项目" } });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    await expect(
+      result.current.createTask(
+        {
+          goal: "给登录页加验证码",
+          acceptance: null,
+          projectScope: [],
+          tier: "full_auto",
+          dispatcherAgentId: "jishu-self",
+          dispatcherProvider: null,
+          dispatcherModel: null,
+          executorAgentId: "jishu-self",
+          executorProvider: null,
+          executorModel: null,
+          autoRun: false,
+          executorMode: "unified",
+        },
+        "请安排这个任务。",
+      ),
+    ).rejects.toBe("所选的项目范围里没有可用的项目");
+    expect(getPendingLeadFirstMessage("task-new")).toBeNull();
+    // 等挂载时的读取全部落定再卸载。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   });
 
   it("在会话里发起任务：走自己的命令（不是新建任务那条），入参形状相同，成功后选中新任务（§二十七 ST-G2）", async () => {

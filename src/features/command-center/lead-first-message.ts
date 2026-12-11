@@ -7,8 +7,9 @@
  * `pendingUserMessage`；主智能体的会话页又要拿到真实会话号才挂载（lead-conversation.tsx 的轮询），
  * 而这一轮的事件按临时键发。结果就是：第一轮里人看不见自己那句话。
  *
- * 做法：发起成功那一刻把那句话记在这里（唯一写点是 `use-command-center` 的 `startTaskFromConversation`，
- * 与后端 `lead_first_message` 同一条回落规则）；主智能体的会话页签（lead-conversation.tsx）把它画在
+ * 做法：发起成功那一刻把那句话记在这里（写点只有 `use-command-center` 的两处发起入口：`startTaskFromConversation`，
+ * 与后端 `lead_first_message` 同一条回落规则；`createTask` 在看板表单带了整理好的那句话时也记——v0.10.1「出方案
+ * 改成一段」起看板发起和会话发起是同一条路）；主智能体的会话页签（lead-conversation.tsx）把它画在
  * 最上面，直到页面自己读到的消息里出现了这句话（会话消息缓存是页面读盘的唯一入口）——或者第一句根本
  * 没发出去（`talk_failed`）——就把投影摘掉。摘掉之后会话里只剩页面从磁盘读出来的那一份，只出现一次。
  *

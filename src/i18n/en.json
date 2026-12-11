@@ -2559,7 +2559,9 @@
       "agentOptionCliOnly": "{{name}} (command line only)",
       "agentOptionNotInstalled": "{{name}} (not installed)",
       "start": "Start task",
-      "creating": "Starting…"
+      "creating": "Starting…",
+      "firstMessage": "Please set up this task.\nGoal: {{goal}}\nAcceptance criteria: {{acceptance}}",
+      "firstMessageNoAcceptance": "Please set up this task.\nGoal: {{goal}}\nAcceptance criteria: none — use your best judgement"
     },
     "settings": {
       "title": "Command Center settings"
