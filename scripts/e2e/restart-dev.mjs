@@ -356,7 +356,7 @@ async function main() {
   }
   fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}）=====\r\n`);
   const launcherPid = launchDev({ repo, logPath, env });
-  console.log(`起开发实例：${repo}\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}\n  输出追加在 ${logPath}`);
+  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}\n  输出追加在 ${logPath}`);
   if (!profile) console.log("  ⚠ 没设独立的用户数据目录：安装版正在运行时，这个实例会并进它的网页进程，调试口起不来。");
 
   const ready = await waitReady({ port: webview.port, timeoutMs });

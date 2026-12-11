@@ -45,6 +45,11 @@ node scripts/e2e/selftest-lib.mjs               # 驱动库：附着校验、等
 node scripts/e2e/check-not-bundled.mjs --selftest   # 打包守卫自身
 node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本自身（一致 / 差一个字节 / 只有弹窗的现编号不同 / 缺镜头）
 
+#    批次测试 / 版本全量不这样一条条敲：写一份测试计划，估时 → 按计划跑 → 出报告（见「按测试计划跑、估时、出报告」）
+node scripts/e2e/run.mjs --plan <测试计划.md> --estimate --write
+node scripts/e2e/run.mjs --plan <测试计划.md> --run --restart-script scripts/e2e/restart-dev.mjs
+node scripts/e2e/report.mjs --plan <测试计划.md> --runs <输出目录>
+
 # 4. 看报告：结果目录里的 test-log.md / result.json / screenshots/
 ```
 
@@ -71,9 +76,13 @@ node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本
 |---|---|
 | `lib-pw.mjs` | 驱动库：连接应用、按名字找按钮并点击、输入、截图、调用后端命令、读会话记录、审批卡与访问权限档位的助手 |
 | `kit.mjs` | 积木公共件：跳过语义、演示图现画、还原访问权限档位 |
-| `blocks/*.mjs` | **积木**：一条条可复用的检查，统一写法（v0.10.0 两个需求的积木共用的助手——真实 CLI、一次性项目、语言切换——在 `blocks/common-v0100.mjs`，它不导出用例） |
+| `blocks/*.mjs` | **积木**（场景脚本）：一条条可复用的检查，统一写法（v0.10.0 两个需求的积木共用的助手——真实 CLI、一次性项目、语言切换——在 `blocks/common-v0100.mjs`，它不导出用例） |
+| `steps/*.mjs` | **功能脚本**：一个功能一个文件，只放「怎么做一件事」和落点校验，场景脚本把它们组合起来用（见「功能脚本与场景脚本」） |
 | `suites.mjs` | **场景包**：按依赖把积木组合起来 |
-| `run.mjs` | 运行入口 |
+| `run.mjs` | 运行入口：按场景包跑；带 `--plan` 时按测试计划跑（见「按测试计划跑、估时、出报告」） |
+| `plan.mjs` | 测试计划：解析、估时、按计划跑（`run.mjs` 带 `--plan` / `--estimate` 时转到这里） |
+| `report.mjs` | 测试报告骨架：按计划和运行结果生成七段报告，要人填的地方标出来 |
+| `restart-dev.mjs` | 重起这个仓库的开发实例：停 → 带调试口起 → 等它进到主界面；`--list` 只看不停。测试计划里重起点用的重起脚本 |
 | `compare-structure.mjs` | 比对两轮结构快照（场景包 `structure` 的输出）：同名 HTML 逐字节比，弹窗每次打开现编的 id 抹平后比；`--report <文件>` 把结果写成 markdown 表。全部一致退出码 0，有不一致或缺镜头 1 |
 | `start.mjs` | 带调试口启动应用 / 关闭自己启动的那个实例；`--dead-bridge-shim` 让这次启动的实例里 Claude Code 走命令行方式 |
 | `style-preview.mjs` | 风格对照截图：先拍「现状」，再把一份覆盖样式注进页面拍「覆盖后」；可以按配色名逐个切（走外观页的主题卡），也可以按页面拍（`--page session / chat / board / plugins / memory / appearance`，不给就只拍会话页）；拍的时候把会动的动画定住（氛围光斑、呼吸、旋转），前后两张才逐像素可比。拍完切回运行前的配色并读回、回会话工作区。不改源码和设置。改代码前拍一轮、改完再拍一轮，就是改前改后对照 |
@@ -123,7 +132,7 @@ node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本
 | `one-turn-live` | 模型（一律 flash）+ 已构建的 jishu-cli；OT-3 会临时关掉「主智能体交动作」插件（收尾开回去）；OT-6 要另一个能给任务用的智能体 | v0.10.1 需求4 批次04（决策清单 D32：出方案改成一段）的真实路径：**OT-1** 会话里一句话发起，主智能体同一轮就把方案交上来（落盘记录里用户消息只有那一句、没有考卷提示词）、**OT-2** 看板表单发起，会话页签里第一句是系统整理好的那段话、**OT-3** 关掉「主智能体交动作」后内置智能体走文字那条路（动作块里带着方案）、**OT-4** 出方案途中点一次停止 → 停在还没有方案、不自己重来，接着说一句方案落地、**OT-5** 明确叫它先不出方案时不重问、**OT-6** 第三方智能体当主智能体把方案写在回答里。前提不满足时如实跳过、不算通过；逐条说明见 `suites.mjs` |
 
 
-某条用例的前提不满足时（例如只有一个项目、没有可安装的扩展、模型没配置好、当前智能体没有会弹审批的档位），它会标为「跳过」并写明原因，不算失败。有一条断言没法核对（例如运行环境的 Node 没有 `node:sqlite`、读不到未送达账本）而其余都通过时，结果标「通过（有未核对的断言）」并在日志里写明是哪一条——不算失败，也不会静默。
+某条用例的前提不满足时（例如只有一个项目、没有可安装的扩展、模型没配置好、当前智能体没有会弹审批的档位），它会标为「跳过」并写明原因，不算失败。有一条断言没法核对（例如运行环境的 Node 没有 `node:sqlite`、读不到未送达账本）而其余都通过时，结果标「通过（有未核对的断言）」并在日志里写明是哪一条——不算失败，也不会静默。「不算失败」说的是运行器的退出码；按测试计划出结论的时候，这两种都算「没测到」（见「按测试计划跑、估时、出报告」）。
 
 安装类用例依赖网络状况：候选扩展要从网络拉取，同一个候选时快时慢。每个候选最多等 90 秒，五个候选都没装成就跳过，并写明每个候选的结果（冲突卡取消 / 超时 / 失败）。
 
@@ -133,7 +142,7 @@ node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本
 
 ## 怎么加一块积木
 
-在 `blocks/` 里按统一写法加一条，再到 `suites.mjs` 放进对应场景包：
+在 `blocks/` 里按统一写法加一条，再到 `suites.mjs` 放进对应场景包。要做的动作先看 `steps/` 里有没有现成的功能脚本，有就组合，没有（或者只缺一步）再写——写完的功能脚本也放 `steps/`：
 
 ```js
 {
@@ -174,6 +183,106 @@ node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本
 | `assistantFull` / `assistantEnds` / `assistantLengths` / `assistantAt` | 与 `assistants` 一一对应：每段助手文字的全文（最多 4000 字）、末尾、全长、它在 `timeline` 里的行号 | 看回复的全文、字数、相对工具结果的先后 |
 | `found` | `needles` 里每个词在用户 / 助手 / 工具结果里出现没有 | 在整段文字里找一个带编号的字符串，不受截断影响 |
 
+## 功能脚本与场景脚本
+
+脚本按功能组织（2026-12-11 用户裁决：「流式对话就是一个功能脚本，可能好多场景都用到这个脚本……测试不同主题对话页面的场景时候，就可以引入这个脚本 + 主题切换到脚本」）。两类脚本：
+
+- **功能脚本**（`steps/`）：一个功能一个文件，只放「怎么做一件事」和落点校验。不出现用例编号，不放场景特有的断言。
+- **场景脚本**（`blocks/` 里的积木）：把几个功能脚本组合起来，加这条场景自己的断言。用例编号只出现在这里。
+
+| 功能脚本 | 做什么 | 导出 |
+|---|---|---|
+| `steps/switch-theme.mjs` | 进外观页、经界面选一个主题、等它真的生效、读当前主题 | `selectTheme` / `waitThemeActive` / `currentTheme` / `openAppearance` / `activeOnRoot` / `cardNamed` / `cardOfTheme` |
+| `steps/stream-chat.mjs` | 在一条会话里发一句话、看它流出来、等这一轮说完 | `sendAndWaitReply` / `sendText` / `waitReply` / `isStreaming` / `replyState` / `userBubblesOf` / `rowsOf` / `stopButtonOf` |
+| `steps/start-task.mjs` | 从指挥台「会话」页签一句话发起任务（左栏「新建任务」→ 打字 → 回车） | `startFromConversation` |
+| `steps/lead-plan.mjs` | 找主智能体的会话、等它这一轮说完、等方案落地或任务停住 | `waitForPlan` / `waitLeadReply` / `getTask` / `leadConv` / `questionCards` / `planDivider` / `planLanded` / `planStopped` |
+
+几条规矩：
+
+1. **功能脚本里不放场景特有的断言**。「回复里有没有某句话」「卡片是不是等于看板步骤」「滚动有没有被拽回」这类，写在场景脚本里。功能脚本给场景脚本留口子（`waitReply` 的 `check`、`waitForPlan` 的 `onTick`），场景脚本拿它盯自己关心的东西。
+2. **改到哪个场景，就把那个场景用到的动作抽成功能脚本**。现有脚本不一次性重写。从积木里搬走的名字，原积木原样再导出，别的场景脚本不用改。
+3. **一个场景 = 几个功能脚本 + 它自己的断言**。例如「不同主题下的对话页面」：
+
+   ```js
+   import { currentTheme, selectTheme } from "../steps/switch-theme.mjs";
+   import { sendAndWaitReply } from "../steps/stream-chat.mjs";
+
+   const before = await currentTheme(ctx);
+   await selectTheme(ctx, "dark");
+   await sendAndWaitReply(ctx, conv, { text: "数到 20", what: "数数的回答" });
+   // ……这里量这个场景要看的东西……
+   await selectTheme(ctx, before);   // 收尾选回运行前的（登记成 restore，成败都会执行）
+   ```
+
+## 按测试计划跑、估时、出报告
+
+批次测试和版本全量不手敲一条条场景包命令：先写一份测试计划，估一下要跑多久、和预算比，再按计划跑，最后出报告。什么时候跑哪一层、预算多少、什么算过，在版本管理技能（`jishu-version-management`）的硬规则里；这里只说操作。
+
+**测试计划**是一份 Markdown，放在当次测试的留痕目录里：
+
+```markdown
+# 批次04 批次测试 计划
+
+> 提交：e3ca84a4｜环境：开发实例｜预算：90 分钟
+
+## 一、自动化用例
+
+| 用例号 | 场景包 | 需求 | 验收条 | 要模型 | 预计(分) | 结果 |
+|---|---|---|---|---|---|---|
+| OT-1 | one-turn-live | 需求4 | 批次04-3 | 是 | | |
+| OT-2 | one-turn-live | 需求4 | 批次04-3 | 是 | | |
+| — | 重启实例 | | | | | |
+| TR-1 | tray | 需求1 | C-5-1 | 否 | | |
+
+## 二、手测用例
+
+| 编号 | 需求 | 验收条 | 为什么不能自动化 | 步骤 | 预期 |
+|---|---|---|---|---|---|
+| M-1 | 需求4 | 批次04-12 | 要在另一台没装开发环境的机器上装包 | 装包、发起任务 | 方案卡片出现 |
+```
+
+- 表头按文字认：`用例号` / `场景包` / `需求` / `验收条` / `要模型` / `预计(分)` / `结果`。列的顺序可以变，多出来的列原样保留。
+- 「场景包」一格写「重启实例」的行是**重起点**，不是用例。计划里有重起点，按计划跑就必须带 `--restart-script`——没带的话开跑前就报错停下，不让重起点后面的用例在没重起的实例上出结论。
+- 手测那张表只读出来放进报告，不跑。
+
+三步：
+
+```bash
+# 1. 估时（不开跑、不连应用）：按历史运行记录估每条用例要跑多久，合计和预算比
+#    预算取计划头部「预算：N 分钟」，也可以 --budget <分钟> 覆盖；--write 把「要模型 / 预计(分)」写回计划
+node scripts/e2e/run.mjs --plan <测试计划.md> --estimate --write
+
+#    还没写计划、只想知道某个场景包选中的用例要跑多久（默认按 90 分钟的预算比）：
+node scripts/e2e/run.mjs --suite one-turn-live --only OT-1,OT-2 --estimate
+
+# 2. 按计划跑：先 --dry-run 看会怎么分组，去掉 --dry-run 才是真跑（结论写回计划的「结果」列）
+node scripts/e2e/run.mjs --plan <测试计划.md> --run --restart-script scripts/e2e/restart-dev.mjs --dry-run
+node scripts/e2e/run.mjs --plan <测试计划.md> --run --restart-script scripts/e2e/restart-dev.mjs
+
+# 3. 出报告骨架（七段；要人填的地方用 <!-- 待填 --> 标出），填完就是这一轮的测试报告
+node scripts/e2e/report.mjs --plan <测试计划.md> --runs <按计划跑的输出目录>
+```
+
+分组：按计划顺序，同一个场景包的连续用例合成一组，一组起一个 `run.mjs` 子进程；重起点把组切开。默认输出到 `scripts/e2e/results/<时间戳>-plan/`，里面每组一个子目录，另有 `plan-result.json` 记着每条用例的结论。
+
+估时口径：同场景包同用例号**最近 10 次没被跳过的运行**取中位数；这条没有记录，退到所在场景包有记录的用例的中位数；整个场景包都没有，退到全部记录的中位数（标「无历史」）。数据来自 `scripts/e2e/results/<时间戳>/result.json`，所以跑过一轮，下一轮的估时就更准。估的只是用例本身运行的时间——重起实例、装包、看结果写报告的时间不在里面。
+
+结论只有三种，`plan.mjs` 和 `report.mjs` 同一口径：
+
+| 结论 | 什么时候 |
+|---|---|
+| 过 | 没失败、没被跳过、没有未核对的断言 |
+| 没测到 | 被跳过（原因 = 跳过时写的原因）；或者有断言没核对（原因 = 「有断言没核对：…」） |
+| 没过 | 这条用例失败了 |
+
+**重跑过了不算过。** 一条用例红了，先查原因（产品 / 用例 / 环境 / 前提不成立），把原因和证据写进报告的「发现的问题」；重跑只用来判断它是不是不稳定。
+
+退出码：`0` 正常；`1` 按计划跑完但有用例没过；`2` 参数、计划文件、场景包对不上，或者计划有重起点却没带重起脚本。重起脚本的退出码不是 0 时，计划停在那一行，后面的用例记「没测到」。
+
+报告的七段：范围与提交 / 计划执行情况 / 按需求的结果 / 没测到的 / 发现的问题 / 副作用与还原 / 执行结论。建议结论自动算：全都有结论且都过是「通过」，没有没过的但有没测到的是「有条件通过」，有没过的是「不通过」，还有用例没跑到是「不完整」。没有计划文件也能出（`report.mjs --runs <运行目录> [--runs …]`），批次测试手敲了几条场景包命令之后用这种。
+
+**重起开发实例**：`node scripts/e2e/restart-dev.mjs` 停掉这个仓库的开发实例，再起一个带调试口的，等它进到主界面（约 45 秒）；`--list` 只列出会停哪些进程，`--stop` 只停，`--start` 只起。它只停这个仓库的开发实例——按可执行文件的路径和命令行认，不按进程名，安装版、别的仓库或工作树的实例、vitest 都碰不到；应用替人打开的窗口（资源管理器、浏览器）也不碰。网页进程用独立的用户数据目录（`scripts/e2e/results/webview-profile`，不入库），所以安装版开着的时候调试口也起得来。启动输出在 `scripts/e2e/results/dev-instance.log`——应用自己的日志也在里面，排障时可以拿来对时间线。要重起别的工作树的实例：`--repo <那个工作树的目录>`（它的构建产物在别处时再带 `--target-dir`）。
+
 ## 等回合与审批
 
 `app.waitTurn(opts)` / `app.waitIdle(stableMs, budgetMs, opts)` 等回合结束时，回合里出现**工具执行审批卡**怎么办由 `opts.approvals` 决定——三态，**默认关闭**（框架不替用户表态）：
@@ -205,8 +314,8 @@ node scripts/e2e/compare-structure.mjs --selftest  # 结构快照的比对脚本
 - **只支持 Windows**：依赖 WebView2 的远程调试口。
 - **界面定位按中文界面编写**。界面不是中文时，运行器会临时切到中文，结束后还原并读回核对。
 - 应用必须已完成首次引导、进入主界面。
-- 开发模式请自己带环境变量启动：`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" npm run tauri dev`，再跑 `run.mjs`。
-- **开发模式下改了源码，先确认页面真的加载了新代码再跑**：开发实例长时间运行后热更新会跟不上（页面还停在旧代码上，测出来的是旧行为）。改完代码后看一眼页面有没有重新加载；拿不准就重启开发实例。
+- 开发模式请自己带环境变量启动：`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" npm run tauri dev`，再跑 `run.mjs`；或者直接 `node scripts/e2e/restart-dev.mjs --start`（带调试口起、等它进到主界面）。
+- **开发模式下改了源码，先确认页面真的加载了新代码再跑**：开发实例长时间运行后热更新会跟不上（页面还停在旧代码上，测出来的是旧行为）。改完代码后看一眼页面有没有重新加载；拿不准就重起：`node scripts/e2e/restart-dev.mjs`。合并了代码、或者一次动了二十几个文件之后，跑场景包之前先重起一次（热更新留下的旧模块副本会让靠上下文的组件读成空）。
 - 会话记录默认从 `~/.jishu-agent/agent/sessions` 读取，位置不同时设环境变量 `JISHU_AGENT_SESSIONS_DIR`。
 - 未送达账本行数的核对（EC-4、EC-12）依赖 Node 的 `node:sqlite`（22.5 以上）；没有的时候这两条断言标「未核对」并写明原因。
 
