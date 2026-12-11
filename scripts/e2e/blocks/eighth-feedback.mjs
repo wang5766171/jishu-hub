@@ -1,6 +1,5 @@
 /**
- * 装包后第八轮反馈（2026-12-05 凌晨；用户原话与裁决见需求2 `00-原始需求.md` §二十二、需求10 `00-原始需求.md`；用例清单
- * 需求2 `tests/06-测试清单.md` §二十九、需求10 `tests/06-测试清单.md`）。
+ * 装包后的用户实测反馈（界面层，用例编号 EF-1 起）。
  *
  * 覆盖什么：
  * - EF-1（EC-D1 + EC-G6k 的界面半截）
@@ -8,7 +7,7 @@
  *                          项目范围 + 智能体；没有思考档位、没有工具权限胶囊、没有「填写表单新建」；1440 与 2400 两个宽度
  *                          都量、都截图）；斜杠命令面板里没有扩展命令；手输一条扩展命令 → 弹窗提示、不建任务；
  * - EF-2（ED-D1）          新会话页 ⇄ 新建表单随页签切换，表单里填的切走再切回还在；取消回新会话页；
- * - EF-3（IN-D1 / IN-D2）  输入框下面那一行「项目」和「智能体」之间只隔这一行自己的间距（需求10：用户：「输入框下方的
+ * - EF-3（IN-D1 / IN-D2）  输入框下面那一行「项目」和「智能体」之间只隔这一行自己的间距（用户：「输入框下方的
  *                          项目和智能体选择这俩离着太远了」）——常规新会话页与指挥台的发起页各量一次，1440 与 2400 两个宽度，
  *                          常规页另加一个窄窗口（路径被省略时）；
  * - EF-4（EC-D2 / EC-D3）  发起页上选的四样（智能体 / 模型 / 审批方式 / 项目范围）都进了建任务的入参；「+」挂一个技能
@@ -53,7 +52,7 @@ async function openStartPage(ctx) {
   await ctx.app.gone("正在初始化智能体引擎", 120000);
   await openCommand(ctx);
   await newTaskButton(ctx).click();
-  // 发起页给 20 秒（2026-12-08 改）：分派者的工作目录没读到之前那一屏是一片空白，开发实例上实测 0.3～13.5 秒不等
+  // 发起页给 20 秒（时限放宽过）：分派者的工作目录没读到之前那一屏是一片空白，开发实例上实测 0.3～13.5 秒不等
   await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
   await expect(starterInput(ctx)).toBeEditable({ timeout: 15000 });
 }
@@ -286,7 +285,7 @@ export const eighthFeedbackCases = [
       await ctx.page.locator("#command-center-create-acceptance").fill("能按月筛选、能导出 CSV");
       const scopeChip = ccPage(ctx).locator("[data-create-scope] button[title]").first();
       // 项目清单读到之前「项目范围」里一个项目都没有（那一行写着「读取中…」）：表单出来后还要 0～9 秒、机器忙时十秒以上
-      //（2026-12-08 开发实例上量过 4 轮，另有一轮等了 10 秒没等到）。先等到有项目可点再点。
+      //（开发实例上量过 4 轮，另有一轮等了 10 秒没等到）。先等到有项目可点再点。
       await expect(scopeChip).toBeVisible({ timeout: 20000 });
       await scopeChip.click();
       await expect(scopeChip).toHaveAttribute("aria-pressed", "true");

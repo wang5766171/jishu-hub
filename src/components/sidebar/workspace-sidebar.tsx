@@ -29,7 +29,7 @@ import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
 import { cssTimeToMs } from "@/lib/css-time";
 
 /**
- * 标题栏式小图标钮（动作行、收起态的展开钮）：28px 正方（小一档控件的高度），圆角与行一致（HDS §3.4）。
+ * 标题栏式小图标钮（动作行、收起态的展开钮）：28px 正方（小一档控件的高度），圆角与行一致。
  */
 export const SIDEBAR_ICON_BUTTON_CLASS =
   "shrink-0 h-(--control-h-sm) w-(--control-h-sm) flex items-center justify-center rounded-md hover:bg-hover transition-fast text-muted-foreground hover:text-foreground";
@@ -41,7 +41,7 @@ const SIDEBAR_RAIL_BUTTON_CLASS =
 const HEADER_BLOCK_STYLE: CSSProperties = { background: "var(--color-layer-1)" };
 
 /**
- * 折叠动画走到哪一步（v0.10.1 需求1 B2-1，HDS §3.5 两阶段动效）：
+ * 折叠动画走到哪一步（两阶段动效）：
  * expanded / collapsed 是停稳的两个状态；collapsing / expanding 是过渡中的两个——
  * 这两步里展开态的内容和图标栏都是透明的，只有宽度在第二阶段滑动。
  */
@@ -207,7 +207,7 @@ export function SidebarActionsRow({ children }: { children: ReactNode }) {
 }
 
 /**
- * 动作行的主动作：侧栏唯一的重按钮（HDS §3.4）——38px 高、12px 圆角、抬起的面上加一圈 hairline 描边；
+ * 动作行的主动作：侧栏唯一的重按钮——38px 高、12px 圆角、抬起的面上加一圈 hairline 描边；
  * 图标 14px + 14px 文字加粗。
  */
 export function SidebarPrimaryAction({
@@ -441,7 +441,7 @@ export function SidebarRowLight({
 }
 
 /**
- * 列表行（HDS §3.4 的行系统）：第一行 = 行首灯槽 + 标题 + 右侧小字（时间 / 进度），整行 32px；
+ * 列表行（侧栏统一的行系统）：第一行 = 行首灯槽 + 标题 + 右侧小字（时间 / 进度），整行 32px；
  * 可选第二行小字（搜索命中预览 / 任务的状态与涉及空间），这时高度随内容走、下限 32px。
  * 行不画分隔线；悬停与选中的色块圆角 10px，左右各缩进 3px（缩进在列表容器上，见 index.css 的侧栏一节）。
  * 选中态与悬停态只在这里定。

@@ -1,6 +1,6 @@
 /**
  * 会话页里的三样东西（v0.10.1 需求6 二段 H5 / H8 / H11）：会话头的切换入口、折叠组头、切换说明卡。
- * 对照测试清单 B01-CG-1（切换入口）、B01-CG-3（折叠组）、B01-CG-11（说明卡）的组件层。
+ * 对照用例 B01-CG-1（切换入口）、B01-CG-3（折叠组）、B01-CG-11（说明卡）的组件层。
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -77,7 +77,7 @@ pub struct LeadWorkspace {
 /// 回答里引擎认的动作块的语言标记。
 pub(crate) const ACTION_BLOCK_LANGUAGE: &str = "jishu-action";
 
-/// 主智能体用来交动作的工具名（随包扩展 `jishu-lead-action.ts` 注册；v0.10.0 需求2 装包后，`00` §24.6）。
+/// 主智能体用来交动作的工具名（随包扩展 `jishu-lead-action.ts` 注册）。
 pub(crate) const LEAD_ACTION_TOOL: &str = "jishu_action";
 
 /// 「方案落地了」的回执标记（v0.10.1「出方案改成一段」第二段 0(b)）：对话里交上来的完整方案
@@ -108,8 +108,7 @@ pub(crate) enum LeadHandoff {
 
 /// 这个任务的主智能体用哪种方式交动作（见 [`LeadHandoff`]）：`has_tool` 答「这家智能体的运行时带不带
 /// `jishu_action`」——接入层交给引擎的判定（能力位 + 随包扩展开没开，
-/// [`CommandCenterService::lead_handoff`]）。引擎不按身份认任何一家智能体（v0.10.0 终审 Z-P1-7，
-/// DEVELOP_READ §4「只问能力位不问身份」）。
+/// [`CommandCenterService::lead_handoff`]）。引擎不按身份认任何一家智能体（只问能力位不问身份）。
 pub(crate) fn lead_handoff(task: &Task, has_tool: &dyn Fn(&str) -> bool) -> LeadHandoff {
     if has_tool(&task.dispatcher_agent_id) {
         LeadHandoff::Tool
@@ -223,8 +222,8 @@ pub(crate) fn talk_context_block_with(
     //
     // 【怎么回答】：动作怎么交有两种措辞。动作块曾经被模型执行成写文件（装包后产物中心里多出
     // `…/dispatcher/nul`，用户：「我想查的是为何他会写一个 nul，能不能解决，而不是不让他有写的权限」），
-    // 所以两种措辞都说清动作是回复文字、引擎不读文件；带工具的那家（用户 2026-12-05 选定「给它一个交动作
-    // 的工具」，`00` §24.6）走 jishu_action 工具，不再要求它在回复里写代码块。
+    // 所以两种措辞都说清动作是回复文字、引擎不读文件；带工具的那家（用户选定「给它一个交动作
+    // 的工具」）走 jishu_action 工具，不再要求它在回复里写代码块。
     let how = match handoff {
         LeadHandoff::Tool => &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL,
         LeadHandoff::Text => &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER,
@@ -366,7 +365,7 @@ pub(crate) enum LeadAction {
 /// 不然一次没交上的调用看上去和交上了一样。
 pub(crate) const LEAD_ACTION_ACCEPTED: &str = "已交给引擎";
 
-/// 分派者经 `jishu_action` 工具交来的动作（v0.10.0 需求2 装包后，`00` §24.6）：参数就是动作块里那个 JSON 对象。
+/// 分派者经 `jishu_action` 工具交来的动作：参数就是动作块里那个 JSON 对象。
 /// 认不出时回它一句它好改的话（工具结果原样给它看）——引擎这边什么都不做，不算「写坏了」。
 pub(crate) fn parse_lead_tool_action(value: &serde_json::Value) -> Result<TalkAction, String> {
     parse_action_value(&normalize_lead_tool_action(value)).ok_or_else(|| {

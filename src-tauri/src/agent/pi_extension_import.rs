@@ -1,7 +1,7 @@
 //! pi 扩展导入（v0.9.5 需求1（原需求26）V4-P7）——扫描未注册扩展 + 安全
 //! 摘要 + 导入（默认不启用）+ 静态形状检查。
 //!
-//! 三层导入体验（01 §七设计）：层一自动检测（放文件即发现）、层二导入
+//! 三层导入体验：层一自动检测（放文件即发现）、层二导入
 //! 按钮（hub 内文件选择）、层三 CLI（`plugins import-extension`）。
 //!
 //! 安全边界（评审 P1-7 加固，全部为设计承诺而非技术保证）：
@@ -15,7 +15,7 @@
 use serde::Serialize;
 
 /// 未注册扩展（扫描产物：文件在 extensions/ 但 settings.json 未声明）。
-/// 三轮评审 P1-7：跨端序列化一律 snake_case（§4——修前 camelCase；前端
+/// 跨端序列化一律 snake_case（修前 camelCase；前端
 /// 消费接口 pi-extension-import-card.tsx 同步改）。
 #[derive(Debug, Clone, Serialize)]
 pub struct UnregisteredExtension {

@@ -1,7 +1,7 @@
 /**
  * 混合插件运行时（v0.9.3 需求25 P1）：@file: 代码组件的加载、注册与隔离。
  *
- * 加载机制（01-分析与设计 §二）：经典 <script> 标签 + 全局注册——插件代码文件
+ * 加载机制：经典 <script> 标签 + 全局注册——插件代码文件
  * 无 import/无 JSX，经 Tauri 资产协议（scope 限定 ~/.jishu-hub/plugins/**，
  * CSP script-src 已放行 asset 源）注入，尾调 JishuPlugin.register(id, factory)。
  * 文件内容指纹作 query 参数实现热更（指纹变化 → 重注入取新版本）。
@@ -90,7 +90,7 @@ export interface HybridPluginApi {
   useCallback: typeof useCallback;
   t: (key: string, fallback?: string) => string;
   cn: typeof cn;
-  /** 需求14 M1（02 §3.2，v1 纯加法不 bump）：加载插件目录内资产。
+  /** 需求14 M1（v1 纯加法不 bump）：加载插件目录内资产。
    *  - rel：相对插件根目录的文件名（必须平铺——_files 是浅层扫描，B3）；
    *    拒绝 `..`/绝对路径/反斜杠/盘符等越界形态。
    *  - kind：script = 注入 `<script>` 并等待 onload（模块级缓存——同一库
@@ -178,8 +178,8 @@ function ensureGlobal(): GlobalRegistrar {
     g.JishuPlugin = {
       register(arg1: string | HybridPluginFactory, arg2?: HybridPluginFactory) {
         // 兼容两种调用形态：register(id, factory) 与 register(factory)
-        // （单参数时 factory 作为 arg1 传入——用户实测踩坑：测试清单示例
-        // 写了单参数形态导致 pluginId 匹配不上、2s 超时报"未注册"）。
+        // （单参数时 factory 作为 arg1 传入——用户实测踩坑：示例代码
+        // 写成单参数形态，pluginId 匹配不上、2s 超时报"未注册"）。
         // 单参数时不知道自己的 id——存入"匿名"槽，由 pending 遍历匹配。
         let pluginId: string;
         let factory: HybridPluginFactory;

@@ -1,6 +1,6 @@
 /**
  * 能力中心清单（v0.10.1 需求1 A2-1：会话页与任务看板原来各写一份，合成一个组件）。
- * 用例编号沿用的是需求1 批次01 测试清单的编号：B01-CG-2（合一与英文截断）、B01-CU-4（能力中心清单 Esc 可关）。
+ * 覆盖用例：B01-CG-2（合一与英文截断）、B01-CU-4（能力中心清单 Esc 可关）。
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";

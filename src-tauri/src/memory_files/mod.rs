@@ -5,7 +5,7 @@
 //! 对账。管理页（GUI）与 `jishu-cli memo` 共用本模块——单一实现两端消费，
 //! 禁止两套。
 //!
-//! 存储契约（方案定稿 §二、实施细化 M-a ~ M-d）：
+//! 存储契约（实施细化编号 M-a ~ M-d）：
 //! - 层根目录：全局 `<hub_home>/memory/`；项目 `<project>/.jishu-hub/memory/`
 //!   （随项目走）。其余位置一概不认。
 //! - 主题文件：`<层根>/<文件名>.md`。正文以平铺 `key: value` frontmatter 开头
@@ -26,11 +26,12 @@
 //!   一把互斥量串行（中毒强制恢复）。只读接口不加锁。
 //! - 幂等：同层、同文件名、同 `origin_message_id` 的重复 add 判为重放 →
 //!   `MEMO_EXISTS`（按来源消息判重，不按内容哈希），`force` 也不放行。
-//! - 错误前缀（调用方分支用，DEVELOP_READ §8.4）：`MEMO_EXISTS:` /
+//! - 错误前缀（需要前端分支判断的错误以稳定前缀开头，前端先按前缀分支）：
+//!   `MEMO_EXISTS:` /
 //!   `MEMO_NOT_FOUND:` / `MEMO_INVALID_NAME:` / `MEMO_IO:`；其余为人话。
 
 // ---------------------------------------------------------------------------
-// v0.10.0 拆分（DEVELOP_READ §14.3：原单文件 2367 行超线）。按职责**纯移动**：
+// v0.10.0 拆分（原单文件 2367 行超线）。按职责**纯移动**：
 //   overview.rs      概览表 overview.md 的解析与渲染
 //   frontmatter.rs   主题文件 frontmatter 的解析与渲染、层内文件枚举
 //   lock.rs          跨进程层级文件锁 + 「主题文件 + 概览」成对写入事务
@@ -135,7 +136,7 @@ impl MemoryLayer {
     }
 }
 
-/// 详情文件 frontmatter 的已知字段（01 §二写入规范：范围 / 源消息 / 更新时间）。
+/// 详情文件 frontmatter 的已知字段（写入规范：范围 / 源消息 / 更新时间）。
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct MemoryMeta {
     /// 分级（候选 / 备选 / 正式）——v0.10.0 全 formal，v0.12.0 接 D7。

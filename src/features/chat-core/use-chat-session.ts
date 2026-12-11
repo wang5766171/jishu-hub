@@ -1,7 +1,5 @@
 /**
- * useChatSession —— 通用会话核心 hook。
- *
- * 设计依据：`任务入口与容器架构设计_20260622.md` §2.3、§11（五条设计原则 + 红线）。
+ * useChatSession —— 通用会话核心 hook。全部约束就是下面的五条设计原则与红线。
  *
  * 五条设计原则（强制遵守）：
  *   1. 通用 hook，零任务语义耦合 —— hook 只知道 session，不知道 task/phase/requirement/node。

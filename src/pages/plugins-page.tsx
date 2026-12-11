@@ -42,9 +42,9 @@ import { DevLogCard } from "./plugins-page/dev-log-card";
 export { localizedPluginText, pluginDisplayName } from "./plugins-page/model";
 
 
-/** v0.8.1 需求3：插件中心页（v0.9.3 需求11 更名）。数据源 plugin_list（需求2 的统一插件模型），
+/** 插件中心页。数据源 plugin_list（统一插件模型），
  * 启停/卸载/重载均热生效（后端重建 registry，无需重启应用）。
- * v0.8.1 需求5：承接原环境检测页的智能体安装检测（未安装展示安装命令与
+ * 承接原环境检测页的智能体安装检测（未安装展示安装命令与
  * 一键安装；核心引擎仍走环境检测页）。 */
 export function PluginsPage({
   onLaunchDescribe,
@@ -169,7 +169,7 @@ export function PluginsPage({
 
   const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
 
-  // v0.9.3 需求11：分类改横向 tab（替换需求20 的折叠分区），记忆最后选择。
+  // 分类用横向 tab（不用折叠分区），记忆最后选择。
   // v0.9.7 五类化：旧八类存量记忆值直接回落默认「core」。
   const TAB_KEY = "plugins-center-tab";
   const [activeTab, setActiveTab] = useState<PluginCategory>(() => {

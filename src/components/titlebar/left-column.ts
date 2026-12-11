@@ -1,7 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
 /**
- * 窗框融合（v0.10.1 需求1 B2-2，HDS §3.4）：标题栏左边那一块和页面左边那一栏是同一块面板。
+ * 窗框融合：标题栏左边那一块和页面左边那一栏是同一块面板。
  *
  * 左栏在这里报上「我多宽、是哪一块面、折叠走到哪一步」，写在根元素上；标题栏的左区和样式表只认根元素上的这几样
  * （`--titlebar-left-w`、`data-left-col-surface`、`data-left-col-stage`）——照着同宽、同底、同一条右缘线，

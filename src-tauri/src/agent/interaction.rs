@@ -16,8 +16,8 @@
 //!   *actual* capability at that moment (design R6 — the frontend must never
 //!   assume mid-turn from the event hint alone).
 //!
-//! The gating matrix mirrors the wire-format spike
-//! (`.tmp/interaction-feasibility/spike.mjs`, §15) and the ground-truth memory
+//! The gating matrix mirrors the wire-format spike (the
+//! `.tmp/interaction-feasibility` feasibility probe) and the ground-truth memory
 //! `protocol-interaction-ground-truth.md`:
 //!
 //! | transport        | origin                       | delivery |

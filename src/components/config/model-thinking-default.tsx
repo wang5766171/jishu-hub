@@ -10,8 +10,8 @@
  * 启动时是引擎自己读的——这里只负责读写那一份，不另存一套。
  *
  * 支不支持由智能体在配置面上声明（`ConfigSurface::ModelStore.supports_model_thinking_level`）：
- * 没声明的智能体不发命令、列表里不出下拉——支持与否不靠「调用后看报不报错」猜
- *（DEVELOP_READ「调用方以访问器判支持性」）。读失败是另一回事：说一声、给重试，不当成「不支持」。
+ * 没声明的智能体不发命令、列表里不出下拉——支持与否不靠「调用后看报不报错」猜，
+ * 以配置面声明为准。读失败是另一回事：说一声、给重试，不当成「不支持」。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

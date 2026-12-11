@@ -642,7 +642,7 @@ pub(crate) async fn send_turn(
     // v0.7.0 需求一：agent_id 由前端按会话作用域传入，不再从全局 active 读取。
     // 校验 agent_id 合法性（require_agent 返回错误时提前失败）。
     // v0.9.8 评审修复轮 R1-2：丢消息保护按**能力位**生效，不按智能体名字
-    // 分支（DEVELOP_READ §4 能力位、§5.2）。PERSISTED_RECEIPT = 该通道会把用户消息落盘
+    // 分支（只问能力位不问身份）。PERSISTED_RECEIPT = 该通道会把用户消息落盘
     // 并回报落盘事实，hub 侧的防丢账因此可对账；ACP 通道无落盘回执，记账
     // 会永假「未送达」，故不声明、不记账。
     let tracks_delivery = {
@@ -2522,7 +2522,7 @@ mod tests {
         assert_eq!(j2["parentId"], "t1", "次条回补链到前一条回补行");
     }
 
-    /// v0.10.0 需求2 装包后反馈（`00` §二十四）：标题栏的状态灯不看打了标的主智能体会话；没有标记时原样返回。
+    /// 标题栏的状态灯不看打了标的主智能体会话；没有标记时原样返回。
     #[test]
     fn title_bar_lights_ignore_marked_lead_sessions() {
         let row = |session_id: &str| ActiveChatSession {

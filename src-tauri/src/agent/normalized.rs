@@ -36,7 +36,7 @@ impl InteractionTransport {
 
 /// The protocol channel that produced an interaction. Determines whether the
 /// answer can be written back as a true mid-turn pause-resume or must fall back
-/// to a follow-up message. See `交互模式通用化设计_20260616.md` §7.1.
+/// to a follow-up message.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum InteractionOrigin {
@@ -289,7 +289,7 @@ impl NormalizedEvent {
     /// 时没有事件。剥离用的是回放的同一个函数，直播与刷新后看到的文字一致。
     ///
     /// 引擎问分派者的轮次（开头带 `<JISHU-LEAD-TURN` 标记）没有事件：这种消息回放时整轮不给人看，
-    /// 直播时也不该有「用户」气泡（v0.10.0 需求2 装包后第七轮反馈第 2 条，tests/06 §二十七 ST-G10）。
+    /// 直播时也不该有「用户」气泡（ST-G10）。
     pub fn user_message(text: &str) -> Option<NormalizedEvent> {
         if crate::agent::internal_prompts::is_engine_turn(text) {
             return None;
@@ -323,7 +323,7 @@ impl NormalizedEvent {
 /// `tool_use_result` only arrives after the user answers — producing a
 /// phantom "Tool" card with no useful content.
 pub fn is_elicitation_only_tool(tool_name: &str) -> bool {
-    // v0.8.0 需求2 Phase 1（02 §1.6 偏离修正）：保留原 3 名**传输特定**语义
+    // 保留原 3 名**传输特定**语义
     // 不委托 tool_view 的 8 名并集——这 3 个工具在 ACP 传输上由
     // elicitation/create 通道完整渲染 UI，tool_call 镜像事件必须整体抑制，
     // 否则双通道重复渲染（回归测试 ask_user_question_tool_call_is_suppressed

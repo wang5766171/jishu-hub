@@ -1,11 +1,11 @@
-//! agent::plugin 子模块（v0.9.5 三轮评审拆分：零逻辑变更纯移动，
-//! 来源与拆分说明见 plugin.rs 文件头 §12 处置说明）。
+//! agent::plugin 子模块（拆分自 plugin.rs：零逻辑变更纯移动，
+//! 来源与拆分说明见 plugin.rs 文件头处置说明）。
 
 use super::*;
 
 /// 单条 agent-tool 声明（物化文件 agent-tools.json 的条目形状；与前端
 /// AgentToolDecl 及 plugin-invoke 扩展的读取端三方同形）。
-/// 三轮评审 P1-7：跨端序列化一律 snake_case（§4）——物化文件启动 ensure
+/// 跨端序列化一律 snake_case——物化文件启动 ensure
 /// 全量重写，无存量 camelCase 数据兼容包袱；前端/扩展读取端同步改。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AgentToolEntry {

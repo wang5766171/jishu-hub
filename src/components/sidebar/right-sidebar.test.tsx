@@ -1,7 +1,7 @@
 /**
  * 公共右侧栏外壳（v0.10.0 装包后第三轮反馈，用户：「把侧边栏抽象成一个公共组件，产物可以使用、
  * 任务的提醒也可以使用」「上方标题栏样式是和会话标题对齐一致的，侧边栏可以收起来」）。
- * 对应用例 tests/06-测试清单.md §十八 CU-Q1。
+ * 对应用例 CU-Q1。
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";

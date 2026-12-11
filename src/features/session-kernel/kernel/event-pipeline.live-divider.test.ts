@@ -1,6 +1,6 @@
 /**
  * 「正在出方案」的阶段分隔线只在直播期间存在（v0.10.0 需求2 装包后第七轮反馈第 2 条，用户：「一开始分配阶段
- * 用户啥也看不到，应该在会话页面直接流式输出」）。用例：需求2 tests/06-测试清单.md §二十七 ST-G12。
+ * 用户啥也看不到，应该在会话页面直接流式输出」）。用例：ST-G12。
  *
  * 分派者不出思考、不调工具时，出方案那一轮在方案出来之前没有任何内容事件，会话页上什么都没有。
  * 后端在这一轮开头先发一条阶段分隔线（阶段 `task_plan`）：直播区靠它起流、有一行「正在出方案…」在动。
@@ -103,7 +103,7 @@ function makeDeps() {
 const committed = (): Message[] => cacheMemory.get("s1") ?? [];
 const lastCommitted = (): Message => committed()[committed().length - 1];
 
-describe("「正在出方案」的阶段分隔线：只在直播期间存在（需求2 tests/06 §二十七 ST-G12）", () => {
+describe("「正在出方案」的阶段分隔线：只在直播期间存在（ST-G12）", () => {
   let deps: ReturnType<typeof makeDeps>;
   let stop: (() => void) | null = null;
   const base = [message("user", "把登录页加上验证码"), message("assistant", "好的，验收标准是什么？")];

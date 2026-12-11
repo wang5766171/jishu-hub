@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * lib-pw.mjs —— Playwright over CDP 驱动库（v0.9.8 需求20）
+ * lib-pw.mjs —— Playwright over CDP 驱动库
  *
  * 附着运行中的 jishu-hub（Windows/WebView2）并驱动界面：
  * `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"` 启动应用后，
@@ -51,7 +51,7 @@ export function isJishuPageUrl(url) {
   return /^https?:\/\/(tauri\.localhost|localhost:\d+|127\.0\.0\.1:\d+)\/?/.test(String(url || ""));
 }
 
-/** 截图纪律视口（需求14 D14-1：生产包、1440×900）。传 null 沿用窗口原生尺寸。 */
+/** 截图纪律视口（生产包、1440×900）。传 null 沿用窗口原生尺寸。 */
 export const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -378,7 +378,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     );
   /** 侧栏前 limit 个会话行的标题（行内第一个有文字的叶子元素——标题排在相对时间之前）。
    *  只数画出来的行：切换项目之后，上一个项目清单的行还会在页面里留一小会儿（不显示），连它们一起数，
-   *  「打开第一个标题唯一的会话」会挑到一行点不动的（2026-12-10 包上冒烟 UL-15 补跑时碰到）。 */
+   *  「打开第一个标题唯一的会话」会挑到一行点不动的（包上冒烟 UL-15 补跑时碰到）。 */
   const listSessionTitles = (limit = 10) =>
     page.evaluate((n) => {
       const titleOf = (row) =>
@@ -390,7 +390,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     }, limit);
   /** 会话头（标题 + 短 id）——落点校验锚；未停在会话页返回 null。
    *  短 id 是会话号的前 8 个字：内置智能体 / Claude Code / Codex 是 8 位十六进制，Open Code 是 `ses_` 加 4 个字符
-   *  （只认十六进制的时候，打开 Open Code 的会话会被判成「没有会话头」——2026-12-10 包上冒烟 UL-15 补跑时碰到）。 */
+   *  （只认十六进制的时候，打开 Open Code 的会话会被判成「没有会话头」——包上冒烟 UL-15 补跑时碰到）。 */
   const sessionHeader = () =>
     page.evaluate(() => {
       const idEl = [...document.querySelectorAll("span.font-mono")].find((e) => {
@@ -400,7 +400,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
       if (!idEl) return null;
       return { id: (idEl.textContent || "").trim(), title: (idEl.previousElementSibling?.textContent || "").trim() };
     });
-  // 会话头短 id 元素原文（新会话解析前显示 pending-；需求21 用例据此记录暂存发生的时刻）
+  // 会话头短 id 元素原文（新会话解析前显示 pending-；e2e 用例据此记录暂存发生的时刻）
   const headerIdText = () =>
     page.evaluate(() => {
       const el = [...document.querySelectorAll("span.font-mono")].find((e) => {
@@ -411,7 +411,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     });
   /**
    * 等新会话的真实 id 解析完成（会话头不再是 pending-）。
-   * 解析完成前暂存的消息会随 id 解析搬到真实键（v0.9.8 需求21 修复；修前会随解析一起丢失）。
+   * 解析完成前暂存的消息会随 id 解析搬到真实键（修前会随解析一起丢失）。
    */
   const waitSessionResolved = async (timeoutMs = 15000, alive = null) => {
     const deadline = Date.now() + timeoutMs;
@@ -540,7 +540,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   /**
    * 清掉侧栏搜索框里残留的搜索词（上一条用例中途失败时可能留着）。搜索态下清单只剩命中行、
    * 打开着的会话只画命中行、聚合会话的分段全展开——不清掉，后面的用例全在另一个界面上跑
-   *（2026-12-11：LV-D2 失败后留了搜索词，接着跑的 HO-2、C6 都因此红）。返回被清掉的词，没有返回 ""。
+   *（LV-D2 失败后留过搜索词，接着跑的 HO-2、C6 都因此红过）。返回被清掉的词，没有返回 ""。
    */
   const clearSearchLeftover = async () => {
     const box = sidebar().locator("input").first();
@@ -1004,7 +1004,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   // 暂存消息（流式中回车排队的消息；排队的压缩命令也在这一区）：拖拽手柄与条目行
   const stagedGrips = () => page.locator('span[draggable][title="拖动调整顺序"]');
   const stagedRows = () => page.locator('div[class*="bg-amber-500/5"]');
-  // 暂存消息的文字：消息正文那一格（2026-12-10 反馈#9 起正文包在折叠件里、不再是 <p>——先认正文那一格，
+  // 暂存消息的文字：消息正文那一格（反馈后正文包在折叠件里、不再是 <p>——先认正文那一格，
   // 老结构（<p>）留着认；按钮上的字不算）。附件说明也在这一格里，和原文一起读出来。
   const stagedTexts = () =>
     stagedRows().evaluateAll((els) =>
@@ -1143,7 +1143,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     /** 还原并读回。占用前是空的 → 清空；是文字 → 放回原文。剪贴板可能被别的进程短暂占用，失败重试，最多 3 次。 */
     const restoreClipboard = async () => {
       // 清空剪贴板用 .NET 的 Clipboard.Clear——Windows PowerShell 5.1 没有 Clear-Clipboard 这个命令
-      //（2026-11-24 实录：命令不存在，演示图文件留在了用户的剪贴板上）
+      //（实录过：命令不存在，演示图文件留在了用户的剪贴板上）
       const command =
         saved === ""
           ? "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::Clear()"

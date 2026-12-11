@@ -1,7 +1,7 @@
 /**
  * 基座能力契约（v0.9.3 需求13：组合式插件体系）。
  *
- * 分层纪律（入 DEVELOP_READ）：本层（capabilities/**）禁止 import plugins/**
+ * 分层纪律：本层（capabilities/**）禁止 import plugins/**
  * 与 pages/**；渲染组件只依赖本契约与第三方库；组合引擎（composition/）是
  * 唯一同时知道「能力注册表」与「插件描述符」的装配层。
  */
@@ -138,7 +138,7 @@ export interface SessionComposedManifest {
   source?: SourceDeclaration;
   render?: { component: string; mount: string; fallback?: string };
   /** 需求14 M2（S3 外观能力点）：主题声明段——css 只覆盖公开令牌契约子集
-   *  （--color-background/--color-layer-0~4/--message-*-bg 等，见 02 §4.1），
+   *  （--color-background/--color-layer-0~4/--message-*-bg 等），
    *  base = 基座三档（light/colorful/dark，data-theme 属性保留供 variant 工具类），
    *  preview = 选择器色卡。装载走「后端读文件 → 前端内联 <style>」
    * （R3-b：免改 CSP，级联顺序确定在打包 CSS 之后）。 */
@@ -185,7 +185,7 @@ const MOUNT_SOURCE_MATRIX: Record<string, string[]> = {
   // P1-4 更正：tool_result 块不作为独立块渲染，此挂载由 ToolCallCard 的
   // matchToolResultRenderer 咨询消费）。
   "tool-output": ["tool-result"],
-  // 需求14 M2（02 §4.2）：全局外观挂载——无源（不消费会话数据面，主题由
+  // 需求14 M2：全局外观挂载——无源（不消费会话数据面，主题由
   // 应用级装载器消费描述符 theme 字段，非会话挂载臂）。
   "app-theme": [],
   // 需求14 M5（06-P2/G12）：应用级浮层挂载——无源（全局悬浮钮/铺开面板，
@@ -234,10 +234,10 @@ export function validateManifest(
   const isFileComponent = typeof component === "string" && component.startsWith("@file:");
   if (isFileComponent) {
     // 混合插件（需求25）：组件来自插件目录代码文件。
-    // 需求14 M1（02 §3.1）：block-renderer 解禁——代码组件可接管代码块
+    // 需求14 M1：block-renderer 解禁——代码组件可接管代码块
     // 渲染，payload 与其他挂载统一（{kind:"code-block", language, code}，
     // 引擎 block-renderer 臂透传 fileComponent）。export-file 维持禁令
-    //（依赖注册表渲染件 toFile，代码组件无此通道——02 §13-6 方案 b：
+    //（依赖注册表渲染件 toFile，代码组件无此通道——
     // 随真需求再评审 API 加法）。
     if ((manifest.action ?? []).some((a) => a.type === "export-file")) {
       errors.push("[action] @file: 代码组件不支持 export-file 动作");

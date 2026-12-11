@@ -1,5 +1,5 @@
 /**
- * 渲染护栏（v0.10.1 需求1 A4；验收标准第 10 条；设计 §3.9.3 第 3 步「回归护栏」）。
+ * 渲染护栏。
  *
  * 四条，扫 `src/` 下非测试的 .tsx / .ts / .css：
  * 1. `will-change` 不许常驻——每个常驻的合成层都占显存。只在动画确实发生时才该有，所以默认一处都不许有；
@@ -7,7 +7,7 @@
  * 2. 毛玻璃不许写死类名（`backdrop-blur`、`backdrop-blur-sm`、`backdrop-blur-[…]`）——全走一个令牌
  *    （工具类 `backdrop-menu` → `--menu-backdrop`），且只有浮层材质可用；遮罩不模糊（遮罩的职责是压暗）。
  * 3. 动效里不许动 `filter`（transition / animation / Tailwind 的 transition-[…]、animate-[…] 里带 filter）。
- *    模糊 + 动画是掉帧的来源（设计 §3.9 基准：两个 blur(60px) 光斑加漂浮动画，8 轮全部掉帧）。
+ *    模糊 + 动画是掉帧的来源（基准测量：两个 blur(60px) 光斑加漂浮动画，8 轮全部掉帧）。
  * 4. `content-visibility: auto` 是硬约束：消息行那一处声明不许被随手去掉（长会话打开时的白屏时间主要由它决定）。
  */
 import { describe, expect, it } from "vitest";

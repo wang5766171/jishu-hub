@@ -1,6 +1,6 @@
 /** v0.9.5 收口遗留②（god-component 第一刀）：插件创建对话框的模型层——
  * 纯函数 + 类型 + 表单缺省（零 React 依赖，构建/解析/编辑往返双向映射）。
- * 自 plugin-create-dialog.tsx 零逻辑迁出（§12 拆分说明见该文件头）；
+ * 自 plugin-create-dialog.tsx 零逻辑迁出；
  * 契约测试：plugin-create-mcp.test.ts。
  * 历史：v0.8.1 需求6 表单 / v0.9.0 需求1 二期 MCP 双模式三传输 /
  * 需求19 类型优先 / 需求20 skill 条目——各函数头注释随迁保留。 */

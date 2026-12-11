@@ -126,7 +126,7 @@ const LEGACY_CATEGORY_MAP: Record<string, PluginCategory> = {
   session: "custom",
 };
 
-/** 需求14 M4-5（06 §5.3 △ 兑现）：呈现位徽标——会话插件卡片右上挂载位小
+/** 呈现位徽标——会话插件卡片右上挂载位小
  *  图标组（title 中文呈现位），「装完即知在哪用」。 */
 
 

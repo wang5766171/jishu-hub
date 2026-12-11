@@ -37,7 +37,7 @@ const pkgsToUpdate = [
   // v1.1.0 起新增 codemode/mcp（运行时闭包）；durable/env 不入闭包不发布，
   // 但作为 workspace 包同样统一版本号。
   // （评审十二清理：packages/client、packages/protocol、packages/server
-  // 目录仍在 fork，但上游已移除其 package.json（实测 2026-11-14），原条目
+  // 目录仍在 fork，但上游已移除其 package.json（grep 实测过），原条目
   // 被 existsSync 静默跳过——死条目删除。）
   "packages/chord/package.json",
   "packages/codemode/package.json",
@@ -120,7 +120,7 @@ for (const pkgPath of pkgsToUpdate) {
 
     // Also update cross-dependencies within the workspace
     // （评审十二同步：pi-server/pi-client/pi-protocol 已随上游移除，现存
-    // workspace package.json 零引用（实测 grep 2026-11-14）——死条目删除。）
+    // workspace package.json 零引用（grep 实测过）——死条目删除。）
     for (const depType of ["dependencies", "devDependencies", "peerDependencies"]) {
       if (json[depType]) {
         for (const dep of Object.keys(json[depType])) {
@@ -138,7 +138,7 @@ for (const pkgPath of pkgsToUpdate) {
 
 // v1.7.0-15 合并补：上游 v1.7.0 新增 apps/*（p2 / p3，private 实验性应用，workspace
 // 成员）。它们对 pi 内部包写的是上游精确版本（如 1.7.0），与 fork 版本（1.7.0-15）
-// 匹配不上——2026-12-03 合并实测 npm 从 registry 装了 15 个真上游包嵌在
+// 匹配不上——合并实测 npm 从 registry 装了 15 个真上游包嵌在
 // apps/*/node_modules 下。这里只钉内部依赖，不改它们自己的 version（上游原样）。
 const APPS_DIR = path.join(ROOT_DIR, "apps");
 if (fs.existsSync(APPS_DIR)) {

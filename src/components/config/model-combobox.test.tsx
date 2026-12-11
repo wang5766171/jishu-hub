@@ -4,7 +4,7 @@
  * 这是九个自绘下拉里挑出来做集成用例的那一个：它的开合经 useDismiss 接线，这里证明的是
  * 「真实组件 + 钩子」从它自己的入口走一遍是对的——点外面照旧关，按 Esc 现在也关。
  * 它又是九个里最绕的一个：不是点触发钮打开，而是输入框一聚焦就开；设置页里常并排好几个。
- * 对应用例：测试清单 B01-CU-4。
+ * 对应用例编号 B01-CU-4。
  */
 import { fireEvent, render, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";

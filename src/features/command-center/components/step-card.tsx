@@ -159,7 +159,7 @@ export function StepCard({
           {stuckMinutes !== null && t("commandCenter.step.stuckMinutes", { minutes: stuckMinutes })}
         </p>
       )}
-      {/* 复核摘要最多两行（决策清单 D27 甲，用户 2026-12-11）：摘要里常带着一长串项目路径，三步的任务因为
+      {/* 复核摘要最多两行（D27 甲）：摘要里常带着一长串项目路径，三步的任务因为
           它要滚屏。出错的说明照旧三行。全文在 title 里，悬浮看。 */}
       {note !== null && (
         <p

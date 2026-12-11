@@ -489,7 +489,7 @@ pub fn relay_prompt(
 /// `jishu_step_result` 的通道才声明，见 `AgentCapabilities::STEP_RESULT_TOOL`）和随包扩展开没开判定后
 /// 告诉引擎（[`super::service::CommandCenterService::step_report`]）。用户裁决「只有内置 jishu agent 用内部
 /// 工具，判定按智能体写死，不做能力探测」：写死的位置就是那一家智能体的能力位声明；引擎不按身份认
-/// 任何一家智能体（同主智能体交动作的 [`super::talk::LeadHandoff`]，DEVELOP_READ §4）。
+/// 任何一家智能体（同主智能体交动作的 [`super::talk::LeadHandoff`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepReport {
     /// 调用 [`super::talk::STEP_RESULT_TOOL`] 工具上报。

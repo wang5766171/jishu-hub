@@ -2,7 +2,7 @@
  * 工具返回值内容嗅探（v0.9.5 需求1（原需求26）8a）：按内容特征自动选
  * 渲染器——零配置层（层一），插件认领（tool-result 源）优先后兜底。
  *
- * 特征判定（01 §八层一设计）：
+ * 特征判定（零配置层的规则）：
  * - `<svg` 开头 → SVG 图
  * - `<html` / `<!DOCTYPE` 开头 → HTML（sandbox iframe srcdoc，禁脚本）
  * - JSON 含 columns + rows → 表格

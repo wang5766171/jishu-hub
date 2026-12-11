@@ -1,5 +1,5 @@
 /**
- * 会话钉住页面（v0.10.0 需求1 §3.5 形态二，MG-13/14）：清单、手动添加、编辑、
+ * 会话钉住页面（需求1 形态二，MG-13/14）：清单、手动添加、编辑、
  * 两段式移除、转为项目记忆、预算警告条。后端用 __fixtures__/memory-backend 的内存替身。
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";

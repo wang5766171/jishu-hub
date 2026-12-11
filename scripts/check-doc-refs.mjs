@@ -112,6 +112,12 @@ const OUTSIDE = [
     pattern:
       /[A-Za-z]:[\\/]Users[\\/](?![<$"{你]|name[\\/]|user(name)?[\\/]|xxx[\\/])[\w.-]+[\\/]|\b\/(?:Users|home)\/(?![<$"{你]|name\/|user(name)?\/|xxx\/)[\w.-]+\//,
   },
+  {
+    // 需求文档、测试清单的文件名：两位数字加短横线开头的那种，和测试目录下的清单。历史记录（改动记录）里保留当时的写法
+    name: "需求与测试清单文档（不在仓库里）",
+    pattern: /(?<![\w/.\-])0\d-[^/`\s」』()（）|]{1,24}\.md|(?<![\w/])tests\/06(?:-测试清单)?\.md/,
+    skipHistory: true,
+  },
 ];
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -307,13 +313,15 @@ function main() {
         if (!pass(token, kind)) findings.push({ file, line: i + 1, kind, token, reason });
       };
       if (FIXTURE_DIRS.some((d) => file.includes(d))) return;
+      const isHistory = HISTORY.some((h) => file === h || file.startsWith(h));
       for (const o of OUTSIDE) {
+        if (o.skipHistory && isHistory) continue;
         if (fenced && !/develop|Obsidian/.test(o.name)) continue;
         const m = o.pattern.exec(text);
         if (m) hit("仓库外路径", m[0], o.name);
       }
       if (isData) return;
-      if (!HISTORY.some((h) => file === h || file.startsWith(h))) for (const r of sectionRefs(text, file)) hit(r.kind, r.token, r.reason);
+      if (!isHistory) for (const r of sectionRefs(text, file)) hit(r.kind, r.token, r.reason);
       const tokens = new Set();
       for (const re of [backticked, rooted]) {
         re.lastIndex = 0;

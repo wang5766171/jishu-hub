@@ -219,7 +219,7 @@ export function buildComposedDescriptor(
     // 匹配域按源类型定臂（测试期修复23 结构收口）：code-block 源 → 代码块域
     // （语言过滤在 languages 表达，detect 恒真=声明语言内全收）；block-type
     // 源 → 块类型域（无语言/detect 字段，类型层不可误入语言咨询路径）。
-    // 需求14 M1（02 §3.1）：两臂补传 fileComponent——@file: 混合组件解禁
+    // 需求14 M1：两臂补传 fileComponent——@file: 混合组件解禁
     // block-renderer 后经此透传（数据面/tool-output 分支原有的传参缺口）。
     mounts.push(
       source.blockTypes?.length
@@ -330,7 +330,7 @@ export function buildComposedDescriptor(
       } as SessionPluginDescriptor["mounts"][number]);
     }
   } else if (render.mount === "app-theme") {
-    // 需求14 M2（02 §4.1）：全局外观挂载——无会话挂载臂（不进 mounts），
+    // 需求14 M2：全局外观挂载——无会话挂载臂（不进 mounts），
     // 主题声明经描述符 theme 字段由应用级装载器消费（plugin-theme.tsx：
     // 后端读 css → 内联 <style> 注入 + data-jishu-theme 属性）。
   } else if (render.mount === "app-overlay") {
@@ -427,7 +427,7 @@ export function buildComposedDescriptor(
     // v0.10.0 装包后第三轮反馈：[plugin].taskBoard 透传（面板能否在任务看板里打开）。
     taskBoard: manifest.plugin.taskBoard,
     // 需求14 M2（S3）：主题声明透传（base 归一化缺省 dark——暗色基座的
-    // dark: variant 工具类可用面更广，02 §4.1 示例取向）。
+    // dark: variant 工具类可用面更广）。
     theme: manifest.theme
       ? { ...manifest.theme, base: manifest.theme.base ?? "dark" }
       : undefined,

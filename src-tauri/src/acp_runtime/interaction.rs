@@ -11,8 +11,7 @@ pub(super) struct PendingPermission {
 }
 
 /// A pending ACP `elicitation/create` (claude_code business question, capability-
-/// gated). Stored in a DISTINCT table from `pending_permissions` (design R3 / §8.2:
-/// `pending_permissions` 与 `pending_elicitations` 必须分表) so a business
+/// gated). Stored in a DISTINCT table from `pending_permissions` so a business
 /// interaction answer can never be mistaken for — or routed to — a tool approval.
 #[derive(Debug, Clone)]
 pub(super) struct PendingElicitation {
@@ -241,8 +240,8 @@ pub(super) async fn reject_pending_permissions(
 }
 
 /// Drain pending elicitation/create requests on shutdown/cancel, replying
-/// `cancel` so the agent does not block waiting for an answer that will never
-/// arrive (design §5.2.1 three-state protocol).
+/// `cancel` — the ACP protocol's terminal state — so the agent does not block
+/// waiting for an answer that will never arrive.
 pub(super) async fn cancel_pending_elicitations(
     writer: &AcpWriter,
     pending_elicitations: &mut HashMap<String, PendingElicitation>,

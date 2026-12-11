@@ -1,7 +1,7 @@
 /**
  * v0.10.0 需求5 第 6 条：输入框「+」旁的 git 分支徽标。
  * 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到当前项目是git项目才出现」
- * 对应用例 tests/06-测试清单.md CU-9（界面上的真实路径是 CG-5 ~ CG-7）。
+ * 对应用例 CU-9（界面上的真实路径是 CG-5 ~ CG-7）。
  */
 import fs from "node:fs";
 import path from "node:path";

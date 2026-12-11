@@ -270,7 +270,7 @@ function SettingsForm({
 
 /** 批次3：使用行为段（设置 tab 下半段，双维度「业务驱动」侧）——仅数据面
  *  挂载（面板/挂件）的会话插件显示；选择即保存热生效（批次4 会话区消费）。 */
-/** 差异性完善（06 §5.2）：行为段按挂载臂动态拼装——面板/挂件/动作/渲染
+/** 差异性完善：行为段按挂载臂动态拼装——面板/挂件/动作/渲染
  *  各自的设置项集；多臂并集。 */
 interface UsageFaces {
   panel: boolean;
@@ -656,8 +656,8 @@ export function PluginDetailModal({
   // 批次3：使用行为段适用面——数据面挂载（面板/挂件）才呈现；面板类才有
   // 「默认归所/自动展开」两项（双维度：业务形态驱动行为段内容）。
   const usageMountKinds = new Set(sessionDescriptor?.mounts.map((m) => m.kind) ?? []);
-  // 批次3→差异性完善：使用行为段适用面按挂载臂拼装（06 §5.2/5.4 第三层：
-  // 只渲染已声明臂对应设置段——渲染/动作臂也纳入）。
+  // 批次3→差异性完善：使用行为段适用面按挂载臂拼装
+  //（只渲染已声明臂对应设置段——渲染/动作臂也纳入）。
   const usageFaces = {
     panel: usageMountKinds.has("dock-panel") || usageMountKinds.has("sidebar-panel"),
     rail: usageMountKinds.has("rail-widget"),

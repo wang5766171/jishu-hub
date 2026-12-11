@@ -1,7 +1,7 @@
 /**
  * 记忆与指令体系（v0.10.0 需求1）——前端类型。
  *
- * 形状逐字段对应后端序列化结果（跨端字段一律 snake_case，DEVELOP_READ §4）：
+ * 形状逐字段对应后端序列化结果（跨端字段一律 snake_case）：
  * - 记忆条目 / 层：memory_files.rs（MemoryEntry / MemoryMeta / MemoryFile / MemoryHit / CheckReport）
  * - 机制设置 / 注入记录 / 指令版本：memory_settings.rs
  * - 会话钉住：session_pinned.rs（PinnedItem / PinAddResult）

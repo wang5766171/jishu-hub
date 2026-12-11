@@ -11,8 +11,8 @@
  * 弹窗。只拍默认态的话，点了才有差别的那些代码搬错了也看不出来。
  * 快照存在 <out>/结构快照/<镜头名>.html，每个镜头另截一张同名截图。
  *
- * 拍之前等数据读完（2026-12-08 拆插件中心页面文件时踩过）：清单晚到的那一下拍下来和读到之后不一样
- * （扩展包页签的计数先是「–」〔2026-12-08 前是 0〕、清单到了才是真实数量）。两道保险：进页面时等「读完了」的迹象，拍每个镜头时
+ * 拍之前等数据读完（拆插件中心页面文件时踩过）：清单晚到的那一下拍下来和读到之后不一样
+ * （扩展包页签的计数先是「–」〔以前是 0〕、清单到了才是真实数量）。两道保险：进页面时等「读完了」的迹象，拍每个镜头时
  * 隔一会儿连拍两次、一样才算数。弹窗的 id 是每次打开现编的号（Radix），两次打开同一个弹窗存下来的 HTML
  * 不逐字节相同——由比对脚本抹平后再比。
  *
@@ -76,7 +76,7 @@ export const structurePages = [
       const root = page.locator("div.overflow-y-auto.p-6").filter({ has: page.getByRole("button", { name: PLUGIN_TABS[0][1] }) }).first();
       await root.waitFor({ state: "visible", timeout: 15000 });
       // 等数据读完：「重新加载」可点，并且扩展包页签的计数是个数字——已装扩展清单要等五个读取里最慢的那个
-      //（实装版本要跑 npm）回来才到。没读到之前计数写「–」（2026-12-08 起，D9 丙；以前写 0），所以这里等「是数字」：
+      //（实装版本要跑 npm）回来才到。没读到之前计数写「–」（D9 丙改的；以前写 0），所以这里等「是数字」：
       // 读到了是 0 也算，一个扩展包都没装的机器照样等得到。读不到的机器上一直是「–」，等满 8 秒照走。
       await expect(root.getByRole("button", { name: /^(重新加载|Reload)/ }).first()).toBeEnabled({ timeout: 20000 });
       await expect(root.getByRole("button", { name: PLUGIN_TABS[3][1] }).first()).toHaveText(/(?:^|[^\d])\d$/, { timeout: 8000 }).catch(() => {});
@@ -84,7 +84,7 @@ export const structurePages = [
     },
     walk: async (ctx, root, capture) => {
       const { page } = ctx;
-      // 基础弹窗（ui/dialog）和详情抽屉都是 role="dialog"（2026-12-08 起前者也带 aria-modal）——照旧按 role 找最后一个
+      // 基础弹窗（ui/dialog）和详情抽屉都是 role="dialog"（前者后来也带 aria-modal）——照旧按 role 找最后一个
       const modal = () => page.locator('[role="dialog"]').last();
       const closeDialog = async () => {
         await page.keyboard.press("Escape").catch(() => {});

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  * 挂载并置于 z-[200]，不会被宿主卡片遮挡。
  *
  * 住在能力基座里（v0.10.1 评审 P1）：用它的有两处——内建插件的用量面板和页面目录里的水位环。内建插件不引用
- * 页面目录（DEVELOP_READ §8.1），而页面目录可以引用内核，所以放在这一头。只依赖 React 和第三方库（Radix），
+ * 页面目录，而页面目录可以引用内核，所以放在这一头。只依赖 React 和第三方库（Radix），
  * 不经页面目录的基础件（`components/ui/popover`）：面这一串类名和那一处是同一个写法，改其中一处时另一处要跟着改。
  */
 export function HelpHint({ content, className }: { content: string; className?: string }) {

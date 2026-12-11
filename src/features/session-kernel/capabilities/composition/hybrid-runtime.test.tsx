@@ -104,7 +104,7 @@ describe("混合插件运行时（需求25 P1）", () => {
   });
 });
 
-describe("loadAsset 与崩溃兜底（需求14 M1：02 §3.2 / B1 / B3）", () => {
+describe("loadAsset 与崩溃兜底（B1 / B3）", () => {
   const FILES: Record<string, string> = {
     "component.js": "fp1",
     "echarts.min.js": "abc12345",

@@ -1,7 +1,7 @@
 /**
- * v0.10.0 需求6 第 2 条：内置扩展可关（插件中心页面级）。
+ * 内置扩展可关（插件中心页面级）。
  * 用户原话：「扩展支持关闭，尤其是内置的扩展，现在只能开着，没法关闭」
- * 对应用例 tests/06-测试清单.md CU-11（界面上的真实路径是 CG-3 ~ CG-6）。
+ * 对应用例 CU-11（界面上的真实路径是 CG-3 ~ CG-6）。
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

@@ -28,9 +28,10 @@ pub struct ManifestAgent {
     /// Box::leak 在每次热重建 new ManifestAgent 时重复泄漏同一份数据，无
     /// 上限；intern 后同内容只分配一次。
     abort_bytes: Option<&'static [u8]>,
-    /// 需求14 M3（02 §5.1）：插件目录（{plugin_dir} 的展开源）——仅目录
+    /// 插件目录（{plugin_dir} 的展开源）——仅目录
     /// 形态（plugins/<id>/plugin.toml）有值，由装载侧从清单路径派生，
-    /// **不接受清单自报路径**；agents/ 单文件形态 None（引用 {plugin_dir}
+    /// **不接受清单自报路径**（清单可被改，路径以实际装载位置为准）；
+    /// agents/ 单文件形态 None（引用 {plugin_dir}
     /// 展开为空串，spawn 失败可见）。
     plugin_dir: Option<std::path::PathBuf>,
 }
@@ -297,7 +298,7 @@ impl TransportAdapter for ManifestAgent {
         self.abort_bytes
     }
 
-    /// CLI 进程输出后 EOF = 回合完成（01 §5：否则每回合以 Error 收场）。
+    /// CLI 进程输出后 EOF = 回合完成——不把 stdout 关闭当成出错，否则每回合以 Error 收场。
     fn treat_eof_as_complete_after_output(&self) -> bool {
         true
     }
@@ -482,7 +483,7 @@ impl TerminalAdapter for ManifestAgent {
             .enumerate()
             .filter(|(idx, _)| !drop_flags.contains(idx))
             .map(|(_, seg)| {
-                // 需求14 M3（04 §2.3-2⑤）：{plugin_dir} 段展开显示实际路径
+                // {plugin_dir} 段展开显示实际路径
                 //（终端跳转可用），{prompt} 段已在上面滤除。
                 let seg = seg.replace("{plugin_dir}", &self.plugin_dir_str());
                 // 终端命令是 shell 语义：含空白的段加引号防拆分。

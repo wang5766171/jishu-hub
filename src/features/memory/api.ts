@@ -2,10 +2,10 @@
  * 记忆与指令体系——后端命令封装（v0.10.0 需求1）。
  *
  * 一个函数对应一个 Tauri 命令，函数名与命令名一一对应（memory_list → memoryList）。
- * 前端不直接 invoke（DEVELOP_READ §14.2），统一经 invokeCommand；命令参数在线上
+ * 前端不直接 invoke（超时、错误包装、日志埋点都集中在封装层），统一经 invokeCommand；命令参数在线上
  * 用 camelCase，返回对象的字段是 snake_case（见 types.ts）。
  *
- * 错误约定（§8.4 结构化错误前缀）：需要页面分支判断的错误以稳定前缀开头，其后是
+ * 错误约定（结构化错误前缀）：需要页面分支判断的错误以稳定前缀开头，其后是
  * 人话文案。本模块只负责「把前缀认出来」，文案照原样交给页面显示：
  * - MEMO_EXISTS / MEMO_NOT_FOUND / MEMO_INVALID_NAME / MEMO_IO（记忆文件层）
  * - PIN_DUPLICATE / PIN_EMPTY / PIN_TRANSIENT（会话钉住）

@@ -14,7 +14,7 @@
  * （同一个壳层状态）。看板与「会话」页签里这一栏都在。
  *
  * 这里是指挥台自己的特性目录：谁能在看板上开、怎么开由这里决定；会话内核只提供描述符上的声明
- * （`taskBoard`）与公共外壳（架构文档 §8.2 / §8.4：宿主通用，任务不进内核）。
+ * （`taskBoard`）与公共外壳（宿主通用，任务不进内核）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

@@ -21,7 +21,7 @@ import { makeDetail, makeRequest, makeStep } from "./__fixtures__/test-data";
 
 const MINUTE = 60_000;
 
-describe("labels：显示名（不暴露内部标识，DEVELOP_READ §5.2）", () => {
+describe("labels：显示名（界面上不暴露智能体的内部标识）", () => {
   const chatAgents = [
     { id: "jishu-self", label: "Jishu Agent" },
     { id: "claude_code", label: "Claude Code" },
@@ -258,7 +258,7 @@ describe("deriveAttentionItems：从详情算出需要你处理的清单", () =>
 });
 
 
-describe("pickDefaultAgent：在会话里发起任务时「取默认值」（v0.10.0 需求2 装包后第七轮反馈第 1 条，§二十七 ST-G7）", () => {
+describe("pickDefaultAgent：在会话里发起任务时「取默认值」（v0.10.0 需求2 装包后第七轮反馈第 1 条，ST-G7）", () => {
   const agents = [
     { id: "claude_code", builtin: false, label: "Claude Code", usable: true, unusable_reason: null },
     { id: "jishu-self", builtin: true, label: "Jishu Agent", usable: true, unusable_reason: null },

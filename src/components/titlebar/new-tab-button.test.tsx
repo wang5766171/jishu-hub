@@ -2,7 +2,7 @@
  * v0.10.0 需求5 第 7 条：标签栏右侧的「新标签」按钮。
  * 用户原话：「标签栏右边增加新标签按钮，支持点击添加新标签，效果就是选择当前已有的项目，也可以新增项目
  * （打开新目录）」「现在有标签栏，标签栏就是项目」。
- * 对应用例 tests/06-测试清单.md CU-8；界面上的真实路径是 CG-8 ~ CG-10。
+ * 对应用例 CU-8；界面上的真实路径是 CG-8 ~ CG-10。
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

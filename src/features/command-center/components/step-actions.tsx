@@ -6,7 +6,7 @@
  * - 执行中：打断（两段式）+ 推进（补一句话）；
  * - 已打断 / 受阻 / 失败：推进 + 重试 + 跳过（两段式）。
  *
- * 打断与推进由人决定（DEVELOP_READ §10.1）：这里只把人的决定送出去。
+ * 打断与推进由人决定：这里只把人的决定送出去。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";

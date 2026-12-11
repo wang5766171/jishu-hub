@@ -12,7 +12,7 @@ import type { PluginBlock, PluginMessage } from "../plugins/types";
 
 /**
  * 投影认得的输入块。按结构取用——和 `@/types` 的 ContentBlock 天然兼容（每条变体都是它的结构
- * 子集，会话消息可以直传）：内核不引页面目录（§8.1 新增代码不得加重反向依赖），类型权威按 §8.4
+ * 子集，会话消息可以直传）：内核不引页面目录（新增代码不得加重反向依赖），类型权威
  * 也应在内核。两边形状漂了会在调用点的类型检查上现形，跟着这里补映射即可。
  */
 export type ProjectableBlock =

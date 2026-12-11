@@ -6,7 +6,7 @@
  *   ③ fileChanges（文件改动概览）：本轮 edit/write/delete 类工具的
  *      路径 + 增删行统计——轮尾概览卡。
  *
- * 架构定位（01 §四 P2 修订）：本模块是 view-model 层的纯函数重组（内核
+ * 架构定位：本模块是 view-model 层的纯函数重组（内核
  * 职责——布局归宿主）；分类卡与概览卡的渲染件走 renderers 注册表与
  * block-renderer 认领的插件接缝（后续插件可定制）。
  */

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 重新生成设计令牌基线（v0.10.1 需求1）：把某个提交上的 src/index.css 里
+ * 重新生成设计令牌基线：把某个提交上的 src/index.css 里
  * 三个主题（浅色 / colorful / dark）的每个变量都解析到底，写进
  * src/theme-tokens.baseline.json。守卫在 src/theme-tokens.test.ts。
  *

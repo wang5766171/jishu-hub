@@ -13,7 +13,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
 
-// ── 类型系统（02 §关键设计：扁平值形状，section 仅表单分组）──
+// ── 类型系统（扁平值形状，section 仅表单分组）──
 
 export type PluginConfigValue = boolean | number | string;
 
@@ -305,8 +305,8 @@ export async function setPluginConfig(
 // configSchema 键隔离（setPluginConfig 保存时保留 ui.*，见上）。
 
 export interface PluginBehaviorConfig {
-  /** 默认归所覆盖（面板类）：未设置 = 跟随插件声明槽位。（06 §5.2 ui.home
-   * 的实现态：三值含悬浮左右缘，更贴 dock-layout 槽位语义——文档已回写对齐） */
+  /** 默认归所覆盖（面板类）：未设置 = 跟随插件声明槽位。（ui.home
+   * 的实现态：三值含悬浮左右缘，更贴 dock-layout 槽位语义） */
   defaultSlot?: "left" | "right" | "sidebar";
   /** 自动展开策略（面板类）：install-once（默认，装完展示一次）/
    * every-session（每新会话自动打开）/ never。 */
@@ -344,7 +344,7 @@ function behaviorFromValues(user: PluginConfigValues | undefined): PluginBehavio
   if (user["ui.autoOpen"] === "install-once" || user["ui.autoOpen"] === "every-session" || user["ui.autoOpen"] === "never") {
     out.autoOpen = user["ui.autoOpen"];
   }
-  // 差异性完善（06 §5.2 对齐）：贴边/显隐/确认/快捷键四键。
+  // 贴边/显隐/确认/快捷键四个行为键，逐一校验后收窄。
   if (user["ui.side"] === "left" || user["ui.side"] === "right") out.side = user["ui.side"];
   if (typeof user["ui.visible"] === "boolean") out.visible = user["ui.visible"];
   if (user["ui.confirm"] === true) out.confirm = true;

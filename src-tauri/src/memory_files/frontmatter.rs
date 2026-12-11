@@ -7,7 +7,7 @@
 //!   frontmatter 的手写文件整篇当正文。
 //! - 层内主题文件的枚举：`*.md` 且不是保留名，按折叠后的文件名排序。
 //!
-//! v0.10.0 自 memory_files.rs 按职责纯移动而来（DEVELOP_READ §14.3）：只挪位置、
+//! v0.10.0 自 memory_files.rs 按职责纯移动而来：只挪位置、
 //! 改可见性，不改逻辑。
 
 use std::io::ErrorKind;

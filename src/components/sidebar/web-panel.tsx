@@ -2,7 +2,7 @@
  * 右侧栏的网页面板（v0.10.1 反馈#11：不要应用内全屏打开网站，改侧边栏打开）。
  *
  * 全局外站链接拦截（lib/external-link）把外站地址交到这里：右侧栏按住户
- * 「web-panel」画出一副公共外壳（components/sidebar/right-sidebar，§8.2 的
+ * 「web-panel」画出一副公共外壳（components/sidebar/right-sidebar 的
  * 规矩——新区域 = 登记一个住户 + 用这副外壳，不另起一套），里面一个沙箱
  * iframe（同产物中心 URL 预览的做法）。很多网站不允许被别的页面嵌入
  * （X-Frame-Options / CSP frame-ancestors），这类站点在面板里是空的一片——

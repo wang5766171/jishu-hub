@@ -1,6 +1,6 @@
 //! Pi native RPC protocol runtime (adapter for `--mode rpc`).
 //!
-//! 【§12 规模处置说明（v0.9.5 三轮评审 C13，拆分已执行）】本文件原 3900+
+//! 【规模处置说明（拆分已执行）】本文件原 3900+
 //! 行超 2500 红线，已按预案完成三段纯移动拆出（零逻辑变更）：
 //! ①事件归一化 → [`normalize`]（normalize_pi_agent_event 与用量/压缩归因）；
 //! ②问答卡协议翻译 → [`protocol`]（rpiv-ask 哨兵/多选还原/自动应答静态表）；
@@ -9,7 +9,8 @@
 //!（请求号、发送登记、压缩停止的收尾期限、回合发起前与账本对账）；⑤审批型
 //! confirm 的策略链路由 → [`approval`]（自连接循环纯移出）；⑥看门狗的窗口与
 //! 判定 → [`watchdog`]（不持有循环状态的纯函数）。主文件保留连接循环
-//!（LoopState 状态机 + 三看门狗的调度 + 合批 flush——按 §12 边界问强耦合状态机
+//!（LoopState 状态机 + 三看门狗的调度 + 合批 flush——按「三问」的边界问，
+//! 强耦合状态机
 //! 整体保留）；测试已文件化到 `tests.rs`（先例 `acp_runtime/tests.rs`）。子模块
 //! 项经本文件根 `pub(crate) use` 重导出，`crate::pi_rpc_runtime::X` 外部路径不变
 //!（`watchdog` 的项只在本模块树内可见）。
@@ -33,7 +34,7 @@ mod tests;
 mod watchdog;
 
 // 子模块项经根重导出：外部 `crate::pi_rpc_runtime::X` 路径与 tests.rs 的
-// `super::X` 引用均保持拆分前形态（§12：原 pub 项经根 pub use 重导出）。
+// `super::X` 引用均保持拆分前形态（原 pub 项经根 pub use 重导出）。
 // allow：部分名字的消费面是 #[cfg(test)] tests 模块——lib check 时未编译。
 #[allow(unused_imports)]
 pub(crate) use approval::{route_tool_approval, tool_approval_event};

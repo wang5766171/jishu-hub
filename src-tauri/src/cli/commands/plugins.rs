@@ -265,7 +265,7 @@ fn finalize_composed_install(
         }
     }
     let target_dir = agent::plugin::composed_plugins_dir().join(id);
-    // 需求14 M1（02 §7 确认卡增强）：资产清单（名/字节/指纹）+ 语言接管
+    // 确认卡资产清单（名/字节/指纹）+ 语言接管
     // 摘要——从刚落盘的清单与目录现状计算；解析失败降级为空（标记主字段
     // 不受影响）。CLI/GUI 两写入端共用同一计算（composed.rs）。
     let (assets, takeover) = std::fs::read_to_string(target_dir.join("plugin.toml"))

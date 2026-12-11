@@ -1,7 +1,7 @@
 //! 统一插件模型（v0.8.1 需求2）：内建 Rust 实现 agent 与 manifest 声明式
 //! agent 的统一装载层。
 //!
-//! 【§12 规模处置说明（v0.9.5 三轮评审，拆分已执行）】本文件原 2000+ 行，
+//! 【规模处置说明（拆分已执行）】本文件原 2000+ 行，
 //! 已按预案完成两段纯移动拆出（零逻辑变更）：组合插件落盘/导入/流水线/
 //! 确认信箱 → [`composed`]；agent-tool 物化与冲突检查 → [`agent_tools`]。
 //! 子模块项经本文件根 `pub use` 重导出，`crate::agent::plugin::X` 外部路径
@@ -22,7 +22,7 @@ mod composed;
 pub mod market;
 
 // 子模块项经根重导出：外部 `crate::agent::plugin::X` 路径保持拆分前形态
-//（§12：原 pub 项经根 pub use 重导出）。allow：部分名字的消费面是
+//（原 pub 项经根 pub use 重导出）。allow：部分名字的消费面是
 // #[cfg(test)] tests 模块——lib check 时未编译。
 #[allow(unused_imports)]
 pub use agent_tools::{
@@ -1181,7 +1181,7 @@ pub fn assemble(
     for (plugin, core) in builtins {
         let info = plugin.info();
         let id = info.id.clone();
-        // core 恒装载（手工改配置文件也无效——双保险，02 §5.3）。
+        // core 恒装载（装配层挡一次，手工改配置文件也无效——双保险）。
         let enabled = core || !disabled.contains(&id);
         if enabled {
             agents.insert(id.clone(), plugin);
@@ -1214,7 +1214,7 @@ pub fn assemble(
         let id = file.info.id.clone();
         let enabled = !disabled.contains(&id);
         if enabled {
-            // 需求14 M3（02 §5.1-③）：{plugin_dir} 展开源——仅目录形态
+            // {plugin_dir} 展开源——仅目录形态
             //（plugins/<id>/plugin.toml）派生插件目录（agents/ 单文件形态
             // 无目录语义）；从清单落点派生，不接受清单自报路径。
             let plugin_dir = (|| {
@@ -1978,7 +1978,7 @@ mod tests {
                 .any(|x| x == "hub-ext.tool-approval"),
             "再开后应从禁用集移除"
         );
-        // 默认安装集里的件也能关（v0.9.7 需求3 的 required 守卫已放开）。
+        // 默认安装集里的件也能关（required 不再挡禁用，可关是既定语义）。
         // 系统件（mcp-resolver / html-preview）的清单是启动时部署到 hub 目录的：测试环境先部署一份。
         ensure_builtin_adaptive_plugins();
         for id in ["session.mermaid-render", "mcp-resolver", "html-preview"] {

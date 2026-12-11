@@ -47,7 +47,7 @@ import { IconPicker } from "@/components/ui/icon-picker";
  * 静态数据层（模版/类型卡）已迁出至 plugin-create-dialog-model.ts 与
  * plugin-create-dialog-templates.tsx（零逻辑纯移动）；本文件保留对话框
  * 组件本体（2400→1439 行）。
- * 第二刀预案（§12，触发条件：下版触碰本文件的需求实施前先执行）：
+ * 第二刀预案（触发条件：下版触碰本文件的需求实施前先执行）：
  * 五类型专属表单分组（MCP 双模式区/CLI 传输区/SKILL 条目区/CUSTOM
  * 面板区/AGENT 区）各自组件化为 <XxxSection form={} patch={} />——
  * 表单态保持单源（FormState 留本组件，分区只收 props 不自持 state），

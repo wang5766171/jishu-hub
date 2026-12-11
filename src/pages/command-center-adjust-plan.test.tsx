@@ -1,6 +1,6 @@
 /**
- * 待确认方案时看板上的「调整方案」（v0.10.0 装包后第四轮反馈，用户：「在面板上增加按钮，用户点击后跳转
- * 会话页签。这个按钮要让用户能看到是调整方案用的」）。对应用例 tests/06-测试清单.md §十九 CP-U1。
+ * 待确认方案时看板上的「调整方案」（装包后用户反馈：「在面板上增加按钮，用户点击后跳转
+ * 会话页签。这个按钮要让用户能看到是调整方案用的」）。对应用例 CP-U1。
  */
 import { fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

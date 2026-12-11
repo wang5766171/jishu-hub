@@ -1,4 +1,4 @@
-// v0.10.0 需求1：个性化指令页（管理页「记忆与指令」分组 · 子页 1，04 §二）。
+// 个性化指令页（管理页「记忆与指令」分组 · 子页 1）。
 // 页面即编辑器：全局指令的多行文本直接在页面里改，保存按钮 + Ctrl+S；总开关、
 // 历史版本回滚都是页面内形态——零弹窗（用户裁决）。
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";

@@ -1,5 +1,5 @@
-// 运行时包的协议层验证 + 真实模型一轮（pi 升级时用；2026-12-07 需求7 合并 v1.8.0 时写的）。
-// 验证对象是 pi-runtime.zip **解压后的副本**（2026-12-03 的教训：pi-bundle 目录里的东西 zip 里不一定有）。
+// 运行时包的协议层验证 + 真实模型一轮（pi 升级时用）。
+// 验证对象是 pi-runtime.zip **解压后的副本**（教训：pi-bundle 目录里的东西 zip 里不一定有）。
 //   ① 先证明隔离生效：临时 agent 目录里放一个假提供方，--list-models 列得出，才说明读的是这个目录
 //   ② 协议层：按 hub 的方式拉起 RPC，发 get_state / get_commands / set_auto_compaction {thresholdPercent: 35} /
 //      set_auto_compaction {enabled: false} / get_session_stats，关 stdin 看退出码；读临时目录的 settings.json

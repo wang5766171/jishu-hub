@@ -9,7 +9,7 @@
 //! - [`PairTx`]：调用方在锁内、算好新概览文本后构造，`commit()` 一次提交；
 //!   任何一步失败都回到写入前状态（回滚顺序与落盘相反）。落盘一律 atomic_write。
 //!
-//! v0.10.0 自 memory_files.rs 按职责纯移动而来（DEVELOP_READ §14.3）：只挪位置、
+//! v0.10.0 自 memory_files.rs 按职责纯移动而来：只挪位置、
 //! 改可见性，不改逻辑。
 
 use std::io::ErrorKind;

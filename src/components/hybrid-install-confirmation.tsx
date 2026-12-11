@@ -41,12 +41,12 @@ interface PendingHybridPlugin {
   codeLines: number;
   /** 插件目录绝对路径。 */
   dir: string;
-  /** 需求14 M1（02 §7 确认卡增强）：资产文件清单（名/字节/指纹）——
+  /** 资产文件清单（名/字节/指纹）——
    *  echarts.min.js 这类随插件分发的库对用户可见可核对（旧标记无此字段）。 */
   assets?: PendingAssetInfo[];
   /** 能力接管范围摘要（如「将接管 echarts 语言代码块渲染」）。 */
   takeover?: string | null;
-  /** 需求14 M3（B4/02 §5.2）：桥插件携带的可执行体清单——最高警示级
+  /** 桥插件携带的可执行体清单——最高警示级
    *（启用即随插件启动第三方可执行体）。 */
   bridges?: string[];
 }

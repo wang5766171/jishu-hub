@@ -11,7 +11,7 @@ import type { HeaderActionMount, SessionKernelContext } from "../types";
  * 会话头部动作宿主（v0.9.2 需求1 M4）：渲染已启用插件的 header-action
  * 挂载点（导出等轻动作按钮）。通用容器，无插件专属逻辑。
  *
- * 差异性完善（06 §5.2 ui.confirm）：行为键「执行前确认」——点击后先弹
+ * 行为键「执行前确认」（ui.confirm）：点击后先弹
  * 确认框再执行动作。快捷键触发（ui.shortcut）由 panel-layer 快捷键框架
  * 统一承接（面板 toggle 语义；纯动作键位后续批次）。
  */

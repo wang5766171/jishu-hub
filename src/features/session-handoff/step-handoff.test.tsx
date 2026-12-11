@@ -1,6 +1,6 @@
 /**
  * 看板上的三样东西（v0.10.1 需求6 三段 H13 / H16 / H17）：步骤卡的执行历史、「换执行者重做」、
- * 方案卡片 / 任务弹窗里的「之前：A」。对照测试清单 B01-CG-8 / B01-CG-9 的组件层。
+ * 方案卡片 / 任务弹窗里的「之前：A」。对照用例 B01-CG-8 / B01-CG-9 的组件层。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -1,8 +1,10 @@
 /**
- * 文档扫描的公共部分：扫哪些文件、怎么从代码里扒出注释。`check-doc-refs.mjs` 和 `check-stale-doc-phrases.mjs`
- * 共用，别的检查脚本要用同一套口径也从这里拿。
+ * 文档扫描的公共部分：扫哪些文件、怎么从代码里扒出注释、核对写在字符串里的章节引用。
+ * `check-doc-refs.mjs`、`check-stale-doc-phrases.mjs`、`guard/run.mjs`、`review-precheck.mjs` 共用，
+ * 别的检查脚本要用同一套口径也从这里拿。
  */
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 /** 扫描的文本后缀；不在表里的文件不看。 */
@@ -120,4 +122,35 @@ export function extractComments(lines) {
     out.push(comment);
   }
   return out;
+}
+
+/**
+ * 核对一个章节引用对不对得上现文：`DEVELOP_READ.MD「§12.1 提交前验证门」`。给写在字符串里的出处用——
+ * 约束登记表的「出处」、预检脚本里每条扫描的「现行规则」——那些不是注释，`check-doc-refs.mjs` 查不到。
+ * 返回 null（对得上；或者不是这种写法，判不了），或者一句说明哪里对不上。
+ */
+export function sectionRefProblem(root, ref) {
+  const m = /^([\w.\-\u4e00-\u9fff/]+\.(?:md|MD))「§(\d+(?:\.\d+)*)\s*([^」]*)」/.exec(String(ref ?? ""));
+  if (!m) return null;
+  const [, doc, number, stated] = m;
+  let text;
+  try {
+    text = readFileSync(path.join(root, doc), "utf8");
+  } catch {
+    return `${doc} 不存在`;
+  }
+  let actual;
+  for (const line of text.split(/\r?\n/)) {
+    const h = /^#{1,6}\s+(\d+(?:\.\d+)*)[.．]?\s+(.+?)\s*$/.exec(line);
+    if (h && h[1] === number) {
+      actual = h[2];
+      break;
+    }
+  }
+  if (actual === undefined) return `${doc} 里没有编号为 ${number} 的章节`;
+  const norm = (s) => s.replace(/[\s：:，,。.（）()「」“”"'·、；;—-]/g, "");
+  const want = norm(stated);
+  // 引用可以只写标题的前半截，也可以比标题多带几个字（冒号后面的说明）；对不上才是问题
+  if (want && !norm(actual).startsWith(want) && !want.startsWith(norm(actual))) return `${doc} 里 §${number} 现在的标题是「${actual}」`;
+  return null;
 }

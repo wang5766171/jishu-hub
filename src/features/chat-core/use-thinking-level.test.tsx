@@ -1,7 +1,7 @@
 /**
  * v0.10.0 需求6-A：思考等级按会话记。
  * 用户原话：「jishu agent 思考等级只影响会话内，新会话默认取模型配置（缺陷）」
- * 对应用例 tests/06-测试清单.md CU-10（真实模型链路是 CM-1 / CM-2）。
+ * 对应用例 CU-10（真实模型链路是 CM-1 / CM-2）。
  */
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

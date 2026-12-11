@@ -1,6 +1,5 @@
 /**
- * 装包后第七轮反馈（2026-12-04 晚；用户原话与裁决见需求2 `00-原始需求.md` §二十、§20.5；用例清单
- * `tests/06-测试清单.md` §二十七；需求6 第 4 条的清单在需求6 的 `tests/06`）。
+ * 装包后的用户实测反馈（界面层，用例编号 SF-1 起；括号里的 VW-D1 这类是同一问题在设计确认单里的编号）。
  *
  * 覆盖什么：
  * - SF-1（VW-D1 / VW-D2）  进指挥台默认在「会话」页签；左栏「新建任务」先落回会话页签的常规新会话页（发起页），表单在
@@ -8,7 +7,7 @@
  * - SF-2（PC-D1）          会话里的方案卡片和看板同一份步骤、有宽度上限、步骤多列（只用档案里现成的任务）；
  * - SF-3（EB-D1 + ST-D1 + EA-D1）
  *                          在会话里发起任务（事项明确）→ 主智能体不问、同一轮里直接把方案交上来；出方案期间会话里
- *                          **没有**「正在出方案…」分隔线（那是引擎另起一轮出考卷才有的，v0.10.1 需求4 批次04 起不再有）、
+ *                          **没有**「正在出方案…」分隔线（那是引擎另起一轮出考卷才有的，「出方案改成一段」起不再有）、
  *                          引擎的提示词和方案文字不露出 → 方案卡片 = 看板步骤（要模型，flash）；
  *                          第八轮反馈第 1 / 2 条起：会话上方没有飘着的「不填验收标准」、事项明确不问；
  * - SF-4（EB-D2）          在会话里发起任务（话很含糊）：主智能体至多问一次、选项里带「不填」；答完不再确认、直接出方案
@@ -18,8 +17,8 @@
  *                          人答完不再问第二个问题、直接出方案（要模型，flash；第八轮反馈第 2 条）；
  * - SF-5（PR-D1）          步骤写了没登记的真实目录：自动登记成项目（要模型，flash；分派者没照做就如实跳过）；
  * - SF-6（ST-D3）          看板表单发起的任务：出方案中途才切到会话页签，接得上这一轮的直播、方案落地后卡片在
- *                          （要模型，flash；v0.10.1 需求4 批次04 起看板发起也走「一段话发进主智能体会话」，不再有分隔线可补）；
- * - TL-D1（需求6）         模型设置里按模型选「思考深度」→ 新会话实际用的就是那一档；选回「默认」恢复（两条很短的消息）。
+ *                          （要模型，flash；「出方案改成一段」起看板发起也走「一段话发进主智能体会话」，不再有分隔线可补）；
+ * - TL-D1                 模型设置里按模型选「思考深度」→ 新会话实际用的就是那一档；选回「默认」恢复（两条很短的消息）。
  *
  * 「分派者不出思考、不调工具」那条（ST-D2）在本机造不出来：这几个模型的档位只有 中 / 高 / 超高 / 最大，没有「关」——
  * 那条路径由单测 ST-G11 / ST-G12 钉着，这里不写。
@@ -59,7 +58,7 @@ import {
   waitTask,
   WIDE_VIEWPORT,
 } from "./command-center.mjs";
-// 功能脚本（v0.10.1「脚本按功能组织」，2026-12-11 用户裁决）：找主智能体的会话、等它说完、等方案落地、发起任务这些动作
+// 功能脚本（按「脚本按功能组织」的裁决）：找主智能体的会话、等它说完、等方案落地、发起任务这些动作
 // 搬去了 steps/；这里原样再导出，别的场景脚本不用改。
 import { getTask, leadConv, planDivider, questionCards, stopButton, waitLeadReply } from "../steps/lead-plan.mjs";
 import { startFromConversation } from "../steps/start-task.mjs";
@@ -205,7 +204,7 @@ async function runAskPath(ctx, { label = "SF", choose }) {
   const usersBefore = await usersAfterAnswer(ctx, first);
   const watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore });
   problems.push(...watched.problems.map((text) => `出方案期间：${text}`));
-  // v0.10.1 需求4 批次04（出方案改成一段）：方案在回答的这一轮里就交了，「正在出方案…」分隔线只在引擎另起一轮出考卷时才有——
+  // 「出方案改成一段」起：方案在回答的这一轮里就交了，「正在出方案…」分隔线只在引擎另起一轮出考卷时才有——
   // 看到它说明方案不是同一轮交的。
   if (watched.sawDivider) problems.push("出方案期间会话里出现了「正在出方案…」分隔线：方案不是在回答的这一轮里交的（考卷那一轮又来了）");
   if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
@@ -257,7 +256,7 @@ function acceptanceShownIn(reply, acceptance) {
  * 引擎的提示词或方案文字；直到方案出来 / 任务停住 / 超时。`usersBefore` 是开始盯之前的用户气泡数（测试自己替人答过的
  * 那一下之后取的数），期间多出一个都算问题。返回 { detail, sawDivider, problems, shots }。
  *
- * `sawDivider` 的意思（v0.10.1 需求4 批次04「出方案改成一段」起反过来用）：那条分隔线只在**引擎另起一轮出考卷**时才有；
+ * `sawDivider` 的意思（「出方案改成一段」起反过来用）：那条分隔线只在**引擎另起一轮出考卷**时才有；
  * 方案应当是主智能体在回答人的这一轮里交的，所以看到它 = 方案不是同一轮交的，各条用例据此判问题。
  */
 async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
@@ -299,7 +298,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
     const text = await conv.innerText().catch(() => "");
     for (const needle of ["JISHU-", '"depends_on"', "你是任务分派者", "jishu-action", "```jishu-plan"]) {
       if (!text.includes(needle)) continue;
-      // 主智能体回答人的那一轮（不是出方案轮次）里露出了动作块的原文。v0.10.1 需求4 给动作块加了占位之后，
+      // 主智能体回答人的那一轮（不是出方案轮次）里露出了动作块的原文。动作块占位上线之后，
       // 这条路不该再出现「打字时按代码块原样显示一小会儿」——看到了说明占位没生效（占位本身由 command-polish 的 CQ-6 判）。
       // 这里记一笔、不直接判红：出方案轮次已经开始（分隔线出现之后）还看得到，才算真泄漏。
       if (needle === "jishu-action" && !sawDivider) {
@@ -504,7 +503,7 @@ export const seventhFeedbackCases = [
       await ctx.shot("SF1-进指挥台默认会话页签");
 
       await newTaskButton(ctx).click();
-      // 等发起页给 20 秒（2026-12-08 改）：分派者的工作目录没读到之前那一屏是一片空白，实测 0.3～13.5 秒不等，8 秒不够
+      // 等发起页给 20 秒（时限放宽过）：分派者的工作目录没读到之前那一屏是一片空白，实测 0.3～13.5 秒不等，8 秒不够
       await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
       if (await ccPage(ctx).locator("[data-task-view]").count()) throw new Error("点了「新建任务」，页面还选中着一个任务");
       // 是常规新会话页那一屏：标题、输入框、发送钮都在；没有另画的入口。
@@ -570,7 +569,7 @@ export const seventhFeedbackCases = [
       for (const step of picked.steps) await expect(latest.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
       // 选中的任务有要处理的事时，「需要你处理」的右侧栏会自己弹开，把会话列挤到 600 多像素、卡片跟着只剩
       // 一列——那是卡片的布局规矩（容器不到 48rem 就一列，v0.10.0 起如此），不是这条要验的。量之前像人
-      // 一样把它收起来（2026-12-10 包上冒烟：档案里排在前面的正好是一条「需要你处理」的任务）。
+      // 一样把它收起来（包上冒烟：档案里排在前面的正好是一条「需要你处理」的任务）。
       const attentionOpen = (await page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]').count()) > 0;
       if (attentionOpen) {
         await page.locator("[data-right-sidebar] [data-right-sidebar-collapse]").first().click();
@@ -654,7 +653,7 @@ export const seventhFeedbackCases = [
 
       const problems = [];
       const conv = leadConv(ctx);
-      // v0.10.1 需求4 批次04 起方案在回答的这一轮里就交了（这一轮还没说完就可能落地）：从刚发起起就盯——提问卡
+      // 「出方案改成一段」起方案在回答的这一轮里就交了（这一轮还没说完就可能落地）：从刚发起起就盯——提问卡
       //（事项明确不该问；问了记一笔并替人答一句让它继续）、「正在出方案…」分隔线、多出的用户气泡、露出的内部内容。
       // 先等你打的那一句显示出来再开始数用户气泡（基数取早了，这一句本身会被当成「多出来的」）。
       await expect(userBubblesOf(conv).first(), "你打的那一句话显示在会话里").toBeVisible({ timeout: 30000 });

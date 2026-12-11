@@ -504,7 +504,7 @@ async fn the_reviewer_is_told_what_the_executor_reported_through_the_tool() {
 }
 
 /// 执行者怎么报结果由接入层告诉引擎（`set_step_result_tool_probe`：能力位 + 随包扩展开没开），
-/// 引擎自己不按身份认任何一家智能体（同主智能体交动作，DEVELOP_READ §4）：说带工具，发给执行者的
+/// 引擎自己不按身份认任何一家智能体（同主智能体交动作，只问能力位不问身份）：说带工具，发给执行者的
 /// 指令就是「调工具上报」；没告诉过、或说不带（用户关了那个扩展）就是明文 STEP_RESULT 行——
 /// 不给执行者一套调不通的工具叫它去试。
 #[tokio::test]

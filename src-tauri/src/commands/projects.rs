@@ -174,8 +174,8 @@ pub(crate) fn load_claude_md(
 
 // ── v0.10.0 需求1：项目指令可视化（实施细化 M-r）────────────────────────────
 // 项目指令（CLAUDE.md / AGENTS.md）各家智能体自己读，hub 只做可视化查看 / 编辑。
-// 哪些文件、在项目里的什么路径由 adapter 的路径表给（DEVELOP_READ §5.2：差异经
-// adapter，不写在页面里）；读写只认 adapter 清单里的 label。
+// 哪些文件、在项目里的什么路径由 adapter 的路径表给（各家差异经
+// adapter 表达，不写在页面里）；读写只认 adapter 清单里的 label。
 
 fn instruction_list_impl(
     registry: &agent::AgentRegistry,
@@ -251,7 +251,7 @@ pub(crate) async fn project_instruction_list(
     agent_id: String,
     project_path: String,
 ) -> Result<Vec<agent::InstructionFile>, String> {
-    // 只极短持锁克隆 Arc<registry>，IO 移到阻塞线程池（DEVELOP_READ §14.1）。
+    // 只极短持锁克隆 Arc<registry>，IO 移到阻塞线程池（持锁期间不做 IO）。
     let registry = with_app_state(&state, |s| s.registry.clone())?;
     tauri::async_runtime::spawn_blocking(move || {
         instruction_list_impl(&registry, &agent_id, &project_path)

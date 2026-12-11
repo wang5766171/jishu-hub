@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * run.mjs —— jishu-hub 自动化测试运行入口（v0.9.8 需求20）
+ * run.mjs —— jishu-hub 自动化测试运行入口
  *
  * 用法（仓库根目录）：
  *   node scripts/e2e/run.mjs --suite smoke                  基础冒烟（不需要模型与网络）
@@ -25,11 +25,11 @@
  *         --out <目录>        结果输出目录（默认 scripts/e2e/results/<时间戳>/，已 gitignore；已存在会告警）
  *         --only I1,I3        只跑指定编号（还原类用例始终执行）
  *         --cleanup           测完清理：各块收尾取消并删除自己建的任务 / 会话 / 一次性项目（清道夫式的还原用例仍要点名才跑）。
- *                            **默认不清理**——v0.10.0 用户实测反馈轮裁决「那你下次测试不要清理了」。这条规矩原先靠
- *                            「记得带 --keep」，之后又漏过三次（2026-12-05 删了 62 个测试任务；12-07 两遍漏带），
+ *                            **默认不清理**——用户实测反馈轮裁决「那你下次测试不要清理了」。这条规矩原先靠
+ *                            「记得带 --keep」，之后又漏过三次（一次删了 62 个测试任务；另有两遍漏带），
  *                            所以默认值翻过来；`--keep` 仍然认，写了等于没写。
  *         --list              列出场景包里的用例
- *         --checklist         输出四字段用例清单（markdown，可直接落 06-测试清单.md）
+ *         --checklist         输出四字段用例清单（markdown）
  *         --no-lang-switch    界面不是中文时不自动切换（默认：临时切中文，结束后还原并读回）
  *
  * 退出码：0 = 全部通过（跳过不算失败）；1 = 有失败（含还原没做成、界面语言没还原）；2 = 无法运行（未附着 /
@@ -206,7 +206,7 @@ function selectedCases(suite, only, keep = true) {
   if (keep) return cases.filter((c) => !c.cleanup);
   // 还原类用例始终保留（否则 --only P1 装上的扩展没人卸）。「清道夫」式的还原（explicitOnly）除外：
   // 它收走的不只是本轮建的东西，还有档案库里以前留下的测试数据——只能点名跑。
-  //（2026-12-05：`--suite command --only CC-3` 漏带 --keep，CRX-1 把档案库里 62 个测试任务删了。）
+  //（`--suite command --only CC-3` 漏带 --keep 时，CRX-1 曾把档案库里 62 个测试任务删了。）
   for (const c of suite.cases) if (c.cleanup && !c.explicitOnly && !cases.includes(c)) cases.push(c);
   return cases;
 }
@@ -314,7 +314,7 @@ async function main() {
     console.error(`未知场景包「${suiteName}」。\n${USAGE}`);
     return 2;
   }
-  // 默认不清理测试数据（用户 2026-11-29 裁决「那你下次测试不要清理了」）；只有显式写 --cleanup 才清理。
+  // 默认不清理测试数据（用户裁决「那你下次测试不要清理了」）；只有显式写 --cleanup 才清理。
   // `--keep` 是老写法，仍然认。
   const keep = !(args.cleanup === true || args.cleanup === "1" || args.cleanup === "true");
   const cases = selectedCases(suite, args.only, keep);
@@ -554,7 +554,7 @@ async function main() {
       state.curatedBaseline = null; // 取不到基线：FX2 如实说明没法核对
     }
     log(`项目：${project || "(未识别)"}｜已装扩展基线：${state.baselineSources.length} 个｜已装本地精选件基线：${state.curatedBaseline ? `${state.curatedBaseline.length} 个` : "没取到"}`);
-    // 开工前核对（2026-12-11 白跑了两段换来的，只提醒不拦——有的场景包就要在别的档位 / 别的智能体下跑）：
+    // 开工前核对（白跑了两段换来的教训，只提醒不拦——有的场景包就要在别的档位 / 别的智能体下跑）：
     // ① 还有回合在跑：切档位的用例会全部避让，上一条没跑完的用例留下的回合还会占着分派者 / 执行者的会话；
     // ② 内置智能体的访问档位不是「完全访问」：改档位的用例中途被打断会把它留在切过去的那一档，之后要内部动作
     //    （重规划、换执行者）的用例全被拒；③ 常规会话当前选的不是内置智能体：用命令行登记一次性项目的用例会落到别家名下。

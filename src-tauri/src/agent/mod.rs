@@ -6,7 +6,7 @@ pub mod adapters;
 pub mod capability;
 pub mod policy;
 pub mod tool_view;
-// v0.8.0 需求2 Phase 1：classify.rs（死代码，01 §4.1）已删除，分类唯一权威在 tool_view.rs。
+// v0.8.0 需求2 Phase 1：classify.rs（死代码）已删除，分类唯一权威在 tool_view.rs。
 pub mod claude_code;
 pub mod command_config;
 // v0.8.1 需求1 M1：ConfigAdapter 角色拆分（raw/备份/模型库/MCP/bridge/权限模式六角色）。
@@ -276,8 +276,7 @@ pub enum TransportSurface {
     Embedded,
     /// codex's JSON-RPC 2.0 app-server protocol (thread/turn model). Added for
     /// v0.6.0 interaction generalization — codex answers structured business
-    /// questions via EXPERIMENTAL `item/tool/requestUserInput`. See
-    /// `交互模式通用化设计_20260616.md` (§7.2).
+    /// questions via EXPERIMENTAL `item/tool/requestUserInput`.
     CodexAppServer,
 }
 

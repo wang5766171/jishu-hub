@@ -1,5 +1,5 @@
 /**
- * handoff.mjs —— v0.10.1 需求6「跨智能体会话共享」的积木。
+ * handoff.mjs ——「跨智能体会话共享」的积木。
  *
  * 一段对话做到一半换个智能体接着做：会话头上选目标 → 在原会话上切（不新增会话、不自动发消息）→
  * 接手的智能体收到一段 hub 写的接力说明（跟在新一段的第一条消息后面，会话里不画出来）→ 会话页按分段看，
@@ -14,7 +14,7 @@
  *
  * 前提：要模型的几条各建自己的测试会话（默认留着）。HO-2 / HO-3 另需一个装好、配好模型的第二家智能体，
  * HO-5 另需一个能给任务用的第二家执行者和已构建的 jishu-cli（一次性项目）——缺哪样如实跳过。
- * 聚合会话记在 `<hub_home>/session-handoffs.db`，是产品的数据，测试建的默认留着。D16 乙（2026-12-10）之后
+ * 聚合会话记在 `<hub_home>/session-handoffs.db`，是产品的数据，测试建的默认留着。D16 乙之后
  * hub 不再往 `<hub_home>/handoffs/` 写全文副本：接手的智能体拿到的是各家自己那份会话记录的路径。
  */
 
@@ -85,7 +85,7 @@ async function lookup(ctx, agentId, sessionKey) {
 
 /**
  * 会话头的 8 位短号 → 完整会话号。会话号是按时间排的（UUID v7），同一分钟里建的两条前 8 位一模一样
- *（2026-12-09 实测：相邻两条用例建的会话都是 01a25adc 开头）——对上多条时取最近活跃的那条，不取清单里碰巧排第一的那条。
+ *（实测过：相邻两条用例建的会话都是 01a25adc 开头）——对上多条时取最近活跃的那条，不取清单里碰巧排第一的那条。
  */
 function fullIdOfRows(rows, shortId) {
   const hits = rows.filter((row) => String(row.id).startsWith(shortId));
@@ -175,7 +175,7 @@ async function openSwitcher(ctx, currentId) {
 /**
  * 菜单里能选的那一家里挑一个（不是当前这家）；没有就收起菜单、返回 null。
  * 先挑谁：环境变量 JISHU_HANDOFF_TARGET 里点名的（逗号隔开，按先后）优先——有的机器上某一家「装着」但起不来
- *（2026-12-09 的这台：Codex 的全局包早就没了、只剩一个失效的快捷方式，菜单上还列着它能选）；没点名就挑菜单里第一个能选的。
+ *（有的机器：Codex 的全局包早就没了、只剩一个失效的快捷方式，菜单上还列着它能选）；没点名就挑菜单里第一个能选的。
  */
 async function pickTarget(ctx, currentId) {
   const options = await menuOptions(ctx);
@@ -451,8 +451,8 @@ export const handoffCases = [
       const turn = await app.waitTurn({ budgetMs: 240000 });
       check(turn.done, `「${labelB}」的回合 4 分钟没有结束`);
 
-      // 这一家的引擎根本没起来时（2026-12-11 的这台：Codex 的全局包没了、只剩失效的快捷方式，菜单上还列着它能选），
-      // 回合起来了又马上收场、会话号一直解析不出来，界面上那句话是引擎的报错原文。这是环境不具备，不是需求6 的行为
+      // 这一家的引擎根本没起来时（如：全局包没了、只剩失效的快捷方式，菜单上还列着它能选），
+      // 回合起来了又马上收场、会话号一直解析不出来，界面上那句话是引擎的报错原文。这是环境不具备，不是跨智能体切换的行为
       // 错了——如实跳过，要用 JISHU_HANDOFF_TARGET 指名另一家。会话号没出来、界面上却不是报错的，照旧算失败。
       let shortB = null;
       try {
@@ -783,7 +783,7 @@ export const handoffCases = [
       if (!executorA) ctx.skip("内置智能体不能给这个任务当执行者——这一条按内置智能体当原执行者写的");
       const executorB = usable.find((agent) => agent.id !== executorA.id);
       // 要模型的真实路径：分派者的模型候选读得到才往下走（等表单读完、分派者选内置智能体之后再读，
-      // 不把「还没读到」当成「没配」——2026-12-10 回归里这一条这么被跳过了一次）。
+      // 不把「还没读到」当成「没配」——回归里这一条这么被跳过过一次）。
       await requireModels(ctx);
 
       const [p] = await prepareProjects(ctx, "e2e-ho5-");

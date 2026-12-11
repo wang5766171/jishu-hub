@@ -1,5 +1,5 @@
 /**
- * common-v0100.mjs —— v0.10.0 两个需求（记忆与指令体系、任务指挥台）的积木共用的助手。
+ * common-v0100.mjs —— 记忆与指令体系、任务指挥台两份积木共用的助手。
  * 不是积木文件（不导出用例）；只放两份积木都要用的东西，不往 lib-pw 里加助手。
  *
  * - 真实 CLI（jishu-cli）的调用：隔离的 JISHU_HUB_HOME、退出码与输出；
@@ -8,7 +8,7 @@
  * - 会话落盘文件的定位（按会话号 / 按工作目录）。
  *
  * 为什么一次性项目不放在系统临时目录：产品扫描项目时会滤掉系统临时目录下的工作目录
- *（pi_session.rs 的 is_non_project_cwd，v0.9.6 需求3），放进去的产品根本不认。默认放在
+ *（pi_session.rs 的 is_non_project_cwd），放进去的产品根本不认。默认放在
  * `<home>/.jishu-hub-e2e-projects/`，可用环境变量 JISHU_E2E_PROJECTS_DIR 换位置。
  * 为什么用命令行登记：「添加项目」走系统原生目录对话框；而内置智能体的项目列表是按
  * 「会话记录里的工作目录」扫出来的——`jishu-cli chat send --project <目录>` 是用户也能走的
@@ -194,7 +194,7 @@ export async function openManage(ctx) {
 export const manageMenu = (page) => page.locator("nav.space-y-5");
 
 /**
- * 让某一条后端请求晚到 ms 毫秒，期间跑 action（v0.10.1 需求1，D10 乙时加的）。**只拖、不改应答**——后端照常回答，
+ * 让某一条后端请求晚到 ms 毫秒，期间跑 action（给「还没读到」类用例造迟到的后端）。**只拖、不改应答**——后端照常回答，
  * 只是页面晚一点拿到，像机器忙、后端慢的那一下。用来给「还没读到」的那一屏截图 / 量尺寸：这类画面平时只存在
  * 几十到几百毫秒，等不到截图就过去了。pattern 是命令名或正则（按请求的地址匹配）。
  *
@@ -245,7 +245,7 @@ export async function switchToEnglish(ctx) {
   await openManage(ctx);
   await toEnglishButton(ctx.page).click();
   // 认管理页左上角那颗「Back to workspace」钮，不去读整页文字的开头：开着的项目标签多的时候（跑了一整天用例，标签条里
-  // 挂着二十几个一次性项目），整页文字的前 400 个字全是标签名，那一行永远读不到——2026-12-11 UL-10、UL-20、UL-23、
+  // 挂着二十几个一次性项目），整页文字的前 400 个字全是标签名，那一行永远读不到——UL-10、UL-20、UL-23、
   // LS-6、CQ-9 一起这么红过，截图里那颗钮好好地在那儿。
   await expect(ctx.page.getByRole("button", { name: "Back to workspace", exact: true })).toBeVisible({ timeout: 10000 });
 }
@@ -278,7 +278,7 @@ export const projectCard = (page, name) =>
     .filter({ has: page.locator("h3").filter({ hasText: new RegExp("^" + escapeRegExp(name) + "$") }) });
 /** 项目卡片（按路径：卡片上的路径段落 title 就是项目根目录）——同名项目（S8）只能靠这个区分。
  *  斜杠方向不算差别：同一个目录，项目清单报的和任务接口报的可能一个正斜杠、一个反斜杠（主智能体工作目录就是这样），
- *  两种写法都认（2026-12-11 LV-D1 拿任务接口报的路径去找卡，数出 0 张）。 */
+ *  两种写法都认（LV-D1 拿任务接口报的路径去找卡，数出过 0 张）。 */
 export const projectCardByDir = (page, dir) => {
   const text = String(dir);
   const flipped = text.includes("\\") ? text.replace(/\\+/g, "/") : text.replace(/\//g, "\\");
@@ -420,7 +420,7 @@ export async function pinnedTabs(ctx) {
 /**
  * 会话页：从能力中心点开某个会话插件的卡片（人点开的那条路）。右侧栏正开着别的时候，点能力中心按钮的
  * 第一下是「收起为胶囊」、第二下才弹清单——所以点到清单出现为止。
- * v0.10.1 需求1 A2-1 起清单和任务看板的能力中心是同一份组件：认卡片靠 `data-session-hub-entry`（原先按
+ * 清单和任务看板的能力中心是同一份组件：认卡片靠 `data-session-hub-entry`（原先按
  * `.w-60 button[title=…]` 找的旧清单已经不在了）。
  */
 export async function openFromSessionHub(ctx, pluginId) {

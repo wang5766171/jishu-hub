@@ -1,5 +1,4 @@
-// §12 处置说明（v0.9.5 立案；v0.9.7 需求2 补充执行完毕，2026-11-08；
-// v0.10.0 需求2 清除现有任务实现——任务工作台、节点会话、任务侧栏与输入区
+// 处置说明（清除现有任务实现——任务工作台、节点会话、任务侧栏与输入区
 // 工作模式随任务实现一并移除，会话页回到「只有一种会话」）
 // ─────────────────────────────────────────────────────────────────────
 // 现状：2414 行（v0.10.0 清除前 3398）。拆分预案已执行（零逻辑变更纯移动，
@@ -48,7 +47,7 @@ import { SessionPinnedPage } from "@/features/memory/session-pinned-page";
 import { useSessionPinnedEntry } from "@/features/memory/use-session-pinned-entry";
 // 5c（v0.9.5 需求1）已回退（2026-09-30 测试期用户裁决）：头部插件快捷区
 // 与「能力中心统一调度」冲突——面板类插件默认收在能力中心，不在头部平铺。
-// 重新设计的入口形态见需求1 GUI 统一优化（02 §GUI 重设计）。
+// 入口形态后来按 GUI 统一重设计落定：面板类插件收在能力中心。
 // 5e/5f（v0.9.5 需求1）：插件快捷执行共享（命令面板 / /plugin 命令）。
 import { runPluginQuickAction } from "@/lib/plugin-quick-run";
 import { listSessionPlugins, useEnabledSessionPlugins } from "@/features/session-kernel/plugins/registry";
@@ -1517,7 +1516,7 @@ export function ChatPage({
   if (!dataHubRef.current) dataHubRef.current = new SessionDataHub();
   const dataHub = dataHubRef.current;
 
-  // v0.9.2 需求1：会话内核上下文——插件的唯一取数/命令入口（05 §3.2）。
+  // 会话内核上下文——插件的唯一取数/命令入口。
   useEffect(() => {
     dataHub.publishApprovals(approvalProjection);
   }, [approvalProjection, dataHub]);
@@ -1971,7 +1970,7 @@ export function ChatPage({
                 {/* v0.9.2 测试期：侧边栏面板宿主（sidebar-panel 挂载形态，挤压式
                     布局；与悬浮宿主平行，由能力中心统一调度）。 */}
                 <SessionSidebarLayer ctx={sessionKernelCtx} />
-                {/* v0.10.0 需求1 §3.5 形态二：钉住页面——会话主区切换为清单 / 就地
+                {/* 钉住页面：会话主区切换为清单 / 就地
                     编辑的整页视图（盖在消息区之上，页头保留），不是弹窗不是抽屉。 */}
                 {pinnedEntry.pinnedPageOpen && pinnedEntry.activeSessionId !== null ? (
                   <SessionPinnedPage
@@ -2364,7 +2363,7 @@ export function ChatPage({
                       // 重载即消失（改前复现 p4：停止后三个占位挂 20 秒）。
                       closeSteerQueueOnLocalDrop([finalKey, selectedSession], {
                         viewedSession: selectedSession,
-                        // 内核不引页面类型（§8.1）：这里收窄回 Message[]
+                        // 内核不引页面类型：这里收窄回 Message[]
                         onSessionMessages: (messages) => setSessionMessages(messages as Message[]),
                         markPendingReply: (key) => pendingReplyStartedAtRef.current.set(key, Date.now()),
                       });

@@ -1,10 +1,9 @@
 /**
- * v0.10.0 需求6 §十（EF-11）：插件市场的扩展列表退化成 npm 兜底卡时，内置扩展包不显示「卸载」。
+ * 用例 EF-11：插件市场的扩展列表退化成 npm 兜底卡时，内置扩展包不显示「卸载」。
  * 用户原话：「pi-lens这个扩展包有点奇怪 在已安装--扩展包中没有显示卸载按钮，只能卸载更新
  * 在插件市场--扩展生态中，显示了卸载按钮 它到底能不能卸载，两边逻辑需要一致起来」。
  * 答案是内置包不能卸载（后端 guard_uninstall_target 会拒绝）——已装页只给「卸载更新」、
  * Pi Index 卡早就按内置判了，npm 兜底卡漏了这层判断，出一个点了只报错的按钮。
- * 用例编号沿用的是需求6（开关与设置作用域）测试清单 §六 的编号。
  */
 import i18n from "@/i18n";
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -36,7 +35,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
 /** 内置包 pi-lens（catalog 里有、已注册）+ 市场包 pi-fireworks（已注册）。 */
 const INSTALLED = ["npm:pi-lens@4.3.0", "npm:pi-fireworks@0.5.0"];
 
-describe("插件市场 · npm 兜底卡的「卸载」按钮（需求6 §十 / EF-11）", () => {
+describe("插件市场 · npm 兜底卡的「卸载」按钮（EF-11：内置包不可卸）", () => {
   beforeAll(async () => {
     await i18n.changeLanguage("zh");
   });

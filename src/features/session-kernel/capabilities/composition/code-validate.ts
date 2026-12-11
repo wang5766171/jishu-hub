@@ -1,7 +1,7 @@
 /**
  * 混合插件 component.js 代码校验（v0.9.5 需求1（原需求26）2a）。
  *
- * 校验分层（01 §二设计）：
+ * 校验分层：
  * - **语法检查**（编辑器实时）：acorn 解析——错误行号+列+原因；
  * - **契约检查**（保存前）：AST 遍历找 `JishuPlugin.register(id, factory)`
  *   调用——两参数形态、factory 形状（version 字面量 === PLUGIN_API_VERSION、

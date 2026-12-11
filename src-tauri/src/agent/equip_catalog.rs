@@ -409,7 +409,7 @@ fn pre_search_blocking(tags: &[String], installed: &InstalledSet) -> Vec<Candida
 /// [`pre_search_blocking`] 的可注入版（单测给计数替身，不联网）。
 ///
 /// 检索包一层 [`equip_search::CachedBackend`]：同一个标签 10 分钟内直接用上次
-/// 的结果，不再联网（02 S3 / E212 ⑦ / 验收 #8 写的「有缓存」——此前只有命令行
+/// 的结果，不再联网（「有缓存」——此前只有命令行
 /// 接了缓存，hub 这条路每次都联网）。失败 / 超时的标签另记一笔短时负缓存
 /// （[`super::equipment_db::SEARCH_NEGATIVE_TTL_MS`]）：断网或市场不通时，
 /// 不是每个新对话的第一句都白等满一个超时。

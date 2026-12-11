@@ -13,7 +13,7 @@ const isNestedBuild = !!process.env.IS_BUILD_MJS;
 if (existsSync(piRoot) && !isNestedBuild) {
   console.log("Building bundled pi agent via pack-pi.mjs...");
   const packResult = spawnSync("node", ["./scripts/pack-pi.mjs"], { cwd: root, stdio: "inherit", shell: false });
-  // pi-bundle 构建失败必须终止整体打包（2026-08-30 复盘：曾静默放行产出空
+  // pi-bundle 构建失败必须终止整体打包（事故复盘：曾静默放行产出空
   // pi-bundle 的安装包，安装后 agent 缺 cli.js 报"未安装"）。
   if (packResult.status !== 0) {
     console.error(`[build] pack-pi.mjs failed (exit ${packResult.status}) — aborting.`);
@@ -41,7 +41,7 @@ for (const [command, args] of steps) {
   }
 }
 
-// v0.9.8 需求20（用户裁决：测试基建提交 git、但不进安装包）——前端产物构建完先过守卫：
+// 用户裁决：测试基建提交 git、但不进安装包——前端产物构建完先过守卫：
 // e2e 测试基建（scripts/e2e、playwright）不得混进 dist / 打包清单 / 随包资源，命中即中止打包。
 {
   console.log("Checking e2e test infra is not bundled...");

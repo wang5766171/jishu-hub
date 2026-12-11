@@ -1,6 +1,6 @@
 /**
  * 积木：驱动库自身能力（不需要模型与网络）。
- * 对应需求20 的 D1~D7：附着 / 可信事件 / 命中测试 / strict / 截图口径 / 契约直调 / 错误捕获。
+ * 用例 D1~D7：附着 / 可信事件 / 命中测试 / strict / 截图口径 / 契约直调 / 错误捕获。
  */
 import fs from "node:fs";
 import { open, DEFAULT_VIEWPORT } from "../lib-pw.mjs";

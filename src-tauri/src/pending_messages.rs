@@ -7,8 +7,8 @@
 //! 重载即丢失（用户实测：卡死重启后最新问话消失）。
 //!
 //! 本模块在 hub 侧记录「已发送、尚未确认落盘」的用户消息
-//!（`~/.jishu-hub/pending_messages.db`，SQLite——DEVELOP_READ §13 记录类
-//! 数据原则；路径经 manifest::hub_home，JISHU_HUB_HOME 可覆盖，测试隔离
+//!（`~/.jishu-hub/pending_messages.db`，SQLite——记录类数据优先落独立
+//! SQLite 库；路径经 manifest::hub_home，JISHU_HUB_HOME 可覆盖，测试隔离
 //! 同源）。
 //!
 //! 一笔账 = 一次发送。账本身份 = 自增主键（随发送请求带到引擎侧，永不

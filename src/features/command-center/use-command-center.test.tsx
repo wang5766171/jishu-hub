@@ -312,7 +312,7 @@ describe("useCommandCenterState", () => {
     });
   });
 
-  it("在会话里发起任务：走自己的命令（不是新建任务那条），入参形状相同，成功后选中新任务（§二十七 ST-G2）", async () => {
+  it("在会话里发起任务：走自己的命令（不是新建任务那条），入参形状相同，成功后选中新任务（ST-G2）", async () => {
     installBackend(invokeMock, {
       tasks: [],
       startFromConversation: (input) => makeTask({ id: "task-new", title: input.goal, goal: input.goal, status: "pending" }),
@@ -429,7 +429,7 @@ describe("useCommandCenterState", () => {
     expect(result.current.selectedTaskId).toBeNull();
   });
 
-  it("左栏「新建任务」：什么都不选、落回会话页签；之后任务清单再刷新（任何动作后的重查）也不把最近的任务选回来（§二十七 ST-G9 / ED-G5）", async () => {
+  it("左栏「新建任务」：什么都不选、落回会话页签；之后任务清单再刷新（任何动作后的重查）也不把最近的任务选回来（ST-G9 / ED-G5）", async () => {
     resetCenterViewForTests();
     installBackend(invokeMock, { tasks: [makeTask()] });
     const { result } = renderHook(() => useCommandCenterState());

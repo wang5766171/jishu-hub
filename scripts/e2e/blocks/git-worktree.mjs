@@ -1,10 +1,10 @@
 /**
- * git-worktree.mjs —— v0.10.1 需求2「git 浮层 Worktree」的积木。
+ * git-worktree.mjs ——「git 浮层 Worktree」的积木。
  *
- * 用户原话（v0.10.0 需求5 第 6 条）：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到
+ * 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到
  * 当前项目是git项目才出现」——参考图最下面一栏「Worktree / 本次使用 Worktree」当时没做，这一版补上。
  *
- * 验收口径（v0.10.1 需求2 的批次验收标准）：打开开关后这个对话里的命令在工作树里跑、主目录 git status 不变；
+ * 验收口径：打开开关后这个对话里的命令在工作树里跑、主目录 git status 不变；
  * 浮层显示工作树的路径与分支；停用并清理后目录消失、之后的命令回主目录；有没提交的改动时不删并说明；
  * 回合进行中置灰；非 git 项目不显示这一栏。
  *
@@ -147,7 +147,7 @@ async function stopAndClean(ctx) {
 /**
  * 落盘真值里，用户消息带这个编号的那一条**之后**的工具结果与助手文字（小写、正斜杠；之前的回合不算）。
  * 落盘真值给的是整份会话文件（只按文件的修改时间筛文件，不按回合筛内容）：同一个会话里第二次问 pwd 时，
- * 第一次在工作树里的结果也在里面——2026-12-09 晚 GW-2 就是这样被误判成「停用之后 pwd 还在工作树里」
+ * 第一次在工作树里的结果也在里面——GW-2 就是这样被误判成「停用之后 pwd 还在工作树里」
  * （落盘里这一轮的工具结果和助手文字都是项目目录）。导出来给自测用。
  */
 export function turnAfterNonce(truth, nonce) {
@@ -406,7 +406,7 @@ export const gitWorktreeModelCases = [
       if (!exclude.split(/\r?\n/).some((line) => line.trim() === "/.jishu-hub/worktrees/")) throw new Error(`.git/info/exclude 里没有工作树那一行：${JSON.stringify(exclude)}`);
       const wtBranch = git(wtPath, ["branch", "--show-current"]);
       if (!branchText.includes(wtBranch)) throw new Error(`这一栏写的分支是「${branchText}」，工作树在「${wtBranch}」`);
-      // 开关一打开，这个对话的命令就在工作树里跑了：徽标说的就该是工作树的分支（2026-12-09 晚真机上看到过：
+      // 开关一打开，这个对话的命令就在工作树里跑了：徽标说的就该是工作树的分支（真机上看到过：
       // 第一句话发出去之前徽标还是主目录的分支，这时候切分支改的是主目录）
       if ((await badgeText(page)) !== wtBranch) throw new Error(`开关打开之后徽标是「${await badgeText(page)}」，应是工作树的分支「${wtBranch}」`);
       if (wtBranch === proj.mainBranch) throw new Error("工作树和主目录在同一个分支上——没有另开分支");
@@ -427,7 +427,7 @@ export const gitWorktreeModelCases = [
       if (statusAfterRun !== proj.status) throw new Error(`在工作树里跑过命令后主目录的 git 状态变了：之前 ${JSON.stringify(proj.status)}，现在 ${JSON.stringify(statusAfterRun)}`);
       // 第一句发完、会话号换成真实号之后，**不开浮层**：徽标得一直是工作树的分支（代码评审 R1-06：
       // 以前会话号一解析出来，后端按「引擎的会话头还没有」答了「不在」，前端把它记下来，徽标变回
-      // 主目录的分支，要打开一次浮层才恢复——2026-12-10 凌晨的真机截图里拍到过）。
+      // 主目录的分支，要打开一次浮层才恢复——真机截图里拍到过）。
       // 光看最后一眼不够（先错后对时最后一眼也是对的），所以从发消息之前就逐次记徽标变成了什么样。
       await expect.poll(() => badgeText(page), { timeout: 10000 }).toBe(wtBranch);
       const badgeSeen = await takeBadgeRecord(page);
@@ -611,7 +611,7 @@ export const gitWorktreeModelCases = [
       if (!git(proj.dir, ["branch", "--list", name])) throw new Error(`仓库里没有分支「${name}」`);
       if (mainBranchOf() !== proj.mainBranch) throw new Error(`工作树里新建分支，主目录的分支却变成了「${mainBranchOf()}」`);
       if (git(proj.dir, ["status", "--porcelain"]) !== proj.status) throw new Error("工作树里切了两次分支，主目录的 git 状态变了");
-      // 浮层还开着：「Worktree」那一栏写着的分支也是新的这一条（2026-12-09 晚真机上看到过：徽标换了，这一栏还写着上一个）
+      // 浮层还开着：「Worktree」那一栏写着的分支也是新的这一条（真机上看到过：徽标换了，这一栏还写着上一个）
       await expect(wtRow(page).locator("[data-git-worktree-branch]")).toContainText(name, { timeout: 10000 });
       await ctx.shot("GW6-工作树里切过分支之后");
       await closeGitPopover(ctx);

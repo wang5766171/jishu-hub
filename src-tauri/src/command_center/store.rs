@@ -1,7 +1,7 @@
 //! v0.10.0 需求2：任务指挥台——全局任务档案库（SQLite，
 //! `<hub_home>/command-center.db`）。
 //!
-//! 这是不可再生的长期数据（DEVELOP_READ §13）：版本记在 `PRAGMA user_version`；
+//! 这是不可再生的长期数据（重建等于清空用户档案）：版本记在 `PRAGMA user_version`；
 //! 低版本**逐级原地迁移**（见 [`Store::migrate`]，在 `schema.rs`），禁止 DROP
 //! 重建；版本高于当前程序支持的版本时报错、不打开（不猜结构）。
 //!

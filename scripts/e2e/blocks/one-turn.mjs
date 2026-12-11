@@ -1,5 +1,5 @@
 /**
- * v0.10.1 需求4 批次04「出方案改成一段」（决策清单 D32，用户 2026-12-11 裁决）——要真实模型的几条，
+ * 「出方案改成一段」（用户裁决 D32）——要真实模型的几条，
  * 验收标准就是下面「改之前 / 改之后」的流程与各用例的断言。
  *
  * 改之前的流程：主智能体在对话里只交验收标准，引擎再出一次「考卷」（只许输出 JSON 的那一轮）才交方案；
@@ -32,7 +32,7 @@ import {
   timeline,
 } from "./command-center.mjs";
 import { finishTask } from "./seventh-feedback.mjs";
-// 功能脚本（v0.10.1「脚本按功能组织」，2026-12-11 用户裁决）：发起任务、主智能体出方案、流式对话从 steps/ 来；
+// 功能脚本（按「脚本按功能组织」的裁决）：发起任务、主智能体出方案、流式对话从 steps/ 来；
 // 这条场景脚本只写怎么组合和它自己的断言。
 import { getTask, leadConv, planDivider, stopButton, waitForPlan, waitLeadReply } from "../steps/lead-plan.mjs";
 import { startFromConversation } from "../steps/start-task.mjs";
@@ -72,7 +72,7 @@ function leadShortIdSync(ctx, taskId) {
 
 /** 盯到方案落地（或任务停住）：等方案本身交给功能脚本 `waitForPlan`，这里只在它每次看任务之前盯着这条场景自己的东西——
  *  有没有出现「正在出方案…」分隔线、会话里有没有露出内部内容、用户气泡最多几个；动作块有没有被当成普通代码块画出来
- *  （主智能体在回复里写动作块时，直播里应当是占位「正在读取主智能体的决定…」，不是代码块——v0.10.1 需求4 L2）。
+ *  （主智能体在回复里写动作块时，直播里应当是占位「正在读取主智能体的决定…」，不是代码块——L2）。
  *  返回 { detail, sawDivider, leaks, maxUsers, rawBlocks, sawPending }。审批卡出现就拒绝。 */
 async function watchUntilPlanned(ctx, taskId, { budgetMs = 300000 } = {}) {
   const conv = leadConv(ctx);

@@ -1,7 +1,7 @@
 /**
  * 设置页分组（v0.10.1 需求1 E-1）：一级分组 + 组内页签，原来 13 个页签一个不少，深链逐个落得对；
  * 新加的「排版」「窗口」「快捷键」三页也在表里（排版页的页面内容是自定义外观那一部分写的，这里用替身）。
- * 页签怎么分组以 pages/settings-tabs.ts 为准，这里拿 02 §八 的口径对着核。
+ * 页签怎么分组以 pages/settings-tabs.ts 为准，这里按设置页分组的口径对着核。
  * 「跳到主内容」在这页落到哪、到主操作要按几次 Tab（E-4）也在这里量（项目页用真的，别的页用替身）。
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -55,7 +55,7 @@ const ORIGINAL_13: readonly ManageTab[] = [
   "appearance", "env",
 ];
 
-/** 02 §八 的口径：五组、各组的名字和里面的页签（中文菜单名）。 */
+/** 设置页分组的口径：五组、各组的名字和里面的页签（中文菜单名）。 */
 const SPEC: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["项目与插件", ["项目管理", "插件中心", "插件推荐", "快捷命令"]],
   ["模型与渠道", ["模型设置", "行为与权限", "配置模版", "配置备份"]],
@@ -129,7 +129,7 @@ describe("分组表：13 个页签一个不少，归成五组", () => {
     expect([...all].sort()).toEqual([...ORIGINAL_13, "typography", "window", "shortcuts"].sort());
   });
 
-  it("分组和 02 §八 的口径逐组对上：组名、先后、组里的页签", () => {
+  it("分组和设置页分组的口径逐组对上：组名、先后、组里的页签", () => {
     expect(
       SETTINGS_GROUPS.map((group) => [group.titleFallback, group.tabs.map((tab) => tab.fallback)] as const),
     ).toEqual(SPEC);

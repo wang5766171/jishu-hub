@@ -1,5 +1,5 @@
 /**
- * 主题预览（v0.10.1 需求1 D-5；设计 §3.7.6「预览的真实性：同一份 CSS，两处渲染」）。
+ * 主题预览（需求1 D-5；预览的真实性：同一份 CSS，两处渲染）。
  *
  * 预览和真机不一致的根治办法不是「把预览画得更像」，而是让预览和真机走同一条路：
  * - 预览容器是一个真实的主题子树：子树根上带 data-jishu-theme-preview、基座属性 data-theme，插件主题再带
@@ -29,7 +29,7 @@ export type ThemePreviewSpec =
   /** 向导里正在做的那个：样式表按预览专用的 id 生成（不碰正在生效的同名主题）。 */
   | { kind: "draft"; id: string; base: string; css: string };
 
-/** 画布的原尺寸（像素）；卡片按一半缩——设计 §3.4 定的缩略是 160×100；再小一档给向导的预设条用。 */
+/** 画布的原尺寸（像素）；卡片按一半缩——缩略定为 160×100；再小一档给向导的预设条用。 */
 export const PREVIEW_WIDTH = 320;
 export const PREVIEW_HEIGHT = 200;
 const PREVIEW_SCALE = { thumb: 0.3125, card: 0.5, full: 1 } as const;

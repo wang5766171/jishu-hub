@@ -267,9 +267,9 @@ pub(super) struct Tracked {
     pub native_id: Option<String>,
     /// 新会话的临时键（真实会话号到手前用它追踪）。
     pub pending_key: Option<String>,
-    /// 人在说话的这一轮里，分派者经 `jishu_action` 工具交来的动作（v0.10.0 需求2 装包后，`00` §24.6）：
+    /// 人在说话的这一轮里，分派者经 `jishu_action` 工具交来的动作：
     /// 按调用先后记，回合结束时逐个交给 `finish_lead_reply` 执行（用户一句话要两件事它就交两次；
-    /// v0.10.0 终审 Z-P1-6：以前只留最后一个，前面的也回了「已交给引擎」却没做）。plan 同一轮里只留最后一个
+    /// 以前只留最后一个，前面的也回了「已交给引擎」却没做）。plan 同一轮里只留最后一个
     /// （见 [`CommandCenterService::record_lead_tool_action`]）。
     pub tool_actions: Vec<super::talk::TalkAction>,
     /// 这个任务已经有一份从对话里交上来的完整方案落了地（v0.10.1「出方案改成一段」第一段）。

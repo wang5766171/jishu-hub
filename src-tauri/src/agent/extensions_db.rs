@@ -73,8 +73,7 @@ pub fn ensure_schema() -> Result<(), String> {
               disabled_at INTEGER NOT NULL,
               PRIMARY KEY (plugin_id, pkg_key)
             );
-            -- v0.9.8 评审修复轮 R2：schema 版本落 user_version（DEVELOP_READ
-            -- §9：schema 版本化）。今后改表结构时递增，并在这里写迁移。
+            -- schema 版本记在 user_version 里：今后改表结构时递增，并在这里写迁移。
             PRAGMA user_version = 1;
             "#,
         )
@@ -1065,8 +1064,8 @@ mod tests {
         std::env::remove_var("JISHU_EXTENSIONS_DB");
     }
 
-    /// v0.9.8 评审修复轮 R2：extensions.db 的 schema 版本落 user_version
-    /// （DEVELOP_READ §13）；重复建表幂等。
+    /// extensions.db 的 schema 版本落 user_version（库结构会演进，
+    /// 不靠文件名或外部记录辨版本）；重复建表幂等。
     #[test]
     fn schema_version_is_stamped() {
         let guard = crate::agent::manifest::env_test_lock()

@@ -41,14 +41,13 @@ bitflags::bitflags! {
         const PRECONNECTABLE = 1 << 35;
         /// 用户消息由通道自己落盘，并把「已落盘」回报给 hub（pi 通道的
         /// `message_end(role=user)`）——hub 侧的发送防丢账因此**可对账**：
-        /// 入口记账、落盘回执销账。v0.9.8 评审修复轮 R1-2：取代 send_message
-        /// 里按智能体名字判断「是否记账」的硬分支（DEVELOP_READ §4 能力位、§5.2）。无落盘
+        /// 入口记账、落盘回执销账。取代 send_message
+        /// 里按智能体名字判断「是否记账」的硬分支。无落盘
         /// 回执的通道（ACP）不声明——记账会永假「未送达」。
         const PERSISTED_RECEIPT = 1 << 36;
         /// 这家智能体的运行时在主智能体（分派者）的工作目录里带 `jishu_action` 工具（随包扩展
         /// `hub-ext.lead-action` 只在 pi 运行时里注册）。任务指挥台据此决定跟主智能体说「调工具交动作」
-        /// 还是「在回复末尾写动作块」——问能力位，不按智能体身份判断（v0.10.0 终审 Z-P1-7，
-        /// DEVELOP_READ §4）。仅 pi 通道声明。
+        /// 还是「在回复末尾写动作块」——问能力位，不按智能体身份判断。仅 pi 通道声明。
         const LEAD_ACTION_TOOL = 1 << 37;
         /// 会话可以在 hub 建的 git 工作树里跑，会话记录仍归在项目下（v0.10.1 需求2：git 分支
         /// 浮层最下面一栏「Worktree」，`rust:git_worktree`）。进程的工作目录换成工作树以后，
@@ -60,8 +59,8 @@ bitflags::bitflags! {
         /// 这家智能体的运行时在**项目目录**里的会话带 `jishu_step_result` 工具（随包扩展
         /// `hub-ext.step-result` 只在 pi 运行时里注册；任务步骤在项目目录里跑，主智能体工作目录不带）。
         /// 任务指挥台据此决定跟执行者说「调工具上报结果」还是「在回复末尾写 STEP_RESULT 行」——
-        /// 问能力位，不按智能体身份判断（同 `LEAD_ACTION_TOOL`，DEVELOP_READ §4）。2026-12-10 第四个
-        /// 测试包反馈第 5 条，用户裁决「只有内置 jishu agent 用内部工具，判定按智能体写死，不做能力探测」：
+        /// 问能力位，不按智能体身份判断（同 `LEAD_ACTION_TOOL`）。用户裁决「只有内置
+        /// jishu agent 用内部工具，判定按智能体写死，不做能力探测」：
         /// 写死的位置就是这一位声明。仅 pi 通道声明。
         const STEP_RESULT_TOOL = 1 << 39;
 

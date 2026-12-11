@@ -89,7 +89,7 @@ for (const m of spec.mutations) {
       out = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
     }
     const text = stripAnsi(out);
-    // 用例名整行收（名字里带空格的，以前只收到第一个词，「应当红在哪」就永远对不上——2026-12-08 修）；
+    // 用例名整行收（名字里带空格的，以前只收到第一个词，「应当红在哪」就永远对不上——已修）；
     // 另收一遍 FAIL 行里的名字。
     const names = [...text.matchAll(/^\s*×\s+(.+?)\s*(?:\d+(?:\.\d+)?ms)?\s*$/gm)].map((x) => x[1]);
     for (const f of text.matchAll(/^\s*FAIL\s+.*?>\s+(.+?)\s*$/gm)) names.push(f[1]);
@@ -109,7 +109,7 @@ for (const m of spec.mutations) {
     rows.push({ name: m.name, expect: m.expectRed, red, verdict: `跑不起来：${error}` });
   } finally {
     // 用开工时读进内存的原件还原（逐字节回到跑之前的样子）——不走 git checkout：
-    // ① git 偶尔起不来（2026-12-08 跑到一半 git 进程初始化失败，checkout 没还原成，被写坏的文件留在了工作区）；
+    // ① git 偶尔起不来（跑到一半 git 进程初始化失败过，checkout 没还原成，被写坏的文件留在了工作区）；
     // ② checkout 会把工作区里的 LF 文件换成 CRLF，跑完 git status 报一片假改动。
     try {
       fs.writeFileSync(spec.target, original);

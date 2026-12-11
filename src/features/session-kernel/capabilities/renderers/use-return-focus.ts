@@ -15,7 +15,7 @@ import { useEffect, useRef, type RefObject } from "react";
  * `overlayRef` 要落在浮层自己身上（打开时才挂载的那一块）：监听只在打开着的时候装，关掉即卸。
  *
  * 放在能力基座里（只依赖 React）：会话内核里的浮层（挂载宿主、内建插件）和页面目录里的浮层都要用它，
- * 而内建插件不引用页面目录（DEVELOP_READ §8.1，守卫在 src/features/session-kernel/layer-direction.test.ts）。
+ * 而内建插件不引用页面目录（守卫在 src/features/session-kernel/layer-direction.test.ts）。
  */
 export function useReturnFocus(
   overlayRef: RefObject<HTMLElement | null>,

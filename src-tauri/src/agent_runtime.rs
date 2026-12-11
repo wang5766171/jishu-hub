@@ -732,7 +732,8 @@ pub fn run_turn_blocking(
         }
         // Blocking runs drive codex through its CLI form rather than the
         // app-server turn model — interaction generalization targets the
-        // interactive GUI path (design §5.5).
+        // interactive GUI path, which is the only consumer of codex's
+        // structured mid-turn questions.
         TransportSurface::CodexAppServer => {
             run_cli_turn_blocking(agent, request, stdin_bridge, cancellation)
         }

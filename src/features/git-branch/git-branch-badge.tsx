@@ -63,7 +63,7 @@ export function GitBranchBadge({
   // v0.10.1 需求2：先问这个会话在不在工作树里——在的话 git 都去工作树里问
   const worktree = useGitWorktree(projectPath, agentId, sessionId);
   // 新对话已经打开开关、给它备好的那一个也算：开关一打开，这个对话的命令就在工作树里跑了，徽标和切换 / 新建 / 拉取
-  // 都该对着工作树（方案 01 §二：「打开开关 → 本会话的工作目录切到工作树」）。2026-12-09 晚真机上看到：开关打开之后、
+  // 都该对着工作树（约定行为：打开开关 → 本会话的工作目录切到工作树）。真机上看到：开关打开之后、
   // 第一句话发出去之前徽标还是项目目录的分支，这时候切分支改的是主目录。已有的会话后端不给备着的（pending 为空），不受影响。
   const worktreePath = worktree.info?.active?.path ?? worktree.info?.pending?.path ?? null;
   const { visible, info, readError, switchBranch, createBranch, pull } = useGitBranch(

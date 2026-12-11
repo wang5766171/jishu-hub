@@ -3,9 +3,9 @@
 //! Tauri webview and spawned agent CLIs.
 //!
 //! This is distinct from `acp/` which implements the stdio JSON-RPC 2.0
-//! **external** protocol (per `protocols-spec.md §7`) for editor integrations
-//! (Zed, JetBrains). This module is the **internal** consumer that spawns
-//! agents and relays their NormalizedEvent streams to the GUI.
+//! **external** protocol that editors (Zed, JetBrains) speak. This module is
+//! the **internal** consumer that spawns agents and relays their
+//! NormalizedEvent streams to the GUI.
 
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
@@ -1405,9 +1405,10 @@ async fn acp_connection_loop(
                                 None => {
                                     // Unparsable elicitation (url mode, arbitrary MCP
                                     // schema, or no enum) — we have no UI to render it.
-                                    // Reply `cancel` immediately so claude-agent-acp
-                                    // does not block the turn awaiting an answer that
-                                    // will never arrive (design §5.2.1 three-state).
+                                    // Reply `cancel` immediately (the protocol's
+                                    // terminal answer) so claude-agent-acp does not
+                                    // block the turn awaiting an answer that will
+                                    // never arrive.
                                     log::warn!(
                                         "ACP elicitation/create (id {:?}) is not a \
                                          renderable single-choice form; replying cancel",

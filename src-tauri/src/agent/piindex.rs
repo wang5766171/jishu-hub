@@ -4,9 +4,8 @@
 //! HTML 全量内嵌 194 条资源卡片，其中带 `pi install npm:/git:` 安装命令的
 //! ≈170 条（扩展包+主题等 pi 包）全量收录，带**中文说明/中文分类/星数/
 //! 周下载量/安装命令/piindex 链接**，一次 GET 即结构化清单（站点无 JSON
-//! API——页面即接口；robots 允许抓取）。解析规则移植自用户调研文档
-//! 《pi-extension-api-spec.md》§11.4（regex 卡片提取）；失败回落 npm
-//! pi-package 检索（前端兜底）。
+//! API——页面即接口；robots 允许抓取）。解析规则：正则提取卡片字段；
+//! 失败回落 npm pi-package 检索（前端兜底）。
 //!
 //! 更新机制（skill 与扩展统一）：
 //! - **检测更新**：已装清单 → 各源并发查 latest（扩展=npm registry
@@ -286,7 +285,7 @@ fn url_encode(s: &str) -> String {
 
 /// 解析 `<article class="resource">` 卡片（收录全部带 `pi install npm:/git:`
 /// 安装命令的资源卡——扩展包 131 + 主题 35 + 其余 4 ≈ 170 条；curl 安装/
-/// 无命令卡与 pi 无关不收）。字段提取表见模块头引用的调研文档 §11.3。
+/// 无命令卡与 pi 无关不收）。提取哪些字段以 [`PiindexEntry`] 为准。
 fn parse_piindex_html(body: &str) -> Vec<PiindexEntry> {
     let card_re = match regex::Regex::new(r#"(?s)<article class="resource"([^>]*)>(.*?)</article>"#)
     {

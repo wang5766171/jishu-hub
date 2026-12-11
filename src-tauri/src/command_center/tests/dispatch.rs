@@ -441,8 +441,7 @@ async fn yield_a_few() {
     }
 }
 
-// ── v0.10.0 装包后第七轮反馈第 3 条：没登记过的目录自动登记成项目（tests/06 §二十七 PR-G1 ~ PR-G3；
-//    评审修复轮补 PR-G5 ~ PR-G7）──
+// ── 没登记过的目录自动登记成项目（PR-G1 ~ PR-G3；评审修复轮补 PR-G5 ~ PR-G7）──
 //
 // 用户裁决原话：「3、自动登记」。公司实测：为了在一个新目录里做项目，只能在每一步指令里写绝对路径。
 //
@@ -690,7 +689,7 @@ fn registering_a_directory_needs_an_absolute_path_to_an_existing_directory() {
 }
 
 /// 任务层不认识界面框架：`command_center/` 的非测试源码里不出现 `tauri::`（阻塞 IO 用 tokio 的阻塞线程池，
-/// DEVELOP_READ §10「任务层核心不得依赖界面框架类型」）。
+/// 界面框架类型只许出现在接入层）。
 #[test]
 fn the_task_layer_never_names_the_ui_framework() {
     fn offenders_in(path: &std::path::Path, out: &mut Vec<String>) {

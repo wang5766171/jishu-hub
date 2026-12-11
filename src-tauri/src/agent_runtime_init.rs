@@ -594,7 +594,7 @@ async fn install_runtime_locked(
     let _ = std::fs::remove_dir_all(&temp_bundle);
     log::info!("[agent-runtime] {output}");
 
-    // v0.9.5 需求11/需求5 的确保逻辑收编进安装序列（Ready 路径零动作——
+    // MCP 条目与 pi 扩展的确保逻辑收编进安装序列（Ready 路径零动作——
     // 按需初始化语义；用户侧误删运行时由 pi 版本变更或手动安装兜底）。
     emit_progress(app, "extensions", "ensuring mcp entry & pi extensions");
     match crate::agent::jishu_self::JishuSelfAgent::ensure_native_mcp_entry().await {
@@ -909,7 +909,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&out);
     }
 
-    // ── v0.10.0 需求8 装包后反馈（CF-4 / CF-5 / CF-10，见需求8 tests/06 §四）──
+    // ── 装包后反馈（CF-4 / CF-5 / CF-10）──
 
     /// 全局标志类用例串行（闸门标志是进程级的）。
     fn lock_globals() -> std::sync::MutexGuard<'static, ()> {
@@ -1004,7 +1004,7 @@ mod tests {
         assert!(status["last_error"].is_null());
     }
 
-    // ── v0.10.1 需求3 引擎进程防误杀（批次01 测试清单 B01-CU-5 / B01-CU-6）──
+    // ── 引擎进程防误杀（B01-CU-5 / B01-CU-6）──
 
     use crate::agent::jishu_self::engine_bin::{
         LegacyCopy, ENGINE_FILE_NAME, LEGACY_ENGINE_FILE_NAME,

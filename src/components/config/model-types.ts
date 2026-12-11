@@ -1,5 +1,5 @@
 // v0.7.4 需求2 R1：pi models.json 前端共享类型与转换函数。
-// 自 model-manager.tsx 原样迁出（§18 零逻辑变更拆分），供
+// 自 model-manager.tsx 原样迁出（零逻辑变更的拆分），供
 // model-manager / provider-form / model-form 三处共用。
 
 export interface ActiveModel {

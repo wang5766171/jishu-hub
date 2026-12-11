@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * check-not-bundled.mjs —— 打包守卫：e2e 测试基建不得进安装包（v0.9.8 需求20，用户裁决）。
+ * check-not-bundled.mjs —— 打包守卫：e2e 测试基建不得进安装包（用户裁决）。
  *
  * 由 scripts/build.mjs 在前端构建之后调用（任一项命中即中止打包）；也可单独执行：
  *   node scripts/e2e/check-not-bundled.mjs              检查当前产物（先自测一遍，再查）

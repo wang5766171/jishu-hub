@@ -66,7 +66,7 @@ impl CommandCenterService {
             return Ok(None);
         };
         let now = self.now();
-        // 阻塞 IO 放 tokio 的阻塞线程池（任务层不认识界面框架，DEVELOP_READ §10）。
+        // 阻塞 IO 放 tokio 的阻塞线程池，不占异步执行器的工作线程。
         tokio::task::spawn_blocking(move || {
             let read = Arc::clone(&hooks.read);
             let label = Arc::clone(&hooks.label);
@@ -128,7 +128,7 @@ impl CommandCenterService {
     /// 能不能换、换了写成什么样，在**同一个事务里对着此刻的行**算（[`Store::redo_step_row`]，
     /// v0.10.1 需求4 评审修复 D-P2-8）：以前先在事务外读一行、检查完、再拿锁整行覆盖——两次重做挤在一起
     /// （或重做和别的操作挤在一起）时，后到的按读出来的旧行写，时间线多一条、交接多登记一次。
-    /// 这家智能体现在能不能给任务用，引擎不认识，由命令层按此刻的候选校验（DEVELOP_READ §10）。
+    /// 这家智能体现在能不能给任务用，引擎不认识，由命令层按此刻的候选校验（引擎不按身份认智能体）。
     pub async fn redo_step(
         self: &Arc<Self>,
         step_id: &str,

@@ -1193,7 +1193,7 @@ pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
         return Vec::new();
     }
 
-    // v0.10.0 需求2 装包后反馈（`00` §二十四）：主智能体（分派者）的会话按**会话号**在档案库里打着标，
+    // 主智能体（分派者）的会话按**会话号**在档案库里打着标，
     // 不算项目里的会话——数会话、看最后活跃时间都跳过它；一个目录里全是这种会话，就不算项目。
     // 不按目录认：主智能体的工作目录里照样能有人的普通会话，那种目录照常是项目。
     let lead = crate::project::marked_lead_sessions();
@@ -2218,7 +2218,7 @@ mod non_project_cwd_tests {
         assert!(!is_non_project_cwd(&PathBuf::from("D:/work/Temp-projects")));
     }
 
-    /// v0.10.0 需求2 装包后反馈（`00` §二十四）：主智能体的工作目录不再按目录过滤——测试里的 hub 数据
+    /// 主智能体的工作目录不再按目录过滤——测试里的 hub 数据
     /// 目录在临时目录下，换一个不在临时目录下的写法来验「只看会话号、不看目录」。
     #[test]
     fn the_lead_working_directory_is_not_filtered_by_path() {
@@ -2227,7 +2227,7 @@ mod non_project_cwd_tests {
     }
 }
 
-/// 主智能体的会话按会话号打标之后，项目扫描只数没打标的会话（v0.10.0 需求2 装包后反馈，`00` §二十四）。
+/// 主智能体的会话按会话号打标之后，项目扫描只数没打标的会话。
 #[cfg(test)]
 mod lead_mark_scan_tests {
     use super::{

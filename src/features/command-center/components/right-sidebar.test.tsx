@@ -3,7 +3,7 @@
  * 用户原话：「现在右侧需要你处理是一个固定的侧边栏，无法折叠，样式也不一致……上方标题栏样式是和
  * 会话标题对齐一致的，侧边栏可以收起来」「产物的看板也支持接入插件入口……这需要在声明插件的时候
  * 增加一项是否支持任务看板使用」；裁决：收起后「变成右上角胶囊」、看板插件「都开在右侧栏」。
- * 对应用例 tests/06-测试清单.md §十八 CU-Q5~Q9、Q12、Q13、Q13b。
+ * 对应用例 CU-Q5~Q9、Q12、Q13、Q13b。
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

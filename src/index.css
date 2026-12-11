@@ -20,7 +20,7 @@ select option {
   color: var(--color-foreground);
 }
 
-/* Accessibility (§12.6): honor reduced-motion. Disables transitions/animations
+/* Accessibility: honor reduced-motion. Disables transitions/animations
    app-wide — including the workbench node `transition: all 0.3s` — for users who
    request reduced motion. */
 @media (prefers-reduced-motion: reduce) {
@@ -106,7 +106,7 @@ select option {
 :root {
   --static-accent-530: hsl(221 83% 53%);
   --static-accent-598: hsl(217.2 91.2% 59.8%);
-  /* 强调色的光晕只许很淡（设计 §3.5.1：聚焦 ≤ 10%、悬停 6%）——所以原料直接带不透明度 */
+  /* 强调色的光晕只许很淡（聚焦 ≤ 10%、悬停 6%）——所以原料直接带不透明度 */
   --static-accent-530-a06: hsl(221 83% 53% / 0.06);
   --static-accent-530-a10: hsl(221 83% 53% / 0.10);
   --static-accent-530-a12: hsl(221 83% 53% / 0.12);
@@ -298,7 +298,7 @@ select option {
      用法：bg-[image:var(--surface-panel)]（守卫 src/modal-surface.test.ts）。 */
   --surface-panel: linear-gradient(var(--color-background), var(--color-background)), linear-gradient(var(--color-layer-3), var(--color-layer-3));
 
-  /* 光效（v0.10.1 需求1 A4-3；设计 §3.5.1）。三类，纪律不同：
+  /* 光效。三类，纪律不同：
      ① 立体三件套——静止不动，可大面积用。hairline 描边画进 box-shadow（不占布局、hover / 聚焦时描边和柔光
         可以一起过渡，不会因为 border 宽度变化抖 1px），再叠两层很淡的柔光（--elevation-light）。
         暗色下柔光在暗底上看不出来，分离感主要由描边承担，阴影只用来压住下层内容——见映射表 · dark。
@@ -315,7 +315,7 @@ select option {
   --glow-focus: 0 0 0 3px var(--static-accent-530-a12), 0 0 20px var(--static-accent-530-a10);
   --glow-hover: 0 0 0 3px var(--static-accent-530-a06);
   --glow-press: inset 0 1px 2px var(--static-veil-black-10);
-  /* 氛围光斑（设计 §3.5.1 ③）：模糊写进渐变的色标里，元素自己不带滤镜；规则见下面「氛围光」一段 */
+  /* 氛围光斑：模糊写进渐变的色标里，元素自己不带滤镜；规则见下面「氛围光」一段 */
   --ambient-blob-a: radial-gradient(circle, var(--static-ambient-sky-870-100-a55) 0%, var(--static-ambient-sky-870-100-a28) 28%, var(--static-ambient-sky-870-100-a08) 52%, transparent 70%);
   --ambient-blob-b: radial-gradient(circle, var(--static-ambient-cyan-860-90-a55) 0%, var(--static-ambient-cyan-860-90-a28) 28%, var(--static-ambient-cyan-860-90-a08) 52%, transparent 70%);
 }
@@ -373,7 +373,7 @@ select option {
   backdrop-filter: var(--menu-backdrop);
 }
 
-/* ───── 氛围光（v0.10.1 需求1 A4-3；设计 §3.5.1 ③）───── */
+/* ───── 氛围光 ───── */
 /* 这一层和两个光斑只在开关开着时才渲染（src/features/ambient-light/ambient-light.tsx），关着时没有合成层。 */
 /* - 光斑的「模糊」是渐变里预烘焙的色标，元素自己不带滤镜； */
 /* - 漂浮只动 transform（走合成器，不重排、不重绘）：26 秒 / 34 秒来回，慢到几乎察觉不到； */
@@ -818,7 +818,7 @@ select option {
   --color-layer-3: var(--static-neutral-825);
   --color-layer-4: var(--static-neutral-900);
 
-  /* 光效在暗色下的取值（设计 §3.5.1）：描边跟着 --border-l3 变成白系；柔光在暗底上很弱，
+  /* 光效在暗色下的取值：描边跟着 --border-l3 变成白系；柔光在暗底上很弱，
      分离感主要由描边承担，阴影加大到 12%~30%、只用来压住下层内容。光晕用亮一档的强调蓝。 */
   --elevation-light: 0 3px 8px var(--static-veil-black-20), 0 0 16px var(--static-veil-black-12);
   --elevation-prominent: var(--elevation-stroke), 0 3px 8px var(--static-veil-black-30), 0 0 20px var(--static-veil-black-20);
@@ -1108,7 +1108,7 @@ select option {
   transition: width var(--dur-slow) var(--ease);
 }
 
-/* 窗框融合（v0.10.1 需求1 B2-2，HDS §3.4）：标题栏左边那一块和页面左栏是同一块面板——同宽、同底、
+/* 窗框融合：标题栏左边那一块和页面左栏是同一块面板——同宽、同底、
    同一条右缘线，折叠时和侧栏同一步调。左栏把「多宽 / 哪一块面 / 折叠到哪一步」写在根元素上
    （components/titlebar/left-column.ts），这里只认根元素上的属性；标题栏左区自己带 data-titlebar-left。 */
 [data-titlebar-left] {
@@ -1146,7 +1146,7 @@ select option {
   display: none;
 }
 
-/* 折叠的两阶段动画（v0.10.1 需求1 B2-1，HDS §3.5）：先内容淡出 → 宽度滑动 → 图标栏淡入；展开反过来。
+/* 折叠的两阶段动画：先内容淡出 → 宽度滑动 → 图标栏淡入；展开反过来。
    展开态的内容（头部块、列表）和收起态的图标栏各处在哪个阶段，由骨架写成 data 属性，这里只认属性。 */
 .chat-sidebar [data-sidebar-fold],
 .chat-sidebar [data-sidebar-rail] {
@@ -1162,7 +1162,7 @@ select option {
   display: none;
 }
 
-/* 侧栏行系统（v0.10.1 需求1 B2-1，HDS §3.4）：行的色块左右各缩进 3px，悬停色块不顶满边缘；
+/* 侧栏行系统：行的色块左右各缩进 3px，悬停色块不顶满边缘；
    入口行与列表的左边对齐（12px 让位 + 3px 缩进） */
 .chat-sidebar [data-sidebar-list] {
   padding-inline: var(--sidebar-paint-inset);
@@ -1177,7 +1177,7 @@ select option {
   background: linear-gradient(to bottom, transparent, var(--color-layer-2));
 }
 
-/* 侧栏的安静滚动条：平时透明，指针进了列表才浮出来，离开半秒后淡走（HDS §1.8）。
+/* 侧栏的安静滚动条：平时透明，指针进了列表才浮出来，离开半秒后淡走。
    颜色记在一个注册过的自定义属性上，改它才能过渡——直接改 ::-webkit-scrollbar-thumb 的底色是瞬变的 */
 @property --sidebar-scrollbar {
   syntax: "<color>";

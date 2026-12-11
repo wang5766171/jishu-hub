@@ -11,7 +11,7 @@
 //!   （REG_EXPAND_SZ 的 `%VAR%` 引用不丢失），按原类型写回；
 //! - 广播 `WM_SETTINGCHANGE`，让资源管理器与新进程尽快感知；
 //! - 与 Machine PATH / 已展开段对比，命中任一即跳过（不重复追加）；
-//! - 任何失败静默返回 `None`，绝不中断安装主流程（§17.5 盲端安全准则）；
+//! - 任何失败静默返回 `None`，绝不中断安装主流程（PATH 补写是锦上添花，失败不该让它拖垮安装）；
 //! - 非 Windows 平台 no-op：npm 全局 bin 默认在 `/usr/local/bin` 等
 //!   既有 PATH 目录，缺失场景多由 nvm/shell rc 管理，不擅自动 shell 配置。
 

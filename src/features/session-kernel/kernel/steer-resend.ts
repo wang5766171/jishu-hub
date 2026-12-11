@@ -24,7 +24,7 @@ export interface LocalSteerCloseOptions {
   /** 正在查看的会话键（命中才即时刷新消息列表；后台不越权改视图）。 */
   viewedSession?: string | null;
   /** 会话消息列表的即时刷新（chat-page 的 setSessionMessages；缺省只写缓存，
-   * 视图等下一次会话读取）。内核不引页面类型（§8.1）：参数由壳层收窄。 */
+   * 视图等下一次会话读取）。内核不引页面类型：参数由壳层收窄。 */
   onSessionMessages?: (messages: unknown) => void;
   /** 防伪完成守卫的标记（pendingReplyStartedAtRef）；缺省不设——只有
    * chat-page 持有这张表。 */

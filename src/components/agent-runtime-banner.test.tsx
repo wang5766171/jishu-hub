@@ -1,5 +1,5 @@
 /**
- * v0.10.0 需求8 装包后反馈（智能体引擎更新横幅）。用例编号沿用的是需求8 测试清单 §四 的 CG-5 / CG-6 / CG-7。
+ * 装包后反馈：智能体引擎更新横幅。用例编号 CG-5 / CG-6 / CG-7。
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

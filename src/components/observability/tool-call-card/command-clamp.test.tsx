@@ -2,8 +2,8 @@
  * v0.10.0 需求5 第 1 条：命令卡默认最多三行。
  * 用户原话：「命令行卡片，默认展示指定最多三行，展开才显示全部。就是在会话中，命令行有的太长了，占一页都
  * 经常遇到，非常影响观感」。
- * 对应用例 tests/06-测试清单.md CU-1（行数判定与折叠渲染）、CU-2（展开 / 收起与保持）。
- * CU-3（外部展开信号）不适用：会话搜索不索引命令文本，落不到命令卡上（见 `01` §一的更正）。
+ * 对应用例 CU-1（行数判定与折叠渲染）、CU-2（展开 / 收起与保持）。
+ * CU-3（外部展开信号）不适用：会话搜索不索引命令文本，落不到命令卡上。
  */
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -1,10 +1,10 @@
 /**
- * 指挥台的发起页 = 常规新会话页 + 发起适配（v0.10.0 需求2 装包后第八轮反馈第 3 / 4 条，用户原话见
- * `features/command-center/components/start-from-conversation.tsx` 文件头；第七轮反馈第 1 条：「进入任务控制台，默认
+ * 指挥台的发起页 = 常规新会话页 + 发起适配（用户原话见
+ * `features/command-center/components/start-from-conversation.tsx` 文件头；用户反馈：「进入任务控制台，默认
  * 改为进入会话tab，可以通过会话直接发起任务」，裁决：「是取默认值」）。经真实页面操作，断言落在发给后端的命令与
  * 入参上。会话页用 `__fixtures__/start-page-stub` 里的替身（真会话页在 jsdom 里挂不起来；输入框自己的规矩另见
  * `components/sessions/chat-input-start-adapter.test.tsx`，整页的样子在开发实例上量）。
- * 用例：tests/06-测试清单.md §二十九 EC-G1 ~ G8、ED-G1 ~ G4；§二十七 ST-G2 / G5 ~ G8 / G7b、VW-G2 / VW-G3。
+ * 用例：EC-G1 ~ G8、ED-G1 ~ G4；ST-G2 / G5 ~ G8 / G7b、VW-G2 / VW-G3。
  */
 import type { ContextType } from "react";
 import { readFileSync } from "node:fs";

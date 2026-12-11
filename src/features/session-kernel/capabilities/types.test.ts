@@ -82,7 +82,7 @@ describe("validateManifest（source×mount 配对矩阵，测试期修复23 契�
     // 未就绪 → 拒绝；就绪 → 通过。
     expect(validateManifest(withFile, renderers).some((e) => e.includes("代码组件未就绪"))).toBe(true);
     expect(validateManifest(withFile, renderers, { fileComponentReady: true })).toEqual([]);
-    // 需求14 M1（02 §3.1）：block-renderer 解禁——代码就绪 + code-block 源
+    // 需求14 M1：block-renderer 解禁——代码就绪 + code-block 源
     //（languages 显式）即可通过。
     const boardMount = {
       ...withFile,
@@ -90,7 +90,7 @@ describe("validateManifest（source×mount 配对矩阵，测试期修复23 契�
       render: { ...withFile.render, mount: "block-renderer" },
     } as typeof withFile;
     expect(validateManifest(boardMount, renderers, { fileComponentReady: true })).toEqual([]);
-    // export-file 禁令维持（02 §13-6 方案 b：代码组件无注册表 toFile 通道）。
+    // export-file 禁令维持（代码组件无注册表 toFile 通道）。
     const withExport = { ...withFile, action: [{ type: "export-file", format: "png" }] } as typeof withFile;
     expect(validateManifest(withExport, renderers, { fileComponentReady: true }).some((e) => e.includes("export-file"))).toBe(true);
     // Rust 扫描注入的文件存在性错误透出。

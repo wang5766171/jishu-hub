@@ -34,7 +34,7 @@ import { devLogAvailable, devLogFlagVersion, subscribeDevLogFlag } from "@/lib/d
 /**
  * 前端会话插件注册表（v0.9.2 需求1 P3）——镜像后端微内核形态：
  * 「id → 实现」映射 + 启用过滤。新增内置插件 = 新增一个描述符（零内核/
- * 宿主改动），这是 Stage 0 的开闭原则机械检验标准（05 §4）。
+ * 宿主改动），这是 Stage 0 的开闭原则机械检验标准。
  *
  * 注册纪律：后端 `builtin_session_plugin_specs()` 与此处按 id 对齐；前端
  * 实现未落地不登记后端描述符（插件页不出现无实现的开关）。
@@ -156,7 +156,7 @@ export function useEnabledSessionPlugins(): Set<string> {
  * - 后端清单还没回来（null）→ 全启用（首屏不闪烁，权威值到了再校正）；
  * - 回来了 → 取交集；代理映射换算后查集（session.todo-board ← pi-todo 启用态）；
  *   没有后端管理条目的（日志中心）不经清单；
- * - 日志中心只在 dev 构建或强制开启时算启用（架构文档 §11）。
+ * - 日志中心只在 dev 构建或强制开启时算启用。
  */
 export function enabledSessionPluginIds(backendEnabled: Set<string> | null, devLogOn: boolean): Set<string> {
   const ids = listSessionPlugins().map((p) => p.id);

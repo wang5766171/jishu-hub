@@ -291,7 +291,7 @@ pub const PLUGIN_FORM_VALUES: &[&str] = &[
 ];
 
 /// 分类枚举合法值（与前端 PLUGIN_CATEGORIES 一致；fail loud 防拼错静默落错 tab）。
-/// 需求14 M2：appearance = 外观（主题插件，03 §2 场景 10 新增分类）。
+/// appearance = 外观（主题插件的分类）。
 pub const PLUGIN_CATEGORY_VALUES: &[&str] = &[
     "agent",
     "core",
@@ -356,8 +356,8 @@ pub struct ConfigSection {
 #[serde(rename_all = "lowercase")]
 pub enum SessionStoreKind {
     /// hub 侧 JSONL 存储（~/.jishu-hub/agent-sessions/...）：历史可回放、
-    /// 会话列表可见（v0.8.1 需求1 01 §1 修正：hub 侧此前并无会话存储，
-    /// store="none" 的「历史只存 hub 侧」假设不成立，故 hub 为缺省）。
+    /// 会话列表可见（缺省取 hub：智能体私有目录里的会话不保证可回放，
+    /// hub 侧落盘才能撑住列表与回放）。
     Hub,
     /// 无会话存储：当次可见（前端内存缓存），重启即失——诚实降级。
     None,

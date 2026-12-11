@@ -1,5 +1,5 @@
 /**
- * 主题契约 v2（v0.10.1 需求1 D-1；设计 §3.7.2）——「主题能改什么」的唯一事实源。
+ * 主题契约 v2（需求1 D-1）——「主题能改什么」的唯一事实源。
  *
  * 在这之前「主题能改什么」有四处各写一份、彼此对不上：白名单 10 个变量、主题向导 12 个、
  * 样式表里组件真正消费的 90 多个、官方示范主题 9 个。现在白名单、向导字段表、装载校验、
@@ -24,7 +24,7 @@ export const THEME_CONTRACT_VERSION = 2;
  * surface 底色与层级 / text 文字 / line 描边 / interaction 交互态 / action 强调色 /
  * state 状态色 / chat 消息 / compose 输入区与代码块。
  *
- * 与设计 §3.7.2 的两处出入（来龙去脉见 contract.test.ts 文件头）：
+ * 与最初设计的两处出入（来龙去脉见 contract.test.ts 文件头）：
  * - line 多了 `--color-border`、`--color-input`：全应用的整圈描边和输入框描边读的是这两个，
  *   不进契约的话主题改不了绝大多数边线，旧向导里的「边框色」也没了着落；
  * - interaction 多了 `--control-fill`、`--control-fill-hover`（决策清单 E54：填充纳入契约）。
@@ -53,7 +53,7 @@ export const THEME_GROUPS = {
     "--control-fill",
     "--control-fill-hover",
   ],
-  /** fill / ink 双角色：fill 当实心按钮、发送键的底，ink 当直接落在底色上的强调文字（设计 §3.7.1）。 */
+  /** fill / ink 双角色：fill 当实心按钮、发送键的底，ink 当直接落在底色上的强调文字。 */
   action: ["--color-primary", "--color-primary-ink", "--color-primary-foreground", "--color-ring"],
   /** 状态色同样是 fill / ink 双角色；色相固定，只随明暗调明度。 */
   state: [
@@ -93,7 +93,7 @@ export function themeGroupOf(token: string): ThemeGroupName | null {
 }
 
 /**
- * v1 契约的公开变量（需求14 02 §4.1）。只是留个对照：v1 主题只覆盖这几个，
+ * v1 契约的公开变量。只是留个对照：v1 主题只覆盖这几个，
  * 它们都还在 v2 里——所以 v2 向后兼容、存量主题不用迁移。
  */
 export const LEGACY_THEME_TOKENS: readonly string[] = [

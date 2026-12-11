@@ -4,7 +4,7 @@
 //! memory_settings / session_pinned——`jishu-cli memo`（cli/commands/memo.rs）
 //! 消费同一份实现，两端不各写一套。
 //!
-//! 纪律（DEVELOP_READ §14.1、§5.2）：
+//! 纪律：
 //! - 阻塞 IO 一律挪到阻塞线程池，不占主线程；命令体是不依赖 tauri::State 的普通
 //!   函数（`*_impl`），单测直接调。
 //! - 不出现具体 agent id 分支；错误原样透传存储层的字符串——带稳定前缀的

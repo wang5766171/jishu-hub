@@ -1,5 +1,5 @@
-//! agent::plugin 子模块（v0.9.5 三轮评审拆分：零逻辑变更纯移动，
-//! 来源与拆分说明见 plugin.rs 文件头 §12 处置说明）。
+//! agent::plugin 子模块（拆分自 plugin.rs：零逻辑变更纯移动，
+//! 来源与拆分说明见 plugin.rs 文件头处置说明）。
 
 use super::*;
 
@@ -89,8 +89,8 @@ pub fn reject_builtin_session_id_collision(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 需求14 M2/P5 批2：内置主题插件（官方示范——「内置 = 注册表默认条目」
-/// 的主题形态样例；内置三档基座保留在 index.css，K9 启动闪烁风险见 05 §12）。
+/// 内置主题插件（官方示范——「内置 = 注册表默认条目」
+/// 的主题形态样例；内置三档基座保留在 index.css，不在主题里重复定义）。
 /// 三元组 = (id, plugin.toml, theme.css)——部署时两文件成对落盘。
 const BUILTIN_THEME_PLUGINS: &[(&str, &str, &str)] = &[(
     "session.theme-midnight",
@@ -238,7 +238,7 @@ pub fn composed_session_manifests() -> Vec<(String, serde_json::Value)> {
         attach_plugin_files(&mut json, &entry.path());
         out.push((id, json));
     }
-    // 需求14 M1（02 §3.3「用户插件 > 内置」遮蔽）：用户件排前、内置组合件
+    // 「用户插件 > 内置」遮蔽：用户件排前、内置组合件
     // 殿后（同组内仍按 id）。前端 matchBlockRenderer 首命中语义下，用户
     // 插件由此遮蔽同语言的内置渲染（mermaid 可被自建渲染器接管）；组合族
     // 与内置 TS 件之间的排序由前端 BlockRenderersProvider 按 source 分区
@@ -321,7 +321,7 @@ pub struct PendingHybridPlugin {
     pub mount: String,
     pub code_lines: u64,
     pub dir: String,
-    /// 需求14 M1（02 §7 确认卡增强）：资产文件清单（名/字节数/sha256 前
+    /// 资产文件清单（名/字节数/sha256 前
     /// 8 位）——echarts.min.js 这类随插件分发的库对用户可见可核对。
     #[serde(default)]
     pub assets: Vec<PendingAssetInfo>,
@@ -329,7 +329,7 @@ pub struct PendingHybridPlugin {
     /// 非渲染接管型插件为 None。
     #[serde(default)]
     pub takeover: Option<String>,
-    /// 需求14 M3（B4/02 §5.2）：桥插件携带的可执行体清单（bridge.js 等
+    /// 桥插件携带的可执行体清单（bridge.js 等
     /// ——确认卡**最高警示级**：启用即随插件启动第三方可执行体）。
     #[serde(default)]
     pub bridges: Vec<String>,
@@ -579,7 +579,7 @@ pub fn validate_composed_guards(id: &str, value: &toml::Value) -> Result<(), Str
     if !tool_names.is_empty() {
         ensure_agent_tool_names_free(id, &tool_names)?;
     }
-    // 需求14 M1（02 §3.3）：code-block 语言接管冲突守卫——用户插件之间的
+    // code-block 语言接管冲突守卫——用户插件之间的
     // 语言集不得相交（先装先得，装第二个时 fail loud 指认接管者）；与内置
     // 组合件相交 = 遮蔽（用户>内置），不受此限。只对启用集校验（对方已
     // 禁用则不占语言位，禁用/移除对方即可化解冲突）。
@@ -867,7 +867,7 @@ pub fn composed_session_plugin_specs(disabled: &HashSet<String>) -> Vec<PluginDe
                 has_pi_extension: false,
                 panel: None,
                 system: is_builtin_composed(&id),
-                // 需求14 M4（04 §2.3-5/B15）：icon 透传 [plugin].icon——此前
+                // icon 透传 [plugin].icon——此前
                 // 硬编码空串，新插件在管理面/能力中心一律回退同一图标。
                 icon: get_str("icon").unwrap_or_default(),
                 // 需求14 M4（G9 连带修复）：composed 此前恒 false——前端
@@ -1029,7 +1029,7 @@ mount = "block-renderer"
         }
     }
 
-    /// 需求14 M1（02 §3.3）：用户插件之间同语言互斥（fail loud 指认先装者）；
+    /// 用户插件之间同语言互斥（fail loud 指认先装者）；
     /// 与内置组合件相交 = 遮蔽，不受限；对方已禁用则不占语言位。
     #[test]
     fn save_composed_manifest_language_conflict_guard() {
@@ -1302,7 +1302,7 @@ mount = "app-overlay"
         std::env::remove_var("JISHU_HUB_HOME");
     }
 
-    /// 需求14 M1（02 §3.3 遮蔽链后端半边）：组合清单排序 = 用户件在前
+    /// 遮蔽链后端半边：组合清单排序 = 用户件在前
     ///（按 id）、内置组合件殿后——前端 matchBlockRenderer 首命中语义下
     /// 用户件由此遮蔽同语言内置渲染。
     #[test]
@@ -1342,7 +1342,7 @@ mount = "app-overlay"
         std::env::remove_var("JISHU_HUB_HOME");
     }
 
-    /// 需求14 M1（02 §7 确认卡增强）：资产清单（浅层、排除清单/标记）+
+    /// 确认卡资产清单（浅层、排除清单/标记）+
     /// 语言接管摘要。
     #[test]
     fn pending_confirm_extras_assets_and_takeover() {

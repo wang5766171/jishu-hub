@@ -1,7 +1,7 @@
 /**
- * 任务层与命令层的文件规模守卫（v0.10.1 需求4 L5，需求4 测试清单 B01-CU-6）。
+ * 任务层与命令层的文件规模守卫（用例 B01-CU-6）。
  *
- * DEVELOP_READ §14.3：行数是审视触发器——1000 行以上必须给拆分方案或不拆理由。`command_center/mod.rs`（拆前 1426 行）
+ * 行数是审视触发器——1000 行以上必须给拆分方案或不拆理由。`command_center/mod.rs`（拆前 1426 行）
  * 和 `commands/command_center.rs`（拆前 1323 行）在需求4 L5 里拆成了子模块（只搬位置、不改逻辑）；这条守卫盯着拆出来的
  * 这一组不许再长回去：
  * - 每个文件都在 1000 行以内；
@@ -45,7 +45,7 @@ describe("文件规模：任务指挥台拆出来的那一组（需求4 L5）", 
     "%s 不超过 1000 行",
     (file) => {
       expect(fs.existsSync(path.join(SRC, file)), `${file} 不在了：子模块被并回去了？`).toBe(true);
-      expect(lineCount(path.join(SRC, file)), `${file} 超过 1000 行：按 DEVELOP_READ §14.3 给拆分方案或不拆理由`).toBeLessThanOrEqual(
+      expect(lineCount(path.join(SRC, file)), `${file} 超过 1000 行：行数是审视触发器，给拆分方案或不拆理由`).toBeLessThanOrEqual(
         1000,
       );
     },

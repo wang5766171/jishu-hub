@@ -7,7 +7,7 @@ export type { DockSlot };
 /**
  * 会话能力插件契约（v0.9.2 需求1，三大纪律是它的架构演进接缝）。
  *
- * 三大纪律（演进接缝，05 §5）：
+ * 三大纪律（演进接缝）：
  * 1. 插件只经 `SessionKernelContext` 取数/发命令，禁止 import 内核与页面模块
  *    （lint 约束随后续版本补齐）；
  * 2. 契约面数据可序列化（为 Stage 2 沙箱 postMessage 协议化预留）；
@@ -346,7 +346,7 @@ export interface DockPanelMount {
  * 侧边栏面板的组件入参：除了受控上下文，还拿到「这个侧栏是怎么开起来的」。
  *
  * `requested`：是插件自己请求展开的（ctx.openPanel，如自动预览），不是人点开的；人再点开同一个面板就改回 false。
- * 这是壳层的布局状态，由侧栏的挂载宿主当入参交给面板（DEVELOP_READ §8.1：插件不引用内核的布局，只经受控
+ * 这是壳层的布局状态，由侧栏的挂载宿主当入参交给面板（插件不引用内核的布局，只经受控
  * 上下文取数、发命令；宿主知道的布局状态由宿主给）。可选：任务看板这类宿主不给，面板按人点开的算。
  */
 export interface SidebarPanelProps {
@@ -512,7 +512,7 @@ export interface SessionPluginDescriptor {
    * @file: 代码组件 > config=纯清单）；内置插件不写（消费侧按 source=builtin
    * 判「内置」）。管理面双徽标/筛选消费（plugins-page）。 */
   implKind?: "config" | "code" | "combo";
-  /** 声明制授权（本期仅数据订阅面，占位对齐 05 §3.3）。 */
+  /** 声明制授权（本期仅数据订阅面）。 */
   permissions: string[];
   mounts: PluginMount[];
   /** 快捷键（如 "ctrl+f"）：按下组合键切换对应面板显隐。null = 无绑定。 */
@@ -520,7 +520,7 @@ export interface SessionPluginDescriptor {
   /** v0.10.0 装包后第三轮反馈（用户：「在声明插件的时候增加一项是否支持任务看板使用」）：
    *  这个插件的面板能不能在任务指挥台的看板里打开——看板的能力中心只列声明了的。
    *  只是描述符上的一项声明：看板那一侧谁来渲染由指挥台自己的宿主决定（内核不认识
-   *  任务，§8.4）；声明了就意味着它的面板组件不依赖会话数据（看板上没有会话，
+   *  任务）；声明了就意味着它的面板组件不依赖会话数据（看板上没有会话，
    *  ctx 的会话字段为空）。组合清单写 `[plugin] taskBoard = true`。 */
   taskBoard?: boolean;
 }

@@ -7,7 +7,7 @@
  * （`command_center_agents` 的 label）是同一个字段的副本，排在后面兜底。
  *
  * 两处都给不出显示名时返回 null：调用方换一个中性的占位。界面上任何时候
- * 都不显示智能体的内部标识（DEVELOP_READ §5.2）。
+ * 都不显示智能体的内部标识。
  */
 import { useCallback, useContext, useMemo } from "react";
 import { useAgent } from "@/agents";

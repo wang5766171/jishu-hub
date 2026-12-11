@@ -72,7 +72,7 @@ const PLUGIN_ICONS: Record<string, React.ComponentType<{ className?: string }>> 
   "session.artifacts": Package,
 };
 
-/** 需求14 M4（B15/04 §2.3-5）：图标解析优先级 = 清单声明（[plugin].icon →
+/** 需求14 M4（B15）：图标解析优先级 = 清单声明（[plugin].icon →
  *  icon-picker 注册表）> 内置 id 映射（PLUGIN_ICONS）> LayoutGrid——
  *  新插件从此不再一律回退同一图标。 */
 function pluginIconOf(pluginId: string): React.ComponentType<{ className?: string }> {

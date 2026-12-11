@@ -1,6 +1,6 @@
 /**
  * 右侧栏的会话页一侧（v0.10.0 装包后第三轮反馈：公共右侧栏 + 收起为胶囊）。
- * 对应用例 tests/06-测试清单.md §十八 CU-Q3、CU-Q4。
+ * 对应用例 CU-Q3、CU-Q4。
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

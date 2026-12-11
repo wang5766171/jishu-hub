@@ -1,6 +1,6 @@
 /**
  * 聚合会话怎么画（纯计算）——v0.10.1 需求6 H8 / H10 / H11。
- * 对照测试清单 B01-CU-5（按时间顺序拼接、每条带得出是哪个智能体的）和 H8 / H11 的画法。
+ * 对照用例 B01-CU-5（按时间顺序拼接、每条带得出是哪个智能体的）和 H8 / H11 的画法。
  */
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/types";

@@ -1,6 +1,6 @@
 /**
- * 积木：v0.10.0 需求5 / 需求6 / 需求7（会话页体验补强 / 开关与设置作用域 / 关闭到托盘与退出保护）。
- * 对应各需求 tests/06-测试清单.md 的 GUI（CG）与真实路径（CM）两层；编号前缀 R5 / R6 / R7 + 清单编号。
+ * 积木：会话页体验补强 / 开关与设置作用域 / 关闭到托盘与退出保护。
+ * 用例两层：GUI（CG）与真实路径（CM）；编号前缀 R5 / R6 / R7。
  *
  * 不需要模型：
  * - R5-CG5  git 项目显示徽标（和 `git branch --show-current` 一致，紧挨「+」）
@@ -25,7 +25,7 @@
  * - R6-CG4 / R6-CG5 / R6-CG6 / R6-CP1  内置扩展真的关掉 / 再开 / 重启仍在——会改用户真实环境，等用户裁决
  * - R7-CP   占位：这一组在下面的场景包 v0100-pack 里
  *
- * 场景包 v0100-pack（需求7·直启冒烟，要真实构建）：装包后用 start.mjs --exe 直启 target\release 的那个再跑。
+ * 场景包 v0100-pack（直启冒烟，要真实构建）：装包后用 start.mjs --exe 直启 target\release 的那个再跑。
  * - R7-CP1  首次关闭选「最小化到托盘」+「记住」→ 窗口隐藏、进程不变、托盘图标建出来、设置是 tray
  * - R7-CP2  缩在托盘时再启动一次 → 窗口回来、没有第二个实例（单实例只在正式构建里注册，开发实例上跳过）
  * - R7-CP3  记住生效：再点关闭不弹窗、直接进托盘
@@ -208,7 +208,7 @@ async function fullIdOf(ctx, header, enc) {
   return (same.find((s) => (s.display_name || "") === header.title) ?? same[0])?.id ?? null;
 }
 
-// ── 需求5 会话页体验补强 ──
+// ── 会话页体验补强 ──
 
 /** 点开页面上收着的两层：回合的「已工作 N 项」与连着的工具组——不点开，里面的命令卡不在页面上。 */
 async function expandCollapsedWork(page) {
@@ -635,7 +635,7 @@ async function removeQuietly(ctx, proj) {
   }
 }
 
-// ── 需求6 开关与设置作用域 ──
+// ── 开关与设置作用域 ──
 
 export const requirement6Cases = [
   {
@@ -709,7 +709,7 @@ export const requirement6Cases = [
           .getByText(name, { exact: true })
           .first()
           .locator("xpath=ancestor::*[contains(@class,'rounded-lg')][1]");
-      // 第五张「主智能体交动作」是 2026-12-05 加的（需求2：主智能体交动作改走工具）；关了它主智能体回到在回复里写动作块。
+      // 第五张「主智能体交动作」（主智能体交动作改走工具后加的）；关了它主智能体回到在回复里写动作块。
       for (const name of ["工具审批", "批量守卫", "会话上下文", "插件工具调用", "主智能体交动作"]) {
         const card = cardOf(name);
         await expect(card, `「${name}」的卡`).toBeVisible({ timeout: 10000 });
@@ -809,7 +809,7 @@ export const requirement6Cases = [
   },
 ];
 
-// ── 需求7 关闭到托盘与退出保护 ──
+// ── 关闭到托盘与退出保护 ──
 
 export const requirement7Cases = [
   {
@@ -848,7 +848,7 @@ export const requirement7Cases = [
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
-      // v0.10.1 需求1 E-1：「关闭窗口时」从外观页底部提了出来，成了和外观平级的「窗口」页（在「外观与排版」组里）
+      // 「关闭窗口时」从外观页底部提了出来，成了和外观平级的「窗口」页（在「外观与排版」组里）
       const openWindowPage = async () => {
         await openManage(ctx);
         await manageMenu(page).getByRole("button", { name: /^窗口/ }).first().click();
@@ -1003,7 +1003,7 @@ export const requirement7Cases = [
   },
 ];
 
-// ── 需求7 直启冒烟（真实构建）──
+// ── 直启冒烟（真实构建）──
 //
 // 场景包 v0100-pack：装包后用 `WEBVIEW2_USER_DATA_FOLDER=<临时目录> node scripts/e2e/start.mjs --exe <target/release/jishu-hub.exe>`
 // 直启正式构建再跑。五条按顺序跑、后一条接着前一条的状态；最后一条跑完应用就退出了。
@@ -1112,7 +1112,7 @@ export const requirement7PackCases = [
         await expect.poll(async () => (await buildWindow(ctx))?.visible, { timeout: 30000 }).toBe(true);
       }
       await openManage(ctx);
-      // v0.10.1 需求1 E-1 起「关闭窗口时」在单独的「窗口」页上
+      // 「关闭窗口时」在单独的「窗口」页上
       await manageMenu(page).getByRole("button", { name: /^窗口/ }).first().click();
       await page.locator("[data-close-behavior-setting]").getByRole("radio", { name: "直接退出" }).check();
       await expect.poll(get, { timeout: 8000 }).toBe("quit");
@@ -1129,7 +1129,7 @@ export const requirement7PackCases = [
       if ((await page.locator("[data-close-dialog]").count()) !== 0) throw new Error("设置是「直接退出」，点关闭还弹了首次关闭弹窗");
       const items = await page.locator("[data-quit-dialog] [data-quit-items] li").allTextContents();
       if (!items.length) throw new Error("退出确认弹窗里没列出任何在跑的东西");
-      // 新会话的第一回合里后端有临时号和真实号两条——清单里这个会话只能出现一次（首跑时列了两遍，见 02 §五「测试期修复」）
+      // 新会话的第一回合里后端有临时号和真实号两条——清单里这个会话只能出现一次（首跑时列了两遍的回归）
       const hits = items.filter((text) => text.includes(mark));
       if (hits.length !== 1) throw new Error(`清单里这个会话出现了 ${hits.length} 次（应为 1 次）：${items.join(" / ")}`);
       await ctx.shot("R7-CP4-设置退出时的确认弹窗");

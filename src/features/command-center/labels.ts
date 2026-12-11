@@ -422,7 +422,7 @@ export interface AgentNameEntry {
  * 清单（`agent_list_statuses` 给的 display_name）。指挥台自己的候选清单
  * （`command_center_agents`）是同一个字段的副本，排在后面。
  * 两处都给不出显示名时返回 null，由调用方换一个中性的占位——界面上任何时候
- * 都不显示智能体的内部标识（DEVELOP_READ §5.2）。
+ * 都不显示智能体的内部标识。
  */
 export function resolveAgentLabel(
   id: string | null | undefined,

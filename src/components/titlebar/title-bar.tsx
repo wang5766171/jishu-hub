@@ -173,7 +173,7 @@ export function TitleBar({
       : { icon: Palette, labelKey: "theme.pluginTheme", fallback: "主题插件" };
   void themeMeta; // 保留类型引用供未来恢复显示
 
-  // v0.10.1 需求1 B2-2（窗框融合，HDS §3.4）：不再是独立的一条深色横条——一排 40px、没有底线、底色是内容的底；
+  // 窗框融合：不再是独立的一条深色横条——一排 40px、没有底线、底色是内容的底；
   // 左边那一块跟着页面左栏同宽同底（宽度是左栏报上来的，见 left-column.ts），标签条落在内容的底色上。
   return (
     <div

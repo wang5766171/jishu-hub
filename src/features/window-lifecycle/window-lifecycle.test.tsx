@@ -2,7 +2,7 @@
  * v0.10.0 需求7 单测：首次关闭弹窗 + 设置项。
  * 用户原话：「首次关闭，支持最小化到托盘，默认支持记住此操作，可以取消勾选，设置中支持调整此设置」
  * 退出保护——用户原话：「另外在退出的时候判断当前有没有正在执行的任务，如果有的话弹窗提醒」
- * 对应用例 tests/06-测试清单.md CU-12（首次关闭与设置）、CU-13（退出保护弹窗）。
+ * 对应用例 CU-12（首次关闭与设置）、CU-13（退出保护弹窗）。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

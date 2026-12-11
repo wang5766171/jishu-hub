@@ -1,6 +1,6 @@
 /** v0.9.5 收口遗留②（god-component 第一刀）：插件创建对话框的静态数据层——
  * 模版预填（templates）与类型卡元数据（PLUGIN_TYPES），含 React 图标节点。
- * 自 plugin-create-dialog.tsx 零逻辑迁出（§12 拆分说明见该文件头）。
+ * 自 plugin-create-dialog.tsx 零逻辑迁出。
  * 历史：v0.8.1 需求6 模版 / v0.9.0 需求19 类型卡——注释随迁保留。 */
 import { emptyForm, type FormState, type PluginType } from "./plugin-create-dialog-model";
 import { Bot, Code2, Plus, Sparkles, Terminal, Blocks } from "lucide-react";

@@ -1,5 +1,5 @@
 /**
- * 积木：v0.10.1 需求1 UI规范与交互改造·A 部分的界面层（不需要模型与网络）。
+ * 积木：UI 规范与交互改造的界面层（不需要模型与网络）。
  * 覆盖氛围光（外观页的开关、会话页的氛围层、滚动时光斑停下来、拨回关）、弹窗与命令面板的面
  * 自己带不透明的底（背景图配色下全局底色是透明的）、输入区聚焦光晕、全局兜底页的三段式与重新加载。
  *
@@ -32,7 +32,7 @@ const tabStripState = (ctx) =>
 /**
  * 开跑前标签条里已经堆着一排标签（跑了一整天的用例各留下几个）时，先把固定标签关到只剩几个为止：UL-16 量的是
  * 「加到放不下的那一下，标签条自己滚到看得见当前标签」，开跑前就已经放着不下的话这一步什么都量不到
- * （2026-12-11 两次都红在「标签条放不下，却停在最左边」）。当前标签关不掉（它没有「关闭标签」钮），不动它。
+ * （两次都红在「标签条放不下，却停在最左边」）。当前标签关不掉（它没有「关闭标签」钮），不动它。
  * 运行前的标签先记在 ctx.state.tabsBeforePlus 里（和 openProjectViaPlus 第一次调时记的是同一份）：这样收尾时
  * 关掉又开回来的那些算「原先就固定着的」，不会被当成这一趟新加的关掉。关掉的名字记在 ctx.state.tabRoomClosed。
  */
@@ -126,7 +126,7 @@ async function openASession(ctx) {
 
 /**
  * 打开一个「消息区在滚」的会话并校验落点。B2-3 补的「输入区和消息列同宽」只有在滚的会话里才分得出修没修
- * （不在滚时没有滚动条，修没修都相等——2026-12-08 收起修复重跑，样本碰巧不在滚，宽度那一条就没红）。
+ * （不在滚时没有滚动条，修没修都相等——收起修复重跑那次样本碰巧不在滚，宽度那一条就没红）。
  * 样本按属性挑：逐个打开标题唯一的会话，等消息画出来、隔一会儿连拍两次「在滚且高度不变」才算；
  * 都不在滚返回 null（调用方退回第一个会话并如实记「没量到」）。
  */
@@ -782,7 +782,7 @@ export const v0101UiCases = [
       await page.locator('[data-session-hub-entry="session.artifacts"]').click();
       await ctx.app.sleep(1500);
       const squeezed = await measure();
-      // 高度预算按工具条几行走：两行工具条本身就比一行高约 34px（2026-12-09 实测：文本框一块 76 + 两行工具条 67.3 + 底下那一行 39.9 = 183.2；
+      // 高度预算按工具条几行走：两行工具条本身就比一行高约 34px（实测：文本框一块 76 + 两行工具条 67.3 + 底下那一行 39.9 = 183.2；
       // 一行工具条时是 151.4）。原来写死 170——那是「一行」的数，和同一条里允许的「不超过两行」对不上：
       // git 项目在这么窄的时候多一枚分支徽标，C-1 / C-3 之后输入区又多了一枚常驻的上下文占用，工具条折成两行就超了。
       // 见版本决策清单 E216。
@@ -871,7 +871,7 @@ export const v0101UiCases = [
       if (facts.work) {
         await page.locator("[data-turn-work-toggle]").first().click();
         await ctx.app.sleep(500);
-        // 量之前把鼠标挪开：点完「已工作」，展开的第一张工具卡的表头正好落在鼠标底下，量到的是悬停底色（2026-12-08 踩过：
+        // 量之前把鼠标挪开：点完「已工作」，展开的第一张工具卡的表头正好落在鼠标底下，量到的是悬停底色（踩过：
         // 换了一个会话当样本就红在「表头铺了底色 rgba(38, 49, 72, 0.06)」，挪开鼠标就是透明的）
         await page.mouse.move(1, 1);
         await ctx.app.sleep(300);
@@ -1377,7 +1377,7 @@ export const v0101UiCases = [
       const { page } = ctx;
       await openCommand(ctx);
       const nav = page.locator('[data-page="command-center"] nav[aria-label="任务列表"], [data-page="command-center"] nav[aria-label="Tasks"]');
-      // 先等任务清单读到（20 秒）再切页签（2026-12-08 改）：openCommand 只等到外壳和清单这个 <nav> 可见，刚进指挥台那一下清单还是空的，
+      // 先等任务清单读到（20 秒）再切页签（时限放宽过）：openCommand 只等到外壳和清单这个 <nav> 可见，刚进指挥台那一下清单还是空的，
       // 紧接着点「看板」整包里三次红在这里（失败现场：左栏一个任务都没有、内容区空白）
       await page.locator('[data-page="command-center"] [data-task-list-loading]').waitFor({ state: "detached", timeout: 20000 }).catch(() => {});
       await nav.locator("button[data-task-id]").first().waitFor({ state: "attached", timeout: 20000 }).catch(() => {});
@@ -1426,7 +1426,7 @@ export const v0101UiCases = [
           const bar = document.querySelector("[data-task-bar]");
           return {
             viewport: window.innerWidth,
-            // 任务条 = 状态徽标 + 进度（+ 需要你处理的角标）+ 页签切换（2026-12-10 反馈第 13 条起没有任务名）
+            // 任务条 = 状态徽标 + 进度（+ 需要你处理的角标）+ 页签切换（没有任务名）
             taskBar: bar
               ? {
                   children: [...bar.children].map((el) => ({ ...look(el), kind: el.hasAttribute("data-task-bar-progress") ? "progress" : el.hasAttribute("data-task-bar-modes") ? "modes" : el.hasAttribute("data-task-bar-attention") ? "attention" : el.hasAttribute("data-task-bar-running") ? "running" : "status" })),
@@ -1625,7 +1625,7 @@ export const v0101UiCases = [
             emptyText: listBox ? (listBox.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) : "",
           };
         });
-      /** 等清单读到再量（2026-12-08 跑回归时拍早了）：读出来之前列表框是一片空白——既没有行、也没有空态那句话，
+      /** 等清单读到再量（跑回归时拍早过）：读出来之前列表框是一片空白——既没有行、也没有空态那句话，
        *  整页刚重载时最长空了 2.5 秒；切完语言重新进来也一样。等到「有行」或「有字」为止。 */
       const waitMemorySettled = async () => {
         await page.locator("[data-memory-list]").waitFor({ state: "visible", timeout: 20000 });
@@ -1987,7 +1987,7 @@ export const v0101UiCases = [
       };
 
       /** 标签条的头在不在左区的右缘上：标签条自己的左沿，和首个标签的起点（加上标签条滚过去的宽）都要对上。
-       *  项目标签多到放不下时标签条会滚动（2026-12-09 晚：测试建的项目攒到 14 个标签，当前标签被滚进视野，
+       *  项目标签多到放不下时标签条会滚动（测试建的项目攒到 14 个标签时，当前标签被滚进视野，
        *  首个标签的左沿量出来是 -415——不是没对齐，是量法没算滚动）。 */
       const checkTabStart = (m, label) => {
         if (!m.strip) throw new Error(`${label}：没找到标签条（data-tab-strip）——结构变了，这条用例要跟着改`);
@@ -2256,7 +2256,7 @@ export const v0101UiCases = [
       check(wide, "会话页 1440");
       await ctx.shot("UL24-会话页-1440");
 
-      // 点开有详情（测试清单 B01-CG-16）：弹层里写着已用多少 / 共多少；按 Esc 收起
+      // 点开有详情（B01-CG-16）：弹层里写着已用多少 / 共多少；按 Esc 收起
       const ringButton = page
         .locator('button[data-context-ring], button[aria-haspopup="dialog"][title^="上下文已用"]')
         .first();

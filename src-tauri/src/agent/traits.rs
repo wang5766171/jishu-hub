@@ -24,7 +24,7 @@ pub trait AgentManifest {
 
     /// 本应用内建管理的 agent（随 hub 分发/升级；环境检测置顶展示、
     /// 承担任务模式引擎等核心职责）。v0.7.4 需求3：共享层按此标志分支，
-    /// 不得写死 agent id（DEVELOP_READ §4 能力位、§5.2）。
+    /// 不得写死 agent id——判断「是不是内建」只问这一个标志。
     fn is_builtin(&self) -> bool {
         false
     }
@@ -424,7 +424,7 @@ pub trait ProjectAdapter {
 /// 项目指令文件（v0.10.0 需求1「项目指令可视化」）。项目指令（CLAUDE.md /
 /// AGENTS.md 等）各家智能体自己读，hub 只做可视化查看 / 编辑——哪些文件、在
 /// 项目里的什么相对路径，由 adapter 在 [`ProjectAdapter::instruction_files`] 里
-/// 声明（DEVELOP_READ §5.2：差异经 adapter，不写在页面里）。
+/// 声明（各家差异经 adapter 表达，不写在页面里）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InstructionFile {
     /// 给用户看的标签 = 相对项目根的路径（`/` 分隔）；读写命令回传它当键。

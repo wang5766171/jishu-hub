@@ -8,7 +8,7 @@ const root = resolve(process.cwd());
 const piRoot = resolve(root, "third_party", "pi");
 const piBundle = resolve(root, "third_party", "pi-bundle");
 
-// 子步骤失败必须大声失败（2026-08-30 事故复盘）。任何一步非零退出立即终止打包。
+// 子步骤失败必须大声失败（事故复盘的教训）。任何一步非零退出立即终止打包。
 function runStep(label, args, cwd) {
   const result = spawnSync("npm", args, { cwd, stdio: "inherit", shell: true });
   if (result.status !== 0) {
@@ -18,7 +18,7 @@ function runStep(label, args, cwd) {
   }
 }
 
-// ── 增量构建守卫（2026-09-09 用户裁决）─────────────────────────────
+// ── 增量构建守卫（用户裁决）─────────────────────────────
 // pi 源码 commit 未变 且 pi-bundle 关键产物完整时跳过重构建。
 // 全量重建需 PI_SKIP_CACHE=1（涉及 pi 内部 dist 重建时使用）。
 const piStampFile = join(piBundle, ".pi-build-stamp");
@@ -148,7 +148,7 @@ if (existsSync(nodeSource)) {
   console.warn(`WARNING: cannot find node binary at ${nodeSource} to embed.`);
 }
 
-// 5.65 v0.9.7 需求8 修复A：解引用全部 symlink/junction 为实体拷贝。
+// 5.65 修复A：解引用全部 symlink/junction 为实体拷贝。
 // npm workspace 在 node_modules 里放的 @earendil-works/* 等是链接（Windows
 // junction / unix symlink）——archiver glob 会把它们写成 zip symlink 条目，
 // 而 Rust 解压器（extract_zip_to_temp）不识别 symlink，会把「目标路径文本」
@@ -252,10 +252,10 @@ if (missing.length > 0) {
 }
 console.log(`All ${Object.keys(runtimeDeps).length} runtime dependencies present.`);
 
-// 8. v0.9.7 需求1 T1：压成单文件 pi-runtime.zip（NSIS 解 2 万文件 → 解 1 个 zip；
+// 8. 压成单文件 pi-runtime.zip（NSIS 解 2 万文件 → 解 1 个 zip；
 //    首启由 Rust ensure_agent_runtime 解压安装）。
 //
-//    需求1 反馈（2026-11-12 用户实测：包 58MB→113MB）：pi 上游 v1.5.0 触发
+//    用户实测反馈（包体积 58MB→113MB）：pi 上游 v1.5.0 触发
 //    全量重打包后，pi-bundle 是 workspace 全仓库形态——node_modules 含全部
 //    16 个子包的 hoisted 依赖（158MB，runtime 清单仅 28 项）、packages/ 与
 //    node_modules/@earendil-works/* 是同一批实体的两份拷贝。zip 改**白名单**
@@ -275,7 +275,7 @@ const piRuntimeZip = resolve(root, "third_party", "pi-runtime.zip");
 // import pi-tui/pi-ai/pi-agent-core/pi-mcp/pi-codemode——import 统计为据）；
 // 与 packages/coding-agent 同一份 28.6MB，打 zip 一次即可。
 //
-// v1.7.0-15 合并补（2026-12-03）："workspace 实体"改为按源码树 packages/ 下的清单核对，
+// v1.7.0-15 合并补："workspace 实体"改为按源码树 packages/ 下的清单核对，
 // 不再按 node_modules/@earendil-works/ 的目录名一律收录。上游 v1.7.0 新增 apps/*
 //（p2 / p3 实验性应用）后，那个目录下不再只有 workspace 实体——还有 apps 从 registry
 // 装的上游外部包（design-tokens / elanor-* / gondolin）和 workspace 链接 p3。按目录名
@@ -341,7 +341,7 @@ console.log("Packing pi-runtime.zip...");
 await packRuntimeZip(piBundle, piRuntimeZip, keepPackages);
 console.log(`pi-runtime.zip ready: ${statSync(piRuntimeZip).size} bytes`);
 
-// v0.10.0 需求8 装包后反馈（2026-12-03）：zip 是白名单打包，内容 ≠ pi-bundle 目录，
+// 装包后用户反馈的教训：zip 是白名单打包，内容 ≠ pi-bundle 目录，
 // 而 pi 升级时的握手 / 模型验证都是在 pi-bundle 目录上做的——白名单漏了
 // `packages/coding-agent/package.json`，用户机器上 pi 丢身份、引擎启动即退，打包链上
 // 没有任何一步能发现。打完 zip 只认解压后的副本：拉起来、列模型、RPC 握手，不过就失败。
@@ -356,7 +356,7 @@ try {
 
 console.log("pi-bundle preparation complete!");
 
-// v0.9.7 需求1 T1 + 反馈二轮：pi-bundle → pi-runtime.zip（**store 级=纯容器**）。
+// pi-bundle → pi-runtime.zip（**store 级=纯容器**）。
 // 失败必须大声失败（同 runStep 纪律）。
 // 压缩分工（实测数据）：zip 分文件 deflate 对同一内容 79.7MB，NSIS lzma
 // 固体压缩 43.0MB——zip 预压会让 NSIS 对已压数据几乎无收益（安装包 91.7MB
@@ -376,7 +376,7 @@ async function packRuntimeZip(bundleDir, zipPath, keepPackages) {
     "bin/**",
     "package.json",
     "packages/coding-agent/dist/**",
-    // v0.10.0 需求8 装包后反馈：pi 自身的清单必须在 dist 旁边——启动时 config.ts 按
+    // 装包后用户反馈的教训：pi 自身的清单必须在 dist 旁边——启动时 config.ts 按
     // `findNodePackageDir(__dirname)` 往上找 package.json 读 piConfig（jishu 身份、
     // .jishu-agent 配置目录）。缺了它就找到仓库根的 pi-monorepo，身份回落成上游 pi，
     // 改读 ~/.pi/agent，hub 传的 --provider 于是「Unknown provider」。1.5.0 的 bundle

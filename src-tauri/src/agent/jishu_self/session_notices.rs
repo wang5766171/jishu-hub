@@ -590,7 +590,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// v0.10.1 评审 B2-12：生产路径禁止 `unwrap()` / `expect()`（DEVELOP_READ「Rust」一节）。
+    /// 生产路径禁止 `unwrap()` / `expect()`——错误用 `Result` 向上返回，不允许可能 panic 的取值。
     /// 源码守卫：`#[cfg(test)]` 之前的判定代码里一处都不许有。修前有两处（定长转换、
     /// 「上一步已确认 Some」的取值），虽推演不会 panic，但规矩是规矩。
     #[test]

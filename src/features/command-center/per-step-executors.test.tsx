@@ -1,8 +1,8 @@
 /**
- * v0.10.1 需求4「任务指挥台优化完善」的前端单测：按步骤指定执行智能体（S4–S7、决策清单 E25–E30）、
+ * 按步骤指定执行智能体的前端单测（S4–S7、E25–E30）、
  * 动作块还没写完时的占位（L2）、出方案没拿到方案时的状态行与「需要你处理」里的那张卡（L3 / L4）。
  *
- * 用例编号沿用的是需求4 批次01 测试清单的编号：组件层盖 B01-CU-1 / CU-2 和界面用例 B01-CG-5 ~ CG-10
+ * 覆盖用例：组件层盖 B01-CU-1 / CU-2 和界面用例 B01-CG-5 ~ CG-10
  * 的组件层。新建任务表单（B01-CG-5）在 pages/command-center-executor-mode.test.tsx。
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -737,7 +737,7 @@ describe("L2：直播里的动作块", () => {
 
 // ── D27 甲：步骤卡的复核摘要最多两行 ─────────────────────────────────────
 
-describe("步骤卡的复核摘要：最多两行，全文在 title 里（决策清单 D27 甲）", () => {
+describe("步骤卡的复核摘要：最多两行，全文在 title 里（D27 甲）", () => {
   const summary =
     "已核对 C:\\Users\\someone\\projects\\a-really-long-project-directory-name\\src\\components\\very\\deep\\nested\\file.tsx：" +
     "文件已建好，内容核对无误；另外把 docs 下的说明补了一段，命令跑过一遍没有报错。";

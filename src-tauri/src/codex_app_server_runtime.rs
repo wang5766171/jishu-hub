@@ -17,7 +17,7 @@
 //! runtimes), so `respond_chat_interaction` and `resolve_chat_permission` work
 //! unchanged: a business-question answer (`RespondToInput`) writes an
 //! `{id, result:{answers:{…}}}` response; an approval (`ResolvePermission`)
-//! writes `{id, result:{decision:…}}`. See `交互模式通用化设计_20260616.md` §7.2.
+//! writes `{id, result:{decision:…}}`.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1445,7 +1445,7 @@ fn normalize_notification(method: &str, params: &Value) -> Vec<NormalizedEvent> 
         // v0.8.0 需求2 Phase 1：codex 工具事件投影——commandExecution /
         // fileChange item 的 started/updated/completed 生命周期映射为
         // ToolUseStart/ToolUseResult（带渲染意图 view），让 codex 会话出现
-        // 工具卡片（此前完全没有，01 §2）。payload 结构按 codex app-server
+        // 工具卡片（此前 codex 会话完全没有工具卡）。payload 结构按 codex app-server
         // 协议（itemId / command / exitCode / stdout / changeType / path）。
         "item/commandExecution/started" | "item/commandExecution/updated" => {
             let item = params.get("item");
@@ -2044,7 +2044,7 @@ mod tests {
         assert!(initialize_params(false).get("capabilities").is_none());
     }
 
-    // v0.9.0 需求5：tokenUsage 解析（schema 见 01-分析与实施方案 §二.3）。
+    // v0.9.0 需求5：tokenUsage 解析（payload 结构以 codex app-server 协议原文为准）。
 
     #[test]
     fn parse_token_usage_full_payload() {

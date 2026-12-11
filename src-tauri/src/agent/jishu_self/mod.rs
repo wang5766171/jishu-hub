@@ -288,7 +288,7 @@ impl JishuSelfAgent {
 
     /// v0.9.8 需求15-F2：在线扩展安装后的引擎启动自检探针。
     ///
-    /// 背景（深挖轮更正，见需求15 04 方案）：`pi install` 退出 0 = 装包+
+    /// 背景：`pi install` 退出 0 = 装包+
     /// 注册成功，但市场扩展常与内置包**工具名撞车**（如 rpiv-web-tools 与
     /// pi-web-access 都注册 web_search）——上游 pi 把装载诊断计入
     /// hasRuntimeErrors 直接 exit(1)，引擎每次 spawn 即崩（首跑 J11~J13
@@ -1843,8 +1843,7 @@ impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {
 /// 需求17 起这就是核心工具清单的唯一去处：引擎 `settings.json` 的
 /// `defaultTools`（首次启动幂等写入全量清单，已有显式值不覆盖）。常规
 /// 模式 spawn 不再传 `--tools`；只读模式是唯一例外（见 spawn 处的
-/// readonly 分支）。条款见 DEVELOP_READ §8.4「工具可见性对齐引擎原生
-/// 管理」。
+/// readonly 分支）。
 fn template_default_tools(extra: &[&'static str]) -> Vec<&'static str> {
     let mut tools: Vec<&'static str> = vec!["read", "bash", "edit", "write"];
     tools.extend_from_slice(extra);
@@ -2384,7 +2383,7 @@ impl TransportAdapter for JishuSelfAgent {
         // 换进程的场景。指纹进入 acp_turn_signature → 下一次空闲发送时
         // 漂移回收重拉（resume 同一会话，历史不丢）。插件明细**不进**指纹：
         // 热插拔由 hub_mcp_list/hub_mcp_call 动态发现承担，换进程反而打断
-        //（02 §二 P3）。
+        // 正在跑的调用。
         envs.push((
             "JISHU_MCP_REV".to_string(),
             format!(

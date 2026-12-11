@@ -4978,7 +4978,7 @@ fn user_message_is_reported_when_pi_persists_it() {
     assert!(normalize_pi_agent_event(&assistant, None, &mut steers).is_empty());
 }
 
-// ── v0.10.0 需求8 装包后反馈（CF-9，见需求8 tests/06 §四）──
+// ── 装包后反馈（CF-9）──
 
 /// CF-9：在跑的 pi 进程登记——有会话在跑时给出拒绝安装的原因，注销后不再拒绝。
 /// 断言按「登记表里有没有这两个 pid」「原因里的数 = 登记表里的数」写，不写死「一共 2 个 / 0 个」：登记表

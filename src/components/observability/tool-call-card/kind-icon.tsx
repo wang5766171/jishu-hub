@@ -15,7 +15,7 @@ import type { ToolKind } from "./types";
 
 // v0.9.5 需求4：工具名汉化（用户裁决——edit/bash/write 等英文换中文；
 // 英文 id 作为次要信息保留在工具卡详情/原始输出层）。
-// 三轮评审 P1-6：标签走 i18n（zh/en 双语，§7 纪律）——非组件语境用 i18n
+// 三轮评审 P1-6：标签走 i18n（zh/en 双语）——非组件语境用 i18n
 // 实例直取（每次调用时解析，语言切换即生效）。
 const kindConfig: Record<ToolKind, { icon: typeof FileText; bgVar: string }> = {
   file_read: { icon: FileText, bgVar: "--tool-bg-file-read" },

@@ -10,7 +10,7 @@
 //! ④classify_name_for per-agent 覆写钩子（各 runtime 入口传入 agent id，
 //! 覆写表待 manifest agent 实际案例填入）。后续新增工具分类只改本模块。
 //!
-//! 本模块同时持有**交互工具权威名单**（02 §1.6）：前端 8 名单与后端
+//! 本模块同时持有**交互工具权威名单**：前端 8 名单与后端
 //! is_elicitation_only_tool 3 名单的并集收敛于此；前端名单保留为渲染快
 //! 路径，一致性由 vitest 锁定（名单不经 wire 下发）。
 
@@ -205,10 +205,10 @@ pub fn extract_locations(input: &Value) -> Vec<ViewLocation> {
     Vec::new()
 }
 
-/// **交互工具权威名单**（02 §1.6）：前端 interaction-tools.ts 8 名单与
+/// **交互工具权威名单**：前端 interaction-tools.ts 8 名单与
 /// 后端原 is_elicitation_only_tool 3 名单的并集（8 ⊇ 3，收敛为前端全集）。
 /// 判定含与两版一致的规范化（取 `/`、`:` 之后的尾段 + `-`→`_` + 小写）。
-/// 交互工具权威名单（02 §1.6）——当前生产判定走 session.rs 本地名单与
+/// 当前生产判定走 session.rs 本地名单与
 /// normalized.rs 白名单（各自历史实现），本函数作为唯一并集真源保留，
 /// 由 tool-view.test.ts（vitest）与 Rust 单测双向锁定同步。
 #[allow(dead_code)]

@@ -3,7 +3,7 @@
  * 点击处理与渲染件。
  *
  * - `openArtifactReference`：共享处理器（**先校验后发信号**——P2-9：校验放
- *   点击处 await，信号链保持同步语义）。需求2 的任务成果卡「打开」直连同款
+ *   点击处 await，信号链保持同步语义）。任务成果卡「打开」直连同款
  *   （P2-6），不走 markdown。
  * - `ArtifactLink`：react-markdown `components.a` 覆写——artifact href 拦截
  *   点击，其余 href 回落默认 `<a>`（http 外开语义不变）。

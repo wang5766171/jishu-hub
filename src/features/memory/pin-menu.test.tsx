@@ -1,5 +1,5 @@
 /**
- * 右键钉入（v0.10.0 需求1 §3.5 形态一，MG-11/12）：找消息行、整条消息的可见文字、
+ * 右键钉入（需求1 形态一，MG-11/12）：找消息行、整条消息的可见文字、
  * 来源消息号、菜单项与轻提示；以及选择菜单组件里的两种落点。
  */
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";

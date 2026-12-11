@@ -1,6 +1,5 @@
 /**
  * v0.10.0 需求7（收口批评审 P1）：界面语言同步给后端——托盘菜单的文字跟界面语言。
- * 用例编号沿用的是收口批（v0.10.0）测试清单的编号（评审修复轮）。
  */
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

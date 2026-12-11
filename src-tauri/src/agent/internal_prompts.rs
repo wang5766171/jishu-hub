@@ -1,5 +1,5 @@
 //! 内部提示词统一管理（v0.9.5 重构）：注入标记对、话术版本登记、回放剥离
-//! 的唯一真相源（DEVELOP_READ.MD §7.5「标记单源」的宿主）。
+//! 的唯一真相源——标记与剥离链只在这一处定义，别处复用、不复制。
 //!
 //! 六类会话注入块（标记对包裹，agent 可见、展示面剥离；注入形态为用户消息的
 //! **后缀**追加）：
@@ -172,7 +172,7 @@ pub const PROMPT_SESSION_PINNED: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/session-pinned.md"),
 };
 
-/// 记忆引导块**补发形态**的块首状态行（文档 02 §三）：过线 / 压缩后补发时
+/// 记忆引导块**补发形态**的块首状态行：过线 / 压缩后补发时
 /// 置于块首，让 agent 知道这是周期性刷新而非新指令；两次注入之间用户改过的
 /// 记忆 / 指令以补发版为准。无占位符，memory_inject 经 [`prompt_body`] 整行取用。
 pub const PROMPT_MEMORY_GUIDE_RESEND: VersionedPrompt = VersionedPrompt {
@@ -181,14 +181,14 @@ pub const PROMPT_MEMORY_GUIDE_RESEND: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/memory-guide-resend.md"),
 };
 
-/// 会话钉住块**补发形态**的块首状态行（文档 02 §七）。无占位符。
+/// 会话钉住块**补发形态**的块首状态行。无占位符。
 pub const PROMPT_SESSION_PINNED_RESEND: VersionedPrompt = VersionedPrompt {
     id: "session-pinned-resend",
     version: 1,
     body: include_str!("../../resources/prompts/session-pinned-resend.md"),
 };
 
-/// 记忆引导块「无记忆只有指令」形态的一行说明（文档 02 §二）：两层记忆都空
+/// 记忆引导块「无记忆只有指令」形态的一行说明：两层记忆都空
 /// （新用户）时替代概览段，告诉 agent 现在没有记忆、但可以按规则创建。
 /// 无占位符。
 pub const PROMPT_MEMORY_GUIDE_EMPTY_NOTE: VersionedPrompt = VersionedPrompt {
@@ -199,8 +199,9 @@ pub const PROMPT_MEMORY_GUIDE_EMPTY_NOTE: VersionedPrompt = VersionedPrompt {
 
 // ---- 任务指挥台：人和主智能体（分派者）商量时附在用户消息后面的说明块（`<JISHU-TASK-TALK>`）----
 //
-// v0.10.0 终审 Z-P1-8：这些话术原内联在 `command_center/talk.rs` 里、没登记也没台账，本批改了它两次
-// 台账零记录。按话术文件化纪律（DEVELOP_READ §7.5）迁入本目录，内容逐字不变（两种措辞 × 三种任务状态
+// 这些话术原内联在 `command_center/talk.rs` 里、没登记也没台账，本批改了它两次
+// 台账零记录。按话术文件化纪律（内部提示词正文只存话术目录，一文件一话术，
+// 禁止话术回迁代码内联）迁入本目录，内容逐字不变（两种措辞 × 三种任务状态
 // 渲染出来的整块各有一份对照，见 `command_center/tests/fixtures/task-talk/`）。拼装方是
 // `command_center::talk::talk_context_block_with`：任务目标、任务现状、步骤清单是代码按档案算的，
 // 这里只管措辞。动作怎么交有两种措辞（调 jishu_action 工具 / 回复最后写动作块），由接入层的判定选。

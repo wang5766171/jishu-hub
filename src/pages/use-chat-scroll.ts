@@ -1,6 +1,6 @@
 /**
- * use-chat-scroll —— 会话滚动系统（v0.9.7 需求2 补充：chat-page 简化簇A，
- * 自 chat-page.tsx §12 预案迁移，零逻辑变更纯移动）。
+ * use-chat-scroll —— 会话滚动系统（自 chat-page.tsx 原样迁出，
+ * 零逻辑变更纯移动）。
  *
  * 职责（原文件 839-996 区域 + 相关 refs/state）：
  * ① scrollAction 指令消费（bottom / restore）——useLayoutEffect 挂消息到达；

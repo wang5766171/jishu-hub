@@ -1,5 +1,5 @@
 /**
- * pi-runtime.zip 解压冒烟（2026-12-03 需求8 装包后反馈「智能体引擎在启动期间意外退出」）。
+ * pi-runtime.zip 解压冒烟（背景：曾因白名单缺文件出现过「智能体引擎在启动期间意外退出」）。
  *
  * 教训：那天之前，pi 升级的验证（RPC 握手、真实模型一轮）全是在 `third_party/pi-bundle`
  * 目录上跑的，而用户机器上跑的是 `pi-runtime.zip` **解压安装后的副本**——zip 是白名单
@@ -166,7 +166,7 @@ export async function verifyPiRuntimeZip(zipPath) {
     }
     console.log(`${TAG} zip 解压到临时目录，${((Date.now() - started) / 1000).toFixed(1)}s`);
 
-    // 白名单必须带的文件——缺了 pi 会丢身份（2026-12-03 事故的直接原因）。
+    // 白名单必须带的文件——缺了 pi 会丢身份（曾因此出过事故）。
     const pkgPath = join(runtimeDir, "packages", "coding-agent", "package.json");
     if (!existsSync(pkgPath)) {
       throw new Error("zip 里没有 packages/coding-agent/package.json——pi 读不到 piConfig，身份会回落成上游 pi");

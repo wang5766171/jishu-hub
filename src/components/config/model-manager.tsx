@@ -10,8 +10,8 @@
 //     交互，不再经 ProviderForm 编辑）+ 模型列表（设为激活/测试/编辑/
 //     删除）。添加渠道走 ProviderForm，模型增改走 ModelForm，在右列展开。
 //
-// v0.7.4 需求2 R1：ProviderForm/ModelForm 与共享类型已拆出至独立文件
-// （provider-form.tsx / model-form.tsx / model-types.ts，§18 规模约束），
+// ProviderForm/ModelForm 与共享类型已拆出至独立文件
+// （provider-form.tsx / model-form.tsx / model-types.ts，控制单文件规模），
 // 本文件只保留页面编排与渠道详情面板。
 
 import { useEffect, useRef, useState, useCallback } from "react";
@@ -301,8 +301,7 @@ export function ModelManager({
     onChanged?.();
   };
 
-  // 补丁二十六（用户裁决）：当前模型改为**只读静态卡**——v0.9.2 需求9 的
-  // 渠道内行级激活取代跨渠道下拉切换，但全局「当前激活的是哪个模型」仍需
+  // 用户裁决的收口补丁：当前模型改为**只读静态卡**——渠道内行级激活取代跨渠道下拉切换，但全局「当前激活的是哪个模型」仍需
   // 一眼可见（切到别的渠道时详情面板看不到激活行）。无下拉箭头、不可点。
   const activeDisplay = active
     ? {

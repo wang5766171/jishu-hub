@@ -190,7 +190,7 @@ pub fn default_candidates_for(name: &str) -> Vec<String> {
                 format!("{}\\Programs\\opencode\\opencode.exe", local_appdata),
             ],
             // claude-agent-acp: the ACP bridge wrapping the Claude Agent SDK
-            // (claude_code's AcpPreferred backend, design §5.2.1 / R4). Installed
+            // (claude_code's preferred ACP backend). Installed
             // globally via npm as a `.cmd` shim (or via bun).
             "claude-agent-acp" => vec![
                 format!("{}\\npm\\claude-agent-acp.cmd", appdata),

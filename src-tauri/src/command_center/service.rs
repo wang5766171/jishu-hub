@@ -418,7 +418,7 @@ pub type LeadActionToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// 「这家智能体当执行者时，它在项目目录里的会话带不带 `jishu_step_result` 工具」的判定：收智能体号、答带不带。
 /// 由接入层交给引擎（[`CommandCenterService::set_step_result_tool_probe`]：问能力位和随包扩展开没开），
-/// 引擎自己不认识任何一家智能体（同 [`LeadActionToolProbe`]，DEVELOP_READ §4）。
+/// 引擎自己不认识任何一家智能体（同 [`LeadActionToolProbe`]）。
 pub type StepResultToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// 「这家智能体叫什么」的判定：收智能体号、答显示名（叫不出是 `None`）。由接入层交给引擎
@@ -1267,8 +1267,8 @@ impl CommandCenterService {
         Ok(())
     }
 
-    /// 分派者经 `jishu_action` 工具交来一个动作（随包扩展 `jishu-lead-action.ts` → hub_invoke 桥的 `lead_action`；
-    /// v0.10.0 需求2 装包后，`00` §24.6）。按**会话号**认：不是在追踪的分派者会话 → 说明原因（工具结果原样
+    /// 分派者经 `jishu_action` 工具交来一个动作（随包扩展 `jishu-lead-action.ts` → hub_invoke 桥的 `lead_action`）。
+    /// 按**会话号**认：不是在追踪的分派者会话 → 说明原因（工具结果原样
     /// 回给它）；动作认不出 → 给它一句它好改的话。记在这个会话上，这一轮结束时随回复一起交给
     /// [`Self::finish_lead_reply`] 逐个执行。返回给它的回执。
     ///
@@ -1535,7 +1535,7 @@ impl CommandCenterService {
             || self.is_marked_lead_session(session_id)
     }
 
-    /// 打了「主智能体会话」标记的会话号（v0.10.0 需求2 装包后反馈，`00` §二十四）：档案库里记下的，
+    /// 打了「主智能体会话」标记的会话号：档案库里记下的，
     /// 加上这一刻指挥台追踪着的主智能体会话——后者的标记要等事件异步落库，列表不能等它。
     /// 常规会话列表、标题栏的状态灯据此不列它们。执行者的会话不在里面。
     pub fn lead_session_ids(&self) -> std::collections::HashSet<String> {

@@ -1549,7 +1549,7 @@ pub(crate) fn hybrid_plugin_save(
     // 默认禁用（确认卡安全阀——GUI 亲手创建同样走确认，与 CLI 通道一致）。
     let _ = agent::plugin::set_plugin_enabled(&id, false);
     let toml_value: toml::Value = toml.parse().map_err(|e| format!("TOML 解析失败: {e}"))?;
-    // 需求14 M1（02 §7 确认卡增强）：与 CLI finalize 同源计算资产清单与
+    // 与 CLI finalize 同源计算资产清单与
     // 语言接管摘要（pending_confirm_extras 共用），两通道确认卡同形。
     let (assets, takeover) = agent::plugin::pending_confirm_extras(&dir, &toml_value);
     let pending = serde_json::json!({
@@ -2166,7 +2166,7 @@ pub(crate) fn parse_registered_packages(
 
 /// 内置 pi 扩展钉版清单（v0.9.7 需求3 已安装统一页）：hub 分发时的版本
 /// 快照——「还原系统原生版本」的锚点（编译期常量随包走，升级即新快照）。
-/// 第三轮评审修复：删 rename_all="camelCase"（§4 跨端序列化一律
+/// 第三轮评审修复：删 rename_all="camelCase"（跨端序列化一律
 /// snake_case——三字段恰为单词无实际影响，但声明给后续加多词字段埋雷）。
 #[derive(serde::Serialize)]
 pub(crate) struct BuiltinPin {

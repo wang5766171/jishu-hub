@@ -1,8 +1,6 @@
 /**
  * 共享会话核心层类型定义。
  *
- * 设计依据：`任务入口与容器架构设计_20260622.md` §2.3、§11。
- *
  * 本层是通用会话 hook 的类型契约，供 chat-page、TaskPhaseContainer 的需求/规划/节点
  * 子代理阶段统一消费。约束：本层不得出现任何任务语义（task/phase/requirement/node），
  * 阶段差异只能通过 useChatSession 的声明式入参表达。

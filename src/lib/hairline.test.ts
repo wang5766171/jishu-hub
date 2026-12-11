@@ -1,4 +1,4 @@
-/** v0.10.1 需求1 A1-2：hairline 宽度按屏幕缩放取整（测试清单 B01-CU-6）。 */
+/** hairline 宽度按屏幕缩放取整（用例 B01-CU-6）。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hairlineWidth, installHairline } from "./hairline";
 

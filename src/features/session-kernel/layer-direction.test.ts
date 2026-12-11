@@ -1,9 +1,9 @@
 /**
- * 架构守卫：会话内核的依赖方向（DEVELOP_READ §8.1「四层单向依赖」）。
+ * 架构守卫：会话内核的依赖方向（判据：四层单向依赖）。
  *
  * 四层只能上层依赖下层：页面装配 → 内核（事件管线 / 视图模型 / 布局）→ 插件 → 能力基座。
- * §8.1 的现状写着「无守卫，四个方向都有反向依赖……整改时以本节为准，新增代码不得加重任一处」，
- * §12.2 也把这一条列在「已知缺口」里。这个测试补的就是这个缺口的第一段：
+ * 在本守卫之前四个方向都有反向依赖、且没有守卫；当时的整改口径是存量可留，
+ * 新增代码不得加重任一处。这个测试补的就是这个缺口的第一段：
  *
  * - **内建插件不引用内核的内部实现**（事件管线 / 视图模型 / 布局）——一条都不许有。插件只经受控
  *   上下文取数、发命令；宿主知道的布局状态由宿主当入参交给面板，面板不自己去读壳层。
@@ -17,7 +17,7 @@
  * 经 `export … from` 转一手）都认得。
  *
  * 这一版守到的范围：**内建插件**（`plugins/builtin`）和**内核**（`kernel` / `view-model` / `shell`）往外引用的方向。
- * 下面这些 §8.1 点了名、这里还没守的，仍是存量：挂载宿主引用布局层内部与页面目录的基础件、能力基座引用插件
+ * 下面这些是还没守住的已知存量反向依赖：挂载宿主引用布局层内部与页面目录的基础件、能力基座引用插件
  * （组合引擎之外）、插件层的描述符 / 受控上下文引用内核的类型。守法一样，要守的时候把它们加进下面的规则表。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -192,21 +192,21 @@ export const BUILTIN_TO_OUTSIDE: DirectionRule = {
     "features/session-kernel/plugins/builtin/dev-log-center.tsx -> components/dev/dev-log-center.tsx":
       "日志中心：同水位环，内容件还在 components/dev。整改时一并搬进插件目录",
     "features/session-kernel/plugins/builtin/command-center-step-panel.tsx -> features/command-center/components/step-session-panel.tsx":
-      "指挥台的步骤面板：内核里只放描述符，内容件在指挥台自己的特性目录（DEVELOP_READ §8.4 点名允许）",
+      "指挥台的步骤面板：内核里只放描述符，内容件在指挥台自己的特性目录（内核不引页面目录的登记存量，守卫允许）",
     "features/session-kernel/plugins/builtin/command-center-plan-card.tsx -> features/command-center/components/plan-card.tsx":
       "指挥台的方案卡：同上",
     "features/session-kernel/plugins/builtin/command-center-action-note.tsx -> features/command-center/components/lead-action-note.tsx":
       "指挥台的引导说明卡：同上",
     "features/session-kernel/plugins/builtin/dialog-memory.tsx -> features/memory/dialog-memory-panel.tsx":
-      "对话记忆面板：内容件在记忆特性目录（同上，架构文档点名允许）",
+      "对话记忆面板：内容件在记忆特性目录（同上，登记存量）",
   },
 };
 
-/** 内核引用页面目录：只有登记过的存量（行 / 轮次的核心类型还定义在页面层，§8.4 的现状）。 */
+/** 内核引用页面目录：只有登记过的存量（行 / 轮次的核心类型还定义在页面层）。 */
 export const CORE_TO_OUTSIDE: DirectionRule = {
   from: "core",
   to: "outside",
-  what: "内核不引用页面目录；行 / 轮次的核心类型权威应在视图模型层（§8.4），整改时把类型搬下来、删掉这一条",
+  what: "内核不引用页面目录；行 / 轮次的核心类型权威应在视图模型层，整改时把类型搬下来、删掉这一条",
   stock: {
     "features/session-kernel/kernel/event-pipeline.ts -> types/index.ts":
       "事件管线引用页面层的基础类型（纯类型）",
@@ -242,7 +242,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe("会话内核的依赖方向（DEVELOP_READ §8.1）", () => {
+describe("会话内核的依赖方向（四层单向依赖）", () => {
   const corpus = new Map(
     sourceFiles(srcRoot).map((full) => [full.slice(srcRoot.length + 1).split("\\").join("/"), readFileSync(full, "utf8")]),
   );

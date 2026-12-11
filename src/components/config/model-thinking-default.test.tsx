@@ -2,7 +2,7 @@
  * 按模型的默认思考深度（v0.10.0 需求6 装包后反馈第 4 条，用户：「模型默认思考等级设置，不应该在
  * agent 统一的设置中，应该在添加模型的位置按不同模型进行设置」）。
  * 经真实的模型设置页操作（渠道详情的模型列表），断言落在发给后端的命令与入参上。
- * 用例：需求6 tests/06-测试清单.md §五 TL-U1 ~ TL-U17（TL-U11 ~ TL-U16 是评审修复轮补的，TL-U17 是判别力对照时补的）。
+ * 用例 TL-U1 ~ TL-U17（TL-U11 ~ TL-U16 是评审修复轮补的，TL-U17 是判别力对照时补的）。
  */
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

@@ -2,8 +2,8 @@
 //!
 //! 背景：项目记忆此前散落在各家 agent 的私有文件（CLAUDE.md / pi session
 //! context），没有跨 agent 的「用户在这个项目的偏好」共享层。本模块提供
-//! per-project 的扁平 KV（`~/.jishu-hub/memory.db`，SQLite——DEVELOP_READ
-//! §9 记录类数据原则；路径经 manifest::hub_home，JISHU_HUB_HOME 可覆盖，
+//! per-project 的扁平 KV（`~/.jishu-hub/memory.db`，SQLite——记录类数据
+//! 优先落独立 SQLite 库，不落会话 JSONL；路径经 manifest::hub_home，JISHU_HUB_HOME 可覆盖，
 //! 测试隔离同源）。
 //!
 //! 消费面（P1）：Tauri 命令（GUI）与 `jishu-cli memory`（插件脚本/智能体经

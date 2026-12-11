@@ -433,7 +433,7 @@ async fn a_turn_the_gate_keeps_from_the_gui_is_not_reported_as_running() {
     assert!(!h.svc.ui_followable_turn(&lead, false));
 }
 
-/// ST-G10（tests/06 §二十七）：引擎问分派者的那条提示词，直播时不出现在界面上。运行时在「用户消息进了
+/// ST-G10：引擎问分派者的那条提示词，直播时不出现在界面上。运行时在「用户消息进了
 /// 会话」时交界面一条用户消息（直播区的气泡以它为准）；引擎轮次的提示词没有用户看得见的部分——回放时
 /// 整轮不给人看，直播是同一个样子。此前它带着标记后的正文整段交了界面，出方案期间会话里多出一个
 /// 「用户」气泡，里面是写给分派者的说明。
@@ -478,7 +478,7 @@ fn the_engine_turn_prompt_is_never_a_user_message_for_the_gui() {
     }
 }
 
-/// ST-G11（tests/06 §二十七；用户：「一开始分配阶段用户啥也看不到，应该在会话页面直接流式输出」）：
+/// ST-G11（用户：「一开始分配阶段用户啥也看不到，应该在会话页面直接流式输出」）：
 /// 出方案的轮次一开头，界面先收到一条「正在出方案」的阶段分隔线——分派者不出思考、不调工具时，会话页
 /// 在方案出来之前也有东西看。同一轮只给一次；不是出方案的轮次没有；新一轮（调整方案）再给一次，
 /// 标题跟着轮次种类走。
@@ -819,7 +819,7 @@ async fn overwriting_a_task_row_leaves_the_tier_and_the_lead_session_alone() {
     assert_eq!(after.dispatcher_session_id.as_deref(), Some(LEAD_REAL));
 }
 
-// ── 装包后第四轮反馈：方案在会话里直接看到、能在会话里点开始执行（tests/06 §十九 CP-R1 ~ R3）──
+// ── 方案在会话里直接看到、能在会话里点开始执行（CP-R1 ~ R3）──
 
 fn marker(kind: &str) -> String {
     format!("{LEAD_TURN_OPEN} kind=\"{kind}\"{LEAD_TURN_CLOSE}\n")
@@ -1364,7 +1364,7 @@ async fn a_malformed_action_block_is_noted_instead_of_being_dropped() {
     );
 }
 
-// ── v0.10.0 装包后第七轮反馈第 1 条：在会话里直接发起任务（tests/06 §二十七 CT-G1 ~ CT-G6）──
+// ── 在会话里直接发起任务（CT-G1 ~ CT-G6）──
 //
 // 用户原话：「可以通过会话直接发起任务」；裁决：「是取默认值，只是现在任务发起有做什么和验收标准，如果用户
 // 的会话中提炼不出验收标准，agent需要问一下用户，用户可以让选择不填，这样填写的内容和看板是一致的」。
@@ -2681,7 +2681,7 @@ fn the_conversation_start_instructions_are_only_attached_while_the_task_has_no_p
     assert!(planned.contains("{\"type\": \"replan\""));
 }
 
-// ── v0.10.0 需求2 装包后第八轮反馈第 2 条：事项明确就不问、直接出方案（tests/06 §二十九 EB-G1 ~ EB-G3）──
+// ── 事项明确就不问、直接出方案（EB-G1 ~ EB-G3）──
 //
 // 用户原话：「光启动就问了我两次一样的问题，一次是确认方案，一次是确认执行，你不觉得重复了吗。另外优化下提示词，
 // 不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」。提示词只能钉文字——模型照不照做由要模型的
@@ -2789,7 +2789,7 @@ fn unsaid_details_are_not_a_reason_to_ask_and_the_lead_never_asks_a_second_time(
     );
 }
 
-// ── v0.10.0 需求2 装包后产物中心里多出 …/command-center/dispatcher/nul（tests/06 §三十一 LH-1 ~ LH-3）──
+// ── 产物中心里多出 …/command-center/dispatcher/nul 的成因与修法（LH-1 ~ LH-3）──
 //
 // 用户原话：「我想查的是为何他会写一个nul，能不能解决，而不是不让他有写的权限」。原因：说明里写的是
 // 「在最后单独输出一个代码块，语言标记写 jishu-action，内容：{…}」，模型把它执行成了调用写文件的工具
@@ -2837,7 +2837,7 @@ fn the_action_block_is_described_as_reply_text_not_as_a_file_or_a_tool_call() {
     );
 }
 
-// ── v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页是常规会话页的输入框（tests/06 §二十九 EC-G9 / EC-G10）──
+// ── 发起页是常规会话页的输入框（EC-G9 / EC-G10）──
 
 #[test]
 fn the_first_message_sent_to_the_lead_falls_back_to_the_goal() {
@@ -3183,12 +3183,12 @@ async fn both_talk_block_callers_carry_the_plan_materials() {
     let _ = task;
 }
 
-// ── v0.10.0 需求2 装包后：主智能体经 jishu_action 工具交动作（`00` §24.6，用户选定「给它一个交动作的工具」）──
+// ── 主智能体经 jishu_action 工具交动作（用户选定「给它一个交动作的工具」）──
 //
-// 来由：产物中心里多出 `…/dispatcher/nul`（`00` §二十三）。动作块写在回复里时，模型会把「输出一个代码块」
-// 执行成写文件——说明改了仍有约 3%（`18`）。现在内置智能体当主智能体时动作走工具：这里钉说明按「工具有没有」
+// 来由：产物中心里多出 `…/dispatcher/nul`。动作块写在回复里时，模型会把「输出一个代码块」
+// 执行成写文件——说明改了仍有约 3%。现在内置智能体当主智能体时动作走工具：这里钉说明按「工具有没有」
 // 选措辞、工具交来的动作怎么认、回合结束优先用它、读会话时那次调用画成「主智能体的决定」。
-// 实机（工具真的被调用、引擎照它做事、界面画得出来）由场景包 lead-start-hygiene 验（`tests/06` §三十二）。
+// 实机（工具真的被调用、引擎照它做事、界面画得出来）由场景包 lead-start-hygiene 验。
 
 #[test]
 fn the_talk_block_tells_the_builtin_lead_to_hand_actions_in_through_the_tool() {

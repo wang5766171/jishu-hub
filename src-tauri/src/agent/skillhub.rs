@@ -1,6 +1,6 @@
 //! v0.9.7 需求3 C2-③：技能市场（腾讯 SkillHub <https://skillhub.cn>）。
 //!
-//! 契约（评审二轮 §9 实测核实，无需鉴权）：
+//! 契约（实测核实：这些接口无需鉴权）：
 //! - 列表 `GET /api/skills?sortBy=score&keyword=&category=&pageSize=&page=`
 //! - 详情 `GET /api/v1/skills/{slug}`
 //! - 安装包 `GET /api/v1/download?slug=&source=dsh`（zip）
@@ -57,7 +57,7 @@ fn ensure_slug_safe(slug: &str) -> Result<(), String> {
 }
 
 /// 场景 id → SkillHub category（与前端 plugin-scenes.ts、curated.json scenes
-/// 共用同一组场景 id；映射依据 场景分类与插件推荐.md §2）。
+/// 共用同一组场景 id；场景语义 → SkillHub 分类的映射表）。
 pub fn skillhub_category_for_scene(scene: &str) -> Option<&'static str> {
     match scene {
         "programming" => Some("dev-programming"),

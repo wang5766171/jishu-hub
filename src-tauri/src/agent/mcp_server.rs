@@ -4,7 +4,7 @@
 //! JSON-RPC 2.0），聚合两层工具——
 //! ①hub 内置工具（projects/models/usage/memory 数据面直读，无 Tauri 依赖）；
 //! ②启用的 [mcp] 声明插件（外部 MCP server，lazy 连接 + 转发，工具名以
-//!   `<plugin_id>__<tool>` 命名空间隔离）。二期起分传输（02 §七 M8）：
+//!   `<plugin_id>__<tool>` 命名空间隔离）。二期起分传输：
 //!   stdio → spawn 子进程；http → Streamable HTTP（POST JSON-RPC +
 //!   Mcp-Session-Id）；sse → 旧式 SSE（GET 流 + endpoint 事件 + POST）。
 //! 四家智能体只需配置一条 `jishu-hub` 条目（见 mcp_inject.rs；注入门控 =
@@ -13,7 +13,7 @@
 //!
 //! 协议面（MVP 最小实现）：initialize / notifications/initialized /
 //! tools/list / tools/call / ping；未知方法回 -32601。
-//! 已知限制（02 §十）：插件读写为阻塞式（单插件挂起会阻塞当次调用；
+//! 已知限制：插件读写为阻塞式（单插件挂起会阻塞当次调用；
 //! http/sse 请求超时 30s）；resources/prompts 面与 tools/list_changed 通知
 //! 留后续。reqwest blocking 客户端只能在无 tokio runtime 的上下文构造
 //! （CLI serve 进程 / 普通 #[test]）。
@@ -237,7 +237,7 @@ pub fn builtin_tool_defs() -> Vec<McpToolDef> {
         },
         // v0.9.4 需求9 P1：MCP 解析器动态发现入口（永不过期，随 builtin
         // 注册）——pi 册子上的工具集是 spawn 时静态抄录，运行中启停的插件
-        // 工具无法进入册子；模型经这两个入口「先查后调」实现热插拔（02 §二）。
+        // 工具无法进入册子；模型经这两个入口「先查后调」实现热插拔。
         McpToolDef {
             name: "hub_mcp_list".into(),
             description: "实时列出 hub 当前启用的 MCP 插件与全部工具（含参数说明；插件启停即时反映）。未注册的插件工具可经 hub_mcp_call 代理调用".into(),
@@ -308,7 +308,7 @@ pub fn call_builtin_tool(name: &str, arguments: &Value) -> Result<String, String
 // 插件声明（可注入数据源，测试用）
 // ---------------------------------------------------------------------------
 
-/// 启用的 MCP 插件声明（分传输，02 §七 M8）。stdio = 本地子进程；
+/// 启用的 MCP 插件声明（分传输）。stdio = 本地子进程；
 /// http / sse = 远程服务（headers 随连接发送）。
 #[derive(Debug, Clone)]
 pub enum McpPluginDecl {
@@ -779,7 +779,7 @@ impl SseClient {
         let (tx, rx) = std::sync::mpsc::channel::<SseEvent>();
         // 读流线程：帧 → 通道。发送失败（接收端已 drop，插件被回收）即退出，
         // Response 随线程结束 drop 关闭连接（无 keepalive 的 server 下线程
-        // 可能阻塞至 TCP 关闭，见 02 §六 风险注记）。
+        // 可能阻塞至 TCP 关闭）。
         std::thread::spawn(move || {
             let mut acc = SseFrameAcc::new();
             for line in BufReader::new(resp).lines() {
@@ -1357,7 +1357,7 @@ impl McpServer {
         //（需读/写 children 状态，独立函数 call_builtin_tool 无状态不可用）。
         // pi 册子上的工具集在 spawn 时静态抄录，运行中启停的插件工具无法
         // 进入册子；两个入口工具永不过期，模型经它们「先查后调」，
-        // 全程不依赖换进程（02 §二 P1）。
+        // 全程不依赖换进程。
         match name {
             "hub_mcp_list" => {
                 self.refresh_and_list();

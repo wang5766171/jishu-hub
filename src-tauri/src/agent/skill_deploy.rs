@@ -339,7 +339,7 @@ impl SkillSyncReport {
     }
 }
 
-/// 整目录双向同步（v0.9.5 需求9，废除 v0.9.4 需求3 的母本单向镜像）：
+/// 整目录双向同步（取代早期的母本单向镜像）：
 /// 逐文件内容一致跳过；不一致时 **mtime 新者胜**——目标侧较新（agent/
 /// 用户改了分发副本；同刻视为目标侧编辑，覆盖保时间戳的手工拷贝形态）
 /// → 回写源并保留目标 mtime，同轮后续目标经源自然收敛；源侧较新 → 正常
@@ -371,7 +371,7 @@ fn sync_skill_folder(src: &Path, dst: &Path) -> Result<&'static str, String> {
 /// 重写文件、删除了内容）→ 独有文件视为旧版残留，随母本删除。目标缺
 /// 锚点（首部署/空目录）按母本新。已知边界：删除是唯一改动且未触碰任何
 /// 留存文件时，锚点无法感知（删除不留时间戳）——编辑器保存须 touch
-/// SKILL.md 或记删除墓碑（用户编辑插件功能的前置约束，见需求9 01）。
+/// SKILL.md 或记删除墓碑（用户直接编辑插件文件不被同步覆盖的前提）。
 fn anchor_target_newer(src: &Path, dst: &Path) -> bool {
     let s = src.join("SKILL.md");
     let d = dst.join("SKILL.md");

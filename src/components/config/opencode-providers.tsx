@@ -5,7 +5,7 @@
 // 编辑）。数据为 opencode.json 的 provider.<id> 段（name/npm/options/
 // models，官方 schema），模型引用格式 `${provider}/${model}`；密钥经
 // provider 段 options.apiKey 覆盖写入（内置 provider 无段也可引用 model）。
-// 显隐由 ConfigSurface.supports_custom_providers 门控（§5）。
+// 显隐由 ConfigSurface.supports_custom_providers 门控。
 
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";

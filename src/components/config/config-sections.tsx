@@ -49,7 +49,7 @@ import {
   type ClaudeProxyPreset,
 } from "@/agents/config/presets/claude-presets";
 
-/** 模型推荐目录注册表：adapter 经 surface.model_catalog 声明使用哪份（§5）。 */
+/** 模型推荐目录注册表：adapter 经 surface.model_catalog 声明使用哪份。 */
 const MODEL_CATALOGS: Record<string, { value: string; labelKey: string }[]> = {
   claude: CLAUDE_MODEL_CATALOG,
   opencode: OPENCODE_MODEL_CATALOG,

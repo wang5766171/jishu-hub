@@ -137,7 +137,7 @@ fn validate_plan_rejects_bad_plans() {
     assert!(check(&plan_text(&[("s1", "D:/elsewhere", &[])])).contains("不在可用项目清单里"));
     assert!(check(&plan_text(&[("s1", "", &[])])).contains("不在可用项目清单里"));
     // 限定了项目范围的任务：打回的话不能让分派者去「填一个真实存在的目录」——那条路在这个任务上走不通，
-    // 会把它剩下的两次机会引到同一个死胡同（tests/06 §二十八 PR-G4）。
+    // 会把它剩下的两次机会引到同一个死胡同（PR-G4）。
     let base = ctx();
     let locked = prompts::PlanContext {
         projects: base.projects,

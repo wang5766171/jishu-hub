@@ -615,9 +615,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    // ── v0.10.0 需求8 装包后反馈（CF-1 / CF-2 / CF-3 / CF-11，见需求8 tests/06 §四）──
+    // ── 装包后反馈（CF-1 / CF-2 / CF-3 / CF-11）──
     // v0.10.1 需求3 起引擎可执行文件叫 jishu-engine.exe（下称「引擎」），改名前留下的
-    // node.exe 在升级时清掉（批次01 测试清单 B01-CU-3 / B01-CU-4）。
+    // node.exe 在升级时清掉（B01-CU-3 / B01-CU-4）。
 
     use crate::agent::jishu_self::engine_bin::{self, ENGINE_FILE_NAME, LEGACY_ENGINE_FILE_NAME};
 

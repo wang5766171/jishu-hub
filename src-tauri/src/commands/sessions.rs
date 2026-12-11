@@ -175,7 +175,7 @@ pub(crate) async fn list_sessions(
     };
     let include_lead = include_lead.unwrap_or(false);
     // 主智能体（分派者）的会话按会话号在档案库里打着标，不是常规会话——哪家的智能体、在哪个
-    // 目录都一样，认标记（`00` §二十四，用户裁决：「只能给会话ID打标记」）。
+    // 目录都一样，认标记（用户裁决：「只能给会话ID打标记」）。
     let lead = if include_lead {
         std::collections::HashSet::new()
     } else {
@@ -345,7 +345,7 @@ pub(crate) async fn delete_agent_session(
     s.registry
         .require_agent(&agent_id)?
         .delete_session(&session_id, &encoded_name)?;
-    // 下面的联动清理都是文件 / 数据库 IO，不占着 AppState 锁做（DEVELOP_READ §14.1）。
+    // 下面的联动清理都是文件 / 数据库 IO，不占着 AppState 锁做（持锁期间不做 IO）。
     drop(s);
     // v0.9.8 需求5（合并版）：会话删除联动清理装备推荐资产（已推记忆/
     // 任务画像的该会话行——防表无限增长；失败不阻断删除主流程）。
@@ -1123,7 +1123,7 @@ mod tests {
         assert_eq!(interactions[0]["prompt"], "Why did the hair stay dry?");
     }
 
-    /// v0.10.0 需求2 装包后反馈（`00` §二十四）：常规会话列表去掉打了标的会话；没有标记时原样返回。
+    /// 常规会话列表去掉打了标的会话；没有标记时原样返回。
     #[test]
     fn the_regular_session_list_leaves_out_marked_lead_sessions() {
         use super::without_lead_sessions;

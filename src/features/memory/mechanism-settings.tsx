@@ -1,5 +1,5 @@
 /**
- * 机制设置（记忆与进化页的页底折叠区，04 §三）：注入时机、注入阈值、钉住预算，
+ * 机制设置（记忆与进化页的页底折叠区）：注入时机、注入阈值、钉住预算，
  * 以及「注入记录」折叠清单。改动即时落盘（验收 18）；越界取值由后端拒绝，这里
  * 只负责把原因显示出来并退回上一次生效的值。全部页面内形态，零弹窗。
  *
@@ -19,7 +19,7 @@ import { formatDateTime, timingLabelKey } from "./format";
 import { InlineNotice } from "./notice";
 import type { InjectLogEntry, MemorySettings, MemorySettingsView } from "./types";
 
-/** 自动压缩的默认阈值（项目设置里可改，这里只作并列展示，04 §三「同族水位策略」）。 */
+/** 自动压缩的默认阈值（项目设置里可改，这里只作并列展示）。 */
 export const AUTO_COMPACTION_PERCENT = 90;
 /** 阈值滑杆提交前的停顿（拖动过程中不逐格写盘）。 */
 export const THRESHOLD_COMMIT_DEBOUNCE_MS = 300;

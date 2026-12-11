@@ -1,5 +1,5 @@
 /**
- * 主题三态（v0.10.1 需求1 D-4；设计 §3.7.3「preference 与 resolved 分离」）。
+ * 主题三态（preference 与 resolved 分离）。
  *
  * 守的是状态模型本身：用户选的（preference，持久化）和实际生效的（resolved，可派生）是两件事。
  * - 回落只改 resolved：用户的选择原样留着，也不往盘上写任何东西；

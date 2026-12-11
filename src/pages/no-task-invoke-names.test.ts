@@ -1,5 +1,5 @@
 /**
- * 架构守卫：已随任务实现移除的后端命令不得再被前端调用（DEVELOP_READ §12.2）。
+ * 架构守卫（no-task-invoke-names）：已随任务实现移除的后端命令，命令名族不得再出现在前端源码里。
  *
  * v0.10.0 清除现有任务实现：编排器（orchestrator_*）、任务发起 / 实例库（task_launch_*）、
  * 任务产物、任务「不询问」开关、任务方案（task_plan_*）等命令随 Rust 侧一并删除。
@@ -7,7 +7,7 @@
  * （IPC 参数是字符串），所以写成守卫：命令名族在 src/ 的任何源码里出现即红。
  *
  * 写法与 pages/cross-boundary-contract.test.ts 同款：读源码做断言，违规即测试红。
- * 前端不直接 invoke（§14.2 统一经 invokeCommand 封装层），这里两种写法都查。
+ * 前端不直接 invoke（统一经 invokeCommand 封装层），这里两种写法都查。
  */
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";

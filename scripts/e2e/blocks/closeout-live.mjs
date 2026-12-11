@@ -1,6 +1,6 @@
 /**
- * 积木：v0.10.0 收口批·真实路径（编号前缀 SK；要模型或改真实环境），用例编号沿用的是
- * 收口批测试清单第三节。界面层（不要模型）的几条在 closeout.mjs。
+ * 积木：收口用例的真实路径（编号前缀 SK；要模型或改真实环境）。
+ * 界面层（不要模型）的几条在 closeout.mjs。
  *
  * - SK-CG-3  删会话立即停引擎（缺陷 C1）：空闲的会话、回合进行中的会话各删一次，引擎进程 3 秒内退出
  * - SK-CM-1  待核查项 T2：真实模型长输出的步骤生成中点「打断」，连做 5 次
@@ -160,8 +160,8 @@ function enginePidFromLog(offset) {
   return m ? Number(m[1]) : null;
 }
 
-/** 所有引擎进程（jishu-engine.exe 跑 cli.js --mode rpc；改名前的 node.exe、以及没有内置运行时时 PATH 上的 node 也认——
- *  v0.10.1 需求3）：进程号、命令行里的会话号（预热池的没有）、子进程。 */
+/** 所有引擎进程（jishu-engine.exe 跑 cli.js --mode rpc；改名前的 node.exe、以及没有内置运行时时 PATH 上的 node 也认）：
+ *  进程号、命令行里的会话号（预热池的没有）、子进程。 */
 async function engineSnapshot() {
   const script = `
 $all = Get-CimInstance Win32_Process
@@ -282,7 +282,7 @@ async function setToolApprovalGui(ctx, enabled) {
   await openManage(ctx);
   await ctx.app.navClick(page.getByRole("button", { name: /^(插件中心|Plugins)$/ }).first(), { sig: "插件" });
   // 插件中心记着你上次停在哪个分类（本地存储里存着，别的用例会把它留在「自定义与外观」）；「工具审批」在「核心引擎」里，
-  // 不先点回去页面上根本没有这张卡（2026-12-11 集中测试时因此 20 秒等不到）。
+  // 不先点回去页面上根本没有这张卡（集中测试时因此 20 秒等不到）。
   await page.getByRole("button", { name: /^(核心引擎|Core engines?)/ }).first().click();
   await expect(page.locator(`[data-plugin-card="${EXT_ID}"]`)).toBeVisible({ timeout: 20000 });
   const card = page.locator(`[data-plugin-card="${EXT_ID}"]`);
@@ -690,7 +690,7 @@ export const closeoutLiveCases = [
     },
     restore: async (ctx) => {
       // 没触发的时候（分派者选了「继续等」），那一步还在跑「等 go.txt 出现」的循环，永远不结束——它会一直占着一个回合：
-      // 之后所有要切访问档位的用例都会被「有回合还在跑」挡住（2026-12-11：冒烟的 C4c、审批的三条都因此跳过）。
+      // 之后所有要切访问档位的用例都会被「有回合还在跑」挡住（冒烟的 C4c、审批的三条都因此跳过过）。
       // 把 go.txt 建出来，命令自己返回、这一步往下走完；项目目录留着（数据不清）。
       const proj = (ctx.state.skProjects ?? []).filter((p) => p.name.startsWith("e2e-sk-c4-")).pop();
       let unblocked = "没有留下在跑的任务";

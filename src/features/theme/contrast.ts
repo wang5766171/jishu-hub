@@ -1,5 +1,5 @@
 /**
- * 对比度门禁（v0.10.1 需求1 D-3；设计 §3.7.5「一份检查，三处使用，对用户只提示不阻塞」）。
+ * 对比度门禁（需求1 D-3；一份检查，三处使用，对用户只提示不阻塞）。
  *
  * 这里是全应用唯一的颜色数学（解析色值、相对亮度、对比度、按对比度调明度）。派生器（derive.ts）
  * 派生时依据的规则和这里检查时依据的规则是同一份——不另抄一套，否则「四处各写一份」的老问题
@@ -160,7 +160,7 @@ export function compositeOver(top: Rgba, bottom: Rgba): Rgba {
 
 /** 实心底上的字：纯黑 / 纯白二选一，取对比度高的那个。
  *  必须用纯黑，不能用品牌近黑——黑白二选一的理论最坏点是 4.583:1（高于 4.5 阈值）；换成近黑
- *  最坏点掉到 4.415，会有一批「差一点点不达标」的按钮（设计 §3.7.1，全扫描 3240 组里 78 组）。 */
+ *  最坏点掉到 4.415，会有一批「差一点点不达标」的按钮（全扫描 3240 组里 78 组）。 */
 export function pickOn(fill: Rgba): Rgba {
   const onDark = contrastRatio(NAMED_COLORS.black, fill);
   const onLight = contrastRatio(NAMED_COLORS.white, fill);

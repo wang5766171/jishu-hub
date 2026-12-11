@@ -19,7 +19,7 @@
  * 看板上没有会话，指挥台把任务的产物经 `ctx.artifactFiles` 交进来（声明了 `taskBoard`），
  * 面板本体 `ArtifactsPanel` 只有这一份。
  *
- * 插件只经受控上下文取数、发命令，不引用内核的布局（DEVELOP_READ §8.1）：「这个面板是不是自己弹开的」
+ * 插件只经受控上下文取数、发命令，不引用内核的布局：「这个面板是不是自己弹开的」
  * 由侧栏的挂载宿主当入参给（`requested`）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";

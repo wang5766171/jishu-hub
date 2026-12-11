@@ -1,12 +1,11 @@
 //! 审批策略链（Approval Policy Chain，v0.8.0 需求2 Phase 2）。
 //!
-//! 把「允许吗？」决策统一为可组合的 waterfall 链（DSH tools/pre-execute 语义
-//! 对应物；DEVELOP_READ §6 目标态）。铁律：策略**拥有决策就短路返回
+//! 把「允许吗？」决策统一为可组合的 waterfall 链。铁律：策略**拥有决策就短路返回
 //! Allow/Deny**；否则**必须委托下家**；全链 Delegate = 交给既有交互路径
 //! （弹 UI；非交互的 CLI 阻塞运行没有审批通道，由 agent_runtime 直接回写
 //! 拒绝）。
 //!
-//! 单调性取舍（02 §2.1）：v1 用顺序折叠——从前往后第一个拥有决策者生效，
+//! 单调性取舍：v1 用顺序折叠——从前往后第一个拥有决策者生效，
 //! 天然满足「Deny 不可被后续翻转」；策略顺序即配置语义。
 //!
 //! 诚实边界：外部 CLI agent 的工具在子进程执行，hub 无法真正 pre-execution
@@ -46,8 +45,8 @@ pub struct ApprovalContext {
 pub enum PolicyDecision {
     Allow,
     /// 策略链直接拒绝。v0.10.0：无头拒绝策略随任务实现清除后，当前没有内置
-    /// 策略产出 Deny；变体是链契约的一部分（DEVELOP_READ §6「短路 Allow /
-    /// Deny」），三个 transport 的路由都接它，后续接入产出 Deny 的策略即生效。
+    /// 策略产出 Deny；变体是链契约的一部分——短路 Allow/Deny 是链的统一语义，
+    /// 三个 transport 的路由都接它，后续接入产出 Deny 的策略即生效。
     #[allow(dead_code)]
     Deny,
     Delegate,
@@ -187,7 +186,7 @@ impl OnceApprovalPolicy {
             .map(|obj| obj.keys().cloned().collect())
             .unwrap_or_default();
         keys.sort();
-        // 注意含 tool 名（02 §2.3 偏离修正，测试锁定）：文档口径 kind+payload
+        // 注意含 tool 名（测试锁定）：只按 kind+payload
         // 键会让「批准过 bash」误放行「grep」——同形状不同工具是不同动作。
         format!(
             "{}|{:?}|{}",
