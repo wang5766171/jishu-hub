@@ -29,7 +29,8 @@
     "test:run": "vitest run",
     "typecheck": "tsc -b",
     "lint": "oxlint",
-    "lint:summary": "node ./scripts/lint-summary.mjs"
+    "lint:summary": "node ./scripts/lint-summary.mjs",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "6.2.5",
