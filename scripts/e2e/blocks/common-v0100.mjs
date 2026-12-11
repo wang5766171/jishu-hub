@@ -244,9 +244,10 @@ export const toChineseButton = (page) => page.locator('button[title="切换到�
 export async function switchToEnglish(ctx) {
   await openManage(ctx);
   await toEnglishButton(ctx.page).click();
-  await expect
-    .poll(async () => (await ctx.app.bodyText()).slice(0, 400), { timeout: 10000 })
-    .toMatch(/Back to workspace/);
+  // 认管理页左上角那颗「Back to workspace」钮，不去读整页文字的开头：开着的项目标签多的时候（跑了一整天用例，标签条里
+  // 挂着二十几个一次性项目），整页文字的前 400 个字全是标签名，那一行永远读不到——2026-12-11 UL-10、UL-20、UL-23、
+  // LS-6、CQ-9 一起这么红过，截图里那颗钮好好地在那儿。
+  await expect(ctx.page.getByRole("button", { name: "Back to workspace", exact: true })).toBeVisible({ timeout: 10000 });
 }
 /** 切回中文并读回；登记在各块的 restore 上——走查中途失败时界面不会停在英文。 */
 export async function restoreChinese(ctx) {
