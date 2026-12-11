@@ -279,9 +279,15 @@ export async function createTask(
     if (!offered) ctx.skip(`新建表单里${role === "dispatcher" ? "分派者" : "执行者"}的「智能体」选不了「${want}」`);
     await pickOption(ctx, role, "agent", want);
   }
-  await expect(pickerTrigger(ctx, "dispatcher", "model")).toBeEnabled({ timeout: 20000 });
-  const model = await pickDispatchModel(ctx);
-  if (model) await pickOption(ctx, "dispatcher", "model", model.value);
+  // 等表单读完（「开始任务」能点 = 候选和两组模型都不在读）。分派者是 Open Code、Claude Code 这种不带模型库的智能体时，
+  // 「模型」那个选择器读完了也是灰的、写着「智能体默认模型」——这是产品的样子，不是没读完：这种分派者不选模型，
+  // 任务用它自己的默认模型（v0.10.1 批次04 OT-6 第一次跑在这里等了 20 秒）。
+  await createFormReady(ctx);
+  let model = null;
+  if (await pickerTrigger(ctx, "dispatcher", "model").isEnabled()) {
+    model = await pickDispatchModel(ctx);
+    if (model) await pickOption(ctx, "dispatcher", "model", model.value);
+  }
   await ctx.page.locator("#command-center-create-goal").fill(goal);
   if (acceptance) await ctx.page.locator("#command-center-create-acceptance").fill(acceptance);
   const chips = ccPage(ctx).locator('[role="group"][aria-label="项目范围"]');

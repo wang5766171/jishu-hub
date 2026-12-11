@@ -101,6 +101,9 @@ async function watchUntilPlanned(ctx, taskId, { budgetMs = 300000 } = {}) {
     maxUsers = Math.max(maxUsers, await userBubbles(conv).count().catch(() => 0));
     if (detail.steps.length > 0 && detail.task.status !== "dispatching") break;
     if (ENDED.includes(detail.task.status) || detail.events.some((e) => e.kind === "dispatch_gave_up")) break;
+    // 主智能体这一轮出错了（第三方智能体起不来、它那边的模型拒绝调用……）：方案不会来了，不用干等到时限——
+    // 时间线上那一笔 talk_failed 就是原因（2026-12-11 下午 Open Code 报「身份验证失败」，第一次在这里空等了 7 分钟）。
+    if (detail.steps.length === 0 && detail.events.some((e) => e.kind === "talk_failed")) break;
     await ctx.app.sleep(600);
     detail = await getTask(ctx, taskId);
   }
@@ -396,7 +399,13 @@ export const oneTurnCases = [
       const [proj] = await prepareProjects(ctx, "e2e-ot6-");
       const agents = (await ctx.app.invoke("command_center_agents")).filter((a) => a.usable && a.id !== "jishu-self");
       if (!agents.length) ctx.skip("没有第二个可用的智能体：没法让第三方当主智能体");
-      const agent = agents[0];
+      // 先挑谁：运行器用 JISHU_HANDOFF_TARGET 点名的优先（逗号隔开、按先后；交接类场景包同一个约定——有的机器上
+      // 某一家「装着」但起不来，清单上还列着它能选）；没点名就用清单里的第一家。
+      const named = String(process.env.JISHU_HANDOFF_TARGET ?? "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+      const agent = named.map((id) => agents.find((a) => a.id === id)).find(Boolean) ?? agents[0];
       const tag = nonce();
       const goal = `在项目「${proj.name}」里只做一件事：在根目录新建 ot6-${tag}.txt，内容一行 hi。不要创建别的文件。`;
       const acceptance = "项目根目录多出这一个文件，内容是 hi，没有别的改动";
