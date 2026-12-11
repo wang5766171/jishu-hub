@@ -118,7 +118,7 @@ impl CommandCenterService {
         self.supersede_stale_plan_turn(task_id).await;
         let batch_no = begun.batch.no;
         self.clone()
-            .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no })
+            .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no }, None)
             .await
             .map(|_| ())
     }
@@ -181,7 +181,7 @@ impl CommandCenterService {
         events.extend(super::talk::plan_record_event(&next.id, record, now));
         let stored = next.clone();
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events))
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &[TaskStatus::Dispatching]))
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();

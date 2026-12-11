@@ -1270,11 +1270,15 @@ impl CommandCenterService {
     ///
     /// 同一轮里交多次（用户一句话要两件事）：按调用先后逐个执行（v0.10.0 终审 Z-P1-6，以前只做最后一个）。
     /// `plan` 例外——它只对「还没有方案」的任务有意义，同一轮里交两次只能是改了主意，以后一次为准。
+    /// 带了**完整方案**的 plan（v0.10.1「出方案改成一段」第一段）不在这里记：校验落地要读写档案库
+    /// （异步），同步的守卫（会话、轮次）在这里过掉之后交给调用方起独立任务去做，回执由落地的
+    /// 结果决定（[`LeadToolReceipt::HandedPlan`]）。落了地之后（[`super::launcher::Tracked::plan_landed`]）
+    /// 再交 plan——验收标准或方案都一样——当场回绝：这个任务已经有方案了。
     pub fn record_lead_tool_action(
         &self,
         session_id: &str,
         action: serde_json::Value,
-    ) -> Result<String, String> {
+    ) -> Result<super::talk::LeadToolReceipt, String> {
         let parsed = crate::command_center::talk::parse_lead_tool_action(&action)?;
         let mut rt = self.lock_rt();
         let key = rt.canonical_key(session_id).ok_or_else(|| {
@@ -1301,8 +1305,34 @@ impl CommandCenterService {
             .sessions
             .get_mut(&key)
             .ok_or_else(|| "这个会话不是主智能体（分派者）的会话，动作没有交上".to_string())?;
-        let mut receipt = crate::command_center::talk::describe_lead_action(&parsed);
         if matches!(parsed, super::talk::TalkAction::Plan { .. }) {
+            // 这个任务已经有方案了（对话里交上来的已经落了地）：回它原因，不记录。
+            if tracked.plan_landed {
+                return Err(
+                    "这个任务已经有方案了，这次没有改；要调整请交 replan（调整还没开始的步骤）".to_string(),
+                );
+            }
+            if matches!(
+                parsed,
+                super::talk::TalkAction::Plan {
+                    plan: Some(_),
+                    ..
+                }
+            ) {
+                // 完整方案不记动作：会话与轮次的守卫上面已经过了，校验落地交给调用方
+                // 起独立任务做（它要读写档案库，连接循环里不做档案库操作）。
+                // 就在这一刻（不等落地结果）把这一轮之前记下的 plan 动作作废、记「落地进行中」：
+                // 交完方案这一轮可能马上就结束（它收个尾，或者人点了停止），回合结束的收尾
+                // 若还拿着旧的「只带验收标准」动作去请分派者出方案，落地那头会被比较后再写
+                // 挡掉、整个流程退回两段（第二段 0(a)）。
+                tracked.plan_landing = true;
+                tracked
+                    .tool_actions
+                    .retain(|kept| !matches!(kept, super::talk::TalkAction::Plan { .. }));
+                return Ok(super::talk::LeadToolReceipt::HandedPlan { task_id, action: parsed });
+            }
+            // 只带验收标准：照旧记录，这一轮结束走「请分派者出方案」（兜底）。
+            let mut receipt = crate::command_center::talk::describe_lead_action(&parsed);
             let replaced = tracked
                 .tool_actions
                 .iter()
@@ -1313,9 +1343,12 @@ impl CommandCenterService {
             if replaced {
                 receipt.push_str("（这一轮之前交的验收标准作废，以这次为准）");
             }
+            tracked.tool_actions.push(parsed);
+            return Ok(super::talk::LeadToolReceipt::Done(receipt));
         }
+        let receipt = crate::command_center::talk::describe_lead_action(&parsed);
         tracked.tool_actions.push(parsed);
-        Ok(receipt)
+        Ok(super::talk::LeadToolReceipt::Done(receipt))
     }
 
     /// 执行者经 `jishu_step_result` 工具上报步骤结果（随包扩展 `jishu-step-result.ts` → hub_invoke 桥的
@@ -1551,6 +1584,7 @@ impl CommandCenterService {
         let permit = self.dispatcher_lock(&task_id).lock_owned().await;
         self.track(session_id, &task_id, None, Role::Dispatcher, true);
         // 新的一轮从零开始：上一轮要是留下过经工具交来的动作（没走到回合结束），不带到这一轮。
+        // （`plan_landed` 不清：任务有了方案就不再接 plan，见 `record_lead_tool_action`。）
         {
             let mut rt = self.lock_rt();
             let key = rt.canonical_key(session_id);
@@ -1590,9 +1624,17 @@ impl CommandCenterService {
             let steps = s.list_steps(&task.id)?;
             let handoff =
                 crate::command_center::talk::lead_handoff(&task, &|agent_id: &str| has_tool(agent_id));
+            // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
+            let context = s.load_task_context(&task.id)?;
+            let plan_materials = crate::command_center::talk::PlanMaterials::of_task(&task, &context);
             Ok(Some((
                 task.id.clone(),
-                crate::command_center::talk::talk_context_block_with(&task, &steps, handoff),
+                crate::command_center::talk::talk_context_block_with(
+                    &task,
+                    &steps,
+                    handoff,
+                    &plan_materials,
+                ),
             )))
         })
         .await

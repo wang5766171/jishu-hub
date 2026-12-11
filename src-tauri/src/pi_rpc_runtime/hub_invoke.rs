@@ -154,29 +154,9 @@ pub(crate) fn handle_hub_invoke(
             }))
         }
         // v0.10.0 需求2 装包后（产物中心里多出 `…/dispatcher/nul`，用户选定「给它一个交动作的工具」）：
-        // 主智能体经 jishu_action 工具交动作（随包扩展 jishu-lead-action.ts）。是不是在追踪的分派者会话、
-        // 动作认不认得，都在服务里按会话号判；这里只做转发，回执原样进工具结果。
-        "lead_action" => {
-            // 用户关了这个扩展：还起着的旧进程里工具还在，这里兜住（同 plugin_invoke 的闸）。
-            if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action") {
-                return Err("「主智能体交动作」已关闭，动作没有交上（在插件中心重新打开即可）".to_string());
-            }
-            let session_id = params
-                .get("session_id")
-                .and_then(|v| v.as_str())
-                .ok_or("lead_action 参数缺少 session_id")?;
-            let action = params
-                .get("action")
-                .cloned()
-                .ok_or("lead_action 参数缺少 action")?;
-            let app = HUB_APP_HANDLE
-                .get()
-                .ok_or("Hub 界面未就绪，动作没有交上")?;
-            let service = crate::commands::command_center::service_of(app)
-                .ok_or("任务指挥台没有启动，动作没有交上")?;
-            let message = service.record_lead_tool_action(session_id, action)?;
-            Ok(serde_json::json!({ "message": message }))
-        }
+        // 主智能体经 jishu_action 工具交动作（随包扩展 jishu-lead-action.ts）。v0.10.1「出方案改成一段」
+        // 第一段起动作里可以带完整方案、要当场校验落地（读写档案库，异步），所以它的应答搬到了
+        // [`answer_lead_action`]（在 `answer_hub_invoke` 里、写回之前认出来）；这里不再受理 lead_action。
         // v0.10.1 需求4 反馈 #5（2026-12-10，用户裁决「只有内置 jishu agent 用内部工具上报」）：
         // 执行者经 jishu_step_result 工具上报步骤结果（随包扩展 jishu-step-result.ts）。是不是在追踪的
         // 执行者会话、结果认不认得，都在服务里按会话号判；这里只做转发，回执原样进工具结果。
@@ -244,6 +224,9 @@ fn validate_loopback_preview_url(url: &str) -> Result<(), String> {
 /// 变更）：从 select 标题里取出 `{command, params}`，经 [`handle_hub_invoke`]
 /// 执行后，把 `{success, data|error}` 的 JSON 串作为这个请求的应答写回引擎
 /// ——扩展侧 `ctx.ui.select` 拿到的返回值就是它。
+///
+/// `lead_action`（jishu_action 工具）不再走 [`handle_hub_invoke`]：动作里带了
+/// **完整方案**的 plan 要当场校验落地（读写档案库，异步），见 [`answer_lead_action`]。
 pub(crate) async fn answer_hub_invoke(
     stdin: &std::sync::Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
     title: &str,
@@ -265,7 +248,23 @@ pub(crate) async fn answer_hub_invoke(
         .get("params")
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
+    if command == "lead_action" {
+        answer_lead_action(stdin, &request_id, &params).await;
+        return;
+    }
     let result = handle_hub_invoke(command, &params);
+    write_invoke_response(stdin, &request_id, result).await;
+}
+
+/// hub_invoke 桥的应答写回：`{success, data|error}` 的 JSON 串作为这个请求的应答
+/// 写回引擎（和成功的应答同一个形状）。流的类型见 [`super::send_pi_command`]。
+async fn write_invoke_response<W>(
+    stdin: &std::sync::Arc<tokio::sync::Mutex<W>>,
+    request_id: &str,
+    result: Result<serde_json::Value, String>,
+) where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let response_value = match result {
         Ok(data) => serde_json::json!({
             "type": "extension_ui_response",
@@ -279,4 +278,100 @@ pub(crate) async fn answer_hub_invoke(
         }),
     };
     let _ = super::send_pi_command(stdin, &response_value).await;
+}
+
+/// `lead_action`（jishu_action 工具，v0.10.0 需求2）的应答 glue：扩展开关的闸、参数、
+/// 从应用句柄拿服务，都在这里；本体在 [`answer_lead_action_with_service`]（测试直接驱动它）。
+async fn answer_lead_action(
+    stdin: &std::sync::Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
+    request_id: &str,
+    params: &serde_json::Value,
+) {
+    // 用户关了这个扩展：还起着的旧进程里工具还在，这里兜住（同 plugin_invoke 的闸）。
+    if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.lead-action") {
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("「主智能体交动作」已关闭，动作没有交上（在插件中心重新打开即可）".to_string()),
+        )
+        .await;
+        return;
+    }
+    let Some(session_id) = params.get("session_id").and_then(|v| v.as_str()) else {
+        write_invoke_response(stdin, request_id, Err("lead_action 参数缺少 session_id".to_string()))
+            .await;
+        return;
+    };
+    let Some(action) = params.get("action").cloned() else {
+        write_invoke_response(stdin, request_id, Err("lead_action 参数缺少 action".to_string())).await;
+        return;
+    };
+    let Some(app) = HUB_APP_HANDLE.get() else {
+        write_invoke_response(stdin, request_id, Err("Hub 界面未就绪，动作没有交上".to_string()))
+            .await;
+        return;
+    };
+    let Some(service) = crate::commands::command_center::service_of(app) else {
+        write_invoke_response(stdin, request_id, Err("任务指挥台没有启动，动作没有交上".to_string()))
+            .await;
+        return;
+    };
+    let tool_call_id = params
+        .get("tool_call_id")
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.trim().is_empty());
+    answer_lead_action_with_service(stdin, request_id, session_id, action, tool_call_id, &service)
+        .await;
+}
+
+/// [`answer_lead_action`] 的本体。同步能定的（会话不对、动作认不出、没人在和它说话、
+/// 这个任务已经有方案了、只带验收标准的 plan）当场写回应答；带了**完整方案**的 plan
+/// 起**独立任务**去校验落地（[`CommandCenterService::land_handed_plan_tool`]），做完把
+/// 应答写回引擎，这里立刻返回——连接循环里不做档案库操作。
+///
+/// 不能等的原因（死锁）：人在和主智能体说话的这一轮正攥着这个任务的发言权
+/// （`lead_turns`）；落地若在这条连接循环里做，就是「工具等落地、落地等这一轮结束、
+/// 这一轮又在等工具返回」。spawn 起在当前的 tokio 运行时上（连接循环本身跑在
+/// tauri 的异步运行时里，同一个运行时）。
+pub(crate) async fn answer_lead_action_with_service<W>(
+    stdin: &std::sync::Arc<tokio::sync::Mutex<W>>,
+    request_id: &str,
+    session_id: &str,
+    action: serde_json::Value,
+    tool_call_id: Option<&str>,
+    service: &std::sync::Arc<crate::command_center::CommandCenterService>,
+) where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // 怎么交来的（plan_adopted 记录里的 handed）：工具调用的号。旧版随包扩展不带这个字段
+    // （要等随包扩展重新部署），记 kind=tool——照样分得清「不是文字交的」。
+    let handed = match tool_call_id {
+        Some(id) => serde_json::json!({ "tool_call_id": id }),
+        None => serde_json::json!({ "kind": "tool" }),
+    };
+    let receipt = service.record_lead_tool_action(session_id, action);
+    match receipt {
+        Err(error) => write_invoke_response(stdin, request_id, Err(error)).await,
+        Ok(receipt) => match receipt {
+            crate::command_center::talk::LeadToolReceipt::Done(message) => {
+                write_invoke_response(stdin, request_id, Ok(serde_json::json!({ "message": message })))
+                    .await;
+            }
+            crate::command_center::talk::LeadToolReceipt::HandedPlan { task_id, action } => {
+                let stdin = stdin.clone();
+                let request_id = request_id.to_string();
+                let session_id = session_id.to_string();
+                let service = std::sync::Arc::clone(service);
+                tokio::spawn(async move {
+                    let outcome = service
+                        .land_handed_plan_tool(&session_id, &task_id, action, handed)
+                        .await;
+                    write_invoke_response(&stdin, &request_id, outcome.map(|message| {
+                        serde_json::json!({ "message": message })
+                    }))
+                    .await;
+                });
+            }
+        },
+    }
 }

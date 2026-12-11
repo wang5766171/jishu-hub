@@ -38,7 +38,9 @@ mod watchdog;
 #[allow(unused_imports)]
 pub(crate) use approval::{route_tool_approval, tool_approval_event};
 #[allow(unused_imports)]
-pub(crate) use hub_invoke::{answer_hub_invoke, handle_hub_invoke, HUB_APP_HANDLE};
+pub(crate) use hub_invoke::{
+    answer_hub_invoke, answer_lead_action_with_service, handle_hub_invoke, HUB_APP_HANDLE,
+};
 #[allow(unused_imports)]
 pub(crate) use normalize::{
     book_pi_usage, normalize_pi_agent_event, pi_compaction_record, pi_segment_usage,
@@ -2759,10 +2761,17 @@ async fn resend_parked_steer(
     );
 }
 
-async fn send_pi_command(
-    stdin: &Arc<TokioMutex<ChildStdin>>,
+/// 向 pi 发一条命令（JSON 行）。写的是哪种流由调用方给：连接循环里是引擎进程的
+/// stdin（`ChildStdin`）；`hub_invoke` 桥回写应答也是它。泛化成任意 `AsyncWrite`
+/// 只为测试能换一个内存里的管道（v0.10.1「出方案改成一段」第一段：应答由独立
+/// 任务写回，测试要用双工管道钉住它）；生产行为不变。
+async fn send_pi_command<W>(
+    stdin: &Arc<TokioMutex<W>>,
     cmd: &serde_json::Value,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let mut stdin = stdin.lock().await;
     let line = format!("{}\n", cmd);
     stdin

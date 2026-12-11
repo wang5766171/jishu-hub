@@ -227,40 +227,41 @@ pub const PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL: VersionedPrompt = VersionedPrompt
     body: include_str!("../../resources/prompts/task-talk-how-to-answer-tool.md"),
 };
 
-/// 【现在要做的事】——任务还没有方案、用户刚在会话里发起时的起手规则（只问一次、没说的细节自己定、
-/// 当轮交出方案）。占位符 `{{plan_step}}`（第 2 条，按交动作的措辞二选一）、`{{after_answer_step}}`
-/// （第 5 条，同上）由 `command_center::talk::talk_context_block_with` 填。
+/// 【现在要做的事】——任务还没有方案时的起手规则（当轮交出**完整方案**：只问一次、没说的细节自己定）。
+/// 占位符 `{{plan_step}}`（第 2 条，按交动作的措辞二选一）、`{{after_answer_step}}`（第 5 条，同上）、
+/// `{{plan_brief}}`（出方案要用的材料和要求，`command_center::talk::plan_brief_block` 拼）由
+/// `command_center::talk::talk_context_block_with` 填。
 pub const PROMPT_TASK_TALK_START: VersionedPrompt = VersionedPrompt {
     id: "task-talk-start",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-start.md"),
 };
 
-/// 起手规则第 2 条（定得下来就当轮交出方案）——回复最后写动作块的措辞。无占位符。
+/// 起手规则第 2 条（定得下来这一轮就把完整方案交出来）——回复最后写动作块的措辞。无占位符。
 pub const PROMPT_TASK_TALK_PLAN_STEP: VersionedPrompt = VersionedPrompt {
     id: "task-talk-plan-step-text",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-plan-step-text.md"),
 };
 
-/// 起手规则第 2 条——调用 jishu_action 工具的措辞。无占位符。
+/// 起手规则第 2 条——调用 jishu_action 工具把完整方案交上来的措辞。无占位符。
 pub const PROMPT_TASK_TALK_PLAN_STEP_TOOL: VersionedPrompt = VersionedPrompt {
     id: "task-talk-plan-step-tool",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-plan-step-tool.md"),
 };
 
-/// 起手规则第 5 条（人答完不再问第二个）——回复最后写动作块的措辞。无占位符。
+/// 起手规则第 5 条（人答完不再问第二个，直接交完整方案）——回复最后写动作块的措辞。无占位符。
 pub const PROMPT_TASK_TALK_ASKED: VersionedPrompt = VersionedPrompt {
     id: "task-talk-asked-text",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-asked-text.md"),
 };
 
-/// 起手规则第 5 条——调用 jishu_action 工具的措辞。无占位符。
+/// 起手规则第 5 条——调用 jishu_action 工具把完整方案交上来的措辞。无占位符。
 pub const PROMPT_TASK_TALK_ASKED_TOOL: VersionedPrompt = VersionedPrompt {
     id: "task-talk-asked-tool",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-asked-tool.md"),
 };
 

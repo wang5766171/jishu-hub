@@ -54,7 +54,7 @@ fn nothing_but_insert_can_create_a_task_row() {
     let event = NewEvent::new("t1", None, "plan_ready", "方案".into(), None, now());
     assert_eq!(
         store
-            .apply_plan(&ghost, &[step], &[], &[], &[event.clone()])
+            .apply_plan(&ghost, &[step], &[], &[], &[event.clone()], &[TaskStatus::Dispatching])
             .unwrap(),
         None
     );
@@ -105,7 +105,7 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
         next.title = "被改写".into();
         assert_eq!(
             store
-                .apply_plan(&next, &[step(id)], &[], &[], &[event(id)])
+                .apply_plan(&next, &[step(id)], &[], &[], &[event(id)], &[TaskStatus::Dispatching])
                 .unwrap(),
             None,
             "{id} 的任务不该接方案"
@@ -128,6 +128,7 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
             &[],
             &[],
             &[event("dispatching")],
+            &[TaskStatus::Dispatching],
         )
         .unwrap()
         .expect("还在分派中的任务照常落地");
@@ -137,6 +138,84 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
         TaskStatus::Confirming
     );
     assert_eq!(store.list_steps("dispatching").unwrap().len(), 1);
+}
+
+#[test]
+fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
+    // 对话里交上来的方案（v0.10.1「出方案改成一段」第一段）：任务此刻「还没有方案」（Pending）
+    // 也接——状态检查与写入在同一个事务里；任务被取消 / 删除、或已经落过一份的，不接。
+    let (store, _, _dir) = temp_db();
+    for (id, status) in [
+        ("pending", TaskStatus::Pending),
+        ("cancelled", TaskStatus::Cancelled),
+    ] {
+        store
+            .insert_task(&sample_task(id, status), &TaskContext::default())
+            .unwrap();
+    }
+    let step = |id: &str| sample_step(id, id, StepStatus::Queued);
+    let event = |id: &str| NewEvent::new(id, None, "plan_ready", "方案".into(), None, now());
+    // Pending 的任务接对话里交来的方案：步骤入库、任务行照调用方算好的写。
+    let mut next = store.get_task("pending").unwrap();
+    next.status = TaskStatus::Confirming;
+    next.title = "对话里交来的".into();
+    let written = store
+        .apply_plan(
+            &next,
+            &[step("pending")],
+            &[],
+            &[],
+            &[event("pending")],
+            &[TaskStatus::Pending],
+        )
+        .unwrap()
+        .expect("还没有方案的任务接对话里交来的方案");
+    assert_eq!(written.len(), 1);
+    assert_eq!(
+        store.get_task("pending").unwrap().status,
+        TaskStatus::Confirming
+    );
+    assert_eq!(store.list_steps("pending").unwrap().len(), 1);
+    // 被取消的任务不接（这一轮交方案的时候任务被取消了）：什么都不写。
+    let mut ghost = store.get_task("cancelled").unwrap();
+    ghost.status = TaskStatus::Confirming;
+    assert_eq!(
+        store
+            .apply_plan(
+                &ghost,
+                &[step("cancelled")],
+                &[],
+                &[],
+                &[event("cancelled")],
+                &[TaskStatus::Pending],
+            )
+            .unwrap(),
+        None,
+        "取消了的任务不接对话里交来的方案"
+    );
+    assert!(store.list_steps("cancelled").unwrap().is_empty());
+    assert_eq!(
+        store.get_task("cancelled").unwrap().status,
+        TaskStatus::Cancelled
+    );
+    // 落过一份之后任务不再是 Pending：第二份落不进去。
+    let mut second = store.get_task("pending").unwrap();
+    second.status = TaskStatus::Confirming;
+    assert_eq!(
+        store
+            .apply_plan(
+                &second,
+                &[step("pending-2")],
+                &[],
+                &[],
+                &[event("pending")],
+                &[TaskStatus::Pending],
+            )
+            .unwrap(),
+        None,
+        "已经有方案的任务不接第二份"
+    );
+    assert_eq!(store.list_steps("pending").unwrap().len(), 1);
 }
 
 #[test]
