@@ -3,9 +3,11 @@
  * pre-push：推送之前跑的检查（原生钩子 `.git/hooks/pre-push` 调起它；`node scripts/pre-push.mjs` 可以手动跑）。
  *
  * 检查项随「文件体系改造」的批次逐步接入，每一项只在该批就绪之后才加：
- *   批次 0   工作区干净；按改动范围跑现有验证门（`DEVELOP_READ.MD` §12.1）；`npm run lint` 按退出码
+ *   批次 0   工作区干净；按改动范围跑现有验证门（前端：类型检查、单元测试，触到没有测试覆盖的大文件时加生产构建；
+ *            Rust：格式、编译检查、测试）；`npm run lint` 按退出码
  *   批次 1   `scripts/check-doc-refs.mjs`：仓库内不引用仓库外路径、不引用不存在的文件（规则和假阳性登记见那个文件的头）
- *   后面的批次（knowledge 版本比对、作废措辞登记表、守卫棘轮）就绪后在这里各加一行。
+ *   批次 2   同一个脚本多查知识库：README 的「对应代码版本」要和 `package.json` 一致、不记行号、锚点表里的文件和符号要还在
+ *   后面的批次（作废说法登记表、守卫棘轮）就绪后在这里各加一行。
  *
  * 改动范围怎么定：钩子从标准输入拿到「本地引用、本地提交、远端引用、远端提交、远端地址」。远端已经有这个分支时，
  * 范围 = 远端提交到本地提交之间改动的文件；远端还没有这个分支（第一次推）时，取本地提交与这个远端已有分支里
@@ -30,7 +32,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TAG = "[pre-push]";
 const ZERO_SHA = /^0+$/;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-/** 跑 `cargo test` 会被改写的用户配置（见 `DEVELOP_READ.MD` §12.1「会写用户目录的函数」）：跑之前记指纹，跑完被改写的原样写回。 */
+/** 跑 `cargo test` 会被改写的用户配置（库测试里有用例会动真实的配置文件）：跑之前记指纹，跑完被改写的原样写回。 */
 const USER_FILES = [
   ["引擎设置 settings.json", path.join(os.homedir(), ".jishu-agent", "agent", "settings.json")],
   ["MCP 配置 ~/.config/mcp/mcp.json", path.join(os.homedir(), ".config", "mcp", "mcp.json")],
