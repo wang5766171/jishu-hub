@@ -10,7 +10,7 @@
  *     预检等不起；全量 cargo test 属于提交前验证门，不属于本脚本。
  *   全量前端测试与 Rust 测试（vitest run / cargo test）是提交前验证门与评审工具预检的事，本脚本不跑。
  *   文档类检查不在这里重复：文档引用与作废说法由 scripts/check-doc-refs.mjs、scripts/check-stale-doc-phrases.mjs
- *   管（pre-push 自动跑）；打包产物由 scripts/e2e/check-not-bundled.mjs 管（构建时跑）。
+ *   管（推 master 时 pre-push 自动跑）；打包产物由 scripts/e2e/check-not-bundled.mjs 管（构建时跑）。
  *
  * 机械扫描（每条防什么；每条对应的规则出处登记在守卫入口的约束登记表里）：
  *   1 agent-id-branch    共享层出现具体 agent id 的分支判定——差异必须经能力位 / surface / trait 表达，

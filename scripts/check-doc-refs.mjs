@@ -43,7 +43,7 @@
  *
  * 用法：node scripts/check-doc-refs.mjs [--tracked] [--verbose]
  * 退出码：0 没有问题；1 有问题（逐条打印 `文件:行 → 引用 → 原因`）；2 脚本自己出错。
- * pre-push 每次推送都会跑它（`scripts/pre-push.mjs`）。
+ * 推 master 的时候 pre-push 会跑它（`scripts/pre-push.mjs`）。
  */
 import { existsSync, globSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";

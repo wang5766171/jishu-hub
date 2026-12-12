@@ -15,7 +15,7 @@
  *
  * 用法：node scripts/check-stale-doc-phrases.mjs [--tracked] [--ids 编号,编号]
  * 退出码：0 没有问题；1 有问题（逐条打印 `文件:行 → 旧说法 → [编号] 现行规则`）；2 脚本自己出错。
- * pre-push 每次推送都会跑它（`scripts/pre-push.mjs`）。
+ * 推 master 的时候 pre-push 会跑它（`scripts/pre-push.mjs`）。
  */
 import { globSync, readFileSync } from "node:fs";
 import path from "node:path";

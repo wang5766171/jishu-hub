@@ -497,7 +497,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 - **每条纪律有没有守卫、守没守住，以约束登记表为准**（`scripts/guard/constraints.mjs`）。它是「哪些纪律其实没人守」的账本：已守卫、部分守卫、无守卫（靠评审）三种状态如实写，守卫的增减都回到它登记。
 - **新增纪律时优先补守卫**（守卫测试，或 `scripts/guard/checks/` 下的扫描检查）；补不了的，在登记表里如实记成「无守卫（靠评审）」。
-- **`npm run guard` 是守卫的统一入口**（`scripts/guard/run.mjs`）：跑守卫测试和扫描检查，只拦新违规；存量违规记在基线（`scripts/guard/baseline.json`）里，修掉一批就把基线调小。推送前自动跑。
+- **`npm run guard` 是守卫的统一入口**（`scripts/guard/run.mjs`）：跑守卫测试和扫描检查，只拦新违规；存量违规记在基线（`scripts/guard/baseline.json`）里，修掉一批就把基线调小。推 master（发版）的时候自动跑。
 - **靠评审扫描的**：评审开场先跑 `node scripts/review-precheck.mjs`（工具预检 + 九条机械扫描），再按知识库的《评审时的架构符合性清单》逐组对（`docs/knowledge/06-测试与排障/06-评审时的架构符合性清单.md`）。
 
 > **现状**：还没有守卫、只靠评审的是 CLI 与 IPC 行为对等、会话同源、事件门覆盖、平台分支收口；扫描检查查出的存量违规有多少条，以 `npm run guard` 的输出为准。

@@ -1,26 +1,27 @@
 #!/usr/bin/env node
 /**
- * pre-push：推送之前跑的检查（原生钩子 `.git/hooks/pre-push` 调起它；`node scripts/pre-push.mjs` 可以手动跑）。
+ * pre-push：**推 master 的时候**跑的检查（原生钩子 `.git/hooks/pre-push` 调起它；`node scripts/pre-push.mjs` 可以手动跑，按推 master 算）。
  *
- * 检查项随「文件体系改造」的批次逐步接入，每一项只在该批就绪之后才加：
- *   批次 0   工作区干净；按改动范围跑现有验证门（前端：类型检查、单元测试，触到没有测试覆盖的大文件时加生产构建；
+ * 只有推 master 才是发版，所以只拦它；推别的分支、推标签都是过程里的临时动作，不拦、直接放行。
+ *
+ * 检查项：
+ *   工作区干净
+ *   按改动范围跑现有验证门（前端：类型检查、单元测试，触到没有测试覆盖的大文件时加生产构建；
  *            Rust：格式、编译检查、测试）；`npm run lint` 按退出码
- *   批次 1   `scripts/check-doc-refs.mjs`：仓库内不引用仓库外路径、不引用不存在的文件（规则和假阳性登记见那个文件的头）
- *   批次 2   同一个脚本多查知识库：README 的「对应代码版本」要和 `package.json` 一致、不记行号、锚点表里的文件和符号要还在
- *   批次 4   `scripts/check-stale-doc-phrases.mjs`：作废说法登记表里的旧说法，不得再出现在文档或代码注释里
+ *   `scripts/check-doc-refs.mjs`：仓库内不引用仓库外路径、不引用不存在的文件、章节引用对得上、知识库的版本 / 行号 / 锚点表
+ *            （规则和假阳性登记见那个文件的头）
+ *   `scripts/check-stale-doc-phrases.mjs`：作废说法登记表里的旧说法，不得再出现在文档或代码注释里
  *            （同一个脚本还守着「代码注释不引用文档章节」「不引用仓库外的需求文档」）
- *   批次 5   `npm run guard`（`scripts/guard/run.mjs`）：守卫测试 + 扫描检查，只拦新违规，存量记在基线里
+ *   `npm run guard`（`scripts/guard/run.mjs`）：守卫测试 + 扫描检查，只拦新违规，存量记在基线里
  *
- * 改动范围怎么定：钩子从标准输入拿到「本地引用、本地提交、远端引用、远端提交、远端地址」。远端已经有这个分支时，
- * 范围 = 远端提交到本地提交之间改动的文件；远端还没有这个分支（第一次推）时，取本地提交与这个远端已有分支里
- * 最近的一个的合并基点；这个远端一个分支都还没有时，退到 `origin` 的默认分支；连 `origin` 也没有，就从空树比起。
- * 环境变量 `JISHU_PREPUSH_BASE` 可以直接指定基点（手动跑、或拿本地裸仓库试钩子的时候用）。
+ * 改动范围怎么定：**和上一个版本标签比**（`vX.Y.Z` 这种标签里版本最高的那个，且是这次要推的提交的祖先）——
+ * 从那个标签到这次要推的提交之间改动的文件，就是这一版要发出去的内容。一个版本标签都没有时，从空树比起。
+ * 发版后又在原版本分支上修了东西重发的，也是这么比：比出来的就是打完标签之后的那些修复。
  *
  * 用法（仓库根目录）：
- *   node scripts/pre-push.mjs                        手动跑一遍：基点取 JISHU_PREPUSH_BASE，没设就取当前分支的上游
- *   JISHU_PREPUSH_BASE=<提交号> node scripts/pre-push.mjs
+ *   node scripts/pre-push.mjs        手动跑一遍（按「把当前的 HEAD 推到 master」算，基点是上一个版本标签）
  *
- * 退出码：0 全部通过；1 有检查没过（推送被拦）；2 钩子自己出了错（看清是什么错，不要直接绕过）。
+ * 退出码：0 全部通过（或者推的不是 master）；1 有检查没过（推送被拦）；2 钩子自己出了错（看清是什么错，不要直接绕过）。
  * 确实要跳过：`git push --no-verify`——跳过了什么、为什么，写进提交说明或汇报里。
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -72,45 +73,26 @@ async function readRefUpdates() {
     });
 }
 
-const normUrl = (u) => String(u || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const cmpVersion = (x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 
-/** 推送地址对应哪个远端名（本地裸仓库当远端时写法可能只差前缀，所以只比最后两段）。 */
-function remoteNameFor(url) {
-  if (!url) return null;
-  const tail = normUrl(url).split("/").slice(-2).join("/");
-  for (const name of refLines(gitText(["remote"]))) {
-    for (const args of [["remote", "get-url", name], ["remote", "get-url", "--push", name]]) {
-      const u = normUrl(gitText(args, { allowFail: true }));
-      if (u && (u === normUrl(url) || u.endsWith(tail))) return name;
-    }
-  }
-  return null;
+/** 上一个版本标签：`vX.Y.Z` 这种标签里版本最高、并且是 `sha` 祖先的那一个。一个都没有返回 null。 */
+function previousTag(sha) {
+  const tags = refLines(gitText(["for-each-ref", "--merged", sha, "--format=%(refname:short)", "refs/tags/"], { allowFail: true }))
+    .map((name) => ({ name, m: /^v(\d+)\.(\d+)\.(\d+)$/.exec(name) }))
+    .filter((t) => t.m)
+    .map((t) => ({ name: t.name, v: t.m.slice(1).map(Number) }));
+  if (!tags.length) return null;
+  tags.sort((x, y) => cmpVersion(y.v, x.v));
+  return tags[0].name;
 }
 
-/** 远端还没有这个分支：基点取这个远端已有分支里最近的一个；都没有就退到 origin 的默认分支；再没有就从空树比起。 */
-function baseForNewBranch(localSha, url) {
-  if (process.env.JISHU_PREPUSH_BASE) return process.env.JISHU_PREPUSH_BASE.trim();
-  const remote = remoteNameFor(url) || "origin";
-  const candidates = refLines(gitText(["for-each-ref", "--format=%(refname)", `refs/remotes/${remote}/`], { allowFail: true }));
-  if (remote !== "origin") candidates.push(...refLines(gitText(["for-each-ref", "--format=%(refname)", "refs/remotes/origin/"], { allowFail: true })));
-  let best = null;
-  for (const ref of candidates) {
-    const mb = gitText(["merge-base", ref, localSha], { allowFail: true });
-    if (!mb) continue;
-    const ahead = Number(gitText(["rev-list", "--count", `${mb}..${localSha}`]));
-    if (!best || ahead < best.ahead) best = { mb, ahead };
-  }
-  return best ? best.mb : EMPTY_TREE;
-}
-
-function changedFiles(updates) {
-  const all = new Set();
-  for (const u of updates) {
-    const base = ZERO_SHA.test(u.remoteSha) ? baseForNewBranch(u.localSha, u.url) : u.remoteSha;
-    log(`  ${u.localRef} → ${u.remoteRef}：基点 ${base.slice(0, 10)}`);
-    for (const f of git(["diff", "--name-only", "--no-renames", "-z", base, u.localSha]).stdout.split("\0")) if (f.trim()) all.add(f.trim());
-  }
-  return [...all].sort((a, b) => a.localeCompare(b));
+/** 从基点到要推的提交之间改动的文件。 */
+function changedFiles(base, sha) {
+  const out = git(["diff", "--name-only", "--no-renames", "-z", base, sha]).stdout
+    .split("\0")
+    .map((f) => f.trim())
+    .filter(Boolean);
+  return [...new Set(out)].sort((x, y) => x.localeCompare(y));
 }
 
 /** 跑一条命令，输出原样透出，返回退出码；起不来返回 -1。 */
@@ -198,11 +180,17 @@ function untestedLargeFile(files) {
 }
 
 async function main() {
-  const updates = (await readRefUpdates()).filter((u) => !ZERO_SHA.test(u.localSha));
+  const updates = await readRefUpdates();
   const manual = updates.length === 0;
-  const live = manual ? [{ localRef: "HEAD", localSha: gitText(["rev-parse", "HEAD"]), remoteRef: "(手动运行)", remoteSha: "0".repeat(40), url: "" }] : updates;
+  // 只拦推 master。推别的分支、推标签都是过程里的临时动作，直接放行
+  const master = updates.find((u) => u.remoteRef === "refs/heads/master" && !ZERO_SHA.test(u.localSha));
+  if (!manual && !master) {
+    log(`这次推送里没有 master（${updates.map((u) => u.remoteRef).join("、")}）：不检查，直接放行——只有推 master 才是发版`);
+    return 0;
+  }
+  const sha = master ? master.localSha : gitText(["rev-parse", "HEAD"]);
   const failed = [];
-  log(manual ? "手动运行（不是推送触发的）" : `要推送 ${live.length} 个分支更新`);
+  log(manual ? "手动运行（不是推送触发的）：按「把当前的 HEAD 推到 master」算" : `要把 ${master.localRef} 推到 master（${sha.slice(0, 10)}）`);
 
   const step = async (name, fn) => {
     log("");
@@ -231,16 +219,12 @@ async function main() {
   });
 
   let files = [];
-  await step("改动范围", () => {
-    if (manual && !process.env.JISHU_PREPUSH_BASE) {
-      const upstream = gitText(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { allowFail: true });
-      if (!upstream || upstream === "@" || upstream.includes("@{")) {
-        log("手动运行要指定基点：JISHU_PREPUSH_BASE=<提交号>（当前分支没有上游可比）");
-        return false;
-      }
-      process.env.JISHU_PREPUSH_BASE = gitText(["rev-parse", upstream]);
-    }
-    files = changedFiles(live);
+  await step("改动范围（和上一个版本标签比）", () => {
+    const tag = previousTag(sha);
+    const base = tag ?? EMPTY_TREE;
+    const baseCommit = tag ? gitText(["rev-parse", "--short=10", `${tag}^{commit}`]) : EMPTY_TREE.slice(0, 10);
+    log(`  基点：${tag ? `上一个版本标签 ${tag}（提交 ${baseCommit}）` : `空树（还没有版本标签，${baseCommit}）`}`);
+    files = changedFiles(base, sha);
     log(`改动的文件 ${files.length} 个`);
     for (const f of files.slice(0, 40)) log(`  ${f}`);
     if (files.length > 40) log(`  …还有 ${files.length - 40} 个`);

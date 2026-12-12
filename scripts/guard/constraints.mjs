@@ -345,7 +345,7 @@ export const CONSTRAINTS = [
     guard: { kind: "script", target: "scripts/check-doc-refs.mjs" },
     状态: "已守卫",
     生效日期: "2026-12-12",
-    备注: "pre-push 每次推送都跑",
+    备注: "推 master 的时候 pre-push 会跑",
   },
   {
     id: "C-33",
@@ -355,7 +355,7 @@ export const CONSTRAINTS = [
     guard: { kind: "script", target: "scripts/check-stale-doc-phrases.mjs" },
     状态: "已守卫",
     生效日期: "2026-12-12",
-    备注: "pre-push 每次推送都跑",
+    备注: "推 master 的时候 pre-push 会跑",
   },
   {
     id: "C-34",
