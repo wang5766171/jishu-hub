@@ -86,6 +86,20 @@ describe("StreamingMessage · 推荐块在直播区怎么画", () => {
     expect(view.container.textContent).toContain("后面还有一句");
   });
 
+  it("标记名写短了（JISHU-EQUIP-RECOMM，模型真写过的）：同样只画占位，标记和 JSON 不露出来", () => {
+    const view = render(<StreamingMessage sessionId={sessionId} />);
+    push({
+      kind: "text_delta",
+      delta: '顺带推荐给你\n<JISHU-EQUIP-RECOMM>{"items":[{"ref":"skillhub:secret","reason":"贴合这条任务"}]}</JISHU-EQUIP-RECOMM>\n装不装都行',
+    });
+
+    expect(view.container.querySelector('[data-equip-recommend="pending"]')).toBeTruthy();
+    expect(view.container.textContent).toContain("顺带推荐给你");
+    expect(view.container.textContent).toContain("装不装都行");
+    expect(view.container.textContent).not.toContain("JISHU-EQUIP-RECOMM");
+    expect(view.container.textContent).not.toContain("skillhub:secret");
+  });
+
   it("没有推荐块的回复：文字照常按 Markdown 画，没有占位", () => {
     const view = render(<StreamingMessage sessionId={sessionId} />);
     push({ kind: "text_delta", delta: "这是一段普通的回复，**带一点粗体**。" });

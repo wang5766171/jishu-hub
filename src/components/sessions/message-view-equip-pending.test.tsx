@@ -49,6 +49,25 @@ describe("消息视图 · 推荐块的占位（S4）", () => {
     expect(document.body.textContent).not.toContain("JISHU-EQUIP-RECOMMEND");
   });
 
+  it("标记名写短了（模型真写成过 JISHU-EQUIP-RECOMM）：没写完画占位、写完不出占位，标记和里面的内容都不露出来", () => {
+    const shortOpen = "<JISHU-EQUIP-RECOMM>";
+    const shortClose = "</JISHU-EQUIP-RECOMM>";
+    const view = render(
+      <MessageView messages={[assistant(`顺带推荐给你\n${shortOpen}{"items":[{"ref":"curated:secret","reason":"半截的理`)]} sessionId="s1" flat />,
+    );
+    expect(document.querySelector('[data-equip-recommend="pending"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("顺带推荐给你");
+    expect(document.body.textContent).not.toContain("JISHU-EQUIP-RECOMM");
+
+    const done = `顺带推荐给你\n${shortOpen}{"items":[{"ref":"curated:secret","reason":"理由"}]}${shortClose}\n装不装都行`;
+    view.rerender(<MessageView messages={[assistant(done)]} sessionId="s1" flat />);
+    expect(document.querySelector('[data-equip-recommend="pending"]')).toBeNull();
+    expect(document.body.textContent).toContain("顺带推荐给你");
+    expect(document.body.textContent).toContain("装不装都行");
+    expect(document.body.textContent).not.toContain("JISHU-EQUIP-RECOMM");
+    expect(document.body.textContent).not.toContain("curated:secret");
+  });
+
   it("写坏的块和不像推荐块的文字：不出占位", () => {
     const broken = `说明\n${OPEN}不是JSON${CLOSE}后续文字`;
     render(<MessageView messages={[assistant(broken)]} sessionId="s1" flat />);

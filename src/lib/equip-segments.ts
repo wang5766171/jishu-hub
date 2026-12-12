@@ -9,12 +9,16 @@
 // v0.10.1 需求5 S4：
 // - 流式输出时块还没写完 → 收进一个「整理中」的占位段，不把写了一半的原文画出来
 //   （修前：没写完的块按普通文字显示，写完才变成卡片，中间闪一段 JSON 原文）；
-// - 块里 JSON 写坏了 → 不画卡，但在开发日志里记一条（修前：无声消失，查不到）。
+// - 块里 JSON 写坏了 → 不画卡，但在开发日志里记一条（修前：无声消失，查不到）；
+// - 标记名写短了也认：模型会把名字写短（真机上两次写成 JISHU-EQUIP-RECOMM，前后一致），
+//   只认完整的名字时整块被当成普通文字画出来、卡出不来。以 JISHU-EQUIP-RECOMM 开头、后面只剩
+//   大写字母的标记都当推荐块的标记（写对的名字是其中一种）；别的内部标记不在这里认。
 
 import { devLog } from "@/lib/dev-log";
 
-const OPEN = "<JISHU-EQUIP-RECOMMEND>";
-const CLOSE = "</JISHU-EQUIP-RECOMMEND>";
+// 标准名字是 <JISHU-EQUIP-RECOMMEND> / </JISHU-EQUIP-RECOMMEND>；写短了的（名字以 JISHU-EQUIP-RECOMM 开头）也认。
+const OPEN_LIKE = /<JISHU-EQUIP-RECOMM[A-Z]*>/;
+const CLOSE_LIKE = /<\/JISHU-EQUIP-RECOMM[A-Z]*>/;
 
 export interface EquipRecommendItem {
   ref: string;
@@ -44,26 +48,28 @@ function looksLikeRecommendBody(partial: string): boolean {
  * 收进占位段。
  */
 export function extractEquipSegments(text: string): EquipSegment[] {
-  if (!text.includes(OPEN)) return [{ type: "text", content: text }];
+  if (!OPEN_LIKE.test(text)) return [{ type: "text", content: text }];
   const segments: EquipSegment[] = [];
   let rest = text;
   for (;;) {
-    const start = rest.indexOf(OPEN);
-    if (start < 0) break;
-    const end = rest.indexOf(CLOSE, start + OPEN.length);
-    if (end < 0) {
+    const open = OPEN_LIKE.exec(rest);
+    if (!open || open.index === undefined) break;
+    const bodyStart = open.index + open[0].length;
+    const close = CLOSE_LIKE.exec(rest.slice(bodyStart));
+    if (!close || close.index === undefined) {
       // 半写：块还没写完。像推荐块的就收进占位（从起始标记到文本末尾都是它）。
-      if (looksLikeRecommendBody(rest.slice(start + OPEN.length).trim())) {
-        const before = rest.slice(0, start);
+      if (looksLikeRecommendBody(rest.slice(bodyStart).trim())) {
+        const before = rest.slice(0, open.index);
         if (before.trim()) segments.push({ type: "text", content: before.trimEnd() });
         segments.push({ type: "recommend-pending" });
         return segments;
       }
       break;
     }
-    const before = rest.slice(0, start);
+    const before = rest.slice(0, open.index);
     if (before.trim()) segments.push({ type: "text", content: before.trimEnd() });
-    const body = rest.slice(start + OPEN.length, end).trim();
+    const end = bodyStart + close.index;
+    const body = rest.slice(bodyStart, end).trim();
     try {
       const payload = JSON.parse(body) as EquipRecommendPayload;
       if (Array.isArray(payload.items) && payload.items.length > 0) {
@@ -75,7 +81,7 @@ export function extractEquipSegments(text: string): EquipSegment[] {
       // JSON 非法：不渲染这块、不打扰用户——记一条开发日志，查得到。
       devLog("capability", "equip-recommend：推荐块 JSON 写坏了，这块不渲染", { body: body.slice(0, 120) });
     }
-    rest = rest.slice(end + CLOSE.length).replace(/^\r?\n[\r\n]*/, "");
+    rest = rest.slice(end + close[0].length).replace(/^\r?\n[\r\n]*/, "");
   }
   if (rest.trim()) segments.push({ type: "text", content: rest.trimEnd() });
   return segments;
