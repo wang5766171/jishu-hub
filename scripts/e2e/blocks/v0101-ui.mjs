@@ -9,7 +9,7 @@
  *
  * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏、
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
- * UL-29 启动落在哪个项目上（加载层底下不画没有项目的会话页）；UL-30 关当前标签时接盘的标签要打得开（固定名单里有项目已经不在清单里）。
+ * UL-29 启动落在哪个项目上（加载层底下不画没有项目的会话页）；UL-30 关当前标签时接盘的标签要打得开（固定名单里有项目已经不在清单里）；UL-31 关不了的时候不画关闭钮（别的标签一个个关到只剩当前一个、经「+」再开一个；收尾把关掉的标签开回来）。
  * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
  * UL-22 标题栏窗框融合：一排 40px、没有底线，左区和页面左栏同宽同底同一条右缘线、跟着侧栏一起收起，标签条落在内容的底色上，拖拽区纪律还在。
  * C 决策信息常驻：UL-24 上下文水位环默认装、窄宽下还在、指挥台会话页签同款；UL-25 用量看板的保温花费单列、和账对得上；
@@ -2990,6 +2990,96 @@ export const v0101UiCases = [
         关掉乙以后: shown(after),
         落在: landed,
         留下的: `一次性项目「${a.name}」${spare ? "" : `、「${b.name}」`}（空目录，登记在手动添加清单里，留着不删）`,
+      };
+    },
+  },
+  {
+    id: "UL-31",
+    name: "关不了的时候不画关闭钮：除当前标签以外没有别的打得开的标签时，当前标签上没有「关闭当前项目」",
+    feature: "标题栏 · 项目标签栏（关闭当前标签）",
+    steps: "像人一样把别的标签一个一个关掉，关到只剩当前这一个 → 看当前标签上有没有「关闭当前项目」、量它多宽 → 经「+」再开一个项目 → 点回原来那个标签，看关闭钮出来了没有、标签宽度变没变 → 点关闭钮关掉它（落到新开的那个上）→ 经「+」把原来那个开回来，再看一眼",
+    expect: "只剩当前一个标签时没有关闭钮；除它以外还有打得开的标签时关闭钮在；同一个标签在这两种情况下一样宽（不画关闭钮时留等宽的占位）；关掉以后落到旁边那个标签上，那一个又没有关闭钮了",
+    needs: "none",
+    restore: restoreAfterTabStrip,
+    // 判别线：关不了的时候仍画着关闭钮（点了没反应）/ 不画关闭钮时标签宽度变了 —— 会红。
+    // 开跑前关掉的标签，收尾经「+」开回来（顺序可能和原先不一样）。新开的那个优先用测试项目目录下现成的。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      if (!ctx.state.tabsBeforePlus) {
+        ctx.state.tabsBeforePlus = { fromName: await ctx.app.currentProjectName(), pinned: await pinnedTabs(ctx), added: [] };
+      }
+      const closeButton = () => page.locator('[data-project-tab]:not([draggable]) button[title="关闭当前项目"]');
+      /** 当前标签的样子：有没有关闭钮、多宽、标签条上一共几个标签。按长相找（钮的悬浮提示），不靠新加的标记。 */
+      const look = async () => ({
+        closeButtons: await closeButton().count(),
+        tabs: await page.locator("[data-project-tab]").count(),
+        width: Math.round((await page.locator("[data-project-tab]:not([draggable])").first().boundingBox())?.width ?? 0),
+        name: await ctx.app.currentProjectName(),
+      });
+      // 一个一个关别的标签，关到只剩当前这一个。固定名单里可能有打不开的条目（标签条不画它们），不用管。
+      const closed = [];
+      for (let i = 0; i < 80; i++) {
+        const current = await ctx.app.currentProjectName();
+        const victim = (await pinnedTabs(ctx)).find((tab) => tab.name !== current);
+        if (!victim) break;
+        if (!(await closeProjectTab(ctx, victim.name))) break;
+        closed.push(victim.name);
+      }
+      ctx.state.tabRoomClosed = closed;
+      const alone = await look();
+      await ctx.shot("UL31-只剩当前一个标签");
+      const x = alone.name;
+
+      // 经「+」再开一个：测试项目目录下现成的一个；没有就取清单里第一个别的项目
+      const norm = (dir) => String(dir).replaceAll("\\", "/").toLowerCase().replace(/\/+$/, "");
+      const projectsDir = norm(process.env.JISHU_E2E_PROJECTS_DIR || path.join(os.homedir(), ".jishu-hub-e2e-projects"));
+      const listed = await listPlusProjects(ctx);
+      const spare = listed.find((item) => norm(item.dir).startsWith(projectsDir + "/") && item.name !== x) ?? listed.find((item) => item.name !== x);
+      if (!spare) ctx.skip("「+」的清单里没有别的项目可开：造不出「有两个标签」，这一条没量到");
+      const y = await openProjectViaPlus(ctx, spare.name);
+      const opened = await look();
+      await ctx.shot("UL31-开出第二个以后");
+
+      // 点回原来那个标签：它现在是当前标签、旁边有打得开的 → 关闭钮在；宽度和独自一个时一样
+      await page
+        .locator("div[draggable][title]")
+        .filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(x) + "$") }) })
+        .first()
+        .click();
+      await waitSessionTitles(ctx, 30);
+      const xShown = await look();
+      await ctx.shot("UL31-点回原来那个标签");
+
+      // 点关闭钮：落到新开的那个标签上；它成了独自一个 → 又没有关闭钮了
+      await closeButton().first().click();
+      await page.waitForTimeout(800);
+      const back = await look();
+      await ctx.shot("UL31-关掉原来那个标签以后");
+
+      // 经「+」把原来那个开回来（收尾要落在它上面），再看一眼：旁边有打得开的标签，关闭钮在
+      await openProjectViaPlus(ctx, x);
+      const again = await look();
+
+      if (alone.tabs !== 1) throw new Error(`别的标签都关了以后标签条上还有 ${alone.tabs} 个：${JSON.stringify(await pinnedTabs(ctx))}`);
+      if (alone.closeButtons !== 0) throw new Error(`只剩当前一个标签（关不了）时，标签上还画着 ${alone.closeButtons} 个「关闭当前项目」`);
+      if (opened.name !== y.name) throw new Error(`经「+」开了「${y.name}」，当前项目却是「${opened.name}」`);
+      if (opened.closeButtons !== 1) throw new Error(`旁边有打得开的标签时，当前标签上「关闭当前项目」有 ${opened.closeButtons} 个（应 1 个）`);
+      if (xShown.name !== x) throw new Error(`点回原来的标签以后当前项目是「${xShown.name}」，应是「${x}」`);
+      if (xShown.closeButtons !== 1) throw new Error(`「${x}」旁边有打得开的标签时，「关闭当前项目」有 ${xShown.closeButtons} 个（应 1 个）`);
+      if (Math.abs(xShown.width - alone.width) > 1) {
+        throw new Error(`同一个标签，独自一个时宽 ${alone.width}px、有关闭钮时宽 ${xShown.width}px：不画关闭钮时标签宽度变了`);
+      }
+      if (back.name !== y.name) throw new Error(`关掉「${x}」以后落在了「${back.name}」，应落到「${y.name}」`);
+      if (back.closeButtons !== 0 || back.tabs !== 1) throw new Error(`关掉以后「${y.name}」独自一个标签（${back.tabs} 个），「关闭当前项目」还有 ${back.closeButtons} 个`);
+      if (again.name !== x || again.closeButtons !== 1) throw new Error(`经「+」开回「${x}」以后：当前是「${again.name}」、「关闭当前项目」${again.closeButtons} 个`);
+      return {
+        原来的标签: x,
+        开跑前关掉的别的标签: closed.length,
+        新开的那个: y.name,
+        独自一个时: { 关闭钮: alone.closeButtons, 标签宽: alone.width },
+        旁边有打得开的标签时: { 关闭钮: xShown.closeButtons, 标签宽: xShown.width },
+        关掉以后落在: back.name,
       };
     },
   },

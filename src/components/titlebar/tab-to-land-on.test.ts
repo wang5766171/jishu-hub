@@ -6,7 +6,7 @@
  * 这里把「打得开」做成一张表（哪些条目的项目还在清单里），逐个排布对答案。
  */
 import { describe, expect, it } from "vitest";
-import { tabToLandOn } from "./use-project-tabs";
+import { canCloseCurrentTab, tabToLandOn } from "./use-project-tabs";
 
 const allOpen = () => true;
 const except = (...gone: string[]) => {
@@ -52,5 +52,32 @@ describe("tabToLandOn：关掉当前标签以后落到哪个标签", () => {
     const pins = ["a", "gone", "b"];
     tabToLandOn(pins, "b", except("gone"));
     expect(pins).toEqual(["a", "gone", "b"]);
+  });
+});
+
+/** v0.10.1 D38 甲（2026-12-13 用户裁决）：关不了的时候标签上不画关闭钮。判得和「落到哪个标签」一致。 */
+describe("canCloseCurrentTab：当前标签关得了吗", () => {
+  it("只有当前这一个标签：关不了", () => {
+    expect(canCloseCurrentTab([], "a", allOpen)).toBe(false);
+    expect(canCloseCurrentTab(["a"], "a", allOpen)).toBe(false);
+  });
+
+  it("除它以外还有打得开的标签：关得了", () => {
+    expect(canCloseCurrentTab(["a", "b"], "a", allOpen)).toBe(true);
+    expect(canCloseCurrentTab(["b"], "a", allOpen)).toBe(true);
+    expect(canCloseCurrentTab(["gone", "a", "b"], "a", except("gone"))).toBe(true);
+  });
+
+  it("名单里剩下的都是打不开的条目（项目已经不在清单里）：关不了", () => {
+    expect(canCloseCurrentTab(["gone-1", "a", "gone-2"], "a", except("gone-1", "gone-2"))).toBe(false);
+    expect(canCloseCurrentTab(["gone-1"], "a", except("gone-1"))).toBe(false);
+  });
+
+  it("和「落到哪个标签」说的是同一回事", () => {
+    const pins = ["a", "gone", "b", "c"];
+    for (const current of pins) {
+      const open = except("gone");
+      expect(canCloseCurrentTab(pins, current, open)).toBe(tabToLandOn(pins, current, open) !== null);
+    }
   });
 });

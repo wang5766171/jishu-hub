@@ -85,6 +85,20 @@ export function tabToLandOn(
   return left.length ? left[left.length - 1] : openable[0];
 }
 
+/**
+ * 当前标签关得了吗：除它以外还有打得开的标签才关得了。
+ *
+ * v0.10.1 D38 甲（2026-12-13 用户裁决）：关不了的时候标签上不画关闭钮。以前按「唯一标签时关闭无效」
+ *（2026-11-03 补充⑦）按钮一直在，点了没反应。和关闭时找接盘标签是同一条判断（`tabToLandOn`），两处不会各说各话。
+ */
+export function canCloseCurrentTab(
+  pins: readonly string[],
+  current: string,
+  isOpen: (encoded: string) => boolean,
+): boolean {
+  return tabToLandOn(pins, current, isOpen) !== null;
+}
+
 interface LastSessionInfo {
   sessionId: string;
   agentId: string;

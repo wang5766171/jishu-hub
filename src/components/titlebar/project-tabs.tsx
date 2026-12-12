@@ -4,11 +4,14 @@ import { Pin, X } from "lucide-react";
 import type { Project } from "@/types";
 import { cn } from "@/lib/utils";
 import type { ProjectTabsState, TabLight } from "./use-project-tabs";
+import { canCloseCurrentTab } from "./use-project-tabs";
 
 /**
  * v0.9.6 需求4：标题栏项目标签（类浏览器 tab strip）+ 补充②③。
  *
  * - 当前项目标签：带操作按钮（关闭=回管理页）明显区分（用户裁决形态）。
+ *   关闭钮只在关得了的时候画（v0.10.1 D38 甲，2026-12-13 用户裁决）：除当前标签以外一个打得开的
+ *   标签都没有时不画，留一个等宽的占位。
  * - 固定标签（补充②）：切换离开的项目自动固定（回合结束不消失，手动解除
  *   前常驻）；会话状态灯——蓝=进行中 / 绿=完成 / 红=失败；点击直达该项目
  *   最近活跃会话；hover 显解除固定按钮。
@@ -151,6 +154,11 @@ export function ProjectTabs({
     orderedEntries.push({ enc: currentProject.encoded_name, project: currentProject, isCurrent: true });
   }
   const visible = orderedEntries.filter(e => e.project);
+  // v0.10.1 D38 甲（2026-12-13 用户裁决）：除当前标签以外一个打得开的标签都没有时，不画关闭钮——
+  // 关了也没有别的标签可去。固定名单里可能留着项目已经不在清单里的条目，它们不算（和关闭时找接盘标签同一条判断）。
+  const canCloseCurrent =
+    !!currentProject &&
+    canCloseCurrentTab(tabs.pins, currentProject.encoded_name, (encoded) => projects?.some(p => p.encoded_name === encoded) ?? false);
 
   // ── 横向滚动（B2-5）：标签条放不下时自己滚 ──
   /** 量两头：还藏没藏着标签、藏着的里面有没有亮着的灯。 */
@@ -271,15 +279,20 @@ export function ProjectTabs({
               {/* 反馈#1：文字吃满两侧之间的剩余区域并居中——短名（如 OA）在
                   min-w-30 撑出的余量里也居中；长名照旧 truncate。 */}
               <span className="flex-1 truncate text-center text-xs font-medium">{displayName(project)}</span>
-              <button
-                type="button"
-                onClick={onCloseCurrentProject}
-                className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-fast hover:bg-hover hover:opacity-100"
-                title={t("titlebar.closeProject", "关闭当前项目")}
-                aria-label={t("titlebar.closeProject", "关闭当前项目")}
-              >
-                <X className="h-3 w-3" />
-              </button>
+              {canCloseCurrent ? (
+                <button
+                  type="button"
+                  onClick={onCloseCurrentProject}
+                  className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 transition-fast hover:bg-hover hover:opacity-100"
+                  title={t("titlebar.closeProject", "关闭当前项目")}
+                  aria-label={t("titlebar.closeProject", "关闭当前项目")}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : (
+                // 关不了的时候不画关闭钮，等宽的占位留着：文字居中是按整个标签算的，宽度不能跟着变。
+                <span data-tab-close-placeholder="" className="h-4.5 w-4.5 shrink-0" />
+              )}
             </div>
           ) : (
             // ── 固定标签（可拖拽重排；状态灯；hover 解除固定） ──
