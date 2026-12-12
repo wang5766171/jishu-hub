@@ -642,8 +642,8 @@ export const ninthFeedbackLiveCases = [
     id: "NF-L8",
     name: "在会话里发起任务：那句话发出去就显示、中途不消失；方案卡片落地就出现、切走再回来还在",
     feature: "会话发起任务 / 方案卡片（反馈 #3、#4）",
-    steps: "「自动执行」弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车，立刻计时，看这句话多久出现在会话里 → 等方案出来（期间每 0.4 秒看一次这句话在不在、会话页有没有被重新挂载）→ 看方案卡片 → 切到看板再切回会话，卡片还在、这句话只出现一次 → 取消任务",
-    expect: "那句话发出去之后很快就显示在会话里（不等主智能体开口），整个过程中一次都不消失、也不同时出现两份，交接前后位置不跳；方案落地时会话页没有被重新挂载（不像整页刷新）；会话里有一张方案卡片；切走再回来卡片还在、这句话只出现一次",
+    steps: "「自动执行」弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车，从这一刻起每 50 毫秒看一次这句话在屏幕上看不看得见（发起页顶上、主区、任务的会话页三处都算）→ 等方案出来（期间每 0.4 秒看一次任务的会话页里这句话在不在、会话页有没有被重新挂载）→ 看方案卡片 → 切到看板再切回会话，卡片还在、这句话只出现一次 → 取消任务",
+    expect: "回车之后 1 秒内这句话就出现在屏幕上（发起页顶上先画出来，不等后端把任务建出来），从出现到方案落地一帧都不消失、也不同时出现两份；它进到任务的会话页之后交接前后位置不跳；方案落地时会话页没有被重新挂载（不像整页刷新）；会话里有一张方案卡片；切走再回来卡片还在、这句话只出现一次",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -671,6 +671,46 @@ export const ninthFeedbackLiveCases = [
       await input.fill(goal);
       const send = starter(ctx).getByRole("button", { name: /^(发送|Send)$/ });
       await expect(send).toBeEnabled({ timeout: 20000 });
+      // 页内采样器（只读）：从按下回车那一刻起每 50 毫秒看一次这句话在屏幕上看不看得见。它按发起的先后画在
+      // 三个位置——发起页顶上（任务还没建出来）、主区（任务的会话页还没挂上来）、任务的会话页里——三处都算
+      // 「看得见」。只数任务的会话页会把「后端建任务的那一两秒」记成「这句话要等几秒才出现」。
+      await ctx.page.evaluate((needle) => {
+        const visible = (el) => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 8 || r.height < 8) return false;
+          const cs = getComputedStyle(el);
+          return cs.visibility !== "hidden" && cs.display !== "none" && cs.opacity !== "0";
+        };
+        const has = (root, sel) =>
+          root ? [...root.querySelectorAll(sel)].filter(visible).some((n) => (n.textContent || "").includes(needle)) : false;
+        const st = { enterAt: null, firstAt: null, gaps: 0, samples: 0, byPlace: {}, timer: null, stopped: false };
+        window.__nfl8 = st;
+        document.addEventListener(
+          "keydown",
+          (e) => {
+            if (e.key === "Enter" && st.enterAt === null) st.enterAt = performance.now();
+          },
+          true,
+        );
+        const sample = () => {
+          if (st.stopped || st.enterAt === null) return;
+          const now = performance.now();
+          const places = {
+            start: has(document.querySelector("[data-command-center-start]"), "[data-lead-first-message]"),
+            main: has(document.querySelector("[data-command-center-main]"), "[data-lead-first-message]"),
+            chat: has(document.querySelector('[data-task-view="chat"]'), '[data-lead-first-message], [data-user-message="true"]'),
+          };
+          st.samples += 1;
+          if (places.start || places.main || places.chat) {
+            if (st.firstAt === null) st.firstAt = Math.round(now - st.enterAt);
+            for (const [place, seen] of Object.entries(places)) {
+              if (seen && st.byPlace[place] === undefined) st.byPlace[place] = Math.round(now - st.enterAt);
+            }
+          } else if (st.firstAt !== null) st.gaps += 1;
+        };
+        st.timer = setInterval(sample, 50);
+      }, tag);
       const t0 = Date.now();
       await input.press("Enter");
 
@@ -764,6 +804,14 @@ export const ninthFeedbackLiveCases = [
       // 该是同一个（交接是原位替换）。会话页还没挂上时壳自己画的位置不作数（那时还没有会话头）。
       const afterTop = (await textSeen()).top;
       await ctx.shot(`NF-L8-方案卡片在会话里-${tag}`);
+      // 采样器记到方案落地为止（后面切到看板，这句话本来就不在屏幕上）
+      const launch = await ctx.page.evaluate(() => {
+        const st = window.__nfl8;
+        if (!st) return null;
+        st.stopped = true;
+        clearInterval(st.timer);
+        return { enterToVisibleMs: st.firstAt, gaps: st.gaps, samples: st.samples, byPlace: st.byPlace };
+      });
 
       // 切到看板再切回会话
       await showBoard(ctx);
@@ -774,9 +822,14 @@ export const ninthFeedbackLiveCases = [
       await finishTask(ctx, task.id);
 
       const bad = [];
-      if (firstSeenMs === null) bad.push("回车之后 15 秒内，这句话都没有出现在会话里");
-      else if (firstSeenMs > 8000) bad.push(`这句话等了 ${firstSeenMs} 毫秒才出现（应发出去就显示）`);
-      if (gaps > 0) bad.push(`等方案期间这句话消失了 ${gaps} 次（共看了 ${samples} 次）`);
+      if (firstSeenMs === null) bad.push("回车之后 15 秒内，这句话都没有进到任务的会话页里");
+      if (!launch || launch.enterToVisibleMs === null || launch.enterToVisibleMs === undefined) {
+        bad.push("回车之后直到方案落地，屏幕上一直没出现这句话");
+      } else if (launch.enterToVisibleMs > 1000) {
+        bad.push(`回车之后这句话等了 ${launch.enterToVisibleMs} 毫秒才出现在屏幕上（应在 1 秒内）`);
+      }
+      if (launch?.gaps > 0) bad.push(`从出现到方案落地，这句话在屏幕上消失了 ${launch.gaps} 次（共看了 ${launch.samples} 次）`);
+      if (gaps > 0) bad.push(`等方案期间任务的会话页里这句话消失了 ${gaps} 次（共看了 ${samples} 次）`);
       if (doubles > 0) bad.push(`等方案期间这句话同时出现了两份（${doubles} 次，共看了 ${samples} 次）`);
       if (inListTop !== null && afterTop !== null && Math.abs(afterTop - inListTop) > 8)
         bad.push(`交接前后这句话的位置跳了 ${afterTop - inListTop} 像素（会话页里先画的在 ${inListTop}，读到的在 ${afterTop}）`);
@@ -787,7 +840,10 @@ export const ninthFeedbackLiveCases = [
       if (bad.length) throw new Error(bad.join("；"));
       return {
         任务: task.id.slice(0, 8),
-        这句话多久出现: firstSeenMs,
+        "回车到屏幕上看见这句话（毫秒）": launch?.enterToVisibleMs ?? "没量到",
+        这句话在三处各是回车后多久出现的: launch?.byPlace ?? null,
+        "从出现到方案落地": { 看了几次: launch?.samples ?? 0, 消失了几次: launch?.gaps ?? 0 },
+        "进到任务的会话页（毫秒）": firstSeenMs,
         "等方案期间": {
           看了几次: samples,
           消失了几次: gaps,
