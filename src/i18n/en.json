@@ -252,7 +252,6 @@
     "artifactLinkTooLarge": "File too large or not previewable",
     "defaultWorkspaceBadge": "Default",
     "title": "Sessions",
-    "msgCount": "{{count}} msg",
     "user": "User",
     "steered": "Guided",
     "steerSend": "Guide",
@@ -271,7 +270,6 @@
     "toolCall": "Tool Call",
     "showThinking": "Show thinking",
     "searchAll": "Search sessions in this project...",
-    "matches": "matches",
     "previousMatch": "Previous match",
     "nextMatch": "Next match",
     "searchGap": "{{count}} messages in between",
@@ -350,7 +348,6 @@
     "refresh": "Refresh list",
     "refreshDisabledWhileStreaming": "Cannot refresh while the agent is streaming — wait for the turn to finish",
     "openTerminal": "Open terminal",
-    "resuming": "Opening terminal...",
     "thinkingDots": "Thinking...",
     "processing": "Processing...",
     "toolCalling": "Running tools...",
@@ -1025,7 +1022,21 @@
     "panelNoOutput": "(no output)",
     "panelNonZeroExit": "[exit code non-zero]",
     "panelRunFailed": "Execution failed: {{err}}",
-    "mcpBatchDetectedCount": "Found {{n}}: {{names}}"
+    "mcpBatchDetectedCount": "Found {{n}}: {{names}}",
+    "hToolDesc": "What this tool does and when to use it, in one sentence — injected into agent context so agents know when to call it.",
+    "hToolUsage": "Command-line invocation format with argument placeholders; agents assemble commands from this.",
+    "createdDesc": "Saved to",
+    "updatedDesc": "Saved to",
+    "hInstallHint": "Command the Install button runs while the plugin is missing (npm install -g <pkg>, winget or choco); also shown on the plugin card.",
+    "hProbeCmd": "The command name is looked up on PATH: found counts as installed, not found shows as missing.",
+    "hVersionRegex": "Extracts the version from the output of command + version args, using the first capture group; leave empty to show the whole line.",
+    "hChatCommand": "Command that starts a CLI chat session, one argument per line; {prompt} (user input), {cwd} and {session_id} are supported. With prompt-via-stdin on, keep {prompt} out of the command.",
+    "hAbortBytes": "Control bytes (hex) written to the CLI process's stdin when you press Stop, e.g. 0x03 for Ctrl+C; the process is force-killed if it survives.",
+    "fPipeStdin": "Send prompt via stdin",
+    "hAcpCommand": "Launch command for ACP agents, one argument per line; static arguments only — no {prompt} or other variables (sessions are managed over the protocol).",
+    "hConfigPath": "Path to this agent's own config file (~ expansion supported); the hub reads and writes it in the format chosen below.",
+    "hStore": "hub: sessions persist to disk with replayable history in the session list; none: visible for the current session only, gone on restart.",
+    "hCaps": "Declare what this agent supports; the hub enables the matching interactions: abort (stop generation), image input (send images), streaming text (token-by-token output)."
   },
   "nativeMcp": {
     "title": "Native MCP services",
@@ -3050,5 +3061,13 @@
     "previousExecutor": {
       "previous": "Previously: {{previous}}"
     }
+  },
+  "install": {
+    "runtimeTitle": "Install built-in runtime",
+    "runtimeDesc": "Installs the bundled runtime; built-in extensions are installed with this machine's npm, which is why Node.js is required.",
+    "needNode": "Node.js required",
+    "nodeTooOldBadge": "Node.js too old",
+    "nodeTooOldDetail": "You have v{{current}}; Jishu Agent requires Node.js ≥ v{{minimum}}. Please upgrade Node.js and try again.",
+    "runtimeAction": "Install"
   }
 }

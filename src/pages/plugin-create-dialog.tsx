@@ -443,7 +443,7 @@ export function PluginCreateDialog({
           placeholder={tr("plugins.toolDescPlaceholder", "钉钉消息发送与群管理")}
           className="h-8 text-xs"
         />
-        <FieldHelp>{tr("plugins.hToolDesc", "")}</FieldHelp>
+        <FieldHelp>{tr("plugins.hToolDesc", "这个工具做什么、什么时候用（一句话）——会注入各智能体的上下文，智能体据此决定是否调用。")}</FieldHelp>
       </Labeled>
       <Labeled labelKey="plugins.fToolUsage" fallback="用法 *">
         <Input
@@ -452,7 +452,7 @@ export function PluginCreateDialog({
           placeholder={tr("plugins.toolUsagePlaceholder", "dingtalk send --to <群名> --message <内容>")}
           className="h-8 text-xs font-mono"
         />
-        <FieldHelp>{tr("plugins.hToolUsage", "")}</FieldHelp>
+        <FieldHelp>{tr("plugins.hToolUsage", "命令行调用格式（含参数占位）——注入上下文，智能体照此拼出要执行的命令。")}</FieldHelp>
       </Labeled>
       <div className="grid grid-cols-2 gap-3">
         <Labeled labelKey="plugins.fToolExample" fallback="示例">
@@ -498,7 +498,7 @@ export function PluginCreateDialog({
         void alertDialog({
           title: tr("plugins.createdTitle", "插件已创建"),
           description:
-            tr("plugins.createdDesc", "") + ` ${created.path}` +
+            tr("plugins.createdDesc", "已保存到") + ` ${created.path}` +
             tr("plugins.skillFolderCreatedSuffix", "（文件夹形式，附属文件已复制）"),
         });
         return;
@@ -518,7 +518,7 @@ export function PluginCreateDialog({
           ? tr("plugins.updatedTitle", "插件已保存")
           : tr("plugins.createdTitle", "插件已创建"),
         description:
-          (isEdit ? tr("plugins.updatedDesc", "") : tr("plugins.createdDesc", "")) +
+          (isEdit ? tr("plugins.updatedDesc", "已保存到") : tr("plugins.createdDesc", "已保存到")) +
           ` ${created.path}`,
       });
     } catch (err) {
@@ -535,7 +535,7 @@ export function PluginCreateDialog({
         <DialogContent className="sm:max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
           <DialogHeader className="shrink-0">
             <DialogTitle>{isEdit ? tr("plugins.editTitle", "编辑插件") : tr("plugins.createTitle", "新建插件")}</DialogTitle>
-            <DialogDescription>{tr("plugins.createDesc", "")}</DialogDescription>
+            <DialogDescription>{tr("plugins.createDesc", "从模版开始或从零配置一个插件")}</DialogDescription>
           </DialogHeader>
 
           {/* 固定区（GUI 裁决 2026-09-05：类型/模版/创建按钮常驻可视，不随
@@ -800,7 +800,7 @@ export function PluginCreateDialog({
                     disabled={isEdit}
                   />
                   <FieldHelp>
-                    {isEdit ? tr("plugins.hIdLocked", "") : tr("plugins.hId", "")}
+                    {isEdit ? tr("plugins.hIdLocked", "id 在编辑模式下锁定") : tr("plugins.hId", "唯一标识（小写字母/数字/连字符），创建后不可改")}
                   </FieldHelp>
                 </Labeled>
                 <Labeled labelKey="plugins.fName" fallback="显示名称 *">
@@ -825,7 +825,7 @@ export function PluginCreateDialog({
                     placeholder="npm install -g xxx"
                     className="h-8 text-xs font-mono"
                   />
-                  <FieldHelp>{tr("plugins.hInstallHint", "")}</FieldHelp>
+                  <FieldHelp>{tr("plugins.hInstallHint", "未安装时「安装」按钮执行的命令（npm install -g <包名> / winget / choco 形态），也会展示在插件卡上。")}</FieldHelp>
                 </Labeled>
               </div>
             )}
@@ -983,7 +983,7 @@ export function PluginCreateDialog({
                               placeholder="npx"
                               className="h-8 text-xs font-mono"
                             />
-                            <FieldHelp>{tr("plugins.hMcpCommand", "")}</FieldHelp>
+                            <FieldHelp>{tr("plugins.hMcpCommand", "hub 聚合 server 将 spawn 此 MCP stdio server 并转发其工具（四家智能体共享）；填写后上方工具描述/用法可留空（纯 MCP 插件）。")}</FieldHelp>
                           </Labeled>
                           <div className="grid grid-cols-2 gap-3">
                             <Labeled labelKey="plugins.fMcpArgs" fallback="参数">
@@ -1015,7 +1015,7 @@ export function PluginCreateDialog({
                               placeholder="https://mcp.example.com/mcp"
                               className="h-8 text-xs font-mono"
                             />
-                            <FieldHelp>{tr("plugins.hMcpUrl", "")}</FieldHelp>
+                            <FieldHelp>{tr("plugins.hMcpUrl", "MCP server 的 HTTP 端点。")}</FieldHelp>
                           </Labeled>
                           <Labeled labelKey="plugins.fMcpHeaders" fallback="请求头（JSON，可选）">
                             <textarea
@@ -1028,7 +1028,7 @@ export function PluginCreateDialog({
                               {mcpHeadersError ? (
                                 <span className="text-(--state-err-ink)">{mcpHeadersError}</span>
                               ) : (
-                                tr("plugins.hMcpHeaders", "")
+                                tr("plugins.hMcpHeaders", "JSON 对象，随连接发送（如 Authorization）。")
                               )}
                             </FieldHelp>
                           </Labeled>
@@ -1048,7 +1048,7 @@ export function PluginCreateDialog({
                       {mcpJsonError ? (
                         <p className="text-2xs leading-snug text-(--state-err-ink)">{mcpJsonError}</p>
                       ) : (
-                        <FieldHelp>{tr("plugins.hMcpJson", "")}</FieldHelp>
+                        <FieldHelp>{tr("plugins.hMcpJson", "格式：{\"server-name\": {\"type\": \"stdio\"|\"http\"|\"sse\", ...}}；也接受 mcpServers 包裹；单个插件仅一个 server。")}</FieldHelp>
                       )}
                     </>
                   )}
@@ -1205,7 +1205,7 @@ export function PluginCreateDialog({
                       placeholder="gemini"
                       className="h-8 text-xs font-mono"
                     />
-                    <FieldHelp>{tr("plugins.hProbeCmd", "")}</FieldHelp>
+                    <FieldHelp>{tr("plugins.hProbeCmd", "按命令名在 PATH 中查找：找得到即视为已安装，找不到显示未安装。")}</FieldHelp>
                   </Labeled>
                   <Labeled labelKey="plugins.fVersionArgs" fallback="版本参数">
                     <Input
@@ -1222,7 +1222,7 @@ export function PluginCreateDialog({
                       placeholder="v([0-9.]+)"
                       className="h-8 text-xs font-mono"
                     />
-                    <FieldHelp>{tr("plugins.hVersionRegex", "")}</FieldHelp>
+                    <FieldHelp>{tr("plugins.hVersionRegex", "从「命令 + 版本参数」的输出里提取版本号，取第 1 个捕获组；留空显示整行输出。")}</FieldHelp>
                   </Labeled>
                 </div>
               )}
@@ -1260,7 +1260,7 @@ export function PluginCreateDialog({
                       rows={3}
                       className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono"
                     />
-                    <FieldHelp>{tr("plugins.hChatCommand", "")}</FieldHelp>
+                    <FieldHelp>{tr("plugins.hChatCommand", "启动 CLI 会话的命令，每行一个参数；可用 {prompt}（用户输入）、{cwd}、{session_id}。开「提示词经标准输入传入」后，命令里不能再写 {prompt}。")}</FieldHelp>
                   </Labeled>
                   <div className="space-y-3">
                     <Labeled labelKey="plugins.fCwd" fallback="工作目录模板">
@@ -1278,14 +1278,14 @@ export function PluginCreateDialog({
                         placeholder="0x03"
                         className="h-8 text-xs font-mono"
                       />
-                      <FieldHelp>{tr("plugins.hAbortBytes", "")}</FieldHelp>
+                      <FieldHelp>{tr("plugins.hAbortBytes", "点「停止」时先写入该 CLI 进程标准输入的控制字节（hex，如 0x03 = Ctrl+C）；进程不退再强制结束。")}</FieldHelp>
                     </Labeled>
                     <div className="flex items-center gap-2">
                       <Switch
                         checked={form.pipeStdin}
                         onCheckedChange={(v) => patch({ pipeStdin: v })}
                       />
-                      <span className="text-xs">{tr("plugins.fPipeStdin", "")}</span>
+                      <span className="text-xs">{tr("plugins.fPipeStdin", "提示词经标准输入传入")}</span>
                     </div>
                   </div>
                 </div>
@@ -1298,7 +1298,7 @@ export function PluginCreateDialog({
                     rows={3}
                     className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono"
                   />
-                  <FieldHelp>{tr("plugins.hAcpCommand", "")}</FieldHelp>
+                  <FieldHelp>{tr("plugins.hAcpCommand", "以 ACP 协议对接的启动命令，每行一个参数；必须是静态命令，不接受 {prompt} 等变量（会话由 hub 经协议管理）。")}</FieldHelp>
                   <FieldHelp>
                     {tr(
                       "plugins.hAcpPluginDir",
@@ -1330,7 +1330,7 @@ export function PluginCreateDialog({
                         placeholder="~/.xxx/settings.json"
                         className="h-8 text-xs font-mono"
                       />
-                      <FieldHelp>{tr("plugins.hConfigPath", "")}</FieldHelp>
+                      <FieldHelp>{tr("plugins.hConfigPath", "该智能体自身配置文件的路径（支持 ~ 展开），hub 按下方所选格式读写。")}</FieldHelp>
                     </Labeled>
                     <Labeled labelKey="plugins.fSkillsDir" fallback="Skill 目录（可选）">
                       <Input
@@ -1382,7 +1382,7 @@ export function PluginCreateDialog({
                     </button>
                   ))}
                 </div>
-                <FieldHelp>{tr("plugins.hStore", "")}</FieldHelp>
+                <FieldHelp>{tr("plugins.hStore", "hub：会话落盘，历史可回放、列表可见；none：仅当次可见，重启即失。")}</FieldHelp>
                 <div className="flex flex-wrap gap-3 pt-1">
                   {(
                     [
@@ -1397,7 +1397,7 @@ export function PluginCreateDialog({
                     </label>
                   ))}
                 </div>
-                <FieldHelp>{tr("plugins.hCaps", "")}</FieldHelp>
+                <FieldHelp>{tr("plugins.hCaps", "声明该智能体支持的能力，hub 据此开放对应交互：中止（中断生成）、图片输入（发送图片）、流式文本（逐字输出）。")}</FieldHelp>
               </div>
             </div>
             )}

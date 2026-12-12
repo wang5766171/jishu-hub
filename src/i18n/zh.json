@@ -251,7 +251,6 @@
     "artifactLinkTooLarge": "文件过大或无法预览",
     "defaultWorkspaceBadge": "默认",
     "title": "会话",
-    "msgCount": "{{count}} 条消息",
     "user": "用户",
     "steered": "已引导",
     "steerSend": "引导",
@@ -270,7 +269,6 @@
     "toolCall": "调用工具",
     "showThinking": "查看思考",
     "searchAll": "搜索本项目的会话",
-    "matches": "处匹配",
     "previousMatch": "上一处匹配",
     "nextMatch": "下一处匹配",
     "searchGap": "中间省略 {{count}} 条消息",
@@ -346,7 +344,6 @@
     "refresh": "刷新列表",
     "refreshDisabledWhileStreaming": "输出中无法刷新，请等待本轮结束",
     "openTerminal": "打开终端",
-    "resuming": "正在打开终端...",
     "thinkingDots": "思考中...",
     "processing": "处理中...",
     "toolCalling": "工具调用中...",
@@ -1019,7 +1016,21 @@
     "panelNoOutput": "(无输出)",
     "panelNonZeroExit": "[退出码非零]",
     "panelRunFailed": "执行失败：{{err}}",
-    "mcpBatchDetectedCount": "识别到 {{n}} 个：{{names}}"
+    "mcpBatchDetectedCount": "识别到 {{n}} 个：{{names}}",
+    "hToolDesc": "这个工具做什么、什么时候用（一句话）——会注入各智能体的上下文，智能体据此决定是否调用。",
+    "hToolUsage": "命令行调用格式（含参数占位）——注入上下文，智能体照此拼出要执行的命令。",
+    "createdDesc": "已保存到",
+    "updatedDesc": "已保存到",
+    "hInstallHint": "未安装时「安装」按钮执行的命令（npm install -g <包名> / winget / choco 形态），也会展示在插件卡上。",
+    "hProbeCmd": "按命令名在 PATH 中查找：找得到即视为已安装，找不到显示未安装。",
+    "hVersionRegex": "从「命令 + 版本参数」的输出里提取版本号，取第 1 个捕获组；留空显示整行输出。",
+    "hChatCommand": "启动 CLI 会话的命令，每行一个参数；可用 {prompt}（用户输入）、{cwd}、{session_id}。开「提示词经标准输入传入」后，命令里不能再写 {prompt}。",
+    "hAbortBytes": "点「停止」时先写入该 CLI 进程标准输入的控制字节（hex，如 0x03 = Ctrl+C）；进程不退再强制结束。",
+    "fPipeStdin": "提示词经标准输入传入",
+    "hAcpCommand": "以 ACP 协议对接的启动命令，每行一个参数；必须是静态命令，不接受 {prompt} 等变量（会话由 hub 经协议管理）。",
+    "hConfigPath": "该智能体自身配置文件的路径（支持 ~ 展开），hub 按下方所选格式读写。",
+    "hStore": "hub：会话落盘，历史可回放、列表可见；none：仅当次可见，重启即失。",
+    "hCaps": "声明该智能体支持的能力，hub 据此开放对应交互：中止（中断生成）、图片输入（发送图片）、流式文本（逐字输出）。"
   },
   "nativeMcp": {
     "title": "原生 MCP 服务",
@@ -3039,5 +3050,13 @@
     "previousExecutor": {
       "previous": "之前：{{previous}}"
     }
+  },
+  "install": {
+    "runtimeTitle": "安装内置运行时",
+    "runtimeDesc": "安装随包的内置运行时；内置扩展用本机的 npm 安装，因此需要 Node.js。",
+    "needNode": "需要 Node.js",
+    "nodeTooOldBadge": "Node 版本过低",
+    "nodeTooOldDetail": "当前 v{{current}}，Jishu Agent 需要 Node.js ≥ v{{minimum}}，请升级 Node.js 后重试。",
+    "runtimeAction": "一键安装"
   }
 }
