@@ -21,6 +21,7 @@ import {
   addCommandCenterBatch,
   answerCommandCenterRequest,
   advanceCommandCenterStep,
+  archiveCommandCenterTasks,
   cancelCommandCenterTask,
   createCommandCenterTask,
   deleteCommandCenterTask,
@@ -115,6 +116,16 @@ export interface CommandCenterState {
   cancelTask(taskId: string): Promise<void>;
   /** 删除任务档案（只对已结束的任务）。删掉的是当前选中的那个时，改选相邻的一个，或回到空态。 */
   deleteTask(taskId: string): Promise<void>;
+  /**
+   * 删除一批任务档案（v0.10.1 需求11）：只能删已结束的，哪些能删由调用方先挑好；这里只重查一次。
+   * 有几条没删掉时其余的照常生效，并抛出 [`PartialDeleteError`]（带着条数）；一条都没删掉时抛出后端的那句话。
+   */
+  deleteTasks(taskIds: string[]): Promise<void>;
+  /**
+   * 归档 / 取消归档一批任务（v0.10.1 需求11）：只是清单上的一个标记，任务自己的运行不受影响。
+   * 失败时抛出后端给的那句话。
+   */
+  archiveTasks(taskIds: string[], archived: boolean): Promise<void>;
   replanTask(taskId: string, instruction: string): Promise<void>;
   /**
    * 安排下一批（任务批次）：只能对走完的任务（已完成 / 需要处理 / 已取消）调用；和重新分派
@@ -144,6 +155,17 @@ export interface CommandCenterState {
 interface DetailBox {
   taskId: string;
   data: TaskDetail;
+}
+
+/** 删一批任务时有几条没删掉（其余的已经删了）：带着条数，话由调用方按界面语言说。 */
+export class PartialDeleteError extends Error {
+  constructor(
+    readonly failedCount: number,
+    readonly totalCount: number,
+  ) {
+    super(`${failedCount} of ${totalCount} tasks were not deleted`);
+    this.name = "PartialDeleteError";
+  }
 }
 
 /**
@@ -393,23 +415,55 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await afterChange(taskId);
   }, [afterChange]);
 
-  const deleteTask = useCallback(async (taskId: string) => {
-    await deleteCommandCenterTask(taskId);
-    // 先把这条从列表缓存里拿掉，再处理选中：被删的任务不能再被读一次。
+  /**
+   * 删除一批（单个删除也走这里）：一条一条删，删完只处理一次选中、只重查一次。哪几条没删掉不影响其余的
+   * （那种情况抛 [`PartialDeleteError`]，带着没删掉几条、一共几条，话由调用方说）；一条都没删掉时抛出第一句错话。
+   */
+  const deleteTasks = useCallback(async (taskIds: string[]) => {
+    const failed: { id: string; message: string }[] = [];
+    for (const taskId of taskIds) {
+      try {
+        await deleteCommandCenterTask(taskId);
+      } catch (err) {
+        failed.push({ id: taskId, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    const gone = new Set(taskIds.filter((taskId) => !failed.some((item) => item.id === taskId)));
+    if (gone.size === 0) {
+      if (failed.length > 0) throw new Error(failed[0].message);
+      return;
+    }
+    // 先把这几条从列表缓存里拿掉，再处理选中：被删的任务不能再被读一次。
     const before = tasksRef.current;
-    const wasSelected = selectedRef.current === taskId;
-    const next = wasSelected ? pickNeighborTask(before, taskId) : null;
+    const selectedNow = selectedRef.current;
+    const wasSelected = selectedNow !== null && gone.has(selectedNow);
     // 改选也走 `showTask`：换了一个任务就落回它的会话页签，和点列表换任务是同一条规矩。
+    // 相邻的那个按「其余被删的已经不在、被删的选中那个还在原位」的那份清单找——落在它原来位置的后一个，没有就前一个。
+    const next = wasSelected
+      ? pickNeighborTask(
+          before.filter((task) => !gone.has(task.id) || task.id === selectedNow),
+          selectedNow,
+        )
+      : null;
     if (wasSelected) showTask(next?.id ?? null);
     // 在途的详情读取作废，被删任务的详情立刻从屏幕上拿掉。
     detailRunRef.current += 1;
     setDetailLoading(false);
     setDetailError(null);
-    setDetailBox((prev) => (prev?.taskId === taskId ? null : prev));
-    setTasks(before.filter((task) => task.id !== taskId));
+    setDetailBox((prev) => (prev !== null && gone.has(prev.taskId) ? null : prev));
+    setTasks(before.filter((task) => !gone.has(task.id)));
     // 只重查列表：变更事件随后带被删任务的 id 到达时，选中的已是别的任务（或没有），不会去读它。
     await refreshTasks();
+    if (failed.length > 0) throw new PartialDeleteError(failed.length, taskIds.length);
   }, [refreshTasks, showTask]);
+
+  const deleteTask = useCallback((taskId: string) => deleteTasks([taskId]), [deleteTasks]);
+
+  /** v0.10.1 需求11：归档 / 取消归档一批任务；改完重查（「需要你处理」的数字跟着变）。 */
+  const archiveTasks = useCallback(async (taskIds: string[], archived: boolean) => {
+    await archiveCommandCenterTasks(taskIds, archived);
+    await afterChange(null);
+  }, [afterChange]);
 
   const replanTask = useCallback(async (taskId: string, instruction: string) => {
     await replanCommandCenterTask(taskId, instruction);
@@ -487,6 +541,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     startTask,
     cancelTask,
     deleteTask,
+    deleteTasks,
+    archiveTasks,
     replanTask,
     addBatch,
     setTier,

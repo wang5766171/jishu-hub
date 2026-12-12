@@ -118,15 +118,16 @@ export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> 
 
 // ── 任务列表分组（v0.10.0 评审 R4 ①）─────────────────────────────────
 
-/** 需要你处理 → 进行中 → 已结束。 */
-export type TaskGroup = "attention" | "running" | "ended";
+/** 需要你处理 → 进行中 → 已结束 → 已归档（v0.10.1 需求11）。 */
+export type TaskGroup = "attention" | "running" | "ended" | "archived";
 
-export const TASK_GROUP_ORDER: readonly TaskGroup[] = ["attention", "running", "ended"];
+export const TASK_GROUP_ORDER: readonly TaskGroup[] = ["attention", "running", "ended", "archived"];
 
 export const TASK_GROUP_LABEL_KEY: Record<TaskGroup, string> = {
   attention: "commandCenter.list.groupAttention",
   running: "commandCenter.list.groupRunning",
   ended: "commandCenter.list.groupEnded",
+  archived: "commandCenter.list.groupArchived",
 };
 
 /** 已结束的任务：已完成 / 已取消（只能删除，不能重新分派或取消）。 */
@@ -134,7 +135,12 @@ export function isEndedTask(status: TaskStatus): boolean {
   return status === "done" || status === "cancelled";
 }
 
-export function taskGroupOf(status: TaskStatus): TaskGroup {
+/**
+ * 这个任务在清单里属于哪一组：归档了的进「已归档」，不管它是什么状态（归档只是为了把不重要的内容
+ * 从眼前收起来，不改任务自己的状态）；其余按状态。
+ */
+export function taskGroupOf(status: TaskStatus, archived = false): TaskGroup {
+  if (archived) return "archived";
   if (status === "attention") return "attention";
   if (isEndedTask(status)) return "ended";
   return "running";
@@ -180,13 +186,16 @@ export function groupStepsByBatches(
   return [...groups.values()].sort((a, b) => a.no - b.no);
 }
 
-/** 把任务排成「需要你处理 → 进行中 → 已结束」，组内新的在前；空组不出现。 */
+/**
+ * 把任务排成「需要你处理 → 进行中 → 已结束 → 已归档」，组内新的在前；空组不出现。
+ * 归档了的收在最后的「已归档」里，不看状态（v0.10.1 需求11）。
+ */
 export function groupTasks(
   tasks: readonly TaskListItem[],
 ): Array<{ group: TaskGroup; tasks: TaskListItem[] }> {
   const byGroup = new Map<TaskGroup, TaskListItem[]>();
   for (const task of tasks) {
-    const group = taskGroupOf(task.status);
+    const group = taskGroupOf(task.status, task.archived);
     const list = byGroup.get(group);
     if (list) list.push(task);
     else byGroup.set(group, [task]);

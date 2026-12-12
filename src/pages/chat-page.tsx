@@ -333,7 +333,6 @@ export function ChatPage({
   const [renameOpen, setRenameOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
-  const [regularSessionsOpen, setRegularSessionsOpen] = useState(true);
 
   // v0.8.0 需求3：模型选择域拆分至 use-model-picker——候选/档位来自聚合
   // IPC（get_model_picker_options，Pi 语义解析唯一化在后端），前端解析块
@@ -1212,6 +1211,36 @@ export function ChatPage({
     }
   };
 
+  /**
+   * 删一条会话，连同它的联动清理。单个删除和批量删除共用这一条路（v0.10.1 需求11）；
+   * 确认框由调用方先问过，这里不问。失败时抛出后端给的那句话。
+   */
+  const deleteSessionCore = useCallback(async (sessionId: string) => {
+    if (!activeId || !projectId) return;
+    await invokeCommand("delete_agent_session", {
+      agentId: activeId,
+      sessionId,
+      encodedName: projectId,
+    });
+    // v0.9.8 评审修复轮 R2（S-14）：会话没了，流存储里它的别名、连接记忆、
+    // 进程世代、阶段一并清掉（流 drop 时这些是保留的——那是给迟到的终结者
+    // 找键用的；会话删除才是它们的终点）。
+    streamStore.forgetSession(sessionId);
+    // 会话没了，它的未读条目一并清掉（未读存储只增不减的话会一直留着）。
+    clearUnread(sessionId);
+    // 按会话键记的其余状态同样清掉（二轮评审 R3 P2-6）：位置记忆与访问记录在本次运行期
+    // 一直活着、滚动系统里的位置样本、消息缓存——会话 id 不会串到别的会话上，只是只增不减。
+    scrollMemory.current.delete(sessionId);
+    visitedSessions.current.delete(sessionId);
+    forgetScrollPosition(sessionId);
+    deleteCachedSessionMessages(sessionId);
+    steerCoordinator.forgetSession(sessionId);
+    setOptimisticSessions(prev => prev.filter(s => s.id !== sessionId));
+    if (selectedSession === sessionId) {
+      void handleNewSession();
+    }
+  }, [activeId, projectId, selectedSession]);
+
   // v0.7.4 需求1 B4：删除常规会话（capability SESSION_DELETE 门控；入口在
   // 会话右键菜单）。删除当前打开的会话后自动新建空会话。
   const handleDeleteSession = useCallback(async (sessionId: string) => {
@@ -1225,34 +1254,62 @@ export function ChatPage({
     });
     if (!confirmed) return;
     try {
-      await invokeCommand("delete_agent_session", {
-        agentId: activeId,
-        sessionId,
-        encodedName: projectId,
-      });
-      // v0.9.8 评审修复轮 R2（S-14）：会话没了，流存储里它的别名、连接记忆、
-      // 进程世代、阶段一并清掉（流 drop 时这些是保留的——那是给迟到的终结者
-      // 找键用的；会话删除才是它们的终点）。
-      streamStore.forgetSession(sessionId);
-      // 会话没了，它的未读条目一并清掉（未读存储只增不减的话会一直留着）。
-      clearUnread(sessionId);
-      // 按会话键记的其余状态同样清掉（二轮评审 R3 P2-6）：位置记忆与访问记录在本次运行期
-      // 一直活着、滚动系统里的位置样本、消息缓存——会话 id 不会串到别的会话上，只是只增不减。
-      scrollMemory.current.delete(sessionId);
-      visitedSessions.current.delete(sessionId);
-      forgetScrollPosition(sessionId);
-      deleteCachedSessionMessages(sessionId);
-      steerCoordinator.forgetSession(sessionId);
-      setOptimisticSessions(prev => prev.filter(s => s.id !== sessionId));
+      await deleteSessionCore(sessionId);
       setListRefreshKey(k => k + 1);
-      if (selectedSession === sessionId) {
-        void handleNewSession();
-      }
     } catch (err) {
       devLog("session", "Failed to delete session:", err);
       await alertDialog({ title: t("sessions.sessionDeleteFailed", "删除会话失败"), description: userFacingError(err) });
     }
-  }, [activeId, projectId, sessions, sessionNames, confirmDialog, alertDialog, t, selectedSession]);
+  }, [activeId, projectId, sessions, sessionNames, confirmDialog, alertDialog, t, deleteSessionCore]);
+
+  /**
+   * v0.10.1 需求11：批量删除会话。确认框写明数量；逐条走单个删除的同一条路，联动清理一样不少；
+   * 哪几条没删掉如实告诉（删掉的那几条不回滚）。返回真删掉了哪些（点了取消就是空）。
+   */
+  const handleDeleteSessions = useCallback(async (sessionIds: string[]) => {
+    if (!activeId || !projectId || sessionIds.length === 0) return { deleted: [] as string[] };
+    const confirmed = await confirmDialog({
+      title: t("sessions.deleteTitle"),
+      description: t("sessions.deleteManyConfirm", "将删除这 {{count}} 个会话，删除后找不回来。", { count: sessionIds.length }),
+      variant: "destructive",
+    });
+    if (!confirmed) return { deleted: [] as string[] };
+    const deleted: string[] = [];
+    const failed: string[] = [];
+    for (const sessionId of sessionIds) {
+      try {
+        await deleteSessionCore(sessionId);
+        deleted.push(sessionId);
+      } catch (err) {
+        devLog("session", "Failed to delete session:", err);
+        failed.push(sessionId);
+      }
+    }
+    if (deleted.length > 0) setListRefreshKey(k => k + 1);
+    if (failed.length > 0) {
+      await alertDialog({
+        title: t("sessions.sessionDeleteFailed", "删除会话失败"),
+        description: t("sessions.deleteManyFailed", "有 {{count}} 个会话没删掉，其余的已经删除。", { count: failed.length }),
+      });
+    }
+    return { deleted };
+  }, [activeId, projectId, confirmDialog, alertDialog, t, deleteSessionCore]);
+
+  /**
+   * v0.10.1 需求11：归档 / 取消归档一批会话。只是清单上的一个标记（在档案库里），会话本身不动。
+   * 返回这次改了几条；出了错告诉人、回 0。
+   */
+  const handleArchiveSessions = useCallback(async (sessionIds: string[], archived: boolean) => {
+    try {
+      const changed = await invokeCommand<number>("archive_set_sessions", { sessionIds, archived });
+      if (changed > 0) setListRefreshKey(k => k + 1);
+      return changed;
+    } catch (err) {
+      devLog("session", "Failed to archive sessions:", err);
+      await alertDialog({ title: t("sessions.archiveFailed", "归档失败"), description: userFacingError(err) });
+      return 0;
+    }
+  }, [alertDialog, t]);
 
   // v0.9.7 需求3 C1：描述需求创建插件——App 层已切 jishu agent 与会话页；
   // 此处按 key 开新会话并预填创作指令（草稿态可改；延迟一拍等新会话输入
@@ -1823,14 +1880,14 @@ export function ChatPage({
         requestMessageSearchNavigation={requestMessageSearchNavigation}
         searchResults={searchResults}
         displaySessions={displaySessions}
-        // 清单第一次读到之前（刚挂上、切了项目）是「还没读到」：侧栏分组标题的计数写「–」，不写 0
+        // 清单第一次读到之前（刚挂上、切了项目）是「还没读到」：侧栏不画任何分区，不下「一个会话都没有」的结论
         sessionsLoaded={sessions !== null}
         sessionNames={sessionNames}
         selectedSession={selectedSession}
         streamingSessionIds={streamingSessionIds}
         refreshingSessionId={refreshingSessionId}
-        regularSessionsOpen={regularSessionsOpen}
-        setRegularSessionsOpen={setRegularSessionsOpen}
+        // v0.10.1 需求11：换了项目或智能体就退出多选
+        selectionScope={`${projectId ?? ""}:${activeId ?? ""}`}
         canForkSession={Boolean(capabilities?.has("SESSION_FORK"))}
         canDeleteSession={Boolean(capabilities?.has("SESSION_DELETE"))}
         forking={forking}
@@ -1850,6 +1907,8 @@ export function ChatPage({
         handleResumeSession={handleResumeSession}
         handleForkSession={handleForkSession}
         handleDeleteSession={handleDeleteSession}
+        handleDeleteSessions={handleDeleteSessions}
+        onArchiveSessions={handleArchiveSessions}
         handleRefreshSession={handleRefreshSession}
         setRenameOpen={setRenameOpen}
       />

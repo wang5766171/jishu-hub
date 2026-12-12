@@ -1,13 +1,17 @@
 /**
- * 会话列表的分区（v0.10.1 需求1 E-2）：置顶在最前，下面按最后活跃分成 今天 / 昨天 / 本周 / 更早。
+ * 会话列表的分区（v0.10.1 需求1 E-2）：置顶在最前，下面按最后活跃分成 今天 / 昨天 / 本周 / 更早，
+ * 归档了的收在最后的「已归档」里（v0.10.1 需求11）。
  *
  * - 每个分区的标题都能点开 / 收起，开合记在本机（session-list-prefs），下次打开还是这样；
- *   空的分区不画。
- * - 各分区里面照传进来的先后（平时就是最近活跃在前）；置顶的会话从日期组里拿出来放到最前面。
+ *   空的分区不画。「已归档」例外：只记在这一次运行里，每次打开软件都是收起的（用户裁决）。
+ * - 各分区里面照传进来的先后（平时就是最近活跃在前）；置顶的会话从日期组里拿出来放到最前面，
+ *   归档了的从别的组里拿出来放到最后。
  * - 搜索（`searching`）时不分区：命中行照搜索结果的先后平铺，只给置顶的行画标记。
  * - 键盘：整份列表只占 Tab 的一站。停在一行以后 ↑ / ↓ 在会话之间走，Home / End 到两头，
  *   回车打开（行是按钮，回车本来就是点它）。Tab 停在哪一行跟着焦点走；没走过就停在正在看的那一行。
  *   列表很长时不用按几十次 Tab 才穿得过去（E-4「列表容器 tabindex=-1」）。搜索态的行照旧每行都停。
+ * - 多选态（v0.10.1 需求11，`selection` 开着的时候）：分组标题前多一个勾选框（一次勾上 / 去掉整组），
+ *   行上带「勾着没有」；Esc 退出，Ctrl / Cmd + A 全选。点一行是勾 / 不勾还是打开，由调用方定。
  *
  * 行怎么画由调用方给（children 是个函数，右键菜单在那里）；这里只管分区、开合和键盘，
  * 并把 `tabIndex`、`data-session-id` 交给行上的按钮（调用方原样摊到按钮上）。
@@ -20,6 +24,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type Keyb
 import { useTranslation } from "react-i18next";
 import { Pin } from "lucide-react";
 import { SidebarGroupHeader } from "./workspace-sidebar";
+import { groupCheckState, type SidebarSelection } from "./sidebar-multi-select";
 import {
   SESSION_GROUP_LABEL_KEY,
   groupKeyOf,
@@ -33,6 +38,8 @@ export interface SessionRowProps {
   /** 0 = 整份列表的 Tab 停在这一行；其余是 -1（靠 ↑ / ↓ 走到）。 */
   tabIndex: number;
   "data-session-id": string;
+  /** 多选态：这一行勾着没有（按钮成了「按下 / 没按下」的切换钮）；平时不带。 */
+  "aria-pressed"?: boolean;
 }
 
 /** 画一行：第二个参数说明它是不是置顶的（行上画不画置顶标记），第三个参数原样摊到行的按钮上。 */
@@ -45,6 +52,15 @@ interface SessionListSectionsProps<T extends GroupableSession> {
   selectedSession?: string | null;
   /** 搜索态：不分区，照传进来的先后平铺。 */
   searching?: boolean;
+  /** 多选态（v0.10.1 需求11）：给了并且开着，分组标题前有勾选框、行上带「勾着没有」。 */
+  selection?: SidebarSelection;
+  /** 「已归档」标题后面的小记号（里面有东西要看时给）；只给人看。 */
+  archivedBadge?: ReactNode;
+  /**
+   * 清单读到了没有（缺省当读到了）。没读到时什么分区都不画——没有一个地方写着「一个会话都没有」
+   * （同 D9 丙的规矩）；容器上挂 `data-sessions-loaded="false"`，只读观测据此分得清「还没读到」和「确实是空的」。
+   */
+  loaded?: boolean;
   children: SessionRowRenderer<T>;
 }
 
@@ -60,7 +76,7 @@ export function SessionPinMark() {
   );
 }
 
-/** 把焦点放到某条会话的行上（置顶 / 取消置顶以后这一行会挪到别的分区，焦点要跟过去）。 */
+/** 把焦点放到某条会话的行上（置顶 / 取消置顶、归档 / 取消归档以后这一行会挪到别的分区，焦点要跟过去）。 */
 export function focusSessionRow(sessionId: string): void {
   const row = [...document.querySelectorAll<HTMLButtonElement>("button[data-session-id]")].find(
     (button) => button.dataset.sessionId === sessionId,
@@ -68,22 +84,39 @@ export function focusSessionRow(sessionId: string): void {
   row?.focus();
 }
 
+/** 把焦点放到整份列表上（多选做完一批以后操作栏没有了，焦点得有处落脚）。 */
+export function focusSessionList(): void {
+  document.querySelector<HTMLElement>("[data-session-sections]")?.focus();
+}
+
 /**
  * 置顶 / 取消置顶以后这一行会挪到别的分区。落进去的那一组要是收着的，就连焦点一起把它展开——
  * 不然这一行不渲染，键盘用户的焦点掉到页面上（v0.10.1 评审 ⑳）。
  * 先展开（开合照旧记在本机），等一行画出来再把焦点跟过去。
  * `sessions` 是现在这一份清单：它落进哪一组，照清单和置顶记录现算，不另记一份。
+ * 它还在「已归档」里的不动那一组：这一行能被右键点到，说明那一组本来就展开着。
  */
 export function moveSessionToSection(sessions: readonly GroupableSession[], sessionId: string): void {
   const key = groupKeyOf(groupSessions(sessions, isSessionPinned), sessionId);
-  if (key !== null) unfoldSessionGroup(key);
+  if (key !== null && key !== "archived") unfoldSessionGroup(key);
   window.requestAnimationFrame(() => focusSessionRow(sessionId));
+}
+
+/**
+ * 归档以后这一行进了「已归档」。不替人把那一组展开（归档就是为了收起来）：焦点挪到「已归档」的标题上——
+ * 这一行的按钮已经不在页面上了，不挪的话键盘用户的焦点掉到页面上。
+ */
+export function focusArchivedGroupHeader(): void {
+  document.querySelector<HTMLButtonElement>('[data-sidebar-group="session-archived"]')?.focus();
 }
 
 export function SessionListSections<T extends GroupableSession>({
   sessions,
   selectedSession = null,
   searching = false,
+  selection,
+  archivedBadge = null,
+  loaded = true,
   children,
 }: SessionListSectionsProps<T>) {
   const { t } = useTranslation();
@@ -92,7 +125,11 @@ export function SessionListSections<T extends GroupableSession>({
   const hintId = `${ids}-keys`;
   const pins = useSessionPins();
   const fold = useSessionGroupFold();
+  // 「已归档」展开着没有：不记（不落本机存储）——每次打开软件都是收起的（用户裁决「默认在最下面并折叠」）；
+  // 列表还挂着的时候手动展开了就保持展开
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const multi = selection?.active ? selection : null;
 
   const groups = useMemo(() => groupSessions(sessions, (id) => pins.has(id)), [sessions, pins]);
   /** 现在画出来的行（收起的分区里的不算），从上到下。 */
@@ -101,9 +138,9 @@ export function SessionListSections<T extends GroupableSession>({
       searching
         ? sessions.map((session) => session.id)
         : groups
-            .filter((group) => !fold.folded.has(group.key))
+            .filter((group) => (group.key === "archived" ? archivedOpen : !fold.folded.has(group.key)))
             .flatMap((group) => group.sessions.map((session) => session.id)),
-    [searching, sessions, groups, fold.folded],
+    [searching, sessions, groups, fold.folded, archivedOpen],
   );
 
   /** Tab 停在哪一行：跟着焦点走；没走过就停在正在看的那一行，再没有就第一行。 */
@@ -128,12 +165,27 @@ export function SessionListSections<T extends GroupableSession>({
     previousSelected.current = selectedSession;
     if (!selectedSession || previous === selectedSession) return;
     const key = groupKeyOf(groupsRef.current, selectedSession);
-    if (key !== null && foldedRef.current.has(key)) setGroupFolded(key, false);
+    if (key === "archived") {
+      setArchivedOpen(true);
+    } else if (key !== null && foldedRef.current.has(key)) {
+      setGroupFolded(key, false);
+    }
     // 只跟着「正在看的会话」变；分区和开合变了不重跑
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSession]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // 多选态：Esc 退出；Ctrl / Cmd + A 把当前清单里的行全选上（不让浏览器把整页的字都选上）
+    if (multi && event.key === "Escape") {
+      event.preventDefault();
+      multi.exit();
+      return;
+    }
+    if (multi && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      multi.toggleAll();
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
     const row = (event.target as HTMLElement | null)?.closest?.("button[data-session-id]") as HTMLButtonElement | null;
     if (!row || !listRef.current?.contains(row)) return;
@@ -166,6 +218,7 @@ export function SessionListSections<T extends GroupableSession>({
     // 搜索态照旧每一行都停；平时整份列表只有一站
     tabIndex: searching || session.id === tabStopId ? 0 : -1,
     "data-session-id": session.id,
+    "aria-pressed": multi ? multi.selected.has(session.id) : undefined,
   });
 
   return (
@@ -178,6 +231,8 @@ export function SessionListSections<T extends GroupableSession>({
         ref={listRef}
         data-session-sections=""
         data-searching={searching ? "" : undefined}
+        data-multi-select={multi ? "" : undefined}
+        data-sessions-loaded={loaded ? "true" : "false"}
         role="list"
         aria-label={t("sessions.listName")}
         aria-describedby={hintId}
@@ -194,27 +249,43 @@ export function SessionListSections<T extends GroupableSession>({
               </div>
             ))
           : groups.map((group) => {
-            const folded = fold.folded.has(group.key);
-            const headerId = `${ids}-${group.key}`;
-            return (
-              <div key={group.key} role="group" aria-labelledby={headerId} data-session-section={group.key}>
-                <SidebarGroupHeader
-                  id={headerId}
-                  dataAttr={`session-${group.key}`}
-                  label={t(SESSION_GROUP_LABEL_KEY[group.key])}
-                  count={group.sessions.length}
-                  open={!folded}
-                  onToggle={() => fold.toggleGroup(group.key)}
-                />
-                {!folded &&
-                  group.sessions.map((session) => (
-                    <div key={session.id} role="listitem">
-                      {children(session, group.key === "pinned", rowPropsFor(session))}
-                    </div>
-                  ))}
-              </div>
-            );
-          })}
+              const archived = group.key === "archived";
+              const folded = archived ? !archivedOpen : fold.folded.has(group.key);
+              const headerId = `${ids}-${group.key}`;
+              const pickedInGroup = multi ? group.sessions.filter((session) => multi.selected.has(session.id)).length : 0;
+              return (
+                <div key={group.key} role="group" aria-labelledby={headerId} data-session-section={group.key}>
+                  <SidebarGroupHeader
+                    id={headerId}
+                    dataAttr={`session-${group.key}`}
+                    label={t(SESSION_GROUP_LABEL_KEY[group.key])}
+                    count={group.sessions.length}
+                    open={!folded}
+                    onToggle={() => (archived ? setArchivedOpen((open) => !open) : fold.toggleGroup(group.key))}
+                    badge={archived ? archivedBadge : null}
+                    check={
+                      multi
+                        ? {
+                            state: groupCheckState(group.sessions.length, pickedInGroup),
+                            label: t("sidebarList.groupCheck", "选择这一组的会话"),
+                            onToggle: () =>
+                              multi.setMany(
+                                group.sessions.map((session) => session.id),
+                                pickedInGroup !== group.sessions.length,
+                              ),
+                          }
+                        : undefined
+                    }
+                  />
+                  {!folded &&
+                    group.sessions.map((session) => (
+                      <div key={session.id} role="listitem">
+                        {children(session, group.key === "pinned", rowPropsFor(session))}
+                      </div>
+                    ))}
+                </div>
+              );
+            })}
       </div>
     </>
   );

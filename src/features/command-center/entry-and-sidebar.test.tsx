@@ -157,8 +157,6 @@ describe("侧栏的「任务指挥台」入口（S1）", () => {
       selectedSession: null,
       streamingSessionIds: [],
       refreshingSessionId: null,
-      regularSessionsOpen: true,
-      setRegularSessionsOpen: (() => true) as never,
       canForkSession: false,
       canDeleteSession: false,
       forking: false,
@@ -171,6 +169,8 @@ describe("侧栏的「任务指挥台」入口（S1）", () => {
       handleResumeSession: noop,
       handleForkSession: noop,
       handleDeleteSession: noop,
+      handleDeleteSessions: async () => ({ deleted: [] }),
+      onArchiveSessions: async () => 0,
       handleRefreshSession: noop,
       setRenameOpen: noop,
     };

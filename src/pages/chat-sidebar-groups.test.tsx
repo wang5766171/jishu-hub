@@ -79,8 +79,8 @@ describe("会话侧栏 · 日期分区与置顶——E-2", () => {
     sidebar();
     expect(sectionTitles()).toEqual(["今天(1)", "昨天(1)", "更早(1)"]);
     expect(rowIds()).toEqual(["s-today", "s-yesterday", "s-old"]);
-    // 外面那个「常规会话」的总数不变
-    expect(document.querySelector('[data-sidebar-group="sessions"]')?.textContent).toBe("常规会话(3)");
+    // 外面那层「常规会话」的标题没有了（v0.10.1 需求11）：打开就是各个分区
+    expect(document.querySelector('[data-sidebar-group="sessions"]')).toBeNull();
   });
 
   it("搜索时不分区：命中行照搜索结果的先后平铺，没有日期标题", () => {
@@ -184,8 +184,9 @@ describe("会话列表只占 Tab 的一站——E-4", () => {
     const long = mountWithComposer(many);
     expect(tabPressesTo(long)).toBe(shortPresses);
     // 不靠「跳到主内容」硬按过去的账：跳过链接 1 + 侧栏固定控件 5（新对话 / 刷新 / 收起 / 指挥台 / 搜索）
-    // + 总标题 1 + 三个分区标题 + 一行 = 12。列表再长也只多出这一行
-    expect(shortPresses).toBe(12);
+    // + 三个分区标题 + 一行 = 11（v0.10.1 需求11：外面那层「常规会话」的总标题没有了，少一站）。
+    // 列表再长也只多出这一行
+    expect(shortPresses).toBe(11);
   });
 
   it("「跳到主内容」是页面上的第一站：点了焦点落在输入框上——按一次 Tab、一个回车就到", () => {

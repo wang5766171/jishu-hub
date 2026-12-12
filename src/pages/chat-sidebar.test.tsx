@@ -73,8 +73,6 @@ function mount(
       selectedSession={null}
       streamingSessionIds={[]}
       refreshingSessionId={null}
-      regularSessionsOpen
-      setRegularSessionsOpen={() => true}
       canForkSession={false}
       canDeleteSession={false}
       forking={false}
@@ -87,6 +85,8 @@ function mount(
       handleResumeSession={noop}
       handleForkSession={noop}
       handleDeleteSession={noop}
+      handleDeleteSessions={async () => ({ deleted: [] })}
+      onArchiveSessions={async () => 0}
       handleRefreshSession={noop}
       setRenameOpen={noop}
       {...extra}
@@ -186,26 +186,41 @@ describe("会话侧栏 · 工具目录", () => {
   });
 });
 
-/** 分组标题的文字：「常规会话(12)」，计数在括号里。 */
-const groupHeader = () => (document.querySelector('[data-sidebar-group="sessions"]') as HTMLElement).textContent;
+/** 分区标题的文字（比如「更早(2)」），计数在括号里。 */
+const sectionTitles = () =>
+  [...document.querySelectorAll("[data-session-section]")].map(
+    (section) => (section.querySelector("[data-sidebar-group]")?.textContent ?? "").replace(/\s+/g, ""),
+  );
 
 describe("会话侧栏 · 会话清单还没读到的那一下（8 镜头的加载镜头查出来的；同 D9 丙的规矩：不下「一个会话都没有」的结论）", () => {
-  it("清单还没读到：分组标题的计数写「–」，不写 0（从管理页点「返回工作区」回来的那一下，曾经写着「常规会话 (0)」）", () => {
-    mount({ displaySessions: [], sessionsLoaded: false });
-    expect(groupHeader()).toBe("常规会话(–)");
+  afterEach(cleanup);
+
+  it("外面那层「常规会话 (N)」的标题没有了（v0.10.1 需求11）：打开就是各个分区，没有哪里再写一个总数", () => {
+    mount();
+    expect(document.querySelector('[data-sidebar-group="sessions"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("常规会话");
+    expect(sectionTitles()).toEqual(["更早(2)"]);
   });
 
-  it("读到之后是真实数量；确实一个会话都没有才是 0", () => {
-    mount({ displaySessions: [], sessionsLoaded: true });
-    expect(groupHeader()).toBe("常规会话(0)");
+  it("清单还没读到、或者确实一个会话都没有：不画任何分区标题——没有哪个地方写着「(0)」；两种情况在容器上分得清", () => {
+    mount({ displaySessions: [], sessionsLoaded: false });
+    expect(sectionTitles()).toEqual([]);
+    expect(document.querySelector("[data-sessions-loaded]")).toHaveAttribute("data-sessions-loaded", "false");
+    expect(document.querySelector("[data-sidebar-list]")?.textContent ?? "").not.toContain("(0)");
     cleanup();
-    mount();
-    expect(groupHeader()).toBe("常规会话(2)");
+    mount({ displaySessions: [], sessionsLoaded: true });
+    expect(sectionTitles()).toEqual([]);
+    expect(document.querySelector("[data-sessions-loaded]")).toHaveAttribute("data-sessions-loaded", "true");
   });
 
   it("会话页把「清单读到了没有」告诉侧栏：清单第一次读到之前是「还没读到」（源码守卫）", () => {
     const source = fs.readFileSync(path.resolve(__dirname, "chat-page.tsx"), "utf8");
     expect(source).toContain("sessionsLoaded={sessions !== null}");
+  });
+
+  it("读到了之后每个分区的计数是这一组里真实的条数", () => {
+    mount({ displaySessions: sessions.filter((s) => s.id === "s1") });
+    expect(sectionTitles()).toEqual(["更早(1)"]);
   });
 });
 

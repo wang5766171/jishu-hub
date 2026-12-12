@@ -79,7 +79,8 @@ describe("侧栏行系统：类名与样式表", () => {
 
   it("分组标题是说明字：没有底色、没有上下线；任务列表自己也不画顶线", async () => {
     const sessions = renderSessions().container;
-    const header = sessions.querySelector('button[data-sidebar-group="sessions"]') as HTMLElement;
+    // v0.10.1 需求11：外面那层「常规会话」的标题没有了，取一个分区的标题（样例会话都落在「更早」）
+    const header = sessions.querySelector('button[data-sidebar-group="session-earlier"]') as HTMLElement;
     expect(norm(header.className)).toMatch(/text-2xs/);
     expect(norm(header.className)).not.toMatch(/(^|\s)bg-/);
     expect(norm(header.className)).not.toMatch(/(^|\s)border-(t|b|y)(\s|$)/);

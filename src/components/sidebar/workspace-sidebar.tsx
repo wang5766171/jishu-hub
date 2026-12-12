@@ -22,7 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Minus, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
@@ -380,6 +380,9 @@ export function SidebarSearchBox({
  *（v0.10.1 需求1 B2-1：行与行之间不再画分隔线，靠色块缩进和留白分组）。左边和列表里的行对齐。
  * count 给 null 表示「清单还没读到」：括号里写「–」，不写 0（同 D9 丙的规矩——没读到不下「一个都没有」的结论）。
  * `id`：这一组在语义上是「以这个标题为名的一组」（aria-labelledby 指到它）时给。
+ * `badge`：标题后面的一个小记号（会话列表的「已归档」用一个小圆点说「里面有东西要看」）；只给人看。
+ * `check`：多选态里标题前面的勾选框（v0.10.1 需求11）——它是一个单独的按钮，不嵌进标题的按钮里；
+ * 给了就把标题按钮往右挪一格。
  */
 export function SidebarGroupHeader({
   label,
@@ -388,6 +391,8 @@ export function SidebarGroupHeader({
   onToggle,
   dataAttr,
   id,
+  badge = null,
+  check,
 }: {
   label: string;
   count: number | null;
@@ -395,21 +400,90 @@ export function SidebarGroupHeader({
   onToggle: () => void;
   dataAttr?: string;
   id?: string;
+  badge?: ReactNode;
+  check?: { state: "none" | "some" | "all"; label: string; onToggle: () => void };
 }) {
-  return (
+  const toggle = (
     <button
       type="button"
       id={id}
       data-sidebar-group={dataAttr}
       aria-expanded={open}
       onClick={onToggle}
-      className="flex w-full items-center gap-1.5 pl-3 pr-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground"
+      className={cn(
+        "flex w-full items-center gap-1.5 pr-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground",
+        check ? "min-w-0 flex-1 pl-1" : "pl-3",
+      )}
     >
-      <span>{label}</span>
+      <span className="truncate">{label}</span>
+      {badge}
       <span className="tabular-nums">({count ?? "–"})</span>
       <span className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-hover hover:text-foreground">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
       </span>
+    </button>
+  );
+  if (!check) return toggle;
+  return (
+    <div data-sidebar-group-wrap={dataAttr} className="flex w-full items-center pl-3">
+      <SidebarGroupCheck state={check.state} label={check.label} onToggle={check.onToggle} />
+      {toggle}
+    </div>
+  );
+}
+
+/**
+ * 行首的勾选框（多选态里占状态灯的位置，v0.10.1 需求11）。只给人看：勾没勾由行按钮的 `aria-pressed` 说。
+ * 比状态灯的槽位宽 2 像素——多选态里行上的字整体右移这一点点。
+ */
+export function SidebarRowCheck({ checked }: { checked: boolean }) {
+  return (
+    <span
+      data-row-check={checked ? "true" : "false"}
+      aria-hidden="true"
+      className={cn(
+        "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-fast",
+        checked ? "border-primary bg-primary/20 text-primary-ink" : "border-l3 bg-transparent",
+      )}
+    >
+      {checked && <Check className="size-3" strokeWidth={3} />}
+    </span>
+  );
+}
+
+/**
+ * 分组标题前面的勾选框：`state` 是这一组 一条没勾 / 勾了一部分 / 全勾 了。它是一个单独的按钮
+ * （不嵌进标题的按钮里），按下去把整组勾上 / 去掉；这一组一条都没有时按不动。
+ */
+export function SidebarGroupCheck({
+  state,
+  label,
+  onToggle,
+}: {
+  state: "none" | "some" | "all";
+  label: string;
+  onToggle: () => void;
+}) {
+  const checked = state === "all";
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={state === "some" ? "mixed" : checked}
+      aria-label={label}
+      data-group-check={state}
+      onClick={(event) => {
+        // 它排在标题按钮旁边、不在里面；别让这一次点击再冒到别的东西上
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={cn(
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border transition-fast",
+        checked ? "border-primary bg-primary/20 text-primary-ink" : "border-l3 bg-transparent",
+      )}
+    >
+      {state === "all" && <Check className="size-3" strokeWidth={3} />}
+      {state === "some" && <Minus className="size-3" strokeWidth={3} />}
     </button>
   );
 }

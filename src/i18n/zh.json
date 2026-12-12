@@ -220,7 +220,6 @@
     "defaultFileLabel": "文件{{index}}"
   },
   "sessions": {
-    "regularConversations": "常规会话",
     "pinnedGroup": "置顶",
     "groupToday": "今天",
     "groupYesterday": "昨天",
@@ -501,7 +500,27 @@
     "equipSuggestMore": "更多",
     "interactionSubmitTimeout": "提交超时（10 秒无响应），请重试",
     "autoCompactSetFailed": "设置自动压缩失败",
-    "sessionDeleteFailed": "删除会话失败"
+    "sessionDeleteFailed": "删除会话失败",
+    "groupArchived": "已归档",
+    "archive": "归档",
+    "unarchive": "取消归档",
+    "multiSelect": "多选",
+    "archiveCount": "归档 {{count}} 项",
+    "unarchiveCount": "取消归档 {{count}} 项",
+    "deleteCount": "删除 {{count}} 项",
+    "archivedHasActivity": "里面有没读的结果、在等你处理或还在跑的会话",
+    "deleteManyConfirm": "将删除这 {{count}} 个会话，删除后找不回来。",
+    "deleteManyFailed": "有 {{count}} 个会话没删掉，其余的已经删除。",
+    "archiveFailed": "归档失败"
+  },
+  "sidebarList": {
+    "selectionBar": "批量操作",
+    "selected": "已选 {{count}} 项",
+    "selectAll": "全选",
+    "selectAllNone": "全不勾",
+    "exit": "退出多选",
+    "delete": "删除",
+    "groupCheck": "选择这一组的会话"
   },
   "plugins": {
     "entryStepFace": "业务形态（做什么·在哪用）",
@@ -2573,7 +2592,19 @@
       "deleteBlockedHint": "进行中的任务要先取消，结束后才能删除",
       "deleteConfirmTitle": "删除这个任务？",
       "deleteConfirmBody": "「{{title}}」会连同它的步骤与记录一起删除，不再出现，无法恢复。",
-      "deleteConfirmGo": "删除"
+      "deleteConfirmGo": "删除",
+      "groupArchived": "已归档",
+      "archive": "归档",
+      "unarchive": "取消归档",
+      "multiSelect": "多选",
+      "archiveCount": "归档 {{count}} 项",
+      "unarchiveCount": "取消归档 {{count}} 项",
+      "deleteCount": "删除 {{count}} 项",
+      "deleteManyTitle": "删除这些任务？",
+      "deleteManyBody": "将删除 {{count}} 个任务，连同它们的步骤和记录一起删，删除后找不回来。",
+      "deleteManySkipped": "另有 {{count}} 个还没结束，不会删除（要先取消）。",
+      "deleteManyGo": "删除 {{count}} 个",
+      "deleteSomeFailed": "有 {{failed}} 个没删掉（一共 {{total}} 个），其余的已经删除。"
     },
     "start": {
       "title": "想完成什么？直接说",

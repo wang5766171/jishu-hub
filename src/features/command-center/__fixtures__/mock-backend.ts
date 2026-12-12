@@ -63,6 +63,8 @@ export interface BackendData {
   /** 安排下一批（任务批次）之后做什么（例如把任务改成「分派中」）。 */
   addBatch?: (taskId: string, instruction: string) => void;
   deleteTask?: (taskId: string) => void;
+  /** 归档 / 取消归档一批之后做什么（v0.10.1 需求11）。默认：把清单里这几条的 `archived` 改成给的那个值。 */
+  archiveTasks?: (taskIds: string[], archived: boolean) => void;
 }
 
 export type InvokeArgs = Record<string, unknown> | undefined;
@@ -144,6 +146,17 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         if (data.tasks) data.tasks = data.tasks.filter((item) => item.id !== taskId);
         if (data.details) delete data.details[taskId];
         return null;
+      }
+      case "archive_set_tasks": {
+        const taskIds = Array.isArray(args.taskIds) ? (args.taskIds as string[]).map(String) : [];
+        const archived = Boolean(args.archived);
+        if (data.archiveTasks) {
+          data.archiveTasks(taskIds, archived);
+        } else if (data.tasks) {
+          const picked = new Set(taskIds);
+          data.tasks = data.tasks.map((item) => (picked.has(item.id) ? { ...item, archived } : item));
+        }
+        return taskIds.length;
       }
       case "command_center_set_tier": {
         // 审批档的改动记进详情（界面重查后能看到新档位）。

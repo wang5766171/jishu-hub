@@ -138,6 +138,11 @@ export function deleteCommandCenterTask(taskId: string): Promise<void> {
   return invokeCommand<void>("command_center_delete_task", { taskId });
 }
 
+/** 归档 / 取消归档一批任务（v0.10.1 需求11）：只是清单上的一个标记，不影响任务自己；返回这次改了几条。 */
+export function archiveCommandCenterTasks(taskIds: string[], archived: boolean): Promise<number> {
+  return invokeCommand<number>("archive_set_tasks", { taskIds, archived });
+}
+
 export function replanCommandCenterTask(taskId: string, instruction: string): Promise<void> {
   return invokeCommand<void>("command_center_replan_task", { taskId, instruction });
 }

@@ -102,7 +102,7 @@ describe("会话侧栏与任务侧栏是同一副骨架", () => {
     const tasks = await renderTaskSidebar(invokeMock);
     await waitFor(() => expect(tasks.root().querySelector('button[data-task-id][data-selected="true"]')).not.toBeNull());
 
-    expect(classOf(tasks.root(), 'button[data-sidebar-group="running"]')).toBe(classOf(sessions, 'button[data-sidebar-group="sessions"]'));
+    expect(classOf(tasks.root(), 'button[data-sidebar-group="running"]')).toBe(classOf(sessions, 'button[data-sidebar-group="session-earlier"]'));
     const sessionRows = [...sessions.querySelectorAll("[data-sidebar-list] button:not([data-sidebar-group])")];
     const taskRows = [...tasks.root().querySelectorAll("button[data-task-id]")];
     expect(sessionRows).toHaveLength(2);

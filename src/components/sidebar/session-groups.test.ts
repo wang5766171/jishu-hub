@@ -80,9 +80,9 @@ describe("日期分区：今天 / 昨天 / 本周 / 更早（本地日历天，�
     expect(startOfWeek(new Date(at(2027, 3, 3)))).toBe(at(2027, 3, 1, 0, 0));
   });
 
-  it("四个分区的先后、每个分区的标题键", () => {
+  it("四个日期分区的先后、每个分区的标题键（置顶在最前、已归档在最后）", () => {
     expect(SESSION_DATE_BUCKETS).toEqual(["today", "yesterday", "week", "earlier"]);
-    expect(Object.keys(SESSION_GROUP_LABEL_KEY)).toEqual(["pinned", "today", "yesterday", "week", "earlier"]);
+    expect(Object.keys(SESSION_GROUP_LABEL_KEY)).toEqual(["pinned", "today", "yesterday", "week", "earlier", "archived"]);
   });
 });
 

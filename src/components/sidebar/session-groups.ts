@@ -1,7 +1,8 @@
 /**
  * 会话列表的归组（v0.10.1 需求1 E-2）——纯函数，不碰界面。
  *
- * 列表分成「置顶」和四个日期组：置顶在前，其余按「最后活跃」落到 今天 / 昨天 / 本周 / 更早。
+ * 列表分成「置顶」、四个日期组和「已归档」（v0.10.1 需求11）：置顶在前，其余按「最后活跃」落到
+ * 今天 / 昨天 / 本周 / 更早，归档了的不管置没置顶、什么时候活跃，一律收进最后的「已归档」。
  * 各组里面的先后照旧（传进来的顺序，平时就是最近活跃在前）——这里只分组、不重排。
  * 搜索的时候不分组（调用方自己走平铺的那一条路）。
  *
@@ -17,14 +18,16 @@ export type SessionDateBucket = "today" | "yesterday" | "week" | "earlier";
 /** 四个日期组的先后。 */
 export const SESSION_DATE_BUCKETS: readonly SessionDateBucket[] = ["today", "yesterday", "week", "earlier"];
 
-/** 分区（置顶 + 四个日期组）的标识。 */
-export type SessionListGroupKey = "pinned" | SessionDateBucket;
+/** 分区（置顶 + 四个日期组 + 已归档）的标识。 */
+export type SessionListGroupKey = "pinned" | SessionDateBucket | "archived";
 
 /** 归组只看这几样。 */
 export interface GroupableSession {
   id: string;
   last_active?: string | null;
   started_at?: string | null;
+  /** 归档了没有（v0.10.1 需求11）；缺省当没归档。 */
+  archived?: boolean;
 }
 
 export interface SessionListGroup<T> {
@@ -39,6 +42,7 @@ export const SESSION_GROUP_LABEL_KEY: Record<SessionListGroupKey, string> = {
   yesterday: "sessions.groupYesterday",
   week: "sessions.groupThisWeek",
   earlier: "sessions.groupEarlier",
+  archived: "sessions.groupArchived",
 };
 
 /** 本地某一天 0 点的时间戳。`dayOffset`：往前（负数）或往后数几天，按日历天算。 */
@@ -70,8 +74,8 @@ export function sessionDateBucket(
 }
 
 /**
- * 把一份会话清单分成「置顶」和日期组：置顶在最前，其余按日期；空着的组不出现。
- * 各组里面保持传进来的先后。
+ * 把一份会话清单分成「置顶」、日期组和「已归档」：置顶在最前，其余按日期，归档了的排在最后；
+ * 空着的组不出现。各组里面保持传进来的先后。
  */
 export function groupSessions<T extends GroupableSession>(
   sessions: readonly T[],
@@ -79,9 +83,12 @@ export function groupSessions<T extends GroupableSession>(
   now: number = Date.now(),
 ): SessionListGroup<T>[] {
   const pinned: T[] = [];
+  const archived: T[] = [];
   const byBucket: Record<SessionDateBucket, T[]> = { today: [], yesterday: [], week: [], earlier: [] };
   for (const session of sessions) {
-    if (isPinned(session.id)) {
+    if (session.archived) {
+      archived.push(session);
+    } else if (isPinned(session.id)) {
       pinned.push(session);
     } else {
       byBucket[sessionDateBucket(session, now)].push(session);
@@ -92,6 +99,7 @@ export function groupSessions<T extends GroupableSession>(
   for (const bucket of SESSION_DATE_BUCKETS) {
     if (byBucket[bucket].length > 0) groups.push({ key: bucket, sessions: byBucket[bucket] });
   }
+  if (archived.length > 0) groups.push({ key: "archived", sessions: archived });
   return groups;
 }
 

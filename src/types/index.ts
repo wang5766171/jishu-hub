@@ -143,6 +143,8 @@ export interface Session {
   display_name?: string;
   last_active: string | null;
   project_path?: string;
+  /** 归档了没有（v0.10.1 需求11）：会话清单每条带回，缺省当没归档。只是清单上的一个标记，数据不动。 */
+  archived?: boolean;
 }
 
 export interface SessionSearchResult {

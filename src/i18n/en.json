@@ -221,7 +221,6 @@
     "defaultFileLabel": "File {{index}}"
   },
   "sessions": {
-    "regularConversations": "Regular conversations",
     "pinnedGroup": "Pinned",
     "groupToday": "Today",
     "groupYesterday": "Yesterday",
@@ -507,7 +506,27 @@
     "equipSuggestMore": "More",
     "interactionSubmitTimeout": "Submission timed out (no response for 10 seconds), please try again",
     "autoCompactSetFailed": "Failed to set auto-compaction",
-    "sessionDeleteFailed": "Failed to delete the session"
+    "sessionDeleteFailed": "Failed to delete the session",
+    "groupArchived": "Archived",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "multiSelect": "Select multiple",
+    "archiveCount": "Archive {{count}}",
+    "unarchiveCount": "Unarchive {{count}}",
+    "deleteCount": "Delete {{count}}",
+    "archivedHasActivity": "Some archived sessions have unread results, are waiting for you, or are still running",
+    "deleteManyConfirm": "These {{count}} sessions will be deleted. This cannot be undone.",
+    "deleteManyFailed": "{{count}} sessions couldn't be deleted. The rest have been deleted.",
+    "archiveFailed": "Couldn't archive"
+  },
+  "sidebarList": {
+    "selectionBar": "Bulk actions",
+    "selected": "{{count}} selected",
+    "selectAll": "Select all",
+    "selectAllNone": "Deselect all",
+    "exit": "Exit selection",
+    "delete": "Delete",
+    "groupCheck": "Select this group"
   },
   "plugins": {
     "entryStepFace": "Business face (what · where)",
@@ -2584,7 +2603,19 @@
       "deleteBlockedHint": "Cancel the running task first — it can be deleted once finished",
       "deleteConfirmTitle": "Delete this task?",
       "deleteConfirmBody": "\"{{title}}\" will be deleted along with its steps and records. This cannot be undone.",
-      "deleteConfirmGo": "Delete"
+      "deleteConfirmGo": "Delete",
+      "groupArchived": "Archived",
+      "archive": "Archive",
+      "unarchive": "Unarchive",
+      "multiSelect": "Select multiple",
+      "archiveCount": "Archive {{count}}",
+      "unarchiveCount": "Unarchive {{count}}",
+      "deleteCount": "Delete {{count}}",
+      "deleteManyTitle": "Delete these tasks?",
+      "deleteManyBody": "{{count}} tasks will be deleted along with their steps and records. This cannot be undone.",
+      "deleteManySkipped": "{{count}} unfinished tasks won't be deleted (cancel them first).",
+      "deleteManyGo": "Delete {{count}}",
+      "deleteSomeFailed": "{{failed}} of {{total}} tasks couldn't be deleted. The rest have been deleted."
     },
     "start": {
       "title": "What do you want done? Just say it",
