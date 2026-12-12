@@ -242,15 +242,15 @@ async function assistantText(conv) {
   return text;
 }
 
-/** 主智能体写给人看的话里有没有它定下的验收标准：任务里记的每一条（按换行 / 分号拆开、去掉编号）有一条原样出现在回复里就算写了。 */
-function acceptanceShownIn(reply, acceptance) {
-  if (!acceptance) return false;
-  const squash = (s) => s.replace(/\s+/g, "");
-  const shown = squash(reply);
-  return acceptance
-    .split(/\n|；|;/)
-    .map((line) => squash(line.replace(/^\s*(\d+[.、)）]|[-*•])\s*/, "")))
-    .some((line) => line.length >= 8 && shown.includes(line));
+/** 任务上记的验收标准里，第一条够长的（按换行 / 分号拆开、去掉编号、去掉空白）；都太短时返回空串。 */
+function firstCriterionOf(acceptance) {
+  if (!acceptance) return "";
+  return (
+    acceptance
+      .split(/\n|；|;/)
+      .map((line) => line.replace(/^\s*(\d+[.、)）]|[-*•])\s*/, "").replace(/\s+/g, ""))
+      .find((line) => line.length >= 8) ?? ""
+  );
 }
 
 /**
@@ -332,8 +332,9 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   return { detail, sawDivider, problems: [...new Set(problems)], shots, pendingSeen };
 }
 
-/** 方案出来后核对会话里的卡片 = 任务当前的步骤 = 看板上的步骤；分隔线不在了。 */
-async function checkCardAgainstBoard(ctx, detail) {
+/** 方案出来后核对会话里的卡片 = 任务当前的步骤 = 看板上的步骤；分隔线不在了。
+ *  `acceptance`（可省）：给了就再核对任务详情里「验收标准」那一块写的是任务上记的那一组。 */
+async function checkCardAgainstBoard(ctx, detail, { acceptance } = {}) {
   const { page } = ctx;
   await expect(page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
   const latest = page.locator('[data-plan-card][data-plan-card-latest="true"]');
@@ -352,6 +353,17 @@ async function checkCardAgainstBoard(ctx, detail) {
   const detailBox = taskDetail(ctx, detail.task.id);
   await expect(detailBox.locator("li[data-step-id]")).toHaveCount(detail.steps.length, { timeout: 15000 });
   for (const step of detail.steps) await expect(detailBox.locator(`li[data-step-id="${step.id}"]`)).toContainText(step.title);
+  // 任务详情里「验收标准」那一块：标题底下那一段写的就是任务上记的那一组（人确认之前看得到它按什么验收）。
+  const first = firstCriterionOf(acceptance);
+  if (first) {
+    const block = detailBox
+      .locator("[data-detail-info] > div")
+      .filter({ has: page.locator("h3", { hasText: /^(验收标准|Acceptance criteria)$/ }) });
+    const shown = ((await block.locator("p").first().textContent({ timeout: 5000 }).catch(() => "")) || "").replace(/\s+/g, "");
+    if (!shown.includes(first)) {
+      throw new Error(`任务详情里的「验收标准」没有写任务上记的那一组：详情里是「${shown.slice(0, 60)}」，任务上记的第一条是「${first.slice(0, 60)}」`);
+    }
+  }
 }
 
 /** 收尾：测试建的任务不结束的经界面取消；设置调回。 */
@@ -769,8 +781,8 @@ export const seventhFeedbackCases = [
     id: "SF-3",
     name: "在会话里发起任务（事项明确）：主智能体不问、同一轮里直接把方案交上来；不露内部内容 → 卡片 = 看板",
     feature: "会话发起任务 / 出方案在同一轮里（没有飘着的按钮、事项明确不问；出方案改成一段）",
-    steps: "把卡的「自动执行」默认弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车 → 刚建完看会话上方（截图）→ 等主智能体这一轮说完（盯着有没有提问卡、有没有「正在出方案…」分隔线）→ 核对卡片与看板 → 取消任务",
-    expect: "任务是「还没有方案」、目标就是那句话、分派模型是 flash；刚建完时会话上方没有飘着的「不填验收标准」；主智能体一次都没问（没有提问卡），任务里记着它自己定的验收标准；方案在回答的这一轮里就交了（会话里没有「正在出方案…」分隔线），没有多出用户没打的气泡，没有露出引擎的提示词或方案文字；方案出来后卡片上的步骤 = 看板上的步骤；任务停在待确认方案",
+    steps: "把卡的「自动执行」默认弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车 → 刚建完看会话上方（截图）→ 等主智能体这一轮说完（盯着有没有提问卡、有没有「正在出方案…」分隔线）→ 核对卡片与看板 → 看任务详情里的验收标准 → 取消任务",
+    expect: "任务是「还没有方案」、目标就是那句话、分派模型是 flash；刚建完时会话上方没有飘着的「不填验收标准」；主智能体一次都没问（没有提问卡），任务里记着它自己定的验收标准，任务详情里的「验收标准」写的就是这一组（回复里提不提不作判据）；方案在回答的这一轮里就交了（会话里没有「正在出方案…」分隔线），没有多出用户没打的气泡，没有露出引擎的提示词或方案文字；方案出来后卡片上的步骤 = 看板上的步骤；任务停在待确认方案",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -780,7 +792,7 @@ export const seventhFeedbackCases = [
         ctx.state.sfTaskId = null;
       }
     },
-    // 判别线：会话上方还飘着「不填验收标准」 / 事项明确主智能体还是问了（出方案前又问一次同理）/ 任务里没记验收标准 /
+    // 判别线：会话上方还飘着「不填验收标准」 / 事项明确主智能体还是问了（出方案前又问一次同理）/ 任务里没记验收标准 / 任务详情里的验收标准和任务上记的对不上 /
     // 出方案期间出现分隔线（方案不是同一轮交的）/ 期间多出一个「用户」气泡（引擎的提示词）/ 会话里露出方案 JSON / 卡片和看板对不上 —— 会红。
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
@@ -811,16 +823,12 @@ export const seventhFeedbackCases = [
       if (watched.detail.task.status !== "confirming" || !watched.detail.steps.length) {
         problems.push(`方案没有落地（状态 ${watched.detail.task.status}）：${timeline(watched.detail)}；${await planNotLandedNote(ctx)}`);
       }
-      // 只看助手说的话（连人打的那句一起搜的话，主智能体照抄目标里的短语也能对上）。
-      const reply = await assistantText(conv);
-      // 回复里写了它定的验收标准：任务里记的那几条有一条原样出现在写给人看的话里（措辞完全不同、只提到「标准」的记一笔）。
+      // 验收标准：主智能体自己定了标准、没有问人的时候，回复里不要求明说——
+      // 标准记在任务上，人在确认之前到任务详情里看得到就行。回复里它自己提没提，只记一笔，不作判据。
+      // 判别线：任务上没记标准 / 任务详情里「验收标准」那一块和任务上记的对不上 —— 会红。
       const standards = watched.detail.task.acceptance || "";
       if (!standards) problems.push("任务里没有记验收标准（主智能体自己定的那一组）");
-      else if (!acceptanceShownIn(reply, standards)) {
-        if (/验收|标准/.test(reply)) ctx.warn("主智能体的回复里提到了标准，但没有一条和任务里记的原样对上（措辞不同）");
-        else problems.push("主智能体的回复里没有写它定的验收标准：「验收」「标准」都没出现，任务里记的那几条也没有一条原样出现在回复里");
-      }
-      if (!problems.length) await checkCardAgainstBoard(ctx, watched.detail);
+      if (!problems.length) await checkCardAgainstBoard(ctx, watched.detail, { acceptance: standards });
       // 有问题：先拍下出问题时的会话，再收尾（收尾会把界面切到看板，运行器的「失败现场」拍到的就不是这里了）。
       if (problems.length) await ctx.shot(`SF3-有问题时-会话现场-${tag}`);
       const before = await finishTask(ctx, task.id);
@@ -831,7 +839,9 @@ export const seventhFeedbackCases = [
         你打的: goal.slice(0, 40),
         会话上方: "没有飘着的「不填验收标准」",
         主智能体问了几次: 0,
-        任务里记的验收标准: (watched.detail.task.acceptance || "").slice(0, 80),
+        任务里记的验收标准: standards.slice(0, 80),
+        任务详情里的验收标准: "和任务上记的一致",
+        "回复里它自己提了「验收 / 标准」（不作判据）": /验收|标准/.test(await assistantText(conv)),
         出方案期间: { "方案在同一轮里交的（没有考卷那一轮）": !watched.sawDivider, 多出的用户气泡: 0, 内部内容露出: 0 },
         方案步骤: watched.detail.steps.map((s) => s.title),
         卡片对看板: "逐步一致",
