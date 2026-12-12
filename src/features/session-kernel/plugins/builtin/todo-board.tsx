@@ -178,7 +178,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
           <span
             className={cn(
               "mt-1 h-2.5 w-2.5 shrink-0 rounded-full border border-muted-foreground/50",
-              blocked && "border-amber-500/70",
+              blocked && "border-l4",
             )}
           />
         )}
@@ -191,7 +191,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
           title={task.subject}
         >
           {label}
-          {blocked && <span className="ml-1 text-amber-600 dark:text-amber-400">⛓</span>}
+          {blocked && <span className="ml-1 text-(--state-warn-ink)">⛓</span>}
         </span>
       </div>
     );

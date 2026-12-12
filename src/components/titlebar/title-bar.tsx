@@ -14,6 +14,7 @@ import { Gitee } from "@/components/icons/gitee";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
+import { devLog } from "@/lib/dev-log";
 import { useTheme, isBuiltinTheme, type BuiltinTheme } from "@/hooks/use-theme";
 import { openManagePage } from "@/lib/app-nav";
 import { useTitlebarLeftStage } from "@/components/titlebar/left-column";
@@ -60,14 +61,14 @@ export function TitleBar({
   const aboutTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
-    invokeCommand<boolean>("load_always_on_top").then(setPinned).catch(console.error);
+    invokeCommand<boolean>("load_always_on_top").then(setPinned).catch((e) => devLog("ipc", "load_always_on_top failed:", e));
     getVersion().then((v) => setVersion(v)).catch(() => setVersion(""));
     // 需求2（v0.9.4）：dev 下窗口标题加后缀——Alt-Tab/任务栏悬停可辨。
     // （复用 appWindow 的浏览器环境守卫，纯 vite 预览不炸。）
     if (import.meta.env.DEV) {
-      appWindow?.setTitle("Jishu Hub · DEV").catch((e) => console.warn("setTitle failed:", e));
+      appWindow?.setTitle("Jishu Hub · DEV").catch((e) => devLog("ipc", "setTitle failed:", e));
     }
-    appWindow?.isMaximized().then(setMaximized).catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
+    appWindow?.isMaximized().then(setMaximized).catch((e) => { devLog("ipc", "IPC failed:", e); });
     // v0.7.2 需求 1 / M3.1：自动更新检查延后到启动高峰之后（配合后端 M3.2 的 24h
     // 冷却），避免启动瞬间 spawn 多个 PowerShell（google 探测 + gitee/github release
     // + 下载安装包）与项目扫描抢资源。更新不急，延迟 8s 不影响体验。
@@ -76,7 +77,7 @@ export function TitleBar({
         .then((r) => {
           if (r.installer_path && r.version) setUpdateReady({ version: r.version, path: r.installer_path });
         })
-        .catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
+        .catch((e) => { devLog("ipc", "IPC failed:", e); });
     }, 8000);
     return () => clearTimeout(updateTimer);
   }, []);
@@ -96,7 +97,7 @@ export function TitleBar({
       }, 200);
     }).then((fn) => {
       unlisten = fn;
-    }).catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
+    }).catch((e) => { devLog("ipc", "IPC failed:", e); });
 
     return () => { unlisten?.(); if (timer) clearTimeout(timer); };
   }, []);
@@ -109,12 +110,12 @@ export function TitleBar({
       const newValue = await invokeCommand<boolean>("toggle_always_on_top");
       setPinned(newValue);
     } catch (e) {
-      console.error(e);
+      devLog("ipc", "Failed to toggle always on top:", e);
     }
   };
 
   const minimizeWindow = () => {
-    appWindow?.minimize().catch(console.error);
+    appWindow?.minimize().catch((e) => devLog("ipc", "minimize failed:", e));
   };
 
   const toggleMaximizeWindow = async () => {
@@ -124,12 +125,12 @@ export function TitleBar({
       await appWindow.toggleMaximize();
       setMaximized(await appWindow.isMaximized());
     } catch (e) {
-      console.error(e);
+      devLog("ipc", "Failed to toggle maximize:", e);
     }
   };
 
   const closeWindow = () => {
-    appWindow?.close().catch(console.error);
+    appWindow?.close().catch((e) => devLog("ipc", "close failed:", e));
   };
 
   const cycleTheme = () => {
@@ -197,7 +198,7 @@ export function TitleBar({
                 {t("about.later")}
               </button>
               <button
-                onClick={() => invokeCommand("install_update", { installerPath: updateReady.path }).catch(console.error)}
+                onClick={() => invokeCommand("install_update", { installerPath: updateReady.path }).catch((e) => devLog("ipc", "install_update failed:", e))}
                 className="h-8 px-3 rounded-md text-xs bg-primary text-primary-foreground hover:opacity-90 transition-fast"
               >
                 {t("about.restartNow")}
@@ -286,7 +287,7 @@ export function TitleBar({
           易误操作；dev 下右上角常驻徽标 + 窗口标题后缀，生产构建零变化。 */}
       {import.meta.env.DEV && (
         <span
-          className="mr-2 flex h-5 shrink-0 items-center self-center rounded bg-amber-500 px-1.5 text-2xs font-bold tracking-widest text-black shadow-sm"
+          className="mr-2 flex h-5 shrink-0 items-center self-center rounded border border-l2 bg-fill px-1.5 text-2xs font-bold tracking-widest text-(--state-warn-ink) shadow-sm"
           style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
           title={t("titlebar.devWindow")}
         >
@@ -330,7 +331,7 @@ export function TitleBar({
                     <span className="text-muted-foreground">{t("about.checkFailed")}</span>
                   ) : updateResult?.has_update ? (
                     <button
-                      onClick={() => invokeCommand("open_url", { url: updateResult.release_url }).catch(console.error)}
+                      onClick={() => invokeCommand("open_url", { url: updateResult.release_url }).catch((e) => devLog("ipc", "open_url failed:", e))}
                       className="text-left text-[var(--icon-about)] hover:underline"
                     >
                       {t("about.newVersion", { version: updateResult.latest_version })}
@@ -342,14 +343,14 @@ export function TitleBar({
               )}
               <div className="flex flex-col gap-1.5 mt-3">
                 <button
-                  onClick={() => invokeCommand("open_url", { url: "https://github.com/wang5766171/jishu-hub" }).catch(console.error)}
+                  onClick={() => invokeCommand("open_url", { url: "https://github.com/wang5766171/jishu-hub" }).catch((e) => devLog("ipc", "open_url failed:", e))}
                   className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-hover hover:text-foreground transition-fast w-full"
                 >
                   <Github className="h-3.5 w-3.5 text-[var(--icon-config)]" />
                   <span>GitHub</span>
                 </button>
                 <button
-                  onClick={() => invokeCommand("open_url", { url: "https://gitee.com/wangzwa/jishu-hub" }).catch(console.error)}
+                  onClick={() => invokeCommand("open_url", { url: "https://gitee.com/wangzwa/jishu-hub" }).catch((e) => devLog("ipc", "open_url failed:", e))}
                   className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-hover hover:text-foreground transition-fast w-full"
                 >
                   <Gitee className="h-3.5 w-3.5 text-[var(--icon-about)]" />
@@ -390,7 +391,7 @@ export function TitleBar({
         <button
           type="button"
           onClick={closeWindow}
-          className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-red-500 hover:text-white"
+          className="flex w-11 items-center justify-center text-muted-foreground transition-fast hover:bg-destructive hover:text-destructive-foreground"
           title={t("common.close")}
           aria-label={t("common.close")}
         >

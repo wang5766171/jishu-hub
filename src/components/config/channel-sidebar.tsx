@@ -79,13 +79,13 @@ export function ChannelSidebar({
                 <Zap
                   className={cn(
                     "h-3.5 w-3.5 shrink-0",
-                    directActive ? "text-emerald-500" : "text-muted-foreground/60",
+                    directActive ? "text-(--state-ok-ink)" : "text-muted-foreground/60",
                   )}
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{directLabel}</span>
                 </span>
-                {directActive && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
+                {directActive && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(--state-ok)" />}
               </button>
             )}
             {channels.length === 0 && !directLabel ? (
@@ -110,7 +110,7 @@ export function ChannelSidebar({
                     <span
                       className={cn(
                         "h-1.5 w-1.5 shrink-0 rounded-full",
-                        channel.active ? "bg-emerald-500" : "bg-transparent",
+                        channel.active ? "bg-(--state-ok)" : "bg-transparent",
                       )}
                     />
                     <span className="min-w-0 flex-1">
@@ -128,7 +128,7 @@ export function ChannelSidebar({
                       <button
                         type="button"
                         title={t("common.delete")}
-                        className="shrink-0 rounded p-0.5 text-muted-foreground/40 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                        className="shrink-0 rounded p-0.5 text-muted-foreground/40 transition-colors hover:bg-fill hover:text-(--state-err-ink)"
                         onClick={(e) => {
                           e.stopPropagation();
                           onRemoveChannel?.(channel.id);

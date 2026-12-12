@@ -90,7 +90,7 @@ export function closeSteerQueueOnLocalDrop(
         message: mergedText,
       });
     } catch (err) {
-      console.error("Failed to resend steer guides on local termination:", err);
+      devLog("steer", "Failed to resend steer guides on local termination:", err);
       streamStore.drop(finalKey);
     }
   })();

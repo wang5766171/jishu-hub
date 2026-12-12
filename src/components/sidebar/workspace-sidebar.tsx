@@ -312,7 +312,7 @@ export function SidebarEntryButton({
           data-badge-tone={badgeTone}
           className={cn(
             "shrink-0 rounded-full px-1.5 text-2xs font-medium leading-4 tabular-nums",
-            badgeTone === "waiting" ? "bg-(--attention-waiting) text-black" : "bg-destructive text-white",
+            badgeTone === "waiting" ? "bg-fill text-(--state-warn-ink)" : "bg-destructive text-destructive-foreground",
           )}
         >
           {count > 99 ? "99+" : count}
@@ -431,9 +431,9 @@ export function SidebarRowLight({
       className="flex h-3.5 w-3 shrink-0 items-center justify-center"
       title={title}
     >
-      {kind === "running" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />}
-      {kind === "unread-done" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
-      {kind === "unread-failed" && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
+      {kind === "running" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--tool-running)]" />}
+      {kind === "unread-done" && <span className="h-1.5 w-1.5 rounded-full bg-(--state-ok)" />}
+      {kind === "unread-failed" && <span className="h-1.5 w-1.5 rounded-full bg-(--state-err)" />}
       {kind === "attention" && <span className="h-1.5 w-1.5 rounded-full bg-destructive" />}
       {kind === "waiting" && <span className="h-1.5 w-1.5 rounded-full bg-(--attention-waiting)" />}
     </span>

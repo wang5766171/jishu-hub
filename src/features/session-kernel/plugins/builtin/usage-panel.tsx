@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 // token 数的写法全应用一份（lib/format-tokens）；问号提示在能力基座里——内建插件不引用页面目录
 //（评审 P1）
 import { formatTokens } from "@/lib/format-tokens";
+import { devLog } from "@/lib/dev-log";
 import { HelpHint } from "../../capabilities/renderers/components/help-hint";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
@@ -78,7 +79,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
     try {
       setData(await invoke<UsageOverview>("usage_overview"));
     } catch (error) {
-      console.warn("usage overview failed:", error);
+      devLog("ipc", "usage overview failed:", error);
     } finally {
       setLoading(false);
     }
@@ -168,7 +169,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                         title={`${d.day}: ¥${d.cost.toFixed(4)}${warmOf(d.warm_cost)}`}
                       >
                         <div
-                          className="w-full rounded-sm bg-amber-500/60 dark:bg-amber-400/50"
+                          className="w-full rounded-sm bg-(--state-warn)"
                           style={{ height: `${Math.max(d.cost > 0 ? 3 : 1, (d.cost / maxDailyCost) * 36)}px` }}
                         />
                         <span className="text-2xs text-muted-foreground/60">{d.day.slice(5)}</span>

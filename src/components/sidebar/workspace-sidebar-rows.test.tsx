@@ -259,10 +259,10 @@ describe("「等你处理」的黄 / 「需要你处理」的红", () => {
     const badge = badgeOf() as HTMLElement;
     expect(badge.getAttribute("data-badge-tone")).toBe("attention");
     expect(classes(badge)).toContain("bg-destructive");
-    expect(classes(badge)).toContain("text-white");
+    expect(classes(badge)).toContain("text-destructive-foreground");
   });
 
-  it("任务模式的侧栏：「会话工作区」入口上的角标是「等你处理」的黄、黑字——和行首黄点同一个令牌", async () => {
+  it("任务模式的侧栏：「会话工作区」入口上的角标用「等你处理」的琥珀字色——和行首黄点同族的令牌", async () => {
     const source = render(<Waiting map={{ s1: { approvals: 0, interactions: 1 }, s2: { approvals: 1, interactions: 0 } }} />);
     const { container } = await renderTaskSidebar(invokeMock);
     const entry = container.querySelector('[data-workspace-entry="sessions"]') as HTMLElement;
@@ -271,8 +271,8 @@ describe("「等你处理」的黄 / 「需要你处理」的红", () => {
     // 锚点没变：场景包靠 data-attention-count 读这个数
     expect(badge.getAttribute("data-attention-count")).toBe("2");
     expect(badge.getAttribute("data-badge-tone")).toBe("waiting");
-    expect(classes(badge)).toContain("bg-(--attention-waiting)");
-    expect(classes(badge)).toContain("text-black");
+    expect(classes(badge)).toContain("bg-fill");
+    expect(classes(badge)).toContain("text-(--state-warn-ink)");
     expect(classes(badge)).not.toContain("bg-destructive");
     expect(entry.getAttribute("title")).toContain("2 个会话里有事等你处理");
     source.unmount();

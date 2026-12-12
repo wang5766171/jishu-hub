@@ -79,8 +79,8 @@ describe("上下文水位环", () => {
   });
 
   it.each([
-    [95, "text-red-400"],
-    [75, "text-amber-500"],
+    [95, "text-(--state-err-ink)"],
+    [75, "text-(--state-warn-ink)"],
     [40, "text-muted-foreground"],
   ])("CR-3 已用 %s%% 时的颜色分级", (pct, tone) => {
     setSessionUsage("s1", used(pct));

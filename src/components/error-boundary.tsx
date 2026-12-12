@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from "react";
 import i18n from "@/i18n";
+import { devLog } from "@/lib/dev-log";
 
 interface Props {
   children: ReactNode;
@@ -38,7 +39,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error("ErrorBoundary caught:", error, info.componentStack);
+    devLog("ipc", "ErrorBoundary caught:", [error, info.componentStack]);
     this.setState({ componentStack: info.componentStack ?? null });
   }
 

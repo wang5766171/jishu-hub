@@ -19,8 +19,8 @@ export function ConnectionTestBadge({ result }: { result: ConnectionTestResult }
       className={cn(
         "flex items-start gap-2 rounded-md border px-3 py-2 text-xs",
         result.ok
-          ? "border-green-500/40 bg-green-500/10 text-green-400"
-          : "border-red-500/40 bg-red-500/10 text-red-300",
+          ? "border-l3 bg-fill text-(--state-ok-ink)"
+          : "border-l3 bg-fill text-(--state-err-ink)",
       )}
       role="status"
     >

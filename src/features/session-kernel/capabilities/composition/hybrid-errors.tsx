@@ -72,10 +72,10 @@ export function HybridErrorNotification() {
       {errors.map((err) => (
         <div
           key={err.pluginId}
-          className="rounded-xl border border-red-500/40 bg-background p-4 shadow-xl"
+          className="rounded-xl border border-l3 bg-background p-4 shadow-xl"
         >
           <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-(--state-err-ink)" />
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-foreground">
                 插件「{err.name}」加载失败

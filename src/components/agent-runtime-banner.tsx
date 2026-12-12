@@ -150,8 +150,8 @@ export function AgentRuntimeBanner() {
     <div
       className="flex items-center gap-2 px-4 h-8 border-b text-xs shrink-0"
       style={{
-        background: "var(--color-warning-bg, rgba(234,179,8,0.12))",
-        borderColor: "var(--color-warning-border, rgba(234,179,8,0.35))",
+        background: "var(--color-warning-bg, var(--control-fill))",
+        borderColor: "var(--color-warning-border, var(--border-l3))",
       }}
     >
       <RefreshCw className={cn("h-3.5 w-3.5 shrink-0", updating && "animate-spin")} />

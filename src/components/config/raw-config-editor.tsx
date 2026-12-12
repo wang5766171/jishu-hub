@@ -46,7 +46,7 @@ export function RawConfigEditor({ initialContent, format, onSaved }: RawConfigEd
             {format}
           </span>
           {dirty && (
-            <span className="text-xs text-amber-500">{t("config.unsaved")}</span>
+            <span className="text-xs text-(--state-warn-ink)">{t("config.unsaved")}</span>
           )}
         </div>
         <div className="flex gap-2">

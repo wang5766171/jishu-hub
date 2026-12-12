@@ -210,7 +210,7 @@ export function ArtifactLink({ href, children, className, ...rest }: ArtifactLin
           // 需求7 修2：蓝色实线下划线（原白色虚线不显眼）；失败态红字。
           // 需求9 追加：强调色实线渲染（text-primary-ink 主题强调色）。
           "cursor-pointer underline decoration-solid underline-offset-2 font-medium",
-          failed ? "text-red-500 decoration-red-400" : "text-primary-ink decoration-primary/70",
+          failed ? "text-(--state-err-ink) decoration-(--state-err-ink)" : "text-primary-ink decoration-primary/70",
           className
         )}
         {...rest}
@@ -218,7 +218,7 @@ export function ArtifactLink({ href, children, className, ...rest }: ArtifactLin
         {displayName}
       </a>
       {failed && (
-        <span className="ml-1 text-xs text-red-500">
+        <span className="ml-1 text-xs text-(--state-err-ink)">
           {failedMsg || t("sessions.artifactLinkFailed")}
         </span>
       )}

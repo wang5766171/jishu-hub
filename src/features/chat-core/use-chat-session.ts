@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import {
   streamStore,
   useSessionStream,
@@ -245,7 +246,7 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
         messagesCacheRef.current.set(sid, list);
         setMessages(list);
       } catch (err) {
-        console.error("Failed to load session messages:", err);
+        devLog("session", "Failed to load session messages:", err);
         setMessages([]);
       } finally {
         setLoadingMessages(false);
@@ -332,7 +333,7 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
           }
         });
       } catch (err) {
-        console.error("useChatSession: failed to listen agent-event:", err);
+        devLog("pipeline", "useChatSession: failed to listen agent-event:", err);
       }
     })();
 
@@ -382,7 +383,7 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
           streamStore.alias(sessionId, chatSession.session_id);
         }
       } catch (err) {
-        console.error("useChatSession: send_message failed:", err);
+        devLog("session", "useChatSession: send_message failed:", err);
         streamStore.drop(sessionId);
         throw err;
       }
@@ -398,7 +399,7 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
     try {
       await invokeCommand("abort_chat", { sessionId: state.abortKey });
     } catch (err) {
-      console.error("useChatSession: abort_chat failed:", err);
+      devLog("session", "useChatSession: abort_chat failed:", err);
     } finally {
       streamStore.drop(sessionId);
     }
@@ -463,7 +464,7 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
             ? prev
             : [target, ...prev],
         );
-        console.error("useChatSession: respond_chat_interaction failed:", err);
+        devLog("approval", "useChatSession: respond_chat_interaction failed:", err);
         throw err;
       }
     },
@@ -478,7 +479,7 @@ export function useChatSession(options: UseChatSessionOptions): ChatSessionState
         await invokeCommand("resolve_chat_permission", { sessionId, requestId, approved });
         setPendingApprovals((prev) => prev.filter((a) => a.requestId !== requestId));
       } catch (err) {
-        console.error("useChatSession: resolve_chat_permission failed:", err);
+        devLog("approval", "useChatSession: resolve_chat_permission failed:", err);
       }
     },
     [readOnly, sessionId],

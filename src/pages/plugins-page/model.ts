@@ -336,9 +336,9 @@ export const FORM_BADGE: Record<FormValue, { key: string; fallback: string }> = 
  * 保留枚举但当前无产出件（@file 组件按「涉及代码即混合」归 combo），
  * 筛选 chips 只列有徽章的值（一一对应）。 */
 export const IMPL_BADGE: Record<ImplKind, { key: string; fallback: string; cls: string }> = {
-  config: { key: "plugins.implConfig", fallback: "配置实现", cls: "border-emerald-500/40 text-emerald-600" },
-  code: { key: "plugins.implCode", fallback: "代码实现", cls: "border-fuchsia-500/40 text-fuchsia-600" },
-  combo: { key: "plugins.implCombo", fallback: "混合实现", cls: "border-amber-500/40 text-amber-600" },
+  config: { key: "plugins.implConfig", fallback: "配置实现", cls: "border-l3 text-(--state-ok-ink)" },
+  code: { key: "plugins.implCode", fallback: "代码实现", cls: "border-l3 text-primary-ink" },
+  combo: { key: "plugins.implCombo", fallback: "混合实现", cls: "border-l3 text-(--state-warn-ink)" },
 };
 
 /** 来源（十八轮裁决 2026-11-15：内置/自建/市场安装从实现摘出独立成维——
@@ -347,7 +347,7 @@ export const IMPL_BADGE: Record<ImplKind, { key: string; fallback: string; cls: 
 export type SourceValue = "builtin" | "custom" | "market";
 export const SOURCE_BADGE: Record<SourceValue, { key: string; fallback: string; cls: string }> = {
   builtin: { key: "plugins.identityBuiltin", fallback: "内置", cls: "border-l2 text-muted-foreground" },
-  custom: { key: "plugins.identityCustom", fallback: "自建", cls: "border-emerald-500/40 text-emerald-600" },
+  custom: { key: "plugins.identityCustom", fallback: "自建", cls: "border-l3 text-(--state-ok-ink)" },
   market: { key: "plugins.identityMarket", fallback: "市场安装", cls: "border-primary/40 text-primary-ink" },
 };
 

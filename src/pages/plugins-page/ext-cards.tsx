@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import type { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Download, Info, Loader2, Package, RefreshCw, Trash2 } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { buildGuiAdaptDraft } from "@/components/market/gui-adapt-draft";
 import { fetchInstalledExtensionSources, packageKeyOf } from "@/features/equipment/installed";
 // 二轮评审 R3（P2-2a）：「卸载更新 / 还原钉版」走统一出口的重装入口与撞名确认卡。
@@ -99,7 +100,7 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
       try {
         await action();
       } catch (e) {
-        console.warn("ext action failed:", e);
+        devLog("plugin", "ext action failed:", e);
         void alertDialog({ title: tr("plugins.actionFailed", "操作失败"), description: userFacingError(e) });
       } finally {
         setUpdateBusy((prev) => (prev === pkg ? null : prev));
@@ -255,7 +256,7 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
               什么都不做；「卸载更新」会把它按内置版本重新装回去并重新注册——卡上写着关着，引擎却在装载。 */}
           {extOn &&
             (upd?.has_update ? (
-              <span className="shrink-0 text-amber-600">→ v{upd.latest}</span>
+              <span className="shrink-0 text-(--state-warn-ink)">→ v{upd.latest}</span>
             ) : upd ? (
               <span>{tr("market.upToDate", "最新")}</span>
             ) : null)}

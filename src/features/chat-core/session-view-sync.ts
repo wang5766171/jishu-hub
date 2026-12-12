@@ -14,6 +14,7 @@
 import { useCallback } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import {
   getCachedSessionMessages,
   setCachedSessionMessages,
@@ -60,7 +61,7 @@ export function useUnsentMessageDismiss(deps: SessionViewDeps) {
           sentAt: msg.timestamp,
         });
       } catch (err) {
-        console.error("dismiss_pending_message failed:", err);
+        devLog("session", "dismiss_pending_message failed:", err);
         return;
       }
       const cached = getCachedSessionMessages(sid);

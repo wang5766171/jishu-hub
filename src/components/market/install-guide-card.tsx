@@ -128,9 +128,9 @@ export function InstallGuideCard({
                   <button
                     type="button"
                     onClick={onNavigateConfig}
-                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-left text-xs text-foreground transition-fast hover:bg-amber-500/20"
+                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg border border-l2 bg-fill px-2 py-1.5 text-left text-xs text-foreground transition-fast hover:bg-fill-hover"
                   >
-                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-(--state-warn-ink)" />
                     <span className="flex-1">{t("market.guideNeedConfig", "需要配置：API Key——点击前往配置")}</span>
                   </button>
                 )}
@@ -157,7 +157,7 @@ export function InstallGuideCard({
                     不再弹适配按钮（关系随重装自动恢复）。 */}
                 {row.providedBy && (
                   <div className="mt-1.5 flex items-center gap-2 rounded-lg bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
-                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <Check className="h-3.5 w-3.5 shrink-0 text-(--state-ok-ink)" />
                     <span className="min-w-0 flex-1 truncate">
                       {t("market.guiProvidedBy", { defaultValue: "界面：将由「{{name}}」提供", name: row.providedBy })}
                     </span>

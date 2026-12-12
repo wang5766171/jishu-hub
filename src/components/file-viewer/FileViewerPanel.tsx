@@ -215,8 +215,8 @@ export function FileViewerProvider({ children, projectPath }: { children: ReactN
                 tab 激活时展示（用户复验反馈）。 */}
             {tab === "diff" && target.kind === "diff" && diff && (
               <span className="ml-auto inline-flex shrink-0 items-center gap-1 pb-1 font-mono text-sm font-semibold">
-                <span className="text-green-600">+{diff.added}</span>
-                <span className="text-red-600">-{diff.removed}</span>
+                <span className="text-[var(--diff-added-fg)]">+{diff.added}</span>
+                <span className="text-[var(--diff-removed-fg)]">-{diff.removed}</span>
               </span>
             )}
           </div>
@@ -315,10 +315,10 @@ function HtmlPagePreview({ content, truncated }: { content: string; truncated: b
         title={t("fileViewer.htmlPreview", "HTML 页面预览")}
         sandbox="allow-scripts allow-forms allow-popups"
         srcDoc={content}
-        className="min-h-0 w-full flex-1 border-0 bg-white"
+        className="min-h-0 w-full flex-1 border-0 bg-card"
       />
       {truncated && (
-        <div className="border-t border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+        <div className="border-t border-l2 bg-fill px-3 py-1.5 text-xs text-(--state-warn-ink)">
           {t("fileViewer.htmlTruncated", "内容超过 512KB 已截断，页面可能渲染不完整。")}
         </div>
       )}

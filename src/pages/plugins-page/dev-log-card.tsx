@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bug as BugIcon } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { Badge } from "@/components/ui/badge";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -33,7 +34,7 @@ export function DevLogCard() {
       await invokeCommand("set_dev_log_forced", { enabled: !forced });
       setForced(!forced);
     } catch (e) {
-      console.warn("[dev-log] 切换失败:", e);
+      devLog("panel", "[dev-log] 切换失败:", e);
       void alertDialog({
         title: t("plugins.actionFailed", { defaultValue: "操作失败" }),
         description: String(e),

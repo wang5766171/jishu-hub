@@ -55,6 +55,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { devLog } from "@/lib/dev-log";
 
 const SCENE_ICONS: Record<string, typeof Bot> = {
   programming: Wrench,
@@ -396,7 +397,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
   };
 
   const openUrl = (url: string) => {
-    invokeCommand("open_url", { url }).catch(console.error);
+    invokeCommand("open_url", { url }).catch((e) => devLog("ipc", "open_url failed:", e));
   };
   const downloadUrls: Record<string, string> = {
     node: "https://nodejs.org/",
@@ -451,7 +452,7 @@ function EnvPrepStep({ onReady }: { onReady: () => void }) {
             <div className="text-sm text-muted-foreground">
               {version ? `v${version}` : t("env.normal", "已就绪")}
               {hasUpdate && (
-                <span className="ml-2 text-amber-600">
+                <span className="ml-2 text-(--state-warn-ink)">
                   {t("onboarding.rtNewVersion", "最新 v{{v}}", { v: latest })}
                 </span>
               )}
@@ -958,7 +959,7 @@ function RecommendStep({
         <div
           role="status"
           data-onboarding-installed-unknown=""
-          className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-muted-foreground"
         >
           <span className="flex-1">
             {t("onboarding.installedUnknown", "暂时无法判断哪些已经安装，没有默认勾选；已安装的不会重复安装")}
@@ -1274,7 +1275,7 @@ function RecommendRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm font-medium">
           <span className="truncate">{title}</span>
-          {meta && <span className="shrink-0 text-2xs text-amber-600">{meta}</span>}
+          {meta && <span className="shrink-0 text-2xs text-(--state-warn-ink)">{meta}</span>}
           {/* 已装的件如实标出：不是这次装的，也不会再装一遍。 */}
           {installed && (
             <span className="shrink-0 text-2xs text-muted-foreground" data-row-installed-mark="">
@@ -1298,15 +1299,15 @@ function RecommendRow({
             type="button"
             onClick={onNavigateConfig}
             data-row-go-config=""
-            className="mt-1 inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs text-foreground transition-fast hover:bg-amber-500/20"
+            className="mt-1 inline-flex items-center gap-1 rounded-md border border-l2 bg-fill px-2 py-1 text-xs text-foreground transition-fast hover:bg-fill-hover"
           >
-            <KeyRound className="h-3.5 w-3.5 text-amber-500" />
+            <KeyRound className="h-3.5 w-3.5 text-(--state-warn-ink)" />
             {t("onboarding.goConfig", "去配置 API Key")}
           </button>
         )}
       </div>
       {state === "installing" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
-      {state === "done" && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+      {state === "done" && <Check className="h-3.5 w-3.5 shrink-0 text-(--state-ok-ink)" />}
       {state === "already" && (
         <span className="shrink-0 text-2xs text-muted-foreground" data-row-installed-mark="">
           {t("market.installed", "已安装")}

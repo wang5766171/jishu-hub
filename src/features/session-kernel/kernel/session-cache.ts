@@ -86,7 +86,7 @@ export function setCachedSessionMessages(key: string, messages: Message[]): void
       listener(key, messages);
     } catch (error) {
       // 监听方出错不能连累写缓存（缓存是会话页的消息基线）
-      console.error("session message cache listener failed:", error);
+      devLog("session", "session message cache listener failed:", error);
     }
   }
 }

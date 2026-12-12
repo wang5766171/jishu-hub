@@ -121,7 +121,7 @@ export function WebPanelLayer() {
         title={url}
         src={url}
         sandbox="allow-scripts allow-forms allow-popups allow-same-origin allow-modals allow-downloads"
-        className="min-h-0 w-full flex-1 border-0 bg-white"
+        className="min-h-0 w-full flex-1 border-0 bg-card"
       />
     </RightSidebar>
   );

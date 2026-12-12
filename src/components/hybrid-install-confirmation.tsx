@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { ShieldAlert, Check, RefreshCw, X } from "lucide-react";
 import { UniModal } from "@/components/ui/uni-modal";
 // 5a（v0.9.5 需求1，原需求26）：安装后自动展示——面板自动展开/挂件高亮/
@@ -168,12 +169,12 @@ export function HybridInstallConfirmation() {
           key={p.id}
           className={
             (p.bridges ?? []).length > 0
-              ? "w-[min(480px,92vw)] shrink-0 rounded-xl border border-red-500/60 bg-[image:var(--surface-panel)] p-5 shadow-2xl"
-              : "w-[min(480px,92vw)] shrink-0 rounded-xl border border-amber-500/40 bg-[image:var(--surface-panel)] p-5 shadow-2xl"
+              ? "w-[min(480px,92vw)] shrink-0 rounded-xl border border-l4 bg-[image:var(--surface-panel)] p-5 shadow-2xl"
+              : "w-[min(480px,92vw)] shrink-0 rounded-xl border border-l3 bg-[image:var(--surface-panel)] p-5 shadow-2xl"
           }
         >
           <div className="flex items-start gap-3">
-            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-(--state-warn-ink)" />
             <div className="min-w-0 flex-1">
               <div className="text-sm font-semibold text-foreground">
                 {t("hybridConfirm.title")}
@@ -182,10 +183,10 @@ export function HybridInstallConfirmation() {
                 <div><span className="text-foreground/80">{p.name}</span>（{p.id}）</div>
                 <div>{t("hybridConfirm.mountLine", { mount: p.mount, lines: p.codeLines })}</div>
                 {p.takeover ? (
-                  <div className="text-amber-600 dark:text-amber-400">{t("hybridConfirm.takeover", { scope: p.takeover })}</div>
+                  <div className="text-(--state-warn-ink)">{t("hybridConfirm.takeover", { scope: p.takeover })}</div>
                 ) : null}
                 {(p.bridges ?? []).length > 0 ? (
-                  <div className="rounded-md border border-red-500/50 bg-red-500/5 px-2 py-1.5 text-red-600 dark:text-red-400">
+                  <div className="rounded-md border border-l3 bg-fill px-2 py-1.5 text-(--state-err-ink)">
                     {t("hybridConfirm.bridgeWarn", { bridges: (p.bridges ?? []).join("、") })}
                   </div>
                 ) : null}
@@ -281,7 +282,7 @@ export function CliPluginChangeCard() {
     } catch (err) {
       // v0.9.8 评审修复轮 R2：重载失败要让用户看得见——此前只有 finally，
       // 失败时卡上没有任何变化，用户不知道这一下点没点成。清单保留，可重试。
-      console.error("plugin_reload failed:", err);
+      devLog("plugin", "plugin_reload failed:", err);
       setSyncFailed(true);
     } finally {
       setSyncing(false);

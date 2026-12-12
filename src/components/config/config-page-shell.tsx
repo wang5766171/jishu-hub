@@ -110,7 +110,7 @@ export function AgentStatusBadge({
       <span
         className={cn(
           "h-1.5 w-1.5 rounded-full",
-          installed ? "bg-emerald-500" : "bg-red-500",
+          installed ? "bg-(--state-ok)" : "bg-(--state-err)",
         )}
       />
       {installed

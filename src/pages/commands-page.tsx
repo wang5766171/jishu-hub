@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { AddCommandDialog } from "@/components/commands/add-command-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -39,7 +40,7 @@ export function CommandsPage() {
         cwd: cwd || undefined,
       });
     } catch (err) {
-      console.error("Failed to run command:", err);
+      devLog("ipc", "Failed to run command:", err);
     }
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setRunningKey(null), COOLDOWN_MS);

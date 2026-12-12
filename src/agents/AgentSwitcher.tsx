@@ -87,7 +87,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
               </span>
             </div>
             {active.health.error && (
-              <div className="mt-1 line-clamp-2 pl-6 text-2xs text-amber-500">
+              <div className="mt-1 line-clamp-2 pl-6 text-2xs text-(--state-warn-ink)">
                 {active.health.error}
               </div>
             )}
@@ -125,7 +125,7 @@ export const AgentSwitcher = memo(function AgentSwitcher({
                   )}
                 </div>
                 {!agent.health.installed && (
-                  <span className="text-xs text-amber-500">
+                  <span className="text-xs text-(--state-warn-ink)">
                     {t("env.notInstalled")}
                     {agent.config_dir_exists && (
                       <span className="text-muted-foreground">

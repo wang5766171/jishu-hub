@@ -67,13 +67,14 @@ actionRegistry.register({
   run(params, payload, ctx) {
     const signalName = String(params.signal ?? "").trim();
     if (!signalName) {
-      console.warn("[emit-signal] missing signal name");
+      devLog("capability", "[emit-signal] missing signal name");
       return;
     }
     const fromDepth = typeof params.__fromDepth === "number" ? params.__fromDepth : 0;
     const depth = fromDepth + 1;
     if (depth > 3) {
-      console.warn(
+      devLog(
+        "capability",
         `[emit-signal] ${ctx.pluginId} → ${signalName} 阻断：信号链深度 ${depth} 超过 3 层（防循环触发）`,
       );
       return;
@@ -137,7 +138,6 @@ actionRegistry.register({
         plugin: ctx.pluginId,
       });
     } catch (error) {
-      console.warn("desktop notify failed:", error);
       devLog("session", "desktop_notify_send 失败", { title, error: String(error) });
     }
   },

@@ -45,7 +45,7 @@ export function StarsWithBasis({
   const basis = starsBasisText(entry, t);
   return (
     <span
-      className={`inline-flex items-center gap-1 font-mono ${sizeClass} text-amber-500`}
+      className={`inline-flex items-center gap-1 font-mono ${sizeClass} text-(--state-warn-ink)`}
       title={basis ? `${entry.stars}/5 · ${basis}` : `${entry.stars}/5`}
       data-stars-basis={entry.stars_basis ?? undefined}
     >

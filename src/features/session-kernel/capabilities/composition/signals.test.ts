@@ -6,6 +6,10 @@ import { rendererRegistry } from "../renderers/registry";
 import { getPluginConfig, setPluginConfigForTest } from "../../plugins/config-plane";
 import type { SessionComposedManifest } from "../types";
 
+// 能力动作层的告警走日志总线（devLog）——测试盯它的导出而不是裸 console。
+const { devLogMock } = vi.hoisted(() => ({ devLogMock: vi.fn() }));
+vi.mock("@/lib/dev-log", () => ({ devLog: devLogMock }));
+
 /** 5b（v0.9.5 需求1，原需求26）：插件间信号——emit-signal 动作 + 自定义信号
  *  源订阅 + gateKey 数据驱动 + 深度限制。 */
 describe("5b：插件间信号", () => {
@@ -17,6 +21,7 @@ describe("5b：插件间信号", () => {
       rendererRegistry.register({ key: "render.none", component: () => null });
     }
     setPluginConfigForTest({});
+    devLogMock.mockClear();
   });
 
   /** 插件 A：数据面板 + emit-signal 动作（动作条按钮触发）。 */
@@ -88,7 +93,6 @@ describe("5b：插件间信号", () => {
     const off = subscribeSessionSignals((s) => received.push(s));
     
     const handler = actionRegistry.get("emit-signal")!;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // 来源深度 3 → 发射深度 4 → 阻断。
     handler.run(
       { signal: "loop", __fromDepth: 3 },
@@ -96,7 +100,11 @@ describe("5b：插件间信号", () => {
       { sessionId: null, pluginId: "session.a" },
     );
     expect(received).toHaveLength(0);
-    expect(warn).toHaveBeenCalled();
+    // 阻断时向日志总线报 capability 告警（换 devLog 前盯的是 console.warn）。
+    expect(devLogMock).toHaveBeenCalledWith(
+      "capability",
+      expect.stringContaining("[emit-signal] session.a → loop 阻断"),
+    );
     // 来源深度 2 → 发射深度 3 → 放行。
     handler.run(
       { signal: "ok", __fromDepth: 2 },
@@ -104,7 +112,6 @@ describe("5b：插件间信号", () => {
       { sessionId: null, pluginId: "session.a" },
     );
     expect(received).toHaveLength(1);
-    warn.mockRestore();
     off();
   });
 

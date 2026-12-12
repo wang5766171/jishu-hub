@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, File, FolderOpen, List, MoreHorizontal, RotateCw, SquareArrowOutUpRight, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { useReturnFocus } from "../../capabilities/renderers/use-return-focus";
 import { buildPathLedger, resolveLedgerPath } from "./artifacts-ledger";
@@ -404,7 +405,7 @@ export function ArtifactsPanel({
     // 修复20：先经路径台账换算（agent 迁移后的最终落位）再打开。
     invokeCommand("reveal_in_file_manager", { path: resolvePath(current) }).catch((e) => {
       const msg = String(e);
-      console.warn("reveal_in_file_manager failed:", msg);
+      devLog("ipc", "reveal_in_file_manager failed:", msg);
       setActionError(msg.length > 160 ? `${msg.slice(0, 160)}…` : msg);
     });
   }, [current]);
@@ -414,7 +415,7 @@ export function ArtifactsPanel({
     if (!current) return;
     invokeCommand("open_with_default_app", { path: resolvePath(current) }).catch((e) => {
       const msg = String(e);
-      console.warn("open_with_default_app failed:", msg);
+      devLog("ipc", "open_with_default_app failed:", msg);
       setActionError(msg.length > 160 ? `${msg.slice(0, 160)}…` : msg);
     });
   }, [current]);
@@ -617,9 +618,9 @@ export function ArtifactsPanel({
                   role="alert"
                   className="pointer-events-auto flex max-w-xl items-start gap-2 rounded-lg border border-destructive/50 bg-popover/95 px-3 py-2 shadow-prominent backdrop-menu"
                 >
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-(--state-err-ink)" />
                   <div className="min-w-0 text-xs">
-                    <div className="font-medium text-red-600 dark:text-red-300">
+                    <div className="font-medium text-(--state-err-ink)">
                       {t("sessionPlugins.artifacts.openFailed", "打开失败")}
                     </div>
                     <div className="break-all text-muted-foreground">{actionError}</div>

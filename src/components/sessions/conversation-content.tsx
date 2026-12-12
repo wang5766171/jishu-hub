@@ -93,20 +93,20 @@ export function PhaseDivider({ phase, title }: { phase: string; title: string })
       // v0.9.1 需求14 测试期：失败分隔线（红，JSONL errorMessage 持久投影）。
       case "error":
         return {
-          bg: "bg-muted/80 colorful:bg-red-50/80 dark:bg-red-950/40",
-          text: "text-muted-foreground colorful:text-red-600 dark:text-red-400",
-          border: "border-border colorful:border-red-200/60 dark:border-red-900/60",
-          dot: "bg-red-500",
-          shadow: "colorful:shadow-sm colorful:shadow-red-100/50 dark:shadow-none"
+          bg: "bg-muted/80 colorful:bg-fill dark:bg-fill",
+          text: "text-muted-foreground colorful:text-(--state-err-ink) dark:text-(--state-err-ink)",
+          border: "border-border",
+          dot: "bg-(--state-err)",
+          shadow: "colorful:shadow-sm  dark:shadow-none"
         };
       // v0.8.0 需求10：上下文压缩分隔线（石板灰）。
       case "compaction":
         return {
-          bg: "bg-muted/80 colorful:bg-slate-100/80 dark:bg-slate-900/40",
-          text: "text-muted-foreground colorful:text-slate-600 dark:text-slate-400",
-          border: "border-border colorful:border-slate-300/60 dark:border-slate-800/60",
-          dot: "bg-slate-500",
-          shadow: "colorful:shadow-sm colorful:shadow-slate-200/50 dark:shadow-none"
+          bg: "bg-muted/80",
+          text: "text-muted-foreground",
+          border: "border-border",
+          dot: "bg-muted-foreground",
+          shadow: "colorful:shadow-sm dark:shadow-none"
         };
       default:
         return {

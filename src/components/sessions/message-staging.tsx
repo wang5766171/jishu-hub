@@ -102,7 +102,7 @@ export function MessageStaging({
             }
             dragIdRef.current = null;
           }}
-          className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2"
+          className="flex items-start gap-2 rounded-lg border border-l2 bg-fill px-3 py-2"
         >
           {editingId === msg.id ? (
             <div className="min-w-0 flex-1 space-y-2">

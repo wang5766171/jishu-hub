@@ -18,6 +18,7 @@ import { CLAUDE_PROXY_PRESETS } from "@/agents/config/presets/claude-presets";
 import { PROVIDER_PRESETS } from "@/agents/config/presets/provider-presets";
 import { CODEX_PROXY_PRESETS } from "@/agents/config/presets/codex-presets";
 import { PERMISSION_MODE_LABEL_KEYS } from "@/agents/permissions";
+import { devLog } from "@/lib/dev-log";
 import type { ConfigTemplate, ClaudeConfig, Preset } from "@/types";
 
 interface TemplateManagerProps {
@@ -613,7 +614,7 @@ function FillAndApplyDialog({ open, onOpenChange, template, onApply }: {
                         <button
                           type="button"
                           className="text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                          onClick={() => invokeCommand("open_url", { url: selectedPreset.apiKeyUrl }).catch(console.error)}
+                          onClick={() => invokeCommand("open_url", { url: selectedPreset.apiKeyUrl }).catch((e) => devLog("ipc", "open_url failed:", e))}
                         >
                           {t("config.presetGetKey")}
                         </button>
@@ -937,7 +938,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
       onApplied();
       flashApplySuccess();
     } catch (err) {
-      console.error("Failed to apply template:", err);
+      devLog("ipc", "Failed to apply template:", err);
       setApplyError(String(err));
     }
   };
@@ -959,7 +960,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
       setSaveDesc("");
       refetchPresets();
     } catch (err) {
-      console.error("Failed to save preset:", err);
+      devLog("ipc", "Failed to save preset:", err);
     } finally {
       setSaving(false);
     }
@@ -983,7 +984,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
       onApplied();
       flashApplySuccess();
     } catch (err) {
-      console.error("Failed to apply user template:", err);
+      devLog("ipc", "Failed to apply user template:", err);
       setApplyError(String(err));
     }
   };
@@ -993,7 +994,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
       await invokeCommand("delete_preset", { agentId: activeId ?? "", id });
       refetchPresets();
     } catch (err) {
-      console.error("Failed to delete template:", err);
+      devLog("ipc", "Failed to delete template:", err);
     }
   };
 
@@ -1051,7 +1052,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
         </div>
       )}
       {applySuccess && (
-        <div className="rounded-md border border-emerald-500/40 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-400">
+        <div className="rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-(--state-ok-ink)">
           {applySuccess}
         </div>
       )}

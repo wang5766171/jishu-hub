@@ -93,8 +93,8 @@ function InlineDiff({ diff }: { diff: DiffPreview }) {
       <div className="flex items-center gap-2 border-b border-l1 bg-[var(--tool-card-header-bg)] px-2.5 py-1.5">
         <FileText className="h-3.5 w-3.5 text-[var(--icon-action)]" />
         <span className="min-w-0 flex-1 truncate font-sans text-[0.95em] font-medium">{diff.fileName}</span>
-        <span className="font-sans text-[0.95em] font-semibold text-green-600">+{diff.added}</span>
-        <span className="font-sans text-[0.95em] font-semibold text-red-600">-{diff.removed}</span>
+        <span className="font-sans text-[0.95em] font-semibold text-[var(--diff-added-fg)]">+{diff.added}</span>
+        <span className="font-sans text-[0.95em] font-semibold text-[var(--diff-removed-fg)]">-{diff.removed}</span>
       </div>
       <div className="max-h-72 overflow-auto font-mono text-[0.95em]">
         <div className="inline-block min-w-full">
@@ -131,7 +131,7 @@ function DiffLine({ row, tokens }: { row: DiffRow; tokens?: DiffToken[] | null }
                   key={index}
                   className={cn(
                     "rounded-[2px]",
-                    row.kind === "add" ? "bg-emerald-500/35" : "bg-red-500/35",
+                    row.kind === "add" ? "bg-[var(--diff-added)]" : "bg-[var(--diff-removed)]",
                   )}
                 >
                   {token.text}

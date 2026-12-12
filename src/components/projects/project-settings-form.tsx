@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Plus, Trash2, Save } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { devLog } from "@/lib/dev-log";
 import type { ProjectSettings } from "@/types";
 import type { ProjectSettingsSurface } from "@/agents";
 import { CLAUDE_PERMISSION_MODES, PERMISSION_MODE_LABEL_KEYS } from "@/agents/permissions";
@@ -82,7 +83,7 @@ export function ProjectSettingsForm({
       setEditedSettings(null);
       refetch();
     } catch (err) {
-      console.error("Failed to save project settings:", err);
+      devLog("ipc", "Failed to save project settings:", err);
     } finally {
       setSaving(false);
     }

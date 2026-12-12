@@ -99,7 +99,7 @@ export const ContextRing = memo(function ContextRing({
     Math.max(0, Math.round((1 - usage.contextRemaining / usage.contextWindowTotal) * 100)),
   );
   const tone =
-    pct > 90 ? "text-red-400" : pct > 70 ? "text-amber-500" : "text-muted-foreground";
+    pct > 90 ? "text-(--state-err-ink)" : pct > 70 ? "text-(--state-warn-ink)" : "text-muted-foreground";
   const title = t("sessions.usageContextUsed", { percent: String(pct) });
 
   const R = 6;

@@ -24,6 +24,7 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { ModelForm } from "./model-form";
 import { byVersionDesc } from "./model-sort";
 import type { PiModelEntry } from "./model-types";
+import { devLog } from "@/lib/dev-log";
 
 /** 面向三 agent 的渠道字段形状（jishu 走自身 ProviderDetailPanel）。 */
 export interface ThirdPartyChannelFields {
@@ -207,7 +208,7 @@ export function ThirdPartyChannelPanel({
         agentId,
         channelKey,
         models: next,
-      }).catch(console.warn);
+      }).catch((e) => devLog("ipc", "channel_custom_models_set failed:", e));
     },
     [agentId, channelKey],
   );
@@ -395,7 +396,7 @@ export function ThirdPartyChannelPanel({
                   : t("config.apiKeyPlaceholder")
               }
               autoComplete="off"
-              className={cn(keyMissing && "border-red-500/60 focus-visible:ring-red-500/40")}
+              className={cn(keyMissing && "border-l4 focus-visible:ring-ring")}
             />
             <Button
               variant="outline"
@@ -408,7 +409,7 @@ export function ThirdPartyChannelPanel({
             </Button>
           </div>
           {keyMissing ? (
-            <p className="text-2xs text-red-500">{t("config.keyRequired")}</p>
+            <p className="text-2xs text-(--state-err-ink)">{t("config.keyRequired")}</p>
           ) : fields.savedApiKey && !apiKey.trim() ? (
             <p className="text-2xs text-muted-foreground/70">
               {t("config.channelKeySaved")}
@@ -548,7 +549,7 @@ export function ThirdPartyChannelPanel({
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="h-6 px-1.5 text-red-400 hover:text-red-300"
+                              className="h-6 px-1.5 text-(--state-err-ink)"
                               onClick={() => removeCustom(m.id)}
                               title={t("common.delete")}
                             >
@@ -563,8 +564,8 @@ export function ThirdPartyChannelPanel({
                         className={cn(
                           "break-all rounded px-2 py-1 font-mono text-2xs",
                           testResults[m.id].ok
-                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                            : "bg-red-500/10 text-red-400",
+                            ? "bg-fill text-(--state-ok-ink)"
+                            : "bg-fill text-(--state-err-ink)",
                         )}
                         title={testResults[m.id].text}
                       >

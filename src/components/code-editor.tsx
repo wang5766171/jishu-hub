@@ -138,7 +138,7 @@ function DefaultErrorPanel({
 }) {
   if (syntax.length === 0 && contract.length === 0) {
     return (
-      <div className="px-1 text-2xs text-emerald-600">{i18n.t("codeEditor.syntaxOk", { defaultValue: "" })}</div>
+      <div className="px-1 text-2xs text-(--state-ok-ink)">{i18n.t("codeEditor.syntaxOk", { defaultValue: "" })}</div>
     );
   }
   return (
@@ -149,7 +149,7 @@ function DefaultErrorPanel({
         </div>
       ))}
       {contract.map((c, i) => (
-        <div key={`c${i}`} className="text-amber-600">
+        <div key={`c${i}`} className="text-(--state-warn-ink)">
           {i18n.t("codeEditor.warnAt", { message: c, defaultValue: "" })}
         </div>
       ))}

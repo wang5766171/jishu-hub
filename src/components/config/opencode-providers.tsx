@@ -381,7 +381,7 @@ function CustomChannelPanel({
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-red-400 hover:text-red-300"
+            className="h-7 px-2 text-(--state-err-ink)"
             onClick={onDelete}
             title={t("common.delete")}
           >
@@ -487,7 +487,7 @@ function CustomChannelPanel({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-1.5 text-red-400 hover:text-red-300"
+                    className="h-6 px-1.5 text-(--state-err-ink)"
                     onClick={() => removeModel(mid)}
                     title={t("common.delete")}
                   >

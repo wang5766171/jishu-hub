@@ -302,7 +302,7 @@ function highlightText(text: string, query: string, matchOffset: number, current
         data-match-idx={globalIdx}
         className={cn(
           "rounded px-0.5",
-          globalIdx === currentMatch ? "bg-yellow-300 ring-1 ring-yellow-500" : "bg-yellow-100",
+          globalIdx === currentMatch ? "bg-active ring-1 ring-ring" : "bg-fill-hover",
         )}
       >
         {part}
@@ -948,7 +948,7 @@ function UserBubbleImpl({
           {onDismissUnsent && (
             // v0.9.8 需求2：pending 未落盘并入的「未送达」标识——客观描述
             // 功能状态，不交代过程。
-            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-2xs font-medium text-amber-600 dark:text-amber-400">
+            <span className="rounded-full border border-l3 bg-fill px-1.5 py-px text-2xs font-medium text-(--state-warn-ink)">
               {t("sessions.unsentBadge", "未送达")}
             </span>
           )}

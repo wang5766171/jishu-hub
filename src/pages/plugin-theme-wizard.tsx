@@ -23,8 +23,8 @@ import { ON_FILL, evaluateContrast, type ContrastReport, type ContrastResult } f
 import { ThemePreview } from "@/features/theme/theme-preview";
 import { ContrastNotice } from "@/features/theme/contrast-list";
 import { AdvancedEditor, type ThemeOverrides } from "@/features/theme/advanced-editor";
+import { DEFAULT_SEED, PRESETS, backgroundLines, type BgFit } from "@/features/theme/wizard-presets";
 
-type BgFit = "cover" | "contain" | "repeat";
 type Tab = "colors" | "advanced" | "bg" | "css";
 
 interface Draft {
@@ -44,17 +44,6 @@ interface Draft {
 /** 预览子树专用的主题 id：不碰正在生效的同名主题（改一个已经在用的主题时，向导里的每一次改动 otherwise 会直接改到界面上）。 */
 const PREVIEW_ID = "jishu-theme-draft";
 
-const PRESETS: ReadonlyArray<{ key: string; seed: ThemeSeed }> = [
-  { key: "forest", seed: { mode: "dark", accent: "#22c55e", tint: 0.4 } },
-  { key: "ocean", seed: { mode: "dark", accent: "#3b82f6", tint: 0.5 } },
-  { key: "amber", seed: { mode: "dark", accent: "#d97706", tint: 0.3 } },
-  { key: "violet", seed: { mode: "dark", accent: "#a855f7", tint: 0.3 } },
-  { key: "paper", seed: { mode: "light", accent: "#92400e", tint: 0.3 } },
-  { key: "graphite", seed: { mode: "dark", accent: "#8a929b", tint: 0 } },
-];
-
-const DEFAULT_SEED: ThemeSeed = { mode: "dark", accent: "#3b82f6", tint: 0.5 };
-
 function initialDraft(): Draft {
   return {
     name: "",
@@ -67,17 +56,6 @@ function initialDraft(): Draft {
     bgOpacity: 0.3,
     customCss: "",
   };
-}
-
-/** 有背景图时叠在图上的几行：一层压暗的罩（不透明度越低罩越黑）+ 图本身。imageUrl 是完整的 `url(…)`。 */
-function backgroundLines(imageUrl: string, fit: BgFit, opacity: number): string[] {
-  const veil = 1 - opacity;
-  return [
-    `background-image: linear-gradient(rgba(0,0,0,${veil}), rgba(0,0,0,${veil})), ${imageUrl};`,
-    `background-size: ${fit};`,
-    `background-position: center;`,
-    ...(fit === "repeat" ? ["background-repeat: repeat;"] : []),
-  ];
 }
 
 /** 该由哪个变量负责的问题：不达标的记在建议改的那个变量上（「实心底上的字」记在底上）；

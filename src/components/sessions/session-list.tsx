@@ -65,7 +65,7 @@ export function SessionList({ sessions, sessionNames, selectedId, onSelect, sear
               </div>
               <div className="flex items-center gap-2 shrink-0 ml-2">
                 {result ? (
-                  <span className="text-xs text-blue-600 font-medium">
+                  <span className="text-xs text-primary-ink font-medium">
                     {result.matchCount} {t("sessions.matches")}
                   </span>
                 ) : (

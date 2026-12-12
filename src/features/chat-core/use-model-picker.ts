@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 /**
  * v0.8.0 需求3：模型选择域 hook（chat-page 三域拆分之一）。
@@ -89,7 +90,7 @@ export function useModelPicker(
     } catch (e) {
       // 没读出来：上一次读到的清单原样留着（有比没有强），只是标明这一回没读到。
       setStatus("error");
-      console.warn("Model picker refresh failed:", e);
+      devLog("ipc", "Model picker refresh failed:", e);
     }
   }, [enabled, agentId, sessionKey]);
 
@@ -132,7 +133,7 @@ export function useModelPicker(
         // 盖掉 B 的乐观值，造成 UI 与后端锁值错位）。
         setSessionModel((cur) => (cur === value ? prevSession : cur));
         if (!perSession) setActiveValue((cur) => (cur === value ? prevActive : cur));
-        console.warn(perSession ? "session_model_set failed:" : "set_active failed:", err);
+        devLog("ipc", perSession ? "session_model_set failed:" : "set_active failed:", err);
       }
     },
     [agentId, activeValue, onModelChanged, sessionKey, sessionModel],

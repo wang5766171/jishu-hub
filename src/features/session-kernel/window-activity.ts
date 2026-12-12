@@ -13,6 +13,8 @@
  * 非 React 语境同步读取）。
  */
 
+import { devLog } from "@/lib/dev-log";
+
 let visible = true;
 let focused = true;
 let attached = false;
@@ -28,7 +30,7 @@ function notifyActivityChanged(): void {
     try {
       fn();
     } catch (error) {
-      console.warn("window activity listener failed:", error);
+      devLog("ipc", "window activity listener failed:", error);
     }
   }
 }

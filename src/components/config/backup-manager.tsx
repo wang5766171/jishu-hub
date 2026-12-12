@@ -4,6 +4,7 @@ import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { useAgent } from "@/agents";
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
+import { devLog } from "@/lib/dev-log";
 import type { BackupEntry } from "@/types";
 
 interface BackupManagerProps {
@@ -27,7 +28,7 @@ export function BackupManager({ onRestored }: BackupManagerProps) {
       onRestored();
       refetch();
     } catch (err) {
-      console.error("Failed to restore backup:", err);
+      devLog("ipc", "Failed to restore backup:", err);
     } finally {
       setRestoring(null);
     }

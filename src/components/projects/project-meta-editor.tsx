@@ -110,7 +110,7 @@ export function ProjectMetaEditor({ encodedName, meta, allTags, onUpdate }: Proj
             <XCircle className="size-3" />
             {t("common.cancel")}
           </Button>
-          <Button size="sm" onClick={handleSave} className="h-6 text-xs gap-1 bg-green-600 hover:bg-green-700 text-white">
+          <Button size="sm" onClick={handleSave} className="h-6 text-xs gap-1 bg-primary hover:bg-primary/90 text-primary-foreground">
             <CheckCircle2 className="size-3" />
             {t("common.save")}
           </Button>

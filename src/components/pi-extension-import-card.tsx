@@ -102,9 +102,9 @@ export function PiExtensionImportCard() {
 
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 ">
-      <div className="w-[min(520px,92vw)] rounded-xl border border-amber-500/40 bg-[image:var(--surface-panel)] p-5 shadow-2xl">
+      <div className="w-[min(520px,92vw)] rounded-xl border border-l3 bg-[image:var(--surface-panel)] p-5 shadow-2xl">
         <div className="flex items-start gap-3">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-(--state-warn-ink)" />
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-foreground">
               {discovered.length > 1 ? i18n.t("extImport.foundMany", { count: discovered.length, defaultValue: "" }) : i18n.t("extImport.foundOne", { defaultValue: "" })}
@@ -124,8 +124,8 @@ export function PiExtensionImportCard() {
               </div>
             </div>
             {/* 未发现的潜在风险（两栏之二） */}
-            <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-2xs leading-relaxed">
-              <div className="font-medium text-amber-600">{i18n.t("extImport.risks", { defaultValue: "" })}</div>
+            <div className="mt-2 rounded-md border border-l2 bg-fill px-3 py-2 text-2xs leading-relaxed">
+              <div className="font-medium text-(--state-warn-ink)">{i18n.t("extImport.risks", { defaultValue: "" })}</div>
               {current.summary.file_ops && <div>{i18n.t("extImport.riskFileOps", { defaultValue: "" })}</div>}
               {current.summary.network && <div>{i18n.t("extImport.riskNetwork", { defaultValue: "" })}</div>}
               {current.summary.subprocess && <div>{i18n.t("extImport.riskSubprocess", { defaultValue: "" })}</div>}

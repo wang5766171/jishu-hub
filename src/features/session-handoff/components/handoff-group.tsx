@@ -83,7 +83,7 @@ export function HandoffGroupHeader({
         </span>
         {error && (
           <span
-            className="shrink-0 text-amber-600 dark:text-amber-400"
+            className="shrink-0 text-(--state-warn-ink)"
             data-handoff-group-error=""
             title={t("sessionHandoff.group.unreadableTitle")}
           >

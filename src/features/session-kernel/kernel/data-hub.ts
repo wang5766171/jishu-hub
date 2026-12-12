@@ -5,6 +5,7 @@ import type {
   Unsubscribe,
 } from "../plugins/types";
 import type { TurnSummary } from "../view-model";
+import { devLog } from "@/lib/dev-log";
 
 /**
  * 会话内核数据枢纽（v0.9.3 需求3 / P1-3，M1 事件管线先导块）。
@@ -53,7 +54,7 @@ export class SessionDataHub {
     try {
       replay();
     } catch (error) {
-      console.warn("session data hub: subscribe replay failed:", error);
+      devLog("pipeline", "session data hub: subscribe replay failed:", error);
     }
   }
 
@@ -75,7 +76,7 @@ export class SessionDataHub {
       try {
         cb(msgs);
       } catch (error) {
-        console.warn("session data hub: messages listener failed:", error);
+        devLog("pipeline", "session data hub: messages listener failed:", error);
       }
     }
   }
@@ -86,7 +87,7 @@ export class SessionDataHub {
       try {
         cb(state);
       } catch (error) {
-        console.warn("session data hub: streamState listener failed:", error);
+        devLog("pipeline", "session data hub: streamState listener failed:", error);
       }
     }
   }
@@ -97,7 +98,7 @@ export class SessionDataHub {
       try {
         cb(meta);
       } catch (error) {
-        console.warn("session data hub: sessionMeta listener failed:", error);
+        devLog("pipeline", "session data hub: sessionMeta listener failed:", error);
       }
     }
   }
@@ -108,7 +109,7 @@ export class SessionDataHub {
       try {
         cb(turns);
       } catch (error) {
-        console.warn("session data hub: turns listener failed:", error);
+        devLog("pipeline", "session data hub: turns listener failed:", error);
       }
     }
   }
@@ -121,7 +122,7 @@ export class SessionDataHub {
       try {
         cb(list);
       } catch (error) {
-        console.warn("session data hub: approvals listener failed:", error);
+        devLog("pipeline", "session data hub: approvals listener failed:", error);
       }
     }
   }

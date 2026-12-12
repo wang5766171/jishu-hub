@@ -79,7 +79,7 @@ export function useInvoke<T>(command: string, args?: Record<string, unknown>, re
     const keyChanged = lastKeyRef.current !== refreshKey;
     lastKeyRef.current = refreshKey;
     fetch(keyChanged).catch((err) => {
-      if (import.meta.env.DEV) console.warn("[useInvoke] fetch failed:", err);
+      devLog("ipc", "[useInvoke] fetch failed:", err);
     });
   }, [fetch, refreshKey]);
 
@@ -122,7 +122,7 @@ function timedInvoke<T>(command: string, args?: Record<string, unknown>): Promis
   if (import.meta.env.DEV) {
     const t = performance.now();
     return invoke<T>(command, args).finally(() => {
-      console.info(`[ipc] ${command}: ${(performance.now() - t).toFixed(0)}ms`);
+      devLog("ipc", `[ipc] ${command}: ${(performance.now() - t).toFixed(0)}ms`);
     });
   }
   return invoke<T>(command, args);

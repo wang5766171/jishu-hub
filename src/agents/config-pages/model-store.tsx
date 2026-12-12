@@ -1,6 +1,7 @@
 import { useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { useAgent } from "@/agents";
 import { ModelManager } from "@/components/config/model-manager";
 import { TemplateManager } from "@/components/config/template-manager";
@@ -66,7 +67,7 @@ export function ModelStoreConfigPage({
       await invokeCommand("export_config_dialog", { agentId });
     } catch (err) {
       if (!String(err).includes("USER_CANCELLED")) {
-        console.error("Export failed:", err);
+        devLog("ipc", "Export failed:", err);
       }
     }
   };
@@ -77,7 +78,7 @@ export function ModelStoreConfigPage({
       refetchAgentConfig();
     } catch (err) {
       if (!String(err).includes("USER_CANCELLED")) {
-        console.error("Import failed:", err);
+        devLog("ipc", "Import failed:", err);
       }
     }
   };

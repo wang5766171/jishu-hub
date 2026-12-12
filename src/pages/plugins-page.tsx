@@ -481,7 +481,7 @@ export function PluginsPage({
         >
           {tr("market.tabMarket", "插件市场")}
           {view !== "market" && marketDot && (
-            <span aria-label={tr("market.updatedDot", "目录有更新")} className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-red-500 align-middle" />
+            <span aria-label={tr("market.updatedDot", "目录有更新")} className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-(--state-err) align-middle" />
           )}
         </button>
       </div>

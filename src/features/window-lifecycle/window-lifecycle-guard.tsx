@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { userFacingError } from "@/lib/user-facing-error";
+import { devLog } from "@/lib/dev-log";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cancelQuit, confirmQuit, resolveCloseRequest, type QuitConfirmRequest } from "./api";
@@ -94,7 +95,7 @@ export function WindowLifecycleGuard() {
     try {
       await cancelQuit(token);
     } catch (err) {
-      console.error("Failed to cancel quit:", err);
+      devLog("ipc", "Failed to cancel quit:", err);
     }
   };
 

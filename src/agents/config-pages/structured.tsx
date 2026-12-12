@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import {
   ConfigModelsZone,
   ConfigBehaviorZone,
@@ -71,7 +72,7 @@ export function StructuredConfigPage({
       setDraft(next);
       void invokeCommand("save_config", { agentId, config: next })
         .then(() => refetch())
-        .catch((err) => console.error("Failed to save config:", err));
+        .catch((err) => devLog("ipc", "Failed to save config:", err));
     },
     [agentId, refetch],
   );
@@ -87,7 +88,7 @@ export function StructuredConfigPage({
       await invokeCommand("save_config", { agentId, config: draft });
       refetch();
     } catch (err) {
-      console.error("Failed to save config:", err);
+      devLog("ipc", "Failed to save config:", err);
     } finally {
       setSaving(false);
     }
@@ -101,7 +102,7 @@ export function StructuredConfigPage({
       await invokeCommand("export_config_dialog", { agentId });
     } catch (err) {
       if (!String(err).includes("USER_CANCELLED")) {
-        console.error("Export failed:", err);
+        devLog("ipc", "Export failed:", err);
       }
     }
   };
@@ -112,7 +113,7 @@ export function StructuredConfigPage({
       refetch();
     } catch (err) {
       if (!String(err).includes("USER_CANCELLED")) {
-        console.error("Import failed:", err);
+        devLog("ipc", "Import failed:", err);
       }
     }
   };

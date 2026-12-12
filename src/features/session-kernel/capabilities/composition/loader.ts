@@ -60,14 +60,14 @@ async function onHybridLoadFailed(
   name: string,
   message: string,
 ): Promise<void> {
-  console.warn(`[composition] 混合插件 ${id} 装载失败:`, message);
+  devLog("capability", `[composition] 混合插件 ${id} 装载失败:`, message);
   reportHybridLoadError(id, name, message);
   // 首次失败 → 自动回滚开关（后续 reload 因已 disable 不再重复触发）。
   if (!autoDisabled.has(id)) {
     autoDisabled.add(id);
     try {
       await invokeCommand("plugin_set_enabled", { pluginId: id, enabled: false });
-      console.info(`[composition] 混合插件 ${id} 装载失败，已自动回滚为停用`);
+      devLog("capability", `[composition] 混合插件 ${id} 装载失败，已自动回滚为停用`);
     } catch {
       // 回滚失败不阻塞（下次 reload 还会重试）
     }
@@ -153,7 +153,6 @@ export async function reloadComposed(): Promise<void> {
           descriptors.push(buildComposedDescriptor(manifest));
         }
       } catch (err) {
-        console.warn(`[composition] 跳过无效组合清单 ${item.id}:`, err);
         // 第三轮评审修复（观测缺口）：跳过原因进 devLog capability——
         // 「插件为什么没装上」在 DevLogCenter 可查（修前只有计数没有归因，
         // 靠盘上对账才能解释 skipped=1）。
@@ -174,14 +173,14 @@ export async function reloadComposed(): Promise<void> {
       devLog("capability", `composed manifests loaded: ${descriptors.length} plugins (${hybridCount} hybrid, ${skipped} skipped)`,
         { total: items?.length ?? 0, loaded: descriptors.length, hybrid: hybridCount, skipped }); }
   } catch (err) {
-    console.warn("[composition] composed_plugin_manifests failed:", err);
+    devLog("capability", "[composition] composed_plugin_manifests failed:", err);
   }
 }
 
 // 崩溃隔离（需求25 P1）：混合组件渲染异常 → 自动停用该插件 + 热重建，
 // 其余插件与会话界面不受影响。
 setHybridErrorHandler((pluginId, error) => {
-  console.warn(`[hybrid] 插件 ${pluginId} 渲染崩溃，已自动停用:`, error);
+  devLog("capability", `[hybrid] 插件 ${pluginId} 渲染崩溃，已自动停用:`, error);
   void invokeCommand("plugin_set_enabled", { pluginId, enabled: false })
     .then(() => reloadComposed())
     .catch(() => undefined);

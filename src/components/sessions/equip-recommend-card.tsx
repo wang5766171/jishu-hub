@@ -261,11 +261,11 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                   <span className="mt-0.5 block text-2xs text-muted-foreground">{t("equip.installSkipped", "未安装")}</span>
                 )}
                 {st?.state === "confirm" && (
-                  <span className="mt-0.5 block text-2xs text-amber-600">{t("equip.installConfirm", "需确认")}</span>
+                  <span className="mt-0.5 block text-2xs text-(--state-warn-ink)">{t("equip.installConfirm", "需确认")}</span>
                 )}
               </span>
               {st?.state === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
-              {st?.state === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600" />}
+              {st?.state === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-(--state-warn-ink)" />}
               {st?.state === "ok" && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />}
               {st?.state === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-(--state-err-ink)" />}
               {st?.state === "skipped" && <Minus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}

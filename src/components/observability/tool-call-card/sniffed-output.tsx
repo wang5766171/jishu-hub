@@ -53,7 +53,7 @@ export const SniffedOutput = memo(function SniffedOutput({ output }: { output: s
     case "svg": {
       const url = `data:image/svg+xml;utf8,${encodeURIComponent(output)}`;
       return (
-        <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 bg-white p-2">
+        <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 bg-card p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={url} alt={i18n.t("tools.svgOutput", { defaultValue: "SVG" })} className="max-h-60 max-w-full" />
         </div>
@@ -74,7 +74,7 @@ export const SniffedOutput = memo(function SniffedOutput({ output }: { output: s
           title={i18n.t("tools.htmlOutput", { defaultValue: "HTML" })}
           srcDoc={output}
           sandbox=""
-          className="h-56 w-full rounded-md border border-l2 bg-white"
+          className="h-56 w-full rounded-md border border-l2 bg-card"
         />
       );
     case "table-json": {

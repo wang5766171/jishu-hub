@@ -239,8 +239,8 @@ export const ToolCallCard = memo(function ToolCallCard({ call }: { call: ToolCal
         )}
         {diff && (
           <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[0.9em] font-semibold">
-            <span className="text-green-600">+{diff.added}</span>
-            <span className="text-red-600">-{diff.removed}</span>
+            <span className="text-[var(--diff-added-fg)]">+{diff.added}</span>
+            <span className="text-[var(--diff-removed-fg)]">-{diff.removed}</span>
           </span>
         )}
         {isFile && (

@@ -417,7 +417,7 @@ export function ChatSidebar(props: ChatSidebarProps) {
                     )}
                     {canDeleteSession && (
                       <ContextMenuItem onClick={() => void handleDeleteSession(session.id)}>
-                        <Trash2 className="h-3.5 w-3.5 mr-2 text-red-400" />
+                        <Trash2 className="h-3.5 w-3.5 mr-2 text-(--state-err-ink)" />
                         {t("sessions.delete")}
                       </ContextMenuItem>
                     )}

@@ -11,6 +11,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 /** 跨端冻结契约（snake_case，与 piindex.rs 逐字段一致——锚定见
  *  cross-boundary-contract.test.ts；2026-11-14 需求3 已装统一页消费）。 */
@@ -107,13 +108,13 @@ export function startExtensionUpdateAll(): void {
             set({ failedNames: [...state.failedNames, ...rep.failed.map((f) => f.name)] });
           }
         } catch (e) {
-          console.warn("[market-updates] 扩展更新失败:", u.package, e);
+          devLog("plugin", "[market-updates] 扩展更新失败:", [u.package, e]);
           set({ failedNames: [...state.failedNames, u.package] });
         }
         set({ extensionDone: state.extensionDone + 1 });
       }
     } catch (e) {
-      console.warn("[market-updates] 扩展批量检查失败:", e);
+      devLog("plugin", "[market-updates] 扩展批量检查失败:", e);
     } finally {
       set({ extensionRunning: false });
     }
@@ -141,13 +142,13 @@ export function startSkillUpdateAll(): void {
             set({ failedNames: [...state.failedNames, ...rep.failed.map((f) => f.name)] });
           }
         } catch (e) {
-          console.warn("[market-updates] 技能更新失败:", u.slug, e);
+          devLog("plugin", "[market-updates] 技能更新失败:", [u.slug, e]);
           set({ failedNames: [...state.failedNames, u.slug] });
         }
         set({ skillDone: state.skillDone + 1 });
       }
     } catch (e) {
-      console.warn("[market-updates] 技能批量检查失败:", e);
+      devLog("plugin", "[market-updates] 技能批量检查失败:", e);
     } finally {
       set({ skillRunning: false });
     }

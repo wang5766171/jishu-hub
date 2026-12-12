@@ -99,9 +99,9 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
 
   it("灯色 class：running 蓝 / done 绿 / failed 红 / waiting 是「等你处理」的令牌（不再写死色板的黄）", () => {
     const cases: [TabLight, string][] = [
-      ["running", "bg-blue-500"],
-      ["done", "bg-emerald-500"],
-      ["failed", "bg-red-500"],
+      ["running", "bg-[var(--tool-running)]"],
+      ["done", "bg-(--state-ok)"],
+      ["failed", "bg-(--state-err)"],
       // v0.10.1 需求1 C-8：那个项目的会话里有事等用户回答 = 黄点；颜色读 --attention-waiting（评审 ⑪）
       ["waiting", "bg-(--attention-waiting)"],
     ];
@@ -210,7 +210,7 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
     expect(runningTab?.className).toContain("hover:bg-hover");
     // 灯语义不变：进行中的蓝点还在（呼吸）
     const dot = runningTab?.querySelector("span.rounded-full");
-    expect(dot?.className).toContain("bg-blue-500");
+    expect(dot?.className).toContain("bg-[var(--tool-running)]");
     expect(dot?.className).toContain("animate-pulse");
     // 当前标签的「抬起的卡」不变，且是标签条里唯一带底色的标签（悬停底不算——那是 hover 态的类）
     const currentTab = screen.getByText("jishu-hub").closest("div[class*='rounded-t-md']");
@@ -463,18 +463,18 @@ describe("v0.10.1 需求1 B2-5：标签栏最小可读宽度与横向滚动", ()
     scrollStrip();
     // 视野 0~400：左外头没有标签；右外头有 third（进行中）和 fourth（完成）→ 点「进行中」
     expect(document.querySelector('[data-tab-edge-light="left"]')).toBeNull();
-    expect(edgeLightClass("right")).toContain("bg-blue-500");
+    expect(edgeLightClass("right")).toContain("bg-[var(--tool-running)]");
 
     strip().scrollLeft = 430;
     scrollStrip();
     // 视野 430~830：左外头有 other-work（失败）；third 露着（它的灯不点）；右外头 fourth（完成）
-    expect(edgeLightClass("left")).toContain("bg-red-500");
-    expect(edgeLightClass("right")).toContain("bg-emerald-500");
+    expect(edgeLightClass("left")).toContain("bg-(--state-err)");
+    expect(edgeLightClass("right")).toContain("bg-(--state-ok)");
 
     strip().scrollLeft = 750;
     scrollStrip();
     // 视野 750~1150：左外头 other-work（失败）、third（进行中）→ 点「失败」；fourth 露着 → 右边不点
-    expect(edgeLightClass("left")).toContain("bg-red-500");
+    expect(edgeLightClass("left")).toContain("bg-(--state-err)");
     expect(document.querySelector('[data-tab-edge-light="right"]')).toBeNull();
   });
 });

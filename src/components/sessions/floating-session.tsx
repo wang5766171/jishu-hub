@@ -151,7 +151,7 @@ export function FloatingSessionView() {
         <span className="text-xs font-medium truncate flex-1" title={sessionName}>{sessionName}</span>
         {/* 需求2（v0.9.4）：dev 下悬浮窗标题栏同步展示徽标（与主窗同款）。 */}
         {import.meta.env.DEV && (
-          <span className="shrink-0 rounded bg-amber-500 px-1 py-px text-2xs font-bold tracking-widest text-black">
+          <span className="shrink-0 rounded border border-l2 bg-fill px-1 py-px text-2xs font-bold tracking-widest text-(--state-warn-ink)">
             DEV
           </span>
         )}
@@ -218,8 +218,8 @@ export function FloatingSessionView() {
         )}
         {status === "complete" && (
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-            <span className="text-xs font-medium text-green-600 dark:text-green-400">
+            <CheckCircle2 className="h-4 w-4 text-(--state-ok-ink) shrink-0" />
+            <span className="text-xs font-medium text-(--state-ok-ink)">
               {t("sessions.floatingComplete", "任务已完成")}
             </span>
           </div>
@@ -236,7 +236,7 @@ function StatusIndicator({ status }: { status: "idle" | "running" | "complete" }
         "h-2 w-2 rounded-full shrink-0",
         status === "idle" && "bg-muted-foreground/40",
         status === "running" && "animate-pulse",
-        status === "complete" && "bg-green-500",
+        status === "complete" && "bg-(--state-ok)",
       )}
       style={status === "running" ? { backgroundColor: "var(--floating-indicator, var(--color-primary))" } : undefined}
     />

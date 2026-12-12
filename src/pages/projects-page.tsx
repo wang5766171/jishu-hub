@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Plus, FolderOpen, Settings2, RotateCw, Search, ChevronDown, ChevronUp } from "lucide-react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { ProjectCard } from "@/components/projects/project-card";
 import { ProjectDetail } from "@/components/projects/project-detail";
 import { MergeDialog } from "@/components/projects/merge-dialog";
@@ -46,7 +47,7 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
       await refetchProjects();
       refetchHidden();
     } catch (err) {
-      console.error("Failed to unhide project:", err);
+      devLog("ipc", "Failed to unhide project:", err);
       void alertDialog({ title: t("projects.unhideFailed"), description: String(err) });
     }
   };

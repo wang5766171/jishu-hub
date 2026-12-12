@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import i18n from "@/i18n";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { openManagePage } from "@/lib/app-nav";
+import { devLog } from "@/lib/dev-log";
 
 interface WidgetMenuTarget {
   id: string;
@@ -59,7 +60,7 @@ export function useWidgetContextMenu(): WidgetContextMenu {
     try {
       await invokeCommand("plugin_set_enabled", { pluginId: target.id, enabled: false });
     } catch (err) {
-      console.warn("[widget-menu] 停用失败:", err);
+      devLog("panel", "[widget-menu] 停用失败:", err);
     }
   }, [menu, close]);
 

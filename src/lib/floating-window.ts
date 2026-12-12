@@ -1,5 +1,6 @@
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { devLog } from "@/lib/dev-log";
 
 const floatingWindows = new Map<string, WebviewWindow>();
 const FLOAT_WIDTH = 320;
@@ -88,7 +89,7 @@ export async function openFloatingSession(
 export function closeFloatingSession(sessionId: string) {
   const win = floatingWindows.get(sessionId);
   if (win) {
-    win.close().catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
+    win.close().catch((e) => { devLog("ipc", "IPC failed:", e); });
     floatingWindows.delete(sessionId);
   }
 }

@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 export interface UseSessionThinkingLevelOptions {
   agentId: string | null;
@@ -93,7 +94,7 @@ export function useSessionThinkingLevel({
       try {
         await invoke("set_agent_thinking_level", { agentId, sessionId: realSessionId(getSelectedSession()), level });
       } catch (err) {
-        console.error("Failed to set thinking level:", err);
+        devLog("ipc", "Failed to set thinking level:", err);
       }
     },
     [agentId, getSelectedSession, invoke],

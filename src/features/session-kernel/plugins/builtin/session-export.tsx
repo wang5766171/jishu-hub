@@ -3,6 +3,7 @@ import i18next from "i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
+import { devLog } from "@/lib/dev-log";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
 import { composeSessionMarkdown } from "../../capabilities/sources/export-engine";
 
@@ -44,7 +45,7 @@ export const sessionExportPlugin: SessionPluginDescriptor = {
       labelFallback: "导出会话",
       icon: FileDown,
       onClick: (ctx) => {
-        void exportSession(ctx).catch((error) => console.warn("export session failed:", error));
+        void exportSession(ctx).catch((error) => devLog("ipc", "export session failed:", error));
       },
     },
   ],

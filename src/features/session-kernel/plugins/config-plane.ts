@@ -12,6 +12,7 @@
  */
 import { useMemo, useSyncExternalStore } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 // ── 类型系统（扁平值形状，section 仅表单分组）──
 
@@ -131,7 +132,7 @@ function startLoad(): Promise<AllPluginConfigs> {
   const p: Promise<AllPluginConfigs> = invokeCommand<AllPluginConfigs>("plugin_config_get_all")
     .then((result) => ({ data: (result ?? {}) as AllPluginConfigs, error: null as string | null }))
     .catch((err) => {
-      console.warn("plugin_config_get_all failed, using defaults:", err);
+      devLog("plugin", "plugin_config_get_all failed, using defaults:", err);
       return { data: {} as AllPluginConfigs, error: plainError(err) };
     })
     .then(({ data, error }) => {

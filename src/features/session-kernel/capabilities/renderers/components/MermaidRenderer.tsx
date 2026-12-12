@@ -298,9 +298,9 @@ function MermaidDiagram({ payload, options, actions }: RendererComponentProps<So
 
   if (errorMsg !== null) {
     return (
-      <div className="my-2 overflow-hidden rounded-lg border border-red-500/40">
+      <div className="my-2 overflow-hidden rounded-lg border border-l3">
         <div ref={renderHostRef} aria-hidden className="pointer-events-none absolute -left-[9999px] top-0 invisible" />
-        <div className="flex items-start gap-1.5 border-b border-red-500/30 bg-red-500/10 px-2 py-1.5 text-2xs text-red-600 dark:text-red-300">
+        <div className="flex items-start gap-1.5 border-b border-l2 bg-fill px-2 py-1.5 text-2xs text-(--state-err-ink)">
           <div className="min-w-0">
             <div className="font-medium">{t("sessionPlugins.mermaidRender.syntaxError", "Mermaid 语法错误")}</div>
             <div className="break-all opacity-80">{errorMsg}</div>
@@ -360,7 +360,7 @@ function MermaidDiagram({ payload, options, actions }: RendererComponentProps<So
         </div>
       )}
       {exportError ? (
-        <div className="border-t border-red-500/30 bg-red-500/10 px-2 py-1 text-2xs text-red-600 dark:text-red-300">
+        <div className="border-t border-l2 bg-fill px-2 py-1 text-2xs text-(--state-err-ink)">
           {t("sessionPlugins.mermaidRender.exportFailed", "导出失败")}：{exportError}
         </div>
       ) : null}

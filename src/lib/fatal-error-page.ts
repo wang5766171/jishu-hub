@@ -94,8 +94,8 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
     "padding: var(--fatal-pad, 48px 24px 32px)",
     "text-align: center",
     `font: 13px/1.6 ${FONT}`,
-    "color: var(--color-foreground, #171717)",
-    "background: var(--color-background, #fafafa)",
+    "color: var(--color-foreground)",
+    "background: var(--color-background)",
   ].join("; ");
 
   // 窗口标题栏随界面一起没了——留一条能拖的区域，窗口还挪得动
@@ -117,7 +117,7 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
     p.setAttribute("data-error-part", part);
     p.textContent = text;
     p.style.cssText =
-      "max-width: 520px; margin: 0; font-size: var(--fatal-text-size, inherit); color: var(--color-muted-foreground, #737373)";
+      "max-width: 520px; margin: 0; font-size: var(--fatal-text-size, inherit); color: var(--color-muted-foreground)";
     return p;
   };
 
@@ -130,10 +130,10 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
     "order: var(--fatal-action-order, 0)",
     "margin-top: var(--fatal-action-gap, 4px)",
     "padding: var(--fatal-action-pad, 6px 18px)",
-    "border: 1px solid var(--color-primary, #171717)",
+    "border: 1px solid var(--color-primary)",
     "border-radius: 8px",
-    "background: var(--color-primary, #171717)",
-    "color: var(--color-primary-foreground, #fafafa)",
+    "background: var(--color-primary)",
+    "color: var(--color-primary-foreground)",
     `font: 600 13px/1.4 ${FONT}`,
     "cursor: pointer",
   ].join("; ");
@@ -144,7 +144,7 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
   details.style.cssText = "max-width: 560px; width: 100%; margin-top: 8px; text-align: left; font-size: 12px";
   const summary = doc.createElement("summary");
   summary.textContent = i18n.t("errorBoundary.fatalDetails");
-  summary.style.cssText = "cursor: pointer; user-select: none; color: var(--color-muted-foreground, #737373)";
+  summary.style.cssText = "cursor: pointer; user-select: none; color: var(--color-muted-foreground)";
   const pre = doc.createElement("pre");
   pre.setAttribute("data-error-details-text", "");
   const lines = [detail.message];
@@ -154,7 +154,7 @@ export function renderFatalErrorPage(doc: Document, detail: FatalErrorDetail, re
   pre.style.cssText = [
     "margin: 8px 0 0",
     "padding: 10px 12px",
-    "border: 1px solid var(--color-border, #d4d4d4)",
+    "border: 1px solid var(--color-border)",
     "border-radius: 8px",
     "white-space: pre-wrap",
     "word-break: break-all",

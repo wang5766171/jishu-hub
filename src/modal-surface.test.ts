@@ -33,8 +33,8 @@ const isPanel = (line: string) => /\bshadow-(?:2xl|xl|lg)\b/.test(line) && /\bro
  *  文件（相对 src/）→ 认出那一行的片段。 */
 const CONTENT_SITES: Array<{ file: string; anchor: string }> = [
   { file: "components/ui/dialog.tsx", anchor: "fixed top-[50%] left-[50%] z-50 grid" },
-  { file: "components/hybrid-install-confirmation.tsx", anchor: "shrink-0 rounded-xl border border-red-500/60" },
-  { file: "components/hybrid-install-confirmation.tsx", anchor: "shrink-0 rounded-xl border border-amber-500/40" },
+  { file: "components/hybrid-install-confirmation.tsx", anchor: "shrink-0 rounded-xl border border-l4" },
+  { file: "components/hybrid-install-confirmation.tsx", anchor: "shrink-0 rounded-xl border border-l3" },
 ];
 
 /** 故意不要这层底的：文件（相对 src/）→ 登记的写法（整条 className 须原样出现）和理由。 */

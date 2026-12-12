@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { type ExtGuiDep, type ExtGuiEntry, type PiindexMeta, type PluginListResult } from "./model";
 import { fetchInstalledExtensionSources, fetchInstalledSkillLedger, packageKeyOf } from "@/features/equipment/installed";
 
@@ -79,7 +80,7 @@ export function usePluginCenterData() {
     try {
       setResult(await invokeCommand<PluginListResult>("plugin_list"));
     } catch (err) {
-      console.error("Failed to list plugins:", err);
+      devLog("plugin", "Failed to list plugins:", err);
       setListUnreadable(true);
     } finally {
       setLoading(false);

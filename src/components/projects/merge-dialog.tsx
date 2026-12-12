@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 interface MergeDialogProps {
   open: boolean;
@@ -33,7 +34,7 @@ export function MergeDialog({ open, onOpenChange, selectedProjects, projectNames
       onMergeComplete();
       onOpenChange(false);
     } catch (e) {
-      console.error(e);
+      devLog("ipc", "Failed to merge projects:", e);
     } finally {
       setLoading(false);
     }

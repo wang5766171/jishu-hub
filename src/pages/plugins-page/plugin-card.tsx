@@ -15,6 +15,7 @@ import type { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { Download, Info, LayoutDashboard, Lightbulb, Loader2, Pencil, RefreshCw, Settings2, Trash2 } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 // v0.10.1 需求5 F2：官方件的「怎么用」点了再打开装后引导卡（与其他入口同一个出口）。
 import { showInstallGuide } from "@/features/equipment/guide-card";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
@@ -145,7 +146,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
             {/* 需求14 M4（G8 状态统一）：待确认安装一等徽标（红色角标引导——
                 卡片直达确认动作，不必等 app 级模态轮询弹出）。 */}
             {pendingIds.has(plugin.id) && (
-              <Badge variant="outline" className="border-amber-500/50 px-1 py-0 text-2xs text-amber-600">
+              <Badge variant="outline" className="border-l3 px-1 py-0 text-2xs text-(--state-warn-ink)">
                 {tr("plugins.pendingBadge", "待确认")}
               </Badge>
             )}
@@ -202,7 +203,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
                 <span
                   className={cn(
                     "inline-block size-1.5 rounded-full",
-                    mcpHealth[plugin.id].status === "connected" ? "bg-emerald-500" : "bg-amber-500",
+                    mcpHealth[plugin.id].status === "connected" ? "bg-(--state-ok)" : "bg-(--state-warn)",
                   )}
                 />
                 {mcpHealth[plugin.id].status === "connected"
@@ -217,7 +218,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
               const stopped = deps.filter((d) => d.state === "disabled" || d.state === "missing");
               if (stopped.length === 0) return null;
               return (
-                <Badge variant="outline" className="border-amber-500/50 px-1 py-0 text-2xs text-amber-600">
+                <Badge variant="outline" className="border-l3 px-1 py-0 text-2xs text-(--state-warn-ink)">
                   {!plugin.enabled
                     ? tr("market.cascadeDisabledTag", "因数据来源停用而停用")
                     : tr("market.manualOverrideWarn", "数据来源已停用（当前为手动启用）")}
@@ -240,7 +241,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
                     type="button"
                     className={cn(
                       "max-w-[130px] truncate underline decoration-dotted underline-offset-2 hover:text-foreground",
-                      (d.state === "disabled" || d.state === "missing") && "text-amber-600",
+                      (d.state === "disabled" || d.state === "missing") && "text-(--state-warn-ink)",
                     )}
                     title={d.pkg_key}
                     onClick={() => {
@@ -376,7 +377,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
                             mergeSkillUpdate(status);
                             await refresh();
                           } catch (e) {
-                            console.warn("skillhub_update failed:", e);
+                            devLog("plugin", "skillhub_update failed:", e);
                             void alertDialog({ title: tr("plugins.actionFailed", "操作失败"), description: String(e) });
                           } finally {
                             // 第三轮评审修复：compare-and-clear——单值 busy 被
@@ -406,7 +407,7 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
                           });
                           mergeSkillUpdate(status);
                         } catch (e) {
-                          console.warn("skillhub_check_update failed:", e);
+                          devLog("plugin", "skillhub_check_update failed:", e);
                           void alertDialog({ title: tr("plugins.actionFailed", "操作失败"), description: String(e) });
                         } finally {
                           setUpdateBusy((prev) => (prev === plugin.id ? null : prev));

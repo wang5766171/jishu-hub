@@ -7,6 +7,7 @@
  */
 import { useEffect } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 export function usePluginToolInvokeBridge(): void {
   useEffect(() => {
@@ -51,7 +52,8 @@ export function usePluginToolInvokeBridge(): void {
                       { kind: "aggregate", data: [] } as never,
                       { sessionId: null, pluginId },
                     );
-                    console.info(
+                    devLog(
+                      "plugin",
                       `[agent-tool] ${tool}（插件 ${item.manifest.plugin?.name ?? pluginId}）已执行`,
                     );
                     return;
@@ -61,10 +63,10 @@ export function usePluginToolInvokeBridge(): void {
                 const { runPluginQuickAction } = await import("@/lib/plugin-quick-run");
                 const fired = await runPluginQuickAction(pluginId, null);
                 if (!fired) {
-                  console.warn(`[agent-tool] ${tool}：插件 ${pluginId} 无可执行动作`);
+                  devLog("plugin", `[agent-tool] ${tool}：插件 ${pluginId} 无可执行动作`);
                 }
               } catch (err) {
-                console.warn(`[agent-tool] ${tool} 执行失败:`, err);
+                devLog("plugin", `[agent-tool] ${tool} 执行失败:`, err);
               }
             })();
           },

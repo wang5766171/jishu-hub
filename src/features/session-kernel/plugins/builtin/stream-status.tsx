@@ -51,7 +51,7 @@ function StreamStatusIndicator({ ctx }: { ctx: SessionKernelContext }) {
         <span className="h-2 w-2 animate-pulse rounded-full bg-primary/80" />
       )}
       {state.retry && (
-        <span className="h-2 w-2 rounded-full bg-amber-500/90" />
+        <span className="h-2 w-2 rounded-full bg-(--state-warn)" />
       )}
       {state.error && (
         <span className="h-2 w-2 rounded-full bg-destructive/90" />

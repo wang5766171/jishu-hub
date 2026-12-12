@@ -1,4 +1,5 @@
 import type { SessionSignal } from "./plugins/types";
+import { devLog } from "@/lib/dev-log";
 
 /**
  * 会话内核信号总线（v0.9.2 需求1 M4：event-hook 挂载点的数据面）。
@@ -14,7 +15,7 @@ export function emitSessionSignal(signal: SessionSignal): void {
     try {
       listener(signal);
     } catch (error) {
-      console.warn("session signal listener failed:", error);
+      devLog("pipeline", "session signal listener failed:", error);
     }
   }
 }

@@ -760,7 +760,7 @@ export function ProviderForm({
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-7 px-2 text-red-400"
+                        className="h-7 px-2 text-(--state-err-ink)"
                         title={t("common.delete")}
                         aria-label={t("common.delete")}
                         onClick={() => removeHeader(i)}

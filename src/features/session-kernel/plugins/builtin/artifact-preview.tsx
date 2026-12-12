@@ -55,7 +55,7 @@ export function ArtifactPreviewBody({ file, reloadKey, isUrl, loaded, loading, e
           title={t("sessionPlugins.artifacts.panelTitle", "产物中心")}
           sandbox="allow-scripts allow-forms allow-popups allow-same-origin allow-modals allow-downloads"
           src={file}
-          className="min-h-0 w-full flex-1 border-0 bg-white"
+          className="min-h-0 w-full flex-1 border-0 bg-card"
         />
       ) : error && !loaded ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
@@ -73,7 +73,7 @@ export function ArtifactPreviewBody({ file, reloadKey, isUrl, loaded, loading, e
           title={t("sessionPlugins.artifacts.panelTitle", "产物中心")}
           sandbox="allow-scripts allow-forms allow-popups"
           srcDoc={loaded.content}
-          className="min-h-0 w-full flex-1 border-0 bg-white"
+          className="min-h-0 w-full flex-1 border-0 bg-card"
         />
       ) : loaded?.kind === "image" && loaded.dataUrl ? (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/20 p-3">
@@ -106,7 +106,7 @@ export function ArtifactPreviewBody({ file, reloadKey, isUrl, loaded, loading, e
         </div>
       )}
       {error && loaded ? (
-        <div className="shrink-0 border-t border-amber-500/30 bg-amber-500/10 px-3 py-1 text-2xs text-amber-600 dark:text-amber-400">
+        <div className="shrink-0 border-t border-l2 bg-fill px-3 py-1 text-2xs text-(--state-warn-ink)">
           {error}
         </div>
       ) : null}

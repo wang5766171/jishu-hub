@@ -23,17 +23,17 @@ import {
  */
 
 const CATEGORY_COLOR: Record<DevLogCategory, string> = {
-  pipeline: "text-sky-600 dark:text-sky-400",
-  store: "text-emerald-600 dark:text-emerald-400",
-  steer: "text-amber-600 dark:text-amber-500",
-  ipc: "text-violet-600 dark:text-violet-400",
-  session: "text-rose-600 dark:text-rose-400",
-  approval: "text-cyan-600 dark:text-cyan-400",
+  pipeline: "text-primary-ink",
+  store: "text-primary-ink",
+  steer: "text-primary-ink",
+  ipc: "text-primary-ink",
+  session: "text-primary-ink",
+  approval: "text-primary-ink",
   // 原先误写成文案「能力发现」——它是类名表，这一类的字一直没有颜色。
-  capability: "text-pink-600 dark:text-pink-400",
-  plugin: "text-fuchsia-600 dark:text-fuchsia-400",
-  runtime: "text-orange-600 dark:text-orange-400",
-  panel: "text-teal-600 dark:text-teal-400",
+  capability: "text-primary-ink",
+  plugin: "text-primary-ink",
+  runtime: "text-primary-ink",
+  panel: "text-primary-ink",
 };
 const CATEGORIES = Object.keys(CATEGORY_COLOR) as DevLogCategory[];
 

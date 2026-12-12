@@ -25,11 +25,11 @@ export function renderPendingInstalls(deps: PendingInstallsDeps) {
       {/* 需求14 M4（R7）：待确认安装页内一等分区——红色角标引导，动作直达
           （与 app 级确认模态共存：模态轮询兜底跨页发现，本区管「在这里看清」）。 */}
       {pendingInstalls.length > 0 && (
-        <div className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3">
-          <div className="flex items-center gap-2 text-sm font-medium text-amber-600">
+        <div className="rounded-md border border-l3 bg-fill p-3">
+          <div className="flex items-center gap-2 text-sm font-medium text-(--state-warn-ink)">
             <ShieldAlert className="h-4 w-4" />
             {tr("plugins.pendingSectionTitle", "待确认安装")}
-            <Badge variant="outline" className="border-amber-500/50 px-1.5 py-0 text-2xs text-amber-600">
+            <Badge variant="outline" className="border-l3 px-1.5 py-0 text-2xs text-(--state-warn-ink)">
               {pendingInstalls.length}
             </Badge>
           </div>
@@ -43,7 +43,7 @@ export function renderPendingInstalls(deps: PendingInstallsDeps) {
                     ? `${(p.assets ?? []).length} ${tr("plugins.pendingAssetUnit", "个文件")}`
                     : tr("plugins.pendingNoAssets", "纯清单")}
                 </span>
-                {p.takeover ? <span className="text-amber-600">{p.takeover}</span> : null}
+                {p.takeover ? <span className="text-(--state-warn-ink)">{p.takeover}</span> : null}
                 <span className="flex-1" />
                 <Button
                   size="sm"

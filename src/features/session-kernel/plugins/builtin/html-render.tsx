@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { Code2, ExternalLink, Eye, Maximize2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { devLog } from "@/lib/dev-log";
 
 /**
  * HTML 实时渲染插件（v0.9.2 需求1 M4；v0.9.3 测试期四轮增强）。
@@ -125,7 +126,7 @@ function HtmlZoomOverlay({ code, onClose }: { code: string; onClose: () => void 
 
   const openExternal = useCallback(() => {
     invoke("open_html_external", { html: code }).catch((error) =>
-      console.warn("open html externally failed:", error),
+      devLog("ipc", "open html externally failed:", error),
     );
   }, [code]);
 
@@ -184,7 +185,7 @@ function HtmlZoomOverlay({ code, onClose }: { code: string; onClose: () => void 
                  超出 → 封顶视口高、iframe 内出滚动条。CSS min() 原生响应窗口
                  缩放，无需 JS resize 监听。 */
               style={{ height: `min(${height}px, calc(100vh - 102px))` }}
-              className="w-full border-0 bg-white"
+              className="w-full border-0 bg-card"
             />
           </div>
         </div>
@@ -203,7 +204,7 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
 
   const openExternal = useCallback(() => {
     invoke("open_html_external", { html: code }).catch((error) =>
-      console.warn("open html externally failed:", error),
+      devLog("ipc", "open html externally failed:", error),
     );
   }, [code]);
 
@@ -255,7 +256,7 @@ export function HtmlPreviewCard({ code }: { code: string; language?: string }) {
           sandbox="allow-scripts"
           srcDoc={srcDoc}
           style={{ height }}
-          className="w-full border-0 bg-white"
+          className="w-full border-0 bg-card"
         />
       ) : (
         <pre className="max-h-96 overflow-auto p-2 text-xs leading-relaxed">

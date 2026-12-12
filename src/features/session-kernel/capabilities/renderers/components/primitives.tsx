@@ -36,7 +36,7 @@ function HoverCardPrimitive({ payload, options }: RendererComponentProps<SourceP
         title={title}
         className={cn(
           "flex h-4 items-center gap-1 rounded-full px-1.5 text-2xs font-medium transition-colors",
-          stats.errors > 0 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-muted text-muted-foreground",
+          stats.errors > 0 ? "bg-fill text-(--state-warn-ink)" : "bg-muted text-muted-foreground",
         )}
       >
         <Wrench className="h-2.5 w-2.5" />
@@ -52,7 +52,7 @@ function HoverCardPrimitive({ payload, options }: RendererComponentProps<SourceP
           {showRatio ? (
             <div className="flex justify-between text-2xs text-muted-foreground">
               <span>{t("sessionPlugins.toolStats.errors", "失败（回放口径）")}</span>
-              <span className="tabular-nums text-amber-600 dark:text-amber-400">{stats.errors}（{errorRatio}%）</span>
+              <span className="tabular-nums text-(--state-warn-ink)">{stats.errors}（{errorRatio}%）</span>
             </div>
           ) : null}
           <div className="mt-1 border-t border-l1 pt-1">
@@ -139,7 +139,7 @@ function StatsListPrimitive({ payload, options }: RendererComponentProps<SourceP
         </div>
         <div className="rounded-lg bg-muted/40 px-3 py-2">
           <div className="text-2xs text-muted-foreground">{t("sessionPlugins.toolStats.errors", "失败（回放口径）")}</div>
-          <div className={cn("text-lg font-semibold tabular-nums", stats.errors > 0 && "text-amber-600 dark:text-amber-400")}>
+          <div className={cn("text-lg font-semibold tabular-nums", stats.errors > 0 && "text-(--state-warn-ink)")}>
             {stats.errors}{showRatio ? `（${errorRatio}%）` : ""}
           </div>
         </div>
@@ -237,7 +237,7 @@ function ToolResultImagePrimitive({ payload }: RendererComponentProps<SourcePayl
   const raw = (p.output ?? "").trim();
   const url = raw.startsWith("data:") ? raw : raw.startsWith("<svg") ? `data:image/svg+xml;utf8,${encodeURIComponent(raw)}` : `data:image/png;base64,${raw.replace(/\s+/g, "")}`;
   return (
-    <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 bg-white p-2">
+    <div className="flex max-h-64 items-center justify-center overflow-auto rounded-md border border-l2 bg-card p-2">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={url} alt={t("sessionPlugins.toolResult.imageAlt", "工具图片输出")} className="max-h-60 max-w-full" />
     </div>

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import type { CustomCommand } from "@/types";
 
 interface AddCommandDialogProps {
@@ -50,7 +51,7 @@ export function AddCommandDialog({ open, onOpenChange, editCommand, agentId, onS
         setProjectPath("");
       }
     } catch (err) {
-      console.error("Failed to save command:", err);
+      devLog("ipc", "Failed to save command:", err);
     } finally {
       setSaving(false);
     }

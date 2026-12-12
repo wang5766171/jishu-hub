@@ -480,7 +480,7 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                           return null;
                         })}
                         {isLast && autoRetry && (
-                          <div className="flex items-center gap-2 rounded-[6px] border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-500">
+                          <div className="flex items-center gap-2 rounded-[6px] border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground dark:border-l2 dark:bg-fill dark:text-(--state-warn-ink)">
                             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                             <span title={autoRetry.errorMessage || undefined}>
                               {/* v0.9.1 需求14 + v0.10.1 需求1 C-6：原因分类、多久以后自动重试、第几次（一句话在 retryLine 里拼）；
@@ -700,8 +700,8 @@ export function UserBubble({ text, guided }: { text: string; guided?: boolean })
         <div className="flex items-center gap-2 mb-0.5 text-2xs">
           <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
           {guided ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 dark:text-amber-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+            <span className="inline-flex items-center gap-1 rounded-full bg-fill px-1.5 py-0.5 font-medium text-(--state-warn-ink)">
+              <span className="h-1.5 w-1.5 rounded-full bg-(--state-warn)" />
               {t("sessions.steered")}
             </span>
           ) : null}

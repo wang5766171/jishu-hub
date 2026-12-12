@@ -193,11 +193,11 @@ function ensureGlobal(): GlobalRegistrar {
           const pendingIds = [...pendingRegistrations.keys()];
           pluginId = pendingIds.length === 1 ? pendingIds[0] : "";
           if (!pluginId) {
-            console.warn("[hybrid] 单参数 register 但无唯一待注册插件（多插件并发或无 pending），注册被忽略");
+            devLog("capability", "[hybrid] 单参数 register 但无唯一待注册插件（多插件并发或无 pending），注册被忽略");
             return;
           }
         } else {
-          console.warn("[hybrid] register 参数形态不合法（需要 (id, factory) 或 (factory)）");
+          devLog("capability", "[hybrid] register 参数形态不合法（需要 (id, factory) 或 (factory)）");
           return;
         }
         // 恒存注册体（同指纹复用时免重注入读取）。

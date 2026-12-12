@@ -57,7 +57,7 @@ export function MigrationOverlay() {
     return (
       <div className="fixed inset-0 z-[999] flex items-center justify-center bg-background/95 p-6">
         <div className="flex w-full max-w-md flex-col items-center gap-3 rounded-xl border border-border bg-background p-6 text-center shadow-lg">
-          <TriangleAlert className="h-8 w-8 text-amber-500" />
+          <TriangleAlert className="h-8 w-8 text-(--state-warn-ink)" />
           <h2 className="text-base font-semibold">
             {t("market.migrationFailedTitle", "数据升级未完成")}
           </h2>
