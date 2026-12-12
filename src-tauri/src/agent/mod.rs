@@ -15,6 +15,8 @@ pub mod config_roles;
 pub mod discovery;
 pub mod interaction;
 pub mod jishu_self;
+// v0.10.1 需求10：模型选择器候选的纯函数自 jishu_self/ 上移到共享层——共享层不认识具体智能体。
+pub mod model_picker;
 pub mod policy_store;
 // v0.8.1 需求1 M2（Phase 3）：声明式 agent manifest——标准形态 CLI/ACP agent 零代码接入。
 pub mod manifest;

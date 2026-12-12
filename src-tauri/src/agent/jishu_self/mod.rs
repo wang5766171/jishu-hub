@@ -4,7 +4,6 @@ pub(crate) mod engine_bin;
 // F3 拆分：引擎安装 / 版本对比 / 安装结果汇总搬进 install.rs（纯搬迁）。
 mod install;
 pub(crate) mod jishu_settings;
-pub mod model_picker;
 pub(crate) mod paths;
 pub(crate) mod pi_health;
 pub(crate) mod pi_model;
@@ -1299,9 +1298,7 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
     /// v0.9.2 需求13：会话可选模型可见性——显式记录优先，默认渠道内版本倒序前 3
     /// 可见，当前激活恒可见（原 `get_model_picker_options` 里按 agent id 的分支，
     /// 随角色方法下沉进适配器）。
-    fn picker_options(
-        &self,
-    ) -> Result<Vec<crate::agent::jishu_self::model_picker::ModelPickerOption>, String> {
+    fn picker_options(&self) -> Result<Vec<crate::agent::model_picker::ModelPickerOption>, String> {
         let config = self.load_model_store()?;
         let visibility =
             crate::channel_models_store::visibility_map(&self.info().id).unwrap_or_default();
@@ -1310,13 +1307,11 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
             let model = v.get("model").and_then(|m| m.as_str())?.to_string();
             Some((provider, model))
         });
-        Ok(
-            crate::agent::jishu_self::model_picker::picker_options_with_visibility(
-                &config,
-                &visibility,
-                active,
-            ),
-        )
+        Ok(crate::agent::model_picker::picker_options_with_visibility(
+            &config,
+            &visibility,
+            active,
+        ))
     }
 }
 

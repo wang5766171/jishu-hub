@@ -24,7 +24,7 @@ pub(crate) fn load_config(
 pub(crate) async fn get_model_picker_options(
     state: tauri::State<'_, Mutex<AppState>>,
     agent_id: String,
-) -> Result<Vec<agent::jishu_self::model_picker::ModelPickerOption>, String> {
+) -> Result<Vec<agent::model_picker::ModelPickerOption>, String> {
     // v0.9.0 需求16 测试期修复：codex 官方直连的 load_model_store 首调要
     // spawn app-server（10-20s）——同步命令占主线程且持 AppState 锁，整个
     // UI（含渠道切换）冻结。锁内只克隆 registry Arc，装载移入 spawn_blocking。

@@ -1560,7 +1560,7 @@ mod model_tests {
             ],
         ));
         let config = store.load_model_store().expect("store");
-        let options = crate::agent::jishu_self::model_picker::picker_options_from_config(&config);
+        let options = crate::agent::model_picker::picker_options_from_config(&config);
         assert_eq!(options.len(), 2);
         assert_eq!(options[0].value, "codex/gpt-5.6-terra");
         assert!(options[0].label.contains("Codex"));
