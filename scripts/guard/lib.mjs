@@ -153,6 +153,18 @@ export function stripComments(lines, isRust) {
 }
 
 /**
+ * 只留代码字符的文本（按行）：注释和字符串字面量的内容都去掉，引号本身也不留。
+ * 扫「只有写在代码位置上才算数」的字样用——字符串里出现 `console.log` 是内容（演示代码、说明文字），
+ * 不是调用；而当成回调传进去的 `console.error`（后面不跟括号）也是裸用。
+ */
+export function codeOnly(lines, isRust) {
+  const parts = lexLines(lines, isRust, (out, li, context, text) => {
+    if (context === "code") out[li].push(text);
+  });
+  return parts.map((p) => p.join(""));
+}
+
+/**
  * 收集字符串字面量的内容（不含引号本身），注释里的不算。返回 `{ line, text }` 数组，line 从 1 起。
  * 扫「只能出现在单源常量里的字面量」（注入标记、智能体 id）用。
  */

@@ -26,12 +26,13 @@
  *   3. 跑一遍 `--update-baseline` 把存量记下来（如果一上来就干净，基线会是空数组，也记下来）。
  *   文件头注释写清它在防什么、怎么判、哪些文件不查及为什么。
  */
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { CONSTRAINTS } from "./constraints.mjs";
+import { classify, listChecks, readBaseline, runCheck } from "./scans.mjs";
 import { sectionRefProblem } from "../lib/doc-scan.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -51,34 +52,13 @@ const updateBaseline = args.includes("--update-baseline");
 const onlyIdx = args.indexOf("--only");
 const onlyName = onlyIdx !== -1 ? args[onlyIdx + 1] : null;
 
-/** 读基线；没有文件就当空基线（所有违规都是新违规）。 */
-function readBaseline() {
-  try {
-    return JSON.parse(readFileSync(BASELINE, "utf8"));
-  } catch {
-    return { version: 1, scans: {}, migrations: {} };
-  }
-}
-
+/** 列出检查并核对 --only 的检查名；名字不存在就抛错（按脚本出错处理，退出码 2）。 */
 function loadChecks() {
-  const names = readdirSync(CHECKS_DIR).filter((n) => n.endsWith(".mjs")).sort();
-  const checks = [];
-  for (const name of names) {
-    const id = name.replace(/\.mjs$/, "");
-    const mod = import(pathToFileURL(path.join(CHECKS_DIR, name)).href);
-    checks.push({ id, mod });
-  }
+  const checks = listChecks(CHECKS_DIR);
   if (onlyName && !checks.some((c) => c.id === onlyName)) {
     throw new Error(`--only 的检查名不存在：${onlyName}（scripts/guard/checks/ 下有：${checks.map((c) => c.id).join("、")}）`);
   }
   return checks;
-}
-
-/** 跑一个扫描检查，返回违规数组；检查自己抛错按脚本出错处理（退出码 2）。 */
-async function runCheck(check) {
-  const mod = await check.mod;
-  if (typeof mod.run !== "function") throw new Error(`检查模块 ${check.id} 没有导出 run(root)`);
-  return mod.run(ROOT);
 }
 
 /** 前端守卫测试：所有 vitest 目标合并成一次调用；结果落在系统临时目录的 json 里，按文件报过没过。 */
@@ -121,7 +101,7 @@ function runCmd(cmd, args2) {
 }
 
 async function main() {
-  const baseline = readBaseline();
+  const baseline = readBaseline(ROOT);
   baseline.scans ??= {};
   baseline.migrations ??= {};
   const checks = loadChecks();
@@ -133,16 +113,15 @@ async function main() {
   let broken = false;
   for (const check of selected) {
     try {
-      const violations = await runCheck(check);
+      const violations = await runCheck(check, ROOT);
       const mod = await check.mod;
       if (check.id === SNAPSHOT_CHECK) {
         // 这个检查没有存量概念：违规都是真问题；基线记的是各库的版本号与条数
         scanResults.set(check.id, { violations, newOnes: violations, staleCount: 0, snapshot: mod.snapshot?.(ROOT) ?? {} });
         if (violations.length) failed = true;
       } else {
-        const old = new Set(baseline.scans[check.id]?.sigs ?? []);
-        const newOnes = violations.filter((v) => !old.has(v.sig));
-        scanResults.set(check.id, { violations, newOnes, staleCount: violations.length - newOnes.length });
+        const { newOnes, stock } = classify(violations, baseline.scans[check.id]?.sigs);
+        scanResults.set(check.id, { violations, newOnes, staleCount: stock.length });
         if (newOnes.length) failed = true;
       }
     } catch (e) {

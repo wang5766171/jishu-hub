@@ -83,7 +83,8 @@ resolve_transport()：探针检测 claude-agent-acp 桥二进制
 | 角色 trait 与组合 | `src-tauri/src/agent/traits.rs` | `AgentManifest`、`TransportAdapter`、`ConfigAdapter`、`SessionAdapter`、`TerminalAdapter`、`ProjectAdapter`、`EventNormalizer`、`AgentPlugin`、`SessionRecordLocation` | 契约的全部角色与组合点 |
 | 配置角色 trait | `src-tauri/src/agent/config_roles.rs` | `RawConfigStore`、`ConfigBackupStore`、`ModelStore`、`McpIntegration`、`TransportBridgeDependency`、`PermissionModeConfig` | 可选能力即接口 |
 | surface 与注册表 | `src-tauri/src/agent/mod.rs` | `TransportSurface`、`ConfigSurface`、`AgentRegistry`、`AgentStatus`、`TransportBridgeStatus`、`JISHU_SELF_AGENT_ID` | 声明与状态模型 |
-| 二进制探针 | `src-tauri/src/agent/discovery.rs` | `probe_binary_sync`、`default_candidates_for`、`version_of_sync` | PATH 探测与版本读取 |
+| 二进制探针 | `src-tauri/src/agent/discovery.rs` | `probe_binary_sync`、`version_of_sync`、`expand_env_vars` | 通用的探测原语，不认身份 |
+| 默认候选安装位置 | `src-tauri/src/agent/claude_code.rs` | `default_candidates`、`acp_bridge_default_candidates` | 每个二进制的候选路径清单跟着适配器走（codex、opencode 各自在适配器的 `default_candidates` 里） |
 | claude_code 探针门控 | `src-tauri/src/agent/claude_code.rs` | `ClaudeCodeAgent`、`probe_claude_acp_bridge`、`check_transport_bridge`、`install_transport_bridge_standalone` | 声明 AcpPreferred、探针降级 Cli |
 | 内置 jishu agent | `src-tauri/src/agent/jishu_self/mod.rs` | `JishuSelfAgent` | PiRpc + ModelStore 配置面 |
 | opencode | `src-tauri/src/agent/adapters/opencode.rs` | `OpencodeAdapter` | ACP 直连 |
