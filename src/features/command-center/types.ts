@@ -141,6 +141,8 @@ export interface TaskListItem extends CommandCenterTask {
   project_paths: string[];
   /** 这个任务安排了几个批次（任务批次）。 */
   batch_count: number;
+  /** 归档了没有（v0.10.1 需求11）；旧数据没有这一项 = 没归档。只是清单上的一个标记，不影响任务自己。 */
+  archived?: boolean;
 }
 
 /** 步骤最近的一条进展（只在步骤这一轮还在跑的时候给，最多 3 条，旧的在前；不落库，重启后为空）。 */

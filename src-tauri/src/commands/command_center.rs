@@ -89,6 +89,22 @@ fn notify_changed(app: &AppHandle, task_id: &str) {
     crate::window_lifecycle::request_tray_attention_refresh(app);
 }
 
+/// 一批任务都变了（v0.10.1 需求11：批量归档 / 取消归档）：同一个事件不带任务号，界面按「全部可能变了」
+/// 重读一遍（去抖之后只查一次）。
+pub(crate) fn notify_all_changed(app: &AppHandle) {
+    let _ = app.emit("command-center-event", serde_json::json!({}));
+    crate::window_lifecycle::request_tray_attention_refresh(app);
+}
+
+/// 从应用句柄取服务，没起来时报一句说明（同 [`service`]）。给只带 `AppHandle`、不带 `State` 的命令用
+/// （归档会话，`commands::sessions::archive_set_sessions`）。
+pub(crate) fn service_from_app(app: &AppHandle) -> Result<Arc<CommandCenterService>, String> {
+    let cc = app
+        .try_state::<CommandCenterState>()
+        .ok_or_else(|| "任务指挥台还没有启动".to_string())?;
+    service(&cc)
+}
+
 /// v0.10.1 需求1 C-5：托盘悬停提示要的「需要你处理」的任务标题（最近的在前）。
 /// 读不出来就报错——调用方留着上一份提示不动。
 pub(crate) async fn attention_titles_for_tray(app: &AppHandle) -> Result<Vec<String>, String> {
@@ -326,6 +342,19 @@ pub(crate) async fn lead_session_ids_off_thread(
 ) -> std::collections::HashSet<String> {
     match service(cc) {
         Ok(service) => blocking(move || Ok(service.lead_session_ids()))
+            .await
+            .unwrap_or_default(),
+        Err(_) => Default::default(),
+    }
+}
+
+/// 归档了的会话号（v0.10.1 需求11）：常规会话列表据此把归档的收进「已归档」一组。读法同取主智能体
+/// 会话的标记，也放到后台线程去问（理由同上）。指挥台没起来 → 空集（照常全列在原来的分组里）。
+pub(crate) async fn archived_session_ids_off_thread(
+    cc: &CommandCenterState,
+) -> std::collections::HashSet<String> {
+    match service(cc) {
+        Ok(service) => blocking(move || Ok(service.archived_session_ids()))
             .await
             .unwrap_or_default(),
         Err(_) => Default::default(),

@@ -166,7 +166,7 @@ pub(crate) async fn list_sessions(
     // v0.10.0 需求2 装包后反馈：只有任务指挥台里看主智能体会话的那一页传 `true`（它要看的就是
     // 打了标的会话）。不传 = 常规会话区：打了标的会话不列。
     include_lead: Option<bool>,
-) -> Result<Vec<session::Session>, String> {
+) -> Result<Vec<SessionListItem>, String> {
     let registry = {
         let s = state
             .lock()
@@ -181,6 +181,9 @@ pub(crate) async fn list_sessions(
     } else {
         crate::commands::command_center::lead_session_ids_off_thread(&cc).await
     };
+    // v0.10.1 需求11：归档了的会话号，读法同上（也放到后台线程去问）。常规会话列表据此把
+    // 归档的收进「已归档」一组——数据照常返回，不删、不过滤，只是每条带上标记。
+    let archived = crate::commands::command_center::archived_session_ids_off_thread(&cc).await;
     // 读会话文件、查聚合会话库都是阻塞 IO：放阻塞线程池，不占异步工作线程。
     tauri::async_runtime::spawn_blocking(move || {
         let mut sessions = registry
@@ -195,10 +198,35 @@ pub(crate) async fn list_sessions(
         for session in &mut sessions {
             strip_user_injected_blocks(&mut session.messages);
         }
-        Ok(sessions)
+        Ok(with_archived_marks(sessions, &archived))
     })
     .await
     .map_err(|e| format!("读取会话列表的后台任务异常结束：{e}"))?
+}
+
+/// 常规会话列表里的一行：会话的全部字段，加上「归档了没有」（v0.10.1 需求11）。线上的形状 = 原来会话的
+/// 每一个字段加一个 `archived`（摊平在同一层，和任务清单的 `TaskListItem` 一个做法）。
+/// 归档标记不进 [`session::Session`]：那是各智能体从会话文件读出来的会话本身，归档是 hub 这一侧的标记。
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct SessionListItem {
+    #[serde(flatten)]
+    pub session: session::Session,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// 给清单里的每条会话带上归档标记；顺序不变。没有归档的会话时原样包一层。
+pub(crate) fn with_archived_marks(
+    sessions: Vec<session::Session>,
+    archived: &std::collections::HashSet<String>,
+) -> Vec<SessionListItem> {
+    sessions
+        .into_iter()
+        .map(|session| {
+            let archived = archived.contains(&session.id);
+            SessionListItem { session, archived }
+        })
+        .collect()
 }
 
 /// 去掉打了标的会话（没有标记时原样返回，不白复制一遍）。
@@ -358,7 +386,31 @@ pub(crate) async fn delete_agent_session(
     crate::memory_inject::remove_session_state(&session_id);
     // v0.10.1 需求6：这条原生会话被收进过聚合会话的——聚合会话不再成立，一并去掉。
     crate::session_handoff::forget_session(&agent_id, &session_id);
+    // v0.10.1 需求11：归档标记跟着会话走，会话删了标记一并清掉（失败只记日志，不阻断删除主流程）。
+    if let Some(service) = crate::commands::command_center::service_of(&app) {
+        if let Err(e) = service.set_sessions_archived([&session_id], false) {
+            log::warn!("[session-archive] 清理归档标记失败 {session_id}：{e}");
+        }
+    }
     Ok(())
+}
+
+/// 归档 / 取消归档一批会话（v0.10.1 需求11）。归档只是清单上的一个标记：不删数据、会话照常能看能聊。
+/// 单个右键和批量共用它（单个就是一批里只有一条）。返回这次改动了几个（已经是要的样子的不算）；
+/// 界面改完自己重读清单。
+#[tauri::command]
+pub(crate) async fn archive_set_sessions(
+    app: tauri::AppHandle,
+    session_ids: Vec<String>,
+    archived: bool,
+) -> Result<usize, String> {
+    let service = crate::commands::command_center::service_from_app(&app)?;
+    // 查档案库会等文件锁：放阻塞线程池，不占异步工作线程（同 list_sessions）。
+    tauri::async_runtime::spawn_blocking(move || {
+        service.set_sessions_archived(session_ids, archived)
+    })
+    .await
+    .map_err(|e| format!("归档会话的后台任务出错：{e}"))?
 }
 
 /// v0.10.0 需求6-A：读某个会话自己的思考等级（给选择器显示）。
@@ -1156,6 +1208,43 @@ mod tests {
             ids,
             ["plain-a", "lead-1", "plain-b", "lead-2"],
             "没有标记时原样返回"
+        );
+    }
+
+    /// v0.10.1 需求11：常规会话列表每条带上「归档了没有」，顺序不变；线上是摊平的（会话原来的每个字段
+    /// 加一个 `archived`，不多包一层）。
+    #[test]
+    fn the_session_list_item_is_flat_on_the_wire_and_marks_archived_sessions() {
+        use super::with_archived_marks;
+        let row = |id: &str| session::Session {
+            id: id.to_string(),
+            path: std::path::PathBuf::new(),
+            messages: Vec::new(),
+            started_at: None,
+            display_name: None,
+            last_active: None,
+            project_path: None,
+            agent_id: None,
+        };
+        let archived: std::collections::HashSet<String> =
+            ["a-2"].into_iter().map(String::from).collect();
+        let items = with_archived_marks(vec![row("a-1"), row("a-2"), row("a-3")], &archived);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| (item.session.id.as_str(), item.archived))
+                .collect::<Vec<_>>(),
+            [("a-1", false), ("a-2", true), ("a-3", false)]
+        );
+        let wire = serde_json::to_value(&items[1]).unwrap();
+        assert_eq!(wire["id"], "a-2", "会话原来的字段还在最外层");
+        assert_eq!(wire["archived"], true, "归档标记和它们在同一层");
+        assert!(wire.get("session").is_none(), "没有多包一层");
+
+        let none = std::collections::HashSet::new();
+        assert!(
+            !with_archived_marks(vec![row("a-2")], &none)[0].archived,
+            "不在标记表里的就是没归档"
         );
     }
 }

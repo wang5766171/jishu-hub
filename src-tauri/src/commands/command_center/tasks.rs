@@ -305,6 +305,24 @@ pub(crate) async fn command_center_delete_task(
     blocking(move || service.delete_task(&task_id)).await
 }
 
+/// 归档 / 取消归档一批任务（v0.10.1 需求11）。归档只是清单上的一个标记：不影响任务自己的运行，没结束的
+/// 也能归档。单个右键和批量共用它（单个就是一批里只有一条）。返回这次改动了几个（已经是要的样子的不算）。
+/// 改完发一次「有变化，重读」：「需要你处理」的数字跟着变，托盘提示也跟着刷新。
+#[tauri::command]
+pub(crate) async fn archive_set_tasks(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    task_ids: Vec<String>,
+    archived: bool,
+) -> Result<usize, String> {
+    let service = service(&cc)?;
+    let changed = blocking(move || service.set_tasks_archived(task_ids, archived)).await?;
+    if changed > 0 {
+        super::notify_all_changed(&app);
+    }
+    Ok(changed)
+}
+
 /// 「需要你处理」的任务 id，最近有动静的在前（角标点进来跳到第一个）。
 #[tauri::command]
 pub(crate) async fn command_center_attention_tasks(
@@ -398,8 +416,10 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 20 个字段（v0.10.1 需求4 起多一个「执行者方式」）+ 4 个计数 + 项目路径 + 批次数（任务批次）。
-        assert_eq!(flat.len(), 26);
+        // 任务的 20 个字段（v0.10.1 需求4 起多一个「执行者方式」）+ 4 个计数 + 项目路径 + 批次数（任务批次）
+        // + 归档了没有（v0.10.1 需求11）。
+        assert_eq!(flat.len(), 27);
+        assert_eq!(flat.get("archived").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(
             flat.get("executor_mode").and_then(|v| v.as_str()),

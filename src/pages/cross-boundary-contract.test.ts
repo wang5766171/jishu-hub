@@ -339,25 +339,28 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     expect(rustStructFieldsIn(commandCenterModelRs, "CcSettings", "model.rs")).not.toContain("turn_timeout_secs");
   });
 
-  it("任务列表项是摊平的：Task 的字段 + 四个计数 + 涉及的项目在同一层", () => {
-    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths` + `batch_count`（任务批次）。
+  it("任务列表项是摊平的：Task 的字段 + 四个计数 + 涉及的项目 + 归档了没有在同一层", () => {
+    // Rust：`#[serde(flatten)] task: Task` + `#[serde(flatten)] counters: TaskSummaryCounters` + `project_paths` + `batch_count`（任务批次）
+    // + `archived`（v0.10.1 需求11：归档了没有；只在清单这一层，不在 Task 里）。
     const body = rustStructBodyIn(commandCenterModelRs, "TaskListItem", "model.rs");
     expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub task: Task,/);
     expect(body).toMatch(/#\[serde\(flatten\)\]\s*pub counters: TaskSummaryCounters,/);
     expect(rustStructFieldsIn(commandCenterModelRs, "TaskListItem", "model.rs").sort()).toEqual([
+      "archived",
       "batch_count",
       "counters",
       "project_paths",
       "task",
     ]);
-    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数、project_paths 与 batch_count，与 Rust 一致。
+    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数、project_paths、batch_count 与 archived，与 Rust 一致。
     const counters = rustStructFieldsIn(commandCenterModelRs, "TaskSummaryCounters", "model.rs");
     expect(sortedFields(counters)).toEqual(["attention_steps", "completed_steps", "running_steps", "total_steps"]);
     expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, "TaskListItem"))).toEqual(
-      sortedFields([...counters, "project_paths", "batch_count"]),
+      sortedFields([...counters, "project_paths", "batch_count", "archived"]),
     );
-    // 摊平后没有重名（serde 的 flatten 遇到重名会相互覆盖）。
+    // 归档标记只在清单这一层：任务自己（Task）和计数里都没有它，摊平后不会重名。
     const taskFields = rustStructFieldsIn(commandCenterModelRs, "Task", "model.rs");
+    expect(taskFields).not.toContain("archived");
     expect(counters.filter((c) => taskFields.includes(c))).toEqual([]);
     expect(taskFields).not.toContain("project_paths");
   });

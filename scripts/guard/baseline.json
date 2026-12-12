@@ -778,12 +778,15 @@
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");"
       ]
+    },
+    "e2e-palette-selector": {
+      "sigs": []
     }
   },
   "migrations": {
     "command_center/schema.rs": {
-      "version": 8,
-      "steps": 8
+      "version": 9,
+      "steps": 9
     },
     "session_handoff/store.rs": {
       "version": 1,

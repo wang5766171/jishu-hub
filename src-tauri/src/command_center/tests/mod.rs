@@ -10,6 +10,8 @@
 //!   （v0.10.0 公司实测反馈轮第 3 / 4 / 7 条：执行模型定格在任务上）。
 
 mod approval;
+// v0.10.1 需求11：归档标记、进入「需要你处理」时自动去掉归档（D35 甲）、档案库升到 v9。
+mod archive;
 mod auto_handle;
 mod batches;
 mod dispatch;

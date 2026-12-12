@@ -396,6 +396,11 @@ pub(super) fn insert_task_row(
 /// 分派之前读的那一份——照着它整行写回去，会把这期间人改的审批档写回旧的、把刚落盘的会话号
 /// 写回空。人在会话页里给分派者发话、重启后打开它的会话，都按会话号那一列认会话
 /// （v0.10.0 装包后第二轮补修）。
+///
+/// 「已归档」同理不照着手里的任务写（它不在 [`Task`] 里，只在库里）。只有一处会动它（v0.10.1 需求11，
+/// D35 甲）：任务**从别的状态进入「需要你处理」**时把它清掉——归档的任务之后又轮到需要人处理，自己回到
+/// 「需要你处理」那一组。右边只看库里这一行此刻的状态和这次要写的新状态，不读手里的旧快照；
+/// 已经在「需要你处理」的再怎么写都不清（人归档它的时候就知道它在等，留在归档里不催）。
 pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, String> {
     let written = conn
         .execute(
@@ -403,7 +408,9 @@ pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, St
              status = ?6, dispatcher_agent_id = ?7, dispatcher_provider = ?8, \
              dispatcher_model = ?9, executor_agent_id = ?10, \
              plan_summary = ?11, created_at = ?12, updated_at = ?13, finished_at = ?14, \
-             auto_run = ?15, executor_provider = ?16, executor_model = ?17, executor_mode = ?18 \
+             auto_run = ?15, executor_provider = ?16, executor_model = ?17, executor_mode = ?18, \
+             archived = CASE WHEN ?6 = 'attention' AND status <> 'attention' \
+                             THEN 0 ELSE archived END \
              WHERE id = ?1",
             params![
                 task.id,

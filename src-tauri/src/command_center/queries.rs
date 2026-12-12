@@ -75,8 +75,11 @@ impl CommandCenterService {
         self.store.list_dispatcher_turns(id)
     }
 
+    /// 「需要你处理」的条数。不算归档了的（v0.10.1 需求11，D35 甲）：归档的任务不催人，这个数
+    /// 永远等于任务清单里「需要你处理」那一组的行数。
     pub fn attention_count(&self) -> Result<usize, String> {
-        self.store.count_tasks_with_status(TaskStatus::Attention)
+        self.store
+            .count_unarchived_tasks_with_status(TaskStatus::Attention)
     }
 
     /// v0.10.0 需求7：执行中的步骤和它所属的任务（退出保护列清单用）。任务读不出来的步骤跳过。

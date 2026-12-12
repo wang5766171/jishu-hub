@@ -145,11 +145,13 @@ impl Store {
         )
     }
 
-    pub fn count_tasks_with_status(&self, status: TaskStatus) -> Result<usize, String> {
+    /// 处在某个状态、而且**没有归档**的任务有几个。不算归档了的（v0.10.1 需求11，D35 甲：归档的任务
+    /// 不催人）——「需要你处理」的数字因此永远等于清单里那一组的行数。
+    pub fn count_unarchived_tasks_with_status(&self, status: TaskStatus) -> Result<usize, String> {
         let conn = self.connect()?;
         let n: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM tasks WHERE status = ?1",
+                "SELECT COUNT(*) FROM tasks WHERE status = ?1 AND archived = 0",
                 params![status.as_str()],
                 |r| r.get(0),
             )
@@ -157,13 +159,18 @@ impl Store {
         Ok(n.max(0) as usize)
     }
 
-    /// 处在某个状态的任务整行，最近更新的在前（托盘悬停提示要标题；顺序同 [`Self::task_ids_with_status`]）。
-    pub fn list_tasks_with_status(&self, status: TaskStatus) -> Result<Vec<Task>, String> {
+    /// 处在某个状态、而且没有归档的任务整行，最近更新的在前（托盘悬停提示要标题；顺序同
+    /// [`Store::unarchived_task_ids_with_status`]）。不算归档了的，理由见
+    /// [`Store::count_unarchived_tasks_with_status`]。
+    pub fn list_unarchived_tasks_with_status(
+        &self,
+        status: TaskStatus,
+    ) -> Result<Vec<Task>, String> {
         let conn = self.connect()?;
         query_all(
             &conn,
             &format!(
-                "SELECT {TASK_COLS} FROM tasks WHERE status = ?1 ORDER BY updated_at DESC, id"
+                "SELECT {TASK_COLS} FROM tasks WHERE status = ?1 AND archived = 0 ORDER BY updated_at DESC, id"
             ),
             params![status.as_str()],
             row_task,

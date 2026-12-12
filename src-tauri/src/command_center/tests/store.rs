@@ -24,6 +24,7 @@ fn open_creates_schema_and_stamps_version() {
         "dispatcher_turns",
         "batches",
         "lead_sessions",
+        "session_marks",
     ] {
         let n: i64 = conn
             .query_row(
@@ -114,7 +115,7 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
             .unwrap();
         n > 0
     };
-    // 退回 v2 的样子（v8 加的「方案确认过没有」也去掉）。
+    // 退回 v2 的样子（v8 加的「方案确认过没有」、v9 加的会话标记表和「已归档」也去掉）。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -125,6 +126,8 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE session_marks;
+             ALTER TABLE tasks DROP COLUMN archived;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -222,16 +225,21 @@ fn list_tasks_is_newest_first_and_counts_by_status() {
     assert_eq!(listed, vec!["t3", "t2", "t1"]);
     assert_eq!(
         store
-            .count_tasks_with_status(TaskStatus::Attention)
+            .count_unarchived_tasks_with_status(TaskStatus::Attention)
             .unwrap(),
         2
     );
-    assert_eq!(store.count_tasks_with_status(TaskStatus::Done).unwrap(), 0);
+    assert_eq!(
+        store
+            .count_unarchived_tasks_with_status(TaskStatus::Done)
+            .unwrap(),
+        0
+    );
 }
 
 /// 托盘悬停提示要的是「需要你处理」的任务标题，最近的在前，别的状态不进来（v0.10.1 需求1 C-5）。
 #[test]
-fn list_tasks_with_status_gives_whole_rows_newest_updated_first() {
+fn listing_tasks_with_a_status_gives_whole_rows_newest_updated_first() {
     let (store, _, _dir) = temp_db();
     for (i, status, updated) in [
         (1, TaskStatus::Attention, 3000),
@@ -243,7 +251,9 @@ fn list_tasks_with_status_gives_whole_rows_newest_updated_first() {
         task.updated_at = updated;
         store.insert_task(&task, &TaskContext::default()).unwrap();
     }
-    let listed = store.list_tasks_with_status(TaskStatus::Attention).unwrap();
+    let listed = store
+        .list_unarchived_tasks_with_status(TaskStatus::Attention)
+        .unwrap();
     assert_eq!(
         listed.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
         vec!["标题 3", "标题 1"],
@@ -256,11 +266,13 @@ fn list_tasks_with_status_gives_whole_rows_newest_updated_first() {
     );
     assert_eq!(
         listed.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-        store.task_ids_with_status(TaskStatus::Attention).unwrap(),
+        store
+            .unarchived_task_ids_with_status(TaskStatus::Attention)
+            .unwrap(),
         "和角标点进去的顺序一致"
     );
     assert!(store
-        .list_tasks_with_status(TaskStatus::Cancelled)
+        .list_unarchived_tasks_with_status(TaskStatus::Cancelled)
         .unwrap()
         .is_empty());
 }
@@ -752,7 +764,8 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
         .expect("写进去了");
 
     // 退回 v1 的样子：去掉 v2 加的三列，版本号改回 1（v3 加的批次表与步骤的批次号、
-    // v4 加的任务「自动执行」、v8 加的「方案确认过没有」也一并去掉——它们是更晚的版本才有的）。
+    // v4 加的任务「自动执行」、v8 加的「方案确认过没有」、v9 加的会话标记表与任务「已归档」也一并去掉——
+    // 它们是更晚的版本才有的）。
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -762,6 +775,8 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE steps DROP COLUMN batch_no;
              DROP TABLE batches;
              ALTER TABLE tasks DROP COLUMN plan_confirmed;
+             DROP TABLE session_marks;
+             ALTER TABLE tasks DROP COLUMN archived;
              ALTER TABLE tasks DROP COLUMN auto_run;
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
@@ -907,10 +922,15 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
         }
     }
 
-    // 退回 v7 的样子：没有「方案确认过没有」这一列。
+    // 退回 v7 的样子：没有「方案确认过没有」这一列（v9 加的会话标记表和任务「已归档」也还没有）。
     Connection::open(&path)
         .unwrap()
-        .execute_batch("ALTER TABLE tasks DROP COLUMN plan_confirmed; PRAGMA user_version = 7;")
+        .execute_batch(
+            "ALTER TABLE tasks DROP COLUMN plan_confirmed;
+             DROP TABLE session_marks;
+             ALTER TABLE tasks DROP COLUMN archived;
+             PRAGMA user_version = 7;",
+        )
         .unwrap();
 
     let upgraded = Store::open(&path).unwrap();
@@ -1088,12 +1108,15 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
                 .unwrap();
         }
         store.set_task_dispatcher_session("t1", "lead-1").unwrap();
-        // 退回 v5 的样子：没有标记表（v7 加的「执行者方式」、v8 加的「方案确认过没有」也去掉）。
+        // 退回 v5 的样子：没有标记表（v7 加的「执行者方式」、v8 加的「方案确认过没有」、
+        // v9 加的会话标记表和「已归档」也去掉）。
         Connection::open(&path)
             .unwrap()
             .execute_batch(
                 "ALTER TABLE tasks DROP COLUMN plan_confirmed;
                  ALTER TABLE tasks DROP COLUMN executor_mode;
+                 DROP TABLE session_marks;
+                 ALTER TABLE tasks DROP COLUMN archived;
                  DROP TABLE lead_sessions; PRAGMA user_version = 5;",
             )
             .unwrap();

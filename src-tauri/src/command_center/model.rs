@@ -889,6 +889,10 @@ pub struct TaskListItem {
     /// 这个任务安排了几个批次（v0.10.0 任务批次（原「需求3」））；还没有批次记录时为 0。
     #[serde(default)]
     pub batch_count: u32,
+    /// 归档了没有（v0.10.1 需求11）。只是清单上的一个标记，不在 [`Task`] 里：它由定向写点改
+    /// （`archive.rs`），整行覆盖不照着手里的旧任务写它。
+    #[serde(default)]
+    pub archived: bool,
 }
 
 impl TaskListItem {
@@ -903,7 +907,14 @@ impl TaskListItem {
             counters,
             project_paths,
             batch_count,
+            archived: false,
         }
+    }
+
+    /// 清单上这一行的归档标记（读清单时从任务行的 `archived` 列补上，见 `admin.rs`）。
+    pub fn archived(mut self, archived: bool) -> TaskListItem {
+        self.archived = archived;
+        self
     }
 }
 

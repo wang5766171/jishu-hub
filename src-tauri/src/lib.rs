@@ -490,6 +490,8 @@ pub fn run() {
             composer_state::composer_draft_get,
             composer_state::composer_draft_set,
             commands::sessions::list_sessions,
+            // v0.10.1 需求11：归档 / 取消归档一批会话（单个右键和批量共用）。
+            commands::sessions::archive_set_sessions,
             commands::sessions::usage_overview,
             commands::sessions::export_text_file,
             commands::sessions::export_binary_file,
@@ -785,6 +787,8 @@ pub fn run() {
             // v0.10.0 评审修复轮：方案确认（R1）、删除已结束任务、需要处理的任务（S7）。
             commands::command_center::command_center_start_task,
             commands::command_center::command_center_delete_task,
+            // v0.10.1 需求11：归档 / 取消归档一批任务（单个右键和批量共用）。
+            commands::command_center::archive_set_tasks,
             commands::command_center::command_center_attention_tasks,
             commands::command_center::command_center_replan_task,
             // v0.10.0 任务批次（原「需求3」）——任务走完后带着前面的结果再安排一轮。

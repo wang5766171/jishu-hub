@@ -32,16 +32,20 @@ impl Store {
         tx.commit().map_err(db_err)
     }
 
-    /// 「需要处理」的任务 id，最近更新的在前。
+    /// 「需要处理」的任务 id，最近更新的在前。不算归档了的（v0.10.1 需求11，D35 甲）。
     pub fn attention_task_ids(&self) -> Result<Vec<String>, String> {
-        self.task_ids_with_status(TaskStatus::Attention)
+        self.unarchived_task_ids_with_status(TaskStatus::Attention)
     }
 
-    /// 处在某个状态的任务 id，最近更新的在前。
-    pub fn task_ids_with_status(&self, status: TaskStatus) -> Result<Vec<String>, String> {
+    /// 处在某个状态、而且没有归档的任务 id，最近更新的在前。不算归档了的，理由见
+    /// [`Store::count_unarchived_tasks_with_status`]。
+    pub fn unarchived_task_ids_with_status(
+        &self,
+        status: TaskStatus,
+    ) -> Result<Vec<String>, String> {
         let conn = self.connect()?;
         let mut stmt = conn
-            .prepare("SELECT id FROM tasks WHERE status = ?1 ORDER BY updated_at DESC, id")
+            .prepare("SELECT id FROM tasks WHERE status = ?1 AND archived = 0 ORDER BY updated_at DESC, id")
             .map_err(db_err)?;
         let rows = stmt
             .query_map(params![status.as_str()], |row| row.get(0))
@@ -113,28 +117,33 @@ impl CommandCenterService {
     }
 
     /// 「需要处理」的任务标题，最近的在前（托盘悬停提示用；和 [`Self::attention_count`] 数的是同一批）。
+    /// 不算归档了的。
     pub fn attention_titles(&self) -> Result<Vec<String>, String> {
         self.store
-            .list_tasks_with_status(TaskStatus::Attention)
+            .list_unarchived_tasks_with_status(TaskStatus::Attention)
             .map(|tasks| tasks.into_iter().map(|task| task.title).collect())
     }
 
-    /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（任务批次）。
+    /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（任务批次）、归档了没有
+    /// （v0.10.1 需求11：归档的任务照常列出来，由界面收进「已归档」一组）。
     pub fn task_list_items(&self) -> Result<Vec<TaskListItem>, String> {
         let tasks = self.store.list_tasks()?;
         let counters = self.store.task_counters()?;
         let paths = self.store.task_project_paths()?;
         let batches = self.store.batch_counts()?;
+        let archived = self.store.archived_task_ids()?;
         Ok(tasks
             .into_iter()
             .map(|task| {
                 let id = task.id.clone();
+                let archived = archived.contains(&id);
                 TaskListItem::new(
                     task,
                     counters.get(&id).copied().unwrap_or_default(),
                     paths.get(&id).cloned().unwrap_or_default(),
                     batches.get(&id).copied().unwrap_or(0),
                 )
+                .archived(archived)
             })
             .collect())
     }

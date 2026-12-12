@@ -47,7 +47,9 @@
 //! 只有还在分派中的任务才接方案；取消之后也不再为它去问分派者。
 
 mod admin;
+// v0.10.1 需求11：会话、任务的归档标记（档案库里的一张表、任务行上的一列）。
 mod approval;
+mod archive;
 pub(crate) mod artifacts;
 mod batch;
 mod batch_prompts;
