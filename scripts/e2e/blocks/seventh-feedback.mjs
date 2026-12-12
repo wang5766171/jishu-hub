@@ -444,7 +444,8 @@ function askPathCase({
   };
 }
 
-/** 主智能体在这个会话里写没写插件推荐块（以会话落盘为准）：写了 true、没写 false、找不到会话文件 null。 */
+/** 主智能体在这个会话里写没写插件推荐块（以会话落盘为准）：写了 true、没写 false、找不到会话文件 null。
+ *  名字写短的（模型真写成过 JISHU-EQUIP-RECOMM）也算——产品认它。 */
 function leadWroteRecommendBlock(sessionId, sinceMs) {
   const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
   if (!sessionId || !fs.existsSync(root)) return null;
@@ -457,7 +458,7 @@ function leadWroteRecommendBlock(sessionId, sinceMs) {
     }
   })(root);
   if (!hits.length) return null;
-  const marker = "<JISHU-EQUIP-RECOMMEND>";
+  const marker = /<JISHU-EQUIP-RECOMM[A-Z]*>/;
   return fs
     .readFileSync(hits[0], "utf8")
     .split("\n")
@@ -471,7 +472,7 @@ function leadWroteRecommendBlock(sessionId, sinceMs) {
       const m = o.message || {};
       if (m.role !== "assistant") return false;
       const c = m.content;
-      return typeof c === "string" ? c.includes(marker) : (c || []).some((b) => b && b.type === "text" && (b.text || "").includes(marker));
+      return typeof c === "string" ? marker.test(c) : (c || []).some((b) => b && b.type === "text" && marker.test(b.text || ""));
     });
 }
 
