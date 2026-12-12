@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Check, Loader2, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
 import {
   CODEX_PROXY_PRESETS,
+  codexChannelStorageKey,
   useCodexCustomModels,
   rememberCodexCustomModel,
   removeCodexCustomModel,
@@ -243,7 +244,9 @@ export function CodexProvidersBlock({
              （共用库立即持久化）+ 行内增/改/测/删 + [取消][保存] 内嵌表单。 */
           <ThirdPartyChannelPanel
             agentId={agentId ?? ""}
-            channelKey={`codex:${selectedId}`}
+            /* 键与下拉候选记忆同源（codexChannelStorageKey，codex:<渠道id>）：
+                一份清单两处可见——面板加的模型进下拉候选，反之亦然。 */
+            channelKey={codexChannelStorageKey(selectedId)}
             title={selectedLabel}
             isActive={modelProvider === selectedId}
             fields={{
