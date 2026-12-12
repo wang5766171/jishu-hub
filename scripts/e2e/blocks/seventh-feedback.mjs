@@ -578,11 +578,19 @@ const askPathCases = [
         if (!leaked && (await conv.innerText().catch(() => "")).includes("JISHU-")) leaked = true;
         await ctx.app.sleep(400);
       }
+      const detail = await getTask(ctx, ctx.state.sfTaskId);
+      const wrote = leadWroteRecommendBlock(detail.task.dispatcher_session_id, Date.now() - 15 * 60 * 1000);
+      // 它写了推荐块：卡是这一轮结束以后异步装载的（读配置、已装清单、目录，要一两秒），停止钮一消失就数会数空。
+      // 等到卡或「已推荐过」的提示出来为止，最多 10 秒。
+      if (wrote !== false) {
+        const settleFrom = Date.now();
+        while (Date.now() - settleFrom < 10000 && (await conv.locator("[data-equip-recommend]").count().catch(() => 0)) === 0) {
+          await ctx.app.sleep(250);
+        }
+      }
       const cards = await conv.locator('[data-equip-recommend="card"]').count();
       const limited = await conv.locator('[data-equip-recommend="limited"]').count();
       await ctx.shot(`SF4d-这一轮结束以后-${tag}`);
-      const detail = await getTask(ctx, ctx.state.sfTaskId);
-      const wrote = leadWroteRecommendBlock(detail.task.dispatcher_session_id, Date.now() - 15 * 60 * 1000);
       const facts = {
         推荐块: {
           它写了推荐块: wrote ?? "没读到会话落盘",
