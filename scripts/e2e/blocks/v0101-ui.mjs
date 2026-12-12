@@ -9,6 +9,7 @@
  *
  * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏、
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
+ * UL-29 启动落在哪个项目上（加载层底下不画没有项目的会话页）；UL-30 关当前标签时接盘的标签要打得开（固定名单里有项目已经不在清单里）。
  * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
  * UL-22 标题栏窗框融合：一排 40px、没有底线，左区和页面左栏同宽同底同一条右缘线、跟着侧栏一起收起，标签条落在内容的底色上，拖拽区纪律还在。
  * C 决策信息常驻：UL-24 上下文水位环默认装、窄宽下还在、指挥台会话页签同款；UL-25 用量看板的保温花费单列、和账对得上；
@@ -18,7 +19,9 @@
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
 import { formatMoney } from "../../lib/money.mjs";
-import { artifactCenter, closeArtifactCenter, closeProjectTab, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pinnedTabs, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
+import os from "node:os";
+import path from "node:path";
+import { artifactCenter, closeArtifactCenter, closeProjectTab, createDisposableProject, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pinnedTabs, projectKnown, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage, starterInput } from "./command-center.mjs";
 
 /** 标题栏标签条现在放不放得下、有几个标签。 */
@@ -71,6 +74,46 @@ async function restoreAfterTabStrip(ctx) {
   const room = await restoreTabRoom(ctx);
   const tabs = await restoreTabsAfterPlus(ctx);
   return [room, tabs].filter(Boolean).join("；");
+}
+/**
+ * UL-30 的收尾：被移除的那个一次性项目取消隐藏，再按 openProjectViaPlus 的规矩切回原来的项目、关掉这一趟新加的标签。
+ * 取消隐藏没做成时不吞掉：写进返回的那句话里（这个项目要人到项目管理页底下的「已隐藏的项目」里手动取消）。
+ */
+async function restoreAfterHiddenTab(ctx) {
+  const { page } = ctx;
+  const notes = [];
+  const hidden = ctx.state.tabCloseHidden;
+  ctx.state.tabCloseHidden = null;
+  if (hidden) {
+    try {
+      if (!(await projectKnown(ctx, hidden.dir))) {
+        await openManage(ctx);
+        const section = page.getByTestId("hidden-projects-section");
+        await section.waitFor({ state: "visible", timeout: 8000 });
+        const unhide = section.getByRole("button", { name: `取消隐藏: ${hidden.name}`, exact: true });
+        if (!(await unhide.count())) await section.getByRole("button", { name: /已隐藏的项目/ }).click();
+        await unhide.first().click({ timeout: 8000 });
+        await expect(unhide).toHaveCount(0, { timeout: 8000 });
+        notes.push(`「${hidden.name}」已取消隐藏`);
+      }
+    } catch (e) {
+      // 界面这条路没走通：退一步调产品自己的「取消隐藏」命令（界面上那个按钮点的就是它），再读回
+      try {
+        if (hidden.encoded) await ctx.app.invoke("unhide_project", { encodedName: hidden.encoded });
+        notes.push(
+          (await projectKnown(ctx, hidden.dir))
+            ? `「${hidden.name}」已取消隐藏（界面没走通：${String(e?.message ?? e).slice(0, 80)}；改调命令做的）`
+            : `「${hidden.name}」还没取消隐藏，要到项目管理页底下的「已隐藏的项目」里手动取消`,
+        );
+      } catch (e2) {
+        notes.push(`「${hidden.name}」没取消成隐藏，要到项目管理页底下的「已隐藏的项目」里手动取消：${String(e2?.message ?? e2).slice(0, 120)}`);
+      }
+    }
+  }
+  await settleWorkspace(ctx).catch(() => {});
+  const tabs = await restoreTabsAfterPlus(ctx).catch((e) => `标签没收回去：${String(e?.message ?? e).slice(0, 120)}`);
+  if (tabs) notes.push(tabs);
+  return notes.join("；");
 }
 
 /** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
@@ -2738,6 +2781,215 @@ export const v0101UiCases = [
         记忆页最后的计数: finalCount,
         发起页占位条: start.pulsesMax,
         发起页占位期间输入框: start.textBoxesWhileBusy,
+      };
+    },
+  },
+  {
+    id: "UL-29",
+    name: "启动过程中不画「请选择项目」那一页：加载层底下没有会话页，加载层一撤就是落定的项目",
+    feature: "应用启动时落在哪个项目上（上次打开的项目 → 默认空间）",
+    steps: "在页面一建立时挂一个观察器（页面每改一次就记一眼：加载层在不在、有没有「请选择项目」、底下有没有会话页）→ 整页重载（走的就是启动那一条路）→ 等界面落定 → 取出记录",
+    expect: "从头到尾没出现过「请选择项目」；会话页一出现，侧栏项目名就是重载前的那个项目；加载层至少出现过一次，整屏的加载层撤了以后不留「会话页还没出来」的空档，也不先只剩一层盖内容区的转圈",
+    needs: "none",
+    restore: async (ctx) => {
+      await settleWorkspace(ctx).catch(() => {});
+      return "界面落定在启动后该在的项目上；没有建任何东西";
+    },
+    // 判别线：启动时先按「没有项目」画会话页、加载层再盖上去（半透明的加载层底下「请选择项目 / 切换」透出来）——会红。
+    // 观察器要在页面脚本之前就位（新文档建立时先执行），否则应用的第一帧就记不到。
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const before = await ctx.app.currentProjectName();
+      const NO_PROJECT = "请选择项目";
+      // 观察器要在页面脚本之前就位（新文档建立时先执行）；它只跟着这一次连接活，运行器断开就没有了
+      await page.addInitScript(() => {
+          const NO_PROJECT = "请选择项目";
+          const st = { frames: 0, overlayFrames: 0, overlayWithChat: 0, innerOnlyFrames: 0, sawNoProject: false, noProjectFrames: 0, chatFrames: 0, chatWithoutProject: 0, gapFrames: 0, overlaySeen: false, firstChatLabel: null, timeline: [], lastKey: "" };
+          window.__startupWatch = st;
+          /** 加载层有两种落点：盖着整个应用的那一层（挂在整个应用的最外层上），和只盖内容区的那一层（等代码块的时候）。
+           *  两层可能同时在，所以要一层一层看，不能只看找到的第一个。里面都有一个转圈的环。 */
+          const overlays = () => {
+            const found = { outer: false, inner: false };
+            for (const spin of document.querySelectorAll(".animate-spin.border-t-primary")) {
+              const box = spin.closest("div.absolute.inset-0.z-50");
+              if (!box) continue;
+              if (box.parentElement && box.parentElement.classList.contains("h-screen")) found.outer = true;
+              else found.inner = true;
+            }
+            return found;
+          };
+          const sample = () => {
+            const body = document.body;
+            if (!body) return;
+            const found = overlays();
+            const overlay = found.outer || found.inner;
+            const sidebar = document.querySelector(".chat-sidebar");
+            const label = sidebar ? (sidebar.firstElementChild?.textContent || "").trim() : "";
+            const noProject = (body.innerText || "").includes(NO_PROJECT);
+            st.frames += 1;
+            if (overlay) { st.overlayFrames += 1; st.overlaySeen = true; }
+            else if (st.overlaySeen && !sidebar) st.gapFrames += 1;
+            // 整屏的撤了、只剩盖内容区的那一层：标题栏先亮出来、内容区还在转圈——会闪一下
+            if (found.inner && !found.outer && st.overlaySeen) st.innerOnlyFrames += 1;
+            if (noProject) { st.sawNoProject = true; st.noProjectFrames += 1; }
+            if (sidebar) {
+              st.chatFrames += 1;
+              if (st.firstChatLabel === null) st.firstChatLabel = label;
+              if (!label || label.includes(NO_PROJECT)) st.chatWithoutProject += 1;
+            }
+            if (overlay && sidebar) st.overlayWithChat += 1;
+            const key = found.outer + "|" + found.inner + "|" + noProject + "|" + (!!sidebar) + "|" + label;
+            if (key !== st.lastKey) { st.lastKey = key; st.timeline.push({ t: Math.round(performance.now()), outer: found.outer, inner: found.inner, noProject, chat: !!sidebar, label: label.slice(0, 30) }); }
+          };
+          const arm = () => {
+            if (!document.documentElement) { setTimeout(arm, 0); return; }
+            new MutationObserver(sample).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+            sample();
+          };
+          arm();
+      });
+        await page.reload({ waitUntil: "load" });
+        await ctx.app.ensureWorkspace();
+        await waitSessionTitles(ctx, 12, 15000);
+        await ctx.app.sleep(400);
+        const record = await page.evaluate(() => {
+          const st = window.__startupWatch;
+          if (!st) return null;
+          return {
+            frames: st.frames,
+            overlayFrames: st.overlayFrames,
+            overlayWithChat: st.overlayWithChat,
+            innerOnlyFrames: st.innerOnlyFrames,
+            gapFrames: st.gapFrames,
+            sawNoProject: st.sawNoProject,
+            noProjectFrames: st.noProjectFrames,
+            chatFrames: st.chatFrames,
+            chatWithoutProject: st.chatWithoutProject,
+            firstChatLabel: st.firstChatLabel,
+            timeline: st.timeline.slice(0, 14),
+            label: (document.querySelector(".chat-sidebar")?.firstElementChild?.textContent || "").trim(),
+          };
+        });
+        await ctx.shot("UL29-启动落定以后");
+        if (!record) throw new Error("观察器没有装上（页面一建立时的那段没记到），这一条没量到");
+        if (record.overlayFrames === 0) throw new Error("没见到加载层（重载以后一上来就是落定的界面？），这一条没量到");
+        if (record.sawNoProject) throw new Error(`启动过程中出现过「${NO_PROJECT}」（${record.noProjectFrames} 拍）：${JSON.stringify(record.timeline)}`);
+        if (record.gapFrames > 0) throw new Error(`加载层撤了、会话页还没出来，中间空了 ${record.gapFrames} 拍：${JSON.stringify(record.timeline)}`);
+        if (record.innerOnlyFrames > 0) throw new Error(`整屏的加载层撤了以后只剩盖内容区的那一层（标题栏先亮、内容区还在转圈，${record.innerOnlyFrames} 拍）：${JSON.stringify(record.timeline)}`);
+        if (record.chatWithoutProject > 0) throw new Error(`会话页画出来的时候侧栏还没有项目名（${record.chatWithoutProject} 拍）：${JSON.stringify(record.timeline)}`);
+        // 侧栏第一行除了项目名还带着「新对话」「任务指挥台」两个钮的文字：只比开头那一段
+        if (!record.label.startsWith(before)) throw new Error(`落定以后侧栏项目是「${record.label}」，重载前是「${before}」`);
+        if (!String(record.firstChatLabel ?? "").startsWith(before)) throw new Error(`会话页第一拍侧栏项目名是「${record.firstChatLabel}」，应是「${before}」`);
+        if (!record.timeline.some((step) => step.chat && !step.outer && !step.inner)) throw new Error(`记录里没有「加载层已撤、会话页已画」的一拍：${JSON.stringify(record.timeline)}`);
+        return {
+          记了几拍: record.frames,
+          加载层几拍: record.overlayFrames,
+          加载层和会话页同时在的几拍: record.overlayWithChat,
+          只剩内容区加载层的几拍: record.innerOnlyFrames,
+          空档几拍: record.gapFrames,
+          会话页第一拍的项目名: record.firstChatLabel,
+          经过: record.timeline,
+        };
+    },
+  },
+  {
+    id: "UL-30",
+    name: "固定名单里有打不开的项目时，关当前标签落到旁边打得开的标签上",
+    feature: "标题栏 · 项目标签栏（关闭当前标签）",
+    steps: "经「+」开两个一次性的测试项目（先甲后乙）→ 点甲的标签、再点乙的标签（甲固定在乙左边）→ 到项目管理里把甲从清单里移除（甲的标签跟着消失，固定名单里还留着它）→ 回会话工作区 → 点当前标签（乙）右边的关闭 → 看落到了哪个标签",
+    expect: "甲被移除以后它的标签不在了、项目清单里也读不到它；点「关闭当前项目」以后乙的标签没了，落到甲左边打得开的那个标签上",
+    needs: "none",
+    restore: restoreAfterHiddenTab,
+    // 判别线：接盘的标签是从固定名单里「当前标签左边那一个」取的，不挑「打不打得开」——左边那个的项目已经不在清单里时，
+    // 找不到能切过去的项目，点了关闭什么都不发生——会红。
+    // 甲是新登记的一次性项目（空目录，留着不删）；乙是测试项目目录（JISHU_E2E_PROJECTS_DIR 或 ~/.jishu-hub-e2e-projects）下现成的一个，
+    // 没有就再登记一个。移除以后收尾取消隐藏。
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await settleWorkspace(ctx);
+      const norm = (dir) => String(dir).replaceAll("\\", "/").toLowerCase().replace(/\/+$/, "");
+      const projectsDir = norm(process.env.JISHU_E2E_PROJECTS_DIR || path.join(os.homedir(), ".jishu-hub-e2e-projects"));
+      /** 标签条上现在的样子：固定名单（原样）、画出来的标签（名字 + 路径 + 是不是当前）。 */
+      const snapshot = () =>
+        page.evaluate(() => ({
+          pins: JSON.parse(localStorage.getItem("jishu-titlebar-pinned-projects") || "[]"),
+          tabs: [...document.querySelectorAll("[data-project-tab]")].map((el) => ({
+            name: (el.querySelector("span.truncate")?.textContent || "").trim(),
+            dir: (el.getAttribute("title") || "").split("\n")[1] ?? "",
+            current: !el.hasAttribute("draggable"),
+          })),
+        }));
+      const pinnedTab = (name) =>
+        page
+          .locator("div[data-project-tab][draggable]")
+          .filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(name) + "$") }) })
+          .first();
+
+      const start = await snapshot();
+      // 甲：新登记一个一次性的测试项目。登记走「手动添加清单」那条路（界面「添加项目」选完目录后调的就是同一条命令）：
+      // 登记在这一条路上的项目，移除以后才会在「已隐藏的项目」里出现、能取消隐藏
+      const agents = (await app.invoke("agent_list_statuses").catch(() => [])) || [];
+      const agentId = agents.find((agent) => agent.id !== "jishu-self" && agent.health?.installed)?.id ?? null;
+      if (!agentId) ctx.skip("没有别的已安装智能体，登记不了一次性项目：造不出「固定名单里有打不开的项目」，这条没量到");
+      const register = async (prefix) => {
+        const proj = createDisposableProject(prefix);
+        await app.invoke("add_project", { agentId, path: proj.dir });
+        return proj;
+      };
+      const a = await register("e2e-tabclose-a");
+      // 乙：测试项目目录下现成的一个；没有就再登记一个一次性的
+      const openDirs = new Set(start.tabs.map((t) => norm(t.dir)));
+      const spare = (await listPlusProjects(ctx)).find((item) => norm(item.dir).startsWith(projectsDir + "/") && !openDirs.has(norm(item.dir)));
+      const b = spare ?? (await register("e2e-tabclose-b"));
+      // 应用自己的项目清单要点「刷新项目」才更新（真实用户也是这么看到新目录的）
+      await refreshProjects(ctx);
+      await settleWorkspace(ctx);
+      const plusHas = async (dir) => (await listPlusProjects(ctx)).some((item) => norm(item.dir) === norm(dir));
+      await waitUntil(async () => (await plusHas(a.dir)) && (await plusHas(b.dir)), "「+」的清单里有甲和乙", 15000);
+      await openProjectViaPlus(ctx, a.name);
+      await openProjectViaPlus(ctx, b.name);
+      // 点甲、再点乙：乙是当前标签（固定着的），甲固定在乙左边
+      await pinnedTab(a.name).click();
+      await waitSessionTitles(ctx, 30);
+      await pinnedTab(b.name).click();
+      await waitSessionTitles(ctx, 30);
+      const before = await snapshot();
+      const aAt = before.tabs.findIndex((t) => t.name === a.name);
+      const bAt = before.tabs.findIndex((t) => t.name === b.name && t.current);
+      if (aAt < 1 || bAt !== aAt + 1) throw new Error(`摆不出「甲在乙左边」：${JSON.stringify(before.tabs.map((t) => (t.current ? "*" : "") + t.name))}`);
+      const expected = before.tabs[aAt - 1].name;
+
+      // 把甲从清单里移除：界面上的「移除项目」（从列表隐藏，不删文件）。记下来，收尾取消隐藏
+      const aRow = ((await app.invoke("scan_projects")) ?? []).find((t) => norm(t.path) === norm(a.dir));
+      ctx.state.tabCloseHidden = { name: a.name, dir: a.dir, encoded: aRow?.encoded_name ?? null };
+      await removeProjectViaGui(ctx, a.name, { dir: a.dir });
+      const stillKnown = await projectKnown(ctx, a.dir);
+      await settleWorkspace(ctx);
+      const afterRemove = await snapshot();
+      await ctx.shot("UL30-甲移除以后");
+
+      // 点当前标签（乙）右边的关闭
+      await page.locator('[data-project-tab]:not([draggable]) > button').last().click();
+      await ctx.app.sleep(800);
+      const after = await snapshot();
+      const landed = await app.currentProjectName();
+      await ctx.shot("UL30-关掉乙以后");
+      const shown = (s) => s.tabs.map((t) => (t.current ? "*" : "") + t.name);
+
+      if (stillKnown) throw new Error("甲没有被移除：项目清单里还读得到它");
+      if (afterRemove.tabs.some((t) => t.name === a.name)) throw new Error(`甲移除以后标签条上还有它：${shown(afterRemove)}`);
+      if (!afterRemove.tabs.some((t) => t.name === b.name && t.current)) throw new Error(`移除甲以后当前标签不是乙了：${shown(afterRemove)}`);
+      if (after.tabs.some((t) => t.name === b.name)) throw new Error(`点了「关闭当前项目」以后乙的标签还在（标签 ${shown(after)}；固定名单 ${after.pins.length} 个，其中甲还在名单里）`);
+      if (landed !== expected) throw new Error(`关掉乙以后落在了「${landed}」，应落到甲左边打得开的「${expected}」`);
+      return {
+        甲: a.name,
+        乙: b.name,
+        甲左边打得开的: expected,
+        移除甲以后: shown(afterRemove),
+        关掉乙以后: shown(after),
+        落在: landed,
+        留下的: `一次性项目「${a.name}」${spare ? "" : `、「${b.name}」`}（空目录，登记在手动添加清单里，留着不删）`,
       };
     },
   },

@@ -61,6 +61,30 @@ function sameSessionProject(a: ReadonlyMap<string, string>, b: ReadonlyMap<strin
   return true;
 }
 
+/**
+ * 关掉当前标签以后落到哪个标签。
+ *
+ * 只在**打得开**的标签里找。固定名单里可能留着项目已经不在清单里的（被移除过、目录没了）：标签条不画它们，
+ * 它们也不能当邻居——以前取「名单里排在当前标签左边那一个」，取到这种就找不到能切过去的项目，点关闭什么都不发生。
+ *
+ * 顺序按标签条上的来：固定名单的先后，当前标签不在名单里时它排在最后。
+ * - 左边有打得开的：取离它最近的那个；
+ * - 左边没有：取右边最近的那个；
+ * - 除当前标签以外一个打得开的都没有：返回 null（关闭无效）。
+ */
+export function tabToLandOn(
+  pins: readonly string[],
+  current: string,
+  isOpen: (encoded: string) => boolean,
+): string | null {
+  const openable = pins.filter((encoded) => encoded !== current && isOpen(encoded));
+  if (openable.length === 0) return null;
+  const at = pins.indexOf(current);
+  if (at < 0) return openable[openable.length - 1];
+  const left = openable.filter((encoded) => pins.indexOf(encoded) < at);
+  return left.length ? left[left.length - 1] : openable[0];
+}
+
 interface LastSessionInfo {
   sessionId: string;
   agentId: string;

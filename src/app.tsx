@@ -17,7 +17,7 @@ import { SkipToMainLink } from "@/components/skip-to-main";
 import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecycle-guard";
 import { LanguageSync } from "@/features/window-lifecycle/language-sync";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
-import { useProjectTabs } from "@/components/titlebar/use-project-tabs";
+import { useProjectTabs, tabToLandOn } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
 import logoLightSvg from "@/assets/logo-light.svg";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -462,23 +462,22 @@ useEffect(() => {
   );
 
   // v0.9.6 需求4 补充⑦（用户裁决 2026-11-03）：关闭当前标签不再回管理页——
-  // 切到前一个固定标签（pins 序左邻，无左邻取右邻）；唯一标签时关闭无效果。
+  // 切到前一个固定标签（左邻，无左邻取右邻）；唯一标签时关闭无效果。
   // 关闭同时解除该项目固定（suppressPinOnce 抑制切换触发的离开自动固定）。
+  // 接盘的标签只在打得开的里面找（tabToLandOn）：固定名单里会留着项目已经不在清单里的条目，
+  // 取到它就找不到能切过去的项目，点关闭什么都不发生。
   const handleCloseCurrentTab = useCallback(() => {
     const cur = currentProject;
     if (!cur) return;
-    const idx = projectTabs.pins.indexOf(cur.encoded_name);
-    const others = projectTabs.pins.filter(e => e !== cur.encoded_name);
-    if (others.length === 0) return; // 唯一标签：关闭无效
-    const prevEnc = idx > 0 ? projectTabs.pins[idx - 1] : projectTabs.pins[idx + 1];
-    const target = projects?.find(p => p.encoded_name === prevEnc);
-    if (!target) return;
+    const landEnc = tabToLandOn(projectTabs.pins, cur.encoded_name, (encoded) => projects?.some(p => p.encoded_name === encoded) ?? false);
+    const target = landEnc ? projects?.find(p => p.encoded_name === landEnc) : undefined;
+    if (!target) return; // 除当前标签以外没有打得开的标签：关闭无效
     projectTabs.suppressPinOnce(cur.encoded_name);
     projectTabs.unpinProject(cur.encoded_name);
     // 需求12 补充：关闭标签显式释放被关项目的预连接（幂等——被关项目是
     // 当前焦点时本就随切换重建，此处保证「关闭=释放」语义直接成立）。
     invokeCommand("plugin_preconnect_clear").catch(() => undefined);
-    const last = projectTabs.lastSession[prevEnc];
+    const last = landEnc ? projectTabs.lastSession[landEnc] : undefined;
     handleTabSwitchToProject(target, last?.sessionId ?? null, last?.agentId ?? null);
   }, [currentProject, projects, projectTabs, handleTabSwitchToProject]);
 
