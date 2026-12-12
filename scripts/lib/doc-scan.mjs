@@ -4,7 +4,7 @@
  * 别的检查脚本要用同一套口径也从这里拿。
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /** 扫描的文本后缀；不在表里的文件不看。 */
@@ -44,6 +44,7 @@ export function git(root, args) {
  * 列出要扫的文件：git 管的 + 没被忽略的新文件里文本类的那一部分；`trackedOnly` 只列 git 管的。
  * `skipFiles` 是整份不看的文件名，`skipDirs` 是整棵不看的目录前缀。
  * `roots` 是 git 管的文件里出现过的顶层目录和文件名（不以点开头），用来认「从仓库顶层写起的路径」。
+ * 工作区里已经删掉、还没暂存的文件跳过：git 的清单里还有它，盘上已经没有东西可扫。
  */
 export function listFiles(root, { trackedOnly = false, skipFiles = [], skipDirs = SKIP_DIRS } = {}) {
   const gitFiles = (args) => (git(root, args) ?? "").split("\0").filter(Boolean);
@@ -56,7 +57,11 @@ export function listFiles(root, { trackedOnly = false, skipFiles = [], skipDirs 
   }
   const skip = new Set(skipFiles);
   const files = [...new Set(all)].filter(
-    (f) => !skipDirs.some((d) => f.startsWith(d)) && !skip.has(f) && TEXT_EXT.has(path.extname(f).toLowerCase()),
+    (f) =>
+      !skipDirs.some((d) => f.startsWith(d)) &&
+      !skip.has(f) &&
+      TEXT_EXT.has(path.extname(f).toLowerCase()) &&
+      existsSync(path.join(root, f)),
   );
   return { files: files.sort(), roots };
 }
