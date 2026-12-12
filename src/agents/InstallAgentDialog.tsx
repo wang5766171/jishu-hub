@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { useTranslation } from "react-i18next";
 import { Terminal, Package, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import type { AgentStatus } from "./types";
 import { MIN_NODE_VERSION, nodeVersionSatisfies } from "./version-constants";
@@ -20,6 +21,7 @@ interface InstallAgentDialogProps {
 }
 
 export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: InstallAgentDialogProps) {
+  const { t } = useTranslation();
   const [nodeInstalled, setNodeInstalled] = useState<boolean | null>(null);
   const [nodeVersion, setNodeVersion] = useState<string | null>(null);
   const [nativePkgExists, setNativePkgExists] = useState<boolean | null>(null);
@@ -162,34 +164,37 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                           <div className="p-1.5 rounded-md bg-fill text-primary-ink">
                             <Package className="h-4 w-4" />
                           </div>
-                          <span className="font-medium">通过本地 Node 环境运行安装</span>
+                          <span className="font-medium">{t("install.runtimeTitle", "安装内置运行时")}</span>
                         </div>
                         {nodeInstalled === false && (
                           <span className="text-2xs bg-fill text-(--state-warn-ink) px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <AlertTriangle className="h-3 w-3" /> 需要 Node.js
+                            <AlertTriangle className="h-3 w-3" /> {t("install.needNode", "需要 Node.js")}
                           </span>
                         )}
                         {nodeTooOld && (
                           <span className="text-2xs bg-fill text-(--state-warn-ink) px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <AlertTriangle className="h-3 w-3" /> Node 版本过低
+                            <AlertTriangle className="h-3 w-3" /> {t("install.nodeTooOldBadge", "Node 版本过低")}
                           </span>
                         )}
                       </div>
                       {nodeTooOld && (
                         <p className="text-xs text-(--state-warn-ink) -mt-1">
-                          当前 v{nodeVersion}，Jishu Agent 需要 Node.js ≥ v{MIN_NODE_VERSION}，请升级 Node.js 后重试。
+                          {t("install.nodeTooOldDetail", "当前 v{{current}}，Jishu Agent 需要 Node.js ≥ v{{minimum}}，请升级 Node.js 后重试。", {
+                            current: nodeVersion ?? "",
+                            minimum: MIN_NODE_VERSION,
+                          })}
                         </p>
                       )}
-                      <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
-                        npm install && npm run build
-                      </code>
+                      <p className="text-xs text-muted-foreground -mt-1">
+                        {t("install.runtimeDesc", "安装随包的内置运行时；内置扩展用本机的 npm 安装，因此需要 Node.js。")}
+                      </p>
                       <Button
                         className="w-full"
                         variant={nodeOk ? "default" : "outline"}
                         disabled={!!installing || !nodeOk}
                         onClick={() => handleInstall("native")}
                       >
-                        {installing === "native" ? <Loader2 className="h-4 w-4 animate-spin" /> : "一键安装"}
+                        {installing === "native" ? <Loader2 className="h-4 w-4 animate-spin" /> : t("install.runtimeAction", "一键安装")}
                       </Button>
                     </div>
                   )

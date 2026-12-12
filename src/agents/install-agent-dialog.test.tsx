@@ -79,7 +79,7 @@ describe("InstallAgentDialog：安装方式按数据画（不按身份）", () =
     render(<InstallAgentDialog open agent={agent({})} onOpenChange={vi.fn()} onInstalled={vi.fn()} />);
 
     await screen.findByText("通过 NPM 安装");
-    expect(screen.queryByText("通过本地 Node 环境运行安装")).toBeNull();
+    expect(screen.queryByText("安装内置运行时")).toBeNull();
     expect(screen.queryByText("通过 choco 安装")).toBeNull();
   });
 
@@ -95,7 +95,7 @@ describe("InstallAgentDialog：安装方式按数据画（不按身份）", () =
 
     await screen.findByText("通过 NPM 安装");
     expect(screen.getByText("通过 winget 安装")).toBeInTheDocument();
-    expect(screen.queryByText("通过本地 Node 环境运行安装")).toBeNull();
+    expect(screen.queryByText("安装内置运行时")).toBeNull();
   });
 
   it("只有 native_install_command（无 install_hint）：只画内置运行时卡；npm 卡与原生卡都不画", async () => {
@@ -108,8 +108,23 @@ describe("InstallAgentDialog：安装方式按数据画（不按身份）", () =
       />,
     );
 
-    await screen.findByText("通过本地 Node 环境运行安装");
+    await screen.findByText("安装内置运行时");
     expect(screen.queryByText("通过 NPM 安装")).toBeNull();
     expect(screen.queryByText("通过 choco 安装")).toBeNull();
+  });
+
+  it("内置运行时卡：整卡不出现 npm install && npm run build 这句命令（实际安装不走 npm）", async () => {
+    render(
+      <InstallAgentDialog
+        open
+        agent={agent({ install_hint: null, native_install_command: "jishu-hub-internal-install" })}
+        onOpenChange={vi.fn()}
+        onInstalled={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("安装内置运行时");
+    expect(screen.queryByText("npm install && npm run build")).toBeNull();
+    expect(document.body.textContent ?? "").not.toContain("npm install && npm run build");
   });
 });
