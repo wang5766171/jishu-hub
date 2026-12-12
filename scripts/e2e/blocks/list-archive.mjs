@@ -17,17 +17,20 @@
  *
  * 另有一组要模型的（listArchiveModelCases，单独的场景包）：
  * - LA-7  新建一个测试会话、发一句话 → 归档它 → 在它里面再发一句话 → 它照常回答、还留在「已归档」里（要模型，一律 flash；
- *          测试建的会话留着，收尾取消它的归档）。只在测试自己新建的会话里说话。
- * 真的批量删除没有真机用例（要建自己的会话 / 任务再删）。
+ *          只在测试自己新建的会话里说话，测试建的会话留着，收尾取消它的归档）
+ * - LA-8  经表单建一个一次性的任务，趁它还没结束右键「删除任务」：确认框写明会先取消，确认后它被取消并删除（要模型，一律 flash）
+ * 删除规矩：没结束的任务也能删，先取消再删除（人和脚本都一样）；这条用例删的只有它自己建的那个任务。
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { currentProject, fullIdOf, listSessions, openProjectViaPlus, restoreTabsAfterPlus, settleWorkspace } from "./common-v0100.mjs";
-import { leaveCommand, openCommand } from "./command-center.mjs";
+import { ccRestore, createTask, ensureNotAutoRun, leaveCommand, nonce, openCommand } from "./command-center.mjs";
 import { sendAndWaitReply } from "../steps/stream-chat.mjs";
 
 const MARKER_FILE = path.join(os.tmpdir(), "jishu-e2e-list-archive.json");
+/** 行上写着的任务状态里，算「已结束」的两种（中英都认）。 */
+const ENDED_STATUS_TEXT = new Set(["已完成", "已取消", "Completed", "Cancelled"]);
 
 const firstLine = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 400);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -208,7 +211,7 @@ export const listArchiveCases = [
     id: "LA-2",
     name: "任务清单：右键归档一个已结束的任务，它进最后默认收起的「已归档」；「需要你处理」的数字等于那一组的行数",
     feature: "任务清单 × 归档",
-    steps: "进指挥台 → 数「需要你处理」那一组有几行、问后端「需要你处理」有几个 → 挑「已结束」里的第一个右键 →「归档」→ 看最后一组是收起的「已归档」、这一行不在了 → 展开看它带着归档标记、状态没变 → 右键「取消归档」→ 回到「已结束」",
+    steps: "进指挥台 → 数「需要你处理」那一组有几行、问后端「需要你处理」有几个 → 挑「已结束」里的第一个右键 →「归档」→ 看最后一组是收起的「已归档」、这一行不在了 → 展开看它带着归档标记、状态没变 → 右键它：灰掉的「取消任务」只在标签后面带一个问号，点问号才展开说明 → 右键「取消归档」→ 回到「已结束」",
     expect: "那一组的行数和后端的数相等；归档后最后一组是「已归档」、收着、条数多 1，这一行不画；展开后它带着归档标记、状态还是原来那个；取消归档后回到「已结束」、后端里不再标着归档",
     needs: "none",
     timeoutMs: 150000,
@@ -241,6 +244,20 @@ export const listArchiveCases = [
       if ((await taskRow(ctx, id).getAttribute("data-task-archived")) !== "true") throw new Error("展开后这一行没带着归档标记");
       const statusAfter = (await taskRow(ctx, id).locator("[data-task-status]").textContent()).trim();
       if (statusAfter !== statusBefore) throw new Error(`归档把任务的状态从「${statusBefore}」改成了「${statusAfter}」`);
+      // 已结束的任务：「取消任务」灰着，标签后面只有一个问号、不把原因挤在标签后面；点问号才在菜单里展开说明
+      await taskRow(ctx, id).click({ button: "right" });
+      const cancelItem = page.getByRole("menuitem", { name: /取消任务|Cancel task/ });
+      await cancelItem.waitFor({ state: "visible", timeout: 6000 });
+      if ((await cancelItem.getAttribute("aria-disabled")) !== "true") throw new Error("已结束的任务上「取消任务」没有灰掉");
+      const hintPattern = /已结束的任务不能再取消|Finished tasks cannot be cancelled/;
+      if (await page.getByText(hintPattern).count()) throw new Error("没点问号，说明就已经写在菜单里了");
+      // 自动化工具把带 aria-disabled 的项里的东西一律当成「不可用」，真机上鼠标点是好的：强点
+      await cancelItem.getByRole("button", { name: /^(帮助|Help)$/ }).click({ force: true, timeout: 6000 });
+      await page.getByText(hintPattern).waitFor({ state: "visible", timeout: 4000 });
+      if (!(await page.getByRole("menu").count())) throw new Error("点了问号菜单就关了");
+      await ctx.shot("LA2-灰掉的取消任务的说明收在问号里");
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "detached", timeout: 6000 }).catch(() => {});
       await clickMenuItem(page, taskRow(ctx, id), "取消归档");
       ctx.state.archivedTasks = [];
       await page.locator(`[data-task-group="ended"] button[data-task-id="${id}"]`).waitFor({ state: "attached", timeout: 15000 });
@@ -466,7 +483,7 @@ export const listArchiveCases = [
       await taskRow(ctx, live).click({ button: "right" });
       const cancelItem = page.getByRole("menuitem", { name: /取消任务/ });
       await cancelItem.waitFor({ state: "visible", timeout: 6000 });
-      const cancelDisabled = await cancelItem.getAttribute("data-disabled");
+      const cancelDisabled = await cancelItem.getAttribute("aria-disabled");
       await page.keyboard.press("Escape");
       await cancelItem.waitFor({ state: "detached", timeout: 6000 }).catch(() => {});
       if (cancelDisabled !== null) throw new Error("没结束的任务归档以后「取消任务」不能点了");
@@ -481,10 +498,10 @@ export const listArchiveCases = [
   },
   {
     id: "LA-6",
-    name: "批量删除的确认框：会话写明删几个；任务写明删几个、另有几个还没结束不删；点「取消」一条都不删",
+    name: "批量删除的确认框：会话写明删几个；任务写明删几个、其中有几个还没结束会先取消；点「取消」一条都不删",
     feature: "批量删除 × 确认框",
-    steps: "会话：右键一条 →「多选」→ 再点一条 → 操作栏「删除」→ 看确认框写明删 2 个会话 → 点「取消」→ 看两条都还在、还停在多选里 → 按 Esc。任务：多选一个已结束的和一个进行中的 → 操作栏「删除」→ 看确认框写明删 1 个、另有 1 个还没结束不删 → 点「取消」→ 看两个任务都还在 → 按 Esc",
-    expect: "确认框里的数量和原因都对；点了「取消」以后会话和任务一条都没少，还停在多选里（真删掉了才退出）；按 Esc 退出",
+    steps: "会话：右键一条 →「多选」→ 再点一条 → 操作栏「删除」→ 看确认框写明删 2 个会话 → 点「取消」→ 看两条都还在、还停在多选里 → 按 Esc。任务：多选一个已结束的和一个进行中的 → 操作栏「删除」→ 看确认框写明删 2 个、其中有 1 个还没结束会先取消再删除 → 点「取消」→ 看两个任务都还在、那个进行中的没被取消 → 按 Esc",
+    expect: "确认框里的数量都对；点了「取消」以后会话和任务一条都没少、一个任务都没被取消，还停在多选里（真删掉了才退出）；按 Esc 退出",
     needs: "none",
     timeoutMs: 180000,
     run: async (ctx) => {
@@ -522,12 +539,19 @@ export const listArchiveCases = [
       await taskDialog.waitFor({ state: "visible", timeout: 8000 });
       const taskText = (await taskDialog.textContent()) || "";
       await ctx.shot("LA6-任务批量删除的确认框");
-      if (!/将删除\s*1\s*个任务/.test(taskText) && !/\b1\s*task\b/.test(taskText)) throw new Error(`任务的确认框没有写明删 1 个：「${taskText.slice(0, 160)}」`);
-      if (!/另有\s*1\s*个还没结束/.test(taskText) && !/\b1\s*unfinished\b/.test(taskText)) throw new Error(`任务的确认框没有说另有 1 个还没结束不删：「${taskText.slice(0, 160)}」`);
+      // 勾了一个已结束的和一个进行中的：删 2 个，其中 1 个会先取消再删除
+      if (!/将删除\s*2\s*个任务/.test(taskText) && !/\b2\s*tasks\b/.test(taskText)) throw new Error(`任务的确认框没有写明删 2 个：「${taskText.slice(0, 160)}」`);
+      if (!/其中有\s*1\s*个还没结束，会先取消再删除/.test(taskText) && !/\b1\b[^.]*\bwill be cancelled first/.test(taskText)) {
+        throw new Error(`任务的确认框没有说其中有 1 个还没结束、会先取消再删除：「${taskText.slice(0, 160)}」`);
+      }
       await cancelDialog(page);
       const list = await taskListOf(ctx);
       for (const id of [ended, live]) {
         if (!taskById(list, id)) throw new Error(`点了「取消」，任务 ${id.slice(0, 8)} 还是被删了`);
+      }
+      const liveAfter = taskById(list, live);
+      if (liveAfter.status === "done" || liveAfter.status === "cancelled") {
+        throw new Error(`点了「取消」，进行中的任务却被取消 / 结束了（现在是「${liveAfter.status}」）`);
       }
       if (!(await taskBar(ctx).count())) throw new Error("点了「取消」以后退出了多选（真删掉了才退出）");
       await taskNav(ctx).press("Escape");
@@ -595,6 +619,67 @@ export const listArchiveModelCases = [
       const ids = ctx.state.archivedSessions ?? [];
       if (ids.length) await ctx.app.invoke("archive_set_sessions", { sessionIds: ids, archived: false });
       return ids.length ? `取消了 ${ids.length} 条测试会话的归档标记（会话留着）` : "没有要还原的（测试会话留着）";
+    },
+  },
+  {
+    id: "LA-8",
+    name: "删除一个还没结束的任务：确认框写明会先取消；确认后它被取消并删除，清单里和档案库里都没有它了",
+    feature: "删除任务 × 没结束的任务",
+    steps: "经「新建任务」表单建一个任务（不限项目；目标是一句只让主智能体回话、不碰文件的话）→ 趁它还没结束（待分派 / 分派中 / 待确认方案）右键 →「删除任务」→ 看确认框写明「还没结束，会先取消」、按钮是「取消并删除」→ 点它 → 看清单里没有它了、后端里也读不到它了 → 等 20 秒再看，晚到的方案没有把它带回来",
+    expect: "没结束的任务也能直接删：确认框写明还没结束、会先取消；确认后任务从清单和档案库里都没了；主智能体稍后交上来的方案不会让任务重新出现",
+    needs: "model",
+    timeoutMs: 600000,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      await ensureNotAutoRun(ctx);
+      const tag = nonce();
+      const goal = `只回复一句话说明你准备怎么做，不要创建或修改任何文件。验证标记：${tag}`;
+      ctx.state.la8Task = null;
+      const task = await createTask(ctx, { goal, scope: [], tier: "全托管", autoRun: false });
+      ctx.state.la8Task = task.id;
+      await waitTaskList(ctx);
+      const row = taskRow(ctx, task.id);
+      await row.waitFor({ state: "attached", timeout: 15000 });
+      const statusBefore = (await row.locator("[data-task-status]").textContent()).trim();
+      if (ENDED_STATUS_TEXT.has(statusBefore)) ctx.skip(`建任务返回的时候它已经结束了（${statusBefore}），凑不出「还没结束」的前提`);
+
+      await clickMenuItem(page, row, "删除任务");
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor({ state: "visible", timeout: 8000 });
+      const text = (await dialog.textContent()) || "";
+      await ctx.shot("LA8-删除还没结束的任务的确认框");
+      if (!/还没结束/.test(text) || !/会先取消/.test(text)) throw new Error(`确认框没有写明还没结束、会先取消：「${text.slice(0, 160)}」`);
+      await dialog.getByRole("button", { name: "取消并删除" }).click({ timeout: 6000 });
+      await dialog.waitFor({ state: "detached", timeout: 8000 });
+      await row.waitFor({ state: "detached", timeout: 15000 });
+      // 点了「取消并删除」：这一条是一次性的测试任务，删掉是这一条用例的目的
+      ctx.state.la8Task = null;
+      const stillThere = await ctx.app.invoke("command_center_get_task", { taskId: task.id }).then(() => true, () => false);
+      if (stillThere) throw new Error("清单里没有了，后端里还读得到这个任务");
+      // 主智能体多半还在出方案：等一会儿，晚到的方案不能把任务带回来
+      await ctx.app.sleep(20000);
+      const list = await taskListOf(ctx);
+      if (list.some((item) => item.id === task.id)) throw new Error("过了 20 秒任务又出现在清单里（晚到的方案把它带回来了）");
+      await ctx.shot("LA8-删除以后");
+      await leaveCommand(ctx);
+      return { 任务: task.id.slice(0, 8), 删除前的状态: statusBefore, 清单里: "没有了", 档案库里: "读不到了", "20 秒后": "没有回来" };
+    },
+    restore: async (ctx) => {
+      const id = ctx.state.la8Task;
+      const notes = [];
+      // 用例半途失败：测试建的一次性任务取消并删掉，不留半截
+      if (id) {
+        await ctx.app.invoke("command_center_cancel_task", { taskId: id }).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const gone = await ctx.app.invoke("command_center_delete_task", { taskId: id }).then(() => true, () => false);
+        notes.push(gone ? "收尾取消了测试建的任务并删掉" : "收尾想删掉测试建的任务没成，它还在档案库里");
+      }
+      await leaveCommand(ctx).catch(() => {});
+      const result = await ccRestore(ctx);
+      // ccRestore 回的是 { 还原: "…" }：摊成文字
+      const restored = typeof result === "string" ? [result] : Object.values(result ?? {}).map((value) => (Array.isArray(value) ? value.join("，") : String(value)));
+      return [...restored, ...notes].join("；");
     },
   },
 ];
