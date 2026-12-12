@@ -903,17 +903,23 @@ async fn pi_rpc_connection_loop(
         // 状态迁移都发生在 select 分支内，此处统一收口，避免逐点翻转移漏。
         // CancelPending 期间旧回合尚未收到 TurnComplete，仍算进行中。
         turn_active.store(!matches!(state, LoopState::Idle), Ordering::Relaxed);
-        // 需求9：每轮循环头部先取运行时自己排的命令——有则本轮先处理它，再
-        // 回去等外面的命令。两个分支产出同一类型的 Future（Option<AcpCommand>），
-        // 经 Box<dyn Future> 抹平；不能整体 `async move` 包住 `command_rx.recv()`，
-        // 那会把接收端搬进 Future——Future 随 select 分支被丢，等于关掉命令通道。
-        let queued_now = queued_cmd.take();
+        // 需求9：每轮循环头部先处理运行时自己排的命令，再回去等外面的命令。两个分支产出同一类型的
+        // Future（Option<AcpCommand>），经 Box<dyn Future> 抹平。
+        // 排下的命令在**这一分支第一次被轮询时**才取走，不是进循环头部时：select! 里别的分支先就绪，
+        // 这一分支会被整个丢掉——进头部就取走的命令跟着一起丢。真机上丢过：回合收场把停在引擎队列
+        // 里的引导改作新消息排给下一轮，引擎对 clear_queue / get_commands 的应答这时也在往回走，
+        // 两个分支同时就绪、随机挑中了输出行，日志里有「改作一条新消息发出」、引擎却从没收到。
+        // 没被选中时命令还留在 queued_cmd 里，下一轮接着发。
+        // 按引用借、不整体 async move 包住 command_rx.recv()：那会把接收端搬进 Future，Future 随
+        // select 分支被丢，等于关掉命令通道。
         let cmd_future: std::pin::Pin<
             Box<dyn std::future::Future<Output = Option<AcpCommand>> + Send + '_>,
-        > = match queued_now {
-            Some(cmd) => Box::pin(std::future::ready(Some(cmd))),
-            None => Box::pin(command_rx.recv()),
-        };
+        > = Box::pin(std::future::poll_fn(|cx| {
+            if let Some(cmd) = queued_cmd.take() {
+                return std::task::Poll::Ready(Some(cmd));
+            }
+            command_rx.poll_recv(cx)
+        }));
         let idle_deadline = tokio::time::Instant::now() + IDLE_TIMEOUT;
         // v0.9.5 需求2 测试期：watchdog deadline（绝对时刻，事件到达清零——
         // 非每轮重算，防模型慢时误杀）。

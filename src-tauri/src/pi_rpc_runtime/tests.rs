@@ -2118,6 +2118,9 @@ const abortSettleAborted = process.env.FAKE_PI_ABORT_SETTLE !== 'false';
 const abortSettleDelayMs = parseInt(process.env.FAKE_PI_ABORT_SETTLE_DELAY_MS || '0', 10);
 // 需求9：普通回合起完停在半路，等下一次 set_thinking_level 才收口。
 const turnHolds = process.env.FAKE_PI_TURN_HOLDS === '1';
+// FAKE_PI_TRAILING=1：收场之后紧跟再吐一行主循环不认识的（它会把这行丢掉）——
+// 真机上这一刻引擎对 clear_queue / get_commands 的应答正往回走，和主循环刚排下要发的命令同时就绪。
+const trailing = process.env.FAKE_PI_TRAILING === '1';
 let firstPrompt = true;
 let held = false;
 let compactId = null;
@@ -2134,6 +2137,7 @@ const persistUser = (m) => {
 const settle = (aborted) => {
   send({ type: 'agent_end' });
   send({ type: 'agent_settled', aborted: aborted });
+  if (trailing) send({ type: 'trailing_probe' });
 };
 const turn = (m) => {
   send({ type: 'response', id: m.id, command: 'prompt', success: true, data: { disposition: 'started' } });
@@ -5296,5 +5300,74 @@ fn session_file_replay_for_notices_runs_on_the_blocking_pool() {
     assert!(
         body.contains(concat!("tokio::task::", "spawn_blocking")),
         "会话文件的重放必须放阻塞线程池：{body}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 回合收场时改发的引导，不能因为引擎那边同时有行在等就被主循环丢掉
+// ---------------------------------------------------------------------------
+
+/// 主循环每轮用 `select!` 等三样：要发给引擎的命令、引擎的输出行、到期。运行时自己排下的那条改发
+///（排给下一轮循环）如果在这一轮进 `select!` 之前就被取走、包成「立刻就绪」的分支，而引擎那边恰好
+/// 也有行在等（真机上就是它对 clear_queue / get_commands 的应答），两个分支同时就绪时 `select!` 随机
+/// 挑一个——挑中了输出行，命令那个分支连同里面的内容一起被丢掉：日志里有「改作一条新消息发出」，
+/// 引擎却从没收到，会话落盘里也没有这条引导，前端那一格占位从此一直挂着。
+///
+/// 假引擎在收场之后紧跟再吐一行（FAKE_PI_TRAILING），让「输出行同时就绪」每一遍都成立；同一个场景
+/// 重复 20 遍——改前每一遍有一半概率丢，20 遍一次都不丢的概率约百万分之一。
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // 同既有假引擎用例：环境锁整段持有（串行化假引擎用例），跨 await 是有意的
+async fn resent_parked_steer_is_not_dropped_when_stdout_is_ready_too() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 回归测试");
+        return;
+    }
+    let _guard = lock_env();
+    const RUNS: usize = 20;
+    let mut lost: Vec<(usize, Vec<String>)> = Vec::new();
+    for i in 0..RUNS {
+        let session = format!("parked-resend-race-{i}");
+        crate::pending_messages::drop_session(&session);
+        let pi = FakePi::spawn(
+            &format!("parked-resend-race-{i}"),
+            &session,
+            "hold",
+            Some("first-a".to_string().into()),
+            &[("FAKE_PI_TRAILING", "1")],
+        )
+        .await;
+        pi.wait_engine("SENT agent_start").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // 回合中途的引导：引擎入队不回显——这一轮收场，没人取用，运行时要把它改作新消息发出。
+        pi.control.steer("parked-alpha".to_string()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        pi.control
+            .set_thinking_level("high".to_string())
+            .await
+            .unwrap();
+        // 改作的新消息被引擎当一轮跑完 = 第二次「回合完成」。
+        let deadline = std::time::Instant::now() + Duration::from_millis(2000);
+        loop {
+            let done = pi
+                .events()
+                .iter()
+                .filter(|tag| *tag == "turn_complete:Complete")
+                .count();
+            if done >= 2 || std::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if !pi.engine_prompts().iter().any(|p| p == "parked-alpha") {
+            lost.push((i, pi.events()));
+        }
+        drop(pi);
+        crate::pending_messages::drop_session(&session);
+    }
+    assert!(
+        lost.is_empty(),
+        "改发的引导被主循环丢掉了 {} 遍（共 {RUNS} 遍），每遍的 hub 事件：{:?}",
+        lost.len(),
+        lost
     );
 }
