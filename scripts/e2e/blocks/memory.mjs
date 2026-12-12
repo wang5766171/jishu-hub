@@ -37,6 +37,9 @@ const MEM_DIR = path.join(HOME, "memory");
 const SETTINGS_FILE = path.join(HOME, "memory-settings.json");
 const PINNED_FILE = path.join(HOME, "session-pinned.json");
 const RESERVED = new Set(["overview.md", "instructions.md"]);
+/** 本场景包自己建的测试记忆的文件名，两种形状：经界面建的 `e2e-<用途>-<随机数>`、让智能体经命令行建的 `e2e写入<随机数>`
+ *  （名字归一后带 .md；概览行的文件名那一格按同一个样子写）。对账时不把它们算进用户的数据，收尾时见到以前各轮留下的就经界面删掉。 */
+const OURS = /^e2e(?:写入\d{4,}|-(?:记忆|编辑|删除|失效|用户画像|占位|暗号)-[\w-]+?)(?:\.md)?$/i;
 const GUIDE = "<JISHU-MEMORY-GUIDE>";
 const PINNED = "<JISHU-SESSION-PINNED>";
 const nonce = () => String(Date.now()).slice(-6);
@@ -2197,12 +2200,16 @@ mmBlocks.push({
     const file = ctx.state.mmWriteFile;
     delete ctx.state.mmWriteFile;
     if (!file) return { 还原: "不需要" };
+    // 列表里那一行按归一后的名字记（带 .md）：按不带后缀的名字找不到这一行，删不掉又不抛错。
+    // 删没删成看返回值——没删成就报失败，不能回报「删了」。
+    const why = `${file}.md 写在真实的全局记忆里，没能经界面删掉——请到管理页「记忆与进化」手动删除`;
     try {
       await openEvolve(ctx);
-      await guiDeleteMemory(ctx, "global", file);
-      return { 还原: `删了 ${file}` };
+      if (!(await guiDeleteMemory(ctx, "global", `${file}.md`))) throw new Error(`记忆列表里没有 ${file}.md 这一行`);
+      untrackMemory(ctx, `${file}.md`);
+      return { 还原: `删了 ${file}.md` };
     } catch (e) {
-      return { 还原: `没删掉 ${file}：${e?.message || e}` };
+      throw new Error(`${why}：${e?.message || e}`);
     }
   },
   // 判别线：回合结束悬浮窗没弹 / 「刚写入」里没有这个文件名 / 磁盘上没有这个文件 —— 会红
@@ -2220,25 +2227,28 @@ mmBlocks.push({
     await ctx.shot("MM9-写入后悬浮窗自动弹开");
     await closeDialogMemory(ctx);
     if (!fs.existsSync(path.join(MEM_DIR, `${file}.md`))) throw new Error(`记忆目录里没有 ${file}.md（智能体说好了但没写）`);
-    return { 文件: file, 悬浮窗自动弹开: true, 标刚写入: true };
+    // 记进「本块建的」：收尾对账那一步兜底——这一条还原没删掉时，由它再经界面删一次。
+    (ctx.state.memCreated ??= []).push({ scope: "global", file: `${file}.md` });
+    return { 文件: `${file}.md`, 悬浮窗自动弹开: true, 标刚写入: true };
   },
 });
 
 // ═══════════════ 四、还原核对 ═══════════════
+// 这一块不是「清理类」用例（运行器默认不跑清理类——测试建的任务、会话、项目留着给用户看）：
+// 它对的是**用户真实的记忆库**，里面的测试记忆会被智能体当成真记忆读进去；只删本场景包自己建的那几条。
+// 所以每次都跑，排在最后。
 export const memoryCleanupCases = [
   {
     id: "MGX-1",
     name: "核对：记忆目录、机制设置、钉住清单与运行前一致",
     feature: "副作用还原（对账 ~/.jishu-hub）",
-    steps: "拿运行前第一块拍的快照对账现在：memory/ 的文件清单与概览行、memory-settings.json 的 settings、session-pinned.json 的内容、个性化指令正文；本块建的记忆若还留在磁盘上，经界面删掉",
-    expect: "主题文件与概览行、机制设置、钉住清单、指令正文都与运行前一致；对不上的地方在日志里大声报出来（不删不认识的文件）",
+    steps: "本块建的记忆若还留在磁盘上、以及以前各轮留在这套记忆库里的本场景包测试记忆，经界面删掉 → 拿运行前第一块拍的快照对账现在：memory/ 的文件清单与概览行、memory-settings.json 的 settings、session-pinned.json 的内容、个性化指令正文",
+    expect: "主题文件与概览行、机制设置、钉住清单、指令正文都与运行前一致；对不上的地方在日志里大声报出来（不删不认识的文件）；本场景包自己的测试记忆（e2e写入<随机数>、e2e-<用途>-<随机数>）一条都不留在真实的记忆库里",
     needs: "none",
     timeoutMs: 180000,
-    cleanup: true,
     // 判别线（以 ctx.warn 大声报出，不删不认识的文件）：主题文件多出 / 少了、概览行变了、设置变了、session-pinned.json 变了、指令正文变了
     run: async (ctx) => {
       const shot = ctx.state.memSnapshot;
-      if (!shot) ctx.skip("本轮没有拍到运行前快照（没有跑过需要界面的记忆用例），无从对账");
       // 本块建的记忆若还原没做成：能经界面删的经界面删（只动本块建过的那几个文件名）
       const cleaned = [];
       for (const m of ctx.state.memCreated || []) {
@@ -2252,15 +2262,38 @@ export const memoryCleanupCases = [
           /* 留给下面的对账报出来 */
         }
       }
+      // 以前各轮没收掉的（那一轮被中断，或还原没找着那一行）：本场景包建的文件名一眼认得出（OURS），
+      // 也经界面删掉并记下来——留在真实的记忆库里，下次智能体读到会把用例带偏。只认这两个形状，别的文件不碰。
+      const stale = fs
+        .readdirSync(MEM_DIR)
+        .filter((f) => OURS.test(f) && !(ctx.state.memCreated || []).some((m) => m.file === f));
+      for (const file of stale) {
+        try {
+          await openEvolve(ctx);
+          if (await guiDeleteMemory(ctx, "global", file)) cleaned.push(`${file}（以前某一轮留下的）`);
+        } catch {
+          /* 留给下面的对账报出来 */
+        }
+      }
+      if (!shot) {
+        // 这一轮没跑到要界面的用例（或只点名了本块）：没有快照可对账，清掉留下的就算完
+        if (!cleaned.length) ctx.skip("本轮没有拍到运行前快照（没有跑过需要界面的记忆用例），无从对账");
+        return { 兜底删除: cleaned, 一致: "这一轮没有运行前快照，没对账" };
+      }
       const now = snapshotMem();
       const before = shot.snap;
-      const topics = (files) => files.filter((f) => f.toLowerCase().endsWith(".md") && !RESERVED.has(f.toLowerCase())).map((f) => f.toLowerCase());
+      // 本场景包自己的测试记忆不算用户数据：对账时两边都不看它（删掉了也不该报「清单变了」）
+      const topics = (files) =>
+        files
+          .filter((f) => f.toLowerCase().endsWith(".md") && !RESERVED.has(f.toLowerCase()) && !OURS.test(f))
+          .map((f) => f.toLowerCase());
+      const overviewRowsOf = (rows) => (rows ?? []).filter((row) => !OURS.test(row.file));
       const instrFiles = ["instructions.md", "instructions.history.json"];
       const diff = [];
       const a = topics(before.files);
       const b = topics(now.files);
       if (JSON.stringify(a) !== JSON.stringify(b)) diff.push(`主题文件清单变了：运行前 ${JSON.stringify(a)}，现在 ${JSON.stringify(b)}`);
-      if (JSON.stringify(before.overview) !== JSON.stringify(now.overview)) diff.push(`概览行变了：运行前 ${JSON.stringify(before.overview)}，现在 ${JSON.stringify(now.overview)}`);
+      if (JSON.stringify(overviewRowsOf(before.overview)) !== JSON.stringify(overviewRowsOf(now.overview))) diff.push(`概览行变了：运行前 ${JSON.stringify(overviewRowsOf(before.overview))}，现在 ${JSON.stringify(overviewRowsOf(now.overview))}`);
       for (const key of ["inject_mode", "inject_threshold_percent", "pinned_budget_tokens", "instructions_enabled"]) {
         if (String(before.settings?.[key]) !== String(now.settings?.[key])) diff.push(`机制设置 ${key}：运行前 ${before.settings?.[key]}，现在 ${now.settings?.[key]}`);
       }
