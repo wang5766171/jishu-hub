@@ -1,21 +1,21 @@
 /**
- * 积木：评审修复轮 R1（十条修复的界面层验证）。
- * 对应评审 R1-0~R1-8。单测覆盖不到的「用户看得见的效果」在这里验证；
+ * 积木：十条修复的界面层验证。
+ * 单测覆盖不到的「用户看得见的效果」在这里验证；
  * 无法稳定自动化构造的时序（如工具失败后重跑、迟到的中止回执）由单测锁定，
  * 本文件只验证能稳定走到的用户路径，并在结果里如实写明覆盖到了哪一步。
  *
  * 与其他积木文件不同的三点：
- * - F7 会点「停用并安装」——仅此一块（用户裁决的验证方式：真装冲突扩展并选
+ * - F7 会点「停用并安装」——仅此一块（真装冲突扩展并选
  *   「停用并安装」，验完自动恢复）。其他场景包仍然一律取消冲突卡。
  * - F6 在套装件都已装的环境里，会临时卸掉一个「本地件」（装/卸只是写/删一个清单文件，
  *   不联网）来造出可装项，用例结束时装回。
  * - 还原类积木两块（无论前面成败都会执行）：FX1 还原冲突停用与扩展，FX2 把精选件调回原状。
- *   评审修复轮 R2：台账为空时它们不再直接跳过，而是拿当前实测与运行前的基线比
+ *   台账为空时它们也不直接跳过，而是拿当前实测与运行前的基线比
  *   （安装用例超时之后才装上的扩展、F6 中途失败时没记全的精选件，都靠这一步兜住）。
  */
 import fs from "node:fs";
 import { expect } from "../lib-pw.mjs";
-import { findSessionFilesById, normPath } from "./common-v0100.mjs";
+import { findSessionFilesById, normPath, openManage } from "./common-v0100.mjs";
 
 // 长任务要足够长：数到 600 在模型快时十来秒就结束，后面还要在回合内做停止/暂存等动作
 const LONG_TASK = "请从 1 数到 1500，每个数字单独一行，其他什么都不要说。";
@@ -317,7 +317,7 @@ export const fixRoundReloadCases = [
   {
     id: "F6",
     name: "套装装完关掉再开另一个：有安装入口，不停在上次汇总",
-    feature: "套装详情弹层（需求5）/ 评审 R1-7 运行结果属于弹层的一次打开",
+    feature: "套装详情弹层 / 运行结果属于弹层的一次打开",
     steps: "精选页 → 打开一个有「未装的本地件」的套装（都已装时临时卸一个造出来）→ 只装这一件 → 关闭 → 打开另一个套装 → 读页脚 → 调回原状",
     expect: "第二个套装的页脚是安装入口（或全部已安装），不显示上一次的「安装完成」汇总和「重试失败项」",
     needs: "none",
@@ -388,7 +388,7 @@ export const fixRoundReloadCases = [
       await expect(dialog).toContainText(/成功 1 项/, { timeout: 60000 });
       const firstRun = (await dialog.textContent()).replace(/\s+/g, " ").trim();
       await ctx.shot("F6-第一个套装装完");
-      // 借出的件要实测装回了才算回到原状（评审修复轮 R2：原来只凭弹层文案「成功 1 项」销账）；
+      // 借出的件要实测装回了才算回到原状（不能只凭弹层文案「成功 1 项」销账）；
       // 没装上则留在目标态表里，由还原用例 FX2 装回
       if (borrowed && (await isInstalled(want))) delete ctx.state.curatedTarget[want];
       await app.click("Close", { scope: dialog });
@@ -423,7 +423,7 @@ export const fixRoundCases = [
   {
     id: "F1",
     name: "挂工具的消息重开会话不再出现「未送达」重复",
-    feature: "发送防丢账（需求2 账先行）/ 评审 R1-1 账本身份化",
+    feature: "发送防丢账（账先行）/ 账本身份化",
     steps: "新对话 → 加号菜单挂一个工具 → 补正文 → 回车 → 等回合结束 → 重载页面回到该会话 → 读消息区",
     expect: "该消息只出现一次；页面没有「未送达」徽标",
     needs: "model",
@@ -467,7 +467,7 @@ export const fixRoundCases = [
   {
     id: "F2",
     name: "新对话 id 解析前暂存的消息不丢且会投递",
-    feature: "待发送区随会话 id 解析搬家（需求21）",
+    feature: "待发送区随会话 id 解析搬家",
     steps: "新对话发长任务 → 紧接着（会话头仍是临时键时）连发两条进暂存 → 等 id 解析 → 等全部回合结束",
     expect: "id 解析后两张暂存卡片仍在；落盘真值里两条都被投递",
     needs: "model",
@@ -497,7 +497,7 @@ export const fixRoundCases = [
         ctx.state.modelOk = true;
         attempts.push(headerWhenStaged);
         if (!/pending/.test(headerWhenStaged)) {
-          // 没赶上：换一个新会话再试。先等这条长任务收场（评审修复轮 R2：原来直接换下一个，最多两个
+          // 没赶上：换一个新会话再试。先等这条长任务收场（不能直接换下一个，最多两个
           // 长任务留在后台继续跑、和后面的用例抢界面）——等 4 分钟还在跑就点停止结束它
           const idle = await app.waitIdle(3000, 240000).catch(() => ({ idle: false }));
           if (!idle.idle) {
@@ -540,7 +540,7 @@ export const fixRoundCases = [
   {
     id: "F3",
     name: "停止后立刻重发：新消息得到完整回复、不卡「处理中」",
-    feature: "回合归属（评审 R1-4）/ 停止与重发",
+    feature: "回合归属 / 停止与重发",
     steps: "新对话发长任务 → 回合启动后立刻点停止 → 立刻重发一条 → 等全部回合结束",
     expect: "重发的消息落盘、其后有一条助手回复；页面停止钮退场（不卡处理中）",
     needs: "model",
@@ -586,7 +586,7 @@ export const fixRoundCases = [
   {
     id: "F4",
     name: "回合结束自动发送的消息点名了工具，工具说明已注入",
-    feature: "发送入口统一确定本条工具集（评审 R1-5）",
+    feature: "发送入口统一确定本条工具集",
     steps: "新对话发长任务 → 等 id 解析 → 暂存一条带 @[工具名] 的消息（不点引导）→ 等回合结束自动发送",
     expect: "落盘的这条消息里带有该工具的说明块，且保留 @[工具名] 字样",
     needs: "model",
@@ -626,9 +626,9 @@ export const fixRoundCases = [
   {
     id: "F7",
     name: "真装冲突扩展选「停用并安装」：同步后不复活、引擎健康、卸载后恢复",
-    feature: "冲突治理（需求15）/ 评审 R1-0 停用落到启停闸门 / 装后引导卡文案（R1-8）",
+    feature: "冲突治理 / 停用落到启停闸门 / 装后引导卡文案",
     steps: "扩展生态页点会冲突的候选「安装」→ 冲突卡选「停用并安装」→ 触发一次插件重载（注册同步）→ 新建对话发消息 → 卸载该扩展",
-    expect: "被停用的扩展不在已装源、登记簿显示停用；同步后依旧；新对话能正常得到回复；引导卡不写「pi 扩展」；卸载后被停用的扩展全部恢复",
+    expect: "被停用的扩展不在已装源、登记簿显示停用；同步后依旧；新对话能正常得到回复；引导卡不写「pi 扩展」；卸载后被停用的扩展全部恢复；不点「重新加载」，插件中心里它们的开关就是开着的",
     needs: "network",
     timeoutMs: 600000,
     run: async (ctx) => {
@@ -734,12 +734,12 @@ export const fixRoundCases = [
       };
       const afterDisable = await snapshot();
       if (afterDisable.被停用者仍在已装源.length || !afterDisable.替代者在位) throw new Error("停用并安装后的状态不符: " + JSON.stringify(afterDisable));
-      // 引导卡文案（R1-8）：装完时右下角的引导卡不写引擎代号。
+      // 引导卡文案：装完时右下角的引导卡不写引擎代号。
       await guideCards(app).first().waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
       const guideSeen = (await guideCards(app).count()) > 0;
       if (guideSeen) await ctx.shot("F7-装后引导卡");
       const guideText = (await guideCards(app).first().textContent().catch(() => "")).replace(/\s+/g, " ");
-      if (!guideSeen) throw new Error("装完后没有出现装后引导卡（无法核对 R1-8 文案）");
+      if (!guideSeen) throw new Error("装完后没有出现装后引导卡（无法核对引导卡文案）");
       await app.closeGuideCards();
 
       // 触发一次注册同步（插件重载 = 启动同步同一段逻辑）。修前：被停用的内置扩展在这里被补回。
@@ -765,15 +765,52 @@ export const fixRoundCases = [
       const sourcesAfter = (await app.invoke("pi_package_installed_sources")).map(pkgDirOf);
       const restored = stoppedDirs.map((d) => [d, sourcesAfter.includes(d)]);
       const uninstall = added.every((s) => !sourcesAfter.includes(pkgDirOf(s)));
+      // 卸载之后不点「重新加载」，直接进插件中心看——被恢复的那张卡的开关就该是开着的。
+      // 修前：恢复只改了落盘的状态和注册，插件中心读的是内存里那份旧清单，卡显示关着（带「已禁用」）。
+      const cardStates = await restoredSwitchStates(ctx, stoppedDirs);
+      const stillOff = cardStates.filter((c) => !c.开着);
+      if (stillOff.length) {
+        await ctx.shot("F7-卸载后没重载-开关还关着");
+        throw new Error("卸载替代者之后没点重新加载，被恢复的扩展在插件中心还显示关着: " + JSON.stringify(stillOff));
+      }
       if (guideSeen && /pi 扩展/i.test(guideText)) throw new Error("引导卡仍写引擎代号: " + guideText.slice(0, 80));
       return {
         尝试: tried, 新装: added, 被停用: stoppedDirs,
         停用后: afterDisable, 同步后: afterSync, 替代者已卸载: uninstall, 恢复: restored,
+        卸载后没重载时插件中心的开关: cardStates,
         引导卡出现: guideSeen, 引导卡文本: guideText.slice(0, 60), 停用期间对话回复: probeReply.text,
       };
     },
   },
 ];
+
+/**
+ * 不点「重新加载」，直接进插件中心「已安装 → 扩展包」，读每个包那张卡上的开关。
+ * 卡 = 包名那行文字往上第一个圆角容器（和扩展包页签那个积木同一个找法）；开关是卡里 role=switch 的那一个。
+ */
+async function restoredSwitchStates(ctx, pkgs) {
+  const { app, page } = ctx;
+  await openManage(ctx);
+  await app.navClick(page.getByRole("button", { name: "插件中心", exact: true }), { sig: "插件" });
+  await app.sleep(900);
+  await page.getByRole("button", { name: "已安装", exact: true }).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByRole("button", { name: /^扩展包/ }).click();
+  await app.sleep(1200);
+  const out = [];
+  for (const pkg of pkgs) {
+    const card = page
+      .locator(`span.font-mono[title=${JSON.stringify(pkg)}]`)
+      .first()
+      .locator("xpath=ancestor::*[contains(@class,'rounded-lg')][1]");
+    const sw = card.getByRole("switch").first();
+    const checked = await sw.getAttribute("aria-checked").catch(() => null);
+    const enabled = await sw.isEnabled().catch(() => false);
+    const text = (await card.textContent().catch(() => "")).replace(/\s+/g, " ");
+    out.push({ 包: pkg, 开着: checked === "true" && enabled, 开关读数: checked, 可点: enabled, "带「已禁用」": /已禁用/.test(text) });
+  }
+  await ctx.shot("F7-卸载后没重载-扩展包页签");
+  return out;
+}
 
 /**
  * 等安装/卸载流程静止：已装源与停用记录连续 stableMs 不再变化。「停用并安装」的各步之间
@@ -848,7 +885,7 @@ export const fixRoundCleanupCases = [
     cleanup: true,
     run: async (ctx) => {
       const overrides = await ctx.app.invoke("pi_extension_overrides_list");
-      // 评审修复轮 R2：台账为空也要核对基线——安装用例 90 秒超时之后才装上的扩展不会进台账
+      // 台账为空也要核对基线——安装用例 90 秒超时之后才装上的扩展不会进台账
       const sources = await ctx.app.invoke("pi_package_installed_sources").then((v) => (Array.isArray(v) ? v : null), () => null);
       if (!sources) ctx.skip("读不到当前已装源，没法核对它和运行前的基线一致不一致");
       for (const source of sources.filter((s) => !ctx.state.baselineSources.includes(s))) {
@@ -872,7 +909,7 @@ export const fixRoundCleanupCases = [
     cleanup: true,
     run: async (ctx) => {
       if (!Object.keys(ctx.state.curatedTarget || {}).length) {
-        // 评审修复轮 R2：目标态表为空也按运行前的实测快照核对（F6 中途失败时表里可能没记全）
+        // 目标态表为空也按运行前的实测快照核对（F6 中途失败时表里可能没记全）
         if (!Array.isArray(ctx.state.curatedBaseline)) ctx.skip("本场景包没有动过精选件；运行前的精选件基线没取到，没法实测核对");
         const diff = await curatedDiff(ctx);
         if (!diff) ctx.skip("本场景包没有动过精选件；读不到当前的已装清单，没法实测核对");

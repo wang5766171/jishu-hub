@@ -2575,7 +2575,11 @@ fn guard_uninstall_target(pkg: Option<&str>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn pi_package_uninstall_online(source: String) -> Result<String, String> {
+pub(crate) async fn pi_package_uninstall_online(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Mutex<AppState>>,
+    source: String,
+) -> Result<String, String> {
     let (source, pkg) = normalize_uninstall_source(&source);
     guard_uninstall_target(pkg.as_deref())?;
     agent::jishu_self::JishuSelfAgent::run_pi_package_command("remove", &source).await?;
@@ -2607,6 +2611,13 @@ pub(crate) async fn pi_package_uninstall_online(source: String) -> Result<String
         {
             let names: Vec<&str> = restored.iter().map(|e| e.display.as_str()).collect();
             note.push_str(&format!("；已恢复 {}", names.join("、")));
+            // 恢复只改了落盘的启停状态和注册；插件中心读的是内存里那份清单（上次重建注册表时装的）。
+            // 这里不让它重读（重建注册表并广播），被恢复的那张卡就一直显示关着，要点「重新加载」或重启才对。
+            // 和其它改了启停状态的命令（启停、卸载、重载）走同一条生效通道。
+            let unsynced = rebuild_registry(&app, &state);
+            for reason in &unsynced {
+                log::warn!("[pi-registry] 恢复 {} 之后随包扩展没对齐：{reason}", source);
+            }
         } else {
             // 恢复后引擎不健康——回退恢复（注册再移回+台账补记）保健康态。
             for e in &restored {
@@ -2630,6 +2641,43 @@ mod install_ledger_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 卸载替代扩展之后，被恢复的内置扩展在插件中心还显示关着（要点「重新加载」或重启才对）：
+    /// 恢复只改了落盘的启停状态和注册，插件中心读的是内存里那份清单。卸载命令恢复成功之后
+    /// 必须让清单重读一次（重建注册表并广播）。找的几句都拼出来——这个文件连着这段测试一起读，
+    /// 整句写在这儿会被它自己匹配上。
+    #[test]
+    fn uninstalling_the_replacement_makes_the_plugin_list_reread() {
+        let src = include_str!("agents.rs");
+        let signature = ["pub(crate) async fn pi_package_uninstall_", "online("].concat();
+        let body = src
+            .split(&signature)
+            .nth(1)
+            .expect("找不到卸载扩展包的命令")
+            .split("\n}\n")
+            .next()
+            .expect("找到命令体");
+        // 重建注册表要应用句柄和应用状态：命令的参数里得有这两样
+        for needle in [
+            ["app: tauri::App", "Handle"].concat(),
+            ["state: tauri::State<'_, Mutex<App", "State>>"].concat(),
+        ] {
+            assert!(body.contains(&needle), "卸载命令的参数里缺 `{needle}`");
+        }
+        // 自检通过的那一支里要重建注册表（自检没过会回退停用，那一步不用重读）
+        let passed = body
+            .split(&["verify_", "engine_boot()"].concat())
+            .nth(1)
+            .expect("恢复之后要自检引擎")
+            .split("} else {")
+            .next()
+            .expect("自检没过要有回退分支");
+        let reread = ["rebuild_", "registry(&app, &state)"].concat();
+        assert!(
+            passed.contains(&reread),
+            "恢复成功之后没有让插件清单重读（{reread}）——被恢复的那张卡会一直显示关着"
+        );
+    }
 
     /// 2026-12-08：拼状态清单里有要起子进程的检查（桥接程序的版本）。同步命令跑在主线程上，攥着应用状态锁
     /// 在主线程里拼清单，期间整个窗口和所有要这把锁的命令都得等（实测进指挥台读候选时卡 3～16 秒）。
