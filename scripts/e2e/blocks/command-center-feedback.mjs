@@ -362,12 +362,16 @@ export const commandCenterFeedbackCases = [
       const aLive = await userBubblesWith(ctx, tagA);
       // 流式中回车 = 暂存。先把字打进输入框并确认它在（回合刚起头时输入框焦点可能还没落稳，
       // 字没进去就按回车等于按了个空——那是用例自己的问题，不能算到产品头上），再按回车。
+      // 读的时候要隔一会儿再读一遍：甲发出去以后，后端的发送调用晚一点才返回、返回时才清空输入框，
+      // 紧跟着甲打进去的字会被这一下清掉——只看一眼就说「打进去了」，下一眼可能已经空了。
       const promptB = FB_PROMPT(tagB, 300);
+      let typed = "";
       await waitUntil(async () => {
-        await app.type(promptB);
-        return (await app.composer().inputValue()).includes(tagB);
-      }, 10000);
-      const typed = await app.composer().inputValue();
+        if (!(await app.composer().inputValue()).includes(tagB)) await app.type(promptB);
+        await new Promise((r) => setTimeout(r, 600));
+        typed = await app.composer().inputValue();
+        return typed.includes(tagB);
+      }, 10000, 0);
       if (!typed.includes(tagB)) throw new Error(`乙没有打进输入框（输入框里是「${typed.slice(0, 40)}」）——用例没能发出乙`);
       await app.composer().press("Enter");
       const stagedCount = await waitUntil(async () => (await app.stagedGrips().count()) >= 1, 10000);

@@ -511,6 +511,16 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     let lastText = null;
     // 弹层可能叠着（上一用例中途失败常留一个）：逐个关，最多 3 层
     for (let layer = 0; layer < 3; layer++) {
+      // 右键菜单开着时整页收不到点击（菜单把指针事件收走了）：上一条用例中途失败常留一个，
+      // 下一条的第一下点击会全部落空。先按 Esc 收掉
+      const menu = page.getByRole("menu").first();
+      if (await menu.isVisible().catch(() => false)) {
+        await page.keyboard.press("Escape").catch(() => {});
+        await expect(menu).toBeHidden({ timeout: 3000 }).catch(() => {});
+        lastText = "[右键菜单]";
+        if (await menu.isVisible().catch(() => false)) break; // 关不掉就停手，交给用例自己报错
+        continue;
+      }
       const card = await approvalCard();
       if (card) {
         const item = await rejectApprovalByEscape("cancelResidualDialog", "用例之间清残留弹层");

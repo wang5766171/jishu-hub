@@ -860,8 +860,8 @@ export const ninthFeedbackLiveCases = [
     id: "NF-L9",
     name: "右键取消一条没结束的任务，再右键删除它（删除前要确认，删完列表和档案里都没有了）",
     feature: "任务列表的右键菜单（反馈 #12）",
-    steps: "经表单建一个任务（不自动执行）→ 等方案出来、任务停在待确认方案 → 右键它：「删除任务」是灰的、「取消任务」可以点 → 点取消，读回已取消 → 再右键：「删除任务」可以点了 → 点删除 → 弹出确认 → 确认 → 这条任务从列表里消失、档案里也查不到",
-    expect: "没结束的任务不能直接删（菜单项灰的、写着要先取消）；取消之后变成可删除；删除有二次确认；确认后列表和档案里都没有它了",
+    steps: "经表单建一个任务（不自动执行）→ 等方案出来、任务停在待确认方案 → 右键它：「取消任务」和「删除任务」都可以点 → 点取消，读回已取消 → 再右键：「删除任务」可以点 → 点删除 → 弹出确认 → 确认 → 这条任务从列表里消失、档案里也查不到",
+    expect: "没结束的任务「取消任务」和「删除任务」都可以点（直接删没结束的会先取消再删除，那条路由别的用例验；这条走先取消再删）；取消之后删除有二次确认；确认后列表和档案里都没有它了",
     needs: "model",
     timeoutMs: 600000,
     restore: async (ctx) => ccRestore(ctx),
@@ -881,7 +881,7 @@ export const ninthFeedbackLiveCases = [
         ctx.skip(`方案没落地或任务状态是「${planned.detail.task.status}」，造不出「没结束、也没在跑」的任务`);
       }
 
-      // 没结束：删除是灰的、取消可以点
+      // 没结束：取消可以点，删除也可以点
       await taskRow(ctx, task.id).click({ button: "right" });
       let items = await menuItems(page);
       await ctx.shot(`NF-L9-没结束任务的右键菜单-${tag}`);
@@ -889,8 +889,7 @@ export const ninthFeedbackLiveCases = [
       const del1 = items.find((i) => i.text.startsWith("删除任务"));
       const bad = [];
       if (!cancel1 || cancel1.disabled) bad.push(`没结束的任务，「取消任务」不可以点：${JSON.stringify(items)}`);
-      if (!del1 || !del1.disabled) bad.push(`没结束的任务，「删除任务」居然可以点：${JSON.stringify(items)}`);
-      else if (!del1.text.includes("要先取消")) bad.push(`「删除任务」灰了但没写要先取消：「${del1.text}」`);
+      if (!del1 || del1.disabled) bad.push(`没结束的任务，「删除任务」不可以点：${JSON.stringify(items)}`);
       if (bad.length) throw new Error(bad.join("；"));
       await page.getByRole("menuitem", { name: /^取消任务/ }).click();
       await expect
