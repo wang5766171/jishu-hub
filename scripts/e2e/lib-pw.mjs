@@ -664,11 +664,12 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
    * failed（红：有失败结果未读）/ idle（空占位）。传入侧栏里的会话行定位器。
    */
   const rowState = async (row) => {
-    if (await row.locator("span.rounded-full.animate-pulse").first().isVisible().catch(() => false)) return "streaming";
-    if (!(await row.locator("span.rounded-full.bg-emerald-500, span.rounded-full.bg-red-500").first().isVisible().catch(() => false))) {
-      return "idle";
-    }
-    return (await row.locator("span.rounded-full.bg-red-500").first().isVisible().catch(() => false)) ? "failed" : "done";
+    // 行首的灯按它的标记读（data-row-light），不按点的颜色类名读
+    const light = (kind) => row.locator(`[data-row-light="${kind}"]`).first().isVisible().catch(() => false);
+    if (await light("running")) return "streaming";
+    if (await light("unread-failed")) return "failed";
+    if (await light("unread-done")) return "done";
+    return "idle";
   };
 
   /** 等会话行进入给定状态之一；超时返回最后看到的状态。alive：用例是否还活着（超时后终止等待）。 */
@@ -1003,7 +1004,8 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   };
   // 暂存消息（流式中回车排队的消息；排队的压缩命令也在这一区）：拖拽手柄与条目行
   const stagedGrips = () => page.locator('span[draggable][title="拖动调整顺序"]');
-  const stagedRows = () => page.locator('div[class*="bg-amber-500/5"]');
+  // 按标记找，不按底色的类名找（底色换过一次主题令牌，按类名找的用例全红了一轮）
+  const stagedRows = () => page.locator("[data-staged-message]");
   // 暂存消息的文字：消息正文那一格（反馈后正文包在折叠件里、不再是 <p>——先认正文那一格，
   // 老结构（<p>）留着认；按钮上的字不算）。附件说明也在这一格里，和原文一起读出来。
   const stagedTexts = () =>

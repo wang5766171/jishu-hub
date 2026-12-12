@@ -162,7 +162,7 @@ async function steer(ctx, text) {
   const { app, page } = ctx;
   await app.type(text);
   await app.composer().press("Enter");
-  const row = page.locator('div[class*="bg-amber-500/5"]').last();
+  const row = page.locator("[data-staged-message]").last();
   await expect(row).toBeVisible({ timeout: 5000 });
   await row.getByRole("button", { name: "引导", exact: true }).click();
 }
@@ -555,8 +555,8 @@ export const ninthFeedbackLiveCases = [
     needs: "model",
     timeoutMs: 240000,
     restore: async (ctx) => {
-      for (let i = 0; i < 4 && (await ctx.page.locator('div[class*="bg-amber-500/5"]').count()); i++) {
-        await ctx.page.locator('div[class*="bg-amber-500/5"]').first().locator('button[title="删除"]').click().catch(() => {});
+      for (let i = 0; i < 4 && (await ctx.page.locator("[data-staged-message]").count()); i++) {
+        await ctx.page.locator("[data-staged-message]").first().locator('button[title="删除"]').click().catch(() => {});
         await ctx.app.sleep(250);
       }
       await stopTurn(ctx);
@@ -598,7 +598,7 @@ export const ninthFeedbackLiveCases = [
       const stillFolded = await bubble.locator('[data-user-fold="folded"]').count();
 
       // 待发送区里的长消息（回合还在跑的时候回车才是放进待发送区）
-      const stagedRow = page.locator('div[class*="bg-amber-500/5"]').last();
+      const stagedRow = page.locator("[data-staged-message]").last();
       let stagedFold = null;
       let stagedDialogBody = null;
       if (await app.turnActive()) {

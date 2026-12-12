@@ -565,7 +565,7 @@ export const fixRoundCases = [
         await ctx.shot("F3-失败现场");
         const scene = await page.evaluate(() => ({
           停止钮: !!document.querySelector('button[title="停止"]:not([disabled])'),
-          暂存: [...document.querySelectorAll('div[class*="bg-amber-500/5"]')].map((x) => (x.querySelector("p")?.textContent || "").trim().slice(0, 20)),
+          暂存: [...document.querySelectorAll("[data-staged-message]")].map((x) => (x.querySelector("p")?.textContent || "").trim().slice(0, 20)),
           输入框: ([...document.querySelectorAll("textarea")].find((t) => t.getBoundingClientRect().height > 0)?.value ?? "").slice(0, 30),
           页面含重发消息: (document.body.textContent || "").includes("停止后重发"),
         }));

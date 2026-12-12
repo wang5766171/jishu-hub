@@ -147,19 +147,19 @@ export const unreadCases = [
       await app.ensureWorkspace();
       await app.closeGuideCards();
       timing.mark("准备");
-      // 「新出现的带点行」= 行首有绿 / 红点，且标题不在一开始记下的那批里（行下标供定位用）
+      // 「新出现的带点行」= 行首有未读的灯（完成是绿、失败是红，按标记 data-row-light 认），且标题不在一开始记下的那批里（行下标供定位用）
       const freshIndex = (known) =>
         page.evaluate((list) => {
           const rows = [...document.querySelectorAll(".chat-sidebar button.flex-col.items-start")];
           return rows.findIndex(
             (row) =>
-              row.querySelector("span.rounded-full.bg-emerald-500, span.rounded-full.bg-red-500") &&
+              row.querySelector('[data-row-light="unread-done"], [data-row-light="unread-failed"]') &&
               !list.includes(row.querySelector("span.truncate[title]")?.getAttribute("title") ?? ""),
           );
         }, known);
       const known = await page.evaluate(() =>
         [...document.querySelectorAll(".chat-sidebar button.flex-col.items-start")]
-          .filter((row) => row.querySelector("span.rounded-full.bg-emerald-500, span.rounded-full.bg-red-500"))
+          .filter((row) => row.querySelector('[data-row-light="unread-done"], [data-row-light="unread-failed"]'))
           .map((row) => row.querySelector("span.truncate[title]")?.getAttribute("title") ?? ""),
       );
       await app.newConversation();

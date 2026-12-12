@@ -93,7 +93,7 @@ const findHeaviest = async () => {
   for (let i = 0; i < count; i++) {
     const row = sidebarRows().nth(i);
     if (!(await row.isVisible().catch(() => false))) continue;
-    if (await row.locator(".bg-emerald-500, .bg-red-500").count()) continue;
+    if (await row.locator('[data-row-light="unread-done"], [data-row-light="unread-failed"]').count()) continue;
     await row.click({ timeout: 8000 }).catch(() => {});
     let size = null;
     let last = -1;

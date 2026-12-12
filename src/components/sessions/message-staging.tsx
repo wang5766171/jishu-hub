@@ -94,6 +94,7 @@ export function MessageStaging({
       {messages.map((msg) => (
         <div
           key={msg.id}
+          data-staged-message=""
           onDragOver={(e) => { if (onReorder && dragIdRef.current && dragIdRef.current !== msg.id) e.preventDefault(); }}
           onDrop={(e) => {
             if (onReorder && dragIdRef.current && dragIdRef.current !== msg.id) {
