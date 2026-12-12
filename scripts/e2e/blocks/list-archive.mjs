@@ -12,15 +12,20 @@
  *
  * 这里归档的是机器上真实的会话和任务，只走界面：每条用例收尾把自己归档的逐条取消、读回核对；
  * 一条都不删、一个任务都不取消（LA-6 点的是「取消」；LA-5 只看「取消任务」这一项能不能点，不点它）。
- * 真删的用例要建自己的会话 / 任务（要模型），不在这组里。
  * 当前项目挑不出三条没归档的会话时，经「+」切到环境变量 JISHU_LIST_PROJECT 指的项目（默认 jishu-hub），
  * 收尾切回原来的项目、关掉这一趟加的标签。
+ *
+ * 另有一组要模型的（listArchiveModelCases，单独的场景包）：
+ * - LA-7  新建一个测试会话、发一句话 → 归档它 → 在它里面再发一句话 → 它照常回答、还留在「已归档」里（要模型，一律 flash；
+ *          测试建的会话留着，收尾取消它的归档）。只在测试自己新建的会话里说话。
+ * 真的批量删除没有真机用例（要建自己的会话 / 任务再删）。
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { currentProject, listSessions, openProjectViaPlus, restoreTabsAfterPlus, settleWorkspace } from "./common-v0100.mjs";
+import { currentProject, fullIdOf, listSessions, openProjectViaPlus, restoreTabsAfterPlus, settleWorkspace } from "./common-v0100.mjs";
 import { leaveCommand, openCommand } from "./command-center.mjs";
+import { sendAndWaitReply } from "../steps/stream-chat.mjs";
 
 const MARKER_FILE = path.join(os.tmpdir(), "jishu-e2e-list-archive.json");
 
@@ -356,8 +361,9 @@ export const listArchiveCases = [
       await sessionBar(ctx).locator("[data-sidebar-selection-archive]").click();
       ctx.state.archivedSessions = [first.id, second.id];
       await sessionBar(ctx).waitFor({ state: "detached", timeout: 15000 });
+      // 操作栏在清单重读之前就收起了：等这一行真的从清单里出去，别量早了
       for (const id of [first.id, second.id]) {
-        if (await sessionRowDrawn(ctx, id)) throw new Error(`归档以后 ${id.slice(0, 8)} 还画在清单里`);
+        await sessionRow(ctx, id).waitFor({ state: "detached", timeout: 15000 });
       }
       if (!(await sessionRowDrawn(ctx, third.id))) throw new Error("没勾的那一条不见了");
       const after = await archivedGroupOfSessions(ctx);
@@ -430,7 +436,7 @@ export const listArchiveCases = [
       ctx.state.archivedTasks = [first, second];
       await taskBar(ctx).waitFor({ state: "detached", timeout: 15000 });
       for (const id of [first, second]) {
-        if ((await taskRow(ctx, id).count()) > 0) throw new Error(`归档以后 ${id.slice(0, 8)} 还画在清单里`);
+        await taskRow(ctx, id).waitFor({ state: "detached", timeout: 15000 });
       }
       if (!(await taskRow(ctx, live).count())) throw new Error("没勾的那个任务不见了");
       if ((await archivedTaskCount(ctx)) !== archivedBefore + 2) throw new Error("「已归档」的条数没有多 2");
@@ -451,9 +457,10 @@ export const listArchiveCases = [
       // 没结束的任务归档后照样在跑：归档进行中的那一个，看它的状态没变、「取消任务」还能点——只看，不点
       await clickMenuItem(page, taskRow(ctx, live), "归档");
       ctx.state.archivedTasks = [live];
-      await taskRow(ctx, live).waitFor({ state: "detached", timeout: 15000 });
+      // 「已归档」这一组前面展开过、还展开着：它进了那一组——从「进行中」里出去、在「已归档」里
+      await page.locator(`[data-task-group="running"] button[data-task-id="${live}"]`).waitFor({ state: "detached", timeout: 15000 });
       await expandTaskArchived(ctx);
-      await taskRow(ctx, live).waitFor({ state: "attached", timeout: 8000 });
+      await page.locator(`[data-task-group="archived"] button[data-task-id="${live}"]`).waitFor({ state: "attached", timeout: 8000 });
       const liveStatusAfter = (await taskRow(ctx, live).locator("[data-task-status]").textContent()).trim();
       if (liveStatusAfter !== liveStatus) throw new Error(`归档把任务的状态从「${liveStatus}」改成了「${liveStatusAfter}」`);
       await taskRow(ctx, live).click({ button: "right" });
@@ -516,7 +523,7 @@ export const listArchiveCases = [
       const taskText = (await taskDialog.textContent()) || "";
       await ctx.shot("LA6-任务批量删除的确认框");
       if (!/将删除\s*1\s*个任务/.test(taskText) && !/\b1\s*task\b/.test(taskText)) throw new Error(`任务的确认框没有写明删 1 个：「${taskText.slice(0, 160)}」`);
-      if (!/另有\s*1\s*还没结束/.test(taskText) && !/\b1\s*unfinished\b/.test(taskText)) throw new Error(`任务的确认框没有说另有 1 个还没结束不删：「${taskText.slice(0, 160)}」`);
+      if (!/另有\s*1\s*个还没结束/.test(taskText) && !/\b1\s*unfinished\b/.test(taskText)) throw new Error(`任务的确认框没有说另有 1 个还没结束不删：「${taskText.slice(0, 160)}」`);
       await cancelDialog(page);
       const list = await taskListOf(ctx);
       for (const id of [ended, live]) {
@@ -532,6 +539,62 @@ export const listArchiveCases = [
       await restoreSessions(ctx);
       await leaveCommand(ctx).catch(() => {});
       return "这一条不归档也不删，没有要还原的";
+    },
+  },
+];
+
+/** 要模型的那一组（单独的场景包）。 */
+export const listArchiveModelCases = [
+  {
+    id: "LA-7",
+    name: "在归档的会话里发一句话：会话照常回答，还留在「已归档」里",
+    feature: "归档 × 会话自己",
+    steps: "新建一个会话、发一句话等回答 → 右键把这个会话归档 → 展开「已归档」、点开它再发一句话等回答 → 看它还在「已归档」里、后端里还标着归档 → 收尾取消归档（测试建的会话留着）",
+    expect: "归档的会话照常能聊；聊过之后它还标着归档、还在「已归档」里——归档只是个标记，发消息不改它",
+    needs: "model",
+    timeoutMs: 420000,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      // 花模型时间的用例一律用 flash：当前激活的模型不是 flash 就不做
+      const agentId = await ctx.app.chatAgentId();
+      const active = await ctx.app.invoke("get_active", { agentId }).catch(() => null);
+      if (!active || !/flash/i.test(`${active.model ?? ""} ${active.provider ?? ""}`)) {
+        ctx.skip(`当前激活的模型不是 flash（${JSON.stringify(active)}）——花模型时间的用例一律用 flash`);
+      }
+      const conv = page.locator("body");
+      await sidebar(ctx).getByRole("button", { name: "新对话" }).first().click();
+      await sendAndWaitReply(ctx, conv, { text: "只回复两个字：收到", what: "回答", budgetMs: 150000 });
+      const head = await ctx.app.sessionHeader();
+      const id = head ? await fullIdOf(ctx, head.id) : null;
+      if (!id) throw new Error("新建的会话回答完了，但在会话清单里找不到它");
+      ctx.state.archivedSessions = [];
+
+      await clickMenuItem(page, sessionRow(ctx, id), "归档");
+      ctx.state.archivedSessions = [id];
+      await sessionRow(ctx, id).waitFor({ state: "detached", timeout: 15000 });
+      await expandSessionArchived(ctx);
+      await sessionRow(ctx, id).click();
+      await sendAndWaitReply(ctx, conv, { text: "再回复两个字：好的", what: "回答", budgetMs: 150000 });
+
+      await page
+        .locator(`[data-session-section="archived"] button[data-session-id="${id}"]`)
+        .waitFor({ state: "attached", timeout: 15000 });
+      const mark = (await listSessions(ctx)).find((item) => item.id === id)?.archived;
+      if (mark !== true) throw new Error(`在归档的会话里发过消息以后，后端里它不标着归档了（archived=${mark}）`);
+      await ctx.shot("LA7-归档的会话里发过消息");
+
+      await clickMenuItem(page, sessionRow(ctx, id), "取消归档");
+      ctx.state.archivedSessions = [];
+      await page
+        .locator(`[data-session-section="today"] button[data-session-id="${id}"]`)
+        .waitFor({ state: "attached", timeout: 15000 });
+      return { 测试会话: id.slice(0, 8), 发了两句: true, 还在已归档: true, 收尾: "取消了归档，会话留在「今天」" };
+    },
+    restore: async (ctx) => {
+      const ids = ctx.state.archivedSessions ?? [];
+      if (ids.length) await ctx.app.invoke("archive_set_sessions", { sessionIds: ids, archived: false });
+      return ids.length ? `取消了 ${ids.length} 条测试会话的归档标记（会话留着）` : "没有要还原的（测试会话留着）";
     },
   },
 ];

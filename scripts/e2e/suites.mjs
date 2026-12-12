@@ -95,7 +95,7 @@ import { equipRecommendCases } from "./blocks/equip-recommend.mjs";
 // 任务指挥台优化完善（按步骤指定执行智能体 / 动作块占位 / 出方案超时与人点停止之后的去向）
 import { commandCenterPolishCases, commandCenterPolishModelCases } from "./blocks/command-center-polish.mjs";
 // 会话列表与任务清单的归档、多选（归档的是真实的会话和任务，收尾逐条取消；一条都不删）
-import { listArchiveCases } from "./blocks/list-archive.mjs";
+import { listArchiveCases, listArchiveModelCases } from "./blocks/list-archive.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -328,6 +328,11 @@ export const SUITES = {
     name: "会话列表优化",
     desc: "归档与多选（不要模型、不要联网；开发实例或直启的正式构建上都能跑）：LA-1 会话右键归档 → 进最下面默认收起的「已归档」→ 右键取消归档回原处、LA-2 任务右键归档 / 取消归档（另核「需要你处理」那一组的行数 = 后端数出来的数）、LA-4 会话多选（右键 →「多选」、一键归档、一键取消归档、Esc 退出）、LA-5 任务多选（另核分组标题前的勾选框勾满整组再去掉、没结束的任务归档后状态没变且「取消任务」还能点）、LA-6 批量删除的确认框（会话写明删几个；任务写明删几个、另有几个还没结束不删；都点「取消」）。LA-3a / LA-3b 验重起应用之后归档还在，要在两半之间重起应用，不跟着整包跑（--only 点名）。这里归档的是真实的会话和任务，只走界面：每条用例收尾把自己归档的逐条取消、读回核对；一条都不删、一个任务都不取消（LA-6 点的是「取消」；LA-5 只看「取消任务」能不能点）。当前项目挑不出样本时经「+」切到环境变量 JISHU_LIST_PROJECT 指的项目（默认 jishu-hub），收尾切回原来的项目、关掉这一趟加的标签。真删的用例要建自己的会话 / 任务（要模型），不在这个包里",
     cases: listArchiveCases,
+  },
+  "list-archive-live": {
+    name: "会话列表优化·要模型的一条",
+    desc: "要模型（一律 flash；当前激活的模型不是 flash 时如实跳过）。LA-7 新建一个测试会话、发一句话 → 归档它 → 在它里面再发一句话 → 它照常回答、还留在「已归档」里（归档只是个标记，发消息不改它）。只在测试自己新建的会话里说话；测试建的会话留着（两句话），收尾取消它的归档",
+    cases: listArchiveModelCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含修复验证、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
