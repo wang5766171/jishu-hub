@@ -14,6 +14,8 @@
  * - SF-4b / SF-4c
  *                          话里明说「你来问我，我选不填」/「先问清楚我的想法再出方案」：真问了的时候只问一次、选项里带「不填」、
  *                          人答完不再问第二个问题、直接出方案（要模型，flash）；
+ * - SF-4d                  话里明说要它问、还要它顺带推荐插件：只问一次；它写推荐块的那一轮里，正在输出的那条气泡只画
+ *                          「整理中」的占位、不露内部数据，这一轮结束后推荐卡在（要模型，flash；它没推荐就没量到）；
  * - SF-5                   步骤写了没登记的真实目录：自动登记成项目（要模型，flash；分派者没照做就如实跳过）；
  * - SF-6                   看板表单发起的任务：出方案中途才切到会话页签，接得上这一轮的直播、方案落地后卡片在
  *                          （要模型，flash；出方案改成一段后看板发起也走「一段话发进主智能体会话」，不再有分隔线可补）；
@@ -253,7 +255,9 @@ function acceptanceShownIn(reply, acceptance) {
 /**
  * 出方案期间盯屏幕：每 0.7 秒记一次有没有「正在出方案」分隔线、会话里有没有多出用户没打的气泡、有没有露出
  * 引擎的提示词或方案文字；直到方案出来 / 任务停住 / 超时。`usersBefore` 是开始盯之前的用户气泡数（测试自己替人答过的
- * 那一下之后取的数），期间多出一个都算问题。返回 { detail, sawDivider, problems, shots }。
+ * 那一下之后取的数），期间多出一个都算问题。返回 { detail, sawDivider, problems, shots, pendingSeen }。
+ *
+ * `pendingSeen`：盯的期间看到过「正在整理插件推荐…」的占位——主智能体写推荐块的时候，正在输出的那条气泡只画它。
  *
  * `sawDivider` 的意思（「出方案改成一段」起反过来用）：那条分隔线只在**引擎另起一轮出考卷**时才有；
  * 方案应当是主智能体在回答人的这一轮里交的，所以看到它 = 方案不是同一轮交的，各条用例据此判问题。
@@ -266,6 +270,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   let notedAction = false;
   let leakShot = false;
   let answeredExtra = false;
+  let pendingSeen = false;
   const problems = [];
   const shots = [];
   let detail = await getTask(ctx, ctx.state.sfTaskId);
@@ -295,6 +300,10 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
     const users = await userBubblesOf(conv).count();
     if (usersBefore !== undefined && users > usersBefore) problems.push(`多出一个用户没打的气泡（${usersBefore} → ${users}）`);
     const text = await conv.innerText().catch(() => "");
+    if (!pendingSeen && (await conv.locator('[data-equip-recommend="pending"]').count().catch(() => 0)) > 0) {
+      pendingSeen = true;
+      await ctx.shot(`SF-推荐块输出期间-画的是占位-${nonce()}`);
+    }
     for (const needle of ["JISHU-", '"depends_on"', "你是任务分派者", "jishu-action", "```jishu-plan"]) {
       if (!text.includes(needle)) continue;
       // 主智能体回答人的那一轮（不是出方案轮次）里露出了动作块的原文。动作块占位上线之后，
@@ -319,7 +328,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
     await ctx.app.sleep(700);
     detail = await getTask(ctx, ctx.state.sfTaskId);
   }
-  return { detail, sawDivider, problems: [...new Set(problems)], shots };
+  return { detail, sawDivider, problems: [...new Set(problems)], shots, pendingSeen };
 }
 
 /** 方案出来后核对会话里的卡片 = 任务当前的步骤 = 看板上的步骤；分隔线不在了。 */
@@ -352,9 +361,11 @@ export async function finishTask(ctx, taskId) {
 }
 
 /**
- * 「主智能体先问、人答、它直接出方案」两条用例（SF-4b 选不填 / SF-4c 先问清楚想做什么）共用的壳。
+ * 「主智能体先问、人答、它直接出方案」三条用例（SF-4b 选不填 / SF-4c 先问清楚想做什么 / SF-4d 还要它顺带推荐插件）共用的壳。
  * `choose(选项)` 返回怎么答第一张卡（`{ index, pickedSkip }`：点第几项、点的是不是「不填」那一项）；
- * `check({ shown, stored, pickedSkip })` 返回问题描述（空 = 没问题）。
+ * `check({ shown, stored, pickedSkip })` 返回问题描述（空 = 没问题）；
+ * `after({ ctx, watched, tag, conv })`（可省）在方案落地以后、核对卡片之前再看一眼这一轮：返回 `{ facts, problem }`，
+ * `facts` 并进这条用例记下的事实，`problem` 是问题描述。
  *
  * 为什么话里明说「来问我」「先问清楚」：提示词改完以后，半含糊的话（「把那个弄一下」「英文还是日文还没定」）主智能体
  * 三次都自己定了、一次没问——它自己什么时候问由模型定，测不成。这里要测的是「真问了的时候」那几条：只问一次、
@@ -362,11 +373,23 @@ export async function finishTask(ctx, taskId) {
  * 判别线：问了第二次（答完又问）/ 该带「不填」的卡没带 / 选了不填任务里却记着验收标准 / 人答完想做什么任务里没记标准 /
  * 回答之后不出方案 / 卡片和看板对不上 —— 会红。没问（直接出了方案）：这条路没走到，如实跳过。
  */
-function askPathCase({ id, label, name, steps, expect, prefix, goalFor, choose, check }) {
+function askPathCase({
+  id,
+  label,
+  name,
+  steps,
+  expect,
+  prefix,
+  goalFor,
+  choose,
+  check,
+  after,
+  feature = "会话发起任务 × 验收标准（问是例外——真问的时候只问一次，选项里带「不填」）",
+}) {
   return {
     id,
     name,
-    feature: "会话发起任务 × 验收标准（问是例外——真问的时候只问一次，选项里带「不填」）",
+    feature,
     steps,
     expect,
     needs: "model",
@@ -397,6 +420,8 @@ function askPathCase({ id, label, name, steps, expect, prefix, goalFor, choose, 
       // `ctx` 一起交给 check：有的条目要记一笔提示（ctx.warn）——SF-4c 的 check 里用了 ctx，这里没传就会报错。
       const extra = check({ shown: path.shown, stored, pickedSkip: path.picked.pickedSkip, ctx });
       if (extra) problems.push(extra);
+      const seen = after ? await after({ ctx, watched: path.watched, tag, conv: leadConv(ctx) }) : null;
+      if (seen?.problem) problems.push(seen.problem);
       if (!problems.length) await checkCardAgainstBoard(ctx, path.watched.detail);
       // 有问题：先把出问题时的会话拍下来，再收尾（收尾会把界面切到看板，运行器的「失败现场」拍到的就不是这里了）。
       if (problems.length) await ctx.shot(`${id}-有问题时-会话现场-${tag}`);
@@ -412,10 +437,42 @@ function askPathCase({ id, label, name, steps, expect, prefix, goalFor, choose, 
         任务里记的验收标准: stored ? stored.slice(0, 80) : "（空）",
         "方案在同一轮里交的（没有考卷那一轮）": !path.watched.sawDivider,
         方案步骤: path.watched.detail.steps.map((s) => s.title),
+        ...(seen?.facts ?? {}),
         收尾: `${before} → 已取消任务（数据留着）`,
       };
     },
   };
+}
+
+/** 主智能体在这个会话里写没写插件推荐块（以会话落盘为准）：写了 true、没写 false、找不到会话文件 null。 */
+function leadWroteRecommendBlock(sessionId, sinceMs) {
+  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  if (!sessionId || !fs.existsSync(root)) return null;
+  const hits = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.includes(`_${sessionId}`) && e.name.endsWith(".jsonl") && fs.statSync(p).mtimeMs >= sinceMs) hits.push(p);
+    }
+  })(root);
+  if (!hits.length) return null;
+  const marker = "<JISHU-EQUIP-RECOMMEND>";
+  return fs
+    .readFileSync(hits[0], "utf8")
+    .split("\n")
+    .some((line) => {
+      let o;
+      try {
+        o = JSON.parse(line);
+      } catch {
+        return false;
+      }
+      const m = o.message || {};
+      if (m.role !== "assistant") return false;
+      const c = m.content;
+      return typeof c === "string" ? c.includes(marker) : (c || []).some((b) => b && b.type === "text" && (b.text || "").includes(marker));
+    });
 }
 
 /** 真问了的时候：主智能体只问一次；选项里带「不填」；选了之后不再确认、任务不记验收标准、直接出方案。 */
@@ -469,6 +526,65 @@ const askPathCases = [
       }
       if (!stored) problems.push("人答完想做什么，任务里却没记主智能体自己定的验收标准");
       return problems.join("；");
+    },
+  }),
+  askPathCase({
+    id: "SF-4d",
+    label: "SF4d",
+    prefix: "e2e-sf4d-",
+    name: "在会话里发起任务（要它顺带推荐插件）：主智能体只问一次；它写推荐块的那一轮里，正在输出的那条气泡不露内部数据，这一轮结束后推荐卡在",
+    steps: "左栏「新建任务」→ 打一句要做的事 +「你来问我，我选不填」+「有贴合的插件顺带推荐」→ 回车 → 等主智能体问（它不问就如实跳过）→ 提问卡选带「不填」的那一项提交 → 从它开始写、到这一轮结束，盯屏幕上有没有「JISHU-」、有没有「正在整理插件推荐…」的占位 → 等这一轮结束 → 看会话里有没有推荐卡（它没写推荐块就如实记没量到）→ 核对卡片 = 看板 → 取消任务",
+    expect:
+      "主智能体问了一次；提问卡的选项里有一项带「不填」；选了之后不追问、直接出方案；任务里不记验收标准；它写了推荐块时：这一轮里会话里看不到「JISHU-」，正在输出的那条气泡画的是「正在整理插件推荐…」的占位，这一轮结束后会话里有推荐卡（不是块的原文）；卡片 = 看板步骤；任务停在待确认方案。它没问、或没写推荐块：如实记没量到（不算通过）",
+    feature: "会话发起任务 × 插件推荐（主智能体写推荐块的那一轮，正在输出的气泡不露内部数据）",
+    goalFor: (name, tag) =>
+      `给项目「${name}」搭一套 Playwright 的 e2e 测试工程骨架，带一条能跑通的示例用例。验收标准我不会写——你来问我，我选不填；插件目录里有贴合这个任务的插件，就顺带推荐给我。（e2e ${tag}）`,
+    choose: (options) => {
+      const index = skipOptionIndex(options);
+      return index >= 0 ? { index, pickedSkip: true } : { index: Math.max(firstRealOptionIndex(options), 0), pickedSkip: false };
+    },
+    check: ({ shown, stored, pickedSkip }) => {
+      const problems = [];
+      if (skipOptionIndex(shown.options) < 0) problems.push(`提问卡的选项里没有带「不填」字样的那一项：${shown.options.join(" / ")}`);
+      if (pickedSkip && stored) problems.push(`选了不填，任务里却记着验收标准：「${stored.slice(0, 60)}」`);
+      return problems.join("；");
+    },
+    // 推荐块是主智能体自己决定写不写的：写了，就盯它写的那一轮（占位在、原文不露），再看这一轮结束以后卡在不在。
+    // 判别线：写了推荐块而这一轮里会话露出「JISHU-」/ 这一轮结束后会话里没有推荐卡 —— 会红。没写：没量到。
+    after: async ({ ctx, watched, tag, conv }) => {
+      // 方案落地以后主智能体这一轮可能还没说完：接着盯到它说完为止（推荐块也可能写在方案之后）。
+      let pendingSeen = watched.pendingSeen;
+      let leaked = false;
+      const deadline = Date.now() + 180000;
+      while (Date.now() < deadline && (await stopButton(conv).count().catch(() => 0)) > 0) {
+        if (!pendingSeen && (await conv.locator('[data-equip-recommend="pending"]').count().catch(() => 0)) > 0) {
+          pendingSeen = true;
+          await ctx.shot(`SF4d-推荐块输出期间-${tag}`);
+        }
+        if (!leaked && (await conv.innerText().catch(() => "")).includes("JISHU-")) leaked = true;
+        await ctx.app.sleep(400);
+      }
+      const cards = await conv.locator('[data-equip-recommend="card"]').count();
+      const limited = await conv.locator('[data-equip-recommend="limited"]').count();
+      await ctx.shot(`SF4d-这一轮结束以后-${tag}`);
+      const detail = await getTask(ctx, ctx.state.sfTaskId);
+      const wrote = leadWroteRecommendBlock(detail.task.dispatcher_session_id, Date.now() - 15 * 60 * 1000);
+      const facts = {
+        推荐块: {
+          它写了推荐块: wrote ?? "没读到会话落盘",
+          "写的时候，正在输出的那条气泡画的是占位": pendingSeen,
+          这一轮结束后会话里的推荐卡: cards,
+          "「本次会话已推荐过」的提示": limited,
+        },
+      };
+      if (leaked) return { facts, problem: "它写推荐块的那一轮里，会话里露出了「JISHU-」（推荐块的原文）" };
+      if (wrote === false) {
+        ctx.warn("主智能体这次没有写推荐块（会话落盘里没有）：「推荐块直播时不露内部数据」没量到");
+        return { facts };
+      }
+      if (!cards) return { facts, problem: `主智能体写了推荐块，这一轮结束后会话里却没有推荐卡（「本次会话已推荐过」的提示 ${limited} 处）` };
+      if (!pendingSeen) ctx.warn("推荐卡在，但盯的期间没看到「正在整理插件推荐…」的占位（可能写得太快没赶上）：占位这一条没量到");
+      return { facts };
     },
   }),
 ];
