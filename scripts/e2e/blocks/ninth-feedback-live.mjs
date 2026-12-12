@@ -884,6 +884,7 @@ export const ninthFeedbackLiveCases = [
       // 没结束：取消可以点，删除也可以点
       await taskRow(ctx, task.id).click({ button: "right" });
       let items = await menuItems(page);
+      const itemsBeforeCancel = items;
       await ctx.shot(`NF-L9-没结束任务的右键菜单-${tag}`);
       const cancel1 = items.find((i) => i.text.startsWith("取消任务"));
       const del1 = items.find((i) => i.text.startsWith("删除任务"));
@@ -928,7 +929,13 @@ export const ninthFeedbackLiveCases = [
       await ctx.shot(`NF-L9-删掉之后-${tag}`);
       if (archived) throw new Error(archived);
       ctx.state.ccTasks = (ctx.state.ccTasks ?? []).filter((id) => id !== task.id);
-      return { 任务: task.id.slice(0, 8), 取消前菜单: items.map((i) => `${i.text}（${i.disabled ? "灰" : "可点"}）`), 确认弹窗: "有", 删之后: "列表和档案里都没有了" };
+      return {
+        任务: task.id.slice(0, 8),
+        取消前菜单: itemsBeforeCancel.map((i) => `${i.text}（${i.disabled ? "灰" : "可点"}）`),
+        取消后菜单: items.map((i) => `${i.text}（${i.disabled ? "灰" : "可点"}）`),
+        确认弹窗: "有",
+        删之后: "列表和档案里都没有了",
+      };
     },
   },
   {

@@ -577,7 +577,14 @@ const askPathCases = [
           "「本次会话已推荐过」的提示": limited,
         },
       };
-      if (leaked) return { facts, problem: "它写推荐块的那一轮里，会话里露出了「JISHU-」（推荐块的原文）" };
+      // 露出的是哪个标记：标准名字是直播那条路的问题，名字写错了是另一回事（分段规则不认识，当普通文字画出来）。
+      const shown = [...new Set((await conv.innerText().catch(() => "")).match(/<\/?JISHU-[A-Z-]*>/g) ?? [])].slice(0, 2);
+      if (leaked) {
+        return {
+          facts,
+          problem: `它写推荐块的那一轮里，会话里露出了「JISHU-」（推荐块的原文；看到的标记：${shown.join(" ") || "没抓到"}）`,
+        };
+      }
       if (wrote === false) {
         ctx.warn("主智能体这次没有写推荐块（会话落盘里没有）：「推荐块直播时不露内部数据」没量到");
         return { facts };
