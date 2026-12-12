@@ -13,7 +13,10 @@ mod command;
 // 档案库）。任务层不依赖任何界面框架类型；接入层在 commands/command_center*.rs，
 // 事件门在 acp_runtime。
 mod command_center;
+// 输入历史与未发送草稿（composer-state.json）：用户亲手打的内容落 hub 数据目录，
+// 不放浏览器本地存储（前端只剩一次性搬迁时对旧键的读取）。
 mod commands;
+mod composer_state;
 mod config;
 // v0.9.5 需求2 测试期：后端运行时日志 → 前端日志中心桥（hub-dev-log 事件）。
 mod channel_models_store;
@@ -480,6 +483,12 @@ pub fn run() {
             commands::git_worktree::git_worktree_info,
             commands::git_worktree::git_worktree_add,
             commands::git_worktree::git_worktree_remove,
+            // 输入历史与未发送草稿：存 hub 数据目录 composer-state.json
+            // （输入框 ↑ 回溯、切会话草稿恢复；键由前端给：项目编码名 / <项目>:<会话号或 new>）。
+            composer_state::composer_history_get,
+            composer_state::composer_history_push,
+            composer_state::composer_draft_get,
+            composer_state::composer_draft_set,
             commands::sessions::list_sessions,
             commands::sessions::usage_overview,
             commands::sessions::export_text_file,
