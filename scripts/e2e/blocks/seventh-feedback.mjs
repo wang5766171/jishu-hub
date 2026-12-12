@@ -14,8 +14,9 @@
  * - SF-4b / SF-4c
  *                          话里明说「你来问我，我选不填」/「先问清楚我的想法再出方案」：真问了的时候只问一次、选项里带「不填」、
  *                          人答完不再问第二个问题、直接出方案（要模型，flash）；
- * - SF-4d                  话里明说要它问、还要它顺带推荐插件：只问一次；它写推荐块的那一轮里，正在输出的那条气泡只画
- *                          「整理中」的占位、不露内部数据，这一轮结束后推荐卡在（要模型，flash；它没推荐就没量到）；
+ * - SF-4d                  话里明说要它问、还要它顺带推荐插件：它写推荐块的那一轮里，正在输出的那条气泡只画
+ *                          「整理中」的占位、不露内部数据，这一轮结束后推荐卡在（要模型，flash；它问不问都接着看，
+ *                          没写推荐块就没量到）；
  * - SF-5                   步骤写了没登记的真实目录：自动登记成项目（要模型，flash；分派者没照做就如实跳过）；
  * - SF-6                   看板表单发起的任务：出方案中途才切到会话页签，接得上这一轮的直播、方案落地后卡片在
  *                          （要模型，flash；出方案改成一段后看板发起也走「一段话发进主智能体会话」，不再有分隔线可补）；
@@ -384,6 +385,8 @@ function askPathCase({
   choose,
   check,
   after,
+  // 它没问也接着往下看（用在「要盯的不是问」的条目上）；缺省是没问就如实跳过。
+  askOptional = false,
   feature = "会话发起任务 × 验收标准（问是例外——真问的时候只问一次，选项里带「不填」）",
 }) {
   return {
@@ -411,14 +414,23 @@ function askPathCase({
       const path = await runAskPath(ctx, { label, choose });
       if (!path.asked) {
         await ctx.shot(`${id}-主智能体没问-${tag}`);
-        const current = await getTask(ctx, task.id);
-        await finishTask(ctx, task.id);
-        ctx.skip(`主智能体没有用提问卡问——「问一次」这条路没走到；时间线：${timeline(current).slice(0, 200)}`);
+        if (!askOptional) {
+          const current = await getTask(ctx, task.id);
+          await finishTask(ctx, task.id);
+          ctx.skip(`主智能体没有用提问卡问——「问一次」这条路没走到；时间线：${timeline(current).slice(0, 200)}`);
+        }
+        // 它没问也接着往下看（问不问由模型定，这一条要盯的不是问）：自己把这一轮盯完。
+        path.watched = await watchPlanTurn(ctx, { budgetMs: 360000, usersBefore: await userBubblesOf(leadConv(ctx)).count() });
+        path.problems.push(...path.watched.problems.map((text) => `出方案期间：${text}`));
+        if (path.watched.sawDivider) path.problems.push("出方案期间会话里出现了「正在出方案…」分隔线：方案不是在回答的这一轮里交的（考卷那一轮又来了）");
+        if (path.watched.detail.task.status !== "confirming" || !path.watched.detail.steps.length) {
+          path.problems.push(`方案没有落地（状态 ${path.watched.detail.task.status}）：${timeline(path.watched.detail)}；${await planNotLandedNote(ctx)}`);
+        }
       }
       const problems = [...path.problems];
       const stored = path.watched.detail.task.acceptance || "";
       // `ctx` 一起交给 check：有的条目要记一笔提示（ctx.warn）——SF-4c 的 check 里用了 ctx，这里没传就会报错。
-      const extra = check({ shown: path.shown, stored, pickedSkip: path.picked.pickedSkip, ctx });
+      const extra = path.asked ? check({ shown: path.shown, stored, pickedSkip: path.picked.pickedSkip, ctx }) : "";
       if (extra) problems.push(extra);
       const seen = after ? await after({ ctx, watched: path.watched, tag, conv: leadConv(ctx) }) : null;
       if (seen?.problem) problems.push(seen.problem);
@@ -431,9 +443,9 @@ function askPathCase({
         任务: task.id.slice(0, 8),
         分派模型: `${task.dispatcher_provider}/${task.dispatcher_model}`,
         你打的: goal.slice(0, 64),
-        主智能体问了几次: 1,
-        提问卡: { 问题: path.shown.prompt.slice(0, 60), 选项: path.shown.options },
-        怎么答的: path.answered.how,
+        主智能体问了几次: path.asked ? 1 : 0,
+        提问卡: path.asked ? { 问题: path.shown.prompt.slice(0, 60), 选项: path.shown.options } : "它没问（「只问一次」由 SF-4b / SF-4c 盯）",
+        怎么答的: path.asked ? path.answered.how : "—",
         任务里记的验收标准: stored ? stored.slice(0, 80) : "（空）",
         "方案在同一轮里交的（没有考卷那一轮）": !path.watched.sawDivider,
         方案步骤: path.watched.detail.steps.map((s) => s.title),
@@ -533,10 +545,11 @@ const askPathCases = [
     id: "SF-4d",
     label: "SF4d",
     prefix: "e2e-sf4d-",
-    name: "在会话里发起任务（要它顺带推荐插件）：主智能体只问一次；它写推荐块的那一轮里，正在输出的那条气泡不露内部数据，这一轮结束后推荐卡在",
-    steps: "左栏「新建任务」→ 打一句要做的事 +「你来问我，我选不填」+「有贴合的插件顺带推荐」→ 回车 → 等主智能体问（它不问就如实跳过）→ 提问卡选带「不填」的那一项提交 → 从它开始写、到这一轮结束，盯屏幕上有没有「JISHU-」、有没有「正在整理插件推荐…」的占位 → 等这一轮结束 → 看会话里有没有推荐卡（它没写推荐块就如实记没量到）→ 核对卡片 = 看板 → 取消任务",
+    name: "在会话里发起任务（要它顺带推荐插件）：它写推荐块的那一轮里，正在输出的那条气泡不露内部数据，这一轮结束后推荐卡在",
+    steps: "左栏「新建任务」→ 打一句要做的事 +「你来问我，我选不填」+「有贴合的插件顺带推荐」→ 回车 → 等主智能体的第一句回答（它问了就在提问卡上选带「不填」的那一项；它不问也接着往下看）→ 从它开始写、到这一轮结束，盯屏幕上有没有「JISHU-」、有没有「正在整理插件推荐…」的占位 → 等这一轮结束 → 看会话里有没有推荐卡（它没写推荐块就如实记没量到）→ 核对卡片 = 看板 → 取消任务",
     expect:
-      "主智能体问了一次；提问卡的选项里有一项带「不填」；选了之后不追问、直接出方案；任务里不记验收标准；它写了推荐块时：这一轮里会话里看不到「JISHU-」，正在输出的那条气泡画的是「正在整理插件推荐…」的占位，这一轮结束后会话里有推荐卡（不是块的原文）；卡片 = 看板步骤；任务停在待确认方案。它没问、或没写推荐块：如实记没量到（不算通过）",
+      "它问了的话只问一次、选项里有一项带「不填」、选了之后不追问、任务里不记验收标准（它不问也行，问不问由模型定，「只问一次」由 SF-4b / SF-4c 盯）；它写了推荐块时：这一轮里会话里看不到「JISHU-」，正在输出的那条气泡画的是「正在整理插件推荐…」的占位，这一轮结束后会话里有推荐卡（不是块的原文）；卡片 = 看板步骤；任务停在待确认方案。它没写推荐块：如实记没量到（不算通过）",
+    askOptional: true,
     feature: "会话发起任务 × 插件推荐（主智能体写推荐块的那一轮，正在输出的气泡不露内部数据）",
     goalFor: (name, tag) =>
       `给项目「${name}」搭一套 Playwright 的 e2e 测试工程骨架，带一条能跑通的示例用例。验收标准我不会写——你来问我，我选不填；插件目录里有贴合这个任务的插件，就顺带推荐给我。（e2e ${tag}）`,
