@@ -2,10 +2,13 @@
  * 混合插件实时预览面板（v0.9.5 需求1（原需求26）2b）。
  *
  * 向导编辑器源码 →（防抖 600ms）hybrid_preview_write 写入
- * `plugins/.preview/component.js`（assetProtocol scope 内，CSP 零变化）→
- * loadHybridComponent 完整装载链（指纹热更/script 注入/JishuPlugin.register
- * 匹配/2s 超时）→ HybridErrorBoundary 包裹渲染（非沙箱——评审 P1-6：iframe
- * 沙箱与 CSP/assetProtocol 冲突，复用 hybrid-runtime 的可注入缝）。
+ * `plugins/.preview/component.js`，hybrid_preview_dir 返回的就是该预览目录
+ * 本身（component.js 直接在它下面；asset 协议允许范围
+ * `$HOME/.jishu-hub/plugins/**`，见 src-tauri/tauri.conf.json 的
+ * security.assetProtocol.scope）→ loadHybridComponent 完整装载链（指纹热更/
+ * script 注入/JishuPlugin.register 匹配/2s 超时）→ HybridErrorBoundary 包裹
+ * 渲染（非沙箱——评审 P1-6：iframe 沙箱与 CSP/assetProtocol 冲突，复用
+ * hybrid-runtime 的可注入缝）。
  *
  * 预览 payload：模拟数据（按源类型给最小可用形状——消息流/轮次/块）。
  * 失败形态：装载错误（语法/未注册/超时）或渲染崩溃（ErrorBoundary）都
@@ -21,9 +24,6 @@ import {
   HybridErrorBoundary,
 } from "@/features/session-kernel/capabilities/composition/hybrid-runtime";
 import type { SourcePayload } from "@/features/session-kernel/capabilities/types";
-
-/** 预览用的插件 id（固定隐藏目录，不与真实插件冲突）。 */
-const PREVIEW_DIR_SUFFIX = ".preview";
 
 export interface HybridPreviewPanelProps {
   /** 编辑器当前源码。 */
@@ -87,13 +87,10 @@ export function HybridPreviewPanel({
         try {
           const fingerprint = await invokeCommand<string>("hybrid_preview_write", { source });
           if (cancelled) return;
+          // dir 即预览目录本身（…/plugins/.preview，component.js 直接在其
+          // 下），原样透传给装载链——多拼一层子目录，文件就不存在了（404）。
           const dir = await invokeCommand<string>("hybrid_preview_dir");
-          const loaded = await loadHybridComponent(
-            pluginId,
-            `${dir}/${PREVIEW_DIR_SUFFIX}`,
-            "component.js",
-            fingerprint,
-          );
+          const loaded = await loadHybridComponent(pluginId, dir, "component.js", fingerprint);
           if (cancelled) return;
           if (loaded instanceof Error) {
             setComponent(null);

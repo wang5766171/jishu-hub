@@ -39,7 +39,8 @@ const MOUNTS: Array<{ value: HybridMount; labelKey: string }> = [
   { value: "menu", labelKey: "plugins.wiz.mountMenu" },
 ];
 
-function templateCode(id: string, sourceType: HybridSourceType): string {
+/** 导出仅供守卫用例（plugin-hybrid-wizard.test.ts）按纯 JavaScript 解析生成代码。 */
+export function templateCode(id: string, sourceType: HybridSourceType): string {
   // 模板里的界面文字走文案库键：生成代码在插件运行时经 api.t(key, fallback) 取词
   //（插件 API 的 t 只有两参，{{n}}/{{cost}} 由生成代码里 replace 补上）；fallback
   // 取生成那一刻的译文——文案库键两份语言都在，仅作键缺失时的兜底。
@@ -59,8 +60,8 @@ function templateCode(id: string, sourceType: HybridSourceType): string {
       api.h("div", { className: "font-medium" }, api.t("plugins.hybridTplCountLine", ${countLine}).replace("{{n}}", String(data.length))),
       data.slice(-3).map((m, i) =>
         api.h("div", { key: i, className: "text-xs text-muted-foreground" },
-          String((m as { role?: string }).role ?? "") + ": " +
-          String((m as { content?: string }).content ?? "").slice(0, 20))));`;
+          String((m && m.role) || "") + ": " +
+          String((m && m.content) || "").slice(0, 20))));`;
   return `JishuPlugin.register("${id}", {
   version: 1,
   component: (api) => (props) => {
@@ -210,7 +211,10 @@ export function PluginHybridWizard({
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-[1fr_340px] gap-4">
+          {/* 1fr 栏显式 minmax(0,·)：栅格轨道默认最小宽是内容最小宽，长代码行会把
+              编辑器栏撑开、把预览栏挤出弹窗可视区；允许它缩到比内容窄，CodeMirror
+              在栏内自行横向滚动。 */}
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)_340px] gap-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-2xs font-medium text-muted-foreground">{t("plugins.wiz.codeSection", "")}</span>

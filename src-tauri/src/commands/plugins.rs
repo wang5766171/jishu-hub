@@ -730,3 +730,104 @@ pub(crate) fn pi_extension_enable(file_name: String) -> Result<(), String> {
 pub(crate) fn pi_extension_ignore(file_name: String) -> Result<(), String> {
     agent::pi_extension_import::ignore_pi_extension(&file_name)
 }
+
+// ── 测试：预览目录契约 ─────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    /// 测试隔离（照 composer_state.rs 的 HubHome）：持进程级 env 锁 + 把
+    /// JISHU_HUB_HOME 指到一次性临时目录；guard 析构时恢复原值。字段顺序
+    /// 即析构顺序。
+    struct HubHome {
+        _dir: tempfile::TempDir,
+        prev: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl HubHome {
+        fn new() -> Self {
+            let lock = crate::agent::manifest::env_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let dir = tempfile::tempdir().unwrap();
+            let prev = std::env::var_os("JISHU_HUB_HOME");
+            std::env::set_var("JISHU_HUB_HOME", dir.path());
+            HubHome {
+                _dir: dir,
+                prev,
+                _lock: lock,
+            }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            self._dir.path()
+        }
+    }
+
+    impl Drop for HubHome {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("JISHU_HUB_HOME", v),
+                None => std::env::remove_var("JISHU_HUB_HOME"),
+            }
+        }
+    }
+
+    /// 契约：hybrid_preview_dir() 返回的目录就是 hybrid_preview_write() 落盘
+    /// 的目录——component.js 直接在它下面、内容一字不差；目录本身以 .preview
+    /// 结尾、上一级以 plugins 结尾、整体落在测试临时目录内（不碰用户真实目录）。
+    #[test]
+    fn preview_dir_is_where_write_lands() {
+        let home = HubHome::new();
+        let source = "JishuPlugin.register(...)".to_string();
+        hybrid_preview_write(source.clone()).unwrap();
+
+        let dir = hybrid_preview_dir().unwrap();
+        let written =
+            std::fs::read_to_string(std::path::Path::new(&dir).join("component.js")).unwrap();
+        assert_eq!(written, source, "component.js 内容与写入的源码一字不差");
+
+        let path = std::path::PathBuf::from(&dir);
+        assert_eq!(path.file_name().unwrap().to_str().unwrap(), ".preview");
+        assert_eq!(
+            path.parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "plugins"
+        );
+        assert!(
+            path.starts_with(home.path()),
+            "预览目录 {dir} 落在临时目录内"
+        );
+    }
+
+    /// 指纹每次写都不同——前端靠它判断要不要重新注入脚本。指纹 = 内容长度 +
+    /// 毫秒时刻：长度不同必不同；长度相同的两次写，只要不在同一毫秒就不同
+    ///（预览链路两次写之间隔着 600 毫秒的防抖）。
+    #[test]
+    fn preview_write_fingerprint_changes_per_write() {
+        let _home = HubHome::new();
+        let short = "JishuPlugin.register(...)".to_string();
+        let long = format!("{short} ");
+        let first = hybrid_preview_write(short.clone()).unwrap();
+        let second = hybrid_preview_write(long).unwrap();
+        assert_ne!(
+            first, second,
+            "内容长度不同，指纹必不同（不依赖时钟走没走）"
+        );
+
+        // 同一份内容再写一次：等到毫秒时刻走了再写。系统时钟隔几毫秒到十几毫秒
+        // 才走一步，固定睡一小会儿不够。
+        let started = crate::util::now_ms();
+        while crate::util::now_ms() == started {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let third = hybrid_preview_write(short).unwrap();
+        assert_ne!(first, third, "同一份内容、换了一个毫秒时刻写，指纹要变");
+    }
+}
