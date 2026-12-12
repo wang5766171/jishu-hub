@@ -365,7 +365,7 @@ export const v0101UiCases = [
     name: "输入区聚焦时叠一圈光晕",
     feature: "输入区（光效令牌）",
     steps: "回到工作区 → 读输入区没聚焦时的投影 → 点一下输入框 → 再读",
-    expect: "聚焦后投影变了，而且多出的那一层带强调色（浅色配色 36,99,235；深色配色 59,130,246）",
+    expect: "聚焦后投影变了，而且多出的那一层带强调色（浅色 / 彩色配色 36,99,235；深色配色 59,130,246）",
     needs: "none",
     run: async (ctx) => {
       await settleWorkspace(ctx);
@@ -376,7 +376,9 @@ export const v0101UiCases = [
       await ctx.app.sleep(600);
       const focused = await shadowOf();
       if (idle === focused) throw new Error("输入区聚焦后投影没有变");
-      if (!/rgba?\(36, 99, 235|rgba?\(59, 130, 246\)/.test(focused)) throw new Error(`聚焦后的投影里没有强调色光晕：「${focused.slice(0, 160)}」`);
+      // 两种配色各认一种强调色。括号不能省：少了括号，深色那一支成了「246 后面紧跟右括号」，
+      // 带透明度的 rgba(59, 130, 246, 0.12) 就对不上
+      if (!/rgba?\((?:36, 99, 235|59, 130, 246)/.test(focused)) throw new Error(`聚焦后的投影里没有强调色光晕：「${focused.slice(0, 160)}」`);
       await ctx.shot("UL-7-输入区聚焦");
       const layers = (s) => s.split(")").length - 1;
       return { 投影层数: `${layers(idle)} → ${layers(focused)}` };
@@ -808,7 +810,7 @@ export const v0101UiCases = [
     name: "消息区与工具卡：气泡淡底、工具卡不铺投影带状态点、间距分级",
     feature: "消息区 / 工具卡（紧凑工作台）",
     steps: "打开一个带用户气泡的会话 → 量气泡：圆角、内边距、底色是不是淡底、字色；量消息行之间的间距 → 找「已工作」那一行：圆角、有没有投影、表头多高、有没有状态点、表头铺没铺底色 → 展开它，量里面的工具卡 → 回放的消息行没有入场动画",
-    expect: "气泡 18px 圆角、上下 10px / 左右 16px、底色是带透明度的淡底（不是实色）、字是正文字色；消息行之间 12px；工具卡 14px 圆角、没有投影、表头不低于 32px、不铺底色、最前面有状态点；回放的消息行没有入场动画",
+    expect: "气泡 18px 圆角、上下 10px / 左右 16px、底色跟配色走（浅色 / 彩色是带透明度的淡底、不是实色；深色是实色的蓝灰底）、字是正文字色；消息行之间 12px；工具卡 14px 圆角、没有投影、表头不低于 32px、不铺底色、最前面有状态点；回放的消息行没有入场动画",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -840,6 +842,7 @@ export const v0101UiCases = [
           rowGaps: rows.slice(1).map((row, i) => +(row.getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom).toFixed(1)),
           // 正文字色按解析后的颜色比（令牌原文是 hsl，气泡上读到的是 rgb）
           foreground: getComputedStyle(document.body).color,
+          theme: document.documentElement.getAttribute("data-theme"),
           work: work ? { ...card(work), header: header(workHeader) } : null,
           animated: rows.filter((el) => getComputedStyle(el).animationName !== "none").length,
         };
@@ -849,8 +852,14 @@ export const v0101UiCases = [
       const pad = facts.bubble.padding.split(" ").map(px);
       if (Math.abs(pad[0] - 9.4) > 0.6 || Math.abs(pad[1] - 15) > 0.6) bad.push(`气泡内边距 ${facts.bubble.padding}（应约 9.4px 15px）`);
       if (facts.bubble.shadow !== "none") bad.push(`气泡带投影 ${facts.bubble.shadow}`);
-      const alpha = /rgba?\(([^)]+)\)/.exec(facts.bubble.bg)?.[1]?.split(/[ ,/]+/).map(Number) ?? [];
-      if (!(alpha.length === 4 ? alpha[3] < 0.2 : false)) bad.push(`气泡底色 ${facts.bubble.bg}（应是带透明度的淡底）`);
+      // 气泡底色跟配色走（index.css 的 --message-user-bg）：浅色 / 彩色是带透明度的强调色淡底；
+      // 深色是实色的蓝灰底（令牌 --static-tint-bluish-850 = hsl(215 25% 22%)；深底上叠半透明强调色会发灰）
+      if (facts.theme === "dark") {
+        if (facts.bubble.bg !== "rgb(42, 54, 70)") bad.push(`气泡底色 ${facts.bubble.bg}（深色配色应是蓝灰底 rgb(42, 54, 70)）`);
+      } else {
+        const alpha = /rgba?\(([^)]+)\)/.exec(facts.bubble.bg)?.[1]?.split(/[ ,/]+/).map(Number) ?? [];
+        if (!(alpha.length === 4 ? alpha[3] < 0.2 : false)) bad.push(`气泡底色 ${facts.bubble.bg}（${facts.theme || "当前"}配色下应是带透明度的淡底）`);
+      }
       if (facts.bubble.fg !== facts.foreground) bad.push(`气泡字色 ${facts.bubble.fg}，正文字色 ${facts.foreground}（应一样）`);
       if (facts.bubble.wrapMax !== "70%") bad.push(`气泡限宽 ${facts.bubble.wrapMax}（应 70%）`);
       if (facts.rowGaps.length < 1) bad.push("这个会话只有一行消息，间距和入场动画这两条没量到——换一个多轮的会话");
@@ -1365,7 +1374,7 @@ export const v0101UiCases = [
     name: "指挥台：任务条徽标完整，看板和新建表单按令牌（卡片 14px、hairline 描边、中性选中态、32px 行）",
     feature: "任务指挥台 · 任务条 / 看板 / 新建任务表单（紧凑工作台）",
     steps: "进指挥台看板 → 选标题最长的任务 → 量任务条（标题、状态徽标、切换钮的宽和截断）和看板上的卡片 / 单选卡 / 行 → 视口压到 800 再量一遍 → 左栏「新建任务」→「看板」页签的表单：量角色卡、审批档，展开一个选择器量选项行 → 取消表单 → 回会话工作区",
-    expect: "任务条：状态徽标永远不截断，标题在放得下时完整、放不下时才截断；看板和表单：一级卡片 14px 圆角 + hairline 默认描边（透明度 10%）；审批档选中的是中性选中底（10%）+ 最强一档描边（16%），未选的是默认描边；动态框不描边、用填充；批次标题行和产物文件行 32px；输入框和旁边的小按钮同高",
+    expect: "任务条：状态徽标永远不截断，标题在放得下时完整、放不下时才截断；看板和表单：一级卡片 14px 圆角 + hairline 默认描边（透明度 10%）；审批档选中的是中性选中底（浅色 / 彩色 10%、深色 12%）+ 最强一档描边（16%），未选的是默认描边；动态框不描边、用填充；批次标题行和产物文件行 32px；输入框和旁边的小按钮同高",
     needs: "none",
     restore: async (ctx) => {
       await ctx.app.setViewport({ width: 1440, height: 900 }).catch(() => {});
@@ -1394,6 +1403,9 @@ export const v0101UiCases = [
       await ctx.app.sleep(1200);
 
       const bad = [];
+      // 中性选中底跟配色走（index.css 的 --interactive-bg-active）：浅色 / 彩色是墨色 10%，深色是白色 12%
+      const theme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+      const selectedBgA = theme === "dark" ? 0.12 : 0.1;
       /** 颜色里的不透明度：`rgba(…, 0.1)` 取第四个，`oklab(… / 0.4)` 取斜杠后面的；不透明算 1。 */
       const measure = () =>
         page.evaluate(() => {
@@ -1459,7 +1471,7 @@ export const v0101UiCases = [
         }
         if (m.tierChecked) {
           near(m.tierChecked.borderA, 0.16, 0.015, `${label}：审批档选中的描边透明度`);
-          near(m.tierChecked.bgA, 0.1, 0.015, `${label}：审批档选中的底色透明度`);
+          near(m.tierChecked.bgA, selectedBgA, 0.015, `${label}：审批档选中的底色透明度`);
         }
         if (m.tierUnchecked) {
           near(m.tierUnchecked.borderA, 0.1, 0.015, `${label}：审批档未选的描边透明度`);
@@ -1475,7 +1487,7 @@ export const v0101UiCases = [
           if (m[key]) near(m[key].radius, 10, 0.6, `${label}：${name}圆角`);
         }
         if (m.input && m.button && Math.abs(m.input.h - m.button.h) > 0.6) bad.push(`${label}：输入框 ${m.input.h}px 和旁边的按钮 ${m.button.h}px 不同高`);
-        if (m.selectedTaskRow) near(m.selectedTaskRow.bgA, 0.1, 0.015, `${label}：选中的任务行底色透明度`);
+        if (m.selectedTaskRow) near(m.selectedTaskRow.bgA, selectedBgA, 0.015, `${label}：选中的任务行底色透明度`);
       };
 
       const wide = await measure();
@@ -1526,7 +1538,7 @@ export const v0101UiCases = [
         near(form.executor.borderA, 0.1, 0.015, "新建表单：执行者卡描边透明度");
       }
       if (form.dispatcher) near(form.dispatcher.radius, 14, 0.6, "新建表单：分派者卡圆角");
-      if (form.tierChecked) near(form.tierChecked.bgA, 0.1, 0.015, "新建表单：审批档选中的底色透明度");
+      if (form.tierChecked) near(form.tierChecked.bgA, selectedBgA, 0.015, "新建表单：审批档选中的底色透明度");
       await ctx.shot("UL-19-新建任务表单");
       // 展开一个能点的选择器：选项行 32px
       let optionRow = null;
