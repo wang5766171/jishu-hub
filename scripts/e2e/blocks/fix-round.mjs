@@ -156,8 +156,8 @@ export async function reloadIntoSession(ctx, { shortId, keyword }) {
 
 /**
  * 在侧栏搜索框里搜 keyword，等清单读到、搜索结果稳定，返回过滤出来的行（文字；空数组 = 没搜到）和搜索框。
- * 调用方先回到工作区。整页刚重载、或刚从管理页回来时，会话清单要重新读：分组标题的计数先写着「–」，
- * 这时搜出来的行数是 0——所以要等清单读到（计数变成数字）再搜，等结果出来再读。
+ * 调用方先回到工作区。整页刚重载、或刚从管理页回来时，会话清单要重新读：读到之前一个分区都不画
+ * （清单容器上 data-sessions-loaded 是 false），这时搜出来的行数是 0——所以要等清单读到再搜，等结果出来再读。
  * 四类提示的用例两处撞上过：重载后搜了 16 秒都是 0 行（那时清单还停在「–」）；
  * 切到英文再回工作区后固定等 1.2 秒就读结果，读到 0 行（开发实例跑久了变慢，清单读得比 1.2 秒久）。
  * 用完把搜索框清空是调用方的事。
@@ -165,7 +165,7 @@ export async function reloadIntoSession(ctx, { shortId, keyword }) {
 async function searchSidebar(ctx, keyword) {
   const { app, page } = ctx;
   await expect
-    .poll(async () => /\(\d+\)/.test((await page.locator('[data-sidebar-group="sessions"]').first().textContent().catch(() => "")) || ""), { timeout: 30000 })
+    .poll(async () => (await page.locator('[data-session-sections][data-sessions-loaded="true"]').count().catch(() => 0)) > 0, { timeout: 30000 })
     .toBe(true);
   const box = app.sidebar().locator("input").first();
   await box.fill(keyword);
@@ -198,8 +198,10 @@ export async function searchSidebarAndOpen(ctx, { shortId, keyword, when = "" })
   const { rows, names, box } = await searchSidebar(ctx, keyword);
   if (!names.length) {
     box.fill("");
-    const title = (await page.locator('[data-sidebar-group="sessions"]').first().textContent().catch(() => "")).trim();
-    throw new Error(`${when}搜索「${keyword}」没有找到会话（分组标题：「${title}」）`);
+    const title = (await page.locator('.chat-sidebar [data-sidebar-group^="session-"]').allTextContents().catch(() => []))
+      .map((s) => s.trim())
+      .join(" / ");
+    throw new Error(`${when}搜索「${keyword}」没有找到会话（分区标题：「${title}」）`);
   }
   // 只在过滤结果里点：会话行文本 = 标题 + 时间，标题不含正文关键词时越短越可能是目标
   const order = names.map((_, i) => i).sort((a, b) => names[a].length - names[b].length).slice(0, 5);

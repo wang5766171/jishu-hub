@@ -263,19 +263,23 @@ export const lensCases = [
       await ctx.shot("LS1-会话页-首次使用-安装引导");
       got.首次使用 = "管理 → 安装引导（首启向导第一页：环境检测）";
       await backToWorkspaceButton(page).first().click();
-      // 回来的那一下也是加载态（同 D9 丙的规矩）：清单还没读到时分组标题的计数写「–」，不能写「(0)」——连着采样一秒
-      const headerText = () => page.evaluate(() => (document.querySelector('.chat-sidebar [data-sidebar-group="sessions"]')?.textContent || "").trim());
+      // 回来的那一下也是加载态（同 D9 丙的规矩）：清单还没读到时一个分区都不画（v0.10.1 需11 起外面那层
+      // 「常规会话 (N)」的标题没有了），任何标题上都不能出现「(0)」——连着采样一秒
+      const headerText = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('.chat-sidebar [data-sidebar-group^="session-"]')]
+            .map((node) => (node.textContent || "").trim())
+            .join("/"),
+        );
       const seenHeaders = [];
       for (let i = 0; i < 14; i++) {
         const h = await headerText();
-        if (h && seenHeaders[seenHeaders.length - 1] !== h) seenHeaders.push(h);
+        if (seenHeaders[seenHeaders.length - 1] !== h) seenHeaders.push(h);
         await ctx.app.sleep(70);
       }
-      const finalHeader = await headerText();
-      const finalCount = /\((\d+)\)$/.exec(finalHeader)?.[1];
-      got.首次使用 += `。从管理页点「返回工作区」回来的那一下，侧栏分组标题依次是：${seenHeaders.join(" → ")}`;
-      if (finalCount !== undefined && Number(finalCount) > 0 && seenHeaders.some((h) => /\(0\)$/.test(h))) {
-        bad.push(`从管理页回来的那一下分组标题出现过「${seenHeaders.find((h) => /\(0\)$/.test(h))}」——清单还没读到就下结论（应写「–」）`);
+      got.首次使用 += `。从管理页点「返回工作区」回来的那一下，侧栏分区标题依次是：${seenHeaders.join(" → ")}`;
+      if (seenHeaders.some((h) => /\(0\)/.test(h))) {
+        bad.push(`从管理页回来的那一下分区标题出现过「${seenHeaders.find((h) => /\(0\)/.test(h))}」——空的分区不画，更不该写 0`);
       }
       await ctx.app.sleep(600);
 
