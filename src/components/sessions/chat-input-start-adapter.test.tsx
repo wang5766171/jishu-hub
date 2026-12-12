@@ -2,10 +2,10 @@
  * 输入框的「发送改道」——`onSubmitMessage`（指挥台的发起页 = 常规新会话页 +
  * 发起适配，用户：「+号的功能保留，发起任务也可以添加一些技能、扩展等」）。真输入框渲染，看的是：
  * 交给外面的那句话由哪几段组成、什么时候不发、失败时原文在不在。
- * 用例 EC-G6a ~ EC-G6r（「Shift+回车 / 只有空白」两项从 ST-G3 搬到这里；
+ * 用例 EC-G6a ~ EC-G6s（「Shift+回车 / 只有空白」两项从 ST-G3 搬到这里；
  * i ~ k 是首轮评审 B / C 之后补的：在途防重、只点技能没写字、手输这页不提供的扩展命令；o / p 是二轮评审 R2-A
  * 之后补的：带附件时上传期间再按不建第二个、只挂附件没写字；q / r 是三轮评审 R3 之后补的：附件没存上时闸放开、
- * 只挂附件被拦下后附件还在）。
+ * 只挂附件被拦下后附件还在；s：发起在途时输入框即清空、没建成时字和附件放回来）。
  */
 import type { ComponentProps } from "react";
 import i18n from "@/i18n";
@@ -213,22 +213,25 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     type("给登录页加验证码");
     pressEnter();
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
-    // 在途：那句话还在输入框里（成了才清），发送钮灰着；再按回车、再点发送都不交出去。
-    expect(textbox().value).toBe("给登录页加验证码");
+    // 在途：这句话已经画在发起页顶上（发起页先画的那份），输入框交出去的那一刻就清空；发送钮灰着。
+    // 再按回车、再点发送都不交出去。
+    expect(textbox().value).toBe("");
     expect(sendButton()).toBeDisabled();
     pressEnter();
     fireEvent.click(sendButton());
     await settle();
     expect(onSubmitMessage).toHaveBeenCalledTimes(1);
 
-    // 建完了：输入框清空、再写一句能发。
+    // 建完了：输入框还是空的，再写一句能发。
     release();
-    await waitFor(() => expect(textbox().value).toBe(""));
+    await settle();
+    expect(textbox().value).toBe("");
     type("再来一句");
     await waitFor(() => expect(sendButton()).not.toBeDisabled());
     pressEnter();
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(2));
     expect(onSubmitMessage.mock.calls[1][0]).toBe("再来一句");
+    await waitFor(() => expect(textbox().value).toBe(""));
   });
 
   it("EC-G6o 带附件、上传还没完：再按回车、再点发送都不会再存一遍文件、不会建第二个任务；这段时间发送钮灰着", async () => {
@@ -329,6 +332,31 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     pressEnter();
     await waitFor(() => expect(onSendFailed).toHaveBeenCalledWith("所选的项目范围里没有可用的项目"));
     expect(textbox().value).toBe("给登录页加验证码");
+    await waitFor(() => expect(sendButton()).not.toBeDisabled());
+    expect(sendCalls()).toHaveLength(0);
+    expect(streamStore.start).not.toHaveBeenCalled();
+  });
+
+  it("EC-G6s 发起在途：输入框交出去的那一刻就清空（这句话已经画在发起页顶上）；外面没建成，字和附件放回输入框", async () => {
+    let reject = (_reason: unknown) => {};
+    const gate = new Promise<void>((_resolve, fail) => {
+      reject = fail;
+    });
+    const onSubmitMessage = vi.fn((_message: string, _details: SubmitDetails) => gate);
+    const { onSendFailed } = mount({ onSubmitMessage });
+    type("给登录页加验证码");
+    await attachImage();
+    pressEnter();
+    await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
+    // 在途：输入框清空了，附件的缩略标签也不在了（后端还在建任务，这一段可能要好几秒）。
+    expect(textbox().value).toBe("");
+    expect(screen.queryByDisplayValue("Image 1")).not.toBeInTheDocument();
+
+    // 没建成：字和附件都放回来，和普通发送没发成一个样。
+    reject("所选的项目范围里没有可用的项目");
+    await waitFor(() => expect(onSendFailed).toHaveBeenCalledWith("所选的项目范围里没有可用的项目"));
+    expect(textbox().value).toBe("给登录页加验证码");
+    expect(screen.getByDisplayValue("Image 1")).toBeInTheDocument();
     await waitFor(() => expect(sendButton()).not.toBeDisabled());
     expect(sendCalls()).toHaveLength(0);
     expect(streamStore.start).not.toHaveBeenCalled();

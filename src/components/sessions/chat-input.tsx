@@ -1328,27 +1328,38 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         redirectedInFlightRef.current = options?.redirectToken ?? {};
         setRedirectedInFlight(true);
       }
-      if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
-      try {
-        const result = await onSubmitMessage(fullMessage, {
-          text: options?.plainText ?? fullMessage,
-          toolIds: toolIds ?? [],
-        });
-        if (result?.sessionId && result.sessionId !== pendingId) {
-          setActiveSessionId(result.sessionId);
-        }
+        if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
+        // 发起的那一次：这句话在按回车的那一刻就已经画在发起页顶上（发起页自己先画的那份气泡），
+        // 输入框这里同时清空——后端建任务要一两秒到十几秒，输入框里再留着原文，屏幕上同一句话就有两份。
+        // 没建成（外面抛错）时把原文和附件放回来，和普通发送没发成一个样。
+        const restore = clearComposer ? { message, files } : null;
         if (clearComposer) {
           setMessage("");
           onDraftChange?.("");
           setFiles([]);
         }
-      } finally {
-        // 成了、没成都收尾（没成时原文还在输入框里，原因由 handleSend 交给页面提示）。
-        redirectedInFlightRef.current = null;
-        setRedirectedInFlight(false);
-        setSending(false);
-        setActiveSessionId(null);
-      }
+        try {
+          const result = await onSubmitMessage(fullMessage, {
+            text: options?.plainText ?? fullMessage,
+            toolIds: toolIds ?? [],
+          });
+          if (result?.sessionId && result.sessionId !== pendingId) {
+            setActiveSessionId(result.sessionId);
+          }
+        } catch (err) {
+          if (restore) {
+            setMessage(restore.message);
+            onDraftChange?.(restore.message);
+            setFiles(restore.files);
+          }
+          throw err;
+        } finally {
+          // 成了、没成都收尾（没成时原文已经放回输入框里，原因由 handleSend 交给页面提示）。
+          redirectedInFlightRef.current = null;
+          setRedirectedInFlight(false);
+          setSending(false);
+          setActiveSessionId(null);
+        }
       return;
     }
 
