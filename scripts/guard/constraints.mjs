@@ -200,7 +200,7 @@ export const CONSTRAINTS = [
     id: "C-18",
     规则: "硬编码色板类与裸 console：界面颜色只走主题令牌，不在组件里写死彩色；日志走日志总线，不裸用 console",
     出处: "DEVELOP_READ.MD「§14.2 TypeScript / React」",
-    判据: "src 非测试源码出现十六进制色值、数字开头的 rgb/rgba、Tailwind 调色板类、代码位置上的裸 console（调用或当成回调传都算；令牌定义、主题定义数据、导出产物的固定色与日志封装豁免；遮罩的 bg-black/N 与图片查看器的暗底是规范写法，不报）",
+    判据: "src 非测试源码出现十六进制色值、数字开头的 rgb/rgba、Tailwind 调色板类、代码位置上的裸 console（调用或当成回调传都算；令牌定义、主题定义数据、导出产物的固定色与日志封装豁免；图片查看器暗底上的浅色控件是规范写法，不报。遮罩走令牌 bg-(--scrim-soft|standard|heavy)，再手写 bg-black/N 会被报）",
     guard: { kind: "scan", target: "hardcoded-color-and-console" },
     状态: "已守卫",
     生效日期: "2026-12-12",
