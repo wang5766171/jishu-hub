@@ -36,6 +36,14 @@ pub trait ModelStore: Send + Sync {
     fn save_model_store(&self, config: &Value) -> Result<(), String>;
     fn get_active_model(&self) -> Result<Option<Value>, String>;
     fn set_active_model(&self, active: Option<&Value>) -> Result<(), String>;
+    /// 模型选择器候选项（`get_model_picker_options` 消费）。默认 = 配置全量展开；
+    /// 渠道可见性等各家策略由实现方覆写叠加，命令层不再按智能体身份分支。
+    fn picker_options(
+        &self,
+    ) -> Result<Vec<crate::agent::jishu_self::model_picker::ModelPickerOption>, String> {
+        let config = self.load_model_store()?;
+        Ok(crate::agent::jishu_self::model_picker::picker_options_from_config(&config))
+    }
 }
 
 /// 按模型的默认思考等级（v0.10.0 需求6 装包后反馈第 4 条，用户：「模型默认思考等级设置，不应该在

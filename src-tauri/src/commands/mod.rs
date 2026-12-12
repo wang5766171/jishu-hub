@@ -13,18 +13,22 @@ pub(crate) mod equip;
 pub(crate) mod git_branch;
 // v0.10.1 需求2：git 分支浮层的「Worktree」一栏（逻辑在 crate::git_worktree 与智能体的 adapter）。
 pub(crate) mod git_worktree;
+pub(crate) mod market;
 pub(crate) mod memory;
 // v0.10.0 需求1：记忆与指令体系（分层记忆文件 / 机制设置 / 指令 / 导入导出 / 会话钉住）。
 pub(crate) mod memory_files;
 pub(crate) mod models;
 pub(crate) mod native_mcp;
+pub(crate) mod packages;
 pub(crate) mod plugin_panel;
+pub(crate) mod plugins;
 pub(crate) mod presets;
 pub(crate) mod projects;
 pub(crate) mod runtime_update;
 pub(crate) mod sessions;
 // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做；逻辑在 crate::session_handoff）。
 pub(crate) mod session_handoff;
+pub(crate) mod session_tools;
 pub(crate) mod settings;
 pub(crate) mod skill_import;
 pub(crate) mod terminal;

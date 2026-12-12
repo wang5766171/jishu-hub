@@ -898,10 +898,10 @@ mod tests {
     /// （收口批二轮评审 P1-2：此前只堵了界面那一条）。读源码钉住接线。
     #[test]
     fn removal_and_cli_paths_are_wired_to_the_shared_predicates() {
-        let gui: &str = include_str!("commands/agents.rs");
+        let gui: &str = include_str!("commands/plugins.rs");
         let cli: &str = include_str!("cli/commands/plugins.rs");
         for (name, src) in [
-            ("commands/agents.rs", gui),
+            ("commands/plugins.rs", gui),
             ("cli/commands/plugins.rs", cli),
         ] {
             assert!(

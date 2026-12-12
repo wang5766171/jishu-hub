@@ -177,7 +177,7 @@ mod tests {
 
 // ── v0.9.5 需求5 T9：识图路由（解析与话术合成纯函数）──
 mod image_dispatch_tests {
-    use crate::chat::{
+    use crate::chat::image_dispatch::{
         compose_image_dispatch_hint_with, resolve_mcp_vision_tools, ImageDispatchRoute,
     };
     use serde_json::json;

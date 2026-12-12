@@ -1,6 +1,8 @@
 pub(crate) mod config;
 // v0.10.1 需求3：引擎可执行文件的名字（jishu-engine）与安装 / 自愈 / 清理时怎么落盘。
 pub(crate) mod engine_bin;
+// F3 拆分：引擎安装 / 版本对比 / 安装结果汇总搬进 install.rs（纯搬迁）。
+mod install;
 pub(crate) mod jishu_settings;
 pub mod model_picker;
 pub(crate) mod paths;
@@ -27,22 +29,9 @@ use crate::agent::{
 };
 use crate::project_config::ProjectSettings;
 use std::path::PathBuf;
-
-/// 测试可缩短安装类子进程的期限（毫秒；0 = 用默认值）。生产代码不含这段。
-#[cfg(test)]
-static INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-fn install_command_timeout() -> std::time::Duration {
-    #[cfg(test)]
-    {
-        let millis = INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed);
-        if millis > 0 {
-            return std::time::Duration::from_millis(millis);
-        }
-    }
-    crate::process_command::INSTALL_COMMAND_TIMEOUT
-}
+// F3 纯搬迁：以下符号搬进 install.rs，原对外路径用重导出保持不变。
+//（PiExtensionsInstallOutcome 的旧路径在全仓无引用，随搬随新，不重导出。）
+pub(crate) use install::installed_package_version;
 
 pub struct JishuSelfAgent;
 
@@ -226,64 +215,6 @@ impl JishuSelfAgent {
             );
         }
         Ok(changed)
-    }
-
-    /// v0.9.7 需求3 C2-②：市场安装通道复用（原仅启动自愈用，改 pub(crate)）。
-    pub(crate) async fn run_pi_package_command(
-        action: &str,
-        source: &str,
-    ) -> Result<String, String> {
-        let runtime = pi_runtime::resolve_pi_runtime()
-            .map_err(|e| format!("Failed to resolve Pi runtime: {e}"))?;
-
-        let args = pi_package_args(&runtime.base_args, action, source);
-
-        let mut cmd =
-            crate::os_adapter::shell::shell_command(&runtime.program.to_string_lossy(), args);
-        cmd.current_dir(std::env::current_dir().unwrap_or_default());
-
-        #[cfg(target_os = "windows")]
-        crate::process_command::tokio_no_window(&mut cmd);
-
-        // 评审修复轮 R3：安装子进程有期限——到期没结束就结束它的进程树、报错。
-        let what = match action {
-            "install" => format!("安装 {source}"),
-            "uninstall" => format!("卸载 {source}"),
-            other => format!("pi {other} {source}"),
-        };
-        let spawn_action = action.to_string();
-        let spawn_source = source.to_string();
-        let output = Self::run_install_command(cmd, &what, move |e| {
-            format!("Failed to run pi {spawn_action} {spawn_source}: {e}")
-        })
-        .await?;
-
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).to_string())
-        } else {
-            Err(format!(
-                "pi {action} {source} failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ))
-        }
-    }
-
-    /// `pi install`、预检与回滚的 `npm install` / `npm uninstall`：跑安装类子
-    /// 进程并带期限（规则见 [`crate::process_command::run_bounded_command`]，
-    /// 期限见 [`crate::process_command::INSTALL_COMMAND_TIMEOUT`]）。测试可以缩
-    /// 短期限（[`install_command_timeout`]）。
-    async fn run_install_command(
-        cmd: tokio::process::Command,
-        what: &str,
-        spawn_error: impl FnOnce(String) -> String,
-    ) -> Result<std::process::Output, String> {
-        crate::process_command::run_bounded_command(
-            cmd,
-            what,
-            spawn_error,
-            install_command_timeout(),
-        )
-        .await
     }
 
     /// v0.9.8 需求15-F2：在线扩展安装后的引擎启动自检探针。
@@ -674,51 +605,6 @@ impl JishuSelfAgent {
         }
     }
 
-    /// v0.9.5 需求5：内置 pi 扩展包逐个幂等安装（缺哪个装哪个；单包失败
-    /// 记 warn 继续下一个——启动自愈下轮重试，不阻断 hub 启动）。探测与 mcp
-    /// 同口径（node_modules 目录名含 scoped 包的 @scope/ 层级）且**校验版本**：
-    /// pi resolve 对「已注册但版本不匹配」的包判 needsInstall，PI_OFFLINE 下
-    /// 静默跳过 → 扩展整个不装载——故装了旧版本也必须重装到钉定版本。
-    /// v0.10.0 需求13：装了比钉定版本新的（用户手动更新过）不动，只重装旧的。
-    ///
-    /// v0.9.8 评审修复轮 R2：装成了哪些、哪些失败了，分开放进返回值。此前
-    /// 有任一个包失败就整体返回 Err，装成了的那几个包的信息随之丢失，调用方
-    /// 当作「什么都没装」跳过注册同步——被冲突确认停用的内置包，注册表会被
-    /// 下一次同步悄悄补回。只有连运行数据目录都定位不到才是 Err。
-    pub async fn ensure_pi_extensions_installed() -> Result<PiExtensionsInstallOutcome, String> {
-        let Some(base) = pi_config_dir() else {
-            return Err("cannot resolve ~/.jishu-agent/agent directory".to_string());
-        };
-        let root = std::path::Path::new(&base).join("npm").join("node_modules");
-        let mut results: Vec<(&'static str, Result<String, String>)> = Vec::new();
-        for (source, dir_name, _display) in builtin_extensions() {
-            if builtin_package_up_to_date(&root, dir_name, source) {
-                continue;
-            }
-            results.push((
-                source,
-                Self::run_pi_package_command("install", source).await,
-            ));
-        }
-        Ok(summarize_install_results(results))
-    }
-
-    /// 自愈结果的后处理：只要装上了任何包，就同步运行时配置与注册表；有
-    /// 失败的包只告警（下轮启动自愈重试）。三处调用方（启动自愈、手动安装、
-    /// 安装器的 install-agent）共用这一处。
-    pub fn apply_install_outcome(outcome: &PiExtensionsInstallOutcome) {
-        if !outcome.installed.is_empty() {
-            crate::extension_deploy::ensure_subagents_runtime_config();
-            crate::agent::plugin::sync_pi_packages_with_plugins();
-        }
-        if !outcome.failed.is_empty() {
-            log::warn!(
-                "[pi-ext] 部分内置扩展包安装推迟（下次启动自愈重试）: {}",
-                outcome.failed.join("; ")
-            );
-        }
-    }
-
     /// v0.9.5 需求5：npm 包名 → 钉定安装源——packages
     /// 注册同步（plugin::sync_pi_packages_with_plugins）复用同一真源。
     /// v0.9.5 需求11：pi-mcp-adapter 已退役（pi 1.1.0 原生 MCP），不再安装。
@@ -728,162 +614,6 @@ impl JishuSelfAgent {
             .find(|(_, dir, _)| dir == name)
             .map(|(source, _, _)| source.as_str())
     }
-}
-
-/// [`JishuSelfAgent::ensure_pi_extensions_installed`] 的结果：装成了哪些、
-/// 哪些失败了，分开给——调用方据前者决定要不要同步注册，据后者决定怎么
-/// 告警，两者互不吞并。
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct PiExtensionsInstallOutcome {
-    /// 这次真正装上（或升到钉定版本）的包，钉定源。
-    pub installed: Vec<&'static str>,
-    /// 没装上的包及原因（`源: 原因`）。
-    pub failed: Vec<String>,
-}
-
-/// 池里某个包实际装着的版本（`<池根>/<包目录>/package.json` 的 `version`）；
-/// 目录不在或清单读不出来 → None。
-fn package_version_in(root: &std::path::Path, dir_name: &str) -> Option<String> {
-    std::fs::read_to_string(root.join(dir_name).join("package.json"))
-        .ok()
-        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
-        .and_then(|p| {
-            p.get("version")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-        })
-}
-
-/// 池里某个包实际装着的版本。注册对齐、检查更新以它为准——引擎配置里登记的
-/// 版本号只是安装当时的快照，会陈旧（v0.10.0 需求13）。
-pub(crate) fn installed_package_version(pkg_dir: &str) -> Option<String> {
-    let base = pi_config_dir()?;
-    package_version_in(
-        std::path::Path::new(&base)
-            .join("npm")
-            .join("node_modules")
-            .as_path(),
-        pkg_dir,
-    )
-}
-
-/// 池里这个内置包要不要重装：实装版本**不低于**钉定版本就不用动。经
-/// parse_npm_source 取钉定版本（第三轮评审修复：rsplit 对 scoped 无版本源会解出
-/// "scope/pkg" 当版本——此处消费钉定源恒带版本，换 helper 防未来加无版本源时
-/// 引爆同款）。
-///
-/// v0.10.0 需求13：修前要求完全相等——内置包手动更新后（实装比钉定版本新），
-/// 每次启动自愈都把它重装回钉定版本，手动更新留不住。装着比钉定版本新的是用户
-/// 自己更新的结果，不动；比钉定版本旧的（或读不出版本）照旧重装到钉定版本。
-fn builtin_package_up_to_date(root: &std::path::Path, dir_name: &str, source: &str) -> bool {
-    let pinned_ver = parse_npm_source(source).1;
-    package_version_in(root, dir_name).is_some_and(|v| version_at_least(&v, &pinned_ver))
-}
-
-/// 实装版本是否「不低于」钉定版本：按 `.` 分段逐段数值比较（段缺失补 0，第一处
-/// 不同定大小）。任一段不是数字（预发布后缀之类）比不出大小，只认完全相等。
-fn version_at_least(installed: &str, pinned: &str) -> bool {
-    let nums = |s: &str| -> Option<Vec<u64>> {
-        s.trim()
-            .split('.')
-            .map(|seg| seg.parse::<u64>().ok())
-            .collect()
-    };
-    match (nums(installed), nums(pinned)) {
-        (Some(a), Some(b)) => {
-            let len = a.len().max(b.len());
-            (0..len)
-                .map(|i| {
-                    (
-                        a.get(i).copied().unwrap_or(0),
-                        b.get(i).copied().unwrap_or(0),
-                    )
-                })
-                .find(|(x, y)| x != y)
-                .is_none_or(|(x, y)| x > y)
-        }
-        _ => installed.trim() == pinned.trim(),
-    }
-}
-
-#[cfg(test)]
-mod builtin_version_tests {
-    use super::*;
-
-    /// v0.10.0 需求13：手动更新过的内置包（实装比钉定版本新）启动自愈不动它；
-    /// 没装、装着旧版、读不出版本的照旧重装。
-    #[test]
-    fn self_heal_keeps_a_manually_updated_builtin() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let write = |version: &str| {
-            std::fs::create_dir_all(root.join("pi-lens")).unwrap();
-            std::fs::write(
-                root.join("pi-lens").join("package.json"),
-                format!(r#"{{"version":"{version}"}}"#),
-            )
-            .unwrap();
-        };
-        let source = "npm:pi-lens@4.3.0";
-        assert!(
-            !builtin_package_up_to_date(root, "pi-lens", source),
-            "没装 → 重装"
-        );
-        write("4.2.0");
-        assert!(
-            !builtin_package_up_to_date(root, "pi-lens", source),
-            "装着旧版 → 重装"
-        );
-        write("4.3.0");
-        assert!(
-            builtin_package_up_to_date(root, "pi-lens", source),
-            "钉定版本 → 不动"
-        );
-        write("4.5.3");
-        assert!(
-            builtin_package_up_to_date(root, "pi-lens", source),
-            "手动更新过 → 不动"
-        );
-        write("not-a-version");
-        assert!(
-            !builtin_package_up_to_date(root, "pi-lens", source),
-            "读不出版本 → 重装"
-        );
-    }
-
-    #[test]
-    fn version_at_least_compares_numeric_segments() {
-        assert!(version_at_least("4.5.3", "4.3.0"));
-        assert!(version_at_least("4.3", "4.3.0"), "段缺失补 0");
-        assert!(version_at_least("5.0.0", "4.99.0"), "第一段大的更大");
-        assert!(!version_at_least("4.2.0", "4.3.0"));
-        assert!(!version_at_least("4.5.3", "5.0.0"));
-        assert!(
-            !version_at_least("4.6.0-beta.1", "4.3.0"),
-            "比不出大小只认相等"
-        );
-        assert!(version_at_least("4.6.0-beta.1", "4.6.0-beta.1"));
-    }
-}
-
-/// 逐包结果汇总（纯函数）：装成的进 `installed`、失败的进 `failed`。
-fn summarize_install_results(
-    results: Vec<(&'static str, Result<String, String>)>,
-) -> PiExtensionsInstallOutcome {
-    let mut outcome = PiExtensionsInstallOutcome::default();
-    for (source, result) in results {
-        match result {
-            Ok(_) => {
-                log::info!("[pi-ext] installed {source}");
-                outcome.installed.push(source);
-            }
-            Err(e) => {
-                log::warn!("[pi-ext] install {source} deferred: {e}");
-                outcome.failed.push(format!("{source}: {e}"));
-            }
-        }
-    }
-    outcome
 }
 
 pub(crate) fn pi_agent_dir() -> Option<String> {
@@ -1026,6 +756,9 @@ impl AgentManifest for JishuSelfAgent {
             // v0.10.1 需求4（2026-12-10 第四个测试包反馈第 5 条）：项目目录里的会话带 `jishu_step_result`
             // 工具（随包扩展 hub-ext.step-result 只在 pi 运行时里注册）；指挥台按能力位问，不按身份认。
             | AgentCapabilities::STEP_RESULT_TOOL
+            // 会话标题生成：hub 读 pi 引擎原生会话文件取素材、按 pi 原生 session_info
+            // 命名机制把标题落回；只有 pi 通道具备，回放入口按能力位问，不按身份认。
+            | AgentCapabilities::SESSION_TITLE_GENERATION
     }
 
     fn is_builtin(&self) -> bool {
@@ -1292,37 +1025,6 @@ mod tests {
             "没声明，前端就不出下拉、也不发读命令"
         );
     }
-
-    /// v0.9.8 评审修复轮 R2：内置包自愈的结果把「装成了哪些」和「哪些失败了」
-    /// 分开给。修前任一包失败就整体返回 Err——装成了的包随之丢失，调用方当作
-    /// 什么都没装、跳过注册同步。
-    #[test]
-    fn partial_install_failure_still_reports_installed() {
-        let outcome = summarize_install_results(vec![
-            ("npm:a@1", Ok("installed a".to_string())),
-            ("npm:b@1", Err("network down".to_string())),
-            ("npm:c@1", Ok(String::new())),
-        ]);
-        assert_eq!(
-            outcome.installed,
-            vec!["npm:a@1", "npm:c@1"],
-            "装成的两个不能被失败的那个吞掉"
-        );
-        assert_eq!(outcome.failed, vec!["npm:b@1: network down".to_string()]);
-        // 调用方的决策口径：装了任何包就要同步。
-        assert!(!outcome.installed.is_empty() && !outcome.failed.is_empty());
-
-        let all_failed = summarize_install_results(vec![("npm:b@1", Err("x".to_string()))]);
-        assert!(all_failed.installed.is_empty());
-        assert_eq!(all_failed.failed.len(), 1);
-        let all_ok = summarize_install_results(vec![("npm:a@1", Ok(String::new()))]);
-        assert!(all_ok.failed.is_empty());
-        assert_eq!(
-            summarize_install_results(Vec::new()),
-            PiExtensionsInstallOutcome::default()
-        );
-    }
-
     /// v0.9.8 评审修复轮 R2：预检用的 npm 安装源——版本号/版本范围原样保留，
     /// 预检装的因此就是正式安装要装的那一个；包目录名与注册表寻址同口径。
     #[test]
@@ -1352,127 +1054,6 @@ mod tests {
             Some(("pi-fireworks".to_string(), "pi-fireworks".to_string()))
         );
         assert_eq!(spec("git:github.com/owner/repo"), None);
-    }
-
-    // ── 评审修复轮 R3：安装类子进程有期限 ───────────────────────────────────
-
-    /// 测试期间缩短安装类子进程的期限（毫秒），离开作用域恢复默认。
-    struct InstallTimeoutGuard;
-
-    impl InstallTimeoutGuard {
-        fn arm(millis: u64) -> Self {
-            INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST.store(millis, std::sync::atomic::Ordering::Relaxed);
-            Self
-        }
-    }
-
-    impl Drop for InstallTimeoutGuard {
-        fn drop(&mut self) {
-            INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST.store(0, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    /// 假的安装进程：拉起一个子进程，把两个进程号写进 `pid_file`，然后一直
-    /// 不退出（网络不通、安装源在等凭据时的样子）。
-    fn hanging_installer(pid_file: &std::path::Path) -> tokio::process::Command {
-        let pid_file = serde_json::to_string(&pid_file).unwrap();
-        let script = format!(
-            "const cp = require('child_process'); const fs = require('fs'); \
-             const grand = cp.spawn(process.execPath, ['-e', 'setTimeout(function () {{}}, 600000)'], {{ stdio: 'ignore' }}); \
-             fs.writeFileSync({pid_file}, process.pid + ' ' + grand.pid); \
-             setTimeout(function () {{}}, 600000);"
-        );
-        let mut command = tokio::process::Command::new("node");
-        command.arg("-e").arg(script);
-        command
-    }
-
-    /// 评审修复轮 R3：安装子进程挂住——到期限就结束它的整棵进程树，报一条中
-    /// 文错误，「在途」到此为止。修前没有期限，这个等待永远不返回。
-    #[tokio::test]
-    async fn install_command_that_hangs_is_killed_with_its_tree_and_reported() {
-        let _guard = InstallTimeoutGuard::arm(400);
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pids");
-
-        let started = std::time::Instant::now();
-        let command = hanging_installer(&pid_file);
-        let outcome = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            JishuSelfAgent::run_install_command(command, "安装 假的包", |e| e),
-        )
-        .await
-        .expect("安装子进程必须有期限：挂住时到期返回，不能一直等");
-
-        let err = outcome.expect_err("挂住的安装到期限应报错");
-        assert!(err.contains("安装 假的包"), "{err}");
-        assert!(err.contains("已强制结束"), "{err}");
-        assert!(err.contains("网络"), "报错要说清最可能的原因：{err}");
-        assert!(err.contains("仍未结束"), "{err}");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(8),
-            "到期即返回：{:?}",
-            started.elapsed()
-        );
-
-        // 进程树确实被结束：假安装进程和它拉起的子进程都不在了。
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !pid_file.exists() && std::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-        let pids: Vec<u32> = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .split_whitespace()
-            .map(|pid| pid.parse().unwrap())
-            .collect();
-        assert_eq!(pids.len(), 2, "假安装进程应记下自己和子进程的号");
-        for pid in pids {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while crate::process_control::is_process_running(pid)
-                && std::time::Instant::now() < deadline
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            assert!(
-                !crate::process_control::is_process_running(pid),
-                "进程 {pid} 应随进程树一起被结束"
-            );
-        }
-    }
-
-    /// 期限内结束的安装子进程：输出原样交回（成功与失败两种退出码）。
-    #[tokio::test]
-    async fn install_command_that_finishes_in_time_returns_its_output() {
-        let _guard = InstallTimeoutGuard::arm(10_000);
-        let mut command = tokio::process::Command::new("node");
-        command.args(["-e", "console.log('installed')"]);
-        let ok = JishuSelfAgent::run_install_command(command, "安装 假的包", |e| e)
-            .await
-            .unwrap();
-        assert!(ok.status.success());
-        assert!(String::from_utf8_lossy(&ok.stdout).contains("installed"));
-
-        let mut command = tokio::process::Command::new("node");
-        command.args(["-e", "console.error('boom'); process.exit(3)"]);
-        let failed = JishuSelfAgent::run_install_command(command, "安装 假的包", |e| e)
-            .await
-            .unwrap();
-        assert_eq!(failed.status.code(), Some(3));
-        assert!(String::from_utf8_lossy(&failed.stderr).contains("boom"));
-    }
-
-    /// 程序起不来：按调用方的说法报错（不吞成「超时」）。
-    #[tokio::test]
-    async fn install_command_that_cannot_start_reports_the_callers_message() {
-        let err = JishuSelfAgent::run_install_command(
-            tokio::process::Command::new("jishu-no-such-installer-xyz"),
-            "安装 假的包",
-            |e| format!("安装程序不可用（{e}）"),
-        )
-        .await
-        .expect_err("起不来应报错");
-        assert!(err.starts_with("安装程序不可用（"), "{err}");
-        assert!(!err.contains("超"), "{err}");
     }
 }
 
@@ -1713,6 +1294,29 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
             })
             .transpose()?;
         jishu_settings::set_active(parsed)
+    }
+
+    /// v0.9.2 需求13：会话可选模型可见性——显式记录优先，默认渠道内版本倒序前 3
+    /// 可见，当前激活恒可见（原 `get_model_picker_options` 里按 agent id 的分支，
+    /// 随角色方法下沉进适配器）。
+    fn picker_options(
+        &self,
+    ) -> Result<Vec<crate::agent::jishu_self::model_picker::ModelPickerOption>, String> {
+        let config = self.load_model_store()?;
+        let visibility =
+            crate::channel_models_store::visibility_map(&self.info().id).unwrap_or_default();
+        let active = self.get_active_model().ok().flatten().and_then(|v| {
+            let provider = v.get("provider").and_then(|p| p.as_str())?.to_string();
+            let model = v.get("model").and_then(|m| m.as_str())?.to_string();
+            Some((provider, model))
+        });
+        Ok(
+            crate::agent::jishu_self::model_picker::picker_options_with_visibility(
+                &config,
+                &visibility,
+                active,
+            ),
+        )
     }
 }
 

@@ -99,7 +99,7 @@ pub const PROMPT_MCP_HINT: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/mcp-hint.md"),
 };
 
-/// 图片识图路由默认话术（v1）。占位符由 chat.rs compose_image_dispatch_hint
+/// 图片识图路由默认话术（v1）。占位符由 chat::image_dispatch 里的 compose_image_dispatch_hint
 /// 按路由解析结果填充：`{{mcp_clause}}`（识图工具指引）、
 /// `{{subagent_model_note}}`（识图模型参数说明，可为空）。
 /// 自定义话术（识图路由插件 session.image-dispatch 配置）为用户数据，不入登记。

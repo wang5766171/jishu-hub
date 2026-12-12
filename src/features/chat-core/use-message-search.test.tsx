@@ -89,10 +89,10 @@ describe("useMessageSearch（chat-page D 域）", () => {
 
 // ── v0.9.8 评审修复轮 R2（S-18）：侧栏搜索与正文用同一份可见消息 ───────────
 
-/** 一条不可见的用户消息：注入的方法论全文（display:false 但仍写进了会话）。 */
-const invisible = (text: string): Message => ({
+/** 一条不可见的用户消息：文本内容为空（纯系统注入残留——旧标记兼容删除后唯一的不显示形态）。 */
+const invisible = (): Message => ({
   role: "user",
-  content: [{ type: "text", text }],
+  content: [{ type: "text", text: "   " }],
   timestamp: 3,
 });
 
@@ -102,7 +102,7 @@ describe("useMessageSearch 评审修复轮 R2：可见消息过滤", () => {
       ...sessions[0],
       id: "s-mixed",
       messages: [
-        invisible("[JISHU-TASK:research] 调研鉴权方案的说明……鉴权"),
+        invisible(),
         { role: "user", content: [{ type: "text", text: "登录功能的鉴权怎么设计", tool_ids: [] }], timestamp: 2 },
       ],
     }];
@@ -111,7 +111,7 @@ describe("useMessageSearch 评审修复轮 R2：可见消息过滤", () => {
     rerender({ sessions: mixed, selectedSession: "s-mixed" });
 
     expect(result.current.searchResults).toHaveLength(1);
-    // 不可见那条里「鉴权」出现两次，可见那条一次——只数可见的
+    // 不可见那条是空文本（不命中），命中的只有可见那条
     expect(result.current.searchResults[0].matchCount).toBe(1);
     expect(result.current.searchResults[0].previewText).toContain("登录功能的鉴权怎么设计");
   });
@@ -120,7 +120,7 @@ describe("useMessageSearch 评审修复轮 R2：可见消息过滤", () => {
     const withInvisible: Session = {
       ...sessions[0],
       id: "s-mixed",
-      messages: [invisible("[JISHU-TASK:research] 鉴权"), sessions[0].messages[0]],
+      messages: [invisible(), sessions[0].messages[0]],
     };
     const list = [sessions[0], withInvisible, sessions[1]];
     const { result, rerender } = render({ sessions: list, selectedSession: "s1" });

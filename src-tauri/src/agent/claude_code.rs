@@ -8,6 +8,63 @@ impl ClaudeCodeAgent {
         Self
     }
 
+    /// claude CLI 的默认候选安装位置（原 `discovery::default_candidates_for("claude")`，
+    /// 随清单下沉进适配器——二进制名在这里是户口，不是按身份分支）。
+    fn default_candidates() -> Vec<String> {
+        #[cfg(not(target_os = "windows"))]
+        let home = dirs::home_dir().unwrap_or_default();
+        #[cfg(not(target_os = "windows"))]
+        let home_str = home.to_string_lossy().to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            let appdata = std::env::var("APPDATA").unwrap_or_default();
+            let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+            vec![
+                format!("{}\\.local\\bin\\claude", userprofile),
+                format!("{}\\npm\\claude.cmd", appdata),
+                format!("{}\\.bun\\bin\\claude", userprofile),
+            ]
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            vec![
+                format!("{}/.local/bin/claude", home_str),
+                format!("{}/.bun/bin/claude", home_str),
+                "/usr/local/bin/claude".to_string(),
+            ]
+        }
+    }
+
+    /// claude-agent-acp：包着 Claude Agent SDK 的 ACP 桥（claude-code 首选的 ACP 后端）
+    /// 的默认候选安装位置（原 `discovery::default_candidates_for("claude-agent-acp")`，
+    /// 随清单下沉）。npm 全局装出来是 `.cmd` shim（或经 bun 安装）。
+    fn acp_bridge_default_candidates() -> Vec<String> {
+        #[cfg(not(target_os = "windows"))]
+        let home = dirs::home_dir().unwrap_or_default();
+        #[cfg(not(target_os = "windows"))]
+        let home_str = home.to_string_lossy().to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            let appdata = std::env::var("APPDATA").unwrap_or_default();
+            let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+            vec![
+                format!("{}\\npm\\claude-agent-acp.cmd", appdata),
+                format!("{}\\.bun\\bin\\claude-agent-acp", userprofile),
+            ]
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            vec![
+                format!("{}/.bun/bin/claude-agent-acp", home_str),
+                "/usr/local/bin/claude-agent-acp".to_string(),
+            ]
+        }
+    }
+
     /// Standalone async transport-bridge install — does not borrow &self, so it
     /// can be awaited without holding the AgentRegistry MutexGuard (mirrors
     /// `JishuSelfAgent::install_mcp_standalone`).
@@ -254,7 +311,7 @@ impl AgentManifest for ClaudeCodeAgent {
     }
 
     fn probe_sync(&self) -> AgentHealth {
-        let candidates = super::discovery::default_candidates_for("claude");
+        let candidates = Self::default_candidates();
         let cands: Vec<&str> = candidates.iter().map(|s| s.as_str()).collect();
         match super::discovery::probe_binary_sync("claude", &cands) {
             Some(path) => {
@@ -282,7 +339,7 @@ impl AgentManifest for ClaudeCodeAgent {
 /// absent, or when only a dead launcher shim is left). Shared by the transport probe and
 /// the env-check status check so they agree on exactly what "installed" means.
 fn probe_claude_acp_bridge() -> Option<std::path::PathBuf> {
-    let candidates = super::discovery::default_candidates_for("claude-agent-acp");
+    let candidates = ClaudeCodeAgent::acp_bridge_default_candidates();
     let cands: Vec<&str> = candidates.iter().map(|s| s.as_str()).collect();
     let path = super::discovery::probe_binary_sync("claude-agent-acp", &cands)?;
     if bridge_shim_is_intact(&path) {

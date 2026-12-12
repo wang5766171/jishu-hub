@@ -6,8 +6,9 @@
 //!
 //! - 收尾那一刻记下的 `end_index`、切回去那一刻记下的 `start_index`，和界面手里那份列表逐条对得上；
 //! - 「不该显示的用户消息」的规则与会话页那一份（`chat-core/visible-user-messages.ts`）同义：
-//!   以 `[JISHU-TASK:` 开头的历史注入消息、没有任何看得见内容的用户消息。两边只认这两条，改一处要改两处
-//!   （本文件有用例钉着规则的样子）。
+//!   没有任何看得见内容的用户消息。旧任务标记 `[JISHU-TASK:` 的整条隐藏兼容分支已按
+//!   「不做历史兼容」的版本级裁决移除（注入方 v0.10.0 已退役，旧会话回放露出旧标记属预期）。
+//!   两边只认这一条，改一处要改两处（本文件有用例钉着规则的样子）。
 //!
 //! 原始（没剥注入块的）消息只在两处用：数「原生会话现在有多少条」、认「哪条用户消息带着内部提示词」
 //! ——标记一剥就没法认了。
@@ -36,17 +37,10 @@ pub fn visible_indices(messages: &[Message]) -> Vec<usize> {
 }
 
 /// 界面不该显示的用户消息（规则同会话页 `filterInvisibleUserMessages`）。
+/// 旧标记 `[JISHU-TASK:` 的隐藏兼容分支已按「不做历史兼容」裁决移除：只剩空内容一条。
 fn is_invisible_user(message: &Message) -> bool {
     if message.role != "user" {
         return false;
-    }
-    if let Some(text) = message.content.iter().find_map(|block| match block {
-        crate::session::ContentBlock::Text { text, .. } => Some(text.as_str()),
-        _ => None,
-    }) {
-        if text.trim_start().starts_with("[JISHU-TASK:") {
-            return true;
-        }
     }
     !message.content.iter().any(|block| match block {
         crate::session::ContentBlock::Text { text, .. } => !text.trim().is_empty(),
@@ -136,7 +130,9 @@ mod tests {
         }
     }
 
-    /// 「不该显示的用户消息」和会话页那一份同义：历史注入消息、没有任何看得见内容的用户消息。
+    /// 「不该显示的用户消息」和会话页那一份同义：没有任何看得见内容的用户消息
+    /// （旧标记 `[JISHU-TASK:` 的隐藏兼容分支已按「不做历史兼容」裁决移除——带旧
+    /// 标记的消息如今按普通用户消息显示）。
     #[test]
     fn invisible_user_messages_match_the_session_page_rule() {
         let mut messages = vec![
@@ -152,10 +148,15 @@ mod tests {
             timestamp: None,
             unsent: None,
         });
-        assert_eq!(visible_indices(&messages), [0, 1, 4]);
+        // 旧标记消息（下标 2）不再隐藏：看得见的是 0、1、2、4。
+        assert_eq!(visible_indices(&messages), [0, 1, 2, 4]);
         let visible = visible_messages(messages);
-        assert_eq!(visible.len(), 3);
-        assert_eq!(super::super::model::user_text(&visible[2]), "第二条");
+        assert_eq!(visible.len(), 4);
+        assert_eq!(
+            super::super::model::user_text(&visible[2]),
+            "[JISHU-TASK:旧注入] 技能全文"
+        );
+        assert_eq!(super::super::model::user_text(&visible[3]), "第二条");
         // 没有不可见的：原样返回，不白复制。
         let plain = vec![text("user", "a"), text("assistant", "b")];
         assert_eq!(visible_indices(&plain).len(), 2);

@@ -92,7 +92,7 @@ fn installed_set() -> InstalledSet {
     let skillhub = crate::agent::skillhub::skillhub_installed()
         .map(|m| m.keys().cloned().collect())
         .unwrap_or_default();
-    let pi = crate::commands::agents::pi_package_installed_sources()
+    let pi = crate::commands::packages::pi_package_installed_sources()
         .map(|sources| sources.iter().map(|s| equip_search::pi_ref_of(s)).collect())
         .unwrap_or_default();
     InstalledSet {

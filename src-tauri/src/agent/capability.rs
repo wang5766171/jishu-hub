@@ -77,6 +77,11 @@ bitflags::bitflags! {
         /// calls `persist_agent_turn` only when this bit is declared —
         /// declaration-driven, no agentId branching.
         const HUB_SESSION_PERSIST  = 1 << 54;
+        /// hub 可为本智能体的会话生成 AI 标题：hub 能读引擎原生会话文件取素材
+        /// （pi 通道：sessions/**/*.jsonl 的首条用户消息 + 最近 provider/model）、
+        /// 并按引擎原生命名机制把标题落回（pi 原生 `session_info` 条目）。会话
+        /// 不具备这种「可读 + 可命名落回」存储形态的通道不声明。仅 pi 通道声明。
+        const SESSION_TITLE_GENERATION = 1 << 55;
 
         const RPC_BIDIRECTIONAL    = 1 << 60;
     }

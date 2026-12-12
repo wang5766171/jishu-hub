@@ -8,6 +8,33 @@ impl CodexAdapter {
     pub fn new() -> Self {
         Self
     }
+
+    /// codex CLI 的默认候选安装位置（原 `discovery::default_candidates_for("codex")`，
+    /// 随清单下沉进适配器——二进制名在这里是户口，不是按身份分支）。
+    fn default_candidates() -> Vec<String> {
+        #[cfg(not(target_os = "windows"))]
+        let home = dirs::home_dir().unwrap_or_default();
+        #[cfg(not(target_os = "windows"))]
+        let home_str = home.to_string_lossy().to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            let appdata = std::env::var("APPDATA").unwrap_or_default();
+            let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+            vec![
+                format!("{}\\npm\\codex.cmd", appdata),
+                format!("{}\\.bun\\bin\\codex", userprofile),
+            ]
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            vec![
+                format!("{}/.bun/bin/codex", home_str),
+                "/usr/local/bin/codex".to_string(),
+            ]
+        }
+    }
 }
 use crate::agent::traits::{
     AgentManifest, ConfigAdapter, EventNormalizer, ProjectAdapter, SessionAdapter, TerminalAdapter,
@@ -69,7 +96,7 @@ impl AgentManifest for CodexAdapter {
     }
 
     fn probe_sync(&self) -> AgentHealth {
-        let candidates = super::super::discovery::default_candidates_for("codex");
+        let candidates = Self::default_candidates();
         let cands: Vec<&str> = candidates.iter().map(|s| s.as_str()).collect();
         match super::super::discovery::probe_binary_sync("codex", &cands) {
             Some(path) => {

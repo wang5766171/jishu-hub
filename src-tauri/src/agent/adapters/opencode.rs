@@ -12,6 +12,35 @@ impl OpencodeAdapter {
     pub fn new() -> Self {
         Self
     }
+
+    /// opencode CLI 的默认候选安装位置（原 `discovery::default_candidates_for("opencode")`，
+    /// 随清单下沉进适配器——二进制名在这里是户口，不是按身份分支）。
+    fn default_candidates() -> Vec<String> {
+        #[cfg(not(target_os = "windows"))]
+        let home = dirs::home_dir().unwrap_or_default();
+        #[cfg(not(target_os = "windows"))]
+        let home_str = home.to_string_lossy().to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            let appdata = std::env::var("APPDATA").unwrap_or_default();
+            let local_appdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
+            let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+            vec![
+                format!("{}\\npm\\opencode.cmd", appdata),
+                format!("{}\\.bun\\bin\\opencode", userprofile),
+                format!("{}\\Programs\\opencode\\opencode.exe", local_appdata),
+            ]
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            vec![
+                format!("{}/.bun/bin/opencode", home_str),
+                "/usr/local/bin/opencode".to_string(),
+            ]
+        }
+    }
 }
 
 /// 读会话这类 CLI 回落的期限（R1-05）：导出一条会话、列五百条清单，正常几秒内——给足余量，
@@ -1106,7 +1135,7 @@ impl AgentManifest for OpencodeAdapter {
     }
 
     fn probe_sync(&self) -> AgentHealth {
-        let candidates = super::super::discovery::default_candidates_for("opencode");
+        let candidates = Self::default_candidates();
         let cands: Vec<&str> = candidates.iter().map(|s| s.as_str()).collect();
         match super::super::discovery::probe_binary_sync("opencode", &cands) {
             Some(path) => {

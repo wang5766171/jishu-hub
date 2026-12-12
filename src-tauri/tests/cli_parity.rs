@@ -20,6 +20,10 @@ fn cli_command_files_exist() {
         // v0.9.0 需求1（mcp，补锁）/ 需求20（skill）。
         ("mcp.rs", "MCP command handler"),
         ("skill.rs", "Skill command handler"),
+        // 补齐清单：extensions / equip / project 已在 cli/runtime.rs 分派，此前漏列。
+        ("extensions.rs", "Extensions command handler"),
+        ("equip.rs", "Equip command handler"),
+        ("project.rs", "Project command handler"),
     ];
 
     for (file, _desc) in &expected {
@@ -35,8 +39,20 @@ fn cli_args_define_all_public_subcommands() {
     let content = std::fs::read_to_string(&args_path).unwrap();
 
     let expected_variants = [
-        "Agents", "Chat", "Doctor", "Run", "Model", "Acp", "Plugins", "Memory", "Memo", "Mcp",
+        "Agents",
+        "Chat",
+        "Doctor",
+        "Run",
+        "Model",
+        "Acp",
+        "Plugins",
+        "Extensions",
+        "Memory",
+        "Memo",
+        "Mcp",
         "Skill",
+        "Equip",
+        "Project",
     ];
 
     // 按枚举变体边界匹配（`\n    <变体> {`）。裸 `contains` 对 "Memo" 是空检查：
@@ -69,8 +85,20 @@ fn cli_runtime_dispatches_every_public_subcommand() {
         std::fs::read_to_string(manifest.join("src").join("cli").join("runtime.rs")).unwrap();
 
     for variant in [
-        "Agents", "Chat", "Doctor", "Run", "Model", "Acp", "Plugins", "Memory", "Memo", "Mcp",
+        "Agents",
+        "Chat",
+        "Doctor",
+        "Run",
+        "Model",
+        "Acp",
+        "Plugins",
+        "Extensions",
+        "Memory",
+        "Memo",
+        "Mcp",
         "Skill",
+        "Equip",
+        "Project",
     ] {
         let arm = format!("Commands::{variant} {{");
         assert!(

@@ -7,6 +7,11 @@
 
 use super::*;
 
+use crate::commands::packages::{
+    confirmed_install_succeeded, parse_registered_packages, pi_install_ledger_ref,
+    record_pi_install,
+};
+
 /// v0.9.8 评审修复轮 R2：「已装来源」读不到不是「一个都没装」。读失败、
 /// 文件不是合法 JSON → Err；文件在但没有 `packages` 键（或不是数组）→
 /// 空清单。修前两种失败都返回空数组，前端拿到空会把「已装」判成「全

@@ -1425,7 +1425,7 @@ mod read_and_edit_tests {
         )
         .unwrap();
 
-        let toml = crate::commands::agents::plugin_read_file(
+        let toml = crate::commands::plugins::plugin_read_file(
             "session.read-hy".to_string(),
             "plugin.toml".to_string(),
         )
@@ -1433,14 +1433,14 @@ mod read_and_edit_tests {
         assert!(toml.content.contains("session-composed"));
         assert!(toml.path.ends_with("plugin.toml"));
 
-        let js = crate::commands::agents::plugin_read_file(
+        let js = crate::commands::plugins::plugin_read_file(
             "session.read-hy".to_string(),
             "component.js".to_string(),
         )
         .expect("dir-form js");
         assert!(js.content.contains("JishuPlugin.register"));
 
-        let single = crate::commands::agents::plugin_read_file(
+        let single = crate::commands::plugins::plugin_read_file(
             "read-tool".to_string(),
             "plugin.toml".to_string(),
         )
@@ -1449,7 +1449,7 @@ mod read_and_edit_tests {
 
         // 越界/非法名拒绝：路径分隔、父目录段、点开头、不存在的单文件形态名。
         for bad in ["../x.toml", "sub/a.js", ".pending-confirm", "a/b"] {
-            let err = crate::commands::agents::plugin_read_file(
+            let err = crate::commands::plugins::plugin_read_file(
                 "session.read-hy".to_string(),
                 bad.to_string(),
             )
@@ -1459,7 +1459,7 @@ mod read_and_edit_tests {
                 "{bad}: {err}"
             );
         }
-        let err = crate::commands::agents::plugin_read_file(
+        let err = crate::commands::plugins::plugin_read_file(
             "read-tool".to_string(),
             "component.js".to_string(),
         )

@@ -49,7 +49,7 @@ describe("回合花销：内置会话插件的登记对齐", () => {
   });
 
   it("RG-5 后端把同名的已装件挡在前端装配之外（同装去重：内置登记优先）", () => {
-    expect(read("src-tauri/src/commands/agents.rs")).toMatch(
+    expect(read("src-tauri/src/commands/plugins.rs")).toMatch(
       /composed_manifests_for_frontend\(agent::plugin::composed_session_manifests\(\)\)/,
     );
   });
