@@ -5,7 +5,8 @@
 //
 // 硬闸（hub 侧强制，不靠 agent 自觉）：
 // - 每会话推荐卡渲染上限 = 配置 session_limit（超出渲染弱化提示行）；
-// - 已推未装的 ref 不再进新卡（equip_recommended 过滤）。
+// - 已推未装的 ref 不再进新卡（equip_recommended 过滤）；
+// - 同一张卡再画一遍不算新卡（块里的每一件都是这个会话已经推过的）：不占次数、不再记。
 // 画像落盘：块 profile 字段 → task_profiles 表（L1 消费的数据源）。
 
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -75,12 +76,20 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           setPhase("hidden");
           return;
         }
-        // 限次硬闸：已达每会话上限 → 弱化提示行（不再渲染完整卡）。
-        const count = await fetchRecommendedCount(sessionId);
+        // 这张卡以前画过没有：块里的每一件都在「这个会话已经推过」的清单里，就是同一张卡又画了一遍
+        //（这一轮结束会话重读、切走再回来、重开应用都会再画）。再画的不算新推：不占每会话的次数、不再记。
+        // 修前每画一次都当成一张新卡，被自己第一次画时记下的那一笔挡掉——卡出来一下就变成「本次会话已推荐过」。
+        const recommended = new Set(await fetchRecommended(sessionId));
         if (cancelled) return;
-        if (count >= config.session_limit) {
-          setPhase("limited");
-          return;
+        const drawnBefore = recommended.size > 0 && payload.items.every((item) => item.ref && recommended.has(item.ref));
+        if (!drawnBefore) {
+          // 限次硬闸：已达每会话上限 → 弱化提示行（不再渲染完整卡）。
+          const count = await fetchRecommendedCount(sessionId);
+          if (cancelled) return;
+          if (count >= config.session_limit) {
+            setPhase("limited");
+            return;
+          }
         }
         // 目录合并 + 已装集（三份台账同一处归一——评审修复轮 R2 / R2-6：与市场
         // 页、输入框建议条同源）。读不到已装集时不出卡：已装态不明不推荐。
@@ -99,11 +108,10 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
         }
         const catalog = buildCatalog(curated ?? [], tagRows);
         const byRef = new Map(catalog.map((c) => [c.ref, c]));
-        // 防重复推：已推未装的 ref 过滤。
-        const recommended = new Set(await fetchRecommended(sessionId));
+        // 防重复推：别的卡已经推过、还没装的 ref 不进这一张（同一张卡再画一遍不算「别的卡推过」）。
         const nextRows: CardRow[] = [];
         for (const item of payload.items) {
-          if (!item.ref || isInstalledRef(installedRefs, item.ref) || recommended.has(item.ref)) continue;
+          if (!item.ref || isInstalledRef(installedRefs, item.ref) || (!drawnBefore && recommended.has(item.ref))) continue;
           const entry =
             byRef.get(item.ref) ??
             ({
@@ -118,11 +126,13 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
           setPhase("hidden");
           return;
         }
-        // 记已推（限次计数+防重数据面）+ 画像落盘（L1 数据源）。
-        await recordRecommended(sessionId, nextRows.map((r) => r.ref));
-        const profile = profileRef.current;
-        if (profile?.scene || profile?.keywords?.length) {
-          await saveProfile(sessionId, profile.scene ?? "custom", (profile.keywords ?? []).slice(0, 8));
+        if (!drawnBefore) {
+          // 记已推（限次计数+防重数据面）+ 画像落盘（L1 数据源）。
+          await recordRecommended(sessionId, nextRows.map((r) => r.ref));
+          const profile = profileRef.current;
+          if (profile?.scene || profile?.keywords?.length) {
+            await saveProfile(sessionId, profile.scene ?? "custom", (profile.keywords ?? []).slice(0, 8));
+          }
         }
         if (cancelled) return;
         setRows(nextRows);

@@ -257,3 +257,90 @@ describe("会话推荐卡 · 装完有下文与星级依据（v0.10.1 需求5）
     expect(peekInstallGuide()).toEqual([]);
   });
 });
+
+/** 同一张卡再画一遍（这一轮结束会话重读、切走再回来、重开应用都会再画）：不算新推。
+ *  真机上抓到过：主智能体这一轮一结束，卡就变成一行「本次会话已推荐过插件」——被它自己第一次画时记下的那一笔挡掉了。 */
+describe("会话推荐卡 · 同一张卡再画一遍", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("zh");
+  });
+  // 这几条按「页面上有没有卡、有没有提示」判：上一条留下的节点先清掉。
+  beforeEach(() => {
+    cleanup();
+    invokeCommand.mockReset();
+  });
+
+  const limited = () => document.querySelector('[data-equip-recommend="limited"]') as HTMLElement | null;
+  const block = [{ ref: "curated:task-plan", reason: "r" }, { ref: "curated:item-a", reason: "r" }];
+
+  it("第一次画：记一笔；再画一遍：卡还在，不再记、不查次数", async () => {
+    // 后端替身带一点状态：记了以后「已推清单」里才有。
+    const recorded: string[] = [];
+    setup({
+      onCommand: (cmd, args) => {
+        if (cmd === "equip_recommended_list") return [...recorded];
+        if (cmd === "equip_recommended_count") return recorded.length ? 1 : 0;
+        if (cmd === "equip_recommended_add") {
+          recorded.push(...(args.refs as string[]));
+          return "ok";
+        }
+        return undefined;
+      },
+    });
+    const first = renderCard(block);
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(card()!.textContent).toContain("流程规划");
+    expect(card()!.textContent).toContain("件甲");
+    expect(limited()).toBeNull();
+    expect(callsOf("equip_recommended_add")).toHaveLength(1);
+    expect(callsOf("equip_recommended_add")[0][1]).toEqual({ sessionId: "session-1", refs: ["curated:task-plan", "curated:item-a"] });
+    expect(callsOf("equip_recommended_count")).toHaveLength(1);
+
+    // 卸掉重画，和这一轮结束会话重读以后一样。
+    first.unmount();
+    renderCard(block);
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(card()!.textContent).toContain("流程规划");
+    expect(card()!.textContent).toContain("件甲");
+    expect(limited()).toBeNull();
+    expect(callsOf("equip_recommended_add")).toHaveLength(1);
+    expect(callsOf("equip_recommended_count")).toHaveLength(1);
+  });
+
+  it("再画一遍的时候，已经装上的那件不进卡；全装上了就什么都不画", async () => {
+    const drawn = (cmd: string) =>
+      cmd === "equip_recommended_list" ? ["curated:task-plan", "curated:item-a"] : cmd === "equip_recommended_count" ? 1 : undefined;
+    setup({ installed: { plugins: ["item-a"] }, onCommand: drawn });
+    const view = renderCard(block);
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(card()!.textContent).toContain("流程规划");
+    expect(card()!.textContent).not.toContain("件甲");
+    expect(callsOf("equip_recommended_add")).toHaveLength(0);
+
+    view.unmount();
+    setup({ installed: { plugins: ["task-plan", "item-a"] }, onCommand: drawn });
+    renderCard(block);
+    await waitFor(() => expect(callsOf("equipment_tags_list").length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(card()).toBeNull();
+    expect(limited()).toBeNull();
+  });
+
+  it("别的块不算再画：到了上限出「已推荐过」的提示，没到上限只留没推过的那件", async () => {
+    const listed = (count: number) => (cmd: string) =>
+      cmd === "equip_recommended_list" ? ["curated:task-plan"] : cmd === "equip_recommended_count" ? count : undefined;
+    setup({ onCommand: listed(1) });
+    const first = renderCard(block);
+    await waitFor(() => expect(limited()?.textContent).toContain("本次会话已推荐过"));
+    expect(card()).toBeNull();
+    expect(callsOf("equip_recommended_add")).toHaveLength(0);
+
+    first.unmount();
+    setup({ onCommand: listed(0) });
+    renderCard(block);
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(card()!.textContent).toContain("件甲");
+    expect(card()!.textContent).not.toContain("流程规划");
+    expect(limited()).toBeNull();
+  });
+});
