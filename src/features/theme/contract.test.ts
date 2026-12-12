@@ -199,6 +199,53 @@ describe("主题契约 v2：基座兜得住", () => {
   });
 });
 
+/**
+ * 遮罩的颜色（--scrim）与三档深浅。以前 8 处遮罩各写各的「黑 + 透明度」（bg-black/30 ~ /90）：
+ * 不跟主题走，主题也改不了它。现在颜色进契约（surface 组），三档透明度由应用定、不进契约。
+ * 这里守四件事：三个基座都兜得住（纯黑）；三档只引用 var(--scrim)、没有字面值；声明在 :root 上
+ * （自定义属性在声明它的元素上取值，主题在根元素上覆盖 --scrim 才能带动三档）；三档不是契约变量。
+ */
+describe("主题契约 v2：遮罩的颜色与三档", () => {
+  /** index.css 里浅色那张表（:root + @theme 并集，即三档遮罩所在的那张）。 */
+  const tiers = (map: TokenMap) => ["--scrim-soft", "--scrim-standard", "--scrim-heavy"].map((key) => map[key]);
+
+  it("三个基座里都是纯黑；派生器也产出纯黑（主题没写就从基座继承）", () => {
+    for (const base of ["light", "colorful", "dark"] as const) {
+      expect(resolveToken(bases[base], "--scrim"), base).toBe("hsl(0 0% 0%)");
+    }
+    expect(deriveTheme({ mode: "dark", accent: "#4a76e0", tint: 0.5 })["--scrim"]).toBe("#000000");
+  });
+
+  it("三档深浅不是契约变量（主题只定颜色，档位由应用定）", () => {
+    for (const tier of ["--scrim-soft", "--scrim-standard", "--scrim-heavy"]) {
+      expect(THEME_TOKEN_ALLOWLIST.has(tier), tier).toBe(false);
+    }
+  });
+
+  it("三档声明在 :root 上、只引用 var(--scrim)：30% / 50% / 90%，没有颜色字面值", () => {
+    // 只认 :root（浅色基座）那张表；colorful / dark 块不重声明——颜色没变，从浅色继承
+    expect(tiers(light)).toEqual([
+      "color-mix(in srgb, var(--scrim) 30%, transparent)",
+      "color-mix(in srgb, var(--scrim) 50%, transparent)",
+      "color-mix(in srgb, var(--scrim) 90%, transparent)",
+    ]);
+    expect(colorful["--scrim-soft"], "colorful 块不该重声明遮罩档位").toBeUndefined();
+    expect(dark["--scrim-soft"], "dark 块不该重声明遮罩档位").toBeUndefined();
+    expect(light["--scrim"]).toBe("var(--static-gray-0)");
+  });
+
+  it("根上换了 --scrim，三档的取值跟着变", () => {
+    // 浏览器里自定义属性在「声明它的元素」上取值：--scrim-soft 声明在根元素上，根上（主题块）覆盖了
+    // --scrim，三档就地重算。jsdom 的样式引擎既不解析 color-mix 也不做 var() 的计算值继承，真机行为
+    // 在这里只能守到样式表文本这一层：把表里 --scrim 换成别的颜色再代换一遍，三档引用的应当已是新值。
+    const overridden = { ...light, "--scrim": "#1d4ed8" };
+    expect(resolveToken(overridden, "--scrim-soft")).toBe("color-mix(in srgb, #1d4ed8 30%, transparent)");
+    expect(resolveToken(overridden, "--scrim-standard")).toBe("color-mix(in srgb, #1d4ed8 50%, transparent)");
+    expect(resolveToken(overridden, "--scrim-heavy")).toBe("color-mix(in srgb, #1d4ed8 90%, transparent)");
+    expect(resolveToken(overridden, "--scrim-soft")).not.toBe(resolveToken(light, "--scrim-soft"));
+  });
+});
+
 describe("主题契约 v2：白名单、向导、派生器都从契约派生", () => {
   it("派生器产出的键都在契约里，而且是一整张表（契约里的变量都有）", () => {
     const vars = deriveTheme({ mode: "dark", accent: "#4a76e0", tint: 0.5 });
@@ -397,7 +444,7 @@ describe("主题契约 v2：写给智能体看的主题指南和契约对得上"
     return out;
   }
 
-  it("指南的变量表就是契约：八组、每组列的变量和 contract.ts 逐个相同（35 个）", () => {
+  it("指南的变量表就是契约：八组、每组列的变量和 contract.ts 逐个相同（36 个）", () => {
     const rows = tableRows();
     expect(rows).toHaveLength(THEME_GROUP_NAMES.length);
     THEME_GROUP_NAMES.forEach((group, index) => {
@@ -405,7 +452,7 @@ describe("主题契约 v2：写给智能体看的主题指南和契约对得上"
       expect(variablesOf(rows[index][1]).sort(), group).toEqual([...THEME_GROUPS[group]].sort());
     });
     const all = rows.flatMap((row) => variablesOf(row[1]));
-    expect(new Set(all).size).toBe(35);
+    expect(new Set(all).size).toBe(36);
     expect([...new Set(all)].sort()).toEqual([...ALL_THEME_TOKENS].sort());
   });
 

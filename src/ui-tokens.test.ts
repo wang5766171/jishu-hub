@@ -120,10 +120,14 @@ const INLINE_FONT_SIZE = /fontSize"?\s*:\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?(?![\
 
 /** 类名任意值里引用的变量：-[var(--name)]。 */
 const CLASS_VAR_REF = /-\[var\((--[A-Za-z0-9_-]+)(?:,[^\]]*)?\)\]/g;
+/** 类名简写里引用的变量：-(--name)（Tailwind v4 的 bg-(--token) 这一种，等价 -[var(--token)]）。 */
+const CLASS_VAR_SHORTHAND = /(?<![\w-])[a-z]+-\((--[A-Za-z0-9_-]+)\)/g;
 
 /** 不在 index.css 里、由第三方组件或运行时脚本写进去的变量。 */
 const RUNTIME_CSS_VARS: Record<string, string> = {
   "--radix-popover-trigger-width": "Radix 浮层组件在运行时写到触发器上",
+  "--radix-popover-content-transform-origin": "Radix 弹层组件在运行时写到内容上（定位原点）",
+  "--radix-tooltip-content-transform-origin": "Radix 提示组件在运行时写到内容上（定位原点）",
   "--jishu-panel-dock-left": "会话面板停靠时由脚本写入（session-panel-layer.tsx）",
   "--jishu-panel-dock-right": "会话面板停靠时由脚本写入（session-panel-layer.tsx）",
   "--classic-scrollbar-w": "启动时量出来写在根元素上（经典滚动条占多宽，lib/scroll-metrics.ts）",
@@ -237,17 +241,21 @@ describe("界面令牌的使用纪律（src/ 下的类名）", () => {
     expect(stale, "这些登记项已经不用任意值字号了，从 ARBITRARY_SIZE_OK 里删掉").toEqual([]);
   });
 
-  it("类名的任意值里引用的变量都真实存在（index.css 里有定义，或是登记过的运行时变量）", () => {
+  it("类名的任意值里引用的变量都真实存在（-[var(--x)] 和 -(--x) 两种写法；index.css 里有定义，或是登记过的运行时变量）", () => {
     const offenders: string[] = [];
     for (const l of LINES) {
-      for (const m of l.text.matchAll(CLASS_VAR_REF)) {
-        const name = String(m[1]);
-        const defined = new RegExp(`^\\s*${name}\\s*:`, "m").test(INDEX_CSS);
-        if (!defined && !(name in RUNTIME_CSS_VARS)) offenders.push(`${rel(l.file)}:${l.no}  ${m[0]}`);
+      for (const re of [CLASS_VAR_REF, CLASS_VAR_SHORTHAND]) {
+        for (const m of l.text.matchAll(re)) {
+          const name = String(m[1]);
+          const defined = new RegExp(`^\\s*${name}\\s*:`, "m").test(INDEX_CSS);
+          if (!defined && !(name in RUNTIME_CSS_VARS)) offenders.push(`${rel(l.file)}:${l.no}  ${m[0]}`);
+        }
       }
     }
     expect(offenders, "变量名写错了就取不到值、整条声明失效（例如 --primary 应为 --color-primary）").toEqual([]);
-    const unused = Object.keys(RUNTIME_CSS_VARS).filter((name) => !LINES.some((l) => l.text.includes(`var(${name}`)));
+    const unused = Object.keys(RUNTIME_CSS_VARS).filter(
+      (name) => !LINES.some((l) => l.text.includes(`var(${name}`) || l.text.includes(`(${name})`)),
+    );
     expect(unused, "这些运行时变量已经没有地方引用了，从 RUNTIME_CSS_VARS 里删掉").toEqual([]);
   });
 
@@ -345,6 +353,19 @@ describe("hairline 与描边 / 交互态工具类（编译 index.css 后核对�
     expect(rule).not.toContain("line-height");
     // text-* 先查颜色再查字号：--color-caption 占着 text-caption 这个名字，不能再拿它当字号类
     expect(ruleOf(out, "\n  .text-caption {")).toContain("color: var(--color-caption)");
+  });
+});
+
+describe("遮罩三档的工具类（编译 index.css 后核对）", () => {
+  const css = compileIndex(["bg-(--scrim-soft)", "bg-(--scrim-standard)", "bg-(--scrim-heavy)"]);
+
+  it("bg-(--scrim-*) 直接指向遮罩令牌本身——根上换了 --scrim，遮罩就跟着变", async () => {
+    const out = await css;
+    for (const tier of ["soft", "standard", "heavy"]) {
+      const rule = ruleOf(out, `.bg-\\(--scrim-${tier}\\) {`);
+      expect(rule, `没生成 bg-(--scrim-${tier})`).not.toBe("");
+      expect(rule).toContain(`background-color: var(--scrim-${tier})`);
+    }
   });
 });
 

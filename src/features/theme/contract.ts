@@ -28,6 +28,8 @@ export const THEME_CONTRACT_VERSION = 2;
  * - line 多了 `--color-border`、`--color-input`：全应用的整圈描边和输入框描边读的是这两个，
  *   不进契约的话主题改不了绝大多数边线，旧向导里的「边框色」也没了着落；
  * - interaction 多了 `--control-fill`、`--control-fill-hover`（决策清单 E54：填充纳入契约）。
+ * - surface 多了 `--scrim`（弹窗遮罩的颜色）：主题没写就从基座继承（三个基座都是纯黑），向后兼容，
+ *   契约版本不因它 bump——和 `--color-border` 并进 v2 是同一种情况。
  */
 export const THEME_GROUPS = {
   surface: [
@@ -37,6 +39,9 @@ export const THEME_GROUPS = {
     "--color-layer-2",
     "--color-layer-3",
     "--color-layer-4",
+    /* 遮罩的颜色：三个基座都是纯黑。深浅档位（soft / standard / heavy）不是契约变量——
+       主题只定颜色，档位由应用按透明度调（index.css「遮罩三档」那组）。 */
+    "--scrim",
   ],
   text: ["--color-foreground", "--color-muted-foreground", "--color-caption"],
   line: [
@@ -128,6 +133,7 @@ export const THEME_TOKEN_LABEL_KEYS: Record<ThemeToken, string> = {
   "--color-layer-2": "theme.wiz.token.color-layer-2",
   "--color-layer-3": "theme.wiz.token.color-layer-3",
   "--color-layer-4": "theme.wiz.token.color-layer-4",
+  "--scrim": "theme.wiz.token.scrim",
   "--color-foreground": "theme.wiz.token.color-foreground",
   "--color-muted-foreground": "theme.wiz.token.color-muted-foreground",
   "--color-caption": "theme.wiz.token.color-caption",

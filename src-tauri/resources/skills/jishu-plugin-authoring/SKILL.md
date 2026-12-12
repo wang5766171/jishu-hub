@@ -473,7 +473,7 @@ mount = "app-theme"            # 全局外观挂载（无 source、无 component
 
 | 组 | 变量 |
 |---|---|
-| 底色与层级 | `--color-background` / `--color-layer-0` ~ `--color-layer-4` |
+| 底色与层级 | `--color-background` / `--color-layer-0` ~ `--color-layer-4` / `--scrim`（弹窗遮罩的颜色） |
 | 文字 | `--color-foreground` / `--color-muted-foreground` / `--color-caption` |
 | 描边 | `--border-l1` ~ `--border-l4` / `--color-border` / `--color-input` |
 | 交互态 | `--interactive-bg-hover` / `--interactive-bg-active` / `--control-fill` / `--control-fill-hover` |

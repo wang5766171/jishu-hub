@@ -67,7 +67,7 @@ export function ImageViewer({ src, onClose, alt }: ImageViewerProps) {
         onClick={handleBackdropClick}
         className={cn(
           "fixed inset-0 z-[100] flex items-center justify-center",
-          "bg-black/90 animate-in fade-in-0 duration-150",
+          "bg-(--scrim-heavy) animate-in fade-in-0 duration-150",
           "p-4 cursor-zoom-out",
         )}
       >

@@ -129,6 +129,9 @@ function deriveRaw(seed: ThemeSeed): Record<string, string> {
     // 浮起的输入区与代码块：底色取同色相的低饱和阶梯，和底色拉开一档
     "--composer-fill": neutral(step.code),
     "--code-bg": neutral(step.code - 1.5),
+
+    // 遮罩的颜色不随 seed 走：压暗用的中性黑和三个基座一致，深浅由应用的三档透明度调
+    "--scrim": "#000000",
   };
 }
 

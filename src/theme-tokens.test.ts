@@ -133,9 +133,19 @@ const NEW_TOKENS = [
      指挥台「会话工作区」入口角标读的都是它；值是主题契约警告色的实心底角色（--state-warn）。
      消费方在 components/sidebar、components/titlebar、components/sessions */
   "--attention-waiting",
+  /* 遮罩（弹窗后面那层压暗）：颜色是主题契约变量 --scrim（三个基座都是纯黑，原料 --static-gray-0）；
+     三档深浅由它按透明度调出来、不进契约——主题只定颜色，档位由应用定。消费方是各处的遮罩 div
+     （bg-(--scrim-soft|standard|heavy)），引用关系守在 contract.test.ts */
+  "--scrim",
+  "--scrim-soft",
+  "--scrim-standard",
+  "--scrim-heavy",
 ];
 
 const COLOR_LITERAL = /(^|[\s,(])(hsla?|hwb|lab|lch|oklab|oklch|rgba?|color|color-mix)\(|#[0-9a-f]{3,8}\b/i;
+/** 由别的变量调出来的颜色（color-mix 里只有变量、百分比和 transparent）：不含颜色字面值，不算破分层纪律。
+ *  现在只有遮罩三档这一种形状；它们的 var(--scrim) 引用关系另由 contract.test.ts 守。 */
+const DERIVED_COLOR = /^color-mix\(in srgb, var\(--[\w-]+\) \d{1,3}%, transparent\)$/;
 const DEAD_CANVAS = /--task-(canvas|node|edge)-/;
 
 /** 顶层规则块：{ 选择器或 at-rule 名, 花括号里的内容 }。嵌套块不单独取。 */
@@ -305,7 +315,7 @@ describe("设计令牌（src/index.css）", () => {
     for (const { prelude, body } of topLevelBlocks(css)) {
       if (!LIGHT_PRELUDE.test(prelude) && !/^\[data-theme=/.test(prelude)) continue;
       for (const [key, value] of Object.entries(declarations(body))) {
-        if (key.startsWith("--static-") || value === "transparent") continue;
+        if (key.startsWith("--static-") || value === "transparent" || DERIVED_COLOR.test(value)) continue;
         if (COLOR_LITERAL.test(value)) offenders.push(`${key}: ${value}`);
       }
     }

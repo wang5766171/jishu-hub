@@ -187,6 +187,7 @@ describe("派生器：结果稳定", () => {
       "--message-thinking-bg": "#1a1b1e",
       "--composer-fill": "#151619",
       "--code-bg": "#121314",
+      "--scrim": "#000000",
     });
   });
 

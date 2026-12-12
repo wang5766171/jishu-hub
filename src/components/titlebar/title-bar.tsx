@@ -184,7 +184,7 @@ export function TitleBar({
     >
       {updateReady && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-(--scrim-standard)"
           style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
         >
           <div className="w-80 rounded-xl border border-border bg-card p-5 shadow-xl">

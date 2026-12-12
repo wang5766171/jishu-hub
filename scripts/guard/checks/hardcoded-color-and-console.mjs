@@ -12,11 +12,8 @@
  *   说明文字）不算；后面跟不跟括号都算（`.catch(console.error)` 这种当成回调传进去的也是裸用）。
  *
  * 哪些写了也不报：
- * - 遮罩：铺满一层（同一行带 `inset-0`）再压暗的那块半透明黑 `bg-black/N`。压暗用的中性黑不随配色走，
- *   并进任何现有的底色令牌都会在某种配色下失效（浅色下发白、背景图配色下变透明）；统一弹窗的守卫
- *   （src/modal-surface.test.ts）也靠「inset-0 + bg-black/N」这个写法认遮罩——它是遮罩的规范写法；
- * - 图片查看器（`src/components/sessions/image-viewer.tsx`）里的黑底与底上的浅色控件：看图要暗底，
- *   这一层固定不随配色走。
+ * - 图片查看器（`src/components/sessions/image-viewer.tsx`）暗底上的浅色控件（白系）：看图要暗底，
+ *   底本身走遮罩令牌（--scrim 的重档），底上的控件固定不随配色走。
  *
  * 哪些不查：
  * - `src/index.css`——令牌定义文件，原料层（--static-*）是全仓唯一允许出现颜色字面值的地方；
@@ -38,7 +35,7 @@ const EXEMPT = new Set(["src/index.css", "src/features/theme/derive.ts", "src/li
 const EXPORT_ARTIFACT_FILES = new Set(["src/features/session-kernel/capabilities/renderers/components/mermaid-export.ts"]);
 /** 主题向导的预设种子与背景图压暗罩：主题定义数据，属于令牌体系本身（和 derive.ts 同理）。 */
 const THEME_DEFINITION_FILES = new Set(["src/features/theme/wizard-presets.ts"]);
-/** 固定的暗底（看图要暗，不随配色走）：里面的黑底与底上的浅色控件不报。 */
+/** 固定的暗底（看图要暗，不随配色走）：底上的浅色控件（白系）不报；底本身走遮罩令牌。 */
 const DARK_ROOM_FILES = new Set(["src/components/sessions/image-viewer.tsx"]);
 
 const HEX = /(?<![\w#])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\w])/g;
@@ -46,9 +43,6 @@ const RGB = /\brgba?\(\s*\d/g;
 const PALETTE =
   /\b(?:bg|text|border|ring|fill|stroke|from|to|via|decoration|divide|outline|shadow|accent|caret|placeholder)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|black|white)(?:-\d{2,3})?(?![\w-])/g;
 const CONSOLE = /\bconsole\.(log|debug|info|warn|error)\b/g;
-/** 遮罩：铺满一层（同一行带 inset-0）再压暗的半透明黑。 */
-const MASK_SURFACE = /\binset-0\b/;
-const SCRIM = /^(?:[\w-]+:)*bg-black(?:\/\d{1,3})?$/;
 /** 暗底文件里的黑白两族。 */
 const MONO = /^(?:[\w-]+:)*(?:bg|text|border|ring)-(?:black|white)(?:-\d{2,3})?(?:\/\d{1,3})?$/;
 
@@ -76,7 +70,6 @@ export function run(root) {
         break;
       }
       for (const m of text.matchAll(PALETTE)) {
-        if (SCRIM.test(m[0]) && MASK_SURFACE.test(text)) continue;
         if (DARK_ROOM_FILES.has(rel) && MONO.test(m[0])) continue;
         findings.push({ file: rel, line, message: `Tailwind 调色板类「${m[0]}」——颜色走主题令牌`, sig: lineSig(rel, lines[i]) });
         break;

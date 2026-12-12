@@ -63,6 +63,8 @@ select option {
   --static-gray-1000-a80: hsl(0 0% 100% / 0.8);
   --static-gray-980: hsl(0 0% 98%);
   --static-gray-950: hsl(0 0% 95%);
+  /* 纯黑：遮罩（弹窗后面那层压暗）的原料，三个基座都用它 */
+  --static-gray-0: hsl(0 0% 0%);
 
   /* 蓝灰阶（v0.10.1 需求1 D8 丙，替掉原来的 hub 自家灰阶）。档号越大越深，0 是白。
      明度阶梯沿用设计演示页（hds-视觉演示.html）的 --st-neutral：演示页中段太粗，按现在界面在用的地方补了 7 档
@@ -684,11 +686,28 @@ select option {
   /* 浮起的输入区与代码块的底（和输入区用的卡片面、工具卡里的代码区同色） */
   --composer-fill: var(--static-gray-1000);
   --code-bg: var(--static-neutral-100);
+  /* 遮罩的颜色（弹窗后面那层压暗用的实色；三个基座都是纯黑，主题只改颜色，
+     深浅档位由下面「遮罩三档」那组按透明度调出来） */
+  --scrim: var(--static-gray-0);
   /* 「等你处理」的色（v0.10.1 需求1 C-8）：会话里有事等你回答——会话列表行首的黄点、项目标签的黄灯、会话头的标记、
      指挥台左栏「会话工作区」入口的角标，读的都是这一个。它是主题契约警告色的实心底角色：主题改了警告色，这几处跟着走
      （以前各处写死 bg-amber-500，是不跟主题的另一份黄）。值引用契约变量，所以覆盖了 --state-warn 的主题块里要就地再写一遍
      （见映射表 · dark）。放在普通 :root 里：要保证一定输出。 */
   --attention-waiting: var(--state-warn);
+}
+
+/* ───── 遮罩三档（弹窗后面那层压暗的深浅）─────
+   颜色是上面契约里的 --scrim；档位由应用定、不进契约（主题只定颜色）。写 color-mix 引用 var(--scrim)：
+   自定义属性在「声明它的那个元素」上取值，这三条必须声明在根元素上——主题样式表的 [data-jishu-theme]
+   写在根元素上、在那里覆盖 --scrim，三档跟着在根上就地重算，弹窗（挂到 body 的传送门）继承到的已是新值。
+   挪到别的块里、或改成字面颜色，主题换 --scrim 就不再生效（守卫在 src/features/theme/contract.test.ts）。 */
+:root {
+  /* 轻遮罩：命令面板这类「还要看得见底下」的 */
+  --scrim-soft: color-mix(in srgb, var(--scrim) 30%, transparent);
+  /* 标准遮罩：弹窗 */
+  --scrim-standard: color-mix(in srgb, var(--scrim) 50%, transparent);
+  /* 重遮罩：图片查看器 */
+  --scrim-heavy: color-mix(in srgb, var(--scrim) 90%, transparent);
 }
 
 /* 输入区的面读主题契约的 --composer-fill（v0.10.1 需求1 D-2 / D-5）。组件上写的是 bg-card（基座的卡片面）——
@@ -741,6 +760,7 @@ select option {
   --message-thinking-bg: var(--static-neutral-75-a75);
   --composer-fill: var(--static-gray-1000);
   --code-bg: var(--static-neutral-100);
+  --scrim: var(--static-gray-0);
   /* 柔光在暗色下更重：浅色的预览子树换回浅色那三档 */
   --elevation-light: 0 3px 8px var(--static-veil-black-3), 0 0 16px var(--static-veil-black-2);
   --elevation-prominent: var(--elevation-stroke), 0 3px 8px var(--static-veil-black-4), 0 0 20px var(--static-veil-black-5);

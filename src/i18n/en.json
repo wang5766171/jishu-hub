@@ -1707,6 +1707,7 @@
         "color-layer-2": "Header bar",
         "color-layer-3": "Search bar",
         "color-layer-4": "Content area",
+        "scrim": "Scrim color",
         "color-foreground": "Primary text",
         "color-muted-foreground": "Secondary text",
         "color-caption": "Caption text",

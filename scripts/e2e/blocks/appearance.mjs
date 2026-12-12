@@ -8,6 +8,7 @@
  * - TH-5 经向导真的建一个主题插件（写在用户目录的 plugins 下）、选用、再经界面删掉；
  * - TH-6 真的改一次两个字号档位，收尾写回运行前的值。
  */
+import { readFileSync } from "node:fs";
 import { settleWorkspace } from "./common-v0100.mjs";
 import { activeOnRoot, appearanceEntry, cardNamed, cardOfTheme, openAppearance, selectTheme, waitThemeActive } from "../steps/switch-theme.mjs";
 
@@ -199,7 +200,7 @@ export const appearanceCases = [
     name: "主题向导：配色 / 高级两条路径、真实子树预览、没有字号页签",
     feature: "外观页 · 主题向导（D-1 / D-2 / D-3 / D-5 / D-6）",
     steps: "外观页点「新增配色」→ 读页签 → 读预览子树 → 点「高级」数变量行 → 点「取消」→ 核对一个主题都没建",
-    expect: "页签是 配色 / 高级 / 背景图 / 自定义 CSS，没有「字号」；预览是带主题属性的真实子树、里面注入了派生出的整张表；高级路径 35 个变量；取消后什么都没建",
+    expect: "页签是 配色 / 高级 / 背景图 / 自定义 CSS，没有「字号」；预览是带主题属性的真实子树、里面注入了派生出的整张表；高级路径的变量行数和契约里的变量数一样；取消后什么都没建",
     needs: "none",
     run: async (ctx) => {
       await openAppearance(ctx);
@@ -225,8 +226,14 @@ export const appearanceCases = [
       await page.getByRole("tab", { name: "高级", exact: true }).click();
       await page.locator("[data-theme-token]").first().waitFor({ state: "visible", timeout: 5000 });
       const tokens = await page.locator("[data-theme-token]").count();
-      // 契约里是 35 个变量（6 + 3 + 6 + 4 + 4 + 6 + 4 + 2，见 src/features/theme/contract.ts 的 THEME_GROUPS）
-      if (tokens !== 35) throw new Error(`高级路径有 ${tokens} 行，契约里是 35 个变量`);
+      // 契约里有几个变量直接数契约文件（THEME_GROUPS 那一块里引号包着的变量名），不在这里另记一个数——字段表是从契约派生的，两边必须一样多
+      const contractSource = readFileSync(new URL("../../../src/features/theme/contract.ts", import.meta.url), "utf8");
+      const groupsAt = contractSource.indexOf("export const THEME_GROUPS");
+      if (groupsAt < 0) throw new Error("契约文件里找不到 THEME_GROUPS，数不出契约里有几个变量");
+      const groupsBlock = contractSource.slice(groupsAt, contractSource.indexOf("} as const;", groupsAt));
+      const contractCount = (groupsBlock.match(/"--[\w-]+"/g) ?? []).length;
+      if (contractCount === 0) throw new Error("从契约文件里数不出变量（一个都没数到）");
+      if (tokens !== contractCount) throw new Error(`高级路径有 ${tokens} 行，契约里是 ${contractCount} 个变量`);
       if (!(await page.locator("[data-contrast-all-good]").count())) throw new Error("派生出来的表应该是每一对都够看，但没看到那一句说明");
       await ctx.shot("TH-4-向导-高级");
       await page.getByRole("button", { name: "取消", exact: true }).click();

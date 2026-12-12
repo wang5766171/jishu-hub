@@ -1696,6 +1696,7 @@
         "color-layer-2": "顶栏",
         "color-layer-3": "搜索栏",
         "color-layer-4": "内容区",
+        "scrim": "遮罩的颜色",
         "color-foreground": "主文字",
         "color-muted-foreground": "次要文字",
         "color-caption": "说明文字",

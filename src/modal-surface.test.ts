@@ -9,7 +9,7 @@
  *
  * 四条，扫 `src/` 下非测试的 .tsx / .css：
  * 1. 令牌本身是两层，顺序不能反：先全局底色，再垫底的那层。
- * 2. 压暗遮罩（铺满 + bg-black/N）后面紧跟的那块面板，不许只写全局底色。
+ * 2. 压暗遮罩（铺满 + 遮罩令牌 bg-(--scrim-soft|standard|heavy)）后面紧跟的那块面板，不许只写全局底色。
  * 3. Radix 弹窗的内容面和遮罩是两个组件，第 2 条够不着——登记在册逐个查。
  * 4. 往统一弹窗 / Radix 弹窗上传「不要这层底」的，必须登记理由。
  */
@@ -24,8 +24,8 @@ const SURFACE = "bg-[image:var(--surface-panel)]";
 /** 不要这层底——只有登记过的可以用。 */
 const NO_SURFACE = "bg-[image:none]";
 
-/** 铺满 + 压暗：遮罩。 */
-const isMask = (line: string) => /\binset-0\b/.test(line) && /\bbg-black\/\d+/.test(line);
+/** 铺满 + 压暗：遮罩。压暗走遮罩令牌（--scrim 的三档，颜色由主题契约定）。 */
+const isMask = (line: string) => /\binset-0\b/.test(line) && /\bbg-\(--scrim-(?:soft|standard|heavy)\)/.test(line);
 /** 浮在遮罩上的面板：带投影的圆角块。 */
 const isPanel = (line: string) => /\bshadow-(?:2xl|xl|lg)\b/.test(line) && /\brounded-(?:lg|xl|2xl)\b/.test(line);
 
@@ -161,10 +161,10 @@ describe("弹窗面守卫（v0.10.1 需求1 A4-1 补修）", () => {
   });
 
   it("守卫自检：认得出遮罩、面板和各种写法，不是空转", () => {
-    const mask = ['<div className="fixed inset-0 bg-black/50" />', '<div className="absolute inset-0 z-50 bg-black/40 " />'];
+    const mask = ['<div className="fixed inset-0 bg-(--scrim-standard)" />', '<div className="absolute inset-0 z-50 bg-(--scrim-heavy) " />'];
     for (const line of mask) expect(isMask(line), line).toBe(true);
     // 铺满但不压暗的（加载中那一层用的是全局底色）、压暗但不铺满的，都不算遮罩
-    for (const line of ['className="absolute inset-0 bg-background/80"', 'className="fixed inset-x-0 top-0 bg-black/50"']) expect(isMask(line), line).toBe(false);
+    for (const line of ['className="absolute inset-0 bg-background/80"', 'className="fixed inset-x-0 top-0 bg-(--scrim-standard)"']) expect(isMask(line), line).toBe(false);
 
     const panel = [
       'className="relative rounded-xl border bg-background shadow-2xl"',
@@ -184,7 +184,7 @@ describe("弹窗面守卫（v0.10.1 需求1 A4-1 补修）", () => {
 
     // 扫描本身：遮罩后面那块面板认得出——离得远的（HTML 放大那样隔十几行）也认得出；
     // 用了弹窗面的底的、用了别的底色的，都不报
-    const maskLine = '<div className="fixed inset-0 bg-black/50" />';
+    const maskLine = '<div className="fixed inset-0 bg-(--scrim-standard)" />';
     const filler = Array.from({ length: 16 }, (_, i) => `      <div key={i} className="flex items-center gap-1">${i}</div>`);
     const scan = (panel: string) => findBarePanels([maskLine, ...filler, panel].join("\n"));
     expect(scan(bad).map((hit) => hit.no)).toEqual([18]);

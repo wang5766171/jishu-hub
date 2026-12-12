@@ -2,7 +2,7 @@
  * 主题向导（v0.10.1 需求1 D-1 / D-2 / D-3 / D-5 / D-6）。
  * - 默认路径是 seed：选明暗和一个强调色，派生器给整张表；预设也是 seed；
  * - 预览是真实的主题子树，注入的样式表按预览专用的 id 生成；
- * - 高级路径：字段表读契约（35 个变量），不达标的对标红并给建议值，点了就改好；
+ * - 高级路径：字段表读契约（36 个变量），不达标的对标红并给建议值，点了就改好；
  *   判不了的对照实说（v0.10.1 评审 P1：认不出的颜色以前被说成「每一对都够看」）；
  * - 字号页签没有了；保存时清单里写 contract = 2，样式表和预览是同一段文本。
  */
@@ -91,7 +91,7 @@ describe("主题向导", () => {
     expect(draftRoot()?.getAttribute("data-theme")).toBe("light");
   });
 
-  it("高级路径：字段表就是契约（35 个变量，按组分）；不达标的那一行标红并给建议值，点了就改好", async () => {
+  it("高级路径：字段表就是契约（36 个变量，按组分）；不达标的那一行标红并给建议值，点了就改好", async () => {
     openWizard();
     fireEvent.click(screen.getByRole("tab", { name: "高级" }));
     const tokens = [...document.querySelectorAll("[data-theme-token]")].map((el) => el.getAttribute("data-theme-token") ?? "");
