@@ -113,23 +113,20 @@ describe("buildPathLedger", () => {
   });
 });
 
-// 需求7 复现：跨目录同名文件碰撞——产物在仓库 docs，会话中曾 read 过
-// Obsidian 文档库的同名文件，lastWrites 兜底不得把产物路径改写到另一处。
+// 跨目录同名文件碰撞——产物写在一处，会话中曾 read 过另一目录的同名文件，
+// lastWrites 兜底不得把产物路径改写到另一处。
 describe("同名跨目录碰撞（需求7）", () => {
   it("read 过另一目录的同名文件，resolve 不改写产物路径", () => {
     const ledger = buildPathLedger([
       {
         content: [
-          { type: "tool_use", name: "write", input: { path: "D:/MyCodes/jishu-hub/docs/v0.9.5/需求1-插件体系深度完善/06-呈现与挂载统一设计.md" } },
-          { type: "tool_use", name: "read", input: { path: "D:/Obsidian/graphify/个人项目/Jishu Hub/docs/v0.9.5/需求1-插件体系统一设计/06-呈现与挂载统一设计.md" } },
+          { type: "tool_use", name: "write", input: { path: "E:/proj/docs/设计稿.md" } },
+          { type: "tool_use", name: "read", input: { path: "E:/vault/docs/设计稿.md" } },
         ],
       },
     ]);
-    const resolved = resolveLedgerPath(
-      "D:/MyCodes/jishu-hub/docs/v0.9.5/需求1-插件体系深度完善/06-呈现与挂载统一设计.md",
-      ledger,
-    );
-    // 需求7：原路径有写入记录（权威）→ 不得被同名 read 污染改写到 Obsidian
+    const resolved = resolveLedgerPath("E:/proj/docs/设计稿.md", ledger);
+    // 原路径有写入记录（权威）→ 不得被同名 read 污染改写
     expect(resolved).toBeNull();
   });
 });
