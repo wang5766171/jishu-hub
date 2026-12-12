@@ -412,7 +412,7 @@ export function PluginCreateDialog({
               pluginId: manifest.info.id,
               manifest,
             });
-            created.push(`${name}（覆盖）`);
+            created.push(`${name}${tr("plugins.batchResultOverwrite", "（覆盖）")}`);
           } catch {
             failed.push(`${name}: ${String(createErr)}`);
           }
@@ -423,9 +423,9 @@ export function PluginCreateDialog({
       void alertDialog({
         title: tr("plugins.mcpBatchTitle", "批量导入 MCP 服务"),
         description:
-          `${tr("plugins.mcpBatchDone", "导入完成")}：成功 ${created.length} 个` +
+          `${tr("plugins.mcpBatchDone", "导入完成")}：${t("plugins.mcpBatchOkCount", "成功 {{n}} 个", { n: created.length })}` +
           (failed.length
-            ? `；失败 ${failed.length} 个：\n${failed.join("\n")}`
+            ? `${t("plugins.mcpBatchFailList", "；失败 {{n}} 个：", { n: failed.length })}\n${failed.join("\n")}`
             : ""),
       });
     } finally {
@@ -440,7 +440,7 @@ export function PluginCreateDialog({
         <Input
           value={form.toolDescription}
           onChange={(e) => patch({ toolDescription: e.target.value })}
-          placeholder="钉钉消息发送与群管理"
+          placeholder={tr("plugins.toolDescPlaceholder", "钉钉消息发送与群管理")}
           className="h-8 text-xs"
         />
         <FieldHelp>{tr("plugins.hToolDesc", "")}</FieldHelp>
@@ -449,7 +449,7 @@ export function PluginCreateDialog({
         <Input
           value={form.toolUsage}
           onChange={(e) => patch({ toolUsage: e.target.value })}
-          placeholder="dingtalk send --to <群名> --message <内容>"
+          placeholder={tr("plugins.toolUsagePlaceholder", "dingtalk send --to <群名> --message <内容>")}
           className="h-8 text-xs font-mono"
         />
         <FieldHelp>{tr("plugins.hToolUsage", "")}</FieldHelp>
@@ -466,7 +466,7 @@ export function PluginCreateDialog({
           <Input
             value={form.toolNotes}
             onChange={(e) => patch({ toolNotes: e.target.value })}
-            placeholder="需要 XXX 环境变量"
+            placeholder={tr("plugins.toolNotesPlaceholder", "需要 XXX 环境变量")}
             className="h-8 text-xs font-mono"
           />
         </Labeled>
@@ -584,11 +584,11 @@ export function PluginCreateDialog({
             {!isEdit && (
               <div className="rounded-lg border border-dashed border-l2 bg-muted/10 px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
-                  <span className="font-medium text-foreground/80">想组合多种能力？勾选要包含的段：</span>
+                  <span className="font-medium text-foreground/80">{tr("plugins.segComboPrompt", "想组合多种能力？勾选要包含的段：")}</span>
                   {([
-                    ["CLI 工具（命令）", segCli, setSegCli],
-                    ["MCP 工具（服务）", segMcp, setSegMcp],
-                    ["Skill 知识（文件）", segSkill, setSegSkill],
+                    [tr("plugins.segCli", "CLI 工具（命令）"), segCli, setSegCli],
+                    [tr("plugins.segMcp", "MCP 工具（服务）"), segMcp, setSegMcp],
+                    [tr("plugins.segSkill", "Skill 知识（文件）"), segSkill, setSegSkill],
                   ] as const).map(([text, on, set]) => (
                     <label key={text} className="flex cursor-pointer items-center gap-1 rounded-md border border-l2 px-2 py-1 hover:border-primary/40">
                       <input
@@ -613,10 +613,10 @@ export function PluginCreateDialog({
                     }}
                     className="rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
                   >
-                    按此选型
+                    {tr("plugins.segApplyButton", "按此选型")}
                   </button>
                   <span className="text-2xs text-muted-foreground/60">
-                    智能体扩展（pi_extension 配置段）创建期无表单——保存后在详情页 TOML 编辑添加
+                    {tr("plugins.segExtensionNote", "智能体扩展（pi_extension 配置段）创建期无表单——保存后在详情页 TOML 编辑添加")}
                   </span>
                 </div>
               </div>
@@ -748,7 +748,7 @@ export function PluginCreateDialog({
                                           {src.agent}
                                         </Badge>
                                         {src.asset_count > 0 && (
-                                          <Badge variant="outline" className="px-1 text-2xs text-amber-600 border-amber-500/50">
+                                          <Badge variant="outline" className="px-1 text-2xs text-(--state-warn-ink) border-l3">
                                             {tr("plugins.skillAssetBadge", "含")} {src.asset_count} {tr("plugins.skillAssetUnit", "附件")}
                                           </Badge>
                                         )}
@@ -839,7 +839,7 @@ export function PluginCreateDialog({
                   <Input
                     value={form.panelTitle}
                     onChange={(e) => patch({ panelTitle: e.target.value })}
-                    placeholder="服务状态一览"
+                    placeholder={tr("plugins.panelTitlePlaceholder", "服务状态一览")}
                     className="h-8 text-xs"
                   />
                   <FieldHelp>{tr("plugins.hPanelTitle", "创建后插件页出现「面板」入口，逐项执行命令展示输出。")}</FieldHelp>
@@ -1081,8 +1081,8 @@ export function PluginCreateDialog({
                     </Button>
                   </div>
                   {skillFolder && (
-                    <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-2xs leading-relaxed">
-                      <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <div className="flex items-start gap-2 rounded-md border border-l3 bg-fill p-2.5 text-2xs leading-relaxed">
+                      <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-(--state-warn-ink)" />
                       <div className="min-w-0 flex-1">
                         {tr("plugins.skillFolderNotice", "文件夹模式：将以目录形式创建插件，整目录携带")}{" "}
                         <span className="font-semibold">{skillFolder.assets}</span>{" "}
@@ -1154,7 +1154,7 @@ export function PluginCreateDialog({
                               ),
                             })
                           }
-                          placeholder="提交前代码自查：何时用/做什么（≤1024 字符）"
+                          placeholder={tr("plugins.skillDescPlaceholder", "提交前代码自查：何时用/做什么（≤1024 字符）")}
                           className="h-8 text-xs"
                         />
                       </Labeled>
@@ -1170,7 +1170,7 @@ export function PluginCreateDialog({
                           }
                           rows={8}
                           spellCheck={false}
-                          placeholder={"第一步：通读 diff…\n第二步：检查错误处理…"}
+                          placeholder={tr("plugins.skillBodyPlaceholder", "第一步：通读 diff…\n第二步：检查错误处理…")}
                           className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono"
                         />
                         <FieldHelp>{tr("plugins.hSkillBody", "SKILL.md 正文指令；启用后自动分发到各智能体的 skill 目录（启停即分发/回收）。")}</FieldHelp>
@@ -1246,7 +1246,7 @@ export function PluginCreateDialog({
                         : "border-l2 text-muted-foreground",
                     )}
                   >
-                    {kind === "cli" ? "CLI 进程" : "ACP 协议"}
+                    {kind === "cli" ? tr("plugins.transportCli", "CLI 进程") : tr("plugins.transportAcp", "ACP 协议")}
                   </button>
                 ))}
               </div>
@@ -1441,7 +1441,10 @@ export function PluginCreateDialog({
           {batchParsed ? (
             batchParsed.ok ? (
               <p className="text-2xs leading-snug text-muted-foreground">
-                {tr("plugins.mcpBatchDetected", "识别到")} {batchParsed.servers.length} 个：{batchParsed.servers.map((x) => x.name).join("、")}
+                {t("plugins.mcpBatchDetectedCount", "识别到 {{n}} 个：{{names}}", {
+                  n: batchParsed.servers.length,
+                  names: batchParsed.servers.map((x) => x.name).join(t("common.listSeparator", "、")),
+                })}
               </p>
             ) : (
               <p className="text-2xs leading-snug text-(--state-err-ink)">{batchParsed.error}</p>

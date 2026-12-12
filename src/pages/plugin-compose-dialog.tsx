@@ -26,12 +26,49 @@ interface ConfigDraft {
   def: string;
 }
 
-const SOURCE_TYPES: Array<{ value: SourceType; label: string; hint: string }> = [
-  { value: "code-block", label: "代码块（按语言）", hint: "如 mermaid/html/katex 代码块" },
-  { value: "block-type", label: "消息块类型", hint: "如 phase_divider/interaction" },
-  { value: "messages", label: "消息流（聚合统计）", hint: "工具统计类挂件" },
-  { value: "turns", label: "轮次视图", hint: "大纲/导航类" },
-  { value: "signal", label: "内核信号", hint: "通知类（回合完成/审批/失败）" },
+// 数据条目走「键 + 兜底」一对，画的时候经 tr 取（照 plugins-page/model.ts 的 IMPL_BADGE 样例）。
+const SOURCE_TYPES: Array<{
+  value: SourceType;
+  key: string;
+  fallback: string;
+  hintKey: string;
+  hintFallback: string;
+}> = [
+  {
+    value: "code-block",
+    key: "plugins.composeSourceCodeBlock",
+    fallback: "代码块（按语言）",
+    hintKey: "plugins.composeSourceCodeBlockHint",
+    hintFallback: "如 mermaid/html/katex 代码块",
+  },
+  {
+    value: "block-type",
+    key: "plugins.composeSourceBlockType",
+    fallback: "消息块类型",
+    hintKey: "plugins.composeSourceBlockTypeHint",
+    hintFallback: "如 phase_divider/interaction",
+  },
+  {
+    value: "messages",
+    key: "plugins.composeSourceMessages",
+    fallback: "消息流（聚合统计）",
+    hintKey: "plugins.composeSourceMessagesHint",
+    hintFallback: "工具统计类挂件",
+  },
+  {
+    value: "turns",
+    key: "plugins.composeSourceTurns",
+    fallback: "轮次视图",
+    hintKey: "plugins.composeSourceTurnsHint",
+    hintFallback: "大纲/导航类",
+  },
+  {
+    value: "signal",
+    key: "plugins.composeSourceSignal",
+    fallback: "内核信号",
+    hintKey: "plugins.composeSourceSignalHint",
+    hintFallback: "通知类（回合完成/审批/失败）",
+  },
 ];
 
 /** 源类型 → 可用挂载（推导默认）。 */
@@ -82,6 +119,8 @@ export function PluginComposeDialog({
   const renderers = useMemo(() => rendererRegistry.list(), []);
   const renderer = renderers.find((r) => r.key === component);
   const exportFormatsAvailable = renderer?.capabilities?.exportFormats ?? [];
+  // 数据条目的「键 + 兜底」在画的时候取（键查不到回落中文兜底）。
+  const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
 
 const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
 
@@ -93,7 +132,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
     const lines: string[] = [];
     lines.push("[plugin]");
     lines.push(`id = ${tomlStr(id)}`);
-    lines.push(`name = ${tomlStr(name.trim() || "自定义插件")}`);
+    lines.push(`name = ${tomlStr(name.trim() || t("plugins.composeDefaultName", "自定义插件"))}`);
     if (description.trim()) lines.push(`description = ${tomlStr(description.trim())}`);
     lines.push('kind = "session-composed"');
     // v0.9.7 需求3 十六轮裁决：形态 = 九类挂载位——挂载位即形态，直接落值。
@@ -147,18 +186,18 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
 
   const save = async () => {
     if (!name.trim()) {
-      await alertDialog({ title: "请填写插件名称" });
+      await alertDialog({ title: t("plugins.composeNameRequired", "请填写插件名称") });
       return;
     }
     if (sourceType === "code-block" && !languages.trim()) {
-      await alertDialog({ title: "代码块源需要至少一个语言标记（如 katex）" });
+      await alertDialog({ title: t("plugins.composeLangRequired", "代码块源需要至少一个语言标记（如 katex）") });
       return;
     }
     // 三轮评审 P1-3：id 占用检测——同名插件已存在时阻止静默覆盖。
     if (await composedIdTaken(id)) {
       await alertDialog({
-        title: `插件 ${id} 已存在`,
-        description: "同名插件已安装，请换个名称（或先在插件中心删除旧插件）。",
+        title: t("plugins.composeIdTaken", "插件 {{id}} 已存在", { id }),
+        description: t("plugins.composeIdTakenDesc", "同名插件已安装，请换个名称（或先在插件中心删除旧插件）。"),
       });
       return;
     }
@@ -171,7 +210,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
       setDescription("");
       setConfigFields([]);
     } catch (e) {
-      await alertDialog({ title: "保存失败", description: String(e) });
+      await alertDialog({ title: t("plugins.composeSaveFailed", "保存失败"), description: String(e) });
     } finally {
       setSaving(false);
     }
@@ -215,14 +254,14 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
     <UniModal open onClose={() => onOpenChange(false)} size="lg" label={t("plugins.wiz.composedDialogTitle")}>
       <UniModalHeader
         title={t("plugins.wiz.composedDialogTitle")}
-        subtitle="选内容源与渲染组件，零代码生成插件（TOML 组合清单）"
+        subtitle={t("plugins.wiz.composedSubtitle", "选内容源与渲染组件，零代码生成插件（TOML 组合清单）")}
         trailing={<span className="font-mono text-2xs text-muted-foreground/70">{id}</span>}
         onClose={() => onOpenChange(false)}
       />
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
           {step === "intent" ? (
             <div className="space-y-3">
-              <div className="text-xs text-muted-foreground">你想在会话里看到什么？（选定后推荐积木组合，可再微调）</div>
+              <div className="text-xs text-muted-foreground">{t("plugins.composeIntentQuestion", "你想在会话里看到什么？（选定后推荐积木组合，可再微调）")}</div>
               <div className="grid grid-cols-2 gap-3">
                 {INTENT_CARDS.map((c) => (
                   <button
@@ -238,14 +277,14 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
               </div>
               <div className="rounded-lg border border-dashed border-border p-3">
                 <div className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
-                  <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
-                  不确定？描述你想要的功能，我来推荐类型
+                  <Lightbulb className="h-3.5 w-3.5 text-(--state-warn-ink)" />
+                  {t("plugins.composeIntentHint", "不确定？描述你想要的功能，我来推荐类型")}
                 </div>
                 <Input
                   className="mt-2 h-7 text-xs"
                   value={intentDesc}
                   onChange={(e) => setIntentDesc(e.target.value)}
-                  placeholder="如：每轮结束显示花了多少钱"
+                  placeholder={t("plugins.composeIntentPlaceholder", "如：每轮结束显示花了多少钱")}
                 />
                 {(() => {
                   const rec = recommendIntent(intentDesc);
@@ -257,7 +296,9 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                         <span className="font-medium text-foreground">{intentLabel(rec.intent)}</span>
                         <span className="ml-1.5 text-muted-foreground">{rec.reason}</span>
                         {!isComposed && (
-                          <span className="ml-1.5 text-amber-600">（该形态请从创建入口选择对应卡片）</span>
+                          <span className="ml-1.5 text-(--state-warn-ink)">
+                            {t("plugins.composePickFromEntryNote", "（该形态请从创建入口选择对应卡片）")}
+                          </span>
                         )}
                       </div>
                       {isComposed && (
@@ -266,7 +307,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                           onClick={() => applyPreset(rec.intent)}
                           className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground hover:bg-primary/90"
                         >
-                          按此创建
+                          {t("plugins.composeCreateWithThis", "按此创建")}
                         </button>
                       )}
                     </div>
@@ -280,44 +321,51 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
             <div className="flex items-center gap-2 text-2xs text-muted-foreground">
               <Button type="button" variant="outline" size="sm" className="text-foreground" onClick={() => setStep("intent")}>
                 <ArrowLeft />
-                返回重选
+                {t("plugins.composeBackToIntent", "返回重选")}
               </Button>
-              {chosenIntent && <span>功能定位：<span className="text-foreground">{intentLabel(chosenIntent)}</span>（下方为推荐组合，可微调）</span>}
+              {chosenIntent && (
+                <span>{t("plugins.composeChosenIntent", "功能定位：{{intent}}（下方为推荐组合，可微调）", { intent: intentLabel(chosenIntent) })}</span>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <span className={label}>名称 *</span>
-              <Input className="h-7 text-xs" value={name} onChange={(e) => setName(e.target.value)} placeholder="如：数学公式渲染" />
+              <span className={label}>{t("plugins.composeNameLabel", "名称 *")}</span>
+              <Input className="h-7 text-xs" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("plugins.composeNamePlaceholder", "如：数学公式渲染")} />
             </div>
             <div>
-              <span className={label}>说明</span>
-              <Input className="h-7 text-xs" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="一句话用途" />
+              <span className={label}>{t("plugins.composeDescLabel", "说明")}</span>
+              <Input className="h-7 text-xs" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("plugins.composeDescPlaceholder", "一句话用途")} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <span className={label}>内容源</span>
+              <span className={label}>{t("plugins.composeSourceLabel", "内容源")}</span>
               <select className={input} value={sourceType} onChange={(e) => setSourceType(e.target.value as SourceType)}>
                 {SOURCE_TYPES.map((st) => (
-                  <option key={st.value} value={st.value}>{st.label}</option>
+                  <option key={st.value} value={st.value}>{tr(st.key, st.fallback)}</option>
                 ))}
               </select>
-              <div className="mt-0.5 text-2xs text-muted-foreground/70">{SOURCE_TYPES.find((st) => st.value === sourceType)?.hint}</div>
+              <div className="mt-0.5 text-2xs text-muted-foreground/70">
+                {(() => {
+                  const cur = SOURCE_TYPES.find((st) => st.value === sourceType);
+                  return cur ? tr(cur.hintKey, cur.hintFallback) : null;
+                })()}
+              </div>
             </div>
             {sourceType === "code-block" ? (
               <div>
-                <span className={label}>语言标记（逗号分隔）*</span>
+                <span className={label}>{t("plugins.composeLangsLabel", "语言标记（逗号分隔）*")}</span>
                 <Input className="h-7 text-xs" value={languages} onChange={(e) => setLanguages(e.target.value)} placeholder="katex, tex" />
               </div>
             ) : sourceType === "block-type" ? (
               <div>
-                <span className={label}>块类型（逗号分隔）</span>
+                <span className={label}>{t("plugins.composeBlockTypesLabel", "块类型（逗号分隔）")}</span>
                 <Input className="h-7 text-xs" value={blockTypes} onChange={(e) => setBlockTypes(e.target.value)} placeholder="phase_divider" />
               </div>
             ) : sourceType === "signal" ? (
               <div>
-                <span className={label}>信号（逗号分隔）</span>
+                <span className={label}>{t("plugins.composeSignalsLabel", "信号（逗号分隔）")}</span>
                 <Input className="h-7 text-xs" value={signals} onChange={(e) => setSignals(e.target.value)} />
               </div>
             ) : null}
@@ -325,7 +373,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
           {sourceType !== "signal" ? (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <span className={label}>渲染组件（注册表）</span>
+                <span className={label}>{t("plugins.composeRendererLabel", "渲染组件（注册表）")}</span>
                 <select className={input} value={component} onChange={(e) => { setComponent(e.target.value); setExportFormats([]); }}>
                   {renderers.filter((r) => r.key !== "render.none").map((r) => (
                     <option key={r.key} value={r.key}>{r.key}{r.description ? ` — ${r.description}` : ""}</option>
@@ -334,10 +382,10 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
               </div>
               {sourceType === "turns" ? (
                 <div>
-                  <span className={label}>挂载形态</span>
+                  <span className={label}>{t("plugins.composeMountLabel", "挂载形态")}</span>
                   <select className={input} value={turnsMount} onChange={(e) => setTurnsMount(e.target.value as "dock-panel" | "rail-widget")}>
-                    <option value="dock-panel">停靠面板（大纲）</option>
-                    <option value="rail-widget">贴边挂件（导航条）</option>
+                    <option value="dock-panel">{t("plugins.composeMountDock", "停靠面板（大纲）")}</option>
+                    <option value="rail-widget">{t("plugins.composeMountRail", "贴边挂件（导航条）")}</option>
                   </select>
                 </div>
               ) : null}
@@ -345,7 +393,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
           ) : null}
           {exportFormatsAvailable.length > 0 ? (
             <div>
-              <span className={label}>导出动作（组件能力）</span>
+              <span className={label}>{t("plugins.composeExportsLabel", "导出动作（组件能力）")}</span>
               <div className="flex gap-2">
                 {exportFormatsAvailable.map((format) => (
                   <label key={format} className="flex items-center gap-1 text-xs">
@@ -356,7 +404,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
                         setExportFormats((prev) => (e.target.checked ? [...prev, format] : prev.filter((f) => f !== format)))
                       }
                     />
-                    导出 {format.toUpperCase()}
+                    {t("plugins.composeExportAction", "导出 {{format}}", { format: format.toUpperCase() })}
                   </label>
                 ))}
               </div>
@@ -364,24 +412,24 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
           ) : null}
           <div>
             <div className="flex items-center justify-between">
-              <span className={label}>配置项（可选）</span>
+              <span className={label}>{t("plugins.composeConfigFieldsLabel", "配置项（可选）")}</span>
               <Button variant="outline" size="sm" className="h-6 px-1.5 text-2xs" onClick={() => setConfigFields((p) => [...p, { key: "", label: "", type: "switch", def: "" }])}>
-                <Plus className="h-3 w-3" /> 添加
+                <Plus className="h-3 w-3" /> {t("plugins.composeAddField", "添加")}
               </Button>
             </div>
             {configFields.map((field, i) => (
               <div key={i} className="mt-1 flex items-center gap-1.5">
-                <Input className="h-6 flex-1 text-2xs" placeholder="键（camelCase）" value={field.key}
+                <Input className="h-6 flex-1 text-2xs" placeholder={t("plugins.composeFieldKeyPlaceholder", "键（camelCase）")} value={field.key}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, key: e.target.value } : f)))} />
-                <Input className="h-6 flex-1 text-2xs" placeholder="显示名" value={field.label}
+                <Input className="h-6 flex-1 text-2xs" placeholder={t("plugins.composeFieldLabelPlaceholder", "显示名")} value={field.label}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, label: e.target.value } : f)))} />
                 <select className="h-6 rounded-md border border-l2 bg-transparent px-1 text-2xs" value={field.type}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, type: e.target.value as FieldType } : f)))}>
-                  <option value="switch">开关</option>
-                  <option value="number">数字</option>
-                  <option value="text">文本</option>
+                  <option value="switch">{t("plugins.composeFieldSwitch", "开关")}</option>
+                  <option value="number">{t("plugins.composeFieldNumber", "数字")}</option>
+                  <option value="text">{t("plugins.composeFieldText", "文本")}</option>
                 </select>
-                <Input className="h-6 w-20 text-2xs" placeholder="默认" value={field.def}
+                <Input className="h-6 w-20 text-2xs" placeholder={t("plugins.composeFieldDefaultPlaceholder", "默认")} value={field.def}
                   onChange={(e) => setConfigFields((p) => p.map((f, j) => (j === i ? { ...f, def: e.target.value } : f)))} />
                 <Button variant="ghost" size="icon" className="h-6 w-6" title={t("common.delete")} aria-label={t("common.delete")} onClick={() => setConfigFields((p) => p.filter((_, j) => j !== i))}>
                   <Trash2 className="h-3 w-3" />
@@ -390,7 +438,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
             ))}
           </div>
           <div className="rounded-lg bg-muted/40 p-2.5">
-            <div className="mb-1 text-2xs font-medium text-muted-foreground">生成预览（plugin.toml）</div>
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">{t("plugins.composeTomlPreview", "生成预览（plugin.toml）")}</div>
             <pre className="max-h-36 overflow-auto font-mono text-2xs leading-relaxed text-foreground/80">{buildToml()}</pre>
           </div>
             </>
@@ -400,7 +448,7 @@ const id = useMemo(() => `session.${slugify(name, "custom")}`, [name]);
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("common.cancel", "取消")}</Button>
           <Button size="sm" onClick={() => void save()} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            <span className="ml-1">创建插件</span>
+            <span className="ml-1">{t("plugins.composeSubmitButton", "创建插件")}</span>
           </Button>
         </div>
     </UniModal>

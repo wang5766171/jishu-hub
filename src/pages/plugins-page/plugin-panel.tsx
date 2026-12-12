@@ -5,6 +5,7 @@
  * 弹窗渲染要用到的翻译函数和这份状态显式传进去。
  */
 import { useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { invokeCommand } from "@/hooks/use-invoke";
@@ -12,6 +13,7 @@ import type { PluginDescriptor } from "./model";
 
 /** 声明式面板的状态：弹窗开着的是哪件、每条的输出、正在执行哪一条，和执行函数。 */
 export function usePluginPanel() {
+  const { t } = useTranslation();
   // v0.9.0 需求8：声明式面板 Dialog 状态。
   const [panelTarget, setPanelTarget] = useState<PluginDescriptor | null>(null);
   const [panelOutputs, setPanelOutputs] = useState<Record<number, string>>({});
@@ -26,14 +28,14 @@ export function usePluginPanel() {
       );
       setPanelOutputs((prev) => ({
         ...prev,
-        [index]: `${r.output.trim() || "(无输出)"}${r.ok ? "" : "\n[退出码非零]"}`,
+        [index]: `${r.output.trim() || t("plugins.panelNoOutput", "(无输出)")}${r.ok ? "" : `\n${t("plugins.panelNonZeroExit", "[退出码非零]")}`}`,
       }));
     } catch (err) {
-      setPanelOutputs((prev) => ({ ...prev, [index]: `执行失败：${err}` }));
+      setPanelOutputs((prev) => ({ ...prev, [index]: t("plugins.panelRunFailed", "执行失败：{{err}}", { err: String(err) }) }));
     } finally {
       setPanelRunning(null);
     }
-  }, []);
+  }, [t]);
   return { panelTarget, setPanelTarget, panelOutputs, setPanelOutputs, panelRunning, runPanelItem };
 }
 

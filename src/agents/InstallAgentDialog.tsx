@@ -126,54 +126,18 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
           ) : (
             <>
               <div className="space-y-4">
-                {agent.id === "jishu-self" ? (
+                {/* npm 全局安装方式：声明了 install_hint 才画 */}
+                {agent.install_hint ? (
                   <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-500">
-                          <Package className="h-4 w-4" />
-                        </div>
-                        <span className="font-medium">通过本地 Node 环境运行安装</span>
-                      </div>
-                      {nodeInstalled === false && (
-                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <AlertTriangle className="h-3 w-3" /> 需要 Node.js
-                        </span>
-                      )}
-                      {nodeTooOld && (
-                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <AlertTriangle className="h-3 w-3" /> Node 版本过低
-                        </span>
-                      )}
-                    </div>
-                    {nodeTooOld && (
-                      <p className="text-xs text-amber-700 dark:text-amber-300 -mt-1">
-                        当前 v{nodeVersion}，Jishu Agent 需要 Node.js ≥ v{MIN_NODE_VERSION}，请升级 Node.js 后重试。
-                      </p>
-                    )}
-                    <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
-                      npm install && npm run build
-                    </code>
-                    <Button 
-                      className="w-full"
-                      variant={nodeOk ? "default" : "outline"}
-                      disabled={!!installing || !nodeOk}
-                      onClick={() => handleInstall("native")}
-                    >
-                      {installing === "native" ? <Loader2 className="h-4 w-4 animate-spin" /> : "一键安装"}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-md bg-red-500/10 text-red-500">
+                        <div className="p-1.5 rounded-md bg-fill text-(--state-err-ink)">
                           <Package className="h-4 w-4" />
                         </div>
                         <span className="font-medium">通过 NPM 安装</span>
                       </div>
                       {nodeInstalled === false && (
-                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <span className="text-2xs bg-fill text-(--state-warn-ink) px-2 py-0.5 rounded-full flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" /> 需要 Node.js
                         </span>
                       )}
@@ -181,7 +145,7 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                     <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
                       {agent.install_hint}
                     </code>
-                    <Button 
+                    <Button
                       className="w-full"
                       variant={nodeInstalled ? "default" : "outline"}
                       disabled={!!installing || nodeInstalled === false}
@@ -190,20 +154,59 @@ export function InstallAgentDialog({ agent, open, onOpenChange, onInstalled }: I
                       {installing === "npm" ? <Loader2 className="h-4 w-4 animate-spin" /> : "立即安装"}
                     </Button>
                   </div>
+                ) : (
+                  agent.native_install_command && (
+                    <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1.5 rounded-md bg-fill text-primary-ink">
+                            <Package className="h-4 w-4" />
+                          </div>
+                          <span className="font-medium">通过本地 Node 环境运行安装</span>
+                        </div>
+                        {nodeInstalled === false && (
+                          <span className="text-2xs bg-fill text-(--state-warn-ink) px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" /> 需要 Node.js
+                          </span>
+                        )}
+                        {nodeTooOld && (
+                          <span className="text-2xs bg-fill text-(--state-warn-ink) px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" /> Node 版本过低
+                          </span>
+                        )}
+                      </div>
+                      {nodeTooOld && (
+                        <p className="text-xs text-(--state-warn-ink) -mt-1">
+                          当前 v{nodeVersion}，Jishu Agent 需要 Node.js ≥ v{MIN_NODE_VERSION}，请升级 Node.js 后重试。
+                        </p>
+                      )}
+                      <code className="block text-2xs font-mono p-2 bg-muted rounded border text-muted-foreground break-all">
+                        npm install && npm run build
+                      </code>
+                      <Button
+                        className="w-full"
+                        variant={nodeOk ? "default" : "outline"}
+                        disabled={!!installing || !nodeOk}
+                        onClick={() => handleInstall("native")}
+                      >
+                        {installing === "native" ? <Loader2 className="h-4 w-4 animate-spin" /> : "一键安装"}
+                      </Button>
+                    </div>
+                  )
                 )}
 
-                {/* Native Method */}
-                {agent.native_install_command && agent.id !== "jishu-self" && (
+                {/* 原生包管理器方式：与 npm 方式并存时才画（jishu 无 install_hint，自然不出） */}
+                {agent.install_hint && agent.native_install_command && (
                   <div className="p-4 rounded-xl border border-border bg-card/50 hover:bg-hover transition-colors space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-500">
+                        <div className="p-1.5 rounded-md bg-fill text-primary-ink">
                           <Terminal className="h-4 w-4" />
                         </div>
                         <span className="font-medium">通过 {nativePkgName} 安装</span>
                       </div>
                       {nativePkgExists === false && (
-                        <span className="text-2xs bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <span className="text-2xs bg-fill text-(--state-warn-ink) px-2 py-0.5 rounded-full flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" /> 需要 {nativePkgName}
                         </span>
                       )}

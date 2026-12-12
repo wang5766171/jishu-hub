@@ -10,6 +10,7 @@
 // = medium/high/xhigh/max；thinkingLevelMap 声明仅写与默认（off..high）
 // 的差集：声明支持 xhigh/max，声明不支持 off/minimal/low）。
 
+import i18n from "@/i18n";
 import { thinkingLevelMapFromSupported, type PiModelEntry } from "@/components/config/model-types";
 
 export interface ModelParamTemplate {
@@ -29,13 +30,16 @@ const LAST_4_LEVELS = ["medium", "high", "xhigh", "max"];
 
 function template(
   id: string,
-  displayName: string,
+  /** 显示名「键 + 中文默认」；get displayName 取值时解析——界面语言切换后跟着走。 */
+  name: { key: string; fallback: string },
   contextWindow: number,
   inputImage: boolean,
 ): ModelParamTemplate {
   return {
     id,
-    displayName,
+    get displayName() {
+      return i18n.t(name.key, name.fallback);
+    },
     contextWindow,
     maxTokens: Math.round(contextWindow / 8),
     reasoning: true,
@@ -47,10 +51,10 @@ function template(
 
 /** 全渠道通用模板（用户指定 8 个）。 */
 export const MODEL_PARAM_TEMPLATES: ModelParamTemplate[] = [
-  template("tmpl-1m-vision", "1M 上下文 · 推理 · 图像输入", 1_000_000, true),
-  template("tmpl-1m-text", "1M 上下文 · 推理 · 纯文本", 1_000_000, false),
-  template("tmpl-256k-vision", "256k 上下文 · 推理 · 图像输入", 256_000, true),
-  template("tmpl-256k-text", "256k 上下文 · 推理 · 纯文本", 256_000, false),
+  template("tmpl-1m-vision", { key: "config.modelTemplate.name1mVision", fallback: "1M 上下文 · 推理 · 图像输入" }, 1_000_000, true),
+  template("tmpl-1m-text", { key: "config.modelTemplate.name1mText", fallback: "1M 上下文 · 推理 · 纯文本" }, 1_000_000, false),
+  template("tmpl-256k-vision", { key: "config.modelTemplate.name256kVision", fallback: "256k 上下文 · 推理 · 图像输入" }, 256_000, true),
+  template("tmpl-256k-text", { key: "config.modelTemplate.name256kText", fallback: "256k 上下文 · 推理 · 纯文本" }, 256_000, false),
 ];
 
 /** 模板 → 完整模型条目（id 由用户填，模板只带参数）。 */

@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Check, Loader2, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
 import {
   CODEX_PROXY_PRESETS,
-  codexCustomModelsFor,
+  useCodexCustomModels,
   rememberCodexCustomModel,
   removeCodexCustomModel,
 } from "@/agents/config/presets/codex-presets";
@@ -350,8 +350,9 @@ export function CodexProvidersBlock({
 
 /** 渠道模型列表（v0.7.6 需求3 迭代六：对齐 jishu 交互——右栏下方展示
  *  渠道模型，支持添加自定义模型与设为当前）。预置模型不可删；自定义
- *  模型存 localStorage 按渠道记忆（codex config.toml 无模型列表原生键，
- *  不发明私有键污染配置）。 */
+ *  模型经 codex-presets 的仓库落 Hub SQLite（channel_custom_models，
+ *  agentId=codex 按渠道隔离；codex config.toml 无模型列表原生键，不发明
+ *  私有键污染配置）。 */
 function CodexChannelModels({
   providerId,
   presetModels,
@@ -371,11 +372,10 @@ function CodexChannelModels({
   disableCustomAdd?: boolean;
 }) {
   const { t } = useTranslation();
-  // localStorage 非响应式：tick 强制添加/删除后重读（也顺带同步模型卡
-  // 下拉自由输入写入的记忆）。
-  const [tick, setTick] = useState(0);
+  // 自定义清单走后端仓库（订阅响应式）：添加/删除即时生效，模型卡下拉
+  // 自由输入写入的记忆也经同一仓库推送过来，无需手动重读。
   const [input, setInput] = useState("");
-  const custom = codexCustomModelsFor(providerId);
+  const custom = useCodexCustomModels(providerId);
   const all = [...presetModels, ...custom.filter((m) => !presetModels.includes(m))];
 
   const add = () => {
@@ -383,10 +383,8 @@ function CodexChannelModels({
     if (!id || all.includes(id)) return;
     rememberCodexCustomModel(providerId, id);
     setInput("");
-    setTick((v) => v + 1);
     onSelectModel(id);
   };
-  void tick;
 
   return (
     <div className="space-y-1.5 rounded-md border border-l1 bg-muted/20 p-4">
@@ -425,11 +423,8 @@ function CodexChannelModels({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-1.5 text-red-400 hover:text-red-300"
-                    onClick={() => {
-                      removeCodexCustomModel(providerId, mid);
-                      setTick((v) => v + 1);
-                    }}
+                    className="h-6 px-1.5 text-(--state-err-ink)"
+                    onClick={() => removeCodexCustomModel(providerId, mid)}
                     title={t("common.delete")}
                   >
                     <Trash2 className="h-3 w-3" />

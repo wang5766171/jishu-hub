@@ -24,13 +24,13 @@ const srcRoot = join(__dirname);
 
 /**
  * 确实不用翻译的：键是相对 `src/` 的路径，值是登记的字面量（须原样出现）。
- * 只有一处：管理页左栏的语言切换钮——它的提示故意显示成「要切换过去的那种语言」
- * （中文界面里写 Switch to English，英文界面里写「切换到中文」），翻了反而让人看不懂。
- * 自动化探针也靠这两个 title 找它，别动。
+ * 管理页左栏的语言切换钮曾经在这里登记（它的提示故意显示成「要切换过去的
+ * 那种语言」：中文界面里写 Switch to English，英文界面里写「切换到中文」，
+ * 翻了反而让人看不懂）；现在那两个 title 已走 i18n（manage.switchLangTitle /
+ * manage.switchLangTitle2，zh/en 两份文案库里的值刻意保持一样），渲染出来的
+ * title 不变——e2e 探针按 title 找语言切换钮仍然找得到。目前无登记。
  */
-const ALLOW: Record<string, string[]> = {
-  "pages/manage-page.tsx": ["Switch to English", "切换到中文"],
-};
+const ALLOW: Record<string, string[]> = {};
 
 const LABEL_ATTRS = new Set(["title", "aria-label"]);
 

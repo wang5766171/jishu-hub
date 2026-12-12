@@ -381,7 +381,7 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
         id: sid,
         path: currentProject?.path || "",
         messages: [],
-        display_name: t("sessions.newChat") || "新对话",
+        display_name: t("sessions.newChat"),
         started_at: new Date().toISOString(),
         last_active: new Date().toISOString(),
       };

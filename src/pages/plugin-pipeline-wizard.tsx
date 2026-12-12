@@ -62,7 +62,7 @@ export function PluginPipelineWizard({
     const lines: string[] = [];
     lines.push("[plugin]");
     lines.push(`id = ${tomlStr(id)}`);
-    lines.push(`name = ${tomlStr(name.trim() || "流水线")}`);
+    lines.push(`name = ${tomlStr(name.trim() || t("plugins.pipelineDefaultName", "流水线"))}`);
     if (description.trim()) lines.push(`description = ${tomlStr(description.trim())}`);
     lines.push('kind = "session-composed"');
     // v0.9.7 需求3 十六轮：形态显式落值——pipeline 为编排声明非 UI 形态
@@ -71,7 +71,7 @@ export function PluginPipelineWizard({
     for (const stage of stages) {
       lines.push("");
       lines.push("[[pipeline.stages]]");
-      lines.push(`name = ${tomlStr(stage.name.trim() || (stage.template !== "custom" ? STAGE_TEMPLATES[stage.template].name : "阶段"))}`);
+      lines.push(`name = ${tomlStr(stage.name.trim() || (stage.template !== "custom" ? STAGE_TEMPLATES[stage.template].name : t("plugins.pipelineDefaultStage", "阶段")))}`);
       if (stage.template !== "custom") {
         lines.push(`template = ${tomlStr(stage.template)}`);
       }

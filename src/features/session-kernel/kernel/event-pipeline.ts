@@ -96,6 +96,8 @@ export interface AgentEventPipelineDeps {
   setSelectedSession: Dispatch<SetStateAction<string | null>>;
   setSessionMessages: Dispatch<SetStateAction<Message[]>>;
   // —— 壳层回调（useCallback 稳定引用）——
+  /** 该智能体是否声明了会话标题生成（能力位，不按身份）。 */
+  canGenerateSessionTitle: (agentId: string) => boolean;
   refreshSessionUsage: (sessionId: string) => void;
   t: TFunction;
 }
@@ -235,7 +237,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           message: merged,
         });
       } catch (err) {
-        console.error("Auto-send of staged guides failed:", err);
+        devLog("pipeline", "Auto-send of staged guides failed:", err);
         streamStore.drop(finalKey);
         // v0.9.8 评审修复轮 R2：只放回发失败的这一条。其余的在领取时已经
         // 放回待发送区了——此前连它们一起再放一遍，同一条出现两份、各发一次。
@@ -600,7 +602,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
             // 新会话的第一条就是扩展命令：列表里还没有这一项，重读把它加进来。
             deps.newSessionStreamIdsRef.current.delete(cid);
             deps.newSessionStreamIdsRef.current.delete(handledKey);
-            deps.refetchSessionsRef.current?.(true).catch(console.error);
+            deps.refetchSessionsRef.current?.(true).catch((e) => devLog("session", "refetch sessions failed:", e));
           }
           // 用量照常刷新：扩展命令若在引擎内部用了模型，圆环不该落后一拍（二轮评审 R3 P2-4）
           void deps.refreshSessionUsage(handledKey);
@@ -615,8 +617,9 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           const extensionCommandStream = streamStore.getState(cid)?.extensionCommand === true;
           // v0.9.4 需求6 v2：回合完成后触发 AI 标题生成（一次/会话；后端幂等
           // ——已有 session_info 即跳过，用户重命名不覆盖；失败静默回落规则
-          // 截断标题）。仅 jishu-self（pi 原生 JSONL 通道）。
-          if (chunk.agent_id === "jishu-self" && !extensionCommandStream) {
+          // 截断标题）。仅声明 SESSION_TITLE_GENERATION 能力位的通道（不按
+          // 身份——今天只有 jishu-self 的 pi 原生 JSONL 通道声明这一位）。
+          if (deps.canGenerateSessionTitle(chunk.agent_id) && !extensionCommandStream) {
             const titledKey = streamStore.getState(cid)?.resolvedId ?? cid;
             if (!titledOnce.has(titledKey)) {
               titledOnce.add(titledKey);
@@ -624,7 +627,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                 .then((title) => {
                   if (title) emitSessionSignal({ type: "session-titled", sessionId: titledKey, title });
                 })
-                .catch((e) => console.warn('[session-title] generate failed:', e));
+                .catch((e) => devLog("session", '[session-title] generate failed:', e));
             }
           }
           // v0.9.2 需求1 M4：后台会话回合完成信号（正在查看的会话不打扰）。
@@ -836,7 +839,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
             void invokeCommand("steer_chat", {
               sessionId: finalKey,
               message: next.text,
-            }).catch((e) => console.warn("[steer] next-guide delivery failed:", e));
+            }).catch((e) => devLog("pipeline", "[steer] next-guide delivery failed:", e));
           }
           // ── Build interactionInsertions with REAL indices ───────────────────
           // The snapshot `item.index` (content.length at interaction_request time)
@@ -1076,7 +1079,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                 origin: ins.origin ?? null,
               })),
             }).catch((err: unknown) => {
-              console.warn("Failed to persist interaction blocks:", err);
+              devLog("session", "Failed to persist interaction blocks:", err);
             });
           }
 
@@ -1102,7 +1105,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               text: state?.text ?? "",
               thinking: state?.thinking ?? "",
             }).catch((err: unknown) => {
-              console.warn("Failed to persist partial assistant after abort:", err);
+              devLog("session", "Failed to persist partial assistant after abort:", err);
             });
           }
 
@@ -1249,7 +1252,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                   message: guideItem.text,
                 });
               } catch (err) {
-                console.error("Failed to send queued guide:", err);
+                devLog("pipeline", "Failed to send queued guide:", err);
                 streamStore.drop(finalKey);
               }
             })();
@@ -1274,7 +1277,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                 finalKey,
                 getCachedSessionMessages(finalKey) ?? updated,
               ))
-              .catch(console.error);
+              .catch((e) => devLog("session", "refetch sessions after turn failed:", e));
           }
 
         }

@@ -36,7 +36,7 @@ import {
 } from "./slash-command";
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatInteractionReply } from "@/lib/conversation-interaction";
-import { getInputHistory, pushInputHistory } from "@/lib/input-history";
+import { pushInputHistory, useInputHistory } from "@/lib/input-history";
 import { devLog } from "@/lib/dev-log";
 import { fuzzyRank } from "@/lib/fuzzy-match";
 import { useProjectFiles } from "@/lib/project-files";
@@ -386,18 +386,29 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   const [historyPos, setHistoryPos] = useState<number | null>(null);
   const draftBeforeHistoryRef = useRef("");
   const historyListRef = useRef<string[]>([]);
-  historyListRef.current = getInputHistory(historyScope);
+  historyListRef.current = useInputHistory(historyScope);
 
   // 切换会话时恢复该会话的草稿（此前行为是残留上一会话的文本，改为按会话恢复）。
   // 初始挂载也走此路径；initialDraft 仅在 sessionId 变化时读取，避免父组件
   // 每次 render 的新字符串导致输入被意外重置。
   const initialDraftRef = useRef(initialDraft);
   initialDraftRef.current = initialDraft;
+  // 草稿改成了后端读取（异步）：切会话时缓存里还没有就读到以后再填。用户在
+  // 草稿到达前已经开始打字的话，旧草稿不能盖掉他打的字。
+  const typedSinceSessionSwitchRef = useRef(false);
   useEffect(() => {
     setHistoryPos(null);
+    typedSinceSessionSwitchRef.current = false;
     setMessage(initialDraftRef.current ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
+  // 草稿异步到达（或同会话重新读到）时补填——用户没动过输入框才填。
+  useEffect(() => {
+    if (!typedSinceSessionSwitchRef.current) {
+      setMessage(initialDraftRef.current ?? "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDraft]);
 
   // ── 输入建议（A2 斜杠命令 + A1 @ 文件引用）───────────────────────────────
   // slashFilter：行首 "/" 且未出现空白时激活命令面板；
@@ -1134,7 +1145,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             id: `paste-${Date.now()}-${i}`,
             data: base64,
             filename: file.name || (isImage ? `pasted-image-${idx}.png` : `pasted-file-${idx}`),
-            label: isImage ? t("projects.imageLabel", { index: idx }) : (file.name || `文件${idx}`).replace(/\.\w+$/, ""),
+            label: isImage ? t("projects.imageLabel", { index: idx }) : (file.name || t("projects.defaultFileLabel", "文件{{index}}", { index: idx })).replace(/\.\w+$/, ""),
             isImage,
           });
           setFiles((prev) => [...prev, ...newFiles.splice(0)]);
@@ -1440,7 +1451,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           setMessage("");
           onDraftChange?.("");
         } catch (err) {
-          console.error("Failed to send extension command:", err);
+          devLog("session", "Failed to send extension command:", err);
         }
         return;
       }
@@ -1448,7 +1459,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       try {
         await sendPreparedMessage(text, true, nextPendingId(), [], { extensionCommand: true });
       } catch (err) {
-        console.error("Failed to send extension command:", err);
+        devLog("session", "Failed to send extension command:", err);
         setSending(false);
       }
       return;
@@ -1482,7 +1493,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             );
           }
         })
-        .catch((err) => console.warn("Failed to save staged files:", err));
+        .catch((err) => devLog("session", "Failed to save staged files:", err));
       setMessage("");
       onDraftChange?.("");
       setFiles([]);
@@ -1531,7 +1542,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
 
       await sendPreparedMessage(fullMessage, true, pendingId, composed.toolIds, { plainText, redirectToken: redirectToken ?? undefined });
     } catch (err) {
-      console.error("Failed to send message:", err);
+      devLog("session", "Failed to send message:", err);
       setSending(false);
       // 这次发送没有成立（附件没存上，或发送调用被当场拒绝）：交给页面提示用户原因。
       // 原文还在输入框里。此前只进控制台——界面上的乐观流没人收，停在「正在赶来」。
@@ -1603,7 +1614,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       }
       setCurrentStagedMessages((prev) => prev.filter((m) => m.id !== id));
     } catch (err) {
-      console.error("Failed to guide staged message:", err);
+      devLog("session", "Failed to guide staged message:", err);
       // Delivery failed — un-claim so the message stays in staging and can be
       // retried (by manual click or a later Route 2 turn_complete).
       claimedIds.delete(id);
@@ -1626,7 +1637,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         await sendPreparedMessage(reply, false);
       }
     } catch (err) {
-      console.error("Failed to submit interaction:", err);
+      devLog("approval", "Failed to submit interaction:", err);
       throw err;
     } finally {
       setInteractionSubmitting(false);
@@ -1941,7 +1952,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             >
               <div className="flex items-center gap-1.5">
                 <span className="font-medium text-foreground">{suggestPopover.title}</span>
-                <span className="font-mono text-2xs text-amber-500">{"★".repeat(Math.max(1, Math.min(5, suggestPopover.stars)))}</span>
+                <span className="font-mono text-2xs text-(--state-warn-ink)">{"★".repeat(Math.max(1, Math.min(5, suggestPopover.stars)))}</span>
               </div>
               {suggestPopover.description && (
                 <p className="mt-1 line-clamp-3 text-2xs leading-snug text-muted-foreground">
@@ -2135,6 +2146,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                 }
                 const value = e.target.value;
                 const caret = e.target.selectionStart ?? value.length;
+                typedSinceSessionSwitchRef.current = true;
                 setMessage(value);
                 updateSuggestions(value, caret);
                 onDraftChange?.(value);

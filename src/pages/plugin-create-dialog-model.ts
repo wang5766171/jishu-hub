@@ -4,6 +4,8 @@
  * 契约测试：plugin-create-mcp.test.ts。
  * 历史：v0.8.1 需求6 表单 / v0.9.0 需求1 二期 MCP 双模式三传输 /
  * 需求19 类型优先 / 需求20 skill 条目——各函数头注释随迁保留。 */
+import i18n from "@/i18n";
+// 校验/抛错文案经 i18n.t 即时取词（React 之外一律 i18n.t；本模块仍无 React 组件依赖）。
 /** 插件类型（v0.9.0 需求19/20，用户心智分类）：
  * mcp/skill/cli/custom → wire kind="tool"（差异在 [mcp]/[skill]/[tool] 段及
  * 组合自由度——custom = 任意段自由组合）；agent → kind="agent"。 */
@@ -119,15 +121,15 @@ function unwrapServersObj(
   try {
     v = JSON.parse(text);
   } catch {
-    return { ok: false, error: "不是合法的 JSON" };
+    return { ok: false, error: i18n.t("plugins.createModel.invalidJson", "不是合法的 JSON") };
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) {
-    return { ok: false, error: "顶层必须是 JSON 对象" };
+    return { ok: false, error: i18n.t("plugins.createModel.topLevelObject", "顶层必须是 JSON 对象") };
   }
   let obj = v as Record<string, unknown>;
   if (obj.mcpServers !== undefined) {
     if (typeof obj.mcpServers !== "object" || obj.mcpServers === null || Array.isArray(obj.mcpServers)) {
-      return { ok: false, error: "mcpServers 必须是对象" };
+      return { ok: false, error: i18n.t("plugins.createModel.mcpServersObject", "mcpServers 必须是对象") };
     }
     obj = obj.mcpServers as Record<string, unknown>;
   }
@@ -151,8 +153,12 @@ function parseServerEntry(
   if (type !== "stdio" && type !== "http" && type !== "sse") {
     const reason =
       typeof cfg.type === "string" && cfg.type.trim()
-        ? `不支持的传输类型 "${cfg.type}"（支持 stdio / http / sse）`
-        : "缺 type 且无 command/url，无法推断传输类型";
+        ? i18n.t(
+            "plugins.createModel.unsupportedTransport",
+            `不支持的传输类型 "{{type}}"（支持 stdio / http / sse）`,
+            { type: cfg.type },
+          )
+        : i18n.t("plugins.createModel.missingTransport", "缺 type 且无 command/url，无法推断传输类型");
     return { ok: false, error: `server "${name}"：${reason}` };
   }
   const stringMap = (src: unknown): Record<string, string> | undefined => {
@@ -165,7 +171,12 @@ function parseServerEntry(
   };
   if (type === "stdio") {
     const command = typeof cfg.command === "string" ? cfg.command : "";
-    if (!command.trim()) return { ok: false, error: `server "${name}"：stdio 类型需要填写 command` };
+    if (!command.trim()) {
+      return {
+        ok: false,
+        error: i18n.t("plugins.createModel.stdioNeedsCommand", `server "{{name}}"：stdio 类型需要填写 command`, { name }),
+      };
+    }
     return {
       ok: true,
       server: {
@@ -179,9 +190,17 @@ function parseServerEntry(
     };
   }
   const url = typeof cfg.url === "string" ? cfg.url.trim() : "";
-  if (!url) return { ok: false, error: `server "${name}"：${type} 类型需要填写 url` };
+  if (!url) {
+    return {
+      ok: false,
+      error: i18n.t("plugins.createModel.transportNeedsUrl", `server "{{name}}"：{{type}} 类型需要填写 url`, { name, type }),
+    };
+  }
   if (!/^https?:\/\//.test(url)) {
-    return { ok: false, error: `server "${name}"：url 必须以 http:// 或 https:// 开头` };
+    return {
+      ok: false,
+      error: i18n.t("plugins.createModel.urlScheme", `server "{{name}}"：url 必须以 http:// 或 https:// 开头`, { name }),
+    };
   }
   return { ok: true, server: { type, url, headers: stringMap(cfg.headers) } };
 }
@@ -194,14 +213,21 @@ export function parseMcpServerJson(
   if (!unwrapped.ok) return unwrapped;
   const entries = Object.entries(unwrapped.obj);
   if (entries.length === 0) {
-    return { ok: false, error: "未包含任何 MCP server" };
+    return { ok: false, error: i18n.t("plugins.createModel.noServers", "未包含任何 MCP server") };
   }
   if (entries.length > 1) {
-    return { ok: false, error: `包含 ${entries.length} 个 server——单个插件仅支持声明一个，批量请用「JSON 批量导入」` };
+    return {
+      ok: false,
+      error: i18n.t(
+        "plugins.createModel.multiServers",
+        `包含 {{n}} 个 server——单个插件仅支持声明一个，批量请用「JSON 批量导入」`,
+        { n: entries.length },
+      ),
+    };
   }
   const [name, rawCfg] = entries[0];
   if (typeof rawCfg !== "object" || rawCfg === null || Array.isArray(rawCfg)) {
-    return { ok: false, error: `server "${name}" 的配置必须是对象` };
+    return { ok: false, error: i18n.t("plugins.createModel.serverEntryObject", `server "{{name}}" 的配置必须是对象`, { name }) };
   }
   const parsed = parseServerEntry(name, rawCfg as Record<string, unknown>);
   return parsed.ok ? { ok: true, name, server: parsed.server } : parsed;
@@ -218,12 +244,12 @@ export function parseMcpServersBatch(
   if (!unwrapped.ok) return unwrapped;
   const entries = Object.entries(unwrapped.obj);
   if (entries.length === 0) {
-    return { ok: false, error: "未包含任何 MCP server" };
+    return { ok: false, error: i18n.t("plugins.createModel.noServers", "未包含任何 MCP server") };
   }
   const servers: Array<{ name: string; server: McpServerEntry }> = [];
   for (const [name, rawCfg] of entries) {
     if (typeof rawCfg !== "object" || rawCfg === null || Array.isArray(rawCfg)) {
-      return { ok: false, error: `server "${name}" 的配置必须是对象` };
+      return { ok: false, error: i18n.t("plugins.createModel.serverEntryObject", `server "{{name}}" 的配置必须是对象`, { name }) };
     }
     const parsed = parseServerEntry(name, rawCfg as Record<string, unknown>);
     if (!parsed.ok) return parsed;
@@ -240,15 +266,15 @@ export function parseMcpHeaders(text: string): Record<string, string> | undefine
   try {
     v = JSON.parse(trimmed);
   } catch {
-    throw new Error("请求头必须是合法的 JSON 对象");
+    throw new Error(i18n.t("plugins.createModel.headersInvalidJson", "请求头必须是合法的 JSON 对象"));
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) {
-    throw new Error("请求头必须是合法的 JSON 对象");
+    throw new Error(i18n.t("plugins.createModel.headersInvalidJson", "请求头必须是合法的 JSON 对象"));
   }
   const out: Record<string, string> = {};
   for (const [k, val] of Object.entries(v)) {
     if (typeof val !== "string") {
-      throw new Error("请求头的值必须都是字符串");
+      throw new Error(i18n.t("plugins.createModel.headersValuesString", "请求头的值必须都是字符串"));
     }
     out[k] = val;
   }

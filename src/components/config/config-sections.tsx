@@ -29,13 +29,12 @@ import { ActiveModelCard, type ActiveModelOption } from "./active-model-card";
 import { AdvancedBlock } from "./config-page-shell";
 import { ChannelSidebar, type ChannelSidebarItem } from "./channel-sidebar";
 import { OfficialAuthCard } from "./official-auth-card";
-import { CLAUDE_MODEL_CATALOG } from "@/agents/config/presets/claude-models";
-import { OPENCODE_MODEL_CATALOG } from "@/agents/config/presets/opencode-models";
+import { modelCatalogOptionsFor } from "@/agents/config/presets/model-catalogs";
 import { OpencodeProvidersBlock } from "./opencode-providers";
 import { CodexProvidersBlock } from "./codex-providers";
 import {
   CODEX_PROXY_PRESETS,
-  codexCustomModelsFor,
+  useCodexCustomModels,
   rememberCodexCustomModel,
 } from "@/agents/config/presets/codex-presets";
 import { useCodexLiveModels } from "@/hooks/use-codex-live-models";
@@ -48,12 +47,6 @@ import {
   removeProxyEnv,
   type ClaudeProxyPreset,
 } from "@/agents/config/presets/claude-presets";
-
-/** 模型推荐目录注册表：adapter 经 surface.model_catalog 声明使用哪份。 */
-const MODEL_CATALOGS: Record<string, { value: string; labelKey: string }[]> = {
-  claude: CLAUDE_MODEL_CATALOG,
-  opencode: OPENCODE_MODEL_CATALOG,
-};
 
 /** 自定义供应商（opencode provider 段）的模型拍平为 provider/model 候选，
  *  置顶于静态目录之前——用户新加的模型立即可选（R12 迭代三）。 */
@@ -75,23 +68,12 @@ function customProviderModelOptions(
   });
 }
 
-/** 按声明目录取候选项（未声明 = 空目录，仅自由输入）。 */
-function modelCatalogOptionsFor(
-  surface: ConfigSurfaceFlags | undefined,
-  t: (key: string) => string,
-): ActiveModelOption[] {
-  const catalog = surface?.model_catalog ? MODEL_CATALOGS[surface.model_catalog] : undefined;
-  if (!catalog) return [];
-  return catalog.map((m) => ({ value: m.value, label: t(m.labelKey) }));
-}
-
-/** codex 渠道的预置模型（v0.7.6 需求2：直连 = OpenAI 官方预置，代理 =
- *  所选渠道预设 models，未知自定义渠道 = 空即纯自由输入），并追加该渠道
- *  记忆的自定义模型（localStorage，防后续上新模型重复手输）。 */
-function codexPresetModelsFor(providerId: string): string[] {
+/** codex 渠道的预置模型（v0.7.6 需求2：代理 = 所选渠道预设 models，未知
+ *  自定义渠道 = 空即纯自由输入），并追加该渠道记忆的自定义模型（后端
+ *  channel_custom_models 按渠道隔离，防后续上新模型重复手输）。 */
+function codexPresetModelsFor(providerId: string, customModels: string[]): string[] {
   const presetModels = CODEX_PROXY_PRESETS.find((p) => p.id === providerId)?.models ?? [];
-  const custom = codexCustomModelsFor(providerId);
-  return [...presetModels, ...custom.filter((m) => !presetModels.includes(m))];
+  return [...presetModels, ...customModels.filter((m) => !presetModels.includes(m))];
 }
 
 /** v0.9.2 需求12-6（用户裁决）：claude 模型链路 env 三键——高级设置
@@ -194,9 +176,15 @@ export function ConfigModelsZone({
     refresh: refreshCodexDirectModels,
     loading: codexDirectLoading,
   } = useCodexLiveModels(agentId, isCodexProviders && !codexProviderId);
+  // 自定义模型清单走后端仓库（订阅响应式，读到以后重画）。只在 codex 页
+  // 发读命令：非 codex 页传空渠道 id = 钩子不发命令、恒空列表。
+  const codexChannelCustom = useCodexCustomModels(codexProviderId ?? "");
+  const codexDirectCustom = useCodexCustomModels(
+    isCodexProviders && !codexProviderId ? "direct" : "",
+  );
   const codexDirectCatalog = [
     ...codexDirectModels,
-    ...codexCustomModelsFor("direct").filter((m) => !codexDirectModels.includes(m)),
+    ...codexDirectCustom.filter((m) => !codexDirectModels.includes(m)),
   ];
 
   // 候选项按接入态分流（v0.7.6 需求2）：
@@ -208,7 +196,7 @@ export function ConfigModelsZone({
   const catalogOptions: ActiveModelOption[] = (
     isCodexProviders
       ? (codexProviderId
-          ? codexPresetModelsFor(codexProviderId)
+          ? codexPresetModelsFor(codexProviderId, codexChannelCustom)
           : codexDirectCatalog
         ).map((m) => ({ value: m, label: m }))
       : supportsProxySetup && !isDirect
@@ -227,7 +215,7 @@ export function ConfigModelsZone({
 
   const handleModelSelect = (model: string) => {
     onChange({ model: model || null });
-    // codex：自由输入的模型不在渠道预置内时记入候选（localStorage 按渠道隔离，
+    // codex：自由输入的模型不在渠道候选内时记入候选（后端按渠道隔离，
     // 防后续上新模型重复手输）。
     if (
       isCodexProviders &&

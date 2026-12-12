@@ -7,6 +7,7 @@
  */
 import { UniModal, UniModalHeader } from "@/components/ui/uni-modal";
 import { useMemo, useState } from "react";
+import i18n from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { Loader2, BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,16 +40,23 @@ const MOUNTS: Array<{ value: HybridMount; labelKey: string }> = [
 ];
 
 function templateCode(id: string, sourceType: HybridSourceType): string {
+  // 模板里的界面文字走文案库键：生成代码在插件运行时经 api.t(key, fallback) 取词
+  //（插件 API 的 t 只有两参，{{n}}/{{cost}} 由生成代码里 replace 补上）；fallback
+  // 取生成那一刻的译文——文案库键两份语言都在，仅作键缺失时的兜底。
+  const turnsLine = JSON.stringify(i18n.t("plugins.hybridTplTurnsLine", "共 {{n}} 轮"));
+  const turnsCost = JSON.stringify(i18n.t("plugins.hybridTplTurnsCost", "本轮 ¥{{cost}}"));
+  const countLine = JSON.stringify(i18n.t("plugins.hybridTplCountLine", "共 {{n}} 条"));
   const body =
     sourceType === "turns"
       ? `    const turns = props.payload.turns ?? [];
     const last = turns[turns.length - 1];
     return api.h("div", { className: "p-2 text-sm" },
       api.h("span", { className: "text-muted-foreground" },
-        "共 " + turns.length + " 轮" + (last?.cost ? " · 本轮 ¥" + last.cost : "")));`
+        api.t("plugins.hybridTplTurnsLine", ${turnsLine}).replace("{{n}}", String(turns.length)) +
+        (last?.cost ? " · " + api.t("plugins.hybridTplTurnsCost", ${turnsCost}).replace("{{cost}}", String(last.cost)) : "")));`
       : `    const data = props.payload.data ?? [];
     return api.h("div", { className: "p-2 text-sm" },
-      api.h("div", { className: "font-medium" }, "共 " + data.length + " 条"),
+      api.h("div", { className: "font-medium" }, api.t("plugins.hybridTplCountLine", ${countLine}).replace("{{n}}", String(data.length))),
       data.slice(-3).map((m, i) =>
         api.h("div", { key: i, className: "text-xs text-muted-foreground" },
           String((m as { role?: string }).role ?? "") + ": " +
@@ -97,7 +105,7 @@ export function PluginHybridWizard({
     const lines = [
       "[plugin]",
       `id = "${id}"`,
-      `name = ${JSON.stringify(name.trim() || "混合插件")}`,
+      `name = ${JSON.stringify(name.trim() || t("plugins.hybridDefaultName", "混合插件"))}`,
       'kind = "session-composed"',
       // v0.9.7 需求3 十六轮裁决：形态 = 九类挂载位——挂载位即形态，直接落值
       //（修前不写 form 靠展示侧推导兜底，违背「向导与字段对应」裁决）。
@@ -117,8 +125,8 @@ export function PluginHybridWizard({
         ? [
             "",
             "[menu]",
-            `label = ${JSON.stringify(name.trim() || "菜单插件")}`,
-            'prompt = "占位（带页面挂载时点击直接开页，不发会话）"',
+            `label = ${JSON.stringify(name.trim() || t("plugins.hybridMenuLabel", "菜单插件"))}`,
+            `prompt = ${tomlStr(t("plugins.hybridMenuPrompt", "占位（带页面挂载时点击直接开页，不发会话）"))}`,
           ]
         : []),
     ];

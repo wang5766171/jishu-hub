@@ -5,8 +5,10 @@
  */
 import { useCallback, useState } from "react";
 import type { MutableRefObject } from "react";
+import i18n from "@/i18n";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { streamStore } from "@/hooks/use-stream-store";
+import { devLog } from "@/lib/dev-log";
 import {
   formatInteractionReply,
   formatInteractionResponseValue,
@@ -121,7 +123,7 @@ export function useChatApprovals(deps: {
         origin: interaction.request.origin,
         }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("提交超时（10 秒无响应），请重试")), 10_000)),
+          setTimeout(() => reject(new Error(i18n.t("sessions.interactionSubmitTimeout", "提交超时（10 秒无响应），请重试"))), 10_000)),
       ]);
     } catch (error) {
       streamStore.rollbackInteractionResponse(checkpoint);
@@ -176,7 +178,7 @@ export function useChatApprovals(deps: {
         message: replyText,
       });
     } catch (sendError) {
-      console.error("Failed to send interaction follow-up message:", sendError);
+      devLog("session", "Failed to send interaction follow-up message:", sendError);
       streamStore.end(interaction.sessionId);
       restorePending();
     }
@@ -203,7 +205,7 @@ export function useChatApprovals(deps: {
         ),
       );
     } catch (error) {
-      console.error("Failed to resolve ACP permission request:", error);
+      devLog("approval", "Failed to resolve ACP permission request:", error);
     } finally {
       setApprovalResolving(false);
     }

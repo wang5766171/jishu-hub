@@ -288,12 +288,13 @@ function ShortcutCapture({
   value?: string;
   onChange: (combo: string | undefined) => void;
 }) {
+  const { t } = useTranslation();
   const [armed, setArmed] = useState(false);
   return (
     <input
       readOnly
       value={value ?? ""}
-      placeholder={armed ? "按下组合键…" : "点击录入"}
+      placeholder={armed ? t("plugins.shortcutCapturePlaceholder", "按下组合键…") : t("plugins.shortcutCapturePlaceholder2", "点击录入")}
       onFocus={() => setArmed(true)}
       onBlur={() => setArmed(false)}
       onKeyDown={(e) => {
@@ -564,7 +565,7 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
         ) : null}
       </div>
       {editable && jsFile ? (
-        <p className="text-2xs text-amber-600">
+        <p className="text-2xs text-(--state-warn-ink)">
           {tr("plugins.sourceHybridNote", "含代码组件：保存后将回到「待确认安装」状态，需确认后生效（安全阀）。")}
         </p>
       ) : null}
@@ -910,10 +911,10 @@ export function PluginDetailModal({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-medium">{stage.name}</span>
                             {stage.template ? (
-                              <Badge variant="outline" className="px-1.5 py-0 text-2xs">核心能力复用</Badge>
+                              <Badge variant="outline" className="px-1.5 py-0 text-2xs">{t("plugins.pipelineStageReuse", "核心能力复用")}</Badge>
                             ) : null}
                             {stage.gate === "confirm" ? (
-                              <Badge variant="secondary" className="px-1.5 py-0 text-2xs">门禁确认</Badge>
+                              <Badge variant="secondary" className="px-1.5 py-0 text-2xs">{t("plugins.pipelineGateConfirm", "门禁确认")}</Badge>
                             ) : null}
                           </div>
                           {stage.prompt ? <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground/80">{stage.prompt}</p> : null}

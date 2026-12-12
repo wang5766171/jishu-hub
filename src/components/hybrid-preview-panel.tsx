@@ -36,15 +36,15 @@ export interface HybridPreviewPanelProps {
   height?: string;
 }
 
-/** 模拟 payload（按源类型最小形状）。 */
+/** 模拟 payload（按源类型最小形状）。示例文案会渲染给用户看，走文案库键 + 中文兜底。 */
 function demoPayloadOf(sourceType: NonNullable<HybridPreviewPanelProps["sourceType"]>): SourcePayload {
   switch (sourceType) {
     case "turns":
       return {
         kind: "turns",
         turns: [
-          { role: "user", text: "示例问题", cost: 0.01 } as never,
-          { role: "assistant", text: "示例回答……", cost: 0.03 } as never,
+          { role: "user", text: i18n.t("hybridPreview.demoTurnUser", { defaultValue: "示例问题" }), cost: 0.01 } as never,
+          { role: "assistant", text: i18n.t("hybridPreview.demoTurnAssistant", { defaultValue: "示例回答……" }), cost: 0.03 } as never,
         ],
         activeIndex: 1,
         jump: () => undefined,
@@ -56,9 +56,9 @@ function demoPayloadOf(sourceType: NonNullable<HybridPreviewPanelProps["sourceTy
       return {
         kind: "aggregate",
         data: [
-          { role: "user", content: "你好" },
-          { role: "assistant", content: "你好！这是预览数据。" },
-          { role: "user", content: "再来一条" },
+          { role: "user", content: i18n.t("hybridPreview.demoMsgUser", { defaultValue: "你好" }) },
+          { role: "assistant", content: i18n.t("hybridPreview.demoMsgAssistant", { defaultValue: "你好！这是预览数据。" }) },
+          { role: "user", content: i18n.t("hybridPreview.demoMsgUser2", { defaultValue: "再来一条" }) },
         ] as never,
       };
   }

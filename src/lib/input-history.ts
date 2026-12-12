@@ -1,69 +1,328 @@
 /**
  * 输入历史与会话草稿（v0.7.3 需求2-A6，对齐 Pi TUI 的输入历史能力）。
  *
- * 历史：按项目维度存储最近发送的消息（去重、最新在前、上限 100 条，
- * 与 TUI editor 历史上限一致）；供输入框 ↑ 回溯。
- * 草稿：按「项目+会话」维度存储未发送的输入文本，切换会话可恢复。
+ * 这两样是用户亲手打的内容（丢了找不回），落 hub 数据目录（后端
+ * composer-state.json），浏览器本地存储不再是存储介质——只在一次性搬迁
+ * （migrateComposerState，启动调一次）时读旧键。
  *
- * 存储介质为 localStorage——仅本机 GUI 状态，不涉 agent 数据，
- * 不走后端持久化。
+ * - **后端是权威，这里只是内存缓存**（写法参考 command-expand-state 的
+ *   内存为准 + useSyncExternalStore）：同步读走缓存（没加载过返回空表 /
+ *   空串），loadInputHistory / loadSessionDraft 到后端读、刷新缓存并通知
+ *   订阅者；写先改缓存（界面立刻对得上）再调后端。
+ * - **同一键的写排队、按先后顺序执行**（两条历史并发落库可能倒序）；后端
+ *   失败缓存不回滚（界面保持所见），记一条 ipc 日志。
+ * - 历史：按项目，最近 100 条发过的消息（去重、最新在前），输入框 ↑ 回溯。
+ * - 草稿：按「项目:会话」，未发送的输入文本，切会话恢复；写做 400ms 防抖，
+ *   页面隐藏时 flushSessionDrafts() 立刻写完。
  */
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 const HISTORY_LIMIT = 100;
+/** 草稿写防抖窗口（毫秒）：连着打字只落最后一次。 */
+const DRAFT_DEBOUNCE_MS = 400;
+/** 单条草稿文本上限（字符，与后端 composer-state 的口径一致）：超过后端
+ *  不落盘，搬迁时这样的旧键留在本地（搬成功才删，不能把内容搬丢）。 */
+const DRAFT_TEXT_CHAR_LIMIT = 200_000;
 
-const historyStorageKey = (projectId: string) => `jishu-hub:input-history:${projectId}`;
-const draftStorageKey = (sessionKey: string) => `jishu-hub:draft:${sessionKey}`;
+// ── 内存缓存（显示层快照；后端是权威）────────────────────────────────────
+const historyCache = new Map<string, string[]>();
+const draftCache = new Map<string, string>();
+const listeners = new Set<() => void>();
+/** 没加载过的项目返回这同一个空表引用（useSyncExternalStore 的快照要稳定）。 */
+const EMPTY_HISTORY: string[] = [];
 
-function readJsonArray(raw: string | null): string[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is string => typeof item === "string");
-  } catch {
-    return [];
+function emit(): void {
+  for (const fn of listeners) {
+    try {
+      fn();
+    } catch {
+      /* 单个监听者异常不扩散 */
+    }
   }
 }
 
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function sanitizeHistory(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter((item): item is string => typeof item === "string");
+}
+
+// ── 读（同步走缓存）───────────────────────────────────────────────────────
+
 export function getInputHistory(projectId: string | null | undefined): string[] {
-  if (!projectId) return [];
+  if (!projectId) return EMPTY_HISTORY;
+  return historyCache.get(projectId) ?? EMPTY_HISTORY;
+}
+
+export function getSessionDraft(sessionKey: string | null | undefined): string {
+  if (!sessionKey) return "";
+  return draftCache.get(sessionKey) ?? "";
+}
+
+// ── 异步读（后端 → 缓存 → 通知订阅者）────────────────────────────────────
+
+export async function loadInputHistory(projectId: string | null | undefined): Promise<void> {
+  if (!projectId) return;
   try {
-    return readJsonArray(localStorage.getItem(historyStorageKey(projectId)));
-  } catch {
-    return [];
+    const list = await invokeCommand<string[]>("composer_history_get", { projectKey: projectId });
+    historyCache.set(projectId, sanitizeHistory(list));
+    emit();
+  } catch (e) {
+    devLog("ipc", "[input-history] composer_history_get 失败", { error: String(e) });
   }
+}
+
+export async function loadSessionDraft(draftKey: string | null | undefined): Promise<void> {
+  if (!draftKey) return;
+  try {
+    const text = await invokeCommand<string | null>("composer_draft_get", { draftKey });
+    draftCache.set(draftKey, typeof text === "string" ? text : "");
+    emit();
+  } catch (e) {
+    devLog("ipc", "[input-history] composer_draft_get 失败", { error: String(e) });
+  }
+}
+
+// ── 写（先改缓存，再落后端；同一键排队按先后执行）────────────────────────
+
+/** 同一键一条 Promise 链：上一笔落库完成后下一笔才发出（不同键互不等待）。 */
+const writeQueues = new Map<string, Promise<void>>();
+/** 重置时递增：被遗弃的老写链（测试重置后）不再发给后端。 */
+let writeGeneration = 0;
+
+function enqueueWrite(key: string, op: () => Promise<void>): void {
+  const generation = writeGeneration;
+  const prev = writeQueues.get(key) ?? Promise.resolve();
+  const next = prev
+    .then(() => {
+      if (generation !== writeGeneration) return;
+      return op();
+    })
+    .catch((e) => {
+      // 后端失败：缓存不回滚（界面保持所见），记一条日志
+      if (generation === writeGeneration) {
+        devLog("ipc", "[input-history] 写后端失败", { key, error: String(e) });
+      }
+    })
+    .finally(() => {
+      // 链尾还是自己才清（期间有新写入队时不能清，否则会失去排序基准）
+      if (writeQueues.get(key) === next) writeQueues.delete(key);
+    });
+  writeQueues.set(key, next);
 }
 
 export function pushInputHistory(projectId: string | null | undefined, text: string): void {
   const value = text.trim();
   if (!projectId || !value) return;
-  try {
-    const list = getInputHistory(projectId).filter((item) => item !== value);
-    list.unshift(value);
-    localStorage.setItem(historyStorageKey(projectId), JSON.stringify(list.slice(0, HISTORY_LIMIT)));
-  } catch {
-    // 存储不可用（隐私模式/配额）时静默降级为无历史
-  }
+  const list = (historyCache.get(projectId) ?? []).filter((item) => item !== value);
+  list.unshift(value);
+  historyCache.set(projectId, list.slice(0, HISTORY_LIMIT));
+  emit();
+  enqueueWrite(`history:${projectId}`, async () => {
+    await invokeCommand<void>("composer_history_push", { projectKey: projectId, text: value });
+  });
 }
 
-export function getSessionDraft(sessionKey: string | null | undefined): string {
-  if (!sessionKey) return "";
-  try {
-    return localStorage.getItem(draftStorageKey(sessionKey)) ?? "";
-  } catch {
-    return "";
-  }
+/** 防抖计时器（每键一个）；计时到点按此刻缓存里的值落库。 */
+const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function writeDraftNow(draftKey: string): void {
+  const text = draftCache.get(draftKey) ?? "";
+  enqueueWrite(`draft:${draftKey}`, async () => {
+    await invokeCommand<void>("composer_draft_set", { draftKey, text });
+  });
+}
+
+function scheduleDraftWrite(draftKey: string): void {
+  const existing = draftTimers.get(draftKey);
+  if (existing !== undefined) clearTimeout(existing);
+  draftTimers.set(
+    draftKey,
+    setTimeout(() => {
+      draftTimers.delete(draftKey);
+      writeDraftNow(draftKey);
+    }, DRAFT_DEBOUNCE_MS),
+  );
 }
 
 export function setSessionDraft(sessionKey: string | null | undefined, text: string): void {
   if (!sessionKey) return;
-  try {
-    if (text) {
-      localStorage.setItem(draftStorageKey(sessionKey), text);
-    } else {
-      localStorage.removeItem(draftStorageKey(sessionKey));
-    }
-  } catch {
-    // 同上：静默降级
+  if ((draftCache.get(sessionKey) ?? "") === text) return;
+  draftCache.set(sessionKey, text);
+  emit();
+  scheduleDraftWrite(sessionKey);
+}
+
+/** 把还没写出去的草稿立刻写完（页面隐藏变 hidden 时调一次）。 */
+export function flushSessionDrafts(): void {
+  for (const draftKey of [...draftTimers.keys()]) {
+    const timer = draftTimers.get(draftKey);
+    if (timer !== undefined) clearTimeout(timer);
+    draftTimers.delete(draftKey);
+    writeDraftNow(draftKey);
   }
+}
+
+// ── 钩子（useSyncExternalStore；挂载 / 键变化时去后端读）─────────────────
+
+/** 某项目的输入历史（↑ 回溯用）。挂载时异步加载，加载前后端缺记录 → 空表。 */
+export function useInputHistory(projectId: string | null | undefined): string[] {
+  const list = useSyncExternalStore(
+    subscribe,
+    () => getInputHistory(projectId),
+    () => EMPTY_HISTORY,
+  );
+  useEffect(() => {
+    void loadInputHistory(projectId);
+  }, [projectId]);
+  return list;
+}
+
+/** 某会话的未发送草稿与它的写入函数。挂载时异步加载，读到后订阅者收到通知。 */
+export function useSessionDraft(draftKey: string | null | undefined): {
+  draft: string;
+  setDraft: (value: string) => void;
+} {
+  const draft = useSyncExternalStore(
+    subscribe,
+    () => getSessionDraft(draftKey),
+    () => "",
+  );
+  useEffect(() => {
+    void loadSessionDraft(draftKey);
+  }, [draftKey]);
+  const setDraft = useCallback((value: string) => setSessionDraft(draftKey, value), [draftKey]);
+  return { draft, setDraft };
+}
+
+// ── 一次性搬迁（旧版存在 localStorage，启动时搬进后端）────────────────────
+
+const LEGACY_HISTORY_PREFIX = "jishu-hub:input-history:";
+const LEGACY_DRAFT_PREFIX = "jishu-hub:draft:";
+/** 本进程已搬过（含无可搬项）就不再枚举，防启动流程重复调用。 */
+let migrationDone = false;
+
+/** 搬迁一个键：搬成功（或确认后端已有权威数据）才删本地键；任何一步失败
+ *  键留在本地，下次启动再试。逐键独立，一个键失败不影响其余。 */
+export async function migrateComposerState(): Promise<void> {
+  if (migrationDone) return;
+  migrationDone = true;
+  const historyKeys: string[] = [];
+  const draftKeys: string[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key === null) continue;
+      if (key.startsWith(LEGACY_HISTORY_PREFIX)) historyKeys.push(key);
+      else if (key.startsWith(LEGACY_DRAFT_PREFIX)) draftKeys.push(key);
+    }
+  } catch (e) {
+    devLog("ipc", "[input-history] 枚举 localStorage 失败，跳过一次性搬迁", { error: String(e) });
+    return;
+  }
+
+  for (const storageKey of historyKeys) {
+    const projectKey = storageKey.slice(LEGACY_HISTORY_PREFIX.length);
+    if (!projectKey) continue;
+    // 后端该项目已有历史 → 它是权威，本地旧键照删（不覆盖）
+    let backend: string[];
+    try {
+      backend = sanitizeHistory(await invokeCommand<string[]>("composer_history_get", { projectKey }));
+    } catch (e) {
+      devLog("ipc", "[input-history] 搬迁读历史失败，键留下次再试", { key: storageKey, error: String(e) });
+      continue;
+    }
+    if (backend.length === 0) {
+      const legacy = sanitizeHistory(readLegacyValue(storageKey));
+      // 旧列表最新在前；后端 push 是「插到最前」，所以要最旧的先搬，
+      // 搬完顺序才和原来一致
+      let failed = false;
+      for (const item of [...legacy].reverse()) {
+        try {
+          await invokeCommand<void>("composer_history_push", { projectKey, text: item });
+        } catch (e) {
+          failed = true;
+          devLog("ipc", "[input-history] 搬迁写历史失败，键留下次再试", { key: storageKey, error: String(e) });
+          break;
+        }
+      }
+      if (failed) continue;
+    }
+    removeLegacyKey(storageKey);
+  }
+
+  for (const storageKey of draftKeys) {
+    const draftKey = storageKey.slice(LEGACY_DRAFT_PREFIX.length);
+    if (!draftKey) continue;
+    let legacyText: string;
+    try {
+      legacyText = localStorage.getItem(storageKey) ?? "";
+    } catch (e) {
+      devLog("ipc", "[input-history] 搬迁读草稿失败，键留下次再试", { key: storageKey, error: String(e) });
+      continue;
+    }
+    // 后端已有草稿 → 它是权威，本地旧键照删（不覆盖）；空串无可搬，直接删
+    let backend: string | null;
+    try {
+      backend = await invokeCommand<string | null>("composer_draft_get", { draftKey });
+    } catch (e) {
+      devLog("ipc", "[input-history] 搬迁读草稿失败，键留下次再试", { key: storageKey, error: String(e) });
+      continue;
+    }
+    if (typeof backend === "string" && backend.length > 0) {
+      removeLegacyKey(storageKey);
+      continue;
+    }
+    if (legacyText.length > DRAFT_TEXT_CHAR_LIMIT) {
+      // 后端对超长草稿不落盘：写它等于丢它——键留在本地（下次启动同样跳过）
+      devLog("ipc", "[input-history] 旧草稿超长不搬迁，键保留", { key: storageKey });
+      continue;
+    }
+    try {
+      await invokeCommand<void>("composer_draft_set", { draftKey, text: legacyText });
+    } catch (e) {
+      devLog("ipc", "[input-history] 搬迁写草稿失败，键留下次再试", { key: storageKey, error: String(e) });
+      continue;
+    }
+    removeLegacyKey(storageKey);
+  }
+}
+
+function readLegacyValue(storageKey: string): unknown {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return parsed;
+  } catch {
+    return [];
+  }
+}
+
+function removeLegacyKey(storageKey: string): void {
+  try {
+    localStorage.removeItem(storageKey);
+  } catch (e) {
+    devLog("ipc", "[input-history] 删旧键失败", { key: storageKey, error: String(e) });
+  }
+}
+
+/** 测试用：清空内存缓存、防抖计时器与写队列，并重置搬迁标记。 */
+export function resetComposerStateForTest(): void {
+  historyCache.clear();
+  draftCache.clear();
+  for (const timer of draftTimers.values()) clearTimeout(timer);
+  draftTimers.clear();
+  writeQueues.clear();
+  writeGeneration += 1; // 在飞的旧写链作废（clear 取消不了已排程的 Promise）
+  migrationDone = false;
+  emit();
 }

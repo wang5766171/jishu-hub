@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 
 interface NativeMcpEntry {
   name: string;
@@ -63,7 +64,7 @@ export function NativeMcpSection() {
       const list = await invokeCommand<NativeMcpEntry[]>("native_mcp_list", { probe });
       setEntries(list ?? []);
     } catch (err) {
-      console.error(err);
+      devLog("ipc", "native_mcp_list failed:", err);
       setEntries([]);
     } finally {
       setProbing(false);
@@ -80,7 +81,7 @@ export function NativeMcpSection() {
       await invokeCommand("native_mcp_toggle", { name, enabled });
       await load(true);
     } catch (err) {
-      console.error(err);
+      devLog("ipc", "native_mcp_toggle failed:", err);
       await alertDialog({ title: tr("nativeMcp.title", "原生 MCP 服务"), description: String(err) });
     } finally {
       setBusyName(null);
@@ -98,7 +99,7 @@ export function NativeMcpSection() {
       await invokeCommand("native_mcp_remove", { name });
       await load(false);
     } catch (err) {
-      console.error(err);
+      devLog("ipc", "native_mcp_remove failed:", err);
       await alertDialog({ title: tr("nativeMcp.title", "原生 MCP 服务"), description: String(err) });
     } finally {
       setBusyName(null);
@@ -152,7 +153,7 @@ export function NativeMcpSection() {
                     </span>
                     <span className={`text-2xs font-medium ${st.cls}`}>{tr(st.key, st.fallback)}</span>
                     {e.needs_oauth && (
-                      <span className="text-2xs text-amber-600 dark:text-amber-400">
+                      <span className="text-2xs text-(--state-warn-ink)">
                         {tr("nativeMcp.oauthHint", "OAuth：终端执行 jishu mcp login ")}{e.name}
                       </span>
                     )}
@@ -224,7 +225,7 @@ function AddNativeMcpDialog({
       setName(""); setCommand(""); setArgs(""); setUrl(""); setDescription("");
       await onDone();
     } catch (err) {
-      console.error(err);
+      devLog("ipc", "native_mcp_upsert failed:", err);
       await alertDialog({ title: tr("nativeMcp.title", "原生 MCP 服务"), description: String(err) });
     } finally {
       setSubmitting(false);
@@ -243,10 +244,10 @@ function AddNativeMcpDialog({
         <div className="space-y-3">
           <div className="flex gap-2">
             <Button size="sm" variant={transport === "stdio" ? "default" : "outline"} className="h-7 text-xs" onClick={() => setTransport("stdio")}>
-              stdio（本地命令）
+              {tr("nativeMcp.transportStdio", "stdio（本地命令）")}
             </Button>
             <Button size="sm" variant={transport === "http" ? "default" : "outline"} className="h-7 text-xs" onClick={() => setTransport("http")}>
-              HTTP（远程）
+              {tr("nativeMcp.transportHttp", "HTTP（远程）")}
             </Button>
           </div>
           <Input placeholder={tr("nativeMcp.fName", "名称（字母/数字/_/-）")} value={name} onChange={(e) => setName(e.target.value)} />

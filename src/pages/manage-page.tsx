@@ -163,11 +163,14 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
             i18n.changeLanguage(newLang);
           }}
           className="mx-3 flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
-          title={i18n.language.startsWith('zh') ? "Switch to English" : "切换到中文"}
+          // 语言切换钮的提示故意显示「要切换过去的那种语言」（zh 态显示英文、
+          // en 态显示中文，翻了反而看不懂）；e2e 探针按渲染出来的 title 找它——
+          // 两态各一键，zh/en 两份文案库里的值保持一样，渲染结果不变。
+          title={i18n.language.startsWith('zh') ? t("manage.switchLangTitle", "Switch to English") : t("manage.switchLangTitle2", "切换到中文")}
         >
           <Globe className="h-4 w-4 shrink-0" />
           <span className="truncate">
-            {i18n.language.startsWith('zh') ? "English" : "中文"}
+            {i18n.language.startsWith('zh') ? t("manage.langName", "English") : t("manage.langName2", "中文")}
           </span>
         </button>
       </div>

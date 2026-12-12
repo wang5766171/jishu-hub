@@ -47,7 +47,8 @@ const CATEGORY_CARDS: Array<{
   titleFallback: string;
   descKey: string;
   descFallback: string;
-  template: string;
+  templateKey: string;
+  templateFallback: string;
 }> = [
   {
     key: "session",
@@ -56,7 +57,8 @@ const CATEGORY_CARDS: Array<{
     titleFallback: "会话能力",
     descKey: "plugins.catSessionDesc",
     descFallback: "面板 / 挂件 / 会话内渲染与交互",
-    template: "我想创建一个会话能力插件（面板/挂件/会话内渲染），需求是：",
+    templateKey: "plugins.entryTplSession",
+    templateFallback: "我想创建一个会话能力插件（面板/挂件/会话内渲染），需求是：",
   },
   {
     key: "mcp",
@@ -65,7 +67,8 @@ const CATEGORY_CARDS: Array<{
     titleFallback: "MCP",
     descKey: "plugins.typeMcpDesc",
     descFallback: "注册 MCP 服务（结构化外部能力）",
-    template: "我想注册一个 MCP 服务插件（数据库/API/内部系统等结构化能力）。",
+    templateKey: "plugins.entryTplMcp",
+    templateFallback: "我想注册一个 MCP 服务插件（数据库/API/内部系统等结构化能力）。",
   },
   {
     key: "skill",
@@ -74,7 +77,8 @@ const CATEGORY_CARDS: Array<{
     titleFallback: "skill 工具",
     descKey: "plugins.typeSkillDesc",
     descFallback: "把可复用流程固化成技能",
-    template: "我想创建一个 skill 工具插件（把可复用流程固化成技能），流程是：",
+    templateKey: "plugins.entryTplSkill",
+    templateFallback: "我想创建一个 skill 工具插件（把可复用流程固化成技能），流程是：",
   },
   {
     key: "cli",
@@ -83,7 +87,8 @@ const CATEGORY_CARDS: Array<{
     titleFallback: "CLI 工具",
     descKey: "plugins.typeCliDesc",
     descFallback: "命令行能力单元",
-    template: "我想创建一个 CLI 工具插件（命令行能力），功能是：",
+    templateKey: "plugins.entryTplCli",
+    templateFallback: "我想创建一个 CLI 工具插件（命令行能力），功能是：",
   },
   {
     key: "custom",
@@ -92,7 +97,8 @@ const CATEGORY_CARDS: Array<{
     titleFallback: "自定义插件",
     descKey: "plugins.catCustomDesc",
     descFallback: "自由形态（含流水线/菜单入口）",
-    template: "我想创建一个自定义插件（形态不限，可以是流水线或菜单入口），需求是：",
+    templateKey: "plugins.entryTplCustom",
+    templateFallback: "我想创建一个自定义插件（形态不限，可以是流水线或菜单入口），需求是：",
   },
   {
     key: "appearance",
@@ -101,7 +107,8 @@ const CATEGORY_CARDS: Array<{
     titleFallback: "外观",
     descKey: "plugins.catAppearanceDesc",
     descFallback: "主题 / 配色 / 聊天背景",
-    template: "我想创建一个外观主题插件（配色/聊天背景）。",
+    templateKey: "plugins.entryTplAppearance",
+    templateFallback: "我想创建一个外观主题插件（配色/聊天背景）。",
   },
 ];
 
@@ -201,7 +208,7 @@ export function PluginCreateEntry({
             <button
               key={c.key}
               type="button"
-              onClick={() => goChat(c.template)}
+              onClick={() => goChat(t(c.templateKey, c.templateFallback))}
               className="flex flex-col items-start gap-1.5 rounded-xl border border-border bg-muted/20 p-3.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5"
             >
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
@@ -216,7 +223,7 @@ export function PluginCreateEntry({
         {/* 自由描述（保留：不点选直接说） */}
         <div className="mt-5 rounded-xl border border-dashed border-border px-4 py-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Lightbulb className="h-4 w-4 shrink-0 text-amber-500" />
+            <Lightbulb className="h-4 w-4 shrink-0 text-(--state-warn-ink)" />
             {t("plugins.entryDescribeV2", "直接描述你想要的功能（可选）")}
           </div>
           <div className="mt-2 flex items-center gap-2">

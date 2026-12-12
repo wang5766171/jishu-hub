@@ -136,7 +136,8 @@ function userSearchText(
  * 自带 data-no-search，也不计入。
  */
 function assistantSearchText(text: string): string {
-  if (!text.includes("<JISHU-EQUIP-RECOMMEND>")) return markdownVisibleText(text);
+  // 推荐块分段用渲染的同一个函数（单源 equip-segments.ts）：块里的 JSON 不进
+  // 搜索文本；无标记时它原样返回一段文本，与直接投影等价。
   return extractEquipSegments(text)
     .filter((segment): segment is { type: "text"; content: string } => segment.type === "text")
     .map((segment) => markdownVisibleText(segment.content))

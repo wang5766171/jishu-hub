@@ -64,6 +64,8 @@ function makeDeps() {
     sessionsRef: { current: null } as MutableRefObject<Session[] | null>,
     stagedApiRef: { current: null },
     supportsSteerRef: { current: true } as MutableRefObject<boolean>,
+    // 能力位桩：原用例的事件智能体都是 jishu-self，按它声明了标题生成位返回 true（原断言语义不变）。
+    canGenerateSessionTitle: vi.fn((agentId: string): boolean => agentId === "jishu-self"),
     syncSessionListMessagesRef: { current: null },
     // v0.9.8 评审修复轮 R2：排队压缩的执行器（本组用例不涉及，留空）
     runStagedCompactionRef: { current: null },

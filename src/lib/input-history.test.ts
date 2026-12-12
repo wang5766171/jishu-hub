@@ -1,61 +1,337 @@
-import { describe, it, expect, beforeEach } from "vitest";
+/**
+ * 输入历史与会话草稿小仓库（内存缓存 + 后端权威）的测试。
+ * 后端经替身 `@/hooks/use-invoke` 的 invokeCommand 假装；localStorage 只在
+ * 一次性搬迁的用例里用到（jsdom 的内存存储，不碰真实用户数据）。
+ */
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeCommand = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/use-invoke", () => ({ invokeCommand }));
+
 import {
+  flushSessionDrafts,
   getInputHistory,
-  pushInputHistory,
   getSessionDraft,
+  loadInputHistory,
+  loadSessionDraft,
+  migrateComposerState,
+  pushInputHistory,
+  resetComposerStateForTest,
   setSessionDraft,
+  useInputHistory,
+  useSessionDraft,
 } from "./input-history";
 
-describe("input-history", () => {
-  beforeEach(() => {
-    localStorage.clear();
+/** 写链与加载都走 Promise，把微任务队列抽干让它们走完。 */
+const drain = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+
+const callsOf = (cmd: string) => invokeCommand.mock.calls.filter(([name]) => name === cmd);
+
+beforeEach(() => {
+  invokeCommand.mockReset();
+  invokeCommand.mockResolvedValue(undefined);
+  localStorage.clear();
+  resetComposerStateForTest();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("输入历史（内存缓存 + composer_history_*）", () => {
+  it("未加载返回空表；加载后读到后端清单", async () => {
+    expect(getInputHistory("p1")).toEqual([]);
+    invokeCommand.mockResolvedValueOnce(["a", "b"]);
+    await loadInputHistory("p1");
+    expect(invokeCommand).toHaveBeenCalledWith("composer_history_get", { projectKey: "p1" });
+    expect(getInputHistory("p1")).toEqual(["a", "b"]);
   });
 
-  it("push 按最新在前去重累积", () => {
-    pushInputHistory("proj-1", "第一条");
-    pushInputHistory("proj-1", "第二条");
-    expect(getInputHistory("proj-1")).toEqual(["第二条", "第一条"]);
-
-    // 重复发送同一内容：移到最前而非重复入列
-    pushInputHistory("proj-1", "第一条");
-    expect(getInputHistory("proj-1")).toEqual(["第一条", "第二条"]);
+  it("后端返回异常形状按空表处理（含非字符串项）", async () => {
+    invokeCommand.mockResolvedValueOnce({ nope: true });
+    await loadInputHistory("p1");
+    expect(getInputHistory("p1")).toEqual([]);
+    invokeCommand.mockResolvedValueOnce(["a", 1, null, "b"]);
+    await loadInputHistory("p1");
+    expect(getInputHistory("p1")).toEqual(["a", "b"]);
   });
 
-  it("空内容与空项目不入历史", () => {
-    pushInputHistory("proj-1", "   ");
-    pushInputHistory(null, "有内容");
-    expect(getInputHistory("proj-1")).toEqual([]);
+  it("读失败不清空已有缓存（后端是权威，但不能因为失败就把界面读空）", async () => {
+    invokeCommand.mockResolvedValueOnce(["a"]);
+    await loadInputHistory("p1");
+    expect(getInputHistory("p1")).toEqual(["a"]);
+    invokeCommand.mockRejectedValueOnce(new Error("boom"));
+    await loadInputHistory("p1");
+    expect(getInputHistory("p1")).toEqual(["a"]);
+  });
+
+  it("push 先改缓存（同步可见）再落后端；空内容与空项目不入列", async () => {
+    pushInputHistory("p1", "第一条");
+    expect(getInputHistory("p1")).toEqual(["第一条"]);
+    pushInputHistory("p1", "  第二条  "); // trim 后入列
+    pushInputHistory("p1", "   "); // 空白不入列
+    pushInputHistory(null, "孤儿"); // 空项目不入列
+    expect(getInputHistory("p1")).toEqual(["第二条", "第一条"]);
     expect(getInputHistory(null)).toEqual([]);
+    await drain();
+    expect(callsOf("composer_history_push").map(([, args]) => args.text)).toEqual([
+      "第一条",
+      "第二条",
+    ]);
   });
 
-  it("历史上限 100 条", () => {
-    for (let i = 0; i < 120; i++) {
-      pushInputHistory("proj-1", `消息-${i}`);
-    }
-    const list = getInputHistory("proj-1");
+  it("去重（重复的移到最前）与上限 100", () => {
+    pushInputHistory("p1", "第一条");
+    pushInputHistory("p1", "第二条");
+    pushInputHistory("p1", "第一条");
+    expect(getInputHistory("p1")).toEqual(["第一条", "第二条"]);
+    for (let i = 0; i < 120; i++) pushInputHistory("p1", `消息-${i}`);
+    const list = getInputHistory("p1");
     expect(list).toHaveLength(100);
     expect(list[0]).toBe("消息-119");
     expect(list[99]).toBe("消息-20");
   });
 
-  it("项目之间历史隔离", () => {
-    pushInputHistory("proj-1", "a");
-    pushInputHistory("proj-2", "b");
-    expect(getInputHistory("proj-1")).toEqual(["a"]);
-    expect(getInputHistory("proj-2")).toEqual(["b"]);
+  it("同一键的写排队按先后执行；不同键互不等待", async () => {
+    const resolvers: Array<() => void> = [];
+    invokeCommand.mockImplementation(
+      () => new Promise<void>((resolve) => resolvers.push(resolve)),
+    );
+    pushInputHistory("p1", "第一条");
+    pushInputHistory("p1", "第二条");
+    await drain();
+    // 第一笔没落库前，第二笔不发出（顺序由队列保证）
+    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(invokeCommand.mock.calls[0]).toEqual([
+      "composer_history_push",
+      { projectKey: "p1", text: "第一条" },
+    ]);
+    resolvers[0]();
+    await drain();
+    expect(invokeCommand).toHaveBeenCalledTimes(2);
+    expect(invokeCommand.mock.calls[1]).toEqual([
+      "composer_history_push",
+      { projectKey: "p1", text: "第二条" },
+    ]);
+    // 不同键互不等待：p1 还在飞，p2 立刻发出
+    pushInputHistory("p2", "别的项目");
+    await drain();
+    expect(invokeCommand).toHaveBeenCalledTimes(3);
+    resolvers.forEach((resolve) => resolve());
+    await drain();
   });
 
-  it("草稿写入/读取/清空", () => {
-    setSessionDraft("proj-1:s1", "未发送的内容");
-    expect(getSessionDraft("proj-1:s1")).toBe("未发送的内容");
-    expect(getSessionDraft("proj-1:s2")).toBe("");
+  it("后端写失败只记日志，缓存不回滚", async () => {
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "composer_history_push" ? Promise.reject(new Error("boom")) : Promise.resolve([]),
+    );
+    pushInputHistory("p1", "第一条");
+    expect(getInputHistory("p1")).toEqual(["第一条"]);
+    await drain();
+    expect(getInputHistory("p1")).toEqual(["第一条"]);
+  });
+});
 
-    setSessionDraft("proj-1:s1", "");
-    expect(getSessionDraft("proj-1:s1")).toBe("");
+describe("会话草稿（内存缓存 + composer_draft_*）", () => {
+  it("未加载返回空串；加载后读到后端草稿（无记录 null → 空串）", async () => {
+    expect(getSessionDraft("p1:s1")).toBe("");
+    invokeCommand.mockResolvedValueOnce("草稿内容");
+    await loadSessionDraft("p1:s1");
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_get", { draftKey: "p1:s1" });
+    expect(getSessionDraft("p1:s1")).toBe("草稿内容");
+    invokeCommand.mockResolvedValueOnce(null);
+    await loadSessionDraft("p1:s1");
+    expect(getSessionDraft("p1:s1")).toBe("");
+    invokeCommand.mockRejectedValueOnce(new Error("boom"));
+    await loadSessionDraft("p1:s1");
+    expect(getSessionDraft("p1:s1")).toBe("");
   });
 
-  it("损坏的历史 JSON 静默降级为空", () => {
-    localStorage.setItem("jishu-hub:input-history:proj-1", "{not json");
-    expect(getInputHistory("proj-1")).toEqual([]);
+  it("写做 400ms 防抖：窗口内连打只落最后一次的值", async () => {
+    vi.useFakeTimers();
+    setSessionDraft("p1:s1", "第一版");
+    expect(getSessionDraft("p1:s1")).toBe("第一版"); // 缓存同步可见
+    expect(invokeCommand).not.toHaveBeenCalled();
+    setSessionDraft("p1:s1", "第二版");
+    await vi.advanceTimersByTimeAsync(399);
+    expect(invokeCommand).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_set", {
+      draftKey: "p1:s1",
+      text: "第二版",
+    });
+    // 同值重复写不触发新的落库
+    setSessionDraft("p1:s1", "第二版");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invokeCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushSessionDrafts 立刻写完且之后不重复落库", async () => {
+    vi.useFakeTimers();
+    setSessionDraft("p1:s2", "还没写出去的");
+    expect(invokeCommand).not.toHaveBeenCalled();
+    flushSessionDrafts();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_set", {
+      draftKey: "p1:s2",
+      text: "还没写出去的",
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invokeCommand).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("一次性搬迁（localStorage 旧键 → 后端，逐键独立）", () => {
+  const HISTORY_KEY = "jishu-hub:input-history:p1";
+  const DRAFT_KEY = "jishu-hub:draft:p1:s1";
+
+  it("后端为空才写入：历史按旧列表反序搬（后端插最前），搬完删键", async () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(["新一条", "旧一条"]));
+    localStorage.setItem(DRAFT_KEY, "未发送草稿");
+    localStorage.setItem("jishu-hub:input-history:", "空项目键"); // 项目名为空：跳过不删
+    invokeCommand.mockImplementation(async (cmd: string) => {
+      if (cmd === "composer_history_get") return [];
+      if (cmd === "composer_draft_get") return null;
+      return undefined;
+    });
+    await migrateComposerState();
+    // 旧列表最新在前；后端 push 是「插到最前」，所以最旧的先发，搬完顺序不变
+    expect(callsOf("composer_history_push").map(([, args]) => args)).toEqual([
+      { projectKey: "p1", text: "旧一条" },
+      { projectKey: "p1", text: "新一条" },
+    ]);
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_set", {
+      draftKey: "p1:s1",
+      text: "未发送草稿",
+    });
+    expect(localStorage.getItem(HISTORY_KEY)).toBeNull();
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(localStorage.getItem("jishu-hub:input-history:")).toBe("空项目键");
+  });
+
+  it("后端已有：不覆盖（后端是权威），本地旧键照删", async () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(["本地旧历史"]));
+    localStorage.setItem(DRAFT_KEY, "本地旧草稿");
+    invokeCommand.mockImplementation(async (cmd: string) => {
+      if (cmd === "composer_history_get") return ["后端已有"];
+      if (cmd === "composer_draft_get") return "后端已有草稿";
+      return undefined;
+    });
+    await migrateComposerState();
+    expect(callsOf("composer_history_push")).toHaveLength(0);
+    expect(callsOf("composer_draft_set")).toHaveLength(0);
+    expect(localStorage.getItem(HISTORY_KEY)).toBeNull();
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it("中途失败：失败的键留在本地下次再试，其余键照搬", async () => {
+    localStorage.setItem("jishu-hub:input-history:pFail", JSON.stringify(["甲", "乙"]));
+    localStorage.setItem("jishu-hub:input-history:pOk", JSON.stringify(["丙"]));
+    invokeCommand.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "composer_history_get") return [];
+      if (cmd === "composer_history_push") {
+        if (args?.projectKey === "pFail") throw new Error("boom");
+        return undefined;
+      }
+      return undefined;
+    });
+    await migrateComposerState();
+    expect(localStorage.getItem("jishu-hub:input-history:pFail")).toBe(JSON.stringify(["甲", "乙"]));
+    expect(localStorage.getItem("jishu-hub:input-history:pOk")).toBeNull();
+    // pFail 搬到一半（乙）才失败：已写入的部分留在后端，键不删
+    expect(
+      callsOf("composer_history_push")
+        .filter(([, args]) => args.projectKey === "pFail")
+        .map(([, args]) => args.text),
+    ).toEqual(["乙"]);
+  });
+
+  it("草稿写失败：键留下次再试", async () => {
+    localStorage.setItem(DRAFT_KEY, "草稿");
+    invokeCommand.mockImplementation(async (cmd: string) => {
+      if (cmd === "composer_draft_get") return null;
+      if (cmd === "composer_draft_set") throw new Error("boom");
+      return undefined;
+    });
+    await migrateComposerState();
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("草稿");
+  });
+
+  it("读后端失败：键留下次再试", async () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(["一条"]));
+    invokeCommand.mockRejectedValue(new Error("boom"));
+    await migrateComposerState();
+    expect(localStorage.getItem(HISTORY_KEY)).toBe(JSON.stringify(["一条"]));
+  });
+
+  it("超长旧草稿不搬（后端不收超长，写了等于丢）：不写也不删", async () => {
+    const long = "字".repeat(200_001);
+    localStorage.setItem(DRAFT_KEY, long);
+    invokeCommand.mockImplementation(async (cmd: string) =>
+      cmd === "composer_draft_get" ? null : undefined,
+    );
+    await migrateComposerState();
+    expect(callsOf("composer_draft_set")).toHaveLength(0);
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(long);
+  });
+
+  it("同一次启动只搬一轮", async () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(["一条"]));
+    invokeCommand.mockImplementation(async (cmd: string) =>
+      cmd === "composer_history_get" ? [] : undefined,
+    );
+    await migrateComposerState();
+    await migrateComposerState();
+    expect(callsOf("composer_history_get")).toHaveLength(1);
+  });
+});
+
+describe("钩子（useSyncExternalStore + 挂载加载）", () => {
+  it("useInputHistory：未加载先给空表，读到后更新；push 经缓存即时可见", async () => {
+    invokeCommand.mockImplementation(async (cmd: string) =>
+      cmd === "composer_history_get" ? ["a"] : undefined,
+    );
+    const { result } = renderHook(() => useInputHistory("p1"));
+    expect(result.current).toEqual([]);
+    await act(async () => {
+      await drain();
+    });
+    expect(result.current).toEqual(["a"]);
+    act(() => {
+      pushInputHistory("p1", "b");
+    });
+    expect(result.current).toEqual(["b", "a"]);
+  });
+
+  it("useSessionDraft：draft 随加载到达；setDraft 写缓存并防抖落库", async () => {
+    invokeCommand.mockImplementation(async (cmd: string) =>
+      cmd === "composer_draft_get" ? "后端草稿" : undefined,
+    );
+    const { result } = renderHook(() => useSessionDraft("p1:s9"));
+    expect(result.current.draft).toBe("");
+    await act(async () => {
+      await drain();
+    });
+    expect(result.current.draft).toBe("后端草稿");
+    act(() => {
+      result.current.setDraft("新输入");
+    });
+    expect(result.current.draft).toBe("新输入");
+    expect(getSessionDraft("p1:s9")).toBe("新输入");
+    act(() => {
+      flushSessionDrafts();
+    });
+    await act(async () => {
+      await drain();
+    });
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_set", {
+      draftKey: "p1:s9",
+      text: "新输入",
+    });
   });
 });

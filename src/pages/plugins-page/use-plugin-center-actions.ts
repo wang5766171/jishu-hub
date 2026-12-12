@@ -8,6 +8,7 @@ import { useCallback, useState, type Dispatch, type SetStateAction } from "react
 import type { useTranslation } from "react-i18next";
 import type { AgentStatus } from "@/agents/types";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import type { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { pluginDisplayName, RISKY_PLUGIN_IDS, type ExtGuiDep, type PluginDescriptor } from "./model";
 
@@ -123,16 +124,19 @@ export function usePluginCenterActions(deps: PluginCenterActionsDeps) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const picked = await open({
         multiple: false,
-        filters: [{ name: "智能体扩展", extensions: ["ts"] }],
+        filters: [{ name: t("plugins.extImportFilterName", "智能体扩展"), extensions: ["ts"] }],
       });
       if (typeof picked !== "string" || !picked) return;
       const target = await invokeCommand<string>("pi_extension_import", { path: picked });
       await alertDialog({
-        title: "扩展已导入（默认不启用）",
-        description: target + " —— 启用请重启或稍后经「发现新扩展」提示卡点「启用」（注册 settings.json 后下次会话生效）。",
+        title: t("plugins.extImportedTitle", "扩展已导入（默认不启用）"),
+        description: t("plugins.extImportedDesc", {
+          defaultValue: "{{path}} —— 启用请重启或稍后经「发现新扩展」提示卡点「启用」（注册 settings.json 后下次会话生效）。",
+          path: target,
+        }),
       });
     } catch (err) {
-      await alertDialog({ title: "导入失败", description: String(err) });
+      await alertDialog({ title: t("plugins.extImportFailed", "导入失败"), description: String(err) });
     }
   };
 
@@ -142,7 +146,7 @@ export function usePluginCenterActions(deps: PluginCenterActionsDeps) {
       await invokeCommand("plugin_reload");
       await refresh();
     } catch (err) {
-      console.error("Failed to reload plugins:", err);
+      devLog("plugin", "Failed to reload plugins:", err);
     } finally {
       setLoading(false);
     }

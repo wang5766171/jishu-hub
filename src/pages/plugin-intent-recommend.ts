@@ -4,6 +4,7 @@
  * 「描述功能」输入共用；agent 对话创建有更完整的判断（skill 四层指南），
  * 这里服务 GUI 场景的零延迟推荐。
  */
+import i18n from "@/i18n";
 
 export type PluginIntent =
   | "data-panel" // 数据面板：统计/列表/图表
@@ -95,14 +96,30 @@ const PRESETS: Partial<Record<PluginIntent, IntentRecommendation["preset"]>> = {
   navigation: { sourceType: "turns", component: "render.list", mount: "rail-widget" },
 };
 
+/** 显示名（键 + 中文默认，get 取值时解析——界面语言切换后跟着走；
+ * INTENT_CARDS 的 title 同文共用一键）。 */
 const INTENT_LABEL: Record<PluginIntent, string> = {
-  "data-panel": "数据面板",
-  notify: "通知提醒",
-  "content-render": "内容渲染",
-  navigation: "导航辅助",
-  pipeline: "任务流水线",
-  "agent-tool": "智能体工具",
-  hybrid: "混合代码插件",
+  get "data-panel"() {
+    return i18n.t("plugins.intent.labelDataPanel", "数据面板");
+  },
+  get notify() {
+    return i18n.t("plugins.intent.labelNotify", "通知提醒");
+  },
+  get "content-render"() {
+    return i18n.t("plugins.intent.labelContentRender", "内容渲染");
+  },
+  get navigation() {
+    return i18n.t("plugins.intent.labelNavigation", "导航辅助");
+  },
+  get pipeline() {
+    return i18n.t("plugins.intent.labelPipeline", "任务流水线");
+  },
+  get "agent-tool"() {
+    return i18n.t("plugins.intent.labelAgentTool", "智能体工具");
+  },
+  get hybrid() {
+    return i18n.t("plugins.intent.labelHybrid", "混合代码插件");
+  },
 };
 
 export function intentLabel(intent: PluginIntent): string {
@@ -137,19 +154,55 @@ export function recommendIntent(description: string): IntentRecommendation | nul
   const hits = scores.get(best)?.hits ?? [];
   return {
     intent: best,
-    reason: `命中「${hits.slice(0, 4).join("、")}」→ 推荐${INTENT_LABEL[best]}`,
+    reason: i18n.t("plugins.intent.reason", `命中「{{hits}}」→ 推荐{{label}}`, {
+      hits: hits.slice(0, 4).join("、"),
+      label: INTENT_LABEL[best],
+    }),
     preset: PRESETS[best] ?? null,
   };
 }
 
-/** 组合向导的四个功能定位卡（3a-3：选定位 → 推荐积木预填）。 */
+/** 组合向导的四个功能定位卡（3a-3：选定位 → 推荐积木预填）。
+ * title/desc 走「键 + 中文默认」，get 取值时解析（title 与 INTENT_LABEL 同文共用一键）。 */
 export const INTENT_CARDS: Array<{
   intent: Extract<PluginIntent, "data-panel" | "notify" | "content-render" | "navigation">;
   title: string;
   desc: string;
 }> = [
-  { intent: "data-panel", title: "数据面板", desc: "统计、列表、图表——停靠在会话侧边" },
-  { intent: "notify", title: "通知提醒", desc: "回合完成/审批/失败时弹桌面通知" },
-  { intent: "content-render", title: "内容渲染", desc: "特定代码块/消息块的增强显示" },
-  { intent: "navigation", title: "导航辅助", desc: "轮次导航、大纲、快速跳转" },
+  {
+    intent: "data-panel",
+    get title() {
+      return i18n.t("plugins.intent.labelDataPanel", "数据面板");
+    },
+    get desc() {
+      return i18n.t("plugins.intent.cardDataPanelDesc", "统计、列表、图表——停靠在会话侧边");
+    },
+  },
+  {
+    intent: "notify",
+    get title() {
+      return i18n.t("plugins.intent.labelNotify", "通知提醒");
+    },
+    get desc() {
+      return i18n.t("plugins.intent.cardNotifyDesc", "回合完成/审批/失败时弹桌面通知");
+    },
+  },
+  {
+    intent: "content-render",
+    get title() {
+      return i18n.t("plugins.intent.labelContentRender", "内容渲染");
+    },
+    get desc() {
+      return i18n.t("plugins.intent.cardContentRenderDesc", "特定代码块/消息块的增强显示");
+    },
+  },
+  {
+    intent: "navigation",
+    get title() {
+      return i18n.t("plugins.intent.labelNavigation", "导航辅助");
+    },
+    get desc() {
+      return i18n.t("plugins.intent.cardNavigationDesc", "轮次导航、大纲、快速跳转");
+    },
+  },
 ];

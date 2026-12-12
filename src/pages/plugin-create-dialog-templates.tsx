@@ -2,8 +2,13 @@
  * 模版预填（templates）与类型卡元数据（PLUGIN_TYPES），含 React 图标节点。
  * 自 plugin-create-dialog.tsx 零逻辑迁出。
  * 历史：v0.8.1 需求6 模版 / v0.9.0 需求19 类型卡——注释随迁保留。 */
+import i18n from "@/i18n";
 import { emptyForm, type FormState, type PluginType } from "./plugin-create-dialog-model";
 import { Bot, Code2, Plus, Sparkles, Terminal, Blocks } from "lucide-react";
+
+/** 本地化文案 → TOML 基本字符串字面量（JSON 转义规则与 TOML 兼容：\n、\"、\\）。 */
+const tomlStr = (v: string): string => JSON.stringify(v);
+
 interface Template {
   key: string;
   nameKey: string;
@@ -168,7 +173,10 @@ store = "hub"
     nameFallback: "GitHub CLI 工具",
     icon: <Terminal className="h-4 w-4" />,
     tplKind: "cli",
-    toml: `schema = 1
+    // 模版里的中文文案走 i18n（键 + 中文默认），get 取值时解析——界面语言
+    // 切换后预填/TOML 示例跟着走（toml 与 form 同文共用一键）。
+    get toml(): string {
+      return `schema = 1
 kind = "tool"
 
 [info]
@@ -181,22 +189,25 @@ command = "gh"
 version_args = ["--version"]
 
 [tool]
-description = "GitHub 仓库、Issue 与 PR 操作"
+description = ${tomlStr(i18n.t("plugins.tplToolGhDesc", "GitHub 仓库、Issue 与 PR 操作"))}
 usage = "gh pr list --repo <owner>/<repo>"
 example = "gh pr view 42"
-notes = "需要 gh auth login 完成登录"
-`,
-    form: {
-      ...emptyForm,
-      pluginType: "cli",
-      id: "gh",
-      displayName: "GitHub CLI",
-      installHint: "winget install GitHub.cli",
-      probeCommand: "gh",
-      toolDescription: "GitHub 仓库、Issue 与 PR 操作",
-      toolUsage: "gh pr list --repo <owner>/<repo>",
-      toolExample: "gh pr view 42",
-      toolNotes: "需要 gh auth login 完成登录",
+notes = ${tomlStr(i18n.t("plugins.tplToolGhNotes", "需要 gh auth login 完成登录"))}
+`;
+    },
+    get form(): FormState {
+      return {
+        ...emptyForm,
+        pluginType: "cli",
+        id: "gh",
+        displayName: "GitHub CLI",
+        installHint: "winget install GitHub.cli",
+        probeCommand: "gh",
+        toolDescription: i18n.t("plugins.tplToolGhDesc", "GitHub 仓库、Issue 与 PR 操作"),
+        toolUsage: "gh pr list --repo <owner>/<repo>",
+        toolExample: "gh pr view 42",
+        toolNotes: i18n.t("plugins.tplToolGhNotes", "需要 gh auth login 完成登录"),
+      };
     },
   },
   {
@@ -234,34 +245,38 @@ args = ["-y", "<mcp-server-package>"]
     nameFallback: "面板示例",
     icon: <Plus className="h-4 w-4" />,
     tplKind: "custom",
-    toml: `schema = 1
+    get toml(): string {
+      return `schema = 1
 kind = "tool"
 
 [info]
 id = "service-check"
-display_name = "服务巡检"
+display_name = ${tomlStr(i18n.t("plugins.tplPanelName", "服务巡检"))}
 
 [panel]
-title = "服务状态一览"
+title = ${tomlStr(i18n.t("plugins.tplPanelTitle", "服务状态一览"))}
 
 [[panel.items]]
-label = "前端站点"
+label = ${tomlStr(i18n.t("plugins.tplPanelItemFrontend", "前端站点"))}
 command = "curl -s -o /dev/null -w \"%{http_code}\" https://app.example.com"
 
 [[panel.items]]
-label = "磁盘水位"
+label = ${tomlStr(i18n.t("plugins.tplPanelItemDisk", "磁盘水位"))}
 command = "wmic logicaldisk get caption,freespace,size"
-`,
-    form: {
-      ...emptyForm,
-      pluginType: "custom",
-      id: "service-check",
-      displayName: "服务巡检",
-      panelTitle: "服务状态一览",
-      panelItems: [
-        { label: "前端站点", command: 'curl -s -o /dev/null -w "%{http_code}" https://app.example.com' },
-        { label: "磁盘水位", command: "wmic logicaldisk get caption,freespace,size" },
-      ],
+`;
+    },
+    get form(): FormState {
+      return {
+        ...emptyForm,
+        pluginType: "custom",
+        id: "service-check",
+        displayName: i18n.t("plugins.tplPanelName", "服务巡检"),
+        panelTitle: i18n.t("plugins.tplPanelTitle", "服务状态一览"),
+        panelItems: [
+          { label: i18n.t("plugins.tplPanelItemFrontend", "前端站点"), command: 'curl -s -o /dev/null -w "%{http_code}" https://app.example.com' },
+          { label: i18n.t("plugins.tplPanelItemDisk", "磁盘水位"), command: "wmic logicaldisk get caption,freespace,size" },
+        ],
+      };
     },
   },
   {
@@ -270,7 +285,8 @@ command = "wmic logicaldisk get caption,freespace,size"
     nameFallback: "Skill 示例",
     icon: <Sparkles className="h-4 w-4" />,
     tplKind: "skill",
-    toml: `schema = 1
+    get toml(): string {
+      return `schema = 1
 kind = "tool"
 
 [info]
@@ -278,25 +294,25 @@ id = "code-review"
 display_name = "Code Review"
 
 [skill]
-description = "提交前代码自查清单——逐文件检查错误处理与测试覆盖"
-body = """逐文件检查：
-1. 错误处理是否完整
-2. 新逻辑是否有测试覆盖
-3. 命名与既有风格一致"""
-`,
-    form: {
-      ...emptyForm,
-      pluginType: "skill",
-      id: "code-review",
-      displayName: "Code Review",
-      icon: "",
-      skillEntries: [
-        {
-          name: "",
-          description: "提交前代码自查清单——逐文件检查错误处理与测试覆盖",
-          body: "逐文件检查：\n1. 错误处理是否完整\n2. 新逻辑是否有测试覆盖\n3. 命名与既有风格一致",
-        },
-      ],
+description = ${tomlStr(i18n.t("plugins.tplSkillDesc", "提交前代码自查清单——逐文件检查错误处理与测试覆盖"))}
+body = """${i18n.t("plugins.tplSkillBody", "逐文件检查：\n1. 错误处理是否完整\n2. 新逻辑是否有测试覆盖\n3. 命名与既有风格一致")}"""
+`;
+    },
+    get form(): FormState {
+      return {
+        ...emptyForm,
+        pluginType: "skill",
+        id: "code-review",
+        displayName: "Code Review",
+        icon: "",
+        skillEntries: [
+          {
+            name: "",
+            description: i18n.t("plugins.tplSkillDesc", "提交前代码自查清单——逐文件检查错误处理与测试覆盖"),
+            body: i18n.t("plugins.tplSkillBody", "逐文件检查：\n1. 错误处理是否完整\n2. 新逻辑是否有测试覆盖\n3. 命名与既有风格一致"),
+          },
+        ],
+      };
     },
   },
   {
@@ -305,34 +321,38 @@ body = """逐文件检查：
     nameFallback: "钉钉 CLI 工具",
     icon: <Bot className="h-4 w-4" />,
     tplKind: "cli",
-    toml: `schema = 1
+    get toml(): string {
+      return `schema = 1
 kind = "tool"
 
 [info]
 id = "dingtalk"
-display_name = "钉钉 CLI"
+display_name = ${tomlStr(i18n.t("plugins.tplDingtalkName", "钉钉 CLI"))}
 install_hint = "npm install -g dingtalk-cli"
 
 [probe]
 command = "dingtalk"
 
 [tool]
-description = "钉钉消息发送与群管理"
-usage = "dingtalk send --to <群名> --message <内容>"
-example = "dingtalk send --to 项目群 --message \"构建完成\""
-notes = "需要 DINGTALK_WEBHOOK 环境变量"
-`,
-    form: {
-      ...emptyForm,
-      pluginType: "cli",
-      id: "dingtalk",
-      displayName: "钉钉 CLI",
-      installHint: "npm install -g dingtalk-cli",
-      probeCommand: "dingtalk",
-      toolDescription: "钉钉消息发送与群管理",
-      toolUsage: "dingtalk send --to <群名> --message <内容>",
-      toolExample: "dingtalk send --to 项目群 --message \"构建完成\"",
-      toolNotes: "需要 DINGTALK_WEBHOOK 环境变量",
+description = ${tomlStr(i18n.t("plugins.tplDingtalkDesc", "钉钉消息发送与群管理"))}
+usage = ${tomlStr(i18n.t("plugins.tplDingtalkUsage", "dingtalk send --to <群名> --message <内容>"))}
+example = ${tomlStr(i18n.t("plugins.tplDingtalkExample", 'dingtalk send --to 项目群 --message "构建完成"'))}
+notes = ${tomlStr(i18n.t("plugins.tplDingtalkNotes", "需要 DINGTALK_WEBHOOK 环境变量"))}
+`;
+    },
+    get form(): FormState {
+      return {
+        ...emptyForm,
+        pluginType: "cli",
+        id: "dingtalk",
+        displayName: i18n.t("plugins.tplDingtalkName", "钉钉 CLI"),
+        installHint: "npm install -g dingtalk-cli",
+        probeCommand: "dingtalk",
+        toolDescription: i18n.t("plugins.tplDingtalkDesc", "钉钉消息发送与群管理"),
+        toolUsage: i18n.t("plugins.tplDingtalkUsage", "dingtalk send --to <群名> --message <内容>"),
+        toolExample: i18n.t("plugins.tplDingtalkExample", 'dingtalk send --to 项目群 --message "构建完成"'),
+        toolNotes: i18n.t("plugins.tplDingtalkNotes", "需要 DINGTALK_WEBHOOK 环境变量"),
+      };
     },
   },
 ];

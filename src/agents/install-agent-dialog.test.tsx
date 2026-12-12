@@ -59,3 +59,57 @@ describe("InstallAgentDialog：收尾按钮是描边的次级按钮", () => {
     expect(commands.every((cmd) => cmd === "check_environment" || cmd === "check_prerequisite")).toBe(true);
   });
 });
+
+/**
+ * 安装方式按数据画，不按身份（v0.10.1 E4 第一节）：npm 卡问 `install_hint`，
+ * 内置运行时卡问「无 install_hint 且有 native_install_command」，原生包管理器卡
+ * 只在 npm 方式与原生方式并存时画。三个内置的实际数据组合互不重叠，各守一条。
+ */
+describe("InstallAgentDialog：安装方式按数据画（不按身份）", () => {
+  beforeEach(() => {
+    invokeCommand.mockReset();
+    invokeCommand.mockImplementation((cmd: string) => {
+      if (cmd === "check_environment") return Promise.resolve({ node_installed: true, node_version: "v22.19.0" });
+      if (cmd === "check_prerequisite") return Promise.resolve(true);
+      return Promise.resolve({});
+    });
+  });
+
+  it("只有 install_hint：只画 npm 卡；内置运行时卡与原生包管理器卡都不画", async () => {
+    render(<InstallAgentDialog open agent={agent({})} onOpenChange={vi.fn()} onInstalled={vi.fn()} />);
+
+    await screen.findByText("通过 NPM 安装");
+    expect(screen.queryByText("通过本地 Node 环境运行安装")).toBeNull();
+    expect(screen.queryByText("通过 choco 安装")).toBeNull();
+  });
+
+  it("install_hint 与原生包管理器并存：npm 卡与原生卡都画，不画内置运行时卡", async () => {
+    render(
+      <InstallAgentDialog
+        open
+        agent={agent({ native_install_command: "winget install some-agent", install_package_manager: "winget" })}
+        onOpenChange={vi.fn()}
+        onInstalled={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("通过 NPM 安装");
+    expect(screen.getByText("通过 winget 安装")).toBeInTheDocument();
+    expect(screen.queryByText("通过本地 Node 环境运行安装")).toBeNull();
+  });
+
+  it("只有 native_install_command（无 install_hint）：只画内置运行时卡；npm 卡与原生卡都不画", async () => {
+    render(
+      <InstallAgentDialog
+        open
+        agent={agent({ install_hint: null, native_install_command: "jishu-hub-internal-install" })}
+        onOpenChange={vi.fn()}
+        onInstalled={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("通过本地 Node 环境运行安装");
+    expect(screen.queryByText("通过 NPM 安装")).toBeNull();
+    expect(screen.queryByText("通过 choco 安装")).toBeNull();
+  });
+});

@@ -74,6 +74,8 @@ function makeDeps() {
     takeCompactionRequest: () => true,
     stagedApiRef: { current: null },
     supportsSteerRef: { current: true } as MutableRefObject<boolean>,
+    // 能力位桩：原用例的事件智能体都是 jishu-self，按它声明了标题生成位返回 true（原断言语义不变）。
+    canGenerateSessionTitle: vi.fn((agentId: string): boolean => agentId === "jishu-self"),
     visitedSessions: { current: new Set<string>() },
     setLiveThinkingLevel: vi.fn() as unknown as Dispatch<SetStateAction<string | null>>,
     setOptimisticSessions: vi.fn(),

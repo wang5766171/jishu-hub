@@ -1,6 +1,7 @@
 
 import "@/i18n";
 import { attachRuntimeLogBridge, devLog, hydrateDevLogForced } from "@/lib/dev-log";
+import { flushSessionDrafts, migrateComposerState } from "@/lib/input-history";
 import { startMarketUpdateSignal } from "@/lib/market-update-signal";
 import { installHairline } from "@/lib/hairline";
 import { installScrollMetrics } from "@/lib/scroll-metrics";
@@ -155,11 +156,19 @@ function AppContent() {
     void attachRuntimeLogBridge().then((fn) => {
       unlistenRuntime = fn;
     });
+    // 输入历史/草稿的一次性搬迁（旧版 localStorage 键 → hub 数据目录，逐键
+    // 幂等，中途失败留给下次启动）；页面隐藏时把防抖中还没写出去的草稿立刻落库。
+    void migrateComposerState().catch((e) => devLog("ipc", "Composer state migration failed:", e));
+    const flushDraftsOnHidden = () => {
+      if (document.visibilityState === "hidden") flushSessionDrafts();
+    };
+    document.addEventListener("visibilitychange", flushDraftsOnHidden);
     return () => {
       detachActivity();
       detachHairline();
       detachLinkGate();
       unlistenRuntime?.();
+      document.removeEventListener("visibilitychange", flushDraftsOnHidden);
     };
   }, []);
 
@@ -177,7 +186,7 @@ useEffect(() => {
           }
         }
       })
-      .catch(console.error)
+      .catch((e) => devLog("ipc", "Failed to restore the last project:", e))
       .finally(() => {
         if (!cancelled) setInitialProjectRestored(true);
       });
@@ -200,7 +209,7 @@ useEffect(() => {
         setCurrentProject(defaultWorkspace);
         void persistLastProjectChoice(defaultWorkspace.encoded_name);
       })
-      .catch(console.error);
+      .catch((e) => devLog("ipc", "Failed to load the default workspace:", e));
     return () => { cancelled = true; };
   }, [initialProjectRestored, currentProject]);
 
@@ -218,7 +227,7 @@ useEffect(() => {
 
   const handleEnterProject = useCallback(async (project: Project) => {
     setProjectSessionsLoading(true);
-    refetchProjectMetas(true).catch(console.error);
+    refetchProjectMetas(true).catch((e) => devLog("ipc", "Failed to refetch project metas:", e));
     setCurrentProject(project);
     // 人自己挑了项目（管理页进入 / 手动添加后进入）：记为「上次打开的项目」。
     void persistLastProjectChoice(project.encoded_name);
@@ -288,9 +297,9 @@ useEffect(() => {
           return newProjects.find((p) => p.encoded_name === prev.encoded_name) ?? null;
         });
       })
-      .catch(console.error);
-    refetchNames(true).catch(console.error);
-    refetchProjectMetas(true).catch(console.error);
+      .catch((e) => devLog("ipc", "Failed to refetch projects:", e));
+    refetchNames(true).catch((e) => devLog("ipc", "Failed to refetch session names:", e));
+    refetchProjectMetas(true).catch((e) => devLog("ipc", "Failed to refetch project metas:", e));
   }, [chatAgentId, refetchProjects, refetchNames, refetchProjectMetas]);
 
   const currentProjectMeta = currentProject ? projectMetas?.[currentProject.encoded_name] : undefined;
@@ -336,7 +345,7 @@ useEffect(() => {
       // Clear after navigation
       setTimeout(() => setNavigateToSession(null), 500);
       // Focus main window
-      getCurrentWindow().setFocus().catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
+      getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenFn = fn;
@@ -397,7 +406,7 @@ useEffect(() => {
       return;
     }
     invokeCommand("plugin_preconnect_focus", { projectPath: currentProject.path })
-      .catch((e) => { if (import.meta.env.DEV) console.warn("preconnect focus failed:", e); });
+      .catch((e) => { devLog("plugin", "preconnect focus failed:", e); });
   }, [currentProject?.path]);
 
   // v0.9.6 需求4：标题栏项目标签切换——复刻 floating-restore 模式
@@ -422,7 +431,7 @@ useEffect(() => {
       setNavigateToSession(effective);
       setTimeout(() => setNavigateToSession(null), 500);
     }
-    getCurrentWindow().setFocus().catch((e) => { if (import.meta.env.DEV) console.warn("IPC failed:", e); });
+    getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
   }, [chatAgentId, setChatAgent, projectTabs.leaveSession]);
 
   // v0.10.0 需求2：任务指挥台「进入会话」——步骤的会话就是常规会话；项目按路径在清单里找，
@@ -488,9 +497,9 @@ useEffect(() => {
       pid: number;
     }>("agent-dispatch", (event) => {
       const { agent_id, session_id, transport, program, pid } = event.payload;
-      console.info(
-        `%c[dispatch] ${agent_id} → ${transport}${program ? ` (${program})` : ""}`,
-        "color:#6366f1;font-weight:600",
+      devLog(
+        "ipc",
+        `[dispatch] ${agent_id} → ${transport}${program ? ` (${program})` : ""}`,
         { session_id, pid, transport, program }
       );
     })
@@ -501,7 +510,7 @@ useEffect(() => {
         if (cancelled) fn();
         else unlistenFn = fn;
       })
-      .catch(console.error);
+      .catch((e) => devLog("ipc", "Failed to listen agent-dispatch:", e));
     return () => {
       cancelled = true;
       if (unlistenFn) unlistenFn();
@@ -701,7 +710,7 @@ function AppContentWrapper() {
         <div className="flex-1 overflow-hidden bg-background">
           <OnboardingWizard
             onComplete={() => {
-              invokeCommand("set_onboarded", { value: true }).catch(console.error);
+              invokeCommand("set_onboarded", { value: true }).catch((e) => devLog("ipc", "set_onboarded failed:", e));
               setOnboarded(true);
             }}
           />

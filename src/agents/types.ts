@@ -179,5 +179,7 @@ export const CapabilityFlags: Record<string, bigint> = {
   SUBAGENT_DISPATCH: 1125899906842624n,  // 1<<50
   SUBAGENT_RECEIVE: 2251799813685248n,    // 1<<51
 
+  SESSION_TITLE_GENERATION: 1n << 55n, // 1<<55（hub 读引擎原生会话文件生成 AI 标题并按引擎原生命名落回；仅 pi 通道声明）
+
   RPC_BIDIRECTIONAL: 1152921504606846976n, // 1<<60
 };

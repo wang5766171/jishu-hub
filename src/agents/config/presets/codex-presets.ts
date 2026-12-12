@@ -7,6 +7,10 @@
 //   （docs.bigmodel.cn/cn/coding-plan/tool/codex，base_url=/api/v1）
 // - 自定义：任意 Responses 兼容端点（Chat Completions 兼容 ≠ Responses 兼容）
 
+import { useEffect, useSyncExternalStore } from "react";
+import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
+
 export interface CodexProxyPreset {
   id: string;
   /** i18n key（复用 config.preset.*.name 文案体系） */
@@ -79,58 +83,185 @@ export const CODEX_PROXY_PRESETS: CodexProxyPreset[] = [
   },
 ];
 
-/** 官方直连态的 OpenAI 模型预置（与 PROVIDER_PRESETS openai 条目同源；
- *  v0.7.6 需求2：codex 模型下拉直连态也有预置可选）。 */
-/** 自定义模型记忆（localStorage，按渠道隔离；"direct" = 直连态）。
- *  模型 ID 不落 codex 原生配置——列表是纯前端候选补充，避免污染
- *  config.toml；渠道切换后各自记忆互不串扰。 */
-const CUSTOM_MODELS_STORAGE_KEY = "jishu-hub:codex-custom-models";
+// ── 自定义模型记忆（v0.10.1：localStorage → 后端 channel_custom_models 库：
+//    用户实质数据落 Hub 的 SQLite，浏览器本地存储只作显示层缓存）──
+// agentId 固定 "codex"，channelKey = 渠道 id（"direct" = 直连态）。模型 ID 不落
+// codex 原生配置——列表是纯前端候选补充，避免污染 config.toml；渠道切换后
+// 各自记忆互不串扰。小仓库模式（同 command-expand-state.ts）：内存一份
+// Map<渠道id, 清单> + 订阅；组件经 useCodexCustomModels 订阅——先按空列表
+// 画、读到以后重画；增删即时改内存再异步整组落库，后端不可用时降级为空
+// 列表、不抛到界面。
 
-function loadCustomModelMap(): Record<string, string[]> {
-  try {
-    const raw = localStorage.getItem(CUSTOM_MODELS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed as Record<string, unknown>)
-        .filter(([, v]) => Array.isArray(v))
-        .map(([k, v]) => [k, (v as unknown[]).filter((m): m is string => typeof m === "string")]),
-    );
-  } catch {
-    return {};
+/** channel_custom_models 库的条目形状（条目至少有 id；set 是整组覆盖）。 */
+interface CustomModelEntry {
+  id: string;
+}
+
+const CODEX_AGENT_ID = "codex";
+const EMPTY_MODELS: string[] = [];
+
+/** 内存仓库：渠道 id → 模型 id 清单（渠道首查后端填充；增删即时生效）。 */
+const customModels = new Map<string, string[]>();
+/** 在途的渠道首查（防重复发读命令）。 */
+const loadingChannels = new Set<string>();
+/** 每渠道的本地写版本：首查在途时发生过本地写（增删/搬迁写入），读到的
+ *  旧快照就不作数——内存与后端都已是更新的真相。 */
+const localRev = new Map<string, number>();
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  for (const fn of listeners) {
+    try {
+      fn();
+    } catch {
+      /* 单个监听者异常不扩散 */
+    }
   }
 }
 
-/** 读取渠道的自定义模型候选（异常环境降级为空列表）。 */
-export function codexCustomModelsFor(providerId: string): string[] {
-  return loadCustomModelMap()[providerId] ?? [];
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
-/** 追加渠道自定义模型（去重、保持插入序；不可用时静默忽略）。 */
+/** 后端返回的条目数组 → 模型 id 清单（非对象/无 id 的条目丢弃）。 */
+function toIds(entries: unknown): string[] {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .map((e) => (typeof e === "object" && e !== null ? (e as CustomModelEntry).id : ""))
+    .filter((id) => id.length > 0);
+}
+
+/** 改内存并通知订阅者（每次本地写推进该渠道的版本号）。 */
+function applyLocalList(providerId: string, ids: string[]): void {
+  customModels.set(providerId, ids);
+  localRev.set(providerId, (localRev.get(providerId) ?? 0) + 1);
+  emit();
+}
+
+/** 首次用到某渠道时拉一次后端清单；读失败不记缓存（快照持续按空列表
+ *  降级），下次挂载重试。 */
+function ensureChannelLoaded(providerId: string): void {
+  if (!providerId || customModels.has(providerId) || loadingChannels.has(providerId)) return;
+  void migrateLegacyCustomModels();
+  loadingChannels.add(providerId);
+  const revAtLoad = localRev.get(providerId) ?? 0;
+  invokeCommand<CustomModelEntry[] | null>("channel_custom_models_get", {
+    agentId: CODEX_AGENT_ID,
+    channelKey: providerId,
+  })
+    .then((entries) => {
+      loadingChannels.delete(providerId);
+      // 在途期间发生过本地写：这份按发出时刻算的旧快照丢弃（null 也不把
+      // 内存覆盖成空——本地写入可能就是首查还没追上的那批）。
+      if ((localRev.get(providerId) ?? 0) !== revAtLoad) return;
+      if (entries !== null) customModels.set(providerId, toIds(entries));
+      else customModels.set(providerId, []);
+      emit();
+    })
+    .catch(() => {
+      // 后端不可用：降级为空列表、不抛到界面；不记缓存，下次挂载重试。
+      loadingChannels.delete(providerId);
+    });
+}
+
+// ── 一次性搬迁：老版本把清单存在 localStorage 的 jishu-hub:codex-custom-models
+//    （{ 渠道id → 模型id数组 }）。模块第一次被用到时搬一次：后端没有记录
+//    （get 返回 null）的渠道才写入；全部处理完才删掉这个键；任何一步失败
+//    就留着键，下次启动（模块重新加载）再试。搬完之后这个键不再读写。
+
+const LEGACY_STORAGE_KEY = "jishu-hub:codex-custom-models";
+
+let legacyMigration: Promise<void> | null = null;
+
+/** 解析老键的内容（缺键/坏 JSON/形状不对都按「没有老数据」处理）。 */
+function parseLegacyMap(raw: string | null): Record<string, string[]> {
+  if (!raw) return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+  return Object.fromEntries(
+    Object.entries(parsed as Record<string, unknown>)
+      .filter(([, v]) => Array.isArray(v))
+      .map(([k, v]) => [k, (v as unknown[]).filter((m): m is string => typeof m === "string")]),
+  );
+}
+
+function migrateLegacyCustomModels(): Promise<void> {
+  if (legacyMigration) return legacyMigration;
+  legacyMigration = (async () => {
+    let legacy: Record<string, string[]>;
+    try {
+      legacy = parseLegacyMap(localStorage.getItem(LEGACY_STORAGE_KEY));
+    } catch {
+      return; // localStorage 不可用（隐私模式等）：没有老数据可搬
+    }
+    for (const [channelKey, ids] of Object.entries(legacy)) {
+      const existing = await invokeCommand<CustomModelEntry[] | null>(
+        "channel_custom_models_get",
+        { agentId: CODEX_AGENT_ID, channelKey },
+      );
+      if (existing !== null) continue; // 后端已有记录：不覆盖
+      await invokeCommand("channel_custom_models_set", {
+        agentId: CODEX_AGENT_ID,
+        channelKey,
+        models: ids.map((id) => ({ id })),
+      });
+      applyLocalList(channelKey, [...ids]);
+    }
+    localStorage.removeItem(LEGACY_STORAGE_KEY); // 全部处理完才删键
+  })().catch(() => {
+    // 中途失败：留着键下次再试（同会话里再次触发也重试）。
+    legacyMigration = null;
+  });
+  return legacyMigration;
+}
+
+/** 渠道的自定义模型清单（先按空列表画、读到以后重画；后端不可用降级为空）。 */
+export function useCodexCustomModels(providerId: string): string[] {
+  useEffect(() => {
+    ensureChannelLoaded(providerId);
+  }, [providerId]);
+  return useSyncExternalStore(
+    subscribe,
+    () => customModels.get(providerId) ?? EMPTY_MODELS,
+    () => EMPTY_MODELS,
+  );
+}
+
+/** 追加渠道自定义模型（去重、保持插入序；即时生效再异步落库，失败只记日志）。 */
 export function rememberCodexCustomModel(providerId: string, model: string): void {
   const id = model.trim();
-  if (!id) return;
-  try {
-    const map = loadCustomModelMap();
-    const list = map[providerId] ?? [];
-    if (list.includes(id)) return;
-    map[providerId] = [...list, id];
-    localStorage.setItem(CUSTOM_MODELS_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // localStorage 不可用（隐私模式等）时仅放弃记忆，不影响选择本身
-  }
+  if (!providerId || !id) return;
+  const list = customModels.get(providerId) ?? EMPTY_MODELS;
+  if (list.includes(id)) return;
+  persistCustomModels(providerId, [...list, id]);
 }
 
 /** 删除渠道自定义模型（v0.7.6 需求3 迭代六：渠道模型列表的删除入口）。 */
 export function removeCodexCustomModel(providerId: string, model: string): void {
-  try {
-    const map = loadCustomModelMap();
-    const list = map[providerId];
-    if (!list?.includes(model)) return;
-    map[providerId] = list.filter((m) => m !== model);
-    localStorage.setItem(CUSTOM_MODELS_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // 同上：记忆层失败静默
-  }
+  if (!providerId) return;
+  const list = customModels.get(providerId);
+  if (!list?.includes(model)) return;
+  persistCustomModels(providerId, list.filter((m) => m !== model));
+}
+
+/** 整组落库（set 是覆盖语义，条目至少带 id）；失败不回滚内存、不抛到界面。 */
+function persistCustomModels(providerId: string, ids: string[]): void {
+  applyLocalList(providerId, ids);
+  void invokeCommand("channel_custom_models_set", {
+    agentId: CODEX_AGENT_ID,
+    channelKey: providerId,
+    models: ids.map((id) => ({ id })),
+  }).catch((e) => devLog("ipc", "channel_custom_models_set failed:", e));
+}
+
+/** 测试用：清空内存仓库与搬迁状态（不碰 localStorage——由用例自管）。 */
+export function resetCodexCustomModelsForTest(): void {
+  customModels.clear();
+  loadingChannels.clear();
+  localRev.clear();
+  legacyMigration = null;
+  emit();
 }

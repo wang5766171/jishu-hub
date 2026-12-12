@@ -80,6 +80,8 @@ function makeDeps() {
     sessionsRef: { current: null } as MutableRefObject<Session[] | null>,
     stagedApiRef: { current: null } as MutableRefObject<StagedGuideApi | null>,
     supportsSteerRef: { current: true } as MutableRefObject<boolean>,
+    // 能力位桩：原用例的事件智能体都是 jishu-self，按它声明了标题生成位返回 true（原断言语义不变）。
+    canGenerateSessionTitle: vi.fn((agentId: string): boolean => agentId === "jishu-self"),
     syncSessionListMessagesRef: { current: vi.fn<(sessionId: string, messages: Message[]) => void>() },
     runStagedCompactionRef: { current: null } as MutableRefObject<StagedCompactionRunner | null>,
     takeCompactionRequest: () => true,
@@ -141,7 +143,7 @@ describe("评审修复轮 R2：事件管线", () => {
 
   afterEach(() => {
     stop?.();
-    for (const sid of ["s1", "pending-1795000000000", "01ffff00-aaaa-7000-8000-000000000000", "s-fresh"]) {
+    for (const sid of ["s1", "pending-1795000000000", "01ffff00-aaaa-7000-8000-000000000000", "s-fresh", "s-cap-non-jishu", "s-cap-undeclared"]) {
       streamStore.drop(sid);
     }
     setWindowActiveForTest(true);
@@ -223,6 +225,24 @@ describe("评审修复轮 R2：事件管线", () => {
     streamStore.start("s3", "普通问题");
     turnComplete("s3", "Complete");
     expect(vi.mocked(invokeCommand).mock.calls.some(([cmd]) => cmd === "session_generate_title")).toBe(true);
+  });
+
+  it("标题生成按能力位不按身份：非 jishu-self 的智能体声明了这一位 → 照常生成标题", () => {
+    // 桩声明：other-agent 声明了标题生成位（jishu-self 反而没声明）——管线问的是能力位，
+    // 改成按身份判（agent_id === "jishu-self"）这条就红。
+    deps.activeIdRef.current = "other-agent"; // 让事件不被「非当前智能体」过滤丢掉
+    deps.canGenerateSessionTitle = vi.fn((agentId: string): boolean => agentId === "other-agent");
+    streamStore.start("s-cap-non-jishu", "普通问题");
+    emit({ agent_id: "other-agent", session_id: "s-cap-non-jishu", data: { kind: "turn_complete", reason: "Complete", usage: null } });
+    expect(vi.mocked(invokeCommand).mock.calls.some(([cmd]) => cmd === "session_generate_title")).toBe(true);
+  });
+
+  it("标题生成按能力位不按身份：jishu-self 没声明这一位 → 不生成标题", () => {
+    // 桩声明：jishu-self 没声明这一位——管线若按身份判（agent_id === "jishu-self"）这条就红。
+    deps.canGenerateSessionTitle = vi.fn((): boolean => false);
+    streamStore.start("s-cap-undeclared", "普通问题");
+    turnComplete("s-cap-undeclared", "Complete");
+    expect(vi.mocked(invokeCommand).mock.calls.some(([cmd]) => cmd === "session_generate_title")).toBe(false);
   });
 
   it("普通消息流以中止收场：用户消息照常提交（对照组）", () => {

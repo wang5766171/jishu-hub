@@ -251,8 +251,8 @@ export function formatCount(n: number, t: TFunction): string {
  * （亮/暗）主题统一灰不抢焦点；ml-1 与「/周」保持间距。 */
 function trendClass(trend: string): string {
   const color = trend.includes("▲")
-    ? "text-muted-foreground colorful:text-emerald-600"
-    : "text-muted-foreground colorful:text-red-500";
+    ? "text-muted-foreground colorful:text-(--state-ok-ink)"
+    : "text-muted-foreground colorful:text-(--state-err-ink)";
   return `ml-1 ${color}`;
 }
 
@@ -557,7 +557,7 @@ export function PluginMarketPanel({
   /** 技能类示例：模板句（需求4 D4-4——不再复用描述首句，与说明文字同文
    * 无信息量；skillhub 元数据暂无示例字段，给可操作的用法句式）。 */
   const firstSentence = useCallback((text: string) => {
-    const name = text.split(/[。．!？！?\n]/)[0]?.trim() || text.slice(0, 24) || "该技能";
+    const name = text.split(/[。．!？！?\n]/)[0]?.trim() || text.slice(0, 24) || t("market.skillFallbackName", "该技能");
     return t("market.skillFirstUse", {
       defaultValue: "在会话里说：使用「{{name}}」完成对应任务",
       name,
@@ -1046,7 +1046,7 @@ export function PluginMarketPanel({
       <div
         role="status"
         data-installed-notice={where}
-        className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-foreground"
+        className="flex flex-wrap items-center gap-2 rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-foreground"
       >
         <span className="flex-1">
           {installedUnknown
@@ -1619,7 +1619,7 @@ export function PluginMarketPanel({
                                       name: pkgDirOf(overrideEntry.replaced_by),
                                     });
                             return (
-                              <span className="max-w-32 truncate text-2xs text-amber-600/90" title={hint}>
+                              <span className="max-w-32 truncate text-2xs text-(--state-warn-ink)/90" title={hint}>
                                 {badge}
                               </span>
                             );
@@ -1950,7 +1950,7 @@ export function PluginMarketPanel({
                     </span>
                     {skill.publisher_verified && (
                       <span title={t("market.verified", "认证发布者")}>
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-(--state-ok-ink)" />
                       </span>
                     )}
                   </div>
@@ -1967,7 +1967,7 @@ export function PluginMarketPanel({
                       </span>
                     )}
                     {skill.requires_api_key && (
-                      <span className="text-amber-600">{t("market.needsApiKey", "需要 API Key")}</span>
+                      <span className="text-(--state-warn-ink)">{t("market.needsApiKey", "需要 API Key")}</span>
                     )}
                   </div>
                   <div className="mt-auto flex items-center gap-1 pt-1">
@@ -2115,10 +2115,10 @@ export function PluginMarketPanel({
                     <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{skillDetail.category}</span>
                   )}
                   {skillDetail.publisher_verified && (
-                    <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-600">{t("market.publisherVerified", "发布者已验证")}</span>
+                    <span className="rounded bg-fill px-1.5 py-0.5 text-(--state-ok-ink)">{t("market.publisherVerified", "发布者已验证")}</span>
                   )}
                   {skillDetail.requires_api_key && (
-                    <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-600">{t("onboarding.needsKey", "需要 API Key")}</span>
+                    <span className="rounded bg-fill px-1.5 py-0.5 text-(--state-warn-ink)">{t("onboarding.needsKey", "需要 API Key")}</span>
                   )}
                 </div>
                 {skillDetail.publisher_name && (
@@ -2237,7 +2237,7 @@ export function PluginMarketPanel({
                       {runState === "skipped" ? ` · ${t("market.bundleSkipped", "未安装")}` : ""}
                     </span>
                     {runState === "confirm" && (
-                      <span className="mt-0.5 block text-2xs text-amber-600">
+                      <span className="mt-0.5 block text-2xs text-(--state-warn-ink)">
                         {t("market.bundleConfirm", "需确认")}
                       </span>
                     )}
@@ -2249,7 +2249,7 @@ export function PluginMarketPanel({
                     )}
                   </span>
                   {runState === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
-                  {runState === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600" />}
+                  {runState === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-(--state-warn-ink)" />}
                   {runState === "ok" && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--icon-success)]" />}
                   {runState === "fail" && <X className="h-3.5 w-3.5 shrink-0 text-(--state-err-ink)" />}
                   {runState === "skipped" && <Minus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}

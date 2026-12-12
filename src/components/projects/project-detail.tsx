@@ -7,10 +7,10 @@ import { ExternalLink, Trash2, Settings, ChevronRight, Brain, ScrollText } from 
 import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { useAgent } from "@/agents";
 import { useInvoke } from "@/hooks/use-invoke";
-import { CLAUDE_MODEL_CATALOG } from "@/agents/config/presets/claude-models";
-import { OPENCODE_MODEL_CATALOG } from "@/agents/config/presets/opencode-models";
+import { modelCatalogOptionsFor } from "@/agents/config/presets/model-catalogs";
 import { ProjectSettingsForm } from "@/components/projects/project-settings-form";
 import { AgentSelect } from "@/components/projects/agent-select";
 import { ProjectMetaEditor } from "@/components/projects/project-meta-editor";
@@ -118,10 +118,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
           })),
         )
       : settingsSurface.kind === "supported" && settingsSurface.fields?.includes("model")
-        ? settingsAgent?.config_surface?.kind === "structured" &&
-            settingsAgent.config_surface.model_catalog === "opencode"
-          ? OPENCODE_MODEL_CATALOG.map((m) => ({ value: m.value, label: t(m.labelKey) }))
-          : CLAUDE_MODEL_CATALOG.map((m) => ({ value: m.value, label: t(m.labelKey) }))
+        ? modelCatalogOptionsFor(settingsAgent?.config_surface, t)
         : [];
   // v0.10.0 需求1：原先这里只读展示 CLAUDE.md——现在「项目指令」页签按智能体给出的
   // 指令文件清单就地编辑（含 CLAUDE.md），只读卡片不再需要。
@@ -138,7 +135,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
       onRemoved?.();
       onClose();
     } catch (err) {
-      console.error("Failed to remove project:", err);
+      devLog("ipc", "Failed to remove project:", err);
     }
   };
 
@@ -210,7 +207,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">{t("projects.claudeMd")}</span>
-                  <span className={project.has_claude_md ? "text-green-500" : "text-muted-foreground"}>
+                  <span className={project.has_claude_md ? "text-(--state-ok-ink)" : "text-muted-foreground"}>
                     {project.has_claude_md ? t("common.yes") : t("common.no")}
                   </span>
                 </div>
@@ -255,7 +252,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
                   void invokeCommand("open_in_terminal", {
                     agentId: effectiveSettingsAgentId,
                     projectPath: project.path,
-                  }).catch((err) => console.error("open_in_terminal failed:", err))
+                  }).catch((err) => devLog("ipc", "open_in_terminal failed:", err))
                 }
               >
                 <ExternalLink className="h-4 w-4" />
@@ -275,7 +272,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
                       onSplit?.();
                       onClose();
                     } catch (err) {
-                      console.error("Failed to split project:", err);
+                      devLog("ipc", "Failed to split project:", err);
                     }
                   }}
                 >

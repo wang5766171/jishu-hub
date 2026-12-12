@@ -101,7 +101,7 @@ import {
   commitAssistantWithInteractions,
   type InteractionInsertion,
 } from "@/lib/deferred-user-message";
-import { AgentSwitcher, useAgent } from "@/agents";
+import { AgentSwitcher, CapabilitySet, useAgent } from "@/agents";
 import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
@@ -119,7 +119,7 @@ import { SessionWaitingPill, locateWaitingPanel } from "@/components/sessions/se
 import { userFacingError } from "@/lib/user-facing-error";
 import { retryDotState } from "@/lib/retry-reason";
 import { NEW_SESSION_PLACEHOLDER } from "@/features/session-kernel/session-placeholder";
-import { getSessionDraft, setSessionDraft } from "@/lib/input-history";
+import { useSessionDraft } from "@/lib/input-history";
 import {
   getSessionUsage,
   sessionUsageFromRow,
@@ -232,7 +232,7 @@ export function ChatPage({
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
-  const { chatAgentId, chatAgent, chatCapabilities: capabilities, setChatAgent } = useAgent();
+  const { chatAgentId, chatAgent, chatCapabilities: capabilities, setChatAgent, agents } = useAgent();
   // 兼容别名：active / activeId 在本文件大量使用，统一指向会话作用域。
   const activeId = chatAgentId;
   const active = chatAgent;
@@ -284,10 +284,10 @@ export function ChatPage({
     try {
       await compaction.setAuto(enabled);
     } catch (err) {
-      console.error("Set auto compaction failed:", err);
-      void alertDialog({ title: "设置自动压缩失败", description: userFacingError(err) });
+      devLog("ipc", "Set auto compaction failed:", err);
+      void alertDialog({ title: t("sessions.autoCompactSetFailed", "设置自动压缩失败"), description: userFacingError(err) });
     }
-  }, [activeId, alertDialog]);
+  }, [activeId, alertDialog, t]);
 
   // Mid-turn steer (inject guidance without stopping output) is possible for
   // transports with a native steer channel: Pi-RPC (`steer` command, real
@@ -304,6 +304,21 @@ export function ChatPage({
   const supportsSteerRef = useRef(supportsSteer);
   supportsSteerRef.current = supportsSteer;
 
+  // 事件管线（mount-only）用的「这家智能体能不能生成会话标题」：按能力位
+  //（SESSION_TITLE_GENERATION）查，不按智能体身份。智能体列表每渲染刷新进
+  // ref（同 supportsSteerRef 的写法），回调本身稳定——effect 只挂一次。
+  const capabilitiesByIdRef = useRef(
+    new Map(agents.map((a) => [a.id, new CapabilitySet(a.capabilities)])),
+  );
+  capabilitiesByIdRef.current = new Map(
+    agents.map((a) => [a.id, new CapabilitySet(a.capabilities)]),
+  );
+  const canGenerateSessionTitle = useCallback(
+    (agentId: string) =>
+      capabilitiesByIdRef.current.get(agentId)?.has("SESSION_TITLE_GENERATION") ?? false,
+    [],
+  );
+
   // selectedSession: null or real backend UUID — never fake IDs
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
   // v0.9.8 需求24：正在查看的会话 = 已读。挂在选中态上而不是各条「打开会话」的路径上——
@@ -311,6 +326,9 @@ export function ChatPage({
   useUnreadClearedOnView(selectedSession);
   // 输入历史/草稿作用域（A6）：草稿按 项目+会话 维度，历史按项目维度。
   const draftSessionKey = projectId ? `${projectId}:${selectedSession ?? "new"}` : null;
+  // 草稿现在是「内存缓存 + 后端权威」：这里挂上订阅（读到后端草稿会经缓存
+  // 推给输入框的恢复逻辑），写入先改缓存再防抖落库。
+  const { draft: sessionDraftValue, setDraft: setSessionDraftValue } = useSessionDraft(draftSessionKey);
   const [sessionMessages, setSessionMessages] = useState<Message[]>([]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -444,7 +462,7 @@ export function ChatPage({
       // instructions = `/compact` 后面的补充要求，作为摘要指令交给引擎。
       await requestCompaction(instructions);
     } catch (err) {
-      console.error("Compact failed:", err);
+      devLog("ipc", "Compact failed:", err);
       void alertDialog({ title: t("sessions.compactFailed"), description: userFacingError(err) });
     }
   }, [requestCompaction, alertDialog, t]);
@@ -458,7 +476,7 @@ export function ChatPage({
         projectPath: context.projectPath || projectPathRef.current,
       })
       .catch((err) => {
-        console.error("Compact failed:", err);
+        devLog("ipc", "Compact failed:", err);
         void alertDialog({ title: t("sessions.compactFailed"), description: userFacingError(err) });
         // 提示之后仍如实上抛：事件管线据此把这一条放回待发送区
         throw err;
@@ -731,7 +749,7 @@ export function ChatPage({
     // 需求9 补充2：同 [projectId] effect——缓存保留直出（见上）。
     newSessionStreamIdsRef.current.clear();
     setListRefreshKey(Date.now());
-    refetchNames(true).catch(console.error);
+    refetchNames(true).catch((e) => devLog("session", "refetch session names failed:", e));
   }, [activeId, projectId, refetchNames]);
 
   // Navigate to a specific session (triggered by floating window restore)
@@ -795,7 +813,7 @@ export function ChatPage({
       deleteCachedSessionMessages(newId);
       void handleSelectSession(newId);
     } catch (err) {
-      console.error("Failed to fork session:", err);
+      devLog("session", "Failed to fork session:", err);
       await alertDialog({ title: t("sessions.forkFailedTitle", "创建分支失败"), description: userFacingError(err) });
     } finally {
       setForking(false);
@@ -816,7 +834,7 @@ export function ChatPage({
         expectText: rawText,
       });
     } catch (err) {
-      console.error("edit_last_user_message failed:", err);
+      devLog("session", "edit_last_user_message failed:", err);
       await alertDialog({ title: t("sessions.editLastFailed", "编辑失败"), description: userFacingError(err) });
       return;
     }
@@ -853,7 +871,7 @@ export function ChatPage({
     } catch (err) {
       // 工具清单拉取失败不阻塞重发（token 按原文发送；同 composeOutgoing
       // 的失败策略——阻塞会导致普通消息也发不出）。
-      console.warn("session_tool_list before edit resend failed:", err);
+      devLog("session", "session_tool_list before edit resend failed:", err);
     }
     // 收版反馈（2026-11-13 用户裁决「编辑的时候能编辑工具」）：编辑态删除/
     // 保留工具调用——重发时把「保留的工具集」作为本条消息的工具集交给
@@ -890,7 +908,7 @@ export function ChatPage({
         ...(finalToolIds !== undefined ? { toolIds: finalToolIds } : {}),
       });
     } catch (err) {
-      console.error("resend after edit failed:", err);
+      devLog("session", "resend after edit failed:", err);
       streamStore.drop(sid);
       // v0.9.8 需求2（F1）：重发失败回滚——乐观追加的编辑消息从缓存与状态
       // 移除，编辑文本回填输入框（停止清队回填同款语义），用户可改后手动
@@ -911,7 +929,7 @@ export function ChatPage({
           // 已切到别的会话。缓存按会话写；正文只在仍选中该会话时才动。
           commitSessionMessages(sid, visible, { selectedSessionRef, setSessionMessages });
         } catch (reloadErr) {
-          console.warn("reload after edit-resend rollback failed:", reloadErr);
+          devLog("session", "reload after edit-resend rollback failed:", reloadErr);
         }
       } else {
         commitSessionMessages(sid, rollback.messages ?? [], { selectedSessionRef, setSessionMessages });
@@ -1037,9 +1055,9 @@ export function ChatPage({
           }
           try {
             await invokeCommand("rename_session", { sessionId, name: newName });
-            refetchNames(true).catch(console.error);
+            refetchNames(true).catch((e) => devLog("session", "refetch session names failed:", e));
           } catch (err) {
-            console.error("Rename via /name failed:", err);
+            devLog("session", "Rename via /name failed:", err);
             void alertDialog({ title: t("sessions.renameTitle"), description: userFacingError(err) });
           }
         },
@@ -1133,31 +1151,6 @@ export function ChatPage({
     });
   }, [onRegisterReload]);
 
-  // Listen for cross-page session open requests
-  useEffect(() => {
-    const onStorage = () => {
-      try {
-        const raw = localStorage.getItem("jishu:open-session");
-        if (!raw) return;
-        localStorage.removeItem("jishu:open-session");
-        const { sessionId } = JSON.parse(raw) as { sessionId: string };
-        if (sessionId && handleSelectSessionRef.current) {
-          handleSelectSessionRef.current(sessionId);
-        }
-      } catch (e) {
-        console.error("Failed to handle open-session event", e);
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    // Also poll on mount (storage event only fires on OTHER windows)
-    onStorage();
-    const interval = setInterval(onStorage, 500);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      clearInterval(interval);
-    };
-  }, []);
-
   const handleNewSession = async () => {
     if (!projectId) return;
 
@@ -1195,7 +1188,7 @@ export function ChatPage({
         try {
           await invokeCommand<boolean>("focus_session_terminal", { sessionId });
         } catch (err) {
-          console.warn("Failed to focus session terminal:", err);
+          devLog("ipc", "Failed to focus session terminal:", err);
         }
         setLoadingSessionId(null);
         return;
@@ -1213,7 +1206,7 @@ export function ChatPage({
         agentId: activeId ?? "",
       });
     } catch (err) {
-      console.error("Failed to resume session:", err);
+      devLog("session", "Failed to resume session:", err);
     } finally {
       setLoadingSessionId(null);
     }
@@ -1256,8 +1249,8 @@ export function ChatPage({
         void handleNewSession();
       }
     } catch (err) {
-      console.error("Failed to delete session:", err);
-      await alertDialog({ title: "删除会话失败", description: userFacingError(err) });
+      devLog("session", "Failed to delete session:", err);
+      await alertDialog({ title: t("sessions.sessionDeleteFailed", "删除会话失败"), description: userFacingError(err) });
     }
   }, [activeId, projectId, sessions, sessionNames, confirmDialog, alertDialog, t, selectedSession]);
 
@@ -1322,7 +1315,7 @@ export function ChatPage({
       // 变化即点击反馈的一部分。
       setListRefreshKey((k) => k + 1);
     } catch (e) {
-      console.error(e);
+      devLog("session", "refresh_session（刷新会话）failed:", e);
       void alertDialog({
         title: t("sessions.refreshFailedTitle", "刷新会话失败"),
         description: userFacingError(e),
@@ -1623,7 +1616,7 @@ export function ChatPage({
     if (pluginMatch) {
       const fired = await runPluginQuickAction(pluginMatch[1], selectedSession);
       if (!fired) {
-        console.warn(`[slash] /plugin ${pluginMatch[1]} 未命中可触发的插件或动作`);
+        devLog("plugin", `[slash] /plugin ${pluginMatch[1]} 未命中可触发的插件或动作`);
       }
       return true;
     }
@@ -1664,6 +1657,7 @@ export function ChatPage({
         setPendingInteractions,
         setSelectedSession,
         setSessionMessages,
+        canGenerateSessionTitle,
         refreshSessionUsage,
         t,
       }),
@@ -1737,7 +1731,7 @@ export function ChatPage({
               type="button"
               onClick={() => onNavigateAgentModels?.()}
               title={t("sessions.modelNotConfigured")}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-500 transition-fast hover:bg-amber-500/20"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-l3 bg-fill px-2 text-xs text-(--state-warn-ink) transition-fast hover:bg-fill-hover"
             >
               <Cpu className="h-3 w-3" />
               {t("sessions.goModelConfig")}
@@ -2084,8 +2078,8 @@ export function ChatPage({
                           <div className={USER_BUBBLE_WRAP_CLASS}>
                             <div className="flex items-center gap-2 mb-0.5 text-2xs">
                               <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 dark:text-amber-500">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                              <span className="inline-flex items-center gap-1 rounded-full bg-fill px-1.5 py-0.5 font-medium text-(--state-warn-ink)">
+                                <span className="h-1.5 w-1.5 rounded-full bg-(--state-warn)" />
                                 {t("sessions.steered")}
                               </span>
                             </div>
@@ -2156,9 +2150,9 @@ export function ChatPage({
               allowFiles={capabilities ? (capabilities.has("FILE_INPUT") || capabilities.has("IMAGE_INPUT")) : true}
               agentDisplayName={active?.display_name}
               placeholder={startAdapter?.placeholder}
-              initialDraft={getSessionDraft(draftSessionKey)}
+              initialDraft={sessionDraftValue}
               historyScope={projectId}
-              onDraftChange={(v) => setSessionDraft(draftSessionKey, v)}
+              onDraftChange={setSessionDraftValue}
               // 发起页不列扩展命令、手输也不发（为什么见 `composerSlashCommands`）。
               slashCommands={composerSlashCommands}
               trailingControls={modelTrailingControls}
@@ -2297,7 +2291,7 @@ export function ChatPage({
                           origin: ins.origin ?? null,
                         })),
                       }).catch((err: unknown) => {
-                        console.warn("Failed to persist interaction blocks after abort:", err);
+                        devLog("session", "Failed to persist interaction blocks after abort:", err);
                       });
                     }
 
@@ -2318,7 +2312,7 @@ export function ChatPage({
                         text: state.text,
                         thinking: state.thinking,
                       }).catch((err: unknown) => {
-                        console.warn("Failed to persist partial assistant after abort:", err);
+                        devLog("session", "Failed to persist partial assistant after abort:", err);
                       });
                     }
                     // v0.9.4 需求7 测试期重构：本地提交后**不再 drop**（旧 drop 在
@@ -2400,7 +2394,7 @@ export function ChatPage({
                       setCachedSessionMessages(selectedSession, visibleMessages);
                       setSessionMessages(visibleMessages);
                     } catch (e) {
-                      console.error("Failed to refresh messages after abort", e);
+                      devLog("session", "Failed to refresh messages after abort", e);
                     }
                   }
                 }
