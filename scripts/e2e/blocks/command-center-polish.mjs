@@ -20,7 +20,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { expect } from "../lib-pw.mjs";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
 import { openFromSessionHub, restoreChinese, switchToEnglish } from "./common-v0100.mjs";
 import {
   cancelTaskGui,
@@ -832,17 +832,18 @@ export const commandCenterPolishModelCases = [
   },
   {
     id: "CQ-6",
-    name: "真实出方案不闪代码块：一句话发起一个事项明确的任务，从主智能体回话到方案落地一直盯着会话——没有 jishu-action 代码块、不露方案原文，直接是「主智能体的决定」和方案卡片",
+    name: "真实出方案不闪代码块：一句话发起一个事项明确的任务，从主智能体回话到方案落地一直盯着会话——没有 jishu-action 代码块、不露方案原文，直接是方案卡片",
     feature: "动作块在直播里的显示",
-    steps: "一次性项目 → 一句话发起任务（事项明确）→ 主智能体回话那一轮每 150 毫秒读一次会话、出方案那一轮每 700 毫秒读一次 → 等方案落地 → 核对会话里的「主智能体的决定」和方案卡片",
-    expect: "全程没有把动作块当普通代码块画出来（代码块的语言是 jishu-action、或文字里露出 jishu-action），也没露出方案的原文；会话里有「主智能体的决定」；方案卡片上的步骤 = 任务的步骤；任务停在待确认方案。主智能体是在回复末尾写动作块的那种智能体时还能看到占位「正在读取主智能体的决定…」——内置智能体经 jishu_action 工具交动作，回复文字里没有动作块，这时占位看不到，如实记一笔",
+    steps: "一次性项目 → 一句话发起任务（事项明确）→ 主智能体回话那一轮每 150 毫秒读一次会话、出方案那一轮每 700 毫秒读一次 → 等方案落地 → 核对方案卡片 → 读主智能体会话的落盘记录，看方案是经工具交的还是在回复里写动作块交的",
+    expect: "全程没有把动作块当普通代码块画出来（代码块的语言是 jishu-action、或文字里露出 jishu-action），也没露出方案的原文；方案卡片上的步骤 = 任务的步骤；任务停在待确认方案。方案怎么交的以落盘记录为准：调了 jishu_action 工具 = 经工具交，回复文字里没有动作块，「正在读取主智能体的决定…」的占位和「主智能体的决定」小条按设计不画；没调工具 = 在回复里写动作块，这时占位和小条该看得到，看不到才算没核对",
     needs: "model",
     timeoutMs: 900000,
     restore: restorePolish,
     // 判别线：直播期间出现了语言是 jishu-action 的普通代码块 / 露出了 jishu-action 字样或方案原文 /
-    // 卡片和任务步骤对不上 / 方案没停在待确认方案 —— 会红。看到占位、「主智能体的决定」与否只记录、不判红
-    //（「出方案改成一段」起内置智能体一次调用就把验收标准和方案一起交上来，那次调用后面紧跟的是方案卡片、不再画小条；
-    // 写动作块的那种智能体由 one-turn 的 OT-3 走）。
+    // 卡片和任务步骤对不上 / 方案没停在待确认方案 —— 会红。
+    // 占位和小条只在「主智能体在回复末尾写动作块」那条路上出现：内置智能体经 jishu_action 工具交动作，一次调用就把
+    // 验收标准和方案一起交上来，那次调用后面紧跟的是方案卡片——这两样不画是设计，不能记成没核对；走哪条路读落盘记录。
+    // 写动作块的那种智能体由 one-turn 的 OT-3 走。
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
       requireModel(ctx);
@@ -913,11 +914,18 @@ export const commandCenterPolishModelCases = [
       await expect(card.locator("[data-plan-card-step]")).toHaveCount(detail.steps.length);
       for (const step of detail.steps) await expect(card.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
       await expect(planDivider(ctx)).toHaveCount(0);
-      if (!sawPending) {
-        ctx.warn("没看到占位「正在读取主智能体的决定…」：内置智能体经 jishu_action 工具交动作、回复文字里没有动作块；占位只在主智能体于回复末尾写动作块时出现（不带这个工具的智能体，或关掉随包扩展 hub-ext.lead-action）");
-      }
-      if (!sawDecision) {
-        ctx.warn("会话里没有「主智能体的决定」小条：主智能体一次调用就把验收标准和方案一起交上来时，那次调用后面是方案卡片、不画小条（写动作块的那种智能体才有小条）");
+      // 方案是怎么交的，以主智能体会话的落盘记录为准（工具结果里有没有 jishu_action）：
+      // 经工具交的，回复文字里没有动作块，占位和小条按设计不画；在回复里写动作块交的，这两样该看得到
+      const leadSid = detail.task.dispatcher_session_id;
+      const viaTool =
+        leadSid && !leadSid.startsWith("pending-")
+          ? (readSessionUsers(leadSid.slice(0, 8), ctx.since, [])?.tools.some((t) => t.name === "jishu_action") ?? null)
+          : null;
+      if (viaTool === null) {
+        ctx.warn("读不到主智能体会话的落盘记录，分不清方案是经工具交的还是在回复里写动作块交的：「占位」「主智能体的决定」这两条没核对");
+      } else if (!viaTool) {
+        if (!sawPending) ctx.warn("主智能体在回复里写了动作块，却没看到占位「正在读取主智能体的决定…」");
+        if (!sawDecision) ctx.warn("主智能体在回复里写了动作块，会话里却没有「主智能体的决定」小条");
       }
       await ctx.shot(`CQ6-方案落地-${nonce()}`);
       await showBoard(ctx);
@@ -926,6 +934,7 @@ export const commandCenterPolishModelCases = [
         任务: task.id.slice(0, 8),
         分派模型: `${task.dispatcher_provider}/${task.dispatcher_model}`,
         泄漏: 0,
+        方案怎么交的: viaTool === null ? "分不清" : viaTool ? "经工具" : "回复里写动作块",
         看到占位: sawPending,
         "看到「主智能体的决定」": sawDecision,
         方案步骤: detail.steps.map((s) => s.title),

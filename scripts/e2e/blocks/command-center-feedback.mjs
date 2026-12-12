@@ -981,13 +981,12 @@ export const commandCenterFeedbackCases = [
         }
         return false;
       };
-      // 第一句：让它安排下一批 → 它答一段 + 动作块 → 引擎拿着发言权去请它出方案。
+      // 第一句：让它安排下一批 → 它答一段并交上「安排一批」的动作（经工具交，或在回复里写动作块）→ 引擎拿着发言权去请它出方案。
       const ask1 = `再加一批：在项目根目录写一份 NOTES.md，一行说明这个项目是干什么的。（e2e ${nonce()}）`;
       const before1 = await rows().count();
       await input.fill(ask1);
       await input.press("Enter");
       if (!(await waitAnswer(before1, 300000))) throw new Error("等了 5 分钟，会话里没有多出主智能体对第一句的回答");
-      if ((await conv.locator("[data-lead-action]").count()) === 0) ctx.skip("主智能体没有按动作块安排下一批（FB-16 那条管这个），这条排队用例没法往下走");
       let dispatchingAt = null;
       const untilDispatch = Date.now() + 60000;
       while (Date.now() < untilDispatch && dispatchingAt === null) {
@@ -995,7 +994,7 @@ export const commandCenterFeedbackCases = [
         if (detail.task.status === "dispatching") dispatchingAt = Date.now();
         else await ctx.app.sleep(300);
       }
-      if (dispatchingAt === null) throw new Error("动作块认出来了，任务却没有进入「分派中」");
+      if (dispatchingAt === null) throw new Error("第一句之后任务没有进入「分派中」：主智能体没有安排下一批（它怎么交动作另有一条用例管）");
       await ctx.app.sleep(2000);
       // 第二句：这时引擎正拿着发言权请主智能体出方案——这句该排队。
       const before2 = await rows().count();
