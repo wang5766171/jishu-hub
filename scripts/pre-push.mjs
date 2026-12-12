@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * pre-push：**推 master 的时候**跑的检查（原生钩子 `.git/hooks/pre-push` 调起它；`node scripts/pre-push.mjs` 可以手动跑，按推 master 算）。
+ * pre-push：**推 master 的时候**跑的检查（原生钩子 `.git/hooks/pre-push` 调起它；手动跑要带 `--manual`）。
  *
  * 只有推 master 才是发版，所以只拦它；推别的分支、推标签都是过程里的临时动作，不拦、直接放行。
  *
@@ -19,7 +19,11 @@
  * 发版后又在原版本分支上修了东西重发的，也是这么比：比出来的就是打完标签之后的那些修复。
  *
  * 用法（仓库根目录）：
- *   node scripts/pre-push.mjs        手动跑一遍（按「把当前的 HEAD 推到 master」算，基点是上一个版本标签）
+ *   node scripts/pre-push.mjs --manual    手动按发版的口径跑一遍（把当前的 HEAD 当作要推到 master 的提交，基点是上一个版本标签）
+ *
+ * 不带 `--manual` 时只认 git 传进来的推送信息：这次没有推 master 就直接放行。
+ * 手动跑必须显式说，不能拿「没读到推送信息」当手动运行——git 调起钩子时标准输入是一根管道，
+ * 推一个已经是最新的分支时它照样调起钩子、却什么都不传，读到的是空的。
  *
  * 退出码：0 全部通过（或者推的不是 master）；1 有检查没过（推送被拦）；2 钩子自己出了错（看清是什么错，不要直接绕过）。
  * 确实要跳过：`git push --no-verify`——跳过了什么、为什么，写进提交说明或汇报里。
@@ -180,12 +184,13 @@ function untestedLargeFile(files) {
 }
 
 async function main() {
-  const updates = await readRefUpdates();
-  const manual = updates.length === 0;
+  const manual = process.argv.includes("--manual");
+  const updates = manual ? [] : await readRefUpdates();
   // 只拦推 master。推别的分支、推标签都是过程里的临时动作，直接放行
   const master = updates.find((u) => u.remoteRef === "refs/heads/master" && !ZERO_SHA.test(u.localSha));
   if (!manual && !master) {
-    log(`这次推送里没有 master（${updates.map((u) => u.remoteRef).join("、")}）：不检查，直接放行——只有推 master 才是发版`);
+    const what = updates.length ? updates.map((u) => u.remoteRef).join("、") : "没有要更新的分支";
+    log(`这次推送里没有 master（${what}）：不检查，直接放行——只有推 master 才是发版`);
     return 0;
   }
   const sha = master ? master.localSha : gitText(["rev-parse", "HEAD"]);
