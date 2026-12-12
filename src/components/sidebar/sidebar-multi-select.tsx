@@ -118,8 +118,7 @@ const LINK_BUTTON = "flex h-5 items-center rounded px-1.5 text-2xs text-muted-fo
 /**
  * 多选态里清单顶上的操作栏：一行「已选 N 项 · 全选 / 全不勾 · 退出」，下面是这一批能做的事。
  * `archiveLabel` 是「归档」还是「取消归档」由调用方定；`onDelete` 不给就没有「删除」这一项
- * （比如这家智能体不支持删除会话），`deleteHint` 给了就说明这一批里没有能删的——按钮画着但按不动，
- * 鼠标停上去看到原因。一条都没勾的时候按钮都按不动。
+ * （比如这家智能体不支持删除会话）。一条都没勾的时候按钮都按不动。
  */
 export function SidebarSelectionBar({
   count,
@@ -128,7 +127,6 @@ export function SidebarSelectionBar({
   archiveLabel,
   onArchive,
   onDelete,
-  deleteHint,
   onExit,
   busy = false,
 }: {
@@ -139,8 +137,6 @@ export function SidebarSelectionBar({
   archiveLabel: string;
   onArchive: () => void;
   onDelete?: () => void;
-  /** 这一批里没有能删的时，说明为什么（给了就是按不动）。 */
-  deleteHint?: string | null;
   onExit: () => void;
   /** 正在做（归档 / 删除进行中）：按钮按不动。 */
   busy?: boolean;
@@ -182,8 +178,7 @@ export function SidebarSelectionBar({
         {onDelete && (
           <button
             type="button"
-            disabled={idle || deleteHint != null}
-            title={deleteHint ?? undefined}
+            disabled={idle}
             onClick={onDelete}
             data-sidebar-selection-delete=""
             className={cn(

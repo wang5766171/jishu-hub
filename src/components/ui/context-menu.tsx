@@ -1,5 +1,7 @@
 import * as React from "react"
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui"
+import { HelpCircle } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
@@ -45,4 +47,39 @@ function ContextMenuSeparator({ className, ...props }: React.ComponentProps<type
   )
 }
 
-export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator }
+/**
+ * 菜单项的说明（「这一项为什么不能点」「点了会怎样」）：标签后面一个小问号，点一下在菜单里展开说明，再点收起。
+ * 说明不直接写在项上——一长串字挤在标签后面难看；也不靠悬浮——灰掉的项收不到悬浮，触屏也没有悬浮。
+ * 它自己是一个按钮：点它不会选中这一项，也不会把菜单关掉。
+ *
+ * 放它的那一项不能用 `disabled`（禁用的项整项收不到点击，问号也点不到）：用 `aria-disabled` 表示不能点、
+ * 自己补上灰掉的样子，在 `onSelect` 里把选中挡回去。放它的项要能换行（`flex-wrap`），说明才落到标签下面一行。
+ */
+function ContextMenuHelp({ text, className }: { text: string; className?: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = React.useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        title={t("common.help")}
+        aria-label={t("common.help")}
+        aria-expanded={open}
+        onClick={(event) => {
+          event.stopPropagation()
+          setOpen((value) => !value)
+        }}
+        className={cn("inline-flex shrink-0 items-center text-muted-foreground transition-colors hover:text-foreground", className)}
+      >
+        <HelpCircle className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <span className="basis-full text-2xs font-normal leading-relaxed text-muted-foreground">
+          {text}
+        </span>
+      )}
+    </>
+  )
+}
+
+export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuHelp }

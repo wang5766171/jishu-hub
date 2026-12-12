@@ -53,26 +53,73 @@ beforeEach(() => {
 });
 
 describe("任务列表右键菜单", () => {
-  it("进行中的任务：菜单里有「取消任务」「删除任务」两项；取消可用，删除禁用并写明要先取消", () => {
-    renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+  it("进行中的任务：「取消任务」「删除任务」都能点；删除的确认框写明还没结束、会先取消，确认后先取消再删除", async () => {
+    const { cancelTask, deleteTask } = renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
     fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
-    const cancel = screen.getByRole("menuitem", { name: /取消任务/ });
-    const del = screen.getByRole("menuitem", { name: /删除任务/ });
-    expect(cancel).not.toHaveAttribute("data-disabled");
-    expect(del).toHaveAttribute("data-disabled");
-    // 原因要说清（不靠悬浮提示：禁用的项收不到 pointer 事件）。
-    expect(del).toHaveTextContent(/取消.*再删除|先取消/);
+    expect(screen.getByRole("menuitem", { name: /^取消任务$/ })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("menuitem", { name: /^删除任务$/ })).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(screen.getByRole("menuitem", { name: /^删除任务$/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("还没结束");
+    expect(dialog).toHaveTextContent("会先取消");
+    // 没确认之前既不取消也不删。
+    expect(cancelTask).not.toHaveBeenCalled();
+    expect(deleteTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "取消并删除" }));
+    await waitFor(() => expect(deleteTask).toHaveBeenCalledWith("t-live"));
+    expect(cancelTask).toHaveBeenCalledTimes(1);
+    expect(cancelTask).toHaveBeenCalledWith("t-live");
+    expect(cancelTask.mock.invocationCallOrder[0]).toBeLessThan(deleteTask.mock.invocationCallOrder[0]);
   });
 
-  it("已结束（已取消）的任务：取消禁用（已在终态），删除可用；删除要过二次确认，确认后才调用现有删除", async () => {
-    const { deleteTask } = renderList([rowOf({ id: "t-done", title: "已结束的任务", status: "cancelled" })]);
-    fireEvent.contextMenu(row("已结束的任务"), { button: 2, clientX: 10, clientY: 10 });
-    expect(screen.getByRole("menuitem", { name: /取消任务/ })).toHaveAttribute("data-disabled");
-    fireEvent.click(screen.getByRole("menuitem", { name: /删除任务/ }));
-    // 二次确认弹窗：还没确认之前不删。
+  it("没结束的任务：取消成了、删除没成——照实说「任务已经取消，但没有删掉」", async () => {
+    const { cancelTask, deleteTask } = renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    deleteTask.mockRejectedValueOnce(new Error("档案库被占用"));
+    fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /^删除任务$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "取消并删除" }));
+    await screen.findByText(/任务已经取消，但没有删掉：档案库被占用/);
+    expect(cancelTask).toHaveBeenCalledWith("t-live");
+  });
+
+  it("没结束的任务：取消没成——什么都不删，说取消的原因", async () => {
+    const { cancelTask, deleteTask } = renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    cancelTask.mockRejectedValueOnce(new Error("这个任务取消不了"));
+    fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /^删除任务$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "取消并删除" }));
+    await screen.findByText("这个任务取消不了");
     expect(deleteTask).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+  });
+
+  it("已结束（已取消）的任务：取消灰着（已在终态），说明收在标签后面的问号里、点了才看得到；删除可用，过二次确认", async () => {
+    const { cancelTask, deleteTask } = renderList([rowOf({ id: "t-done", title: "已结束的任务", status: "cancelled" })]);
+    fireEvent.contextMenu(row("已结束的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const cancel = screen.getByRole("menuitem", { name: /^取消任务$/ });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    // 说明没有挤在标签后面，菜单里也还没有它
+    expect(screen.queryByText("已结束的任务不能再取消")).toBeNull();
+    // 点问号：说明在菜单里展开；菜单不关、取消没有被调用
+    fireEvent.click(screen.getByRole("button", { name: "帮助" }));
+    expect(screen.getByText("已结束的任务不能再取消")).toBeInTheDocument();
+    expect(cancelTask).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    // 再点一次收起
+    fireEvent.click(screen.getByRole("button", { name: "帮助" }));
+    expect(screen.queryByText("已结束的任务不能再取消")).toBeNull();
+    // 灰着的项点了也没反应：不取消、菜单不关
+    fireEvent.click(cancel);
+    expect(cancelTask).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /^删除任务$/ }));
+    // 二次确认弹窗：还没确认之前不删。已结束的任务不用先取消。
+    expect(deleteTask).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).not.toHaveTextContent("会先取消");
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
     await waitFor(() => expect(deleteTask).toHaveBeenCalledWith("t-done"));
+    expect(cancelTask).not.toHaveBeenCalled();
   });
 
   it("确认弹窗里点取消：不删", async () => {
@@ -125,14 +172,15 @@ describe("任务列表右键菜单", () => {
 function renderArchiveList(tasks: TaskListItem[]) {
   const archiveTasks = vi.fn(async () => {});
   const deleteTasks = vi.fn(async () => {});
+  const cancelTask = vi.fn(async () => {});
   const selectTask = vi.fn();
-  const state = { ...stateOf(tasks), selectTask, archiveTasks, deleteTasks } as unknown as CommandCenterState;
+  const state = { ...stateOf(tasks), selectTask, cancelTask, archiveTasks, deleteTasks } as unknown as CommandCenterState;
   render(
     <CommandCenterContext.Provider value={state}>
       <TaskList />
     </CommandCenterContext.Provider>,
   );
-  return { archiveTasks, deleteTasks, selectTask };
+  return { archiveTasks, deleteTasks, cancelTask, selectTask };
 }
 
 const groupTitles = () =>
@@ -180,9 +228,9 @@ describe("任务列表 · 归档与多选——需求11", () => {
     fireEvent.click(archivedHeader());
     rightClick("归档的任务");
     expect(screen.queryByRole("menuitem", { name: "归档" })).toBeNull();
-    // 归档不改任务自己的状态：还在走的任务照样能取消、还不能删
-    expect(menuItem(/取消任务/)).not.toHaveAttribute("data-disabled");
-    expect(menuItem(/删除任务/)).toHaveAttribute("data-disabled");
+    // 归档不改任务自己的状态：还在走的任务照样能取消、也能删（删的时候先取消）
+    expect(menuItem(/^取消任务$/)).not.toHaveAttribute("aria-disabled");
+    expect(menuItem(/^删除任务$/)).not.toHaveAttribute("aria-disabled");
     fireEvent.click(menuItem("取消归档"));
     await waitFor(() => expect(archiveTasks).toHaveBeenCalledWith(["t-arch"], false));
   });
@@ -232,8 +280,8 @@ describe("任务列表 · 归档与多选——需求11", () => {
     expect(bar()).toBeNull();
   });
 
-  it("批量删除：确认框写明删几个；勾了的里面还没结束的不删，确认框里说清有几个不删；只删能删的", async () => {
-    const { deleteTasks } = renderArchiveList([
+  it("批量删除：确认框写明删几个、其中有几个还没结束会先取消；确认后先取消没结束的，再把勾着的全部删除", async () => {
+    const { cancelTask, deleteTasks } = renderArchiveList([
       rowOf({ id: "t-live", title: "进行中的任务", status: "active" }),
       rowOf({ id: "t-done", title: "已结束的任务", status: "done" }),
       rowOf({ id: "t-cancelled", title: "已取消的任务", status: "cancelled" }),
@@ -245,27 +293,60 @@ describe("任务列表 · 归档与多选——需求11", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("将删除 2 个任务");
-    expect(dialog).toHaveTextContent("另有 1 个还没结束");
+    expect(dialog).toHaveTextContent("将删除 3 个任务");
+    expect(dialog).toHaveTextContent("其中有 1 个还没结束，会先取消再删除");
+    expect(cancelTask).not.toHaveBeenCalled();
     expect(deleteTasks).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(cancelTask).not.toHaveBeenCalled();
     expect(deleteTasks).not.toHaveBeenCalled();
     expect(bar()).toHaveTextContent("已选 3 项");
 
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     await screen.findByRole("dialog");
-    fireEvent.click(screen.getByRole("button", { name: "删除 2 个" }));
-    await waitFor(() => expect(deleteTasks).toHaveBeenCalledWith(["t-done", "t-cancelled"]));
+    fireEvent.click(screen.getByRole("button", { name: "删除 3 个" }));
+    await waitFor(() => expect(deleteTasks).toHaveBeenCalledWith(["t-done", "t-live", "t-cancelled"]));
     await waitFor(() => expect(bar()).toBeNull());
+    // 只取消没结束的那一个；取消在删除之前
+    expect(cancelTask).toHaveBeenCalledTimes(1);
+    expect(cancelTask).toHaveBeenCalledWith("t-live");
+    expect(cancelTask.mock.invocationCallOrder[0]).toBeLessThan(deleteTasks.mock.invocationCallOrder[0]);
   });
 
-  it("勾着的全是还没结束的：「删除」按不动，停上去看得到要先取消", () => {
-    renderArchiveList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+  it("批量删除时取消有一条没成：停在那儿，一条都不删，说取消的原因", async () => {
+    const { cancelTask, deleteTasks } = renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active" }),
+      rowOf({ id: "t-done", title: "已结束的任务", status: "done" }),
+    ]);
+    cancelTask.mockRejectedValueOnce(new Error("取消不了"));
+    enterMulti("已结束的任务");
+    fireEvent.click(row("进行中的任务"));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除 2 个" }));
+    await screen.findByText("取消不了");
+    expect(deleteTasks).not.toHaveBeenCalled();
+  });
+
+  it("勾着的全是还没结束的：「删除」照样能点；确认框写明会先取消；确认后先取消再删除", async () => {
+    const { cancelTask, deleteTasks } = renderArchiveList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
     enterMulti("进行中的任务");
     const del = screen.getByRole("button", { name: "删除" });
-    expect(del).toBeDisabled();
-    expect(del).toHaveAttribute("title", "进行中的任务要先取消，结束后才能删除");
-    expect(screen.getByRole("button", { name: "归档" })).not.toBeDisabled();
+    expect(del).not.toBeDisabled();
+    fireEvent.click(del);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("将删除 1 个任务");
+    expect(dialog).toHaveTextContent("其中有 1 个还没结束，会先取消再删除");
+    fireEvent.click(screen.getByRole("button", { name: "删除 1 个" }));
+    await waitFor(() => expect(deleteTasks).toHaveBeenCalledWith(["t-live"]));
+    expect(cancelTask).toHaveBeenCalledWith("t-live");
+    expect(cancelTask.mock.invocationCallOrder[0]).toBeLessThan(deleteTasks.mock.invocationCallOrder[0]);
+  });
+
+  it("多选态里右键：勾着的都能删（不看结束没结束）", () => {
+    renderArchiveList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    enterMulti("进行中的任务");
+    rightClick("进行中的任务");
+    expect(menuItem("删除 1 项")).toBeInTheDocument();
   });
 });

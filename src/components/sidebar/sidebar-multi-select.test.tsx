@@ -156,14 +156,12 @@ describe("操作栏", () => {
     expect(screen.getByRole("button", { name: "删除" })).toBeDisabled();
   });
 
-  it("不给删除（这家智能体不支持删会话）就没有这一项；这一批里没有能删的：按钮在、按不动、停上去看得到原因", () => {
+  it("不给删除（这家智能体不支持删会话）就没有这一项；给了就一直在、能点", () => {
     mount({ onDelete: undefined });
     expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
     cleanup();
-    mount({ deleteHint: "进行中的任务要先取消，结束后才能删除" });
-    expect(screen.getByRole("button", { name: "删除" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "删除" })).toHaveAttribute("title", "进行中的任务要先取消，结束后才能删除");
-    expect(screen.getByRole("button", { name: "归档" })).not.toBeDisabled();
+    mount();
+    expect(screen.getByRole("button", { name: "删除" })).not.toBeDisabled();
   });
 });
 

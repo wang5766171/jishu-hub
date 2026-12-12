@@ -10,15 +10,16 @@
  * - 第二行：状态 +「N 个批次」（多于一个批次才显示，任务批次）+「涉及：…」（评审 R4-bis ①）。
  *
  * 右键菜单（2026-12-10 第四个测试包反馈第 12 条）：「取消任务」「删除任务」两项，
- * 与会话列表的右键菜单同一套共用件。取消只对没结束的任务可用；删除只对已结束的
- * 任务可用（进行中的要先取消——菜单项禁用并把原因写在项里，禁用的项收不到悬浮），
- * 点了先弹二次确认，确认后才走现有的删除逻辑（`command_center_delete_task`），
- * 不另造一套。
+ * 与会话列表的右键菜单同一套共用件。取消只对没结束的任务可用——灰掉的那一项不把原因写在项上，
+ * 标签后面是一个小问号，点问号才在菜单里展开说明。删除点了先弹二次确认，确认后才走现有的删除逻辑
+ * （`command_center_delete_task`），不另造一套。**没结束的任务也能删**（2026-12-12 晚用户裁决，改掉了
+ * 原来「进行中的要先取消」）：确认框写明「还没结束，会先取消它，再删除」，确认后先取消（和人点
+ * 「取消任务」是同一个动作）再删除。
  *
  * 归档与多选（v0.10.1 需求11）：右键可以「归档 / 取消归档」——归档的收在最后默认收起的「已归档」里，
  * 不看状态（归档只是为了把不重要的内容从眼前收起来，任务自己照常跑）；右键 →「多选」进入多选态，
  * 勾完一键归档 / 取消归档 / 删除。规矩和长相与会话列表是同一套
- * （components/sidebar/sidebar-multi-select）。批量删除沿用单个删除的限制：只能删已结束的。
+ * （components/sidebar/sidebar-multi-select）。批量删除和单个删除同一条路：没结束的先取消再删除。
  */
 import { useTranslation } from "react-i18next";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -26,6 +27,7 @@ import { Archive, ArchiveRestore, ListChecks, Trash2 } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuHelp,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
@@ -145,18 +147,38 @@ function TaskRow({
     }
   };
   const deleteTask = async () => {
-    const ok = await confirm({
-      title: t("commandCenter.list.deleteConfirmTitle"),
-      description: t("commandCenter.list.deleteConfirmBody", { title: task.title }),
-      confirmText: t("commandCenter.list.deleteConfirmGo"),
-      variant: "destructive",
-    });
+    // 没结束的先取消再删除：确认框把「还没结束、会先取消」说清楚，按钮也写成「取消并删除」。
+    const ok = await confirm(
+      ended
+        ? {
+            title: t("commandCenter.list.deleteConfirmTitle"),
+            description: t("commandCenter.list.deleteConfirmBody", { title: task.title }),
+            confirmText: t("commandCenter.list.deleteConfirmGo"),
+            variant: "destructive",
+          }
+        : {
+            title: t("commandCenter.list.deleteConfirmTitle"),
+            description: t("commandCenter.list.deleteRunningConfirmBody", { title: task.title }),
+            confirmText: t("commandCenter.list.deleteRunningConfirmGo"),
+            variant: "destructive",
+          },
+    );
     if (!ok) return;
     onActionError(null);
+    if (!ended) {
+      try {
+        await cc.cancelTask(task.id);
+      } catch (err) {
+        onActionError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
     try {
       await cc.deleteTask(task.id);
     } catch (err) {
-      onActionError(err instanceof Error ? err.message : String(err));
+      const reason = err instanceof Error ? err.message : String(err);
+      // 取消已经成了、没删掉：任务停在「已取消」，照实说，别让人以为还是没结束
+      onActionError(ended ? reason : t("commandCenter.list.cancelledButNotDeleted", { reason }));
     }
   };
   return (
@@ -201,21 +223,24 @@ function TaskRow({
         </ContextMenuTrigger>
         {multiMenu ?? (
           <ContextMenuContent>
-            <ContextMenuItem disabled={ended} onSelect={() => void cancelTask()}>
+            <ContextMenuItem
+              // 已结束的不能取消。不用 `disabled`（禁用的项整项收不到点击，问号也点不到）：
+              // 用 aria-disabled 表示不能点、自己补上灰掉的样子，在 onSelect 里把选中挡回去。
+              aria-disabled={ended || undefined}
+              className={cn("gap-1.5 flex-wrap", ended && "opacity-50")}
+              onSelect={(event) => {
+                if (ended) {
+                  event.preventDefault();
+                  return;
+                }
+                void cancelTask();
+              }}
+            >
               {t("commandCenter.detail.cancelTask")}
-              {ended && (
-                <span className="block text-2xs font-normal text-muted-foreground">
-                  {t("commandCenter.list.cancelEndedHint")}
-                </span>
-              )}
+              {ended && <ContextMenuHelp text={t("commandCenter.list.cancelEndedHint")} />}
             </ContextMenuItem>
-            <ContextMenuItem disabled={!ended} onSelect={() => void deleteTask()}>
+            <ContextMenuItem onSelect={() => void deleteTask()}>
               {t("commandCenter.detail.deleteTask")}
-              {!ended && (
-                <span className="block text-2xs font-normal text-muted-foreground">
-                  {t("commandCenter.list.deleteBlockedHint")}
-                </span>
-              )}
             </ContextMenuItem>
             <ContextMenuSeparator />
             {/* v0.10.1 需求11：归档 / 取消归档（只是清单上的标记，任务自己照常跑）和多选的入口 */}
@@ -268,11 +293,12 @@ export function TaskList({ query = "" }: { query?: string }) {
     }
     return { archived, plain };
   }, [selection.selected, byId]);
-  /** 勾着的里面能删的（已结束的）有几个——批量删除只删这些。 */
-  const deletable = useMemo(
-    () => [...selection.selected].filter((id) => { const task = byId.get(id); return task !== undefined && isEndedTask(task.status); }),
-    [selection.selected, byId],
-  );
+  /** 一批里还没结束的（删除时要先取消的那几个），照传进来的先后。 */
+  const unfinishedOf = (ids: readonly string[]) =>
+    ids.filter((id) => {
+      const task = byId.get(id);
+      return task !== undefined && !isEndedTask(task.status);
+    });
 
   const report = (err: unknown) =>
     setActionError(
@@ -329,22 +355,26 @@ export function TaskList({ query = "" }: { query?: string }) {
     }
   };
   /**
-   * 批量删除：确认框写明删几个；勾了的里面还没结束的不删，确认框里一并说清有几个不删、为什么。
+   * 批量删除：确认框写明删几个；里面有还没结束的，确认框一并说清有几个、会先取消再删除。
+   * 做法和单个删除同一条路——先把没结束的逐个取消（和人点「取消任务」是同一个动作），再整批删除。
+   * 取消哪一条出了错就停在那儿、什么都不删（任务都还在）。
    */
   const bulkDelete = async () => {
-    const skipped = selection.selected.size - deletable.length;
+    const ids = [...selection.selected];
+    const unfinished = unfinishedOf(ids);
     const ok = await confirm({
       title: t("commandCenter.list.deleteManyTitle"),
       description:
-        t("commandCenter.list.deleteManyBody", { count: deletable.length }) +
-        (skipped > 0 ? " " + t("commandCenter.list.deleteManySkipped", { count: skipped }) : ""),
-      confirmText: t("commandCenter.list.deleteManyGo", { count: deletable.length }),
+        t("commandCenter.list.deleteManyBody", { count: ids.length }) +
+        (unfinished.length > 0 ? " " + t("commandCenter.list.deleteManyWillCancel", { count: unfinished.length }) : ""),
+      confirmText: t("commandCenter.list.deleteManyGo", { count: ids.length }),
       variant: "destructive",
     });
     if (!ok) return;
     setBulkBusy(true);
     try {
-      await cc.deleteTasks(deletable);
+      for (const id of unfinished) await cc.cancelTask(id);
+      await cc.deleteTasks(ids);
     } catch (err) {
       report(err);
     } finally {
@@ -382,10 +412,10 @@ export function TaskList({ query = "" }: { query?: string }) {
             {t("commandCenter.list.unarchiveCount", { count: split.archived })}
           </ContextMenuItem>
         )}
-        {deletable.length > 0 && (
+        {selection.selected.size > 0 && (
           <ContextMenuItem onClick={() => void bulkDelete()}>
             <Trash2 className="h-3.5 w-3.5 mr-2 text-(--state-err-ink)" />
-            {t("commandCenter.list.deleteCount", { count: deletable.length })}
+            {t("commandCenter.list.deleteCount", { count: selection.selected.size })}
           </ContextMenuItem>
         )}
       </ContextMenuContent>
@@ -420,7 +450,6 @@ export function TaskList({ query = "" }: { query?: string }) {
           }
           onArchive={() => void bulkArchive()}
           onDelete={() => void bulkDelete()}
-          deleteHint={deletable.length === 0 ? t("commandCenter.list.deleteBlockedHint") : null}
           onExit={selection.exit}
           busy={bulkBusy}
         />
