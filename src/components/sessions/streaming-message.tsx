@@ -14,6 +14,7 @@ import { FoldableUserContent } from "./user-bubble-fold";
 import { EmbeddedToolPills, UserTextWithPills, hasKnownToolToken, scanToolIdsFromText, useSessionToolCats, useSessionToolNames } from "./embedded-tools";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
 import { jishuUrlTransform } from "@/lib/markdown-url";
+import { extractEquipSegments } from "@/lib/equip-segments";
 import { ArtifactLink } from "./artifact-link";
 import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "./user-bubble";
 import { ToolGroup } from "@/components/observability/tool-call-card";
@@ -443,16 +444,42 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
                             );
                           }
                           if (item.block.type === "text") {
+                            const renderText = (content: string) => (
+                              <ReactMarkdown
+                                remarkPlugins={REMARK_PLUGINS}
+                                rehypePlugins={isComplete ? REHYPE_PLUGINS_COMPLETE : undefined}
+                                urlTransform={jishuUrlTransform}
+                                components={STREAM_MARKDOWN_COMPONENTS}
+                              >
+                                {codeBlockOverride?.shield ? codeBlockOverride.shield(content) : content}
+                              </ReactMarkdown>
+                            );
+                            // 回复里的插件推荐块：直播区只画「整理中」的占位，不画块里的标记和 JSON——没写完是这样，写完了也还是占位。
+                            // 卡片要等这一轮结束、消息列表接手以后才画：卡一挂上去就会记「这个会话推过这些」，
+                            // 直播区先挂一次、列表里再挂一次，第二次会被「已推过不再推」挡掉，卡反而没了。分段和消息列表用同一份
+                            const segments = extractEquipSegments(item.block.text);
+                            const hasBlock = segments.some((seg) => seg.type !== "text");
                             return (
                               <div key={`text-${i}-${idx}`} className="markdown-prose overflow-hidden">
-                                <ReactMarkdown
-                                  remarkPlugins={REMARK_PLUGINS}
-                                  rehypePlugins={isComplete ? REHYPE_PLUGINS_COMPLETE : undefined}
-                                  urlTransform={jishuUrlTransform}
-                                  components={STREAM_MARKDOWN_COMPONENTS}
-                                >
-                                  {codeBlockOverride?.shield ? codeBlockOverride.shield(item.block.text) : item.block.text}
-                                </ReactMarkdown>
+                                {hasBlock
+                                  ? segments.map((seg, at) =>
+                                      seg.type === "text" ? (
+                                        seg.content.trim() ? (
+                                          <Fragment key={`text-seg-${at}`}>{renderText(seg.content)}</Fragment>
+                                        ) : null
+                                      ) : (
+                                        <div
+                                          key={`equip-${at}`}
+                                          data-equip-recommend="pending"
+                                          data-no-search=""
+                                          className="my-1 flex items-center gap-1.5 rounded-[8px] border border-l1 bg-[var(--tool-card-bg)] px-3 py-2 text-xs text-muted-foreground"
+                                        >
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                          {t("equip.recommendPending", "正在整理插件推荐…")}
+                                        </div>
+                                      ),
+                                    )
+                                  : renderText(item.block.text)}
                               </div>
                             );
                           }
