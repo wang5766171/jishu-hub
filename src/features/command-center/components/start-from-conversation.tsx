@@ -233,7 +233,7 @@ export function StartFromConversation() {
   ) : undefined;
 
   if (workspace === null) {
-    // 目录还没读到（或者读不到）：不挂会话页——没有目录它会画成「请选择项目」，闪一下又换掉。
+    // 目录还没读到（或者读不到）：不挂会话页——会话页要有当前项目才画。
     // 读到之前画占位、说一声在读（D10 乙）：真机上这一段量到过零点几秒到十几秒，空着像点了没反应。
     const loading = workspaceError === null;
     return (
@@ -258,6 +258,8 @@ export function StartFromConversation() {
       </div>
     );
   }
+  // workspace 读到了，project 一定有值（上面那一份只在 workspace 是 null 的时候才是 null）：这一句只是把类型收窄
+  if (!project) return null;
 
   const startAdapter: StartComposerAdapter = {
     heading: t("commandCenter.start.title"),

@@ -64,6 +64,10 @@ import { openCommandCenterAtAttention } from "@/features/command-center/attentio
 import { useOpenStepSession } from "@/features/command-center/use-open-step-session";
 // v0.10.0 评审 R4-bis ②：「上次打开的项目」唯一的写入点——只在人自己挑项目的地方调。
 import { persistLastProjectChoice } from "@/lib/last-project";
+import { useLandingProject } from "@/hooks/use-landing-project";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { ErrorNotice } from "@/components/ui/error-notice";
 import type { Page, Project, ProjectMeta } from "@/types";
 
 const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.ChatPage })));
@@ -92,6 +96,53 @@ function LoadingOverlay({ label }: { label?: string }) {
   );
 }
 
+/**
+ * 会话页第一次画出来以后报一声。它的副作用等整棵子树都提交完才跑，所以报的时候会话页已经在页面上了——
+ * 加载层等的是这一声，不是「代码块取到了」：代码块刚取到那一下，会话页自己还要画一会儿。
+ */
+function ChatPageGate({ onMounted, children }: { onMounted: () => void; children: ReactNode }) {
+  useEffect(() => {
+    onMounted();
+  }, [onMounted]);
+  return <>{children}</>;
+}
+
+/**
+ * 默认空间也拿不到（极少见：读的时候出错）时给人看的一块。有默认空间以后，会话页不再有「没有项目」的样子，
+ * 这里是启动以后唯一会出现「没有当前项目」的地方：说清楚出了什么、能怎么办。
+ */
+function DefaultWorkspaceError({
+  reason,
+  onRetry,
+  onOpenManage,
+}: {
+  reason: string;
+  onRetry: () => void;
+  onOpenManage: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-1 items-center justify-center p-6" data-landing-error="">
+      <ErrorNotice
+        className="max-w-md"
+        what={t("sessions.defaultWorkspaceFailedWhat")}
+        why={reason}
+        how={t("sessions.defaultWorkspaceFailedHow")}
+        action={
+          <>
+            <Button size="sm" onClick={onRetry}>
+              {t("common.retry")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={onOpenManage}>
+              {t("sessions.defaultWorkspaceOpenManage")}
+            </Button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
 function AppContent() {
   // v0.7.0 需求一：会话作用域状态。项目/会话/元数据随会话作用域 agent 切换重新拉取。
   const { chatAgentId, setChatAgent, setManageAgent } = useAgent();
@@ -114,27 +165,38 @@ function AppContent() {
     }));
     setCurrentPage("command");
   }), []);
-  const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [projectSessionsLoading, setProjectSessionsLoading] = useState(false);
   // 需求9 补充2 续（2026-11-10 用户反馈「一闪而过的加载动画」）：ChatPage
   // 挂载过之后（含标签切换/进项目）不再全屏 LoadingOverlay——内容直出
   //（opencode 式）；overlay 仅限首启恢复项目的无内容窗口。
-  const chatMountedOnceRef = useRef(false);
-  if (currentPage === "chat") chatMountedOnceRef.current = true;
-  const [initialProjectRestored, setInitialProjectRestored] = useState(false);
+  // 「挂载过」由会话页自己报上来（ChatPageGate：它整棵子树第一次提交完才报），不在这里提前算。
+  const [chatPageMounted, setChatPageMounted] = useState(false);
+  const markChatPageMounted = useCallback(() => setChatPageMounted(true), []);
+  // 会话页的代码块一启动就取（它是有当前项目才画，等落在项目上再取会多等一拍）。取不到就不管：照旧交给懒加载去报错
+  useEffect(() => {
+    void import("@/pages/chat-page").catch(() => undefined);
+  }, []);
   const { data: projects, loading: projectsLoading, refetch: refetchProjects } = useInvoke<Project[]>("scan_projects");
   const { data: sessionNames, loading: namesLoading, refetch: refetchNames } = useInvoke<Record<string, string>>("get_session_names");
   const { data: projectMetas, refetch: refetchProjectMetas } = useInvoke<Record<string, ProjectMeta>>("load_project_metas");
   const activeRefreshReadyRef = useRef(false);
+  // 落在哪个项目上（上次打开的 → 默认空间）、没有当前项目时怎么办，都在这个钩子里
+  const markProjectLanded = useCallback(() => setProjectSessionsLoading(true), []);
+  const { currentProject, setCurrentProject, initialProjectRestored, landingError, retryLanding } = useLandingProject(projects, markProjectLanded);
 
   // Only show loading overlay on initial load, not on refresh
   const loading = projectsLoading || namesLoading;
+  // 会话页画出来过没有（ChatPageGate 报上来的）。有当前项目、并且会话页已经画出来，加载层才撤。
+  // 以前落在哪个项目定下来之前先按「没有项目」画会话页（「请选择项目 / 切换」），半透明的加载层底下那一页透出来；
+  // 现在没有当前项目不画会话页。代码块还没取到、或者刚取到还没画完，撤了加载层内容区会空一下或先只剩一层转圈，所以一起等。
+  // 停在管理页、指挥台时不盖（那两页不看当前项目），回到会话页以前项目已经落定。
+  const chatPageSettled = currentProject !== null && chatPageMounted;
+  const landingOnProject =
+    !initialProjectRestored || (currentPage === "chat" && landingError === null && !chatPageSettled);
   // 需求9 补充2 续：ChatPage 挂载过之后 projectSessionsLoading 不再升格为
   // 全屏 overlay（切标签/进项目内容直出）；仅首启（从未进过 chat）保留。
-  const blockingLoading =
-    loading || !initialProjectRestored || (projectSessionsLoading && !chatMountedOnceRef.current);
+  const blockingLoading = loading || landingOnProject || (projectSessionsLoading && !chatPageMounted);
 
-  // Restore last project on startup
   // v0.9.4 需求12：开发日志强制开关水合（后端 settings.json 权威）。
   // v0.9.5 需求2 测试期：同时挂后端运行时日志桥（hub-dev-log → [runtime]）。
   // v0.9.5 测试期（系统通知修复）：窗口激活跟踪（turn-complete 通知门控
@@ -171,47 +233,6 @@ function AppContent() {
       document.removeEventListener("visibilitychange", flushDraftsOnHidden);
     };
   }, []);
-
-useEffect(() => {
-    if (!projects || initialProjectRestored) return;
-    let cancelled = false;
-    invokeCommand<string | null>("load_last_project")
-      .then((lastEncoded) => {
-        if (cancelled) return;
-        if (lastEncoded) {
-          const found = projects.find(p => p.encoded_name === lastEncoded);
-          if (found) {
-            setProjectSessionsLoading(true);
-            setCurrentProject(found);
-          }
-        }
-      })
-      .catch((e) => devLog("ipc", "Failed to restore the last project:", e))
-      .finally(() => {
-        if (!cancelled) setInitialProjectRestored(true);
-      });
-    return () => { cancelled = true; };
-  }, [projects, initialProjectRestored]);
-
-  // v0.9.7 需求5 E3 + 需求4 E6：启动兜底——无 last_project 可恢复时落默认
-  // 工作空间并写 last_project（Q11：引导完成落点与「进入」等权——之后重启
-  // 直接回默认空间）。幂等守卫防循环。
-  const defaultWorkspaceFallbackRef = useRef(false);
-  useEffect(() => {
-    if (!initialProjectRestored || currentProject) return;
-    if (defaultWorkspaceFallbackRef.current) return;
-    defaultWorkspaceFallbackRef.current = true;
-    let cancelled = false;
-    invokeCommand<Project>("get_default_workspace")
-      .then((defaultWorkspace) => {
-        if (cancelled || !defaultWorkspace) return;
-        setProjectSessionsLoading(true);
-        setCurrentProject(defaultWorkspace);
-        void persistLastProjectChoice(defaultWorkspace.encoded_name);
-      })
-      .catch((e) => devLog("ipc", "Failed to load the default workspace:", e));
-    return () => { cancelled = true; };
-  }, [initialProjectRestored, currentProject]);
 
   // Refresh handler: directly await refetch Promises in the event handler
   const handleRefresh = useCallback(async (): Promise<number> => {
@@ -562,7 +583,14 @@ useEffect(() => {
       <ViewerPushRow>
         <Suspense fallback={<LoadingOverlay />}>
           {currentPage === "chat"
-            ? <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
+            ? currentProject
+              ? <ChatPageGate onMounted={markChatPageMounted}>
+                  <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
+                </ChatPageGate>
+              : landingError !== null
+                ? <DefaultWorkspaceError reason={landingError} onRetry={retryLanding} onOpenManage={handleSwitchProject} />
+                : // 还没落在哪个项目上：加载层盖着，这里什么都不画
+                  null
             : currentPage === "command"
             // v0.10.0 需求2：任务指挥台（与项目、常规会话并列的顶级区域；不要求先选项目）。
             ? <CommandCenterPage

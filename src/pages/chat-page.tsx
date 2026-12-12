@@ -88,7 +88,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { MessageSquare, Pencil, RotateCw, FolderOpen, ArrowRight, ArrowLeftRight, ChevronDown, PictureInPicture2, Cpu,
+import { Pencil, RotateCw, FolderOpen, ArrowLeftRight, ChevronDown, PictureInPicture2, Cpu,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
@@ -187,7 +187,9 @@ export function ChatPage({
   listLeading,
   startLeading,
 }: {
-  currentProject: Project | null;
+  /** 一定有当前项目才画这一页（应用层保证：落在某个项目上之前画的是加载层，拿不到默认空间时画的是错误态）。
+   *  以前没有项目时这里画「请选择项目 / 切换」，那一页已经没有了。 */
+  currentProject: Project;
   currentProjectMeta?: ProjectMeta;
   onRefresh: () => Promise<number>;
   sessionNames: Record<string, string> | null;
@@ -1726,7 +1728,7 @@ export function ChatPage({
   const displayName = selectedSession
     ? (sessionNames?.[selectedSession] || sessions?.find(s => s.id === selectedSession)?.display_name || optimisticSessions.find(s => s.id === selectedSession)?.display_name || selectedSession.slice(0, 8))
     : "";
-  const projectDisplayName = currentProjectMeta?.custom_name || currentProject?.name || t("sessions.noProject");
+  const projectDisplayName = currentProjectMeta?.custom_name || currentProject.name;
   const projectPath = currentProject?.path ?? "";
   // 模型选择：常规用聊天那一套（当前值 / 选择都写回智能体的全局设置）；发起适配给了就只用它的——选的模型是
   // 这一次发起的参数，不回写全局（v0.10.0 需求2 装包后第八轮反馈第 3 条）。
@@ -1926,23 +1928,7 @@ export function ChatPage({
             （无条件渲染，无选中会话也能开页——修前挂消息区导致空态点击
             无效）；absolute inset-0 覆盖整个会话区（页面自带页头）。 */}
         <MenuPageHost ctx={sessionKernelCtx} />
-        {!projectId ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground gap-3">
-            <div className="h-14 w-14 rounded-2xl bg-muted flex items-center justify-center">
-              <MessageSquare className="h-7 w-7 text-[var(--icon-message)]" />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm">{t("sessions.noProject")}</span>
-              <button
-                onClick={onSwitchProject}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-primary-ink hover:bg-primary/10 transition-fast font-medium"
-              >
-                <span className="leading-none pt-[1px]">{t("sessions.switchProject")}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        ) : showStartComposer ? (
+        {showStartComposer ? (
           // Start-composer view: the heading + centered ChatInput are rendered
           // in the unified ChatInput block below (kept in ONE React element
           // position across start-composer and active-session views so the

@@ -1,8 +1,9 @@
 /**
  * 「上次打开的项目」的写入点（v0.10.0 评审 R4-bis ②）。
  *
- * 守卫：整个前端只有一处会写它（src/lib/last-project.ts），App 里只在人自己挑
- * 项目的地方调它；打开步骤会话、悬浮窗恢复、点通知跳会话都不写。
+ * 守卫：整个前端只有一处会写它（src/lib/last-project.ts），调用它的只有两处：App 里人自己挑
+ * 项目的地方（进入项目、切标签），和启动时第一次落到项目上就是默认空间（hooks/use-landing-project.ts）；
+ * 打开步骤会话、悬浮窗恢复、点通知跳会话都不写。
  * 钩子：打开一个步骤的会话之后，不得出现任何写「上次打开的项目」的调用。
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -43,10 +44,20 @@ describe("守卫：「上次打开的项目」只有一个写入点", () => {
     expect(offenders).toEqual(["lib/last-project.ts"]);
   });
 
-  it("App 里只在人自己挑项目的地方写：进入项目、切标签、首次落到默认空间", () => {
+  it("只在人自己挑项目的地方写：进入项目、切标签（app.tsx），和启动时第一次落到项目上就是默认空间（use-landing-project.ts）", () => {
     const app = readFileSync(join(SRC_ROOT, "app.tsx"), "utf-8");
-    const calls = app.match(/persistLastProjectChoice\(/g) ?? [];
-    expect(calls).toHaveLength(3);
+    const landing = readFileSync(join(SRC_ROOT, "hooks", "use-landing-project.ts"), "utf-8");
+    expect(app.match(/persistLastProjectChoice\(/g) ?? []).toHaveLength(2);
+    // 落到默认空间那一处只在「启动以后第一次落到项目上」时写；之后当前项目没了再落回去不写（那一回不是人挑的）
+    expect(landing.match(/persistLastProjectChoice\(/g) ?? []).toHaveLength(1);
+    expect(landing).toContain("if (!everHadProjectRef.current) void persistLastProjectChoice(");
+    // 调用「写上次打开的项目」的只有这两个文件（定义处除外）
+    const callers = sourceFiles(SRC_ROOT)
+      .filter((file) => readFileSync(file, "utf-8").includes("persistLastProjectChoice("))
+      .map((file) => relative(SRC_ROOT, file).split("\\").join("/"))
+      .filter((file) => file !== "lib/last-project.ts")
+      .sort();
+    expect(callers).toEqual(["app.tsx", "hooks/use-landing-project.ts"]);
     // App 自己不再直接拼写入命令，也不在打开步骤会话的路径上写。
     expect(app).not.toContain("save_last_project");
     expect(app).toContain("useOpenStepSession(");
