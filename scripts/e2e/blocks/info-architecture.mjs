@@ -211,7 +211,7 @@ export const infoArchitectureCases = [
   {
     id: "IA-1",
     name: "设置页分组：五组、16 个页签逐个点进去落对、英文态组名",
-    feature: "需求1 E-1 / 管理页左栏（pages/settings-tabs.ts）",
+    feature: "管理页左栏（pages/settings-tabs.ts）",
     steps: "管理 → 读左栏的分组和页签 → 逐个点 16 个页签，看它标成当前页、页面上有该有的东西 → 切英文再读一次分组",
     expect: "五组：项目与插件 / 模型与渠道 / 指令与记忆 / 外观与排版 / 高级，组里的页签和先后逐个对得上，原来 13 个页签都在；每一页都落对、内容区不是空白；英文态组名和页签名都是英文",
     needs: "none",
@@ -229,7 +229,7 @@ export const infoArchitectureCases = [
       const nav = await readSettingsNav(page);
       const gotZH = nav.map((group) => [group.title, group.tabs.map((tab) => tab.label)]);
       if (JSON.stringify(gotZH) !== JSON.stringify(GROUPS_ZH)) {
-        throw new Error(`左栏的分组和 02 §八 的口径对不上：${JSON.stringify(gotZH)}`);
+        throw new Error(`左栏的分组和文件头写的口径对不上：${JSON.stringify(gotZH)}`);
       }
       const landed = {};
       for (const group of nav) {
@@ -254,7 +254,7 @@ export const infoArchitectureCases = [
   {
     id: "IA-2",
     name: "深链：管理页导航事件带着 16 个页签 id 各发一次都落对；标题栏「外观」；认不出的 id 不切页",
-    feature: "需求1 E-1 / 深链（lib/app-nav.ts 的导航事件、manage-page 的落页）",
+    feature: "深链（lib/app-nav.ts 的导航事件、manage-page 的落页）",
     steps: "回会话工作区（管理页没挂上）→ 带着每个页签 id 发导航事件 → 看落到哪 → 返回工作区；16 个发完 → 进管理页（已经开着）再发一遍 → 标题栏点「外观」 → 发一个认不出的 id",
     expect: "两种情况 16 个页签都落对（没挂上时发的在挂载时补办、开着时发的当场切）；标题栏的「外观」落到外观页；认不出的 id 不切页、内容区不是空白",
     needs: "none",
@@ -296,7 +296,7 @@ export const infoArchitectureCases = [
   {
     id: "IA-3",
     name: "会话列表：置顶在前（置顶 / 图钉 / 取消置顶 / 重载还在），其余按日期分区、标题可收起且记得，搜索时不分区",
-    feature: "需求1 E-2 / 会话侧栏的会话列表（session-list-sections、session-list-prefs）",
+    feature: "会话侧栏的会话列表（session-list-sections、session-list-prefs）",
     steps: "读分区和行 → 挑一条标题唯一、没置顶的会话，右键 →「置顶」→ 看它挪到最前面的「置顶」分区、带图钉，其余行的先后不变 → 整页重载还在 → 右键「取消置顶」回到原处 → 收起一个日期分区 → 重载后还收着 → 展开 → 搜索框输一个字：不分区 → 清掉",
     expect: "分区只有 置顶 / 今天 / 昨天 / 本周 / 更早 这几种、先后固定、标题括号里的数 = 组里的行数；置顶的挪到最前、带图钉、重载还在；取消后回到原来的位置；收起的分区重载后还收着；搜索时没有分区标题",
     needs: "none",
@@ -397,7 +397,7 @@ export const infoArchitectureCases = [
   {
     id: "IA-4",
     name: "项目卡片：主信息是会话数和最后活跃；操作都在卡片菜单；「已隐藏的项目」入口还在；管理模式不变",
-    feature: "需求1 E-3 / 管理页「项目管理」的项目卡片",
+    feature: "管理页「项目管理」的项目卡片",
     steps: "管理 → 读第一张卡片：主信息行在名称下面、路径上面，写的是会话数和最后活跃 → 点「更多操作」看三项 → Esc 收起 → 进管理模式看勾选框、菜单没了 → 退出管理",
     expect: "每张卡片都有会话数和最后活跃，位置在名称和路径之间；菜单三项是 编辑 / 项目记忆 / 进入会话，Esc 收起；「已隐藏的项目」入口进管理前后都在；管理模式下卡片有勾选框、没有菜单，退出后恢复",
     needs: "none",
@@ -466,7 +466,7 @@ export const infoArchitectureCases = [
   {
     id: "IA-5",
     name: "键盘：第一站是「跳到主内容」、回车落到输入框（1 次 Tab）；会话列表只占 Tab 的一站、↓ 能走；管理页和指挥台各落一次；快捷键清单",
-    feature: "需求1 E-4 / 页面外壳（skip-to-main）、会话列表（session-list-sections）、管理页、指挥台、快捷键清单页",
+    feature: "页面外壳（skip-to-main）、会话列表（session-list-sections）、管理页、指挥台、快捷键清单页",
     steps: "会话工作区把焦点归零 → Tab（停在「跳到主内容」）→ 回车（焦点在输入框）→ 读侧栏里占 Tab 的行数、按 ↓ → 管理页再做一遍跳到主内容、数到「打开目录」几次 → 指挥台再做一遍 → 管理 → 高级 → 快捷键",
     expect: "三个页面的第一站都是「跳到主内容」，看得见、有焦点框；回车后会话页落在输入框上（1 次 Tab，不超过 10）；指挥台落在输入框或主内容上；管理页落在内容区、再按不超过 10 次 Tab 到「打开目录」；会话再多占 Tab 的行只有一行，↓ 挪到下一行且有焦点框；快捷键页列着不少于 10 条",
     needs: "none",

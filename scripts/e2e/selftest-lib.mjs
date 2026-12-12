@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * selftest-lib.mjs —— 驱动库的离线自测：不连应用，用假的 Playwright 页面对象核对 lib-pw.mjs 里
- * 不依赖真实界面就能验的逻辑（v0.9.8 评审修复轮 R2 / 用户裁决 9）。
+ * 不依赖真实界面就能验的逻辑。
  *
  *   node scripts/e2e/selftest-lib.mjs
  *
@@ -14,7 +14,7 @@
  *   用例视图里的 waitSessionResolved 不传参数时「是否还活着」放对参数位置（T13）。
  * - start.mjs 的 --dead-bridge-shim：造出来的假快捷方式是产品认得出的那一种（T14，不连应用；其中 T14e 真跑一次 where）。
  *
- * 这是「框架默认不放行」这条缺陷（评审 R2-9）的判别力对照：把 lib-pw.mjs 里 waitTurn 的默认值临时改回
+ * 这是「框架默认不放行」这条缺陷的判别力对照：把 lib-pw.mjs 里 waitTurn 的默认值临时改回
  * 自动放行，T4 / T10 必红。实机上的对应用例是 approval 场景包的 AP-1 / AP-2 / AP-3。
  * T13 是「用例视图把参数放错位置」的对照：把 forCase 里的按位置放改回一律追加到末尾，T13 必红（立即报
  * 「会话 id 未解析」，而不是等到用例超时才终止）。

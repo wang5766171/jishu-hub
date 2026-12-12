@@ -1,8 +1,7 @@
 /**
  * git-worktree.mjs ——「git 浮层 Worktree」的积木。
  *
- * 用户原话：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能，注意这是识别到
- * 当前项目是git项目才出现」——参考图最下面一栏「Worktree / 本次使用 Worktree」当时没做，这一版补上。
+ * 会话输入框「+」号旁边的 git 分支能力（Worktree 一栏）：识别到当前项目是 git 项目才出现。
  *
  * 验收口径：打开开关后这个对话里的命令在工作树里跑、主目录 git status 不变；
  * 浮层显示工作树的路径与分支；停用并清理后目录消失、之后的命令回主目录；有没提交的改动时不删并说明；
@@ -195,7 +194,7 @@ export function turnAfterNonce(truth, nonce) {
 /**
  * 只读观察：从现在起记下分支徽标每次变成什么样（文字变了才记一笔），挂在页面上；
  * `takeBadgeRecord` 取走并停止。用来判「发第一句前后、不开浮层，徽标有没有露出过主目录的分支」
- * （代码评审 R1-06：只看最后一眼不够——徽标先错后对，末尾那一眼也是对的）。
+ * （只看最后一眼不够——徽标先错后对，末尾那一眼也是对的）。
  */
 async function recordBadge(page) {
   await page.evaluate(() => {
@@ -425,7 +424,7 @@ export const gitWorktreeModelCases = [
       }
       const statusAfterRun = git(proj.dir, ["status", "--porcelain"]);
       if (statusAfterRun !== proj.status) throw new Error(`在工作树里跑过命令后主目录的 git 状态变了：之前 ${JSON.stringify(proj.status)}，现在 ${JSON.stringify(statusAfterRun)}`);
-      // 第一句发完、会话号换成真实号之后，**不开浮层**：徽标得一直是工作树的分支（代码评审 R1-06：
+      // 第一句发完、会话号换成真实号之后，**不开浮层**：徽标得一直是工作树的分支（
       // 以前会话号一解析出来，后端按「引擎的会话头还没有」答了「不在」，前端把它记下来，徽标变回
       // 主目录的分支，要打开一次浮层才恢复——真机截图里拍到过）。
       // 光看最后一眼不够（先错后对时最后一眼也是对的），所以从发消息之前就逐次记徽标变成了什么样。
@@ -573,7 +572,7 @@ export const gitWorktreeModelCases = [
   {
     id: "GW-6",
     name: "回归：在工作树里的会话，切分支 / 新建分支都发生在工作树里，主目录不动",
-    feature: "git 分支浮层（v0.10.0 需求5）× Worktree 一栏",
+    feature: "git 分支浮层 × Worktree 一栏",
     steps: "登记一次性 git 项目（另带一条 feature/existing）→ 新对话打开开关 → 让它跑一次 pwd（会话落在工作树里）→ 浮层里点 feature/existing → 新建分支 → 每一步对比工作树和主目录各自的当前分支",
     expect: "徽标和两个目录的真实分支一致：工作树跟着切、跟着新建；主目录一直在原来的分支上",
     needs: "model",

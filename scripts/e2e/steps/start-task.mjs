@@ -1,5 +1,5 @@
 /**
- * 功能脚本：发起任务（按「脚本按功能组织」的用户裁决）。
+ * 功能脚本：发起任务。
  *
  * 只放「怎么做一件事」和落点校验：从指挥台的「会话」页签一句话发起任务（真人路径：左栏「新建任务」→ 新会话页的输入框里
  * 打字 → 回车），发完落在这个任务的「会话」页签上。场景自己的断言（任务目标是哪一句、会话上方有没有飘着的按钮……）
@@ -73,8 +73,8 @@ export async function startFromConversation(ctx, goal) {
   await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
   await expect(leadConv(ctx)).toBeVisible({ timeout: 30000 });
   await expect(leadConv(ctx).locator("textarea").first()).toBeVisible({ timeout: 30000 });
-  // 刚建完（主智能体还没回答）：会话里没有飘着的「不填验收标准」（第八轮反馈第 1 条，用户：「先给我说为何这样加，
-  // 然后去掉」）。数的是会话页签里带这几个字的文字，提问卡里的选项不算（主智能体问的时候选项里有「不填验收标准，直接出方案」）。
+  // 刚建完（主智能体还没回答）：会话里没有飘着的「不填验收标准」。
+  // 数的是会话页签里带这几个字的文字，提问卡里的选项不算（主智能体问的时候选项里有「不填验收标准，直接出方案」）。
   const stray = await chatView(ctx, task.id).evaluate((root) => {
     const needle = "不填验收标准";
     return [...root.querySelectorAll("*")].filter(

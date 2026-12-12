@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * check-not-bundled.mjs —— 打包守卫：e2e 测试基建不得进安装包（用户裁决）。
+ * check-not-bundled.mjs —— 打包守卫：e2e 测试基建不得进安装包。
  *
  * 由 scripts/build.mjs 在前端构建之后调用（任一项命中即中止打包）；也可单独执行：
  *   node scripts/e2e/check-not-bundled.mjs              检查当前产物（先自测一遍，再查）
@@ -15,7 +15,7 @@
  *      按字节扫内容会误报，这就是只看文件名的原因）。
  *   4. 编译期嵌入主程序的 src-tauri/resources/**、安装脚本 src-tauri/nsis/*.nsh——文件名与文本内容
  *
- * 评审修复轮 R2（E-8）的加固：
+ * 几条加固：
  * - 产物任一缺失即失败（原来「跳过」——构建流程里它们一定先生成，缺失说明流程出了问题，不能放过）；
  * - 路径读 src-tauri/tauri.conf.json（含平台分配置）：前端产物目录取 build.frontendDist，随包资源取
  *   bundle.resources / externalBin 并展开成实际文件——配置改了路径，守卫跟着走；
@@ -483,7 +483,7 @@ function main() {
     } else console.log(`  ${label}：干净`);
   }
   if (bad) {
-    console.error("打包产物含 e2e 测试基建，或守卫没法确认某一样产物——已中止。安装包不应包含 scripts/e2e（需求20）。");
+    console.error("打包产物含 e2e 测试基建，或守卫没法确认某一样产物——已中止。安装包不应包含 scripts/e2e。");
     return 1;
   }
   console.log("打包产物不含 e2e 测试基建。");

@@ -133,7 +133,7 @@ export const marketCases = [
   {
     id: "P1",
     name: "扩展安装（冲突卡取消并换候选）",
-    feature: "插件市场扩展生态 / 需求15 冲突治理 / 需求4 装后引导卡",
+    feature: "插件市场扩展生态 / 冲突治理 / 装后引导卡",
     steps: "进扩展生态 → 依次点候选的「安装」→ 遇「能力重叠」卡取消并换下一候选 → 等装完",
     expect: "装成一个不冲突的扩展：引导卡出现且已装源新增",
     needs: "network",
@@ -279,7 +279,7 @@ export const marketCases = [
     cleanup: true,
     run: async (ctx) => {
       const { app } = ctx;
-      // 评审修复轮 R2：台账为空也要核对基线——候选 90 秒超时之后才装上的扩展不会进台账
+      // 台账为空也要核对基线——候选 90 秒超时之后才装上的扩展不会进台账
       const sources = await app.invoke("pi_package_installed_sources").then((v) => (Array.isArray(v) ? v : null), () => null);
       if (!sources) ctx.skip("读不到当前已装源，没法核对它和运行前的基线一致不一致");
       for (const source of sources.filter((s) => !ctx.state.baselineSources.includes(s))) {

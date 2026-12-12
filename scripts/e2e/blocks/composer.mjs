@@ -23,7 +23,7 @@ export const composerCases = [
   {
     id: "C4a",
     name: "加号菜单结构与挂载胶囊",
-    feature: "输入区 + 菜单 / Skill 子菜单（需求7）",
+    feature: "输入区 + 菜单 / Skill 子菜单",
     steps: "点 + 号 → 断言「输入素材」「能力挂载」两组 → 点一个可挂载项（有平铺项点平铺项，否则进 Skill 子菜单点第一项）",
     expect: "两组标签可见；选中后输入框出现 @[名] 胶囊",
     needs: "none",
@@ -97,7 +97,7 @@ export const composerCases = [
   {
     id: "C4c",
     name: "权限下拉（切到另一档再切回，读回核对）",
-    feature: "输入区访问权限下拉（需求10 只读披露）/ 副作用还原",
+    feature: "输入区访问权限下拉（只读披露）/ 副作用还原",
     steps: "读当前档位与后端值 → 有回合在跑就跳过 → 读菜单里的档位 → 点访问权限选另一档 → 触发钮文案变为该档、后端值跟着变 → finally 再点开选回原档 → 读回档位与触发钮文案",
     expect: "两向切换后触发钮文案正确；终态回到运行前的档位（档位读回与触发钮文案都对上，断言失败也会切回）；不假设、也不改动用户原有设置",
     needs: "none",
@@ -143,7 +143,7 @@ export const composerCases = [
         const mid = await app.readToolMode();
         if (expected && mid.effective !== expected) throw new Error(`切到「${other}」后，后端的档位没有跟着变：读回 ${JSON.stringify(mid.mode)}，应为 ${JSON.stringify(expected)}`);
       } finally {
-        // 评审修复轮 R2：断言失败也必须切回原档（原来没有 finally，失败一次就把用户的权限档留在另一档）
+        // 断言失败也必须切回原档（没有 finally 的话，失败一次就把用户的权限档留在另一档）
         await restoreAccessMode(ctx).catch((e) => ctx.warn(`用例收尾时没能切回原档：${e?.message || e}`));
       }
       const report = ctx.state.accessRestoreReports?.at(-1);

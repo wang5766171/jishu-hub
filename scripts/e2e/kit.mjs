@@ -62,7 +62,7 @@ export async function restoreAccessMode(ctx) {
     label = (await app.accessMode()).label;
     if (read.effective === saved.fromEffective && label === saved.fromLabel) break;
     switched = (await app.setAccessMode(saved.fromLabel)).switched || switched;
-    // 切档会重启该智能体全部会话的引擎：后端落盘可能晚于触发钮文案（v0.10.0 实测：任务步骤会话还在时，读回慢几秒）——等它对上再下结论
+    // 切档会重启该智能体全部会话的引擎：后端落盘可能晚于触发钮文案（实测：任务步骤会话还在时，读回慢几秒）——等它对上再下结论
     for (let i = 0; i < 40 && (read.effective !== saved.fromEffective || label !== saved.fromLabel); i++) {
       await new Promise((r) => setTimeout(r, 500));
       read = await app.readToolMode();

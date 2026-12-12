@@ -1,5 +1,5 @@
 /**
- * 积木：任务指挥台（CC-1~CC-8、CM-1~CM-12）+ 评审修复轮（CR-1~CR-18、CRX-1）
+ * 积木：任务指挥台（CC-1~CC-8、CM-1~CM-12）+ 修复验证（CR-1~CR-18、CRX-1）
  * + 任务批次（CB-1~CB-7 界面、BM-1~BM-2 真实模型）。
  * CR-19 / CR-20 是单测，不写端到端。
  *
@@ -55,7 +55,7 @@ async function must(ctx, cmd, args = {}) {
 }
 export const listTasks = (ctx) => must(ctx, "command_center_list_tasks");
 const getTask = (ctx, id) => must(ctx, "command_center_get_task", { taskId: id });
-// ── 指挥台的设置（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台这些可配置项都放到插件中心」）──
+// ── 指挥台的设置（配置项都放在插件中心「任务指挥台」卡里）──
 // 在插件中心「任务指挥台」卡里：存的是插件配置（只存和默认不一样的键）；引擎每次用都现读。
 const CC_PLUGIN = "session.command-center";
 /** 卡的默认值（与前端 command-center-plugin.ts 的 configSchema 一致）。 */
@@ -82,7 +82,7 @@ export const ccPage = (ctx) => ctx.page.locator('[data-page="command-center"]');
 export const ccSessionsEntry = (ctx) => ccPage(ctx).locator('[data-workspace-entry="sessions"]');
 /** 左栏「新建任务」：展开态的主动作（收起态里同属性的图标钮是隐藏的，只取可见的那个）。 */
 export const newTaskButton = (ctx) => ccPage(ctx).locator('[data-sidebar-action="new-task"]:visible');
-/** 会话侧栏里带字的「任务指挥台」入口（标题栏不设入口——v0.10.0 用户实测反馈轮用户裁决）。 */
+/** 会话侧栏里带字的「任务指挥台」入口（标题栏不设入口）。 */
 export const entryButton = (ctx) => ctx.page.locator('[data-command-center-entry="sidebar"]');
 const taskNav = (ctx) => ccPage(ctx).locator('nav[aria-label="任务列表"], nav[aria-label="Tasks"]');
 export const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="${id}"]`);
@@ -131,8 +131,7 @@ export async function showChat(ctx) {
   await expect(chat).toBeVisible({ timeout: 20000 });
 }
 /**
- * 没选任务时「会话」页签里那一屏：常规新会话页（发起页——用户：「直接用
- * 如图3所示的新会话页面不就行了吗，相当于图3页面进行适配」）。标题在，就说明那一屏挂出来了。
+ * 没选任务时「会话」页签里那一屏：常规新会话页（发起页）。标题在，就说明那一屏挂出来了。
  */
 export const startPage = (ctx) => ccPage(ctx).locator("[data-command-center-start] [data-start-composer-heading]");
 /** 没选任务时切页签（两个页签各是「新建」的一副样子）——没有任务视图可等，等的是那一副样子。
@@ -158,7 +157,7 @@ export const boardLink = (ctx) =>
 /** 够宽的窗口（量宽度上限、宽屏下的版式用）。用完调回 DEFAULT_VIEWPORT。 */
 export const WIDE_VIEWPORT = { width: 2400, height: 900 };
 /**
- * 在左栏选中一个任务，并落在它的看板上。装包后第七轮反馈第 1 条起进任务默认在「会话」页签——
+ * 在左栏选中一个任务，并落在它的看板上。进任务默认在「会话」页签——
  * 这里顺手切到看板：老用例都是看着看板写的。要测「进来默认落在哪」的用例不调它，自己点行（`taskRow`）。
  */
 export async function selectTask(ctx, id) {
@@ -175,8 +174,8 @@ async function twoStep(scope, name) {
 export async function openCreateForm(ctx) {
   await openCommand(ctx);
   await newTaskButton(ctx).click();
-  // 左栏「新建任务」什么都不选、落回会话页签——那里是常规新会话页（发起页，装包后第七轮反馈第 1 条）；表单在
-  // 「看板」页签里：没选任务时切过去就是（第八轮反馈第 4 条）。发起页同样给 20 秒（理由见 showChatOfNew）。
+  // 左栏「新建任务」什么都不选、落回会话页签——那里是常规新会话页（发起页）；表单在
+  // 「看板」页签里：没选任务时切过去就是。发起页同样给 20 秒（理由见 showChatOfNew）。
   await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
   await showBoardOfNew(ctx);
 }
@@ -188,7 +187,7 @@ export async function openCreateForm(ctx) {
 export async function createFormReady(ctx) {
   await expect(ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ })).toBeEnabled({ timeout: 20000 });
 }
-/** 新建表单里某一组选择器的触发件（v0.10.0 公司实测反馈轮第 3 条：分派者 / 执行者 × 智能体 / 模型，按钮 + 弹层）。 */
+/** 新建表单里某一组选择器的触发件（分派者 / 执行者 × 智能体 / 模型，按钮 + 弹层）。 */
 export const pickerTrigger = (ctx, role, kind) => ccPage(ctx).locator(`[data-role-picker="${role}"] [data-picker="${role}-${kind}"]`);
 /** 像真人那样读某一组的候选：点开弹层、逐项读值 / 文字 / 能不能选，再按 Esc 关掉。这一组没有候选时返回空数组。 */
 export async function readPickerOptions(ctx, role, kind) {
@@ -266,12 +265,12 @@ export async function createTask(
   },
 ) {
   // 经表单建任务成功，产品同样会把选的两组记成「上次选的」：先记下现在的值，收尾（ccRestore）写回
-  //（二轮评审 R2-B P2-9：以前只有发起页那条路记了）。
+  //（以前只有发起页那条路记了）。
   await rememberLastSelection(ctx);
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await openCreateForm(ctx);
   await expect(pickerTrigger(ctx, "dispatcher", "agent")).toBeEnabled({ timeout: 20000 });
-  // 两组的智能体都显式选（缺省内置智能体）：表单会带出上次建任务选的（公司实测反馈轮第 3 条），不显式选就不确定。
+  // 两组的智能体都显式选（缺省内置智能体）：表单会带出上次建任务选的，不显式选就不确定。
   for (const [role, want] of [["dispatcher", dispatcherAgent], ["executor", executorAgent]]) {
     if ((await pickerTrigger(ctx, role, "agent").getAttribute("data-value")) === want) continue;
     const offered = (await readPickerOptions(ctx, role, "agent")).some((o) => o.value === want && !o.disabled);
@@ -291,7 +290,7 @@ export async function createTask(
   if (acceptance) await ctx.page.locator("#command-center-create-acceptance").fill(acceptance);
   const chips = ccPage(ctx).locator('[role="group"][aria-label="项目范围"]');
   for (const name of scope) {
-    // 项目范围超过 6 个时收着（装包后第六轮 1）：要选的那个没画出来就先点「展开全部」
+    // 项目范围超过 6 个时收着：要选的那个没画出来就先点「展开全部」
     if (!(await chips.getByRole("button", { name, exact: true }).count())) {
       const toggle = ccPage(ctx).locator('button[data-create-scope-toggle][aria-expanded="false"]');
       if (await toggle.count()) await toggle.click();
@@ -307,7 +306,7 @@ export async function createTask(
   // 不让「上次选的」把执行者带到别的模型上。
   const executorPick = executorModel ?? (executorAgent === dispatcherAgent && model ? model.value : null);
   if (executorPick) await pickOption(ctx, "executor", "model", executorPick);
-  // 「自动执行」默认勾不勾取「任务指挥台」卡的设置（一页纸批注第 5 条）：这里一律弄成用例要的样子。
+  // 「自动执行」默认勾不勾取「任务指挥台」卡的设置：这里一律弄成用例要的样子。
   {
     const box = ccPage(ctx).locator("input[data-create-auto-run]");
     if (autoRun && !(await box.isChecked())) await box.check();
@@ -327,7 +326,7 @@ export async function createTask(
     throw new Error(`建完读回的执行模型是 ${task.executor_provider}/${task.executor_model}，表单里选的是 ${executorPick}`);
   }
   (ctx.state.ccTasks ??= []).push(task.id);
-  // 建完落在「会话」页签（第七轮反馈第 1 条）；下面的读回看的是看板上的任务头。
+  // 建完落在「会话」页签；下面的读回看的是看板上的任务头。
   await showBoard(ctx);
   await expect(taskDetail(ctx, task.id)).toBeVisible({ timeout: 15000 });
   if (model) await expect(taskDetail(ctx, task.id).filter({ hasText: /分派模型|Dispatch model/ }), { timeout: 15000 }).toContainText(model.label); // 建完读回：详情上的分派模型就是选的那一项
@@ -402,7 +401,7 @@ async function deleteTaskGui(ctx, id) {
 export async function ccRestore(ctx) {
   const bad = [];
   const notes = [];
-  // 运行器带 --keep（v0.10.0 用户实测反馈轮用户裁决「那你下次测试不要清理了」）：测试建的任务、文件、
+  // 运行器带 --keep（默认不清理）：测试建的任务、文件、
   // 一次性项目都留着给人看，这里只把设置、访问档位和所在项目调回。
   if (ctx.keepData) {
     notes.push(`保留了 ${ctx.state.ccTasks?.length ?? 0} 个测试任务、${ctx.state.ccProjects?.length ?? 0} 个一次性项目（--keep）`);
@@ -482,7 +481,7 @@ export async function ccRestore(ctx) {
   return { 还原: notes.join("；") || "任务都已删除，没有要还原的" };
 }
 
-// ── 设置：插件中心「任务指挥台」卡的「设置」页签（v0.10.0 一页纸批注第 5 条）──
+// ── 设置：插件中心「任务指挥台」卡的「设置」页签 ──
 /**
  * 打开指挥台的设置 = 插件中心「任务指挥台」卡的「设置」页签。默认走左栏的设置钮（没选任务时也在）；
  * 给 `fromBoard` 走看板右上角那一排里的设置钮（选中任务、详情读到了才画）。返回详情弹窗。
@@ -853,7 +852,7 @@ async function walkEnglish(ctx) {
   const focus = tasks.find((t) => t.status === "confirming") ?? tasks[0];
   if (focus) {
     await taskRow(ctx, focus.id).click();
-    // 进任务默认在「会话」页签（装包后第七轮反馈第 1 条）：这串看板文案要先切到看板才抓得到。
+    // 进任务默认在「会话」页签：这串看板文案要先切到看板才抓得到。
     await showBoard(ctx);
     await expect(taskDetail(ctx, focus.id)).toBeVisible({ timeout: 10000 });
     for (const name of ["What to get done", "Acceptance criteria", "Project scope", "Approval mode", "Dispatcher model", "Executor", "Steps", "View dispatcher conversation", "Activity", "Re-dispatch", "Cancel task", "Delete task"]) await grab(taskDetail(ctx, focus.id).getByText(name, { exact: true }), "任务详情");
@@ -869,7 +868,7 @@ async function walkEnglish(ctx) {
   await grab(ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }), "取消");
   await ccPage(ctx).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 8000 });
-  // 设置在插件中心「任务指挥台」卡的「设置」页签里（一页纸批注第 5 条）：从指挥台的设置钮直达。
+  // 设置在插件中心「任务指挥台」卡的「设置」页签里：从指挥台的设置钮直达。
   const card = await openSettings(ctx);
   await grab(card.getByText("Implementation config", { exact: true }), "设置");
   await grab(card.getByText("Scheduling and watching", { exact: true }), "调度与看护");
@@ -977,7 +976,7 @@ export const commandCenterCases = [
       const projects = await ctx.app.invoke("command_center_projects").catch(() => null);
       const chipLocator = () => ccPage(ctx).locator('[role="group"][aria-label="项目范围"] button');
       const chips = await chipLocator().allTextContents();
-      // 项目超过 6 个时默认只画前 6 个，点「展开全部」才是全部（装包后反馈）。
+      // 项目超过 6 个时默认只画前 6 个，点「展开全部」才是全部。
       let chipsExpanded = null;
       if (Array.isArray(projects) && projects.length > 6) {
         await ccPage(ctx).getByRole("button", { name: /^展开全部/ }).click();
@@ -1175,7 +1174,7 @@ export const commandCenterCases = [
   {
     id: "CC-7",
     name: "设置",
-    feature: "指挥台设置 = 插件中心「任务指挥台」卡的配置面（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台这些可配置项都放到插件中心」）",
+    feature: "指挥台设置 = 插件中心「任务指挥台」卡的配置面",
     steps: "读原设置 → 打开卡：七项都在（卡住时间 / 自动处置次数 / 同时执行步骤数 / 自动执行默认勾选 / 默认审批方式 / 重启自动重试 / 等分派者时间）→ 卡住改 1 分钟、并行改 2 → 保存 → 读回 → 越界（卡住 61 / 0、并行 9 / 0）保存 → 读回是钳到范围内的值 → 调回原值",
     expect: "卡里恰好这七项；保存即时落库（只存和默认不一样的键）；越界值落库前钳到范围内（卡住 1~60 分钟、并行 1~8）；卡里没有「方案确认门」这类按任务记的项；调回后读回 = 运行前",
     needs: "none",
@@ -1215,7 +1214,7 @@ export const commandCenterCases = [
     needs: "model",
     timeoutMs: 300000,
     restore: async (ctx) => {
-      // --keep（用户裁决「下次测试不要清理了」）：回归用的这条会话留着
+      // --keep（默认不清理）：回归用的这条会话留着
       if (ctx.keepData) return { 还原: "保留回归会话（--keep）" };
       // 回归用的那条会话是测试建的（内容「E2E指挥台回归…」）：经界面删掉，别留在用户的项目里
       const head = await ctx.app.sessionHeader().catch(() => null);
@@ -1243,13 +1242,13 @@ export const commandCenterCases = [
       return { 回复: truth.assistants.slice(-1)[0]?.slice(0, 30), 停止钮: stopSeen ? "回合中可用" : "没采到" };
     },
   },
-  // ── v0.10.0 用户实测反馈轮（CF；左栏复用与两个工作区的切换，不需要模型）──────────
+  // ── CF（左栏复用与两个工作区的切换，不需要模型）──────────
   {
     id: "CF-1",
     name: "侧栏入口字号与新对话一致",
     feature: "会话侧栏「任务指挥台」入口的字号",
     steps: "回到会话工作区 → 读「新对话」与「任务指挥台」两行文字的计算字号、图标与文字的横向位置",
-    expect: "两行字号相同；图标左沿、文字左沿分别对齐（用户原话：「字体太小，应该和新对话字体一致」）",
+    expect: "两行字号相同；图标左沿、文字左沿分别对齐（字号与新对话一致）",
     needs: "none",
     // 判别线：入口字号比「新对话」小 / 图标或文字没对齐 —— 会红
     run: async (ctx) => {
@@ -1282,7 +1281,7 @@ export const commandCenterCases = [
     name: "任务侧栏与会话侧栏是同一副骨架",
     feature: "左上角名称行的呈现 / 左栏宽度与各行位置",
     steps: "回到会话工作区 → 量左栏宽度与名称行、动作行、入口行的位置 → 点左栏「任务指挥台」→ 再量一遍 → 看名称行写的是什么",
-    expect: "两个工作区的左栏同宽，名称行 / 动作行 / 入口行的位置相同；任务侧栏的名称行写「任务指挥台」与徽标「全部空间」，不写空间名（用户原话：「任务指挥台不是在空间下的，得有个合理的呈现逻辑」）",
+    expect: "两个工作区的左栏同宽，名称行 / 动作行 / 入口行的位置相同；任务侧栏的名称行写「任务指挥台」与徽标「全部空间」，不写空间名（任务指挥台不挂在空间下）",
     needs: "none",
     // 判别线：宽度或某一行位置不一样 / 名称行写了空间名、或没写「任务指挥台」「全部空间」—— 会红
     run: async (ctx) => {
@@ -1334,7 +1333,7 @@ export const commandCenterCases = [
     name: "两个工作区互相显性切换",
     feature: "会话 ⇄ 任务 的切换入口 / 标题栏不设任务入口",
     steps: "会话工作区 → 点左栏「任务指挥台」→ 点左栏「会话工作区」→ 再点「任务指挥台」→ 点「会话工作区」；全程看标题栏有没有单独的任务入口",
-    expect: "两个方向都是左栏里带字的入口、一点即到；回到会话后停的项目没变；标题栏不设单独的任务入口（用户裁决）",
+    expect: "两个方向都是左栏里带字的入口、一点即到；回到会话后停的项目没变；标题栏不设单独的任务入口",
     needs: "none",
     // 判别线：任一方向的入口缺字 / 点了没切换 / 回会话后项目变了 / 标题栏出现任务入口 —— 会红
     run: async (ctx) => {
@@ -1415,7 +1414,7 @@ export const commandCenterCases = [
       const tasks = await listTasks(ctx);
       if (tasks.length) ctx.skip(`档案里有 ${tasks.length} 个任务：没有任务的前提不成立`);
       await expect(taskNav(ctx)).toContainText("暂无任务");
-      // 装包后第七轮反馈第 1 条 + 第八轮反馈第 3 / 4 条：没有任务 = 正在新建——会话页签是新会话页，看板页签是表单。
+      // 没有任务 = 正在新建——会话页签是新会话页，看板页签是表单。
       await expect(startPage(ctx)).toBeVisible();
       await ctx.shot("CF7-没有任务-会话页签");
       await showBoardOfNew(ctx);
@@ -1453,7 +1452,7 @@ export const commandCenterCases = [
       await expect(taskNav(ctx)).toBeHidden();
       await expect(newTaskButton(ctx)).toBeVisible();
       await ctx.shot("CF8-收起态");
-      // 展开钮按读屏名字找（v0.10.1 起图标栏最上面那个钮就是展开钮，图标换成这一栏的身份图标，不再是固定的那个图标）
+      // 展开钮按读屏名字找（图标栏最上面那个钮就是展开钮，图标换成这一栏的身份图标，不再是固定的那个图标）
       await sidebar.locator('[data-sidebar-rail] button[aria-label="展开侧栏"]').click();
       await expect.poll(width, { timeout: 5000 }).toBe(wide);
       await expect(taskNav(ctx)).toBeVisible();
@@ -1467,7 +1466,7 @@ export const commandCenterCases = [
     name: "步骤会话的任务面板不挤会话",
     feature: "侧边任务面板的挂载形态",
     steps: "找一个带会话的步骤（没有就跳过）→ 普通会话里量消息列与输入框列的中心 → 从指挥台点这一步的「进入会话」→ 等任务面板出现 → 再量一次，读面板的槽位与会话区容器的右内边距",
-    expect: "面板是悬浮窗（不是贴边停靠）；消息列与输入框列的中心和普通会话一致，不左移；会话区容器的右内边距为 0（用户原话：「任务弹窗会导致会话消息整体左移，这不对，参考其他弹窗都没有这个问题」）",
+    expect: "面板是悬浮窗（不是贴边停靠）；消息列与输入框列的中心和普通会话一致，不左移；会话区容器的右内边距为 0（消息列不因任务弹窗整体左移，与其他弹窗一致）",
     needs: "none",
     timeoutMs: 120000,
     // 判别线：面板贴边停靠 / 右内边距不是 0 / 消息列中心比普通会话偏左 —— 会红（没有带会话的步骤、或当前项目没有会话时如实跳过）
@@ -1540,7 +1539,7 @@ export const commandCenterCases = [
     name: "任务详情用上宽度（两栏）",
     feature: "任务详情的排布",
     steps: "打开一个有步骤的任务详情 → 量「要做成什么」块、设置卡、步骤区的位置 → 步骤不超过 3 个的任务逐个打开、等产物读完、量整页高度 → 把视口收窄再量 → 恢复视口",
-    expect: "内容区够宽时：左栏是主体（要做成什么、步骤），右栏是设置与动态，左右并排；步骤不超过 3 个时整页不用滚动。内容区不到 1024px 时退回一栏，顺序为 要做成什么 → 设置 → 步骤（用户原话：「两侧空白太多，内容都靠下滑」）",
+    expect: "内容区够宽时：左栏是主体（要做成什么、步骤），右栏是设置与动态，左右并排；步骤不超过 3 个时整页不用滚动。内容区不到 1024px 时退回一栏，顺序为 要做成什么 → 设置 → 步骤（窄屏下内容不挤在两侧空白中间）",
     needs: "none",
     // 判别线：宽屏下设置卡没有和主体并排（又回到一列）/ 步骤不多却要滚动 / 窄屏下没有退回一栏 —— 会红（档案里没有带步骤的任务时如实跳过）
     run: async (ctx) => {
@@ -1631,7 +1630,7 @@ export const commandCenterCases = [
       if (narrow.mainWidth >= 1024) ctx.warn(`收窄后内容区仍有 ${narrow.mainWidth}px：一栏那一半没有核对`);
       else if (narrow.settings.top < narrow.info.bottom) throw new Error(`窄屏下没有退回一栏：设置卡顶 ${narrow.settings.top}，主体底 ${narrow.info.bottom}`);
       // 新建任务表单（两栏）：「开始任务」要紧跟在验收标准输入框下面、和输入框左对齐
-      //（v0.10.0 用户实测反馈：「开始和取消按钮悬浮在左下角了，离着输入区域太远了」）。
+      //（「取消任务」按钮同理——都不悬浮在左下角、离着输入区域太远）。
       await openCreateForm(ctx);
       await ctx.app.sleep(600);
       const form = await page.evaluate(() => {
@@ -1659,7 +1658,7 @@ export const commandCenterCases = [
     name: "普通会话里打开任务面板：显示空态并停留，不列任务",
     feature: "任务面板（右上角悬浮窗）的空态",
     steps: "进一个不属于任务的普通会话 → 点右上角能力中心 → 点「任务」→ 连续 2 秒看面板在不在、写的是什么",
-    expect: "面板出现后一直在，写「这个会话不是任务的步骤」、说明、「打开指挥台」；不列任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」）；不一闪而逝（用户原话：「非任务会话，打开会一闪而逝，应该是有一个空态的展示」）",
+    expect: "面板出现后一直在，写「这个会话不是任务的步骤」、说明、「打开指挥台」；不列任务；不一闪而逝",
     needs: "none",
     timeoutMs: 120000,
     // 判别线：面板点开后 2 秒内消失 / 没有空态文案 / 把面板收起 / 空态里列了任务 —— 会红（当前项目没有普通会话时如实跳过）
@@ -1705,7 +1704,7 @@ export const commandCenterCases = [
       await ctx.shot("CC11-普通会话空态");
       await expect(panel).toBeVisible();
       if (log.some((e) => e.ev === "removed")) throw new Error(`面板点开后又消失了（一闪而逝）：${JSON.stringify(log)}`);
-      // 只显示当前任务（装包后第九轮反馈）：普通会话的空态里不列任何任务。
+      // 只显示当前任务：普通会话的空态里不列任何任务。
       const listed = await panel.locator("[data-panel-other-tasks], [data-panel-step-list], [data-task-nav]").count();
       if (listed !== 0) throw new Error(`普通会话的空态里还列着任务（${listed} 处）——只应显示当前任务`);
       return { 会话: ordinary.id.slice(0, 8), 打开方式: alreadyOpen ? "切到普通会话时面板已开着、停在空态" : "从能力中心点开", 面板: "出现后一直在", 出现于毫秒: log.find((e) => e.ev === "added")?.at ?? null, 任务清单: 0 };
@@ -1716,7 +1715,7 @@ export const commandCenterCases = [
     name: "任务面板里切到同一任务的另一步（跨项目）；面板里只有当前任务",
     feature: "任务面板的导航",
     steps: "从指挥台进一个任务步骤的会话 → 在面板里点同一任务里在别的项目的另一步 → 看项目和会话是否切过去 → 看面板里有没有别的任务",
-    expect: "带会话号的步骤都能点进去，跨项目直接切到那一步的会话，面板随之显示这一步；面板里只有当前任务、没有别的任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」；原「其他任务」那一半作废）",
+    expect: "带会话号的步骤都能点进去，跨项目直接切到那一步的会话，面板随之显示这一步；面板里只有当前任务、没有别的任务",
     needs: "none",
     timeoutMs: 180000,
     // 判别线：点了步骤会话没切 / 切了项目没跟着切 / 面板里出现了别的任务 —— 会红（前提不够的那一半如实标「未核对」）
@@ -1746,7 +1745,7 @@ export const commandCenterCases = [
         crossProject = `切到了另一步的会话（${other.session_id.slice(0, 6)}）`;
       }
       await ctx.shot("CC12-面板");
-      // 只显示当前任务（装包后第九轮反馈，用户：「去除其他任务的情况显示，只显示当前任务的情况」）：
+      // 只显示当前任务：
       // 别的任务（带步骤会话的也一样）不在面板里。按**完整标题**对（空白不计）：只认前 8 个字会撞——测试
       // 任务的标题、步骤名常常都是「在项目根目录创建…」开头，就曾把当前任务自己的步骤名当成了
       // 别的任务。完整标题出现在当前任务自己的标题或步骤名里的，也不拿来对照（分不清是谁的）。
@@ -1771,9 +1770,9 @@ export const commandCenterCases = [
   {
     id: "CC-13",
     name: "主会话里打开「任务」面板：任务名 + 全部步骤，没有「本步骤」",
-    feature: "任务面板 × 主会话（装包后第九轮反馈）",
+    feature: "任务面板 × 主会话",
     steps: "进指挥台 → 点一个带步骤会话的任务（落在会话页签，就是主会话）→ 能力中心点「任务」→ 看面板 → 点一个带会话号的步骤",
-    expect: "面板写这个任务的任务名和全部步骤、没有「本步骤」、没有别的任务；点一步进了那一步的会话，面板随之显示「本步骤」（用户：「主会话和步骤会话均能识别到当前任务情况」）",
+    expect: "面板写这个任务的任务名和全部步骤、没有「本步骤」、没有别的任务；点一步进了那一步的会话，面板随之显示「本步骤」",
     needs: "none",
     timeoutMs: 180000,
     // 判别线：主会话里面板是空态 / 有「本步骤」/ 点一步没切会话 —— 会红（档案里没有既有主会话、又有带会话号步骤的任务时如实跳过）
@@ -1820,9 +1819,9 @@ export const commandCenterCases = [
   {
     id: "CC-14",
     name: "方案卡片点一步进它的会话",
-    feature: "方案卡片（装包后第九轮反馈）",
+    feature: "方案卡片",
     steps: "进一个落过方案记录、且已有步骤会话的任务（落在会话页签）→ 会话里找到方案卡片 → 点一个带会话号的步骤",
-    expect: "带会话号的步骤点得进去：会话切到那一步（会话头的短号对上）；还没有会话号的步骤不是按钮（用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）",
+    expect: "带会话号的步骤点得进去：会话切到那一步（会话头的短号对上）；还没有会话号的步骤不是按钮",
     needs: "none",
     timeoutMs: 180000,
     // 判别线：带会话号的步骤不是按钮 / 点了没切会话 / 没会话号的步骤是按钮 —— 会红（档案里没有这样的任务时如实跳过）
@@ -1878,9 +1877,9 @@ export const commandCenterCases = [
   {
     id: "CC-15",
     name: "看板上点列表不跳会话；再进指挥台默认会话",
-    feature: "看板 / 会话页签（装包后第九轮反馈）",
+    feature: "看板 / 会话页签",
     steps: "进指挥台（默认会话）→ 切到看板 → 点左栏另一行 → 回会话工作区 → 再进指挥台",
-    expect: "看板上点另一行：还在看板，看板换成那个任务；再进来默认在「会话」（用户：「我在看板，点击任务列表，就进入看板，现在在看板点击列表也进会话，只有在常规会话区切到任务控制台的时候才默认进会话」）",
+    expect: "看板上点另一行：还在看板，看板换成那个任务；再进来默认在「会话」",
     needs: "none",
     timeoutMs: 120000,
     // 判别线：看板上点列表跳到会话 / 看板没换成点的任务 / 再进来不在会话 —— 会红（档案里不足两个任务时如实跳过）
@@ -1905,9 +1904,9 @@ export const commandCenterCases = [
   {
     id: "CC-17",
     name: "任务面板上的看板入口：方形图标钮、悬停提示、点了落在这个任务的看板",
-    feature: "任务面板 → 指挥台（装包后补充调整，2026-12-05 晚）",
+    feature: "任务面板 → 指挥台",
     steps: "进一个步骤会话（面板随之打开）→ 看面板右上角的钮：方形、只有图标、悬停提示是「进入任务看板」→ 点它 → 点「会话」页签进这个任务的主会话、开面板，再看一次、再点一次",
-    expect: "钮是方形图标钮、没有文字；悬停提示是「进入任务看板」（读钮的 title 属性——气泡是系统画的，页面截图里拍不到）；点了进指挥台、右栏是这个任务的看板、不是会话页签；主会话里的面板点了落点一样；面板里不再有「返回指挥台」（用户：「呈现效果就是一个看板指挥部效果的图标，鼠标放上显示进入任务看板。点击后进入任务看板页面」）",
+    expect: "钮是方形图标钮、没有文字；悬停提示是「进入任务看板」（读钮的 title 属性——气泡是系统画的，页面截图里拍不到）；点了进指挥台、右栏是这个任务的看板、不是会话页签；主会话里的面板点了落点一样；面板里不再有「返回指挥台」",
     needs: "none",
     timeoutMs: 240000,
     // 判别线：钮上有文字 / 钮里没有图标 / 不是方形 / title 不是这句 / 点了落在会话页签 —— 会红（档案里没有会话还在的任务时如实跳过；会话被删过的任务挑的时候跳过）
@@ -2035,7 +2034,7 @@ async function openOrdinarySession(ctx) {
   return found;
 }
 
-// ═══════════════ 二、评审修复轮（不需要模型）：CR-9 ~ CR-11、CR-14、CR-17、CR-18 ═══════════════
+// ═══════════════ 二、修复验证（不需要模型）：CR-9 ~ CR-11、CR-14、CR-17、CR-18 ═══════════════
 const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
 const stepOf = (detail, id) => (detail.steps || []).find((s) => s.id === id) ?? {};
 const stepStatusIs = (detail, id, re) => re.test(stepOf(detail, id).status ?? "");
@@ -2044,10 +2043,10 @@ const groupOf = (t) => (t.status === "attention" ? "attention" : ENDED.includes(
 export const commandCenterReviewCases = [
   {
     id: "CR-14",
-    name: "侧栏带字入口（S1）",
+    name: "侧栏带字入口",
     feature: "会话侧栏的「任务指挥台」入口",
     steps: "回到工作区看会话侧栏 → 点带字的「任务指挥台」→ 看是否进入指挥台 → 点左栏「会话工作区」回来 → 看标题栏（不设单独的任务入口）",
-    expect: "侧栏有带字的「任务指挥台」入口；点击进入指挥台；点「会话工作区」回到会话；标题栏不设单独的任务入口（用户裁决）",
+    expect: "侧栏有带字的「任务指挥台」入口；点击进入指挥台；点「会话工作区」回到会话；标题栏不设单独的任务入口",
     needs: "none",
     // 判别线：侧栏里没有带字的入口 / 文案不是「任务指挥台」/ 点了没进指挥台 / 回不到会话 / 标题栏又出现了任务入口 —— 会红
     run: async (ctx) => {
@@ -2063,12 +2062,12 @@ export const commandCenterReviewCases = [
       await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
       await ccSessionsEntry(ctx).first().click();
       await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
-      return { 侧栏入口: (await side.textContent()).trim(), 点击后: "进入指挥台", 标题栏入口: "不设（用户裁决）" };
+      return { 侧栏入口: (await side.textContent()).trim(), 点击后: "进入指挥台", 标题栏入口: "不设" };
     },
   },
   {
     id: "CR-18",
-    name: "空目标只有一个告警（S3）",
+    name: "空目标只有一个告警",
     feature: "新建任务表单校验",
     steps: "打开新建任务 → 目标留空点「开始任务」→ 数页面里的告警节点",
     expect: "页面里只有一个告警节点",
@@ -2093,7 +2092,7 @@ export const commandCenterReviewCases = [
   },
   {
     id: "CR-17",
-    name: "不可用智能体带原因（S6；公司实测反馈轮第 2 条：原因写进下拉选项）",
+    name: "不可用智能体带原因（原因写进下拉选项）",
     feature: "新建任务的分派智能体 / 执行智能体下拉",
     steps: "读候选清单（command_center_agents，只读）→ 打开新建任务 → 看两个下拉里不可用的智能体是否置灰、选项里有没有原因；表单里没有单独的说明行",
     expect: "不可用的智能体置灰，选项后面写明原因（未安装 / 仅支持命令行）；表单里没有单独的说明行",
@@ -2129,7 +2128,7 @@ export const commandCenterReviewCases = [
   },
   {
     id: "CR-11",
-    name: "已结束任务的按钮（S7）",
+    name: "已结束任务的按钮",
     feature: "任务详情（已完成 / 已取消）",
     steps: "在列表里找一个已完成和一个已取消的任务 → 逐个打开详情看有哪些按钮",
     expect: "不显示「重新分派」「取消任务」",
@@ -2318,7 +2317,7 @@ export const commandCenterBatchCases = [
     name: "步骤按批次分组显示",
     feature: "详情·步骤区（任务批次）",
     steps: "选一个不在待确认方案、且有步骤的任务 → 看步骤区的批次分组",
-    expect: "每一组有「第 N 批」标题、步数；前面的批次带状态徽标、最新一批不带（任务状态在标题栏的任务条上）；组里的步骤卡片数 = 档案里这一批的步骤数；第 2 批起标题行上有这一批的要求；默认都展开（用户原话：「应该有一个批次的概念，任务可以多个批次的安排」）",
+    expect: "每一组有「第 N 批」标题、步数；前面的批次带状态徽标、最新一批不带（任务状态在标题栏的任务条上）；组里的步骤卡片数 = 档案里这一批的步骤数；第 2 批起标题行上有这一批的要求；默认都展开",
     needs: "none",
     // 判别线：没有分组 / 分组与档案的批次对不上 / 组里的卡片数与档案对不上 / 标题行缺状态徽标或步数 / 要求没显示 / 默认是收起的 —— 会红（没有这样的任务时如实跳过）
     run: async (ctx) => {
@@ -2341,8 +2340,8 @@ export const commandCenterBatchCases = [
         const cards = await batchGroup(ctx, no).locator("li[data-step-id]").count();
         if (cards !== want) throw new Error(`第 ${no} 批组里的步骤卡片有 ${cards} 张，档案里是 ${want} 步`);
         if (!new RegExp(`第 ${no} 批`).test(heading)) throw new Error(`第 ${no} 批的标题行里没有批次名：「${heading}」`);
-        // 最新一批的状态和任务状态是同一个写点写出来的、永远一样：标题行上不再画徽标（标题栏的任务条已经报了——
-        // 用户：「很多重复信息显示…不要重复显示」）；前面的批次是它们当时的状态，照画。
+        // 最新一批的状态和任务状态是同一个写点写出来的、永远一样：标题行上不再画徽标（标题栏的任务条已经报了，
+        // 不重复显示）；前面的批次是它们当时的状态，照画。
         const badges = await toggle.locator('[data-slot="badge"]').count();
         const isLatest = no === nos[nos.length - 1];
         if (batch && isLatest && badges !== 0) throw new Error(`最新一批（第 ${no} 批）的标题行上不该再画状态徽标：「${heading}」`);
@@ -2547,7 +2546,7 @@ export const commandCenterBatchModelCases = [
     name: "做完一批再安排一批，上下文接着走",
     feature: "任务批次（安排下一批 / 上下文共享）",
     steps: "一次性项目 → 经界面建任务：在项目里创建 a.txt（一行 hello）和 b.txt（一行 world）→ 开始执行 → 等已完成 → 在步骤区写「把上一批创建的两个文件按创建顺序合并成 all.txt」点「安排」→ 等「待确认方案」→ 看确认面板 → 开始执行 → 等已完成 → 对账详情、分派者对话、第 2 批步骤会话的首条消息、磁盘产物、列表行",
-    expect: "确认面板标题是「第 2 批方案」、只列第 2 批的新步骤；任务再次「已完成」；详情里两个批次各自的状态；分派者对话里有一轮「安排批次」，输入里有第 1 批每一步的标题与产出；第 2 批步骤会话的首条消息含「前情」与第 1 批的步骤标题；all.txt 两行依次是 hello / world，a.txt b.txt 原样；列表行有「2 个批次」（用户原话：「多批次之间共享上下文」）",
+    expect: "确认面板标题是「第 2 批方案」、只列第 2 批的新步骤；任务再次「已完成」；详情里两个批次各自的状态；分派者对话里有一轮「安排批次」，输入里有第 1 批每一步的标题与产出；第 2 批步骤会话的首条消息含「前情」与第 1 批的步骤标题；all.txt 两行依次是 hello / world，a.txt b.txt 原样；列表行有「2 个批次」（两批之间共享上下文）",
     needs: "model",
     timeoutMs: 1800000,
     restore: ccRestore,
@@ -2598,7 +2597,7 @@ export const commandCenterBatchModelCases = [
       await expect(taskRow(ctx, task.id).locator("[data-task-batches]")).toHaveText("2 个批次", { timeout: 15000 });
 
       // 上下文共享——分派者：安排批次那一轮的输入里有第 1 批每一步的标题与产出。
-      // 分派者的对话就是它那条会话的落盘记录（「分派者对话清单」那个后端命令 v0.10.0 `3afbe2f1` 就删了，这条用例从那时起一直红）：
+      // 分派者的对话就是它那条会话的落盘记录（「分派者对话清单」那个后端命令已经删了，这条用例从那时起一直红）：
       // 在记录里找引擎发进去的「安排批次」那一轮的提示词，按剥内部标记之前的原文找。
       const leadSid = detail.task.dispatcher_session_id ?? (await getTask(ctx, task.id)).task.dispatcher_session_id;
       const leadUsers = readSessionUsers(String(leadSid ?? "").slice(0, 8), 0, [])?.rawUsers ?? [];
@@ -2637,7 +2636,7 @@ export const commandCenterBatchModelCases = [
     name: "取消之后接着做",
     feature: "任务批次（已取消的任务安排下一批）",
     steps: "长任务 → 开始执行 → 等步骤在执行 → 取消任务 → 看第 1 批 → 在步骤区写「创建 done.txt，内容一行 ok」点「安排」→ 开始执行 → 等已完成 → 对账",
-    expect: "已取消的任务能安排下一批；第 2 批完成后任务「已完成」；第 1 批仍是「已取消」；done.txt 内容 ok（用户原话：「一个任务完成/取消之后，我没有办法继续推进」）",
+    expect: "已取消的任务能安排下一批；第 2 批完成后任务「已完成」；第 1 批仍是「已取消」；done.txt 内容 ok（完成 / 取消之后还能接着推进）",
     needs: "model",
     timeoutMs: 1800000,
     restore: ccRestore,
@@ -2676,9 +2675,9 @@ export const commandCenterModelCases = [
   {
     id: "CC-16",
     name: "步骤一开始执行，看板上的「进入会话」随即出现；同一个任务上走一遍方案卡片点一步、主会话面板",
-    feature: "看板步骤卡 × 方案卡片 × 任务面板（装包后第九轮反馈）",
+    feature: "看板步骤卡 × 方案卡片 × 任务面板",
     steps: "经表单建一个只跑一条约 3 分钟命令的任务（flash、全托管）→ 开始执行 → 盯着看板上转「进行中」的那一步：它转「进行中」的时刻、档案里记下它会话号的时刻、「进入会话」出现的时刻 → 回主会话在方案卡片上点这一步 → 在步骤会话里看「任务」面板 → 点面板上的「进入任务看板」（落在看板）→ 点「会话」页签回主会话开「任务」面板 → 经界面取消任务",
-    expect: "会话号一记进档案，「进入会话」随即出现（5 秒内），不用点别的、不用等这一步做完（用户：「步骤变成执行中，状态会变成执行中，但是进入会话的按钮没有实时出现」）；卡片点得进这一步的会话；步骤会话的面板只有当前任务、上面的看板图标钮点了落在看板；主会话的面板认得出任务、没有「本步骤」",
+    expect: "会话号一记进档案，「进入会话」随即出现（5 秒内），不用点别的、不用等这一步做完；卡片点得进这一步的会话；步骤会话的面板只有当前任务、上面的看板图标钮点了落在看板；主会话的面板认得出任务、没有「本步骤」",
     needs: "model",
     timeoutMs: 600000,
     // 判别线：档案里会话号已经有了 5 秒以上，看板上的「进入会话」还不出现 —— 会红
@@ -3040,7 +3039,7 @@ export const commandCenterModelCases = [
       const foreign = detail.steps.filter((s) => s.agent_id && s.agent_id !== executor).map((s) => s.title);
       const shared = withSession.filter((s) => s.session_id === detail.task.dispatcher_session_id).length;
       if (foreign.length || shared) throw new Error(`角色边界被破坏：指定了别的智能体的步骤 ${JSON.stringify(foreign)}，与分派者共用会话的步骤 ${shared} 个`);
-      // 「分派者对话只有拆分 / 改写 / 复核 / 裁决 / 转述五类」这一半没量到：分派者对话清单的后端命令 v0.10.0 `3afbe2f1` 就删了
+      // 「分派者对话只有拆分 / 改写 / 复核 / 裁决 / 转述五类」这一半没量到：分派者对话清单的后端命令已经删了
       //（分派者的会话就是一条常规会话），引擎发进会话的那几轮没有按类别的清单可读。角色边界由另外两半守着：
       // 步骤的智能体都是执行智能体、步骤会话号不等于分派者会话号。
       ctx.warn("「分派者对话只有五类」这一半没量到（后端的分派者对话清单命令已删）");
@@ -3057,9 +3056,9 @@ export const commandCenterModelCases = [
   {
     id: "CM-10",
     name: "会话同源",
-    feature: "同源（A13：步骤会话就是常规会话页）+ 需求1 联动",
+    feature: "同源（步骤会话就是常规会话页）+ 记忆引导联动",
     steps: "（两层记忆与指令都空时先经界面放一条记忆）→ 新建任务：写一篇长文章 → 开始执行 → 等步骤在执行 → 「进入会话」→ 看流式输出、任务面板、停止钮 → 读步骤会话落盘的首条用户消息",
-    expect: "流式输出正常、可停止、首条消息含记忆引导块（需求1 联动）",
+    expect: "流式输出正常、可停止、首条消息含记忆引导块",
     needs: "model",
     timeoutMs: 1500000,
     restore: async (ctx) => {
@@ -3095,7 +3094,7 @@ export const commandCenterModelCases = [
       const raw = readSessionUsers(step.session_id, 0, [])?.rawUsers?.[0] ?? "";
       await ctx.shot("CM10-步骤会话");
       if (!stopSeen && !grew) throw new Error("步骤会话里没有看到流式输出（停止钮没亮过、页面文字也没有变长）");
-      if (!raw.includes(GUIDE)) throw new Error(`步骤会话首条用户消息的原文里没有 ${GUIDE}（需求1 联动）：${JSON.stringify(raw.slice(0, 160))}`);
+      if (!raw.includes(GUIDE)) throw new Error(`步骤会话首条用户消息的原文里没有 ${GUIDE}（记忆引导联动）：${JSON.stringify(raw.slice(0, 160))}`);
       for (let i = 0; i < 20 && !(await ctx.app.turnActive()); i++) await ctx.app.sleep(1000);
       if (!(await ctx.app.turnActive())) ctx.skip("打开会话时这一轮已经输出完了：可停止这一半没有测到");
       await ctx.page.locator('button[title="停止"]:not([disabled])').first().click();
@@ -3183,7 +3182,7 @@ export const commandCenterModelCases = [
   },
 ];
 
-// ═══════════════ 四、评审修复轮（需模型）：CR-1 ~ CR-8、CR-12、CR-13、CR-15、CR-16 ═══════════════
+// ═══════════════ 四、修复验证（需模型）：CR-1 ~ CR-8、CR-12、CR-13、CR-15、CR-16 ═══════════════
 const PLACEHOLDER_GOAL = "e2e 占位任务（马上取消）。只读核对：看看项目根目录第一层有哪些文件，不要创建、修改或删除任何文件，然后用一句话回复核对结果。";
 export const commandCenterReviewModelCases = [
   {
@@ -3255,7 +3254,7 @@ export const commandCenterReviewModelCases = [
   {
     id: "CR-3",
     name: "勾了「自动执行」的任务直接开始；没勾的照旧先确认（按任务记）",
-    feature: "方案确认门（v0.10.0 公司实测反馈轮第 1 条：新建任务表单的「方案出来后直接开始执行」）",
+    feature: "方案确认门（新建任务表单的「方案出来后直接开始执行」）",
     steps: "新建任务时勾上「方案出来后直接开始执行」→ 不点开始执行 → 等它自己开始 → 取消 → 再建一个不勾的 → 等它停在「待确认方案」→ 看确认页上没有「以后不再确认」的勾选",
     expect: "勾了的任务不进「待确认方案」，方案一出来步骤就开始执行，读回任务带着「自动执行」；没勾的任务停在「待确认方案」，读回是「不自动」；确认页上没有勾选框",
     needs: "model",
@@ -3543,7 +3542,7 @@ export const commandCenterReviewModelCases = [
   },
   {
     id: "CR-15",
-    name: "步骤卡查看指令（S2）",
+    name: "步骤卡查看指令",
     feature: "步骤卡片的「查看指令」",
     steps: "建任务停在「待确认方案」→ 展开某一步的「查看指令」→ 与读回的步骤指令逐字比对",
     expect: "显示该步完整指令",
@@ -3570,7 +3569,7 @@ export const commandCenterReviewModelCases = [
   },
   {
     id: "CR-16",
-    name: "同名项目可区分（S8）",
+    name: "同名项目可区分",
     feature: "项目显示（同名带上级目录）",
     steps: "在两个不同的上级目录里各建一个同名的一次性项目并用真实命令登记 → 打开新建任务 → 看「项目范围」里的两个胶囊",
     expect: "同名项目带上级目录（如「test（work）」）",

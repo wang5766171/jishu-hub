@@ -162,7 +162,7 @@ export async function waitSessionTitles(ctx, limit = 12, timeoutMs = 15000) {
 
 // ── 界面定位 ──
 export const backToWorkspaceButton = (page) => page.getByRole("button", { name: /^(返回工作区|Back to workspace)$/ });
-/** 指挥台左栏的「会话工作区」入口（v0.10.0 用户实测反馈轮起，指挥台页用它代替「返回工作区」按钮）。 */
+/** 指挥台左栏的「会话工作区」入口（指挥台页用它代替「返回工作区」按钮）。 */
 export const sessionWorkspaceEntry = (page) => page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
 export const sidebarRows = (app) => app.sidebar().locator("button.flex-col.items-start").filter({ has: app.page.locator("span.truncate[title]") });

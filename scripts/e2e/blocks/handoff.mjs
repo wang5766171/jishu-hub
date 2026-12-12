@@ -14,12 +14,12 @@
  *
  * 前提：要模型的几条各建自己的测试会话（默认留着）。HO-2 / HO-3 另需一个装好、配好模型的第二家智能体，
  * HO-5 另需一个能给任务用的第二家执行者和已构建的 jishu-cli（一次性项目）——缺哪样如实跳过。
- * 聚合会话记在 `<hub_home>/session-handoffs.db`，是产品的数据，测试建的默认留着。D16 乙之后
- * hub 不再往 `<hub_home>/handoffs/` 写全文副本：接手的智能体拿到的是各家自己那份会话记录的路径。
+ * 聚合会话记在 `<hub_home>/session-handoffs.db`，是产品的数据，测试建的默认留着。现在
+ * hub 不往 `<hub_home>/handoffs/` 写全文副本：接手的智能体拿到的是各家自己那份会话记录的路径。
  */
 
 /**
- * 接力说明里「上一家那段原会话记录在哪」那一行（D16 乙）：从登记的原文里取出来，核对文件真的在磁盘上。
+ * 接力说明里「上一家那段原会话记录在哪」那一行：从登记的原文里取出来，核对文件真的在磁盘上。
  * 各家的存法不同：一个会话一个文件，或者所有会话在一个 SQLite 库里——括号里那一句是 hub 按存法加的。
  * 返回那一行的路径；对不上 → 抛错。
  */
@@ -79,7 +79,7 @@ async function lookup(ctx, agentId, sessionKey) {
   try {
     return await ctx.app.invoke("session_handoff_lookup", { agentId, sessionId: sessionKey });
   } catch (e) {
-    throw new Error(`session_handoff_lookup 读不了（需求6 的后端没编进去？）：${firstLine(e)}`);
+    throw new Error(`session_handoff_lookup 读不了（后端没编进去？）：${firstLine(e)}`);
   }
 }
 
@@ -409,7 +409,7 @@ export const handoffCases = [
       await expect(app.composer()).toHaveValue("");
       check(!(await app.turnActive()), "切换之后有回合在跑——切换不该自动发任何消息");
 
-      // 后端：两段，第二段会话号待定、接力说明只登记没发送。D16 乙：hub 不另抄全文——库里没有记录文件，
+      // 后端：两段，第二段会话号待定、接力说明只登记没发送。hub 不另抄全文——库里没有记录文件，
       // 接手的智能体拿到的是上一家自己那份会话记录的路径，文件真在磁盘上。
       const created = await aggregateOf(ctx, agentB, sessionA);
       check(Boolean(created), "切换之后后端找不到这个聚合会话（目标智能体名下按第一段的原生会话反查）");
@@ -613,7 +613,7 @@ export const handoffCases = [
       check(promptBack.includes(m2.slice(0, 14)), "切回去的接力说明里没有它不在的时候用户说的话");
       check(!promptBack.includes(m1.slice(0, 14)), "它自己之前做过的那段又被交给它了");
       check(!promptBack.includes("这是重做"), "普通会话的接力说明里出现了重做的说法");
-      // D16 乙：切回时只把「它不在的这段时间」那一段（B 的）原会话记录的路径交给它——自己那段不列，hub 不另抄全文。
+      // 切回时只把「它不在的这段时间」那一段（B 的）原会话记录的路径交给它——自己那段不列，hub 不另抄全文。
       const originalBack = originalRecordOf(ctx, promptBack, labelB, "切回去之后");
       check(!promptBack.split("\n").some((row) => row.startsWith(`- ${labelA}：`)), "切回去的接力说明里又把它自己那段原会话记录列了一遍");
       const ownFile = findSessionFilesById(sessionA, 0)[0];
@@ -854,7 +854,7 @@ export const handoffCases = [
       const prompt = String(last.handoff_text);
       check(prompt.includes("这是重做") && prompt.includes("【任务目标】") && prompt.includes("【这一步的指令】"), `给新执行者的说明不是重做的说法：${prompt.slice(0, 120)}`);
       check(prompt.includes(reason), "给新执行者的说明里没有用户不满意的地方");
-      // D16 乙：hub 不另抄全文，新执行者拿到的是上一位执行者自己那份会话记录的路径（原执行者是内置智能体时，
+      // hub 不另抄全文，新执行者拿到的是上一位执行者自己那份会话记录的路径（原执行者是内置智能体时，
       // 就是它这条步骤会话自己的记录文件）。
       check(!last.record_path && !last.record_chars, `hub 另抄了一份全文记录：${last.record_path}`);
       const original = originalRecordOf(ctx, prompt, executorA.label, "换人重做");

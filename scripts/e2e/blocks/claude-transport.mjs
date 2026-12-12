@@ -421,7 +421,7 @@ export const claudeTransportCases = [
   {
     id: "CT-3",
     name: "命令行方式：新对话里发同一句话，回答原样带回",
-    feature: "Claude Code 命令行方式 / 发消息（需求11）",
+    feature: "Claude Code 命令行方式 / 发消息",
     steps: "读桥接程序状态（没装才跑）→ 输入区切到 Claude Code → 新对话发一句带「\" % & | < > ^ ( ) !」的话，要它原样回复 → 等回合结束 → 读回答",
     expect: "回合正常结束，这一轮是按命令行方式（cli）起的进程；回答里有那串符号，一个字符不差",
     needs: "model",
@@ -455,7 +455,7 @@ export const claudeTransportCases = [
   {
     id: "CT-4",
     name: "命令行方式：接着聊第二轮（续聊），回答原样带回",
-    feature: "Claude Code 命令行方式 / 续聊（需求11）",
+    feature: "Claude Code 命令行方式 / 续聊",
     steps: "切到 Claude Code → 新对话先发一句短的 → 等它答、等会话号解析出来 → 第二轮发一句带「\" % & | < > ^ ( ) !」的话，要它原样回复（没带回再让它回一次）→ 等回合结束 → 读回答",
     expect: "第二轮照旧按命令行方式起进程、带的是真实会话号；回答里有那串符号，一个字符不差",
     needs: "model",
@@ -495,7 +495,7 @@ export const claudeTransportCases = [
   {
     id: "CT-5",
     name: "命令行方式：第二轮按停止，回合真的停下；停完还能接着聊",
-    feature: "Claude Code 命令行方式 / 停止（需求12）",
+    feature: "Claude Code 命令行方式 / 停止",
     steps: "切到 Claude Code → 新对话先发一句短的 → 等它答、等会话号解析出来 → 第二轮发一句要写很久的话 → 等它写出 250 字以上（90 秒还没出字就等满 90 秒）→ 点「停止」→ 看回合 40 秒内收场并保持 8 秒、这一轮起的进程不在了、带着这句话的进程一个不剩 → 第三轮再发一句短的 → 等它答",
     expect: "按停止后回合收场、文字不再变长；这一轮的进程已经结束；气泡末尾有一行「Process exited without a completion event」；之后再发一句照样答",
     needs: "model",
@@ -573,7 +573,7 @@ export const claudeTransportCases = [
   {
     id: "CT-7",
     name: "Jishu Agent：第二轮按停止，回合停下；停完还能接着聊",
-    feature: "Jishu Agent / 停止（需求12 改动后的回归）",
+    feature: "Jishu Agent / 停止（改动后的回归）",
     steps: "输入区切到 Jishu Agent、模型换成 flash（本来就是就不动）→ 新对话先发一句短的 → 等它答、等会话号解析出来 → 第二轮发一句要写很久的话 → 等它写出 250 字以上（90 秒还没出字就等满 90 秒）→ 点「停止」→ 看回合 40 秒内收场并保持 8 秒 → 第三轮再发一句短的 → 等它答",
     expect: "按停止后回合收场、界面文字不再变长；之后再发一句照样答",
     needs: "model",

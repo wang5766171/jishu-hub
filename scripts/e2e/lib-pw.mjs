@@ -16,7 +16,7 @@
  *
  * 界面定位按中文界面编写（按钮 title / 文案）；run.mjs 启动时校验界面语言。
  *
- * 等回合时不替用户表态（v0.9.8 评审修复轮 R2 / 用户裁决 9）：waitTurn / waitIdle 的 approvals
+ * 等回合时不替用户表态：waitTurn / waitIdle 的 approvals
  * 默认关闭——回合里出现审批卡，按 Esc（= 拒绝，与清残留弹层同向）并让用例失败、写明是哪一张；
  * 要放行或拒绝必须显式传 "allow" / "deny"，返回值里报告点了几次、点的哪个钮。
  * 审批的「同意」「不同意」各有一条自动化用例（blocks/approval.mjs）。
@@ -45,7 +45,7 @@ export const CDP_ENDPOINT = process.env.JISHU_CDP_URL || "http://127.0.0.1:9222"
 /**
  * jishu-hub 页面的地址：生产包是 http://tauri.localhost/，开发模式是 http://localhost:1420/
  *（Tauri 的网页在 Windows 上的协议就是 tauri.localhost——别的程序开着同一个调试口时不是这个地址）。
- * 附着前先按它挑页面；一个都对不上就不附着（评审修复轮 R2：只看调试口通不通，会附着到别的程序上）。
+ * 附着前先按它挑页面；一个都对不上就不附着（只看调试口通不通，会附着到别的程序上）。
  */
 export function isJishuPageUrl(url) {
   return /^https?:\/\/(tauri\.localhost|localhost:\d+|127\.0\.0\.1:\d+)\/?/.test(String(url || ""));
@@ -107,11 +107,11 @@ export function readSessionUsers(shortId, sinceMs = 0, needles = []) {
   const clean = (t) => t.split("<JISHU")[0].split("<!--JISHU")[0].trim();
   const users = [];
   const assistants = [];
-  // v0.9.8 评审修复轮：以下两项不剥离注入块 / 不丢空消息——验证「注入了什么」
+  // 以下两项不剥离注入块 / 不丢空消息——验证「注入了什么」
   //（工具说明块是否带上）与「谁在谁之后」（重发的消息后面有没有回复）时用。
   const rawUsers = [];
   const sequence = [];
-  // v0.9.8 评审修复轮 R2：更全的落盘顺序、工具结果、每段助手文字的全文 / 末尾 / 全长、按词查找（见函数注释）
+  // 更全的落盘顺序、工具结果、每段助手文字的全文 / 末尾 / 全长、按词查找（见函数注释）
   const timeline = [];
   const tools = [];
   const assistantFull = [];
@@ -238,7 +238,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     throw new Error(`无 browser context——应用是否带 --remote-debugging-port 启动？(${CDP_ENDPOINT})`);
   }
   // 页面发现：Tauri 单窗口；只认 jishu-hub 的页面地址（生产 tauri.localhost、开发 localhost:端口）。
-  // 评审修复轮 R2：调试口上可能是别的程序（同一个端口被 Chrome / Edge / 别的 Tauri 应用占着）——
+  // 调试口上可能是别的程序（同一个端口被 Chrome / Edge / 别的 Tauri 应用占着）——
   // 一个都对不上就断开、不附着，别把点击打到别人的页面上。
   let page = null;
   const deadline = Date.now() + 10000;
@@ -258,7 +258,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   page.setDefaultTimeout(actionTimeout);
 
   // 错误捕获：Playwright 事件订阅挂在 Page 对象上，同一目标跨 reload 存活。
-  // ⚠ 本应用的全局错误处理器会把整个界面替换成兜底错误页（v0.10.0 收口批起带 data-frontend-error 标记）——
+  // ⚠ 本应用的全局错误处理器会把整个界面替换成兜底错误页（带 data-frontend-error 标记）——
   //   脚本不要故意制造未捕获异常（验证捕获链用 console.error）；误入错误页用 page.reload() 恢复。
   const errors = [];
   page.on("pageerror", (e) => errors.push("EXC:" + String(e?.message || e).slice(0, 300)));
@@ -378,7 +378,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     );
   /** 侧栏前 limit 个会话行的标题（行内第一个有文字的叶子元素——标题排在相对时间之前）。
    *  只数画出来的行：切换项目之后，上一个项目清单的行还会在页面里留一小会儿（不显示），连它们一起数，
-   *  「打开第一个标题唯一的会话」会挑到一行点不动的（包上冒烟 UL-15 补跑时碰到）。 */
+   *  「打开第一个标题唯一的会话」会挑到一行点不动的（UL-15 补跑时碰到）。 */
   const listSessionTitles = (limit = 10) =>
     page.evaluate((n) => {
       const titleOf = (row) =>
@@ -390,7 +390,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     }, limit);
   /** 会话头（标题 + 短 id）——落点校验锚；未停在会话页返回 null。
    *  短 id 是会话号的前 8 个字：内置智能体 / Claude Code / Codex 是 8 位十六进制，Open Code 是 `ses_` 加 4 个字符
-   *  （只认十六进制的时候，打开 Open Code 的会话会被判成「没有会话头」——包上冒烟 UL-15 补跑时碰到）。 */
+   *  （只认十六进制的时候，打开 Open Code 的会话会被判成「没有会话头」——UL-15 补跑时碰到）。 */
   const sessionHeader = () =>
     page.evaluate(() => {
       const idEl = [...document.querySelectorAll("span.font-mono")].find((e) => {
@@ -488,9 +488,9 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   /** 工作区是否可见输入框。 */
   const onWorkspace = () => composer().isVisible().catch(() => false);
   const backToWorkspace = async () => {
-    // 指挥台页（v0.10.0 用户实测反馈轮起）：左栏的「会话工作区」入口代替了「返回工作区」按钮。
+    // 指挥台页：左栏的「会话工作区」入口代替了「返回工作区」按钮。
     // 先认这一页、再看输入框：指挥台默认落「会话」页签，那上面就是常规会话页（有输入框）——按输入框判会把
-    // 指挥台当成工作区、留在这页不走（12-05 包上冒烟：feedback8 跑完接着跑 smoke，D4 在指挥台页上找不到「新对话」）。
+    // 指挥台当成工作区、留在这页不走（feedback8 跑完接着跑 smoke，D4 在指挥台页上找不到「新对话」）。
     const sessionsEntry = page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
     if (await sessionsEntry.isVisible().catch(() => false)) {
       await sessionsEntry.first().click({ timeout: 5000 });
@@ -559,7 +559,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
    */
   const ensureWorkspace = async (project) => {
     await cancelResidualDialog();
-    // 兜底错误页（v0.10.0 收口批 D 项起带 data-frontend-error 标记、标题走 i18n）；
+    // 兜底错误页（带 data-frontend-error 标记、标题走 i18n）；
     // 旧构建那一页的标题是写死的 "Frontend Error" / "Unhandled Promise Rejection"
     const readCrashed = () =>
       page.evaluate(
@@ -815,7 +815,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
    * 等回合启动的迹象，超时返回 false：停止钮亮着，或者刚发的那条用户消息后面已经有了助手的回答。
    * 不能只看停止钮——发送之后要等后端的发送调用返回才清空输入框，输入框里有字时产品显示的是发送钮；
    * 回合很短时（快模型一两秒就答完）发送调用要到回合收口才返回，停止钮可能一次都没亮过
-   * （收口轮实跑：EC-10 的第一条消息因此被误判成「模型不可用」）。
+   * （实跑时 EC-10 的第一条消息因此被误判成「模型不可用」）。
    * 「刚发的那条」按内容认（send 记下消息开头的几个字），不数消息行数——消息列表按视口窗口渲染，
    * 视图挪动时多渲染出来的旧行会被数成新回合。不是经 send 发出的（打字后自己按回车）调用方把这条
    * 消息的文字传进来（`{ text }`）；传了也对不上的（比如命令会展开成另一段提示词）只看停止钮。
@@ -845,7 +845,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     return false;
   };
 
-  // ── 工具执行审批（v0.9.8 评审修复轮 R2 / 用户裁决 9：同意、不同意各有自动化；默认不替用户表态）──
+  // ── 工具执行审批（同意、不同意各有自动化；默认不替用户表态）──
   /** 审批卡上的三个钮（chat-page.tsx 的审批弹窗；按中文界面定位）。 */
   const APPROVAL_BUTTONS = { deny: "拒绝", once: "仅本次允许", always: "始终允许" };
   /** approvals 三态里要表态的两态 → 点哪个钮。false（默认）不表态。 */
@@ -1124,7 +1124,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
    * chat-input 的粘贴处理明确支持「OS 文件复制」这条用户路径（实测：可信 paste 事件，
    * clipboardData.files 1 项）。仅 Windows。
    *
-   * 系统剪贴板是用户的——评审修复轮 R2 起的规矩：
+   * 系统剪贴板是用户的——规矩：
    * - 先看里面是什么。图片、文件、别的非文本格式、或者读不出来（被别的进程占着）→ **不占用**，
    *   返回 attached: false 并写明原因（调用方回落到合成粘贴事件）；只有空剪贴板或纯文字才占用；
    * - 占用后一定还原（Ctrl+V 那一步抛错也走还原），并且**读回**：读回来的与占用前一致才算「已还原」。
