@@ -322,13 +322,25 @@ mod tests {
 
     // ── 评审修复轮 R3：安装类子进程有期限 ───────────────────────────────────
 
-    /// 测试期间缩短安装类子进程的期限（毫秒），离开作用域恢复默认。
-    struct InstallTimeoutGuard;
+    /// 串行化所有会改 [`INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST`] 的测试：开关是
+    /// 进程级单例，两条测试并行时一条守卫的析构（写回 0）会踩掉另一条刚写入
+    /// 的值，它读到 0 就回落生产默认的 600 秒。
+    static INSTALL_TIMEOUT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// 测试期间缩短安装类子进程的期限（毫秒），离开作用域恢复默认。构造时
+    /// 取得进程级锁（[`INSTALL_TIMEOUT_LOCK`]），同一时刻只有一条测试在改
+    /// 这个全局开关；析构先写回 0，锁随字段 drop 在其后才释放。
+    struct InstallTimeoutGuard {
+        _timeout_lock: std::sync::MutexGuard<'static, ()>,
+    }
 
     impl InstallTimeoutGuard {
         fn arm(millis: u64) -> Self {
+            let _timeout_lock = INSTALL_TIMEOUT_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST.store(millis, std::sync::atomic::Ordering::Relaxed);
-            Self
+            Self { _timeout_lock }
         }
     }
 
