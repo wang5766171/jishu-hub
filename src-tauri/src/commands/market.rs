@@ -45,9 +45,14 @@ pub(crate) fn market_list_bundles() -> Result<Vec<agent::plugin::market::MarketB
 // ── v0.9.8 需求5（合并版）：装备推荐数据面（equipment.db 四表） ──
 
 /// 标签库整表（前端拉取后本地算 L0/L1；官方件档案由 curated 侧另行合并）。
+/// 读失败时界面按「货架是空的」处理，所以这里记一笔日志——不然货架整张读不出来，应用日志里一个字都没有。
 #[tauri::command]
 pub(crate) fn equipment_tags_list() -> Result<Vec<agent::equipment_db::EquipmentTagRow>, String> {
-    agent::equipment_db::tags_list()
+    let rows = agent::equipment_db::tags_list();
+    if let Err(e) = &rows {
+        log::warn!("[equip] 标签库读不出来（界面按空货架处理）：{e}");
+    }
+    rows
 }
 
 /// 需求7 补充（v0.9.8）：pi（TUI）真实 / 命令集（get_commands 探针拉取

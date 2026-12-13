@@ -46,6 +46,9 @@ pub(super) fn with_conn<T>(
 }
 
 /// 建表（幂等；M-2 迁移与首次消费双入口共用）。
+///
+/// 桌面应用只经迁移框架（`migrations/`）调它，而且只在「升级后首次启动」那一次：**这里加了表或列，
+/// 必须在 `migrations/` 下追加一条迁移**——只改这里的话，已经升过的机器永远补不上，标签库整张读不出来。
 pub fn ensure_schema() -> Result<(), String> {
     with_conn(|conn| {
         conn.execute_batch(

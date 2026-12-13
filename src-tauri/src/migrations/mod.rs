@@ -13,6 +13,7 @@
 //! 双入口，消费者之前）跑差集；`migrations.lock` 文件锁防双进程并发；
 //! 每条迁移**必须幂等**（中断后重启从头重跑该条不出脏数据）。
 
+mod v0_10_1_equipment_downloads;
 mod v0_10_1_project_profiles;
 mod v0_9_8_equipment_db;
 mod v0_9_8_extensions_db;
@@ -39,6 +40,7 @@ const MIGRATIONS: &[&Migration] = &[
     &v0_9_8_extensions_db::MIGRATION,
     &v0_9_8_equipment_db::MIGRATION,
     &v0_10_1_project_profiles::MIGRATION,
+    &v0_10_1_equipment_downloads::MIGRATION,
 ];
 
 /// 已应用记录（applied.json 数组元素）。
@@ -312,14 +314,102 @@ mod tests {
         }])
         .unwrap();
         assert_eq!(load_applied().len(), 1);
-        // 注册表已追加 M-2（v0.9.8-equipment-db）与 M-3（v0.10.1-project-profiles）
-        // ——仅应用 M-1 → 差集 2（真实注册表未来追加时本断言随版本更新）。
+        // 注册表已追加 M-2（v0.9.8-equipment-db）、M-3（v0.10.1-project-profiles）与
+        // v0.10.1-equipment-downloads——仅应用 M-1 → 差集 3（真实注册表未来追加时本断言随版本更新）。
         let st = status();
         assert_eq!(
             st.get("pending").and_then(|p| p.as_array()).map(Vec::len),
-            Some(2)
+            Some(3)
         );
         std::env::remove_var("JISHU_MIGRATIONS_DIR");
+    }
+
+    /// 测试里临时改过的环境变量，离开作用域时原样放回（断言失败 panic 也放得回）。
+    struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    /// 一台已经在这个版本的开发版上跑过的机器：旧的迁移都应用过，标签库还是加「下载量」两列之前的样子。
+    /// 启动时待执行的迁移要把两列补上、标签库读得出来——补不上的话货架整张读不出来，建议条上一个可装的件都不出。
+    /// 库和迁移记录都落在临时目录里，不碰用户的 equipment.db 和 applied.json。
+    #[test]
+    fn a_machine_already_on_this_version_gets_the_new_columns_on_startup() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let _restore = EnvRestore(vec![
+            ("JISHU_HUB_HOME", std::env::var_os("JISHU_HUB_HOME")),
+            ("JISHU_MIGRATIONS_DIR", std::env::var_os("JISHU_MIGRATIONS_DIR")),
+            ("JISHU_EQUIPMENT_DB", std::env::var_os("JISHU_EQUIPMENT_DB")),
+        ]);
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        std::env::set_var("JISHU_MIGRATIONS_DIR", tmp.path().join("migrations"));
+        let db = tmp.path().join("equipment.db");
+        std::env::set_var("JISHU_EQUIPMENT_DB", &db);
+
+        // 标签库是加两列之前的样子（九列），带着一行旧数据。
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE equipment_tags (
+                   ref TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+                   stars INTEGER NOT NULL DEFAULT 3, stars_basis TEXT NOT NULL DEFAULT 'signals',
+                   source TEXT NOT NULL DEFAULT 'lazy', installed_at INTEGER, updated_at INTEGER NOT NULL,
+                   description TEXT NOT NULL DEFAULT '', stars_note TEXT NOT NULL DEFAULT ''
+                 );
+                 INSERT INTO equipment_tags (ref, title, tags, updated_at)
+                 VALUES ('skillhub:old', '旧技能', '[\"旧标签\"]', 1);",
+            )
+            .unwrap();
+        }
+        // 加两列之前的迁移都已经应用过。
+        save_applied(
+            &["v0.9.8-extensions-db", "v0.9.8-equipment-db", "v0.10.1-project-profiles"]
+                .iter()
+                .map(|id| AppliedRecord {
+                    id: (*id).to_string(),
+                    version: String::new(),
+                    applied_at: 1,
+                    duration_ms: 2,
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+
+        run_pending(None).unwrap();
+
+        let rows = crate::agent::equipment_db::tags_list().expect("启动以后标签库要读得出来");
+        assert_eq!(rows.len(), 1, "旧行保留");
+        assert_eq!(rows[0].r#ref, "skillhub:old");
+        assert_eq!(rows[0].downloads, None, "旧数据没有下载量");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            let columns: Vec<String> = conn
+                .prepare("PRAGMA table_info(equipment_tags)")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(
+                columns.iter().any(|c| c == "downloads") && columns.iter().any(|c| c == "downloads_at"),
+                "两列没补上：{columns:?}"
+            );
+        }
+        assert_eq!(
+            status().get("pending").and_then(|p| p.as_array()).map(Vec::len),
+            Some(0),
+            "跑完以后没有待执行的迁移"
+        );
     }
 
     /// 归档：文件改后缀 .imported，二次调用幂等（不存在=no-op）。
