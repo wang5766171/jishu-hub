@@ -65,6 +65,10 @@ pub struct Project {
     pub agent_ids: Vec<String>,
     #[serde(default)]
     pub initialized: bool,
+    /// 是不是默认工作空间（路径就是默认空间那个目录）。界面据此决定名字怎么显示：
+    /// 后端预置的「默认空间」跟着界面语言走，人自己改过的名字照人改的显示（v0.10.1）。
+    #[serde(default)]
+    pub is_default_workspace: bool,
 }
 
 /// 项目扫描的第一个来源：`~/.claude/projects`（每个项目一个编码名目录）。
@@ -200,6 +204,7 @@ pub fn project_from_agent_path(
         last_active,
         has_claude_md: project_path.join(".claude").join("CLAUDE.md").exists(),
         agent_ids: vec![agent_id.to_string()],
+        is_default_workspace: is_default_workspace(project_path),
         initialized: true,
     })
 }
@@ -239,6 +244,7 @@ fn build_project_from_path(path: &str, lead: &LeadMarks) -> Option<Project> {
         has_claude_md: project_path.join(".claude").join("CLAUDE.md").exists(),
         agent_ids: detect_project_agents(project_path, &claude_project_dir),
         initialized,
+        is_default_workspace: is_default_workspace(project_path),
     })
 }
 
@@ -287,6 +293,7 @@ fn parse_project(projects_dir: &Path, encoded_name: &str, lead: &LeadMarks) -> O
         has_claude_md,
         agent_ids,
         initialized,
+        is_default_workspace: is_default_workspace(Path::new(&decoded_path)),
     })
 }
 
@@ -651,6 +658,57 @@ mod tests {
         assert!(!is_default_workspace(
             &root.parent().unwrap().join("JishuProjects2")
         ));
+    }
+
+    /// 测试隔离（与 composer_state 同模式）：持进程级 env 锁 + 把 JISHU_HUB_HOME 指到一次性临时目录；
+    /// guard 析构时恢复原值。字段顺序即析构顺序。
+    struct HubHome {
+        _dir: tempfile::TempDir,
+        prev: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl HubHome {
+        fn new() -> Self {
+            let lock = crate::agent::manifest::env_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let dir = tempfile::tempdir().unwrap();
+            let prev = std::env::var_os("JISHU_HUB_HOME");
+            std::env::set_var("JISHU_HUB_HOME", dir.path());
+            HubHome {
+                _dir: dir,
+                prev,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for HubHome {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("JISHU_HUB_HOME", v),
+                None => std::env::remove_var("JISHU_HUB_HOME"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_built_project_says_whether_it_is_the_default_workspace() {
+        let _home = HubHome::new();
+        // 两个目录都建在临时 hub 目录下；这条测试除了它们不落任何盘。
+        let root = default_workspace_root();
+        fs::create_dir_all(&root).unwrap();
+        let other = root.parent().unwrap().join("other-project");
+        fs::create_dir_all(&other).unwrap();
+        let lead = HashSet::new();
+        let default = build_project_from_path(&root.to_string_lossy(), &lead).unwrap();
+        let plain = build_project_from_path(&other.to_string_lossy(), &lead).unwrap();
+        assert!(
+            default.is_default_workspace,
+            "默认空间目录建出来的项目要带标记"
+        );
+        assert!(!plain.is_default_workspace, "别的目录不能带标记");
     }
 
     #[test]

@@ -14,6 +14,7 @@ import { memoryProjectCounts } from "./api";
 import { MemoryPanel, MemoryScopeNote } from "./memory-panel";
 import type { ProjectMemoryCount } from "./types";
 import type { Project, ProjectMeta } from "@/types";
+import { projectDisplayName } from "@/lib/project-display-name";
 
 interface ProjectMemorySectionProps {
   /** 管理页手里的项目清单（扫描结果）。 */
@@ -59,8 +60,8 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
   }, [pathsKey, reloadKey]);
 
   const displayName = (project: Project): string => {
-    const custom = projectMetas?.[project.encoded_name]?.custom_name?.trim();
-    if (custom) return custom;
+    const custom = projectDisplayName(project, projectMetas?.[project.encoded_name], t).trim();
+    if (custom !== project.name) return custom;
     // 同名项目带上级目录（项目范围胶囊的同一规则）。
     const clash = (projects ?? []).some((other) => other.path !== project.path && other.name === project.name);
     if (!clash) return project.name;

@@ -96,6 +96,46 @@ describe("主信息：会话数、最后活跃（E-3）", () => {
   });
 });
 
+describe("默认空间的名字跟着界面语言走", () => {
+  const defaultSpace = (): Project =>
+    project({
+      name: "JishuProjects",
+      path: "C:\\Users\\u\\.jishu-hub\\JishuProjects",
+      encoded_name: "C--Users-u-.jishu-hub-JishuProjects",
+      is_default_workspace: true,
+    });
+
+  it("英文界面下，产品预置的那个名字显示成英文", async () => {
+    await i18n.changeLanguage("en");
+    mount({ project: defaultSpace(), meta: { custom_name: "默认空间" } });
+    expect(screen.getByRole("heading", { level: 3, name: "Default workspace" })).toBeTruthy();
+  });
+
+  it("中文界面下还是「默认空间」", () => {
+    mount({ project: defaultSpace(), meta: { custom_name: "默认空间" } });
+    expect(screen.getByRole("heading", { level: 3, name: "默认空间" })).toBeTruthy();
+  });
+
+  it("人自己改过名的，照人改的显示（中英文都一样）", async () => {
+    await i18n.changeLanguage("en");
+    mount({ project: defaultSpace(), meta: { custom_name: "我的空间" } });
+    expect(screen.getByRole("heading", { level: 3, name: "我的空间" })).toBeTruthy();
+  });
+
+  it("预置名字没写进去（旧数据）：默认空间也按界面语言给名字，不露目录名", async () => {
+    await i18n.changeLanguage("en");
+    mount({ project: defaultSpace(), meta: undefined });
+    expect(screen.getByRole("heading", { level: 3, name: "Default workspace" })).toBeTruthy();
+  });
+
+  it("别的项目叫什么都照旧：自定义名优先，没有就目录名", async () => {
+    await i18n.changeLanguage("en");
+    mount({ meta: { custom_name: "默认空间" } });
+    // 名字恰好和预置的一样，但它不是默认空间——照人给的显示，不翻译
+    expect(screen.getByRole("heading", { level: 3, name: "默认空间" })).toBeTruthy();
+  });
+});
+
 describe("操作都在卡片菜单里（E-3）", () => {
   it("默认不开；点「更多操作」开，里面是 编辑 / 项目记忆 / 进入会话 三项", () => {
     mount();

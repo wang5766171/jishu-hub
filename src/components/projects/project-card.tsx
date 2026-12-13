@@ -1,6 +1,7 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { FolderOpen, FileText, MessageSquare, MoreVertical, Pencil as PencilIcon, MessageSquareText, CircleSlash, Brain, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { projectDisplayName } from "@/lib/project-display-name";
 import { useTranslation } from "react-i18next";
 import { useEffect, useId, useState, useRef, type KeyboardEvent } from "react";
 import { useDismiss } from "@/hooks/use-dismiss";
@@ -35,7 +36,7 @@ export function ProjectCard({
   agentNames = {},
 }: ProjectCardProps) {
   const { t } = useTranslation();
-  const displayName = meta?.custom_name || project.name;
+  const displayName = projectDisplayName(project, meta, t);
   const [menuOpen, setMenuOpen] = useState(false);
   const [agentsExpanded, setAgentsExpanded] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);

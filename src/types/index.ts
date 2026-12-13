@@ -7,6 +7,8 @@ export interface Project {
   has_claude_md: boolean;
   agent_ids?: string[];
   initialized: boolean;
+  /** 是不是默认空间（后端按路径判）。预置的名字跟着界面语言走，靠的是它。 */
+  is_default_workspace?: boolean;
 }
 
 export interface ProjectMeta {

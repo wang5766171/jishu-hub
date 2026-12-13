@@ -12,6 +12,7 @@ import { useAgent } from "@/agents";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { Project, ProjectMeta, ProjectMergeInfo } from "@/types";
+import { projectDisplayName } from "@/lib/project-display-name";
 
 interface ProjectsPageProps {
   projects: Project[] | null;
@@ -126,7 +127,7 @@ export function ProjectsPage({ projects, projectMetas, refetchProjects, refetchP
       const q = searchQuery.toLowerCase();
       result = result.filter((p) => {
         const meta = projectMetas?.[p.encoded_name];
-        const name = meta?.custom_name?.toLowerCase() || p.name.toLowerCase();
+        const name = projectDisplayName(p, meta, t).toLowerCase();
         const tags = meta?.tags?.map(t => t.toLowerCase()) ?? [];
         return name.includes(q) || tags.some(t => t.includes(q)) || p.path.toLowerCase().includes(q);
       });

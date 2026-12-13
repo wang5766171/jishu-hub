@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Pin, X } from "lucide-react";
 import type { Project } from "@/types";
 import { cn } from "@/lib/utils";
+import { projectDisplayName } from "@/lib/project-display-name";
 import type { ProjectTabsState, TabLight } from "./use-project-tabs";
 import { canCloseCurrentTab } from "./use-project-tabs";
 
@@ -144,10 +145,7 @@ export function ProjectTabs({
   });
   const displayName = (proj: Project | null | undefined): string => {
     if (!proj) return "";
-    return (
-      projectMetas?.[proj.encoded_name]?.custom_name?.trim() ||
-      proj.name
-    );
+    return projectDisplayName(proj, projectMetas?.[proj.encoded_name], t);
   };
 
   if (currentProject && !tabs.pins.includes(currentProject.encoded_name)) {

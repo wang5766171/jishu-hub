@@ -5,6 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { Project, ProjectMeta } from "@/types";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { userFacingError } from "@/lib/user-facing-error";
+import { projectDisplayName } from "@/lib/project-display-name";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -54,9 +55,9 @@ export function NewTabButton({
     () =>
       (projects ?? []).map((project) => ({
         project,
-        label: projectMetas?.[project.encoded_name]?.custom_name?.trim() || project.name,
+        label: projectDisplayName(project, projectMetas?.[project.encoded_name], t),
       })),
-    [projects, projectMetas],
+    [projects, projectMetas, t],
   );
   const q = query.trim().toLowerCase();
   const visible = q

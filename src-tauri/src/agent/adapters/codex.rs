@@ -860,6 +860,7 @@ impl ProjectAdapter for CodexAdapter {
                 name,
                 path: path.to_path_buf(),
                 encoded_name: encoded,
+                is_default_workspace: crate::project::is_default_workspace(path),
                 session_count: rollout_stats
                     .get(&path_str)
                     .map(|(c, _)| *c)

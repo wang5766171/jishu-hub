@@ -8,6 +8,7 @@ import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
+import { projectDisplayName } from "@/lib/project-display-name";
 import { useAgent } from "@/agents";
 import { useInvoke } from "@/hooks/use-invoke";
 import { modelCatalogOptionsFor } from "@/agents/config/presets/model-catalogs";
@@ -154,7 +155,7 @@ export function ProjectDetail({ project, onClose, onViewSessions, onRemoved, pro
       </button>
       {/* Header：项目名 + 智能体下拉紧贴其右（信息/配置/终端共用同一选中智能体） */}
       <div className="flex items-center gap-2 border-b border-l1 p-4">
-        <h2 className="min-w-0 truncate font-semibold">{projectMetas?.[project.encoded_name]?.custom_name || project.name}</h2>
+        <h2 className="min-w-0 truncate font-semibold">{projectDisplayName(project, projectMetas?.[project.encoded_name], t)}</h2>
         {/* 智能体下拉只对「项目配置」「项目指令」有用；项目记忆对四家智能体都生效，不按智能体分——
             记忆页签上不显示它（公司实测反馈轮第 1 条：在那个页签上切到谁都能添加，是界面误导）。 */}
         {activeTab !== "memory" && (

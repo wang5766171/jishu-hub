@@ -95,6 +95,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useFileViewer } from "@/components/file-viewer";
 import { cn } from "@/lib/utils";
+import { projectDisplayName as resolveProjectDisplayName } from "@/lib/project-display-name";
 import { openFloatingSession } from "@/lib/floating-window";
 import {
   buildInteractionInsertions,
@@ -1728,7 +1729,7 @@ export function ChatPage({
   const displayName = selectedSession
     ? (sessionNames?.[selectedSession] || sessions?.find(s => s.id === selectedSession)?.display_name || optimisticSessions.find(s => s.id === selectedSession)?.display_name || selectedSession.slice(0, 8))
     : "";
-  const projectDisplayName = currentProjectMeta?.custom_name || currentProject.name;
+  const projectDisplayName = resolveProjectDisplayName(currentProject, currentProjectMeta, t);
   const projectPath = currentProject?.path ?? "";
   // 模型选择：常规用聊天那一套（当前值 / 选择都写回智能体的全局设置）；发起适配给了就只用它的——选的模型是
   // 这一次发起的参数，不回写全局（v0.10.0 需求2 装包后第八轮反馈第 3 条）。

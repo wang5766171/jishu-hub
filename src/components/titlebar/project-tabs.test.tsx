@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import i18n from "@/i18n";
 import type { Project } from "@/types";
 import type { ProjectTabsState, TabLight } from "./use-project-tabs";
 
@@ -513,5 +514,30 @@ describe("v0.10.1 需求1 B2-5：标签栏最小可读宽度与横向滚动", ()
     // 视野 750~1150：左外头 other-work（失败）、third（进行中）→ 点「失败」；fourth 露着 → 右边不点
     expect(edgeLightClass("left")).toContain("bg-(--state-err)");
     expect(document.querySelector('[data-tab-edge-light="right"]')).toBeNull();
+  });
+});
+
+describe("默认空间的标签名", () => {
+  afterEach(async () => {
+    // 先卸载再换语言：不然挂着的事还在，换语言会让它们重画
+    cleanup();
+    await i18n.changeLanguage("zh");
+  });
+
+  it("英文界面下不露中文：产品预置的名字按界面语言显示", async () => {
+    await i18n.changeLanguage("en");
+    const defaultSpace = { ...proj("JishuProjects", "enc-default"), is_default_workspace: true };
+    render(
+      <ProjectTabs
+        projectMetas={{ "enc-default": { custom_name: "默认空间" } }}
+        currentProject={defaultSpace}
+        projects={[defaultSpace]}
+        tabs={makeTabs()}
+        onSwitchToProject={vi.fn()}
+        onCloseCurrentProject={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Default workspace")).toBeTruthy();
+    expect(screen.queryByText("默认空间")).toBeNull();
   });
 });
