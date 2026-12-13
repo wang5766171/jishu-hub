@@ -113,7 +113,7 @@ export function splitByArchived(
   return { archived, plain };
 }
 
-const LINK_BUTTON = "flex h-5 items-center rounded px-1.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground disabled:opacity-40 disabled cursor-not-allowed";
+const LINK_BUTTON = "flex h-5 items-center rounded px-1.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed";
 
 /**
  * 多选态里清单顶上的操作栏：一行「已选 N 项 · 全选 / 全不勾 · 退出」，下面是这一批能做的事。
@@ -171,7 +171,7 @@ export function SidebarSelectionBar({
           disabled={idle}
           onClick={onArchive}
           data-sidebar-selection-archive=""
-          className="flex h-(--row-h) flex-1 items-center justify-center rounded-md bg-layer-4 text-xs font-medium text-foreground shadow-panel transition-fast hover:shadow-prominent disabled:opacity-40 disabled cursor-not-allowed"
+          className="flex h-(--row-h) flex-1 items-center justify-center rounded-md bg-layer-4 text-xs font-medium text-foreground shadow-panel transition-fast hover:shadow-prominent disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {archiveLabel}
         </button>
@@ -182,7 +182,7 @@ export function SidebarSelectionBar({
             onClick={onDelete}
             data-sidebar-selection-delete=""
             className={cn(
-              "flex h-(--row-h) flex-1 items-center justify-center rounded-md text-xs font-medium text-(--state-err-ink) transition-fast hover:bg-hover disabled:opacity-40 disabled cursor-not-allowed",
+              "flex h-(--row-h) flex-1 items-center justify-center rounded-md text-xs font-medium text-(--state-err-ink) transition-fast hover:bg-hover disabled:opacity-40 disabled:cursor-not-allowed",
             )}
           >
             {t("sidebarList.delete", "删除")}

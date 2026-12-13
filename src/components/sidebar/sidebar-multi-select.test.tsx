@@ -163,6 +163,17 @@ describe("操作栏", () => {
     mount();
     expect(screen.getByRole("button", { name: "删除" })).not.toBeDisabled();
   });
+
+  it("禁止符号只跟着「按不动」走：勾了东西以后归档和删除是能按的，鼠标不能还是禁止符号；全选和退出从来都能按", () => {
+    mount({ count: 3 });
+    // 「禁止符号」要挂在 disabled: 这个前缀下面（按不动的时候才生效）。不带冒号的 cursor-not-allowed 是一直生效的——
+    // 写成「disabled cursor-not-allowed」时 disabled 这个词什么都不是，勾了东西鼠标也还是禁止符号。
+    for (const name of ["归档", "删除", "全选", "退出多选"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button, `${name}：不能一直带着禁止符号`).not.toHaveClass("cursor-not-allowed");
+      expect(button, `${name}：禁止符号要挂在「按不动」下面`).toHaveClass("disabled:cursor-not-allowed");
+    }
+  });
 });
 
 describe("勾选框", () => {

@@ -79,6 +79,20 @@ const plainSessionRows = (ctx) => sidebar(ctx).locator('[data-session-section]:n
 const sessionRowDrawn = async (ctx, id) => (await sessionRow(ctx, id).count()) > 0;
 const sessionBar = (ctx) => sidebar(ctx).locator("[data-sidebar-selection-bar]");
 
+/**
+ * 操作栏上此刻鼠标是禁止符号的按钮（按上面写的字认）。禁止符号只该跟着「按不动」走：
+ * 勾了东西以后归档 / 删除是能按的，全选和退出从来都能按。
+ */
+async function forbiddenBarButtons(bar) {
+  const names = [];
+  for (const button of await bar.locator("button").all()) {
+    const cursor = await button.evaluate((el) => getComputedStyle(el).cursor);
+    if (cursor !== "not-allowed") continue;
+    names.push(((await button.textContent()) || "").trim() || (await button.getAttribute("aria-label")) || "?");
+  }
+  return names;
+}
+
 async function waitSessionList(ctx) {
   await ctx.page.locator('[data-session-sections][data-sessions-loaded="true"]').first().waitFor({ state: "attached", timeout: 20000 });
 }
@@ -374,6 +388,9 @@ export const listArchiveCases = [
       if ((await sessionRow(ctx, first.id).getAttribute("aria-pressed")) !== "true") throw new Error("进多选态的那一行没有标成勾着");
       await sessionRow(ctx, second.id).click();
       if (!includesCount(await sessionBar(ctx).textContent(), "已选", 2)) throw new Error(`点第二条以后操作栏是「${await sessionBar(ctx).textContent()}」`);
+      // 勾了两条：操作栏上的按钮都是能按的，鼠标不能是禁止符号
+      const forbidden = await forbiddenBarButtons(sessionBar(ctx));
+      if (forbidden.length > 0) throw new Error(`勾了 2 条以后，操作栏上鼠标还是禁止符号的按钮：${forbidden.join("、")}`);
       await ctx.shot("LA4-多选态");
       await sessionBar(ctx).locator("[data-sidebar-selection-archive]").click();
       ctx.state.archivedSessions = [first.id, second.id];
@@ -438,6 +455,10 @@ export const listArchiveCases = [
       await clickMenuItem(page, taskRow(ctx, first), "多选");
       await taskRow(ctx, second).click();
       if (!includesCount(await taskBar(ctx).textContent(), "已选", 2)) throw new Error(`点第二条以后操作栏是「${await taskBar(ctx).textContent()}」`);
+      {
+        const forbidden = await forbiddenBarButtons(taskBar(ctx));
+        if (forbidden.length > 0) throw new Error(`勾了 2 个以后，任务清单操作栏上鼠标还是禁止符号的按钮：${forbidden.join("、")}`);
+      }
       const groupCheck = taskNav(ctx).locator('[data-sidebar-group-wrap="ended"] [role="checkbox"]');
       await groupCheck.click();
       if ((await groupCheck.getAttribute("aria-checked")) !== "true") throw new Error("点了「已结束」标题前的勾选框，没有整组勾上");
@@ -445,6 +466,12 @@ export const listArchiveCases = [
       await groupCheck.click();
       if ((await groupCheck.getAttribute("aria-checked")) !== "false") throw new Error("再点一次没有整组去掉");
       if (!includesCount(await taskBar(ctx).textContent(), "已选", 0)) throw new Error("整组去掉以后还有勾着的");
+      // 一条都没勾：归档和删除按不动，鼠标才是禁止符号；全选和退出照样能按
+      {
+        const forbidden = await forbiddenBarButtons(taskBar(ctx));
+        if (!forbidden.includes("归档") || !forbidden.includes("删除")) throw new Error(`一条都没勾的时候，按不动的按钮该是禁止符号：${forbidden.join("、") || "一个都没有"}`);
+        if (forbidden.some((name) => /全选|全不勾|退出/.test(name))) throw new Error(`一条都没勾的时候全选 / 退出不该是禁止符号：${forbidden.join("、")}`);
+      }
       await ctx.shot("LA5-多选态");
       // 整组去掉以后什么都没勾：把要归档的两个重新勾上
       await taskRow(ctx, first).click();
