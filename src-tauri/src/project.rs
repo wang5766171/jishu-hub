@@ -505,14 +505,23 @@ pub fn default_workspace_root() -> PathBuf {
     crate::agent::manifest::hub_home().join("JishuProjects")
 }
 
+/// 比路径用的写法（只给 Windows 用）。各家智能体报上来的同一个目录，写法不一样：Open Code 的库里
+/// 记的是 `C:/…`（正斜杠），手动清单和会话头里记的是 `C:\…`。Windows 下两种斜杠是同一个分隔符，
+/// 大小写也不敏感——比的时候都当成一回事。
+#[cfg(windows)]
+fn path_as_compared(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase()
+}
+
 /// 是否默认工作空间（前端「默认」徽标与会话子目录判定共用）。
-/// Windows 下路径大小写不敏感比对，避免大小写漂移误判。
+/// Windows 下大小写不敏感、两种斜杠等价，避免写法漂移误判。
 pub fn is_default_workspace(path: &Path) -> bool {
     let expected = default_workspace_root();
     #[cfg(windows)]
     {
-        path.to_string_lossy()
-            .eq_ignore_ascii_case(&expected.to_string_lossy())
+        path_as_compared(path) == path_as_compared(&expected)
     }
     #[cfg(not(windows))]
     {
@@ -658,6 +667,14 @@ mod tests {
         assert!(!is_default_workspace(
             &root.parent().unwrap().join("JishuProjects2")
         ));
+        // Windows 下正斜杠和反斜杠是同一个分隔符（Open Code 的库里记的是正斜杠）。
+        #[cfg(windows)]
+        assert!(
+            is_default_workspace(Path::new(
+                &root.to_string_lossy().replace('\\', "/")
+            )),
+            "同一个目录写成正斜杠也要认"
+        );
     }
 
     /// 测试隔离（与 composer_state 同模式）：持进程级 env 锁 + 把 JISHU_HUB_HOME 指到一次性临时目录；
@@ -709,6 +726,42 @@ mod tests {
             "默认空间目录建出来的项目要带标记"
         );
         assert!(!plain.is_default_workspace, "别的目录不能带标记");
+    }
+
+    /// 各家智能体各报一份、合成一份的时候留的是排前面那一份的标记，而谁排前面每次启动都不一样。
+    /// 默认空间不管哪一份排在前面都要带着标记（正式包上冒烟抓到过：Open Code 那一份排在前面时标记丢了）。
+    #[test]
+    fn test_merged_default_workspace_keeps_its_mark_whichever_agent_came_first() {
+        let _home = HubHome::new();
+        let root = default_workspace_root();
+        fs::create_dir_all(&root).unwrap();
+        let as_opencode_reports_it = root.to_string_lossy().replace('\\', "/");
+        let as_the_builtin_agent_reports_it = root.to_string_lossy().to_string();
+        let report = |path: &str, agent: &str| {
+            project_from_agent_path(path, agent, 1, None)
+                .expect("目录在，项目要建得出来")
+        };
+        for order in [
+            (
+                report(&as_opencode_reports_it, "opencode"),
+                report(&as_the_builtin_agent_reports_it, "jishu-self"),
+            ),
+            (
+                report(&as_the_builtin_agent_reports_it, "jishu-self"),
+                report(&as_opencode_reports_it, "opencode"),
+            ),
+        ] {
+            assert_eq!(
+                order.0.encoded_name, order.1.encoded_name,
+                "同一个目录，两份的编码名要一样（不一样就不会被合成一份）"
+            );
+            let merged = merge_projects(vec![order.0, order.1]);
+            assert_eq!(merged.len(), 1, "同一个目录只留一份");
+            assert!(
+                merged[0].is_default_workspace,
+                "默认空间合完要带着标记，不管哪一家排在前面"
+            );
+        }
     }
 
     #[test]
