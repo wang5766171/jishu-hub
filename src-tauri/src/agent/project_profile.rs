@@ -407,8 +407,9 @@ fn push_tag(tags: &mut Vec<String>, seen: &mut HashSet<String>, tag: &str) {
     }
 }
 
-/// 按项目顶层文件认技术栈：返回排序去重后的标签清单（对照表里没有的认不出，
-/// 返回空）。目录不存在或读不出来 → 空（不报错：认不出就不打）。
+/// 按项目文件认技术栈（以顶层为主；规则里带路径的文件按路径判，见 `has_file`）：
+/// 返回排序去重后的标签清单（对照表里没有的认不出，返回空）。目录不存在或读不出来
+/// → 空（不报错：认不出就不打）。
 pub fn detect_file_tags(dir: &Path) -> Vec<String> {
     // 对照表解析不了（table() 已记过一次日志）：识别不了技术栈是明确状态——
     // 文件标签为空，画像只剩智能体与手工两类来源（评审修复 C21）。
@@ -425,11 +426,18 @@ pub fn detect_file_tags(dir: &Path) -> Vec<String> {
         names.push((lower, is_dir));
     }
     let has_file = |name: &str| {
-        names
-            .iter()
-            .any(|(n, dir)| !dir && n == &name.to_ascii_lowercase())
+        // 带路径的（如 `src-tauri/Cargo.toml`）按相对项目的真实路径判——Tauri 应用的
+        // Rust 清单在子目录里，只比顶层清单认不出它；不带路径的只认顶层清单。
+        if name.contains('/') || name.contains('\\') {
+            dir.join(name).is_file()
+        } else {
+            names
+                .iter()
+                .any(|(n, dir)| !dir && n == &name.to_ascii_lowercase())
+        }
     };
-    // 目录按真实路径判（可以是嵌套的，如 `.github/workflows`）；文件只认顶层清单。
+    // 目录按真实路径判（可以是嵌套的，如 `.github/workflows`）；文件默认只认顶层清单，
+    // 规则里写了路径的才按路径判。
     let has_dir = |name: &str| dir.join(name.to_ascii_lowercase()).is_dir();
 
     let mut tags: Vec<String> = Vec::new();
@@ -439,7 +447,7 @@ pub fn detect_file_tags(dir: &Path) -> Vec<String> {
     // 依赖名按清单文件缓存：同一份清单只读一次。
     let mut manifests: HashMap<String, HashSet<String>> = HashMap::new();
 
-    // 语言：顶层清单文件。
+    // 语言：清单文件（规则里带路径的按路径判）。
     let mut code_seen = false;
     for rule in &t.languages {
         let hit = rule.files.iter().any(|file| has_file(file))
@@ -933,12 +941,13 @@ mod tests {
     /// 四种目录样例（B01-CU-2）：jishu-hub 形态 / 纯 rust 库 / python 脚本目录 / 默认空间。
     #[test]
     fn four_directory_samples() {
-        // ① jishu-hub 形态：Cargo.toml 含 tauri，package.json 含 react / vite / tailwind。
+        // ① jishu-hub 形态：Rust 清单在 src-tauri/ 下面（仓库顶层没有 Cargo.toml），
+        //    package.json 含 react / vite / tailwind。
         let (_t, p) = dir_with(
             &["tsconfig.json", "src-tauri/"],
             &[
                 (
-                    "Cargo.toml",
+                    "src-tauri/Cargo.toml",
                     "[package]\nname = \"jishu-hub\"\n\n[dependencies]\ntauri = { version = \"2\" }\n",
                 ),
                 (
@@ -977,6 +986,27 @@ mod tests {
         let (_t, p) = dir_with(&[], &[]);
         assert!(detect_file_tags(&p).is_empty());
         assert!(detect_file_tags(Path::new("Z:/不存在的目录/x")).is_empty());
+    }
+
+    /// jishu-hub 的真实布局：Rust 清单在 `src-tauri/` 下面，不在顶层——规则里带路径的
+    /// 文件按相对路径判，rust 标签要认得出来（以前只比顶层清单，认不出）。
+    #[test]
+    fn file_rules_with_a_path_look_below_the_top_level() {
+        let (_t, p) = dir_with(
+            &["tsconfig.json", "src-tauri/"],
+            &[
+                ("package.json", "{\"devDependencies\":{\"@tauri-apps/cli\":\"2\"}}"),
+                ("src-tauri/Cargo.toml", "[package]\nname = \"app\"\n"),
+            ],
+        );
+        let tags = detect_file_tags(&p);
+        assert!(
+            tags.contains(&"rust".to_string()),
+            "认不出 src-tauri 下的 Cargo.toml：{tags:?}"
+        );
+        // 带路径的规则只认写明的那个位置：别处的同名文件不算。
+        let (_t, p) = dir_with(&["other/"], &[("other/Cargo.toml", "[package]\n")]);
+        assert!(!detect_file_tags(&p).contains(&"rust".to_string()));
     }
 
     /// 只认对照表：清单里不认识的依赖不打标签；typescript 在就不算 javascript；

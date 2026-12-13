@@ -1,9 +1,9 @@
 {
   "_meta": {
-    "comment": "项目画像：按项目顶层文件认技术栈的对照表（单一真源，编译期内嵌；多一个未知字段即拒绝加载）。只认这里列出的——认不出就不打标签、不猜。只看项目顶层。languages：顶层清单文件 → 语言标签（globs 只认结尾通配，如 *.csproj）；frameworks：清单文件里出现某依赖 → 框架标签（依赖名按整名或路径尾段比，不分大小写）；platforms：顶层文件 / 目录 → 平台与场景标签；loose_files：没有清单文件时，顶层同类源码文件达到 loose_threshold 个也认；generic：认出任何一个代码清单就加的泛标签；scenes：粗场景识别的结果并入的标签。"
+    "comment": "项目画像：按项目文件认技术栈的对照表（单一真源，编译期内嵌；多一个未知字段即拒绝加载）。只认这里列出的——认不出就不打标签、不猜。只看项目顶层；文件项里带路径的（如 src-tauri/Cargo.toml，Tauri 应用的 Rust 清单在那下面）按相对项目的真实路径判，只认写明的那一个位置，不往下递归找。languages：清单文件 → 语言标签（globs 只认结尾通配，如 *.csproj）；frameworks：清单文件里出现某依赖 → 框架标签（依赖名按整名或路径尾段比，不分大小写）；platforms：顶层文件 / 目录 → 平台与场景标签；loose_files：没有清单文件时，顶层同类源码文件达到 loose_threshold 个也认；generic：认出任何一个代码清单就加的泛标签；scenes：粗场景识别的结果并入的标签。"
   },
   "languages": [
-    { "files": ["Cargo.toml"], "tag": "rust" },
+    { "files": ["Cargo.toml", "src-tauri/Cargo.toml"], "tag": "rust" },
     { "files": ["package.json"], "tag": "javascript", "superseded_by": "typescript" },
     { "files": ["tsconfig.json"], "tag": "typescript" },
     { "files": ["pyproject.toml", "requirements.txt", "Pipfile", "setup.py"], "tag": "python" },
@@ -22,13 +22,13 @@
     { "files": ["bun.lockb", "bun.lock"], "tag": "bun" }
   ],
   "frameworks": [
-    { "manifests": ["Cargo.toml"], "dep": "tauri", "tags": ["tauri", "桌面应用"] },
-    { "manifests": ["Cargo.toml"], "dep": "axum", "tags": ["axum"] },
-    { "manifests": ["Cargo.toml"], "dep": "actix-web", "tags": ["actix-web"] },
-    { "manifests": ["Cargo.toml"], "dep": "rocket", "tags": ["rocket"] },
-    { "manifests": ["Cargo.toml"], "dep": "bevy", "tags": ["bevy", "游戏"] },
-    { "manifests": ["Cargo.toml"], "dep": "wgpu", "tags": ["wgpu"] },
-    { "manifests": ["Cargo.toml"], "dep": "egui", "tags": ["egui"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "tauri", "tags": ["tauri", "桌面应用"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "axum", "tags": ["axum"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "actix-web", "tags": ["actix-web"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "rocket", "tags": ["rocket"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "bevy", "tags": ["bevy", "游戏"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "wgpu", "tags": ["wgpu"] },
+    { "manifests": ["Cargo.toml", "src-tauri/Cargo.toml"], "dep": "egui", "tags": ["egui"] },
     { "manifests": ["package.json"], "dep": "react", "tags": ["react"] },
     { "manifests": ["package.json"], "dep": "react-dom", "tags": ["react"] },
     { "manifests": ["package.json"], "dep": "react-native", "tags": ["react-native", "移动端"] },
