@@ -9,9 +9,9 @@
 //! import），两端的单测跑同一组样例。改规则先改样例，两端一起红。
 //!
 //! 候选资格（四条都要满足）：有依据（至少一个项目标签、或输入里的一个词，出现
-//! 在这件东西的标签 / 名称 / 说明里）；没装过；有质量信号（官方件有星级，第三方
-//! 件有标题与一句话说明、评分不低于同批中位数——标签可能为空：货架标签是市场
-//! 真实分类，不是必须有的属性）；不在排除里。
+//! 在这件东西的标签 / 名称 / 说明里——技能市场件的名称算上 slug）；没装过；有质量
+//! 信号（官方件有星级，第三方件有标题与一句话说明、评分不低于同批中位数——标签
+//! 可能为空：货架标签是市场真实分类，不是必须有的属性）；不在排除里。
 //!
 //! 打分：输入命中 2 分；具体的项目标签 1 分；泛标签（开发、编程……）0.5 分；
 //! 同分按质量信号排，再按 ref 排序保证两端同序。
@@ -188,6 +188,13 @@ pub fn term_hits(haystack_lower: &str, term: &str) -> bool {
     })
 }
 
+/// 技能市场件的 slug（`skillhub:<slug>` 后面那一段）：本地匹配把它算进名称——这类件的
+/// 名字可能全是汉字，英文标签只在 slug 里（2026-12-13 实测：名字对口的件里 17% 是这样，
+/// 不算 slug 的话检索认得、进了货架却再也匹配不上）。别的件没有。
+pub fn slug_of(r#ref: &str) -> Option<&str> {
+    r#ref.strip_prefix("skillhub:")
+}
+
 /// 泛标签（开发、编程……）：匹配时权重减半。
 pub fn is_generic_tag(tag: &str) -> bool {
     rules().generic_tags.iter().any(|g| g == tag)
@@ -349,6 +356,7 @@ pub fn rank(
         let mut parts: Vec<&str> = target.tags.iter().map(String::as_str).collect();
         parts.push(target.title);
         parts.push(target.description);
+        parts.extend(slug_of(target.r#ref));
         let haystack = fold(&parts.join("\n"));
         let mut score = 0.0;
         for tag in &tags_seen {

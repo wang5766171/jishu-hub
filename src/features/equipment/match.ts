@@ -9,7 +9,8 @@
 // 两端的单测跑同一组样例。改规则先改样例，两端一起红。
 //
 // 候选资格（四条都要满足）：
-//   1. 有依据：至少一个项目标签、或输入里的一个词，出现在这件东西的标签 / 名称 / 说明里；
+//   1. 有依据：至少一个项目标签、或输入里的一个词，出现在这件东西的标签 / 名称 / 说明里
+//      （技能市场件的名称算上 slug）；
 //   2. 没装过（已装技能胶囊那一路反过来：只算已装的）；
 //   3. 有质量信号：官方件有星级且标签非空，第三方件有标题与一句话说明（标签可
 //      能为空——市场没给分类）、评分不低于同批中位数；
@@ -115,6 +116,15 @@ export function isGenericTag(tag: string): boolean {
   return MATCH_RULES.generic_tags.includes(tag);
 }
 
+/**
+ * 技能市场件的 slug（`skillhub:<slug>` 后面那一段）：本地匹配把它算进名称——这类件的
+ * 名字可能全是汉字，英文标签只在 slug 里（2026-12-13 实测：名字对口的件里 17% 是这样，
+ * 不算 slug 的话检索认得、进了货架却再也匹配不上）。别的件返回空串。
+ */
+function slugOf(ref: string): string {
+  return ref.startsWith("skillhub:") ? ref.slice("skillhub:".length) : "";
+}
+
 /** 文本里的英文 / 数字词（已转小写的文本；去重，按首次出现的顺序）。 */
 export function asciiWords(textLower: string): string[] {
   const out: string[] = [];
@@ -218,7 +228,9 @@ export function rankCandidates<T extends RankTarget>(targets: T[], input: RankIn
       // 第三方件的资格线：标题或说明为空就排除（标签可能是空的——市场没给分类）。
       if (!target.title.trim() || !(target.description ?? "").trim()) continue;
     }
-    const haystack = fold([...target.tags, target.title, target.description ?? ""].join("\n"));
+    const haystack = fold(
+      [...target.tags, target.title, target.description ?? "", slugOf(target.ref)].join("\n"),
+    );
     let score = 0;
     for (const tag of projectTags) {
       if (termHits(haystack, tag)) score += isGenericTag(tag) ? 0.5 : 1;

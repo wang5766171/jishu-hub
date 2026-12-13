@@ -6,7 +6,9 @@
     ["py", "python"],
     ["golang", "go"],
     ["rn", "react-native"],
-    ["k8s", "kubernetes"]
+    ["k8s", "kubernetes"],
+    ["nextjs", "next"],
+    ["makefile", "make"]
   ],
   "theme_kinds": ["composed-theme"],
   "input_stop_words": [

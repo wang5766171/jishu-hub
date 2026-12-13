@@ -89,7 +89,7 @@
     {
       "term": "next",
       "haystack": "nextjs",
-      "hit": false
+      "hit": true
     },
     {
       "term": "rust",
@@ -120,7 +120,11 @@
       "term": "review",
       "haystack": "preview",
       "hit": false
-    }
+    },
+    {"term": "next", "haystack": "NextJS 最佳实践", "hit": true},
+    {"term": "make", "haystack": "Makefile 构建助手", "hit": true},
+    {"term": "nextjs", "haystack": "next best practices", "hit": true},
+    {"term": "make", "haystack": "makeover", "hit": false}
   ],
   "generic_cases": [
     {
@@ -1095,6 +1099,9 @@
       "project_tags": [],
       "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 然后提醒我",
       "expected": []
-    }
+    },
+    {"name": "skillhub_slug_counts_as_name_when_the_title_is_chinese", "catalog": [{"ref": "skillhub:cic", "title": "全国电子印章互认平台", "tags": [], "stars": 3, "score": 100000, "description": "跨省电子印章互认"}], "project_tags": ["cic"], "input": "", "expected": ["skillhub:cic"]},
+    {"name": "skillhub_slug_still_needs_the_whole_word", "catalog": [{"ref": "skillhub:cinematic-comic", "title": "电影级漫画生成", "tags": [], "stars": 3, "score": 60000, "description": "电影级漫画"}], "project_tags": ["ci"], "input": "", "expected": []},
+    {"name": "alias_lets_a_tag_match_its_longer_spelling", "catalog": [{"ref": "skillhub:nextjs-expert", "title": "NextJS 专家", "tags": [], "stars": 3, "score": 100000, "description": "全栈开发规范"}], "project_tags": ["next"], "input": "", "expected": ["skillhub:nextjs-expert"]}
   ]
 }
