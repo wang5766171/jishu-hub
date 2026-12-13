@@ -262,7 +262,9 @@ pub fn spawn(paths: Vec<String>) -> bool {
         .collect();
     let plan = plan(&projects, MAX_PROJECTS);
     if plan.is_empty() {
-        write_last_done(today);
+        // 不记日子：这一轮什么都没问（清单还没读出来、或者一处标签都读不到），下次启动再试。
+        // 记了的话，一次没问成会把一整天都挡掉——2026-12-14 第十六个测试包上就是这样：
+        // 读标签时拿错了钥匙，一件都读不到，却把当天记成了「做过了」。
         log::info!("[equip-prefetch] 没有可问的项目");
         return false;
     }

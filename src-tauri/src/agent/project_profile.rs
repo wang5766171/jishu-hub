@@ -904,9 +904,11 @@ pub fn profile_list() -> Result<Vec<ProjectProfileListItem>, String> {
 
 /// 一个项目存着的标签（只读库，不按文件重算；用户删过的不算）。
 /// 给启动后的按项目预取用——那时候不想把每个项目的目录再扫一遍。
+/// 路径先换成存的时候用的那把钥匙（[`normalize_project_key`]）：界面交来的是项目清单里的写法
+/// （没有 `\\?\` 前缀、分隔符两种都可能有），拿原文去找一件都找不到。
 pub fn profile_tags_stored(project: &str) -> Vec<String> {
     let found = with_conn(|conn| {
-        let (row, _) = load_row(conn, project)?;
+        let (row, _) = load_row(conn, &normalize_project_key(project))?;
         let removed: HashSet<String> = row.removed.iter().cloned().collect();
         Ok(row
             .tags
@@ -1002,6 +1004,39 @@ mod tests {
         let (_t, p) = dir_with(&[], &[]);
         assert!(detect_file_tags(&p).is_empty());
         assert!(detect_file_tags(Path::new("Z:/不存在的目录/x")).is_empty());
+    }
+
+    /// 按项目预取只读存着的标签：界面交来的是项目清单里的路径写法（没有 `\\?\` 前缀、分隔符
+    /// 两种都可能有），存的时候用的是规范路径——读的时候要按同一把钥匙找。2026-12-14 第十六个
+    /// 测试包的包上冒烟抓到：启动预取在真机上一件都没查，日志写「没有可问的项目」。
+    #[test]
+    fn stored_tags_are_found_by_the_project_list_spelling_of_the_path() {
+        let _guard = lock();
+        let (t, p) = dir_with(
+            &["Cargo.toml"],
+            &[("Cargo.toml", "[package]\nname = \"x\"\n\n[dependencies]\n")],
+        );
+        let _dir = temp_db(&_guard);
+        // 存：按一种写法（正斜杠）加一个手工标签。
+        let spelled_with_slashes = p.to_string_lossy().replace('\\', "/");
+        let (profile, _) = profile_add_manual(&spelled_with_slashes, "电子签章").unwrap();
+        assert!(profile.tags.iter().any(|t| t.tag == "电子签章"));
+        #[cfg(windows)]
+        assert!(
+            normalize_project_key(&spelled_with_slashes).starts_with(r"\\?\"),
+            "存下来的键是规范路径"
+        );
+        // 读：项目清单里的两种写法读到的要一样，而且手工标签和按文件认出来的都在。
+        let first = profile_tags_stored(&spelled_with_slashes);
+        let second = profile_tags_stored(&p.to_string_lossy());
+        assert_eq!(first, second, "两种写法读到的要一样");
+        assert!(
+            first.iter().any(|t| t == "电子签章") && first.iter().any(|t| t == "rust"),
+            "按项目清单的写法来读也要找得到：{first:?}"
+        );
+        // 不认识的路径是空的。
+        assert!(profile_tags_stored("Z:/不存在的目录/x").is_empty());
+        drop(t);
     }
 
     /// jishu-hub 的真实布局：Rust 清单在 `src-tauri/` 下面，不在顶层——规则里带路径的
