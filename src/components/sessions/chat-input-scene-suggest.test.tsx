@@ -75,7 +75,17 @@ interface FixtureOptions {
   /** 项目的标签（文件识别那一类）；undefined = 「视频」。 */
   projectTags?: string[];
   /** 货架上的第三方件。 */
-  tagRows?: Array<{ ref: string; title: string; tags: string[]; stars: number; description?: string }>;
+  tagRows?: Array<{
+    ref: string;
+    title: string;
+    tags: string[];
+    stars: number;
+    description?: string;
+    stars_basis?: string;
+    stars_note?: string;
+    downloads?: number | null;
+    downloads_at?: number | null;
+  }>;
   /** 已装可引用的技能与插件。 */
   tools?: ReturnType<typeof tool>[];
 }
@@ -87,6 +97,8 @@ const fixtures = (opts?: FixtureOptions) => {
     source: "lazy",
     installed_at: null,
     stars_note: "",
+    downloads: null,
+    downloads_at: null,
     ...row,
   }));
   const tools = opts?.tools ?? [
@@ -279,6 +291,36 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
       expect(document.querySelector("[data-equip-popover]")).toBeFalsy();
     });
     expect(invokeCommand).not.toHaveBeenCalledWith("market_install", expect.anything());
+  });
+
+  it("S1-5: 建议条胶囊与浮卡不画星形符号——技能市场的件写「下载 N」（万单位），悬停见原始数字", async () => {
+    fixtures({
+      projectTags: ["电子印章"],
+      tagRows: [{
+        ref: "skillhub:cic", title: "电子印章互认", tags: ["电子印章"], stars: 3, description: "电子印章互认平台",
+        stars_basis: "skillhub-score", stars_note: "85000",
+        downloads: 2570628, downloads_at: new Date(2026, 11, 13, 12, 0, 0).getTime(),
+      }],
+    });
+    renderInput();
+    const pill = await screen.findByRole("button", { name: /电子印章互认/ });
+    expect(pill.textContent).toContain("下载 257.1万");
+    expect(pill.textContent).not.toContain("技能市场评分");
+    // 星形符号整个建议条都不出现。
+    expect(strip()?.textContent).not.toContain("★");
+    // 悬停提示：原始数字 + 字段名 + 取值日期（在口径小字那一截上）。
+    const basisSpan = pill.querySelector("[data-stars-basis]");
+    expect(basisSpan?.getAttribute("title")).toContain("downloads 2570628");
+    expect(basisSpan?.getAttribute("title")).toContain("2026-12-13");
+
+    fireEvent.click(pill);
+    const popover = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-equip-popover]");
+      if (!found) throw new Error("浮卡没有出现");
+      return found;
+    });
+    expect(popover.textContent).not.toContain("★");
+    expect(popover.textContent).toContain("下载 257.1万");
   });
 
   it("U2: 已关闭 / 配置关（总开关·input_bar 链路）不出现", async () => {

@@ -1344,7 +1344,10 @@ describe("评审修复轮 R2：市场已装集、安装结果与取消", () => {
     expect(formatCount(12345, t)).toBe("1.2万");
     expect(formatCount(999, t)).toBe("999");
     await i18n.changeLanguage("en");
+    // 英文不写「万」：一万到一百万用 K，一百万以上用 M（与口径小字同一条数字规则）。
     expect(formatCount(12345, t)).toBe("12.3K");
+    expect(formatCount(2570628, t)).toBe("2.6M");
+    expect(formatCount(12345, t)).not.toMatch(/[\u4e00-\u9fff]/);
     await i18n.changeLanguage("zh");
   });
 

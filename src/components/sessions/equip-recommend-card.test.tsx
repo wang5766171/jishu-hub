@@ -203,8 +203,8 @@ describe("会话推荐卡 · 安装结果如实落行", () => {
   });
 });
 
-/** v0.10.1 需求5 F1 / H3：装完出汇总引导卡（与其他入口同一个出口）；星级旁标依据。 */
-describe("会话推荐卡 · 装完有下文与星级依据（v0.10.1 需求5）", () => {
+/** v0.10.1 需求5 F1 / H3：装完出汇总引导卡（与其他入口同一个出口）；条目旁标口径小字。 */
+describe("会话推荐卡 · 装完有下文与口径小字（v0.10.1 需求5）", () => {
   beforeEach(() => {
     invokeCommand.mockReset();
   });
@@ -212,6 +212,7 @@ describe("会话推荐卡 · 装完有下文与星级依据（v0.10.1 需求5）
   const SHELF_ROW = {
     ref: "skillhub:skill-b", title: "技能乙", tags: ["视频"], stars: 4,
     stars_basis: "skillhub-score", source: "lazy", installed_at: null, description: "技能乙的说明", stars_note: "1234.5",
+    downloads: null, downloads_at: null,
   };
 
   it("F1 装成的几件出一张汇总引导卡；撞名取消的不算", async () => {
@@ -224,9 +225,12 @@ describe("会话推荐卡 · 装完有下文与星级依据（v0.10.1 需求5）
       { ref: "skillhub:skill-b", reason: "r" },
     ]);
     await waitFor(() => expect(card()).toBeTruthy());
-    // H3：官方件标「官方」，第三方件标「技能市场评分 N」。
+    // H3：官方件标「官方」；第三方件（旧行没有下载量）只写「技能市场」，不显示评分。
     expect(rowOf("件甲").textContent).toContain("官方");
-    expect(rowOf("技能乙").textContent).toContain("技能市场评分 1234.5");
+    expect(rowOf("技能乙").textContent).toContain("技能市场");
+    expect(rowOf("技能乙").textContent).not.toContain("技能市场评分");
+    expect(rowOf("技能乙").textContent).not.toContain("1234.5");
+    expect(card()?.textContent).not.toContain("★");
     await act(async () => {
       fireEvent.click(cardButton("安装选中项")!);
     });

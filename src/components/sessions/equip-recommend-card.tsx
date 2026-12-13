@@ -1,7 +1,7 @@
 // v0.9.8 需求5（合并版）：会话内装备推荐卡（L2 主战场）。
 // agent 在回复中输出 <JISHU-EQUIP-RECOMMEND>{json}</JISHU-EQUIP-RECOMMEND>
 // 块（组套协议，目录注入见 equip-catalog.md）——message-view 解析助手文本
-// 里的该块并渲染成本卡：星级+贴任务理由+勾选微调+一键串行安装。
+// 里的该块并渲染成本卡：口径小字+贴任务理由+勾选微调+一键串行安装。
 //
 // 硬闸（hub 侧强制，不靠 agent 自觉）：
 // - 每会话推荐卡渲染上限 = 配置 session_limit（超出渲染弱化提示行）；
@@ -26,9 +26,9 @@ import {
 import { buildCatalog } from "@/features/equipment/match";
 import { fetchInstalledRefs, isInstalledRef } from "@/features/equipment/installed";
 import { kindNameOf, useEquipmentRunner } from "@/features/equipment/runner";
-// v0.10.1 需求5 F1 / H3：装完出引导卡（与其他入口同一个出口）；星级旁标依据。
+// v0.10.1 需求5 F1 / H3：装完出引导卡（与其他入口同一个出口）；条目旁标口径小字。
 import { showGuideForRefs } from "@/features/equipment/guide-card";
-import { StarsWithBasis } from "@/features/equipment/stars";
+import { EquipBasisNote } from "@/features/equipment/stars";
 // 分段函数与载荷类型在下层（src/lib/equip-segments.ts）：搜索文本也要按同一个分段取。
 // 这里再导出，既有导入方不用改。
 import { extractEquipSegments, type EquipRecommendPayload } from "@/lib/equip-segments";
@@ -239,7 +239,7 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-xs font-medium text-foreground">{row.entry.title}</span>
-                  <StarsWithBasis entry={row.entry} t={t} />
+                  <EquipBasisNote entry={row.entry} t={t} />
                   <span className="shrink-0 text-2xs text-muted-foreground">
                     {kindNameOf(row.ref, row.entry.kind, t)}
                   </span>

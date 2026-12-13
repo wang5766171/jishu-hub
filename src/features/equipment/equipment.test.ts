@@ -167,6 +167,23 @@ describe("buildCatalog（目录合并：官方 curated + 第三方标签库）",
     const hits = rankCandidates(catalog, { projectTags: ["vue", "go"], input: "vue go" });
     expect(hits.map((h) => h.ref)).toEqual([]);
   });
+
+  it("货架上的下载量原样进目录条目（口径小字用）；标题空的第三方件拿 ref 里的名字顶上（和 hub 侧同一个做法）", () => {
+    const catalog = buildCatalog([], [
+      {
+        ref: "skillhub:cic", title: "cic", tags: ["代码生成"], stars: 3, description: "电子印章",
+        stars_basis: "skillhub-score", stars_note: "85000", downloads: 2570628, downloads_at: 1765560000000,
+      },
+      // 标题空：进目录，标题用 ref 里的名字。
+      { ref: "skillhub:bare", title: "", tags: ["rust"], stars: 5, description: "rust 工具" },
+      // 旧行没有下载量：字段照旧是 null。
+      { ref: "pi:npm:pkg", title: "扩展甲", tags: ["工具"], stars: 3, description: "扩展", stars_basis: "weekly-downloads", stars_note: "88" },
+    ]);
+    expect(catalog.map((c) => c.ref)).toEqual(["skillhub:cic", "skillhub:bare", "pi:npm:pkg"]);
+    expect(catalog[0]).toMatchObject({ downloads: 2570628, downloads_at: 1765560000000 });
+    expect(catalog[1].title).toBe("bare");
+    expect(catalog[2]).toMatchObject({ downloads: null, downloads_at: null });
+  });
 });
 
 describe("通用件规则（H2 / B01-CU-13 的前端一侧）", () => {

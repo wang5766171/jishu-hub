@@ -462,6 +462,74 @@
       ]
     },
     {
+      "name": "empty_tags_still_candidate_when_title_and_description_exist",
+      "catalog": [
+        {
+          "ref": "skillhub:no-category",
+          "title": "Rust 助手",
+          "tags": [],
+          "stars": 3,
+          "score": 4.5,
+          "description": "rust 项目的测试与调试助手"
+        }
+      ],
+      "project_tags": [
+        "rust"
+      ],
+      "input": "",
+      "expected": [
+        "skillhub:no-category"
+      ]
+    },
+    {
+      "name": "empty_title_is_excluded_even_with_tags_and_description",
+      "catalog": [
+        {
+          "ref": "skillhub:no-title",
+          "title": "",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.9,
+          "description": "rust 工具"
+        },
+        {
+          "ref": "skillhub:ok",
+          "title": "ok",
+          "tags": [
+            "rust"
+          ],
+          "stars": 3,
+          "score": 4.5,
+          "description": "rust 备胎"
+        }
+      ],
+      "project_tags": [
+        "rust"
+      ],
+      "input": "",
+      "expected": [
+        "skillhub:ok"
+      ]
+    },
+    {
+      "name": "official_with_empty_tags_is_excluded",
+      "catalog": [
+        {
+          "ref": "curated:bare",
+          "kind": "composed",
+          "title": "桌面通知",
+          "tags": [],
+          "stars": 5,
+          "description": "回合完成发系统通知"
+        }
+      ],
+      "project_tags": [],
+      "input": "系统通知",
+      "expected": []
+    },
+    {
       "name": "abbreviations_count_as_the_same_word",
       "catalog": [
         {

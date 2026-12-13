@@ -11,7 +11,8 @@
 // 候选资格（四条都要满足）：
 //   1. 有依据：至少一个项目标签、或输入里的一个词，出现在这件东西的标签 / 名称 / 说明里；
 //   2. 没装过（已装技能胶囊那一路反过来：只算已装的）；
-//   3. 有质量信号：官方件有星级，第三方件有一句话说明且评分不低于同批中位数；
+//   3. 有质量信号：官方件有星级且标签非空，第三方件有标题与一句话说明（标签可
+//      能为空——市场没给分类）、评分不低于同批中位数；
 //   4. 不在排除里（这个会话推过 / 看过的）。
 // 主题类（composed-theme）不进任何推荐面。
 //
@@ -209,9 +210,14 @@ export function rankCandidates<T extends RankTarget>(targets: T[], input: RankIn
     const official = isOfficial(target.ref);
     if (input.officialOnly && !official) continue;
     if (isTheme(target)) continue;
-    if (target.tags.length === 0 || target.stars < 3) continue;
-    // 第三方件的质量线之一：有一句话说明。
-    if (!official && !(target.description ?? "").trim()) continue;
+    if (target.stars < 3) continue;
+    if (official) {
+      // 官方件的资格线不动：标签为空就排除。
+      if (target.tags.length === 0) continue;
+    } else {
+      // 第三方件的资格线：标题或说明为空就排除（标签可能是空的——市场没给分类）。
+      if (!target.title.trim() || !(target.description ?? "").trim()) continue;
+    }
     const haystack = fold([...target.tags, target.title, target.description ?? ""].join("\n"));
     let score = 0;
     for (const tag of projectTags) {
@@ -280,6 +286,8 @@ export function buildCatalog(
     description?: string;
     stars_basis?: string;
     stars_note?: string;
+    downloads?: number | null;
+    downloads_at?: number | null;
   }>,
 ): CatalogEntry[] {
   const entries: CatalogEntry[] = curated
@@ -298,7 +306,7 @@ export function buildCatalog(
     if (row.ref.startsWith("curated:")) continue;
     // 没有一句话说明的第三方件不进目录（评审修复 C18）：与 hub 侧 local_scan
     // 同一个口径——「第三方件要有一句话说明」这条质量线不在前端拿标签拼一个
-    // 说明绕过去。
+    // 说明绕过去。标题空的拿 ref 里的名字顶上（也和 hub 侧同一个做法）。
     if (!row.description?.trim()) continue;
     const score = Number(row.stars_note);
     entries.push({
@@ -310,6 +318,8 @@ export function buildCatalog(
       score: row.stars_note && Number.isFinite(score) ? score : undefined,
       stars_basis: row.stars_basis,
       stars_note: row.stars_note,
+      downloads: row.downloads ?? null,
+      downloads_at: row.downloads_at ?? null,
     });
   }
   return entries;

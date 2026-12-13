@@ -1,4 +1,4 @@
-// v0.10.1 需求5 F1 / H3：装后引导卡的全局出口、多件汇总、只知 ref 时的资料解析、星级依据。
+// 装后引导卡的全局出口、多件汇总、只知 ref 时的资料解析、装备口径小字与数字规则。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import i18n from "@/i18n";
@@ -20,7 +20,7 @@ import {
   takePendingNavigateConfig,
   useInstallGuide,
 } from "./guide-card";
-import { starsBasisText } from "./stars";
+import { equipBasisText, equipBasisTitle, formatScaleNumber } from "./stars";
 
 const info = (title: string, extra: Partial<Parameters<typeof showInstallGuide>[0][number]> = {}) => ({
   title,
@@ -174,32 +174,87 @@ describe("装后引导卡的全局出口（F1）", () => {
   });
 });
 
-describe("星级的依据（H3）", () => {
+describe("口径小字与数字规则", () => {
   const t = i18n.t.bind(i18n);
-  it("官方件 = 官方；第三方件按货架行上记的依据；没有依据的不标", () => {
-    expect(starsBasisText({ ref: "curated:pi-lens", stars: 4 }, t)).toBe("官方");
-    expect(starsBasisText({ ref: "skillhub:a", stars: 4, stars_basis: "skillhub-score", stars_note: "1234.5" }, t)).toBe("技能市场评分 1234.5");
-    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "weekly-downloads", stars_note: "88" }, t)).toBe("周下载 88");
-    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "github-stars", stars_note: "12" }, t)).toBe("GitHub ★12");
-    expect(starsBasisText({ ref: "skillhub:a", stars: 4, stars_basis: "tested" }, t)).toBe("实测");
-    // 旧数据只有默认三星：不编一个依据出来。
-    expect(starsBasisText({ ref: "skillhub:a", stars: 3, stars_basis: "signals" }, t)).toBeNull();
-    expect(starsBasisText({ ref: "skillhub:a", stars: 3 }, t)).toBeNull();
+  it("官方件 = 官方；技能市场显示下载量，没有下载量只写市场名——不拿评分或收藏数顶替", () => {
+    expect(equipBasisText({ ref: "curated:pi-lens" }, t)).toBe("官方");
+    // 有下载量：写「下载 N」；数字走万单位。
+    expect(equipBasisText({ ref: "skillhub:cic", stars_basis: "skillhub-score", stars_note: "85000", downloads: 2570628 }, t)).toBe("下载 257.1万");
+    // 旧行（downloads 是 null）：只写「技能市场」，不显示 score 的值。
+    expect(equipBasisText({ ref: "skillhub:a", stars_basis: "skillhub-score", stars_note: "1234.5" }, t)).toBe("技能市场");
+    expect(equipBasisText({ ref: "skillhub:a", stars_basis: "skillhub-score" }, t)).toBe("技能市场");
   });
-  it("依据里的数字最多留一位小数（技能市场的评分原样带十几位小数，照原样显示没人读得懂）", () => {
-    // 真机上输入框建议条里的原样：技能市场接口给的是双精度浮点，同步时按原样记进货架行。
-    expect(starsBasisText({ ref: "skillhub:python", stars: 5, stars_basis: "skillhub-score", stars_note: "75492.66044697959" }, t)).toBe("技能市场评分 75492.7");
-    expect(starsBasisText({ ref: "skillhub:python-ml", stars: 5, stars_basis: "skillhub-score", stars_note: "65457.93654630122" }, t)).toBe("技能市场评分 65457.9");
-    // 第二位小数进位：进到整数、进掉末尾的 0 都不留在字面上。
-    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1234.96" }, t)).toBe("技能市场评分 1235");
-    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1200.04" }, t)).toBe("技能市场评分 1200");
-    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1200.0" }, t)).toBe("技能市场评分 1200");
-    // 整数部分超过双精度能逐位表示的范围：只截不舍，不能被舍成另一个数。
-    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "12345678901234567.89" }, t)).toBe("技能市场评分 12345678901234567.8");
-    // 整数、本来就只有一位小数的、不是纯数字的（带单位 / 千分位 / 文字）都不动。
-    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1234.5" }, t)).toBe("技能市场评分 1234.5");
-    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "weekly-downloads", stars_note: "12345" }, t)).toBe("周下载 12345");
-    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "weekly-downloads", stars_note: "12,345" }, t)).toBe("周下载 12,345");
-    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "github-stars", stars_note: "1.2 万" }, t)).toBe("GitHub ★1.2 万");
+  it("扩展件的口径：周下载 / GitHub 星数（依据文字里没有星形符号）；没有依据的不标", () => {
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "weekly-downloads", stars_note: "88" }, t)).toBe("周下载 88");
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "weekly-downloads", stars_note: "12345" }, t)).toBe("周下载 1.2万");
+    // 带千分位的不是这份代码定的格式：原样显示。
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "weekly-downloads", stars_note: "12,345" }, t)).toBe("周下载 12,345");
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "weekly-downloads" }, t)).toBe("周下载量");
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "github-stars", stars_note: "12" }, t)).toBe("GitHub 星数 12");
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "github-stars", stars_note: "1.2 万" }, t)).toBe("GitHub 星数 1.2 万");
+    expect(equipBasisText({ ref: "skillhub:a", stars_basis: "tested" }, t)).toBe("实测");
+    // 扩展件只有默认三星、没有依据：不编一个依据出来。技能市场的件哪怕没有依据码也写「技能市场」——
+    // 那是它的出处（从市场详情入的行就是这一种），不是编出来的依据。
+    expect(equipBasisText({ ref: "pi:npm:x", stars_basis: "signals" }, t)).toBeNull();
+    expect(equipBasisText({ ref: "pi:npm:x" }, t)).toBeNull();
+    expect(equipBasisText({ ref: "skillhub:a", stars_basis: "signals" }, t)).toBe("技能市场");
+    expect(equipBasisText({ ref: "skillhub:a" }, t)).toBe("技能市场");
+  });
+  it("悬停提示留原始数字与字段名：下载量带取值日期（本地日期），周下载带原始数", () => {
+    // 取中午：断言只看年月日，不受时区影响。
+    const noon = new Date(2026, 11, 13, 12, 0, 0).getTime();
+    expect(equipBasisTitle({ ref: "skillhub:cic", stars_basis: "skillhub-score", downloads: 2570628, downloads_at: noon }, t)).toBe(
+      "downloads 2570628 · 2026-12-13 取值",
+    );
+    // 没有取值时间：只留字段名与原始数字。
+    expect(equipBasisTitle({ ref: "skillhub:cic", stars_basis: "skillhub-score", downloads: 2570628 }, t)).toBe("downloads 2570628");
+    // 下载量取不到：没有悬停提示。
+    expect(equipBasisTitle({ ref: "skillhub:cic", stars_basis: "skillhub-score", stars_note: "85000" }, t)).toBeNull();
+    expect(equipBasisTitle({ ref: "pi:npm:x", stars_basis: "weekly-downloads", stars_note: "12345" }, t)).toBe("weekly-downloads 12345");
+  });
+  it("数字规则（中文）：小于一万原样整数；一万及以上用万，一位小数、去尾随 .0；非纯数字原样", () => {
+    expect(formatScaleNumber(7, t)).toBe("7");
+    expect(formatScaleNumber("1234", t)).toBe("1234");
+    expect(formatScaleNumber("9999", t)).toBe("9999");
+    expect(formatScaleNumber(10000, t)).toBe("1万");
+    expect(formatScaleNumber(85000, t)).toBe("8.5万");
+    expect(formatScaleNumber(2570628, t)).toBe("257.1万");
+    expect(formatScaleNumber("14431752", t)).toBe("1443.2万");
+    // 本来就只有一位小数的不动；第二位小数四舍五入。
+    expect(formatScaleNumber("1234.5", t)).toBe("1234.5");
+    expect(formatScaleNumber("1234.56", t)).toBe("1234.6");
+    // 带单位 / 千分位 / 文字的不是这份代码定的格式：原样显示。
+    expect(formatScaleNumber("12,345", t)).toBe("12,345");
+    expect(formatScaleNumber("1.2 万", t)).toBe("1.2 万");
+    // 取不到（null / undefined / 非有限数）：没有数字。
+    expect(formatScaleNumber(null, t)).toBeNull();
+    expect(formatScaleNumber(undefined, t)).toBeNull();
+    expect(formatScaleNumber(Number.NaN, t)).toBeNull();
+  });
+  it("技能市场的件看的是「是不是技能市场的件」，不看星级依据码：从市场详情入的行（详情接口没有评分、依据码是 signals）有下载量就照样显示", () => {
+    expect(equipBasisText({ ref: "skillhub:from-detail", stars_basis: "signals", downloads: 4330 }, t)).toBe("下载 4330");
+    expect(equipBasisText({ ref: "skillhub:from-detail", stars_basis: "signals", stars_note: "" }, t)).toBe("技能市场");
+    // 实测过的先标「实测」。
+    expect(equipBasisText({ ref: "skillhub:tested", stars_basis: "tested", downloads: 4330 }, t)).toBe("实测");
+  });
+  it("数字规则（英文）：不出现汉字——百万以上用 M，一万到百万用 K；同样一位小数、去尾随 .0", async () => {
+    await i18n.changeLanguage("en");
+    try {
+      const enT = i18n.t.bind(i18n);
+      expect(formatScaleNumber(9999, enT)).toBe("9999");
+      expect(formatScaleNumber(10000, enT)).toBe("10K");
+      expect(formatScaleNumber(85000, enT)).toBe("85K");
+      expect(formatScaleNumber(2570628, enT)).toBe("2.6M");
+      expect(formatScaleNumber("14431752", enT)).toBe("14.4M");
+      // 英文界面里不许出现汉字。
+      expect(formatScaleNumber(2570628, enT)).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(equipBasisText({ ref: "skillhub:cic", stars_basis: "skillhub-score", stars_note: "85000", downloads: 2570628 }, enT)).toBe("Downloads 2.6M");
+      expect(equipBasisText({ ref: "skillhub:a", stars_basis: "skillhub-score", stars_note: "1234.5" }, enT)).toBe("Skill market");
+      expect(equipBasisTitle({ ref: "skillhub:cic", stars_basis: "skillhub-score", downloads: 2570628, downloads_at: new Date(2026, 11, 13, 12, 0, 0).getTime() }, enT)).toBe(
+        "downloads 2570628 · fetched 2026-12-13",
+      );
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
   });
 });

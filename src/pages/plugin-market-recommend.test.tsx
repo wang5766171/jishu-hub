@@ -58,7 +58,8 @@ const setup = (opts: Options = {}) => {
         return Promise.resolve({ skills: [], total: 0 });
       case "skillhub_detail":
         return Promise.resolve({
-          slug: String(args.slug), name: "技能甲", description: "技能甲的说明", category: "c", downloads: 0, score: 1200,
+          slug: String(args.slug), name: "技能甲", description: "技能甲的说明", category: "c",
+          downloads: 2570628, score: 1200, sub_categories: ["代码生成", "Bug 修复"],
           version: "1.0.0", requires_api_key: false, publisher_verified: false, publisher_name: "p",
         });
       case "equip_config_get":
@@ -188,14 +189,15 @@ describe("市场「为你推荐」与套装卡（v0.10.1 需求5）", () => {
     expect(screen.getByText("桌面通知")).toBeInTheDocument();
   });
 
-  it("H3 打开技能详情即入货架（equip_note_seen）", async () => {
+  it("H3 打开技能详情即入货架（equip_note_seen）：标签传市场真实分类、下载量如实入库", async () => {
     setup({ lastProject: null });
     const base = invokeCommand.getMockImplementation()!;
     invokeCommand.mockImplementation((cmd: string, args: Record<string, unknown>) => {
       if (cmd === "skillhub_list") {
         return Promise.resolve({
           entries: [{
-            slug: "slug-x", name: "技能甲", description: "技能甲的说明", category: "c", downloads: 0, score: 1200,
+            slug: "slug-x", name: "技能甲", description: "技能甲的说明", category: "c",
+            downloads: 2570628, score: 1200, sub_categories: ["代码生成", "Bug 修复"],
             version: "1.0.0", requires_api_key: false, publisher_verified: false, publisher_name: "p",
           }],
           total: 1, page: 1, page_size: 20,
@@ -207,7 +209,12 @@ describe("市场「为你推荐」与套装卡（v0.10.1 需求5）", () => {
     await act(async () => {
       fireEvent.click(tabButton("技能市场"));
     });
-    await screen.findByText("技能甲");
+    const card = await screen.findByText("技能甲");
+    // 技能卡上显示的是下载量（万单位），不显示排序分，也没有星形符号。
+    const cardText = (card.closest("[data-market-card]")?.textContent ?? "");
+    expect(cardText).toContain("下载 257.1万");
+    expect(cardText).not.toContain("1200");
+    expect(cardText).not.toContain("★");
     // 技能卡上的「详情」按钮（图标钮，读屏名字是「详情」）。
     const detailButton = screen.getByRole("button", { name: "详情" });
     await act(async () => {
@@ -216,7 +223,11 @@ describe("市场「为你推荐」与套装卡（v0.10.1 需求5）", () => {
     await waitFor(() =>
       expect(invokeCommand).toHaveBeenCalledWith(
         "equip_note_seen",
-        expect.objectContaining({ ref: "skillhub:slug-x", title: "技能甲", description: "技能甲的说明", starsBasis: "skillhub-score", starsNote: "1200" }),
+        expect.objectContaining({
+          ref: "skillhub:slug-x", title: "技能甲", description: "技能甲的说明",
+          tags: ["代码生成", "Bug 修复"], downloads: 2570628,
+          starsBasis: "skillhub-score", starsNote: "1200",
+        }),
       ),
     );
   });

@@ -20,6 +20,10 @@ export interface EquipmentTagRow {
   description: string;
   /** 星级依据的原始数字（技能市场评分 / GitHub 星数 / 周下载量）。 */
   stars_note: string;
+  /** 技能市场的总下载量；没取到、旧行是 null（不拿评分顶替）。 */
+  downloads: number | null;
+  /** downloads 的取值时间（毫秒时间戳）。 */
+  downloads_at: number | null;
 }
 
 /** 任务画像（L2 产出；v0.10.1 起不再参与自动推荐，市场页的用法暂时保留）。 */
@@ -78,9 +82,13 @@ export interface CatalogEntry {
   scenes?: string[];
   /** 第三方件的质量信号原始数字（评分 / 周下载 / star）。 */
   score?: number;
-  /** 第三方件的星级依据代码与原始数字（星级旁标依据用）。 */
+  /** 第三方件的星级依据代码与原始数字（口径小字用）。 */
   stars_basis?: string;
   stars_note?: string;
+  /** 技能市场的总下载量（口径小字显示它；旧行是 null）。 */
+  downloads?: number | null;
+  /** downloads 的取值时间（毫秒时间戳）。 */
+  downloads_at?: number | null;
 }
 
 /** 工作区场景分析结果（顶层文件标记零推理；无定论 null）。 */
@@ -136,6 +144,8 @@ export async function noteSeen(entry: {
   starsBasis?: string;
   starsNote?: string;
   description?: string;
+  /** 技能市场的总下载量（取不到就不传）。 */
+  downloads?: number;
 }): Promise<void> {
   try {
     await invokeCommand("equip_note_seen", {
@@ -146,6 +156,7 @@ export async function noteSeen(entry: {
       starsBasis: entry.starsBasis ?? null,
       starsNote: entry.starsNote ?? null,
       description: entry.description ?? null,
+      downloads: entry.downloads ?? null,
     });
   } catch {
     // 货架是旁路资产——失败静默（下次事件再补）。

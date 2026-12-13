@@ -11,8 +11,8 @@ import {
 import { fetchEquipConfig, fetchEquipmentTags, fetchProjectProfile, type ProjectProfile } from "@/features/equipment/api";
 import { MATCH_RULES, buildCatalog, fold, rankCandidates, termHits, type RankTarget } from "@/features/equipment/match";
 import { showGuideForRefs } from "@/features/equipment/guide-card";
-// v0.10.1 需求5 H3：胶囊上的星级带依据（官方 / 技能市场评分 N / …）。
-import { StarsWithBasis } from "@/features/equipment/stars";
+// 口径小字（官方 / 下载 N / 周下载 N / …）：胶囊与浮卡共用。
+import { EquipBasisNote } from "@/features/equipment/stars";
 import { requestProjectProfileFocus } from "@/features/equipment/profile-nav";
 import { openManagePage } from "@/lib/app-nav";
 // v0.9.8 评审修复轮 R2（R2-6 / R2-7）：已装集与安装出口——与市场页、会话推荐卡同源。
@@ -612,8 +612,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   // 同一套规则（features/equipment/match，读同一份规则表与样例）。
   // 取用顺序：输入命中（2 分）→ 项目标签命中（具体 1 分 / 泛 0.5 分）→ 都没有
   // 就不出。标题写依据，项目依据点一下跳到管理页的项目画像。
-  // 条目两类：未装件（点击出浮卡：星级 + 描述 + 安装钮，meta.via=input-bar，最多
-  // 3 件）+ 已装可引用的技能与插件（同一规则筛，最多 3 个，多出来的收进
+  // 条目两类：未装件（点击出浮卡：口径小字 + 描述 + 安装钮，meta.via=input-bar，
+  // 最多 3 件）+ 已装可引用的技能与插件（同一规则筛，最多 3 个，多出来的收进
   // 「更多」；输入里已经 @ 引用过的不出现）。
   // 配置闸：总开关 + input_bar 链路开关；× 关闭落 settings 持久化。
   interface SuggestItem {
@@ -624,6 +624,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     description?: string;
     starsBasis?: string;
     starsNote?: string;
+    /** 技能市场的总下载量与取值时间（口径小字用）。 */
+    downloads?: number | null;
+    downloadsAt?: number | null;
   }
   const [sceneSuggest, setSceneSuggest] = useState<{
     basis: "input" | "project";
@@ -716,6 +719,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           description: h.entry.description,
           starsBasis: h.entry.stars_basis,
           starsNote: h.entry.stars_note,
+          downloads: h.entry.downloads,
+          downloadsAt: h.entry.downloads_at,
         }));
 
         // 已装可引用的：**已装技能本体**（用户装的 skill 类）∪ curated 非 required
@@ -798,7 +803,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   }, []);
 
   // 未装件浮卡（点击建议条胶囊展开：星级+描述+安装）。
-  const [suggestPopover, setSuggestPopover] = useState<{ ref: string; title: string; stars: number; kind?: string; description?: string } | null>(null);
+  const [suggestPopover, setSuggestPopover] = useState<SuggestItem | null>(null);
   /** 这一件上次安装没成的原因（显示在浮卡里；换一件或关掉浮卡时清）。 */
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [suggestInstalling, setSuggestInstalling] = useState(false);
@@ -1935,9 +1940,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       {/* v0.10.1 需求5：输入框建议条（新对话起始态）——只认「项目标签 + 输入」。
           标题写依据：输入命中写「因为你输入了“…”」，否则写「适合这个项目：…」
          （点一下跳到管理页的项目画像，标签在那里看得见、改得了）。
-          两类条目：未装件（点击出浮卡：星级 + 描述 + 安装钮）+ 已装可引用的技能与
+          两类条目：未装件（点击出浮卡：口径小字 + 描述 + 安装钮）+ 已装可引用的技能与
           插件（同一规则筛，默认 3 个，多出来的收进「更多 ▾」；@[引用] 过的不再出现）。
-          两类胶囊视觉区分：安装类 = 实线 + 星级，引用类 = 虚线 + Plus 徽标。 */}
+          两类胶囊视觉区分：安装类 = 实线 + 口径小字，引用类 = 虚线 + Plus 徽标。 */}
       {sceneSuggest && (sceneSuggest.installItems.length > 0 || sceneSuggest.mountItems.length > 0) && (
         <div
           data-scene-suggest={sceneSuggest.basis}
@@ -1980,7 +1985,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               }}
               className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-background/70 px-2.5 py-0.5 text-foreground/85 transition-fast hover:border-primary/60 hover:text-foreground"
             >
-              <StarsWithBasis entry={{ ref: item.ref, stars: item.stars, stars_basis: item.starsBasis, stars_note: item.starsNote }} t={t} />
+              <EquipBasisNote
+                entry={{ ref: item.ref, stars_basis: item.starsBasis, stars_note: item.starsNote, downloads: item.downloads, downloads_at: item.downloadsAt }}
+                t={t}
+              />
               {item.title}
             </button>
           ))}
@@ -2041,7 +2049,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
               ))}
             </div>
           )}
-          {/* 未装件浮卡：星级+描述+安装（不直接装——先确认再装）。 */}
+          {/* 未装件浮卡：口径小字+描述+安装（不直接装——先确认再装）。 */}
           {suggestPopover && (
             <div
               data-equip-popover={suggestPopover.ref}
@@ -2049,7 +2057,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             >
               <div className="flex items-center gap-1.5">
                 <span className="font-medium text-foreground">{suggestPopover.title}</span>
-                <span className="font-mono text-2xs text-(--state-warn-ink)">{"★".repeat(Math.max(1, Math.min(5, suggestPopover.stars)))}</span>
+                <EquipBasisNote
+                  entry={{
+                    ref: suggestPopover.ref,
+                    stars_basis: suggestPopover.starsBasis,
+                    stars_note: suggestPopover.starsNote,
+                    downloads: suggestPopover.downloads,
+                    downloads_at: suggestPopover.downloadsAt,
+                  }}
+                  t={t}
+                />
               </div>
               {suggestPopover.description && (
                 <p className="mt-1 line-clamp-3 text-2xs leading-snug text-muted-foreground">

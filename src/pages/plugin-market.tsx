@@ -44,7 +44,7 @@ import {
 } from "@/features/equipment/api";
 import { buildCatalog, fold, isGeneralCurated, rankCandidates, termHits } from "@/features/equipment/match";
 import { showGuideForRefs, showInstallGuide } from "@/features/equipment/guide-card";
-import { StarsWithBasis } from "@/features/equipment/stars";
+import { EquipBasisNote, equipBasisText, formatScaleNumber } from "@/features/equipment/stars";
 import { kindNameOf, useEquipmentRunner, type RunStatus } from "@/features/equipment/runner";
 // v0.9.8 评审修复轮 R2（R2-6 / R2-7）：已装集单源 + 安装单出口。
 import {
@@ -99,8 +99,11 @@ interface SkillhubEntry {
   name: string;
   description: string;
   category: string;
-  downloads: unknown;
+  /** 总下载量（口径小字显示它；排序分 score 不再对外显示）。 */
+  downloads: number | null;
   score: unknown;
+  /** 市场自己的分类（subCategories 的中文名，去重、最多 8 个）——货架标签存它。 */
+  sub_categories?: string[];
   version: string;
   requires_api_key: boolean;
   publisher_verified: boolean;
@@ -220,9 +223,12 @@ interface BundleItemInfo {
   unknown: boolean;
   unavailable: boolean;
   stars: number;
-  /** 第三方件的星级依据与原始数字（v0.10.1 需求5 H3：星级旁标依据）。 */
+  /** 第三方件的口径字段（v0.10.1 需求5 H3：条目旁标口径小字）。 */
   starsBasis?: string;
   starsNote?: string;
+  /** 技能市场的总下载量与取值时间（货架行）。 */
+  downloads?: number | null;
+  downloadsAt?: number | null;
 }
 
 /** 已装态不明（台账读不到）：不显示成「未安装」，也不出安装 / 卸载入口。 */
@@ -239,12 +245,10 @@ function InstalledUnknownTag({ label }: { label: string }) {
  * 即丢弃 setState，防 keyword/onlineKw 快慢响应交错覆盖新结果。 */
 let marketLoadRunId = 0;
 
-/** 计数缩写（对齐 piindex 呈现）：≥1万保留 1 位小数以万计，不足显示整数；
- *  英文按千计（12.3K）。两种写法各给一个插值，各语言取各的。 */
+/** 计数缩写（与口径小字同一条数字规则）：≥1万保留 1 位小数以万计，不足显示整数；
+ *  英文用 K（不满一百万）/ M（一百万以上）。非有限数显示「-」。 */
 export function formatCount(n: number, t: TFunction): string {
-  if (!Number.isFinite(n)) return "-";
-  if (n < 10000) return String(Math.floor(n));
-  return t("market.countAbbr", { wan: Math.round(n / 1000) / 10, k: Math.round(n / 100) / 10 });
+  return formatScaleNumber(n, t) ?? "-";
 }
 
 /** 周下载涨跌着色与间距：彩色主题红绿区分涨跌（colorful: variant），黑白
@@ -748,12 +752,16 @@ export function PluginMarketPanel({
       const detail = await invokeCommand<SkillhubEntry>("skillhub_detail", { slug });
       setSkillDetail(detail);
       // v0.10.1 需求5 H3「见过即入库」：打开过详情的技能进货架——之后新对话的
-      // 建议条与首条消息的候选目录在本地就匹配得到它。
+      // 建议条与首条消息的候选目录在本地就匹配得到它。标签存市场自己的分类
+      //（subCategories 的中文名），下载量如实入库（取不到就不传，不拿评分顶替）。
       const score = Number(detail.score);
+      const downloads = typeof detail.downloads === "number" && Number.isFinite(detail.downloads) ? detail.downloads : undefined;
       void noteSeen({
         ref: `skillhub:${slug}`,
         title: detail.name,
         description: detail.description,
+        tags: detail.sub_categories,
+        downloads,
         stars: 3,
         starsBasis: Number.isFinite(score) && score > 0 ? "skillhub-score" : "signals",
         starsNote: Number.isFinite(score) && score > 0 ? String(score) : "",
@@ -766,7 +774,7 @@ export function PluginMarketPanel({
     }
   }, []);
 
-  /** 打开扩展详情（v0.10.1 需求5 H3：打开过详情的扩展也进货架）。 */
+  /** 打开扩展详情（v0.10.1 需求5 H3：打开过详情的扩展也进货架；标签存市场分类，按「/」拆开）。 */
   const openExtDetail = useCallback((entry: PiindexEntry) => {
     setExtDetailEntry(entry);
     const source = entry.npm_package || entry.install_command.replace(/^pi install\s+/, "").trim();
@@ -778,6 +786,7 @@ export function PluginMarketPanel({
       ref: piRefOf(source),
       title: entry.name,
       description: entry.description,
+      tags: entry.category.split("/").map((c) => c.trim()).filter(Boolean),
       stars: 3,
       starsBasis: weekly != null ? "weekly-downloads" : stars != null ? "github-stars" : "signals",
       starsNote: weekly != null ? String(weekly) : stars != null ? String(stars) : "",
@@ -924,11 +933,13 @@ export function PluginMarketPanel({
       const isInstalled = known && isInstalledRef(installedRefs, ref);
       const state = { installed: isInstalled, unknown: !known };
       const shelf = equipTagsRef.current.find((r) => r.ref === ref);
-      // 货架行上的星级与依据；没有行时是默认三星、没有依据。
+      // 货架行上的口径字段；没有行时是默认三星、没有依据、没有下载量。
       const shelfStars = {
         stars: shelf?.stars ?? 3,
         starsBasis: shelf?.stars_basis,
         starsNote: shelf?.stars_note,
+        downloads: shelf?.downloads ?? null,
+        downloadsAt: shelf?.downloads_at ?? null,
       };
       if (ref.startsWith("curated:")) {
         const id = ref.slice("curated:".length);
@@ -1960,10 +1971,10 @@ export function PluginMarketPanel({
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground/80">
                     <span className="font-mono">{skill.slug}</span>
                     {skill.version && <span>v{skill.version}</span>}
-                    {skill.score != null && (
-                      <span className="inline-flex items-center gap-0.5">
-                        <Star className="h-3 w-3" />
-                        {formatCount(Number(skill.score), t)}
+                    {typeof skill.downloads === "number" && (
+                      <span className="inline-flex items-center gap-0.5" title={String(skill.downloads)}>
+                        <ArrowDownToLine className="h-3 w-3" />
+                        {equipBasisText({ ref: `skillhub:${skill.slug}`, stars_basis: "skillhub-score", downloads: skill.downloads }, t)}
                       </span>
                     )}
                     {skill.requires_api_key && (
@@ -2222,8 +2233,14 @@ export function PluginMarketPanel({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-xs text-foreground">{info.title}</span>
-                      <StarsWithBasis
-                        entry={{ ref: item.ref, stars: info.stars, stars_basis: info.starsBasis, stars_note: info.starsNote }}
+                      <EquipBasisNote
+                        entry={{
+                          ref: item.ref,
+                          stars_basis: info.starsBasis,
+                          stars_note: info.starsNote,
+                          downloads: info.downloads,
+                          downloads_at: info.downloadsAt,
+                        }}
                         t={t}
                       />
                     </span>
