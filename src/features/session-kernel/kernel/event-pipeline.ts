@@ -72,6 +72,9 @@ export interface AgentEventPipelineDeps {
   selectedSessionRef: MutableRefObject<string | null>;
   sessionsRef: MutableRefObject<Session[] | null>;
   stagedApiRef: MutableRefObject<StagedGuideApi | null>;
+  /** 「领一条待发送区的话发出去」的入口，由这条管线填、壳层调：回合在别的页面上跑完的时候没有回合结束事件
+   *  经过这里，输入框发现这个会话其实空闲了、待发送区里还有话，要从这个入口领（和回合结束同一个出口）。 */
+  deliverStagedRef?: MutableRefObject<((sessionKey: string) => void) | null>;
   supportsSteerRef: MutableRefObject<boolean>;
   /**
    * v0.9.8 需求23：把这个会话在会话列表里的消息换成给定的一份。侧栏搜索与摘要读的是列表，
@@ -145,7 +148,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
   // 对不上，领取落空，这条消息就永远留在待发送区不被投递。现在把这个对话的全部
   // 身份键（解析后的键、事件携带的键、临时键）下的一次性都取出来，仍按入队顺序
   // 逐条发送。
-  const deliverNextStagedGuide = (cid: string, finalKey: string, trigger: "turn_complete" | "compaction_end" | "handled"): void => {
+  const deliverNextStagedGuide = (cid: string, finalKey: string, trigger: "turn_complete" | "compaction_end" | "handled" | "observed_idle"): void => {
     if (!deps.stagedApiRef.current) return;
     const identityKeys = streamStore.identityKeys(finalKey);
     if (cid && !identityKeys.includes(cid)) identityKeys.push(cid);
@@ -245,6 +248,9 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
       }
     })();
   };
+  if (deps.deliverStagedRef) {
+    deps.deliverStagedRef.current = (sessionKey) => deliverNextStagedGuide(sessionKey, sessionKey, "observed_idle");
+  }
 
   listen<AgentEventPayload>("agent-event", (event) => {
       const payload = event.payload;
@@ -1294,5 +1300,6 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
   return () => {
     cancelled = true;
     if (unlistenFn) unlistenFn();
+    if (deps.deliverStagedRef) deps.deliverStagedRef.current = null;
   };
 }

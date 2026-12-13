@@ -79,6 +79,7 @@ function makeDeps() {
     selectedSessionRef: { current: "s1" } as MutableRefObject<string | null>,
     sessionsRef: { current: null } as MutableRefObject<Session[] | null>,
     stagedApiRef: { current: null } as MutableRefObject<StagedGuideApi | null>,
+    deliverStagedRef: { current: null } as MutableRefObject<((sessionKey: string) => void) | null>,
     supportsSteerRef: { current: true } as MutableRefObject<boolean>,
     // 能力位桩：原用例的事件智能体都是 jishu-self，按它声明了标题生成位返回 true（原断言语义不变）。
     canGenerateSessionTitle: vi.fn((agentId: string): boolean => agentId === "jishu-self"),
@@ -536,5 +537,32 @@ describe("评审修复轮 R2：事件管线", () => {
     expect(deps.chatInputRef.current?.restoreTexts).toHaveBeenCalledWith(["别处注入的引导"]);
     expect(sendMessages()).toHaveLength(0);
     expect(steerCoordinator.takeResend("s-fresh")).toEqual([]);
+  });
+  // ── 没有回合结束事件经过管线的时候，待发送区的话照样有人领 ─────────────
+
+  it("S17-U1 回合在别的页面上跑完（没有回合结束事件经过这条管线）：壳层从 deliverStagedRef 领，待发送区里的话照样发出一条；停管线时入口清空", async () => {
+    const staging = makeStaging([staged("g1", "把方案改成两步"), staged("g2", "再补一句")]);
+    deps.stagedApiRef.current = staging.api;
+    cacheMemory.set("s1", [{ role: "assistant", content: [{ type: "text", text: "方案" }], timestamp: 1 }]);
+    expect(typeof deps.deliverStagedRef?.current).toBe("function");
+    deps.deliverStagedRef!.current!("s1");
+    // 只发队首一条，其余放回待发送区（逐条）；用户消息进缓存，不靠回合结束再提交
+    expect(sendMessages()).toHaveLength(1);
+    expect(sendMessages()[0][1]).toMatchObject({ sessionId: "s1", message: "把方案改成两步" });
+    expect(staging.queue.map((m) => m.id)).toEqual(["g2"]);
+    const cached = cacheMemory.get("s1") ?? [];
+    expect(cached[cached.length - 1]).toMatchObject({ role: "user" });
+    // 再领一次：发下一条；待发送区空了以后再领就什么都不发生
+    deps.deliverStagedRef!.current!("s1");
+    expect(sendMessages()).toHaveLength(2);
+    expect(sendMessages()[1][1]).toMatchObject({ sessionId: "s1", message: "再补一句" });
+    deps.deliverStagedRef!.current!("s1");
+    expect(sendMessages()).toHaveLength(2);
+    expect(staging.queue).toHaveLength(0);
+    // 停掉管线以后入口清空
+    stop?.();
+    stop = null;
+    expect(deps.deliverStagedRef!.current).toBeNull();
+    await Promise.resolve();
   });
 });

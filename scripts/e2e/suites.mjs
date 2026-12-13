@@ -107,7 +107,7 @@ const fixround = [...fixRoundViewCases, ...fixRoundCases, ...fixRoundReloadCases
 
 export const SUITES = {
   smoke: { name: "基础冒烟", desc: "不需要模型与网络；C4c 会切换访问权限档位（用例内切回并读回）", cases: smoke },
-  conversation: { name: "对话", desc: "需要可用模型；在当前项目新建测试会话（测试会话留着）。C6 让智能体写一个 html 文件并用 preview_html 预览它，那个文件也留在项目里；C7 让模型输出一段读不出来的 jishu-plan 代码块", cases: conversationCases },
+  conversation: { name: "对话", desc: "需要可用模型；在当前项目新建测试会话（测试会话留着）。C6 让智能体写一个 html 文件并用 preview_html 预览它，那个文件也留在项目里；C7 让模型输出一段读不出来的 jishu-plan 代码块；C8 回合在别的页面上跑完、回到会话页马上回车，这句话要直接发出去", cases: conversationCases },
   market: { name: "市场安装", desc: "需要联网；真实安装扩展，装完即卸", cases: orderedMarket },
   fixround: {
     name: "十条修复的界面验证",

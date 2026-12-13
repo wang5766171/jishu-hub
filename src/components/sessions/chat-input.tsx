@@ -242,6 +242,9 @@ interface ChatInputProps {
   /** 这次发送没有成立（附件没存上，或发送调用被当场拒绝）：输入框里的原文还在，
    *  乐观流已收掉；交给页面把原因提示给用户。 */
   onSendFailed?: (error: unknown) => void;
+  /** 这个会话刚从「回合在跑」翻回「不在跑」，待发送区里却还有话：这些话进队时页面以为回合还在跑，
+   *  可回合其实早结束了（比如在别的页面上跑完的），不会再有「回合结束」事件来领它们——壳层按同一个出口领一条。 */
+  onStagedStranded?: (sessionKey: string) => void;
   /** 新对话的第一句发出去以后会话号才出来，在途里接着打的字要跟着会话号走：输入框把这份草稿交出来，
   *  由外面记到新会话号名下（旧键下那份同时清掉）。只在「同一个对话换了个号」时叫，切到别的对话不叫。 */
   onDraftCarried?: (text: string) => void;
@@ -329,6 +332,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   onSlashCommand,
   onSlashCommandUnavailable,
   onSendFailed,
+  onStagedStranded,
   onDraftCarried,
   trailingControls,
   onDraftChange,
@@ -1027,6 +1031,29 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     }
   }, [isStreaming, sending]);
 
+  // 这个会话从「回合在跑」翻回「不在跑」以后，待发送区里还有话没发出去 = 这些话进队时页面以为回合还在跑，
+  // 可回合其实早结束了（比如在别的页面上跑完的，「回合结束」事件没经过这一页）。待发送区平时只在回合结束
+  // 事件里投递，这种时候不会再有事件——这里叫壳层补领一条（和回合结束同一个出口；领不到就什么都不发生）。
+  // 先让一让：正常收尾时下一轮（或排队的压缩）在同一个事件里就起来了，待发送区随之被领空；
+  // 翻回空闲只是那个间隙的话，这一声不会发出去。
+  const wasStreamingForStagedRef = useRef(false);
+  useEffect(() => {
+    if (isStreaming) {
+      wasStreamingForStagedRef.current = true;
+      return;
+    }
+    if (!wasStreamingForStagedRef.current) return;
+    wasStreamingForStagedRef.current = false;
+    const key = stagingSessionKey;
+    const timer = setTimeout(() => {
+      const waiting = stagedBySessionRef.current[key] ?? [];
+      if (waiting.length === 0) return;
+      devLog("session", "会话翻回空闲了，待发送区里还有话没发出去", { session: key, waiting: waiting.length });
+      onStagedStranded?.(key);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [isStreaming, stagingSessionKey, onStagedStranded]);
+
   // When the user switches to a different session, clear the local "active" abort
   // reference so the Stop button targets the new session, not the previous send.
   // (The claimed-id sets are keyed per session and stay — a staged message that
@@ -1536,6 +1563,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       // v0.9.4 需求8 补充：暂存同步入列（files 随行，UI 即时可见）；附件
       // 上传后台执行并回填 fileLines——旧实现 files 直接丢弃，带图引导
       // 丢失附件（用户实测）。引导发送时若上传未完成则兜底等待。
+      // 进了待发送区记一笔（带是哪一路让页面以为回合还在跑的）：这句话要等「回合结束」才会发出去，
+      // 卡住的时候靠这一笔对时间线。
+      devLog("session", "一句话进了待发送区", {
+        session: stagingSessionKey,
+        why: isSessionStreamingProp ? "页面被告知这个会话在输出" : isOwnStreaming ? "这个会话的流还没收" : "上一条发送的流还没收",
+      });
       const stagedId = crypto.randomUUID();
       const stagedFiles = files;
       setCurrentStagedMessages((prev) => [

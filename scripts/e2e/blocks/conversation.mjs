@@ -1,13 +1,21 @@
 /**
  * 积木：对话类（需要已配置可用模型）。用例 C1（Enter 发送）/ I2（拖拽调序）/
- * C2（附件）/ J5（工具挂载旅程）。
+ * C2（附件）/ J5（工具挂载旅程）/ C8（回合在别的页面上跑完，回来马上发话）。
  *
  * 每块自给自足：自己新建会话、自己等全部回合结束、自己读落盘真值——不依赖别的用例先跑。
  * 判定口径：「消息是否真发出 / 按什么顺序发出 / 助手是否回话」以会话落盘真值为准
  *（ctx.truth），界面计数会被侧栏与流式气泡污染。
  */
 import { expect } from "../lib-pw.mjs";
-import { artifactCenter, closeArtifactCenter, openArtifactCenterFromHub } from "./common-v0100.mjs";
+import {
+  artifactCenter,
+  backToWorkspaceButton,
+  closeArtifactCenter,
+  fullIdOf,
+  openArtifactCenterFromHub,
+  openManage,
+  withSlowCommand,
+} from "./common-v0100.mjs";
 
 /**
  * 给输入框挂一个附件：真人路径（系统剪贴板放文件 + Ctrl+V）优先；走不成时回落到合成粘贴事件
@@ -214,6 +222,69 @@ export const conversationCases = [
       await ctx.shot("C2-图片消息");
       const clipboard = att.clipboardUntouched ? `没有占用（${att.via}）` : att.clipboardRestored ? "占用过，已还原（读回一致）" : "占用过，未还原";
       return { 挂载方式: att.via, 系统剪贴板: clipboard, 回合ms: turn.ms, 页面图片数: imgs };
+    },
+  },
+  {
+    id: "C8",
+    name: "回合在别的页面上跑完，回到会话页马上回车：这句话直接发出去，不停在待发送区",
+    feature: "会话页刚回来、还没对完流式状态的那一小段里发消息（待发送区里的话只在回合结束时投递）",
+    steps: "新对话发一条慢消息 → 回合进行中切到设置页（会话页卸掉，这一轮的「回合结束」它收不到）→ 等后端说回合结束 → 回会话页：拖住对账那一下的回答 2.5 秒，一进去就输入一句话回车 → 等这句话发出去、这一轮跑完",
+    expect: "这句话直接作为新消息发出去（落盘真值里有它、有助手回复）；待发送区里不留东西",
+    needs: "model",
+    timeoutMs: 480000,
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      const SECOND = "这一句应该直接发出去：只回复「收到」。";
+      await startTurn(ctx, "请从 1 数到 60，每个数字单独一行，全部写出来不要省略；数完以后只写「好了」。");
+      await app.waitSessionResolved(15000);
+      const fullId = await fullIdOf(ctx, (await app.sessionHeader())?.id);
+      if (!fullId) throw new Error("读不到这个会话的完整会话号");
+      // 回合还在跑的时候离开会话页：会话页卸掉，这一轮的「回合结束」它收不到
+      await app.sleep(1500);
+      await openManage(ctx);
+      let active = true;
+      const deadline = Date.now() + 240000;
+      while (Date.now() < deadline) {
+        active = await app.invoke("chat_turn_active", { sessionId: fullId });
+        if (!active) break;
+        await app.sleep(1000);
+      }
+      if (active) throw new Error("回合 4 分钟还没结束，这一条没量到");
+      await app.sleep(2000);
+      let typedMs = null;
+      // 会话页一挂上就问后端「这个会话的回合还在不在」，答「不在」才把过期的流式状态清掉。
+      // 这个回答晚到 2.5 秒 = 机器忙的那一下；真人这时候已经能打字、能回车。
+      await withSlowCommand(ctx, /chat_turn_active/, 2500, async () => {
+        await backToWorkspaceButton(page).first().click();
+        await app.composer().waitFor({ state: "visible", timeout: 15000 });
+        const t0 = Date.now();
+        await app.type(SECOND);
+        await app.composer().press("Enter");
+        typedMs = Date.now() - t0;
+      });
+      // 对账那一下的回答松开以后才会有动静：等这句话落到会话里，最多等 40 秒
+      let sent = false;
+      const waitUntil = Date.now() + 40000;
+      while (Date.now() < waitUntil) {
+        const truth = await ctx.truth(ctx.since);
+        if (truth?.users.some((u) => u.includes("这一句应该直接发出去"))) {
+          sent = true;
+          break;
+        }
+        await app.sleep(1000);
+      }
+      const staged = await app.stagedTexts();
+      if (!sent) {
+        await ctx.shot("C8-失败现场");
+        throw new Error(`40 秒里这句话没有发出去：待发送区里是 ${JSON.stringify(staged)}`);
+      }
+      await finishTurn(ctx, { turnBudget: 180000, idleBudget: 60000 });
+      const truth = await ctx.truth(ctx.since);
+      const left = await app.stagedTexts();
+      await ctx.shot(left.length ? "C8-失败现场" : "C8-直接发出去了");
+      if (!truth.assistants.length) throw new Error("这句话发出去了，但没有助手回复");
+      if (left.length) throw new Error(`发出去以后待发送区里还留着：${JSON.stringify(left)}`);
+      return { 回会话页到回车: `${typedMs} ms`, 用户消息数: truth.users.length, 待发送区: left.length };
     },
   },
   {

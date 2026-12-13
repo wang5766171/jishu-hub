@@ -379,6 +379,12 @@ export function ChatPage({
   // Imperative handle into ChatInput's staging area — used by Route 2 to
   // auto-send staged guides at turn_complete.
   const stagedApiRef = useRef<StagedGuideApi | null>(null);
+  // 管线里「领一条待发送区的话发出去」的入口：输入框发现这个会话翻回空闲了、待发送区里还有话时调
+  //（见 chat-input 的 onStagedStranded）——回合在别的页面上跑完的时候，没有回合结束事件来领。
+  const deliverStagedRef = useRef<((sessionKey: string) => void) | null>(null);
+  const handleStagedStranded = useCallback((sessionKey: string) => {
+    deliverStagedRef.current?.(sessionKey);
+  }, []);
   const selectedSessionRef = useRef<string | null>(null);
   // v0.9.2 需求6：最近一次流式解析出的真实 session id（新会话从 "new" 起步时，
   // selectedSession 要等 session_resolved 才回填）。
@@ -1718,6 +1724,7 @@ export function ChatPage({
         selectedSessionRef,
         sessionsRef,
         stagedApiRef,
+        deliverStagedRef,
         supportsSteerRef,
         syncSessionListMessagesRef,
         runStagedCompactionRef,
@@ -2199,6 +2206,7 @@ export function ChatPage({
               readonlyMode={!startAdapter && accessModeValue === "readonly"}
               showSceneSuggest={showStartComposer}
               stagedApiRef={stagedApiRef}
+              onStagedStranded={handleStagedStranded}
               onDraftCarried={handleDraftCarried}
               onMessageSent={startAdapter ? undefined : handleMessageSent}
               // 发起适配：发送不起流、不建普通会话，把那句话交给外面（指挥台拿它建任务）；它说还没准备好（建任务的
