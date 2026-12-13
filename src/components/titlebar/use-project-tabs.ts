@@ -141,6 +141,11 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
+/** 「最近会话」落盘只有这一个写点：轮询更新和「忘掉失效记录」都走它。 */
+function persistLastSession(nextLast: Record<string, LastSessionInfo>): void {
+  localStorage.setItem(LAST_KEY, JSON.stringify(nextLast));
+}
+
 const POLL_MS = 3000;
 
 export function useProjectTabs(): ProjectTabsState {
@@ -229,7 +234,7 @@ export function useProjectTabs(): ProjectTabsState {
     const next = Object.fromEntries(Object.entries(prev).filter(([, info]) => info.sessionId !== sessionId));
     lastRef.current = next;
     setLastSession(next);
-    localStorage.setItem(LAST_KEY, JSON.stringify(next));
+    persistLastSession(next);
   }, []);
 
   // 活跃回合轮询：running 灯 + 最近会话记录
@@ -277,7 +282,7 @@ export function useProjectTabs(): ProjectTabsState {
         if (lastDirty) {
           setLastSession(nextLast);
           lastRef.current = nextLast;
-          localStorage.setItem(LAST_KEY, JSON.stringify(nextLast));
+          persistLastSession(nextLast);
         }
         // running 灯（非 running 项目不动——保留 done/failed）
         setLights(prev => {
