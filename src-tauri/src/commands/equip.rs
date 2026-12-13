@@ -66,6 +66,14 @@ pub(crate) async fn project_profile_remove_tag(
     .map_err(|e| format!("删项目标签的任务没有跑完: {e}"))?
 }
 
+/// 启动后按项目预取（界面加载完项目清单后调用一次）：传最近活跃的项目路径，按先后。
+/// 要不要做（推荐开没开、今天做过没有）、怎么做（后台、慢慢问）由 `agent::equip_prefetch` 判；
+/// 这个命令立刻返回「有没有开始一轮」。
+#[tauri::command]
+pub(crate) fn equip_prefetch_recent(paths: Vec<String>) -> bool {
+    crate::agent::equip_prefetch::spawn(paths)
+}
+
 /// 见过即入库：市场里打开一件第三方件的详情、或检索带它回来时调用——写入或
 /// 更新货架行（没装的状态），标签与已有的取并集。旁路资产：失败只回报，不挡界面。
 /// `downloads` 是技能市场的总下载量（市场详情会传）：给了就覆盖并刷新取值时刻。

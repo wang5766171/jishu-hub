@@ -671,6 +671,7 @@ pub fn run() {
             commands::equip::project_profile_add_tag,
             commands::equip::project_profile_remove_tag,
             commands::equip::equip_note_seen,
+            commands::equip::equip_prefetch_recent,
             commands::packages::pi_package_catalog,
             commands::packages::pi_package_search,
             commands::packages::pi_package_installed_sources,

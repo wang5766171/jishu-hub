@@ -73,6 +73,8 @@ import type { Page, Project, ProjectMeta } from "@/types";
 const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.ChatPage })));
 const ManagePage = lazy(() => import("@/pages/manage-page").then(m => ({ default: m.ManagePage })));
 const CommandCenterPage = lazy(() => import("@/pages/command-center-page").then(m => ({ default: m.CommandCenterPage })));
+/** 按项目预取时交给后端的项目数：后端只在其中挑「最近活跃、有具体标签」的前 20 个（没有具体标签的不占名额）。 */
+const EQUIP_PREFETCH_PROJECTS_SENT = 60;
 
 
 function LoadingOverlay({ label }: { label?: string }) {
@@ -435,6 +437,17 @@ function AppContent() {
     invokeCommand("plugin_preconnect_focus", { projectPath: currentProject.path })
       .catch((e) => { devLog("plugin", "preconnect focus failed:", e); });
   }, [currentProject?.path]);
+
+  // 插件推荐的按项目预取：每天第一次启动后，后台按最近几个项目的标签去市场问一遍，结果进货架。
+  // 项目清单一加载完就把最近活跃的项目交给后端（清单本来就是按最近活跃排的；这里不另扫一遍会话目录）；
+  // 做不做由后端判（推荐关着不做、今天做过不做）。每次运行只叫一次，叫了不等它。
+  const equipPrefetchAskedRef = useRef(false);
+  useEffect(() => {
+    if (!projects || projects.length === 0 || equipPrefetchAskedRef.current) return;
+    equipPrefetchAskedRef.current = true;
+    invokeCommand<boolean>("equip_prefetch_recent", { paths: projects.slice(0, EQUIP_PREFETCH_PROJECTS_SENT).map((p) => p.path) })
+      .catch(() => undefined);
+  }, [projects]);
 
   // v0.9.6 需求4：标题栏项目标签切换——复刻 floating-restore 模式
   //（上方 floating-restore 处理器先例）：直接 setCurrentProject + 定位

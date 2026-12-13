@@ -902,6 +902,22 @@ pub fn profile_list() -> Result<Vec<ProjectProfileListItem>, String> {
     })
 }
 
+/// 一个项目存着的标签（只读库，不按文件重算；用户删过的不算）。
+/// 给启动后的按项目预取用——那时候不想把每个项目的目录再扫一遍。
+pub fn profile_tags_stored(project: &str) -> Vec<String> {
+    let found = with_conn(|conn| {
+        let (row, _) = load_row(conn, project)?;
+        let removed: HashSet<String> = row.removed.iter().cloned().collect();
+        Ok(row
+            .tags
+            .into_iter()
+            .map(|tag| tag.tag)
+            .filter(|tag| !removed.contains(tag))
+            .collect::<Vec<_>>())
+    });
+    found.unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,418 @@
+//! 启动后按项目预取（v0.10.1 需求5，用户裁决 D48）。
+//!
+//! 技能市场有 26.8 万件，不同步目录。第三方件进推荐靠的是「按项目标签去市场搜」。以前只在新对话发出
+//! 第一句话、本地候选又不足 3 件时才搜——刚打开新对话还没打字时，建议条只翻货架，货架上没有就没有，
+//! 新装的机器几乎看不到技能市场的件。现在每天第一次启动以后在后台把这件事提前做掉：对最近活跃的
+//! 几个项目各问一遍，结果进货架（连下载量），之后打开新对话就有可推的。
+//!
+//! 约束（用户 2026-12-13 夜）：可以慢，不能让软件或电脑卡；项目很多的话只问最近的一批；关了插件推荐就不做。
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use chrono::NaiveDate;
+
+use super::equip_match::is_generic_tag;
+use super::{equip_search, equipment_db};
+
+/// 最多问几个项目（按最近活跃排，取前面的）。
+pub const MAX_PROJECTS: usize = 20;
+/// 每个项目最多拿几个具体标签去问（和首条消息的预检索同一个上限）。
+pub const MAX_TAGS_PER_PROJECT: usize = super::equip_catalog::PRE_SEARCH_MAX_TAGS;
+/// 开始以前先等多久：避开启动最忙的那一阵。
+pub const START_DELAY: Duration = Duration::from_secs(30);
+/// 两个项目之间歇多久：别一口气把请求都发出去。
+pub const PAUSE_BETWEEN_PROJECTS: Duration = Duration::from_secs(2);
+/// 整轮最多用多久：到点就不再开新的项目，没问完的留到明天。
+pub const TIME_BUDGET: Duration = Duration::from_secs(120);
+/// 连着几个项目都问不到就停（多半是断网或市场不通）。
+pub const MAX_FAILED_PROJECTS_IN_A_ROW: usize = 3;
+
+/// 界面传进来的一个项目：路径 + 存着的标签（只要存着的，不按文件重算）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentProject {
+    pub path: String,
+    pub tags: Vec<String>,
+}
+
+/// 挑要问的项目：按给的先后（最近活跃在前），跳过没有具体标签的，每个项目最多拿几个具体标签。
+pub fn plan(projects: &[RecentProject], limit: usize) -> Vec<RecentProject> {
+    let mut out = Vec::new();
+    for project in projects {
+        if out.len() >= limit {
+            break;
+        }
+        let tags: Vec<String> = project
+            .tags
+            .iter()
+            .filter(|tag| !is_generic_tag(tag))
+            .take(MAX_TAGS_PER_PROJECT)
+            .cloned()
+            .collect();
+        if tags.is_empty() {
+            continue;
+        }
+        out.push(RecentProject {
+            path: project.path.clone(),
+            tags,
+        });
+    }
+    out
+}
+
+/// 一趟问下来的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TagOutcome {
+    /// 这一条没问成（断网、市场不通、超时）。问成了但一件都没有不算。
+    pub failed: bool,
+}
+
+/// 一个标签问一趟（联网、写货架；在后台线程上跑）。给测试换假的市场。
+pub trait TagSearcher {
+    fn search(&mut self, tag: &str) -> TagOutcome;
+}
+
+/// 一轮的约束（测试会改小）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// 整轮最多用多久。
+    pub budget: Duration,
+    /// 两个项目之间歇多久。
+    pub pause: Duration,
+    /// 连着几个项目都问不到就停。
+    pub max_failed_in_a_row: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { budget: TIME_BUDGET, pause: PAUSE_BETWEEN_PROJECTS, max_failed_in_a_row: MAX_FAILED_PROJECTS_IN_A_ROW }
+    }
+}
+
+/// 一轮的结果。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    /// 问了几个项目。
+    pub projects_asked: usize,
+    /// 问了几个标签。
+    pub tags_asked: usize,
+    /// 有标签没问成的项目数。
+    pub projects_failed: usize,
+    /// 连着问不到，中途停了（剩下的留到下次启动）。
+    pub gave_up: bool,
+    /// 到了整轮的时限，不再开新的项目。
+    pub out_of_time: bool,
+}
+
+/// 一轮：对着挑好的项目一个一个问。至少问第一个项目，之后每开一个新项目之前看一眼时限。
+pub fn run_with<S: TagSearcher>(searcher: &mut S, plan: &[RecentProject], limits: Limits) -> Outcome {
+    let started = Instant::now();
+    let mut outcome = Outcome::default();
+    let mut failed_in_a_row = 0usize;
+    for (index, project) in plan.iter().enumerate() {
+        if index > 0 {
+            if started.elapsed() >= limits.budget {
+                outcome.out_of_time = true;
+                break;
+            }
+            std::thread::sleep(limits.pause);
+        }
+        outcome.projects_asked += 1;
+        let mut some_failed = false;
+        for tag in &project.tags {
+            outcome.tags_asked += 1;
+            if searcher.search(tag).failed {
+                some_failed = true;
+            }
+        }
+        if some_failed {
+            outcome.projects_failed += 1;
+            failed_in_a_row += 1;
+            if failed_in_a_row >= limits.max_failed_in_a_row {
+                outcome.gave_up = true;
+                break;
+            }
+        } else {
+            failed_in_a_row = 0;
+        }
+    }
+    outcome
+}
+
+/// 插件推荐的总开关和三个会用到货架的面：一个面都没开就不必问。
+pub fn switch_allows(enabled: bool, input_bar: bool, session_card: bool, market_zone: bool) -> bool {
+    enabled && (input_bar || session_card || market_zone)
+}
+
+/// 今天做过没有：没做过、或者上次是别的日子才做。
+pub fn should_run(last_done: Option<NaiveDate>, today: NaiveDate) -> bool {
+    last_done != Some(today)
+}
+
+fn state_path() -> PathBuf {
+    crate::agent::manifest::hub_home().join("equip-prefetch.json")
+}
+
+/// 上次做完是哪一天（本地日历日）。文件在、读得出来才有的；写坏的当作没做过。
+pub fn read_last_done() -> Option<NaiveDate> {
+    let text = std::fs::read_to_string(state_path()).ok()?;
+    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()
+}
+
+/// 记下「今天做完了」。
+pub fn write_last_done(today: NaiveDate) {
+    if let Some(parent) = state_path().parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = crate::util::atomic_write(&state_path(), today.format("%Y-%m-%d").to_string().as_bytes());
+}
+
+/// 真的去问：和首条消息的预检索同一条路（同一个标签 10 分钟内用缓存；刚失败过的短时间里不再联网；
+/// 查到的写进货架）。
+struct MarketSearch {
+    installed: equip_search::InstalledSet,
+}
+
+impl MarketSearch {
+    fn collect() -> Self {
+        let skillhub = super::skillhub::skillhub_installed()
+            .map(|list| list.keys().cloned().collect())
+            .unwrap_or_default();
+        MarketSearch {
+            installed: equip_search::InstalledSet {
+                curated: HashSet::new(),
+                skillhub,
+                pi: super::equip_catalog::installed_pi_refs(),
+            },
+        }
+    }
+}
+
+impl TagSearcher for MarketSearch {
+    fn search(&mut self, tag: &str) -> TagOutcome {
+        let negative_key = format!("{}{tag}", equipment_db::SEARCH_NEGATIVE_KEY_PREFIX);
+        if equipment_db::search_negative_get(&negative_key) {
+            return TagOutcome { failed: true };
+        }
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            return TagOutcome { failed: true };
+        };
+        let installed = &self.installed;
+        runtime.block_on(async {
+            let backend = equip_search::RealBackend;
+            let ports = equip_search::db_ports(&backend);
+            let cached = equip_search::CachedBackend::new(&backend, &ports);
+            let report = equip_search::search(
+                &[tag.to_string()],
+                equip_search::Source::All,
+                super::equip_catalog::PRE_SEARCH_LIMIT,
+                installed,
+                &equip_search::db_ports(&cached),
+            )
+            .await;
+            if !report.failed.is_empty() {
+                equipment_db::search_negative_put(&negative_key);
+            }
+            // 一件都没带回来、而且有哪一路没查成，才算没问成（问成了只是没有对得上的，不算）
+            TagOutcome { failed: report.items.is_empty() && (!report.failed.is_empty() || report.all_failed) }
+        })
+    }
+}
+
+/// 界面加载完项目清单以后调用：传最近活跃的项目路径（按先后）。要不要做在这里判，
+/// 做也在后台做——这个函数立刻返回「有没有开始一轮」。
+pub fn spawn(paths: Vec<String>) -> bool {
+    let cfg = crate::hub::equip_recommend_config();
+    if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
+        log::info!("[equip-prefetch] 推荐关着，不问");
+        return false;
+    }
+    let today = chrono::Local::now().date_naive();
+    if !should_run(read_last_done(), today) {
+        return false;
+    }
+    // 标签只要存着的：启动后不再把每个项目的目录扫一遍
+    let projects: Vec<RecentProject> = paths
+        .iter()
+        .map(|path| RecentProject { path: path.clone(), tags: super::project_profile::profile_tags_stored(path) })
+        .collect();
+    let plan = plan(&projects, MAX_PROJECTS);
+    if plan.is_empty() {
+        write_last_done(today);
+        log::info!("[equip-prefetch] 没有可问的项目");
+        return false;
+    }
+    log::info!("[equip-prefetch] {} 秒后后台问 {} 个项目", START_DELAY.as_secs(), plan.len());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(START_DELAY).await;
+        // 这一会儿里用户可能把推荐关了：开始以前再看一眼
+        let cfg = crate::hub::equip_recommend_config();
+        if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
+            log::info!("[equip-prefetch] 推荐关了，不问");
+            return;
+        }
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            let mut search = MarketSearch::collect();
+            run_with(&mut search, &plan, Limits::default())
+        })
+        .await
+        .unwrap_or_default();
+        if outcome.gave_up {
+            // 不记日子：下次启动再试
+            log::info!("[equip-prefetch] 连着问不到，停下");
+            return;
+        }
+        write_last_done(today);
+        log::info!("[equip-prefetch] 项目 {} 标签 {} 没问全 {}", outcome.projects_asked, outcome.tags_asked, outcome.projects_failed);
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(path: &str, tags: &[&str]) -> RecentProject {
+        RecentProject { path: path.to_string(), tags: tags.iter().map(|t| t.to_string()).collect() }
+    }
+
+    /// 假的市场：记住被问到的标签；名字以 bad 开头的标签算没问成。
+    struct FakeMarket {
+        asked: Vec<String>,
+    }
+    impl TagSearcher for FakeMarket {
+        fn search(&mut self, tag: &str) -> TagOutcome {
+            self.asked.push(tag.to_string());
+            TagOutcome { failed: tag.starts_with("bad") }
+        }
+    }
+
+    /// 测试里临时改过的环境变量，离开作用域时原样放回（断言失败 panic 也放得回）。
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(v) => std::env::set_var("JISHU_HUB_HOME", v),
+                None => std::env::remove_var("JISHU_HUB_HOME"),
+            }
+        }
+    }
+
+    /// 把 hub 目录指到一个临时目录（记日子的文件落在那里，不碰用户的）。
+    fn temp_hub() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir, Restore) {
+        let guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let restore = Restore(std::env::var_os("JISHU_HUB_HOME"));
+        std::env::set_var("JISHU_HUB_HOME", dir.path());
+        (guard, dir, restore)
+    }
+
+    #[test]
+    fn picks_recent_projects_in_order_and_only_those_with_a_specific_tag() {
+        let projects = [
+            project("a", &["开发", "react", "rust", "ci", "tailwind"]),
+            project("b", &[]),
+            project("c", &["开发", "工具"]),
+            project("d", &["python"]),
+            project("e", &["go"]),
+        ];
+        // 泛标签（开发 / 工具）不算依据；一个项目最多拿 3 个具体标签，多的不带；上限 3 个项目
+        let picked = plan(&projects, 3);
+        assert_eq!(
+            picked,
+            vec![
+                project("a", &["react", "rust", "ci"]),
+                project("d", &["python"]),
+                project("e", &["go"]),
+            ]
+        );
+        assert!(plan(&projects, 0).is_empty(), "上限 0 就一个都不问");
+    }
+
+    #[test]
+    fn asks_project_by_project_and_counts_what_failed() {
+        let plan = vec![project("a", &["react", "bad-network"]), project("b", &["rust"])];
+        let mut market = FakeMarket { asked: Vec::new() };
+        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        assert_eq!(market.asked, vec!["react", "bad-network", "rust"]);
+        assert_eq!(
+            outcome,
+            Outcome { projects_asked: 2, tags_asked: 3, projects_failed: 1, gave_up: false, out_of_time: false }
+        );
+    }
+
+    #[test]
+    fn gives_up_after_three_projects_in_a_row_that_could_not_be_asked() {
+        let plan = vec![
+            project("a", &["bad-1"]),
+            project("b", &["bad-2"]),
+            project("c", &["bad-3"]),
+            project("d", &["bad-4"]),
+            project("e", &["rust"]),
+        ];
+        let mut market = FakeMarket { asked: Vec::new() };
+        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        assert_eq!(market.asked, vec!["bad-1", "bad-2", "bad-3"], "第四个不再问");
+        assert_eq!(outcome, Outcome { projects_asked: 3, tags_asked: 3, projects_failed: 3, gave_up: true, out_of_time: false });
+    }
+
+    /// 中间有一个问成了，「连着」就从头数。
+    #[test]
+    fn a_good_project_in_between_restarts_the_counting() {
+        let plan = vec![
+            project("a", &["bad-1"]),
+            project("b", &["bad-2"]),
+            project("c", &["rust"]),
+            project("d", &["bad-3"]),
+            project("e", &["bad-4"]),
+            project("f", &["bad-5"]),
+            project("g", &["bad-6"]),
+        ];
+        let mut market = FakeMarket { asked: Vec::new() };
+        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        assert_eq!(market.asked, vec!["bad-1", "bad-2", "rust", "bad-3", "bad-4", "bad-5"], "c 问成了，之后连着三个才停");
+        assert!(outcome.gave_up);
+        assert_eq!(outcome.projects_failed, 5);
+    }
+
+    #[test]
+    fn stops_starting_new_projects_once_the_time_is_up() {
+        let plan = vec![project("a", &["react"]), project("b", &["rust"]), project("c", &["go"])];
+        let mut market = FakeMarket { asked: Vec::new() };
+        // 时限是 0：至少问第一个，之后不再开新的项目
+        let outcome = run_with(&mut market, &plan, Limits { budget: Duration::ZERO, pause: Duration::ZERO, ..Limits::default() });
+        assert_eq!(market.asked, vec!["react"]);
+        assert_eq!(outcome, Outcome { projects_asked: 1, tags_asked: 1, projects_failed: 0, gave_up: false, out_of_time: true });
+    }
+
+    #[test]
+    fn the_switch_decides_whether_to_ask_at_all() {
+        assert!(!switch_allows(false, true, true, true), "总开关关着：不问");
+        assert!(!switch_allows(true, false, false, false), "三个面都关着：货架上的件哪儿也不显示，不问");
+        assert!(switch_allows(true, true, false, false));
+        assert!(switch_allows(true, false, true, false));
+        assert!(switch_allows(true, false, false, true));
+    }
+
+    #[test]
+    fn once_a_day_and_the_day_is_remembered_in_a_file() {
+        let (_guard, _dir, _restore) = temp_hub();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+        let yesterday = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        assert!(should_run(read_last_done(), today), "还没做过");
+        write_last_done(today);
+        assert_eq!(read_last_done(), Some(today));
+        assert!(!should_run(read_last_done(), today), "今天做过了：不再做");
+        assert!(should_run(Some(yesterday), today), "上次是别的日子做的：今天要做");
+    }
+
+    #[test]
+    fn a_damaged_note_counts_as_not_done() {
+        let (_guard, dir, _restore) = temp_hub();
+        std::fs::write(dir.path().join("equip-prefetch.json"), "not a date").unwrap();
+        assert_eq!(read_last_done(), None);
+    }
+}

@@ -85,13 +85,18 @@ pub async fn backfill_with<F: CountFetcher + Send>(fetcher: &mut F, refs: Vec<St
     outcome
 }
 
-/// 启动以后调用：没有缺的就不联网；有就在后台补，不挡界面。
+/// 启动以后调用：插件推荐关着就不联网（用户裁决 D48：关了推荐就不在启动后问市场）；
+/// 没有缺的也不联网；有就在后台补，等启动最忙的那一阵过去再开始，不挡界面。
 pub fn spawn_backfill() {
+    if !recommendation_is_on() {
+        return;
+    }
     let missing = equipment_db::downloads_missing(MAX_PER_RUN);
     if missing.is_empty() {
         return;
     }
     tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(super::equip_prefetch::START_DELAY).await;
         let mut fetcher = MarketDetail;
         let outcome = backfill_with(&mut fetcher, missing).await;
         log::info!(
@@ -102,6 +107,12 @@ pub fn spawn_backfill() {
             outcome.failed
         );
     });
+}
+
+/// 插件推荐开着没有（总开关 + 至少一个会用到货架的面）。和按项目预取同一个判定。
+fn recommendation_is_on() -> bool {
+    let config = crate::hub::equip_recommend_config();
+    super::equip_prefetch::switch_allows(config.enabled, config.input_bar, config.session_card, config.market_zone)
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ pub struct LocalScan {
     pub installed: InstalledSet,
 }
 
-fn installed_pi_refs() -> HashSet<String> {
+pub(super) fn installed_pi_refs() -> HashSet<String> {
     match crate::commands::packages::pi_package_installed_sources() {
         Ok(sources) => sources.iter().map(|s| equip_search::pi_ref_of(s)).collect(),
         // 扩展的已装集读不到：本地匹配照做（已装的扩展行上有安装时刻，本来就进不了货架）。

@@ -59,6 +59,8 @@ pub mod equip_search;
 pub mod equip_catalog;
 // v0.10.1 需求5：货架上技能市场的件缺下载量时，启动后在后台补上。
 pub mod equip_downloads;
+// v0.10.1 需求5（D48）：每天第一次启动后，按最近的项目标签各去市场问一遍，结果进货架。
+pub mod equip_prefetch;
 // 需求5（v0.9.8 合并版）：工作区场景分析——顶层文件标记零推理判定
 // （代码目录→programming 等；L0/L1 场景信号，冷启动即有）。
 pub mod workspace_scene;
