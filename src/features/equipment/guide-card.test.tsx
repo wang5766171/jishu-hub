@@ -186,4 +186,20 @@ describe("星级的依据（H3）", () => {
     expect(starsBasisText({ ref: "skillhub:a", stars: 3, stars_basis: "signals" }, t)).toBeNull();
     expect(starsBasisText({ ref: "skillhub:a", stars: 3 }, t)).toBeNull();
   });
+  it("依据里的数字最多留一位小数（技能市场的评分原样带十几位小数，照原样显示没人读得懂）", () => {
+    // 真机上输入框建议条里的原样：技能市场接口给的是双精度浮点，同步时按原样记进货架行。
+    expect(starsBasisText({ ref: "skillhub:python", stars: 5, stars_basis: "skillhub-score", stars_note: "75492.66044697959" }, t)).toBe("技能市场评分 75492.7");
+    expect(starsBasisText({ ref: "skillhub:python-ml", stars: 5, stars_basis: "skillhub-score", stars_note: "65457.93654630122" }, t)).toBe("技能市场评分 65457.9");
+    // 第二位小数进位：进到整数、进掉末尾的 0 都不留在字面上。
+    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1234.96" }, t)).toBe("技能市场评分 1235");
+    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1200.04" }, t)).toBe("技能市场评分 1200");
+    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1200.0" }, t)).toBe("技能市场评分 1200");
+    // 整数部分超过双精度能逐位表示的范围：只截不舍，不能被舍成另一个数。
+    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "12345678901234567.89" }, t)).toBe("技能市场评分 12345678901234567.8");
+    // 整数、本来就只有一位小数的、不是纯数字的（带单位 / 千分位 / 文字）都不动。
+    expect(starsBasisText({ ref: "skillhub:a", stars: 5, stars_basis: "skillhub-score", stars_note: "1234.5" }, t)).toBe("技能市场评分 1234.5");
+    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "weekly-downloads", stars_note: "12345" }, t)).toBe("周下载 12345");
+    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "weekly-downloads", stars_note: "12,345" }, t)).toBe("周下载 12,345");
+    expect(starsBasisText({ ref: "pi:npm:x", stars: 4, stars_basis: "github-stars", stars_note: "1.2 万" }, t)).toBe("GitHub ★1.2 万");
+  });
 });

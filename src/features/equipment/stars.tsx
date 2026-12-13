@@ -13,9 +13,24 @@ export interface StarsLike {
   stars_note?: string;
 }
 
+/**
+ * 依据里的数字最多留一位小数。货架行上记的是原样字符串：技能市场的评分是接口给的双精度浮点
+ * （「75492.66044697959」），照原样显示没人读得懂。只动纯数字——整数、本来就只有一位小数的不变；
+ * 带了单位 / 千分位 / 文字的（「14.9万」「12,345」）不是这份代码定的格式，原样显示。
+ */
+export function formatBasisNumber(raw: string): string {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(raw.trim());
+  if (!match) return raw;
+  const [, int, decimals = ""] = match;
+  if (decimals.length <= 1) return decimals === "0" ? int : raw.trim();
+  // 整数部分超出双精度能逐位表示的范围时只截不舍（这时四舍五入也舍不准）。
+  if (int.length > 15) return `${int}.${decimals[0]}`;
+  return String(Number(Number(raw).toFixed(1)));
+}
+
 export function starsBasisText(entry: StarsLike, t: TFunction): string | null {
   if (entry.ref.startsWith("curated:")) return t("equip.basisOfficial", "官方");
-  const n = entry.stars_note ?? "";
+  const n = entry.stars_note ? formatBasisNumber(entry.stars_note) : "";
   switch (entry.stars_basis) {
     case "tested":
       return t("equip.basisTested", "实测");
