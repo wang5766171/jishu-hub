@@ -84,11 +84,29 @@ export async function loadSessionDraft(draftKey: string | null | undefined): Pro
   if (!draftKey) return;
   try {
     const text = await invokeCommand<string | null>("composer_draft_get", { draftKey });
+    // 这份草稿刚随会话号挪过来（见 carrySessionDraft）：后端那一份这时还是空的，不拿它盖掉。
+    if (carriedDraftKeys.delete(draftKey)) return;
     draftCache.set(draftKey, typeof text === "string" ? text : "");
     emit();
   } catch (e) {
     devLog("ipc", "[input-history] composer_draft_get 失败", { error: String(e) });
   }
+}
+
+/** 刚随会话号挪过来的草稿键：紧跟着的那一次异步读不拿后端的旧值盖掉它（挪完就读走这个标记）。 */
+const carriedDraftKeys = new Set<string>();
+
+/** 同一个对话换了会话号（新对话的第一句发出去以后，会话号才出来）：把草稿挪到新会话号名下。
+ *  发送在途（等引擎起来）的那一两秒里接着打的字存在「新会话」那把键下——不挪的话，输入框按新会话号的
+ *  草稿（还是空的）重画，刚打的字就没了。挪过去的同时把旧键下清掉（同一份字不留两处：下一回新对话不该带着它）。 */
+export function carrySessionDraft(toKey: string, fromKey: string | null | undefined, text: string): void {
+  draftCache.set(toKey, text);
+  carriedDraftKeys.add(toKey);
+  const moved = Boolean(fromKey) && fromKey !== toKey;
+  if (moved) draftCache.set(fromKey as string, "");
+  emit();
+  scheduleDraftWrite(toKey);
+  if (moved) scheduleDraftWrite(fromKey as string);
 }
 
 // ── 写（先改缓存，再落后端；同一键排队按先后执行）────────────────────────
@@ -322,6 +340,7 @@ export function resetComposerStateForTest(): void {
   for (const timer of draftTimers.values()) clearTimeout(timer);
   draftTimers.clear();
   writeQueues.clear();
+  carriedDraftKeys.clear();
   writeGeneration += 1; // 在飞的旧写链作废（clear 取消不了已排程的 Promise）
   migrationDone = false;
   emit();

@@ -242,6 +242,9 @@ interface ChatInputProps {
   /** 这次发送没有成立（附件没存上，或发送调用被当场拒绝）：输入框里的原文还在，
    *  乐观流已收掉；交给页面把原因提示给用户。 */
   onSendFailed?: (error: unknown) => void;
+  /** 新对话的第一句发出去以后会话号才出来，在途里接着打的字要跟着会话号走：输入框把这份草稿交出来，
+  *  由外面记到新会话号名下（旧键下那份同时清掉）。只在「同一个对话换了个号」时叫，切到别的对话不叫。 */
+  onDraftCarried?: (text: string) => void;
   /** 渲染在发送按钮左侧同一行的控件（v0.7.3 需求2：模型选择器+水位圆环）。 */
   trailingControls?: ReactNode;
   onDraftChange?: (value: string) => void;
@@ -300,6 +303,14 @@ export interface ChatInputHandle {
   setText: (text: string) => void;
 }
 
+/** 从输入框当前的草稿里去掉刚发出去的那一段（按回车那一刻的原文）：草稿还是原样 → 清空；
+ *  原文后面接着打了字 → 只留后面新打的；原文被改过 → 原样留着（改过的那句还没发出去）。 */
+function withoutSentDraft(current: string, sent: string): string {
+  if (current === sent) return "";
+  if (sent.length > 0 && current.startsWith(sent)) return current.slice(sent.length);
+  return current;
+}
+
 const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput({
   sessionId,
   projectPath,
@@ -318,6 +329,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   onSlashCommand,
   onSlashCommandUnavailable,
   onSendFailed,
+  onDraftCarried,
   trailingControls,
   onDraftChange,
   onBeforeSend,
@@ -398,6 +410,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   const typedSinceSessionSwitchRef = useRef(false);
   useEffect(() => {
     setHistoryPos(null);
+    // 新对话的第一句发出去以后，会话号才从「还没有」换成真实会话号：这是同一个对话接着往下，不是切到别的对话。
+    // 发送在途（等引擎起来）那一两秒里人已经接着打了字的话，留着它——不拿新会话号的草稿（这时还是空的）去盖掉，
+    // 并叫外面把这份草稿挪到新会话号名下。认「同一个对话换了个号」的办法：我刚发出去的那条流解析出来的会话号就是它
+    //（真机上会话号比发送调用先回来，所以不看发送返回值）。typedSince 保持为真：新会话号的草稿异步读回来是空的，也不补填。
+    const ownStream = activeSessionId ? streamStore.getState(activeSessionId) : null;
+    const renamedFromOwnSend = ownStream !== null && ownStream !== undefined && ownStream.resolvedId === sessionId;
+    if (renamedFromOwnSend && typedSinceSessionSwitchRef.current && messageRef.current.trim().length > 0) {
+      typedSinceSessionSwitchRef.current = true;
+      onDraftCarried?.(messageRef.current);
+      return;
+    }
     typedSinceSessionSwitchRef.current = false;
     setMessage(initialDraftRef.current ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1282,6 +1305,21 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     [projectPath, sessionId],
   );
 
+  // 发送没成时把原文放回输入框（普通发送、扩展命令在输出中直发、发起任务三处共用）。
+  // 清空发生在发起（乐观流起来）的那一刻，到「没成」判定之间人可能又打了字：
+  // 输入框空着就放回原文；已有新字则原文在前、新字跟在后面，中间空一行——不许丢任何一边。
+  // 附件放回现有附件的前面。messageRef 读的是最新草稿（发起那次渲染的闭包值会停在原地）；
+  // 调用方清空时要同步把 messageRef.current 置空（与 restoreTexts / setText 同一条
+  // 规矩）——发送当场被拒、还没重画时，不能把清空前的旧草稿当成「新打的字」。
+  const restoreDraftAfterFailedSend = (sent: string, sentFiles: AttachedFile[]) => {
+    const current = messageRef.current;
+    const next = current.trim().length > 0 ? `${sent}\n\n${current}` : sent;
+    messageRef.current = next;
+    setMessage(next);
+    onDraftChange?.(next);
+    setFiles((prev) => (sentFiles.length > 0 ? [...sentFiles, ...prev] : prev));
+  };
+
   const sendPreparedMessage = async (
     fullMessage: string,
     clearComposer: boolean,
@@ -1335,6 +1373,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         const restore = clearComposer ? { message, files } : null;
         if (clearComposer) {
           setMessage("");
+          messageRef.current = "";
           onDraftChange?.("");
           setFiles([]);
         }
@@ -1348,9 +1387,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           }
         } catch (err) {
           if (restore) {
-            setMessage(restore.message);
-            onDraftChange?.(restore.message);
-            setFiles(restore.files);
+            // 放回去不冲掉这段时间里新打的字（原文在前、新字跟在后面）。
+            restoreDraftAfterFailedSend(restore.message, restore.files);
           }
           throw err;
         } finally {
@@ -1365,6 +1403,22 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
 
     streamStore.start(pendingId, fullMessage, toolIds ?? [], options);
     if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
+
+    // 输入框在乐观流起来的这一刻就清空（v0.10.1 缺陷修复：原来等 send_message 返回
+    // 才清，新会话第一次发送要先等引擎起来（一两秒），这段时间里接着打的字会在返回
+    // 的那一下被一并清掉）。没成时由 restoreDraftAfterFailedSend 把原文放回去。
+    // 命令只带文本：附件对命令没有意义（随消息组装还会拼进命令参数），扩展命令
+    // 不清附件、也就不放回。
+    // 放回去的是按回车那一刻的草稿（`message`）；清空的也只清这一段——走到这里之前
+    // 可能等过（带附件要先上传），那段等待里接着打的字留在输入框里，不跟着这句话走。
+    const restore = clearComposer ? { message, files: options?.extensionCommand ? [] : files } : null;
+    if (clearComposer) {
+      const rest = withoutSentDraft(messageRef.current, message);
+      messageRef.current = rest;
+      setMessage(rest);
+      onDraftChange?.(rest);
+      if (!options?.extensionCommand) setFiles([]);
+    }
 
     let chatSession: ChatSession;
     try {
@@ -1381,9 +1435,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       // 这次发送没有成立：上面刚起的那条乐观流（界面上的「正在赶来」）没有人给它收尾——
       // 没有回合，永远不会有回合事件来终结它。不收掉的话界面一直停在「正在赶来」、
       // 停止钮常亮，原因只进了控制台（收口轮在安装包上实跑抓到）。谁起的流谁收尾；
-      // 原文还在输入框里（清空发生在发送成立之后），原因由 handleSend 交给页面提示。
+      // 原文已经放回输入框里，原因由 handleSend 交给页面提示。
       streamStore.drop(pendingId);
       setActiveSessionId(null);
+      if (restore) restoreDraftAfterFailedSend(restore.message, restore.files);
       throw err;
     }
     // v0.9.4 需求12：send 受理确认（spawn 完成 + prompt 已发出）——阶段文案
@@ -1395,14 +1450,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     setActiveSessionId(chatSession.session_id);
     if (chatSession.session_id !== pendingId) {
       streamStore.alias(pendingId, chatSession.session_id);
-    }
-
-    if (clearComposer) {
-      setMessage("");
-      onDraftChange?.("");
-      // 命令只带文本：附件对命令没有意义（随消息组装还会拼进命令参数），
-      // 留在输入框随下一条消息走。
-      if (!options?.extensionCommand) setFiles([]);
     }
   };
 
@@ -1452,6 +1499,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       draftBeforeHistoryRef.current = "";
       if (isStreaming) {
         // 不进待发送区、不开乐观流、不显示气泡；出错走既有的错误事件。
+        // 输入框在这一刻就清空、不等 send_message 返回（与普通发送同一条规矩：
+        // 返回的那一下才清会连这段时间里接着打的字一起清掉）；没成时原文放回
+        // 输入框。`message` 是这一次渲染的闭包值，清空 / 放回都不改它，放回用的
+        // 就是刚发出去的原文；附件不随命令走，本来就没清、不放回。
+        setMessage("");
+        messageRef.current = "";
+        onDraftChange?.("");
         try {
           await invokeCommand<ChatSession>("send_message", {
             agentId: agentId ?? "",
@@ -1459,9 +1513,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
             sessionId: liveTarget,
             message: text,
           });
-          setMessage("");
-          onDraftChange?.("");
         } catch (err) {
+          restoreDraftAfterFailedSend(message, []);
           devLog("session", "Failed to send extension command:", err);
         }
         return;

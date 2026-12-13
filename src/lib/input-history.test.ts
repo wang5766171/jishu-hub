@@ -10,6 +10,7 @@ const invokeCommand = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand }));
 
 import {
+  carrySessionDraft,
   flushSessionDrafts,
   getInputHistory,
   getSessionDraft,
@@ -333,5 +334,33 @@ describe("钩子（useSyncExternalStore + 挂载加载）", () => {
       draftKey: "p1:s9",
       text: "新输入",
     });
+  });
+});
+
+describe("草稿跟着会话号走（新对话的第一句发出去以后会话号才出来）", () => {
+  it("在途里接着打的字挪到新会话号名下，「新会话」那把键下清空", () => {
+    setSessionDraft("p:new", "第二句");
+    carrySessionDraft("p:real-1", "p:new", "第二句");
+    expect(getSessionDraft("p:real-1")).toBe("第二句");
+    expect(getSessionDraft("p:new")).toBe("");
+  });
+
+  it("挪过去以后紧跟着的那一次异步读（后端那一份还是空的）不盖掉它；再下一次读照常", async () => {
+    let resolveLoad!: (value: unknown) => void;
+    invokeCommand.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveLoad = resolve;
+    }));
+    const loading = loadSessionDraft("p:real-1"); // 会话号换了：钩子发起的那一次读，还没回来
+    carrySessionDraft("p:real-1", "p:new", "第二句");
+    resolveLoad(null); // 后端：这个会话号下还没有草稿
+    await act(async () => {
+      await loading;
+    });
+    expect(getSessionDraft("p:real-1")).toBe("第二句");
+    invokeCommand.mockResolvedValueOnce("后来存的");
+    await act(async () => {
+      await loadSessionDraft("p:real-1");
+    });
+    expect(getSessionDraft("p:real-1")).toBe("后来存的");
   });
 });

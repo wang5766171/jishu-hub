@@ -120,7 +120,7 @@ import { SessionWaitingPill, locateWaitingPanel } from "@/components/sessions/se
 import { userFacingError } from "@/lib/user-facing-error";
 import { retryDotState } from "@/lib/retry-reason";
 import { NEW_SESSION_PLACEHOLDER } from "@/features/session-kernel/session-placeholder";
-import { useSessionDraft } from "@/lib/input-history";
+import { carrySessionDraft, useSessionDraft } from "@/lib/input-history";
 import {
   getSessionUsage,
   sessionUsageFromRow,
@@ -332,6 +332,18 @@ export function ChatPage({
   // 草稿现在是「内存缓存 + 后端权威」：这里挂上订阅（读到后端草稿会经缓存
   // 推给输入框的恢复逻辑），写入先改缓存再防抖落库。
   const { draft: sessionDraftValue, setDraft: setSessionDraftValue } = useSessionDraft(draftSessionKey);
+  // 上一次渲染时的草稿键：会话号换掉的那一渲染里，它就是换之前那一把（「新会话」）。
+  const draftKeyRef = useRef<string | null>(null);
+  const draftKeyBefore = draftKeyRef.current;
+  draftKeyRef.current = draftSessionKey;
+  // 新对话的第一句发出去以后会话号才出来：输入框发现在途里接着打的字要留着（见 chat-input 的 onDraftCarried），
+  // 这份草稿跟着会话号挪过去——不然输入框一按新会话号的草稿重画，刚打的字就没了。
+  const handleDraftCarried = useCallback(
+    (text: string) => {
+      if (draftSessionKey) carrySessionDraft(draftSessionKey, draftKeyBefore, text);
+    },
+    [draftSessionKey, draftKeyBefore],
+  );
   const [sessionMessages, setSessionMessages] = useState<Message[]>([]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -2187,6 +2199,7 @@ export function ChatPage({
               readonlyMode={!startAdapter && accessModeValue === "readonly"}
               showSceneSuggest={showStartComposer}
               stagedApiRef={stagedApiRef}
+              onDraftCarried={handleDraftCarried}
               onMessageSent={startAdapter ? undefined : handleMessageSent}
               // 发起适配：发送不起流、不建普通会话，把那句话交给外面（指挥台拿它建任务）；它说还没准备好（建任务的
               // 候选没到齐）时可以照常打字，发送钮灰着、回车不发。
