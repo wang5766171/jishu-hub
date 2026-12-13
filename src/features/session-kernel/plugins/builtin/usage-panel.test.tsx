@@ -152,4 +152,45 @@ describe("用量成本面板：保温花费单列", () => {
     expect(view.getByText("¥0.012")).toBeTruthy();
     expect(view.queryByText("$0.020")).toBeNull();
   });
+
+  // 回合金额是哪种钱看后端有没有套套餐价格。没套时账里的成本是引擎按模型价目记的美元——
+  // 以前三处都写死 ¥，等于把美元的数写成人民币。
+  it("UP-6 没配套餐价格：累计成本、近 7 日成本、会话排行三处的回合金额都写 $，不写 ¥；保温照旧是 $", async () => {
+    const view = await mountPanel(
+      overview({
+        pricing_applied: false,
+        daily: [{ day: "2026-12-08", input_tokens: 20000, output_tokens: 12, cost: 0.02, warm_cost: 0.0201 }],
+        top_sessions: [
+          { session_id: "s1", agent_id: "jishu-self", input_tokens: 20000, output_tokens: 12, total_cost: 0.012, updated_at: 0, warm_cost: 0 },
+        ],
+      }),
+    );
+    const total = tileOf(view, "累计成本").textContent ?? "";
+    expect(total).toContain("$0.02");
+    expect(total).not.toContain("¥");
+    // 近 7 日有两排柱子（Token、成本），按「日期: 符号」认成本那一排的悬停明细
+    const [dayTitle] = titlesWith(view, "2026-12-08: $");
+    expect(dayTitle).toContain("2026-12-08: $0.0200");
+    expect(view.getByText("$0.012")).toBeTruthy();
+    expect(view.queryByText("¥0.012")).toBeNull();
+    expect(view.queryByText("¥0.0200")).toBeNull();
+  });
+
+  it("UP-7 配了套餐价格（金额是元）：三处的回合金额都写 ¥；保温还是引擎报的 $", async () => {
+    const view = await mountPanel(
+      overview({
+        pricing_applied: true,
+        daily: [{ day: "2026-12-08", input_tokens: 20000, output_tokens: 12, cost: 0.09, warm_cost: 0.0201 }],
+        top_sessions: [
+          { session_id: "s1", agent_id: "jishu-self", input_tokens: 20000, output_tokens: 12, total_cost: 0.012, updated_at: 0, warm_cost: 0 },
+        ],
+      }),
+    );
+    const total = tileOf(view, "累计成本").textContent ?? "";
+    expect(total).toContain("¥0.02");
+    expect(total).not.toContain("$");
+    expect(titlesWith(view, "2026-12-08: ¥")[0]).toContain("2026-12-08: ¥0.0900");
+    expect(view.getByText("¥0.012")).toBeTruthy();
+    expect(view.queryByText("$0.012")).toBeNull();
+  });
 });

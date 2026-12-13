@@ -120,6 +120,10 @@ pub struct SessionUsageRow {
     pub turn_input: u64,
     #[serde(skip)]
     pub turn_output: u64,
+    /// 这一行里的回合金额（total_cost、turn_cost）是不是按套餐价格重算过：是 → 元，不是 → 引擎按
+    /// 模型价目记的美元。前端据此写货币符号。账本里读出来的行都是 false；只有给界面看的那一份
+    ///（[`get_for_display`]）在套了套餐价时置 true。保温那一列永远不套，不在这个记号里。
+    pub pricing_applied: bool,
 }
 
 struct UsageStore {
@@ -656,6 +660,7 @@ fn read_on(conn: &Connection, session_id: &str) -> Result<SessionUsageRow, rusql
                 turn_cost: 0.0,
                 turn_input: 0,
                 turn_output: 0,
+                pricing_applied: false,
             })
         },
     )
@@ -733,7 +738,8 @@ pub struct UsageOverview {
     pub totals: UsageTotals,
     pub top_sessions: Vec<UsageSessionSummary>,
     pub daily: Vec<UsageDailySummary>,
-    /// 是否按套餐价格计价（false 且记账成本为 0 时前端隐藏金额）。
+    /// 是否按套餐价格计价（金额是元；false 时金额是引擎按模型价目记的美元——前端据此写货币符号，
+    /// 且记账成本为 0 时隐藏金额）。保温那一列永远不套。
     pub pricing_applied: bool,
 }
 
@@ -976,14 +982,16 @@ pub fn get_for_display(session_id: &str) -> Result<SessionUsageRow, String> {
     Ok(row)
 }
 
-/// 按会话看的金额套套餐价格（纯函数，抽出供单测）：本轮和累计按套餐价重算；
-/// 保温那一列不动（道理见 apply_pricing）。没配套餐价格时一个数都不动。
+/// 按会话看的金额套套餐价格（纯函数，抽出供单测）：本轮和累计按套餐价重算，并记下「套过了」
+///（`pricing_applied`，前端据此写 ¥ 而不是 $）；保温那一列不动（道理见 apply_pricing）。
+/// 没配套餐价格时一个数都不动、记号也不动。
 fn apply_session_pricing(pricing: Option<&UsagePricingConfig>, row: &mut SessionUsageRow) {
     let Some(pricing) = pricing else {
         return;
     };
     row.total_cost = compute_pricing_cost(pricing, row.input_tokens, row.output_tokens);
     row.turn_cost = compute_pricing_cost(pricing, row.turn_input, row.turn_output);
+    row.pricing_applied = true;
 }
 
 /// 第四轮评审 P2：无记录语义——get 对 miss 返回全零行（chat/mcp_server
@@ -1908,5 +1916,49 @@ mod tests {
         apply_session_pricing(None, &mut plain);
         assert!((plain.turn_cost - 99.0).abs() < 1e-9);
         assert!((plain.total_cost - 198.0).abs() < 1e-9);
+    }
+
+    /// 给界面的那一行要说清回合金额是哪种钱：套了套餐价 → 是元，记号（pricing_applied）是 true；
+    /// 没套 → 还是引擎按模型价目记的美元，记号是 false。保温永远按引擎报的数，不走这个记号。
+    #[test]
+    fn display_row_says_whether_turn_amounts_are_package_priced() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_conn(&conn).unwrap();
+        let mut seg = SegmentUsage {
+            input_tokens: 1000,
+            output_tokens: 100,
+            ..seg_cost("stop", 99.0)
+        };
+        seg.context_remaining = None;
+        record_segment_on(&conn, "jishu-self", "s1", &seg).unwrap();
+        record_warm_on(&conn, "jishu-self", "s1", None, &warm(0, 1, 0.0201)).unwrap();
+
+        // 账本里读出来的行：没套过。字段名就是前端读的那个
+        let booked = read_on(&conn, "s1").unwrap();
+        assert!(!booked.pricing_applied);
+        let raw = serde_json::to_value(&booked).unwrap();
+        assert_eq!(raw["pricing_applied"], serde_json::Value::Bool(false));
+        // 本轮的输入 / 输出量不交给前端（照旧）
+        assert!(raw.get("turn_input").is_none());
+
+        // 没配套餐价格：一个数都不动、记号也不动
+        let mut plain = read_on(&conn, "s1").unwrap();
+        apply_session_pricing(None, &mut plain);
+        assert!(!plain.pricing_applied);
+        assert!((plain.total_cost - 99.0).abs() < 1e-9);
+
+        // 套了套餐价：回合金额换成元、记号是 true；保温还是引擎报的数
+        let pricing = UsagePricingConfig {
+            input_per_mtok: 4.0,
+            output_per_mtok: 16.0,
+        };
+        let mut priced = read_on(&conn, "s1").unwrap();
+        apply_session_pricing(Some(&pricing), &mut priced);
+        assert!(priced.pricing_applied);
+        // 1000 入 × 4 + 100 出 × 16（每百万）
+        assert!((priced.total_cost - 0.0056).abs() < 1e-9);
+        assert!((priced.warm_cost - 0.0201).abs() < 1e-9);
+        let raw = serde_json::to_value(&priced).unwrap();
+        assert_eq!(raw["pricing_applied"], serde_json::Value::Bool(true));
     }
 }

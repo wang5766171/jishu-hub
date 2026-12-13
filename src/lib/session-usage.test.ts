@@ -29,6 +29,7 @@ function row(over: Partial<SessionUsage> = {}): SessionUsage {
     warmCost: 0,
     warmCount: 0,
     turnCost: 0,
+    pricingApplied: false,
     ...over,
   };
 }
@@ -94,5 +95,12 @@ describe("session-usage 缓存层（v0.8.0 需求10：SQLite 权威、前端只�
     expect(usage.turnCost).toBeCloseTo(0.012);
     expect(usage.totalCost).toBeCloseTo(0.05);
     expect(sessionUsageFromRow({ total_cost: 0.05 }).turnCost).toBe(0);
+  });
+
+  // 后端说这一行的回合金额有没有套套餐价格——前端据此写货币符号（套了是 ¥，没套是 $）
+  it("SU-4 后端说金额套没套套餐价格：套了是 true；没说（没套、或老版本后端）按 false 算", () => {
+    expect(sessionUsageFromRow({ pricing_applied: true }).pricingApplied).toBe(true);
+    expect(sessionUsageFromRow({ pricing_applied: false }).pricingApplied).toBe(false);
+    expect(sessionUsageFromRow({}).pricingApplied).toBe(false);
   });
 });

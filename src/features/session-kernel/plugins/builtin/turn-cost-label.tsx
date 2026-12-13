@@ -2,7 +2,7 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { Coins } from "lucide-react";
 import { useSessionUsage } from "@/lib/session-usage";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, turnCostSymbol } from "@/lib/money";
 
 /**
  * 回合花销（v0.10.1 需求1 C-3）：输入区尾部的常驻挂件——本轮花了多少钱，保温另起一段。
@@ -36,6 +36,8 @@ export const TurnCostLabel = memo(function TurnCostLabel({
   // 花过的话本轮照实写（哪怕这一轮是 0）
   const showTurn = totalCost > 0;
   if (!(showTurn || hasWarm)) return null;
+  // 本轮、累计是哪种钱看后端有没有套套餐价格：套了是元（¥），没套是引擎按模型价目记的美元（$）
+  const symbol = turnCostSymbol(usage.pricingApplied);
 
   const warmSentence = hasWarm
     ? t("sessions.turnCostWarmSummary", {
@@ -48,8 +50,8 @@ export const TurnCostLabel = memo(function TurnCostLabel({
       : t("sessions.turnCostNoWarm");
   const title = showTurn
     ? t("sessions.turnCostTitle", {
-        turn: formatMoney("¥", turnCost),
-        total: formatMoney("¥", totalCost),
+        turn: formatMoney(symbol, turnCost),
+        total: formatMoney(symbol, totalCost),
       }) + warmSentence
     : t("sessions.turnCostNoTurnCost") + warmSentence;
 
@@ -67,7 +69,7 @@ export const TurnCostLabel = memo(function TurnCostLabel({
       />
       {showTurn && (
         <span data-turn-cost-part="" className="@max-[559px]:hidden">
-          {t("sessions.turnCostThisTurn", { cost: formatMoney("¥", turnCost) })}
+          {t("sessions.turnCostThisTurn", { cost: formatMoney(symbol, turnCost) })}
         </span>
       )}
       {hasWarm && (

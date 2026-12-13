@@ -41,6 +41,11 @@ export interface SessionUsage {
    * 回合花销挂件显示的就是它；没记过就是 0。
    */
   turnCost: number;
+  /**
+   * 这一行的回合金额（totalCost、turnCost）是不是按套餐价格算的：是 → 元（¥），不是 → 引擎按模型价目
+   * 记的美元（$）。挂件写金额前面的符号看它。保温不走这个记号（永远是引擎报的数）。
+   */
+  pricingApplied: boolean;
 }
 
 /** Hub 那边一行用量（`get_session_usage` 命令的返回；字段名是后端的蛇形命名）。 */
@@ -64,6 +69,7 @@ export interface SessionUsageRowFromHub {
   warm_cost?: number;
   warm_count?: number;
   turn_cost?: number;
+  pricing_applied?: boolean;
 }
 
 /** Hub 整行 → 缓存行。缺的字段按 0 / null 算（没记过的会话、老版本后端）。 */
@@ -88,6 +94,7 @@ export function sessionUsageFromRow(row: SessionUsageRowFromHub): SessionUsage {
     warmCost: row.warm_cost ?? 0,
     warmCount: row.warm_count ?? 0,
     turnCost: row.turn_cost ?? 0,
+    pricingApplied: row.pricing_applied ?? false,
   };
 }
 

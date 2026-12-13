@@ -31,6 +31,8 @@ const usage = (over: Partial<SessionUsage>): SessionUsage => ({
   updatedAt: 1,
   warmCost: 0,
   warmCount: 0,
+  // 这些用例里的金额是套了套餐价格的（元，写 ¥）；没套的那种（美元，写 $）见 TC-9
+  pricingApplied: true,
   ...over,
 });
 /** 挂件的外壳；按标记和按长相（图标 + 「本轮」字样）都能找到。 */
@@ -120,5 +122,19 @@ describe("回合花销挂件", () => {
     setSessionUsage("s1", usage({ turnCost: 0, totalCost: 0, warmCost: 0, warmCount: 3 }));
     render(<TurnCostLabel sessionId="s1" />);
     expect(shell()).toBeNull();
+  });
+
+  // 回合金额是哪种钱看后端有没有套套餐价格：没套时账里的成本是引擎按模型价目记的美元。
+  it("TC-9 没配套餐价格：本轮、累计是引擎记的美元，写 $（保温本来就是 $）", () => {
+    setSessionUsage(
+      "s1",
+      usage({ totalCost: 0.05, turnCost: 0.012, segments: 3, warmCost: 0.0201, warmCount: 2, pricingApplied: false }),
+    );
+    render(<TurnCostLabel sessionId="s1" />);
+    expect(parts()).toEqual(["本轮 $0.012", "保温 $0.0201"]);
+    const title = shell()!.getAttribute("title") ?? "";
+    expect(title).toContain("本轮花费 $0.012");
+    expect(title).toContain("本场对话累计 $0.050");
+    expect(title).not.toContain("¥");
   });
 });

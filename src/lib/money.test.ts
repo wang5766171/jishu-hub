@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { formatMoney } from "./money";
+import { formatMoney, turnCostSymbol } from "./money";
 
 describe("金额写法", () => {
   it("MN-1 美元、去掉末尾的 0、至少留三位（照引擎的「Cache warmed: $0.0201」）", () => {
@@ -14,9 +14,16 @@ describe("金额写法", () => {
     expect(formatMoney("$", 1.5)).toBe("$1.500");
   });
 
-  it("MN-2 符号由调用方给：回合 / 累计是 ¥，保温是 $", () => {
+  it("MN-2 符号由调用方给：两位小数、0 都照写", () => {
     expect(formatMoney("¥", 0.012)).toBe("¥0.012");
     expect(formatMoney("¥", 0)).toBe("¥0.000");
+  });
+
+  // 回合金额是哪种钱看后端有没有套套餐价格：套了是元（¥），没套是引擎按模型价目记的美元（$）。
+  it("MN-4 回合金额的符号跟着实际币种走：套了套餐价格是 ¥，没套是 $（老后端没这个字段也当没套）", () => {
+    expect(turnCostSymbol(true)).toBe("¥");
+    expect(turnCostSymbol(false)).toBe("$");
+    expect(turnCostSymbol(undefined)).toBe("$");
   });
 
   it("MN-3 界面用例用的那份（scripts/lib/money.mjs）规则和这里一字不差", () => {

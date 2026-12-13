@@ -18,7 +18,7 @@
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
-import { formatMoney } from "../../lib/money.mjs";
+import { formatMoney, turnCostSymbol } from "../../lib/money.mjs";
 import os from "node:os";
 import path from "node:path";
 import { artifactCenter, closeArtifactCenter, closeNativeFolderPicker, closeProjectTab, createDisposableProject, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pickFolderInNativeDialog, pinnedTabs, projectCard, projectKnown, projectSearchBox, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
@@ -2376,7 +2376,8 @@ export const v0101UiCases = [
       await settleWorkspace(ctx);
       return "用量看板收起为胶囊（面板用完的常态）、回会话工作区";
     },
-    // 判别线：后端总览里没有保温各列（记账没接上）/ 账里有保温而看板没有那一格 / 账里没有而看板有 / 金额或次数对不上 —— 会红。
+    // 判别线：后端总览里没有保温各列（记账没接上）/ 账里有保温而看板没有那一格 / 账里没有而看板有 / 金额或次数对不上 /
+    // 回合金额的符号和实际币种对不上（没套套餐价格、是引擎记的美元，却写 ¥）—— 会红。
     // 渠道不支持保温的机器上账里是 0 笔：这里量到的是「没有就不显示」那一半；「有就单列」那一半由用量看板的单测（UP-1）守，
     // 记账那一段由「真引擎事件流过一遍记账」的 Rust 测试守（夹具是 engine-probe.mjs 录的）。
     run: async (ctx) => {
@@ -2410,11 +2411,14 @@ export const v0101UiCases = [
       } else if (warmLabels) {
         throw new Error("账里一笔保温都没有，看板上却有「保温花费」那一格");
       }
-      // 累计成本那一格还是回合的数
+      // 累计成本那一格还是回合的数，符号按实际币种：套了套餐价格是元（¥），没套是引擎记的美元（$）
       if ((await page.getByText("累计成本", { exact: true }).count()) === 1) {
         const costText = (await tileText("累计成本")).trim();
-        if (!costText.includes(`¥${totals.total_cost.toFixed(2)}`)) {
-          throw new Error(`「累计成本」那一格写的是「${costText}」，账里回合成本是 ${totals.total_cost.toFixed(2)}`);
+        const wantCost = `${turnCostSymbol(overview.pricing_applied)}${totals.total_cost.toFixed(2)}`;
+        if (!costText.includes(wantCost)) {
+          throw new Error(
+            `「累计成本」那一格写的是「${costText}」，账里回合成本是 ${wantCost}（${overview.pricing_applied ? "套了套餐价格" : "没套套餐价格，是引擎记的美元"}）`,
+          );
         }
       }
       await ctx.shot("UL25-用量看板");
@@ -2439,8 +2443,8 @@ export const v0101UiCases = [
       await settleWorkspace(ctx);
       return "视口恢复、整页重载收掉面板、回会话工作区";
     },
-    // 判别线：插件清单里没有它（后端没登记）/ 被启用着却画不出来 / 金额或保温那一段和账对不上 / 跑到水位环右边或另一行 /
-    // 没有价格信息却画了一个 0 / 800 + 右栏时文字没收起 —— 会红。
+    // 判别线：插件清单里没有它（后端没登记）/ 被启用着却画不出来 / 金额或保温那一段和账对不上（符号也算：没套套餐价格却写 ¥）/
+    // 跑到水位环右边或另一行 / 没有价格信息却画了一个 0 / 800 + 右栏时文字没收起 —— 会红。
     // 引擎没报价格的模型（比如免费的 flash）记下来是 0：那是「不知道价格」，挂件不画——
     // 想看挂件长什么样，要配套餐价格（~/.jishu-hub/usage-pricing.json）或换有价格的模型。
     run: async (ctx) => {
@@ -2475,7 +2479,8 @@ export const v0101UiCases = [
       const title = sample.display_name || sample.id.slice(0, 8);
       const hasPrice = usage.total_cost > 0 || usage.warm_count > 0;
       const wantParts = [];
-      if (usage.total_cost > 0) wantParts.push(`本轮 ${formatMoney("¥", usage.turn_cost)}`);
+      // 本轮金额的符号按实际币种：套了套餐价格是元（¥），没套是引擎记的美元（$）
+      if (usage.total_cost > 0) wantParts.push(`本轮 ${formatMoney(turnCostSymbol(usage.pricing_applied), usage.turn_cost)}`);
       if (usage.warm_count > 0) wantParts.push(`保温 ${formatMoney("$", usage.warm_cost)}`);
       /** 挂件此刻的样子。按长相找（悬浮提示的开头），不认新标记——标记不在而提示在，照样量得到。 */
       const measure = () =>

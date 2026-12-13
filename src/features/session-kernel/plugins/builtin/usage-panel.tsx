@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, turnCostSymbol } from "@/lib/money";
 // token 数的写法全应用一份（lib/format-tokens）；问号提示在能力基座里——内建插件不引用页面目录
 //（评审 P1）
 import { formatTokens } from "@/lib/format-tokens";
@@ -21,6 +21,9 @@ import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
  * 总览里单独一格（记过保温才出现），按日成本与会话排行的悬停明细里也单列。
  * 保温那一列是引擎按模型价目报上来的数（美元，写法和引擎自己的提示一致），不套套餐价格：
  * 套餐价只有输入 / 输出两档，而保温请求的量几乎全在缓存读取上，套上去会算成 0。
+ *
+ * 回合金额（累计成本、近 7 日成本、会话排行）是哪种钱看后端有没有套套餐价格：套了是元（¥），没套是引擎按
+ * 模型价目记的美元（$）。符号跟着实际币种走——一律写 ¥ 等于把美元的数写成人民币。
  */
 
 interface UsageTotals {
@@ -60,7 +63,7 @@ interface UsageOverview {
   totals: UsageTotals;
   top_sessions: UsageSessionRow[];
   daily: UsageDailyRow[];
-  /** false 且记账成本为 0 时隐藏金额（不显示无意义的 0）。 */
+  /** 回合金额是不是按套餐价格算的（是 → 元 ¥，不是 → 引擎记的美元 $）；false 且记账成本为 0 时隐藏金额。 */
   pricing_applied?: boolean;
 }
 
@@ -93,6 +96,8 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
   const maxDailyCost = Math.max(...(data?.daily.map((d) => d.cost) ?? [0]), 0.0001);
   // 金额显隐：配置了套餐价格、或记账成本非 0 才显示
   const showCost = Boolean(data?.pricing_applied) || (data?.totals.total_cost ?? 0) > 0;
+  // 回合金额是哪种钱：套了套餐价格是元（¥），没套是引擎按模型价目记的美元（$）
+  const costSymbol = turnCostSymbol(data?.pricing_applied);
   // 保温那一格：记过保温才出现（不显示无意义的 0）。金额只在真的有数时写——引擎没报价的保温
   // 记下来就是 0，那是「不知道价格」不是「免费」，只写次数、不冒充 $0.000（v0.10.1 评审 P2-17）
   const showWarm = (data?.totals.warm_count ?? 0) > 0;
@@ -120,7 +125,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
           <div className="grid grid-cols-2 gap-1.5">
             <Stat label={t("sessionPlugins.usage.totalTokens", "累计 Token")} value={formatTokens(data.totals.input_tokens + data.totals.output_tokens)} />
             {showCost ? (
-              <Stat label={t("sessionPlugins.usage.totalCost", "累计成本")} value={`¥${data.totals.total_cost.toFixed(2)}`} />
+              <Stat label={t("sessionPlugins.usage.totalCost", "累计成本")} value={`${costSymbol}${data.totals.total_cost.toFixed(2)}`} />
             ) : null}
             <Stat label={t("sessionPlugins.usage.sessions", "会话数")} value={String(data.totals.sessions)} />
             <Stat label={t("sessionPlugins.usage.toolCalls", "工具调用")} value={formatTokens(data.totals.tool_calls)} />
@@ -166,7 +171,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                       <div
                         key={d.day}
                         className="flex flex-1 flex-col items-center gap-0.5"
-                        title={`${d.day}: ¥${d.cost.toFixed(4)}${warmOf(d.warm_cost)}`}
+                        title={`${d.day}: ${costSymbol}${d.cost.toFixed(4)}${warmOf(d.warm_cost)}`}
                       >
                         <div
                           className="w-full rounded-sm bg-(--state-warn)"
@@ -208,7 +213,7 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
                       </span>
                       <span className="shrink-0 text-muted-foreground">{formatTokens(row.input_tokens + row.output_tokens)}</span>
                       {showCost && (
-                        <span className="w-12 shrink-0 text-right tabular-nums text-foreground/70">¥{row.total_cost.toFixed(3)}</span>
+                        <span className="w-12 shrink-0 text-right tabular-nums text-foreground/70">{costSymbol}{row.total_cost.toFixed(3)}</span>
                       )}
                     </div>
                   );
