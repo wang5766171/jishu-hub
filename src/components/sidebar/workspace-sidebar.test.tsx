@@ -152,7 +152,7 @@ describe("会话侧栏与任务侧栏是同一副骨架", () => {
     expect(norm(expandButton(tasks.root()).className)).toBe(norm(expandButton(sessions).className));
     expect(railButtons(tasks.root()).map((b) => norm(b.className))).toEqual(railButtons(sessions).map((b) => norm(b.className)));
     // 两边各是哪四个（顺序）：主动作、去另一个工作区、搜索、设置
-    expect(railButtons(sessions).map((b) => b.getAttribute("title"))).toEqual(["新对话", "任务指挥台", "搜索会话", "管理"]);
+    expect(railButtons(sessions).map((b) => b.getAttribute("title"))).toEqual(["新对话", "任务指挥台", "搜索会话", "设置"]);
     expect(railButtons(tasks.root()).map((b) => b.getAttribute("title"))).toEqual(["新建任务", "会话工作区", "搜索会话", "指挥台设置"]);
   });
 });

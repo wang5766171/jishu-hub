@@ -32,6 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { escapeRegExp, expect, open } from "./lib-pw.mjs";
 import { manageMenu, openManage, settleWorkspace, waitSessionTitles } from "./blocks/common-v0100.mjs";
+import { appearanceEntry } from "./steps/switch-theme.mjs";
 import { ccPage, openCommand, openCreateForm, showBoard } from "./blocks/command-center.mjs";
 
 const PAGES = ["session", "chat", "board", "plugins", "memory", "appearance", "form-error"];
@@ -85,8 +86,8 @@ const ctx = { app, page };
 
 /** 进外观页，等主题卡画出来。 */
 async function openAppearance() {
-  await settleWorkspace(ctx);
-  await page.locator('button[title="外观设置"]').first().click();
+  await openManage(ctx);
+  await appearanceEntry(app).click();
   await page.getByRole("heading", { level: 3 }).first().waitFor({ state: "visible", timeout: 20000 });
   await sleep(800);
 }

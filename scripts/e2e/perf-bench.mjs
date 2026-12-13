@@ -50,7 +50,7 @@ const toWorkspace = async () => {
 };
 const enterManage = async () => {
   await toWorkspace();
-  await page.locator('button[title="外观设置"]').first().click();
+  await page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
   await page.locator("nav.space-y-5").first().waitFor({ state: "visible", timeout: 20000 });
   await sleep(900);
 };

@@ -241,7 +241,7 @@ describe("图标栏", () => {
   it("停稳在收起态时五个钮都在、都有名字；内容对辅助技术藏起、不可聚焦", () => {
     const { root } = renderSessionSidebar({ sidebarCollapsed: true });
     const buttons = [...railOf(root()).querySelectorAll("button")];
-    expect(buttons.map((b) => b.getAttribute("title"))).toEqual(["展开侧栏", "新对话", "任务指挥台", "搜索会话", "管理"]);
+    expect(buttons.map((b) => b.getAttribute("title"))).toEqual(["展开侧栏", "新对话", "任务指挥台", "搜索会话", "设置"]);
     for (const el of content(root())) {
       expect(el.hasAttribute("inert")).toBe(true);
       expect(el.getAttribute("aria-hidden")).toBe("true");

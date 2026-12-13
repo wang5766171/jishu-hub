@@ -314,10 +314,11 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     page
       .waitForFunction((s) => !(document.body.textContent || "").includes(s), sig, { timeout: timeoutMs, polling })
       .then(() => true, () => false);
-  /** 界面是否中文（定位器按中文界面编写）。用标题栏的「管理」「外观」判断——工作区与管理页都有。 */
+  /** 界面是否中文（定位器按中文界面编写）。用标题栏左区那枚「设置 / Settings」钮判断——工作区与设置页都有。
+   *  只读它的文字、不管它可见不可见：侧栏收起时那一块是 inert 的，界面语言并不会跟着变。 */
   const isChineseUI = async () => {
-    const head = (await bodyText()).slice(0, 300);
-    return head.includes("管理") && head.includes("外观");
+    const name = await page.locator("[data-titlebar-left-full] button").first().textContent({ timeout: 5000 }).catch(() => "");
+    return (name || "").trim() === "设置";
   };
 
   /** 导航后语义落点校验（防「点对元素但进错页面」——actionability 管不到这层）。 */
@@ -652,14 +653,14 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     return true;
   };
   /**
-   * 导航到插件市场指定页签（状态感知）：先清残留弹层；在工作区才点「管理」
+   * 导航到插件市场指定页签（状态感知）：先清残留弹层；在工作区才点「设置」
    *（已在管理页则不再点——多余的一次切换会让后续落点校验落空）。
    */
   const openMarket = async (tab = "扩展生态") => {
     const cleared = await cancelResidualDialog();
     if (!(await page.getByRole("button", { name: "返回工作区", exact: true }).isVisible().catch(() => false))) {
       await backToWorkspace();
-      await click("管理");
+      await page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
       await expect(page.getByRole("button", { name: "返回工作区", exact: true })).toBeVisible();
     }
     await navClick(page.getByRole("button", { name: "插件中心", exact: true }), { sig: "插件市场" });

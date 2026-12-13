@@ -11,10 +11,15 @@
  *   // ……这里做场景自己的事（比如发一句话看对话页面）
  *   await selectTheme(ctx, before);   // 收尾选回原来的
  */
-import { settleWorkspace } from "../blocks/common-v0100.mjs";
+import { openManage } from "../blocks/common-v0100.mjs";
 
-/** 标题栏的「外观」钮（读屏名字随语言变；title 不变）。 */
-export const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
+/** 标题栏的「设置」钮（中英文都认；只认标题栏左区那一枚）。应用加载完它就在——拿它当「界面能点了」的信号。 */
+export const settingsEntry = (app) =>
+  app.page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ });
+
+/** 设置页左栏的「外观」那一项（中英文都认）；要先在设置页里（openManage）才点得到。
+ *  外观并进了设置页，标题栏原来那枚「外观」钮没有了——进外观页 = 点「设置」再点左栏「外观」。 */
+export const appearanceEntry = (app) => app.page.locator("nav.space-y-5").getByRole("button", { name: /^(外观|Appearance)$/ });
 
 /** 内置的三档配色：id → 外观页上卡的名字。 */
 export const BUILTIN_NAMES = { light: "浅色", colorful: "彩色", dark: "暗色" };
@@ -23,7 +28,7 @@ export const isBuiltin = (theme) => theme in BUILTIN_NAMES;
 
 /** 进外观页，等密度那一组画出来（它读完设置才画）。 */
 export async function openAppearance(ctx) {
-  await settleWorkspace(ctx);
+  await openManage(ctx);
   await appearanceEntry(ctx.app).click();
   await ctx.app.page.locator("[data-density-setting] [data-density-option]").first().waitFor({ state: "visible", timeout: 20000 });
 }

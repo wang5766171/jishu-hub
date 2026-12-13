@@ -1161,11 +1161,6 @@ select option {
   opacity: 0;
   pointer-events: none;
 }
-/* 收起态只剩一枚「外观」小钮（管理在图标栏里），停稳在收起态才出现 */
-:root:not([data-left-col-stage="collapsed"]) [data-titlebar-left-compact] {
-  display: none;
-}
-
 /* 折叠的两阶段动画：先内容淡出 → 宽度滑动 → 图标栏淡入；展开反过来。
    展开态的内容（头部块、列表）和收起态的图标栏各处在哪个阶段，由骨架写成 data 属性，这里只认属性。 */
 .chat-sidebar [data-sidebar-fold],

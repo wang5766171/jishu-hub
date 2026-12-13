@@ -196,7 +196,7 @@ async function narrowLens(ctx, got, bad, label, shotName) {
 /** 进管理页（中英都认）：驱动库的 openManage 落点认的是中文的「返回工作区」，英文态下这里自己走。 */
 async function openManageAny(ctx) {
   await settleWorkspace(ctx);
-  await ctx.page.getByRole("button", { name: /^(管理|Manage)$/ }).click();
+  await ctx.page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
   await backToWorkspaceButton(ctx.page).first().waitFor({ state: "visible", timeout: 15000 });
   await ctx.app.sleep(500);
 }

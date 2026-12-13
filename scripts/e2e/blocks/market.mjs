@@ -198,7 +198,7 @@ export const marketCases = [
         return row;
       };
       await page.evaluate(() => document.activeElement?.blur());
-      await leg("进入管理", (n) => n === "管理", 500);
+      await leg("进入设置", (n) => n === "设置", 500);
       if (!(await app.assertLanding(["返回工作区"], 12000)).ok) throw new Error("回车后未进入管理页");
       await leg("进入插件中心", (n) => n === "插件中心");
       if (!(await app.assertLanding(["插件市场"], 12000)).ok) throw new Error("回车后未进入插件中心");

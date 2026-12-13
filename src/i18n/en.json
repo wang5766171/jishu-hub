@@ -45,9 +45,7 @@
     "daysAgo": "{{count}} days ago"
   },
   "nav": {
-    "config": "Manage",
-    "appearance": "Appearance",
-    "appearanceSettings": "Appearance settings",
+    "config": "Settings",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
     "railSearch": "Search sessions",
@@ -201,6 +199,7 @@
     "imageLabel": "Image {{index}}",
     "enterChat": "Enter Chat",
     "defaultFileMessage": "Please review these files",
+    "defaultWorkspaceName": "Default workspace",
     "allAgents": "All agents",
     "agents": "Agents",
     "viewAllAgents": "View all agents",

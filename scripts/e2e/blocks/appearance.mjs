@@ -9,8 +9,8 @@
  * - TH-6 真的改一次两个字号档位，收尾写回运行前的值。
  */
 import { readFileSync } from "node:fs";
-import { settleWorkspace } from "./common-v0100.mjs";
-import { activeOnRoot, appearanceEntry, cardNamed, cardOfTheme, openAppearance, selectTheme, waitThemeActive } from "../steps/switch-theme.mjs";
+import { openManage, settleWorkspace } from "./common-v0100.mjs";
+import { activeOnRoot, cardNamed, cardOfTheme, openAppearance, selectTheme, settingsEntry, waitThemeActive } from "../steps/switch-theme.mjs";
 
 const DEMO_THEME = "session.theme-midnight";
 
@@ -145,7 +145,7 @@ export const appearanceCases = [
       }
       // 重启保持：整页重载以后还是宽松
       await page.reload();
-      await appearanceEntry(ctx.app).waitFor({ state: "visible", timeout: 30000 });
+      await settingsEntry(ctx.app).waitFor({ state: "visible", timeout: 30000 });
       await settleWorkspace(ctx);
       const afterReload = await measureRows(page);
       if (afterReload.density !== "1.125" || Math.abs(afterReload.rowH - 36) > 0.6) throw new Error(`重载以后密度没保持：${JSON.stringify(afterReload)}`);
@@ -340,7 +340,7 @@ export const appearanceCases = [
       if (before === undefined) ctx.skip("后端没有 load_font_sizes 命令");
       ctx.state.fontRestore = before;
       await settleWorkspace(ctx);
-      await appearanceEntry(ctx.app).click();
+      await openManage(ctx);
       // 「排版」页签在「外观与排版」组里；按它的菜单名找（读屏名字随语言变，这里只认中文界面）
       const tab = page.locator('button[title="排版"], button:has-text("排版")').first();
       await tab.waitFor({ state: "visible", timeout: 15000 });
@@ -369,7 +369,7 @@ export const appearanceCases = [
       await ctx.shot("TH-6-排版页");
       // 重启保持：整页重载以后还在
       await page.reload();
-      await appearanceEntry(ctx.app).waitFor({ state: "visible", timeout: 30000 });
+      await settingsEntry(ctx.app).waitFor({ state: "visible", timeout: 30000 });
       const afterReload = await read();
       if (afterReload.rootFont !== "16px" || afterReload.prose !== "18px") throw new Error(`重载以后字号没保持：${JSON.stringify(afterReload)}`);
       await settleWorkspace(ctx);

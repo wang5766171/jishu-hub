@@ -16,7 +16,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
 import { useTheme, isBuiltinTheme, type BuiltinTheme } from "@/hooks/use-theme";
-import { openManagePage } from "@/lib/app-nav";
 import { useTitlebarLeftStage } from "@/components/titlebar/left-column";
 import type { Page } from "@/types";
 
@@ -133,12 +132,6 @@ export function TitleBar({
     appWindow?.close().catch((e) => devLog("ipc", "close failed:", e));
   };
 
-  const cycleTheme = () => {
-    // Fix1: 点击直接跳转外观页（替代原循环切换）。
-    onNavigate("manage");
-    setTimeout(() => openManagePage("appearance"), 500);
-  };
-
   const scheduleAboutClose = () => {
     aboutTimerRef.current = setTimeout(() => {
       if (!aboutHovered) setAboutOpen(false);
@@ -207,14 +200,16 @@ export function TitleBar({
           </div>
         </div>
       )}
-      {/* v0.9.6 需求4 补充①：按钮精简为 管理/外观（字体并入外观页——v0.9.5 主题自定义器已含字号滑杆）；
+      {/* v0.9.6 需求4 补充①：字体并入外观页（v0.9.5 主题自定义器已含字号滑杆）；
           首个项目标签要与侧栏分界线对齐——标签区紧跟左区，左区多宽标签区就从哪开始。 */}
       {/* v0.10.0 用户实测反馈轮：这里不设任务指挥台的入口——任务入口只在左栏（带字、带角标）。 */}
       {/* 补充⑧修复：左区容器回归 drag（logo 与按钮后空白可拖动窗口），按钮
           由内层 no-drag 包裹（drag 区上的点击元素必须显式 no-drag）。 */}
       {/* v0.10.1 需求1 B2-2（窗框融合）：左区和页面左栏是同一块面板——宽度读左栏报上来的值
           （--titlebar-left-w，见 left-column.ts；没有左栏的页面按内容宽），底色、右缘线和折叠的步调在样式表里
-          （认根元素上的 data-left-col-*）。收起后这里只剩「外观」一枚小钮：管理在图标栏里，外观原来只有这一个入口。 */}
+          （认根元素上的 data-left-col-*）。 */}
+      {/* v0.10.1 需求1（2026-12-13 用户裁决）：外观并进了设置页，左上角只留「设置」一枚——原来并排的「外观」
+          只是跳到设置里的外观页，去掉；侧栏收起后那一枚「外观」小钮一起去掉（设置在图标栏里）。 */}
       <div
         data-titlebar-left=""
         className="relative flex h-full shrink-0 items-center overflow-hidden border-r border-l1"
@@ -228,12 +223,10 @@ export function TitleBar({
           className="flex min-w-0 items-center gap-1 pl-3"
         >
         <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-6 w-6 shrink-0 rounded-md shadow-sm" />
-        {/* 左区和左栏同宽之后，英文的「Appearance」比中文长、放不下（v0.10.0 时左区 240px 刚好放得下）：
-            「管理」不缩，「外观」的字在自己那一格里省略——图标和悬浮提示还在，不在容器边上硬裁 */}
         <div className="flex min-w-0 items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
         <button
           // v0.10.0 需求2：各入口只去自己的页面（原先在会话页 / 管理页之间来回切换——
-          // 指挥台页上点「管理」必须能到管理页）。
+          // 指挥台页上点「设置」必须能到设置页）。
           onClick={disabled ? undefined : () => onNavigate("manage")}
           className={cn(
             "h-7 px-3 rounded-md flex shrink-0 items-center gap-1.5 text-xs transition-fast",
@@ -246,30 +239,7 @@ export function TitleBar({
           <Settings className="h-3.5 w-3.5 text-[var(--icon-config)]" />
           <span>{t("nav.config")}</span>
         </button>
-        <button
-          onClick={cycleTheme}
-          className="h-7 px-3 rounded-md flex min-w-0 items-center gap-1.5 text-xs transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
-          title={t("nav.appearanceSettings", "外观设置")}
-        >
-          <Palette className="h-3.5 w-3.5 shrink-0 text-[var(--icon-theme)]" />
-          {/* 评审 P1-11 修复：直出中文改 t()（英文界面曾仍显中文）。 */}
-          <span className="truncate">{t("nav.appearance", "外观")}</span>
-        </button>
         </div>
-        </div>
-        {/* 收起态的内容：样式表只在停稳的收起态显示它（过渡中和展开态都不显示）。
-            只有按钮自己不让拖——这一层铺满左区，它要是声明了不让拖，小钮两边各十几像素的空白就拖不动窗口了 */}
-        <div data-titlebar-left-compact="" className="absolute inset-0 flex items-center justify-center">
-          <button
-            type="button"
-            onClick={cycleTheme}
-            className="flex h-(--control-h-sm) w-(--control-h-sm) items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
-            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-            title={t("nav.appearanceSettings", "外观设置")}
-            aria-label={t("nav.appearanceSettings", "外观设置")}
-          >
-            <Palette className="h-3.5 w-3.5 text-[var(--icon-theme)]" />
-          </button>
         </div>
       </div>
       {/* 补充⑧修复：中间容器显式 drag——tab 区（no-drag）按内容收缩后，

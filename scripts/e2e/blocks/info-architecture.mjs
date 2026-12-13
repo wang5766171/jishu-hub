@@ -2,9 +2,9 @@
  * 积木：信息架构与键盘（不需要模型与网络；开发实例或直启的正式构建上都能跑）。
  *
  *   IA-1  设置页分组：五组（口径见下面的表）；16 个页签逐个点进去落对；英文态读一次组名
- *   IA-2  深链：管理页导航事件（能力中心「管理插件…」、标题栏「外观」、会话头「管理全部」走的都是它）
+ *   IA-2  深链：管理页导航事件（能力中心「管理插件…」、会话头「管理全部」走的都是它）
  *         带着 16 个页签的 id 各发一次——页面没挂上时发的（挂载时补办）和已经开着时发的都要落对；
- *         标题栏的「外观」钮；认不出的 id 不切页
+ *         能力中心弹层的「管理插件…」（设置页没挂上时点的）；认不出的 id 不切页
  *   IA-3  会话列表：置顶在前（右键 →「置顶」、图钉、「取消置顶」、整页重载还在）；其余按 今天 / 昨天 / 本周 / 更早
  *         分区、标题能收起且重载后还记得；搜索时不分区
  *   IA-4  项目卡片：主信息是会话数和最后活跃；操作都在卡片菜单（三项，Esc 收）；
@@ -22,6 +22,7 @@ import {
   openManage,
   restoreChinese,
   settleWorkspace,
+  sidebarRows,
   switchToEnglish,
   waitSessionTitles,
 } from "./common-v0100.mjs";
@@ -253,10 +254,10 @@ export const infoArchitectureCases = [
   },
   {
     id: "IA-2",
-    name: "深链：管理页导航事件带着 16 个页签 id 各发一次都落对；标题栏「外观」；认不出的 id 不切页",
+    name: "深链：管理页导航事件带着 16 个页签 id 各发一次都落对；能力中心弹层的「管理插件」；认不出的 id 不切页",
     feature: "深链（lib/app-nav.ts 的导航事件、manage-page 的落页）",
-    steps: "回会话工作区（管理页没挂上）→ 带着每个页签 id 发导航事件 → 看落到哪 → 返回工作区；16 个发完 → 进管理页（已经开着）再发一遍 → 标题栏点「外观」 → 发一个认不出的 id",
-    expect: "两种情况 16 个页签都落对（没挂上时发的在挂载时补办、开着时发的当场切）；标题栏的「外观」落到外观页；认不出的 id 不切页、内容区不是空白",
+    steps: "回会话工作区（管理页没挂上）→ 带着每个页签 id 发导航事件 → 看落到哪 → 返回工作区；16 个发完 → 进管理页（已经开着）再发一遍 → 回工作区，从能力中心弹层点「管理插件…」 → 发一个认不出的 id",
+    expect: "两种情况 16 个页签都落对（没挂上时发的在挂载时补办、开着时发的当场切）；能力中心弹层的「管理插件…」落到插件中心；认不出的 id 不切页、内容区不是空白",
     needs: "none",
     restore: async (ctx) => {
       await backToWorkspaceButton(ctx.page).first().click({ timeout: 5000 }).catch(() => {});
@@ -278,11 +279,19 @@ export const infoArchitectureCases = [
         await assertLanded(page, id);
         result[id] = "开着的时候发来 → 落对";
       }
-      // 回工作区，让管理页卸掉；再从真实入口进来（挂上之前导航）：标题栏那枚「外观」钮
+      // 回工作区，让设置页卸掉；再从真实入口进来（挂上之前导航）：输入框旁「能力中心」弹层里的「管理插件…」
+      //（标题栏那枚「外观」钮 v0.10.1 去掉了——外观并进了设置页）
       await backToWorkspaceButton(page).first().click({ timeout: 5000 }).catch(() => {});
       await settleWorkspace(ctx);
-      await page.locator('button[title="外观设置"]:visible').first().click();
-      await assertLanded(page, "appearance");
+      // 能力中心那颗钮在会话头上，新对话页没有：不在就先像人一样点开侧栏第一个会话
+      const hub = page.locator("button[aria-label='能力中心']").first();
+      if (!(await hub.isVisible().catch(() => false))) {
+        await sidebarRows(ctx.app).first().click();
+        await hub.waitFor({ state: "visible", timeout: 15000 });
+      }
+      await hub.click();
+      await page.getByRole("button", { name: /^(管理插件|Manage plugins)/ }).first().click();
+      await assertLanded(page, "plugins");
       // ── 认不出的 id：不切页 ──
       await tabButton(page, "projects").click();
       await assertLanded(page, "projects");
@@ -290,7 +299,7 @@ export const infoArchitectureCases = [
       await page.waitForTimeout(500);
       await assertLanded(page, "projects");
       await ctx.shot("IA2-深链-认不出的页签还停在项目管理");
-      return { 页签: result, 标题栏外观: "管理页没挂上时点的，落到外观页", 认不出的页签: "还停在项目管理" };
+      return { 页签: result, 能力中心管理插件: "设置页没挂上时点的，落到插件中心", 认不出的页签: "还停在项目管理" };
     },
   },
   {

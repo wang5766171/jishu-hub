@@ -45,9 +45,7 @@
     "daysAgo": "{{count}} 天前"
   },
   "nav": {
-    "config": "管理",
-    "appearance": "外观",
-    "appearanceSettings": "外观设置",
+    "config": "设置",
     "collapseSidebar": "收起侧栏",
     "expandSidebar": "展开侧栏",
     "railSearch": "搜索会话",
@@ -200,6 +198,7 @@
     "imageLabel": "图片{{index}}",
     "enterChat": "进入会话",
     "defaultFileMessage": "请查看这些文件",
+    "defaultWorkspaceName": "默认空间",
     "allAgents": "全部智能体",
     "agents": "归属智能体",
     "viewAllAgents": "查看全部智能体",

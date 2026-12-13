@@ -1341,7 +1341,7 @@ export const commandCenterCases = [
       await settleWorkspace(ctx);
       const before = await ctx.app.currentProjectName();
       if ((await page.locator('[data-command-center-entry="titlebar"]').count()) !== 0) throw new Error("标题栏又出现了单独的任务入口");
-      await expect(page.getByRole("button", { name: /^(管理|Manage)$/ })).toBeVisible();
+      await expect(page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ })).toBeVisible();
       await entryButton(ctx).click();
       await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
       await expect(ccSessionsEntry(ctx)).toHaveText(/会话工作区|Session workspace/);

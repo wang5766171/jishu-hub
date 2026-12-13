@@ -71,21 +71,16 @@ describe("标题栏窗框融合", () => {
     expect([...bar().querySelectorAll("*")].filter((el) => appRegion(el) === "drag").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("TB-4 折叠时左区换内容：展开态是标志 + 管理 / 外观；收起态只剩一枚「外观」小钮（管理在图标栏里）；样式表认折叠阶段", () => {
+  it("TB-4 展开态是标志 + 设置；外观并进设置页以后左上角不再有「外观」入口，收起后这一块是空的（设置在图标栏里）；样式表认折叠阶段", () => {
     renderBar();
     const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
     expect(full.querySelector("img")).toBeTruthy();
-    expect(within(full).getByRole("button", { name: "管理" })).toBeTruthy();
-    expect(within(full).getByRole("button", { name: "外观" })).toBeTruthy();
-    const compact = document.querySelector("[data-titlebar-left-compact]") as HTMLElement;
-    const compactButtons = [...compact.querySelectorAll("button")];
-    expect(compactButtons).toHaveLength(1);
-    expect(compactButtons[0].textContent).toBe("");
-    expect(compactButtons[0].getAttribute("title")).toBe("外观设置");
-    expect(compactButtons[0].className).toContain("h-(--control-h-sm)");
-    // 收起态的小钮自己声明不让拖；包着它的那一层铺满左区、不声明——声明了的话小钮两边各十几像素的空白就拖不动窗口了
-    expect(appRegion(compactButtons[0])).toBe("no-drag");
-    expect(appRegion(compact)).toBeUndefined();
+    expect(within(full).getByRole("button", { name: "设置" })).toBeTruthy();
+    // v0.10.1 用户裁决：外观并进了设置页——展开态没有「外观」，收起态原来那一枚「外观」小钮也跟着去掉
+    expect(within(full).queryByRole("button", { name: "外观" })).toBeNull();
+    expect(within(full).queryByTitle("外观设置")).toBeNull();
+    expect(document.querySelector("[data-titlebar-left-compact]")).toBeNull();
+    expect([...full.querySelectorAll("button")].map((el) => el.textContent?.trim())).toEqual(["设置"]);
 
     const css = read("index.css");
     // 宽度和侧栏一起滑；侧栏那一块面：同底、同一条右缘线。
@@ -96,11 +91,12 @@ describe("标题栏窗框融合", () => {
     expect(css).toMatch(/:root\[data-left-col-surface="sidebar"\] \[data-titlebar-left\]\s*\{[^}]*background:\s*var\(--color-layer-2\)/);
     // 展开着时紧挨着左区的是侧栏头部块（面板面），所以那时同的是那一块的面
     expect(css).toMatch(/:root\[data-left-col-surface="sidebar"\]\[data-left-col-stage="expanded"\] \[data-titlebar-left\]\s*\{\s*background:\s*var\(--color-layer-1\)/);
-    // 展开态的内容只在停稳的展开态显示；收起态的小钮只在停稳的收起态显示
+    // 展开态的内容只在停稳的展开态显示
     for (const stage of ["collapsing", "collapsed", "expanding"]) {
       expect(css).toContain(`:root[data-left-col-stage="${stage}"] [data-titlebar-left-full]`);
     }
-    expect(css).toMatch(/:root:not\(\[data-left-col-stage="collapsed"\]\) \[data-titlebar-left-compact\]\s*\{\s*display:\s*none;/);
+    // 收起态那一层连同它的样式规则一起去掉了，样式表里不留认不到东西的规则
+    expect(css).not.toContain("[data-titlebar-left-compact]");
   });
 
   it("TB-5 当前项目标签是抬起的卡（卡片的底），落在和内容同一个底色的那一排上还看得出来", () => {
@@ -122,19 +118,12 @@ describe("标题栏窗框融合", () => {
     }
   });
 
-  it("TB-8 左区放不下两个字标签时省的是「外观」的字（图标和悬浮提示还在），「管理」不缩，不在容器边上硬裁", () => {
+  it("TB-8 左区只有「设置」一枚：不缩、不省字（并排的「外观」去掉以后，左区再没有放不下要省的东西）", () => {
     renderBar();
     const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
-    const manage = within(full).getByRole("button", { name: "管理" });
-    const appearance = within(full).getByRole("button", { name: "外观" });
-    // 左区和左栏同宽（225px）之后英文的「Appearance」放不下（v0.10.0 时左区 240px 刚好放得下）——
-    // 字在自己那一格里省略、图标和悬浮提示还在；「管理」不跟着缩。真机上英文下量左区不出横向溢出：场景包 lenses 的 LS-6。
+    const manage = within(full).getByRole("button", { name: "设置" });
     expect(manage.className).toMatch(/\bshrink-0\b/);
-    expect(appearance.className).toMatch(/\bmin-w-0\b/);
-    expect(within(appearance).getByText("外观").className).toMatch(/\btruncate\b/);
-    expect(appearance.getAttribute("title")).toBe("外观设置");
-    // 不让拖的那一层也要能缩，否则字是在容器边上被硬裁掉的（连按钮的圆角一起）
-    expect(appearance.parentElement?.className).toMatch(/\bmin-w-0\b/);
+    expect(within(full).queryByText("外观")).toBeNull();
   });
 
   /** 一个「左栏」替身：只做上报（多宽、哪一块面、折叠到哪一步），不画东西。 */
@@ -152,7 +141,7 @@ describe("标题栏窗框融合", () => {
   /** 左区里展开态那一块中，Tab 会停下的按钮上的字。 */
   const stopsInFull = () => tabStops(fullContent()).map((el) => el.textContent?.trim());
 
-  it("TB-9 侧栏收起以后，标题栏左区里看不见的「管理」「外观」不在 Tab 的站里、读屏也不读；展开回来又是", () => {
+  it("TB-9 侧栏收起以后，标题栏左区里看不见的「设置」不在 Tab 的站里、读屏也不读；展开回来又是", () => {
     // 样式表在这三步把这一块藏起来（只淡出 + 鼠标点不到，拿不掉可聚焦）——这里用 inert 补上
     const css = read("index.css");
     for (const stage of ["collapsing", "collapsed", "expanding"]) {
@@ -160,7 +149,7 @@ describe("标题栏窗框融合", () => {
     }
 
     const view = render(mountWithStage("expanded"));
-    expect(stopsInFull()).toEqual(["管理", "外观"]);
+    expect(stopsInFull()).toEqual(["设置"]);
     expect(fullContent().hasAttribute("inert")).toBe(false);
     expect(fullContent().getAttribute("aria-hidden")).toBeNull();
 
@@ -170,13 +159,12 @@ describe("标题栏窗框融合", () => {
       expect(stopsInFull(), stage).toEqual([]);
       expect(fullContent().hasAttribute("inert"), stage).toBe(true);
       expect(fullContent().getAttribute("aria-hidden"), stage).toBe("true");
-      // 「管理」「外观」对读屏不再是按钮
-      expect(within(fullContent()).queryByRole("button", { name: "管理" }), stage).toBeNull();
-      expect(within(fullContent()).queryByRole("button", { name: "外观" }), stage).toBeNull();
+      // 「设置」对读屏不再是按钮
+      expect(within(fullContent()).queryByRole("button", { name: "设置" }), stage).toBeNull();
     }
 
     view.rerender(mountWithStage("expanded"));
-    expect(stopsInFull()).toEqual(["管理", "外观"]);
+    expect(stopsInFull()).toEqual(["设置"]);
     expect(fullContent().hasAttribute("inert")).toBe(false);
   });
 
@@ -184,6 +172,6 @@ describe("标题栏窗框融合", () => {
     const view = render(mountWithStage("collapsed"));
     expect(stopsInFull()).toEqual([]);
     view.rerender(<TitleBar currentPage="manage" onNavigate={() => {}} />);
-    expect(stopsInFull()).toEqual(["管理", "外观"]);
+    expect(stopsInFull()).toEqual(["设置"]);
   });
 });

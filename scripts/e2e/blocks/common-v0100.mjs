@@ -166,8 +166,10 @@ export const backToWorkspaceButton = (page) => page.getByRole("button", { name: 
 export const sessionWorkspaceEntry = (page) => page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
 export const sidebarRows = (app) => app.sidebar().locator("button.flex-col.items-start").filter({ has: app.page.locator("span.truncate[title]") });
-/** 标题栏的「管理」钮（中英文都认）。 */
-const manageButton = (page) => page.getByRole("button", { name: /^(管理|Manage)$/ });
+/** 标题栏的「设置」钮（中英文都认；只认标题栏左区那一枚——别处也有叫「设置」的按钮）。
+ *  外观并进了设置页，这一枚原来叫「管理」。 */
+const manageButton = (page) =>
+  page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ });
 
 /**
  * 回到会话工作区（每块开头 / 收尾都用它）。管理页先点「返回工作区」，指挥台页先点左栏的「会话工作区」：
@@ -255,7 +257,7 @@ export async function restoreChinese(ctx) {
   if (await app.isChineseUI()) return "本来就是中文";
   const toggle = toChineseButton(page);
   if (!(await toggle.isVisible().catch(() => false))) {
-    // 语言钮只在管理页：先进管理页（英文态下「返回工作区」「管理」都是英文文案）
+    // 语言钮只在管理页：先进管理页（英文态下「返回工作区」「设置」都是英文文案）
     const sessions = sessionWorkspaceEntry(page);
     if (await sessions.isVisible().catch(() => false)) await sessions.first().click({ timeout: 5000 }).catch(() => {});
     const back = backToWorkspaceButton(page);

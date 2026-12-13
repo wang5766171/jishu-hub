@@ -18,6 +18,7 @@
  * 指定的项目，收尾切回原来的项目（restoreTabsAfterPlus）。
  */
 import { escapeRegExp, expect } from "../lib-pw.mjs";
+import { appearanceEntry } from "../steps/switch-theme.mjs";
 import { formatMoney, turnCostSymbol } from "../../lib/money.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -103,15 +104,13 @@ async function restoreAfterHiddenTab(ctx) {
   return notes.join("；");
 }
 
-/** 标题栏的「外观」钮（读屏名字随语言变，title 不变）。 */
-const appearanceEntry = (app) => app.page.locator('button[title="外观设置"]').first();
 const ambientSwitch = (app) => app.page.locator("[data-ambient-light-switch]");
 const ambientChecked = async (app) => (await ambientSwitch(app).getAttribute("aria-checked")) === "true";
 const ambientLayer = (app) => app.page.locator("[data-ambient-light]");
 
 /** 进外观页，等氛围光那一组的开关画出来（读回来之前那个位置是一块占位）。返回开关现在开没开。 */
 async function openAppearance(ctx) {
-  await settleWorkspace(ctx);
+  await openManage(ctx);
   await appearanceEntry(ctx.app).click();
   await ambientSwitch(ctx.app).waitFor({ state: "visible", timeout: 20000 });
   return ambientChecked(ctx.app);
@@ -677,7 +676,7 @@ export const v0101UiCases = [
         }),
       }));
       if (Math.abs(railBox.w - 56.25) > 1) bad.push(`收起后侧栏宽 ${railBox.w.toFixed(1)}px（应约 56）`);
-      const wantTitles = ["展开侧栏", "新对话", "任务指挥台", "搜索会话", "管理"];
+      const wantTitles = ["展开侧栏", "新对话", "任务指挥台", "搜索会话", "设置"];
       const gotTitles = railBox.buttons.map((b) => b.title);
       if (gotTitles.join("|") !== wantTitles.join("|")) bad.push(`图标栏的钮是「${gotTitles.join("、")}」（应为「${wantTitles.join("、")}」）`);
       for (const b of railBox.buttons) {
@@ -1934,7 +1933,7 @@ export const v0101UiCases = [
     name: "标题栏窗框融合：一排 40px、没有底线；左区和页面左栏同宽、同底、同一条右缘线，收起时跟着收；标签条落在内容的底色上；拖拽区纪律还在",
     feature: "标题栏（紧凑工作台）",
     steps: "会话工作区量标题栏：一排的高、有没有底线、底色；左区的右缘和底色，和下面侧栏的右缘 / 紧挨着的那一块比；首个项目标签的左沿、每个标签和「+」是不是贴着这一排的底边；拖拽区属性（哪些地方能拖、按钮是不是都在不让拖的那一层里）。点「收起侧栏」等停稳：左区的宽、底色、里面还剩什么。点「展开侧栏」等停稳：回到展开的样子。进指挥台量左区和侧栏右缘；进管理页量左区和左栏的右缘、底色",
-    expect: "标题栏 40px、没有底线、底色 = 页面底色；展开时左区右缘 = 侧栏右缘、底色 = 侧栏紧挨着的那一块（头部块）；收起后左区宽 = 图标栏宽、底色 = 侧栏的底、里面只剩「外观」一枚小钮；首个标签的左沿 = 左区右缘；每个标签的底边 = 这一排的底边，「+」的底边比一排的底边高 5px；拖拽区：一排、左区、标签区空白能拖，按钮没有一个落在能拖的那一层里；指挥台和管理页的左区同样和左栏对齐",
+    expect: "标题栏 40px、没有底线、底色 = 页面底色；展开时左区右缘 = 侧栏右缘、底色 = 侧栏紧挨着的那一块（头部块）；收起后左区宽 = 图标栏宽、底色 = 侧栏的底、里面没有按钮；首个标签的左沿 = 左区右缘；每个标签的底边 = 这一排的底边，「+」的底边比一排的底边高 5px；拖拽区：一排、左区、标签区空白能拖，按钮没有一个落在能拖的那一层里；指挥台和管理页的左区同样和左栏对齐",
     needs: "none",
     // 判别线：一排还是 41px 或还有底线 / 左区比侧栏宽或窄、底色对不上 / 收起后左区没收或按钮没了 / 标签或「+」浮起来 / 拖拽区属性丢了 —— 会红。
     // 左区只认 data-titlebar-left（这次新加的结构）；找不到直接判红，不当成「没量到」。
@@ -2043,7 +2042,8 @@ export const v0101UiCases = [
       checkCommon(expanded, "展开", expanded.sidebar);
       if (expanded.regions.tabZone !== "drag") bad.push(`标签区的空白不能拖动窗口了（${expanded.regions.tabZone}）`);
       if (expanded.left.bg !== expanded.sidebar.headerBg) bad.push(`展开时左区的底色 ${expanded.left.bg} 不是侧栏紧挨着的那一块 ${expanded.sidebar.headerBg}`);
-      if (expanded.leftButtons.join("、") !== "管理、外观设置") bad.push(`展开时左区里是「${expanded.leftButtons.join("、")}」（应是 管理、外观设置）`);
+      // 外观并进了设置页：左区只有「设置」一枚（收起后一枚都没有——设置在图标栏里）
+      if (expanded.leftButtons.join("、") !== "设置") bad.push(`展开时左区里是「${expanded.leftButtons.join("、")}」（应是 设置）`);
       checkTabStart(expanded, "展开");
       for (const t of expanded.tabs) near(t.bottom, expanded.bar.bottom, 0.6, "标签贴着这一排的底边");
       if (!expanded.newTab) throw new Error("标题栏里没有「+」——这一半没量到");
@@ -2057,7 +2057,7 @@ export const v0101UiCases = [
       checkCommon(collapsed, "收起", collapsed.sidebar);
       near(collapsed.left.w, collapsed.sidebar.w, 0.6, "收起后左区宽对图标栏宽");
       if (collapsed.left.bg !== collapsed.sidebar.bg) bad.push(`收起后左区的底色 ${collapsed.left.bg} 不是侧栏的底 ${collapsed.sidebar.bg}`);
-      if (collapsed.leftButtons.join("、") !== "外观设置") bad.push(`收起后左区里是「${collapsed.leftButtons.join("、")}」（应只剩 外观设置）`);
+      if (collapsed.leftButtons.length !== 0) bad.push(`收起后左区里还有按钮：「${collapsed.leftButtons.join("、")}」（应一枚都没有）`);
       if (collapsed.tabs.length && collapsed.sidebar.stage === "collapsed") checkTabStart(collapsed, "收起后");
       await ctx.shot("UL22-会话工作区-收起");
 
@@ -2067,7 +2067,7 @@ export const v0101UiCases = [
       const again = await measure();
       near(again.left.right, expanded.left.right, 0.6, "展开回来后左区右缘");
       if (again.left.bg !== expanded.left.bg) bad.push(`展开回来后左区的底色 ${again.left.bg} 和原来 ${expanded.left.bg} 不一样`);
-      if (again.leftButtons.join("、") !== "管理、外观设置") bad.push(`展开回来后左区里是「${again.leftButtons.join("、")}」`);
+      if (again.leftButtons.join("、") !== "设置") bad.push(`展开回来后左区里是「${again.leftButtons.join("、")}」（应是 设置）`);
 
       // 指挥台：任务侧栏
       await page.locator('[data-workspace-entry="command-center"]').first().click();
@@ -2085,7 +2085,7 @@ export const v0101UiCases = [
       const manage = await measure();
       checkCommon(manage, "管理页", manage.manageNav);
       if (manage.left.bg !== manage.manageNav.bg) bad.push(`管理页左区的底色 ${manage.left.bg} 不是左栏的底 ${manage.manageNav.bg}`);
-      if (manage.leftButtons.join("、") !== "管理、外观设置") bad.push(`管理页左区里是「${manage.leftButtons.join("、")}」`);
+      if (manage.leftButtons.join("、") !== "设置") bad.push(`设置页左区里是「${manage.leftButtons.join("、")}」（应是 设置）`);
       await ctx.shot("UL22-管理页");
 
       if (bad.length) throw new Error(bad.join("；"));
