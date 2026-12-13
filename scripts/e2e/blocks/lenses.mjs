@@ -67,15 +67,20 @@ export async function overflowReport(page) {
 
 /**
  * 页面上看得见的文字里哪些带汉字。excludeSelectors 里的元素整块跳过（用户和模型产生的数据：
- * 会话标题、消息正文、任务标题、记忆的文件名和摘要、项目名……）。返回 [{ text, where }]。
+ * 会话标题、消息正文、任务标题、记忆的文件名和摘要、项目名……）。dataNames 里的字串先从文字里划掉再判
+ *（项目名这类数据会和界面词拼在同一句话里，比如新对话页标题「What should we build in <项目名>?」——
+ * 落在叫「默认空间」的项目上时，这句话不是没翻译）。返回 [{ text, where }]。
  */
-export async function cjkReport(page, excludeSelectors) {
-  return page.evaluate((excludeSelectors) => {
-    const cjk = /[\u3400-\u9fff]/;
-    const skip = (node) => excludeSelectors.some((sel) => {
-      const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-      return el ? el.closest(sel) : false;
-    });
+export async function cjkReport(page, excludeSelectors, dataNames = []) {
+  return page.evaluate(
+    ({ excludeSelectors, dataNames }) => {
+      const cjk = /[\u3400-\u9fff]/;
+      const names = dataNames.filter(Boolean);
+      const skip = (node) =>
+        excludeSelectors.some((sel) => {
+          const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+          return el ? el.closest(sel) : false;
+        });
     const where = (el) => {
       const data = el && [...el.attributes].find((a) => a.name.startsWith("data-"));
       return `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.split(/\s+/).slice(0, 2).join(".") : ""}${data ? "[" + data.name + "]" : ""}`;
@@ -84,7 +89,9 @@ export async function cjkReport(page, excludeSelectors) {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = (node.textContent || "").trim();
-      if (!text || !cjk.test(text) || skip(node)) continue;
+      if (!text || skip(node)) continue;
+      const said = names.reduce((t, name) => t.split(name).join(""), text);
+      if (!cjk.test(said)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const rect = range.getBoundingClientRect();
@@ -93,7 +100,7 @@ export async function cjkReport(page, excludeSelectors) {
       if (out.length >= 40) break;
     }
     return out;
-  }, excludeSelectors);
+  }, { excludeSelectors, dataNames });
 }
 
 /** 页面上此刻带「正在… / 读取中 / 加载中」的文字（看加载态有没有出现）。 */
@@ -704,7 +711,10 @@ export const lensCases = [
         "[data-turn-scope]",
         "button[title='切换到中文']",
       ];
-      const scan = (extraData) => cjkReport(page, [...commonData, ...(extraData || [])]);
+      // 当前项目自己的名字也是数据（可以是汉字，比如预置名字的「默认空间」）：侧栏左上角那一行、新对话页标题里的那一段
+      // 都是它——它和界面词拼在同一句里，按字串从文字里划掉再判，不按元素跳过（那一句里其余的词还是要核）
+      const projectName = (await ctx.app.currentProjectName().catch(() => "")) || "";
+      const scan = (extraData) => cjkReport(page, [...commonData, ...(extraData || [])], [projectName]);
       const brief = (items) => (items.length ? items.map((o) => `${o.where}「${o.text}」`).join("；") : "没有汉字");
       /** 这一面的界面上有没有「被截断了却看不到全称」的文字。列进报告；judge 为真时判红。 */
       const cutCheck = async (label, extraData, judge = true) => {
