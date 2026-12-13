@@ -14,7 +14,7 @@ use crate::agent::equipment_db;
 pub(crate) static MIGRATION: Migration = Migration {
     id: "v0.10.1-equipment-downloads",
     version: "0.10.1",
-    description: "更新插件推荐里的下载数据",
+    description: "更新推荐的下载数据结构",
     critical: false,
     run,
 };

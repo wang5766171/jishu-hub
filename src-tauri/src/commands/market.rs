@@ -50,7 +50,7 @@ pub(crate) fn market_list_bundles() -> Result<Vec<agent::plugin::market::MarketB
 pub(crate) fn equipment_tags_list() -> Result<Vec<agent::equipment_db::EquipmentTagRow>, String> {
     let rows = agent::equipment_db::tags_list();
     if let Err(e) = &rows {
-        log::warn!("[equip] 标签库读不出来（界面按空货架处理）：{e}");
+        log::warn!("[equip] 标签库读失败：{e}");
     }
     rows
 }
