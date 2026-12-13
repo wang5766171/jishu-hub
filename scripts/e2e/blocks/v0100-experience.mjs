@@ -222,6 +222,21 @@ async function expandCollapsedWork(page) {
   }
 }
 
+/** 这张命令卡的工具调用号（展开状态就是按它记的）：从组件的内部数据上读，只读；读不到回 null。 */
+const callIdOf = (toggle) =>
+  toggle.evaluate((el) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+    let fiber = el[key];
+    for (let i = 0; fiber && i < 16; i++, fiber = fiber.return) {
+      const props = fiber.memoizedProps;
+      if (!props || typeof props !== "object") continue;
+      for (const value of Object.values(props)) {
+        if (value && typeof value === "object" && typeof value.id === "string" && typeof value.name === "string") return value.id;
+      }
+    }
+    return null;
+  });
+
 export const requirement5Cases = [
   {
     id: "R5-CG5",
@@ -433,8 +448,11 @@ export const requirement5Cases = [
       await sleep(300);
       const back = await height();
       if (back !== 3) throw new Error(`点收起后是 ${back} 行，应为 3`);
-      // 刷新保持（CG-3）：展开 → 整页刷新 → 重新打开这个会话 → 这张卡还是展开的；最后收回去
-      const firstLine = ((await textEl.textContent()) || "").split(/\r?\n/)[0];
+      // 刷新保持（CG-3）：展开 → 整页刷新 → 重新打开这个会话 → 这张卡还是展开的；最后收回去。
+      // 认卡按工具调用号（展开状态就是按它记的），读不到号时退回按整段命令文字——只按首行认会认错：
+      // 同一个会话里会有首行相同的好几张卡（都是 `python -c "`），刷新前挑的是行数最多的那张。
+      const callId = await callIdOf(toggle);
+      const whole = (await textEl.textContent()) || "";
       await toggle.click();
       await sleep(300);
       await page.reload({ waitUntil: "domcontentloaded" });
@@ -453,9 +471,11 @@ export const requirement5Cases = [
       const after = page.locator("[data-command-toggle]");
       let same = null;
       for (let i = 0; i < (await after.count()); i++) {
-        const text = (await after.nth(i).locator("xpath=..").locator("[data-command-text]").textContent()) || "";
-        if (text.split(/\r?\n/)[0] === firstLine) {
-          same = after.nth(i);
+        const candidate = after.nth(i);
+        const text = (await candidate.locator("xpath=..").locator("[data-command-text]").textContent()) || "";
+        const id = callId ? await callIdOf(candidate) : null;
+        if ((callId && id === callId) || (!callId && text === whole)) {
+          same = candidate;
           break;
         }
       }
@@ -703,6 +723,10 @@ export const requirement6Cases = [
       await openManage(ctx);
       await ctx.app.navClick(page.getByRole("button", { name: "插件中心", exact: true }), { sig: "插件" });
       await sleep(900);
+      // 插件中心记着上次停在哪个分类（本机存储；全量里排在前面的外观场景包会把它留在「自定义与外观」）：
+      // 这五张卡都在「核心引擎」里，不先点回去页面上根本没有它们。
+      await page.getByRole("button", { name: /^(核心引擎|Core engines?)/ }).first().click();
+      await sleep(500);
       // 卡片 = 名字往上第一个圆角容器
       const cardOf = (name) =>
         page
@@ -734,6 +758,9 @@ export const requirement6Cases = [
       await switchToEnglish(ctx);
       await page.getByRole("button", { name: /^Plugins/ }).first().click();
       await sleep(900);
+      // 同 R6-CG3：先点回「核心引擎」页签，否则「工具审批」这张卡不在页面上。
+      await page.getByRole("button", { name: /^(核心引擎|Core engines?)/ }).first().click();
+      await sleep(500);
       const card = page.locator('[data-plugin-card="hub-ext.tool-approval"]');
       await expect(card).toBeVisible({ timeout: 10000 });
       await expect(card.getByRole("switch")).toHaveAttribute("aria-checked", "true");

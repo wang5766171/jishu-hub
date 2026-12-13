@@ -2,7 +2,7 @@
  * 一包用户实测反馈——不需要模型的两条，都只用档案里现成的任务（没有的如实跳过）。
  *
  * - NF-1 指挥台顶部那一排是任务概览（状态 + 进度），不再重复任务名；
- * - NF-2 任务列表里点右键：已结束的任务「取消任务」是灰的、写着原因，「删除任务」可以点。
+ * - NF-2 任务列表里点右键：已结束的任务「取消任务」是灰的、说明收在标签后面的问号里，「删除任务」可以点。
  *   只看菜单不删——真删在要模型的 NF-L9 里（删的是用例自己建的任务）。
  *
  * 纪律同 command-center.mjs：只走用户能走的路，CDP 只调读命令做观测。
@@ -95,10 +95,10 @@ export const ninthFeedbackCases = [
   },
   {
     id: "NF-2",
-    name: "任务列表里点右键：已结束的任务「取消任务」是灰的并写了原因，「删除任务」可以点",
+    name: "任务列表里点右键：已结束的任务「取消任务」是灰的、说明收在标签后面的问号里，「删除任务」可以点",
     feature: "任务列表的右键菜单（反馈 #12）",
-    steps: "进指挥台 → 挑一条已经结束的任务 → 在它那一行点右键 → 看菜单里的两项 → 按 Esc 收掉 → 确认任务还在",
-    expect: "菜单里有「取消任务」（灰的，写着「已结束的任务不能再取消」）和「删除任务」（可以点）；收掉菜单之后任务还在",
+    steps: "进指挥台 → 挑一条已经结束的任务 → 在它那一行点右键 → 看菜单里的两项 → 点「取消任务」后面的问号 → 按两次 Esc 收掉 → 确认任务还在",
+    expect: "菜单里有「取消任务」（灰的，标签后面只有一个问号，不点问号不写原因；点了问号在菜单里展开「已结束的任务不能再取消」）和「删除任务」（可以点）；收掉菜单之后任务还在",
     needs: "none",
     restore,
     run: async (ctx) => {
@@ -111,14 +111,26 @@ export const ninthFeedbackCases = [
       await taskRow(ctx, ended.id).click({ button: "right" });
       const items = await menuItems(page);
       await ctx.shot(`NF-2-已结束任务的右键菜单-${ended.id.slice(0, 8)}`);
-      await page.keyboard.press("Escape");
-      await expect(page.locator('[role="menu"]')).toHaveCount(0, { timeout: 5000 });
       const cancel = items.find((i) => i.text.startsWith("取消任务"));
       const del = items.find((i) => i.text.startsWith("删除任务"));
       const bad = [];
       if (!cancel) bad.push(`菜单里没有「取消任务」：${JSON.stringify(items)}`);
       else if (!cancel.disabled) bad.push("已结束的任务，「取消任务」居然可以点");
-      else if (!cancel.text.includes("已结束的任务不能再取消")) bad.push(`「取消任务」灰了但没写原因：「${cancel.text}」`);
+      // 说明收在标签后面的问号里（同 LA-2）：不点问号，菜单里不写原因；点了才在菜单里展开。
+      const hintPattern = /已结束的任务不能再取消|Finished tasks cannot be cancelled/;
+      if (!bad.length) {
+        if (await page.getByText(hintPattern).count()) bad.push("没点问号，说明就已经写在菜单里了");
+        const cancelItem = page.getByRole("menuitem", { name: /取消任务|Cancel task/ });
+        // 自动化工具把带 aria-disabled 的项里的东西一律当成「不可用」，真机上鼠标点是好的：强点
+        await cancelItem.getByRole("button", { name: /^(帮助|Help)$/ }).click({ force: true, timeout: 6000 });
+        await page.getByText(hintPattern).waitFor({ state: "visible", timeout: 4000 }).catch(() => {});
+        if (!(await page.getByText(hintPattern).count())) bad.push("点了问号，菜单里没有展开「已结束的任务不能再取消」");
+        if (!(await page.getByRole("menu").count())) bad.push("点了问号菜单就关了");
+        await ctx.shot("NF-2-点问号以后说明在菜单里展开");
+      }
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "detached", timeout: 6000 }).catch(() => {});
+      await expect(page.locator('[role="menu"]')).toHaveCount(0, { timeout: 5000 });
       if (!del) bad.push(`菜单里没有「删除任务」：${JSON.stringify(items)}`);
       else if (del.disabled) bad.push("已结束的任务，「删除任务」是灰的（应可以点）");
       if (!(await listTasks(ctx)).some((t) => t.id === ended.id)) bad.push("只是看了看菜单，任务却不见了");

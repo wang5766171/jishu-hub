@@ -107,25 +107,30 @@ export const equipRecommendCases = [
     id: "EQ-1",
     name: "默认关闭的样子",
     feature: "N1 插件推荐默认关闭",
-    steps: "把总开关拨到关 → 新对话不输入 → 回管理页的「插件推荐」看总开关",
+    steps: "在管理页的「插件推荐」里把总开关拨到关 → 回工作区开新对话、不输入 → 回那一页看总开关",
     expect: "新对话输入框上方没有建议条；总开关是关的，旁边有一句话说明打开后会发生什么",
     needs: "none",
     run: async (ctx) => {
       await requireChinese(ctx);
       const saved = await rememberSwitchState(ctx);
-      await ctx.app.invoke("equip_config_set", { enabled: false });
       // 建议条被人点 × 关过的话本来就不出——这一条要验的是「开关关着不出」，先把关闭标志清掉。
       await ctx.app.invoke("set_scene_suggest_dismissed", { value: false });
       try {
-        await settleWorkspace(ctx);
-        await ctx.app.newConversation();
-        await sleep(1500);
-        await expect(ctx.page.locator("[data-scene-suggest]")).toHaveCount(0);
+        // 开关是人到管理页去拨的：输入框是回到工作区那一刻重新读配置的。所以照人的走法——先去那一页
+        // 把它拨到关，再回工作区看建议条；对着还开着的页面从后端改配置，页面不重读，量不出这一条。
         await openRecommendPage(ctx);
+        if ((await masterSwitch(ctx.page).getAttribute("aria-checked")) === "true") {
+          await masterSwitch(ctx.page).click();
+        }
         await expect(masterSwitch(ctx.page)).toHaveAttribute("aria-checked", "false");
         const text = await ctx.page.locator("[data-recommend-page]").textContent();
         expect(text).toContain("按当前项目的类型推荐相关插件");
         await ctx.shot("EQ-1-默认关闭");
+        await ctx.app.ensureWorkspace();
+        await settleWorkspace(ctx);
+        await ctx.app.newConversation();
+        await sleep(1500);
+        await expect(ctx.page.locator("[data-scene-suggest]")).toHaveCount(0);
         return { 运行前总开关: saved.enabled, 建议条: "没有", 开关旁的说明: "在" };
       } finally {
         await ctx.app.invoke("set_scene_suggest_dismissed", { value: saved.dismissed }).catch(() => {});
@@ -239,17 +244,21 @@ export const equipRecommendCases = [
         expect(await install.count()).toBeLessThanOrEqual(3);
         await ctx.shot("EQ-3-建议条-项目");
 
-        // 输入命中排前（不发送）。
-        await ctx.app.type("做完提醒我");
-        await expect(strip).toHaveAttribute("data-scene-suggest", "input", { timeout: 6000 });
-        const basis2 = (await strip.locator("[data-equip-suggest-basis]").textContent()) || "";
-        expect(basis2).toContain("因为你输入了");
-        const first = await install.first().textContent();
-        // 「桌面通知」装了就不在可安装里——那时只核对依据，不核对第一件是谁。
+        // 输入命中排前（不发送）。「做完提醒我」只对得上「桌面通知」这一件：它装着的时候没有可装的件可以按输入来排，
+        // 依据也就不会改成「因为你输入了…」——那一半在这台机器上没测到，如实说，不当成红。
         const notifyInstalled = (await ctx.app.invoke("plugin_list")).plugins.some((p) => p.id === "session.desktop-notify");
-        if (!notifyInstalled) expect(first).toContain("桌面通知");
-        else ctx.warn("桌面通知已安装：只核对了依据改成「因为你输入了…」，没核对它排最前");
-        await ctx.shot("EQ-3-建议条-输入");
+        let basis2 = "";
+        if (notifyInstalled) {
+          ctx.warn("桌面通知已安装：输入「做完提醒我」只对得上它、没有可装的件可排，「依据改成因为你输入了…」这一半没测到");
+        } else {
+          await ctx.app.type("做完提醒我");
+          await expect(strip).toHaveAttribute("data-scene-suggest", "input", { timeout: 6000 });
+          basis2 = (await strip.locator("[data-equip-suggest-basis]").textContent()) || "";
+          expect(basis2).toContain("因为你输入了");
+          const first = await install.first().textContent();
+          expect(first).toContain("桌面通知");
+          await ctx.shot("EQ-3-建议条-输入");
+        }
         // 清掉没发出去的草稿（新对话不发送，不建会话）。
         await ctx.app.type("");
         return {
