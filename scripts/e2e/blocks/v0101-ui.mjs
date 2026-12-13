@@ -21,7 +21,7 @@ import { escapeRegExp, expect } from "../lib-pw.mjs";
 import { formatMoney, turnCostSymbol } from "../../lib/money.mjs";
 import os from "node:os";
 import path from "node:path";
-import { artifactCenter, closeArtifactCenter, closeNativeFolderPicker, closeProjectTab, createDisposableProject, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pickFolderInNativeDialog, pinnedTabs, projectCard, projectKnown, projectSearchBox, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
+import { artifactCenter, closeArtifactCenter, closeNativeFolderPicker, closeProjectTab, createDisposableProject, devInstanceRunning, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pickFolderInNativeDialog, pinnedTabs, projectCard, projectKnown, projectSearchBox, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage, starterInput } from "./command-center.mjs";
 
 /** 标题栏标签条现在放不放得下、有几个标签。 */
@@ -3121,6 +3121,8 @@ export const v0101UiCases = [
     run: async (ctx) => {
       const { app, page } = ctx;
       await settleWorkspace(ctx);
+      // 系统的「选择文件夹」窗口只有开发实例的进程能回答（积木只认它）：直启的包上这一条量不到
+      if (!(await devInstanceRunning())) ctx.skip("系统的「选择文件夹」窗口只有开发实例能回答——直启的包上这一条量不到");
       const manageAgent = await page.evaluate(() => localStorage.getItem("jishu-hub.manageAgentId"));
       if (manageAgent && manageAgent !== "jishu-self") ctx.skip(`管理页上选中的智能体是「${manageAgent}」，这一条要的是内置智能体：没量到`);
       const norm = (dir) => String(dir).replaceAll("\\", "/").toLowerCase().replace(/\/+$/, "");

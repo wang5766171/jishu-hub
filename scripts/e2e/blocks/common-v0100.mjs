@@ -291,11 +291,23 @@ async function devInstancePid() {
 export async function pickFolderInNativeDialog(dir) {
   return runPowerShell(`& ${psQuote(FOLDER_PICKER_PS1)} -TargetPid ${await devInstancePid()} -Folder ${psQuote(dir)}`);
 }
-/** 收尾用：开发实例还留着没回答的「选择文件夹」窗口的话，关掉它（点了「打开目录」以后用例中途失败会留下一个）。 */
+/** 收尾用：开发实例还留着没回答的「选择文件夹」窗口的话，关掉它（点了「打开目录」以后用例中途失败会留下一个）。
+ *  没有开发实例在跑（直启的包上）就如实写一句，不抛——收尾不能因为前提不成立而失败。 */
 export async function closeNativeFolderPicker() {
-  return runPowerShell(`& ${psQuote(FOLDER_PICKER_PS1)} -TargetPid ${await devInstancePid()} -CloseOnly`).catch(
-    (e) => `没收掉：${String(e?.message ?? e).slice(0, 120)}`,
-  );
+  try {
+    return await runPowerShell(`& ${psQuote(FOLDER_PICKER_PS1)} -TargetPid ${await devInstancePid()} -CloseOnly`);
+  } catch (e) {
+    return `没收掉：${String(e?.message ?? e).slice(0, 120)}`;
+  }
+}
+/** 本仓库的开发实例在不在跑。回答系统「选择文件夹」窗口的积木只认它——直启的包上没有它，走「打开目录」的用例要如实跳过。 */
+export async function devInstanceRunning() {
+  try {
+    await devInstancePid();
+    return true;
+  } catch {
+    return false;
+  }
 }
 /** 项目卡片（按显示名全等）。 */
 export const projectCard = (page, name) =>
