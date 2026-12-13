@@ -3,9 +3,10 @@
 //! 产品语义（用户裁决 Z2=A + 宁缺毋滥）：目录只含按「当前项目标签 + 这条消息」
 //! 在本地货架上匹配出来的候选（[`super::equip_match`]，与前端建议条同一套规则）。
 //! - **首条消息**：附「项目标签 + 候选目录」，明确要求智能体对照项目评估一次；
-//!   项目有具体标签而本地候选不足 3 件时，再按具体标签各做一次检索
-//!  （[`super::equip_search`]，有 10 分钟缓存），把第三方候选一并放进目录。预检索
-//!   是联网操作——带超时，超时就只带本地候选，发送最多等这一个时限。真项目里
+//!   项目有具体标签而本地候选不足 3 件时，再按具体标签（最多 5 个，放在同一次
+//!   检索里彼此做交叉）检索一次（[`super::equip_search`]，有 10 分钟缓存），把
+//!   第三方候选一并放进目录。检索是联网操作——带超时，超时就只带本地候选，发送
+//!   最多等这一个时限。真项目里
 //!   连打标引导（`jishu-cli project tags add` 的写法）一起给；默认空间和分派者的
 //!   工作目录不是项目，不给（R1-09）；
 //! - **之后的消息**：本地匹配出「这个会话没推过、也没给智能体看过」的新候选时
@@ -31,9 +32,10 @@ use super::project_profile;
 pub const PRE_SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
 /// 本地候选不足这么多件才预检索。
 pub const PRE_SEARCH_MIN_LOCAL: usize = 3;
-/// 最多拿几个具体标签去检索。
-pub const PRE_SEARCH_MAX_TAGS: usize = 3;
-/// 预检索每个标签最多带回几件。
+/// 最多拿几个具体标签去检索（几个标签放在同一次检索里查，彼此做交叉）。项目标签是
+/// 按字母排的，具体标签超过这么多个时排在后面的不查。
+pub const PRE_SEARCH_MAX_TAGS: usize = 5;
+/// 一轮预检索总共最多带回几件（官方件算在内）。
 pub const PRE_SEARCH_LIMIT: usize = 8;
 
 /// 一件候选（官方件或第三方件）。
@@ -412,6 +414,9 @@ fn pre_search_blocking(tags: &[String], installed: &InstalledSet) -> Vec<Candida
 /// 接了缓存，hub 这条路每次都联网）。失败 / 超时的标签另记一笔短时负缓存
 /// （[`super::equipment_db::SEARCH_NEGATIVE_TTL_MS`]）：断网或市场不通时，
 /// 不是每个新对话的第一句都白等满一个超时。
+///
+/// 几个标签放在同一次检索里查（2026-12-13）：一件东西同时对上项目里几个标签的
+/// 排在前面（交叉），分开一个一个查就比不出来。最近失败过的标签这次不拿去查。
 fn pre_search_with_backend(
     backend: &dyn equip_search::SearchBackend,
     tags: &[String],
@@ -424,63 +429,48 @@ fn pre_search_with_backend(
         return Vec::new();
     };
     runtime.block_on(async {
-        // 借用提前借好：下面的 `async move` 各自拷一份引用，`ports` 不被 move。
-        let ports = &equip_search::db_ports(backend);
-        let reports = futures_util::future::join_all(tags.iter().map(|tag| async move {
-            // 负缓存：最近失败过的查询短时间内不再重试联网，当这一路查不到。
-            let key = negative_cache_key(tag);
-            if equipment_db::search_negative_get(&key) {
-                log::info!(
-                    "[equip-recommend] 「{tag}」最近一次预检索没查成，{} 分钟内不再重试联网",
-                    equipment_db::SEARCH_NEGATIVE_TTL_MS / 60_000
-                );
-                return equip_search::SearchReport {
-                    keywords: vec![tag.clone()],
-                    source: Source::All.as_str().to_string(),
-                    items: Vec::new(),
-                    rejected: Vec::new(),
-                    failed: Vec::new(),
-                    all_failed: false,
-                };
-            }
-            let cached = equip_search::CachedBackend::new(backend, ports);
-            let report = equip_search::search(
-                &[tag.clone()],
-                Source::All,
-                PRE_SEARCH_LIMIT,
-                installed,
-                &equip_search::db_ports(&cached),
-            )
-            .await;
-            // 没查成的那一路记一笔短时负缓存（旁路资产：写失败只少一层保护）。
-            if !report.failed.is_empty() {
-                equipment_db::search_negative_put(&key);
-            }
-            report
-        }))
-        .await;
-        let mut out: Vec<Candidate> = Vec::new();
-        for report in reports {
-            for hit in report.items {
-                if hit.source == "curated" {
-                    continue;
+        // 负缓存：最近失败过的查询短时间内不再重试联网，当这一路查不到。
+        let live: Vec<String> = tags
+            .iter()
+            .filter(|tag| {
+                let remembered = equipment_db::search_negative_get(&negative_cache_key(tag));
+                if remembered {
+                    log::info!(
+                        "[equip-recommend] 「{tag}」最近一次预检索没查成，{} 分钟内不再重试联网",
+                        equipment_db::SEARCH_NEGATIVE_TTL_MS / 60_000
+                    );
                 }
-                if out.iter().any(|c: &Candidate| c.r#ref == hit.r#ref) {
-                    continue;
-                }
-                out.push(Candidate {
-                    r#ref: hit.r#ref,
-                    title: hit.title,
-                    tags: vec![hit.matched_keyword],
-                    description: hit.description,
-                    stars: hit.stars,
-                    score: hit.score.unwrap_or(0.0),
-                    official: false,
-                    from_search: true,
-                });
-            }
+                !remembered
+            })
+            .cloned()
+            .collect();
+        if live.is_empty() {
+            return Vec::new();
         }
-        out
+        // 借用提前借好：缓存层要一直借着出口，检索那一步借着缓存层。
+        let ports = equip_search::db_ports(backend);
+        let cached = equip_search::CachedBackend::new(backend, &ports);
+        let ports = equip_search::db_ports(&cached);
+        let report = equip_search::search(&live, Source::All, PRE_SEARCH_LIMIT, installed, &ports).await;
+        // 没查成的标签各记一笔短时负缓存（旁路资产：写失败只少一层保护）。
+        for tag in &report.failed_keywords {
+            equipment_db::search_negative_put(&negative_cache_key(tag));
+        }
+        report
+            .items
+            .into_iter()
+            .filter(|hit| hit.source != "curated")
+            .map(|hit| Candidate {
+                r#ref: hit.r#ref,
+                title: hit.title,
+                tags: vec![hit.matched_keyword],
+                description: hit.description,
+                stars: hit.stars,
+                score: hit.score.unwrap_or(0.0),
+                official: false,
+                from_search: true,
+            })
+            .collect()
     })
 }
 
@@ -913,34 +903,55 @@ mod tests {
         std::env::remove_var("JISHU_EQUIPMENT_DB");
     }
 
-    /// 计数替身数据源：记 skillhub 联网次数；可以让它一直失败。全内存，不联网。
+    /// 计数替身数据源：记技能市场被拿什么词查过几次；可以让它全失败，或只对某一个
+    /// 词失败。全内存，不联网。
     struct CountingBackend {
         skillhub_calls: std::sync::atomic::AtomicUsize,
-        fail: bool,
+        asked: std::sync::Mutex<Vec<String>>,
+        fail_all: bool,
+        fail_for: &'static str,
     }
 
     impl CountingBackend {
+        fn new(fail_all: bool, fail_for: &'static str) -> Self {
+            CountingBackend {
+                skillhub_calls: std::sync::atomic::AtomicUsize::new(0),
+                asked: std::sync::Mutex::new(Vec::new()),
+                fail_all,
+                fail_for,
+            }
+        }
+
         fn skillhub_calls(&self) -> usize {
             self.skillhub_calls
                 .load(std::sync::atomic::Ordering::SeqCst)
         }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
     }
 
     impl equip_search::SearchBackend for CountingBackend {
-        fn skillhub(
+        fn skillhub_page(
             &self,
-            _keyword: &str,
+            keyword: &str,
+            _page_size: u32,
         ) -> equip_search::Query<'_, Result<Vec<crate::agent::skillhub::SkillhubEntry>, String>>
         {
             self.skillhub_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if self.fail {
+            self.asked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(keyword.to_string());
+            if self.fail_all || keyword == self.fail_for {
                 Box::pin(async { Err("网络不通".to_string()) })
             } else {
                 let entries = vec![crate::agent::skillhub::SkillhubEntry {
-                    slug: "rust-helper".to_string(),
-                    name: "Rust 助手".to_string(),
-                    description: "rust 项目的测试助手".to_string(),
+                    slug: format!("{keyword}-helper"),
+                    name: format!("{keyword} 助手"),
+                    description: format!("{keyword} 项目的测试助手"),
                     category: String::new(),
                     sub_categories: Vec::new(),
                     downloads: None,
@@ -976,10 +987,7 @@ mod tests {
         let installed = InstalledSet::default();
 
         // 成功的那一路：结果进 10 分钟缓存——第二次调用不再联网。
-        let backend = CountingBackend {
-            skillhub_calls: std::sync::atomic::AtomicUsize::new(0),
-            fail: false,
-        };
+        let backend = CountingBackend::new(false, "");
         let tags = ["rust".to_string()];
         let first = pre_search_with_backend(&backend, &tags, &installed);
         assert_eq!(first.len(), 1, "查到的第三方件带回来");
@@ -990,10 +998,7 @@ mod tests {
         assert_eq!(backend.skillhub_calls(), 1, "第二次走缓存，不再联网");
 
         // 失败的那一路：记短时负缓存——短时间内同一个查询不再重试联网。
-        let failing = CountingBackend {
-            skillhub_calls: std::sync::atomic::AtomicUsize::new(0),
-            fail: true,
-        };
+        let failing = CountingBackend::new(true, "");
         let tags = ["python".to_string()];
         assert!(
             pre_search_with_backend(&failing, &tags, &installed).is_empty(),
@@ -1008,6 +1013,40 @@ mod tests {
             1,
             "失败记了负缓存：第二次不重试联网"
         );
+        std::env::remove_var("JISHU_EQUIPMENT_DB");
+    }
+
+    /// 几个标签一起查（彼此做交叉）；只把真没查成的那个标签记成「最近失败」——
+    /// 查成了的那个不受牵连。
+    #[test]
+    fn tags_are_searched_together_and_only_the_failed_one_is_remembered() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let db = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_EQUIPMENT_DB", db.path().join("equipment.db"));
+        equipment_db::ensure_schema().unwrap();
+        let installed = InstalledSet::default();
+        let backend = CountingBackend::new(false, "tauri");
+        let tags = ["rust".to_string(), "tauri".to_string()];
+
+        let found = pre_search_with_backend(&backend, &tags, &installed);
+        assert_eq!(
+            found.iter().map(|c| c.r#ref.as_str()).collect::<Vec<_>>(),
+            ["skillhub:rust-helper"],
+            "一次检索带上两个标签；tauri 没查成，rust 照常带回"
+        );
+        assert_eq!(backend.asked(), ["rust", "tauri"], "两个标签在同一次检索里");
+
+        // 第二次：tauri 在负缓存里不拿去查；rust 照常（结果在 10 分钟缓存里，也不联网）。
+        // 负缓存要是不管用，tauri 会被再问一次——联网次数就变成 3。
+        let again = pre_search_with_backend(&backend, &tags, &installed);
+        assert_eq!(
+            again.iter().map(|c| c.r#ref.as_str()).collect::<Vec<_>>(),
+            ["skillhub:rust-helper"]
+        );
+        assert_eq!(backend.skillhub_calls(), 2, "tauri 不重试，rust 走缓存");
         std::env::remove_var("JISHU_EQUIPMENT_DB");
     }
 

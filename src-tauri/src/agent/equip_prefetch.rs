@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use chrono::NaiveDate;
 
 use super::equip_match::is_generic_tag;
+use super::equip_relevance::is_never_searched;
 use super::{equip_search, equipment_db};
 
 /// 最多问几个项目（按最近活跃排，取前面的）。
@@ -36,7 +37,8 @@ pub struct RecentProject {
     pub tags: Vec<String>,
 }
 
-/// 挑要问的项目：按给的先后（最近活跃在前），跳过没有具体标签的，每个项目最多拿几个具体标签。
+/// 挑要问的项目：按给的先后（最近活跃在前），跳过没有能拿去问的标签的，每个项目最多拿几个。
+/// 泛标签（开发 / 工具）不算依据；拿去市场查不准的标签（fiber / rocket / echo）也不算。
 pub fn plan(projects: &[RecentProject], limit: usize) -> Vec<RecentProject> {
     let mut out = Vec::new();
     for project in projects {
@@ -46,7 +48,7 @@ pub fn plan(projects: &[RecentProject], limit: usize) -> Vec<RecentProject> {
         let tags: Vec<String> = project
             .tags
             .iter()
-            .filter(|tag| !is_generic_tag(tag))
+            .filter(|tag| !is_generic_tag(tag) && !is_never_searched(tag))
             .take(MAX_TAGS_PER_PROJECT)
             .cloned()
             .collect();
@@ -61,16 +63,19 @@ pub fn plan(projects: &[RecentProject], limit: usize) -> Vec<RecentProject> {
     out
 }
 
-/// 一趟问下来的结果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TagOutcome {
-    /// 这一条没问成（断网、市场不通、超时）。问成了但一件都没有不算。
-    pub failed: bool,
+/// 一个项目问一趟的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectOutcome {
+    /// 带回几件。
+    pub items: usize,
+    /// 哪些标签没问成（断网、市场不通、超时）。问成了但一件都没有不算。
+    pub failed_tags: Vec<String>,
 }
 
-/// 一个标签问一趟（联网、写货架；在后台线程上跑）。给测试换假的市场。
-pub trait TagSearcher {
-    fn search(&mut self, tag: &str) -> TagOutcome;
+/// 一个项目问一趟（联网、写货架；在后台线程上跑）：这个项目的标签放在同一次检索里
+/// 查，彼此做交叉。给测试换假的市场。
+pub trait ProjectSearcher {
+    fn search(&mut self, tags: &[String]) -> ProjectOutcome;
 }
 
 /// 一轮的约束（测试会改小）。
@@ -106,7 +111,11 @@ pub struct Outcome {
 }
 
 /// 一轮：对着挑好的项目一个一个问。至少问第一个项目，之后每开一个新项目之前看一眼时限。
-pub fn run_with<S: TagSearcher>(searcher: &mut S, plan: &[RecentProject], limits: Limits) -> Outcome {
+pub fn run_with<S: ProjectSearcher>(
+    searcher: &mut S,
+    plan: &[RecentProject],
+    limits: Limits,
+) -> Outcome {
     let started = Instant::now();
     let mut outcome = Outcome::default();
     let mut failed_in_a_row = 0usize;
@@ -119,15 +128,14 @@ pub fn run_with<S: TagSearcher>(searcher: &mut S, plan: &[RecentProject], limits
             std::thread::sleep(limits.pause);
         }
         outcome.projects_asked += 1;
-        let mut some_failed = false;
-        for tag in &project.tags {
-            outcome.tags_asked += 1;
-            if searcher.search(tag).failed {
-                some_failed = true;
-            }
-        }
-        if some_failed {
+        outcome.tags_asked += project.tags.len();
+        let found = searcher.search(&project.tags);
+        if !found.failed_tags.is_empty() {
             outcome.projects_failed += 1;
+        }
+        // 这个项目的标签一个都没问成才算「问不到」（多半是断网或市场不通）；
+        // 问成了一部分，就当这一趟是通的，接着问下一个。
+        if found.failed_tags.len() == project.tags.len() {
             failed_in_a_row += 1;
             if failed_in_a_row >= limits.max_failed_in_a_row {
                 outcome.gave_up = true;
@@ -189,14 +197,28 @@ impl MarketSearch {
     }
 }
 
-impl TagSearcher for MarketSearch {
-    fn search(&mut self, tag: &str) -> TagOutcome {
-        let negative_key = format!("{}{tag}", equipment_db::SEARCH_NEGATIVE_KEY_PREFIX);
-        if equipment_db::search_negative_get(&negative_key) {
-            return TagOutcome { failed: true };
+impl ProjectSearcher for MarketSearch {
+    fn search(&mut self, tags: &[String]) -> ProjectOutcome {
+        let negative_key =
+            |tag: &str| format!("{}{tag}", equipment_db::SEARCH_NEGATIVE_KEY_PREFIX);
+        // 刚失败过的标签短时间里不再联网（和首条消息那一路同一份负缓存）：当作没问成。
+        let remembered: Vec<String> = tags
+            .iter()
+            .filter(|tag| equipment_db::search_negative_get(&negative_key(tag)))
+            .cloned()
+            .collect();
+        let live: Vec<String> = tags
+            .iter()
+            .filter(|tag| !remembered.contains(tag))
+            .cloned()
+            .collect();
+        let mut outcome = ProjectOutcome { items: 0, failed_tags: remembered };
+        if live.is_empty() {
+            return outcome;
         }
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-            return TagOutcome { failed: true };
+            outcome.failed_tags.extend(live);
+            return outcome;
         };
         let installed = &self.installed;
         runtime.block_on(async {
@@ -204,19 +226,20 @@ impl TagSearcher for MarketSearch {
             let ports = equip_search::db_ports(&backend);
             let cached = equip_search::CachedBackend::new(&backend, &ports);
             let report = equip_search::search(
-                &[tag.to_string()],
+                &live,
                 equip_search::Source::All,
                 super::equip_catalog::PRE_SEARCH_LIMIT,
                 installed,
                 &equip_search::db_ports(&cached),
             )
             .await;
-            if !report.failed.is_empty() {
-                equipment_db::search_negative_put(&negative_key);
+            for tag in &report.failed_keywords {
+                equipment_db::search_negative_put(&negative_key(tag));
             }
-            // 一件都没带回来、而且有哪一路没查成，才算没问成（问成了只是没有对得上的，不算）
-            TagOutcome { failed: report.items.is_empty() && (!report.failed.is_empty() || report.all_failed) }
-        })
+            outcome.items = report.items.len();
+            outcome.failed_tags.extend(report.failed_keywords.iter().cloned());
+        });
+        outcome
     }
 }
 
@@ -281,10 +304,13 @@ mod tests {
     struct FakeMarket {
         asked: Vec<String>,
     }
-    impl TagSearcher for FakeMarket {
-        fn search(&mut self, tag: &str) -> TagOutcome {
-            self.asked.push(tag.to_string());
-            TagOutcome { failed: tag.starts_with("bad") }
+    impl ProjectSearcher for FakeMarket {
+        fn search(&mut self, tags: &[String]) -> ProjectOutcome {
+            self.asked.extend(tags.iter().cloned());
+            ProjectOutcome {
+                items: tags.iter().filter(|tag| !tag.starts_with("bad")).count(),
+                failed_tags: tags.iter().filter(|tag| tag.starts_with("bad")).cloned().collect(),
+            }
         }
     }
 
@@ -318,20 +344,37 @@ mod tests {
             project("c", &["开发", "工具"]),
             project("d", &["python"]),
             project("e", &["go"]),
+            // 只有拿去市场查不准的标签：整个项目不问
+            project("f", &["fiber"]),
+            project("g", &["echo", "tauri"]),
         ];
-        // 泛标签（开发 / 工具）不算依据；一个项目最多拿 3 个具体标签，多的不带；上限 3 个项目
+        // 泛标签（开发 / 工具）不算依据；一个项目最多拿 5 个具体标签，多的不带；上限 3 个项目
         let picked = plan(&projects, 3);
         assert_eq!(
             picked,
             vec![
-                project("a", &["react", "rust", "ci"]),
+                project("a", &["react", "rust", "ci", "tailwind"]),
                 project("d", &["python"]),
                 project("e", &["go"]),
             ]
         );
         assert!(plan(&projects, 0).is_empty(), "上限 0 就一个都不问");
+        assert_eq!(
+            plan(&projects, 5),
+            vec![
+                project("a", &["react", "rust", "ci", "tailwind"]),
+                project("d", &["python"]),
+                project("e", &["go"]),
+                project("g", &["tauri"]),
+            ],
+            "f 整个跳过；g 只带查得准的那一个"
+        );
+        // 超过 5 个具体标签：只带前 5 个
+        let many = project("m", &["a", "b", "c", "d", "e", "f", "g"]);
+        assert_eq!(plan(&[many], 3)[0].tags, vec!["a", "b", "c", "d", "e"]);
     }
 
+    /// 一个项目的标签放在同一次检索里问（彼此做交叉）；只问成一部分不算「问不到」。
     #[test]
     fn asks_project_by_project_and_counts_what_failed() {
         let plan = vec![project("a", &["react", "bad-network"]), project("b", &["rust"])];
@@ -342,6 +385,23 @@ mod tests {
             outcome,
             Outcome { projects_asked: 2, tags_asked: 3, projects_failed: 1, gave_up: false, out_of_time: false }
         );
+    }
+
+    /// 一个项目里只问成一部分标签，不算「问不到」：连着三个这样的项目也不停。
+    #[test]
+    fn a_project_with_only_some_tags_asked_does_not_count_as_unreachable() {
+        let plan = vec![
+            project("a", &["bad-1", "react"]),
+            project("b", &["bad-2", "vue"]),
+            project("c", &["bad-3", "rust"]),
+            project("d", &["go"]),
+        ];
+        let mut market = FakeMarket { asked: Vec::new() };
+        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        assert!(!outcome.gave_up, "每个项目都问成了一部分，不算断网");
+        assert_eq!(market.asked, vec!["bad-1", "react", "bad-2", "vue", "bad-3", "rust", "go"]);
+        assert_eq!(outcome.projects_asked, 4);
+        assert_eq!(outcome.projects_failed, 3, "三个项目都有标签没问成");
     }
 
     #[test]

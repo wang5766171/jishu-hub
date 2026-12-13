@@ -620,10 +620,18 @@ pub enum EquipAction {
     /// candidate list you were given does not cover it. Refs in the results
     /// (curated:<id>, skillhub:<slug>, pi:<source>) go straight into a
     /// recommendation block. Results are cached for 10 minutes.
+    ///
+    /// Results are ranked by relevance: a keyword in the name of an item comes
+    /// before one mentioned only in its description, and items matching several
+    /// of the keywords come first. At most the 3 best matches per keyword are
+    /// kept from each source.
     #[command(arg_required_else_help = true)]
     Search {
         /// Keywords to search for (1-5 keywords, at least 2 characters each,
-        /// separated by spaces).
+        /// separated by spaces). A few words that are also ordinary English are
+        /// asked to the skill market in their specific form (go as golang, next
+        /// as nextjs, make as makefile, express as express.js); echo, fiber and
+        /// rocket are refused because the market mixes them up.
         #[arg(value_name = "KEYWORD", required = true, num_args = 1..=5)]
         keywords: Vec<String>,
 

@@ -55,6 +55,8 @@ pub mod equip_match;
 pub(crate) mod third_party_error;
 // v0.10.1 需求5：插件 / 技能检索（`jishu-cli equip search` 与首条消息预检索共用）。
 pub mod equip_search;
+// v0.10.1 需求5：检索的相关度规则（标签出现在哪一档、交叉命中）与「拿哪个词去市场查」。
+pub mod equip_relevance;
 // v0.10.1 需求5：可装插件目录注入块——附不附、附哪些（判定是纯函数）。
 pub mod equip_catalog;
 // v0.10.1 需求5：货架上技能市场的件缺下载量时，启动后在后台补上。

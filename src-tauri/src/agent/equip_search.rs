@@ -1,5 +1,5 @@
-//! 插件 / 技能检索（v0.10.1 需求5 H4）：`jishu-cli equip search` 与新会话首条
-//! 消息的预检索调的是这同一个函数——以后输入框联网检索也是它。
+//! 插件 / 技能检索（v0.10.1 需求5 H4）：`jishu-cli equip search`、首条消息的预检索、
+//! 启动后的按项目预取调的都是这同一个函数。
 //!
 //! 产品语义（用户裁决 Z1=A）：hub 给智能体一个现成的检索能力，一次查完技能市场
 //! 与扩展库，查到的记进货架（标签 = 市场给的分类；靠哪个关键词找到的只进日志，
@@ -7,19 +7,21 @@
 //! 不用智能体自己去联网逛网站。
 //!
 //! 一轮检索的环节：
-//! - **整理**：去空白、转小写、去重；不合格的丢掉并说明原因；一个都不剩就返回
-//!   空并说明原因；
+//! - **整理**：去空白、转小写、去重；不合格的丢掉并说明原因（太短、超量、普通英文词
+//!   市场查不准的）；一个都不剩就返回空并说明原因；
 //! - **官方件（本地）**：标签 / 名称 / 说明命中任一关键词的、可推荐的官方件；
-//! - **技能市场（联网）**：每个关键词各查一次（按评分排序，每次取前 8），并行，
-//!   单次超时 8 秒；按 slug 去重；记下是哪个关键词找到它的；
+//! - **技能市场（联网）**：每个关键词查一次，按下载量取 30 条；这一页是满的、名字
+//!   对口的却不足 3 件，再取一次 100 条（对口的件在下载榜上最远排到第 89 名）。
+//!   拿哪个词去查见 [`super::equip_relevance`]；
 //! - **扩展库（本地缓存）**：关键词在名称 / 包名 / 搜索词 / 中文说明里命中即入选；
-//! - **过滤**：没有一句话说明的不返回；技能市场评分排在本次结果后半的不返回；
-//! - **汇总**：官方件在前；第三方按信号（技能市场评分、扩展的周下载 / star）从高
-//!   到低；技能和扩展各占不超过一半名额；
+//! - **相关度**（两处数据源同一套，[`super::equip_relevance`]）：这个关键词出现在名字里 >
+//!   说明的开头 > 说明的后文；同档看它同时对上同批几个别的关键词（交叉）；再同看
+//!   下载量。每个关键词每个数据源只留最对口的前几件（[`equip_relevance::KEEP_PER_KEYWORD`]）；
+//! - **汇总**：官方件在前；第三方按相关度排；技能和扩展各占不超过一半名额；
 //! - **失败**：哪一路失败都不影响其它路，结果里写明哪一路没查成；全失败返回空加
 //!   原因，不 panic；
-//! - **缓存**：同一组关键词 10 分钟内直接用上次的结果；
-//! - **副作用**：查到的未装第三方件写进本地货架。
+//! - **缓存**：同一个词、同一页大小，10 分钟内直接用上次的结果；
+//! - **副作用**：留下的未装第三方件写进本地货架。
 //!
 //! 可测性：网络、缓存、货架三个出口都经 [`SearchPorts`] 注入——单测用计数替身，
 //! 不联网、不碰用户的 equipment.db。
@@ -33,6 +35,9 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::equip_match::{fold, term_hits};
+use super::equip_relevance::{
+    self, Relevance, KEEP_PER_KEYWORD, LEVEL_NAME,
+};
 use super::equipment_db;
 use super::piindex::PiindexEntry;
 use super::plugin::market::{is_theme_entry, market_list_curated};
@@ -45,9 +50,13 @@ pub const MIN_KEYWORD_CHARS: usize = 2;
 /// 默认返回几件、上限几件（u8：命令行的 --limit 就是这个类型）。
 pub const DEFAULT_LIMIT: u8 = 8;
 pub const MAX_LIMIT: u8 = 20;
-/// 技能市场每个关键词取评分前几。
-pub const SKILLHUB_PER_QUERY: u32 = 8;
-/// 单路联网等多久（秒）。
+/// 技能市场第一次每个关键词取多少条（按下载量）。实测（规则表认得的 72 个标签）：
+/// 取 20 条有 44 个标签凑得出 3 件名字对口的，取 30 条 55 个，取 50 条 57 个——30 是拐点。
+pub const SKILLHUB_FIRST_PAGE: u32 = 30;
+/// 第一次里名字对口的不足 [`KEEP_PER_KEYWORD`]、而且这一页是满的，再取一次这么多
+/// （接口上限）：凑得出的标签从 55 个到 61 个，只有 17 个标签需要这第二次。
+pub const SKILLHUB_DEEP_PAGE: u32 = 100;
+/// 单路联网等多久（秒）；一轮检索里两轮请求共用这一段时间。
 pub const TIMEOUT_SECS: u64 = 8;
 
 /// 数据源方法的返回类型（pub：[`SearchBackend`] 是公开出口，替身数据源要拼这个签名）。
@@ -55,22 +64,19 @@ pub type Query<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 两处数据源的取数出口（真实现走网络与缓存目录；测试给替身）。
 pub trait SearchBackend: Send + Sync {
-    fn skillhub(&self, keyword: &str) -> Query<'_, Result<Vec<SkillhubEntry>, String>>;
+    /// 技能市场按下载量排的第一页，取 `page_size` 条（上限 [`SKILLHUB_DEEP_PAGE`]）。
+    fn skillhub_page(&self, keyword: &str, page_size: u32) -> Query<'_, Result<Vec<SkillhubEntry>, String>>;
     fn piindex(&self) -> Query<'_, Result<Vec<PiindexEntry>, String>>;
 }
 
-/// 真实数据源：技能市场列表接口（关键词、按评分排序）与扩展库整份目录。
+/// 真实数据源：技能市场列表接口（关键词、按下载量排序）与扩展库整份目录。
 pub struct RealBackend;
 
 impl SearchBackend for RealBackend {
-    fn skillhub(&self, keyword: &str) -> Query<'_, Result<Vec<SkillhubEntry>, String>> {
+    fn skillhub_page(&self, keyword: &str, page_size: u32) -> Query<'_, Result<Vec<SkillhubEntry>, String>> {
         // 关键词先拿成自己的：返回的 future 只能借用 `self`，不能带调用方那个 &str。
         let keyword = keyword.to_string();
-        Box::pin(async move {
-            super::skillhub::skillhub_list(None, Some(&keyword), 1, SKILLHUB_PER_QUERY)
-                .await
-                .map(|r| r.entries)
-        })
+        Box::pin(async move { super::skillhub::skillhub_search(&keyword, page_size).await })
     }
 
     fn piindex(&self) -> Query<'_, Result<Vec<PiindexEntry>, String>> {
@@ -87,7 +93,7 @@ pub struct SearchPorts<'a> {
     pub cache_put: Box<dyn Fn(&str, &str) + Sync + 'a>,
     /// 查到的未装第三方件记进货架。
     pub seen: Box<dyn Fn(&SeenHit<'_>) -> Result<(), String> + Sync + 'a>,
-    /// 单路联网等多久；到点放弃那一路，其余照常。
+    /// 一轮检索联网总共等多久；到点放弃还没回来的那一路，其余照常。
     pub timeout: Duration,
 }
 
@@ -106,7 +112,7 @@ pub struct SeenHit<'a> {
     pub downloads: Option<i64>,
 }
 
-/// 生产出口：缓存与货架都落在 equipment.db；单路等 [`TIMEOUT_SECS`] 秒。
+/// 生产出口：缓存与货架都落在 equipment.db；一轮共等 [`TIMEOUT_SECS`] 秒。
 pub fn db_ports(backend: &dyn SearchBackend) -> SearchPorts<'_> {
     SearchPorts {
         backend,
@@ -128,7 +134,7 @@ pub fn db_ports(backend: &dyn SearchBackend) -> SearchPorts<'_> {
     }
 }
 
-/// 带缓存的数据源：同一个关键词 10 分钟内直接用上次的结果，不再联网。
+/// 带缓存的数据源：同一个词、同一页大小 10 分钟内直接用上次的结果，不再联网。
 pub struct CachedBackend<'a> {
     inner: &'a dyn SearchBackend,
     cache_get: &'a (dyn Fn(&str) -> Option<String> + Sync),
@@ -147,17 +153,17 @@ impl<'a> CachedBackend<'a> {
         }
     }
 
-    /// 这次检索哪些关键词 / 哪一路用的是缓存（空 = 全是现查的）。
+    /// 这次检索哪些页用的是缓存（空 = 全是现查的）。
     pub fn cache_hits(&self) -> Vec<String> {
         self.used.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
 impl SearchBackend for CachedBackend<'_> {
-    fn skillhub(&self, keyword: &str) -> Query<'_, Result<Vec<SkillhubEntry>, String>> {
+    fn skillhub_page(&self, keyword: &str, page_size: u32) -> Query<'_, Result<Vec<SkillhubEntry>, String>> {
         let keyword = keyword.to_string();
         Box::pin(async move {
-            let key = format!("skillhub:{keyword}");
+            let key = format!("skillhub:{page_size}:{keyword}");
             if let Some(payload) = (self.cache_get)(&key) {
                 if let Ok(entries) = serde_json::from_str::<Vec<SkillhubEntry>>(&payload) {
                     self.used
@@ -167,7 +173,7 @@ impl SearchBackend for CachedBackend<'_> {
                     return Ok(entries);
                 }
             }
-            let result = self.inner.skillhub(&keyword).await;
+            let result = self.inner.skillhub_page(&keyword, page_size).await;
             if let Ok(entries) = &result {
                 if let Ok(payload) = serde_json::to_string(entries) {
                     (self.cache_put)(&key, &payload);
@@ -268,7 +274,7 @@ pub struct SearchHit {
     pub stars: u8,
     /// 质量信号的原始数字（技能市场评分 / 扩展的周下载或 star）；官方件没有。
     pub score: Option<f64>,
-    /// 靠哪个关键词找到它的。
+    /// 靠哪个关键词找到它的（几个都对得上时算最对口的那个）。
     pub matched_keyword: String,
     #[serde(rename = "requires_api_key")]
     pub requires_api_key: bool,
@@ -292,11 +298,14 @@ pub struct SearchReport {
     pub rejected: Vec<String>,
     /// 哪一路没查成（空 = 都查成了）。
     pub failed: Vec<String>,
+    /// 技能市场这一路哪些关键词没查成（空 = 都查成了）。调用方拿它记「最近失败过」。
+    #[serde(skip)]
+    pub failed_keywords: Vec<String>,
     /// 一个关键词都没剩下，或每一路都没查成且一件都没查到。
     pub all_failed: bool,
 }
 
-/// 关键词整理：去空白、转小写、去重；太短的、超量的丢掉并说明原因。
+/// 关键词整理：去空白、转小写、去重；太短的、超量的、普通英文词市场查不准的丢掉并说明原因。
 pub fn normalize_keywords(raw: &[String]) -> (Vec<String>, Vec<String>) {
     let mut kept: Vec<String> = Vec::new();
     let mut rejected: Vec<String> = Vec::new();
@@ -311,6 +320,8 @@ pub fn normalize_keywords(raw: &[String]) -> (Vec<String>, Vec<String>) {
             ));
         } else if kept.contains(&word) {
             rejected.push(format!("关键词「{word}」重复"));
+        } else if equip_relevance::is_never_searched(&word) {
+            rejected.push(format!("「{word}」是常用词，市场查不准"));
         } else if kept.len() >= MAX_KEYWORDS {
             rejected.push(format!(
                 "关键词「{word}」超出上限：一次最多 {MAX_KEYWORDS} 个"
@@ -377,67 +388,233 @@ fn official_hits(keywords: &[String], installed: &InstalledSet) -> Vec<SearchHit
     out
 }
 
-fn skillhub_hits(
-    keyword: &str,
-    entries: Vec<SkillhubEntry>,
-    installed: &InstalledSet,
-) -> Vec<(SearchHit, f64)> {
-    let mut scored: Vec<(f64, SkillhubEntry)> = entries
-        .into_iter()
-        .map(|e| (score_of(&e.score), e))
-        .filter(|(_, e)| !e.slug.is_empty() && !installed.skillhub.contains(&e.slug))
-        .filter(|(_, e)| {
-            // 关键词（或缩写同组词）必须真的出现在 slug / 名称 / 说明里——与
-            // official_hits / piindex_hits 同一个 term_hits 口径。市场端是模糊
-            // 匹配：keyword=react 会带回 reactor-* / reactive-*，keyword=ci 会
-            // 带回 cic / cinematic-*（2026-12-13 实测），不校验就会把无关件
-            // 连同检索词写进货架（需求5 推荐跑偏的根因）。
-            let haystack =
-                fold(&[e.slug.clone(), e.name.clone(), e.description.clone()].join("\n"));
-            term_hits(&haystack, keyword)
-        })
-        .collect();
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.slug.cmp(&b.1.slug)));
-    // 评分排在本次结果后半的不返回（至少留一件）；没有一句话说明的不返回。
-    // 校验后一件都不剩就返回空——宁缺毋滥，不兜底（E4）。
-    let keep = scored.len().div_ceil(2).max(1);
-    scored
-        .into_iter()
-        .take(keep)
-        .filter(|(_, e)| !e.description.trim().is_empty())
-        .map(|(signal, e)| {
-            let title = if e.name.trim().is_empty() {
-                e.slug.clone()
-            } else {
-                e.name.clone()
-            };
-            (
-                SearchHit {
-                    r#ref: format!("skillhub:{}", e.slug),
-                    title,
-                    description: e.description.clone(),
-                    source: "skillhub",
-                    stars: stars_for_signal(signal),
-                    score: Some(signal),
-                    matched_keyword: keyword.to_string(),
-                    requires_api_key: e.requires_api_key,
-                    // 货架标签 = 市场真实分类（subCategories 的中文名）；下载量
-                    // 只有技能市场有。
-                    shelf_tags: e.sub_categories.clone(),
-                    downloads: e.downloads,
-                },
-                signal,
-            )
-        })
-        .collect()
+/// 留下来的一件第三方件：给界面 / 命令行用的字段，加上排序与入货架要用的依据。
+#[derive(Clone)]
+struct Third {
+    hit: SearchHit,
+    /// 质量信号（技能市场评分 / 扩展的周下载或 star）：入货架用。
+    signal: f64,
+    /// 同档同交叉时的先后：技能市场看总下载量，扩展看周下载或 star。
+    popularity: f64,
+    relevance: Relevance,
+    is_skill: bool,
+    basis: &'static str,
 }
 
-fn piindex_hits(
+/// 相关度高的在前：先比档位，再比交叉，再比下载量，最后按 ref（两端同序）。
+fn sort_third(items: &mut [Third]) {
+    items.sort_by(|a, b| {
+        b.relevance
+            .cmp(&a.relevance)
+            .then(b.popularity.total_cmp(&a.popularity))
+            .then(a.hit.r#ref.cmp(&b.hit.r#ref))
+    });
+}
+
+/// 技能市场查回来的一页里，对得上 `keyword` 的件，按相关度排好（没截断）。
+/// 关键词（或缩写同组词）必须真的出现在 slug / 名称 / 说明里——与 official_hits /
+/// piindex 同一个 term_hits 口径。市场端是模糊匹配：keyword=react 会带回 reactor-*，
+/// keyword=ci 会带回 cic / cinematic-*（2026-12-13 实测），不校验就会把无关件连同
+/// 检索词写进货架（需求5 推荐跑偏的根因）。普通英文词的关键词只认技术分类下的件。
+/// 一件真命中都没有就返回空——宁缺毋滥，不兜底（E4）。
+fn skillhub_picks(
+    keyword: &str,
+    keywords: &[String],
+    entries: &[SkillhubEntry],
+    installed: &InstalledSet,
+) -> Vec<Third> {
+    let strict = equip_relevance::needs_technical_category(keyword);
+    let mut out: Vec<Third> = Vec::new();
+    for entry in entries {
+        if entry.slug.is_empty() || installed.skillhub.contains(&entry.slug) {
+            continue;
+        }
+        if strict && !equip_relevance::is_technical_category(&entry.category) {
+            continue;
+        }
+        // 没有一句话说明的不返回。
+        if entry.description.trim().is_empty() {
+            continue;
+        }
+        let name_lower = fold(&[entry.slug.as_str(), entry.name.as_str()].join("\n"));
+        let description_lower = fold(&entry.description);
+        let relevance =
+            equip_relevance::relevance_of(keyword, keywords, &name_lower, &description_lower);
+        if relevance.level == 0 {
+            continue;
+        }
+        let title = if entry.name.trim().is_empty() {
+            entry.slug.clone()
+        } else {
+            entry.name.clone()
+        };
+        let signal = score_of(&entry.score);
+        out.push(Third {
+            hit: SearchHit {
+                r#ref: format!("skillhub:{}", entry.slug),
+                title,
+                description: entry.description.clone(),
+                source: "skillhub",
+                stars: stars_for_signal(signal),
+                score: Some(signal),
+                matched_keyword: keyword.to_string(),
+                requires_api_key: entry.requires_api_key,
+                // 货架标签 = 市场真实分类（subCategories 的中文名）；下载量
+                // 只有技能市场有。
+                shelf_tags: entry.sub_categories.clone(),
+                downloads: entry.downloads,
+            },
+            signal,
+            popularity: entry.downloads.unwrap_or(0) as f64,
+            relevance,
+            is_skill: true,
+            basis: "skillhub-score",
+        });
+    }
+    sort_third(&mut out);
+    out
+}
+
+/// 加深那一页在前（按下载量排的，本来就包含第一页的件）；第一页里它没有的接在
+/// 后面（两次请求之间市场变了）。
+fn merge_pages(deep: Vec<SkillhubEntry>, first: Vec<SkillhubEntry>) -> Vec<SkillhubEntry> {
+    let mut out = deep;
+    for entry in first {
+        if !out.iter().any(|kept| kept.slug == entry.slug) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// 总时限之内等一个请求；到点返回「没有返回」。
+async fn within<T>(
+    deadline: tokio::time::Instant,
+    query: Query<'_, Result<T, String>>,
+    timeout: Duration,
+) -> Result<T, String> {
+    match tokio::time::timeout_at(deadline, query).await {
+        Ok(result) => result,
+        Err(_) => Err(format!("{timeout:?} 内没有返回")),
+    }
+}
+
+/// 技能市场这一路的结果。
+struct SkillhubRoute {
+    /// 留下的件（每个关键词最对口的前几件）。
+    picks: Vec<Third>,
+    /// 没查成的原因（一次都没查成才写）。
+    failure: Option<String>,
+    /// 第一轮就没查成的关键词（加深没成不算：第一轮的件照用）。
+    failed_keywords: Vec<String>,
+    /// 第一轮查成了几个关键词。
+    ok: usize,
+}
+
+/// 技能市场这一路：每个关键词按下载量取一页（并行）；对口的不足、而且这一页是满的，
+/// 再取一次深的那一页。两轮共用一段总时限——加深那一轮只剩用剩的时间。
+async fn skillhub_route(
+    keywords: &[String],
+    installed: &InstalledSet,
+    ports: &SearchPorts<'_>,
+    deadline: tokio::time::Instant,
+) -> SkillhubRoute {
+    let timeout = ports.timeout;
+    let first_round = futures_util::future::join_all(keywords.iter().enumerate().map(
+        |(index, keyword)| {
+            let query =
+                ports
+                    .backend
+                    .skillhub_page(equip_relevance::market_keyword(keyword), SKILLHUB_FIRST_PAGE);
+            async move { (index, within(deadline, query, timeout).await) }
+        },
+    ))
+    .await;
+    let mut pages: Vec<Option<Vec<SkillhubEntry>>> = vec![None; keywords.len()];
+    let mut failed: Vec<Option<String>> = vec![None; keywords.len()];
+    for (index, result) in first_round {
+        match result {
+            Ok(entries) => pages[index] = Some(entries),
+            Err(reason) => failed[index] = Some(reason),
+        }
+    }
+
+    let mut picks: Vec<Vec<Third>> = vec![Vec::new(); keywords.len()];
+    let mut deepen: Vec<usize> = Vec::new();
+    for (index, keyword) in keywords.iter().enumerate() {
+        let Some(entries) = &pages[index] else {
+            continue;
+        };
+        picks[index] = skillhub_picks(keyword, keywords, entries, installed);
+        let on_topic = picks[index]
+            .iter()
+            .filter(|item| item.relevance.level == LEVEL_NAME)
+            .count();
+        // 这一页不满 = 市场里就这么多，再取也是这些。
+        if entries.len() >= SKILLHUB_FIRST_PAGE as usize && on_topic < KEEP_PER_KEYWORD {
+            deepen.push(index);
+        }
+    }
+    if !deepen.is_empty() {
+        log::info!(
+            "[equip-search] 对口的不足，加深一页：{}",
+            deepen.iter().map(|index| keywords[*index].as_str()).collect::<Vec<_>>().join("、")
+        );
+        let second_round =
+            futures_util::future::join_all(deepen.iter().map(|index| {
+                let query = ports.backend.skillhub_page(
+                    equip_relevance::market_keyword(&keywords[*index]),
+                    SKILLHUB_DEEP_PAGE,
+                );
+                async move { (*index, within(deadline, query, timeout).await) }
+            }))
+            .await;
+        for (index, result) in second_round {
+            let keyword = keywords[index].as_str();
+            match result {
+                Ok(more) => {
+                    let first = pages[index].take().unwrap_or_default();
+                    let merged = merge_pages(more, first);
+                    picks[index] = skillhub_picks(keyword, keywords, &merged, installed);
+                    pages[index] = Some(merged);
+                }
+                Err(reason) => log::info!("[equip-search] 「{keyword}」加深没成：{reason}"),
+            }
+        }
+    }
+
+    let mut route = SkillhubRoute {
+        picks: Vec::new(),
+        failure: None,
+        failed_keywords: Vec::new(),
+        ok: 0,
+    };
+    // 同一路只报一次失败（几个关键词各查一次，失败原因通常是同一个）。
+    for (index, reason) in failed.into_iter().enumerate() {
+        match reason {
+            Some(reason) => {
+                if route.failure.is_none() {
+                    route.failure = Some(format!("skillhub：{reason}"));
+                }
+                route.failed_keywords.push(keywords[index].clone());
+            }
+            None => route.ok += 1,
+        }
+    }
+    for mut per_keyword in picks {
+        per_keyword.truncate(KEEP_PER_KEYWORD);
+        route.picks.extend(per_keyword);
+    }
+    route
+}
+
+/// 扩展库里对得上关键词的件，按关键词分好、各留最对口的前几件。
+fn piindex_picks(
     keywords: &[String],
     list: &[PiindexEntry],
     installed: &InstalledSet,
-) -> Vec<(SearchHit, f64, &'static str)> {
-    let mut out = Vec::new();
+) -> Vec<Third> {
+    let mut per_keyword: Vec<Vec<Third>> = vec![Vec::new(); keywords.len()];
     for entry in list {
         // 主题不进推荐。
         if entry.kind_label.contains("主题") || entry.description.trim().is_empty() {
@@ -454,7 +631,26 @@ fn piindex_hits(
         if installed.pi.contains(&r#ref) {
             continue;
         }
-        let haystack = fold(
+        // 主题不进推荐。目录里有的主题没填形态（kind 是空的），名字和搜索词里带着
+        // theme——一并认出来（2026-12-13 实测：pi-digital-rust-theme 是一套配色，
+        // 名字里的 rust 是铁锈色，不挡的话会推给 Rust 项目）。
+        let name_lower = fold(
+            &[
+                entry.name.clone(),
+                entry.npm_package.clone().unwrap_or_default(),
+                entry.search_text.clone(),
+            ]
+            .join("\n"),
+        );
+        let themed = entry.kind_label.contains("主题")
+            || name_lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| word == "theme" || word == "themes");
+        if themed {
+            continue;
+        }
+        // 先便宜地筛一遍：整份目录有一万多件，一个关键词都对不上就不必逐档细算。
+        let quick = fold(
             &[
                 entry.name.clone(),
                 entry.npm_package.clone().unwrap_or_default(),
@@ -463,9 +659,10 @@ fn piindex_hits(
             ]
             .join("\n"),
         );
-        let Some(keyword) = keywords.iter().find(|k| term_hits(&haystack, k)) else {
+        if !keywords.iter().any(|keyword| term_hits(&quick, keyword)) {
             continue;
-        };
+        }
+        let description_lower = fold(&entry.description);
         let (signal, stars_basis) = match entry.weekly_downloads {
             Some(weekly) => (weekly as f64, "weekly-downloads"),
             None => match entry.stars {
@@ -481,29 +678,45 @@ fn piindex_hits(
             .filter(|t| !t.is_empty())
             .map(str::to_string)
             .collect::<Vec<String>>();
-        out.push((
-            SearchHit {
-                r#ref,
-                title: entry.name.clone(),
-                description: entry.description.clone(),
-                source: "piindex",
-                stars: stars_for_signal(signal),
-                score: Some(signal),
-                matched_keyword: keyword.clone(),
-                requires_api_key: false,
-                shelf_tags,
-                // 扩展库没有总下载量（只有周下载，已进 stars_note）。
-                downloads: None,
-            },
-            signal,
-            stars_basis,
-        ));
+        for (index, keyword) in keywords.iter().enumerate() {
+            let relevance =
+                equip_relevance::relevance_of(keyword, keywords, &name_lower, &description_lower);
+            if relevance.level == 0 {
+                continue;
+            }
+            per_keyword[index].push(Third {
+                hit: SearchHit {
+                    r#ref: r#ref.clone(),
+                    title: entry.name.clone(),
+                    description: entry.description.clone(),
+                    source: "piindex",
+                    stars: stars_for_signal(signal),
+                    score: Some(signal),
+                    matched_keyword: keyword.clone(),
+                    requires_api_key: false,
+                    shelf_tags: shelf_tags.clone(),
+                    // 扩展库没有总下载量（只有周下载，已进 stars_note）。
+                    downloads: None,
+                },
+                signal,
+                popularity: signal,
+                relevance,
+                is_skill: false,
+                basis: stars_basis,
+            });
+        }
+    }
+    let mut out = Vec::new();
+    for mut items in per_keyword {
+        sort_third(&mut items);
+        items.truncate(KEEP_PER_KEYWORD);
+        out.extend(items);
     }
     out
 }
 
-/// 检索：整理 → 官方件（本地）→ 技能市场（并行、各自超时）→ 扩展库 → 过滤 → 汇总。
-/// 任何一路失败都不影响其它路；全失败返回空加原因。
+/// 检索：整理 → 官方件（本地）→ 技能市场（并行、加深一轮、共用时限）→ 扩展库 →
+/// 相关度排序 → 汇总。任何一路失败都不影响其它路；全失败返回空加原因。
 pub async fn search(
     raw_keywords: &[String],
     source: Source,
@@ -518,6 +731,7 @@ pub async fn search(
         items: Vec::new(),
         rejected,
         failed: Vec::new(),
+        failed_keywords: Vec::new(),
         all_failed: false,
     };
     if keywords.is_empty() {
@@ -530,107 +744,70 @@ pub async fn search(
     let mut official = official_hits(&keywords, installed);
     official.truncate(limit);
 
-    // 第三方：每件带着它的信号与星级依据；同一个 ref 只留信号最高的那一次。
-    #[allow(clippy::type_complexity)]
-    let mut third: Vec<(SearchHit, f64, bool, &'static str)> = Vec::new();
-    let push_third = |third: &mut Vec<(SearchHit, f64, bool, &'static str)>,
-                      hit: SearchHit,
-                      signal: f64,
-                      is_skill: bool,
-                      basis: &'static str| {
-        match third.iter_mut().find(|(h, _, _, _)| h.r#ref == hit.r#ref) {
-            // 找到它的关键词记第一个（关键词按顺序处理）。
-            Some((_, existing_signal, _, _)) => {
-                if signal > *existing_signal {
-                    *existing_signal = signal;
-                }
-            }
-            None => third.push((hit, signal, is_skill, basis)),
-        }
-    };
-
+    let mut third: Vec<Third> = Vec::new();
     let mut routes = 0usize;
     let mut routes_failed = 0usize;
     let timeout = ports.timeout;
+    let deadline = tokio::time::Instant::now() + timeout;
+
     if matches!(source, Source::All | Source::Skillhub) {
         routes += 1;
-        let queries: Vec<Query<'_, Result<Vec<SkillhubEntry>, String>>> =
-            keywords.iter().map(|k| ports.backend.skillhub(k)).collect();
-        let results = futures_util::future::join_all(
-            queries
-                .into_iter()
-                .map(|query| tokio::time::timeout(timeout, query)),
-        )
-        .await;
-        let mut any_ok = false;
-        // 同一路只报一次失败（几个关键词各查一次，失败原因通常是同一个）。
-        let mut reported = false;
-        for (keyword, result) in keywords.iter().zip(results) {
-            match result {
-                Ok(Ok(entries)) => {
-                    any_ok = true;
-                    for (hit, signal) in skillhub_hits(keyword, entries, installed) {
-                        push_third(&mut third, hit, signal, true, "skillhub-score");
-                    }
-                }
-                Ok(Err(e)) => {
-                    if !reported {
-                        report.failed.push(format!("skillhub：{e}"));
-                        reported = true;
-                    }
-                }
-                Err(_) => {
-                    if !reported {
-                        report
-                            .failed
-                            .push(format!("skillhub：{timeout:?} 内没有返回"));
-                        reported = true;
-                    }
-                }
-            }
+        let route = skillhub_route(&keywords, installed, ports, deadline).await;
+        if let Some(reason) = route.failure {
+            report.failed.push(reason);
         }
-        if !any_ok {
+        report.failed_keywords.extend(route.failed_keywords);
+        if route.ok == 0 {
             routes_failed += 1;
         }
+        third.extend(route.picks);
     }
     if matches!(source, Source::All | Source::Piindex) {
         routes += 1;
         let mut ok = false;
-        match tokio::time::timeout(timeout, ports.backend.piindex()).await {
-            Ok(Ok(list)) => {
+        match within(deadline, ports.backend.piindex(), timeout).await {
+            Ok(list) => {
                 ok = true;
-                for (hit, signal, basis) in piindex_hits(&keywords, &list, installed) {
-                    push_third(&mut third, hit, signal, false, basis);
-                }
+                third.extend(piindex_picks(&keywords, &list, installed));
             }
-            Ok(Err(e)) => report.failed.push(format!("piindex：{e}")),
-            Err(_) => report
-                .failed
-                .push(format!("piindex：{timeout:?} 内没有返回")),
+            Err(e) => report.failed.push(format!("piindex：{e}")),
         }
         if !ok {
             routes_failed += 1;
         }
     }
 
-    // 副作用：查到的未装第三方件写进货架（旁路资产，失败只记日志）。标签存
+    // 同一个 ref 被几个关键词找到：留最对口的那一次。
+    sort_third(&mut third);
+    let mut unique: Vec<Third> = Vec::new();
+    for item in third {
+        if !unique.iter().any(|kept: &Third| kept.hit.r#ref == item.hit.r#ref) {
+            unique.push(item);
+        }
+    }
+    let third = unique;
+
+    // 副作用：留下的未装第三方件写进货架（旁路资产，失败只记日志）。标签存
     // 市场真实分类；靠哪个关键词找到它不再入库（v0.10.1 需求5 改动2），排查
     // 线索在这里记一笔日志。
     let mut traced: Vec<String> = Vec::new();
-    for (hit, _, _, basis) in &third {
+    for item in &third {
         if let Err(e) = (ports.seen)(&SeenHit {
-            r#ref: &hit.r#ref,
-            title: &hit.title,
-            tags: &hit.shelf_tags,
-            stars: hit.stars,
-            stars_basis: basis,
-            stars_note: &hit.score.map(|s| format!("{s}")).unwrap_or_default(),
-            description: &hit.description,
-            downloads: hit.downloads,
+            r#ref: &item.hit.r#ref,
+            title: &item.hit.title,
+            tags: &item.hit.shelf_tags,
+            stars: item.hit.stars,
+            stars_basis: item.basis,
+            stars_note: &item.signal.to_string(),
+            description: &item.hit.description,
+            downloads: item.hit.downloads,
         }) {
-            log::warn!("[equip-search] 货架入库失败 ref={}: {e}", hit.r#ref);
+            log::warn!("[equip-search] 货架入库失败 ref={}: {e}", item.hit.r#ref);
         } else {
-            traced.push(format!("{}→{}", hit.matched_keyword, hit.r#ref));
+            traced.push(format!(
+                "{}→{}",
+                item.hit.matched_keyword, item.hit.r#ref
+            ));
         }
     }
     if !traced.is_empty() {
@@ -641,16 +818,15 @@ pub async fn search(
         );
     }
 
-    // 汇总：第三方按信号从高到低（同信号按 ref）；技能和扩展各占不超过一半名额。
-    third.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.r#ref.cmp(&b.0.r#ref)));
+    // 汇总：第三方已经按相关度排好；技能和扩展各占不超过一半名额。
     let remaining = limit.saturating_sub(official.len());
     let cap = remaining.div_ceil(2);
     let (mut skills, mut extensions) = (0usize, 0usize);
-    for (hit, _, is_skill, _) in third {
+    for item in third {
         if official.len() >= limit {
             break;
         }
-        let used = if is_skill {
+        let used = if item.is_skill {
             &mut skills
         } else {
             &mut extensions
@@ -659,7 +835,7 @@ pub async fn search(
             continue;
         }
         *used += 1;
-        official.push(hit);
+        official.push(item.hit);
     }
     report.items = official;
     report.all_failed = routes > 0 && routes_failed == routes && report.items.is_empty();
@@ -684,11 +860,23 @@ mod tests {
         sub_categories: &[&str],
         downloads: Option<i64>,
     ) -> SkillhubEntry {
+        skill_in(slug, description, score, sub_categories, downloads, "")
+    }
+
+    /// 再带上市场的分类 key（dev-programming / business-ops …）。
+    fn skill_in(
+        slug: &str,
+        description: &str,
+        score: f64,
+        sub_categories: &[&str],
+        downloads: Option<i64>,
+        category: &str,
+    ) -> SkillhubEntry {
         SkillhubEntry {
             slug: slug.to_string(),
             name: slug.to_string(),
             description: description.to_string(),
-            category: String::new(),
+            category: category.to_string(),
             sub_categories: sub_categories.iter().map(|c| c.to_string()).collect(),
             downloads,
             score: serde_json::json!(score),
@@ -701,6 +889,20 @@ mod tests {
 
     fn ext(name: &str, pkg: &str, description: &str, weekly: u64, kind: &str) -> PiindexEntry {
         ext_categorized(name, pkg, description, weekly, kind, "")
+    }
+
+    /// 再带上搜索词（扩展库目录给的搜索关键词）。
+    fn ext_search(
+        name: &str,
+        pkg: &str,
+        description: &str,
+        weekly: u64,
+        kind: &str,
+        search_text: &str,
+    ) -> PiindexEntry {
+        let mut entry = ext(name, pkg, description, weekly, kind);
+        entry.search_text = search_text.to_string();
+        entry
     }
 
     /// 带中文分类（多分类以「/」连接，与扩展库接口同一形态）的扩展件。
@@ -728,19 +930,44 @@ mod tests {
         }
     }
 
-    /// 计数替身：记每个关键词查了几次；可以让某一路失败或卡住。全部在内存里，不联网。
+    /// 一页「大杂烩」：名字里没有这个词、只在说明开头提到——市场按下载量排在前面的多是这种。
+    fn fillers(count: usize, keyword: &str) -> Vec<SkillhubEntry> {
+        (0..count)
+            .map(|i| {
+                skill(
+                    &format!("filler-{i:02}"),
+                    &format!("通用工具箱 {i}：{keyword} 项目的常用操作"),
+                    1000.0 - i as f64,
+                )
+            })
+            .collect()
+    }
+
+    /// 计数替身：记技能市场被拿什么词、取多少条查过；可以让某一路失败或卡住。
+    /// 全部在内存里，不联网。
     #[derive(Default)]
     struct FakeBackend {
         skillhub_calls: AtomicUsize,
         piindex_calls: AtomicUsize,
         skillhub_fail: Mutex<bool>,
+        /// 加深那一页（比第一页大）要不到；第一页照常。
+        deep_fail: Mutex<bool>,
         piindex_fail: Mutex<bool>,
         hang: Mutex<bool>,
+        asked: Mutex<Vec<(String, u32)>>,
     }
 
     impl SearchBackend for FakeBackend {
-        fn skillhub(&self, keyword: &str) -> Query<'_, Result<Vec<SkillhubEntry>, String>> {
+        fn skillhub_page(
+            &self,
+            keyword: &str,
+            page_size: u32,
+        ) -> Query<'_, Result<Vec<SkillhubEntry>, String>> {
             self.skillhub_calls.fetch_add(1, Ordering::SeqCst);
+            self.asked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((keyword.to_string(), page_size));
             let keyword = keyword.to_string();
             Box::pin(async move {
                 if *self.hang.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -749,8 +976,13 @@ mod tests {
                 if *self.skillhub_fail.lock().unwrap_or_else(|e| e.into_inner()) {
                     return Err("网络不可用".to_string());
                 }
+                if page_size > SKILLHUB_FIRST_PAGE
+                    && *self.deep_fail.lock().unwrap_or_else(|e| e.into_inner())
+                {
+                    return Err("网络不可用".to_string());
+                }
                 Ok(match keyword.as_str() {
-                    // 五件取前三（前半），其中一件没有说明 → 最后只剩两件。
+                    // 名字里带 rust 的三件（其中一件没有说明）+ 一件只在说明里提到的通用件。
                     "rust" => vec![
                         skill_full(
                             "rust-top",
@@ -760,19 +992,17 @@ mod tests {
                             Some(1200),
                         ),
                         skill("rust-nodesc", "", 800.0),
-                        skill("shared-kit", "rust 与 tauri 通用的工具集", 700.0),
+                        skill_full("shared-kit", "rust 与 tauri 通用的工具集", 700.0, &[], Some(5000)),
                         skill("rust-mid", "rust 调试工具", 500.0),
                         skill("rust-low", "rust 代码片段", 10.0),
                     ],
-                    // 三件取前两件；shared-kit 也被 rust 找到。
                     "tauri" => vec![
                         skill_full("tauri-kit", "tauri 组件合集", 900.0, &["前端开发"], None),
-                        skill("shared-kit", "rust 与 tauri 通用的工具集", 800.0),
+                        skill_full("shared-kit", "rust 与 tauri 通用的工具集", 800.0, &[], Some(5000)),
                         skill("tauri-low", "tauri 零碎", 100.0),
                     ],
                     // 市场端模糊匹配的真实形态（2026-12-13 实测）：keyword=react
-                    // 带回 reactor-* / reactive-*，keyword=ci 带回 cic /
-                    // cinematic-* / city-*——名字和说明里根本没有那个词。
+                    // 带回 reactor-* / reactive-*——名字和说明里根本没有那个词。
                     "react" => vec![
                         skill(
                             "reactor-vessel-procurement-radar",
@@ -791,6 +1021,80 @@ mod tests {
                             50003.2,
                         ),
                     ],
+                    // 交叉：两件都叫 vite，其中一件的说明里还带 react。
+                    "vite" => vec![
+                        skill_full("vite-starter", "Vite 脚手架", 1.0, &[], Some(900)),
+                        skill_full(
+                            "vite-starter-react",
+                            "Vite 脚手架，带 React 模板",
+                            1.0,
+                            &[],
+                            Some(300),
+                        ),
+                    ],
+                    // 被两个关键词同时找到的一件（名字里两个词都有）。
+                    "alpha" => vec![
+                        skill_full("alpha-beta-kit", "alpha 与 beta 通用的工具集", 700.0, &[], None),
+                        skill("alpha-pro", "alpha 开发专家", 900.0),
+                    ],
+                    "beta" => vec![
+                        skill_full("alpha-beta-kit", "alpha 与 beta 通用的工具集", 800.0, &[], None),
+                        skill("beta-pro", "beta 开发专家", 900.0),
+                    ],
+                    // 普通英文词：市场里同名的有电子显微镜（生意类分类）。
+                    "electron" => vec![
+                        skill_in(
+                            "electron-microscope-procurement-radar",
+                            "电子显微镜招投标商机查询",
+                            85000.0,
+                            &[],
+                            Some(22000),
+                            "business-ops",
+                        ),
+                        skill_in(
+                            "electron",
+                            "构建安全的 Electron 桌面应用",
+                            900.0,
+                            &[],
+                            Some(3754),
+                            "dev-programming",
+                        ),
+                        skill_in(
+                            "desktop-kit",
+                            "跨平台桌面工具，支持 electron",
+                            800.0,
+                            &[],
+                            None,
+                            "life-service",
+                        ),
+                    ],
+                    // 换词：标签 go 是拿 golang 去查的（返回的件有的写作 go，有的写作 golang）。
+                    "golang" => vec![
+                        skill_full("golang-idioms", "Go 语言惯用写法", 1.0, &[], Some(1326)),
+                        skill_full("go-web-expert", "Go Web 开发专家", 1.0, &[], None),
+                    ],
+                    // 加深用：第一页（30 条）全是只在说明里提到的，深的那页末尾才有 3 件对口的。
+                    "deep" => {
+                        if page_size <= SKILLHUB_FIRST_PAGE {
+                            fillers(30, "deep")
+                        } else {
+                            let mut page = fillers(97, "deep");
+                            page.push(skill("deep-pro", "deep 开发专家", 1.0));
+                            page.push(skill("deep-kit", "deep 工具集", 1.0));
+                            page.push(skill("deep-lab", "deep 实验室", 1.0));
+                            page
+                        }
+                        }
+                    // 第一页里就有 4 件对口的：不用加深。
+                    "rich" => {
+                        let mut page = fillers(26, "rich");
+                        for name in ["rich-a", "rich-b", "rich-c", "rich-d"] {
+                            page.push(skill(name, "rich 开发助手", 1.0));
+                        }
+                        page
+                    }
+                    // 市场里一共只有 8 件：这一页不满，不用加深。
+                    "thin" => fillers(8, "thin"),
                     _ => vec![],
                 })
             })
@@ -820,11 +1124,28 @@ mod tests {
                     ),
                     ext("No Desc", "npm:no-desc", "", 9000, "扩展包"),
                     ext("Night Theme", "npm:night-theme", "深色主题包", 9000, "主题"),
+                    // 目录里没填形态的一套配色：名字里的 rust 是铁锈色。
+                    ext_search(
+                        "pi-digital-rust-theme",
+                        "npm:pi-digital-rust-theme",
+                        "受损坏硬件启发的温暖技术反乌托邦配色",
+                        25,
+                        "",
+                        "Dark Themes themes",
+                    ),
                     ext(
                         "Python Kit",
                         "npm:python-kit",
                         "python 工具集",
                         100,
+                        "扩展包",
+                    ),
+                    // 周下载很大，但 python 只出现在说明里。
+                    ext(
+                        "Data Wizard",
+                        "npm:data-wizard",
+                        "数据处理，可用 python 脚本扩展",
+                        90000,
                         "扩展包",
                     ),
                 ])
@@ -841,7 +1162,7 @@ mod tests {
     }
 
     impl Memory {
-        /// 出口全在内存里；单路时限压到 50 毫秒（「卡住就放弃」的用例不用真等）。
+        /// 出口全在内存里；一轮的时限压到 50 毫秒（「卡住就放弃」的用例不用真等）。
         fn ports<'a>(&'a self, backend: &'a dyn SearchBackend) -> SearchPorts<'a> {
             SearchPorts {
                 backend,
@@ -894,6 +1215,10 @@ mod tests {
 
     fn set(flag: &Mutex<bool>, value: bool) {
         *flag.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+
+    fn asked(backend: &FakeBackend) -> Vec<(String, u32)> {
+        backend.asked.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// 输入整理与失败（B01-CU-8）：太短的、超量的丢掉并说明原因；一个都不剩
@@ -953,7 +1278,7 @@ mod tests {
         assert!(empty.all_failed && empty.items.is_empty() && empty.keywords.is_empty());
         assert_eq!(backend.skillhub_calls.load(Ordering::SeqCst), 0);
 
-        // 技能市场失败：官方件与扩展库照常返回，失败的那一路写明。
+        // 技能市场失败：官方件与扩展库照常返回，失败的那一路写明、没查成的关键词点名。
         set(&backend.skillhub_fail, true);
         let partial = run(
             &["rust", "review"],
@@ -975,6 +1300,7 @@ mod tests {
             "{}",
             partial.failed[0]
         );
+        assert_eq!(partial.failed_keywords, ["rust", "review"]);
         assert!(!partial.all_failed);
         set(&backend.skillhub_fail, false);
 
@@ -991,6 +1317,7 @@ mod tests {
         .await;
         assert!(refs(&partial).contains(&"skillhub:rust-top".to_string()));
         assert!(partial.failed.iter().any(|f| f.starts_with("piindex")));
+        assert!(partial.failed_keywords.is_empty());
         set(&backend.piindex_fail, false);
 
         // 全失败：关键词没有任何本地命中、两路都失败 → 空加原因。
@@ -1061,10 +1388,10 @@ mod tests {
         );
     }
 
-    /// 过滤与汇总（B01-CU-7）：没有说明的不返回；评分在同批后半的不返回；官方件
-    /// 在前；第三方按信号排；技能和扩展各占不超过一半；同一个技能只出现一次。
+    /// 汇总（B01-CU-7）：官方件在前；第三方按相关度排；技能和扩展各占不超过一半
+    /// 名额；同一个技能被两个关键词找到只出现一次；已装的不再返回。
     #[tokio::test]
-    async fn filtering_and_summary() {
+    async fn summary_and_caps() {
         let backend = FakeBackend::default();
         let memory = Memory::default();
         let report = run(
@@ -1083,25 +1410,14 @@ mod tests {
                 "curated:pi-lens",
                 "pi:npm:rust-lens",
                 "skillhub:rust-top",
-                "skillhub:shared-kit"
+                "skillhub:rust-low",
+                "skillhub:rust-mid"
             ],
-            "官方件在前，第三方按信号排"
+            "官方件在前；第三方都是名字里带 rust 的，同档按下载量"
         );
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         // 关键词 review 命中的是官方件（标签里有它），不靠技能市场。
         assert_eq!(report.items[0].matched_keyword, "review");
-
-        // rust-mid 有说明但排在后半；rust-nodesc 在前半但没有说明。
-        let three = run(
-            &["rust"],
-            Source::Skillhub,
-            8,
-            &InstalledSet::default(),
-            &backend,
-            &memory,
-        )
-        .await;
-        assert_eq!(refs(&three), ["skillhub:rust-top", "skillhub:shared-kit"]);
 
         // 名额：limit=3、官方件 1 件 → 剩 2 个名额，技能与扩展各不超过一半（各 1）。
         let tight = run(
@@ -1125,9 +1441,9 @@ mod tests {
             refs(&tight)
         );
 
-        // 同一个技能被两个关键词找到：只出现一次。
+        // 同一个技能被两个关键词找到：只出现一次，算在先对上它的那个关键词名下。
         let both = run(
-            &["rust", "tauri"],
+            &["alpha", "beta"],
             Source::Skillhub,
             8,
             &InstalledSet::default(),
@@ -1136,19 +1452,14 @@ mod tests {
         )
         .await;
         assert_eq!(
-            both.items
-                .iter()
-                .filter(|h| h.r#ref == "skillhub:shared-kit")
-                .count(),
-            1
+            refs(&both),
+            ["skillhub:alpha-beta-kit", "skillhub:alpha-pro", "skillhub:beta-pro"],
+            "通用的那件两个关键词都对得上（交叉到另一个），排在前面；各只出现一次"
         );
         assert_eq!(
-            both.items
-                .iter()
-                .find(|h| h.r#ref == "skillhub:shared-kit")
-                .unwrap()
-                .matched_keyword,
-            "rust"
+            both.items[0].matched_keyword,
+            "alpha",
+            "两个关键词一样对得上：算在第一个名下"
         );
 
         // 已装的不再返回：官方件按 id、技能按 slug、扩展按规范后的 ref。
@@ -1175,7 +1486,293 @@ mod tests {
         );
     }
 
-    /// 检索缓存（B01-CU-9）：同一组关键词 10 分钟内第二次不发请求；换一组照常发。
+    /// 对口的排在大杂烩前面（2026-12-13）：名字里带这个标签的在前（下载量多的在前），
+    /// 只在说明开头提了一嘴的在后。按评分排会让 7 万人下载的大杂烩压过对口的件。
+    #[tokio::test]
+    async fn on_topic_items_rank_ahead_of_bigger_generalists() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let report = run(
+            &["rust"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&report),
+            ["skillhub:rust-top", "skillhub:rust-low", "skillhub:rust-mid"],
+            "名字里带 rust 的三件在前（同档按下载量、再按 ref）；只在说明里提到的 shared-kit 排在后面，凑不进前三"
+        );
+    }
+
+    /// 交叉：同档里，同时对上项目里别的标签的排在前面（vite + react 一起查时，
+    /// 带 React 模板的那件排在下载量更高的通用脚手架前面；只查 vite 时反过来）。
+    #[tokio::test]
+    async fn items_that_also_match_another_keyword_of_the_same_search_come_first() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let alone = run(
+            &["vite"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&alone),
+            ["skillhub:vite-starter", "skillhub:vite-starter-react"],
+            "只查 vite：没有交叉可比，下载量多的在前"
+        );
+        let together = run(
+            &["react", "vite"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&together),
+            ["skillhub:vite-starter-react", "skillhub:vite-starter", "skillhub:react-video-composer-cn"],
+            "同查 react：同时带 react 的排到前面；名字里带 react 的那件交叉不到别的，按 ref 排在下载量更高的后面"
+        );
+        assert_eq!(
+            together.items[0].matched_keyword,
+            "vite",
+            "算在它最对口的那个关键词名下"
+        );
+    }
+
+    /// 加深：第一页（30 条）是满的、名字对口的不足 3 件 → 再取一次 100 条，
+    /// 对口的件从深的那页里挑出来。
+    #[tokio::test]
+    async fn a_full_page_with_too_few_on_topic_items_is_deepened_once() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let report = run(
+            &["deep"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            asked(&backend),
+            [("deep".to_string(), 30), ("deep".to_string(), 100)],
+            "先取 30，不够再取 100"
+        );
+        assert_eq!(
+            refs(&report),
+            ["skillhub:deep-kit", "skillhub:deep-lab", "skillhub:deep-pro"],
+            "三件对口的都在深的那页的末尾"
+        );
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+
+    /// 不加深的三种情形：第一页里对口的已经够 3 件；这一页不满（市场里就这么多）；
+    /// 加深那一页要不到（第一轮挑的照用，也不算这一路失败）。
+    #[tokio::test]
+    async fn deepening_is_skipped_when_it_cannot_add_anything() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let rich = run(
+            &["rich"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(refs(&rich), ["skillhub:rich-a", "skillhub:rich-b", "skillhub:rich-c"]);
+        assert_eq!(asked(&backend), [("rich".to_string(), 30)], "对口的够 3 件：不再取");
+
+        let backend = FakeBackend::default();
+        let thin = run(
+            &["thin"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&thin),
+            ["skillhub:filler-00", "skillhub:filler-01", "skillhub:filler-02"],
+            "对口的不足，也只能留说明开头提到的前三件"
+        );
+        assert_eq!(asked(&backend), [("thin".to_string(), 30)], "这一页不满：不再取");
+
+        let backend = FakeBackend::default();
+        set(&backend.deep_fail, true);
+        let kept = run(
+            &["deep"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&kept),
+            ["skillhub:filler-00", "skillhub:filler-01", "skillhub:filler-02"],
+            "加深没成：用第一轮挑的"
+        );
+        assert!(kept.failed.is_empty() && kept.failed_keywords.is_empty(), "加深没成不算这一路失败");
+    }
+
+    /// 普通英文词的标签只认技术分类下的件：电子显微镜（生意类）不返回、不入货架。
+    #[tokio::test]
+    async fn a_common_english_word_only_trusts_items_filed_under_a_technical_category() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let report = run(
+            &["electron"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&report),
+            ["skillhub:electron"],
+            "名字里带 electron 的电子显微镜（下载量更大）不要"
+        );
+        assert_eq!(
+            memory.shelf().iter().map(|(r, _, _, _)| r.as_str()).collect::<Vec<_>>(),
+            ["skillhub:electron"]
+        );
+    }
+
+    /// 换词：标签 go 是拿 golang 去市场查的；返回的件照旧按标签 go 校验
+    /// （同组缩写认得 golang），算在 go 名下。
+    #[tokio::test]
+    async fn some_tags_are_asked_with_a_more_specific_word() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let report = run(
+            &["go"],
+            Source::Skillhub,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(asked(&backend), [("golang".to_string(), 30)]);
+        assert_eq!(refs(&report), ["skillhub:golang-idioms", "skillhub:go-web-expert"]);
+        assert_eq!(report.items[0].matched_keyword, "go");
+        assert_eq!(report.keywords, ["go"]);
+    }
+
+    /// 普通英文词、市场查出来全是别的东西的标签（echo / fiber / rocket）：不查，说明原因。
+    #[test]
+    fn a_common_english_word_the_market_mixes_up_is_not_searched() {
+        let (kept, rejected) = normalize_keywords(&["echo".to_string(), "rust".to_string()]);
+        assert_eq!(kept, ["rust"]);
+        assert_eq!(rejected.len(), 1, "{rejected:?}");
+        assert!(rejected[0].contains("「echo」"), "{rejected:?}");
+    }
+
+    /// 每个关键词只留最对口的前 3 件，进货架的也只有这几件。
+    #[tokio::test]
+    async fn only_the_best_three_per_keyword_join_the_shelf() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        run(
+            &["rust", "tauri"],
+            Source::Skillhub,
+            20,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        let mut shelf: Vec<String> = memory
+            .shelf()
+            .into_iter()
+            .map(|(r, _, _, _)| r)
+            .collect();
+        shelf.sort();
+        assert_eq!(
+            shelf,
+            [
+                "skillhub:rust-low",
+                "skillhub:rust-mid",
+                "skillhub:rust-top",
+                "skillhub:shared-kit",
+                "skillhub:tauri-kit",
+                "skillhub:tauri-low"
+            ],
+            "rust 留三件、tauri 留三件；没有说明的 rust-nodesc 不留"
+        );
+
+        // 一个关键词对口的超过 3 件：只留前 3 件。
+        let memory = Memory::default();
+        run(
+            &["rich"],
+            Source::Skillhub,
+            20,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        let mut shelf: Vec<String> = memory
+            .shelf()
+            .into_iter()
+            .map(|(r, _, _, _)| r)
+            .collect();
+        shelf.sort();
+        assert_eq!(shelf, ["skillhub:rich-a", "skillhub:rich-b", "skillhub:rich-c"]);
+    }
+
+    /// 扩展库同一套相关度：名字里带关键词的排在「周下载很大、只在说明里提到」的前面。
+    /// 目录里没填形态的配色主题（名字里的 rust 是铁锈色）不进推荐。
+    #[tokio::test]
+    async fn extensions_are_ranked_the_same_way_and_a_palette_is_not_a_rust_tool() {
+        let backend = FakeBackend::default();
+        let memory = Memory::default();
+        let report = run(
+            &["python"],
+            Source::Piindex,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(refs(&report), ["pi:npm:python-kit", "pi:npm:data-wizard"]);
+        let report = run(
+            &["rust"],
+            Source::Piindex,
+            8,
+            &InstalledSet::default(),
+            &backend,
+            &memory,
+        )
+        .await;
+        assert_eq!(
+            refs(&report),
+            ["pi:npm:rust-lens"],
+            "名字里带 rust 的配色主题不要"
+        );
+    }
+
+    /// 检索缓存（B01-CU-9）：同一组关键词 10 分钟内第二次不发请求；换一组照常发；
+    /// 缓存按「词 + 页大小」分开记。
     #[tokio::test]
     async fn same_keywords_reuse_the_cached_results() {
         let backend = FakeBackend::default();
@@ -1200,7 +1797,13 @@ mod tests {
         assert_eq!(backend.piindex_calls.load(Ordering::SeqCst), 1);
         let (second, hits) = run_cached(&["rust", "tauri"]).await;
         assert_eq!(refs(&second), refs(&first), "结果一致");
-        assert_eq!(hits.len(), 3, "两个关键词 + 扩展库都走缓存：{hits:?}");
+        let mut sorted = hits.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            ["piindex:list", "skillhub:30:rust", "skillhub:30:tauri"],
+            "两个关键词 + 扩展库都走缓存：{hits:?}"
+        );
         assert_eq!(
             backend.skillhub_calls.load(Ordering::SeqCst),
             2,
@@ -1222,7 +1825,7 @@ mod tests {
 
     /// 检索入库的标签与下载量（改动2 / 改动3）：货架标签存市场真实分类——
     /// 技能市场是 subCategories 的中文名、扩展库是 category 按「/」拆开，
-    /// 检索词不再写进标签；技能市场的下载量跟着入库；被过滤掉的不进；
+    /// 检索词不再写进标签；技能市场的下载量跟着入库；没留下的不进；
     /// 已装的不进。
     #[tokio::test]
     async fn found_items_join_the_shelf_with_market_categories() {
@@ -1271,7 +1874,7 @@ mod tests {
             Some(None),
             "扩展库没有总下载量"
         );
-        assert!(tags_of("skillhub:rust-mid").is_none(), "被过滤掉的不进货架");
+        assert!(tags_of("skillhub:rust-nodesc").is_none(), "没有说明的不进货架");
         // 已装的不进货架。
         let installed = InstalledSet {
             skillhub: ["rust-top".to_string()].into_iter().collect(),

@@ -209,6 +209,15 @@ fn downloads_of(v: &serde_json::Value) -> Option<i64> {
     parsed.filter(|n| *n >= 0)
 }
 
+/// 列表怎么排。`score` 是市场的排序分（市场页的「综合」）：带关键词查时它是按关键词
+/// 临时算的相关度，同一件东西换个词查、隔一会儿再查分数都不一样，不是质量信号。
+/// `downloads` 按总下载量。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Score,
+    Downloads,
+}
+
 /// 列表（场景分组 / 关键词搜索 / 分页）。网络失败返回 Err（前端给重试态，
 /// 不阻塞其它两源）。
 pub async fn skillhub_list(
@@ -217,10 +226,32 @@ pub async fn skillhub_list(
     page: u32,
     page_size: u32,
 ) -> Result<SkillhubListResult, String> {
+    skillhub_list_sorted(scene, keyword, page, page_size, Sort::Score).await
+}
+
+/// 插件推荐拿一个关键词查一页（按下载量，第一页）：市场里用的人最多的排在前，
+/// 对不对口由调用方分档判断（`agent::equip_relevance`）。
+pub async fn skillhub_search(keyword: &str, page_size: u32) -> Result<Vec<SkillhubEntry>, String> {
+    skillhub_list_sorted(None, Some(keyword), 1, page_size, Sort::Downloads)
+        .await
+        .map(|result| result.entries)
+}
+
+async fn skillhub_list_sorted(
+    scene: Option<&str>,
+    keyword: Option<&str>,
+    page: u32,
+    page_size: u32,
+    sort: Sort,
+) -> Result<SkillhubListResult, String> {
     let page = page.max(1);
     // 上限 100（上游 API 实测接受；前端每页条数选择器最大档）。
     let page_size = page_size.clamp(1, 100);
-    let mut url = format!("{API_BASE}/api/skills?sortBy=score&page={page}&pageSize={page_size}");
+    let sort_by = match sort {
+        Sort::Score => "score",
+        Sort::Downloads => "downloads",
+    };
+    let mut url = format!("{API_BASE}/api/skills?sortBy={sort_by}&page={page}&pageSize={page_size}");
     if let Some(category) = scene.and_then(skillhub_category_for_scene) {
         url.push_str(&format!("&category={category}"));
     }
