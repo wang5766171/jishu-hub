@@ -839,7 +839,7 @@ export const v0101UiCases = [
     name: "消息区与工具卡：气泡淡底、工具卡不铺投影带状态点、间距分级",
     feature: "消息区 / 工具卡（紧凑工作台）",
     steps: "打开一个带用户气泡的会话 → 量气泡：圆角、内边距、底色是不是淡底、字色；量消息行之间的间距 → 找「已工作」那一行：圆角、有没有投影、表头多高、有没有状态点、表头铺没铺底色 → 展开它，量里面的工具卡 → 回放的消息行没有入场动画",
-    expect: "气泡 18px 圆角、上下 10px / 左右 16px、底色跟配色走（浅色 / 彩色是带透明度的淡底、不是实色；深色是实色的蓝灰底）、字是正文字色；消息行之间 12px；工具卡 14px 圆角、没有投影、表头不低于 32px、不铺底色、最前面有状态点；回放的消息行没有入场动画",
+    expect: "气泡 18px 圆角、上下 10px / 左右 16px、底色跟配色走（等于配色给的用户气泡底色：浅色 / 彩色是带透明度的淡底、不是实色；深色是实色）、字是正文字色；消息行之间 12px；工具卡 14px 圆角、没有投影、表头不低于 32px、不铺底色、最前面有状态点；回放的消息行没有入场动画",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -851,6 +851,16 @@ export const v0101UiCases = [
       const px = (value) => parseFloat(value);
       const facts = await page.evaluate(() => {
         const bubble = document.querySelector('[data-user-message] [class*="message-user-bg"]');
+        // 配色给的气泡底色：往气泡所在的位置挂一个临时探针读同一个令牌再摘掉——主题插件可以逐名覆盖
+        // 这个令牌（官方示范主题「午夜蓝」就把它换成实色蓝），所以不能拿某一个配色的数写死
+        let themeBg = null;
+        if (bubble) {
+          const probe = document.createElement("span");
+          probe.style.cssText = "position:absolute;pointer-events:none;background:var(--message-user-bg)";
+          bubble.parentElement.appendChild(probe);
+          themeBg = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+        }
         // 消息行 = 列表容器（.message-stream 下面那一层）的直接子元素；第一遍选择器少写了一层，量到 0 行还不报错
         const rows = [...document.querySelectorAll('[data-turn-scope="main"] .message-stream > div > [data-message-index]')];
         const work = document.querySelector("[data-turn-work]");
@@ -866,7 +876,7 @@ export const v0101UiCases = [
         };
         return {
           bubble: bubble
-            ? { ...card(bubble), padding: getComputedStyle(bubble).padding, bg: getComputedStyle(bubble).backgroundColor, fg: getComputedStyle(bubble).color, wrapMax: getComputedStyle(bubble.parentElement).maxWidth, wrapRatio: +(bubble.parentElement.getBoundingClientRect().width / bubble.parentElement.parentElement.getBoundingClientRect().width).toFixed(3) }
+            ? { ...card(bubble), padding: getComputedStyle(bubble).padding, bg: getComputedStyle(bubble).backgroundColor, themeBg, fg: getComputedStyle(bubble).color, wrapMax: getComputedStyle(bubble.parentElement).maxWidth, wrapRatio: +(bubble.parentElement.getBoundingClientRect().width / bubble.parentElement.parentElement.getBoundingClientRect().width).toFixed(3) }
             : null,
           rowGaps: rows.slice(1).map((row, i) => +(row.getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom).toFixed(1)),
           // 正文字色按解析后的颜色比（令牌原文是 hsl，气泡上读到的是 rgb）
@@ -881,13 +891,14 @@ export const v0101UiCases = [
       const pad = facts.bubble.padding.split(" ").map(px);
       if (Math.abs(pad[0] - 9.4) > 0.6 || Math.abs(pad[1] - 15) > 0.6) bad.push(`气泡内边距 ${facts.bubble.padding}（应约 9.4px 15px）`);
       if (facts.bubble.shadow !== "none") bad.push(`气泡带投影 ${facts.bubble.shadow}`);
-      // 气泡底色跟配色走（index.css 的 --message-user-bg）：浅色 / 彩色是带透明度的强调色淡底；
-      // 深色是实色的蓝灰底（令牌 --static-tint-bluish-850 = hsl(215 25% 22%)；深底上叠半透明强调色会发灰）
+      // 气泡底色跟配色走（index.css 的 --message-user-bg；主题插件可以逐名覆盖它）：量到的必须等于配色
+      // 给的值。浅色 / 彩色是带透明度的强调色淡底；深色是实色（深底上叠半透明强调色会发灰）
+      const bubbleAlpha = /rgba?\(([^)]+)\)/.exec(facts.bubble.bg)?.[1]?.split(/[ ,/]+/).map(Number)[3] ?? 1;
+      if (facts.bubble.bg !== facts.bubble.themeBg) bad.push(`气泡底色 ${facts.bubble.bg}，配色给的是 ${facts.bubble.themeBg}`);
       if (facts.theme === "dark") {
-        if (facts.bubble.bg !== "rgb(42, 54, 70)") bad.push(`气泡底色 ${facts.bubble.bg}（深色配色应是蓝灰底 rgb(42, 54, 70)）`);
-      } else {
-        const alpha = /rgba?\(([^)]+)\)/.exec(facts.bubble.bg)?.[1]?.split(/[ ,/]+/).map(Number) ?? [];
-        if (!(alpha.length === 4 ? alpha[3] < 0.2 : false)) bad.push(`气泡底色 ${facts.bubble.bg}（${facts.theme || "当前"}配色下应是带透明度的淡底）`);
+        if (bubbleAlpha < 1) bad.push(`气泡底色 ${facts.bubble.bg}（深色配色应是实色）`);
+      } else if (!(bubbleAlpha < 0.2)) {
+        bad.push(`气泡底色 ${facts.bubble.bg}（${facts.theme || "当前"}配色下应是带透明度的淡底）`);
       }
       if (facts.bubble.fg !== facts.foreground) bad.push(`气泡字色 ${facts.bubble.fg}，正文字色 ${facts.foreground}（应一样）`);
       if (facts.bubble.wrapMax !== "70%") bad.push(`气泡限宽 ${facts.bubble.wrapMax}（应 70%）`);
