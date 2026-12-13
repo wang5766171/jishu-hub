@@ -530,6 +530,15 @@ pub fn add_project(path: &str) -> Option<Project> {
     build_project_from_path(path, &marked_lead_sessions())
 }
 
+/// 人主动「添加项目」以后：把项目从「已移除」里放出来，不然添加了列表里也不出现。
+///
+/// 「已移除」按项目的编码名记，和哪家智能体无关，所以这一步放在所有智能体共用的那一层（命令里）。
+/// 以前只有别家智能体的添加动作自己会取消隐藏，内置智能体那一份只建会话目录、漏了这一步：
+/// 项目移除以后再添加，命令返回成功，项目却还在「已移除」里。写登记簿失败了如实报错，不吞。
+pub fn unhide_added_project(project: &Project) -> Result<(), String> {
+    crate::hub::unhide_project(&project.encoded_name).map_err(|e| format!("没能取消隐藏：{e}"))
+}
+
 /// 登记一个目录成项目，结果带回来（任务指挥台的自动登记用，v0.10.0 需求2 装包后第七轮反馈第 3 条）。
 /// 和 [`add_project`] 的差别：写登记簿失败了如实报错（那边是吞掉的——扫列表时登记不上，下次再扫
 /// 就是；这边登记不上，步骤就没有地方跑，不能报「已登记」）；`unhide` 为假时不取消隐藏——用户藏起来

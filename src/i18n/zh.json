@@ -182,7 +182,7 @@
     "viewSessions": "查看会话",
     "openInTerminal": "在终端打开",
     "removeProject": "移除项目",
-    "removeProjectConfirm": "确认从列表中移除该项目？（不会删除实际文件；之后可在项目管理页的「已隐藏的项目」里找回）",
+    "removeProjectConfirm": "项目已移除，可再次添加进行管理",
     "hiddenSection": "已隐藏的项目（{{count}}）",
     "hiddenSectionHint": "被移除的项目记在这里，取消隐藏后回到列表",
     "unhide": "取消隐藏",

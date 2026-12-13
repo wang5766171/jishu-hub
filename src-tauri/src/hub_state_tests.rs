@@ -252,3 +252,31 @@ fn unhide_removes_only_the_named_project_from_the_hidden_set() {
     assert!(unhide_project("D--Code--beta").is_ok());
     assert!(load_hidden_set().is_empty());
 }
+
+/// 人主动「添加项目」以后，项目要从「已移除」里出来（按它的编码名，和哪家智能体无关）。
+/// 以前只有别家智能体的添加动作自己会取消隐藏，内置智能体那一份不会：项目移除以后再添加，
+/// 命令返回成功，项目却还留在「已移除」里、列表里不出现。
+#[test]
+fn adding_a_project_back_takes_it_out_of_the_hidden_set() {
+    let (_dir, _guard) = isolated();
+    let work = tempfile::tempdir().expect("临时目录");
+    let dir = work.path().join("alpha");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.to_str().unwrap();
+    // 内置智能体的项目也是按这个编码名认的（它的添加动作返回的就是这样的项目）
+    let project = crate::project::project_from_agent_path(path, "jishu-self", 0, None).unwrap();
+    assert_eq!(project.encoded_name, crate::project::encode_project_path(path));
+
+    // 「移除项目」记下的是它的编码名
+    hide_project(&project.encoded_name).unwrap();
+    assert!(is_project_hidden(&project.encoded_name).unwrap());
+
+    crate::project::unhide_added_project(&project).unwrap();
+    assert!(!is_project_hidden(&project.encoded_name).unwrap());
+
+    // 别的「已移除」的项目不受影响；没移除过的项目再添加一次也无害
+    hide_project("D--Code--other").unwrap();
+    crate::project::unhide_added_project(&project).unwrap();
+    assert!(is_project_hidden("D--Code--other").unwrap());
+    assert!(!is_project_hidden(&project.encoded_name).unwrap());
+}

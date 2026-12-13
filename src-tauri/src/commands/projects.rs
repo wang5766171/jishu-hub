@@ -36,10 +36,15 @@ pub(crate) fn add_project(
     let s = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
-    s.registry
+    let added = s
+        .registry
         .require_agent(&agent_id)?
         .add_project(&path)
-        .ok_or_else(|| format!("No project directory found at: {}", path))
+        .ok_or_else(|| format!("No project directory found at: {}", path))?;
+    // 人主动添加的项目不能还留在「已移除」里。各家智能体的添加动作各管各的，内置智能体那一份
+    // 不会取消隐藏（移除以后再添加，加不回来）——所以放在这里，哪一家都走一遍。
+    project::unhide_added_project(&added)?;
+    Ok(added)
 }
 
 #[tauri::command]

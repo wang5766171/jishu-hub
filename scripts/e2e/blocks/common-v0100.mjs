@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { expect, escapeRegExp } from "../lib-pw.mjs";
+import { expect, escapeRegExp, runPowerShell } from "../lib-pw.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..", "..", "..");
@@ -271,6 +271,32 @@ export async function restoreChinese(ctx) {
 
 // ── 项目卡片 / 项目详情 ──
 export const projectSearchBox = (page) => page.getByPlaceholder("搜索项目名称或标签...");
+// ── 系统的「选择文件夹」窗口（项目管理页「打开目录」弹出来的那一个）──
+const FOLDER_PICKER_PS1 = path.join(HERE, "folder-picker.ps1");
+const psQuote = (s) => `'${String(s).replaceAll("'", "''")}'`;
+/** 开发实例的进程号：按可执行路径认（target\debug 下面的那一个），安装版的不算。 */
+async function devInstancePid() {
+  const out = await runPowerShell(
+    "(Get-Process jishu-hub -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\\target\\debug\\*' } | Select-Object -First 1).Id",
+  );
+  const pid = out.trim();
+  if (!/^\d+$/.test(pid)) throw new Error(`找不到开发实例的进程（读到「${pid.slice(0, 60)}」）`);
+  return pid;
+}
+/**
+ * 回答系统的「选择文件夹」窗口。这个窗口是系统的，浏览器自动化够不着：用窗口消息把目录填进它的输入框、
+ * 点它的确定钮——不发按键、不抢焦点，只认开发实例的进程。先点「打开目录」，紧接着调这一个（它等窗口出来，最多 20 秒）。
+ * 返回脚本输出的一句话（picked: 填进去的路径）；窗口没出来 / 找不到输入框 / 找不到确定钮，如实抛错。
+ */
+export async function pickFolderInNativeDialog(dir) {
+  return runPowerShell(`& ${psQuote(FOLDER_PICKER_PS1)} -TargetPid ${await devInstancePid()} -Folder ${psQuote(dir)}`);
+}
+/** 收尾用：开发实例还留着没回答的「选择文件夹」窗口的话，关掉它（点了「打开目录」以后用例中途失败会留下一个）。 */
+export async function closeNativeFolderPicker() {
+  return runPowerShell(`& ${psQuote(FOLDER_PICKER_PS1)} -TargetPid ${await devInstancePid()} -CloseOnly`).catch(
+    (e) => `没收掉：${String(e?.message ?? e).slice(0, 120)}`,
+  );
+}
 /** 项目卡片（按显示名全等）。 */
 export const projectCard = (page, name) =>
   page
@@ -323,7 +349,7 @@ export async function removeProjectViaGui(ctx, name, { dir } = {}) {
   await panel.getByRole("tab", { name: /^信息/ }).click();
   const remove = panel.getByRole("button", { name: "移除项目", exact: true });
   await remove.click();
-  const dlg = page.getByRole("dialog").filter({ hasText: "确认从列表中移除该项目" });
+  const dlg = page.getByRole("dialog").filter({ hasText: "项目已移除，可再次添加进行管理" });
   await expect(dlg).toBeVisible({ timeout: 5000 });
   await dlg.getByRole("button", { name: "确认", exact: true }).click();
   await expect(dlg).toBeHidden({ timeout: 8000 });

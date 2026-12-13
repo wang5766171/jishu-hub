@@ -9,7 +9,7 @@
  *
  * B 高频面刷新的几块：UL-11 / UL-12 侧栏（行系统、折叠）、UL-13 输入区、UL-14 消息区与工具卡、UL-15 git 分支浮层、UL-16 标签栏、
  * UL-17 / UL-18 产物中心换归属不收起（看板、会话页）。
- * UL-29 启动落在哪个项目上（加载层底下不画没有项目的会话页）；UL-30 关当前标签时接盘的标签要打得开（固定名单里有项目已经不在清单里）；UL-31 关不了的时候不画关闭钮（别的标签一个个关到只剩当前一个、经「+」再开一个；收尾把关掉的标签开回来）。
+ * UL-29 启动落在哪个项目上（加载层底下不画没有项目的会话页）；UL-30 关当前标签时接盘的标签要打得开（固定名单里有项目已经不在清单里）；UL-31 关不了的时候不画关闭钮（别的标签一个个关到只剩当前一个、经「+」再开一个；收尾把关掉的标签开回来）；UL-32 移除项目以后经「打开目录」加回来（系统的「选择文件夹」窗口用窗口消息回答，只认开发实例的进程；管理页上选的不是内置智能体时如实跳过）。
  * UL-19 指挥台：任务条徽标完整、看板和新建表单按令牌（卡片 / 单选卡 / 行）。
  * UL-22 标题栏窗框融合：一排 40px、没有底线，左区和页面左栏同宽同底同一条右缘线、跟着侧栏一起收起，标签条落在内容的底色上，拖拽区纪律还在。
  * C 决策信息常驻：UL-24 上下文水位环默认装、窄宽下还在、指挥台会话页签同款；UL-25 用量看板的保温花费单列、和账对得上；
@@ -21,7 +21,7 @@ import { escapeRegExp, expect } from "../lib-pw.mjs";
 import { formatMoney } from "../../lib/money.mjs";
 import os from "node:os";
 import path from "node:path";
-import { artifactCenter, closeArtifactCenter, closeProjectTab, createDisposableProject, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pinnedTabs, projectKnown, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
+import { artifactCenter, closeArtifactCenter, closeNativeFolderPicker, closeProjectTab, createDisposableProject, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pickFolderInNativeDialog, pinnedTabs, projectCard, projectKnown, projectSearchBox, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage, starterInput } from "./command-center.mjs";
 
 /** 标题栏标签条现在放不放得下、有几个标签。 */
@@ -3080,6 +3080,109 @@ export const v0101UiCases = [
         独自一个时: { 关闭钮: alone.closeButtons, 标签宽: alone.width },
         旁边有打得开的标签时: { 关闭钮: xShown.closeButtons, 标签宽: xShown.width },
         关掉以后落在: back.name,
+      };
+    },
+  },
+  {
+    id: "UL-32",
+    name: "移除项目以后经「打开目录」加回来：项目回到清单里，切到别的项目它的标签还在",
+    feature: "项目管理页 · 移除项目 / 打开目录",
+    steps: "找一个只用内置智能体的测试项目 → 经界面「移除项目」（确认框里写着「项目已移除，可再次添加进行管理」）→ 点「打开目录」、在系统的「选择文件夹」窗口里选回这个目录 → 看应用是不是进到了这个项目 → 切回原来的项目 → 看它的标签还在不在、「+」的清单和项目管理页里有没有它",
+    expect: "确认框写的是「项目已移除，可再次添加进行管理」；加回来以后应用进到这个项目，它在项目清单里、「+」的清单里、项目管理页的卡片里；切回原来的项目以后它的标签还在标签条上",
+    needs: "none",
+    restore: async (ctx) => {
+      const notes = [];
+      notes.push(await closeNativeFolderPicker());
+      const target = ctx.state.addBackTarget;
+      ctx.state.addBackTarget = null;
+      if (target) {
+        try {
+          // 没加回来的：按「取消隐藏」那个按钮调的同一条命令放出来，再点「刷新项目」
+          if (!(await projectKnown(ctx, target.path))) await ctx.app.invoke("unhide_project", { encodedName: target.encoded });
+          await refreshProjects(ctx);
+          if (target.closeTab && (await pinnedTabs(ctx)).some((tab) => tab.name === target.name)) await closeProjectTab(ctx, target.name);
+        } catch (e) {
+          notes.push(`没收干净：${String(e?.message ?? e).slice(0, 120)}`);
+        }
+      }
+      await settleWorkspace(ctx).catch(() => {});
+      return notes.filter(Boolean).join("；") || "不需要";
+    },
+    // 判别线：加回来以后项目不在清单里（「+」里没有、项目管理页没有卡片）/ 切走以后它的标签没了 —— 会红。
+    // 「打开目录」用的是管理页上选中的那一个智能体：这一条要它是内置智能体（它的添加动作只建会话目录，不会把项目
+    // 从「已移除」里放出来——放到所有智能体共用的那一层去放）；管理页上选的是别家时如实跳过。
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await settleWorkspace(ctx);
+      const manageAgent = await page.evaluate(() => localStorage.getItem("jishu-hub.manageAgentId"));
+      if (manageAgent && manageAgent !== "jishu-self") ctx.skip(`管理页上选中的智能体是「${manageAgent}」，这一条要的是内置智能体：没量到`);
+      const norm = (dir) => String(dir).replaceAll("\\", "/").toLowerCase().replace(/\/+$/, "");
+      const projectsDir = norm(process.env.JISHU_E2E_PROJECTS_DIR || path.join(os.homedir(), ".jishu-hub-e2e-projects"));
+      const from = await app.currentProjectName();
+      const proj = (await app.invoke("scan_projects")).find(
+        (p) =>
+          norm(p.path).startsWith(projectsDir + "/") &&
+          p.name !== from &&
+          Array.isArray(p.agent_ids) &&
+          p.agent_ids.length === 1 &&
+          p.agent_ids[0] === "jishu-self",
+      );
+      if (!proj) ctx.skip("测试项目目录下没有只用内置智能体的项目：这一条没量到");
+      const tabWasOpen = (await pinnedTabs(ctx)).some((tab) => tab.name === proj.name);
+      ctx.state.addBackTarget = { name: proj.name, path: proj.path, encoded: proj.encoded_name, closeTab: !tabWasOpen };
+
+      // 移除（确认框的文字由 removeProjectViaGui 认：认不到就等不到框）
+      await removeProjectViaGui(ctx, proj.name, { dir: proj.path });
+      if (await projectKnown(ctx, proj.path)) throw new Error("移除以后项目清单里还有它");
+      await ctx.shot("UL32-移除以后");
+
+      // 打开目录：系统的「选择文件夹」窗口用窗口消息回答
+      await openManage(ctx);
+      await page.getByRole("button", { name: "打开目录", exact: true }).first().click({ timeout: 8000 });
+      await pickFolderInNativeDialog(proj.path);
+      await expect.poll(() => app.currentProjectName(), { timeout: 20000 }).toBe(proj.name);
+      await waitSessionTitles(ctx, 30);
+      await ctx.shot("UL32-加回来以后");
+
+      const inList = await projectKnown(ctx, proj.path);
+      const inPlus = (await listPlusProjects(ctx)).some((item) => item.name === proj.name);
+      await openManage(ctx);
+      await page.locator('button[title="刷新项目"]').click();
+      await app.sleep(800);
+      const box = projectSearchBox(page);
+      await box.fill(proj.name);
+      const hasCard = await projectCard(page, proj.name).first().isVisible().catch(() => false);
+      await box.fill("");
+      await ctx.shot("UL32-加回来以后的项目管理页");
+
+      // 切回原来的项目：它的标签该还在
+      await settleWorkspace(ctx);
+      await page
+        .locator("div[draggable][title]")
+        .filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(from) + "$") }) })
+        .first()
+        .click();
+      await waitSessionTitles(ctx, 30);
+      const tabs = (await pinnedTabs(ctx)).map((tab) => tab.name);
+      await ctx.shot("UL32-切回原来的项目以后");
+
+      const bad = [];
+      if (!inList) bad.push("加回来以后项目清单里没有它");
+      if (!inPlus) bad.push("「+」的清单里没有它");
+      if (!hasCard) bad.push("项目管理页里没有它的卡片");
+      if (!tabs.includes(proj.name)) bad.push(`切回「${from}」以后它的标签不在标签条上了（标签：${tabs.join("、") || "无"}）`);
+      if (bad.length) throw new Error(bad.join("；"));
+      // 这一趟多出来的标签收掉（原先开着的不动）
+      if (!tabWasOpen) await closeProjectTab(ctx, proj.name);
+      return {
+        管理页上选中的智能体: manageAgent ?? "内置智能体（没另存过，取默认）",
+        项目: proj.name,
+        确认框: "项目已移除，可再次添加进行管理",
+        加回来以后进到了: proj.name,
+        在项目清单里: inList,
+        "在「+」的清单里": inPlus,
+        项目管理页的卡片: hasCard,
+        切回以后它的标签在: true,
       };
     },
   },
