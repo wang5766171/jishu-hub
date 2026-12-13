@@ -76,10 +76,20 @@ pub struct SkillhubEntry {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// 英文 key（如 dev-programming）：照旧解析，但不进货架标签（E7——英文
+    /// key 参与整词匹配只有噪音）。
     #[serde(default)]
     pub category: String,
+    /// 市场给的子分类中文名（subCategories[].name）：去重、保持接口顺序、
+    /// 最多 8 个；取不到是空数组。货架标签的原料（v0.10.1 需求5 改动2）。
     #[serde(default)]
-    pub downloads: serde_json::Value,
+    pub sub_categories: Vec<String>,
+    /// 总下载量：列表在顶层、详情在 stats 里；转不成非负整数就是空。
+    #[serde(default)]
+    pub downloads: Option<i64>,
+    /// 平台排序分（内部质量信号：匹配的同批中位数线与同分排序读它，不对外
+    /// 显示）。只取顶层 `score`——详情端点没有它，为空就是空，不退化到
+    /// `stats.stars`（那是收藏数，E5）。
     #[serde(default)]
     pub score: serde_json::Value,
     #[serde(default)]
@@ -150,16 +160,9 @@ fn entry_from_value(v: &serde_json::Value) -> SkillhubEntry {
             &["summary"],
         ]),
         category: as_str(&[&["category"]]),
-        downloads: v
-            .get("downloads")
-            .or_else(|| v.get("stats").and_then(|s| s.get("downloads")))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-        score: v
-            .get("score")
-            .or_else(|| v.get("stats").and_then(|s| s.get("stars")))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
+        sub_categories: sub_categories_of(v),
+        downloads: downloads_of(v),
+        score: v.get("score").cloned().unwrap_or(serde_json::Value::Null),
         version: as_str(&[&["version"], &["latestVersion", "version"]]),
         requires_api_key: flag(&[&["labels", "requires_api_key"]]),
         publisher_verified: flag(&[
@@ -169,6 +172,41 @@ fn entry_from_value(v: &serde_json::Value) -> SkillhubEntry {
         ]),
         publisher_name: as_str(&[&["publisher", "name"], &["authorVerifiedHandle"]]),
     }
+}
+
+/// subCategories[].name → 子分类中文名：去重、保持接口顺序、最多 8 个。
+fn sub_categories_of(v: &serde_json::Value) -> Vec<String> {
+    /// 货架标签的子分类上限（与 equipment_db 的每行标签上限同数）。
+    const MAX_SUB_CATEGORIES: usize = 8;
+    let mut out: Vec<String> = Vec::new();
+    let Some(arr) = v.get("subCategories").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for item in arr {
+        let Some(name) = item.get("name").and_then(|n| n.as_str()) else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() || out.len() >= MAX_SUB_CATEGORIES || out.iter().any(|n| n == name) {
+            continue;
+        }
+        out.push(name.to_string());
+    }
+    out
+}
+
+/// 总下载量：顶层 `downloads`，没有再取 `stats.downloads`；转不成非负整数
+/// （负数、乱串、非整数）就是空——不编一个出来。
+fn downloads_of(v: &serde_json::Value) -> Option<i64> {
+    let raw = v
+        .get("downloads")
+        .or_else(|| v.get("stats").and_then(|s| s.get("downloads")))?;
+    let parsed = match raw {
+        serde_json::Value::Number(n) => n.as_i64(),
+        serde_json::Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    parsed.filter(|n| *n >= 0)
 }
 
 /// 列表（场景分组 / 关键词搜索 / 分页）。网络失败返回 Err（前端给重试态，
@@ -663,6 +701,93 @@ mod tests {
         assert!(e.requires_api_key);
         assert!(e.publisher_verified);
         assert_eq!(e.publisher_name, "官方");
+    }
+
+    /// score 只取顶层（E5）：详情端点没有 score、只有 stats.stars（收藏数）——
+    /// 收藏数不能冒充排序分混进质量线。
+    #[test]
+    fn score_does_not_fall_back_to_stats_stars() {
+        let v: serde_json::Value =
+            serde_json::json!({ "slug": "demo", "name": "Demo", "stats": { "stars": 7 } });
+        let e = super::entry_from_value(&v);
+        assert_eq!(
+            e.score,
+            serde_json::Value::Null,
+            "只有 stats.stars 时 score 为空，不退化"
+        );
+    }
+
+    /// subCategories 的中文名是货架标签的原料（改动2 / E7）：去重、保持接口
+    /// 顺序、最多 8 个；英文 key 的 category 照旧解析但不进标签；取不到是空。
+    #[test]
+    fn sub_categories_take_names_deduped_and_capped() {
+        let names = [
+            "代码生成",
+            "Bug 修复",
+            "代码生成", // 同名去重
+            "后端开发",
+            "安全扫描",
+            "配置生成",
+            "文档",
+            "测试",
+            "部署",
+            "监控",
+            "超出的", // 第 9 个之后的截掉
+        ];
+        let cats: Vec<serde_json::Value> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| serde_json::json!({ "key": format!("k{i}"), "name": name }))
+            .collect();
+        let v: serde_json::Value = serde_json::json!({
+            "slug": "demo", "name": "Demo",
+            "category": "dev-programming",
+            "subCategories": cats,
+        });
+        let e = super::entry_from_value(&v);
+        assert_eq!(
+            e.sub_categories,
+            [
+                "代码生成",
+                "Bug 修复",
+                "后端开发",
+                "安全扫描",
+                "配置生成",
+                "文档",
+                "测试",
+                "部署"
+            ],
+            "去重、保持接口顺序、最多 8 个"
+        );
+        assert_eq!(e.category, "dev-programming", "英文 key 照旧解析");
+        let bare = super::entry_from_value(&serde_json::json!({ "slug": "x", "name": "X" }));
+        assert!(bare.sub_categories.is_empty(), "取不到是空数组");
+    }
+
+    /// downloads 两端都认（改动3）：列表在顶层、详情在 stats 里；转不成非负
+    /// 整数就是空。
+    #[test]
+    fn downloads_reads_top_level_then_stats_as_a_count() {
+        let top = super::entry_from_value(&serde_json::json!({
+            "slug": "a", "name": "A", "downloads": 2570628
+        }));
+        assert_eq!(top.downloads, Some(2570628), "顶层的 downloads");
+        let stats = super::entry_from_value(&serde_json::json!({
+            "slug": "b", "name": "B", "stats": { "downloads": 4330 }
+        }));
+        assert_eq!(stats.downloads, Some(4330), "stats 里的 downloads");
+        for (why, raw) in [
+            ("负数", serde_json::json!(-5)),
+            ("乱串", serde_json::json!("abc")),
+            ("非整数", serde_json::json!(6367.5)),
+        ] {
+            let v = super::entry_from_value(&serde_json::json!({
+                "slug": "c", "name": "C", "downloads": raw
+            }));
+            assert!(v.downloads.is_none(), "{why}转不成非负整数就是空");
+        }
+        let none = super::entry_from_value(&serde_json::json!({ "slug": "d", "name": "D" }));
+        assert_eq!(none.downloads, None, "没有就是空");
     }
 
     /// 评审 P1-5：slug 白名单守卫——路径穿越样例全部拒绝，正常样例放行。

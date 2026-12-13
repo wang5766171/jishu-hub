@@ -68,6 +68,7 @@ pub(crate) async fn project_profile_remove_tag(
 
 /// 见过即入库：市场里打开一件第三方件的详情、或检索带它回来时调用——写入或
 /// 更新货架行（没装的状态），标签与已有的取并集。旁路资产：失败只回报，不挡界面。
+/// `downloads` 是技能市场的总下载量（市场详情会传）：给了就覆盖并刷新取值时刻。
 #[tauri::command]
 pub(crate) async fn equip_note_seen(
     r#ref: String,
@@ -77,6 +78,7 @@ pub(crate) async fn equip_note_seen(
     stars_basis: Option<String>,
     stars_note: Option<String>,
     description: Option<String>,
+    downloads: Option<i64>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         equipment_db::shelf_seen(&equipment_db::SeenItem {
@@ -87,8 +89,63 @@ pub(crate) async fn equip_note_seen(
             stars_basis: stars_basis.as_deref().unwrap_or("signals"),
             stars_note: stars_note.as_deref().unwrap_or(""),
             description: description.as_deref().unwrap_or(""),
+            downloads,
         })
     })
     .await
     .map_err(|e| format!("记货架行的任务没有跑完: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 市场详情的下载量入参（改动3）：equip_note_seen 给了 downloads 就写进
+    /// 货架并记取值时刻；再记一次没给，不冲掉已有的值。
+    #[tokio::test]
+    async fn note_seen_records_downloads_and_keeps_them_without_new_values() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let db = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_EQUIPMENT_DB", db.path().join("equipment.db"));
+        equipment_db::ensure_schema().unwrap();
+        equip_note_seen(
+            "skillhub:cic".to_string(),
+            Some("全国电子印章互认平台".to_string()),
+            Some(vec!["电子签章".to_string()]),
+            Some(5),
+            Some("skillhub-score".to_string()),
+            Some("100000".to_string()),
+            Some("跨省电子印章互认".to_string()),
+            Some(2570628),
+        )
+        .await
+        .unwrap();
+        let row = || {
+            equipment_db::tags_list()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.r#ref == "skillhub:cic")
+                .expect("行在")
+        };
+        let first = row();
+        assert_eq!(first.downloads, Some(2570628));
+        assert!(first.downloads_at.is_some());
+        // 再记一次、没给下载量：保留原值。
+        equip_note_seen(
+            "skillhub:cic".to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(row().downloads, Some(2570628), "没给不冲掉");
+        std::env::remove_var("JISHU_EQUIPMENT_DB");
+    }
 }

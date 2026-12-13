@@ -123,6 +123,11 @@ pub fn ensure_schema() -> Result<(), String> {
             "stars_note",
             "TEXT NOT NULL DEFAULT ''",
         )?;
+        // v0.10.1 需求5 改造（展示口径）：货架存技能市场的总下载量——旧行与
+        // 取不到的都是 NULL（不拿 score 或收藏数顶替），downloads_at 记它是
+        // 什么时候取到的；downloads 为 NULL 时它也是 NULL。
+        add_column_if_missing(conn, "equipment_tags", "downloads", "INTEGER")?;
+        add_column_if_missing(conn, "equipment_tags", "downloads_at", "INTEGER")?;
         Ok(())
     })
 }
@@ -194,6 +199,10 @@ pub struct EquipmentTagRow {
     pub description: String,
     /// 星级依据的原始数字（技能市场评分 / GitHub 星数 / 周下载量）。
     pub stars_note: String,
+    /// 技能市场的总下载量（v0.10.1 需求5 改造）：旧行、取不到的都是 null。
+    pub downloads: Option<i64>,
+    /// downloads 是什么时候取到的（毫秒时间戳）；downloads 为 null 时它也是 null。
+    pub downloads_at: Option<i64>,
 }
 
 fn read_tag_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EquipmentTagRow> {
@@ -208,11 +217,12 @@ fn read_tag_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EquipmentTagRow> {
         installed_at: r.get(6)?,
         description: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
         stars_note: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+        downloads: r.get(9)?,
+        downloads_at: r.get(10)?,
     })
 }
 
-const TAG_ROW_COLUMNS: &str =
-    "ref, title, tags, stars, stars_basis, source, installed_at, description, stars_note FROM equipment_tags";
+const TAG_ROW_COLUMNS: &str = "ref, title, tags, stars, stars_basis, source, installed_at, description, stars_note, downloads, downloads_at FROM equipment_tags";
 
 pub fn tags_list() -> Result<Vec<EquipmentTagRow>, String> {
     with_conn(|conn| {
@@ -244,6 +254,7 @@ pub fn tag_upsert(
         source: source.unwrap_or(""),
         installed_at: Some(now_ms()),
         description: None,
+        downloads: None,
     })
 }
 
@@ -261,20 +272,27 @@ pub struct ShelfEntry<'a> {
     /// Some = 这一刻装了；None = 只是见过（还没装）。
     pub installed_at: Option<i64>,
     pub description: Option<&'a str>,
+    /// 技能市场的总下载量：Some = 这次取到的（覆盖旧值并刷新 downloads_at）；
+    /// None = 不动已有值。
+    pub downloads: Option<i64>,
 }
 
 /// 标签库的 upsert：空字段不覆盖已有值；星级只升不降；星级依据与它的原始数字
-/// 跟着更高的那一次走。「见过即入库」（检索到 / 打开详情 / 安装）三个时机与
-/// 安装链挂标都落在这里——卸载不删行。
+/// 跟着更高的那一次走；下载量给了就覆盖并刷新取值时刻，没给保留原值。
+/// 「见过即入库」（检索到 / 打开详情 / 安装）三个时机与安装链挂标都落在这里
+/// ——卸载不删行。
 pub fn shelf_upsert(entry: &ShelfEntry<'_>) -> Result<(), String> {
     with_conn(|conn| shelf_upsert_on(conn, entry))
 }
 
 fn shelf_upsert_on(conn: &Connection, entry: &ShelfEntry<'_>) -> Result<(), rusqlite::Error> {
+    let now = now_ms();
+    // downloads_at 与 downloads 同生同灭：给了下载量才有取值时刻。
+    let downloads_at = entry.downloads.map(|_| now);
     conn.execute(
         "INSERT INTO equipment_tags
-           (ref, title, tags, stars, stars_basis, source, installed_at, updated_at, description, stars_note)
-         VALUES (?1, ?2, COALESCE(?3, '[]'), COALESCE(?4, 3), COALESCE(?5, 'signals'), ?6, ?7, ?8, COALESCE(?9, ''), COALESCE(?10, ''))
+           (ref, title, tags, stars, stars_basis, source, installed_at, updated_at, description, stars_note, downloads, downloads_at)
+         VALUES (?1, ?2, COALESCE(?3, '[]'), COALESCE(?4, 3), COALESCE(?5, 'signals'), ?6, ?7, ?8, COALESCE(?9, ''), COALESCE(?10, ''), ?11, ?12)
          ON CONFLICT(ref) DO UPDATE SET
            title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE equipment_tags.title END,
            tags        = CASE WHEN excluded.tags != '[]' THEN excluded.tags ELSE equipment_tags.tags END,
@@ -286,6 +304,8 @@ fn shelf_upsert_on(conn: &Connection, entry: &ShelfEntry<'_>) -> Result<(), rusq
            source      = CASE WHEN excluded.source != '' THEN excluded.source ELSE equipment_tags.source END,
            installed_at = COALESCE(excluded.installed_at, equipment_tags.installed_at),
            description = CASE WHEN excluded.description != '' THEN excluded.description ELSE equipment_tags.description END,
+           downloads   = COALESCE(excluded.downloads, equipment_tags.downloads),
+           downloads_at = COALESCE(excluded.downloads_at, equipment_tags.downloads_at),
            updated_at  = excluded.updated_at",
         rusqlite::params![
             entry.r#ref,
@@ -295,9 +315,11 @@ fn shelf_upsert_on(conn: &Connection, entry: &ShelfEntry<'_>) -> Result<(), rusq
             entry.stars_basis,
             entry.source,
             entry.installed_at,
-            now_ms(),
+            now,
             entry.description,
             entry.stars_note,
+            entry.downloads,
+            downloads_at,
         ],
     )?;
     Ok(())
@@ -310,17 +332,21 @@ const MAX_SHELF_TAGS: usize = 8;
 pub struct SeenItem<'a> {
     pub r#ref: &'a str,
     pub title: &'a str,
-    /// 靠什么找到它的——与货架上已有的标签取并集。
+    /// 市场给的分类（技能市场 subCategories 的中文名 / 扩展库 category 拆开）
+    /// ——与货架上已有的标签取并集。v0.10.1 需求5 改造前记的是检索词，那是
+    /// 货架被搜索词污染的根因。
     pub tags: &'a [String],
     pub stars: u8,
     /// 星级依据的代码（skillhub-score / weekly-downloads / github-stars / signals）。
     pub stars_basis: &'a str,
     pub stars_note: &'a str,
     pub description: &'a str,
+    /// 技能市场的总下载量（扩展库没有）。给了就覆盖并刷新取值时刻。
+    pub downloads: Option<i64>,
 }
 
 /// 见过即入库：写入或更新一件**没装**的第三方件的货架行。标签与已有的取并集
-///（先到的在前，最多 8 个）——标签记的是「靠什么找到它的」。没有标签时写 `[]`。
+///（先到的在前，最多 8 个）——标签是市场给的分类。没有标签时写 `[]`。
 pub fn shelf_seen(item: &SeenItem<'_>) -> Result<(), String> {
     use rusqlite::OptionalExtension;
     with_conn(|conn| {
@@ -352,6 +378,7 @@ pub fn shelf_seen(item: &SeenItem<'_>) -> Result<(), String> {
                 source: "lazy",
                 installed_at: None,
                 description: Some(item.description),
+                downloads: item.downloads,
             },
         )
     })
@@ -876,6 +903,7 @@ mod tests {
             stars_basis: "skillhub-score",
             stars_note: "1234",
             description: "rust 项目的测试与调试助手",
+            downloads: None,
         })
         .unwrap();
         let row = |r#ref: &str| {
@@ -905,6 +933,7 @@ mod tests {
             stars_basis: "skillhub-score",
             stars_note: "999",
             description: "",
+            downloads: None,
         })
         .unwrap();
         let merged = row("skillhub:rust-pro");
@@ -924,6 +953,7 @@ mod tests {
             stars_basis: "weekly-downloads",
             stars_note: "88",
             description: "扩展说明",
+            downloads: None,
         })
         .unwrap();
         assert_eq!(row("pi:npm:some-ext").tags, Vec::<String>::new());
@@ -931,6 +961,63 @@ mod tests {
         record_install("skillhub:rust-pro", "market-zone", None, None).unwrap();
         assert!(row("skillhub:rust-pro").installed_at.is_some());
         assert_eq!(row("skillhub:rust-pro").tags, vec!["rust", "tauri"]);
+    }
+
+    /// 货架的下载量（改动3）：见过时给了 downloads 就写入并记取值时刻；没给
+    /// 不冲掉已有值；旧行（安装链写的）读出来是 null。
+    #[test]
+    fn seen_items_write_downloads_and_refresh_the_timestamp() {
+        let guard = lock();
+        let _dir = test_db(&guard);
+        let row = |r#ref: &str| {
+            tags_list()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.r#ref == r#ref)
+                .unwrap_or_else(|| panic!("{} 行在", r#ref))
+        };
+        let seen = |downloads: Option<i64>| {
+            shelf_seen(&SeenItem {
+                r#ref: "skillhub:cic",
+                title: "全国电子印章互认平台",
+                tags: &["电子签章".to_string()],
+                stars: 5,
+                stars_basis: "skillhub-score",
+                stars_note: "100000",
+                description: "跨省电子印章互认",
+                downloads,
+            })
+            .unwrap();
+        };
+        // 首次见到：带着下载量入库。
+        seen(Some(2570628));
+        let first = row("skillhub:cic");
+        assert_eq!(first.downloads, Some(2570628));
+        let first_at = first.downloads_at.expect("给了下载量就有取值时刻");
+        // 再见到、没给：保留原值与取值时刻。
+        seen(None);
+        let kept = row("skillhub:cic");
+        assert_eq!(kept.downloads, Some(2570628), "没给不冲掉");
+        assert_eq!(kept.downloads_at, Some(first_at), "没给就不刷新时刻");
+        // 再见到、给了新值：覆盖并刷新时刻。
+        seen(Some(2570629));
+        let refreshed = row("skillhub:cic");
+        assert_eq!(refreshed.downloads, Some(2570629));
+        assert!(
+            refreshed.downloads_at.unwrap() >= first_at,
+            "给了就刷新时刻"
+        );
+        // 旧行（安装链写的，没有下载量这一说）：读出来是 null。
+        tag_upsert(
+            "skillhub:legacy",
+            Some("旧口径行"),
+            None,
+            None,
+            Some("install"),
+        )
+        .unwrap();
+        assert_eq!(row("skillhub:legacy").downloads, None);
+        assert_eq!(row("skillhub:legacy").downloads_at, None);
     }
 
     /// 已看过的候选：记、列、随会话号搬家、随会话删除。

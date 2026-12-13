@@ -107,11 +107,10 @@ pub fn local_scan(
     if third_party {
         if let Ok(rows) = equipment_db::tags_list() {
             for row in rows {
-                // 只要「见过、没装」的行；有说明、有标签、星级够的才进货架。
-                if row.installed_at.is_some()
-                    || row.stars < 3
-                    || row.description.trim().is_empty()
-                    || row.tags.is_empty()
+                // 只要「见过、没装」的行；有说明、星级够的才进货架。标签可能为
+                // 空——货架标签是市场真实分类，没有分类的件照样是候选（资格线
+                // 由 rank 统一判：标题或说明为空才排除）。
+                if row.installed_at.is_some() || row.stars < 3 || row.description.trim().is_empty()
                 {
                     continue;
                 }
@@ -851,12 +850,26 @@ mod tests {
                 stars_basis: "skillhub-score",
                 stars_note: "1200",
                 description: desc,
+                downloads: None,
             })
             .unwrap();
             if installed_at.is_some() {
                 equipment_db::record_install(r#ref, "manual", None, None).unwrap();
             }
         }
+        // 标签为空（市场没给分类）但标题与说明都有的行：也是货架候选——资格线
+        // 不再要求第三方件有标签（v0.10.1 需求5 改动2）。
+        equipment_db::shelf_seen(&equipment_db::SeenItem {
+            r#ref: "skillhub:no-category",
+            title: "no-category",
+            tags: &[],
+            stars: 4,
+            stars_basis: "skillhub-score",
+            stars_note: "1200",
+            description: "rust 的另一件助手",
+            downloads: None,
+        })
+        .unwrap();
 
         // 空输入：只有写后诊断对得上「开发」，加上货架上的 rust 件。
         let scan = local_scan(&project_path, "", &[], &[], true);
@@ -866,7 +879,14 @@ mod tests {
             .iter()
             .map(|h| h.r#ref.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(refs, ["skillhub:rust-helper", "curated:pi-lens"]);
+        assert_eq!(
+            refs,
+            [
+                "skillhub:no-category",
+                "skillhub:rust-helper",
+                "curated:pi-lens"
+            ]
+        );
         assert!(!scan.not_a_project);
         // 分派者的工作目录（hub 内部目录）：和默认空间同等对待（R1-09）。
         let scan = local_scan(
@@ -922,7 +942,8 @@ mod tests {
                     name: "Rust 助手".to_string(),
                     description: "rust 项目的测试助手".to_string(),
                     category: String::new(),
-                    downloads: serde_json::Value::Null,
+                    sub_categories: Vec::new(),
+                    downloads: None,
                     score: serde_json::json!(1200),
                     version: String::new(),
                     requires_api_key: false,

@@ -10,7 +10,8 @@
 //!
 //! 候选资格（四条都要满足）：有依据（至少一个项目标签、或输入里的一个词，出现
 //! 在这件东西的标签 / 名称 / 说明里）；没装过；有质量信号（官方件有星级，第三方
-//! 件有一句话说明且评分不低于同批中位数）；不在排除里。
+//! 件有标题与一句话说明、评分不低于同批中位数——标签可能为空：货架标签是市场
+//! 真实分类，不是必须有的属性）；不在排除里。
 //!
 //! 打分：输入命中 2 分；具体的项目标签 1 分；泛标签（开发、编程……）0.5 分；
 //! 同分按质量信号排，再按 ref 排序保证两端同序。
@@ -332,11 +333,17 @@ pub fn rank(
         {
             continue;
         }
-        if target.tags.is_empty() || target.stars < 3 {
+        if target.stars < 3 {
             continue;
         }
-        // 第三方件的质量线之一：有一句话说明。
-        if !official && target.description.trim().is_empty() {
+        // 官方件的规则不动：标签为空不进候选（官方件的标签是 curated 档案给的）。
+        // 第三方件不再要求有标签——货架标签现在是市场真实分类，扩展库与没有
+        // 分类的技能市场件可能没有，但标题 / 说明是好的；改看「标题或说明为空
+        // 就排除」（v0.10.1 需求5 改动2 的资格线）。
+        if official && target.tags.is_empty() {
+            continue;
+        }
+        if !official && (target.title.trim().is_empty() || target.description.trim().is_empty()) {
             continue;
         }
         let mut parts: Vec<&str> = target.tags.iter().map(String::as_str).collect();
