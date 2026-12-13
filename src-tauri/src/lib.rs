@@ -298,6 +298,9 @@ pub fn run() {
             // 需求4 D4-8：登记簿启动对账（注册面∪[[adapt]] 关系∪内置判定
             // 预置∪级联——索引层，失败不阻断启动）。
             agent::extensions_db::sync_all();
+            // 货架上技能市场的件缺下载量（升上来之前进的都没有）：后台向市场要一遍补上，不挡启动；
+            // 没有缺的就不联网。
+            agent::equip_downloads::spawn_backfill();
             // 需求17：pi defaultTools 幂等初始化（全量核心工具）——spawn
             // 不再传 --tools，核心工具由 pi settings defaultTools 管，
             // 扩展工具由 packages 数组管（对齐 pi 原生机制）。

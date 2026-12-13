@@ -387,6 +387,34 @@ pub fn shelf_seen(item: &SeenItem<'_>) -> Result<(), String> {
     })
 }
 
+/// 货架上还没有下载量的技能市场的件（没装的——推荐里会出现的只有这些），最多 `limit` 件。
+/// 给启动后的补数用：升上来的机器货架上已有的件都是这一版之前进的，没有这个数。
+pub fn downloads_missing(limit: usize) -> Vec<String> {
+    let found = with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT ref FROM equipment_tags
+             WHERE ref LIKE 'skillhub:%' AND installed_at IS NULL AND downloads IS NULL
+             ORDER BY ref LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([limit as i64], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    });
+    found.unwrap_or_default()
+}
+
+/// 给一件补上下载量和取值时刻。只动这两列；已经有数的不覆盖（返回 false）。
+pub fn shelf_set_downloads(r#ref: &str, downloads: i64) -> Result<bool, String> {
+    with_conn(|conn| {
+        let changed = conn.execute(
+            "UPDATE equipment_tags SET downloads = ?1, downloads_at = ?2 WHERE ref = ?3 AND downloads IS NULL",
+            rusqlite::params![downloads, now_ms(), r#ref],
+        )?;
+        Ok(changed > 0)
+    })
+}
+
 // ── task_profiles：任务画像（L2 产出 / L1 消费；LRU 20） ──
 
 #[derive(Debug, Clone, serde::Serialize)]
