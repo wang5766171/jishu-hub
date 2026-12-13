@@ -27,7 +27,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::batches::{insert_batch_row, task_status_of};
+use super::batches::{insert_batch_row, row_batch, task_status_of, BATCH_COLS};
 use super::executor_mode::ExecutorMode;
 use super::model::*;
 use super::task_state::{
@@ -132,6 +132,54 @@ impl Store {
         )?;
         tx.commit().map_err(db_err)?;
         Ok(task.map(|task| (task, steps)))
+    }
+
+    /// 任务详情的五份档案一次读成（`queries.rs` 的 `get_task` 用）：任务、步骤、
+    /// 时间线、界面要显示的请求、批次在同一个连接、同一个读事务里读——方案落地是
+    /// 一个事务（[`Self::apply_plan`]：任务状态与步骤一起换），五次各开一条连接读
+    /// 会读到「任务还是旧状态、步骤已经是新的」这种中间态。任务不在了 → `None`。
+    /// 步骤的内存加工（最近进展、实际用的模型）不在这层，仍由调用方做。
+    pub fn get_task_detail(&self, id: &str) -> Result<Option<TaskDetail>, String> {
+        let conn = self.connect()?;
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let task = query_one(
+            &tx,
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?1"),
+            params![id],
+            row_task,
+        )?;
+        let steps = query_all(
+            &tx,
+            &format!("SELECT {STEP_COLS} FROM steps WHERE task_id = ?1 ORDER BY position, id"),
+            params![id],
+            row_step,
+        )?;
+        let events = query_all(
+            &tx,
+            &format!("SELECT {EVENT_COLS} FROM events WHERE task_id = ?1 ORDER BY seq"),
+            params![id],
+            row_event,
+        )?;
+        // 条件与 [`Self::list_unsettled_requests`] 一致：还没到终态的，加上处理失败的。
+        let open_requests = requests_where(
+            &tx,
+            Some(id),
+            &format!("IN {OPEN_REQUEST_STATES} OR state = 'failed'"),
+        )?;
+        let batches = query_all(
+            &tx,
+            &format!("SELECT {BATCH_COLS} FROM batches WHERE task_id = ?1 ORDER BY no"),
+            params![id],
+            row_batch,
+        )?;
+        tx.commit().map_err(db_err)?;
+        Ok(task.map(|task| TaskDetail {
+            task,
+            steps,
+            events,
+            open_requests,
+            batches,
+        }))
     }
 
     /// 新的在前。
@@ -487,6 +535,8 @@ impl Store {
     }
 
     /// 界面要显示的请求：还没到终态的，加上处理失败的（失败的仍可直接答复）。
+    /// 生产的读点并进 [`Self::get_task_detail`] 之后只有测试拿它对账。
+    #[cfg(test)]
     pub fn list_unsettled_requests(
         &self,
         task_id: Option<&str>,

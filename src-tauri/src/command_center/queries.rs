@@ -24,26 +24,32 @@ impl CommandCenterService {
     }
 
     pub fn get_task(&self, id: &str) -> Result<TaskDetail, String> {
-        let task = self.store.get_task(id)?;
-        let mut steps = self.store.list_steps(id)?;
-        let events = self.store.list_events(id, None)?;
-        let open_requests = self.store.list_unsettled_requests(Some(id))?;
+        // 五份档案一次读成（同一个读事务）：方案落地是一个事务（任务状态与步骤一起换），
+        // 分开各开一条连接读会读到「任务还是旧状态、步骤已经是新的」这种中间态。
+        let Some(mut detail) = self.store.get_task_detail(id)? else {
+            return Err("没有找到这个任务".to_string());
+        };
         // R3：回合进行中的步骤带上最近进展（只在内存里，不落库）。
         let progress = self.recent_progress();
-        for step in steps.iter_mut().filter(|s| s.status == StepStatus::Running) {
+        for step in detail
+            .steps
+            .iter_mut()
+            .filter(|s| s.status == StepStatus::Running)
+        {
             step.recent_progress = progress.get(&step.id).cloned().unwrap_or_default();
         }
         // 每一步实际用的模型（v0.10.0 公司实测反馈轮第 7 条）：会话里锁定的优先（人在这个会话里
         // 手动切过），否则是任务上定格的；都没有（旧任务）→ 空。换了执行者的步骤不带任务定格的
         // 模型（v0.10.1 需求4 S8）：它只有会话里锁定的才算数，其余是它自己的，这里不知道。
-        let frozen = task.executor_model_ref();
-        let ids: Vec<&str> = steps
+        let frozen = detail.task.executor_model_ref();
+        let ids: Vec<&str> = detail
+            .steps
             .iter()
             .filter_map(|s| s.session_id.as_deref())
             .collect();
         let locked = crate::session_models::get_many(&ids);
-        for step in steps.iter_mut() {
-            let task_model = if super::executor_mode::switched_executor(step, &task) {
+        for step in detail.steps.iter_mut() {
+            let task_model = if super::executor_mode::switched_executor(step, &detail.task) {
                 None
             } else {
                 frozen.clone()
@@ -56,15 +62,7 @@ impl CommandCenterService {
                 .or(task_model.map(|m| (m.provider, m.model)))
                 .map(|(provider, model)| ModelRef { provider, model });
         }
-        Ok(TaskDetail {
-            task,
-            steps,
-            events,
-            open_requests,
-            // 批次（任务批次）：按批次号升序。最新批次的状态与任务状态一致（同一个写点），
-            // 前面的批次是它们还是最新批次时的状态。
-            batches: self.store.list_batches(id)?,
-        })
+        Ok(detail)
     }
 
     /// 分派者被请过哪几轮。界面上已经不单独读这份记录（人在常规会话页里直接看分派者的会话），

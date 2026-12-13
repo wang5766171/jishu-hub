@@ -28,6 +28,8 @@ mod artifacts;
 mod per_step;
 mod plan;
 mod prompts;
+// 读一致性：任务详情不能读到「方案落地」撕开的两半（并发复现用例）。
+mod queries;
 mod review_round;
 mod risk;
 mod store;
