@@ -22,7 +22,7 @@ import { appearanceEntry } from "../steps/switch-theme.mjs";
 import { formatMoney, turnCostSymbol } from "../../lib/money.mjs";
 import os from "node:os";
 import path from "node:path";
-import { artifactCenter, closeArtifactCenter, closeNativeFolderPicker, closeProjectTab, createDisposableProject, devInstanceRunning, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pickFolderInNativeDialog, pinnedTabs, projectCard, projectKnown, projectSearchBox, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
+import { artifactCenter, closeArtifactCenter, closeNativeFolderPicker, closeProjectTab, createDisposableProject, currentProject, devInstanceRunning, openArtifactCenterFromHub, openFromSessionHub, listPlusProjects, listSessions, manageMenu, openManage, openProjectViaPlus, pickFolderInNativeDialog, pinnedTabs, projectCard, projectKnown, projectSearchBox, refreshProjects, removeProjectViaGui, restoreChinese, restoreTabsAfterPlus, settleWorkspace, switchToEnglish, waitSessionTitles, withSlowCommand } from "./common-v0100.mjs";
 import { ccSessionsEntry, newTaskButton, openCommand, showBoard, showBoardOfNew, showChat, startPage, starterInput } from "./command-center.mjs";
 
 /** 标题栏标签条现在放不放得下、有几个标签。 */
@@ -3193,6 +3193,90 @@ export const v0101UiCases = [
         项目管理页的卡片: hasCard,
         切回以后它的标签在: true,
       };
+    },
+  },
+  {
+    id: "UL-33",
+    name: "标签记着的会话已经不在了：点那个标签进新对话，不打开一个标题是会话号的空对话",
+    feature: "标题栏 · 项目标签栏（点标签回到哪个会话）",
+    steps: "经「+」开一个别的项目 → 往浏览器本地存储里把这个项目「上一次有动静的会话」改成一个不存在的会话号、整页重载 → 点回原来的标签 → 再点这个项目的标签 → 看落在哪、本地存储里那条记录还在不在 → 再点一次它的标签 → 关掉它",
+    expect: "点标签落在新对话页（有那句标题和输入框，没有消息，页面上找不到那串会话号）；本地存储里那条失效的记录没了；再点一次也只是停在这个项目的新对话页",
+    needs: "none",
+    restore: async (ctx) => {
+      await settleWorkspace(ctx).catch(() => {});
+      const tabs = await restoreTabsAfterPlus(ctx).catch((e) => `标签没收回去：${String(e?.message ?? e).slice(0, 120)}`);
+      return tabs || "不需要";
+    },
+    // 判别线：进去是一个空的、标题是那串会话号的对话（以前就是这样）/ 失效的记录还留在本地存储里 —— 会红。
+    // 记录只在「有回合在跑」时才更新，删掉的会话不会被盖掉；这里不真删会话，直接把记录改成一个不存在的会话号。
+    // 标签条只在启动时读这份存储，改完要整页重载它才认。
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await settleWorkspace(ctx);
+      const from = await app.currentProjectName();
+      const spare = (await listPlusProjects(ctx)).find((item) => item.name !== from);
+      if (!spare) ctx.skip("「+」的清单里没有别的项目可开：造不出「两个标签」，这一条没量到");
+      const tabWasOpen = (await pinnedTabs(ctx)).some((tab) => tab.name === spare.name);
+      await openProjectViaPlus(ctx, spare.name);
+      await waitSessionTitles(ctx, 30);
+      const other = await app.currentProjectName();
+      // 标题栏显示的是显示名（可能是改过的自定义名，比如「默认空间」），清单里按名字对不上——两样都对一遍；
+      // 不带运行器给的目录（那是开跑时那个项目的，现在当前项目已经换了）
+      const encoded = (await currentProject({ app, page, state: {} }))?.encoded_name;
+      if (!encoded) throw new Error(`项目清单里找不到当前项目「${other}」`);
+      // 会话头只画会话号的前 8 位：找不到会话时标题和旁边那串都是这 8 位
+      const dead = "e2e-stale-session-0000";
+      const mark = dead.slice(0, 8);
+      await page.evaluate(
+        ({ encoded, dead }) => {
+          const KEY = "jishu-titlebar-last-session";
+          const map = JSON.parse(localStorage.getItem(KEY) || "{}");
+          map[encoded] = { sessionId: dead, agentId: "jishu-self" };
+          localStorage.setItem(KEY, JSON.stringify(map));
+        },
+        { encoded, dead },
+      );
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator(".chat-sidebar").waitFor({ state: "visible", timeout: 60000 });
+      await settleWorkspace(ctx);
+      const readLast = () =>
+        page.evaluate((encoded) => JSON.parse(localStorage.getItem("jishu-titlebar-last-session") || "{}")[encoded] ?? null, encoded);
+      // 标签按它一直在的标记找，不按 draggable：标签一点成「当前」就不带 draggable 了，点下去那一下元素被重画，
+      // 按 draggable 找会一直等到超时（其实已经切过去了）
+      const tabOf = (name) =>
+        page
+          .locator("[data-project-tab]")
+          .filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(name) + "$") }) })
+          .first();
+      const pageText = async () => (await page.locator("body").innerText()).replace(/\s+/g, " ");
+      if ((await readLast())?.sessionId !== dead) throw new Error("本地存储里没写进那条失效记录");
+
+      // 先回到原来的标签，再点它的标签：这一次点标签回落到那条记录
+      await tabOf(from).click();
+      await settleWorkspace(ctx);
+      if ((await app.currentProjectName()) !== from) throw new Error(`点回「${from}」的标签以后当前项目不是它`);
+      await tabOf(other).click();
+      await waitSessionTitles(ctx, 30);
+      await page.waitForTimeout(500);
+      await ctx.shot("UL33-点标签以后");
+      const landed = await app.currentProjectName();
+      const text = await pageText();
+      const stored = await readLast();
+
+      // 再点一次（它已经是当前标签）：只是停在这个项目的新对话页
+      await tabOf(other).click();
+      await page.waitForTimeout(600);
+      const textAgain = await pageText();
+      if (!tabWasOpen) await closeProjectTab(ctx, other);
+
+      const bad = [];
+      if (landed !== other) bad.push(`点「${other}」的标签以后当前项目是「${landed}」`);
+      if (text.includes(mark)) bad.push("页面上出现了那个不存在的会话号（进了一个空对话）");
+      if (!/中构建什么|What should we build in/.test(text)) bad.push("没有落在新对话页（找不到那句标题）");
+      if (stored?.sessionId === dead) bad.push("本地存储里那条失效的记录还在");
+      if (textAgain.includes(mark)) bad.push("再点一次标签又出现了那个会话号");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 原来的标签: from, 点的是: other, 落在: "新对话页", 失效记录清掉了: true };
     },
   },
 ];
