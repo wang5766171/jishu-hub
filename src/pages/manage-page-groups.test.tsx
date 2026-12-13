@@ -108,8 +108,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   invokeMock.mockReset();
-  // 项目页那两个读取（合并记录、已隐藏的项目清单）让它一直挂着不回：这里不看它们；让它们在用例结束以后才回来，
-  // React 会报「没包在 act 里」。挂着的这一路里没有「已隐藏的项目」那一块，正好。
+  // 项目页的那个读取（合并记录）让它一直挂着不回：这里不看它；让它在用例结束以后才回来，
+  // React 会报「没包在 act 里」。
   invokeMock.mockImplementation(() => new Promise(() => {}));
 });
 

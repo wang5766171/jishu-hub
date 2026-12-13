@@ -7,7 +7,7 @@
  *         标题栏的「外观」钮；认不出的 id 不切页
  *   IA-3  会话列表：置顶在前（右键 →「置顶」、图钉、「取消置顶」、整页重载还在）；其余按 今天 / 昨天 / 本周 / 更早
  *         分区、标题能收起且重载后还记得；搜索时不分区
- *   IA-4  项目卡片：主信息是会话数和最后活跃；操作都在卡片菜单（三项，Esc 收）；「已隐藏的项目」入口还在；
+ *   IA-4  项目卡片：主信息是会话数和最后活跃；操作都在卡片菜单（三项，Esc 收）；
  *         管理模式勾选框在、菜单没了
  *   IA-5  键盘：页面第一站是「跳到主内容」，回车落到输入框（1 次 Tab，不超过 10）；会话再多，列表里只有一行占 Tab；
  *         ↓ 挪到下一行；管理页、指挥台上「跳到主内容」各落一次；快捷键清单页列着条目
@@ -396,10 +396,10 @@ export const infoArchitectureCases = [
   },
   {
     id: "IA-4",
-    name: "项目卡片：主信息是会话数和最后活跃；操作都在卡片菜单；「已隐藏的项目」入口还在；管理模式不变",
+    name: "项目卡片：主信息是会话数和最后活跃；操作都在卡片菜单；管理模式不变",
     feature: "管理页「项目管理」的项目卡片",
     steps: "管理 → 读第一张卡片：主信息行在名称下面、路径上面，写的是会话数和最后活跃 → 点「更多操作」看三项 → Esc 收起 → 进管理模式看勾选框、菜单没了 → 退出管理",
-    expect: "每张卡片都有会话数和最后活跃，位置在名称和路径之间；菜单三项是 编辑 / 项目记忆 / 进入会话，Esc 收起；「已隐藏的项目」入口进管理前后都在；管理模式下卡片有勾选框、没有菜单，退出后恢复",
+    expect: "每张卡片都有会话数和最后活跃，位置在名称和路径之间；菜单三项是 编辑 / 项目记忆 / 进入会话，Esc 收起；管理模式下卡片有勾选框、没有菜单，退出后恢复",
     needs: "none",
     restore: async (ctx) => {
       const exit = ctx.page.locator("[data-main-region]").getByRole("button", { name: /^(退出管理|Exit management)$/ });
@@ -450,17 +450,14 @@ export const infoArchitectureCases = [
       await cardMenu.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
       if (await cardMenu.count()) throw new Error("卡片菜单按 Esc 没有收起");
       await ctx.shot("IA4-项目卡片-菜单收起后");
-      const hiddenBefore = await page.locator('[data-testid="hidden-projects-section"]').count();
-
       // 管理模式不变
       await page.locator("[data-main-region]").getByRole("button", { name: "管理", exact: true }).click();
       await first.locator('input[type="checkbox"]').waitFor({ state: "attached", timeout: 5000 });
       if (await first.getByRole("button", { name: "更多操作", exact: true }).count()) throw new Error("管理模式下卡片还有菜单");
-      if ((await page.locator('[data-testid="hidden-projects-section"]').count()) !== hiddenBefore) throw new Error("进管理模式以后「已隐藏的项目」入口变了");
       await ctx.shot("IA4-项目卡片-管理模式");
       await page.locator("[data-main-region]").getByRole("button", { name: "退出管理", exact: true }).click();
       await first.getByRole("button", { name: "更多操作", exact: true }).waitFor({ state: "visible", timeout: 5000 });
-      return { 卡片数: count, 主信息: statsText, 圆角: boxes.radius, 投影: boxes.shadow, 菜单: items.map((text) => text.trim()), 已隐藏的项目入口: hiddenBefore ? "在" : "当前没有被隐藏的项目（整块本来就不画）", 管理模式: "勾选框在、菜单没了" };
+      return { 卡片数: count, 主信息: statsText, 圆角: boxes.radius, 投影: boxes.shadow, 菜单: items.map((text) => text.trim()), 管理模式: "勾选框在、菜单没了" };
     },
   },
   {

@@ -76,38 +76,25 @@ async function restoreAfterTabStrip(ctx) {
   return [room, tabs].filter(Boolean).join("；");
 }
 /**
- * UL-30 的收尾：被移除的那个一次性项目取消隐藏，再按 openProjectViaPlus 的规矩切回原来的项目、关掉这一趟新加的标签。
- * 取消隐藏没做成时不吞掉：写进返回的那句话里（这个项目要人到项目管理页底下的「已隐藏的项目」里手动取消）。
+ * UL-30 的收尾：被移除的那个一次性项目重新添加回清单（界面「打开目录」选完目录后调的就是同一条命令），再按
+ * openProjectViaPlus 的规矩切回原来的项目、关掉这一趟新加的标签。
+ * 没加回来时不吞掉：写进返回的那句话里（这个项目要到项目管理页里经「打开目录」手动添加）。
  */
 async function restoreAfterHiddenTab(ctx) {
-  const { page } = ctx;
   const notes = [];
   const hidden = ctx.state.tabCloseHidden;
   ctx.state.tabCloseHidden = null;
-  if (hidden) {
+  if (hidden && !(await projectKnown(ctx, hidden.dir).catch(() => true))) {
     try {
-      if (!(await projectKnown(ctx, hidden.dir))) {
-        await openManage(ctx);
-        const section = page.getByTestId("hidden-projects-section");
-        await section.waitFor({ state: "visible", timeout: 8000 });
-        const unhide = section.getByRole("button", { name: `取消隐藏: ${hidden.name}`, exact: true });
-        if (!(await unhide.count())) await section.getByRole("button", { name: /已隐藏的项目/ }).click();
-        await unhide.first().click({ timeout: 8000 });
-        await expect(unhide).toHaveCount(0, { timeout: 8000 });
-        notes.push(`「${hidden.name}」已取消隐藏`);
-      }
+      await ctx.app.invoke("add_project", { agentId: hidden.agentId, path: hidden.dir });
+      await refreshProjects(ctx);
+      notes.push(
+        (await projectKnown(ctx, hidden.dir))
+          ? `「${hidden.name}」已重新添加回清单`
+          : `「${hidden.name}」还没回到清单里，要到项目管理页里经「打开目录」手动添加`,
+      );
     } catch (e) {
-      // 界面这条路没走通：退一步调产品自己的「取消隐藏」命令（界面上那个按钮点的就是它），再读回
-      try {
-        if (hidden.encoded) await ctx.app.invoke("unhide_project", { encodedName: hidden.encoded });
-        notes.push(
-          (await projectKnown(ctx, hidden.dir))
-            ? `「${hidden.name}」已取消隐藏（界面没走通：${String(e?.message ?? e).slice(0, 80)}；改调命令做的）`
-            : `「${hidden.name}」还没取消隐藏，要到项目管理页底下的「已隐藏的项目」里手动取消`,
-        );
-      } catch (e2) {
-        notes.push(`「${hidden.name}」没取消成隐藏，要到项目管理页底下的「已隐藏的项目」里手动取消：${String(e2?.message ?? e2).slice(0, 120)}`);
-      }
+      notes.push(`「${hidden.name}」没加回清单，要到项目管理页里经「打开目录」手动添加：${String(e?.message ?? e).slice(0, 120)}`);
     }
   }
   await settleWorkspace(ctx).catch(() => {});
@@ -2895,16 +2882,17 @@ export const v0101UiCases = [
   },
   {
     id: "UL-30",
-    name: "固定名单里有打不开的项目时，关当前标签落到旁边打得开的标签上",
+    name: "固定名单里有打不开的项目时，关当前标签落到旁边打得开的标签上；移除以后项目管理页底部没有「已隐藏的项目」",
     feature: "标题栏 · 项目标签栏（关闭当前标签）",
-    steps: "经「+」开两个一次性的测试项目（先甲后乙）→ 点甲的标签、再点乙的标签（甲固定在乙左边）→ 到项目管理里把甲从清单里移除（甲的标签跟着消失，固定名单里还留着它）→ 回会话工作区 → 点当前标签（乙）右边的关闭 → 看落到了哪个标签",
-    expect: "甲被移除以后它的标签不在了、项目清单里也读不到它；点「关闭当前项目」以后乙的标签没了，落到甲左边打得开的那个标签上",
+    steps: "经「+」开两个一次性的测试项目（先甲后乙）→ 点甲的标签、再点乙的标签（甲固定在乙左边）→ 到项目管理里把甲从清单里移除（甲的标签跟着消失，固定名单里还留着它；看项目管理页底部有没有「已隐藏的项目」那一块）→ 回会话工作区 → 点当前标签（乙）右边的关闭 → 看落到了哪个标签",
+    expect: "甲被移除以后它的标签不在了、项目清单里也读不到它，项目管理页底部没有「已隐藏的项目」和「取消隐藏」；点「关闭当前项目」以后乙的标签没了，落到甲左边打得开的那个标签上",
     needs: "none",
     restore: restoreAfterHiddenTab,
     // 判别线：接盘的标签是从固定名单里「当前标签左边那一个」取的，不挑「打不打得开」——左边那个的项目已经不在清单里时，
-    // 找不到能切过去的项目，点了关闭什么都不发生——会红。
+    // 找不到能切过去的项目，点了关闭什么都不发生——会红。移除以后项目管理页底部出现「已隐藏的项目」那一块——会红
+    //（甲登记在手动添加清单里，是被移除的项目里界面上列得出来的那一种）。
     // 甲是新登记的一次性项目（空目录，留着不删）；乙是测试项目目录（JISHU_E2E_PROJECTS_DIR 或 ~/.jishu-hub-e2e-projects）下现成的一个，
-    // 没有就再登记一个。移除以后收尾取消隐藏。
+    // 没有就再登记一个。移除以后收尾把它重新添加回清单。
     run: async (ctx) => {
       const { app, page } = ctx;
       await settleWorkspace(ctx);
@@ -2928,7 +2916,7 @@ export const v0101UiCases = [
 
       const start = await snapshot();
       // 甲：新登记一个一次性的测试项目。登记走「手动添加清单」那条路（界面「添加项目」选完目录后调的就是同一条命令）：
-      // 登记在这一条路上的项目，移除以后才会在「已隐藏的项目」里出现、能取消隐藏
+      // 收尾时按同一个目录再添加一次，它就回到清单里
       const agents = (await app.invoke("agent_list_statuses").catch(() => [])) || [];
       const agentId = agents.find((agent) => agent.id !== "jishu-self" && agent.health?.installed)?.id ?? null;
       if (!agentId) ctx.skip("没有别的已安装智能体，登记不了一次性项目：造不出「固定名单里有打不开的项目」，这条没量到");
@@ -2960,10 +2948,23 @@ export const v0101UiCases = [
       if (aAt < 1 || bAt !== aAt + 1) throw new Error(`摆不出「甲在乙左边」：${JSON.stringify(before.tabs.map((t) => (t.current ? "*" : "") + t.name))}`);
       const expected = before.tabs[aAt - 1].name;
 
-      // 把甲从清单里移除：界面上的「移除项目」（从列表隐藏，不删文件）。记下来，收尾取消隐藏
-      const aRow = ((await app.invoke("scan_projects")) ?? []).find((t) => norm(t.path) === norm(a.dir));
-      ctx.state.tabCloseHidden = { name: a.name, dir: a.dir, encoded: aRow?.encoded_name ?? null };
+      // 把甲从清单里移除：界面上的「移除项目」（从列表隐藏，不删文件）。记下来，收尾重新添加回清单
+      ctx.state.tabCloseHidden = { name: a.name, dir: a.dir, agentId };
       await removeProjectViaGui(ctx, a.name, { dir: a.dir });
+      // 移除以后还站在项目管理页上：滚到最底下看，不该有「已隐藏的项目」那一块。等一下再数——那一块是移除以后异步补画的
+      await page.waitForTimeout(1500);
+      await page.mouse.move(800, 500);
+      await page.mouse.wheel(0, 100000);
+      await page.waitForTimeout(600);
+      const hiddenBlock = {
+        区块: await page.getByTestId("hidden-projects-section").count(),
+        标题: await page.getByRole("button", { name: /已隐藏的项目/ }).count(),
+        取消隐藏: await page.getByRole("button", { name: /^取消隐藏/ }).count(),
+      };
+      await ctx.shot("UL30-移除以后的项目管理页最底下");
+      if (hiddenBlock.区块 || hiddenBlock.标题 || hiddenBlock.取消隐藏) {
+        throw new Error(`移除以后项目管理页最底下还有「已隐藏的项目」那一块：${JSON.stringify(hiddenBlock)}`);
+      }
       const stillKnown = await projectKnown(ctx, a.dir);
       await settleWorkspace(ctx);
       const afterRemove = await snapshot();
@@ -2989,6 +2990,7 @@ export const v0101UiCases = [
         移除甲以后: shown(afterRemove),
         关掉乙以后: shown(after),
         落在: landed,
+        移除以后项目管理页底部: hiddenBlock,
         留下的: `一次性项目「${a.name}」${spare ? "" : `、「${b.name}」`}（空目录，登记在手动添加清单里，留着不删）`,
       };
     },
@@ -3097,8 +3099,8 @@ export const v0101UiCases = [
       ctx.state.addBackTarget = null;
       if (target) {
         try {
-          // 没加回来的：按「取消隐藏」那个按钮调的同一条命令放出来，再点「刷新项目」
-          if (!(await projectKnown(ctx, target.path))) await ctx.app.invoke("unhide_project", { encodedName: target.encoded });
+          // 没加回来的：按「打开目录」调的同一条命令重新添加（管理页上选中的是哪个智能体，就按界面那样用哪一个），再点「刷新项目」
+          if (!(await projectKnown(ctx, target.path))) await ctx.app.invoke("add_project", { agentId: target.agent, path: target.path });
           await refreshProjects(ctx);
           if (target.closeTab && (await pinnedTabs(ctx)).some((tab) => tab.name === target.name)) await closeProjectTab(ctx, target.name);
         } catch (e) {
@@ -3129,7 +3131,7 @@ export const v0101UiCases = [
       );
       if (!proj) ctx.skip("测试项目目录下没有只用内置智能体的项目：这一条没量到");
       const tabWasOpen = (await pinnedTabs(ctx)).some((tab) => tab.name === proj.name);
-      ctx.state.addBackTarget = { name: proj.name, path: proj.path, encoded: proj.encoded_name, closeTab: !tabWasOpen };
+      ctx.state.addBackTarget = { name: proj.name, path: proj.path, agent: manageAgent ?? "jishu-self", closeTab: !tabWasOpen };
 
       // 移除（确认框的文字由 removeProjectViaGui 认：认不到就等不到框）
       await removeProjectViaGui(ctx, proj.name, { dir: proj.path });

@@ -227,8 +227,8 @@ fn removing_a_tool_mode_takes_the_agent_back_to_never_set() {
     );
 }
 
-/// 收口批 C2：隐藏 → 取消隐藏的落盘闭环（「移除项目」= 隐藏，「已隐藏的项目」
-/// 里的「取消隐藏」要真的把它从隐藏集合里拿掉；文件不存在时取消隐藏无害）。
+/// 隐藏 → 取消隐藏的落盘闭环（「移除项目」= 隐藏；人再添加一次时要真的把它从隐藏集合里拿掉；
+/// 文件不存在时取消隐藏无害）。
 #[test]
 fn unhide_removes_only_the_named_project_from_the_hidden_set() {
     let (_dir, _guard) = isolated();
@@ -265,7 +265,10 @@ fn adding_a_project_back_takes_it_out_of_the_hidden_set() {
     let path = dir.to_str().unwrap();
     // 内置智能体的项目也是按这个编码名认的（它的添加动作返回的就是这样的项目）
     let project = crate::project::project_from_agent_path(path, "jishu-self", 0, None).unwrap();
-    assert_eq!(project.encoded_name, crate::project::encode_project_path(path));
+    assert_eq!(
+        project.encoded_name,
+        crate::project::encode_project_path(path)
+    );
 
     // 「移除项目」记下的是它的编码名
     hide_project(&project.encoded_name).unwrap();

@@ -70,7 +70,7 @@ async fn build_create_request(
     // 候选现取：建任务那一刻可用什么，就按什么校验分派者的方案。
     let (projects, agents) = candidates(app).await?;
     if projects.is_empty() {
-        return Err("没有可用的项目：请先在项目列表里添加（或取消隐藏）一个项目".to_string());
+        return Err("没有可用的项目：请先在项目列表里添加一个项目".to_string());
     }
     cc.memo.set_projects(
         projects

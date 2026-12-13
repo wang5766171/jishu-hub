@@ -2,7 +2,6 @@
  * 积木：收口用例（编号前缀 SK）。
  *
  * 不需要模型：
- * - SK-CG-1  移除项目后能在「已隐藏的项目」里取消隐藏（缺陷 C2）
  * - SK-CG-2  首次右键菜单丢失：复现条件与修复验证（缺陷 C3 / 待核查项 T3）——整页重载后立刻打开
  *            「短会话 / 长会话 / 带图片的会话」并右键，记下这段时间里每个 scroll 事件是谁发的
  * - SK-CG-4  整页报错界面（占位：开发实例里没有安全的整页崩溃入口，如实跳过；文案由单测盖住）
@@ -16,17 +15,15 @@
  * - SK-CM-6  D17-A：关内置扩展 → 重启仍关 → 再开恢复（改真实环境，做完恢复并逐项核对）
  * - SK-CM-7  待核查项 T1：压缩失败时分隔线下的文案，中英各一次
  *
- * 纪律同别的积木：只走用户能走的路，CDP 只调读命令。写命令三处例外，各自写明理由：
- * SK-CG-1 的 add_project（系统目录选择框自动化驱动不了——界面「添加项目」选完目录后调的就是同一条；
- * 目标是测试自己的一次性目录）；SK-CG-3 的 chat_active_sessions（只读）；SK-CM-6 见该块说明。
+ * 纪律同别的积木：只走用户能走的路，CDP 只调读命令。写命令两处例外，各自写明理由：
+ * SK-CG-3 的 chat_active_sessions（只读）；SK-CM-6 见该块说明。
  * 「首次打开」用整页重载来造：滚动记忆、消息缓存都只活在页面内存里（与 TS-1 同一个做法）。
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { expect, runPowerShell } from "../lib-pw.mjs";
 import {
-  currentProject, listSessions, normPath, openManage, projectCardByDir, removeProjectViaGui, restoreChinese, sessionsRoot, settleWorkspace,
+  currentProject, listSessions, normPath, restoreChinese, sessionsRoot, settleWorkspace,
   sidebarRows, switchToEnglish, waitSessionTitles,
 } from "./common-v0100.mjs";
 import { restoreAccessMode } from "../kit.mjs";
@@ -35,15 +32,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nonceOf = (tag) => `${tag}${String(Date.now()).slice(-6)}`;
 /** 会弹审批的档位（与 approval 场景包同序：先「变更前审批」，没有就「智能审批」）。 */
 const APPROVE_MODES = ["变更前审批", "智能审批"];
-
-// ── 缺陷 C2：已隐藏的项目能找回 ──
-
-/** 一次性项目目录（放在 <home>/.jishu-hub-e2e-projects——产品不认系统临时目录下的项目）。 */
-function unhideProjectDir() {
-  const dir = path.join(os.homedir(), ".jishu-hub-e2e-projects", `e2e-sk-unhide-${String(Date.now()).slice(-6)}`);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
 
 // ── 缺陷 C3 / 待核查项 T3：首次右键菜单 ──
 
@@ -319,69 +307,6 @@ async function firstOpenRightClick(ctx, stat, label) {
 }
 
 export const closeoutCases = [
-  {
-    id: "SK-CG-1",
-    name: "移除项目后能在「已隐藏的项目」里取消隐藏",
-    feature: "项目管理页「已隐藏的项目」",
-    steps: "加一个一次性项目 → 经界面「移除项目」→ 页面底部出现「已隐藏的项目」→ 展开 → 点「取消隐藏」→ 项目回到列表",
-    expect: "移除后区块出现（标题里的数量 ≥ 1）；展开后那一行带「取消隐藏」；点了之后这一行消失、项目卡片回来；整页刷新后项目仍在列表",
-    needs: "none",
-    run: async (ctx) => {
-      const { app, page } = ctx;
-      await settleWorkspace(ctx);
-      // 登记一次性项目要用「手动添加清单」那条路（claude-code / codex / opencode 的适配器都走它）；
-      // 内置智能体的添加项目只建一个空的会话目录，会话记录出现之前项目清单里不会有它
-      const agents = (await app.invoke("agent_list_statuses").catch(() => [])) || [];
-      const agentId = agents.find((a) => a.id !== "jishu-self" && a.health?.installed)?.id ?? null;
-      if (!agentId) ctx.skip("没有别的已安装智能体，登记不了一次性项目（内置智能体的添加项目要等第一条会话记录）");
-      const dir = unhideProjectDir();
-      ctx.state.skUnhide = { dir };
-      // 系统目录选择框自动化驱动不了：加项目走后端命令（界面「添加项目」选完目录后调的就是同一条）
-      await app.invoke("add_project", { agentId, path: dir });
-      const name = path.basename(dir);
-      await removeProjectViaGui(ctx, name, { dir });
-
-      const section = page.getByTestId("hidden-projects-section");
-      await expect(section, "移除后页面上没有「已隐藏的项目」区块").toBeVisible({ timeout: 5000 });
-      const title = await section.getByRole("button", { name: /已隐藏的项目/ }).textContent();
-      await ctx.shot("SK-CG-1-移除后出现已隐藏区块");
-      await section.getByRole("button", { name: /已隐藏的项目/ }).click();
-      const unhide = section.getByRole("button", { name: `取消隐藏: ${name}`, exact: true });
-      await expect(unhide, "展开后没有这个项目的「取消隐藏」").toBeVisible({ timeout: 5000 });
-      await ctx.shot("SK-CG-1-展开后的隐藏清单");
-      await unhide.click();
-      await expect(unhide).toHaveCount(0, { timeout: 8000 });
-      await expect(projectCardByDir(page, dir), "取消隐藏后项目卡片没有回来").toBeVisible({ timeout: 10000 });
-      await ctx.shot("SK-CG-1-取消隐藏后项目回来");
-      // 刷新一次再认：清单是从后端重扫的，不是页面残留
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await app.ensureWorkspace();
-      await openManage(ctx);
-      await expect(projectCardByDir(page, dir), "整页刷新后项目又不见了").toBeVisible({ timeout: 15000 });
-      return { project: name, sectionTitle: (title || "").trim(), back: true };
-    },
-    restore: async (ctx) => {
-      const { app, page } = ctx;
-      const { dir } = ctx.state.skUnhide || {};
-      if (!dir) return "没有要收尾的";
-      // 项目留着会污染用户的项目清单：再经界面移除一次（= 隐藏，来源目录随后删掉，这条隐藏记录就不会再列出来）
-      if (!ctx.keepData) {
-        await app.ensureWorkspace().catch(() => {});
-        const name = path.basename(dir);
-        const stillListed = await projectCardByDir(page, dir).isVisible().catch(() => false);
-        if (stillListed) await removeProjectViaGui(ctx, name, { dir }).catch((e) => ctx.warn(`收尾时没能再移除一次性项目：${e?.message || e}`));
-      }
-      let removed = false;
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-        removed = true;
-      } catch {
-        /* 被占用就留着 */
-      }
-      delete ctx.state.skUnhide;
-      return `一次性项目目录${removed ? "已删除" : "没删掉（被占用）"}`;
-    },
-  },
   {
     id: "SK-CG-2",
     name: "首次右键菜单丢失：整页重载后立刻打开会话并右键，菜单 500ms 后仍在（短 / 长 / 带图片三种会话）",

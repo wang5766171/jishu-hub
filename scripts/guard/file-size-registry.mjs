@@ -83,7 +83,6 @@ export const FILE_SIZE_REGISTRY = [
   {"file": "src-tauri/src/agent/piindex.rs", "lines": 1061, "kind": "产品", "duty": "piindex 在线目录：抓取、HTML 卡片解析、内存/磁盘缓存、更新检查", "verdict": "不拆", "reason": "单一数据源一条链（抓取-解析-缓存-查询）；解析正则群只服务这一源；职责问不过", "plan": ""},
   {"file": "src-tauri/src/command_center/model.rs", "lines": 1058, "kind": "产品", "duty": "指挥台数据类型与纯函数（Tier/Task/Step/Event/状态推进）", "verdict": "不拆", "reason": "文件头自述「只有类型与纯函数，不做 IO」——纯数据/映射表默认不拆", "plan": ""},
   {"file": "src-tauri/src/agent/equip_catalog.rs", "lines": 1045, "kind": "产品", "duty": "可装目录注入块：本地货架扫描、预检索决策、块渲染组合", "verdict": "不拆", "reason": "单一注入块生成域（与 equip_search / equip_match 分工清楚）；职责问不过", "plan": ""},
-  {"file": "src-tauri/src/project.rs", "lines": 1043, "kind": "产品", "duty": "项目身份：扫描各智能体目录、路径编码解码、注册/隐藏恢复", "verdict": "不拆", "reason": "单一「项目身份」域的扁平函数集；职责问不过", "plan": ""},
   {"file": "src-tauri/src/agent/equipment_db.rs", "lines": 1035, "kind": "产品", "duty": "equipment.db：标签/货架/画像/推荐四份资产 CRUD", "verdict": "不拆", "reason": "一域一库一文件惯例（需求16 迁移框架建库）；职责问不过", "plan": ""},
   {"file": "src-tauri/src/command_center/store.rs", "lines": 1028, "kind": "产品", "duty": "任务档案库 SQLite：各表 CRUD 与状态重算（迁移在 schema.rs）", "verdict": "不拆", "reason": "一域一库一文件惯例；不可再生数据迁移保护的组织单元", "plan": ""},
   {"file": "src-tauri/src/agent/internal_prompts.rs", "lines": 1023, "kind": "产品", "duty": "注入标记对 + 版本化提示词登记 + 回放剥离唯一真相源", "verdict": "不拆", "reason": "「标记与剥离链只在这一处定义」是刻意纪律；拆散违背其存在目的", "plan": ""},

@@ -598,7 +598,7 @@
         "src-tauri/src/commands/command_center/tasks.rs::\"执行者方式无法识别，请重新选择（统一执行者 / 分步指定执行者）\".to_string()",
         "src-tauri/src/commands/command_center/tasks.rs::_ => \"它的事件不经过指挥台，任务没法知道它哪一步做完了\",",
         "src-tauri/src/commands/command_center/tasks.rs::let tier = Tier::parse(tier.trim()).ok_or_else(|| \"审批档无法识别，请重新选择\".to_string())?;",
-        "src-tauri/src/commands/command_center/tasks.rs::return Err(\"没有可用的项目：请先在项目列表里添加（或取消隐藏）一个项目\".to_string());",
+        "src-tauri/src/commands/command_center/tasks.rs::return Err(\"没有可用的项目：请先在项目列表里添加一个项目\".to_string());",
         "src-tauri/src/commands/command_center_launcher.rs::\"[command-center] 锁模型的后台任务异常结束（会话 {for_log}），改用显式覆盖：{error}\"",
         "src-tauri/src/commands/command_center_launcher.rs::\"这条通道没法当场答复，也没找到这个会话的智能体，答复没能送达\".to_string(),",
         "src-tauri/src/commands/command_center_launcher.rs::.ok_or_else(|| \"应用状态还没有就绪，请稍后再试\".to_string())",

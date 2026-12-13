@@ -42,7 +42,7 @@ pub(crate) fn add_project(
         .add_project(&path)
         .ok_or_else(|| format!("No project directory found at: {}", path))?;
     // 人主动添加的项目不能还留在「已移除」里。各家智能体的添加动作各管各的，内置智能体那一份
-    // 不会取消隐藏（移除以后再添加，加不回来）——所以放在这里，哪一家都走一遍。
+    // 不会把它从「已移除」里放出来（移除以后再添加，项目却不在清单里）——所以放在这里，哪一家都走一遍。
     project::unhide_added_project(&added)?;
     Ok(added)
 }
@@ -50,21 +50,6 @@ pub(crate) fn add_project(
 #[tauri::command]
 pub(crate) fn remove_project(encoded_name: String) -> Result<(), String> {
     hub::hide_project(&encoded_name).map_err(|e| e.to_string())
-}
-
-/// v0.10.0 收口批 C2：被隐藏的项目里现在还能找回来的那些（见
-/// `project::list_hidden_projects`）。解码路径要对着文件系统逐段匹配，放阻塞线程池。
-#[tauri::command]
-pub(crate) async fn list_hidden_projects() -> Vec<project::HiddenProject> {
-    tauri::async_runtime::spawn_blocking(project::list_hidden_projects)
-        .await
-        .unwrap_or_default()
-}
-
-/// v0.10.0 收口批 C2：取消隐藏——下一次扫描项目时它回到列表。
-#[tauri::command]
-pub(crate) fn unhide_project(encoded_name: String) -> Result<(), String> {
-    hub::unhide_project(&encoded_name).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
