@@ -932,7 +932,8 @@ const mgBlocks = [
       await switchToEnglish(ctx);
       const enGroups = (await groupTitles()).map((s) => s.trim());
       if (!enGroups.includes("Instructions & Memory")) throw new Error(`英文态分组名不对：${JSON.stringify(enGroups)}`);
-      await menu(ctx).getByRole("button", { name: "Personal Instructions", exact: true }).click();
+      // 菜单名用的是放得下左栏的短说法（Instructions）；页面标题还是全称
+      await menu(ctx).getByRole("button", { name: "Instructions", exact: true }).click();
       await expect(instructionPage(ctx).locator("h2")).toHaveText("Personal Instructions");
       const texts = [(await instructionPage(ctx).locator("header").textContent()).replace(/\s+/g, " ").trim()];
       await menu(ctx).getByRole("button", { name: "Memory & Evolution", exact: true }).click();

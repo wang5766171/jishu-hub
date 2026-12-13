@@ -1,10 +1,12 @@
 /**
  * 会截断的文字都带悬浮全称（v0.10.1 需求1：8 镜头的英文镜头查出来的两处）。
  *
- * 「会截断的地方都有悬浮全称」是 B3-1 走查记忆页时立的尺子（UI-P2-2）。英文界面下管理页左栏的四个菜单名
- * （Project Management / Behavior & Permissions / Personal Instructions / Memory & Evolution）和
- * 侧栏搜索框的占位（Search sessions in this project...）都放不下、带省略号，原来鼠标放上去看不到全称。
+ * 「会截断的地方都有悬浮全称」是 B3-1 走查记忆页时立的尺子（UI-P2-2）。英文界面下管理页左栏的菜单名和
+ * 侧栏搜索框的占位放不下时带省略号，原来鼠标放上去看不到全称。
  * 这里守源码：这两处都带 title，内容就是完整的文字。jsdom 量不了截断，真机上看截断的样子：场景包 lenses 的 LS-6。
+ *
+ * 哪些还放不下（左栏每个菜单名只有 123 像素可用）：两个词并列、缩短就得换词或丢一半的照旧写全——
+ * Behavior & Permissions、Memory & Evolution；放得下短说法的已经改短（Projects、Instructions、Search sessions...）。
  */
 import fs from "node:fs";
 import path from "node:path";

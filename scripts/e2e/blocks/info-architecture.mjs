@@ -36,9 +36,9 @@ const GROUPS_ZH = [
   ["高级", ["高级设置", "安装引导", "快捷键"]],
 ];
 const GROUPS_EN = [
-  ["Projects & Plugins", ["Project Management", "Plugins", "Plugin picks", "Quick Commands"]],
+  ["Projects & Plugins", ["Projects", "Plugins", "Plugin picks", "Quick Commands"]],
   ["Models & Channels", ["Models", "Behavior & Permissions", "Templates", "Config Backups"]],
-  ["Instructions & Memory", ["Personal Instructions", "Memory & Evolution"]],
+  ["Instructions & Memory", ["Instructions", "Memory & Evolution"]],
   ["Appearance & Typography", ["Appearance", "Typography", "Window"]],
   ["Advanced", ["Advanced", "Setup Guide", "Shortcuts"]],
 ];

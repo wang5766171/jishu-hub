@@ -233,9 +233,11 @@ describe("英文界面", () => {
     });
     render(<ManagePage {...props} />);
     expect(navGroups()).toEqual([
-      { title: "Projects & Plugins", tabs: ["Project Management", "Plugins", "Plugin picks", "Quick Commands"] },
+      // 左栏每个菜单名只有 123 像素可用：放得下的短说法用短的（Projects / Instructions），
+      // 「A & B」两个词并列、缩短就得换词或丢一半的照旧写全、靠悬浮看全称（Behavior & Permissions / Memory & Evolution）
+      { title: "Projects & Plugins", tabs: ["Projects", "Plugins", "Plugin picks", "Quick Commands"] },
       { title: "Models & Channels", tabs: ["Models", "Behavior & Permissions", "Templates", "Config Backups"] },
-      { title: "Instructions & Memory", tabs: ["Personal Instructions", "Memory & Evolution"] },
+      { title: "Instructions & Memory", tabs: ["Instructions", "Memory & Evolution"] },
       { title: "Appearance & Typography", tabs: ["Appearance", "Typography", "Window"] },
       { title: "Advanced", tabs: ["Advanced", "Setup Guide", "Shortcuts"] },
     ]);
