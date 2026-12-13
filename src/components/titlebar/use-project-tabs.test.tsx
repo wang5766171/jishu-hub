@@ -141,3 +141,42 @@ describe("waitingProjects：有事等你的会话落在哪些项目上", () => {
     expect(waitingProjects({}, sessionProject)).toEqual(new Set());
   });
 });
+
+describe("forgetLastSession：记着的会话已经不在了（点项目标签不再去找它）", () => {
+  const stored = () => JSON.parse(localStorage.getItem("jishu-titlebar-last-session") ?? "null");
+  const gone = { sessionId: "s-gone", agentId: "jishu-self" };
+  const keep = { sessionId: "s-keep", agentId: "jishu-self" };
+
+  it("哪几个项目记的是它就都去掉，存储里一起去掉；别的项目的记录不动", async () => {
+    localStorage.setItem("jishu-titlebar-last-session", JSON.stringify({ "enc-a": gone, "enc-b": gone, "enc-c": keep }));
+    const { result } = renderHook(() => useProjectTabs());
+    await act(async () => {}); // 等第一次轮询回来
+    expect(result.current.lastSession).toEqual({ "enc-a": gone, "enc-b": gone, "enc-c": keep });
+
+    act(() => result.current.forgetLastSession("s-gone"));
+
+    expect(result.current.lastSession).toEqual({ "enc-c": keep });
+    expect(stored()).toEqual({ "enc-c": keep });
+  });
+
+  it("去掉以后再轮询一次，别的项目有动静时，它不会被加回来", async () => {
+    localStorage.setItem("jishu-titlebar-last-session", JSON.stringify({ "enc-a": gone, "enc-c": keep }));
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.forgetLastSession("s-gone"));
+
+    activeRows = [row("s-new", "enc-c")];
+    await repoll();
+
+    expect(result.current.lastSession["enc-a"]).toBeUndefined();
+    expect(stored()["enc-a"]).toBeUndefined();
+  });
+
+  it("没有哪个项目记的是它：什么都不动", async () => {
+    localStorage.setItem("jishu-titlebar-last-session", JSON.stringify({ "enc-c": keep }));
+    const { result } = renderHook(() => useProjectTabs());
+    await act(async () => {}); // 等第一次轮询回来
+    act(() => result.current.forgetLastSession("s-gone"));
+    expect(result.current.lastSession).toEqual({ "enc-c": keep });
+    expect(stored()).toEqual({ "enc-c": keep });
+  });
+});

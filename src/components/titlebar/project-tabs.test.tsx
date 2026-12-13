@@ -33,6 +33,7 @@ function makeTabs(over: Partial<ProjectTabsState> = {}): ProjectTabsState {
     lights: {},
     lastSession: {}, leaveSession: {},
     noteLeaveSession: () => {},
+    forgetLastSession: vi.fn(),
     pinProject: vi.fn(),
     unpinProject: vi.fn(),
     reorderPins: vi.fn(),

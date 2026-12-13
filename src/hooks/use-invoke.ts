@@ -8,6 +8,12 @@ interface UseInvokeResult<T> {
   refetch: (silent?: boolean) => Promise<T>;
   /** 与 useState 的 setter 同一个类型：可以给值，也可以给「按上一份算下一份」的函数。 */
   setData: Dispatch<SetStateAction<T | null>>;
+  /**
+   * 手里这份 data 是按哪一份参数读回来的（参数的 JSON；一次都没读成过是 null）。
+   * 和「现在的参数」比一下就知道手里的数据是不是现在的——keepStale 时换参数以后旧数据还挂着、
+   * loading 又要到提交之后才翻真，光看 loading 分不出来。
+   */
+  loadedArgsKey: string | null;
 }
 
 /** 需求9 补充2 续（2026-11-10）：keepStale——args 变化（如切项目）时保留旧
@@ -21,6 +27,7 @@ export function useInvoke<T>(command: string, args?: Record<string, unknown>, re
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadedArgsKey, setLoadedArgsKey] = useState<string | null>(null);
   // Bumped on every fetch invocation. Old in-flight promises that
   // resolve after a newer one started are ignored, so a slow
   // claude-code fetch can't overwrite a faster codex fetch's result
@@ -40,6 +47,7 @@ export function useInvoke<T>(command: string, args?: Record<string, unknown>, re
     if (!command) {
       setLoading(false);
       setData(null);
+      setLoadedArgsKey(null);
       return Promise.resolve(null as unknown as T);
     }
     // v0.7.0：command/args 变化（如 agent 切换）时先清空旧数据，避免新请求失败时
@@ -58,6 +66,7 @@ export function useInvoke<T>(command: string, args?: Record<string, unknown>, re
         if (runId !== runIdRef.current) return result;
         setData(result);
         setLoading(false);
+        setLoadedArgsKey(lastArgsRef.current);
         return result;
       })
       .catch((err) => {
@@ -83,7 +92,7 @@ export function useInvoke<T>(command: string, args?: Record<string, unknown>, re
     });
   }, [fetch, refreshKey]);
 
-  return { data, loading, error, refetch: fetch, setData };
+  return { data, loading, error, refetch: fetch, setData, loadedArgsKey };
 }
 
 import { devLog } from "@/lib/dev-log";

@@ -342,6 +342,15 @@ function AppContent() {
 
   // Floating window restore: switch agent/project and navigate to session
   const [navigateToSession, setNavigateToSession] = useState<string | null>(null);
+  /** 这次跳转去的会话是不是「项目标签记着的上一个会话」——是的话会话页要核一次它还在不在
+   *  （不在就进新对话，见 use-remembered-navigation）。 */
+  const [navigateToSessionRemembered, setNavigateToSessionRemembered] = useState(false);
+  /** 让会话页跳到某个会话；过一会儿把指令撤掉（下一次跳同一个会话时指令才算「变了」）。 */
+  const jumpToSession = useCallback((sessionId: string, remembered: boolean) => {
+    setNavigateToSessionRemembered(remembered);
+    setNavigateToSession(sessionId);
+    setTimeout(() => setNavigateToSession(null), 500);
+  }, []);
   useEffect(() => {
     let cancelled = false;
     let unlistenFn: (() => void) | null = null;
@@ -362,9 +371,7 @@ function AppContent() {
       }
       setCurrentPage("chat");
       // Use setTimeout to ensure project/agent switch effects run first
-      setTimeout(() => setNavigateToSession(sessionId), 100);
-      // Clear after navigation
-      setTimeout(() => setNavigateToSession(null), 500);
+      setTimeout(() => jumpToSession(sessionId, false), 100);
       // Focus main window
       getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
     }).then((fn) => {
@@ -372,7 +379,7 @@ function AppContent() {
       else unlistenFn = fn;
     });
     return () => { cancelled = true; unlistenFn?.(); };
-  }, [chatAgentId, projects, setChatAgent]);
+  }, [chatAgentId, projects, setChatAgent, jumpToSession]);
 
   // 需求10（会话通知点击跨标签定位）：desktop-notify-click 现携带会话所属
   // 项目（Rust 深链处反查 sessions 目录）——所属项目非当前标签时自动切换
@@ -392,14 +399,13 @@ function AppContent() {
       setCurrentProject(targetProject);
       setCurrentPage("chat");
       // 需求9 补充2：同步导航（零闪空）——与项目切换同批送达。
-      setNavigateToSession(sessionId);
-      setTimeout(() => setNavigateToSession(null), 500);
+      jumpToSession(sessionId, false);
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenFn = fn;
     });
     return () => { cancelled = true; unlistenFn?.(); };
-  }, [projects, currentProject]);
+  }, [projects, currentProject, jumpToSession]);
 
   // v0.9.6 需求4 补充②：固定标签状态（pins/lastSession/状态灯）+ 离开自动固定。
   const projectTabs = useProjectTabs();
@@ -444,16 +450,18 @@ function AppContent() {
     setCurrentPage("chat");
     // 需求9 补充1：优先回「离开该项目时正在看的会话」（内存记录），无记录
     // 才回落最近活跃会话（调用方传入）——A-1 离开切 B 再回 A 直达 A-1。
-    const effective = projectTabs.leaveSession[project.encoded_name] ?? sessionId;
+    const left = projectTabs.leaveSession[project.encoded_name];
+    const effective = left ?? sessionId;
     if (effective) {
       // 需求9 补充2：同步导航（原 100ms 延时）——与 setCurrentProject 同一
       // 渲染批次送达 ChatPage，[projectId] 清理 effect 与 [navigateToSession]
       // 选中 effect 同批执行，中间无空白会话帧（内容直出，opencode 式）。
-      setNavigateToSession(effective);
-      setTimeout(() => setNavigateToSession(null), 500);
+      // 离开时记下的那一条这次运行里刚看过，是确定的；回落到标签条记的「最近会话」才是凭记忆挑的——
+      // 它可能早就被删了，会话页要核一次（不在就进新对话）。
+      jumpToSession(effective, left === undefined);
     }
     getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
-  }, [chatAgentId, setChatAgent, projectTabs.leaveSession]);
+  }, [chatAgentId, setChatAgent, projectTabs.leaveSession, jumpToSession]);
 
   // v0.10.0 需求2：任务指挥台「进入会话」——步骤的会话就是常规会话；项目按路径在清单里找，
   // 找不到按「添加项目」的同一流程加进来，然后切到该步骤的智能体、临时切到步骤所在的
@@ -466,10 +474,7 @@ function AppContent() {
     setCurrentProject,
     setChatAgent,
     setCurrentPage: () => setCurrentPage("chat"),
-    openSession: (sessionId) => {
-      setNavigateToSession(sessionId);
-      setTimeout(() => setNavigateToSession(null), 500);
-    },
+    openSession: (sessionId) => jumpToSession(sessionId, false),
     refetchProjects,
   });
   // v0.10.0 需求2（装包实测反馈轮）：会话页的任务面板里点某个步骤——和指挥台的「进入会话」
@@ -585,7 +590,7 @@ function AppContent() {
           {currentPage === "chat"
             ? currentProject
               ? <ChatPageGate onMounted={markChatPageMounted}>
-                  <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
+                  <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} navigateToSessionRemembered={navigateToSessionRemembered} onRememberedSessionGone={projectTabs.forgetLastSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
                 </ChatPageGate>
               : landingError !== null
                 ? <DefaultWorkspaceError reason={landingError} onRetry={retryLanding} onOpenManage={handleSwitchProject} />

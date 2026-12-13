@@ -107,6 +107,7 @@ import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
 import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
+import { useRememberedNavigation } from "./use-remembered-navigation";
 import { useChatScroll } from "./use-chat-scroll";
 // v0.10.1 需求6：跨智能体会话共享——在原会话上切换智能体；别家智能体做过的那几段折叠成组、
 // 切换说明卡、标题一个都在这一层里算（见 features/session-handoff）。没有切换过的会话不受影响。
@@ -176,6 +177,8 @@ export function ChatPage({
   onSwitchProject,
   onProjectSessionsLoadingChange,
   navigateToSession,
+  navigateToSessionRemembered,
+  onRememberedSessionGone,
   onNavigateAgentModels,
   pluginCreateLaunch,
   onPluginCreateLaunchConsumed,
@@ -198,6 +201,10 @@ export function ChatPage({
   onSwitchProject: () => void;
   onProjectSessionsLoadingChange?: (loading: boolean) => void;
   navigateToSession?: string | null;
+  /** 这次跳转去的会话是不是「凭记忆挑的」（项目标签记着的上一个会话）——是的话清单读回来以后要核一次它还在不在。 */
+  navigateToSessionRemembered?: boolean;
+  /** 凭记忆挑的那个会话已经不在了（页面进新对话；应用层把标签条里那条记录清掉）。 */
+  onRememberedSessionGone?: (sessionId: string) => void;
   /** v0.9.2 需求10：未配置模型时「前往配置」——跳管理页模型设置并
    * 定位到当前会话智能体（agent 切换由 App 层注入）。 */
   onNavigateAgentModels?: () => void;
@@ -584,14 +591,17 @@ export function ChatPage({
 
   // Single hook for current project's sessions
   const [listRefreshKey, setListRefreshKey] = useState(0);
-  const { data: sessions, loading: sessionsLoading, setData: setSessions, refetch: refetchSessions } = useInvoke<Session[]>(
+  const sessionListArgsValue = projectId && activeId ? sessionListArgs(activeId, projectId, includeLeadSessions) : undefined;
+  const { data: sessions, loading: sessionsLoading, setData: setSessions, refetch: refetchSessions, loadedArgsKey: sessionsLoadedArgsKey } = useInvoke<Session[]>(
     projectId && activeId ? "list_sessions" : "",
-    projectId && activeId ? sessionListArgs(activeId, projectId, includeLeadSessions) : undefined,
+    sessionListArgsValue,
     activeId + "_" + listRefreshKey,
     // 需求9 补充2 续：切标签（args 变化）保留旧列表直至新列表到达——
     // 侧栏不闪空窗（失败时仍清空防误导，见 useInvoke keepStale）。
     { keepStale: true },
   );
+  // 手里的清单是不是「现在这个项目」读回来的（换项目那一会儿挂着的还是上一个项目的；见 use-remembered-navigation）。
+  const sessionListIsCurrent = sessionListArgsValue !== undefined && sessionsLoadedArgsKey === JSON.stringify(sessionListArgsValue);
   // Ref mirror for use inside the mount-only stream listener closure.
   const sessionsRef = useRef<Session[] | null>(null);
   sessionsRef.current = sessions ?? null;
@@ -1197,6 +1207,20 @@ export function ChatPage({
       chatInputRef.current?.focus();
     });
   };
+
+  // 点项目标签「凭记忆挑的会话」已经不在这个项目里了：进新对话（标签条里那条记录由应用层清掉）。
+  useRememberedNavigation({
+    target: navigateToSession ?? null,
+    remembered: navigateToSessionRemembered === true,
+    listIsCurrent: sessionListIsCurrent,
+    sessions,
+    optimisticSessions,
+    selectedSessionRef,
+    onGone: (sessionId) => {
+      void handleNewSession();
+      onRememberedSessionGone?.(sessionId);
+    },
+  });
 
   const handleResumeSession = async (sessionId: string) => {
     setLoadingSessionId(sessionId);

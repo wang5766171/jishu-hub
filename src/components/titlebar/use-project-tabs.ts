@@ -123,6 +123,8 @@ export interface ProjectTabsState {
   noteLeave: (project: Project | null) => void;
   /** 需求9 补充1：离开项目时记录正在看的会话（ChatPage 经 App 转发）。 */
   noteLeaveSession: (encoded: string, sessionId: string | null) => void;
+  /** 这个会话已经不在了：把记着它的那几条「最近会话」去掉（点标签就不会再去找它）。 */
+  forgetLastSession: (sessionId: string) => void;
   /** 点击标签（已查看）——清绿/红灯。 */
   clearLight: (encoded: string) => void;
   /** v0.9.6 补充⑦：抑制下一次对该项目的离开自动固定（关闭当前标签时用——
@@ -214,6 +216,20 @@ export function useProjectTabs(): ProjectTabsState {
     const last = lastRef.current[encoded];
     if (last) clearUnread(last.sessionId);
     // v0.9.6 补充⑨：解除固定不清未读（绿/红保留直到查看）。
+  }, []);
+
+  /**
+   * 记着的会话已经不在了（会话页核清单核出来的，见 use-remembered-navigation）：哪几个项目记的是它就都去掉，
+   * 存储里一起去掉。记录只在「有回合在跑」时才更新，被删掉的会话自己不会被盖掉——不去掉的话，
+   * 每次点那个标签都会去开一个已经不存在的会话。状态、ref、存储三处一起改（和下面轮询更新是同一个做法）。
+   */
+  const forgetLastSession = useCallback((sessionId: string) => {
+    const prev = lastRef.current;
+    if (!Object.values(prev).some((info) => info.sessionId === sessionId)) return;
+    const next = Object.fromEntries(Object.entries(prev).filter(([, info]) => info.sessionId !== sessionId));
+    lastRef.current = next;
+    setLastSession(next);
+    localStorage.setItem(LAST_KEY, JSON.stringify(next));
   }, []);
 
   // 活跃回合轮询：running 灯 + 最近会话记录
@@ -330,5 +346,5 @@ export function useProjectTabs(): ProjectTabsState {
   // v0.10.1 需求1 C-8：这个项目下有任何一条会话有事等用户回答 = 黄点，压过别的灯（回合正卡在用户这儿）。
   // 按项目下所有会话算，不只最近的那一条
   for (const encoded of waitingProjects(waiting, sessionProject)) mergedLights[encoded] = "waiting";
-  return { pins, lights: mergedLights, lastSession, leaveSession, pinProject, unpinProject, reorderPins, noteLeave, noteLeaveSession, clearLight, suppressPinOnce };
+  return { pins, lights: mergedLights, lastSession, leaveSession, pinProject, unpinProject, reorderPins, noteLeave, noteLeaveSession, clearLight, suppressPinOnce, forgetLastSession };
 }
