@@ -363,6 +363,16 @@ fn model_delivery(
     }
 }
 
+/// 新会话的第一轮发完、会话号出来了：这一轮带的显式模型要不要记到会话上（`explicit` = 这一轮是不是
+/// 带着显式模型发的）。只有「带着显式模型发给新会话」这一种要补——已有会话的两种在发送前就锁过了；
+/// 会话号还是临时键（没解析出来）就无处可记。
+fn lock_after_first_turn(explicit: Option<&(String, String)>, resolved_session: &str) -> Option<(String, String)> {
+    match explicit {
+        Some(pair) if !is_transient_session_id(resolved_session) => Some(pair.clone()),
+        _ => None,
+    }
+}
+
 /// 把模型锁到会话上；返回「发送时要带的显式覆盖」（锁成功了就是 `None`）。
 /// `only_if_unlocked`：会话里已经锁了模型就什么都不动（人在这个会话里手动切过）。
 /// 锁模型要读写一个小文件：放进阻塞线程池。锁不上就退回显式覆盖（代价是空闲后每次发送
@@ -422,6 +432,10 @@ impl TurnLauncher for HubLauncher {
             req.keep_session_model,
         );
         Box::pin(async move {
+            let explicit = match &delivery {
+                ModelDelivery::Explicit(pair) => Some(pair.clone()),
+                _ => None,
+            };
             let model_override = match delivery {
                 ModelDelivery::Default => None,
                 ModelDelivery::Explicit(pair) => Some(pair),
@@ -447,6 +461,12 @@ impl TurnLauncher for HubLauncher {
             )
             .await
             .map_err(plain_error)?;
+            // 新会话的第一轮只能带着显式模型发（会话还没建起来，没处可锁）。会话号出来了就把模型
+            // 记到会话上：不记的话，发起时选的模型只管这一句，会话建起来以后输入框显示的、人后面
+            // 在这个会话里说的话，都回到智能体的默认模型。
+            if let Some(model) = lock_after_first_turn(explicit.as_ref(), &session.session_id) {
+                let _ = lock_model_to_session(session.session_id.clone(), model, true).await;
+            }
             Ok(SendResult {
                 session_key: session.session_id,
             })
@@ -858,6 +878,17 @@ mod tests {
         TurnLauncher,
     };
     use std::time::{Duration, Instant};
+
+    /// 新会话的第一轮带着显式模型发：会话号解析出来以后要把模型记到会话上——不记的话，发起时
+    /// 选的模型只管第一句，之后输入框显示的、人后面说的话都回到智能体的默认模型。
+    /// 已有会话的两种发送前就锁过，不重复记；会话号还是临时键的无处可记。
+    #[test]
+    fn a_new_session_remembers_the_model_its_first_turn_ran_with() {
+        let pair = ("provider-x".to_string(), "model-x".to_string());
+        assert_eq!(lock_after_first_turn(Some(&pair), "01a2b-3c4d"), Some(pair.clone()));
+        assert_eq!(lock_after_first_turn(Some(&pair), "pending-1797"), None, "会话号还是临时键：无处可记");
+        assert_eq!(lock_after_first_turn(None, "01a2b-3c4d"), None, "没带显式模型（默认模型，或发送前已锁到会话上）：没什么可补");
+    }
 
     const DISPATCHER: &str = "dispatcher-agent";
     const EXECUTOR: &str = "executor-agent";
@@ -1532,6 +1563,9 @@ mod tests {
     /// 任务上定格的。分派者不受这个开关影响：每次都锁成给定的模型。
     #[tokio::test]
     async fn locking_respects_a_model_the_user_picked_in_the_session() {
+        // 会话模型记在 hub 目录下的文件里：别的测试会临时改 JISHU_HUB_HOME（持同一把锁），
+        // 这里跟着持锁，免得写到一半目录被换掉。
+        let _env_guard = crate::agent::manifest::env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let picked = "cc-launcher-test-user-picked-model";
         let fresh = "cc-launcher-test-fresh-session";
         let task_model = ("provider-y".to_string(), "model-y".to_string());
