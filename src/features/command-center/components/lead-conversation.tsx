@@ -300,7 +300,15 @@ export function LeadConversation({
       const found = messages.some(
         (message) =>
           message.role === "user" &&
-          message.content.some((block) => block.type === "text" && block.text.trim() === text),
+          message.content.some((block) => {
+            if (block.type !== "text") return false;
+            const read = block.text.trim();
+            if (read === text) return true;
+            // 读回来的那一句后面可能还跟着引擎附上的内部块（任务现状块等，画的时候才剥）：开头是这句话、
+            // 后面只剩内部块，也算读到了。不然先画的那份要等下一次重读才摘，这一轮里同一句话有两个气泡
+            // （2026-12-15 开发实例上抓到）。
+            return read.startsWith(text) && /^<JISHU-[A-Z-]+>/.test(read.slice(text.length).trimStart());
+          }),
       );
       if (found || leadHandoffArmedRef.current) {
         leadHandoffArmedRef.current = false;

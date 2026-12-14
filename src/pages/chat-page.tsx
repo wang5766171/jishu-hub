@@ -2120,6 +2120,14 @@ export function ChatPage({
                       leading={listLeading}
                     />
                   </div>
+                ) : launchPending && listLeading ? (
+                  // 会话还没建出来（刚发起任务）：没有会话就没有消息列，那句话（外面给的 listLeading）先画在
+                  // 消息列第一行的位置上——容器和上面消息列同宽同内边距，会话号到了原位换过去。
+                  <div data-turn-scope="main" className="message-stream relative">
+                    <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3">
+                      {listLeading}
+                    </div>
+                  </div>
                 ) : null}
                 {/* Only show StreamingMessage while the stream is active.
                     Once isStreaming flips to false the turn is complete and the

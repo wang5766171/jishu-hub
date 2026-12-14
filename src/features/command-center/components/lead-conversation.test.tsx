@@ -482,6 +482,31 @@ describe("发起任务的第一句话（投影与交接）", () => {
     await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
   });
 
+  // 2026-12-15 开发实例上抓到：发起后第一轮里那句话有两个气泡——引擎落盘的用户消息后面跟着任务现状块，
+  // 读回来的文字和先画的那句不是逐字相等，投影没摘。
+  it("读回来的那一句后面还跟着内部块（任务现状块）：也算读到了，同一拍摘投影", async () => {
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
+    act(() => {
+      setCachedSessionMessages("sess-lead", userMessage(`${TEXT}\n\n<JISHU-TASK-TALK>\n你现在在和用户说话。\n</JISHU-TASK-TALK>`));
+    });
+    expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+    await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
+  });
+
+  it("只是开头相同的另一句话（后面跟的不是内部块）：不算读到，投影留着", async () => {
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
+    act(() => {
+      setCachedSessionMessages("sess-lead", userMessage(`${TEXT}，再补一句别的`));
+    });
+    expect(getPendingLeadFirstMessage("task-1")).toBe(TEXT);
+  });
+
   it("页面读到的消息里有了这句话 → 同一拍摘投影（之前一直在；重读会话后只出现一次）", async () => {
     // 页面已经读过一次、还没读到这句话（真实机器上的时序：页面挂上时引擎还没把消息写进会话）。
     setCachedSessionMessages("sess-lead", []);
