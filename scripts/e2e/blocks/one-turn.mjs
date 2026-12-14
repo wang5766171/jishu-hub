@@ -14,11 +14,15 @@
  *         同样一轮落地（收尾把插件开回去）；
  * - OT-4  出方案途中点一次停止：不自己重来、任务停在「还没有方案」、时间线写明是点了停止；在会话里接着说一句，方案落地；
  * - OT-5  主智能体这一轮没交方案（明确叫它先不出）：不重问、不转「需要你处理」、时间线记一笔 lead_no_plan；
- * - OT-6  第三方智能体当主智能体（看板发起，选另一家可用的）：它把方案写在回答里，引擎读出来、卡片出现。
+ * - OT-6  第三方智能体当主智能体（看板发起，选另一家可用的）：它把方案写在回答里，引擎读出来、卡片出现；
+ * - OT-7  任务做完以后在会话里让主智能体给已做完的第 1 步补一句话：那一步
+ *         再跑一轮把事办了，主智能体拿到的回执说的是执行者已收到（以落盘记录为准）。
  *
  * 判定以主智能体会话的落盘记录为准（readSessionUsers / 读会话命令）；界面只读采样。
  */
 import { expect, readSessionUsers } from "../lib-pw.mjs";
+import fs from "node:fs";
+import path from "node:path";
 import { openManage, settleWorkspace } from "./common-v0100.mjs";
 import {
   ccRestore,
@@ -30,13 +34,14 @@ import {
   showChat,
   taskDetail,
   timeline,
+  waitTask,
 } from "./command-center.mjs";
 import { finishTask } from "./seventh-feedback.mjs";
 // 功能脚本（按「脚本按功能组织」的裁决）：发起任务、主智能体出方案、流式对话从 steps/ 来；
 // 这条场景脚本只写怎么组合和它自己的断言。
 import { getTask, leadConv, planDivider, stopButton, waitForPlan, waitLeadReply } from "../steps/lead-plan.mjs";
 import { startFromConversation } from "../steps/start-task.mjs";
-import { sendText, userBubblesOf } from "../steps/stream-chat.mjs";
+import { rowsOf, sendText, userBubblesOf } from "../steps/stream-chat.mjs";
 
 const EXAM_PROMPT = "你是任务分派者";
 const LANDED = "方案落地了";
@@ -423,6 +428,102 @@ export const oneTurnCases = [
       if (!hasCard) throw new Error("读会话里没有方案卡片");
       const before = await finishTask(ctx, task.id);
       return { ...plannedFacts(watched.detail), 主智能体: agent.label ?? agent.id, 用户消息: users.length, 卡片: "在", 收尾: `${before} → 已取消任务（数据留着）` };
+    },
+  },
+  {
+    id: "OT-7",
+    name: "任务做完以后在会话里让主智能体给第 1 步的执行者补一句话：做完的步骤再跑一轮把事办了，回执照实际结果说",
+    feature: "做完的步骤也能补话",
+    steps: "看板表单建一个一步的小任务 → 点「开始执行」→ 等它做完 → 会话页签里跟主智能体说「第 1 步做完了，请把这件事转给第 1 步的执行者」→ 等主智能体回话 → 盯着任务：第 1 步再跑一轮、又做完 → 读文件 → 读主智能体会话里这次调用的工具结果",
+    expect: "第 1 步已经「已完成」也能补话：时间线上有「分派者按你的意思补了一句话」，步骤回到运行中、再做完；文件里多了那一行；主智能体拿到的回执是「已交给引擎：第 1 步…的执行者已收到这句话」，不是拒绝",
+    needs: "model",
+    timeoutMs: 1500000,
+    restore: ccRestore,
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      const [proj] = await prepareProjects(ctx, "e2e-ot7-");
+      const tag = nonce();
+      const file = `ot7-${tag}.txt`;
+      const filePath = path.join(proj.dir, file);
+      const read = () => (fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null);
+      const goal = `在项目「${proj.name}」里只做一件事：在根目录新建 ${file}，内容一行 first。不要创建别的文件。（e2e ${tag}）`;
+      const task = await createTask(ctx, { goal, scope: [proj.name], tier: "全托管", start: true, autoRun: false });
+      const first = await waitTask(ctx, task.id, (d) => d.task.status === "done", { budgetMs: 600000 });
+      if (first.timedOut || first.detail.task.status !== "done") throw new Error(`任务没有做完（状态 ${first.detail.task.status}）：${timeline(first.detail)}`);
+      const step = first.detail.steps[0];
+      if (step?.status !== "completed") throw new Error(`第 1 步没有做完（${step?.status}）：${timeline(first.detail)}`);
+      if ((read() ?? "").trim() !== "first") throw new Error(`第 1 步做完以后文件不对：${JSON.stringify(read())}`);
+
+      // 多出来的事：在会话里跟主智能体说，让它转给第 1 步的执行者（那一步已经做完）。
+      await showChat(ctx);
+      const conv = leadConv(ctx);
+      await expect(conv.locator("textarea").first()).toBeEditable({ timeout: 20000 });
+      // 会话页刚挂上来那一下就回车，那句话会没发出去（12-15 第一次跑抓到：任务刚做完就切过来、立刻打字回车，
+      // 会话记录里没有这条用户消息）。等它挂稳再发；发出去要看到自己的气泡，看不到当场判红，别干等。
+      await ctx.app.sleep(2500);
+      const usersBefore = await userBubblesOf(conv).count();
+      const rowsBefore = await rowsOf(conv).count();
+      const since = Date.now();
+      await sendText(
+        ctx,
+        conv,
+        `第 1 步已经做完了，现在多一件事：请在 ${file} 里再加一行 second（first 那行留着、不要建别的文件）。请用 jishu_action 把这句话转给第 1 步的执行者去改，你自己不要动文件。（e2e ${tag}）`,
+      );
+      await expect(userBubblesOf(conv), "那句话没发出去（会话里没有多出用户气泡）").toHaveCount(usersBefore + 1, { timeout: 20000 });
+      // 等主智能体这一轮说完：多出它说的一行、停止钮没了。现成的 waitLeadReply 只看「有不是用户说的行、没在输出」，
+      // 对一个已经有回复的会话当场就放行——这里自己盯。
+      const replyBy = Date.now() + 180000;
+      let replied = false;
+      while (Date.now() < replyBy) {
+        await ctx.app.sleep(1000);
+        const nowDetail = await getTask(ctx, task.id);
+        if (nowDetail.events.some((e) => e.kind === "talk_failed")) throw new Error(`主智能体这一轮没正常收场：${timeline(nowDetail)}`);
+        if ((await rowsOf(conv).count()) >= rowsBefore + 2 && (await stopButton(conv).count()) === 0) {
+          replied = true;
+          break;
+        }
+      }
+      if (!replied) throw new Error(`等了 3 分钟，主智能体没有回这句话（行数 ${rowsBefore} → ${await rowsOf(conv).count()}）`);
+      // 盯任务：补话那一笔出现 → 第 1 步回到运行中 → 再做完。任务此刻已经「已完成」，waitTask 会当场返回，这里自己盯。
+      const t0 = Date.now();
+      let detail = await getTask(ctx, task.id);
+      let sawInstruct = false;
+      let sawRunning = false;
+      let finalText = read();
+      while (Date.now() - t0 < 600000) {
+        detail = await getTask(ctx, task.id);
+        if (detail.events.some((e) => e.kind === "step_talk_instructed")) sawInstruct = true;
+        if (detail.steps[0]?.status === "running") sawRunning = true;
+        finalText = read();
+        if (sawInstruct && sawRunning && detail.task.status === "done" && (finalText ?? "").includes("second")) break;
+        if (detail.events.some((e) => e.kind === "talk_failed")) throw new Error(`主智能体这一轮没正常收场：${timeline(detail)}`);
+        await ctx.app.sleep(3000);
+      }
+      if (!sawInstruct) throw new Error(`等了 10 分钟，时间线上没有「分派者按你的意思补了一句话」（主智能体没把话转过去，或引擎没做）：${timeline(detail)}`);
+      if (!sawRunning) throw new Error("补话之后第 1 步没有回到运行中");
+      if (detail.task.status !== "done" || detail.steps[0].status !== "completed") {
+        throw new Error(`补话之后任务没有再做一遍做完（任务 ${detail.task.status}，第 1 步 ${detail.steps[0].status}）：${timeline(detail)}`);
+      }
+      if (!finalText || !/^first\r?\nsecond/m.test(finalText)) throw new Error(`补话之后文件不对：${JSON.stringify(finalText)}`);
+      await ctx.shot(`OT7-做完的步骤补话之后-${tag}`);
+      // 主智能体拿到的回执（以落盘记录为准）：说的是执行者已收到，不是拒绝。
+      const sid = (await getTask(ctx, task.id)).task.dispatcher_session_id;
+      const record = readSessionUsers(sid.slice(0, 8), since, ["已收到这句话", "没有第", "没收到这句话"]);
+      if (!record.found["已收到这句话"]?.tool) {
+        throw new Error(`主智能体会话的工具结果里没有「执行者已收到这句话」：${JSON.stringify(record.tools).slice(0, 600)}`);
+      }
+      if (record.found["没有第"]?.tool || record.found["没收到这句话"]?.tool) {
+        throw new Error(`主智能体拿到的回执说的是没做成：${JSON.stringify(record.tools).slice(0, 600)}`);
+      }
+      const instruct = detail.events.find((e) => e.kind === "step_talk_instructed");
+      return {
+        任务: task.id.slice(0, 8),
+        第一步: step.title,
+        补话那一笔: instruct?.text ?? "",
+        文件: (finalText ?? "").trim().split(/\r?\n/),
+        回执: "执行者已收到这句话",
+        收尾: "任务和一次性项目留着",
+      };
     },
   },
 ];
