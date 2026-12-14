@@ -1423,23 +1423,26 @@ async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_se
     assert_eq!(h.dispatcher_calls(), 1);
 }
 
-/// 这三个用例共用进程级的一次性意图登记表（thinking_scope）：分派者用一个别的用例不用的
-/// 智能体号，免得并行的用例各自发起时把对方的档位取走。
-const THINK_AGENT: &str = "dispatcher-thinking";
+/// 这三个用例共用进程级的一次性意图登记表（thinking_scope，按智能体号记）：分派者用别的用例不用的
+/// 智能体号，而且三个用例之间也各不相同——登记表是全局的，并行时同一个号会互相把对方的档位取走
+/// （12-14 全库跑的时候三条共用一个号，「没选档位」那条取走了「选了档位」那条的）。
+const THINK_AGENT_HANDS: &str = "dispatcher-thinking-hands";
+const THINK_AGENT_NONE: &str = "dispatcher-thinking-none";
+const THINK_AGENT_FAIL: &str = "dispatcher-thinking-fail";
 
-/// 以 `THINK_AGENT` 为分派者、在会话里发起（不用 `start_from_conversation`：那个按
+/// 以 `agent` 为分派者、在会话里发起（不用 `start_from_conversation`：那个按
 /// [`DISPATCHER`] 数分派者的调用）。发起是后台任务，等到它发出去。
-async fn start_for_thinking(h: &Harness, fail_first: bool) {
+async fn start_for_thinking(h: &Harness, agent: &str, fail_first: bool) {
     if fail_first {
         h.launcher.fail_send(1, "Agent not found: ghost");
     }
     let mut req = gated_request(Tier::FullAuto);
-    req.dispatcher_agent_id = THINK_AGENT.to_string();
+    req.dispatcher_agent_id = agent.to_string();
     h.svc
         .start_task_from_conversation(req, FIRST_WORDS)
         .await
         .expect("在会话里发起");
-    until(|| h.launcher.sends().iter().any(|r| r.agent_id == THINK_AGENT)).await;
+    until(|| h.launcher.sends().iter().any(|r| r.agent_id == agent)).await;
 }
 
 /// 发起页选的思考档位随这次发起走：界面把它记成「这家智能体的下一个新会话」的一次性意图
@@ -1448,14 +1451,14 @@ async fn start_for_thinking(h: &Harness, fail_first: bool) {
 #[tokio::test]
 async fn starting_from_the_conversation_hands_the_picked_thinking_level_to_the_runtime() {
     let h = Harness::new();
-    crate::thinking_scope::set_for_next_new_session(THINK_AGENT, "high");
-    start_for_thinking(&h, false).await;
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_HANDS, "high");
+    start_for_thinking(&h, THINK_AGENT_HANDS, false).await;
     assert_eq!(
         h.launcher.thinking_handoffs(),
-        vec![(THINK_AGENT.to_string(), Some("high".to_string()))]
+        vec![(THINK_AGENT_HANDS.to_string(), Some("high".to_string()))]
     );
     assert_eq!(
-        crate::thinking_scope::pending_choice(None, THINK_AGENT),
+        crate::thinking_scope::pending_choice(None, THINK_AGENT_HANDS),
         None,
         "一次性：发起取走了，登记表里不再有"
     );
@@ -1465,7 +1468,7 @@ async fn starting_from_the_conversation_hands_the_picked_thinking_level_to_the_r
 #[tokio::test]
 async fn starting_without_a_picked_thinking_level_hands_over_nothing() {
     let h = Harness::new();
-    start_for_thinking(&h, false).await;
+    start_for_thinking(&h, THINK_AGENT_NONE, false).await;
     assert!(h.launcher.thinking_handoffs().is_empty());
 }
 
@@ -1474,17 +1477,17 @@ async fn starting_without_a_picked_thinking_level_hands_over_nothing() {
 #[tokio::test]
 async fn a_failed_launch_takes_the_handed_thinking_level_back() {
     let h = Harness::new();
-    crate::thinking_scope::set_for_next_new_session(THINK_AGENT, "high");
-    start_for_thinking(&h, true).await;
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_FAIL, "high");
+    start_for_thinking(&h, THINK_AGENT_FAIL, true).await;
     h.wait_event("没能把这句话发给主智能体").await;
     assert_eq!(
         h.launcher.thinking_handoffs(),
         vec![
-            (THINK_AGENT.to_string(), Some("high".to_string())),
-            (THINK_AGENT.to_string(), None),
+            (THINK_AGENT_FAIL.to_string(), Some("high".to_string())),
+            (THINK_AGENT_FAIL.to_string(), None),
         ]
     );
-    assert_eq!(crate::thinking_scope::pending_choice(None, THINK_AGENT), None);
+    assert_eq!(crate::thinking_scope::pending_choice(None, THINK_AGENT_FAIL), None);
 }
 
 /// 在会话里发起的第一轮，主智能体带不带 `jishu_action` 工具同样问接入层（`set_lead_action_tool_probe`）：
