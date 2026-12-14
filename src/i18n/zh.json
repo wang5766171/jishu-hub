@@ -463,6 +463,7 @@
     "renderSourcePlugin": "插件渲染",
     "renderSourceBuiltin": "内置渲染",
     "activeModel": "选择模型",
+    "currentModelHint": "当前使用的模型；要换请在输入框里切换",
     "imageOnlyBubble": "📎 发送了附件",
     "imageOnlyEditPlaceholder": "（图片消息）",
     "toolPillRemove": "删除此工具调用（重发不再携带）",

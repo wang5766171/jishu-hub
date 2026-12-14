@@ -139,6 +139,7 @@ import { ComposerContextFooter, ComposerFooterItem, COMPOSER_FOOTER_TRIGGER_CLAS
 import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "@/components/sessions/user-bubble";
 // v0.10.1 反馈#9：待发送引导最多 3 行，看全开「完整消息」浮层（只改呈现，不动队列数据）。
 import { FoldableUserContent } from "@/components/sessions/user-bubble-fold";
+import { ActiveModelLabel } from "@/components/sessions/active-model-label";
 import { ModelPickerMenu } from "@/components/sessions/model-picker-menu";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
@@ -2002,6 +2003,9 @@ export function ChatPage({
                     disabledHint={handoff.finishedSegmentView ? t("sessionHandoff.finishedSegmentHint") : t("sessionHandoff.busyHint")}
                     onSelect={(agentId) => void handoff.switchTo(agentId)}
                   />
+                  {/* 会话头右上角：智能体旁只读地摆上当前运行的模型（要换去输入框的模型菜单）；
+                      第三方智能体没有模型清单时不显示。 */}
+                  <ActiveModelLabel turnActive={Boolean(currentStream?.isStreaming)} label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
                   <Button
                     variant="ghost"
                     size="icon-xs"
