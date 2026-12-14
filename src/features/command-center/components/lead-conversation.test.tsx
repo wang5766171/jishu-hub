@@ -429,6 +429,7 @@ describe("发起任务的第一句话（投影与交接）", () => {
     resetLeadFirstMessageForTests();
     // 会话消息缓存是模块级的：上一条用例写进去的消息不能留给下一条（否则交接轮询会捡到别人的消息）。
     deleteCachedSessionMessages("sess-lead");
+    streamStore.forgetSession("sess-lead");
   });
 
   it("会话号还没解析出来：那句话先画出来（发出去就显示，不用等会话页挂上）", async () => {
@@ -505,6 +506,35 @@ describe("发起任务的第一句话（投影与交接）", () => {
       setCachedSessionMessages("sess-lead", userMessage(`${TEXT}，再补一句别的`));
     });
     expect(getPendingLeadFirstMessage("task-1")).toBe(TEXT);
+  });
+
+  // 2026-12-15 开发实例上抓到：主智能体的会话刚建起来时页面从磁盘读到的是 0 条消息（引擎还没落盘），
+  // 但这一轮的直播已经把这句话画成了用户气泡——先画的那份要在这一刻让位，不然同一句话两个气泡。
+  it("会话刚建起来、磁盘上还没有这句话、直播里已经把它画成气泡：先画的那份让位，不留两个", async () => {
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT);
+    streamStore.start("sess-lead", TEXT);
+    try {
+      mount("task-1", "pending");
+      await waitFor(() => expect(document.querySelector("[data-chat-page]")).not.toBeNull());
+      await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
+      expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+    } finally {
+      streamStore.drop("sess-lead");
+    }
+  });
+
+  it("直播里的用户气泡是别的话：先画的那份留着", async () => {
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT);
+    streamStore.start("sess-lead", "另一句话");
+    try {
+      mount("task-1", "pending");
+      await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
+      expect(getPendingLeadFirstMessage("task-1")).toBe(TEXT);
+    } finally {
+      streamStore.drop("sess-lead");
+    }
   });
 
   it("页面读到的消息里有了这句话 → 同一拍摘投影（之前一直在；重读会话后只出现一次）", async () => {

@@ -25,7 +25,7 @@ import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
-import { useIsSessionStreaming } from "@/hooks/use-stream-store";
+import { useIsSessionStreaming, useSessionStream } from "@/hooks/use-stream-store";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
 import { getLeadSession, lastLeadWorkspaceValue } from "../api";
@@ -321,6 +321,16 @@ export function LeadConversation({
       if (key === session_id) handOver(messages);
     });
   }, [echo, session_id, taskId]);
+  // 让位：直播里已经把这句话画成了本轮的用户气泡，先画的那份就摘。主智能体的会话刚建起来那一刻，页面从
+  // 磁盘读还是空的（引擎还没把这句话落盘），上面磁盘读取那条路这时等不到——不等它让位，同一句话两个气泡
+  // （2026-12-15 开发实例上抓到）。
+  const liveUserMessage = useSessionStream(session_id)?.pendingUserMessage ?? null;
+  useEffect(() => {
+    if (echo === null || liveUserMessage === null) return;
+    if (liveUserMessage.trim() !== echo.trim()) return;
+    leadHandoffArmedRef.current = false;
+    clearPendingLeadFirstMessage(taskId);
+  }, [echo, liveUserMessage, taskId]);
   // 发起中、主智能体的会话还没建出来（「待交接的第一句」还在、会话号还没有）：这一栏照会话页的样子画——
   // 标题栏任务名、那句话在消息列第一行、下面一行「正在赶来」、输入框在底下；会话号到了原地换成真的会话页
   // （2026-12-14 公司体验反馈第 6 条，用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」）。
