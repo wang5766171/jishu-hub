@@ -329,7 +329,7 @@ impl Runtime {
                             // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
                             // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
                             if let Some(tracked) = self.sessions.get_mut(canonical) {
-                                tracked.tool_actions.clear();
+                                tracked.clear_tool_actions();
                             }
                         } else if self.lead_turns.remove(&task_id).is_some() {
                             let tool_actions = self
@@ -1353,6 +1353,29 @@ impl CommandCenterService {
             tracked.tool_actions.push(parsed);
             return Ok(super::talk::LeadToolReceipt::Done(receipt));
         }
+        // 「给某一步补一句话」当场就做、回执照实际结果说（2026-12-14 公司体验反馈第 7 条）：不进
+        // `tool_actions`，交给调用方起独立任务去做（同带完整方案的 plan——要读写档案库、起一轮，连接循环里不等）。
+        // 以前先回「已交给引擎」、这一轮结束才去做：那一步已经做完时做不成，原因只进任务的时间线，主智能体
+        // 看不到，接着说「已经转给执行者了」。同一轮里同一句交了两遍只做一次：第二遍照回「交上了」。
+        if let super::talk::TalkAction::Instruct { step, text } = &parsed {
+            let again = tracked
+                .tool_instructs
+                .iter()
+                .any(|(earlier_step, earlier_text)| earlier_step == step && earlier_text == text);
+            if !again {
+                tracked.tool_instructs.push((step.clone(), text.clone()));
+            }
+            return Ok(if again {
+                super::talk::LeadToolReceipt::Done(
+                    crate::command_center::talk::describe_lead_action(&parsed),
+                )
+            } else {
+                super::talk::LeadToolReceipt::HandedInstruct {
+                    task_id,
+                    action: parsed,
+                }
+            });
+        }
         let receipt = crate::command_center::talk::describe_lead_action(&parsed);
         tracked.tool_actions.push(parsed);
         Ok(super::talk::LeadToolReceipt::Done(receipt))
@@ -1596,7 +1619,7 @@ impl CommandCenterService {
             let mut rt = self.lock_rt();
             let key = rt.canonical_key(session_id);
             if let Some(tracked) = key.as_deref().and_then(|key| rt.sessions.get_mut(key)) {
-                tracked.tool_actions.clear();
+                tracked.clear_tool_actions();
             }
         }
         self.lock_rt()

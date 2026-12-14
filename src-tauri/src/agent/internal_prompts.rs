@@ -542,6 +542,31 @@ pub const PROMPT_TASK_NOTE_REDO_NO_REASON: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-note-redo-no-reason.md"),
 };
 
+// ---- 主智能体经 `jishu_action` 交来「给某一步补一句话」时回给它的回执（v0.10.1 需求4，2026-12-14
+// 公司体验反馈第 7 条：回执照实际结果说）。做成了的那句前面拼 `talk::LEAD_ACTION_ACCEPTED`；另两份是做不成的原因。
+// 填充方：`command_center::talk::land_handed_instruct_tool`。
+
+/// 回执·补的话已经送到执行者那里。占位符：`{{position}}`、`{{title}}`。
+pub const PROMPT_TASK_RECEIPT_INSTRUCT: VersionedPrompt = VersionedPrompt {
+    id: "task-receipt-instruct",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-receipt-instruct.md"),
+};
+
+/// 回执·任务里没有这一步。占位符：`{{step}}`、`{{steps}}`（现有的步骤各是第几步、叫什么）。
+pub const PROMPT_TASK_RECEIPT_INSTRUCT_MISSING: VersionedPrompt = VersionedPrompt {
+    id: "task-receipt-instruct-missing",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-receipt-instruct-missing.md"),
+};
+
+/// 回执·话没送到执行者那里。占位符：`{{position}}`、`{{title}}`、`{{reason}}`。
+pub const PROMPT_TASK_RECEIPT_INSTRUCT_FAILED: VersionedPrompt = VersionedPrompt {
+    id: "task-receipt-instruct-failed",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-receipt-instruct-failed.md"),
+};
+
 // ---- v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（`<JISHU-AGENT-HANDOFF>`）----
 //
 // 两种情形各一份：接手别的智能体做过的会话、切回自己之前做过的会话（说的是「它不在的这段时间里」的事）。
@@ -626,6 +651,9 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_NOTE_RESUME,
         &PROMPT_TASK_NOTE_REDO,
         &PROMPT_TASK_NOTE_REDO_NO_REASON,
+        &PROMPT_TASK_RECEIPT_INSTRUCT,
+        &PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
+        &PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
         // v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（接手 / 切回两种）。
         &PROMPT_AGENT_HANDOFF,
         &PROMPT_AGENT_HANDOFF_RETURN,
@@ -1143,6 +1171,18 @@ mod tests {
                 ],
             ),
             (&PROMPT_TASK_NOTE_REDO, vec!["{{reason}}"]),
+            (
+                &PROMPT_TASK_RECEIPT_INSTRUCT,
+                vec!["{{position}}", "{{title}}"],
+            ),
+            (
+                &PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
+                vec!["{{step}}", "{{steps}}"],
+            ),
+            (
+                &PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
+                vec!["{{position}}", "{{title}}", "{{reason}}"],
+            ),
         ] {
             let body = prompt.body();
             for needle in needles {

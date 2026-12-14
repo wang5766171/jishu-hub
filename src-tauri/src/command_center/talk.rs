@@ -710,6 +710,14 @@ pub(crate) enum LeadToolReceipt {
         /// 解好的动作（验收标准 + 方案）。
         action: TalkAction,
     },
+    /// 「给某一步补一句话」：**不**记动作，交给调用方当场去做（[`CommandCenterService::land_handed_instruct_tool`]），
+    /// 回执照做成的结果说（2026-12-14 公司体验反馈第 7 条）。
+    HandedInstruct {
+        /// 动作针对的任务。
+        task_id: String,
+        /// 解好的动作（步骤 + 那句话）。
+        action: TalkAction,
+    },
 }
 
 impl LeadToolReceipt {
@@ -718,8 +726,8 @@ impl LeadToolReceipt {
     pub(crate) fn done(self) -> String {
         match self {
             LeadToolReceipt::Done(receipt) => receipt,
-            LeadToolReceipt::HandedPlan { .. } => {
-                panic!("带了完整方案的 plan 不在这里给回执（要走校验落地）")
+            LeadToolReceipt::HandedPlan { .. } | LeadToolReceipt::HandedInstruct { .. } => {
+                panic!("带了完整方案的 plan、补的一句话不在这里给回执（要看做的结果）")
             }
         }
     }
@@ -1605,13 +1613,14 @@ impl CommandCenterService {
                 String::new()
             }
         };
-        let handed_by_tool = !tool_actions.is_empty();
-        let (mut actions, unreadable) = if tool_actions.is_empty() {
-            let read = read_lead_actions(&text);
-            (read.actions, read.unreadable)
-        } else {
+        // 这一轮经工具交过「补的一句话」（当场就做了，见 `land_handed_instruct_tool`）也算：同样只认工具。
+        let handed_by_tool = !tool_actions.is_empty() || self.lead_tool_handed(task_id);
+        let (mut actions, unreadable) = if handed_by_tool {
             // 调用过工具的轮次只认工具：回复里另写的动作块是老习惯，多半是同一件事。
             (tool_actions, 0)
+        } else {
+            let read = read_lead_actions(&text);
+            (read.actions, read.unreadable)
         };
         // 安全网（v0.10.1 第二段 2，E243）：没适配插件的智能体、或适配了但这一轮没调工具，
         // 可能把方案数据（考卷那种 `{"title":…,"steps":[…]}` JSON）直接写在回复文字里——
@@ -1697,33 +1706,10 @@ impl CommandCenterService {
         let mut notes: Vec<String> = Vec::new();
         match action {
             TalkAction::Instruct { step, text } => {
-                let target = steps.iter().find(|s| {
-                    s.id == *step
-                        || s.position.to_string() == *step
-                        || s.id.ends_with(&format!("-{step}"))
-                });
-                match target {
-                    Some(target) => match self.advance_step(&target.id, text).await {
-                        Ok(next) => {
-                            let event = step_event(
-                                &next,
-                                "step_talk_instructed",
-                                format!(
-                                    "{}分派者按你的意思补了一句话：{}",
-                                    next.label(),
-                                    truncate_chars(text.trim(), 300)
-                                ),
-                                now,
-                            );
-                            let _ = self.push_event(event).await;
-                        }
-                        Err(e) => notes.push(format!(
-                            "分派者想给步骤 {} 补话，但没发出去：{}",
-                            target.position,
-                            truncate_chars(e.trim(), 200)
-                        )),
-                    },
-                    None => notes.push(format!("分派者想给第 {step} 步补话，但没找到这一步")),
+                // 文字路径（没适配插件的智能体把动作写在回复里）走到这里；经工具交来的当场就做了
+                // （`land_handed_instruct_tool`），不进 `tool_actions`、不会走到这里做第二遍。
+                if let Err(miss) = self.clone().apply_instruct(&steps, step, text).await {
+                    notes.push(miss.timeline_note());
                 }
             }
             TalkAction::Replan { instruction } => {
@@ -1899,6 +1885,140 @@ impl CommandCenterService {
         }
     }
 
+    /// 这一轮里分派者经工具交过「补的一句话」（当场就做了的那一种）：回合结束的收尾只认工具、
+    /// 不读回复里的动作块。
+    fn lead_tool_handed(&self, task_id: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.sessions.values().any(|tracked| {
+            tracked.role == Role::Dispatcher
+                && tracked.task_id == task_id
+                && !tracked.tool_instructs.is_empty()
+        })
+    }
+
+    /// 分派者经 `jishu_action` 工具交来「给某一步补一句话」：**当场做**，回执照实际结果说。
+    /// 以前是先回「已交给引擎」、这一轮结束才去做；做不成（那一步已经做完、没找到这一步）时原因只进
+    /// 任务的时间线，主智能体和人都看不到，它接着说「已经转给执行者了」（2026-12-14 公司体验反馈第 7 条）。
+    /// 做成了回执以 [`LEAD_ACTION_ACCEPTED`] 开头（读会话时按这个开头把这次调用画成「主智能体的决定」）；
+    /// 做不成把原因回给它，它好换一步或换个说法再交——原因照旧记进任务的时间线。
+    pub(crate) async fn land_handed_instruct_tool(
+        self: &Arc<Self>,
+        task_id: &str,
+        step: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        let wanted = task_id.to_string();
+        let latest = self
+            .db(move |s| s.get_task_with_steps(&wanted))
+            .await
+            .ok()
+            .flatten();
+        let Some((_, steps)) = latest else {
+            return Err("任务不在了".to_string());
+        };
+        let landed = self.clone().apply_instruct(&steps, step, text).await;
+        match landed {
+            Ok(next) => {
+                let position = next.position.to_string();
+                Ok(format!(
+                    "{LEAD_ACTION_ACCEPTED}：{}",
+                    super::prompts::receipt(
+                        &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT,
+                        &[
+                            ("position", position.as_str()),
+                            ("title", next.title.as_str())
+                        ],
+                    )
+                ))
+            }
+            Err(miss) => {
+                let _ = self
+                    .note_talk_action_failed(task_id, miss.timeline_note())
+                    .await;
+                Err(match &miss {
+                    InstructMiss::NotFound { step } => {
+                        let listed = steps
+                            .iter()
+                            .map(|s| format!("第 {} 步「{}」", s.position, s.title))
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        super::prompts::receipt(
+                            &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
+                            &[("step", step.as_str()), ("steps", listed.as_str())],
+                        )
+                    }
+                    InstructMiss::NotSent {
+                        position,
+                        title,
+                        reason,
+                    } => {
+                        let position = position.to_string();
+                        super::prompts::receipt(
+                            &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
+                            &[
+                                ("position", position.as_str()),
+                                ("title", title.as_str()),
+                                ("reason", reason.trim()),
+                            ],
+                        )
+                    }
+                })
+            }
+        }
+    }
+
+    /// 「引擎想照主智能体的意思做一件事、没做成」记进任务的时间线（`talk_action_failed`）。
+    async fn note_talk_action_failed(self: &Arc<Self>, task_id: &str, note: String) {
+        let _ = self
+            .push_event(NewEvent::new(
+                task_id,
+                None,
+                "talk_action_failed",
+                note,
+                None,
+                self.now(),
+            ))
+            .await;
+    }
+
+    /// 「给某一步补一句话」怎么做：话送到那一步的执行者那里——正在跑就插进这一轮，停着或已经做完
+    /// （2026-12-14 公司体验反馈第 7 条：做完的步骤也能补话，带着这句话再跑一轮）就作为新一轮发出。
+    /// 做不成返回情形，由调用方决定怎么说（文字路径记时间线；工具路径回执说原因）。
+    async fn apply_instruct(
+        self: Arc<Self>,
+        steps: &[Step],
+        step: &str,
+        text: &str,
+    ) -> Result<Step, InstructMiss> {
+        let now = self.now();
+        let Some(target) = find_step(steps, step) else {
+            return Err(InstructMiss::NotFound {
+                step: step.to_string(),
+            });
+        };
+        match self.advance_step(&target.id, text).await {
+            Ok(next) => {
+                let event = step_event(
+                    &next,
+                    "step_talk_instructed",
+                    format!(
+                        "{}分派者按你的意思补了一句话：{}",
+                        next.label(),
+                        truncate_chars(text.trim(), 300)
+                    ),
+                    now,
+                );
+                let _ = self.push_event(event).await;
+                Ok(next)
+            }
+            Err(e) => Err(InstructMiss::NotSent {
+                position: target.position,
+                title: target.title.clone(),
+                reason: e,
+            }),
+        }
+    }
+
     /// 这个任务的主智能体会话上，有没有一份对话里交上来的完整方案正在落地 / 已经落地
     /// （`Tracked::plan_landing` / `Tracked::plan_landed`，v0.10.1 第二段 0(a)）。只看内存。
     /// 回合结束的收尾见着就不再「请分派者出方案」、不记「没交方案」。
@@ -1924,6 +2044,43 @@ impl CommandCenterService {
 
 /// 一轮里要执行的动作清单（[`CommandCenterService::finish_lead_reply`]）：同一个动作交了两遍只做一遍；
 /// 几个 plan 以后一个为准——它只对「还没有方案」的任务有意义，交两次只能是改了主意。
+/// 分派者写的「第几步」可能是步骤号、步骤号对应的号尾，照 [`find_step`] 的规矩找。
+fn find_step<'a>(steps: &'a [Step], step: &str) -> Option<&'a Step> {
+    steps.iter().find(|s| {
+        s.id == *step || s.position.to_string() == *step || s.id.ends_with(&format!("-{step}"))
+    })
+}
+
+/// 「给某一步补一句话」没做成的两种情形。
+enum InstructMiss {
+    /// 任务里没有这一步。`step` 是分派者写的（号或号尾）。
+    NotFound { step: String },
+    /// 找到了这一步，话没送出去（执行者的会话起不来之类）。
+    NotSent {
+        position: u32,
+        title: String,
+        reason: String,
+    },
+}
+
+impl InstructMiss {
+    /// 记进任务时间线的那一句（给人看的）。
+    fn timeline_note(&self) -> String {
+        match self {
+            InstructMiss::NotFound { step } => {
+                format!("分派者想给第 {step} 步补话，但没找到这一步")
+            }
+            InstructMiss::NotSent {
+                position, reason, ..
+            } => format!(
+                "分派者想给步骤 {} 补话，但没发出去：{}",
+                position,
+                truncate_chars(reason.trim(), 200)
+            ),
+        }
+    }
+}
+
 pub(crate) fn settle_lead_actions(actions: Vec<TalkAction>) -> Vec<TalkAction> {
     let mut out: Vec<TalkAction> = Vec::new();
     for action in actions {

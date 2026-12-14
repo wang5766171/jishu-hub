@@ -516,7 +516,10 @@ async fn the_executor_prompt_follows_what_the_access_layer_says_about_the_tool()
     let tool = h.executor_message(HEAD);
     assert!(tool.contains("jishu_step_result"), "{tool}");
     // 2026-12-14 公司体验反馈第 3 条：两条路（调工具；不通重试一次，仍不成就写 STEP_RESULT 行），不带开发过程的说法。
-    assert!(tool.contains("工具报错时重试一次") && !tool.contains("老办法"), "{tool}");
+    assert!(
+        tool.contains("工具报错时重试一次") && !tool.contains("老办法"),
+        "{tool}"
+    );
 
     let h = Harness::new();
     h.svc.set_step_result_tool_probe(Arc::new(|_: &str| false));
@@ -978,7 +981,7 @@ async fn advance_during_a_running_turn_steers() {
 }
 
 #[tokio::test]
-async fn advance_is_rejected_for_steps_that_never_ran_or_are_finished() {
+async fn advance_is_rejected_for_steps_that_never_ran_and_re_runs_a_finished_one() {
     let h = Harness::new();
     let task = h.create(Tier::FullAuto).await;
     h.dispatch_plan(
@@ -1005,12 +1008,21 @@ async fn advance_is_rejected_for_steps_that_never_ran_or_are_finished() {
     };
     let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
     h.dispatcher_reply(n, DONE).await;
-    assert!(h
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+    // 已经做完的步骤也能补话（2026-12-14 公司体验反馈第 7 条）：带着这句话再跑一轮，步骤回到运行中。
+    // 以前这里直接拒绝（「这个步骤已经完成，不能再推进」），人让主智能体转给执行者的话就没人接。
+    let sends_before = h.executor_sends().len();
+    let again = h
         .svc
         .advance_step(&step.id, "再来")
         .await
-        .unwrap_err()
-        .contains("已完成"));
+        .expect("做完的步骤也能推进");
+    assert_eq!(again.status, StepStatus::Running);
+    let sends = h.executor_sends();
+    assert_eq!(sends.len(), sends_before + 1, "作为新一轮发给执行者");
+    let last = &sends[sends.len() - 1].message;
+    assert!(last.contains("再来"), "{last}");
+    assert!(h.has_event("已推进步骤 1「干活」：再来"));
 }
 
 #[tokio::test]

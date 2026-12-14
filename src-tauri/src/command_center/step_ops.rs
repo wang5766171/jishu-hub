@@ -122,6 +122,11 @@ impl CommandCenterService {
     /// 推进：往执行者会话补一句话。回合进行中走引导插话；否则作为新一轮发送。
     /// 步骤回到运行中，注意标记清掉，尝试次数不变。
     ///
+    /// 已经做完的步骤也能补话（2026-12-14 公司体验反馈第 7 条）：人让主智能体「把这个问题转给
+    /// 第 1 步的执行者」时那一步多半早做完了——带着这句话再跑一轮、照常上报结果，做完的结论以
+    /// 这一轮为准。看板上的「推进」按钮只给运行中和需要人接手的步骤，这条路口只有主智能体经
+    /// `jishu_action` 交来的补话会走到。
+    ///
     /// 检查和落库在同一个事务里对着步骤**此刻**的行做（[`Store::human_step_row`]）。话先送出、
     /// 行后落：送出之后这一步要还是执行中才落进展——话送到的瞬间它正好收场的，按此刻的状态
     /// 说明，不把读出来的旧行盖回去。
@@ -189,7 +194,10 @@ impl CommandCenterService {
                 self.push_event(event).await?;
                 Ok(next)
             }
-            StepStatus::Interrupted | StepStatus::Failed | StepStatus::Blocked => {
+            StepStatus::Interrupted
+            | StepStatus::Failed
+            | StepStatus::Blocked
+            | StepStatus::Completed => {
                 let wanted = step.id.clone();
                 let landed = self
                     .db(move |s| {
@@ -468,10 +476,13 @@ fn advanced_running_row(step: &Step, now: i64) -> Result<Step, String> {
     Ok(next)
 }
 
-/// 推进「已打断 / 失败 / 受阻」那一支的检查与落库行：回到运行中，领一枚新租约。
+/// 推进「已打断 / 失败 / 受阻 / 已完成」那一支的检查与落库行：回到运行中，领一枚新租约。
 fn advanced_restart_row(step: &Step, now: i64) -> Result<Step, String> {
     match step.status {
-        StepStatus::Interrupted | StepStatus::Failed | StepStatus::Blocked => {}
+        StepStatus::Interrupted
+        | StepStatus::Failed
+        | StepStatus::Blocked
+        | StepStatus::Completed => {}
         StepStatus::Queued | StepStatus::Ready => {
             return Err("这个步骤还没开始执行，不需要推进".to_string())
         }

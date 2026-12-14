@@ -139,6 +139,11 @@
   STEP_RESULT 行。去掉「不要在回复里写 STEP_RESULT 行」（本来没提的事）和「老办法」
   （开发过程的说法）——用户 2026-12-14 公司体验反馈第 3 条；随包扩展 jishu-step-result
   的工具描述同句同改。对应的 9 份搬前对照按新话术更新（其余 37 份不变）。
+- 2026-12-14 主智能体经 jishu_action 交来「给某一步补一句话」的回执 v1（3 件新增：
+  task-receipt-instruct / -missing / -failed）：补的话改成当场就送给执行者、回执照
+  实际结果说——以前先回「已交给引擎」、这一轮结束才去做，做不成（那一步已经做完）时
+  原因只进任务的时间线，主智能体接着说「已经转给执行者了」（用户 2026-12-14 公司体验
+  反馈第 7 条）。做成了的那句前面拼 `LEAD_ACTION_ACCEPTED`（读会话按这个开头认）。
 
 ## 各话术占位符
 
@@ -198,5 +203,8 @@
 | task-note-resume | 1 | （无） | command_center::engine（重新执行一个已有会话的步骤） |
 | task-note-redo | 1 | `{{reason}}` | command_center::handoff::redo_note（换执行者重做·用户说了不满意哪里） |
 | task-note-redo-no-reason | 1 | （无） | 同上（用户没说不满意哪里） |
+| task-receipt-instruct | 1 | `{{position}}`、`{{title}}` | command_center::talk::land_handed_instruct_tool（补的话已送到执行者·前面拼「已交给引擎」） |
+| task-receipt-instruct-missing | 1 | `{{step}}`、`{{steps}}` | 同上（任务里没有这一步） |
+| task-receipt-instruct-failed | 1 | `{{position}}`、`{{title}}`、`{{reason}}` | 同上（话没送到执行者） |
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
 > 用户数据，不入本台账。

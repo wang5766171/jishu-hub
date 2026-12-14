@@ -42,6 +42,15 @@ pub(super) fn plain_seg(prompt: &'static internal_prompts::VersionedPrompt) -> S
     render(prompt, &[], &[])
 }
 
+/// 回执这类一句话的话术（主智能体交来「补的一句话」时回给它的）：渲染后去掉尾随空白——
+/// 文件末尾的换行不是内容。
+pub(super) fn receipt(
+    prompt: &'static internal_prompts::VersionedPrompt,
+    fills: &[(&str, &str)],
+) -> String {
+    render(prompt, &[], fills).trim_end().to_string()
+}
+
 /// 「只输出一个 JSON 对象…」那一句（分派者各轮考卷的开头；处置考卷在 `handle.rs` 也用）。
 pub(super) fn json_only_seg() -> String {
     plain_seg(&internal_prompts::PROMPT_TASK_JSON_ONLY)

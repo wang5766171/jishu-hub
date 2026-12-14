@@ -1487,7 +1487,10 @@ async fn a_failed_launch_takes_the_handed_thinking_level_back() {
             (THINK_AGENT_FAIL.to_string(), None),
         ]
     );
-    assert_eq!(crate::thinking_scope::pending_choice(None, THINK_AGENT_FAIL), None);
+    assert_eq!(
+        crate::thinking_scope::pending_choice(None, THINK_AGENT_FAIL),
+        None
+    );
 }
 
 /// 在会话里发起的第一轮，主智能体带不带 `jishu_action` 工具同样问接入层（`set_lead_action_tool_probe`）：
@@ -4032,16 +4035,9 @@ async fn two_actions_handed_in_through_the_tool_in_one_turn_are_both_carried_out
     let lead = start_two(&h).await;
     resolve_lead(&h, &lead, LEAD_REAL).await;
     h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
-    // 用户一句话要两件事：它交了两次。
+    // 用户一句话要两件事：它交了两次。每一句当场就做（回执照做成的结果说）。
     for (step, text) in [("1", "直接用示例配置"), ("2", "日志写进临时目录")] {
-        let receipt = h
-            .svc
-            .record_lead_tool_action(
-                LEAD_REAL,
-                serde_json::json!({"type": "instruct", "step": step, "text": text}),
-            )
-            .expect("交上了")
-            .done();
+        let receipt = hand_instruct(&h, step, text).await;
         assert!(receipt.starts_with("已交给引擎"), "{receipt}");
     }
     h.push(
@@ -4053,7 +4049,7 @@ async fn two_actions_handed_in_through_the_tool_in_one_turn_are_both_carried_out
     assert_eq!(
         steers.len(),
         2,
-        "回过两次「已交给引擎」，两件都要做：{steers:?}"
+        "回过两次「已交给引擎」，两件都做了、各做一次：{steers:?}"
     );
     assert!(steers[0].1.contains("直接用示例配置"), "{}", steers[0].1);
     assert!(steers[1].1.contains("日志写进临时目录"), "{}", steers[1].1);
@@ -4083,13 +4079,7 @@ async fn the_same_action_handed_in_twice_is_carried_out_once() {
     resolve_lead(&h, &lead, LEAD_REAL).await;
     h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
     for _ in 0..2 {
-        h.svc
-            .record_lead_tool_action(
-                LEAD_REAL,
-                serde_json::json!({"type": "instruct", "step": "1", "text": "直接用示例配置"}),
-            )
-            .expect("交上了")
-            .done();
+        hand_instruct(&h, "1", "直接用示例配置").await;
     }
     h.push(LEAD_REAL, vec![text_event("好的。"), complete_event()]);
     h.tick_now().await;
@@ -4097,6 +4087,180 @@ async fn the_same_action_handed_in_twice_is_carried_out_once() {
         h.launcher.steers().len(),
         1,
         "同一句话交两遍，执行者只收一次"
+    );
+}
+
+/// 经工具交一句「补的话」，并把当场做的那一步做掉（生产里是 hub_invoke 桥起独立任务做这一步）。
+/// 返回回执。同一轮里交过的第二遍回的是「交上了」那一句，不重复做。
+async fn hand_instruct(h: &Harness, step: &str, text: &str) -> String {
+    use crate::command_center::talk::LeadToolReceipt;
+    match h
+        .svc
+        .record_lead_tool_action(
+            LEAD_REAL,
+            serde_json::json!({"type": "instruct", "step": step, "text": text}),
+        )
+        .expect("交上了")
+    {
+        LeadToolReceipt::HandedInstruct { task_id, action } => {
+            let TalkAction::Instruct { step, text } = action else {
+                panic!("补的一句话解出来不是 instruct");
+            };
+            h.svc
+                .land_handed_instruct_tool(&task_id, &step, &text)
+                .await
+                .expect("做成了")
+        }
+        LeadToolReceipt::Done(receipt) => receipt,
+        other => panic!("补的一句话不该走到别的收据上：{other:?}"),
+    }
+}
+
+// 2026-12-14 公司体验反馈第 7 条：人在主智能体的会话里说「把这个问题转给第 1 步的执行者」，那一步多半
+// 早做完了——以前引擎直接拒绝（「这个步骤已经完成，不能再推进」），回执却先说了「已交给引擎」，拒绝的
+// 原因只进任务的时间线，主智能体接着说「已经转给执行者了」，执行者什么都没收到。
+#[tokio::test]
+async fn a_follow_up_handed_through_the_tool_for_a_finished_step_runs_the_executor_again() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[("s1", "甲", PROJECT_A, &[]), ("s2", "乙", PROJECT_A, &[])]),
+    )
+    .await;
+    h.tick().await;
+    let key = h.step_key(&h.step(&task.id, "甲")).await;
+    h.step_key(&h.step(&task.id, "乙")).await;
+    let lead = h.dispatcher_key(1).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    // 第 1 步做完了。
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "甲").status, StepStatus::Completed);
+
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    let sends_before = h.executor_sends().len();
+    let receipt = hand_instruct(&h, "1", "再看一眼登录页").await;
+    assert!(receipt.starts_with("已交给引擎"), "{receipt}");
+    assert!(
+        receipt.contains("第 1 步「甲」") && receipt.contains("已收到"),
+        "回执说的是做成了：{receipt}"
+    );
+    // 那一步带着这句话再跑一轮：回到运行中，作为新一轮发给执行者；时间线上照旧记一笔。
+    assert_eq!(h.step(&task.id, "甲").status, StepStatus::Running);
+    let sends = h.executor_sends();
+    assert_eq!(sends.len(), sends_before + 1, "作为新一轮发给执行者");
+    let last = &sends[sends.len() - 1].message;
+    assert!(last.contains("再看一眼登录页"), "{last}");
+    assert!(h.has_event("步骤 1「甲」分派者按你的意思补了一句话：再看一眼登录页"));
+    // 主智能体这一轮结束：不做第二遍。
+    h.push(
+        LEAD_REAL,
+        vec![text_event("已经转给执行者了。"), complete_event()],
+    );
+    h.tick_now().await;
+    assert_eq!(
+        h.executor_sends().len(),
+        sends_before + 1,
+        "回合结束不做第二遍"
+    );
+}
+
+#[tokio::test]
+async fn a_follow_up_handed_through_the_tool_for_a_missing_step_tells_the_lead_which_steps_exist() {
+    use crate::command_center::talk::LeadToolReceipt;
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    let LeadToolReceipt::HandedInstruct { task_id, action } = h
+        .svc
+        .record_lead_tool_action(
+            LEAD_REAL,
+            serde_json::json!({"type": "instruct", "step": "9", "text": "看看第九步"}),
+        )
+        .expect("交上了")
+    else {
+        panic!("第一次交的补话应当场做");
+    };
+    let TalkAction::Instruct { step, text } = action else {
+        panic!("补的一句话解出来不是 instruct");
+    };
+    let err = h
+        .svc
+        .land_handed_instruct_tool(&task_id, &step, &text)
+        .await
+        .unwrap_err();
+    assert!(
+        !err.starts_with("已交给引擎"),
+        "没交上就不能看上去像交上了：{err}"
+    );
+    assert!(
+        err.contains("没有第 9 步")
+            && err.contains("第 1 步「甲」")
+            && err.contains("第 2 步「乙」"),
+        "把现有的步骤告诉它：{err}"
+    );
+    assert!(h.has_event("分派者想给第 9 步补话，但没找到这一步"));
+    assert!(h.launcher.steers().is_empty());
+}
+
+#[tokio::test]
+async fn a_follow_up_that_could_not_reach_the_executor_comes_back_as_not_delivered() {
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    h.launcher.fail_steer("会话已关闭");
+    use crate::command_center::talk::LeadToolReceipt;
+    let LeadToolReceipt::HandedInstruct { task_id, action } = h
+        .svc
+        .record_lead_tool_action(
+            LEAD_REAL,
+            serde_json::json!({"type": "instruct", "step": "1", "text": "直接用示例配置"}),
+        )
+        .expect("交上了")
+    else {
+        panic!("第一次交的补话应当场做");
+    };
+    let TalkAction::Instruct { step, text } = action else {
+        panic!("补的一句话解出来不是 instruct");
+    };
+    let err = h
+        .svc
+        .land_handed_instruct_tool(&task_id, &step, &text)
+        .await
+        .unwrap_err();
+    assert!(!err.starts_with("已交给引擎"), "{err}");
+    assert!(
+        err.contains("没收到这句话") && err.contains("会话已关闭"),
+        "回执说没送到、带着原因：{err}"
+    );
+    assert!(h.has_event("分派者想给步骤 1 补话，但没发出去"));
+}
+
+#[tokio::test]
+async fn a_turn_that_handed_a_follow_up_through_the_tool_ignores_the_action_block_in_its_reply() {
+    let h = Harness::new();
+    let lead = start_two(&h).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    hand_instruct(&h, "1", "直接用示例配置").await;
+    // 回复里又写了一遍同一件事（老习惯）：这一轮交过工具，就只认工具，不做第二遍。
+    h.push(
+        LEAD_REAL,
+        vec![
+            text_event(
+                "好的。\n\n```jishu-action\n{\"type\": \"instruct\", \"step\": 1, \"text\": \"直接用示例配置\"}\n```",
+            ),
+            complete_event(),
+        ],
+    );
+    h.tick_now().await;
+    assert_eq!(
+        h.launcher.steers().len(),
+        1,
+        "只认工具：回复里的动作块不做第二遍"
     );
 }
 
