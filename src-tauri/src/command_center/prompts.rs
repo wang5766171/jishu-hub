@@ -14,8 +14,12 @@
 //! `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`（工具报不成时内置 agent 也按它兜底）。
 //! 分派者决定不复核这一步时、或复核不可用时，引擎就按这两个来处收场（见 `parse_step_marker`）。
 //!
+//! 话术正文都在 `resources/prompts/task-*.md`（登记见 `agent::internal_prompts`），
+//! 由 `prompt_render::render` 统一「先裁片段、后填占位符」拼装；这里留下的是薄入口
+//! （考卷三合一 / 复核 / 审批三合一 / 执行者两族）与取料函数（拼动态数据行）。
+//!
 //! 任务批次的提示词（安排一批时给分派者的「前面的批次」、给第 2 批起执行者的「前情」）
-//! 在 `batch_prompts.rs`；这里的几个块函数对它开放。
+//! 在 `batch_prompts.rs`；这里的公共段渲染对它开放。
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +27,8 @@ use super::batches::BatchRecord;
 use super::executor_mode::ExecutorMode;
 use super::model::Decision;
 use super::model::*;
+use super::prompt_render::render;
+use crate::agent::internal_prompts;
 
 /// 给模型的请求内容最多带这么多字符（工具参数可能很大）。
 const PAYLOAD_CHARS: usize = 3000;
@@ -31,8 +37,29 @@ const OUTPUT_CHARS: usize = 6000;
 /// 给模型的步骤指令最多带这么多字符。
 const INSTRUCTION_CHARS: usize = 1500;
 
-pub(super) const JSON_ONLY: &str =
-    "只输出一个 JSON 对象：不要解释、不要使用 Markdown 代码块、不要在 JSON 前后写任何文字。";
+/// 无裁剪、无占位符的整段（拆分要求、方案 JSON 样例这类纯固定段）。
+pub(super) fn plain_seg(prompt: &'static internal_prompts::VersionedPrompt) -> String {
+    render(prompt, &[], &[])
+}
+
+/// 「只输出一个 JSON 对象…」那一句（分派者各轮考卷的开头；处置考卷在 `handle.rs` 也用）。
+pub(super) fn json_only_seg() -> String {
+    plain_seg(&internal_prompts::PROMPT_TASK_JSON_ONLY)
+}
+
+/// 【任务目标】【验收标准】块；验收标准未填时用「（未填写）」那一行（模板里的互斥片段）。
+pub(super) fn goal_seg(goal: &str, acceptance: Option<&str>) -> String {
+    let goal = goal.trim();
+    let acceptance = acceptance.map(str::trim).unwrap_or_default();
+    render(
+        &internal_prompts::PROMPT_TASK_GOAL,
+        &[
+            ("filled", !acceptance.is_empty()),
+            ("blank", acceptance.is_empty()),
+        ],
+        &[("goal", goal), ("acceptance", acceptance)],
+    )
+}
 
 // ── 拆步 / 改写方案 ──────────────────────────────────────────────────────
 
@@ -51,31 +78,28 @@ pub fn projects_in_scope<'a>(
         .collect()
 }
 
-/// 任务限定项目范围时清单是封闭的；没限定时，清单外的目录写完整路径也行（见 `projects_block`）。
-pub(super) fn projects_heading(locked: bool) -> &'static str {
-    if locked {
-        "【可用项目】（这个任务限定了项目范围：每个步骤只能选下面其中一个，project 原样填写路径）\n"
-    } else {
-        "【可用项目】（每个步骤选其中一个，project 原样填写下面的路径；清单里没有要用的目录时，可以直接填那个\
-目录的完整路径）\n"
-    }
-}
-
 /// 「可用项目」清单。没限定范围时末尾说明：清单外的目录写完整路径也行，本机真实存在的目录会自动登记
 /// 成项目（v0.10.0 装包后第七轮反馈第 3 条，用户裁决：「自动登记」）。限定了范围（`locked`）的任务不登记，
 /// 也就不说这句。
-pub(super) fn projects_block(projects: &[KnownProject], locked: bool) -> String {
-    if projects.is_empty() {
-        return "（没有可用的项目）".to_string();
-    }
-    let mut out = String::new();
-    for p in projects {
-        out.push_str(&format!("{} — {}\n", p.name, p.path));
-    }
-    if !locked {
-        out.push_str("（清单里没有要用的目录时，可以直接填那个目录的完整路径：本机真实存在的目录会自动登记成项目）\n");
-    }
-    out
+pub(super) fn projects_seg(projects: &[KnownProject], locked: bool) -> String {
+    // 空清单那一行不是成段话术，仍在这里拼（模板只管两种标题句与自动登记句）。
+    let lines = if projects.is_empty() {
+        "（没有可用的项目）".to_string()
+    } else {
+        projects
+            .iter()
+            .map(|p| format!("{} — {}\n", p.name, p.path))
+            .collect()
+    };
+    render(
+        &internal_prompts::PROMPT_TASK_PROJECTS,
+        &[
+            ("locked", locked),
+            ("unlocked", !locked),
+            ("auto_register", !locked && !projects.is_empty()),
+        ],
+        &[("project_lines", lines.as_str())],
+    )
 }
 
 /// 提示词里「执行智能体」那一节（v0.10.1 需求4 T1 / T5）：**执行者由用户决定，分派者不替人挑**。
@@ -84,40 +108,32 @@ pub(super) fn projects_block(projects: &[KnownProject], locked: bool) -> String 
 /// - 分步指定：留空的步骤用默认那一个；用户明确要求把某一步换成别的执行智能体时照做，在那一步写
 ///   `agent`（原样写列出的 id）；用户已经指定过执行者的步骤（调整方案时「当前方案」里写着执行者的）
 ///   原样写回。可选的执行智能体按 id 列出——方案里写的就是它。
-pub(super) fn agents_block(
+pub(super) fn agents_seg(
     default_executor: &str,
     known_agents: &[String],
     mode: ExecutorMode,
 ) -> String {
     let others = other_agents(default_executor, known_agents);
-    let mut out = String::new();
-    match mode {
-        ExecutorMode::Unified => {
-            out.push_str(
-                "- 这个任务是统一执行者：所有步骤都由同一个执行智能体执行，由用户建任务时选定。\
-                 你不要指定执行者，agent 一律留空。\n",
-            );
-            out.push_str(&format!("- 执行智能体：{default_executor}\n"));
-        }
-        ExecutorMode::PerStep => {
-            out.push_str(&format!(
-                "- 这个任务按步骤指定执行者：每一步用哪个执行智能体由用户决定，你不要自行挑选，\
-                 agent 一律留空（留空 = 用默认：{default_executor}）。\n\
-                 - 用户明确要求把某一步换成某个执行智能体时，照做：把它的 id 原样写进那一步的 agent。\n\
-                 - 用户已经指定过执行者的步骤（「当前方案」里写着执行者的那些），原样把它的 id 写回那一步的 agent，\
-                 不要改掉；用户没有要求的步骤不要写 agent。\n"
-            ));
-            if others.is_empty() {
-                out.push_str("- 除默认的之外，目前没有别的可用执行智能体：agent 一律留空。\n");
-            } else {
-                out.push_str(&format!(
-                    "- 可以指定的执行智能体（id）：{}\n",
-                    others.join("、")
-                ));
-            }
-        }
-    }
-    out
+    let others = others.join("、");
+    render(
+        &internal_prompts::PROMPT_TASK_AGENTS,
+        &[
+            ("unified", mode == ExecutorMode::Unified),
+            ("per_step", mode == ExecutorMode::PerStep),
+            (
+                "has_others",
+                mode == ExecutorMode::PerStep && !others.is_empty(),
+            ),
+            (
+                "no_others",
+                mode == ExecutorMode::PerStep && others.is_empty(),
+            ),
+        ],
+        &[
+            ("default_executor", default_executor),
+            ("others", others.as_str()),
+        ],
+    )
 }
 
 /// 默认执行者之外、可以写进方案 `agent` 的执行智能体 id（[`agents_block`] 和对话里出方案的材料
@@ -143,148 +159,111 @@ pub(super) fn step_executor_note(step: &Step, default_executor: &str) -> String 
     }
 }
 
-/// 方案 JSON 那一行（v0.10.1「出方案改成一段」第三段 1：考卷【输出格式】的正文与说明块
-/// 【每一步怎么写】共用这一份，不抄两份）。
-pub(super) const PLAN_FORMAT_BODY: &str =
-    "{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \
-\"title\": \"步骤标题\", \"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \
-\"depends_on\": [], \"agent\": \"\"}]}";
+// ── 分派者考卷（首次出方案 / 调整方案 / 安排下一批）：三种拼法同构，一个入口 ──
 
-/// 考卷提示词里的【输出格式】一节（[`PLAN_FORMAT_BODY`] 加标题行）。
-pub(super) fn plan_format() -> String {
-    format!("【输出格式】\n{PLAN_FORMAT_BODY}")
+/// 哪一种考卷。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExamKind {
+    /// 新任务：把任务目标拆成步骤（v0.10.0 需求2）。
+    Initial,
+    /// 用户要求调整方案（重新分派）。
+    Replan,
+    /// 安排下一批（v0.10.0 任务批次）。
+    Batch,
 }
 
-/// 拆分要求（v0.10.1「出方案改成一段」第三段 1：考卷提示词与说明块共用这一份，不抄两份）。
-pub(super) const SPLIT_REQUIREMENTS: &str = "【拆分要求】\n\
-1. 拆成 2 到 6 个步骤。每个步骤要能由一个执行者在一次对话里独立做完。\n\
-2. 执行者看不到这段对话，也看不到其它步骤。每个步骤的 instruction 必须写全：要做什么、涉及哪些文件或范围、做到什么程度算完成。\n\
-3. 互相之间没有先后关系的步骤，depends_on 写空数组 []，它们会同时执行；有先后关系的步骤，在 depends_on 里写它必须等待的步骤 id。\n\
-4. id 用 s1、s2、s3……不能重复。depends_on 里只能写本方案里存在的 id，不能形成循环依赖。\n\
-5. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。\n\n";
-
-/// 调整方案的输出格式：比首次多一个 `redo`（v0.10.1 需求6 H14：已完成的步骤标 redo + 写 agent = 换执行者重做）。
-pub(super) const REPLAN_PLAN_FORMAT: &str = "【输出格式】\n\
-{\"title\": \"任务的简短标题\", \"steps\": [{\"id\": \"s1\", \"title\": \"步骤标题\", \
-\"instruction\": \"给执行者的完整指令\", \"project\": \"项目路径\", \"depends_on\": [], \
-\"agent\": \"\", \"redo\": false}]}（redo 只在用户要求重做已经做完的某一步时写 true）";
-
-pub(super) fn goal_block(goal: &str, acceptance: Option<&str>) -> String {
-    let mut out = format!("【任务目标】\n{}\n", goal.trim());
-    let acceptance = acceptance.map(str::trim).unwrap_or_default();
-    out.push_str("【验收标准】\n");
-    out.push_str(if acceptance.is_empty() {
-        "（未填写）\n"
-    } else {
-        acceptance
-    });
-    out.push('\n');
-    out
+/// 三种考卷共用的一槽参数（哪种用哪样，见 [`dispatcher_exam`]）。`corrective` 是上一次
+/// 输出无效时的纠正说明（模板里按有没有这一段裁剪）。
+pub struct ExamArgs<'a> {
+    pub goal: &'a str,
+    pub acceptance: Option<&'a str>,
+    /// 用户这次的要求 / 对这一批的要求（replan、batch 用）。
+    pub instruction: &'a str,
+    /// 现在的方案（replan 用；空 = 还没有任何步骤）。
+    pub current: &'a [Step],
+    /// 这一批之前的各批（batch 用）。
+    pub history: &'a [BatchRecord<'a>],
+    pub projects: &'a [KnownProject],
+    pub projects_locked: bool,
+    pub default_executor: &'a str,
+    pub mode: ExecutorMode,
+    pub known_agents: &'a [String],
+    pub corrective: Option<&'a str>,
 }
 
-pub(super) fn corrective_block(corrective: Option<&str>) -> String {
-    match corrective {
-        Some(reason) => format!(
-            "\n【注意】上一次的输出有问题：{reason}。请重新只输出一个符合上述格式的 JSON 对象。\n"
-        ),
-        None => String::new(),
+/// 请分派者出考卷的提示词：按 [`ExamKind`] 选整卷模板（`task-dispatch` / `task-replan` /
+/// `task-batch`），公共段（JSON 约定、任务目标、可用项目、执行智能体、拆分要求、输出格式）
+/// 先渲染成段再填进去；纠正说明与「还没有任何步骤」是模板里的裁剪片段。
+pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
+    let json_only = json_only_seg();
+    let goal = goal_seg(args.goal, args.acceptance);
+    let projects = projects_seg(args.projects, args.projects_locked);
+    let agents = agents_seg(args.default_executor, args.known_agents, args.mode);
+    let split_rules = plain_seg(&internal_prompts::PROMPT_TASK_SPLIT_RULES);
+    let plan_format = plain_seg(&internal_prompts::PROMPT_TASK_PLAN_FORMAT);
+    let instruction = args.instruction.trim();
+    let current_plan = current_plan_lines(args.current, args.mode, args.default_executor);
+    let history = super::batch_prompts::history_lines(args.history);
+    let reason = args.corrective.unwrap_or_default();
+    let mut clips = vec![("corrective", args.corrective.is_some())];
+    let mut fills: Vec<(&str, &str)> = vec![
+        ("json_only", json_only.as_str()),
+        ("goal", goal.as_str()),
+        ("projects", projects.as_str()),
+        ("agents", agents.as_str()),
+    ];
+    match kind {
+        ExamKind::Initial => {
+            fills.push(("split_rules", split_rules.as_str()));
+            fills.push(("plan_format", plan_format.as_str()));
+        }
+        ExamKind::Replan => {
+            clips.push(("no_steps", args.current.is_empty()));
+            fills.push(("instruction", instruction));
+            fills.push(("current_plan", current_plan.as_str()));
+        }
+        ExamKind::Batch => {
+            fills.push(("instruction", instruction));
+            fills.push(("history", history.as_str()));
+        }
     }
+    if args.corrective.is_some() {
+        fills.push(("reason", reason));
+    }
+    let prompt = match kind {
+        ExamKind::Initial => &internal_prompts::PROMPT_TASK_DISPATCH,
+        ExamKind::Replan => &internal_prompts::PROMPT_TASK_REPLAN,
+        ExamKind::Batch => &internal_prompts::PROMPT_TASK_BATCH,
+    };
+    render(prompt, &clips, &fills)
 }
 
-/// 拆步（新任务）的提示词。`corrective` 是上一次输出无效时的纠正说明。`mode` 是这个任务的执行者方式
-/// （统一 / 分步指定，见 [`agents_block`]）。
-#[allow(clippy::too_many_arguments)]
-pub fn dispatch_prompt(
-    goal: &str,
-    acceptance: Option<&str>,
-    projects: &[KnownProject],
-    projects_locked: bool,
-    default_executor: &str,
-    mode: ExecutorMode,
-    known_agents: &[String],
-    corrective: Option<&str>,
-) -> String {
-    let mut out = String::from(
-        "你是任务分派者。请把下面的任务目标拆成几个可以分别执行的步骤。你只负责拆分和安排，不要自己动手执行任何步骤。\n\n",
-    );
-    out.push_str(JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&goal_block(goal, acceptance));
-    out.push_str(projects_heading(projects_locked));
-    out.push_str(&projects_block(projects, projects_locked));
-    out.push_str("【执行智能体】\n");
-    out.push_str(&agents_block(default_executor, known_agents, mode));
-    out.push_str(SPLIT_REQUIREMENTS);
-    out.push_str(&plan_format());
-    out.push('\n');
-    out.push_str(&corrective_block(corrective));
-    out
-}
-
-/// 改写方案（用户要求重新分派）的提示词。分步指定的任务（`mode`）在「当前方案」里每一步写出现在的执行者
-/// （[`step_executor_note`]，v0.10.1 需求4 T2）：用户叫它换执行者时，它看得到、也写得回。
-#[allow(clippy::too_many_arguments)]
-pub fn replan_prompt(
-    goal: &str,
-    acceptance: Option<&str>,
-    instruction: &str,
-    current: &[Step],
-    known_projects: &[KnownProject],
-    projects_locked: bool,
-    default_executor: &str,
-    mode: ExecutorMode,
-    known_agents: &[String],
-    corrective: Option<&str>,
-) -> String {
-    let mut out = String::from(
-        "你是任务分派者。任务已经开始执行，用户要求你调整方案。你只负责调整安排，不要自己动手执行任何步骤。\n\n",
-    );
-    out.push_str(JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&goal_block(goal, acceptance));
-    out.push_str("【用户这次的要求】\n");
-    out.push_str(instruction.trim());
-    out.push_str("\n\n【当前方案】\n");
-    if current.is_empty() {
-        out.push_str("（还没有任何步骤）\n");
-    }
-    for step in current {
-        out.push_str(&format!(
-            "{}「{}」 状态：{}；项目：{}{}{}\n",
-            step.id,
-            step.title,
-            step.status.label(),
-            step.project_path,
-            if mode == ExecutorMode::PerStep {
-                format!("；{}", step_executor_note(step, default_executor))
-            } else {
-                String::new()
-            },
-            step.result_summary
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| format!("；产出：{}", truncate_chars(s, 200)))
-                .unwrap_or_default()
-        ));
-    }
-    out.push_str(
-        "\n【调整规则】\n\
-1. 已完成的步骤保持不变，原样保留在输出里（id 不变），后续步骤可以依赖它们；只有第 6 条的情形例外。\n\
-2. 还没开始的步骤（排队中 / 就绪）会被你的新方案整体替换：保留的沿用原 id 和内容，要改写的沿用原 id 改内容，新增的用新的 id。\n\
-3. 正在执行、已打断、失败、受阻的步骤：希望它留下的，原样保留在输出里（id 不变）；不再需要的，不要写进输出——它会被标记为跳过。\n\
-4. 输出的是调整后的完整方案：每一个还应该留在任务里的步骤都要写出来。\n\
-5. id 不能重复；depends_on 只能引用输出里存在的 id，不能形成循环依赖。\n\
-6. 用户要求把已经做完的某一步换成别的执行者重做：那一步在输出里写 \"redo\": true、agent 写用户指定的那个执行者\
-（原样写它的 id），instruction 里带上用户不满意的地方（要它改什么）。其它步骤不动；用户没有要求重做的步骤不要写 redo。\n\n",
-    );
-    out.push_str(projects_heading(projects_locked));
-    out.push_str(&projects_block(known_projects, projects_locked));
-    out.push_str("【执行智能体】\n");
-    out.push_str(&agents_block(default_executor, known_agents, mode));
-    out.push_str(REPLAN_PLAN_FORMAT);
-    out.push('\n');
-    out.push_str(&corrective_block(corrective));
-    out
+/// 「当前方案」的步骤行（replan 考卷的 `{{current_plan}}`）：每步一行 `id「标题」 状态：…`。
+/// 分步指定的任务写出现在的执行者（[`step_executor_note`]，v0.10.1 需求4 T2）：用户叫它换
+/// 执行者时，它看得到、也写得回。
+fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &str) -> String {
+    current
+        .iter()
+        .map(|step| {
+            format!(
+                "{}「{}」 状态：{}；项目：{}{}{}\n",
+                step.id,
+                step.title,
+                step.status.label(),
+                step.project_path,
+                if mode == ExecutorMode::PerStep {
+                    format!("；{}", step_executor_note(step, default_executor))
+                } else {
+                    String::new()
+                },
+                step.result_summary
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| format!("；产出：{}", truncate_chars(s, 200)))
+                    .unwrap_or_default()
+            )
+        })
+        .collect()
 }
 
 // ── 复核 ────────────────────────────────────────────────────────────────
@@ -296,38 +275,26 @@ pub fn replan_prompt(
 /// 其它智能体在回复最后一行写 STEP_RESULT 行），分派者可能是任何一家，措辞两种都认。这里只约定
 /// 答法的形状（引擎要解析），不规定它该复核哪一步。
 pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String {
-    let mut out = String::from(
-        "你是任务分派者。一个步骤执行完了。要不要复核这一步，由你自己决定：值得检查的就检查，\
-不必每一步都检查。\n\n",
-    );
-    out.push_str(JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&goal_block(&task.goal, task.acceptance.as_deref()));
-    out.push_str(&format!("【本步骤标题】\n{}\n", step.title));
-    out.push_str(&format!(
-        "【本步骤指令】\n{}\n",
-        truncate_chars(step.instruction.trim(), INSTRUCTION_CHARS)
-    ));
-    out.push_str("【执行者最后的回复】\n");
+    let json_only = json_only_seg();
+    let goal = goal_seg(&task.goal, task.acceptance.as_deref());
+    let instruction = truncate_chars(step.instruction.trim(), INSTRUCTION_CHARS);
     let output = executor_output.trim();
     let shown = if output.is_empty() {
-        "（执行者这一轮没有任何文字回复）".to_string()
+        String::new()
     } else {
         truncate_chars(output, OUTPUT_CHARS)
     };
-    out.push_str(&shown);
-    out.push_str(
-        "\n\n【怎么答】（只输出其中一个对象；verdict 只能是 skip、done、rework、blocked 之一）\n\
-不复核，直接采信执行者自己给的结果（它用结果工具上报了 done / blocked，或回复以 STEP_RESULT: done / STEP_RESULT: blocked 结尾——两种都算它说清了）：\n\
-{\"verdict\": \"skip\", \"note\": \"不复核的理由\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
-复核了，结论是完成（步骤指令要求的事情都做了，且没有明显违背验收标准）：\n\
-{\"verdict\": \"done\", \"note\": \"给用户看的一两句结论\", \"rework_instruction\": \"\", \"question\": \"\"}\n\
-复核了，有明确的遗漏或做错，并且能用一段话告诉执行者怎么改：\n\
-{\"verdict\": \"rework\", \"note\": \"为什么不合格\", \"rework_instruction\": \"给执行者的具体返工指令\", \"question\": \"\"}\n\
-复核了，执行者遇到了必须由用户决定的问题（例如它上报了受阻——结果工具或 STEP_RESULT: blocked 标记，或提出了自己无法解决的疑问）：\n\
-{\"verdict\": \"blocked\", \"note\": \"执行者卡在哪里\", \"rework_instruction\": \"\", \"question\": \"需要用户回答的问题\"}\n",
-    );
-    out
+    render(
+        &internal_prompts::PROMPT_TASK_REVIEW,
+        &[("empty_output", output.is_empty())],
+        &[
+            ("json_only", json_only.as_str()),
+            ("goal", goal.as_str()),
+            ("step_title", step.title.as_str()),
+            ("step_instruction", instruction.as_str()),
+            ("executor_output", shown.as_str()),
+        ],
+    )
 }
 
 // ── 三档审批：裁决 / 转述 / 转达 ────────────────────────────────────────
@@ -347,49 +314,132 @@ pub struct RequestView<'a> {
     pub payload: &'a serde_json::Value,
 }
 
-const DECISION_FORMS: &str = "- \"approve\"：同意\n\
-- \"deny\"：拒绝\n\
-- \"option:<选项id>\"：替用户选一个选项\n\
-- \"text:<你的回答>\"：用一两句话自由回答";
+/// 三档审批共用的一槽参数（哪档用哪样，见 [`approval_prompt`]）。
+pub struct ApprovalArgs<'a> {
+    pub goal: &'a str,
+    pub step_title: &'a str,
+    pub step_instruction: &'a str,
+    pub view: &'a RequestView<'a>,
+    /// R5：规则认定的风险（「高风险（类别）」或「普通操作」，decide 用）。
+    pub risk: &'a str,
+    /// 用户的答复（relay 用）。
+    pub user_answer: &'a str,
+}
 
-fn request_block(view: &RequestView<'_>) -> String {
-    let mut out = String::new();
+/// 三档审批一个入口：智能裁决 / 转述给用户 / 转达给执行者（`task-decide` /
+/// `task-escalate` / `task-relay` 三份整卷模板）。请求块（`task-request`）与步骤块
+/// 是公共段，先渲染成段再填。
+pub fn approval_prompt(kind: ApprovalKind, args: &ApprovalArgs<'_>) -> String {
+    let json_only = json_only_seg();
+    let request = request_seg(args.view);
+    let step = step_seg(args.step_title, args.step_instruction);
+    // decide / escalate 带任务目标（验收标准不填——裁决依据在请求与风险里）；relay 不带。
+    let goal = goal_seg(args.goal, None);
+    let mut fills: Vec<(&str, &str)> = vec![
+        ("json_only", json_only.as_str()),
+        ("step", step.as_str()),
+        ("request", request.as_str()),
+    ];
+    let prompt = match kind {
+        ApprovalKind::Relay => {
+            fills.push(("user_answer", args.user_answer.trim()));
+            &internal_prompts::PROMPT_TASK_RELAY
+        }
+        ApprovalKind::Decide | ApprovalKind::Escalate => {
+            fills.insert(2, ("goal", goal.as_str()));
+            if kind == ApprovalKind::Decide {
+                fills.push(("risk", args.risk));
+                &internal_prompts::PROMPT_TASK_DECIDE
+            } else {
+                &internal_prompts::PROMPT_TASK_ESCALATE
+            }
+        }
+    };
+    render(prompt, &[], &fills)
+}
+
+/// `approval.rs` 三个调用点共用的取料封装：goal 与步骤字段从 task / step 里取，
+/// 各档用不上的参数传空串（relay 不带任务目标；risk 只有 decide 用）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn approval_prompt_of(
+    kind: ApprovalKind,
+    task: &Task,
+    step: &Step,
+    view: &RequestView<'_>,
+    risk: &str,
+    user_answer: &str,
+) -> String {
+    approval_prompt(
+        kind,
+        &ApprovalArgs {
+            goal: &task.goal,
+            step_title: &step.title,
+            step_instruction: &step.instruction,
+            view,
+            risk,
+            user_answer,
+        },
+    )
+}
+
+/// 哪一档审批。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalKind {
+    /// 智能审核：请分派者裁决执行者的请求（带规则认定的风险）。
+    Decide,
+    /// 人工审核第一步：请分派者把执行者的请求转述给用户，并附建议。
+    Escalate,
+    /// 人工审核第二步：请分派者把用户的答复转达给执行者。
+    Relay,
+}
+
+/// 请求块（`task-request`）：审批 / 提问两种形态的固定头在模板里，这里只拼数据行
+/// （截断也在这里做）。
+fn request_seg(view: &RequestView<'_>) -> String {
     if view.kind == REQUEST_KIND_APPROVAL {
-        out.push_str("【请求类型】工具审批——执行者要执行一项需要确认的操作\n【请求内容】\n");
+        let mut lines = String::new();
         if !view.approval_kind.trim().is_empty() {
-            out.push_str(&format!("审批类型：{}\n", view.approval_kind.trim()));
+            lines.push_str(&format!("审批类型：{}\n", view.approval_kind.trim()));
         }
         if let Some(tool) = view.tool.filter(|t| !t.is_empty()) {
-            out.push_str(&format!("工具：{tool}\n"));
+            lines.push_str(&format!("工具：{tool}\n"));
         }
         if let Some(summary) = view.summary.filter(|s| !s.is_empty()) {
-            out.push_str(&format!("说明：{}\n", truncate_chars(summary, 800)));
+            lines.push_str(&format!("说明：{}\n", truncate_chars(summary, 800)));
         }
         let payload = view.payload.to_string();
         if !payload.is_empty() && payload != "null" {
-            out.push_str(&format!(
+            lines.push_str(&format!(
                 "参数：{}\n",
                 truncate_chars(&payload, PAYLOAD_CHARS)
             ));
         }
+        render(
+            &internal_prompts::PROMPT_TASK_REQUEST,
+            &[("approval", true), ("interaction", false)],
+            &[
+                ("approval_kind_line", lines.as_str()),
+                ("tool_line", ""),
+                ("summary_line", ""),
+                ("payload_line", ""),
+            ],
+        )
     } else {
-        out.push_str("【请求类型】执行者提问\n【请求内容】\n");
         let prompt = view.prompt.unwrap_or_default().trim();
-        out.push_str(&format!(
-            "问题：{}\n",
-            if prompt.is_empty() {
-                "（没有给出问题文字）"
-            } else {
-                prompt
-            }
-        ));
-        if !view.options.is_empty() {
+        let question = if prompt.is_empty() {
+            "（没有给出问题文字）"
+        } else {
+            prompt
+        };
+        let options = if view.options.is_empty() {
+            String::new()
+        } else {
             // 多选时提示模型：裁决只能选一个 id，要选多项就用 text 写全。
-            out.push_str(if view.allow_multiple {
-                "可选选项（可多选；id — 标签：说明）：\n"
+            let mut out = if view.allow_multiple {
+                String::from("可选选项（可多选；id — 标签：说明）：\n")
             } else {
-                "可选选项（id — 标签：说明）：\n"
-            });
+                String::from("可选选项（id — 标签：说明）：\n")
+            };
             for opt in view.options {
                 out.push_str(&format!(
                     "{} — {}{}\n",
@@ -402,85 +452,28 @@ fn request_block(view: &RequestView<'_>) -> String {
                         .unwrap_or_default()
                 ));
             }
-        }
-        out.push_str(&format!(
-            "允许自由填写：{}\n",
-            if view.allow_custom_text { "是" } else { "否" }
-        ));
+            out
+        };
+        let custom = if view.allow_custom_text { "是" } else { "否" };
+        render(
+            &internal_prompts::PROMPT_TASK_REQUEST,
+            &[("approval", false), ("interaction", true)],
+            &[
+                ("question", question),
+                ("options_block", options.as_str()),
+                ("custom", custom),
+            ],
+        )
     }
-    out
 }
 
-fn step_block(step_title: &str, step_instruction: &str) -> String {
+/// 三档审批共用的「正在执行的步骤」块（数据行，截断在这里做）。
+fn step_seg(step_title: &str, step_instruction: &str) -> String {
     format!(
         "【正在执行的步骤】\n{}\n{}\n",
         step_title,
         truncate_chars(step_instruction.trim(), INSTRUCTION_CHARS)
     )
-}
-
-/// 智能审核：请分派者裁决执行者的请求。
-pub fn decide_prompt(
-    goal: &str,
-    step_title: &str,
-    step_instruction: &str,
-    view: &RequestView<'_>,
-    risk: &str,
-) -> String {
-    let mut out = String::from("你是任务分派者。执行者发来一个请求，需要你决定怎么处理。\n\n");
-    out.push_str(JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&goal_block(goal, None));
-    out.push_str(&step_block(step_title, step_instruction));
-    out.push_str(&request_block(view));
-    // R5：把规则认定的风险告诉分派者（「高风险（类别）」或「普通操作」）。
-    out.push_str(&format!(
-        "这项请求按规则属于：{risk}。属于高风险时，除非任务目标明确要求，否则倾向拒绝。\n"
-    ));
-    out.push_str(&format!(
-        "\n【输出格式】\n{{\"decision\": \"approve\", \"reply\": \"转告执行者的一句话\"}}\ndecision 只能是下面四种之一：\n{DECISION_FORMS}\n工具审批请求只能 approve 或 deny。依据是任务目标与验收标准：有利于完成任务且风险可控就同意，否则拒绝并在 reply 里说明原因。\n"
-    ));
-    out
-}
-
-/// 人工审核第一步：请分派者把执行者的请求转述给用户，并附建议。
-pub fn escalate_prompt(
-    goal: &str,
-    step_title: &str,
-    step_instruction: &str,
-    view: &RequestView<'_>,
-) -> String {
-    let mut out = String::from(
-        "你是任务分派者。执行者发来一个请求，需要由用户决定。请把它转述成用户一眼能看懂的话，并给出你的建议。\n\n",
-    );
-    out.push_str(JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&goal_block(goal, None));
-    out.push_str(&step_block(step_title, step_instruction));
-    out.push_str(&request_block(view));
-    out.push_str(&format!(
-        "\n【输出格式】\n{{\"summary\": \"向用户转述的问题：一两句话，带必要的背景，不要照抄执行者的原话\", \"suggestion\": \"approve\", \"reason\": \"你这样建议的理由（一句话）\"}}\nsuggestion 只能是下面四种之一：\n{DECISION_FORMS}\n"
-    ));
-    out
-}
-
-/// 人工审核第二步：请分派者把用户的答复转达给执行者。
-pub fn relay_prompt(
-    step_title: &str,
-    step_instruction: &str,
-    view: &RequestView<'_>,
-    user_answer: &str,
-) -> String {
-    let mut out = String::from(
-        "你是任务分派者。用户已经对执行者的请求作出答复，请把它转达给执行者：说成执行者能直接照做的一两句话，不要添加用户没有说过的决定。\n\n",
-    );
-    out.push_str(JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&step_block(step_title, step_instruction));
-    out.push_str(&request_block(view));
-    out.push_str(&format!("【用户的答复】\n{}\n", user_answer.trim()));
-    out.push_str("\n【输出格式】\n{\"reply\": \"转达给执行者的话\"}\n");
-    out
 }
 
 // ── 执行者 ──────────────────────────────────────────────────────────────
@@ -509,147 +502,128 @@ pub fn step_report_line(report: &super::engine::StepToolResult) -> String {
     }
 }
 
-/// 结束方式：明文 STEP_RESULT 行（其它智能体照旧；工具报不成时内置 agent 也按它兜底——
-/// 明文兜底解析一直保留）。
-fn completion_block_text() -> String {
-    "结束时，回复的最后一行必须是下面两行之一（单独成行，原样照写）：\n\
-STEP_RESULT: done\n\
-表示本步骤已完成。在这行之前用几句话说明你做了什么、改了哪些文件、怎么验证的。\n\
-STEP_RESULT: blocked — <原因>\n\
-表示你无法继续、需要有人决定。原因写清楚：缺什么、要谁决定什么。\n"
-        .to_string()
-}
-
-/// 结束方式：调用 jishu_step_result 工具上报（运行时带这个工具的执行者用这个写法）。
-fn completion_block_tool() -> String {
-    format!(
-        "结束时，先用几句话说明你做了什么、改了哪些文件、怎么验证的（这是给人看的），然后调用 {tool} 工具上报结果：\
-status 填 done（本步骤已完成）或 blocked（无法继续、需要有人决定；reason 写清楚缺什么、要谁决定什么）。\
-不要在回复里写 STEP_RESULT 行。\n\
-工具报错、或没收到「已上报」的回执时：重试一次；仍不成就改按老办法收场——回复的最后一行单独成行写 \
-STEP_RESULT: done 或 STEP_RESULT: blocked — <原因>，并说明工具没调成。不要让这一步悬着没有结果。\n",
-        tool = super::talk::STEP_RESULT_TOOL
-    )
-}
-
-fn completion_block(report: StepReport) -> String {
+/// 收尾约定（`task-completion-text` / `task-completion-tool`）：按收尾方式选一份。
+fn completion_seg(report: StepReport) -> String {
     match report {
-        StepReport::Tool => completion_block_tool(),
-        StepReport::Text => completion_block_text(),
+        StepReport::Tool => render(
+            &internal_prompts::PROMPT_TASK_COMPLETION_TOOL,
+            &[],
+            &[("tool", super::talk::STEP_RESULT_TOOL)],
+        ),
+        StepReport::Text => plain_seg(&internal_prompts::PROMPT_TASK_COMPLETION_TEXT),
     }
 }
 
-/// 一轮结尾的提醒（返工 / 推进 / 打断并继续的短指令用）：按收尾方式选。
-fn completion_reminder(report: StepReport) -> &'static str {
+/// 一轮结尾的提醒（返工 / 推进 / 打断并继续的短指令用）：按收尾方式选。两份模板都不带
+/// 换行收尾——它们拼在短轮模板的最后一行里。
+fn reminder_seg(report: StepReport) -> String {
     match report {
-        StepReport::Tool => {
-            "（完成后仍然先用几句话说明做了什么、怎么验证的，然后用 jishu_step_result 工具上报结果；工具不成再按 STEP_RESULT 行的老办法收场。）\n"
-        }
-        StepReport::Text => "（完成后仍然以 STEP_RESULT 行结束回复。）\n",
+        StepReport::Tool => plain_seg(&internal_prompts::PROMPT_TASK_REMINDER_TOOL),
+        StepReport::Text => plain_seg(&internal_prompts::PROMPT_TASK_REMINDER_TEXT),
     }
 }
 
-fn tier_rule(tier: Tier) -> &'static str {
-    match tier {
-        Tier::FullAuto => {
-            "本任务为全托管：需要确认的操作请直接按你的建议执行，不要停下来等待确认。"
-        }
-        Tier::SmartReview => {
-            "需要确认时正常发起工具审批或提问，会由任务分派者处理；按答复继续即可。不要在正文里向用户喊话后停住等待。"
-        }
-        Tier::ManualReview => {
-            "需要确认时正常发起工具审批或提问，会由任务分派者转交用户处理；按答复继续即可。不要在正文里向用户喊话后停住等待。"
-        }
-    }
-}
-
-/// 给执行者的步骤指令。`note` 是附注（自动重试 / 重新执行等），可为空。
-/// `report` 是收尾方式（2026-12-10 反馈第 5 条，见 [`StepReport`]）：运行时带工具的调工具上报，
-/// 其余照旧在回复最后一行写 STEP_RESULT 行。
-pub fn executor_prompt(step: &Step, task: &Task, note: &str, report: StepReport) -> String {
-    executor_prompt_with_history(step, task, note, &[], report)
-}
-
-/// 给执行者的步骤指令；第 2 批起带「前情」——前面批次每一步的标题、状态与产出摘要
-/// （由 `batch_prompts::prior_context` 按档案生成，不靠分派者转述）。`history` 是这个
-/// 步骤所属批次之前的各批；为空时不带这一段（第 1 批与引入批次之前完全一样）。
-pub fn executor_prompt_with_history(
+/// 给执行者的步骤指令（第 1 批与后续批同一个模板 `task-executor`）。`note` 是附注
+/// （自动重试 / 重新执行等，见 `task-note-*` 那一组模板），可为空。`history` 是这个步骤
+/// 所属批次之前的各批（第 2 批起带「前情」，`batch_prompts::prior_context` 按档案生成，
+/// 不靠分派者转述；第 1 批传空，不带这一段）。`report` 是收尾方式（2026-12-10 反馈第 5 条，
+/// 见 [`StepReport`]）：运行时带工具的调工具上报，其余照旧在回复最后一行写 STEP_RESULT 行。
+pub fn executor_step_prompt(
     step: &Step,
     task: &Task,
     note: &str,
     history: &[BatchRecord<'_>],
     report: StepReport,
 ) -> String {
-    let mut out = String::from(
-        "你正在执行一个多步骤任务中的一个步骤。安排这个任务的是任务分派者；你看不到分派者的对话，也看不到其它步骤，不需要向任何人解释任务全貌。\n\n",
-    );
-    out.push_str(&goal_block(&task.goal, task.acceptance.as_deref()));
+    let goal = goal_seg(&task.goal, task.acceptance.as_deref());
     let prior = super::batch_prompts::prior_context(history);
-    if !prior.is_empty() {
-        out.push_str(&prior);
-        out.push('\n');
-    }
-    out.push_str(&format!(
-        "【本步骤】第 {} 步：{}\n",
-        step.position, step.title
-    ));
-    out.push_str(&format!("【本步骤指令】\n{}\n", step.instruction.trim()));
     let note = note.trim();
-    if !note.is_empty() {
-        out.push_str(&format!("\n【附注】\n{note}\n"));
-    }
-    out.push_str("\n【执行要求】\n");
-    out.push_str("1. 只完成本步骤。不要改做其它步骤的内容，不要自行扩大范围。\n");
-    out.push_str(&format!("2. {}\n", tier_rule(task.tier)));
-    out.push_str("3. ");
-    out.push_str(&completion_block(report));
-    out
+    let position = step.position.to_string();
+    let completion = completion_seg(report);
+    render(
+        &internal_prompts::PROMPT_TASK_EXECUTOR,
+        &[
+            ("has_prior", !prior.is_empty()),
+            ("has_note", !note.is_empty()),
+            ("tier_auto", task.tier == Tier::FullAuto),
+            ("tier_smart", task.tier == Tier::SmartReview),
+            ("tier_manual", task.tier == Tier::ManualReview),
+        ],
+        &[
+            ("goal", goal.as_str()),
+            ("prior_lines", prior.as_str()),
+            ("position", position.as_str()),
+            ("title", step.title.as_str()),
+            ("instruction", step.instruction.trim()),
+            ("note", note),
+            ("completion", completion.as_str()),
+        ],
+    )
 }
 
-/// 复核要求返工：把返工指令发回同一个执行者会话。
-pub fn rework_prompt(
+/// 哪一种执行者短轮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnKind {
+    /// 复核要求返工：把返工指令发回同一个执行者会话。
+    Rework,
+    /// 推进：用户补一句话，作为新一轮发给执行者。
+    FollowUp,
+    /// 分派者「打断并继续」：卡住的那一轮已被打断，分派者的话作为新一轮发到同一会话。
+    Resume,
+}
+
+/// 执行者短轮（返工 / 推进 / 续跑）一个入口：都是「开场（含步骤名）+ 一段正文 + 收尾提醒」，
+/// 三份整卷模板（`task-rework` / `task-follow-up` / `task-resume`）。哪一档用哪个参数：
+/// rework 用 `note`（复核意见）与 `instruction`（返工指令）；follow_up 用 `message`；
+/// resume 用 `idle_secs` 与 `instruction`。
+pub fn executor_turn_prompt(
+    kind: TurnKind,
     step: &Step,
     note: &str,
-    rework_instruction: &str,
+    message: &str,
+    idle_secs: u64,
+    instruction: &str,
     report: StepReport,
 ) -> String {
-    let mut out = format!(
-        "任务分派者复核了你刚才对「{}」这一步的执行，结论是：需要返工。\n\n",
-        step.title
-    );
+    let reminder = reminder_seg(report);
     let note = note.trim();
-    if !note.is_empty() {
-        out.push_str(&format!("【复核意见】\n{note}\n\n"));
-    }
-    out.push_str(&format!(
-        "【返工指令】\n{}\n\n请只针对返工指令修改，完成后",
-        rework_instruction.trim()
-    ));
-    out.push_str(completion_reminder(report));
-    out
-}
-
-/// 推进：用户补一句话，作为新一轮发给执行者。
-pub fn follow_up_prompt(step: &Step, message: &str, report: StepReport) -> String {
-    let mut out = format!(
-        "用户对「{}」这一步补充了下面的话，请照做并继续完成本步骤：\n\n{}\n\n",
-        step.title,
-        message.trim()
-    );
-    out.push_str(completion_reminder(report));
-    out
-}
-
-/// 分派者「打断并继续」：卡住的那一轮已被打断，分派者的话作为新一轮发到同一会话。
-pub fn resume_prompt(step: &Step, idle_secs: u64, instruction: &str, report: StepReport) -> String {
-    let mut out = format!(
-        "你刚才执行「{}」这一步时停住了：已经有 {} 秒没有新进展（多半是某条命令一直没有返回），任务分派者打断了那一轮，让你接着做。之前做完的都还在，不要从头重来；卡住的那件事换一种做法。\n\n【分派者的要求】\n{}\n\n",
-        step.title,
-        idle_secs,
-        instruction.trim()
-    );
-    out.push_str(completion_reminder(report));
-    out
+    let idle_secs = idle_secs.to_string();
+    let (prompt, clips, fills): (
+        &'static internal_prompts::VersionedPrompt,
+        &[(&str, bool)],
+        Vec<(&str, &str)>,
+    ) = match kind {
+        TurnKind::Rework => (
+            &internal_prompts::PROMPT_TASK_REWORK,
+            &[("has_note", !note.is_empty())],
+            vec![
+                ("title", step.title.as_str()),
+                ("note", note),
+                ("rework_instruction", instruction.trim()),
+                ("reminder", reminder.as_str()),
+            ],
+        ),
+        TurnKind::FollowUp => (
+            &internal_prompts::PROMPT_TASK_FOLLOW_UP,
+            &[],
+            vec![
+                ("title", step.title.as_str()),
+                ("message", message.trim()),
+                ("reminder", reminder.as_str()),
+            ],
+        ),
+        TurnKind::Resume => (
+            &internal_prompts::PROMPT_TASK_RESUME,
+            &[],
+            vec![
+                ("title", step.title.as_str()),
+                ("idle_secs", idle_secs.as_str()),
+                ("instruction", instruction.trim()),
+                ("reminder", reminder.as_str()),
+            ],
+        ),
+    };
+    render(prompt, clips, &fills)
 }
 
 // ── JSON 提取与解析 ──────────────────────────────────────────────────────

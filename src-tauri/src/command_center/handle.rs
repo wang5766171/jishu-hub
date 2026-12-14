@@ -28,6 +28,7 @@ use super::engine::step_event;
 use super::model::*;
 use super::prompts;
 use super::service::CommandCenterService;
+use crate::agent::internal_prompts;
 
 /// 算进次数上限的事件（继续等 / 推进 / 打断并继续 / 调整方案）。
 const COUNTED_EVENT_KINDS: [&str; 4] = [
@@ -216,6 +217,9 @@ pub(crate) fn parse_handle(text: &str) -> Option<HandleDecision> {
 /// 给分派者看的现场。`dependents`：还等着这一步的下游步骤标题（受阻 / 失败时提醒分派者一并考虑）。
 /// `last_chance`：这是这个步骤最后一次自动处置（见 [`HandleTrigger::allowed`]）。`now`：现在几点
 /// （写「距离最近一条真实进展多久」用）。
+///
+/// 正文在 `task-handle.md` 模板里：四种状况（出了什么事）、菜单行与判定规则三变体都是裁剪
+/// 片段；这里只按现场算留哪几段、拼动态数据行（截断也在这里做）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_prompt(
     task: &Task,
@@ -228,142 +232,141 @@ pub(crate) fn handle_prompt(
     last_chance: bool,
     now: i64,
 ) -> String {
-    let mut out = String::from(
-        "你是任务分派者。一个步骤出了状况，现在要停下来等人处理；先请你判断怎么处置。\n",
-    );
-    out.push_str(prompts::JSON_ONLY);
-    out.push_str("\n\n");
-    out.push_str(&prompts::goal_block(&task.goal, task.acceptance.as_deref()));
-    out.push_str(&format!("【本步骤标题】\n{}\n", step.title));
-    out.push_str(&format!(
-        "【本步骤指令】\n{}\n",
-        truncate_chars(step.instruction.trim(), 1500)
-    ));
-    out.push_str("【出了什么事】\n");
-    match trigger {
-        HandleTrigger::Stuck { idle_secs } => {
-            out.push_str(&format!(
-                "这一步正在执行，但已经有 {} 秒没有新进展（判定阈值 {} 秒），被标为「疑似卡住」。它可能只是在跑一条很长的命令，也可能真的卡住了。\n",
-                idle_secs, threshold_secs
-            ));
-            if recent_progress.is_empty() {
-                out.push_str("最近没有记录到任何进展。\n");
-            } else {
-                out.push_str("最近的进展（旧 → 新）：\n");
-                for item in recent_progress {
-                    out.push_str(&format!("- {}\n", truncate_chars(&item.text, 200)));
-                }
-                // 上面的「已经 N 秒」是从上一次「继续等」重新计时的；这里另给从最近一条真实进展
-                // 算起的总时长——最后一次判断时要知道它前后一共停了多久。
-                if let Some(last) = recent_progress.last() {
-                    let since = now.saturating_sub(last.at).max(0) / 1000;
-                    out.push_str(&format!(
-                        "距离最近一条真实进展已经 {since} 秒（上面那个数是从上一次「继续等」重新计时的）。\n"
-                    ));
-                }
-            }
-            out.push_str(
-                "它多半正停在最近这一步上等结果：一条不会自己返回的命令（等输入、起了不退出的服务、卡在网络或连接上）\n\
-                 时，往这一轮里补一句话它也收不到——只能打断这一轮再让它继续。\n",
-            );
-        }
+    use crate::command_center::prompt_render::render;
+    let json_only = prompts::json_only_seg();
+    let goal = prompts::goal_seg(&task.goal, task.acceptance.as_deref());
+    let instruction = truncate_chars(step.instruction.trim(), 1500);
+    let idle_secs = match trigger {
+        HandleTrigger::Stuck { idle_secs } => idle_secs.to_string(),
+        _ => String::new(),
+    };
+    let threshold_secs = threshold_secs.to_string();
+    let progress_lines = recent_progress
+        .iter()
+        .map(|item| format!("- {}\n", truncate_chars(&item.text, 200)))
+        .collect::<String>();
+    // 上面的「已经 N 秒」是从上一次「继续等」重新计时的；这里另给从最近一条真实进展
+    // 算起的总时长——最后一次判断时要知道它前后一共停了多久。
+    let since_secs = recent_progress
+        .last()
+        .map(|last| now.saturating_sub(last.at).max(0) / 1000)
+        .unwrap_or_default()
+        .to_string();
+    let (question, reason, executor_reply) = match trigger {
         HandleTrigger::Blocked {
             question,
             executor_text,
-        } => {
-            out.push_str(&format!(
-                "执行者停下来了，说需要有人决定：{}\n",
-                truncate_chars(question, 800)
-            ));
-            push_executor_text(&mut out, executor_text);
         }
-        HandleTrigger::Failed {
-            reason,
+        | HandleTrigger::Failed {
+            reason: question,
             executor_text,
         } => {
-            out.push_str(&format!("这一步失败了：{}\n", truncate_chars(reason, 800)));
-            push_executor_text(&mut out, executor_text);
+            // Blocked 的「要谁决定」与 Failed 的失败原因走同一个占位（各自四选一的裁剪片段
+            // 决定用哪句固定话术）；执行者回复空不空也是裁剪片段。
+            let text = executor_text.trim();
+            match trigger {
+                HandleTrigger::Blocked { .. } => (
+                    truncate_chars(question, 800),
+                    String::new(),
+                    truncate_chars(text, 6000),
+                ),
+                _ => (
+                    String::new(),
+                    truncate_chars(question, 800),
+                    truncate_chars(text, 6000),
+                ),
+            }
         }
+        _ => (String::new(), String::new(), String::new()),
+    };
+    let (dep_title, happened) = match trigger {
         HandleTrigger::DepsBlocked {
             dep_title,
             happened,
-        } => {
-            out.push_str(&format!(
-                "这一步还没开始，也没法开始：它依赖的「{}」{}。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。\n",
-                dep_title, happened
-            ));
-        }
-    }
-    if !dependents.is_empty() && !matches!(trigger, HandleTrigger::DepsBlocked { .. }) {
-        let titles: Vec<String> = dependents
-            .iter()
-            .map(|t| format!("「{}」", truncate_chars(t, 80)))
-            .collect();
-        out.push_str(&format!(
-            "注意：还等着这一步的步骤有{}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。\n",
-            titles.join("、")
-        ));
-    }
+        } => (dep_title.clone(), *happened),
+        _ => (String::new(), ""),
+    };
+    let has_output = matches!(
+        trigger,
+        HandleTrigger::Blocked { .. } | HandleTrigger::Failed { .. }
+    ) && !executor_reply.is_empty();
+    let dependents_line = dependents
+        .iter()
+        .map(|t| format!("「{}」", truncate_chars(t, 80)))
+        .collect::<Vec<_>>()
+        .join("、");
     let allowed = trigger.allowed(last_chance);
-    out.push_str("\n【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）\n");
-    for action in allowed {
-        out.push_str(match action {
-            HandleAction::Wait => {
-                "{\"action\": \"wait\", \"instruction\": \"\", \"reason\": \"为什么判断它还在正常进行\"}\n"
-            }
-            HandleAction::Instruct => {
-                "{\"action\": \"instruct\", \"instruction\": \"给执行者的一句话：告诉它该怎么做、缺的信息是什么\", \"reason\": \"为什么补这一句就能继续\"}\n"
-            }
-            HandleAction::Interrupt => {
-                "{\"action\": \"interrupt\", \"instruction\": \"打断后让它怎么继续：换一种做法、跳过卡住的那一步、先别做哪件事\", \"reason\": \"为什么判断它真的卡住了\"}\n"
-            }
-            HandleAction::Replan => {
-                "{\"action\": \"replan\", \"instruction\": \"怎么调整方案：改哪些步骤、依赖怎么改\", \"reason\": \"为什么原方案走不通\"}\n"
-            }
-            HandleAction::Escalate => {
-                "{\"action\": \"escalate\", \"instruction\": \"\", \"reason\": \"为什么必须由用户决定\"}\n"
-            }
-        });
-    }
-    out.push_str(match trigger {
-        HandleTrigger::Stuck { .. } if last_chance => {
-            "\n【判定规则】\n\
-- 这一步的自动处置次数已经用完，这是最后一次：之后它再出状况就要交给用户了，所以这次不能再选 wait，必须给出真正的处置。\n\
-- 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。\n\
-- 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。\n\
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。\n"
-        }
-        HandleTrigger::Stuck { .. } => {
-            "\n【判定规则】\n\
-- 等的时间不长、这一步本来就有要跑很久的命令（编译、全量测试、等待窗口）：选 wait。\n\
-- 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。\n\
-- 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。\n\
-- 这一步依赖的东西确实没了：选 escalate 说明情况（疑似卡住不能调整方案）。\n\
-- 拿不准就别选 wait；涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。\n"
-        }
-        _ => {
-            "\n【判定规则】\n\
-- 缺的只是一句明确的指示、一个可以自己做的决定：选 instruct，把话说具体。\n\
-- 这一步依赖的东西确实没了：选 replan。\n\
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。\n"
-        }
-    });
-    if let Some(note) = corrective {
-        out.push_str(&format!("\n（{note}）"));
-    }
-    out
-}
-
-fn push_executor_text(out: &mut String, executor_text: &str) {
-    let text = executor_text.trim();
-    if text.is_empty() {
-        out.push_str("（执行者这一轮没有任何文字回复）\n");
-    } else {
-        out.push_str(&format!(
-            "【执行者最后的回复】\n{}\n",
-            truncate_chars(text, 6000)
-        ));
-    }
+    let has = |action: &HandleAction| allowed.contains(action);
+    // 结尾的纠正括注：有就多一个空行 + 「（……）」，没有就什么都不添。
+    let corrective_tail = corrective
+        .map(|note| format!("\n（{note}）"))
+        .unwrap_or_default();
+    render(
+        &internal_prompts::PROMPT_TASK_HANDLE,
+        &[
+            ("stuck", matches!(trigger, HandleTrigger::Stuck { .. })),
+            ("blocked", matches!(trigger, HandleTrigger::Blocked { .. })),
+            ("failed", matches!(trigger, HandleTrigger::Failed { .. })),
+            (
+                "deps_blocked",
+                matches!(trigger, HandleTrigger::DepsBlocked { .. }),
+            ),
+            (
+                "no_progress",
+                matches!(trigger, HandleTrigger::Stuck { .. }) && recent_progress.is_empty(),
+            ),
+            (
+                "has_progress",
+                matches!(trigger, HandleTrigger::Stuck { .. }) && !recent_progress.is_empty(),
+            ),
+            (
+                "empty_output",
+                matches!(
+                    trigger,
+                    HandleTrigger::Blocked { .. } | HandleTrigger::Failed { .. }
+                ) && !has_output,
+            ),
+            ("has_output", has_output),
+            (
+                "has_dependents",
+                !dependents.is_empty() && !matches!(trigger, HandleTrigger::DepsBlocked { .. }),
+            ),
+            ("can_wait", has(&HandleAction::Wait)),
+            ("can_instruct", has(&HandleAction::Instruct)),
+            ("can_interrupt", has(&HandleAction::Interrupt)),
+            ("can_replan", has(&HandleAction::Replan)),
+            ("can_escalate", has(&HandleAction::Escalate)),
+            (
+                "rules_stuck_last",
+                matches!(trigger, HandleTrigger::Stuck { .. }) && last_chance,
+            ),
+            (
+                "rules_stuck",
+                matches!(trigger, HandleTrigger::Stuck { .. }) && !last_chance,
+            ),
+            (
+                "rules_other",
+                !matches!(trigger, HandleTrigger::Stuck { .. }),
+            ),
+        ],
+        &[
+            ("json_only", json_only.as_str()),
+            ("goal", goal.as_str()),
+            ("step_title", step.title.as_str()),
+            ("step_instruction", instruction.as_str()),
+            ("idle_secs", idle_secs.as_str()),
+            ("threshold_secs", threshold_secs.as_str()),
+            ("progress_lines", progress_lines.as_str()),
+            ("since_secs", since_secs.as_str()),
+            ("question", question.as_str()),
+            ("reason", reason.as_str()),
+            ("executor_reply", executor_reply.as_str()),
+            ("dep_title", dep_title.as_str()),
+            ("happened", happened),
+            ("dependents", dependents_line.as_str()),
+            ("corrective_tail", corrective_tail.as_str()),
+        ],
+    )
 }
 
 // ── 引擎方法 ────────────────────────────────────────────────────────────

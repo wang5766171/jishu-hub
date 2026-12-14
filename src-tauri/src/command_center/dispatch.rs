@@ -19,7 +19,7 @@ use super::plan_build::{
 };
 use super::prompts::PlannedStep;
 use super::step_agent::agent_name_with;
-use super::{batch, batch_prompts, confirm, prompts, talk, CommandCenterService};
+use super::{batch, confirm, prompts, talk, CommandCenterService};
 
 /// 出方案最多请分派者 3 次。
 pub(crate) const MAX_PLAN_TRIES: u32 = 3;
@@ -102,42 +102,34 @@ impl CommandCenterService {
                 let id = task.id.clone();
                 return Err(self.landing_refused(&id, "这次分派").await);
             }
-            let prompt = match &job {
-                DispatchJob::Initial => prompts::dispatch_prompt(
-                    &task.goal,
-                    task.acceptance.as_deref(),
-                    &projects,
-                    projects_locked,
-                    &default_executor,
-                    task.executor_mode,
-                    &context.known_agents,
-                    corrective.as_deref(),
-                ),
-                DispatchJob::Replan(text) => prompts::replan_prompt(
-                    &task.goal,
-                    task.acceptance.as_deref(),
-                    text,
-                    &current,
-                    &projects,
-                    projects_locked,
-                    &default_executor,
-                    task.executor_mode,
-                    &context.known_agents,
-                    corrective.as_deref(),
-                ),
-                DispatchJob::Batch { batch_no } => batch_prompts::batch_prompt(
-                    &task.goal,
-                    task.acceptance.as_deref(),
-                    batch_instruction.as_deref().unwrap_or_default(),
-                    &prior.records(*batch_no),
-                    &projects,
-                    projects_locked,
-                    &default_executor,
-                    task.executor_mode,
-                    &context.known_agents,
-                    corrective.as_deref(),
-                ),
+            let exam = match &job {
+                DispatchJob::Initial => prompts::ExamKind::Initial,
+                DispatchJob::Replan(_) => prompts::ExamKind::Replan,
+                DispatchJob::Batch { .. } => prompts::ExamKind::Batch,
             };
+            let batch_records = match &job {
+                DispatchJob::Batch { batch_no } => prior.records(*batch_no),
+                _ => Vec::new(),
+            };
+            let prompt = prompts::dispatcher_exam(
+                exam,
+                &prompts::ExamArgs {
+                    goal: &task.goal,
+                    acceptance: task.acceptance.as_deref(),
+                    instruction: match &job {
+                        DispatchJob::Replan(text) => text.as_str(),
+                        _ => batch_instruction.as_deref().unwrap_or_default(),
+                    },
+                    current: &current,
+                    history: &batch_records,
+                    projects: &projects,
+                    projects_locked,
+                    default_executor: &default_executor,
+                    mode: task.executor_mode,
+                    known_agents: &context.known_agents,
+                    corrective: corrective.as_deref(),
+                },
+            );
             let failure = match self
                 .ask_dispatcher_holding(&permit, &task.id, kind, None, move |_, _| AskTurn {
                     prompt,

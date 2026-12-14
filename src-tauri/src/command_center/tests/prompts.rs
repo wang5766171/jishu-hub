@@ -330,6 +330,28 @@ fn sample_task(tier: Tier) -> Task {
     }
 }
 
+/// 三档审批共用的薄封装（填一份 ApprovalArgs）。
+fn approval(
+    kind: prompts::ApprovalKind,
+    task: &Task,
+    step: &Step,
+    view: &prompts::RequestView<'_>,
+    risk: &str,
+    answer: &str,
+) -> String {
+    prompts::approval_prompt(
+        kind,
+        &prompts::ApprovalArgs {
+            goal: &task.goal,
+            step_title: &step.title,
+            step_instruction: &step.instruction,
+            view,
+            risk,
+            user_answer: answer,
+        },
+    )
+}
+
 #[test]
 fn executor_prompt_states_the_step_and_the_tier_rule() {
     let step = sample_step();
@@ -341,8 +363,13 @@ fn executor_prompt_states_the_step_and_the_tier_rule() {
         (Tier::SmartReview, "会由任务分派者处理"),
         (Tier::ManualReview, "会由任务分派者转交用户处理"),
     ] {
-        let prompt =
-            prompts::executor_prompt(&step, &sample_task(tier), "", prompts::StepReport::Text);
+        let prompt = prompts::executor_step_prompt(
+            &step,
+            &sample_task(tier),
+            "",
+            &[],
+            prompts::StepReport::Text,
+        );
         assert!(prompt.contains(needle), "{prompt}");
         assert!(prompt.contains("在 alpha 里实现 POST /login"));
         assert!(prompt.contains("STEP_RESULT: done"));
@@ -351,18 +378,20 @@ fn executor_prompt_states_the_step_and_the_tier_rule() {
         assert!(prompt.contains("有测试"), "验收标准要带给执行者");
         assert!(!prompt.contains("【附注】"));
     }
-    let with_note = prompts::executor_prompt(
+    let with_note = prompts::executor_step_prompt(
         &step,
         &sample_task(Tier::FullAuto),
         " 自动重试 ",
+        &[],
         prompts::StepReport::Text,
     );
     assert!(with_note.contains("【附注】\n自动重试"));
     // 全托管下不得出现「会由分派者处理」。
-    let full = prompts::executor_prompt(
+    let full = prompts::executor_step_prompt(
         &step,
         &sample_task(Tier::FullAuto),
         "",
+        &[],
         prompts::StepReport::Text,
     );
     assert!(!full.contains("会由任务分派者处理"));
@@ -379,15 +408,21 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
             .collect();
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].name, "beta");
-    let prompt = prompts::dispatch_prompt(
-        &req.goal,
-        req.acceptance.as_deref(),
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::Unified,
-        &req.known_agents,
-        Some("步骤「s2」的项目不在清单里"),
+    let prompt = prompts::dispatcher_exam(
+        prompts::ExamKind::Initial,
+        &prompts::ExamArgs {
+            goal: &req.goal,
+            acceptance: req.acceptance.as_deref(),
+            instruction: "",
+            current: &[],
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::Unified,
+            known_agents: &req.known_agents,
+            corrective: Some("步骤「s2」的项目不在清单里"),
+        },
     );
     assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
     assert!(!prompt.contains(PROJECT_A), "范围外的项目不带给分派者");
@@ -445,21 +480,29 @@ fn review_and_approval_prompts_carry_the_request() {
         allow_custom_text: true,
         payload: &serde_json::json!({"prompt": "用哪个方案？"}),
     };
-    let decide = prompts::decide_prompt(
-        &task.goal,
-        &step.title,
-        &step.instruction,
+    let decide = approval(
+        prompts::ApprovalKind::Decide,
+        &task,
+        &step,
         &view,
         "普通操作",
+        "",
     );
     assert!(decide.contains("用哪个方案？"));
     assert!(decide.contains("a — 方案甲：稳妥"));
     assert!(decide.contains("b — 方案乙"));
     assert!(decide.contains("\"decision\""));
-    let escalate = prompts::escalate_prompt(&task.goal, &step.title, &step.instruction, &view);
+    let escalate = approval(prompts::ApprovalKind::Escalate, &task, &step, &view, "", "");
     assert!(escalate.contains("\"summary\""));
     assert!(escalate.contains("\"suggestion\""));
-    let relay = prompts::relay_prompt(&step.title, &step.instruction, &view, "选方案乙");
+    let relay = approval(
+        prompts::ApprovalKind::Relay,
+        &task,
+        &step,
+        &view,
+        "",
+        "选方案乙",
+    );
     assert!(relay.contains("选方案乙"));
     assert!(relay.contains("\"reply\""));
     // 单选不提多选；多选题在选项表头提示模型（裁决只能选一个 id）。
@@ -468,12 +511,13 @@ fn review_and_approval_prompts_carry_the_request() {
         allow_multiple: true,
         ..view
     };
-    let multi_decide = prompts::decide_prompt(
-        &task.goal,
-        &step.title,
-        &step.instruction,
+    let multi_decide = approval(
+        prompts::ApprovalKind::Decide,
+        &task,
+        &step,
         &multi,
         "普通操作",
+        "",
     );
     assert!(multi_decide.contains("可选选项（可多选；id — 标签：说明）："));
     assert!(multi_decide.contains("a — 方案甲：稳妥"));
@@ -489,23 +533,25 @@ fn review_and_approval_prompts_carry_the_request() {
         allow_custom_text: false,
         payload: &serde_json::json!({"command": "cargo test"}),
     };
-    let decide = prompts::decide_prompt(
-        &task.goal,
-        &step.title,
-        &step.instruction,
+    let decide = approval(
+        prompts::ApprovalKind::Decide,
+        &task,
+        &step,
         &approval_view,
         "普通操作",
+        "",
     );
     assert!(decide.contains("工具：bash"));
     assert!(decide.contains("审批类型：command"));
     // R5：裁决提示词里写明规则认定的风险。
     assert!(decide.contains("这项请求按规则属于：普通操作"));
-    let risky = prompts::decide_prompt(
-        &task.goal,
-        &step.title,
-        &step.instruction,
+    let risky = approval(
+        prompts::ApprovalKind::Decide,
+        &task,
+        &step,
         &approval_view,
         "高风险（推送或改写版本记录）",
+        "",
     );
     assert!(risky.contains("这项请求按规则属于：高风险（推送或改写版本记录）"));
     assert!(decide.contains("cargo test"));
@@ -516,12 +562,13 @@ fn review_and_approval_prompts_carry_the_request() {
         payload: &big,
         ..approval_view
     };
-    let decide = prompts::decide_prompt(
-        &task.goal,
-        &step.title,
-        &step.instruction,
+    let decide = approval(
+        prompts::ApprovalKind::Decide,
+        &task,
+        &step,
         &big_view,
         "普通操作",
+        "",
     );
     assert!(decide.contains('…'));
     assert!(decide.len() < 6_000);
@@ -530,16 +577,27 @@ fn review_and_approval_prompts_carry_the_request() {
 #[test]
 fn rework_and_follow_up_prompts_keep_the_completion_convention() {
     let step = sample_step();
-    let rework = prompts::rework_prompt(
+    let rework = prompts::executor_turn_prompt(
+        prompts::TurnKind::Rework,
         &step,
         "缺测试",
+        "",
+        0,
         "补上登录接口的测试",
         prompts::StepReport::Text,
     );
     assert!(rework.contains("补上登录接口的测试"));
     assert!(rework.contains("缺测试"));
     assert!(rework.contains("STEP_RESULT"));
-    let follow = prompts::follow_up_prompt(&step, " 先别动数据库 ", prompts::StepReport::Text);
+    let follow = prompts::executor_turn_prompt(
+        prompts::TurnKind::FollowUp,
+        &step,
+        "",
+        " 先别动数据库 ",
+        0,
+        "",
+        prompts::StepReport::Text,
+    );
     assert!(follow.contains("先别动数据库"));
     assert!(follow.contains("STEP_RESULT"));
 }
@@ -554,14 +612,14 @@ fn the_tool_variant_reports_by_tool_and_the_text_variant_keeps_the_marker() {
     let task = sample_task(Tier::FullAuto);
     // 带工具：收尾是调 jishu_step_result 工具上报，不再要求 STEP_RESULT 行；
     // 工具没调成时要兜底（重试一次，再不行改写明文行），不能把步骤挂死。
-    let tool = prompts::executor_prompt(&step, &task, "", prompts::StepReport::Tool);
+    let tool = prompts::executor_step_prompt(&step, &task, "", &[], prompts::StepReport::Tool);
     assert!(tool.contains("jishu_step_result"));
     assert!(tool.contains("不要在回复里写 STEP_RESULT 行"));
     assert!(tool.contains("重试一次"));
     assert!(tool.contains("STEP_RESULT: done"), "兜底写法还留着");
     assert!(!tool.contains("回复的最后一行必须是下面两行之一"));
     // 不带工具（其它智能体；用户关了那个扩展时也是这一种）：照旧明文，不提工具。
-    let text = prompts::executor_prompt(&step, &task, "", prompts::StepReport::Text);
+    let text = prompts::executor_step_prompt(&step, &task, "", &[], prompts::StepReport::Text);
     assert!(!text.contains("jishu_step_result"));
     assert!(text.contains("回复的最后一行必须是下面两行之一"));
     assert!(text.contains("STEP_RESULT: done"));
@@ -571,18 +629,66 @@ fn the_tool_variant_reports_by_tool_and_the_text_variant_keeps_the_marker() {
 #[test]
 fn follow_up_family_reminder_follows_the_report_variant() {
     let step = sample_step();
-    let rework = prompts::rework_prompt(&step, "", "补上测试", prompts::StepReport::Tool);
+    let rework = prompts::executor_turn_prompt(
+        prompts::TurnKind::Rework,
+        &step,
+        "",
+        "",
+        0,
+        "补上测试",
+        prompts::StepReport::Tool,
+    );
     assert!(rework.contains("jishu_step_result 工具上报结果"));
     assert!(!rework.contains("以 STEP_RESULT 行结束回复"));
-    let resume = prompts::resume_prompt(&step, 90, "换一种做法", prompts::StepReport::Tool);
+    let resume = prompts::executor_turn_prompt(
+        prompts::TurnKind::Resume,
+        &step,
+        "",
+        "",
+        90,
+        "换一种做法",
+        prompts::StepReport::Tool,
+    );
     assert!(resume.contains("jishu_step_result 工具上报结果"));
-    let follow = prompts::follow_up_prompt(&step, "先别动数据库", prompts::StepReport::Tool);
+    let follow = prompts::executor_turn_prompt(
+        prompts::TurnKind::FollowUp,
+        &step,
+        "",
+        "先别动数据库",
+        0,
+        "",
+        prompts::StepReport::Tool,
+    );
     assert!(follow.contains("jishu_step_result 工具上报结果"));
     // 明文那一种的三条照旧。
     for prompt in [
-        prompts::rework_prompt(&step, "", "补上测试", prompts::StepReport::Text),
-        prompts::resume_prompt(&step, 90, "换一种做法", prompts::StepReport::Text),
-        prompts::follow_up_prompt(&step, "先别动数据库", prompts::StepReport::Text),
+        prompts::executor_turn_prompt(
+            prompts::TurnKind::Rework,
+            &step,
+            "",
+            "",
+            0,
+            "补上测试",
+            prompts::StepReport::Text,
+        ),
+        prompts::executor_turn_prompt(
+            prompts::TurnKind::Resume,
+            &step,
+            "",
+            "",
+            90,
+            "换一种做法",
+            prompts::StepReport::Text,
+        ),
+        prompts::executor_turn_prompt(
+            prompts::TurnKind::FollowUp,
+            &step,
+            "",
+            "先别动数据库",
+            0,
+            "",
+            prompts::StepReport::Text,
+        ),
     ] {
         assert!(prompt.contains("以 STEP_RESULT 行结束回复"), "{prompt}");
         assert!(!prompt.contains("jishu_step_result"));
@@ -622,17 +728,22 @@ fn replan_prompt_shows_the_current_plan() {
         path: PROJECT_A.into(),
         name: "alpha".into(),
     }];
-    let prompt = prompts::replan_prompt(
-        &task.goal,
-        task.acceptance.as_deref(),
-        "测试不用写了",
-        &[done, queued],
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::Unified,
-        &[EXECUTOR.to_string()],
-        None,
+    let agents = [EXECUTOR.to_string()];
+    let prompt = prompts::dispatcher_exam(
+        prompts::ExamKind::Replan,
+        &prompts::ExamArgs {
+            goal: &task.goal,
+            acceptance: task.acceptance.as_deref(),
+            instruction: "测试不用写了",
+            current: &[done, queued],
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::Unified,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     assert!(prompt.contains("测试不用写了"));
     assert!(prompt.contains("已完成"));

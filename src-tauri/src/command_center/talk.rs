@@ -137,7 +137,7 @@ pub(crate) fn talk_context_block_with(
     let mut out = String::new();
     out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
     out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_OPENING));
-    out.push_str(&super::prompts::goal_block(
+    out.push_str(&super::prompts::goal_seg(
         &task.goal,
         task.acceptance.as_deref(),
     ));
@@ -308,24 +308,10 @@ impl Default for PlanMaterials {
 }
 
 /// 说明块里【出方案的要求】起的整段（v0.10.1 第三段 1）：主智能体在对话里交完整方案，得先拿得到
-/// 考卷上的那些材料——【可用项目】【拆分要求】【每一步怎么写】与考卷提示词
-/// （`prompts::dispatch_prompt`）**同一份内容**（[`prompts::SPLIT_REQUIREMENTS`] /
-/// [`prompts::PLAN_FORMAT_BODY`]，不抄两份），【可用项目】按任务的项目范围筛。不重复【执行者方式】
-/// （说明块前面已有），只在末尾补一句 `agent` 字段怎么填。
+/// 考卷上的那些材料——【可用项目】【拆分要求】【每一步怎么写】与考卷提示词**同一份内容**
+/// （公共段模板，谁用谁渲染，不抄两份），【可用项目】按任务的项目范围筛。骨架与末尾 `agent`
+/// 字段那一句在 `task-plan-brief.md` 模板里（三种措辞是裁剪片段）。
 pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String {
-    let mut out = String::from(
-        "【出方案的要求】
-",
-    );
-    out.push_str(super::prompts::projects_heading(materials.projects_locked));
-    out.push_str(&super::prompts::projects_block(
-        &materials.projects,
-        materials.projects_locked,
-    ));
-    out.push_str(super::prompts::SPLIT_REQUIREMENTS);
-    out.push_str("【每一步怎么写】\n");
-    out.push_str(super::prompts::PLAN_FORMAT_BODY);
-    out.push('\n');
     // `agent` 能填什么：前面【执行者方式】讲的是规则，这里补可选项。分步指定的任务要把 id 列出来——
     // 校验对清单外的 id 不报错、悄悄换回默认执行者，主智能体拿不到 id 只能猜，用户点名换执行者的
     // 那一步就悄悄换了人。哪些算「默认之外的」和考卷【执行智能体】是同一份判定（`prompts::other_agents`）。
@@ -335,17 +321,34 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
         .map(str::trim)
         .unwrap_or_default();
     let others = super::prompts::other_agents(default_executor, &materials.known_agents);
-    match task.executor_mode {
-        ExecutorMode::Unified => out.push_str("agent 字段：这个任务是统一执行者，一律留空。\n"),
-        ExecutorMode::PerStep if others.is_empty() => {
-            out.push_str("agent 字段：除默认的之外，目前没有别的可用执行智能体，一律留空。\n")
-        }
-        ExecutorMode::PerStep => out.push_str(&format!(
-            "agent 字段：留空 = 用默认；只有用户明确要求换执行智能体的那一步才填，原样写这些 id 之一：{}。\n",
-            others.join("、")
-        )),
-    }
-    out
+    let others = others.join("、");
+    let projects = super::prompts::projects_seg(&materials.projects, materials.projects_locked);
+    super::prompt_render::render(
+        &internal_prompts::PROMPT_TASK_PLAN_BRIEF,
+        &[
+            ("agent_unified", task.executor_mode == ExecutorMode::Unified),
+            (
+                "agent_no_others",
+                task.executor_mode == ExecutorMode::PerStep && others.is_empty(),
+            ),
+            (
+                "agent_others",
+                task.executor_mode == ExecutorMode::PerStep && !others.is_empty(),
+            ),
+        ],
+        &[
+            ("projects", projects.as_str()),
+            (
+                "split_rules",
+                super::prompts::plain_seg(&internal_prompts::PROMPT_TASK_SPLIT_RULES).as_str(),
+            ),
+            (
+                "plan_format",
+                super::prompts::plain_seg(&internal_prompts::PROMPT_TASK_PLAN_FORMAT).as_str(),
+            ),
+            ("others", others.as_str()),
+        ],
+    )
 }
 
 /// 分派者回答里的动作块读出来是什么（单数读法，测试钉格式用；引擎执行看 [`read_lead_actions`]）。

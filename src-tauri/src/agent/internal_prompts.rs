@@ -87,6 +87,13 @@ impl VersionedPrompt {
     pub fn body(&self) -> String {
         self.body.trim_end().replace("\r\n", "\n")
     }
+
+    /// 正文（只做 CRLF 归一，**不裁尾随空白**）。给「段尾换行是语义」的模板用：
+    /// 指挥台的话术按段拼装，每段以换行收尾、段与段之间有没有空行都是内容的一部分，
+    /// `body()` 的 `trim_end()` 会把末段的换行吃掉。取用方是 `command_center::prompt_render`。
+    pub(crate) fn body_raw(&self) -> String {
+        self.body.replace("\r\n", "\n")
+    }
 }
 
 /// MCP 解析服务提示正文（v2：注册名描述如实化——各运行时前缀不同，以
@@ -283,6 +290,258 @@ pub const PROMPT_TASK_TALK_EXECUTORS_PER_STEP: VersionedPrompt = VersionedPrompt
     body: include_str!("../../resources/prompts/task-talk-executors-per-step.md"),
 };
 
+// ---- 任务指挥台：引擎请模型做事的轮次话术（`task-*`，D54 第一步「原样搬」）----
+//
+// 引擎问分派者 / 执行者的那些轮次（出方案、调整方案、安排下一批、复核、处置、三档
+// 审批、步骤指令、返工 / 推进 / 续跑）的正文原先内联在 `command_center/{prompts,
+// batch_prompts,handle,engine,handoff}.rs` 里，拼装散在三十多个函数与常量中。按
+// 话术文件化纪律迁入本目录，**内容逐字不变**（每种轮次 × 分支组合渲染出的整段各留
+// 一份对照，`command_center/tests/fixtures/task-prompts/`，逐字节有用例守）。拼装方是
+// `command_center::{prompt_render,prompts}`：统一的「先裁剪片段、后填占位符」渲染，
+// 代码侧只构造槽位与动态数据行。整卷模板的段尾换行是内容的一部分，取用时走
+// `VersionedPrompt::body_raw`（不裁尾随空白，见 `prompt_render` 模块说明）。
+
+/// 分派者·首次出方案考卷。占位符 `{{json_only}}`、`{{goal}}`、`{{projects}}`、
+/// `{{agents}}`、`{{split_rules}}`、`{{plan_format}}`（公共段子模板的渲染结果）；
+/// 裁剪片段 `{{#corrective}}`（上一次输出被退回时的纠正说明，内含 `{{reason}}`）。
+pub const PROMPT_TASK_DISPATCH: VersionedPrompt = VersionedPrompt {
+    id: "task-dispatch",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-dispatch.md"),
+};
+
+/// 分派者·调整方案考卷。占位符同上（`{{split_rules}}` 换成 `{{instruction}}` 与
+/// `{{current_plan}}`，输出格式样例含 redo 字段、内联在正文里）；裁剪片段
+/// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）。
+pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
+    id: "task-replan",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-replan.md"),
+};
+
+/// 分派者·安排下一批考卷。占位符 `{{json_only}}`、`{{goal}}`、`{{instruction}}`、
+/// `{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`；
+/// 裁剪片段 `{{#corrective}}`。
+pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
+    id: "task-batch",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-batch.md"),
+};
+
+/// 分派者·复核一步。占位符 `{{json_only}}`、`{{goal}}`、`{{step_title}}`、
+/// `{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}`
+/// （执行者这一轮没有任何文字回复时的兜底句）。
+pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
+    id: "task-review",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-review.md"),
+};
+
+/// 分派者·处置出状况的步骤。占位符 `{{json_only}}`、`{{goal}}`、`{{step_title}}`、
+/// `{{step_instruction}}`、四种状况各自的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、
+/// `{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{executor_reply}}`、
+/// `{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；裁剪片段
+/// `{{#stuck}}` / `{{#blocked}}` / `{{#failed}}` / `{{#deps_blocked}}`（出了什么事四选一）、
+/// `{{#no_progress}}` / `{{#has_progress}}`、`{{#empty_output}}` / `{{#has_output}}`、
+/// `{{#has_dependents}}`、`{{#can_wait}}` 等五个菜单行、`{{#rules_stuck_last}}` /
+/// `{{#rules_stuck}}` / `{{#rules_other}}`（判定规则三选一）。
+pub const PROMPT_TASK_HANDLE: VersionedPrompt = VersionedPrompt {
+    id: "task-handle",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-handle.md"),
+};
+
+/// 分派者·智能裁决。占位符 `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、
+/// `{{risk}}`。
+pub const PROMPT_TASK_DECIDE: VersionedPrompt = VersionedPrompt {
+    id: "task-decide",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-decide.md"),
+};
+
+/// 分派者·把执行者的请求转述给用户。占位符 `{{json_only}}`、`{{goal}}`、`{{step}}`、
+/// `{{request}}`。
+pub const PROMPT_TASK_ESCALATE: VersionedPrompt = VersionedPrompt {
+    id: "task-escalate",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-escalate.md"),
+};
+
+/// 分派者·把用户的答复转达给执行者。占位符 `{{json_only}}`、`{{step}}`、`{{request}}`、
+/// `{{user_answer}}`。
+pub const PROMPT_TASK_RELAY: VersionedPrompt = VersionedPrompt {
+    id: "task-relay",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-relay.md"),
+};
+
+/// 执行者·步骤指令（第 1 批与后续批同一个模板）。占位符 `{{goal}}`、`{{prior_lines}}`、
+/// `{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{completion}}`；裁剪片段
+/// `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}` / `{{#tier_smart}}` / `{{#tier_manual}}`
+/// （审核档三选一）。
+pub const PROMPT_TASK_EXECUTOR: VersionedPrompt = VersionedPrompt {
+    id: "task-executor",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-executor.md"),
+};
+
+/// 执行者·返工。占位符 `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；
+/// 裁剪片段 `{{#has_note}}`。
+pub const PROMPT_TASK_REWORK: VersionedPrompt = VersionedPrompt {
+    id: "task-rework",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-rework.md"),
+};
+
+/// 执行者·推进（用户补一句话）。占位符 `{{title}}`、`{{message}}`、`{{reminder}}`。
+pub const PROMPT_TASK_FOLLOW_UP: VersionedPrompt = VersionedPrompt {
+    id: "task-follow-up",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-follow-up.md"),
+};
+
+/// 执行者·打断续跑。占位符 `{{title}}`、`{{idle_secs}}`、`{{instruction}}`、`{{reminder}}`。
+pub const PROMPT_TASK_RESUME: VersionedPrompt = VersionedPrompt {
+    id: "task-resume",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-resume.md"),
+};
+
+/// 公共段：「只输出一个 JSON 对象」那一句（分派者各轮开头）。无占位符。
+pub const PROMPT_TASK_JSON_ONLY: VersionedPrompt = VersionedPrompt {
+    id: "task-json-only",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-json-only.md"),
+};
+
+/// 公共段：【任务目标】【验收标准】块。占位符 `{{goal}}`、`{{acceptance}}`；裁剪片段
+/// `{{#filled}}` / `{{#blank}}`（验收标准填了 / 未填，互斥）。
+pub const PROMPT_TASK_GOAL: VersionedPrompt = VersionedPrompt {
+    id: "task-goal",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-goal.md"),
+};
+
+/// 公共段：【可用项目】块。占位符 `{{project_lines}}`；裁剪片段 `{{#locked}}` /
+/// `{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`（未限定范围才说的自动登记句）。
+pub const PROMPT_TASK_PROJECTS: VersionedPrompt = VersionedPrompt {
+    id: "task-projects",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-projects.md"),
+};
+
+/// 公共段：【执行智能体】块。占位符 `{{default_executor}}`、`{{others}}`；裁剪片段
+/// `{{#unified}}` / `{{#per_step}}`、`{{#has_others}}` / `{{#no_others}}`。
+pub const PROMPT_TASK_AGENTS: VersionedPrompt = VersionedPrompt {
+    id: "task-agents",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-agents.md"),
+};
+
+/// 公共段：【拆分要求】五条（考卷与对话里出方案的材料共用）。无占位符。
+pub const PROMPT_TASK_SPLIT_RULES: VersionedPrompt = VersionedPrompt {
+    id: "task-split-rules",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-split-rules.md"),
+};
+
+/// 公共段：方案 JSON 样例那一行（考卷【输出格式】与材料【每一步怎么写】共用）。无占位符。
+pub const PROMPT_TASK_PLAN_FORMAT: VersionedPrompt = VersionedPrompt {
+    id: "task-plan-format",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-plan-format.md"),
+};
+
+/// 公共段：执行者收尾约定·明文 STEP_RESULT 行。无占位符。
+pub const PROMPT_TASK_COMPLETION_TEXT: VersionedPrompt = VersionedPrompt {
+    id: "task-completion-text",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-completion-text.md"),
+};
+
+/// 公共段：执行者收尾约定·调 jishu_step_result 工具上报（含报不成时回明文的兜底）。
+/// 占位符 `{{tool}}`。
+pub const PROMPT_TASK_COMPLETION_TOOL: VersionedPrompt = VersionedPrompt {
+    id: "task-completion-tool",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-completion-tool.md"),
+};
+
+/// 公共段：一轮结尾的提醒·明文那一种（不带换行收尾，拼进短轮模板的最后一行）。
+pub const PROMPT_TASK_REMINDER_TEXT: VersionedPrompt = VersionedPrompt {
+    id: "task-reminder-text",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-reminder-text.md"),
+};
+
+/// 公共段：一轮结尾的提醒·工具那一种（不带换行收尾，拼进短轮模板的最后一行）。
+pub const PROMPT_TASK_REMINDER_TOOL: VersionedPrompt = VersionedPrompt {
+    id: "task-reminder-tool",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-reminder-tool.md"),
+};
+
+/// 公共段：三档审批共用的请求块（工具审批 / 执行者提问两种形态）。占位符
+/// `{{approval_kind_line}}`、`{{tool_line}}`、`{{summary_line}}`、`{{payload_line}}`、
+/// `{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段
+/// `{{#approval}}` / `{{#interaction}}`。
+pub const PROMPT_TASK_REQUEST: VersionedPrompt = VersionedPrompt {
+    id: "task-request",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-request.md"),
+};
+
+/// 公共段：对话里【出方案的要求】起的整段（填进 task-talk-start 的 `{{plan_brief}}`）。
+/// 占位符 `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段
+/// `{{#agent_unified}}` / `{{#agent_no_others}}` / `{{#agent_others}}`（`agent` 字段三变体）。
+pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
+    id: "task-plan-brief",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-plan-brief.md"),
+};
+
+/// 执行者步骤指令的附注·发送失败自动重试。无占位符。
+pub const PROMPT_TASK_NOTE_RETRY: VersionedPrompt = VersionedPrompt {
+    id: "task-note-retry",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-note-retry.md"),
+};
+
+/// 执行者步骤指令的附注·应用重启后自动重试（接回原会话）。无占位符。
+pub const PROMPT_TASK_NOTE_RESTART_SESSION: VersionedPrompt = VersionedPrompt {
+    id: "task-note-restart-session",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-note-restart-session.md"),
+};
+
+/// 执行者步骤指令的附注·应用重启后自动重试（原会话接不上、从头做）。无占位符。
+pub const PROMPT_TASK_NOTE_RESTART_FRESH: VersionedPrompt = VersionedPrompt {
+    id: "task-note-restart-fresh",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-note-restart-fresh.md"),
+};
+
+/// 执行者步骤指令的附注·重新执行（步骤有会话号又被重新发起）。无占位符。
+pub const PROMPT_TASK_NOTE_RESUME: VersionedPrompt = VersionedPrompt {
+    id: "task-note-resume",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-note-resume.md"),
+};
+
+/// 执行者步骤指令的附注·换执行者重做（用户说了不满意哪里）。占位符 `{{reason}}`。
+pub const PROMPT_TASK_NOTE_REDO: VersionedPrompt = VersionedPrompt {
+    id: "task-note-redo",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-note-redo.md"),
+};
+
+/// 执行者步骤指令的附注·换执行者重做（用户没说不满意哪里）。无占位符。
+pub const PROMPT_TASK_NOTE_REDO_NO_REASON: VersionedPrompt = VersionedPrompt {
+    id: "task-note-redo-no-reason",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-note-redo-no-reason.md"),
+};
+
 // ---- v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（`<JISHU-AGENT-HANDOFF>`）----
 //
 // 两种情形各一份：接手别的智能体做过的会话、切回自己之前做过的会话（说的是「它不在的这段时间里」的事）。
@@ -336,6 +595,37 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         // v0.10.1 需求4：说明块里的【执行者方式】（统一 / 分步指定两种措辞）。
         &PROMPT_TASK_TALK_EXECUTORS_UNIFIED,
         &PROMPT_TASK_TALK_EXECUTORS_PER_STEP,
+        // 引擎请模型做事的轮次话术（D54 第一步「原样搬」：12 整卷 + 公共段 + 附注）。
+        &PROMPT_TASK_DISPATCH,
+        &PROMPT_TASK_REPLAN,
+        &PROMPT_TASK_BATCH,
+        &PROMPT_TASK_REVIEW,
+        &PROMPT_TASK_HANDLE,
+        &PROMPT_TASK_DECIDE,
+        &PROMPT_TASK_ESCALATE,
+        &PROMPT_TASK_RELAY,
+        &PROMPT_TASK_EXECUTOR,
+        &PROMPT_TASK_REWORK,
+        &PROMPT_TASK_FOLLOW_UP,
+        &PROMPT_TASK_RESUME,
+        &PROMPT_TASK_JSON_ONLY,
+        &PROMPT_TASK_GOAL,
+        &PROMPT_TASK_PROJECTS,
+        &PROMPT_TASK_AGENTS,
+        &PROMPT_TASK_SPLIT_RULES,
+        &PROMPT_TASK_PLAN_FORMAT,
+        &PROMPT_TASK_COMPLETION_TEXT,
+        &PROMPT_TASK_COMPLETION_TOOL,
+        &PROMPT_TASK_REMINDER_TEXT,
+        &PROMPT_TASK_REMINDER_TOOL,
+        &PROMPT_TASK_REQUEST,
+        &PROMPT_TASK_PLAN_BRIEF,
+        &PROMPT_TASK_NOTE_RETRY,
+        &PROMPT_TASK_NOTE_RESTART_SESSION,
+        &PROMPT_TASK_NOTE_RESTART_FRESH,
+        &PROMPT_TASK_NOTE_RESUME,
+        &PROMPT_TASK_NOTE_REDO,
+        &PROMPT_TASK_NOTE_REDO_NO_REASON,
         // v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（接手 / 切回两种）。
         &PROMPT_AGENT_HANDOFF,
         &PROMPT_AGENT_HANDOFF_RETURN,
@@ -715,6 +1005,150 @@ mod tests {
             assert!(guide.contains(ph), "memory-guide 缺占位符 {ph}");
         }
         assert!(PROMPT_SESSION_PINNED.body().contains("{{pinned_items}}"));
+    }
+
+    /// 任务指挥台「引擎请模型做事」那批模板：关键占位符与裁剪片段标记在位——漏一个
+    /// 拼装方就填不上，渲染结果的对照另有 `command_center::tests::task_prompts` 钉着。
+    #[test]
+    fn task_prompt_bodies_carry_their_placeholders() {
+        for (prompt, needles) in [
+            (
+                &PROMPT_TASK_DISPATCH,
+                vec![
+                    "{{json_only}}",
+                    "{{goal}}",
+                    "{{projects}}",
+                    "{{agents}}",
+                    "{{split_rules}}",
+                    "{{plan_format}}",
+                    "{{#corrective}}",
+                    "{{reason}}",
+                ],
+            ),
+            (
+                &PROMPT_TASK_REPLAN,
+                vec![
+                    "{{instruction}}",
+                    "{{current_plan}}",
+                    "{{#no_steps}}",
+                    "{{#corrective}}",
+                    "\"redo\": false",
+                ],
+            ),
+            (
+                &PROMPT_TASK_BATCH,
+                vec!["{{history}}", "【前面的批次】", "{{#corrective}}"],
+            ),
+            (
+                &PROMPT_TASK_REVIEW,
+                vec![
+                    "{{step_title}}",
+                    "{{step_instruction}}",
+                    "{{executor_output}}",
+                    "{{#empty_output}}",
+                    "\"verdict\"",
+                ],
+            ),
+            (
+                &PROMPT_TASK_HANDLE,
+                vec![
+                    "{{#stuck}}",
+                    "{{#blocked}}",
+                    "{{#failed}}",
+                    "{{#deps_blocked}}",
+                    "{{#can_wait}}",
+                    "{{#rules_stuck_last}}",
+                    "{{#rules_stuck}}",
+                    "{{#rules_other}}",
+                    "{{corrective_tail}}",
+                ],
+            ),
+            (
+                &PROMPT_TASK_DECIDE,
+                vec![
+                    "{{goal}}",
+                    "{{step}}",
+                    "{{request}}",
+                    "{{risk}}",
+                    "\"decision\"",
+                ],
+            ),
+            (
+                &PROMPT_TASK_ESCALATE,
+                vec!["{{request}}", "\"summary\"", "\"suggestion\""],
+            ),
+            (&PROMPT_TASK_RELAY, vec!["{{user_answer}}", "\"reply\""]),
+            (
+                &PROMPT_TASK_EXECUTOR,
+                vec![
+                    "{{#has_prior}}",
+                    "{{#has_note}}",
+                    "{{#tier_auto}}",
+                    "{{#tier_smart}}",
+                    "{{#tier_manual}}",
+                    "{{completion}}",
+                ],
+            ),
+            (
+                &PROMPT_TASK_REWORK,
+                vec!["{{#has_note}}", "{{rework_instruction}}", "{{reminder}}"],
+            ),
+            (&PROMPT_TASK_FOLLOW_UP, vec!["{{message}}", "{{reminder}}"]),
+            (
+                &PROMPT_TASK_RESUME,
+                vec!["{{idle_secs}}", "{{instruction}}", "{{reminder}}"],
+            ),
+            (
+                &PROMPT_TASK_GOAL,
+                vec!["{{goal}}", "{{#filled}}", "{{#blank}}"],
+            ),
+            (
+                &PROMPT_TASK_PROJECTS,
+                vec![
+                    "{{#locked}}",
+                    "{{#unlocked}}",
+                    "{{#auto_register}}",
+                    "{{project_lines}}",
+                ],
+            ),
+            (
+                &PROMPT_TASK_AGENTS,
+                vec![
+                    "{{#unified}}",
+                    "{{#per_step}}",
+                    "{{#has_others}}",
+                    "{{#no_others}}",
+                    "{{default_executor}}",
+                ],
+            ),
+            (&PROMPT_TASK_COMPLETION_TOOL, vec!["{{tool}}"]),
+            (
+                &PROMPT_TASK_REQUEST,
+                vec![
+                    "{{#approval}}",
+                    "{{#interaction}}",
+                    "{{question}}",
+                    "{{options_block}}",
+                    "{{custom}}",
+                ],
+            ),
+            (
+                &PROMPT_TASK_PLAN_BRIEF,
+                vec![
+                    "{{projects}}",
+                    "{{split_rules}}",
+                    "{{plan_format}}",
+                    "{{#agent_unified}}",
+                    "{{#agent_others}}",
+                ],
+            ),
+            (&PROMPT_TASK_NOTE_REDO, vec!["{{reason}}"]),
+        ] {
+            let body = prompt.body();
+            for needle in needles {
+                assert!(body.contains(needle), "{} 缺 {}", prompt.id, needle);
+            }
+        }
     }
 
     /// 真实后缀顺序（chat.rs compose_tool_message）：消息 → 工具块 → 装备目录 →

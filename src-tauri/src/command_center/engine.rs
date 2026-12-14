@@ -17,7 +17,7 @@
 //! ——后者是引擎替分派者执行它的判断，不是引擎自己判断卡不卡。进程死掉、传输出错表现为回合以
 //! 出错收场，走出错恢复（没产出就自动重试 ≤2 次，否则转人工）——那是回合结束之后的处置，不是
 //! 打断正在执行的回合。应用重启时还在执行的步骤，按设置自动重新执行（`recover.rs`、
-//! [`RESTART_NOTE`]）。
+//! [`restart_note`]）。
 //!
 //! 每次巡检（`plan_tick`）是纯计算：拿步骤快照 + 运行态快照算出「要改哪些
 //! 步骤、写哪些时间线、起哪些后台任务」，落盘成功后才执行副作用。
@@ -33,6 +33,7 @@ use super::launcher::{AskTurn, Role};
 use super::model::*;
 use super::prompts::{self, Verdict, VerdictKind};
 use super::service::{CommandCenterService, Continuation};
+use crate::agent::internal_prompts;
 
 /// 一步最多发起 3 次（首次 + 2 次自动重试）。
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -42,23 +43,32 @@ pub(crate) const MAX_REWORK: u32 = 2;
 const RETRY_DELAYS_MS: [u64; 2] = [10_000, 30_000];
 /// 最近进展时刻落库的最小间隔（毫秒）：不必每个事件都写库。
 const PROGRESS_PERSIST_INTERVAL_MS: i64 = 30_000;
-const RETRY_NOTE: &str = "上一次发送没有成功启动，这是一次自动重试。请照常执行本步骤。";
+
+// 步骤指令附注的措辞都在话术文件里（`task-note-*`，登记见 `agent::internal_prompts`）：
+// 自动重试、应用重启后的自动重试（接回原会话 / 从头做）、重新执行。
+
+/// 发送失败后的自动重试附注。
+fn retry_note() -> String {
+    internal_prompts::PROMPT_TASK_NOTE_RETRY.body()
+}
+
 /// 应用重启后自动重新执行的一轮附的说明（v0.10.0 一页纸批注第 7 条，用户：「改成自动重试」）。
 /// 发回原来的会话：执行者看得到自己上一轮做到哪了，这里再明说一遍——哪些已经做过由它自己判断，
-/// 引擎不替它猜。
-pub(super) const RESTART_NOTE: &str =
-    "上一轮执行被应用重启打断，这一轮是自动重试：接着这个会话做。\
-先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。";
-/// 同上，但步骤还没有会话号（重启发生在这一轮刚发出、会话号还没记下来的时候）：这一轮会开
-/// 新会话，执行者看不到上一轮——让它从头做，先看现场。
-pub(super) const RESTART_NOTE_NO_SESSION: &str =
-    "上一轮执行被应用重启打断，原来的会话接不上了，这一轮是自动重试：从头把本步骤做完。\
-先看一眼现场，已经落盘的部分不要重做。";
+/// 引擎不替它猜。步骤还没有会话号（重启发生在这一轮刚发出、会话号还没记下来的时候）用另一句：
+/// 这一轮会开新会话，执行者看不到上一轮——让它从头做，先看现场。
+pub(super) fn restart_note(step: &Step) -> String {
+    match resumable_session(step) {
+        Some(_) => internal_prompts::PROMPT_TASK_NOTE_RESTART_SESSION.body(),
+        None => internal_prompts::PROMPT_TASK_NOTE_RESTART_FRESH.body(),
+    }
+}
+
 /// 重试 / 重新执行一个已经有会话的步骤附的说明（v0.10.0 装包后第七轮反馈第 5 条：执行者的引擎
 /// 中途被结束，重试要接回原来的会话）。步骤有会话号又被重新发起，说明它上一轮在这个会话里
 /// 没做完——接着做，别从头来。
-const RESUME_NOTE: &str = "上一轮执行没有做完就停了，这一轮是重新执行：接着这个会话做。\
-先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。";
+fn resume_note() -> String {
+    internal_prompts::PROMPT_TASK_NOTE_RESUME.body()
+}
 
 /// 步骤接得上的会话号。空串不算；临时号（`pending-…`）也不算——那是新会话真实会话号到手前
 /// 追踪用的键，拿它当会话号去续，等于续一个不存在的会话。
@@ -67,14 +77,6 @@ pub(super) fn resumable_session(step: &Step) -> Option<&str> {
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .filter(|s| !crate::agent::command_config::is_transient_session_id(s))
-}
-
-/// 重启后重新执行的一轮带哪句说明：按步骤有没有会话号分（有的话接着那个会话做）。
-pub(super) fn restart_note(step: &Step) -> &'static str {
-    match resumable_session(step) {
-        Some(_) => RESTART_NOTE,
-        None => RESTART_NOTE_NO_SESSION,
-    }
 }
 
 /// 执行者经 `jishu_step_result` 工具上报的步骤结果（2026-12-10 反馈第 5 条：只有内置 jishu agent 用
@@ -657,32 +659,28 @@ impl CommandCenterService {
         // 就出错收场时引擎会按「没跑起来」自动重试，重试的那一轮还得带这句。
         let restart_retry = self.is_restart_retry(&step.id);
         // 已有会话的步骤被重新发起（人点了重试 / 改方案后重新执行）：接回原来的会话，并说清是接着做。
-        let note = if restart_retry {
+        let plain_note = if restart_retry {
             restart_note(&step)
         } else if retry {
-            RETRY_NOTE
+            retry_note()
         } else if resumable_session(&step).is_some() {
-            RESUME_NOTE
+            resume_note()
         } else {
-            ""
+            String::new()
         };
         let agent_id = executor_agent(&step, &task);
         let report = self.step_report(&agent_id);
         // 换执行者重做的那一轮（v0.10.1 需求6）：附注换成「用户不满意的地方」（见 `handoff.rs`）。
-        let owned_note;
         let note = match self.redo_note(&step, &agent_id).await {
-            Some(text) => {
-                owned_note = text;
-                owned_note.as_str()
-            }
-            None => note,
+            Some(text) => text,
+            None => plain_note,
         };
-        let prompt = match self.executor_prompt_of(&step, &task, note, report).await {
+        let prompt = match self.executor_prompt_of(&step, &task, &note, report).await {
             Ok(prompt) => prompt,
             Err(e) => {
                 // 读不到前面的批次就不带「前情」照常执行（指令本身是全的），只记一笔。
                 self.note_error(format!("读取步骤「{}」前面的批次失败：{e}", step.title));
-                prompts::executor_prompt(&step, &task, note, report)
+                prompts::executor_step_prompt(&step, &task, &note, &[], report)
             }
         };
         if let Err(e) = self.launch_turn(&step, &agent_id, prompt).await {
@@ -701,10 +699,10 @@ impl CommandCenterService {
         report: prompts::StepReport,
     ) -> Result<String, String> {
         if step.batch_no <= 1 {
-            return Ok(prompts::executor_prompt(step, task, note, report));
+            return Ok(prompts::executor_step_prompt(step, task, note, &[], report));
         }
         let prior = super::batch::PriorBatches::load(self, &step.task_id).await?;
-        Ok(prompts::executor_prompt_with_history(
+        Ok(prompts::executor_step_prompt(
             step,
             task,
             note,
@@ -981,8 +979,11 @@ impl CommandCenterService {
             return;
         }
         let agent_id = executor_agent(&next, task);
-        let prompt = prompts::resume_prompt(
+        let prompt = prompts::executor_turn_prompt(
+            prompts::TurnKind::Resume,
             &next,
+            "",
+            "",
             continuation.idle_secs,
             &instruction,
             self.step_report(&agent_id),
@@ -1163,9 +1164,12 @@ impl CommandCenterService {
                     return;
                 }
                 let agent_id = executor_agent(&next, task);
-                let prompt = prompts::rework_prompt(
+                let prompt = prompts::executor_turn_prompt(
+                    prompts::TurnKind::Rework,
                     &next,
                     &verdict.note,
+                    "",
+                    0,
                     &instruction,
                     self.step_report(&agent_id),
                 );

@@ -70,6 +70,9 @@ mod lifecycle;
 pub mod model;
 mod plan_build;
 mod plan_turn;
+// 「引擎请模型做事」话术的统一渲染（模板 + 裁剪片段 + 占位符只在这一处实现）；
+// `session_handoff::prompt` 的裁剪片段也是同一份 `clip_section`，从这边引用。
+pub(crate) mod prompt_render;
 // v0.10.1 需求4 L5：方案里用到的目录怎么成为项目；主智能体第一句话怎么取。
 mod projects;
 pub mod prompts;

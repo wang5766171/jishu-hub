@@ -110,13 +110,22 @@ impl CommandCenterService {
         if current.agent_id != agent_id || !current.handoff_pending {
             return None;
         }
-        Some(match current.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-            Some(reason) => format!(
-                "用户对上一次执行不满意（{reason}），这一步改由你重做。先看随这条指令附上的接力说明，\
-                 了解上一位执行者做到哪了，再把它没做好的地方改对。"
-            ),
-            None => "用户把这一步改由你重做。先看随这条指令附上的接力说明，了解上一位执行者做到哪了，接着往下做。".to_string(),
-        })
+        Some(
+            match current
+                .reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+            {
+                // 措辞在话术文件里（`task-note-redo` / `task-note-redo-no-reason`）。
+                Some(reason) => super::prompt_render::render(
+                    &crate::agent::internal_prompts::PROMPT_TASK_NOTE_REDO,
+                    &[],
+                    &[("reason", reason)],
+                ),
+                None => crate::agent::internal_prompts::PROMPT_TASK_NOTE_REDO_NO_REASON.body(),
+            },
+        )
     }
 
     /// 换执行者重做（H13）：`to_agent` 接手这一步，引擎接着发出重做指令。

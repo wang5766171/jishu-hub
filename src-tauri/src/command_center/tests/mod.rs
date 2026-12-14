@@ -35,3 +35,5 @@ mod risk;
 mod store;
 mod support;
 mod talk;
+// 「引擎请模型做事」的话术搬进模板前后的逐字节对照（夹具在 fixtures/task-prompts/）。
+mod task_prompts;

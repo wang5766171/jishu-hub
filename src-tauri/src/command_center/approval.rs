@@ -37,7 +37,7 @@ use std::sync::Arc;
 use super::launcher::InteractionValue;
 use super::launcher::{NewRequest, RequestMeta};
 use super::model::*;
-use super::prompts::{self, RequestView};
+use super::prompts::{self, ApprovalKind, RequestView};
 use super::risk::classify_risk;
 use super::service::CommandCenterService;
 
@@ -601,7 +601,7 @@ impl CommandCenterService {
             _ => "普通操作".to_string(),
         };
         let prompt =
-            prompts::decide_prompt(&task.goal, &step.title, &step.instruction, &view, &risk);
+            prompts::approval_prompt_of(ApprovalKind::Decide, &task, &step, &view, &risk, "");
         let text = self
             .ask_dispatcher(&task, DispatcherTurn::DECIDE, Some(&step.id), prompt)
             .await?;
@@ -649,7 +649,8 @@ impl CommandCenterService {
         let (task, step) = self.load_request_context(&rec).await?;
         let meta = self.request_meta(id);
         let view = view_of(&rec.kind, &meta, &meta.raw_payload);
-        let prompt = prompts::escalate_prompt(&task.goal, &step.title, &step.instruction, &view);
+        let prompt =
+            prompts::approval_prompt_of(ApprovalKind::Escalate, &task, &step, &view, "", "");
         let text = self
             .ask_dispatcher(&task, DispatcherTurn::RELAY, Some(&step.id), prompt)
             .await?;
@@ -821,7 +822,14 @@ impl CommandCenterService {
                 let meta = self.request_meta(&rec.id);
                 let view = view_of(&rec.kind, &meta, &meta.raw_payload);
                 let answer = answer_decision_text(&rec).unwrap_or_default().to_string();
-                let prompt = prompts::relay_prompt(&step.title, &step.instruction, &view, &answer);
+                let prompt = prompts::approval_prompt_of(
+                    ApprovalKind::Relay,
+                    &task,
+                    &step,
+                    &view,
+                    "",
+                    &answer,
+                );
                 let relayed = self
                     .ask_dispatcher(&task, DispatcherTurn::RELAY, rec.step_id.as_deref(), prompt)
                     .await;
@@ -966,7 +974,15 @@ impl CommandCenterService {
             }
         }
         let agent_id = super::engine::executor_agent(&step, &task);
-        let prompt = prompts::follow_up_prompt(&step, text, self.step_report(&agent_id));
+        let prompt = prompts::executor_turn_prompt(
+            prompts::TurnKind::FollowUp,
+            &step,
+            "",
+            text,
+            0,
+            "",
+            self.step_report(&agent_id),
+        );
         let _ = self.launch_turn(&step, &agent_id, prompt).await;
     }
 }

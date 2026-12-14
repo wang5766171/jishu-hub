@@ -500,15 +500,21 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
     }];
     let agents = vec![EXECUTOR.to_string(), OTHER.to_string(), CODEX.to_string()];
 
-    let per_step = crate::command_center::prompts::dispatch_prompt(
-        "目标",
-        None,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::PerStep,
-        &agents,
-        None,
+    let per_step = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Initial,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "",
+            current: &[],
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::PerStep,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     assert!(per_step.contains("这个任务按步骤指定执行者"));
     assert!(per_step.contains("你不要自行挑选，agent 一律留空（留空 = 用默认：executor-agent）"));
@@ -517,45 +523,62 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
     assert!(per_step.contains("可以指定的执行智能体（id）：other-agent、codex"));
 
     // 除默认的之外没有别的可用执行智能体：明说。
-    let alone = crate::command_center::prompts::dispatch_prompt(
-        "目标",
-        None,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::PerStep,
-        &[EXECUTOR.to_string()],
-        None,
+    let alone_agents = [EXECUTOR.to_string()];
+    let alone = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Initial,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "",
+            current: &[],
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::PerStep,
+            known_agents: &alone_agents,
+            corrective: None,
+        },
     );
     assert!(alone.contains("除默认的之外，目前没有别的可用执行智能体"));
 
     // 统一执行者（T5）：不列别的，不替人挑。
-    let unified = crate::command_center::prompts::dispatch_prompt(
-        "目标",
-        None,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::Unified,
-        &agents,
-        None,
+    let unified = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Initial,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "",
+            current: &[],
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::Unified,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     assert!(unified.contains("这个任务是统一执行者"));
     assert!(unified.contains("你不要指定执行者，agent 一律留空"));
     assert!(!unified.contains(OTHER) && !unified.contains(CODEX));
 
     // 安排下一批（E30）：同一个规矩。
-    let batch = crate::command_center::batch_prompts::batch_prompt(
-        "目标",
-        None,
-        "要求",
-        &[],
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::PerStep,
-        &agents,
-        None,
+    let batch = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Batch,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "要求",
+            current: &[],
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::PerStep,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     assert!(batch.contains("这个任务按步骤指定执行者"));
     assert!(batch.contains("可以指定的执行智能体（id）：other-agent、codex"));
@@ -566,17 +589,21 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
     let mut assigned = sample_step("t-s2", "t", StepStatus::Queued);
     assigned.agent_id = Some(CODEX.to_string());
     let steps = vec![sample_step("t-s1", "t", StepStatus::Completed), assigned];
-    let replan = crate::command_center::prompts::replan_prompt(
-        "目标",
-        None,
-        "第 2 步换成 Claude Code",
-        &steps,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::PerStep,
-        &agents,
-        None,
+    let replan = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Replan,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "第 2 步换成 Claude Code",
+            current: &steps,
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::PerStep,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     assert!(
         replan.contains("t-s1「步骤 t-s1」 状态：已完成；项目："),
@@ -589,17 +616,21 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
     assert!(replan.contains("；执行者：codex"), "{replan}");
     assert!(replan.contains("用户已经指定过执行者的步骤"), "{replan}");
 
-    let unified_replan = crate::command_center::prompts::replan_prompt(
-        "目标",
-        None,
-        "改一下",
-        &steps,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::Unified,
-        &agents,
-        None,
+    let unified_replan = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Replan,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "改一下",
+            current: &steps,
+            history: &[],
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::Unified,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     // 统一执行者的「当前方案」不写每一步的执行者（只有【执行智能体】那一节说它是统一执行者）。
     assert!(

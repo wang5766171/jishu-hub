@@ -121,6 +121,20 @@
   使用规则第 4 条补一句：用户点名了「当前这个项目」的、或内容只对这一个项目成立的，一律
   写项目层，不要追加进全局层已有的主题文件。
 
+- 2026-12-14 任务指挥台「引擎请模型做事」话术 v1 全量建立（30 件，内容逐字不变）：
+  分派者轮次（考卷三合一：task-dispatch / task-replan / task-batch，复核 task-review，
+  处置 task-handle，三档审批 task-decide / task-escalate / task-relay）、执行者轮次
+  （task-executor 步骤指令、task-rework / task-follow-up / task-resume 短轮）、公共段
+  （task-json-only、task-goal、task-projects、task-agents、task-split-rules、
+  task-plan-format、task-completion-text / -tool、task-reminder-text / -tool、
+  task-request、task-plan-brief）与步骤指令附注（task-note-retry / -restart-session /
+  -restart-fresh / -resume / -redo / -redo-no-reason）。这些正文原先内联在
+  `command_center/{prompts,batch_prompts,handle,engine,handoff}.rs` 的三十多个函数与
+  常量里，按话术文件化纪律（DEVELOP_READ §7.5）迁入本目录；拼装收敛为
+  `command_center::prompt_render::render` 一个实现（先裁剪片段、后填占位符，整卷模板
+  不裁尾随空白——段尾换行是内容的一部分）加几个薄入口。每种轮次 × 分支组合各留一份
+  搬前对照（`command_center/tests/fixtures/task-prompts/`，46 份逐字节有用例守）。
+
 ## 各话术占位符
 
 | 话术 | 版本 | 占位符 | 填充方 |
@@ -149,5 +163,35 @@
 | agent-handoff | 2 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
 
+| task-dispatch | 1 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{split_rules}}`、`{{plan_format}}`（公共段子模板的渲染结果）；裁剪片段 `{{#corrective}}`（内含 `{{reason}}`） | command_center::prompts::dispatcher_exam（分派者·首次出方案考卷） |
+| task-replan | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}`、`{{#no_steps}}`；输出格式样例（含 redo）内联在正文里 | 同上（分派者·调整方案考卷） |
+| task-batch | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}` | 同上（分派者·安排下一批考卷） |
+| task-review | 1 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步） |
+| task-handle | 1 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{executor_reply}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#empty_output}}`/`{{#has_output}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
+| task-decide | 1 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
+| task-escalate | 1 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}` | 同上（分派者·转述给用户） |
+| task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
+| task-executor | 1 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{completion}}`；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_smart}}`/`{{#tier_manual}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |
+| task-rework | 1 | `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；裁剪片段 `{{#has_note}}` | command_center::prompts::executor_turn_prompt（执行者·返工） |
+| task-follow-up | 1 | `{{title}}`、`{{message}}`、`{{reminder}}` | 同上（执行者·推进） |
+| task-resume | 1 | `{{title}}`、`{{idle_secs}}`、`{{instruction}}`、`{{reminder}}` | 同上（执行者·打断续跑） |
+| task-json-only | 1 | （无） | command_center::prompts（「只输出一个 JSON 对象」那一句，分派者各轮开头） |
+| task-goal | 1 | `{{goal}}`、`{{acceptance}}`；裁剪片段 `{{#filled}}`/`{{#blank}}`（验收标准填了 / 未填，互斥） | command_center::prompts::goal_seg（【任务目标】【验收标准】块，各轮共用） |
+| task-projects | 1 | `{{project_lines}}`；裁剪片段 `{{#locked}}`/`{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}` | command_center::prompts::projects_seg（【可用项目】块，考卷与对话里出方案的材料共用） |
+| task-agents | 1 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#unified}}`/`{{#per_step}}`、`{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块） |
+| task-split-rules | 1 | （无） | command_center::prompts::plain_seg（【拆分要求】五条，考卷与材料共用） |
+| task-plan-format | 1 | （无） | 同上（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
+| task-completion-text | 1 | （无） | command_center::prompts::completion_seg（执行者收尾约定·明文 STEP_RESULT 行） |
+| task-completion-tool | 1 | `{{tool}}` | 同上（收尾约定·调 jishu_step_result 工具上报，含报不成回明文的兜底） |
+| task-reminder-text | 1 | （无；正文不带换行收尾——拼在短轮模板最后一行里） | command_center::prompts::reminder_seg（一轮结尾提醒·明文） |
+| task-reminder-tool | 1 | （无；同上不带换行收尾） | 同上（一轮结尾提醒·工具） |
+| task-request | 1 | `{{approval_kind_line}}`、`{{tool_line}}`、`{{summary_line}}`、`{{payload_line}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
+| task-plan-brief | 1 | `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
+| task-note-retry | 1 | （无） | command_center::engine（发送失败后的自动重试附注） |
+| task-note-restart-session | 1 | （无） | command_center::engine::restart_note（应用重启后自动重试·接回原会话） |
+| task-note-restart-fresh | 1 | （无） | 同上（原会话接不上、从头做） |
+| task-note-resume | 1 | （无） | command_center::engine（重新执行一个已有会话的步骤） |
+| task-note-redo | 1 | `{{reason}}` | command_center::handoff::redo_note（换执行者重做·用户说了不满意哪里） |
+| task-note-redo-no-reason | 1 | （无） | 同上（用户没说不满意哪里） |
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
 > 用户数据，不入本台账。

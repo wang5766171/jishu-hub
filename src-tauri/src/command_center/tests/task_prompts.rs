@@ -1,0 +1,706 @@
+//! 「引擎请模型做事」的话术搬进模板前后的逐字节对照（搬法照 task-talk 文件化的先例）。
+//!
+//! 输入矩阵覆盖每一种轮次 × 分支组合（执行者方式、项目范围、纠正说明、收尾方式、
+//! 审批/提问、处置的四种 trigger 等）。话术还在代码里的那一步先把同一矩阵渲染出的
+//! 整段落盘到 `fixtures/task-prompts/`；搬进 `resources/prompts/task-*.md` 之后同一
+//! 矩阵重新渲染，逐字节必须一字不差——那一步只改存放位置和拼法，不改任何一个字。
+
+use super::support::{EXECUTOR, PROJECT_A, PROJECT_B};
+use crate::command_center::batches::BatchRecord;
+use crate::command_center::handle::{handle_prompt, HandleTrigger};
+use crate::command_center::model::*;
+use crate::command_center::prompts;
+use crate::command_center::prompts::{ApprovalArgs, ApprovalKind, ExamArgs, ExamKind, TurnKind};
+
+const GOAL: &str = "给 alpha 项目补上登录功能";
+const ACCEPTANCE: &str = "登录接口有测试";
+
+/// 一个用例：夹具文件名 + 渲染出的整段话术。
+fn cases() -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    let task = sample_task(Tier::FullAuto);
+    let step = sample_step();
+
+    // ── 分派者·首次出方案：统一/分步 × 限定/未限定 × 纠正/无 × 空清单 ──
+    let projects_all = vec![
+        KnownProject {
+            path: PROJECT_A.into(),
+            name: "alpha".into(),
+        },
+        KnownProject {
+            path: PROJECT_B.into(),
+            name: "beta".into(),
+        },
+    ];
+    let agents_two = vec![EXECUTOR.to_string(), "other-agent".to_string()];
+    let agents_solo = [EXECUTOR.to_string()];
+    let projects_locked = vec![KnownProject {
+        path: PROJECT_B.into(),
+        name: "beta".into(),
+    }];
+    let exam = |kind, acceptance, projects, locked, per_step, agents, corrective| {
+        dispatcher_exam(
+            kind,
+            GOAL,
+            acceptance,
+            "",
+            &[],
+            &[],
+            projects,
+            locked,
+            per_step,
+            agents,
+            corrective,
+        )
+    };
+    out.push((
+        "dispatch-unified-open",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &projects_all,
+            false,
+            false,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "dispatch-unified-open-corrective",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &projects_all,
+            false,
+            false,
+            &agents_two,
+            Some("步骤「s2」的项目「D:/elsewhere」不在可用项目清单里"),
+        ),
+    ));
+    out.push((
+        "dispatch-unified-locked",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &projects_locked,
+            true,
+            false,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "dispatch-unified-empty-projects",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &[],
+            false,
+            false,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "dispatch-unified-no-acceptance",
+        exam(
+            ExamKind::Initial,
+            None,
+            &projects_all,
+            false,
+            false,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "dispatch-perstep-others",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &projects_all,
+            false,
+            true,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "dispatch-perstep-no-others",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &projects_all,
+            false,
+            true,
+            &agents_solo,
+            None,
+        ),
+    ));
+    out.push((
+        "dispatch-perstep-locked-corrective",
+        exam(
+            ExamKind::Initial,
+            Some(ACCEPTANCE),
+            &projects_locked,
+            true,
+            true,
+            &agents_two,
+            Some("方案里没有任何步骤"),
+        ),
+    ));
+
+    // ── 分派者·调整方案：分步带执行者与产出摘要 / 空方案 / 带纠正 ──
+    let mut done = sample_step();
+    done.status = StepStatus::Completed;
+    done.result_summary = Some("接口写好了".into());
+    done.agent_id = Some("other-agent".into());
+    let mut queued = sample_step();
+    queued.id = "t-s3".into();
+    queued.position = 3;
+    queued.title = "写测试".into();
+    queued.instruction = "补测试".into();
+    queued.project_path = PROJECT_B.into();
+    queued.status = StepStatus::Queued;
+    out.push((
+        "replan-perstep-steps",
+        dispatcher_exam(
+            ExamKind::Replan,
+            GOAL,
+            Some(ACCEPTANCE),
+            "测试不用写了",
+            &[done, queued.clone()],
+            &[],
+            &projects_all,
+            false,
+            true,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "replan-unified-empty",
+        dispatcher_exam(
+            ExamKind::Replan,
+            GOAL,
+            Some(ACCEPTANCE),
+            "整个方案重来",
+            &[],
+            &[],
+            &projects_all,
+            false,
+            false,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "replan-unified-corrective",
+        dispatcher_exam(
+            ExamKind::Replan,
+            GOAL,
+            Some(ACCEPTANCE),
+            "整个方案重来",
+            &[queued],
+            &[],
+            &projects_all,
+            false,
+            false,
+            &agents_two,
+            Some("步骤 id「s1」重复"),
+        ),
+    ));
+
+    // ── 分派者·安排下一批：带前两批档案（含空批与失败原因）与纠正 ──
+    let mut b1s1 = sample_step();
+    b1s1.status = StepStatus::Completed;
+    b1s1.result_summary = Some("登录接口与测试都写好了".into());
+    let mut b1s2 = sample_step();
+    b1s2.id = "t-s2".into();
+    b1s2.position = 2;
+    b1s2.title = "部署文档".into();
+    b1s2.instruction = "补部署文档".into();
+    b1s2.status = StepStatus::Failed;
+    b1s2.error = Some("文档目录没有权限".into());
+    let batch1 = BatchRecord {
+        no: 1,
+        instruction: Some("先做接口"),
+        steps: &[b1s1.clone(), b1s2.clone()],
+    };
+    let batch2 = BatchRecord {
+        no: 2,
+        instruction: None,
+        steps: &[],
+    };
+    let history = [batch1, batch2];
+    let solo = [BatchRecord {
+        no: 1,
+        instruction: Some("先做接口"),
+        steps: &[b1s1.clone(), b1s2.clone()],
+    }];
+    out.push((
+        "batch-history",
+        dispatcher_exam(
+            ExamKind::Batch,
+            GOAL,
+            Some(ACCEPTANCE),
+            "补上收尾的文档",
+            &[],
+            &history,
+            &projects_all,
+            false,
+            false,
+            &agents_two,
+            None,
+        ),
+    ));
+    out.push((
+        "batch-perstep-corrective",
+        dispatcher_exam(
+            ExamKind::Batch,
+            GOAL,
+            Some(ACCEPTANCE),
+            "补上收尾的文档",
+            &[],
+            &solo,
+            &projects_locked,
+            true,
+            true,
+            &agents_two,
+            Some("depends_on 里引用了不存在的 s9"),
+        ),
+    ));
+
+    // ── 分派者·复核：有回复 / 空回复 / 超长回复（截断） ──
+    out.push((
+        "review-text",
+        prompts::review_prompt(&step, &task, "我写好了接口，测试通过"),
+    ));
+    out.push((
+        "review-empty",
+        prompts::review_prompt(&step, &task, "   \n  "),
+    ));
+    let long_output = "长".repeat(10_000);
+    out.push((
+        "review-long",
+        prompts::review_prompt(&step, &task, &long_output),
+    ));
+
+    // ── 分派者·处置：四种 trigger × 最后一次 × 空回复 × 纠正 ──
+    let progress = vec![
+        ProgressSnippet {
+            at: 900_000,
+            kind: "tool_start".into(),
+            text: "npm test".into(),
+        },
+        ProgressSnippet {
+            at: 950_000,
+            kind: "text".into(),
+            text: "测试还在跑".into(),
+        },
+    ];
+    out.push((
+        "handle-stuck-progress",
+        handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Stuck { idle_secs: 700 },
+            &progress,
+            600,
+            &["验收".to_string()],
+            None,
+            false,
+            1_000_000,
+        ),
+    ));
+    out.push((
+        "handle-stuck-last",
+        handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Stuck { idle_secs: 700 },
+            &[],
+            600,
+            &[],
+            None,
+            true,
+            1_000_000,
+        ),
+    ));
+    out.push((
+        "handle-blocked",
+        handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Blocked {
+                question: "用哪个口令".into(),
+                executor_text: "STEP_RESULT: blocked — 不知道口令".into(),
+            },
+            &[],
+            600,
+            &[],
+            Some("上一次回复不是要求的 JSON 对象"),
+            false,
+            1_000_000,
+        ),
+    ));
+    out.push((
+        "handle-blocked-empty",
+        handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Blocked {
+                question: "用哪个口令".into(),
+                executor_text: "  ".into(),
+            },
+            &[],
+            600,
+            &[],
+            None,
+            false,
+            1_000_000,
+        ),
+    ));
+    out.push((
+        "handle-failed",
+        handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Failed {
+                reason: "命令退出了（exit 1）".into(),
+                executor_text: "我改到一半，登录接口还没改完。".into(),
+            },
+            &[],
+            600,
+            &["验收".to_string(), "清理数据".to_string()],
+            None,
+            false,
+            1_000_000,
+        ),
+    ));
+    out.push((
+        "handle-deps",
+        handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::DepsBlocked {
+                dep_title: "装依赖".into(),
+                happened: "被跳过了",
+            },
+            &[],
+            600,
+            &[],
+            None,
+            false,
+            1_000_000,
+        ),
+    ));
+
+    // ── 执行者·步骤指令：三档 × 两种收尾 × 附注 × 前情 ──
+    for (tier_name, tier) in [
+        ("fullauto", Tier::FullAuto),
+        ("smart", Tier::SmartReview),
+        ("manual", Tier::ManualReview),
+    ] {
+        for (report_name, report) in [
+            ("text", prompts::StepReport::Text),
+            ("tool", prompts::StepReport::Tool),
+        ] {
+            let mut tiered = sample_task(tier);
+            tiered.goal = task.goal.clone();
+            out.push((
+                Box::leak(format!("executor-{report_name}-{tier_name}").into_boxed_str()),
+                prompts::executor_step_prompt(&step, &tiered, "", &[], report),
+            ));
+        }
+    }
+    let retry_note = "上一次发送没有成功启动，这是一次自动重试。请照常执行本步骤。";
+    out.push((
+        "executor-text-note",
+        prompts::executor_step_prompt(&step, &task, retry_note, &[], prompts::StepReport::Text),
+    ));
+    out.push((
+        "executor-tool-note",
+        prompts::executor_step_prompt(&step, &task, retry_note, &[], prompts::StepReport::Tool),
+    ));
+    let mut s3 = sample_step();
+    s3.id = "t-s3".into();
+    s3.position = 3;
+    s3.title = "收尾".into();
+    s3.instruction = "写收尾文档".into();
+    s3.status = StepStatus::Completed;
+    s3.result_summary = Some("文档写好了".into());
+    let batch3 = [BatchRecord {
+        no: 1,
+        instruction: Some("先做接口"),
+        steps: &[b1s1, s3],
+    }];
+    for (report_name, report) in [
+        ("text", prompts::StepReport::Text),
+        ("tool", prompts::StepReport::Tool),
+    ] {
+        out.push((
+            Box::leak(format!("executor-history-{report_name}").into_boxed_str()),
+            prompts::executor_step_prompt(&step, &task, "", &batch3, report),
+        ));
+    }
+
+    // ── 三档审批：工具审批 / 提问多选 / 大参数截断 / 转述 / 转达 ──
+    let approval_view = prompts::RequestView {
+        kind: REQUEST_KIND_APPROVAL,
+        approval_kind: "command",
+        tool: Some("bash"),
+        summary: Some("运行测试"),
+        prompt: None,
+        options: &[],
+        allow_multiple: false,
+        allow_custom_text: false,
+        payload: &serde_json::json!({"command": "cargo test"}),
+    };
+    let options = vec![
+        TapOption {
+            id: "a".into(),
+            label: "方案甲".into(),
+            description: Some("稳妥".into()),
+        },
+        TapOption {
+            id: "b".into(),
+            label: "方案乙".into(),
+            description: None,
+        },
+    ];
+    let question_view = prompts::RequestView {
+        kind: REQUEST_KIND_INTERACTION,
+        approval_kind: "",
+        tool: None,
+        summary: None,
+        prompt: Some("用哪个方案？"),
+        options: &options,
+        allow_multiple: true,
+        allow_custom_text: true,
+        payload: &serde_json::json!({"prompt": "用哪个方案？"}),
+    };
+    let big_payload = serde_json::json!({"blob": "x".repeat(10_000)});
+    let big_view = prompts::RequestView {
+        payload: &big_payload,
+        ..approval_view
+    };
+    let approval = |kind, view, risk, answer| {
+        prompts::approval_prompt(
+            kind,
+            &ApprovalArgs {
+                goal: GOAL,
+                step_title: &step.title,
+                step_instruction: &step.instruction,
+                view,
+                risk,
+                user_answer: answer,
+            },
+        )
+    };
+    out.push((
+        "approval-decide-approval",
+        approval(ApprovalKind::Decide, &approval_view, "普通操作", ""),
+    ));
+    out.push((
+        "approval-decide-approval-risk",
+        approval(
+            ApprovalKind::Decide,
+            &approval_view,
+            "高风险（推送或改写版本记录）",
+            "",
+        ),
+    ));
+    out.push((
+        "approval-decide-question",
+        approval(ApprovalKind::Decide, &question_view, "普通操作", ""),
+    ));
+    out.push((
+        "approval-decide-big-payload",
+        approval(ApprovalKind::Decide, &big_view, "普通操作", ""),
+    ));
+    out.push((
+        "approval-escalate",
+        approval(ApprovalKind::Escalate, &question_view, "", ""),
+    ));
+    out.push((
+        "approval-relay",
+        approval(
+            ApprovalKind::Relay,
+            &question_view,
+            "",
+            "用户选了方案乙，还补了一句：先别动数据库",
+        ),
+    ));
+
+    // ── 执行者短轮：返工 / 推进 / 续跑 × 两种收尾 × 附注 ──
+    for (report_name, report) in [
+        ("text", prompts::StepReport::Text),
+        ("tool", prompts::StepReport::Tool),
+    ] {
+        out.push((
+            Box::leak(format!("rework-{report_name}").into_boxed_str()),
+            prompts::executor_turn_prompt(
+                TurnKind::Rework,
+                &step,
+                "缺登录接口的测试",
+                "",
+                0,
+                "补上登录接口的测试",
+                report,
+            ),
+        ));
+        out.push((
+            Box::leak(format!("rework-{report_name}-note").into_boxed_str()),
+            prompts::executor_turn_prompt(
+                TurnKind::Rework,
+                &step,
+                "上一轮没改完",
+                "",
+                0,
+                "接着把返工做完",
+                report,
+            ),
+        ));
+        out.push((
+            Box::leak(format!("followup-{report_name}").into_boxed_str()),
+            prompts::executor_turn_prompt(
+                TurnKind::FollowUp,
+                &step,
+                "",
+                "先别动数据库，只改接口",
+                0,
+                "",
+                report,
+            ),
+        ));
+        out.push((
+            Box::leak(format!("resume-{report_name}").into_boxed_str()),
+            prompts::executor_turn_prompt(
+                TurnKind::Resume,
+                &step,
+                "",
+                "",
+                90,
+                "换一种做法，先看日志",
+                report,
+            ),
+        ));
+    }
+
+    out
+}
+
+/// 薄封装：按考卷参数填一份 `ExamArgs` 再渲染。
+#[allow(clippy::too_many_arguments)]
+fn dispatcher_exam(
+    kind: ExamKind,
+    goal: &str,
+    acceptance: Option<&str>,
+    instruction: &str,
+    current: &[Step],
+    history: &[BatchRecord<'_>],
+    projects: &[KnownProject],
+    projects_locked: bool,
+    per_step: bool,
+    known_agents: &[String],
+    corrective: Option<&str>,
+) -> String {
+    prompts::dispatcher_exam(
+        kind,
+        &ExamArgs {
+            goal,
+            acceptance,
+            instruction,
+            current,
+            history,
+            projects,
+            projects_locked,
+            default_executor: EXECUTOR,
+            mode: if per_step {
+                ExecutorMode::PerStep
+            } else {
+                ExecutorMode::Unified
+            },
+            known_agents,
+            corrective,
+        },
+    )
+}
+
+fn sample_step() -> Step {
+    Step::new(
+        "t-s1".into(),
+        "t",
+        2,
+        "写登录接口".into(),
+        "在 alpha 里实现 POST /login".into(),
+        PROJECT_A.into(),
+        vec![],
+        None,
+        1,
+    )
+}
+
+fn sample_task(tier: Tier) -> Task {
+    Task {
+        id: "t".into(),
+        title: "登录".into(),
+        goal: GOAL.into(),
+        acceptance: Some(ACCEPTANCE.into()),
+        project_scope: vec![],
+        tier,
+        status: TaskStatus::Active,
+        dispatcher_agent_id: "d".into(),
+        dispatcher_provider: None,
+        dispatcher_model: None,
+        dispatcher_session_id: None,
+        executor_agent_id: Some(EXECUTOR.into()),
+        executor_provider: None,
+        executor_model: None,
+        executor_mode: ExecutorMode::Unified,
+        plan_summary: None,
+        auto_run: false,
+        plan_confirmed: true,
+        created_at: 1,
+        updated_at: 1,
+        finished_at: None,
+    }
+}
+
+/// 话术搬进 `resources/prompts/task-*.md` 之后，同一个输入矩阵渲染出的整段与搬之前
+/// 落盘的夹具逐字节相同（对照文件检出时换行可能是 CRLF：按 LF 比）；渲染结果里也不
+/// 允许残留 `{{`（占位符与裁剪标记都要填掉 / 去掉）。
+#[test]
+fn snapshots_read_exactly_as_before_templates() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/command_center/tests/fixtures/task-prompts");
+    for (name, got) in cases() {
+        let want = std::fs::read_to_string(dir.join(format!("{name}.txt")))
+            .unwrap_or_else(|e| panic!("读夹具 {name}.txt 失败：{e}"));
+        let want = want.replace("\r\n", "\n");
+        assert_eq!(got, want, "{name} 搬进模板后的话术与搬之前不同");
+        assert!(!got.contains("{{"), "{name} 渲染结果残留占位符 / 裁剪标记");
+    }
+}
+
+/// 夹具目录里没有孤儿（每个夹具都被上面的对照用着——删用例不删夹具会悄悄烂掉）。
+#[test]
+fn snapshot_fixtures_are_all_covered_by_cases() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/command_center/tests/fixtures/task-prompts");
+    let mut covered: Vec<String> = cases()
+        .into_iter()
+        .map(|(name, _)| format!("{name}.txt"))
+        .collect();
+    covered.sort();
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .expect("读夹具目录")
+        .filter_map(|entry| {
+            let name = entry.expect("读夹具项").file_name().into_string().ok()?;
+            name.ends_with(".txt").then_some(name)
+        })
+        .collect();
+    on_disk.sort();
+    assert_eq!(covered, on_disk, "夹具与用例要对得上");
+}

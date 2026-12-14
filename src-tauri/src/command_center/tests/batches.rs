@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use tokio::task::JoinHandle;
 
 use super::support::*;
-use crate::command_center::batch_prompts::{batch_prompt, prior_context};
+use crate::command_center::batch_prompts::prior_context;
 use crate::command_center::batches::{
     batch_status_of, insert_batch_row, task_status_of, Batch, BatchRecord,
 };
@@ -903,17 +903,22 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
         name: "alpha".into(),
     }];
     // 分步指定的任务：可选的执行智能体列给分派者（统一执行者的不列，v0.10.1 需求4 T1）。
-    let prompt = batch_prompt(
-        "给 alpha 项目补上登录功能",
-        Some("登录接口有测试"),
-        "把登录页也做成深色模式",
-        &history,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::PerStep,
-        &[EXECUTOR.into(), "other-agent".into()],
-        None,
+    let agents = [EXECUTOR.to_string(), "other-agent".to_string()];
+    let prompt = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Batch,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "给 alpha 项目补上登录功能",
+            acceptance: Some("登录接口有测试"),
+            instruction: "把登录页也做成深色模式",
+            current: &[],
+            history: &history,
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::PerStep,
+            known_agents: &agents,
+            corrective: None,
+        },
     );
     for needle in [
         "【任务目标】",
@@ -944,17 +949,22 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             "批次提示词缺「{needle}」：\n{prompt}"
         );
     }
-    let corrected = batch_prompt(
-        "目标",
-        None,
-        "要求",
-        &history,
-        &projects,
-        false,
-        EXECUTOR,
-        ExecutorMode::Unified,
-        &[EXECUTOR.into()],
-        Some("步骤「s9」的项目不在可用项目清单里"),
+    let alone = [EXECUTOR.to_string()];
+    let corrected = crate::command_center::prompts::dispatcher_exam(
+        crate::command_center::prompts::ExamKind::Batch,
+        &crate::command_center::prompts::ExamArgs {
+            goal: "目标",
+            acceptance: None,
+            instruction: "要求",
+            current: &[],
+            history: &history,
+            projects: &projects,
+            projects_locked: false,
+            default_executor: EXECUTOR,
+            mode: ExecutorMode::Unified,
+            known_agents: &alone,
+            corrective: Some("步骤「s9」的项目不在可用项目清单里"),
+        },
     );
     assert!(corrected.contains("上一次的输出有问题：步骤「s9」的项目不在可用项目清单里"));
 }
