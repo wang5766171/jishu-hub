@@ -2,13 +2,15 @@
 //!
 //! 技能市场有 26.8 万件，不同步目录。第三方件进推荐靠的是「按项目标签去市场搜」。以前只在新对话发出
 //! 第一句话、本地候选又不足 3 件时才搜——刚打开新对话还没打字时，建议条只翻货架，货架上没有就没有，
-//! 新装的机器几乎看不到技能市场的件。现在每天第一次启动以后在后台把这件事提前做掉：对最近活跃的
-//! 几个项目各问一遍，结果进货架（连下载量），之后打开新对话就有可推的。
+//! 新装的机器几乎看不到技能市场的件。现在每天第一次启动以后在后台把这件事提前做掉：从最近活跃的项目
+//! 问起，结果进货架（连下载量），之后打开新对话就有可推的。
 //!
-//! 约束（用户 2026-12-13 夜）：可以慢，不能让软件或电脑卡；项目很多的话只问最近的一批；关了插件推荐就不做。
+//! 约束：可以慢，不能让软件或电脑卡；关了插件推荐就不做。一轮**只卡时间、不卡条目**：按给的先后（最近
+//! 活跃在前）一个一个问，到时间上限就收工、今天不再跑，问多少算多少。
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
@@ -17,16 +19,14 @@ use super::equip_match::is_generic_tag;
 use super::equip_relevance::is_never_searched;
 use super::{equip_search, equipment_db};
 
-/// 最多问几个项目（按最近活跃排，取前面的）。
-pub const MAX_PROJECTS: usize = 20;
 /// 每个项目最多拿几个具体标签去问（和首条消息的预检索同一个上限）。
 pub const MAX_TAGS_PER_PROJECT: usize = super::equip_catalog::PRE_SEARCH_MAX_TAGS;
 /// 开始以前先等多久：避开启动最忙的那一阵。
 pub const START_DELAY: Duration = Duration::from_secs(30);
 /// 两个项目之间歇多久：别一口气把请求都发出去。
 pub const PAUSE_BETWEEN_PROJECTS: Duration = Duration::from_secs(2);
-/// 整轮最多用多久：到点就不再开新的项目，没问完的留到明天。
-pub const TIME_BUDGET: Duration = Duration::from_secs(120);
+/// 整轮最多用多久：到点就不再开新的项目，今天就算做过了（只卡时间、不卡条目，问多少算多少）。
+pub const TIME_BUDGET: Duration = Duration::from_secs(180);
 /// 连着几个项目都问不到就停（多半是断网或市场不通）。
 pub const MAX_FAILED_PROJECTS_IN_A_ROW: usize = 3;
 
@@ -39,12 +39,9 @@ pub struct RecentProject {
 
 /// 挑要问的项目：按给的先后（最近活跃在前），跳过没有能拿去问的标签的，每个项目最多拿几个。
 /// 泛标签（开发 / 工具）不算依据；拿去市场查不准的标签（fiber / rocket / echo）也不算。
-pub fn plan(projects: &[RecentProject], limit: usize) -> Vec<RecentProject> {
+pub fn plan(projects: &[RecentProject]) -> Vec<RecentProject> {
     let mut out = Vec::new();
     for project in projects {
-        if out.len() >= limit {
-            break;
-        }
         let tags: Vec<String> = project
             .tags
             .iter()
@@ -106,7 +103,7 @@ pub struct Outcome {
     pub projects_failed: usize,
     /// 连着问不到，中途停了（剩下的留到下次启动）。
     pub gave_up: bool,
-    /// 到了整轮的时限，不再开新的项目。
+    /// 到了整轮的时限，不再开新的项目（今天就算做过了）。
     pub out_of_time: bool,
 }
 
@@ -243,8 +240,12 @@ impl ProjectSearcher for MarketSearch {
     }
 }
 
-/// 界面加载完项目清单以后调用：传最近活跃的项目路径（按先后）。要不要做在这里判，
-/// 做也在后台做——这个函数立刻返回「有没有开始一轮」。
+/// 同一时刻只跑一轮：一轮从排上到跑完最长几分钟，这期间界面再叫一次不该再起一轮。
+static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// 界面加载完项目清单以后调用：传最近活跃的项目路径（最近活跃在前）。要不要做在这里判，
+/// 做也在后台做——这个函数立刻返回「有没有排上一轮」。读每个项目的标签也放在后台：清单有多长，
+/// 调用线程上都不做数据库查询。
 pub fn spawn(paths: Vec<String>) -> bool {
     let cfg = crate::hub::equip_recommend_config();
     if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
@@ -255,43 +256,56 @@ pub fn spawn(paths: Vec<String>) -> bool {
     if !should_run(read_last_done(), today) {
         return false;
     }
-    // 标签只要存着的：启动后不再把每个项目的目录扫一遍
-    let projects: Vec<RecentProject> = paths
-        .iter()
-        .map(|path| RecentProject { path: path.clone(), tags: super::project_profile::profile_tags_stored(path) })
-        .collect();
-    let plan = plan(&projects, MAX_PROJECTS);
-    if plan.is_empty() {
-        // 不记日子：这一轮什么都没问（清单还没读出来、或者一处标签都读不到），下次启动再试。
-        // 记了的话，一次没问成会把一整天都挡掉——2026-12-14 第十六个测试包上就是这样：
-        // 读标签时拿错了钥匙，一件都读不到，却把当天记成了「做过了」。
-        log::info!("[equip-prefetch] 没有可问的项目");
+    if IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        log::info!("[equip-prefetch] 上一轮没完，不另起");
         return false;
     }
-    log::info!("[equip-prefetch] {} 秒后后台问 {} 个项目", START_DELAY.as_secs(), plan.len());
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(START_DELAY).await;
-        // 这一会儿里用户可能把推荐关了：开始以前再看一眼
-        let cfg = crate::hub::equip_recommend_config();
-        if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
-            log::info!("[equip-prefetch] 推荐关了，不问");
-            return;
-        }
-        let outcome = tauri::async_runtime::spawn_blocking(move || {
-            let mut search = MarketSearch::collect();
-            run_with(&mut search, &plan, Limits::default())
-        })
-        .await
-        .unwrap_or_default();
-        if outcome.gave_up {
-            // 不记日子：下次启动再试
-            log::info!("[equip-prefetch] 连着问不到，停下");
-            return;
-        }
-        write_last_done(today);
-        log::info!("[equip-prefetch] 项目 {} 标签 {} 没问全 {}", outcome.projects_asked, outcome.tags_asked, outcome.projects_failed);
+        run_round(paths, today).await;
+        IN_FLIGHT.store(false, Ordering::SeqCst);
     });
     true
+}
+
+/// 一轮：等启动那阵过去 → 再看一眼开关 → 读标签、挑出可问的 → 一个一个问 → 记日子。
+async fn run_round(paths: Vec<String>, today: NaiveDate) {
+    tokio::time::sleep(START_DELAY).await;
+    // 这一会儿里用户可能把推荐关了：开始以前再看一眼
+    let cfg = crate::hub::equip_recommend_config();
+    if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
+        log::info!("[equip-prefetch] 推荐关着，不问");
+        return;
+    }
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        // 标签只要存着的：启动后不再把每个项目的目录扫一遍
+        let projects: Vec<RecentProject> = paths
+            .iter()
+            .map(|path| RecentProject { path: path.clone(), tags: super::project_profile::profile_tags_stored(path) })
+            .collect();
+        let plan = plan(&projects);
+        if plan.is_empty() {
+            // 不记日子：这一轮什么都没问（清单还没读出来、或者一处标签都读不到），下次启动再试。
+            // 记了的话，一次没问成会把一整天都挡掉——2026-12-14 第十六个测试包上就是这样：
+            // 读标签时拿错了钥匙，一件都读不到，却把当天记成了「做过了」。
+            return None;
+        }
+        log::info!("[equip-prefetch] 后台问 {} 个项目", plan.len());
+        let mut search = MarketSearch::collect();
+        Some(run_with(&mut search, &plan, Limits::default()))
+    })
+    .await
+    .unwrap_or(None);
+    let Some(outcome) = outcome else {
+        log::info!("[equip-prefetch] 没有可问的项目");
+        return;
+    };
+    if outcome.gave_up {
+        // 不记日子：下次启动再试
+        log::info!("[equip-prefetch] 连着问不到，停下");
+        return;
+    }
+    write_last_done(today);
+    log::info!("[equip-prefetch] 项目 {} 标签 {} 没问全 {}", outcome.projects_asked, outcome.tags_asked, outcome.projects_failed);
 }
 
 #[cfg(test)]
@@ -339,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_recent_projects_in_order_and_only_those_with_a_specific_tag() {
+    fn picks_projects_in_the_given_order_and_only_those_with_a_specific_tag() {
         let projects = [
             project("a", &["开发", "react", "rust", "ci", "tailwind"]),
             project("b", &[]),
@@ -350,19 +364,10 @@ mod tests {
             project("f", &["fiber"]),
             project("g", &["echo", "tauri"]),
         ];
-        // 泛标签（开发 / 工具）不算依据；一个项目最多拿 5 个具体标签，多的不带；上限 3 个项目
-        let picked = plan(&projects, 3);
+        // 泛标签（开发 / 工具）不算依据；一个项目最多拿 5 个具体标签，多的不带；先后照给的来，不卡条数
+        let picked = plan(&projects);
         assert_eq!(
             picked,
-            vec![
-                project("a", &["react", "rust", "ci", "tailwind"]),
-                project("d", &["python"]),
-                project("e", &["go"]),
-            ]
-        );
-        assert!(plan(&projects, 0).is_empty(), "上限 0 就一个都不问");
-        assert_eq!(
-            plan(&projects, 5),
             vec![
                 project("a", &["react", "rust", "ci", "tailwind"]),
                 project("d", &["python"]),
@@ -373,7 +378,23 @@ mod tests {
         );
         // 超过 5 个具体标签：只带前 5 个
         let many = project("m", &["a", "b", "c", "d", "e", "f", "g"]);
-        assert_eq!(plan(&[many], 3)[0].tags, vec!["a", "b", "c", "d", "e"]);
+        assert_eq!(plan(&[many])[0].tags, vec!["a", "b", "c", "d", "e"]);
+    }
+
+    /// 只卡时间、不卡条目：时间够就一个不落地问完，项目再多也不截断。
+    #[test]
+    fn asks_every_project_when_time_allows() {
+        let plan: Vec<RecentProject> = (0..40).map(|n| project(&format!("p{n}"), &["rust"])).collect();
+        let mut market = FakeMarket { asked: Vec::new() };
+        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        assert_eq!(outcome.projects_asked, 40);
+        assert!(!outcome.out_of_time);
+    }
+
+    /// 一轮的时间上限是 3 分钟（只卡时间、不卡条目：到点收工，今天就算做过了）。
+    #[test]
+    fn the_time_budget_is_three_minutes() {
+        assert_eq!(TIME_BUDGET, Duration::from_secs(180));
     }
 
     /// 一个项目的标签放在同一次检索里问（彼此做交叉）；只问成一部分不算「问不到」。
