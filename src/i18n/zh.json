@@ -2837,7 +2837,8 @@
       "modePerStepHint": "方案出来后为每一步选执行智能体",
       "executorAsDefaultHint": "作为每一步的默认执行者，方案出来后可以逐步切换",
       "autoRunOffForPerStep": "分步指定的任务要先为每一步选执行者，方案出来后不会直接开始执行",
-      "actionPending": "正在读取主智能体的决定…"
+      "actionPending": "正在读取主智能体的决定…",
+      "actionUnfinished": "主智能体的决定没有写完。"
     },
     "actionNote": {
       "name": "主智能体的决定",

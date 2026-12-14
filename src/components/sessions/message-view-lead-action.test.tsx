@@ -9,6 +9,7 @@ import { BlockRenderersProvider } from "@/features/session-kernel/plugins/mounts
 import { ACTION_NOTE_LANGUAGE, commandCenterActionNotePlugin } from "@/features/session-kernel/plugins/builtin/command-center-action-note";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { LeadActionNote } from "@/features/command-center/components/lead-action-note";
+import { LeadActionStreamShield } from "@/features/command-center/lead-action-stream";
 import { MessageView } from "./message-view";
 
 vi.mock("@/components/file-viewer", () => ({
@@ -82,5 +83,91 @@ describe("MessageView: lead action block", () => {
     const codeBlocks = [...container.querySelectorAll("pre code")];
     expect(codeBlocks.length).toBe(7);
     expect(codeBlocks.some((el) => el.textContent?.includes('"type": "instruct"'))).toBe(true);
+  });
+});
+
+// 这一轮还没结束时，消息列表也可能画到这条还没写完的消息（就地重读把磁盘上的半截读回来了、
+// 停止后的本地提交把流里的半截正文直接进了列表）。主智能体会话那一页包着 LeadActionStreamShield，
+// 回放这条路的动作块也走它——和直播同一个判法，不让内部 JSON 以代码块的样式露出来。
+describe("MessageView: 回放里的动作块（包着 LeadActionStreamShield 的会话）", () => {
+  // 和真机用例同一个判法：凡是画成 pre code 且带着 jishu-action 语言标记（或正文里露出 jishu-action
+  // 字样）的，都算「被当成普通代码块画了出来」。
+  const rawActionBlocks = (container: HTMLElement) =>
+    [...container.querySelectorAll("pre code")].filter(
+      (el) =>
+        /(^|\s)language-jishu-action(\s|$)/.test(typeof el.className === "string" ? el.className : "")
+        || (el.textContent || "").includes("jishu-action"),
+    );
+  const pending = (container: HTMLElement) => container.querySelector('[data-lead-action="pending"]');
+  const unfinished = (container: HTMLElement) => container.querySelector('[data-lead-action="unfinished"]');
+
+  // `live`：这一条会话此刻在输出（回放画到半截消息多半就是这一种）。
+  const renderLead = (messages: Message[], pluginOn = true, live = true) => {
+    const enabled = new Set(pluginOn ? [PLUGIN_ID] : ["session.command-center-plan-card"]);
+    return render(
+      <LeadActionStreamShield live={live}>
+        <BlockRenderersProvider enabled={enabled}>
+          <MessageView messages={messages} flat />
+        </BlockRenderersProvider>
+      </LeadActionStreamShield>,
+    );
+  };
+
+  it("围栏没收尾（本地提交进列表的半截正文）：画成占位，不当代码块露出 JSON", async () => {
+    const { container } = renderLead([
+      assistant('好的，验收标准我来定。\n\n```jishu-action\n{"type": "plan", "acceptance": "根目录多出'),
+    ]);
+    await i18n.changeLanguage("zh");
+    expect(rawActionBlocks(container)).toHaveLength(0);
+    expect(container.textContent).not.toContain('"type": "plan"');
+    expect(pending(container)).toHaveTextContent("正在读取主智能体的决定…");
+  });
+
+  it("围栏闭上了但里面是空的（读会话把没收尾的围栏补齐后的样子）：也画成占位，不出空代码块", async () => {
+    const { container } = renderLead([assistant("好的。\n\n```jishu-action\n```")]);
+    await i18n.changeLanguage("zh");
+    expect(rawActionBlocks(container)).toHaveLength(0);
+    expect(pending(container)).toHaveTextContent("正在读取主智能体的决定…");
+  });
+
+  it("这一轮已经停了（停在写动作块的半截，会话不在输出）：写「没有写完」，不一直挂着「正在读取」", async () => {
+    const { container } = renderLead([assistant('好的，我来调整。\n\n```jishu-action\n{"type": "replan", "inst')], true, false);
+    await i18n.changeLanguage("zh");
+    expect(rawActionBlocks(container)).toHaveLength(0);
+    expect(container.textContent).not.toContain('"type": "replan"');
+    expect(pending(container)).toBeNull();
+    expect(unfinished(container)).toHaveTextContent("主智能体的决定没有写完。");
+  });
+
+  it("闭合且带内容的动作块照旧交给会话插件：还是一行「主智能体的决定」，不因包了这层变样", async () => {
+    const { container } = renderLead([
+      assistant('好的，我来调整。\n\n```jishu-action\n{"type": "replan", "instruction": "去掉依赖"}\n```'),
+    ]);
+    await i18n.changeLanguage("zh");
+    expect(pending(container)).toBeNull();
+    expect(container.querySelector('[data-lead-action="replan"]')).toHaveTextContent("主智能体的决定：调整方案——去掉依赖");
+    expect(rawActionBlocks(container)).toHaveLength(0);
+  });
+
+  it("插件关着：闭合的动作块照旧按普通代码块画（这层只管「还没写完」的那一种）", async () => {
+    const { container } = renderLead(
+      [assistant('```jishu-action\n{"type": "replan", "instruction": "去掉依赖"}\n```')],
+      false,
+    );
+    await i18n.changeLanguage("zh");
+    expect(pending(container)).toBeNull();
+    expect(rawActionBlocks(container)).toHaveLength(1);
+  });
+
+  it("没包这层的会话照旧：不出占位（占位是主智能体会话那一页包了这层才有的），该怎样还怎样", async () => {
+    const { container } = render(
+      <BlockRenderersProvider enabled={new Set([PLUGIN_ID])}>
+        <MessageView messages={[assistant('```jishu-action\n{"type": "replan"')]} flat />
+      </BlockRenderersProvider>,
+    );
+    await i18n.changeLanguage("zh");
+    expect(pending(container)).toBeNull();
+    // 收没收尾这层不管：照插件自己的规矩画（认不出类型的小提示），不是占位。
+    expect(container.querySelector("[data-lead-action]")).not.toBeNull();
   });
 });

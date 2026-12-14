@@ -373,7 +373,8 @@ export function LeadConversation({
     );
   }
   return (
-    <LeadActionStreamShield>
+    // 这一条会话还在输出时，没写完的动作块写「正在读取…」；这一轮结束了写「没有写完」（lead-action-stream.tsx）。
+    <LeadActionStreamShield live={leadStreaming}>
       <LeadTaskContext.Provider value={leadContext}>
         <AgentContext.Provider value={providerValue}>
           <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>

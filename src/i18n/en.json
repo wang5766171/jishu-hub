@@ -2848,7 +2848,8 @@
       "modePerStepHint": "Choose an agent for each step once the plan is ready",
       "executorAsDefaultHint": "Used as the default for every step; switch individual steps once the plan is ready",
       "autoRunOffForPerStep": "Tasks with per-step executors need an agent chosen for each step first, so they never start right away",
-      "actionPending": "Reading the lead agent's decision…"
+      "actionPending": "Reading the lead agent's decision…",
+      "actionUnfinished": "The lead agent's decision was not completed."
     },
     "actionNote": {
       "name": "Lead agent's decisions",

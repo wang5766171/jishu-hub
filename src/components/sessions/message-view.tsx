@@ -16,6 +16,8 @@ import { FoldableUserContent } from "./user-bubble-fold";
 import { blockSearchText, countMatches, searchRegExp, userVisibleText } from "@/lib/session-search-text";
 import { SearchHighlightRegistry, centerInScroller, findMatchRanges, rectOfMatch, scrollTopToCenter, supportsTextHighlight } from "./search-highlight";
 import { extractCodeText } from "./code-block-text";
+// 回放和直播共用的「代码块换个画法」钩子（见 streaming-code-block-override.tsx）。
+import { StreamingCodeBlockOverrideContext } from "./streaming-code-block-override";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
 import { jishuUrlTransform } from "@/lib/markdown-url";
 import { ArtifactLink } from "./artifact-link";
@@ -353,6 +355,10 @@ const TextBlock = memo(function TextBlock({
   // 只读「是否生效」这一项（单独的上下文，不随搜索词变化）——读带搜索词的那份，
   // 每换一次搜索词所有文字块都会重渲染。
   const highlightActive = useContext(SearchHighlightModeContext);
+  // 外面那页包没包「代码块换个画法」（主智能体会话那一页包了）：回放画到的也可能是还没写完的
+  // 半截正文（这一轮还在输出时就地重读、把磁盘上的半截读了回来；停止后的本地提交把流里的半截
+  // 直接进了列表），没收尾的动作块在这里也换成占位——换法和直播是同一份，回放不自己再认一遍。
+  const codeBlockOverride = useContext(StreamingCodeBlockOverrideContext);
   const plainQuery = highlightActive ? "" : query;
   // 推荐块的「整理中」占位要翻译（见下方分段渲染处）。
   const { t } = useTranslation();
@@ -382,7 +388,8 @@ const TextBlock = memo(function TextBlock({
   // 同步拦死；跨消息的块因时间差由卡的 count 检查兜住）。
   // v0.10.1 需求5 S4：流式输出时还没写完的推荐块收进一个「整理中」的占位，
   // 不画写了一半的原文；写完（下一帧）换成卡片。
-  const segments = extractEquipSegments(text);
+  const source = codeBlockOverride?.shield ? codeBlockOverride.shield(text) : text;
+  const segments = extractEquipSegments(source);
   if (segments.some((s) => s.type === "recommend" || s.type === "recommend-pending")) {
     let recommendSeen = false;
     return (
@@ -434,7 +441,7 @@ const TextBlock = memo(function TextBlock({
         urlTransform={jishuUrlTransform}
         components={MARKDOWN_COMPONENTS}
       >
-        {text}
+        {source}
       </ReactMarkdown>
     </div>
   );
@@ -446,6 +453,9 @@ const TextBlock = memo(function TextBlock({
  * 取出残缺文本导致 HTML 块恒不渲染（mermaid 非 hljs 语言不受影响）。 */
 function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) {
   const renderers = useBlockRenderers();
+  // 和直播同一份「代码块换个画法」（外面那页包了才有）：插件咨询接不住的块——占位语言
+  // （shield 换出来的）、内容是空的还没写完的动作块——在这里换画法；它不接照默认 <pre>。
+  const codeBlockOverride = useContext(StreamingCodeBlockOverrideContext);
   const { t } = useTranslation();
   const child = Array.isArray(children) ? children[0] : children;
   const codeProps =
@@ -492,6 +502,12 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
     }
     return <Renderer code={code} language={language} />;
   }
+  // 插件咨询在前（插件接管的块照旧带角标，不因这层变样）；没插件接的才问外面的换法——
+  // 返回 null 是「这块它也不接」，照默认画。
+  const overridden = codeBlockOverride?.render
+    ? codeBlockOverride.render({ language, code }, <pre>{children}</pre>)
+    : null;
+  if (overridden != null) return <>{overridden}</>;
   return <pre>{children}</pre>;
 }
 

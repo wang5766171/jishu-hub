@@ -9,10 +9,13 @@
  * - 围栏闭合了：交给现有解析（会话插件 `session.command-center-action-note`），画成「主智能体的决定」；
  * - 语言标记还没打完（```` ```jishu- ````）也收进占位；别的代码块（```js / ```python…）一个字不动。
  *
- * 做法：这一页给直播的 Markdown 包一层通用的「代码块换个画法」（`streaming-code-block-override.tsx`，
- * 组件本身不认识任何语言）。`shieldLeadActionBlocks` 把还没写完的动作块换成一段闭合的占位代码块，
- * `render` 把占位和闭合的动作块各画成该有的样子。读会话（回放）不走这里——引擎读会话时会把没收尾的
- * 围栏补齐（`rust:command_center/talk.rs` 的 `tidy_action_fence`），界面按回放的老规矩画。
+ * 做法：这一页给会话页的 Markdown 包一层通用的「代码块换个画法」（`streaming-code-block-override.tsx`，
+ * 组件本身不认识任何语言）。`LeadActionStreamShield` 包在整个会话页外面，直播（`streaming-message.tsx`）
+ * 和消息列表的回放（`message-view.tsx`）都从 Context 拿到同一份换法：同一条正在输出的助手文字有这两个
+ * 渲染者，回放也可能画到还没写完的那条消息（就地重读把磁盘上的半截读回来、停止后的本地提交把流里的
+ * 半截正文直接进了列表），防护只挂直播一个会漏。`shieldLeadActionBlocks` 把还没写完的动作块换成一段
+ * 闭合的占位代码块，`render` 把占位、闭合的动作块各画成该有的样子——内容是空的闭合块（读会话把没收尾
+ * 的围栏补齐后的样子，读到的正是还没写完的那一拍）也画成占位，不按普通代码块画出来。
  */
 import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -89,16 +92,16 @@ function replaceTail(lines: string[], from: number): string {
   return [...lines.slice(0, from), PENDING_BLOCK].join("\n");
 }
 
-/** 占位：动作块还在写。 */
-function LeadActionPending() {
+/** 占位：动作块还在写；这一轮已经结束的（`settled`）不写「正在读取」——它不会再写完了。 */
+function LeadActionPending({ settled = false }: { settled?: boolean }) {
   const { t } = useTranslation();
   return (
     <p
       className="my-1 rounded-md bg-fill px-2 py-1 text-xs text-muted-foreground"
-      data-lead-action="pending"
+      data-lead-action={settled ? "unfinished" : "pending"}
       aria-live="polite"
     >
-      {t("commandCenter.stepExecutors.actionPending")}
+      {t(settled ? "commandCenter.stepExecutors.actionUnfinished" : "commandCenter.stepExecutors.actionPending")}
     </p>
   );
 }
@@ -117,20 +120,27 @@ function LeadActionStreamBlock({
 }
 
 /**
- * 包在主智能体会话那一页外面：这一页直播里的动作块按上面的规矩画。别的会话不包，一个字不变。
+ * 包在主智能体会话那一页外面：这一页里动作块按上面的规矩画——直播和消息列表的回放拿的是同一份换法。
+ * 别的会话不包，一个字不变。
+ *
+ * `live`：这一条会话此刻在输出。没写完的动作块在输出中写「正在读取…」；这一轮已经结束了（停在写一半、
+ * 或者收尾时围栏还没补上）就写「没有写完」——不会再写完的东西不能一直挂着「正在读取」。
  */
-export function LeadActionStreamShield({ children }: { children: ReactNode }) {
+export function LeadActionStreamShield({ children, live = false }: { children: ReactNode; live?: boolean }) {
   const override = useMemo<StreamingCodeBlockOverride>(
     () => ({
       shield: (text: string) => shieldLeadActionBlocks(text) ?? text,
-      render: (block, fallback) =>
-        block.language.toLowerCase() === ACTION_BLOCK_PENDING_LANGUAGE ? (
-          <LeadActionPending />
-        ) : block.language.toLowerCase() === ACTION_NOTE_LANGUAGE ? (
-          <LeadActionStreamBlock block={block} fallback={fallback} />
-        ) : null,
+      render: (block, fallback) => {
+        const language = block.language.toLowerCase();
+        if (language === ACTION_BLOCK_PENDING_LANGUAGE) return <LeadActionPending settled={!live} />;
+        if (language !== ACTION_NOTE_LANGUAGE) return null;
+        // 内容是空的闭合动作块：只可能是「读会话把没收尾的围栏补齐了」读到的还没写完那一拍——
+        // 照占位画。交给插件反而会写成「附带了一个决定」，当普通代码块画又是空块。
+        if (block.code.trim() === "") return <LeadActionPending settled={!live} />;
+        return <LeadActionStreamBlock block={block} fallback={fallback} />;
+      },
     }),
-    [],
+    [live],
   );
   return (
     <StreamingCodeBlockOverrideContext.Provider value={override}>

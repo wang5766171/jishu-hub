@@ -671,11 +671,13 @@ describe("L2：直播里的动作块", () => {
       streamStore.push(sessionId, { session_id: sessionId, event_type: "text_delta", data: { kind: "text_delta", delta } } as StreamChunk);
       runFrames();
     });
+  // 这一组验的是直播：这一轮在输出（`live`）。回合结束以后换成列表的回放来画，那一头见
+  // message-view-lead-action.test.tsx。
   const mount = (shielded: boolean) => {
     const message = <StreamingMessage sessionId={sessionId} />;
     return render(
       <BlockRenderersProvider enabled={new Set([COMMAND_CENTER_ACTION_NOTE_PLUGIN_ID])}>
-        {shielded ? <LeadActionStreamShield>{message}</LeadActionStreamShield> : message}
+        {shielded ? <LeadActionStreamShield live>{message}</LeadActionStreamShield> : message}
       </BlockRenderersProvider>,
     );
   };
@@ -713,6 +715,14 @@ describe("L2：直播里的动作块", () => {
     push(`ruction": "去掉依赖"}\n${FENCE}`);
     expect(view.container.querySelector('[data-lead-action="pending"]')).toBeNull();
     expect(view.container.querySelector('[data-lead-action="replan"]')).toHaveTextContent("主智能体的决定：调整方案——去掉依赖");
+    expect(view.container.querySelector("pre")).toBeNull();
+  });
+
+  it("围栏闭上了但里面还是空的（读会话把没收尾的围栏补齐后的样子）：照占位画，不当空代码块、也不误报「附带了一个决定」", () => {
+    const view = mount(true);
+    push(`${FENCE}jishu-action\n${FENCE}`);
+    expect(view.container.querySelector('[data-lead-action="pending"]')).toHaveTextContent("正在读取主智能体的决定…");
+    expect(view.container.querySelector('[data-lead-action="unknown"]')).toBeNull();
     expect(view.container.querySelector("pre")).toBeNull();
   });
 
