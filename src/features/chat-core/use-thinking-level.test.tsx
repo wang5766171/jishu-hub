@@ -9,7 +9,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
 
 import { invokeCommand } from "@/hooks/use-invoke";
-import { useSessionThinkingLevel } from "./use-thinking-level";
+import {
+  markThinkingLevelHandedToLaunch,
+  resetThinkingHandoverForTests,
+  startComposerThinkingLevels,
+  useSessionThinkingLevel,
+} from "./use-thinking-level";
 
 type Call = { command: string; args: Record<string, unknown> | undefined };
 
@@ -266,5 +271,70 @@ describe("思考等级按会话记（需求6-A）", () => {
     expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: null, level: null });
     expect(backend.of("session_thinking_level").slice(-1)[0]).toEqual({ agentId: "jishu-self", sessionId: "sess-real" });
     expect(hook.result.current.value).toBe("high");
+  });
+});
+
+describe("发起页：档位随这次发起走", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetThinkingHandoverForTests();
+  });
+
+  it("已随发起交出去的档位，离开新对话页不撤（一次性：只让一回，之后照常撤）", async () => {
+    const { hook, switchTo, backend } = setup();
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1);
+    // 发起建成任务（发起页随即卸载）：交出去的档位让卸载时的撤除让路——撤了的话，
+    // 后端起会话时就取不到它了（发起是后台任务，晚于页面卸载才起会话）。
+    markThinkingLevelHandedToLaunch("jishu-self");
+    await switchTo("sess-a");
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1); // 交出去的不撤
+    // 一次性：让过这一回，之后离开新对话页的撤除照常。
+    await switchTo(null);
+    await act(async () => {
+      await hook.result.current.handleChange("low");
+    });
+    await switchTo("sess-a");
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({
+      agentId: "jishu-self",
+      sessionId: null,
+      level: null,
+    });
+  });
+
+  it("交接标记按智能体认：换了智能体再来一次「离开新对话页」，让路只留给交出去的那家", async () => {
+    const { hook, switchTo, backend } = setup();
+    await flush();
+    await act(async () => {
+      await hook.result.current.handleChange("high");
+    });
+    markThinkingLevelHandedToLaunch("jishu-self");
+    // 标记还挂着（发起的后台任务还没把档位取走）：这一回清理对它让路，不撤。
+    await switchTo(null, "codex");
+    expect(backend.of("set_agent_thinking_level")).toHaveLength(1); // 交出去的不撤
+    // 让过这一回之后回到常态：codex 的新对话页选择照常撤（撤的是 codex 那份）。
+    await act(async () => {
+      await hook.result.current.handleChange("low");
+    });
+    await switchTo("sess-a");
+    expect(backend.of("set_agent_thinking_level").slice(-1)[0]).toEqual({
+      agentId: "codex",
+      sessionId: null,
+      level: null,
+    });
+  });
+
+  it("发起页的档位候选跟分派模型走：换模型换清单；没有分派模型就不给候选（不画控件）", () => {
+    const options = [
+      { value: "zhipu/glm-5.3", thinking_levels: ["off", "low", "medium", "high"] },
+      { value: "zhipu/flash", thinking_levels: ["off"] },
+    ];
+    expect(startComposerThinkingLevels(options, "zhipu/glm-5.3")).toEqual(["off", "low", "medium", "high"]);
+    expect(startComposerThinkingLevels(options, "zhipu/flash")).toEqual(["off"]);
+    expect(startComposerThinkingLevels(options, "")).toEqual([]);
+    expect(startComposerThinkingLevels([], "zhipu/glm-5.3")).toEqual([]);
   });
 });

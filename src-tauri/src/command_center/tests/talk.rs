@@ -1423,6 +1423,70 @@ async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_se
     assert_eq!(h.dispatcher_calls(), 1);
 }
 
+/// 这三个用例共用进程级的一次性意图登记表（thinking_scope）：分派者用一个别的用例不用的
+/// 智能体号，免得并行的用例各自发起时把对方的档位取走。
+const THINK_AGENT: &str = "dispatcher-thinking";
+
+/// 以 `THINK_AGENT` 为分派者、在会话里发起（不用 `start_from_conversation`：那个按
+/// [`DISPATCHER`] 数分派者的调用）。发起是后台任务，等到它发出去。
+async fn start_for_thinking(h: &Harness, fail_first: bool) {
+    if fail_first {
+        h.launcher.fail_send(1, "Agent not found: ghost");
+    }
+    let mut req = gated_request(Tier::FullAuto);
+    req.dispatcher_agent_id = THINK_AGENT.to_string();
+    h.svc
+        .start_task_from_conversation(req, FIRST_WORDS)
+        .await
+        .expect("在会话里发起");
+    until(|| h.launcher.sends().iter().any(|r| r.agent_id == THINK_AGENT)).await;
+}
+
+/// 发起页选的思考档位随这次发起走：界面把它记成「这家智能体的下一个新会话」的一次性意图
+/// （和人在输入框里发新对话同一条路），发起把它取走、交给运行时——起会话时在主智能体的
+/// 会话上生效。取走之后登记表里不再留着它：之后随便哪个新会话都不会误领这份档位。
+#[tokio::test]
+async fn starting_from_the_conversation_hands_the_picked_thinking_level_to_the_runtime() {
+    let h = Harness::new();
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT, "high");
+    start_for_thinking(&h, false).await;
+    assert_eq!(
+        h.launcher.thinking_handoffs(),
+        vec![(THINK_AGENT.to_string(), Some("high".to_string()))]
+    );
+    assert_eq!(
+        crate::thinking_scope::pending_choice(None, THINK_AGENT),
+        None,
+        "一次性：发起取走了，登记表里不再有"
+    );
+}
+
+/// 没选档位就发起：什么都不交（主智能体的会话照模型默认档位跑，和以前一样）。
+#[tokio::test]
+async fn starting_without_a_picked_thinking_level_hands_over_nothing() {
+    let h = Harness::new();
+    start_for_thinking(&h, false).await;
+    assert!(h.launcher.thinking_handoffs().is_empty());
+}
+
+/// 交出去的档位没能随第一句发出去（发起失败了）：收回来，别让它溜进这家智能体
+/// 之后随便哪个新会话。
+#[tokio::test]
+async fn a_failed_launch_takes_the_handed_thinking_level_back() {
+    let h = Harness::new();
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT, "high");
+    start_for_thinking(&h, true).await;
+    h.wait_event("没能把这句话发给主智能体").await;
+    assert_eq!(
+        h.launcher.thinking_handoffs(),
+        vec![
+            (THINK_AGENT.to_string(), Some("high".to_string())),
+            (THINK_AGENT.to_string(), None),
+        ]
+    );
+    assert_eq!(crate::thinking_scope::pending_choice(None, THINK_AGENT), None);
+}
+
 /// 在会话里发起的第一轮，主智能体带不带 `jishu_action` 工具同样问接入层（`set_lead_action_tool_probe`）：
 /// 接入层说「这家带」，这一轮的说明块就是调工具的措辞，和人在分派者会话里说话时一致。
 /// 以前这里写死了「把动作块写在回复里」——主智能体明明带着工具，却被要求写在文字里

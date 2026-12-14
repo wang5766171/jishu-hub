@@ -28,6 +28,7 @@ import { COMPOSER_FOOTER_TRIGGER_CLASS, ComposerContextFooter, ComposerFooterIte
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Project } from "@/types";
 import type { StartComposerAdapter, StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
+import { markThinkingLevelHandedToLaunch } from "@/features/chat-core/use-thinking-level";
 import { clearCreateTaskDraft } from "../create-task-draft";
 import { getLeadWorkspace } from "../api";
 import { LeadActionStreamShield } from "../lead-action-stream";
@@ -180,6 +181,9 @@ export function StartFromConversation() {
       beginLaunch(message.trim() || goal, goal);
       try {
         const task = await startTaskFromConversation({ ...input, goal, acceptance: null }, message);
+        // 建成了：这页上选的思考档位已随这次发起交给后端（起会话时取走），这页马上要卸载——
+        // 卸载时不再把它当「还没生效的选择」撤掉（见 use-thinking-level 的交接说明）。
+        markThinkingLevelHandedToLaunch(input.dispatcherAgentId);
         bindLaunchTask(task.id);
         // 建成功了才记：下次打开表单 / 发起页带出这一组；看板上打到一半的表单草稿也不要了。
         remember();

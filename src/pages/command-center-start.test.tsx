@@ -32,6 +32,7 @@ import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/buil
 import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
 import { TIER_LABEL_KEY } from "@/features/command-center/labels";
+import { getThinkingHandover, resetThinkingHandoverForTests } from "@/features/chat-core/use-thinking-level";
 
 afterEach(() => {
   resetCenterViewForTests();
@@ -606,6 +607,52 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     // 输入框：清单里不可用的命令手输也不发，交给页面提示。
     const input = readFileSync(join(__dirname, "..", "components", "sessions", "chat-input.tsx"), "utf-8");
     expect(input).toMatch(/if \(matchedEntry && !matchedEntry\.available\) \{\r?\n\s+onSlashCommandUnavailable\?\.\(matchedEntry\.name, matchedEntry\.unavailableHint\);\r?\n\s+return;/);
+  });
+});
+
+describe("发起页的思考档位（用户：「发起任务的时候，没法选择思考等级」）", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    __resetConfigCacheForTest();
+    startAdapterProbe.current = null;
+    startAdapterProbe.error = null;
+    resetThinkingHandoverForTests();
+    backend();
+  });
+
+  afterEach(() => {
+    resetThinkingHandoverForTests();
+  });
+
+  it("发起建成：这一页选的思考档位标记为「已随这次发起交出去」——发起页卸载时不把它当还没生效的选择撤掉", async () => {
+    renderPage();
+    await ready();
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    // 档位走的是「这家智能体的下一个新会话」的一次性意图，不写聊天用的全局默认（模型同理）。
+    expect(getThinkingHandover()).toBe("jishu-self");
+    const called = commandsCalled(invokeMock);
+    expect(called).not.toContain("set_active");
+    await settle();
+  });
+
+  it("发起没建成：不标记——页面上选的档位照旧按「还没生效的选择」处理", async () => {
+    backend({ fail: { command_center_start_task_from_conversation: "所选的项目范围里没有可用的项目" } });
+    renderPage();
+    await ready();
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startAdapterProbe.error).toBe("所选的项目范围里没有可用的项目"));
+    expect(getThinkingHandover()).toBeNull();
+    await settle();
+  });
+
+  it("发起页画档位控件（模型右边）：候选跟分派模型走，不是全局当前模型；常规会话页照旧用全局当前模型的候选", () => {
+    const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf8");
+    // 控件不再对发起适配整块隐藏；发起页给它分派模型的档位清单，常规页用模型选择域自己的清单。
+    expect(page).toMatch(
+      /levels=\{startAdapter \? startComposerThinkingLevels\(pickerOptions, pickerValue\) : modelPicker\.thinkingLevels\}/,
+    );
+    expect(page).not.toMatch(/\{!startAdapter && \(\s*<ThinkingLevelSelect/);
   });
 });
 

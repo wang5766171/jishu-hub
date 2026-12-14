@@ -413,6 +413,15 @@ async fn lock_model_to_session(
 }
 
 impl TurnLauncher for HubLauncher {
+    /// 发起交给运行时的思考档位：登记成「这家智能体的下一个新会话」的一次性意图，
+    /// 下面的 `send` 起会话时取走、在会话上生效（和人在输入框里发新对话同一条路）。
+    fn set_launch_thinking_level(&self, agent_id: &str, level: Option<&str>) {
+        match level {
+            Some(level) => crate::thinking_scope::set_for_next_new_session(agent_id, level),
+            None => crate::thinking_scope::clear_for_next_new_session(agent_id),
+        }
+    }
+
     fn send(&self, req: SendRequest) -> BoxFut<SendResult> {
         let app = self.app.clone();
         // 新会话：引擎预分配的临时键原样交给会话入口（见模块说明）。
@@ -1327,6 +1336,9 @@ mod tests {
         fn steer(&self, _session_key: String, _message: String) -> BoxFut<()> {
             Box::pin(async { Ok(()) })
         }
+
+        // 这里的用例不经过「在会话里发起」，档位交接收下即弃。
+        fn set_launch_thinking_level(&self, _agent_id: &str, _level: Option<&str>) {}
 
         fn abort(&self, _session_key: String) -> BoxFut<()> {
             Box::pin(async { Ok(()) })

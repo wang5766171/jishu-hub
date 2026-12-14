@@ -51,6 +51,38 @@ export function realSessionId(selected: string | null | undefined): string | nul
 
 const invokeDefault: typeof invokeCommand = (command, args) => invokeCommand(command, args);
 
+// ── 发起页（任务指挥台「在会话里发起」那一屏）──
+// 那一屏也用这个钩子：选的档位照「下一个新会话」的一次性意图记，发起的后台任务把主智能体
+// 的会话开起来时取走（src-tauri 的 command_center::lifecycle）。发起建完任务这一屏立刻
+// 卸载，而下面「离开新对话页撤掉还没生效的选择」的清理会在卸载时跑、赶在取走之前——建成
+// 那一刻置上交接标记（`markThinkingLevelHandedToLaunch`），那一回清理就让路。一次性：
+// 让过一回就复位，之后的撤除照常。
+let handedToLaunch: string | null = null;
+
+/** 发起建成任务后调（agentId = 那次发起的分派者）：档位已随这次发起交给后端，别在发起页卸载时撤掉它。 */
+export function markThinkingLevelHandedToLaunch(agentId: string): void {
+  handedToLaunch = agentId;
+}
+
+/** 测试读交接标记。 */
+export function getThinkingHandover(): string | null {
+  return handedToLaunch;
+}
+
+/** 测试清交接标记。 */
+export function resetThinkingHandoverForTests(): void {
+  handedToLaunch = null;
+}
+
+/** 发起页的档位候选：跟着**分派模型**走（那一屏右下模型菜单选的），不是智能体的全局当前
+ *  模型——发起选模型只属于这一次发起，档位同理。没选分派模型（或候选里没有它）→ 空，不画。 */
+export function startComposerThinkingLevels(
+  options: ReadonlyArray<{ value: string; thinking_levels: string[] }>,
+  value: string | null,
+): string[] {
+  return options.find((option) => option.value === value)?.thinking_levels ?? [];
+}
+
 export function useSessionThinkingLevel({
   agentId,
   selectedSession,
@@ -69,6 +101,11 @@ export function useSessionThinkingLevel({
     setStoredLevel(null);
     if (!agentId || session !== null) return;
     return () => {
+      // 档位已随一次发起交出去了（后端起会话时取走）：这一回不撤，撤了发起就取不到。只让一回。
+      if (handedToLaunch === agentId) {
+        handedToLaunch = null;
+        return;
+      }
       invoke("set_agent_thinking_level", { agentId, sessionId: null, level: null }).catch(() => {});
     };
   }, [agentId, session, scopeKey, invoke]);

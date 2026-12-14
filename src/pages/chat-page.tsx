@@ -131,7 +131,7 @@ import {
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
 import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/embedded-tools";
 import { modelControlStateOf, useModelPicker } from "@/features/chat-core/use-model-picker";
-import { useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
+import { startComposerThinkingLevels, useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
@@ -1855,14 +1855,13 @@ export function ChatPage({
               {t("sessions.activeModel")}
             </button>
           )}
-          {/* 思考强度居模型右侧（v0.8.0 需求4 补充用户定序）。发起适配不给思考档位：那一次发起没有「会话」可以记它。 */}
-          {!startAdapter && (
-            <ThinkingLevelSelect
-              levels={modelPicker.thinkingLevels}
-              value={thinkingLevelValue}
-              onChange={(level) => void handleThinkingLevelChange(level)}
-            />
-          )}
+          {/* 思考强度居模型右侧（v0.8.0 需求4 补充用户定序）。发起页也画：候选跟分派模型走，
+              选的随这次发起带给主智能体的新会话（见 use-thinking-level 的交接说明）。 */}
+          <ThinkingLevelSelect
+            levels={startAdapter ? startComposerThinkingLevels(pickerOptions, pickerValue) : modelPicker.thinkingLevels}
+            value={thinkingLevelValue}
+            onChange={(level) => void handleThinkingLevelChange(level)}
+          />
         </span>
       ) : null
   );
