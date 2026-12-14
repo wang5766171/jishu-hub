@@ -87,6 +87,9 @@ struct MemoState {
     tool_names: HashMap<String, String>,
     /// 可用项目的路径，把方案里的项目路径换回清单里的写法。
     projects: Vec<String>,
+    /// 新会话第一轮带的显式模型（临时键 → 模型）。`send` 返回时拿到的还是临时键，记不到会话上；
+    /// 等事件门看到 `SessionResolved` 再记（一次性，取走即清）。
+    models_to_lock: HashMap<String, (String, String)>,
 }
 
 /// [`MemoState`] 的共享句柄。
@@ -107,6 +110,18 @@ impl Memo {
         self.with(|memo| {
             memo.profiles.insert(key.to_string(), profile);
         });
+    }
+
+    /// 记下：这个临时键起的新会话，第一轮是带着哪个模型发的（真实会话号出来以后记到会话上）。
+    fn remember_model_to_lock(&self, pending_key: &str, model: (String, String)) {
+        self.with(|memo| {
+            memo.models_to_lock.insert(pending_key.to_string(), model);
+        });
+    }
+
+    /// 取走上面记的模型（一次性）。
+    fn take_model_to_lock(&self, pending_key: &str) -> Option<(String, String)> {
+        self.with(|memo| memo.models_to_lock.remove(pending_key))
     }
 
     /// 临时键解析出真实会话号：记别名，真实会话号沿用同一份档案。
@@ -366,7 +381,10 @@ fn model_delivery(
 /// 新会话的第一轮发完、会话号出来了：这一轮带的显式模型要不要记到会话上（`explicit` = 这一轮是不是
 /// 带着显式模型发的）。只有「带着显式模型发给新会话」这一种要补——已有会话的两种在发送前就锁过了；
 /// 会话号还是临时键（没解析出来）就无处可记。
-fn lock_after_first_turn(explicit: Option<&(String, String)>, resolved_session: &str) -> Option<(String, String)> {
+fn lock_after_first_turn(
+    explicit: Option<&(String, String)>,
+    resolved_session: &str,
+) -> Option<(String, String)> {
     match explicit {
         Some(pair) if !is_transient_session_id(resolved_session) => Some(pair.clone()),
         _ => None,
@@ -440,7 +458,17 @@ impl TurnLauncher for HubLauncher {
             req.model.as_deref(),
             req.keep_session_model,
         );
+        // 新会话带着显式模型发的：`send` 返回时拿到的还是临时键（引擎刚起、真实会话号没出来），在返回值
+        // 那里记不上模型。先记在这里，等事件门看到 `SessionResolved` 再记到会话上（见 `lock_remembered_model`）。
+        // 12-15 开发实例上抓到：只靠返回值那一条，发起时选 glm-5.3、进会话后输入框还是 flash。
+        let memo = self.memo.clone();
+        if let (Some(key), ModelDelivery::Explicit(pair)) = (session_id.as_deref(), &delivery) {
+            if is_transient_session_id(key) {
+                self.memo.remember_model_to_lock(key, pair.clone());
+            }
+        }
         Box::pin(async move {
+            let memo = memo;
             let explicit = match &delivery {
                 ModelDelivery::Explicit(pair) => Some(pair.clone()),
                 _ => None,
@@ -475,6 +503,8 @@ impl TurnLauncher for HubLauncher {
             // 在这个会话里说的话，都回到智能体的默认模型。
             if let Some(model) = lock_after_first_turn(explicit.as_ref(), &session.session_id) {
                 let _ = lock_model_to_session(session.session_id.clone(), model, true).await;
+                // 这条通道当场就拿到了真实会话号、已经记上了：留给事件门的那一份撤掉。
+                let _ = memo.take_model_to_lock(req.pending_key.as_deref().unwrap_or_default());
             }
             Ok(SendResult {
                 session_key: session.session_id,
@@ -778,6 +808,23 @@ fn name_step_session(svc: Arc<CommandCenterService>, pending_key: String, native
     });
 }
 
+/// 新会话第一轮带着显式模型发的：真实会话号一解析出来，就把模型记到会话上（和人在这个会话里选过一次
+/// 模型一样）。不记的话发起时选的模型只管第一句——会话建起来以后输入框显示的、人后面在这个会话里
+/// 说的话，都回到智能体的默认模型（2026-12-14 公司体验反馈第 4 条）。`send` 返回时拿到的还是临时键，
+/// 记不上；所以由事件门在看到 `SessionResolved` 的这一刻来做。写一个小文件：丢给阻塞线程池。
+fn lock_remembered_model(memo: Memo, pending_key: &str, native_id: &str) {
+    let Some((provider, model)) = memo.take_model_to_lock(pending_key) else {
+        return;
+    };
+    let session_id = native_id.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = crate::session_models::set_session_model(&session_id, &provider, &model)
+        {
+            log::warn!("[command-center] 没能把模型记到会话 {session_id} 上：{error}");
+        }
+    });
+}
+
 /// 装进 `acp_runtime` 事件门的闭包。在连接循环的事件通路上被同步调用：只改
 /// 内存、不做 IO、不阻塞、不 panic（起名那一步丢给阻塞线程池）。
 pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) -> EventGate {
@@ -869,6 +916,7 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
                 {
                     memo.on_resolved(session_key, session_id);
                     name_step_session(svc.clone(), session_key.to_string(), session_id.clone());
+                    lock_remembered_model(memo.clone(), session_key, session_id);
                 }
                 NormalizedEvent::TurnComplete { .. } => memo.forget_requests(session_key),
                 _ => {}
@@ -894,9 +942,59 @@ mod tests {
     #[test]
     fn a_new_session_remembers_the_model_its_first_turn_ran_with() {
         let pair = ("provider-x".to_string(), "model-x".to_string());
-        assert_eq!(lock_after_first_turn(Some(&pair), "01a2b-3c4d"), Some(pair.clone()));
-        assert_eq!(lock_after_first_turn(Some(&pair), "pending-1797"), None, "会话号还是临时键：无处可记");
-        assert_eq!(lock_after_first_turn(None, "01a2b-3c4d"), None, "没带显式模型（默认模型，或发送前已锁到会话上）：没什么可补");
+        assert_eq!(
+            lock_after_first_turn(Some(&pair), "01a2b-3c4d"),
+            Some(pair.clone())
+        );
+        assert_eq!(
+            lock_after_first_turn(Some(&pair), "pending-1797"),
+            None,
+            "会话号还是临时键：无处可记"
+        );
+        assert_eq!(
+            lock_after_first_turn(None, "01a2b-3c4d"),
+            None,
+            "没带显式模型（默认模型，或发送前已锁到会话上）：没什么可补"
+        );
+    }
+
+    /// 新会话第一轮带着显式模型发的：`send` 返回时拿到的还是临时键，记不上；真实会话号解析出来
+    /// （事件门看到 SessionResolved）那一刻才记到会话上，而且只记一次。12-15 开发实例上抓到：只靠
+    /// `send` 返回值那一条，发起时选 glm-5.3、进会话后输入框还是 flash。
+    #[test]
+    fn a_new_session_gets_its_first_turn_model_once_the_real_id_resolves() {
+        // 会话模型记在 hub 目录下的文件里：跟着持锁（见 locking_respects_a_model_the_user_picked_in_the_session）。
+        let _env_guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let real = "cc-launcher-test-resolve-lock-session";
+        crate::session_models::set_session_model(real, "", "").unwrap();
+        let memo = Memo::default();
+        let pair = ("provider-x".to_string(), "model-x".to_string());
+        memo.remember_model_to_lock("pending-1797", pair.clone());
+
+        // 临时键这一刻问不到（会话号还没解析出来）。
+        assert_eq!(crate::session_models::get_session_model(real), None);
+        lock_remembered_model(memo.clone(), "pending-1797", real);
+        let mut got = crate::session_models::get_session_model(real);
+        for _ in 0..200 {
+            if got.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            got = crate::session_models::get_session_model(real);
+        }
+        assert_eq!(got, Some(pair), "真实会话号一出来，模型就记在它上面");
+        // 一次性：同一份记录不会有第二次，后来人在会话里手选的模型不被覆盖。
+        crate::session_models::set_session_model(real, "provider-u", "model-u").unwrap();
+        lock_remembered_model(memo.clone(), "pending-1797", real);
+        assert_eq!(memo.take_model_to_lock("pending-1797"), None);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(
+            crate::session_models::get_session_model(real),
+            Some(("provider-u".to_string(), "model-u".to_string()))
+        );
+        let _ = crate::session_models::set_session_model(real, "", "");
     }
 
     const DISPATCHER: &str = "dispatcher-agent";
@@ -1577,7 +1675,9 @@ mod tests {
     async fn locking_respects_a_model_the_user_picked_in_the_session() {
         // 会话模型记在 hub 目录下的文件里：别的测试会临时改 JISHU_HUB_HOME（持同一把锁），
         // 这里跟着持锁，免得写到一半目录被换掉。
-        let _env_guard = crate::agent::manifest::env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let picked = "cc-launcher-test-user-picked-model";
         let fresh = "cc-launcher-test-fresh-session";
         let task_model = ("provider-y".to_string(), "model-y".to_string());
