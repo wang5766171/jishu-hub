@@ -150,16 +150,18 @@ pub const PROMPT_EQUIP_CATALOG: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/equip-catalog.md"),
 };
 
-/// 用户记忆与指令引导块正文（v0.10.0 需求1，v1）。占位符由
+/// 用户记忆与指令引导块正文（v0.10.0 需求1）。占位符由
 /// memory_inject::render_memory_guide 按四种裁剪形态填充：
 /// `{{global_overview}}` / `{{project_name}}` / `{{project_overview}}` /
 /// `{{global_root}}` / `{{project_root}}` / `{{instructions}}`。
 /// 文件里的 `{{#overview}}…{{/overview}}` 是**裁剪片段标记**（不是占位符）：
 /// 包住的文字只对「有记忆」成立，「无记忆只有指令」形态整段去掉，其余形态
-/// 原样保留——话术一个字不回迁代码。
+/// 原样保留——话术一个字不回迁代码。`{{#global_empty}}` / `{{#project_empty}}`
+/// 包住的「（还没有）」只对「另一层有记忆、这一层还空着」成立：空着的这一层
+/// 行照样给、根目录也照给，agent 才知道往哪建这一层的第一条记忆。
 pub const PROMPT_MEMORY_GUIDE: VersionedPrompt = VersionedPrompt {
     id: "memory-guide",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/memory-guide.md"),
 };
 

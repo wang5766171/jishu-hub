@@ -65,6 +65,12 @@ const PH_PINNED_ITEMS: &str = "{{pinned_items}}";
 // 形态整段去掉，整行只剩这种片段的（「本块已附各层概览」）随之消失 ----
 const OVERVIEW_OPEN: &str = "{{#overview}}";
 const OVERVIEW_CLOSE: &str = "{{/overview}}";
+// ---- 同一个文件的「这一层还空着」片段：`{{#global_empty}}…{{/global_empty}}`、
+// `{{#project_empty}}…{{/project_empty}}` 包住的文字只对「另一层有记忆、这一层还没有」
+// 成立。这一层的行和它的根目录照样要给：不给的话，agent 手里只有另一层的路径，
+// 这一层的第一条记忆永远建不出来 ----
+const SPAN_GLOBAL_EMPTY: &str = "global_empty";
+const SPAN_PROJECT_EMPTY: &str = "project_empty";
 
 /// 水位来源标记（注入记录 `water_source` 列）：取自 usage_store 的用量行。
 pub const WATER_SOURCE_USAGE: &str = "usage";
@@ -470,8 +476,10 @@ pub fn render_memory_guide(
         global_overview,
         project_overview,
         project_name.trim(),
-        (has_global || no_memory_note.is_some()).then_some(global_root.trim()),
-        (has_project || no_memory_note.is_some()).then_some(project_root.trim()),
+        // 四种形态里两层的根目录都给：有记忆的形态 agent 要知道往哪写、空着的那一层也要能建第一条；
+        // 「无记忆只有指令」的形态靠说明行那一句带出来。
+        (has_memory || no_memory_note.is_some()).then_some(global_root.trim()),
+        (has_memory || no_memory_note.is_some()).then_some(project_root.trim()),
         no_memory_note.as_deref(),
     ));
     if show_instructions {
@@ -595,22 +603,28 @@ fn render_memory_section(
         if no_memory && !raw_line.trim().is_empty() && line.trim().is_empty() {
             continue;
         }
+        // 一层还空着、另一层有记忆：空的那一行照画，概览处换成「（还没有）」，
+        // 根目录也照给（agent 往哪写由它按规则挑，两层的路径都得看得到）。
+        let show_empty_layers = !no_memory;
         let rendered = if line.contains(PH_GLOBAL_OVERVIEW) {
-            if !has_global {
+            if !has_global && !show_empty_layers {
                 continue;
             }
-            line.replace(PH_GLOBAL_OVERVIEW, global_overview)
+            line.replace(PH_GLOBAL_OVERVIEW, if has_global { global_overview } else { "" })
         } else if line.contains(PH_PROJECT_OVERVIEW) {
-            if !has_project {
+            if !has_project && !show_empty_layers {
                 continue;
             }
-            line.replace(PH_PROJECT_OVERVIEW, project_overview)
+            let overview = if has_project { project_overview } else { "" };
+            line.replace(PH_PROJECT_OVERVIEW, overview)
                 .replace(PH_PROJECT_NAME, project_name)
         } else if line.contains(PH_GLOBAL_ROOT) || line.contains(PH_PROJECT_ROOT) {
             replace_roots_clause(&line, global_root, project_root)
         } else {
             line
         };
+        let rendered = clip_span(&rendered, SPAN_GLOBAL_EMPTY, show_empty_layers && !has_global);
+        let rendered = clip_span(&rendered, SPAN_PROJECT_EMPTY, show_empty_layers && !has_project);
         out.push(rendered);
     }
     if let Some(note) = no_memory_note {
@@ -624,21 +638,34 @@ fn render_memory_section(
     }
 }
 
-/// 去掉行内全部 `{{#overview}}…{{/overview}}` 片段（连同标记）。未闭合的片段
-/// （话术被改坏）去掉到行尾，保守处理。
-fn remove_overview_spans(line: &str) -> String {
+/// 行内的裁剪片段 `{{{name}}}…{{/{name}}}`：成立就只留内容（去标记），不成立整段去掉
+/// （连同标记）。未闭合的片段（话术被改坏）去掉到行尾，保守处理。
+fn clip_span(line: &str, name: &str, holds: bool) -> String {
+    let open = format!("{{{{#{name}}}}}");
+    let close = format!("{{{{/{name}}}}}");
     let mut out = String::new();
     let mut rest = line;
-    while let Some(start) = rest.find(OVERVIEW_OPEN) {
+    while let Some(start) = rest.find(&open) {
         out.push_str(&rest[..start]);
-        let after_open = &rest[start + OVERVIEW_OPEN.len()..];
-        match after_open.find(OVERVIEW_CLOSE) {
-            Some(end) => rest = &after_open[end + OVERVIEW_CLOSE.len()..],
+        let after_open = &rest[start + open.len()..];
+        match after_open.find(&close) {
+            Some(end) => {
+                if holds {
+                    out.push_str(&after_open[..end]);
+                }
+                rest = &after_open[end + close.len()..];
+            }
             None => return out,
         }
     }
     out.push_str(rest);
     out
+}
+
+/// 去掉行内全部 `{{#overview}}…{{/overview}}` 片段（连同标记）。未闭合的片段
+/// （话术被改坏）去掉到行尾，保守处理。
+fn remove_overview_spans(line: &str) -> String {
+    clip_span(line, "overview", false)
 }
 
 /// 片段原样保留，只去标记。
@@ -1365,15 +1392,25 @@ mod tests {
             assert!(guide.contains(ph), "memory-guide.md 缺占位符 {ph}");
         }
         // 裁剪锚点（改了话术措辞要同步改渲染代码）
-        assert!(guide.contains("\n- 全局记忆：{{global_overview}}\n"));
-        assert!(guide.contains("\n- 「{{project_name}}」项目记忆：{{project_overview}}\n"));
+        assert!(guide.contains("\n- 全局记忆：{{global_overview}}{{#global_empty}}（还没有）{{/global_empty}}\n"));
+        assert!(guide.contains("\n- 「{{project_name}}」项目记忆：{{project_overview}}{{#project_empty}}（还没有）{{/project_empty}}\n"));
         assert!(guide.contains("（全局根：{{global_root}}，项目根：{{project_root}}）"));
         assert!(guide.contains("\n## ") && guide.trim_end().ends_with(PH_INSTRUCTIONS));
         // 占位符各出现一次；裁剪片段标记成对出现
+        let markers = [
+            OVERVIEW_OPEN,
+            OVERVIEW_CLOSE,
+            "{{#global_empty}}",
+            "{{/global_empty}}",
+            "{{#project_empty}}",
+            "{{/project_empty}}",
+        ];
         let placeholders = guide.matches("{{").count()
-            - guide.matches(OVERVIEW_OPEN).count()
-            - guide.matches(OVERVIEW_CLOSE).count();
+            - markers.iter().map(|m| guide.matches(m).count()).sum::<usize>();
         assert_eq!(placeholders, 6, "占位符各出现一次");
+        for marker in markers.iter().skip(2) {
+            assert_eq!(guide.matches(marker).count(), 1, "「这一层还空着」的标记各出现一次：{marker}");
+        }
         assert_eq!(
             guide.matches(OVERVIEW_OPEN).count(),
             guide.matches(OVERVIEW_CLOSE).count(),
@@ -1407,7 +1444,11 @@ mod tests {
             .replace(PH_GLOBAL_ROOT, GLOBAL_ROOT)
             .replace(PH_PROJECT_ROOT, PROJECT_ROOT)
             .replace(PH_INSTRUCTIONS, INSTRUCTIONS);
+        // 两层都有记忆：「（还没有）」那两段不成立，整段去掉
+        let expected = clip_span(&expected, SPAN_GLOBAL_EMPTY, false);
+        let expected = clip_span(&expected, SPAN_PROJECT_EMPTY, false);
         assert_eq!(r.text, expected);
+        assert!(!r.text.contains("（还没有）"));
         assert_eq!(r.timing, First);
         assert_eq!(r.block_chars, r.text.chars().count());
         assert_eq!(r.instructions_chars, INSTRUCTIONS.chars().count());
@@ -1429,33 +1470,26 @@ mod tests {
             .ends_with(&format!("## 用户指令（每轮生效）\n\n{INSTRUCTIONS}")));
     }
 
+    /// 项目层还空着：这一行照样列出来（写明「还没有」）、根目录也照给——agent 手里得有这一层的
+    /// 路径，才建得出这一层的第一条记忆。曾经是整行去掉、根目录也不给，于是说了「当前这个项目」
+    /// 的记忆只能写进全局层。
     #[test]
-    fn render_no_project_layer_drops_project_bullet_and_root() {
+    fn render_empty_project_layer_keeps_its_bullet_and_root() {
         let r = guide(First, GLOBAL, "", INSTRUCTIONS, true).unwrap();
         let t = &r.text;
-        assert!(!t.contains("项目记忆"));
-        assert!(!t.contains(PROJECT_ROOT));
-        assert!(!t.contains(PROJECT_NAME));
-        assert!(!t.contains(PH_PROJECT_ROOT));
-        assert!(t.contains("（全局根：C:/hub/memory），不要凭概览一句话猜测详情"));
-        assert!(!t.contains("全局根：C:/hub/memory，"));
-        assert!(t.contains(&format!("- 全局记忆：{GLOBAL}\n\n使用规则：")));
-        // 其余话术原样：只有项目概览那一行与规则第 1 条的括号不同
-        let template = keep_overview_spans(&guide_template());
-        let without_project_line: Vec<&str> = template
-            .lines()
-            .filter(|l| !l.contains(PH_PROJECT_OVERVIEW))
-            .collect();
-        let mut expected: String = without_project_line
-            .join("\n")
+        assert!(t.contains(&format!("- 「{PROJECT_NAME}」项目记忆：（还没有）\n\n使用规则：")));
+        assert!(t.contains("（全局根：C:/hub/memory，项目根：D:/work/app/.jishu-hub/memory），不要凭概览一句话猜测详情"));
+        // 全文 = 话术填好以后，只去掉「全局还空着」那一段
+        let expected = keep_overview_spans(&guide_template())
             .replace(PH_GLOBAL_OVERVIEW, GLOBAL)
-            .replace(
-                "（全局根：{{global_root}}，项目根：{{project_root}}）",
-                "（全局根：C:/hub/memory）",
-            )
+            .replace(PH_PROJECT_OVERVIEW, "")
+            .replace(PH_PROJECT_NAME, PROJECT_NAME)
+            .replace(PH_GLOBAL_ROOT, GLOBAL_ROOT)
+            .replace(PH_PROJECT_ROOT, PROJECT_ROOT)
             .replace(PH_INSTRUCTIONS, INSTRUCTIONS);
-        expected = expected.trim_end().to_string();
-        assert_eq!(*t, expected);
+        let expected = clip_span(&expected, SPAN_GLOBAL_EMPTY, false);
+        let expected = clip_span(&expected, SPAN_PROJECT_EMPTY, true);
+        assert_eq!(*t, expected.trim_end());
         assert_eq!(r.entries, ["全局 · a.md · 摘要A", "全局 · b.md · 摘要B"]);
         // 空白串等同于空
         assert_eq!(
@@ -1464,6 +1498,13 @@ mod tests {
                 .text,
             *t
         );
+    }
+
+    /// 规则里写明：用户点名了当前这个项目的，一律写项目层，不往全局层的主题文件里追加。
+    #[test]
+    fn the_rules_tell_the_agent_to_put_project_specific_notes_in_the_project_layer() {
+        let t = guide(First, GLOBAL, PROJECT, INSTRUCTIONS, true).unwrap().text;
+        assert!(t.contains("一律写项目层，不要追加进全局层已有的主题文件"));
     }
 
     #[test]
@@ -1548,9 +1589,9 @@ mod tests {
     fn render_global_empty_project_present_is_symmetric() {
         let r = guide(First, "", PROJECT, INSTRUCTIONS, true).unwrap();
         let t = &r.text;
-        assert!(!t.contains("全局记忆："));
-        assert!(!t.contains(GLOBAL_ROOT));
-        assert!(t.contains("（项目根：D:/work/app/.jishu-hub/memory），不要凭概览一句话猜测详情"));
+        assert!(t.contains("- 全局记忆：（还没有）\n"));
+        assert!(t.contains(GLOBAL_ROOT));
+        assert!(t.contains("（全局根：C:/hub/memory，项目根：D:/work/app/.jishu-hub/memory），不要凭概览一句话猜测详情"));
         assert!(t.contains(&format!("- 「{PROJECT_NAME}」项目记忆：{PROJECT}")));
         assert_eq!(r.entries, ["项目 · c.md · 摘要C"]);
     }

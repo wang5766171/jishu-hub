@@ -114,6 +114,12 @@
   （`SessionAdapter::session_record_location`：一个会话一个文件，或所有会话在一个
   SQLite 库里）；一段都答不出来时这一段整段去掉。其余几处「全文在会话记录文件里」
   一并改成「原会话文件」。
+- 2026-12-14 memory-guide v2：两层里有一层还没有记忆时，这一层的行照样给、概览处写
+  「（还没有）」（新增两个裁剪片段 `{{#global_empty}}`、`{{#project_empty}}`），两层的
+  根目录也都给——以前空着的那一行整行去掉、根目录也不给，agent 手里只有另一层的路径，
+  这一层的第一条记忆永远建不出来（公司实测：说了「当前这个项目」，还是写进了全局记忆）。
+  使用规则第 4 条补一句：用户点名了「当前这个项目」的、或内容只对这一个项目成立的，一律
+  写项目层，不要追加进全局层已有的主题文件。
 
 ## 各话术占位符
 
@@ -125,7 +131,7 @@
 | exec-contract（已退役 2026-11-29，话术文件已删除） | 1 | —（原 `{{read_files}}`、`{{write_files}}`、`{{run_commands}}`、`{{access_network}}`、`{{deploy}}`） | 原任务编排器引擎按节点 permission_scope 填充（已清除）；标记对与回放剥离保留 |
 | mcp-section | 1 | `{{display_name}}`、`{{plugin_id}}` | tool_plugin::render_tool_block（选中 MCP 插件小节，三轮评审 C15 迁入） |
 | equip-catalog | 4 | `{{turn_note}}`、`{{project_tags}}`、`{{catalog_lines}}`、`{{cli_path_note}}`；另含裁剪片段标记 `{{#project}}…{{/project}}`（只对「真项目」成立的打标引导，默认空间整段去掉） | agent::equip_catalog（逐行候选、项目标签行、这一轮的说明；判定与预检索都在那一边） |
-| memory-guide | 1 | `{{global_overview}}`、`{{project_name}}`、`{{project_overview}}`、`{{global_root}}`、`{{project_root}}`、`{{instructions}}`；另含裁剪片段标记 `{{#overview}}…{{/overview}}`（只对「有记忆」成立的文字，无记忆形态整段去掉） | memory_inject::render_memory_guide（按四种裁剪形态填充） |
+| memory-guide | 2 | `{{global_overview}}`、`{{project_name}}`、`{{project_overview}}`、`{{global_root}}`、`{{project_root}}`、`{{instructions}}`；另含裁剪片段标记 `{{#overview}}…{{/overview}}`（只对「有记忆」成立的文字，无记忆形态整段去掉）、`{{#global_empty}}…{{/global_empty}}`、`{{#project_empty}}…{{/project_empty}}`（只对「另一层有记忆、这一层还空着」成立的「（还没有）」） | memory_inject::render_memory_guide（按四种裁剪形态填充；有一层空着时这一行写「（还没有）」、根目录照给） |
 | session-pinned | 1 | `{{pinned_items}}` | memory_inject::render_session_pinned（钉住条目全文，编号拼接） |
 | memory-guide-resend | 1 | （无） | memory_inject::render_memory_guide（补发形态的块首状态行） |
 | session-pinned-resend | 1 | （无） | memory_inject::render_session_pinned（补发形态的块首状态行） |
