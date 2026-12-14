@@ -30,13 +30,16 @@ import zh from "@/i18n/zh.json";
 import en from "@/i18n/en.json";
 import type { Message } from "@/types";
 
-const { mounts, reloads, leadSession } = vi.hoisted(() => ({
+const { mounts, reloads, leadSession, leadWorkspace } = vi.hoisted(() => ({
   mounts: [] as Array<{ key: string | null; includeLeadSessions?: boolean }>,
   // 会话页登记进来的「就地重读」被调用时的会话号（一次一个）。
   reloads: [] as Array<string | null>,
   // getLeadSession 的替身返回值：默认真实会话号；「发起任务的第一句话」的用例换成 null（会话还没解析出来）。
   // byTask 不为 null 时按任务给会话号（「直播中途方案落地」的换任务用例要两个任务两条会话）。
   leadSession: { session_id: "sess-lead" as string | null, byTask: null as Record<string, string | null> | null },
+  // 发起页读到过的分派者会话所在目录（`lastLeadWorkspaceValue` 的替身）：默认没有；「发起中、会话还没建出来」
+  // 的用例给上——那一屏靠它顶着画。
+  leadWorkspace: { current: null as { project_path: string; project_encoded: string } | null },
 }));
 
 vi.mock("@/pages/chat-page", () => ({
@@ -46,6 +49,8 @@ vi.mock("@/pages/chat-page", () => ({
     includeLeadSessions?: boolean;
     onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
     listLeading?: import("react").ReactNode;
+    navigateToSession?: string | null;
+    launchPending?: { title: string };
   }) => {
     // 挂了一次就记一笔（重挂 = 重读消息）。key 是 React 内部的，测试里从 props 拿不到：用挂载次数判。
     useEffect(() => {
@@ -56,7 +61,12 @@ vi.mock("@/pages/chat-page", () => ({
       });
     }, []);
     return (
-      <div data-chat-page="">
+      <div
+        data-chat-page=""
+        data-session={props.navigateToSession ?? ""}
+        data-session-pending={props.launchPending ? "" : undefined}
+      >
+        {props.launchPending && <span data-session-title="">{props.launchPending.title}</span>}
         {props.listLeading}
         <textarea aria-label="message" />
       </div>
@@ -71,6 +81,7 @@ vi.mock("../api", () => ({
     project_encoded: "",
     agent_id: "jishu-self",
   }),
+  lastLeadWorkspaceValue: () => leadWorkspace.current,
 }));
 
 type TimelineEvent = { seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string };
@@ -106,6 +117,7 @@ describe("会话页签", () => {
     reloads.length = 0;
     leadSession.session_id = "sess-lead";
     leadSession.byTask = null;
+    leadWorkspace.current = null;
     resetLeadFirstMessageForTests();
   });
 
@@ -302,6 +314,7 @@ describe("直播中途方案落地：等这一轮结束再重读", () => {
     reloads.length = 0;
     leadSession.session_id = "sess-lead";
     leadSession.byTask = null;
+    leadWorkspace.current = null;
     resetLeadFirstMessageForTests();
     deleteCachedSessionMessages("sess-lead");
     deleteCachedSessionMessages("sess-two");
@@ -412,6 +425,7 @@ describe("发起任务的第一句话（投影与交接）", () => {
     mounts.length = 0;
     reloads.length = 0;
     leadSession.session_id = "sess-lead";
+    leadWorkspace.current = null;
     resetLeadFirstMessageForTests();
     // 会话消息缓存是模块级的：上一条用例写进去的消息不能留给下一条（否则交接轮询会捡到别人的消息）。
     deleteCachedSessionMessages("sess-lead");
@@ -425,6 +439,32 @@ describe("发起任务的第一句话（投影与交接）", () => {
     expect(document.querySelector("[data-lead-first-message]")).toHaveTextContent(TEXT);
     // 还没有会话页：这一份是壳自己画的。
     expect(document.querySelector("[data-chat-page]")).toBeNull();
+  });
+
+  // 2026-12-14 公司体验反馈第 6 条（用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」）。
+  it("发起中、主智能体的会话还没建出来：这一栏按会话页的样子画（标题任务名 + 那句话 + 正在赶来），不写「方案还没出来」；会话号到了换成真的会话页", async () => {
+    leadSession.session_id = null;
+    leadWorkspace.current = { project_path: "D:/hub/dispatcher", project_encoded: "hub-dispatcher" };
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector('[data-lead-conversation="pending"]')).not.toBeNull());
+    // 原来这一段写的那句「方案还没出来，主智能体还没有自己的会话」不出现
+    expect(document.querySelector("[data-lead-no-session]")).toBeNull();
+    expect(document.querySelector('[data-lead-conversation="pending"] [data-lead-first-message]')).toHaveTextContent(TEXT);
+    expect(document.querySelector('[data-lead-conversation="pending"] [data-lead-launch-waiting]')).toHaveTextContent("正在赶来");
+    // 交给会话页的：按会话页的样子画（launchPending，标题写任务名），不带会话号
+    const page = document.querySelector('[data-lead-conversation="pending"] [data-chat-page]');
+    expect(page).not.toBeNull();
+    expect(page).toHaveAttribute("data-session-pending", "");
+    expect(page).toHaveAttribute("data-session", "");
+    expect(page?.querySelector("[data-session-title]")).toHaveTextContent("T");
+    // 会话号解析出来了：换成真的会话页（带会话号），那句话原位交给它
+    leadSession.session_id = "sess-lead";
+    await waitFor(() => expect(document.querySelector('[data-lead-conversation="sess-lead"]')).not.toBeNull(), { timeout: 4000 });
+    expect(
+      document.querySelector('[data-lead-conversation="sess-lead"] [data-chat-page][data-session="sess-lead"] [data-lead-first-message]'),
+    ).toHaveTextContent(TEXT);
+    expect(document.querySelector('[data-lead-conversation="pending"]')).toBeNull();
   });
 
   it("会话页挂上来之后：先画的那份交给了会话页，画在消息列表第一行的位置（不叠在会话头上面——那样交接时这句话会跳）", async () => {

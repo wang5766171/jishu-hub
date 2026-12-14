@@ -190,7 +190,7 @@ export function ChatPage({
   includeLeadSessions = false,
   onRegisterReload,
   listLeading,
-  startLeading,
+  launchPending,
 }: {
   /** 一定有当前项目才画这一页（应用层保证：落在某个项目上之前画的是加载层，拿不到默认空间时画的是错误态）。
    *  以前没有项目时这里画「请选择项目 / 切换」，那一页已经没有了。 */
@@ -237,9 +237,11 @@ export function ChatPage({
   /** 画在这条会话消息列表最前面的东西（v0.10.1 需求4 反馈 #4：主智能体的会话页在页面从磁盘读到
    *  「发起任务的第一句话」之前，先把这句话画在第一行消息的位置上；不给 = 什么都不画）。 */
   listLeading?: ReactNode;
-  /** 新会话那一屏（发起页）顶上那句话的位置上改画的东西（v0.10.1 需求4 反馈 #4：指挥台从会话发起任务时，
-   *  那句话一按回车就画在这里顶替标题——任务还没建出来也看得到自己发的那句）。不给 = 照旧画标题。 */
-  startLeading?: ReactNode;
+  /** 发起任务以后、主智能体的会话还没建出来的那一小会儿（v0.10.1 需求4 公司体验反馈第 6 条，用户：
+   *  「就应该和普通会话一样，一发送直接就进入第三张图的效果」）：这一页按会话页的样子画——标题栏
+   *  写 `title`、空消息列（那句话由外面的 `listLeading` 画在第一行）、输入框在底下——不先停在发起页、
+   *  也不另给一句「还没有会话」。会话还没有，所以不发任何带会话号的请求，输入框不能发。 */
+  launchPending?: { title: string };
 }) {
   const { t } = useTranslation();
   // v0.7.0 需求一：会话作用域状态（chatAgentId 替代全局 activeId）。
@@ -743,7 +745,7 @@ export function ChatPage({
     displaySessions = uniqueSessionsById([...optimisticSessions, ...displaySessions]);
   }
 
-  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new");
+  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending;
   // M3：访问/权限模式域已上移 use-access-mode（permissionModes 定义处）。
   // 需求9 #3：离开保存——下面两个重置 effect 把选中态置 null，离开位置随之记下
   //（记录挂在选中态的变化上，见 use-session-selection；二轮评审 R3 之前这里要手动补存）。
@@ -1856,12 +1858,16 @@ export function ChatPage({
             </button>
           )}
           {/* 思考强度居模型右侧（v0.8.0 需求4 补充用户定序）。发起页也画：候选跟分派模型走，
-              选的随这次发起带给主智能体的新会话（见 use-thinking-level 的交接说明）。 */}
-          <ThinkingLevelSelect
-            levels={startAdapter ? startComposerThinkingLevels(pickerOptions, pickerValue) : modelPicker.thinkingLevels}
-            value={thinkingLevelValue}
-            onChange={(level) => void handleThinkingLevelChange(level)}
-          />
+              选的随这次发起带给主智能体的新会话（见 use-thinking-level 的交接说明）。
+              发起以后、会话还没建出来这一小会儿不画：这时再选，选的会记给这家智能体「下一个新会话」，
+              和正在建的那一条对不上。 */}
+          {!launchPending && (
+            <ThinkingLevelSelect
+              levels={startAdapter ? startComposerThinkingLevels(pickerOptions, pickerValue) : modelPicker.thinkingLevels}
+              value={thinkingLevelValue}
+              onChange={(level) => void handleThinkingLevelChange(level)}
+            />
+          )}
         </span>
       ) : null
   );
@@ -2040,6 +2046,16 @@ export function ChatPage({
                   <SessionPluginActions ctx={sessionKernelCtx} enabled={enabledSessionPlugins} />
                 </div>
               </div>
+            ) : launchPending ? (
+              // 主智能体的会话还没建出来：标题栏先照会话页的样子画（任务名 + 智能体 + 模型）；悬浮、刷新、
+              // 终端这些要有会话才有的按钮，等会话号到了随真正的会话头一起出来。
+              <div className="px-5 h-[44px] flex items-center justify-between border-b border-l1" style={{ background: "var(--color-layer-1)" }} data-session-pending="">
+                <span className="font-medium text-sm truncate min-w-0" data-session-title="">{launchPending.title}</span>
+                <span className="flex shrink-0 items-center gap-1 pl-3">
+                  {active?.display_name && <span className="text-xs text-muted-foreground truncate">{active.display_name}</span>}
+                  <ActiveModelLabel turnActive={false} label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
+                </span>
+              </div>
             ) : (
               <div className="px-5 h-[44px] flex items-center border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <span className="font-medium text-sm text-muted-foreground">{t("sessions.newChat")}</span>
@@ -2214,8 +2230,9 @@ export function ChatPage({
               "relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"
           }>
             {showStartComposer ? (
-              // 发起页外面给了「顶上那句话」（比如指挥台：用户刚发出去、任务还没建出来的那一句）就画它，不画标题。
-              startLeading ?? <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
+              // 新会话那一屏顶上的标题。指挥台发起后「那句话画在顶上」的老做法没有了：发起页当场换成会话页的
+              // 样子（launchPending），那句话在消息列第一行。
+              <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
             ) : isAwayFromBottom ? (
               <button
                 onClick={handleScrollToBottom}
@@ -2239,7 +2256,8 @@ export function ChatPage({
               // 发起适配：发送不起流、不建普通会话，把那句话交给外面（指挥台拿它建任务）；它说还没准备好（建任务的
               // 候选没到齐）时可以照常打字，发送钮灰着、回车不发。
               onSubmitMessage={startAdapter ? startAdapter.submit : undefined}
-              sendDisabled={startAdapter ? startAdapter.ready === false : false}
+              // 主智能体的会话还没建出来时（launchPending）也不能发：这时发出去会另起一个普通会话。
+              sendDisabled={startAdapter ? startAdapter.ready === false : Boolean(launchPending)}
               onBeforeSend={handleBeforeSend}
               allowFiles={capabilities ? (capabilities.has("FILE_INPUT") || capabilities.has("IMAGE_INPUT")) : true}
               agentDisplayName={active?.display_name}

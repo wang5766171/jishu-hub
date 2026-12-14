@@ -28,7 +28,7 @@ import { CapabilitySet } from "@/agents/types";
 import { useIsSessionStreaming } from "@/hooks/use-stream-store";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
-import { getLeadSession } from "../api";
+import { getLeadSession, lastLeadWorkspaceValue } from "../api";
 import { CommandCenterContext } from "../use-command-center";
 import {
   clearPendingLeadFirstMessage,
@@ -39,7 +39,7 @@ import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
-import { LeadFirstMessageEcho } from "./lead-first-message-echo";
+import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
 import {
   deleteCachedSessionMessages,
   getCachedSessionMessages,
@@ -220,6 +220,12 @@ export function LeadConversation({
 
   // 钩子都在前面、早退之前（条件渲染里 hook 数量变了 React 会报错）。
   const { project_path, project_encoded, agent_id, session_id } = info ?? { project_path: "", project_encoded: "", agent_id: "", session_id: null };
+  // 会话信息还没读回来那一拍，目录和智能体先拿现成的顶着：目录发起页读到过（同一条目录），智能体任务详情里有。
+  // 只为发起中的那一屏（下面 `launching`）——画面不先换成「读取中」。会话信息到了值一样，挂着的会话页不动。
+  const knownWorkspace = lastLeadWorkspaceValue();
+  const knownPath = project_path || knownWorkspace?.project_path || "";
+  const knownEncoded = project_encoded || knownWorkspace?.project_encoded || "";
+  const knownAgentId = agent_id || (cc?.detail?.task.id === taskId ? cc.detail.task.dispatcher_agent_id : "");
   // 「调整方案」跳过来：光标落到输入框（会话号读到之后才聚焦）。
   useEffect(() => {
     if (!focusNonce || !session_id) return;
@@ -307,31 +313,35 @@ export function LeadConversation({
       if (key === session_id) handOver(messages);
     });
   }, [echo, session_id, taskId]);
+  // 发起中、主智能体的会话还没建出来（「待交接的第一句」还在、会话号还没有）：这一栏照会话页的样子画——
+  // 标题栏任务名、那句话在消息列第一行、下面一行「正在赶来」、输入框在底下；会话号到了原地换成真的会话页
+  // （2026-12-14 公司体验反馈第 6 条，用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」）。
+  const launching = echo !== null && session_id === null && knownPath !== "" && knownAgentId !== "";
   const projectName = t("commandCenter.lead.projectName");
   const project = useMemo<Project>(
     () => ({
       name: projectName,
-      path: project_path,
-      encoded_name: project_encoded,
+      path: knownPath,
+      encoded_name: knownEncoded,
       session_count: 0,
       last_active: null,
       has_claude_md: false,
-      agent_ids: [agent_id],
+      agent_ids: [knownAgentId],
       initialized: true,
     }),
-    [projectName, project_path, project_encoded, agent_id],
+    [projectName, knownPath, knownEncoded, knownAgentId],
   );
   const scoped = useMemo<ContextType<typeof AgentContext>>(() => {
     // 没有提供者（只有测试会这样）：按「什么都没有」处理，不让它炸。
-    const agent = agentsApi?.agents.find((candidate) => candidate.id === agent_id) ?? null;
+    const agent = agentsApi?.agents.find((candidate) => candidate.id === knownAgentId) ?? null;
     return {
       ...agentsApi,
-      chatAgentId: agent_id,
+      chatAgentId: knownAgentId,
       chatAgent: agent,
       chatCapabilities: agent ? new CapabilitySet(agent.capabilities) : null,
       setChatAgent: NO_SWITCH,
     };
-  }, [agentsApi, agent_id]);
+  }, [agentsApi, knownAgentId]);
   // 会话页标题栏写任务名（这条会话的默认标题取自引擎的第一句提示词「你是任务分派者」，不好看）。
   const sessionNames = useMemo<Record<string, string>>(() => (session_id ? { [session_id]: taskTitle } : {}), [session_id, taskTitle]);
   const providerValue = scoped as ContextType<typeof AgentContext>;
@@ -347,7 +357,7 @@ export function LeadConversation({
       </div>
     );
   }
-  if (!info) {
+  if (!info && !launching) {
     // 会话信息还在读：那句话（待交接的第一句）照画——主区在详情到达那一刻就把发起中的那一份交过来了，
     // 这里不画会空一下。
     return (
@@ -357,6 +367,31 @@ export function LeadConversation({
           <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
         </div>
       </div>
+    );
+  }
+  if (launching) {
+    // 和发起页按下回车以后是同一个样子（start-from-conversation 也给 ChatPage `launchPending`）：任务建出来、
+    // 这一栏挂上来的那一拍不跳回「发起页 + 气泡挂在输入框上方」，也不写「方案还没出来，主智能体还没有自己的会话」。
+    return (
+      <LeadActionStreamShield>
+        <LeadTaskContext.Provider value={leadContext}>
+          <AgentContext.Provider value={providerValue}>
+            <div className="min-h-0 flex-1" data-lead-conversation="pending" data-lead-agent={knownAgentId}>
+              <ChatPage
+                currentProject={project}
+                hideSidebar
+                navigateToSession={null}
+                launchPending={{ title: taskTitle }}
+                listLeading={<LeadLaunchLeading text={echo ?? ""} agentName={scoped.chatAgent?.display_name ?? null} />}
+                onRefresh={NO_REFRESH}
+                sessionNames={null}
+                refetchNames={NO_NAMES}
+                onSwitchProject={NO_SWITCH}
+              />
+            </div>
+          </AgentContext.Provider>
+        </LeadTaskContext.Provider>
+      </LeadActionStreamShield>
     );
   }
   if (!session_id) {

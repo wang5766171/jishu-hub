@@ -99,7 +99,18 @@ export function startCommandCenterTaskFromConversation(input: CreateTaskInput, f
 
 /** 分派者的会话在哪个目录——任务还没建时发起页问它（常规会话页要有目录才画；v0.10.0 需求2 装包后第八轮反馈第 3 条）。 */
 export function getLeadWorkspace(): Promise<LeadWorkspace> {
-  return invokeCommand<LeadWorkspace>("command_center_lead_workspace");
+  return invokeCommand<LeadWorkspace>("command_center_lead_workspace").then((next) => {
+    lastLeadWorkspace = next;
+    return next;
+  });
+}
+
+let lastLeadWorkspace: LeadWorkspace | null = null;
+
+/** 最近一次读到的分派者会话所在目录（发起页读到过就有）。主智能体的会话栏在会话信息还没读回来那一拍、
+ *  正有一句发起中的话等着时，先拿它顶着按会话页的样子画，画面不先换成「读取中」。 */
+export function lastLeadWorkspaceValue(): LeadWorkspace | null {
+  return lastLeadWorkspace;
 }
 
 export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {

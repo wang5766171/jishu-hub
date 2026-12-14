@@ -75,15 +75,21 @@ export function bindLaunchTask(taskId: string): void {
   emit();
 }
 
+/**
+ * 任务还没建出来时标题栏先写的任务名：和后端给任务起名是同一条规则（目标的第一行，超过 40 个字截到
+ * 39 个再加省略号），建出来换成任务自己的名字时字不变。
+ */
+export function launchTitleOf(goal: string): string {
+  const first = (goal.split(/\r?\n/)[0] ?? "").trim();
+  const chars = Array.from(first);
+  return chars.length > 40 ? `${chars.slice(0, 39).join("")}…` : first;
+}
+
 /** 摘掉发起中的那句话。本来就没有就什么都不做。 */
 export function clearLaunch(): void {
   if (launching === null) return;
   launching = null;
   emit();
-}
-
-export function useLaunchingMessage(): string | null {
-  return useSyncExternalStore(subscribe, () => launching?.text ?? null, () => null);
 }
 
 /** 主区用：发起中的那句话、人打的那一句、它属于哪个任务（任务号还没回来是 null）。 */

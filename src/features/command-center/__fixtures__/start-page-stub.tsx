@@ -28,18 +28,21 @@ type StubProps = {
 
 /** 页面级用例里 `@/pages/chat-page` 的替身：给了发起适配就是发起页，没给就是普通会话页（只留记号）。 */
 export function ChatPageStub(props: StubProps) {
-  const { navigateToSession, startAdapter, startLeading } = props;
+  const { navigateToSession, startAdapter, launchPending, listLeading } = props;
   chatPageStubProps.current = props;
   if (!startAdapter) return <div data-testid="chat-page" data-session={navigateToSession} />;
   startAdapterProbe.current = startAdapter;
-  return <StartPageStub adapter={startAdapter} leading={startLeading as ReactNode | undefined} />;
+  // 和真会话页一致（ChatPage 的 `launchPending`）：外面说「刚发起、主智能体的会话还没建出来」，这一页按会话页的
+  // 样子画——标题栏写任务名、那句话画在消息列第一行（`listLeading`），不再是发起页的标题；输入框照常能打字、发不出去。
+  const pending = launchPending as { title: string } | undefined;
+  return <StartPageStub adapter={startAdapter} leading={pending ? (listLeading as ReactNode) : undefined} pendingTitle={pending?.title} />;
 }
 
-export function StartPageStub({ adapter, leading }: { adapter: StartComposerAdapter; leading?: ReactNode }) {
+export function StartPageStub({ adapter, leading, pendingTitle }: { adapter: StartComposerAdapter; leading?: ReactNode; pendingTitle?: string }) {
   const [text, setText] = useState("");
   const [menu, setMenu] = useState<"none" | "chip" | "model">("none");
-  // 外面说还没准备好接（候选没到齐）：能打字，发不出去。
-  const blocked = adapter.ready === false;
+  // 外面说还没准备好接（候选没到齐）：能打字，发不出去。刚发起、等会话的那一段同样。
+  const blocked = adapter.ready === false || pendingTitle !== undefined;
   const hasContent = text.trim().length > 0;
   const send = () => {
     if (blocked || !hasContent) return;
@@ -53,14 +56,23 @@ export function StartPageStub({ adapter, leading }: { adapter: StartComposerAdap
   return (
     <form
       data-start-page=""
+      data-session-pending={pendingTitle !== undefined ? "" : undefined}
       data-ready={blocked ? "false" : "true"}
       onSubmit={(event) => {
         event.preventDefault();
         send();
       }}
     >
-      {/* 和真会话页一致：外面给了「顶上那句话」（用户刚发出去、任务还没建出来的那一句）就画它，不画标题。 */}
-      {leading ?? <h1 data-start-composer-heading="">{adapter.heading}</h1>}
+      {/* 和真会话页一致：刚发起、等会话的那一段标题栏写任务名、那句话画在它下面；外面给了「顶上那句话」
+          （用户刚发出去、任务还没建出来的那一句）就画它，不画标题。 */}
+      {pendingTitle !== undefined ? (
+        <>
+          <span data-session-title="">{pendingTitle}</span>
+          {leading}
+        </>
+      ) : (
+        (leading ?? <h1 data-start-composer-heading="">{adapter.heading}</h1>)
+      )}
       <textarea
         aria-label={START_INPUT_NAME}
         placeholder={adapter.placeholder}

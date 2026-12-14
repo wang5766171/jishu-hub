@@ -67,19 +67,26 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
     </div>
   );
 
+  // 发起中：那句话发出去了、任务的详情还没到——主区一直是发起页。它从按下回车起就按会话页的样子画
+  // （start-from-conversation 的 `launchPending`），清单重读、任务刚建出来详情还在读，都不换成骨架
+  // （2026-12-14 公司体验反馈第 6 条，用户：「一发送直接就进入第三张图的效果」）。详情到了才换成任务的会话栏。
+  // 任务号还没回来那一段（后端建完任务、清单还在重读）：什么任务都没选、或者选中的任务详情还没到、或者
+  // 详情到了且它就是发起的那个任务（按目标那一句话认），都还算发起中；这一段里点了别的任务、详情也到了，
+  // 就照常画那个任务的。
+  const launchingView =
+    launching !== null &&
+    cc.detailError === null &&
+    (launching.taskId === null
+      ? selectedTaskId === null || cc.detail === null || viewingLaunchTask
+      : viewingLaunchTask);
   let body;
-  if (selectedTaskId === null) {
+  if (launchingView) {
+    body = <StartFromConversation />;
+  } else if (selectedTaskId === null) {
     // 正在新建：列表还没到之前不出（免得先闪一下又跳走——清单到了、默认落点会选一个任务）。
     // 表单上的「取消」= 回「会话」页签的新会话页（还是新建）。
     body = cc.listLoading ? (
-      launching !== null ? (
-        // 正在发起、清单恰好在这时重读：发起页卸一下再回来，那句话不能跟着空一下。
-        <div className="flex flex-1 flex-col">
-          <LeadFirstMessageEcho text={launching.text} />
-        </div>
-      ) : (
-        <div />
-      )
+      <div />
     ) : viewMode === "chat" ? (
       <StartFromConversation />
     ) : (

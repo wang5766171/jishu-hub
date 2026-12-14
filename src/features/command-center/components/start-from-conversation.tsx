@@ -36,9 +36,9 @@ import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER } from "../lab
 import type { LeadWorkspace, Tier } from "../types";
 import { useCommandCenter } from "../use-command-center";
 import { useTaskStartPicks } from "../use-task-start-picks";
-import { beginLaunch, bindLaunchTask, clearLaunch, useLaunchingMessage } from "../lead-first-message";
+import { beginLaunch, bindLaunchTask, clearLaunch, launchTitleOf, useLaunching } from "../lead-first-message";
 import { InlineNotice } from "./inline-notice";
-import { LeadFirstMessageEcho } from "./lead-first-message-echo";
+import { LeadLaunchLeading } from "./lead-first-message-echo";
 
 // 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
 // 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑。发起页没有别的会话可去，都是空操作。
@@ -163,11 +163,12 @@ export function StartFromConversation() {
   const { startTaskFromConversation } = cc;
   // 正在建：这段时间外面不能发（按一下回车建到一半、再按一下会建出第二个任务——首轮评审 B P1-1）。
   const [starting, setStarting] = useState(false);
-  // 发出去的那句话（任务还没建出来这一段画在发起页顶上，2026-12-10 反馈第 4 条）：建任务要等后端把主智能体的
-  // 会话开起来，真机上量到过 4 ~ 11 秒；这段时间输入框已经清空了，不先画出来就像「发了没反应」。记在发起记录里
-  // （不在这一页的状态里）：任务在档案里一出现这一页就卸掉了，主区要接着画它，直到任务的详情到了
-  //（见 command-center-main）。建失败时撤掉，那句话回输入框。
-  const launchingText = useLaunchingMessage();
+  // 发出去的那句话和它属于哪个任务（记在发起记录里，不在这一页的状态里）。按下回车这一页当场换成会话页的
+  // 样子（下面 ChatPage 的 `launchPending`）：那句话画在消息列第一行、下面一行「正在赶来」、输入框在底下——
+  // 2026-12-14 公司体验反馈第 6 条，用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」。
+  // 任务建出来、详情到了，这一页才换成任务的会话栏（见 command-center-main），那边接着画同一句。
+  // 建失败时撤掉，那句话回输入框。
+  const launching = useLaunching();
   const submit = useCallback(
     async (message: string, details: StartComposerSubmitDetails) => {
       // 候选还没到齐就按了发送（正常走不到：外面已经把发送钮灰着）：报错，不闷着头返回——输入框会把「没报错」
@@ -265,12 +266,19 @@ export function StartFromConversation() {
   // workspace 读到了，project 一定有值（上面那一份只在 workspace 是 null 的时候才是 null）：这一句只是把类型收窄
   if (!project) return null;
 
+  // 标题栏的任务名：任务已经建出来了用任务自己的（清单里按号找）；还没建出来按后端起名的同一条规则先算一个。
+  const pendingTitle = launching
+    ? launching.taskId !== null
+      ? (cc.tasks.find((task) => task.id === launching.taskId)?.title ?? launchTitleOf(launching.goal))
+      : launchTitleOf(launching.goal)
+    : "";
+
   const startAdapter: StartComposerAdapter = {
     heading: t("commandCenter.start.title"),
     placeholder: t("commandCenter.start.placeholder"),
     submit,
-    // 候选到齐了、且上一句不在建：能发。
-    ready: ready && !starting,
+    // 候选到齐了、上一句不在建、也没有一句正发出去等会话：能发（发起中那一段再按回车会建出第二个任务）。
+    ready: ready && !starting && launching === null,
     notice,
     footer: (
       <ComposerContextFooter>
@@ -316,8 +324,12 @@ export function StartFromConversation() {
             refetchNames={NO_NAMES}
             onSwitchProject={NO_SWITCH}
             startAdapter={startAdapter}
-            // 发出去的那句话顶替标题画在发起页顶上（任务还没建出来这一段）。
-            startLeading={launchingText !== null ? <LeadFirstMessageEcho text={launchingText} /> : undefined}
+            // 按下发送就换成会话页的样子：标题栏先写任务名（任务还没建出来时按后端起名的同一条规则先算一个），
+            // 那句话在消息列第一行、下面一行「正在赶来」，输入框在底下（会话建出来之前发不了）。
+            launchPending={launching ? { title: pendingTitle } : undefined}
+            listLeading={
+              launching ? <LeadLaunchLeading text={launching.text} agentName={scoped.chatAgent?.display_name ?? null} /> : undefined
+            }
           />
         </div>
       </AgentContext.Provider>

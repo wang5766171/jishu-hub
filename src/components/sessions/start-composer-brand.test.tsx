@@ -73,9 +73,10 @@ describe("新对话页空态的品牌区", () => {
 
   it("SC-3 源码守卫：会话页的空态用的是它，标题的定位标记还在，场景推荐条的开关没动", () => {
     const chatPage = read("pages/chat-page.tsx");
-    // 顶上那一行：外面给了「顶上那句话」（指挥台发起页：用户刚发出去、任务还没建出来的那一句，v0.10.1 需求4 反馈 #4）
-    // 就画它，没给照旧画品牌标题——所以这里认的是「那句话 ?? 品牌标题」。
-    expect(chatPage).toMatch(/showStartComposer \?\s*\(\s*(?:\/\/[^\n]*\n\s*)*startLeading \?\? <StartComposerBrand\b/);
+    // 顶上那一行：画品牌标题。「发起后那句话顶替标题」的老做法没有了——指挥台发起后这一页当场换成会话页的
+    // 样子（ChatPage 的 `launchPending`，2026-12-14 公司体验反馈第 6 条），那句话在消息列第一行。
+    expect(chatPage).toMatch(/showStartComposer \?\s*\(\s*(?:\/\/[^\n]*\n\s*)*<StartComposerBrand\b/);
+    expect(chatPage).not.toContain("startLeading");
     // 空态只有一套：这一段里不再另写一个标题
     const startBranch = chatPage.slice(chatPage.indexOf("showStartComposer ? (\n") >= 0 ? chatPage.indexOf("showStartComposer ? (\n") : chatPage.indexOf("{showStartComposer ? ("));
     expect(startBranch).not.toMatch(/<h1\b/);
