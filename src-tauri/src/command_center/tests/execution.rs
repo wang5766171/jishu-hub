@@ -515,7 +515,8 @@ async fn the_executor_prompt_follows_what_the_access_layer_says_about_the_tool()
     h.start_single(Tier::FullAuto).await;
     let tool = h.executor_message(HEAD);
     assert!(tool.contains("jishu_step_result"), "{tool}");
-    assert!(tool.contains("不要在回复里写 STEP_RESULT 行"), "{tool}");
+    // 2026-12-14 公司体验反馈第 3 条：两条路（调工具；不通重试一次，仍不成就写 STEP_RESULT 行），不带开发过程的说法。
+    assert!(tool.contains("工具报错时重试一次") && !tool.contains("老办法"), "{tool}");
 
     let h = Harness::new();
     h.svc.set_step_result_tool_probe(Arc::new(|_: &str| false));

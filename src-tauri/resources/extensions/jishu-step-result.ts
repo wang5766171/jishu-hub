@@ -40,7 +40,7 @@ export default function stepResultExtension(pi: ExtensionAPI): void {
       "把一个任务步骤的执行结果上报给任务引擎（任务指挥台的步骤执行者专用）。只有收到的指令里叫你用 jishu_step_result 上报结果时才调用——" +
       "普通对话不是在执行任务步骤，不要调用。先用普通文字说明你做了什么、改了哪些文件、怎么验证的（这部分是给人看的），" +
       "再用这个工具上报结果，一次调用报一条：status 填 done（本步骤已完成）或 blocked（无法继续、需要有人决定，" +
-      "reason 写清楚缺什么、要谁决定什么）。不要在回复里写 STEP_RESULT 行。工具报错时重试一次；仍不成就按指令里说的收尾办法处理。",
+      "reason 写清楚缺什么、要谁决定什么）。工具报错时重试一次；仍不成就改在回复的最后一行单独成行写 STEP_RESULT: done 或 STEP_RESULT: blocked — <原因>。",
     parameters: Type.Object({
       status: Type.String({ description: "结果：done（本步骤已完成）或 blocked（无法继续、需要有人决定）" }),
       reason: Type.Optional(Type.String({ description: "blocked 时必给：缺什么、要谁决定什么。done 时不填" })),

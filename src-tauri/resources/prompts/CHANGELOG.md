@@ -134,6 +134,11 @@
   `command_center::prompt_render::render` 一个实现（先裁剪片段、后填占位符，整卷模板
   不裁尾随空白——段尾换行是内容的一部分）加几个薄入口。每种轮次 × 分支组合各留一份
   搬前对照（`command_center/tests/fixtures/task-prompts/`，46 份逐字节有用例守）。
+- 2026-12-14 task-completion-tool v2、task-reminder-tool v2：执行者的收尾约定只讲两条路——
+  默认调 jishu_step_result 工具上报；工具报错重试一次，仍不成就改在回复的最后一行写
+  STEP_RESULT 行。去掉「不要在回复里写 STEP_RESULT 行」（本来没提的事）和「老办法」
+  （开发过程的说法）——用户 2026-12-14 公司体验反馈第 3 条；随包扩展 jishu-step-result
+  的工具描述同句同改。对应的 9 份搬前对照按新话术更新（其余 37 份不变）。
 
 ## 各话术占位符
 
@@ -182,9 +187,9 @@
 | task-split-rules | 1 | （无） | command_center::prompts::plain_seg（【拆分要求】五条，考卷与材料共用） |
 | task-plan-format | 1 | （无） | 同上（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
 | task-completion-text | 1 | （无） | command_center::prompts::completion_seg（执行者收尾约定·明文 STEP_RESULT 行） |
-| task-completion-tool | 1 | `{{tool}}` | 同上（收尾约定·调 jishu_step_result 工具上报，含报不成回明文的兜底） |
+| task-completion-tool | 2 | `{{tool}}` | 同上（收尾约定·调 jishu_step_result 工具上报，含报不成回明文的兜底） |
 | task-reminder-text | 1 | （无；正文不带换行收尾——拼在短轮模板最后一行里） | command_center::prompts::reminder_seg（一轮结尾提醒·明文） |
-| task-reminder-tool | 1 | （无；同上不带换行收尾） | 同上（一轮结尾提醒·工具） |
+| task-reminder-tool | 2 | （无；同上不带换行收尾） | 同上（一轮结尾提醒·工具） |
 | task-request | 1 | `{{approval_kind_line}}`、`{{tool_line}}`、`{{summary_line}}`、`{{payload_line}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
 | task-plan-brief | 1 | `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
 | task-note-retry | 1 | （无） | command_center::engine（发送失败后的自动重试附注） |

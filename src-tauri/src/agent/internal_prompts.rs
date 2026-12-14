@@ -463,7 +463,7 @@ pub const PROMPT_TASK_COMPLETION_TEXT: VersionedPrompt = VersionedPrompt {
 /// 占位符 `{{tool}}`。
 pub const PROMPT_TASK_COMPLETION_TOOL: VersionedPrompt = VersionedPrompt {
     id: "task-completion-tool",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-completion-tool.md"),
 };
 
@@ -477,7 +477,7 @@ pub const PROMPT_TASK_REMINDER_TEXT: VersionedPrompt = VersionedPrompt {
 /// 公共段：一轮结尾的提醒·工具那一种（不带换行收尾，拼进短轮模板的最后一行）。
 pub const PROMPT_TASK_REMINDER_TOOL: VersionedPrompt = VersionedPrompt {
     id: "task-reminder-tool",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-reminder-tool.md"),
 };
 
