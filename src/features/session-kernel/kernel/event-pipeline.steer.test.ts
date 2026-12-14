@@ -687,6 +687,172 @@ describe("v0.10.1 需求9：引导消息丢失", () => {
   });
 });
 
+// v0.10.1 需求9 收口（回合刚结束那一下发的引导）：两边对「引导是怎么送到的」
+// 说同一种话。运行时把空闲/收口时到达的引导改作一条新消息、起一轮回答它，
+// 引擎对这条消息的回显仍按 steer_injected 交代（不再是普通 user_message）；
+// 前端 turn_complete 自己提交气泡、预建等回复的流，改发起来的那一轮的
+// turn_complete 就是这条流的指定收尾人。改前对不上：回显是一条来历不明的
+// 用户消息（防重的文本比对守不住每一种交错），预建的流等的是「注入」语义
+// ——真机 NF-L2 复现：同文双气泡 + 「正在赶来」永挂。
+describe("v0.10.1 需求9 收口：改作新消息的引导", () => {
+  let deps: ReturnType<typeof makeDeps>;
+  let stop: (() => void) | null = null;
+
+  // 本文件的 session-cache mock 恒返回 null（每次 turn_complete 都从空基座提交
+  // 自己这一段）——跨回合的先后/恰一次断言要看「每一次提交」的列表，不是最后
+  // 一次。
+  const commitFlats = (): string[] => {
+    const setCalls = (deps.setSessionMessages as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    return setCalls.map((call) => JSON.stringify(call[call.length - 1]));
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    steerCoordinator.clearAll();
+    deps = makeDeps();
+    stop = startAgentEventPipeline(deps as never);
+    streamStore.start("s1", "用户问题");
+  });
+
+  afterEach(() => {
+    stop?.();
+    streamStore.drop("s1");
+  });
+
+  it("NF-L2 形状：第三条引导恰在回合收尾那一下到达——回显按 steer_injected 认领，气泡恰一条，预建流被那轮 turn_complete 收走", async () => {
+    // 主回合内容就位（甲乙两条已在中途注入并消费，不在本用例范围）
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "主回合答复" } } as never);
+    steerCoordinator.stage("s1", "引导丙", undefined, CTX, false);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    // 队首闸门把这条投给引擎（运行时此刻 Idle → 改作一条新消息、起一轮回答）
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({
+        sessionId: "s1",
+        message: "引导丙",
+      }));
+    });
+    // leftover：引导作为用户消息恰一次地提交，预建等回复的流
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+    expect(streamStore.getState("s1")).not.toBeNull();
+
+    // 运行时约定：改作新消息的回显按 steer_injected 交代（不再多一条 user_message）
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导丙" },
+    });
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+
+    // 那一轮答复流式 + 收口：预建流被收走，丙只出现一次、答复在其后
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "丙的答复" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(streamStore.getState("s1")).toBeNull();
+    });
+    const flats = commitFlats();
+    const guideCommit = flats.find((f) => f.includes("引导丙"));
+    expect(guideCommit).toBeDefined();
+    // 恰一次：引导丙只在回合收尾那一次提交里出现（改发轮的提交只有答复）
+    expect(flats.filter((f) => f.includes("引导丙"))).toHaveLength(1);
+    expect(guideCommit!.indexOf("主回合答复")).toBeGreaterThan(0);
+    expect(guideCommit!.indexOf("引导丙")).toBeGreaterThan(guideCommit!.indexOf("主回合答复"));
+    const answerCommit = flats[flats.length - 1];
+    expect(answerCommit).toContain("丙的答复");
+    expect(answerCommit).not.toContain("引导丙");
+  });
+
+  it("收口改发（残留已投引擎）的回显：认领不了也不吃掉队首——下一条引导照常投递、提交", async () => {
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "回复1段" } } as never);
+    // 引导乙已交给引擎（停在 pi 队列，收口时被运行时改作新消息）；引导丙还没投
+    steerCoordinator.stage("s1", "引导乙", undefined, CTX, true);
+    steerCoordinator.stage("s1", "引导丙", undefined, CTX, false);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    // 队首（乙，已投）不重复投；leftover 提交乙并消费，丙留在队列等下一轮闸门
+    expect(steerCoordinator.textsOf("s1")).toEqual(["引导丙"]);
+
+    // 乙改作新消息的回显到达：乙的条目早已消费——不得吃掉丙（改前：无匹配
+    // 兜底删队首，丙凭空消失、永远没人投）
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "引导乙" },
+    });
+    expect(steerCoordinator.textsOf("s1")).toEqual(["引导丙"]);
+
+    // 乙那轮答复收口：闸门投丙、leftover 提交丙（先乙后丙，按先后）
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "乙的答复" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(invokeCommand).toHaveBeenCalledWith("steer_chat", expect.objectContaining({
+        sessionId: "s1",
+        message: "引导丙",
+      }));
+    });
+    const flats = commitFlats();
+    expect(flats[0]).toContain("引导乙");
+    expect(flats[0]).not.toContain("引导丙");
+    const followUpCommit = flats[flats.length - 1];
+    expect(followUpCommit).toContain("乙的答复");
+    expect(followUpCommit.indexOf("引导丙")).toBeGreaterThan(followUpCommit.indexOf("乙的答复"));
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+  });
+
+  it("后端自己交给引擎的话被改作新消息（本页待发送区里没有它、也没有流）：回显到达时先把它画成本轮的用户消息，回复接在后面", async () => {
+    // 人在看板上给执行中的步骤「推进」、主智能体让引擎给某一步补话——话是后端直接交给引擎的，
+    // 本页面的待发送区里没有它。上一轮收口：流被收走。
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "上一轮答复" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(streamStore.getState("s1")).toBeNull();
+    });
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+
+    // 运行时把它改作一条新消息发出，回显按 steer_injected 到达：页面上先有这句话的用户气泡
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "steer_injected", content: "补的话" },
+    });
+    expect(steerCoordinator.isEmpty("s1")).toBe(true);
+    expect(streamStore.getState("s1")?.pendingUserMessage).toBe("补的话");
+
+    // 这一轮答复、收口：提交里有这句话和它的答复，先后对
+    streamStore.push("s1", { session_id: "s1", event_type: "text_delta", data: { kind: "text_delta", delta: "对补的话的答复" } } as never);
+    emit({
+      agent_id: "jishu-self",
+      session_id: "s1",
+      data: { kind: "turn_complete", reason: "Complete", usage: null },
+    });
+    await vi.waitFor(() => {
+      expect(streamStore.getState("s1")).toBeNull();
+    });
+    const flats = commitFlats();
+    const last = flats[flats.length - 1];
+    expect(last).toContain("补的话");
+    expect(last.indexOf("对补的话的答复")).toBeGreaterThan(last.indexOf("补的话"));
+  });
+});
+
 // v0.10.0 需求6-A：思考档位按会话记——事件管线这一半（显示值那一半见 chat-core/use-thinking-level.test.tsx）。
 describe("v0.10.0 需求6-A：思考档位事件只认正在查看的会话", () => {
   let deps: ReturnType<typeof makeDeps>;

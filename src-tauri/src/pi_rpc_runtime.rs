@@ -850,6 +850,10 @@ async fn pi_rpc_connection_loop(
     // v0.8.0 需求10：经 Steer 命令注入的文本登记——用于区分 pi 回显的
     // message_start(role=user) 是真引导还是普通 prompt 送达。
     let mut steer_texts: Vec<String> = Vec::new();
+    // 需求9：最近一条「改作新消息发出」的引导。它留在 steer_texts 里只为等
+    // 引擎的回显认领（SteerInjected）；改发是一次性交付，这一轮收口时把登记
+    // 退役——回显被展开变形认领不了也不得再改发（否则一轮接一轮无限重发）。
+    let mut resent_steer_in_flight: Option<String> = None;
     // 需求9：运行时自己排给下一轮循环的命令。pi 1.8.0 的 steer 只入队，队列
     // 只在回合进行中被取用——回合之外到达的引导改作一条新消息时，把 Prompt
     // 排在这里，下一轮循环头部先取它、按 Idle 态原有的 Prompt 路径原样发出
@@ -1134,8 +1138,10 @@ async fn pi_rpc_connection_loop(
                         // 一次）。此刻 Idle（回合已收场或引擎空着）：发 steer 只会
                         // 让文本永远停在 pi 队列里，没有人起下一轮回答它——不发
                         // steer，把停着的引导改作一条新消息发出（清队 + 排给下一
-                        // 轮循环）。前端已把这条引导提交成用户消息在等回复，缺的
-                        // 就是一轮真的跑起来。回合中途的引导照旧注入，一字不变。
+                        // 轮循环）。前端已在 turn_complete 把这条引导提交成用户消
+                        // 息、预建了等回复的流：这轮改发起来的回合就是那条流的收
+                        // 尾，引擎的回显也仍按 SteerInjected 交代（登记保留，见
+                        // resend_parked_steer）。回合中途的引导照旧注入，一字不变。
                         if matches!(state, LoopState::Idle) {
                             // 改发的是刚到的这一条（前端正等它的回复）：登记里若留着更早的残留
                             //（上一条 prompt 被引擎拒收、没经收场就回到了 Idle），不能让残留把它顶掉。
@@ -1144,6 +1150,7 @@ async fn pi_rpc_connection_loop(
                                 &session_id,
                                 msg.clone(),
                                 &mut steer_texts,
+                                &mut resent_steer_in_flight,
                                 &mut internal_clear,
                                 &mut queued_cmd,
                                 &devlog,
@@ -2074,6 +2081,17 @@ async fn pi_rpc_connection_loop(
                             None => events,
                         };
 
+                        // 需求9：改发引导的回显被认领（SteerInjected）——在途标记
+                        // 就地了结：交付已确认，收口不再退役登记。若同文的新引导
+                        // 恰在其间入队，登记留给它（收口照常改发那条）。
+                        if let Some(resent) = resent_steer_in_flight.as_deref() {
+                            if events.iter().any(|event| {
+                                matches!(event, NormalizedEvent::SteerInjected { content } if content == resent)
+                            }) {
+                                resent_steer_in_flight = None;
+                            }
+                        }
+
                         // v0.8.0 需求10：回合用量按【分段】入 SQLite（记录类
                         // 数据优先 SQLite 的开发原则）。pi 的 turn_end 每个生成
                         // 分段都携带 usage——工具循环的中间段以 toolUse 停止、
@@ -2409,6 +2427,16 @@ async fn pi_rpc_connection_loop(
                                 &session_id,
                                 json!({ "resent_buffered": resent_buffered, "aborted": settled_aborted }),
                             );
+                            // 需求9：上一轮「改作新消息」的引导在此退役——它的回显
+                            //（引擎落盘这条用户消息）早于回复开始，此刻还没认领就
+                            // 是落盘文本被展开变形对不上了。改发是一次性交付，把
+                            // 这笔登记移除：不重发（会一轮接一轮无限发），也不留
+                            // 给之后的收场误当成「停着的引导」。
+                            if let Some(resent) = resent_steer_in_flight.take() {
+                                if let Some(idx) = steer_texts.iter().position(|s| *s == resent) {
+                                    steer_texts.remove(idx);
+                                }
+                            }
                             // 需求9：收口后看有没有停在 pi 队列里的引导要改作新
                             // 消息。中止的那一轮：pi 的队列已被取消路径的
                             // clear_queue 清掉，这些文本不会再有注入事件来认，留着
@@ -2429,6 +2457,7 @@ async fn pi_rpc_connection_loop(
                                         &session_id,
                                         text,
                                         &mut steer_texts,
+                                        &mut resent_steer_in_flight,
                                         &mut internal_clear,
                                         &mut queued_cmd,
                                         &devlog,
@@ -2743,16 +2772,29 @@ async fn cancel_all_pending_interactions(
 /// 随 `clear_queue` 从 pi 队列清掉（不取回，不会再有注入事件），清队的回执由 `internal_clear`
 /// 标记，steering 文本不报给界面。改发的 Prompt 排给下一轮循环，按 Idle 态原有的 Prompt 路径
 /// 原样发出（入口账、看门狗、Prompting 状态、首条消息的处理全部复用）。
+///
+/// 改发的这条**保留登记**（其余残留随清队作废移除）：引擎回显这条用户消息时，
+/// normalize 仍按登记认出它、以 SteerInjected 交代——界面听到的是与回合中途
+/// 注入同一句话（「你那条引导送达了」），而不是一条来历不明的用户消息。前端
+/// 在 turn_complete 已把气泡自己提交、预建了等回复的流；那条流的收尾就是这
+/// 次改发起来的这一轮。登记只在等这一个回显：改发记入 `resent_in_flight`，
+/// 这轮收口时退役（见 settle 分支）——回显被展开变形认领不了也不再重发，防
+/// 一轮接一轮无限改发。
 async fn resend_parked_steer(
     stdin: &Arc<TokioMutex<ChildStdin>>,
     session_id: &str,
     text: String,
     steer_texts: &mut Vec<String>,
+    resent_in_flight: &mut Option<String>,
     internal_clear: &mut bool,
     queued_cmd: &mut Option<AcpCommand>,
     devlog: &DevLogEmit,
 ) {
+    // 只留被改发这一条的登记，其余残留随清队作废移除（它们还在前端的引导
+    // 队列里，由前端逐条再投、到时各自重新登记）。
     steer_texts.clear();
+    steer_texts.push(text.clone());
+    *resent_in_flight = Some(text.clone());
     *internal_clear = true;
     let _ = send_pi_command(stdin, &json!({ "type": "clear_queue" })).await;
     *queued_cmd = Some(AcpCommand::Prompt(PromptPayload::from(text.clone())));

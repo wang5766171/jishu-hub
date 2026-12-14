@@ -2130,7 +2130,11 @@ let extHeld = null;
 let steerQueue = [];
 const persistUser = (m) => {
   const text = m.message.startsWith('/skill:') ? 'EXPANDED SKILL BODY' : m.message;
-  send({ type: 'message_start', message: { role: 'user', content: [] } });
+  // message_start 就带全文：真实 pi 对每条送达的用户消息都这样回显（normalize
+  // 按 pending_steers 文本匹配区分「引导」与「普通消息」正依赖这一点）；空
+  // content 会让改作新消息的引导只在 message_end 被静默销账、界面上没有任何
+  // 事件可认。
+  send({ type: 'message_start', message: { role: 'user', content: [{ type: 'text', text }] } });
   send({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() } });
   log('PERSIST ' + text);
 };
@@ -4057,9 +4061,9 @@ async fn steer_while_idle_is_resent_as_prompt_without_steer_command() {
     assert!(clear_line < prompt_line, "先清队、再发新消息");
     assert_eq!(pi.engine_prompts(), vec!["idle-beta-req9".to_string()]);
     assert_eq!(
-        pi.user_messages(),
+        pi.steer_injections(),
         vec!["idle-beta-req9".to_string()],
-        "改作的新消息按用户消息上屏"
+        "改作的引导照旧按引导注入交代（前端已自己提交气泡，不再当用户消息重复报）"
     );
     assert_eq!(
         pi.events(),
@@ -4375,9 +4379,9 @@ async fn internal_clear_receipt_reports_only_follow_ups() {
     );
     assert_eq!(pi.engine_prompts(), vec!["parked-alpha-req9".to_string()]);
     assert_eq!(
-        pi.user_messages(),
+        pi.steer_injections(),
         vec!["parked-alpha-req9".to_string()],
-        "改作的新消息照常上屏"
+        "改作的引导照旧按引导注入交代（单一事件来源，不当用户消息重复报）"
     );
     crate::pending_messages::drop_session(session);
 }
@@ -4437,8 +4441,9 @@ async fn cancel_path_clear_queue_receipt_still_reports_steering() {
     crate::pending_messages::drop_session(session);
 }
 
-/// g：改作新消息之后引擎正常走完一轮——前端收得到这一轮的用户消息内容和
-/// turn_complete。修坏（收口不 flush）必红。
+/// g：改作新消息之后引擎正常走完一轮——前端收得到这一轮的引导认领
+/// （SteerInjected）和 turn_complete（预建等待流的指定收尾人）。修坏（收口
+/// 不 flush、或回显改回普通用户消息）必红。
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // 同既有假引擎用例：环境锁整段持有（串行化假引擎用例），跨 await 是有意的
 async fn resent_parked_steer_runs_a_full_turn_to_the_frontend() {
@@ -4487,9 +4492,15 @@ async fn resent_parked_steer_runs_a_full_turn_to_the_frontend() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     assert_eq!(
+        pi.steer_injections(),
+        vec!["parked-alpha-req9".to_string()],
+        "改作的引导按引导注入交代：前端在 turn_complete 已自己提交气泡，\
+         这里只认领送达，不再发一条用户消息（否则界面同文双气泡）"
+    );
+    assert_eq!(
         pi.user_messages(),
-        vec!["first-g".to_string(), "parked-alpha-req9".to_string()],
-        "改作的新消息按用户消息上屏"
+        vec!["first-g".to_string()],
+        "改作的引导不再当用户消息上屏"
     );
     assert_eq!(
         pi.engine_prompts(),
@@ -4501,6 +4512,137 @@ async fn resent_parked_steer_runs_a_full_turn_to_the_frontend() {
             "turn_complete:Complete".to_string(),
             "turn_complete:Complete".to_string()
         ]
+    );
+    crate::pending_messages::drop_session(session);
+}
+
+/// i（单一交代契约）：引导无论怎么送进引擎——回合中途注入、引擎空着时改作
+/// 新消息——到达界面都必须是同一种事件（SteerInjected）。改前：改发时清掉
+/// 登记，引擎对这条新消息的回显被 normalize 当成来历不明的 UserMessage；而
+/// 前端在 turn_complete 已经把这条引导自己提交成用户消息、预建了等回复的
+/// 流（等的是「注入」语义），两边说法对不上——同文双气泡、预建流没人来收
+/// （真机 NF-L2：第三个引导恰在回合收尾那一下到达，界面多一个同文气泡、
+/// 「正在赶来」永挂）。修坏（改发时清登记）必红。
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // 同既有假引擎用例：环境锁整段持有（串行化假引擎用例），跨 await 是有意的
+async fn resent_parked_steer_echo_arrives_as_steer_injected_not_user_message() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 需求9 回归测试");
+        return;
+    }
+    let _guard = lock_env();
+    let session = "req9-one-story";
+    crate::pending_messages::drop_session(session);
+    let pi = FakePi::spawn(
+        "req9-one-story",
+        session,
+        "hold",
+        Some("story-first".to_string().into()),
+        &[("FAKE_PI_STEER", "echo")],
+    )
+    .await;
+    pi.wait_engine("SENT agent_start").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // 第一条：回合中途注入（pi 在回合里取用队列、回显 user 消息）。
+    pi.control
+        .steer("story-alpha".to_string())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    pi.control
+        .set_thinking_level("high".to_string())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Complete").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // 第二条：引擎已 Idle（回合收场后到达）——运行时改作一条新消息发出，
+    // 引擎把它当一轮跑完。它的回显必须仍按引导注入交代。
+    pi.control
+        .steer("story-beta".to_string())
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + FAKE_PI_WAIT;
+    while pi
+        .events()
+        .iter()
+        .filter(|tag| *tag == "turn_complete:Complete")
+        .count()
+        < 2
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "改作的新消息没有跑完一轮：{:?}",
+            pi.events()
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(
+        pi.steer_injections(),
+        vec!["story-alpha".to_string(), "story-beta".to_string()],
+        "两条引导（中途注入 / 空闲改发）到达界面是同一种交代：{:?} / {:?}",
+        pi.steer_injections(),
+        pi.user_messages()
+    );
+    assert_eq!(
+        pi.user_messages(),
+        vec!["story-first".to_string()],
+        "改发的引导不再是来历不明的用户消息（气泡由前端 turn_complete 自己提交）"
+    );
+    assert_eq!(
+        pi.engine_prompts(),
+        vec!["story-first".to_string(), "story-beta".to_string()]
+    );
+    assert_eq!(
+        pi.engine_count("\"type\":\"steer\""),
+        1,
+        "只有中途那条转发过 steer：{:?}",
+        pi.engine_log()
+    );
+    crate::pending_messages::drop_session(session);
+}
+
+/// j（防重复改发）：改作新消息的那条引导，引擎落盘的文本可能被展开变形
+/// （`/skill:` 等），回显认领不了登记。改发是一次性交付——这一轮收口时把
+/// 在途登记退役，不得再当成「停着的引导」重发一遍（修坏：一轮接一轮无限
+/// 改发）。撤掉收口的在途退役必红。
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // 同既有假引擎用例：环境锁整段持有（串行化假引擎用例），跨 await 是有意的
+async fn expanded_resent_guide_is_not_resent_again_at_next_settle() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 需求9 回归测试");
+        return;
+    }
+    let _guard = lock_env();
+    let session = "req9-no-resent-loop";
+    crate::pending_messages::drop_session(session);
+    let pi = FakePi::spawn("req9-no-resent-loop", session, "turn", None, &[]).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // 引擎空着收到一条会被引擎展开的引导——改作新消息发出、引擎跑完一轮。
+    pi.control
+        .steer("/skill:demo-req9".to_string())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Complete").await;
+    // 收口之后若在途登记没退役，下一轮收口会把它再改发一遍——多等两轮的
+    // 窗口让重复暴露出来。
+    tokio::time::sleep(Duration::from_millis(700)).await;
+
+    assert_eq!(
+        pi.engine_prompts(),
+        vec!["/skill:demo-req9".to_string()],
+        "展开变形的引导只改发一次（不得无限重发）：{:?}",
+        pi.engine_log()
+    );
+    assert_eq!(
+        pi.engine_count("\"type\":\"clear_queue\""),
+        1,
+        "只清一次队：{:?}",
+        pi.engine_log()
     );
     crate::pending_messages::drop_session(session);
 }

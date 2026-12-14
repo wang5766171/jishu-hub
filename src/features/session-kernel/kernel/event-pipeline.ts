@@ -387,8 +387,21 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
         // 消费精确匹配队首文本；提交路径（turn_complete 交错）同步改为以
         // 流内 steerTexts 为源。
         if (chunk.data.kind === "steer_injected") {
-          const queueKey0 = steerCoordinator.isEmpty(finalKeyRef(cid)) ? cid : finalKeyRef(cid);
+          const finalKey0 = finalKeyRef(cid);
+          const queueKey0 = steerCoordinator.isEmpty(finalKey0) ? cid : finalKey0;
+          // 不在本页待发送区里、此刻也没有流的引导：是后端自己交给引擎的（人在看板上给执行中的步骤
+          // 推进、主智能体让引擎给某一步补话），回合之外到达、被运行时改作一条新消息发出——接下来
+          // 的一轮就是回答它。先把它画成本轮的用户消息（和人在这里发了一句一样）；不画的话，这一轮的
+          // 回复下面就没有这句话，要等重新读会话才出现。
+          const fromElsewhere =
+            steerCoordinator.isEmpty(queueKey0) && streamStore.getState(cid) === null;
           steerCoordinator.consumeInjected(queueKey0, chunk.data.content);
+          if (fromElsewhere && chunk.data.content) {
+            streamStore.start(finalKey0, chunk.data.content);
+            if (cid !== finalKey0) streamStore.alias(finalKey0, cid);
+            deps.pendingReplyStartedAtRef.current.set(finalKey0, Date.now());
+            continue;
+          }
         }
 
         // 需求1 A7：会话内 thinking 生效值（Pi clamp 后）回传。
@@ -822,9 +835,12 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           const steerTexts = state?.steerTexts ?? [];
           const queuedSteers = steerCoordinator.queueOf(steerQueueKey);
           // 需求11-2（逐条投递）：回合完成且引导队列仍有未投递条目 → 投下
-          // 一条（此刻 pi 已 Idle，steer 进 pi 队列由其开新回合注入；注入
-          // 回执 steer_injected 照常消占位）。队首之外的条目在本轮发送时
-          // 已被闸门拦下（chat-page onGuideStaged），队列里的就是待投递集。
+          // 一条。此刻 pi 已 Idle：运行时把它改作一条新消息、起一轮来回答
+          //（见 pi_rpc_runtime resend_parked_steer），引擎对这条消息的回显
+          // 仍按 steer_injected 交代——与回合中途注入同一句话。多数时候该条
+          // 已被下方 leftover 分支提交并消费，回显只是送达确认（认领不了也不
+          // 动队列，见 consumeInjected）。队首之外的条目在本轮发送时已被闸门
+          // 拦下（chat-page onGuideStaged），队列里的就是待投递集。
           // v0.9.8 评审修复轮 R2：中止的回合不在这里投——引擎的引导队列已被
           // 清空，残留的引导由下方的中止收口作为新消息重发。此前闸门写的是
           // 小写 "aborted"，与回执的实际取值（"Aborted"）永不相等，中止时也会
@@ -1205,13 +1221,14 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
             // resolved key + re-alias cid so response chunks route correctly
             // after the drop cleared the alias map.
             //
-            // No timeout: the response turn is guaranteed (Pi delivers the
-            // queued steer one-at-a-time), so the state is always resolved —
-            // either content arrives (fills it; the indicator is naturally
-            // replaced by the reply) or the response turn's turn_complete
-            // fires (drops the state, covering empty or error responses). An
-            // arbitrary cutoff would kill the indicator before a slow model's
-            // first token, exactly the bug we're fixing.
+            // No timeout: the answering turn is guaranteed — the runtime
+            // itself converts the idle guide into a fresh prompt turn (the
+            // guide's steer_injected echo confirms delivery), so this state
+            // always has a designated collector: either content arrives (fills
+            // it; the indicator is naturally replaced by the reply) or that
+            // turn's turn_complete fires (drops the state, covering empty or
+            // error responses). An arbitrary cutoff would kill the indicator
+            // before a slow model's first token, exactly the bug we're fixing.
             streamStore.start(finalKey, null, [], { committedUserMessage: true });
             if (cid !== finalKey) streamStore.alias(finalKey, cid);
             deps.pendingReplyStartedAtRef.current.set(finalKey, Date.now());

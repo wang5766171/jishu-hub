@@ -101,6 +101,20 @@ describe("评审修复轮 R2：引导重发的地址来自该会话真实入队�
     expect(steerCoordinator.isEmpty(key)).toBe(true);
   });
 
+  it("改作新消息的回显（条目已在 turn_complete 提交消费）：文本对不上也不吃队首——下一条（未投引擎）不能被吃掉", () => {
+    const key = "resent-echo";
+    // 已投引擎的那条被收口改作新消息；turn_complete 的 leftover 已提交并消费它
+    steerCoordinator.stage(key, "改发的引导", undefined, CTX, true);
+    steerCoordinator.consume(key, 1);
+    // 队首换成等下一轮闸门投递的下一条（还没交给引擎）
+    steerCoordinator.stage(key, "下一条引导", undefined, CTX, false);
+
+    // 改发消息的回显到达（按 steer_injected 交代），条目早已不在队列
+    steerCoordinator.consumeInjected(key, "改发的引导");
+
+    expect(steerCoordinator.textsOf(key)).toEqual(["下一条引导"]);
+  });
+
   it("需求9：markQueuedHeadSent 只标记队首、幂等；队列空时无事发生", () => {
     const key = "mark-head";
     steerCoordinator.stage(key, "引导A", undefined, CTX, false);

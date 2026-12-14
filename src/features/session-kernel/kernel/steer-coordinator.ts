@@ -118,16 +118,27 @@ export class SteerCoordinator {
 
   /**
    * 注入兑现（steer_injected 到达）：pi 已把该条从队转 turn 消息——按文本
-   * 移除（匹配队首优先；展开变形时按最旧条目兜底）。占位随队列投影消失，
-   * 与流内 steerTexts 的「已注入隐藏」双保险。
+   * 移除（匹配队首优先）。占位随队列投影消失，与流内 steerTexts 的「已注入
+   * 隐藏」双保险。文本对不上时只兜底「最旧且已交给引擎」的那条（pi 入队前
+   * 做 skill/模板展开，回传文本可能与原文不等）；没交给过引擎的队首绝不能
+   * 吃——被运行时改作新消息的引导，其回显到达时这条早已在 turn_complete 的
+   * leftover 分支提交并消费，此刻队首是等着下一轮投递的下一条引导，把它吃
+   * 掉它就永远没人投（改发引导后面还排着引导时必现）。
    */
   consumeInjected(key: string, text: string): void {
     devLog("steer", "consumeInjected", { key, text: text.slice(0, 60) });
     const s = this.sessions.get(key);
     if (!s || s.queue.length === 0) return;
     const idx = s.queue.findIndex((q) => q.text === text);
-    const at = idx >= 0 ? idx : 0;
-    s.queue.splice(at, 1);
+    if (idx >= 0) {
+      s.queue.splice(idx, 1);
+    } else if (s.queue[0].sentToEngine) {
+      // 展开变形兜底：这条注入的出处是「已交给引擎」的最旧条目。
+      s.queue.splice(0, 1);
+    } else {
+      // 认领不了也无处可归（改发引导的迟到回显）：不动队列。
+      return;
+    }
     if (s.queue.length === 0 && s.pendingResend.length === 0) {
       this.sessions.delete(key);
     }
