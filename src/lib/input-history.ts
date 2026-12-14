@@ -82,10 +82,14 @@ export async function loadInputHistory(projectId: string | null | undefined): Pr
 
 export async function loadSessionDraft(draftKey: string | null | undefined): Promise<void> {
   if (!draftKey) return;
+  // 本地还有没写完后端的改动：后端那一份是旧的，不读它来盖界面。输入框刚卸下又装回的那一下就是这样
+  //（打完字 400ms 内切走再切回）：读回来的是空串，刚打的字会被它盖掉、随后连后端那份也被写成空。
+  if (dirtyDrafts.has(draftKey)) return;
+  const revision = draftRevision.get(draftKey) ?? 0;
   try {
     const text = await invokeCommand<string | null>("composer_draft_get", { draftKey });
-    // 这份草稿刚随会话号挪过来（见 carrySessionDraft）：后端那一份这时还是空的，不拿它盖掉。
-    if (carriedDraftKeys.delete(draftKey)) return;
+    // 读后端的这一会儿本地又改了（或有了还没写完的改动）：读回来的是旧的，不盖。
+    if ((draftRevision.get(draftKey) ?? 0) !== revision || dirtyDrafts.has(draftKey)) return;
     draftCache.set(draftKey, typeof text === "string" ? text : "");
     emit();
   } catch (e) {
@@ -93,17 +97,27 @@ export async function loadSessionDraft(draftKey: string | null | undefined): Pro
   }
 }
 
-/** 刚随会话号挪过来的草稿键：紧跟着的那一次异步读不拿后端的旧值盖掉它（挪完就读走这个标记）。 */
-const carriedDraftKeys = new Set<string>();
+/** 本地改动的序号（每把草稿键一个）：读后端之前记一下、回来以后对一下，写后端之前记一下、写完以后对一下。 */
+const draftRevision = new Map<string, number>();
+/** 还没写完后端的草稿键：本地改过，那一次（或排队着的几次）写还没被后端收下。 */
+const dirtyDrafts = new Set<string>();
+
+function markDraftChanged(draftKey: string) {
+  draftRevision.set(draftKey, (draftRevision.get(draftKey) ?? 0) + 1);
+  dirtyDrafts.add(draftKey);
+}
 
 /** 同一个对话换了会话号（新对话的第一句发出去以后，会话号才出来）：把草稿挪到新会话号名下。
  *  发送在途（等引擎起来）的那一两秒里接着打的字存在「新会话」那把键下——不挪的话，输入框按新会话号的
  *  草稿（还是空的）重画，刚打的字就没了。挪过去的同时把旧键下清掉（同一份字不留两处：下一回新对话不该带着它）。 */
 export function carrySessionDraft(toKey: string, fromKey: string | null | undefined, text: string): void {
   draftCache.set(toKey, text);
-  carriedDraftKeys.add(toKey);
+  markDraftChanged(toKey);
   const moved = Boolean(fromKey) && fromKey !== toKey;
-  if (moved) draftCache.set(fromKey as string, "");
+  if (moved) {
+    draftCache.set(fromKey as string, "");
+    markDraftChanged(fromKey as string);
+  }
   emit();
   scheduleDraftWrite(toKey);
   if (moved) scheduleDraftWrite(fromKey as string);
@@ -154,8 +168,12 @@ const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function writeDraftNow(draftKey: string): void {
   const text = draftCache.get(draftKey) ?? "";
+  const revision = draftRevision.get(draftKey) ?? 0;
   enqueueWrite(`draft:${draftKey}`, async () => {
     await invokeCommand<void>("composer_draft_set", { draftKey, text });
+    // 后端收下了这一次的改动，这一笔才算写完。写着的过程中又改过的不算（那一次另有写排队着）；
+    // 写失败（上面这一句抛出去）也不算：后端那一份还是旧的，读回来不能盖界面。
+    if ((draftRevision.get(draftKey) ?? 0) === revision) dirtyDrafts.delete(draftKey);
   });
 }
 
@@ -175,6 +193,7 @@ export function setSessionDraft(sessionKey: string | null | undefined, text: str
   if (!sessionKey) return;
   if ((draftCache.get(sessionKey) ?? "") === text) return;
   draftCache.set(sessionKey, text);
+  markDraftChanged(sessionKey);
   emit();
   scheduleDraftWrite(sessionKey);
 }
@@ -340,7 +359,8 @@ export function resetComposerStateForTest(): void {
   for (const timer of draftTimers.values()) clearTimeout(timer);
   draftTimers.clear();
   writeQueues.clear();
-  carriedDraftKeys.clear();
+  draftRevision.clear();
+  dirtyDrafts.clear();
   writeGeneration += 1; // 在飞的旧写链作废（clear 取消不了已排程的 Promise）
   migrationDone = false;
   emit();

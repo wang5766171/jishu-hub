@@ -185,6 +185,79 @@ describe("会话草稿（内存缓存 + composer_draft_*）", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(invokeCommand).toHaveBeenCalledTimes(1);
   });
+
+  it("打完字 400ms 内输入框卸下又装回（读回来的是后端的旧值）：不盖掉刚打的字；写完以后再读照常", async () => {
+    vi.useFakeTimers();
+    setSessionDraft("p1:s3", "刚打的字"); // 还在防抖窗口里，后端那一份是空的
+    await act(async () => {
+      await loadSessionDraft("p1:s3"); // 钩子挂载时发起的读：本地有没写完的，根本不去读
+    });
+    expect(getSessionDraft("p1:s3")).toBe("刚打的字");
+    expect(callsOf("composer_draft_get")).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_set", { draftKey: "p1:s3", text: "刚打的字" });
+    // 写完以后：后端是权威，读回来什么就是什么
+    invokeCommand.mockResolvedValueOnce("别处改过的");
+    await act(async () => {
+      await loadSessionDraft("p1:s3");
+    });
+    expect(getSessionDraft("p1:s3")).toBe("别处改过的");
+  });
+
+  it("读后端的这一会儿本地改了：读回来的旧值不盖", async () => {
+    let resolveLoad!: (value: unknown) => void;
+    invokeCommand.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveLoad = resolve;
+    }));
+    const loading = loadSessionDraft("p1:s4");
+    setSessionDraft("p1:s4", "读的过程里打的");
+    resolveLoad("后端里的旧值");
+    await act(async () => {
+      await loading;
+    });
+    expect(getSessionDraft("p1:s4")).toBe("读的过程里打的");
+  });
+
+  it("写没成功（后端报错）：这一笔一直算没写完，读回来的旧值不盖", async () => {
+    vi.useFakeTimers();
+    setSessionDraft("p1:s5", "没写成的字");
+    invokeCommand.mockRejectedValueOnce(new Error("boom"));
+    await vi.advanceTimersByTimeAsync(400);
+    invokeCommand.mockResolvedValueOnce("上一回存的");
+    await act(async () => {
+      await loadSessionDraft("p1:s5");
+    });
+    expect(getSessionDraft("p1:s5")).toBe("没写成的字");
+  });
+
+  it("前一笔还挂着没回来时又改了：前一笔写完不算数，要等后一笔写完才让读回来的值盖", async () => {
+    vi.useFakeTimers();
+    let resolveFirst!: () => void;
+    invokeCommand.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    }));
+    setSessionDraft("p1:s6", "第一版");
+    await vi.advanceTimersByTimeAsync(400); // 第一笔写发出去了，挂着
+    setSessionDraft("p1:s6", "第二版"); // 这一会儿又改了，第二笔排队着
+    await vi.advanceTimersByTimeAsync(400);
+    resolveFirst(); // 第一笔回来：后端收下的只是第一版
+    invokeCommand.mockResolvedValueOnce("第一版");
+    await act(async () => {
+      await loadSessionDraft("p1:s6");
+    });
+    expect(getSessionDraft("p1:s6")).toBe("第二版"); // 第二笔还没写完：不盖
+    invokeCommand.mockResolvedValueOnce("第二版");
+    await act(async () => {
+      await drain();
+      await loadSessionDraft("p1:s6");
+    });
+    expect(getSessionDraft("p1:s6")).toBe("第二版");
+    invokeCommand.mockResolvedValueOnce("写完以后别处改的");
+    await act(async () => {
+      await loadSessionDraft("p1:s6");
+    });
+    expect(getSessionDraft("p1:s6")).toBe("写完以后别处改的");
+  });
 });
 
 describe("一次性搬迁（localStorage 旧键 → 后端，逐键独立）", () => {
@@ -345,18 +418,30 @@ describe("草稿跟着会话号走（新对话的第一句发出去以后会话�
     expect(getSessionDraft("p:new")).toBe("");
   });
 
-  it("挪过去以后紧跟着的那一次异步读（后端那一份还是空的）不盖掉它；再下一次读照常", async () => {
+  it("挪过去以后紧跟着的那一次异步读（后端那一份还是空的）不盖掉它；等这一笔写完后端，下一次读照常", async () => {
+    vi.useFakeTimers();
     let resolveLoad!: (value: unknown) => void;
     invokeCommand.mockImplementationOnce(() => new Promise((resolve) => {
       resolveLoad = resolve;
     }));
-    const loading = loadSessionDraft("p:real-1"); // 会话号换了：钩子发起的那一次读，还没回来
+    let loading!: Promise<void>;
+    act(() => {
+      loading = loadSessionDraft("p:real-1"); // 会话号换了：钩子发起的那一次读，还没回来
+    });
     carrySessionDraft("p:real-1", "p:new", "第二句");
     resolveLoad(null); // 后端：这个会话号下还没有草稿
     await act(async () => {
       await loading;
     });
     expect(getSessionDraft("p:real-1")).toBe("第二句");
+    // 这一笔还在 400ms 防抖里、没写完后端：这时候再读，后端那一份还是旧的，照样不盖
+    invokeCommand.mockResolvedValueOnce("不该出现的旧值");
+    await act(async () => {
+      await loadSessionDraft("p:real-1");
+    });
+    expect(getSessionDraft("p:real-1")).toBe("第二句");
+    await vi.advanceTimersByTimeAsync(400); // 写完后端
+    expect(invokeCommand).toHaveBeenCalledWith("composer_draft_set", { draftKey: "p:real-1", text: "第二句" });
     invokeCommand.mockResolvedValueOnce("后来存的");
     await act(async () => {
       await loadSessionDraft("p:real-1");
