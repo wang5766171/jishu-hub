@@ -578,4 +578,70 @@ export const conversationCases = [
       return { 甲: a, 乙: b, 甲答完: afterA, 换乙没发: afterPickB, 切走回来: afterBack, 乙答完: afterB, 换回甲没发: afterPickA2 };
     },
   },
+  {
+    id: "C10",
+    name: "提问卡挂着的时候切到别的页面再回来：活卡还在、答得了、回合接着走",
+    feature: "等回答的提问卡",
+    steps: "新对话 → 让智能体用提问工具问一个问题（选项二选一，答完复述）→ 等活卡出来 → 切到任务指挥台 → 回到会话 → 读活卡 → 选第一项提交 → 等回合结束",
+    expect: "回来以后输入框上方那张能选、能提交的活卡还在（不是只剩一张写着「（未回答）」的只读卡）；答了以后回合接着走完，助手复述你的选择，会话不再显示进行中。模型没有调提问工具时如实跳过",
+    needs: "model",
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.gone("正在初始化智能体引擎", 120000);
+      await app.ensureWorkspace();
+      await app.closeGuideCards();
+      await settleWorkspace(ctx);
+      const card = page.locator("[data-interaction-composer]").first();
+      const rows = app.sidebar().locator("button.flex-col.items-start").filter({ has: page.locator("span.truncate[title]") });
+      await app.newConversation();
+      await expect(page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
+      await app.send("请调用 ask_user_question 工具问我一个问题：喜欢红色还是蓝色？给我两个选项。等我回答以后，把我的选择复述一遍，不要做别的事。");
+      const raised = await card.waitFor({ state: "visible", timeout: 60000 }).then(() => true, () => false);
+      if (!raised) {
+        await app.waitTurn({ budgetMs: 120000 }).catch(() => {});
+        ctx.skip("模型没有调提问工具，活卡没出来");
+      }
+      await app.sleep(800);
+      const before = {
+        options: await card.locator("button[aria-pressed]").count(),
+        submit: await card.locator("button").filter({ hasText: /提交|Submit/ }).count(),
+      };
+      // 切到任务指挥台（会话页整个卸掉），再回到这个会话
+      await page.locator('[data-workspace-entry="command-center"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 15000 });
+      await app.sleep(1500);
+      await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click();
+      await page.waitForFunction(() => !document.querySelector('[data-page="command-center"]'), null, { timeout: 15000 });
+      await app.sleep(800);
+      await rows.first().click();
+      await app.sleep(3000);
+      const back = {
+        options: await card.locator("button[aria-pressed]").count(),
+        submit: await card.locator("button").filter({ hasText: /提交|Submit/ }).count(),
+        stop: await page.locator('button[title="停止"]').count(),
+      };
+      await ctx.shot("C10-回到会话");
+      const bad = [];
+      if (back.options === 0 || back.submit === 0) bad.push(`回到会话以后活卡没了（选项 ${back.options} 个、提交钮 ${back.submit} 个）——引擎还在等这一答，人答不了`);
+      if (bad.length) {
+        // 别把挂着的回合留给下一条用例
+        const stop = page.locator('button[title="停止"]').first();
+        if (await stop.count()) await stop.click();
+        throw new Error(bad.join("；"));
+      }
+      const chosen = ((await card.locator("button[aria-pressed]").first().textContent()) || "").replace(/\s+/g, " ").trim();
+      await card.locator("button[aria-pressed]").first().click();
+      await card.locator("button").filter({ hasText: /提交|Submit/ }).first().click();
+      await app.waitTurn({ budgetMs: 120000 });
+      await app.waitIdle(3000, 60000);
+      const unanswered = await page.evaluate(() =>
+        [...document.querySelectorAll("p.font-semibold.leading-relaxed")].filter((p) => /未回答|No answer/.test(p.textContent || "")).length);
+      const stillStopping = await page.locator('button[title="停止"]').count();
+      if (unanswered > 0) bad.push("答完了，消息里那张只读的提问卡还写着「（未回答）」");
+      if (stillStopping > 0) bad.push("答完了会话还显示进行中");
+      await ctx.shot("C10-答完");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 切走前: before, 回来后: back, 选的: chosen, 答完还写着未回答的卡: unanswered, 答完还在进行中: stillStopping > 0 };
+    },
+  },
 ];
