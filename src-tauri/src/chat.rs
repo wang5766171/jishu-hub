@@ -1453,7 +1453,8 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
 
 /// 会话头右上角只读的模型名用：这个会话正在跑的那一轮里，最近一条开始回答的助手消息用的渠道 / 模型。
 /// 页面接上一条进行中的回合时问（`attachRunning` 那条路）——那时 `reply_model` 事件已经发过了，
-/// 页面没赶上；进程的句柄上记着。没有进程、或这一轮还没开始回答（模型还在想）就是 None。
+/// 页面没赶上；进程的句柄上记着。没有进程就是 None；这一轮还没开始回答（模型还在想）时给的是
+/// 这个进程里上一条开始回答的助手消息用的模型，一条都没答过才是 None。
 #[tauri::command]
 pub fn chat_turn_model(
     app: AppHandle,

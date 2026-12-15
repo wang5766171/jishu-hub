@@ -199,7 +199,7 @@ pub(super) fn agents_seg(
     )
 }
 
-/// 默认执行者之外、可以写进方案 `agent` 的执行智能体 id（[`agents_block`] 和对话里出方案的材料
+/// 默认执行者之外、可以写进方案 `agent` 的执行智能体 id（[`agents_seg`] 和对话里出方案的材料
 /// `command_center::talk::plan_brief_block` 共用这一份判定，不抄两份）。
 pub(super) fn other_agents<'a>(default_executor: &str, known_agents: &'a [String]) -> Vec<&'a str> {
     known_agents

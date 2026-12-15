@@ -92,7 +92,7 @@ export interface CommandCenterState {
    * 切页签进来，取消就是回到它那儿；表单里填的草稿由表单自己清掉）。要看哪个任务，点左栏的任务行。
    */
   closeCreateForm(): void;
-  /** 左栏「新建任务」：什么都不选、落回会话页签——那里是常规新会话页，直接说一句话就能发起任务。 */
+  /** 左栏「新建任务」：什么都不选，页签不动——停在看板就是新建任务表单，停在会话就是常规新会话页（直接说一句话发起任务）。 */
   startFromConversation(): void;
   /** 选中任务的详情；没选或还在读第一份时为 null。 */
   detail: TaskDetail | null;
