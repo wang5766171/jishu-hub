@@ -487,7 +487,7 @@ async function main() {
               停止钮: !!document.querySelector('button[title="停止"]:not([disabled])'),
               开着的弹层数: dialogs.length,
               开着的弹层: dialogs.map((d) => (d.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40)),
-              在管理页: !!document.querySelector('button[title="返回工作区"]') || (document.body.textContent || "").includes("返回工作区"),
+              在管理页: !!document.querySelector("[data-manage-back]"),
             };
           }).catch(() => null);
           log(`  失败现场：${path.join("screenshots", `${c.id}-失败现场.png`)}｜${JSON.stringify(row.scene)}`);
@@ -515,7 +515,7 @@ async function main() {
   };
 
   // 「已进入主界面」= 会话工作区或管理页任一可见（上一轮测试可能把应用停在管理页）
-  const mainUi = page.locator(".chat-sidebar").or(page.getByRole("button", { name: "返回工作区", exact: true })).first();
+  const mainUi = page.locator(".chat-sidebar").or(page.locator("[data-manage-back]")).first();
   const waitMainUi = (timeout) => mainUi.waitFor({ state: "visible", timeout }).then(() => true, () => false);
 
   try {

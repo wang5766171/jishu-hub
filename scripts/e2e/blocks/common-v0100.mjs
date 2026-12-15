@@ -161,7 +161,7 @@ export async function waitSessionTitles(ctx, limit = 12, timeoutMs = 15000) {
 }
 
 // ── 界面定位 ──
-export const backToWorkspaceButton = (page) => page.getByRole("button", { name: /^(返回工作区|Back to workspace)$/ });
+export const backToWorkspaceButton = (page) => page.getByRole("button", { name: /^(返回工作区|返回任务指挥台|Back to workspace|Back to tasks)$/ });
 /** 指挥台左栏的「会话工作区」入口（指挥台页用它代替「返回工作区」按钮）。 */
 export const sessionWorkspaceEntry = (page) => page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */

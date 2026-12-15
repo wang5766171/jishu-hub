@@ -44,7 +44,7 @@ const { page, cdp, close, sleep } = app;
 
 const onManage = () => page.locator("nav.space-y-5").first().isVisible().catch(() => false);
 const toWorkspace = async () => {
-  if (await onManage()) await page.getByRole("button", { name: "返回工作区" }).click();
+  if (await onManage()) await page.locator("[data-manage-back]").click();
   await page.locator("textarea").first().waitFor({ state: "visible", timeout: 20000 });
   await sleep(700);
 };

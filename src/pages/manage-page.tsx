@@ -30,6 +30,8 @@ import { AGENT_SECTION_TAB, AGENT_TAB_SECTION, SETTINGS_GROUPS, isManageTab } fr
 
 interface ManagePageProps {
   onBack: () => void;
+  /** 「返回」回哪去：从哪个顶级区域进来的（会话工作区 / 任务指挥台）。按钮上照它写「返回工作区」还是「返回任务指挥台」。 */
+  backTo?: "chat" | "command";
   onEnterProject: (project: Project) => void;
   navigateToProjects?: number;
   /** v0.9.2 需求10：变化时切到「模型设置」子页（会话页「前往配置」入口）。 */
@@ -42,7 +44,7 @@ interface ManagePageProps {
   refetchProjectMetas: (silent?: boolean) => Promise<Record<string, ProjectMeta>>;
 }
 
-export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigateToAgentModels, onLaunchDescribe, projects, projectMetas, refetchProjects, refetchProjectMetas }: ManagePageProps) {
+export function ManagePage({ onBack, backTo = "chat", onEnterProject, navigateToProjects, navigateToAgentModels, onLaunchDescribe, projects, projectMetas, refetchProjects, refetchProjectMetas }: ManagePageProps) {
   const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState<ManageTab>("projects");
   const prevNavRef = useRef(0);
@@ -114,15 +116,19 @@ export function ManagePage({ onBack, onEnterProject, navigateToProjects, navigat
         style={{ background: "var(--color-layer-1)" }}
       >
         <div className="px-3">
+          {/* 在哪来回哪去：从任务指挥台进来的写「返回任务指挥台」，从会话工作区进来的写「返回工作区」
+              （v0.10.1 需求1，用户 2026-12-15 晚：以前写死回会话工作区）。 */}
           <Button
             variant="ghost"
             size="sm"
             onClick={handleBack}
             className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
-            title={t("sessions.title")}
+            title={backTo === "command" ? t("manage.backToCommand") : t("manage.back")}
+            data-manage-back=""
+            data-back-target={backTo}
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="text-sm">{t("manage.back")}</span>
+            <span className="text-sm">{backTo === "command" ? t("manage.backToCommand") : t("manage.back")}</span>
           </Button>
         </div>
 

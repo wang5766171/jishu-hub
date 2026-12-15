@@ -71,6 +71,7 @@
   },
   "manage": {
     "back": "Back to workspace",
+    "backToCommand": "Back to tasks",
     "navLabel": "Settings navigation",
     "groupProjectsPlugins": "Projects & Plugins",
     "groupModelsChannels": "Models & Channels",

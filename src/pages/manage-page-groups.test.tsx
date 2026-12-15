@@ -286,3 +286,35 @@ describe("键盘：这一页上「跳到主内容」和 Tab 顺序——E-4", ()
     ]);
   });
 });
+
+/**
+ * 「返回」回哪去（v0.10.1 需求1，用户 2026-12-15 晚：「在哪来回哪去」）。从哪进来由 App 记着、经 `backTo` 传进来：
+ * 会话工作区 → 按钮写「返回工作区」；任务指挥台 → 写「返回任务指挥台」。点了都是调 onBack，回哪去由 App 定。
+ */
+describe("返回回哪去：按钮照来处写", () => {
+  const backButton = () => document.querySelector("[data-manage-back]") as HTMLButtonElement;
+
+  it("没给 backTo（老用法）：写「返回工作区」，点了调 onBack", () => {
+    const onBack = vi.fn();
+    render(<ManagePage {...props} onBack={onBack} />);
+    expect(backButton().textContent?.trim()).toBe("返回工作区");
+    expect(backButton().getAttribute("title")).toBe("返回工作区");
+    expect(backButton().getAttribute("data-back-target")).toBe("chat");
+    fireEvent.click(backButton());
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("从任务指挥台进来的：写「返回任务指挥台」；从会话工作区进来的还是「返回工作区」", () => {
+    const onBack = vi.fn();
+    const view = render(<ManagePage {...props} onBack={onBack} backTo="command" />);
+    expect(backButton().textContent?.trim()).toBe("返回任务指挥台");
+    expect(backButton().getAttribute("title")).toBe("返回任务指挥台");
+    expect(backButton().getAttribute("data-back-target")).toBe("command");
+    expect(screen.queryByText("返回工作区")).toBeNull();
+    fireEvent.click(backButton());
+    expect(onBack).toHaveBeenCalledTimes(1);
+    view.unmount();
+    render(<ManagePage {...props} onBack={onBack} backTo="chat" />);
+    expect(backButton().textContent?.trim()).toBe("返回工作区");
+  });
+});

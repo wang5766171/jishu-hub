@@ -151,6 +151,13 @@ function AppContent() {
   // 6b：agent-tool 执行桥。
   usePluginToolInvokeBridge();
   const [currentPage, setCurrentPage] = useState<Page>("chat");
+  // 设置页「返回」回哪去（v0.10.1 需求1，用户 2026-12-15 晚：「在哪来回哪去」）：记着进设置页之前停在哪个顶级区域
+  // （会话工作区 / 任务指挥台）。所有进设置页的入口（标题栏那枚齿轮、左栏图标栏、能力中心、装后引导卡…）都走页面状态，
+  // 所以在这里记一处就够；以前写死回会话工作区。
+  const pageBeforeManage = useRef<Exclude<Page, "manage">>("chat");
+  useEffect(() => {
+    if (currentPage !== "manage") pageBeforeManage.current = currentPage;
+  }, [currentPage]);
   // 批次5（v0.9.5 需求1 GUI 改造）：会话区入口（能力中心/挂件右键）→
   // 管理页导航事件（tab 消费在 manage-page 内）。
   useEffect(() => onManageNav(() => setCurrentPage("manage")), []);
@@ -568,6 +575,10 @@ function AppContent() {
           tabs={
             currentPage === "command" ? (
               <CommandTaskBar />
+            ) : currentPage === "manage" ? (
+              // 设置页不画项目标签和「+」（v0.10.1 需求1，用户 2026-12-15 晚）：这一排留空，照样能拖窗口；
+              // 回项目走左上角的「返回」。
+              null
             ) : (
               // v0.10.0 需求5 第 7 条：标签栏右边「新标签」（选已有项目 / 打开新目录）。标签栏没有标签时
               // 整个不画，所以「+」是它的兄弟节点；外层 min-w-0：标签多到溢出时标签栏自己滚，「+」不被挤走。
@@ -614,7 +625,8 @@ function AppContent() {
                 focusTask={commandFocus}
               />
             : <ManagePage
-                onBack={() => setCurrentPage("chat")}
+                onBack={() => setCurrentPage(pageBeforeManage.current)}
+                backTo={pageBeforeManage.current}
                 onEnterProject={handleEnterProject}
                 navigateToProjects={manageNavKey}
                 navigateToAgentModels={agentModelsNavKey}

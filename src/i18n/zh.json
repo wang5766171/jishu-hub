@@ -71,6 +71,7 @@
   },
   "manage": {
     "back": "返回工作区",
+    "backToCommand": "返回任务指挥台",
     "navLabel": "管理页导航",
     "groupProjectsPlugins": "项目与插件",
     "groupModelsChannels": "模型与渠道",

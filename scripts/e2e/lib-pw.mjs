@@ -502,7 +502,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
       await sessionsEntry.first().click({ timeout: 5000 });
       await expect(page.locator('[data-page="command-center"]')).toBeHidden({ timeout: 8000 });
     } else if (await onWorkspace()) return;
-    else await click("返回工作区");
+    else await page.locator("[data-manage-back]").click();
     await expect(composer()).toBeVisible();
   };
   /**
@@ -596,7 +596,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     }
     // 等界面落定：输入框（工作区）或「返回工作区」（管理页）任一可见。刚 reload / 切页后输入框
     // 要几百毫秒才渲染——只看一眼就断定「不在工作区」会去等一个不存在的按钮。
-    await expect(composer().or(page.getByRole("button", { name: "返回工作区", exact: true })).or(page.locator('[data-page="command-center"]')).first()).toBeVisible({ timeout: 20000 });
+    await expect(composer().or(page.locator("[data-manage-back]")).or(page.locator('[data-page="command-center"]')).first()).toBeVisible({ timeout: 20000 });
     await backToWorkspace();
     if (project && project !== (await currentProjectName())) {
       if (project === (await sidebarProjectName()).slice(0, project.length)) return project;
@@ -663,10 +663,10 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
    */
   const openMarket = async (tab = "扩展生态") => {
     const cleared = await cancelResidualDialog();
-    if (!(await page.getByRole("button", { name: "返回工作区", exact: true }).isVisible().catch(() => false))) {
+    if (!(await page.locator("[data-manage-back]").isVisible().catch(() => false))) {
       await backToWorkspace();
       await page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
-      await expect(page.getByRole("button", { name: "返回工作区", exact: true })).toBeVisible();
+      await expect(page.locator("[data-manage-back]")).toBeVisible();
     }
     await navClick(page.getByRole("button", { name: "插件中心", exact: true }), { sig: "插件市场" });
     await navClick(page.getByRole("button", { name: "插件市场", exact: true }), { sig: tab });

@@ -3389,6 +3389,67 @@ export const v0101UiCases = [
       return { 线: `${m.w.toFixed(2)}×${m.h.toFixed(1)}px`, 离左边: m.gapLeft, 离右边: m.gapRight, 左边是: m.leftKind, 右边是: m.rightTitle };
     },
   },
+  {
+    id: "UL-35",
+    name: "设置页：标题栏不画项目标签；「返回」回哪去照来处——从会话工作区进来的写「返回工作区」、回会话工作区，从任务指挥台进来的写「返回任务指挥台」、回指挥台",
+    feature: "设置页 / 标题栏 / 导航",
+    steps: "会话工作区 → 点标题栏左上角的「设置」→ 看标题栏中间有没有项目标签和「+」、读返回钮上的字 → 点返回，看落点 → 进任务指挥台 → 点任务条上的齿轮（指挥台设置）→ 按 Esc 关掉弹窗 → 读返回钮上的字 → 点返回，看落点",
+    expect: "设置页上标题栏中间没有项目标签、没有「+」；从会话工作区进来时返回钮写「返回工作区」，点了回会话工作区；从任务指挥台进来时写「返回任务指挥台」，点了回指挥台",
+    needs: "none",
+    restore: async (ctx) => {
+      await ctx.page.keyboard.press("Escape").catch(() => {});
+      await settleWorkspace(ctx).catch(() => {});
+    },
+    // 判别线：设置页上还有项目标签或「+」/ 从指挥台进来时返回钮还写「返回工作区」/ 点了返回没回到来处 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      const bad = [];
+      const onSettings = async () =>
+        page.evaluate(() => ({
+          tabs: document.querySelectorAll("[data-tab-strip] > [data-project-tab]").length,
+          strip: Boolean(document.querySelector("[data-tab-strip]")),
+          plus: Boolean(document.querySelector("[data-tab-new]")),
+          backLabel: document.querySelector("[data-manage-back]")?.textContent?.trim() ?? null,
+          backTarget: document.querySelector("[data-manage-back]")?.getAttribute("data-back-target") ?? null,
+        }));
+
+      // 1) 从会话工作区进设置
+      await settleWorkspace(ctx);
+      await page.locator("[data-titlebar-left-full] [data-titlebar-settings]").click();
+      await expect(page.locator("[data-manage-back]")).toBeVisible({ timeout: 8000 });
+      await page.waitForTimeout(400);
+      let s = await onSettings();
+      if (s.strip || s.tabs > 0) bad.push(`设置页上标题栏还有项目标签（${s.tabs} 个）`);
+      if (s.plus) bad.push("设置页上标题栏还有「+」");
+      if (s.backLabel !== "返回工作区") bad.push(`从会话工作区进来的，返回钮写的是「${s.backLabel}」（应是 返回工作区）`);
+      await ctx.shot("UL35-设置页-从会话工作区进");
+      await page.locator("[data-manage-back]").click();
+      await expect(ctx.app.composer()).toBeVisible({ timeout: 8000 });
+
+      // 2) 从任务指挥台进设置（任务条上的齿轮 = 指挥台设置，落在插件中心那张卡的设置弹窗上）
+      await page.locator('[data-workspace-entry="command-center"]').first().click();
+      await page.locator('[data-page="command-center"]').first().waitFor({ state: "visible", timeout: 20000 });
+      await page.waitForTimeout(1200);
+      await page.locator("[data-board-settings-button]").click();
+      await expect(page.locator('[role="dialog"][aria-modal="true"]')).toBeVisible({ timeout: 20000 });
+      await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"][aria-modal="true"]')).toBeHidden({ timeout: 8000 }).catch(() => {});
+      await expect(page.locator("[data-manage-back]")).toBeVisible({ timeout: 8000 });
+      await page.waitForTimeout(400);
+      s = await onSettings();
+      if (s.strip || s.tabs > 0) bad.push(`（指挥台进来）设置页上标题栏还有项目标签（${s.tabs} 个）`);
+      if (s.plus) bad.push("（指挥台进来）设置页上标题栏还有「+」");
+      if (s.backLabel !== "返回任务指挥台" || s.backTarget !== "command") bad.push(`从任务指挥台进来的，返回钮写的是「${s.backLabel}」（应是 返回任务指挥台）`);
+      await ctx.shot("UL35-设置页-从指挥台进");
+      await page.locator("[data-manage-back]").click();
+      await expect(page.locator('[data-page="command-center"]')).toBeVisible({ timeout: 10000 });
+      const landed = await page.locator('[data-page="command-center"]').count();
+      if (!landed) bad.push("点了「返回任务指挥台」没有回到指挥台");
+
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 标签数: s.tabs, 从会话工作区进: "返回工作区 → 回会话工作区", 从指挥台进: `${s.backLabel} → 回指挥台` };
+    },
+  },
 ];
 
 /** 行为页上把「缓存保温」选成 mode 并点页头「保存」，等后端落盘、页面重读（下拉显示的就是 mode）。 */

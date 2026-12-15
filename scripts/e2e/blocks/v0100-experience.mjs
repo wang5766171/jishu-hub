@@ -1143,7 +1143,7 @@ export const requirement7PackCases = [
       await manageMenu(page).getByRole("button", { name: /^窗口/ }).first().click();
       await page.locator("[data-close-behavior-setting]").getByRole("radio", { name: "直接退出" }).check();
       await expect.poll(get, { timeout: 8000 }).toBe("quit");
-      await page.getByRole("button", { name: "返回工作区", exact: true }).first().click();
+      await page.locator("[data-manage-back]").first().click();
       await expect(ctx.app.composer()).toBeVisible({ timeout: 20000 });
       await ctx.app.closeGuideCards();
       await ctx.app.newConversation();
