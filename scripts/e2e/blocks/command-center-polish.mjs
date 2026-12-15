@@ -994,15 +994,15 @@ export const commandCenterPolishModelCases = [
   },
   {
     id: "CQ-8",
-    name: "出方案期间点一次停止：这一轮停下、任务停在「还没有方案」，时间线写明是你点的停止，引擎不自己重来",
-    feature: "出方案期间的停止钮（第一次尝试就是普通会话，停了不转「需要你处理」）",
+    name: "出方案期间点一次停止：这一轮停下、任务停在「还没有方案」，时间线上什么都不记，引擎不自己重来",
+    feature: "出方案期间的停止钮（第一次尝试就是普通会话，停了不转「需要你处理」、也不留提示）",
     steps: "一句话发起一个步骤多的任务 → 等主智能体开始输出 → 点一次停止 → 看任务、时间线 → 等十秒确认没有自己重来 → 取消任务（停了之后接着说一句让方案落地，由 one-turn 的 OT-4 验）",
-    expect: "点一次这一轮就停；任务还是「还没有方案」、没有转「需要你处理」；时间线里有一笔写明是你点的停止；十秒内会话里没有再自己起一轮",
+    expect: "点一次这一轮就停；任务还是「还没有方案」、没有转「需要你处理」；时间线上没有多出任何提示（没有「没交方案」、没有「没有正常结束」）；十秒内会话里没有再自己起一轮",
     needs: "model",
     timeoutMs: 900000,
     restore: restorePolish,
-    // 判别线：点了一次之后引擎自己又来（会话里又起了流、或出现「正在出方案」分隔线）/ 任务转了「需要你处理」/ 时间线没写「你点了停止」—— 会红。
-    // 出方案太快、没赶上点停止（点之前方案已经落地，或它已经开始收尾）：如实跳过。
+    // 判别线：点了一次之后引擎自己又来（会话里又起了流、或出现「正在出方案」分隔线）/ 任务转了「需要你处理」/ 时间线上多了「没交方案」
+    // 或「没有正常结束」那一笔 —— 会红。出方案太快、没赶上点停止（点之前方案已经落地，或它已经开始收尾）：如实跳过。
     run: async (ctx) => {
       await ctx.app.ensureWorkspace();
       requireModel(ctx);
@@ -1039,16 +1039,16 @@ export const commandCenterPolishModelCases = [
       if (restarted) throw new Error("点了停止之后会话里又自己起了一轮：引擎自己重来了");
       detail = await getTask(ctx, task.id);
       if (detail.task.status !== "pending") throw new Error(`点了停止之后任务状态是「${detail.task.status}」，应停在还没有方案：${timeline(detail)}`);
-      if (!detail.events.some((e) => e.text.includes("你点了停止"))) {
-        throw new Error(`时间线里没写「你点了停止」：${timeline(detail)}`);
+      if (detail.events.some((e) => e.kind === "lead_no_plan" || e.kind === "talk_failed" || e.text.includes("点了停止"))) {
+        throw new Error(`点了停止之后时间线上多出了提示：${timeline(detail)}`);
       }
       if (detail.events.some((e) => e.text.includes("正在重试"))) throw new Error(`点了停止之后时间线里还有「正在重试」：${timeline(detail)}`);
-      await expect(ctx.page.locator('[data-plan-status="gave_up"]')).toHaveCount(0);
+      await expect(ctx.page.locator("[data-plan-status]")).toHaveCount(0);
       await ctx.shot(`CQ8-点停止之后-${nonce()}`);
       await cancelTaskGui(ctx, task.id);
       return {
         任务: task.id.slice(0, 8),
-        点停止之后: "这一轮停下，任务停在还没有方案，时间线写了「你点了停止」",
+        点停止之后: "这一轮停下，任务停在还没有方案，时间线上什么都不记",
         十秒内: "没有自己重来",
       };
     },

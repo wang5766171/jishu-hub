@@ -12,7 +12,8 @@
  * - OT-2  看板表单发起：会话页签里第一句是系统整理好的那段话（目标 + 验收标准），之后和会话发起同一条路；
  * - OT-3  关掉「主智能体交动作」插件后用内置智能体在会话里发起：它走文字那条路（回复里的动作块带着完整方案），
  *         同样一轮落地（收尾把插件开回去）；
- * - OT-4  出方案途中点一次停止：不自己重来、任务停在「还没有方案」、时间线写明是点了停止；在会话里接着说一句，方案落地；
+ * - OT-4  出方案途中点一次停止：不自己重来、任务停在「还没有方案」、时间线上什么都不记（和普通会话里点停止一样）；
+ *         在会话里接着说一句，方案落地；
  * - OT-5  主智能体这一轮没交方案（明确叫它先不出）：不重问、不转「需要你处理」、时间线记一笔 lead_no_plan；
  * - OT-6  第三方智能体当主智能体（看板发起，选另一家可用的）：它把方案写在回答里，引擎读出来、卡片出现；
  * - OT-7  任务做完以后在会话里让主智能体给已做完的第 1 步补一句话：那一步
@@ -301,10 +302,10 @@ export const oneTurnCases = [
   },
   {
     id: "OT-4",
-    name: "出方案途中点一次停止：不自己重来、任务停在「还没有方案」、时间线写明是点了停止；在会话里接着说一句，方案落地",
-    feature: "出方案改成一段（第一次尝试没有超时，想停就停）",
-    steps: "在会话里发起一个步骤多的任务 → 等主智能体开始输出 → 点一次停止 → 看十秒里有没有自己重来、任务状态、时间线 → 在会话里说「继续，现在就把方案交出来」→ 等方案落地 → 取消任务",
-    expect: "点了停止之后十秒内会话里没有再自己起一轮；任务还是「待分派」、没有转「需要你处理」；时间线里有一笔写明是你点的停止；接着说一句之后方案落地、卡片 = 看板步骤",
+    name: "出方案途中点一次停止：不自己重来、任务停在「还没有方案」、时间线上什么都不记；在会话里接着说一句，方案落地",
+    feature: "出方案改成一段（第一次尝试没有超时，想停就停；点了停止的样子和普通会话一样）",
+    steps: "在会话里发起一个步骤多的任务 → 等主智能体开始输出 → 点一次停止 → 看十秒里有没有自己重来、任务状态、时间线、任务面板顶上的状态行 → 在会话里说「继续，现在就把方案交出来」→ 等方案落地 → 取消任务",
+    expect: "点了停止之后十秒内会话里没有再自己起一轮；任务还是「待分派」、没有转「需要你处理」；时间线上没有多出任何一笔（没有「没交方案」、没有「没有正常结束」）、任务面板顶上没有状态行；接着说一句之后方案落地、卡片 = 看板步骤",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -340,8 +341,11 @@ export const oneTurnCases = [
       if (restarted) throw new Error("点了停止之后会话里又自己起了一轮");
       const detail = await getTask(ctx, task.id);
       if (detail.task.status !== "pending") throw new Error(`点了停止之后任务状态是「${detail.task.status}」，应当停在还没有方案：${timeline(detail)}`);
-      if (!detail.events.some((e) => e.kind === NO_PLAN_EVENT)) throw new Error(`时间线里没有「没交方案」那一笔：${timeline(detail)}`);
-      if (!timeline(detail).includes("你点了停止")) throw new Error(`时间线没有写明是点了停止：${timeline(detail)}`);
+      // 点了停止：时间线上什么都不记（没有「没交方案」那一笔、没有「没有正常结束」那一笔），任务面板顶上也没有状态行。
+      if (detail.events.some((e) => e.kind === NO_PLAN_EVENT || e.kind === "talk_failed" || e.text.includes("点了停止"))) {
+        throw new Error(`点了停止之后时间线上多出了记录：${timeline(detail)}`);
+      }
+      await expect(ctx.page.locator("[data-plan-status]")).toHaveCount(0);
 
       // 接着跟它说一句（功能脚本：流式对话）：方案落地。
       await sendText(ctx, conv, "继续：不用再问我，现在就把完整方案交出来。");
@@ -349,7 +353,7 @@ export const oneTurnCases = [
       if (resumed.leaks.length) throw new Error(`会话里露出了「${resumed.leaks.join("」「")}」`);
       await checkLanded(ctx, resumed.detail, { shotPrefix: "OT4" });
       const before = await finishTask(ctx, task.id);
-      return { ...plannedFacts(resumed.detail), 点停止后: "没有自己重来、任务停在还没有方案", 时间线: "写明是点了停止", 接着说一句之后: "方案落地", 收尾: `${before} → 已取消任务（数据留着）` };
+      return { ...plannedFacts(resumed.detail), 点停止后: "没有自己重来、任务停在还没有方案、时间线上什么都不记", 接着说一句之后: "方案落地", 收尾: `${before} → 已取消任务（数据留着）` };
     },
   },
   {
