@@ -14,6 +14,8 @@ import {
   fullIdOf,
   openArtifactCenterFromHub,
   openManage,
+  pickChatModel,
+  settleWorkspace,
   withSlowCommand,
 } from "./common-v0100.mjs";
 
@@ -509,6 +511,71 @@ export const conversationCases = [
       await ctx.shot("C7-方案卡失败态-原文展开");
       if (bad.length) throw new Error(bad.join("；"));
       return { 点开前: before, 点开后: after };
+    },
+  },
+  {
+    id: "C9",
+    name: "会话头右上角的模型名是正在回答的模型",
+    feature: "会话头只读模型名",
+    steps: "新对话 → 用模型甲发一句、等回合结束 → 输入框里换成乙、不发送 → 切到别的会话再回来 → 用乙发一句、等回合结束 → 再换回甲、不发送",
+    expect: "右上角显示的是正在回答 / 最近一条回答用的模型：甲答完是甲；换成乙没发还是甲；乙答完才是乙；再换回甲没发还是乙。模型清单里只有一个模型时如实跳过（甲取带 flash 的那个，乙取另一个——乙那一轮只发一句短话）",
+    needs: "model",
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.gone("正在初始化智能体引擎", 120000);
+      await app.ensureWorkspace();
+      await app.closeGuideCards();
+      await settleWorkspace(ctx);
+      const trigger = page.locator('button[aria-label="选择模型"], button[aria-label="Active model"], button[aria-label="Pick model"]').first();
+      await expect(trigger).toBeEnabled({ timeout: 20000 });
+      await trigger.click();
+      await app.sleep(600);
+      const labels = await page.evaluate(() =>
+        [...document.querySelectorAll("button[title]")]
+          .filter((b) => (b.getAttribute("title") ?? "").includes("/") && b.getBoundingClientRect().height > 0)
+          .map((b) => (b.textContent || "").trim())
+          .filter((text) => text.length > 0));
+      await page.keyboard.press("Escape");
+      const a = labels.find((text) => /flash/i.test(text));
+      const b = labels.find((text) => text !== a);
+      if (!a || !b) ctx.skip(`模型清单里凑不出两个模型（${labels.join("、") || "空"}）`);
+      const header = async () =>
+        ((await page.locator("[data-active-model-label]").first().textContent().catch(() => null)) ?? "").trim() || null;
+      const rows = app.sidebar().locator("button.flex-col.items-start").filter({ has: page.locator("span.truncate[title]") });
+      const bad = [];
+      await app.newConversation();
+      await expect(page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
+      await pickChatModel(ctx, { label: a });
+      await app.send("请只回复两个字：收到");
+      await app.waitTurn({ budgetMs: 120000 });
+      await app.waitIdle(3000, 60000);
+      const afterA = await header();
+      if (afterA !== a) bad.push(`用甲答完，右上角是「${afterA}」，应为「${a}」`);
+      await pickChatModel(ctx, { label: b });
+      await app.sleep(800);
+      const afterPickB = await header();
+      if (afterPickB !== a) bad.push(`换成乙没发送，右上角变成了「${afterPickB}」`);
+      let afterBack = "没有别的会话可切";
+      if ((await rows.count()) > 1) {
+        await rows.nth(1).click();
+        await app.sleep(1200);
+        await rows.first().click();
+        await app.sleep(2500);
+        afterBack = await header();
+        if (afterBack !== a) bad.push(`切走再回来（乙还没发），右上角是「${afterBack}」`);
+      }
+      await app.send("请只回复两个字：收到");
+      await app.waitTurn({ budgetMs: 120000 });
+      await app.waitIdle(3000, 60000);
+      const afterB = await header();
+      if (afterB !== b) bad.push(`用乙答完，右上角是「${afterB}」，应为「${b}」`);
+      await pickChatModel(ctx, { label: a });
+      await app.sleep(800);
+      const afterPickA2 = await header();
+      if (afterPickA2 !== b) bad.push(`再换回甲没发送，右上角变成了「${afterPickA2}」`);
+      await ctx.shot("C9-会话头模型名");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 甲: a, 乙: b, 甲答完: afterA, 换乙没发: afterPickB, 切走回来: afterBack, 乙答完: afterB, 换回甲没发: afterPickA2 };
     },
   },
 ];
