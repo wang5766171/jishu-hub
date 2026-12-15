@@ -110,7 +110,7 @@ Projects are automatically discovered and organized. Instantly locate past conve
 <p align="center">
   <img src="./screenshots/配置管理.png" alt="Configuration" width="100%" />
 </p>
-Ditch manual JSON edits. Manage model channels, access permissions, and behavior templates in visual forms — with built-in channels for popular providers (Zhipu AI, Alibaba Bailian, Kimi, DeepSeek, …), custom channels, and automatic backup & restore.
+Ditch manual JSON edits. The settings page comes in five groups (Projects & Plugins / Models & Channels / Instructions & Memory / Appearance & Typography / Advanced), all visual forms: pick one of three system color schemes or build your own with the theme wizard; three density levels and a dedicated typography page; model channels, access permissions, and behavior templates live here too — with built-in channels for popular providers (Zhipu AI, Alibaba Bailian, Kimi, DeepSeek, …), custom channels, and automatic backup & restore.
 
 ## Features
 
