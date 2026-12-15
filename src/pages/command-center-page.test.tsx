@@ -92,7 +92,7 @@ describe("CommandCenterPage", () => {
     installBackend(invokeMock);
   });
 
-  it("左栏：列表区顶上写「任务指挥台」与「全部空间」；「会话工作区」回到会话；左栏里没有设置齿轮，入口在看板右上角；没有任务时两个页签各是「新建」的一副样子", async () => {
+  it("左栏：列表区顶上写「任务指挥台」与「全部空间」；「会话工作区」回到会话；左栏里没有设置齿轮，入口在标题栏任务条上；没有任务时两个页签各是「新建」的一副样子", async () => {
     installBackend(invokeMock, { tasks: [] });
     const { onBack } = renderPage();
 

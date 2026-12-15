@@ -2624,6 +2624,7 @@
       "summaryAutoRun": "直接执行",
       "scopeAny": "不限项目",
       "scopeCount": "{{count}} 个项目",
+      "scopeLine": "项目范围：{{summary}}",
       "scopeSearch": "搜索项目",
       "scopeNoMatch": "没有对得上的项目"
     },

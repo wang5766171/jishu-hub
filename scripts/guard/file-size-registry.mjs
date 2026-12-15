@@ -88,4 +88,5 @@ export const FILE_SIZE_REGISTRY = [
   {"file": "src-tauri/src/agent/internal_prompts.rs", "lines": 1023, "kind": "产品", "duty": "注入标记对 + 版本化提示词登记 + 回放剥离唯一真相源", "verdict": "不拆", "reason": "「标记与剥离链只在这一处定义」是刻意纪律；拆散违背其存在目的", "plan": ""},
   {"file": "src-tauri/src/hub.rs", "lines": 1023, "kind": "产品", "duty": "hub 状态文件族：state.json 串行更新入口 + sessions.json 名字表 + 各小设置读写", "verdict": "不拆", "reason": "§13「读-改-写必须经单一串行入口（hub 模块的更新函数）」所在文件——写入口权威，集中是纪律；职责问不过", "plan": ""},
   {"file": "src/hooks/use-stream-store.ts", "lines": 1018, "kind": "产品", "duty": "会话流式 store：StreamStore 单类（流式块归并、审批拆分、检查点）+ 订阅 hooks", "verdict": "不拆", "reason": "单一 store 类，流状态机整体（模块级单例经 hooks 暴露）；切开破坏封装，边界问不过", "plan": ""},
+  {"file": "src/pages/command-center-start.test.tsx", "lines": 1017, "kind": "测试", "duty": "指挥台发起页测试：发起适配、两个页签的落点、执行设置与项目范围多选", "verdict": "不拆", "reason": "测试文件默认不拆", "plan": ""},
 ];

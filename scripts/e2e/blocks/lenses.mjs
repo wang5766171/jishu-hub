@@ -270,7 +270,7 @@ export const lensCases = [
       await ctx.shot("LS1-会话页-首次使用-安装引导");
       got.首次使用 = "管理 → 安装引导（首启向导第一页：环境检测）";
       await backToWorkspaceButton(page).first().click();
-      // 回来的那一下也是加载态（同 D9 丙的规矩）：清单还没读到时一个分区都不画（v0.10.1 需11 起外面那层
+      // 回来的那一下也是加载态（同 D9 丙的规矩）：清单还没读到时一个分区都不画（外面那层
       // 「常规会话 (N)」的标题没有了），任何标题上都不能出现「(0)」——连着采样一秒
       const headerText = () =>
         page.evaluate(() =>

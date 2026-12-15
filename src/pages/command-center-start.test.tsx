@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
+import i18n from "@/i18n";
 import { AgentContext } from "@/agents/AgentContext";
 import type { AgentStatus } from "@/agents/types";
 import { argsOf, commandsCalled, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
@@ -975,6 +976,39 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     await waitFor(() => expect(startArgs()).toHaveLength(1));
     expect(startArgs()[0]).toEqual(DEFAULTS);
     await settle();
+  });
+
+  it("EX-G6 英文界面：底行是「Project scope: …」（半角冒号），勾一个项目不写成复数；清单是多选语义；「执行设置」按钮的无障碍名跟着它显示的字走", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+    try {
+      backend();
+      renderPage({ agents: ["jishu-self"] });
+      await ready();
+      expect(scopeLabel().trim()).toBe("Project scope: Any project");
+      fireEvent.click(scopeTrigger());
+      const list = await screen.findByRole("listbox", { name: "Project scope" });
+      expect(list).toHaveAttribute("aria-multiselectable", "true");
+      fireEvent.click(within(list).getByRole("option", { name: "alpha" }));
+      expect(scopeLabel().trim()).toBe("Project scope: 1 selected");
+      fireEvent.click(within(list).getByRole("option", { name: "beta" }));
+      expect(scopeLabel().trim()).toBe("Project scope: 2 selected");
+      expect(scopeLabel()).not.toContain("\uFF1A");
+      // 「执行设置」按钮：无障碍名就是它显示的字（改过以后也一致）
+      const visible = () => execChip()!.querySelector("[data-execution-settings-label]")?.textContent ?? "";
+      expect(execChip()!.getAttribute("aria-label")).toBe(visible());
+      fireEvent.click(execChip()!);
+      const mode = await screen.findByRole("radiogroup");
+      fireEvent.click(within(mode).getAllByRole("radio")[1]);
+      expect(visible()).toContain("per step");
+      expect(execChip()!.getAttribute("aria-label")).toBe(visible());
+      await settle();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh");
+      });
+    }
   });
 });
 

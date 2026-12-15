@@ -135,7 +135,7 @@ export async function openProjectTab(ctx, dir) {
 export async function reloadIntoSession(ctx, { shortId, keyword }) {
   const { app, page } = ctx;
   await page.reload({ waitUntil: "domcontentloaded" });
-  const back = page.getByRole("button", { name: /^(返回工作区|返回任务指挥台|Back to workspace|Back to tasks)$/ });
+  const back = page.getByRole("button", { name: /^(返回工作区|返回任务指挥台|Back to workspace|Back to Command Center)$/ });
   await expect(app.composer().or(back).first()).toBeVisible({ timeout: 30000 });
   if (await back.isVisible().catch(() => false)) await back.click();
   await expect(app.composer()).toBeVisible({ timeout: 15000 });

@@ -15,9 +15,21 @@ import {
   openArtifactCenterFromHub,
   openManage,
   pickChatModel,
+  rememberGlobalChatModel,
+  restoreGlobalChatModel,
   settleWorkspace,
   withSlowCommand,
 } from "./common-v0100.mjs";
+
+const MODEL_TRIGGER =
+  'button[aria-label="选择模型"], button[aria-label="Active model"], button[aria-label="Pick model"]';
+
+/** 新会话页的输入框上显示的就是全局默认聊天模型：换之前把它记下来（用例的 restore 用 restoreGlobalChatModel 切回）。 */
+async function rememberChatModel(ctx) {
+  const trigger = ctx.page.locator(MODEL_TRIGGER).first();
+  await expect(trigger).toBeEnabled({ timeout: 20000 });
+  await rememberGlobalChatModel(ctx, await trigger.textContent());
+}
 
 /**
  * 给输入框挂一个附件：真人路径（系统剪贴板放文件 + Ctrl+V）优先；走不成时回落到合成粘贴事件
@@ -518,15 +530,16 @@ export const conversationCases = [
     name: "会话头右上角的模型名是正在回答的模型",
     feature: "会话头只读模型名",
     steps: "新对话 → 用模型甲发一句、等回合结束 → 输入框里换成乙、不发送 → 切到别的会话再回来 → 用乙发一句、等回合结束 → 再换回甲、不发送",
-    expect: "右上角显示的是正在回答 / 最近一条回答用的模型：甲答完是甲；换成乙没发还是甲；乙答完才是乙；再换回甲没发还是乙。模型清单里只有一个模型时如实跳过（甲取带 flash 的那个，乙取另一个——乙那一轮只发一句短话）",
+    expect: "右上角显示的是正在回答 / 最近一条回答用的模型：甲答完是甲；换成乙没发还是甲；乙答完才是乙；再换回甲没发还是乙。模型清单里只有一个模型时如实跳过（甲取带 flash 的那个，乙取另一个——乙那一轮只发一句短话）。在新会话里换模型改的是全局默认：开跑前记下，收尾切回",
     needs: "model",
+    restore: restoreGlobalChatModel,
     run: async (ctx) => {
       const { app, page } = ctx;
       await app.gone("正在初始化智能体引擎", 120000);
       await app.ensureWorkspace();
       await app.closeGuideCards();
       await settleWorkspace(ctx);
-      const trigger = page.locator('button[aria-label="选择模型"], button[aria-label="Active model"], button[aria-label="Pick model"]').first();
+      const trigger = page.locator(MODEL_TRIGGER).first();
       await expect(trigger).toBeEnabled({ timeout: 20000 });
       await trigger.click();
       await app.sleep(600);
@@ -545,12 +558,14 @@ export const conversationCases = [
       const bad = [];
       await app.newConversation();
       await expect(page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
+      await rememberChatModel(ctx);
       await pickChatModel(ctx, { label: a });
       await app.send("请只回复两个字：收到");
       await app.waitTurn({ budgetMs: 120000 });
       await app.waitIdle(3000, 60000);
       const afterA = await header();
       if (afterA !== a) bad.push(`用甲答完，右上角是「${afterA}」，应为「${a}」`);
+      const mine = (await app.sessionHeader())?.id;
       await pickChatModel(ctx, { label: b });
       await app.sleep(800);
       const afterPickB = await header();
@@ -561,6 +576,7 @@ export const conversationCases = [
         await app.sleep(1200);
         await rows.first().click();
         await app.sleep(2500);
+        if (mine) await expect.poll(async () => (await app.sessionHeader())?.id, { timeout: 10000 }).toBe(mine);
         afterBack = await header();
         if (afterBack !== a) bad.push(`切走再回来（乙还没发），右上角是「${afterBack}」`);
       }
@@ -602,6 +618,7 @@ export const conversationCases = [
         ctx.skip("模型没有调提问工具，活卡没出来");
       }
       await app.sleep(800);
+      const mine = (await app.sessionHeader())?.id;
       const before = {
         options: await card.locator("button[aria-pressed]").count(),
         submit: await card.locator("button").filter({ hasText: /提交|Submit/ }).count(),
@@ -615,6 +632,7 @@ export const conversationCases = [
       await app.sleep(800);
       await rows.first().click();
       await app.sleep(3000);
+      if (mine) await expect.poll(async () => (await app.sessionHeader())?.id, { timeout: 10000 }).toBe(mine);
       const back = {
         options: await card.locator("button[aria-pressed]").count(),
         submit: await card.locator("button").filter({ hasText: /提交|Submit/ }).count(),
@@ -649,15 +667,16 @@ export const conversationCases = [
     name: "智能体问了、人答了的那一轮结束以后：右上角的模型名还是这一轮用的模型",
     feature: "会话头只读模型名",
     steps: "新对话 → 先用甲答一句短的 → 输入框里换成乙 → 让智能体用提问工具问一个问题（答完复述）→ 活卡出来时读右上角 → 选第一项提交 → 等回合结束 → 再读右上角",
-    expect: "活卡出来时右上角是乙；答完、回合结束以后还是乙——不退回上一轮的甲。这一轮走的是「带问答卡」那条提交路。模型清单里只有一个模型时如实跳过；模型没有调提问工具时如实跳过",
+    expect: "活卡出来时右上角是乙；答完、回合结束以后还是乙——不退回上一轮的甲。这一轮走的是「带问答卡」那条提交路。模型清单里只有一个模型时如实跳过；模型没有调提问工具时如实跳过。在新会话里换模型改的是全局默认：开跑前记下，收尾切回",
     needs: "model",
+    restore: restoreGlobalChatModel,
     run: async (ctx) => {
       const { app, page } = ctx;
       await app.gone("正在初始化智能体引擎", 120000);
       await app.ensureWorkspace();
       await app.closeGuideCards();
       await settleWorkspace(ctx);
-      const trigger = page.locator('button[aria-label="选择模型"], button[aria-label="Active model"], button[aria-label="Pick model"]').first();
+      const trigger = page.locator(MODEL_TRIGGER).first();
       await expect(trigger).toBeEnabled({ timeout: 20000 });
       await trigger.click();
       await app.sleep(600);
@@ -675,6 +694,7 @@ export const conversationCases = [
         ((await page.locator("[data-active-model-label]").first().textContent().catch(() => null)) ?? "").trim() || null;
       await app.newConversation();
       await expect(page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
+      await rememberChatModel(ctx);
       await pickChatModel(ctx, { label: a });
       await app.send("请只回复两个字：收到");
       await app.waitTurn({ budgetMs: 120000 });

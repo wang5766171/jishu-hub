@@ -60,8 +60,8 @@ describe("useReplyModel：这个会话此刻该显示的模型", () => {
     ]);
     const { result } = renderHook(() => useReplyModel("s1"));
     expect(result.current).toEqual({ provider: "zhipu", model: "glm-5.3" });
-    // 人在输入框里换了模型、没发：缓存没变，读数不变
-    expect(result.current).toEqual({ provider: "zhipu", model: "glm-5.3" });
+    // 输入框此刻选的模型不在这个 hook 的数据源里（只有流上记的和缓存里的助手消息）：
+    // 人在输入框里换了模型没发，这里读不到、也不会变——这一条的真机判别在 C9。
   });
 
   it("回合进行中：读流上记的（引擎在这一轮开始回答时报的）", async () => {

@@ -71,7 +71,7 @@
   },
   "manage": {
     "back": "Back to workspace",
-    "backToCommand": "Back to tasks",
+    "backToCommand": "Back to Command Center",
     "navLabel": "Settings navigation",
     "groupProjectsPlugins": "Projects & Plugins",
     "groupModelsChannels": "Models & Channels",
@@ -2634,7 +2634,8 @@
       "summaryPerStep": "per step",
       "summaryAutoRun": "auto-run",
       "scopeAny": "Any project",
-      "scopeCount": "{{count}} projects",
+      "scopeCount": "{{count}} selected",
+      "scopeLine": "Project scope: {{summary}}",
       "scopeSearch": "Search projects",
       "scopeNoMatch": "No matching project"
     },

@@ -524,7 +524,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
     // 任务取消 / 结束了：不再是等用户接话的事。
     expect(planStatusOf({ ...waiting, task: makeTask({ status: "cancelled" }) })).toBeNull();
     expect(planStatusOf({ ...waiting, task: makeTask({ status: "done" }) })).toBeNull();
-    // 点了停止的那一句（人点的，任务还是「待分派」）：照写。
+    // 旧任务的时间线上还留着「点了停止」那一句（现在人点停止、还没出方案时什么都不记）：照样照写。
     const stoppedText = "你点了停止，这一轮没有出方案。到会话页签接着说";
     expect(
       planStatusOf(makeDetail({
@@ -560,9 +560,9 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
   });
 
   it("状态行：lead_no_plan 那笔没有「在动」的标记（不是在重试，是在等人）", () => {
-    const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "你点了停止，这一轮没有出方案。到会话页签接着说" }} />);
+    const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说" }} />);
     expect(waiting.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
-    expect(waiting.container.querySelector("[data-plan-status-text]")).toHaveTextContent("你点了停止");
+    expect(waiting.container.querySelector("[data-plan-status-text]")).toHaveTextContent("没有交方案");
     expect(waiting.container.querySelector(".animate-spin")).toBeNull();
   });
 

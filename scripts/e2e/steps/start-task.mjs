@@ -8,6 +8,7 @@
  * 从 `blocks/seventh-feedback.mjs` 抽出来的；那边把 `startFromConversation` 原样再导出，老的场景脚本不用改。
  */
 import { expect } from "../lib-pw.mjs";
+import { rememberGlobalChatModel } from "../blocks/common-v0100.mjs";
 import { chatView, listTasks, newTaskButton, nonce, openCommand, rememberLastSelection, starter, starterInput, startPage } from "../blocks/command-center.mjs";
 import { leadConv } from "./lead-plan.mjs";
 
@@ -17,8 +18,9 @@ const starterModelMenu = (ctx) => starter(ctx).locator("[data-model-menu]");
 
 /**
  * 打字之前先确认发起页用的分派模型是 flash（测试一律用 flash；建完任务再查，模型已经被调用过了）。
- * 发起页是常规新会话页：右下角的模型菜单就是分派模型（第八轮反馈第 3 条）。当前不是 flash 就在这里换成候选里的 flash；
- * 候选里也没有就如实跳过。建完任务产品会把这一组记成「上次选的」：所以先把它记下来，收尾时写回（rememberLastSelection）。
+ * 发起页是常规新会话页：右下角的模型菜单就是分派模型。当前不是 flash 就在这里换成候选里的 flash；
+ * 候选里也没有就如实跳过。发起页还没发过话，这里换模型改的是全局默认聊天模型：换之前记下来，ccRestore 收尾切回。
+ * 建完任务产品会把这一组记成「上次选的」：所以也先把它记下来，收尾时写回（rememberLastSelection）。
  */
 async function ensureStarterUsesFlash(ctx) {
   await rememberLastSelection(ctx);
@@ -34,6 +36,7 @@ async function ensureStarterUsesFlash(ctx) {
     await trigger.click();
     ctx.skip(`发起页当前的分派模型是「${shown}」，候选里也没有 flash——先把聊天页的模型换成 flash 再跑`);
   }
+  await rememberGlobalChatModel(ctx, shown);
   await flash.first().click();
   await expect(trigger).toHaveAttribute("title", /flash/i, { timeout: 5000 });
   return (await trigger.getAttribute("title")) || "";

@@ -162,7 +162,7 @@ describe("会话侧栏与任务侧栏是同一副骨架", () => {
     expect(header.querySelectorAll("span")).toHaveLength(1);
   });
 
-  it("指挥台的左栏里没有设置齿轮（指挥台设置的入口在看板右上角）；动作行只有新建任务和刷新", async () => {
+  it("指挥台的左栏里没有设置齿轮（指挥台设置的入口在标题栏任务条上）；动作行只有新建任务和刷新", async () => {
     installBackend(invokeMock, { tasks: [makeTask()] });
     const tasks = await renderTaskSidebar(invokeMock);
     const buttons = [...tasks.root().querySelectorAll("[data-sidebar-actions] button")].map((b) => b.getAttribute("title") ?? b.textContent?.trim());

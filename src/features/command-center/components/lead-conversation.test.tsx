@@ -176,6 +176,7 @@ describe("会话页签", () => {
         "commandCenter.start.placeholder",
         "commandCenter.start.scopeAny",
         "commandCenter.start.scopeCount",
+        "commandCenter.start.scopeLine",
         "commandCenter.start.scopeNoMatch",
         "commandCenter.start.scopeSearch",
         "commandCenter.start.summaryAutoRun",
@@ -502,7 +503,8 @@ describe("发起任务的第一句话（投影与交接）", () => {
     act(() => {
       setCachedSessionMessages("sess-lead", userMessage(`${TEXT}\n\n<JISHU-TASK-TALK>\n你现在在和用户说话。\n</JISHU-TASK-TALK>`));
     });
-    expect(getPendingLeadFirstMessage("task-1")).toBeNull();
+    // 缓存更新的通知排到下一帧才到：读「投影摘没摘」也要等，别抢在它前面（整库并行跑时踩到过）
+    await waitFor(() => expect(getPendingLeadFirstMessage("task-1")).toBeNull());
     await waitFor(() => expect(document.querySelector("[data-lead-first-message]")).toBeNull());
   });
 

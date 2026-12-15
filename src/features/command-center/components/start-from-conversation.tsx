@@ -93,7 +93,7 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
       item="scope"
       mono={false}
       icon={<FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />}
-      label={`${caption}：${summary}`}
+      label={t("commandCenter.start.scopeLine", { summary })}
       labelTitle={names.length > 0 ? names.map(nameOf).join("\n") : t("commandCenter.create.scopeHint")}
       trigger={
         <Popover
@@ -128,7 +128,7 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
                 className="h-(--row-h) w-full rounded-md border border-l3 bg-transparent pl-7 pr-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
               />
             </div>
-            <div role="listbox" aria-label={caption} className="max-h-64 overflow-y-auto">
+            <div role="listbox" aria-label={caption} aria-multiselectable="true" className="max-h-64 overflow-y-auto">
               <button
                 type="button"
                 role="option"
@@ -225,7 +225,7 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
         <button
           type="button"
           title={`${label}\n${t("commandCenter.start.executionSettingsHint")}`}
-          aria-label={base}
+          aria-label={label}
           data-execution-settings-chip=""
           data-executor-mode={picks.executorMode}
           data-auto-run={picks.autoRun ? "true" : "false"}

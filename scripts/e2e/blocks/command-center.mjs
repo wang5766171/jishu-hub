@@ -27,7 +27,7 @@ import { expect, readSessionUsers } from "../lib-pw.mjs";
 import { Skip, restoreAccessMode } from "../kit.mjs";
 import {
   cliAvailable, CLI_SKIP, createDisposableProject, deleteOwnSession, enterProjectViaCard, findSessionFilesById, hubHome, listSessions, normPath, openManage,
-  openFromSessionHub, registerDisposableProject, removeDisposableProject, restoreChinese, settleWorkspace, switchToEnglish, twoStep as twoStepButton,
+  openFromSessionHub, registerDisposableProject, removeDisposableProject, restoreChinese, restoreGlobalChatModel, settleWorkspace, switchToEnglish, twoStep as twoStepButton,
   waitSessionTitles,
 } from "./common-v0100.mjs";
 
@@ -475,6 +475,14 @@ export async function ccRestore(ctx) {
     }
   }
   ctx.state.ccProjects = [];
+  // 发起页上换过分派模型的话，换掉的是全局默认聊天模型：回到新会话里切回去
+  if (ctx.state.globalChatModel !== undefined) {
+    try {
+      notes.push(await restoreGlobalChatModel(ctx));
+    } catch (e) {
+      bad.push(`全局默认聊天模型没切回「${ctx.state.globalChatModel}」：${firstLine(e)}`);
+    }
+  }
   await restoreLastSelection(ctx, notes, bad);
   if (bad.length) throw new Error(bad.join("；"));
   return { 还原: notes.join("；") || "任务都已删除，没有要还原的" };

@@ -161,7 +161,7 @@ export async function waitSessionTitles(ctx, limit = 12, timeoutMs = 15000) {
 }
 
 // ── 界面定位 ──
-export const backToWorkspaceButton = (page) => page.getByRole("button", { name: /^(返回工作区|返回任务指挥台|Back to workspace|Back to tasks)$/ });
+export const backToWorkspaceButton = (page) => page.getByRole("button", { name: /^(返回工作区|返回任务指挥台|Back to workspace|Back to Command Center)$/ });
 /** 指挥台左栏的「会话工作区」入口（指挥台页用它代替「返回工作区」按钮）。 */
 export const sessionWorkspaceEntry = (page) => page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]');
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
@@ -391,8 +391,32 @@ export async function pickChatModel(ctx, { label, value } = {}) {
   await item.click();
   if (label) await expect(trigger).toHaveText(label, { timeout: 10000 });
   const after = ((await trigger.textContent()) || "").trim();
-  await expect(page.locator('button[aria-expanded="true"][aria-label="选择模型"], button[aria-expanded="true"][aria-label="Active model"]')).toHaveCount(0, { timeout: 5000 });
+  await expect(page.locator('button[aria-expanded="true"][aria-label="选择模型"], button[aria-expanded="true"][aria-label="Act').first()).toHaveCount(0, { timeout: 5000 });
   return { before, after, switched: true };
+}
+
+/**
+ * 在还没发过话的新会话页上换输入框模型（指挥台的发起页就是这样的页面），改的是这家智能体的全局默认
+ * 聊天模型——发过话以后才是只改本会话。要换的用例动手前先调它记下现在的值（一轮里只记第一次），
+ * 收尾用 restoreGlobalChatModel 回到一个新会话里切回去；不然跑一遍测试，机器上的默认聊天模型就变了。
+ * `value`：模型菜单项的 title（「渠道/模型」），或者触发钮上显示的名字（带空格或「·」的那种）。
+ */
+export async function rememberGlobalChatModel(ctx, value) {
+  if (ctx.state.globalChatModel !== undefined) return;
+  ctx.state.globalChatModel = String(value ?? "").trim() || null;
+}
+
+/** 把 rememberGlobalChatModel 记下的模型切回去（开一个新会话、在它的输入框模型菜单里选）。没记过就什么都不做；切不回去就抛错。 */
+export async function restoreGlobalChatModel(ctx) {
+  const original = ctx.state.globalChatModel;
+  if (original === undefined) return "没有要还原的";
+  delete ctx.state.globalChatModel;
+  if (!original) return "全局默认聊天模型：运行前输入框里没有选中的模型，没动";
+  await settleWorkspace(ctx);
+  await ctx.app.newConversation();
+  await expect(ctx.page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
+  const picked = await pickChatModel(ctx, original.includes("/") ? { value: original } : { label: original });
+  return picked.switched ? `全局默认聊天模型已切回「${original}」` : `全局默认聊天模型没动过（${original}）`;
 }
 
 // ── 一次性项目 ──
