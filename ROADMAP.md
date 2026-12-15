@@ -2,7 +2,21 @@
 
 > 仓库内摘录版（中英双语）——完整版见产品文档《产品路线图》，发版时人工同步。
 
-## Now · v0.10.0 Task Command Center & Memory
+## Now · v0.10.1 UI Standards & Workspace Shape
+
+- One design system across the app: tokens for color, type, spacing, radius and shadow; every high-frequency surface refreshed on a compact-workbench scale — sidebar, input area, message bubbles, tool cards, tab bar, command center, memory pages, capability center, market and plugin center; the title bar merged into the window frame, and the top-left corner rearranged (Manage renamed Settings; Appearance folded into the settings page, now five grouped sections)
+- Session & task lists: archive (mark-only; archived items tucked into a collapsed “Archived” group) and multi-select with one-click archive / unarchive / delete; unfinished tasks can be deleted directly (cancelled first); the outer “Regular sessions” heading removed; sessions can be pinned
+- Switch agents in place: one click on the session header hands the same session to another agent — earlier segments fold into per-agent groups, a switch card shows what was handed over (with the original session-record path), and a task step can be redone by a different executor
+- Command center: the plan streams out in a single pass like an ordinary chat (board and chat launches share one backend path); executors unified or picked per step, visible on session cards and the task popup; the chat-tab launch page aligned with the board (execution settings, multi-select project scope, thinking level); the session header shows the model currently answering
+- Decision info always visible: a per-turn cost widget by the input box with cache-warming cost listed separately; a “warming cost” tile in the usage board; four cost/loss notices (cache miss / warming / compaction / reasoning loss, off by default); retry countdowns and truncation reasons; tray tooltip and red badge for “Needs your attention”; approval requests surfaced wherever the session appears
+- Custom appearance v1: theme wizard (accent, tint, light/dark — saved as your own theme), three interface-density levels, a Typography page for font size, scrim color
+- Plugin recommendations rebuilt: off by default; project profiles (tech stack recognized from files, agent-supplied tags, editable in settings); startup pre-fetch for recent projects; recommendations matched to the project, with download counts shown instead of star ratings
+- Session page: git Worktree per conversation (commands run in an isolated worktree, the main directory untouched); long messages fold with a full-message popover; external links open in the side web panel instead of hijacking the window
+- Information architecture & keyboard: settings in five groups, a one-page shortcut list, Esc closes every menu and dialog, focus outlines only for keyboard users
+- Agent engine merged with pi upstream v1.8.0 (fork 1.7.0-15 → 1.8.0-15); engine process renamed jishu-engine.exe so “kill all node” no longer takes it down
+- Fix batch from dogfooding: guiding messages lost or swallowed, whole-window freeze entering the command center, text typed right after sending being wiped, question cards unanswerable after switching pages, project memory written to the wrong layer, currency symbols on usage amounts, removed projects not coming back, project tabs pointing at deleted sessions, …
+
+### Released · v0.10.0 Task Command Center & Memory
 
 - Task command center: an independent top-level area for multi-step tasks — each step names its own project (steps can span projects); a dispatcher model of your choosing breaks the goal into steps and reviews the results; executors work in ordinary sessions; three approval tiers (full auto / smart review / manual review) decide who answers an executor's questions. Start a task with one sentence in the conversation tab or from the form in the board tab; the plan stays in the conversation as a card you can adjust; “Needs your attention” gathers everything waiting on you; a step with no progress for a while is reported as “possibly stuck”, and a troubled step is first judged by the dispatcher (up to a configurable cap) before it comes to you; steps interrupted by an app restart resume on their own
 - Task batches: once a batch of steps has run, plan the next batch on top of what already happened — the dispatcher proposes, you confirm the reconciliation, and new steps carry the earlier context
@@ -23,19 +37,19 @@
 - Fix batch from hands-on testing (final state of retried commands, concurrent installs, first-run detection state, …)
 - Post-release fix batch: an extension that fails to load is disabled automatically instead of taking every conversation down
 
-## Next · v0.10.1 UI Standards & Workspace Shape
+## Next · v0.10.2 Command Center Persistence & Guardrails
 
-- Design tokens (color, type, spacing, radius, shadow, motion — dark and light) and a first UI spec; new components draw from the scale only
-- Component library alignment with complete states (default / hover / focus / disabled / loading / empty / error); refresh of the high-frequency surfaces — session page, command center, memory pages, capability center, market and plugin center
-- Key information always visible: context usage ring, usage and cost widget (cache-warming cost listed separately), command-center badge, approval requests
-- Custom appearance v1: theme color editor, three density levels, two message-bubble styles
-- Information architecture review and keyboard reachability (Esc closes every menu and dialog, sane Tab order, a shortcut list in one page)
-- Full i18n audit — no Chinese left in the English interface and no English left in the Chinese interface
-- pi 1.7.0 runtime capabilities made visible: cache-warming cost, retry / rate-limit notices, reason when full output could not be saved
+- Task progress system notifications: done / needs your attention / possibly stuck / failed — system notifications with the window hidden or in the foreground; click through to the task; per-task do-not-disturb
+- Restart recovery & resume: restore the last-viewed task and tabs after a restart; interrupted steps resume with one click, carrying prior context (no full-auto resume by default)
+- Honest “stops when the machine stops”: warn before quitting with tasks running; after wake-from-sleep a self-check marks interrupted steps
+- Budget circuit breaker: per-task token / cost / time limits; on breach, auto-pause and report for resume-or-stop; the cost basis includes cache-warming spend
+- Lightweight task templates: goal + project scope + approval tier saved as “common tasks” and brought into new tasks in one click
+- Unattended approval policy: default tier and safety fallback when nobody is at the keyboard (high-risk operations denied by default)
+- Watchdog proactive notices: approval timeouts, budget near threshold, possibly-stuck steps
+- Tech foundation batch 2 (desktop shell)
 
 ## Later
 
-- v0.10.2 — command-center persistence and guardrails: system notifications, resume after a restart, budget circuit breaker, unattended approval policy
 - v0.11.0 — automation and memory consolidation: scheduled tasks, folder watchers, triggers
 - v0.11.1 — isolation and review: one worktree per task, diff review before merge
 - Scene bundle catalogue expansion pending review (office / education / data / content); provider configuration packs and domestic-API templates
@@ -47,7 +61,21 @@
 
 # 路线图（中文）
 
-## 进行中 · v0.10.0 任务指挥台与记忆指令
+## 进行中 · v0.10.1 UI 规范与工作台形态
+
+- 一套设计规范贯穿全应用：色板 / 字号 / 间距 / 圆角 / 阴影的令牌层；高频面按「紧凑工作台」重刷——侧栏、输入区、消息气泡、工具卡、标签栏、指挥台、记忆两页、能力中心、市场与插件中心；标题栏与窗口融合，左上角重排（「管理」改名「设置」、「外观」并入设置页，设置归五组）
+- 会话列表与任务清单：归档（只打标记，收进清单底部默认收起的「已归档」）与批量选择（一键归档 / 取消归档 / 删除）；没结束的任务可直接删除（先自动取消）；去掉「常规会话」外层标题；会话可置顶
+- 会话里直接切换智能体：会话头一键换人，会话还是那一个，上一家的历史折叠成组；切换说明卡可看交接内容（带原会话记录的路径）；任务某一步可「换执行者重做」
+- 任务指挥台：出方案像普通对话一样一段说完（看板与会话发起同一条后台路径）；执行者可选统一或分步指定，会话卡片和任务弹窗看得出每一步是谁；会话发起页对齐看板（执行设置、项目范围多选、思考等级）；会话头显示正在回答的模型
+- 关键信息常驻：输入框旁的回合花销挂件（保温花费另列一段）；用量看板「保温花费」单列一格；四类花费提示（缓存未命中 / 保温 / 压缩 / 推理丢失，默认关）；重试倒计时与截断原因；托盘悬停提示与红点看「需要你处理」；审批请求多处可见
+- 自定义外观一版：主题向导（强调色 / 染色 / 明暗，可存成自己的主题）、界面密度三档、「排版」页字号、遮罩颜色
+- 插件推荐重做：默认关闭；项目画像（文件认技术栈、智能体补标签、可查看修改）；启动后替最近项目预取；按项目匹配、宁缺毋滥，显示下载量、不再显示星级
+- 会话页：git Worktree（一个对话一个独立工作树，主目录不动）；超长消息折叠 +「完整消息」浮层；外站链接在侧边网页面板打开
+- 信息架构与键盘：设置五组、快捷键一页可查、Esc 关所有菜单与弹窗、键盘操作才显示焦点框
+- 内置智能体引擎合并 pi 上游 v1.8.0（fork 1.7.0-15 → 1.8.0-15）；引擎进程改名 jishu-engine.exe（「结束所有 node」不再误杀）
+- dogfooding 修复批：引导消息丢失、进指挥台整窗卡死、发送后接着打的字被清、提问卡切页后答不了、项目记忆写错层、用量金额符号、移除的项目加不回来、项目标签点到已删会话等
+
+### 已发布 · v0.10.0 任务指挥台与记忆指令
 
 - 任务指挥台：与项目、会话并列的独立顶级区域，承载多步骤任务——每一步各自指定项目（可跨项目）；由你选的分派模型拆步并复核结果；执行者在常规会话里干活；三档审批（全托管 / 智能审核 / 人工审核）决定谁来答复执行者的询问。在「会话」页签用一句话发起，或在「看板」页签填表单；方案以卡片留在会话里、可以调整；「需要你处理」集中放着等你拿主意的事；很久没有进展的步骤标为「疑似卡住」并呈报，出状况的步骤先由分派者判断怎么处置（次数有上限），拿不定的才转给你；应用重启后被打断的步骤自动接着跑
 - 任务批次：做完一批，在已经发生的事情之上安排下一批——分派者出方案、你确认对账、新步骤带着前情
@@ -68,19 +96,19 @@
 - 体验实测修复批（命令重试的最终呈现、并发安装、首启检测状态等）
 - 发版后修复批：装载失败的扩展自动停用，不再让所有对话「连接中断」
 
-## 近期 · v0.10.1 UI 规范与工作台形态
+## 近期 · v0.10.2 指挥台持久化与护栏
 
-- 设计令牌（色板、字号、间距、圆角、阴影、动效，暗亮双主题）与第一版 UI 规范；新组件只引用阶
-- 组件库对齐、状态补齐（默认 / 悬停 / 聚焦 / 禁用 / 加载 / 空态 / 出错）；高频面刷新——会话页、指挥台、记忆两页、能力中心、市场与插件中心
-- 关键信息常驻：上下文水位环、用量与成本挂件（缓存保温花费单列）、指挥台角标、审批请求
-- 自定义外观一版：主题色编辑器、三档界面密度、两档消息气泡样式
-- 信息架构重审与键盘可达（Esc 关掉所有菜单与弹窗、Tab 顺序合理、快捷键一页可查）
-- i18n 全量审计——英文界面不剩中文、中文界面不剩英文
-- pi 1.7.0 的运行时能力露出来：缓存保温花费、重试 / 限流提示、完整输出没存下来的原因
+- 任务进度系统通知：完成 / 需要你处理 / 疑似卡住 / 失败——窗口隐藏与前台都发；点击深链到该任务；按任务「不再打扰」
+- 重启恢复与续跑：重启后恢复上次看的任务与页签；中断的步骤一键「续跑」（带着前情）；默认不做全自动续跑
+- 「关机即停」如实提示与唤醒自检：退出 / 关机前有任务在跑先提示本地运行、关机即停；休眠唤醒后状态自检，断掉的步骤标出来
+- 预算熔断：任务级 token / 成本 / 时长预算，超限自动暂停并呈报「续跑 / 终止」；成本口径含缓存保温花费
+- 轻量任务模板：「常用任务」保存 目标 + 项目范围 + 审批档，新建任务一键带入
+- 无人值守审批策略：人不在场时的默认档与安全兜底（高危操作无人在场默认拒），与三档审批的关系写成矩阵
+- 看护主动通知：待审批超时 / 预算接近阈值 / 疑似卡住——主动通知加指挥台角标
+- 技术底座升级第二批（桌面外壳）
 
 ## 远期
 
-- v0.10.2 —— 指挥台持久化与护栏：系统通知、重启后续跑、预算熔断、无人值守审批策略
 - v0.11.0 —— 自动化与记忆沉淀：定时任务、文件夹监听、触发器
 - v0.11.1 —— 隔离与审阅：一个任务一个 worktree、合并前先审 diff
 - 场景套装清单扩列待审定（办公 / 教育 / 数据 / 内容）；供应商配置包与国产 API 模板

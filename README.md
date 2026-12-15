@@ -45,7 +45,7 @@ For users in China, downloads are also available from [Gitee Releases](https://g
 <p align="center">
   <img src="./screenshots/会话-暗.png" alt="Chat (Dark)" width="100%" />
 </p>
-A clean, focused, and immersive chat interface natively on your desktop. Jishu Hub replaces scattered terminal windows with a beautifully designed dark-mode workspace. Below the input box sits the current project's git branch badge (open it to switch, create, or pull); the “+” at the end of the tab bar switches to another project or opens a new folder; long command cards fold to three lines until you expand them.
+A clean, focused, and immersive chat interface natively on your desktop. Jishu Hub replaces scattered terminal windows with a beautifully designed dark-mode workspace. Below the input box sits the current project's git branch badge (open it to switch, create, or pull, or give this conversation its own Worktree); the “+” at the end of the tab bar switches to another project or opens a new folder; long command cards fold to three lines until you expand them.
 
 ### Multimodal Capabilities
 <p align="center">
@@ -76,7 +76,7 @@ The “Board” tab is the whole task at a glance: every step's status, artifact
   <img src="./screenshots/个性化指令.png" alt="Personal instructions" width="49%" />
   <img src="./screenshots/记忆与进化.png" alt="Memory & Evolution" width="49%" />
 </p>
-Memory comes in a global layer and a per-project layer, both plain Markdown files. Every conversation starts with the table of contents of each layer, and agents read the details on demand. You can also write personal instructions that every agent follows on every turn. The management page's “Personal Instructions” and “Memory & Evolution” pages are where you browse, edit, search, import, export, and decide when memory is brought into a conversation.
+Memory comes in a global layer and a per-project layer, both plain Markdown files. Every conversation starts with the table of contents of each layer, and agents read the details on demand. You can also write personal instructions that every agent follows on every turn. The settings page's “Personal Instructions” and “Memory & Evolution” pages are where you browse, edit, search, import, export, and decide when memory is brought into a conversation.
 
 ### Plugin Market & Scene Guidance
 <p align="center">
@@ -91,7 +91,7 @@ A three-source plugin market: curated picks, the Pi extension ecosystem, and the
 <p align="center">
   <img src="./screenshots/场景推荐横条.png" alt="Suggested plugins in a new conversation" width="100%" />
 </p>
-In a new conversation, suggested plugins for the scene appear right above the input box — click to mount one.
+In a new conversation, plugin suggestions for the current project appear right above the input box — click to mount one (recommendations are off by default; turn them on in Settings → Plugin picks). Each card shows its download count.
 
 ### Plugin Center: Bundled Extensions Can Be Switched Off
 <p align="center">
@@ -118,7 +118,7 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - Three-source plugin market: curated picks / Pi extension ecosystem / skill market (SkillHub)
 - One-click scene bundles: starter bundles for coding and video production — fine-tune the checklist and install in one go, with more scenes on the way
 - Post-install guide card: what you installed, whether config is needed, how to use it first — plus one-click GUI adaptation to generate a UI plugin for an extension
-- Empty-session scene suggestions: recommended tools per scene, injected with one click
+- Input-box suggestions: plugins recommended for the current project, mounted with one click (off by default; enable in Settings → Plugin picks)
 - Cross-process plugin state sync: change state via CLI, sync in the GUI with one click
 
 ### Task Command Center (v0.10.0)
@@ -131,12 +131,23 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - “Needs your attention”: executors' questions and blocked or stuck steps gather in a right-hand sidebar that collapses into a capsule
 - Task batches: once a batch has run, plan the next batch on top of what already happened — dispatcher and executors both carry the earlier results; a cancelled task can be continued this way too
 - Artifacts: the files a task wrote, grouped by batch, previewed on the right
-- Command-center settings live on the “Command Center” card in the plugin center's “Core” tab: how long without progress counts as stuck, automatic handling, retry after restart, and defaults for new tasks
+- Command-center settings live on the task bar (right after the Board / Chat switch; the “Command Center” card in the plugin center's “Core” tab works too): how long without progress counts as stuck, automatic handling, retry after restart, and defaults for new tasks
+
+### Workspace Update (v0.10.1)
+- The whole UI redrawn on one design system as a compact workbench; the title bar merged into the window frame, and the top-left corner rearranged — “Jishu Hub” plus two buttons (collapse sidebar / Settings), with the project folder name moved to the top of the session list
+- Make it yours: theme wizard (saved as your own theme), three density levels, a Typography page for font size, scrim color; settings grouped into five sections, with a one-page shortcut list
+- Session and task lists: archive, bulk selection, and unfinished tasks can be deleted directly; sessions group into Pinned / Today / Yesterday / This week / Earlier, with “Archived” at the bottom
+- Switch agents inside a conversation: it stays the same session, the earlier agent's history folds into a group, and the switch card shows what was handed over; a task step can be redone by a different executor
+- Task command center: the plan streams out in a single pass, like an ordinary chat; executors can be unified or picked per step, and every step can be switched to another agent; the chat-tab launch page offers everything the board form does (approval tier, “Execution settings”, multi-select project scope, thinking level); the session header shows the model currently answering
+- Session page: git Worktree, long-message folding, external links opened in the side web panel; stopping and steering inside a task session behave exactly as in an ordinary session
+- Decision info always visible: the per-turn cost widget by the input box, cache-warming cost in the usage board, retry countdowns, and the “Needs your attention” reminder while minimized to the tray
+- Plugin recommendations rebuilt: off by default; when on, matched to a project profile and shown with download counts
+- Built-in agent engine upgraded to pi 1.8.0; the engine process renamed `jishu-engine.exe`, so “kill all node” no longer takes it down
 
 ### Memory & Instructions (v0.10.0)
 - Two layers of Markdown memory: a global layer (`~/.jishu-hub/memory/`) and a project layer that travels with the project (`<project>/.jishu-hub/memory/`); each layer has an overview as its table of contents, one file per topic for details
 - Brought in automatically: the first message of every session carries the table of contents, for every agent; the built-in agent also gets it again once the context crosses a threshold and after compaction — timing and threshold are configurable
-- “Memory & Evolution” in the management page: switch between the global and project layers to browse and edit, with search, import/export, and an injection log
+- “Memory & Evolution” in the settings page: switch between the global and project layers to browse and edit, with search, import/export, and an injection log
 - Personal instructions: a single-page editor for global instructions carried on every turn, with a master switch; every save keeps a history version you can roll back to
 - Conversation memory (pinning): select text or right-click a message and choose “Pin to chat memory” — the pin is brought into that session right away, in that session only (the built-in agent gets it again after the context is compacted); open the floating panel from the Capability Hub to see this session's pins, and click “Manage pinned” to edit, add, remove, or convert a pin into project memory
 - Project instructions: the “Project instructions” tab of the project page lists each agent's instruction files (`AGENTS.md`, `CLAUDE.md`, …) for viewing and editing; saving creates the file if it does not exist
@@ -144,7 +155,7 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 
 ### Session Page, Switches & Window (v0.10.0)
 - Command-card folding: long command cards show three lines by default; expand for the full command, and the choice is remembered
-- Git branch badge: appears only in git projects — switch, create, or pull; held back while a turn is running in that project
+- Git branch badge: appears only in git projects — switch, create, or pull; the popover can also give a new conversation its own Worktree (an isolated working tree, the main directory untouched); held back while a turn is running in that project
 - Tab-bar “+”: switch to an existing project or open a new folder
 - Thinking level is per session: changing one session leaves the others alone, and new sessions take the model config's default
 - Extensions can be switched off — bundled ones included; a switched-off extension is no longer loaded (only the agent core cannot be switched off)
@@ -185,7 +196,7 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 - Auto-discovers all projects across agents
 - Shows session count and last active time
 - Add projects via folder picker (including uninitialized projects)
-- Default workspace: start chatting without picking a project — each session gets its own subdirectory, so throwaway tasks never land in your code repos
+- Default workspace: start chatting without picking a project — each session gets its own subdirectory, so throwaway tasks never land in your code repos; if the last project is gone at startup, you land here
 
 ### Configuration
 - Visual forms for agent settings
@@ -200,7 +211,8 @@ Ditch manual JSON edits. Manage model channels, access permissions, and behavior
 
 ### Personalization
 - Three themes: Light / Colorful / Dark (dark by default), plus theme plugins
-- Independent font size control for UI and chat content (4 presets)
+- Theme wizard: accent, tint, and light/dark — saved as your own theme; three density levels; scrim color
+- Font size lives in Settings → Typography (UI and chat content separately)
 - Bilingual support (Chinese & English), auto-detects system language
 
 ## Roadmap
