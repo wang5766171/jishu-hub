@@ -1632,8 +1632,31 @@ pub(crate) async fn resolve_chat_permission_inner(
         }
     }
     acp.ok_or_else(|| no_active_session_error())?
-        .resolve_permission(request_id, approved)
-        .await
+        .resolve_permission(request_id.clone(), approved)
+        .await?;
+    // 答上去了：登记簿里的这一条销掉（页面再回来不再把它当挂着的请求补回来）。
+    crate::acp_runtime::pending_prompts::remove(&session_id, &request_id);
+    Ok(())
+}
+
+/// 这个会话此刻挂着等人的请求（提问 / 审批），照当初发给页面的样子。页面打开一个会话时问：
+/// 人切到别的页面再回来，页面上的队列已经没了，可引擎还在等——从这里取回，活卡才回得来。
+/// 这场会话的进程已经不在的，登记簿里的残留一并销掉、回空。
+#[tauri::command]
+pub fn chat_pending_prompts(
+    app: AppHandle,
+    session_id: String,
+) -> Vec<crate::acp_runtime::PendingPrompt> {
+    let alive = app
+        .state::<Mutex<ChatState>>()
+        .lock()
+        .map(|state| state.processes.contains_key(&session_id))
+        .unwrap_or(false);
+    if !alive {
+        crate::acp_runtime::pending_prompts::forget(&session_id);
+        return Vec::new();
+    }
+    crate::acp_runtime::pending_prompts::list(&session_id)
 }
 
 #[tauri::command]
@@ -1758,8 +1781,10 @@ pub(crate) async fn respond_chat_interaction_inner(
                 value.clone()
             };
             if let Some(acp) = acp {
-                acp.respond_to_input(request_id, wire_value).await?;
+                acp.respond_to_input(request_id.clone(), wire_value).await?;
             }
+            // 答上去了：登记簿里的这一条销掉（页面再回来不再把它当挂着的请求补回来）。
+            crate::acp_runtime::pending_prompts::remove(&session_id, &request_id);
             if let Err(error) = persist_answer() {
                 log::warn!(
                     "interaction answer delivered but immediate persistence failed for session {}: {}",
@@ -1777,6 +1802,8 @@ pub(crate) async fn respond_chat_interaction_inner(
             // This transport cannot answer mid-turn as a business question.
             // Report follow-up so the frontend sends the answer as a new user
             // message (the design's safety net).
+            // 这一条页面已经接手（答案另作新消息发）：登记簿里销掉，页面再问时不把它当挂着的补回来。
+            crate::acp_runtime::pending_prompts::remove(&session_id, &request_id);
             Ok(
                 crate::agent::interaction::InteractionResponseDto::from_delivery(
                     crate::agent::interaction::InteractionDelivery::FollowUp,

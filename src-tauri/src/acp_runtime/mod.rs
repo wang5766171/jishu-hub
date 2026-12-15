@@ -398,6 +398,8 @@ fn pass_event_gate<'a>(
 pub fn tauri_event_emitter(app: tauri::AppHandle, agent_id: String) -> AcpEventEmit {
     Arc::new(move |events: &[NormalizedEvent], session_id: &str| {
         let kept = pass_event_gate(events, session_id);
+        // 发往页面的提问 / 审批记进登记簿，回合结束的那一条把它销掉：页面卸掉再回来时据此把活卡补回来。
+        pending_prompts::observe(&agent_id, session_id, &kept);
         let chunks: Vec<AgentStreamChunk> = kept
             .iter()
             .filter_map(|event| {
@@ -425,9 +427,12 @@ pub fn tauri_event_emitter(app: tauri::AppHandle, agent_id: String) -> AcpEventE
 mod elicitation;
 mod interaction;
 mod normalize;
+/// 等人回答的请求（提问 / 审批）登记簿：发往页面的事件在这里记一笔，页面回来时问得到。
+pub(crate) mod pending_prompts;
 mod protocol;
 
 pub(crate) use self::interaction::{permission_option_id, write_permission_response};
+pub(crate) use self::pending_prompts::PendingPrompt;
 pub(crate) use self::protocol::acp_initialize_params;
 pub use self::protocol::{handle_acp_response_line, write_jsonrpc_request, AcpResponse};
 

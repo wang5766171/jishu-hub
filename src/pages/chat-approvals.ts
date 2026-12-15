@@ -3,7 +3,7 @@
  * 变化；需求13 C4 融合方向：经 SessionDataHub 审批面发布，插件（审批中心
  * 类组合插件）可消费）。
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import i18n from "@/i18n";
 import { invokeCommand } from "@/hooks/use-invoke";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/conversation-interaction";
 import type { InteractionResponseDto, ConversationInteractionSubmission } from "@/types";
 import type { PendingChatApproval, PendingChatInteraction } from "./chat-page-utils";
+import { mergeRestoredPrompts, type RestoredPrompt } from "./pending-prompts";
 
 /** 「交互卡已过期」错误的稳定前缀（后端在这两类错误的开头加上）。 */
 export const INTERACTION_STALE_PREFIX = "[interaction_stale]";
@@ -49,6 +50,29 @@ export function useChatApprovals(deps: {
   const [pendingApprovals, setPendingApprovals] = useState<PendingChatApproval[]>([]);
   const [pendingInteractions, setPendingInteractions] = useState<PendingChatInteraction[]>([]);
   const [approvalResolving, setApprovalResolving] = useState(false);
+
+  // 打开一个会话时问一次后端：这场会话还有没有挂着等人的提问 / 审批。人切到别的页面（页面卸掉）再回来，
+  // 上面两个队列是新的、空的，可引擎还在等那一个回答——从登记簿里取回来，活卡才回得来、人才答得了。
+  // 问失败不打扰页面：直播的事件到了照常入队。
+  useEffect(() => {
+    if (!selectedSession) return;
+    let cancelled = false;
+    invokeCommand<RestoredPrompt[]>("chat_pending_prompts", { sessionId: selectedSession })
+      .then((restored) => {
+        if (cancelled || !Array.isArray(restored) || restored.length === 0) return;
+        setPendingInteractions((currentInteractions) =>
+          mergeRestoredPrompts(restored, { interactions: currentInteractions, approvals: [] }).interactions,
+        );
+        setPendingApprovals((currentApprovals) =>
+          mergeRestoredPrompts(restored, { interactions: [], approvals: currentApprovals }).approvals,
+        );
+        devLog("session", "挂着的提问 / 审批从登记簿取回", { session: selectedSession, count: restored.length });
+      })
+      .catch((error) => devLog("session", "chat_pending_prompts failed:", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSession]);
 
   const activeApproval = pendingApprovals[0] ?? null;
   // 审批类型 → 弹窗描述文案（后端按工具分类：bash→命令、write/edit→文件写入；

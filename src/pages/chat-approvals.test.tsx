@@ -45,6 +45,24 @@ function makeInteraction(): PendingChatInteraction {
 
 let hook: ReturnType<typeof useChatApprovals> | null = null;
 
+/**
+ * 钩子挂载时会先问一次登记簿（`chat_pending_prompts`：这场会话还有没有挂着等人的提问 / 审批）。
+ * 登记簿那一问恒回空、不占下面的队列；其余命令按给定的次序回，每一项是 `{ ok: 值 }` 或 `{ err: 错误 }`。
+ */
+function queueAnswers(...replies: Array<{ ok?: unknown; err?: unknown }>) {
+  const pending = [...replies];
+  invokeCommand.mockImplementation(async (command: string) => {
+    if (command === "chat_pending_prompts") return [];
+    const next = pending.shift();
+    if (!next) return undefined;
+    if ("err" in next) throw next.err;
+    return next.ok;
+  });
+}
+
+/** 提交那一路的调用（不算登记簿那一问）。 */
+const submitCalls = () => invokeCommand.mock.calls.filter((call) => call[0] !== "chat_pending_prompts");
+
 function Harness() {
   hook = useChatApprovals({
     selectedSession: SESSION_ID,
@@ -83,22 +101,18 @@ describe("useChatApprovals interaction submit failure routing", () => {
   });
 
   it("已过期：撤卡不回队，错误上抛", async () => {
-    invokeCommand.mockRejectedValueOnce(
-      "该交互已过期（回合已结束或会话重启），请重新触发提问",
-    );
+    queueAnswers({ err: "该交互已过期（回合已结束或会话重启），请重新触发提问" });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
     const caught = await submitCatching();
     expect(String(caught)).toContain("已过期");
     expect(hook!.pendingInteractions).toHaveLength(0);
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(submitCalls()).toHaveLength(1);
   });
 
   it("No active ACP session：撤卡并降级 follow_up 重发答案", async () => {
-    invokeCommand
-      .mockRejectedValueOnce(`No active ACP session found for ${SESSION_ID}`)
-      .mockResolvedValueOnce({ delivery: "mid_turn" });
+    queueAnswers({ err: `No active ACP session found for ${SESSION_ID}` }, { ok: { delivery: "mid_turn" } });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
@@ -106,33 +120,33 @@ describe("useChatApprovals interaction submit failure routing", () => {
     expect(caught).toBeNull();
     expect(hook!.pendingInteractions).toHaveLength(0);
     // 第二次调用 = send_message 降级重发，携带答案文本与原会话 id
-    expect(invokeCommand).toHaveBeenCalledTimes(2);
-    const [command, payload] = invokeCommand.mock.calls[1];
+    expect(submitCalls()).toHaveLength(2);
+    const [command, payload] = submitCalls()[1];
     expect(command).toBe("send_message");
     expect(payload.sessionId).toBe(SESSION_ID);
     expect(payload.message).toContain("方案一");
   });
 
   it("瞬时错误：恢复卡片可重试，错误上抛", async () => {
-    invokeCommand.mockRejectedValueOnce(new Error("提交超时（10 秒无响应），请重试"));
+    queueAnswers({ err: new Error("提交超时（10 秒无响应），请重试") });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
     const caught = await submitCatching();
     expect(String(caught)).toContain("提交超时");
     expect(hook!.pendingInteractions).toHaveLength(1);
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(submitCalls()).toHaveLength(1);
   });
 
   it("mid_turn 正常：撤卡，不触发 send_message", async () => {
-    invokeCommand.mockResolvedValueOnce({ delivery: "mid_turn" });
+    queueAnswers({ ok: { delivery: "mid_turn" } });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
     const caught = await submitCatching();
     expect(caught).toBeNull();
     expect(hook!.pendingInteractions).toHaveLength(0);
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(submitCalls()).toHaveLength(1);
   });
 });
 
@@ -146,39 +160,37 @@ describe("评审修复轮 R2：问答卡提交失败按前缀分类", () => {
   });
 
   it("S4-U1 `[interaction_stale]` 开头（不含「已过期」字样）→ 过期：撤卡不回队、上抛", async () => {
-    invokeCommand.mockRejectedValueOnce("[interaction_stale] 该交互已失效，请重新发起提问");
+    queueAnswers({ err: "[interaction_stale] 该交互已失效，请重新发起提问" });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
     const caught = await submitCatching();
     expect(String(caught)).toContain("[interaction_stale]");
     expect(hook!.pendingInteractions).toHaveLength(0);
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(submitCalls()).toHaveLength(1);
   });
 
   it("S4-U2 `[no_active_session]` 开头（不含英文子串）→ 撤卡并把答案作为新消息重发", async () => {
-    invokeCommand
-      .mockRejectedValueOnce("[no_active_session] 当前没有活动会话")
-      .mockResolvedValueOnce({ delivery: "mid_turn" });
+    queueAnswers({ err: "[no_active_session] 当前没有活动会话" }, { ok: { delivery: "mid_turn" } });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
     const caught = await submitCatching();
     expect(caught).toBeNull();
     expect(hook!.pendingInteractions).toHaveLength(0);
-    expect(invokeCommand.mock.calls[1][0]).toBe("send_message");
-    expect(invokeCommand.mock.calls[1][1]).toEqual(expect.objectContaining({ sessionId: SESSION_ID }));
+    expect(submitCalls()[1][0]).toBe("send_message");
+    expect(submitCalls()[1][1]).toEqual(expect.objectContaining({ sessionId: SESSION_ID }));
   });
 
   it("S4-U3 前缀不在开头、也不含旧子串 → 瞬时错误：恢复卡片可重试", async () => {
-    invokeCommand.mockRejectedValueOnce("重试时遇到 [interaction_stale] 字样的其它报错");
+    queueAnswers({ err: "重试时遇到 [interaction_stale] 字样的其它报错" });
     render(<Harness />);
     act(() => hook!.setPendingInteractions([makeInteraction()]));
 
     const caught = await submitCatching();
     expect(caught).not.toBeNull();
     expect(hook!.pendingInteractions).toHaveLength(1);
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
+    expect(submitCalls()).toHaveLength(1);
   });
 
   it("classifyInteractionSubmitError：纯函数对照表（含被 Error 包装的前缀）", () => {
